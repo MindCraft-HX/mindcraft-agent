@@ -7,94 +7,21 @@
     @dragover.prevent
     @drop.prevent="onDrop"
   >
-    <div class="doc-toolbar">
-      <div class="doc-toolbar-left">
-        <el-button :icon="FolderOpened" type="primary" size="small" @click="openFile">{{ $t('doc.openFile') }}</el-button>
-        <!-- 编辑/预览模式切换（分段控制器；HTML 默认源码） -->
-        <div
-          v-if="currentTab && isEditableFile(currentTab) && modeSegmentButtons.length"
-          class="toolbar-segment"
-        >
-          <button
-            v-for="btn in modeSegmentButtons"
-            :key="btn.mode"
-            class="toolbar-segment-btn"
-            :class="{ 'is-active': getCurrentEditMode(activeTabId) === btn.mode }"
-            @click="setEditMode(activeTabId, btn.mode)"
-          >
-            {{ $t(btn.label) }}
-          </button>
-        </div>
-        <!-- 保存 (仅可编辑文件) -->
-        <button
-          v-if="currentTab && isEditableFile(currentTab)"
-          class="toolbar-btn toolbar-btn-save"
-          :class="{ 'is-dirty': editStates[activeTabId]?.isDirty }"
-          :disabled="!editStates[activeTabId]?.isDirty"
-          @click="saveCurrentTab"
-        >
-          {{ $t('doc.save') }}
-        </button>
-      </div>
-      <div class="doc-toolbar-right" v-if="currentTab">
-        <span class="doc-type">{{ currentTab.ext ? `.${currentTab.ext}` : 'file' }}</span>
-        <span class="doc-path" :title="currentTab.filePath || currentTab.name">{{ currentTab.filePath || currentTab.name }}</span>
-      </div>
-      <div class="drag-spacer"></div>
-    </div>
-
-    <!-- 自定义标签栏支持拖拽排序 + 键盘导航 + 无障碍 -->
-    <div
-      v-if="tabs.length"
-      ref="docTabsBarRef"
-      class="doc-tabs-bar"
-      role="tablist"
-      aria-label="文档标签页"
-      @wheel="onTabsWheel"
-    >
-      <div class="doc-tabs">
-        <div
-          v-for="(tab, idx) in tabs"
-          :key="tab.id"
-          class="doc-tab"
-          :class="{ active: tab.id === activeTabId, 'drag-over': dragOverIndex === idx, dragging: dragIndex === idx }"
-          role="tab"
-          :aria-selected="tab.id === activeTabId ? 'true' : 'false'"
-          :tabindex="tab.id === activeTabId ? 0 : -1"
-          draggable="true"
-          @click="activeTabId = tab.id"
-          @keydown="onTabKeydown($event, idx)"
-          @dragstart="onTabDragStart($event, idx)"
-          @dragover.prevent="onTabDragOver($event, idx)"
-          @dragleave="onTabDragLeave"
-          @dragend="onTabDragEnd"
-          @drop="onTabDrop($event, idx)"
-          @contextmenu.prevent="openTabContextMenu($event, tab.id)"
-        >
-          <span class="doc-tab-label">
-            <el-icon v-if="tab.isLoading" class="doc-tab-loading"><Loading /></el-icon>
-            <span class="doc-tab-text">{{ tab.name }}</span>
-          </span>
-          <button class="doc-tab-close" type="button" @click.stop="removeTab(tab.id)" :tabindex="-1">×</button>
-        </div>
-      </div>
-      <div class="drag-spacer"></div>
-    </div>
-
-    <Teleport to="body">
-      <div
-        v-if="tabContextMenu.visible"
-        class="doc-tab-context-menu"
-        :style="{ left: `${tabContextMenu.x}px`, top: `${tabContextMenu.y}px` }"
-        role="menu"
-        @click.stop
-        @contextmenu.prevent
-      >
-        <button type="button" role="menuitem" @click="closeContextTab">{{ $t('doc.closeTab') }}</button>
-        <button type="button" role="menuitem" :disabled="tabs.length < 2" @click="closeOtherTabs">{{ $t('doc.closeOtherTabs') }}</button>
-        <button type="button" role="menuitem" @click="closeAllTabs">{{ $t('doc.closeAllTabs') }}</button>
-      </div>
-    </Teleport>
+    <!-- 文档域 chrome：工具栏 + tab 条 + 右键菜单内聚在 DocumentHome -->
+    <DocumentHome
+      :tabs="tabs"
+      :active-tab-id="activeTabId"
+      :current-tab="currentTab"
+      :edit-state="editStates[activeTabId]"
+      :edit-mode="getCurrentEditMode(activeTabId)"
+      @update:active-tab-id="activeTabId = $event"
+      @open-file="openFile"
+      @save="saveCurrentTab"
+      @set-mode="setEditMode(activeTabId, $event)"
+      @close-tab="removeTab"
+      @close-tabs="closeTabs"
+      @reorder="reorderTabs"
+    />
 
     <!-- 单文档内容区：viewer 选择/编辑 props/加载遮罩全部内聚在 DocumentItemView -->
     <DocumentItemView
@@ -124,7 +51,7 @@ import { computed, nextTick, onActivated, onDeactivated, onMounted, onBeforeUnmo
 defineOptions({ name: 'mdViewer' })
 import { i18n } from '@/i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { FolderOpened, Loading } from '@element-plus/icons-vue'
+import DocumentHome from '@/documents/DocumentHome.vue'
 import DocumentItemView from '@/documents/DocumentItemView.vue'
 import { createDocumentTab } from './documentPayload.mjs'
 import { createPendingDocumentTab, finalizeDocumentTab } from './documentTabs.mjs'
@@ -140,7 +67,6 @@ import { getAppCloseCoordinator } from '@/lifecycle/appCloseCoordinator.mjs'
 const tabs = ref([])
 const activeTabId = ref('')
 const itemViewRef = ref(null)
-const docTabsBarRef = ref(null)
 const seenPayloadKeys = new Map()
 const MAX_SEEN_PAYLOAD_KEYS = 200
 // 每个文档标签页的滚动位置记忆
@@ -264,67 +190,6 @@ function usesDocumentController(payload = {}) {
 // 防止 activeTabId watcher 在取消切换时重入
 let _watcherLock = false
 
-// 标签页拖拽排序
-const dragIndex = ref(-1)
-const dragOverIndex = ref(-1)
-const tabContextMenu = reactive({ visible: false, x: 0, y: 0, tabId: '' })
-
-function onTabDragStart(e, index) {
-  dragIndex.value = index
-  e.dataTransfer.effectAllowed = 'move'
-  e.dataTransfer.setData('text/plain', String(index))
-}
-
-function onTabDragOver(e, index) {
-  e.preventDefault()
-  e.dataTransfer.dropEffect = 'move'
-  dragOverIndex.value = index
-}
-
-function onTabDragLeave() {
-  dragOverIndex.value = -1
-}
-
-function onTabDragEnd() {
-  dragIndex.value = -1
-  dragOverIndex.value = -1
-}
-
-function onTabDrop(e, toIndex) {
-  e.preventDefault()
-  const fromIndex = dragIndex.value
-  dragIndex.value = -1
-  dragOverIndex.value = -1
-  if (fromIndex < 0 || fromIndex === toIndex) return
-  reorderTabs(fromIndex, toIndex)
-}
-
-function onTabsWheel(event) {
-  const el = docTabsBarRef.value
-  if (!el || el.scrollWidth <= el.clientWidth || !event.deltaY) return
-  event.preventDefault()
-  el.scrollLeft += event.deltaY
-}
-
-function openTabContextMenu(event, tabId) {
-  activeTabId.value = tabId
-  tabContextMenu.visible = true
-  tabContextMenu.tabId = tabId
-  tabContextMenu.x = Math.min(event.clientX, window.innerWidth - 176)
-  tabContextMenu.y = Math.min(event.clientY, window.innerHeight - 116)
-}
-
-function closeTabContextMenu() {
-  tabContextMenu.visible = false
-  tabContextMenu.tabId = ''
-}
-
-function onDocumentPointerDown(event) {
-  if (!tabContextMenu.visible) return
-  if (event.target?.closest?.('.doc-tab-context-menu')) return
-  closeTabContextMenu()
-}
-
 async function closeTabs(tabIds) {
   for (const id of tabIds) {
     if (!tabs.value.some(tab => tab.id === id)) continue
@@ -332,49 +197,6 @@ async function closeTabs(tabIds) {
     // A canceled dirty-document confirmation keeps the tab open. Stop so a
     // bulk close cannot unexpectedly continue with later tabs.
     if (tabs.value.some(tab => tab.id === id)) break
-  }
-}
-
-async function closeContextTab() {
-  const { tabId } = tabContextMenu
-  closeTabContextMenu()
-  if (tabId) await closeTabs([tabId])
-}
-
-async function closeOtherTabs() {
-  const { tabId } = tabContextMenu
-  closeTabContextMenu()
-  await closeTabs(tabs.value.filter(tab => tab.id !== tabId).map(tab => tab.id))
-}
-
-async function closeAllTabs() {
-  closeTabContextMenu()
-  await closeTabs(tabs.value.map(tab => tab.id))
-}
-
-// 键盘导航 — Left/Right 箭头切换标签页，Home/End 跳到首/尾
-function onTabKeydown(e, idx) {
-  let targetIdx = -1
-  if (e.key === 'ArrowLeft') {
-    e.preventDefault()
-    targetIdx = idx > 0 ? idx - 1 : tabs.value.length - 1
-  } else if (e.key === 'ArrowRight') {
-    e.preventDefault()
-    targetIdx = idx < tabs.value.length - 1 ? idx + 1 : 0
-  } else if (e.key === 'Home') {
-    e.preventDefault()
-    targetIdx = 0
-  } else if (e.key === 'End') {
-    e.preventDefault()
-    targetIdx = tabs.value.length - 1
-  }
-  if (targetIdx >= 0 && tabs.value[targetIdx]) {
-    activeTabId.value = tabs.value[targetIdx].id
-    // 聚焦新标签页以便继续键盘导航
-    nextTick(() => {
-      const tabEl = document.querySelector('.doc-tab[aria-selected="true"]')
-      if (tabEl) tabEl.focus()
-    })
   }
 }
 
@@ -414,24 +236,6 @@ const currentTab = computed(() => tabs.value.find(tab => tab.id === activeTabId.
 function getCurrentDocumentTabScrollOwner(tab) {
   return getDocumentTabScrollOwner(tab, getCurrentEditMode(tab?.id))
 }
-const modeSegmentButtons = computed(() => {
-  const viewerType = currentTab.value?.viewerType
-  if (viewerType === 'markdown') {
-    return [
-      { mode: EDIT_MODE.PREVIEW_ONLY, label: 'doc.preview' },
-      { mode: EDIT_MODE.EDIT_ONLY, label: 'doc.edit' },
-      { mode: EDIT_MODE.SPLIT, label: 'doc.split' },
-    ]
-  }
-  if (viewerType === 'html') {
-    // HTML 源码优先；预览是独立完整页面，不提供低价值的内嵌分屏。
-    return [
-      { mode: EDIT_MODE.EDIT_ONLY, label: 'doc.source' },
-      { mode: EDIT_MODE.PREVIEW_ONLY, label: 'doc.preview' },
-    ]
-  }
-  return []
-})
 const currentContextDir = computed(() => {
   const filePath = currentTab.value?.filePath || ''
   if (!filePath || typeof window === 'undefined' || !window.electronAPI?.pathDirname) return ''
@@ -1050,7 +854,6 @@ onMounted(async () => {
   window.electronAPI?.onMdContent?.(enqueuePayload)
   // Ctrl+Tab 全局快捷键（文档级监听，不依赖 div 获得焦点）
   document.addEventListener('keydown', onDocGlobalKeydown)
-  document.addEventListener('pointerdown', onDocumentPointerDown)
   await drainPendingPayloads()
   // 恢复上次打开的文档 tabs（在 drainPendingPayloads 之后，避免重复）
   await restoreDocTabs()
@@ -1058,7 +861,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocGlobalKeydown)
-  document.removeEventListener('pointerdown', onDocumentPointerDown)
   saveCurrentTabScroll(activeTabId.value)
   persistDocTabs()
   clearTimeout(_persistTimer)
@@ -1170,299 +972,6 @@ defineExpose({ createWorkbenchAdapter })
   background: var(--cc-bg, radial-gradient(circle at top left, #f8fbff 0%, #ffffff 42%));
 }
 
-.doc-toolbar {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 16px;
-  padding: 10px 18px;
-  border-bottom: 1px solid var(--doc-line);
-  background: var(--cc-bg-elevated, rgba(255, 255, 255, 0.92));
-  backdrop-filter: blur(12px);
-  flex-shrink: 0;
-  -webkit-app-region: drag;
-}
-
-.doc-toolbar-left,
-.doc-toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.doc-toolbar-right {
-  margin-left: auto;
-}
-
-/* no-drag: toolbar buttons (el-button needs :deep() in scoped style) */
-.doc-toolbar-left :deep(.el-button) {
-  -webkit-app-region: no-drag;
-}
-
-/* 工具栏通用按钮 */
-.toolbar-btn {
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--doc-line, #d4deea);
-  border-radius: 8px;
-  background: var(--doc-paper, #f8fafc);
-  color: var(--doc-text, #334155);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.15s;
-  white-space: nowrap;
-  -webkit-app-region: no-drag;
-}
-
-.toolbar-btn:hover {
-  border-color: var(--doc-accent, #2563eb);
-  background: var(--cc-primary-bg, #eff6ff);
-  color: var(--doc-accent, #1d4ed8);
-}
-
-.toolbar-btn.is-active {
-  border-color: var(--doc-accent, #2563eb);
-  background: var(--doc-accent, #2563eb);
-  color: #ffffff;
-}
-
-/* 分段控制器：预览/编辑/分屏 */
-.toolbar-segment {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--doc-line, #d4deea);
-  border-radius: 8px;
-  overflow: hidden;
-  -webkit-app-region: no-drag;
-}
-
-.toolbar-segment-btn {
-  height: 30px;
-  padding: 0 12px;
-  border: none;
-  border-right: 1px solid var(--doc-line, #d4deea);
-  background: var(--doc-paper, #f8fafc);
-  color: var(--doc-muted, #64748b);
-  font-size: 13px;
-  cursor: pointer;
-  transition: all 0.15s;
-  white-space: nowrap;
-}
-
-.toolbar-segment-btn:last-child {
-  border-right: none;
-}
-
-.toolbar-segment-btn:hover:not(.is-active) {
-  background: var(--cc-primary-bg, #eff6ff);
-  color: var(--doc-accent, #2563eb);
-}
-
-.toolbar-segment-btn.is-active {
-  background: var(--doc-accent, #2563eb);
-  color: #ffffff;
-}
-
-.toolbar-btn-save.is-dirty {
-  border-color: var(--doc-accent, #f59e0b);
-  background: var(--doc-accent, #fef3c7);
-  color: #92400e;
-}
-
-.toolbar-btn-save.is-dirty:hover {
-  background: #fde68a;
-}
-
-.toolbar-btn-save:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.doc-type {
-  flex-shrink: 0;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: var(--cc-primary-bg, #eff6ff);
-  color: var(--cc-primary, #1d4ed8);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.doc-path {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--doc-muted);
-  font-family: 'Cascadia Code', Consolas, monospace;
-  font-size: 12px;
-}
-
-/* 自定义标签栏（替代 el-tabs）支持拖拽排序 */
-.doc-tabs-bar {
-  position: relative;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  background: var(--cc-bg-secondary, rgba(255, 255, 255, 0.88));
-  border-bottom: 1px solid var(--doc-line);
-  padding: 0 12px;
-  min-height: 44px;
-  height: 44px;
-  overflow-x: auto;
-  -webkit-app-region: drag;
-  overflow-y: hidden;
-  user-select: none;
-  scrollbar-gutter: stable;
-}
-
-.doc-tabs-bar::-webkit-scrollbar { height: 8px; }
-.doc-tabs-bar::-webkit-scrollbar-track { background: var(--cc-bg-tertiary, transparent); }
-.doc-tabs-bar::-webkit-scrollbar-thumb {
-  background: var(--cc-border-strong, #64748b);
-  border-radius: 999px;
-}
-.doc-tabs-bar::-webkit-scrollbar-thumb:hover { background: var(--doc-accent); }
-
-.doc-tabs {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  min-width: max-content;
-  padding-right: var(--mc-window-controls-width, 138px);
-}
-
-.doc-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 8px 0 12px;
-  border-right: 1px solid var(--doc-line);
-  background: var(--doc-paper);
-  color: var(--doc-muted);
-  cursor: pointer;
-  user-select: none;
-  -webkit-app-region: no-drag;
-  white-space: nowrap;
-  min-width: 112px;
-  max-width: 200px;
-  flex: 0 0 auto;
-  box-sizing: border-box;
-  transition: background 0.12s, color 0.12s;
-}
-
-.doc-tab:hover {
-  background: var(--cc-bg-hover, rgba(0, 0, 0, 0.04));
-  color: var(--doc-text);
-}
-
-.doc-tab.active {
-  background: var(--doc-bg);
-  color: var(--doc-accent);
-  font-weight: 600;
-  border-bottom: 2px solid var(--doc-accent);
-  position: relative;
-  z-index: 1;
-}
-
-.doc-tab.dragging {
-  opacity: 0.45;
-}
-
-.doc-tab.drag-over {
-  border-left: 2px solid var(--doc-accent);
-  background: var(--cc-primary-bg, rgba(37, 99, 235, 0.08));
-}
-
-.doc-tab-close {
-  width: 18px;
-  height: 18px;
-  border-radius: 3px;
-  border: none;
-  background: transparent;
-  color: var(--doc-muted);
-  cursor: pointer;
-  display: inline-flex;
-  -webkit-app-region: no-drag;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  font-size: 14px;
-  line-height: 1;
-  transition: background 0.12s, color 0.12s;
-}
-
-.doc-tab:hover .doc-tab-close {
-  color: var(--doc-text);
-}
-
-.doc-tab-close:hover {
-  background: var(--cc-bg-hover, rgba(0, 0, 0, 0.08));
-  color: var(--doc-accent);
-}
-
-.doc-tab-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: 156px;
-  overflow: hidden;
-}
-
-.doc-tab-text {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.doc-tab-context-menu {
-  position: fixed;
-  z-index: 10001;
-  width: 164px;
-  padding: 4px;
-  background: var(--cc-bg-elevated, #252525);
-  border: 1px solid var(--cc-border-strong, #3a3a3a);
-  border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-}
-
-.doc-tab-context-menu button {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--doc-text);
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-}
-
-.doc-tab-context-menu button:hover:not(:disabled) {
-  background: var(--cc-bg-hover, rgba(255, 255, 255, 0.08));
-}
-
-.doc-tab-context-menu button:disabled {
-  color: var(--doc-muted);
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.doc-tab-loading {
-  animation: doc-spin 0.9s linear infinite;
-}
-
 .doc-empty {
   flex: 1;
   display: flex;
@@ -1472,18 +981,5 @@ defineExpose({ createWorkbenchAdapter })
 
 .doc-empty :deep(.el-empty__description p) {
   color: var(--doc-muted);
-}
-
-@media (max-width: 768px) {
-  .doc-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-}
-
-@keyframes doc-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 </style>
