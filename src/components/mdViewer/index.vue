@@ -96,31 +96,19 @@
       </div>
     </Teleport>
 
-    <div v-if="currentTab" ref="docBodyRef" class="doc-body" :class="{
-        'is-loading': currentTab.isLoading,
-        'is-editor': currentTab && isEditableFile(currentTab) && (
-          currentTab.viewerType === 'code' ||
-          (tabEditModes[currentTab.id] || EDIT_MODE.PREVIEW_ONLY) !== EDIT_MODE.PREVIEW_ONLY
-        ),
-      }">
-      <component
-        ref="viewerRef"
-        :is="currentViewer"
-        :key="currentViewerKey"
-        v-bind="currentViewerProps"
-        @openExternal="confirmOpenExternal(currentTab)"
-        @update:editorText="onEditorChange(activeTabId, $event)"
-        @update:dirty="(dirty) => { if (!dirty) markClean(activeTabId, currentTab?.text || '') }"
-        @update:modelValue="onEditorChange(activeTabId, $event)"
-      />
-      <div v-if="currentTab.isLoading" class="doc-loading-mask">
-        <div class="doc-loading-card">
-          <el-icon class="doc-loading-icon"><Loading /></el-icon>
-          <div class="doc-loading-title">{{ $t('doc.opening') }}</div>
-          <div class="doc-loading-desc">{{ $t('doc.openingDesc') }}</div>
-        </div>
-      </div>
-    </div>
+    <!-- 单文档内容区：viewer 选择/编辑 props/加载遮罩全部内聚在 DocumentItemView -->
+    <DocumentItemView
+      v-if="currentTab"
+      ref="itemViewRef"
+      :tab="currentTab"
+      :edit-state="editStates[activeTabId]"
+      :edit-mode="getCurrentEditMode(activeTabId)"
+      :edit-mode-raw="tabEditModes[activeTabId] || ''"
+      :reload-revision="tabReloadRevisions[activeTabId] || 0"
+      @open-external="confirmOpenExternal"
+      @editor-change="onEditorChange(activeTabId, $event)"
+      @update:dirty="onViewerDirtyUpdate"
+    />
 
     <el-empty
       v-else
@@ -137,11 +125,7 @@ defineOptions({ name: 'mdViewer' })
 import { i18n } from '@/i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { FolderOpened, Loading } from '@element-plus/icons-vue'
-import MarkdownViewer from './viewers/MarkdownViewer.vue'
-import CodeTextViewer from './viewers/CodeTextViewer.vue'
-import HtmlViewer from './viewers/HtmlViewer.vue'
-import PdfViewer from './viewers/PdfViewer.vue'
-import UnsupportedViewer from './viewers/UnsupportedViewer.vue'
+import DocumentItemView from '@/documents/DocumentItemView.vue'
 import { createDocumentTab } from './documentPayload.mjs'
 import { createPendingDocumentTab, finalizeDocumentTab } from './documentTabs.mjs'
 import { serializeDocTabs, migrateDocTabsPayload } from './documentTabsPersistence.mjs'
@@ -153,19 +137,10 @@ import { createDocumentElectronAdapter } from '@/documents/documentElectronAdapt
 import { createDocumentWorkbenchAdapter } from '@/documents/documentWorkbenchAdapter.mjs'
 import { getAppCloseCoordinator } from '@/lifecycle/appCloseCoordinator.mjs'
 
-const VIEWER_MAP = {
-  markdown: MarkdownViewer,
-  code: CodeTextViewer,
-  html: HtmlViewer,
-  pdf: PdfViewer,
-  unsupported: UnsupportedViewer,
-}
-
 const tabs = ref([])
 const activeTabId = ref('')
-const docBodyRef = ref(null)
+const itemViewRef = ref(null)
 const docTabsBarRef = ref(null)
-const viewerRef = ref(null)
 const seenPayloadKeys = new Map()
 const MAX_SEEN_PAYLOAD_KEYS = 200
 // 每个文档标签页的滚动位置记忆
@@ -436,7 +411,6 @@ function reorderTabs(fromIndex, toIndex) {
 }
 
 const currentTab = computed(() => tabs.value.find(tab => tab.id === activeTabId.value) || null)
-const currentViewer = computed(() => VIEWER_MAP[currentTab.value?.viewerType || 'unsupported'] || UnsupportedViewer)
 function getCurrentDocumentTabScrollOwner(tab) {
   return getDocumentTabScrollOwner(tab, getCurrentEditMode(tab?.id))
 }
@@ -457,36 +431,6 @@ const modeSegmentButtons = computed(() => {
     ]
   }
   return []
-})
-const currentViewerKey = computed(() => {
-  const tab = currentTab.value
-  if (!tab) return ''
-  const mode = tabEditModes[tab.id] || ''
-  const editable = editStates[tab.id] ? 'edit' : ''
-  const reload = tabReloadRevisions[tab.id] || 0
-  return `${tab.id}:${tab.viewerType}:${tab.filePath || tab.name}:${editable}:${mode}:${reload}`
-})
-const currentViewerProps = computed(() => {
-  const tab = currentTab.value
-  if (!tab) return {}
-  const editable = isEditableFile(tab)
-  const mode = editable && (tab.viewerType === 'markdown' || tab.viewerType === 'html')
-    ? getCurrentEditMode(tab.id)
-    : EDIT_MODE.PREVIEW_ONLY
-  const state = editStates[tab.id]
-  return {
-    text: tab.text,
-    binary: tab.binary,
-    filePath: tab.filePath,
-    name: tab.name,
-    ext: tab.ext,
-    isLoading: tab.isLoading,
-    // 编辑相关
-    editMode: mode,
-    isEditable: editable,
-    editorText: state?.text ?? tab.text,
-    dirty: Boolean(state?.isDirty),
-  }
 })
 const currentContextDir = computed(() => {
   const filePath = currentTab.value?.filePath || ''
@@ -684,7 +628,7 @@ async function restoreDocTabs() {
           }
         } finally {
           _restoring = false
-          // 恢复完成后延迟恢复滚动（等待 DOM 渲染 docBodyRef）
+          // 恢复完成后延迟恢复滚动（等待 DOM 渲染 itemViewRef）
           if (activeTabId.value) {
             nextTick(() => restoreDocTabScroll(activeTabId.value))
           }
@@ -758,10 +702,10 @@ function restoreDocTabScroll(tabId) {
         const activeTab = tabs.value.find(item => item.id === tabId)
         if (activeTabId.value !== tabId || getCurrentDocumentTabScrollOwner(activeTab) !== scrollOwner) return
         if (scrollOwner === 'code-viewer') {
-          viewerRef.value?.setScrollTop?.(saved)
+          itemViewRef.value?.setViewerScrollTop?.(saved)
           return
         }
-        const el = docBodyRef.value
+        const el = itemViewRef.value?.getBodyElement?.()
         if (!el) return
         const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
         el.scrollTop = Math.min(saved, maxScroll)
@@ -777,11 +721,11 @@ function saveCurrentTabScroll(tabId) {
   const scrollOwner = getCurrentDocumentTabScrollOwner(tab)
   if (!scrollOwner) return
   if (scrollOwner === 'code-viewer') {
-    const top = viewerRef.value?.getScrollTop?.()
+    const top = itemViewRef.value?.getViewerScrollTop?.()
     if (Number.isFinite(top) && top >= 0) tabScrollTops.set(tabId, top)
     return
   }
-  const body = docBodyRef.value
+  const body = itemViewRef.value?.getBodyElement?.()
   if (!body) return
   const top = body.scrollTop
   // keep-alive 切出后 DOM 已销毁（scrollHeight=0），不要覆盖已有的正确值
@@ -997,6 +941,11 @@ function markClean(tabId, savedText) {
   state.isDirty = false
   const tab = tabs.value.find(t => t.id === tabId)
   if (tab) tab.text = savedText
+}
+
+// viewer 自报 dirty 回落（如编辑器内部重置）：只处理变干净的方向
+function onViewerDirtyUpdate(dirty) {
+  if (!dirty) markClean(activeTabId.value, currentTab.value?.text || '')
 }
 
 function setEditMode(tabId, mode) {
@@ -1510,76 +1459,8 @@ defineExpose({ createWorkbenchAdapter })
   opacity: 0.5;
 }
 
-.doc-tab-loading,
-.doc-loading-icon {
+.doc-tab-loading {
   animation: doc-spin 0.9s linear infinite;
-}
-
-.doc-body {
-  position: relative;
-  flex: 1;
-  overflow-y: auto;
-  padding: 28px 24px 40px;
-  max-width: 1200px;
-  margin: 0 auto;
-  width: 100%;
-  box-sizing: border-box;
-  color: var(--doc-text);
-  background: var(--doc-paper);
-}
-
-/* 编辑器模式：撑满 + 隐藏外层滚动（编辑器自行管理滚动） */
-.doc-body.is-editor {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 0;
-  max-width: none;
-}
-
-.doc-body.is-editor > :deep(*) {
-  flex: 1;
-  min-height: 0;
-}
-
-.doc-loading-mask {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: var(--cc-bg-overlay, rgba(255, 255, 255, 0.78));
-  backdrop-filter: blur(4px);
-}
-
-.doc-loading-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  min-width: 280px;
-  padding: 22px 24px;
-  border: 1px solid var(--cc-border-light, #dbe4f0);
-  border-radius: 18px;
-  background: var(--cc-bg-elevated, rgba(255, 255, 255, 0.94));
-  box-shadow: 0 24px 40px var(--cc-bg-overlay, rgba(15, 23, 42, 0.08));
-}
-
-.doc-loading-icon {
-  font-size: 22px;
-  color: var(--cc-primary, #2563eb);
-}
-
-.doc-loading-title {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--cc-text, #0f172a);
-}
-
-.doc-loading-desc {
-  font-size: 12px;
-  color: var(--cc-text-dim, #64748b);
 }
 
 .doc-empty {
@@ -1597,11 +1478,6 @@ defineExpose({ createWorkbenchAdapter })
   .doc-toolbar {
     flex-direction: column;
     align-items: stretch;
-  }
-
-  .doc-body {
-    margin: 0;
-    padding: 18px 14px 28px;
   }
 }
 

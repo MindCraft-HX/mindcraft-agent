@@ -54,8 +54,8 @@ test('HtmlViewer keeps an empty dirty draft instead of falling back to the file 
   // 否则 remount 恢复原文、保存却写出空文件（显示与落盘不一致）。
   assert.ok(viewer.includes('props.dirty ? props.editorText'), 'dirty draft (even empty) must be authoritative')
   assert.ok(viewer.includes('!props.dirty && draft.value'), 'async-load refill must not clobber a dirty draft')
-  const host = fs.readFileSync(path.join(root, 'src/components/mdViewer/index.vue'), 'utf8')
-  assert.ok(host.includes('dirty: Boolean(state?.isDirty)'), 'mdViewer must pass the dirty flag down to viewers')
+  const host = fs.readFileSync(path.join(root, 'src/documents/DocumentItemView.vue'), 'utf8')
+  assert.ok(host.includes('dirty: Boolean(state?.isDirty)'), 'DocumentItemView must pass the dirty flag down to viewers')
 })
 
 test('mdViewer exposes a source-labeled mode segment for html tabs', () => {
