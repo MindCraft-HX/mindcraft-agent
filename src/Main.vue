@@ -211,7 +211,7 @@ import { SharedSettings, useClaudeThemeStore } from '@mindcraft/agent';
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue';
 import { storeToRefs } from 'pinia';
 import { usePluginStore } from '@/stores/pluginStore';
-import { createLegacyNavigationAdapter, createIntentDispatcher, documentPayloadToIntent } from '@/workbench/navigationIntent.mjs';
+import { createLegacyNavigationAdapter, createIntentDispatcher, createIntentQueue, documentPayloadToIntent } from '@/workbench/navigationIntent.mjs';
 import { getAppCloseCoordinator } from '@/lifecycle/appCloseCoordinator.mjs';
 
 // CloseCoordinator 桥接：主 workbench renderer 存活期间消费 main 的
@@ -279,13 +279,22 @@ function openPlugin(pluginId) {
   router.push(`/main/plugin/${pluginId}`)
 }
 
-// 监听主进程 push 的文档打开请求（agent 消息点文档链接时触发）
+// 监听主进程 push 的文档打开请求（agent 消息点文档链接时触发）。
+// push 的 intent 先入队：requestId 幂等窗口 + TTL 驱逐（main 每次
+// openMdInMain 生成新 requestId，合法重复点击不会被误去重）；当前 router
+// 始终就绪故 push 后立即 drain，Phase 3 导航协调器接管 ready/drain 时
+// 替换为按就绪信号 drain（设计 4.4）。
+const pushedIntentQueue = createIntentQueue({ limit: 20 })
 let disposeOpenMdViewer = null
 onMounted(async () => {
   disposeOpenMdViewer = window.electronAPI?.onOpenMdViewer?.((payload) => {
     const intent = documentPayloadToIntent(payload)
     if (intent) {
-      void navigationAdapter.dispatch(intent)
+      if (pushedIntentQueue.push(intent)) {
+        for (const queued of pushedIntentQueue.drain()) {
+          void navigationAdapter.dispatch(queued)
+        }
+      }
       return
     }
     // Keep the legacy notification usable for callers that do not carry a

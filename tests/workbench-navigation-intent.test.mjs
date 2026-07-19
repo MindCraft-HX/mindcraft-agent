@@ -137,3 +137,38 @@ test('intent dispatcher centralizes requestId generation and source labeling', (
 
   assert.throws(() => createIntentDispatcher({}), /adapter\.dispatch is required/)
 })
+
+test('queue evicts expired pending intents and seen records past the TTL window', () => {
+  let clock = 1_000
+  const queue = createIntentQueue({ limit: 10, ttlMs: 60_000, now: () => clock })
+  assert.equal(queue.push({ requestId: 'old', type: 'focus-agent' }), true)
+  clock += 61_000
+  // 过期 pending 在 push 时被驱逐；旧 requestId 的去重窗口同样过期，可再入队
+  assert.equal(queue.push({ requestId: 'old', type: 'focus-agent' }), true)
+  assert.equal(queue.push({ requestId: 'fresh', type: 'focus-chat' }), true)
+  assert.equal(queue.size, 2)
+  assert.deepEqual(queue.drain().map(intent => intent.requestId), ['old', 'fresh'])
+  // drain 后 seen 仍保留（窗口内幂等）；越过窗口后过期
+  clock += 61_000
+  assert.equal(queue.push({ requestId: 'fresh', type: 'focus-chat' }), true)
+})
+
+test('queue deduplicates by requestId inside the TTL window only', () => {
+  let clock = 0
+  const queue = createIntentQueue({ ttlMs: 100, now: () => clock })
+  assert.equal(queue.push({ requestId: 'a', type: 'focus-agent' }), true)
+  clock += 50
+  assert.equal(queue.push({ requestId: 'a', type: 'focus-agent' }), false)
+  clock += 100
+  assert.equal(queue.push({ requestId: 'a', type: 'focus-agent' }), true)
+  assert.equal(queue.size, 1)
+})
+
+test('Main.vue routes pushed document intents through the intent queue', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const source = readFileSync(resolve(process.cwd(), 'src/Main.vue'), 'utf8')
+  assert.ok(source.includes('createIntentQueue'), 'Main.vue must import the intent queue')
+  assert.ok(source.includes('pushedIntentQueue.push(intent)'), 'pushed intents must enter the queue for idempotency')
+  assert.ok(source.includes('pushedIntentQueue.drain()'), 'pushed intents must be drained through the queue')
+})

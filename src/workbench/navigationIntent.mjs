@@ -32,22 +32,40 @@ export function normalizeWorkbenchIntent(raw) {
   return intent
 }
 
-export function createIntentQueue({ limit = 20 } = {}) {
-  const pending = []
-  const seen = new Set()
+/**
+ * Renderer 侧 pending intent 队列：requestId 幂等去重 + 上限 + TTL 驱逐。
+ * TTL 与 main mdRouting PAYLOAD_TTL_MS（60s）对齐：同一 requestId 只在
+ * TTL 窗口内去重，过期后视为新 intent；pending 项与 seen 记录同步过期，
+ * seen 不会随运行时间无界增长。
+ */
+export function createIntentQueue({ limit = 20, ttlMs = 60_000, now = () => Date.now() } = {}) {
+  let pending = []
+  const seen = new Map()
   const max = Math.max(1, Math.min(100, Number(limit) || 20))
+  const ttl = Math.max(1, Number(ttlMs) || 60_000)
+
+  function evictExpired() {
+    const cutoff = now() - ttl
+    pending = pending.filter(entry => entry.enqueuedAt >= cutoff)
+    for (const [requestId, firstSeenAt] of seen) {
+      if (firstSeenAt < cutoff) seen.delete(requestId)
+    }
+  }
 
   return {
     push(raw) {
       const intent = normalizeWorkbenchIntent(raw)
-      if (!intent || seen.has(intent.requestId)) return false
-      seen.add(intent.requestId)
-      pending.push(intent)
+      if (!intent) return false
+      evictExpired()
+      if (seen.has(intent.requestId)) return false
+      seen.set(intent.requestId, now())
+      pending.push({ intent, enqueuedAt: now() })
       if (pending.length > max) pending.shift()
       return true
     },
     drain() {
-      const intents = pending.splice(0, pending.length)
+      evictExpired()
+      const intents = pending.splice(0, pending.length).map(entry => entry.intent)
       return intents
     },
     clear() {
@@ -55,6 +73,7 @@ export function createIntentQueue({ limit = 20 } = {}) {
       seen.clear()
     },
     get size() {
+      evictExpired()
       return pending.length
     },
   }
