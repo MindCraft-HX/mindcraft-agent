@@ -36,7 +36,8 @@ export function createDocumentController({ readDocument, writeDocument } = {}) {
       title: document.title,
       status: document.status,
       dirty: document.draftText !== document.baseText,
-      conflict: document.status === 'conflict',
+      conflict: document.status === 'conflict' || document.status === 'alias-conflict',
+      aliasConflictWith: document.aliasConflictWith || null,
     }))
   }
 
@@ -50,6 +51,7 @@ export function createDocumentController({ readDocument, writeDocument } = {}) {
       baseText: document.baseText,
       draftText: document.draftText,
       error: document.error || '',
+      aliasConflictWith: document.aliasConflictWith || null,
     }) : null
   }
 
@@ -57,10 +59,53 @@ export function createDocumentController({ readDocument, writeDocument } = {}) {
     return aliases.get(key) || key
   }
 
+  function isDirty(document) {
+    return document.draftText !== document.baseText
+  }
+
+  /**
+   * Explicit alias-conflict (design 4.1): history or a race produced two dirty
+   * drafts for what is now one resource (symlink retarget, junction swap). The
+   * pair is flagged and neither draft may silently overwrite the other; the
+   * alias keeps its previous target instead of being stolen. Resolution is
+   * explicit: discard or close one side, which lifts the flag on both.
+   */
+  function enterAliasConflict(left, right) {
+    left.status = 'alias-conflict'
+    right.status = 'alias-conflict'
+    left.aliasConflictWith = right.identity.canonicalDocumentKey
+    right.aliasConflictWith = left.identity.canonicalDocumentKey
+  }
+
+  function clearAliasConflict(document) {
+    const peerKey = document.aliasConflictWith
+    document.aliasConflictWith = null
+    if (document.status === 'alias-conflict') document.status = 'ready'
+    const peer = peerKey ? documents.get(peerKey) : null
+    if (peer && peer.aliasConflictWith === document.identity.canonicalDocumentKey) {
+      peer.aliasConflictWith = null
+      if (peer.status === 'alias-conflict') peer.status = 'ready'
+    }
+  }
+
   function upsertIdentity(rawIdentity, { title = '' } = {}) {
     const identity = normalizeDocumentIdentity(rawIdentity)
     if (!identity) return null
-    aliases.set(identity.lexicalDocumentKey, identity.canonicalDocumentKey)
+    const previousCanonical = aliases.get(identity.lexicalDocumentKey)
+    let conflictPair = null
+    if (previousCanonical && previousCanonical !== identity.canonicalDocumentKey) {
+      const previousDocument = documents.get(previousCanonical)
+      const nextDocument = documents.get(identity.canonicalDocumentKey)
+      // Only two dirty drafts make an alias-conflict. A single dirty side
+      // follows file-system truth: the alias remaps and the dirty draft stays
+      // addressable under its own canonical key.
+      if (previousDocument && isDirty(previousDocument) && nextDocument && isDirty(nextDocument)) {
+        conflictPair = [previousDocument, nextDocument]
+      }
+    }
+    if (!conflictPair) {
+      aliases.set(identity.lexicalDocumentKey, identity.canonicalDocumentKey)
+    }
     let document = documents.get(identity.canonicalDocumentKey)
     if (!document) {
       document = {
@@ -72,12 +117,14 @@ export function createDocumentController({ readDocument, writeDocument } = {}) {
         status: 'loading',
         error: '',
         requestEpoch: 0,
+        aliasConflictWith: null,
       }
       documents.set(identity.canonicalDocumentKey, document)
     } else {
       document.identity = identity
       if (title) document.title = title
     }
+    if (conflictPair) enterAliasConflict(conflictPair[0], conflictPair[1])
     return document
   }
 
@@ -85,7 +132,9 @@ export function createDocumentController({ readDocument, writeDocument } = {}) {
     const document = upsertIdentity(rawIdentity, options)
     if (!document) return { ok: false, reason: 'invalid-identity' }
     const epoch = ++document.requestEpoch
-    document.status = document.baseText || document.draftText ? 'ready' : 'loading'
+    if (!document.aliasConflictWith) {
+      document.status = document.baseText || document.draftText ? 'ready' : 'loading'
+    }
     document.error = ''
     emit()
     try {
@@ -99,10 +148,11 @@ export function createDocumentController({ readDocument, writeDocument } = {}) {
         return { ok: false, reason: document.error, itemId: document.itemId }
       }
       if (document.draftText !== document.baseText) {
-        document.status = 'conflict'
+        document.status = document.aliasConflictWith ? 'alias-conflict' : 'conflict'
         emit()
         return { ok: false, reason: 'dirty-reload-conflict', itemId: document.itemId }
       }
+      if (document.aliasConflictWith) clearAliasConflict(document)
       document.baseText = content.text
       document.draftText = content.text
       document.identity = { ...document.identity, signature: content.signature }
@@ -123,6 +173,7 @@ export function createDocumentController({ readDocument, writeDocument } = {}) {
     if (!document || typeof text !== 'string') return false
     document.draftText = text
     if (document.status === 'conflict' && text === document.baseText) document.status = 'ready'
+    if (document.aliasConflictWith && text === document.baseText) clearAliasConflict(document)
     emit()
     return true
   }
@@ -132,6 +183,7 @@ export function createDocumentController({ readDocument, writeDocument } = {}) {
     if (!document) return false
     document.draftText = document.baseText
     if (document.status === 'conflict') document.status = 'ready'
+    if (document.aliasConflictWith) clearAliasConflict(document)
     emit()
     return true
   }
@@ -139,6 +191,7 @@ export function createDocumentController({ readDocument, writeDocument } = {}) {
   async function save(key) {
     const document = documents.get(resolveAlias(key))
     if (!document) return { ok: false, reason: 'not-found' }
+    if (document.status === 'alias-conflict') return { ok: false, reason: 'alias-conflict' }
     if (document.status === 'conflict') return { ok: false, reason: 'conflict' }
     if (document.draftText === document.baseText) return { ok: true, unchanged: true }
     const epoch = ++document.requestEpoch
@@ -193,6 +246,7 @@ export function createDocumentController({ readDocument, writeDocument } = {}) {
         return { status: 'cancel' }
       }
     }
+    if (document.aliasConflictWith) clearAliasConflict(document)
     documents.delete(canonicalKey)
     for (const [alias, target] of aliases) if (target === canonicalKey) aliases.delete(alias)
     emit()

@@ -28,6 +28,7 @@ test('document workbench adapter projects metadata and delegates dirty close to 
     status: 'ready',
     dirty: true,
     conflict: false,
+    aliasConflictWith: null,
   })
   assert.equal(Object.hasOwn(snapshot[0], 'draftText'), false)
   assert.deepEqual(await adapter.requestClose(snapshot[0].itemId), { status: 'ready' })
