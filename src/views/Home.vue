@@ -299,18 +299,19 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
-import { useRouter } from 'vue-router'
 import { useClaudeThemeStore } from '@mindcraft/agent'
 import { useHomeData, formatNumber, formatTime } from '@/components/Home/useHomeData.js'
-import { createLegacyNavigationAdapter, createIntentDispatcher } from '@/workbench/navigationIntent.mjs'
+import { createIntentDispatcher } from '@/workbench/navigationIntent.mjs'
+import { getNavigationCoordinator } from '@/workbench/navigationCoordinatorInstance.mjs'
 
 const TokenChart = defineAsyncComponent(() => import('@/components/Home/TokenChart.vue'))
 
-const router = useRouter()
-// 首页入口统一走 typed navigation intent（设计 4.4），不直接操作路由/写 localStorage
+// 首页入口统一走 typed navigation intent（设计 4.4），共享导航协调器
+// （sidebar origin），不直接操作路由/写 localStorage
 const dispatchNavIntent = createIntentDispatcher({
-  adapter: createLegacyNavigationAdapter({ router }),
+  adapter: getNavigationCoordinator(),
   source: 'home',
+  origin: 'sidebar',
 })
 
 const openAgentHub = () => dispatchNavIntent({ type: 'focus-agent' })

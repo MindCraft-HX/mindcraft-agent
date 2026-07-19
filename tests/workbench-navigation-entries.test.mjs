@@ -16,7 +16,7 @@ const mainSource = fs.readFileSync(path.join(root, 'src/Main.vue'), 'utf8')
 const chatViewSource = fs.readFileSync(path.join(root, 'packages/agent/src/views/ChatView.vue'), 'utf8')
 
 test('Home entries dispatch typed intents instead of raw router.push', () => {
-  assert.ok(homeSource.includes('createLegacyNavigationAdapter'), 'Home must build intents via the navigation adapter')
+  assert.ok(homeSource.includes('getNavigationCoordinator'), 'Home must dispatch intents via the shared navigation coordinator')
   assert.ok(homeSource.includes("type: 'focus-chat'"), 'chat entries must dispatch focus-chat intents')
   assert.ok(homeSource.includes("type: 'focus-agent'"), 'project entries must dispatch focus-agent intents')
   assert.ok(homeSource.includes("type: 'open-document'"), 'docs entry must dispatch an open-document intent')

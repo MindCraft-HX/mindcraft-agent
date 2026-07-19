@@ -211,7 +211,8 @@ import { SharedSettings, useClaudeThemeStore } from '@mindcraft/agent';
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue';
 import { storeToRefs } from 'pinia';
 import { usePluginStore } from '@/stores/pluginStore';
-import { createLegacyNavigationAdapter, createIntentDispatcher, createIntentQueue, documentPayloadToIntent } from '@/workbench/navigationIntent.mjs';
+import { createIntentDispatcher, createIntentQueue, documentPayloadToIntent } from '@/workbench/navigationIntent.mjs';
+import { getNavigationCoordinator } from '@/workbench/navigationCoordinatorInstance.mjs';
 import { getAppCloseCoordinator } from '@/lifecycle/appCloseCoordinator.mjs';
 
 // CloseCoordinator 桥接：主 workbench renderer 存活期间消费 main 的
@@ -247,15 +248,17 @@ const closeWin = () => window.electronAPI?.close()
 
 const route = useRoute();
 const router = useRouter();
-// 文档打开等主进程 push 的 intent 自带 requestId，直接走 adapter；
-// 侧栏入口走 dispatcher 工厂统一生成 requestId 与 source。
-const navigationAdapter = createLegacyNavigationAdapter({ router });
+// 唯一导航协调器（设计 4.4）：每次事务分配单调 navigationEpoch 与 origin
+// （sidebar / external-route / workbench-projection），route 回声按登记
+// 归类，projection 不再触发 open/focus；requestId 幂等 + 重复导航短路。
+const navigationCoordinator = getNavigationCoordinator();
 
 // 侧栏入口统一走 typed navigation intent（设计 4.4）。
 // /main/home、/main/pluginMarket 与插件路由不是 workbench 业务面，保持直接路由。
 const dispatchNavIntent = createIntentDispatcher({
-  adapter: navigationAdapter,
+  adapter: navigationCoordinator,
   source: 'sidebar',
+  origin: 'sidebar',
 });
 const openAgentHub = () => dispatchNavIntent({ type: 'focus-agent' })
 const openChatHome = () => dispatchNavIntent({ type: 'focus-chat' })
@@ -282,29 +285,31 @@ function openPlugin(pluginId) {
 // 监听主进程 push 的文档打开请求（agent 消息点文档链接时触发）。
 // push 的 intent 先入队：requestId 幂等窗口 + TTL 驱逐（main 每次
 // openMdInMain 生成新 requestId，合法重复点击不会被误去重）；当前 router
-// 始终就绪故 push 后立即 drain，Phase 3 导航协调器接管 ready/drain 时
-// 替换为按就绪信号 drain（设计 4.4）。
+// 始终就绪故 push 后立即 drain，Phase 3 ready/drain 就绪信号接管时替换
+// drain 时机（设计 4.4 OPEN_WORKBENCH_ITEM + DRAIN_WORKBENCH_INTENTS）。
+// 主进程 push 属 external-route origin；协调器再做一次 requestId 幂等。
 const pushedIntentQueue = createIntentQueue({ limit: 20 })
 let disposeOpenMdViewer = null
+let legacyOpenSeq = 0
 onMounted(async () => {
   disposeOpenMdViewer = window.electronAPI?.onOpenMdViewer?.((payload) => {
     const intent = documentPayloadToIntent(payload)
     if (intent) {
       if (pushedIntentQueue.push(intent)) {
         for (const queued of pushedIntentQueue.drain()) {
-          void navigationAdapter.dispatch(queued)
+          void navigationCoordinator.dispatch(queued, { origin: 'external-route' })
         }
       }
       return
     }
     // Keep the legacy notification usable for callers that do not carry a
     // document payload (for example a plain "show documents" command).
-    void navigationAdapter.dispatch({
-      requestId: `route-${Date.now()}`,
+    void navigationCoordinator.dispatch({
+      requestId: `route-${Date.now()}-${++legacyOpenSeq}`,
       type: 'open-document',
       resourceId: 'legacy://document-viewer',
       source: 'legacy-open-md-viewer',
-    })
+    }, { origin: 'external-route' })
   })
   // 插件系统：加载已安装列表 + 监听主进程变更
   await pluginStore.loadInstalledPlugins()

@@ -80,6 +80,31 @@ export function createIntentQueue({ limit = 20, ttlMs = 60_000, now = () => Date
 }
 
 /**
+ * intent → 公开兼容路由（设计 4.4：route 只表达导航意图，不编码 group/item）。
+ * 独立导出供 navigation coordinator 在 dispatch 前解析目标 fullPath
+ * （pending 事务登记与 afterEach 回声归类都依赖它）。
+ */
+export function resolveIntentRoute(intent) {
+  if (!intent || typeof intent !== 'object') return null
+  if (intent.type === 'open-document') return { path: '/main/mdViewer' }
+  if (intent.type === 'focus-chat') {
+    const sessionId = intent.chatTarget?.sessionId
+    return sessionId ? { path: '/main/chat', query: { sessionId } } : { path: '/main/chat' }
+  }
+  if (intent.type === 'focus-agent') {
+    // Query keys mirror what CodeHub consumes (route.query.agent /
+    // projectId / chatId / sessionId).
+    const query = {}
+    if (intent.agentTarget?.agent) query.agent = intent.agentTarget.agent
+    if (intent.agentTarget?.projectId) query.projectId = intent.agentTarget.projectId
+    if (intent.agentTarget?.chatId) query.chatId = intent.agentTarget.chatId
+    if (intent.agentTarget?.sessionId) query.sessionId = intent.agentTarget.sessionId
+    return Object.keys(query).length ? { path: '/main/codeHub', query } : { path: '/main/codeHub' }
+  }
+  return null
+}
+
+/**
  * Adapts typed navigation intents to the currently routed UI.
  *
  * The adapter intentionally knows only route/query identities. Domain
@@ -88,30 +113,11 @@ export function createIntentQueue({ limit = 20, ttlMs = 60_000, now = () => Date
 export function createLegacyNavigationAdapter({ router } = {}) {
   if (!router || typeof router.push !== 'function') throw new Error('router.push is required')
 
-  function routeForIntent(intent) {
-    if (intent.type === 'open-document') return { path: '/main/mdViewer' }
-    if (intent.type === 'focus-chat') {
-      const sessionId = intent.chatTarget?.sessionId
-      return sessionId ? { path: '/main/chat', query: { sessionId } } : { path: '/main/chat' }
-    }
-    if (intent.type === 'focus-agent') {
-      // Query keys mirror what CodeHub consumes (route.query.agent /
-      // projectId / chatId / sessionId).
-      const query = {}
-      if (intent.agentTarget?.agent) query.agent = intent.agentTarget.agent
-      if (intent.agentTarget?.projectId) query.projectId = intent.agentTarget.projectId
-      if (intent.agentTarget?.chatId) query.chatId = intent.agentTarget.chatId
-      if (intent.agentTarget?.sessionId) query.sessionId = intent.agentTarget.sessionId
-      return Object.keys(query).length ? { path: '/main/codeHub', query } : { path: '/main/codeHub' }
-    }
-    return null
-  }
-
   return {
     dispatch(raw) {
       const intent = normalizeWorkbenchIntent(raw)
       if (!intent) return Promise.resolve({ accepted: false, reason: 'invalid-intent' })
-      const route = routeForIntent(intent)
+      const route = resolveIntentRoute(intent)
       if (!route) return Promise.resolve({ accepted: false, reason: 'unsupported-intent' })
       return Promise.resolve(router.push(route))
         .then(() => ({ accepted: true, requestId: intent.requestId, intent }))
@@ -126,7 +132,7 @@ export function createLegacyNavigationAdapter({ router } = {}) {
  * resourceId）。requestId 由 时间戳 + 实例内序号 组成，同一 dispatcher
  * 内单调唯一，queue 幂等去重可直接依赖。
  */
-export function createIntentDispatcher({ adapter, source } = {}) {
+export function createIntentDispatcher({ adapter, source, origin } = {}) {
   if (!adapter || typeof adapter.dispatch !== 'function') throw new Error('adapter.dispatch is required')
   const label = boundedString(source, 128) || 'unknown'
   let sequence = 0
@@ -135,7 +141,7 @@ export function createIntentDispatcher({ adapter, source } = {}) {
       requestId: `${label}-${Date.now()}-${++sequence}`,
       source: label,
       ...intent,
-    })
+    }, origin ? { origin } : undefined)
   }
 }
 
