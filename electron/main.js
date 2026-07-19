@@ -77,8 +77,12 @@ const { createCloseHandshake, shouldProceedWithQuit } = require('./workbench/clo
 const { createDocumentRepository } = require('./documents/documentRepository')
 const { registerDocumentIpc } = require('./documents/documentIpc')
 const { createDocumentWatchManager } = require('./documents/documentWatchManager')
+const { initWorkspaceAccess, registerOpenedWorkspace, isWorkspaceAuthorizedCwd } = require('./workbench/workspaceAccess')
 
 const windowRoles = createWindowRoleRegistry()
+// authorized workspace registry（B8/C4）：项目打开才登记，workspace 级通道
+// 按注册表鉴权。必须在 registerAgentIPCs 之前初始化（回调注入闭包引用）。
+initWorkspaceAccess()
 let nextWorkbenchWindowInstance = 0
 
 let initUrl = path.join(__dirname, "../dist/index.html")
@@ -441,7 +445,12 @@ app.whenReady().then(async () => {
     })
   })
 
-  registerAgentIPCs(ipcMain);
+  registerAgentIPCs(ipcMain, {
+    // 项目打开（agent 扫描通道）即登记 workspace 授权；git/未来 terminal
+    // 等 workspace 级通道按注册表鉴权（设计 4.x，B8/C4）。
+    onWorkspaceOpened: registerOpenedWorkspace,
+    isWorkspaceAuthorized: isWorkspaceAuthorizedCwd,
+  });
   ipcMain.handle(CORE_CHANNELS.OPEN_CLAUDE_WIN, () => {
     const agentWindow = openClaudeWin({ initUrl, env: NODE_ENV })
     if (agentWindow) windowRoles.registerWindow(agentWindow, WINDOW_ROLES.STANDALONE_AGENT)
@@ -456,7 +465,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('select-directory', async (event) => {
     const win = require('electron').BrowserWindow.fromWebContents(event.sender)
     const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
-    return result.canceled ? null : result.filePaths[0]
+    const selected = result.canceled ? null : result.filePaths[0]
+    // 原生对话框 = 用户手势授权：选中的目录直接登记为已打开项目
+    if (selected) registerOpenedWorkspace({ cwd: selected, source: 'select-directory' })
+    return selected
   })
 
   // 任务栏图标闪烁提醒
