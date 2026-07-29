@@ -254,6 +254,19 @@ test('openDocTabs migration barrier lives in a dedicated setting (R4)', () => {
   assert.match(docRuntime, /selectOpenDocTabsForMigration\(raw, migrationState\)/)
 })
 
+test('move-tab rejection is surfaced and the unfulfillable drop target is hidden (R8)', () => {
+  // 拖源是 primary 唯一 item 时搬空必被拒（primary-not-empty 不变式）：
+  // 不亮出注定无法落子的 secondary drop target
+  assert.match(shell, /primary\.itemIds\.length === 1 && primary\.itemIds\[0\] === itemId/)
+  // 拒绝不静默：onMoveTab 消费 moveTabCommand 的 status 并明确提示
+  assert.match(shell, /result\?\.status === 'rejected' && result\.reason === 'primary-not-empty'/)
+  assert.match(shell, /ElMessage\.warning\(i18n\.global\.t\('workbench\.primaryNotEmpty'\)\)/)
+  const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
+  const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
+  assert.match(zh, /"primaryNotEmpty"/)
+  assert.match(en, /"primaryNotEmpty"/)
+})
+
 test('Ctrl+W ignores key auto-repeat (R7)', () => {
   // 长按 Ctrl+W 的自动重复不得连关 tab：每次击键只关一个
   assert.match(shell, /if \(event\.repeat\) return/)

@@ -297,12 +297,25 @@ function draggedTabFor(groupId) {
 }
 
 // 单 group 拖 tab 时亮出空 secondary 作为分屏 drop target（拖入即分屏；
-// anchor 常驻 DOM，仅 v-show 切换不重建）
-const showSecondaryDropTarget = computed(() => !twoGroups.value && Boolean(tabDragState.value))
+// anchor 常驻 DOM，仅 v-show 切换不重建）。拖源是 primary 唯一 item 时
+// 搬空必被 moveTabCommand 拒绝（primary 不得为空的不变式）——不亮出注定
+// 无法落子的 drop target（评审 R8）
+const showSecondaryDropTarget = computed(() => {
+  if (twoGroups.value || !tabDragState.value) return false
+  const tab = tabDragState.value.tab
+  const itemId = tab?.kind === 'item' ? tab.itemId : tab?.kind === 'agent-project' ? AGENT_ITEM_ID : null
+  if (!itemId) return false
+  const primary = snapshot.value.layout.groups[0]
+  return !(primary.itemIds.length === 1 && primary.itemIds[0] === itemId)
+})
 
 function onMoveTab(tab, targetGroupId) {
   tabDragState.value = null
-  moveTabCommand({ tab, targetGroupId, store, layout: snapshot.value.layout })
+  const result = moveTabCommand({ tab, targetGroupId, store, layout: snapshot.value.layout })
+  // 拒绝不静默：primary 仅剩一个 item 时明确告知不能搬空（评审 R8）
+  if (result?.status === 'rejected' && result.reason === 'primary-not-empty') {
+    ElMessage.warning(i18n.global.t('workbench.primaryNotEmpty'))
+  }
 }
 
 // Ctrl+W 按当前组合 tab kind 路由（设计 729）：agent slot 关 CodeHub 当前
