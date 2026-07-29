@@ -174,3 +174,49 @@ test('非法 intent 拒绝；router.push 失败不触达 store', async () => {
   assert.equal(result.reason, 'redirect-denied')
   assert.deepEqual(calls.open, [])
 })
+
+test('openDocument 抛错 / chat activate 抛错：dispatch 归一为 accepted:false，不 reject（R5）', async () => {
+  const throwingDoc = createWorkbenchNavigationAdapter({
+    router: { async push() {} },
+    store: { getSnapshot: () => ({ layout: createDefaultLayout() }), open() {} },
+    openDocument: async () => { throw new Error('ipc-dead') },
+  })
+  const docResult = await throwingDoc.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))
+  assert.equal(docResult.accepted, false)
+  assert.equal(docResult.reason, 'ipc-dead')
+
+  const throwingChat = createWorkbenchNavigationAdapter({
+    router: { async push() {} },
+    store: { getSnapshot: () => ({ layout: createDefaultLayout() }), open() {} },
+    registry: {
+      resolveAdapter(itemId) {
+        if (itemId === CHAT_ITEM_ID) return { activate: async () => { throw new Error('session-gone') } }
+        return null
+      },
+    },
+  })
+  const chatResult = await throwingChat.dispatch(intent({ type: 'focus-chat', chatTarget: { sessionId: 's-1' } }))
+  assert.equal(chatResult.accepted, false)
+  assert.equal(chatResult.reason, 'session-gone')
+})
+
+test('booting 期间 dispatch 先等 store.boot()，再写布局（R5）', async () => {
+  const order = []
+  let booted = false
+  const store = {
+    async boot() {
+      order.push('boot')
+      await new Promise(resolve => setTimeout(resolve, 5))
+      booted = true
+    },
+    getSnapshot() { return { layout: createDefaultLayout() } },
+    open() {
+      order.push('open')
+      assert.equal(booted, true, 'store.open 必须发生在 boot 就绪之后')
+    },
+  }
+  const adapter = createWorkbenchNavigationAdapter({ router: { async push() {} }, store })
+  const result = await adapter.dispatch(intent({ type: 'focus-agent' }))
+  assert.equal(result.accepted, true)
+  assert.deepEqual(order, ['boot', 'open'])
+})

@@ -68,48 +68,58 @@ export function createWorkbenchNavigationAdapter({ router, store, registry, open
         return { accepted: false, requestId: intent.requestId, reason: error?.message || 'navigation-failed' }
       }
 
-      if (intent.type === 'focus-agent') {
-        const agentBlocked = openSingleton(AGENT_ITEM_ID, intent)
-        if (agentBlocked) {
-          return { accepted: false, requestId: intent.requestId, reason: agentBlocked }
-        }
-        const projectId = intent.agentTarget?.projectId
-        if (projectId) {
-          registry?.resolveAdapter(AGENT_ITEM_ID)
-            ?.activate({ projectId, agentTarget: intent.agentTarget })
-        }
-        return { accepted: true, requestId: intent.requestId, intent }
-      }
+      // 与 legacy adapter 同语义：dispatch 永不 reject——下游一切异常
+      // （IPC 失败/adapter 异常）归一为 { accepted:false, reason }。
+      try {
+        // booting 期间 dispatch 静默丢弃（workbenchStore）：先等就绪，
+        // 否则 store.open 假成功（布局未写入却回报 accepted）
+        if (typeof store.boot === 'function') await store.boot()
 
-      if (intent.type === 'focus-chat') {
-        const chatBlocked = openSingleton(CHAT_ITEM_ID, intent)
-        if (chatBlocked) {
-          return { accepted: false, requestId: intent.requestId, reason: chatBlocked }
+        if (intent.type === 'focus-agent') {
+          const agentBlocked = openSingleton(AGENT_ITEM_ID, intent)
+          if (agentBlocked) {
+            return { accepted: false, requestId: intent.requestId, reason: agentBlocked }
+          }
+          const projectId = intent.agentTarget?.projectId
+          if (projectId) {
+            registry?.resolveAdapter(AGENT_ITEM_ID)
+              ?.activate({ projectId, agentTarget: intent.agentTarget })
+          }
+          return { accepted: true, requestId: intent.requestId, intent }
         }
-        const sessionId = intent.chatTarget?.sessionId
-        if (sessionId) {
-          await registry?.resolveAdapter(CHAT_ITEM_ID)
-            ?.activate({ chatTarget: { sessionId } })
-        }
-        return { accepted: true, requestId: intent.requestId, intent }
-      }
 
-      // open-document
-      if (intent.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID) {
-        const homeBlocked = openSingleton(DOCUMENT_HOME_ITEM_ID, intent)
-        if (homeBlocked) {
-          return { accepted: false, requestId: intent.requestId, reason: homeBlocked }
+        if (intent.type === 'focus-chat') {
+          const chatBlocked = openSingleton(CHAT_ITEM_ID, intent)
+          if (chatBlocked) {
+            return { accepted: false, requestId: intent.requestId, reason: chatBlocked }
+          }
+          const sessionId = intent.chatTarget?.sessionId
+          if (sessionId) {
+            await registry?.resolveAdapter(CHAT_ITEM_ID)
+              ?.activate({ chatTarget: { sessionId } })
+          }
+          return { accepted: true, requestId: intent.requestId, intent }
+        }
+
+        // open-document
+        if (intent.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID) {
+          const homeBlocked = openSingleton(DOCUMENT_HOME_ITEM_ID, intent)
+          if (homeBlocked) {
+            return { accepted: false, requestId: intent.requestId, reason: homeBlocked }
+          }
+          return { accepted: true, requestId: intent.requestId, intent }
+        }
+        if (typeof openDocument !== 'function') {
+          return { accepted: false, requestId: intent.requestId, reason: 'adapter-missing' }
+        }
+        const result = await openDocument({ filePath: intent.resourceId }, { target: openTarget(intent) })
+        if (!result?.ok) {
+          return { accepted: false, requestId: intent.requestId, reason: result?.reason || 'open-failed' }
         }
         return { accepted: true, requestId: intent.requestId, intent }
+      } catch (error) {
+        return { accepted: false, requestId: intent.requestId, reason: error?.message || 'dispatch-failed' }
       }
-      if (typeof openDocument !== 'function') {
-        return { accepted: false, requestId: intent.requestId, reason: 'adapter-missing' }
-      }
-      const result = await openDocument({ filePath: intent.resourceId }, { target: openTarget(intent) })
-      if (!result?.ok) {
-        return { accepted: false, requestId: intent.requestId, reason: result?.reason || 'open-failed' }
-      }
-      return { accepted: true, requestId: intent.requestId, intent }
     },
   }
 }

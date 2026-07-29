@@ -253,3 +253,11 @@ test('openDocTabs migration barrier lives in a dedicated setting (R4)', () => {
   assert.match(docRuntime, /needsMigrationBarrierBackfill\(raw, migrationState\)/)
   assert.match(docRuntime, /selectOpenDocTabsForMigration\(raw, migrationState\)/)
 })
+
+test('navigation dispatch never rejects and waits for store boot (R5)', () => {
+  const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
+  // booting 期间 dispatch 静默丢弃：路由成功后先等 boot，再碰布局
+  assert.match(adapter, /if \(typeof store\.boot === 'function'\) await store\.boot\(\)/)
+  // dispatch 永不 reject：下游异常归一为 { accepted:false, reason }（dispatch-failed 兜底）
+  assert.match(adapter, /catch \(error\) \{\s*return \{ accepted: false, requestId: intent\.requestId, reason: error\?\.message \|\| 'dispatch-failed' \}/)
+})
