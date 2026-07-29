@@ -254,6 +254,14 @@ test('openDocTabs migration barrier lives in a dedicated setting (R4)', () => {
   assert.match(docRuntime, /selectOpenDocTabsForMigration\(raw, migrationState\)/)
 })
 
+test('in-flight splitter drag is cancelled when the splitter unmounts (R6)', () => {
+  // narrowParked 翻转销毁 splitter（v-if），在途拖拽不取消则 dragState 残留、
+  // 布局冻结在 dragSize（pointermove/up 随元素销毁丢失）
+  assert.match(shell, /watch\(narrowParked, parked => \{\s*if \(parked\) cancelSplitterDrag\(\)/)
+  assert.match(shell, /function cancelSplitterDrag\(\) \{\s*if \(!dragState\) return/)
+  assert.match(shell, /removeEventListener\('pointerup', onSplitterUp\)/)
+})
+
 test('navigation dispatch never rejects and waits for store boot (R5)', () => {
   const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
   // booting 期间 dispatch 静默丢弃：路由成功后先等 boot，再碰布局

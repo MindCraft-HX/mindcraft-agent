@@ -224,7 +224,10 @@ const twoGroups = computed(() => snapshot.value.layout.groups.length > 1)
 
 // group 数变化（分屏/合并）不触发 resize，也要重判 parked；parked 切换要推进 host 计划
 watch(twoGroups, () => updateNarrowParked())
-watch(narrowParked, () => advanceHostPlan())
+watch(narrowParked, parked => {
+  if (parked) cancelSplitterDrag() // 声明提升：splitter 销毁时在途拖拽必须取消（R6）
+  advanceHostPlan()
+})
 
 const primaryGroup = computed(() => snapshot.value.layout.groups[0])
 const secondaryGroup = computed(() =>
@@ -330,6 +333,7 @@ function onSplitterDown(event) {
     startX: event.clientX,
     startSize: snapshot.value.layout.groups[0].size,
     containerWidth: container.getBoundingClientRect().width,
+    target: event.target,
   }
   dragSize.value = dragState.startSize
   event.target.setPointerCapture?.(event.pointerId)
@@ -337,6 +341,13 @@ function onSplitterDown(event) {
   event.target.addEventListener('pointerup', onSplitterUp, { once: true })
   event.target.addEventListener('pointercancel', onSplitterUp, { once: true })
   event.preventDefault()
+}
+
+function removeSplitterDragListeners() {
+  if (!dragState?.target) return
+  dragState.target.removeEventListener('pointermove', onSplitterMove)
+  dragState.target.removeEventListener('pointerup', onSplitterUp)
+  dragState.target.removeEventListener('pointercancel', onSplitterUp)
 }
 
 function onSplitterMove(event) {
@@ -350,7 +361,7 @@ function onSplitterMove(event) {
 
 function onSplitterUp(event) {
   if (!dragState || event.pointerId !== dragState.pointerId) return
-  event.target.removeEventListener('pointermove', onSplitterMove)
+  removeSplitterDragListeners()
   const finalSize = splitterSizesAfterDrag(
     dragState.startSize,
     event.clientX - dragState.startX,
@@ -359,6 +370,16 @@ function onSplitterUp(event) {
   dragState = null
   dragSize.value = null
   store.resize(finalSize)
+}
+
+// narrowParked 翻转会销毁 splitter（v-if="twoGroups && !narrowParked"）：
+// 在途拖拽必须同步取消——pointermove/up 随元素销毁丢失后 dragState 残留，
+// 布局会冻结在 dragSize 且再也无法结束（评审 R6）
+function cancelSplitterDrag() {
+  if (!dragState) return
+  removeSplitterDragListeners()
+  dragState = null
+  dragSize.value = null
 }
 </script>
 
