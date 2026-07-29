@@ -208,9 +208,9 @@ export function moveItem(layout, itemId, targetGroupId) {
   const next = nextLayout(layout)
   if (targetGroupId !== PRIMARY_GROUP_ID && targetGroupId !== SECONDARY_GROUP_ID) return normalizeLayout(layout)
   const source = itemGroup(next, itemId)
-  if (!source || source.id === targetGroupId) return next
+  if (!source || source.id === targetGroupId) return normalizeLayout(layout)
   const target = targetGroupId === SECONDARY_GROUP_ID ? ensureSecondary(next) : getGroup(next, PRIMARY_GROUP_ID)
-  if (source.itemIds.length === 1 && source.id === PRIMARY_GROUP_ID) return next
+  if (source.itemIds.length === 1 && source.id === PRIMARY_GROUP_ID) return normalizeLayout(layout)
 
   source.itemIds = source.itemIds.filter(id => id !== itemId)
   source.activeItemId = source.itemIds.includes(source.activeItemId) ? source.activeItemId : source.itemIds[0] || null
@@ -225,7 +225,7 @@ export function closeItem(layout, itemId) {
   const next = nextLayout(layout)
   if (SINGLETON_ITEM_IDS.has(itemId)) return normalizeLayout(layout)
   const group = itemGroup(next, itemId)
-  if (!group) return next
+  if (!group) return normalizeLayout(layout)
 
   group.itemIds = group.itemIds.filter(id => id !== itemId)
   group.activeItemId = group.itemIds.includes(group.activeItemId) ? group.activeItemId : group.itemIds[0] || null
@@ -242,12 +242,29 @@ export function mergeSecondaryGroup(layout) {
   const next = nextLayout(layout)
   const primary = getGroup(next, PRIMARY_GROUP_ID)
   const secondary = getGroup(next, SECONDARY_GROUP_ID)
-  if (!secondary) return next
+  if (!secondary) return normalizeLayout(layout)
   primary.itemIds.push(...secondary.itemIds.filter(itemId => !primary.itemIds.includes(itemId)))
   primary.activeItemId = secondary.activeItemId || primary.activeItemId
   next.groups = [primary]
   primary.size = 1
   next.activeGroupId = PRIMARY_GROUP_ID
+  return next
+}
+
+// Splitter resize: only meaningful with two visible groups. Single-group
+// layouts stay at size 1 (no-op). Sizes are clamped to the 0.2–0.8 band both
+// here and again by normalizeLayout at persistence time.
+export function resizeGroups(layout, primarySize) {
+  const normalized = normalizeLayout(layout)
+  const secondary = getGroup(normalized, SECONDARY_GROUP_ID)
+  if (!secondary) return normalized
+  const numeric = Number(primarySize)
+  if (!Number.isFinite(numeric)) return normalized
+  const next = nextLayout(normalized)
+  const primary = getGroup(next, PRIMARY_GROUP_ID)
+  const size = clampSize(numeric, primary.size)
+  primary.size = size
+  getGroup(next, SECONDARY_GROUP_ID).size = clampSize(1 - size, 0.38)
   return next
 }
 

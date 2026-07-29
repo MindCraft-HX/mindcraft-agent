@@ -1,0 +1,208 @@
+/**
+ * workbenchStore — Workbench 布局的 renderer 侧唯一 owner（设计
+ * docs/workbench-split-and-terminal.md 4.2 / 8.1）。
+ *
+ * 职责：
+ * - 持有当前 layout descriptor（只含 group/item 引用与轻量 UI 状态，不存
+ *   messages、文档正文、terminal 输出或 provider session）。
+ * - 一切 mutation 经 layoutModel 纯函数完成（单调 revision）。
+ * - 持久化走注入的 persistence adapter（生产 = window.electronAPI 的
+ *   loadWorkbenchLayout/saveWorkbenchLayout typed 桥）：mutation 后 300ms
+ *   debounce 写入；save 携带 { windowInstanceId, revision, layout }，main
+ *   侧做 owner/revision 校验。
+ * - 降级：无 persistence（浏览器调试）或 load 被拒 → memory-only 'degraded'
+ *   状态，布局功能保持可用。
+ * - 迟到/失效：stale-revision（main 已有更新 revision，例如 renderer reload
+ *   后的旧实例）→ 重新 load 并 rebase，丢弃未落盘的本地改动；stale-window
+ *   → 本会话禁用保存，布局继续内存可用。
+ *
+ * 本模块不依赖 Vue/DOM，可在 node 下纯逻辑测试。UI 层（WorkbenchShell）
+ * 在后续边界接线。
+ */
+
+import {
+  createDefaultLayout,
+  normalizeLayout,
+  openItem,
+  moveItem,
+  closeItem,
+  mergeSecondaryGroup,
+  resizeGroups,
+} from './layoutModel.mjs'
+
+const DEFAULT_DEBOUNCE_MS = 300
+
+const OPS = {
+  open: (layout, [itemId, item, opts]) => openItem(layout, itemId, item, opts),
+  move: (layout, [itemId, targetGroupId]) => moveItem(layout, itemId, targetGroupId),
+  close: (layout, [itemId]) => closeItem(layout, itemId),
+  mergeSecondary: layout => mergeSecondaryGroup(layout),
+  resize: (layout, [primarySize]) => resizeGroups(layout, primarySize),
+}
+
+function sameLayout(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+export function createWorkbenchStore({
+  persistence = null,
+  debounceMs = DEFAULT_DEBOUNCE_MS,
+  scheduler = null,
+} = {}) {
+  const timers = scheduler || {
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: handle => clearTimeout(handle),
+  }
+
+  let status = 'booting' // booting | ready | degraded
+  let layout = createDefaultLayout()
+  let windowInstanceId = ''
+  let dirty = false
+  let saveDisabled = false
+  let lastSaveError = null
+  let saveTimer = null
+  let saveInFlight = false
+  const listeners = new Set()
+
+  function snapshot() {
+    return {
+      status,
+      layout,
+      windowInstanceId,
+      dirty,
+      lastSaveError,
+    }
+  }
+
+  function notify() {
+    const snap = snapshot()
+    for (const listener of [...listeners]) {
+      try { listener(snap) } catch (_) { /* listener 故障不影响 store */ }
+    }
+  }
+
+  function canPersist() {
+    return Boolean(persistence) && Boolean(windowInstanceId) && !saveDisabled
+  }
+
+  async function flush() {
+    if (saveTimer) {
+      timers.clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    if (!dirty || saveInFlight || !canPersist()) return
+    saveInFlight = true
+    // 捕获发起时的 revision：await 期间若有新 mutation，dirty 保持 true，
+    // 完成后会再触发一轮 flush，旧 revision 的晚到响应不会误清 dirty。
+    const payload = { windowInstanceId, revision: layout.revision, layout }
+    let attemptedRebase = false
+    try {
+      const result = await persistence.save(payload)
+      if (result?.saved) {
+        if (layout.revision === payload.revision) dirty = false
+        lastSaveError = null
+      } else if (result?.reason === 'stale-window') {
+        // main 不再承认本窗口实例（不应发生；防御）：禁用保存，布局继续内存可用。
+        saveDisabled = true
+        lastSaveError = 'stale-window'
+      } else if (result?.reason === 'stale-revision' || result?.reason === 'duplicate-revision') {
+        // main 已有不落后于我们的 revision（renderer reload 后的旧实例晚到）：
+        // 以 main 持久化状态为准 rebase，丢弃未落盘本地改动，禁止旧状态覆盖新布局。
+        attemptedRebase = true
+        await rebaseFromMain()
+      } else {
+        // write-failed / invalid-layout / invalid-payload / unauthorized：保留 dirty 待下轮重试。
+        lastSaveError = result?.reason || 'unknown'
+      }
+    } catch (_) {
+      lastSaveError = 'save-error'
+    } finally {
+      saveInFlight = false
+    }
+    // rebase 失败不自动重试（会 stale-revision 死循环），等下一次 mutation 再救；
+    // 仅瞬时写入失败（write-failed/save-error）且仍有脏数据时安排重试。
+    if (dirty && canPersist() && !attemptedRebase) scheduleSave()
+    notify()
+  }
+
+  async function rebaseFromMain() {
+    try {
+      const result = await persistence.load()
+      if (result?.ok) {
+        windowInstanceId = typeof result.windowInstanceId === 'string' ? result.windowInstanceId : windowInstanceId
+        layout = normalizeLayout(result.layout)
+        dirty = false
+        lastSaveError = null
+      } else {
+        lastSaveError = 'rebase-failed'
+      }
+    } catch (_) {
+      lastSaveError = 'rebase-failed'
+    }
+  }
+
+  function scheduleSave() {
+    if (!canPersist()) return
+    if (saveTimer) timers.clearTimeout(saveTimer)
+    saveTimer = timers.setTimeout(() => {
+      saveTimer = null
+      flush()
+    }, debounceMs)
+  }
+
+  function dispatch(op, args) {
+    if (status === 'booting') return snapshot()
+    const apply = OPS[op]
+    if (!apply) return snapshot()
+    const next = apply(layout, args)
+    if (sameLayout(next, layout)) return snapshot()
+    layout = next
+    dirty = true
+    scheduleSave()
+    notify()
+    return snapshot()
+  }
+
+  return {
+    /** 启动：从 main 读取持久化布局；无桥/被拒时降级为 memory-only。 */
+    async boot() {
+      if (status !== 'booting') return snapshot()
+      if (!persistence || typeof persistence.load !== 'function') {
+        status = 'degraded'
+        notify()
+        return snapshot()
+      }
+      try {
+        const result = await persistence.load()
+        if (result?.ok) {
+          windowInstanceId = typeof result.windowInstanceId === 'string' ? result.windowInstanceId : ''
+          layout = result.layout ? normalizeLayout(result.layout) : createDefaultLayout()
+          status = 'ready'
+        } else {
+          status = 'degraded'
+        }
+      } catch (_) {
+        status = 'degraded'
+      }
+      notify()
+      return snapshot()
+    },
+
+    open(itemId, item, opts) { return dispatch('open', [itemId, item, opts]) },
+    move(itemId, targetGroupId) { return dispatch('move', [itemId, targetGroupId]) },
+    close(itemId) { return dispatch('close', [itemId]) },
+    mergeSecondary() { return dispatch('mergeSecondary', []) },
+    resize(primarySize) { return dispatch('resize', [primarySize]) },
+
+    /** 立即写盘（应用退出/窗口关闭前调用）；无脏数据或不可持久化时直接返回。 */
+    flush,
+
+    getSnapshot: snapshot,
+
+    subscribe(listener) {
+      if (typeof listener !== 'function') return () => {}
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+}

@@ -11,6 +11,7 @@ import {
   moveItem,
   normalizeLayout,
   openItem,
+  resizeGroups,
   resolveSurfaceStates,
 } from '../src/workbench/layoutModel.mjs'
 
@@ -79,4 +80,22 @@ test('normalization strips invalid layout payloads and caps document descriptors
   assert.equal(layout.inputDock.expandedSizePx, 900)
   assert.equal(Object.hasOwn(layout.items, '__proto__'), false)
   assert.equal(Object.prototype.polluted, undefined)
+})
+
+test('resizeGroups splits sizes within the clamp band and is a no-op for a single group', () => {
+  const single = createDefaultLayout()
+  assert.deepEqual(resizeGroups(single, 0.5), single)
+
+  let layout = openItem(single, 'document:readme', { type: 'document', resourceId: 'D:/repo/README.md' }, { target: 'beside' })
+  layout = resizeGroups(layout, 0.7)
+  const [primary, secondary] = layout.groups
+  assert.equal(primary.size, 0.7)
+  assert.ok(Math.abs(primary.size + secondary.size - 1) < 1e-9)
+
+  const clampedLow = resizeGroups(layout, 0.05)
+  assert.equal(clampedLow.groups[0].size, 0.2)
+  const clampedHigh = resizeGroups(layout, 0.95)
+  assert.equal(clampedHigh.groups[0].size, 0.8)
+
+  assert.deepEqual(resizeGroups(layout, Number.NaN), layout)
 })
