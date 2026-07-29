@@ -430,6 +430,88 @@ test('resolveParkedPromotion 仅提升被激活的 parked secondary item', async
   assert.equal(resolveParkedPromotion(null), null)
 })
 
+test('closeActiveTabCommand 按当前组合 tab kind 路由（设计 729）', async () => {
+  const { closeActiveTabCommand } = await import('../src/workbench/workbenchShellModel.mjs')
+  const calls = []
+  const store = {
+    hide: itemId => calls.push(['hide', itemId]),
+    close: itemId => calls.push(['close', itemId]),
+  }
+  const registry = createWorkbenchRegistry()
+  const docId = documentItemId('D:/repo/a.md')
+  // document adapter：dirty guard 直接 ready
+  registry.bindAdapter('document', {
+    getSnapshot: () => ({}),
+    subscribe: () => () => {},
+    activate: () => {},
+    deactivate: () => {},
+    requestClose: async itemId => { calls.push(['requestClose', itemId]); return { status: 'ready' } },
+  })
+  const agentAdapter = {
+    getSnapshot: () => ({ activeProjectId: 'p1' }),
+    closeProject: async projectId => { calls.push(['closeProject', projectId]); return true },
+  }
+
+  // active tab = agent slot：关闭 CodeHub 当前项目 tab
+  const agentLayout = createDefaultLayout()
+  assert.deepEqual(
+    await closeActiveTabCommand({ layout: agentLayout, registry, store, adapter: agentAdapter }),
+    { status: 'closed' },
+  )
+  assert.deepEqual(calls, [['closeProject', 'p1']])
+
+  // 空 cluster（无 activeProjectId = 占位 tab）→ 不可关闭
+  calls.length = 0
+  const emptyCluster = { getSnapshot: () => ({ activeProjectId: '' }), closeProject: async () => true }
+  assert.deepEqual(
+    await closeActiveTabCommand({ layout: agentLayout, registry, store, adapter: emptyCluster }),
+    { status: 'rejected', reason: 'not-closable' },
+  )
+  assert.deepEqual(calls, [])
+
+  // active tab = chat → hide 三分发
+  calls.length = 0
+  const chatLayout = openItem(agentLayout, 'chat:simple', { type: 'chat', singleton: true })
+  assert.deepEqual(
+    await closeActiveTabCommand({ layout: chatLayout, registry, store, adapter: agentAdapter }),
+    { status: 'closed' },
+  )
+  assert.deepEqual(calls, [['hide', 'chat:simple']])
+
+  // active tab = document → dirty guard 后 close
+  calls.length = 0
+  const docLayout = openItem(chatLayout, docId, { type: 'document', resourceId: 'D:/repo/a.md' })
+  assert.deepEqual(
+    await closeActiveTabCommand({ layout: docLayout, registry, store, adapter: agentAdapter }),
+    { status: 'closed' },
+  )
+  assert.deepEqual(calls, [['requestClose', docId], ['close', docId]])
+
+  // parked/不存在的 activeGroup → normalize 到 primary，不作用于隐藏 surface
+  calls.length = 0
+  const besideLayout = openItem(agentLayout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  assert.equal(besideLayout.activeGroupId, SECONDARY_GROUP_ID)
+  assert.deepEqual(
+    await closeActiveTabCommand({ layout: besideLayout, registry, store, adapter: agentAdapter, parkedGroupId: SECONDARY_GROUP_ID }),
+    { status: 'closed' },
+  )
+  assert.deepEqual(calls, [['closeProject', 'p1']]) // 落在 primary 的 agent，而非 parked 的 chat
+  calls.length = 0
+  const ghostActive = { ...chatLayout, activeGroupId: 'group-ghost' }
+  assert.deepEqual(
+    await closeActiveTabCommand({ layout: ghostActive, registry, store, adapter: agentAdapter }),
+    { status: 'closed' },
+  )
+  // chatLayout 的 primary active tab 是 chat → normalize 后作用于 primary 当前 tab
+  assert.deepEqual(calls, [['hide', 'chat:simple']])
+
+  // 非法输入
+  assert.deepEqual(
+    await closeActiveTabCommand({ layout: null, registry, store, adapter: agentAdapter }),
+    { status: 'rejected', reason: 'invalid-layout' },
+  )
+})
+
 test('activateGroupCommand 点击激活 group（回声不 bump，空组拒绝）', async () => {
   const { activateGroupCommand } = await import('../src/workbench/workbenchShellModel.mjs')
   const calls = []

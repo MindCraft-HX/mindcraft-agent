@@ -308,3 +308,36 @@ export async function closeTabCommand({ tab, registry, store, adapter, reason } 
   }
   return requestItemClose({ itemId: tab.itemId, registry, store, reason })
 }
+
+/**
+ * Ctrl+W 按当前组合 tab kind 路由（设计 729）：active group 的 active tab
+ * - agent slot：当前 tab = CodeHub active project → adapter.closeProject；
+ *   空 cluster（占位 tab）不可关闭
+ * - 其余 item：复用 closeTabCommand 的 closeKind 三分发（document dirty
+ *   guard / chat·document-home hide）
+ * activeGroupId 指向不存在的 group 或 parked group 时先 normalize 到
+ * primary（设计 729：焦点位于 parked/不存在 group 不得作用于隐藏 surface）。
+ */
+export async function closeActiveTabCommand({ layout, registry, store, adapter, parkedGroupId = null, reason = 'shortcut-close' } = {}) {
+  if (!layout || !store || !registry) return { status: 'rejected', reason: 'invalid-layout' }
+  let groupId = layout.activeGroupId
+  if (groupId === parkedGroupId || !layout.groups?.some(group => group.id === groupId)) {
+    groupId = PRIMARY_GROUP_ID
+  }
+  const group = layout.groups?.find(candidate => candidate.id === groupId)
+  const itemId = group?.activeItemId
+  if (!itemId) return { status: 'rejected', reason: 'no-active-tab' }
+
+  if (itemId === AGENT_ITEM_ID) {
+    const activeProjectId = adapter?.getSnapshot?.()?.activeProjectId
+    if (!activeProjectId) return { status: 'rejected', reason: 'not-closable' }
+    return closeTabCommand({
+      tab: { kind: 'agent-project', itemId: AGENT_ITEM_ID, projectId: activeProjectId },
+      registry,
+      store,
+      adapter,
+      reason,
+    })
+  }
+  return closeTabCommand({ tab: { kind: 'item', itemId }, registry, store, reason })
+}

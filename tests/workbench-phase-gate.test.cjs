@@ -204,3 +204,15 @@ test('item caps are enforced with an explicit user notice (P3-7c)', () => {
   assert.match(en, /"itemsLimit"/)
   assert.match(en, /"documentsLimit"/)
 })
+
+test('Ctrl+W routes by the active combined-tab kind (P3-7d)', () => {
+  // shell 根级 keydown（焦点在 shell 内任意 surface 时冒泡到达）
+  assert.match(shell, /@keydown="onShellKeydown"/)
+  assert.match(shell, /closeActiveTabCommand\(\{/)
+  assert.match(shell, /parkedGroupId: narrowParked\.value \? SECONDARY_GROUP_ID : null/)
+  // 纯命令：agent slot 关 CodeHub 当前项目；其余走 closeTabCommand 三分发；
+  // parked/不存在 group normalize 到 primary
+  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(model, /adapter\?\.getSnapshot\?\.\(\)\?\.activeProjectId/)
+  assert.match(model, /groupId === parkedGroupId \|\| !layout\.groups\?\.some/)
+})

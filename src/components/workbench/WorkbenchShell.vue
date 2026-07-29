@@ -1,5 +1,5 @@
 <template>
-  <div v-show="visible" ref="shellRef" class="wb-shell" :class="`status-${snapshot.status}`">
+  <div v-show="visible" ref="shellRef" class="wb-shell" :class="`status-${snapshot.status}`" @keydown="onShellKeydown">
     <!--
       双 group 常驻（设计 3.1）：merge 后 secondary 仅 v-show 隐藏，
       anchor 不销毁；merge 瞬间 item 的 Teleport target 原子切到 primary。
@@ -89,6 +89,7 @@ import {
 import {
   activateGroupCommand,
   activateTabCommand,
+  closeActiveTabCommand,
   closeTabCommand,
   isParkedSplitWidth,
   moveTabCommand,
@@ -299,6 +300,22 @@ const showSecondaryDropTarget = computed(() => !twoGroups.value && Boolean(tabDr
 function onMoveTab(tab, targetGroupId) {
   tabDragState.value = null
   moveTabCommand({ tab, targetGroupId, store, layout: snapshot.value.layout })
+}
+
+// Ctrl+W 按当前组合 tab kind 路由（设计 729）：agent slot 关 CodeHub 当前
+// 项目、document 走 dirty guard、chat/document-home hide；parked/不存在
+// group 在纯命令内 normalize 到 primary
+function onShellKeydown(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+  if (event.key !== 'w' && event.key !== 'W') return
+  event.preventDefault()
+  void closeActiveTabCommand({
+    layout: snapshot.value.layout,
+    registry,
+    store,
+    adapter: registry.resolveAdapter(AGENT_ITEM_ID),
+    parkedGroupId: narrowParked.value ? SECONDARY_GROUP_ID : null,
+  })
 }
 
 // ---- splitter 拖动 ----
