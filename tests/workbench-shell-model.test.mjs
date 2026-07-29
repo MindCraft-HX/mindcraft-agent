@@ -293,3 +293,36 @@ test('closeTabCommand delegates agent projects and routes items by closeKind', a
   )
   assert.deepEqual(calls[calls.length - 1], ['hide', 'chat:simple'])
 })
+
+test('activateGroupCommand 点击激活 group（回声不 bump，空组拒绝）', async () => {
+  const { activateGroupCommand } = await import('../src/workbench/workbenchShellModel.mjs')
+  const calls = []
+  const store = { open: (...args) => calls.push(args) }
+
+  // 双组布局：chat 在 secondary
+  let layout = createDefaultLayout()
+  layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  assert.equal(layout.activeGroupId, SECONDARY_GROUP_ID)
+
+  // 已 active 的 group：no-op，不触达 store
+  assert.deepEqual(
+    activateGroupCommand({ store, layout, groupId: SECONDARY_GROUP_ID }),
+    { status: 'already-active' },
+  )
+  assert.deepEqual(calls, [])
+
+  // 非 active group：经 store.open 激活其 activeItemId（回声守卫在 layoutModel）
+  assert.deepEqual(
+    activateGroupCommand({ store, layout, groupId: PRIMARY_GROUP_ID }),
+    { status: 'activated' },
+  )
+  assert.deepEqual(calls, [['agent:codehub', { type: 'agent', singleton: true }, { target: 'active' }]])
+
+  // 空组 / 未知 item / 非法输入拒绝
+  const emptySecondary = { ...layout, groups: [...layout.groups, { id: 'group-x', itemIds: [], activeItemId: null }] }
+  assert.deepEqual(
+    activateGroupCommand({ store, layout: emptySecondary, groupId: 'group-x' }),
+    { status: 'rejected', reason: 'empty-group' },
+  )
+  assert.deepEqual(activateGroupCommand({ store, layout, groupId: '' }), { status: 'rejected', reason: 'invalid-group' })
+})

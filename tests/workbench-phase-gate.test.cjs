@@ -104,3 +104,24 @@ test('openDocTabs one-shot migration is wired into the document runtime (P3-6b)'
   const mdViewer = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
   assert.match(mdViewer, /DOC_TABS_STORE_KEY = 'openDocTabs'/)
 })
+
+test('shortcut/focus governance keeps hidden surfaces passive (P3-6c)', () => {
+  // 程序化输入聚焦必须经 isPanelActive 闸门（设计 3.3：非 active surface
+  // 不抢焦点）；helper 定义外不得残留直接 inputEl focus 调用
+  for (const rel of [
+    ['packages', 'agent', 'src', 'components', 'claudeCode', 'index.vue'],
+    ['packages', 'agent', 'src', 'components', 'codeX', 'index.vue'],
+  ]) {
+    const source = fs.readFileSync(path.join(root, ...rel), 'utf8')
+    assert.match(source, /function focusChatInput\(\) \{\s*if \(!isPanelActive\.value\) return/)
+    const directCalls = source.match(/inputEl\.value\??\.focus\(\)/g) || []
+    assert.equal(directCalls.length, 1, `${rel.join('/')}: 直接 inputEl focus 只能存在于 focusChatInput helper 内`)
+  }
+  // group 内容区 pointerdown → 显式激活 group（点击即焦点归属）
+  assert.match(shell, /activateGroupCommand/)
+  assert.match(shell, /@pointerdown\.capture="onGroupPointerDown\(PRIMARY_GROUP_ID\)"/)
+  assert.match(shell, /@pointerdown\.capture="onGroupPointerDown\(SECONDARY_GROUP_ID\)"/)
+  // 文档 surface 的 Ctrl+S 仅 active 生效
+  const itemSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentItemSurface.vue'), 'utf8')
+  assert.match(itemSurface, /if \(!props\.surfaceState\.active\) return/)
+})

@@ -171,6 +171,23 @@ export async function requestItemClose({ itemId, registry, store, reason } = {})
 const AGENT_ITEM_DESCRIPTOR = Object.freeze({ type: 'agent', singleton: true })
 
 /**
+ * group 内容区 pointerdown → 激活该 group（设计 3.3 显式激活：点击即焦点
+ * 归属）。复用 openItem 激活回声语义：已 active 时不 bump revision。
+ * group 无 activeItemId（空 secondary fallback）时 no-op。
+ */
+export function activateGroupCommand({ store, layout, groupId } = {}) {
+  if (!store || !layout || !groupId) return { status: 'rejected', reason: 'invalid-group' }
+  if (layout.activeGroupId === groupId) return { status: 'already-active' }
+  const group = layout.groups?.find(candidate => candidate.id === groupId)
+  const itemId = group?.activeItemId
+  if (!itemId) return { status: 'rejected', reason: 'empty-group' }
+  const item = layout.items?.[itemId]
+  if (!item) return { status: 'rejected', reason: 'unknown-item' }
+  store.open(itemId, item, { target: 'active' })
+  return { status: 'activated' }
+}
+
+/**
  * tab 激活命令按 kind 分发（设计 3.2：组合 strip 的命令按 tab kind 路由）：
  * - agent-project：委托 adapter.activate({projectId})；若 agent 不是 group
  *   active tab，同时 store.open(agent) 让 surface 可见

@@ -9,6 +9,7 @@
       :tabs="tabsFor(PRIMARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === PRIMARY_GROUP_ID"
       :size-fraction="sizeFractionFor(PRIMARY_GROUP_ID)"
+      @pointerdown.capture="onGroupPointerDown(PRIMARY_GROUP_ID)"
       @activate="onActivate"
       @close-item="onCloseItem"
     />
@@ -25,6 +26,7 @@
       :tabs="tabsFor(SECONDARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === SECONDARY_GROUP_ID"
       :size-fraction="sizeFractionFor(SECONDARY_GROUP_ID)"
+      @pointerdown.capture="onGroupPointerDown(SECONDARY_GROUP_ID)"
       @activate="onActivate"
       @close-item="onCloseItem"
     />
@@ -72,6 +74,7 @@ import {
   resolveItemHostPlan,
 } from '@/workbench/workbenchItemHostModel.mjs'
 import {
+  activateGroupCommand,
   activateTabCommand,
   closeTabCommand,
   projectGroupTabs,
@@ -182,6 +185,12 @@ function sizeFractionFor(groupId) {
   if (!twoGroups.value) return null
   const primarySize = dragSize.value ?? snapshot.value.layout.groups[0].size
   return groupId === PRIMARY_GROUP_ID ? primarySize : 1 - primarySize
+}
+
+// group 内容区 pointerdown → 激活该 group（设计 3.3：点击即焦点归属；
+// 已 active 时纯函数 no-op 不 bump revision）
+function onGroupPointerDown(groupId) {
+  activateGroupCommand({ store, layout: snapshot.value.layout, groupId })
 }
 
 // tab 命令按 kind 分发（设计 3.2）：agent 项目 tab 委托 CodeHub adapter，
