@@ -652,9 +652,11 @@ async function restoreDocTabs() {
       })
     }
 
-    // 若 drainPendingPayloads 已经设置了 active tab 且不是 pending，尊重其选择不覆盖
+    // 若 drainPendingPayloads 已经设置了 active tab，尊重其选择不覆盖。
+    // 注意：文件路径打开的 tab 此刻通常仍处于 loading 的 pending 态，
+    // 不能以 !isLoading 作为前置条件，否则冷挂载时 restore 会覆盖刚打开的文件。
     const hadPriorActiveTab = activeTabId.value
-      && tabs.value.some(t => t.id === activeTabId.value && !t.isLoading)
+      && tabs.value.some(t => t.id === activeTabId.value)
 
     if (hadPriorActiveTab) {
       // 仍然触发持久化以确保当前 tabs 被保存
