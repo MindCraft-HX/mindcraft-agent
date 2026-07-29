@@ -56,14 +56,16 @@
  * - splitter 拖动：pointer capture + 本地 dragSize 预览，pointerup 提交 store.resize。
  *
  * 真实 item 内容宿主（CodeHub / ChatView / DocumentHome / DocumentItemView）
- * 在 P3-5b~d 替换 WorkbenchItemHost 的占位映射；逻辑全部下沉纯函数模块。
+ * 已在 P3-5b~d 全部落地（WorkbenchItemHost 的 CONTENT_COMPONENTS）；逻辑
+ * 全部下沉纯函数模块与各域运行时。
  */
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import WorkbenchGroup from './WorkbenchGroup.vue'
 import WorkbenchItemHost from './WorkbenchItemHost.vue'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
-import { AGENT_ITEM_ID, CHAT_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
+import { AGENT_ITEM_ID, CHAT_ITEM_ID, ITEM_TYPE } from '@/workbench/workbenchRegistry.mjs'
+import { getDocumentWorkbenchRuntime } from '@/documents/documentWorkbenchRuntime.mjs'
 import {
   ADAPTER_RUNTIME_INJECT_KEY,
   PARKING_ANCHOR_ID,
@@ -107,6 +109,14 @@ onMounted(async () => {
   })
   snapshot.value = await store.boot()
   advanceHostPlan()
+  // 文档域运行时（P3-5d）：绑定 typed adapter + 注册 IPC/退出 participant，
+  // 布局恢复出的 document tab 在 surface 懒挂载前就可被关闭（dirty guard 可用）
+  try {
+    getDocumentWorkbenchRuntime({ store, registry })
+  } catch (error) {
+    console.warn('[workbench] document runtime unavailable:', error?.message || error)
+  }
+  refreshAdapterSubscriptions()
 })
 
 watch(() => props.visible, () => advanceHostPlan())
@@ -121,26 +131,33 @@ onBeforeUnmount(() => {
 
 // ---- adapter 运行时：真实宿主绑定 adapter 后刷新订阅（组合 strip 投影数据源） ----
 const adapterSnapshots = shallowRef({})
-const adapterSubscriptions = new Map() // itemId -> unsubscribe
+const adapterSubscriptions = new Map() // 订阅键 -> unsubscribe
+
+// singleton item 按 itemId 解析；document 域按类型绑定（一个 adapter 服务全部 document:*）
+const ADAPTER_SUBSCRIPTION_SOURCES = Object.freeze([
+  { key: AGENT_ITEM_ID, resolve: registry => registry.resolveAdapter(AGENT_ITEM_ID) },
+  { key: CHAT_ITEM_ID, resolve: registry => registry.resolveAdapter(CHAT_ITEM_ID) },
+  { key: ITEM_TYPE.DOCUMENT, resolve: registry => registry.resolveTypedAdapter(ITEM_TYPE.DOCUMENT) },
+])
 
 function refreshAdapterSubscriptions() {
-  for (const itemId of [AGENT_ITEM_ID, CHAT_ITEM_ID]) { // document 的 adapter 订阅在 P3-5d 加入
-    const adapter = registry.resolveAdapter(itemId)
-    const existing = adapterSubscriptions.get(itemId)
+  for (const source of ADAPTER_SUBSCRIPTION_SOURCES) {
+    const adapter = source.resolve(registry)
+    const existing = adapterSubscriptions.get(source.key)
     if (!adapter) {
-      if (existing) { existing.unsubscribe() ; adapterSubscriptions.delete(itemId) }
-      if (adapterSnapshots.value[itemId] !== undefined) {
-        adapterSnapshots.value = { ...adapterSnapshots.value, [itemId]: undefined }
+      if (existing) { existing.unsubscribe() ; adapterSubscriptions.delete(source.key) }
+      if (adapterSnapshots.value[source.key] !== undefined) {
+        adapterSnapshots.value = { ...adapterSnapshots.value, [source.key]: undefined }
       }
       continue
     }
     if (existing?.adapter === adapter) continue
     if (existing) existing.unsubscribe()
     const unsubscribe = adapter.subscribe(snapshot => {
-      adapterSnapshots.value = { ...adapterSnapshots.value, [itemId]: snapshot }
+      adapterSnapshots.value = { ...adapterSnapshots.value, [source.key]: snapshot }
     })
-    adapterSubscriptions.set(itemId, { adapter, unsubscribe })
-    adapterSnapshots.value = { ...adapterSnapshots.value, [itemId]: adapter.getSnapshot() }
+    adapterSubscriptions.set(source.key, { adapter, unsubscribe })
+    adapterSnapshots.value = { ...adapterSnapshots.value, [source.key]: adapter.getSnapshot() }
   }
 }
 

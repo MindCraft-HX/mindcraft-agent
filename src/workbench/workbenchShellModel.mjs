@@ -20,12 +20,15 @@ export function isWorkbenchRoutePath(path) {
   return WORKBENCH_ROUTE_PATHS.includes(path)
 }
 
-/** document item 的显示名：resourceId 的 basename（兼容两种分隔符）。 */
+/** document item 的显示名：resourceId 的 basename（兼容两种分隔符）。
+ *  真实 itemId 的 resourceId 经 createDocumentItemId URL 编码，先解码再取 basename。 */
 export function documentTitleFromItemId(itemId) {
   const resourceId = parseDocumentItemId(itemId)
   if (!resourceId) return ''
-  const segments = resourceId.split(/[\\/]/)
-  return segments[segments.length - 1] || resourceId
+  let decoded = resourceId
+  try { decoded = decodeURIComponent(resourceId) } catch (_) { /* 保留原样 */ }
+  const segments = decoded.split(/[\\/]/)
+  return segments[segments.length - 1] || decoded
 }
 
 /**
@@ -57,13 +60,19 @@ export function projectGroupTabs(layout, groupId, { adapterSnapshots = {} } = {}
       tabs.push(...projectAgentCluster(group, adapterSnapshots[itemId]))
       continue
     }
+    const type = typeForItem(itemId)
     const caps = capabilitiesForItem(itemId)
+    // document:* 的 adapter 按类型绑定：快照是数组，按 itemId 取条目投影标题/脏标
+    const documentEntry = type === 'document' && Array.isArray(adapterSnapshots.document)
+      ? adapterSnapshots.document.find(entry => entry && entry.itemId === itemId) || null
+      : null
     tabs.push({
       key: itemId,
       kind: 'item',
       itemId,
-      type: typeForItem(itemId),
-      title: titleForItem(itemId, adapterSnapshots[itemId]),
+      type,
+      title: titleForItem(itemId, documentEntry || adapterSnapshots[itemId]),
+      dirty: Boolean(documentEntry?.dirty),
       closable: Boolean(caps?.canClose),
       closeKind: caps?.closeKind || CLOSE_KIND.NONE,
       active: group.activeItemId === itemId,

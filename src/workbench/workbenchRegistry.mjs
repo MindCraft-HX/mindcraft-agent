@@ -132,6 +132,11 @@ export function createWorkbenchRegistry() {
     return type ? typedAdapters.get(type) || null : null
   }
 
+  /** 类型键（如 'document'）-> 资源型 adapter；用于无具体 itemId 时的订阅装配。 */
+  function resolveTypedAdapter(type) {
+    return KNOWN_TYPES.has(type) ? typedAdapters.get(type) || null : null
+  }
+
   /**
    * 布局 descriptor 的 item 序列化/恢复：复用 layoutModel 的字段白名单，
    * 并补上 registry 侧的类型一致性（itemId 规则推导出的 type 必须与声明一致）。
@@ -152,6 +157,7 @@ export function createWorkbenchRegistry() {
   return {
     bindAdapter,
     resolveAdapter,
+    resolveTypedAdapter,
     serializeItem,
     restoreItem,
     typeForItem,

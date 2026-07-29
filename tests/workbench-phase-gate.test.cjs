@@ -52,3 +52,30 @@ test('business views mount only inside flag-gated item hosts, never in Main.vue'
   assert.match(chatSurface, /bindAdapter\(CHAT_ITEM_ID/)
   assert.match(itemHost, /chat: ChatSurface/)
 })
+
+test('document domain is hosted by real surfaces with a typed adapter (P3-5d)', () => {
+  const itemHost = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchItemHost.vue'), 'utf8')
+  // document-home / document 均为真实宿主，占位映射清零
+  assert.match(itemHost, /'document-home': DocumentHomeSurface/)
+  assert.match(itemHost, /document: DocumentItemSurface/)
+
+  // document:home：DocumentHome 以 external 呈现（隐藏内部 tab 条，单层 tab 红线）
+  const homeSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
+  assert.match(homeSurface, /import DocumentHome from '@\/documents\/DocumentHome\.vue'/)
+  assert.match(homeSurface, /tab-presentation="external"/)
+  const documentHome = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
+  assert.match(documentHome, /tabPresentation !== 'external' && tabs\.length/)
+
+  // document:*：DocumentItemView 纯视图复用，状态全部经运行时投影
+  const itemSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentItemSurface.vue'), 'utf8')
+  assert.match(itemSurface, /import DocumentItemView from '@\/documents\/DocumentItemView\.vue'/)
+  assert.match(itemSurface, /getDocumentWorkbenchRuntime/)
+
+  // 运行时：controller 唯一事实源 + typed adapter 绑定（按类型 'document'）
+  const runtime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
+  assert.match(runtime, /createDocumentController/)
+  assert.match(runtime, /createDocumentWorkbenchAdapter/)
+  assert.match(runtime, /bindAdapter\(ITEM_TYPE\.DOCUMENT/)
+  // shell 装配 typed adapter 订阅（document 域快照进组合 strip 投影）
+  assert.match(shell, /resolveTypedAdapter\(ITEM_TYPE\.DOCUMENT\)/)
+})

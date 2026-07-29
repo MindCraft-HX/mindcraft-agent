@@ -38,6 +38,7 @@
         <span class="wb-tab-title">
           <span v-if="tab.running" class="wb-status-dot running" :title="$t('codehub.running')"></span>
           <span v-else-if="tab.pending" class="wb-status-dot pending" :title="$t('codehub.waitingUser')"></span>
+          <span v-if="tab.dirty" class="wb-status-dot dirty" :title="$t('doc.unsavedChanges')"></span>
           {{ displayTitle(tab) }}
         </span>
         <button
@@ -165,6 +166,11 @@ function displayTitle(tab) {
 
 .wb-status-dot.pending {
   background: var(--cc-warning, #f59e0b);
+}
+
+.wb-status-dot.dirty {
+  background: var(--cc-warning, #f59e0b);
+  border-radius: 2px;
 }
 
 @keyframes wb-pulse {
