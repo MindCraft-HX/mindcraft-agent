@@ -396,6 +396,40 @@ test('moveTabCommand 跨栏移动：item 与 agent slot 整体移动，不变式
   )
 })
 
+test('isParkedSplitWidth 仅在双 group 且宽度不足两个 320 时折叠', async () => {
+  const { isParkedSplitWidth, MIN_GROUP_WIDTH_PX } = await import('../src/workbench/workbenchShellModel.mjs')
+  assert.equal(MIN_GROUP_WIDTH_PX, 320)
+  assert.equal(isParkedSplitWidth(639, true), true)
+  assert.equal(isParkedSplitWidth(640, true), false) // 恰好容下两个 320 不折叠
+  assert.equal(isParkedSplitWidth(1000, true), false)
+  // 单 group 永不 parked（没有 secondary 可折）
+  assert.equal(isParkedSplitWidth(300, false), false)
+  // 非法宽度（未测量/0）不折叠
+  assert.equal(isParkedSplitWidth(0, true), false)
+  assert.equal(isParkedSplitWidth(Number.NaN, true), false)
+})
+
+test('resolveParkedPromotion 仅提升被激活的 parked secondary item', async () => {
+  const { resolveParkedPromotion } = await import('../src/workbench/workbenchShellModel.mjs')
+  let layout = openItem(createDefaultLayout(), documentItemId('D:/repo/a.md'), { type: 'document', resourceId: 'D:/repo/a.md' })
+  layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  // chat 在 secondary 且被激活 → 提升为 primary active
+  assert.deepEqual(resolveParkedPromotion(layout), { itemId: 'chat:simple', targetGroupId: PRIMARY_GROUP_ID })
+
+  // activeGroup 是 primary（resize 折叠本身不改归属）→ 不提升
+  const primaryActive = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true })
+  assert.equal(resolveParkedPromotion(primaryActive), null)
+
+  // 单 group / 空 secondary（无 active item）/ 非法输入 → null
+  assert.equal(resolveParkedPromotion(createDefaultLayout()), null)
+  const idleSecondary = {
+    ...layout,
+    groups: layout.groups.map(group => (group.id === SECONDARY_GROUP_ID ? { ...group, activeItemId: null } : group)),
+  }
+  assert.equal(resolveParkedPromotion(idleSecondary), null)
+  assert.equal(resolveParkedPromotion(null), null)
+})
+
 test('activateGroupCommand 点击激活 group（回声不 bump，空组拒绝）', async () => {
   const { activateGroupCommand } = await import('../src/workbench/workbenchShellModel.mjs')
   const calls = []

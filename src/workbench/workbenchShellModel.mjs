@@ -236,6 +236,32 @@ export function reorderTabCommand({ tab, targetTab, adapter } = {}) {
 }
 
 /**
+ * 窄屏 parked 折叠（设计 717）：shell 自身宽度容不下两个 320px group 时，
+ * secondary 变为非可见 parked group，primary 占满。侧栏在 shell 容器之外，
+ * 阈值只按 shell 宽度 2×minGroupPx 判定。item 归属不改写，恢复后原位展开。
+ */
+export const MIN_GROUP_WIDTH_PX = 320
+
+export function isParkedSplitWidth(containerWidthPx, twoGroups, { minGroupPx = MIN_GROUP_WIDTH_PX } = {}) {
+  if (!twoGroups) return false
+  if (!Number.isFinite(containerWidthPx) || containerWidthPx <= 0) return false
+  return containerWidthPx < minGroupPx * 2
+}
+
+/**
+ * parked 提升（设计 717 选项一：导航命中 parked item 时把它提升为 primary
+ * active）。仅在 parked 状态由 shell 调用：secondary 被激活（导航/命令路径）
+ * 时返回应移动到 primary 的 itemId；其余情况返回 null。resize 本身不产生
+ * store 快照，不会因折叠被动改写归属。
+ */
+export function resolveParkedPromotion(layout) {
+  if (!layout || layout.activeGroupId !== SECONDARY_GROUP_ID) return null
+  const secondary = layout.groups?.find(group => group.id === SECONDARY_GROUP_ID)
+  const itemId = secondary?.activeItemId
+  return itemId ? { itemId, targetGroupId: PRIMARY_GROUP_ID } : null
+}
+
+/**
  * 跨栏移动命令（设计 3.1/3.2：移动 tab 只改 Teleport target，唯一 surface
  * 整体移动；拖入尚无引用的 group 即显式分屏——moveItem 的 ensureSecondary
  * 创建 secondary，腾空时 mergeSecondary 自动合并）。

@@ -47,6 +47,9 @@ function isResidentSingleton(itemId) {
  * @param layout 当前布局（任意来源，内部 normalize）
  * @param mountedItemIds 已挂载 itemId 迭代器（Set/Array）
  * @param opts.shellVisible WorkbenchShell 是否处于可见路由（离开 Home/Plugin 时全部 visible=false）
+ * @param opts.parkedGroupId 窄屏折叠的 group（设计 717：secondary parked 时其 item
+ *   visible/active 均为 false——不持焦点、不抢快捷键；group 归属与 Teleport
+ *   target 不改写，宽度恢复后原位展开）
  * @returns {{
  *   mounted: string[],            // 推进后的完整挂载集合（有序、去重）
  *   mountQueue: string[],         // 本轮新增挂载（首次成为 active tab）
@@ -54,7 +57,7 @@ function isResidentSingleton(itemId) {
  *   states: Record<string, {itemId: string, groupId: string|null, anchorId: string, visible: boolean, active: boolean}>
  * }}
  */
-export function resolveItemHostPlan(layout, mountedItemIds, { shellVisible = true } = {}) {
+export function resolveItemHostPlan(layout, mountedItemIds, { shellVisible = true, parkedGroupId = null } = {}) {
   const normalized = normalizeLayout(layout)
   const previous = new Set(
     typeof mountedItemIds?.[Symbol.iterator] === 'function' ? mountedItemIds : [],
@@ -105,7 +108,7 @@ export function resolveItemHostPlan(layout, mountedItemIds, { shellVisible = tru
     const groupId = groupOf.get(itemId) || null
     const group = groupId ? normalized.groups.find(candidate => candidate.id === groupId) : null
     const isActiveTab = Boolean(group) && group.activeItemId === itemId
-    const visible = Boolean(shellVisible && group && isActiveTab)
+    const visible = Boolean(shellVisible && group && isActiveTab && groupId !== parkedGroupId)
     const active = Boolean(visible && normalized.activeGroupId === groupId)
     states[itemId] = {
       itemId,

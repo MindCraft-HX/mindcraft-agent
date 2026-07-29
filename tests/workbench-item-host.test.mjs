@@ -132,6 +132,31 @@ test('active surface is unique: only active group + active tab', () => {
   assert.equal(agentState.active, false)
 })
 
+test('parked group surfaces go invisible without unmount or anchor rewrite', () => {
+  // 窄屏 parked（设计 717）：secondary item visible/active=false，归属与
+  // anchor 不改写；primary 不受影响；恢复（parkedGroupId=null）原位可见
+  const withDoc = openItem(createDefaultLayout(), 'document:readme', DOC, { target: 'beside' })
+  let plan = resolveItemHostPlan(withDoc, [])
+  const layout = openItem(withDoc, 'chat:simple', CHAT) // secondary active=chat
+  plan = resolveItemHostPlan(layout, plan.mounted)
+
+  const parked = resolveItemHostPlan(layout, plan.mounted, { parkedGroupId: 'group-secondary' })
+  assert.deepEqual(parked.mounted, plan.mounted) // 不卸载
+  for (const itemId of ['chat:simple', 'document:readme']) {
+    assert.equal(parked.states[itemId].visible, false)
+    assert.equal(parked.states[itemId].active, false)
+    assert.equal(parked.states[itemId].groupId, 'group-secondary') // 归属不改写
+    assert.equal(parked.states[itemId].anchorId, 'wb-anchor-group-secondary')
+  }
+  // primary 的 agent 保持可见
+  assert.equal(parked.states['agent:codehub'].visible, true)
+
+  // 宽度恢复：原位展开，secondary active tab 重新可见
+  const restored = resolveItemHostPlan(layout, parked.mounted, { parkedGroupId: null })
+  assert.equal(restored.states['chat:simple'].visible, true)
+  assert.equal(restored.states['chat:simple'].active, true)
+})
+
 test('plan is deterministic against dirty mounted input', () => {
   const layout = createDefaultLayout()
   const plan = resolveItemHostPlan(layout, ['ghost:item', 'agent:codehub', 'agent:codehub'])

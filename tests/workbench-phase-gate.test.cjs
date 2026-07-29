@@ -152,10 +152,29 @@ test('cross-group tab move is the explicit split/merge entry (P3-7a)', () => {
   assert.match(shell, /:dragged-tab="draggedTabFor\(PRIMARY_GROUP_ID\)"/)
   assert.match(shell, /:dragged-tab="draggedTabFor\(SECONDARY_GROUP_ID\)"/)
   assert.match(shell, /moveTabCommand\(\{ tab, targetGroupId, store, layout: snapshot\.value\.layout \}\)/)
-  // 单 group 拖 tab 时亮出空 secondary 作分屏 drop target（v-show 不重建 anchor）
-  assert.match(shell, /v-show="twoGroups \|\| showSecondaryDropTarget"/)
+  // 单 group 拖 tab 时亮出空 secondary 作分屏 drop target（完整 v-show 表达式含 7b parked 项，由 7b 锁定）
+  assert.match(shell, /showSecondaryDropTarget/)
   // 纯命令：agent 项目 tab 映射整个 slot；primary 不搬空
   const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
   assert.match(model, /tab\.kind === 'agent-project'\) itemId = AGENT_ITEM_ID/)
   assert.match(model, /reason: 'primary-not-empty'/)
+})
+
+test('narrow-shell parking folds secondary without rewriting ownership (P3-7b)', () => {
+  // shell：ResizeObserver 判定 + parked 时 secondary/splitter 隐藏、primary 占满
+  assert.match(shell, /new ResizeObserver\(\(\) => updateNarrowParked\(\)\)/)
+  assert.match(shell, /v-if="twoGroups && !narrowParked"/)
+  assert.match(shell, /v-show="\(twoGroups && !narrowParked\) \|\| showSecondaryDropTarget"/)
+  assert.match(shell, /parkedGroupId: narrowParked\.value \? SECONDARY_GROUP_ID : null/)
+  // parked 提升：导航命中 parked item 经 queueMicrotask 移入 primary（不重入 dispatch）
+  assert.match(shell, /resolveParkedPromotion\(next\.layout\)/)
+  assert.match(shell, /queueMicrotask/)
+  // 纯函数：2×320 阈值 + 仅 secondary 被激活才提升
+  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(model, /MIN_GROUP_WIDTH_PX = 320/)
+  assert.match(model, /containerWidthPx < minGroupPx \* 2/)
+  assert.match(model, /layout\.activeGroupId !== SECONDARY_GROUP_ID\) return null/)
+  // host 计划：parked group 的 surface visible/active=false，anchor 不改写
+  const hostModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchItemHostModel.mjs'), 'utf8')
+  assert.match(hostModel, /groupId !== parkedGroupId/)
 })

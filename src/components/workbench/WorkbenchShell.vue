@@ -19,14 +19,14 @@
       @tab-drag-end="onTabDragEnd"
     />
     <div
-      v-if="twoGroups"
+      v-if="twoGroups && !narrowParked"
       class="wb-splitter"
       role="separator"
       aria-orientation="vertical"
       @pointerdown="onSplitterDown"
     ></div>
     <WorkbenchGroup
-      v-show="twoGroups || showSecondaryDropTarget"
+      v-show="(twoGroups && !narrowParked) || showSecondaryDropTarget"
       :group="secondaryGroup"
       :tabs="tabsFor(SECONDARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === SECONDARY_GROUP_ID"
@@ -87,9 +87,11 @@ import {
   activateGroupCommand,
   activateTabCommand,
   closeTabCommand,
+  isParkedSplitWidth,
   moveTabCommand,
   projectGroupTabs,
   reorderTabCommand,
+  resolveParkedPromotion,
   splitterSizesAfterDrag,
 } from '@/workbench/workbenchShellModel.mjs'
 
@@ -105,25 +107,50 @@ const { store, registry } = getWorkbench()
 const shellRef = ref(null)
 const snapshot = shallowRef(store.getSnapshot())
 const dragSize = ref(null) // 拖动中的 primary 比例预览；null = 未拖动
+// 窄屏 parked（设计 717）：shell 宽度 < 2×320 且双 group 时 secondary 折叠
+const narrowParked = ref(false)
 
 // item host 计划：mounted 集合是 UI 运行时状态（不进 store——布局只存轻量引用）
 const hostPlan = shallowRef(resolveItemHostPlan(snapshot.value.layout, [], { shellVisible: props.visible }))
 const mountedIds = shallowRef(hostPlan.value.mounted)
 
 function advanceHostPlan() {
-  hostPlan.value = resolveItemHostPlan(snapshot.value.layout, mountedIds.value, { shellVisible: props.visible })
+  hostPlan.value = resolveItemHostPlan(snapshot.value.layout, mountedIds.value, {
+    shellVisible: props.visible,
+    parkedGroupId: narrowParked.value ? SECONDARY_GROUP_ID : null,
+  })
   mountedIds.value = hostPlan.value.mounted
 }
 
 let unsubscribe = null
+let resizeObserver = null
+
+function updateNarrowParked() {
+  const width = shellRef.value?.getBoundingClientRect().width ?? 0
+  narrowParked.value = isParkedSplitWidth(width, twoGroups.value)
+}
 
 onMounted(async () => {
   unsubscribe = store.subscribe(next => {
     snapshot.value = next
     advanceHostPlan()
+    // parked 提升（设计 717）：parked 期间导航/命令激活 secondary item →
+    // 移入 primary。微任务避免在 store 通知回调内重入 dispatch；移动后
+    // activeGroupId=primary，下一快照 resolveParkedPromotion 返回 null 收敛
+    if (narrowParked.value) {
+      const promotion = resolveParkedPromotion(next.layout)
+      if (promotion) {
+        queueMicrotask(() => {
+          if (narrowParked.value) store.move(promotion.itemId, promotion.targetGroupId)
+        })
+      }
+    }
   })
   snapshot.value = await store.boot()
   advanceHostPlan()
+  resizeObserver = new ResizeObserver(() => updateNarrowParked())
+  if (shellRef.value) resizeObserver.observe(shellRef.value)
+  updateNarrowParked()
   // 文档域运行时（P3-5d）：绑定 typed adapter + 注册 IPC/退出 participant，
   // 布局恢复出的 document tab 在 surface 懒挂载前就可被关闭（dirty guard 可用）
   try {
@@ -139,6 +166,8 @@ watch(() => props.visible, () => advanceHostPlan())
 onBeforeUnmount(() => {
   if (unsubscribe) unsubscribe()
   unsubscribe = null
+  if (resizeObserver) resizeObserver.disconnect()
+  resizeObserver = null
   for (const entry of adapterSubscriptions.values()) entry.unsubscribe()
   adapterSubscriptions.clear()
   store.flush() // 不 await：卸载路径只负责触发落盘
@@ -183,6 +212,10 @@ provide(ADAPTER_RUNTIME_INJECT_KEY, {
 
 const twoGroups = computed(() => snapshot.value.layout.groups.length > 1)
 
+// group 数变化（分屏/合并）不触发 resize，也要重判 parked；parked 切换要推进 host 计划
+watch(twoGroups, () => updateNarrowParked())
+watch(narrowParked, () => advanceHostPlan())
+
 const primaryGroup = computed(() => snapshot.value.layout.groups[0])
 const secondaryGroup = computed(() =>
   snapshot.value.layout.groups.find(group => group.id === SECONDARY_GROUP_ID)
@@ -194,7 +227,7 @@ function tabsFor(groupId) {
 }
 
 function sizeFractionFor(groupId) {
-  if (!twoGroups.value) return null
+  if (!twoGroups.value || narrowParked.value) return null // parked 时 primary 占满
   const primarySize = dragSize.value ?? snapshot.value.layout.groups[0].size
   return groupId === PRIMARY_GROUP_ID ? primarySize : 1 - primarySize
 }
