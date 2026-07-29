@@ -44,4 +44,11 @@ test('business views mount only inside flag-gated item hosts, never in Main.vue'
   // item host 的 agent 类型映射到真实宿主
   const itemHost = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchItemHost.vue'), 'utf8')
   assert.match(itemHost, /agent: AgentSurface/)
+
+  // chat 真实宿主（P3-5c）：唯一 ChatView 经 item host 挂载
+  const chatSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'ChatSurface.vue'), 'utf8')
+  assert.match(chatSurface, /import \{ ChatView \} from '@mindcraft\/agent'/)
+  assert.match(chatSurface, /createWorkbenchAdapter/)
+  assert.match(chatSurface, /bindAdapter\(CHAT_ITEM_ID/)
+  assert.match(itemHost, /chat: ChatSurface/)
 })

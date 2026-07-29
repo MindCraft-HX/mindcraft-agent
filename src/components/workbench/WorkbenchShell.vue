@@ -63,7 +63,7 @@ import WorkbenchGroup from './WorkbenchGroup.vue'
 import WorkbenchItemHost from './WorkbenchItemHost.vue'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
-import { AGENT_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
+import { AGENT_ITEM_ID, CHAT_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import {
   ADAPTER_RUNTIME_INJECT_KEY,
   PARKING_ANCHOR_ID,
@@ -124,7 +124,7 @@ const adapterSnapshots = shallowRef({})
 const adapterSubscriptions = new Map() // itemId -> unsubscribe
 
 function refreshAdapterSubscriptions() {
-  for (const itemId of [AGENT_ITEM_ID]) { // chat/document 的 adapter 订阅在 P3-5c~d 加入
+  for (const itemId of [AGENT_ITEM_ID, CHAT_ITEM_ID]) { // document 的 adapter 订阅在 P3-5d 加入
     const adapter = registry.resolveAdapter(itemId)
     const existing = adapterSubscriptions.get(itemId)
     if (!adapter) {

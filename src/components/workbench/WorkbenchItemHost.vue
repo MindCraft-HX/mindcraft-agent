@@ -28,6 +28,7 @@
  */
 import { computed, provide, toRef } from 'vue'
 import AgentSurface from './AgentSurface.vue'
+import ChatSurface from './ChatSurface.vue'
 import WorkbenchItemPlaceholder from './WorkbenchItemPlaceholder.vue'
 import { typeForItem } from '@/workbench/workbenchRegistry.mjs'
 import { SURFACE_STATE_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
@@ -42,10 +43,10 @@ const props = defineProps({
 
 const itemType = computed(() => typeForItem(props.itemId) || 'unknown')
 
-// 按类型的内容组件映射：真实宿主逐个替换占位（P3-5b agent 已落地）
+// 按类型的内容组件映射：真实宿主逐个替换占位（P3-5b agent / P3-5c chat 已落地）
 const CONTENT_COMPONENTS = {
   agent: AgentSurface,
-  chat: WorkbenchItemPlaceholder,
+  chat: ChatSurface,
   'document-home': WorkbenchItemPlaceholder,
   document: WorkbenchItemPlaceholder,
 }
