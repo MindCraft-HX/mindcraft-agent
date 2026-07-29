@@ -1,0 +1,144 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  closeItem,
+  createDefaultLayout,
+  hideItem,
+  moveItem,
+  openItem,
+  PRIMARY_GROUP_ID,
+  SECONDARY_GROUP_ID,
+} from '../src/workbench/layoutModel.mjs'
+import {
+  anchorIdForGroup,
+  KNOWN_ANCHOR_IDS,
+  PARKING_ANCHOR_ID,
+  resolveItemHostPlan,
+} from '../src/workbench/workbenchItemHostModel.mjs'
+
+const DOC = { type: 'document', resourceId: 'D:/repo/README.md' }
+const CHAT = { type: 'chat', singleton: true }
+
+test('anchors are stable ids for both groups plus parking', () => {
+  assert.equal(anchorIdForGroup(PRIMARY_GROUP_ID), 'wb-anchor-group-primary')
+  assert.equal(anchorIdForGroup(SECONDARY_GROUP_ID), 'wb-anchor-group-secondary')
+  assert.equal(PARKING_ANCHOR_ID, 'wb-anchor-parking')
+  assert.deepEqual([...KNOWN_ANCHOR_IDS], [
+    'wb-anchor-group-primary',
+    'wb-anchor-group-secondary',
+    'wb-anchor-parking',
+  ])
+})
+
+test('agent mounts eagerly; other items mount lazily on first activation', () => {
+  const layout = openItem(createDefaultLayout(), 'document:readme', DOC)
+  // 默认布局 agent 是 active tab；open document 后 document 成为 active
+  const plan = resolveItemHostPlan(layout, [])
+  assert.deepEqual(plan.mounted.sort(), ['agent:codehub', 'document:readme'])
+  assert.deepEqual(plan.mountQueue.sort(), ['agent:codehub', 'document:readme'])
+  assert.deepEqual(plan.unmountQueue, [])
+
+  // chat 加入布局但从未成为 active tab → 不挂载
+  const withChat = openItem(
+    openItem(createDefaultLayout(), 'document:readme', DOC),
+    'chat:simple',
+    CHAT,
+  )
+  // 打开 chat 后 chat 是 active；改回 document active 的场景：先激活 document
+  const docActive = openItem(withChat, 'document:readme', DOC)
+  const plan2 = resolveItemHostPlan(docActive, ['agent:codehub', 'document:readme'])
+  assert.equal(plan2.mounted.includes('chat:simple'), false)
+})
+
+test('once mounted, covered tabs and cross-group moves keep the instance', () => {
+  let layout = openItem(createDefaultLayout(), 'document:readme', DOC)
+  let plan = resolveItemHostPlan(layout, [])
+  assert.ok(plan.mounted.includes('document:readme'))
+
+  // document 被同组其他 tab 覆盖（激活 agent）→ 保持挂载，visible=false
+  layout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true })
+  plan = resolveItemHostPlan(layout, plan.mounted)
+  assert.ok(plan.mounted.includes('document:readme'))
+  assert.deepEqual(plan.unmountQueue, [])
+  const docState = plan.states['document:readme']
+  assert.equal(docState.visible, false)
+  assert.equal(docState.active, false)
+  assert.equal(docState.anchorId, 'wb-anchor-group-primary')
+
+  // 跨栏移动：anchor 切到 secondary，不 unmount（Teleport 只切 target）
+  layout = moveItem(layout, 'document:readme', SECONDARY_GROUP_ID)
+  plan = resolveItemHostPlan(layout, plan.mounted)
+  assert.deepEqual(plan.unmountQueue, [])
+  const moved = plan.states['document:readme']
+  assert.equal(moved.groupId, SECONDARY_GROUP_ID)
+  assert.equal(moved.anchorId, 'wb-anchor-group-secondary')
+  assert.equal(moved.visible, true)
+  assert.equal(moved.active, true) // moveItem 会激活目标 group
+})
+
+test('close unmounts documents; hide keeps resident singletons parked', () => {
+  // 与生产一致：每个快照推进一次 plan（chat 打开时曾是 active tab → 挂载）
+  let plan = resolveItemHostPlan(openItem(createDefaultLayout(), 'chat:simple', CHAT), [])
+  plan = resolveItemHostPlan(openItem(openItem(createDefaultLayout(), 'chat:simple', CHAT), 'document:readme', DOC), plan.mounted)
+  assert.deepEqual(plan.mounted.sort(), ['agent:codehub', 'chat:simple', 'document:readme'])
+
+  // hide chat：保留挂载，落 parking anchor，surfaceState 全 false
+  const hiddenLayout = hideItem(openItem(openItem(createDefaultLayout(), 'chat:simple', CHAT), 'document:readme', DOC), 'chat:simple')
+  plan = resolveItemHostPlan(hiddenLayout, plan.mounted)
+  assert.ok(plan.mounted.includes('chat:simple'))
+  assert.deepEqual(plan.unmountQueue, [])
+  const parked = plan.states['chat:simple']
+  assert.equal(parked.groupId, null)
+  assert.equal(parked.anchorId, PARKING_ANCHOR_ID)
+  assert.equal(parked.visible, false)
+  assert.equal(parked.active, false)
+
+  // close document：从布局移除且非 resident → unmount
+  const closedLayout = closeItem(hiddenLayout, 'document:readme')
+  plan = resolveItemHostPlan(closedLayout, plan.mounted)
+  assert.deepEqual(plan.unmountQueue, ['document:readme'])
+  assert.equal(plan.mounted.includes('document:readme'), false)
+  assert.equal(plan.states['document:readme'], undefined)
+})
+
+test('shellVisible=false hides every surface without unmounting', () => {
+  const layout = openItem(createDefaultLayout(), 'document:readme', DOC)
+  const plan = resolveItemHostPlan(layout, [], { shellVisible: false })
+  assert.deepEqual(plan.mounted.sort(), ['agent:codehub', 'document:readme'])
+  for (const state of Object.values(plan.states)) {
+    assert.equal(state.visible, false)
+    assert.equal(state.active, false)
+  }
+})
+
+test('active surface is unique: only active group + active tab', () => {
+  // 逐快照推进：document 在 secondary 曾是 active（挂载），chat 随后成为 secondary active
+  const withDoc = openItem(createDefaultLayout(), 'document:readme', DOC, { target: 'beside' })
+  let plan = resolveItemHostPlan(withDoc, [])
+  const layout = openItem(withDoc, 'chat:simple', CHAT) // 落 secondary 并成为其 active
+  plan = resolveItemHostPlan(layout, plan.mounted)
+  const actives = Object.values(plan.states).filter(state => state.active)
+  assert.equal(actives.length, 1)
+  // openItem 把 activeGroup 切到 chat 所在 group
+  assert.equal(actives[0].itemId, 'chat:simple')
+  // document 已挂载但被同组 chat 覆盖：不可见不 active
+  const docState = plan.states['document:readme']
+  assert.equal(docState.visible, false)
+  assert.equal(docState.active, false)
+  // primary 的 agent 可见但不 active
+  const agentState = plan.states['agent:codehub']
+  assert.equal(agentState.visible, true)
+  assert.equal(agentState.active, false)
+})
+
+test('plan is deterministic against dirty mounted input', () => {
+  const layout = createDefaultLayout()
+  const plan = resolveItemHostPlan(layout, ['ghost:item', 'agent:codehub', 'agent:codehub'])
+  // ghost:item 不在布局且非 resident → unmount；agent 去重
+  assert.deepEqual(plan.unmountQueue, ['ghost:item'])
+  assert.deepEqual(plan.mounted, ['agent:codehub'])
+  // 非迭代输入防御
+  const empty = resolveItemHostPlan(layout, null)
+  assert.deepEqual(empty.mounted, ['agent:codehub'])
+})

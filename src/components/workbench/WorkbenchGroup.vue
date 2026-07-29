@@ -9,23 +9,25 @@
       @activate="itemId => emit('activate', group.id, itemId)"
       @close="itemId => emit('close-item', itemId)"
     />
-    <!-- 骨架占位：真实 item host（CodeHub / DocumentItemView / ChatView）在后续边界接线 -->
+    <!--
+      group content anchor 常驻（设计 3.1）：即使 group 暂时不在布局中
+      （merge 后）anchor 也只 v-show 隐藏不销毁，Teleport target 永不失效。
+      内容由 WorkbenchItemHost 经 Teleport 投放。
+    -->
     <div class="wb-group-content">
-      <div class="wb-placeholder">
-        <div class="wb-placeholder-id">{{ group.activeItemId || '—' }}</div>
-        <div class="wb-placeholder-hint">{{ $t('workbench.skeletonHint') }}</div>
-      </div>
+      <div class="wb-group-anchor" :id="anchorId"></div>
     </div>
   </section>
 </template>
 
 <script setup>
 /**
- * WorkbenchGroup — 单个 editor group 的骨架：tab strip + 内容锚点。
+ * WorkbenchGroup — 单个 editor group：tab strip + 稳定 content anchor。
  * 不持有布局状态；group descriptor 与 tab 视图模型由 WorkbenchShell 传入。
  */
 import { computed } from 'vue'
 import WorkbenchTabs from './WorkbenchTabs.vue'
+import { anchorIdForGroup } from '@/workbench/workbenchItemHostModel.mjs'
 
 defineOptions({ name: 'WorkbenchGroup' })
 
@@ -37,6 +39,8 @@ const props = defineProps({
   sizeFraction: { type: Number, default: null },
 })
 const emit = defineEmits(['activate', 'close-item'])
+
+const anchorId = computed(() => anchorIdForGroup(props.group.id))
 
 const groupStyle = computed(() => {
   if (props.sizeFraction == null) return { flex: '1 1 0' }
@@ -64,23 +68,12 @@ const groupStyle = computed(() => {
   display: flex;
 }
 
-.wb-placeholder {
+.wb-group-anchor {
   flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: var(--doc-muted, #64748b);
-}
-
-.wb-placeholder-id {
-  font-family: 'Cascadia Code', Consolas, monospace;
-  font-size: 12px;
-}
-
-.wb-placeholder-hint {
-  font-size: 12px;
-  opacity: 0.7;
+  overflow: hidden;
 }
 </style>
