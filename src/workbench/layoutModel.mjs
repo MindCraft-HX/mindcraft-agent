@@ -45,6 +45,10 @@ function normalizeItem(itemId, raw) {
   return item
 }
 
+// Registry (workbenchRegistry.mjs) reuses this single allowlist for
+// serialize/restore instead of growing a second schema source.
+export { normalizeItem as normalizeLayoutItem }
+
 function defaultGroup(id, size, itemIds = []) {
   return {
     id,
