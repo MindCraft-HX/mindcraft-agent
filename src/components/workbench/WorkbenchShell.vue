@@ -9,10 +9,14 @@
       :tabs="tabsFor(PRIMARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === PRIMARY_GROUP_ID"
       :size-fraction="sizeFractionFor(PRIMARY_GROUP_ID)"
+      :dragged-tab="draggedTabFor(PRIMARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(PRIMARY_GROUP_ID)"
       @activate="onActivate"
       @close-item="onCloseItem"
       @reorder="onReorder"
+      @move-tab="onMoveTab"
+      @tab-drag-start="onTabDragStart"
+      @tab-drag-end="onTabDragEnd"
     />
     <div
       v-if="twoGroups"
@@ -22,15 +26,19 @@
       @pointerdown="onSplitterDown"
     ></div>
     <WorkbenchGroup
-      v-show="twoGroups"
+      v-show="twoGroups || showSecondaryDropTarget"
       :group="secondaryGroup"
       :tabs="tabsFor(SECONDARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === SECONDARY_GROUP_ID"
       :size-fraction="sizeFractionFor(SECONDARY_GROUP_ID)"
+      :dragged-tab="draggedTabFor(SECONDARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(SECONDARY_GROUP_ID)"
       @activate="onActivate"
       @close-item="onCloseItem"
       @reorder="onReorder"
+      @move-tab="onMoveTab"
+      @tab-drag-start="onTabDragStart"
+      @tab-drag-end="onTabDragEnd"
     />
     <!-- parking anchor：hidden resident singleton 的栖身处（永不销毁） -->
     <div :id="PARKING_ANCHOR_ID" class="wb-parking-anchor" v-show="false"></div>
@@ -79,6 +87,7 @@ import {
   activateGroupCommand,
   activateTabCommand,
   closeTabCommand,
+  moveTabCommand,
   projectGroupTabs,
   reorderTabCommand,
   splitterSizesAfterDrag,
@@ -220,6 +229,34 @@ async function onCloseItem(tab) {
 // cluster 拖拽排序（设计 3.2：项目 tab 顺序的事实源是 CodeHub，只委托）
 function onReorder(tab, targetTab) {
   reorderTabCommand({ tab, targetTab, adapter: registry.resolveAdapter(AGENT_ITEM_ID) })
+}
+
+// ---- 跨栏移动 / 显式分屏（设计 3.1/3.2：移动 tab 只切 Teleport target； ----
+// ---- 拖入无引用的 group 即分屏，腾空自动 merge）----
+const tabDragState = ref(null) // { tab, sourceGroupId }；dragend 清空
+
+function onTabDragStart(tab, sourceGroupId) {
+  tabDragState.value = { tab, sourceGroupId }
+}
+
+function onTabDragEnd() {
+  tabDragState.value = null
+}
+
+// 只把"另一 group 的拖源"下发：本组 strip 不成为自身的移动目标
+function draggedTabFor(groupId) {
+  return tabDragState.value && tabDragState.value.sourceGroupId !== groupId
+    ? tabDragState.value.tab
+    : null
+}
+
+// 单 group 拖 tab 时亮出空 secondary 作为分屏 drop target（拖入即分屏；
+// anchor 常驻 DOM，仅 v-show 切换不重建）
+const showSecondaryDropTarget = computed(() => !twoGroups.value && Boolean(tabDragState.value))
+
+function onMoveTab(tab, targetGroupId) {
+  tabDragState.value = null
+  moveTabCommand({ tab, targetGroupId, store, layout: snapshot.value.layout })
 }
 
 // ---- splitter 拖动 ----

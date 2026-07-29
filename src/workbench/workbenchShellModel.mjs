@@ -12,6 +12,7 @@ import {
   typeForItem,
   CLOSE_KIND,
 } from './workbenchRegistry.mjs'
+import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from './layoutModel.mjs'
 
 /** 旧公开路由三元组：Workbench 正式 UI 的宿主路由（设计 4.4）。 */
 export const WORKBENCH_ROUTE_PATHS = Object.freeze(['/main/codeHub', '/main/mdViewer', '/main/chat'])
@@ -232,6 +233,35 @@ export function reorderTabCommand({ tab, targetTab, adapter } = {}) {
   if (!adapter || typeof adapter.reorderProjects !== 'function') return { status: 'adapter-missing' }
   const reordered = adapter.reorderProjects(tab.clusterIndex, targetTab.clusterIndex)
   return reordered ? { status: 'reordered' } : { status: 'cancelled' }
+}
+
+/**
+ * 跨栏移动命令（设计 3.1/3.2：移动 tab 只改 Teleport target，唯一 surface
+ * 整体移动；拖入尚无引用的 group 即显式分屏——moveItem 的 ensureSecondary
+ * 创建 secondary，腾空时 mergeSecondary 自动合并）。
+ * - kind 'item'：移动该 item
+ * - kind 'agent-project'：cluster 不是独立 item，移动整个 agent:codehub slot
+ * - agent-placeholder / agent-add：不可拖（strip 不挂 draggable），双保险拒绝
+ */
+export function moveTabCommand({ tab, targetGroupId, store, layout } = {}) {
+  if (!tab || !store || !layout) return { status: 'rejected', reason: 'invalid-tab' }
+  if (targetGroupId !== PRIMARY_GROUP_ID && targetGroupId !== SECONDARY_GROUP_ID) {
+    return { status: 'rejected', reason: 'invalid-group' }
+  }
+  let itemId = null
+  if (tab.kind === 'item') itemId = tab.itemId
+  else if (tab.kind === 'agent-project') itemId = AGENT_ITEM_ID
+  else return { status: 'rejected', reason: 'not-movable' }
+
+  const source = layout.groups?.find(group => group.itemIds.includes(itemId))
+  if (!source) return { status: 'rejected', reason: 'unknown-item' }
+  if (source.id === targetGroupId) return { status: 'already-in-group' }
+  // primary 不得为空（layoutModel 不变式）：只剩一个 item 时拒绝搬空
+  if (source.id === PRIMARY_GROUP_ID && source.itemIds.length === 1) {
+    return { status: 'rejected', reason: 'primary-not-empty' }
+  }
+  store.move(itemId, targetGroupId)
+  return { status: 'moved', itemId, targetGroupId }
 }
 
 /**

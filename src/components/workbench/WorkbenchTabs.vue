@@ -1,5 +1,12 @@
 <template>
-  <div class="wb-tabs" role="tablist">
+  <div
+    class="wb-tabs"
+    :class="{ 'drop-target': draggedTab && stripDragOver }"
+    role="tablist"
+    @dragover="onStripDragOver"
+    @dragleave="onStripDragLeave"
+    @drop="onStripDrop"
+  >
     <template v-for="tab in tabs" :key="tab.key">
       <!-- cluster 尾部的 "+"：打开现有 Agent picker（命令委托 adapter） -->
       <button
@@ -27,7 +34,7 @@
         :aria-selected="tab.active ? 'true' : 'false'"
         :title="tab.itemId"
         tabindex="0"
-        :draggable="tab.kind === 'agent-project'"
+        :draggable="tab.kind === 'agent-project' || tab.kind === 'item'"
         @click="emit('activate', tab)"
         @keydown.enter="emit('activate', tab)"
         @dragstart="onTabDragStart($event, tab)"
@@ -79,26 +86,38 @@ import {
 
 defineOptions({ name: 'WorkbenchTabs' })
 
-defineProps({
+const props = defineProps({
   tabs: { type: Array, required: true },
+  // 跨组拖拽：shell 只把"别的 group 正在拖的 tab"传下来（本组拖源传 null），
+  // strip 据此成为移动 drop target
+  draggedTab: { type: Object, default: null },
 })
-const emit = defineEmits(['activate', 'close', 'reorder'])
+const emit = defineEmits(['activate', 'close', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end'])
 
-// agent 项目 tab 拖拽排序：只记录被拖 tab 与悬停目标，命令（含 clusterIndex）
-// 原样上抛，由 shell 的 reorderTabCommand 委托 CodeHub adapter（顺序事实源）
+// 拖拽状态：dragTab 记录本 strip 内被拖 tab（同组 agent-project 排序用）；
+// 跨组移动经 tab-drag-start/end 上抛 shell，由目标组 strip 的 drop 接管
 const dragTab = ref(null)
 const dragOverKey = ref('')
+const stripDragOver = ref(false)
+
+function isDraggableTab(tab) {
+  return tab.kind === 'agent-project' || tab.kind === 'item'
+}
 
 function onTabDragStart(event, tab) {
-  if (tab.kind !== 'agent-project') return
+  if (!isDraggableTab(tab)) return
   dragTab.value = tab
   event.dataTransfer.effectAllowed = 'move'
-  event.dataTransfer.setData('text/plain', String(tab.projectId || ''))
+  event.dataTransfer.setData('text/plain', String(tab.projectId || tab.itemId || ''))
+  emit('tab-drag-start', tab)
 }
 
 function onTabDragOver(event, tab) {
-  if (!dragTab.value || tab.kind !== 'agent-project' || tab.key === dragTab.value.key) return
+  // 同组排序只对 agent-project 对生效（item tab 同组不重排）
+  if (!dragTab.value || dragTab.value.kind !== 'agent-project') return
+  if (tab.kind !== 'agent-project' || tab.key === dragTab.value.key) return
   event.preventDefault()
+  event.stopPropagation()
   event.dataTransfer.dropEffect = 'move'
   dragOverKey.value = tab.key
 }
@@ -110,13 +129,37 @@ function onTabDragLeave(tab) {
 function onTabDragEnd() {
   dragTab.value = null
   dragOverKey.value = ''
+  emit('tab-drag-end')
 }
 
 function onTabDrop(event, tab) {
-  if (!dragTab.value || tab.kind !== 'agent-project') return
+  if (!dragTab.value || dragTab.value.kind !== 'agent-project' || tab.kind !== 'agent-project') return
   event.preventDefault()
+  event.stopPropagation()
   emit('reorder', dragTab.value, tab)
   onTabDragEnd()
+}
+
+// strip 级 drop：仅当 shell 标记了跨组拖拽（draggedTab 来自另一 group）时接管，
+// 移动目标 group 由上层按本 strip 归属解析
+function onStripDragOver(event) {
+  if (!props.draggedTab) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'move'
+  stripDragOver.value = true
+}
+
+function onStripDragLeave(event) {
+  // 子元素间移动会冒泡 dragleave，仅当指针真正离开 strip 时消指示
+  if (event.currentTarget.contains(event.relatedTarget)) return
+  stripDragOver.value = false
+}
+
+function onStripDrop(event) {
+  if (!props.draggedTab) return
+  event.preventDefault()
+  stripDragOver.value = false
+  emit('move-tab', props.draggedTab)
 }
 
 function displayTitle(tab) {
@@ -140,6 +183,11 @@ function displayTitle(tab) {
   background: var(--cc-bg-secondary, rgba(255, 255, 255, 0.88));
   border-bottom: 1px solid var(--doc-line, #d4deea);
   user-select: none;
+}
+
+.wb-tabs.drop-target {
+  box-shadow: inset 0 0 0 2px var(--doc-accent, #2563eb);
+  background: var(--cc-primary-bg, rgba(37, 99, 235, 0.08));
 }
 
 .wb-tab {

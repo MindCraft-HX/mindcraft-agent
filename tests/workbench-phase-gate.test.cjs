@@ -127,9 +127,8 @@ test('shortcut/focus governance keeps hidden surfaces passive (P3-6c)', () => {
 })
 
 test('agent cluster drag reorder delegates to the CodeHub adapter (P3-6d)', () => {
-  // strip：仅 agent-project tab 可拖，命令经 reorder 事件上抛
+  // strip：命令经 reorder 事件上抛（可拖集合在 P3-7a 扩到 item tab，draggable 表达式由 7a 锁定）
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
-  assert.match(tabs, /:draggable="tab\.kind === 'agent-project'"/)
   assert.match(tabs, /emit\('reorder', dragTab\.value, tab\)/)
   // group 透传 reorder；shell 以 AGENT adapter 分发纯命令
   const group = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchGroup.vue'), 'utf8')
@@ -139,4 +138,24 @@ test('agent cluster drag reorder delegates to the CodeHub adapter (P3-6d)', () =
   // 纯命令只委托，不自行排序（顺序事实源是 CodeHub）
   const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
   assert.match(model, /adapter\.reorderProjects\(tab\.clusterIndex, targetTab\.clusterIndex\)/)
+})
+
+test('cross-group tab move is the explicit split/merge entry (P3-7a)', () => {
+  // item tab 也可拖（跨栏移动），strip 成为移动 drop target
+  const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
+  assert.match(tabs, /:draggable="tab\.kind === 'agent-project' \|\| tab\.kind === 'item'"/)
+  assert.match(tabs, /emit\('move-tab', props\.draggedTab\)/)
+  assert.match(tabs, /emit\('tab-drag-start', tab\)/)
+  // group 携带自身 id 透传；shell 维护拖源状态并下发"另一组的拖源"
+  const group = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchGroup.vue'), 'utf8')
+  assert.match(group, /@move-tab="tab => emit\('move-tab', tab, group\.id\)"/)
+  assert.match(shell, /:dragged-tab="draggedTabFor\(PRIMARY_GROUP_ID\)"/)
+  assert.match(shell, /:dragged-tab="draggedTabFor\(SECONDARY_GROUP_ID\)"/)
+  assert.match(shell, /moveTabCommand\(\{ tab, targetGroupId, store, layout: snapshot\.value\.layout \}\)/)
+  // 单 group 拖 tab 时亮出空 secondary 作分屏 drop target（v-show 不重建 anchor）
+  assert.match(shell, /v-show="twoGroups \|\| showSecondaryDropTarget"/)
+  // 纯命令：agent 项目 tab 映射整个 slot；primary 不搬空
+  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(model, /tab\.kind === 'agent-project'\) itemId = AGENT_ITEM_ID/)
+  assert.match(model, /reason: 'primary-not-empty'/)
 })

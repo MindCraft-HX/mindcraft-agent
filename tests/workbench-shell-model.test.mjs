@@ -333,6 +333,69 @@ test('reorderTabCommand 仅对 agent-project 组合委托 adapter.reorderProject
   assert.deepEqual(calls, [])
 })
 
+test('moveTabCommand 跨栏移动：item 与 agent slot 整体移动，不变式拒绝', async () => {
+  const { moveTabCommand } = await import('../src/workbench/workbenchShellModel.mjs')
+  const calls = []
+  const store = { move: (...args) => calls.push(args) }
+
+  // 双组布局：chat 在 secondary，primary 有 agent + 一个文档
+  let layout = openItem(createDefaultLayout(), documentItemId('D:/repo/a.md'), { type: 'document', resourceId: 'D:/repo/a.md' })
+  layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  const docId = documentItemId('D:/repo/a.md')
+
+  // 普通 item 跨栏移动：委托 store.move（moveItem 的 ensureSecondary/merge 负责分屏与合并）
+  assert.deepEqual(
+    moveTabCommand({ tab: { kind: 'item', itemId: docId }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
+    { status: 'moved', itemId: docId, targetGroupId: SECONDARY_GROUP_ID },
+  )
+  assert.deepEqual(calls, [[docId, SECONDARY_GROUP_ID]])
+
+  // agent 项目 tab：cluster 不是独立 item，移动整个 agent:codehub slot
+  calls.length = 0
+  assert.deepEqual(
+    moveTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
+    { status: 'moved', itemId: 'agent:codehub', targetGroupId: SECONDARY_GROUP_ID },
+  )
+  assert.deepEqual(calls, [['agent:codehub', SECONDARY_GROUP_ID]])
+
+  // 已在目标组 → no-op；占位/add 不可移动；未知 item / 非法 group 拒绝
+  calls.length = 0
+  assert.deepEqual(
+    moveTabCommand({ tab: { kind: 'item', itemId: 'chat:simple' }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
+    { status: 'already-in-group' },
+  )
+  assert.deepEqual(
+    moveTabCommand({ tab: { kind: 'agent-placeholder', itemId: 'agent:codehub' }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
+    { status: 'rejected', reason: 'not-movable' },
+  )
+  assert.deepEqual(
+    moveTabCommand({ tab: { kind: 'agent-add', itemId: 'agent:codehub' }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
+    { status: 'rejected', reason: 'not-movable' },
+  )
+  assert.deepEqual(
+    moveTabCommand({ tab: { kind: 'item', itemId: 'document:ghost' }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
+    { status: 'rejected', reason: 'unknown-item' },
+  )
+  assert.deepEqual(
+    moveTabCommand({ tab: { kind: 'item', itemId: docId }, targetGroupId: 'group-x', store, layout }),
+    { status: 'rejected', reason: 'invalid-group' },
+  )
+  assert.deepEqual(moveTabCommand({ tab: null, targetGroupId: SECONDARY_GROUP_ID, store, layout }), { status: 'rejected', reason: 'invalid-tab' })
+  assert.deepEqual(calls, [])
+
+  // primary 不得为空：单 item 的 primary 拒绝搬空（layoutModel 不变式的显式前置）
+  const singlePrimary = createDefaultLayout() // 只有 agent:codehub
+  assert.deepEqual(
+    moveTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, targetGroupId: SECONDARY_GROUP_ID, store, layout: singlePrimary }),
+    { status: 'rejected', reason: 'primary-not-empty' },
+  )
+  // 但 primary 有第二个 item 时，agent 可以搬走（文档留在 primary）
+  assert.equal(
+    moveTabCommand({ tab: { kind: 'item', itemId: docId }, targetGroupId: SECONDARY_GROUP_ID, store, layout }).status,
+    'moved',
+  )
+})
+
 test('activateGroupCommand 点击激活 group（回声不 bump，空组拒绝）', async () => {
   const { activateGroupCommand } = await import('../src/workbench/workbenchShellModel.mjs')
   const calls = []

@@ -6,9 +6,13 @@
   >
     <WorkbenchTabs
       :tabs="tabs"
+      :dragged-tab="draggedTab"
       @activate="tab => emit('activate', group.id, tab)"
       @close="tab => emit('close-item', tab)"
       @reorder="(tab, targetTab) => emit('reorder', tab, targetTab)"
+      @move-tab="tab => emit('move-tab', tab, group.id)"
+      @tab-drag-start="tab => emit('tab-drag-start', tab, group.id)"
+      @tab-drag-end="() => emit('tab-drag-end')"
     />
     <!--
       group content anchor 常驻（设计 3.1）：即使 group 暂时不在布局中
@@ -38,8 +42,10 @@ const props = defineProps({
   isActiveGroup: { type: Boolean, default: false },
   // 双 group 时 primary 的比例（拖动中为本地预览值）；单 group 为 null
   sizeFraction: { type: Number, default: null },
+  // 跨组拖拽：仅当拖源在另一 group 时 shell 传入该 tab，本 strip 成为移动目标
+  draggedTab: { type: Object, default: null },
 })
-const emit = defineEmits(['activate', 'close-item', 'reorder'])
+const emit = defineEmits(['activate', 'close-item', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end'])
 
 const anchorId = computed(() => anchorIdForGroup(props.group.id))
 
