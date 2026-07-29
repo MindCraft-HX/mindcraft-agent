@@ -93,3 +93,14 @@ test('navigation coordinator switches to the workbench adapter behind the flag (
   assert.match(adapter, /openSingleton\(DOCUMENT_HOME_ITEM_ID/)
   assert.doesNotMatch(adapter, /import\s+.*(?:CodeHub|mdViewer|ChatView|DocumentItemView)/)
 })
+
+test('openDocTabs one-shot migration is wired into the document runtime (P3-6b)', () => {
+  const runtime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
+  assert.match(runtime, /selectOpenDocTabsForMigration/)
+  assert.match(runtime, /migrationMarkerPayload/)
+  const migration = fs.readFileSync(path.join(root, 'src', 'documents', 'documentTabsMigration.mjs'), 'utf8')
+  assert.match(migration, /migratedTo:\s*WORKBENCH_MIGRATION_MARKER/)
+  // 旧写路径保留至 flag 移除边界：mdViewer 的 openDocTabs 读写不被动
+  const mdViewer = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
+  assert.match(mdViewer, /DOC_TABS_STORE_KEY = 'openDocTabs'/)
+})

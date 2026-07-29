@@ -20,6 +20,8 @@ import { i18n } from '@/i18n'
 import { createDocumentController } from './documentController.mjs'
 import { createDocumentElectronAdapter } from './documentElectronAdapter.mjs'
 import { createDocumentWorkbenchAdapter } from './documentWorkbenchAdapter.mjs'
+import { createDocumentItemId } from './documentIdentity.mjs'
+import { migrationMarkerPayload, selectOpenDocTabsForMigration } from './documentTabsMigration.mjs'
 import {
   canonicalKeyFromItemId,
   editModeProjection,
@@ -347,6 +349,40 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
   }
   void drainPendingPayloads()
 
+  // ── openDocTabs 一次性迁移（设计 Phase 3：布局成为文档 tab 位置唯一 owner）──
+  // 升级用户的 openDocTabs 在首个 Workbench 启动迁移为 document:* item，
+  // 随后写回迁移标记（一次性；用户之后关掉全部文档也不会"复活"旧 tab）。
+  // 当前布局已有 document item（说明用户已在 Workbench 开过文档）时不应用，
+  // 但仍写标记——迁移机会只此一次。
+  let migrationStarted = false
+  async function migrateOpenDocTabs() {
+    if (migrationStarted) return
+    migrationStarted = true
+    let raw = null
+    try { raw = await window.electronAPI?.getSetting?.('openDocTabs') } catch (_) { return }
+    const plan = selectOpenDocTabsForMigration(raw)
+    if (!plan) return
+    const hasDocumentItems = Object.values(store.getSnapshot().layout.items)
+      .some(item => item.type === ITEM_TYPE.DOCUMENT)
+    const itemIdByLegacyId = new Map()
+    if (!hasDocumentItems) {
+      for (const tab of plan.tabs) {
+        try {
+          const identity = await electronAdapter.describe(tab.filePath)
+          if (!identity) continue
+          const itemId = createDocumentItemId(identity.canonicalDocumentKey)
+          itemIdByLegacyId.set(tab.id, itemId)
+          store.open(itemId, { type: ITEM_TYPE.DOCUMENT, resourceId: identity.canonicalDocumentKey })
+        } catch (_) { /* 单个文件 describe 失败不阻断其余迁移 */ }
+      }
+      // 恢复 legacy active tab（item 已存在时 open 即幂等激活）
+      const activeItemId = itemIdByLegacyId.get(plan.activeTabId)
+      if (activeItemId) store.open(activeItemId, { type: ITEM_TYPE.DOCUMENT })
+    }
+    try { await window.electronAPI?.setSetting?.('openDocTabs', migrationMarkerPayload()) } catch (_) {}
+  }
+  void migrateOpenDocTabs()
+
   singleton = {
     projections,
     lastActiveDocumentItemId,
@@ -363,6 +399,7 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
     ensureItemOpen,
     openFilePayload,
     openFilesViaPicker,
+    migrateOpenDocTabs,
     updateDraft,
     onViewerDirty,
     setEditMode,
