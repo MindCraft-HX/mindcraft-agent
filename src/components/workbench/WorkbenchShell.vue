@@ -72,11 +72,14 @@
  * 全部下沉纯函数模块与各域运行时。
  */
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { i18n } from '@/i18n'
 import WorkbenchGroup from './WorkbenchGroup.vue'
 import WorkbenchItemHost from './WorkbenchItemHost.vue'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
 import { AGENT_ITEM_ID, CHAT_ITEM_ID, ITEM_TYPE } from '@/workbench/workbenchRegistry.mjs'
+import { setWorkbenchNotifier } from '@/workbench/workbenchNotices.mjs'
 import { getDocumentWorkbenchRuntime } from '@/documents/documentWorkbenchRuntime.mjs'
 import {
   ADAPTER_RUNTIME_INJECT_KEY,
@@ -151,6 +154,11 @@ onMounted(async () => {
   resizeObserver = new ResizeObserver(() => updateNarrowParked())
   if (shellRef.value) resizeObserver.observe(shellRef.value)
   updateNarrowParked()
+  // 上限提示（设计 290/905：达到 20/16 上限明确提示用户关闭已有 item）
+  setWorkbenchNotifier(reason => {
+    const key = reason === 'documents-limit' ? 'workbench.documentsLimit' : 'workbench.itemsLimit'
+    ElMessage.warning(i18n.global.t(key))
+  })
   // 文档域运行时（P3-5d）：绑定 typed adapter + 注册 IPC/退出 participant，
   // 布局恢复出的 document tab 在 surface 懒挂载前就可被关闭（dirty guard 可用）
   try {
@@ -168,6 +176,7 @@ onBeforeUnmount(() => {
   unsubscribe = null
   if (resizeObserver) resizeObserver.disconnect()
   resizeObserver = null
+  setWorkbenchNotifier(null)
   for (const entry of adapterSubscriptions.values()) entry.unsubscribe()
   adapterSubscriptions.clear()
   store.flush() // 不 await：卸载路径只负责触发落盘

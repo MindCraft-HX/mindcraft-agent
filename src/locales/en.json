@@ -1015,6 +1015,8 @@
 		"docsHome": "Documents Home",
 		"closeTab": "Close tab",
 		"tabs": "Tabs",
+		"itemsLimit": "Too many open tabs (limit 20). Close some tabs first",
+		"documentsLimit": "Too many open documents (limit 16). Close some document tabs first",
 		"skeletonHint": "Workbench skeleton · content panels land in a later milestone"
 	}
 }

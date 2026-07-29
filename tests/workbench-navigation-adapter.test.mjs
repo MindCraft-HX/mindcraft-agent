@@ -10,13 +10,20 @@ import {
   CHAT_ITEM_ID,
   DOCUMENT_HOME_ITEM_ID,
 } from '../src/workbench/workbenchRegistry.mjs'
+import {
+  createDefaultLayout,
+  MAX_WORKBENCH_ITEMS,
+  openItem,
+} from '../src/workbench/layoutModel.mjs'
+import { setWorkbenchNotifier } from '../src/workbench/workbenchNotices.mjs'
 
-function createHarness({ openDocumentResult = { ok: true, itemId: 'document:x' } } = {}) {
-  const calls = { push: [], open: [], agentActivate: [], chatActivate: [], openDocument: [] }
+function createHarness({ openDocumentResult = { ok: true, itemId: 'document:x' }, layout = null } = {}) {
+  const calls = { push: [], open: [], agentActivate: [], chatActivate: [], openDocument: [], notify: [] }
   const router = {
     async push(route) { calls.push.push(route) },
   }
   const store = {
+    getSnapshot() { return { layout: layout || createDefaultLayout() } },
     open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
   }
   const registry = {
@@ -31,6 +38,7 @@ function createHarness({ openDocumentResult = { ok: true, itemId: 'document:x' }
     return openDocumentResult
   }
   const adapter = createWorkbenchNavigationAdapter({ router, store, registry, openDocument })
+  setWorkbenchNotifier(reason => calls.notify.push(reason))
   return { adapter, calls }
 }
 
@@ -116,12 +124,40 @@ test('openDocument 未注入 → adapter-missing', async () => {
   const { adapter } = createHarness()
   const bare = createWorkbenchNavigationAdapter({
     router: { async push() {} },
-    store: { open() {} },
+    store: { getSnapshot: () => ({ layout: createDefaultLayout() }), open() {} },
   })
   const result = await bare.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))
   assert.equal(result.accepted, false)
   assert.equal(result.reason, 'adapter-missing')
   void adapter
+})
+
+test('达到 20 item 上限：singleton 打开被阻断并明确提示，不触达 store.open', async () => {
+  // 填满 20 个 item：1 agent（默认）+ 16 document（文档上限）+ 3 chat
+  let layout = createDefaultLayout()
+  for (let index = 0; index < 16; index += 1) {
+    layout = openItem(layout, `document:%2Frepo%2F${index}.md`, { type: 'document', resourceId: `/repo/${index}.md` })
+  }
+  for (let index = 0; Object.keys(layout.items).length < MAX_WORKBENCH_ITEMS; index += 1) {
+    layout = openItem(layout, `chat:scratch-${index}`, { type: 'chat' })
+  }
+  assert.equal(Object.keys(layout.items).length, MAX_WORKBENCH_ITEMS)
+
+  try {
+    const { adapter, calls } = createHarness({ layout })
+    const result = await adapter.dispatch(intent({ type: 'focus-chat' }))
+    assert.equal(result.accepted, false)
+    assert.equal(result.reason, 'items-limit')
+    assert.deepEqual(calls.open, []) // 不静默写入布局
+    assert.deepEqual(calls.notify, ['items-limit']) // 明确提示
+    assert.deepEqual(calls.chatActivate, []) // 不激活内容
+
+    // 已存在 item 的再激活不受上限阻断（agent 恒在布局）
+    const again = await adapter.dispatch(intent({ type: 'focus-agent' }))
+    assert.equal(again.accepted, true)
+  } finally {
+    setWorkbenchNotifier(null)
+  }
 })
 
 test('非法 intent 拒绝；router.push 失败不触达 store', async () => {

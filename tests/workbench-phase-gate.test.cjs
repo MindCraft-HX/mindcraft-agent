@@ -178,3 +178,29 @@ test('narrow-shell parking folds secondary without rewriting ownership (P3-7b)',
   const hostModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchItemHostModel.mjs'), 'utf8')
   assert.match(hostModel, /groupId !== parkedGroupId/)
 })
+
+test('item caps are enforced with an explicit user notice (P3-7c)', () => {
+  // 预检与 openItem 同口径（单一口径源，上限不产生静默拒绝）
+  const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
+  assert.match(layoutModel, /export function openItemBlockReason\(/)
+  assert.match(layoutModel, /if \(openItemBlockReason\(layout, itemId, item\)\) return normalizeLayout\(layout\)/)
+  // 两条打开路径都先预检再写 store；超限经 notifier 明确提示
+  const navAdapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
+  assert.match(navAdapter, /openItemBlockReason\(store\.getSnapshot\(\)\.layout/)
+  assert.match(navAdapter, /notifyWorkbenchLimit\(blockReason\)/)
+  const docRuntime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
+  assert.match(docRuntime, /openItemBlockReason\(\s*store\.getSnapshot\(\)\.layout/)
+  assert.match(docRuntime, /notifyWorkbenchLimit\(blockReason\)/)
+  // notifier 由 shell 注册 ElMessage 实现（i18n 文案），卸载时清理；未注册降级 warn 不静默
+  assert.match(shell, /setWorkbenchNotifier\(reason =>/)
+  assert.match(shell, /reason === 'documents-limit' \? 'workbench\.documentsLimit' : 'workbench\.itemsLimit'/)
+  const notices = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNotices.mjs'), 'utf8')
+  assert.match(notices, /console\.warn/)
+  // i18n 文案双语就位
+  const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
+  const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
+  assert.match(zh, /"itemsLimit"/)
+  assert.match(zh, /"documentsLimit"/)
+  assert.match(en, /"itemsLimit"/)
+  assert.match(en, /"documentsLimit"/)
+})

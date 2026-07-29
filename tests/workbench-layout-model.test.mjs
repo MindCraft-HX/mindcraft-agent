@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   MAX_DOCUMENT_ITEMS,
+  MAX_WORKBENCH_ITEMS,
   PRIMARY_GROUP_ID,
   SECONDARY_GROUP_ID,
   closeItem,
@@ -11,9 +12,45 @@ import {
   moveItem,
   normalizeLayout,
   openItem,
+  openItemBlockReason,
   resizeGroups,
   resolveSurfaceStates,
 } from '../src/workbench/layoutModel.mjs'
+
+test('openItemBlockReason 与 openItem 同口径：上限/非法/再激活', () => {
+  const doc = index => [`document:%2Frepo%2F${index}.md`, { type: 'document', resourceId: `/repo/${index}.md` }]
+
+  // 非法输入
+  assert.equal(openItemBlockReason(createDefaultLayout(), '', { type: 'document' }), 'invalid-item')
+  assert.equal(openItemBlockReason(createDefaultLayout(), 'document:x', { type: 'nope' }), 'invalid-item')
+  // 已存在 item 的再激活永不阻断
+  assert.equal(openItemBlockReason(createDefaultLayout(), 'agent:codehub', { type: 'agent', singleton: true }), null)
+  // 已存在 item 类型不符
+  assert.equal(openItemBlockReason(createDefaultLayout(), 'agent:codehub', { type: 'document' }), 'invalid-item')
+
+  // 填满 document 上限：新文档 documents-limit；非 document item 仍可开
+  let layout = createDefaultLayout()
+  for (let index = 0; index < MAX_DOCUMENT_ITEMS; index += 1) {
+    const [itemId, item] = doc(index)
+    assert.equal(openItemBlockReason(layout, itemId, item), null)
+    layout = openItem(layout, itemId, item)
+  }
+  const [blockedId, blockedItem] = doc(MAX_DOCUMENT_ITEMS)
+  assert.equal(openItemBlockReason(layout, blockedId, blockedItem), 'documents-limit')
+  assert.equal(openItemBlockReason(layout, 'chat:simple', { type: 'chat', singleton: true }), null)
+  // openItem 同口径：超限文档 no-op
+  const afterBlocked = openItem(layout, blockedId, blockedItem)
+  assert.equal(afterBlocked.items[blockedId], undefined)
+
+  // 填满总上限：任何新 item items-limit（1 agent + 16 docs + chat + home + 1 chat = 20）
+  layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true })
+  layout = openItem(layout, 'document:home', { type: 'document-home', singleton: true })
+  layout = openItem(layout, 'chat:scratch', { type: 'chat' })
+  assert.equal(Object.keys(layout.items).length, MAX_WORKBENCH_ITEMS)
+  assert.equal(openItemBlockReason(layout, 'chat:another', { type: 'chat' }), 'items-limit')
+  assert.equal(openItemBlockReason(layout, blockedId, blockedItem), 'items-limit') // 总上限先于文档上限
+  assert.equal(openItem(layout, 'chat:another', { type: 'chat' }).items['chat:another'], undefined)
+})
 
 test('default layout owns one agent surface in the primary group', () => {
   const layout = createDefaultLayout()

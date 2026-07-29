@@ -31,6 +31,8 @@ import {
 } from './documentWorkbenchRuntimeModel.mjs'
 import { defaultEditMode } from '@/components/mdViewer/editState.mjs'
 import { ITEM_TYPE, parseDocumentItemId } from '@/workbench/workbenchRegistry.mjs'
+import { openItemBlockReason } from '@/workbench/layoutModel.mjs'
+import { notifyWorkbenchLimit } from '@/workbench/workbenchNotices.mjs'
 import { getAppCloseCoordinator } from '@/lifecycle/appCloseCoordinator.mjs'
 
 let singleton = null
@@ -128,6 +130,17 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
     if (!identity) {
       ElMessage.error(t('error.fileReadMsg', { path: filePath }))
       return { ok: false, reason: 'identity-unavailable' }
+    }
+    // 上限预检（设计 290/905：超限明确提示，不静默拒绝；已打开文档的再激活不阻断）
+    const resourceId = identity.canonicalDocumentKey
+    const blockReason = openItemBlockReason(
+      store.getSnapshot().layout,
+      createDocumentItemId(resourceId),
+      { type: ITEM_TYPE.DOCUMENT, resourceId },
+    )
+    if (blockReason) {
+      notifyWorkbenchLimit(blockReason)
+      return { ok: false, reason: blockReason }
     }
     const opened = await controller.open(identity, { title: payload.name || '' })
     const document = controller.getDocument(identity.canonicalDocumentKey)

@@ -178,10 +178,32 @@ function mergeSecondary(layout) {
   layout.activeGroupId = PRIMARY_GROUP_ID
 }
 
+/**
+ * 打开预检（设计 290：20 item / 16 document 上限，达到上限必须明确提示，
+ * 不做静默 LRU）。返回 null 表示可打开；否则返回阻断原因：
+ * - 'invalid-item'：itemId/descriptor 不合法
+ * - 'items-limit'：总 item 数达 MAX_WORKBENCH_ITEMS
+ * - 'documents-limit'：document item 数达 MAX_DOCUMENT_ITEMS
+ * 已存在 item 的再激活永不阻断。openItem 与调用方共用同一预检，避免双口径。
+ */
+export function openItemBlockReason(layout, itemId, rawItem) {
+  if (!isSafeItemId(itemId)) return 'invalid-item'
+  const item = normalizeItem(itemId, rawItem)
+  if (!item) return 'invalid-item'
+  const normalized = normalizeLayout(layout)
+  const existing = normalized.items[itemId]
+  if (existing) return existing.type === item.type ? null : 'invalid-item'
+  if (Object.keys(normalized.items).length >= MAX_WORKBENCH_ITEMS) return 'items-limit'
+  if (item.type === 'document') {
+    const count = Object.values(normalized.items).filter(value => value.type === 'document').length
+    if (count >= MAX_DOCUMENT_ITEMS) return 'documents-limit'
+  }
+  return null
+}
+
 export function openItem(layout, itemId, item, { target = 'active' } = {}) {
-  if (!isSafeItemId(itemId)) return normalizeLayout(layout)
+  if (openItemBlockReason(layout, itemId, item)) return normalizeLayout(layout)
   const normalizedItem = normalizeItem(itemId, item)
-  if (!normalizedItem) return normalizeLayout(layout)
   // 已打开且已是 active（所在 group 也是 activeGroup）：纯回声，不 bump revision。
   // tab strip 点击激活走此路径，避免重复持久化。
   const current = normalizeLayout(layout)
@@ -191,12 +213,6 @@ export function openItem(layout, itemId, item, { target = 'active' } = {}) {
   }
   const next = nextLayout(layout)
   const existingItem = next.items[itemId]
-  if (existingItem && existingItem.type !== normalizedItem.type) return normalizeLayout(layout)
-  if (!existingItem && Object.keys(next.items).length >= MAX_WORKBENCH_ITEMS) return normalizeLayout(layout)
-  if (!existingItem && normalizedItem.type === 'document') {
-    const count = Object.values(next.items).filter(value => value.type === 'document').length
-    if (count >= MAX_DOCUMENT_ITEMS) return normalizeLayout(layout)
-  }
   next.items[itemId] = existingItem || normalizedItem
 
   const existingGroup = itemGroup(next, itemId)

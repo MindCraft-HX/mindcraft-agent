@@ -18,6 +18,8 @@
  */
 
 import { normalizeWorkbenchIntent, resolveIntentRoute } from './navigationIntent.mjs'
+import { openItemBlockReason } from './layoutModel.mjs'
+import { notifyWorkbenchLimit } from './workbenchNotices.mjs'
 import {
   AGENT_ITEM_ID,
   CHAT_ITEM_ID,
@@ -42,8 +44,16 @@ export function createWorkbenchNavigationAdapter({ router, store, registry, open
   if (!router || typeof router.push !== 'function') throw new Error('router.push is required')
   if (!store || typeof store.open !== 'function') throw new Error('store.open is required')
 
+  // 上限预检（设计 290/905：超限明确提示，不静默拒绝）；已存在 item 的再激活不阻断。
+  // 返回阻断原因（null = 已打开）。
   function openSingleton(itemId, intent) {
+    const blockReason = openItemBlockReason(store.getSnapshot().layout, itemId, SINGLETON_DESCRIPTORS[itemId])
+    if (blockReason) {
+      notifyWorkbenchLimit(blockReason)
+      return blockReason
+    }
     store.open(itemId, SINGLETON_DESCRIPTORS[itemId], { target: openTarget(intent) })
+    return null
   }
 
   return {
@@ -59,7 +69,10 @@ export function createWorkbenchNavigationAdapter({ router, store, registry, open
       }
 
       if (intent.type === 'focus-agent') {
-        openSingleton(AGENT_ITEM_ID, intent)
+        const agentBlocked = openSingleton(AGENT_ITEM_ID, intent)
+        if (agentBlocked) {
+          return { accepted: false, requestId: intent.requestId, reason: agentBlocked }
+        }
         const projectId = intent.agentTarget?.projectId
         if (projectId) {
           registry?.resolveAdapter(AGENT_ITEM_ID)
@@ -69,7 +82,10 @@ export function createWorkbenchNavigationAdapter({ router, store, registry, open
       }
 
       if (intent.type === 'focus-chat') {
-        openSingleton(CHAT_ITEM_ID, intent)
+        const chatBlocked = openSingleton(CHAT_ITEM_ID, intent)
+        if (chatBlocked) {
+          return { accepted: false, requestId: intent.requestId, reason: chatBlocked }
+        }
         const sessionId = intent.chatTarget?.sessionId
         if (sessionId) {
           await registry?.resolveAdapter(CHAT_ITEM_ID)
@@ -80,7 +96,10 @@ export function createWorkbenchNavigationAdapter({ router, store, registry, open
 
       // open-document
       if (intent.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID) {
-        openSingleton(DOCUMENT_HOME_ITEM_ID, intent)
+        const homeBlocked = openSingleton(DOCUMENT_HOME_ITEM_ID, intent)
+        if (homeBlocked) {
+          return { accepted: false, requestId: intent.requestId, reason: homeBlocked }
+        }
         return { accepted: true, requestId: intent.requestId, intent }
       }
       if (typeof openDocument !== 'function') {
