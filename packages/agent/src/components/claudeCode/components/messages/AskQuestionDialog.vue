@@ -15,6 +15,7 @@
               v-for="(opt, oi) in currentQuestion.options"
               :key="oi"
               class="ask-q-option"
+              :disabled="submitting"
               @click="selectOption(opt)"
             >
               <span class="opt-label">{{ opt.label }}</span>
@@ -26,10 +27,15 @@
               class="ask-q-input"
               :placeholder="$t('agent.askPlaceholder')"
               v-model="customText"
+              :disabled="submitting"
               @keydown.enter.stop="submitCustom"
             />
-            <button class="ask-q-send" @click="submitCustom">{{ $t('agent.send') }}</button>
+            <button class="ask-q-send" :disabled="submitting" @click="submitCustom">{{ $t('agent.send') }}</button>
           </div>
+          <div class="ask-q-actions">
+            <button class="ask-q-skip" :disabled="submitting" @click="handleCancel">{{ $t('agent.askSkip') }}</button>
+          </div>
+          <div v-if="responseError" class="ask-q-error">{{ responseError }}</div>
         </div>
       </div>
     </div>
@@ -43,9 +49,11 @@ const props = defineProps({
   visible: { type: Boolean, default: false },
   questions: { type: Array, default: () => [] },
   themeClass: { type: String, default: '' },
+  submitting: { type: Boolean, default: false },
+  responseError: { type: String, default: '' },
 })
 
-const emit = defineEmits(['answer', 'close'])
+const emit = defineEmits(['answer', 'cancel', 'close'])
 
 const currentIndex = ref(0)
 const customText = ref('')
@@ -65,15 +73,19 @@ function submitCustom() {
 function emitAndAdvance(opt) {
   emit('answer', currentQuestion.value, opt)
   customText.value = ''
-  currentIndex.value++
+  if (currentIndex.value + 1 < props.questions.length) currentIndex.value++
 }
 
 function handleClose() {
   emit('close')
 }
 
-function reset() {
-  currentIndex.value = 0
+function handleCancel() {
+  emit('cancel')
+}
+
+function reset(index = 0) {
+  currentIndex.value = Math.min(Math.max(0, index), Math.max(0, props.questions.length - 1))
   customText.value = ''
 }
 
@@ -171,6 +183,9 @@ defineExpose({ reset })
   border-color: var(--cc-primary);
   background: var(--cc-bg-elevated);
 }
+.ask-q-option:disabled,
+.ask-q-input:disabled,
+.ask-q-send:disabled { opacity: 0.6; cursor: wait; }
 .opt-label {
   font-size: 13px;
   font-weight: 500;
@@ -209,6 +224,19 @@ defineExpose({ reset })
   cursor: pointer;
 }
 .ask-q-send:hover { opacity: 0.85; }
+.ask-q-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.ask-q-skip {
+  padding: 6px 10px; border: none; background: transparent;
+  color: var(--cc-text-muted); font-size: 12px; cursor: pointer;
+}
+.ask-q-skip:hover { color: var(--cc-text-secondary); text-decoration: underline; }
+.ask-q-skip:disabled { opacity: 0.6; cursor: wait; }
+.ask-q-error {
+  margin-top: 10px;
+  color: var(--cc-error-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
 
 .ask-dialog-fade-enter-active,
 .ask-dialog-fade-leave-active {

@@ -19,6 +19,7 @@ const {
   findByProviderScan,
   ensureFromProviderScan,
   mergeRegistryFields,
+  resolveClaudeProviderBinding,
   upsertRuntimeByProvider,
   setSessionTitle,
   deleteSession,
@@ -83,8 +84,21 @@ const {
   isInstallingClaudeCode,
   setInstallingClaudeCode,
 } = require('./claude/environment')
-const { createClaudeBackgroundTaskTracker } = require('./claude/backgroundTaskTracker')
+const {
+  createClaudeBackgroundTaskTracker,
+  isClaudeBackgroundCleanupResult,
+} = require('./claude/backgroundTaskTracker')
+const {
+  CANCELLED_INTERACTIVE_REQUEST,
+  createClaudeInteractiveRequestRegistry,
+} = require('./claude/interactiveRequestRegistry')
+
+// 用户在询问弹窗中主动选择 '暂不回答' 的哨兵值，与中断取消区分。
+const USER_DECLINED_ASK_QUESTION = Symbol('user-declined-ask-question')
+const { normalizeClaudeRunMode, resolveClaudePermissionMode } = require('./claude/runMode')
+const { normalizeClaudePlanReviewAction } = require('./claude/planReview')
 const { inspectClaudeResumeRecovery } = require('./claude/resumeRecovery')
+const { canStreamInputToClaudeRun, deleteClaudeRunIfOwned, ownsClaudeRun } = require('./claude/runOwnership')
 
 function getClaudeFreezeDiagEnabled() {
   return getDiagnosticsClaudeFreeze()
@@ -527,6 +541,37 @@ function buildClaudeAgentDonePayload({
   }
 }
 
+function getClaudeSdkSessionId(message) {
+  return typeof message?.session_id === 'string' ? message.session_id.trim() : ''
+}
+
+function validateClaudeSessionIdentity({
+  expectedSessionId = '',
+  currentSessionId = '',
+  incomingSessionId = '',
+} = {}) {
+  const expected = String(expectedSessionId || '').trim()
+  const current = String(currentSessionId || '').trim()
+  const incoming = String(incomingSessionId || '').trim()
+  if (!incoming) return { ok: true, sessionId: current || expected }
+  const owned = expected || current
+  if (owned && owned !== incoming) {
+    return {
+      ok: false,
+      error: `Claude resume returned a different Claude session (${incoming}); expected ${owned}`,
+    }
+  }
+  return { ok: true, sessionId: incoming }
+}
+
+function mergeActiveClaudeScanSummary(raw, record) {
+  if (record?.provider?.cliSessionId) {
+    const scannedCliSessionId = String(raw?.cliSessionId || raw?.id || '')
+    if (scannedCliSessionId && scannedCliSessionId !== String(record.provider.cliSessionId)) return null
+  }
+  return mergeRegistryFields('claude', raw, record)
+}
+
 /** 扫描项目根目录下所有 .jsonl 会话文件，返回带时间戳和标题的会话列表 */
 async function scanCliSessionsForProject(cwd) {
   const stop = perfStartIpc('claude-scan-sessions')
@@ -564,7 +609,7 @@ async function scanCliSessionsForProject(cwd) {
           // 合法异常：registry record 缺失，允许一次 repair 写
           record = ensureFromProviderScan(db, 'claude', raw, { cwd })
         }
-        const summary = mergeRegistryFields('claude', raw, record)
+        const summary = mergeActiveClaudeScanSummary(raw, record)
         if (summary) result.push(summary)
       }
       attachStop({ sessions: result.length, cacheHit: 1 })
@@ -627,7 +672,7 @@ async function scanCliSessionsForProject(cwd) {
       rawSummaries.push(raw)
       // T201: ensure session record in SQLite, merge registry fields into summary
       const record = db ? ensureFromProviderScan(db, 'claude', raw, { cwd }) : null
-      const summary = mergeRegistryFields('claude', raw, record)
+      const summary = mergeActiveClaudeScanSummary(raw, record)
       if (summary) result.push(summary)
     }
     attachStop({ sessions: result.length, cacheHit: 0 })
@@ -989,8 +1034,6 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   } catch (e) {
     console.warn('[claude] settings migration failed (non-fatal):', e?.message || e)
   }
-
-  const pendingPermissionResolvers = new Map() // requestId -> resolver(allowed)
 
   ipcMain.handle(CLAUDE_CHANNELS.LOAD_CODE_PANEL_STATE, () => readClaudeCodePanelState())
   // T178: in-flight dedup — 同 cwd 并发调用共享同一结果
@@ -1610,77 +1653,81 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   })
 
   // 检测运行环境：Node、npm、Claude Code
-  ipcMain.handle(CLAUDE_CHANNELS.CHECK_ENVIRONMENT, async () => {
-    const result = { node: null, npm: null, claude: null }
-
-    // 检测 Node.js
-    try {
-      const env = getFullEnv()
-      const nodeVer = (await new Promise((resolve, reject) => {
-        exec('node --version', { encoding: 'utf8', timeout: 5000, env }, (err, stdout) => {
-          if (err) reject(err); else resolve(stdout)
-        })
-      })).trim()
-      const match = nodeVer.match(/^v(\d+)\./)
-      const major = match ? parseInt(match[1], 10) : 0
-      result.node = { installed: true, version: nodeVer, compatible: major >= 18 }
-    } catch (e) {
-      console.warn('[claude] node check failed:', e?.message || e)
-      result.node = { installed: false, version: null, compatible: false }
-    }
-
-    // 检测 npm
-    try {
-      const env = getFullEnv()
-      const npmVer = (await new Promise((resolve, reject) => {
-        exec('npm --version', { encoding: 'utf8', timeout: 5000, env }, (err, stdout) => {
-          if (err) reject(err); else resolve(stdout)
-        })
-      })).trim()
-      result.npm = { installed: true, version: npmVer }
-    } catch (e) {
-      console.warn('[claude] npm check failed:', e?.message || e)
-      result.npm = { installed: false, version: null }
-    }
-
-    // 检测 Claude Code
-    try {
-      resetSystemClaudeCache()
-      const claudePath = await findSystemClaude()
-      const customPath = String(confGet('claudeExecutablePath', '') || '').trim()
-      let claudeVersion = null
-      if (claudePath) {
-        try {
-          const isCmdShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(claudePath)
-          const cmd = isCmdShim ? 'cmd.exe' : claudePath
-          const args = isCmdShim ? ['/c', claudePath, '--version'] : ['--version']
-          const fullEnv = getFullEnv()
-          claudeVersion = (await new Promise((resolve, reject) => {
-            execFile(cmd, args, {
-              encoding: 'utf8',
-              timeout: 5000,
-              windowsHide: true,
-              stdio: ['ignore', 'pipe', 'pipe'],
-              env: fullEnv,
-            }, (err, stdout) => {
-              if (err) reject(err); else resolve(stdout)
-            })
-          })).trim()
-          // Normalize: "claude-code 1.0.3" → "1.0.3"
-          if (claudeVersion) {
-            const parts = claudeVersion.split(/\s+/)
-            const verToken = parts.find(p => /^v?\d/.test(p)) || parts[0]
-            claudeVersion = verToken.replace(/^v/, '').trim()
-          }
-        } catch (_) {}
+  ipcMain.handle(CLAUDE_CHANNELS.CHECK_ENVIRONMENT, async (_, forceRefresh = false) => {
+    // 三项检测并行；全异步，避免 execSync 冻结主进程导致设置页整体卡死。
+    // 路径缓存默认复用，仅用户点“重新检测”时强制重新探测。
+    const checkNode = async () => {
+      try {
+        const env = getFullEnv()
+        const nodeVer = (await new Promise((resolve, reject) => {
+          exec('node --version', { encoding: 'utf8', timeout: 5000, env }, (err, stdout) => {
+            if (err) reject(err); else resolve(stdout)
+          })
+        })).trim()
+        const match = nodeVer.match(/^v(\d+)\./)
+        const major = match ? parseInt(match[1], 10) : 0
+        return { installed: true, version: nodeVer, compatible: major >= 18 }
+      } catch (e) {
+        console.warn('[claude] node check failed:', e?.message || e)
+        return { installed: false, version: null, compatible: false }
       }
-      result.claude = { installed: !!claudePath, path: claudePath || null, customPath, version: claudeVersion }
-    } catch (e) {
-      console.error('[claude] findSystemClaude error:', e?.message || e)
-      result.claude = { installed: false, path: null, customPath: '', version: null }
     }
 
-    return result
+    const checkNpm = async () => {
+      try {
+        const env = getFullEnv()
+        const npmVer = (await new Promise((resolve, reject) => {
+          exec('npm --version', { encoding: 'utf8', timeout: 5000, env }, (err, stdout) => {
+            if (err) reject(err); else resolve(stdout)
+          })
+        })).trim()
+        return { installed: true, version: npmVer }
+      } catch (e) {
+        console.warn('[claude] npm check failed:', e?.message || e)
+        return { installed: false, version: null }
+      }
+    }
+
+    const checkClaude = async () => {
+      try {
+        if (forceRefresh) resetSystemClaudeCache()
+        const claudePath = await findSystemClaude()
+        const customPath = String(confGet('claudeExecutablePath', '') || '').trim()
+        let claudeVersion = null
+        if (claudePath) {
+          try {
+            const isCmdShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(claudePath)
+            const cmd = isCmdShim ? 'cmd.exe' : claudePath
+            const args = isCmdShim ? ['/c', claudePath, '--version'] : ['--version']
+            const fullEnv = getFullEnv()
+            claudeVersion = (await new Promise((resolve, reject) => {
+              execFile(cmd, args, {
+                encoding: 'utf8',
+                timeout: 5000,
+                windowsHide: true,
+                stdio: ['ignore', 'pipe', 'pipe'],
+                env: fullEnv,
+              }, (err, stdout) => {
+                if (err) reject(err); else resolve(stdout)
+              })
+            })).trim()
+            // Normalize: "claude-code 1.0.3" → "1.0.3"
+            if (claudeVersion) {
+              const parts = claudeVersion.split(/\s+/)
+              const verToken = parts.find(p => /^v?\d/.test(p)) || parts[0]
+              claudeVersion = verToken.replace(/^v/, '').trim()
+            }
+          } catch (_) {}
+        }
+        return { installed: !!claudePath, path: claudePath || null, customPath, version: claudeVersion }
+      } catch (e) {
+        console.error('[claude] findSystemClaude error:', e?.message || e)
+        return { installed: false, path: null, customPath: '', version: null }
+      }
+    }
+
+    const [node, npm, claude] = await Promise.all([checkNode(), checkNpm(), checkClaude()])
+    return { node, npm, claude }
   })
 
   // 安装 Claude Code（需要 Node >= 18 且 npm 可用）
@@ -2693,20 +2740,33 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   // 这里的 `sessionId` 是 renderer/runtime chat key（T130 中称为 chatKey），
   // 不是 Claude SDK 的 CLI session UUID。真实 CLI UUID 存在 cliSessionIds 中，
   // 并对应磁盘上的 `<cliSessionId>.jsonl`。磁盘 artifact 不应使用 chatKey 定位。
-  const agentSessions = new Map()  // chatKey -> { query, event, abortController, model, cwd }
+  const agentSessions = new Map()  // chatKey -> { runId, query, event, abortController, model, cwd }
   const cliSessionIds = new Map()  // chatKey -> SDK session_id (for resume)
   const sessionModels = new Map()  // chatKey -> model used by last completed query
-  const metricsPollers = new Map() // chatKey -> { interval, startTime, lastCliSessionId }
+  const metricsPollers = new Map() // chatKey -> { runId, interval, startTime }
   const slowNoticeSent = new Set() // chatKey 已提示"响应较慢"
   const slashCommandsCache = new Map() // key -> { ts, commands }
   const compactSummaries = new Map() // chatKey -> { summary, trigger, updatedAt }
   const pendingSessionMetaByChatKey = new Map() // chatKey -> meta waiting for first cliSessionId
+  const interactiveRequests = createClaudeInteractiveRequestRegistry({
+    ownsRun: (chatKey, runId) => ownsClaudeRun(agentSessions, chatKey, runId),
+  })
+  const releaseClaudeRun = (chatKey, runId) => {
+    interactiveRequests.cancelRun(chatKey, runId)
+    return deleteClaudeRunIfOwned(agentSessions, chatKey, runId)
+  }
+  let agentRunSequence = 0
+
+  function nextClaudeRunId() {
+    agentRunSequence += 1
+    return `claude-run-${agentRunSequence}`
+  }
 
   function resetAgentRuntime(_reason) {
     for (const [sid, session] of agentSessions.entries()) {
       try { session.abortController?.abort?.() } catch (_) {}
       try { session.query?.close?.() } catch (_) {}
-      agentSessions.delete(sid)
+      releaseClaudeRun(sid, session.runId)
     }
     clearAllStores()
     // 注意：不清理 cliSessionIds。它们是 renderer chatKey -> SDK 会话 UUID 的映射，
@@ -2722,6 +2782,16 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
 
   ipcMain.handle(CLAUDE_CHANNELS.AGENT_QUERY, async (event, { prompt, images, cwd, sessionId, runMode, model: modelOverride, effort: effortOverride, modelTier: modelTierOverride, sessionInstruction }) => {
     const chatKey = sessionId
+    let sessionDb = null
+    try { sessionDb = await getDb({ userDataDir: getMindCraftUserDataDir() }) } catch (_) {}
+    if (sessionDb && chatKey) {
+      const resolution = resolveClaudeProviderBinding(sessionDb, chatKey, { repair: true })
+      if (!resolution.ok) throw new Error(`Claude session binding conflict: ${resolution.error}`)
+      if (resolution.binding?.cliSessionId) {
+        cliSessionIds.set(chatKey, resolution.binding.cliSessionId)
+      }
+      if (resolution.repaired) await persistDb()
+    }
     if (!claudeProvidersStateShadow) await readClaudeProviders().catch(() => null)
     const runtime = resolveEffectiveRuntimeConfig()
     const apiKey = runtime.apiKey
@@ -2737,9 +2807,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const effort = requestedMeta.effort || readEffortLevel()
     pendingSessionMetaByChatKey.set(chatKey, { model, effort, modelTier: requestedMeta.modelTier })
     const permissionPolicy = readPermissionPolicy()
-    const mode = ['ask_before_edits', 'edit_automatically', 'plan_mode'].includes(runMode)
-      ? runMode
-      : 'edit_automatically'
+    const mode = normalizeClaudeRunMode(runMode)
 
     function buildContent(text, imgs) {
       const blocks = []
@@ -2754,8 +2822,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     }
 
     async function finalizeReusedQueryFailure(existingSession, err) {
-      const runtimeSession = agentSessions.get(chatKey)
-      const sessionRef = runtimeSession || existingSession || {}
+      if (agentSessions.get(chatKey) !== existingSession) return
+      const sessionRef = existingSession || {}
       const sender = sessionRef.event?.sender || event.sender
       const reason = resolveClaudeDoneReasonFromError(err)
       const donePayload = buildClaudeAgentDonePayload({
@@ -2775,55 +2843,68 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       })
       safeSend(sender, CLAUDE_CHANNELS.AGENT_DONE, donePayload)
       clearCurrentTurn(chatKey)
-      agentSessions.delete(chatKey)
+      releaseClaudeRun(chatKey, existingSession.runId)
       pendingSessionMetaByChatKey.delete(chatKey)
     }
 
-    // 复用仍在运行的 Query（首轮 result 后 SDK 可能仍保持会话，需要 streamInput 续写）
+    // 主 turn 尚未返回 result 时可继续输入；result 后仍存活的 Query 只负责后台收尾。
     const existing = agentSessions.get(chatKey)
-    if (existing && existing.query) {
+    if (existing) {
+      if (existing.abortRequested) return false
+      if (!existing.query) return false
       // 当前会话正在运行时若切换了模型，关闭旧会话并按新模型重新创建。
       const runtimeChanged = (
         (existing.model || '') !== (model || '') ||
         (existing.baseURL || '') !== (baseURL || '') ||
         (existing.apiKey || '') !== (apiKey || '')
       )
-      if (runtimeChanged) {
+      const mainTurnFinished = existing.resultReceived === true
+      const controlStreamBroken = existing.controlStreamBroken === true
+      if (runtimeChanged || mainTurnFinished || controlStreamBroken) {
         try { existing.abortController?.abort?.() } catch (_) {}
         try { existing.query?.close?.() } catch (_) {}
         // 只清除 SDK Query 对象，保留 cliSessionIds 以便 resume 对话历史。
-        agentSessions.delete(chatKey)
-        console.log(`[Claude] 检测到运行时配置变更，chatKey=${chatKey.slice(-8)}，已中止旧查询。` +
-          `模型: ${existing.model || '(none)'} → ${model || '(none)'}，` +
-          `cliSessionId: ${cliSessionIds.get(chatKey) || '(none)'}`)
-        // 不 return，继续执行后续逻辑以创建新查询并 resume
-      } else {
-      existing.event = event
-      const userMsg = {
-        type: 'user',
-        parent_tool_use_id: null,
-        message: {
-          role: 'user',
-          content: buildContent(prompt, images),
-        },
-      }
-      ;(async () => {
-        try {
-          await existing.query.streamInput((async function* () { yield userMsg })())
-        } catch (err) {
-          await finalizeReusedQueryFailure(existing, err)
+        releaseClaudeRun(chatKey, existing.runId)
+        if (controlStreamBroken && !runtimeChanged) {
+          console.log(`[Claude] 权限控制流已断裂，chatKey=${chatKey.slice(-8)}，废弃旧查询并以新进程 resume。`)
         }
-      })()
-      return
+        if (runtimeChanged) {
+          console.log(`[Claude] 检测到运行时配置变更，chatKey=${chatKey.slice(-8)}，已中止旧查询。` +
+            `模型: ${existing.model || '(none)'} → ${model || '(none)'}，` +
+            `cliSessionId: ${cliSessionIds.get(chatKey) || '(none)'}`)
+        }
+        // 不 return，继续执行后续逻辑以创建新查询并 resume
+      } else if (canStreamInputToClaudeRun(existing)) {
+        existing.event = event
+        const userMsg = {
+          type: 'user',
+          parent_tool_use_id: null,
+          message: {
+            role: 'user',
+            content: buildContent(prompt, images),
+          },
+        }
+        ;(async () => {
+          try {
+            await existing.query.streamInput((async function* () { yield userMsg })())
+          } catch (err) {
+            await finalizeReusedQueryFailure(existing, err)
+          }
+        })()
+        return
+      } else {
+        return false
       }
     }
 
     return new Promise((resolve) => {
+      const runId = nextClaudeRunId()
       const previousModel = sessionModels.get(chatKey)
       const previousCliSessionId = cliSessionIds.get(chatKey)
       // 允许 resume 的条件：有 cliSessionId 且为有效 UUID 格式（CLI --resume 要求 UUID）
       const isValidUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)
       const resumedSessionId = (previousCliSessionId && isValidUuid(previousCliSessionId)) ? previousCliSessionId : undefined
+      if (previousCliSessionId && !resumedSessionId) cliSessionIds.delete(chatKey)
 
       // 记录模型切换和 resume 状态
       if (previousModel && previousModel !== model) {
@@ -2842,11 +2923,29 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       let exitCode = 0
       const resolvedCwd = path.resolve(cwd || process.cwd())
       const extraDirs = additionalDirsFromUserText(resolvedCwd, prompt || '')
+      const getOwnedSession = () => ownsClaudeRun(agentSessions, chatKey, runId)
+        ? agentSessions.get(chatKey)
+        : null
+      const getOwnedSender = () => getOwnedSession()?.event?.sender || event.sender
+      const sessionRun = {
+        runId,
+        query: null,
+        event,
+        abortController,
+        model,
+        cwd: resolvedCwd,
+        baseURL,
+        apiKey,
+        runMode: mode,
+        abortRequested: false,
+        resultReceived: false,
+      }
+      agentSessions.set(chatKey, sessionRun)
       const bootWatch = setTimeout(() => {
-        if (!gotAnyMessage) {
+        if (!gotAnyMessage && ownsClaudeRun(agentSessions, chatKey, runId)) {
           if (slowNoticeSent.has(chatKey)) return
           slowNoticeSent.add(chatKey)
-          const sender = agentSessions.get(chatKey)?.event?.sender || event.sender
+          const sender = getOwnedSender()
           safeSend(sender,CLAUDE_CHANNELS.AGENT_MESSAGE, {
             sessionId,
             msg: {
@@ -2863,7 +2962,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           ? await inspectClaudeResumeRecovery(path.join(getClaudeProjectsRootDir(resolvedCwd), `${resumedSessionId}.jsonl`))
           : null
         const runQuery = async (rid) => {
+          if (!ownsClaudeRun(agentSessions, chatKey, runId) || sessionRun.abortRequested) return
           const { query } = await loadClaudeAgentSdk()
+          if (!ownsClaudeRun(agentSessions, chatKey, runId) || sessionRun.abortRequested) return
           // Memory user 模式注入：在首条消息前加上 memory 内容
           let effectivePrompt = prompt
           const memInjectMode = readMemoryInjectMode()
@@ -2902,7 +3003,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}),
               model,
               maxTurns: 200,
-              permissionMode: 'default',
+              permissionMode: resolveClaudePermissionMode(mode),
               resume: rid,
               ...(rid && resumeRecovery?.resumeSessionAt ? { resumeSessionAt: resumeRecovery.resumeSessionAt } : {}),
               settingSources: ['user'],
@@ -2916,9 +3017,6 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 const parts = [
                   buildSystemPrompt(resolvedCwd),
                   sessionInstructionPrompt,
-                  mode === 'plan_mode'
-                    ? '当前模式为 Plan mode：在执行任何文件写入、修改或命令执行之前，必须先输出一份清晰的实施计划（包含步骤、涉及文件、预期效果）。计划输出后，可以按步骤逐步执行，不要一次性批量修改。'
-                    : '',
                 ]
                 const injectMode = readMemoryInjectMode()
                 if (injectMode === 'system') {
@@ -2963,47 +3061,77 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 }
                 // AskUserQuestion：发给前端让用户选择，等待回答后继续
                 if (nameLower === 'askuserquestion' || nameLower === 'ask_user_question') {
-                  const sender = agentSessions.get(chatKey)?.event?.sender || event.sender
+                  const sender = getOwnedSender()
                   const requestId = `${sessionId}:${meta.toolUseID}:${Date.now()}`
                   const answers = await new Promise((resolve) => {
-                    pendingPermissionResolvers.set(requestId, resolve)
-                    safeSend(sender, CLAUDE_CHANNELS.AGENT_ASK_QUESTION, {
+                    const registered = interactiveRequests.register({
+                      requestId,
+                      chatKey,
+                      runId,
+                      kind: 'ask-question',
+                      senderId: sender?.id,
+                      resolve,
+                    })
+                    if (registered) safeSend(sender, CLAUDE_CHANNELS.AGENT_ASK_QUESTION, {
                       sessionId,
                       requestId,
+                      toolUseId: meta.toolUseID || '',
                       questions: input.questions || [],
                     })
                   })
+                  if (answers === CANCELLED_INTERACTIVE_REQUEST) {
+                    return { behavior: 'deny', message: 'Interactive request cancelled' }
+                  }
+                  if (answers === USER_DECLINED_ASK_QUESTION) {
+                    return { behavior: 'deny', message: '用户选择暂不回答该问题，请基于已有信息继续，不要再次询问同一问题。' }
+                  }
                   return { behavior: 'allow', updatedInput: { ...input, answers } }
                 }
                 // ExitPlanMode：专用计划审查流程（不论 runMode 是什么，始终让用户审查）
                 if (nameLower === 'exitplanmode' || nameLower === 'exit_plan_mode') {
-                  const sender = agentSessions.get(chatKey)?.event?.sender || event.sender
+                  const sender = getOwnedSender()
                   const requestId = `${sessionId}:${meta.toolUseID}:${Date.now()}`
-                  const plan = input.plan || ''
-                  const planFilePath = input.planFilePath || ''
+                  const plan = typeof input.plan === 'string' ? input.plan : ''
+                  const planFilePath = typeof input.planFilePath === 'string' ? input.planFilePath : ''
                   const action = await new Promise((resolve) => {
-                    pendingPermissionResolvers.set(requestId, resolve)
-                    safeSend(sender, CLAUDE_CHANNELS.AGENT_PLAN_REVIEW, {
+                    const registered = interactiveRequests.register({
+                      requestId,
+                      chatKey,
+                      runId,
+                      kind: 'plan-review',
+                      senderId: sender?.id,
+                      resolve,
+                    })
+                    if (registered) safeSend(sender, CLAUDE_CHANNELS.AGENT_PLAN_REVIEW, {
                       sessionId,
                       requestId,
                       plan,
                       planFilePath,
                       toolName,
                       description: meta.title || meta.description || '',
+                      toolUseId: meta.toolUseID || '',
                       input,
                     })
                   })
                   // action: { type: 'accept' | 'reject' | 'feedback', feedback?: string }
-                  if (!action || action.type === 'reject') {
+                  if (action === CANCELLED_INTERACTIVE_REQUEST || !action) {
+                    return { behavior: 'deny', message: 'Interactive request cancelled' }
+                  }
+                  const normalizedAction = normalizeClaudePlanReviewAction(action)
+                  if (!normalizedAction) {
+                    return { behavior: 'deny', message: 'Invalid plan review action' }
+                  }
+                  if (normalizedAction.type === 'feedback') {
+                    return { behavior: 'deny', message: normalizedAction.feedback }
+                  }
+                  if (normalizedAction.type === 'reject') {
                     return { behavior: 'deny', message: lt('plan.rejected') }
                   }
-                  const updatedInput = { ...input, planAction: action.type }
-                  if (action.type === 'feedback' && action.feedback) {
-                    updatedInput.feedback = action.feedback
-                  }
-                  return { behavior: 'allow', updatedInput }
+                  const ownedSession = getOwnedSession()
+                  if (ownedSession) ownedSession.runMode = 'edit_automatically'
+                  return { behavior: 'allow', updatedInput: input }
                 }
-                if (agentSessions.get(chatKey)?.runMode === 'edit_automatically') {
+                if (getOwnedSession()?.runMode === 'edit_automatically') {
                   return { behavior: 'allow', updatedInput: input }
                 }
                 if (permissionPolicy === 'allow_all') {
@@ -3012,7 +3140,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 if (permissionPolicy === 'read_only') {
                   return { behavior: 'deny', message: lt('perm.readonly') }
                 }
-                const sender = agentSessions.get(chatKey)?.event?.sender || event.sender
+                const sender = getOwnedSender()
                 const requestId = `${sessionId}:${meta.toolUseID}:${Date.now()}`
                 const msg = {
                   id: requestId,
@@ -3023,10 +3151,17 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                   description: meta.title || meta.description || `Claude 请求执行 ${toolName}`,
                 }
                 const allowed = await new Promise((permResolve) => {
-                  pendingPermissionResolvers.set(requestId, (allow) => {
-                    permResolve(!!allow)
+                  const registered = interactiveRequests.register({
+                    requestId,
+                    chatKey,
+                    runId,
+                    kind: 'permission',
+                    senderId: sender?.id,
+                    resolve: (allow) => {
+                      permResolve(allow === CANCELLED_INTERACTIVE_REQUEST ? false : !!allow)
+                    },
                   })
-                  safeSend(sender,CLAUDE_CHANNELS.AGENT_PERMISSION, {
+                  if (registered) safeSend(sender,CLAUDE_CHANNELS.AGENT_PERMISSION, {
                     sessionId,
                     msg: { ...msg, _requestId: requestId },
                   })
@@ -3039,13 +3174,13 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 PostCompact: [{
                   hooks: [async (hookInput) => {
                     const summary = hookInput?.compact_summary || ''
-                    if (summary && typeof summary === 'string') {
+                    if (summary && typeof summary === 'string' && ownsClaudeRun(agentSessions, chatKey, runId)) {
                       compactSummaries.set(chatKey, {
                         summary,
                         trigger: hookInput?.trigger || 'manual',
                         updatedAt: Date.now(),
                       })
-                      const sender = agentSessions.get(chatKey)?.event?.sender || event.sender
+                      const sender = getOwnedSender()
                       safeSend(sender,CLAUDE_CHANNELS.AGENT_MESSAGE, {
                         sessionId,
                         msg: {
@@ -3064,16 +3199,14 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               abortController,
             },
           })
-          agentSessions.set(chatKey, {
-            query: q,
-            event,
-            abortController,
-            model,
-            cwd: resolvedCwd,
-            baseURL,
-            apiKey,
-            runMode: mode,
-          })
+          if (!ownsClaudeRun(agentSessions, chatKey, runId) || sessionRun.abortRequested) {
+            try { q.close?.() } catch (_) {}
+            return
+          }
+          sessionRun.query = q
+          if (sessionRun.runMode !== mode) {
+            await q.setPermissionMode(resolveClaudePermissionMode(sessionRun.runMode))
+          }
           // Phase 3：TurnStore — 开始新 turn
           beginTurn({ provider: 'claude', chatKey, startedAt: Date.now() })
           const sdkUsageAccumulator = createClaudeTurnUsageAccumulator()
@@ -3081,14 +3214,20 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           // 启动 metrics 轮询器。只推送真实 transcript 样本，不伪造中间值；
           // 轮询间隔缩短到 1s，提升状态栏动态感。
           const pollStart = Date.now()
+          let pollerRecord = null
           const pollInterval = setInterval(async () => {
-            const s = agentSessions.get(chatKey)
-            if (!s) { clearInterval(pollInterval); return }
+            const s = getOwnedSession()
+            if (!s) {
+              clearInterval(pollInterval)
+              if (metricsPollers.get(chatKey) === pollerRecord) metricsPollers.delete(chatKey)
+              return
+            }
             const cliId = cliSessionIds.get(chatKey)
             if (!cliId) return
             const metrics = await claudeMetrics.pollMetrics(cliId, s.cwd, s.model, true, {
               tokenSinceMs: pollStart,
             })
+            if (!ownsClaudeRun(agentSessions, chatKey, runId)) return
             if (metrics) {
               const compactBoundarySampleAt = toNonNegativeMetricNumber(metrics.compactBoundarySampleAt)
               if ((metrics.compactBoundaryContextUsage || 0) > 0 && compactBoundarySampleAt > latestHandledCompactSampleAt) {
@@ -3130,11 +3269,13 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               })
             }
           }, CLAUDE_METRICS_POLL_INTERVAL_MS)
-          metricsPollers.set(chatKey, { interval: pollInterval, startTime: pollStart })
+          pollerRecord = { interval: pollInterval, startTime: pollStart, runId }
+          metricsPollers.set(chatKey, pollerRecord)
           const backgroundTaskTracker = createClaudeBackgroundTaskTracker()
 
           async function sendCompletedDoneIfReady(sender, donePayload, { force = false } = {}) {
             if (doneSent) return false
+            if (!ownsClaudeRun(agentSessions, chatKey, runId)) return false
             if (!force && backgroundTaskTracker.hasActiveTasks()) {
               backgroundTaskTracker.setPendingDonePayload(donePayload)
               return false
@@ -3144,11 +3285,10 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             doneSent = true
             backgroundTaskTracker.clearPendingDonePayload()
             console.log('[Claude] agent-done → filePath:', finalPayload.filePath || '(empty)')
-            safeSend(sender, CLAUDE_CHANNELS.AGENT_DONE, finalPayload)
             _agentRunDoneFilePath = finalPayload.filePath || ''
-            agentSessions.delete(chatKey)
             try {
               const { buildAgentTurnTerminalEvent, TerminalKind } = await getAgentProtocol()
+              if (!ownsClaudeRun(agentSessions, chatKey, runId)) return false
               safeSend(sender, CORE_CHANNELS.AGENT_EVENT, buildAgentTurnTerminalEvent({
                 agent: 'claudeCode',
                 chatKey: sessionId,
@@ -3158,28 +3298,42 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 hasAssistantOutput: true,
               }))
             } catch (_) { /* 新通道发送失败不影响旧通道 */ }
+            if (!ownsClaudeRun(agentSessions, chatKey, runId)) return false
+            clearCurrentTurn(chatKey)
+            pendingSessionMetaByChatKey.delete(chatKey)
+            safeSend(sender, CLAUDE_CHANNELS.AGENT_DONE, finalPayload)
+            releaseClaudeRun(chatKey, runId)
             return true
           }
 
           for await (const msg of q) {
-            if (!agentSessions.has(chatKey)) break
-            const sender = agentSessions.get(chatKey)?.event?.sender || event.sender
+            if (!ownsClaudeRun(agentSessions, chatKey, runId)) break
+            const sender = getOwnedSender()
             gotAnyMessage = true
             backgroundTaskTracker.updateFromSdkMessage(msg)
-            // 尽早注册 cliSessionId，并通知渲染进程用于精确匹配 pending chat
-            if (msg?.session_id) {
-              if (!cliSessionIds.has(chatKey)) {
-                cliSessionIds.set(chatKey, msg.session_id)
-                const pendingMeta = pendingSessionMetaByChatKey.get(chatKey)
-                if (pendingMeta) await writeClaudeSessionMeta(resolvedCwd, msg.session_id, pendingMeta, { chatKey })
-                safeSend(sender, CLAUDE_CHANNELS.AGENT_EARLY_CLI_SESSION, { sessionId, cliSessionId: msg.session_id })
-              }
-            } else if (msg?.uuid && !cliSessionIds.has(chatKey)) {
-              cliSessionIds.set(chatKey, msg.uuid)
-              const pendingMeta = pendingSessionMetaByChatKey.get(chatKey)
-              if (pendingMeta) await writeClaudeSessionMeta(resolvedCwd, msg.uuid, pendingMeta, { chatKey })
-              safeSend(sender, CLAUDE_CHANNELS.AGENT_EARLY_CLI_SESSION, { sessionId, cliSessionId: msg.uuid })
+            const incomingCliSessionId = getClaudeSdkSessionId(msg)
+            const identity = validateClaudeSessionIdentity({
+              expectedSessionId: resumedSessionId || '',
+              currentSessionId: cliSessionIds.get(chatKey) || '',
+              incomingSessionId: incomingCliSessionId,
+            })
+            if (!identity.ok) {
+              try { abortController.abort() } catch (_) {}
+              throw new Error(identity.error)
             }
+            // 尽早注册 cliSessionId，并通知渲染进程用于精确匹配 pending chat
+            if (incomingCliSessionId && !cliSessionIds.has(chatKey)) {
+                const pendingMeta = pendingSessionMetaByChatKey.get(chatKey)
+                if (pendingMeta) {
+                  const saved = await writeClaudeSessionMeta(resolvedCwd, incomingCliSessionId, pendingMeta, { chatKey })
+                  if (!saved?.ok) throw new Error(saved?.error || 'Unable to bind Claude session')
+                }
+                cliSessionIds.set(chatKey, incomingCliSessionId)
+                safeSend(sender, CLAUDE_CHANNELS.AGENT_EARLY_CLI_SESSION, { sessionId, cliSessionId: incomingCliSessionId })
+            }
+            // Claude Code 2.1.214 may emit a zero-turn result while reconciling
+            // a stopped background task before it processes the current input.
+            if (isClaudeBackgroundCleanupResult(msg)) continue
             const compactBoundaryMetrics = extractClaudeCompactBoundaryMetricsFromSdkMessage(msg, model || '')
             if (compactBoundaryMetrics) {
               emitClaudeMetricsViaStore(sender, {
@@ -3229,6 +3383,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             }
             // Phase 4：对 result 消息，先 finalize TurnStore 再发送，确保前端收到 TurnStore snapshot
             if (msg.type === 'result') {
+              resultReceived = true
+              sessionRun.resultReceived = true
               liveSampleCounts.sdkResultCount += 1
               const usage = msg.usage || {}
               const finalTurnMetrics = buildClaudeFinalTurnMetricsFromResultUsage(usage, model || msg.model || '')
@@ -3257,23 +3413,41 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 }
               }
             }
+            // 权限控制流断裂检测：SDK 关闭权限流时会把该工具调用记为
+            // "Tool permission request failed: AbortError: ... stream closed"。
+            // 该 Query 的控制流此后不可恢复：取消挂起的交互请求，并在下一条消息强制重建查询。
+            if (!sessionRun.controlStreamBroken && msg.type === 'user' && Array.isArray(msg.message?.content)) {
+              const hitBrokenControlStream = msg.message.content.some((block) => {
+                if (block?.type !== 'tool_result' || block.is_error !== true) return false
+                const text = typeof block.content === 'string'
+                  ? block.content
+                  : (Array.isArray(block.content) ? block.content.map(item => item?.text || '').join('\n') : '')
+                return /tool permission request failed/i.test(text) && /stream closed/i.test(text)
+              })
+              if (hitBrokenControlStream) {
+                sessionRun.controlStreamBroken = true
+                const cancelledCount = interactiveRequests.cancelRun(chatKey, runId)
+                console.warn(`[Claude] 检测到权限控制流断裂（Stream closed），chatKey=${chatKey.slice(-8)}，已取消 ${cancelledCount} 个挂起交互请求；下一条消息将重建查询。`)
+              }
+            }
             safeSend(sender,CLAUDE_CHANNELS.AGENT_MESSAGE, { sessionId, msg })
             if (resultReceived && !doneSent && !backgroundTaskTracker.hasActiveTasks() && backgroundTaskTracker.hasPendingDonePayload()) {
               await sendCompletedDoneIfReady(sender, null, { force: true })
             }
             if (msg.type === 'result') {
-              if (msg.session_id) {
-                cliSessionIds.set(chatKey, msg.session_id)
+              if (incomingCliSessionId) {
                 sessionModels.set(chatKey, model)
                 const pendingMeta = pendingSessionMetaByChatKey.get(chatKey)
-                if (pendingMeta) await writeClaudeSessionMeta(resolvedCwd, msg.session_id, pendingMeta, { chatKey })
+                if (pendingMeta) {
+                  const saved = await writeClaudeSessionMeta(resolvedCwd, incomingCliSessionId, pendingMeta, { chatKey })
+                  if (!saved?.ok) throw new Error(saved?.error || 'Unable to persist Claude session runtime')
+                }
               }
               // Phase 4：emitClaudeMetricsViaStore 已在 safeSend 前调用（TurnStore 已 finalize）
-              resultReceived = true
-              const sessionCwd = agentSessions.get(chatKey)?.cwd || resolvedCwd
+              const sessionCwd = getOwnedSession()?.cwd || resolvedCwd
               const donePayload = buildClaudeAgentDonePayload({
                 sessionId,
-                cliSessionId: msg.session_id,
+                cliSessionId: incomingCliSessionId || cliSessionIds.get(chatKey) || '',
                 cwd: sessionCwd,
                 reason: 'completed',
               })
@@ -3283,7 +3457,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             }
           }
           if (resultReceived && !doneSent && backgroundTaskTracker.hasPendingDonePayload()) {
-            const sender = agentSessions.get(chatKey)?.event?.sender || event.sender
+            const sender = getOwnedSender()
             await sendCompletedDoneIfReady(sender, null, { force: true })
           }
         } // end runQuery
@@ -3292,29 +3466,22 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           await runQuery(resumedSessionId)
         } catch (err) {
           exitCode = -1
-          const sender = agentSessions.get(chatKey)?.event?.sender || event.sender
+          if (!ownsClaudeRun(agentSessions, chatKey, runId)) return
+          if (sessionRun.abortRequested) return
+          const sender = getOwnedSender()
           const errMsg = err?.message || String(err)
           if (err?.message?.includes('No conversation found') && resumedSessionId) {
-            // session 失效，自动重试（不带 resume）
-            console.log(`[Claude] resume 失败 (No conversation found)，chatKey=${chatKey.slice(-8)}，cliSessionId=${resumedSessionId}，将创建新会话`)
-            cliSessionIds.delete(chatKey)
-            sessionModels.delete(chatKey)
-            try {
-              await runQuery(undefined)
-              exitCode = 0
-            } catch (err2) {
-              safeSend(sender,CLAUDE_CHANNELS.AGENT_MESSAGE, {
-                sessionId,
-                msg: {
-                  type: 'system',
-                  subtype: 'error',
-                  message: { content: [{ type: 'text', text: `Claude SDK 异常：${err2?.message || err2}` }] },
-                },
-              })
-            }
+            console.warn(`[Claude] resume 失败 (No conversation found)，chatKey=${chatKey.slice(-8)}，cliSessionId=${resumedSessionId}，已阻止无上下文分支`)
+            safeSend(sender,CLAUDE_CHANNELS.AGENT_MESSAGE, {
+              sessionId,
+              msg: {
+                type: 'system',
+                subtype: 'error',
+                message: { content: [{ type: 'text', text: `Claude SDK 异常：${errMsg}。为避免创建无上下文分支，本次未自动新建会话。` }] },
+              },
+            })
           } else if (errMsg.includes('maximum number of turns') || errMsg.includes('maxTurns')) {
-            // maxTurns 耗尽：清除旧 session 避免后续 resume 死循环
-            cliSessionIds.delete(chatKey)
+            // maxTurns 是本次 query 的边界，保留原 UUID；新建无上下文会话不是恢复策略。
             sessionModels.delete(chatKey)
             safeSend(sender,CLAUDE_CHANNELS.AGENT_MESSAGE, {
               sessionId,
@@ -3338,7 +3505,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           clearTimeout(bootWatch)
           // 停止 metrics 轮询器
           const poller = metricsPollers.get(chatKey)
-          if (poller) {
+          if (poller?.runId === runId) {
             clearInterval(poller.interval)
             metricsPollers.delete(chatKey)
           }
@@ -3346,76 +3513,67 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             provider: 'claude',
             chatKey,
             providerSessionId: cliSessionIds.get(chatKey) || '',
-            turnId: chatKey,
+            turnId: runId,
             ...liveSampleCounts,
           })
           // Phase 3：清理 TurnStore current turn
-          clearCurrentTurn(chatKey)
-          const s = agentSessions.get(chatKey)
+          const s = getOwnedSession()
+          let fallbackDonePayload = null
+          let fallbackDoneSender = null
+          if (s) clearCurrentTurn(chatKey)
           if (!resultReceived && s) {
             const fallbackCliSessionId = cliSessionIds.get(chatKey) || ''
-            // 如果错误发生在流式首条消息之前，cliSessionId 未注册。
-            // 兜底扫描项目目录，按修改时间找本次查询创建的 .jsonl（误差窗口 60s）。
             let finalCliSessionId = fallbackCliSessionId
             let sessionFileIntegrity = null
-            if (!finalCliSessionId && (s.cwd || resolvedCwd)) {
-              try {
-                const projectDir = getClaudeProjectsRootDir(s.cwd || resolvedCwd)
-                if (fs.existsSync(projectDir)) {
-                  const now = Date.now()
-                  const candidate = fs.readdirSync(projectDir)
-                    .filter(f => f.endsWith('.jsonl'))
-                    .map(f => {
-                      const fp = path.join(projectDir, f)
-                      try { return { id: f.replace(/\.jsonl$/, ''), mtime: fs.statSync(fp).mtimeMs, fp } }
-                      catch (_) { return null }
-                    })
-                    .filter(Boolean)
-                    .filter(c => now - c.mtime < 60000)
-                    .sort((a, b) => b.mtime - a.mtime)[0]
-                  if (candidate) {
-                    finalCliSessionId = candidate.id
-                    cliSessionIds.set(chatKey, finalCliSessionId)
-                    const pendingMeta = pendingSessionMetaByChatKey.get(chatKey)
-                    if (pendingMeta) await writeClaudeSessionMeta(s.cwd || resolvedCwd, finalCliSessionId, pendingMeta, { chatKey })
-                    console.log(`[Claude] fallback scan found cliSessionId: ${finalCliSessionId.slice(0,8)}...`)
-                  }
-                }
-              } catch (_) {}
-            }
             if (finalCliSessionId && (s.cwd || resolvedCwd)) {
               const jsonlPath = path.join(getClaudeProjectsRootDir(s.cwd || resolvedCwd), `${finalCliSessionId}.jsonl`)
               sessionFileIntegrity = analyzeClaudeJsonlFileIntegrity(jsonlPath)
             }
-            const doneReason = finalizeClaudeDoneReason({
-              resultReceived,
-              exitCode,
-              fallbackReason: exitCode === 0 ? 'interrupted' : 'failed',
-              sessionFileIntegrity,
-            })
-            const donePayload = buildClaudeAgentDonePayload({
+            const doneReason = s.abortRequested
+              ? 'aborted'
+              : finalizeClaudeDoneReason({
+                  resultReceived,
+                  exitCode,
+                  fallbackReason: exitCode === 0 ? 'interrupted' : 'failed',
+                  sessionFileIntegrity,
+                })
+            fallbackDonePayload = buildClaudeAgentDonePayload({
               sessionId,
               cliSessionId: finalCliSessionId,
               cwd: s.cwd || resolvedCwd,
               reason: doneReason,
             })
-            safeSend((s.event?.sender || event.sender), CLAUDE_CHANNELS.AGENT_DONE, donePayload)
-            _agentRunDoneFilePath = donePayload.filePath || ''  // PR 2：fallback 路径也捕获 filePath
+            fallbackDoneSender = s.event?.sender || event.sender
+            doneSent = true
+            _agentRunDoneFilePath = fallbackDonePayload.filePath || ''  // PR 2：fallback 路径也捕获 filePath
           }
           // PR 2：双发 agent.run.done（finally 统一发送，abort/success/failure 全部覆盖）
           // agent.turn.terminal 在 result 到达时已发，此处是 run 收尾事件。
           // filePath 从 result/fallback 的 donePayload 捕获，abort 交给 finally 统一发。
-          try {
-            const { buildAgentRunDoneEvent } = await getAgentProtocol()
-            safeSend(event.sender, CORE_CHANNELS.AGENT_EVENT, buildAgentRunDoneEvent({
-              agent: 'claudeCode',
-              chatKey: sessionId,
-              cliSessionId: cliSessionIds.get(chatKey) || '',
-              filePath: _agentRunDoneFilePath,
-            }))
-          } catch (_) { /* 新通道发送失败不影响旧通道 */ }
-          agentSessions.delete(chatKey)
-          pendingSessionMetaByChatKey.delete(chatKey)
+          const canEmitRunDone = ownsClaudeRun(agentSessions, chatKey, runId) ||
+            (doneSent && !agentSessions.has(chatKey))
+          let runDoneEvent = null
+          if (canEmitRunDone) {
+            try {
+              const { buildAgentRunDoneEvent } = await getAgentProtocol()
+              runDoneEvent = buildAgentRunDoneEvent({
+                agent: 'claudeCode',
+                chatKey: sessionId,
+                cliSessionId: cliSessionIds.get(chatKey) || '',
+                filePath: _agentRunDoneFilePath,
+              })
+            } catch (_) { /* 新通道发送失败不影响旧通道 */ }
+          }
+          const releasedOwnedRun = releaseClaudeRun(chatKey, runId)
+          if (releasedOwnedRun) {
+            pendingSessionMetaByChatKey.delete(chatKey)
+          }
+          if (fallbackDonePayload && releasedOwnedRun) {
+            safeSend(fallbackDoneSender, CLAUDE_CHANNELS.AGENT_DONE, fallbackDonePayload)
+          }
+          if (runDoneEvent && (releasedOwnedRun || (doneSent && !agentSessions.has(chatKey)))) {
+            safeSend(event.sender, CORE_CHANNELS.AGENT_EVENT, runDoneEvent)
+          }
           resolve(exitCode)
         }
       })()
@@ -3425,29 +3583,25 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   ipcMain.handle(CLAUDE_CHANNELS.AGENT_ABORT, (_, sessionId) => {
     const chatKey = sessionId
     const s = agentSessions.get(chatKey)
-    if (s) {
+    if (s && !s.abortRequested) {
+      s.abortRequested = true
+      interactiveRequests.cancelRun(chatKey, s.runId)
       try { s.abortController?.abort?.() } catch (_) {}
       try { s.query?.close?.() } catch (_) {}
-      agentSessions.delete(chatKey)
-      pendingSessionMetaByChatKey.delete(chatKey)
-      safeSend(s.event?.sender, CLAUDE_CHANNELS.AGENT_DONE, buildClaudeAgentDonePayload({
-        sessionId,
-        cliSessionId: cliSessionIds.get(chatKey) || '',
-        cwd: s.cwd || '',
-        reason: 'aborted',
-      }))
-      // PR 2：agent.run.done 由 query handler 的 finally 统一发送，此处不重复
     }
   })
 
   // 运行时更新 runMode（用户在运行中途切换模式时生效）
-  ipcMain.handle(CLAUDE_CHANNELS.AGENT_UPDATE_RUNMODE, (_, { sessionId, runMode }) => {
+  ipcMain.handle(CLAUDE_CHANNELS.AGENT_UPDATE_RUNMODE, async (_, { sessionId, runMode }) => {
     const chatKey = sessionId
     const s = agentSessions.get(chatKey)
-    if (!s) return
-    if (['ask_before_edits', 'edit_automatically', 'plan_mode'].includes(runMode)) {
-      s.runMode = runMode
+    if (!s) return { ok: true, active: false }
+    const normalizedMode = normalizeClaudeRunMode(runMode)
+    if (!s.resultReceived && s.query?.setPermissionMode) {
+      await s.query.setPermissionMode(resolveClaudePermissionMode(normalizedMode))
     }
+    s.runMode = normalizedMode
+    return { ok: true, active: true }
   })
 
   // 主动查询会话 metrics（用于切换 tab 时恢复历史数据）
@@ -3510,39 +3664,44 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     return null
   })
 
-  ipcMain.handle(CLAUDE_CHANNELS.PERMISSION_RESPONSE, (_, { sessionId, requestId, allowed }) => {
-    const chatKey = sessionId
-    const s = agentSessions.get(chatKey)
-    if (!s) return
-    if (!requestId) return
-    const clearPending = pendingPermissionResolvers.get(requestId)
-    if (clearPending) {
-      clearPending(allowed)
-      pendingPermissionResolvers.delete(requestId)
-    }
+  ipcMain.handle(CLAUDE_CHANNELS.PERMISSION_RESPONSE, (event, { sessionId, requestId, allowed }) => {
+    return interactiveRequests.respond({
+      requestId,
+      chatKey: sessionId,
+      kind: 'permission',
+      senderId: event.sender.id,
+      value: allowed,
+    })
   })
 
-  ipcMain.handle(CLAUDE_CHANNELS.ASK_QUESTION_RESPONSE, (_, { requestId, answers }) => {
-    if (!requestId) return
-    const resolve = pendingPermissionResolvers.get(requestId)
-    if (resolve) {
-      resolve(answers)
-      pendingPermissionResolvers.delete(requestId)
-    }
+  ipcMain.handle(CLAUDE_CHANNELS.ASK_QUESTION_RESPONSE, (event, { sessionId, requestId, answers, cancelled }) => {
+    return interactiveRequests.respond({
+      requestId,
+      chatKey: sessionId,
+      kind: 'ask-question',
+      senderId: event.sender.id,
+      value: cancelled === true ? USER_DECLINED_ASK_QUESTION : answers,
+    })
   })
 
-  ipcMain.handle(CLAUDE_CHANNELS.PLAN_REVIEW_RESPONSE, (_, { requestId, action }) => {
-    if (!requestId) return
-    const resolve = pendingPermissionResolvers.get(requestId)
-    if (resolve) {
-      resolve(action)
-      pendingPermissionResolvers.delete(requestId)
-    }
+  ipcMain.handle(CLAUDE_CHANNELS.PLAN_REVIEW_RESPONSE, (event, { sessionId, requestId, action }) => {
+    return interactiveRequests.respond({
+      requestId,
+      chatKey: sessionId,
+      kind: 'plan-review',
+      senderId: event.sender.id,
+      value: action,
+    })
   })
 
-  ipcMain.handle(CLAUDE_CHANNELS.REGISTER_CLI_SESSIONS, (_, map) => {
+  ipcMain.handle(CLAUDE_CHANNELS.REGISTER_CLI_SESSIONS, async (_, map) => {
+    let db = null
+    try { db = await getDb({ userDataDir: getMindCraftUserDataDir() }) } catch (_) {}
     for (const [sid, cliId] of Object.entries(map || {})) {
-      if (cliId) cliSessionIds.set(sid, cliId)
+      if (!cliId) continue
+      const resolution = db ? resolveClaudeProviderBinding(db, sid) : null
+      if (resolution && !resolution.ok) continue
+      cliSessionIds.set(sid, resolution?.binding?.cliSessionId || cliId)
     }
   })
 
@@ -4086,10 +4245,13 @@ module.exports = {
     buildClaudeFinalTurnMetricsFromResultUsage,
     extractClaudeLiveUsageMetricsFromSdkMessage,
     extractClaudeCompactBoundaryMetricsFromSdkMessage,
+    getClaudeSdkSessionId,
+    mergeActiveClaudeScanSummary,
     getClaudeProjectsRootDir,
     readClaudeSessionMeta,
     readClaudeSessionMetaByFilePath,
     resolveClaudeDoneReasonFromError,
+    validateClaudeSessionIdentity,
     scanCliSessionsForProject,
     buildClaudeHistoryTurnTokensFromEntry,
     setSessionRegistryOptionsForTest: (options) => {

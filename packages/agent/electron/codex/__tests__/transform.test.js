@@ -9,7 +9,13 @@
 
 const assert = require('assert')
 const { ChatToResponsesState, createResponsesSseFromChat } = require('../transformStream')
-const { responsesToChatCompletions, canonicalizeJsonStringIfParseable } = require('../transformRequest')
+const {
+  appendKimiChatCompatibilityInstructions,
+  stripKimiModelSwitchContext,
+  mergeKimiProgressIntoToolCalls,
+  responsesToChatCompletions,
+  canonicalizeJsonStringIfParseable,
+} = require('../transformRequest')
 const { chatCompletionToResponse, chatErrorToResponseError } = require('../transformResponse')
 const { buildProxyCodexConfig, PROXY_PROVIDER_ID, __test__: chatProxyManagerTest } = require('../chatProxyManager')
 const { chatUsageToResponsesUsage } = require('../common')
@@ -350,6 +356,118 @@ async function runTests() {
   test('request: developer 鈫?system', () => {
     const result = responsesToChatCompletions({ model: 'm', input: [{ role: 'developer', content: 'Rules.' }] })
     assert.strictEqual(result.messages[0].role, 'system')
+  })
+
+  test('request: Kimi receives tool continuity and platform shell constraints', () => {
+    const messages = [{ role: 'system', content: 'Base instructions.' }]
+    appendKimiChatCompatibilityInstructions(messages, 'kimi-k3', 'win32')
+    assert.strictEqual(messages.length, 2)
+    assert.match(messages[1].content, /first tool call in the same response/)
+    assert.match(messages[1].content, /ASCII quotes/)
+
+    const nonKimi = [{ role: 'system', content: 'Base instructions.' }]
+    appendKimiChatCompatibilityInstructions(nonKimi, 'gpt-5.6', 'win32')
+    assert.strictEqual(nonKimi.length, 1)
+
+    const nonWindows = [{ role: 'system', content: 'Base instructions.' }]
+    appendKimiChatCompatibilityInstructions(nonWindows, 'kimi-k3', 'darwin')
+    assert.strictEqual(nonWindows.length, 2)
+    assert.match(nonWindows[1].content, /first tool call in the same response/)
+    assert.doesNotMatch(nonWindows[1].content, /ASCII quotes/)
+
+    const transformed = responsesToChatCompletions({
+      model: 'kimi-k3',
+      instructions: 'Base instructions.',
+      input: [{ role: 'user', content: 'Edit the file.' }],
+    })
+    assert.match(transformed.messages[0].content, /first tool call in the same response/)
+    assert.match(transformed.messages[0].content, /ASCII quotes/)
+  })
+
+  test('request: Kimi merges progress text into the following tool-call message', () => {
+    const messages = [
+      { role: 'assistant', content: 'Inspecting the file now.' },
+      {
+        role: 'assistant',
+        content: null,
+        reasoning_content: 'Need the file.',
+        tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{}' } }],
+      },
+      { role: 'tool', tool_call_id: 'call_1', content: 'contents' },
+    ]
+
+    mergeKimiProgressIntoToolCalls(messages, 'kimi-k3')
+
+    assert.deepStrictEqual(messages.map(message => message.role), ['assistant', 'tool'])
+    assert.strictEqual(messages[0].content, 'Inspecting the file now.')
+    assert.strictEqual(messages[0].tool_calls[0].id, 'call_1')
+    assert.strictEqual(messages[0].reasoning_content, 'Need the file.')
+  })
+
+  test('request: Kimi drops model-switch metadata but keeps other system context', () => {
+    const messages = [{
+      role: 'system',
+      content: '<model_switch>Old model instructions.</model_switch>\n\n<permissions_instructions>Keep this.</permissions_instructions>',
+    }]
+
+    stripKimiModelSwitchContext(messages, 'kimi-k3')
+
+    assert.strictEqual(messages.length, 1)
+    assert.strictEqual(messages[0].content, '<permissions_instructions>Keep this.</permissions_instructions>')
+
+    const nonKimi = [{ role: 'system', content: '<model_switch>Keep for native models.</model_switch>' }]
+    stripKimiModelSwitchContext(nonKimi, 'gpt-5.6')
+    assert.match(nonKimi[0].content, /model_switch/)
+  })
+
+  test('request: transformed Kimi input excludes model-switch metadata only', () => {
+    const result = responsesToChatCompletions({
+      model: 'kimi-k3',
+      instructions: 'Base instructions.',
+      input: [{
+        role: 'developer',
+        content: [
+          { type: 'input_text', text: '<model_switch>Old model instructions.</model_switch>' },
+          { type: 'input_text', text: '<permissions_instructions>Keep this.</permissions_instructions>' },
+        ],
+      }],
+    })
+
+    assert.doesNotMatch(result.messages[0].content, /model_switch/)
+    assert.match(result.messages[0].content, /permissions_instructions/)
+    assert.match(result.messages[0].content, /Base instructions/)
+  })
+
+  test('request: progress merging is Kimi-only and preserves final assistant text', () => {
+    const nonKimi = [
+      { role: 'assistant', content: 'Inspecting.' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'call_1' }] },
+    ]
+    const completed = [{ role: 'assistant', content: 'Finished.' }]
+
+    mergeKimiProgressIntoToolCalls(nonKimi, 'gpt-5.6')
+    mergeKimiProgressIntoToolCalls(completed, 'kimi-k3')
+
+    assert.strictEqual(nonKimi.length, 2)
+    assert.deepStrictEqual(completed, [{ role: 'assistant', content: 'Finished.' }])
+  })
+
+  test('request: transformed Kimi history keeps progress and tool call in one Chat message', () => {
+    const result = responsesToChatCompletions({
+      model: 'kimi-k3',
+      input: [
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Running tests now.' }] },
+        { type: 'function_call', call_id: 'call_1', name: 'shell_command', arguments: { command: 'npm test' } },
+        { type: 'function_call_output', call_id: 'call_1', output: 'passed' },
+      ],
+      tools: [{ type: 'function', name: 'shell_command', parameters: { type: 'object' } }],
+    })
+
+    const assistantMessages = result.messages.filter(message => message.role === 'assistant')
+    assert.strictEqual(assistantMessages.length, 1)
+    assert.strictEqual(assistantMessages[0].content, 'Running tests now.')
+    assert.strictEqual(assistantMessages[0].tool_calls[0].id, 'call_1')
+    assert.strictEqual(result.messages.at(-1).role, 'tool')
   })
 
   test('request: latest_reminder 鈫?user', () => {

@@ -6,6 +6,7 @@
  */
 
 const { applyReasoningToChatBody, inferReasoningConfig } = require('./reasoningMapper')
+const { stripSystemContextTags } = require('../../shared/systemContextTags.cjs')
 
 function canonicalizeJsonValue(value) {
   if (Array.isArray(value)) {
@@ -62,6 +63,9 @@ function responsesToChatCompletions(body, model, baseUrl, runtimeReasoningEffort
   if (Array.isArray(body.input)) {
     appendInputMessages(body.input, messages)
   }
+  stripKimiModelSwitchContext(messages, result.model)
+  mergeKimiProgressIntoToolCalls(messages, result.model)
+  appendKimiChatCompatibilityInstructions(messages, result.model)
   result.messages = collapseSystemMessages(messages)
 
   // max_tokens / max_output_tokens
@@ -111,6 +115,56 @@ function responsesToChatCompletions(body, model, baseUrl, runtimeReasoningEffort
   }
 
   return result
+}
+
+function appendKimiChatCompatibilityInstructions(messages, model, platform = process.platform) {
+  if (!/kimi/i.test(String(model || ''))) return
+
+  const constraints = [
+    'When a task requires inspection, commands, or edits, issue the first tool call in the same response as any progress update. Never end a turn with only a promise to inspect, run, or change something; either call the tool now or provide the completed answer.',
+  ]
+  if (platform === 'win32') {
+    constraints.push('Windows shell commands must use ASCII quotes and ASCII backticks only. Never place full-width or smart quotation marks/backticks in PowerShell commands, especially when sending multiline patches.')
+  }
+  messages.push({
+    role: 'system',
+    content: constraints.join('\n'),
+  })
+}
+
+function stripKimiModelSwitchContext(messages, model) {
+  if (!/kimi/i.test(String(model || '')) || !Array.isArray(messages)) return messages
+
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (message?.role !== 'system' || typeof message.content !== 'string') continue
+    const stripped = stripSystemContextTags(message.content, { tags: ['model_switch'] })
+    if (stripped) message.content = stripped
+    else messages.splice(index, 1)
+  }
+
+  return messages
+}
+
+function mergeKimiProgressIntoToolCalls(messages, model) {
+  if (!/kimi/i.test(String(model || '')) || !Array.isArray(messages)) return messages
+
+  for (let index = 1; index < messages.length; index++) {
+    const toolCallMessage = messages[index]
+    const progressMessage = messages[index - 1]
+    if (progressMessage?.role !== 'assistant' || typeof progressMessage.content !== 'string' || !progressMessage.content.trim()) continue
+    if (Array.isArray(progressMessage.tool_calls) && progressMessage.tool_calls.length) continue
+    if (toolCallMessage?.role !== 'assistant' || !Array.isArray(toolCallMessage.tool_calls) || toolCallMessage.tool_calls.length === 0) continue
+
+    toolCallMessage.content = progressMessage.content
+    toolCallMessage.reasoning_content = [progressMessage.reasoning_content, toolCallMessage.reasoning_content]
+      .filter(Boolean)
+      .join('\n\n') || undefined
+    messages.splice(index - 1, 1)
+    index--
+  }
+
+  return messages
 }
 
 function shouldFilterDeferredCodexTools() {
@@ -460,6 +514,9 @@ function sanitizeToolChoiceForChat(toolChoice, tools) {
 
 module.exports = {
   responsesToChatCompletions,
+  appendKimiChatCompatibilityInstructions,
+  stripKimiModelSwitchContext,
+  mergeKimiProgressIntoToolCalls,
   instructionText,
   appendInputMessages,
   collapseSystemMessages,

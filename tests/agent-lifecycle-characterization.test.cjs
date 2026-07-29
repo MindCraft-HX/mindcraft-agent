@@ -13,23 +13,29 @@ const codexAgentPath = path.join(repoRoot, 'packages/agent/electron/codexAgent.j
 
 test('Claude abort: abortController.abort() fires before query.close()', () => {
   const source = fs.readFileSync(claudeAgentPath, 'utf8')
+  const abortBody = source.slice(
+    source.indexOf('ipcMain.handle(CLAUDE_CHANNELS.AGENT_ABORT'),
+    source.indexOf('ipcMain.handle(CLAUDE_CHANNELS.AGENT_UPDATE_RUNMODE'),
+  )
 
-  // Abort handler at claude-agent-abort
   assert.match(
-    source,
-    /ipcMain\.handle\(CLAUDE_CHANNELS\.AGENT_ABORT[\s\S]*abortController\?\.abort[\s\S]*query\?\.close/,
+    abortBody,
+    /abortController\?\.abort[\s\S]*query\?\.close/,
     'expected abort controller to be aborted before query.close() in claude-agent-abort',
   )
 })
 
-test('Claude abort: sends agent-done with reason "aborted" after cleanup', () => {
+test('Claude abort: retains run ownership and defers done to the finalizer', () => {
   const source = fs.readFileSync(claudeAgentPath, 'utf8')
-
-  assert.match(
-    source,
-    /ipcMain\.handle\(CLAUDE_CHANNELS\.AGENT_ABORT[\s\S]*agentSessions\.delete\(chatKey\)[\s\S]*CLAUDE_CHANNELS\.AGENT_DONE[\s\S]*reason:\s*'aborted'/,
-    'expected agent-done with aborted reason after session cleanup',
+  const abortBody = source.slice(
+    source.indexOf('ipcMain.handle(CLAUDE_CHANNELS.AGENT_ABORT'),
+    source.indexOf('ipcMain.handle(CLAUDE_CHANNELS.AGENT_UPDATE_RUNMODE'),
   )
+
+  assert.match(abortBody, /s\.abortRequested\s*=\s*true/)
+  assert.doesNotMatch(abortBody, /agentSessions\.delete|deleteClaudeRunIfOwned/)
+  assert.doesNotMatch(abortBody, /CLAUDE_CHANNELS\.AGENT_DONE/)
+  assert.match(source, /const doneReason = s\.abortRequested[\s\S]*\? 'aborted'/)
 })
 
 test('CodeX abort: abortController.abort() fires before thread cancel', () => {
@@ -67,7 +73,7 @@ test('Claude runtime change: aborts old query before creating new one', () => {
   // Pattern: detect runtimeChanged → abort + close → delete → continue (not return)
   assert.match(
     source,
-    /runtimeChanged[\s\S]*abortController\?\.abort[\s\S]*query\?\.close[\s\S]*agentSessions\.delete\(chatKey\)/,
+    /runtimeChanged[\s\S]*abortController\?\.abort[\s\S]*query\?\.close[\s\S]*releaseClaudeRun\(chatKey, existing\.runId\)/,
     'expected old query to be aborted, closed, and removed on runtime change',
   )
 })
@@ -118,14 +124,15 @@ test('CodeX duplicate query guard: rejects if session still running', () => {
 // 3. Queued input delivery
 // ===========================================================================
 
-test('Claude queued input: uses streamInput() for existing running query', () => {
+test('Claude queued input: uses streamInput() only before the main result', () => {
   const source = fs.readFileSync(claudeAgentPath, 'utf8')
 
   assert.match(
     source,
-    /existing\.query\.streamInput/,
-    'expected streamInput() to feed queued input to running Claude query',
+    /canStreamInputToClaudeRun\(existing\)[\s\S]*existing\.query\.streamInput/,
+    'expected streamInput() only for a Query whose main turn is still active',
   )
+  assert.match(source, /const mainTurnFinished = existing\.resultReceived === true/)
 })
 
 test('CodeX queued input: codex-chat-continue handler exists', () => {
@@ -152,14 +159,13 @@ test('Claude done: finally block cleans up turn store and metrics poller', () =>
   )
 })
 
-test('Claude done: agentSessions.delete happens after done event emission', () => {
+test('Claude done: cleanup deletes only the owned run', () => {
   const source = fs.readFileSync(claudeAgentPath, 'utf8')
 
-  // The "finally 统一发送" comment and agentSessions.delete should appear near each other
   assert.match(
     source,
-    /finally 统一发送[\s\S]*agentSessions\.delete\(chatKey\)/,
-    'expected agent-done to be emitted in finally block, followed by session cleanup',
+    /finally 统一发送[\s\S]*const releasedOwnedRun = releaseClaudeRun\(chatKey, runId\)[\s\S]*fallbackDonePayload && releasedOwnedRun/,
+    'expected final cleanup to verify and release only the current run',
   )
 })
 
@@ -185,5 +191,25 @@ test('CodeX logical terminal keeps ownership until the transport finalizer runs'
     source,
     /currentSession\.streamClosed\s*=\s*true[\s\S]{0,500}AGENT_DONE/,
     'logical terminal handling must not mark a stream closed before sending done',
+  )
+  assert.match(
+    source,
+    /armCodexTerminalCloseWatchdog/,
+    'expected logical completion to arm a bounded owned-transport close watchdog',
+  )
+  assert.match(
+    source,
+    /forceCloseAfterTerminal/,
+    'expected the watchdog to close only the active run transport',
+  )
+  assert.match(
+    source,
+    /if \(ev\.type === 'thread\.error' \|\| ev\.type === 'turn\.failed'\)[\s\S]{0,300}doneReason = 'failed'/,
+    'expected failed transport events to select the failed done reason',
+  )
+  assert.match(
+    source,
+    /triggerDone\('failed'\)/,
+    'expected failed logical terminals to remain failed after forced transport cleanup',
   )
 })

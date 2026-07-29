@@ -33,7 +33,7 @@
     <div
       v-for="msg in tab.messages"
       :key="msg.id"
-      v-memo="[msg.text, msg.status, msg.toolError, msg.expanded, msg._turnTokens]"
+      v-memo="[msg.text, msg.status, msg.toolError, msg.expanded, msg._turnTokens, msg.planSubmitting, msg.planResponseError]"
       class="msg-row"
       :data-msg-id="msg.id"
       :class="msg.role"
@@ -48,7 +48,6 @@
         :isReadTool="isReadTool"
         @openImage="(src) => emit('openImage', src)"
         @respondPermission="(toolMsg, allowed) => emit('respondPermission', toolMsg, allowed)"
-        @respondAskQuestion="(toolMsg, q, opt) => emit('respondAskQuestion', toolMsg, q, opt)"
       />
     </div>
 
@@ -84,7 +83,7 @@ defineProps({
   isReadTool: { type: Function, required: true },
 })
 
-const emit = defineEmits(['openImage', 'respondPermission', 'respondAskQuestion'])
+const emit = defineEmits(['openImage', 'respondPermission'])
 
 const listRef = ref(null)
 const { showBtn, btnStyle, copied, copySelection } = useSelectionCopy(listRef)

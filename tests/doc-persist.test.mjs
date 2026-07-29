@@ -233,7 +233,8 @@ function createDocStateMachine() {
       tabs.push(createTab({ ...info, isLoading: true }))
     }
 
-    const hadPrior = activeTabId && tabs.some(t => t.id === activeTabId && !t.isLoading)
+    // 与组件保持一致：drain 设置的前置 activeTab 即使仍在 loading 也要尊重
+    const hadPrior = activeTabId && tabs.some(t => t.id === activeTabId)
     if (hadPrior) return true
 
     const targetId = saved.activeTabId && tabs.find(t => t.id === saved.activeTabId)
@@ -283,9 +284,9 @@ function createDocStateMachine() {
     deactivateAndQuit, flushTimer,
     setActiveTab(id) { activeTabId = id },
     setScroll(id, top) { tabScrollTops.set(id, top) },
-    // 模拟 drainPendingPayloads: 直接添加 tab
+    // 模拟 drainPendingPayloads: 文件路径打开的 tab 初始为 pending 态（isLoading=true）
     addPendingTab(payload) {
-      const tab = createTab({ ...payload, isLoading: false })
+      const tab = createTab({ ...payload, isLoading: payload.isLoading !== false })
       upsertTab(tab)
       activeTabId = tab.id
       return tab

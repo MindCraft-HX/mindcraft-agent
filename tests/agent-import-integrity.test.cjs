@@ -71,17 +71,42 @@ function resolveModule(baseDir, modulePath) {
 /**
  * Get exported names from a module file (naive: scan module.exports = { ... }).
  * This is NOT a full parse — just enough to catch common patterns.
+ *
+ * Spread entries (`...daoModule`) inside `module.exports = { ... }` are
+ * followed: the identifier's `require()` is resolved and its exports are
+ * merged recursively, so re-export barrel modules (e.g. db/index.js
+ * spreading DAO objects) are not misreported as missing exports.
  */
-function getExports(absPath) {
+function getExports(absPath, seen = new Set()) {
   try {
+    if (seen.has(absPath)) return null;
+    seen.add(absPath);
     const text = fs.readFileSync(absPath, 'utf8');
     const names = new Set();
 
-    // Pattern 1: module.exports = { foo, bar, baz }
+    // Pattern 1: module.exports = { foo, bar, baz, ...spread }
     let m = text.match(/module\.exports\s*=\s*\{\s*([^}]*)\s*\}/s);
     if (m) {
-      for (const part of m[1].split(',')) {
+      // Strip comments first — a `// ...` line glued to a following entry
+      // (e.g. `readBackupBuffer,\n  // DAOs\n  ...providerDao`) would
+      // otherwise swallow that entry when splitting on commas.
+      const block = m[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+      for (const part of block.split(',')) {
         const name = part.trim().split(':')[0].trim();
+        if (name.startsWith('...')) {
+          const ident = name.slice(3).trim();
+          if (/^[a-zA-Z_$][\w$]*$/.test(ident)) {
+            const req = text.match(
+              new RegExp(`(?:const|let|var)\\s+${ident}\\s*=\\s*require\\(['"]([^'"]+)['"]\\)`)
+            );
+            if (req) {
+              const resolved = resolveModule(path.dirname(absPath), req[1]);
+              const sub = resolved ? getExports(resolved, seen) : null;
+              if (sub) for (const n of sub) names.add(n);
+            }
+          }
+          continue;
+        }
         if (name && /^[a-zA-Z_$]/.test(name)) names.add(name);
       }
     }

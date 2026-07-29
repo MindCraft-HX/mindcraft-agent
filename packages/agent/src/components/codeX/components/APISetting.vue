@@ -104,7 +104,7 @@
               >{{ envInstalling ? $t('settings.installing') : $t('settings.oneClickInstall') }}</button>
               <span v-if="!envStatus.codex?.installed && !envStatus.node?.compatible" class="env-hint-inline">{{ $t('settings.needNodeHint') }}</span>
               <span v-else-if="!envStatus.codex?.installed && !envStatus.npm?.installed" class="env-hint-inline">{{ $t('settings.needNpmHint') }}</span>
-              <button class="env-refresh-btn" @click="checkEnvironment" :title="$t('settings.redetect')">↻</button>
+              <button class="env-refresh-btn" @click="checkEnvironment(true)" :title="$t('settings.redetect')">↻</button>
             </div>
             <div v-if="envStatus.codex?.installed && envStatus.codex.path" class="env-path-hint">
               {{ $t('agent.path') }}{{ envStatus.codex.path }}
@@ -571,11 +571,8 @@ async function editProviderByIdx(i) {
   showProviderForm.value = true
 }
 
-async function addProvider() {
-  // 从磁盘读取当前 config.toml 作为初始模板，保留已有配置（trust 等）
-  let latestToml = ''
-  try { latestToml = await window.electronAPI?.codexReadConfigToml?.() || '' } catch (_) {}
-  const p = { name: '', key: '', url: '', model: '', reasoningEffort: '', apiFormat: 'responses', authJson: {}, tomlText: latestToml || buildManagedProviderToml({}) }
+function addProvider() {
+  const p = { name: '', key: '', url: '', model: '', reasoningEffort: '', apiFormat: 'responses', authJson: {}, tomlText: '' }
   settingsForm.value.providers.push(p)
   settingsForm.value.selectedIdx = settingsForm.value.providers.length - 1
   editingNewProvider.value = true

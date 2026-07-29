@@ -96,7 +96,6 @@
               :isReadTool="isReadTool"
               @openImage="openImageLightbox"
               @respondPermission="respondPermission"
-              @respondAskQuestion="respondAskQuestion"
             />
           </div>
         </template>
@@ -240,21 +239,24 @@
         :visible="askDialogVisible"
         :questions="askDialogQuestions"
         :themeClass="themeClass"
+        :submitting="Boolean(askDialogToolMsg?.askSubmitting)"
+        :responseError="askDialogResponseError"
         @answer="handleAskDialogAnswer"
+        @cancel="handleAskDialogCancel(askDialogToolMsg)"
         @close="handleAskDialogClose"
       />
-      <!-- [BISECT] PlanReviewDialog 临时禁用：排除法定位死机根因 -->
-      <!--
       <PlanReviewDialog
         :visible="planReviewVisible"
         :plan="planReviewPlan"
         :planFilePath="planReviewFilePath"
         :themeClass="themeClass"
+        :submitting="planReviewSubmitting"
+        :responseError="planReviewResponseError"
         @accept="handlePlanAccept"
         @reject="handlePlanReject"
         @feedback="handlePlanFeedback"
+        @close="closePlanReview"
       />
-      -->
       </div><!-- /cc-main -->
       </div><!-- /cc-content -->
 
@@ -349,6 +351,8 @@ import { useSlashCommands } from './composables/useSlashCommands'
 import { useClaudeHistory } from './composables/useClaudeHistory'
 import { useInputHistory } from '../agentCommon/composables/useInputHistory.js'
 import { useClaudeAgentStream } from './composables/useClaudeAgentStream'
+import { useClaudeAskQuestion } from './composables/useClaudeAskQuestion.js'
+import { useClaudePlanReview } from './composables/useClaudePlanReview.js'
 import {
   beginTaskBatch,
   createEmptyTaskState,
@@ -385,7 +389,7 @@ import { sanitizeClaudeProjectsForPersistence } from './utils/historyPersistence
 import {
   applyClaudeMetrics,
   isClaudeTurnLocked,
-  markClaudeAborted,
+  isClaudeAbortPending,
   markClaudeAbortRequested,
   markClaudeIdle,
   markClaudeStreamActivity,
@@ -981,6 +985,7 @@ const canSend = computed(() => {
   const tab = activeTab.value
   if (!tab) return false
   if (!activeProject.value?.cwdLocked) return false
+  if (isClaudeAbortPending(tab)) return false
   const hasText = inputText.value.trim().length > 0
   const hasAttachments = pendingImages.value.length > 0
   return hasText || hasAttachments
@@ -1682,10 +1687,15 @@ const activeRunMode = computed({
   set: (v) => {
     const tab = activeTab.value
     if (!tab) return
+    const previousMode = tab.runMode || 'edit_automatically'
     tab.runMode = v || 'edit_automatically'
     // 通知主进程实时更新运行中的 session 模式
     if (tab.sessionId) {
-      window.electronAPI.claudeAgentUpdateRunMode(tab.sessionId, tab.runMode)
+      void window.electronAPI.claudeAgentUpdateRunMode(tab.sessionId, tab.runMode).catch((error) => {
+        if (tab.runMode === v) tab.runMode = previousMode
+        saveHistory()
+        ElMessage.error(error?.message || '模式切换失败，请重试。')
+      })
     }
     saveHistory()
   },
@@ -2155,12 +2165,15 @@ async function refreshProjectSessionsInBackground(p) {
     // 如果切换期间用户已切走，放弃更新
     if (p.id !== activeProjectId.value) return null
 
-    // 建立缓存索引：filePath -> chat，同时用 cliSessionId(即文件名不含扩展名) 做备用索引
+    // 建立缓存索引：稳定 chatKey 优先，filePath / cliSessionId 用于兼容旧数据
+    const cacheByChatKey = {}
     const cacheByPath = {}
     const cacheBySid = {}
     for (const c of p.chats || []) {
+      const chatKey = getClaudeChatKey(c)
       const sessionFilePath = getClaudeSessionFilePath(c)
       const cliSessionId = getClaudeCliSessionId(c)
+      if (chatKey) cacheByChatKey[chatKey] = c
       if (sessionFilePath) cacheByPath[sessionFilePath] = c
       if (cliSessionId) cacheBySid[cliSessionId] = c
     }
@@ -2177,7 +2190,8 @@ async function refreshProjectSessionsInBackground(p) {
       if (p.id !== activeProjectId.value) { applyStop({ activationId: getActivationId() }); return }
       const scannedCliSessionId = s.cliSessionId || s.id || ''
       const normalizedPath = (s.filePath || '').replace(/\\/g, '/')
-      const cached = cacheByPath[normalizedPath] || cacheBySid[scannedCliSessionId] || null
+      const cachedByStableChatKey = s.chatKey ? cacheByChatKey[s.chatKey] || null : null
+      const cached = cachedByStableChatKey || cacheByPath[normalizedPath] || cacheBySid[scannedCliSessionId] || null
       const rawTitle = s.title || ''
       const name = rawTitle
         ? rawTitle.slice(0, 35).trim() + (rawTitle.length > 35 ? '...' : '')
@@ -2185,6 +2199,22 @@ async function refreshProjectSessionsInBackground(p) {
       const pendingChat = !cached
         ? findPendingClaudeSessionForAdoption(p.chats || [], { activeChatId: activeChatId.value, scannedSessionId: scannedCliSessionId })
         : null
+
+      const canonicalBindingChanged = Boolean(cachedByStableChatKey && (
+        (scannedCliSessionId && getClaudeCliSessionId(cachedByStableChatKey) !== scannedCliSessionId) ||
+        (normalizedPath && getClaudeSessionFilePath(cachedByStableChatKey) !== normalizedPath)
+      ))
+      if (canonicalBindingChanged) {
+        cachedByStableChatKey.cliSessionId = scannedCliSessionId || null
+        cachedByStableChatKey.filePath = s.filePath || ''
+        cachedByStableChatKey._messagesLoaded = false
+        if (shouldReloadClaudeChatFromDisk(cachedByStableChatKey)) {
+          cachedByStableChatKey.messages = []
+          if (cachedByStableChatKey.id === activeChatId.value) s._needReloadActiveChat = true
+        }
+        if (normalizedPath) cacheByPath[normalizedPath] = cachedByStableChatKey
+        if (scannedCliSessionId) cacheBySid[scannedCliSessionId] = cachedByStableChatKey
+      }
 
       if (!cached) {
         if (pendingChat) {
@@ -2243,6 +2273,9 @@ async function refreshProjectSessionsInBackground(p) {
         else p.chats.splice(insertAt, 0, newChat)
         const newChatKey = getClaudeChatKey(newChat)
         const newCliSessionId = getClaudeCliSessionId(newChat)
+        if (newChatKey) cacheByChatKey[newChatKey] = newChat
+        if (newChat.filePath) cacheByPath[getClaudeSessionFilePath(newChat)] = newChat
+        if (newCliSessionId) cacheBySid[newCliSessionId] = newChat
         if (newChatKey && newCliSessionId) {
           window.electronAPI?.claudeRegisterCliSessions?.({ [newChatKey]: newCliSessionId })
         }
@@ -2509,10 +2542,6 @@ async function handleRenameChat(session, newName) {
   if (!p) return
   const chat = p.chats.find(c => c.id === session.id)
   if (!chat) return
-  if (!chat.cliSessionId && !chat.filePath) {
-    ElMessage.warning(t('agent.renameFirst'))
-    return
-  }
   try {
     const result = await window.electronAPI?.setSessionTitle?.({
       agent: 'claude',
@@ -3011,7 +3040,6 @@ function abortSession() {
   markClaudeAbortRequested(tab)
   metricsData.value.thinking = false
   stopMetricsLiveTimer()
-  markClaudeAborted(tab)
   pushTabMessage(tab,{ id: nextMsgId(), role: 'system', text: t('agent.aborted') })
   trimMessages(tab, true)
   scrollBottom(tab.id)
@@ -3036,6 +3064,7 @@ async function sendMessage() {
   const text = (raw || '').trim()
   const hasAttachments = pendingImages.value.length > 0
   if ((!text && !hasAttachments) || !tab) return
+  if (isClaudeAbortPending(tab)) return
   sessionDraft.clearTimer()
   if (!activeProject.value?.cwdLocked) return
   beginTaskBatch(tab, { reason: 'user_turn', now: Date.now() })
@@ -3524,6 +3553,9 @@ const {
   onNewMessage: bumpScrollCount,
   trimMessages,
   onPendingApproval: playAskSound,
+  onRunModeChanged() {
+    saveHistory()
+  },
   onBackgroundTaskDone() {
     // 直推侧边栏通知：绕开 keep-alive 失活时 codeHub 的 watcher 暂停问题
     if (codehubHasNotification) codehubHasNotification.value = true
@@ -3545,174 +3577,71 @@ function respondPermission(toolMsg, allowed) {
   })
 }
 
-// AskQuestion 弹窗状态
-const askDialogVisible = ref(false)
-const askDialogQuestions = ref([])
-const askDialogToolMsg = ref(null)
-const askDialogRef = ref(null)
-const askDialogAnswers = ref({})
-// 失活/超时保护
-const _hadAskDialogOnDeactivate = ref(false)
-const _hadPlanReviewOnDeactivate = ref(false)
-let _askTimeout = null
-let _planReviewTimeout = null
-const ASK_TIMEOUT_MS = 10 * 60 * 1000  // 10 分钟超时自动应答
-
-function parseAskQuestions(msg) {
-  try {
-    const obj = JSON.parse(msg.text || '{}')
-    const questions = Array.isArray(obj?.questions) ? obj.questions : []
-    return questions.map(q => ({
-      id: q?.id || '',
-      prompt: q?.question || q?.prompt || '',
-      header: q?.header || '',
-      options: Array.isArray(q?.options) ? q.options : [],
-    }))
-  } catch (_) { return [] }
-}
-
-function respondAskQuestion(toolMsg, question, option) {
-  if (!toolMsg.requestId) return
-  toolMsg.askAnswered = true
-  toolMsg.status = 'done'
-  askDialogVisible.value = false
-  const answers = {}
-  answers[question.prompt || question.header || 'q'] = option.label
-  window.electronAPI.claudeAskQuestionResponse({
-    requestId: toolMsg.requestId,
-    answers,
-  })
-}
-
-function handleAskDialogAnswer(question, option) {
-  if (!askDialogToolMsg.value) return
-  const key = question.prompt || question.header || 'q'
-  askDialogAnswers.value[key] = option.label
-  const total = askDialogQuestions.value.length
-  const answered = Object.keys(askDialogAnswers.value).length
-  if (answered >= total) {
-    const toolMsg = askDialogToolMsg.value
-    toolMsg.askAnswered = true
-    toolMsg.askAnswerText = Object.entries(askDialogAnswers.value).map(([k, v]) => `${k}: ${v}`).join('; ')
-    toolMsg.status = 'done'
-    askDialogVisible.value = false
-    _clearAskTimeout()
-    window.electronAPI.claudeAskQuestionResponse({
-      requestId: toolMsg.requestId,
-      answers: { ...askDialogAnswers.value },
-    })
-  }
-}
-
-function _clearAskTimeout() {
-  if (_askTimeout) { clearTimeout(_askTimeout); _askTimeout = null }
-}
-function _clearPlanReviewTimeout() {
-  if (_planReviewTimeout) { clearTimeout(_planReviewTimeout); _planReviewTimeout = null }
-}
-
-// 供 ToolAskQuestion 的"回答"按钮调用，通过 provide/inject 传递
-function reopenAskDialog(toolMsg) {
-  if (!toolMsg || toolMsg.askAnswered) return
-  const questions = parseAskQuestions(toolMsg)
-  if (questions.length) showAskDialog(toolMsg, questions)
-}
+// AskUserQuestion 只在主进程确认 live request 已接收后完成。
+const {
+  visible: askDialogVisible,
+  questions: askDialogQuestions,
+  dialogRef: askDialogRef,
+  toolMsg: askDialogToolMsg,
+  responseError: askDialogResponseError,
+  cancel: handleAskDialogCancel,
+  answer: handleAskDialogAnswer,
+  close: handleAskDialogClose,
+  reopen: reopenAskDialog,
+  show: showAskDialog,
+  syncActiveTab: syncActiveAskDialog,
+  deactivate: deactivateAskDialog,
+  activate: activateAskDialog,
+} = useClaudeAskQuestion({
+  getActiveTab: () => activeTab.value,
+  sendResponse: payload => window.electronAPI.claudeAskQuestionResponse(payload),
+  notifyError: message => ElMessage.error(message),
+})
 provide('reopenAskDialog', reopenAskDialog)
 
-function showAskDialog(toolMsg, questions) {
-  askDialogToolMsg.value = toolMsg
-  askDialogQuestions.value = questions
-  askDialogAnswers.value = {}
-  askDialogVisible.value = true
-  askDialogRef.value?.reset?.()
-  // 10 分钟超时自动应答，防止 Agent 永久挂起
-  _clearAskTimeout()
-  _askTimeout = setTimeout(() => {
-    if (askDialogVisible.value) {
-      handleAskDialogClose()
-    }
-  }, ASK_TIMEOUT_MS)
-}
-
-function handleAskDialogClose() {
-  // 关闭弹窗：未回答的问题自动选第一个选项
-  const questions = askDialogQuestions.value
-  for (const q of questions) {
-    const key = q.prompt || q.header || 'q'
-    if (!askDialogAnswers.value[key]) {
-      const firstOpt = q.options?.[0]
-      askDialogAnswers.value[key] = firstOpt?.label || ''
-    }
-  }
-  const toolMsg = askDialogToolMsg.value
-  if (toolMsg) {
-    toolMsg.askAnswered = true
-    toolMsg.askAnswerText = Object.entries(askDialogAnswers.value).map(([k, v]) => `${k}: ${v}`).join('; ')
-    toolMsg.status = 'done'
-    _clearAskTimeout()
-    window.electronAPI?.claudeAskQuestionResponse?.({
-      requestId: toolMsg.requestId,
-      answers: { ...askDialogAnswers.value },
-    })
-  }
-  askDialogVisible.value = false
-}
-
-// PlanReview 弹窗状态
-const planReviewVisible = ref(false)
-const planReviewPlan = ref('')
-const planReviewFilePath = ref('')
-const planReviewRequestId = ref('')
-const planReviewSessionId = ref('')
-const planReviewToolMsg = ref(null)
-
-function showPlanReviewDialog(data) {
-  planReviewPlan.value = data.plan || ''
-  planReviewFilePath.value = data.planFilePath || ''
-  planReviewRequestId.value = data.requestId || ''
-  planReviewSessionId.value = data.sessionId || ''
-  planReviewVisible.value = true
-  // 超时保护：10 分钟后自动拒绝计划（默认安全策略），防止 Agent 永久挂起
-  _clearPlanReviewTimeout()
-  _planReviewTimeout = setTimeout(() => {
-    if (planReviewVisible.value) {
-      finishPlanReview({ type: 'reject', reason: 'timeout' })
-    }
-  }, ASK_TIMEOUT_MS)
-}
-
-function finishPlanReview(action) {
-  _clearPlanReviewTimeout()
-  const toolMsg = planReviewToolMsg.value
-  if (toolMsg) {
-    if (action.type === 'accept') {
-      toolMsg.status = 'done'
-    } else if (action.type === 'reject') {
-      toolMsg.status = 'denied'
-    } else if (action.type === 'feedback') {
-      toolMsg.status = 'done'
-      toolMsg._planFeedback = action.feedback || ''
-    }
-    toolMsg.expanded = true
-  }
-  planReviewVisible.value = false
-  window.electronAPI.claudePlanReviewResponse({
-    requestId: planReviewRequestId.value,
-    sessionId: planReviewSessionId.value,
-    action,
+watch(() => activeTab.value?.sessionId, () => {
+  nextTick(() => {
+    syncActiveAskDialog()
+    syncActivePlanReview()
   })
-}
+})
+
+const {
+  visible: planReviewVisible,
+  plan: planReviewPlan,
+  planFilePath: planReviewFilePath,
+  submitting: planReviewSubmitting,
+  responseError: planReviewResponseError,
+  show: showPlanReview,
+  reopen: reopenPlanReview,
+  close: closePlanReview,
+  finish: finishPlanReview,
+  syncActiveTab: syncActivePlanReview,
+  deactivate: deactivatePlanReview,
+  activate: activatePlanReview,
+} = useClaudePlanReview({
+  getActiveTab: () => activeTab.value,
+  sendResponse: payload => window.electronAPI.claudePlanReviewResponse(payload),
+  onAccepted: (msg) => {
+    const tab = projects.value.flatMap(p => p.chats || []).find(c => c.sessionId === msg.sessionId)
+    if (!tab) return
+    tab.runMode = 'edit_automatically'
+    saveHistory()
+  },
+  notifyError: message => ElMessage.error(message),
+})
+provide('reopenPlanReview', reopenPlanReview)
 
 function handlePlanAccept() {
-  finishPlanReview({ type: 'accept' })
+  void finishPlanReview({ type: 'accept' })
 }
 
 function handlePlanReject() {
-  finishPlanReview({ type: 'reject' })
+  void finishPlanReview({ type: 'reject' })
 }
 
 function handlePlanFeedback(feedbackText) {
-  finishPlanReview({ type: 'feedback', feedback: feedbackText })
+  void finishPlanReview({ type: 'feedback', feedback: feedbackText })
 }
 
 function onKeydown(e) {
@@ -3767,20 +3696,13 @@ async function checkFirstTimeSetup() {
 onDeactivated(() => {
   // D1: 保存当前聊天滚动位置，切到文档/其他页面后再回来时恢复
   if (activeChatId.value) saveChatScroll(activeChatId.value)
-  if (askDialogVisible.value) {
-    _hadAskDialogOnDeactivate.value = true
-    askDialogVisible.value = false
-  }
-  if (planReviewVisible.value) {
-    _hadPlanReviewOnDeactivate.value = true
-    planReviewVisible.value = false
-  }
+  deactivateAskDialog()
+  deactivatePlanReview()
 })
 
 onActivated(() => {
-  _hadAskDialogOnDeactivate.value = false
-  _hadPlanReviewOnDeactivate.value = false
-  // 不自动恢复弹窗：用户通过蓝色 pending-dot + 消息感知，手动点击"回答"按钮打开
+  activateAskDialog()
+  activatePlanReview()
   // D1: 恢复之前保存的聊天滚动位置（如果之前不在底部则回到原位置，否则滚到底）
   nextTick(() => { if (activeChatId.value) restoreChatScroll(activeChatId.value) })
 })
@@ -3800,41 +3722,34 @@ onMounted(() => {
   window.electronAPI.onClaudeAgentEarlyCliSession?.(onEarlyCliSession)
   window.electronAPI.onClaudeAgentAskQuestion?.((data) => {
     playAskSound()
-    onAgentAskQuestion(data)
-    nextTick(() => {
-      const tab = projects.value.flatMap(p => p.chats || []).find(c => c.sessionId === data.sessionId)
-      if (!tab) return
-      const lastMsg = tab.messages[tab.messages.length - 1]
-      if (lastMsg && lastMsg.toolName === 'AskUserQuestion' && lastMsg.requestId) {
-        const questions = parseAskQuestions(lastMsg)
-        showAskDialog(lastMsg, questions)
-      }
-    })
+    const toolMsg = onAgentAskQuestion(data)
+    if (toolMsg && toolMsg.sessionId === activeTab.value?.sessionId) showAskDialog(toolMsg)
   })
   window.electronAPI.onClaudeAgentPlanReview?.((data) => {
     playAskSound()
     const tab = projects.value.flatMap(p => p.chats || []).find(c => c.sessionId === data.sessionId)
     if (!tab) return
     markClaudeStreamActivity(tab, data)
-    const toolMsg = createToolMessage({
+    const toolMsg = data.toolUseId
+      ? tab.messages.find(msg => msg?.role === 'tool' && msg.toolUseId === data.toolUseId)
+      : null
+    const reviewMsg = toolMsg || createToolMessage({
       toolName: data.toolName || 'exitplanmode',
-      status: 'pending',
-      toolUseId: null,
-      requestId: data.requestId,
+      status: 'running',
+      toolUseId: data.toolUseId || null,
       sessionId: data.sessionId,
-      permDesc: '',
-      filePath: '',
-      bashCmd: '',
       text: JSON.stringify(data.input || { plan: data.plan, planFilePath: data.planFilePath }, null, 2),
-      newContent: '',
-      diffLines: [],
       expanded: true,
     })
-    tab.messages.push(toolMsg)
+    reviewMsg.status = 'pending'
+    reviewMsg.requestId = data.requestId
+    reviewMsg.sessionId = data.sessionId
+    reviewMsg.planReview = true
+    reviewMsg.expanded = true
+    if (!toolMsg) tab.messages.push(reviewMsg)
     touchChatUpdatedAt(tab)
     onNewMessage?.()
-    planReviewToolMsg.value = toolMsg
-    showPlanReviewDialog(data)
+    if (tab.sessionId === activeTab.value?.sessionId) showPlanReview(reviewMsg)
     scrollBottom(tab.id)
   })
   window.electronAPI.onClaudeAgentMetrics?.(onMetricsUpdate)
@@ -3929,8 +3844,6 @@ onUnmounted(() => {
     historyTopObserver = null
   }
   if (loadMoreCooldownTimer) { clearTimeout(loadMoreCooldownTimer); loadMoreCooldownTimer = null }
-  _clearAskTimeout()
-  _clearPlanReviewTimeout()
   window.removeEventListener('beforeunload', persistActiveInputDraft)
   window.removeEventListener('beforeunload', flushHistoryOnUnload)
   window.removeEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)

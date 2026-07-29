@@ -4,7 +4,7 @@ const path = require('path')
 const fs = require('fs')
 const os = require('os')
 const { getMindCraftUserDataDir } = require('./userDataPath')
-const { getDb } = require('./db')
+const { getDb, listProviders } = require('./db')
 const { DEFAULT_MAX_BYTES, appendLogLineWithRotation } = require('./diagnosticsFileUtils')
 const { logMetricSample, logTurnSampleSummary } = require('./tokenMetrics/diagnostics')
 const { beginTurn, submitSample, clearCurrentTurn, getCurrentSnapshot, getFinalSnapshot, removeStore, clearAllStores } = require('./tokenMetrics/turnStore')
@@ -46,6 +46,7 @@ const { perfStartIpc, perfCount } = require('./shared/mainPerfProbe')
 const { getAgentProtocol } = require('./agentProtocolBridge')
 const { CODEX_CHANNELS, CORE_CHANNELS } = require('../shared/ipcChannels')
 const {
+  armCodexTerminalCloseWatchdog,
   canStartCodexSessionRun,
   didCodexTranscriptAdvance,
   markCodexTerminalSeen,
@@ -68,8 +69,10 @@ const {
 // ---- CodeX Environment (extracted leaf module, Phase 5) ----
 const {
   findGlobalCodexPath,
+  findGlobalCodexPathAsync,
   getConfiguredCodexPath,
   isExecutableHealthy,
+  isExecutableHealthyAsync,
   clearGlobalCodexPathCache,
   setCodexConfRef,
   isInstallingCodex,
@@ -412,6 +415,7 @@ const CONFIG_TOML_FILE = path.join(CODEX_CONFIG_DIR, 'config.toml')
 let SESSIONS_DIR = path.join(CODEX_CONFIG_DIR, 'sessions')
 let sessionRegistryOptionsForTest = null
 const CODEX_METRICS_POLL_INTERVAL_MS = 1000
+const CODEX_LIVE_GIT_REFRESH_COOLDOWN_MS = 5000
 const CODEX_SESSION_LOAD_LOG_MAX_BYTES = DEFAULT_MAX_BYTES
 
 // ---- CodeX Config Manager (factory — needs constants above) ----
@@ -434,6 +438,48 @@ const {
   CODEX_SANDBOX_MODES,
   CODEX_SANDBOX_MIGRATE,
 } = _codexCfg
+
+function getActiveCodexProviderRuntimeFromRows(rows = []) {
+  const activeProvider = Array.isArray(rows) ? rows.find(provider => provider?.isActive) : null
+  if (!activeProvider) return {}
+
+  return buildRuntimeConfigFromProvider({
+    key: activeProvider.config?.key || '',
+    url: activeProvider.config?.url || '',
+    model: activeProvider.config?.model || '',
+    reasoningEffort: activeProvider.config?.reasoningEffort || '',
+    apiFormat: activeProvider.config?.apiFormat || '',
+    tomlText: activeProvider.config?.tomlText || '',
+  })
+}
+
+function mergeCodexRequestRuntime(fallbackRuntime = {}, activeProviderRuntime = {}) {
+  if (!activeProviderRuntime || typeof activeProviderRuntime !== 'object') return { ...fallbackRuntime }
+
+  // Provider transport settings must come from SQLite, the configured authority.
+  // The fallback remains only for legacy recovery or profiles without providers.
+  return {
+    apiKey: activeProviderRuntime.apiKey || fallbackRuntime.apiKey || '',
+    baseURL: activeProviderRuntime.baseURL || fallbackRuntime.baseURL || '',
+    model: activeProviderRuntime.model || fallbackRuntime.model || '',
+    reasoningEffort: activeProviderRuntime.reasoningEffort || fallbackRuntime.reasoningEffort || '',
+    apiFormat: activeProviderRuntime.apiFormat || fallbackRuntime.apiFormat || 'responses',
+  }
+}
+
+async function readCodexRuntimeConfigForRequest() {
+  const fallbackRuntime = readRuntimeConfig()
+  try {
+    const db = await getDb({ userDataDir: getMindCraftUserDataDir() })
+    return mergeCodexRequestRuntime(
+      fallbackRuntime,
+      getActiveCodexProviderRuntimeFromRows(listProviders(db, 'codex')),
+    )
+  } catch (_) {
+    // DB unavailability must not prevent existing legacy configurations from running.
+    return fallbackRuntime
+  }
+}
 
 function getCodexUploadsDir() {
   return path.join(getMindCraftUserDataDir(), 'codex-tmp-uploads')
@@ -2330,7 +2376,7 @@ function shouldResumeCodexSession({ previousCliId } = {}) {
 
 function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
   ipcMain.handle(CODEX_CHANNELS.AGENT_QUERY, async (event, { prompt, images, cwd, sessionId, networkAccessEnabled, webSearchMode, additionalDirectories, sandboxMode: frontendSandbox, model: modelOverride, reasoningEffort: reasoningEffortOverride }) => {
-    const runtime = readRuntimeConfig()
+    const runtime = await readCodexRuntimeConfigForRequest()
     if (CODEX_DEBUG) console.log('[codex-diag] readRuntimeConfig:', {
       hasApiKey: !!runtime.apiKey,
       baseURL: runtime.baseURL,
@@ -2495,6 +2541,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       // 以下变量在 try / finally 之间共享（let 在 try 块内声明则 finally 无法访问）
           let doneSent = false
           let logicalTerminalHandled = false
+          let logicalTerminalReason = 'completed'
       let pendingItemIds = new Set()
       let thread = null
       ;(async () => {
@@ -2659,6 +2706,17 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
               transcriptAdvanced = didCodexTranscriptAdvance(s.__transcriptStat, nextTranscriptStat)
               s.__transcriptStat = nextTranscriptStat
             } catch (_) {}
+            if (transcriptAdvanced) {
+              resetTurnTimeout()
+              const now = Date.now()
+              const lastGitRefresh = s.__lastGitRefreshAt || 0
+              if (now - lastGitRefresh >= CODEX_LIVE_GIT_REFRESH_COOLDOWN_MS) {
+                try {
+                  await getGitInfo(s.cwd || '', { forceRefresh: true })
+                  s.__lastGitRefreshAt = now
+                } catch (_) {}
+              }
+            }
             const liveMetrics = extractLatestCodexLiveTurnMetricsFromJsonl(filePath, {
               model: model || '',
               turnStartedAt: s.startTime || pollStart,
@@ -2691,13 +2749,12 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
                 contextWindow: metrics.contextWindow,
                 durationMs: metrics.durationMs,
                 costUsd: metrics.costUsd,
+                gitBranch: metrics.gitBranch || '',
+                gitChanges: metrics.gitChanges || 0,
                 rawUsage: metrics.rawUsage || null,
               }, sessionId, model || '')
             }
             if (sawJsonlPollSample) liveSampleCounts.jsonlPollCount += 1
-            // A growing transcript proves Codex is still active even if the
-            // CLI stdout can go silent after a logical terminal event.
-            if (transcriptAdvanced) resetTurnTimeout()
           }, CODEX_METRICS_POLL_INTERVAL_MS)
           startCodexMetricsPoller(sessionId, { interval: pollInterval, startTime: pollStart, runId })
 
@@ -2769,15 +2826,38 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
             }
           }
 
-          function triggerDone() {
+          function triggerDone(reason = 'completed') {
             if (logicalTerminalHandled) { console.log(`[codex] triggerDone: terminal already handled, skipping. sessionId=${sessionId}`); return }
             const currentSession = codexSessions.get(sessionId)
             if (currentSession?.runId !== runId) { console.warn(`[codex] triggerDone: session gone or runId mismatch. currentRunId=${currentSession?.runId} expected=${runId} sessionId=${sessionId}`); return }
             logicalTerminalHandled = true
+            logicalTerminalReason = reason === 'failed' ? 'failed' : 'completed'
             drainTimer = null
+            if (turnTimeout) {
+              clearTimeout(turnTimeout)
+              turnTimeout = null
+            }
+            currentSession.__turnTimeout = null
             // A terminal event means answer rendering is complete, not that the
-            // The CLI transport has exited. Keep ownership until finally closes it.
+            // CLI transport has exited. Keep ownership until finally closes it,
+            // but bound inherited stdout/descendant-process hangs to this run.
             markCodexTerminalSeen(currentSession)
+            armCodexTerminalCloseWatchdog(currentSession, {
+              onTimeout: () => {
+                const activeSession = codexSessions.get(sessionId)
+                if (activeSession?.runId !== runId || activeSession.streamClosed) return
+                const forced = thread?.forceCloseAfterTerminal?.() === true
+                appendCodexTurnDiagnostic({
+                  kind: 'turn.transport-close-forced',
+                  diagnosticId,
+                  sessionId,
+                  runId,
+                  cliSessionId: thread?.id || '',
+                  forced,
+                })
+                if (CODEX_DEBUG) console.warn(`[codex] terminal transport close forced: sessionId=${sessionId} runId=${runId} forced=${forced}`)
+              },
+            })
             console.log(`[codex] terminal seen; waiting for transport close: sessionId=${sessionId} cliId=${thread?.id || ''}`)
           }
 
@@ -2931,8 +3011,6 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
                 },
               }, sessionId, model || '', {
                 speedOutputPerSec: 0,
-                gitBranch: '',
-                gitChanges: 0,
                 usageApiSessionPct: null,
               })
               // 从 TurnStore snapshot 构建 perTurnTokens（与 StatusBar 同源）
@@ -3090,6 +3168,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
 
             if (ev.type === 'thread.error' || ev.type === 'turn.failed') {
               resultReceived = true
+              doneReason = 'failed'
               const session = codexSessions.get(sessionId)
               if (session?.runId === runId) session.resultReceived = true
               if (ev.type === 'turn.failed' && isEmptyUpstreamCodexFailure(ev)) {
@@ -3119,6 +3198,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
                 sessionId,
                 msg: { type: 'system', subtype: 'error', message: { content: [{ type: 'text', text: lt('codex.error', { error: errorText }) }] } },
               })
+              triggerDone('failed')
             }
 
             // ---- CodeX 二进制 compact（压缩）事件处理 ----
@@ -3186,6 +3266,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         } catch (err) {
           exitCode = -1
           const errMsg = err?.message || String(err)
+          const terminalCloseForced = Boolean(logicalTerminalHandled && sessionState.terminalCloseForced)
           const canEmitTerminalSignals = shouldEmitCodexSessionTerminalSignals(codexSessions, sessionId, runId)
           appendCodexTurnDiagnostic({
             kind: 'turn.catch',
@@ -3197,10 +3278,16 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
             errorMessage: errMsg,
             canEmitTerminalSignals,
             resultReceived,
+            terminalCloseForced,
           })
 
+          if (terminalCloseForced) {
+            exitCode = 0
+            doneReason = logicalTerminalReason
+            resultReceived = true
+          }
           // 用户主动中断不算错误
-          if (err?.name === 'AbortError' || errMsg.includes('AbortError') || errMsg.includes('The operation was aborted')) {
+          else if (err?.name === 'AbortError' || errMsg.includes('AbortError') || errMsg.includes('The operation was aborted')) {
             doneReason = resolveCodexDoneReasonFromError(err)
             resultReceived = true // 阻止发送错误消息
             if (canEmitTerminalSignals) {
@@ -3822,8 +3909,10 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     codexConfigDir: CODEX_CONFIG_DIR,
     configTomlFile: CONFIG_TOML_FILE,
     findGlobalCodexPath,
+    findGlobalCodexPathAsync,
     getConfiguredExecutablePath: getConfiguredCodexPath,
     isExecutableHealthy,
+    isExecutableHealthyAsync,
     clearGlobalCodexPathCache,
     isInstallingCodex,
     setInstallingCodex,
@@ -4186,7 +4275,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
   }
 
   async function runCodexChatStream(event, { chatId, messages, model, tools, max_tokens, reasoning }) {
-    const rt = readRuntimeConfig()
+    const rt = await readCodexRuntimeConfigForRequest()
     if (!rt.apiKey) throw new Error(lt('noApiKey'))
 
     const baseURL = rt.baseURL || 'https://api.openai.com/v1'
@@ -4419,6 +4508,8 @@ module.exports = {
     markCodexSessionDoneSent,
     parseSimpleTomlContent,
     buildRuntimeConfigFromToml,
+    getActiveCodexProviderRuntimeFromRows,
+    mergeCodexRequestRuntime,
     extractCodexAgentMessageText,
     extractCodexAssistantHistoryMessageFromJsonlRow,
     collapseCodexAssistantPhases,
