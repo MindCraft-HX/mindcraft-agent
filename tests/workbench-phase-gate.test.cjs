@@ -79,3 +79,17 @@ test('document domain is hosted by real surfaces with a typed adapter (P3-5d)', 
   // shell 装配 typed adapter 订阅（document 域快照进组合 strip 投影）
   assert.match(shell, /resolveTypedAdapter\(ITEM_TYPE\.DOCUMENT\)/)
 })
+
+test('navigation coordinator switches to the workbench adapter behind the flag (P3-6a)', () => {
+  const instance = fs.readFileSync(path.join(root, 'src', 'workbench', 'navigationCoordinatorInstance.mjs'), 'utf8')
+  // flag 关 → legacy adapter；flag 开 → workbench adapter（设计 4.4 切换点）
+  assert.match(instance, /isWorkbenchUiEnabled\(\)/)
+  assert.match(instance, /createWorkbenchNavigationAdapter/)
+  assert.match(instance, /createLegacyNavigationAdapter/)
+  // workbench adapter 消费 store.open 与域 adapter，不 import 业务视图
+  const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
+  assert.match(adapter, /store\.open\(AGENT_ITEM_ID|openSingleton\(AGENT_ITEM_ID/)
+  assert.match(adapter, /openSingleton\(CHAT_ITEM_ID/)
+  assert.match(adapter, /openSingleton\(DOCUMENT_HOME_ITEM_ID/)
+  assert.doesNotMatch(adapter, /import\s+.*(?:CodeHub|mdViewer|ChatView|DocumentItemView)/)
+})

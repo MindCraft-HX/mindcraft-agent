@@ -116,7 +116,7 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
    * 内联（无 filePath）与非文本文档（pdf/二进制）在 Workbench V1 不支持，
    * 由 P3-6 导航边界定义——这里显式拒绝而不是静默丢失。
    */
-  async function openFilePayload(payload = {}) {
+  async function openFilePayload(payload = {}, { target = 'active' } = {}) {
     const filePath = String(payload.filePath || payload.path || '')
     if (!filePath) {
       console.warn('[docRuntime] inline document payloads are not supported in workbench mode yet')
@@ -137,7 +137,7 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
     const itemId = document.itemId
     ensureProjection(itemId)
     refreshProjectionFromController(itemId)
-    store.open(itemId, { type: ITEM_TYPE.DOCUMENT, resourceId: identity.canonicalDocumentKey })
+    store.open(itemId, { type: ITEM_TYPE.DOCUMENT, resourceId: identity.canonicalDocumentKey }, { target })
     void saveRecentDoc({ filePath: document.identity.filePath, name: document.title })
     return { ok: true, itemId }
   }

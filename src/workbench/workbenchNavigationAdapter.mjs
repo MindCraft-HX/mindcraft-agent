@@ -1,0 +1,96 @@
+/**
+ * workbenchNavigationAdapter — typed navigation intent 的 Workbench 消费者
+ *（设计 4.4：Phase 3 导航切 typed intent，Workbench store 成为唯一内容
+ * 激活事实源，route 只表达导航意图）。
+ *
+ * 与 legacy adapter 的差异：router.push 仍然发生（shell 仅在三元组路由
+ * 可见、侧栏高亮与 projection 回声归类都依赖它），但内容激活不再依赖
+ * 路由组件挂载，而是直接作用 Workbench store / adapter：
+ * - focus-agent → store.open(agent:codehub) + agentTarget.projectId 经
+ *   agent adapter.activate 激活项目 tab
+ * - focus-chat → store.open(chat:simple) + chatTarget.sessionId 经 chat
+ *   adapter.activate 选中会话
+ * - open-document 'legacy://document-viewer' → store.open(document:home)
+ * - open-document 真实路径 → 注入的 openDocument（文档域运行时
+ *   openFilePayload：describe → controller.open → store.open）
+ *
+ * 纯工厂（router/store/registry/openDocument 全部注入），node 可测。
+ */
+
+import { normalizeWorkbenchIntent, resolveIntentRoute } from './navigationIntent.mjs'
+import {
+  AGENT_ITEM_ID,
+  CHAT_ITEM_ID,
+  DOCUMENT_HOME_ITEM_ID,
+  ITEM_TYPE,
+} from './workbenchRegistry.mjs'
+
+/** 历史"打开文档浏览"占位 resourceId（侧栏/首页文档入口）。 */
+export const LEGACY_DOCUMENT_HOME_RESOURCE_ID = 'legacy://document-viewer'
+
+const SINGLETON_DESCRIPTORS = Object.freeze({
+  [AGENT_ITEM_ID]: Object.freeze({ type: ITEM_TYPE.AGENT, singleton: true }),
+  [CHAT_ITEM_ID]: Object.freeze({ type: ITEM_TYPE.CHAT, singleton: true }),
+  [DOCUMENT_HOME_ITEM_ID]: Object.freeze({ type: ITEM_TYPE.DOCUMENT_HOME, singleton: true }),
+})
+
+function openTarget(intent) {
+  return intent.target === 'beside' ? 'beside' : 'active'
+}
+
+export function createWorkbenchNavigationAdapter({ router, store, registry, openDocument } = {}) {
+  if (!router || typeof router.push !== 'function') throw new Error('router.push is required')
+  if (!store || typeof store.open !== 'function') throw new Error('store.open is required')
+
+  function openSingleton(itemId, intent) {
+    store.open(itemId, SINGLETON_DESCRIPTORS[itemId], { target: openTarget(intent) })
+  }
+
+  return {
+    async dispatch(raw) {
+      const intent = normalizeWorkbenchIntent(raw)
+      if (!intent) return { accepted: false, reason: 'invalid-intent' }
+      const route = resolveIntentRoute(intent)
+      if (!route) return { accepted: false, reason: 'unsupported-intent' }
+      try {
+        await router.push(route)
+      } catch (error) {
+        return { accepted: false, requestId: intent.requestId, reason: error?.message || 'navigation-failed' }
+      }
+
+      if (intent.type === 'focus-agent') {
+        openSingleton(AGENT_ITEM_ID, intent)
+        const projectId = intent.agentTarget?.projectId
+        if (projectId) {
+          registry?.resolveAdapter(AGENT_ITEM_ID)
+            ?.activate({ projectId, agentTarget: intent.agentTarget })
+        }
+        return { accepted: true, requestId: intent.requestId, intent }
+      }
+
+      if (intent.type === 'focus-chat') {
+        openSingleton(CHAT_ITEM_ID, intent)
+        const sessionId = intent.chatTarget?.sessionId
+        if (sessionId) {
+          await registry?.resolveAdapter(CHAT_ITEM_ID)
+            ?.activate({ chatTarget: { sessionId } })
+        }
+        return { accepted: true, requestId: intent.requestId, intent }
+      }
+
+      // open-document
+      if (intent.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID) {
+        openSingleton(DOCUMENT_HOME_ITEM_ID, intent)
+        return { accepted: true, requestId: intent.requestId, intent }
+      }
+      if (typeof openDocument !== 'function') {
+        return { accepted: false, requestId: intent.requestId, reason: 'adapter-missing' }
+      }
+      const result = await openDocument({ filePath: intent.resourceId }, { target: openTarget(intent) })
+      if (!result?.ok) {
+        return { accepted: false, requestId: intent.requestId, reason: result?.reason || 'open-failed' }
+      }
+      return { accepted: true, requestId: intent.requestId, intent }
+    },
+  }
+}
