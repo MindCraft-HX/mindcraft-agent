@@ -50,10 +50,19 @@ test('projectGroupTabs projects closability and closeKind from the registry', ()
   layout = openItem(layout, documentItemId('D:/repo/README.md'), { type: 'document', resourceId: 'D:/repo/README.md' })
 
   const tabs = projectGroupTabs(layout, PRIMARY_GROUP_ID)
-  assert.deepEqual(tabs.map(tab => tab.itemId), ['agent:codehub', 'chat:simple', documentItemId('D:/repo/README.md')])
-  const [agent, chat, doc] = tabs
+  // agent slot 无 adapter 快照 → 空 cluster（占位 + add），随后才是普通 item
   assert.deepEqual(
-    { closable: agent.closable, closeKind: agent.closeKind, active: agent.active },
+    tabs.map(tab => [tab.kind, tab.itemId]),
+    [
+      ['agent-placeholder', 'agent:codehub'],
+      ['agent-add', 'agent:codehub'],
+      ['item', 'chat:simple'],
+      ['item', documentItemId('D:/repo/README.md')],
+    ],
+  )
+  const [agentPlaceholder, , chat, doc] = tabs
+  assert.deepEqual(
+    { closable: agentPlaceholder.closable, closeKind: agentPlaceholder.closeKind, active: agentPlaceholder.active },
     { closable: false, closeKind: 'none', active: false },
   )
   assert.deepEqual(
@@ -69,8 +78,41 @@ test('projectGroupTabs projects closability and closeKind from the registry', ()
   const titled = projectGroupTabs(layout, PRIMARY_GROUP_ID, {
     adapterSnapshots: { [doc.itemId]: { title: 'Custom' } },
   })
-  assert.equal(titled[2].title, 'Custom')
+  assert.equal(titled[3].title, 'Custom')
   assert.deepEqual(projectGroupTabs(layout, 'group-nope'), [])
+})
+
+test('agent slot expands into a continuous project tab cluster', () => {
+  const layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true })
+  const snapshot = {
+    activeProjectId: 'p2',
+    tabs: [
+      { id: 'p1', title: '项目一', running: true, iconClass: 'icon-claude', iconStyle: { color: 'red' } },
+      { id: 'p2', title: '项目二', pending: true, notification: true },
+    ],
+  }
+  const tabs = projectGroupTabs(layout, PRIMARY_GROUP_ID, { adapterSnapshots: { 'agent:codehub': snapshot } })
+  assert.deepEqual(
+    tabs.map(tab => tab.key),
+    ['agent-project:p1', 'agent-project:p2', 'agent:codehub:add', 'chat:simple'],
+  )
+  const [p1, p2, add] = tabs
+  // agent 不是 group active tab（chat 是）→ cluster 全部不 active
+  assert.equal(p1.active, false)
+  assert.equal(p2.active, false)
+  assert.deepEqual(
+    { kind: p1.kind, projectId: p1.projectId, title: p1.title, running: p1.running, iconClass: p1.iconClass, closable: p1.closable, closeKind: p1.closeKind },
+    { kind: 'agent-project', projectId: 'p1', title: '项目一', running: true, iconClass: 'icon-claude', closable: true, closeKind: 'agent-project' },
+  )
+  assert.deepEqual({ pending: p2.pending, notification: p2.notification }, { pending: true, notification: true })
+  assert.equal(add.kind, 'agent-add')
+
+  // agent 成为 active tab 后，activeProjectId 对应的项目 tab active
+  const agentActiveLayout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true })
+  const tabs2 = projectGroupTabs(agentActiveLayout, PRIMARY_GROUP_ID, { adapterSnapshots: { 'agent:codehub': snapshot } })
+  assert.equal(tabs2[0].active, false)
+  assert.equal(tabs2[1].active, true)
+  assert.equal(tabs2[2].active, false) // add 入口永不 active
 })
 
 test('splitter math clamps to ratio band and per-side minimum pixels', () => {
@@ -158,4 +200,96 @@ test('openItem activation echo does not bump revision (tab click idempotence)', 
   // 切换到别的 item 再回来：真激活，revision 单调递增
   const switched = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true })
   assert.equal(switched.revision, layout.revision + 1)
+})
+
+test('activateTabCommand dispatches by tab kind', async () => {
+  const { activateTabCommand } = await import('../src/workbench/workbenchShellModel.mjs')
+  const layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true })
+  const calls = []
+  const store = { open: (...args) => calls.push(['open', ...args]) }
+  const adapter = {
+    activate: context => calls.push(['activate', context]),
+    showAgentPicker: () => calls.push(['picker']),
+  }
+
+  // 普通 item：store.open 幂等激活
+  assert.deepEqual(
+    activateTabCommand({ tab: { kind: 'item', itemId: 'chat:simple' }, store, layout, adapter }),
+    { status: 'activated' },
+  )
+  assert.deepEqual(calls[0], ['open', 'chat:simple', { type: 'chat', singleton: true }, { target: 'active' }])
+
+  // agent 项目 tab：先把 agent slot 激活，再委托 adapter.activate
+  calls.length = 0
+  assert.deepEqual(
+    activateTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, store, layout, adapter }),
+    { status: 'activated' },
+  )
+  assert.deepEqual(calls, [
+    ['open', 'agent:codehub', { type: 'agent', singleton: true }, { target: 'active' }],
+    ['activate', { projectId: 'p1' }],
+  ])
+
+  // "+"：激活 agent slot 并打开现有 picker，不创建第二个选择器
+  calls.length = 0
+  assert.deepEqual(
+    activateTabCommand({ tab: { kind: 'agent-add', itemId: 'agent:codehub' }, store, layout, adapter }),
+    { status: 'picker-opened' },
+  )
+  assert.deepEqual(calls, [
+    ['open', 'agent:codehub', { type: 'agent', singleton: true }, { target: 'active' }],
+    ['picker'],
+  ])
+
+  // adapter 缺失 / 非法 tab / 未知 item
+  assert.deepEqual(
+    activateTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, store, layout, adapter: null }),
+    { status: 'adapter-missing' },
+  )
+  assert.deepEqual(activateTabCommand({ tab: null, store, layout, adapter }), { status: 'rejected', reason: 'invalid-tab' })
+  assert.deepEqual(
+    activateTabCommand({ tab: { kind: 'item', itemId: 'document:ghost' }, store, layout, adapter }),
+    { status: 'rejected', reason: 'unknown-item' },
+  )
+})
+
+test('closeTabCommand delegates agent projects and routes items by closeKind', async () => {
+  const { closeTabCommand } = await import('../src/workbench/workbenchShellModel.mjs')
+  const registry = createWorkbenchRegistry()
+  const calls = []
+  const store = {
+    hide: itemId => calls.push(['hide', itemId]),
+    close: itemId => calls.push(['close', itemId]),
+  }
+  const adapter = { closeProject: async projectId => { calls.push(['closeProject', projectId]); return true } }
+
+  // agent 项目 tab：委托 CodeHub adapter（项目 tab 事实源）
+  assert.deepEqual(
+    await closeTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, registry, store, adapter }),
+    { status: 'closed' },
+  )
+  assert.deepEqual(calls, [['closeProject', 'p1']])
+
+  // 占位 / add 不可关闭
+  assert.deepEqual(
+    await closeTabCommand({ tab: { kind: 'agent-placeholder', itemId: 'agent:codehub' }, registry, store, adapter }),
+    { status: 'rejected', reason: 'not-closable' },
+  )
+  assert.deepEqual(
+    await closeTabCommand({ tab: { kind: 'agent-add', itemId: 'agent:codehub' }, registry, store, adapter }),
+    { status: 'rejected', reason: 'not-closable' },
+  )
+
+  // adapter 缺失 → adapter-missing，不动布局
+  assert.deepEqual(
+    await closeTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, registry, store, adapter: null }),
+    { status: 'adapter-missing' },
+  )
+
+  // 普通 item 回落 requestItemClose（hide 三分发）
+  assert.deepEqual(
+    await closeTabCommand({ tab: { kind: 'item', itemId: 'chat:simple' }, registry, store, adapter }),
+    { status: 'closed' },
+  )
+  assert.deepEqual(calls[calls.length - 1], ['hide', 'chat:simple'])
 })

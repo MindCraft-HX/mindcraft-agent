@@ -29,9 +29,19 @@ test('the workbench UI flag defaults to off and is build-time only', () => {
   assert.doesNotMatch(flag, /localStorage\.\w/)
 })
 
-test('the shell stays a thin skeleton: no business adapters wired yet (P3-5)', () => {
-  assert.match(shell, /getWorkbench/)
-  assert.match(shell, /requestItemClose/)
-  // 骨架阶段不 import 任何业务视图（CodeHub / mdViewer / chat 组件）
+test('business views mount only inside flag-gated item hosts, never in Main.vue', () => {
+  // shell 自身不 import 业务视图——真实宿主隔离在 surface 组件中
   assert.doesNotMatch(shell, /import\s+.*(?:CodeHub|mdViewer|ChatView|DocumentItemView)/)
+  // Main.vue 只挂 WorkbenchShell，不直接 import 任何业务视图
+  assert.doesNotMatch(main, /import\s+.*(?:CodeHub|mdViewer|ChatView|DocumentItemView)/)
+
+  // agent 真实宿主（P3-5b）：唯一 CodeHub 经 item host 挂载，external 单层 tab
+  const agentSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'AgentSurface.vue'), 'utf8')
+  assert.match(agentSurface, /import \{ CodeHub \} from '@mindcraft\/agent'/)
+  assert.match(agentSurface, /tab-presentation="external"/)
+  assert.match(agentSurface, /createWorkbenchAdapter/)
+  assert.match(agentSurface, /bindAdapter\(AGENT_ITEM_ID/)
+  // item host 的 agent 类型映射到真实宿主
+  const itemHost = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchItemHost.vue'), 'utf8')
+  assert.match(itemHost, /agent: AgentSurface/)
 })

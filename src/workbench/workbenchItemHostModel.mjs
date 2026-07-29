@@ -24,6 +24,9 @@ export const PARKING_ANCHOR_ID = 'wb-anchor-parking'
 /** item host 向内容组件注入 surfaceState 的 provide/inject 键（设计 3.3 显式激活协议）。 */
 export const SURFACE_STATE_INJECT_KEY = 'workbenchSurfaceState'
 
+/** 真实宿主绑定/解绑 adapter 后通知 shell 刷新订阅的 provide/inject 键。 */
+export const ADAPTER_RUNTIME_INJECT_KEY = 'workbenchAdapterRuntime'
+
 export function anchorIdForGroup(groupId) {
   return `wb-anchor-${groupId}`
 }

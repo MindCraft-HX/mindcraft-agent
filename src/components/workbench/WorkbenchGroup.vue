@@ -6,8 +6,8 @@
   >
     <WorkbenchTabs
       :tabs="tabs"
-      @activate="itemId => emit('activate', group.id, itemId)"
-      @close="itemId => emit('close-item', itemId)"
+      @activate="tab => emit('activate', group.id, tab)"
+      @close="tab => emit('close-item', tab)"
     />
     <!--
       group content anchor 常驻（设计 3.1）：即使 group 暂时不在布局中

@@ -364,6 +364,7 @@ function createWorkbenchAdapter() {
     },
     reorderProjects: reorderUnifiedTab,
     createProject: createProjectForAgent,
+    showAgentPicker: () => openAgentPicker('user'),
     getSurfaceState: () => normalizedSurfaceState.value,
     focus: () => rootRef.value?.focus?.(),
   })

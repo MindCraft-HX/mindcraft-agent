@@ -58,18 +58,21 @@
  * 真实 item 内容宿主（CodeHub / ChatView / DocumentHome / DocumentItemView）
  * 在 P3-5b~d 替换 WorkbenchItemHost 的占位映射；逻辑全部下沉纯函数模块。
  */
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import WorkbenchGroup from './WorkbenchGroup.vue'
 import WorkbenchItemHost from './WorkbenchItemHost.vue'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
+import { AGENT_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import {
+  ADAPTER_RUNTIME_INJECT_KEY,
   PARKING_ANCHOR_ID,
   resolveItemHostPlan,
 } from '@/workbench/workbenchItemHostModel.mjs'
 import {
+  activateTabCommand,
+  closeTabCommand,
   projectGroupTabs,
-  requestItemClose,
   splitterSizesAfterDrag,
 } from '@/workbench/workbenchShellModel.mjs'
 
@@ -111,10 +114,41 @@ watch(() => props.visible, () => advanceHostPlan())
 onBeforeUnmount(() => {
   if (unsubscribe) unsubscribe()
   unsubscribe = null
+  for (const entry of adapterSubscriptions.values()) entry.unsubscribe()
+  adapterSubscriptions.clear()
   store.flush() // 不 await：卸载路径只负责触发落盘
 })
 
-const adapterSnapshots = computed(() => ({})) // P3-5b 起接线 adapter 快照
+// ---- adapter 运行时：真实宿主绑定 adapter 后刷新订阅（组合 strip 投影数据源） ----
+const adapterSnapshots = shallowRef({})
+const adapterSubscriptions = new Map() // itemId -> unsubscribe
+
+function refreshAdapterSubscriptions() {
+  for (const itemId of [AGENT_ITEM_ID]) { // chat/document 的 adapter 订阅在 P3-5c~d 加入
+    const adapter = registry.resolveAdapter(itemId)
+    const existing = adapterSubscriptions.get(itemId)
+    if (!adapter) {
+      if (existing) { existing.unsubscribe() ; adapterSubscriptions.delete(itemId) }
+      if (adapterSnapshots.value[itemId] !== undefined) {
+        adapterSnapshots.value = { ...adapterSnapshots.value, [itemId]: undefined }
+      }
+      continue
+    }
+    if (existing?.adapter === adapter) continue
+    if (existing) existing.unsubscribe()
+    const unsubscribe = adapter.subscribe(snapshot => {
+      adapterSnapshots.value = { ...adapterSnapshots.value, [itemId]: snapshot }
+    })
+    adapterSubscriptions.set(itemId, { adapter, unsubscribe })
+    adapterSnapshots.value = { ...adapterSnapshots.value, [itemId]: adapter.getSnapshot() }
+  }
+}
+
+// 真实宿主（AgentSurface 等）绑定/解绑 adapter 后经此键通知 shell
+provide(ADAPTER_RUNTIME_INJECT_KEY, {
+  notifyAdapterChanged() { refreshAdapterSubscriptions() },
+})
+
 const twoGroups = computed(() => snapshot.value.layout.groups.length > 1)
 
 const primaryGroup = computed(() => snapshot.value.layout.groups[0])
@@ -133,13 +167,25 @@ function sizeFractionFor(groupId) {
   return groupId === PRIMARY_GROUP_ID ? primarySize : 1 - primarySize
 }
 
-function onActivate(groupId, itemId) {
-  // 激活 = 重新 open 同 itemId（幂等）：layoutModel 会把 active 指到它
-  store.open(itemId, snapshot.value.layout.items[itemId], { target: 'active' })
+// tab 命令按 kind 分发（设计 3.2）：agent 项目 tab 委托 CodeHub adapter，
+// 普通 item 走 store / requestItemClose
+function onActivate(groupId, tab) {
+  activateTabCommand({
+    tab,
+    store,
+    layout: snapshot.value.layout,
+    adapter: registry.resolveAdapter(tab.itemId),
+  })
 }
 
-async function onCloseItem(itemId) {
-  await requestItemClose({ itemId, registry, store, reason: 'tab-close' })
+async function onCloseItem(tab) {
+  await closeTabCommand({
+    tab,
+    registry,
+    store,
+    adapter: registry.resolveAdapter(tab.itemId),
+    reason: 'tab-close',
+  })
 }
 
 // ---- splitter 拖动 ----

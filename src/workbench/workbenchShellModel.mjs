@@ -42,21 +42,79 @@ export function titleForItem(itemId, adapterSnapshot) {
 /**
  * group 的 tab strip 投影：只含轻量视图字段，不读业务正文/messages。
  * adapterSnapshots: { [itemId]: snapshot }（可选，未绑定时退化为 id 投影）。
+ *
+ * agent:codehub 的 slot 展开为项目 tab cluster（设计 3.2）：CodeHub 项目 tab
+ * 不是 Workbench item，不写入 layout；cluster 在 strip 中始终连续，对应单个
+ * agent:codehub slot。空 cluster 显示不可关闭的 Agent 占位 tab；cluster 尾部
+ * 永远跟 "+" add 入口（点击打开现有 Agent picker，命令委托 adapter）。
  */
 export function projectGroupTabs(layout, groupId, { adapterSnapshots = {} } = {}) {
   const group = layout?.groups?.find(candidate => candidate.id === groupId)
   if (!group) return []
-  return group.itemIds.map(itemId => {
+  const tabs = []
+  for (const itemId of group.itemIds) {
+    if (itemId === AGENT_ITEM_ID) {
+      tabs.push(...projectAgentCluster(group, adapterSnapshots[itemId]))
+      continue
+    }
     const caps = capabilitiesForItem(itemId)
-    return {
+    tabs.push({
+      key: itemId,
+      kind: 'item',
       itemId,
       type: typeForItem(itemId),
       title: titleForItem(itemId, adapterSnapshots[itemId]),
       closable: Boolean(caps?.canClose),
       closeKind: caps?.closeKind || CLOSE_KIND.NONE,
       active: group.activeItemId === itemId,
-    }
+    })
+  }
+  return tabs
+}
+
+function projectAgentCluster(group, snapshot) {
+  const agentActive = group.activeItemId === AGENT_ITEM_ID
+  const projects = Array.isArray(snapshot?.tabs) ? snapshot.tabs : []
+  const cluster = projects.map(project => ({
+    key: `agent-project:${project.id}`,
+    kind: 'agent-project',
+    itemId: AGENT_ITEM_ID,
+    type: 'agent',
+    projectId: project.id,
+    title: project.title || '',
+    iconClass: project.iconClass || '',
+    iconStyle: project.iconStyle || null,
+    running: Boolean(project.running),
+    pending: Boolean(project.pending),
+    notification: Boolean(project.notification),
+    closable: true,
+    closeKind: 'agent-project',
+    active: agentActive && String(project.id) === String(snapshot?.activeProjectId || ''),
+  }))
+  if (!cluster.length) {
+    // 空 cluster：不可关闭的 Agent 占位 tab（空项目不得让 agent:codehub 消失）
+    cluster.push({
+      key: 'agent:codehub:placeholder',
+      kind: 'agent-placeholder',
+      itemId: AGENT_ITEM_ID,
+      type: 'agent',
+      title: '', // i18n: workbench.agentPlaceholder
+      closable: false,
+      closeKind: CLOSE_KIND.NONE,
+      active: agentActive,
+    })
+  }
+  cluster.push({
+    key: 'agent:codehub:add',
+    kind: 'agent-add',
+    itemId: AGENT_ITEM_ID,
+    type: 'agent',
+    title: '',
+    closable: false,
+    closeKind: CLOSE_KIND.NONE,
+    active: false,
   })
+  return cluster
 }
 
 /**
@@ -99,4 +157,56 @@ export async function requestItemClose({ itemId, registry, store, reason } = {})
     return { status: 'closed' }
   }
   return { status: 'cancelled' }
+}
+
+const AGENT_ITEM_DESCRIPTOR = Object.freeze({ type: 'agent', singleton: true })
+
+/**
+ * tab 激活命令按 kind 分发（设计 3.2：组合 strip 的命令按 tab kind 路由）：
+ * - agent-project：委托 adapter.activate({projectId})；若 agent 不是 group
+ *   active tab，同时 store.open(agent) 让 surface 可见
+ * - agent-add：打开现有 Agent picker（adapter.showAgentPicker），不创建第二个选择器
+ * - agent-placeholder：激活 agent slot 本身
+ * - item：store.open 幂等激活（激活回声不 bump revision，见 layoutModel）
+ */
+export function activateTabCommand({ tab, store, layout, adapter } = {}) {
+  if (!tab || !store) return { status: 'rejected', reason: 'invalid-tab' }
+  if (tab.kind === 'agent-add') {
+    // 打开现有 Agent picker（host 不得自建选择器）
+    if (!adapter || typeof adapter.showAgentPicker !== 'function') return { status: 'adapter-missing' }
+    store.open(AGENT_ITEM_ID, layout?.items?.[AGENT_ITEM_ID] || AGENT_ITEM_DESCRIPTOR, { target: 'active' })
+    adapter.showAgentPicker()
+    return { status: 'picker-opened' }
+  }
+  if (tab.kind === 'agent-project' || tab.kind === 'agent-placeholder') {
+    store.open(AGENT_ITEM_ID, layout?.items?.[AGENT_ITEM_ID] || AGENT_ITEM_DESCRIPTOR, { target: 'active' })
+    if (tab.kind === 'agent-project') {
+      if (!adapter || typeof adapter.activate !== 'function') return { status: 'adapter-missing' }
+      adapter.activate({ projectId: tab.projectId })
+    }
+    return { status: 'activated' }
+  }
+  const item = layout?.items?.[tab.itemId]
+  if (!item) return { status: 'rejected', reason: 'unknown-item' }
+  store.open(tab.itemId, item, { target: 'active' })
+  return { status: 'activated' }
+}
+
+/**
+ * tab 关闭命令按 kind 分发：
+ * - agent-project：委托 adapter.closeProject（CodeHub 仍是项目 tab 事实源）
+ * - agent-placeholder / agent-add：不可关闭
+ * - item：走 requestItemClose 的 closeKind 三分发
+ */
+export async function closeTabCommand({ tab, registry, store, adapter, reason } = {}) {
+  if (!tab) return { status: 'rejected', reason: 'invalid-tab' }
+  if (tab.kind === 'agent-project') {
+    if (!adapter || typeof adapter.closeProject !== 'function') return { status: 'adapter-missing' }
+    const closed = await adapter.closeProject(tab.projectId)
+    return closed ? { status: 'closed' } : { status: 'cancelled' }
+  }
+  if (tab.kind === 'agent-placeholder' || tab.kind === 'agent-add') {
+    return { status: 'rejected', reason: 'not-closable' }
+  }
+  return requestItemClose({ itemId: tab.itemId, registry, store, reason })
 }

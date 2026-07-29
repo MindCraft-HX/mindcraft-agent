@@ -45,18 +45,23 @@ test('agent adapter delegates external tab commands and releases subscriptions',
     closeProject: id => { calls.push(['close', id]); return true },
     reorderProjects: (from, to) => { calls.push(['reorder', from, to]); return true },
     createProject: agentType => { calls.push(['create', agentType]); return true },
+    showAgentPicker: () => calls.push(['picker']),
   })
   let published = 0
   adapter.subscribe(() => { published += 1 })
   assert.equal(adapter.closeProject('codex:1'), true)
   assert.equal(adapter.reorderProjects(0, 1), true)
   assert.equal(adapter.createProject('codex'), true)
+  adapter.showAgentPicker()
   adapter.publish()
   assert.equal(published, 1)
   adapter.dispose()
   adapter.publish()
   assert.equal(published, 1)
-  assert.deepEqual(calls, [['close', 'codex:1'], ['reorder', 0, 1], ['create', 'codex']])
+  assert.deepEqual(calls, [['close', 'codex:1'], ['reorder', 0, 1], ['create', 'codex'], ['picker']])
+  // showAgentPicker 缺省安全（可选 port）
+  const minimal = createAgentWorkbenchAdapter({ getTabs: () => [], activateProject: () => {} })
+  minimal.showAgentPicker()
 })
 
 test('chat adapter activates a session without exposing messages', async () => {

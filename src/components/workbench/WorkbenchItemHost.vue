@@ -20,13 +20,14 @@
 /**
  * WorkbenchItemHost — 单个 item 的稳定宿主。
  *
- * P3-5a 阶段内容为按类型的占位组件；真实宿主（CodeHub / ChatView /
- * DocumentHome / DocumentItemView）在 P3-5b~d 逐个替换 CONTENT_COMPONENTS。
+ * 内容组件按类型映射 CONTENT_COMPONENTS：agent 已是真实宿主（AgentSurface，
+ * P3-5b）；chat / document-home / document 仍为占位，P3-5c~d 逐个替换。
  *
  * surfaceState 经 props 传给内容组件，同时 provide 给深层后代
  * （SURFACE_STATE_INJECT_KEY），供快捷键/焦点治理使用（设计 3.3）。
  */
 import { computed, provide, toRef } from 'vue'
+import AgentSurface from './AgentSurface.vue'
 import WorkbenchItemPlaceholder from './WorkbenchItemPlaceholder.vue'
 import { typeForItem } from '@/workbench/workbenchRegistry.mjs'
 import { SURFACE_STATE_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
@@ -41,9 +42,9 @@ const props = defineProps({
 
 const itemType = computed(() => typeForItem(props.itemId) || 'unknown')
 
-// 按类型的内容组件映射：真实宿主落地时逐条替换（P3-5b~d）
+// 按类型的内容组件映射：真实宿主逐个替换占位（P3-5b agent 已落地）
 const CONTENT_COMPONENTS = {
-  agent: WorkbenchItemPlaceholder,
+  agent: AgentSurface,
   chat: WorkbenchItemPlaceholder,
   'document-home': WorkbenchItemPlaceholder,
   document: WorkbenchItemPlaceholder,
