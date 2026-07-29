@@ -236,3 +236,20 @@ test('document open/migration paths cannot silently lose intents (R3)', () => {
   assert.match(store, /bootPromise/)
   assert.match(store, /if \(!bootPromise\)/)
 })
+
+test('openDocTabs migration barrier lives in a dedicated setting (R4)', () => {
+  // 屏障在独立 setting（workbenchMigrations）：legacy persistDocTabs 覆写
+  // openDocTabs（serializeDocTabs 丢弃未知字段）也摧毁不了它，不会复活迁移
+  const migration = fs.readFileSync(path.join(root, 'src', 'documents', 'documentTabsMigration.mjs'), 'utf8')
+  assert.match(migration, /MIGRATION_STATE_SETTING_KEY = 'workbenchMigrations'/)
+  assert.match(migration, /export function isOpenDocTabsMigrationDone\(/)
+  assert.match(migration, /export function needsMigrationBarrierBackfill\(/)
+  const docRuntime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
+  // 运行时读写独立屏障 + 旧方案标记回填 + 选择函数带屏障入参
+  const reads = docRuntime.match(/getSetting\?\.\(MIGRATION_STATE_SETTING_KEY\)/g) || []
+  assert.ok(reads.length >= 1)
+  const writes = docRuntime.match(/setSetting\?\.\(MIGRATION_STATE_SETTING_KEY, migrationStatePayload\(migrationState\)\)/g) || []
+  assert.equal(writes.length, 2, '回填与迁移完成两处都必须写独立屏障')
+  assert.match(docRuntime, /needsMigrationBarrierBackfill\(raw, migrationState\)/)
+  assert.match(docRuntime, /selectOpenDocTabsForMigration\(raw, migrationState\)/)
+})

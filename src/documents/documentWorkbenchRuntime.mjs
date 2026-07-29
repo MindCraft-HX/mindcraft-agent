@@ -21,7 +21,13 @@ import { createDocumentController } from './documentController.mjs'
 import { createDocumentElectronAdapter } from './documentElectronAdapter.mjs'
 import { createDocumentWorkbenchAdapter } from './documentWorkbenchAdapter.mjs'
 import { createDocumentItemId } from './documentIdentity.mjs'
-import { migrationMarkerPayload, selectOpenDocTabsForMigration } from './documentTabsMigration.mjs'
+import {
+  MIGRATION_STATE_SETTING_KEY,
+  migrationMarkerPayload,
+  migrationStatePayload,
+  needsMigrationBarrierBackfill,
+  selectOpenDocTabsForMigration,
+} from './documentTabsMigration.mjs'
 import {
   canonicalKeyFromItemId,
   editModeProjection,
@@ -379,8 +385,20 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
     if (migrationStarted) return
     migrationStarted = true
     let raw = null
-    try { raw = await window.electronAPI?.getSetting?.('openDocTabs') } catch (_) { return }
-    const plan = selectOpenDocTabsForMigration(raw)
+    let migrationState = null
+    try {
+      raw = await window.electronAPI?.getSetting?.('openDocTabs')
+      migrationState = await window.electronAPI?.getSetting?.(MIGRATION_STATE_SETTING_KEY)
+    } catch (_) { return }
+    // 旧方案（标记存于 openDocTabs 值内）已迁移但独立屏障缺失 → 只回填屏障。
+    // 屏障在独立 setting：legacy 写路径覆写 openDocTabs 也摧毁不了它。
+    if (needsMigrationBarrierBackfill(raw, migrationState)) {
+      try {
+        await window.electronAPI?.setSetting?.(MIGRATION_STATE_SETTING_KEY, migrationStatePayload(migrationState))
+      } catch (_) {}
+      return
+    }
+    const plan = selectOpenDocTabsForMigration(raw, migrationState)
     if (!plan) return
     // booting 期间 dispatch 静默丢弃：先等就绪再读布局/写 item，否则迁移
     // 内容全部丢失而标记照写（不可重试的数据丢失）。
@@ -413,6 +431,11 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
       const activeItemId = itemIdByLegacyId.get(plan.activeTabId)
       if (activeItemId) store.open(activeItemId, { type: ITEM_TYPE.DOCUMENT })
     }
+    // 迁移完成：独立屏障（真正的一次性语义，legacy 写路径触及不到）+
+    // legacy 可读的空 payload（flag 回退时 mdViewer 不恢复旧 tab）
+    try {
+      await window.electronAPI?.setSetting?.(MIGRATION_STATE_SETTING_KEY, migrationStatePayload(migrationState))
+    } catch (_) {}
     try { await window.electronAPI?.setSetting?.('openDocTabs', migrationMarkerPayload()) } catch (_) {}
   }
   void migrateOpenDocTabs()
