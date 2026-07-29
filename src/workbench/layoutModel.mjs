@@ -180,9 +180,16 @@ function mergeSecondary(layout) {
 
 export function openItem(layout, itemId, item, { target = 'active' } = {}) {
   if (!isSafeItemId(itemId)) return normalizeLayout(layout)
-  const next = nextLayout(layout)
   const normalizedItem = normalizeItem(itemId, item)
   if (!normalizedItem) return normalizeLayout(layout)
+  // 已打开且已是 active（所在 group 也是 activeGroup）：纯回声，不 bump revision。
+  // tab strip 点击激活走此路径，避免重复持久化。
+  const current = normalizeLayout(layout)
+  const currentGroup = itemGroup(current, itemId)
+  if (currentGroup && currentGroup.activeItemId === itemId && current.activeGroupId === currentGroup.id) {
+    return current
+  }
+  const next = nextLayout(layout)
   const existingItem = next.items[itemId]
   if (existingItem && existingItem.type !== normalizedItem.type) return normalizeLayout(layout)
   if (!existingItem && Object.keys(next.items).length >= MAX_WORKBENCH_ITEMS) return normalizeLayout(layout)
@@ -225,9 +232,8 @@ export function moveItem(layout, itemId, targetGroupId) {
   return next
 }
 
-export function closeItem(layout, itemId) {
+function removeItemRef(layout, itemId) {
   const next = nextLayout(layout)
-  if (SINGLETON_ITEM_IDS.has(itemId)) return normalizeLayout(layout)
   const group = itemGroup(next, itemId)
   if (!group) return normalizeLayout(layout)
 
@@ -235,11 +241,32 @@ export function closeItem(layout, itemId) {
   group.activeItemId = group.itemIds.includes(group.activeItemId) ? group.activeItemId : group.itemIds[0] || null
   delete next.items[itemId]
   if (group.id === PRIMARY_GROUP_ID && !group.itemIds.length) {
+    // primary 不得为空：agent surface 回填回家。agent 是唯一 singleton，
+    // 若它当前在 secondary，必须先摘除，否则同一 itemId 会同时出现在两组。
+    const agentOwner = itemGroup(next, 'agent:codehub')
+    if (agentOwner && agentOwner.id !== PRIMARY_GROUP_ID) {
+      agentOwner.itemIds = agentOwner.itemIds.filter(id => id !== 'agent:codehub')
+      agentOwner.activeItemId = agentOwner.itemIds.includes(agentOwner.activeItemId) ? agentOwner.activeItemId : agentOwner.itemIds[0] || null
+    }
     group.itemIds.push('agent:codehub')
     group.activeItemId = 'agent:codehub'
   }
   mergeSecondary(next)
   return next
+}
+
+export function closeItem(layout, itemId) {
+  if (SINGLETON_ITEM_IDS.has(itemId)) return normalizeLayout(layout)
+  return removeItemRef(layout, itemId)
+}
+
+// 隐藏语义（设计 3.1）：resident singleton（chat:simple、document:home）
+// 关闭 tab 仅从布局移除引用，业务实例与进行中的 stream 由 UI host 保留；
+// 重新打开时按同 itemId 重建 descriptor 并复用实例。与 closeItem 的区别
+// 仅在于允许 singleton；agent:codehub 不提供关闭入口，不经此路径。
+export function hideItem(layout, itemId) {
+  if (itemId === 'agent:codehub') return normalizeLayout(layout)
+  return removeItemRef(layout, itemId)
 }
 
 export function mergeSecondaryGroup(layout) {

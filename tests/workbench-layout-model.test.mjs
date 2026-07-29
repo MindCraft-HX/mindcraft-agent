@@ -99,3 +99,37 @@ test('resizeGroups splits sizes within the clamp band and is a no-op for a singl
 
   assert.deepEqual(resizeGroups(layout, Number.NaN), layout)
 })
+
+test('hideItem removes hide-kind singletons from the layout but never the agent', async () => {
+  const { hideItem } = await import('../src/workbench/layoutModel.mjs')
+  let layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true })
+  layout = openItem(layout, 'document:home', { type: 'document-home', singleton: true })
+
+  // 隐藏 document:home：从布局移除，revision 递增
+  const hidden = hideItem(layout, 'document:home')
+  assert.equal(hidden.groups[0].itemIds.includes('document:home'), false)
+  assert.equal(hidden.items['document:home'], undefined)
+  assert.equal(hidden.revision, layout.revision + 1)
+  // 隐藏后 primary 的 active 回落到剩余首个 item
+  assert.equal(hidden.groups[0].activeItemId, 'agent:codehub')
+
+  // agent:codehub 不提供关闭/隐藏入口：no-op，不 bump revision
+  assert.deepEqual(hideItem(hidden, 'agent:codehub'), hidden)
+
+  // 隐藏最后剩余的 hide-kind item 时 agent 回填 primary（布局永不为空）
+  const emptied = hideItem(hidden, 'chat:simple')
+  assert.deepEqual(emptied.groups[0].itemIds, ['agent:codehub'])
+  assert.equal(emptied.groups[0].activeItemId, 'agent:codehub')
+})
+
+test('hiding the sole secondary-group item merges the group away', async () => {
+  const { hideItem } = await import('../src/workbench/layoutModel.mjs')
+  let layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  assert.equal(layout.groups.length, 2)
+  assert.deepEqual(layout.groups[1].itemIds, ['chat:simple'])
+
+  const hidden = hideItem(layout, 'chat:simple')
+  assert.equal(hidden.groups.length, 1)
+  assert.equal(hidden.groups[0].size, 1)
+  assert.equal(hidden.activeGroupId, PRIMARY_GROUP_ID)
+})

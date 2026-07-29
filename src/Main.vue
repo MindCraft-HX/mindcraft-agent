@@ -189,7 +189,11 @@
 
       <!-- 右侧内容区 -->
       <el-main class="content-layout">
-        <router-view v-slot="{ Component }">
+        <!-- Workbench 正式 UI（设计 3.2 / 7.1）：仅在 build-time flag 开启且
+             处于 workbench 路由三元组时接管内容区；flag 关闭时整块不渲染，
+             旧 router-view 行为逐字节保留（phase-gate 测试锁定）。 -->
+        <WorkbenchShell v-if="workbenchUiEnabled" :visible="onWorkbenchRoute" />
+        <router-view v-if="!workbenchUiEnabled || !onWorkbenchRoute" v-slot="{ Component }">
           <keep-alive :include="['codeHub', 'mdViewer', 'chat']">
             <component :is="Component" />
           </keep-alive>
@@ -214,6 +218,9 @@ import { usePluginStore } from '@/stores/pluginStore';
 import { createIntentDispatcher, createIntentQueue, documentPayloadToIntent } from '@/workbench/navigationIntent.mjs';
 import { getNavigationCoordinator } from '@/workbench/navigationCoordinatorInstance.mjs';
 import { getAppCloseCoordinator } from '@/lifecycle/appCloseCoordinator.mjs';
+import WorkbenchShell from '@/components/workbench/WorkbenchShell.vue';
+import { isWorkbenchUiEnabled } from '@/workbench/workbenchFeatureFlag.mjs';
+import { isWorkbenchRoutePath } from '@/workbench/workbenchShellModel.mjs';
 
 // CloseCoordinator 桥接：主 workbench renderer 存活期间消费 main 的
 // 退出握手请求（dirty participant 在各业务模块内注册，如 mdViewer）。
@@ -248,6 +255,11 @@ const closeWin = () => window.electronAPI?.close()
 
 const route = useRoute();
 const router = useRouter();
+// Workbench 正式 UI 开关（设计 10.0 flag 纪律）：build-time env 决定，
+// 默认 false；非 workbench 路由（home / pluginMarket / 插件路由）即使
+// flag 开启也仍走旧 router-view。
+const workbenchUiEnabled = isWorkbenchUiEnabled();
+const onWorkbenchRoute = computed(() => isWorkbenchRoutePath(route.path));
 // 唯一导航协调器（设计 4.4）：每次事务分配单调 navigationEpoch 与 origin
 // （sidebar / external-route / workbench-projection），route 回声按登记
 // 归类，projection 不再触发 open/focus；requestId 幂等 + 重复导航短路。

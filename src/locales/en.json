@@ -1008,5 +1008,13 @@
 		"reset": "Reset to default",
 		"resetAll": "Reset all to defaults",
 		"conflict": "Conflicts with another shortcut"
+	},
+	"workbench": {
+		"agentPlaceholder": "Agent",
+		"chatPlaceholder": "Chat",
+		"docsHome": "Documents Home",
+		"closeTab": "Close tab",
+		"tabs": "Tabs",
+		"skeletonHint": "Workbench skeleton · content panels land in a later milestone"
 	}
 }

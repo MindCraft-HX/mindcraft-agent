@@ -26,6 +26,7 @@ import {
   openItem,
   moveItem,
   closeItem,
+  hideItem,
   mergeSecondaryGroup,
   resizeGroups,
 } from './layoutModel.mjs'
@@ -36,6 +37,7 @@ const OPS = {
   open: (layout, [itemId, item, opts]) => openItem(layout, itemId, item, opts),
   move: (layout, [itemId, targetGroupId]) => moveItem(layout, itemId, targetGroupId),
   close: (layout, [itemId]) => closeItem(layout, itemId),
+  hide: (layout, [itemId]) => hideItem(layout, itemId),
   mergeSecondary: layout => mergeSecondaryGroup(layout),
   resize: (layout, [primarySize]) => resizeGroups(layout, primarySize),
 }
@@ -191,6 +193,7 @@ export function createWorkbenchStore({
     open(itemId, item, opts) { return dispatch('open', [itemId, item, opts]) },
     move(itemId, targetGroupId) { return dispatch('move', [itemId, targetGroupId]) },
     close(itemId) { return dispatch('close', [itemId]) },
+    hide(itemId) { return dispatch('hide', [itemId]) },
     mergeSecondary() { return dispatch('mergeSecondary', []) },
     resize(primarySize) { return dispatch('resize', [primarySize]) },
 

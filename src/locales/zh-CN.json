@@ -1008,5 +1008,13 @@
 		"reset": "恢复默认",
 		"resetAll": "恢复全部默认",
 		"conflict": "与其他快捷键冲突"
+	},
+	"workbench": {
+		"agentPlaceholder": "智能体",
+		"chatPlaceholder": "对话",
+		"docsHome": "文档主页",
+		"closeTab": "关闭标签页",
+		"tabs": "标签页",
+		"skeletonHint": "工作台骨架 · 内容面板将在后续版本接入"
 	}
 }
