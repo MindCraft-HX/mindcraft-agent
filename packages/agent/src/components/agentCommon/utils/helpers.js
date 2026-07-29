@@ -1,9 +1,5 @@
 import { diffArrays } from 'diff'
-import systemContextTags from '../../../../shared/systemContextTags.cjs'
-
-const {
-  stripSystemContextTags: stripSystemContextTagsShared,
-} = systemContextTags
+import { stripSystemContextTags as stripSystemContextTagsShared } from '../../../../shared/systemContextTags.mjs'
 
 export function buildDiffLines(oldStr, newStr) {
   if (!oldStr && !newStr) return []
