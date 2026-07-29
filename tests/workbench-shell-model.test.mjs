@@ -100,6 +100,9 @@ test('agent slot expands into a continuous project tab cluster', () => {
   // agent 不是 group active tab（chat 是）→ cluster 全部不 active
   assert.equal(p1.active, false)
   assert.equal(p2.active, false)
+  // clusterIndex 与 adapter 快照 tabs 数组下标一致（拖拽排序命令的下标空间）
+  assert.equal(p1.clusterIndex, 0)
+  assert.equal(p2.clusterIndex, 1)
   assert.deepEqual(
     { kind: p1.kind, projectId: p1.projectId, title: p1.title, running: p1.running, iconClass: p1.iconClass, closable: p1.closable, closeKind: p1.closeKind },
     { kind: 'agent-project', projectId: 'p1', title: '项目一', running: true, iconClass: 'icon-claude', closable: true, closeKind: 'agent-project' },
@@ -292,6 +295,42 @@ test('closeTabCommand delegates agent projects and routes items by closeKind', a
     { status: 'closed' },
   )
   assert.deepEqual(calls[calls.length - 1], ['hide', 'chat:simple'])
+})
+
+test('reorderTabCommand 仅对 agent-project 组合委托 adapter.reorderProjects', async () => {
+  const { reorderTabCommand } = await import('../src/workbench/workbenchShellModel.mjs')
+  const calls = []
+  const adapter = {
+    reorderProjects: (fromIndex, toIndex) => { calls.push([fromIndex, toIndex]); return fromIndex !== 9 },
+  }
+  const tab = { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1', clusterIndex: 0 }
+  const target = { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p2', clusterIndex: 2 }
+
+  // 正常委托：clusterIndex 透传（顺序事实源是 CodeHub，Workbench 不自行排序）
+  assert.deepEqual(reorderTabCommand({ tab, targetTab: target, adapter }), { status: 'reordered' })
+  assert.deepEqual(calls, [[0, 2]])
+
+  // adapter 返回 false（内部校验拒绝）→ cancelled
+  calls.length = 0
+  assert.deepEqual(
+    reorderTabCommand({ tab: { ...tab, clusterIndex: 9 }, targetTab: target, adapter }),
+    { status: 'cancelled' },
+  )
+  assert.deepEqual(calls, [[9, 2]])
+
+  // 同一 tab / 非 agent-project 组合 / adapter 缺失均拒绝，不触达 adapter
+  calls.length = 0
+  assert.deepEqual(reorderTabCommand({ tab, targetTab: tab, adapter }), { status: 'rejected', reason: 'same-tab' })
+  assert.deepEqual(
+    reorderTabCommand({ tab, targetTab: { kind: 'item', itemId: 'chat:simple' }, adapter }),
+    { status: 'rejected', reason: 'not-reorderable' },
+  )
+  assert.deepEqual(
+    reorderTabCommand({ tab: { kind: 'agent-placeholder', itemId: 'agent:codehub' }, targetTab: target, adapter }),
+    { status: 'rejected', reason: 'not-reorderable' },
+  )
+  assert.deepEqual(reorderTabCommand({ tab, targetTab: target, adapter: null }), { status: 'adapter-missing' })
+  assert.deepEqual(calls, [])
 })
 
 test('activateGroupCommand 点击激活 group（回声不 bump，空组拒绝）', async () => {

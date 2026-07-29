@@ -12,6 +12,7 @@
       @pointerdown.capture="onGroupPointerDown(PRIMARY_GROUP_ID)"
       @activate="onActivate"
       @close-item="onCloseItem"
+      @reorder="onReorder"
     />
     <div
       v-if="twoGroups"
@@ -29,6 +30,7 @@
       @pointerdown.capture="onGroupPointerDown(SECONDARY_GROUP_ID)"
       @activate="onActivate"
       @close-item="onCloseItem"
+      @reorder="onReorder"
     />
     <!-- parking anchor：hidden resident singleton 的栖身处（永不销毁） -->
     <div :id="PARKING_ANCHOR_ID" class="wb-parking-anchor" v-show="false"></div>
@@ -78,6 +80,7 @@ import {
   activateTabCommand,
   closeTabCommand,
   projectGroupTabs,
+  reorderTabCommand,
   splitterSizesAfterDrag,
 } from '@/workbench/workbenchShellModel.mjs'
 
@@ -212,6 +215,11 @@ async function onCloseItem(tab) {
     adapter: registry.resolveAdapter(tab.itemId),
     reason: 'tab-close',
   })
+}
+
+// cluster 拖拽排序（设计 3.2：项目 tab 顺序的事实源是 CodeHub，只委托）
+function onReorder(tab, targetTab) {
+  reorderTabCommand({ tab, targetTab, adapter: registry.resolveAdapter(AGENT_ITEM_ID) })
 }
 
 // ---- splitter 拖动 ----

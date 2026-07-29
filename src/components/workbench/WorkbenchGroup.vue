@@ -8,6 +8,7 @@
       :tabs="tabs"
       @activate="tab => emit('activate', group.id, tab)"
       @close="tab => emit('close-item', tab)"
+      @reorder="(tab, targetTab) => emit('reorder', tab, targetTab)"
     />
     <!--
       group content anchor 常驻（设计 3.1）：即使 group 暂时不在布局中
@@ -38,7 +39,7 @@ const props = defineProps({
   // 双 group 时 primary 的比例（拖动中为本地预览值）；单 group 为 null
   sizeFraction: { type: Number, default: null },
 })
-const emit = defineEmits(['activate', 'close-item'])
+const emit = defineEmits(['activate', 'close-item', 'reorder'])
 
 const anchorId = computed(() => anchorIdForGroup(props.group.id))
 

@@ -84,12 +84,13 @@ export function projectGroupTabs(layout, groupId, { adapterSnapshots = {} } = {}
 function projectAgentCluster(group, snapshot) {
   const agentActive = group.activeItemId === AGENT_ITEM_ID
   const projects = Array.isArray(snapshot?.tabs) ? snapshot.tabs : []
-  const cluster = projects.map(project => ({
+  const cluster = projects.map((project, clusterIndex) => ({
     key: `agent-project:${project.id}`,
     kind: 'agent-project',
     itemId: AGENT_ITEM_ID,
     type: 'agent',
     projectId: project.id,
+    clusterIndex,
     title: project.title || '',
     iconClass: project.iconClass || '',
     iconStyle: project.iconStyle || null,
@@ -216,6 +217,21 @@ export function activateTabCommand({ tab, store, layout, adapter } = {}) {
   if (!item) return { status: 'rejected', reason: 'unknown-item' }
   store.open(tab.itemId, item, { target: 'active' })
   return { status: 'activated' }
+}
+
+/**
+ * cluster 拖拽排序命令（设计 3.2：项目 tab 顺序的事实源是 CodeHub，
+ * Workbench 只委托）：双方均为 agent-project 时按 clusterIndex 委托
+ * adapter.reorderProjects；其余组合拒绝。
+ */
+export function reorderTabCommand({ tab, targetTab, adapter } = {}) {
+  if (tab?.kind !== 'agent-project' || targetTab?.kind !== 'agent-project') {
+    return { status: 'rejected', reason: 'not-reorderable' }
+  }
+  if (tab.projectId === targetTab.projectId) return { status: 'rejected', reason: 'same-tab' }
+  if (!adapter || typeof adapter.reorderProjects !== 'function') return { status: 'adapter-missing' }
+  const reordered = adapter.reorderProjects(tab.clusterIndex, targetTab.clusterIndex)
+  return reordered ? { status: 'reordered' } : { status: 'cancelled' }
 }
 
 /**

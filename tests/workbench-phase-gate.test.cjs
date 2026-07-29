@@ -125,3 +125,18 @@ test('shortcut/focus governance keeps hidden surfaces passive (P3-6c)', () => {
   const itemSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentItemSurface.vue'), 'utf8')
   assert.match(itemSurface, /if \(!props\.surfaceState\.active\) return/)
 })
+
+test('agent cluster drag reorder delegates to the CodeHub adapter (P3-6d)', () => {
+  // strip：仅 agent-project tab 可拖，命令经 reorder 事件上抛
+  const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
+  assert.match(tabs, /:draggable="tab\.kind === 'agent-project'"/)
+  assert.match(tabs, /emit\('reorder', dragTab\.value, tab\)/)
+  // group 透传 reorder；shell 以 AGENT adapter 分发纯命令
+  const group = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchGroup.vue'), 'utf8')
+  assert.match(group, /@reorder="\(tab, targetTab\) => emit\('reorder', tab, targetTab\)"/)
+  assert.match(shell, /@reorder="onReorder"/)
+  assert.match(shell, /reorderTabCommand\(\{ tab, targetTab, adapter: registry\.resolveAdapter\(AGENT_ITEM_ID\) \}\)/)
+  // 纯命令只委托，不自行排序（顺序事实源是 CodeHub）
+  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(model, /adapter\.reorderProjects\(tab\.clusterIndex, targetTab\.clusterIndex\)/)
+})

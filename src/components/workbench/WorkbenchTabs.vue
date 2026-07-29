@@ -20,13 +20,21 @@
           active: tab.active,
           'is-agent-project': tab.kind === 'agent-project',
           'task-done': tab.notification && !tab.active,
+          dragging: dragTab?.key === tab.key,
+          'drag-over': dragOverKey === tab.key,
         }"
         role="tab"
         :aria-selected="tab.active ? 'true' : 'false'"
         :title="tab.itemId"
         tabindex="0"
+        :draggable="tab.kind === 'agent-project'"
         @click="emit('activate', tab)"
         @keydown.enter="emit('activate', tab)"
+        @dragstart="onTabDragStart($event, tab)"
+        @dragover="onTabDragOver($event, tab)"
+        @dragleave="onTabDragLeave(tab)"
+        @dragend="onTabDragEnd"
+        @drop="onTabDrop($event, tab)"
       >
         <span
           v-if="tab.iconClass"
@@ -61,6 +69,7 @@
  * cluster（图标/运行/待办状态投影）+ cluster 尾部 "+" 入口。
  * 命令（激活/关闭）原样上抛 tab 对象，由 shell 按 kind 分发。
  */
+import { ref } from 'vue'
 import { i18n } from '@/i18n'
 import {
   AGENT_ITEM_ID,
@@ -73,7 +82,42 @@ defineOptions({ name: 'WorkbenchTabs' })
 defineProps({
   tabs: { type: Array, required: true },
 })
-const emit = defineEmits(['activate', 'close'])
+const emit = defineEmits(['activate', 'close', 'reorder'])
+
+// agent 项目 tab 拖拽排序：只记录被拖 tab 与悬停目标，命令（含 clusterIndex）
+// 原样上抛，由 shell 的 reorderTabCommand 委托 CodeHub adapter（顺序事实源）
+const dragTab = ref(null)
+const dragOverKey = ref('')
+
+function onTabDragStart(event, tab) {
+  if (tab.kind !== 'agent-project') return
+  dragTab.value = tab
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('text/plain', String(tab.projectId || ''))
+}
+
+function onTabDragOver(event, tab) {
+  if (!dragTab.value || tab.kind !== 'agent-project' || tab.key === dragTab.value.key) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'move'
+  dragOverKey.value = tab.key
+}
+
+function onTabDragLeave(tab) {
+  if (dragOverKey.value === tab.key) dragOverKey.value = ''
+}
+
+function onTabDragEnd() {
+  dragTab.value = null
+  dragOverKey.value = ''
+}
+
+function onTabDrop(event, tab) {
+  if (!dragTab.value || tab.kind !== 'agent-project') return
+  event.preventDefault()
+  emit('reorder', dragTab.value, tab)
+  onTabDragEnd()
+}
 
 function displayTitle(tab) {
   if (tab.title) return tab.title
@@ -128,6 +172,15 @@ function displayTitle(tab) {
 
 .wb-tab.task-done:not(.active) {
   color: var(--doc-accent, #2563eb);
+}
+
+.wb-tab.dragging {
+  opacity: 0.45;
+}
+
+.wb-tab.drag-over {
+  border-left: 2px solid var(--doc-accent, #2563eb);
+  background: var(--cc-primary-bg, rgba(37, 99, 235, 0.08));
 }
 
 .wb-tab-agent-icon {
