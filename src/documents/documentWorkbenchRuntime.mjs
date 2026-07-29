@@ -131,13 +131,13 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
       ElMessage.error(t('error.fileReadMsg', { path: filePath }))
       return { ok: false, reason: 'identity-unavailable' }
     }
+    // booting 期间 dispatch 静默丢弃（workbenchStore）：先等就绪，意图不得假成功
+    if (typeof store.boot === 'function') await store.boot()
     // 上限预检（设计 290/905：超限明确提示，不静默拒绝；已打开文档的再激活不阻断）
     const resourceId = identity.canonicalDocumentKey
-    const blockReason = openItemBlockReason(
-      store.getSnapshot().layout,
-      createDocumentItemId(resourceId),
-      { type: ITEM_TYPE.DOCUMENT, resourceId },
-    )
+    const itemId = createDocumentItemId(resourceId)
+    const descriptor = { type: ITEM_TYPE.DOCUMENT, resourceId }
+    const blockReason = openItemBlockReason(store.getSnapshot().layout, itemId, descriptor)
     if (blockReason) {
       notifyWorkbenchLimit(blockReason)
       return { ok: false, reason: blockReason }
@@ -148,11 +148,18 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
       ElMessage.error(t('error.fileReadMsg', { path: filePath }))
       return { ok: false, reason: opened?.reason || 'open-failed' }
     }
+    // 落位校验：预检与 store.open 之间隔着 await（并发 open 可能先占满上限），
+    // 未落位必须回收刚打开的文档（不留无布局引用的孤儿）并明确提示。
+    store.open(itemId, descriptor, { target })
+    if (!store.getSnapshot().layout.items[itemId]) {
+      const reason = openItemBlockReason(store.getSnapshot().layout, itemId, descriptor) || 'items-limit'
+      await controller.requestClose(resourceId, { decideDirty: () => 'discard' })
+      notifyWorkbenchLimit(reason)
+      return { ok: false, reason }
+    }
     watchDocumentIdentity(document.identity)
-    const itemId = document.itemId
     ensureProjection(itemId)
     refreshProjectionFromController(itemId)
-    store.open(itemId, { type: ITEM_TYPE.DOCUMENT, resourceId: identity.canonicalDocumentKey }, { target })
     void saveRecentDoc({ filePath: document.identity.filePath, name: document.title })
     return { ok: true, itemId }
   }
@@ -375,6 +382,9 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
     try { raw = await window.electronAPI?.getSetting?.('openDocTabs') } catch (_) { return }
     const plan = selectOpenDocTabsForMigration(raw)
     if (!plan) return
+    // booting 期间 dispatch 静默丢弃：先等就绪再读布局/写 item，否则迁移
+    // 内容全部丢失而标记照写（不可重试的数据丢失）。
+    if (typeof store.boot === 'function') await store.boot()
     const hasDocumentItems = Object.values(store.getSnapshot().layout.items)
       .some(item => item.type === ITEM_TYPE.DOCUMENT)
     const itemIdByLegacyId = new Map()
@@ -384,6 +394,17 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
           const identity = await electronAdapter.describe(tab.filePath)
           if (!identity) continue
           const itemId = createDocumentItemId(identity.canonicalDocumentKey)
+          // 上限预检：legacy openDocTabs 允许 50 tab，Workbench 上限 20/16——
+          // 超限明确提示（设计 290/905），不静默丢弃
+          const blockReason = openItemBlockReason(
+            store.getSnapshot().layout,
+            itemId,
+            { type: ITEM_TYPE.DOCUMENT, resourceId: identity.canonicalDocumentKey },
+          )
+          if (blockReason) {
+            notifyWorkbenchLimit(blockReason)
+            break
+          }
           itemIdByLegacyId.set(tab.id, itemId)
           store.open(itemId, { type: ITEM_TYPE.DOCUMENT, resourceId: identity.canonicalDocumentKey })
         } catch (_) { /* 单个文件 describe 失败不阻断其余迁移 */ }

@@ -216,3 +216,23 @@ test('Ctrl+W routes by the active combined-tab kind (P3-7d)', () => {
   assert.match(model, /adapter\?\.getSnapshot\?\.\(\)\?\.activeProjectId/)
   assert.match(model, /groupId === parkedGroupId \|\| !layout\.groups\?\.some/)
 })
+
+test('document open/migration paths cannot silently lose intents (R3)', () => {
+  const docRuntime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
+  // booting 期间 dispatch 静默丢弃：openFilePayload 与 migrateOpenDocTabs 都先等 boot
+  const bootWaits = docRuntime.match(/if \(typeof store\.boot === 'function'\) await store\.boot\(\)/g) || []
+  assert.equal(bootWaits.length, 2, 'openFilePayload 与 migrateOpenDocTabs 都必须先 await store.boot()')
+  // openFilePayload：store.open 后落位校验；未落位回收孤儿文档 + 明确提示（TOCTOU）
+  assert.match(docRuntime, /store\.open\(itemId, descriptor, \{ target \}\)/)
+  assert.match(docRuntime, /if \(!store\.getSnapshot\(\)\.layout\.items\[itemId\]\)/)
+  assert.match(docRuntime, /await controller\.requestClose\(resourceId, \{ decideDirty: \(\) => 'discard' \}\)/)
+  // migrateOpenDocTabs：逐 tab 上限预检 + 超限明确提示（legacy 50 tab > 16/20 上限）
+  const migration = docRuntime.slice(docRuntime.indexOf('async function migrateOpenDocTabs'))
+  assert.match(migration, /openItemBlockReason\(/)
+  assert.match(migration, /notifyWorkbenchLimit\(blockReason\)/)
+  assert.match(migration, /break/)
+  // store：并发 boot 共享同一次 load
+  const store = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchStore.mjs'), 'utf8')
+  assert.match(store, /bootPromise/)
+  assert.match(store, /if \(!bootPromise\)/)
+})

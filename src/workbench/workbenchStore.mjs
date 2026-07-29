@@ -64,6 +64,7 @@ export function createWorkbenchStore({
   let lastSaveError = null
   let saveTimer = null
   let saveInFlight = false
+  let bootPromise = null
   const listeners = new Set()
 
   function snapshot() {
@@ -166,26 +167,34 @@ export function createWorkbenchStore({
   }
 
   return {
-    /** 启动：从 main 读取持久化布局；无桥/被拒时降级为 memory-only。 */
+    /**
+     * 启动：从 main 读取持久化布局；无桥/被拒时降级为 memory-only。
+     * 并发调用共享同一次 load（booting 期间 dispatch 静默丢弃——调用方
+     * 必须先 await boot() 再 mutation，否则写入会被无声吃掉）。
+     */
     async boot() {
       if (status !== 'booting') return snapshot()
-      if (!persistence || typeof persistence.load !== 'function') {
-        status = 'degraded'
-        notify()
-        return snapshot()
+      if (!bootPromise) {
+        bootPromise = (async () => {
+          if (!persistence || typeof persistence.load !== 'function') {
+            status = 'degraded'
+            return
+          }
+          try {
+            const result = await persistence.load()
+            if (result?.ok) {
+              windowInstanceId = typeof result.windowInstanceId === 'string' ? result.windowInstanceId : ''
+              layout = result.layout ? normalizeLayout(result.layout) : createDefaultLayout()
+              status = 'ready'
+            } else {
+              status = 'degraded'
+            }
+          } catch (_) {
+            status = 'degraded'
+          }
+        })()
       }
-      try {
-        const result = await persistence.load()
-        if (result?.ok) {
-          windowInstanceId = typeof result.windowInstanceId === 'string' ? result.windowInstanceId : ''
-          layout = result.layout ? normalizeLayout(result.layout) : createDefaultLayout()
-          status = 'ready'
-        } else {
-          status = 'degraded'
-        }
-      } catch (_) {
-        status = 'degraded'
-      }
+      await bootPromise
       notify()
       return snapshot()
     },

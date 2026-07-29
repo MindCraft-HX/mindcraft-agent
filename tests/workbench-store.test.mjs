@@ -76,6 +76,19 @@ test('boot without persistence or with rejected load degrades to memory-only', a
   assert.equal(persistence.calls.save.length, 0)
 })
 
+test('concurrent boot() calls share a single persistence.load', async () => {
+  const persistence = createPersistence()
+  const store = createWorkbenchStore({ persistence })
+  // 不 await 直接并发：两个调用都落在 booting 窗口内
+  const [snapA, snapB] = await Promise.all([store.boot(), store.boot()])
+  assert.equal(persistence.calls.load, 1)
+  assert.equal(snapA.status, 'ready')
+  assert.equal(snapB.status, 'ready')
+  // boot 完成后 dispatch 立即可用（等待方不会吃到静默丢弃）
+  const snap = store.open('document:readme', DOC)
+  assert.equal(snap.layout.groups[0].itemIds.includes('document:readme'), true)
+})
+
 test('mutations notify subscribers once and schedule a debounced save', async () => {
   const clock = createManualScheduler()
   const persistence = createPersistence()
