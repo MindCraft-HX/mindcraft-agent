@@ -254,6 +254,12 @@ test('openDocTabs migration barrier lives in a dedicated setting (R4)', () => {
   assert.match(docRuntime, /selectOpenDocTabsForMigration\(raw, migrationState\)/)
 })
 
+test('Ctrl+W ignores key auto-repeat (R7)', () => {
+  // 长按 Ctrl+W 的自动重复不得连关 tab：每次击键只关一个
+  assert.match(shell, /if \(event\.repeat\) return/)
+  assert.match(shell, /closeActiveTabCommand\(\{/)
+})
+
 test('in-flight splitter drag is cancelled when the splitter unmounts (R6)', () => {
   // narrowParked 翻转销毁 splitter（v-if），在途拖拽不取消则 dragState 残留、
   // 布局冻结在 dragSize（pointermove/up 随元素销毁丢失）

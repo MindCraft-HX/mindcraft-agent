@@ -311,6 +311,8 @@ function onMoveTab(tab, targetGroupId) {
 function onShellKeydown(event) {
   if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
   if (event.key !== 'w' && event.key !== 'W') return
+  // 长按自动重复不得连关多个 tab——Ctrl+W 每次击键只关一个（评审 R7）
+  if (event.repeat) return
   event.preventDefault()
   void closeActiveTabCommand({
     layout: snapshot.value.layout,
