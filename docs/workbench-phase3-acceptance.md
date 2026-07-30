@@ -8,13 +8,16 @@
 ## 启动方式
 
 ```bash
-# Git Bash
+# 推荐（跨 shell，等价于 VITE_WORKBENCH_UI=1 npm run dev）
+npm run dev:workbench
+
+# 或手动设 flag —— Git Bash
 VITE_WORKBENCH_UI=1 npm run dev
 :: CMD
 set VITE_WORKBENCH_UI=1 && npm run dev
 ```
 
-注意：flag 是**构建期常量**（`VITE_WORKBENCH_UI === "1"` 才生效），改 flag 必须重启 vite，热更新不生效。不带 flag 启动即为旧 UI（用于 flag 关闭回归与迁移准备）。
+注意：flag 是**构建期常量**（`VITE_WORKBENCH_UI === "1"` 才生效），改 flag 必须重启 vite，热更新不生效。不带 flag 启动（裸 `npm run dev`）即为旧 UI（用于 flag 关闭回归与迁移准备）。
 
 ## A. Agent 域（P3-5b）
 
