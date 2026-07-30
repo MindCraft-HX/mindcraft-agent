@@ -471,3 +471,54 @@ test('split-right button moves the context document between groups (P4-4)', () =
   assert.match(en, /"splitRight": "Split Right"/)
   assert.match(en, /"mergeLeft": "Move to Left"/)
 })
+test('document chrome follows each document; doc home is docs-view landing only (P4-5)', () => {
+  // 边界5（真机验收反馈）：①文档工具栏跟随每个文档 surface（看文档时
+  // 保存/拆分/全屏按钮可见）②--doc-* 主题级联在 workbench 宿主层补齐
+  // ③strip 横向滚动 ④文档主页只是 docs 落地页（project 视图不投影）
+  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(model, /return type !== 'document-home'/)
+  assert.match(model, /if \(viewMode !== VIEW_MODE\.DOCS\) return tabs\.filter\(tab => tab\.type !== 'document-home'\)/)
+
+  // strip：竖向滚轮映射横向滚动（同 legacy onTabsWheel 口径）
+  const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
+  assert.match(tabs, /ref="tabsScrollRef" class="wb-tabs-scroll" @wheel="onTabsWheel"/)
+  assert.match(tabs, /el\.scrollLeft \+= event\.deltaY/)
+
+  // 主题级联：唯一事实源 docTheme.css，legacy scoped 导入 + workbench 脚本侧导入
+  const theme = fs.readFileSync(path.join(root, 'src', 'documents', 'docTheme.css'), 'utf8')
+  assert.match(theme, /\.doc-viewer,\n\.wb-document-surface,\n\.wb-document-home \{/)
+  assert.match(theme, /--doc-code-surface-bg: var\(--cc-bg-code-deep, #111827\)/)
+  const legacy = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
+  assert.match(legacy, /@import '@\/documents\/docTheme\.css';/)
+  assert.doesNotMatch(legacy, /--doc-code-surface-bg: var\(--cc-bg-code-deep.*\n\s+--doc-code-surface-text/) // 变量块已抽走
+  assert.match(shell, /import '@\/documents\/docTheme\.css'/)
+
+  // DocumentHome：全屏按钮（external 门控 + 方向感知文案 + emit）
+  const home = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
+  assert.match(home, /fullscreenTarget: \{ type: String, default: '' \}/)
+  assert.match(home, /'fullscreen',/)
+  assert.match(home, /v-if="tabPresentation === 'external' && fullscreenTarget"/)
+  assert.match(home, /\$t\(fullscreenTarget === 'project' \? 'doc\.backToProject' : 'doc\.fullscreen'\)/)
+
+  // 文档工具栏跟随文档：DocumentItemSurface 挂 external 工具栏，拆分/保存/
+  // 模式作用于自身 itemId；全屏=双视图路由切换（与侧栏导航同级直推）
+  const surface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentItemSurface.vue'), 'utf8')
+  assert.match(surface, /import DocumentHome from '@\/documents\/DocumentHome\.vue'/)
+  assert.match(surface, /tab-presentation="external"/)
+  assert.match(surface, /:fullscreen-target="fullscreenTarget"/)
+  assert.match(surface, /splitItemCommand\(\{ itemId: props\.itemId, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
+  assert.match(surface, /router\.push\(inDocsView\.value \? '\/main\/codeHub' : '\/main\/mdViewer'\)/)
+
+  // 文档主页：空态给出打开入口 + 全屏按钮接线（主页仅 docs 视图可见）
+  const homeSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
+  assert.match(homeSurface, /@click="runtime\.openFilesViaPicker"/)
+  assert.match(homeSurface, /:fullscreen-target="fullscreenTarget"/)
+
+  // i18n 双语 key
+  const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
+  const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
+  assert.match(zh, /"fullscreen": "全屏"/)
+  assert.match(zh, /"backToProject": "返回分页"/)
+  assert.match(en, /"fullscreen": "Fullscreen"/)
+  assert.match(en, /"backToProject": "Back to Tabs"/)
+})

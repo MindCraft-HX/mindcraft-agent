@@ -83,6 +83,10 @@ import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mj
 import { AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID, ITEM_TYPE } from '@/workbench/workbenchRegistry.mjs'
 import { setWorkbenchNotifier } from '@/workbench/workbenchNotices.mjs'
 import { getDocumentWorkbenchRuntime } from '@/documents/documentWorkbenchRuntime.mjs'
+// 文档域 chrome 变量级联（边界5：唯一事实源 docTheme.css，与 legacy 同一套；
+// 脚本侧导入确保打包提升——只命中 .wb-document-surface/.wb-document-home，
+// legacy .doc-viewer 有 scoped 版本且值相同，不受影响）
+import '@/documents/docTheme.css'
 import {
   ADAPTER_RUNTIME_INJECT_KEY,
   PARKING_ANCHOR_ID,
@@ -266,8 +270,9 @@ const secondaryGroup = computed(() =>
 
 function tabsFor(groupId) {
   const tabs = projectGroupTabs(snapshot.value.layout, groupId, { adapterSnapshots: adapterSnapshots.value })
-  if (viewMode.value !== VIEW_MODE.DOCS) return tabs
-  // docs 视图：布局 active 可能被过滤（如 agent），strip 高亮视图内有效 active
+  // 两种视图都经投影过滤（project 滤掉文档主页；docs 只留文档域）：
+  // 布局 active 可能被过滤（如 docs 下是 agent / project 下是主页），
+  // strip 高亮视图内有效 active
   const group = groupId === PRIMARY_GROUP_ID ? primaryGroup.value : secondaryGroup.value
   const effectiveActive = effectiveActiveItemId(group, viewMode.value)
   return filterTabsForView(tabs, viewMode.value).map(tab =>
@@ -275,10 +280,9 @@ function tabsFor(groupId) {
   )
 }
 
-// 视图内无可见分页的 group 整组隐藏（docs 视图下只装 agent/chat 的组
-// 不占位）；project 视图全部 item 在视图内，行为与此前一致
+// 视图内无可见分页的 group 整组隐藏（docs 视图下只装 agent/chat 的组、
+// project 视图下只装文档主页的组都不占位）
 function groupVisibleInView(groupId) {
-  if (viewMode.value !== VIEW_MODE.DOCS) return true
   const group = groupId === PRIMARY_GROUP_ID ? primaryGroup.value : secondaryGroup.value
   return groupHasViewItems(group, viewMode.value)
 }

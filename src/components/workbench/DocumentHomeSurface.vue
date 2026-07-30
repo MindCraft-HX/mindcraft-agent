@@ -17,16 +17,24 @@
       :edit-state="current?.editState"
       :edit-mode="current?.editMode || ''"
       :split-target="splitTarget"
+      :fullscreen-target="fullscreenTarget"
       @open-file="runtime.openFilesViaPicker"
       @save="onSave"
       @set-mode="onSetMode"
       @split-right="onSplitRight"
+      @fullscreen="onFullscreen"
     />
+    <!-- 空态（边界5：主页是 docs 视图的落地页）：给出明确的打开入口，
+         不再只放一段描述文字 -->
     <el-empty
       v-if="!current"
       :description="$t('workbench.docsHome')"
       class="wb-document-home-empty"
-    />
+    >
+      <el-button type="primary" size="small" @click="runtime.openFilesViaPicker">
+        {{ $t('doc.openFile') }}
+      </el-button>
+    </el-empty>
   </div>
 </template>
 
@@ -38,6 +46,7 @@
  * 不持有文档状态：全部经 documentWorkbenchRuntime 投影/回落。
  */
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import DocumentHome from '@/documents/DocumentHome.vue'
 import { getDocumentWorkbenchRuntime } from '@/documents/documentWorkbenchRuntime.mjs'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
@@ -82,6 +91,17 @@ function onSplitRight() {
   const itemId = runtime.lastActiveDocumentItemId.value
   if (!itemId) return
   splitItemCommand({ itemId, store, layout: store.getSnapshot().layout })
+}
+
+// 全屏 ⇄ 返回分页（与文档 surface 同一语义：主页仅在 docs 视图可见，
+// 按钮即"返回分页"；与侧栏导航同级直推路由）
+const route = useRoute()
+const router = useRouter()
+const inDocsView = computed(() => route.path === '/main/mdViewer')
+const fullscreenTarget = computed(() => (inDocsView.value ? 'project' : 'docs'))
+
+function onFullscreen() {
+  router.push(inDocsView.value ? '/main/codeHub' : '/main/mdViewer')
 }
 
 function onSave() {

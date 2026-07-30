@@ -39,6 +39,15 @@
         >
           {{ $t(splitTarget === 'left' ? 'doc.mergeLeft' : 'doc.splitRight') }}
         </button>
+        <!-- 全屏 ⇄ 返回分页（双视图切换，仅 Workbench external 呈现）：
+             project 视图 → 切 docs 全屏文档模式；docs 视图 → 返回分页混排 -->
+        <button
+          v-if="tabPresentation === 'external' && fullscreenTarget"
+          class="toolbar-btn toolbar-btn-fullscreen"
+          @click="emit('fullscreen')"
+        >
+          {{ $t(fullscreenTarget === 'project' ? 'doc.backToProject' : 'doc.fullscreen') }}
+        </button>
         <span class="doc-type">{{ currentTab.ext ? `.${currentTab.ext}` : 'file' }}</span>
         <span class="doc-path" :title="currentTab.filePath || currentTab.name">{{ currentTab.filePath || currentTab.name }}</span>
       </div>
@@ -132,6 +141,9 @@ const props = defineProps({
   // 拆分方向（仅 external）：'right'=当前文档在 primary（按钮=向右拆分），
   // 'left'=已在 secondary（按钮=移回左侧）；'' = 无上下文文档，按钮隐藏
   splitTarget: { type: String, default: '' },
+  // 全屏方向（仅 external）：'docs'=当前在分页混排（按钮=全屏），
+  // 'project'=已在 docs 全屏（按钮=返回分页）；'' = 按钮隐藏
+  fullscreenTarget: { type: String, default: '' },
 })
 
 const emit = defineEmits([
@@ -140,6 +152,7 @@ const emit = defineEmits([
   'save',
   'set-mode',
   'split-right',
+  'fullscreen',
   'close-tab',
   'close-tabs',
   'reorder',

@@ -7,7 +7,7 @@
     @dragleave="onStripDragLeave"
     @drop="onStripDrop"
   >
-    <div class="wb-tabs-scroll">
+    <div ref="tabsScrollRef" class="wb-tabs-scroll" @wheel="onTabsWheel">
       <template v-for="(tab, index) in tabs" :key="tab.key">
       <!-- 主辅分区界标：agent 区（项目 cluster + "+"）与辅助分页区之间 -->
       <div
@@ -135,6 +135,16 @@ const dragTab = ref(null)
 const dragOverKey = ref('')
 const stripDragOver = ref(false)
 
+// 竖向滚轮映射横向滚动（同 legacy DocumentHome.onTabsWheel：Windows 上
+// 横向 strip 不会自动消费 deltaY）；仅可滚动时接管，否则让事件继续冒泡
+const tabsScrollRef = ref(null)
+function onTabsWheel(event) {
+  const el = tabsScrollRef.value
+  if (!el || el.scrollWidth <= el.clientWidth || !event.deltaY) return
+  event.preventDefault()
+  el.scrollLeft += event.deltaY
+}
+
 function isDraggableTab(tab) {
   return tab.kind === 'agent-project' || tab.kind === 'item'
 }
@@ -253,6 +263,15 @@ function displayTitle(tab) {
   overflow-y: hidden;
   -webkit-app-region: drag;
 }
+
+/* 细滚动条（同 legacy doc-tabs-scroll 口径） */
+.wb-tabs-scroll::-webkit-scrollbar { height: 6px; }
+.wb-tabs-scroll::-webkit-scrollbar-track { background: var(--cc-bg-tertiary, transparent); }
+.wb-tabs-scroll::-webkit-scrollbar-thumb {
+  background: var(--cc-border-strong, #64748b);
+  border-radius: 999px;
+}
+.wb-tabs-scroll::-webkit-scrollbar-thumb:hover { background: var(--doc-accent, #2563eb); }
 
 .wb-tabs-window-spacer {
   align-self: stretch;

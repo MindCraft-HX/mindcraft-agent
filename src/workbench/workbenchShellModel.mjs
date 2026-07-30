@@ -19,8 +19,10 @@ import { resolveDocumentViewerType } from '../components/mdViewer/viewerRegistry
 export { WORKBENCH_ROUTE_PATHS, isWorkbenchRoutePath } from './navigationIntent.mjs'
 
 // ── 视图模式（双视图：同一布局的两种投影，分页只有一批）──
-// project：agent 为主，全部分页混排（主辅分区）；docs：全屏文档模式，
+// project：agent 为主，文档/对话分页混排（主辅分区）；docs：全屏文档模式，
 // strip 只投影文档域分页，agent/chat host v-show 隐藏保活（会话不断）。
+// 文档主页只是 docs 视图的落地页（边界5：project 视图不投影——空主页 tab
+// 混在 agent 区是噪音）；docs 视图保底打开它（shell watch viewMode）。
 // 视图由路由派生（导航 intent 已按域映射路由），不落布局持久化。
 export const VIEW_MODE = Object.freeze({ PROJECT: 'project', DOCS: 'docs' })
 
@@ -29,13 +31,14 @@ export function viewModeForRoutePath(path) {
 }
 
 export function itemInView(itemId, viewMode) {
-  if (viewMode !== VIEW_MODE.DOCS) return true
   const type = typeForItem(itemId)
-  return type === 'document' || type === 'document-home'
+  if (viewMode === VIEW_MODE.DOCS) return type === 'document' || type === 'document-home'
+  return type !== 'document-home'
 }
 
 export function filterTabsForView(tabs, viewMode) {
-  if (viewMode !== VIEW_MODE.DOCS) return tabs
+  // project 视图：仅滤掉文档主页（其余分页混排原样）
+  if (viewMode !== VIEW_MODE.DOCS) return tabs.filter(tab => tab.type !== 'document-home')
   const filtered = tabs.filter(tab => tab.type === 'document' || tab.type === 'document-home')
   // 文档主页固定 docs 视图首页（投影层排序，不改布局顺序；sort 稳定）
   const rank = tab => (tab.type === 'document-home' ? 0 : 1)
