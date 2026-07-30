@@ -7,7 +7,8 @@
     @dragleave="onStripDragLeave"
     @drop="onStripDrop"
   >
-    <template v-for="tab in tabs" :key="tab.key">
+    <div class="wb-tabs-scroll">
+      <template v-for="tab in tabs" :key="tab.key">
       <!-- cluster 尾部的 "+"：打开现有 Agent picker（命令委托 adapter） -->
       <button
         v-if="tab.kind === 'agent-add'"
@@ -66,6 +67,13 @@
         >×</button>
       </div>
     </template>
+    </div>
+    <!--
+      窗口控制按钮预留位（无边框窗口 3×46px，mac 为 0，变量由 .main-layout
+      提供）：作为滚动区外的兄弟节点，tab 再多也滑不到最小化/最大化/关闭
+      按钮底下（同 DocumentHome 的 doc-tabs-window-spacer 方案）。
+    -->
+    <div class="wb-tabs-window-spacer" aria-hidden="true"></div>
   </div>
 </template>
 
@@ -174,15 +182,39 @@ function displayTitle(tab) {
 <style scoped>
 .wb-tabs {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
   flex-shrink: 0;
   height: 36px;
   background: var(--cc-bg-secondary, rgba(255, 255, 255, 0.88));
   border-bottom: 1px solid var(--doc-line, #d4deea);
   user-select: none;
+  /* strip 空白区整体是窗口拖拽区（无边框窗口）；可交互元素单独 no-drag */
+  -webkit-app-region: drag;
+}
+
+.wb-tabs-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-app-region: drag;
+}
+
+.wb-tabs-window-spacer {
+  align-self: stretch;
+  flex: 0 0 var(--mc-window-controls-width, 138px);
+  min-width: var(--mc-window-controls-width, 138px);
+  /* 窗口控制按钮悬停/点击必须可用：spacer 自身不吃窗口拖拽 */
+  -webkit-app-region: no-drag;
+}
+
+/* 可交互元素退出窗口拖拽区（点击/关闭/HTML5 tab 拖拽不受影响） */
+.wb-tab,
+.wb-tab-add {
+  -webkit-app-region: no-drag;
 }
 
 .wb-tabs.drop-target {

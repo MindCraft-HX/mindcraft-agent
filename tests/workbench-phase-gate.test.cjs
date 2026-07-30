@@ -324,3 +324,14 @@ test('restored/migrated documents describe by real filePath and failures surface
   assert.match(zh, /"loadFailed": "文档加载失败"/)
   assert.match(en, /"loadFailed": "Failed to load document"/)
 })
+
+test('tab strip reserves the window-controls area and exposes a drag region (F2)', () => {
+  // 无边框窗口：控制按钮（3×46px，mac 0）固定在 strip 右上，滚动区外的
+  // spacer 兄弟节点保证 tab 再多也滑不到按钮底下（同 DocumentHome 方案）
+  const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
+  assert.match(tabs, /class="wb-tabs-window-spacer"/)
+  assert.match(tabs, /\.wb-tabs-window-spacer \{[^}]*flex: 0 0 var\(--mc-window-controls-width, 138px\)/s)
+  // strip 空白区整体可拖窗口；可交互元素（tab / "+"）退出拖拽区
+  assert.match(tabs, /\.wb-tabs \{[^}]*-webkit-app-region: drag/s)
+  assert.match(tabs, /\.wb-tab,\s*\n\.wb-tab-add \{\s*-webkit-app-region: no-drag/)
+})
