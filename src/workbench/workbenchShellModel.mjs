@@ -13,6 +13,7 @@ import {
   CLOSE_KIND,
 } from './workbenchRegistry.mjs'
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from './layoutModel.mjs'
+import { resolveDocumentViewerType } from '../components/mdViewer/viewerRegistry.mjs'
 
 /** 旧公开路由三元组：Workbench 正式 UI 的宿主路由（设计 4.4）。 */
 export const WORKBENCH_ROUTE_PATHS = Object.freeze(['/main/codeHub', '/main/mdViewer', '/main/chat'])
@@ -41,6 +42,22 @@ export function titleForItem(itemId, adapterSnapshot) {
   if (snapshotTitle) return snapshotTitle
   if (itemId === AGENT_ITEM_ID || typeForItem(itemId) === 'chat' || typeForItem(itemId) === 'document-home') return ''
   return documentTitleFromItemId(itemId)
+}
+
+/**
+ * tab 类型图标（设计 3.2 strip 可辨识性）：document 按扩展名归并到
+ * viewer 类型（markdown/code/html/pdf，不可预览回落 file），singleton
+ * 用固定语义图标。返回 '' 表示无图标（agent slot 走 cluster 投影）。
+ */
+export function iconForItem(itemId) {
+  const type = typeForItem(itemId)
+  if (type === 'document') {
+    const viewerType = resolveDocumentViewerType({ filePath: documentTitleFromItemId(itemId) })
+    return viewerType === 'unsupported' ? 'file' : viewerType
+  }
+  if (type === 'chat') return 'chat'
+  if (type === 'document-home') return 'docs'
+  return ''
 }
 
 /**
@@ -73,6 +90,7 @@ export function projectGroupTabs(layout, groupId, { adapterSnapshots = {} } = {}
       itemId,
       type,
       title: titleForItem(itemId, documentEntry || adapterSnapshots[itemId]),
+      icon: iconForItem(itemId),
       dirty: Boolean(documentEntry?.dirty),
       closable: Boolean(caps?.canClose),
       closeKind: caps?.closeKind || CLOSE_KIND.NONE,

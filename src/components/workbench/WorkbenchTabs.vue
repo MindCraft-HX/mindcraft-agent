@@ -51,6 +51,23 @@
           :style="tab.iconStyle || undefined"
           aria-hidden="true"
         ></span>
+        <span
+          v-else-if="tab.icon"
+          class="wb-tab-file-icon"
+          :class="`is-${tab.icon}`"
+          aria-hidden="true"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path v-for="d in iconPathsFor(tab.icon)" :key="d" :d="d" />
+          </svg>
+        </span>
         <span class="wb-tab-title">
           <span v-if="tab.running" class="wb-status-dot running" :title="$t('codehub.running')"></span>
           <span v-else-if="tab.pending" class="wb-status-dot pending" :title="$t('codehub.waitingUser')"></span>
@@ -170,6 +187,30 @@ function onStripDrop(event) {
   emit('move-tab', props.draggedTab)
 }
 
+// item tab 的类型图标（model icon 字段 → 线性 SVG path 组，14px stroke 风格）：
+// document 按 viewer 类型分色（markdown/code/html/pdf/file），chat/docs 固定语义。
+const ICON_PATHS = {
+  markdown: [
+    'M4 2.5h8A1.5 1.5 0 0 1 13.5 4v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4A1.5 1.5 0 0 1 4 2.5Z',
+    'M5 10V6l1.75 2.5L8.5 6v4',
+    'M10.75 6v4m-1.25-1.25L10.75 10l1.25-1.25',
+  ],
+  code: ['M6 5 3 8l3 3', 'M10 5l3 3-3 3', 'M9 4l-2 8'],
+  html: [
+    'M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z',
+    'M6.5 6 5 8l1.5 2',
+    'M9.5 6 11 8l-1.5 2',
+  ],
+  pdf: ['M4 1.5h5l3 3V13a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 4 13Z', 'M9 1.5V5h3.5'],
+  file: ['M4 1.5h5l3 3V13a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 4 13Z', 'M9 1.5V5h3.5'],
+  chat: ['M3 3.5h10A1.5 1.5 0 0 1 14.5 5v5a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11.5H3A1.5 1.5 0 0 1 1.5 10V5A1.5 1.5 0 0 1 3 3.5Z'],
+  docs: ['M2 4.5A1.5 1.5 0 0 1 3.5 3h3L8 4.5h4.5A1.5 1.5 0 0 1 14 6v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11Z'],
+}
+
+function iconPathsFor(icon) {
+  return ICON_PATHS[icon] || ICON_PATHS.file
+}
+
 function displayTitle(tab) {
   if (tab.title) return tab.title
   if (tab.kind === 'agent-placeholder' || tab.itemId === AGENT_ITEM_ID) return i18n.global.t('workbench.agentPlaceholder')
@@ -263,15 +304,39 @@ function displayTitle(tab) {
   background: var(--cc-primary-bg, rgba(37, 99, 235, 0.08));
 }
 
+/* agent 项目图标是 iconfont 字形（iconClass 来自 agent meta），按字号渲染——
+   不能当 background-image 处理（否则尺寸异常）。与 CodeHub strip 同一渲染口径 */
 .wb-tab-agent-icon {
+  font-size: 14px;
+  line-height: 1;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* item tab 类型图标：14px 线性 SVG，按类型分色（可辨识性对齐 VSCode 文件图标） */
+.wb-tab-file-icon {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
-  display: inline-block;
-  background-size: contain;
-  background-repeat: no-repeat;
-  background-position: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
+
+.wb-tab-file-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.wb-tab-file-icon.is-markdown { color: #2563eb; }
+.wb-tab-file-icon.is-code { color: #7c3aed; }
+.wb-tab-file-icon.is-html { color: #ea580c; }
+.wb-tab-file-icon.is-pdf { color: #dc2626; }
+.wb-tab-file-icon.is-file { color: #64748b; }
+.wb-tab-file-icon.is-chat { color: #0891b2; }
+.wb-tab-file-icon.is-docs { color: #d97706; }
 
 .wb-tab-title {
   display: inline-flex;

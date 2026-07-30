@@ -335,3 +335,16 @@ test('tab strip reserves the window-controls area and exposes a drag region (F2)
   assert.match(tabs, /\.wb-tabs \{[^}]*-webkit-app-region: drag/s)
   assert.match(tabs, /\.wb-tab,\s*\n\.wb-tab-add \{\s*-webkit-app-region: no-drag/)
 })
+
+test('item tabs carry type icons and the agent iconfont is sized by font (F3)', () => {
+  // model 投影 icon 字段：document 按 viewer 类型分，chat/docs 固定语义
+  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(model, /export function iconForItem\(itemId\)/)
+  assert.match(model, /resolveDocumentViewerType\(\{ filePath: documentTitleFromItemId\(itemId\) \}\)/)
+  assert.match(model, /icon: iconForItem\(itemId\),/)
+  // strip 渲染类型图标；agent iconfont 按字号渲染（不是 background-image）
+  const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
+  assert.match(tabs, /class="wb-tab-file-icon"/)
+  assert.match(tabs, /\.wb-tab-agent-icon \{\s*font-size: 14px/)
+  assert.doesNotMatch(tabs, /\.wb-tab-agent-icon \{[^}]*background-size/s)
+})

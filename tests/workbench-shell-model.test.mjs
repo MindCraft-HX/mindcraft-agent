@@ -82,6 +82,29 @@ test('projectGroupTabs projects closability and closeKind from the registry', ()
   assert.deepEqual(projectGroupTabs(layout, 'group-nope'), [])
 })
 
+test('projectGroupTabs projects a type icon for item tabs (F3)', () => {
+  let layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true })
+  layout = openItem(layout, 'document:home', { type: 'document-home', singleton: true })
+  layout = openItem(layout, documentItemId('D:/repo/README.md'), { type: 'document', resourceId: 'D:/repo/README.md' })
+  layout = openItem(layout, documentItemId('D:/repo/main.ts'), { type: 'document', resourceId: 'D:/repo/main.ts' })
+  layout = openItem(layout, documentItemId('D:/repo/page.html'), { type: 'document', resourceId: 'D:/repo/page.html' })
+  layout = openItem(layout, documentItemId('D:/repo/spec.pdf'), { type: 'document', resourceId: 'D:/repo/spec.pdf' })
+  layout = openItem(layout, documentItemId('D:/repo/blob.bin'), { type: 'document', resourceId: 'D:/repo/blob.bin' })
+
+  const tabs = projectGroupTabs(layout, PRIMARY_GROUP_ID)
+  const iconByItemId = new Map(tabs.filter(tab => tab.kind === 'item').map(tab => [tab.itemId, tab.icon]))
+  assert.equal(iconByItemId.get('chat:simple'), 'chat')
+  assert.equal(iconByItemId.get('document:home'), 'docs')
+  assert.equal(iconByItemId.get(documentItemId('D:/repo/README.md')), 'markdown')
+  assert.equal(iconByItemId.get(documentItemId('D:/repo/main.ts')), 'code')
+  assert.equal(iconByItemId.get(documentItemId('D:/repo/page.html')), 'html')
+  assert.equal(iconByItemId.get(documentItemId('D:/repo/spec.pdf')), 'pdf')
+  // 不可预览类型回落通用文件图标
+  assert.equal(iconByItemId.get(documentItemId('D:/repo/blob.bin')), 'file')
+  // agent cluster tab 不带 item 图标（走 iconClass 投影）
+  assert.equal(tabs.find(tab => tab.kind === 'agent-placeholder').icon, undefined)
+})
+
 test('agent slot expands into a continuous project tab cluster', () => {
   const layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true })
   const snapshot = {
