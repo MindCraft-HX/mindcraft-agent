@@ -149,6 +149,59 @@ test('normalizeItem 白名单保留 filePath（布局恢复后 describe 必须�
   assert.equal(oversized.items['document:big'].filePath, undefined)
 })
 
+test('agent 恒为所在 group 首位（主辅分区）', () => {
+  const doc = index => [`document:%2Frepo%2F${index}.md`, { type: 'document', resourceId: `/repo/${index}.md` }]
+
+  // moveItem：agent 移到 secondary 落在首位（即使该组已有辅助分页）
+  let layout = createDefaultLayout()
+  const [doc0Id, doc0Item] = doc(0)
+  const [doc1Id, doc1Item] = doc(1)
+  layout = openItem(layout, doc1Id, doc1Item) // primary 留守（primary-not-empty 不变式）
+  layout = openItem(layout, doc0Id, doc0Item, { target: 'beside' }) // secondary [doc0]
+  layout = moveItem(layout, 'agent:codehub', SECONDARY_GROUP_ID)
+  const secondary = layout.groups.find(group => group.id === SECONDARY_GROUP_ID)
+  assert.deepEqual(secondary.itemIds, ['agent:codehub', doc0Id])
+
+  // 辅助分页跨组移动仍是追加队尾。注意：agent 只短暂停留 secondary——
+  // 任何后续布局操作经 normalizeLayout 都会把它归位 primary 首位
+  // （既有"回家"不变式，与 agent 固定主区左侧的分区定位一致）
+  const [doc2Id, doc2Item] = doc(2)
+  layout = openItem(layout, doc2Id, doc2Item) // active group 此时为 secondary → 队尾
+  layout = moveItem(layout, doc2Id, PRIMARY_GROUP_ID)
+  layout = moveItem(layout, doc2Id, SECONDARY_GROUP_ID)
+  const secondaryAfter = layout.groups.find(group => group.id === SECONDARY_GROUP_ID)
+  const primaryAfter = layout.groups.find(group => group.id === PRIMARY_GROUP_ID)
+  assert.deepEqual(secondaryAfter.itemIds, [doc0Id, doc2Id])
+  assert.equal(primaryAfter.itemIds[0], 'agent:codehub')
+
+  // normalizeLayout：旧持久化布局 agent 不在首位 → 防御归位
+  const restored = normalizeLayout({
+    version: 1,
+    revision: 1,
+    groups: [{ id: PRIMARY_GROUP_ID, itemIds: [doc0Id, 'agent:codehub'], activeItemId: doc0Id }],
+    items: {
+      'agent:codehub': { type: 'agent', singleton: true },
+      [doc0Id]: { type: 'document', resourceId: '/repo/0.md' },
+    },
+  })
+  assert.deepEqual(restored.groups[0].itemIds, ['agent:codehub', doc0Id])
+
+  // 回填：agent 在 secondary 时 primary 被清空 → agent 回家且为首位
+  let backfill = createDefaultLayout()
+  backfill = openItem(backfill, doc0Id, doc0Item)
+  backfill = moveItem(backfill, 'agent:codehub', SECONDARY_GROUP_ID)
+  backfill = closeItem(backfill, doc0Id) // primary 仅剩的一个非 agent item 被关
+  assert.equal(backfill.groups.length, 1)
+  assert.deepEqual(backfill.groups[0].itemIds, ['agent:codehub'])
+
+  // mergeSecondaryGroup：agent 从 secondary 合回不落队尾
+  let merged = createDefaultLayout()
+  merged = openItem(merged, doc0Id, doc0Item)
+  merged = moveItem(merged, 'agent:codehub', SECONDARY_GROUP_ID)
+  merged = mergeSecondaryGroup(merged)
+  assert.equal(merged.groups[0].itemIds[0], 'agent:codehub')
+})
+
 test('resizeGroups splits sizes within the clamp band and is a no-op for a single group', () => {
   const single = createDefaultLayout()
   assert.deepEqual(resizeGroups(single, 0.5), single)

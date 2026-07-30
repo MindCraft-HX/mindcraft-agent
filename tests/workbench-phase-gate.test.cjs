@@ -348,3 +348,18 @@ test('item tabs carry type icons and the agent iconfont is sized by font (F3)', 
   assert.match(tabs, /\.wb-tab-agent-icon \{\s*font-size: 14px/)
   assert.doesNotMatch(tabs, /\.wb-tab-agent-icon \{[^}]*background-size/s)
 })
+
+test('agent slot is pinned first in its group and the strip shows a zone separator (P4-1)', () => {
+  // 主辅分区：agent 恒为所在 group 首个 item（move/backfill/merge 三路落位
+  // + normalize 防御归位），辅助分页永远排在其后
+  const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
+  assert.match(layoutModel, /function enforceAgentFirst\(group\)/)
+  assert.match(layoutModel, /if \(itemId === 'agent:codehub'\) target\.itemIds\.unshift\(itemId\)/)
+  assert.match(layoutModel, /group\.itemIds\.unshift\('agent:codehub'\)/)
+  assert.match(layoutModel, /for \(const group of groups\) enforceAgentFirst\(group\)/)
+  // strip 在 agent 区与辅助分页区之间渲染分区界标
+  const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
+  assert.match(tabs, /class="wb-zone-separator"/)
+  assert.match(tabs, /agentZoneCount = computed\(\(\) => props\.tabs\.filter\(tab => tab\.type === 'agent'\)\.length\)/)
+  assert.match(tabs, /\.wb-zone-separator \{/)
+})

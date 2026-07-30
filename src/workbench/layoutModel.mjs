@@ -126,6 +126,8 @@ export function normalizeLayout(raw) {
   const activeGroupId = groups.some(group => group.id === raw.activeGroupId)
     ? raw.activeGroupId
     : PRIMARY_GROUP_ID
+  // 旧持久化布局可能 agent 不在首位（分区规则前的数据），防御性归位
+  for (const group of groups) enforceAgentFirst(group)
   const expandedSizePx = Math.min(900, Math.max(240, Number(raw.inputDock?.expandedSizePx) || 420))
 
   return {
@@ -179,6 +181,16 @@ function mergeSecondary(layout) {
   const primary = getGroup(layout, PRIMARY_GROUP_ID)
   primary.size = 1
   layout.activeGroupId = PRIMARY_GROUP_ID
+}
+
+// 主辅分区：agent 恒为所在 group 的首个 item（strip 左侧固定 agent 区，
+// 文档/聊天等辅助分页永远排在它后面，新开分页不插进 agent 区）
+function enforceAgentFirst(group) {
+  const index = group.itemIds.indexOf('agent:codehub')
+  if (index > 0) {
+    group.itemIds.splice(index, 1)
+    group.itemIds.unshift('agent:codehub')
+  }
 }
 
 /**
@@ -244,7 +256,9 @@ export function moveItem(layout, itemId, targetGroupId) {
 
   source.itemIds = source.itemIds.filter(id => id !== itemId)
   source.activeItemId = source.itemIds.includes(source.activeItemId) ? source.activeItemId : source.itemIds[0] || null
-  target.itemIds.push(itemId)
+  // 主辅分区：agent 跨组移动落在目标组首位，其余 item 追加队尾
+  if (itemId === 'agent:codehub') target.itemIds.unshift(itemId)
+  else target.itemIds.push(itemId)
   target.activeItemId = itemId
   next.activeGroupId = target.id
   mergeSecondary(next)
@@ -260,14 +274,15 @@ function removeItemRef(layout, itemId) {
   group.activeItemId = group.itemIds.includes(group.activeItemId) ? group.activeItemId : group.itemIds[0] || null
   delete next.items[itemId]
   if (group.id === PRIMARY_GROUP_ID && !group.itemIds.length) {
-    // primary 不得为空：agent surface 回填回家。agent 是唯一 singleton，
-    // 若它当前在 secondary，必须先摘除，否则同一 itemId 会同时出现在两组。
+    // primary 不得为空：agent surface 回填回家（恒为首位，主辅分区）。
+    // agent 是唯一 singleton，若它当前在 secondary，必须先摘除，
+    // 否则同一 itemId 会同时出现在两组。
     const agentOwner = itemGroup(next, 'agent:codehub')
     if (agentOwner && agentOwner.id !== PRIMARY_GROUP_ID) {
       agentOwner.itemIds = agentOwner.itemIds.filter(id => id !== 'agent:codehub')
       agentOwner.activeItemId = agentOwner.itemIds.includes(agentOwner.activeItemId) ? agentOwner.activeItemId : agentOwner.itemIds[0] || null
     }
-    group.itemIds.push('agent:codehub')
+    group.itemIds.unshift('agent:codehub')
     group.activeItemId = 'agent:codehub'
   }
   mergeSecondary(next)
@@ -294,6 +309,7 @@ export function mergeSecondaryGroup(layout) {
   const secondary = getGroup(next, SECONDARY_GROUP_ID)
   if (!secondary) return normalizeLayout(layout)
   primary.itemIds.push(...secondary.itemIds.filter(itemId => !primary.itemIds.includes(itemId)))
+  enforceAgentFirst(primary) // agent 从 secondary 合回时不落在队尾
   primary.activeItemId = secondary.activeItemId || primary.activeItemId
   next.groups = [primary]
   primary.size = 1

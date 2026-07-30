@@ -8,7 +8,13 @@
     @drop="onStripDrop"
   >
     <div class="wb-tabs-scroll">
-      <template v-for="tab in tabs" :key="tab.key">
+      <template v-for="(tab, index) in tabs" :key="tab.key">
+      <!-- 主辅分区界标：agent 区（项目 cluster + "+"）与辅助分页区之间 -->
+      <div
+        v-if="index === agentZoneCount && agentZoneCount > 0"
+        class="wb-zone-separator"
+        aria-hidden="true"
+      ></div>
       <!-- cluster 尾部的 "+"：打开现有 Agent picker（命令委托 adapter） -->
       <button
         v-if="tab.kind === 'agent-add'"
@@ -101,7 +107,7 @@
  * cluster（图标/运行/待办状态投影）+ cluster 尾部 "+" 入口。
  * 命令（激活/关闭）原样上抛 tab 对象，由 shell 按 kind 分发。
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { i18n } from '@/i18n'
 import {
   AGENT_ITEM_ID,
@@ -118,6 +124,10 @@ const props = defineProps({
   draggedTab: { type: Object, default: null },
 })
 const emit = defineEmits(['activate', 'close', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end'])
+
+// 主辅分区：agent cluster tab（含占位/"+"）恒在 strip 左侧区（布局层保证
+// agent item 恒为 group 首位），第一个非 agent tab 前渲染分区界标
+const agentZoneCount = computed(() => props.tabs.filter(tab => tab.type === 'agent').length)
 
 // 拖拽状态：dragTab 记录本 strip 内被拖 tab（同组 agent-project 排序用）；
 // 跨组移动经 tab-drag-start/end 上抛 shell，由目标组 strip 的 drop 接管
@@ -261,6 +271,16 @@ function displayTitle(tab) {
 .wb-tabs.drop-target {
   box-shadow: inset 0 0 0 2px var(--doc-accent, #2563eb);
   background: var(--cc-primary-bg, rgba(37, 99, 235, 0.08));
+}
+
+/* 主辅分区界标：agent 区与辅助分页区之间的细分隔 */
+.wb-zone-separator {
+  width: 1px;
+  height: 18px;
+  margin: 0 5px;
+  background: var(--doc-line, #d4deea);
+  flex-shrink: 0;
+  align-self: center;
 }
 
 .wb-tab {
