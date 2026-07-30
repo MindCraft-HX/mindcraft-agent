@@ -16,6 +16,7 @@
     @open-external="runtime.confirmOpenExternal"
     @editor-change="runtime.updateDraft(itemId, $event)"
     @update:dirty="runtime.onViewerDirty(itemId, $event)"
+    @retry="void runtime.ensureItemOpen(itemId)"
   />
 </template>
 

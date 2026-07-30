@@ -142,7 +142,9 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
     // 上限预检（设计 290/905：超限明确提示，不静默拒绝；已打开文档的再激活不阻断）
     const resourceId = identity.canonicalDocumentKey
     const itemId = createDocumentItemId(resourceId)
-    const descriptor = { type: ITEM_TYPE.DOCUMENT, resourceId }
+    // filePath 必须进 descriptor：canonical key 是 case-fold 标识符（带 file:
+    // 前缀），布局恢复后无法从它反推真实路径（大小写敏感文件系统上必然失败）
+    const descriptor = { type: ITEM_TYPE.DOCUMENT, resourceId, filePath: identity.filePath }
     const blockReason = openItemBlockReason(store.getSnapshot().layout, itemId, descriptor)
     if (blockReason) {
       notifyWorkbenchLimit(blockReason)
@@ -200,17 +202,34 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
     if (!parseDocumentItemId(itemId)) return { ok: false, reason: 'not-a-document-item' }
     const canonicalKey = canonicalKeyFromItemId(itemId)
     ensureProjection(itemId)
-    if (canonicalKey && controller.getDocument(canonicalKey)) {
+    const existing = canonicalKey ? controller.getDocument(canonicalKey) : null
+    // error 状态不早退：允许重试（文件可能只是暂时不可读）。
+    if (existing && existing.status !== 'error') {
       refreshProjectionFromController(itemId)
       return { ok: true, itemId }
     }
     const projection = projections[itemId]
+    // 重试/首次加载：先翻回 loading 态，错误卡在 describe/open 期间不残留
+    if (projection?.tab) {
+      projection.tab = { ...projection.tab, isLoading: true, isLoadError: false }
+    }
     try {
-      const identity = await electronAdapter.describe(canonicalKey)
+      // describe 必须拿到真实文件路径：canonical key 是 case-fold 标识符
+      // （带 file: 前缀），直接当路径传给主进程必然 not-found（曾导致布局
+      // 恢复/迁移的文档全部显示为空 "0 lines 0 B"）。真实路径存于布局
+      // item.filePath（normalizeItem 白名单字段）；旧布局没有该字段时剥
+      // scheme 前缀回落——大小写敏感文件系统上仍可能失败，此时错误卡可见。
+      const describePath = store.getSnapshot().layout.items[itemId]?.filePath
+        || String(canonicalKey || '').replace(/^file:/, '')
+      if (!describePath) throw new Error('file-path-unavailable')
+      const identity = await electronAdapter.describe(describePath)
       if (!identity) throw new Error('identity-unavailable')
       const opened = await controller.open(identity)
       const document = controller.getDocument(identity.canonicalDocumentKey)
-      if (!opened?.ok && !document) throw new Error(opened?.reason || 'open-failed')
+      // controller.open 失败（status 'error'）时已 upsert 空条目——不能拿
+      // document 的存在性当成功判据，必须看 opened.ok（dirty-reload-conflict
+      // 有正文，不算失败）。
+      if (!opened?.ok && !document?.baseText) throw new Error(opened?.reason || 'open-failed')
       watchDocumentIdentity(document.identity)
       refreshProjectionFromController(itemId)
       return { ok: true, itemId }
@@ -412,19 +431,24 @@ export function getDocumentWorkbenchRuntime({ store, registry } = {}) {
           const identity = await electronAdapter.describe(tab.filePath)
           if (!identity) continue
           const itemId = createDocumentItemId(identity.canonicalDocumentKey)
+          const descriptor = {
+            type: ITEM_TYPE.DOCUMENT,
+            resourceId: identity.canonicalDocumentKey,
+            filePath: identity.filePath,
+          }
           // 上限预检：legacy openDocTabs 允许 50 tab，Workbench 上限 20/16——
           // 超限明确提示（设计 290/905），不静默丢弃
           const blockReason = openItemBlockReason(
             store.getSnapshot().layout,
             itemId,
-            { type: ITEM_TYPE.DOCUMENT, resourceId: identity.canonicalDocumentKey },
+            descriptor,
           )
           if (blockReason) {
             notifyWorkbenchLimit(blockReason)
             break
           }
           itemIdByLegacyId.set(tab.id, itemId)
-          store.open(itemId, { type: ITEM_TYPE.DOCUMENT, resourceId: identity.canonicalDocumentKey })
+          store.open(itemId, descriptor)
         } catch (_) { /* 单个文件 describe 失败不阻断其余迁移 */ }
       }
       // 恢复 legacy active tab（item 已存在时 open 即幂等激活）

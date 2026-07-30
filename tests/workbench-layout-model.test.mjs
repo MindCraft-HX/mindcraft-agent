@@ -119,6 +119,36 @@ test('normalization strips invalid layout payloads and caps document descriptors
   assert.equal(Object.prototype.polluted, undefined)
 })
 
+test('normalizeItem 白名单保留 filePath（布局恢复后 describe 必须用真实路径）', () => {
+  // canonical key 是 case-fold 标识符（带 file: 前缀），不能反推真实路径——
+  // filePath 必须作为白名单字段持久化进布局，否则恢复/迁移的文档全部加载失败。
+  const layout = openItem(
+    createDefaultLayout(),
+    'document:readme',
+    {
+      type: 'document',
+      resourceId: 'file:d:\\repo\\readme.md',
+      filePath: 'D:\\Repo\\README.md',
+      injected: 'must-be-dropped',
+    },
+  )
+  const item = layout.items['document:readme']
+  assert.equal(item.filePath, 'D:\\Repo\\README.md')
+  assert.equal(item.injected, undefined)
+
+  // normalizeLayout（持久化恢复路径）同样保留 filePath
+  const restored = normalizeLayout(JSON.parse(JSON.stringify(layout)))
+  assert.equal(restored.items['document:readme'].filePath, 'D:\\Repo\\README.md')
+
+  // 超长 filePath 被丢弃（schema 上限 1024）
+  const oversized = openItem(
+    createDefaultLayout(),
+    'document:big',
+    { type: 'document', resourceId: 'x', filePath: 'p'.repeat(1025) },
+  )
+  assert.equal(oversized.items['document:big'].filePath, undefined)
+})
+
 test('resizeGroups splits sizes within the clamp band and is a no-op for a single group', () => {
   const single = createDefaultLayout()
   assert.deepEqual(resizeGroups(single, 0.5), single)

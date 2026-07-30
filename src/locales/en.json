@@ -854,6 +854,7 @@
 	"doc": {
 		"openFile": "Open File",
 		"opening": "Opening document",
+		"loadFailed": "Failed to load document",
 		"openingHint": "Setting up document framework, then reading and rendering content.",
 		"emptyHint": "Open or drag in a local file to start browsing documents",
 		"unsupported": "Preview not supported for this file type",

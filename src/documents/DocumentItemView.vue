@@ -24,6 +24,17 @@
         <div class="doc-loading-desc">{{ $t('doc.openingDesc') }}</div>
       </div>
     </div>
+    <!-- 加载失败错误卡：布局恢复/迁移的文档读取失败时不再静默显示空文档 -->
+    <div v-else-if="tab.isLoadError" class="doc-loading-mask">
+      <div class="doc-loading-card doc-error-card">
+        <el-icon class="doc-error-icon"><WarningFilled /></el-icon>
+        <div class="doc-loading-title">{{ $t('doc.loadFailed') }}</div>
+        <div class="doc-loading-desc doc-error-path">{{ tab.filePath || tab.name }}</div>
+        <el-button size="small" type="primary" @click="emit('retry')">
+          {{ $t('common.retry') }}
+        </el-button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -40,7 +51,7 @@
 import { computed, ref } from 'vue'
 
 defineOptions({ name: 'DocumentItemView' })
-import { Loading } from '@element-plus/icons-vue'
+import { Loading, WarningFilled } from '@element-plus/icons-vue'
 import MarkdownViewer from '@/components/mdViewer/viewers/MarkdownViewer.vue'
 import CodeTextViewer from '@/components/mdViewer/viewers/CodeTextViewer.vue'
 import HtmlViewer from '@/components/mdViewer/viewers/HtmlViewer.vue'
@@ -62,7 +73,7 @@ const props = defineProps({
   reloadRevision: { type: Number, default: 0 },
 })
 
-const emit = defineEmits(['open-external', 'editor-change', 'update:dirty'])
+const emit = defineEmits(['open-external', 'editor-change', 'update:dirty', 'retry'])
 
 const VIEWER_MAP = {
   markdown: MarkdownViewer,
@@ -195,6 +206,23 @@ defineExpose({
 .doc-loading-desc {
   font-size: 12px;
   color: var(--cc-text-dim, #64748b);
+}
+
+.doc-error-card {
+  border-color: var(--cc-danger-border, #f3c2c2);
+}
+
+.doc-error-icon {
+  font-size: 22px;
+  color: var(--cc-danger, #dc2626);
+}
+
+.doc-error-path {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
 }
 
 @media (max-width: 768px) {

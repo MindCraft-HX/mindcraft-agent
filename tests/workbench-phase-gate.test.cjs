@@ -296,3 +296,31 @@ test('navigation dispatch never rejects and waits for store boot (R5)', () => {
   // dispatch 永不 reject：下游异常归一为 { accepted:false, reason }（dispatch-failed 兜底）
   assert.match(adapter, /catch \(error\) \{\s*return \{ accepted: false, requestId: intent\.requestId, reason: error\?\.message \|\| 'dispatch-failed' \}/)
 })
+
+test('restored/migrated documents describe by real filePath and failures surface (F1)', () => {
+  const docRuntime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
+  // canonical key 带 file: 前缀且 case-fold——不能当路径 describe。
+  // 打开/迁移/恢复三条路径的 descriptor 都必须带真实 filePath。
+  assert.match(docRuntime, /const descriptor = \{ type: ITEM_TYPE\.DOCUMENT, resourceId, filePath: identity\.filePath \}/)
+  assert.match(docRuntime, /filePath: identity\.filePath,\s*\n\s*\}/)
+  // ensureItemOpen：用布局里的真实路径 describe（旧布局剥 scheme 回落）
+  assert.match(docRuntime, /store\.getSnapshot\(\)\.layout\.items\[itemId\]\?\.filePath/)
+  assert.match(docRuntime, /replace\(\/\^file:\/, ''\)/)
+  // error 状态允许重试（不早退）
+  assert.match(docRuntime, /existing && existing\.status !== 'error'/)
+  // 失败不再被 upsert 条目吞掉：opened.ok 为准
+  assert.match(docRuntime, /if \(!opened\?\.ok && !document\?\.baseText\) throw/)
+  // 布局 schema 白名单 filePath
+  const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
+  assert.match(layoutModel, /if \(typeof raw\.filePath === 'string' && raw\.filePath\.length <= 1024\) item\.filePath = raw\.filePath/)
+  // 加载失败不再渲染成空 "0 lines 0 B"：错误卡 + 重试入口
+  const itemView = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentItemView.vue'), 'utf8')
+  assert.match(itemView, /v-else-if="tab\.isLoadError"/)
+  assert.match(itemView, /@click="emit\('retry'\)"/)
+  const itemSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentItemSurface.vue'), 'utf8')
+  assert.match(itemSurface, /@retry="void runtime\.ensureItemOpen\(itemId\)"/)
+  const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
+  const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
+  assert.match(zh, /"loadFailed": "文档加载失败"/)
+  assert.match(en, /"loadFailed": "Failed to load document"/)
+})

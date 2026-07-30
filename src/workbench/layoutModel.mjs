@@ -42,6 +42,9 @@ function normalizeItem(itemId, raw) {
   if (raw.singleton === true) item.singleton = true
   if (typeof raw.resourceId === 'string' && raw.resourceId.length <= 1024) item.resourceId = raw.resourceId
   if (typeof raw.workspaceKey === 'string' && raw.workspaceKey.length <= 1024) item.workspaceKey = raw.workspaceKey
+  // document item 的真实文件路径：canonical key 是 case-fold 标识符（带 file:
+  // 前缀），不能反向推路径（大小写敏感文件系统上会拿不到真实路径）
+  if (typeof raw.filePath === 'string' && raw.filePath.length <= 1024) item.filePath = raw.filePath
   return item
 }
 
