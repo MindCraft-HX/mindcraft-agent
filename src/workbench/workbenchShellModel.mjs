@@ -22,6 +22,42 @@ export function isWorkbenchRoutePath(path) {
   return WORKBENCH_ROUTE_PATHS.includes(path)
 }
 
+// ── 视图模式（双视图：同一布局的两种投影，分页只有一批）──
+// project：agent 为主，全部分页混排（主辅分区）；docs：全屏文档模式，
+// strip 只投影文档域分页，agent/chat host v-show 隐藏保活（会话不断）。
+// 视图由路由派生（导航 intent 已按域映射路由），不落布局持久化。
+export const VIEW_MODE = Object.freeze({ PROJECT: 'project', DOCS: 'docs' })
+
+export function viewModeForRoutePath(path) {
+  return path === '/main/mdViewer' ? VIEW_MODE.DOCS : VIEW_MODE.PROJECT
+}
+
+export function itemInView(itemId, viewMode) {
+  if (viewMode !== VIEW_MODE.DOCS) return true
+  const type = typeForItem(itemId)
+  return type === 'document' || type === 'document-home'
+}
+
+export function filterTabsForView(tabs, viewMode) {
+  if (viewMode !== VIEW_MODE.DOCS) return tabs
+  return tabs.filter(tab => tab.type === 'document' || tab.type === 'document-home')
+}
+
+export function groupHasViewItems(group, viewMode) {
+  if (!group) return false
+  return group.itemIds.some(itemId => itemInView(itemId, viewMode))
+}
+
+/**
+ * 视图内的有效 active tab：布局的 activeItemId 被视图过滤时（如 docs 视图
+ * 下 active 是 agent），回落到该组第一个在视图内的 item。纯投影，不改布局。
+ */
+export function effectiveActiveItemId(group, viewMode) {
+  if (!group) return null
+  if (group.activeItemId && itemInView(group.activeItemId, viewMode)) return group.activeItemId
+  return group.itemIds.find(itemId => itemInView(itemId, viewMode)) || null
+}
+
 /** document item 的显示名：resourceId 的 basename（兼容两种分隔符）。
  *  真实 itemId 的 resourceId 经 createDocumentItemId URL 编码，先解码再取 basename。 */
 export function documentTitleFromItemId(itemId) {
@@ -194,12 +230,15 @@ const AGENT_ITEM_DESCRIPTOR = Object.freeze({ type: 'agent', singleton: true })
  * group 内容区 pointerdown → 激活该 group（设计 3.3 显式激活：点击即焦点
  * 归属）。复用 openItem 激活回声语义：已 active 时不 bump revision。
  * group 无 activeItemId（空 secondary fallback）时 no-op。
+ * viewMode 下激活的是视图内有效 active tab——布局 active 被过滤（如 docs
+ * 视图下是 agent）时不能把隐藏 item 激活成 active tab（否则可见 surface
+ * 与布局 active 脱节）。
  */
-export function activateGroupCommand({ store, layout, groupId } = {}) {
+export function activateGroupCommand({ store, layout, groupId, viewMode = VIEW_MODE.PROJECT } = {}) {
   if (!store || !layout || !groupId) return { status: 'rejected', reason: 'invalid-group' }
   if (layout.activeGroupId === groupId) return { status: 'already-active' }
   const group = layout.groups?.find(candidate => candidate.id === groupId)
-  const itemId = group?.activeItemId
+  const itemId = effectiveActiveItemId(group, viewMode)
   if (!itemId) return { status: 'rejected', reason: 'empty-group' }
   const item = layout.items?.[itemId]
   if (!item) return { status: 'rejected', reason: 'unknown-item' }
@@ -335,15 +374,17 @@ export async function closeTabCommand({ tab, registry, store, adapter, reason } 
  *   guard / chat·document-home hide）
  * activeGroupId 指向不存在的 group 或 parked group 时先 normalize 到
  * primary（设计 729：焦点位于 parked/不存在 group 不得作用于隐藏 surface）。
+ * viewMode 下作用于视图内有效 active tab——布局 active 被过滤时（docs
+ * 视图下是 agent）不得关掉看不见的 tab。
  */
-export async function closeActiveTabCommand({ layout, registry, store, adapter, parkedGroupId = null, reason = 'shortcut-close' } = {}) {
+export async function closeActiveTabCommand({ layout, registry, store, adapter, parkedGroupId = null, viewMode = VIEW_MODE.PROJECT, reason = 'shortcut-close' } = {}) {
   if (!layout || !store || !registry) return { status: 'rejected', reason: 'invalid-layout' }
   let groupId = layout.activeGroupId
   if (groupId === parkedGroupId || !layout.groups?.some(group => group.id === groupId)) {
     groupId = PRIMARY_GROUP_ID
   }
   const group = layout.groups?.find(candidate => candidate.id === groupId)
-  const itemId = group?.activeItemId
+  const itemId = effectiveActiveItemId(group, viewMode)
   if (!itemId) return { status: 'rejected', reason: 'no-active-tab' }
 
   if (itemId === AGENT_ITEM_ID) {

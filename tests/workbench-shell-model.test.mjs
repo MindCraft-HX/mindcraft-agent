@@ -567,3 +567,134 @@ test('activateGroupCommand 点击激活 group（回声不 bump，空组拒绝）
   )
   assert.deepEqual(activateGroupCommand({ store, layout, groupId: '' }), { status: 'rejected', reason: 'invalid-group' })
 })
+
+// ── 边界2：视图模式 project/docs（双视图，同一布局的两种投影）──
+
+test('视图助手：路由派生视图，docs 视图只含文档域 item', async () => {
+  const {
+    VIEW_MODE,
+    viewModeForRoutePath,
+    itemInView,
+    filterTabsForView,
+    groupHasViewItems,
+    effectiveActiveItemId,
+  } = await import('../src/workbench/workbenchShellModel.mjs')
+
+  assert.deepEqual({ ...VIEW_MODE }, { PROJECT: 'project', DOCS: 'docs' })
+  // 路由三元组：mdViewer=docs 全屏文档模式；codeHub/chat=project；未知路由回落 project
+  assert.equal(viewModeForRoutePath('/main/mdViewer'), VIEW_MODE.DOCS)
+  assert.equal(viewModeForRoutePath('/main/codeHub'), VIEW_MODE.PROJECT)
+  assert.equal(viewModeForRoutePath('/main/chat'), VIEW_MODE.PROJECT)
+  assert.equal(viewModeForRoutePath('/main/home'), VIEW_MODE.PROJECT)
+
+  const docId = documentItemId('D:/repo/README.md')
+  // project 视图全部在视图内
+  for (const itemId of ['agent:codehub', 'chat:simple', 'document:home', docId]) {
+    assert.equal(itemInView(itemId, VIEW_MODE.PROJECT), true)
+  }
+  // docs 视图只含 document / document-home
+  assert.equal(itemInView(docId, VIEW_MODE.DOCS), true)
+  assert.equal(itemInView('document:home', VIEW_MODE.DOCS), true)
+  assert.equal(itemInView('agent:codehub', VIEW_MODE.DOCS), false)
+  assert.equal(itemInView('chat:simple', VIEW_MODE.DOCS), false)
+
+  // filterTabsForView：project 原样；docs 按 tab.type 过滤（agent cluster 全部滤掉）
+  const tabs = [
+    { kind: 'agent-project', type: 'agent' },
+    { kind: 'agent-add', type: 'agent' },
+    { kind: 'item', type: 'chat' },
+    { kind: 'item', type: 'document' },
+    { kind: 'item', type: 'document-home' },
+  ]
+  assert.equal(filterTabsForView(tabs, VIEW_MODE.PROJECT), tabs)
+  assert.deepEqual(filterTabsForView(tabs, VIEW_MODE.DOCS).map(tab => tab.type), ['document', 'document-home'])
+
+  // groupHasViewItems / effectiveActiveItemId
+  const group = { itemIds: ['agent:codehub', docId], activeItemId: 'agent:codehub' }
+  assert.equal(groupHasViewItems(group, VIEW_MODE.PROJECT), true)
+  assert.equal(groupHasViewItems(group, VIEW_MODE.DOCS), true)
+  assert.equal(groupHasViewItems({ itemIds: ['agent:codehub', 'chat:simple'] }, VIEW_MODE.DOCS), false)
+  assert.equal(groupHasViewItems(null, VIEW_MODE.DOCS), false)
+  // 布局 active 被过滤 → 回落组内首个视图内 item；project 视图恒取布局 active
+  assert.equal(effectiveActiveItemId(group, VIEW_MODE.DOCS), docId)
+  assert.equal(effectiveActiveItemId(group, VIEW_MODE.PROJECT), 'agent:codehub')
+  assert.equal(effectiveActiveItemId({ itemIds: ['chat:simple'], activeItemId: 'chat:simple' }, VIEW_MODE.DOCS), null)
+  assert.equal(effectiveActiveItemId(null, VIEW_MODE.DOCS), null)
+})
+
+test('activateGroupCommand 在 docs 视图激活视图内有效 active（不激活隐藏的 agent）', async () => {
+  const { VIEW_MODE, activateGroupCommand } = await import('../src/workbench/workbenchShellModel.mjs')
+  const calls = []
+  const store = { open: (...args) => calls.push(args) }
+  const docId = documentItemId('D:/repo/a.md')
+
+  // primary=[agent, doc]，布局 active=agent；activeGroup 在 secondary
+  let layout = openItem(createDefaultLayout(), docId, { type: 'document', resourceId: 'D:/repo/a.md' })
+  layout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true }) // primary active=agent
+  layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  assert.equal(layout.activeGroupId, SECONDARY_GROUP_ID)
+
+  // docs 视图点击 primary：激活视图内首个文档，而非布局 active 的 agent
+  assert.deepEqual(
+    activateGroupCommand({ store, layout, groupId: PRIMARY_GROUP_ID, viewMode: VIEW_MODE.DOCS }),
+    { status: 'activated' },
+  )
+  assert.deepEqual(calls, [[docId, { type: 'document', resourceId: 'D:/repo/a.md' }, { target: 'active' }]])
+
+  // 视图内无任何 item 的 group（纯 agent/chat）→ empty-group 拒绝
+  calls.length = 0
+  const agentOnly = createDefaultLayout()
+  layout = openItem(agentOnly, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  assert.deepEqual(
+    activateGroupCommand({ store, layout, groupId: PRIMARY_GROUP_ID, viewMode: VIEW_MODE.DOCS }),
+    { status: 'rejected', reason: 'empty-group' },
+  )
+  assert.deepEqual(calls, [])
+})
+
+test('closeActiveTabCommand 在 docs 视图只关看得见的 tab（视图内有效 active）', async () => {
+  const { VIEW_MODE, closeActiveTabCommand } = await import('../src/workbench/workbenchShellModel.mjs')
+  const calls = []
+  const store = {
+    hide: itemId => calls.push(['hide', itemId]),
+    close: itemId => calls.push(['close', itemId]),
+  }
+  const registry = createWorkbenchRegistry()
+  const docId = documentItemId('D:/repo/a.md')
+  registry.bindAdapter('document', {
+    getSnapshot: () => ({}),
+    subscribe: () => () => {},
+    activate: () => {},
+    deactivate: () => {},
+    requestClose: async itemId => { calls.push(['requestClose', itemId]); return { status: 'ready' } },
+  })
+  const agentAdapter = {
+    getSnapshot: () => ({ activeProjectId: 'p1' }),
+    closeProject: async projectId => { calls.push(['closeProject', projectId]); return true },
+  }
+
+  // primary=[agent, doc]，布局 active=agent；docs 视图 Ctrl+W 必须关 doc，
+  // 不得关掉看不见的 agent 项目 tab
+  let layout = openItem(createDefaultLayout(), docId, { type: 'document', resourceId: 'D:/repo/a.md' })
+  layout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true })
+  assert.deepEqual(
+    await closeActiveTabCommand({ layout, registry, store, adapter: agentAdapter, viewMode: VIEW_MODE.DOCS }),
+    { status: 'closed' },
+  )
+  assert.deepEqual(calls, [['requestClose', docId], ['close', docId]])
+
+  // 视图内无 active tab（纯 agent 布局）→ no-active-tab，不动 agent
+  calls.length = 0
+  assert.deepEqual(
+    await closeActiveTabCommand({ layout: createDefaultLayout(), registry, store, adapter: agentAdapter, viewMode: VIEW_MODE.DOCS }),
+    { status: 'rejected', reason: 'no-active-tab' },
+  )
+  assert.deepEqual(calls, [])
+
+  // project 视图行为不变：布局 active=agent → 关 CodeHub 当前项目
+  assert.deepEqual(
+    await closeActiveTabCommand({ layout, registry, store, adapter: agentAdapter, viewMode: VIEW_MODE.PROJECT }),
+    { status: 'closed' },
+  )
+  assert.deepEqual(calls, [['closeProject', 'p1']])
+})

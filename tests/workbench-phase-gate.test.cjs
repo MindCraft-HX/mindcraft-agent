@@ -162,9 +162,12 @@ test('cross-group tab move is the explicit split/merge entry (P3-7a)', () => {
 
 test('narrow-shell parking folds secondary without rewriting ownership (P3-7b)', () => {
   // shell：ResizeObserver 判定 + parked 时 secondary/splitter 隐藏、primary 占满
+  // （边界2 起模板收敛到 computed：表达式主体仍在 secondaryVisible/splitterVisible 内）
   assert.match(shell, /new ResizeObserver\(\(\) => updateNarrowParked\(\)\)/)
-  assert.match(shell, /v-if="twoGroups && !narrowParked"/)
-  assert.match(shell, /v-show="\(twoGroups && !narrowParked\) \|\| showSecondaryDropTarget"/)
+  assert.match(shell, /const secondaryVisible = computed\(\(\) =>\s*\(\(twoGroups\.value && !narrowParked\.value\) \|\| showSecondaryDropTarget\.value\)/)
+  assert.match(shell, /const splitterVisible = computed\(\(\) =>\s*twoGroups\.value && !narrowParked\.value/)
+  assert.match(shell, /v-if="splitterVisible"/)
+  assert.match(shell, /v-show="secondaryVisible"/)
   assert.match(shell, /parkedGroupId: narrowParked\.value \? SECONDARY_GROUP_ID : null/)
   // parked 提升：导航命中 parked item 经 queueMicrotask 移入 primary（不重入 dispatch）
   assert.match(shell, /resolveParkedPromotion\(next\.layout\)/)
@@ -362,4 +365,36 @@ test('agent slot is pinned first in its group and the strip shows a zone separat
   assert.match(tabs, /class="wb-zone-separator"/)
   assert.match(tabs, /agentZoneCount = computed\(\(\) => props\.tabs\.filter\(tab => tab\.type === 'agent'\)\.length\)/)
   assert.match(tabs, /\.wb-zone-separator \{/)
+})
+
+test('view mode is a route-derived projection over one batch of tabs (P4-2)', () => {
+  // 双视图红线：分页只有一批，docs/project 是同一布局的两种投影——
+  // 不存在第二套 tab 系统；viewMode 由路由派生，不落布局持久化
+  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(model, /export const VIEW_MODE = Object\.freeze\(\{ PROJECT: 'project', DOCS: 'docs' \}\)/)
+  assert.match(model, /return path === '\/main\/mdViewer' \? VIEW_MODE\.DOCS : VIEW_MODE\.PROJECT/)
+  assert.match(model, /export function filterTabsForView\(tabs, viewMode\)/)
+  assert.match(model, /export function groupHasViewItems\(group, viewMode\)/)
+  assert.match(model, /export function effectiveActiveItemId\(group, viewMode\)/)
+  // 命令按视图内有效 active 路由（不激活/关闭看不见的 tab）
+  assert.match(model, /export function activateGroupCommand\(\{ store, layout, groupId, viewMode = VIEW_MODE\.PROJECT \}/)
+  assert.match(model, /export async function closeActiveTabCommand\(\{ layout, registry, store, adapter, parkedGroupId = null, viewMode = VIEW_MODE\.PROJECT/)
+
+  // host 计划：viewFilter 门控 visible——被过滤 item 保持挂载（会话保活）
+  const hostModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchItemHostModel.mjs'), 'utf8')
+  assert.match(hostModel, /viewFilter = null/)
+  assert.match(hostModel, /const inView = typeof viewFilter === 'function' \? viewFilter : \(\) => true/)
+  assert.match(hostModel, /groupId !== parkedGroupId && inView\(itemId\)\)/)
+
+  // shell：路由派生 viewMode + strip 过滤 + 无视图内分页的 group 整组隐藏 +
+  // docs 视图保底开文档主页；命令调用点透传 viewMode
+  assert.match(shell, /const viewMode = computed\(\(\) => viewModeForRoutePath\(route\.path\)\)/)
+  assert.match(shell, /filterTabsForView\(tabs, viewMode\.value\)/)
+  assert.match(shell, /groupHasViewItems\(group, viewMode\.value\)/)
+  assert.match(shell, /store\.open\(DOCUMENT_HOME_ITEM_ID, \{ type: ITEM_TYPE\.DOCUMENT_HOME, singleton: true \}\)/)
+  assert.match(shell, /activateGroupCommand\(\{ store, layout: snapshot\.value\.layout, groupId, viewMode: viewMode\.value \}\)/)
+  assert.match(shell, /viewMode: viewMode\.value,/)
+  // 视图状态不得写进布局 schema（UI 会话态，不持久化）
+  const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
+  assert.doesNotMatch(layoutModel, /viewMode/)
 })
