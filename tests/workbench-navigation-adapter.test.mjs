@@ -120,6 +120,47 @@ test('open-document 真实路径 → openDocument（文档域运行时），失�
   assert.equal(failResult.reason, 'identity-unavailable')
 })
 
+test('双视图（边界3）：真实文档打开原地留在当前视图，跳过冗余导航', async () => {
+  function harnessAt(currentPath) {
+    const calls = { push: [], open: [], openDocument: [] }
+    const router = {
+      currentRoute: { value: { path: currentPath, fullPath: currentPath } },
+      async push(route) { calls.push.push(route) },
+    }
+    const store = {
+      getSnapshot() { return { layout: createDefaultLayout() } },
+      open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
+    }
+    const openDocument = async (payload, opts) => {
+      calls.openDocument.push({ payload, opts })
+      return { ok: true, itemId: 'document:x' }
+    }
+    return { adapter: createWorkbenchNavigationAdapter({ router, store, openDocument }), calls }
+  }
+
+  // project 视图：分页嵌入——不跳路由，直接打开文档 tab
+  const project = harnessAt('/main/codeHub')
+  assert.equal((await project.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))).accepted, true)
+  assert.deepEqual(project.calls.push, [])
+  assert.equal(project.calls.openDocument.length, 1)
+
+  // docs 视图：新开文档留在 docs 视图——不跳路由
+  const docs = harnessAt('/main/mdViewer')
+  assert.equal((await docs.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))).accepted, true)
+  assert.deepEqual(docs.calls.push, [])
+  assert.equal(docs.calls.openDocument.length, 1)
+
+  // 非三元组路由（Home）：回落 project 视图
+  const home = harnessAt('/main/home')
+  assert.equal((await home.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))).accepted, true)
+  assert.deepEqual(home.calls.push, [{ path: '/main/codeHub' }])
+
+  // "文档"导航入口：即使当前在三元组也进入全屏 docs 视图
+  const nav = harnessAt('/main/codeHub')
+  assert.equal((await nav.adapter.dispatch(intent({ type: 'open-document', resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID }))).accepted, true)
+  assert.deepEqual(nav.calls.push, [{ path: '/main/mdViewer' }])
+})
+
 test('openDocument 未注入 → adapter-missing', async () => {
   const { adapter } = createHarness()
   const bare = createWorkbenchNavigationAdapter({

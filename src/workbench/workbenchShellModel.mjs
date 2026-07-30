@@ -15,12 +15,8 @@ import {
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from './layoutModel.mjs'
 import { resolveDocumentViewerType } from '../components/mdViewer/viewerRegistry.mjs'
 
-/** 旧公开路由三元组：Workbench 正式 UI 的宿主路由（设计 4.4）。 */
-export const WORKBENCH_ROUTE_PATHS = Object.freeze(['/main/codeHub', '/main/mdViewer', '/main/chat'])
-
-export function isWorkbenchRoutePath(path) {
-  return WORKBENCH_ROUTE_PATHS.includes(path)
-}
+// 路由词汇唯一事实源在 navigationIntent（边界3 起；此处 re-export 兼容既有引用）
+export { WORKBENCH_ROUTE_PATHS, isWorkbenchRoutePath } from './navigationIntent.mjs'
 
 // ── 视图模式（双视图：同一布局的两种投影，分页只有一批）──
 // project：agent 为主，全部分页混排（主辅分区）；docs：全屏文档模式，
@@ -40,7 +36,10 @@ export function itemInView(itemId, viewMode) {
 
 export function filterTabsForView(tabs, viewMode) {
   if (viewMode !== VIEW_MODE.DOCS) return tabs
-  return tabs.filter(tab => tab.type === 'document' || tab.type === 'document-home')
+  const filtered = tabs.filter(tab => tab.type === 'document' || tab.type === 'document-home')
+  // 文档主页固定 docs 视图首页（投影层排序，不改布局顺序；sort 稳定）
+  const rank = tab => (tab.type === 'document-home' ? 0 : 1)
+  return filtered.sort((a, b) => rank(a) - rank(b))
 }
 
 export function groupHasViewItems(group, viewMode) {

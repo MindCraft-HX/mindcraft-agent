@@ -598,7 +598,8 @@ test('视图助手：路由派生视图，docs 视图只含文档域 item', asyn
   assert.equal(itemInView('agent:codehub', VIEW_MODE.DOCS), false)
   assert.equal(itemInView('chat:simple', VIEW_MODE.DOCS), false)
 
-  // filterTabsForView：project 原样；docs 按 tab.type 过滤（agent cluster 全部滤掉）
+  // filterTabsForView：project 原样；docs 按 tab.type 过滤（agent cluster 全部
+  // 滤掉），且文档主页固定首页（投影层排序，不改布局顺序）
   const tabs = [
     { kind: 'agent-project', type: 'agent' },
     { kind: 'agent-add', type: 'agent' },
@@ -607,7 +608,14 @@ test('视图助手：路由派生视图，docs 视图只含文档域 item', asyn
     { kind: 'item', type: 'document-home' },
   ]
   assert.equal(filterTabsForView(tabs, VIEW_MODE.PROJECT), tabs)
-  assert.deepEqual(filterTabsForView(tabs, VIEW_MODE.DOCS).map(tab => tab.type), ['document', 'document-home'])
+  assert.deepEqual(filterTabsForView(tabs, VIEW_MODE.DOCS).map(tab => tab.type), ['document-home', 'document'])
+  // 主页本在首位时顺序不变；多文档保持布局相对顺序（sort 稳定）
+  const reordered = filterTabsForView([
+    { kind: 'item', type: 'document', itemId: 'document:a' },
+    { kind: 'item', type: 'document-home', itemId: 'document:home' },
+    { kind: 'item', type: 'document', itemId: 'document:b' },
+  ], VIEW_MODE.DOCS)
+  assert.deepEqual(reordered.map(tab => tab.itemId), ['document:home', 'document:a', 'document:b'])
 
   // groupHasViewItems / effectiveActiveItemId
   const group = { itemIds: ['agent:codehub', docId], activeItemId: 'agent:codehub' }

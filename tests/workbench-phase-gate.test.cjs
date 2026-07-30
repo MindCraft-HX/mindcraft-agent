@@ -398,3 +398,41 @@ test('view mode is a route-derived projection over one batch of tabs (P4-2)', ()
   const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
   assert.doesNotMatch(layoutModel, /viewMode/)
 })
+
+test('document open stays in the current view and the sidebar shows a pending badge (P4-3)', () => {
+  // 双视图语义（边界3）：真实文档打开原地留在当前视图（project=分页嵌入 /
+  // docs=全屏文档），仅"文档"导航入口进入全屏 docs 视图；路由词汇唯一事实源
+  // 在 navigationIntent
+  const intent = fs.readFileSync(path.join(root, 'src', 'workbench', 'navigationIntent.mjs'), 'utf8')
+  assert.match(intent, /export const WORKBENCH_ROUTE_PATHS = Object\.freeze\(\['\/main\/codeHub', '\/main\/mdViewer', '\/main\/chat'\]\)/)
+  assert.match(intent, /export const LEGACY_DOCUMENT_HOME_RESOURCE_ID = 'legacy:\/\/document-viewer'/)
+  assert.match(intent, /export function resolveIntentRoute\(intent, \{ currentPath \} = \{\}\)/)
+  assert.match(intent, /isWorkbenchRoutePath\(currentPath\) \? currentPath : '\/main\/codeHub'/)
+  // legacy adapter（flag 关）不传 currentPath——历史映射 /main/mdViewer 不变
+  assert.match(intent, /const route = resolveIntentRoute\(intent\)/)
+
+  // workbench adapter 与 coordinator 同口径消费 currentPath；原地打开跳过冗余导航
+  const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
+  assert.match(adapter, /const currentPath = router\.currentRoute\?\.value\?\.path/)
+  assert.match(adapter, /resolveIntentRoute\(intent, \{ currentPath \}\)/)
+  const coordinator = fs.readFileSync(path.join(root, 'src', 'workbench', 'navigationCoordinator.mjs'), 'utf8')
+  assert.match(coordinator, /keepDocumentInCurrentView = false/)
+  assert.match(coordinator, /const willNavigate = router\.currentRoute\?\.value\?\.fullPath !== fullPath/)
+  const instance = fs.readFileSync(path.join(root, 'src', 'workbench', 'navigationCoordinatorInstance.mjs'), 'utf8')
+  assert.match(instance, /keepDocumentInCurrentView: isWorkbenchUiEnabled\(\)/)
+
+  // 文档主页固定 docs 视图首页（投影层排序，不改布局）
+  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(model, /export \{ WORKBENCH_ROUTE_PATHS, isWorkbenchRoutePath \} from '\.\/navigationIntent\.mjs'/)
+  assert.match(model, /tab\.type === 'document-home' \? 0 : 1/)
+
+  // 侧栏"项目"待处理徽标：Main.vue 提供 ref + has-pending 层级（running >
+  // pending > notification），codeHub 按 unifiedTabs.hasPendingTool 更新
+  const mainSource = fs.readFileSync(path.join(root, 'src', 'Main.vue'), 'utf8')
+  assert.match(mainSource, /provide\("codehubHasPending", codehubHasPending\)/)
+  assert.match(mainSource, /'has-pending': !codehubHasRunning && codehubHasPending && activeIndex !== '\/main\/codeHub'/)
+  assert.match(mainSource, /&\.has-pending::after \{/)
+  const codehub = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', 'codeHub', 'index.vue'), 'utf8')
+  assert.match(codehub, /const codehubHasPending = inject\('codehubHasPending', null\)/)
+  assert.match(codehub, /unifiedTabs\.value\.some\(t => t\.hasPendingTool\)/)
+})

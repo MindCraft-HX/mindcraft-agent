@@ -290,3 +290,65 @@ test('production wiring: Main.vue / Home.vue 共享导航协调器并按入口�
   const factory = readFileSync(resolve(process.cwd(), 'src/workbench/navigationCoordinator.mjs'), 'utf8')
   assert.equal(factory.includes('@/router'), false, '纯工厂不得依赖 vite alias router')
 })
+
+test('双视图（边界3）：keepDocumentInCurrentView 原地打开不登记 pending，路由解析与 adapter 同口径', async () => {
+  const router = createMockRouter()
+  router.currentRoute = { value: { path: '/main/codeHub', fullPath: '/main/codeHub' } }
+  const dispatched = []
+  // 模拟 workbench adapter：与生产同口径解析 currentPath，原地打开跳过冗余 push
+  const adapter = {
+    dispatch: async (intent) => {
+      dispatched.push(intent)
+      const route = resolveIntentRoute(intent, { currentPath: router.currentRoute.value.path })
+      if (route.path !== router.currentRoute.value.path) await router.push(route)
+      return { accepted: true, requestId: intent.requestId }
+    },
+  }
+  const coordinator = createNavigationCoordinator({ router, adapter, keepDocumentInCurrentView: true })
+
+  // project 视图打开真实文档：原地激活——adapter 收到 intent，但不发导航、
+  // 不登记 pending（无 afterEach 回声），epoch 仍单调递增
+  const inplace = await coordinator.dispatch(
+    { requestId: 'dv-1', type: 'open-document', resourceId: 'D:/repo/a.md' },
+    { origin: NAVIGATION_ORIGIN.EXTERNAL_ROUTE },
+  )
+  assert.equal(inplace.accepted, true)
+  assert.equal(dispatched.length, 1)
+  assert.equal(router.pushed.length, 0, '原地打开不得发 router.push')
+  assert.equal(coordinator.getEpoch(), 1)
+  assert.equal(coordinator.getLastNavigation(), null, '原地打开无导航回声')
+
+  // 后续同名路由的外部变化必须归类 external-route（无残留 pending 误归类）
+  router.confirm({ path: '/main/codeHub', fullPath: '/main/codeHub' })
+  assert.equal(coordinator.getLastNavigation().origin, 'external-route')
+  assert.equal(coordinator.getLastNavigation().epoch, 1)
+
+  // 非三元组当前路由（Home）：回落 project 视图并正常登记/确认
+  // （先外部确认 Home，避免 lastNavigation 停留在 codeHub 触发 already-active 短路）
+  router.confirm({ path: '/main/home', fullPath: '/main/home' })
+  router.currentRoute = { value: { path: '/main/home', fullPath: '/main/home' } }
+  const fromHome = await coordinator.dispatch(
+    { requestId: 'dv-2', type: 'open-document', resourceId: 'D:/repo/b.md' },
+    { origin: NAVIGATION_ORIGIN.SIDEBAR },
+  )
+  assert.equal(fromHome.accepted, true)
+  assert.deepEqual(router.pushed, [{ path: '/main/codeHub' }])
+  assert.equal(coordinator.getLastNavigation().origin, 'sidebar')
+  assert.equal(coordinator.getLastNavigation().epoch, 2)
+
+  coordinator.dispose()
+})
+
+test('双视图（边界3）：keepDocumentInCurrentView 缺省（legacy）时 open-document 恒映射 /main/mdViewer', async () => {
+  const { coordinator, router } = createHarness()
+  // 即使当前已在三元组路由，未开启双视图的协调器也不读 currentRoute
+  router.currentRoute = { value: { path: '/main/codeHub', fullPath: '/main/codeHub' } }
+  const result = await coordinator.dispatch(
+    { requestId: 'lg-1', type: 'open-document', resourceId: 'D:/repo/a.md' },
+    { origin: NAVIGATION_ORIGIN.SIDEBAR },
+  )
+  assert.equal(result.accepted, true)
+  assert.deepEqual(router.pushed, [{ path: '/main/mdViewer' }])
+  assert.equal(coordinator.getLastNavigation().path, '/main/mdViewer')
+  coordinator.dispose()
+})

@@ -17,7 +17,7 @@
  * 纯工厂（router/store/registry/openDocument 全部注入），node 可测。
  */
 
-import { normalizeWorkbenchIntent, resolveIntentRoute } from './navigationIntent.mjs'
+import { LEGACY_DOCUMENT_HOME_RESOURCE_ID, normalizeWorkbenchIntent, resolveIntentRoute } from './navigationIntent.mjs'
 import { openItemBlockReason } from './layoutModel.mjs'
 import { notifyWorkbenchLimit } from './workbenchNotices.mjs'
 import {
@@ -27,8 +27,8 @@ import {
   ITEM_TYPE,
 } from './workbenchRegistry.mjs'
 
-/** 历史"打开文档浏览"占位 resourceId（侧栏/首页文档入口）。 */
-export const LEGACY_DOCUMENT_HOME_RESOURCE_ID = 'legacy://document-viewer'
+// 占位 resourceId 事实源在 navigationIntent（边界3 起）；re-export 兼容既有引用
+export { LEGACY_DOCUMENT_HOME_RESOURCE_ID }
 
 const SINGLETON_DESCRIPTORS = Object.freeze({
   [AGENT_ITEM_ID]: Object.freeze({ type: ITEM_TYPE.AGENT, singleton: true }),
@@ -60,12 +60,18 @@ export function createWorkbenchNavigationAdapter({ router, store, registry, open
     async dispatch(raw) {
       const intent = normalizeWorkbenchIntent(raw)
       if (!intent) return { accepted: false, reason: 'invalid-intent' }
-      const route = resolveIntentRoute(intent)
+      // 双视图（边界3）：真实文档打开原地留在当前视图（currentPath 经
+      // resolveIntentRoute 参与路由解析，与 coordinator 的 pending 登记同口径）
+      const currentPath = router.currentRoute?.value?.path
+      const route = resolveIntentRoute(intent, { currentPath })
       if (!route) return { accepted: false, reason: 'unsupported-intent' }
-      try {
-        await router.push(route)
-      } catch (error) {
-        return { accepted: false, requestId: intent.requestId, reason: error?.message || 'navigation-failed' }
+      // 原地打开（路径未变且无 query 更新）跳过冗余导航，直接激活内容
+      if (route.path !== currentPath || (route.query && Object.keys(route.query).length)) {
+        try {
+          await router.push(route)
+        } catch (error) {
+          return { accepted: false, requestId: intent.requestId, reason: error?.message || 'navigation-failed' }
+        }
       }
 
       // 与 legacy adapter 同语义：dispatch 永不 reject——下游一切异常

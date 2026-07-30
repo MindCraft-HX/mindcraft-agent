@@ -6,7 +6,11 @@ import {
   createIntentQueue,
   createLegacyNavigationAdapter,
   documentPayloadToIntent,
+  isWorkbenchRoutePath,
+  LEGACY_DOCUMENT_HOME_RESOURCE_ID,
   normalizeWorkbenchIntent,
+  resolveIntentRoute,
+  WORKBENCH_ROUTE_PATHS,
 } from '../src/workbench/navigationIntent.mjs'
 
 test('normalizes a bounded document open intent', () => {
@@ -171,4 +175,38 @@ test('Main.vue routes pushed document intents through the intent queue', async (
   assert.ok(source.includes('createIntentQueue'), 'Main.vue must import the intent queue')
   assert.ok(source.includes('pushedIntentQueue.push(intent)'), 'pushed intents must enter the queue for idempotency')
   assert.ok(source.includes('pushedIntentQueue.drain()'), 'pushed intents must be drained through the queue')
+})
+
+test('路由词汇：三元组与 document-home 占位 resourceId 由 navigationIntent 导出（边界3）', () => {
+  assert.deepEqual([...WORKBENCH_ROUTE_PATHS], ['/main/codeHub', '/main/mdViewer', '/main/chat'])
+  assert.equal(isWorkbenchRoutePath('/main/codeHub'), true)
+  assert.equal(isWorkbenchRoutePath('/main/mdViewer'), true)
+  assert.equal(isWorkbenchRoutePath('/main/chat'), true)
+  assert.equal(isWorkbenchRoutePath('/main/home'), false)
+  assert.equal(LEGACY_DOCUMENT_HOME_RESOURCE_ID, 'legacy://document-viewer')
+})
+
+test('resolveIntentRoute 双视图：真实文档打开原地留在当前视图（边界3）', () => {
+  const doc = { requestId: 'r1', type: 'open-document', resourceId: 'D:/repo/a.md' }
+
+  // currentPath 未提供（legacy 调用方）：历史映射 /main/mdViewer 不变
+  assert.deepEqual(resolveIntentRoute(doc), { path: '/main/mdViewer' })
+
+  // 已在三元组路由：原地留当前视图（project 分页嵌入 / docs 全屏文档不动）
+  assert.deepEqual(resolveIntentRoute(doc, { currentPath: '/main/codeHub' }), { path: '/main/codeHub' })
+  assert.deepEqual(resolveIntentRoute(doc, { currentPath: '/main/mdViewer' }), { path: '/main/mdViewer' })
+  assert.deepEqual(resolveIntentRoute(doc, { currentPath: '/main/chat' }), { path: '/main/chat' })
+
+  // 不在三元组（Home/插件页）：回落 project 视图
+  assert.deepEqual(resolveIntentRoute(doc, { currentPath: '/main/home' }), { path: '/main/codeHub' })
+  assert.deepEqual(resolveIntentRoute(doc, { currentPath: '/main/pluginMarket' }), { path: '/main/codeHub' })
+
+  // "文档"导航入口（document-home 占位）始终进入全屏 docs 视图，不受 currentPath 影响
+  const home = { requestId: 'r2', type: 'open-document', resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID }
+  assert.deepEqual(resolveIntentRoute(home, { currentPath: '/main/codeHub' }), { path: '/main/mdViewer' })
+  assert.deepEqual(resolveIntentRoute(home, { currentPath: '/main/mdViewer' }), { path: '/main/mdViewer' })
+
+  // focus-agent / focus-chat 不受 currentPath 影响
+  assert.deepEqual(resolveIntentRoute({ requestId: 'r3', type: 'focus-agent' }, { currentPath: '/main/mdViewer' }), { path: '/main/codeHub' })
+  assert.deepEqual(resolveIntentRoute({ requestId: 'r4', type: 'focus-chat' }, { currentPath: '/main/mdViewer' }), { path: '/main/chat' })
 })

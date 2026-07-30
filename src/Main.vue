@@ -27,7 +27,7 @@
           <div class="sidebar-nav">
             <div
               class="sidebar-item"
-              :class="{ active: activeIndex === '/main/codeHub', 'has-running': codehubHasRunning && activeIndex !== '/main/codeHub', 'has-notification': !codehubHasRunning && codehubHasNotification && activeIndex !== '/main/codeHub' }"
+              :class="{ active: activeIndex === '/main/codeHub', 'has-running': codehubHasRunning && activeIndex !== '/main/codeHub', 'has-pending': !codehubHasRunning && codehubHasPending && activeIndex !== '/main/codeHub', 'has-notification': !codehubHasRunning && !codehubHasPending && codehubHasNotification && activeIndex !== '/main/codeHub' }"
               @click="openAgentHub"
               :title="$t('nav.project')"
             >
@@ -235,6 +235,8 @@ const isMac = window.electronAPI?.isMac ?? false;
 const codehubHasNotification = ref(false);
 // session 运行中状态：由 codeHub 更新，用于侧边栏"项目"图标闪烁提醒
 const codehubHasRunning = ref(false);
+// 工具审批待处理状态：由 codeHub 更新，用于侧边栏"项目"图标红点提醒
+const codehubHasPending = ref(false);
 const pluginStore = usePluginStore();
 const { enabledPlugins } = storeToRefs(pluginStore);
 const claudeTheme = useClaudeThemeStore();
@@ -243,6 +245,7 @@ provide("settingsDrawer", settingsDrawer);
 provide("activeSetting", activeSetting);
 provide("codehubHasNotification", codehubHasNotification);
 provide("codehubHasRunning", codehubHasRunning);
+provide("codehubHasPending", codehubHasPending);
 
 function openSettings() {
   sharedSettingsRef.value?.open()
@@ -511,6 +514,12 @@ window.electronAPI?.openTabByName?.((progress) => {
     .sidebar-label { color: var(--cc-warning, #e6a23c); }
   }
 
+  /* 工具审批待处理：侧边栏图标红点（等待用户操作，无动画） */
+  &.has-pending {
+    color: var(--cc-danger, #f56c6c);
+    .sidebar-label { color: var(--cc-danger, #f56c6c); }
+  }
+
   /* 任务完成通知：侧边栏图标脉冲 */
   &.has-notification {
     color: var(--cc-warning, #e6a23c);
@@ -518,8 +527,8 @@ window.electronAPI?.openTabByName?.((progress) => {
     .sidebar-label { color: var(--cc-warning, #e6a23c); }
   }
 
-  /* 共享的右上角小圆点（has-running 闪烁，has-notification 静止） */
-  &.has-running::after, &.has-notification::after {
+  /* 共享的右上角小圆点（has-running 闪烁，has-pending/has-notification 静止） */
+  &.has-running::after, &.has-pending::after, &.has-notification::after {
     content: '';
     position: absolute;
     top: 6px;
@@ -528,6 +537,9 @@ window.electronAPI?.openTabByName?.((progress) => {
     height: 7px;
     border-radius: 50%;
     background: var(--cc-warning, #e6a23c);
+  }
+  &.has-pending::after {
+    background: var(--cc-danger, #f56c6c);
   }
   &.has-running::after {
     animation: running-dot-blink 0.7s ease-in-out infinite;

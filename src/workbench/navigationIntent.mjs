@@ -1,6 +1,16 @@
 const INTENT_TYPES = new Set(['focus-agent', 'open-document', 'focus-chat'])
 const TARGETS = new Set(['active', 'beside'])
 
+/** 旧公开路由三元组：Workbench 正式 UI 的宿主路由（设计 4.4，路由词汇唯一事实源）。 */
+export const WORKBENCH_ROUTE_PATHS = Object.freeze(['/main/codeHub', '/main/mdViewer', '/main/chat'])
+
+export function isWorkbenchRoutePath(path) {
+  return WORKBENCH_ROUTE_PATHS.includes(path)
+}
+
+/** 历史"打开文档浏览"占位 resourceId（侧栏/首页文档入口 = 进入全屏 docs 视图）。 */
+export const LEGACY_DOCUMENT_HOME_RESOURCE_ID = 'legacy://document-viewer'
+
 function boundedString(value, max = 1024) {
   return typeof value === 'string' && value.length > 0 && value.length <= max ? value : ''
 }
@@ -83,10 +93,21 @@ export function createIntentQueue({ limit = 20, ttlMs = 60_000, now = () => Date
  * intent → 公开兼容路由（设计 4.4：route 只表达导航意图，不编码 group/item）。
  * 独立导出供 navigation coordinator 在 dispatch 前解析目标 fullPath
  * （pending 事务登记与 afterEach 回声归类都依赖它）。
+ *
+ * 双视图（边界3）：opts.currentPath 提供时，真实文档打开原地留在当前
+ * 视图——已在三元组路由上不跳转（project 视图=分页嵌入，docs 视图=全屏
+ * 文档，新开文档留在 docs 视图），不在三元组（如 Home）回落 project 视图。
+ * 仅"文档"导航入口（document-home 占位 resourceId）始终进入全屏 docs 视图。
+ * currentPath 未提供（legacy 调用方）保持历史映射 /main/mdViewer。
  */
-export function resolveIntentRoute(intent) {
+export function resolveIntentRoute(intent, { currentPath } = {}) {
   if (!intent || typeof intent !== 'object') return null
-  if (intent.type === 'open-document') return { path: '/main/mdViewer' }
+  if (intent.type === 'open-document') {
+    if (intent.resourceId !== LEGACY_DOCUMENT_HOME_RESOURCE_ID && typeof currentPath === 'string') {
+      return { path: isWorkbenchRoutePath(currentPath) ? currentPath : '/main/codeHub' }
+    }
+    return { path: '/main/mdViewer' }
+  }
   if (intent.type === 'focus-chat') {
     const sessionId = intent.chatTarget?.sessionId
     return sessionId ? { path: '/main/chat', query: { sessionId } } : { path: '/main/chat' }
