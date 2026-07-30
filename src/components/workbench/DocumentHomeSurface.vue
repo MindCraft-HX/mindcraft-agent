@@ -1,55 +1,38 @@
 <template>
   <!--
-    document:home 的真实宿主：文档域 chrome（工具栏）以 external 呈现挂进
-    Workbench——内部 tab 条隐藏（单层 tab 红线：文档 tab 在组合 strip 中），
-    工具栏作用于"当前上下文文档"（最近 active 的 document:* surface）。
+    document:home 的真实宿主（模块级分页，边界6a）：完整 legacy mdViewer
+    整页嵌入——内部文件 tab 条/工具栏/dirty guard/外部变更监听/退出保护
+    全部由 mdViewer 自持有（模块是原完整模块的嵌入，strip 只有模块 tab）。
+    拆分/全屏按钮作用于模块自身（document:home 在 primary/secondary 间移动）。
   -->
-  <div
-    class="wb-document-home"
-    @dragover.prevent
-    @drop.prevent="onDrop"
-  >
-    <DocumentHome
-      tab-presentation="external"
-      :tabs="emptyTabs"
-      :active-tab-id="''"
-      :current-tab="current?.tab || null"
-      :edit-state="current?.editState"
-      :edit-mode="current?.editMode || ''"
-      :split-target="splitTarget"
-      :fullscreen-target="fullscreenTarget"
-      @open-file="runtime.openFilesViaPicker"
-      @save="onSave"
-      @set-mode="onSetMode"
-      @split-right="onSplitRight"
-      @fullscreen="onFullscreen"
-    />
-    <!-- 空态（边界5：主页是 docs 视图的落地页）：给出明确的打开入口，
-         不再只放一段描述文字 -->
-    <el-empty
-      v-if="!current"
-      :description="$t('workbench.docsHome')"
-      class="wb-document-home-empty"
-    >
-      <el-button type="primary" size="small" @click="runtime.openFilesViaPicker">
-        {{ $t('doc.openFile') }}
-      </el-button>
-    </el-empty>
-  </div>
+  <MdViewer
+    ref="mdViewerRef"
+    class="wb-document-module"
+    :surface-state="moduleSurfaceState"
+    :split-target="splitTarget"
+    :fullscreen-target="fullscreenTarget"
+    @split-right="onSplitRight"
+    @fullscreen="onFullscreen"
+  />
 </template>
 
 <script setup>
 /**
- * DocumentHomeSurface — document:home 的真实宿主（P3-5d）。
+ * DocumentHomeSurface — document:home 模块宿主（边界6a）。
  *
- * resident singleton：hide 只摘布局引用，实例驻留 parking anchor（设计 3.1）。
- * 不持有文档状态：全部经 documentWorkbenchRuntime 投影/回落。
+ * 与 AgentSurface/ChatSurface 同一接线模式：挂载时经 defineExpose 的
+ * createWorkbenchAdapter() 绑定 registry（singleton 按 itemId），卸载
+ * 对称解绑，经 ADAPTER_RUNTIME_INJECT_KEY 通知 shell 刷新订阅。
+ *
+ * resident singleton：hide 只摘布局引用，实例驻留 parking anchor（设计 3.1）
+ * ——模块内打开的文件与草稿随实例保留。
  */
-import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import DocumentHome from '@/documents/DocumentHome.vue'
-import { getDocumentWorkbenchRuntime } from '@/documents/documentWorkbenchRuntime.mjs'
+import MdViewer from '@/components/mdViewer/index.vue'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
+import { DOCUMENT_HOME_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
+import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
 import { PRIMARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
 import { splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
 
@@ -61,40 +44,34 @@ const props = defineProps({
 })
 
 const { store, registry } = getWorkbench()
-const runtime = getDocumentWorkbenchRuntime({ store, registry })
+const adapterRuntime = inject(ADAPTER_RUNTIME_INJECT_KEY, null)
 
-const emptyTabs = Object.freeze([])
-const current = computed(() => runtime.homeProjection())
+const mdViewerRef = ref(null)
+let unbindAdapter = null
 
-// 布局订阅：拆分按钮的方向（右拆/移回）跟随上下文文档所在 group
+// 显式激活协议（设计 3.3）：模块内快捷键（Ctrl+Tab 等）仅 active 时生效
+const moduleSurfaceState = computed(() => ({
+  visible: props.surfaceState.visible,
+  active: props.surfaceState.active,
+  groupId: props.surfaceState.groupId || 'workbench',
+}))
+
+// 布局订阅：拆分按钮的方向（右拆/移回）跟随模块所在 group
 const layoutSnapshot = shallowRef(store.getSnapshot().layout)
 let unsubscribeLayout = null
-onMounted(() => {
-  unsubscribeLayout = store.subscribe(next => { layoutSnapshot.value = next.layout })
-})
-onBeforeUnmount(() => {
-  if (unsubscribeLayout) unsubscribeLayout()
-  unsubscribeLayout = null
-})
 
-// 向右拆分（设计 126）：作用于"当前上下文文档"（最近 active 的 document:*），
-// 在 primary/secondary 之间移动；moveItem 复用，不变式由纯命令兜底
 const splitTarget = computed(() => {
-  const itemId = runtime.lastActiveDocumentItemId.value
-  if (!itemId) return ''
-  const group = layoutSnapshot.value.groups.find(candidate => candidate.itemIds.includes(itemId))
+  const group = layoutSnapshot.value.groups.find(candidate => candidate.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
   if (!group) return ''
   return group.id === PRIMARY_GROUP_ID ? 'right' : 'left'
 })
 
 function onSplitRight() {
-  const itemId = runtime.lastActiveDocumentItemId.value
-  if (!itemId) return
-  splitItemCommand({ itemId, store, layout: store.getSnapshot().layout })
+  // 模块级拆分（边界6 决策③：只有模块粒度，无文件级并排）
+  splitItemCommand({ itemId: DOCUMENT_HOME_ITEM_ID, store, layout: store.getSnapshot().layout })
 }
 
-// 全屏 ⇄ 返回分页（与文档 surface 同一语义：主页仅在 docs 视图可见，
-// 按钮即"返回分页"；与侧栏导航同级直推路由）
+// 全屏 ⇄ 返回分页（双视图切换，与侧栏导航同级直推路由；6b 随双视图退役）
 const route = useRoute()
 const router = useRouter()
 const inDocsView = computed(() => route.path === '/main/mdViewer')
@@ -104,39 +81,28 @@ function onFullscreen() {
   router.push(inDocsView.value ? '/main/codeHub' : '/main/mdViewer')
 }
 
-function onSave() {
-  const itemId = runtime.lastActiveDocumentItemId.value
-  if (itemId) void runtime.saveItem(itemId)
-}
-
-function onSetMode(mode) {
-  const itemId = runtime.lastActiveDocumentItemId.value
-  if (itemId) runtime.setEditMode(itemId, mode)
-}
-
-async function onDrop(event) {
-  const files = [...(event.dataTransfer?.files || [])]
-  for (const file of files) {
-    const filePath = window.electronAPI?.getPathForFile?.(file)
-    if (filePath) await runtime.openFilePayload({ name: file.name, filePath })
+onMounted(() => {
+  unsubscribeLayout = store.subscribe(next => { layoutSnapshot.value = next.layout })
+  const adapter = mdViewerRef.value?.createWorkbenchAdapter?.()
+  if (adapter) {
+    unbindAdapter = registry.bindAdapter(DOCUMENT_HOME_ITEM_ID, adapter)
+    adapterRuntime?.notifyAdapterChanged(DOCUMENT_HOME_ITEM_ID)
   }
-}
+})
+
+onBeforeUnmount(() => {
+  if (unbindAdapter) unbindAdapter()
+  unbindAdapter = null
+  if (unsubscribeLayout) unsubscribeLayout()
+  unsubscribeLayout = null
+  adapterRuntime?.notifyAdapterChanged(DOCUMENT_HOME_ITEM_ID)
+})
 </script>
 
 <style scoped>
-.wb-document-home {
+.wb-document-module {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.wb-document-home-empty {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 </style>

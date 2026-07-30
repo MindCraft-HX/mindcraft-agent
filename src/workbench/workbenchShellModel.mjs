@@ -19,10 +19,10 @@ import { resolveDocumentViewerType } from '../components/mdViewer/viewerRegistry
 export { WORKBENCH_ROUTE_PATHS, isWorkbenchRoutePath } from './navigationIntent.mjs'
 
 // ── 视图模式（双视图：同一布局的两种投影，分页只有一批）──
-// project：agent 为主，文档/对话分页混排（主辅分区）；docs：全屏文档模式，
+// project：agent 为主，文档/对话模块分页混排（主辅分区）；docs：全屏文档模式，
 // strip 只投影文档域分页，agent/chat host v-show 隐藏保活（会话不断）。
-// 文档主页只是 docs 视图的落地页（边界5：project 视图不投影——空主页 tab
-// 混在 agent 区是噪音）；docs 视图保底打开它（shell watch viewMode）。
+// 模块级收敛（边界6a）：document:home 是完整文档模块（mdViewer 嵌入），
+// 在 project 视图正常投影——边界5 的"主页仅 docs 落地页"已随文件级分页退役。
 // 视图由路由派生（导航 intent 已按域映射路由），不落布局持久化。
 export const VIEW_MODE = Object.freeze({ PROJECT: 'project', DOCS: 'docs' })
 
@@ -31,16 +31,16 @@ export function viewModeForRoutePath(path) {
 }
 
 export function itemInView(itemId, viewMode) {
+  if (viewMode !== VIEW_MODE.DOCS) return true
   const type = typeForItem(itemId)
-  if (viewMode === VIEW_MODE.DOCS) return type === 'document' || type === 'document-home'
-  return type !== 'document-home'
+  return type === 'document' || type === 'document-home'
 }
 
 export function filterTabsForView(tabs, viewMode) {
-  // project 视图：仅滤掉文档主页（其余分页混排原样）
-  if (viewMode !== VIEW_MODE.DOCS) return tabs.filter(tab => tab.type !== 'document-home')
+  // project 视图：全部分页混排原样（模块级，无过滤）
+  if (viewMode !== VIEW_MODE.DOCS) return tabs
   const filtered = tabs.filter(tab => tab.type === 'document' || tab.type === 'document-home')
-  // 文档主页固定 docs 视图首页（投影层排序，不改布局顺序；sort 稳定）
+  // 文档模块固定 docs 视图首页（投影层排序，不改布局顺序；sort 稳定）
   const rank = tab => (tab.type === 'document-home' ? 0 : 1)
   return filtered.sort((a, b) => rank(a) - rank(b))
 }
@@ -217,7 +217,12 @@ export async function requestItemClose({ itemId, registry, store, reason } = {})
   }
 
   const adapter = registry?.resolveAdapter(itemId)
-  if (!adapter) return { status: 'adapter-missing' }
+  if (!adapter) {
+    // 残留 item（宿主域已退役，如边界6a 前的 document:*）：无 dirty 事实源
+    // 可守，直接摘布局引用让用户能关掉占位 tab，而不是卡成关不掉的死 tab
+    store.close(itemId)
+    return { status: 'closed' }
+  }
   const result = await adapter.requestClose(itemId, reason)
   if (result?.status === 'ready') {
     store.close(itemId)

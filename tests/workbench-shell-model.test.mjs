@@ -188,10 +188,12 @@ test('requestItemClose consults the dirty guard before closing a document', asyn
   const registry = createWorkbenchRegistry()
   const store = stubStore()
 
-  // adapter 未绑定 → adapter-missing，不动布局
-  assert.deepEqual(await requestItemClose({ itemId: docId, registry, store }), { status: 'adapter-missing' })
-  assert.deepEqual(store.calls, [])
+  // adapter 未绑定（残留 item，宿主域已退役）：无 dirty 事实源可守，
+  // 直接摘布局引用——不留关不掉的死 tab（边界6a）
+  assert.deepEqual(await requestItemClose({ itemId: docId, registry, store }), { status: 'closed' })
+  assert.deepEqual(store.calls, [['close', docId]])
 
+  store.calls.length = 0
   const seen = []
   // 资源型绑定：一个 document adapter 按 type 服务全部 document:* item
   registry.bindAdapter('document', {
@@ -588,19 +590,19 @@ test('视图助手：路由派生视图，docs 视图只含文档域 item', asyn
   assert.equal(viewModeForRoutePath('/main/home'), VIEW_MODE.PROJECT)
 
   const docId = documentItemId('D:/repo/README.md')
-  // project 视图：agent/chat/document 在视图内；文档主页只是 docs 落地页（边界5）
-  for (const itemId of ['agent:codehub', 'chat:simple', docId]) {
+  // project 视图：全部分页混排（模块级收敛 边界6a——document:home 是完整
+  // 文档模块，正常投影；边界5 的"主页仅 docs 落地页"随文件级分页退役）
+  for (const itemId of ['agent:codehub', 'chat:simple', docId, 'document:home']) {
     assert.equal(itemInView(itemId, VIEW_MODE.PROJECT), true)
   }
-  assert.equal(itemInView('document:home', VIEW_MODE.PROJECT), false)
   // docs 视图只含 document / document-home
   assert.equal(itemInView(docId, VIEW_MODE.DOCS), true)
   assert.equal(itemInView('document:home', VIEW_MODE.DOCS), true)
   assert.equal(itemInView('agent:codehub', VIEW_MODE.DOCS), false)
   assert.equal(itemInView('chat:simple', VIEW_MODE.DOCS), false)
 
-  // filterTabsForView：project 仅滤掉文档主页（其余混排原样）；docs 按 tab.type
-  // 过滤（agent cluster 全部滤掉），且文档主页固定首页（投影层排序，不改布局顺序）
+  // filterTabsForView：project 不过滤（混排原样）；docs 按 tab.type
+  // 过滤（agent cluster 全部滤掉），且文档模块固定首页（投影层排序，不改布局顺序）
   const tabs = [
     { kind: 'agent-project', type: 'agent' },
     { kind: 'agent-add', type: 'agent' },
@@ -608,9 +610,9 @@ test('视图助手：路由派生视图，docs 视图只含文档域 item', asyn
     { kind: 'item', type: 'document' },
     { kind: 'item', type: 'document-home' },
   ]
-  assert.deepEqual(filterTabsForView(tabs, VIEW_MODE.PROJECT).map(tab => tab.type), ['agent', 'agent', 'chat', 'document'])
+  assert.deepEqual(filterTabsForView(tabs, VIEW_MODE.PROJECT).map(tab => tab.type), ['agent', 'agent', 'chat', 'document', 'document-home'])
   assert.deepEqual(filterTabsForView(tabs, VIEW_MODE.DOCS).map(tab => tab.type), ['document-home', 'document'])
-  // 主页本在首位时顺序不变；多文档保持布局相对顺序（sort 稳定）
+  // 模块本在首位时顺序不变；多文档保持布局相对顺序（sort 稳定）
   const reordered = filterTabsForView([
     { kind: 'item', type: 'document', itemId: 'document:a' },
     { kind: 'item', type: 'document-home', itemId: 'document:home' },
@@ -623,15 +625,15 @@ test('视图助手：路由派生视图，docs 视图只含文档域 item', asyn
   assert.equal(groupHasViewItems(group, VIEW_MODE.PROJECT), true)
   assert.equal(groupHasViewItems(group, VIEW_MODE.DOCS), true)
   assert.equal(groupHasViewItems({ itemIds: ['agent:codehub', 'chat:simple'] }, VIEW_MODE.DOCS), false)
-  assert.equal(groupHasViewItems({ itemIds: ['document:home'] }, VIEW_MODE.PROJECT), false)
+  assert.equal(groupHasViewItems({ itemIds: ['document:home'] }, VIEW_MODE.PROJECT), true)
   assert.equal(groupHasViewItems(null, VIEW_MODE.DOCS), false)
   // 布局 active 被过滤 → 回落组内首个视图内 item；project 视图恒取布局 active
   assert.equal(effectiveActiveItemId(group, VIEW_MODE.DOCS), docId)
   assert.equal(effectiveActiveItemId(group, VIEW_MODE.PROJECT), 'agent:codehub')
-  // project 视图下布局 active 是文档主页（被过滤）→ 回落组内首个视图内 item
+  // project 视图下布局 active 是文档模块（模块级投影不过滤）→ 恒取布局 active
   assert.equal(
     effectiveActiveItemId({ itemIds: ['agent:codehub', 'document:home'], activeItemId: 'document:home' }, VIEW_MODE.PROJECT),
-    'agent:codehub',
+    'document:home',
   )
   assert.equal(effectiveActiveItemId({ itemIds: ['chat:simple'], activeItemId: 'chat:simple' }, VIEW_MODE.DOCS), null)
   assert.equal(effectiveActiveItemId(null, VIEW_MODE.DOCS), null)

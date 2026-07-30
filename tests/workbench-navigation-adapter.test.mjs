@@ -17,8 +17,8 @@ import {
 } from '../src/workbench/layoutModel.mjs'
 import { setWorkbenchNotifier } from '../src/workbench/workbenchNotices.mjs'
 
-function createHarness({ openDocumentResult = { ok: true, itemId: 'document:x' }, layout = null } = {}) {
-  const calls = { push: [], open: [], agentActivate: [], chatActivate: [], openDocument: [], notify: [] }
+function createHarness({ layout = null } = {}) {
+  const calls = { push: [], open: [], agentActivate: [], chatActivate: [], notify: [] }
   const router = {
     async push(route) { calls.push.push(route) },
   }
@@ -33,11 +33,7 @@ function createHarness({ openDocumentResult = { ok: true, itemId: 'document:x' }
       return null
     },
   }
-  const openDocument = async (payload, opts) => {
-    calls.openDocument.push({ payload, opts })
-    return openDocumentResult
-  }
-  const adapter = createWorkbenchNavigationAdapter({ router, store, registry, openDocument })
+  const adapter = createWorkbenchNavigationAdapter({ router, store, registry })
   setWorkbenchNotifier(reason => calls.notify.push(reason))
   return { adapter, calls }
 }
@@ -92,7 +88,7 @@ test('focus-chat：store.open chat + sessionId 经 chat adapter 激活', async (
   assert.deepEqual(calls.chatActivate, [{ chatTarget: { sessionId: 'chat-9' } }])
 })
 
-test('open-document legacy 占位 resourceId → document:home', async () => {
+test('open-document legacy 占位 resourceId → document:home 模块 tab', async () => {
   const { adapter, calls } = createHarness()
   const result = await adapter.dispatch(intent({
     type: 'open-document',
@@ -105,24 +101,31 @@ test('open-document legacy 占位 resourceId → document:home', async () => {
     item: { type: 'document-home', singleton: true },
     opts: { target: 'active' },
   }])
-  assert.deepEqual(calls.openDocument, [])
 })
 
-test('open-document 真实路径 → openDocument（文档域运行时），失败传播', async () => {
-  const ok = createHarness()
-  const okResult = await ok.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))
-  assert.equal(okResult.accepted, true)
-  assert.deepEqual(ok.calls.openDocument, [{ payload: { filePath: 'D:/repo/a.md' }, opts: { target: 'active' } }])
-
-  const failing = createHarness({ openDocumentResult: { ok: false, reason: 'identity-unavailable' } })
-  const failResult = await failing.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))
-  assert.equal(failResult.accepted, false)
-  assert.equal(failResult.reason, 'identity-unavailable')
+test('open-document 真实路径 → 聚焦 document:home 模块（边界6a：文件经 md-content 通道交付）', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))
+  assert.equal(result.accepted, true)
+  assert.deepEqual(calls.open, [{
+    itemId: DOCUMENT_HOME_ITEM_ID,
+    item: { type: 'document-home', singleton: true },
+    opts: { target: 'active' },
+  }])
+  // target=beside 透传（模块级拆分语义）
+  const beside = createHarness()
+  const besideResult = await beside.adapter.dispatch(intent({
+    type: 'open-document',
+    target: 'beside',
+    resourceId: 'D:/repo/a.md',
+  }))
+  assert.equal(besideResult.accepted, true)
+  assert.equal(beside.calls.open[0].opts.target, 'beside')
 })
 
 test('双视图（边界3）：真实文档打开原地留在当前视图，跳过冗余导航', async () => {
   function harnessAt(currentPath) {
-    const calls = { push: [], open: [], openDocument: [] }
+    const calls = { push: [], open: [] }
     const router = {
       currentRoute: { value: { path: currentPath, fullPath: currentPath } },
       async push(route) { calls.push.push(route) },
@@ -131,24 +134,20 @@ test('双视图（边界3）：真实文档打开原地留在当前视图，跳�
       getSnapshot() { return { layout: createDefaultLayout() } },
       open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
     }
-    const openDocument = async (payload, opts) => {
-      calls.openDocument.push({ payload, opts })
-      return { ok: true, itemId: 'document:x' }
-    }
-    return { adapter: createWorkbenchNavigationAdapter({ router, store, openDocument }), calls }
+    return { adapter: createWorkbenchNavigationAdapter({ router, store }), calls }
   }
 
-  // project 视图：分页嵌入——不跳路由，直接打开文档 tab
+  // project 视图：分页嵌入——不跳路由，直接聚焦文档模块 tab
   const project = harnessAt('/main/codeHub')
   assert.equal((await project.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))).accepted, true)
   assert.deepEqual(project.calls.push, [])
-  assert.equal(project.calls.openDocument.length, 1)
+  assert.equal(project.calls.open[0].itemId, DOCUMENT_HOME_ITEM_ID)
 
   // docs 视图：新开文档留在 docs 视图——不跳路由
   const docs = harnessAt('/main/mdViewer')
   assert.equal((await docs.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))).accepted, true)
   assert.deepEqual(docs.calls.push, [])
-  assert.equal(docs.calls.openDocument.length, 1)
+  assert.equal(docs.calls.open[0].itemId, DOCUMENT_HOME_ITEM_ID)
 
   // 非三元组路由（Home）：回落 project 视图
   const home = harnessAt('/main/home')
@@ -159,18 +158,6 @@ test('双视图（边界3）：真实文档打开原地留在当前视图，跳�
   const nav = harnessAt('/main/codeHub')
   assert.equal((await nav.adapter.dispatch(intent({ type: 'open-document', resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID }))).accepted, true)
   assert.deepEqual(nav.calls.push, [{ path: '/main/mdViewer' }])
-})
-
-test('openDocument 未注入 → adapter-missing', async () => {
-  const { adapter } = createHarness()
-  const bare = createWorkbenchNavigationAdapter({
-    router: { async push() {} },
-    store: { getSnapshot: () => ({ layout: createDefaultLayout() }), open() {} },
-  })
-  const result = await bare.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))
-  assert.equal(result.accepted, false)
-  assert.equal(result.reason, 'adapter-missing')
-  void adapter
 })
 
 test('达到 20 item 上限：singleton 打开被阻断并明确提示，不触达 store.open', async () => {
@@ -216,16 +203,7 @@ test('非法 intent 拒绝；router.push 失败不触达 store', async () => {
   assert.deepEqual(calls.open, [])
 })
 
-test('openDocument 抛错 / chat activate 抛错：dispatch 归一为 accepted:false，不 reject（R5）', async () => {
-  const throwingDoc = createWorkbenchNavigationAdapter({
-    router: { async push() {} },
-    store: { getSnapshot: () => ({ layout: createDefaultLayout() }), open() {} },
-    openDocument: async () => { throw new Error('ipc-dead') },
-  })
-  const docResult = await throwingDoc.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))
-  assert.equal(docResult.accepted, false)
-  assert.equal(docResult.reason, 'ipc-dead')
-
+test('chat activate 抛错：dispatch 归一为 accepted:false，不 reject（R5）', async () => {
   const throwingChat = createWorkbenchNavigationAdapter({
     router: { async push() {} },
     store: { getSnapshot: () => ({ layout: createDefaultLayout() }), open() {} },

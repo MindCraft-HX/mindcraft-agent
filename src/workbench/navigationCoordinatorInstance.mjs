@@ -4,7 +4,6 @@ import { createNavigationCoordinator } from './navigationCoordinator.mjs'
 import { isWorkbenchUiEnabled } from './workbenchFeatureFlag.mjs'
 import { getWorkbench } from './workbenchInstance.mjs'
 import { createWorkbenchNavigationAdapter } from './workbenchNavigationAdapter.mjs'
-import { getDocumentWorkbenchRuntime } from '@/documents/documentWorkbenchRuntime.mjs'
 
 /**
  * 生产导航协调器单例（设计 4.4：composition root 创建唯一 navigation
@@ -24,20 +23,7 @@ let singleton = null
 function resolveNavigationAdapter() {
   if (!isWorkbenchUiEnabled()) return createLegacyNavigationAdapter({ router })
   const { store, registry } = getWorkbench()
-  return createWorkbenchNavigationAdapter({
-    router,
-    store,
-    registry,
-    // 惰性解析：无 preload 桥（浏览器调试）时运行时装配抛错，转为 open 失败
-    // 而非阻断整个导航适配器创建
-    openDocument: (payload, opts) => {
-      try {
-        return getDocumentWorkbenchRuntime({ store, registry }).openFilePayload(payload, opts)
-      } catch (error) {
-        return { ok: false, reason: error?.message || 'document-runtime-unavailable' }
-      }
-    },
-  })
+  return createWorkbenchNavigationAdapter({ router, store, registry })
 }
 
 export function getNavigationCoordinator() {

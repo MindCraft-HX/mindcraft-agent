@@ -82,11 +82,6 @@ import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
 import { AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID, ITEM_TYPE } from '@/workbench/workbenchRegistry.mjs'
 import { setWorkbenchNotifier } from '@/workbench/workbenchNotices.mjs'
-import { getDocumentWorkbenchRuntime } from '@/documents/documentWorkbenchRuntime.mjs'
-// 文档域 chrome 变量级联（边界5：唯一事实源 docTheme.css，与 legacy 同一套；
-// 脚本侧导入确保打包提升——只命中 .wb-document-surface/.wb-document-home，
-// legacy .doc-viewer 有 scoped 版本且值相同，不受影响）
-import '@/documents/docTheme.css'
 import {
   ADAPTER_RUNTIME_INJECT_KEY,
   PARKING_ANCHOR_ID,
@@ -180,13 +175,6 @@ onMounted(async () => {
     const key = reason === 'documents-limit' ? 'workbench.documentsLimit' : 'workbench.itemsLimit'
     ElMessage.warning(i18n.global.t(key))
   })
-  // 文档域运行时（P3-5d）：绑定 typed adapter + 注册 IPC/退出 participant，
-  // 布局恢复出的 document tab 在 surface 懒挂载前就可被关闭（dirty guard 可用）
-  try {
-    getDocumentWorkbenchRuntime({ store, registry })
-  } catch (error) {
-    console.warn('[workbench] document runtime unavailable:', error?.message || error)
-  }
   refreshAdapterSubscriptions()
 })
 
@@ -220,11 +208,12 @@ onBeforeUnmount(() => {
 const adapterSnapshots = shallowRef({})
 const adapterSubscriptions = new Map() // 订阅键 -> unsubscribe
 
-// singleton item 按 itemId 解析；document 域按类型绑定（一个 adapter 服务全部 document:*）
+// singleton item 按 itemId 解析（模块级分页，边界6a：文档模块 adapter 由
+// DocumentHomeSurface 内嵌的 mdViewer 经 createWorkbenchAdapter 绑定）
 const ADAPTER_SUBSCRIPTION_SOURCES = Object.freeze([
   { key: AGENT_ITEM_ID, resolve: registry => registry.resolveAdapter(AGENT_ITEM_ID) },
   { key: CHAT_ITEM_ID, resolve: registry => registry.resolveAdapter(CHAT_ITEM_ID) },
-  { key: ITEM_TYPE.DOCUMENT, resolve: registry => registry.resolveTypedAdapter(ITEM_TYPE.DOCUMENT) },
+  { key: DOCUMENT_HOME_ITEM_ID, resolve: registry => registry.resolveAdapter(DOCUMENT_HOME_ITEM_ID) },
 ])
 
 function refreshAdapterSubscriptions() {

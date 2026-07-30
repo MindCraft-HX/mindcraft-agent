@@ -30,19 +30,19 @@
         </button>
       </div>
       <div class="doc-toolbar-right" v-if="currentTab">
-        <!-- 向右拆分（设计 126，仅 Workbench external 呈现）：当前上下文文档
-             在 primary/secondary 之间移动，secondary 腾空自动 merge -->
+        <!-- 向右拆分（模块级，边界6a）：文档模块整体在 primary/secondary
+             之间移动，secondary 腾空自动 merge；宿主下发 splitTarget 时出现 -->
         <button
-          v-if="tabPresentation === 'external' && splitTarget"
+          v-if="splitTarget"
           class="toolbar-btn toolbar-btn-split"
           @click="emit('split-right')"
         >
           {{ $t(splitTarget === 'left' ? 'doc.mergeLeft' : 'doc.splitRight') }}
         </button>
-        <!-- 全屏 ⇄ 返回分页（双视图切换，仅 Workbench external 呈现）：
+        <!-- 全屏 ⇄ 返回分页（双视图切换；宿主下发 fullscreenTarget 时出现）：
              project 视图 → 切 docs 全屏文档模式；docs 视图 → 返回分页混排 -->
         <button
-          v-if="tabPresentation === 'external' && fullscreenTarget"
+          v-if="fullscreenTarget"
           class="toolbar-btn toolbar-btn-fullscreen"
           @click="emit('fullscreen')"
         >
@@ -135,13 +135,13 @@ const props = defineProps({
   editState: { type: Object, default: undefined },
   // 当前 tab 的编辑模式（defaultEditMode 回落后的值），用于分段高亮
   editMode: { type: String, default: '' },
-  // internal（legacy mdViewer）：工具栏 + 内部 tab 条；
-  // external（Workbench 宿主）：只留工具栏，tab 条由组合 strip 承担
+  // internal（legacy mdViewer / 模块嵌入）：工具栏 + 内部 tab 条；
+  // external（已随文件级 surface 退役）：只留工具栏，tab 条由组合 strip 承担
   tabPresentation: { type: String, default: 'internal' },
-  // 拆分方向（仅 external）：'right'=当前文档在 primary（按钮=向右拆分），
-  // 'left'=已在 secondary（按钮=移回左侧）；'' = 无上下文文档，按钮隐藏
+  // 拆分方向（模块级，边界6a）：'right'=文档模块在 primary（按钮=向右拆分），
+  // 'left'=已在 secondary（按钮=移回左侧）；'' = 按钮隐藏
   splitTarget: { type: String, default: '' },
-  // 全屏方向（仅 external）：'docs'=当前在分页混排（按钮=全屏），
+  // 全屏方向：'docs'=当前在分页混排（按钮=全屏），
   // 'project'=已在 docs 全屏（按钮=返回分页）；'' = 按钮隐藏
   fullscreenTarget: { type: String, default: '' },
 })

@@ -14,10 +14,14 @@
       :current-tab="currentTab"
       :edit-state="editStates[activeTabId]"
       :edit-mode="getCurrentEditMode(activeTabId)"
+      :split-target="splitTarget"
+      :fullscreen-target="fullscreenTarget"
       @update:active-tab-id="activeTabId = $event"
       @open-file="openFile"
       @save="saveCurrentTab"
       @set-mode="setEditMode(activeTabId, $event)"
+      @split-right="emit('split-right')"
+      @fullscreen="emit('fullscreen')"
       @close-tab="removeTab"
       @close-tabs="closeTabs"
       @reorder="reorderTabs"
@@ -49,6 +53,21 @@
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 
 defineOptions({ name: 'mdViewer' })
+
+// 模块级嵌入（边界6a）：作为 Workbench document:home 模块宿主挂载时，
+// 宿主经 props 下发 surfaceState 与拆分/全屏能力；legacy 路由页模式
+// （flag 关）下 props 取默认值，行为逐字节保留。
+const props = defineProps({
+  // 显式激活协议（设计 3.3）：{ visible, active, groupId }；提供时文档级
+  // 快捷键（Ctrl+S/Ctrl+Tab）仅 active 生效（隐藏/驻车 surface 不抢快捷键）
+  surfaceState: { type: Object, default: null },
+  // 拆分方向（模块级）：'right'=模块在 primary（按钮=向右拆分），
+  // 'left'=已在 secondary（按钮=移回左侧）；'' = 按钮隐藏（legacy 默认）
+  splitTarget: { type: String, default: '' },
+  // 全屏方向：'docs'=分页混排（按钮=全屏），'project'=docs 全屏（按钮=返回分页）
+  fullscreenTarget: { type: String, default: '' },
+})
+const emit = defineEmits(['split-right', 'fullscreen'])
 import { i18n } from '@/i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DocumentHome from '@/documents/DocumentHome.vue'
@@ -203,8 +222,13 @@ async function closeTabs(tabIds) {
 // Ctrl+Tab / Ctrl+Shift+Tab 切换文档标签页（文档级事件监听）
 // .doc-viewer div 没有 tabindex 无法获得焦点，键盘事件收不到
 const _isDocActive = ref(false)
+// 嵌入模式（surfaceState 提供）以宿主下发的 active 为准；legacy keep-alive
+// 路由页沿用 onActivated/onDeactivated 维护的 _isDocActive
+const docKeysActive = computed(() =>
+  props.surfaceState ? Boolean(props.surfaceState.active) : _isDocActive.value,
+)
 function onDocGlobalKeydown(e) {
-  if (!_isDocActive.value) return
+  if (!docKeysActive.value) return
 
     // Ctrl+S / Cmd+S 保存
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === 's') {

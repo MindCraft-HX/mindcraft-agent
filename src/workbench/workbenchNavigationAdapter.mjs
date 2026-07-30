@@ -10,11 +10,12 @@
  *   agent adapter.activate 激活项目 tab
  * - focus-chat → store.open(chat:simple) + chatTarget.sessionId 经 chat
  *   adapter.activate 选中会话
- * - open-document 'legacy://document-viewer' → store.open(document:home)
- * - open-document 真实路径 → 注入的 openDocument（文档域运行时
- *   openFilePayload：describe → controller.open → store.open）
+ * - open-document（占位与真实路径同一语义，模块级收敛 边界6a）→
+ *   store.open(document:home) 聚焦文档模块 tab；文件内容经 main 的
+ *   md-content 通道送达嵌入的 mdViewer 模块（与 legacy 相同交付通道），
+ *   导航层不再经手文件
  *
- * 纯工厂（router/store/registry/openDocument 全部注入），node 可测。
+ * 纯工厂（router/store/registry 全部注入），node 可测。
  */
 
 import { LEGACY_DOCUMENT_HOME_RESOURCE_ID, normalizeWorkbenchIntent, resolveIntentRoute } from './navigationIntent.mjs'
@@ -40,7 +41,7 @@ function openTarget(intent) {
   return intent.target === 'beside' ? 'beside' : 'active'
 }
 
-export function createWorkbenchNavigationAdapter({ router, store, registry, openDocument } = {}) {
+export function createWorkbenchNavigationAdapter({ router, store, registry } = {}) {
   if (!router || typeof router.push !== 'function') throw new Error('router.push is required')
   if (!store || typeof store.open !== 'function') throw new Error('store.open is required')
 
@@ -107,22 +108,17 @@ export function createWorkbenchNavigationAdapter({ router, store, registry, open
           return { accepted: true, requestId: intent.requestId, intent }
         }
 
-        // open-document
-        if (intent.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID) {
+        // open-document（模块级收敛 边界6a）：占位入口与真实路径同一语义——
+        // 聚焦 document:home 模块 tab。真实文件的打开由嵌入的 mdViewer 模块
+        // 经 main 的 md-content 通道完成（legacy 交付通道），导航层不经手。
+        if (intent.type === 'open-document') {
           const homeBlocked = openSingleton(DOCUMENT_HOME_ITEM_ID, intent)
           if (homeBlocked) {
             return { accepted: false, requestId: intent.requestId, reason: homeBlocked }
           }
           return { accepted: true, requestId: intent.requestId, intent }
         }
-        if (typeof openDocument !== 'function') {
-          return { accepted: false, requestId: intent.requestId, reason: 'adapter-missing' }
-        }
-        const result = await openDocument({ filePath: intent.resourceId }, { target: openTarget(intent) })
-        if (!result?.ok) {
-          return { accepted: false, requestId: intent.requestId, reason: result?.reason || 'open-failed' }
-        }
-        return { accepted: true, requestId: intent.requestId, intent }
+        return { accepted: false, requestId: intent.requestId, reason: 'unsupported-intent' }
       } catch (error) {
         return { accepted: false, requestId: intent.requestId, reason: error?.message || 'dispatch-failed' }
       }

@@ -23,8 +23,8 @@
 /**
  * WorkbenchItemHost — 单个 item 的稳定宿主。
  *
- * 内容组件按类型映射 CONTENT_COMPONENTS：agent/chat/document-home/document
- * 全部为真实宿主（P3-5b/c/d）；未知类型回落 WorkbenchItemPlaceholder。
+ * 内容组件按类型映射 CONTENT_COMPONENTS：agent/chat/document-home 全部
+ * 为真实宿主（模块级分页，边界6a）；未知类型回落 WorkbenchItemPlaceholder。
  *
  * surfaceState 经 props 传给内容组件，同时 provide 给深层后代
  * （SURFACE_STATE_INJECT_KEY），供快捷键/焦点治理使用（设计 3.3）。
@@ -33,7 +33,6 @@ import { computed, provide, toRef } from 'vue'
 import AgentSurface from './AgentSurface.vue'
 import ChatSurface from './ChatSurface.vue'
 import DocumentHomeSurface from './DocumentHomeSurface.vue'
-import DocumentItemSurface from './DocumentItemSurface.vue'
 import WorkbenchItemPlaceholder from './WorkbenchItemPlaceholder.vue'
 import { typeForItem } from '@/workbench/workbenchRegistry.mjs'
 import { SURFACE_STATE_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
@@ -48,12 +47,12 @@ const props = defineProps({
 
 const itemType = computed(() => typeForItem(props.itemId) || 'unknown')
 
-// 按类型的内容组件映射：四类 item 全部为真实宿主（P3-5b/c/d 已落地）
+// 按类型的内容组件映射（模块级分页，边界6a）：document:home = 完整 mdViewer
+// 模块嵌入；文件级 document:* item 体系已删除，残留的未知类型回落占位
 const CONTENT_COMPONENTS = {
   agent: AgentSurface,
   chat: ChatSurface,
   'document-home': DocumentHomeSurface,
-  document: DocumentItemSurface,
 }
 const contentComponent = computed(() => CONTENT_COMPONENTS[itemType.value] || WorkbenchItemPlaceholder)
 

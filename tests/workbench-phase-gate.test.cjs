@@ -53,31 +53,35 @@ test('business views mount only inside flag-gated item hosts, never in Main.vue'
   assert.match(itemHost, /chat: ChatSurface/)
 })
 
-test('document domain is hosted by real surfaces with a typed adapter (P3-5d)', () => {
+test('document module is the whole legacy mdViewer embedded as document:home (P3-5d/边界6a)', () => {
   const itemHost = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchItemHost.vue'), 'utf8')
-  // document-home / document 均为真实宿主，占位映射清零
+  // document-home 为真实宿主；文件级 document:* 映射已随模块级收敛删除
   assert.match(itemHost, /'document-home': DocumentHomeSurface/)
-  assert.match(itemHost, /document: DocumentItemSurface/)
+  assert.doesNotMatch(itemHost, /DocumentItemSurface/)
 
-  // document:home：DocumentHome 以 external 呈现（隐藏内部 tab 条，单层 tab 红线）
+  // document:home 模块宿主：完整 legacy mdViewer 整页嵌入（内部文件 tab 条
+  // 保留——模块是原完整模块的嵌入，strip 只有模块 tab），adapter 按
+  // singleton itemId 绑定（与 AgentSurface/ChatSurface 同一接线模式）
   const homeSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
-  assert.match(homeSurface, /import DocumentHome from '@\/documents\/DocumentHome\.vue'/)
-  assert.match(homeSurface, /tab-presentation="external"/)
-  const documentHome = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
-  assert.match(documentHome, /tabPresentation !== 'external' && tabs\.length/)
+  assert.match(homeSurface, /import MdViewer from '@\/components\/mdViewer\/index\.vue'/)
+  assert.match(homeSurface, /createWorkbenchAdapter/)
+  assert.match(homeSurface, /bindAdapter\(DOCUMENT_HOME_ITEM_ID/)
+  assert.doesNotMatch(homeSurface, /getDocumentWorkbenchRuntime/)
 
-  // document:*：DocumentItemView 纯视图复用，状态全部经运行时投影
-  const itemSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentItemSurface.vue'), 'utf8')
-  assert.match(itemSurface, /import DocumentItemView from '@\/documents\/DocumentItemView\.vue'/)
-  assert.match(itemSurface, /getDocumentWorkbenchRuntime/)
+  // mdViewer 自持文档域全部职责（controller/dirty guard/外部变更/退出保护），
+  // 并对宿主暴露 workbench adapter
+  const mdViewer = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
+  assert.match(mdViewer, /createDocumentController/)
+  assert.match(mdViewer, /createDocumentWorkbenchAdapter/)
+  assert.match(mdViewer, /defineExpose\(\{ createWorkbenchAdapter \}\)/)
 
-  // 运行时：controller 唯一事实源 + typed adapter 绑定（按类型 'document'）
-  const runtime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
-  assert.match(runtime, /createDocumentController/)
-  assert.match(runtime, /createDocumentWorkbenchAdapter/)
-  assert.match(runtime, /bindAdapter\(ITEM_TYPE\.DOCUMENT/)
-  // shell 装配 typed adapter 订阅（document 域快照进组合 strip 投影）
-  assert.match(shell, /resolveTypedAdapter\(ITEM_TYPE\.DOCUMENT\)/)
+  // 文件级投影层已删除（模块级收敛 边界6a）
+  assert.ok(!fs.existsSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs')))
+  assert.ok(!fs.existsSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntimeModel.mjs')))
+  assert.ok(!fs.existsSync(path.join(root, 'src', 'components', 'workbench', 'DocumentItemSurface.vue')))
+  // shell 订阅 document:home 的 singleton adapter（不再是 typed document adapter）
+  assert.match(shell, /resolveAdapter\(DOCUMENT_HOME_ITEM_ID\)/)
+  assert.doesNotMatch(shell, /resolveTypedAdapter\(ITEM_TYPE\.DOCUMENT\)/)
 })
 
 test('navigation coordinator switches to the workbench adapter behind the flag (P3-6a)', () => {
@@ -94,15 +98,15 @@ test('navigation coordinator switches to the workbench adapter behind the flag (
   assert.doesNotMatch(adapter, /import\s+.*(?:CodeHub|mdViewer|ChatView|DocumentItemView)/)
 })
 
-test('openDocTabs one-shot migration is wired into the document runtime (P3-6b)', () => {
-  const runtime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
-  assert.match(runtime, /selectOpenDocTabsForMigration/)
-  assert.match(runtime, /migrationMarkerPayload/)
-  const migration = fs.readFileSync(path.join(root, 'src', 'documents', 'documentTabsMigration.mjs'), 'utf8')
-  assert.match(migration, /migratedTo:\s*WORKBENCH_MIGRATION_MARKER/)
-  // 旧写路径保留至 flag 移除边界：mdViewer 的 openDocTabs 读写不被动
+test('openDocTabs stays owned by the embedded mdViewer module (P3-6b superseded by 边界6a)', () => {
+  // openDocTabs→items 一次性迁移随文件级分页退役：模块级收敛后文档模块
+  // 内部的文件 tab 由 legacy mdViewer 的 openDocTabs 持久化自持（唯一 owner），
+  // 不再需要迁移层
+  assert.ok(!fs.existsSync(path.join(root, 'src', 'documents', 'documentTabsMigration.mjs')))
   const mdViewer = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
   assert.match(mdViewer, /DOC_TABS_STORE_KEY = 'openDocTabs'/)
+  assert.match(mdViewer, /restoreDocTabs/)
+  assert.match(mdViewer, /persistDocTabs/)
 })
 
 test('shortcut/focus governance keeps hidden surfaces passive (P3-6c)', () => {
@@ -121,9 +125,10 @@ test('shortcut/focus governance keeps hidden surfaces passive (P3-6c)', () => {
   assert.match(shell, /activateGroupCommand/)
   assert.match(shell, /@pointerdown\.capture="onGroupPointerDown\(PRIMARY_GROUP_ID\)"/)
   assert.match(shell, /@pointerdown\.capture="onGroupPointerDown\(SECONDARY_GROUP_ID\)"/)
-  // 文档 surface 的 Ctrl+S 仅 active 生效
-  const itemSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentItemSurface.vue'), 'utf8')
-  assert.match(itemSurface, /if \(!props\.surfaceState\.active\) return/)
+  // 文档模块的 Ctrl+S/Ctrl+Tab 仅 active 生效（嵌入模式经 surfaceState 显式
+  // 激活协议门控，驻车/隐藏 surface 不抢快捷键——设计 3.3）
+  const mdViewer = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
+  assert.match(mdViewer, /props\.surfaceState \? Boolean\(props\.surfaceState\.active\) : _isDocActive\.value/)
 })
 
 test('agent cluster drag reorder delegates to the CodeHub adapter (P3-6d)', () => {
@@ -187,13 +192,10 @@ test('item caps are enforced with an explicit user notice (P3-7c)', () => {
   const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
   assert.match(layoutModel, /export function openItemBlockReason\(/)
   assert.match(layoutModel, /if \(openItemBlockReason\(layout, itemId, item\)\) return normalizeLayout\(layout\)/)
-  // 两条打开路径都先预检再写 store；超限经 notifier 明确提示
+  // 打开路径先预检再写 store；超限经 notifier 明确提示
   const navAdapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
   assert.match(navAdapter, /openItemBlockReason\(store\.getSnapshot\(\)\.layout/)
   assert.match(navAdapter, /notifyWorkbenchLimit\(blockReason\)/)
-  const docRuntime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
-  assert.match(docRuntime, /openItemBlockReason\(\s*store\.getSnapshot\(\)\.layout/)
-  assert.match(docRuntime, /notifyWorkbenchLimit\(blockReason\)/)
   // notifier 由 shell 注册 ElMessage 实现（i18n 文案），卸载时清理；未注册降级 warn 不静默
   assert.match(shell, /setWorkbenchNotifier\(reason =>/)
   assert.match(shell, /reason === 'documents-limit' \? 'workbench\.documentsLimit' : 'workbench\.itemsLimit'/)
@@ -220,41 +222,20 @@ test('Ctrl+W routes by the active combined-tab kind (P3-7d)', () => {
   assert.match(model, /groupId === parkedGroupId \|\| !layout\.groups\?\.some/)
 })
 
-test('document open/migration paths cannot silently lose intents (R3)', () => {
-  const docRuntime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
-  // booting 期间 dispatch 静默丢弃：openFilePayload 与 migrateOpenDocTabs 都先等 boot
-  const bootWaits = docRuntime.match(/if \(typeof store\.boot === 'function'\) await store\.boot\(\)/g) || []
-  assert.equal(bootWaits.length, 2, 'openFilePayload 与 migrateOpenDocTabs 都必须先 await store.boot()')
-  // openFilePayload：store.open 后落位校验；未落位回收孤儿文档 + 明确提示（TOCTOU）
-  assert.match(docRuntime, /store\.open\(itemId, descriptor, \{ target \}\)/)
-  assert.match(docRuntime, /if \(!store\.getSnapshot\(\)\.layout\.items\[itemId\]\)/)
-  assert.match(docRuntime, /await controller\.requestClose\(resourceId, \{ decideDirty: \(\) => 'discard' \}\)/)
-  // migrateOpenDocTabs：逐 tab 上限预检 + 超限明确提示（legacy 50 tab > 16/20 上限）
-  const migration = docRuntime.slice(docRuntime.indexOf('async function migrateOpenDocTabs'))
-  assert.match(migration, /openItemBlockReason\(/)
-  assert.match(migration, /notifyWorkbenchLimit\(blockReason\)/)
-  assert.match(migration, /break/)
+test('document open path cannot silently lose intents (R3)', () => {
+  // 模块级收敛（边界6a）：open-document intent 聚焦 document:home 模块 tab，
+  // 真实文件经 main 的 md-content 通道送达嵌入的 mdViewer（legacy 交付通道）。
+  // booting 期间 dispatch 静默丢弃：adapter 先等 boot 再碰布局
+  const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
+  assert.match(adapter, /if \(typeof store\.boot === 'function'\) await store\.boot\(\)/)
+  // mdViewer 的 payload 队列保序 + pending 队列在挂载时 drain（不丢文件）
+  const mdViewer = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
+  assert.match(mdViewer, /window\.electronAPI\?\.onMdContent\?\.\(enqueuePayload\)/)
+  assert.match(mdViewer, /await drainPendingPayloads\(\)/)
   // store：并发 boot 共享同一次 load
   const store = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchStore.mjs'), 'utf8')
   assert.match(store, /bootPromise/)
   assert.match(store, /if \(!bootPromise\)/)
-})
-
-test('openDocTabs migration barrier lives in a dedicated setting (R4)', () => {
-  // 屏障在独立 setting（workbenchMigrations）：legacy persistDocTabs 覆写
-  // openDocTabs（serializeDocTabs 丢弃未知字段）也摧毁不了它，不会复活迁移
-  const migration = fs.readFileSync(path.join(root, 'src', 'documents', 'documentTabsMigration.mjs'), 'utf8')
-  assert.match(migration, /MIGRATION_STATE_SETTING_KEY = 'workbenchMigrations'/)
-  assert.match(migration, /export function isOpenDocTabsMigrationDone\(/)
-  assert.match(migration, /export function needsMigrationBarrierBackfill\(/)
-  const docRuntime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
-  // 运行时读写独立屏障 + 旧方案标记回填 + 选择函数带屏障入参
-  const reads = docRuntime.match(/getSetting\?\.\(MIGRATION_STATE_SETTING_KEY\)/g) || []
-  assert.ok(reads.length >= 1)
-  const writes = docRuntime.match(/setSetting\?\.\(MIGRATION_STATE_SETTING_KEY, migrationStatePayload\(migrationState\)\)/g) || []
-  assert.equal(writes.length, 2, '回填与迁移完成两处都必须写独立屏障')
-  assert.match(docRuntime, /needsMigrationBarrierBackfill\(raw, migrationState\)/)
-  assert.match(docRuntime, /selectOpenDocTabsForMigration\(raw, migrationState\)/)
 })
 
 test('item host Teleport defers target resolution past initial mount', () => {
@@ -300,28 +281,16 @@ test('navigation dispatch never rejects and waits for store boot (R5)', () => {
   assert.match(adapter, /catch \(error\) \{\s*return \{ accepted: false, requestId: intent\.requestId, reason: error\?\.message \|\| 'dispatch-failed' \}/)
 })
 
-test('restored/migrated documents describe by real filePath and failures surface (F1)', () => {
-  const docRuntime = fs.readFileSync(path.join(root, 'src', 'documents', 'documentWorkbenchRuntime.mjs'), 'utf8')
-  // canonical key 带 file: 前缀且 case-fold——不能当路径 describe。
-  // 打开/迁移/恢复三条路径的 descriptor 都必须带真实 filePath。
-  assert.match(docRuntime, /const descriptor = \{ type: ITEM_TYPE\.DOCUMENT, resourceId, filePath: identity\.filePath \}/)
-  assert.match(docRuntime, /filePath: identity\.filePath,\s*\n\s*\}/)
-  // ensureItemOpen：用布局里的真实路径 describe（旧布局剥 scheme 回落）
-  assert.match(docRuntime, /store\.getSnapshot\(\)\.layout\.items\[itemId\]\?\.filePath/)
-  assert.match(docRuntime, /replace\(\/\^file:\/, ''\)/)
-  // error 状态允许重试（不早退）
-  assert.match(docRuntime, /existing && existing\.status !== 'error'/)
-  // 失败不再被 upsert 条目吞掉：opened.ok 为准
-  assert.match(docRuntime, /if \(!opened\?\.ok && !document\?\.baseText\) throw/)
-  // 布局 schema 白名单 filePath
+test('document load failures surface with a retry affordance (F1)', () => {
+  // 模块级收敛（边界6a）：文档打开/恢复全部回到 legacy mdViewer 通道
+  // （payload 恒带真实 filePath describe；openDocTabs 持久化真实路径）。
+  // 布局 schema 白名单 filePath（历史 document:* item 的字段，向后兼容保留）
   const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
   assert.match(layoutModel, /if \(typeof raw\.filePath === 'string' && raw\.filePath\.length <= 1024\) item\.filePath = raw\.filePath/)
   // 加载失败不再渲染成空 "0 lines 0 B"：错误卡 + 重试入口
   const itemView = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentItemView.vue'), 'utf8')
   assert.match(itemView, /v-else-if="tab\.isLoadError"/)
   assert.match(itemView, /@click="emit\('retry'\)"/)
-  const itemSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentItemSurface.vue'), 'utf8')
-  assert.match(itemSurface, /@retry="void runtime\.ensureItemOpen\(itemId\)"/)
   const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
   const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
   assert.match(zh, /"loadFailed": "文档加载失败"/)
@@ -436,30 +405,29 @@ test('document open stays in the current view and the sidebar shows a pending ba
   assert.match(codehub, /const codehubHasPending = inject\('codehubHasPending', null\)/)
   assert.match(codehub, /unifiedTabs\.value\.some\(t => t\.hasPendingTool\)/)
 })
-test('split-right button moves the context document between groups (P4-4)', () => {
-  // 向右拆分（边界4，设计 126）：文档工具栏按钮作用于"当前上下文文档"
-  // （最近 active 的 document:* item），primary→secondary 为拆分、
-  // secondary→primary 为移回；moveItem 复用，不变式由纯命令前置校验兜底
+test('split-right button moves the document module between groups (P4-4/边界6a)', () => {
+  // 向右拆分（模块级，边界6 决策③）：文档模块（document:home）整体在
+  // primary/secondary 之间移动，无文件级并排；moveItem 复用，不变式由纯命令兜底
   const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
   assert.match(model, /export function splitItemCommand\(\{ itemId, store, layout \} = \{\}\)/)
   assert.match(model, /const targetGroupId = source\.id === PRIMARY_GROUP_ID \? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID/)
   assert.match(model, /return moveTabCommand\(\{ tab: \{ kind: 'item', itemId \}, targetGroupId, store, layout \}\)/)
 
-  // 工具栏按钮只在 external 呈现（Workbench 宿主）且有上下文文档时出现；
-  // legacy mdViewer（internal 呈现）不受影响——splitTarget 默认 '' 门控
+  // 工具栏按钮由宿主下发 splitTarget 门控（不再绑 external 呈现——模块嵌入
+  // 后 internal 呈现的工具栏也可携带模块级拆分入口）
   const home = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
   assert.match(home, /splitTarget: \{ type: String, default: '' \}/)
   assert.match(home, /'split-right',/)
-  assert.match(home, /v-if="tabPresentation === 'external' && splitTarget"/)
+  assert.match(home, /v-if="splitTarget"/)
   assert.match(home, /@click="emit\('split-right'\)"/)
   assert.match(home, /\$t\(splitTarget === 'left' \? 'doc\.mergeLeft' : 'doc\.splitRight'\)/)
 
-  // 宿主接线：方向跟随上下文文档所在 group，点击走纯命令（store 不持文档态）
+  // 宿主接线：方向跟随文档模块所在 group，点击走纯命令作用于 document:home
   const surface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
   assert.match(surface, /import \{ splitItemCommand \} from '@\/workbench\/workbenchShellModel\.mjs'/)
-  assert.match(surface, /const splitTarget = computed\(\(\) => \{/)
+  assert.match(surface, /candidate\.itemIds\.includes\(DOCUMENT_HOME_ITEM_ID\)/)
   assert.match(surface, /return group\.id === PRIMARY_GROUP_ID \? 'right' : 'left'/)
-  assert.match(surface, /splitItemCommand\(\{ itemId, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
+  assert.match(surface, /splitItemCommand\(\{ itemId: DOCUMENT_HOME_ITEM_ID, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
   assert.match(surface, /:split-target="splitTarget"/)
   assert.match(surface, /@split-right="onSplitRight"/)
 
@@ -471,48 +439,39 @@ test('split-right button moves the context document between groups (P4-4)', () =
   assert.match(en, /"splitRight": "Split Right"/)
   assert.match(en, /"mergeLeft": "Move to Left"/)
 })
-test('document chrome follows each document; doc home is docs-view landing only (P4-5)', () => {
-  // 边界5（真机验收反馈）：①文档工具栏跟随每个文档 surface（看文档时
-  // 保存/拆分/全屏按钮可见）②--doc-* 主题级联在 workbench 宿主层补齐
-  // ③strip 横向滚动 ④文档主页只是 docs 落地页（project 视图不投影）
+test('document module keeps its own chrome; strip scrolls horizontally (P4-5/边界6a)', () => {
+  // 模块级收敛（边界6a）：文档 chrome（工具栏 + 内部文件 tab 条）内聚在
+  // 嵌入的 mdViewer 模块自身——不再有"chrome 跟随文件级 surface"的双层
+  // 工具栏（边界5 的文件级方案随文件级分页退役）
   const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
-  assert.match(model, /return type !== 'document-home'/)
-  assert.match(model, /if \(viewMode !== VIEW_MODE\.DOCS\) return tabs\.filter\(tab => tab\.type !== 'document-home'\)/)
+  // project 视图不再过滤 document:home（模块分页混排）
+  assert.match(model, /if \(viewMode !== VIEW_MODE\.DOCS\) return true/)
 
   // strip：竖向滚轮映射横向滚动（同 legacy onTabsWheel 口径）
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
   assert.match(tabs, /ref="tabsScrollRef" class="wb-tabs-scroll" @wheel="onTabsWheel"/)
   assert.match(tabs, /el\.scrollLeft \+= event\.deltaY/)
 
-  // 主题级联：唯一事实源 docTheme.css，legacy scoped 导入 + workbench 脚本侧导入
+  // 主题级联：唯一事实源 docTheme.css，mdViewer scoped 导入即覆盖模块全域
   const theme = fs.readFileSync(path.join(root, 'src', 'documents', 'docTheme.css'), 'utf8')
-  assert.match(theme, /\.doc-viewer,\n\.wb-document-surface,\n\.wb-document-home \{/)
   assert.match(theme, /--doc-code-surface-bg: var\(--cc-bg-code-deep, #111827\)/)
-  const legacy = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
-  assert.match(legacy, /@import '@\/documents\/docTheme\.css';/)
-  assert.doesNotMatch(legacy, /--doc-code-surface-bg: var\(--cc-bg-code-deep.*\n\s+--doc-code-surface-text/) // 变量块已抽走
-  assert.match(shell, /import '@\/documents\/docTheme\.css'/)
+  const mdViewer = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
+  assert.match(mdViewer, /@import '@\/documents\/docTheme\.css';/)
+  assert.doesNotMatch(mdViewer, /--doc-code-surface-bg: var\(--cc-bg-code-deep.*\n\s+--doc-code-surface-text/) // 变量块已抽走
 
-  // DocumentHome：全屏按钮（external 门控 + 方向感知文案 + emit）
+  // 全屏按钮：宿主下发 fullscreenTarget 门控 + 方向感知文案（6b 随双视图退役）
   const home = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
   assert.match(home, /fullscreenTarget: \{ type: String, default: '' \}/)
   assert.match(home, /'fullscreen',/)
-  assert.match(home, /v-if="tabPresentation === 'external' && fullscreenTarget"/)
+  assert.match(home, /v-if="fullscreenTarget"/)
   assert.match(home, /\$t\(fullscreenTarget === 'project' \? 'doc\.backToProject' : 'doc\.fullscreen'\)/)
 
-  // 文档工具栏跟随文档：DocumentItemSurface 挂 external 工具栏，拆分/保存/
-  // 模式作用于自身 itemId；全屏=双视图路由切换（与侧栏导航同级直推）
-  const surface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentItemSurface.vue'), 'utf8')
-  assert.match(surface, /import DocumentHome from '@\/documents\/DocumentHome\.vue'/)
-  assert.match(surface, /tab-presentation="external"/)
+  // 宿主接线：mdViewer 接收 surfaceState/split/fullscreen props 并透传 chrome
+  const surface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
+  assert.match(surface, /:surface-state="moduleSurfaceState"/)
   assert.match(surface, /:fullscreen-target="fullscreenTarget"/)
-  assert.match(surface, /splitItemCommand\(\{ itemId: props\.itemId, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
-  assert.match(surface, /router\.push\(inDocsView\.value \? '\/main\/codeHub' : '\/main\/mdViewer'\)/)
-
-  // 文档主页：空态给出打开入口 + 全屏按钮接线（主页仅 docs 视图可见）
-  const homeSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
-  assert.match(homeSurface, /@click="runtime\.openFilesViaPicker"/)
-  assert.match(homeSurface, /:fullscreen-target="fullscreenTarget"/)
+  assert.match(surface, /@fullscreen="onFullscreen"/)
+  assert.match(mdViewer, /const emit = defineEmits\(\['split-right', 'fullscreen'\]\)/)
 
   // i18n 双语 key
   const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
