@@ -16,9 +16,11 @@
       :current-tab="current?.tab || null"
       :edit-state="current?.editState"
       :edit-mode="current?.editMode || ''"
+      :split-target="splitTarget"
       @open-file="runtime.openFilesViaPicker"
       @save="onSave"
       @set-mode="onSetMode"
+      @split-right="onSplitRight"
     />
     <el-empty
       v-if="!current"
@@ -35,10 +37,12 @@
  * resident singleton：hide 只摘布局引用，实例驻留 parking anchor（设计 3.1）。
  * 不持有文档状态：全部经 documentWorkbenchRuntime 投影/回落。
  */
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import DocumentHome from '@/documents/DocumentHome.vue'
 import { getDocumentWorkbenchRuntime } from '@/documents/documentWorkbenchRuntime.mjs'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
+import { PRIMARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
+import { splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
 
 defineOptions({ name: 'WorkbenchDocumentHomeSurface' })
 
@@ -52,6 +56,33 @@ const runtime = getDocumentWorkbenchRuntime({ store, registry })
 
 const emptyTabs = Object.freeze([])
 const current = computed(() => runtime.homeProjection())
+
+// 布局订阅：拆分按钮的方向（右拆/移回）跟随上下文文档所在 group
+const layoutSnapshot = shallowRef(store.getSnapshot().layout)
+let unsubscribeLayout = null
+onMounted(() => {
+  unsubscribeLayout = store.subscribe(next => { layoutSnapshot.value = next.layout })
+})
+onBeforeUnmount(() => {
+  if (unsubscribeLayout) unsubscribeLayout()
+  unsubscribeLayout = null
+})
+
+// 向右拆分（设计 126）：作用于"当前上下文文档"（最近 active 的 document:*），
+// 在 primary/secondary 之间移动；moveItem 复用，不变式由纯命令兜底
+const splitTarget = computed(() => {
+  const itemId = runtime.lastActiveDocumentItemId.value
+  if (!itemId) return ''
+  const group = layoutSnapshot.value.groups.find(candidate => candidate.itemIds.includes(itemId))
+  if (!group) return ''
+  return group.id === PRIMARY_GROUP_ID ? 'right' : 'left'
+})
+
+function onSplitRight() {
+  const itemId = runtime.lastActiveDocumentItemId.value
+  if (!itemId) return
+  splitItemCommand({ itemId, store, layout: store.getSnapshot().layout })
+}
 
 function onSave() {
   const itemId = runtime.lastActiveDocumentItemId.value

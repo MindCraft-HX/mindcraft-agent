@@ -706,3 +706,52 @@ test('closeActiveTabCommand 在 docs 视图只关看得见的 tab（视图内有
   )
   assert.deepEqual(calls, [['closeProject', 'p1']])
 })
+
+test('splitItemCommand 在 primary/secondary 之间移动（向右拆分/移回左侧）', async () => {
+  const { splitItemCommand } = await import('../src/workbench/workbenchShellModel.mjs')
+  const calls = []
+  const store = { move: (...args) => calls.push(args) }
+  const docA = documentItemId('D:/repo/a.md')
+  const docB = documentItemId('D:/repo/b.md')
+
+  // 文档在 primary → 移入 secondary（向右拆分；ensureSecondary 由 store.move 负责）
+  let layout = openItem(createDefaultLayout(), 'agent:codehub', { type: 'agent', singleton: true })
+  layout = openItem(layout, docA, { type: 'document', resourceId: 'D:/repo/a.md' })
+  assert.deepEqual(
+    splitItemCommand({ itemId: docA, store, layout }),
+    { status: 'moved', itemId: docA, targetGroupId: SECONDARY_GROUP_ID },
+  )
+  assert.deepEqual(calls, [[docA, SECONDARY_GROUP_ID]])
+
+  // 文档已在 secondary → 移回 primary（移回左侧；腾空自动 merge 由 store.move 负责）
+  calls.length = 0
+  layout = openItem(layout, docB, { type: 'document', resourceId: 'D:/repo/b.md' }, { target: 'beside' })
+  assert.deepEqual(
+    splitItemCommand({ itemId: docB, store, layout }),
+    { status: 'moved', itemId: docB, targetGroupId: PRIMARY_GROUP_ID },
+  )
+  assert.deepEqual(calls, [[docB, PRIMARY_GROUP_ID]])
+
+  // 未知 item / 缺参 → 拒绝且不触碰 store
+  calls.length = 0
+  assert.deepEqual(
+    splitItemCommand({ itemId: 'document:missing', store, layout }),
+    { status: 'rejected', reason: 'unknown-item' },
+  )
+  assert.deepEqual(splitItemCommand({}), { status: 'rejected', reason: 'invalid-item' })
+  assert.deepEqual(splitItemCommand({ itemId: docA }), { status: 'rejected', reason: 'invalid-item' })
+  assert.deepEqual(calls, [])
+
+  // primary 仅剩一个 item 时不搬空（不变式经 moveTabCommand 前置校验）
+  calls.length = 0
+  const solo = {
+    ...createDefaultLayout(),
+    groups: [{ id: PRIMARY_GROUP_ID, size: 1, activeItemId: docA, itemIds: [docA] }],
+    items: { [docA]: { type: 'document', resourceId: 'D:/repo/a.md' } },
+  }
+  assert.deepEqual(
+    splitItemCommand({ itemId: docA, store, layout: solo }),
+    { status: 'rejected', reason: 'primary-not-empty' },
+  )
+  assert.deepEqual(calls, [])
+})

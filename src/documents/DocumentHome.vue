@@ -30,6 +30,15 @@
         </button>
       </div>
       <div class="doc-toolbar-right" v-if="currentTab">
+        <!-- 向右拆分（设计 126，仅 Workbench external 呈现）：当前上下文文档
+             在 primary/secondary 之间移动，secondary 腾空自动 merge -->
+        <button
+          v-if="tabPresentation === 'external' && splitTarget"
+          class="toolbar-btn toolbar-btn-split"
+          @click="emit('split-right')"
+        >
+          {{ $t(splitTarget === 'left' ? 'doc.mergeLeft' : 'doc.splitRight') }}
+        </button>
         <span class="doc-type">{{ currentTab.ext ? `.${currentTab.ext}` : 'file' }}</span>
         <span class="doc-path" :title="currentTab.filePath || currentTab.name">{{ currentTab.filePath || currentTab.name }}</span>
       </div>
@@ -120,6 +129,9 @@ const props = defineProps({
   // internal（legacy mdViewer）：工具栏 + 内部 tab 条；
   // external（Workbench 宿主）：只留工具栏，tab 条由组合 strip 承担
   tabPresentation: { type: String, default: 'internal' },
+  // 拆分方向（仅 external）：'right'=当前文档在 primary（按钮=向右拆分），
+  // 'left'=已在 secondary（按钮=移回左侧）；'' = 无上下文文档，按钮隐藏
+  splitTarget: { type: String, default: '' },
 })
 
 const emit = defineEmits([
@@ -127,6 +139,7 @@ const emit = defineEmits([
   'open-file',
   'save',
   'set-mode',
+  'split-right',
   'close-tab',
   'close-tabs',
   'reorder',

@@ -436,3 +436,38 @@ test('document open stays in the current view and the sidebar shows a pending ba
   assert.match(codehub, /const codehubHasPending = inject\('codehubHasPending', null\)/)
   assert.match(codehub, /unifiedTabs\.value\.some\(t => t\.hasPendingTool\)/)
 })
+test('split-right button moves the context document between groups (P4-4)', () => {
+  // 向右拆分（边界4，设计 126）：文档工具栏按钮作用于"当前上下文文档"
+  // （最近 active 的 document:* item），primary→secondary 为拆分、
+  // secondary→primary 为移回；moveItem 复用，不变式由纯命令前置校验兜底
+  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(model, /export function splitItemCommand\(\{ itemId, store, layout \} = \{\}\)/)
+  assert.match(model, /const targetGroupId = source\.id === PRIMARY_GROUP_ID \? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID/)
+  assert.match(model, /return moveTabCommand\(\{ tab: \{ kind: 'item', itemId \}, targetGroupId, store, layout \}\)/)
+
+  // 工具栏按钮只在 external 呈现（Workbench 宿主）且有上下文文档时出现；
+  // legacy mdViewer（internal 呈现）不受影响——splitTarget 默认 '' 门控
+  const home = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
+  assert.match(home, /splitTarget: \{ type: String, default: '' \}/)
+  assert.match(home, /'split-right',/)
+  assert.match(home, /v-if="tabPresentation === 'external' && splitTarget"/)
+  assert.match(home, /@click="emit\('split-right'\)"/)
+  assert.match(home, /\$t\(splitTarget === 'left' \? 'doc\.mergeLeft' : 'doc\.splitRight'\)/)
+
+  // 宿主接线：方向跟随上下文文档所在 group，点击走纯命令（store 不持文档态）
+  const surface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
+  assert.match(surface, /import \{ splitItemCommand \} from '@\/workbench\/workbenchShellModel\.mjs'/)
+  assert.match(surface, /const splitTarget = computed\(\(\) => \{/)
+  assert.match(surface, /return group\.id === PRIMARY_GROUP_ID \? 'right' : 'left'/)
+  assert.match(surface, /splitItemCommand\(\{ itemId, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
+  assert.match(surface, /:split-target="splitTarget"/)
+  assert.match(surface, /@split-right="onSplitRight"/)
+
+  // i18n 双语 key
+  const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
+  const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
+  assert.match(zh, /"splitRight": "向右拆分"/)
+  assert.match(zh, /"mergeLeft": "移回左侧"/)
+  assert.match(en, /"splitRight": "Split Right"/)
+  assert.match(en, /"mergeLeft": "Move to Left"/)
+})

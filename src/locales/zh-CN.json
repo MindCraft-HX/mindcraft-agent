@@ -855,6 +855,8 @@
 		"openFile": "打开文件",
 		"opening": "正在打开文档",
 		"loadFailed": "文档加载失败",
+		"splitRight": "向右拆分",
+		"mergeLeft": "移回左侧",
 		"openingHint": "先建立文档框架，再继续读取和渲染内容。",
 		"emptyHint": "打开或拖入一个本地文件，开始文档浏览",
 		"unsupported": "暂不支持预览该文件类型",

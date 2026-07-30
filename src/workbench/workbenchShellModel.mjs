@@ -347,6 +347,20 @@ export function moveTabCommand({ tab, targetGroupId, store, layout } = {}) {
 }
 
 /**
+ * 向右拆分命令（设计 126：文档工具栏"向右拆分"图标，moveItem 复用）：
+ * item 在 primary → 移入 secondary（无 secondary 时 moveItem ensureSecondary
+ * 即分屏）；已在 secondary → 移回 primary（腾空 secondary 自动 merge）。
+ * 不变式（primary 不搬空等）由 moveTabCommand 前置校验兜底。
+ */
+export function splitItemCommand({ itemId, store, layout } = {}) {
+  if (!itemId || !store || !layout) return { status: 'rejected', reason: 'invalid-item' }
+  const source = layout.groups?.find(group => group.itemIds.includes(itemId))
+  if (!source) return { status: 'rejected', reason: 'unknown-item' }
+  const targetGroupId = source.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
+  return moveTabCommand({ tab: { kind: 'item', itemId }, targetGroupId, store, layout })
+}
+
+/**
  * tab 关闭命令按 kind 分发：
  * - agent-project：委托 adapter.closeProject（CodeHub 仍是项目 tab 事实源）
  * - agent-placeholder / agent-add：不可关闭
