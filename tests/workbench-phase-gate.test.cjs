@@ -254,6 +254,14 @@ test('openDocTabs migration barrier lives in a dedicated setting (R4)', () => {
   assert.match(docRuntime, /selectOpenDocTabsForMigration\(raw, migrationState\)/)
 })
 
+test('item host Teleport defers target resolution past initial mount', () => {
+  // anchor 由 WorkbenchGroup 渲染在同一子树内：初次挂载时 wb-shell 根元素
+  // 尚未插入 document，同步 querySelector 必失败（Teleport target null →
+  // component update 崩溃）。Vue 3.5+ deferred teleport 在子树挂载完成后解析。
+  const host = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchItemHost.vue'), 'utf8')
+  assert.match(host, /<Teleport defer :to="`#\$\{state\.anchorId\}`">/)
+})
+
 test('move-tab rejection is surfaced and the unfulfillable drop target is hidden (R8)', () => {
   // 拖源是 primary 唯一 item 时搬空必被拒（primary-not-empty 不变式）：
   // 不亮出注定无法落子的 secondary drop target

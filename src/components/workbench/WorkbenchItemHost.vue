@@ -3,8 +3,11 @@
     稳定实例 + Teleport anchor（设计 3.1）：每个已挂载 item 一个 host，
     key=itemId 永不变化；跨栏移动只切 :to target，组件不重建。
     visible=false 时 v-show 隐藏（不销毁，后台 stream/草稿不受影响）。
+    defer 必须保留：anchor 由 WorkbenchGroup 渲染在同一子树内，初次挂载时
+    wb-shell 根元素尚未插入 document，同步解析 target 必失败（Vue 3.5+
+    deferred teleport 在整个子树挂载完成后再解析）。
   -->
-  <Teleport :to="`#${state.anchorId}`">
+  <Teleport defer :to="`#${state.anchorId}`">
     <div
       class="wb-item-host"
       :data-item-id="itemId"
