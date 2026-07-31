@@ -568,14 +568,16 @@ test('split defaults to 50/50 with VSCode-style focus and attention colors; side
   assert.match(group, /:is-active-group="isActiveGroup"/)
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
   assert.match(tabs, /\.wb-tabs\.group-inactive \.wb-tab\.active \{/)
-  // ③ 提醒色三分（边界8c + 边界9，对齐 legacy ProjectTabs/侧栏语义色）：
-  // 询问用户/审批待处理（pending）= 红 --cc-danger（同侧栏 has-pending），
-  // 任务完成（task-done）= 琥珀 --cc-warning，active = 蓝——两两不撞
-  assert.match(tabs, /\.wb-tab\.task-done:not\(\.active\) \{\s*color: var\(--cc-warning/)
+  // ③ 提醒色三分（边界8c + 边界10 用户定稿色板，通用语义直觉）：
+  // 询问用户/审批待处理（pending）= 琥珀 --cc-warning（等待/警告），
+  // 任务完成（task-done）= 绿 --cc-success（完成/成功；与 running 绿圆点
+  // 形态可分——running 闪烁圆点=进行中，done 静态整栏=已完成），
+  // active = 蓝——两两不撞
+  assert.match(tabs, /\.wb-tab\.task-done:not\(\.active\) \{\s*color: var\(--cc-success/)
   assert.match(tabs, /'session-pending': tab\.pending && !tab\.active/)
-  assert.match(tabs, /\.wb-tab\.session-pending:not\(\.active\) \{[^}]*var\(--cc-danger/s)
-  assert.match(tabs, /\.wb-status-dot\.pending \{[^}]*var\(--cc-danger/s)
-  assert.doesNotMatch(tabs, /\.wb-status-dot\.pending \{[^}]*--cc-warning/s)
+  assert.match(tabs, /\.wb-tab\.session-pending:not\(\.active\) \{[^}]*var\(--cc-warning/s)
+  assert.match(tabs, /\.wb-status-dot\.pending \{[^}]*var\(--cc-warning/s)
+  assert.doesNotMatch(tabs, /\.wb-tab\.session-pending[^{]*\{[^}]*--cc-danger/s)
 
   // ④ 侧栏"文档"图标 toggle 全屏/分页：文档模块已聚焦时再点 = primary
   // （全屏合并态）↔ secondary（分页）移动；真实文件路径 intent 永不 toggle

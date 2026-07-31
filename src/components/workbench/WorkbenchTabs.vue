@@ -383,26 +383,27 @@ function displayTitle(tab) {
   border-bottom-color: var(--cc-border-strong, #94a3b8);
 }
 
-/* 提醒态（对齐 legacy CodeHub ProjectTabs / 侧栏语义色，边界8c + 边界9）：
-   - 询问用户/工具审批待处理（pending）= 红（--cc-danger，同侧栏
-     has-pending 红点）——比 done 更紧急，整栏红字 + 红底线；
-   - 任务完成待查看（task-done）= 琥珀（--cc-warning，同侧栏
-     has-notification 脉冲）；
+/* 提醒态（边界8c + 边界9/10，用户定稿色板，通用语义直觉）：
+   - 询问用户/审批待处理（pending）= 琥珀（--cc-warning）——等待/警告，
+     整栏琥珀字 + 琥珀底线，比 done 更紧急；
+   - 任务完成待查看（task-done）= 绿（--cc-success）——完成/成功；
+     与 running 绿圆点同色系但形态可分（running 是闪烁圆点=进行中，
+     done 是静态整栏文字=已完成）；
    两者都与 active 蓝明确区分，且互不撞色。 */
 .wb-tab.session-pending:not(.active) {
-  color: var(--cc-danger, #dc2626);
-  border-bottom: 2px solid var(--cc-danger, #dc2626);
+  color: var(--cc-warning, #d97706);
+  border-bottom: 2px solid var(--cc-warning, #d97706);
 }
 
 .wb-tab.task-done:not(.active) {
-  color: var(--cc-warning, #d97706);
+  color: var(--cc-success, #16a34a);
 }
 
 /* pending 与 done 同时存在时 pending（更紧急）胜出，同 legacy
    .session-pending.task-done 口径 */
 .wb-tab.session-pending.task-done:not(.active) {
-  color: var(--cc-danger, #dc2626);
-  border-bottom-color: var(--cc-danger, #dc2626);
+  color: var(--cc-warning, #d97706);
+  border-bottom-color: var(--cc-warning, #d97706);
 }
 
 .wb-tab.dragging {
@@ -473,9 +474,9 @@ function displayTitle(tab) {
 }
 
 .wb-status-dot.pending {
-  /* 询问用户/审批待处理 = 红（边界9，同侧栏 has-pending 语义）；
-     琥珀留给 task-done，绿留给 running，三色不撞 */
-  background: var(--cc-danger, #f56c6c);
+  /* 询问用户/审批待处理 = 琥珀（边界10 用户定稿）：等待/警告；
+     绿留给 running/done，蓝留给 active，互不撞色 */
+  background: var(--cc-warning, #f59e0b);
 }
 
 .wb-status-dot.dirty {
