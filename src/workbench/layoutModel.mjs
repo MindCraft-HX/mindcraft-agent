@@ -113,7 +113,13 @@ export function normalizeLayout(raw) {
   const secondary = normalizeGroup(SECONDARY_GROUP_ID, 0.5, secondaryRaw)
   const groups = [primary]
   if (secondary.itemIds.length) {
-    primary.size = clampSize(primaryRaw?.size, 0.5)
+    // 旧默认值迁移（边界9）：边界8 前 ensureSecondary 写盘的 0.62/0.38 是
+    // "主辅"开局比例，已在边界8 改为 VSCode 口径 50/50；persisted 旧值在
+    // clamp 带内会被原样保留，用户永远看不到新默认。splitter 拖动写盘的是
+    // 任意浮点，精确等于旧常量对即"从未手动调整过"，安全迁移到 50/50。
+    const legacyDefaultSizes = primaryRaw?.size === 0.62 && secondaryRaw?.size === 0.38
+    primary.size = legacyDefaultSizes ? 0.5 : clampSize(primaryRaw?.size, 0.5)
+    if (legacyDefaultSizes) secondary.size = 0.5
     groups.push(secondary)
   } else {
     primary.size = 1

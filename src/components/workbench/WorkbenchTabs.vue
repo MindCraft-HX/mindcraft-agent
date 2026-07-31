@@ -43,6 +43,7 @@
         :class="{
           active: tab.active,
           'is-agent-project': tab.kind === 'agent-project',
+          'session-pending': tab.pending && !tab.active,
           'task-done': tab.notification && !tab.active,
           dragging: dragTab?.key === tab.key,
           'drag-over': dragOverKey === tab.key,
@@ -106,8 +107,13 @@
       窗口控制按钮预留位（无边框窗口 3×46px，mac 为 0，变量由 .main-layout
       提供）：作为滚动区外的兄弟节点，tab 再多也滑不到最小化/最大化/关闭
       按钮底下（同 DocumentHome 的 doc-tabs-window-spacer 方案）。
+      margin-left:auto 把它钉在 strip 最右端——双区改造后 zone 不再
+      flex-grow（flex 0 1 auto），没有 auto margin 时 spacer 会紧跟在
+      最后一个 tab 后面，strip 右端重新沦为 drag 区吞掉窗口按钮（边界9
+      回归修复，F2 同款）。仅最右可见 group 的 strip 渲染（其余栏位没有
+      窗口按钮，渲染只会白吃 138px tab 空间）。
     -->
-    <div class="wb-tabs-window-spacer" aria-hidden="true"></div>
+    <div v-if="reserveWindowControls" class="wb-tabs-window-spacer" aria-hidden="true"></div>
   </div>
 </template>
 
@@ -133,6 +139,9 @@ const props = defineProps({
   // 焦点表达（边界8，VSCode 口径）：非 active 组的 active tab 底线灰化，
   // 用户一眼看出焦点在哪一栏
   isActiveGroup: { type: Boolean, default: true },
+  // 窗口控制按钮预留位：仅最右可见 group 的 strip 需要（shell 下发，
+  // 边界9）——非最右栏位渲染 spacer 只会白吃 138px tab 空间
+  reserveWindowControls: { type: Boolean, default: true },
   // 跨组拖拽：shell 只把"别的 group 正在拖的 tab"传下来（本组拖源传 null），
   // strip 据此成为移动 drop target
   draggedTab: { type: Object, default: null },
@@ -308,6 +317,9 @@ function displayTitle(tab) {
 
 .wb-tabs-window-spacer {
   align-self: stretch;
+  /* 钉在 strip 最右端（zone 不 flex-grow，无此 margin 时 spacer 紧跟
+     最后一个 tab，strip 右端沦为 drag 区吞掉窗口按钮——边界9 回归修复） */
+  margin-left: auto;
   flex: 0 0 var(--mc-window-controls-width, 138px);
   min-width: var(--mc-window-controls-width, 138px);
   /* 窗口控制按钮悬停/点击必须可用：spacer 自身不吃窗口拖拽 */
@@ -371,10 +383,26 @@ function displayTitle(tab) {
   border-bottom-color: var(--cc-border-strong, #94a3b8);
 }
 
-/* 提醒态（边界8c）：agent 完成任务/等待查看的提醒色与 active 蓝解耦——
-   amber 语义"需要你看一眼"，不再与选中高亮撞车 */
+/* 提醒态（对齐 legacy CodeHub ProjectTabs / 侧栏语义色，边界8c + 边界9）：
+   - 询问用户/工具审批待处理（pending）= 红（--cc-danger，同侧栏
+     has-pending 红点）——比 done 更紧急，整栏红字 + 红底线；
+   - 任务完成待查看（task-done）= 琥珀（--cc-warning，同侧栏
+     has-notification 脉冲）；
+   两者都与 active 蓝明确区分，且互不撞色。 */
+.wb-tab.session-pending:not(.active) {
+  color: var(--cc-danger, #dc2626);
+  border-bottom: 2px solid var(--cc-danger, #dc2626);
+}
+
 .wb-tab.task-done:not(.active) {
   color: var(--cc-warning, #d97706);
+}
+
+/* pending 与 done 同时存在时 pending（更紧急）胜出，同 legacy
+   .session-pending.task-done 口径 */
+.wb-tab.session-pending.task-done:not(.active) {
+  color: var(--cc-danger, #dc2626);
+  border-bottom-color: var(--cc-danger, #dc2626);
 }
 
 .wb-tab.dragging {
@@ -445,7 +473,9 @@ function displayTitle(tab) {
 }
 
 .wb-status-dot.pending {
-  background: var(--cc-warning, #f59e0b);
+  /* 询问用户/审批待处理 = 红（边界9，同侧栏 has-pending 语义）；
+     琥珀留给 task-done，绿留给 running，三色不撞 */
+  background: var(--cc-danger, #f56c6c);
 }
 
 .wb-status-dot.dirty {

@@ -205,6 +205,43 @@ test('resizeGroups splits sizes within the clamp band and is a no-op for a singl
   assert.deepEqual(resizeGroups(layout, Number.NaN), layout)
 })
 
+test('normalizeLayout migrates persisted legacy default sizes 0.62/0.38 to 50/50 (边界9)', () => {
+  // 边界8 前 ensureSecondary 写盘的 0.62/0.38 在 clamp 带内会被原样保留，
+  // 老用户永远看不到 50/50 新默认；精确常量对视为"从未手动调整"安全迁移
+  const legacy = normalizeLayout({
+    version: 1,
+    revision: 3,
+    activeGroupId: 'group-secondary',
+    groups: [
+      { id: 'group-primary', size: 0.62, activeItemId: 'agent:codehub', itemIds: ['agent:codehub'] },
+      { id: 'group-secondary', size: 0.38, activeItemId: 'document:home', itemIds: ['document:home'] },
+    ],
+    items: {
+      'agent:codehub': { type: 'agent', singleton: true },
+      'document:home': { type: 'document-home', singleton: true },
+    },
+  })
+  assert.equal(legacy.groups[0].size, 0.5)
+  assert.equal(legacy.groups[1].size, 0.5)
+
+  // splitter 手动拖过的比例（任意浮点）不迁移，原样保留
+  const dragged = normalizeLayout({
+    version: 1,
+    revision: 4,
+    activeGroupId: 'group-primary',
+    groups: [
+      { id: 'group-primary', size: 0.617234, activeItemId: 'agent:codehub', itemIds: ['agent:codehub'] },
+      { id: 'group-secondary', size: 0.382766, activeItemId: 'document:home', itemIds: ['document:home'] },
+    ],
+    items: {
+      'agent:codehub': { type: 'agent', singleton: true },
+      'document:home': { type: 'document-home', singleton: true },
+    },
+  })
+  assert.equal(dragged.groups[0].size, 0.617234)
+  assert.equal(dragged.groups[1].size, 0.382766)
+})
+
 test('hideItem removes hide-kind singletons from the layout but never the agent', async () => {
   const { hideItem } = await import('../src/workbench/layoutModel.mjs')
   let layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true })

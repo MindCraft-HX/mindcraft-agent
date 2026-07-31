@@ -7,6 +7,7 @@
     <WorkbenchTabs
       :tabs="tabs"
       :is-active-group="isActiveGroup"
+      :reserve-window-controls="reserveWindowControls"
       :dragged-tab="draggedTab"
       @activate="tab => emit('activate', group.id, tab)"
       @close="tab => emit('close-item', tab)"
@@ -41,6 +42,8 @@ const props = defineProps({
   group: { type: Object, required: true },
   tabs: { type: Array, required: true },
   isActiveGroup: { type: Boolean, default: false },
+  // 窗口控制按钮预留位：仅最右可见 group 的 strip 渲染（shell 判定，边界9）
+  reserveWindowControls: { type: Boolean, default: true },
   // 双 group 时 primary 的比例（拖动中为本地预览值）；单 group 为 null
   sizeFraction: { type: Number, default: null },
   // 跨组拖拽：仅当拖源在另一 group 时 shell 传入该 tab，本 strip 成为移动目标

@@ -8,6 +8,7 @@
       :group="primaryGroup"
       :tabs="tabsFor(PRIMARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === PRIMARY_GROUP_ID"
+      :reserve-window-controls="rightmostVisibleGroupId === PRIMARY_GROUP_ID"
       :size-fraction="sizeFractionFor(PRIMARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(PRIMARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(PRIMARY_GROUP_ID)"
@@ -30,6 +31,7 @@
       :group="secondaryGroup"
       :tabs="tabsFor(SECONDARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === SECONDARY_GROUP_ID"
+      :reserve-window-controls="rightmostVisibleGroupId === SECONDARY_GROUP_ID"
       :size-fraction="sizeFractionFor(SECONDARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(SECONDARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(SECONDARY_GROUP_ID)"
@@ -240,6 +242,12 @@ const secondaryVisible = computed(() =>
   (twoGroups.value && !narrowParked.value) || showSecondaryDropTarget.value,
 )
 const splitterVisible = computed(() => twoGroups.value && !narrowParked.value)
+
+// 窗口控制按钮只压在窗口最右缘的 strip 上：仅最右可见 group 渲染 spacer
+// 预留位（边界9）——分屏时 primary strip 渲染 spacer 只会白吃 138px
+const rightmostVisibleGroupId = computed(() =>
+  secondaryVisible.value ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID,
+)
 
 function sizeFractionFor(groupId) {
   if (!splitterVisible.value) return null // 单组可见（或 parked）时可见组占满

@@ -307,6 +307,18 @@ test('tab strip reserves the window-controls area and exposes a drag region (F2)
   // strip 空白区整体可拖窗口；可交互元素（tab / "+"）退出拖拽区
   assert.match(tabs, /\.wb-tabs \{[^}]*-webkit-app-region: drag/s)
   assert.match(tabs, /\.wb-tab,\s*\n\.wb-tab-add \{\s*-webkit-app-region: no-drag/)
+  // 边界9 回归修复（窗口按钮"只有上方可点击"）：双区改造后 zone 不
+  // flex-grow，spacer 必须 margin-left:auto 钉在 strip 最右端，否则
+  // strip 右端沦为 drag 区吞掉按钮；且仅最右可见 group 渲染 spacer
+  // （shell 判定下发，其余栏位不白吃 138px）
+  assert.match(tabs, /\.wb-tabs-window-spacer \{[^}]*margin-left: auto/s)
+  assert.match(tabs, /v-if="reserveWindowControls"/)
+  const group = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchGroup.vue'), 'utf8')
+  assert.match(group, /:reserve-window-controls="reserveWindowControls"/)
+  const shell = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchShell.vue'), 'utf8')
+  assert.match(shell, /rightmostVisibleGroupId/)
+  assert.match(shell, /:reserve-window-controls="rightmostVisibleGroupId === PRIMARY_GROUP_ID"/)
+  assert.match(shell, /:reserve-window-controls="rightmostVisibleGroupId === SECONDARY_GROUP_ID"/)
 })
 
 test('item tabs carry type icons and the agent iconfont is sized by font (F3)', () => {
@@ -543,7 +555,11 @@ test('split defaults to 50/50 with VSCode-style focus and attention colors; side
   const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
   assert.match(layoutModel, /primary\.size = 0\.5/)
   assert.match(layoutModel, /defaultGroup\(SECONDARY_GROUP_ID, 0\.5\)/)
-  assert.doesNotMatch(layoutModel, /0\.62|0\.38/)
+  assert.doesNotMatch(layoutModel, /primary\.size = 0\.62|defaultGroup\(SECONDARY_GROUP_ID, 0\.38\)/)
+  // 边界9：持久化的旧默认值 0.62/0.38（splitter 拖动写盘的是任意浮点，
+  // 精确常量对 = 从未手动调整）在 normalize 时迁移到 50/50——否则老用户
+  // 永远看不到新默认（"并没有自动变成55开"回归修复）
+  assert.match(layoutModel, /primaryRaw\?\.size === 0\.62 && secondaryRaw\?\.size === 0\.38/)
 
   // ② 焦点表达 VSCode 化：pane 内容区不描蓝边；非 active 组的 active tab
   // 底线灰化（焦点栏一眼可辨）
@@ -552,8 +568,14 @@ test('split defaults to 50/50 with VSCode-style focus and attention colors; side
   assert.match(group, /:is-active-group="isActiveGroup"/)
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
   assert.match(tabs, /\.wb-tabs\.group-inactive \.wb-tab\.active \{/)
-  // ③ 提醒色解耦：task-done（agent 完成/待查看）amber，不再与 active 蓝撞车
+  // ③ 提醒色三分（边界8c + 边界9，对齐 legacy ProjectTabs/侧栏语义色）：
+  // 询问用户/审批待处理（pending）= 红 --cc-danger（同侧栏 has-pending），
+  // 任务完成（task-done）= 琥珀 --cc-warning，active = 蓝——两两不撞
   assert.match(tabs, /\.wb-tab\.task-done:not\(\.active\) \{\s*color: var\(--cc-warning/)
+  assert.match(tabs, /'session-pending': tab\.pending && !tab\.active/)
+  assert.match(tabs, /\.wb-tab\.session-pending:not\(\.active\) \{[^}]*var\(--cc-danger/s)
+  assert.match(tabs, /\.wb-status-dot\.pending \{[^}]*var\(--cc-danger/s)
+  assert.doesNotMatch(tabs, /\.wb-status-dot\.pending \{[^}]*--cc-warning/s)
 
   // ④ 侧栏"文档"图标 toggle 全屏/分页：文档模块已聚焦时再点 = primary
   // （全屏合并态）↔ secondary（分页）移动；真实文件路径 intent 永不 toggle
