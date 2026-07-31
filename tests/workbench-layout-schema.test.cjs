@@ -22,7 +22,7 @@ test('accepts the minimal versioned Workbench descriptor', () => {
 
 test('rejects unassigned, duplicate, and unsafe item descriptors', () => {
   const orphan = layout()
-  orphan.items['document:orphan'] = { type: 'document' }
+  orphan.items['note:orphan'] = { type: 'chat' }
   assert.equal(validateWorkbenchLayout(orphan), null)
 
   const duplicate = layout()
@@ -30,6 +30,6 @@ test('rejects unassigned, duplicate, and unsafe item descriptors', () => {
   assert.equal(validateWorkbenchLayout(duplicate), null)
 
   const unsafe = layout()
-  unsafe.items.constructor = { type: 'document' }
+  unsafe.items.constructor = { type: 'chat' }
   assert.equal(validateWorkbenchLayout(unsafe), null)
 })

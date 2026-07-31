@@ -197,18 +197,21 @@ test('item caps are enforced with an explicit user notice (P3-7c)', () => {
   const navAdapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
   assert.match(navAdapter, /openItemBlockReason\(store\.getSnapshot\(\)\.layout/)
   assert.match(navAdapter, /notifyWorkbenchLimit\(blockReason\)/)
-  // notifier 由 shell 注册 ElMessage 实现（i18n 文案），卸载时清理；未注册降级 warn 不静默
-  assert.match(shell, /setWorkbenchNotifier\(reason =>/)
-  assert.match(shell, /reason === 'documents-limit' \? 'workbench\.documentsLimit' : 'workbench\.itemsLimit'/)
+  // notifier 由 shell 注册 ElMessage 实现（i18n 文案），卸载时清理；未注册降级 warn 不静默。
+  // 模块级收敛（边界6c）后只有 20 item 总上限——16 document 上限随类型退役
+  assert.match(shell, /setWorkbenchNotifier\(\(\) =>/)
+  assert.match(shell, /i18n\.global\.t\('workbench\.itemsLimit'\)/)
+  assert.doesNotMatch(shell, /documents-limit|documentsLimit/)
+  assert.doesNotMatch(layoutModel, /MAX_DOCUMENT_ITEMS|documents-limit/)
   const notices = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNotices.mjs'), 'utf8')
   assert.match(notices, /console\.warn/)
-  // i18n 文案双语就位
+  // i18n 文案双语就位（documentsLimit 已删除）
   const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
   const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
   assert.match(zh, /"itemsLimit"/)
-  assert.match(zh, /"documentsLimit"/)
+  assert.doesNotMatch(zh, /"documentsLimit"/)
   assert.match(en, /"itemsLimit"/)
-  assert.match(en, /"documentsLimit"/)
+  assert.doesNotMatch(en, /"documentsLimit"/)
 })
 
 test('Ctrl+W routes by the active combined-tab kind (P3-7d)', () => {
@@ -285,9 +288,6 @@ test('navigation dispatch never rejects and waits for store boot (R5)', () => {
 test('document load failures surface with a retry affordance (F1)', () => {
   // 模块级收敛（边界6a）：文档打开/恢复全部回到 legacy mdViewer 通道
   // （payload 恒带真实 filePath describe；openDocTabs 持久化真实路径）。
-  // 布局 schema 白名单 filePath（历史 document:* item 的字段，向后兼容保留）
-  const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
-  assert.match(layoutModel, /if \(typeof raw\.filePath === 'string' && raw\.filePath\.length <= 1024\) item\.filePath = raw\.filePath/)
   // 加载失败不再渲染成空 "0 lines 0 B"：错误卡 + 重试入口
   const itemView = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentItemView.vue'), 'utf8')
   assert.match(itemView, /v-else-if="tab\.isLoadError"/)
@@ -310,11 +310,12 @@ test('tab strip reserves the window-controls area and exposes a drag region (F2)
 })
 
 test('item tabs carry type icons and the agent iconfont is sized by font (F3)', () => {
-  // model 投影 icon 字段：document 按 viewer 类型分，chat/docs 固定语义
+  // model 投影 icon 字段：singleton 模块固定语义图标（chat/docs）；
+  // 文件级 viewer 图标随 document 类型退役（边界6c）
   const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
   assert.match(model, /export function iconForItem\(itemId\)/)
-  assert.match(model, /resolveDocumentViewerType\(\{ filePath: documentTitleFromItemId\(itemId\) \}\)/)
   assert.match(model, /icon: iconForItem\(itemId\),/)
+  assert.doesNotMatch(model, /resolveDocumentViewerType|documentTitleFromItemId/)
   // strip 渲染类型图标；agent iconfont 按字号渲染（不是 background-image）
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
   assert.match(tabs, /class="wb-tab-file-icon"/)
@@ -345,7 +346,7 @@ test('single workspace: dual-view projection machinery is gone (P4-2/边界6b)',
   assert.doesNotMatch(model, /VIEW_MODE|viewModeForRoutePath|itemInView|filterTabsForView|groupHasViewItems|effectiveActiveItemId/)
   // 命令恒作用于布局 active（无视图参数）
   assert.match(model, /export function activateGroupCommand\(\{ store, layout, groupId \} = \{\}\)/)
-  assert.match(model, /export async function closeActiveTabCommand\(\{ layout, registry, store, adapter, parkedGroupId = null, reason = 'shortcut-close' \}/)
+  assert.match(model, /export async function closeActiveTabCommand\(\{ layout, store, adapter, parkedGroupId = null \} = \{\}\)/)
 
   // host 计划：viewFilter 参数删除——visible 只看布局 active + parked
   const hostModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchItemHostModel.mjs'), 'utf8')
@@ -464,4 +465,37 @@ test('document module keeps its own chrome; strip scrolls horizontally (P4-5/边
   const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
   assert.doesNotMatch(zh, /"fullscreen"|"backToProject"/)
   assert.doesNotMatch(en, /"fullscreen"|"backToProject"/)
+})
+
+test('file-level document item type machinery is fully retired (P4-6/边界6c)', () => {
+  // 模块级收敛收尾（边界6 决策①）：workbench item 只有 singleton 模块
+  // （agent/chat/document-home）。文件级 document 类型及其专属机械整体删除：
+  // - layoutModel：MAX_DOCUMENT_ITEMS/documents-limit/filePath 白名单
+  // - registry：ITEM_TYPE.DOCUMENT/documentItemId/parseDocumentItemId/typed
+  //   adapter 绑定/DIRTY 关闭语义
+  // - shellModel：documentTitleFromItemId/viewer 图标/dirty guard 分发
+  // 旧持久化布局的 document:* item 由 normalize 按未知类型丢弃（迁移自动完成，
+  // 单测锁定），main 进程 schema 与 renderer 同一类型集合。
+  const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
+  assert.match(layoutModel, /new Set\(\['agent', 'chat', 'document-home'\]\)/)
+  assert.doesNotMatch(layoutModel, /MAX_DOCUMENT_ITEMS|documents-limit|filePath/)
+  assert.doesNotMatch(layoutModel, /'document'/)
+
+  const schema = fs.readFileSync(path.join(root, 'electron', 'workbench', 'layoutSchema.js'), 'utf8')
+  assert.match(schema, /new Set\(\['agent', 'chat', 'document-home'\]\)/)
+  assert.doesNotMatch(schema, /documentCount/)
+  assert.doesNotMatch(schema, /'document'/)
+
+  const registry = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchRegistry.mjs'), 'utf8')
+  assert.match(registry, /export const ITEM_TYPE = Object\.freeze\(\{\s*AGENT: 'agent',\s*CHAT: 'chat',\s*DOCUMENT_HOME: 'document-home',\s*\}\)/)
+  assert.doesNotMatch(registry, /documentItemId|parseDocumentItemId|typedAdapters|resolveTypedAdapter|DOCUMENT_ITEM_PREFIX|DIRTY/)
+  assert.doesNotMatch(registry, /'document'/)
+
+  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(model, /export function requestItemClose\(\{ itemId, store \} = \{\}\)/)
+  assert.doesNotMatch(model, /documentTitleFromItemId|parseDocumentItemId|resolveDocumentViewerType|adapter\.requestClose|resolveAdapter/)
+
+  // DocumentHome 的 external 呈现残留随文件级 surface 一并清除
+  const home = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
+  assert.doesNotMatch(home, /tabPresentation/)
 })

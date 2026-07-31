@@ -8,35 +8,24 @@ import {
   SECONDARY_GROUP_ID,
 } from '../src/workbench/layoutModel.mjs'
 import {
-  documentTitleFromItemId,
   projectGroupTabs,
   requestItemClose,
   splitterSizesAfterDrag,
   titleForItem,
 } from '../src/workbench/workbenchShellModel.mjs'
-import { createWorkbenchRegistry, documentItemId } from '../src/workbench/workbenchRegistry.mjs'
 
-test('document title is the resource basename for both separator styles', () => {
-  assert.equal(documentTitleFromItemId(documentItemId('D:/repo/docs/README.md')), 'README.md')
-  assert.equal(documentTitleFromItemId(documentItemId('D:\\repo\\docs\\note.md')), 'note.md')
-  assert.equal(documentTitleFromItemId('document:home'), '')
-  assert.equal(documentTitleFromItemId('agent:codehub'), '')
-})
-
-test('titleForItem prefers adapter title, then document basename, then empty for singletons', () => {
-  const docId = documentItemId('D:/repo/README.md')
-  assert.equal(titleForItem(docId, { title: '未保存 · README.md' }), '未保存 · README.md')
-  assert.equal(titleForItem(docId, null), 'README.md')
+test('titleForItem prefers the adapter title and stays empty otherwise (i18n by the Vue layer)', () => {
+  assert.equal(titleForItem('chat:simple', { title: '未保存的会话' }), '未保存的会话')
   assert.equal(titleForItem('agent:codehub', null), '')
   assert.equal(titleForItem('chat:simple', null), '')
   assert.equal(titleForItem('document:home', null), '')
-  // adapter 标题为空串时仍回落 basename
-  assert.equal(titleForItem(docId, { title: '' }), 'README.md')
+  // adapter 标题为空串时不造标题（模块 tab 名走 i18n）
+  assert.equal(titleForItem('document:home', { title: '' }), '')
 })
 
 test('projectGroupTabs projects closability and closeKind from the registry', () => {
   let layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true })
-  layout = openItem(layout, documentItemId('D:/repo/README.md'), { type: 'document', resourceId: 'D:/repo/README.md' })
+  layout = openItem(layout, 'document:home', { type: 'document-home', singleton: true })
 
   const tabs = projectGroupTabs(layout, PRIMARY_GROUP_ID)
   // agent slot 无 adapter 快照 → 空 cluster（占位 + add），随后才是普通 item
@@ -46,10 +35,10 @@ test('projectGroupTabs projects closability and closeKind from the registry', ()
       ['agent-placeholder', 'agent:codehub'],
       ['agent-add', 'agent:codehub'],
       ['item', 'chat:simple'],
-      ['item', documentItemId('D:/repo/README.md')],
+      ['item', 'document:home'],
     ],
   )
-  const [agentPlaceholder, , chat, doc] = tabs
+  const [agentPlaceholder, , chat, home] = tabs
   assert.deepEqual(
     { closable: agentPlaceholder.closable, closeKind: agentPlaceholder.closeKind, active: agentPlaceholder.active },
     { closable: false, closeKind: 'none', active: false },
@@ -59,13 +48,13 @@ test('projectGroupTabs projects closability and closeKind from the registry', ()
     { closable: true, closeKind: 'hide', title: '' },
   )
   assert.deepEqual(
-    { closable: doc.closable, closeKind: doc.closeKind, title: doc.title, active: doc.active },
-    { closable: true, closeKind: 'dirty', title: 'README.md', active: true },
+    { closable: home.closable, closeKind: home.closeKind, title: home.title, active: home.active },
+    { closable: true, closeKind: 'hide', title: '', active: true },
   )
 
   // adapter 快照注入标题；未知 group 投影为空
   const titled = projectGroupTabs(layout, PRIMARY_GROUP_ID, {
-    adapterSnapshots: { [doc.itemId]: { title: 'Custom' } },
+    adapterSnapshots: { 'document:home': { title: 'Custom' } },
   })
   assert.equal(titled[3].title, 'Custom')
   assert.deepEqual(projectGroupTabs(layout, 'group-nope'), [])
@@ -74,22 +63,12 @@ test('projectGroupTabs projects closability and closeKind from the registry', ()
 test('projectGroupTabs projects a type icon for item tabs (F3)', () => {
   let layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true })
   layout = openItem(layout, 'document:home', { type: 'document-home', singleton: true })
-  layout = openItem(layout, documentItemId('D:/repo/README.md'), { type: 'document', resourceId: 'D:/repo/README.md' })
-  layout = openItem(layout, documentItemId('D:/repo/main.ts'), { type: 'document', resourceId: 'D:/repo/main.ts' })
-  layout = openItem(layout, documentItemId('D:/repo/page.html'), { type: 'document', resourceId: 'D:/repo/page.html' })
-  layout = openItem(layout, documentItemId('D:/repo/spec.pdf'), { type: 'document', resourceId: 'D:/repo/spec.pdf' })
-  layout = openItem(layout, documentItemId('D:/repo/blob.bin'), { type: 'document', resourceId: 'D:/repo/blob.bin' })
 
   const tabs = projectGroupTabs(layout, PRIMARY_GROUP_ID)
   const iconByItemId = new Map(tabs.filter(tab => tab.kind === 'item').map(tab => [tab.itemId, tab.icon]))
+  // singleton 模块固定语义图标（文件级 viewer 图标随 document 类型退役）
   assert.equal(iconByItemId.get('chat:simple'), 'chat')
   assert.equal(iconByItemId.get('document:home'), 'docs')
-  assert.equal(iconByItemId.get(documentItemId('D:/repo/README.md')), 'markdown')
-  assert.equal(iconByItemId.get(documentItemId('D:/repo/main.ts')), 'code')
-  assert.equal(iconByItemId.get(documentItemId('D:/repo/page.html')), 'html')
-  assert.equal(iconByItemId.get(documentItemId('D:/repo/spec.pdf')), 'pdf')
-  // 不可预览类型回落通用文件图标
-  assert.equal(iconByItemId.get(documentItemId('D:/repo/blob.bin')), 'file')
   // agent cluster tab 不带 item 图标（走 iconClass 投影）
   assert.equal(tabs.find(tab => tab.kind === 'agent-placeholder').icon, undefined)
 })
@@ -154,59 +133,24 @@ function stubStore(layout) {
   }
 }
 
-test('requestItemClose rejects the non-closable agent surface', async () => {
+test('requestItemClose rejects the non-closable agent surface', () => {
   const store = stubStore()
-  const registry = createWorkbenchRegistry()
-  const result = await requestItemClose({ itemId: 'agent:codehub', registry, store })
+  const result = requestItemClose({ itemId: 'agent:codehub', store })
   assert.deepEqual(result, { status: 'rejected', reason: 'not-closable' })
   assert.deepEqual(store.calls, [])
 })
 
-test('requestItemClose routes hide-kind items through store.hide without an adapter', async () => {
+test('requestItemClose routes hide-kind items through store.hide without an adapter', () => {
   const store = stubStore()
-  const registry = createWorkbenchRegistry()
   for (const itemId of ['chat:simple', 'document:home']) {
-    const result = await requestItemClose({ itemId, registry, store })
+    const result = requestItemClose({ itemId, store })
     assert.deepEqual(result, { status: 'closed' })
   }
   assert.deepEqual(store.calls, [['hide', 'chat:simple'], ['hide', 'document:home']])
 })
 
-test('requestItemClose consults the dirty guard before closing a document', async () => {
-  const docId = documentItemId('D:/repo/README.md')
-  const registry = createWorkbenchRegistry()
-  const store = stubStore()
-
-  // adapter 未绑定（残留 item，宿主域已退役）：无 dirty 事实源可守，
-  // 直接摘布局引用——不留关不掉的死 tab（边界6a）
-  assert.deepEqual(await requestItemClose({ itemId: docId, registry, store }), { status: 'closed' })
-  assert.deepEqual(store.calls, [['close', docId]])
-
-  store.calls.length = 0
-  const seen = []
-  // 资源型绑定：一个 document adapter 按 type 服务全部 document:* item
-  registry.bindAdapter('document', {
-    getSnapshot: () => ({}),
-    subscribe: () => () => {},
-    activate: () => {},
-    deactivate: () => {},
-    requestClose: async (itemId, reason) => {
-      seen.push([itemId, reason])
-      return seen.length === 1 ? { status: 'cancelled' } : { status: 'ready' }
-    },
-  })
-
-  // 第一次：guard 取消 → 不 close
-  assert.deepEqual(await requestItemClose({ itemId: docId, registry, store, reason: 'tab-close' }), { status: 'cancelled' })
-  assert.deepEqual(store.calls, [])
-  // 第二次：guard ready → store.close
-  assert.deepEqual(await requestItemClose({ itemId: docId, registry, store, reason: 'tab-close' }), { status: 'closed' })
-  assert.deepEqual(store.calls, [['close', docId]])
-  assert.deepEqual(seen, [[docId, 'tab-close'], [docId, 'tab-close']])
-})
-
-test('requestItemClose rejects unknown item ids', async () => {
-  const result = await requestItemClose({ itemId: 'mystery:item', registry: createWorkbenchRegistry(), store: stubStore() })
+test('requestItemClose rejects unknown item ids', () => {
+  const result = requestItemClose({ itemId: 'mystery:item', store: stubStore() })
   assert.equal(result.status, 'rejected')
 })
 
@@ -265,14 +209,13 @@ test('activateTabCommand dispatches by tab kind', async () => {
   )
   assert.deepEqual(activateTabCommand({ tab: null, store, layout, adapter }), { status: 'rejected', reason: 'invalid-tab' })
   assert.deepEqual(
-    activateTabCommand({ tab: { kind: 'item', itemId: 'document:ghost' }, store, layout, adapter }),
+    activateTabCommand({ tab: { kind: 'item', itemId: 'note:ghost' }, store, layout, adapter }),
     { status: 'rejected', reason: 'unknown-item' },
   )
 })
 
 test('closeTabCommand delegates agent projects and routes items by closeKind', async () => {
   const { closeTabCommand } = await import('../src/workbench/workbenchShellModel.mjs')
-  const registry = createWorkbenchRegistry()
   const calls = []
   const store = {
     hide: itemId => calls.push(['hide', itemId]),
@@ -282,30 +225,30 @@ test('closeTabCommand delegates agent projects and routes items by closeKind', a
 
   // agent 项目 tab：委托 CodeHub adapter（项目 tab 事实源）
   assert.deepEqual(
-    await closeTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, registry, store, adapter }),
+    await closeTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, store, adapter }),
     { status: 'closed' },
   )
   assert.deepEqual(calls, [['closeProject', 'p1']])
 
   // 占位 / add 不可关闭
   assert.deepEqual(
-    await closeTabCommand({ tab: { kind: 'agent-placeholder', itemId: 'agent:codehub' }, registry, store, adapter }),
+    await closeTabCommand({ tab: { kind: 'agent-placeholder', itemId: 'agent:codehub' }, store, adapter }),
     { status: 'rejected', reason: 'not-closable' },
   )
   assert.deepEqual(
-    await closeTabCommand({ tab: { kind: 'agent-add', itemId: 'agent:codehub' }, registry, store, adapter }),
+    await closeTabCommand({ tab: { kind: 'agent-add', itemId: 'agent:codehub' }, store, adapter }),
     { status: 'rejected', reason: 'not-closable' },
   )
 
   // adapter 缺失 → adapter-missing，不动布局
   assert.deepEqual(
-    await closeTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, registry, store, adapter: null }),
+    await closeTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, store, adapter: null }),
     { status: 'adapter-missing' },
   )
 
-  // 普通 item 回落 requestItemClose（hide 三分发）
+  // 普通 item 回落 requestItemClose（hide 分发）
   assert.deepEqual(
-    await closeTabCommand({ tab: { kind: 'item', itemId: 'chat:simple' }, registry, store, adapter }),
+    await closeTabCommand({ tab: { kind: 'item', itemId: 'chat:simple' }, store, adapter }),
     { status: 'closed' },
   )
   assert.deepEqual(calls[calls.length - 1], ['hide', 'chat:simple'])
@@ -352,17 +295,17 @@ test('moveTabCommand 跨栏移动：item 与 agent slot 整体移动，不变式
   const calls = []
   const store = { move: (...args) => calls.push(args) }
 
-  // 双组布局：chat 在 secondary，primary 有 agent + 一个文档
-  let layout = openItem(createDefaultLayout(), documentItemId('D:/repo/a.md'), { type: 'document', resourceId: 'D:/repo/a.md' })
+  // 双组布局：chat 在 secondary，primary 有 agent + 文档模块
+  let layout = openItem(createDefaultLayout(), 'document:home', { type: 'document-home', singleton: true })
   layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
-  const docId = documentItemId('D:/repo/a.md')
+  const homeId = 'document:home'
 
   // 普通 item 跨栏移动：委托 store.move（moveItem 的 ensureSecondary/merge 负责分屏与合并）
   assert.deepEqual(
-    moveTabCommand({ tab: { kind: 'item', itemId: docId }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
-    { status: 'moved', itemId: docId, targetGroupId: SECONDARY_GROUP_ID },
+    moveTabCommand({ tab: { kind: 'item', itemId: homeId }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
+    { status: 'moved', itemId: homeId, targetGroupId: SECONDARY_GROUP_ID },
   )
-  assert.deepEqual(calls, [[docId, SECONDARY_GROUP_ID]])
+  assert.deepEqual(calls, [[homeId, SECONDARY_GROUP_ID]])
 
   // agent 项目 tab：cluster 不是独立 item，移动整个 agent:codehub slot
   calls.length = 0
@@ -387,11 +330,11 @@ test('moveTabCommand 跨栏移动：item 与 agent slot 整体移动，不变式
     { status: 'rejected', reason: 'not-movable' },
   )
   assert.deepEqual(
-    moveTabCommand({ tab: { kind: 'item', itemId: 'document:ghost' }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
+    moveTabCommand({ tab: { kind: 'item', itemId: 'note:ghost' }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
     { status: 'rejected', reason: 'unknown-item' },
   )
   assert.deepEqual(
-    moveTabCommand({ tab: { kind: 'item', itemId: docId }, targetGroupId: 'group-x', store, layout }),
+    moveTabCommand({ tab: { kind: 'item', itemId: homeId }, targetGroupId: 'group-x', store, layout }),
     { status: 'rejected', reason: 'invalid-group' },
   )
   assert.deepEqual(moveTabCommand({ tab: null, targetGroupId: SECONDARY_GROUP_ID, store, layout }), { status: 'rejected', reason: 'invalid-tab' })
@@ -403,9 +346,9 @@ test('moveTabCommand 跨栏移动：item 与 agent slot 整体移动，不变式
     moveTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, targetGroupId: SECONDARY_GROUP_ID, store, layout: singlePrimary }),
     { status: 'rejected', reason: 'primary-not-empty' },
   )
-  // 但 primary 有第二个 item 时，agent 可以搬走（文档留在 primary）
+  // 但 primary 有第二个 item 时，agent 可以搬走（文档模块留在 primary）
   assert.equal(
-    moveTabCommand({ tab: { kind: 'item', itemId: docId }, targetGroupId: SECONDARY_GROUP_ID, store, layout }).status,
+    moveTabCommand({ tab: { kind: 'item', itemId: homeId }, targetGroupId: SECONDARY_GROUP_ID, store, layout }).status,
     'moved',
   )
 })
@@ -425,7 +368,7 @@ test('isParkedSplitWidth 仅在双 group 且宽度不足两个 320 时折叠', a
 
 test('resolveParkedPromotion 仅提升被激活的 parked secondary item', async () => {
   const { resolveParkedPromotion } = await import('../src/workbench/workbenchShellModel.mjs')
-  let layout = openItem(createDefaultLayout(), documentItemId('D:/repo/a.md'), { type: 'document', resourceId: 'D:/repo/a.md' })
+  let layout = openItem(createDefaultLayout(), 'document:home', { type: 'document-home', singleton: true })
   layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
   // chat 在 secondary 且被激活 → 提升为 primary active
   assert.deepEqual(resolveParkedPromotion(layout), { itemId: 'chat:simple', targetGroupId: PRIMARY_GROUP_ID })
@@ -451,16 +394,6 @@ test('closeActiveTabCommand 按当前组合 tab kind 路由（设计 729）', as
     hide: itemId => calls.push(['hide', itemId]),
     close: itemId => calls.push(['close', itemId]),
   }
-  const registry = createWorkbenchRegistry()
-  const docId = documentItemId('D:/repo/a.md')
-  // document adapter：dirty guard 直接 ready
-  registry.bindAdapter('document', {
-    getSnapshot: () => ({}),
-    subscribe: () => () => {},
-    activate: () => {},
-    deactivate: () => {},
-    requestClose: async itemId => { calls.push(['requestClose', itemId]); return { status: 'ready' } },
-  })
   const agentAdapter = {
     getSnapshot: () => ({ activeProjectId: 'p1' }),
     closeProject: async projectId => { calls.push(['closeProject', projectId]); return true },
@@ -469,7 +402,7 @@ test('closeActiveTabCommand 按当前组合 tab kind 路由（设计 729）', as
   // active tab = agent slot：关闭 CodeHub 当前项目 tab
   const agentLayout = createDefaultLayout()
   assert.deepEqual(
-    await closeActiveTabCommand({ layout: agentLayout, registry, store, adapter: agentAdapter }),
+    await closeActiveTabCommand({ layout: agentLayout, store, adapter: agentAdapter }),
     { status: 'closed' },
   )
   assert.deepEqual(calls, [['closeProject', 'p1']])
@@ -478,42 +411,42 @@ test('closeActiveTabCommand 按当前组合 tab kind 路由（设计 729）', as
   calls.length = 0
   const emptyCluster = { getSnapshot: () => ({ activeProjectId: '' }), closeProject: async () => true }
   assert.deepEqual(
-    await closeActiveTabCommand({ layout: agentLayout, registry, store, adapter: emptyCluster }),
+    await closeActiveTabCommand({ layout: agentLayout, store, adapter: emptyCluster }),
     { status: 'rejected', reason: 'not-closable' },
   )
   assert.deepEqual(calls, [])
 
-  // active tab = chat → hide 三分发
+  // active tab = chat → hide 分发
   calls.length = 0
   const chatLayout = openItem(agentLayout, 'chat:simple', { type: 'chat', singleton: true })
   assert.deepEqual(
-    await closeActiveTabCommand({ layout: chatLayout, registry, store, adapter: agentAdapter }),
+    await closeActiveTabCommand({ layout: chatLayout, store, adapter: agentAdapter }),
     { status: 'closed' },
   )
   assert.deepEqual(calls, [['hide', 'chat:simple']])
 
-  // active tab = document → dirty guard 后 close
+  // active tab = document:home → 同样 hide（模块级收敛后 workbench 不按文件粒度关闭）
   calls.length = 0
-  const docLayout = openItem(chatLayout, docId, { type: 'document', resourceId: 'D:/repo/a.md' })
+  const homeLayout = openItem(chatLayout, 'document:home', { type: 'document-home', singleton: true })
   assert.deepEqual(
-    await closeActiveTabCommand({ layout: docLayout, registry, store, adapter: agentAdapter }),
+    await closeActiveTabCommand({ layout: homeLayout, store, adapter: agentAdapter }),
     { status: 'closed' },
   )
-  assert.deepEqual(calls, [['requestClose', docId], ['close', docId]])
+  assert.deepEqual(calls, [['hide', 'document:home']])
 
   // parked/不存在的 activeGroup → normalize 到 primary，不作用于隐藏 surface
   calls.length = 0
   const besideLayout = openItem(agentLayout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
   assert.equal(besideLayout.activeGroupId, SECONDARY_GROUP_ID)
   assert.deepEqual(
-    await closeActiveTabCommand({ layout: besideLayout, registry, store, adapter: agentAdapter, parkedGroupId: SECONDARY_GROUP_ID }),
+    await closeActiveTabCommand({ layout: besideLayout, store, adapter: agentAdapter, parkedGroupId: SECONDARY_GROUP_ID }),
     { status: 'closed' },
   )
   assert.deepEqual(calls, [['closeProject', 'p1']]) // 落在 primary 的 agent，而非 parked 的 chat
   calls.length = 0
   const ghostActive = { ...chatLayout, activeGroupId: 'group-ghost' }
   assert.deepEqual(
-    await closeActiveTabCommand({ layout: ghostActive, registry, store, adapter: agentAdapter }),
+    await closeActiveTabCommand({ layout: ghostActive, store, adapter: agentAdapter }),
     { status: 'closed' },
   )
   // chatLayout 的 primary active tab 是 chat → normalize 后作用于 primary 当前 tab
@@ -521,7 +454,7 @@ test('closeActiveTabCommand 按当前组合 tab kind 路由（设计 729）', as
 
   // 非法输入
   assert.deepEqual(
-    await closeActiveTabCommand({ layout: null, registry, store, adapter: agentAdapter }),
+    await closeActiveTabCommand({ layout: null, store, adapter: agentAdapter }),
     { status: 'rejected', reason: 'invalid-layout' },
   )
 })
@@ -565,10 +498,9 @@ test('activateGroupCommand 激活布局 activeItemId（无视图投影，边界6
   const { activateGroupCommand } = await import('../src/workbench/workbenchShellModel.mjs')
   const calls = []
   const store = { open: (...args) => calls.push(args) }
-  const docId = documentItemId('D:/repo/a.md')
 
-  // primary=[agent, doc]，布局 active=agent；activeGroup 在 secondary
-  let layout = openItem(createDefaultLayout(), docId, { type: 'document', resourceId: 'D:/repo/a.md' })
+  // primary=[agent, document:home]，布局 active=agent；activeGroup 在 secondary
+  let layout = openItem(createDefaultLayout(), 'document:home', { type: 'document-home', singleton: true })
   layout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true }) // primary active=agent
   layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
   assert.equal(layout.activeGroupId, SECONDARY_GROUP_ID)
@@ -588,33 +520,24 @@ test('closeActiveTabCommand 作用于布局 active tab（无视图投影，边�
     hide: itemId => calls.push(['hide', itemId]),
     close: itemId => calls.push(['close', itemId]),
   }
-  const registry = createWorkbenchRegistry()
-  const docId = documentItemId('D:/repo/a.md')
-  registry.bindAdapter('document', {
-    getSnapshot: () => ({}),
-    subscribe: () => () => {},
-    activate: () => {},
-    deactivate: () => {},
-    requestClose: async itemId => { calls.push(['requestClose', itemId]); return { status: 'ready' } },
-  })
   const agentAdapter = {
     getSnapshot: () => ({ activeProjectId: 'p1' }),
     closeProject: async projectId => { calls.push(['closeProject', projectId]); return true },
   }
 
-  // primary=[agent, doc]，布局 active=doc → Ctrl+W 关 doc（dirty guard 经 adapter）
-  let layout = openItem(createDefaultLayout(), docId, { type: 'document', resourceId: 'D:/repo/a.md' })
+  // primary=[agent, document:home]，布局 active=document:home → Ctrl+W 隐藏文档模块
+  let layout = openItem(createDefaultLayout(), 'document:home', { type: 'document-home', singleton: true })
   assert.deepEqual(
-    await closeActiveTabCommand({ layout, registry, store, adapter: agentAdapter }),
+    await closeActiveTabCommand({ layout, store, adapter: agentAdapter }),
     { status: 'closed' },
   )
-  assert.deepEqual(calls, [['requestClose', docId], ['close', docId]])
+  assert.deepEqual(calls, [['hide', 'document:home']])
 
   // 布局 active=agent → 关 CodeHub 当前项目
   calls.length = 0
   layout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true })
   assert.deepEqual(
-    await closeActiveTabCommand({ layout, registry, store, adapter: agentAdapter }),
+    await closeActiveTabCommand({ layout, store, adapter: agentAdapter }),
     { status: 'closed' },
   )
   assert.deepEqual(calls, [['closeProject', 'p1']])
@@ -624,46 +547,46 @@ test('splitItemCommand 在 primary/secondary 之间移动（向右拆分/移回�
   const { splitItemCommand } = await import('../src/workbench/workbenchShellModel.mjs')
   const calls = []
   const store = { move: (...args) => calls.push(args) }
-  const docA = documentItemId('D:/repo/a.md')
-  const docB = documentItemId('D:/repo/b.md')
+  const homeId = 'document:home'
+  const chatId = 'chat:simple'
 
-  // 文档在 primary → 移入 secondary（向右拆分；ensureSecondary 由 store.move 负责）
+  // 文档模块在 primary → 移入 secondary（向右拆分；ensureSecondary 由 store.move 负责）
   let layout = openItem(createDefaultLayout(), 'agent:codehub', { type: 'agent', singleton: true })
-  layout = openItem(layout, docA, { type: 'document', resourceId: 'D:/repo/a.md' })
+  layout = openItem(layout, homeId, { type: 'document-home', singleton: true })
   assert.deepEqual(
-    splitItemCommand({ itemId: docA, store, layout }),
-    { status: 'moved', itemId: docA, targetGroupId: SECONDARY_GROUP_ID },
+    splitItemCommand({ itemId: homeId, store, layout }),
+    { status: 'moved', itemId: homeId, targetGroupId: SECONDARY_GROUP_ID },
   )
-  assert.deepEqual(calls, [[docA, SECONDARY_GROUP_ID]])
+  assert.deepEqual(calls, [[homeId, SECONDARY_GROUP_ID]])
 
-  // 文档已在 secondary → 移回 primary（移回左侧；腾空自动 merge 由 store.move 负责）
+  // chat 已在 secondary → 移回 primary（移回左侧；腾空自动 merge 由 store.move 负责）
   calls.length = 0
-  layout = openItem(layout, docB, { type: 'document', resourceId: 'D:/repo/b.md' }, { target: 'beside' })
+  layout = openItem(layout, chatId, { type: 'chat', singleton: true }, { target: 'beside' })
   assert.deepEqual(
-    splitItemCommand({ itemId: docB, store, layout }),
-    { status: 'moved', itemId: docB, targetGroupId: PRIMARY_GROUP_ID },
+    splitItemCommand({ itemId: chatId, store, layout }),
+    { status: 'moved', itemId: chatId, targetGroupId: PRIMARY_GROUP_ID },
   )
-  assert.deepEqual(calls, [[docB, PRIMARY_GROUP_ID]])
+  assert.deepEqual(calls, [[chatId, PRIMARY_GROUP_ID]])
 
   // 未知 item / 缺参 → 拒绝且不触碰 store
   calls.length = 0
   assert.deepEqual(
-    splitItemCommand({ itemId: 'document:missing', store, layout }),
+    splitItemCommand({ itemId: 'note:missing', store, layout }),
     { status: 'rejected', reason: 'unknown-item' },
   )
   assert.deepEqual(splitItemCommand({}), { status: 'rejected', reason: 'invalid-item' })
-  assert.deepEqual(splitItemCommand({ itemId: docA }), { status: 'rejected', reason: 'invalid-item' })
+  assert.deepEqual(splitItemCommand({ itemId: homeId }), { status: 'rejected', reason: 'invalid-item' })
   assert.deepEqual(calls, [])
 
   // primary 仅剩一个 item 时不搬空（不变式经 moveTabCommand 前置校验）
   calls.length = 0
   const solo = {
     ...createDefaultLayout(),
-    groups: [{ id: PRIMARY_GROUP_ID, size: 1, activeItemId: docA, itemIds: [docA] }],
-    items: { [docA]: { type: 'document', resourceId: 'D:/repo/a.md' } },
+    groups: [{ id: PRIMARY_GROUP_ID, size: 1, activeItemId: homeId, itemIds: [homeId] }],
+    items: { [homeId]: { type: 'document-home', singleton: true } },
   }
   assert.deepEqual(
-    splitItemCommand({ itemId: docA, store, layout: solo }),
+    splitItemCommand({ itemId: homeId, store, layout: solo }),
     { status: 'rejected', reason: 'primary-not-empty' },
   )
   assert.deepEqual(calls, [])

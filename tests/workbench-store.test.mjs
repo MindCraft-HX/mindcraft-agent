@@ -43,10 +43,10 @@ function createPersistence({ loadResult, saveResults = [] } = {}) {
   }
 }
 
-const DOC = { type: 'document', resourceId: 'D:/repo/README.md' }
+const NOTE = { type: 'chat', resourceId: 'D:/repo/README.md' }
 
 test('boot loads persisted layout and seeds windowInstanceId', async () => {
-  const persisted = openItem(createDefaultLayout(), 'document:readme', DOC, { target: 'beside' })
+  const persisted = openItem(createDefaultLayout(), 'note:readme', NOTE, { target: 'beside' })
   const persistence = createPersistence({ loadResult: { ok: true, windowInstanceId: 'win-9', layout: persisted } })
   const store = createWorkbenchStore({ persistence })
   const snap = await store.boot()
@@ -71,8 +71,8 @@ test('boot without persistence or with rejected load degrades to memory-only', a
   const persistence = createPersistence({ loadResult: { ok: false } })
   const store = createWorkbenchStore({ persistence })
   await store.boot()
-  const snap = store.open('document:readme', DOC)
-  assert.equal(snap.layout.groups[0].itemIds.includes('document:readme'), true)
+  const snap = store.open('note:readme', NOTE)
+  assert.equal(snap.layout.groups[0].itemIds.includes('note:readme'), true)
   assert.equal(persistence.calls.save.length, 0)
 })
 
@@ -85,8 +85,8 @@ test('concurrent boot() calls share a single persistence.load', async () => {
   assert.equal(snapA.status, 'ready')
   assert.equal(snapB.status, 'ready')
   // boot 完成后 dispatch 立即可用（等待方不会吃到静默丢弃）
-  const snap = store.open('document:readme', DOC)
-  assert.equal(snap.layout.groups[0].itemIds.includes('document:readme'), true)
+  const snap = store.open('note:readme', NOTE)
+  assert.equal(snap.layout.groups[0].itemIds.includes('note:readme'), true)
 })
 
 test('mutations notify subscribers once and schedule a debounced save', async () => {
@@ -98,7 +98,7 @@ test('mutations notify subscribers once and schedule a debounced save', async ()
   const seen = []
   store.subscribe(snap => seen.push(snap))
 
-  store.open('document:readme', DOC, { target: 'beside' })
+  store.open('note:readme', NOTE, { target: 'beside' })
   assert.equal(seen.length, 1)
   assert.equal(clock.size, 1)
 
@@ -137,7 +137,7 @@ test('write-failed keeps dirty and retries on the next schedule', async () => {
   })
   const store = createWorkbenchStore({ persistence, scheduler: clock.scheduler })
   await store.boot()
-  store.open('document:readme', DOC)
+  store.open('note:readme', NOTE)
 
   clock.runAll()
   await Promise.resolve()
@@ -154,7 +154,7 @@ test('write-failed keeps dirty and retries on the next schedule', async () => {
 
 test('stale-revision rebases from main instead of overwriting newer state', async () => {
   const clock = createManualScheduler()
-  const newerLayout = openItem(createDefaultLayout(), 'document:other', { type: 'document', resourceId: 'D:/repo/other.md' })
+  const newerLayout = openItem(createDefaultLayout(), 'note:other', { type: 'chat', resourceId: 'D:/repo/other.md' })
   newerLayout.revision = 7
   const persistence = createPersistence({
     saveResults: [{ saved: false, reason: 'stale-revision' }],
@@ -162,7 +162,7 @@ test('stale-revision rebases from main instead of overwriting newer state', asyn
   })
   const store = createWorkbenchStore({ persistence, scheduler: clock.scheduler })
   await store.boot()
-  store.open('document:readme', DOC)
+  store.open('note:readme', NOTE)
 
   clock.runAll()
   await Promise.resolve()
@@ -171,8 +171,8 @@ test('stale-revision rebases from main instead of overwriting newer state', asyn
   const snap = store.getSnapshot()
   assert.equal(snap.dirty, false)
   assert.equal(snap.layout.revision, 7) // 采用 main 的更新布局
-  assert.equal(snap.layout.groups[0].itemIds.includes('document:other'), true)
-  assert.equal(snap.layout.groups[0].itemIds.includes('document:readme'), false) // 本地未落盘改动被丢弃
+  assert.equal(snap.layout.groups[0].itemIds.includes('note:other'), true)
+  assert.equal(snap.layout.groups[0].itemIds.includes('note:readme'), false) // 本地未落盘改动被丢弃
   assert.equal(clock.size, 0) // rebase 后不自动重试，避免死循环
 })
 
@@ -181,15 +181,15 @@ test('stale-window disables further saves but keeps the layout usable', async ()
   const persistence = createPersistence({ saveResults: [{ saved: false, reason: 'stale-window' }] })
   const store = createWorkbenchStore({ persistence, scheduler: clock.scheduler })
   await store.boot()
-  store.open('document:readme', DOC)
+  store.open('note:readme', NOTE)
 
   clock.runAll()
   await Promise.resolve()
   assert.equal(store.getSnapshot().lastSaveError, 'stale-window')
 
-  store.move('document:readme', 'group-secondary') // 仍可用：文档移到新 secondary
+  store.move('note:readme', 'group-secondary') // 仍可用：item 移到新 secondary
   assert.equal(store.getSnapshot().layout.groups.length, 2)
-  assert.equal(store.getSnapshot().layout.groups[1].itemIds.includes('document:readme'), true)
+  assert.equal(store.getSnapshot().layout.groups[1].itemIds.includes('note:readme'), true)
   clock.runAll()
   await Promise.resolve()
   assert.equal(persistence.calls.save.length, 1) // 不再写盘
@@ -209,7 +209,7 @@ test('mutation during an in-flight save triggers a follow-up flush', async () =>
   }
   const store = createWorkbenchStore({ persistence, scheduler: clock.scheduler })
   await store.boot()
-  store.open('document:readme', DOC, { target: 'beside' }) // 双 group，resize 才有意义
+  store.open('note:readme', NOTE, { target: 'beside' }) // 双 group，resize 才有意义
   clock.runAll()
   await Promise.resolve() // save 开始（in-flight）
 
@@ -241,6 +241,6 @@ test('dispose stops notifications and boot is idempotent', async () => {
   let notified = 0
   const dispose = store.subscribe(() => { notified += 1 })
   dispose()
-  store.open('document:readme', DOC)
+  store.open('note:readme', NOTE)
   assert.equal(notified, 0)
 })

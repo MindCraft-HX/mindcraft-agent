@@ -64,7 +64,7 @@
  * - 挂载时 boot store、订阅快照，双 group anchor + parking anchor 常驻。
  * - 每个已挂载 item 一个 WorkbenchItemHost（Teleport 投放到 group anchor；
  *   懒挂载/卸载/驻车由 resolveItemHostPlan 纯函数推进）。
- * - 关闭命令经 requestItemClose 按 closeKind 分发（hide/dirty/none）。
+ * - 关闭命令经 requestItemClose 按 closeKind 分发（hide/none）。
  * - splitter 拖动：pointer capture + 本地 dragSize 预览，pointerup 提交 store.resize。
  *
  * 真实 item 内容宿主（CodeHub / ChatView / 完整 mdViewer 文档模块）
@@ -155,10 +155,9 @@ onMounted(async () => {
   resizeObserver = new ResizeObserver(() => updateNarrowParked())
   if (shellRef.value) resizeObserver.observe(shellRef.value)
   updateNarrowParked()
-  // 上限提示（设计 290/905：达到 20/16 上限明确提示用户关闭已有 item）
-  setWorkbenchNotifier(reason => {
-    const key = reason === 'documents-limit' ? 'workbench.documentsLimit' : 'workbench.itemsLimit'
-    ElMessage.warning(i18n.global.t(key))
+  // 上限提示（设计 290/905：达到 20 item 上限明确提示用户关闭已有 item）
+  setWorkbenchNotifier(() => {
+    ElMessage.warning(i18n.global.t('workbench.itemsLimit'))
   })
   refreshAdapterSubscriptions()
 })
@@ -268,10 +267,8 @@ function onActivate(groupId, tab) {
 async function onCloseItem(tab) {
   await closeTabCommand({
     tab,
-    registry,
     store,
     adapter: registry.resolveAdapter(tab.itemId),
-    reason: 'tab-close',
   })
 }
 
@@ -322,8 +319,8 @@ function onMoveTab(tab, targetGroupId) {
 }
 
 // Ctrl+W 按当前组合 tab kind 路由（设计 729）：agent slot 关 CodeHub 当前
-// 项目、document 走 dirty guard、chat/document-home hide；parked/不存在
-// group 在纯命令内 normalize 到 primary
+// 项目、chat/document-home hide；parked/不存在 group 在纯命令内 normalize
+// 到 primary
 function onShellKeydown(event) {
   if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
   if (event.key !== 'w' && event.key !== 'W') return
@@ -332,7 +329,6 @@ function onShellKeydown(event) {
   event.preventDefault()
   void closeActiveTabCommand({
     layout: snapshot.value.layout,
-    registry,
     store,
     adapter: registry.resolveAdapter(AGENT_ITEM_ID),
     parkedGroupId: narrowParked.value ? SECONDARY_GROUP_ID : null,

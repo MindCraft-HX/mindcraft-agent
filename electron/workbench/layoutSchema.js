@@ -3,7 +3,7 @@
 const VERSION = 1
 const PRIMARY_GROUP_ID = 'group-primary'
 const SECONDARY_GROUP_ID = 'group-secondary'
-const ITEM_TYPES = new Set(['agent', 'document', 'chat', 'document-home'])
+const ITEM_TYPES = new Set(['agent', 'chat', 'document-home'])
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 function safeString(value, limit = 1024) {
@@ -46,8 +46,6 @@ function validateWorkbenchLayout(raw) {
     items[itemId] = normalized
   }
   if (!items['agent:codehub'] || items['agent:codehub'].type !== 'agent') return null
-  const documentCount = Object.values(items).filter(item => item.type === 'document').length
-  if (documentCount > 16) return null
 
   const itemIds = new Set(Object.keys(items))
   const primary = validateGroup(raw.groups[0], PRIMARY_GROUP_ID, itemIds)

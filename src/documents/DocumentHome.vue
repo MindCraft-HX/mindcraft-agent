@@ -45,10 +45,9 @@
       <div class="drag-spacer"></div>
     </div>
 
-    <!-- 自定义标签栏支持拖拽排序 + 键盘导航 + 无障碍。
-         external 呈现（Workbench 宿主）时隐藏：单层 tab 红线，文档 tab 在组合 strip。 -->
+    <!-- 自定义标签栏支持拖拽排序 + 键盘导航 + 无障碍。 -->
     <div
-      v-if="tabPresentation !== 'external' && tabs.length"
+      v-if="tabs.length"
       class="doc-tabs-bar"
       role="tablist"
       aria-label="文档标签页"
@@ -126,9 +125,6 @@ const props = defineProps({
   editState: { type: Object, default: undefined },
   // 当前 tab 的编辑模式（defaultEditMode 回落后的值），用于分段高亮
   editMode: { type: String, default: '' },
-  // internal（legacy mdViewer / 模块嵌入）：工具栏 + 内部 tab 条；
-  // external（已随文件级 surface 退役）：只留工具栏，tab 条由组合 strip 承担
-  tabPresentation: { type: String, default: 'internal' },
   // 拆分方向（模块级，边界6a）：'right'=文档模块在 primary（按钮=向右拆分），
   // 'left'=已在 secondary（按钮=移回左侧）；'' = 按钮隐藏
   splitTarget: { type: String, default: '' },

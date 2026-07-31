@@ -8,46 +8,26 @@
 import {
   AGENT_ITEM_ID,
   capabilitiesForItem,
-  parseDocumentItemId,
   typeForItem,
   CLOSE_KIND,
 } from './workbenchRegistry.mjs'
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from './layoutModel.mjs'
-import { resolveDocumentViewerType } from '../components/mdViewer/viewerRegistry.mjs'
-
-/** document item 的显示名：resourceId 的 basename（兼容两种分隔符）。
- *  真实 itemId 的 resourceId 经 createDocumentItemId URL 编码，先解码再取 basename。 */
-export function documentTitleFromItemId(itemId) {
-  const resourceId = parseDocumentItemId(itemId)
-  if (!resourceId) return ''
-  let decoded = resourceId
-  try { decoded = decodeURIComponent(resourceId) } catch (_) { /* 保留原样 */ }
-  const segments = decoded.split(/[\\/]/)
-  return segments[segments.length - 1] || decoded
-}
 
 /**
- * tab 标题：adapter 快照标题优先；document 用 basename；singleton 返回 ''
- * 由 Vue 层走 i18n（nav.agent / nav.chat / nav.documents）。
+ * tab 标题：adapter 快照标题优先；否则返回 '' 由 Vue 层走 i18n
+ *（nav.agent / nav.chat / nav.documents）。
  */
 export function titleForItem(itemId, adapterSnapshot) {
   const snapshotTitle = adapterSnapshot && typeof adapterSnapshot.title === 'string' ? adapterSnapshot.title : ''
-  if (snapshotTitle) return snapshotTitle
-  if (itemId === AGENT_ITEM_ID || typeForItem(itemId) === 'chat' || typeForItem(itemId) === 'document-home') return ''
-  return documentTitleFromItemId(itemId)
+  return snapshotTitle
 }
 
 /**
- * tab 类型图标（设计 3.2 strip 可辨识性）：document 按扩展名归并到
- * viewer 类型（markdown/code/html/pdf，不可预览回落 file），singleton
- * 用固定语义图标。返回 '' 表示无图标（agent slot 走 cluster 投影）。
+ * tab 类型图标（设计 3.2 strip 可辨识性）：singleton 模块用固定语义图标。
+ * 返回 '' 表示无图标（agent slot 走 cluster 投影）。
  */
 export function iconForItem(itemId) {
   const type = typeForItem(itemId)
-  if (type === 'document') {
-    const viewerType = resolveDocumentViewerType({ filePath: documentTitleFromItemId(itemId) })
-    return viewerType === 'unsupported' ? 'file' : viewerType
-  }
   if (type === 'chat') return 'chat'
   if (type === 'document-home') return 'docs'
   return ''
@@ -73,18 +53,15 @@ export function projectGroupTabs(layout, groupId, { adapterSnapshots = {} } = {}
     }
     const type = typeForItem(itemId)
     const caps = capabilitiesForItem(itemId)
-    // document:* 的 adapter 按类型绑定：快照是数组，按 itemId 取条目投影标题/脏标
-    const documentEntry = type === 'document' && Array.isArray(adapterSnapshots.document)
-      ? adapterSnapshots.document.find(entry => entry && entry.itemId === itemId) || null
-      : null
+    const snapshot = adapterSnapshots[itemId] || null
     tabs.push({
       key: itemId,
       kind: 'item',
       itemId,
       type,
-      title: titleForItem(itemId, documentEntry || adapterSnapshots[itemId]),
+      title: titleForItem(itemId, snapshot),
       icon: iconForItem(itemId),
-      dirty: Boolean(documentEntry?.dirty),
+      dirty: Boolean(snapshot?.dirty),
       closable: Boolean(caps?.canClose),
       closeKind: caps?.closeKind || CLOSE_KIND.NONE,
       active: group.activeItemId === itemId,
@@ -159,31 +136,15 @@ export function splitterSizesAfterDrag(startPrimarySize, deltaPx, containerWidth
  * 不存在统一"删除 item"函数）：
  * - none：拒绝（agent:codehub 不提供关闭）
  * - hide：仅从布局移除引用（chat:simple / document:home），实例保留
- * - dirty：经 adapter 的 dirty guard，ready 后才从布局移除（document:*）
+ * （文件级 document 的 dirty guard 分发已随模块级收敛退役——文档 dirty
+ * 由嵌入的 mdViewer 模块内部自持，workbench 不再按文件粒度关闭）
  */
-export async function requestItemClose({ itemId, registry, store, reason } = {}) {
+export function requestItemClose({ itemId, store } = {}) {
   const caps = capabilitiesForItem(itemId)
   if (!caps) return { status: 'rejected', reason: 'unknown-item' }
   if (!caps.canClose || caps.closeKind === CLOSE_KIND.NONE) return { status: 'rejected', reason: 'not-closable' }
-
-  if (caps.closeKind === CLOSE_KIND.HIDE) {
-    store.hide(itemId)
-    return { status: 'closed' }
-  }
-
-  const adapter = registry?.resolveAdapter(itemId)
-  if (!adapter) {
-    // 残留 item（宿主域已退役，如边界6a 前的 document:*）：无 dirty 事实源
-    // 可守，直接摘布局引用让用户能关掉占位 tab，而不是卡成关不掉的死 tab
-    store.close(itemId)
-    return { status: 'closed' }
-  }
-  const result = await adapter.requestClose(itemId, reason)
-  if (result?.status === 'ready') {
-    store.close(itemId)
-    return { status: 'closed' }
-  }
-  return { status: 'cancelled' }
+  store.hide(itemId)
+  return { status: 'closed' }
 }
 
 const AGENT_ITEM_DESCRIPTOR = Object.freeze({ type: 'agent', singleton: true })
@@ -324,9 +285,9 @@ export function splitItemCommand({ itemId, store, layout } = {}) {
  * tab 关闭命令按 kind 分发：
  * - agent-project：委托 adapter.closeProject（CodeHub 仍是项目 tab 事实源）
  * - agent-placeholder / agent-add：不可关闭
- * - item：走 requestItemClose 的 closeKind 三分发
+ * - item：走 requestItemClose 的 closeKind 分发
  */
-export async function closeTabCommand({ tab, registry, store, adapter, reason } = {}) {
+export async function closeTabCommand({ tab, store, adapter } = {}) {
   if (!tab) return { status: 'rejected', reason: 'invalid-tab' }
   if (tab.kind === 'agent-project') {
     if (!adapter || typeof adapter.closeProject !== 'function') return { status: 'adapter-missing' }
@@ -336,20 +297,19 @@ export async function closeTabCommand({ tab, registry, store, adapter, reason } 
   if (tab.kind === 'agent-placeholder' || tab.kind === 'agent-add') {
     return { status: 'rejected', reason: 'not-closable' }
   }
-  return requestItemClose({ itemId: tab.itemId, registry, store, reason })
+  return requestItemClose({ itemId: tab.itemId, store })
 }
 
 /**
  * Ctrl+W 按当前组合 tab kind 路由（设计 729）：active group 的 active tab
  * - agent slot：当前 tab = CodeHub active project → adapter.closeProject；
  *   空 cluster（占位 tab）不可关闭
- * - 其余 item：复用 closeTabCommand 的 closeKind 三分发（document dirty
- *   guard / chat·document-home hide）
+ * - 其余 item：复用 closeTabCommand 的 closeKind 分发（chat·document-home hide）
  * activeGroupId 指向不存在的 group 或 parked group 时先 normalize 到
  * primary（设计 729：焦点位于 parked/不存在 group 不得作用于隐藏 surface）。
  */
-export async function closeActiveTabCommand({ layout, registry, store, adapter, parkedGroupId = null, reason = 'shortcut-close' } = {}) {
-  if (!layout || !store || !registry) return { status: 'rejected', reason: 'invalid-layout' }
+export async function closeActiveTabCommand({ layout, store, adapter, parkedGroupId = null } = {}) {
+  if (!layout || !store) return { status: 'rejected', reason: 'invalid-layout' }
   let groupId = layout.activeGroupId
   if (groupId === parkedGroupId || !layout.groups?.some(group => group.id === groupId)) {
     groupId = PRIMARY_GROUP_ID
@@ -363,11 +323,9 @@ export async function closeActiveTabCommand({ layout, registry, store, adapter, 
     if (!activeProjectId) return { status: 'rejected', reason: 'not-closable' }
     return closeTabCommand({
       tab: { kind: 'agent-project', itemId: AGENT_ITEM_ID, projectId: activeProjectId },
-      registry,
       store,
       adapter,
-      reason,
     })
   }
-  return closeTabCommand({ tab: { kind: 'item', itemId }, registry, store, reason })
+  return closeTabCommand({ tab: { kind: 'item', itemId }, store })
 }

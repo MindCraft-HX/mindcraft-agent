@@ -158,11 +158,8 @@ test('单一工作区（边界6b）：已在工作区跳过冗余导航，区外
 })
 
 test('达到 20 item 上限：singleton 打开被阻断并明确提示，不触达 store.open', async () => {
-  // 填满 20 个 item：1 agent（默认）+ 16 document（文档上限）+ 3 chat
+  // 填满 20 个 item：1 agent（默认）+ 19 个通用 chat 类型 item
   let layout = createDefaultLayout()
-  for (let index = 0; index < 16; index += 1) {
-    layout = openItem(layout, `document:%2Frepo%2F${index}.md`, { type: 'document', resourceId: `/repo/${index}.md` })
-  }
   for (let index = 0; Object.keys(layout.items).length < MAX_WORKBENCH_ITEMS; index += 1) {
     layout = openItem(layout, `chat:scratch-${index}`, { type: 'chat' })
   }

@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  MAX_DOCUMENT_ITEMS,
   MAX_WORKBENCH_ITEMS,
   PRIMARY_GROUP_ID,
   SECONDARY_GROUP_ID,
@@ -18,38 +17,31 @@ import {
 } from '../src/workbench/layoutModel.mjs'
 
 test('openItemBlockReason 与 openItem 同口径：上限/非法/再激活', () => {
-  const doc = index => [`document:%2Frepo%2F${index}.md`, { type: 'document', resourceId: `/repo/${index}.md` }]
+  const note = index => [`note:${index}`, { type: 'chat', resourceId: `/repo/${index}.md` }]
 
   // 非法输入
-  assert.equal(openItemBlockReason(createDefaultLayout(), '', { type: 'document' }), 'invalid-item')
-  assert.equal(openItemBlockReason(createDefaultLayout(), 'document:x', { type: 'nope' }), 'invalid-item')
+  assert.equal(openItemBlockReason(createDefaultLayout(), '', { type: 'chat' }), 'invalid-item')
+  assert.equal(openItemBlockReason(createDefaultLayout(), 'note:x', { type: 'nope' }), 'invalid-item')
   // 已存在 item 的再激活永不阻断
   assert.equal(openItemBlockReason(createDefaultLayout(), 'agent:codehub', { type: 'agent', singleton: true }), null)
   // 已存在 item 类型不符
-  assert.equal(openItemBlockReason(createDefaultLayout(), 'agent:codehub', { type: 'document' }), 'invalid-item')
+  assert.equal(openItemBlockReason(createDefaultLayout(), 'agent:codehub', { type: 'chat' }), 'invalid-item')
+  // 已退役的 document 类型（模块级收敛，边界6c）一律 invalid-item
+  assert.equal(openItemBlockReason(createDefaultLayout(), 'document:x', { type: 'document' }), 'invalid-item')
 
-  // 填满 document 上限：新文档 documents-limit；非 document item 仍可开
+  // 填满总上限：任何新 item items-limit（1 agent + 19 通用 item = 20）
   let layout = createDefaultLayout()
-  for (let index = 0; index < MAX_DOCUMENT_ITEMS; index += 1) {
-    const [itemId, item] = doc(index)
+  for (let index = 0; Object.keys(layout.items).length < MAX_WORKBENCH_ITEMS; index += 1) {
+    const [itemId, item] = note(index)
     assert.equal(openItemBlockReason(layout, itemId, item), null)
     layout = openItem(layout, itemId, item)
   }
-  const [blockedId, blockedItem] = doc(MAX_DOCUMENT_ITEMS)
-  assert.equal(openItemBlockReason(layout, blockedId, blockedItem), 'documents-limit')
-  assert.equal(openItemBlockReason(layout, 'chat:simple', { type: 'chat', singleton: true }), null)
-  // openItem 同口径：超限文档 no-op
+  assert.equal(Object.keys(layout.items).length, MAX_WORKBENCH_ITEMS)
+  const [blockedId, blockedItem] = note(MAX_WORKBENCH_ITEMS)
+  assert.equal(openItemBlockReason(layout, blockedId, blockedItem), 'items-limit')
+  // openItem 同口径：超限 no-op
   const afterBlocked = openItem(layout, blockedId, blockedItem)
   assert.equal(afterBlocked.items[blockedId], undefined)
-
-  // 填满总上限：任何新 item items-limit（1 agent + 16 docs + chat + home + 1 chat = 20）
-  layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true })
-  layout = openItem(layout, 'document:home', { type: 'document-home', singleton: true })
-  layout = openItem(layout, 'chat:scratch', { type: 'chat' })
-  assert.equal(Object.keys(layout.items).length, MAX_WORKBENCH_ITEMS)
-  assert.equal(openItemBlockReason(layout, 'chat:another', { type: 'chat' }), 'items-limit')
-  assert.equal(openItemBlockReason(layout, blockedId, blockedItem), 'items-limit') // 总上限先于文档上限
-  assert.equal(openItem(layout, 'chat:another', { type: 'chat' }).items['chat:another'], undefined)
 })
 
 test('default layout owns one agent surface in the primary group', () => {
@@ -60,23 +52,23 @@ test('default layout owns one agent surface in the primary group', () => {
 })
 
 test('opening beside creates one secondary group and deduplicates existing item', () => {
-  const document = { type: 'document', resourceId: 'D:/repo/README.md' }
-  let layout = openItem(createDefaultLayout(), 'document:readme', document, { target: 'beside' })
+  const note = { type: 'chat', resourceId: 'D:/repo/README.md' }
+  let layout = openItem(createDefaultLayout(), 'note:readme', note, { target: 'beside' })
   assert.equal(layout.groups.length, 2)
-  assert.deepEqual(layout.groups[1].itemIds, ['document:readme'])
+  assert.deepEqual(layout.groups[1].itemIds, ['note:readme'])
 
-  layout = openItem(layout, 'document:readme', document, { target: 'active' })
-  assert.equal(layout.groups.flatMap(group => group.itemIds).filter(id => id === 'document:readme').length, 1)
+  layout = openItem(layout, 'note:readme', note, { target: 'active' })
+  assert.equal(layout.groups.flatMap(group => group.itemIds).filter(id => id === 'note:readme').length, 1)
   assert.equal(layout.activeGroupId, SECONDARY_GROUP_ID)
 })
 
-test('moving a dirty-capable item changes placement without copying or closing it', () => {
-  const document = { type: 'document', resourceId: 'D:/repo/README.md' }
-  const layout = openItem(createDefaultLayout(), 'document:readme', document, { target: 'beside' })
-  const moved = moveItem(layout, 'document:readme', PRIMARY_GROUP_ID)
+test('moving an item changes placement without copying or closing it', () => {
+  const note = { type: 'chat', resourceId: 'D:/repo/README.md' }
+  const layout = openItem(createDefaultLayout(), 'note:readme', note, { target: 'beside' })
+  const moved = moveItem(layout, 'note:readme', PRIMARY_GROUP_ID)
   assert.equal(moved.groups.length, 1)
-  assert.deepEqual(moved.groups[0].itemIds, ['agent:codehub', 'document:readme'])
-  assert.equal(moved.items['document:readme'].resourceId, 'D:/repo/README.md')
+  assert.deepEqual(moved.groups[0].itemIds, ['agent:codehub', 'note:readme'])
+  assert.equal(moved.items['note:readme'].resourceId, 'D:/repo/README.md')
 })
 
 test('primary group cannot become empty and singleton items cannot be closed', () => {
@@ -99,65 +91,58 @@ test('parked secondary item is retained but cannot be active or visible', () => 
   assert.equal(surfaces['chat:simple'].active, false)
 })
 
-test('normalization strips invalid layout payloads and caps document descriptors', () => {
+test('normalization strips invalid payloads and drops retired document items (边界6c)', () => {
   const items = JSON.parse('{"agent:codehub":{"type":"agent","singleton":true},"__proto__":{"type":"chat"}}')
-  for (let index = 0; index < MAX_DOCUMENT_ITEMS + 4; index += 1) {
+  // 旧持久化布局（模块级收敛前）里的文件级 document:* item
+  for (let index = 0; index < 3; index += 1) {
     items[`document:${index}`] = { type: 'document', resourceId: `D:/repo/${index}.md` }
   }
+  items['chat:simple'] = { type: 'chat', singleton: true }
   const layout = normalizeLayout({
     version: 1,
     revision: 3,
     activeGroupId: SECONDARY_GROUP_ID,
-    groups: [{ id: PRIMARY_GROUP_ID, itemIds: ['agent:codehub', 'document:0', 'unknown'] }],
+    groups: [{ id: PRIMARY_GROUP_ID, itemIds: ['agent:codehub', 'document:0', 'unknown', 'chat:simple'] }],
     items,
     inputDock: { expandedSizePx: 99999 },
   })
-  assert.equal(Object.values(layout.items).filter(item => item.type === 'document').length, MAX_DOCUMENT_ITEMS)
+  // 退役类型按未知类型整体丢弃，group 里的引用同步清除（布局迁移自动完成）
+  assert.deepEqual(Object.keys(layout.items).sort(), ['agent:codehub', 'chat:simple'])
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub', 'chat:simple'])
   assert.equal(layout.groups.length, 1)
   assert.equal(layout.inputDock.expandedSizePx, 900)
   assert.equal(Object.hasOwn(layout.items, '__proto__'), false)
   assert.equal(Object.prototype.polluted, undefined)
 })
 
-test('normalizeItem 白名单保留 filePath（布局恢复后 describe 必须用真实路径）', () => {
-  // canonical key 是 case-fold 标识符（带 file: 前缀），不能反推真实路径——
-  // filePath 必须作为白名单字段持久化进布局，否则恢复/迁移的文档全部加载失败。
+test('normalizeItem 白名单只保留声明字段（已退役的 filePath 一并丢弃）', () => {
   const layout = openItem(
     createDefaultLayout(),
-    'document:readme',
+    'note:readme',
     {
-      type: 'document',
-      resourceId: 'file:d:\\repo\\readme.md',
-      filePath: 'D:\\Repo\\README.md',
+      type: 'chat',
+      resourceId: 'r',
+      workspaceKey: 'cwd:D:/',
+      filePath: 'D:\\Repo\\README.md', // 文件级 document 的字段，随类型退役不再白名单
       injected: 'must-be-dropped',
     },
   )
-  const item = layout.items['document:readme']
-  assert.equal(item.filePath, 'D:\\Repo\\README.md')
-  assert.equal(item.injected, undefined)
+  assert.deepEqual(layout.items['note:readme'], { type: 'chat', resourceId: 'r', workspaceKey: 'cwd:D:/' })
 
-  // normalizeLayout（持久化恢复路径）同样保留 filePath
+  // normalizeLayout（持久化恢复路径）同一条白名单
   const restored = normalizeLayout(JSON.parse(JSON.stringify(layout)))
-  assert.equal(restored.items['document:readme'].filePath, 'D:\\Repo\\README.md')
-
-  // 超长 filePath 被丢弃（schema 上限 1024）
-  const oversized = openItem(
-    createDefaultLayout(),
-    'document:big',
-    { type: 'document', resourceId: 'x', filePath: 'p'.repeat(1025) },
-  )
-  assert.equal(oversized.items['document:big'].filePath, undefined)
+  assert.deepEqual(restored.items['note:readme'], { type: 'chat', resourceId: 'r', workspaceKey: 'cwd:D:/' })
 })
 
 test('agent 恒为所在 group 首位（主辅分区）', () => {
-  const doc = index => [`document:%2Frepo%2F${index}.md`, { type: 'document', resourceId: `/repo/${index}.md` }]
+  const note = index => [`note:${index}`, { type: 'chat', resourceId: `/repo/${index}.md` }]
 
   // moveItem：agent 移到 secondary 落在首位（即使该组已有辅助分页）
   let layout = createDefaultLayout()
-  const [doc0Id, doc0Item] = doc(0)
-  const [doc1Id, doc1Item] = doc(1)
+  const [doc0Id, doc0Item] = note(0)
+  const [doc1Id, doc1Item] = note(1)
   layout = openItem(layout, doc1Id, doc1Item) // primary 留守（primary-not-empty 不变式）
-  layout = openItem(layout, doc0Id, doc0Item, { target: 'beside' }) // secondary [doc0]
+  layout = openItem(layout, doc0Id, doc0Item, { target: 'beside' }) // secondary [note0]
   layout = moveItem(layout, 'agent:codehub', SECONDARY_GROUP_ID)
   const secondary = layout.groups.find(group => group.id === SECONDARY_GROUP_ID)
   assert.deepEqual(secondary.itemIds, ['agent:codehub', doc0Id])
@@ -165,7 +150,7 @@ test('agent 恒为所在 group 首位（主辅分区）', () => {
   // 辅助分页跨组移动仍是追加队尾。注意：agent 只短暂停留 secondary——
   // 任何后续布局操作经 normalizeLayout 都会把它归位 primary 首位
   // （既有"回家"不变式，与 agent 固定主区左侧的分区定位一致）
-  const [doc2Id, doc2Item] = doc(2)
+  const [doc2Id, doc2Item] = note(2)
   layout = openItem(layout, doc2Id, doc2Item) // active group 此时为 secondary → 队尾
   layout = moveItem(layout, doc2Id, PRIMARY_GROUP_ID)
   layout = moveItem(layout, doc2Id, SECONDARY_GROUP_ID)
@@ -181,7 +166,7 @@ test('agent 恒为所在 group 首位（主辅分区）', () => {
     groups: [{ id: PRIMARY_GROUP_ID, itemIds: [doc0Id, 'agent:codehub'], activeItemId: doc0Id }],
     items: {
       'agent:codehub': { type: 'agent', singleton: true },
-      [doc0Id]: { type: 'document', resourceId: '/repo/0.md' },
+      [doc0Id]: { type: 'chat', resourceId: '/repo/0.md' },
     },
   })
   assert.deepEqual(restored.groups[0].itemIds, ['agent:codehub', doc0Id])
@@ -206,7 +191,7 @@ test('resizeGroups splits sizes within the clamp band and is a no-op for a singl
   const single = createDefaultLayout()
   assert.deepEqual(resizeGroups(single, 0.5), single)
 
-  let layout = openItem(single, 'document:readme', { type: 'document', resourceId: 'D:/repo/README.md' }, { target: 'beside' })
+  let layout = openItem(single, 'note:readme', { type: 'chat', resourceId: 'D:/repo/README.md' }, { target: 'beside' })
   layout = resizeGroups(layout, 0.7)
   const [primary, secondary] = layout.groups
   assert.equal(primary.size, 0.7)

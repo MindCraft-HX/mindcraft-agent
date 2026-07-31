@@ -63,8 +63,8 @@ test('instance without a preload bridge degrades the store to memory-only', asyn
     const snap = await store.boot()
     assert.equal(snap.status, 'degraded')
     // 降级下布局仍可用
-    store.open('document:D:/a.md', { type: 'document', resourceId: 'D:/a.md' })
-    assert.equal(store.getSnapshot().layout.groups[0].itemIds.includes('document:D:/a.md'), true)
+    store.open('note:a', { type: 'chat', resourceId: 'D:/a.md' })
+    assert.equal(store.getSnapshot().layout.groups[0].itemIds.includes('note:a'), true)
   } finally {
     delete globalThis.window
     __resetWorkbenchInstanceForTests()

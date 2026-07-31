@@ -2,9 +2,11 @@ export const WORKBENCH_LAYOUT_VERSION = 1
 export const PRIMARY_GROUP_ID = 'group-primary'
 export const SECONDARY_GROUP_ID = 'group-secondary'
 export const MAX_WORKBENCH_ITEMS = 20
-export const MAX_DOCUMENT_ITEMS = 16
 
-const ITEM_TYPES = new Set(['agent', 'document', 'chat', 'document-home'])
+// 模块级分页（边界6c）：item 只有 singleton 模块类型——文件级 document 类型
+// 随模块级收敛退役（文档模块内部的文件 tab 由 mdViewer 自持 openDocTabs）。
+// 旧持久化布局里的 document:* item 在 normalize 时按未知类型丢弃。
+const ITEM_TYPES = new Set(['agent', 'chat', 'document-home'])
 const SINGLETON_ITEM_IDS = new Set(['agent:codehub', 'chat:simple', 'document:home'])
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -42,9 +44,6 @@ function normalizeItem(itemId, raw) {
   if (raw.singleton === true) item.singleton = true
   if (typeof raw.resourceId === 'string' && raw.resourceId.length <= 1024) item.resourceId = raw.resourceId
   if (typeof raw.workspaceKey === 'string' && raw.workspaceKey.length <= 1024) item.workspaceKey = raw.workspaceKey
-  // document item 的真实文件路径：canonical key 是 case-fold 标识符（带 file:
-  // 前缀），不能反向推路径（大小写敏感文件系统上会拿不到真实路径）
-  if (typeof raw.filePath === 'string' && raw.filePath.length <= 1024) item.filePath = raw.filePath
   return item
 }
 
@@ -90,9 +89,6 @@ export function normalizeLayout(raw) {
   }
 
   if (!items['agent:codehub']) items['agent:codehub'] = { type: 'agent', singleton: true }
-
-  const documents = Object.entries(items).filter(([, item]) => item.type === 'document')
-  for (const [itemId] of documents.slice(MAX_DOCUMENT_ITEMS)) delete items[itemId]
 
   const validIds = new Set(Object.keys(items))
   const rawGroups = Array.isArray(raw.groups) ? raw.groups : []
@@ -194,11 +190,10 @@ function enforceAgentFirst(group) {
 }
 
 /**
- * 打开预检（设计 290：20 item / 16 document 上限，达到上限必须明确提示，
- * 不做静默 LRU）。返回 null 表示可打开；否则返回阻断原因：
+ * 打开预检（设计 290：20 item 上限，达到上限必须明确提示，不做静默 LRU）。
+ * 返回 null 表示可打开；否则返回阻断原因：
  * - 'invalid-item'：itemId/descriptor 不合法
  * - 'items-limit'：总 item 数达 MAX_WORKBENCH_ITEMS
- * - 'documents-limit'：document item 数达 MAX_DOCUMENT_ITEMS
  * 已存在 item 的再激活永不阻断。openItem 与调用方共用同一预检，避免双口径。
  */
 export function openItemBlockReason(layout, itemId, rawItem) {
@@ -209,10 +204,6 @@ export function openItemBlockReason(layout, itemId, rawItem) {
   const existing = normalized.items[itemId]
   if (existing) return existing.type === item.type ? null : 'invalid-item'
   if (Object.keys(normalized.items).length >= MAX_WORKBENCH_ITEMS) return 'items-limit'
-  if (item.type === 'document') {
-    const count = Object.values(normalized.items).filter(value => value.type === 'document').length
-    if (count >= MAX_DOCUMENT_ITEMS) return 'documents-limit'
-  }
   return null
 }
 

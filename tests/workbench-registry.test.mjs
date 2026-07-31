@@ -9,9 +9,7 @@ import {
   ITEM_TYPE,
   capabilitiesForItem,
   createWorkbenchRegistry,
-  documentItemId,
   isSingletonItem,
-  parseDocumentItemId,
   typeForItem,
   validateAdapterPort,
 } from '../src/workbench/workbenchRegistry.mjs'
@@ -28,26 +26,12 @@ function createStubAdapter(overrides = {}) {
   }
 }
 
-test('document itemId rules roundtrip and reject unsafe input', () => {
-  assert.equal(documentItemId('D:/repo/README.md'), 'document:D:/repo/README.md')
-  assert.equal(parseDocumentItemId('document:D:/repo/README.md'), 'D:/repo/README.md')
-  assert.equal(parseDocumentItemId(documentItemId('a'.repeat(200))), 'a'.repeat(200))
-
-  assert.equal(documentItemId(''), '')
-  assert.equal(documentItemId('x'.repeat(1025)), '')
-  assert.equal(documentItemId(null), '')
-  assert.equal(parseDocumentItemId('chat:simple'), null)
-  assert.equal(parseDocumentItemId('document:'), null)
-  // document:home 是 singleton，不按资源型 document 解析
-  assert.equal(parseDocumentItemId(DOCUMENT_HOME_ITEM_ID), null)
-  assert.equal(typeForItem(DOCUMENT_HOME_ITEM_ID), ITEM_TYPE.DOCUMENT_HOME)
-})
-
-test('typeForItem covers singletons and documents, rejects unknown ids', () => {
+test('typeForItem covers singletons and rejects unknown or retired ids (边界6c)', () => {
   assert.equal(typeForItem(AGENT_ITEM_ID), ITEM_TYPE.AGENT)
   assert.equal(typeForItem(CHAT_ITEM_ID), ITEM_TYPE.CHAT)
   assert.equal(typeForItem(DOCUMENT_HOME_ITEM_ID), ITEM_TYPE.DOCUMENT_HOME)
-  assert.equal(typeForItem('document:D:/a.md'), ITEM_TYPE.DOCUMENT)
+  // 文件级 document 类型已随模块级收敛退役：历史 document:* id 一律未知
+  assert.equal(typeForItem('document:D:/a.md'), null)
   assert.equal(typeForItem('plugin:foo'), null)
   assert.equal(typeForItem(''), null)
   assert.equal(typeForItem(null), null)
@@ -57,7 +41,6 @@ test('per-type capabilities match the design close semantics', () => {
   assert.deepEqual(capabilitiesForItem(AGENT_ITEM_ID), { canSplit: true, canClose: false, canMove: true, closeKind: CLOSE_KIND.NONE })
   assert.deepEqual(capabilitiesForItem(CHAT_ITEM_ID), { canSplit: true, canClose: true, canMove: true, closeKind: CLOSE_KIND.HIDE })
   assert.deepEqual(capabilitiesForItem(DOCUMENT_HOME_ITEM_ID), { canSplit: true, canClose: true, canMove: true, closeKind: CLOSE_KIND.HIDE })
-  assert.deepEqual(capabilitiesForItem('document:D:/a.md'), { canSplit: true, canClose: true, canMove: true, closeKind: CLOSE_KIND.DIRTY })
   assert.equal(capabilitiesForItem('plugin:foo'), null)
 })
 
@@ -78,18 +61,17 @@ test('validateAdapterPort enforces the minimal port surface', () => {
   assert.equal(validateAdapterPort(createStubAdapter()), null)
 })
 
-test('bindAdapter resolves singleton and typed bindings with symmetric dispose', () => {
+test('bindAdapter resolves singleton bindings with symmetric dispose', () => {
   const registry = createWorkbenchRegistry()
   const agentAdapter = createStubAdapter()
-  const documentAdapter = createStubAdapter()
+  const chatAdapter = createStubAdapter()
 
   const unbindAgent = registry.bindAdapter(AGENT_ITEM_ID, agentAdapter)
-  registry.bindAdapter(ITEM_TYPE.DOCUMENT, documentAdapter)
+  registry.bindAdapter(CHAT_ITEM_ID, chatAdapter)
 
   assert.equal(registry.resolveAdapter(AGENT_ITEM_ID), agentAdapter)
-  assert.equal(registry.resolveAdapter('document:D:/a.md'), documentAdapter)
-  assert.equal(registry.resolveAdapter('document:D:/b.md'), documentAdapter) // 同类型多 item 共享 adapter
-  assert.equal(registry.resolveAdapter(CHAT_ITEM_ID), null) // 未绑定 → null 而非崩溃
+  assert.equal(registry.resolveAdapter(CHAT_ITEM_ID), chatAdapter)
+  assert.equal(registry.resolveAdapter(DOCUMENT_HOME_ITEM_ID), null) // 未绑定 → null 而非崩溃
   assert.equal(registry.resolveAdapter('plugin:foo'), null)
 
   unbindAgent()
@@ -98,15 +80,18 @@ test('bindAdapter resolves singleton and typed bindings with symmetric dispose',
   // disposer 只解绑自己：后绑定的同名 adapter 不被误删
   const first = createStubAdapter()
   const second = createStubAdapter()
-  const unbindFirst = registry.bindAdapter(ITEM_TYPE.DOCUMENT, first)
-  registry.bindAdapter(ITEM_TYPE.DOCUMENT, second)
+  const unbindFirst = registry.bindAdapter(CHAT_ITEM_ID, first)
+  registry.bindAdapter(CHAT_ITEM_ID, second)
   unbindFirst()
-  assert.equal(registry.resolveAdapter('document:D:/a.md'), second)
+  assert.equal(registry.resolveAdapter(CHAT_ITEM_ID), second)
 })
 
-test('bindAdapter rejects invalid keys and invalid adapters', () => {
+test('bindAdapter rejects non-singleton keys and invalid adapters (边界6c)', () => {
   const registry = createWorkbenchRegistry()
+  // 模块级分页后只有 singleton 绑定键：资源型/类型键一律拒绝
   assert.throws(() => registry.bindAdapter('document:D:/a.md', createStubAdapter()), /unknown binding key/)
+  assert.throws(() => registry.bindAdapter('document', createStubAdapter()), /unknown binding key/)
+  assert.throws(() => registry.bindAdapter('chat', createStubAdapter()), /unknown binding key/)
   assert.throws(() => registry.bindAdapter('plugin:foo', createStubAdapter()), /unknown binding key/)
   assert.throws(() => registry.bindAdapter(AGENT_ITEM_ID, {}), /invalid adapter/)
 })
@@ -114,36 +99,37 @@ test('bindAdapter rejects invalid keys and invalid adapters', () => {
 test('serializeItem reuses the layout allowlist and enforces id/type consistency', () => {
   const registry = createWorkbenchRegistry()
 
-  // 白名单字段 + 长度上限与 layoutModel 一致
-  const doc = registry.serializeItem('document:D:/a.md', {
-    type: 'document',
+  // 白名单字段 + singleton 强制标记
+  const chat = registry.serializeItem(CHAT_ITEM_ID, {
+    type: 'chat',
     resourceId: 'D:/a.md',
     workspaceKey: 'cwd:D:/',
+    filePath: 'D:/retired.md', // 已退役字段，随 document 类型一并丢出白名单
     evil: 'dropped',
   })
-  assert.deepEqual(doc, { type: 'document', resourceId: 'D:/a.md', workspaceKey: 'cwd:D:/' })
+  assert.deepEqual(chat, { type: 'chat', singleton: true, resourceId: 'D:/a.md', workspaceKey: 'cwd:D:/' })
 
   // itemId 推导的 type 与声明不一致 → 拒绝
-  assert.equal(registry.serializeItem('document:D:/a.md', { type: 'chat' }), null)
-  assert.equal(registry.serializeItem(AGENT_ITEM_ID, { type: 'document' }), null)
+  assert.equal(registry.serializeItem(AGENT_ITEM_ID, { type: 'chat' }), null)
+  assert.equal(registry.serializeItem(CHAT_ITEM_ID, { type: 'document-home' }), null)
 
-  // singleton 强制 singleton 标记
-  assert.deepEqual(registry.serializeItem(CHAT_ITEM_ID, { type: 'chat' }), { type: 'chat', singleton: true })
+  // 已退役的 document 类型按白名单丢弃（旧持久化 document:* item 的迁移路径）
+  assert.equal(registry.serializeItem('document:D:/a.md', { type: 'document', resourceId: 'D:/a.md' }), null)
 
   // 恢复走同一条路径；未知类型/原型污染键安全丢弃
-  assert.equal(registry.restoreItem('__proto__', { type: 'document' }), null)
-  assert.equal(registry.restoreItem('document:D:/a.md', { type: 'unknown' }), null)
-  assert.deepEqual(registry.restoreItem('document:D:/a.md', doc), doc)
+  assert.equal(registry.restoreItem('__proto__', { type: 'chat' }), null)
+  assert.equal(registry.restoreItem(CHAT_ITEM_ID, { type: 'unknown' }), null)
+  assert.deepEqual(registry.restoreItem(CHAT_ITEM_ID, chat), chat)
 })
 
 test('registry-serialized items are accepted by layoutModel open/normalize', () => {
   const registry = createWorkbenchRegistry()
   const layout = openItem(
     createDefaultLayout(),
-    'document:D:/a.md',
-    registry.serializeItem('document:D:/a.md', { type: 'document', resourceId: 'D:/a.md' }),
+    CHAT_ITEM_ID,
+    registry.serializeItem(CHAT_ITEM_ID, { type: 'chat' }),
     { target: 'beside' }
   )
   assert.equal(layout.groups.length, 2)
-  assert.deepEqual(layout.items['document:D:/a.md'], { type: 'document', resourceId: 'D:/a.md' })
+  assert.deepEqual(layout.items[CHAT_ITEM_ID], { type: 'chat', singleton: true })
 })
