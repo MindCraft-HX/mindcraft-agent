@@ -23,6 +23,7 @@
       @close-tab="removeTab"
       @close-tabs="closeTabs"
       @reorder="reorderTabs"
+      @reveal-in-folder="revealCurrentTabInFolder"
     />
 
     <!-- 单文档内容区：viewer 选择/编辑 props/加载遮罩全部内聚在 DocumentItemView -->
@@ -744,6 +745,14 @@ async function closeWorkbenchDocument(itemId) {
   if (result?.status !== 'ready') return result || { status: 'cancel' }
   removeTabState(tab.id)
   return { status: 'ready' }
+}
+
+// 打开当前文档所在文件夹（边界14）：shell.showItemInFolder 直接选中文件本身，
+// 比 openFolder(dirname) 多一步定位；无 filePath 的内联文档不响应
+function revealCurrentTabInFolder() {
+  const tab = currentTab.value
+  if (!tab?.filePath) return
+  void window.electronAPI?.showItemInFolder?.(tab.filePath)
 }
 
 async function confirmOpenExternal(tab) {

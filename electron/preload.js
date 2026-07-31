@@ -66,6 +66,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   openEmail: (emailAddress) => ipcRenderer.send(CORE_CHANNELS.OPEN_EMAIL, emailAddress),
   openFolder: async (folderPath) =>
     ipcRenderer.invoke(CORE_CHANNELS.OPEN_FOLDER, folderPath),
+  showItemInFolder: (filePath) =>
+    ipcRenderer.invoke(CORE_CHANNELS.SHOW_ITEM_IN_FOLDER, filePath),
   openFileWithDefault: (filePath) => ipcRenderer.invoke(CORE_CHANNELS.OPEN_FILE_WITH_DEFAULT, filePath),
   // 从 HTML5 File 对象获取真实文件路径（Electron 28+ webUtils API）
   getPathForFile: (file) => webUtils.getPathForFile(file),

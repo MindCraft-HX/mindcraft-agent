@@ -634,3 +634,32 @@ test('primary strip hosts a paged-toggle button sharing the sidebar doc toggle s
   assert.match(shell, /homeGroup\.id === SECONDARY_GROUP_ID && homeGroup\.activeItemId === DOCUMENT_HOME_ITEM_ID/)
   assert.doesNotMatch(shell, /store\.open\(DOCUMENT_HOME_ITEM_ID/)
 })
+
+test('document toolbar path is compact and click reveals the containing folder (P4-10/边界14)', () => {
+  // 边界14（真机反馈：全路径在窄分页下太占位置）：工具栏路径收敛为末两段
+  // 紧凑显示（完整路径留 title），点击经 reveal-in-folder 上抛 → shell
+  // showItemInFolder 选中文件本身；DocumentHome 不触达 IPC 的红线不变
+  const home = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
+  assert.match(home, /compactDocumentPath/)
+  assert.match(home, /class="doc-path doc-path-button"/)
+  assert.match(home, /@click="emit\('reveal-in-folder'\)"/)
+  assert.match(home, /'reveal-in-folder',/)
+  assert.match(home, /\.doc-path-button \{[^}]*-webkit-app-region: no-drag/s) // 工具栏是 drag 区域
+  assert.doesNotMatch(home, /electronAPI/)
+  const shell = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
+  assert.match(shell, /@reveal-in-folder="revealCurrentTabInFolder"/)
+  assert.match(shell, /showItemInFolder\?\.\(tab\.filePath\)/)
+  // IPC 三层齐备：通道常量 → main handler（shell.showItemInFolder）→ preload
+  const channels = fs.readFileSync(path.join(root, 'packages', 'agent', 'shared', 'ipcChannels.js'), 'utf8')
+  assert.match(channels, /SHOW_ITEM_IN_FOLDER: 'show-item-in-folder'/)
+  const ipcHandlers = fs.readFileSync(path.join(root, 'electron', 'mainModules', 'ipcHandlers.js'), 'utf8')
+  assert.match(ipcHandlers, /ipcMain\.handle\(CORE_CHANNELS\.SHOW_ITEM_IN_FOLDER/)
+  assert.match(ipcHandlers, /shell\.showItemInFolder\(filePath\)/)
+  const preload = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8')
+  assert.match(preload, /showItemInFolder: \(filePath\) =>/)
+  // i18n tooltip 提示双语齐备
+  const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
+  const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
+  assert.match(zh, /"revealInFolder"/)
+  assert.match(en, /"revealInFolder"/)
+})

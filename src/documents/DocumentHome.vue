@@ -43,7 +43,17 @@
           {{ $t(splitTarget === 'left' ? 'doc.toggleFull' : 'doc.togglePaged') }}
         </button>
         <span class="doc-type">{{ currentTab.ext ? `.${currentTab.ext}` : 'file' }}</span>
-        <span class="doc-path" :title="currentTab.filePath || currentTab.name">{{ currentTab.filePath || currentTab.name }}</span>
+        <!-- 路径元信息（边界14）：紧凑末两段显示（完整路径留 title），
+             有 filePath 时可点击 → reveal-in-folder 打开所在文件夹；
+             内联文档（无 filePath）退化为纯文本名称 -->
+        <button
+          v-if="currentTab.filePath"
+          type="button"
+          class="doc-path doc-path-button"
+          :title="`${currentTab.filePath}\n${$t('doc.revealInFolder')}`"
+          @click="emit('reveal-in-folder')"
+        >{{ compactDocPath }}</button>
+        <span v-else class="doc-path" :title="currentTab.name">{{ currentTab.name }}</span>
       </div>
       <div class="drag-spacer"></div>
     </div>
@@ -118,6 +128,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 defineOptions({ name: 'DocumentHome' })
 import { FolderOpened, Loading } from '@element-plus/icons-vue'
 import { isEditableFile, EDIT_MODE } from '@/components/mdViewer/editState.mjs'
+import { compactDocumentPath } from '@/components/mdViewer/documentPathDisplay.mjs'
 
 const props = defineProps({
   tabs: { type: Array, required: true },
@@ -142,7 +153,12 @@ const emit = defineEmits([
   'close-tab',
   'close-tabs',
   'reorder',
+  'reveal-in-folder',
 ])
+
+// 工具栏路径紧凑显示（边界14）：末两段 + … 前缀；本组件不触达 IPC，
+// 点击行为经 reveal-in-folder 上抛由 shell 调 shell.showItemInFolder
+const compactDocPath = computed(() => compactDocumentPath(props.currentTab?.filePath || ''))
 
 const modeSegmentButtons = computed(() => {
   const viewerType = props.currentTab?.viewerType
@@ -404,12 +420,28 @@ onBeforeUnmount(() => {
 
 .doc-path {
   min-width: 0;
+  max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--doc-muted);
   font-family: 'Cascadia Code', Consolas, monospace;
   font-size: 12px;
+}
+
+/* 可点击路径（边界14）：工具栏是 drag 区域，必须 no-drag 才收得到点击 */
+.doc-path-button {
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 1;
+  -webkit-app-region: no-drag;
+}
+
+.doc-path-button:hover {
+  color: var(--doc-accent, #2563eb);
+  text-decoration: underline;
 }
 
 /* 自定义标签栏（替代 el-tabs）支持拖拽排序 */

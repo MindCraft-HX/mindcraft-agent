@@ -903,7 +903,8 @@
 		"toggleEditMode": "切换编辑/预览模式",
 		"recentDocs": "最近文档",
 		"togglePaged": "分页",
-		"toggleFull": "全屏模式"
+		"toggleFull": "全屏模式",
+		"revealInFolder": "点击打开所在文件夹"
 	},
 	"float": {
 		"selectModel": "请选择模型",

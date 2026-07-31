@@ -903,7 +903,8 @@
 		"toggleEditMode": "Toggle edit/preview mode",
 		"recentDocs": "Recent documents",
 		"togglePaged": "Paged",
-		"toggleFull": "Fullscreen"
+		"toggleFull": "Fullscreen",
+		"revealInFolder": "Click to reveal in folder"
 	},
 	"float": {
 		"selectModel": "Select Model",
