@@ -9,6 +9,7 @@
       :tabs="tabsFor(PRIMARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === PRIMARY_GROUP_ID"
       :reserve-window-controls="rightmostVisibleGroupId === PRIMARY_GROUP_ID"
+      :paged-toggle="pagedToggleTitleKey"
       :size-fraction="sizeFractionFor(PRIMARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(PRIMARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(PRIMARY_GROUP_ID)"
@@ -18,6 +19,7 @@
       @move-tab="onMoveTab"
       @tab-drag-start="onTabDragStart"
       @tab-drag-end="onTabDragEnd"
+      @toggle-paged="onTogglePaged"
     />
     <div
       v-if="splitterVisible"
@@ -98,6 +100,7 @@ import {
   reorderTabCommand,
   resolveParkedPromotion,
   splitterSizesAfterDrag,
+  toggleDocumentHomePagedCommand,
 } from '@/workbench/workbenchShellModel.mjs'
 
 defineOptions({ name: 'WorkbenchShell' })
@@ -248,6 +251,24 @@ const splitterVisible = computed(() => twoGroups.value && !narrowParked.value)
 const rightmostVisibleGroupId = computed(() =>
   secondaryVisible.value ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID,
 )
+
+// 主栏 strip 分页按钮（边界11，VSCode"拆分编辑器"惯例——tab 条右端）：
+// 不点侧栏"文档"也能进分页；与侧栏"文档"共用 toggle 状态机
+// （toggleDocumentHomePagedCommand）——未打开/未聚焦 → 分页打开（beside，
+// 文档模块落右栏），已聚焦 → 全屏合并态 ↔ 分页切换。
+// 按钮 title 跟随文档模块位置：在右栏时分页态，提示回全屏；否则提示分页
+const pagedToggleTitleKey = computed(() => {
+  const homeGroup = snapshot.value.layout.groups.find(group => group.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
+  return homeGroup && homeGroup.id === SECONDARY_GROUP_ID ? 'doc.toggleFull' : 'doc.togglePaged'
+})
+
+function onTogglePaged() {
+  const result = toggleDocumentHomePagedCommand({ store, layout: snapshot.value.layout })
+  if (result.status === 'toggled') return
+  // 未打开/未聚焦：beside 语义与侧栏"文档"一致——未打开则落在 secondary
+  // （分页），已打开则 reveal 聚焦（openItem 既有 group 路径）
+  store.open(DOCUMENT_HOME_ITEM_ID, { type: 'document-home', singleton: true }, { target: 'beside' })
+}
 
 function sizeFractionFor(groupId) {
   if (!splitterVisible.value) return null // 单组可见（或 parked）时可见组占满

@@ -7,6 +7,7 @@
 
 import {
   AGENT_ITEM_ID,
+  DOCUMENT_HOME_ITEM_ID,
   capabilitiesForItem,
   typeForItem,
   CLOSE_KIND,
@@ -328,4 +329,25 @@ export async function closeActiveTabCommand({ layout, store, adapter, parkedGrou
     })
   }
   return closeTabCommand({ tab: { kind: 'item', itemId }, store })
+}
+
+/**
+ * 文档模块全屏/分页 toggle（边界8d 状态机，边界11 抽出共享）：侧栏"文档"
+ * 入口（navigation adapter）与主栏 strip 分页按钮（shell）共用同一状态机——
+ * 文档模块已聚焦（所在 group 是 activeGroup 且为 activeItem）时在
+ * primary（全屏合并态）↔ secondary（分页）之间移动并返回 'toggled'；
+ * 否则返回 'reveal'，由调用方走各自的 open/reveal 语义（adapter 的
+ * openSingleton 带 20 item 上限提示；shell 直接 store.open beside）。
+ */
+export function toggleDocumentHomePagedCommand({ store, layout } = {}) {
+  const homeGroup = layout?.groups?.find(group => group.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
+  const homeFocused = Boolean(
+    homeGroup
+    && layout.activeGroupId === homeGroup.id
+    && homeGroup.activeItemId === DOCUMENT_HOME_ITEM_ID,
+  )
+  if (!homeGroup || !homeFocused) return { status: 'reveal' }
+  const targetGroupId = homeGroup.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
+  store.move(DOCUMENT_HOME_ITEM_ID, targetGroupId)
+  return { status: 'toggled', targetGroupId }
 }

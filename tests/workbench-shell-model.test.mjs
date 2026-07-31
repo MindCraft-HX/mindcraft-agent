@@ -12,6 +12,7 @@ import {
   requestItemClose,
   splitterSizesAfterDrag,
   titleForItem,
+  toggleDocumentHomePagedCommand,
 } from '../src/workbench/workbenchShellModel.mjs'
 
 test('titleForItem prefers the adapter title and stays empty otherwise (i18n by the Vue layer)', () => {
@@ -590,4 +591,50 @@ test('splitItemCommand 在 primary/secondary 之间移动（向右拆分/移回�
     { status: 'rejected', reason: 'primary-not-empty' },
   )
   assert.deepEqual(calls, [])
+})
+
+test('toggleDocumentHomePagedCommand: 文档模块已聚焦时 primary↔secondary 移动，否则 reveal (边界11)', () => {
+  const calls = []
+  const store = {
+    move(itemId, targetGroupId) { calls.push(['move', itemId, targetGroupId]) },
+    open(itemId, item, opts) { calls.push(['open', itemId, opts]) },
+  }
+  const home = 'document:home'
+  const docItem = { type: 'document-home', singleton: true }
+
+  // 文档模块不在布局 → reveal（调用方走 open 语义，命令不触碰 store）
+  let layout = createDefaultLayout()
+  assert.deepEqual(toggleDocumentHomePagedCommand({ store, layout }), { status: 'reveal' })
+
+  // 在 secondary 但未聚焦（activeItem 是 chat）→ reveal
+  layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  layout = openItem(layout, home, docItem, { target: 'beside' })
+  layout = { ...layout, groups: layout.groups.map(group => ({ ...group })) }
+  layout.groups[1].activeItemId = 'chat:simple'
+  assert.deepEqual(toggleDocumentHomePagedCommand({ store, layout }), { status: 'reveal' })
+
+  // 在 secondary 且已聚焦 → 移到 primary（全屏合并态）
+  layout.groups[1].activeItemId = home
+  layout = { ...layout, activeGroupId: 'group-secondary' }
+  assert.deepEqual(
+    toggleDocumentHomePagedCommand({ store, layout }),
+    { status: 'toggled', targetGroupId: PRIMARY_GROUP_ID },
+  )
+  assert.deepEqual(calls, [['move', home, PRIMARY_GROUP_ID]])
+
+  // 在 primary 且已聚焦 → 移到 secondary（分页）
+  calls.length = 0
+  const merged = {
+    ...layout,
+    activeGroupId: PRIMARY_GROUP_ID,
+    groups: [
+      { id: PRIMARY_GROUP_ID, size: 1, activeItemId: home, itemIds: ['agent:codehub', home] },
+      { id: SECONDARY_GROUP_ID, size: 0.5, activeItemId: 'chat:simple', itemIds: ['chat:simple'] },
+    ],
+  }
+  assert.deepEqual(
+    toggleDocumentHomePagedCommand({ store, layout: merged }),
+    { status: 'toggled', targetGroupId: SECONDARY_GROUP_ID },
+  )
+  assert.deepEqual(calls, [['move', home, SECONDARY_GROUP_ID]])
 })

@@ -580,9 +580,33 @@ test('split defaults to 50/50 with VSCode-style focus and attention colors; side
   assert.doesNotMatch(tabs, /\.wb-tab\.session-pending[^{]*\{[^}]*--cc-danger/s)
 
   // ④ 侧栏"文档"图标 toggle 全屏/分页：文档模块已聚焦时再点 = primary
-  // （全屏合并态）↔ secondary（分页）移动；真实文件路径 intent 永不 toggle
+  // （全屏合并态）↔ secondary（分页）移动；真实文件路径 intent 永不 toggle。
+  // 状态机在 shellModel（toggleDocumentHomePagedCommand，边界11 抽出与
+  // strip 分页按钮共享），adapter 委托调用
   const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
   assert.match(adapter, /intent\.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID && intent\.target === 'beside'/)
-  assert.match(adapter, /homeGroup\.activeItemId === DOCUMENT_HOME_ITEM_ID/)
-  assert.match(adapter, /store\.move\(DOCUMENT_HOME_ITEM_ID, targetGroupId\)/)
+  assert.match(adapter, /toggleDocumentHomePagedCommand\(\{ store, layout: store\.getSnapshot\(\)\.layout \}\)/)
+  const shellModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(shellModel, /homeGroup\.activeItemId === DOCUMENT_HOME_ITEM_ID/)
+  assert.match(shellModel, /store\.move\(DOCUMENT_HOME_ITEM_ID, targetGroupId\)/)
+})
+
+test('primary strip hosts a paged-toggle button sharing the sidebar doc toggle state machine (P4-9/边界11)', () => {
+  // 边界11（"不点击左侧文档也可以进入分页模式"）：主栏 tab 条右端工具区
+  // 分页按钮（VSCode"拆分编辑器"惯例），语义与侧栏"文档"toggle 完全一致
+  const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
+  assert.match(tabs, /class="wb-tab-paged-toggle"/)
+  assert.match(tabs, /v-if="pagedToggle"/)
+  assert.match(tabs, /@click\.stop="emit\('toggle-paged'\)"/)
+  // 按钮吃 auto margin 钉右端；spacer 相邻让位（不重复 auto 均分空白）
+  assert.match(tabs, /\.wb-tab-paged-toggle \{[^}]*margin-left: auto/s)
+  assert.match(tabs, /\.wb-tab-paged-toggle \+ \.wb-tabs-window-spacer \{\s*margin-left: 0/)
+  // Group 透传；shell 仅主栏下发 i18n key，点击走共享状态机 + beside open
+  const group = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchGroup.vue'), 'utf8')
+  assert.match(group, /:paged-toggle="pagedToggle"/)
+  const shell = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchShell.vue'), 'utf8')
+  assert.match(shell, /:paged-toggle="pagedToggleTitleKey"/)
+  assert.match(shell, /@toggle-paged="onTogglePaged"/)
+  assert.match(shell, /function onTogglePaged\(\) \{\s*const result = toggleDocumentHomePagedCommand/)
+  assert.match(shell, /store\.open\(DOCUMENT_HOME_ITEM_ID, \{ type: 'document-home', singleton: true \}, \{ target: 'beside' \}\)/)
 })

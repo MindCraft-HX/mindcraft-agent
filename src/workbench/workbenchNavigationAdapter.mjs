@@ -19,8 +19,9 @@
  */
 
 import { LEGACY_DOCUMENT_HOME_RESOURCE_ID, normalizeWorkbenchIntent, resolveIntentRoute } from './navigationIntent.mjs'
-import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID, openItemBlockReason } from './layoutModel.mjs'
+import { openItemBlockReason } from './layoutModel.mjs'
 import { notifyWorkbenchLimit } from './workbenchNotices.mjs'
+import { toggleDocumentHomePagedCommand } from './workbenchShellModel.mjs'
 import {
   AGENT_ITEM_ID,
   CHAT_ITEM_ID,
@@ -116,17 +117,10 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
           // + beside）在文档模块已聚焦时再点 = 在 primary（全屏合并态）与
           // secondary（分页）之间移动；未打开/未聚焦时保持 open/reveal 语义。
           // 真实文件路径 intent 永不 toggle（"打开这个文件"必须 reveal）。
+          // 状态机与主栏 strip 分页按钮共用（边界11：toggleDocumentHomePagedCommand）
           if (intent.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID && intent.target === 'beside') {
-            const layout = store.getSnapshot().layout
-            const homeGroup = layout.groups?.find(group => group.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
-            const homeFocused = Boolean(
-              homeGroup
-              && layout.activeGroupId === homeGroup.id
-              && homeGroup.activeItemId === DOCUMENT_HOME_ITEM_ID,
-            )
-            if (homeGroup && homeFocused) {
-              const targetGroupId = homeGroup.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
-              store.move(DOCUMENT_HOME_ITEM_ID, targetGroupId)
+            const toggled = toggleDocumentHomePagedCommand({ store, layout: store.getSnapshot().layout })
+            if (toggled.status === 'toggled') {
               return { accepted: true, requestId: intent.requestId, intent }
             }
           }

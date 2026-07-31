@@ -104,6 +104,27 @@
       </div>
     </template>
     <!--
+      分页按钮（边界11，VSCode"拆分编辑器"惯例——tab 条右端工具区）：
+      不点侧栏"文档"也能进分页。仅主栏 strip 渲染（shell 下发 i18n key，
+      空串隐藏）；语义与侧栏"文档"toggle 完全一致（共用
+      toggleDocumentHomePagedCommand 状态机）。margin-left:auto 把它与
+      spacer 一起钉在右端（相邻选择器把 spacer 的 auto 让位给按钮）。
+    -->
+    <button
+      v-if="pagedToggle"
+      class="wb-tab-paged-toggle"
+      type="button"
+      :title="$t(pagedToggle)"
+      :aria-label="$t(pagedToggle)"
+      tabindex="-1"
+      @click.stop="emit('toggle-paged')"
+    >
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2.5 3h11A1.5 1.5 0 0 1 15 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5v-7A1.5 1.5 0 0 1 2.5 3Z"/>
+        <path d="M8 3v10"/>
+      </svg>
+    </button>
+    <!--
       窗口控制按钮预留位（无边框窗口 3×46px，mac 为 0，变量由 .main-layout
       提供）：作为滚动区外的兄弟节点，tab 再多也滑不到最小化/最大化/关闭
       按钮底下（同 DocumentHome 的 doc-tabs-window-spacer 方案）。
@@ -142,11 +163,14 @@ const props = defineProps({
   // 窗口控制按钮预留位：仅最右可见 group 的 strip 需要（shell 下发，
   // 边界9）——非最右栏位渲染 spacer 只会白吃 138px tab 空间
   reserveWindowControls: { type: Boolean, default: true },
+  // 分页按钮（边界11）：i18n key（doc.togglePaged/toggleFull），空串隐藏——
+  // 仅主栏 strip 渲染，点击语义与侧栏"文档"toggle 一致
+  pagedToggle: { type: String, default: '' },
   // 跨组拖拽：shell 只把"别的 group 正在拖的 tab"传下来（本组拖源传 null），
   // strip 据此成为移动 drop target
   draggedTab: { type: Object, default: null },
 })
-const emit = defineEmits(['activate', 'close', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end'])
+const emit = defineEmits(['activate', 'close', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'toggle-paged'])
 
 // 主辅分区（边界8b）：agent cluster tab（含占位/"+"）与模块 item tab 分列
 // 两个独立滚动区（布局层保证 agent item 恒为 group 首位，过滤保持相对序）
@@ -506,6 +530,33 @@ function displayTitle(tab) {
 .wb-tab-add:hover {
   background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06));
   color: var(--doc-accent, #2563eb);
+}
+
+/* 分页按钮（边界11）：strip 右端工具区，钉在窗口按钮预留位左侧 */
+.wb-tab-paged-toggle {
+  margin-left: auto;
+  width: 28px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--doc-muted, #64748b);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+}
+
+.wb-tab-paged-toggle:hover {
+  background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06));
+  color: var(--doc-accent, #2563eb);
+}
+
+/* 分页按钮已吃 auto margin：spacer 不再重复（否则两段 auto 均分空白，
+   按钮悬在半空） */
+.wb-tab-paged-toggle + .wb-tabs-window-spacer {
+  margin-left: 0;
 }
 
 .wb-tab-close {
