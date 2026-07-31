@@ -315,8 +315,10 @@ const dispatchNavIntent = createIntentDispatcher({
 })
 
 const openAgentHub = () => dispatchNavIntent({ type: 'focus-agent' })
-const openDocBrowser = () => dispatchNavIntent({ type: 'open-document', resourceId: 'legacy://document-viewer' })
-const openChatHome = () => dispatchNavIntent({ type: 'focus-chat' })
+// beside 分屏打开（边界7）：文档/对话模块在右栏分屏出现，agent 恒在左栏；
+// 模块已在布局时 reveal（与侧栏入口同一语义，legacy 路由忽略 target 零变化）
+const openDocBrowser = () => dispatchNavIntent({ type: 'open-document', resourceId: 'legacy://document-viewer', target: 'beside' })
+const openChatHome = () => dispatchNavIntent({ type: 'focus-chat', target: 'beside' })
 const claudeTheme = useClaudeThemeStore()
 const themeClass = computed(() => `cc-theme-${claudeTheme.theme}`)
 

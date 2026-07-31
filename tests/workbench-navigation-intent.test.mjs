@@ -54,7 +54,8 @@ test('document payload becomes a bounded open-document intent', () => {
   }), {
     requestId: 'md-1',
     type: 'open-document',
-    target: 'active',
+    // 边界7：agent 消息点文档链接 = 对话旁分屏打开（已在布局时 reveal）
+    target: 'beside',
     source: 'file-association',
     resourceId: 'D:/repo/README.md',
   })

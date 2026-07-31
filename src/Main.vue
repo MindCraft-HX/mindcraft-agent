@@ -277,14 +277,17 @@ const dispatchNavIntent = createIntentDispatcher({
   origin: 'sidebar',
 });
 const openAgentHub = () => dispatchNavIntent({ type: 'focus-agent' })
-const openChatHome = () => dispatchNavIntent({ type: 'focus-chat' })
+// 模块级分屏（边界7）：辅助模块（对话/文档）从侧栏打开一律 beside——
+// 在右栏分屏打开（布局尚无该模块时自动创建 secondary），agent 对话恒在
+// 左栏不被顶掉；模块已在布局时 openItem 只做 reveal/激活（VSCode 语义）。
+const openChatHome = () => dispatchNavIntent({ type: 'focus-chat', target: 'beside' })
 
 const activeIndex = computed(() => {
   return route.meta.parent || "/main/codeHub"
 })
 
-// 文档浏览：主窗口内嵌视图（不再弹独立窗口）
-const openMdBrowser = () => dispatchNavIntent({ type: 'open-document', resourceId: 'legacy://document-viewer' })
+// 文档浏览：主窗口内嵌视图（不再弹独立窗口）；beside 分屏打开（边界7，见上）
+const openMdBrowser = () => dispatchNavIntent({ type: 'open-document', resourceId: 'legacy://document-viewer', target: 'beside' })
 
 // 插件：当前激活的插件 ID（通过路由参数判断）
 const pluginActiveId = computed(() => {

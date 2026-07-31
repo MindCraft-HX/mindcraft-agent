@@ -168,7 +168,9 @@ export function documentPayloadToIntent(payload = {}) {
   return normalizeWorkbenchIntent({
     requestId,
     type: 'open-document',
-    target: 'active',
+    // 边界7：agent 消息里点文档链接 = 对话旁分屏看文档（VSCode 语义）；
+    // 文档模块已在布局时 openItem 只做 reveal，不会重复分屏
+    target: 'beside',
     source: boundedString(payload.source, 128) || 'document-open',
     resourceId,
   })

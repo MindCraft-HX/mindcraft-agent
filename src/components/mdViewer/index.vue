@@ -39,11 +39,27 @@
       @update:dirty="onViewerDirtyUpdate"
     />
 
-    <el-empty
-      v-else
-      :description="$t('doc.emptyHint')"
-      class="doc-empty"
-    />
+    <!-- 落地页（边界7）：无打开文档时不再是空图标死页——最近文档列表
+         点击直接打开（recentDocs setting，与 App 首页同一数据源） -->
+    <div v-else class="doc-landing">
+      <el-empty
+        :description="$t('doc.emptyHint')"
+        class="doc-empty"
+      />
+      <div v-if="recentDocs.length" class="doc-recent">
+        <div class="doc-recent-title">{{ $t('doc.recentDocs') }}</div>
+        <button
+          v-for="doc in recentDocs"
+          :key="doc.filePath"
+          type="button"
+          class="doc-recent-item"
+          @click="openRecentDoc(doc)"
+        >
+          <span class="doc-recent-name">{{ doc.name || $t('home.unnamedFile') }}</span>
+          <span class="doc-recent-path" :title="doc.filePath">{{ doc.filePath }}</span>
+        </button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -360,8 +376,29 @@ async function saveRecentDoc(payload = {}) {
     const filtered = Array.isArray(docs) ? docs.filter(d => d.filePath !== entry.filePath) : []
     filtered.unshift(entry)
     await window.electronAPI?.setSetting?.('recentDocs', filtered.slice(0, 5))
+    recentDocs.value = filtered.slice(0, 5) // 落地页列表同源刷新（边界7）
     try { localStorage.removeItem('mindcraft_agent_recent_docs') } catch (_) {}
   } catch (_) {}
+}
+
+// 落地页最近文档（边界7）：与 App 首页同一 setting 数据源；点击经
+// applyPayloadSync/completePayloadAsync 标准管线打开（复用去重/lazy load）
+const recentDocs = ref([])
+
+async function loadRecentDocs() {
+  try {
+    const docs = await window.electronAPI?.getSetting?.('recentDocs')
+    recentDocs.value = Array.isArray(docs) ? docs.filter(d => d && d.filePath).slice(0, 5) : []
+  } catch (_) {
+    recentDocs.value = []
+  }
+}
+
+async function openRecentDoc(doc) {
+  if (!doc?.filePath) return
+  const payload = { name: doc.name, filePath: doc.filePath }
+  const pending = applyPayloadSync(payload)
+  if (pending) await completePayloadAsync(payload, pending)
 }
 
 // ── Tab 持久化：重启后恢复已打开的文件列表 ──
@@ -879,6 +916,8 @@ onMounted(async () => {
   await drainPendingPayloads()
   // 恢复上次打开的文档 tabs（在 drainPendingPayloads 之后，避免重复）
   await restoreDocTabs()
+  // 落地页最近文档（无 tab 时展示；不 await 阻塞恢复路径）
+  void loadRecentDocs()
 })
 
 onBeforeUnmount(() => {
@@ -951,5 +990,76 @@ defineExpose({ createWorkbenchAdapter })
 
 .doc-empty :deep(.el-empty__description p) {
   color: var(--doc-muted);
+}
+
+/* 落地页（边界7）：空图标 + 最近文档列表，垂直居中、可滚动 */
+.doc-landing {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 24px;
+}
+
+.doc-landing .doc-empty {
+  flex: none;
+}
+
+.doc-recent {
+  width: min(460px, 92%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.doc-recent-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--doc-muted);
+  padding: 0 10px 6px;
+}
+
+.doc-recent-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  transition: background 0.12s;
+}
+
+.doc-recent-item:hover {
+  background: var(--cc-bg-hover, rgba(0, 0, 0, 0.05));
+}
+
+.doc-recent-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--doc-text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-recent-path {
+  font-size: 11px;
+  color: var(--doc-muted);
+  font-family: 'Cascadia Code', Consolas, monospace;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

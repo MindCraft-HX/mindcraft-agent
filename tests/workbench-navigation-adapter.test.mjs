@@ -16,6 +16,7 @@ import {
   openItem,
 } from '../src/workbench/layoutModel.mjs'
 import { setWorkbenchNotifier } from '../src/workbench/workbenchNotices.mjs'
+import { createWorkbenchStore } from '../src/workbench/workbenchStore.mjs'
 
 function createHarness({ layout = null } = {}) {
   const calls = { push: [], open: [], agentActivate: [], chatActivate: [], notify: [] }
@@ -232,4 +233,42 @@ test('booting 期间 dispatch 先等 store.boot()，再写布局（R5）', async
   const result = await adapter.dispatch(intent({ type: 'focus-agent' }))
   assert.equal(result.accepted, true)
   assert.deepEqual(order, ['boot', 'open'])
+})
+
+test('边界7：beside 模块入口在右栏分屏打开，agent 恒留左栏；再点 reveal 不重复分屏', async () => {
+  // 真实 store（degraded memory-only）+ adapter 端到端：侧栏"文档/对话"
+  // 的 target:'beside' 语义（VSCode 式分屏——主屏幕一分为二，各自顶部 tab 条）
+  const store = createWorkbenchStore({ persistence: null })
+  const adapter = createWorkbenchNavigationAdapter({ router: { async push() {} }, store })
+
+  // 侧栏"文档"点击（beside）：文档模块落在 secondary，左栏 agent 不动
+  const docResult = await adapter.dispatch(intent({
+    type: 'open-document',
+    resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
+    target: 'beside',
+  }))
+  assert.equal(docResult.accepted, true)
+  let layout = store.getSnapshot().layout
+  assert.equal(layout.groups.length, 2)
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(layout.groups[1].itemIds, ['document:home'])
+  assert.equal(layout.groups[1].activeItemId, 'document:home')
+
+  // 侧栏"对话"点击（beside）：chat 作为右栏 tab 条上的第二个分页
+  await adapter.dispatch(intent({ type: 'focus-chat', target: 'beside' }))
+  layout = store.getSnapshot().layout
+  assert.equal(layout.groups.length, 2)
+  assert.deepEqual(layout.groups[1].itemIds, ['document:home', 'chat:simple'])
+  assert.equal(layout.groups[1].activeItemId, 'chat:simple')
+
+  // 再点"文档"：reveal 已存在的模块 tab——不新建分屏、不复制 item
+  await adapter.dispatch(intent({
+    type: 'open-document',
+    resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
+    target: 'beside',
+  }))
+  layout = store.getSnapshot().layout
+  assert.equal(layout.groups.length, 2)
+  assert.deepEqual(layout.groups[1].itemIds, ['document:home', 'chat:simple'])
+  assert.equal(layout.groups[1].activeItemId, 'document:home')
 })

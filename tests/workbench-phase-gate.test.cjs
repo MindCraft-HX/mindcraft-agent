@@ -499,3 +499,34 @@ test('file-level document item type machinery is fully retired (P4-6/边界6c)',
   const home = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
   assert.doesNotMatch(home, /tabPresentation/)
 })
+
+test('sidebar module entries open beside as a VSCode-style split; document landing shows recent docs (P4-7/边界7)', () => {
+  // 边界7（用户真机反馈）：侧栏/首页"文档/对话"点击不再是切换当前 pane 的
+  // active tab（已激活时纯回声=用户感知"没反应"），而是 target:'beside'——
+  // 模块在右栏分屏打开，agent 对话恒留左栏；两栏各自顶部 tab 条（布局引擎
+  // openItem beside 路径早已支持，本边界接通入口）。模块已在布局时 reveal。
+  const main = fs.readFileSync(path.join(root, 'src', 'Main.vue'), 'utf8')
+  assert.match(main, /openChatHome = \(\) => dispatchNavIntent\(\{ type: 'focus-chat', target: 'beside' \}\)/)
+  assert.match(main, /openMdBrowser = \(\) => dispatchNavIntent\(\{ type: 'open-document', resourceId: 'legacy:\/\/document-viewer', target: 'beside' \}\)/)
+
+  const homeView = fs.readFileSync(path.join(root, 'src', 'views', 'Home.vue'), 'utf8')
+  assert.match(homeView, /openDocBrowser = \(\) => dispatchNavIntent\(\{ type: 'open-document', resourceId: 'legacy:\/\/document-viewer', target: 'beside' \}\)/)
+
+  // agent 消息里点文档链接同一语义：对话旁分屏看文档
+  const intent = fs.readFileSync(path.join(root, 'src', 'workbench', 'navigationIntent.mjs'), 'utf8')
+  const payloadFn = intent.slice(intent.indexOf('export function documentPayloadToIntent'))
+  assert.ok(payloadFn.includes("target: 'beside'"), 'documentPayloadToIntent must open beside')
+
+  // 文档模块落地页（"从首页进去是空的"修复）：空态不再是死图标——
+  // 最近文档列表（recentDocs setting，与 App 首页同源）点击直接打开
+  const mdViewer = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
+  assert.match(mdViewer, /class="doc-landing"/)
+  assert.match(mdViewer, /v-for="doc in recentDocs"/)
+  assert.match(mdViewer, /function openRecentDoc\(/)
+  assert.match(mdViewer, /function loadRecentDocs\(/)
+
+  const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
+  const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
+  assert.match(zh, /"recentDocs"/)
+  assert.match(en, /"recentDocs"/)
+})
