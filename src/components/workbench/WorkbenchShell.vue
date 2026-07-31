@@ -8,7 +8,7 @@
       :group="primaryGroup"
       :tabs="tabsFor(PRIMARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === PRIMARY_GROUP_ID"
-      :reserve-window-controls="rightmostVisibleGroupId === PRIMARY_GROUP_ID"
+      :reserve-window-controls="!secondaryVisible"
       :paged-toggle="pagedToggleTitleKey"
       :size-fraction="sizeFractionFor(PRIMARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(PRIMARY_GROUP_ID)"
@@ -33,7 +33,7 @@
       :group="secondaryGroup"
       :tabs="tabsFor(SECONDARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === SECONDARY_GROUP_ID"
-      :reserve-window-controls="rightmostVisibleGroupId === SECONDARY_GROUP_ID"
+      :reserve-window-controls="secondaryVisible"
       :size-fraction="sizeFractionFor(SECONDARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(SECONDARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(SECONDARY_GROUP_ID)"
@@ -247,10 +247,9 @@ const secondaryVisible = computed(() =>
 const splitterVisible = computed(() => twoGroups.value && !narrowParked.value)
 
 // 窗口控制按钮只压在窗口最右缘的 strip 上：仅最右可见 group 渲染 spacer
-// 预留位（边界9）——分屏时 primary strip 渲染 spacer 只会白吃 138px
-const rightmostVisibleGroupId = computed(() =>
-  secondaryVisible.value ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID,
-)
+// 预留位（边界9）——分屏时 primary strip 渲染 spacer 只会白吃 138px。
+// 边界13 简化：双 group 下"最右可见"就是 secondaryVisible 本身，两个
+// group 直接绑布尔（primary = !secondaryVisible），不再绕道 id 比较
 
 // 主栏 strip 分页按钮（边界11，VSCode"拆分编辑器"惯例——tab 条右端）：
 // 不点侧栏"文档"也能进分页；与侧栏"文档"共用 toggle 状态机

@@ -307,18 +307,24 @@ test('tab strip reserves the window-controls area and exposes a drag region (F2)
   // strip 空白区整体可拖窗口；可交互元素（tab / "+"）退出拖拽区
   assert.match(tabs, /\.wb-tabs \{[^}]*-webkit-app-region: drag/s)
   assert.match(tabs, /\.wb-tab,\s*\n\.wb-tab-add \{\s*-webkit-app-region: no-drag/)
-  // 边界9 回归修复（窗口按钮"只有上方可点击"）：双区改造后 zone 不
-  // flex-grow，spacer 必须 margin-left:auto 钉在 strip 最右端，否则
-  // strip 右端沦为 drag 区吞掉按钮；且仅最右可见 group 渲染 spacer
-  // （shell 判定下发，其余栏位不白吃 138px）
-  assert.match(tabs, /\.wb-tabs-window-spacer \{[^}]*margin-left: auto/s)
+  // 边界9 回归修复（窗口按钮"只有上方可点击"）→ 边界13 容器化：双区改造后
+  // zone 不 flex-grow，右端工具区（分页按钮 + spacer）收进同一 trailing
+  // 容器，单条 margin-left:auto 钉在 strip 最右端（原"双 auto + 相邻复位"
+  // 三规则，插入/换序即静默破版——评审清理）；且仅最右可见 group 渲染
+  // spacer（shell 判定下发，其余栏位不白吃 138px）
+  assert.match(tabs, /class="wb-tabs-trailing"/)
+  assert.match(tabs, /\.wb-tabs-trailing \{[^}]*margin-left: auto/s)
+  assert.doesNotMatch(tabs, /\.wb-tab-paged-toggle \+ \.wb-tabs-window-spacer/)
+  assert.doesNotMatch(tabs, /\.wb-tabs-window-spacer \{[^}]*margin-left/s)
   assert.match(tabs, /v-if="reserveWindowControls"/)
   const group = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchGroup.vue'), 'utf8')
   assert.match(group, /:reserve-window-controls="reserveWindowControls"/)
+  // 边界13：双 group 下"最右可见"= secondaryVisible 本身，直接绑布尔，
+  // 不再绕道 rightmostVisibleGroupId 的 id 比较（评审简化）
   const shell = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchShell.vue'), 'utf8')
-  assert.match(shell, /rightmostVisibleGroupId/)
-  assert.match(shell, /:reserve-window-controls="rightmostVisibleGroupId === PRIMARY_GROUP_ID"/)
-  assert.match(shell, /:reserve-window-controls="rightmostVisibleGroupId === SECONDARY_GROUP_ID"/)
+  assert.match(shell, /:reserve-window-controls="!secondaryVisible"/)
+  assert.match(shell, /:reserve-window-controls="secondaryVisible"/)
+  assert.doesNotMatch(shell, /rightmostVisibleGroupId/)
 })
 
 test('item tabs carry type icons and the agent iconfont is sized by font (F3)', () => {
@@ -611,9 +617,11 @@ test('primary strip hosts a paged-toggle button sharing the sidebar doc toggle s
   assert.match(tabs, /class="wb-tab-paged-toggle"/)
   assert.match(tabs, /v-if="pagedToggle"/)
   assert.match(tabs, /@click\.stop="emit\('toggle-paged'\)"/)
-  // 按钮吃 auto margin 钉右端；spacer 相邻让位（不重复 auto 均分空白）
-  assert.match(tabs, /\.wb-tab-paged-toggle \{[^}]*margin-left: auto/s)
-  assert.match(tabs, /\.wb-tab-paged-toggle \+ \.wb-tabs-window-spacer \{\s*margin-left: 0/)
+  // 按钮在右端工具区容器内（边界13：容器单条 auto margin 钉右端，不再
+  // 按钮/spacer 各自 negotiate）；图标并入 ICON_PATHS 管线（不再内联 SVG）
+  assert.match(tabs, /class="wb-tabs-trailing"/)
+  assert.match(tabs, /\.wb-tabs-trailing \{[^}]*margin-left: auto/s)
+  assert.match(tabs, /iconPathsFor\('split'\)/)
   // Group 透传；shell 仅主栏下发 i18n key，点击全委托共享状态机（边界12：
   // reveal/open 与上限提示也在命令内，shell 不再自行 store.open）；tooltip
   // 与命令同谓词（activeItemId），不许诺第一次点击做不到的事（边界12-⑤）
