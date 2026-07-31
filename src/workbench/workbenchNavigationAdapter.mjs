@@ -26,16 +26,18 @@ import {
   AGENT_ITEM_ID,
   CHAT_ITEM_ID,
   DOCUMENT_HOME_ITEM_ID,
-  ITEM_TYPE,
+  descriptorForItem,
 } from './workbenchRegistry.mjs'
 
 // 占位 resourceId 事实源在 navigationIntent（边界3 起）；re-export 兼容既有引用
 export { LEGACY_DOCUMENT_HOME_RESOURCE_ID }
 
+// singleton descriptor 唯一事实源在 registry（descriptorForItem，边界12）——
+// 不再本地手写字面量，避免与 SINGLETON_ITEMS 漂移
 const SINGLETON_DESCRIPTORS = Object.freeze({
-  [AGENT_ITEM_ID]: Object.freeze({ type: ITEM_TYPE.AGENT, singleton: true }),
-  [CHAT_ITEM_ID]: Object.freeze({ type: ITEM_TYPE.CHAT, singleton: true }),
-  [DOCUMENT_HOME_ITEM_ID]: Object.freeze({ type: ITEM_TYPE.DOCUMENT_HOME, singleton: true }),
+  [AGENT_ITEM_ID]: descriptorForItem(AGENT_ITEM_ID),
+  [CHAT_ITEM_ID]: descriptorForItem(CHAT_ITEM_ID),
+  [DOCUMENT_HOME_ITEM_ID]: descriptorForItem(DOCUMENT_HOME_ITEM_ID),
 })
 
 function openTarget(intent) {
@@ -114,15 +116,17 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
         // 经 main 的 md-content 通道完成（legacy 交付通道），导航层不经手。
         if (intent.type === 'open-document') {
           // 全屏/分页 toggle（边界8d）：侧栏/首页"文档"入口（占位 resourceId
-          // + beside）在文档模块已聚焦时再点 = 在 primary（全屏合并态）与
-          // secondary（分页）之间移动；未打开/未聚焦时保持 open/reveal 语义。
-          // 真实文件路径 intent 永不 toggle（"打开这个文件"必须 reveal）。
-          // 状态机与主栏 strip 分页按钮共用（边界11：toggleDocumentHomePagedCommand）
+          // + beside）走共享状态机（边界11 抽出、边界12 收口 reveal/open 与
+          // 上限提示）——文档模块是其所在 group 的 active tab 时在 primary
+          // （全屏合并态）↔ secondary（分页）之间移动；否则 beside 打开/
+          // reveal 聚焦，超限明确提示。真实文件路径 intent 永不 toggle
+          // （"打开这个文件"必须 reveal），仍走 openSingleton。
           if (intent.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID && intent.target === 'beside') {
             const toggled = toggleDocumentHomePagedCommand({ store, layout: store.getSnapshot().layout })
-            if (toggled.status === 'toggled') {
-              return { accepted: true, requestId: intent.requestId, intent }
+            if (toggled.status === 'blocked') {
+              return { accepted: false, requestId: intent.requestId, reason: toggled.reason }
             }
+            return { accepted: true, requestId: intent.requestId, intent }
           }
           const homeBlocked = openSingleton(DOCUMENT_HOME_ITEM_ID, intent)
           if (homeBlocked) {

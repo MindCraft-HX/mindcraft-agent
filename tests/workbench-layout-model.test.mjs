@@ -205,11 +205,12 @@ test('resizeGroups splits sizes within the clamp band and is a no-op for a singl
   assert.deepEqual(resizeGroups(layout, Number.NaN), layout)
 })
 
-test('normalizeLayout migrates persisted legacy default sizes 0.62/0.38 to 50/50 (边界9)', () => {
+test('normalizeLayout migrates persisted legacy default sizes 0.62/0.38 to 50/50 (边界9/12)', () => {
   // 边界8 前 ensureSecondary 写盘的 0.62/0.38 在 clamp 带内会被原样保留，
-  // 老用户永远看不到 50/50 新默认；精确常量对视为"从未手动调整"安全迁移
-  const legacy = normalizeLayout({
-    version: 1,
+  // 老用户永远看不到 50/50 新默认；边界12-③ 起迁移只认 version 1 载荷
+  // （版本=来源证明），不再用值相等推断"从未手动调整"
+  const pairPayload = version => ({
+    version,
     revision: 3,
     activeGroupId: 'group-secondary',
     groups: [
@@ -221,10 +222,20 @@ test('normalizeLayout migrates persisted legacy default sizes 0.62/0.38 to 50/50
       'document:home': { type: 'document-home', singleton: true },
     },
   })
+
+  // v1 旧默认对 → 迁移到 50/50，输出 v2
+  const legacy = normalizeLayout(pairPayload(1))
   assert.equal(legacy.groups[0].size, 0.5)
   assert.equal(legacy.groups[1].size, 0.5)
+  assert.equal(legacy.version, 2)
 
-  // splitter 手动拖过的比例（任意浮点）不迁移，原样保留
+  // v2 起精确 0.62/0.38 是用户手动拖的（浮点可达：0.5+120/1000===0.62、
+  // 1-0.62===0.38）——原样保留，不再被误判为旧默认静默弹回（评审 边界12-③）
+  const manualPair = normalizeLayout(pairPayload(2))
+  assert.equal(manualPair.groups[0].size, 0.62)
+  assert.equal(manualPair.groups[1].size, 0.38)
+
+  // splitter 手动拖过的比例（任意浮点）不迁移，原样保留（v1/v2 同口径）
   const dragged = normalizeLayout({
     version: 1,
     revision: 4,

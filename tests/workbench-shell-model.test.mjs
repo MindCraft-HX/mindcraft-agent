@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 
 import {
   createDefaultLayout,
+  moveItem,
   openItem,
   PRIMARY_GROUP_ID,
   SECONDARY_GROUP_ID,
 } from '../src/workbench/layoutModel.mjs'
+import { setWorkbenchNotifier } from '../src/workbench/workbenchNotices.mjs'
 import {
   projectGroupTabs,
   requestItemClose,
@@ -593,7 +595,7 @@ test('splitItemCommand 在 primary/secondary 之间移动（向右拆分/移回�
   assert.deepEqual(calls, [])
 })
 
-test('toggleDocumentHomePagedCommand: 文档模块已聚焦时 primary↔secondary 移动，否则 reveal (边界11)', () => {
+test('toggleDocumentHomePagedCommand: 文档模块是所在组 active tab 时 primary↔secondary，否则 reveal/open (边界11/12)', () => {
   const calls = []
   const store = {
     move(itemId, targetGroupId) { calls.push(['move', itemId, targetGroupId]) },
@@ -602,39 +604,70 @@ test('toggleDocumentHomePagedCommand: 文档模块已聚焦时 primary↔seconda
   const home = 'document:home'
   const docItem = { type: 'document-home', singleton: true }
 
-  // 文档模块不在布局 → reveal（调用方走 open 语义，命令不触碰 store）
+  // 文档模块不在布局 → revealed：命令直接 beside 打开（边界12 收口 reveal 分支，
+  // 不再由调用方各自实现）
   let layout = createDefaultLayout()
-  assert.deepEqual(toggleDocumentHomePagedCommand({ store, layout }), { status: 'reveal' })
+  assert.deepEqual(toggleDocumentHomePagedCommand({ store, layout }), { status: 'revealed' })
+  assert.deepEqual(calls, [['open', home, { target: 'beside' }]])
 
-  // 在 secondary 但未聚焦（activeItem 是 chat）→ reveal
-  layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  // 在 secondary 但 active tab 是 chat → revealed（reveal 聚焦，不移动）
+  calls.length = 0
   layout = openItem(layout, home, docItem, { target: 'beside' })
-  layout = { ...layout, groups: layout.groups.map(group => ({ ...group })) }
-  layout.groups[1].activeItemId = 'chat:simple'
-  assert.deepEqual(toggleDocumentHomePagedCommand({ store, layout }), { status: 'reveal' })
+  layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  assert.deepEqual(toggleDocumentHomePagedCommand({ store, layout }), { status: 'revealed' })
+  assert.deepEqual(calls, [['open', home, { target: 'beside' }]])
 
-  // 在 secondary 且已聚焦 → 移到 primary（全屏合并态）
-  layout.groups[1].activeItemId = home
-  layout = { ...layout, activeGroupId: 'group-secondary' }
+  // 在 secondary 且是 active tab → 移到 primary（全屏合并态）。
+  // 谓词只看 activeItemId 不看 activeGroupId（评审 边界12-①）：strip 按钮所在
+  // primary group 的 pointerdown capture 会先同步激活 primary——即使
+  // activeGroupId 已被翻成 primary，回全屏 toggle 依然成立（修复前此场景
+  // 永远退化为 reveal，按钮一个方向永久失效）
+  calls.length = 0
+  layout = openItem(layout, home, docItem, { target: 'active' }) // doc 成为 secondary active tab
+  assert.equal(layout.groups[1].activeItemId, home)
+  layout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true }, { target: 'active' })
+  assert.equal(layout.activeGroupId, PRIMARY_GROUP_ID) // 模拟 pointerdown 抢先激活 primary
+  assert.equal(layout.groups[1].activeItemId, home)
   assert.deepEqual(
     toggleDocumentHomePagedCommand({ store, layout }),
     { status: 'toggled', targetGroupId: PRIMARY_GROUP_ID },
   )
   assert.deepEqual(calls, [['move', home, PRIMARY_GROUP_ID]])
 
-  // 在 primary 且已聚焦 → 移到 secondary（分页）
+  // 在 primary 且是 active tab → 移到 secondary（分页）
   calls.length = 0
-  const merged = {
-    ...layout,
-    activeGroupId: PRIMARY_GROUP_ID,
-    groups: [
-      { id: PRIMARY_GROUP_ID, size: 1, activeItemId: home, itemIds: ['agent:codehub', home] },
-      { id: SECONDARY_GROUP_ID, size: 0.5, activeItemId: 'chat:simple', itemIds: ['chat:simple'] },
-    ],
-  }
+  layout = moveItem(layout, home, PRIMARY_GROUP_ID) // doc 回 primary（chat 留 secondary）
+  assert.equal(layout.groups[0].activeItemId, home)
   assert.deepEqual(
-    toggleDocumentHomePagedCommand({ store, layout: merged }),
+    toggleDocumentHomePagedCommand({ store, layout }),
     { status: 'toggled', targetGroupId: SECONDARY_GROUP_ID },
   )
   assert.deepEqual(calls, [['move', home, SECONDARY_GROUP_ID]])
+})
+
+test('toggleDocumentHomePagedCommand: 20 上限时 reveal 被阻断并明确提示，不静默 (边界12-②)', () => {
+  const notices = []
+  setWorkbenchNotifier(reason => notices.push(reason))
+  try {
+    const calls = []
+    const store = {
+      move(...args) { calls.push(['move', ...args]) },
+      open(...args) { calls.push(['open', ...args]) },
+    }
+    // agent + 19 个 chat 分页 = 20 item 上限，document:home 不在其中
+    let layout = createDefaultLayout()
+    for (let index = 0; index < 19; index += 1) {
+      layout = openItem(layout, `note:${index}`, { type: 'chat', resourceId: `/repo/${index}.md` })
+    }
+    assert.equal(Object.keys(layout.items).length, 20)
+
+    assert.deepEqual(
+      toggleDocumentHomePagedCommand({ store, layout }),
+      { status: 'blocked', reason: 'items-limit' },
+    )
+    assert.deepEqual(notices, ['items-limit']) // 与侧栏入口同一提示路径
+    assert.deepEqual(calls, []) // 阻断不触碰 store
+  } finally {
+    setWorkbenchNotifier(null)
+  }
 })

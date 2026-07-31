@@ -254,20 +254,20 @@ const rightmostVisibleGroupId = computed(() =>
 
 // 主栏 strip 分页按钮（边界11，VSCode"拆分编辑器"惯例——tab 条右端）：
 // 不点侧栏"文档"也能进分页；与侧栏"文档"共用 toggle 状态机
-// （toggleDocumentHomePagedCommand）——未打开/未聚焦 → 分页打开（beside，
-// 文档模块落右栏），已聚焦 → 全屏合并态 ↔ 分页切换。
-// 按钮 title 跟随文档模块位置：在右栏时分页态，提示回全屏；否则提示分页
+// （toggleDocumentHomePagedCommand；边界12 起 reveal/open 与 20 上限提示也
+// 收口其中——同一手势同一结果，本组件不再自行 store.open）。
+// 按钮 title 与点击的实际效果同谓词（边界12-⑤）：文档模块是 secondary 的
+// active tab 时点击必回全屏（toggleFull）；其余情形点击 = 进入/聚焦分页
+// （togglePaged）——tooltip 不许诺第一次点击做不到的事
 const pagedToggleTitleKey = computed(() => {
   const homeGroup = snapshot.value.layout.groups.find(group => group.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
-  return homeGroup && homeGroup.id === SECONDARY_GROUP_ID ? 'doc.toggleFull' : 'doc.togglePaged'
+  return homeGroup && homeGroup.id === SECONDARY_GROUP_ID && homeGroup.activeItemId === DOCUMENT_HOME_ITEM_ID
+    ? 'doc.toggleFull'
+    : 'doc.togglePaged'
 })
 
 function onTogglePaged() {
-  const result = toggleDocumentHomePagedCommand({ store, layout: snapshot.value.layout })
-  if (result.status === 'toggled') return
-  // 未打开/未聚焦：beside 语义与侧栏"文档"一致——未打开则落在 secondary
-  // （分页），已打开则 reveal 聚焦（openItem 既有 group 路径）
-  store.open(DOCUMENT_HOME_ITEM_ID, { type: 'document-home', singleton: true }, { target: 'beside' })
+  toggleDocumentHomePagedCommand({ store, layout: snapshot.value.layout })
 }
 
 function sizeFractionFor(groupId) {

@@ -556,10 +556,12 @@ test('split defaults to 50/50 with VSCode-style focus and attention colors; side
   assert.match(layoutModel, /primary\.size = 0\.5/)
   assert.match(layoutModel, /defaultGroup\(SECONDARY_GROUP_ID, 0\.5\)/)
   assert.doesNotMatch(layoutModel, /primary\.size = 0\.62|defaultGroup\(SECONDARY_GROUP_ID, 0\.38\)/)
-  // 边界9：持久化的旧默认值 0.62/0.38（splitter 拖动写盘的是任意浮点，
-  // 精确常量对 = 从未手动调整）在 normalize 时迁移到 50/50——否则老用户
-  // 永远看不到新默认（"并没有自动变成55开"回归修复）
-  assert.match(layoutModel, /primaryRaw\?\.size === 0\.62 && secondaryRaw\?\.size === 0\.38/)
+  // 边界9→边界12-③：持久化的旧默认值 0.62/0.38 在 normalize 时迁移到
+  // 50/50——否则老用户永远看不到新默认（"并没有自动变成55开"回归修复）。
+  // 评审修复：迁移只认 version 1 载荷（版本=来源证明）——值判定会误伤
+  // 手动拖到精确 0.62/0.38 的布局（浮点可达），v2 起原样保留
+  assert.match(layoutModel, /export const WORKBENCH_LAYOUT_VERSION = 2/)
+  assert.match(layoutModel, /raw\.version === LEGACY_LAYOUT_VERSION\s*&&\s*primaryRaw\?\.size === 0\.62 && secondaryRaw\?\.size === 0\.38/)
 
   // ② 焦点表达 VSCode 化：pane 内容区不描蓝边；非 active 组的 active tab
   // 底线灰化（焦点栏一眼可辨）
@@ -579,16 +581,27 @@ test('split defaults to 50/50 with VSCode-style focus and attention colors; side
   assert.match(tabs, /\.wb-status-dot\.pending \{[^}]*var\(--cc-warning/s)
   assert.doesNotMatch(tabs, /\.wb-tab\.session-pending[^{]*\{[^}]*--cc-danger/s)
 
-  // ④ 侧栏"文档"图标 toggle 全屏/分页：文档模块已聚焦时再点 = primary
-  // （全屏合并态）↔ secondary（分页）移动；真实文件路径 intent 永不 toggle。
-  // 状态机在 shellModel（toggleDocumentHomePagedCommand，边界11 抽出与
-  // strip 分页按钮共享），adapter 委托调用
+  // ④ 侧栏"文档"图标 toggle 全屏/分页：文档模块是其所在 group 的 active
+  // tab 时再点 = primary（全屏合并态）↔ secondary（分页）移动；真实文件路径
+  // intent 永不 toggle。状态机在 shellModel（toggleDocumentHomePagedCommand，
+  // 边界11 抽出与 strip 分页按钮共享；边界12 收口 reveal/open 与上限提示，
+  // 谓词只看 activeItemId——评审 边界12-①：pointerdown capture 抢先激活
+  // primary 不再让回全屏方向失效），adapter 委托调用并映射全状态
   const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
   assert.match(adapter, /intent\.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID && intent\.target === 'beside'/)
   assert.match(adapter, /toggleDocumentHomePagedCommand\(\{ store, layout: store\.getSnapshot\(\)\.layout \}\)/)
+  assert.match(adapter, /toggled\.status === 'blocked'/)
   const shellModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
   assert.match(shellModel, /homeGroup\.activeItemId === DOCUMENT_HOME_ITEM_ID/)
   assert.match(shellModel, /store\.move\(DOCUMENT_HOME_ITEM_ID, targetGroupId\)/)
+  // 边界12-②：reveal/open 收口进命令——同一预检 + 上限提示，不再两处实现
+  assert.match(shellModel, /openItemBlockReason\(layout, DOCUMENT_HOME_ITEM_ID, descriptor\)/)
+  assert.match(shellModel, /notifyWorkbenchLimit\(blockReason\)/)
+  assert.match(shellModel, /store\.open\(DOCUMENT_HOME_ITEM_ID, descriptor, \{ target: 'beside' \}\)/)
+  // descriptor 唯一事实源在 registry（评审清理：字面量第 4 份拷贝消除）
+  const registrySrc = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchRegistry.mjs'), 'utf8')
+  assert.match(registrySrc, /export function descriptorForItem\(itemId\)/)
+  assert.doesNotMatch(adapter, /ITEM_TYPE\.DOCUMENT_HOME, singleton: true \}\)/)
 })
 
 test('primary strip hosts a paged-toggle button sharing the sidebar doc toggle state machine (P4-9/边界11)', () => {
@@ -601,12 +614,15 @@ test('primary strip hosts a paged-toggle button sharing the sidebar doc toggle s
   // 按钮吃 auto margin 钉右端；spacer 相邻让位（不重复 auto 均分空白）
   assert.match(tabs, /\.wb-tab-paged-toggle \{[^}]*margin-left: auto/s)
   assert.match(tabs, /\.wb-tab-paged-toggle \+ \.wb-tabs-window-spacer \{\s*margin-left: 0/)
-  // Group 透传；shell 仅主栏下发 i18n key，点击走共享状态机 + beside open
+  // Group 透传；shell 仅主栏下发 i18n key，点击全委托共享状态机（边界12：
+  // reveal/open 与上限提示也在命令内，shell 不再自行 store.open）；tooltip
+  // 与命令同谓词（activeItemId），不许诺第一次点击做不到的事（边界12-⑤）
   const group = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchGroup.vue'), 'utf8')
   assert.match(group, /:paged-toggle="pagedToggle"/)
   const shell = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchShell.vue'), 'utf8')
   assert.match(shell, /:paged-toggle="pagedToggleTitleKey"/)
   assert.match(shell, /@toggle-paged="onTogglePaged"/)
-  assert.match(shell, /function onTogglePaged\(\) \{\s*const result = toggleDocumentHomePagedCommand/)
-  assert.match(shell, /store\.open\(DOCUMENT_HOME_ITEM_ID, \{ type: 'document-home', singleton: true \}, \{ target: 'beside' \}\)/)
+  assert.match(shell, /function onTogglePaged\(\) \{\s*toggleDocumentHomePagedCommand\(\{ store, layout: snapshot\.value\.layout \}\)/)
+  assert.match(shell, /homeGroup\.id === SECONDARY_GROUP_ID && homeGroup\.activeItemId === DOCUMENT_HOME_ITEM_ID/)
+  assert.doesNotMatch(shell, /store\.open\(DOCUMENT_HOME_ITEM_ID/)
 })

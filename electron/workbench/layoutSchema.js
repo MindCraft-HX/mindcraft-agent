@@ -1,6 +1,10 @@
 'use strict'
 
-const VERSION = 1
+// 与 renderer layoutModel 同口径（边界12-③）：v2 = 当前版本；v1 = 边界8 前
+// 旧默认（0.62/0.38）载荷，仍接受并原样透传版本号——迁移由 renderer 的
+// normalizeLayout 按版本完成，main 不改写版本，否则 v2 写盘会被校验拒绝。
+const VERSION = 2
+const LEGACY_VERSION = 1
 const PRIMARY_GROUP_ID = 'group-primary'
 const SECONDARY_GROUP_ID = 'group-secondary'
 const ITEM_TYPES = new Set(['agent', 'chat', 'document-home'])
@@ -34,7 +38,8 @@ function validateGroup(raw, expectedId, itemIds) {
 
 /** Strict main-process schema for persisted renderer descriptors. */
 function validateWorkbenchLayout(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.version !== VERSION || raw.orientation !== 'horizontal') return null
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)
+    || (raw.version !== VERSION && raw.version !== LEGACY_VERSION) || raw.orientation !== 'horizontal') return null
   if (!Number.isSafeInteger(raw.revision) || raw.revision < 0 || !raw.items || typeof raw.items !== 'object' || Array.isArray(raw.items)) return null
   if (!Array.isArray(raw.groups) || raw.groups.length < 1 || raw.groups.length > 2) return null
   if (!raw.inputDock || !Number.isFinite(raw.inputDock.expandedSizePx) || raw.inputDock.expandedSizePx < 240 || raw.inputDock.expandedSizePx > 900) return null
@@ -58,7 +63,7 @@ function validateWorkbenchLayout(raw) {
   if (raw.activeGroupId !== PRIMARY_GROUP_ID && (!secondary || raw.activeGroupId !== SECONDARY_GROUP_ID)) return null
 
   return {
-    version: VERSION,
+    version: raw.version,
     revision: raw.revision,
     orientation: 'horizontal',
     activeGroupId: raw.activeGroupId,

@@ -1,4 +1,8 @@
-export const WORKBENCH_LAYOUT_VERSION = 1
+// 布局版本史：1 = 边界8 前（ensureSecondary 写盘默认 0.62/0.38）；
+// 2 = 50/50 默认 + 版本化旧默认迁移（边界12-③，见 normalizeLayout）。
+// v1 持久化载荷仍接受（迁移后输出 v2）；其余版本一律回退默认布局。
+export const WORKBENCH_LAYOUT_VERSION = 2
+export const LEGACY_LAYOUT_VERSION = 1
 export const PRIMARY_GROUP_ID = 'group-primary'
 export const SECONDARY_GROUP_ID = 'group-secondary'
 export const MAX_WORKBENCH_ITEMS = 20
@@ -76,7 +80,8 @@ export function createDefaultLayout() {
 
 export function normalizeLayout(raw) {
   const fallback = createDefaultLayout()
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.version !== WORKBENCH_LAYOUT_VERSION) return fallback
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)
+    || (raw.version !== WORKBENCH_LAYOUT_VERSION && raw.version !== LEGACY_LAYOUT_VERSION)) return fallback
 
   // Dangerous keys are rejected before assignment, so a JSON-shaped object is safe here.
   const items = {}
@@ -113,11 +118,16 @@ export function normalizeLayout(raw) {
   const secondary = normalizeGroup(SECONDARY_GROUP_ID, 0.5, secondaryRaw)
   const groups = [primary]
   if (secondary.itemIds.length) {
-    // 旧默认值迁移（边界9）：边界8 前 ensureSecondary 写盘的 0.62/0.38 是
-    // "主辅"开局比例，已在边界8 改为 VSCode 口径 50/50；persisted 旧值在
-    // clamp 带内会被原样保留，用户永远看不到新默认。splitter 拖动写盘的是
-    // 任意浮点，精确等于旧常量对即"从未手动调整过"，安全迁移到 50/50。
-    const legacyDefaultSizes = primaryRaw?.size === 0.62 && secondaryRaw?.size === 0.38
+    // 旧默认值迁移（边界9 值判定 → 边界12-③ 版本判定）：边界8 前
+    // ensureSecondary 写盘的 0.62/0.38 是"主辅"开局比例，边界8 已改为
+    // VSCode 口径 50/50；persisted 旧值在 clamp 带内会被原样保留，老用户
+    // 永远看不到新默认。评审修复（边界12-③）：不再用"精确等于常量对"推断
+    // "从未手动调整"——splitter 可以拖出精确同一浮点对
+    // （0.5+120/1000===0.62、1-0.62===0.38，整数像素在常见窗口宽度可达），
+    // 值判定会把用户手动拖的 62/38 静默弹回 50/50。改为只迁移 version 1
+    // 载荷（版本=来源证明）：v2 起写盘的精确对就是用户手动值，原样保留。
+    const legacyDefaultSizes = raw.version === LEGACY_LAYOUT_VERSION
+      && primaryRaw?.size === 0.62 && secondaryRaw?.size === 0.38
     primary.size = legacyDefaultSizes ? 0.5 : clampSize(primaryRaw?.size, 0.5)
     if (legacyDefaultSizes) secondary.size = 0.5
     groups.push(secondary)
@@ -146,7 +156,8 @@ export function normalizeLayout(raw) {
 // Main process uses this through a narrow IPC adapter before persisting a
 // renderer descriptor. Normalization also drops unsafe or oversized entries.
 export function validatePersistedLayout(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.version !== WORKBENCH_LAYOUT_VERSION) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)
+    || (raw.version !== WORKBENCH_LAYOUT_VERSION && raw.version !== LEGACY_LAYOUT_VERSION)) {
     return null
   }
   return normalizeLayout(raw)

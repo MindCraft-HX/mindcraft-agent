@@ -64,6 +64,16 @@ export function isSingletonItem(itemId) {
   return Object.prototype.hasOwnProperty.call(SINGLETON_ITEMS, itemId)
 }
 
+/**
+ * itemId -> 打开用布局 descriptor（{ type, singleton:true }）；未知 itemId 返回
+ * null。打开路径（navigation adapter / shellModel 命令 / shell）共用同一份声明，
+ * 避免手写字面量与 SINGLETON_ITEMS 漂移（评审 边界12）。
+ */
+export function descriptorForItem(itemId) {
+  const type = typeForItem(itemId)
+  return type ? Object.freeze({ type, singleton: true }) : null
+}
+
 /** per-type 能力；未知 itemId 返回 null。 */
 export function capabilitiesForItem(itemId) {
   const type = typeForItem(itemId)

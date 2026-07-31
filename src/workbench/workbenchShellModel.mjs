@@ -9,10 +9,12 @@ import {
   AGENT_ITEM_ID,
   DOCUMENT_HOME_ITEM_ID,
   capabilitiesForItem,
+  descriptorForItem,
   typeForItem,
   CLOSE_KIND,
 } from './workbenchRegistry.mjs'
-import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from './layoutModel.mjs'
+import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID, openItemBlockReason } from './layoutModel.mjs'
+import { notifyWorkbenchLimit } from './workbenchNotices.mjs'
 
 /**
  * tab 标题：adapter 快照标题优先；否则返回 '' 由 Vue 层走 i18n
@@ -332,22 +334,31 @@ export async function closeActiveTabCommand({ layout, store, adapter, parkedGrou
 }
 
 /**
- * 文档模块全屏/分页 toggle（边界8d 状态机，边界11 抽出共享）：侧栏"文档"
- * 入口（navigation adapter）与主栏 strip 分页按钮（shell）共用同一状态机——
- * 文档模块已聚焦（所在 group 是 activeGroup 且为 activeItem）时在
- * primary（全屏合并态）↔ secondary（分页）之间移动并返回 'toggled'；
- * 否则返回 'reveal'，由调用方走各自的 open/reveal 语义（adapter 的
- * openSingleton 带 20 item 上限提示；shell 直接 store.open beside）。
+ * 文档模块全屏/分页 toggle（边界8d 状态机，边界11 抽出共享，边界12 收口
+ * reveal 分支）：侧栏"文档"入口（navigation adapter）与主栏 strip 分页按钮
+ * （shell）共用同一状态机——同一手势同一结果。
+ * - 文档模块是所在 group 的 active tab（模块正在展示）→ 在 primary（全屏
+ *   合并态）↔ secondary（分页）之间移动，返回 'toggled'。判定只看 group 内
+ *   activeItemId、不看 activeGroupId（评审 边界12-①）：strip 按钮位于
+ *   primary group 内，点击的 pointerdown capture 会先同步激活 primary——
+ *   谓词若依赖 activeGroupId，回全屏方向永远退化为 reveal（永久失效）。
+ * - 否则 reveal/open（评审 边界12-② 与侧栏同一预检：openItemBlockReason +
+ *   上限提示，超限明确告知不静默）：beside 语义——未打开则落 secondary
+ *   （分页）；已在布局中则 reveal 聚焦（openItem 既有 group 路径）。
  */
 export function toggleDocumentHomePagedCommand({ store, layout } = {}) {
   const homeGroup = layout?.groups?.find(group => group.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
-  const homeFocused = Boolean(
-    homeGroup
-    && layout.activeGroupId === homeGroup.id
-    && homeGroup.activeItemId === DOCUMENT_HOME_ITEM_ID,
-  )
-  if (!homeGroup || !homeFocused) return { status: 'reveal' }
-  const targetGroupId = homeGroup.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
-  store.move(DOCUMENT_HOME_ITEM_ID, targetGroupId)
-  return { status: 'toggled', targetGroupId }
+  if (homeGroup && homeGroup.activeItemId === DOCUMENT_HOME_ITEM_ID) {
+    const targetGroupId = homeGroup.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
+    store.move(DOCUMENT_HOME_ITEM_ID, targetGroupId)
+    return { status: 'toggled', targetGroupId }
+  }
+  const descriptor = descriptorForItem(DOCUMENT_HOME_ITEM_ID)
+  const blockReason = openItemBlockReason(layout, DOCUMENT_HOME_ITEM_ID, descriptor)
+  if (blockReason) {
+    notifyWorkbenchLimit(blockReason)
+    return { status: 'blocked', reason: blockReason }
+  }
+  store.open(DOCUMENT_HOME_ITEM_ID, descriptor, { target: 'beside' })
+  return { status: 'revealed' }
 }
