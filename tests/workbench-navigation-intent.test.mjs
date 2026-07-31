@@ -6,11 +6,10 @@ import {
   createIntentQueue,
   createLegacyNavigationAdapter,
   documentPayloadToIntent,
-  isWorkbenchRoutePath,
   LEGACY_DOCUMENT_HOME_RESOURCE_ID,
   normalizeWorkbenchIntent,
   resolveIntentRoute,
-  WORKBENCH_ROUTE_PATHS,
+  WORKBENCH_WORKSPACE_PATH,
 } from '../src/workbench/navigationIntent.mjs'
 
 test('normalizes a bounded document open intent', () => {
@@ -177,36 +176,33 @@ test('Main.vue routes pushed document intents through the intent queue', async (
   assert.ok(source.includes('pushedIntentQueue.drain()'), 'pushed intents must be drained through the queue')
 })
 
-test('路由词汇：三元组与 document-home 占位 resourceId 由 navigationIntent 导出（边界3）', () => {
-  assert.deepEqual([...WORKBENCH_ROUTE_PATHS], ['/main/codeHub', '/main/mdViewer', '/main/chat'])
-  assert.equal(isWorkbenchRoutePath('/main/codeHub'), true)
-  assert.equal(isWorkbenchRoutePath('/main/mdViewer'), true)
-  assert.equal(isWorkbenchRoutePath('/main/chat'), true)
-  assert.equal(isWorkbenchRoutePath('/main/home'), false)
+test('路由词汇：单一工作区路径与 document-home 占位 resourceId 由 navigationIntent 导出（边界6b）', () => {
+  assert.equal(WORKBENCH_WORKSPACE_PATH, '/main/codeHub')
   assert.equal(LEGACY_DOCUMENT_HOME_RESOURCE_ID, 'legacy://document-viewer')
 })
 
-test('resolveIntentRoute 双视图：真实文档打开原地留在当前视图（边界3）', () => {
+test('resolveIntentRoute 单一工作区：workspace 模式所有 intent 恒映射 /main/codeHub（边界6b）', () => {
   const doc = { requestId: 'r1', type: 'open-document', resourceId: 'D:/repo/a.md' }
 
-  // currentPath 未提供（legacy 调用方）：历史映射 /main/mdViewer 不变
+  // workspace 未提供（legacy 调用方）：历史映射不变
   assert.deepEqual(resolveIntentRoute(doc), { path: '/main/mdViewer' })
+  assert.deepEqual(resolveIntentRoute({ requestId: 'r0', type: 'focus-chat' }), { path: '/main/chat' })
 
-  // 已在三元组路由：原地留当前视图（project 分页嵌入 / docs 全屏文档不动）
-  assert.deepEqual(resolveIntentRoute(doc, { currentPath: '/main/codeHub' }), { path: '/main/codeHub' })
-  assert.deepEqual(resolveIntentRoute(doc, { currentPath: '/main/mdViewer' }), { path: '/main/mdViewer' })
-  assert.deepEqual(resolveIntentRoute(doc, { currentPath: '/main/chat' }), { path: '/main/chat' })
-
-  // 不在三元组（Home/插件页）：回落 project 视图
-  assert.deepEqual(resolveIntentRoute(doc, { currentPath: '/main/home' }), { path: '/main/codeHub' })
-  assert.deepEqual(resolveIntentRoute(doc, { currentPath: '/main/pluginMarket' }), { path: '/main/codeHub' })
-
-  // "文档"导航入口（document-home 占位）始终进入全屏 docs 视图，不受 currentPath 影响
+  // workspace 模式：真实文档与"文档"入口占位同一语义——恒跳工作区，
+  // 模块聚焦由 workbench adapter 经 store.open 完成，导航层不经手文件
+  assert.deepEqual(resolveIntentRoute(doc, { workspace: true }), { path: '/main/codeHub' })
   const home = { requestId: 'r2', type: 'open-document', resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID }
-  assert.deepEqual(resolveIntentRoute(home, { currentPath: '/main/codeHub' }), { path: '/main/mdViewer' })
-  assert.deepEqual(resolveIntentRoute(home, { currentPath: '/main/mdViewer' }), { path: '/main/mdViewer' })
+  assert.deepEqual(resolveIntentRoute(home, { workspace: true }), { path: '/main/codeHub' })
 
-  // focus-agent / focus-chat 不受 currentPath 影响
-  assert.deepEqual(resolveIntentRoute({ requestId: 'r3', type: 'focus-agent' }, { currentPath: '/main/mdViewer' }), { path: '/main/codeHub' })
-  assert.deepEqual(resolveIntentRoute({ requestId: 'r4', type: 'focus-chat' }, { currentPath: '/main/mdViewer' }), { path: '/main/chat' })
+  // focus-chat 同样收敛到工作区（chat 模块 tab 聚焦由 adapter 完成）
+  assert.deepEqual(
+    resolveIntentRoute({ requestId: 'r3', type: 'focus-chat', chatTarget: { sessionId: 's1' } }, { workspace: true }),
+    { path: '/main/codeHub' },
+  )
+
+  // focus-agent 保持 /main/codeHub + query 透传（两种模式一致）
+  assert.deepEqual(
+    resolveIntentRoute({ requestId: 'r4', type: 'focus-agent', agentTarget: { agent: 'codex', projectId: 'p1' } }, { workspace: true }),
+    { path: '/main/codeHub', query: { agent: 'codex', projectId: 'p1' } },
+  )
 })

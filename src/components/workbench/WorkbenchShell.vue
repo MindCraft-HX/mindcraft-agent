@@ -5,7 +5,6 @@
       anchor 不销毁；merge 瞬间 item 的 Teleport target 原子切到 primary。
     -->
     <WorkbenchGroup
-      v-show="groupVisibleInView(PRIMARY_GROUP_ID)"
       :group="primaryGroup"
       :tabs="tabsFor(PRIMARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === PRIMARY_GROUP_ID"
@@ -68,19 +67,18 @@
  * - 关闭命令经 requestItemClose 按 closeKind 分发（hide/dirty/none）。
  * - splitter 拖动：pointer capture + 本地 dragSize 预览，pointerup 提交 store.resize。
  *
- * 真实 item 内容宿主（CodeHub / ChatView / DocumentHome / DocumentItemView）
- * 已在 P3-5b~d 全部落地（WorkbenchItemHost 的 CONTENT_COMPONENTS）；逻辑
- * 全部下沉纯函数模块与各域运行时。
+ * 真实 item 内容宿主（CodeHub / ChatView / 完整 mdViewer 文档模块）
+ * 已在 P3-5b~d 与边界6a 全部落地（WorkbenchItemHost 的 CONTENT_COMPONENTS）；
+ * 逻辑全部下沉纯函数模块与各域运行时。
  */
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
-import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { i18n } from '@/i18n'
 import WorkbenchGroup from './WorkbenchGroup.vue'
 import WorkbenchItemHost from './WorkbenchItemHost.vue'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
-import { AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID, ITEM_TYPE } from '@/workbench/workbenchRegistry.mjs'
+import { AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { setWorkbenchNotifier } from '@/workbench/workbenchNotices.mjs'
 import {
   ADAPTER_RUNTIME_INJECT_KEY,
@@ -88,28 +86,23 @@ import {
   resolveItemHostPlan,
 } from '@/workbench/workbenchItemHostModel.mjs'
 import {
-  VIEW_MODE,
   activateGroupCommand,
   activateTabCommand,
   closeActiveTabCommand,
   closeTabCommand,
-  effectiveActiveItemId,
-  filterTabsForView,
-  groupHasViewItems,
   isParkedSplitWidth,
-  itemInView,
   moveTabCommand,
   projectGroupTabs,
   reorderTabCommand,
   resolveParkedPromotion,
   splitterSizesAfterDrag,
-  viewModeForRoutePath,
 } from '@/workbench/workbenchShellModel.mjs'
 
 defineOptions({ name: 'WorkbenchShell' })
 
 const props = defineProps({
-  // 父级（Main.vue）只在 workbench 路由三元组上显示；切走时下层 router-view 接管
+  // 父级（Main.vue）只在工作区路由（/main/codeHub，边界6b 单一工作区）显示；
+  // 切走时下层 router-view 接管
   visible: { type: Boolean, default: true },
 })
 
@@ -121,22 +114,14 @@ const dragSize = ref(null) // 拖动中的 primary 比例预览；null = 未拖�
 // 窄屏 parked（设计 717）：shell 宽度 < 2×320 且双 group 时 secondary 折叠
 const narrowParked = ref(false)
 
-// 视图模式（双视图：同一布局的两种投影，分页只有一批）：路由派生——
-// 导航 intent 已按域映射路由（open-document→/main/mdViewer=docs 全屏文档
-// 模式，focus-agent/chat→project agent 为主混排）。不进布局持久化。
-const route = useRoute()
-const viewMode = computed(() => viewModeForRoutePath(route.path))
-const viewFilter = itemId => itemInView(itemId, viewMode.value)
-
 // item host 计划：mounted 集合是 UI 运行时状态（不进 store——布局只存轻量引用）
-const hostPlan = shallowRef(resolveItemHostPlan(snapshot.value.layout, [], { shellVisible: props.visible, viewFilter }))
+const hostPlan = shallowRef(resolveItemHostPlan(snapshot.value.layout, [], { shellVisible: props.visible }))
 const mountedIds = shallowRef(hostPlan.value.mounted)
 
 function advanceHostPlan() {
   hostPlan.value = resolveItemHostPlan(snapshot.value.layout, mountedIds.value, {
     shellVisible: props.visible,
     parkedGroupId: narrowParked.value ? SECONDARY_GROUP_ID : null,
-    viewFilter,
   })
   mountedIds.value = hostPlan.value.mounted
 }
@@ -179,19 +164,6 @@ onMounted(async () => {
 })
 
 watch(() => props.visible, () => advanceHostPlan())
-
-// docs 视图保底：视图内没有任何文档域分页时补开文档主页（全屏文档模式
-// 不呈现空壳）；切视图同时推进 host 计划（可见集随视图变化）
-watch(viewMode, mode => {
-  if (mode === VIEW_MODE.DOCS) {
-    const items = snapshot.value.layout.items
-    const hasDocs = Object.keys(items).some(itemId => itemInView(itemId, VIEW_MODE.DOCS))
-    if (!hasDocs) {
-      store.open(DOCUMENT_HOME_ITEM_ID, { type: ITEM_TYPE.DOCUMENT_HOME, singleton: true })
-    }
-  }
-  advanceHostPlan()
-})
 
 onBeforeUnmount(() => {
   if (unsubscribe) unsubscribe()
@@ -259,31 +231,16 @@ const secondaryGroup = computed(() =>
 
 function tabsFor(groupId) {
   const tabs = projectGroupTabs(snapshot.value.layout, groupId, { adapterSnapshots: adapterSnapshots.value })
-  // 两种视图都经投影过滤（project 滤掉文档主页；docs 只留文档域）：
-  // 布局 active 可能被过滤（如 docs 下是 agent / project 下是主页），
-  // strip 高亮视图内有效 active
   const group = groupId === PRIMARY_GROUP_ID ? primaryGroup.value : secondaryGroup.value
-  const effectiveActive = effectiveActiveItemId(group, viewMode.value)
-  return filterTabsForView(tabs, viewMode.value).map(tab =>
-    tab.kind === 'item' ? { ...tab, active: tab.itemId === effectiveActive } : tab,
+  return tabs.map(tab =>
+    tab.kind === 'item' ? { ...tab, active: tab.itemId === group.activeItemId } : tab,
   )
 }
 
-// 视图内无可见分页的 group 整组隐藏（docs 视图下只装 agent/chat 的组、
-// project 视图下只装文档主页的组都不占位）
-function groupVisibleInView(groupId) {
-  const group = groupId === PRIMARY_GROUP_ID ? primaryGroup.value : secondaryGroup.value
-  return groupHasViewItems(group, viewMode.value)
-}
-
 const secondaryVisible = computed(() =>
-  ((twoGroups.value && !narrowParked.value) || showSecondaryDropTarget.value)
-  && (showSecondaryDropTarget.value || groupVisibleInView(SECONDARY_GROUP_ID)),
+  (twoGroups.value && !narrowParked.value) || showSecondaryDropTarget.value,
 )
-const splitterVisible = computed(() =>
-  twoGroups.value && !narrowParked.value
-  && groupVisibleInView(PRIMARY_GROUP_ID) && groupVisibleInView(SECONDARY_GROUP_ID),
-)
+const splitterVisible = computed(() => twoGroups.value && !narrowParked.value)
 
 function sizeFractionFor(groupId) {
   if (!splitterVisible.value) return null // 单组可见（或 parked）时可见组占满
@@ -294,7 +251,7 @@ function sizeFractionFor(groupId) {
 // group 内容区 pointerdown → 激活该 group（设计 3.3：点击即焦点归属；
 // 已 active 时纯函数 no-op 不 bump revision）
 function onGroupPointerDown(groupId) {
-  activateGroupCommand({ store, layout: snapshot.value.layout, groupId, viewMode: viewMode.value })
+  activateGroupCommand({ store, layout: snapshot.value.layout, groupId })
 }
 
 // tab 命令按 kind 分发（设计 3.2）：agent 项目 tab 委托 CodeHub adapter，
@@ -379,7 +336,6 @@ function onShellKeydown(event) {
     store,
     adapter: registry.resolveAdapter(AGENT_ITEM_ID),
     parkedGroupId: narrowParked.value ? SECONDARY_GROUP_ID : null,
-    viewMode: viewMode.value,
   })
 }
 

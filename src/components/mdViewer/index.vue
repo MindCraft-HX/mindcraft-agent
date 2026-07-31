@@ -15,13 +15,11 @@
       :edit-state="editStates[activeTabId]"
       :edit-mode="getCurrentEditMode(activeTabId)"
       :split-target="splitTarget"
-      :fullscreen-target="fullscreenTarget"
       @update:active-tab-id="activeTabId = $event"
       @open-file="openFile"
       @save="saveCurrentTab"
       @set-mode="setEditMode(activeTabId, $event)"
       @split-right="emit('split-right')"
-      @fullscreen="emit('fullscreen')"
       @close-tab="removeTab"
       @close-tabs="closeTabs"
       @reorder="reorderTabs"
@@ -64,10 +62,8 @@ const props = defineProps({
   // 拆分方向（模块级）：'right'=模块在 primary（按钮=向右拆分），
   // 'left'=已在 secondary（按钮=移回左侧）；'' = 按钮隐藏（legacy 默认）
   splitTarget: { type: String, default: '' },
-  // 全屏方向：'docs'=分页混排（按钮=全屏），'project'=docs 全屏（按钮=返回分页）
-  fullscreenTarget: { type: String, default: '' },
 })
-const emit = defineEmits(['split-right', 'fullscreen'])
+const emit = defineEmits(['split-right'])
 import { i18n } from '@/i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DocumentHome from '@/documents/DocumentHome.vue'

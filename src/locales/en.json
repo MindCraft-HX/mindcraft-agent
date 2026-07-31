@@ -857,8 +857,6 @@
 		"loadFailed": "Failed to load document",
 		"splitRight": "Split Right",
 		"mergeLeft": "Move to Left",
-		"fullscreen": "Fullscreen",
-		"backToProject": "Back to Tabs",
 		"openingHint": "Setting up document framework, then reading and rendering content.",
 		"emptyHint": "Open or drag in a local file to start browsing documents",
 		"unsupported": "Preview not supported for this file type",

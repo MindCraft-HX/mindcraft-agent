@@ -31,8 +31,8 @@ export function getNavigationCoordinator() {
     singleton = createNavigationCoordinator({
       router,
       adapter: resolveNavigationAdapter(),
-      // 双视图（边界3）：仅 Workbench 正式 UI 下真实文档打开原地留在当前视图
-      keepDocumentInCurrentView: isWorkbenchUiEnabled(),
+      // 单一工作区（边界6b）：仅 Workbench 正式 UI 下 intent 恒映射 /main/codeHub
+      workspaceRouting: isWorkbenchUiEnabled(),
     })
   }
   return singleton

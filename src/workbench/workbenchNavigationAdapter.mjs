@@ -61,10 +61,10 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
     async dispatch(raw) {
       const intent = normalizeWorkbenchIntent(raw)
       if (!intent) return { accepted: false, reason: 'invalid-intent' }
-      // 双视图（边界3）：真实文档打开原地留在当前视图（currentPath 经
-      // resolveIntentRoute 参与路由解析，与 coordinator 的 pending 登记同口径）
+      // 单一工作区（边界6b）：所有 intent 恒映射 /main/codeHub——侧栏
+      // "文档/对话"点击 = 跳回项目工作区并聚焦对应模块 tab（store.open）
       const currentPath = router.currentRoute?.value?.path
-      const route = resolveIntentRoute(intent, { currentPath })
+      const route = resolveIntentRoute(intent, { workspace: true })
       if (!route) return { accepted: false, reason: 'unsupported-intent' }
       // 原地打开（路径未变且无 query 更新）跳过冗余导航，直接激活内容
       if (route.path !== currentPath || (route.query && Object.keys(route.query).length)) {

@@ -50,10 +50,6 @@ function isResidentSingleton(itemId) {
  * @param opts.parkedGroupId 窄屏折叠的 group（设计 717：secondary parked 时其 item
  *   visible/active 均为 false——不持焦点、不抢快捷键；group 归属与 Teleport
  *   target 不改写，宽度恢复后原位展开）
- * @param opts.viewFilter 视图模式过滤（双视图：docs 视图只显示文档域 item）。
- *   提供时：visible 只落在"视图内有效 active tab"（布局 active 被过滤则回落
- *   组内首个视图内 item）；被过滤的 item 保持挂载、visible=false——实例保活，
- *   stream/草稿不断。纯投影，不改写布局。
  * @returns {{
  *   mounted: string[],            // 推进后的完整挂载集合（有序、去重）
  *   mountQueue: string[],         // 本轮新增挂载（首次成为 active tab）
@@ -61,12 +57,11 @@ function isResidentSingleton(itemId) {
  *   states: Record<string, {itemId: string, groupId: string|null, anchorId: string, visible: boolean, active: boolean}>
  * }}
  */
-export function resolveItemHostPlan(layout, mountedItemIds, { shellVisible = true, parkedGroupId = null, viewFilter = null } = {}) {
+export function resolveItemHostPlan(layout, mountedItemIds, { shellVisible = true, parkedGroupId = null } = {}) {
   const normalized = normalizeLayout(layout)
   const previous = new Set(
     typeof mountedItemIds?.[Symbol.iterator] === 'function' ? mountedItemIds : [],
   )
-  const inView = typeof viewFilter === 'function' ? viewFilter : () => true
 
   const groupOf = new Map()
   const activeOf = new Map()
@@ -74,11 +69,7 @@ export function resolveItemHostPlan(layout, mountedItemIds, { shellVisible = tru
     for (const itemId of group.itemIds) {
       if (!groupOf.has(itemId)) groupOf.set(itemId, group.id)
     }
-    // 视图内有效 active：布局 active 被过滤时回落组内首个视图内 item
-    const effectiveActive = group.activeItemId && inView(group.activeItemId)
-      ? group.activeItemId
-      : group.itemIds.find(itemId => inView(itemId)) || null
-    if (effectiveActive) activeOf.set(effectiveActive, group.id)
+    if (group.activeItemId) activeOf.set(group.activeItemId, group.id)
   }
 
   // unmount：不在任何 group 且不是 resident singleton → 真正 close，销毁实例
@@ -116,13 +107,8 @@ export function resolveItemHostPlan(layout, mountedItemIds, { shellVisible = tru
   for (const itemId of mounted) {
     const groupId = groupOf.get(itemId) || null
     const group = groupId ? normalized.groups.find(candidate => candidate.id === groupId) : null
-    const effectiveActive = group
-      ? (group.activeItemId && inView(group.activeItemId)
-        ? group.activeItemId
-        : group.itemIds.find(candidate => inView(candidate)) || null)
-      : null
-    const isActiveTab = Boolean(group) && effectiveActive === itemId
-    const visible = Boolean(shellVisible && group && isActiveTab && groupId !== parkedGroupId && inView(itemId))
+    const isActiveTab = Boolean(group) && group.activeItemId === itemId
+    const visible = Boolean(shellVisible && group && isActiveTab && groupId !== parkedGroupId)
     const active = Boolean(visible && normalized.activeGroupId === groupId)
     states[itemId] = {
       itemId,

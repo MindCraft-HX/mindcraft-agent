@@ -16,10 +16,11 @@ test('the stable routed UI is preserved verbatim as the default surface', () => 
 })
 
 test('the Workbench shell is mounted only behind the build-time flag', () => {
-  // 模板：flag 关闭时整块不渲染；路由不在三元组时仍回落 router-view
+  // 模板：flag 关闭时整块不渲染；路由不在工作区时仍回落 router-view
   assert.match(main, /<WorkbenchShell v-if="workbenchUiEnabled" :visible="onWorkbenchRoute" \/>/)
   assert.match(main, /const workbenchUiEnabled = isWorkbenchUiEnabled\(\)/)
-  assert.match(main, /const onWorkbenchRoute = computed\(\(\) => isWorkbenchRoutePath\(route\.path\)\)/)
+  // 单一工作区（边界6b）：shell 只在 /main/codeHub 显示
+  assert.match(main, /const onWorkbenchRoute = computed\(\(\) => route\.path === WORKBENCH_WORKSPACE_PATH\)/)
 })
 
 test('the workbench UI flag defaults to off and is build-time only', () => {
@@ -169,7 +170,7 @@ test('narrow-shell parking folds secondary without rewriting ownership (P3-7b)',
   // shell：ResizeObserver 判定 + parked 时 secondary/splitter 隐藏、primary 占满
   // （边界2 起模板收敛到 computed：表达式主体仍在 secondaryVisible/splitterVisible 内）
   assert.match(shell, /new ResizeObserver\(\(\) => updateNarrowParked\(\)\)/)
-  assert.match(shell, /const secondaryVisible = computed\(\(\) =>\s*\(\(twoGroups\.value && !narrowParked\.value\) \|\| showSecondaryDropTarget\.value\)/)
+  assert.match(shell, /const secondaryVisible = computed\(\(\) =>\s*\(twoGroups\.value && !narrowParked\.value\) \|\| showSecondaryDropTarget\.value/)
   assert.match(shell, /const splitterVisible = computed\(\(\) =>\s*twoGroups\.value && !narrowParked\.value/)
   assert.match(shell, /v-if="splitterVisible"/)
   assert.match(shell, /v-show="secondaryVisible"/)
@@ -336,64 +337,55 @@ test('agent slot is pinned first in its group and the strip shows a zone separat
   assert.match(tabs, /\.wb-zone-separator \{/)
 })
 
-test('view mode is a route-derived projection over one batch of tabs (P4-2)', () => {
-  // 双视图红线：分页只有一批，docs/project 是同一布局的两种投影——
-  // 不存在第二套 tab 系统；viewMode 由路由派生，不落布局持久化
+test('single workspace: dual-view projection machinery is gone (P4-2/边界6b)', () => {
+  // 单一工作区（边界6b 用户决策①②）：文档/对话是工作区内模块 tab，
+  // 不再是独立整页——双视图投影机械（VIEW_MODE/视图过滤/viewFilter）
+  // 整体删除，分页只有一批，布局 schema 不含任何视图状态
   const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
-  assert.match(model, /export const VIEW_MODE = Object\.freeze\(\{ PROJECT: 'project', DOCS: 'docs' \}\)/)
-  assert.match(model, /return path === '\/main\/mdViewer' \? VIEW_MODE\.DOCS : VIEW_MODE\.PROJECT/)
-  assert.match(model, /export function filterTabsForView\(tabs, viewMode\)/)
-  assert.match(model, /export function groupHasViewItems\(group, viewMode\)/)
-  assert.match(model, /export function effectiveActiveItemId\(group, viewMode\)/)
-  // 命令按视图内有效 active 路由（不激活/关闭看不见的 tab）
-  assert.match(model, /export function activateGroupCommand\(\{ store, layout, groupId, viewMode = VIEW_MODE\.PROJECT \}/)
-  assert.match(model, /export async function closeActiveTabCommand\(\{ layout, registry, store, adapter, parkedGroupId = null, viewMode = VIEW_MODE\.PROJECT/)
+  assert.doesNotMatch(model, /VIEW_MODE|viewModeForRoutePath|itemInView|filterTabsForView|groupHasViewItems|effectiveActiveItemId/)
+  // 命令恒作用于布局 active（无视图参数）
+  assert.match(model, /export function activateGroupCommand\(\{ store, layout, groupId \} = \{\}\)/)
+  assert.match(model, /export async function closeActiveTabCommand\(\{ layout, registry, store, adapter, parkedGroupId = null, reason = 'shortcut-close' \}/)
 
-  // host 计划：viewFilter 门控 visible——被过滤 item 保持挂载（会话保活）
+  // host 计划：viewFilter 参数删除——visible 只看布局 active + parked
   const hostModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchItemHostModel.mjs'), 'utf8')
-  assert.match(hostModel, /viewFilter = null/)
-  assert.match(hostModel, /const inView = typeof viewFilter === 'function' \? viewFilter : \(\) => true/)
-  assert.match(hostModel, /groupId !== parkedGroupId && inView\(itemId\)\)/)
+  assert.doesNotMatch(hostModel, /viewFilter|inView/)
+  assert.match(hostModel, /group\.activeItemId === itemId/)
 
-  // shell：路由派生 viewMode + strip 过滤 + 无视图内分页的 group 整组隐藏 +
-  // docs 视图保底开文档主页；命令调用点透传 viewMode
-  assert.match(shell, /const viewMode = computed\(\(\) => viewModeForRoutePath\(route\.path\)\)/)
-  assert.match(shell, /filterTabsForView\(tabs, viewMode\.value\)/)
-  assert.match(shell, /groupHasViewItems\(group, viewMode\.value\)/)
-  assert.match(shell, /store\.open\(DOCUMENT_HOME_ITEM_ID, \{ type: ITEM_TYPE\.DOCUMENT_HOME, singleton: true \}\)/)
-  assert.match(shell, /activateGroupCommand\(\{ store, layout: snapshot\.value\.layout, groupId, viewMode: viewMode\.value \}\)/)
-  assert.match(shell, /viewMode: viewMode\.value,/)
-  // 视图状态不得写进布局 schema（UI 会话态，不持久化）
+  // shell：无路由派生视图、无 docs 保底 watch、strip 不过滤
+  assert.doesNotMatch(shell, /viewMode|viewFilter|filterTabsForView|groupHasViewItems|effectiveActiveItemId/)
+  assert.doesNotMatch(shell, /useRoute/)
+
+  // 视图状态不得写进布局 schema（红线保持）
   const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
   assert.doesNotMatch(layoutModel, /viewMode/)
 })
 
-test('document open stays in the current view and the sidebar shows a pending badge (P4-3)', () => {
-  // 双视图语义（边界3）：真实文档打开原地留在当前视图（project=分页嵌入 /
-  // docs=全屏文档），仅"文档"导航入口进入全屏 docs 视图；路由词汇唯一事实源
-  // 在 navigationIntent
+test('sidebar entries converge to the single workspace and show a pending badge (P4-3/边界6b)', () => {
+  // 单一工作区路由词汇（边界6b）：workspace 模式所有 intent 恒映射
+  // /main/codeHub；占位与真实路径同一语义（模块聚焦由 adapter 完成）
   const intent = fs.readFileSync(path.join(root, 'src', 'workbench', 'navigationIntent.mjs'), 'utf8')
-  assert.match(intent, /export const WORKBENCH_ROUTE_PATHS = Object\.freeze\(\['\/main\/codeHub', '\/main\/mdViewer', '\/main\/chat'\]\)/)
+  assert.match(intent, /export const WORKBENCH_WORKSPACE_PATH = '\/main\/codeHub'/)
   assert.match(intent, /export const LEGACY_DOCUMENT_HOME_RESOURCE_ID = 'legacy:\/\/document-viewer'/)
-  assert.match(intent, /export function resolveIntentRoute\(intent, \{ currentPath \} = \{\}\)/)
-  assert.match(intent, /isWorkbenchRoutePath\(currentPath\) \? currentPath : '\/main\/codeHub'/)
-  // legacy adapter（flag 关）不传 currentPath——历史映射 /main/mdViewer 不变
+  assert.match(intent, /export function resolveIntentRoute\(intent, \{ workspace = false \} = \{\}\)/)
+  assert.match(intent, /return \{ path: workspace \? WORKBENCH_WORKSPACE_PATH : '\/main\/mdViewer' \}/)
+  // legacy adapter（flag 关）不开 workspace——历史映射 /main/mdViewer 不变
   assert.match(intent, /const route = resolveIntentRoute\(intent\)/)
 
-  // workbench adapter 与 coordinator 同口径消费 currentPath；原地打开跳过冗余导航
+  // workbench adapter 恒 workspace 解析；原地激活跳过冗余导航
   const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
   assert.match(adapter, /const currentPath = router\.currentRoute\?\.value\?\.path/)
-  assert.match(adapter, /resolveIntentRoute\(intent, \{ currentPath \}\)/)
+  assert.match(adapter, /resolveIntentRoute\(intent, \{ workspace: true \}\)/)
   const coordinator = fs.readFileSync(path.join(root, 'src', 'workbench', 'navigationCoordinator.mjs'), 'utf8')
-  assert.match(coordinator, /keepDocumentInCurrentView = false/)
-  assert.match(coordinator, /const willNavigate = router\.currentRoute\?\.value\?\.fullPath !== fullPath/)
+  assert.match(coordinator, /workspaceRouting = false/)
+  assert.match(coordinator, /resolveIntentRoute\(intent, \{ workspace: workspaceRouting \}\)/)
   const instance = fs.readFileSync(path.join(root, 'src', 'workbench', 'navigationCoordinatorInstance.mjs'), 'utf8')
-  assert.match(instance, /keepDocumentInCurrentView: isWorkbenchUiEnabled\(\)/)
+  assert.match(instance, /workspaceRouting: isWorkbenchUiEnabled\(\)/)
 
-  // 文档主页固定 docs 视图首页（投影层排序，不改布局）
-  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
-  assert.match(model, /export \{ WORKBENCH_ROUTE_PATHS, isWorkbenchRoutePath \} from '\.\/navigationIntent\.mjs'/)
-  assert.match(model, /tab\.type === 'document-home' \? 0 : 1/)
+  // router guard：flag 开时旧文档/对话整页路由重定向到工作区
+  const routerSource = fs.readFileSync(path.join(root, 'src', 'router.js'), 'utf8')
+  assert.match(routerSource, /isWorkbenchUiEnabled\(\) && \(to\.path === '\/main\/mdViewer' \|\| to\.path === '\/main\/chat'\)/)
+  assert.match(routerSource, /next\(\{ path: '\/main\/codeHub', replace: true \}\)/)
 
   // 侧栏"项目"待处理徽标：Main.vue 提供 ref + has-pending 层级（running >
   // pending > notification），codeHub 按 unifiedTabs.hasPendingTool 更新
@@ -443,9 +435,6 @@ test('document module keeps its own chrome; strip scrolls horizontally (P4-5/边
   // 模块级收敛（边界6a）：文档 chrome（工具栏 + 内部文件 tab 条）内聚在
   // 嵌入的 mdViewer 模块自身——不再有"chrome 跟随文件级 surface"的双层
   // 工具栏（边界5 的文件级方案随文件级分页退役）
-  const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
-  // project 视图不再过滤 document:home（模块分页混排）
-  assert.match(model, /if \(viewMode !== VIEW_MODE\.DOCS\) return true/)
 
   // strip：竖向滚轮映射横向滚动（同 legacy onTabsWheel 口径）
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
@@ -459,25 +448,20 @@ test('document module keeps its own chrome; strip scrolls horizontally (P4-5/边
   assert.match(mdViewer, /@import '@\/documents\/docTheme\.css';/)
   assert.doesNotMatch(mdViewer, /--doc-code-surface-bg: var\(--cc-bg-code-deep.*\n\s+--doc-code-surface-text/) // 变量块已抽走
 
-  // 全屏按钮：宿主下发 fullscreenTarget 门控 + 方向感知文案（6b 随双视图退役）
+  // 全屏按钮已随双视图退役（边界6b）：prop/emit/i18n 全部移除
   const home = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
-  assert.match(home, /fullscreenTarget: \{ type: String, default: '' \}/)
-  assert.match(home, /'fullscreen',/)
-  assert.match(home, /v-if="fullscreenTarget"/)
-  assert.match(home, /\$t\(fullscreenTarget === 'project' \? 'doc\.backToProject' : 'doc\.fullscreen'\)/)
+  assert.doesNotMatch(home, /fullscreenTarget|fullscreen/)
+  assert.match(mdViewer, /const emit = defineEmits\(\['split-right'\]\)/)
 
-  // 宿主接线：mdViewer 接收 surfaceState/split/fullscreen props 并透传 chrome
+  // 宿主接线：mdViewer 接收 surfaceState/split props（无 fullscreen 透传）
   const surface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
   assert.match(surface, /:surface-state="moduleSurfaceState"/)
-  assert.match(surface, /:fullscreen-target="fullscreenTarget"/)
-  assert.match(surface, /@fullscreen="onFullscreen"/)
-  assert.match(mdViewer, /const emit = defineEmits\(\['split-right', 'fullscreen'\]\)/)
+  assert.match(surface, /:split-target="splitTarget"/)
+  assert.doesNotMatch(surface, /fullscreen/)
 
-  // i18n 双语 key
+  // 全屏 i18n key 已删除
   const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
   const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
-  assert.match(zh, /"fullscreen": "全屏"/)
-  assert.match(zh, /"backToProject": "返回分页"/)
-  assert.match(en, /"fullscreen": "Fullscreen"/)
-  assert.match(en, /"backToProject": "Back to Tabs"/)
+  assert.doesNotMatch(zh, /"fullscreen"|"backToProject"/)
+  assert.doesNotMatch(en, /"fullscreen"|"backToProject"/)
 })

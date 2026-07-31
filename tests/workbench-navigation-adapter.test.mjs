@@ -79,7 +79,8 @@ test('focus-chat：store.open chat + sessionId 经 chat adapter 激活', async (
     chatTarget: { sessionId: 'chat-9' },
   }))
   assert.equal(result.accepted, true)
-  assert.deepEqual(calls.push, [{ path: '/main/chat', query: { sessionId: 'chat-9' } }])
+  // 单一工作区（边界6b）：侧栏"对话"点击 = 跳回 /main/codeHub 并聚焦 chat 模块 tab
+  assert.deepEqual(calls.push, [{ path: '/main/codeHub' }])
   assert.deepEqual(calls.open, [{
     itemId: CHAT_ITEM_ID,
     item: { type: 'chat', singleton: true },
@@ -95,7 +96,8 @@ test('open-document legacy 占位 resourceId → document:home 模块 tab', asyn
     resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
   }))
   assert.equal(result.accepted, true)
-  assert.deepEqual(calls.push, [{ path: '/main/mdViewer' }])
+  // 单一工作区（边界6b）：侧栏"文档"点击 = 跳回 /main/codeHub 并聚焦文档模块 tab
+  assert.deepEqual(calls.push, [{ path: '/main/codeHub' }])
   assert.deepEqual(calls.open, [{
     itemId: DOCUMENT_HOME_ITEM_ID,
     item: { type: 'document-home', singleton: true },
@@ -123,7 +125,7 @@ test('open-document 真实路径 → 聚焦 document:home 模块（边界6a：�
   assert.equal(beside.calls.open[0].opts.target, 'beside')
 })
 
-test('双视图（边界3）：真实文档打开原地留在当前视图，跳过冗余导航', async () => {
+test('单一工作区（边界6b）：已在工作区跳过冗余导航，区外恒跳 /main/codeHub', async () => {
   function harnessAt(currentPath) {
     const calls = { push: [], open: [] }
     const router = {
@@ -137,27 +139,22 @@ test('双视图（边界3）：真实文档打开原地留在当前视图，跳�
     return { adapter: createWorkbenchNavigationAdapter({ router, store }), calls }
   }
 
-  // project 视图：分页嵌入——不跳路由，直接聚焦文档模块 tab
-  const project = harnessAt('/main/codeHub')
-  assert.equal((await project.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))).accepted, true)
-  assert.deepEqual(project.calls.push, [])
-  assert.equal(project.calls.open[0].itemId, DOCUMENT_HOME_ITEM_ID)
+  // 已在工作区：不跳路由，直接聚焦文档模块 tab
+  const workspace = harnessAt('/main/codeHub')
+  assert.equal((await workspace.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))).accepted, true)
+  assert.deepEqual(workspace.calls.push, [])
+  assert.equal(workspace.calls.open[0].itemId, DOCUMENT_HOME_ITEM_ID)
 
-  // docs 视图：新开文档留在 docs 视图——不跳路由
-  const docs = harnessAt('/main/mdViewer')
-  assert.equal((await docs.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))).accepted, true)
-  assert.deepEqual(docs.calls.push, [])
-  assert.equal(docs.calls.open[0].itemId, DOCUMENT_HOME_ITEM_ID)
-
-  // 非三元组路由（Home）：回落 project 视图
+  // 非工作区路由（Home/插件页）：跳回工作区
   const home = harnessAt('/main/home')
   assert.equal((await home.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))).accepted, true)
   assert.deepEqual(home.calls.push, [{ path: '/main/codeHub' }])
 
-  // "文档"导航入口：即使当前在三元组也进入全屏 docs 视图
-  const nav = harnessAt('/main/codeHub')
+  // "文档"导航入口与真实路径同一语义：聚焦文档模块 tab，不跳独立整页
+  const nav = harnessAt('/main/home')
   assert.equal((await nav.adapter.dispatch(intent({ type: 'open-document', resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID }))).accepted, true)
-  assert.deepEqual(nav.calls.push, [{ path: '/main/mdViewer' }])
+  assert.deepEqual(nav.calls.push, [{ path: '/main/codeHub' }])
+  assert.equal(nav.calls.open[0].itemId, DOCUMENT_HOME_ITEM_ID)
 })
 
 test('达到 20 item 上限：singleton 打开被阻断并明确提示，不触达 store.open', async () => {

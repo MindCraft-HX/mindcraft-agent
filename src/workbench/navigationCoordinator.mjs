@@ -36,10 +36,10 @@ export function createNavigationCoordinator({
   dedupTtlMs = 60_000,
   dedupLimit = 100,
   pendingLimit = 50,
-  // 双视图（边界3）：真实文档打开原地留在当前视图——dispatch 路由解析
-  // 携带 currentPath（与 workbench adapter 同口径，pending 登记不脱节）；
-  // legacy（flag 关）保持 false，open-document 恒映射 /main/mdViewer
-  keepDocumentInCurrentView = false,
+  // 单一工作区（边界6b）：Workbench 正式 UI 下所有 intent 恒映射
+  // /main/codeHub（文档/对话是工作区内模块 tab）；legacy（flag 关）
+  // 保持 false，open-document/focus-chat 历史整页映射不变
+  workspaceRouting = false,
 } = {}) {
   if (!router || typeof router.afterEach !== 'function') throw new Error('router.afterEach is required')
   if (typeof router.resolve !== 'function') throw new Error('router.resolve is required')
@@ -126,8 +126,7 @@ export function createNavigationCoordinator({
     }
     const intent = normalizeWorkbenchIntent(raw)
     if (!intent) return { accepted: false, reason: 'invalid-intent' }
-    const currentPath = keepDocumentInCurrentView ? router.currentRoute?.value?.path : undefined
-    const route = resolveIntentRoute(intent, { currentPath })
+    const route = resolveIntentRoute(intent, { workspace: workspaceRouting })
     if (!route) return { accepted: false, reason: 'unsupported-intent' }
     evictExpiredSeen()
     if (seen.has(intent.requestId)) {
