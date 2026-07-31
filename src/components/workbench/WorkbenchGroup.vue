@@ -6,6 +6,7 @@
   >
     <WorkbenchTabs
       :tabs="tabs"
+      :is-active-group="isActiveGroup"
       :dragged-tab="draggedTab"
       @activate="tab => emit('activate', group.id, tab)"
       @close="tab => emit('close-item', tab)"
@@ -64,10 +65,9 @@ const groupStyle = computed(() => {
   background: var(--doc-bg, #ffffff);
 }
 
-.wb-group.is-active-group .wb-group-content {
-  box-shadow: inset 0 0 0 1px var(--doc-accent, #2563eb);
-}
-
+/* 焦点表达（边界8，VSCode 口径）：pane 不描边——active group 只经 strip
+   上 active tab 的高亮底线表达（非 active 组的 active tab 底线灰化，
+   见 WorkbenchTabs），内容区保持干净 */
 .wb-group-content {
   flex: 1 1 0;
   min-height: 0;

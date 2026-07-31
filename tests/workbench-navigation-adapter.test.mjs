@@ -235,7 +235,7 @@ test('booting 期间 dispatch 先等 store.boot()，再写布局（R5）', async
   assert.deepEqual(order, ['boot', 'open'])
 })
 
-test('边界7：beside 模块入口在右栏分屏打开，agent 恒留左栏；再点 reveal 不重复分屏', async () => {
+test('边界7/8d：beside 分屏打开 + reveal + 已聚焦时 toggle 全屏/分页', async () => {
   // 真实 store（degraded memory-only）+ adapter 端到端：侧栏"文档/对话"
   // 的 target:'beside' 语义（VSCode 式分屏——主屏幕一分为二，各自顶部 tab 条）
   const store = createWorkbenchStore({ persistence: null })
@@ -270,5 +270,39 @@ test('边界7：beside 模块入口在右栏分屏打开，agent 恒留左栏；
   layout = store.getSnapshot().layout
   assert.equal(layout.groups.length, 2)
   assert.deepEqual(layout.groups[1].itemIds, ['document:home', 'chat:simple'])
+  assert.equal(layout.groups[1].activeItemId, 'document:home')
+
+  // 边界8d：文档模块已聚焦时再点侧栏"文档" = toggle 全屏/分页——
+  // 分页（secondary）→ 全屏合并态（primary）
+  await adapter.dispatch(intent({
+    type: 'open-document',
+    resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
+    target: 'beside',
+  }))
+  layout = store.getSnapshot().layout
+  assert.equal(layout.groups.length, 2) // chat 仍在 secondary，不强行 merge
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub', 'document:home'])
+  assert.equal(layout.groups[0].activeItemId, 'document:home')
+  assert.equal(layout.activeGroupId, 'group-primary')
+
+  // 全屏态再点 = toggle 回分页（secondary）
+  await adapter.dispatch(intent({
+    type: 'open-document',
+    resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
+    target: 'beside',
+  }))
+  layout = store.getSnapshot().layout
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(layout.groups[1].itemIds, ['chat:simple', 'document:home'])
+  assert.equal(layout.groups[1].activeItemId, 'document:home')
+
+  // 真实文件路径 intent 永不 toggle：文档模块已聚焦时也保持 reveal 语义
+  await adapter.dispatch(intent({
+    type: 'open-document',
+    resourceId: 'D:/repo/a.md',
+    target: 'beside',
+  }))
+  layout = store.getSnapshot().layout
+  assert.deepEqual(layout.groups[1].itemIds, ['chat:simple', 'document:home'])
   assert.equal(layout.groups[1].activeItemId, 'document:home')
 })

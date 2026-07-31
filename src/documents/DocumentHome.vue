@@ -30,14 +30,17 @@
         </button>
       </div>
       <div class="doc-toolbar-right" v-if="currentTab">
-        <!-- 向右拆分（模块级，边界6a）：文档模块整体在 primary/secondary
-             之间移动，secondary 腾空自动 merge；宿主下发 splitTarget 时出现 -->
+        <!-- 全屏/分页切换（模块级，边界6a 机制 + 边界8d 命名）：文档模块
+             整体在 primary（全屏合并态）/secondary（分页）之间移动，
+             secondary 腾空自动 merge；宿主下发 splitTarget 时出现。
+             按钮文案表达目标模式（用户标注："全屏模式/分页"比"左右拆分"
+             更易理解） -->
         <button
           v-if="splitTarget"
           class="toolbar-btn toolbar-btn-split"
           @click="emit('split-right')"
         >
-          {{ $t(splitTarget === 'left' ? 'doc.mergeLeft' : 'doc.splitRight') }}
+          {{ $t(splitTarget === 'left' ? 'doc.toggleFull' : 'doc.togglePaged') }}
         </button>
         <span class="doc-type">{{ currentTab.ext ? `.${currentTab.ext}` : 'file' }}</span>
         <span class="doc-path" :title="currentTab.filePath || currentTab.name">{{ currentTab.filePath || currentTab.name }}</span>

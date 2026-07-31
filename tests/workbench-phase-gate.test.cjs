@@ -331,11 +331,13 @@ test('agent slot is pinned first in its group and the strip shows a zone separat
   assert.match(layoutModel, /if \(itemId === 'agent:codehub'\) target\.itemIds\.unshift\(itemId\)/)
   assert.match(layoutModel, /group\.itemIds\.unshift\('agent:codehub'\)/)
   assert.match(layoutModel, /for \(const group of groups\) enforceAgentFirst\(group\)/)
-  // strip 在 agent 区与辅助分页区之间渲染分区界标
+  // strip 在 agent 区与辅助分页区之间渲染分区界标（边界8b：两区独立滚动容器，
+  // 双区共存时各占至多 50% 可见宽度）
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
   assert.match(tabs, /class="wb-zone-separator"/)
-  assert.match(tabs, /agentZoneCount = computed\(\(\) => props\.tabs\.filter\(tab => tab\.type === 'agent'\)\.length\)/)
+  assert.match(tabs, /agentTabs = computed\(\(\) => props\.tabs\.filter\(tab => tab\.type === 'agent'\)\)/)
   assert.match(tabs, /\.wb-zone-separator \{/)
+  assert.match(tabs, /\.wb-tabs\.has-dual-zones \.wb-tabs-zone \{/)
 })
 
 test('single workspace: dual-view projection machinery is gone (P4-2/边界6b)', () => {
@@ -407,13 +409,14 @@ test('split-right button moves the document module between groups (P4-4/边界6a
   assert.match(model, /return moveTabCommand\(\{ tab: \{ kind: 'item', itemId \}, targetGroupId, store, layout \}\)/)
 
   // 工具栏按钮由宿主下发 splitTarget 门控（不再绑 external 呈现——模块嵌入
-  // 后 internal 呈现的工具栏也可携带模块级拆分入口）
+  // 后 internal 呈现的工具栏也可携带模块级拆分入口）；边界8d：按钮文案
+  // 表达目标模式（"全屏模式/分页"），不再用"向右拆分/移回左侧"
   const home = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
   assert.match(home, /splitTarget: \{ type: String, default: '' \}/)
   assert.match(home, /'split-right',/)
   assert.match(home, /v-if="splitTarget"/)
   assert.match(home, /@click="emit\('split-right'\)"/)
-  assert.match(home, /\$t\(splitTarget === 'left' \? 'doc\.mergeLeft' : 'doc\.splitRight'\)/)
+  assert.match(home, /\$t\(splitTarget === 'left' \? 'doc\.toggleFull' : 'doc\.togglePaged'\)/)
 
   // 宿主接线：方向跟随文档模块所在 group，点击走纯命令作用于 document:home
   const surface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
@@ -424,22 +427,25 @@ test('split-right button moves the document module between groups (P4-4/边界6a
   assert.match(surface, /:split-target="splitTarget"/)
   assert.match(surface, /@split-right="onSplitRight"/)
 
-  // i18n 双语 key
+  // i18n 双语 key（边界8d：togglePaged/toggleFull 取代 splitRight/mergeLeft）
   const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
   const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
-  assert.match(zh, /"splitRight": "向右拆分"/)
-  assert.match(zh, /"mergeLeft": "移回左侧"/)
-  assert.match(en, /"splitRight": "Split Right"/)
-  assert.match(en, /"mergeLeft": "Move to Left"/)
+  assert.match(zh, /"togglePaged": "分页"/)
+  assert.match(zh, /"toggleFull": "全屏模式"/)
+  assert.match(en, /"togglePaged": "Paged"/)
+  assert.match(en, /"toggleFull": "Fullscreen"/)
+  assert.doesNotMatch(zh, /"splitRight"|"mergeLeft"/)
+  assert.doesNotMatch(en, /"splitRight"|"mergeLeft"/)
 })
 test('document module keeps its own chrome; strip scrolls horizontally (P4-5/边界6a)', () => {
   // 模块级收敛（边界6a）：文档 chrome（工具栏 + 内部文件 tab 条）内聚在
   // 嵌入的 mdViewer 模块自身——不再有"chrome 跟随文件级 surface"的双层
   // 工具栏（边界5 的文件级方案随文件级分页退役）
 
-  // strip：竖向滚轮映射横向滚动（同 legacy onTabsWheel 口径）
+  // strip：竖向滚轮映射横向滚动（同 legacy 口径；边界8b 起按分区各自接管）
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
-  assert.match(tabs, /ref="tabsScrollRef" class="wb-tabs-scroll" @wheel="onTabsWheel"/)
+  assert.match(tabs, /class="wb-tabs-zone"/)
+  assert.match(tabs, /@wheel="onZoneWheel\(\$event, zone\.id\)"/)
   assert.match(tabs, /el\.scrollLeft \+= event\.deltaY/)
 
   // 主题级联：唯一事实源 docTheme.css，mdViewer scoped 导入即覆盖模块全域
@@ -529,4 +535,30 @@ test('sidebar module entries open beside as a VSCode-style split; document landi
   const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
   assert.match(zh, /"recentDocs"/)
   assert.match(en, /"recentDocs"/)
+})
+
+test('split defaults to 50/50 with VSCode-style focus and attention colors; sidebar doc icon toggles full/paged (P4-8/边界8)', () => {
+  // 边界8（用户图1/图2 标注评估落地）：
+  // ① 分屏比例 0.62/0.38 → 50/50（VSCode 口径，图2"比例不太对劲"的根因）
+  const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
+  assert.match(layoutModel, /primary\.size = 0\.5/)
+  assert.match(layoutModel, /defaultGroup\(SECONDARY_GROUP_ID, 0\.5\)/)
+  assert.doesNotMatch(layoutModel, /0\.62|0\.38/)
+
+  // ② 焦点表达 VSCode 化：pane 内容区不描蓝边；非 active 组的 active tab
+  // 底线灰化（焦点栏一眼可辨）
+  const group = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchGroup.vue'), 'utf8')
+  assert.doesNotMatch(group, /box-shadow/)
+  assert.match(group, /:is-active-group="isActiveGroup"/)
+  const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
+  assert.match(tabs, /\.wb-tabs\.group-inactive \.wb-tab\.active \{/)
+  // ③ 提醒色解耦：task-done（agent 完成/待查看）amber，不再与 active 蓝撞车
+  assert.match(tabs, /\.wb-tab\.task-done:not\(\.active\) \{\s*color: var\(--cc-warning/)
+
+  // ④ 侧栏"文档"图标 toggle 全屏/分页：文档模块已聚焦时再点 = primary
+  // （全屏合并态）↔ secondary（分页）移动；真实文件路径 intent 永不 toggle
+  const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
+  assert.match(adapter, /intent\.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID && intent\.target === 'beside'/)
+  assert.match(adapter, /homeGroup\.activeItemId === DOCUMENT_HOME_ITEM_ID/)
+  assert.match(adapter, /store\.move\(DOCUMENT_HOME_ITEM_ID, targetGroupId\)/)
 })

@@ -19,7 +19,7 @@
  */
 
 import { LEGACY_DOCUMENT_HOME_RESOURCE_ID, normalizeWorkbenchIntent, resolveIntentRoute } from './navigationIntent.mjs'
-import { openItemBlockReason } from './layoutModel.mjs'
+import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID, openItemBlockReason } from './layoutModel.mjs'
 import { notifyWorkbenchLimit } from './workbenchNotices.mjs'
 import {
   AGENT_ITEM_ID,
@@ -112,6 +112,24 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
         // 聚焦 document:home 模块 tab。真实文件的打开由嵌入的 mdViewer 模块
         // 经 main 的 md-content 通道完成（legacy 交付通道），导航层不经手。
         if (intent.type === 'open-document') {
+          // 全屏/分页 toggle（边界8d）：侧栏/首页"文档"入口（占位 resourceId
+          // + beside）在文档模块已聚焦时再点 = 在 primary（全屏合并态）与
+          // secondary（分页）之间移动；未打开/未聚焦时保持 open/reveal 语义。
+          // 真实文件路径 intent 永不 toggle（"打开这个文件"必须 reveal）。
+          if (intent.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID && intent.target === 'beside') {
+            const layout = store.getSnapshot().layout
+            const homeGroup = layout.groups?.find(group => group.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
+            const homeFocused = Boolean(
+              homeGroup
+              && layout.activeGroupId === homeGroup.id
+              && homeGroup.activeItemId === DOCUMENT_HOME_ITEM_ID,
+            )
+            if (homeGroup && homeFocused) {
+              const targetGroupId = homeGroup.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
+              store.move(DOCUMENT_HOME_ITEM_ID, targetGroupId)
+              return { accepted: true, requestId: intent.requestId, intent }
+            }
+          }
           const homeBlocked = openSingleton(DOCUMENT_HOME_ITEM_ID, intent)
           if (homeBlocked) {
             return { accepted: false, requestId: intent.requestId, reason: homeBlocked }

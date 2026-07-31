@@ -110,10 +110,10 @@ export function normalizeLayout(raw) {
     claimed.add('agent:codehub')
     if (!primary.activeItemId) primary.activeItemId = 'agent:codehub'
   }
-  const secondary = normalizeGroup(SECONDARY_GROUP_ID, 0.38, secondaryRaw)
+  const secondary = normalizeGroup(SECONDARY_GROUP_ID, 0.5, secondaryRaw)
   const groups = [primary]
   if (secondary.itemIds.length) {
-    primary.size = clampSize(primaryRaw?.size, 0.62)
+    primary.size = clampSize(primaryRaw?.size, 0.5)
     groups.push(secondary)
   } else {
     primary.size = 1
@@ -164,8 +164,9 @@ function ensureSecondary(layout) {
   let group = getGroup(layout, SECONDARY_GROUP_ID)
   if (group) return group
   const primary = getGroup(layout, PRIMARY_GROUP_ID)
-  primary.size = 0.62
-  group = defaultGroup(SECONDARY_GROUP_ID, 0.38)
+  // 分屏默认 50/50（边界8：VSCode 口径——左右等宽开局，用户再拖 splitter 调整）
+  primary.size = 0.5
+  group = defaultGroup(SECONDARY_GROUP_ID, 0.5)
   layout.groups.push(group)
   return group
 }
@@ -321,7 +322,7 @@ export function resizeGroups(layout, primarySize) {
   const primary = getGroup(next, PRIMARY_GROUP_ID)
   const size = clampSize(numeric, primary.size)
   primary.size = size
-  getGroup(next, SECONDARY_GROUP_ID).size = clampSize(1 - size, 0.38)
+  getGroup(next, SECONDARY_GROUP_ID).size = clampSize(1 - size, 0.5)
   return next
 }
 

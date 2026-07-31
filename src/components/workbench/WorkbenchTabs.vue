@@ -1,20 +1,30 @@
 <template>
   <div
     class="wb-tabs"
-    :class="{ 'drop-target': draggedTab && stripDragOver }"
+    :class="{ 'drop-target': draggedTab && stripDragOver, 'has-dual-zones': hasDualZones, 'group-inactive': !isActiveGroup }"
     role="tablist"
     @dragover="onStripDragOver"
     @dragleave="onStripDragLeave"
     @drop="onStripDrop"
   >
-    <div ref="tabsScrollRef" class="wb-tabs-scroll" @wheel="onTabsWheel">
-      <template v-for="(tab, index) in tabs" :key="tab.key">
-      <!-- 主辅分区界标：agent 区（项目 cluster + "+"）与辅助分页区之间 -->
+    <!--
+      主辅分区（边界8b）：agent 区（项目 cluster + "+"）与模块分页区是
+      两个独立滚动容器；双区共存时各占至多 50% 可见宽度、内部各自横向
+      滚动——模块 tab 不再被项目 cluster 挤出可见区。分区界标在两区之间。
+    -->
+    <template v-for="zone in zones" :key="zone.id">
       <div
-        v-if="index === agentZoneCount && agentZoneCount > 0"
+        v-if="zone.id === 'module' && hasDualZones"
         class="wb-zone-separator"
         aria-hidden="true"
       ></div>
+      <div
+        :ref="el => setZoneRef(zone.id, el)"
+        class="wb-tabs-zone"
+        :class="`wb-zone-${zone.id}`"
+        @wheel="onZoneWheel($event, zone.id)"
+      >
+      <template v-for="tab in zone.tabs" :key="tab.key">
       <!-- cluster 尾部的 "+"：打开现有 Agent picker（命令委托 adapter） -->
       <button
         v-if="tab.kind === 'agent-add'"
@@ -90,7 +100,8 @@
         >×</button>
       </div>
     </template>
-    </div>
+      </div>
+    </template>
     <!--
       窗口控制按钮预留位（无边框窗口 3×46px，mac 为 0，变量由 .main-layout
       提供）：作为滚动区外的兄弟节点，tab 再多也滑不到最小化/最大化/关闭
@@ -119,15 +130,26 @@ defineOptions({ name: 'WorkbenchTabs' })
 
 const props = defineProps({
   tabs: { type: Array, required: true },
+  // 焦点表达（边界8，VSCode 口径）：非 active 组的 active tab 底线灰化，
+  // 用户一眼看出焦点在哪一栏
+  isActiveGroup: { type: Boolean, default: true },
   // 跨组拖拽：shell 只把"别的 group 正在拖的 tab"传下来（本组拖源传 null），
   // strip 据此成为移动 drop target
   draggedTab: { type: Object, default: null },
 })
 const emit = defineEmits(['activate', 'close', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end'])
 
-// 主辅分区：agent cluster tab（含占位/"+"）恒在 strip 左侧区（布局层保证
-// agent item 恒为 group 首位），第一个非 agent tab 前渲染分区界标
-const agentZoneCount = computed(() => props.tabs.filter(tab => tab.type === 'agent').length)
+// 主辅分区（边界8b）：agent cluster tab（含占位/"+"）与模块 item tab 分列
+// 两个独立滚动区（布局层保证 agent item 恒为 group 首位，过滤保持相对序）
+const agentTabs = computed(() => props.tabs.filter(tab => tab.type === 'agent'))
+const moduleTabs = computed(() => props.tabs.filter(tab => tab.type !== 'agent'))
+const hasDualZones = computed(() => agentTabs.value.length > 0 && moduleTabs.value.length > 0)
+const zones = computed(() => {
+  const list = []
+  if (agentTabs.value.length) list.push({ id: 'agent', tabs: agentTabs.value })
+  if (moduleTabs.value.length) list.push({ id: 'module', tabs: moduleTabs.value })
+  return list
+})
 
 // 拖拽状态：dragTab 记录本 strip 内被拖 tab（同组 agent-project 排序用）；
 // 跨组移动经 tab-drag-start/end 上抛 shell，由目标组 strip 的 drop 接管
@@ -135,11 +157,16 @@ const dragTab = ref(null)
 const dragOverKey = ref('')
 const stripDragOver = ref(false)
 
-// 竖向滚轮映射横向滚动（同 legacy DocumentHome.onTabsWheel：Windows 上
-// 横向 strip 不会自动消费 deltaY）；仅可滚动时接管，否则让事件继续冒泡
-const tabsScrollRef = ref(null)
-function onTabsWheel(event) {
-  const el = tabsScrollRef.value
+// 竖向滚轮映射横向滚动（同 legacy onTabsWheel 口径；两个分区各自接管，
+// 仅可滚动时 preventDefault，否则让事件继续冒泡）
+const agentZoneRef = ref(null)
+const moduleZoneRef = ref(null)
+function setZoneRef(zoneId, el) {
+  if (zoneId === 'agent') agentZoneRef.value = el
+  else moduleZoneRef.value = el
+}
+function onZoneWheel(event, zoneId) {
+  const el = zoneId === 'agent' ? agentZoneRef.value : moduleZoneRef.value
   if (!el || el.scrollWidth <= el.clientWidth || !event.deltaY) return
   event.preventDefault()
   el.scrollLeft += event.deltaY
@@ -254,8 +281,8 @@ function displayTitle(tab) {
   -webkit-app-region: drag;
 }
 
-.wb-tabs-scroll {
-  flex: 1 1 auto;
+.wb-tabs-zone {
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -264,14 +291,20 @@ function displayTitle(tab) {
   -webkit-app-region: drag;
 }
 
+/* 双区共存（边界8b）：每区至多 50% 可见宽度，超出内部滚动 */
+.wb-tabs.has-dual-zones .wb-tabs-zone {
+  flex-basis: 50%;
+  max-width: 50%;
+}
+
 /* 细滚动条（同 legacy doc-tabs-scroll 口径） */
-.wb-tabs-scroll::-webkit-scrollbar { height: 6px; }
-.wb-tabs-scroll::-webkit-scrollbar-track { background: var(--cc-bg-tertiary, transparent); }
-.wb-tabs-scroll::-webkit-scrollbar-thumb {
+.wb-tabs-zone::-webkit-scrollbar { height: 6px; }
+.wb-tabs-zone::-webkit-scrollbar-track { background: var(--cc-bg-tertiary, transparent); }
+.wb-tabs-zone::-webkit-scrollbar-thumb {
   background: var(--cc-border-strong, #64748b);
   border-radius: 999px;
 }
-.wb-tabs-scroll::-webkit-scrollbar-thumb:hover { background: var(--doc-accent, #2563eb); }
+.wb-tabs-zone::-webkit-scrollbar-thumb:hover { background: var(--doc-accent, #2563eb); }
 
 .wb-tabs-window-spacer {
   align-self: stretch;
@@ -330,8 +363,18 @@ function displayTitle(tab) {
   border-bottom: 2px solid var(--doc-accent, #2563eb);
 }
 
+/* 焦点表达（边界8，VSCode 口径）：非 active 组的 active tab 退为灰底线——
+   焦点栏一眼可辨，pane 内容区不描边 */
+.wb-tabs.group-inactive .wb-tab.active {
+  color: var(--doc-muted, #64748b);
+  font-weight: 500;
+  border-bottom-color: var(--cc-border-strong, #94a3b8);
+}
+
+/* 提醒态（边界8c）：agent 完成任务/等待查看的提醒色与 active 蓝解耦——
+   amber 语义"需要你看一眼"，不再与选中高亮撞车 */
 .wb-tab.task-done:not(.active) {
-  color: var(--doc-accent, #2563eb);
+  color: var(--cc-warning, #d97706);
 }
 
 .wb-tab.dragging {

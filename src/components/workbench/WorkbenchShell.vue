@@ -225,7 +225,7 @@ watch(narrowParked, parked => {
 const primaryGroup = computed(() => snapshot.value.layout.groups[0])
 const secondaryGroup = computed(() =>
   snapshot.value.layout.groups.find(group => group.id === SECONDARY_GROUP_ID)
-  || { id: SECONDARY_GROUP_ID, size: 0.38, activeItemId: null, itemIds: [] },
+  || { id: SECONDARY_GROUP_ID, size: 0.5, activeItemId: null, itemIds: [] },
 )
 
 function tabsFor(groupId) {

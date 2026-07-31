@@ -855,8 +855,6 @@
 		"openFile": "Open File",
 		"opening": "Opening document",
 		"loadFailed": "Failed to load document",
-		"splitRight": "Split Right",
-		"mergeLeft": "Move to Left",
 		"openingHint": "Setting up document framework, then reading and rendering content.",
 		"emptyHint": "Open or drag in a local file to start browsing documents",
 		"unsupported": "Preview not supported for this file type",
@@ -903,7 +901,9 @@
 		"externalChangeConflict": "The file was changed externally and conflicts with your unsaved edits",
 		"cannotSaveNoPath": "Cannot save: missing file path",
 		"toggleEditMode": "Toggle edit/preview mode",
-		"recentDocs": "Recent documents"
+		"recentDocs": "Recent documents",
+		"togglePaged": "Paged",
+		"toggleFull": "Fullscreen"
 	},
 	"float": {
 		"selectModel": "Select Model",
