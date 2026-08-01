@@ -137,10 +137,21 @@ function onResizeStart(event) {
 </script>
 
 <style scoped>
+/* T5b：对齐 docs/workbench-ui-demo.html 的 dock 视觉语言——
+ * 终端模式是整个 dock 一个圆角描边容器：tab 条是带下边框的头部，
+ * active 用主色内嵌下划线，viewport 内嵌其中（不再是悬浮黑框）。 */
 .terminal-dock {
   display: flex;
   flex-direction: column;
   width: 100%;
+}
+.terminal-dock.is-terminal {
+  margin: 2px 8px 8px;
+  width: auto;
+  border: 1px solid var(--cc-border, rgba(128, 128, 128, 0.35));
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--cc-bg-input, #1e1e1e);
 }
 .terminal-dock-bar {
   display: flex;
@@ -150,13 +161,19 @@ function onResizeStart(event) {
   min-height: 26px;
   box-sizing: content-box;
 }
+.is-terminal .terminal-dock-bar {
+  padding: 3px 8px;
+  min-height: 28px;
+  border-bottom: 1px solid var(--cc-border, rgba(128, 128, 128, 0.3));
+  background: var(--cc-bg-hover, rgba(128, 128, 128, 0.08));
+}
 .terminal-dock-mode {
   border: none;
   background: transparent;
   color: var(--cc-text-secondary, #888);
   font-size: 12px;
   padding: 3px 8px;
-  border-radius: 5px 5px 0 0;
+  border-radius: 5px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -166,8 +183,9 @@ function onResizeStart(event) {
 }
 .terminal-dock-mode.active {
   color: var(--cc-text-primary, #ddd);
-  background: var(--cc-bg-active, rgba(128, 128, 128, 0.18));
   font-weight: 500;
+  box-shadow: inset 0 -2px var(--cc-primary, #2563eb);
+  border-radius: 5px 5px 0 0;
 }
 .terminal-dock-mode-glyph {
   font-family: Consolas, 'Cascadia Mono', monospace;
@@ -188,7 +206,7 @@ function onResizeStart(event) {
   color: var(--cc-text-secondary, #888);
   font-size: 11px;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: 4px 4px 0 0;
   cursor: pointer;
   white-space: nowrap;
   max-width: 180px;
@@ -196,11 +214,12 @@ function onResizeStart(event) {
   text-overflow: ellipsis;
 }
 .terminal-dock-tab:hover {
+  color: var(--cc-text-primary, #ccc);
   background: var(--cc-bg-hover, rgba(128, 128, 128, 0.12));
 }
 .terminal-dock-tab.active {
   color: var(--cc-text-primary, #ddd);
-  background: var(--cc-bg-active, rgba(128, 128, 128, 0.18));
+  box-shadow: inset 0 -2px var(--cc-primary, #2563eb);
 }
 .terminal-dock-tab.exited {
   opacity: 0.55;
@@ -235,9 +254,7 @@ function onResizeStart(event) {
 }
 .terminal-dock-viewport {
   position: relative;
-  margin: 2px 8px 6px;
-  border-radius: 6px;
-  background: var(--cc-terminal-bg, #1e1e1e);
+  background: var(--cc-bg-input, #1e1e1e);
   overflow: hidden;
   max-height: 70vh;
 }
@@ -264,7 +281,7 @@ function onResizeStart(event) {
   gap: 8px;
   color: var(--cc-text-secondary, #999);
   font-size: 12px;
-  background: var(--cc-terminal-bg, #1e1e1e);
+  background: var(--cc-bg-input, #1e1e1e);
   z-index: 1;
 }
 .terminal-dock-error-retry {

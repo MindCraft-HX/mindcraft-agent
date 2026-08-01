@@ -153,7 +153,7 @@ test('spawned：标题 = label: shell，同窗口重复加序号', () => {
   h.broker.handleHostEvent({ ...WIN_CMD, type: 'spawned', terminalId: t1, shell: 'powershell.exe', label: 'PowerShell', pid: 1 })
   h.broker.handleHostEvent({ ...WIN_CMD, type: 'spawned', terminalId: t2, shell: 'powershell.exe', label: 'PowerShell', pid: 2 })
   const state = h.broker.getViewState('view-1')
-  assert.deepEqual(state.terminals.map(t => t.title), ['projA: PowerShell', 'projA: PowerShell (2)'])
+  assert.deepEqual(state.terminals.map(t => t.title), ['PowerShell', 'PowerShell (2)'])
   assert.deepEqual(state.terminals.map(t => t.status), ['running', 'running'])
 })
 

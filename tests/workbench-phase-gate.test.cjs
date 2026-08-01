@@ -840,3 +840,25 @@ test('T5: shortcuts via store + 4-theme xterm map + drag-resize persistence + th
   assert.match(broker, /`\$\{base\} \(\$\{n\}\)`/)
   assert.match(chrome, /v-for="tab in dock\.terminalTabs\.value"/)
 })
+
+test('T5b: 验收反馈修复——tab 无 cwd 前缀 + 容器化 dock + 主题同步底色 + env 放宽', () => {
+  // ① tab 名固定 shell 名+编号：broker 标题不再拼 workspace label
+  // （cwd 恒为项目文件夹，路径重复且会被 profile OSC 动态标题污染）
+  const broker = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalBroker.js'), 'utf8')
+  assert.doesNotMatch(broker, /`\$\{descriptor\.label\}: \$\{shellLabel\}`/)
+  // ② dock 对齐原型：终端模式单容器（描边+圆角+overflow hidden），
+  // viewport 不再有独立 margin/radius/黑底（--cc-terminal-bg 绝迹）
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'TerminalDockChrome.vue'), 'utf8')
+  assert.match(chrome, /\.terminal-dock\.is-terminal \{[^}]*border-radius: 10px[^}]*overflow: hidden/s)
+  assert.match(chrome, /\.is-terminal \.terminal-dock-bar \{[^}]*border-bottom/s)
+  assert.match(chrome, /\.terminal-dock-mode\.active \{[^}]*box-shadow: inset 0 -2px var\(--cc-primary/s)
+  assert.doesNotMatch(chrome, /--cc-terminal-bg/)
+  // ③ 沙箱 view 的 body 背景跟随主题（xterm 填不满的缝隙不露黑框）
+  const viewRenderer = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'terminal.js'), 'utf8')
+  assert.match(viewRenderer, /document\.body\.style\.background = theme\.background/)
+  // ④ env allowlist 放宽含 profile 依赖的标准变量，密钥仍不进
+  const resolver = fs.readFileSync(path.join(root, 'electron', 'terminal', 'shellResolver.js'), 'utf8')
+  for (const key of ['USERPROFILE', 'HOMEDRIVE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'PSModulePath']) {
+    assert.ok(resolver.includes(`'${key}'`), `WIN_ENV_ALLOWLIST must include ${key}`)
+  }
+})

@@ -117,6 +117,9 @@ test('buildTerminalEnv: 只含 allowlist，绝不透传 provider/API key', () =>
     sourceEnv: {
       Path: 'C:\\Windows\\system32',
       SYSTEMROOT: 'C:\\Windows',
+      UserProfile: 'C:\\Users\\x',
+      TMP: 'C:\\Users\\x\\AppData\\Local\\Temp',
+      LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local',
       ANTHROPIC_API_KEY: 'sk-secret',
       CODEX_HOME: 'C:\\codex',
       CLAUDE_CODE_OAUTH_TOKEN: 'oauth-secret',
@@ -125,6 +128,11 @@ test('buildTerminalEnv: 只含 allowlist，绝不透传 provider/API key', () =>
   assert.equal(win.Path, 'C:\\Windows\\system32')
   assert.equal(win.SYSTEMROOT, 'C:\\Windows')
   assert.equal(win.TERM, 'xterm-256color')
+  // T5b：profile 兼容放宽——标准系统/路径变量进 PTY（大小写不敏感摘取）
+  assert.equal(win.UserProfile, 'C:\\Users\\x')
+  assert.equal(win.TMP, 'C:\\Users\\x\\AppData\\Local\\Temp')
+  assert.equal(win.LOCALAPPDATA, 'C:\\Users\\x\\AppData\\Local')
+  // 红线不变：provider 配置与密钥绝不进 PTY
   assert.equal(win.ANTHROPIC_API_KEY, undefined)
   assert.equal(win.CODEX_HOME, undefined)
   assert.equal(win.CLAUDE_CODE_OAUTH_TOKEN, undefined)

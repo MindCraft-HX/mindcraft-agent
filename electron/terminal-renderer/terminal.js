@@ -53,6 +53,11 @@ let currentTheme = {
 function applyTheme(theme) {
   if (!theme || typeof theme !== 'object') return
   currentTheme = theme
+  // T5b：body 背景跟随主题底色——xterm 单元格取整填不满的缝隙/未激活
+  // 区域露的是 body，硬编码深色在浅主题下是一圈黑框（验收反馈）
+  if (typeof theme.background === 'string') {
+    document.body.style.background = theme.background
+  }
   for (const instance of instances.values()) {
     instance.term.options.theme = theme
   }

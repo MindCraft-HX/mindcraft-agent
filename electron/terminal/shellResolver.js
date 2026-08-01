@@ -41,19 +41,45 @@ function pickCaseInsensitive(sourceEnv, key) {
   return [null, undefined]
 }
 
+// T5b：Windows allowlist 从"能 spawn"放宽到"profile 能正常跑"。
+// 初版只有 PATH/SystemRoot/WINDIR/ComSpec/PATHEXT——PowerShell profile
+// 里的 conda hook 等因缺 USERPROFILE/TEMP 直接崩溃（验收反馈）。放宽的
+// 全部是 Windows 标准系统/路径变量，不含任何密钥；红线不变：provider
+// 配置、API key、认证对象、单次 query env 一律不进 PTY。
+const WIN_ENV_ALLOWLIST = [
+  // 进程解析与 spawn 必需
+  'PATH', 'SystemRoot', 'WINDIR', 'SystemDrive', 'ComSpec', 'PATHEXT', 'OS',
+  'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
+  // 用户/机器定位（profile 加载、~ 展开、conda/nvm 等 hook 依赖）
+  'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'USERDOMAIN',
+  'COMPUTERNAME', 'LOGONSERVER',
+  // 标准目录（安装器/工具链定位）
+  'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'TEMP', 'TMP',
+  'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432',
+  'CommonProgramFiles', 'CommonProgramFiles(x86)', 'CommonProgramW6432',
+  // PowerShell 模块发现
+  'PSModulePath',
+]
+
+// POSIX：基础定位 + locale（UTF-8 输出宽度/中文路径显示依赖 LC_*/LANG）
+const POSIX_ENV_ALLOWLIST = [
+  'PATH', 'HOME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SHELL', 'USER', 'LOGNAME',
+  'TMPDIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'TERM_PROGRAM',
+]
+
 function buildTerminalEnv({ platform = process.platform, sourceEnv = process.env } = {}) {
   const env = {
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
   }
   if (platform === 'win32') {
-    for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT']) {
+    for (const key of WIN_ENV_ALLOWLIST) {
       const [name, value] = pickCaseInsensitive(sourceEnv, key)
       if (name && typeof value === 'string') env[name] = value
     }
     return env
   }
-  for (const key of ['PATH', 'HOME', 'LANG', 'SHELL', 'USER', 'LOGNAME', 'TMPDIR']) {
+  for (const key of POSIX_ENV_ALLOWLIST) {
     const value = sourceEnv[key]
     if (typeof value === 'string' && value) env[key] = value
   }

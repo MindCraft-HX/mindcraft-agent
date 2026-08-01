@@ -362,8 +362,11 @@ function createTerminalBroker({
 
   // ---- host 事件（utility host -> broker） ----
 
+  // T5b：tab 名固定为 shell 名 + 编号（"PowerShell"、"PowerShell (2)"）。
+  // 不带 workspace 前缀——cwd 恒为项目文件夹，dock 模式按钮上已有项目名，
+  // 路径重复且会被 profile 的 OSC 动态标题污染成 "cwd:d:/..."（验收反馈）。
   function titleWithNumbering(descriptor, shellLabel) {
-    const base = `${descriptor.label}: ${shellLabel}`
+    const base = shellLabel
     let title = base.slice(0, LIMITS.MAX_TITLE_CHARS)
     let n = 2
     const siblings = [...terminals.values()].filter(
