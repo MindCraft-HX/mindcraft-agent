@@ -161,7 +161,14 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
-      "packages/agent/**/*"
+      "packages/agent/**/*",
+      "!**/*.pdb",
+      "!node_modules/node-pty/prebuilds/darwin-*/**",
+      "!node_modules/node-pty/prebuilds/win32-arm64/**"
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/build/**/*",
+      "node_modules/node-pty/prebuilds/**/*"
     ],
     "directories": {
       "output": "dist_electron"

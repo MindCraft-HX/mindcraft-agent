@@ -36,6 +36,15 @@ const TIMEOUT = parseInt(process.env.E2E_TIMEOUT_MS || '90000', 10);
 // ---------------------------------------------------------------------------
 
 function findElectronBinary() {
+  // T6 打包冒烟：用 MINDCRAFT_E2E_BIN 覆盖为打包产物 exe（win-unpacked / 安装目录），
+  // 使整套探针（含 Phase 5 终端真机链路）直接跑在 app.asar 产物上，不依赖 dev 依赖树。
+  if (process.env.MINDCRAFT_E2E_BIN) {
+    // 必须绝对路径：spawn 对相对 exe 与 cwd 选项组合在 Windows 上会 ENOENT
+    const packed = path.resolve(process.env.MINDCRAFT_E2E_BIN);
+    if (fs.existsSync(packed)) return packed;
+    console.warn(`[e2e] MINDCRAFT_E2E_BIN set but missing: ${packed}`);
+    return null;
+  }
   // Use the actual electron executable, not the .cmd wrapper
   const suffix = process.platform === 'win32' ? '.exe' : '';
   const candidates = [
@@ -64,8 +73,10 @@ function spawnElectron({ tempUserData, homeDir, seedCwd, seedCodexCwd, electronB
   const readyFile = path.join(tempUserData, readyFileSuffix || '.e2e-ready');
 
   return new Promise((resolve, reject) => {
-    const proc = spawn(electronBin, ['.'], {
-      cwd: ROOT,
+    // 打包 exe 不传项目路径参数，且 cwd 落在 exe 所在目录（dev 模式才用 ROOT + ['.']）
+    const isPacked = !!process.env.MINDCRAFT_E2E_BIN;
+    const proc = spawn(electronBin, isPacked ? [] : ['.'], {
+      cwd: isPacked ? path.dirname(electronBin) : ROOT,
       env: {
         ...process.env,
         MINDCRAFT_USER_DATA_DIR: tempUserData,
