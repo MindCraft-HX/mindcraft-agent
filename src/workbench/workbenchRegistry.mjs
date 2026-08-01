@@ -99,6 +99,13 @@ export function validateAdapterPort(adapter) {
 export function createWorkbenchRegistry() {
   // singleton 绑定：itemId -> adapter（模块级分页后 item 只有 singleton）
   const singletonAdapters = new Map()
+  // 待绑定激活队列（B4/P8）：首次打开模块时 adapter 尚未绑定（组件 onMounted
+  // 才 bindAdapter），若激活经 resolveAdapter?.activate 直接调用会静默丢失 URL。
+  // activateWhenBound 在未绑定时排队；bindAdapter 后按序排空，激活确定性交付。
+  const pendingActivations = new Map() // itemId -> Array<context>
+  // 有界防御：模块因布局异常永不绑定时队列不无界增长（正常路径 store.open →
+  // 组件挂载 → bind 必然发生，队列随即排空）。
+  const MAX_PENDING_ACTIVATIONS = 16
 
   function bindAdapter(key, adapter) {
     const error = validateAdapterPort(adapter)
@@ -107,12 +114,52 @@ export function createWorkbenchRegistry() {
       throw new Error(`workbench registry: unknown binding key ${String(key)}`)
     }
     singletonAdapters.set(key, adapter)
+    // 排空绑定前积累的延迟激活（B4/P8：首次打开模块的 URL 经此确定性交付）。
+    // fire-and-forget：activate 自身归一错误（controller.openUrl 返回 verdict）。
+    const pending = pendingActivations.get(key)
+    if (pending) {
+      pendingActivations.delete(key)
+      for (const context of pending) {
+        try { void adapter.activate(context) } catch (_) { /* activate 抛错不阻断绑定 */ }
+      }
+    }
     return () => { if (singletonAdapters.get(key) === adapter) singletonAdapters.delete(key) }
   }
 
   /** itemId -> adapter；未绑定返回 null（core 按缺失 adapter 渲染错误占位而非崩溃）。 */
   function resolveAdapter(itemId) {
     return isSingletonItem(itemId) ? singletonAdapters.get(itemId) || null : null
+  }
+
+  /**
+   * 激活交付（B4/P8 竞态修复）：adapter 已绑定 → 立即 activate 并归一结果；
+   * 未绑定 → 排队（有界），bindAdapter 后按序排空。返回
+   * Promise<{ accepted, deferred?, reason? }>——activate 抛错归一 accepted:false
+   * （调用方据此回报 dispatch），不 reject。
+   */
+  function activateWhenBound(itemId, context) {
+    if (!isSingletonItem(itemId)) return Promise.resolve({ accepted: false, reason: 'unknown-item' })
+    const adapter = singletonAdapters.get(itemId)
+    if (adapter) {
+      return Promise.resolve()
+        .then(() => adapter.activate(context))
+        .then(result => {
+          const verdict = result && typeof result === 'object' ? result : {}
+          // accepted 优先；兼容 controller verdict（{ ok, code }）与 adapter
+          // port（{ accepted }）两种形态；无结果视为成功。
+          const accepted = typeof verdict.accepted === 'boolean' ? verdict.accepted
+            : typeof verdict.ok === 'boolean' ? verdict.ok
+              : true
+          return { ...verdict, accepted, deferred: false }
+        })
+        .catch(error => ({ accepted: false, reason: error?.message || 'activation-failed', deferred: false }))
+    }
+    const queue = pendingActivations.get(itemId) || []
+    if (queue.length < MAX_PENDING_ACTIVATIONS) {
+      queue.push(context)
+      pendingActivations.set(itemId, queue)
+    }
+    return Promise.resolve({ accepted: true, deferred: true })
   }
 
   /**
@@ -135,6 +182,7 @@ export function createWorkbenchRegistry() {
   return {
     bindAdapter,
     resolveAdapter,
+    activateWhenBound,
     serializeItem,
     restoreItem,
     typeForItem,

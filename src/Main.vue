@@ -233,7 +233,7 @@ import { SharedSettings, useClaudeThemeStore } from '@mindcraft/agent';
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue';
 import { storeToRefs } from 'pinia';
 import { usePluginStore } from '@/stores/pluginStore';
-import { createIntentDispatcher, createIntentQueue, documentPayloadToIntent, WORKBENCH_WORKSPACE_PATH } from '@/workbench/navigationIntent.mjs';
+import { createIntentDispatcher, createIntentQueue, documentPayloadToIntent, previewLinkEventToIntent, WORKBENCH_WORKSPACE_PATH } from '@/workbench/navigationIntent.mjs';
 import { getNavigationCoordinator } from '@/workbench/navigationCoordinatorInstance.mjs';
 import { getAppCloseCoordinator } from '@/lifecycle/appCloseCoordinator.mjs';
 import WorkbenchShell from '@/components/workbench/WorkbenchShell.vue';
@@ -286,6 +286,12 @@ const onWorkbenchRoute = computed(() => route.path === WORKBENCH_WORKSPACE_PATH)
 // 归类，projection 不再触发 open/focus；requestId 幂等 + 重复导航短路。
 const navigationCoordinator = getNavigationCoordinator();
 
+// P8/B4：消息内 URL"在浏览器中打开"hover 菜单门控——仅 Workbench 正式 UI 下
+// 有浏览器模块；独立 claude/codex 窗口与旧 UI（flag=0）不显示消息链接菜单。
+if (workbenchUiEnabled) {
+  window.__mindcraftPreviewLinkEnabled = true
+}
+
 // 侧栏入口统一走 typed navigation intent（设计 4.4）。
 // /main/home、/main/pluginMarket 与插件路由不是 workbench 业务面，保持直接路由。
 const dispatchNavIntent = createIntentDispatcher({
@@ -334,7 +340,21 @@ function openPlugin(pluginId) {
 const pushedIntentQueue = createIntentQueue({ limit: 20 })
 let disposeOpenMdViewer = null
 let legacyOpenSeq = 0
+let previewLinkSeq = 0
+// P8/B4：agent 消息链接 hover 菜单"在浏览器中打开" → open-preview intent。
+// render.js 派发 window 事件（packages/agent 不 import src/workbench，走事件
+// 桥）；此处归一到 typed intent 并经导航协调器 dispatch（origin=external-route，
+// 与主进程 push 的文档打开同一 origin 语义）。
+const onOpenPreviewFromLink = (event) => {
+  const intent = previewLinkEventToIntent({
+    url: event?.detail?.url,
+    __previewRequestId: `preview-link-${Date.now()}-${++previewLinkSeq}`,
+  })
+  if (!intent) return
+  void navigationCoordinator.dispatch(intent, { origin: 'external-route' })
+}
 onMounted(async () => {
+  window.addEventListener('mindcraft-open-preview', onOpenPreviewFromLink)
   disposeOpenMdViewer = window.electronAPI?.onOpenMdViewer?.((payload) => {
     const intent = documentPayloadToIntent(payload)
     if (intent) {
@@ -359,6 +379,7 @@ onMounted(async () => {
   pluginStore.listenForRegistryChanges()
 })
 onUnmounted(() => {
+  window.removeEventListener('mindcraft-open-preview', onOpenPreviewFromLink)
   if (typeof disposeOpenMdViewer === 'function') disposeOpenMdViewer()
   pluginStore.cleanup()
 })

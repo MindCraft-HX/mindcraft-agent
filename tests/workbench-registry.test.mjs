@@ -89,6 +89,53 @@ test('bindAdapter resolves singleton bindings with symmetric dispose', () => {
   assert.equal(registry.resolveAdapter(CHAT_ITEM_ID), second)
 })
 
+test('activateWhenBound（B4/P8 竞态修复）：未绑定时排队，绑定后排空交付', async () => {
+  const registry = createWorkbenchRegistry()
+  const activated = []
+
+  // 未绑定（首次打开模块）：立即返回 deferred，URL 不丢失
+  const first = await registry.activateWhenBound(WEB_PREVIEW_ITEM_ID, { url: 'https://example.com/a' })
+  assert.equal(first.accepted, true)
+  assert.equal(first.deferred, true)
+  assert.deepEqual(activated, [])
+
+  // 绑定后排空：排队的激活上下文确定性交付
+  const previewAdapter = createStubAdapter({
+    activate: async context => { activated.push(context) },
+  })
+  registry.bindAdapter(WEB_PREVIEW_ITEM_ID, previewAdapter)
+  assert.deepEqual(activated, [{ url: 'https://example.com/a' }])
+
+  // 已绑定：立即激活（deferred:false），不排队
+  const second = await registry.activateWhenBound(WEB_PREVIEW_ITEM_ID, { url: 'https://example.com/b' })
+  assert.equal(second.accepted, true)
+  assert.equal(second.deferred, false)
+  assert.deepEqual(activated, [{ url: 'https://example.com/a' }, { url: 'https://example.com/b' }])
+})
+
+test('activateWhenBound：未知 item 拒绝；activate 抛错归一 accepted:false 不 reject', async () => {
+  const registry = createWorkbenchRegistry()
+  assert.deepEqual(await registry.activateWhenBound('plugin:foo', {}), { accepted: false, reason: 'unknown-item' })
+
+  const throwing = createStubAdapter({
+    activate: async () => { throw new Error('boom') },
+  })
+  registry.bindAdapter(CHAT_ITEM_ID, throwing)
+  const result = await registry.activateWhenBound(CHAT_ITEM_ID, { chatTarget: { sessionId: 's-1' } })
+  assert.equal(result.accepted, false)
+  assert.equal(result.reason, 'boom')
+  assert.equal(result.deferred, false)
+
+  // 激活返回自己的 verdict 时原样透传（url-rejected 等 code）
+  const rejecting = createStubAdapter({
+    activate: async () => ({ ok: false, code: 'url-rejected' }),
+  })
+  registry.bindAdapter(AGENT_ITEM_ID, rejecting)
+  const verdict = await registry.activateWhenBound(AGENT_ITEM_ID, { url: 'file:///C:/x' })
+  assert.equal(verdict.accepted, false)
+  assert.equal(verdict.code, 'url-rejected')
+})
+
 test('bindAdapter rejects non-singleton keys and invalid adapters (边界6c)', () => {
   const registry = createWorkbenchRegistry()
   // 模块级分页后只有 singleton 绑定键：资源型/类型键一律拒绝

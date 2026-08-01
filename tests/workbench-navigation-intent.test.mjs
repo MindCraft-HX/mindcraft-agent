@@ -8,6 +8,7 @@ import {
   documentPayloadToIntent,
   LEGACY_DOCUMENT_HOME_RESOURCE_ID,
   normalizeWorkbenchIntent,
+  previewLinkEventToIntent,
   resolveIntentRoute,
   WORKBENCH_WORKSPACE_PATH,
 } from '../src/workbench/navigationIntent.mjs'
@@ -76,6 +77,36 @@ test('queue is idempotent by request id and bounded', () => {
   assert.equal(queue.push({ requestId: 'b', type: 'focus-chat' }), true)
   assert.equal(queue.push({ requestId: 'c', type: 'focus-agent' }), true)
   assert.deepEqual(queue.drain().map(intent => intent.requestId), ['b', 'c'])
+})
+
+test('previewLinkEventToIntent（P8/B4）：消息链接事件 → open-preview intent，target 恒 beside', () => {
+  const intent = previewLinkEventToIntent({
+    url: 'https://example.com/page',
+    __previewRequestId: 'pv-link-1',
+  })
+  assert.deepEqual(intent, {
+    requestId: 'pv-link-1',
+    type: 'open-preview',
+    target: 'beside',
+    source: 'agent-message-link',
+    url: 'https://example.com/page',
+  })
+
+  // 无 scheme 的 localhost 补 http://（与 open-preview 同一 URL 政策）
+  const local = previewLinkEventToIntent({ url: 'localhost:5173', __previewRequestId: 'pv-link-2' })
+  assert.equal(local.url, 'http://localhost:5173/')
+  assert.equal(local.target, 'beside')
+
+  // P5：非法 scheme / 空 url → 拒绝（不触达导航）
+  assert.equal(previewLinkEventToIntent({ url: 'file:///C:/x.html', __previewRequestId: 'pv-link-3' }), null)
+  assert.equal(previewLinkEventToIntent({ url: 'javascript:alert(1)' }), null)
+  assert.equal(previewLinkEventToIntent({ url: '' }), null)
+  assert.equal(previewLinkEventToIntent({}), null)
+  assert.equal(previewLinkEventToIntent(null), null)
+
+  // 未提供 requestId 时自生成（Main.vue 可省），格式与 dispatcher 同族
+  const auto = previewLinkEventToIntent({ url: 'https://example.com' })
+  assert.match(auto.requestId, /^preview-link-\d+-\d+$/)
 })
 
 test('document payload becomes a bounded open-document intent', () => {

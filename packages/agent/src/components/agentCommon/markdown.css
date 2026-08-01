@@ -164,3 +164,41 @@
   text-align: left;
   vertical-align: top;
 }
+
+/* 消息链接 hover 菜单（B4/P8："在浏览器中打开"入口）——
+   浮层由 render.js 注入 document.body，跟随 --cc-* 主题 token */
+.mc-link-menu {
+  position: fixed;
+  z-index: 2147483000;
+  display: none;
+  padding: 3px;
+  background: var(--cc-menu-bg, #ffffff);
+  border: 1px solid var(--cc-menu-border, rgba(0, 0, 0, 0.12));
+  border-radius: 8px;
+  box-shadow: 0 6px 18px var(--cc-shadow, rgba(0, 0, 0, 0.18));
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+.mc-link-menu.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+.mc-link-menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  color: var(--cc-menu-text, #334155);
+  font-size: 12.5px;
+  font-family: inherit;
+  text-align: left;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mc-link-menu-item:hover {
+  background: var(--cc-menu-hover, rgba(0, 0, 0, 0.06));
+  color: var(--cc-menu-text, #334155);
+}

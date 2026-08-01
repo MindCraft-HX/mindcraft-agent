@@ -191,3 +191,26 @@ export function documentPayloadToIntent(payload = {}) {
     resourceId,
   })
 }
+
+let previewLinkSeq = 0
+
+/**
+ * agent 消息链接 hover 菜单"在浏览器中打开"（P8/B4）负载 → 合法 open-preview
+ * intent。URL 政策与 open-preview 共用 normalizePreviewUrl（P5 拒绝 file://
+ * 等非法 scheme）；target 恒 beside（分屏打开，不顶掉 agent 对话）；source
+ * 固定标注 agent-message-link；requestId 可由调用方显式传入（__previewRequestId），
+ * 缺省时按 时间戳+实例序号 自生成（与 createIntentDispatcher 同模式）。
+ */
+export function previewLinkEventToIntent(payload = {}) {
+  const url = typeof payload?.url === 'string' ? payload.url.trim() : ''
+  if (!url) return null
+  const explicitRequestId = boundedString(payload.__previewRequestId, 128)
+  const requestId = explicitRequestId || `preview-link-${Date.now()}-${++previewLinkSeq}`
+  return normalizeWorkbenchIntent({
+    requestId,
+    type: 'open-preview',
+    target: 'beside',
+    source: 'agent-message-link',
+    url,
+  })
+}

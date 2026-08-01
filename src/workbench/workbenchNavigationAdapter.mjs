@@ -94,8 +94,16 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
           }
           const projectId = intent.agentTarget?.projectId
           if (projectId) {
-            registry?.resolveAdapter(AGENT_ITEM_ID)
-              ?.activate({ projectId, agentTarget: intent.agentTarget })
+            // 激活经 registry.activateWhenBound（B4/P8）：已绑定立即交付；
+            // 首次打开模块尚未绑定（onMounted 才 bindAdapter）时排队，绑定后
+            // 排空——激活上下文确定性送达，不依赖渲染时序。失败归一 accepted:false。
+            const activation = await registry?.activateWhenBound(AGENT_ITEM_ID, {
+              projectId,
+              agentTarget: intent.agentTarget,
+            })
+            if (activation?.accepted === false) {
+              return { accepted: false, requestId: intent.requestId, reason: activation.reason || activation.code || 'activation-failed' }
+            }
           }
           return { accepted: true, requestId: intent.requestId, intent }
         }
@@ -107,8 +115,10 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
           }
           const sessionId = intent.chatTarget?.sessionId
           if (sessionId) {
-            await registry?.resolveAdapter(CHAT_ITEM_ID)
-              ?.activate({ chatTarget: { sessionId } })
+            const activation = await registry?.activateWhenBound(CHAT_ITEM_ID, { chatTarget: { sessionId } })
+            if (activation?.accepted === false) {
+              return { accepted: false, requestId: intent.requestId, reason: activation.reason || activation.code || 'activation-failed' }
+            }
           }
           return { accepted: true, requestId: intent.requestId, intent }
         }
@@ -122,8 +132,12 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
             return { accepted: false, requestId: intent.requestId, reason: previewBlocked }
           }
           if (intent.url) {
-            await registry?.resolveAdapter(WEB_PREVIEW_ITEM_ID)
-              ?.activate({ url: intent.url })
+            // activateWhenBound（B4/P8）：首次打开模块未绑定（onMounted 才
+            // bindAdapter）时排队，绑定后排空——消息链接的 URL 确定性交付。
+            const activation = await registry?.activateWhenBound(WEB_PREVIEW_ITEM_ID, { url: intent.url })
+            if (activation?.accepted === false) {
+              return { accepted: false, requestId: intent.requestId, reason: activation.reason || activation.code || 'activation-failed' }
+            }
           }
           return { accepted: true, requestId: intent.requestId, intent }
         }

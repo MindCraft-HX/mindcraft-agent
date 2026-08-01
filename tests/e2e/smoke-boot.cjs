@@ -366,6 +366,25 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     assert.strictEqual(readyData.terminalDetail.killed, true, 'killed should be true');
   });
 
+  // ── Phase 6: 浏览器预览模块（P8/B4：消息链接"在浏览器中打开"）──
+
+  it('Phase 6: message link opens the browser preview module and echoes the URL', function (t) {
+    if (!readyData) { t.skip(); return; }
+    assert.strictEqual(readyData.previewOk, true,
+      `previewOk should be true, detail: ${JSON.stringify(readyData.previewDetail)}`);
+  });
+
+  it('Phase 6: browser preview module actually mounted', function (t) {
+    if (!readyData?.previewDetail) { t.skip(); return; }
+    assert.strictEqual(readyData.previewDetail.mounted, true, '.browser-preview should mount');
+  });
+
+  it('Phase 6: address bar echoes the dispatched URL', function (t) {
+    if (!readyData?.previewDetail) { t.skip(); return; }
+    assert.strictEqual(readyData.previewDetail.address, 'https://e2e-preview.example.com/page',
+      '.bp-address should echo the message-link URL');
+  });
+
   // ── Phase 3b: Restart and verify no duplicates ──
 
   it('Phase 3b: reboot preserves session count (no duplicates)', async function (t) {

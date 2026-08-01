@@ -356,6 +356,45 @@ function installE2EHook(win, deps = {}) {
         terminalDetail = { ...terminalDetail, error: e.message };
       }
 
+      // ── Phase 6: 浏览器预览模块（P8/B4：消息链接"在浏览器中打开"）──
+      // dispatch mindcraft-open-preview（模拟 render.js hover 菜单点击）→
+      // 断言 .browser-preview 模块挂载 + .bp-address 回显 URL。事件级集成
+      // 测试（不依赖 agent bubble 渲染路径，见 B4 ledger 决策）。
+      let previewOk = false;
+      let previewDetail = {};
+      try {
+        const previewUrl = 'https://e2e-preview.example.com/page';
+        const dispatched = await win.webContents.executeJavaScript(`(() => {
+          try {
+            window.dispatchEvent(new CustomEvent('mindcraft-open-preview', { detail: { url: ${JSON.stringify(previewUrl)} } }));
+            return true;
+          } catch (e) { return String(e && e.message || e); }
+        })()`);
+        previewDetail.dispatched = dispatched === true;
+
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        let mounted = false;
+        let address = '';
+        for (let i = 0; i < 20 && !previewOk; i += 1) {
+          if (!mounted) {
+            mounted = await win.webContents.executeJavaScript(
+              "Boolean(document.querySelector('.browser-preview'))"
+            );
+          }
+          if (mounted) {
+            address = String(await win.webContents.executeJavaScript(
+              "(document.querySelector('.bp-address') || {}).value || ''"
+            ));
+            previewOk = address === previewUrl;
+          }
+          if (!previewOk) await sleep(500);
+        }
+        previewDetail.mounted = mounted;
+        previewDetail.address = address;
+      } catch (e) {
+        previewDetail = { ...previewDetail, error: e.message };
+      }
+
       // ── Phases errored tracker ──
       const phasesErrored = [];
       if (!pingOk) phasesErrored.push('phase1:ping');
@@ -369,6 +408,7 @@ function installE2EHook(win, deps = {}) {
       if (!providerRoundtripOk && providerCrudDetail.initialCount === -1) phasesErrored.push('phase4:providerCRUD');
       if (!sanitizerOk) phasesErrored.push('phase2b:sanitizer');
       if (!terminalOk) phasesErrored.push('phase5:terminal');
+      if (!previewOk) phasesErrored.push('phase6:preview-link');
 
       const signal = {
         mode,
@@ -398,6 +438,9 @@ function installE2EHook(win, deps = {}) {
         // Phase 5
         terminalOk,
         terminalDetail,
+        // Phase 6
+        previewOk,
+        previewDetail,
         // meta
         phasesErrored,
       };

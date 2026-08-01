@@ -1,5 +1,25 @@
 import assert from 'node:assert/strict'
-import { renderContent, isTrustedPrimaryPathOpen } from '../packages/agent/src/components/agentCommon/render.js'
+import { renderContent, getHttpMessageLinkHref, isTrustedPrimaryPathOpen } from '../packages/agent/src/components/agentCommon/render.js'
+
+// B4/P8：消息链接 hover 菜单的 URL 提取——stub anchor（node 无 DOM）
+function stubAnchor({ href = '', pathCandidate = false } = {}) {
+  return {
+    getAttribute: (key) => (key === 'href' ? href : null),
+    hasAttribute: (key) => key === 'data-path-candidate' && pathCandidate,
+  }
+}
+
+assert.equal(getHttpMessageLinkHref(stubAnchor({ href: 'https://example.com/a' })), 'https://example.com/a', 'https link passes through')
+assert.equal(getHttpMessageLinkHref(stubAnchor({ href: 'http://localhost:5173' })), 'http://localhost:5173', 'http link passes through')
+assert.equal(getHttpMessageLinkHref(stubAnchor({ href: 'https://x.example', pathCandidate: true })), '', 'file path-candidate links are excluded')
+assert.equal(getHttpMessageLinkHref(stubAnchor({ href: '#' })), '', 'hash links are not preview URLs')
+assert.equal(getHttpMessageLinkHref(stubAnchor({ href: '/relative/path' })), '', 'relative links are not preview URLs')
+assert.equal(getHttpMessageLinkHref(stubAnchor({ href: 'mailto:a@b.c' })), '', 'non-http schemes are excluded')
+assert.equal(getHttpMessageLinkHref(stubAnchor({ href: '' })), '', 'empty href is excluded')
+assert.equal(getHttpMessageLinkHref(stubAnchor({})), '', 'missing href is excluded')
+assert.equal(getHttpMessageLinkHref(null), '', 'null anchor yields empty')
+assert.equal(getHttpMessageLinkHref(undefined), '', 'undefined anchor yields empty')
+assert.equal(getHttpMessageLinkHref({}), '', 'non-DOM object yields empty')
 
 assert.equal(isTrustedPrimaryPathOpen({ isTrusted: true, button: 0 }), true, 'trusted primary clicks should open local path links')
 assert.equal(isTrustedPrimaryPathOpen({ isTrusted: false, button: 0 }), false, 'synthetic clicks must not open local path links')
