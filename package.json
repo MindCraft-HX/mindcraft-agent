@@ -11,6 +11,7 @@
     "test:e2e": "node --test tests/e2e/smoke-boot.cjs",
     "dev": "cross-env NODE_ENV=development vite --mode dev",
     "dev:workbench": "cross-env NODE_ENV=development VITE_WORKBENCH_UI=1 vite --mode dev",
+    "dev:legacy": "cross-env NODE_ENV=development VITE_WORKBENCH_UI=0 vite --mode dev",
     "dev-ios": "cross-env NODE_ENV=development vite --mode devIos",
     "build": "vite build",
     "build:icons": "node ./build/icon-assets.js",

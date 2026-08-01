@@ -11,15 +11,16 @@ import {
   __resetWorkbenchInstanceForTests,
 } from '../src/workbench/workbenchInstance.mjs'
 
-test('feature flag defaults to off and only explicit "1" enables it', () => {
-  assert.equal(resolveWorkbenchUiEnabled(undefined), false)
-  assert.equal(resolveWorkbenchUiEnabled({}), false)
-  assert.equal(resolveWorkbenchUiEnabled({ VITE_WORKBENCH_UI: 'true' }), false)
-  assert.equal(resolveWorkbenchUiEnabled({ VITE_WORKBENCH_UI: '0' }), false)
-  assert.equal(resolveWorkbenchUiEnabled({ VITE_WORKBENCH_UI: 1 }), false) // 非字符串 "1"
+test('feature flag defaults to ON and only explicit "0" disables it (边界15)', () => {
+  // 边界15（验收发货）：默认翻转为开启——打包/开发不再需要任何环境变量
+  assert.equal(resolveWorkbenchUiEnabled(undefined), true)
+  assert.equal(resolveWorkbenchUiEnabled({}), true)
+  assert.equal(resolveWorkbenchUiEnabled({ VITE_WORKBENCH_UI: 'true' }), true)
   assert.equal(resolveWorkbenchUiEnabled({ VITE_WORKBENCH_UI: '1' }), true)
-  // node 环境无 import.meta.env，生产读取安全为 false
-  assert.equal(isWorkbenchUiEnabled(), false)
+  assert.equal(resolveWorkbenchUiEnabled({ VITE_WORKBENCH_UI: 0 }), true) // 非字符串 "0"
+  assert.equal(resolveWorkbenchUiEnabled({ VITE_WORKBENCH_UI: '0' }), false)
+  // node 环境无 import.meta.env，生产读取同为默认开启
+  assert.equal(isWorkbenchUiEnabled(), true)
 })
 
 test('feature flag registration stays complete (design 10.0)', () => {
@@ -27,7 +28,7 @@ test('feature flag registration stays complete (design 10.0)', () => {
   for (const field of ['key', 'owner', 'defaultValue', 'source', 'enableCondition', 'rollback', 'deleteAfter']) {
     assert.ok(WORKBENCH_UI_FLAG[field] !== undefined && WORKBENCH_UI_FLAG[field] !== '', `flag missing ${field}`)
   }
-  assert.equal(WORKBENCH_UI_FLAG.defaultValue, false)
+  assert.equal(WORKBENCH_UI_FLAG.defaultValue, true) // 边界15 翻转
 })
 
 test('instance assembles store+registry once and wires the typed persistence bridge', async () => {

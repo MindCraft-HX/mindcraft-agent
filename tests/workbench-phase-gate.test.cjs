@@ -23,8 +23,11 @@ test('the Workbench shell is mounted only behind the build-time flag', () => {
   assert.match(main, /const onWorkbenchRoute = computed\(\(\) => route\.path === WORKBENCH_WORKSPACE_PATH\)/)
 })
 
-test('the workbench UI flag defaults to off and is build-time only', () => {
-  assert.match(flag, /defaultValue:\s*false/)
+test('the workbench UI flag defaults to ON and is build-time only (边界15)', () => {
+  // 边界15（验收发货）：默认翻转为开启——打包/开发不再需要任何环境变量，
+  // 仅显式 VITE_WORKBENCH_UI=0 回退旧 UI（逃生舱，随 flag 移除一并删除）
+  assert.match(flag, /defaultValue:\s*true/)
+  assert.match(flag, /VITE_WORKBENCH_UI !== '0'/)
   assert.match(flag, /VITE_WORKBENCH_UI/)
   // flag 纪律（设计 10.0）：不经 localStorage / 运行时切换（注释中的否定性提及不算使用）
   assert.doesNotMatch(flag, /localStorage\.\w/)

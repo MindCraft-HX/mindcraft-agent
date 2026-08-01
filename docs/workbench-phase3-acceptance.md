@@ -1,4 +1,4 @@
-# Workbench Phase 3 真机验收清单（VITE_WORKBENCH_UI=1）
+# Workbench Phase 3 真机验收清单（边界15 起 flag 默认开启）
 
 > 对应设计 docs/workbench-split-and-terminal.md 第 905/908 行完成条件中唯一的用户项。
 > 自动化基线（已通过）：npm test 435+179 / test:contract 715 / build / e2e 19。
@@ -8,16 +8,14 @@
 ## 启动方式
 
 ```bash
-# 推荐（跨 shell，等价于 VITE_WORKBENCH_UI=1 npm run dev）
-npm run dev:workbench
+# 边界15 起默认即为 Workbench UI——裸 dev 即可，无需任何环境变量
+npm run dev
 
-# 或手动设 flag —— Git Bash
-VITE_WORKBENCH_UI=1 npm run dev
-:: CMD
-set VITE_WORKBENCH_UI=1 && npm run dev
+# 旧 UI 回归（显式关闭 flag 的逃生舱）
+npm run dev:legacy
 ```
 
-注意：flag 是**构建期常量**（`VITE_WORKBENCH_UI === "1"` 才生效），改 flag 必须重启 vite，热更新不生效。不带 flag 启动（裸 `npm run dev`）即为旧 UI（用于 flag 关闭回归与迁移准备）。
+注意：flag 是**构建期常量**（仅显式 `VITE_WORKBENCH_UI=0` 回退旧 UI，其余含未设置一律默认开启；边界15 翻转），改 flag 必须重启 vite，热更新不生效。打包（vite build）同理零配置即为 Workbench UI。
 
 ## A. Agent 域（P3-5b）
 
