@@ -151,6 +151,13 @@ function setupIpcHandlers(env, platform) {
     return { ok: !err, error: err || '' };
   });
 
+  // 在系统文件管理器中显示并选中文件（边界14：文档工具栏"打开所在文件夹"）
+  ipcMain.handle(CORE_CHANNELS.SHOW_ITEM_IN_FOLDER, (event, filePath) => {
+    if (!filePath) return { ok: false, error: 'missing-file-path' };
+    shell.showItemInFolder(filePath);
+    return { ok: true, error: '' };
+  });
+
   ipcMain.handle(CORE_CHANNELS.OPEN_FILE_WITH_DEFAULT, async (_event, filePath) => {
     if (!filePath) return "missing-file-path";
     return shell.openPath(filePath);

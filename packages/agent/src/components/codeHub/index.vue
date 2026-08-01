@@ -364,6 +364,7 @@ function createWorkbenchAdapter() {
     },
     reorderProjects: reorderUnifiedTab,
     createProject: createProjectForAgent,
+    showAgentPicker: () => openAgentPicker('user'),
     getSurfaceState: () => normalizedSurfaceState.value,
     focus: () => rootRef.value?.focus?.(),
   })
@@ -741,13 +742,22 @@ provide('codehubOpenSharedSettings', openSharedSettings)
 // ── 侧边栏「项目」通知指示器 ──
 // Main.vue 提供这些 ref，codeHub 根据 unifiedTabs 状态来更新它们
 // runningCount > 0：侧边栏图标快速闪烁提醒（比 done 更紧急）
+// hasPendingTool：侧边栏图标红点提醒（工具审批等待用户，比 done 更紧急）
 // hasDoneNotification：侧边栏图标脉冲提醒（任务完成）
 const codehubHasNotification = inject('codehubHasNotification', null)
 const codehubHasRunning = inject('codehubHasRunning', null)
+const codehubHasPending = inject('codehubHasPending', null)
 watch(
   () => unifiedTabs.value.some(t => t.runningCount > 0),
   (has) => {
     if (codehubHasRunning) codehubHasRunning.value = has
+  },
+  { immediate: true }
+)
+watch(
+  () => unifiedTabs.value.some(t => t.hasPendingTool),
+  (has) => {
+    if (codehubHasPending) codehubHasPending.value = has
   },
   { immediate: true }
 )

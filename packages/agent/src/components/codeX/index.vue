@@ -238,6 +238,14 @@ const isPanelActive = computed(() => (
   (!codehubSurfaceState || codehubSurfaceState.value?.active !== false)
   && (!codehubActiveAgent || codehubActiveAgent.value === 'codex')
 ))
+
+// 焦点治理（设计 3.3）：程序化聚焦必须经此闸门——panel 所在 surface 非
+// active（hidden 或被另一 group 覆盖）时不得抢焦点；直接用户手势产生的
+// focus（如插入文本后的 el.focus()）不经此路径。
+function focusChatInput() {
+  if (!isPanelActive.value) return
+  inputEl.value?.focus()
+}
 const isReady = ref(false)
 
 // Codex 前端 debug 输出开关（需要查看详细日志时改为 true）
@@ -766,7 +774,7 @@ function applyMention(item) {
     nextTick(() => {
       if (inputEl.value) {
         const cursor = (prefix + lead + '@' + dirQuery).length
-        inputEl.value.focus()
+        focusChatInput()
         inputEl.value.setSelectionRange(cursor, cursor)
         textareaAutosize.resizeNow()
       }
@@ -779,7 +787,7 @@ function applyMention(item) {
   nextTick(() => {
     const cursor = (prefix + lead + '@' + name).length
     if (inputEl.value) {
-      inputEl.value.focus()
+      focusChatInput()
       inputEl.value.setSelectionRange(cursor, cursor)
       textareaAutosize.resizeNow()
     }
@@ -812,14 +820,14 @@ function triggerMention() {
   insertTextAtCaret(needsSpace ? ' @' : '@')
   nextTick(() => {
     refreshMentionSuggestions('')
-    inputEl.value?.focus()
+    focusChatInput()
   })
 }
 
 function applySlash(s) {
   inputText.value = `${s.cmd} `
   slashSuggestions.value = []
-  nextTick(() => inputEl.value?.focus())
+  nextTick(() => focusChatInput())
 }
 
 // ─── 命令路由中间层 ─────────────────────────────────────────
@@ -1022,7 +1030,7 @@ function triggerSlashMenu() {
     })
   }
   nextTick(() => {
-    inputEl.value?.focus()
+    focusChatInput()
     slashSuggestions.value = slashCommands.value.filter(s => s.cmd.startsWith('/'))
     slashIdx.value = 0
     refreshSlashCommands()
@@ -1882,7 +1890,7 @@ function newProject() {
   slashSuggestions.value = []
   clearMentionSuggestions()
   saveHistory()
-  nextTick(() => inputEl.value?.focus())
+  nextTick(() => focusChatInput())
 }
 
 // 根据首页/外部跳转指定的会话标识（sessionId 优先，chatId 兜底）查找目标会话
@@ -1996,7 +2004,7 @@ function switchChat(id) {
         requestAnimationFrame(() => {
           activeMsgContainer.value = msgRefs[id] || null
           restoreChatScroll(id)
-          inputEl.value?.focus()
+          focusChatInput()
         })
       })
     } else if (hasPendingMount(chat)) {
@@ -2005,21 +2013,21 @@ function switchChat(id) {
       requestAnimationFrame(() => {
         activeMsgContainer.value = msgRefs[id] || null
         restoreChatScroll(id)
-        inputEl.value?.focus()
+        focusChatInput()
       })
     } else {
       // 磁盘已加载且 DOM 完整
       requestAnimationFrame(() => {
         activeMsgContainer.value = msgRefs[id] || null
         restoreChatScroll(id)
-        inputEl.value?.focus()
+        focusChatInput()
       })
     }
   } else {
     requestAnimationFrame(() => {
       activeMsgContainer.value = msgRefs[id] || null
       restoreChatScroll(id)
-      inputEl.value?.focus()
+      focusChatInput()
     })
   }
   stop({ activationId: getActivationId() })
@@ -2034,7 +2042,7 @@ function newChat() {
     activeProject.value.chats.unshift(chat)
     activeChatId.value = chat.id
     saveHistory()
-    requestAnimationFrame(() => { inputEl.value?.focus(); smartScrollBottom(); resetScrollPrev() })
+    requestAnimationFrame(() => { focusChatInput(); smartScrollBottom(); resetScrollPrev() })
   } finally {
     setTimeout(() => { newChatLock = false }, 300)
   }
@@ -2270,7 +2278,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
   const claim = await claimCodexSessionForSend(tab, window.electronAPI.codexClaimCliSession)
   if (!claim.ok) {
     ElMessage.error({ message: claim.error || t('agent.codexSessionClaimFailed'), showClose: true })
-    nextTick(() => inputEl.value?.focus())
+    nextTick(() => focusChatInput())
     return
   }
 

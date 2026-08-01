@@ -54,16 +54,17 @@ test('HtmlViewer keeps an empty dirty draft instead of falling back to the file 
   // 否则 remount 恢复原文、保存却写出空文件（显示与落盘不一致）。
   assert.ok(viewer.includes('props.dirty ? props.editorText'), 'dirty draft (even empty) must be authoritative')
   assert.ok(viewer.includes('!props.dirty && draft.value'), 'async-load refill must not clobber a dirty draft')
-  const host = fs.readFileSync(path.join(root, 'src/components/mdViewer/index.vue'), 'utf8')
-  assert.ok(host.includes('dirty: Boolean(state?.isDirty)'), 'mdViewer must pass the dirty flag down to viewers')
+  const host = fs.readFileSync(path.join(root, 'src/documents/DocumentItemView.vue'), 'utf8')
+  assert.ok(host.includes('dirty: Boolean(state?.isDirty)'), 'DocumentItemView must pass the dirty flag down to viewers')
 })
 
 test('mdViewer exposes a source-labeled mode segment for html tabs', () => {
-  const source = fs.readFileSync(path.join(root, 'src/components/mdViewer/index.vue'), 'utf8')
-  assert.ok(source.includes('modeSegmentButtons'), 'mode segment must be data-driven per viewer type')
-  assert.ok(source.includes("label: 'doc.source'"), 'html mode segment must label edit-only as source')
-  assert.ok(source.includes('defaultEditMode'), 'mdViewer must derive per-type default modes from editState')
-  const htmlBranch = source.match(/if \(viewerType === 'html'\) \{([\s\S]*?)\n  \}/)?.[1] || ''
+  const home = fs.readFileSync(path.join(root, 'src/documents/DocumentHome.vue'), 'utf8')
+  assert.ok(home.includes('modeSegmentButtons'), 'mode segment must be data-driven per viewer type')
+  assert.ok(home.includes("label: 'doc.source'"), 'html mode segment must label edit-only as source')
+  const shell = fs.readFileSync(path.join(root, 'src/components/mdViewer/index.vue'), 'utf8')
+  assert.ok(shell.includes('defaultEditMode'), 'mdViewer must derive per-type default modes from editState')
+  const htmlBranch = home.match(/if \(viewerType === 'html'\) \{([\s\S]*?)\n  \}/)?.[1] || ''
   assert.ok(htmlBranch.includes("label: 'doc.preview'"), 'html mode segment must include preview')
   assert.equal(htmlBranch.includes('EDIT_MODE.SPLIT'), false, 'html mode segment must not include split')
 })

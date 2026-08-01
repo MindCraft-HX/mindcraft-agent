@@ -1,6 +1,14 @@
 const INTENT_TYPES = new Set(['focus-agent', 'open-document', 'focus-chat'])
 const TARGETS = new Set(['active', 'beside'])
 
+/** Workbench 正式 UI 的宿主路由（单一工作区，边界6b）：文档/对话是工作区
+ *  内的模块 tab，不再是独立整页；flag 开时 /main/mdViewer 与 /main/chat
+ *  由 router guard 重定向到此（见 router.js）。 */
+export const WORKBENCH_WORKSPACE_PATH = '/main/codeHub'
+
+/** 历史"打开文档浏览"占位 resourceId（侧栏/首页文档入口 = 聚焦文档模块 tab）。 */
+export const LEGACY_DOCUMENT_HOME_RESOURCE_ID = 'legacy://document-viewer'
+
 function boundedString(value, max = 1024) {
   return typeof value === 'string' && value.length > 0 && value.length <= max ? value : ''
 }
@@ -32,22 +40,40 @@ export function normalizeWorkbenchIntent(raw) {
   return intent
 }
 
-export function createIntentQueue({ limit = 20 } = {}) {
-  const pending = []
-  const seen = new Set()
+/**
+ * Renderer 侧 pending intent 队列：requestId 幂等去重 + 上限 + TTL 驱逐。
+ * TTL 与 main mdRouting PAYLOAD_TTL_MS（60s）对齐：同一 requestId 只在
+ * TTL 窗口内去重，过期后视为新 intent；pending 项与 seen 记录同步过期，
+ * seen 不会随运行时间无界增长。
+ */
+export function createIntentQueue({ limit = 20, ttlMs = 60_000, now = () => Date.now() } = {}) {
+  let pending = []
+  const seen = new Map()
   const max = Math.max(1, Math.min(100, Number(limit) || 20))
+  const ttl = Math.max(1, Number(ttlMs) || 60_000)
+
+  function evictExpired() {
+    const cutoff = now() - ttl
+    pending = pending.filter(entry => entry.enqueuedAt >= cutoff)
+    for (const [requestId, firstSeenAt] of seen) {
+      if (firstSeenAt < cutoff) seen.delete(requestId)
+    }
+  }
 
   return {
     push(raw) {
       const intent = normalizeWorkbenchIntent(raw)
-      if (!intent || seen.has(intent.requestId)) return false
-      seen.add(intent.requestId)
-      pending.push(intent)
+      if (!intent) return false
+      evictExpired()
+      if (seen.has(intent.requestId)) return false
+      seen.set(intent.requestId, now())
+      pending.push({ intent, enqueuedAt: now() })
       if (pending.length > max) pending.shift()
       return true
     },
     drain() {
-      const intents = pending.splice(0, pending.length)
+      evictExpired()
+      const intents = pending.splice(0, pending.length).map(entry => entry.intent)
       return intents
     },
     clear() {
@@ -55,9 +81,43 @@ export function createIntentQueue({ limit = 20 } = {}) {
       seen.clear()
     },
     get size() {
+      evictExpired()
       return pending.length
     },
   }
+}
+
+/**
+ * intent → 公开兼容路由（设计 4.4：route 只表达导航意图，不编码 group/item）。
+ * 独立导出供 navigation coordinator 在 dispatch 前解析目标 fullPath
+ * （pending 事务登记与 afterEach 回声归类都依赖它）。
+ *
+ * 单一工作区（边界6b）：opts.workspace=true（Workbench 正式 UI）时所有
+ * intent 恒映射 /main/codeHub——文档/对话是工作区内模块 tab，导航层只负责
+ * 跳到工作区，模块聚焦由 workbench adapter 经 store.open 完成。
+ * workspace 缺省（legacy 调用方）保持历史映射（mdViewer/chat 整页路由）。
+ */
+export function resolveIntentRoute(intent, { workspace = false } = {}) {
+  if (!intent || typeof intent !== 'object') return null
+  if (intent.type === 'open-document') {
+    return { path: workspace ? WORKBENCH_WORKSPACE_PATH : '/main/mdViewer' }
+  }
+  if (intent.type === 'focus-chat') {
+    if (workspace) return { path: WORKBENCH_WORKSPACE_PATH }
+    const sessionId = intent.chatTarget?.sessionId
+    return sessionId ? { path: '/main/chat', query: { sessionId } } : { path: '/main/chat' }
+  }
+  if (intent.type === 'focus-agent') {
+    // Query keys mirror what CodeHub consumes (route.query.agent /
+    // projectId / chatId / sessionId).
+    const query = {}
+    if (intent.agentTarget?.agent) query.agent = intent.agentTarget.agent
+    if (intent.agentTarget?.projectId) query.projectId = intent.agentTarget.projectId
+    if (intent.agentTarget?.chatId) query.chatId = intent.agentTarget.chatId
+    if (intent.agentTarget?.sessionId) query.sessionId = intent.agentTarget.sessionId
+    return Object.keys(query).length ? { path: '/main/codeHub', query } : { path: '/main/codeHub' }
+  }
+  return null
 }
 
 /**
@@ -69,30 +129,11 @@ export function createIntentQueue({ limit = 20 } = {}) {
 export function createLegacyNavigationAdapter({ router } = {}) {
   if (!router || typeof router.push !== 'function') throw new Error('router.push is required')
 
-  function routeForIntent(intent) {
-    if (intent.type === 'open-document') return { path: '/main/mdViewer' }
-    if (intent.type === 'focus-chat') {
-      const sessionId = intent.chatTarget?.sessionId
-      return sessionId ? { path: '/main/chat', query: { sessionId } } : { path: '/main/chat' }
-    }
-    if (intent.type === 'focus-agent') {
-      // Query keys mirror what CodeHub consumes (route.query.agent /
-      // projectId / chatId / sessionId).
-      const query = {}
-      if (intent.agentTarget?.agent) query.agent = intent.agentTarget.agent
-      if (intent.agentTarget?.projectId) query.projectId = intent.agentTarget.projectId
-      if (intent.agentTarget?.chatId) query.chatId = intent.agentTarget.chatId
-      if (intent.agentTarget?.sessionId) query.sessionId = intent.agentTarget.sessionId
-      return Object.keys(query).length ? { path: '/main/codeHub', query } : { path: '/main/codeHub' }
-    }
-    return null
-  }
-
   return {
     dispatch(raw) {
       const intent = normalizeWorkbenchIntent(raw)
       if (!intent) return Promise.resolve({ accepted: false, reason: 'invalid-intent' })
-      const route = routeForIntent(intent)
+      const route = resolveIntentRoute(intent)
       if (!route) return Promise.resolve({ accepted: false, reason: 'unsupported-intent' })
       return Promise.resolve(router.push(route))
         .then(() => ({ accepted: true, requestId: intent.requestId, intent }))
@@ -107,7 +148,7 @@ export function createLegacyNavigationAdapter({ router } = {}) {
  * resourceId）。requestId 由 时间戳 + 实例内序号 组成，同一 dispatcher
  * 内单调唯一，queue 幂等去重可直接依赖。
  */
-export function createIntentDispatcher({ adapter, source } = {}) {
+export function createIntentDispatcher({ adapter, source, origin } = {}) {
   if (!adapter || typeof adapter.dispatch !== 'function') throw new Error('adapter.dispatch is required')
   const label = boundedString(source, 128) || 'unknown'
   let sequence = 0
@@ -116,7 +157,7 @@ export function createIntentDispatcher({ adapter, source } = {}) {
       requestId: `${label}-${Date.now()}-${++sequence}`,
       source: label,
       ...intent,
-    })
+    }, origin ? { origin } : undefined)
   }
 }
 
@@ -127,7 +168,9 @@ export function documentPayloadToIntent(payload = {}) {
   return normalizeWorkbenchIntent({
     requestId,
     type: 'open-document',
-    target: 'active',
+    // 边界7：agent 消息里点文档链接 = 对话旁分屏看文档（VSCode 语义）；
+    // 文档模块已在布局时 openItem 只做 reveal，不会重复分屏
+    target: 'beside',
     source: boundedString(payload.source, 128) || 'document-open',
     resourceId,
   })

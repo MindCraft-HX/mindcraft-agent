@@ -318,6 +318,14 @@ const isPanelActive = computed(() => (
   (!codehubSurfaceState || codehubSurfaceState.value?.active !== false)
   && (!codehubActiveAgent || codehubActiveAgent.value === 'claudeCode')
 ))
+
+// 焦点治理（设计 3.3）：程序化聚焦必须经此闸门——panel 所在 surface 非
+// active（hidden 或被另一 group 覆盖）时不得抢焦点；直接用户手势产生的
+// focus（如插入文本后的 el.focus()）不经此路径。
+function focusChatInput() {
+  if (!isPanelActive.value) return
+  inputEl.value?.focus()
+}
 const isReady = ref(false)
 const initializing = ref(true)
 
@@ -1844,7 +1852,7 @@ function applyMention(item) {
     nextTick(() => {
       if (inputEl.value) {
         const cursor = (prefix + lead + '@' + dirQuery).length
-        inputEl.value.focus()
+        focusChatInput()
         inputEl.value.setSelectionRange(cursor, cursor)
         textareaAutosize.resizeNow()
       }
@@ -1857,7 +1865,7 @@ function applyMention(item) {
   nextTick(() => {
     const cursor = (prefix + lead + '@' + name).length
     if (inputEl.value) {
-      inputEl.value.focus()
+      focusChatInput()
       inputEl.value.setSelectionRange(cursor, cursor)
       textareaAutosize.resizeNow()
     }
@@ -1872,7 +1880,7 @@ function triggerMention() {
   insertTextAtCaret(needsSpace ? ' @' : '@')
   nextTick(() => {
     refreshMentionSuggestions('')
-    inputEl.value?.focus()
+    focusChatInput()
   })
 }
 
@@ -1880,7 +1888,7 @@ function triggerSlashMenu() {
   inputText.value = '/'
   loadModelPanelState()
   nextTick(() => {
-    inputEl.value?.focus()
+    focusChatInput()
     slashSuggestions.value = slashCommands.value.filter(s => s.cmd.startsWith('/'))
     slashIdx.value = 0
     refreshSlashCommands(true)
@@ -2082,7 +2090,7 @@ function newProject() {
   clearMentionSuggestions()
   resetMetrics()
   saveHistory()
-  nextTick(() => inputEl.value?.focus())
+  nextTick(() => focusChatInput())
 }
 
 // 根据首页/外部跳转指定的会话标识（sessionId 优先，chatId 兜底）查找目标会话
@@ -2119,7 +2127,7 @@ async function switchProject(id, preferredChat = null) {
   if (preferred) {
     switchChat(preferred.id)
     saveHistory()
-    nextTick(() => inputEl.value?.focus())
+    nextTick(() => focusChatInput())
     return
   }
 
@@ -2135,7 +2143,7 @@ async function switchProject(id, preferredChat = null) {
   if (p.chats?.length) {
     const firstChatId = p.chats[0]?.id || null
     if (firstChatId) switchChat(firstChatId)
-    nextTick(() => inputEl.value?.focus())
+    nextTick(() => focusChatInput())
   }
   } finally { stop({ activationId: getActivationId() }) }
 }
@@ -2413,7 +2421,7 @@ function newChat() {
     activeChatId.value = c.id
     resetMetrics()
     saveHistory()
-    nextTick(() => inputEl.value?.focus())
+    nextTick(() => focusChatInput())
   } finally {
     // 延迟解锁，防止双击/事件冒泡导致重复创建
     setTimeout(() => { newChatLock = false }, 300)
@@ -2446,14 +2454,14 @@ function switchChat(id) {
     chat._loadingMessages = true
     void ensureChatMessagesLoaded(chat).finally(() => {
       chat._loadingMessages = false
-      requestAnimationFrame(() => { setupHistoryTopObserver(); restoreChatScroll(id); inputEl.value?.focus() })
+      requestAnimationFrame(() => { setupHistoryTopObserver(); restoreChatScroll(id); focusChatInput() })
     })
   } else if (chat?.filePath && chat._messagesLoaded && hasPendingMount(chat)) {
     // T177-P2: 磁盘已加载但有未补齐的 pending → 立即恢复 scroll/focus，后台 resume
     void resumeMount(chat)
-    requestAnimationFrame(() => { setupHistoryTopObserver(); restoreChatScroll(id); inputEl.value?.focus() })
+    requestAnimationFrame(() => { setupHistoryTopObserver(); restoreChatScroll(id); focusChatInput() })
   } else {
-    requestAnimationFrame(() => { setupHistoryTopObserver(); restoreChatScroll(id); inputEl.value?.focus() })
+    requestAnimationFrame(() => { setupHistoryTopObserver(); restoreChatScroll(id); focusChatInput() })
   }
   stop({ activationId: getActivationId() })
 }
@@ -2685,7 +2693,7 @@ async function selectDir(project, onAfterSelect) {
     sidebarLoading.value = false
   }
   saveHistory()
-  nextTick(() => inputEl.value?.focus())
+  nextTick(() => focusChatInput())
 }
 let sessionCounter = 0
 const nextSessionId = () => `session-${++sessionCounter}-${Date.now()}`
@@ -2753,7 +2761,7 @@ function insertTextAtCaret(insertText) {
   nextTick(() => {
     if (!inputEl.value) return
     const pos = start + insertText.length
-    inputEl.value.focus()
+    focusChatInput()
     inputEl.value.setSelectionRange(pos, pos)
     textareaAutosize.resizeNow()
   })
@@ -2811,7 +2819,7 @@ const {
   getCwd: () => activeProject.value?.cwd || '',
   getInputText: () => inputText.value,
   setInputText: (v) => { inputText.value = v },
-  focusInput: () => nextTick(() => inputEl.value?.focus()),
+  focusInput: () => nextTick(() => focusChatInput()),
   autosizeSchedule: textareaAutosize.scheduleResize,  // Phase 5: rAF 合并
   onEffortChange: (level, tab) => {
     const effort = normalizeClaudeEffort(level) || 'medium'

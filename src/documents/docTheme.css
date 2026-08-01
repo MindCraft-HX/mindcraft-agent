@@ -1,0 +1,68 @@
+/**
+ * docTheme — 文档域 chrome 变量级联（唯一事实源）。
+ *
+ * 历史：这组 --doc-* 变量原本定义在 mdViewer/index.vue 的 scoped 样式
+ * （.doc-viewer）里；Workbench 直接宿主 DocumentItemView/CodeTextViewer，
+ * 绕过 .doc-viewer 后全部回落到硬编码默认值（深色代码卡/缺文字色）。
+ * 抽到本文件后两个壳各自 @import：legacy scoped 行为不变，workbench
+ * 宿主根（.wb-document-surface / .wb-document-home）获得同一套级联。
+ */
+.doc-viewer,
+.wb-document-surface,
+.wb-document-home {
+  --doc-bg: var(--cc-bg, #ffffff);
+  --doc-paper: var(--cc-bg-secondary, #ffffff);
+  --doc-line: var(--cc-border-medium, #e5e7eb);
+  --doc-line-strong: var(--cc-border-strong, #cbd5e1);
+  --doc-text: var(--cc-text, #1f2937);
+  --doc-muted: var(--cc-text-dim, #64748b);
+  --doc-accent: var(--cc-primary, #2563eb);
+  --doc-code-bg: var(--cc-bg-code-deep, #111827);
+  --doc-code-header-bg: var(--cc-bg-elevated, #f0eee9);
+  --doc-code-header-border: var(--doc-line, #e2dfd9);
+  --doc-code-label: var(--cc-text-secondary, #222);
+  --doc-code-btn-bg: var(--cc-btn-bg, #eceae6);
+  --doc-code-btn-border: var(--cc-btn-border, #ddd9d3);
+  --doc-code-btn-text: var(--cc-btn-text, #3d3d3d);
+  --doc-code-btn-hover-bg: var(--cc-btn-bg-hover, #e2dfd9);
+  --doc-code-btn-hover-border: var(--cc-btn-border-hover, #b8b4ae);
+  --doc-code-btn-hover-text: var(--cc-btn-text-hover, #2c2c2c);
+  --doc-inline-code-bg: var(--cc-bg-hover, #eff6ff);
+  /* 浠ｇ爜鏌ョ湅鍣?UI chrome 鍙橀噺锛堜唬鐮佽〃闈㈡湰韬繚鎸佹繁鑹?IDE 椋庢牸锛?*/
+  --doc-code-meta-bg: var(--cc-bg-elevated, rgba(255, 255, 255, 0.92));
+  --doc-code-meta-border: var(--doc-line, #d9e3f0);
+  --doc-code-path: var(--doc-muted, #475569);
+  --doc-source-btn-bg: var(--cc-bg-secondary, #f8fafc);
+  --doc-source-btn-border: var(--doc-line, #d4deea);
+  --doc-source-btn-text: var(--doc-text, #334155);
+  --doc-source-btn-hover-bg: var(--cc-primary-bg, #eff6ff);
+  --doc-source-btn-hover-border: var(--cc-primary, #93c5fd);
+  --doc-source-btn-hover-text: var(--cc-primary, #1d4ed8);
+  --doc-code-input-bg: var(--doc-paper, #ffffff);
+  --doc-code-input-border: var(--doc-line, #d4deea);
+  --doc-code-input-text: var(--doc-text, #0f172a);
+  --doc-code-input-focus-border: var(--cc-primary, #60a5fa);
+  --doc-code-loading-gradient: linear-gradient(135deg, var(--cc-bg-secondary, rgba(219,234,254,0.45)), var(--cc-bg-elevated, rgba(255,255,255,0.95)));
+  --doc-code-loading-text: var(--doc-text, #1e293b);
+  --doc-code-loading-subtext: var(--doc-muted, #64748b);
+  --doc-code-spinner-border: var(--cc-primary-bg, #dbeafe);
+  --doc-code-spinner-accent: var(--cc-primary, #2563eb);
+  /* Source file viewer chrome. Keep this layer local to mdViewer. */
+  --doc-code-surface-bg: var(--cc-bg-code-deep, #111827);
+  --doc-code-surface-text: var(--cc-hljs-text, var(--doc-text, #e2e8f0));
+  --doc-code-toolbar-bg: var(--cc-bg-deep, var(--doc-code-surface-bg));
+  --doc-code-gutter-bg: var(--cc-bg-deepest, var(--doc-code-surface-bg));
+  --doc-code-gutter-text: var(--cc-text-dim, #64748b);
+  --doc-code-gutter-border: var(--cc-border-medium, rgba(148, 163, 184, 0.18));
+  --doc-code-surface-border: var(--doc-line, #dbe4f0);
+  --doc-code-surface-shadow: var(--cc-shadow, rgba(15, 23, 42, 0.14));
+  --doc-code-toolbar-border: var(--cc-border-medium, rgba(148, 163, 184, 0.18));
+  --doc-code-line-hover-bg: color-mix(in srgb, var(--cc-primary, #60a5fa) 8%, transparent);
+  --doc-code-line-active-bg: color-mix(in srgb, var(--cc-primary, #60a5fa) 16%, transparent);
+  --doc-code-line-match-bg: color-mix(in srgb, #facc15 18%, transparent);
+  --doc-code-fold-bg: color-mix(in srgb, var(--cc-primary, #3b82f6) 10%, transparent);
+  --doc-code-fold-text: var(--doc-code-surface-text);
+  --doc-code-fold-meta: var(--cc-primary, #60a5fa);
+  --doc-code-progress-bg: var(--doc-code-toolbar-bg);
+  --doc-code-progress-text: var(--cc-primary, #60a5fa);
+}

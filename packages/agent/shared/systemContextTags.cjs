@@ -1,3 +1,8 @@
+// 双运行时共享模块：Node/Electron 主进程 require .cjs（本地 node 22.11 无
+// require(esm)），vite renderer import .mjs 孪生（vite dev 不做 CJS 源码
+// interop）。两文件正文必须逐字节一致（仅 exports 行不同），由
+// tests/agent-shared-dual-module.test.cjs 机械锁定——改一边必须同步另一边。
+
 'use strict'
 
 const DELIMITED_SYSTEM_TAG_PATTERN = /<([a-zA-Z][\w-]*(?:[_-])[\w-]*)\b[^>]*>[\s\S]*?<\/\1>/g

@@ -27,7 +27,7 @@
           <div class="sidebar-nav">
             <div
               class="sidebar-item"
-              :class="{ active: activeIndex === '/main/codeHub', 'has-running': codehubHasRunning && activeIndex !== '/main/codeHub', 'has-notification': !codehubHasRunning && codehubHasNotification && activeIndex !== '/main/codeHub' }"
+              :class="{ active: activeIndex === '/main/codeHub', 'has-running': codehubHasRunning && activeIndex !== '/main/codeHub', 'has-pending': !codehubHasRunning && codehubHasPending && activeIndex !== '/main/codeHub', 'has-notification': !codehubHasRunning && !codehubHasPending && codehubHasNotification && activeIndex !== '/main/codeHub' }"
               @click="openAgentHub"
               :title="$t('nav.project')"
             >
@@ -189,7 +189,12 @@
 
       <!-- 右侧内容区 -->
       <el-main class="content-layout">
-        <router-view v-slot="{ Component }">
+        <!-- Workbench 正式 UI（设计 3.2 / 7.1）：仅在 build-time flag 开启且
+             处于工作区路由（/main/codeHub，边界6b 单一工作区）时接管内容区；
+             flag 关闭时整块不渲染，旧 router-view 行为逐字节保留
+             （phase-gate 测试锁定）。 -->
+        <WorkbenchShell v-if="workbenchUiEnabled" :visible="onWorkbenchRoute" />
+        <router-view v-if="!workbenchUiEnabled || !onWorkbenchRoute" v-slot="{ Component }">
           <keep-alive :include="['codeHub', 'mdViewer', 'chat']">
             <component :is="Component" />
           </keep-alive>
@@ -211,8 +216,11 @@ import { SharedSettings, useClaudeThemeStore } from '@mindcraft/agent';
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue';
 import { storeToRefs } from 'pinia';
 import { usePluginStore } from '@/stores/pluginStore';
-import { createLegacyNavigationAdapter, createIntentDispatcher, documentPayloadToIntent } from '@/workbench/navigationIntent.mjs';
+import { createIntentDispatcher, createIntentQueue, documentPayloadToIntent, WORKBENCH_WORKSPACE_PATH } from '@/workbench/navigationIntent.mjs';
+import { getNavigationCoordinator } from '@/workbench/navigationCoordinatorInstance.mjs';
 import { getAppCloseCoordinator } from '@/lifecycle/appCloseCoordinator.mjs';
+import WorkbenchShell from '@/components/workbench/WorkbenchShell.vue';
+import { isWorkbenchUiEnabled } from '@/workbench/workbenchFeatureFlag.mjs';
 
 // CloseCoordinator 桥接：主 workbench renderer 存活期间消费 main 的
 // 退出握手请求（dirty participant 在各业务模块内注册，如 mdViewer）。
@@ -227,6 +235,8 @@ const isMac = window.electronAPI?.isMac ?? false;
 const codehubHasNotification = ref(false);
 // session 运行中状态：由 codeHub 更新，用于侧边栏"项目"图标闪烁提醒
 const codehubHasRunning = ref(false);
+// 工具审批待处理状态：由 codeHub 更新，用于侧边栏"项目"图标红点提醒
+const codehubHasPending = ref(false);
 const pluginStore = usePluginStore();
 const { enabledPlugins } = storeToRefs(pluginStore);
 const claudeTheme = useClaudeThemeStore();
@@ -235,6 +245,7 @@ provide("settingsDrawer", settingsDrawer);
 provide("activeSetting", activeSetting);
 provide("codehubHasNotification", codehubHasNotification);
 provide("codehubHasRunning", codehubHasRunning);
+provide("codehubHasPending", codehubHasPending);
 
 function openSettings() {
   sharedSettingsRef.value?.open()
@@ -247,25 +258,36 @@ const closeWin = () => window.electronAPI?.close()
 
 const route = useRoute();
 const router = useRouter();
-// 文档打开等主进程 push 的 intent 自带 requestId，直接走 adapter；
-// 侧栏入口走 dispatcher 工厂统一生成 requestId 与 source。
-const navigationAdapter = createLegacyNavigationAdapter({ router });
+// Workbench 正式 UI 开关（设计 10.0 flag 纪律）：build-time env 决定，
+// 默认 false；非工作区路由（home / pluginMarket / 插件路由）即使
+// flag 开启也仍走旧 router-view。单一工作区（边界6b）：shell 只在
+// /main/codeHub 显示；/main/mdViewer、/main/chat 由 router guard 重定向至此。
+const workbenchUiEnabled = isWorkbenchUiEnabled();
+const onWorkbenchRoute = computed(() => route.path === WORKBENCH_WORKSPACE_PATH);
+// 唯一导航协调器（设计 4.4）：每次事务分配单调 navigationEpoch 与 origin
+// （sidebar / external-route / workbench-projection），route 回声按登记
+// 归类，projection 不再触发 open/focus；requestId 幂等 + 重复导航短路。
+const navigationCoordinator = getNavigationCoordinator();
 
 // 侧栏入口统一走 typed navigation intent（设计 4.4）。
 // /main/home、/main/pluginMarket 与插件路由不是 workbench 业务面，保持直接路由。
 const dispatchNavIntent = createIntentDispatcher({
-  adapter: navigationAdapter,
+  adapter: navigationCoordinator,
   source: 'sidebar',
+  origin: 'sidebar',
 });
 const openAgentHub = () => dispatchNavIntent({ type: 'focus-agent' })
-const openChatHome = () => dispatchNavIntent({ type: 'focus-chat' })
+// 模块级分屏（边界7）：辅助模块（对话/文档）从侧栏打开一律 beside——
+// 在右栏分屏打开（布局尚无该模块时自动创建 secondary），agent 对话恒在
+// 左栏不被顶掉；模块已在布局时 openItem 只做 reveal/激活（VSCode 语义）。
+const openChatHome = () => dispatchNavIntent({ type: 'focus-chat', target: 'beside' })
 
 const activeIndex = computed(() => {
   return route.meta.parent || "/main/codeHub"
 })
 
-// 文档浏览：主窗口内嵌视图（不再弹独立窗口）
-const openMdBrowser = () => dispatchNavIntent({ type: 'open-document', resourceId: 'legacy://document-viewer' })
+// 文档浏览：主窗口内嵌视图（不再弹独立窗口）；beside 分屏打开（边界7，见上）
+const openMdBrowser = () => dispatchNavIntent({ type: 'open-document', resourceId: 'legacy://document-viewer', target: 'beside' })
 
 // 插件：当前激活的插件 ID（通过路由参数判断）
 const pluginActiveId = computed(() => {
@@ -279,23 +301,34 @@ function openPlugin(pluginId) {
   router.push(`/main/plugin/${pluginId}`)
 }
 
-// 监听主进程 push 的文档打开请求（agent 消息点文档链接时触发）
+// 监听主进程 push 的文档打开请求（agent 消息点文档链接时触发）。
+// push 的 intent 先入队：requestId 幂等窗口 + TTL 驱逐（main 每次
+// openMdInMain 生成新 requestId，合法重复点击不会被误去重）；当前 router
+// 始终就绪故 push 后立即 drain，Phase 3 ready/drain 就绪信号接管时替换
+// drain 时机（设计 4.4 OPEN_WORKBENCH_ITEM + DRAIN_WORKBENCH_INTENTS）。
+// 主进程 push 属 external-route origin；协调器再做一次 requestId 幂等。
+const pushedIntentQueue = createIntentQueue({ limit: 20 })
 let disposeOpenMdViewer = null
+let legacyOpenSeq = 0
 onMounted(async () => {
   disposeOpenMdViewer = window.electronAPI?.onOpenMdViewer?.((payload) => {
     const intent = documentPayloadToIntent(payload)
     if (intent) {
-      void navigationAdapter.dispatch(intent)
+      if (pushedIntentQueue.push(intent)) {
+        for (const queued of pushedIntentQueue.drain()) {
+          void navigationCoordinator.dispatch(queued, { origin: 'external-route' })
+        }
+      }
       return
     }
     // Keep the legacy notification usable for callers that do not carry a
     // document payload (for example a plain "show documents" command).
-    void navigationAdapter.dispatch({
-      requestId: `route-${Date.now()}`,
+    void navigationCoordinator.dispatch({
+      requestId: `route-${Date.now()}-${++legacyOpenSeq}`,
       type: 'open-document',
       resourceId: 'legacy://document-viewer',
       source: 'legacy-open-md-viewer',
-    })
+    }, { origin: 'external-route' })
   })
   // 插件系统：加载已安装列表 + 监听主进程变更
   await pluginStore.loadInstalledPlugins()
@@ -485,6 +518,12 @@ window.electronAPI?.openTabByName?.((progress) => {
     .sidebar-label { color: var(--cc-warning, #e6a23c); }
   }
 
+  /* 工具审批待处理：侧边栏图标红点（等待用户操作，无动画） */
+  &.has-pending {
+    color: var(--cc-danger, #f56c6c);
+    .sidebar-label { color: var(--cc-danger, #f56c6c); }
+  }
+
   /* 任务完成通知：侧边栏图标脉冲 */
   &.has-notification {
     color: var(--cc-warning, #e6a23c);
@@ -492,8 +531,8 @@ window.electronAPI?.openTabByName?.((progress) => {
     .sidebar-label { color: var(--cc-warning, #e6a23c); }
   }
 
-  /* 共享的右上角小圆点（has-running 闪烁，has-notification 静止） */
-  &.has-running::after, &.has-notification::after {
+  /* 共享的右上角小圆点（has-running 闪烁，has-pending/has-notification 静止） */
+  &.has-running::after, &.has-pending::after, &.has-notification::after {
     content: '';
     position: absolute;
     top: 6px;
@@ -502,6 +541,9 @@ window.electronAPI?.openTabByName?.((progress) => {
     height: 7px;
     border-radius: 50%;
     background: var(--cc-warning, #e6a23c);
+  }
+  &.has-pending::after {
+    background: var(--cc-danger, #f56c6c);
   }
   &.has-running::after {
     animation: running-dot-blink 0.7s ease-in-out infinite;

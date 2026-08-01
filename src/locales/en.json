@@ -854,6 +854,7 @@
 	"doc": {
 		"openFile": "Open File",
 		"opening": "Opening document",
+		"loadFailed": "Failed to load document",
 		"openingHint": "Setting up document framework, then reading and rendering content.",
 		"emptyHint": "Open or drag in a local file to start browsing documents",
 		"unsupported": "Preview not supported for this file type",
@@ -899,7 +900,11 @@
 		"discardEditsConfirm": "You have unsaved changes. Discard them?",
 		"externalChangeConflict": "The file was changed externally and conflicts with your unsaved edits",
 		"cannotSaveNoPath": "Cannot save: missing file path",
-		"toggleEditMode": "Toggle edit/preview mode"
+		"toggleEditMode": "Toggle edit/preview mode",
+		"recentDocs": "Recent documents",
+		"togglePaged": "Paged",
+		"toggleFull": "Fullscreen",
+		"revealInFolder": "Click to reveal in folder"
 	},
 	"float": {
 		"selectModel": "Select Model",
@@ -1008,5 +1013,15 @@
 		"reset": "Reset to default",
 		"resetAll": "Reset all to defaults",
 		"conflict": "Conflicts with another shortcut"
+	},
+	"workbench": {
+		"agentPlaceholder": "Agent",
+		"chatPlaceholder": "Chat",
+		"docsHome": "Documents Home",
+		"closeTab": "Close tab",
+		"tabs": "Tabs",
+		"itemsLimit": "Too many open tabs (limit 20). Close some tabs first",
+		"primaryNotEmpty": "The primary pane must keep at least one tab; it cannot be emptied",
+		"skeletonHint": "Workbench skeleton · content panels land in a later milestone"
 	}
 }

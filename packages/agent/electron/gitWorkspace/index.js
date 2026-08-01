@@ -22,8 +22,19 @@ const { getWorkspaceChanges, getFileDiff, ERROR_CODES } = require('./gitWorkspac
  * Register git workspace IPC handlers on the given ipcMain instance.
  *
  * @param {Electron.IpcMain} targetIpcMain — ipcMain or sandboxed instance
+ * @param {object} [options]
+ * @param {(cwd: string) => boolean} [options.isWorkspaceAuthorized] — main
+ *   侧 workspace 授权判定（electron/workbench/workspaceAccess）。提供时
+ *   renderer 自报的 cwd 必须是已打开（已注册）的项目，否则拒绝执行 git
+ *   命令；未提供时保持旧行为（测试/独立接线）。
  */
-function registerGitWorkspaceIpc(targetIpcMain = ipcMain) {
+function registerGitWorkspaceIpc(targetIpcMain = ipcMain, { isWorkspaceAuthorized } = {}) {
+  const authorized = typeof isWorkspaceAuthorized === 'function' ? isWorkspaceAuthorized : null
+
+  function workspaceDenied(payload) {
+    return { ...payload, errorCode: ERROR_CODES.WORKSPACE_NOT_AUTHORIZED }
+  }
+
   // ── Workspace changes (lightweight file list) ──
 
   targetIpcMain.handle(CORE_CHANNELS.GIT_WORKSPACE_CHANGES, async (_event, { cwd }) => {
@@ -37,6 +48,16 @@ function registerGitWorkspaceIpc(targetIpcMain = ipcMain) {
         summary: { staged: 0, unstaged: 0, untracked: 0, totalFiles: 0 },
         errorCode: ERROR_CODES.NO_CWD,
       };
+    }
+
+    if (authorized && !authorized(cwd)) {
+      return workspaceDenied({
+        isGitRepo: false,
+        repoRoot: '',
+        branch: '',
+        entries: [],
+        summary: { staged: 0, unstaged: 0, untracked: 0, totalFiles: 0 },
+      });
     }
 
     try {
@@ -97,6 +118,19 @@ function registerGitWorkspaceIpc(targetIpcMain = ipcMain) {
         truncatedAtLines: null,
         errorCode: ERROR_CODES.INVALID_PATH,
       };
+    }
+
+    if (authorized && !authorized(cwd)) {
+      return workspaceDenied({
+        relativePath,
+        changeKind,
+        diff: '',
+        additions: 0,
+        deletions: 0,
+        binary: false,
+        truncated: false,
+        truncatedAtLines: null,
+      });
     }
 
     try {

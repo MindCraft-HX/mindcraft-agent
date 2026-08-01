@@ -2374,7 +2374,7 @@ function shouldResumeCodexSession({ previousCliId } = {}) {
   return Boolean(String(previousCliId || '').trim())
 }
 
-function setupCodexCliHandlers() {
+function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
   ipcMain.handle(CODEX_CHANNELS.AGENT_QUERY, async (event, { prompt, images, cwd, sessionId, networkAccessEnabled, webSearchMode, additionalDirectories, sandboxMode: frontendSandbox, model: modelOverride, reasoningEffort: reasoningEffortOverride }) => {
     const runtime = await readCodexRuntimeConfigForRequest()
     if (CODEX_DEBUG) console.log('[codex-diag] readRuntimeConfig:', {
@@ -3509,6 +3509,8 @@ function setupCodexCliHandlers() {
   // T178: in-flight dedup — 同 cwd 并发调用共享同一结果
   ipcMain.handle(CODEX_CHANNELS.LIST_SESSIONS_BY_CWD, async (_, cwd) => {
     if (!cwd) return []
+    // 项目激活即登记 main 侧 workspace 授权（workspaceRegistry，B8/C4）
+    onWorkspaceOpened?.({ cwd, source: 'codex-project-scan' })
     const normalizedTarget = normalizeFsPath(cwd)
     const pending = _pendingCodexScans.get(normalizedTarget)
     if (pending) return (await pending).map(s => ({ ...s }))

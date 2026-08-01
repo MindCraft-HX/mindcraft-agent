@@ -14,14 +14,14 @@ const { registerGitWorkspaceIpc } = require('./gitWorkspace')
 const { getDb } = require('./db')
 const { getLocale: facadeGetLocale, setLocale: facadeSetLocale } = require('./settingsFacade')
 
-function registerAgentIPCs(targetIpcMain = ipcMain) {
-  setupClaudeHandlers()
-  setupCodexCliHandlers()
+function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorkspaceAuthorized } = {}) {
+  setupClaudeHandlers({ onWorkspaceOpened })
+  setupCodexCliHandlers({ onWorkspaceOpened })
   registerLocalSearchIpc(targetIpcMain)
   setupHomeMetricsHandlers(targetIpcMain)
   registerSessionInstructionIpc(targetIpcMain)
   registerCodehubSessionIndexIpc(targetIpcMain)
-  registerGitWorkspaceIpc(targetIpcMain)
+  registerGitWorkspaceIpc(targetIpcMain, { isWorkspaceAuthorized })
 
   // System-level import IPC (T163): CC Switch SQL may contain both CodeX and Claude providers
   {

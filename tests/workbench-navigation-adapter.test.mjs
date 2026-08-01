@@ -1,0 +1,308 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  createWorkbenchNavigationAdapter,
+  LEGACY_DOCUMENT_HOME_RESOURCE_ID,
+} from '../src/workbench/workbenchNavigationAdapter.mjs'
+import {
+  AGENT_ITEM_ID,
+  CHAT_ITEM_ID,
+  DOCUMENT_HOME_ITEM_ID,
+} from '../src/workbench/workbenchRegistry.mjs'
+import {
+  createDefaultLayout,
+  MAX_WORKBENCH_ITEMS,
+  openItem,
+} from '../src/workbench/layoutModel.mjs'
+import { setWorkbenchNotifier } from '../src/workbench/workbenchNotices.mjs'
+import { createWorkbenchStore } from '../src/workbench/workbenchStore.mjs'
+
+function createHarness({ layout = null } = {}) {
+  const calls = { push: [], open: [], agentActivate: [], chatActivate: [], notify: [] }
+  const router = {
+    async push(route) { calls.push.push(route) },
+  }
+  const store = {
+    getSnapshot() { return { layout: layout || createDefaultLayout() } },
+    open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
+  }
+  const registry = {
+    resolveAdapter(itemId) {
+      if (itemId === AGENT_ITEM_ID) return { activate: context => calls.agentActivate.push(context) }
+      if (itemId === CHAT_ITEM_ID) return { activate: async context => { calls.chatActivate.push(context) } }
+      return null
+    },
+  }
+  const adapter = createWorkbenchNavigationAdapter({ router, store, registry })
+  setWorkbenchNotifier(reason => calls.notify.push(reason))
+  return { adapter, calls }
+}
+
+let seq = 0
+function intent(partial) {
+  return { requestId: `test-${Date.now()}-${++seq}`, source: 'test', ...partial }
+}
+
+test('focus-agent：router.push 落在 codeHub 且 store.open 激活 agent slot', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({ type: 'focus-agent' }))
+  assert.equal(result.accepted, true)
+  assert.deepEqual(calls.push, [{ path: '/main/codeHub' }])
+  assert.deepEqual(calls.open, [{
+    itemId: AGENT_ITEM_ID,
+    item: { type: 'agent', singleton: true },
+    opts: { target: 'active' },
+  }])
+  assert.deepEqual(calls.agentActivate, [])
+})
+
+test('focus-agent 带 agentTarget：项目激活委托 agent adapter，target=beside 透传', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({
+    type: 'focus-agent',
+    target: 'beside',
+    agentTarget: { agent: 'claudeCode', projectId: 'claude:1' },
+  }))
+  assert.equal(result.accepted, true)
+  assert.deepEqual(calls.push, [{ path: '/main/codeHub', query: { agent: 'claudeCode', projectId: 'claude:1' } }])
+  assert.equal(calls.open[0].opts.target, 'beside')
+  assert.deepEqual(calls.agentActivate, [{
+    projectId: 'claude:1',
+    agentTarget: { agent: 'claudeCode', projectId: 'claude:1', chatId: '', sessionId: '' },
+  }])
+})
+
+test('focus-chat：store.open chat + sessionId 经 chat adapter 激活', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({
+    type: 'focus-chat',
+    chatTarget: { sessionId: 'chat-9' },
+  }))
+  assert.equal(result.accepted, true)
+  // 单一工作区（边界6b）：侧栏"对话"点击 = 跳回 /main/codeHub 并聚焦 chat 模块 tab
+  assert.deepEqual(calls.push, [{ path: '/main/codeHub' }])
+  assert.deepEqual(calls.open, [{
+    itemId: CHAT_ITEM_ID,
+    item: { type: 'chat', singleton: true },
+    opts: { target: 'active' },
+  }])
+  assert.deepEqual(calls.chatActivate, [{ chatTarget: { sessionId: 'chat-9' } }])
+})
+
+test('open-document legacy 占位 resourceId → document:home 模块 tab', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({
+    type: 'open-document',
+    resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
+  }))
+  assert.equal(result.accepted, true)
+  // 单一工作区（边界6b）：侧栏"文档"点击 = 跳回 /main/codeHub 并聚焦文档模块 tab
+  assert.deepEqual(calls.push, [{ path: '/main/codeHub' }])
+  assert.deepEqual(calls.open, [{
+    itemId: DOCUMENT_HOME_ITEM_ID,
+    item: { type: 'document-home', singleton: true },
+    opts: { target: 'active' },
+  }])
+})
+
+test('open-document 真实路径 → 聚焦 document:home 模块（边界6a：文件经 md-content 通道交付）', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))
+  assert.equal(result.accepted, true)
+  assert.deepEqual(calls.open, [{
+    itemId: DOCUMENT_HOME_ITEM_ID,
+    item: { type: 'document-home', singleton: true },
+    opts: { target: 'active' },
+  }])
+  // target=beside 透传（模块级拆分语义）
+  const beside = createHarness()
+  const besideResult = await beside.adapter.dispatch(intent({
+    type: 'open-document',
+    target: 'beside',
+    resourceId: 'D:/repo/a.md',
+  }))
+  assert.equal(besideResult.accepted, true)
+  assert.equal(beside.calls.open[0].opts.target, 'beside')
+})
+
+test('单一工作区（边界6b）：已在工作区跳过冗余导航，区外恒跳 /main/codeHub', async () => {
+  function harnessAt(currentPath) {
+    const calls = { push: [], open: [] }
+    const router = {
+      currentRoute: { value: { path: currentPath, fullPath: currentPath } },
+      async push(route) { calls.push.push(route) },
+    }
+    const store = {
+      getSnapshot() { return { layout: createDefaultLayout() } },
+      open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
+    }
+    return { adapter: createWorkbenchNavigationAdapter({ router, store }), calls }
+  }
+
+  // 已在工作区：不跳路由，直接聚焦文档模块 tab
+  const workspace = harnessAt('/main/codeHub')
+  assert.equal((await workspace.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))).accepted, true)
+  assert.deepEqual(workspace.calls.push, [])
+  assert.equal(workspace.calls.open[0].itemId, DOCUMENT_HOME_ITEM_ID)
+
+  // 非工作区路由（Home/插件页）：跳回工作区
+  const home = harnessAt('/main/home')
+  assert.equal((await home.adapter.dispatch(intent({ type: 'open-document', resourceId: 'D:/repo/a.md' }))).accepted, true)
+  assert.deepEqual(home.calls.push, [{ path: '/main/codeHub' }])
+
+  // "文档"导航入口与真实路径同一语义：聚焦文档模块 tab，不跳独立整页
+  const nav = harnessAt('/main/home')
+  assert.equal((await nav.adapter.dispatch(intent({ type: 'open-document', resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID }))).accepted, true)
+  assert.deepEqual(nav.calls.push, [{ path: '/main/codeHub' }])
+  assert.equal(nav.calls.open[0].itemId, DOCUMENT_HOME_ITEM_ID)
+})
+
+test('达到 20 item 上限：singleton 打开被阻断并明确提示，不触达 store.open', async () => {
+  // 填满 20 个 item：1 agent（默认）+ 19 个通用 chat 类型 item
+  let layout = createDefaultLayout()
+  for (let index = 0; Object.keys(layout.items).length < MAX_WORKBENCH_ITEMS; index += 1) {
+    layout = openItem(layout, `chat:scratch-${index}`, { type: 'chat' })
+  }
+  assert.equal(Object.keys(layout.items).length, MAX_WORKBENCH_ITEMS)
+
+  try {
+    const { adapter, calls } = createHarness({ layout })
+    const result = await adapter.dispatch(intent({ type: 'focus-chat' }))
+    assert.equal(result.accepted, false)
+    assert.equal(result.reason, 'items-limit')
+    assert.deepEqual(calls.open, []) // 不静默写入布局
+    assert.deepEqual(calls.notify, ['items-limit']) // 明确提示
+    assert.deepEqual(calls.chatActivate, []) // 不激活内容
+
+    // 已存在 item 的再激活不受上限阻断（agent 恒在布局）
+    const again = await adapter.dispatch(intent({ type: 'focus-agent' }))
+    assert.equal(again.accepted, true)
+  } finally {
+    setWorkbenchNotifier(null)
+  }
+})
+
+test('非法 intent 拒绝；router.push 失败不触达 store', async () => {
+  const { adapter, calls } = createHarness()
+  assert.deepEqual(await adapter.dispatch({ type: 'nope' }), { accepted: false, reason: 'invalid-intent' })
+  assert.deepEqual(await adapter.dispatch(intent({ type: 'open-document' })), { accepted: false, reason: 'invalid-intent' })
+
+  const failing = createWorkbenchNavigationAdapter({
+    router: { async push() { throw new Error('redirect-denied') } },
+    store: { open() { calls.open.push('should-not-happen') } },
+  })
+  const result = await failing.dispatch(intent({ type: 'focus-agent' }))
+  assert.equal(result.accepted, false)
+  assert.equal(result.reason, 'redirect-denied')
+  assert.deepEqual(calls.open, [])
+})
+
+test('chat activate 抛错：dispatch 归一为 accepted:false，不 reject（R5）', async () => {
+  const throwingChat = createWorkbenchNavigationAdapter({
+    router: { async push() {} },
+    store: { getSnapshot: () => ({ layout: createDefaultLayout() }), open() {} },
+    registry: {
+      resolveAdapter(itemId) {
+        if (itemId === CHAT_ITEM_ID) return { activate: async () => { throw new Error('session-gone') } }
+        return null
+      },
+    },
+  })
+  const chatResult = await throwingChat.dispatch(intent({ type: 'focus-chat', chatTarget: { sessionId: 's-1' } }))
+  assert.equal(chatResult.accepted, false)
+  assert.equal(chatResult.reason, 'session-gone')
+})
+
+test('booting 期间 dispatch 先等 store.boot()，再写布局（R5）', async () => {
+  const order = []
+  let booted = false
+  const store = {
+    async boot() {
+      order.push('boot')
+      await new Promise(resolve => setTimeout(resolve, 5))
+      booted = true
+    },
+    getSnapshot() { return { layout: createDefaultLayout() } },
+    open() {
+      order.push('open')
+      assert.equal(booted, true, 'store.open 必须发生在 boot 就绪之后')
+    },
+  }
+  const adapter = createWorkbenchNavigationAdapter({ router: { async push() {} }, store })
+  const result = await adapter.dispatch(intent({ type: 'focus-agent' }))
+  assert.equal(result.accepted, true)
+  assert.deepEqual(order, ['boot', 'open'])
+})
+
+test('边界7/8d：beside 分屏打开 + reveal + 已聚焦时 toggle 全屏/分页', async () => {
+  // 真实 store（degraded memory-only）+ adapter 端到端：侧栏"文档/对话"
+  // 的 target:'beside' 语义（VSCode 式分屏——主屏幕一分为二，各自顶部 tab 条）
+  const store = createWorkbenchStore({ persistence: null })
+  const adapter = createWorkbenchNavigationAdapter({ router: { async push() {} }, store })
+
+  // 侧栏"文档"点击（beside）：文档模块落在 secondary，左栏 agent 不动
+  const docResult = await adapter.dispatch(intent({
+    type: 'open-document',
+    resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
+    target: 'beside',
+  }))
+  assert.equal(docResult.accepted, true)
+  let layout = store.getSnapshot().layout
+  assert.equal(layout.groups.length, 2)
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(layout.groups[1].itemIds, ['document:home'])
+  assert.equal(layout.groups[1].activeItemId, 'document:home')
+
+  // 侧栏"对话"点击（beside）：chat 作为右栏 tab 条上的第二个分页
+  await adapter.dispatch(intent({ type: 'focus-chat', target: 'beside' }))
+  layout = store.getSnapshot().layout
+  assert.equal(layout.groups.length, 2)
+  assert.deepEqual(layout.groups[1].itemIds, ['document:home', 'chat:simple'])
+  assert.equal(layout.groups[1].activeItemId, 'chat:simple')
+
+  // 再点"文档"：reveal 已存在的模块 tab——不新建分屏、不复制 item
+  await adapter.dispatch(intent({
+    type: 'open-document',
+    resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
+    target: 'beside',
+  }))
+  layout = store.getSnapshot().layout
+  assert.equal(layout.groups.length, 2)
+  assert.deepEqual(layout.groups[1].itemIds, ['document:home', 'chat:simple'])
+  assert.equal(layout.groups[1].activeItemId, 'document:home')
+
+  // 边界8d：文档模块已聚焦时再点侧栏"文档" = toggle 全屏/分页——
+  // 分页（secondary）→ 全屏合并态（primary）
+  await adapter.dispatch(intent({
+    type: 'open-document',
+    resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
+    target: 'beside',
+  }))
+  layout = store.getSnapshot().layout
+  assert.equal(layout.groups.length, 2) // chat 仍在 secondary，不强行 merge
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub', 'document:home'])
+  assert.equal(layout.groups[0].activeItemId, 'document:home')
+  assert.equal(layout.activeGroupId, 'group-primary')
+
+  // 全屏态再点 = toggle 回分页（secondary）
+  await adapter.dispatch(intent({
+    type: 'open-document',
+    resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
+    target: 'beside',
+  }))
+  layout = store.getSnapshot().layout
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(layout.groups[1].itemIds, ['chat:simple', 'document:home'])
+  assert.equal(layout.groups[1].activeItemId, 'document:home')
+
+  // 真实文件路径 intent 永不 toggle：文档模块已聚焦时也保持 reveal 语义
+  await adapter.dispatch(intent({
+    type: 'open-document',
+    resourceId: 'D:/repo/a.md',
+    target: 'beside',
+  }))
+  layout = store.getSnapshot().layout
+  assert.deepEqual(layout.groups[1].itemIds, ['chat:simple', 'document:home'])
+  assert.equal(layout.groups[1].activeItemId, 'document:home')
+})

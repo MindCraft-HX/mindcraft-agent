@@ -6,7 +6,10 @@ import {
   createIntentQueue,
   createLegacyNavigationAdapter,
   documentPayloadToIntent,
+  LEGACY_DOCUMENT_HOME_RESOURCE_ID,
   normalizeWorkbenchIntent,
+  resolveIntentRoute,
+  WORKBENCH_WORKSPACE_PATH,
 } from '../src/workbench/navigationIntent.mjs'
 
 test('normalizes a bounded document open intent', () => {
@@ -51,7 +54,8 @@ test('document payload becomes a bounded open-document intent', () => {
   }), {
     requestId: 'md-1',
     type: 'open-document',
-    target: 'active',
+    // 边界7：agent 消息点文档链接 = 对话旁分屏打开（已在布局时 reveal）
+    target: 'beside',
     source: 'file-association',
     resourceId: 'D:/repo/README.md',
   })
@@ -136,4 +140,70 @@ test('intent dispatcher centralizes requestId generation and source labeling', (
   assert.deepEqual(dispatched[1].chatTarget, { sessionId: 's1' })
 
   assert.throws(() => createIntentDispatcher({}), /adapter\.dispatch is required/)
+})
+
+test('queue evicts expired pending intents and seen records past the TTL window', () => {
+  let clock = 1_000
+  const queue = createIntentQueue({ limit: 10, ttlMs: 60_000, now: () => clock })
+  assert.equal(queue.push({ requestId: 'old', type: 'focus-agent' }), true)
+  clock += 61_000
+  // 过期 pending 在 push 时被驱逐；旧 requestId 的去重窗口同样过期，可再入队
+  assert.equal(queue.push({ requestId: 'old', type: 'focus-agent' }), true)
+  assert.equal(queue.push({ requestId: 'fresh', type: 'focus-chat' }), true)
+  assert.equal(queue.size, 2)
+  assert.deepEqual(queue.drain().map(intent => intent.requestId), ['old', 'fresh'])
+  // drain 后 seen 仍保留（窗口内幂等）；越过窗口后过期
+  clock += 61_000
+  assert.equal(queue.push({ requestId: 'fresh', type: 'focus-chat' }), true)
+})
+
+test('queue deduplicates by requestId inside the TTL window only', () => {
+  let clock = 0
+  const queue = createIntentQueue({ ttlMs: 100, now: () => clock })
+  assert.equal(queue.push({ requestId: 'a', type: 'focus-agent' }), true)
+  clock += 50
+  assert.equal(queue.push({ requestId: 'a', type: 'focus-agent' }), false)
+  clock += 100
+  assert.equal(queue.push({ requestId: 'a', type: 'focus-agent' }), true)
+  assert.equal(queue.size, 1)
+})
+
+test('Main.vue routes pushed document intents through the intent queue', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const source = readFileSync(resolve(process.cwd(), 'src/Main.vue'), 'utf8')
+  assert.ok(source.includes('createIntentQueue'), 'Main.vue must import the intent queue')
+  assert.ok(source.includes('pushedIntentQueue.push(intent)'), 'pushed intents must enter the queue for idempotency')
+  assert.ok(source.includes('pushedIntentQueue.drain()'), 'pushed intents must be drained through the queue')
+})
+
+test('路由词汇：单一工作区路径与 document-home 占位 resourceId 由 navigationIntent 导出（边界6b）', () => {
+  assert.equal(WORKBENCH_WORKSPACE_PATH, '/main/codeHub')
+  assert.equal(LEGACY_DOCUMENT_HOME_RESOURCE_ID, 'legacy://document-viewer')
+})
+
+test('resolveIntentRoute 单一工作区：workspace 模式所有 intent 恒映射 /main/codeHub（边界6b）', () => {
+  const doc = { requestId: 'r1', type: 'open-document', resourceId: 'D:/repo/a.md' }
+
+  // workspace 未提供（legacy 调用方）：历史映射不变
+  assert.deepEqual(resolveIntentRoute(doc), { path: '/main/mdViewer' })
+  assert.deepEqual(resolveIntentRoute({ requestId: 'r0', type: 'focus-chat' }), { path: '/main/chat' })
+
+  // workspace 模式：真实文档与"文档"入口占位同一语义——恒跳工作区，
+  // 模块聚焦由 workbench adapter 经 store.open 完成，导航层不经手文件
+  assert.deepEqual(resolveIntentRoute(doc, { workspace: true }), { path: '/main/codeHub' })
+  const home = { requestId: 'r2', type: 'open-document', resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID }
+  assert.deepEqual(resolveIntentRoute(home, { workspace: true }), { path: '/main/codeHub' })
+
+  // focus-chat 同样收敛到工作区（chat 模块 tab 聚焦由 adapter 完成）
+  assert.deepEqual(
+    resolveIntentRoute({ requestId: 'r3', type: 'focus-chat', chatTarget: { sessionId: 's1' } }, { workspace: true }),
+    { path: '/main/codeHub' },
+  )
+
+  // focus-agent 保持 /main/codeHub + query 透传（两种模式一致）
+  assert.deepEqual(
+    resolveIntentRoute({ requestId: 'r4', type: 'focus-agent', agentTarget: { agent: 'codex', projectId: 'p1' } }, { workspace: true }),
+    { path: '/main/codeHub', query: { agent: 'codex', projectId: 'p1' } },
+  )
 })

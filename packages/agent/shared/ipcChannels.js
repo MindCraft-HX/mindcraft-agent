@@ -298,6 +298,8 @@ const CORE_CHANNELS = Object.freeze({
   OPEN_FILE_DIALOG: 'open-file-dialog',
   OPEN_FILE_WITH_DEFAULT: 'open-file-with-default',
   OPEN_FOLDER: 'open-folder',
+  // 在系统文件管理器中显示并选中文件（"打开所在文件夹"语义，边界14）
+  SHOW_ITEM_IN_FOLDER: 'show-item-in-folder',
   OPEN_EMAIL: 'openEmail',
   SELECT_AND_READ_FILE: 'select-and-read-file',
   UNCOMPRESS_ZIP_FILE: 'unCompress-zip-file',

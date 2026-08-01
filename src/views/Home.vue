@@ -299,23 +299,26 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
-import { useRouter } from 'vue-router'
 import { useClaudeThemeStore } from '@mindcraft/agent'
 import { useHomeData, formatNumber, formatTime } from '@/components/Home/useHomeData.js'
-import { createLegacyNavigationAdapter, createIntentDispatcher } from '@/workbench/navigationIntent.mjs'
+import { createIntentDispatcher } from '@/workbench/navigationIntent.mjs'
+import { getNavigationCoordinator } from '@/workbench/navigationCoordinatorInstance.mjs'
 
 const TokenChart = defineAsyncComponent(() => import('@/components/Home/TokenChart.vue'))
 
-const router = useRouter()
-// 首页入口统一走 typed navigation intent（设计 4.4），不直接操作路由/写 localStorage
+// 首页入口统一走 typed navigation intent（设计 4.4），共享导航协调器
+// （sidebar origin），不直接操作路由/写 localStorage
 const dispatchNavIntent = createIntentDispatcher({
-  adapter: createLegacyNavigationAdapter({ router }),
+  adapter: getNavigationCoordinator(),
   source: 'home',
+  origin: 'sidebar',
 })
 
 const openAgentHub = () => dispatchNavIntent({ type: 'focus-agent' })
-const openDocBrowser = () => dispatchNavIntent({ type: 'open-document', resourceId: 'legacy://document-viewer' })
-const openChatHome = () => dispatchNavIntent({ type: 'focus-chat' })
+// beside 分屏打开（边界7）：文档/对话模块在右栏分屏出现，agent 恒在左栏；
+// 模块已在布局时 reveal（与侧栏入口同一语义，legacy 路由忽略 target 零变化）
+const openDocBrowser = () => dispatchNavIntent({ type: 'open-document', resourceId: 'legacy://document-viewer', target: 'beside' })
+const openChatHome = () => dispatchNavIntent({ type: 'focus-chat', target: 'beside' })
 const claudeTheme = useClaudeThemeStore()
 const themeClass = computed(() => `cc-theme-${claudeTheme.theme}`)
 

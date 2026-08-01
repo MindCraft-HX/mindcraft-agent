@@ -89,7 +89,8 @@ test('mdViewer wires both persist and restore through the contract module', () =
 })
 
 test('document tab overflow keeps the window-controls reservation outside the scroll track', () => {
-  const source = fs.readFileSync(path.join(root, 'src/components/mdViewer/index.vue'), 'utf8')
+  // 标签栏结构已随 DocumentHome 拆分下沉（ef258b2/02e17a6），锚定 chrome 文件。
+  const source = fs.readFileSync(path.join(root, 'src/documents/DocumentHome.vue'), 'utf8')
   const scrollStart = source.indexOf('<div ref="docTabsBarRef" class="doc-tabs-scroll">')
   const scrollEnd = source.indexOf('      <div class="doc-tabs-window-spacer" aria-hidden="true"></div>', scrollStart)
 

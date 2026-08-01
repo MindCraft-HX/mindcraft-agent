@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router';
 import { AGENT_DEFINITIONS } from '@mindcraft/agent';
+import { isWorkbenchUiEnabled } from '@/workbench/workbenchFeatureFlag.mjs';
 
 // 从 Registry 动态生成 Agent 重定向路由
 const agentRedirectRoutes = AGENT_DEFINITIONS.map((agent) => ({
@@ -78,6 +79,14 @@ const router = createRouter({
 
 // 路由记忆：记录最后访问的页面路径
 router.beforeEach((to, from, next) => {
+    // Workbench 单一工作区（边界6b）：flag 开时旧文档/对话整页路由收敛到
+    // 项目工作区——文档/对话是工作区内的模块 tab，不再是独立整页。
+    // 在记录路由记忆之前重定向，避免记忆住 transient 旧路由。
+    if (isWorkbenchUiEnabled() && (to.path === '/main/mdViewer' || to.path === '/main/chat')) {
+        next({ path: '/main/codeHub', replace: true });
+        return;
+    }
+
     // 记录有效路由路径
     if (to.path.startsWith('/main')) {
         localStorage.setItem('mindcraft_agent_last_route', to.path);

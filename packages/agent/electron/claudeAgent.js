@@ -896,7 +896,7 @@ async function readInstalledPlugins() {
   }
 }
 
-function setupClaudeHandlers() {
+function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   // 应用启动时立即预热 SDK，避免第一次对话时冷启动延迟
   loadClaudeAgentSdk().catch(() => {})
 
@@ -1038,6 +1038,8 @@ function setupClaudeHandlers() {
   ipcMain.handle(CLAUDE_CHANNELS.LOAD_CODE_PANEL_STATE, () => readClaudeCodePanelState())
   // T178: in-flight dedup — 同 cwd 并发调用共享同一结果
   ipcMain.handle(CLAUDE_CHANNELS.SCANNER_PROJECTS_SESSIONS, async (_, { cwd }) => {
+    // 项目激活即登记 main 侧 workspace 授权（workspaceRegistry，B8/C4）
+    onWorkspaceOpened?.({ cwd, source: 'claude-project-scan' })
     const pending = _pendingClaudeScans.get(cwd)
     if (pending) return (await pending).map(s => ({ ...s }))
     const promise = Promise.resolve(scanCliSessionsForProject(cwd))
@@ -3705,6 +3707,7 @@ function setupClaudeHandlers() {
 
   // 扫描并注册当前项目下的所有 CLI 会话 ID
   ipcMain.handle(CLAUDE_CHANNELS.SCAN_CLI_SESSIONS, async (_, { cwd }) => {
+    onWorkspaceOpened?.({ cwd, source: 'claude-project-scan' })
     const sessionIds = scanCliSessionIds(cwd)
     return sessionIds
   })

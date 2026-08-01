@@ -15,6 +15,7 @@ export function createAgentWorkbenchAdapter({
   closeProject,
   reorderProjects,
   createProject,
+  showAgentPicker,
   getSurfaceState,
   focus,
   requestClose,
@@ -93,6 +94,10 @@ export function createAgentWorkbenchAdapter({
     },
     createProject(agentType) {
       return typeof createProject === 'function' ? createProject(agentType) : false
+    },
+    /** 打开现有 Agent picker（组合 strip 的 "+" 按钮；host 不得自建选择器）。 */
+    showAgentPicker() {
+      if (typeof showAgentPicker === 'function') showAgentPicker()
     },
     publish,
     dispose() {
