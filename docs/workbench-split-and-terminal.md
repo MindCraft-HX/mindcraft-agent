@@ -1043,6 +1043,7 @@ V1 不包含：
 - Phase 0/1/2A：按本文契约完成（typed API、window role、CloseCoordinator、业务边界拆分）。
 - Phase 2B 安全轨：S1–S6 + CSP 白屏修复全部完成于 **feature/security-2b**（基线 develop e9db5dc），含主/Claude/CodeX 三窗口 6.4 基线翻转、execCmd 删除、renderer Node 能力清零、settings IPC 白名单、HTML sanitizer + CSP、插件迁入 sandboxed WebContentsView。**尚未合并 develop**；分支顶端 WIP 提交 53ceb9a（HTML 预览 mc-preview:// 协议托管）需在合并时评估收尾或剔除。
 - Phase 3 Workbench：feature/workbench → develop，P3 系列 + 边界1–19，2026-08-01 真机验收通过。`VITE_WORKBENCH_UI` 自边界15 起默认开启；旧路由 UI 与 flag 的删除是验收后的独立清理边界（尚未执行）。
+- Phase 4 项目终端（feature/terminal → 远端 feature-terminal，T1–T6 全部完成）：T1 node-pty 依赖落地 + utility spike → T2 broker/host/versioned protocol 纯逻辑 → T3 三进程接线（sandboxed WebContentsView / main broker / utility terminalHost + control-plane/data-plane IPC）→ T4 主窗口输入 dock（对话/终端互斥）→ T5 快捷键治理 + 四主题 xterm + 多 tab + 拖拽高度持久化 → T5b–T5d 三轮真机验收反馈 → T5e code-review 修复边界 → T6 Windows 打包 E2E + asarUnpack/PDB 清理 + 打包冒烟。**T4b 独立窗口 dock 跳过**（独立 Claude/CodeX 窗口自死代码清理后 UI 零入口，渲染侧无人可开；main 侧每窗终端支持保留）。**未合并 develop**（用户 2026-08-01 定稿：打包新版本实测稳定后再合并）。
 
 ### 14.2 与设计预期的偏差（用户定稿）
 
@@ -1051,6 +1052,20 @@ V1 不包含：
 3. **模块切换快捷键定稿为 Ctrl+←/→。** 曾实现「Ctrl+Tab 到底无缝跨界切模块」（边界16），真机验收否决（两个模块 tab 布局不一致、循环体感断裂）后整体回退（边界18）。最终形态：Ctrl+Tab 只做模块内部 tab 循环；Ctrl+←/→ 在 document 捕获阶段切模块（strip 顺序循环），优先级高于输入框按词跳（用户 18c 定稿）；Ctrl+Shift+←/→ 保留按词选择。7.1 快捷键表中的「聚焦下一 group Ctrl+1/2」未采用，以本条为准。
 4. **组合 strip 形态经 边界1–19 打磨。** agent 项目 tab cluster 恒左（≤20 投影、cluster 内拖拽排序归 CodeHub）+ 模块 item tab；55 开分屏、窄屏 parked 折叠、strip 右端分页按钮等交互定稿。配色纪律：审批等待=琥珀（`--cc-warning`，仅非选中 tab）、任务完成=绿、选中=主题色（`--cc-primary`，与文档模块内部 tab 选中特效一致，边界19）；workbench shell chrome 只用 `--cc-*`，不得引用 `--doc-*`（级联不覆盖 shell，边界17）。
 5. **项目 tab 后台状态实时发布。** CodeHub 经 watch 深度监听 unifiedTabs/activeTabId 主动 publish adapter 快照（边界19）；strip 不再只依赖 activate 时的一次性快照。
+
+6. **沙箱 preload 不能 require 共享 channel 模块（T3）。** 设计假设 terminalPreload 可 require 共享 channel 常量模块；Electron 36 沙箱 preload 的 require 只支持 electron 内建模块，相对模块（含同目录 .js）一律 module not found（纯 ASCII 路径隔离 spike 证实，内建模块也不行）。落地为 20 条 channel 常量全部内联 + channels-parity 测试逐条锁定与 CORE_CHANNELS/terminalChannels 镜像一致。
+
+7. **T4 延后项（部分 T5 补齐）。** input dock `expandedSizePx` 持久化挂接 V1 延后（T4 只有运行态常量 520），T5 补上拖拽即展开 + 300ms debounce 持久化（store typed op `setInputDockExpandedSize`，最终符合 8.1：偏好持久化、mode/expanded 运行态不持久化）；遮挡因子 V1 仅 pickerOpen；kill 无确认。
+
+8. **终端快捷键定稿为全平台 Ctrl+`（T5）。** 设计表 macOS 为 Cmd+`，落地全平台 Ctrl+`：Cmd+` 是 macOS 系统级「同应用窗口循环」不可占用，且 shortcut store 一期约定全平台 Ctrl 修饰键。terminal.toggle/new 归 terminal 分组，long-press repeat 守卫。
+
+9. **xterm 聚焦时应用级快捷键不生效（T5 已接受权衡）。** 沙箱 terminal view 聚焦时按键不进主 renderer，Ctrl+` 在终端聚焦时不触发 toggle；终端输入/Ctrl+C/Ctrl+L/Tab 补全/Ctrl+V 天然优先（设计 729 结构性满足）。
+
+10. **Windows 管理员模式不可行（T5c）。** 提权必须 UAC（ShellExecute runas），提权进程无法被非提权父进程以 conpty 嵌入托管——VSCode 同样不提供；变通是整应用以管理员启动（不推荐）。本终端与 VSCode 同为中等完整性普通终端。
+
+11. **打包实际形态（T6）。** node-pty 必须 asarUnpack `build/**+prebuilds/**`：conpty.node 经 `GetModuleHandleA("conpty.node")` 从**自身同目录**找 `conpty/conpty.dll`+OpenConsole.exe（node-pty src/win/conpty.cc），electron-builder smart-unpack 只解 `*.node` 会漏 dll/exe。`!**/*.pdb` 与平台无关架构 prebuild（win 排 darwin/win32-arm64、mac 排 win32-*）不入包，**不误删目标平台产物**。nsis 安装冒烟因实机运行实例约束延后 release（win-unpacked 打包冒烟 23/23 已覆盖等价验证，安装版 resources/ 一致）；macOS builder 配置已同步、实际打包待 mac 环境。
+
+12. **e2e Phase 5 负载 flake 处置（T5c/T5d 观察）。** 提示符就绪窗口 20×500ms→30×500ms（env 放宽后用户 profile 全量加载 ~874ms 进一步压缩窗口），复跑稳定 23/23，非代码回归。
 
 ### 14.3 不变的红线（验收后仍然有效）
 
