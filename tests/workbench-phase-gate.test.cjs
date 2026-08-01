@@ -695,3 +695,18 @@ test('Ctrl+Tab crosses to the next workbench item at the module tab boundary (P4
   assert.match(shellVue, /focusedItemId === AGENT_ITEM_ID \|\| focusedItemId === DOCUMENT_HOME_ITEM_ID/)
   assert.match(shellVue, /cycleWorkbenchItemCommand\(\{/)
 })
+
+test('workbench shell chrome must not leak doc-domain theme variables (P4-12/边界17)', () => {
+  // 边界17：strip/shell/group 是壳层 chrome，不在 docTheme.css 级联作用域
+  // （.doc-viewer/.wb-document-surface/.wb-document-home）内——引用 --doc-* 永远吃
+  // 硬编码亮色回落，深色主题下 active tab 糓成白块。壳层组件一律禁用
+  // --doc-bg/--doc-accent/--doc-line/--doc-muted/--doc-text；active 高亮用 --cc-info
+  // （保住用户定稿的 active 蓝族系，与 pending 琥珀/done 绿区分）
+  for (const name of ['WorkbenchTabs.vue', 'WorkbenchShell.vue', 'WorkbenchGroup.vue', 'WorkbenchItemPlaceholder.vue']) {
+    const source = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', name), 'utf8')
+    assert.doesNotMatch(source, /--doc-(bg|accent|line|muted|text)/, `${name} must not reference doc-domain variables`)
+  }
+  const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
+  assert.match(tabs, /\.wb-tab\.active \{[^}]*background: var\(--cc-bg, #ffffff\)/s)
+  assert.match(tabs, /\.wb-tab\.active \{[^}]*border-bottom: 2px solid var\(--cc-info, #2563eb\)/s)
+})

@@ -453,20 +453,20 @@ function cancelSplitterDrag() {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--doc-bg, #ffffff);
+  background: var(--cc-bg, #ffffff);
 }
 
 .wb-splitter {
   flex: 0 0 5px;
   cursor: col-resize;
-  background: var(--doc-line, #d4deea);
+  background: var(--cc-border-medium, #d4deea);
   transition: background 120ms ease;
   z-index: 2;
 }
 
 .wb-splitter:hover,
 .wb-splitter:active {
-  background: var(--doc-accent, #2563eb);
+  background: var(--cc-info, #2563eb);
 }
 
 .wb-parking-anchor {

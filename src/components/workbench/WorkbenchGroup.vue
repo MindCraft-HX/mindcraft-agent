@@ -69,7 +69,7 @@ const groupStyle = computed(() => {
   flex-direction: column;
   min-width: 0;
   height: 100%;
-  background: var(--doc-bg, #ffffff);
+  background: var(--cc-bg, #ffffff);
 }
 
 /* 焦点表达（边界8，VSCode 口径）：pane 不描边——active group 只经 strip

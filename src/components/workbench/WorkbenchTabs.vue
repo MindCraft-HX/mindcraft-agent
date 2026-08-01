@@ -307,6 +307,13 @@ function displayTitle(tab) {
 </script>
 
 <style scoped>
+/*
+ * 配色纪律（边界17）：strip 是壳层 chrome，不在 docTheme.css 级联作用域
+ * （.doc-viewer/.wb-document-surface/.wb-document-home）内——这里写 --doc-*
+ * 永远吃硬编码回落值，深色主题下 active tab 会糊成白块。壳层一律用
+ * --cc-* 主题变量：active 高亮用 --cc-info（保住 active 蓝家族语义，
+ * 与 pending 琥珀/done 绿区分，四主题各自适配亮度）。
+ */
 .wb-tabs {
   display: flex;
   align-items: stretch;
@@ -314,7 +321,7 @@ function displayTitle(tab) {
   flex-shrink: 0;
   height: 36px;
   background: var(--cc-bg-secondary, rgba(255, 255, 255, 0.88));
-  border-bottom: 1px solid var(--doc-line, #d4deea);
+  border-bottom: 1px solid var(--cc-border-medium, #d4deea);
   user-select: none;
   /* strip 空白区整体是窗口拖拽区（无边框窗口）；可交互元素单独 no-drag */
   -webkit-app-region: drag;
@@ -343,7 +350,7 @@ function displayTitle(tab) {
   background: var(--cc-border-strong, #64748b);
   border-radius: 999px;
 }
-.wb-tabs-zone::-webkit-scrollbar-thumb:hover { background: var(--doc-accent, #2563eb); }
+.wb-tabs-zone::-webkit-scrollbar-thumb:hover { background: var(--cc-info, #2563eb); }
 
 /* strip 右端工具区（边界13）：单条 auto margin 钉住整个右端——按钮/spacer
    不再各自 negotiate（原"双 auto + 相邻复位"三规则，插入/换序即破版） */
@@ -370,7 +377,7 @@ function displayTitle(tab) {
 }
 
 .wb-tabs.drop-target {
-  box-shadow: inset 0 0 0 2px var(--doc-accent, #2563eb);
+  box-shadow: inset 0 0 0 2px var(--cc-info, #2563eb);
   background: var(--cc-primary-bg, rgba(37, 99, 235, 0.08));
 }
 
@@ -379,7 +386,7 @@ function displayTitle(tab) {
   width: 1px;
   height: 18px;
   margin: 0 5px;
-  background: var(--doc-line, #d4deea);
+  background: var(--cc-border-medium, #d4deea);
   flex-shrink: 0;
   align-self: center;
 }
@@ -390,8 +397,8 @@ function displayTitle(tab) {
   gap: 6px;
   height: 100%;
   padding: 0 8px 0 12px;
-  border-right: 1px solid var(--doc-line, #d4deea);
-  color: var(--doc-muted, #64748b);
+  border-right: 1px solid var(--cc-border-medium, #d4deea);
+  color: var(--cc-text-dim, #64748b);
   cursor: pointer;
   white-space: nowrap;
   min-width: 96px;
@@ -402,20 +409,20 @@ function displayTitle(tab) {
 
 .wb-tab:hover {
   background: var(--cc-bg-hover, rgba(0, 0, 0, 0.04));
-  color: var(--doc-text, #334155);
+  color: var(--cc-text, #334155);
 }
 
 .wb-tab.active {
-  background: var(--doc-bg, #ffffff);
-  color: var(--doc-accent, #2563eb);
+  background: var(--cc-bg, #ffffff);
+  color: var(--cc-info, #2563eb);
   font-weight: 600;
-  border-bottom: 2px solid var(--doc-accent, #2563eb);
+  border-bottom: 2px solid var(--cc-info, #2563eb);
 }
 
 /* 焦点表达（边界8，VSCode 口径）：非 active 组的 active tab 退为灰底线——
    焦点栏一眼可辨，pane 内容区不描边 */
 .wb-tabs.group-inactive .wb-tab.active {
-  color: var(--doc-muted, #64748b);
+  color: var(--cc-text-dim, #64748b);
   font-weight: 500;
   border-bottom-color: var(--cc-border-strong, #94a3b8);
 }
@@ -448,7 +455,7 @@ function displayTitle(tab) {
 }
 
 .wb-tab.drag-over {
-  border-left: 2px solid var(--doc-accent, #2563eb);
+  border-left: 2px solid var(--cc-info, #2563eb);
   background: var(--cc-primary-bg, rgba(37, 99, 235, 0.08));
 }
 
@@ -530,9 +537,9 @@ function displayTitle(tab) {
   width: 28px;
   height: 100%;
   border: none;
-  border-right: 1px solid var(--doc-line, #d4deea);
+  border-right: 1px solid var(--cc-border-medium, #d4deea);
   background: transparent;
-  color: var(--doc-muted, #64748b);
+  color: var(--cc-text-dim, #64748b);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -542,7 +549,7 @@ function displayTitle(tab) {
 
 .wb-tab-add:hover {
   background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06));
-  color: var(--doc-accent, #2563eb);
+  color: var(--cc-info, #2563eb);
 }
 
 /* 分页按钮（边界11）：strip 右端工具区内，窗口按钮预留位左侧 */
@@ -551,7 +558,7 @@ function displayTitle(tab) {
   height: 100%;
   border: none;
   background: transparent;
-  color: var(--doc-muted, #64748b);
+  color: var(--cc-text-dim, #64748b);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -562,7 +569,7 @@ function displayTitle(tab) {
 
 .wb-tab-paged-toggle:hover {
   background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06));
-  color: var(--doc-accent, #2563eb);
+  color: var(--cc-info, #2563eb);
 }
 
 .wb-tab-close {
@@ -571,7 +578,7 @@ function displayTitle(tab) {
   border-radius: 3px;
   border: none;
   background: transparent;
-  color: var(--doc-muted, #64748b);
+  color: var(--cc-text-dim, #64748b);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -583,6 +590,6 @@ function displayTitle(tab) {
 
 .wb-tab-close:hover {
   background: var(--cc-bg-hover, rgba(0, 0, 0, 0.08));
-  color: var(--doc-accent, #2563eb);
+  color: var(--cc-info, #2563eb);
 }
 </style>

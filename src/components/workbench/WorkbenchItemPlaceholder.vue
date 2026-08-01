@@ -34,7 +34,7 @@ const itemType = computed(() => typeForItem(props.itemId) || 'unknown')
   align-items: center;
   justify-content: center;
   gap: 8px;
-  color: var(--doc-muted, #64748b);
+  color: var(--cc-text-dim, #64748b);
 }
 
 .wb-placeholder-id {
