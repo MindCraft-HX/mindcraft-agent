@@ -85,6 +85,8 @@ const { createTerminalBroker } = require('./terminal/terminalBroker')
 const { createTerminalViewManager } = require('./terminal/terminalViewManager')
 const { createTerminalHostSupervisor } = require('./terminal/terminalHostSupervisor')
 const { registerTerminalIpc } = require('./terminal/terminalIpc')
+const { createPreviewViewManager } = require('./browser-preview/previewViewManager')
+const { registerPreviewIpc } = require('./browser-preview/previewIpc')
 
 const windowRoles = createWindowRoleRegistry()
 // authorized workspace registry（B8/C4）：项目打开才登记，workspace 级通道
@@ -123,6 +125,8 @@ let documentWatchManager = null
 let terminalSupervisor = null
 let terminalBroker = null
 let terminalViewManager = null
+// Phase 2A 线A：浏览器预览模块（B2：main view 层）
+let previewViewManager = null
 
 function queueAssociatedMarkdown(commandLine) {
   const filePath = findAssociatedMarkdownPath(commandLine, { existsSync: fs.existsSync })
@@ -300,6 +304,7 @@ function createWindow() {
   win.on('closed', () => {
     clearDragState()
     try { terminalViewManager?.destroyWindow(mainWindowTerminalId) } catch (_) {}
+    try { previewViewManager?.destroyWindow(mainWindowTerminalId) } catch (_) {}
   })
 
   // 关闭窗口：开发模式退出（先经 CloseCoordinator dirty 守卫），生产模式隐藏到托盘
@@ -509,6 +514,34 @@ app.whenReady().then(async () => {
     logger: terminalLogger('ipc'),
   })
 
+  // ── Phase 2A 线A 浏览器预览（计划 5.x）：每个 tab 一个沙箱 WebContentsView，
+  // 复用同一 surfaceCoordinator；页面状态经 webContents 事件在 main 采集后
+  // 单播 renderer；shell.openExternal 注入为 port（previewViewManager 纯逻辑）。
+  const previewLogger = scope => entry =>
+    console.warn(`[preview-${scope}]`, JSON.stringify(entry).slice(0, 300))
+  previewViewManager = createPreviewViewManager({
+    createView: options => {
+      const view = new WebContentsView(options)
+      // 诊断：加载失败直通主进程日志（不含页面字节）
+      view.webContents.on('did-fail-load', (_e, code, desc, url) => {
+        console.warn('[preview-view] did-fail-load:', code, desc, String(url).slice(0, 200))
+      })
+      return view
+    },
+    coordinator: surfaceCoordinator,
+    openExternal: url => shell.openExternal(url),
+    pushToRenderer: pushTerminalToRenderer,
+    logger: previewLogger('view'),
+  })
+  registerPreviewIpc({
+    ipcMain,
+    viewManager: previewViewManager,
+    roles: windowRoles,
+    controlRoles: Object.values(WINDOW_ROLES),
+    resolveWindow: sender => BrowserWindow.fromWebContents(sender),
+    logger: previewLogger('ipc'),
+  })
+
   if (!process.env.MINDCRAFT_E2E_NO_TRAY) tray = createTray(win, __dirname)
   createStore()
   setupIpcHandlers(NODE_ENV, NODE_PLATFORM);
@@ -546,6 +579,7 @@ app.whenReady().then(async () => {
       const standaloneWindowId = `win-${agentWindow.webContents.id}`
       agentWindow.on('closed', () => {
         try { terminalViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
+        try { previewViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
       })
     }
   });
@@ -556,6 +590,7 @@ app.whenReady().then(async () => {
       const standaloneWindowId = `win-${agentWindow.webContents.id}`
       agentWindow.on('closed', () => {
         try { terminalViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
+        try { previewViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
       })
     }
   });

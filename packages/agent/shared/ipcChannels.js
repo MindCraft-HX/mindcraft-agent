@@ -360,6 +360,24 @@ const CORE_CHANNELS = Object.freeze({
   // main 侧 sanitizeExternalUrl 校验协议后 shell.openExternal）
   TERMINAL_OPEN_EXTERNAL: 'terminal-open-external',
 
+  // Browser preview（线A，B2/B3）：控制面只收 main-workbench role；
+  // 页面状态经 webContents 事件在 main 侧采集（无数据面通道——预览 view
+  // 不加 preload，加载任意 http(s) 页面时不向页面暴露任何桥）。
+  PREVIEW_VIEW_OPEN: 'preview-view-open',
+  PREVIEW_VIEW_NAVIGATE: 'preview-view-navigate',
+  PREVIEW_VIEW_BACK: 'preview-view-back',
+  PREVIEW_VIEW_FORWARD: 'preview-view-forward',
+  PREVIEW_VIEW_RELOAD: 'preview-view-reload',
+  PREVIEW_VIEW_STOP: 'preview-view-stop',
+  PREVIEW_VIEW_CLOSE_TAB: 'preview-view-close-tab',
+  PREVIEW_VIEW_DEVTOOLS: 'preview-view-devtools',
+  PREVIEW_VIEW_VISIBILITY: 'preview-view-visibility',
+  PREVIEW_VIEW_BOUNDS: 'preview-view-bounds',
+  PREVIEW_VIEW_FOCUS: 'preview-view-focus',
+  // 投影（main -> workbench renderer，单播）
+  PREVIEW_VIEW_STATE: 'preview-view-state',
+  PREVIEW_VIEW_ERROR: 'preview-view-error',
+
   CLOSE_COORDINATOR_REQUEST: 'close-coordinator-request',
   CLOSE_COORDINATOR_RESPONSE: 'close-coordinator-response',
 
