@@ -367,23 +367,18 @@ function onShellKeydown(event) {
   })
 }
 
-// 边界18/18b：Ctrl+←/→ 显式切换模块（strip 顺序循环，跨栏迁移焦点 group）。
+// 边界18/18b/18c：Ctrl+←/→ 显式切换模块（strip 顺序循环，跨栏迁移焦点 group）。
 // 必须挂在 document 捕获阶段，不能挂 shell div——①焦点在 body（点了不可
-// 聚焦区域）时 keydown 不经过 shell；②capture 才能抢在 xterm 处理前。
-// 文本编辑让路：普通 input/textarea/contenteditable 里 Ctrl+←/→ 是按词跳
-// 光标/选择，不抢；xterm helper textarea 例外——agent TUI 基本不用按词跳
-// （readline 有 Alt+B/F），模块切换优先级更高。Ctrl+Shift+←/→ 保留给
-// 按词选择，壳不处理。壳隐藏（切去设置等路由）时不响应。
+// 聚焦区域）时 keydown 不经过 shell；②capture 才能抢在输入框/编辑器处理前。
+// 用户定稿（18c）：切模块优先于文本编辑——输入框/编辑器里放弃 Ctrl+←/→
+// 按词跳光标（裸方向键逐字、Home/End 仍在），换任意焦点下可预测的模块切换
+// （18b 的可编辑守卫实机被判死刑：项目页是聊天式 UI，点击聚焦必落输入框，
+// 守卫等于让切换永远失效）。Ctrl+Shift+←/→ 留给按词选择，壳不处理。
+// 壳隐藏（切去设置等路由）时不响应。
 function onShellGlobalKeydown(event) {
   if (!props.visible) return
   if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-  const target = event.target
-  if (target) {
-    const isXtermHelper = Boolean(target.classList?.contains?.('xterm-helper-textarea'))
-    if (!isXtermHelper
-      && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
-  }
   event.preventDefault()
   event.stopPropagation()
   cycleWorkbenchItemCommand({

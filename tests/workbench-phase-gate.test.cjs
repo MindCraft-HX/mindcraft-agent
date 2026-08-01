@@ -686,16 +686,16 @@ test('Ctrl+Arrow cycles workbench items; Ctrl+Tab stays module-internal (P4-11/�
   const shellModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
   assert.match(shellModel, /export function cycleWorkbenchItemCommand/)
   const shellVue = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchShell.vue'), 'utf8')
-  // 边界18b：div 级 handler 收不到 body 焦点的键盘事件、bubble 抢不过 xterm——
-  // 必须是 document 捕获阶段监听；文本编辑让路但免豁 xterm helper textarea；
-  // 壳隐藏不响应；Ctrl+Shift+←/→ 留给按词选择
+  // 边界18b：div 级 handler 收不到 body 焦点的键盘事件——必须是 document 捕获阶段监听。
+  // 边界18c（用户定稿）：切模块优先于文本编辑——不得再有可编辑守卫（项目页点击聚焦
+  // 必落消息输入框，守卫=切换永久失效）；壳隐藏不响应；Ctrl+Shift+←/→ 留给按词选择
   assert.match(shellVue, /document\.addEventListener\('keydown', onShellGlobalKeydown, true\)/)
   assert.match(shellVue, /document\.removeEventListener\('keydown', onShellGlobalKeydown, true\)/)
   assert.match(shellVue, /if \(!props\.visible\) return/)
   assert.match(shellVue, /event\.key !== 'ArrowLeft' && event\.key !== 'ArrowRight'/)
-  assert.match(shellVue, /xterm-helper-textarea/)
-  assert.match(shellVue, /target\.tagName === 'INPUT' \|\| target\.tagName === 'TEXTAREA' \|\| target\.isContentEditable/)
+  assert.match(shellVue, /event\.stopPropagation\(\)/)
   assert.match(shellVue, /cycleWorkbenchItemCommand\(\{/)
+  assert.doesNotMatch(shellVue, /isContentEditable|xterm-helper-textarea/)
   assert.doesNotMatch(shellVue, /event\.key === 'Tab'/)
   // DocumentHome 的裸方向键 tab 导航加修饰键守卫：Ctrl+← 不得双触发
   const docHome = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
