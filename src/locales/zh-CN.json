@@ -1023,5 +1023,29 @@
 		"itemsLimit": "已打开的标签页数量达到上限（20），请先关闭一些标签页",
 		"primaryNotEmpty": "主面板至少需要保留一个标签页，无法移出",
 		"skeletonHint": "工作台骨架 · 内容面板将在后续版本接入"
+	},
+	"terminal": {
+		"modeChat": "对话输入",
+		"modeTerminal": "终端",
+		"new": "新建终端",
+		"kill": "终止当前终端进程",
+		"expand": "展开终端",
+		"restore": "还原终端高度",
+		"closeTerminal": "返回对话输入",
+		"retry": "重试",
+		"loading": "终端加载中…",
+		"preparing": "终端准备中…",
+		"error": {
+			"no-workspace": "当前项目尚未绑定文件夹，无法打开终端",
+			"workspace-not-authorized": "项目文件夹未授权，请重新打开该项目",
+			"cwd-invalid": "项目文件夹已失效（可能被移动或删除）",
+			"limit": "终端数量已达上限，请先关闭一个终端",
+			"ensure-timeout": "终端加载超时，请重试",
+			"view-crashed": "终端视图已崩溃，关闭后重新打开可重试",
+			"spawn-failed": "终端进程启动失败",
+			"ipc-failed": "终端通信失败，请重试",
+			"no-response": "终端服务无响应，请重试",
+			"unknown": "终端发生未知错误"
+		}
 	}
 }

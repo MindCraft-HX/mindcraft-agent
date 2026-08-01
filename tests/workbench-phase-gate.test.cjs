@@ -734,3 +734,54 @@ test('agent adapter publishes background tab state changes; strip active uses th
   const docHome = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
   assert.match(docHome, /\.doc-tab\.active \{[^}]*border-bottom: 2px solid var\(--doc-accent\)/s)
 })
+
+test('T4: input dock Teleport wiring + control-plane-only lock + panel anchor/v-show', () => {
+  // ① AgentSurface：dock chrome 经 defer Teleport 落入 provider 输入区 anchor
+  // （anchorId === DOM id 契约，host 零共享 import 直接 '#'+id 选 target）；
+  // chrome 随 activeAnchorId 切换移动不重建（PTY 不中断）。
+  const agentSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'AgentSurface.vue'), 'utf8')
+  assert.match(agentSurface, /<Teleport v-if="dockAnchorTarget && boundAdapter" defer :to="dockAnchorTarget">/)
+  assert.match(agentSurface, /<TerminalDockChrome :adapter="boundAdapter" :surface-state="codeHubSurfaceState" \/>/)
+  assert.match(agentSurface, /adapterSnapshot\.value\?\.inputDock\?\.activeAnchorId/)
+  assert.match(agentSurface, /adapter\.subscribe\?\.\(snapshot => \{\s*adapterSnapshot\.value = snapshot\s*\}\)/)
+  // ② 控制器/Chrome 只走控制面 API（红线：主渲染进程无数据面——无 write/data/attach）。
+  const controller = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'useTerminalDockController.js'), 'utf8')
+  for (const method of ['terminalEnsureView', 'terminalSetVisibility', 'terminalSetBounds', 'terminalNew', 'terminalSelect', 'terminalKillActive', 'terminalFocusView', 'onTerminalViewState', 'onTerminalViewError']) {
+    assert.ok(controller.includes(`api.${method}`) || controller.includes(`api?.${method}`), `controller must use control-plane ${method}`)
+  }
+  assert.doesNotMatch(controller, /terminalWrite|terminalData|terminalAttach|terminalBridge/)
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'TerminalDockChrome.vue'), 'utf8')
+  assert.doesNotMatch(chrome, /terminalWrite|terminalData|terminalAttach|terminalBridge/)
+  // ③ 数据面 channel 字符串在整个 src/ 渲染域绝迹（view 与 main 之间的字节
+  // 通道只存在于 electron/ 与终端 view 沙箱内）
+  const srcFiles = []
+  const walk = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (/\.(vue|js|mjs|cjs)$/.test(entry.name)) srcFiles.push(full)
+    }
+  }
+  walk(path.join(root, 'src'))
+  for (const file of srcFiles) {
+    const source = fs.readFileSync(file, 'utf8')
+    assert.doesNotMatch(source, /'terminal-(write|data|attach)'/, `${path.relative(root, file)} must not touch data-plane channels`)
+  }
+  // ④ CodeHub 拥有 dock shell 并 provide 给 panel；adapter 携带 dock 投影端口
+  const codeHub = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', 'codeHub', 'index.vue'), 'utf8')
+  assert.match(codeHub, /provide\('codehubInputDock', \{/)
+  assert.match(codeHub, /createInputDockShell|createInputDockShell\(\)/)
+  assert.match(codeHub, /getInputDock: \(\) => \(\{/)
+  assert.match(codeHub, /setInputDockMode: mode => inputDock\.setMode\(mode\)/)
+  assert.match(codeHub, /getPickerOpen: \(\) => showAgentPicker\.value/)
+  // ⑤ 两个 provider panel：anchor 注册/注销 + 对话输入区 v-show 互斥（草稿不丢）
+  for (const [file, agentKey] of [['claudeCode', 'claudeCode'], ['codeX', 'codex']]) {
+    const panel = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', file, 'index.vue'), 'utf8')
+    assert.match(panel, new RegExp(`inject\\('codehubInputDock', null\\)`), `${file} must inject the dock`)
+    assert.match(panel, new RegExp(`inputDockAnchorId\\('${agentKey}'\\)`), `${file} must register its anchor`)
+    assert.match(panel, /registerAnchor\?\.\(dockAnchorId/, `${file} must register on mount`)
+    assert.match(panel, /unregisterAnchor\?\.\(dockAnchorId\)/, `${file} must unregister on unmount`)
+    assert.match(panel, /<div class="cc-dock-anchor" :id="dockAnchorId"><\/div>/, `${file} must render the anchor div`)
+    assert.match(panel, /v-show="dockMode !== 'terminal'"/, `${file} composer must v-show (not v-if) against terminal mode`)
+  }
+})

@@ -1023,5 +1023,29 @@
 		"itemsLimit": "Too many open tabs (limit 20). Close some tabs first",
 		"primaryNotEmpty": "The primary pane must keep at least one tab; it cannot be emptied",
 		"skeletonHint": "Workbench skeleton · content panels land in a later milestone"
+	},
+	"terminal": {
+		"modeChat": "Chat input",
+		"modeTerminal": "Terminal",
+		"new": "New terminal",
+		"kill": "Kill the active terminal process",
+		"expand": "Expand terminal",
+		"restore": "Restore terminal height",
+		"closeTerminal": "Back to chat input",
+		"retry": "Retry",
+		"loading": "Loading terminal…",
+		"preparing": "Preparing terminal…",
+		"error": {
+			"no-workspace": "The active project has no folder bound; cannot open a terminal",
+			"workspace-not-authorized": "The project folder is not authorized; reopen the project",
+			"cwd-invalid": "The project folder no longer exists (moved or deleted)",
+			"limit": "Terminal limit reached; close one first",
+			"ensure-timeout": "Terminal loading timed out; please retry",
+			"view-crashed": "The terminal view crashed; close and reopen to retry",
+			"spawn-failed": "Failed to start the terminal process",
+			"ipc-failed": "Terminal communication failed; please retry",
+			"no-response": "Terminal service did not respond; please retry",
+			"unknown": "Unknown terminal error"
+		}
 	}
 }

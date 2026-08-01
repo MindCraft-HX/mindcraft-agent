@@ -125,9 +125,13 @@
         </div>
         </div>
 
-        <ImageAttachmentBar :images="pendingImages" @preview="openImageLightbox" @remove="(idx) => removeAt(idx)" />
+        <!-- 输入 dock 锚点（T4）：host 可信 chrome 经 Teleport 落入此元素；
+             anchorId === DOM id（packages/agent 侧零终端实现感知） -->
+        <div class="cc-dock-anchor" :id="dockAnchorId"></div>
 
-        <div class="cc-input-area">
+        <ImageAttachmentBar v-show="dockMode !== 'terminal'" :images="pendingImages" @preview="openImageLightbox" @remove="(idx) => removeAt(idx)" />
+
+        <div class="cc-input-area" v-show="dockMode !== 'terminal'">
           <SlashPopup
             v-if="slashSuggestions.length || (inputText === '/' && slashModelName)"
             :showModelGroup="inputText === '/'"
@@ -222,11 +226,12 @@
 
 <script setup>
 
-import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, nextTick, watch, inject } from 'vue'
+import { ref, computed, onMounted, onUnmounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, watch, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { Conf } from 'electron-conf/renderer'
 import { ElMessage } from 'element-plus'
+import { inputDockAnchorId } from '../../workbench/inputDockShell.mjs'
 
 
 defineOptions({ name: 'codex' })
@@ -238,6 +243,18 @@ const isPanelActive = computed(() => (
   (!codehubSurfaceState || codehubSurfaceState.value?.active !== false)
   && (!codehubActiveAgent || codehubActiveAgent.value === 'codex')
 ))
+
+// 输入 dock（T4，设计 6.1）：composer 经 v-show 保活隐藏，anchorId 即
+// 输入区锚点 DOM id——host 的可信 chrome 经 Teleport 落入，本面板不
+// 渲染任何终端 UI，也不感知 terminal 实现。
+const codehubInputDock = inject('codehubInputDock', null)
+const dockAnchorId = inputDockAnchorId('codex')
+const dockMode = computed(() => codehubInputDock?.mode?.value || 'chat')
+onMounted(() => codehubInputDock?.registerAnchor?.(dockAnchorId, 'codex'))
+onBeforeUnmount(() => codehubInputDock?.unregisterAnchor?.(dockAnchorId))
+watch(dockMode, mode => {
+  if (mode === 'chat') nextTick(() => focusChatInput())
+})
 
 // 焦点治理（设计 3.3）：程序化聚焦必须经此闸门——panel 所在 surface 非
 // active（hidden 或被另一 group 覆盖）时不得抢焦点；直接用户手势产生的

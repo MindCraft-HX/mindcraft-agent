@@ -1,0 +1,244 @@
+<template>
+  <!--
+    TerminalDockChrome（T4，设计 6.1/7.2）——输入 dock 的可信 host chrome。
+    经 Teleport 落入 provider 输入区的 dock anchor；模式标签/终端 tab/动作
+    按钮全部是 host DOM，位于 native terminal view 覆盖区之外（view 只覆盖
+    下方 viewport 矩形），不会被原生层吞掉点击。
+  -->
+  <div class="terminal-dock" :class="{ 'is-terminal': dock.terminalMode.value }">
+    <div class="terminal-dock-bar">
+      <button
+        type="button"
+        class="terminal-dock-mode"
+        :class="{ active: !dock.terminalMode.value }"
+        @click="dock.exitTerminalMode()"
+      >{{ $t('terminal.modeChat') }}</button>
+      <button
+        type="button"
+        class="terminal-dock-mode"
+        :class="{ active: dock.terminalMode.value }"
+        :title="dock.activeProjectTitle.value"
+        @click="onEnterTerminal"
+      ><span class="terminal-dock-mode-glyph">&gt;_</span> {{ $t('terminal.modeTerminal') }}<template v-if="dock.activeProjectTitle.value"> · {{ dock.activeProjectTitle.value }}</template></button>
+
+      <template v-if="dock.terminalMode.value">
+        <div class="terminal-dock-tabs" role="tablist">
+          <button
+            v-for="tab in dock.terminalTabs.value"
+            :key="tab.terminalId"
+            type="button"
+            role="tab"
+            class="terminal-dock-tab"
+            :class="{ active: tab.active, exited: tab.status === 'exited' || tab.status === 'crashed' }"
+            :title="tab.title"
+            @click="dock.selectTerminal(tab.terminalId)"
+          >{{ tab.title }}</button>
+        </div>
+        <div class="terminal-dock-actions">
+          <button type="button" class="terminal-dock-action" :title="$t('terminal.new')" @click="dock.newTerminal()">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.5.5 0 01.5.5v5h5a.5.5 0 010 1h-5v5a.5.5 0 01-1 0v-5h-5a.5.5 0 010-1h5v-5A.5.5 0 018 2z"/></svg>
+          </button>
+          <button
+            type="button"
+            class="terminal-dock-action"
+            :disabled="dock.terminalTabs.value.length === 0"
+            :title="$t('terminal.kill')"
+            @click="dock.killActiveTerminal()"
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M2.5 2.5h11v11h-11z" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+          </button>
+          <button
+            type="button"
+            class="terminal-dock-action"
+            :title="dock.expanded.value ? $t('terminal.restore') : $t('terminal.expand')"
+            @click="dock.toggleExpanded()"
+          >
+            <svg v-if="!dock.expanded.value" width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4.5l4.5 5h-9z"/></svg>
+            <svg v-else width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 11.5l-4.5-5h9z"/></svg>
+          </button>
+          <button type="button" class="terminal-dock-action" :title="$t('terminal.closeTerminal')" @click="dock.exitTerminalMode()">×</button>
+        </div>
+      </template>
+    </div>
+
+    <div
+      v-show="dock.terminalMode.value"
+      ref="viewportRef"
+      class="terminal-dock-viewport"
+      :style="{ height: dock.viewportHeight.value + 'px' }"
+    >
+      <!-- native terminal view 只覆盖此矩形；控制条永远在其外 -->
+      <div v-if="dock.dockError.value" class="terminal-dock-error">
+        <span class="terminal-dock-error-text">{{ $t(errorText) }}</span>
+        <button type="button" class="terminal-dock-error-retry" @click="dock.retry()">{{ $t('terminal.retry') }}</button>
+      </div>
+      <div v-else-if="dock.phase.value === 'ensuring'" class="terminal-dock-hint">{{ $t('terminal.loading') }}</div>
+      <div v-else-if="dock.phase.value !== 'ready'" class="terminal-dock-hint">{{ $t('terminal.preparing') }}</div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, ref } from 'vue'
+import { useTerminalDockController } from './useTerminalDockController.js'
+
+defineOptions({ name: 'TerminalDockChrome' })
+
+const props = defineProps({
+  adapter: { type: Object, required: true },
+  surfaceState: { type: Object, required: true },
+})
+
+const viewportRef = ref(null)
+const dock = useTerminalDockController({
+  adapter: props.adapter,
+  surfaceState: props.surfaceState,
+  viewportRef,
+})
+
+const errorText = computed(() => {
+  const code = dock.dockError.value?.code || ''
+  const known = [
+    'no-workspace', 'workspace-not-authorized', 'cwd-invalid', 'limit',
+    'ensure-timeout', 'view-crashed', 'spawn-failed', 'ipc-failed', 'no-response',
+  ]
+  return known.includes(code) ? `terminal.error.${code}` : 'terminal.error.unknown'
+})
+
+function onEnterTerminal() {
+  if (!dock.terminalMode.value) dock.enterTerminalMode()
+  else dock.focusView()
+}
+</script>
+
+<style scoped>
+.terminal-dock {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.terminal-dock-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 0;
+  min-height: 26px;
+  box-sizing: content-box;
+}
+.terminal-dock-mode {
+  border: none;
+  background: transparent;
+  color: var(--cc-text-secondary, #888);
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 5px 5px 0 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.terminal-dock-mode:hover {
+  color: var(--cc-text-primary, #ccc);
+  background: var(--cc-bg-hover, rgba(128, 128, 128, 0.12));
+}
+.terminal-dock-mode.active {
+  color: var(--cc-text-primary, #ddd);
+  background: var(--cc-bg-active, rgba(128, 128, 128, 0.18));
+  font-weight: 500;
+}
+.terminal-dock-mode-glyph {
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  margin-right: 2px;
+}
+.terminal-dock-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.terminal-dock-tab {
+  border: none;
+  background: transparent;
+  color: var(--cc-text-secondary, #888);
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.terminal-dock-tab:hover {
+  background: var(--cc-bg-hover, rgba(128, 128, 128, 0.12));
+}
+.terminal-dock-tab.active {
+  color: var(--cc-text-primary, #ddd);
+  background: var(--cc-bg-active, rgba(128, 128, 128, 0.18));
+}
+.terminal-dock-tab.exited {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.terminal-dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.terminal-dock-action {
+  border: none;
+  background: transparent;
+  color: var(--cc-text-secondary, #888);
+  font-size: 13px;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.terminal-dock-action:hover:not(:disabled) {
+  color: var(--cc-text-primary, #ddd);
+  background: var(--cc-bg-hover, rgba(128, 128, 128, 0.12));
+}
+.terminal-dock-action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.terminal-dock-viewport {
+  position: relative;
+  margin: 2px 8px 6px;
+  border-radius: 6px;
+  background: var(--cc-terminal-bg, #1e1e1e);
+  overflow: hidden;
+  max-height: 70vh;
+}
+.terminal-dock-error,
+.terminal-dock-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--cc-text-secondary, #999);
+  font-size: 12px;
+  background: var(--cc-terminal-bg, #1e1e1e);
+  z-index: 1;
+}
+.terminal-dock-error-retry {
+  border: 1px solid var(--cc-border, #555);
+  background: transparent;
+  color: var(--cc-text-primary, #ccc);
+  font-size: 12px;
+  padding: 2px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.terminal-dock-error-retry:hover {
+  background: var(--cc-bg-hover, rgba(128, 128, 128, 0.15));
+}
+</style>

@@ -1,0 +1,288 @@
+/**
+ * useTerminalDockController（T4，设计 6.3/7.2）——TerminalDockChrome 的
+ * 控制面接线：ensure 轮询、可见性因子/边界提交（单调 visibilityRevision +
+ * viewEpoch）、VIEW_STATE 订阅、new/select/kill/focus 动作。
+ *
+ * 红线：
+ * - 只调 window.electronAPI 的终端控制面（terminal*），主 renderer 永不
+ *   接触数据面（无 write/data/attach——phase-gate 源码断言锁定）。
+ * - 可见性因子只经 computeDockVisibilityFactors 计算，不自行翻转。
+ * - viewEpoch 只来自 main 的 ensure 应答；view 崩溃（VIEW_ERROR）后旧
+ *   epoch 立即作废，重试走完整 re-ensure。
+ */
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import {
+  TERMINAL_DOCK_MODE,
+  clampDockHeight,
+  computeDockVisibilityFactors,
+  createDockRequestIdFactory,
+  decideTerminalEntry,
+  dockHeightFor,
+  interpretControlResult,
+  interpretEnsureResult,
+  projectTerminalTabs,
+} from './terminalDockModel.mjs'
+
+const ENSURE_POLL_LIMIT = 30
+const ENSURE_POLL_INTERVAL_MS = 500
+
+export function useTerminalDockController({ adapter, surfaceState, viewportRef, api = window.electronAPI } = {}) {
+  if (!adapter) throw new Error('terminal dock controller requires the agent adapter')
+
+  // ---- 状态 ----
+  const phase = ref('idle') // idle | ensuring | ready | error
+  const viewEpoch = ref(0)
+  const visibilityRevision = ref(0)
+  const viewState = shallowRef({ terminals: [], activeTerminalId: null })
+  const dockError = ref(null) // { code, message }
+  const expanded = ref(false)
+  const adapterSnapshot = shallowRef(adapter.getSnapshot?.() || null)
+
+  const nextRequestId = createDockRequestIdFactory()
+  let disposed = false
+  let rafHandle = 0
+  let ensureRun = 0
+
+  const mode = computed(() => adapterSnapshot.value?.inputDock?.mode || TERMINAL_DOCK_MODE.CHAT)
+  const terminalMode = computed(() => mode.value === TERMINAL_DOCK_MODE.TERMINAL)
+  const pickerOpen = computed(() => Boolean(adapterSnapshot.value?.pickerOpen))
+  const workspaceKey = computed(() => adapterSnapshot.value?.workspaceContext?.workspaceKey || '')
+  const activeProjectTitle = computed(() => {
+    const snapshot = adapterSnapshot.value
+    const activeId = snapshot?.activeProjectId
+    return (snapshot?.tabs || []).find(tab => tab.id === activeId)?.title || ''
+  })
+  const terminalTabs = computed(() => projectTerminalTabs(viewState.value))
+  const viewportHeight = computed(() => clampDockHeight(dockHeightFor(expanded.value)))
+
+  // ---- 控制面提交 ----
+  function nextRevision() {
+    visibilityRevision.value += 1
+    return visibilityRevision.value
+  }
+
+  function submitVisibility() {
+    if (!viewEpoch.value || typeof api?.terminalSetVisibility !== 'function') return
+    api.terminalSetVisibility({
+      viewEpoch: viewEpoch.value,
+      visibilityRevision: nextRevision(),
+      factors: computeDockVisibilityFactors({
+        surfaceVisible: surfaceState?.value?.visible !== false,
+        documentVisible: typeof document === 'undefined' || document.visibilityState !== 'hidden',
+        mode: mode.value,
+        pickerOpen: pickerOpen.value,
+      }),
+    })
+  }
+
+  function submitBounds() {
+    if (!viewEpoch.value || typeof api?.terminalSetBounds !== 'function') return
+    const el = viewportRef?.value
+    if (!el || typeof el.getBoundingClientRect !== 'function') return
+    const rect = el.getBoundingClientRect()
+    if (rect.width < 2 || rect.height < 2) return
+    api.terminalSetBounds({
+      viewEpoch: viewEpoch.value,
+      visibilityRevision: nextRevision(),
+      bounds: {
+        x: Math.max(0, Math.round(rect.x)),
+        y: Math.max(0, Math.round(rect.y)),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      },
+    })
+  }
+
+  function scheduleBounds() {
+    if (rafHandle) return
+    rafHandle = requestAnimationFrame(() => {
+      rafHandle = 0
+      submitBounds()
+    })
+  }
+
+  // ---- ensure（设计：只有 ready 后才签发 grant/show/focus） ----
+  async function ensureViewReady() {
+    const run = ++ensureRun
+    phase.value = 'ensuring'
+    for (let i = 0; i < ENSURE_POLL_LIMIT; i += 1) {
+      if (disposed || run !== ensureRun) return { ok: false, code: 'superseded' }
+      let result = null
+      try {
+        result = await api.terminalEnsureView()
+      } catch (err) {
+        result = { status: 'error', code: 'ipc-failed', message: String(err?.message || err) }
+      }
+      const verdict = interpretEnsureResult(result)
+      if (verdict.kind === 'ready') {
+        if (disposed || run !== ensureRun) return { ok: false, code: 'superseded' }
+        viewEpoch.value = verdict.viewEpoch
+        phase.value = 'ready'
+        return { ok: true }
+      }
+      if (verdict.kind === 'error') {
+        phase.value = 'error'
+        dockError.value = { code: verdict.code, message: verdict.message || '' }
+        return { ok: false, code: verdict.code }
+      }
+      await new Promise(resolve => setTimeout(resolve, ENSURE_POLL_INTERVAL_MS))
+    }
+    phase.value = 'error'
+    dockError.value = { code: 'ensure-timeout', message: '' }
+    return { ok: false, code: 'ensure-timeout' }
+  }
+
+  // ---- 动作 ----
+  async function newTerminal() {
+    if (!workspaceKey.value) {
+      dockError.value = { code: 'no-workspace', message: '' }
+      return { ok: false, code: 'no-workspace' }
+    }
+    const result = await api.terminalNew({ requestId: nextRequestId('term'), workspaceKey: workspaceKey.value })
+    const verdict = interpretControlResult(result)
+    if (!verdict.ok) {
+      dockError.value = { code: verdict.code, message: verdict.message }
+      return verdict
+    }
+    dockError.value = null
+    return verdict
+  }
+
+  async function enterTerminalMode() {
+    dockError.value = null
+    const entry = decideTerminalEntry({ phase: phase.value, terminalCount: terminalTabs.value.length })
+    if (entry === 'ensure') {
+      const ensured = await ensureViewReady()
+      if (!ensured.ok) return ensured
+    }
+    adapter.setInputDockMode?.(TERMINAL_DOCK_MODE.TERMINAL)
+    if (terminalTabs.value.length === 0) await newTerminal()
+    submitVisibility()
+    scheduleBounds()
+    focusView()
+    return { ok: true }
+  }
+
+  function exitTerminalMode() {
+    adapter.setInputDockMode?.(TERMINAL_DOCK_MODE.CHAT)
+    // watch(mode) 统一提交可见性（terminalMode=false → main 隐藏 view，不销毁）
+  }
+
+  function selectTerminal(terminalId) {
+    if (!terminalId) return
+    api.terminalSelect({ terminalId: String(terminalId) })
+    focusView()
+  }
+
+  function killActiveTerminal() {
+    api.terminalKillActive()
+  }
+
+  function focusView() {
+    if (!viewEpoch.value || typeof api?.terminalFocusView !== 'function') return
+    api.terminalFocusView({ viewEpoch: viewEpoch.value })
+  }
+
+  function toggleExpanded() {
+    expanded.value = !expanded.value
+  }
+
+  /** 崩溃/错误后的显式重试：旧 epoch 作废，完整 re-ensure（设计：不自动复活伪装）。 */
+  async function retry() {
+    viewEpoch.value = 0
+    phase.value = 'idle'
+    dockError.value = null
+    return enterTerminalMode()
+  }
+
+  // ---- 订阅与监听 ----
+  const unsubscribeAdapter = adapter.subscribe?.(snapshot => {
+    adapterSnapshot.value = snapshot
+  })
+
+  const unsubscribeViewState = typeof api?.onTerminalViewState === 'function'
+    ? api.onTerminalViewState(payload => {
+      viewState.value = {
+        terminals: Array.isArray(payload?.terminals) ? payload.terminals : [],
+        activeTerminalId: payload?.activeTerminalId || null,
+      }
+    })
+    : null
+
+  const unsubscribeViewError = typeof api?.onTerminalViewError === 'function'
+    ? api.onTerminalViewError(payload => {
+      viewEpoch.value = 0
+      phase.value = 'error'
+      dockError.value = {
+        code: String(payload?.error?.code || 'view-crashed'),
+        message: String(payload?.error?.reason || ''),
+      }
+    })
+    : null
+
+  // 因子任一变化 → 重新提交（revision 单调递增，main 只应用最新）
+  watch([mode, pickerOpen, () => surfaceState?.value?.visible], submitVisibility)
+  watch([terminalMode, expanded], () => {
+    if (terminalMode.value) scheduleBounds()
+  })
+
+  function onDocumentVisibility() {
+    submitVisibility()
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onDocumentVisibility)
+  }
+
+  let resizeObserver = null
+  watch(viewportRef, el => {
+    resizeObserver?.disconnect()
+    resizeObserver = null
+    if (el && typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(scheduleBounds)
+      resizeObserver.observe(el)
+    }
+  }, { immediate: true })
+
+  onBeforeUnmount(() => {
+    disposed = true
+    ensureRun += 1
+    unsubscribeAdapter?.()
+    unsubscribeViewState?.()
+    unsubscribeViewError?.()
+    resizeObserver?.disconnect()
+    if (rafHandle) cancelAnimationFrame(rafHandle)
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onDocumentVisibility)
+    }
+    // 兜底隐藏：surface 卸载（窗口关闭/布局重构）时 native view 不得残留遮挡
+    if (viewEpoch.value && typeof api?.terminalSetVisibility === 'function') {
+      api.terminalSetVisibility({
+        viewEpoch: viewEpoch.value,
+        visibilityRevision: nextRevision(),
+        factors: { hostVisible: false, windowVisible: true, terminalMode: false, unoccluded: true },
+      })
+    }
+  })
+
+  return {
+    phase,
+    mode,
+    terminalMode,
+    terminalTabs,
+    dockError,
+    expanded,
+    viewportHeight,
+    activeProjectTitle,
+    workspaceKey,
+    enterTerminalMode,
+    exitTerminalMode,
+    selectTerminal,
+    killActiveTerminal,
+    newTerminal,
+    toggleExpanded,
+    focusView,
+    retry,
+    submitVisibility,
+    scheduleBounds,
+  }
+}

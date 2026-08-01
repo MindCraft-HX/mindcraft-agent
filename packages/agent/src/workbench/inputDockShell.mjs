@@ -14,6 +14,15 @@ export const INPUT_DOCK_SLOT = Object.freeze({ CHAT: 'chat' })
 
 export const INPUT_DOCK_MODE = Object.freeze({ CHAT: 'chat', TERMINAL: 'terminal' })
 
+/**
+ * dock anchor 的 DOM id 约定（T4）：anchorId 同时就是 provider 输入区
+ * 锚点元素的 DOM id，host 经 adapter 快照拿到 activeAnchorId 后直接
+ * Teleport——两侧零共享 import，契约就是"anchorId === DOM id"。
+ */
+export function inputDockAnchorId(agentKey) {
+  return `codehub-dock-anchor-${String(agentKey || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_AGENT_TYPE_LENGTH)}`
+}
+
 const MAX_ANCHORS = 8
 const MAX_ANCHOR_ID_LENGTH = 128
 const MAX_AGENT_TYPE_LENGTH = 64
