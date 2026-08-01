@@ -1,6 +1,6 @@
 # IDE 主界面、分屏与项目终端方案
 
-> 状态：架构评审完成；可按阶段进入开发，禁止跳过前置门槛
+> 状态：Phase 0–3 已完成并真机验收（2026-08-01）；Phase 4（项目终端）为当前开发入口
 >
 > 最后评审：2026-07-18
 >
@@ -8,7 +8,7 @@
 >
 > 目标：把 MindCraft Agent 从页面式工具集合演进为项目感知的一体化 Vibe Coding IDE，同时不破坏现有 Agent 会话、文档编辑和桌面安全边界。
 
-> 当前实施状态（2026-07-18）：Phase 1 平台底座保留，Phase 2A 业务边界仅部分完成；Phase 3 正式 UI 接线已撤下。主窗口继续使用原有路由页面，直到 external tab projection、typed navigation intent、surface state 和独立 document item 在旧 UI 下通过契约与 Electron E2E。不得以顶层 `Agent / Documents / Chat` 双层标签作为过渡 UI。
+> 当前实施状态（2026-08-01）：Phase 0/1/2A 完成；Phase 2B 安全轨完成于 feature/security-2b（S1–S6 + CSP 白屏修复，**尚未合并 develop**，分支顶端有一个 WIP 提交 53ceb9a 需在合并时处理）；Phase 3 Workbench 正式 UI 完成并验收（feature/workbench → develop，边界1–19，VITE_WORKBENCH_UI 默认开启，路由收敛单一工作区）。实施形态与本文最初预期有若干偏差，见第 14 节「实施状态与偏差记录」。逐边界台账见 docs/local/workbench-phase2a-todo.md（本地，不入库）。Phase 4 开工前置：① feature/security-2b 合并 develop 并回归；② node-pty spike（6.5）通过。不得以顶层 `Agent / Documents / Chat` 双层标签作为过渡 UI。
 
 ## 开工判断（Go / No-Go）
 
@@ -16,14 +16,14 @@
 
 | 节点 | 当前判断 | 进入条件 |
 | --- | --- | --- |
-| Phase 0：现状保护与风险验证 | **GO** | 现在即可开始；只增加 characterization/contract tests、依赖 inventory 和独立 spike，不改变正式 UI |
-| Phase 1：共同平台底座 | **NO-GO，等待 Phase 0** | 现有行为已被测试锁定；typed API、window role、revision persistence、preload bundle 和 CloseCoordinator 契约可独立验证 |
-| Phase 2A：业务边界轨 | **NO-GO，等待 Phase 1** | CodeHub、文档、Chat、typed intent 可在旧 UI 下独立运行，不依赖 Workbench 布局 |
-| Phase 2B：Electron 安全轨 | **NO-GO，等待 Phase 1** | sandbox preload 已通过主窗口/独立窗口回归，插件隔离和 HTML sink inventory 有明确迁移路径 |
-| Phase 3：Workbench 与真实内容接线 | **NO-GO，等待 Phase 2A** | external tab/input dock adapter、document controller 和 typed intent 均已在旧 UI 下稳定运行；可与 Phase 2B 并行开发 |
-| Phase 4：项目终端 | **NO-GO，强阻断** | Phase 2B 安全门槛和 Phase 3 布局/激活协议全部通过，`node-pty` 在 Windows/macOS 安装包真实运行 |
+| Phase 0：现状保护与风险验证 | ✅ 完成 | characterization/contract tests、依赖 inventory 与 spike 已落地 |
+| Phase 1：共同平台底座 | ✅ 完成 | typed API、window role、revision persistence、preload bundle 和 CloseCoordinator 契约已验证 |
+| Phase 2A：业务边界轨 | ✅ 完成 | CodeHub、文档、Chat、typed intent 独立运行（逐边界台账见本地 todo） |
+| Phase 2B：Electron 安全轨 | ✅ 完成，待合并 | S1–S6 全部通过（feature/security-2b，基线 e9db5dc）；**尚未合并 develop，是 Phase 4 第一前置** |
+| Phase 3：Workbench 与真实内容接线 | ✅ 完成并验收（2026-08-01） | feature/workbench → develop，边界1–19；实施形态偏差见第 14 节 |
+| Phase 4：项目终端 | **GO（当前开发入口）** | 前置：① feature/security-2b 合并 develop 并全量回归；② `node-pty` spike（6.5）在 Electron utility process 与 Windows/macOS 打包产物真实通过 |
 
-因此可以把本文交给开发 Agent，从 Phase 0 开始按依赖图实现；不能用“按全文一次性完成”的方式让一个 PR 同时修改所有边界。Phase 2A 与 2B 在共同底座后并行，Workbench 不必等待整套插件安全迁移才开始开发；终端必须等待业务轨与安全轨汇合。每个 Phase 的完成条件都是下一依赖节点的合并门槛，不只是建议检查项。
+因此可以把本文交给开发 Agent，按依赖图分 Phase 实现（Phase 0–3 已完成，当前入口为 Phase 4）；不能用“按全文一次性完成”的方式让一个 PR 同时修改所有边界。终端必须等待业务轨与安全轨汇合（feature/security-2b 合并 develop）。每个 Phase 的完成条件都是下一依赖节点的合并门槛，不只是建议检查项。
 
 ## 架构质量终审
 
@@ -1032,3 +1032,26 @@ V1 不包含：
 14. 实施采用共同底座后的业务/安全双轨；Workbench 依赖业务轨，终端依赖 Workbench 与安全轨汇合，安全改造不得反向进入 Workbench core。
 15. 文档 owner 使用 main 返回的 canonical file identity；布局和 native view 控制均使用 revision/epoch 拒绝迟到异步结果。
 16. `node-pty` 只加载在独立 `terminalHost` utility process；Electron main 只做授权、broker 和生命周期协调，native addon 崩溃不得带崩主应用。
+
+## 14. 实施状态与偏差记录
+
+> 本节记录 2026-08-01 验收时的真实落地形态。前文各节是设计时的预期，两者冲突以本节为准；逐边界过程台账见 docs/local/workbench-phase2a-todo.md（本地，不入库）。
+
+### 14.1 已完成范围
+
+- Phase 0/1/2A：按本文契约完成（typed API、window role、CloseCoordinator、业务边界拆分）。
+- Phase 2B 安全轨：S1–S6 + CSP 白屏修复全部完成于 **feature/security-2b**（基线 develop e9db5dc），含主/Claude/CodeX 三窗口 6.4 基线翻转、execCmd 删除、renderer Node 能力清零、settings IPC 白名单、HTML sanitizer + CSP、插件迁入 sandboxed WebContentsView。**尚未合并 develop**；分支顶端 WIP 提交 53ceb9a（HTML 预览 mc-preview:// 协议托管）需在合并时评估收尾或剔除。
+- Phase 3 Workbench：feature/workbench → develop，P3 系列 + 边界1–19，2026-08-01 真机验收通过。`VITE_WORKBENCH_UI` 自边界15 起默认开启；旧路由 UI 与 flag 的删除是验收后的独立清理边界（尚未执行）。
+
+### 14.2 与设计预期的偏差（用户定稿）
+
+1. **文档 item 是模块级单例，不是每文档一个 item。** 实际落地为 `document:home` 单例 item 内嵌完整 mdViewer 文档模块（模块内部自带文档 tab 条、工具栏、落地页），Workbench 只面对模块级 adapter。产品定调「agent 为主，文档为辅，并不是复刻 VSCode」（边界6a）。第 4.3 节「V1 item 类型固定为 agent、document、chat」中的 document 应理解为文档模块入口；16 document items 上限相应地指模块内文档 tab 上限。
+2. **路由收敛为单一工作区。** 删除旧双视图路由，侧栏入口全部落到 `/main/codeHub` 工作区（边界6b）；不存在 workbench/旧 UI 长期双实现。
+3. **模块切换快捷键定稿为 Ctrl+←/→。** 曾实现「Ctrl+Tab 到底无缝跨界切模块」（边界16），真机验收否决（两个模块 tab 布局不一致、循环体感断裂）后整体回退（边界18）。最终形态：Ctrl+Tab 只做模块内部 tab 循环；Ctrl+←/→ 在 document 捕获阶段切模块（strip 顺序循环），优先级高于输入框按词跳（用户 18c 定稿）；Ctrl+Shift+←/→ 保留按词选择。7.1 快捷键表中的「聚焦下一 group Ctrl+1/2」未采用，以本条为准。
+4. **组合 strip 形态经 边界1–19 打磨。** agent 项目 tab cluster 恒左（≤20 投影、cluster 内拖拽排序归 CodeHub）+ 模块 item tab；55 开分屏、窄屏 parked 折叠、strip 右端分页按钮等交互定稿。配色纪律：审批等待=琥珀（`--cc-warning`，仅非选中 tab）、任务完成=绿、选中=主题色（`--cc-primary`，与文档模块内部 tab 选中特效一致，边界19）；workbench shell chrome 只用 `--cc-*`，不得引用 `--doc-*`（级联不覆盖 shell，边界17）。
+5. **项目 tab 后台状态实时发布。** CodeHub 经 watch 深度监听 unifiedTabs/activeTabId 主动 publish adapter 快照（边界19）；strip 不再只依赖 activate 时的一次性快照。
+
+### 14.3 不变的红线（验收后仍然有效）
+
+- 单一 CodeHub 实例；`packages/agent` 不得 import `src/workbench`；workbench store 不持有文档正文/消息/PTY 输出；DocumentHome 不触 IPC（只 emit）。
+- Phase 4 终端的安全门槛（6.4）与 data plane 隔离（13 条决策第 13/16 条）不因 Workbench 已验收而放宽。
