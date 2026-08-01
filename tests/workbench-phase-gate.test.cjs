@@ -713,5 +713,24 @@ test('workbench shell chrome must not leak doc-domain theme variables (P4-12/边
   }
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
   assert.match(tabs, /\.wb-tab\.active \{[^}]*background: var\(--cc-bg, #ffffff\)/s)
-  assert.match(tabs, /\.wb-tab\.active \{[^}]*border-bottom: 2px solid var\(--cc-info, #2563eb\)/s)
+  assert.match(tabs, /\.wb-tab\.active \{[^}]*border-bottom: 2px solid var\(--cc-primary, #2563eb\)/s)
+})
+
+test('agent adapter publishes background tab state changes; strip active uses theme primary (P4-13/边界19)', () => {
+  // 边界19①：审批等待琥珀提示在 strip 失效——根因是 CodeHub 只在 adapter.activate()
+  // 内 publish，unifiedTabs/activeTabId 的后台变化从不发布。必须有专门 watcher：
+  const codeHub = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', 'codeHub', 'index.vue'), 'utf8')
+  assert.match(codeHub, /watch\(\s*\[\(\) => unifiedTabs\.value, activeTabId\],/)
+  assert.match(codeHub, /\(\) => workbenchAdapter\?\.publish\(\)/)
+  // adapter 快照映射保留（pending/notification 来自 hasPendingTool/hasDoneNotification）
+  const adapter = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'workbench', 'agentAdapter.mjs'), 'utf8')
+  assert.match(adapter, /pending: Boolean\(tab\.hasPendingTool\)/)
+  assert.match(adapter, /notification: Boolean\(tab\.hasDoneNotification\)/)
+  // 边界19②：strip 与文档模块内部 tab 的选中特效统一主题主色（用户定稿
+  // “文档里这种下划线也够了”）——壳层不得再用 --cc-info 做高亮
+  const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
+  assert.doesNotMatch(tabs, /--cc-info/)
+  assert.match(tabs, /\.wb-tab\.active \{[^}]*color: var\(--cc-primary, #2563eb\)/s)
+  const docHome = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
+  assert.match(docHome, /\.doc-tab\.active \{[^}]*border-bottom: 2px solid var\(--doc-accent\)/s)
 })

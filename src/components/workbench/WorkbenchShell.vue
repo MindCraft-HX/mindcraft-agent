@@ -472,7 +472,7 @@ function cancelSplitterDrag() {
 
 .wb-splitter:hover,
 .wb-splitter:active {
-  background: var(--cc-info, #2563eb);
+  background: var(--cc-primary, #2563eb);
 }
 
 .wb-parking-anchor {

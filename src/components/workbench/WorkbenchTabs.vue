@@ -308,11 +308,12 @@ function displayTitle(tab) {
 
 <style scoped>
 /*
- * 配色纪律（边界17）：strip 是壳层 chrome，不在 docTheme.css 级联作用域
+ * 配色纪律（边界17/19）：strip 是壳层 chrome，不在 docTheme.css 级联作用域
  * （.doc-viewer/.wb-document-surface/.wb-document-home）内——这里写 --doc-*
  * 永远吃硬编码回落值，深色主题下 active tab 会糊成白块。壳层一律用
- * --cc-* 主题变量：active 高亮用 --cc-info（保住 active 蓝家族语义，
- * 与 pending 琥珀/done 绿区分，四主题各自适配亮度）。
+ * --cc-* 主题变量；active 高亮用 --cc-primary（边界19 用户定稿：与文档
+ * 模块内部 tab 的选中特效一致——"文档里这种下划线也够了"；pending 琥珀
+ * 只出现在非 active tab 上，与 primary 仍有色相/饱和度区分）。
  */
 .wb-tabs {
   display: flex;
@@ -350,7 +351,7 @@ function displayTitle(tab) {
   background: var(--cc-border-strong, #64748b);
   border-radius: 999px;
 }
-.wb-tabs-zone::-webkit-scrollbar-thumb:hover { background: var(--cc-info, #2563eb); }
+.wb-tabs-zone::-webkit-scrollbar-thumb:hover { background: var(--cc-primary, #2563eb); }
 
 /* strip 右端工具区（边界13）：单条 auto margin 钉住整个右端——按钮/spacer
    不再各自 negotiate（原"双 auto + 相邻复位"三规则，插入/换序即破版） */
@@ -377,7 +378,7 @@ function displayTitle(tab) {
 }
 
 .wb-tabs.drop-target {
-  box-shadow: inset 0 0 0 2px var(--cc-info, #2563eb);
+  box-shadow: inset 0 0 0 2px var(--cc-primary, #2563eb);
   background: var(--cc-primary-bg, rgba(37, 99, 235, 0.08));
 }
 
@@ -414,9 +415,9 @@ function displayTitle(tab) {
 
 .wb-tab.active {
   background: var(--cc-bg, #ffffff);
-  color: var(--cc-info, #2563eb);
+  color: var(--cc-primary, #2563eb);
   font-weight: 600;
-  border-bottom: 2px solid var(--cc-info, #2563eb);
+  border-bottom: 2px solid var(--cc-primary, #2563eb);
 }
 
 /* 焦点表达（边界8，VSCode 口径）：非 active 组的 active tab 退为灰底线——
@@ -455,7 +456,7 @@ function displayTitle(tab) {
 }
 
 .wb-tab.drag-over {
-  border-left: 2px solid var(--cc-info, #2563eb);
+  border-left: 2px solid var(--cc-primary, #2563eb);
   background: var(--cc-primary-bg, rgba(37, 99, 235, 0.08));
 }
 
@@ -549,7 +550,7 @@ function displayTitle(tab) {
 
 .wb-tab-add:hover {
   background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06));
-  color: var(--cc-info, #2563eb);
+  color: var(--cc-primary, #2563eb);
 }
 
 /* 分页按钮（边界11）：strip 右端工具区内，窗口按钮预留位左侧 */
@@ -569,7 +570,7 @@ function displayTitle(tab) {
 
 .wb-tab-paged-toggle:hover {
   background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06));
-  color: var(--cc-info, #2563eb);
+  color: var(--cc-primary, #2563eb);
 }
 
 .wb-tab-close {
@@ -590,6 +591,6 @@ function displayTitle(tab) {
 
 .wb-tab-close:hover {
   background: var(--cc-bg-hover, rgba(0, 0, 0, 0.08));
-  color: var(--cc-info, #2563eb);
+  color: var(--cc-primary, #2563eb);
 }
 </style>

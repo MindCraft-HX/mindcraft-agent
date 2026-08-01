@@ -373,6 +373,18 @@ function createWorkbenchAdapter() {
 
 defineExpose({ createWorkbenchAdapter })
 
+// 边界19：项目 tab 的后台状态（审批等待 hasPendingTool/任务完成
+// hasDoneNotification/运行数/激活项目）变化必须实时发布到组合 strip——
+// 此前只有 adapter.activate() 内 publish，后台变化永不发布，strip 快照
+// 停在订阅时的初始值（审批等待的琥珀提示在 workbench strip 上失效，
+// 模块内 Ctrl+Tab 切项目后 strip 高亮也不跟随）。adapter 内部
+// shallowEqual 去重，无变化时是廉价的 no-op
+watch(
+  [() => unifiedTabs.value, activeTabId],
+  () => workbenchAdapter?.publish(),
+  { deep: true },
+)
+
 function doSwitchProject(tab, preferredChat = null) {
   const stop = perfStart('codehub.doSwitchProject')
   const activationId = getActivationId()
