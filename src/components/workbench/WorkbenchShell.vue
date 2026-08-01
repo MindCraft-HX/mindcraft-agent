@@ -352,20 +352,19 @@ function onMoveTab(tab, targetGroupId) {
 // 到 primary
 function onShellKeydown(event) {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return
-  // 边界16：Ctrl+Tab 到底跨界——agent/文档模块内部自理（各自由 shortcut
-  // store/document 监听处理，含边界回调）；焦点落在无内部 tab 的 item
-  // （chat 等）时由壳直接按 strip 顺序循环。此处必须先于 agent/doc 判空
-  // 返回，不得抢两个模块的内部循环（本处理器在 bubble 阶段先于 doc 的
-  // document 级监听触发；agent 走 capture 级 shortcut store，根本到不了这）
-  if (event.key === 'Tab') {
-    const group = snapshot.value.layout.groups.find(candidate => candidate.id === snapshot.value.layout.activeGroupId)
-    const focusedItemId = group?.activeItemId
-    if (focusedItemId === AGENT_ITEM_ID || focusedItemId === DOCUMENT_HOME_ITEM_ID) return
+  // 边界18：Ctrl+←/→ 显式切换模块（strip 顺序循环，跨栏迁移焦点 group）。
+  // 用户定稿：模块内部 tab（Ctrl+Tab）与模块切换分离——两分页 tab 布局
+  // 不一致，无缝跨界体感怪；显式方向键语义清晰（方向即 strip 方向）。
+  // 可编辑元素让路：input/textarea/contenteditable（含 xterm 的 helper
+  // textarea）里 Ctrl+←/→ 是按词跳光标/终端转义序列，不得抢
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    const target = event.target
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
     event.preventDefault()
     cycleWorkbenchItemCommand({
       store,
       layout: snapshot.value.layout,
-      direction: event.shiftKey ? -1 : 1,
+      direction: event.key === 'ArrowLeft' ? -1 : 1,
     })
     return
   }

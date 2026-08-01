@@ -127,14 +127,6 @@ const props = defineProps({
     type: Object,
     default: () => ({ visible: true, active: true, groupId: 'route' }),
   },
-  // 边界16：Ctrl+Tab 到边界（末位再向前/首位再向后）时的跨界回调，
-  // 由 workbench 宿主注入（AgentSurface → cycleWorkbenchItemCommand）；
-  // 返回 truthy = 已跨界，falsy = 无落点（回退模块内循环）。
-  // legacy 路由页不下发——行为与之前逐字节一致（模块内 wrap）
-  onTabBoundary: {
-    type: Function,
-    default: null,
-  },
 })
 
 import { ref, computed, watch, watchEffect, onMounted, onUnmounted, nextTick, reactive, provide, inject } from 'vue'
@@ -535,12 +527,10 @@ onMounted(async () => {
   }
 
   // ── 快捷键：Tab 切换 ──
-  // 边界16：到边界先尝试跨界（onTabBoundary 由 workbench 宿主下发）；
-  // 跨界落空（无其他模块可去）回退模块内 wrap
+  // 模块内 wrap 循环（边界18：回退到底跨界——跨模块由壳的 Ctrl+←/→ 显式承担）
   _shortcutUnregisters.push(register('codehub.nextTab', () => {
     if (!unifiedTabs.value.length) return
     const idx = unifiedTabs.value.findIndex(t => t.id === activeTabId.value)
-    if (idx === unifiedTabs.value.length - 1 && props.onTabBoundary?.(1)) return
     const nextIdx = idx < 0 ? 0 : (idx + 1) % unifiedTabs.value.length
     activateTab(unifiedTabs.value[nextIdx])
   }, { priority: 10, enabled: () => isSurfaceActive.value }))
@@ -548,7 +538,6 @@ onMounted(async () => {
   _shortcutUnregisters.push(register('codehub.prevTab', () => {
     if (!unifiedTabs.value.length) return
     const idx = unifiedTabs.value.findIndex(t => t.id === activeTabId.value)
-    if (idx === 0 && props.onTabBoundary?.(-1)) return
     const prevIdx = idx < 0
       ? unifiedTabs.value.length - 1
       : (idx - 1 + unifiedTabs.value.length) % unifiedTabs.value.length

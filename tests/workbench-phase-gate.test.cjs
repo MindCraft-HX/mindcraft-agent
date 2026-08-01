@@ -667,35 +667,33 @@ test('document toolbar path is compact and click reveals the containing folder (
   assert.match(en, /"revealInFolder"/)
 })
 
-test('Ctrl+Tab crosses to the next workbench item at the module tab boundary (P4-11/边界16)', () => {
-  // 边界16（"分页时 tab 到底直接切到下一个"）：模块内部循环到边界经
-  // onTabBoundary 回调跨界；回调由 surface 宿主注入（cycleWorkbenchItemCommand），
-  // packages/agent 不 import src/workbench 的红线不变
-  const shellModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
-  assert.match(shellModel, /export function cycleWorkbenchItemCommand/)
-  assert.match(shellModel, /store\.open\(next\.itemId, item, \{ target: 'active' }\)/)
-  const agentSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'AgentSurface.vue'), 'utf8')
-  assert.match(agentSurface, /:on-tab-boundary="onTabBoundary"/)
-  assert.match(agentSurface, /cycleWorkbenchItemCommand/)
-  const docSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
-  assert.match(docSurface, /:on-tab-boundary="onTabBoundary"/)
-  assert.match(docSurface, /cycleWorkbenchItemCommand/)
-  // CodeHub / mdViewer 只收 prop 回调，不触达 workbench（红线）
+test('Ctrl+Arrow cycles workbench items; Ctrl+Tab stays module-internal (P4-11/边界18)', () => {
+  // 边界18（用户实机反馈后定稿）：回退边界16 的 Ctrl+Tab 到底跨界——模块内部 tab
+  // 与模块切换分离；跨模块由壳层 Ctrl+←/→ 显式承担。
+  // 模块侧不得残留跨界回调（onTabBoundary 彻底移除）
   const codeHub = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', 'codeHub', 'index.vue'), 'utf8')
-  assert.match(codeHub, /onTabBoundary/)
-  assert.match(codeHub, /props\.onTabBoundary\?\.\(1\)/)
-  assert.match(codeHub, /props\.onTabBoundary\?\.\(-1\)/)
+  assert.doesNotMatch(codeHub, /onTabBoundary/)
+  assert.match(codeHub, /\(idx \+ 1\) % unifiedTabs\.value\.length/)
   assert.doesNotMatch(codeHub, /src\/workbench/)
   const mdViewer = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
-  assert.match(mdViewer, /onTabBoundary/)
-  assert.match(mdViewer, /props\.onTabBoundary\?\.\(direction\)/)
-  // 壳对无内部 tab 的聚焦 item（chat 等）直接循环；agent/doc 聚焦时让位
+  assert.doesNotMatch(mdViewer, /onTabBoundary/)
+  const agentSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'AgentSurface.vue'), 'utf8')
+  assert.doesNotMatch(agentSurface, /on-tab-boundary|onTabBoundary/)
+  const docSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
+  assert.doesNotMatch(docSurface, /on-tab-boundary|onTabBoundary/)
+  // 壳层：Ctrl+←/→ 循环模块（命令仍是边界16 的 cycleWorkbenchItemCommand，复用不回退）；
+  // 可编辑元素让路（输入框/xterm 的按词跳光标不得抢）；不得再抢 Ctrl+Tab
+  const shellModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(shellModel, /export function cycleWorkbenchItemCommand/)
   const shellVue = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchShell.vue'), 'utf8')
-  assert.match(shellVue, /event\.key === 'Tab'/)
-  assert.match(shellVue, /focusedItemId === AGENT_ITEM_ID \|\| focusedItemId === DOCUMENT_HOME_ITEM_ID/)
+  assert.match(shellVue, /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight'/)
+  assert.match(shellVue, /target\.tagName === 'INPUT' \|\| target\.tagName === 'TEXTAREA' \|\| target\.isContentEditable/)
   assert.match(shellVue, /cycleWorkbenchItemCommand\(\{/)
+  assert.doesNotMatch(shellVue, /event\.key === 'Tab'/)
+  // DocumentHome 的裸方向键 tab 导航加修饰键守卫：Ctrl+← 不得双触发
+  const docHome = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
+  assert.match(docHome, /function onTabKeydown\(e, idx\) \{\s*if \(e\.ctrlKey \|\| e\.metaKey \|\| e\.altKey\) return/)
 })
-
 test('workbench shell chrome must not leak doc-domain theme variables (P4-12/边界17)', () => {
   // 边界17：strip/shell/group 是壳层 chrome，不在 docTheme.css 级联作用域
   // （.doc-viewer/.wb-document-surface/.wb-document-home）内——引用 --doc-* 永远吃

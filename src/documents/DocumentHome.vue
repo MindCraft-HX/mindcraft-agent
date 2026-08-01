@@ -259,7 +259,9 @@ function closeAllTabs() {
 }
 
 // 键盘导航 — Left/Right 箭头切换标签页，Home/End 跳到首/尾
+// （仅裸方向键；Ctrl+←/→ 是 workbench 壳的模块切换，不得在此双触发——边界18）
 function onTabKeydown(e, idx) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
   let targetIdx = -1
   if (e.key === 'ArrowLeft') {
     e.preventDefault()

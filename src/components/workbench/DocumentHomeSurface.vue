@@ -10,7 +10,6 @@
     class="wb-document-module"
     :surface-state="moduleSurfaceState"
     :split-target="splitTarget"
-    :on-tab-boundary="onTabBoundary"
     @split-right="onSplitRight"
   />
 </template>
@@ -32,8 +31,7 @@ import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { DOCUMENT_HOME_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
 import { PRIMARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
-import { cycleWorkbenchItemCommand, splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
-
+import { splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
 defineOptions({ name: 'WorkbenchDocumentHomeSurface' })
 
 const props = defineProps({
@@ -67,17 +65,6 @@ const splitTarget = computed(() => {
 function onSplitRight() {
   // 模块级拆分（边界6 决策③：只有模块粒度，无文件级并排）
   splitItemCommand({ itemId: DOCUMENT_HOME_ITEM_ID, store, layout: store.getSnapshot().layout })
-}
-
-// 边界16：文档 Ctrl+Tab 到底 → 跨界到 strip 顺序的下/上一个 item
-// （返回是否已跨界；false 时 mdViewer 回退文档内循环）
-function onTabBoundary(direction) {
-  const result = cycleWorkbenchItemCommand({
-    store,
-    layout: store.getSnapshot().layout,
-    direction,
-  })
-  return result.status === 'cycled'
 }
 
 onMounted(() => {
