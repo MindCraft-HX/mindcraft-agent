@@ -4,6 +4,7 @@
 		"docs": "文档浏览",
 		"docsShort": "文档",
 		"chat": "对话",
+		"browser": "浏览器",
 		"theme": "主题",
 		"settings": "设置",
 		"language": "语言",
@@ -1017,12 +1018,39 @@
 	"workbench": {
 		"agentPlaceholder": "智能体",
 		"chatPlaceholder": "对话",
+		"browser": "浏览器",
 		"docsHome": "文档主页",
 		"closeTab": "关闭标签页",
 		"tabs": "标签页",
 		"itemsLimit": "已打开的标签页数量达到上限（20），请先关闭一些标签页",
 		"primaryNotEmpty": "主面板至少需要保留一个标签页，无法移出",
 		"skeletonHint": "工作台骨架 · 内容面板将在后续版本接入"
+	},
+	"preview": {
+		"ready": "就绪",
+		"back": "后退",
+		"forward": "前进",
+		"reload": "刷新",
+		"home": "主页",
+		"more": "更多",
+		"newTab": "新标签页",
+		"newTabTitle": "新标签页",
+		"addressPlaceholder": "输入 http(s) 地址",
+		"copyLink": "复制链接",
+		"openInSystemBrowser": "系统浏览器打开",
+		"devtools": "开发者工具",
+		"blankHint": "在地址栏输入 URL 开始浏览",
+		"statusMeta": "8 个预览标签上限 · URL 鉴权 http/https",
+		"linkCopied": "链接已复制",
+		"linkCopyFailed": "复制链接失败",
+		"error": {
+			"urlRejected": "仅支持 http/https 地址",
+			"tabsLimit": "预览标签已达上限（8 个）",
+			"noActiveTab": "没有活动的预览标签",
+			"viewCrashed": "预览视图已崩溃",
+			"hostMissing": "浏览器模块不可用",
+			"generic": "操作失败，请重试"
+		}
 	},
 	"terminal": {
 		"modeChat": "对话输入",

@@ -69,6 +69,21 @@
               <span v-show="!sidebarCollapsed" class="sidebar-label">{{ $t('nav.chat') }}</span>
             </div>
 
+            <div
+              class="sidebar-item"
+              @click="openBrowser"
+              :title="$t('nav.browser')"
+            >
+              <div class="sidebar-icon-wrapper">
+                <svg class="nav-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="10" cy="10" r="7"/>
+                  <path d="M3 10h14"/>
+                  <path d="M10 3c1.6 1.6 2.5 4.4 2.5 7s-.9 5.4-2.5 7c-1.6-1.6-2.5-4.4-2.5-7s.9-5.4 2.5-7z"/>
+                </svg>
+              </div>
+              <span v-show="!sidebarCollapsed" class="sidebar-label">{{ $t('nav.browser') }}</span>
+            </div>
+
             <!-- 分隔线（有已安装插件时显示） -->
             <div v-if="enabledPlugins.length > 0" class="sidebar-separator"></div>
 
@@ -94,8 +109,10 @@
               <span v-show="!sidebarCollapsed" class="sidebar-label">{{ plugin.name }}</span>
             </div>
 
-            <!-- "+" 按钮：进入插件市场 -->
+            <!-- "+" 按钮：进入插件市场。P9 定稿：侧栏"插件"入口隐藏（当前用不到）——
+                 v-if 门控保留恢复路径（改回 true 即显示）；已安装插件项仍正常展示 -->
             <div
+              v-if="showPluginMarketEntry"
               class="sidebar-item sidebar-item--add"
               :class="{ active: activeIndex === '/main/pluginMarket' }"
               @click="$router.push('/main/pluginMarket')"
@@ -281,6 +298,13 @@ const openAgentHub = () => dispatchNavIntent({ type: 'focus-agent' })
 // 在右栏分屏打开（布局尚无该模块时自动创建 secondary），agent 对话恒在
 // 左栏不被顶掉；模块已在布局时 openItem 只做 reveal/激活（VSCode 语义）。
 const openChatHome = () => dispatchNavIntent({ type: 'focus-chat', target: 'beside' })
+// P1：侧栏"浏览器"入口 → 浏览器预览模块。无 URL（P4 空白起始页）——
+// open-preview intent 的 url 可选，模块以空白态打开；target:'beside' 与
+// 对话/文档模块同一语义（分屏打开，agent 对话不被顶掉）。
+const openBrowser = () => dispatchNavIntent({ type: 'open-preview', target: 'beside' })
+
+// P9：侧栏"插件"市场入口隐藏（当前用不到）；恢复时改回 true
+const showPluginMarketEntry = false
 
 const activeIndex = computed(() => {
   return route.meta.parent || "/main/codeHub"

@@ -157,6 +157,19 @@ test('open-preview 非法 URL（P5：file:// 等）→ intent 无效，不触达
   assert.deepEqual(calls.push, [])
 })
 
+test('open-preview 无 URL（P1/P4：侧栏"浏览器"入口空白起始页）→ 聚焦模块但不激活 URL', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
+  assert.equal(result.accepted, true)
+  // 只 open 模块 tab（空白起始态，P4），不调用 adapter.activate（无 URL 不建原生 view）
+  assert.deepEqual(calls.open, [{
+    itemId: WEB_PREVIEW_ITEM_ID,
+    item: { type: 'web-preview', singleton: true },
+    opts: { target: 'beside' },
+  }])
+  assert.deepEqual(calls.previewActivate, [])
+})
+
 test('单一工作区（边界6b）：已在工作区跳过冗余导航，区外恒跳 /main/codeHub', async () => {
   function harnessAt(currentPath) {
     const calls = { push: [], open: [] }

@@ -1,0 +1,128 @@
+/**
+ * browserPreviewModel（计划 5.1/5.3）——浏览器预览模块 renderer 侧纯逻辑层。
+ *
+ * 红线（计划 §8 浏览器专属）：
+ * - 主 renderer 只有控制面（open/navigate/back/forward/reload/stop/
+ *   devtools/visibility/bounds/focus/state），绝不接触预览 view 的
+ *   DOM/字节/console——页面状态全部经 PREVIEW_VIEW_STATE 单播投影。
+ * - 不记录 URL/标题/浏览历史/地址栏输入（红线③）。
+ * - 可见性因子只在本模块计算（computePreviewVisibilityFactors），任何
+ *   调用方不得自行拼因子（A3-2：空因子不得可见）。
+ *
+ * 本模块不含 Vue/DOM/IPC，node 下可直接测试。
+ */
+
+export const PREVIEW_LIMITS = Object.freeze({ MAX_TABS_PER_WINDOW: 8 })
+
+/**
+ * 可见性因子（main coordinator 语义：factor 全部 true 且至少一个才可见）。
+ * renderer 逐个 tab 提交：moduleVisible（模块宿主可见）+ windowVisible
+ * （document 非隐藏）+ tabActive（该 tab 是 active tab）——非 active tab
+ * 恒不可见，active 且宿主可见才显示。
+ */
+export function computePreviewVisibilityFactors({
+  surfaceVisible = false,
+  documentVisible = true,
+  tabActive = false,
+} = {}) {
+  return {
+    moduleVisible: Boolean(surfaceVisible),
+    windowVisible: Boolean(documentVisible),
+    tabActive: Boolean(tabActive),
+  }
+}
+
+/**
+ * openTab 应答归一（main previewViewManager.openTab）：
+ * created/revealed → { ok, kind, tabId, viewEpoch }；error → { ok:false, code, message }。
+ */
+export function interpretOpenResult(result) {
+  if (!result || typeof result !== 'object') return { ok: false, code: 'no-response', message: '' }
+  if (result.status === 'created' || result.status === 'revealed') {
+    const tabId = String(result.tabId || '')
+    const viewEpoch = Number(result.viewEpoch)
+    if (!tabId || !Number.isInteger(viewEpoch)) return { ok: false, code: 'missing-tab-identity' }
+    return { ok: true, kind: result.status, tabId, viewEpoch }
+  }
+  return { ok: false, code: String(result.code || 'unknown'), message: String(result.message || '') }
+}
+
+/** 控制面 invoke 返回的错误归一（navigate/back/forward/reload/stop/devtools）。 */
+export function interpretControlResult(result) {
+  if (!result || typeof result !== 'object') return { ok: false, code: 'no-response', message: '' }
+  if (result.status === 'error') {
+    return { ok: false, code: String(result.code || 'unknown'), message: String(result.message || '') }
+  }
+  return { ok: true, status: String(result.status || 'applied') }
+}
+
+/**
+ * tabs 记录（{ [tabId]: main 下发的 state }）→ 顺序化投影列表。
+ * 顺序 = 插入序（打开序）；main 的 tabId 是 main 签发的引用，本模块只投影。
+ */
+export function projectPreviewTabs(tabsRecord = {}) {
+  return Object.values(tabsRecord)
+    .slice(0, PREVIEW_LIMITS.MAX_TABS_PER_WINDOW)
+    .map(entry => ({
+      tabId: String(entry?.tabId || ''),
+      viewEpoch: Number(entry?.viewEpoch) || 0,
+      url: String(entry?.url || ''),
+      title: String(entry?.title || ''),
+      loading: Boolean(entry?.loading),
+      canGoBack: Boolean(entry?.canGoBack),
+      canGoForward: Boolean(entry?.canGoForward),
+      error: entry?.error || null,
+    }))
+    .filter(tab => tab.tabId)
+}
+
+/**
+ * 关闭某 tab 后的回退 active：取剩余 tab 中最右（最后打开）的，确定性且
+ * 贴近 VSCode"关当前选中邻居"直觉；无剩余返回 null（空白起始，P4）。
+ */
+export function pickFallbackActiveTab(tabsRecord = {}, closedTabId = '') {
+  const ids = Object.keys(tabsRecord).filter(id => id !== closedTabId)
+  return ids.length ? ids[ids.length - 1] : null
+}
+
+/**
+ * 预览 tab 标题：页面 title → URL host → ''（空白起始页由组件显示占位）。
+ * 纯函数不依赖 i18n；不记录输入（红线③——标题只用于 strip 展示）。
+ */
+export function previewTabTitle(state = {}) {
+  const title = String(state.title || '').trim()
+  if (title) return title
+  const url = String(state.url || '')
+  if (!url) return ''
+  try {
+    return new URL(url).host || url
+  } catch {
+    return url
+  }
+}
+
+/** 占位 favicon 的确定性色相（同一 URL/tabId 恒同色，无需存储）。 */
+export function tabFaviconSeed(input = '') {
+  const value = String(input || '')
+  let hash = 0
+  for (let i = 0; i < value.length; i += 1) {
+    hash = ((hash << 5) - hash + value.charCodeAt(i)) | 0
+  }
+  return `hsl(${Math.abs(hash) % 360}, 45%, 55%)`
+}
+
+/** 控制面 requestId：时间戳 + 实例序号（同一 renderer 内单调，双击去重友好）。 */
+export function createPreviewRequestIdFactory({ now = () => Date.now() } = {}) {
+  let seq = 0
+  return prefix => `${String(prefix || 'pv')}-${now().toString(36)}-${(++seq).toString(36)}`
+}
+
+/** 地址栏输入的错误提示 key（归一化失败/上限/其他），由组件映射 i18n。 */
+export function previewErrorKey(code) {
+  if (code === 'url-rejected') return 'preview.error.urlRejected'
+  if (code === 'tabs-limit') return 'preview.error.tabsLimit'
+  if (code === 'tab-absent' || code === 'no-active-tab') return 'preview.error.noActiveTab'
+  if (code === 'view-crashed') return 'preview.error.viewCrashed'
+  if (code === 'window-missing' || code === 'window-id') return 'preview.error.hostMissing'
+  return 'preview.error.generic'
+}

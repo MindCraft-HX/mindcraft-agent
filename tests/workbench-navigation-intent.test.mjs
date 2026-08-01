@@ -57,6 +57,18 @@ test('open-preview 归一化 URL（P8：消息 URL → 浏览器模块）；非�
   assert.equal(normalizeWorkbenchIntent({ requestId: 'pv-6', type: 'open-preview', url: '' }), null)
 })
 
+test('open-preview url 可选（P1/P4：侧栏"浏览器"入口空白起始页，不携带 URL）', () => {
+  // 未传 url → intent 有效，无 url 字段（模块以空白起始页打开）
+  const blank = normalizeWorkbenchIntent({ requestId: 'pv-blank', type: 'open-preview', source: 'sidebar' })
+  assert.equal(blank.type, 'open-preview')
+  assert.equal(blank.url, undefined)
+  assert.equal(blank.source, 'sidebar')
+  // 显式传 null 同样视为未携带（侧栏入口可能统一传 null 占位）
+  const nullUrl = normalizeWorkbenchIntent({ requestId: 'pv-null', type: 'open-preview', url: null })
+  assert.equal(nullUrl.type, 'open-preview')
+  assert.equal(nullUrl.url, undefined)
+})
+
 test('queue is idempotent by request id and bounded', () => {
   const queue = createIntentQueue({ limit: 2 })
   assert.equal(queue.push({ requestId: 'a', type: 'focus-agent' }), true)

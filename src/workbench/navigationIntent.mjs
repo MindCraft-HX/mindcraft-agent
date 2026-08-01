@@ -28,11 +28,13 @@ export function normalizeWorkbenchIntent(raw) {
     intent.resourceId = resourceId
   }
   if (raw.type === 'open-preview') {
-    // URL 归一化 + 长度上限（P2/P5）：file:// 等非法 scheme 在归一化返回 ''
-    // → intent 无效拒绝，安全边界在导航层前置拦截。
-    const url = normalizePreviewUrl(raw.url)
-    if (!url) return null
-    intent.url = url
+    // P1 侧栏"浏览器"入口以空白起始页打开（P4）——url 可选；仅当显式传入
+    // 时才要求合法 http(s)（P2/P5：file:// 等非法 scheme 归一化返回 '' → 拒绝）。
+    if (raw.url !== undefined && raw.url !== null) {
+      const url = normalizePreviewUrl(raw.url)
+      if (!url) return null
+      intent.url = url
+    }
   }
   if (boundedString(raw.workspaceKey)) intent.workspaceKey = raw.workspaceKey
   if (raw.agentTarget && typeof raw.agentTarget === 'object' && !Array.isArray(raw.agentTarget)) {

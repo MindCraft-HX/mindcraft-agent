@@ -223,4 +223,29 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => ipcRenderer.removeListener(CORE_CHANNELS.TERMINAL_VIEW_ERROR, handler)
   },
 
+  // ── Browser preview 控制面（计划 5.3/5.4：只有控制面，无数据面通道；
+  // 预览 view 全沙箱不加 preload，页面状态经 PREVIEW_VIEW_STATE 单播）──
+  previewOpen: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_OPEN, payload),
+  previewNavigate: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_NAVIGATE, payload),
+  previewBack: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_BACK, payload),
+  previewForward: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_FORWARD, payload),
+  previewReload: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_RELOAD, payload),
+  previewStop: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_STOP, payload),
+  previewCloseTab: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_CLOSE_TAB, payload),
+  previewDevTools: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_DEVTOOLS, payload),
+  previewSetVisibility: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_VISIBILITY, payload),
+  previewSetBounds: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_BOUNDS, payload),
+  previewFocus: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_FOCUS, payload),
+  previewGetState: () => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_STATE),
+  onPreviewViewState: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.PREVIEW_VIEW_STATE, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.PREVIEW_VIEW_STATE, handler)
+  },
+  onPreviewViewError: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.PREVIEW_VIEW_ERROR, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.PREVIEW_VIEW_ERROR, handler)
+  },
+
 });
