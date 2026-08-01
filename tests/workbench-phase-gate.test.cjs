@@ -862,3 +862,18 @@ test('T5b: 验收反馈修复——tab 无 cwd 前缀 + 容器化 dock + 主题�
     assert.ok(resolver.includes(`'${key}'`), `WIN_ENV_ALLOWLIST must include ${key}`)
   }
 })
+
+test('T5c: 模式按钮去项目名 + 进入即聚焦（pendingFocus 一次性兑现）', () => {
+  // ① 终端模式按钮不拼项目名（已在项目 tab 上下文内，重复信息）
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'TerminalDockChrome.vue'), 'utf8')
+  assert.doesNotMatch(chrome, /activeProjectTitle/)
+  const controller = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'useTerminalDockController.js'), 'utf8')
+  assert.doesNotMatch(controller, /activeProjectTitle/)
+  // ② focus/visibility 竞态：focusView 对 not-visible 排队 one-shot
+  // pendingFocus，可见性/边界提交使 view 转可见时兑现（进入即输入，
+  // 不需要手点终端）；coordinator 的可见前拒 focus 语义不变
+  const viewManager = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalViewManager.js'), 'utf8')
+  assert.match(viewManager, /record\.pendingFocus = true/)
+  assert.match(viewManager, /function flushPendingFocus\(record, result\)/)
+  assert.match(viewManager, /if \(!record\.pendingFocus \|\| !result\.applied \|\| !result\.visible\) return/)
+})

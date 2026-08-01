@@ -17,9 +17,8 @@
         type="button"
         class="terminal-dock-mode"
         :class="{ active: dock.terminalMode.value }"
-        :title="dock.activeProjectTitle.value"
         @click="onEnterTerminal"
-      ><span class="terminal-dock-mode-glyph">&gt;_</span> {{ $t('terminal.modeTerminal') }}<template v-if="dock.activeProjectTitle.value"> · {{ dock.activeProjectTitle.value }}</template></button>
+      ><span class="terminal-dock-mode-glyph">&gt;_</span> {{ $t('terminal.modeTerminal') }}</button>
 
       <template v-if="dock.terminalMode.value">
         <div class="terminal-dock-tabs" role="tablist">
@@ -45,7 +44,7 @@
             :title="$t('terminal.kill')"
             @click="dock.killActiveTerminal()"
           >
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M2.5 2.5h11v11h-11z" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5"/></svg>
           </button>
           <button
             type="button"

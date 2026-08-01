@@ -267,6 +267,7 @@ function createTerminalViewManager({
     if (result.applied && record.state !== 'loading') {
       record.state = result.visible ? 'visible' : 'ready-hidden'
     }
+    flushPendingFocus(record, result)
     return result
   }
 
@@ -284,13 +285,30 @@ function createTerminalViewManager({
     if (result.applied) {
       record.state = result.visible ? 'visible' : (record.state === 'loading' ? 'loading' : 'ready-hidden')
     }
+    flushPendingFocus(record, result)
     return result
   }
 
   function focusView({ windowId, viewEpoch }) {
     const record = records.get(windowId)
     if (!record) return { applied: false, reason: 'unknown-window' }
-    return coordinator.focusSurface({ surfaceId: record.viewId, viewEpoch })
+    const result = coordinator.focusSurface({ surfaceId: record.viewId, viewEpoch })
+    // T5c：进入终端模式时 focus 与首次可见性提交赛跑——coordinator 对
+    // 不可见 surface 拒 focus（not-visible），用户必须手点终端才能输入
+    // （验收反馈）。转为 one-shot pendingFocus，下一次提交使 view 转
+    // 可见时兑现；转可见前 view 被回收则随 record 消亡，不会复活。
+    if (!result.applied && result.reason === 'not-visible') {
+      record.pendingFocus = true
+      return { ...result, queued: true }
+    }
+    return result
+  }
+
+  /** 可见性/边界提交使 view 转可见后，兑现排队的 one-shot focus。 */
+  function flushPendingFocus(record, result) {
+    if (!record.pendingFocus || !result.applied || !result.visible) return
+    record.pendingFocus = false
+    coordinator.focusSurface({ surfaceId: record.viewId, viewEpoch: record.viewEpoch })
   }
 
   /** 控制面“新建终端”：视图未 ready 时 keep-last 排队，ready 后立即签发 grant。 */

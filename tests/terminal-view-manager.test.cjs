@@ -230,3 +230,28 @@ test('setTheme（T5）：view 缺席/loading 时缓存延迟应用；ready 时�
   // 坏载荷不缓存不发送
   assert.deepEqual(h.manager.setTheme({ windowId: W, theme: null }), { applied: false, reason: 'bad-theme' })
 })
+
+test('focusView（T5c）：view 不可见时排队 one-shot pendingFocus，转可见时兑现且不重复', () => {
+  const h = createHarness()
+  h.manager.ensureView({ windowId: W, window: h.win })
+  h.manager.markReady(h.viewOf(W).webContents.id)
+  let focusCalls = 0
+  h.viewOf(W).webContents.focus = () => { focusCalls += 1 }
+  // 不可见：focus 被拒但排队（进入终端模式的 focus/visibility 竞态）
+  const queued = h.manager.focusView({ windowId: W, viewEpoch: 1 })
+  assert.equal(queued.applied, false)
+  assert.equal(queued.reason, 'not-visible')
+  assert.equal(queued.queued, true)
+  assert.equal(focusCalls, 0)
+  // 提交可见因子 → 转可见 → 兑现恰好一次
+  const visibleFactors = { hostVisible: true, windowVisible: true, terminalMode: true, unoccluded: true }
+  const result = h.manager.submitVisibility({ windowId: W, viewEpoch: 1, visibilityRevision: 1, factors: visibleFactors })
+  assert.equal(result.visible, true)
+  assert.equal(focusCalls, 1)
+  // one-shot：后续提交不重复兑现
+  h.manager.submitVisibility({ windowId: W, viewEpoch: 1, visibilityRevision: 2, factors: visibleFactors })
+  assert.equal(focusCalls, 1)
+  // 已可见时 focusView 直接生效
+  assert.deepEqual(h.manager.focusView({ windowId: W, viewEpoch: 1 }), { applied: true })
+  assert.equal(focusCalls, 2)
+})

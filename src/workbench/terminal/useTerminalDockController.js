@@ -54,11 +54,6 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
   const terminalMode = computed(() => mode.value === TERMINAL_DOCK_MODE.TERMINAL)
   const pickerOpen = computed(() => Boolean(adapterSnapshot.value?.pickerOpen))
   const workspaceKey = computed(() => adapterSnapshot.value?.workspaceContext?.workspaceKey || '')
-  const activeProjectTitle = computed(() => {
-    const snapshot = adapterSnapshot.value
-    const activeId = snapshot?.activeProjectId
-    return (snapshot?.tabs || []).find(tab => tab.id === activeId)?.title || ''
-  })
   const terminalTabs = computed(() => projectTerminalTabs(viewState.value))
   const viewportHeight = computed(() => dockHeightFor(expanded.value, savedExpandedPx.value))
 
@@ -334,7 +329,6 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     dockError,
     expanded,
     viewportHeight,
-    activeProjectTitle,
     workspaceKey,
     enterTerminalMode,
     exitTerminalMode,
