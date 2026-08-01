@@ -14,6 +14,7 @@ import {
   requestItemClose,
   splitterSizesAfterDrag,
   titleForItem,
+  cycleWorkbenchItemCommand,
   toggleDocumentHomePagedCommand,
 } from '../src/workbench/workbenchShellModel.mjs'
 
@@ -670,4 +671,87 @@ test('toggleDocumentHomePagedCommand: 20 上限时 reveal 被阻断并明确提�
   } finally {
     setWorkbenchNotifier(null)
   }
+})
+
+test('cycleWorkbenchItemCommand: Ctrl+Tab 到底跨界（边界16）', () => {
+  const calls = []
+  const store = { open(itemId, item, opts) { calls.push(['open', itemId, opts]) } }
+  const doc = { type: 'document-home', singleton: true }
+  const chat = { type: 'chat', singleton: true }
+
+  // 分页：agent 在 primary、文档在 secondary；焦点 agent → 向前跨界到文档
+  let layout = openItem(createDefaultLayout(), 'document:home', doc, { target: 'beside' })
+  layout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true }, { target: 'active' })
+  assert.equal(layout.activeGroupId, PRIMARY_GROUP_ID)
+  calls.length = 0
+  assert.deepEqual(
+    cycleWorkbenchItemCommand({ store, layout, direction: 1 }),
+    { status: 'cycled', itemId: 'document:home', groupId: SECONDARY_GROUP_ID },
+  )
+  assert.deepEqual(calls, [['open', 'document:home', { target: 'active' }]])
+
+  // 焦点文档（strip 末尾）→ 向前回绕到 agent；向后则回到文档
+  calls.length = 0
+  layout = openItem(layout, 'document:home', doc, { target: 'active' })
+  assert.equal(layout.activeGroupId, SECONDARY_GROUP_ID)
+  assert.deepEqual(
+    cycleWorkbenchItemCommand({ store, layout, direction: 1 }),
+    { status: 'cycled', itemId: 'agent:codehub', groupId: PRIMARY_GROUP_ID },
+  )
+  assert.deepEqual(
+    cycleWorkbenchItemCommand({ store, layout, direction: -1 }),
+    { status: 'cycled', itemId: 'agent:codehub', groupId: PRIMARY_GROUP_ID },
+  )
+
+  // 同 group 多 item：primary [agent, chat]、secondary [doc]——
+  // agent → chat（栏内下一个）→ doc（跨栏）→ chat（向后回绕）
+  calls.length = 0
+  layout = openItem(createDefaultLayout(), 'chat:simple', chat)
+  layout = openItem(layout, 'document:home', doc, { target: 'beside' })
+  layout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true }, { target: 'active' })
+  assert.deepEqual(
+    cycleWorkbenchItemCommand({ store, layout, direction: 1 }),
+    { status: 'cycled', itemId: 'chat:simple', groupId: PRIMARY_GROUP_ID },
+  )
+  layout = openItem(layout, 'chat:simple', chat, { target: 'active' })
+  assert.deepEqual(
+    cycleWorkbenchItemCommand({ store, layout, direction: 1 }),
+    { status: 'cycled', itemId: 'document:home', groupId: SECONDARY_GROUP_ID },
+  )
+  layout = openItem(layout, 'document:home', doc, { target: 'active' })
+  assert.deepEqual(
+    cycleWorkbenchItemCommand({ store, layout, direction: -1 }),
+    { status: 'cycled', itemId: 'chat:simple', groupId: PRIMARY_GROUP_ID },
+  )
+
+  // 单 item 无落点 → noop（调用方回退模块内循环），不触碰 store
+  calls.length = 0
+  layout = createDefaultLayout()
+  assert.deepEqual(cycleWorkbenchItemCommand({ store, layout, direction: 1 }), { status: 'noop' })
+  assert.deepEqual(calls, [])
+
+  // activeGroupId 指向不存在的 group → normalize 到 primary 再循环
+  calls.length = 0
+  layout = openItem(createDefaultLayout(), 'document:home', doc, { target: 'beside' })
+  layout = { ...layout, activeGroupId: 'group:gone' }
+  assert.deepEqual(
+    cycleWorkbenchItemCommand({ store, layout, direction: 1 }),
+    { status: 'cycled', itemId: 'document:home', groupId: SECONDARY_GROUP_ID },
+  )
+
+  // 落点 item 不在 items 表 → rejected，不触碰 store
+  calls.length = 0
+  const corrupt = {
+    version: 2,
+    activeGroupId: PRIMARY_GROUP_ID,
+    items: { 'agent:codehub': { type: 'agent', singleton: true } },
+    groups: [
+      { id: PRIMARY_GROUP_ID, size: 1, itemIds: ['agent:codehub', 'ghost'], activeItemId: 'agent:codehub' },
+    ],
+  }
+  assert.deepEqual(
+    cycleWorkbenchItemCommand({ store, layout: corrupt, direction: 1 }),
+    { status: 'rejected', reason: 'unknown-item' },
+  )
+  assert.deepEqual(calls, [])
 })

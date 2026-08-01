@@ -94,6 +94,7 @@ import {
   activateTabCommand,
   closeActiveTabCommand,
   closeTabCommand,
+  cycleWorkbenchItemCommand,
   isParkedSplitWidth,
   moveTabCommand,
   projectGroupTabs,
@@ -350,7 +351,25 @@ function onMoveTab(tab, targetGroupId) {
 // 项目、chat/document-home hide；parked/不存在 group 在纯命令内 normalize
 // 到 primary
 function onShellKeydown(event) {
-  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+  // 边界16：Ctrl+Tab 到底跨界——agent/文档模块内部自理（各自由 shortcut
+  // store/document 监听处理，含边界回调）；焦点落在无内部 tab 的 item
+  // （chat 等）时由壳直接按 strip 顺序循环。此处必须先于 agent/doc 判空
+  // 返回，不得抢两个模块的内部循环（本处理器在 bubble 阶段先于 doc 的
+  // document 级监听触发；agent 走 capture 级 shortcut store，根本到不了这）
+  if (event.key === 'Tab') {
+    const group = snapshot.value.layout.groups.find(candidate => candidate.id === snapshot.value.layout.activeGroupId)
+    const focusedItemId = group?.activeItemId
+    if (focusedItemId === AGENT_ITEM_ID || focusedItemId === DOCUMENT_HOME_ITEM_ID) return
+    event.preventDefault()
+    cycleWorkbenchItemCommand({
+      store,
+      layout: snapshot.value.layout,
+      direction: event.shiftKey ? -1 : 1,
+    })
+    return
+  }
+  if (event.shiftKey) return
   if (event.key !== 'w' && event.key !== 'W') return
   // 长按自动重复不得连关多个 tab——Ctrl+W 每次击键只关一个（评审 R7）
   if (event.repeat) return

@@ -79,6 +79,11 @@ const props = defineProps({
   // 拆分方向（模块级）：'right'=模块在 primary（按钮=向右拆分），
   // 'left'=已在 secondary（按钮=移回左侧）；'' = 按钮隐藏（legacy 默认）
   splitTarget: { type: String, default: '' },
+  // 边界16：Ctrl+Tab 到边界（末位再向前/首位再向后）时的跨界回调，
+  // 由 workbench 宿主注入（DocumentHomeSurface → cycleWorkbenchItemCommand）；
+  // 返回 truthy = 已跨界，falsy = 无落点（回退模块内循环）。
+  // legacy 路由页不下发——行为与之前逐字节一致（模块内 wrap）
+  onTabBoundary: { type: Function, default: null },
 })
 const emit = defineEmits(['split-right'])
 import { i18n } from '@/i18n'
@@ -251,10 +256,21 @@ function onDocGlobalKeydown(e) {
     return
   }
 
-  if (!e.ctrlKey || e.key !== 'Tab' || tabs.value.length < 2) return
+  if (!e.ctrlKey || e.key !== 'Tab') return
+  const direction = e.shiftKey ? -1 : 1
+  const idx = tabs.value.findIndex(t => t.id === activeTabId.value)
+  // 边界16：到边界（末位向前/首位向后；0~1 个 tab 视为恒在边界）先尝试
+  // 跨界到 strip 下/上一个模块；跨界落空回退模块内循环
+  const atEdge = tabs.value.length < 2
+    || (direction > 0 ? idx === tabs.value.length - 1 : idx === 0)
+  if (atEdge && props.onTabBoundary?.(direction)) {
+    e.preventDefault()
+    e.stopPropagation()
+    return
+  }
+  if (tabs.value.length < 2) return
   e.preventDefault()
   e.stopPropagation()
-  const idx = tabs.value.findIndex(t => t.id === activeTabId.value)
   const next = e.shiftKey
     ? (idx > 0 ? idx - 1 : tabs.value.length - 1)
     : (idx < tabs.value.length - 1 ? idx + 1 : 0)

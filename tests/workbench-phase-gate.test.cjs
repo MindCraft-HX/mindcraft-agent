@@ -441,7 +441,7 @@ test('split-right button moves the document module between groups (P4-4/边界6a
 
   // 宿主接线：方向跟随文档模块所在 group，点击走纯命令作用于 document:home
   const surface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
-  assert.match(surface, /import \{ splitItemCommand \} from '@\/workbench\/workbenchShellModel\.mjs'/)
+  assert.match(surface, /import \{[^}]*splitItemCommand[^}]*\} from '@\/workbench\/workbenchShellModel\.mjs'/)
   assert.match(surface, /candidate\.itemIds\.includes\(DOCUMENT_HOME_ITEM_ID\)/)
   assert.match(surface, /return group\.id === PRIMARY_GROUP_ID \? 'right' : 'left'/)
   assert.match(surface, /splitItemCommand\(\{ itemId: DOCUMENT_HOME_ITEM_ID, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
@@ -665,4 +665,33 @@ test('document toolbar path is compact and click reveals the containing folder (
   const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
   assert.match(zh, /"revealInFolder"/)
   assert.match(en, /"revealInFolder"/)
+})
+
+test('Ctrl+Tab crosses to the next workbench item at the module tab boundary (P4-11/边界16)', () => {
+  // 边界16（"分页时 tab 到底直接切到下一个"）：模块内部循环到边界经
+  // onTabBoundary 回调跨界；回调由 surface 宿主注入（cycleWorkbenchItemCommand），
+  // packages/agent 不 import src/workbench 的红线不变
+  const shellModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
+  assert.match(shellModel, /export function cycleWorkbenchItemCommand/)
+  assert.match(shellModel, /store\.open\(next\.itemId, item, \{ target: 'active' }\)/)
+  const agentSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'AgentSurface.vue'), 'utf8')
+  assert.match(agentSurface, /:on-tab-boundary="onTabBoundary"/)
+  assert.match(agentSurface, /cycleWorkbenchItemCommand/)
+  const docSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
+  assert.match(docSurface, /:on-tab-boundary="onTabBoundary"/)
+  assert.match(docSurface, /cycleWorkbenchItemCommand/)
+  // CodeHub / mdViewer 只收 prop 回调，不触达 workbench（红线）
+  const codeHub = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', 'codeHub', 'index.vue'), 'utf8')
+  assert.match(codeHub, /onTabBoundary/)
+  assert.match(codeHub, /props\.onTabBoundary\?\.\(1\)/)
+  assert.match(codeHub, /props\.onTabBoundary\?\.\(-1\)/)
+  assert.doesNotMatch(codeHub, /src\/workbench/)
+  const mdViewer = fs.readFileSync(path.join(root, 'src', 'components', 'mdViewer', 'index.vue'), 'utf8')
+  assert.match(mdViewer, /onTabBoundary/)
+  assert.match(mdViewer, /props\.onTabBoundary\?\.\(direction\)/)
+  // 壳对无内部 tab 的聚焦 item（chat 等）直接循环；agent/doc 聚焦时让位
+  const shellVue = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchShell.vue'), 'utf8')
+  assert.match(shellVue, /event\.key === 'Tab'/)
+  assert.match(shellVue, /focusedItemId === AGENT_ITEM_ID \|\| focusedItemId === DOCUMENT_HOME_ITEM_ID/)
+  assert.match(shellVue, /cycleWorkbenchItemCommand\(\{/)
 })

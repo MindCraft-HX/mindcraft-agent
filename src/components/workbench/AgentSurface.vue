@@ -8,6 +8,7 @@
     ref="codeHubRef"
     tab-presentation="external"
     :surface-state="codeHubSurfaceState"
+    :on-tab-boundary="onTabBoundary"
     class="wb-agent-surface"
   />
 </template>
@@ -26,6 +27,7 @@ import { CodeHub } from '@mindcraft/agent'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { AGENT_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
+import { cycleWorkbenchItemCommand } from '@/workbench/workbenchShellModel.mjs'
 
 defineOptions({ name: 'WorkbenchAgentSurface' })
 
@@ -34,11 +36,22 @@ const props = defineProps({
   surfaceState: { type: Object, required: true },
 })
 
-const { registry } = getWorkbench()
+const { store, registry } = getWorkbench()
 const adapterRuntime = inject(ADAPTER_RUNTIME_INJECT_KEY, null)
 
 const codeHubRef = ref(null)
 let unbindAdapter = null
+
+// 边界16：CodeHub Ctrl+Tab 到底 → 跨界到 strip 顺序的下/上一个 item
+// （返回是否已跨界；false 时 CodeHub 回退项目内 wrap）
+function onTabBoundary(direction) {
+  const result = cycleWorkbenchItemCommand({
+    store,
+    layout: store.getSnapshot().layout,
+    direction,
+  })
+  return result.status === 'cycled'
+}
 
 // CodeHub 的 surfaceState prop 语义：{visible, active, groupId}（缺省 route 组）
 const codeHubSurfaceState = computed(() => ({

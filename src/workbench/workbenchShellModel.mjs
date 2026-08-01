@@ -362,3 +362,36 @@ export function toggleDocumentHomePagedCommand({ store, layout } = {}) {
   store.open(DOCUMENT_HOME_ITEM_ID, descriptor, { target: 'beside' })
   return { status: 'revealed' }
 }
+
+/**
+ * Ctrl+Tab 到底跨界命令（边界16，"分页时 tab 到底直接切到下一个"）：
+ * 模块内部 tab 循环到边界（末位再向前 / 首位再向后）时，焦点迁往 strip
+ * 顺序的下/上一个 item——落点 item 置为其 group 的 active tab 且该 group
+ * 成为焦点 group（复用 openItem target:'active' 既有语义）。
+ *
+ * strip 顺序 = layout.groups 数组序 × group.itemIds 序（primary 在前）。
+ * 当前位置 = 焦点 group（activeGroupId）的 activeItemId；activeGroupId 指向
+ * 不存在的 group 时 normalize 到 primary（同 closeActiveTabCommand）。
+ * 落点命中窄屏 parked item 时由 shell 既有 parked 提升机制接管
+ * （resolveParkedPromotion），命令本身不特判。
+ *
+ * 单 item（无可循环落点）返回 'noop'——调用方回退模块内循环。
+ */
+export function cycleWorkbenchItemCommand({ store, layout, direction = 1 } = {}) {
+  if (!store || !layout) return { status: 'rejected', reason: 'invalid-layout' }
+  const stops = []
+  for (const group of layout.groups || []) {
+    for (const itemId of group.itemIds) stops.push({ groupId: group.id, itemId })
+  }
+  if (stops.length < 2) return { status: 'noop' }
+  const groupIds = new Set((layout.groups || []).map(group => group.id))
+  const focusGroupId = groupIds.has(layout.activeGroupId) ? layout.activeGroupId : PRIMARY_GROUP_ID
+  const focusItemId = layout.groups.find(group => group.id === focusGroupId)?.activeItemId
+  const currentIndex = stops.findIndex(stop => stop.groupId === focusGroupId && stop.itemId === focusItemId)
+  const step = direction < 0 ? -1 : 1
+  const next = stops[(Math.max(currentIndex, 0) + step + stops.length) % stops.length]
+  const item = layout.items?.[next.itemId]
+  if (!item) return { status: 'rejected', reason: 'unknown-item' }
+  store.open(next.itemId, item, { target: 'active' })
+  return { status: 'cycled', itemId: next.itemId, groupId: next.groupId }
+}
