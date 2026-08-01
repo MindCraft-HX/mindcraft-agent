@@ -504,17 +504,17 @@ test('file-level document item type machinery is fully retired (P4-6/边界6c)',
   // 旧持久化布局的 document:* item 由 normalize 按未知类型丢弃（迁移自动完成，
   // 单测锁定），main 进程 schema 与 renderer 同一类型集合。
   const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
-  assert.match(layoutModel, /new Set\(\['agent', 'chat', 'document-home'\]\)/)
+  assert.match(layoutModel, /new Set\(\['agent', 'chat', 'document-home', 'web-preview'\]\)/)
   assert.doesNotMatch(layoutModel, /MAX_DOCUMENT_ITEMS|documents-limit|filePath/)
   assert.doesNotMatch(layoutModel, /'document'/)
 
   const schema = fs.readFileSync(path.join(root, 'electron', 'workbench', 'layoutSchema.js'), 'utf8')
-  assert.match(schema, /new Set\(\['agent', 'chat', 'document-home'\]\)/)
+  assert.match(schema, /new Set\(\['agent', 'chat', 'document-home', 'web-preview'\]\)/)
   assert.doesNotMatch(schema, /documentCount/)
   assert.doesNotMatch(schema, /'document'/)
 
   const registry = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchRegistry.mjs'), 'utf8')
-  assert.match(registry, /export const ITEM_TYPE = Object\.freeze\(\{\s*AGENT: 'agent',\s*CHAT: 'chat',\s*DOCUMENT_HOME: 'document-home',\s*\}\)/)
+  assert.match(registry, /export const ITEM_TYPE = Object\.freeze\(\{\s*AGENT: 'agent',\s*CHAT: 'chat',\s*DOCUMENT_HOME: 'document-home',\s*WEB_PREVIEW: 'web-preview',\s*\}\)/)
   assert.doesNotMatch(registry, /documentItemId|parseDocumentItemId|typedAdapters|resolveTypedAdapter|DOCUMENT_ITEM_PREFIX|DIRTY/)
   assert.doesNotMatch(registry, /'document'/)
 

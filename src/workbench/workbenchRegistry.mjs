@@ -30,6 +30,7 @@ export const ITEM_TYPE = Object.freeze({
   AGENT: 'agent',
   CHAT: 'chat',
   DOCUMENT_HOME: 'document-home',
+  WEB_PREVIEW: 'web-preview',
 })
 
 export const CLOSE_KIND = Object.freeze({
@@ -40,18 +41,21 @@ export const CLOSE_KIND = Object.freeze({
 export const AGENT_ITEM_ID = 'agent:codehub'
 export const CHAT_ITEM_ID = 'chat:simple'
 export const DOCUMENT_HOME_ITEM_ID = 'document:home'
+export const WEB_PREVIEW_ITEM_ID = 'web:preview'
 
 // singleton itemId -> type。与 layoutModel.SINGLETON_ITEM_IDS 由 parity 测试锁定。
 const SINGLETON_ITEMS = Object.freeze({
   [AGENT_ITEM_ID]: ITEM_TYPE.AGENT,
   [CHAT_ITEM_ID]: ITEM_TYPE.CHAT,
   [DOCUMENT_HOME_ITEM_ID]: ITEM_TYPE.DOCUMENT_HOME,
+  [WEB_PREVIEW_ITEM_ID]: ITEM_TYPE.WEB_PREVIEW,
 })
 
 const TYPE_CAPABILITIES = Object.freeze({
   [ITEM_TYPE.AGENT]: Object.freeze({ canSplit: true, canClose: false, canMove: true, closeKind: CLOSE_KIND.NONE }),
   [ITEM_TYPE.CHAT]: Object.freeze({ canSplit: true, canClose: true, canMove: true, closeKind: CLOSE_KIND.HIDE }),
   [ITEM_TYPE.DOCUMENT_HOME]: Object.freeze({ canSplit: true, canClose: true, canMove: true, closeKind: CLOSE_KIND.HIDE }),
+  [ITEM_TYPE.WEB_PREVIEW]: Object.freeze({ canSplit: true, canClose: true, canMove: true, closeKind: CLOSE_KIND.HIDE }),
 })
 
 /** itemId -> type；未知 itemId 返回 null（调用方按未知 item 安全丢弃）。 */

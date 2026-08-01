@@ -10,8 +10,8 @@ export const MAX_WORKBENCH_ITEMS = 20
 // 模块级分页（边界6c）：item 只有 singleton 模块类型——文件级 document 类型
 // 随模块级收敛退役（文档模块内部的文件 tab 由 mdViewer 自持 openDocTabs）。
 // 旧持久化布局里的 document:* item 在 normalize 时按未知类型丢弃。
-const ITEM_TYPES = new Set(['agent', 'chat', 'document-home'])
-const SINGLETON_ITEM_IDS = new Set(['agent:codehub', 'chat:simple', 'document:home'])
+const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
+const SINGLETON_ITEM_IDS = new Set(['agent:codehub', 'chat:simple', 'document:home', 'web:preview'])
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 function clone(value) {

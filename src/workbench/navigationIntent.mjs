@@ -1,4 +1,6 @@
-const INTENT_TYPES = new Set(['focus-agent', 'open-document', 'focus-chat'])
+import { normalizePreviewUrl } from './previewUrlPolicy.mjs'
+
+const INTENT_TYPES = new Set(['focus-agent', 'open-document', 'focus-chat', 'open-preview'])
 const TARGETS = new Set(['active', 'beside'])
 
 /** Workbench 正式 UI 的宿主路由（单一工作区，边界6b）：文档/对话是工作区
@@ -24,6 +26,13 @@ export function normalizeWorkbenchIntent(raw) {
     const resourceId = boundedString(raw.resourceId)
     if (!resourceId) return null
     intent.resourceId = resourceId
+  }
+  if (raw.type === 'open-preview') {
+    // URL 归一化 + 长度上限（P2/P5）：file:// 等非法 scheme 在归一化返回 ''
+    // → intent 无效拒绝，安全边界在导航层前置拦截。
+    const url = normalizePreviewUrl(raw.url)
+    if (!url) return null
+    intent.url = url
   }
   if (boundedString(raw.workspaceKey)) intent.workspaceKey = raw.workspaceKey
   if (raw.agentTarget && typeof raw.agentTarget === 'object' && !Array.isArray(raw.agentTarget)) {
@@ -116,6 +125,11 @@ export function resolveIntentRoute(intent, { workspace = false } = {}) {
     if (intent.agentTarget?.chatId) query.chatId = intent.agentTarget.chatId
     if (intent.agentTarget?.sessionId) query.sessionId = intent.agentTarget.sessionId
     return Object.keys(query).length ? { path: '/main/codeHub', query } : { path: '/main/codeHub' }
+  }
+  if (intent.type === 'open-preview') {
+    // 浏览器预览模块只存在于 Workbench（模块级 tab）；workspace 模式
+    // 恒映射工作区，模块聚焦由 workbench adapter 经 store.open 完成。
+    return { path: WORKBENCH_WORKSPACE_PATH }
   }
   return null
 }

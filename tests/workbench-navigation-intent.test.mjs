@@ -37,6 +37,26 @@ test('rejects malformed intent payloads', () => {
   assert.equal(normalizeWorkbenchIntent({ requestId: 'x', type: 'unknown' }), null)
 })
 
+test('open-preview 归一化 URL（P8：消息 URL → 浏览器模块）；非法 scheme 拒（P5）', () => {
+  // 显式 http(s) 原样保留；无 scheme 的 localhost/域名补 http://
+  const normalized = normalizeWorkbenchIntent({
+    requestId: 'pv-1', type: 'open-preview', source: 'agent-message', url: 'localhost:5173',
+  })
+  assert.equal(normalized.type, 'open-preview')
+  assert.equal(normalized.url, 'http://localhost:5173/')
+  assert.equal(normalized.target, 'active')
+  assert.equal(normalized.source, 'agent-message')
+
+  const https = normalizeWorkbenchIntent({ requestId: 'pv-2', type: 'open-preview', url: 'https://example.com/a' })
+  assert.equal(https.url, 'https://example.com/a')
+
+  // 非 http(s)/内嵌凭证/空 → intent 无效（安全边界在导航层前置拦截）
+  assert.equal(normalizeWorkbenchIntent({ requestId: 'pv-3', type: 'open-preview', url: 'file:///C:/x.html' }), null)
+  assert.equal(normalizeWorkbenchIntent({ requestId: 'pv-4', type: 'open-preview', url: 'javascript:alert(1)' }), null)
+  assert.equal(normalizeWorkbenchIntent({ requestId: 'pv-5', type: 'open-preview', url: 'http://user:pass@example.com' }), null)
+  assert.equal(normalizeWorkbenchIntent({ requestId: 'pv-6', type: 'open-preview', url: '' }), null)
+})
+
 test('queue is idempotent by request id and bounded', () => {
   const queue = createIntentQueue({ limit: 2 })
   assert.equal(queue.push({ requestId: 'a', type: 'focus-agent' }), true)
@@ -206,4 +226,9 @@ test('resolveIntentRoute 单一工作区：workspace 模式所有 intent 恒映�
     resolveIntentRoute({ requestId: 'r4', type: 'focus-agent', agentTarget: { agent: 'codex', projectId: 'p1' } }, { workspace: true }),
     { path: '/main/codeHub', query: { agent: 'codex', projectId: 'p1' } },
   )
+
+  // open-preview：浏览器预览模块只存在于 Workbench，恒映射工作区（P8）
+  const preview = { requestId: 'r5', type: 'open-preview', url: 'http://localhost:5173' }
+  assert.deepEqual(resolveIntentRoute(preview, { workspace: true }), { path: '/main/codeHub' })
+  assert.deepEqual(resolveIntentRoute(preview), { path: '/main/codeHub' })
 })

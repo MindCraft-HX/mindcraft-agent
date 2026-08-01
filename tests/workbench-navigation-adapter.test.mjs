@@ -9,6 +9,7 @@ import {
   AGENT_ITEM_ID,
   CHAT_ITEM_ID,
   DOCUMENT_HOME_ITEM_ID,
+  WEB_PREVIEW_ITEM_ID,
 } from '../src/workbench/workbenchRegistry.mjs'
 import {
   createDefaultLayout,
@@ -19,7 +20,7 @@ import { setWorkbenchNotifier } from '../src/workbench/workbenchNotices.mjs'
 import { createWorkbenchStore } from '../src/workbench/workbenchStore.mjs'
 
 function createHarness({ layout = null } = {}) {
-  const calls = { push: [], open: [], agentActivate: [], chatActivate: [], notify: [] }
+  const calls = { push: [], open: [], agentActivate: [], chatActivate: [], previewActivate: [], notify: [] }
   const router = {
     async push(route) { calls.push.push(route) },
   }
@@ -31,6 +32,7 @@ function createHarness({ layout = null } = {}) {
     resolveAdapter(itemId) {
       if (itemId === AGENT_ITEM_ID) return { activate: context => calls.agentActivate.push(context) }
       if (itemId === CHAT_ITEM_ID) return { activate: async context => { calls.chatActivate.push(context) } }
+      if (itemId === WEB_PREVIEW_ITEM_ID) return { activate: async context => { calls.previewActivate.push(context) } }
       return null
     },
   }
@@ -124,6 +126,35 @@ test('open-document 真实路径 → 聚焦 document:home 模块（边界6a：�
   }))
   assert.equal(besideResult.accepted, true)
   assert.equal(beside.calls.open[0].opts.target, 'beside')
+})
+
+test('open-preview（P8）：store.open web:preview + 归一化 URL 经 browser adapter 激活', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({
+    type: 'open-preview',
+    target: 'beside',
+    url: 'localhost:5173',
+  }))
+  assert.equal(result.accepted, true)
+  // 单一工作区（边界6b）：跳回工作区并聚焦浏览器模块 tab
+  assert.deepEqual(calls.push, [{ path: '/main/codeHub' }])
+  assert.deepEqual(calls.open, [{
+    itemId: WEB_PREVIEW_ITEM_ID,
+    item: { type: 'web-preview', singleton: true },
+    opts: { target: 'beside' },
+  }])
+  // URL 已在 intent 层归一化（无 scheme 补 http://），原样交给浏览器模块
+  assert.deepEqual(calls.previewActivate, [{ url: 'http://localhost:5173/' }])
+})
+
+test('open-preview 非法 URL（P5：file:// 等）→ intent 无效，不触达 store/browser', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({ type: 'open-preview', url: 'file:///C:/x.html' }))
+  assert.equal(result.accepted, false)
+  assert.equal(result.reason, 'invalid-intent')
+  assert.deepEqual(calls.open, [])
+  assert.deepEqual(calls.previewActivate, [])
+  assert.deepEqual(calls.push, [])
 })
 
 test('单一工作区（边界6b）：已在工作区跳过冗余导航，区外恒跳 /main/codeHub', async () => {

@@ -26,6 +26,7 @@ import {
   AGENT_ITEM_ID,
   CHAT_ITEM_ID,
   DOCUMENT_HOME_ITEM_ID,
+  WEB_PREVIEW_ITEM_ID,
   descriptorForItem,
 } from './workbenchRegistry.mjs'
 
@@ -38,6 +39,7 @@ const SINGLETON_DESCRIPTORS = Object.freeze({
   [AGENT_ITEM_ID]: descriptorForItem(AGENT_ITEM_ID),
   [CHAT_ITEM_ID]: descriptorForItem(CHAT_ITEM_ID),
   [DOCUMENT_HOME_ITEM_ID]: descriptorForItem(DOCUMENT_HOME_ITEM_ID),
+  [WEB_PREVIEW_ITEM_ID]: descriptorForItem(WEB_PREVIEW_ITEM_ID),
 })
 
 function openTarget(intent) {
@@ -107,6 +109,21 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
           if (sessionId) {
             await registry?.resolveAdapter(CHAT_ITEM_ID)
               ?.activate({ chatTarget: { sessionId } })
+          }
+          return { accepted: true, requestId: intent.requestId, intent }
+        }
+
+        // open-preview（浏览器预览模块，P8）：聚焦 web:preview 模块 tab，
+        // 归一化后的 URL 经 adapter.activate({ url }) 交给浏览器模块（新建
+        // 预览标签并导航；URL 已在 intent 层经 normalizePreviewUrl 拦截非法 scheme）。
+        if (intent.type === 'open-preview') {
+          const previewBlocked = openSingleton(WEB_PREVIEW_ITEM_ID, intent)
+          if (previewBlocked) {
+            return { accepted: false, requestId: intent.requestId, reason: previewBlocked }
+          }
+          if (intent.url) {
+            await registry?.resolveAdapter(WEB_PREVIEW_ITEM_ID)
+              ?.activate({ url: intent.url })
           }
           return { accepted: true, requestId: intent.requestId, intent }
         }

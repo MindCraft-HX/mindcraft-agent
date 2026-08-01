@@ -7,6 +7,7 @@ import {
   CLOSE_KIND,
   DOCUMENT_HOME_ITEM_ID,
   ITEM_TYPE,
+  WEB_PREVIEW_ITEM_ID,
   capabilitiesForItem,
   createWorkbenchRegistry,
   isSingletonItem,
@@ -30,6 +31,7 @@ test('typeForItem covers singletons and rejects unknown or retired ids (边界6c
   assert.equal(typeForItem(AGENT_ITEM_ID), ITEM_TYPE.AGENT)
   assert.equal(typeForItem(CHAT_ITEM_ID), ITEM_TYPE.CHAT)
   assert.equal(typeForItem(DOCUMENT_HOME_ITEM_ID), ITEM_TYPE.DOCUMENT_HOME)
+  assert.equal(typeForItem(WEB_PREVIEW_ITEM_ID), ITEM_TYPE.WEB_PREVIEW)
   // 文件级 document 类型已随模块级收敛退役：历史 document:* id 一律未知
   assert.equal(typeForItem('document:D:/a.md'), null)
   assert.equal(typeForItem('plugin:foo'), null)
@@ -41,13 +43,14 @@ test('per-type capabilities match the design close semantics', () => {
   assert.deepEqual(capabilitiesForItem(AGENT_ITEM_ID), { canSplit: true, canClose: false, canMove: true, closeKind: CLOSE_KIND.NONE })
   assert.deepEqual(capabilitiesForItem(CHAT_ITEM_ID), { canSplit: true, canClose: true, canMove: true, closeKind: CLOSE_KIND.HIDE })
   assert.deepEqual(capabilitiesForItem(DOCUMENT_HOME_ITEM_ID), { canSplit: true, canClose: true, canMove: true, closeKind: CLOSE_KIND.HIDE })
+  assert.deepEqual(capabilitiesForItem(WEB_PREVIEW_ITEM_ID), { canSplit: true, canClose: true, canMove: true, closeKind: CLOSE_KIND.HIDE })
   assert.equal(capabilitiesForItem('plugin:foo'), null)
 })
 
 test('singleton set stays in parity with layoutModel close semantics', () => {
   // layoutModel 拒绝关闭的 item 集合必须正好是 registry 的 singleton 集合
   const layout = createDefaultLayout()
-  for (const id of [AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID]) {
+  for (const id of [AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID]) {
     assert.equal(isSingletonItem(id), true)
     assert.deepEqual(closeItem(layout, id), layout, `${id} must be unclosable in layoutModel`)
   }
