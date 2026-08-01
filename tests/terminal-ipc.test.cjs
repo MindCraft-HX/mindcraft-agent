@@ -56,6 +56,7 @@ function createHarness({ role = 'main-workbench', viewId = 'view-1' } = {}) {
     handleViewResize: input => { brokerCalls.push(['handleViewResize', input]) },
     handleViewKill: input => { brokerCalls.push(['handleViewKill', input]) },
   }
+  const openExternalCalls = []
   registerTerminalIpc({
     ipcMain,
     broker,
@@ -63,8 +64,9 @@ function createHarness({ role = 'main-workbench', viewId = 'view-1' } = {}) {
     roles,
     controlRoles: ['main-workbench', 'standalone-agent'],
     resolveWindow: sender => (sender.id === 1 ? { contentView: {} } : null),
+    openExternal: url => { openExternalCalls.push(url) },
   })
-  return { ipcMain, brokerCalls, managerCalls }
+  return { ipcMain, brokerCalls, managerCalls, openExternalCalls }
 }
 
 const CONTROL_SENDER = { id: 1 }
@@ -202,4 +204,20 @@ test('VIEW_READY 驱动 markReady（sender.id 寻址）', () => {
   const h = createHarness()
   h.ipcMain.emit(CORE_CHANNELS.TERMINAL_VIEW_READY, { sender: VIEW_SENDER })
   assert.deepEqual(h.managerCalls, [['markReady', 777]])
+})
+
+test('外链面（T5d）：未注册 sender / 非 http(s) URL 静默丢弃，合法 https 打开一次', () => {
+  const h = createHarness()
+  // 非注册视图 sender：不打开
+  h.ipcMain.emit(CORE_CHANNELS.TERMINAL_OPEN_EXTERNAL, { sender: { id: 1234 } }, { url: 'https://example.com' })
+  assert.equal(h.openExternalCalls.length, 0)
+  // 协议/形状非法：不打开（file://、javascript:、空、超长、非字符串）
+  for (const url of ['file:///c:/windows/system32', 'javascript:alert(1)', '', 'x'.repeat(3000), 42]) {
+    h.ipcMain.emit(CORE_CHANNELS.TERMINAL_OPEN_EXTERNAL, { sender: VIEW_SENDER }, { url })
+  }
+  assert.equal(h.openExternalCalls.length, 0)
+  // 合法 http/https 从注册视图 sender 打开
+  h.ipcMain.emit(CORE_CHANNELS.TERMINAL_OPEN_EXTERNAL, { sender: VIEW_SENDER }, { url: 'https://example.com/docs' })
+  h.ipcMain.emit(CORE_CHANNELS.TERMINAL_OPEN_EXTERNAL, { sender: VIEW_SENDER }, { url: 'http://localhost:5173' })
+  assert.deepEqual(h.openExternalCalls, ['https://example.com/docs', 'http://localhost:5173'])
 })

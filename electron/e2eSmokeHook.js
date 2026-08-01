@@ -313,9 +313,11 @@ function installE2EHook(win, deps = {}) {
               // 的 .xterm-rows 是干净的行文本。
               const readScreen = () => viewWc.executeJavaScript(
                 "(document.querySelector('.terminal-pane.is-active .xterm-rows') || {}).textContent || ''");
-              // 4a. 等 shell 完成 profile 加载、提示符就绪（期间输入会被吞）
+              // 4a. 等 shell 完成 profile 加载、提示符就绪（期间输入会被吞）。
+              // T5d：窗口 10s→15s——T5b env 放宽后 profile 全量加载，机器
+              // 负载高时 10s 窗口偶发不够（T5c/T5d 各观察到一次 flake）
               let promptReady = false;
-              for (let i = 0; i < 20 && !promptReady; i += 1) {
+              for (let i = 0; i < 30 && !promptReady; i += 1) {
                 if (/PS [^\n]*>\s*$/.test(String(await readScreen()))) promptReady = true;
                 else await sleep(500);
               }

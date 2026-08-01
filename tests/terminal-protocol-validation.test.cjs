@@ -10,7 +10,7 @@ const {
   validateHostCommand,
   validateHostEvent,
 } = require('../electron/terminal/terminalHostProtocol')
-const { validateCwd, validateWorkspaceKey, validateRequestId } = require('../electron/terminal/terminalValidation')
+const { validateCwd, validateWorkspaceKey, validateRequestId, sanitizeExternalUrl } = require('../electron/terminal/terminalValidation')
 const { resolveShellCandidates, buildTerminalEnv } = require('../electron/terminal/shellResolver')
 
 function codeOf(fn) {
@@ -144,4 +144,25 @@ test('buildTerminalEnv: 只含 allowlist，绝不透传 provider/API key', () =>
   assert.equal(posix.PATH, '/usr/bin')
   assert.equal(posix.HOME, '/Users/x')
   assert.equal(posix.OPENAI_API_KEY, undefined)
+})
+
+test('sanitizeExternalUrl（T5d）：只放行 http/https，其余静默拒绝', () => {
+  assert.deepEqual(sanitizeExternalUrl('https://example.com/a?b=1#c'), { ok: true, url: 'https://example.com/a?b=1#c' })
+  assert.deepEqual(sanitizeExternalUrl('http://localhost:5173'), { ok: true, url: 'http://localhost:5173' })
+  assert.deepEqual(sanitizeExternalUrl('HTTPS://EXAMPLE.COM'), { ok: true, url: 'HTTPS://EXAMPLE.COM' })
+  // 危险/不支持协议、UNC、空、超长、非字符串、NUL 一律 { ok: false }
+  for (const bad of [
+    'file:///c:/windows/system32/calc.exe',
+    'javascript:alert(1)',
+    'ftp://example.com/x',
+    '\\\\server\\share',
+    '',
+    'x'.repeat(2049),
+    42,
+    null,
+    undefined,
+    'https://evil.com/\0',
+  ]) {
+    assert.deepEqual(sanitizeExternalUrl(bad), { ok: false }, String(bad))
+  }
 })

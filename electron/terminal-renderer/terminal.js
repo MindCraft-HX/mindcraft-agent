@@ -12,7 +12,7 @@
  * 暂存（有上限），映射建立后回放。
  */
 
-/* global Terminal, FitAddon */
+/* global Terminal, FitAddon, WebLinksAddon */
 
 const bridge = window.terminalBridge
 const root = document.getElementById('terminal-root')
@@ -79,6 +79,14 @@ function createInstance(requestId) {
   })
   const fit = new FitAddon.FitAddon()
   term.loadAddon(fit)
+  // T5d：URL 识别 + Ctrl/Cmd+点击经 main 打开外部浏览器（VSCode 语义；
+  // 普通点击不触发，避免选择/点击文本时误开链接）。沙箱 view 无 shell
+  // 能力，经 terminalBridge.openExternal 上报，main 侧校验协议后才打开。
+  if (typeof WebLinksAddon !== 'undefined' && typeof bridge.openExternal === 'function') {
+    term.loadAddon(new WebLinksAddon.WebLinksAddon((event, uri) => {
+      if (event && (event.ctrlKey || event.metaKey)) bridge.openExternal({ url: uri })
+    }))
+  }
   term.open(el)
   const instance = {
     requestId,

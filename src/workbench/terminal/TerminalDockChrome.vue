@@ -21,6 +21,7 @@
       ><span class="terminal-dock-mode-glyph">&gt;_</span> {{ $t('terminal.modeTerminal') }}</button>
 
       <template v-if="dock.terminalMode.value">
+        <span class="terminal-dock-divider"></span>
         <div class="terminal-dock-tabs" role="tablist">
           <button
             v-for="tab in dock.terminalTabs.value"
@@ -35,7 +36,7 @@
         </div>
         <div class="terminal-dock-actions">
           <button type="button" class="terminal-dock-action" :title="$t('terminal.new')" @click="dock.newTerminal()">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.5.5 0 01.5.5v5h5a.5.5 0 010 1h-5v5a.5.5 0 01-1 0v-5h-5a.5.5 0 010-1h5v-5A.5.5 0 018 2z"/></svg>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.5.5 0 01.5.5v5h5a.5.5 0 010 1h-5v5a.5.5 0 01-1 0v-5h-5a.5.5 0 010-1h5v-5A.5.5 0 018 2z"/></svg>
           </button>
           <button
             type="button"
@@ -44,7 +45,7 @@
             :title="$t('terminal.kill')"
             @click="dock.killActiveTerminal()"
           >
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5"/></svg>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5"/></svg>
           </button>
           <button
             type="button"
@@ -52,8 +53,8 @@
             :title="dock.expanded.value ? $t('terminal.restore') : $t('terminal.expand')"
             @click="dock.toggleExpanded()"
           >
-            <svg v-if="!dock.expanded.value" width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4.5l4.5 5h-9z"/></svg>
-            <svg v-else width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 11.5l-4.5-5h9z"/></svg>
+            <svg v-if="!dock.expanded.value" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4.5l4.5 5h-9z"/></svg>
+            <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 11.5l-4.5-5h9z"/></svg>
           </button>
           <button type="button" class="terminal-dock-action" :title="$t('terminal.closeTerminal')" @click="dock.exitTerminalMode()">×</button>
         </div>
@@ -161,8 +162,8 @@ function onResizeStart(event) {
   box-sizing: content-box;
 }
 .is-terminal .terminal-dock-bar {
-  padding: 3px 8px;
-  min-height: 28px;
+  padding: 4px 10px;
+  min-height: 30px;
   border-bottom: 1px solid var(--cc-border, rgba(128, 128, 128, 0.3));
   background: var(--cc-bg-hover, rgba(128, 128, 128, 0.08));
 }
@@ -190,6 +191,15 @@ function onResizeStart(event) {
   font-family: Consolas, 'Cascadia Mono', monospace;
   margin-right: 2px;
 }
+/* T5d：两层导航视觉分层——mode 切换（对话/终端）用主色下划线，
+ * 终端实例 tab 用底色药丸；中间细分隔线，避免双下划线误读 */
+.terminal-dock-divider {
+  align-self: center;
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--cc-border, rgba(128, 128, 128, 0.35));
+}
 .terminal-dock-tabs {
   display: flex;
   align-items: center;
@@ -203,9 +213,9 @@ function onResizeStart(event) {
   border: none;
   background: transparent;
   color: var(--cc-text-secondary, #888);
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 4px 4px 0 0;
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 5px;
   cursor: pointer;
   white-space: nowrap;
   max-width: 180px;
@@ -218,7 +228,7 @@ function onResizeStart(event) {
 }
 .terminal-dock-tab.active {
   color: var(--cc-text-primary, #ddd);
-  box-shadow: inset 0 -2px var(--cc-primary, #2563eb);
+  background: var(--cc-bg-active, rgba(128, 128, 128, 0.18));
 }
 .terminal-dock-tab.exited {
   opacity: 0.55;
@@ -234,13 +244,13 @@ function onResizeStart(event) {
   border: none;
   background: transparent;
   color: var(--cc-text-secondary, #888);
-  font-size: 13px;
-  width: 22px;
-  height: 22px;
+  font-size: 15px;
+  width: 27px;
+  height: 27px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: 5px;
   cursor: pointer;
 }
 .terminal-dock-action:hover:not(:disabled) {

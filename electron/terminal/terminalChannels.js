@@ -38,6 +38,8 @@ const TERMINAL_CHANNELS = Object.freeze({
   // 主题面（T5）：renderer -> main 控制面设置 / main -> view 单播应用
   TERMINAL_SET_THEME: 'terminal-set-theme',
   TERMINAL_VIEW_THEME: 'terminal-view-theme',
+  // 外链面（T5d）：terminal view -> main，Ctrl/Cmd+点击 web-link 打开
+  TERMINAL_OPEN_EXTERNAL: 'terminal-open-external',
 })
 
 module.exports = { TERMINAL_CHANNELS }

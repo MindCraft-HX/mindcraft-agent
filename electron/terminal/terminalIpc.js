@@ -16,7 +16,7 @@
 
 const { CORE_CHANNELS } = require('../../packages/agent/shared/ipcChannels')
 const { TerminalProtocolError } = require('./terminalHostProtocol')
-const { validateRequestId, validateWorkspaceKey } = require('./terminalValidation')
+const { validateRequestId, validateWorkspaceKey, sanitizeExternalUrl } = require('./terminalValidation')
 const { sanitizeTerminalTheme } = require('./terminalTheme')
 
 function windowIdFor(sender) {
@@ -37,7 +37,7 @@ function assertUint(value, name, max) {
   return value
 }
 
-function registerTerminalIpc({ ipcMain, broker, viewManager, roles, controlRoles, resolveWindow, logger = () => {} } = {}) {
+function registerTerminalIpc({ ipcMain, broker, viewManager, roles, controlRoles, resolveWindow, openExternal, logger = () => {} } = {}) {
   if (!ipcMain) throw new Error('terminal ipc requires ipcMain')
   if (!broker) throw new Error('terminal ipc requires a broker')
   if (!viewManager) throw new Error('terminal ipc requires a view manager')
@@ -215,6 +215,21 @@ function registerTerminalIpc({ ipcMain, broker, viewManager, roles, controlRoles
   })
   dataPlane(CORE_CHANNELS.TERMINAL_KILL, (viewId, payload) => {
     broker.handleViewKill({ viewId, terminalId: payload.terminalId })
+  })
+
+  // T5d：终端 web-link 外链打开（Ctrl/Cmd+点击）。URL 完全来自 PTY 输出
+  // （不可信），sanitizeExternalUrl 只放行 http/https；shell.openExternal
+  // 由 main.js 注入，本模块不 require electron（边界红线）。
+  ipcMain.on(CORE_CHANNELS.TERMINAL_OPEN_EXTERNAL, (event, payload = {}) => {
+    try {
+      const viewId = viewManager.viewIdForSender(event.sender.id)
+      if (!viewId) return // 非注册视图：静默丢弃
+      const url = sanitizeExternalUrl(payload && payload.url)
+      if (!url.ok) return
+      if (typeof openExternal === 'function') openExternal(url.url)
+    } catch {
+      // 竞态忽略
+    }
   })
 
   return { status: 'registered' }

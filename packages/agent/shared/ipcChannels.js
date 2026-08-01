@@ -356,6 +356,9 @@ const CORE_CHANNELS = Object.freeze({
   TERMINAL_HOST_CRASHED: 'terminal-host-crashed',
   TERMINAL_SET_THEME: 'terminal-set-theme',
   TERMINAL_VIEW_THEME: 'terminal-view-theme',
+  // T5d：view -> main 外部链接打开（Ctrl/Cmd+点击 web-link；
+  // main 侧 sanitizeExternalUrl 校验协议后 shell.openExternal）
+  TERMINAL_OPEN_EXTERNAL: 'terminal-open-external',
 
   CLOSE_COORDINATOR_REQUEST: 'close-coordinator-request',
   CLOSE_COORDINATOR_RESPONSE: 'close-coordinator-response',

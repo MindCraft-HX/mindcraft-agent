@@ -504,6 +504,8 @@ app.whenReady().then(async () => {
     roles: windowRoles,
     controlRoles: Object.values(WINDOW_ROLES),
     resolveWindow: sender => BrowserWindow.fromWebContents(sender),
+    // T5d：终端 web-link 外链（shell.openExternal 在此注入，terminalIpc 保持纯逻辑）
+    openExternal: url => shell.openExternal(url),
     logger: terminalLogger('ipc'),
   })
 

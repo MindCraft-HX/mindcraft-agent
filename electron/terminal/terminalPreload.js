@@ -48,6 +48,8 @@ const CORE_CHANNELS = Object.freeze({
   // 本页只收 main 单播的 TERMINAL_VIEW_THEME
   TERMINAL_SET_THEME: 'terminal-set-theme',
   TERMINAL_VIEW_THEME: 'terminal-view-theme',
+  // 外链面（T5d）：view -> main，main 校验协议后 shell.openExternal
+  TERMINAL_OPEN_EXTERNAL: 'terminal-open-external',
 })
 
 function subscribe(channel, callback) {
@@ -66,6 +68,9 @@ contextBridge.exposeInMainWorld('terminalBridge', {
   write: payload => ipcRenderer.send(CORE_CHANNELS.TERMINAL_WRITE, payload),
   resize: payload => ipcRenderer.send(CORE_CHANNELS.TERMINAL_RESIZE, payload),
   kill: payload => ipcRenderer.send(CORE_CHANNELS.TERMINAL_KILL, payload),
+
+  // 外链面（T5d）：仅 { url }；main 侧 sanitizeExternalUrl 校验后才打开
+  openExternal: payload => ipcRenderer.send(CORE_CHANNELS.TERMINAL_OPEN_EXTERNAL, payload),
 
   // 事件面（main -> view，单播）
   onCreateGrant: callback => subscribe(CORE_CHANNELS.TERMINAL_CREATE_GRANT, callback),

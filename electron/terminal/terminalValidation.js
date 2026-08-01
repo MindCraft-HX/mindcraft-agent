@@ -68,9 +68,27 @@ function validateViewId(viewId) {
   return viewId
 }
 
+/**
+ * T5d：终端 web-link 外链打开前的 URL 校验。
+ * 沙箱 view 里的 URL 完全来自 PTY 输出（不可信），只有 http/https、
+ * 定长上限、无 NUL 才允许交给 shell.openExternal——file://、
+ * javascript:、UNC 等一律静默丢弃（返回 { ok: false }，不抛）。
+ */
+const MAX_EXTERNAL_URL_CHARS = 2048
+
+function sanitizeExternalUrl(input) {
+  if (typeof input !== 'string' || input.length === 0 || input.length > MAX_EXTERNAL_URL_CHARS) {
+    return { ok: false }
+  }
+  if (input.includes('\0')) return { ok: false }
+  if (!/^https?:\/\//i.test(input)) return { ok: false }
+  return { ok: true, url: input }
+}
+
 module.exports = {
   validateCwd,
   validateWorkspaceKey,
   validateRequestId,
   validateViewId,
+  sanitizeExternalUrl,
 }

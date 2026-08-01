@@ -877,3 +877,33 @@ test('T5c: 模式按钮去项目名 + 进入即聚焦（pendingFocus 一次性�
   assert.match(viewManager, /function flushPendingFocus\(record, result\)/)
   assert.match(viewManager, /if \(!record\.pendingFocus \|\| !result\.applied \|\| !result\.visible\) return/)
 })
+
+test('T5d: tab 视觉分层（药丸+分隔线）+ 按钮加大 + URL Ctrl/Cmd+点击打开外链', () => {
+  // ① 两层导航分层：mode 保留下划线，终端实例 tab 改底色药丸（去双下划线），
+  // 中间细分隔线；动作按钮命中区加大
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'TerminalDockChrome.vue'), 'utf8')
+  assert.match(chrome, /class="terminal-dock-divider"/)
+  assert.match(chrome, /\.terminal-dock-tab\.active \{[^}]*background: var\(--cc-bg-active/s)
+  assert.doesNotMatch(chrome, /\.terminal-dock-tab\.active \{[^}]*box-shadow/s)
+  assert.match(chrome, /\.terminal-dock-action \{[^}]*width: 2[6-9]px/s)
+  // ② web-links：addon 脚本进 CSP 白名单（script-src 'self' 相对路径），
+  // createInstance 加载且 Ctrl/Cmd 门控
+  const indexHtml = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'index.html'), 'utf8')
+  assert.match(indexHtml, /@xterm\/addon-web-links\/lib\/addon-web-links\.js/)
+  const viewRenderer = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'terminal.js'), 'utf8')
+  assert.match(viewRenderer, /new WebLinksAddon\.WebLinksAddon/)
+  assert.match(viewRenderer, /event\.ctrlKey \|\| event\.metaKey/)
+  assert.match(viewRenderer, /bridge\.openExternal\(\{ url: uri \}\)/)
+  // ③ 通道 lockstep 三镜像 + preload 桥方法
+  const ipcChannels = fs.readFileSync(path.join(root, 'packages', 'agent', 'shared', 'ipcChannels.js'), 'utf8')
+  assert.match(ipcChannels, /TERMINAL_OPEN_EXTERNAL: 'terminal-open-external'/)
+  const preload = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalPreload.js'), 'utf8')
+  assert.match(preload, /openExternal: payload => ipcRenderer\.send\(CORE_CHANNELS\.TERMINAL_OPEN_EXTERNAL, payload\)/)
+  // ④ main 侧校验 + 注入端口（terminalIpc 保持纯逻辑不 require electron）
+  const validation = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalValidation.js'), 'utf8')
+  assert.match(validation, /function sanitizeExternalUrl\(input\)/)
+  const terminalIpc = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalIpc.js'), 'utf8')
+  assert.match(terminalIpc, /sanitizeExternalUrl\(payload && payload\.url\)/)
+  const main = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8')
+  assert.match(main, /openExternal: url => shell\.openExternal\(url\)/)
+})
