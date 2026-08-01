@@ -1,0 +1,139 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const test = require('node:test')
+
+const {
+  PROTOCOL_VERSION,
+  LIMITS,
+  TerminalProtocolError,
+  validateHostCommand,
+  validateHostEvent,
+} = require('../electron/terminal/terminalHostProtocol')
+const { validateCwd, validateWorkspaceKey, validateRequestId } = require('../electron/terminal/terminalValidation')
+const { resolveShellCandidates, buildTerminalEnv } = require('../electron/terminal/shellResolver')
+
+function codeOf(fn) {
+  try {
+    fn()
+  } catch (err) {
+    assert.ok(err instanceof TerminalProtocolError, `expected TerminalProtocolError, got ${err}`)
+    return err.code
+  }
+  throw new Error('expected throw')
+}
+
+const BASE = { version: PROTOCOL_VERSION, hostEpoch: 1 }
+
+test('validateHostCommand: create 正常化并丢弃多余字段', () => {
+  const command = validateHostCommand({
+    ...BASE,
+    type: 'create',
+    terminalId: 'term-1',
+    cwd: 'D:/repo',
+    cols: 80,
+    rows: 24,
+    shellCandidates: [{ shell: 'powershell.exe', label: 'PowerShell', args: [], evil: 1 }],
+    extra: 'drop-me',
+  })
+  assert.equal(command.type, 'create')
+  assert.equal(command.extra, undefined)
+  assert.deepEqual(command.shellCandidates, [{ shell: 'powershell.exe', label: 'PowerShell', args: [] }])
+})
+
+test('validateHostCommand: version 不符 / 未知类型 / 非对象被拒绝', () => {
+  assert.equal(codeOf(() => validateHostCommand({ ...BASE, version: 99, type: 'kill', terminalId: 't' })), 'version')
+  assert.equal(codeOf(() => validateHostCommand({ ...BASE, type: 'exec', terminalId: 't' })), 'schema')
+  assert.equal(codeOf(() => validateHostCommand(null)), 'schema')
+})
+
+test('validateHostCommand: cols/rows 边界与 data 上限', () => {
+  const resize = over => validateHostCommand({ ...BASE, type: 'resize', terminalId: 't', cols: over.cols, rows: over.rows })
+  assert.equal(codeOf(() => resize({ cols: 0, rows: 24 })), 'schema')
+  assert.equal(codeOf(() => resize({ cols: LIMITS.MAX_COLS + 1, rows: 24 })), 'schema')
+  assert.equal(codeOf(() => resize({ cols: 80, rows: 1.5 })), 'schema')
+  assert.equal(codeOf(() => validateHostCommand({
+    ...BASE, type: 'write', terminalId: 't', data: 'x'.repeat(LIMITS.MAX_WRITE_CHARS + 1),
+  })), 'schema')
+  assert.equal(codeOf(() => validateHostCommand({ ...BASE, type: 'write', terminalId: 't', data: 'a\0b' })), 'schema')
+})
+
+test('validateHostCommand: create 必须有合法 shellCandidates', () => {
+  assert.equal(codeOf(() => validateHostCommand({
+    ...BASE, type: 'create', terminalId: 't', cwd: 'D:/x', cols: 80, rows: 24, shellCandidates: [],
+  })), 'schema')
+  assert.equal(codeOf(() => validateHostCommand({
+    ...BASE, type: 'create', terminalId: 't', cwd: 'D:/x', cols: 80, rows: 24,
+    shellCandidates: [{ shell: '', label: 'x' }],
+  })), 'schema')
+})
+
+test('validateHostEvent: seq/exitCode/data 校验', () => {
+  assert.equal(codeOf(() => validateHostEvent({ ...BASE, type: 'data', terminalId: 't', seq: 0, data: 'x' })), 'schema')
+  assert.equal(codeOf(() => validateHostEvent({
+    ...BASE, type: 'data', terminalId: 't', seq: 1, data: 'x'.repeat(LIMITS.MAX_DATA_CHARS + 1),
+  })), 'schema')
+  const exit = validateHostEvent({ ...BASE, type: 'exit', terminalId: 't', exitCode: null, signal: '' })
+  assert.equal(exit.exitCode, null)
+  const spawned = validateHostEvent({ ...BASE, type: 'spawned', terminalId: 't', shell: 'powershell.exe', label: 'PowerShell', pid: 12 })
+  assert.equal(spawned.pid, 12)
+})
+
+test('validateCwd: 目录通过，文件/不存在/NUL 拒绝', () => {
+  const fsImpl = {
+    statSync(p) {
+      if (p.includes('MISSING')) throw new Error('ENOENT')
+      return { isDirectory: () => !p.includes('file') }
+    },
+  }
+  const resolved = validateCwd('D:/repo/docs', { fsImpl })
+  assert.ok(resolved.replace(/\\/g, '/').endsWith('D:/repo/docs'))
+  assert.equal(codeOf(() => validateCwd('D:/repo/file.md', { fsImpl })), 'cwd-invalid')
+  assert.equal(codeOf(() => validateCwd('D:/MISSING', { fsImpl })), 'cwd-invalid')
+  assert.equal(codeOf(() => validateCwd('D:/repo\0x', { fsImpl })), 'cwd-invalid')
+  assert.equal(codeOf(() => validateCwd('', { fsImpl })), 'cwd-invalid')
+})
+
+test('validateWorkspaceKey / validateRequestId 边界', () => {
+  assert.equal(validateWorkspaceKey('ws-abc'), 'ws-abc')
+  assert.equal(codeOf(() => validateWorkspaceKey('')), 'workspace-key')
+  assert.equal(codeOf(() => validateWorkspaceKey('k'.repeat(LIMITS.MAX_WORKSPACE_KEY_CHARS + 1))), 'workspace-key')
+  assert.equal(validateRequestId('req-1'), 'req-1')
+  assert.equal(codeOf(() => validateRequestId(null)), 'request-id')
+})
+
+test('resolveShellCandidates: Windows pwsh 优先，posix $SHELL 去重', () => {
+  const win = resolveShellCandidates({ platform: 'win32', env: {} })
+  assert.deepEqual(win.map(c => c.shell), ['pwsh.exe', 'powershell.exe'])
+  const posix = resolveShellCandidates({ platform: 'darwin', env: { SHELL: '/bin/zsh' } })
+  assert.deepEqual(posix.map(c => c.shell), ['/bin/zsh', '/bin/bash'])
+  const noShell = resolveShellCandidates({ platform: 'linux', env: {} })
+  assert.deepEqual(noShell.map(c => c.shell), ['/bin/zsh', '/bin/bash'])
+})
+
+test('buildTerminalEnv: 只含 allowlist，绝不透传 provider/API key', () => {
+  const win = buildTerminalEnv({
+    platform: 'win32',
+    sourceEnv: {
+      Path: 'C:\\Windows\\system32',
+      SYSTEMROOT: 'C:\\Windows',
+      ANTHROPIC_API_KEY: 'sk-secret',
+      CODEX_HOME: 'C:\\codex',
+      CLAUDE_CODE_OAUTH_TOKEN: 'oauth-secret',
+    },
+  })
+  assert.equal(win.Path, 'C:\\Windows\\system32')
+  assert.equal(win.SYSTEMROOT, 'C:\\Windows')
+  assert.equal(win.TERM, 'xterm-256color')
+  assert.equal(win.ANTHROPIC_API_KEY, undefined)
+  assert.equal(win.CODEX_HOME, undefined)
+  assert.equal(win.CLAUDE_CODE_OAUTH_TOKEN, undefined)
+
+  const posix = buildTerminalEnv({
+    platform: 'darwin',
+    sourceEnv: { PATH: '/usr/bin', HOME: '/Users/x', SHELL: '/bin/zsh', OPENAI_API_KEY: 'sk-x' },
+  })
+  assert.equal(posix.PATH, '/usr/bin')
+  assert.equal(posix.HOME, '/Users/x')
+  assert.equal(posix.OPENAI_API_KEY, undefined)
+})
