@@ -8,7 +8,7 @@
 >
 > 目标：把 MindCraft Agent 从页面式工具集合演进为项目感知的一体化 Vibe Coding IDE，同时不破坏现有 Agent 会话、文档编辑和桌面安全边界。
 
-> 当前实施状态（2026-08-01）：Phase 0/1/2A 完成；Phase 2B 安全轨完成于 feature/security-2b（S1–S6 + CSP 白屏修复，**尚未合并 develop**，分支顶端有一个 WIP 提交 53ceb9a 需在合并时处理）；Phase 3 Workbench 正式 UI 完成并验收（feature/workbench → develop，边界1–19，VITE_WORKBENCH_UI 默认开启，路由收敛单一工作区）。实施形态与本文最初预期有若干偏差，见第 14 节「实施状态与偏差记录」。逐边界台账见 docs/local/workbench-phase2a-todo.md（本地，不入库）。Phase 4 开工前置：① feature/security-2b 合并 develop 并回归；② node-pty spike（6.5）通过。不得以顶层 `Agent / Documents / Chat` 双层标签作为过渡 UI。
+> 当前实施状态（2026-08-01）：Phase 0/1/2A 完成；Phase 2B 安全轨完成于 feature/security-2b（S1–S6 + CSP 白屏修复，**尚未合并 develop**，分支顶端有一个 WIP 提交 53ceb9a 需在合并时处理）；Phase 3 Workbench 正式 UI 完成并验收（feature/workbench → develop，边界1–19，VITE_WORKBENCH_UI 默认开启，路由收敛单一工作区）。实施形态与本文最初预期有若干偏差，见第 14 节「实施状态与偏差记录」。逐边界台账见 docs/local/workbench-phase2a-todo.md（本地，不入库）。Phase 4 开工前置：node-pty spike（6.5）先行通过；feature/security-2b 合并 develop 转为发布/打包前门槛（2026-08-01 用户定稿，开发期不阻断）。终端按窗口隔离（决策 17）。不得以顶层 `Agent / Documents / Chat` 双层标签作为过渡 UI。
 
 ## 开工判断（Go / No-Go）
 
@@ -19,11 +19,11 @@
 | Phase 0：现状保护与风险验证 | ✅ 完成 | characterization/contract tests、依赖 inventory 与 spike 已落地 |
 | Phase 1：共同平台底座 | ✅ 完成 | typed API、window role、revision persistence、preload bundle 和 CloseCoordinator 契约已验证 |
 | Phase 2A：业务边界轨 | ✅ 完成 | CodeHub、文档、Chat、typed intent 独立运行（逐边界台账见本地 todo） |
-| Phase 2B：Electron 安全轨 | ✅ 完成，待合并 | S1–S6 全部通过（feature/security-2b，基线 e9db5dc）；**尚未合并 develop，是 Phase 4 第一前置** |
+| Phase 2B：Electron 安全轨 | ✅ 完成，待合并 | S1–S6 全部通过（feature/security-2b，基线 e9db5dc）；尚未合并 develop——2026-08-01 用户定稿：**转为终端发布/打包前门槛，开发期不阻断** |
 | Phase 3：Workbench 与真实内容接线 | ✅ 完成并验收（2026-08-01） | feature/workbench → develop，边界1–19；实施形态偏差见第 14 节 |
-| Phase 4：项目终端 | **GO（当前开发入口）** | 前置：① feature/security-2b 合并 develop 并全量回归；② `node-pty` spike（6.5）在 Electron utility process 与 Windows/macOS 打包产物真实通过 |
+| Phase 4：项目终端 | **GO（当前开发入口）** | 前置：① `node-pty` spike（6.5）在 Electron utility process 与 Windows/macOS 打包产物真实通过；② feature/security-2b 在发布前合并并全量回归。终端自身的 view 隔离/preload/broker 校验按 6.2–6.4 内建，不依赖主窗口安全基线先落地 |
 
-因此可以把本文交给开发 Agent，按依赖图分 Phase 实现（Phase 0–3 已完成，当前入口为 Phase 4）；不能用“按全文一次性完成”的方式让一个 PR 同时修改所有边界。终端必须等待业务轨与安全轨汇合（feature/security-2b 合并 develop）。每个 Phase 的完成条件都是下一依赖节点的合并门槛，不只是建议检查项。
+因此可以把本文交给开发 Agent，按依赖图分 Phase 实现（Phase 0–3 已完成，当前入口为 Phase 4）；不能用“按全文一次性完成”的方式让一个 PR 同时修改所有边界。安全轨与终端的汇合点已按 2026-08-01 决策调整为发布前（feature/security-2b 合并 develop 是终端发布/打包门槛，开发期不阻断）。每个 Phase 的完成条件都是下一依赖节点的合并门槛，不只是建议检查项。
 
 ## 架构质量终审
 
@@ -1032,6 +1032,7 @@ V1 不包含：
 14. 实施采用共同底座后的业务/安全双轨；Workbench 依赖业务轨，终端依赖 Workbench 与安全轨汇合，安全改造不得反向进入 Workbench core。
 15. 文档 owner 使用 main 返回的 canonical file identity；布局和 native view 控制均使用 revision/epoch 拒绝迟到异步结果。
 16. `node-pty` 只加载在独立 `terminalHost` utility process；Electron main 只做授权、broker 和生命周期协调，native addon 崩溃不得带崩主应用。
+17. 终端按窗口隔离（2026-08-01 定稿）：主窗口与每个独立 Agent 窗口各自拥有独立的终端集合——各自的 terminal view、terminal tabs 和 cwd 绑定，互不共享也不跨窗口迁移；PTY 按所属窗口生命周期清理。终端与项目文件夹绑定：每个终端锁定创建时所属窗口活动项目的 cwd（独立 Agent 窗口项目固定，其终端天然绑定该项目文件夹）。
 
 ## 14. 实施状态与偏差记录
 
