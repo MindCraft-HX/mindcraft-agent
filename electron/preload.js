@@ -198,10 +198,23 @@ contextBridge.exposeInMainWorld("electronAPI", {
   pluginDeleteData: (pluginId, key) => ipcRenderer.invoke(CORE_CHANNELS.PLUGIN_DELETE_DATA, pluginId, key),
   pluginReadAsset: (pluginId, relativePath) => ipcRenderer.invoke(CORE_CHANNELS.PLUGIN_READ_ASSET, pluginId, relativePath),
   pluginReadEntry: (pluginId) => ipcRenderer.invoke(CORE_CHANNELS.PLUGIN_READ_ENTRY, pluginId),
-  onPluginRegistryChanged: (callback) => {
-    const handler = (_event, data) => callback(data)
-    ipcRenderer.on(CORE_CHANNELS.PLUGIN_REGISTRY_CHANGED, handler)
-    return () => ipcRenderer.removeListener(CORE_CHANNELS.PLUGIN_REGISTRY_CHANGED, handler)
+  // ── Phase 4 终端控制面（设计 6.3：数据面不经过本进程，只有轻量投影）──
+  terminalEnsureView: () => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_ENSURE),
+  terminalSetVisibility: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_VISIBILITY, payload),
+  terminalSetBounds: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_BOUNDS, payload),
+  terminalFocusView: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_FOCUS, payload),
+  terminalNew: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_NEW, payload),
+  terminalSelect: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_SELECT, payload),
+  terminalKillActive: () => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_KILL_ACTIVE),
+  onTerminalViewState: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.TERMINAL_VIEW_STATE, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.TERMINAL_VIEW_STATE, handler)
+  },
+  onTerminalViewError: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.TERMINAL_VIEW_ERROR, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.TERMINAL_VIEW_ERROR, handler)
   },
 
 });

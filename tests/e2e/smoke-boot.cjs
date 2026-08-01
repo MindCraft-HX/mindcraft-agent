@@ -27,7 +27,9 @@ const assert = require('node:assert');
 const { describe, it, before, after } = require('node:test');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const TIMEOUT = parseInt(process.env.E2E_TIMEOUT_MS || '30000', 10);
+// T3 起包含终端真机链路探针（沙箱视图加载 + 真 PTY spawn + echo 往返），
+// 最坏路径显著长于纯 boot smoke，默认超时放宽到 90s。
+const TIMEOUT = parseInt(process.env.E2E_TIMEOUT_MS || '90000', 10);
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -328,6 +330,29 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.sanitizerOk, true,
       'sanitizerOk should be true');
+  });
+
+  // ── Phase 5: Terminal roundtrip（T3，设计 6.x 真机链路）──
+
+  it('Phase 5: terminal view + PTY roundtrip succeeds', function (t) {
+    if (!readyData) { t.skip(); return; }
+    assert.strictEqual(readyData.terminalOk, true,
+      `terminalOk should be true, detail: ${JSON.stringify(readyData.terminalDetail)}`);
+  });
+
+  it('Phase 5: sandboxed terminal view became ready', function (t) {
+    if (!readyData?.terminalDetail) { t.skip(); return; }
+    assert.strictEqual(readyData.terminalDetail.viewReady, true, 'viewReady should be true');
+  });
+
+  it('Phase 5: byte-level echo roundtrip through real PTY', function (t) {
+    if (!readyData?.terminalDetail) { t.skip(); return; }
+    assert.strictEqual(readyData.terminalDetail.echoed, true, 'echoed should be true');
+  });
+
+  it('Phase 5: killActive reclaims the terminal', function (t) {
+    if (!readyData?.terminalDetail) { t.skip(); return; }
+    assert.strictEqual(readyData.terminalDetail.killed, true, 'killed should be true');
   });
 
   // ── Phase 3b: Restart and verify no duplicates ──

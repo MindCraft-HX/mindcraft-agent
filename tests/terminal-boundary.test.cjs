@@ -16,6 +16,7 @@ const fs = require('fs')
 const path = require('path')
 
 const TERMINAL_DIR = path.resolve(__dirname, '../electron/terminal')
+const SURFACES_DIR = path.resolve(__dirname, '../electron/surfaces')
 
 const PURE_MODULES = [
   'terminalHostProtocol.js',
@@ -23,6 +24,14 @@ const PURE_MODULES = [
   'shellResolver.js',
   'terminalBroker.js',
   'terminalHost.js',
+  // T3 新增：接线层同样是纯逻辑（Electron 对象全部注入）
+  'terminalViewManager.js',
+  'terminalHostSupervisor.js',
+  'terminalIpc.js',
+]
+
+const PURE_SURFACE_MODULES = [
+  'nativeSurfaceCoordinator.js',
 ]
 
 // 允许的内置依赖白名单（校验 cwd 需要 path/fs）
@@ -39,6 +48,19 @@ test('terminal 纯逻辑模块不 require electron / node-pty / 业务模块', (
       assert.ok(
         ALLOWED_BUILTINS.has(target),
         `${name} requires forbidden module "${target}"（electron/node-pty/provider 必须经注入端口）`,
+      )
+    }
+  }
+  for (const name of PURE_SURFACE_MODULES) {
+    const file = path.join(SURFACES_DIR, name)
+    assert.ok(fs.existsSync(file), `${name} missing`)
+    const source = fs.readFileSync(file, 'utf8')
+    const requires = [...source.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map(m => m[1])
+    for (const target of requires) {
+      if (target.startsWith('.')) continue
+      assert.ok(
+        ALLOWED_BUILTINS.has(target),
+        `${name} requires forbidden module "${target}"`,
       )
     }
   }
@@ -65,6 +87,13 @@ test('broker/host 工厂端口契约：缺端口即拒绝构造', () => {
 test('broker/host 与 workbench/document/provider 域零耦合（只查 require 目标）', () => {
   for (const name of PURE_MODULES) {
     const source = fs.readFileSync(path.join(TERMINAL_DIR, name), 'utf8')
+    const requires = [...source.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map(m => m[1])
+    for (const target of requires) {
+      assert.doesNotMatch(target, /workbench|documents|provider|claude|codex/i, `${name} requires business domain "${target}"`)
+    }
+  }
+  for (const name of PURE_SURFACE_MODULES) {
+    const source = fs.readFileSync(path.join(SURFACES_DIR, name), 'utf8')
     const requires = [...source.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map(m => m[1])
     for (const target of requires) {
       assert.doesNotMatch(target, /workbench|documents|provider|claude|codex/i, `${name} requires business domain "${target}"`)

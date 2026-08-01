@@ -25,15 +25,18 @@ const { PROTOCOL_VERSION, LIMITS, TerminalProtocolError, validateHostCommand, va
 const { validateCwd, validateWorkspaceKey, validateRequestId, validateViewId } = require('./terminalValidation')
 const { resolveShellCandidates } = require('./shellResolver')
 
+// wire 字符串与 packages/agent/shared/ipcChannels.js 的 CORE_CHANNELS
+// 保持一致（terminalIpc/terminalPreload 用同一组常量收发）——改动任一侧
+// 都会被 tests/terminal-channels-parity.test.cjs 拦下。
 const BROKER_CHANNELS = Object.freeze({
   // broker -> terminal view（单播）
-  CREATE_GRANT: 'TERMINAL_CREATE_GRANT',
-  ACTIVATE: 'TERMINAL_ACTIVATE',
-  DATA: 'TERMINAL_DATA',
-  EXIT: 'TERMINAL_EXIT',
-  HOST_CRASHED: 'TERMINAL_HOST_CRASHED',
+  CREATE_GRANT: 'terminal-create-grant',
+  ACTIVATE: 'terminal-activate',
+  DATA: 'terminal-data',
+  EXIT: 'terminal-exit',
+  HOST_CRASHED: 'terminal-host-crashed',
   // broker -> workbench renderer（控制面投影，按 owner 窗口单播）
-  VIEW_STATE: 'TERMINAL_VIEW_STATE',
+  VIEW_STATE: 'terminal-view-state',
 })
 
 function defaultCreateId() {
@@ -378,7 +381,7 @@ function createTerminalBroker({
     try {
       event = validateHostEvent(raw)
     } catch (err) {
-      logger({ kind: 'terminal-host-event-reject', code: err && err.code })
+      logger({ kind: 'terminal-host-event-reject', code: err && err.code, eventType: raw && raw.type, message: err && String(err.message || '').slice(0, 80) })
       return { status: 'rejected' }
     }
     if (event.type !== 'shutdownAck' && event.hostEpoch !== hostEpoch) {
@@ -462,6 +465,16 @@ function createTerminalBroker({
     return hostEpoch
   }
 
+  /** 退出路径（设计 6.2）：发 shutdown 命令，host 杀全部 PTY 后回 shutdownAck。 */
+  function shutdownHost() {
+    try {
+      sendCommand({ type: 'shutdown' })
+    } catch {
+      // host 可能已死——退出路径尽力而为，不抛
+    }
+    return { status: 'shutdown-requested' }
+  }
+
   return {
     registerView,
     destroyView,
@@ -477,6 +490,7 @@ function createTerminalBroker({
     handleViewKill,
     handleHostEvent,
     hostCrashed,
+    shutdownHost,
     getHostEpoch,
   }
 }

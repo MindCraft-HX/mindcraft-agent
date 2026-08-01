@@ -1,0 +1,210 @@
+'use strict'
+
+/**
+ * terminalViewManager 生命周期契约（设计 6.2）：
+ * absent → loading → ready-hidden → visible；crash/超时回收 + PTY 随
+ * 视图销毁；viewEpoch 单调；keep-last 新建意图在 ready 后兑现。
+ * 全部用注入的假 view/window/broker/coordinator 驱动。
+ */
+
+const assert = require('node:assert/strict')
+const test = require('node:test')
+
+const { createTerminalViewManager } = require('../electron/terminal/terminalViewManager')
+const { createSurfaceCoordinator } = require('../electron/surfaces/nativeSurfaceCoordinator')
+
+let nextWebContentsId = 1000
+
+function createFakeView() {
+  const listeners = new Map()
+  const wc = {
+    id: ++nextWebContentsId,
+    sent: [],
+    loadedFiles: [],
+    destroyed: false,
+    on(channel, fn) { listeners.set(channel, fn) },
+    emit(channel, ...args) { listeners.get(channel)?.(...args) },
+    send(channel, payload) { this.sent.push([channel, payload]) },
+    loadFile(p) { this.loadedFiles.push(p) },
+    isDestroyed() { return this.destroyed },
+    close() { this.destroyed = true },
+    focus() {},
+  }
+  const view = {
+    webContents: wc,
+    visible: null,
+    bounds: null,
+    setVisible(v) { this.visible = v },
+    setBounds(b) { this.bounds = b },
+  }
+  return view
+}
+
+function createFakeWindow() {
+  const children = []
+  return {
+    children,
+    contentView: {
+      addChildView(v) { children.push(v) },
+      removeChildView(v) {
+        const i = children.indexOf(v)
+        if (i >= 0) children.splice(i, 1)
+      },
+    },
+  }
+}
+
+function createHarness({ readyTimeoutMs = 100 } = {}) {
+  const timers = []
+  const brokerCalls = []
+  const rendererPushes = []
+  const grants = []
+  const coordinator = createSurfaceCoordinator()
+  const broker = {
+    registerView(input) { brokerCalls.push(['registerView', input]) },
+    destroyView(viewId) { brokerCalls.push(['destroyView', viewId]) },
+    requestCreateGrant(input) { grants.push(input) },
+  }
+  const manager = createTerminalViewManager({
+    createView: () => createFakeView(),
+    coordinator,
+    broker,
+    preloadPath: '/fake/preload.js',
+    rendererPath: '/fake/index.html',
+    readyTimeoutMs,
+    pushToRenderer: (windowId, payload) => rendererPushes.push({ windowId, payload }),
+    setTimeoutFn: fn => { timers.push(fn); return timers.length },
+    clearTimeoutFn: () => {},
+  })
+  const win = createFakeWindow()
+  return {
+    manager, coordinator, broker, brokerCalls, rendererPushes, grants, win,
+    runTimers() { timers.splice(0).forEach(fn => fn()) },
+    viewOf(windowId) { return win.children[0] },
+  }
+}
+
+const W = 'win-1'
+
+test('ensureView 创建沙箱视图：默认隐藏、加载 renderer、状态 loading', () => {
+  const h = createHarness()
+  const result = h.manager.ensureView({ windowId: W, window: h.win })
+  assert.equal(result.status, 'created')
+  assert.equal(result.viewEpoch, 1)
+  assert.equal(h.win.children.length, 1)
+  const view = h.viewOf(W)
+  assert.equal(view.visible, false)
+  assert.deepEqual(view.webContents.loadedFiles, ['/fake/index.html'])
+  assert.deepEqual(h.manager.getState(W), { windowId: W, viewId: result.viewId, viewEpoch: 1, state: 'loading' })
+  // 重复 ensure 不重建
+  assert.equal(h.manager.ensureView({ windowId: W, window: h.win }).status, 'loading')
+  assert.equal(h.win.children.length, 1)
+})
+
+test('markReady：registerView + 状态 ready-hidden；非当前视图 sender 忽略', () => {
+  const h = createHarness()
+  const { viewId } = h.manager.ensureView({ windowId: W, window: h.win })
+  assert.equal(h.manager.markReady(999999).status, 'ignored')
+  const wcId = h.viewOf(W).webContents.id
+  const ready = h.manager.markReady(wcId)
+  assert.deepEqual(ready, { status: 'ready', viewId, viewEpoch: 1 })
+  assert.deepEqual(h.brokerCalls, [['registerView', { viewId, viewEpoch: 1, ownerHostWindowId: W }]])
+  assert.equal(h.manager.getState(W).state, 'ready-hidden')
+})
+
+test('visibility/bounds 经 coordinator 合成；stale revision/epoch 被拒', () => {
+  const h = createHarness()
+  h.manager.ensureView({ windowId: W, window: h.win })
+  h.manager.markReady(h.viewOf(W).webContents.id)
+  const r1 = h.manager.submitVisibility({ windowId: W, viewEpoch: 1, visibilityRevision: 1, factors: { dockOpen: true } })
+  assert.deepEqual(r1, { applied: true, visible: true })
+  assert.equal(h.manager.getState(W).state, 'visible')
+  assert.equal(h.viewOf(W).visible, true)
+
+  const r2 = h.manager.submitBounds({ windowId: W, viewEpoch: 1, visibilityRevision: 2, bounds: { x: 0, y: 400, width: 900, height: 300 } })
+  assert.equal(r2.applied, true)
+  assert.deepEqual(h.viewOf(W).bounds, { x: 0, y: 400, width: 900, height: 300 })
+
+  assert.equal(h.manager.submitVisibility({ windowId: W, viewEpoch: 1, visibilityRevision: 3, factors: { dockOpen: false } }).applied, true)
+  assert.equal(h.viewOf(W).visible, false)
+  assert.equal(h.manager.submitVisibility({ windowId: W, viewEpoch: 0, visibilityRevision: 9, factors: { dockOpen: true } }).reason, 'stale-epoch')
+  assert.equal(h.manager.submitVisibility({ windowId: W, viewEpoch: 1, visibilityRevision: 1, factors: { dockOpen: true } }).reason, 'stale-revision')
+})
+
+test('loading 期间 submitVisibility 不置 ready 状态、viewReady factor 强制隐藏', () => {
+  const h = createHarness()
+  h.manager.ensureView({ windowId: W, window: h.win })
+  const r = h.manager.submitVisibility({ windowId: W, viewEpoch: 1, visibilityRevision: 1, factors: { dockOpen: true } })
+  assert.deepEqual(r, { applied: true, visible: false }) // viewReady=false
+  assert.equal(h.manager.getState(W).state, 'loading')
+  assert.equal(h.viewOf(W).visible, false)
+})
+
+test('requestNewTerminal：loading 时 keep-last 排队，ready 后兑现最后一次', () => {
+  const h = createHarness()
+  h.manager.ensureView({ windowId: W, window: h.win })
+  assert.equal(h.manager.requestNewTerminal({ windowId: W, requestId: 'r1', workspaceKey: 'ws-a' }).status, 'queued')
+  assert.equal(h.manager.requestNewTerminal({ windowId: W, requestId: 'r2', workspaceKey: 'ws-a' }).status, 'queued')
+  assert.equal(h.grants.length, 0)
+  h.manager.markReady(h.viewOf(W).webContents.id)
+  assert.deepEqual(h.grants, [{ viewId: 'terminal-view-win-1', requestId: 'r2', workspaceKey: 'ws-a' }])
+  // ready 后直接签发
+  assert.equal(h.manager.requestNewTerminal({ windowId: W, requestId: 'r3', workspaceKey: 'ws-b' }).status, 'granted')
+  assert.equal(h.grants.length, 2)
+})
+
+test('view 不存在时 requestNewTerminal 抛 view-absent', () => {
+  const h = createHarness()
+  assert.throws(() => h.manager.requestNewTerminal({ windowId: W, requestId: 'r1', workspaceKey: 'ws-a' }), /view-absent|ensure/)
+})
+
+test('ready 超时：回收视图、销毁 PTY（broker.destroyView）、投影错误', () => {
+  const h = createHarness()
+  const { viewId } = h.manager.ensureView({ windowId: W, window: h.win })
+  h.runTimers()
+  assert.equal(h.manager.getState(W), null)
+  assert.deepEqual(h.brokerCalls, [['destroyView', viewId]])
+  assert.equal(h.win.children.length, 0)
+  assert.deepEqual(h.rendererPushes.at(-1).payload.error, { code: 'view-crashed', reason: 'ready-timeout' })
+  // 重建 epoch 单调
+  const again = h.manager.ensureView({ windowId: W, window: h.win })
+  assert.equal(again.viewEpoch, 2)
+})
+
+test('render-process-gone：回收 + 错误投影；旧视图迟到事件不影响新视图', () => {
+  const h = createHarness()
+  h.manager.ensureView({ windowId: W, window: h.win })
+  h.manager.markReady(h.viewOf(W).webContents.id)
+  const oldView = h.viewOf(W)
+  oldView.webContents.emit('render-process-gone')
+  assert.equal(h.manager.getState(W), null)
+  assert.deepEqual(h.brokerCalls.at(-1), ['destroyView', 'terminal-view-win-1'])
+  assert.deepEqual(h.rendererPushes.at(-1).payload.error, { code: 'view-crashed', reason: 'render-process-gone' })
+
+  h.manager.ensureView({ windowId: W, window: h.win })
+  assert.equal(h.manager.getState(W).viewEpoch, 2)
+  // 旧 webContents 的迟到 destroyed 事件不得命中新 record
+  oldView.webContents.emit('destroyed')
+  assert.equal(h.manager.getState(W).viewEpoch, 2)
+})
+
+test('destroyWindow：回收视图与 PTY；重复调用幂等', () => {
+  const h = createHarness()
+  h.manager.ensureView({ windowId: W, window: h.win })
+  h.manager.markReady(h.viewOf(W).webContents.id)
+  assert.equal(h.manager.destroyWindow(W).status, 'destroyed')
+  assert.deepEqual(h.brokerCalls.at(-1), ['destroyView', 'terminal-view-win-1'])
+  assert.equal(h.win.children.length, 0)
+  assert.equal(h.manager.destroyWindow(W).status, 'noop')
+})
+
+test('sendToView / viewIdForSender 按 record 寻址', () => {
+  const h = createHarness()
+  const { viewId } = h.manager.ensureView({ windowId: W, window: h.win })
+  const wcId = h.viewOf(W).webContents.id
+  assert.equal(h.manager.viewIdForSender(wcId), viewId)
+  assert.equal(h.manager.viewIdForSender(42), null)
+  assert.equal(h.manager.sendToView(viewId, { channel: 'terminal-data', data: 'x' }), true)
+  assert.deepEqual(h.viewOf(W).webContents.sent, [['terminal-data', { channel: 'terminal-data', data: 'x' }]])
+  assert.equal(h.manager.sendToView('terminal-view-nope', { channel: 'c' }), false)
+})

@@ -332,6 +332,29 @@ const CORE_CHANNELS = Object.freeze({
   // Workbench platform (main-workbench only)
   WORKBENCH_LAYOUT_LOAD: 'workbench-layout-load',
   WORKBENCH_LAYOUT_SAVE: 'workbench-layout-save',
+  // Terminal (Phase 4)：control plane 只收 main-workbench/standalone-agent role；
+  // data plane 只收已注册 terminal view（sender 校验在 electron/terminal/terminalIpc.js）
+  TERMINAL_VIEW_ENSURE: 'terminal-view-ensure',
+  TERMINAL_VIEW_VISIBILITY: 'terminal-view-visibility',
+  TERMINAL_VIEW_BOUNDS: 'terminal-view-bounds',
+  TERMINAL_VIEW_FOCUS: 'terminal-view-focus',
+  TERMINAL_VIEW_NEW: 'terminal-view-new',
+  TERMINAL_VIEW_SELECT: 'terminal-view-select',
+  TERMINAL_VIEW_KILL_ACTIVE: 'terminal-view-kill-active',
+  TERMINAL_VIEW_STATE: 'terminal-view-state',
+  TERMINAL_VIEW_ERROR: 'terminal-view-error',
+  TERMINAL_VIEW_READY: 'terminal-view-ready',
+  TERMINAL_CREATE: 'terminal-create',
+  TERMINAL_ATTACH: 'terminal-attach',
+  TERMINAL_WRITE: 'terminal-write',
+  TERMINAL_RESIZE: 'terminal-resize',
+  TERMINAL_KILL: 'terminal-kill',
+  TERMINAL_CREATE_GRANT: 'terminal-create-grant',
+  TERMINAL_ACTIVATE: 'terminal-activate',
+  TERMINAL_DATA: 'terminal-data',
+  TERMINAL_EXIT: 'terminal-exit',
+  TERMINAL_HOST_CRASHED: 'terminal-host-crashed',
+
   CLOSE_COORDINATOR_REQUEST: 'close-coordinator-request',
   CLOSE_COORDINATOR_RESPONSE: 'close-coordinator-response',
 

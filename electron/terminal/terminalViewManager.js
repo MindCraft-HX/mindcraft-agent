@@ -1,0 +1,356 @@
+'use strict'
+
+/**
+ * terminalViewManager（设计 6.2/6.3）：每个宿主窗口一个沙箱化
+ * WebContentsView 终端视图的生命周期 owner。
+ *
+ * 状态机：absent → loading → ready-hidden → visible
+ *   任何 crash / ready 超时 / webContents destroyed → 立即回收视图
+ *   （broker.destroyView 杀掉所属 PTY、coordinator 移除视图），下一次
+ *   ensureView 以 viewEpoch+1 重建；旧 epoch 的迟到回调全部失效。
+ *
+ * 纯逻辑：WebContentsView 构造、计时器、推送端口全部注入，不 require
+ * electron。红线：本模块不触碰 PTY（那是 terminalHost 的唯一职责），
+ * 只通过 broker 端口发控制指令。
+ */
+
+const { CORE_CHANNELS } = require('../../packages/agent/shared/ipcChannels')
+const { TerminalProtocolError } = require('./terminalHostProtocol')
+
+function createTerminalViewManager({
+  createView,
+  coordinator,
+  broker,
+  preloadPath,
+  rendererPath,
+  webPreferencesExtra = {},
+  readyTimeoutMs = 15_000,
+  pushToRenderer = () => {},
+  logger = () => {},
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
+} = {}) {
+  if (typeof createView !== 'function') throw new Error('terminal view manager requires a createView factory')
+  if (!coordinator) throw new Error('terminal view manager requires a surface coordinator')
+  if (!broker) throw new Error('terminal view manager requires a terminal broker')
+  if (typeof preloadPath !== 'string' || preloadPath.length === 0) {
+    throw new Error('terminal view manager requires preloadPath')
+  }
+  if (typeof rendererPath !== 'string' || rendererPath.length === 0) {
+    throw new Error('terminal view manager requires rendererPath')
+  }
+
+  /** Map<windowId, record> */
+  const records = new Map()
+  /** Map<windowId, number> 跨重建保持单调 */
+  const epochs = new Map()
+
+  function viewIdFor(windowId) {
+    return `terminal-view-${windowId}`
+  }
+
+  function findRecordByWebContentsId(webContentsId) {
+    for (const record of records.values()) {
+      if (record.view && record.view.webContents && record.view.webContents.id === webContentsId) {
+        return record
+      }
+    }
+    return null
+  }
+
+  function teardownRecord(record, { reason }) {
+    if (!records.has(record.windowId)) return
+    records.delete(record.windowId)
+    if (record.readyTimer) {
+      clearTimeoutFn(record.readyTimer)
+      record.readyTimer = null
+    }
+    try {
+      broker.destroyView(record.viewId) // 杀所属 PTY、清 grant
+    } catch (err) {
+      logger({ kind: 'terminal-view-teardown-error', windowId: record.windowId, message: String(err && err.message || err) })
+    }
+    coordinator.unregisterSurface(record.viewId)
+    try {
+      if (record.view && record.view.webContents && !record.view.webContents.isDestroyed()) {
+        record.view.webContents.close()
+      }
+    } catch {
+      // 销毁竞态，忽略
+    }
+    if (reason) {
+      logger({ kind: 'terminal-view-teardown', windowId: record.windowId, reason })
+    }
+  }
+
+  function attachViewEvents(record) {
+    const wc = record.view.webContents
+    const onCrash = reason => {
+      // 视图可能已被重建（旧 webContents 的迟到事件）——只对当前 record 生效
+      const current = records.get(record.windowId)
+      if (current !== record) return
+      teardownRecord(record, { reason })
+      pushToRenderer(record.windowId, {
+        channel: CORE_CHANNELS.TERMINAL_VIEW_ERROR,
+        error: { code: 'view-crashed', reason },
+      })
+    }
+    if (typeof wc.on === 'function') {
+      wc.on('render-process-gone', () => onCrash('render-process-gone'))
+      wc.on('did-fail-load', () => onCrash('did-fail-load'))
+      wc.on('destroyed', () => onCrash('webcontents-destroyed'))
+    }
+  }
+
+  function ensureView({ windowId, window }) {
+    if (typeof windowId !== 'string' || windowId.length === 0) {
+      throw new TerminalProtocolError('window-id', 'windowId required')
+    }
+    if (!window || !window.contentView) {
+      throw new TerminalProtocolError('window-missing', 'host window required')
+    }
+    const existing = records.get(windowId)
+    if (existing) {
+      return {
+        status: existing.state === 'loading' ? 'loading' : 'ready',
+        viewId: existing.viewId,
+        viewEpoch: existing.viewEpoch,
+      }
+    }
+
+    const viewEpoch = (epochs.get(windowId) || 0) + 1
+    epochs.set(windowId, viewEpoch)
+    const viewId = viewIdFor(windowId)
+
+    const view = createView({
+      webPreferences: {
+        preload: preloadPath,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInWorker: false,
+        webSecurity: true,
+        ...webPreferencesExtra,
+      },
+    })
+
+    const record = {
+      windowId,
+      window,
+      view,
+      viewId,
+      viewEpoch,
+      state: 'loading',
+      readyTimer: null,
+      pendingCreate: null,
+      lastFactors: null,
+    }
+    records.set(windowId, record)
+
+    coordinator.registerSurface({
+      surfaceId: viewId,
+      viewEpoch,
+      adapter: {
+        setVisible(visible) {
+          try {
+            view.setVisible(visible)
+          } catch {
+            // 竞态忽略
+          }
+        },
+        setBounds(bounds) {
+          try {
+            view.setBounds(bounds)
+          } catch {
+            // 竞态忽略
+          }
+        },
+        removeView() {
+          try {
+            window.contentView.removeChildView(view)
+          } catch {
+            // 窗口已销毁，忽略
+          }
+        },
+        focus() {
+          try {
+            view.webContents.focus()
+          } catch {
+            // 竞态忽略
+          }
+        },
+      },
+    })
+
+    try {
+      window.contentView.addChildView(view)
+      view.setVisible(false)
+    } catch (err) {
+      teardownRecord(record, { reason: 'attach-failed' })
+      throw new TerminalProtocolError('view-attach-failed', String(err && err.message || err))
+    }
+
+    attachViewEvents(record)
+
+    try {
+      view.webContents.loadFile(rendererPath)
+    } catch (err) {
+      teardownRecord(record, { reason: 'load-failed' })
+      throw new TerminalProtocolError('view-load-failed', String(err && err.message || err))
+    }
+
+    record.readyTimer = setTimeoutFn(() => {
+      const current = records.get(windowId)
+      if (current !== record || record.state !== 'loading') return
+      teardownRecord(record, { reason: 'ready-timeout' })
+      pushToRenderer(windowId, {
+        channel: CORE_CHANNELS.TERMINAL_VIEW_ERROR,
+        error: { code: 'view-crashed', reason: 'ready-timeout' },
+      })
+    }, readyTimeoutMs)
+
+    return { status: 'created', viewId, viewEpoch }
+  }
+
+  /** 终端视图 preload 上报 ready（sender 校验在 terminalIpc 完成）。 */
+  function markReady(webContentsId) {
+    const record = findRecordByWebContentsId(webContentsId)
+    if (!record || record.state !== 'loading') return { status: 'ignored' }
+    if (record.readyTimer) {
+      clearTimeoutFn(record.readyTimer)
+      record.readyTimer = null
+    }
+    broker.registerView({
+      viewId: record.viewId,
+      viewEpoch: record.viewEpoch,
+      ownerHostWindowId: record.windowId,
+    })
+    record.state = 'ready-hidden'
+
+    // 视图加载期间到达的新建请求（keep-last）此时兑现
+    if (record.pendingCreate) {
+      const { requestId, workspaceKey } = record.pendingCreate
+      record.pendingCreate = null
+      try {
+        broker.requestCreateGrant({ viewId: record.viewId, requestId, workspaceKey })
+      } catch (err) {
+        pushToRenderer(record.windowId, {
+          channel: CORE_CHANNELS.TERMINAL_VIEW_ERROR,
+          error: { code: err && err.code || 'grant-failed', requestId },
+        })
+      }
+    }
+    return { status: 'ready', viewId: record.viewId, viewEpoch: record.viewEpoch }
+  }
+
+  function submitVisibility({ windowId, viewEpoch, visibilityRevision, factors }) {
+    const record = records.get(windowId)
+    if (!record) return { applied: false, reason: 'unknown-window' }
+    if (viewEpoch !== record.viewEpoch) return { applied: false, reason: 'stale-epoch' }
+    if (!factors || typeof factors !== 'object' || Array.isArray(factors)) {
+      return { applied: false, reason: 'bad-factors' }
+    }
+    record.lastFactors = { ...factors }
+    const result = coordinator.submitDesiredState({
+      surfaceId: record.viewId,
+      viewEpoch: record.viewEpoch,
+      visibilityRevision,
+      factors: { ...factors, viewReady: record.state !== 'loading' },
+      bounds: undefined,
+    })
+    if (result.applied && record.state !== 'loading') {
+      record.state = result.visible ? 'visible' : 'ready-hidden'
+    }
+    return result
+  }
+
+  function submitBounds({ windowId, viewEpoch, visibilityRevision, bounds }) {
+    const record = records.get(windowId)
+    if (!record) return { applied: false, reason: 'unknown-window' }
+    if (viewEpoch !== record.viewEpoch) return { applied: false, reason: 'stale-epoch' }
+    const result = coordinator.submitDesiredState({
+      surfaceId: record.viewId,
+      viewEpoch: record.viewEpoch,
+      visibilityRevision,
+      factors: { ...(record.lastFactors || {}), viewReady: record.state !== 'loading' },
+      bounds,
+    })
+    if (result.applied) {
+      record.state = result.visible ? 'visible' : (record.state === 'loading' ? 'loading' : 'ready-hidden')
+    }
+    return result
+  }
+
+  function focusView({ windowId, viewEpoch }) {
+    const record = records.get(windowId)
+    if (!record) return { applied: false, reason: 'unknown-window' }
+    return coordinator.focusSurface({ surfaceId: record.viewId, viewEpoch })
+  }
+
+  /** 控制面“新建终端”：视图未 ready 时 keep-last 排队，ready 后立即签发 grant。 */
+  function requestNewTerminal({ windowId, requestId, workspaceKey }) {
+    const record = records.get(windowId)
+    if (!record) throw new TerminalProtocolError('view-absent', 'ensure the terminal view before creating terminals')
+    if (record.state === 'loading') {
+      record.pendingCreate = { requestId, workspaceKey }
+      return { status: 'queued' }
+    }
+    broker.requestCreateGrant({ viewId: record.viewId, requestId, workspaceKey })
+    return { status: 'granted', requestId }
+  }
+
+  function viewIdForSender(webContentsId) {
+    const record = findRecordByWebContentsId(webContentsId)
+    return record ? record.viewId : null
+  }
+
+  /** broker 数据/控制面单播出口。 */
+  function sendToView(viewId, payload) {
+    for (const record of records.values()) {
+      if (record.viewId !== viewId) continue
+      try {
+        if (record.view && record.view.webContents && !record.view.webContents.isDestroyed()) {
+          record.view.webContents.send(payload.channel, payload)
+          return true
+        }
+      } catch {
+        // 竞态忽略
+      }
+      return false
+    }
+    return false
+  }
+
+  function destroyWindow(windowId) {
+    const record = records.get(windowId)
+    if (!record) return { status: 'noop' }
+    teardownRecord(record, { reason: 'window-destroyed' })
+    return { status: 'destroyed' }
+  }
+
+  function getState(windowId) {
+    const record = records.get(windowId)
+    if (!record) return null
+    return {
+      windowId,
+      viewId: record.viewId,
+      viewEpoch: record.viewEpoch,
+      state: record.state,
+    }
+  }
+
+  return {
+    ensureView,
+    markReady,
+    submitVisibility,
+    submitBounds,
+    focusView,
+    requestNewTerminal,
+    viewIdForSender,
+    sendToView,
+    destroyWindow,
+    getState,
+  }
+}
+
+module.exports = { createTerminalViewManager }

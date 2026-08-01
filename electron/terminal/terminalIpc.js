@@ -1,0 +1,207 @@
+'use strict'
+
+/**
+ * terminalIpc（设计 6.3/6.4）：终端 IPC 的唯一注册点与 sender 校验闸门。
+ *
+ * 两个平面，两套信任规则：
+ * - 控制面（workbench renderer ↔ main）：只允许已注册 role
+ *   （MAIN_WORKBENCH / STANDALONE_AGENT）的 sender；windowId 一律从
+ *   sender 推导（win-<webContents.id>），renderer 无法伪造他窗口身份。
+ * - 数据面（terminal view ↔ main）：sender 必须是某个已注册终端视图的
+ *   webContents（viewIdForSender 命中），viewId 由 main 侧推导——
+ *   视图无法冒用别的视图身份操作他人 PTY。
+ *
+ * 纯逻辑：ipcMain/roles/resolveWindow 全部注入，node:test 可直接驱动。
+ */
+
+const { CORE_CHANNELS } = require('../../packages/agent/shared/ipcChannels')
+const { TerminalProtocolError } = require('./terminalHostProtocol')
+const { validateRequestId, validateWorkspaceKey } = require('./terminalValidation')
+
+function windowIdFor(sender) {
+  return `win-${sender.id}`
+}
+
+function toErrorPayload(err) {
+  if (err instanceof TerminalProtocolError) {
+    return { status: 'error', code: err.code, message: err.message }
+  }
+  return { status: 'error', code: 'internal', message: String(err && err.message || err).slice(0, 256) }
+}
+
+function assertUint(value, name, max) {
+  if (!Number.isInteger(value) || value < 0 || (max && value > max)) {
+    throw new TerminalProtocolError('schema', `${name} must be a non-negative integer`)
+  }
+  return value
+}
+
+function registerTerminalIpc({ ipcMain, broker, viewManager, roles, controlRoles, resolveWindow, logger = () => {} } = {}) {
+  if (!ipcMain) throw new Error('terminal ipc requires ipcMain')
+  if (!broker) throw new Error('terminal ipc requires a broker')
+  if (!viewManager) throw new Error('terminal ipc requires a view manager')
+  if (!roles) throw new Error('terminal ipc requires a window role registry')
+  if (typeof resolveWindow !== 'function') throw new Error('terminal ipc requires resolveWindow')
+  const allowedControlRoles = new Set(controlRoles || [])
+  if (allowedControlRoles.size === 0) throw new Error('terminal ipc requires controlRoles')
+
+  function assertControlSender(sender) {
+    const role = roles.getRoleForSender(sender)
+    if (!role || !allowedControlRoles.has(role)) {
+      throw new TerminalProtocolError('role', 'sender is not a registered workbench window')
+    }
+    return role
+  }
+
+  function viewIdForWindow(windowId) {
+    const state = viewManager.getState(windowId)
+    if (!state) throw new TerminalProtocolError('view-absent', 'terminal view not created for this window')
+    return state.viewId
+  }
+
+  // ---- 控制面（invoke：workbench renderer） ----
+
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_VIEW_ENSURE, event => {
+    try {
+      assertControlSender(event.sender)
+      const window = resolveWindow(event.sender)
+      if (!window) throw new TerminalProtocolError('window-missing', 'host window not found')
+      return viewManager.ensureView({ windowId: windowIdFor(event.sender), window })
+    } catch (err) {
+      return toErrorPayload(err)
+    }
+  })
+
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_VIEW_VISIBILITY, (event, payload = {}) => {
+    try {
+      assertControlSender(event.sender)
+      assertUint(payload.viewEpoch, 'viewEpoch')
+      assertUint(payload.visibilityRevision, 'visibilityRevision')
+      return viewManager.submitVisibility({
+        windowId: windowIdFor(event.sender),
+        viewEpoch: payload.viewEpoch,
+        visibilityRevision: payload.visibilityRevision,
+        factors: payload.factors,
+      })
+    } catch (err) {
+      return toErrorPayload(err)
+    }
+  })
+
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_VIEW_BOUNDS, (event, payload = {}) => {
+    try {
+      assertControlSender(event.sender)
+      assertUint(payload.viewEpoch, 'viewEpoch')
+      assertUint(payload.visibilityRevision, 'visibilityRevision')
+      return viewManager.submitBounds({
+        windowId: windowIdFor(event.sender),
+        viewEpoch: payload.viewEpoch,
+        visibilityRevision: payload.visibilityRevision,
+        bounds: payload.bounds,
+      })
+    } catch (err) {
+      return toErrorPayload(err)
+    }
+  })
+
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_VIEW_FOCUS, (event, payload = {}) => {
+    try {
+      assertControlSender(event.sender)
+      assertUint(payload.viewEpoch, 'viewEpoch')
+      return viewManager.focusView({
+        windowId: windowIdFor(event.sender),
+        viewEpoch: payload.viewEpoch,
+      })
+    } catch (err) {
+      return toErrorPayload(err)
+    }
+  })
+
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_VIEW_NEW, (event, payload = {}) => {
+    try {
+      assertControlSender(event.sender)
+      return viewManager.requestNewTerminal({
+        windowId: windowIdFor(event.sender),
+        requestId: validateRequestId(payload.requestId),
+        workspaceKey: validateWorkspaceKey(payload.workspaceKey),
+      })
+    } catch (err) {
+      return toErrorPayload(err)
+    }
+  })
+
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_VIEW_SELECT, (event, payload = {}) => {
+    try {
+      assertControlSender(event.sender)
+      const viewId = viewIdForWindow(windowIdFor(event.sender))
+      return broker.selectTerminal({ viewId, terminalId: payload.terminalId })
+    } catch (err) {
+      return toErrorPayload(err)
+    }
+  })
+
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_VIEW_KILL_ACTIVE, event => {
+    try {
+      assertControlSender(event.sender)
+      const viewId = viewIdForWindow(windowIdFor(event.sender))
+      return broker.killActive({ viewId })
+    } catch (err) {
+      return toErrorPayload(err)
+    }
+  })
+
+  // ---- 数据面（terminal view，sender 必须是已注册视图） ----
+
+  ipcMain.on(CORE_CHANNELS.TERMINAL_VIEW_READY, event => {
+    try {
+      viewManager.markReady(event.sender.id)
+    } catch (err) {
+      logger({ kind: 'terminal-ipc-error', channel: CORE_CHANNELS.TERMINAL_VIEW_READY, message: String(err && err.message || err) })
+    }
+  })
+
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_CREATE, (event, payload = {}) => {
+    try {
+      const viewId = viewManager.viewIdForSender(event.sender.id)
+      if (!viewId) throw new TerminalProtocolError('unknown-view', 'sender is not a registered terminal view')
+      return broker.handleViewCreate({
+        viewId,
+        requestId: payload.requestId,
+        cwdToken: payload.cwdToken,
+        cols: payload.cols,
+        rows: payload.rows,
+      })
+    } catch (err) {
+      return toErrorPayload(err)
+    }
+  })
+
+  function dataPlane(channel, handler) {
+    ipcMain.on(channel, (event, payload = {}) => {
+      try {
+        const viewId = viewManager.viewIdForSender(event.sender.id)
+        if (!viewId) return // 非注册视图：静默丢弃（设计 6.4：不回应 = 不泄露存在性）
+        handler(viewId, payload)
+      } catch (err) {
+        logger({ kind: 'terminal-ipc-error', channel, code: err && err.code, message: String(err && err.message || err) })
+      }
+    })
+  }
+
+  dataPlane(CORE_CHANNELS.TERMINAL_ATTACH, (viewId, payload) => {
+    broker.handleViewAttach({ viewId, terminalId: payload.terminalId, lastSeq: payload.lastSeq })
+  })
+  dataPlane(CORE_CHANNELS.TERMINAL_WRITE, (viewId, payload) => {
+    broker.handleViewWrite({ viewId, terminalId: payload.terminalId, data: payload.data })
+  })
+  dataPlane(CORE_CHANNELS.TERMINAL_RESIZE, (viewId, payload) => {
+    broker.handleViewResize({ viewId, terminalId: payload.terminalId, cols: payload.cols, rows: payload.rows })
+  })
+  dataPlane(CORE_CHANNELS.TERMINAL_KILL, (viewId, payload) => {
+    broker.handleViewKill({ viewId, terminalId: payload.terminalId })
+  })
+
+  return { status: 'registered' }
+}
+
+module.exports = { registerTerminalIpc }

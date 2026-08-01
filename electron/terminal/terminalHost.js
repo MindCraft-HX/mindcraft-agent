@@ -63,7 +63,15 @@ function createTerminalHost({
   function handleExit(entry, { exitCode, signal }) {
     if (!terminals.has(entry.terminalId)) return
     terminals.delete(entry.terminalId)
-    sendEvent({ type: 'exit', terminalId: entry.terminalId, exitCode: exitCode === undefined ? null : exitCode, signal: signal || '' })
+    // node-pty 的 exitCode/signal 在 Windows 上可能是 NaN/number——在进入
+    // versioned protocol 前归一化，否则 broker 侧 schema 拒收
+    const normalizedExitCode = Number.isInteger(exitCode) && exitCode >= -1 && exitCode <= 0x7fffffff ? exitCode : null
+    sendEvent({
+      type: 'exit',
+      terminalId: entry.terminalId,
+      exitCode: normalizedExitCode,
+      signal: typeof signal === 'string' ? signal : (signal === undefined || signal === null ? '' : String(signal)),
+    })
   }
 
   function spawnWithCandidates(command) {
@@ -165,6 +173,17 @@ function createTerminalHost({
     }
   }
 
+  /** 进程级兜底清理（utility 入口在 parentPort close / 信号时调用）：杀全部 PTY，不回 ack。 */
+  function killAll() {
+    for (const entry of [...terminals.values()]) {
+      try {
+        entry.pty.kill()
+      } catch {
+        handleExit(entry, { exitCode: null, signal: 'kill-all' })
+      }
+    }
+  }
+
   function handleShutdown() {
     for (const entry of [...terminals.values()]) {
       try {
@@ -206,6 +225,7 @@ function createTerminalHost({
 
   return {
     handleMessage,
+    killAll,
     /** 测试/调试观测用 */
     describe() {
       return {

@@ -13,7 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 
-function installE2EHook(win) {
+function installE2EHook(win, deps = {}) {
   const mode = process.env.MINDCRAFT_E2E_TEST;
   const readyFile = process.env.MINDCRAFT_E2E_READY_FILE;
 
@@ -250,6 +250,110 @@ function installE2EHook(win) {
         sanitizerDetail = { error: e.message };
       }
 
+      // ── Phase 5: Terminal roundtrip（设计 6.x 真机链路）──
+      // 沙箱视图加载 → grant/token → utility 宿主 spawn 真 PTY →
+      // 字节级 echo 往返（view↔main↔host↔PTY）→ kill 回收。
+      let terminalOk = false;
+      let terminalDetail = {};
+      try {
+        const homeDir = process.env.HOME || process.env.USERPROFILE || require('os').homedir();
+        const { registerOpenedWorkspace } = require('./workbench/workspaceAccess');
+        const broker = deps.terminalBroker;
+        const entry = registerOpenedWorkspace({ cwd: homeDir, label: 'e2e-home', source: 'e2e-terminal' });
+        const workspaceKey = entry && entry.workspaceKey;
+        const viewId = `terminal-view-win-${win.webContents.id}`;
+        const readState = () => {
+          try { return broker.getViewState(viewId); } catch (_) { return { terminals: [] }; }
+        };
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+        // 1. ensure view（渲染端真实控制面 → 沙箱 WebContentsView 加载）
+        let viewReady = false;
+        let viewEpoch = 0;
+        for (let i = 0; i < 20 && !viewReady; i += 1) {
+          const st = await win.webContents.executeJavaScript(
+            '(async () => window.electronAPI.terminalEnsureView())()');
+          if (st && st.status === 'ready') { viewReady = true; viewEpoch = st.viewEpoch; }
+          else await sleep(500);
+        }
+        terminalDetail.viewReady = viewReady;
+
+        if (viewReady && workspaceKey && broker) {
+          // 1b. 视图可见化：隐藏视图 rAF 节流，xterm 不渲染——可见化同时
+          // 覆盖 visibility/bounds 控制面链路。
+          await win.webContents.executeJavaScript(`(async () => {
+            const api = window.electronAPI;
+            await api.terminalSetBounds({ viewEpoch: ${viewEpoch}, visibilityRevision: 1, bounds: { x: 0, y: 500, width: 900, height: 300 } });
+            return api.terminalSetVisibility({ viewEpoch: ${viewEpoch}, visibilityRevision: 2, factors: { dockOpen: true } });
+          })()`);
+          // 2. 新建终端（grant → view 内 create → host spawn）
+          const grant = await win.webContents.executeJavaScript(
+            `(async () => window.electronAPI.terminalNew({ requestId: 'e2e-t1', workspaceKey: ${JSON.stringify(workspaceKey)} }))()`);
+          terminalDetail.grantStatus = grant && grant.status;
+
+          // 3. 等 spawned（broker 投影 running）
+          let running = null;
+          for (let i = 0; i < 20 && !running; i += 1) {
+            const term = readState().terminals.find(t => t.status === 'running');
+            if (term) running = term;
+            else await sleep(500);
+          }
+          terminalDetail.runningTitle = running && running.title;
+
+          if (running) {
+            const { webContents: electronWebContents } = require('electron');
+            const viewWc = electronWebContents.getAllWebContents().find(wc => {
+              try { return wc.getURL().includes('terminal-renderer'); } catch (_) { return false; }
+            });
+            terminalDetail.viewFound = Boolean(viewWc);
+            if (viewWc) {
+              // 4. 字节级 roundtrip：写 echo 命令，读 xterm 渲染屏文本。
+              // 注意不能匹配原始字节流——PowerShell PSReadLine 会把按键回显
+              // 与 ANSI 光标序列交错，标记串在字节流中不连续；xterm 渲染后
+              // 的 .xterm-rows 是干净的行文本。
+              const readScreen = () => viewWc.executeJavaScript(
+                "(document.querySelector('.terminal-pane.is-active .xterm-rows') || {}).textContent || ''");
+              // 4a. 等 shell 完成 profile 加载、提示符就绪（期间输入会被吞）
+              let promptReady = false;
+              for (let i = 0; i < 20 && !promptReady; i += 1) {
+                if (/PS [^\n]*>\s*$/.test(String(await readScreen()))) promptReady = true;
+                else await sleep(500);
+              }
+              terminalDetail.promptReady = promptReady;
+              // 4b. echo，最多 3 次尝试（吞输入防护）
+              const marker = `E2E_TERMINAL_OK_${Date.now().toString(36)}`;
+              const echoCmd = `echo ${marker}\r`;
+              let echoed = false;
+              for (let attempt = 0; attempt < 3 && !echoed; attempt += 1) {
+                await viewWc.executeJavaScript(
+                  `window.terminalBridge.write(${JSON.stringify({ terminalId: running.terminalId, data: echoCmd })})`);
+                for (let i = 0; i < 6 && !echoed; i += 1) {
+                  if (String(await readScreen()).includes(marker)) echoed = true;
+                  else await sleep(500);
+                }
+              }
+              terminalDetail.echoed = echoed;
+              if (!echoed) {
+                terminalDetail.screenSample = String(await readScreen()).slice(-200);
+              }
+
+              // 5. kill active → 投影清空
+              await win.webContents.executeJavaScript(
+                '(async () => window.electronAPI.terminalKillActive())()');
+              let cleared = false;
+              for (let i = 0; i < 10 && !cleared; i += 1) {
+                if (readState().terminals.length === 0) cleared = true;
+                else await sleep(500);
+              }
+              terminalDetail.killed = cleared;
+              terminalOk = Boolean(echoed && cleared);
+            }
+          }
+        }
+      } catch (e) {
+        terminalDetail = { ...terminalDetail, error: e.message };
+      }
+
       // ── Phases errored tracker ──
       const phasesErrored = [];
       if (!pingOk) phasesErrored.push('phase1:ping');
@@ -262,6 +366,7 @@ function installE2EHook(win) {
       if (codexSeededCount !== 1) phasesErrored.push('phase3:codexSeeded');
       if (!providerRoundtripOk && providerCrudDetail.initialCount === -1) phasesErrored.push('phase4:providerCRUD');
       if (!sanitizerOk) phasesErrored.push('phase2b:sanitizer');
+      if (!terminalOk) phasesErrored.push('phase5:terminal');
 
       const signal = {
         mode,
@@ -288,6 +393,9 @@ function installE2EHook(win) {
         // Phase 4
         providerRoundtripOk,
         providerCrudDetail,
+        // Phase 5
+        terminalOk,
+        terminalDetail,
         // meta
         phasesErrored,
       };
