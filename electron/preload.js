@@ -206,6 +206,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   terminalNew: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_NEW, payload),
   terminalSelect: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_SELECT, payload),
   terminalKillActive: () => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_KILL_ACTIVE),
+  terminalSetTheme: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_SET_THEME, payload),
   onTerminalViewState: (callback) => {
     const handler = (_event, payload) => callback(payload)
     ipcRenderer.on(CORE_CHANNELS.TERMINAL_VIEW_STATE, handler)

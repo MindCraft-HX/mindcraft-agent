@@ -35,6 +35,9 @@ const TERMINAL_CHANNELS = Object.freeze({
   TERMINAL_DATA: 'terminal-data',
   TERMINAL_EXIT: 'terminal-exit',
   TERMINAL_HOST_CRASHED: 'terminal-host-crashed',
+  // 主题面（T5）：renderer -> main 控制面设置 / main -> view 单播应用
+  TERMINAL_SET_THEME: 'terminal-set-theme',
+  TERMINAL_VIEW_THEME: 'terminal-view-theme',
 })
 
 module.exports = { TERMINAL_CHANNELS }

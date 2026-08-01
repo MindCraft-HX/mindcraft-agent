@@ -44,6 +44,8 @@ function createTerminalViewManager({
   const records = new Map()
   /** Map<windowId, number> 跨重建保持单调 */
   const epochs = new Map()
+  /** Map<windowId, theme> T5：主题跨 view 重建存活，ready 时重放 */
+  const themes = new Map()
 
   function viewIdFor(windowId) {
     return `terminal-view-${windowId}`
@@ -227,6 +229,10 @@ function createTerminalViewManager({
     })
     record.state = 'ready-hidden'
 
+    // T5：重建的 view 拿到最近一次主题（载荷已在控制面入口校验）
+    const theme = themes.get(record.windowId)
+    if (theme) sendToView(record.viewId, { channel: CORE_CHANNELS.TERMINAL_VIEW_THEME, theme })
+
     // 视图加载期间到达的新建请求（keep-last）此时兑现
     if (record.pendingCreate) {
       const { requestId, workspaceKey } = record.pendingCreate
@@ -304,6 +310,21 @@ function createTerminalViewManager({
     return record ? record.viewId : null
   }
 
+  /**
+   * T5 主题：不带 epoch——主题不是几何/可见性那种对重建敏感的期望态，
+   * per-window 缓存跨重建存活，view ready 时重放（markReady）。
+   * 载荷已在 terminalIpc 入口过 sanitizeTerminalTheme。
+   */
+  function setTheme({ windowId, theme }) {
+    if (!theme || typeof theme !== 'object') return { applied: false, reason: 'bad-theme' }
+    themes.set(windowId, theme)
+    const record = records.get(windowId)
+    if (!record) return { applied: true, deferred: 'view-absent' }
+    if (record.state === 'loading') return { applied: true, deferred: 'view-loading' }
+    sendToView(record.viewId, { channel: CORE_CHANNELS.TERMINAL_VIEW_THEME, theme })
+    return { applied: true }
+  }
+
   /** broker 数据/控制面单播出口。 */
   function sendToView(viewId, payload) {
     for (const record of records.values()) {
@@ -346,6 +367,7 @@ function createTerminalViewManager({
     submitBounds,
     focusView,
     requestNewTerminal,
+    setTheme,
     viewIdForSender,
     sendToView,
     destroyWindow,

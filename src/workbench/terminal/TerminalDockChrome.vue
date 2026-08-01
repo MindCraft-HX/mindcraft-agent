@@ -67,6 +67,12 @@
       class="terminal-dock-viewport"
       :style="{ height: dock.viewportHeight.value + 'px' }"
     >
+      <!-- T5：顶边拖拽改展开高度（expandedSizePx 偏好，pointerup 持久化） -->
+      <div
+        class="terminal-dock-resize"
+        :title="$t('terminal.resize')"
+        @pointerdown="onResizeStart"
+      ></div>
       <!-- native terminal view 只覆盖此矩形；控制条永远在其外 -->
       <div v-if="dock.dockError.value" class="terminal-dock-error">
         <span class="terminal-dock-error-text">{{ $t(errorText) }}</span>
@@ -108,6 +114,25 @@ const errorText = computed(() => {
 function onEnterTerminal() {
   if (!dock.terminalMode.value) dock.enterTerminalMode()
   else dock.focusView()
+}
+
+// T5：顶边拖拽——拖过折叠高度即视为展开；运行态即时生效，pointerup
+// 一次性持久化（布局 store 自带 300ms debounce）
+function onResizeStart(event) {
+  event.preventDefault()
+  const startY = event.clientY
+  const startHeight = dock.viewportHeight.value
+  const onMove = e => {
+    if (!dock.expanded.value) dock.expanded.value = true
+    dock.applyExpandedHeight(startHeight + (startY - e.clientY))
+  }
+  const onUp = e => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    dock.applyExpandedHeight(startHeight + (startY - e.clientY), { persist: true })
+  }
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
 }
 </script>
 
@@ -215,6 +240,19 @@ function onEnterTerminal() {
   background: var(--cc-terminal-bg, #1e1e1e);
   overflow: hidden;
   max-height: 70vh;
+}
+.terminal-dock-resize {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 5px;
+  cursor: row-resize;
+  z-index: 2;
+}
+.terminal-dock-resize:hover {
+  background: var(--cc-primary, #2563eb);
+  opacity: 0.5;
 }
 .terminal-dock-error,
 .terminal-dock-hint {

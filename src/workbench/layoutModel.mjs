@@ -326,6 +326,19 @@ export function mergeSecondaryGroup(layout) {
   return next
 }
 
+// T5：input dock 展开高度偏好（设计 8.1：descriptor 唯一持久化的 dock
+// 字段；mode/expanded 运行态不进布局）。钳制边界与 layoutSchema 一致。
+export function setInputDockExpandedSize(layout, px) {
+  const normalized = normalizeLayout(layout)
+  const numeric = Number(px)
+  if (!Number.isFinite(numeric)) return normalized
+  const clamped = Math.min(900, Math.max(240, Math.round(numeric)))
+  if (clamped === normalized.inputDock.expandedSizePx) return normalized
+  const next = nextLayout(normalized)
+  next.inputDock = { expandedSizePx: clamped }
+  return next
+}
+
 // Splitter resize: only meaningful with two visible groups. Single-group
 // layouts stay at size 1 (no-op). Sizes are clamped to the 0.2–0.8 band both
 // here and again by normalizeLayout at persistence time.

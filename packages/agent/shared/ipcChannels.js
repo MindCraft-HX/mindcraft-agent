@@ -354,6 +354,8 @@ const CORE_CHANNELS = Object.freeze({
   TERMINAL_DATA: 'terminal-data',
   TERMINAL_EXIT: 'terminal-exit',
   TERMINAL_HOST_CRASHED: 'terminal-host-crashed',
+  TERMINAL_SET_THEME: 'terminal-set-theme',
+  TERMINAL_VIEW_THEME: 'terminal-view-theme',
 
   CLOSE_COORDINATOR_REQUEST: 'close-coordinator-request',
   CLOSE_COORDINATOR_RESPONSE: 'close-coordinator-response',

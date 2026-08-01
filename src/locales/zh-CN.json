@@ -1032,6 +1032,7 @@
 		"expand": "展开终端",
 		"restore": "还原终端高度",
 		"closeTerminal": "返回对话输入",
+		"resize": "拖拽调整终端高度",
 		"retry": "重试",
 		"loading": "终端加载中…",
 		"preparing": "终端准备中…",

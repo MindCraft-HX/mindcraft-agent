@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  TERMINAL_DOCK_EXPANDED_PREF,
   TERMINAL_DOCK_HEIGHT,
+  TERMINAL_XTERM_THEMES,
   clampDockHeight,
+  clampExpandedPref,
   computeDockVisibilityFactors,
   createDockRequestIdFactory,
   decideTerminalEntry,
@@ -10,6 +13,7 @@ import {
   interpretControlResult,
   interpretEnsureResult,
   projectTerminalTabs,
+  xtermThemeFor,
 } from '../src/workbench/terminal/terminalDockModel.mjs'
 
 test('可见性因子：四因子 AND 语义，mode/picker/surface/document 各自独立翻转', () => {
@@ -54,7 +58,39 @@ test('高度钳制：非法值回落 collapsed，越界收敛到 MIN/MAX', () =>
   assert.equal(clampDockHeight(9999), TERMINAL_DOCK_HEIGHT.MAX)
   assert.equal(clampDockHeight(300), 300)
   assert.equal(dockHeightFor(false), TERMINAL_DOCK_HEIGHT.COLLAPSED)
-  assert.equal(dockHeightFor(true), TERMINAL_DOCK_HEIGHT.EXPANDED)
+})
+
+test('展开高度偏好（T5，设计 8.1）：钳制对齐布局 schema 240–900/420，expanded 读取持久偏好', () => {
+  assert.equal(clampExpandedPref(Number.NaN), TERMINAL_DOCK_EXPANDED_PREF.DEFAULT)
+  assert.equal(clampExpandedPref(undefined), TERMINAL_DOCK_EXPANDED_PREF.DEFAULT)
+  assert.equal(clampExpandedPref('abc'), TERMINAL_DOCK_EXPANDED_PREF.DEFAULT)
+  assert.equal(clampExpandedPref(10), TERMINAL_DOCK_EXPANDED_PREF.MIN)
+  assert.equal(clampExpandedPref(9999), TERMINAL_DOCK_EXPANDED_PREF.MAX)
+  assert.equal(clampExpandedPref(512.6), 513)
+  // 未保存偏好时展开 = 默认 420（不是旧的运行态常量 520）
+  assert.equal(dockHeightFor(true), TERMINAL_DOCK_EXPANDED_PREF.DEFAULT)
+  assert.equal(dockHeightFor(true, 600), 600)
+  assert.equal(dockHeightFor(true, 99999), TERMINAL_DOCK_EXPANDED_PREF.MAX)
+  assert.equal(dockHeightFor(false, 600), TERMINAL_DOCK_HEIGHT.COLLAPSED)
+})
+
+test('xterm 四主题映射（T5，设计 7.2）：四主题齐备，未知回落 dark，含基础色 + 16 色 ANSI 盘', () => {
+  assert.deepEqual(Object.keys(TERMINAL_XTERM_THEMES).sort(), ['blue', 'brown', 'dark', 'light'])
+  for (const name of ['dark', 'light', 'blue', 'brown']) {
+    const theme = xtermThemeFor(name)
+    assert.equal(typeof theme.background, 'string')
+    assert.equal(typeof theme.foreground, 'string')
+    assert.ok(theme.background.startsWith('#'))
+    // 16 色 ANSI 盘齐备
+    for (const key of ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
+      'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite']) {
+      assert.equal(typeof theme[key], 'string', `${name}.${key}`)
+    }
+  }
+  assert.equal(xtermThemeFor('nope'), TERMINAL_XTERM_THEMES.dark)
+  assert.equal(xtermThemeFor(undefined), TERMINAL_XTERM_THEMES.dark)
+  // 冻结：渲染器不能意外改写共享主题对象
+  assert.ok(Object.isFrozen(TERMINAL_XTERM_THEMES.dark))
 })
 
 test('requestId 工厂：同毫秒内单调不重复，前缀透传', () => {

@@ -28,6 +28,8 @@ const PURE_MODULES = [
   'terminalViewManager.js',
   'terminalHostSupervisor.js',
   'terminalIpc.js',
+  // T5 新增：主题净化（main 侧对 renderer 主题的 allowlist 校验）
+  'terminalTheme.js',
 ]
 
 const PURE_SURFACE_MODULES = [

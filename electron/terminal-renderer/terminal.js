@@ -41,11 +41,23 @@ function showBanner(text) {
   banner.hidden = !text
 }
 
-function defaultTheme() {
-  return {
-    background: '#1e1e1e',
-    foreground: '#d4d4d4',
-    cursor: '#d4d4d4',
+// 主题（T5）：默认仅是首帧占位——main 会在 view ready 后单播
+// TERMINAL_VIEW_THEME（四主题 --cc-* 映射，设计 7.2）；之后新建实例
+// 与存量实例一律吃 currentTheme，不再硬编码 dark-only 背景。
+let currentTheme = {
+  background: '#1e1e1e',
+  foreground: '#d4d4d4',
+  cursor: '#d4d4d4',
+}
+
+function applyTheme(theme) {
+  if (!theme || typeof theme !== 'object') return
+  currentTheme = theme
+  for (const instance of instances.values()) {
+    instance.term.options.theme = theme
+  }
+  for (const instance of pendingByRequest.values()) {
+    instance.term.options.theme = theme
   }
 }
 
@@ -57,7 +69,7 @@ function createInstance(requestId) {
     fontFamily: 'Consolas, "Cascadia Mono", monospace',
     fontSize: 13,
     cursorBlink: true,
-    theme: defaultTheme(),
+    theme: currentTheme,
     allowProposedApi: false,
   })
   const fit = new FitAddon.FitAddon()
@@ -210,6 +222,9 @@ function boot() {
   bridge.onActivate(handleActivate)
   bridge.onExit(handleExit)
   bridge.onHostCrashed(handleHostCrashed)
+  // main 单播的载荷是 { channel, theme } 信封——取 theme 字段（applyTheme
+  // 自身还有一层对象校验兜底）
+  if (typeof bridge.onTheme === 'function') bridge.onTheme(payload => applyTheme(payload && payload.theme))
 
   if (typeof ResizeObserver === 'function') {
     const observer = new ResizeObserver(scheduleResize)

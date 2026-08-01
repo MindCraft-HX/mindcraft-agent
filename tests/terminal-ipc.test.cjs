@@ -42,6 +42,7 @@ function createHarness({ role = 'main-workbench', viewId = 'view-1' } = {}) {
     submitBounds: input => { managerCalls.push(['submitBounds', input]); return { applied: true, visible: true } },
     focusView: input => { managerCalls.push(['focusView', input]); return { applied: true } },
     requestNewTerminal: input => { managerCalls.push(['requestNewTerminal', input]); return { status: 'granted', requestId: input.requestId } },
+    setTheme: input => { managerCalls.push(['setTheme', input]); return { applied: true } },
     markReady: id => { managerCalls.push(['markReady', id]); return { status: 'ready' } },
     viewIdForSender: id => (id === 777 ? viewId : null),
     getState: windowId => (windowId === 'win-1' ? { viewId } : null),
@@ -127,6 +128,29 @@ test('控制面：NEW 校验 requestId/workspaceKey；管理器错误映射为 e
   const r = ipcMain.invoke(CORE_CHANNELS.TERMINAL_VIEW_NEW, { sender: CONTROL_SENDER }, { requestId: 'r1', workspaceKey: 'ws-a' })
   assert.equal(r.status, 'error')
   assert.equal(r.code, 'view-absent')
+})
+
+test('控制面：SET_THEME（T5）净化后按 sender 推导 windowId；role/坏主题被拒', () => {
+  const h = createHarness()
+  // 合法主题：未知键被净化丢弃，windowId 由 sender 推导（伪造字段无效）
+  const ok = h.ipcMain.invoke(CORE_CHANNELS.TERMINAL_SET_THEME, { sender: CONTROL_SENDER }, {
+    windowId: 'win-evil',
+    theme: { background: '#141414', foreground: '#e0e0e0', evil: '#123456' },
+  })
+  assert.deepEqual(ok, { applied: true })
+  assert.deepEqual(h.managerCalls.at(-1), ['setTheme', {
+    windowId: 'win-1',
+    theme: { background: '#141414', foreground: '#e0e0e0' },
+  }])
+  // 缺基础色 → error payload（TerminalProtocolError 映射）
+  const bad = h.ipcMain.invoke(CORE_CHANNELS.TERMINAL_SET_THEME, { sender: CONTROL_SENDER }, { theme: { background: '#000' } })
+  assert.equal(bad.status, 'error')
+  assert.equal(bad.code, 'missing-base-colors')
+  // 未注册 role 被拒，不触达 viewManager
+  const denied = createHarness({ role: null })
+  const r = denied.ipcMain.invoke(CORE_CHANNELS.TERMINAL_SET_THEME, { sender: CONTROL_SENDER }, { theme: { background: '#000', foreground: '#fff' } })
+  assert.equal(r.code, 'role')
+  assert.equal(denied.managerCalls.length, 0)
 })
 
 test('数据面：CREATE 需要已注册视图 sender，viewId 由 main 推导', () => {

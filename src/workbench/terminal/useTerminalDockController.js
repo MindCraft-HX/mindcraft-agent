@@ -11,9 +11,11 @@
  *   epoch 立即作废，重试走完整 re-ensure。
  */
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { useClaudeThemeStore, useShortcutStore } from '@mindcraft/agent'
+import { getWorkbench } from '../workbenchInstance.mjs'
 import {
   TERMINAL_DOCK_MODE,
-  clampDockHeight,
+  clampExpandedPref,
   computeDockVisibilityFactors,
   createDockRequestIdFactory,
   decideTerminalEntry,
@@ -21,6 +23,7 @@ import {
   interpretControlResult,
   interpretEnsureResult,
   projectTerminalTabs,
+  xtermThemeFor,
 } from './terminalDockModel.mjs'
 
 const ENSURE_POLL_LIMIT = 30
@@ -36,6 +39,10 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
   const viewState = shallowRef({ terminals: [], activeTerminalId: null })
   const dockError = ref(null) // { code, message }
   const expanded = ref(false)
+  // T5：展开高度偏好（设计 8.1——descriptor 唯一持久化的 dock 字段；
+  // 布局 store 已由 shell boot 完毕，读取是同步的；写入走 dispatch
+  // 自带 300ms debounce + main 侧 schema 复核）
+  const savedExpandedPx = ref(readExpandedPref())
   const adapterSnapshot = shallowRef(adapter.getSnapshot?.() || null)
 
   const nextRequestId = createDockRequestIdFactory()
@@ -53,7 +60,30 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     return (snapshot?.tabs || []).find(tab => tab.id === activeId)?.title || ''
   })
   const terminalTabs = computed(() => projectTerminalTabs(viewState.value))
-  const viewportHeight = computed(() => clampDockHeight(dockHeightFor(expanded.value)))
+  const viewportHeight = computed(() => dockHeightFor(expanded.value, savedExpandedPx.value))
+
+  function readExpandedPref() {
+    try {
+      return clampExpandedPref(getWorkbench()?.store?.snapshot?.()?.layout?.inputDock?.expandedSizePx)
+    } catch {
+      return clampExpandedPref(null)
+    }
+  }
+
+  /** 拖拽改展开高度：运行态即时生效 + bounds 重报；persist 时写布局。 */
+  function applyExpandedHeight(px, { persist = false } = {}) {
+    const clamped = clampExpandedPref(px)
+    savedExpandedPx.value = clamped
+    if (terminalMode.value) scheduleBounds()
+    if (persist) {
+      try {
+        getWorkbench()?.store?.dispatch?.('setInputDockExpandedSize', [clamped])
+      } catch {
+        // 布局 store 降级（memory-only）时静默——偏好不持久不阻断拖拽
+      }
+    }
+    return clamped
+  }
 
   // ---- 控制面提交 ----
   function nextRevision() {
@@ -233,6 +263,36 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     document.addEventListener('visibilitychange', onDocumentVisibility)
   }
 
+  // ---- T5：主题推送（控制面，不绑 epoch——main per-window 缓存并 ----
+  // 在 view ready 时重放，因此设置时机无需等 ensure）
+  const claudeTheme = useClaudeThemeStore()
+  function pushTheme() {
+    if (disposed || typeof api?.terminalSetTheme !== 'function') return
+    api.terminalSetTheme({ theme: xtermThemeFor(claudeTheme.theme) })
+  }
+  watch(() => claudeTheme.theme, pushTheme, { immediate: true })
+
+  // ---- T5：快捷键（设计 7.1，接入全局 shortcut store 唯一监听）----
+  // enabled 门控：surface 隐藏/非工作区路由时不截获（设计 336/339：
+  // hidden/parked surface 不得拦截快捷键）。xterm 原生 view 聚焦时按键
+  // 不进主 renderer——终端输入/Ctrl+C/复制粘贴天然优先（设计 729）。
+  // toggle 类必须挡 event.repeat（长按不反复翻转）。
+  const shortcutStore = useShortcutStore()
+  const shortcutEnabled = () => !disposed && surfaceState?.value?.visible !== false
+  const unregisterToggle = shortcutStore.register?.('terminal.toggle', event => {
+    if (event?.repeat) return
+    if (terminalMode.value) exitTerminalMode()
+    else enterTerminalMode()
+  }, { enabled: shortcutEnabled })
+  const unregisterNew = shortcutStore.register?.('terminal.new', event => {
+    if (event?.repeat) return
+    if (terminalMode.value) {
+      newTerminal().then(verdict => { if (verdict?.ok) focusView() })
+    } else {
+      enterTerminalMode() // 进入语义自带首个终端创建
+    }
+  }, { enabled: shortcutEnabled })
+
   let resizeObserver = null
   watch(viewportRef, el => {
     resizeObserver?.disconnect()
@@ -249,6 +309,8 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     unsubscribeAdapter?.()
     unsubscribeViewState?.()
     unsubscribeViewError?.()
+    unregisterToggle?.()
+    unregisterNew?.()
     resizeObserver?.disconnect()
     if (rafHandle) cancelAnimationFrame(rafHandle)
     if (typeof document !== 'undefined') {
@@ -280,6 +342,7 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     killActiveTerminal,
     newTerminal,
     toggleExpanded,
+    applyExpandedHeight,
     focusView,
     retry,
     submitVisibility,

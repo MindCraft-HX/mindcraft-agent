@@ -208,3 +208,25 @@ test('sendToView / viewIdForSender 按 record 寻址', () => {
   assert.deepEqual(h.viewOf(W).webContents.sent, [['terminal-data', { channel: 'terminal-data', data: 'x' }]])
   assert.equal(h.manager.sendToView('terminal-view-nope', { channel: 'c' }), false)
 })
+
+test('setTheme（T5）：view 缺席/loading 时缓存延迟应用；ready 时立即单播；重建后 markReady 重放', () => {
+  const h = createHarness()
+  const theme = { background: '#141414', foreground: '#e0e0e0' }
+  // view 缺席：缓存，标记 deferred
+  assert.deepEqual(h.manager.setTheme({ windowId: W, theme }), { applied: true, deferred: 'view-absent' })
+  // loading：缓存但不发送
+  h.manager.ensureView({ windowId: W, window: h.win })
+  assert.deepEqual(h.manager.setTheme({ windowId: W, theme }), { applied: true, deferred: 'view-loading' })
+  assert.equal(h.viewOf(W).webContents.sent.length, 0)
+  // markReady 重放缓存主题（设计：主题不绑 viewEpoch，跨重建存活）
+  h.manager.markReady(h.viewOf(W).webContents.id)
+  assert.deepEqual(h.viewOf(W).webContents.sent, [
+    ['terminal-view-theme', { channel: 'terminal-view-theme', theme }],
+  ])
+  // ready 后立即单播
+  const dark = { background: '#000000', foreground: '#ffffff' }
+  assert.deepEqual(h.manager.setTheme({ windowId: W, theme: dark }), { applied: true })
+  assert.deepEqual(h.viewOf(W).webContents.sent.at(-1), ['terminal-view-theme', { channel: 'terminal-view-theme', theme: dark }])
+  // 坏载荷不缓存不发送
+  assert.deepEqual(h.manager.setTheme({ windowId: W, theme: null }), { applied: false, reason: 'bad-theme' })
+})

@@ -29,6 +29,7 @@ import {
   hideItem,
   mergeSecondaryGroup,
   resizeGroups,
+  setInputDockExpandedSize,
 } from './layoutModel.mjs'
 
 const DEFAULT_DEBOUNCE_MS = 300
@@ -40,6 +41,7 @@ const OPS = {
   hide: (layout, [itemId]) => hideItem(layout, itemId),
   mergeSecondary: layout => mergeSecondaryGroup(layout),
   resize: (layout, [primarySize]) => resizeGroups(layout, primarySize),
+  setInputDockExpandedSize: (layout, [px]) => setInputDockExpandedSize(layout, px),
 }
 
 function sameLayout(a, b) {

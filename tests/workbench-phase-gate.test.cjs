@@ -785,3 +785,58 @@ test('T4: input dock Teleport wiring + control-plane-only lock + panel anchor/v-
     assert.match(panel, /v-show="dockMode !== 'terminal'"/, `${file} composer must v-show (not v-if) against terminal mode`)
   }
 })
+
+test('T5: shortcuts via store + 4-theme xterm map + drag-resize persistence + theme control plane', () => {
+  // ① 快捷键接入全局 shortcut store（设计 7.1：不各自监听键盘）；toggle/new
+  // 带 event.repeat 守卫 + enabled 门控（surface 隐藏不截获）；store 把原始
+  // event 传给 handler（repeat 守卫的数据来源）
+  const shortcuts = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'settings', 'defaultShortcuts.js'), 'utf8')
+  assert.match(shortcuts, /'terminal\.toggle': \{[^}]*keys: 'Ctrl\+`'/s)
+  assert.match(shortcuts, /'terminal\.new': \{[^}]*keys: 'Ctrl\+Shift\+`'/s)
+  assert.match(shortcuts, /terminal: '终端'/)
+  const controller = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'useTerminalDockController.js'), 'utf8')
+  assert.match(controller, /shortcutStore\.register\?\.\('terminal\.toggle', event => \{\s*if \(event\?\.repeat\) return/)
+  assert.match(controller, /shortcutStore\.register\?\.\('terminal\.new', event => \{\s*if \(event\?\.repeat\) return/)
+  assert.match(controller, /shortcutEnabled/)
+  assert.match(controller, /unregisterToggle\?\.\(\)/)
+  assert.match(controller, /unregisterNew\?\.\(\)/)
+  const shortcutStore = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'stores', 'useShortcutStore.js'), 'utf8')
+  assert.match(shortcutStore, /bestEntry\.handler\(event\)/)
+  // ② 主题是控制面：controller 用 terminalSetTheme，仍无数据面；
+  // 渲染器四主题键 ⊆ main sanitize allowlist（否则键被静默丢弃）
+  assert.ok(controller.includes('api.terminalSetTheme') || controller.includes('api?.terminalSetTheme'))
+  assert.doesNotMatch(controller, /terminalWrite|terminalData|terminalAttach|terminalBridge/)
+  assert.match(controller, /xtermThemeFor\(claudeTheme\.theme\)/)
+  const themeSrc = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalTheme.js'), 'utf8')
+  const allowed = new Set([...themeSrc.matchAll(/'(\w+)'/g)].map(m => m[1]))
+  const dockModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'terminalDockModel.mjs'), 'utf8')
+  const themeKeys = new Set([...dockModel.matchAll(/\b(\w+): '#[0-9a-fA-F]/g)].map(m => m[1]))
+  for (const key of themeKeys) {
+    assert.ok(allowed.has(key), `xterm theme key "${key}" must be inside terminalTheme ALLOWED_KEYS`)
+  }
+  // ③ expandedSizePx 持久化链路（设计 8.1）：op + OPS 注册 + controller
+  // dispatch；拖拽手柄存在且 pointerup 持久化
+  const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
+  assert.match(layoutModel, /export function setInputDockExpandedSize/)
+  const store = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchStore.mjs'), 'utf8')
+  assert.match(store, /setInputDockExpandedSize: \(layout, \[px\]\)/)
+  assert.match(controller, /dispatch\?\.\('setInputDockExpandedSize', \[clamped\]\)/)
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'TerminalDockChrome.vue'), 'utf8')
+  assert.match(chrome, /class="terminal-dock-resize"/)
+  assert.match(chrome, /@pointerdown="onResizeStart"/)
+  assert.match(chrome, /applyExpandedHeight\(startHeight \+ \(startY - e\.clientY\), \{ persist: true \}\)/)
+  // ④ main 侧：viewManager per-window 缓存 + ready 重放；preload/view 接线
+  const viewManager = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalViewManager.js'), 'utf8')
+  assert.match(viewManager, /function setTheme\(\{ windowId, theme \}\)/)
+  assert.match(viewManager, /themes\.get\(record\.windowId\)/)
+  const preload = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8')
+  assert.match(preload, /terminalSetTheme: \(payload\) => ipcRenderer\.invoke\(CORE_CHANNELS\.TERMINAL_SET_THEME, payload\)/)
+  const viewRenderer = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'terminal.js'), 'utf8')
+  assert.match(viewRenderer, /bridge\.onTheme\(payload => applyTheme\(payload && payload\.theme\)\)/)
+  // ⑤ 多 tab 语义落点（设计 7.2）：broker 标题编号去重 + 上限截断；Chrome
+  // tab strip 渲染 terminalTabs 投影（机制在 T4 已接线，T5 锁定存在性）
+  const broker = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalBroker.js'), 'utf8')
+  assert.match(broker, /function titleWithNumbering\(descriptor, shellLabel\)/)
+  assert.match(broker, /`\$\{base\} \(\$\{n\}\)`/)
+  assert.match(chrome, /v-for="tab in dock\.terminalTabs\.value"/)
+})

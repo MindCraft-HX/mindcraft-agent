@@ -1032,6 +1032,7 @@
 		"expand": "Expand terminal",
 		"restore": "Restore terminal height",
 		"closeTerminal": "Back to chat input",
+		"resize": "Drag to resize terminal",
 		"retry": "Retry",
 		"loading": "Loading terminal…",
 		"preparing": "Preparing terminal…",

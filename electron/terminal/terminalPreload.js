@@ -44,6 +44,10 @@ const CORE_CHANNELS = Object.freeze({
   TERMINAL_DATA: 'terminal-data',
   TERMINAL_EXIT: 'terminal-exit',
   TERMINAL_HOST_CRASHED: 'terminal-host-crashed',
+  // 主题面（T5）：TERMINAL_SET_THEME 是主 renderer 控制面 invoke，
+  // 本页只收 main 单播的 TERMINAL_VIEW_THEME
+  TERMINAL_SET_THEME: 'terminal-set-theme',
+  TERMINAL_VIEW_THEME: 'terminal-view-theme',
 })
 
 function subscribe(channel, callback) {
@@ -69,4 +73,5 @@ contextBridge.exposeInMainWorld('terminalBridge', {
   onData: callback => subscribe(CORE_CHANNELS.TERMINAL_DATA, callback),
   onExit: callback => subscribe(CORE_CHANNELS.TERMINAL_EXIT, callback),
   onHostCrashed: callback => subscribe(CORE_CHANNELS.TERMINAL_HOST_CRASHED, callback),
+  onTheme: callback => subscribe(CORE_CHANNELS.TERMINAL_VIEW_THEME, callback),
 })

@@ -17,6 +17,7 @@
 const { CORE_CHANNELS } = require('../../packages/agent/shared/ipcChannels')
 const { TerminalProtocolError } = require('./terminalHostProtocol')
 const { validateRequestId, validateWorkspaceKey } = require('./terminalValidation')
+const { sanitizeTerminalTheme } = require('./terminalTheme')
 
 function windowIdFor(sender) {
   return `win-${sender.id}`
@@ -145,6 +146,21 @@ function registerTerminalIpc({ ipcMain, broker, viewManager, roles, controlRoles
       assertControlSender(event.sender)
       const viewId = viewIdForWindow(windowIdFor(event.sender))
       return broker.killActive({ viewId })
+    } catch (err) {
+      return toErrorPayload(err)
+    }
+  })
+
+  // T5：主题不绑 viewEpoch——per-window 缓存跨 view 重建存活（viewManager
+  // 在 markReady 重放），renderer 无需等 ready 即可设置
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_SET_THEME, (event, payload = {}) => {
+    try {
+      assertControlSender(event.sender)
+      const sanitized = sanitizeTerminalTheme(payload.theme)
+      if (!sanitized.ok) {
+        throw new TerminalProtocolError(sanitized.reason, 'invalid terminal theme payload')
+      }
+      return viewManager.setTheme({ windowId: windowIdFor(event.sender), theme: sanitized.theme })
     } catch (err) {
       return toErrorPayload(err)
     }
