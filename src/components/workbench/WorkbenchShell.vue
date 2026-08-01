@@ -166,11 +166,13 @@ onMounted(async () => {
     ElMessage.warning(i18n.global.t('workbench.itemsLimit'))
   })
   refreshAdapterSubscriptions()
+  document.addEventListener('keydown', onShellGlobalKeydown, true)
 })
 
 watch(() => props.visible, () => advanceHostPlan())
 
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onShellGlobalKeydown, true)
   if (unsubscribe) unsubscribe()
   unsubscribe = null
   if (resizeObserver) resizeObserver.disconnect()
@@ -352,22 +354,6 @@ function onMoveTab(tab, targetGroupId) {
 // 到 primary
 function onShellKeydown(event) {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return
-  // 边界18：Ctrl+←/→ 显式切换模块（strip 顺序循环，跨栏迁移焦点 group）。
-  // 用户定稿：模块内部 tab（Ctrl+Tab）与模块切换分离——两分页 tab 布局
-  // 不一致，无缝跨界体感怪；显式方向键语义清晰（方向即 strip 方向）。
-  // 可编辑元素让路：input/textarea/contenteditable（含 xterm 的 helper
-  // textarea）里 Ctrl+←/→ 是按词跳光标/终端转义序列，不得抢
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-    const target = event.target
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
-    event.preventDefault()
-    cycleWorkbenchItemCommand({
-      store,
-      layout: snapshot.value.layout,
-      direction: event.key === 'ArrowLeft' ? -1 : 1,
-    })
-    return
-  }
   if (event.shiftKey) return
   if (event.key !== 'w' && event.key !== 'W') return
   // 长按自动重复不得连关多个 tab——Ctrl+W 每次击键只关一个（评审 R7）
@@ -378,6 +364,32 @@ function onShellKeydown(event) {
     store,
     adapter: registry.resolveAdapter(AGENT_ITEM_ID),
     parkedGroupId: narrowParked.value ? SECONDARY_GROUP_ID : null,
+  })
+}
+
+// 边界18/18b：Ctrl+←/→ 显式切换模块（strip 顺序循环，跨栏迁移焦点 group）。
+// 必须挂在 document 捕获阶段，不能挂 shell div——①焦点在 body（点了不可
+// 聚焦区域）时 keydown 不经过 shell；②capture 才能抢在 xterm 处理前。
+// 文本编辑让路：普通 input/textarea/contenteditable 里 Ctrl+←/→ 是按词跳
+// 光标/选择，不抢；xterm helper textarea 例外——agent TUI 基本不用按词跳
+// （readline 有 Alt+B/F），模块切换优先级更高。Ctrl+Shift+←/→ 保留给
+// 按词选择，壳不处理。壳隐藏（切去设置等路由）时不响应。
+function onShellGlobalKeydown(event) {
+  if (!props.visible) return
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  const target = event.target
+  if (target) {
+    const isXtermHelper = Boolean(target.classList?.contains?.('xterm-helper-textarea'))
+    if (!isXtermHelper
+      && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+  }
+  event.preventDefault()
+  event.stopPropagation()
+  cycleWorkbenchItemCommand({
+    store,
+    layout: snapshot.value.layout,
+    direction: event.key === 'ArrowLeft' ? -1 : 1,
   })
 }
 
