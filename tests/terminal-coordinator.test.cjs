@@ -44,6 +44,21 @@ test('factor 全 true 才可见；任一 false 即隐藏', () => {
   assert.deepEqual(adapter.calls, [['setVisible', true], ['setVisible', false]])
 })
 
+test('A3-2 空 factors 不得可见（vacuously-true 已堵）', () => {
+  const { coordinator, adapter } = createHarness()
+  // 空 factors：every() 对空集 vacuous true 曾让 bounds-only 提交把 view
+  // 转可见——现在必须有至少一个因子且全 true 才可见
+  const r = coordinator.submitDesiredState({
+    surfaceId: 's1', viewEpoch: 1, visibilityRevision: 1, factors: {}, bounds: { x: 0, y: 0, width: 800, height: 300 },
+  })
+  assert.deepEqual(r, { applied: true, visible: false })
+  assert.deepEqual(adapter.calls, [['setBounds', { x: 0, y: 0, width: 800, height: 300 }]])
+  // 全 false / 混合 false 也保持隐藏
+  const r2 = coordinator.submitDesiredState({ surfaceId: 's1', viewEpoch: 1, visibilityRevision: 2, factors: { a: false, b: true } })
+  assert.equal(r2.visible, false)
+  assert.deepEqual(adapter.calls, [['setBounds', { x: 0, y: 0, width: 800, height: 300 }]])
+})
+
 test('可见性未变化时不重复调用 setVisible', () => {
   const { coordinator, adapter } = createHarness()
   coordinator.submitDesiredState({ surfaceId: 's1', viewEpoch: 1, visibilityRevision: 1, factors: { a: true } })

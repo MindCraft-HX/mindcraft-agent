@@ -207,6 +207,8 @@ export function createWorkbenchStore({
     hide(itemId) { return dispatch('hide', [itemId]) },
     mergeSecondary() { return dispatch('mergeSecondary', []) },
     resize(primarySize) { return dispatch('resize', [primarySize]) },
+    /** T5e：input dock 展开高度偏好持久化（设计 8.1）——typed op 公共入口。 */
+    setInputDockExpandedSize(px) { return dispatch('setInputDockExpandedSize', [px]) },
 
     /** 立即写盘（应用退出/窗口关闭前调用）；无脏数据或不可持久化时直接返回。 */
     flush,

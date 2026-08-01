@@ -140,17 +140,21 @@ test('loading 期间 submitVisibility 不置 ready 状态、viewReady factor 强
   assert.equal(h.viewOf(W).visible, false)
 })
 
-test('requestNewTerminal：loading 时 keep-last 排队，ready 后兑现最后一次', () => {
+test('requestNewTerminal（A2-4）：loading 时逐个排队，ready 后全部兑现不覆盖', () => {
   const h = createHarness()
   h.manager.ensureView({ windowId: W, window: h.win })
   assert.equal(h.manager.requestNewTerminal({ windowId: W, requestId: 'r1', workspaceKey: 'ws-a' }).status, 'queued')
   assert.equal(h.manager.requestNewTerminal({ windowId: W, requestId: 'r2', workspaceKey: 'ws-a' }).status, 'queued')
   assert.equal(h.grants.length, 0)
   h.manager.markReady(h.viewOf(W).webContents.id)
-  assert.deepEqual(h.grants, [{ viewId: 'terminal-view-win-1', requestId: 'r2', workspaceKey: 'ws-a' }])
+  // 两个请求都拿到 grant（此前 keep-last 覆盖，r1 静默丢弃）
+  assert.deepEqual(h.grants, [
+    { viewId: 'terminal-view-win-1', requestId: 'r1', workspaceKey: 'ws-a' },
+    { viewId: 'terminal-view-win-1', requestId: 'r2', workspaceKey: 'ws-a' },
+  ])
   // ready 后直接签发
   assert.equal(h.manager.requestNewTerminal({ windowId: W, requestId: 'r3', workspaceKey: 'ws-b' }).status, 'granted')
-  assert.equal(h.grants.length, 2)
+  assert.equal(h.grants.length, 3)
 })
 
 test('view 不存在时 requestNewTerminal 抛 view-absent', () => {

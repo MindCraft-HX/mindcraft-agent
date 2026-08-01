@@ -85,6 +85,37 @@ test('shutdown：ack 路径返回 ack；未运行返回 not-running', async () =
   assert.equal(await pending, 'ack')
 })
 
+test('A2-3 shutdown 后 isAlive=false，后续 send 以新进程重新 fork', async () => {
+  const h = createHarness()
+  h.supervisor.send({ type: 'noop' })
+  const child = h.children[0]
+  const pending = h.supervisor.shutdown({ graceMs: 500 })
+  child.emit('message', { type: 'shutdownAck' })
+  assert.equal(await pending, 'ack')
+  // 关闭完成后不再持有 stale child
+  assert.equal(h.supervisor.isAlive(), false)
+  // 后续 send 不 postMessage 到已死进程，而是新 fork 一个（generation+1）
+  h.supervisor.send({ type: 'noop' })
+  assert.equal(h.children.length, 2)
+  assert.equal(h.supervisor.describe().generation, 2)
+})
+
+test('A2-2 优雅退出（shutdown 发起）不触发 onCrash', async () => {
+  const h = createHarness()
+  h.supervisor.send({ type: 'noop' })
+  const child = h.children[0]
+  const pending = h.supervisor.shutdown({ graceMs: 500 })
+  child.emit('message', { type: 'shutdownAck' })
+  assert.equal(await pending, 'ack')
+  child.emit('exit', 0) // 关闭后宿主进程退出——不是 crash
+  assert.deepEqual(h.crashes, [])
+  // 未发起 shutdown 的意外退出仍是 crash（回归护栏）
+  const h2 = createHarness()
+  h2.supervisor.send({ type: 'noop' })
+  h2.children[0].emit('exit', 1)
+  assert.deepEqual(h2.crashes, [{ code: 1 }])
+})
+
 test('shutdown：超时强杀返回 killed；宿主先 exit 返回 exited', async () => {
   const h = createHarness()
   h.supervisor.send({ type: 'noop' })

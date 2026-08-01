@@ -814,13 +814,14 @@ test('T5: shortcuts via store + 4-theme xterm map + drag-resize persistence + th
   for (const key of themeKeys) {
     assert.ok(allowed.has(key), `xterm theme key "${key}" must be inside terminalTheme ALLOWED_KEYS`)
   }
-  // ③ expandedSizePx 持久化链路（设计 8.1）：op + OPS 注册 + controller
-  // dispatch；拖拽手柄存在且 pointerup 持久化
+  // ③ expandedSizePx 持久化链路（设计 8.1）：op + OPS 注册 + store typed
+  // 公共入口 + controller 调用；拖拽手柄存在且 pointerup 持久化
   const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
   assert.match(layoutModel, /export function setInputDockExpandedSize/)
   const store = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchStore.mjs'), 'utf8')
   assert.match(store, /setInputDockExpandedSize: \(layout, \[px\]\)/)
-  assert.match(controller, /dispatch\?\.\('setInputDockExpandedSize', \[clamped\]\)/)
+  assert.match(store, /setInputDockExpandedSize\(px\) \{ return dispatch\('setInputDockExpandedSize', \[px\]\) \}/)
+  assert.match(controller, /store\?\.setInputDockExpandedSize\?\.\(clamped\)/)
   const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'TerminalDockChrome.vue'), 'utf8')
   assert.match(chrome, /class="terminal-dock-resize"/)
   assert.match(chrome, /@pointerdown="onResizeStart"/)

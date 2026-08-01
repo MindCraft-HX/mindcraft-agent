@@ -292,6 +292,12 @@ function createTerminalBroker({
     if (!grant || grant.viewId !== viewId || grant.requestId !== requestId || grant.expiresAt <= now()) {
       fail('grant-invalid', 'cwdToken is invalid, expired, or bound to another view/request')
     }
+    // A1-1：签发时检查过限额，但签发与真正 spawn 之间可能消耗大量 grant
+    // （grant 囤积：每签发一个 token 若之前 live count 为 0，就能绕开 8/16
+    // 上限拿到 32 个 token）。此处对真正的 PTY 创建再复核一次限额，超限
+    // 拒绝且不消费 token（token 自然过期，无法囤积 spawn）。
+    if (liveTerminalCountForWindow(view.ownerHostWindowId) >= perWindowLimit) fail('limit', 'per-window terminal limit')
+    if (liveTerminalCount() >= globalLimit) fail('limit', 'global terminal limit')
     // 一次性 token：先消费再校验其余字段，失败也不可重放
     grantsByToken.delete(grant.token)
     grantTokensByRequest.delete(`${grant.viewId}::${grant.requestId}`)

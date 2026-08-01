@@ -209,6 +209,28 @@ test('exit：单播 EXIT、移除 descriptor、active 回退到最近一个', ()
   assert.equal(state.activeTerminalId, t1)
 })
 
+test('A1-1 grant 囤积：spawn 时复核限额，绕过签发检查的堆积 token 被拒', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  // 签发 9 个 token：期间 live count=0，签发检查全部通过（可囤积）
+  const tokens = []
+  for (let i = 0; i < LIMITS.MAX_TERMINALS_PER_WINDOW + 1; i += 1) {
+    tokens.push(grant(h, { requestId: `r-${i}` }))
+  }
+  assert.equal(tokens.length, LIMITS.MAX_TERMINALS_PER_WINDOW + 1)
+  // 消费前 8 个 → 每窗口 8 满
+  for (let i = 0; i < LIMITS.MAX_TERMINALS_PER_WINDOW; i += 1) {
+    const { terminalId } = h.broker.handleViewCreate({ viewId: 'view-1', requestId: `r-${i}`, cwdToken: tokens[i], cols: 80, rows: 24 })
+    assert.ok(terminalId)
+  }
+  assert.equal(h.broker.getViewState('view-1').terminals.length, LIMITS.MAX_TERMINALS_PER_WINDOW)
+  // 第 9 个 token 真正 spawn 时复核限额 → 拒绝（不消费 token）
+  assert.equal(codeOf(() => h.broker.handleViewCreate({
+    viewId: 'view-1', requestId: 'r-8', cwdToken: tokens[8], cols: 80, rows: 24,
+  })), 'limit')
+  assert.equal(h.hostCommands.filter(c => c.type === 'create').length, LIMITS.MAX_TERMINALS_PER_WINDOW)
+})
+
 test('每窗口 8 / 全局 16 上限', () => {
   const h = createHarness({ workspaces: WORKSPACES })
   setupView(h)

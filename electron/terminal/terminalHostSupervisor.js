@@ -30,6 +30,9 @@ function createTerminalHostSupervisor({
   let child = null
   let generation = 0
   let ackResolve = null
+  // A2-2：shutdown() 发起后 exit 事件属于优雅退出，不再上报 onCrash
+  //（此前无条件 onCrash → 应用退出时 broker 把全部终端误标 crashed）。
+  let exiting = false
 
   function settleAck(status) {
     if (!ackResolve) return
@@ -54,6 +57,9 @@ function createTerminalHostSupervisor({
       throw err
     }
     child = started
+    // 新宿主存活：此后的 exit 是新的崩溃，恢复上报（防御：shutdown 后
+    // 若上层又复用终端，崩溃语义要恢复）
+    exiting = false
     if (child.stderr && typeof child.stderr.on === 'function') {
       // 宿主 stderr 只进日志（不含终端输入/输出数据面）
       child.stderr.on('data', chunk => {
@@ -76,6 +82,9 @@ function createTerminalHostSupervisor({
       child = null
       settleAck('exited')
       logger({ kind: 'terminal-host-exit', code })
+      // A2-2：exiting=true 表示这是我们发起的关闭（shutdown/kill），exit 是
+      // 预期结果，不是 crash——不得触发 broker.hostCrashed 误标全部终端。
+      if (exiting) return
       try {
         onCrash({ code })
       } catch {
@@ -99,6 +108,7 @@ function createTerminalHostSupervisor({
   function shutdown({ graceMs = shutdownGraceMs } = {}) {
     if (!child) return Promise.resolve('not-running')
     const target = child
+    exiting = true // 发起关闭：后续 exit 不再上报 crash（A2-2）
     return new Promise(resolve => {
       let settled = false
       const finish = status => {
@@ -106,6 +116,10 @@ function createTerminalHostSupervisor({
         settled = true
         clearTimeout(timer)
         ackResolve = null
+        // A2-3：关闭完成（ack/killed/exited）后不再持有 stale child——
+        // isAlive() 必须为 false，后续 send 不得 postMessage 到已死进程
+        // （ensureStarted 会以新 generation 重新 fork）。
+        child = null
         if (status === 'killed') {
           try {
             target.kill()

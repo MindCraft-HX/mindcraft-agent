@@ -198,6 +198,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   pluginDeleteData: (pluginId, key) => ipcRenderer.invoke(CORE_CHANNELS.PLUGIN_DELETE_DATA, pluginId, key),
   pluginReadAsset: (pluginId, relativePath) => ipcRenderer.invoke(CORE_CHANNELS.PLUGIN_READ_ASSET, pluginId, relativePath),
   pluginReadEntry: (pluginId) => ipcRenderer.invoke(CORE_CHANNELS.PLUGIN_READ_ENTRY, pluginId),
+  onPluginRegistryChanged: (callback) => {
+    const handler = (_event, plugins) => callback(plugins)
+    ipcRenderer.on(CORE_CHANNELS.PLUGIN_REGISTRY_CHANGED, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.PLUGIN_REGISTRY_CHANGED, handler)
+  },
   // ── Phase 4 终端控制面（设计 6.3：数据面不经过本进程，只有轻量投影）──
   terminalEnsureView: () => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_ENSURE),
   terminalSetVisibility: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_VISIBILITY, payload),

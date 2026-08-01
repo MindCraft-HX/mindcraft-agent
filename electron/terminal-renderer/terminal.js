@@ -25,6 +25,10 @@ const pendingByRequest = new Map()
 /** Map<terminalId, Array<{seq, data}>> 早到 data 缓冲 */
 const earlyData = new Map()
 const EARLY_DATA_CAP = 256
+// E5：早到缓冲的内存上限——256 块 + 256KB 双阈值，超限丢弃最旧（不按块数
+// 无限膨胀，也不为已废弃 terminalId 无限留存）
+const EARLY_DATA_BYTES = 256 * 1024
+let earlyDataBytes = 0
 
 let activeId = null
 
@@ -141,9 +145,12 @@ async function handleCreateGrant(payload) {
   }
   pendingByRequest.delete(payload.requestId)
   if (!response || response.status !== 'creating' || typeof response.terminalId !== 'string') {
+    // A3-1：创建失败不得留下永久孤儿 pane（带 is-active 且永不进 instances）
     instance.term.write(`\r\n[终端创建失败: ${response && response.code || 'unknown'}]\r\n`)
     instance.exited = true
     instance.el.classList.add('is-active')
+    const el = instance.el
+    setTimeout(() => el.remove(), 4000)
     return
   }
   const terminalId = response.terminalId
@@ -161,9 +168,14 @@ async function handleCreateGrant(payload) {
   const early = earlyData.get(terminalId)
   if (early) {
     earlyData.delete(terminalId)
+    for (const chunk of early) earlyDataBytes -= chunk.data.length
+    if (earlyDataBytes < 0) earlyDataBytes = 0
+    // A3-3：回放与正常收流同语义——跳过 stale seq、计入最近输出缓冲
     for (const chunk of early) {
-      instance.term.write(chunk.data)
+      if (typeof chunk.seq === 'number' && chunk.seq <= instance.lastSeq) continue
       instance.lastSeq = chunk.seq
+      recordOutput(chunk.data)
+      instance.term.write(chunk.data)
     }
   }
 
@@ -179,8 +191,10 @@ function handleData(payload) {
       queue = []
       earlyData.set(payload.terminalId, queue)
     }
-    if (queue.length < EARLY_DATA_CAP) {
+    // E5：块数 + 字节双阈值，满则丢弃新块（防止单个 terminalId 的内存失控）
+    if (queue.length < EARLY_DATA_CAP && earlyDataBytes + payload.data.length <= EARLY_DATA_BYTES) {
       queue.push({ seq: payload.seq, data: payload.data })
+      earlyDataBytes += payload.data.length
     }
     return
   }

@@ -15,7 +15,7 @@
  */
 
 const { CORE_CHANNELS } = require('../../packages/agent/shared/ipcChannels')
-const { TerminalProtocolError } = require('./terminalHostProtocol')
+const { LIMITS, TerminalProtocolError } = require('./terminalHostProtocol')
 
 function createTerminalViewManager({
   createView,
@@ -144,7 +144,7 @@ function createTerminalViewManager({
       viewEpoch,
       state: 'loading',
       readyTimer: null,
-      pendingCreate: null,
+      pendingCreates: [],
       lastFactors: null,
     }
     records.set(windowId, record)
@@ -233,10 +233,11 @@ function createTerminalViewManager({
     const theme = themes.get(record.windowId)
     if (theme) sendToView(record.viewId, { channel: CORE_CHANNELS.TERMINAL_VIEW_THEME, theme })
 
-    // 视图加载期间到达的新建请求（keep-last）此时兑现
-    if (record.pendingCreate) {
-      const { requestId, workspaceKey } = record.pendingCreate
-      record.pendingCreate = null
+    // 视图加载期间到达的新建请求（排队队列）此时逐个兑现——每个请求都拿
+    // 到 grant 或错误，不因 keep-last 覆盖而静默丢弃（A2-4）
+    const pending = record.pendingCreates || []
+    record.pendingCreates = []
+    for (const { requestId, workspaceKey } of pending) {
       try {
         broker.requestCreateGrant({ viewId: record.viewId, requestId, workspaceKey })
       } catch (err) {
@@ -256,7 +257,8 @@ function createTerminalViewManager({
     if (!factors || typeof factors !== 'object' || Array.isArray(factors)) {
       return { applied: false, reason: 'bad-factors' }
     }
-    record.lastFactors = { ...factors }
+    // A2-1：coordinator 接受前不得写入 lastFactors——被拒绝的提交（stale
+    // epoch/revision、坏载荷）不得污染后续 submitBounds 的因子基线。
     const result = coordinator.submitDesiredState({
       surfaceId: record.viewId,
       viewEpoch: record.viewEpoch,
@@ -264,8 +266,11 @@ function createTerminalViewManager({
       factors: { ...factors, viewReady: record.state !== 'loading' },
       bounds: undefined,
     })
-    if (result.applied && record.state !== 'loading') {
-      record.state = result.visible ? 'visible' : 'ready-hidden'
+    if (result.applied) {
+      record.lastFactors = { ...factors }
+      if (record.state !== 'loading') {
+        record.state = result.visible ? 'visible' : 'ready-hidden'
+      }
     }
     flushPendingFocus(record, result)
     return result
@@ -311,13 +316,17 @@ function createTerminalViewManager({
     coordinator.focusSurface({ surfaceId: record.viewId, viewEpoch: record.viewEpoch })
   }
 
-  /** 控制面“新建终端”：视图未 ready 时 keep-last 排队，ready 后立即签发 grant。 */
+  /** 控制面“新建终端”：视图未 ready 时排队，ready 后逐个签发 grant（A2-4）。 */
   function requestNewTerminal({ windowId, requestId, workspaceKey }) {
     const record = records.get(windowId)
     if (!record) throw new TerminalProtocolError('view-absent', 'ensure the terminal view before creating terminals')
     if (record.state === 'loading') {
-      record.pendingCreate = { requestId, workspaceKey }
-      return { status: 'queued' }
+      // 上限防滥用：排队数超过窗口限额即拒绝新请求（不覆盖、不静默丢弃）
+      if (record.pendingCreates.length >= LIMITS.MAX_TERMINALS_PER_WINDOW) {
+        return { status: 'error', code: 'limit', message: 'too many queued terminal creates' }
+      }
+      record.pendingCreates.push({ requestId, workspaceKey })
+      return { status: 'queued', requestId }
     }
     broker.requestCreateGrant({ viewId: record.viewId, requestId, workspaceKey })
     return { status: 'granted', requestId }
@@ -364,6 +373,9 @@ function createTerminalViewManager({
     const record = records.get(windowId)
     if (!record) return { status: 'noop' }
     teardownRecord(record, { reason: 'window-destroyed' })
+    // 清理跨窗口持久 Map——窗口销毁后不再保留 epoch/主题（review: leak）
+    epochs.delete(windowId)
+    themes.delete(windowId)
     return { status: 'destroyed' }
   }
 

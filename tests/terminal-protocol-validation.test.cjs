@@ -55,7 +55,9 @@ test('validateHostCommand: cols/rows 边界与 data 上限', () => {
   assert.equal(codeOf(() => validateHostCommand({
     ...BASE, type: 'write', terminalId: 't', data: 'x'.repeat(LIMITS.MAX_WRITE_CHARS + 1),
   })), 'schema')
-  assert.equal(codeOf(() => validateHostCommand({ ...BASE, type: 'write', terminalId: 't', data: 'a\0b' })), 'schema')
+  // A1-6：终端输入/输出可能合法携带 NUL（粘贴/二进制输出）——只卡类型与
+  // 长度，不因单个字节丢弃整块数据
+  assert.equal(validateHostCommand({ ...BASE, type: 'write', terminalId: 't', data: 'a\0b' }).data, 'a\0b')
 })
 
 test('validateHostCommand: create 必须有合法 shellCandidates', () => {
@@ -73,6 +75,8 @@ test('validateHostEvent: seq/exitCode/data 校验', () => {
   assert.equal(codeOf(() => validateHostEvent({
     ...BASE, type: 'data', terminalId: 't', seq: 1, data: 'x'.repeat(LIMITS.MAX_DATA_CHARS + 1),
   })), 'schema')
+  // A1-6：data 事件携带 NUL（二进制输出）不被整块丢弃，长度校验仍生效
+  assert.equal(validateHostEvent({ ...BASE, type: 'data', terminalId: 't', seq: 1, data: 'a\0b\x1b' }).data, 'a\0b\x1b')
   const exit = validateHostEvent({ ...BASE, type: 'exit', terminalId: 't', exitCode: null, signal: '' })
   assert.equal(exit.exitCode, null)
   const spawned = validateHostEvent({ ...BASE, type: 'spawned', terminalId: 't', shell: 'powershell.exe', label: 'PowerShell', pid: 12 })

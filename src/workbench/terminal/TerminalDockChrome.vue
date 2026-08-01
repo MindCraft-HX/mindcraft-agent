@@ -98,7 +98,10 @@ const props = defineProps({
 const viewportRef = ref(null)
 const dock = useTerminalDockController({
   adapter: props.adapter,
-  surfaceState: props.surfaceState,
+  // T5e（W3）：模板绑定会解包 computed，setup 期捕获到的 plain object 会
+  // 冻结在初始值——传 getter 让 controller 每次读取当前渲染值（可见性
+  // 因子/快捷键门控/visibility watcher 全部拿到最新 surfaceState）。
+  surfaceState: () => props.surfaceState,
   viewportRef,
 })
 

@@ -45,6 +45,20 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
   const savedExpandedPx = ref(readExpandedPref())
   const adapterSnapshot = shallowRef(adapter.getSnapshot?.() || null)
 
+  // T5e（W3）：surfaceState 可能是 Vue 模板已解包的 plain object、程序化
+  // 传入的 computed/ref、或 getter 函数（TerminalDockChrome 传
+  // () => props.surfaceState 以读到每次渲染的当前值）。统一读成 plain
+  // object；读取发生在调用时，保证 watcher/提交拿到最新可见性。
+  function readSurfaceState() {
+    const raw = typeof surfaceState === 'function'
+      ? surfaceState()
+      : (surfaceState?.value ?? surfaceState)
+    return raw && typeof raw === 'object' ? raw : {}
+  }
+  function surfaceVisible() {
+    return readSurfaceState().visible !== false
+  }
+
   const nextRequestId = createDockRequestIdFactory()
   let disposed = false
   let rafHandle = 0
@@ -59,7 +73,10 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
 
   function readExpandedPref() {
     try {
-      return clampExpandedPref(getWorkbench()?.store?.snapshot?.()?.layout?.inputDock?.expandedSizePx)
+      // T5e（W2）：store 公共 API 是 getSnapshot + typed op，不用不存在的
+      // dispatch/snapshot 别名（此前 optional-chain 到 undefined，持久化
+      // 一直是 dead code）。
+      return clampExpandedPref(getWorkbench()?.store?.getSnapshot?.()?.layout?.inputDock?.expandedSizePx)
     } catch {
       return clampExpandedPref(null)
     }
@@ -72,7 +89,7 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     if (terminalMode.value) scheduleBounds()
     if (persist) {
       try {
-        getWorkbench()?.store?.dispatch?.('setInputDockExpandedSize', [clamped])
+        getWorkbench()?.store?.setInputDockExpandedSize?.(clamped)
       } catch {
         // 布局 store 降级（memory-only）时静默——偏好不持久不阻断拖拽
       }
@@ -92,7 +109,7 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
       viewEpoch: viewEpoch.value,
       visibilityRevision: nextRevision(),
       factors: computeDockVisibilityFactors({
-        surfaceVisible: surfaceState?.value?.visible !== false,
+        surfaceVisible: surfaceVisible(),
         documentVisible: typeof document === 'undefined' || document.visibilityState !== 'hidden',
         mode: mode.value,
         pickerOpen: pickerOpen.value,
@@ -246,7 +263,7 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     : null
 
   // 因子任一变化 → 重新提交（revision 单调递增，main 只应用最新）
-  watch([mode, pickerOpen, () => surfaceState?.value?.visible], submitVisibility)
+  watch([mode, pickerOpen, () => readSurfaceState().visible], submitVisibility)
   watch([terminalMode, expanded], () => {
     if (terminalMode.value) scheduleBounds()
   })
@@ -273,7 +290,7 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
   // 不进主 renderer——终端输入/Ctrl+C/复制粘贴天然优先（设计 729）。
   // toggle 类必须挡 event.repeat（长按不反复翻转）。
   const shortcutStore = useShortcutStore()
-  const shortcutEnabled = () => !disposed && surfaceState?.value?.visible !== false
+  const shortcutEnabled = () => !disposed && surfaceVisible()
   const unregisterToggle = shortcutStore.register?.('terminal.toggle', event => {
     if (event?.repeat) return
     if (terminalMode.value) exitTerminalMode()
@@ -311,12 +328,18 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onDocumentVisibility)
     }
-    // 兜底隐藏：surface 卸载（窗口关闭/布局重构）时 native view 不得残留遮挡
+    // 兜底隐藏：surface 卸载（窗口关闭/布局重构）时 native view 不得残留遮挡。
+    // T5e（AL6）：因子仍走 computeDockVisibilityFactors 统一计算，不手写。
     if (viewEpoch.value && typeof api?.terminalSetVisibility === 'function') {
       api.terminalSetVisibility({
         viewEpoch: viewEpoch.value,
         visibilityRevision: nextRevision(),
-        factors: { hostVisible: false, windowVisible: true, terminalMode: false, unoccluded: true },
+        factors: computeDockVisibilityFactors({
+          surfaceVisible: false,
+          documentVisible: true,
+          mode: TERMINAL_DOCK_MODE.CHAT,
+          pickerOpen: false,
+        }),
       })
     }
   })

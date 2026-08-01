@@ -95,7 +95,11 @@ function createSurfaceCoordinator() {
     if (!isPlainObject(factors)) return { applied: false, reason: 'bad-factors' }
     record.lastRevision = visibilityRevision
 
-    const visible = Object.values(factors).every(v => v === true)
+    // A3-2：空 factors 的 every() 是 vacuous true——bounds-only 提交会
+    // 让未经 dock 授权的 view 转可见（红线：可见性必须经因子显式授权）。
+    // 至少一个因子且全部为 true 才可见。
+    const factorValues = Object.values(factors)
+    const visible = factorValues.length > 0 && factorValues.every(v => v === true)
     record.lastFactors = { ...factors }
 
     const normalized = normalizeBounds(bounds)

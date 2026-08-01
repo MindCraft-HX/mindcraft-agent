@@ -58,6 +58,18 @@ function boundedString(value, max, field) {
   return value
 }
 
+/**
+ * 终端数据字段（write 输入 / data 输出）：只卡类型与长度，不卡字符内容。
+ * 终端输出可能合法携带 NUL（二进制输出、某些 TUI），若用 boundedString
+ * 拒绝 NUL 会把整块数据（最大 256KB）一并丢弃（A1-6）。空串仍拒绝。
+ */
+function dataString(value, max, field) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > max) {
+    throw new TerminalProtocolError('schema', `invalid ${field}`)
+  }
+  return value
+}
+
 function optionalString(value, max, field) {
   if (value === undefined || value === null || value === '') return ''
   return boundedString(value, max, field)
@@ -130,7 +142,7 @@ function validateHostCommand(msg) {
       return {
         ...base,
         terminalId: boundedString(msg.terminalId, LIMITS.MAX_TERMINAL_ID_CHARS, 'terminalId'),
-        data: boundedString(msg.data, LIMITS.MAX_WRITE_CHARS, 'data'),
+        data: dataString(msg.data, LIMITS.MAX_WRITE_CHARS, 'data'),
       }
     case 'resize':
       return {
@@ -173,7 +185,7 @@ function validateHostEvent(msg) {
         ...base,
         terminalId: boundedString(msg.terminalId, LIMITS.MAX_TERMINAL_ID_CHARS, 'terminalId'),
         seq: uintInRange(msg.seq, 1, Number.MAX_SAFE_INTEGER, 'seq'),
-        data: boundedString(msg.data, LIMITS.MAX_DATA_CHARS, 'data'),
+        data: dataString(msg.data, LIMITS.MAX_DATA_CHARS, 'data'),
       }
     case 'exit':
       return {
