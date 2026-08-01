@@ -126,3 +126,93 @@ export function previewErrorKey(code) {
   if (code === 'window-missing' || code === 'window-id') return 'preview.error.hostMissing'
   return 'preview.error.generic'
 }
+
+/**
+ * Chromium net error code → 展示类别（B5 错误态：加载失败/超时/拒绝分态）。
+ * 仅 UI 文案映射用，不落日志（红线③）。did-fail-load 的 errorCode 数字。
+ */
+export const PREVIEW_NET_ERROR_CATEGORY = Object.freeze({
+  '-105': 'dns', // ERR_NAME_NOT_RESOLVED
+  '-106': 'network', // ERR_INTERNET_DISCONNECTED
+  '-102': 'refused', // ERR_CONNECTION_REFUSED
+  '-101': 'network', // ERR_CONNECTION_RESET
+  '-7': 'timeout', // ERR_TIMED_OUT
+  '-118': 'timeout', // ERR_CONNECTION_TIMED_OUT
+  '-20': 'cert', // ERR_CERT_COMMON_NAME_INVALID
+  '-200': 'cert', // ERR_CERT_DATE_INVALID
+})
+
+/** Chromium net error code → 可读错误码（仅 UI 展示）。 */
+export const PREVIEW_NET_ERROR_CODE_LABEL = Object.freeze({
+  '-105': 'ERR_NAME_NOT_RESOLVED',
+  '-106': 'ERR_INTERNET_DISCONNECTED',
+  '-102': 'ERR_CONNECTION_REFUSED',
+  '-101': 'ERR_CONNECTION_RESET',
+  '-7': 'ERR_TIMED_OUT',
+  '-118': 'ERR_CONNECTION_TIMED_OUT',
+  '-20': 'ERR_CERT_COMMON_NAME_INVALID',
+  '-200': 'ERR_CERT_DATE_INVALID',
+})
+
+function hostOfUrl(url) {
+  try {
+    return new URL(url).host || ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 预览 tab 加载错误 → UI 展示信息（i18n key + 参数 + 可读码 + 失败 URL）。
+ * 输入来自 main 侧 STATE 投影的 error 字段（B5 错误态）：
+ * - did-fail-load：{ code: 数字 netErrorCode, description, url }
+ * - load-url-rejected：{ code: 'load-url-rejected', description, url }
+ * 返回 { kind, code, url, messageKey, params }；无错误返回 null。
+ * 红线③：只用于运行态 UI 展示，不落日志/store。
+ */
+export function previewLoadErrorInfo(error) {
+  if (!error || typeof error !== 'object' || Array.isArray(error)) return null
+  if (error.code === undefined && error.description === undefined && error.url === undefined) return null
+  const code = error.code
+  const url = String(error.url || '')
+  const description = String(error.description || '').trim()
+  const host = hostOfUrl(url)
+  if (typeof code === 'number') {
+    const key = String(code)
+    const category = PREVIEW_NET_ERROR_CATEGORY[key] || 'load'
+    const label = PREVIEW_NET_ERROR_CODE_LABEL[key] || `ERR_${Math.abs(code)}`
+    if (category === 'load') {
+      return { kind: 'load', code: label, url, messageKey: 'preview.error.loadFailed', params: { code: label } }
+    }
+    const messageKey = {
+      dns: 'preview.error.dnsFailed',
+      network: 'preview.error.networkDown',
+      refused: 'preview.error.connectionRefused',
+      timeout: 'preview.error.timeout',
+      cert: 'preview.error.certError',
+    }[category] || 'preview.error.loadFailed'
+    return { kind: category, code: label, url, messageKey, params: { host: host || url } }
+  }
+  if (code === 'load-url-rejected') {
+    return { kind: 'rejected', code: 'load-url-rejected', url, messageKey: 'preview.error.loadRejected', params: { message: description || url } }
+  }
+  if (code === 'view-crashed') {
+    return { kind: 'crashed', code: 'view-crashed', url, messageKey: 'preview.error.viewCrashed', params: {} }
+  }
+  return { kind: 'load', code: String(code || 'unknown'), url, messageKey: 'preview.error.loadFailed', params: { code: String(code || 'unknown') } }
+}
+
+/**
+ * 浏览器模块快捷键分类（B5 快捷键）：Ctrl/Cmd+L 聚焦地址栏、Ctrl/Cmd+R
+ * 刷新、Ctrl/Cmd+W 关闭当前预览标签。仅模块 active 时由宿主调用。
+ * 无 active tab 时 R/W 返回 null（放行给 shell 的组合 tab 处理——Ctrl+W
+ * 在空白起始页退化为关闭浏览器模块本身）。纯函数便于单测。
+ */
+export function classifyPreviewShortcut({ ctrl = false, meta = false, alt = false, shift = false, key = '', hasActiveTab = false } = {}) {
+  if (!(ctrl || meta) || alt || shift) return null
+  const k = String(key || '').toLowerCase()
+  if (k === 'l') return { command: 'focus-address' }
+  if (k === 'r') return hasActiveTab ? { command: 'reload' } : null
+  if (k === 'w') return hasActiveTab ? { command: 'close-tab' } : null
+  return null
+}

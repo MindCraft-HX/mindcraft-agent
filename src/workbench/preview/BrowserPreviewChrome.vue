@@ -47,7 +47,7 @@
       <div class="bp-sep" aria-hidden="true"></div>
 
       <div class="bp-urlbar" :class="{ 'bp-urlbar--focused': editingAddress }">
-        <svg class="bp-lock" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5A3 3 0 0 0 5 4.5V6H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-1V4.5A3 3 0 0 0 8 1.5zm-1.5 3A1.5 1.5 0 0 1 8 3a1.5 1.5 0 0 1 1.5 1.5V6h-3V4.5z"/></svg>
+        <svg class="bp-lock" :class="{ 'is-secure': isSecureUrl }" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5A3 3 0 0 0 5 4.5V6H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-1V4.5A3 3 0 0 0 8 1.5zm-1.5 3A1.5 1.5 0 0 1 8 3a1.5 1.5 0 0 1 1.5 1.5V6h-3V4.5z"/></svg>
         <input
           ref="addressInputRef"
           v-model="controller.addressInput.value"
@@ -133,8 +133,9 @@
         <div v-if="!activeTab" class="bp-blank">
           <p class="bp-blank-title">{{ $t('preview.blankHint') }}</p>
         </div>
-        <div v-else-if="activeTab.error" class="bp-error-hint">
-          {{ $t('preview.error.viewCrashed') }}
+        <div v-else-if="viewError" class="bp-error-hint" :title="viewError.url">
+          <svg class="bp-error-hint-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.8a1 1 0 0 1 .87.5l6.2 10.7A1 1 0 0 1 14.2 14H1.8a1 1 0 0 1-.87-1.5l6.2-10.7A1 1 0 0 1 8 1.8zM8 6a.8.8 0 0 0-.8.8v2.9a.8.8 0 0 0 1.6 0V6.8A.8.8 0 0 0 8 6zm0 6.2a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8z"/></svg>
+          <span class="bp-error-hint-text">{{ $t(viewError.messageKey, viewError.params) }}</span>
         </div>
       </div>
     </div>
@@ -165,7 +166,7 @@ import { ElMessage } from 'element-plus'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { WEB_PREVIEW_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
-import { previewTabTitle, tabFaviconSeed } from './browserPreviewModel.mjs'
+import { classifyPreviewShortcut, previewLoadErrorInfo, previewTabTitle, tabFaviconSeed } from './browserPreviewModel.mjs'
 import { createBrowserPreviewAdapter } from './browserPreviewAdapter.mjs'
 import { useBrowserPreviewController } from './useBrowserPreviewController.js'
 
@@ -192,7 +193,19 @@ const adapter = createBrowserPreviewAdapter({ controller })
 const activeTab = computed(() => controller.activeTab.value)
 const editingAddress = computed(() => controller.editingAddress.value)
 
+/** 当前 tab 的加载错误展示信息（B5 错误态：加载失败/超时/拒绝分文案）。 */
+const viewError = computed(() => {
+  const tab = activeTab.value
+  if (!tab?.error) return null
+  return previewLoadErrorInfo(tab.error)
+})
+
+/** https → 绿锁；http/无 URL → 中性锁（原型 lock 语义不误导）。 */
+const isSecureUrl = computed(() => /^https:/i.test(String(activeTab.value?.url || '')))
+
 const statusText = computed(() => {
+  // 加载错误优先占位状态栏（与 viewport 内错误提示一致）
+  if (viewError.value) return t(viewError.value.messageKey, viewError.value.params)
   const message = controller.statusMessage.value
   if (!message) return t('preview.ready')
   // controller 写入的 i18n key 或 main 原始 reason（view-crashed 等）
@@ -220,6 +233,34 @@ function focusAddress() {
   requestAnimationFrame(() => addressInputRef.value?.focus?.())
 }
 
+// ---- 快捷键（B5：Ctrl/Cmd+L 聚焦地址栏、R 刷新、W 关预览 tab） ----
+// 挂在 document 捕获阶段：模块 active 时抢在 shell 的 Ctrl+W 组合 tab 路由
+// （shell div bubble）之前拦截，只消费浏览器语义；模块非 active 一律放行。
+function onShortcutKeydown(event) {
+  if (props.surfaceState?.active !== true) return
+  const decision = classifyPreviewShortcut({
+    ctrl: event.ctrlKey,
+    meta: event.metaKey,
+    alt: event.altKey,
+    shift: event.shiftKey,
+    key: event.key,
+    hasActiveTab: !!activeTab.value,
+  })
+  if (!decision) return
+  // 长按自动重复不得连关多个预览 tab（对齐 shell Ctrl+W 的 R7 守卫）
+  if (decision.command === 'close-tab' && event.repeat) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (decision.command === 'focus-address') {
+    focusAddress()
+    requestAnimationFrame(() => addressInputRef.value?.select?.())
+  } else if (decision.command === 'reload') {
+    void controller.reload()
+  } else if (decision.command === 'close-tab') {
+    void controller.closeTab(activeTab.value.tabId)
+  }
+}
+
 // ---- adapter 绑定（与 DocumentHomeSurface 同一模式） ----
 let unbindAdapter = null
 
@@ -230,9 +271,11 @@ function createWorkbenchAdapter() {
 onMounted(() => {
   unbindAdapter = registry.bindAdapter(WEB_PREVIEW_ITEM_ID, adapter)
   adapterRuntime?.notifyAdapterChanged(WEB_PREVIEW_ITEM_ID)
+  document.addEventListener('keydown', onShortcutKeydown, true)
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onShortcutKeydown, true)
   if (unbindAdapter) unbindAdapter()
   unbindAdapter = null
   adapterRuntime?.notifyAdapterChanged(WEB_PREVIEW_ITEM_ID)
@@ -319,8 +362,11 @@ defineExpose({ createWorkbenchAdapter })
 .bp-lock {
   width: 11px;
   height: 11px;
-  color: var(--cc-success, #16a34a);
+  color: var(--cc-text-muted, #94a3b8);
   flex-shrink: 0;
+}
+.bp-lock.is-secure {
+  color: var(--cc-success, #16a34a);
 }
 .bp-address {
   flex: 1;
@@ -468,12 +514,27 @@ defineExpose({ createWorkbenchAdapter })
   position: absolute;
   left: 12px;
   bottom: 10px;
+  max-width: 70%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
   color: var(--cc-danger, #ef4444);
   background: var(--cc-bg, #ffffff);
-  padding: 2px 8px;
-  border-radius: 5px;
+  padding: 4px 10px;
+  border-radius: 6px;
   border: 1px solid var(--cc-border-medium, #d4deea);
+  box-shadow: 0 2px 8px var(--cc-shadow, rgba(0, 0, 0, 0.08));
+}
+.bp-error-hint-ico {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+.bp-error-hint-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* === 状态栏 === */

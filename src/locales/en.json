@@ -1049,7 +1049,14 @@
 			"noActiveTab": "No active preview tab",
 			"viewCrashed": "Preview view crashed",
 			"hostMissing": "Browser module unavailable",
-			"generic": "Operation failed. Please retry"
+			"generic": "Operation failed. Please retry",
+			"loadFailed": "Failed to load page ({code})",
+			"dnsFailed": "Cannot resolve host ({host})",
+			"connectionRefused": "Connection refused ({host})",
+			"timeout": "Page load timed out ({host})",
+			"networkDown": "Network unreachable, check your connection",
+			"certError": "Certificate verification failed ({host})",
+			"loadRejected": "Page refused to load: {message}"
 		}
 	},
 	"terminal": {

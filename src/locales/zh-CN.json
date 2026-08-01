@@ -1049,7 +1049,14 @@
 			"noActiveTab": "没有活动的预览标签",
 			"viewCrashed": "预览视图已崩溃",
 			"hostMissing": "浏览器模块不可用",
-			"generic": "操作失败，请重试"
+			"generic": "操作失败，请重试",
+			"loadFailed": "页面加载失败（{code}）",
+			"dnsFailed": "无法解析域名（{host}）",
+			"connectionRefused": "连接被拒绝（{host}）",
+			"timeout": "页面加载超时（{host}）",
+			"networkDown": "网络连接异常，请检查网络",
+			"certError": "证书校验失败（{host}）",
+			"loadRejected": "页面拒绝加载：{message}"
 		}
 	},
 	"terminal": {

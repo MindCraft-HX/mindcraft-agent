@@ -12,6 +12,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  classifyPreviewShortcut,
   computePreviewVisibilityFactors,
   createPreviewRequestIdFactory,
   interpretControlResult,
@@ -19,6 +20,7 @@ import {
   pickFallbackActiveTab,
   PREVIEW_LIMITS,
   previewErrorKey,
+  previewLoadErrorInfo,
   previewTabTitle,
   projectPreviewTabs,
   tabFaviconSeed,
@@ -135,4 +137,58 @@ test('previewErrorKey: 错误码映射 i18n key；未知 → generic', () => {
   assert.equal(previewErrorKey('window-missing'), 'preview.error.hostMissing')
   assert.equal(previewErrorKey('window-id'), 'preview.error.hostMissing')
   assert.equal(previewErrorKey('anything-else'), 'preview.error.generic')
+})
+
+test('previewLoadErrorInfo: did-fail-load 数字错误码 → 分态 i18n key（B5 错误态）', () => {
+  const dns = previewLoadErrorInfo({ code: -105, description: 'ERR_NAME_NOT_RESOLVED', url: 'https://a.test/' })
+  assert.equal(dns.kind, 'dns')
+  assert.equal(dns.messageKey, 'preview.error.dnsFailed')
+  assert.deepEqual(dns.params, { host: 'a.test' })
+  assert.equal(dns.code, 'ERR_NAME_NOT_RESOLVED')
+  const refused = previewLoadErrorInfo({ code: -102, description: 'ERR_CONNECTION_REFUSED', url: 'http://localhost:9000/' })
+  assert.equal(refused.kind, 'refused')
+  assert.equal(refused.messageKey, 'preview.error.connectionRefused')
+  assert.deepEqual(refused.params, { host: 'localhost:9000' })
+  const timeout = previewLoadErrorInfo({ code: -7, description: 'ERR_TIMED_OUT', url: 'https://slow.test/' })
+  assert.equal(timeout.kind, 'timeout')
+  assert.equal(timeout.messageKey, 'preview.error.timeout')
+  // 未知数字错误码 → 通用加载失败，携带可读码
+  const generic = previewLoadErrorInfo({ code: -999, description: 'x', url: 'https://a.test/' })
+  assert.equal(generic.kind, 'load')
+  assert.equal(generic.messageKey, 'preview.error.loadFailed')
+  assert.deepEqual(generic.params, { code: 'ERR_999' })
+  // 非法输入 → null
+  assert.equal(previewLoadErrorInfo(null), null)
+  assert.equal(previewLoadErrorInfo(undefined), null)
+  assert.equal(previewLoadErrorInfo('err'), null)
+})
+
+test('previewLoadErrorInfo: 字符串错误码（load-url-rejected/view-crashed）', () => {
+  const rejected = previewLoadErrorInfo({ code: 'load-url-rejected', description: 'blocked', url: 'https://a.test/' })
+  assert.equal(rejected.kind, 'rejected')
+  assert.equal(rejected.messageKey, 'preview.error.loadRejected')
+  assert.deepEqual(rejected.params, { message: 'blocked' })
+  const crashed = previewLoadErrorInfo({ code: 'view-crashed', url: 'https://a.test/' })
+  assert.equal(crashed.kind, 'crashed')
+  assert.equal(crashed.messageKey, 'preview.error.viewCrashed')
+  // 未知字符串 → loadFailed 兜底
+  const unknown = previewLoadErrorInfo({ code: 'something-weird', url: 'https://a.test/' })
+  assert.equal(unknown.messageKey, 'preview.error.loadFailed')
+})
+
+test('classifyPreviewShortcut: Ctrl/Cmd+L/R/W 分派；无 active tab 时 R/W 放行', () => {
+  const base = { ctrl: true, alt: false, shift: false }
+  assert.deepEqual(classifyPreviewShortcut({ ...base, key: 'l', hasActiveTab: true }), { command: 'focus-address' })
+  assert.deepEqual(classifyPreviewShortcut({ ...base, key: 'L', hasActiveTab: false }), { command: 'focus-address' })
+  assert.deepEqual(classifyPreviewShortcut({ ...base, key: 'r', hasActiveTab: true }), { command: 'reload' })
+  assert.deepEqual(classifyPreviewShortcut({ ...base, key: 'r', hasActiveTab: false }), null)
+  assert.deepEqual(classifyPreviewShortcut({ ...base, key: 'w', hasActiveTab: true }), { command: 'close-tab' })
+  assert.deepEqual(classifyPreviewShortcut({ ...base, key: 'w', hasActiveTab: false }), null)
+  // Cmd（macOS）同样生效
+  assert.deepEqual(classifyPreviewShortcut({ meta: true, alt: false, shift: false, key: 'w', hasActiveTab: true }), { command: 'close-tab' })
+  // 修饰符门控：alt/shift 不放行、无修饰不放行、非目标键不放行
+  assert.equal(classifyPreviewShortcut({ ...base, alt: true, key: 'w', hasActiveTab: true }), null)
+  assert.equal(classifyPreviewShortcut({ ...base, shift: true, key: 'r', hasActiveTab: true }), null)
+  assert.equal(classifyPreviewShortcut({ ctrl: false, meta: false, alt: false, shift: false, key: 'w', hasActiveTab: true }), null)
+  assert.equal(classifyPreviewShortcut({ ...base, key: 't', hasActiveTab: true }), null)
 })
