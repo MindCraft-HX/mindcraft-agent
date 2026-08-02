@@ -335,10 +335,11 @@ export async function closeActiveTabCommand({ layout, store, adapter, parkedGrou
 }
 
 /**
- * 文档模块全屏/分页 toggle（边界8d 状态机，边界11 抽出共享，边界12 收口
- * reveal 分支）：侧栏"文档"入口（navigation adapter）与主栏 strip 分页按钮
- * （shell）共用同一状态机——同一手势同一结果。
- * - 文档模块是所在 group 的 active tab（模块正在展示）→ 在 primary（全屏
+ * 模块全屏/分页 toggle（边界8d 状态机，边界11 抽出共享，边界12 收口
+ * reveal 分支；浏览器模块全屏/分页 toggle（验收 Q1）复用同一泛化命令）：
+ * 侧栏模块入口（navigation adapter）与主栏 strip 分页按钮 / 模块内页
+ * 共用同一状态机——同一手势同一结果。
+ * - item 是所在 group 的 active tab（模块正在展示）→ 在 primary（全屏
  *   合并态）↔ secondary（分页）之间移动，返回 'toggled'。判定只看 group 内
  *   activeItemId、不看 activeGroupId（评审 边界12-①）：strip 按钮位于
  *   primary group 内，点击的 pointerdown capture 会先同步激活 primary——
@@ -346,22 +347,31 @@ export async function closeActiveTabCommand({ layout, store, adapter, parkedGrou
  * - 否则 reveal/open（评审 边界12-② 与侧栏同一预检：openItemBlockReason +
  *   上限提示，超限明确告知不静默）：beside 语义——未打开则落 secondary
  *   （分页）；已在布局中则 reveal 聚焦（openItem 既有 group 路径）。
+ * itemId 须为 registry 已知 singleton（未知返回 rejected，调用方安全丢弃；
+ * 文档/浏览器等所有可分页模块统一经此命令，不再按 item 各写一份）。
  */
-export function toggleDocumentHomePagedCommand({ store, layout } = {}) {
-  const homeGroup = layout?.groups?.find(group => group.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
-  if (homeGroup && homeGroup.activeItemId === DOCUMENT_HOME_ITEM_ID) {
-    const targetGroupId = homeGroup.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
-    store.move(DOCUMENT_HOME_ITEM_ID, targetGroupId)
+export function toggleItemPagedCommand({ itemId, store, layout } = {}) {
+  if (!itemId) return { status: 'rejected', reason: 'invalid-item' }
+  const group = layout?.groups?.find(candidate => candidate.itemIds.includes(itemId))
+  if (group && group.activeItemId === itemId) {
+    const targetGroupId = group.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
+    store.move(itemId, targetGroupId)
     return { status: 'toggled', targetGroupId }
   }
-  const descriptor = descriptorForItem(DOCUMENT_HOME_ITEM_ID)
-  const blockReason = openItemBlockReason(layout, DOCUMENT_HOME_ITEM_ID, descriptor)
+  const descriptor = descriptorForItem(itemId)
+  if (!descriptor) return { status: 'rejected', reason: 'unknown-item' }
+  const blockReason = openItemBlockReason(layout, itemId, descriptor)
   if (blockReason) {
     notifyWorkbenchLimit(blockReason)
     return { status: 'blocked', reason: blockReason }
   }
-  store.open(DOCUMENT_HOME_ITEM_ID, descriptor, { target: 'beside' })
+  store.open(itemId, descriptor, { target: 'beside' })
   return { status: 'revealed' }
+}
+
+/** 文档模块专用包装：侧栏"文档"入口与主栏 strip 分页按钮沿用同一手势。 */
+export function toggleDocumentHomePagedCommand({ store, layout } = {}) {
+  return toggleItemPagedCommand({ itemId: DOCUMENT_HOME_ITEM_ID, store, layout })
 }
 
 /**

@@ -601,12 +601,17 @@ test('split defaults to 50/50 with VSCode-style focus and attention colors; side
   assert.match(adapter, /toggleDocumentHomePagedCommand\(\{ store, layout: store\.getSnapshot\(\)\.layout \}\)/)
   assert.match(adapter, /toggled\.status === 'blocked'/)
   const shellModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
-  assert.match(shellModel, /homeGroup\.activeItemId === DOCUMENT_HOME_ITEM_ID/)
-  assert.match(shellModel, /store\.move\(DOCUMENT_HOME_ITEM_ID, targetGroupId\)/)
+  // 泛化状态机（验收 Q1：浏览器模块复用同一 toggleItemPagedCommand）——
+  // 谓词只看 group 内 activeItemId、不看 activeGroupId（评审 边界12-①）
+  assert.match(shellModel, /export function toggleItemPagedCommand\(\{ itemId, store, layout \} = \{\}\)/)
+  assert.match(shellModel, /group\.activeItemId === itemId/)
+  assert.match(shellModel, /store\.move\(itemId, targetGroupId\)/)
   // 边界12-②：reveal/open 收口进命令——同一预检 + 上限提示，不再两处实现
-  assert.match(shellModel, /openItemBlockReason\(layout, DOCUMENT_HOME_ITEM_ID, descriptor\)/)
+  assert.match(shellModel, /openItemBlockReason\(layout, itemId, descriptor\)/)
   assert.match(shellModel, /notifyWorkbenchLimit\(blockReason\)/)
-  assert.match(shellModel, /store\.open\(DOCUMENT_HOME_ITEM_ID, descriptor, \{ target: 'beside' \}\)/)
+  assert.match(shellModel, /store\.open\(itemId, descriptor, \{ target: 'beside' \}\)/)
+  // 文档模块专用薄包装：侧栏"文档"入口与 strip 分页按钮沿用（委托泛化命令）
+  assert.match(shellModel, /toggleItemPagedCommand\(\{ itemId: DOCUMENT_HOME_ITEM_ID, store, layout \}\)/)
   // descriptor 唯一事实源在 registry（评审清理：字面量第 4 份拷贝消除）
   const registrySrc = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchRegistry.mjs'), 'utf8')
   assert.match(registrySrc, /export function descriptorForItem\(itemId\)/)
