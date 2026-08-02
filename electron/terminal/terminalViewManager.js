@@ -233,17 +233,22 @@ function createTerminalViewManager({
     const theme = themes.get(record.windowId)
     if (theme) sendToView(record.viewId, { channel: CORE_CHANNELS.TERMINAL_VIEW_THEME, theme })
 
-    // 视图加载期间到达的新建请求（排队队列）此时逐个兑现——每个请求都拿
-    // 到 grant 或错误，不因 keep-last 覆盖而静默丢弃（A2-4）
+    // 视图加载期间到达的新建/项目激活请求（排队队列）此时逐个兑现——每个
+    // 请求都拿到 grant 或错误，不因 keep-last 覆盖而静默丢弃（A2-4）
     const pending = record.pendingCreates || []
     record.pendingCreates = []
-    for (const { requestId, workspaceKey } of pending) {
+    for (const entry of pending) {
       try {
-        broker.requestCreateGrant({ viewId: record.viewId, requestId, workspaceKey })
+        if (entry.kind === 'activate-workspace') {
+          // E 线：加载期间的项目切换请求在 ready 后兑现（选中或自动建）
+          broker.activateWorkspace({ viewId: record.viewId, workspaceKey: entry.workspaceKey, autoCreate: entry.autoCreate !== false })
+        } else {
+          broker.requestCreateGrant({ viewId: record.viewId, requestId: entry.requestId, workspaceKey: entry.workspaceKey })
+        }
       } catch (err) {
         pushToRenderer(record.windowId, {
           channel: CORE_CHANNELS.TERMINAL_VIEW_ERROR,
-          error: { code: err && err.code || 'grant-failed', requestId },
+          error: { code: err && err.code || 'grant-failed', requestId: entry.requestId },
         })
       }
     }
@@ -325,11 +330,28 @@ function createTerminalViewManager({
       if (record.pendingCreates.length >= LIMITS.MAX_TERMINALS_PER_WINDOW) {
         return { status: 'error', code: 'limit', message: 'too many queued terminal creates' }
       }
-      record.pendingCreates.push({ requestId, workspaceKey })
+      record.pendingCreates.push({ kind: 'create', requestId, workspaceKey })
       return { status: 'queued', requestId }
     }
     broker.requestCreateGrant({ viewId: record.viewId, requestId, workspaceKey })
     return { status: 'granted', requestId }
+  }
+
+  /**
+   * E 线（每项目独立终端）：切到某项目时恢复/自动建其终端。视图加载中时
+   * 排队，ready 后经 broker.activateWorkspace 兑现（A2-4 同队列）。
+   */
+  function activateWorkspace({ windowId, workspaceKey, autoCreate = true }) {
+    const record = records.get(windowId)
+    if (!record) throw new TerminalProtocolError('view-absent', 'ensure the terminal view before activating a workspace terminal')
+    if (record.state === 'loading') {
+      if (record.pendingCreates.length >= LIMITS.MAX_TERMINALS_PER_WINDOW) {
+        return { status: 'error', code: 'limit', message: 'too many queued terminal creates' }
+      }
+      record.pendingCreates.push({ kind: 'activate-workspace', workspaceKey, autoCreate: autoCreate !== false })
+      return { status: 'queued', workspaceKey }
+    }
+    return broker.activateWorkspace({ viewId: record.viewId, workspaceKey, autoCreate })
   }
 
   function viewIdForSender(webContentsId) {
@@ -407,6 +429,7 @@ function createTerminalViewManager({
     submitBounds,
     focusView,
     requestNewTerminal,
+    activateWorkspace,
     setTheme,
     viewIdForSender,
     windowIdForSender,

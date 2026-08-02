@@ -59,11 +59,13 @@ function createHarness({ readyTimeoutMs = 100 } = {}) {
   const brokerCalls = []
   const rendererPushes = []
   const grants = []
+  const activateCalls = []
   const coordinator = createSurfaceCoordinator()
   const broker = {
     registerView(input) { brokerCalls.push(['registerView', input]) },
     destroyView(viewId) { brokerCalls.push(['destroyView', viewId]) },
     requestCreateGrant(input) { grants.push(input) },
+    activateWorkspace(input) { activateCalls.push(input); return { status: 'selected', terminalId: 't-1' } },
   }
   const manager = createTerminalViewManager({
     createView: () => createFakeView(),
@@ -78,7 +80,7 @@ function createHarness({ readyTimeoutMs = 100 } = {}) {
   })
   const win = createFakeWindow()
   return {
-    manager, coordinator, broker, brokerCalls, rendererPushes, grants, win,
+    manager, coordinator, broker, brokerCalls, rendererPushes, grants, activateCalls, win,
     runTimers() { timers.splice(0).forEach(fn => fn()) },
     viewOf(windowId) { return win.children[0] },
   }
@@ -160,6 +162,67 @@ test('requestNewTerminal（A2-4）：loading 时逐个排队，ready 后全部�
 test('view 不存在时 requestNewTerminal 抛 view-absent', () => {
   const h = createHarness()
   assert.throws(() => h.manager.requestNewTerminal({ windowId: W, requestId: 'r1', workspaceKey: 'ws-a' }), /view-absent|ensure/)
+})
+
+// ── E 线：每项目终端激活（ready 直通 / loading 排队 / 超限 / view-absent）──
+
+test('E：activateWorkspace ready 时直通 broker，携带 viewId/workspaceKey/autoCreate', () => {
+  const h = createHarness()
+  h.manager.ensureView({ windowId: W, window: h.win })
+  h.manager.markReady(h.viewOf(W).webContents.id)
+  const result = h.manager.activateWorkspace({ windowId: W, workspaceKey: 'ws-b', autoCreate: true })
+  assert.deepEqual(result, { status: 'selected', terminalId: 't-1' })
+  assert.deepEqual(h.activateCalls, [
+    { viewId: 'terminal-view-win-1', workspaceKey: 'ws-b', autoCreate: true },
+  ])
+  // autoCreate 默认 true（renderer 省略字段时语义保持）
+  h.manager.activateWorkspace({ windowId: W, workspaceKey: 'ws-a' })
+  assert.deepEqual(h.activateCalls.at(-1), { viewId: 'terminal-view-win-1', workspaceKey: 'ws-a', autoCreate: true })
+})
+
+test('E：activateWorkspace loading 时排队，ready 后经 broker.activateWorkspace 兑现', () => {
+  const h = createHarness()
+  h.manager.ensureView({ windowId: W, window: h.win })
+  const queued = h.manager.activateWorkspace({ windowId: W, workspaceKey: 'ws-b', autoCreate: false })
+  assert.deepEqual(queued, { status: 'queued', workspaceKey: 'ws-b' })
+  assert.equal(h.activateCalls.length, 0, 'loading 期间不得直通 broker')
+  h.manager.markReady(h.viewOf(W).webContents.id)
+  assert.deepEqual(h.activateCalls, [
+    { viewId: 'terminal-view-win-1', workspaceKey: 'ws-b', autoCreate: false },
+  ])
+})
+
+test('E：activateWorkspace 与 requestNewTerminal 同一排队队列，ready 后按序兑现', () => {
+  const h = createHarness()
+  h.manager.ensureView({ windowId: W, window: h.win })
+  h.manager.requestNewTerminal({ windowId: W, requestId: 'r1', workspaceKey: 'ws-a' })
+  h.manager.activateWorkspace({ windowId: W, workspaceKey: 'ws-b' })
+  h.manager.requestNewTerminal({ windowId: W, requestId: 'r2', workspaceKey: 'ws-c' })
+  assert.equal(h.grants.length, 0)
+  assert.equal(h.activateCalls.length, 0)
+  h.manager.markReady(h.viewOf(W).webContents.id)
+  // 队列按到达顺序逐个兑现：grant、activate、grant
+  assert.deepEqual(h.grants, [
+    { viewId: 'terminal-view-win-1', requestId: 'r1', workspaceKey: 'ws-a' },
+    { viewId: 'terminal-view-win-1', requestId: 'r2', workspaceKey: 'ws-c' },
+  ])
+  assert.deepEqual(h.activateCalls, [
+    { viewId: 'terminal-view-win-1', workspaceKey: 'ws-b', autoCreate: true },
+  ])
+})
+
+test('E：activateWorkspace view 不存在抛 view-absent；排队超限返回 limit', () => {
+  const h = createHarness()
+  assert.throws(() => h.manager.activateWorkspace({ windowId: W, workspaceKey: 'ws-a' }), /view-absent|ensure/)
+  // loading 排队超过窗口限额 → limit error（不直通 broker）
+  h.manager.ensureView({ windowId: W, window: h.win })
+  for (let i = 0; i < 8; i += 1) {
+    h.manager.requestNewTerminal({ windowId: W, requestId: `r-${i}`, workspaceKey: 'ws-a' })
+  }
+  const result = h.manager.activateWorkspace({ windowId: W, workspaceKey: 'ws-b' })
+  assert.equal(result.status, 'error')
+  assert.equal(result.code, 'limit')
+  assert.equal(h.activateCalls.length, 0)
 })
 
 test('ready 超时：回收视图、销毁 PTY（broker.destroyView）、投影错误', () => {

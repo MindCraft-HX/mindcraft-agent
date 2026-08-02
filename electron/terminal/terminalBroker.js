@@ -123,7 +123,9 @@ function createTerminalBroker({
     pushToRenderer(view.ownerHostWindowId, {
       channel: BROKER_CHANNELS.VIEW_STATE,
       viewId: view.viewId,
-      // 轻量投影：无 cwd、无输入输出（设计 6.3 TERMINAL_VIEW_STATE）
+      // 轻量投影：无 cwd、无输入输出（设计 6.3 TERMINAL_VIEW_STATE）。
+      // E 线：补 workspaceKey（renderer 按当前项目过滤 tab；只单播给 owner
+      // 窗口 renderer，owner 已持当前 workspaceKey，无新增泄露）
       terminals: view.terminalIds
         .map(id => terminals.get(id))
         .filter(Boolean)
@@ -131,6 +133,7 @@ function createTerminalBroker({
           terminalId: descriptor.terminalId,
           title: descriptor.title,
           status: descriptor.status,
+          workspaceKey: descriptor.workspaceKey,
         })),
       activeTerminalId: view.activeTerminalId,
     })
@@ -141,8 +144,18 @@ function createTerminalBroker({
     const view = views.get(descriptor.ownerTerminalViewId)
     if (!view) return
     view.terminalIds = view.terminalIds.filter(id => id !== descriptor.terminalId)
+    // 每项目活跃槽：被删终端若是该项目的上次活跃，清掉该槽
+    if (view.activeByWorkspace.get(descriptor.workspaceKey) === descriptor.terminalId) {
+      view.activeByWorkspace.delete(descriptor.workspaceKey)
+    }
     if (view.activeTerminalId === descriptor.terminalId) {
-      view.activeTerminalId = view.terminalIds.length > 0 ? view.terminalIds[view.terminalIds.length - 1] : null
+      // 只回退到同一项目的剩余终端，绝不跨项目跳到别的项目会话
+      //（每项目独立终端语义，验收 E 线）
+      const sameWorkspace = view.terminalIds.filter(id => {
+        const other = terminals.get(id)
+        return other && other.workspaceKey === descriptor.workspaceKey
+      })
+      view.activeTerminalId = sameWorkspace.length > 0 ? sameWorkspace[sameWorkspace.length - 1] : null
     }
     if (notifyView) pushViewState(view)
   }
@@ -170,7 +183,9 @@ function createTerminalBroker({
       // 同一 viewId 的新 epoch = 旧 view 已销毁重建：旧 PTY 全部回收
       destroyView(existing, { reason: 'view-recreated' })
     }
-    const view = { viewId, viewEpoch, ownerHostWindowId, terminalIds: [], activeTerminalId: null }
+    // activeByWorkspace：每项目上次活跃终端（E 线：每项目独立终端语义）——
+    // 切回某项目时恢复其会话，而不是全局单个 active 槽
+    const view = { viewId, viewEpoch, ownerHostWindowId, terminalIds: [], activeTerminalId: null, activeByWorkspace: new Map() }
     views.set(viewId, view)
     return { ...view, terminalIds: [], activeTerminalId: null }
   }
@@ -252,9 +267,10 @@ function createTerminalBroker({
 
   function selectTerminal({ viewId, terminalId }) {
     const view = getView(viewId)
-    getOwnedTerminal(viewId, terminalId)
+    const descriptor = getOwnedTerminal(viewId, terminalId)
     if (view.activeTerminalId === terminalId) return { status: 'noop' }
     view.activeTerminalId = terminalId
+    view.activeByWorkspace.set(descriptor.workspaceKey, terminalId)
     pushToView(viewId, { channel: BROKER_CHANNELS.ACTIVATE, terminalId })
     pushViewState(view)
     return { status: 'selected' }
@@ -270,6 +286,67 @@ function createTerminalBroker({
     return { status: 'kill-requested', terminalId: view.activeTerminalId }
   }
 
+  /**
+   * E 线（每项目独立终端）：切到某项目时恢复其上次活跃终端，无则自动建首个。
+   * - 已存在该项目终端 → 选中（activeByWorkspace 记忆的项目内上次活跃，否则
+   *   该项目最新），发 ACTIVATE 切 xterm 缓冲 + 投影。
+   * - 不存在且 autoCreate → 复用 grant 流程（token → view 消费 → spawn），
+   *   requestId 由 main 侧生成（renderer 无需先 know 无终端）。
+   * - 不存在且 !autoCreate → { status: 'empty' }。
+   * 限额/权限检查由 requestCreateGrant 兜底（per-window 8 / global 16）。
+   */
+  function activateWorkspace({ viewId, workspaceKey, autoCreate = true }) {
+    const view = getView(viewId)
+    validateWorkspaceKey(workspaceKey)
+    const candidates = view.terminalIds
+      .map(id => terminals.get(id))
+      .filter(descriptor => descriptor && descriptor.workspaceKey === workspaceKey)
+    if (candidates.length > 0) {
+      const remembered = view.activeByWorkspace.get(workspaceKey)
+      const target = candidates.some(descriptor => descriptor.terminalId === remembered)
+        ? remembered
+        : candidates[candidates.length - 1].terminalId
+      if (view.activeTerminalId !== target) {
+        view.activeTerminalId = target
+        view.activeByWorkspace.set(workspaceKey, target)
+        pushToView(viewId, { channel: BROKER_CHANNELS.ACTIVATE, terminalId: target })
+        pushViewState(view)
+      }
+      return { status: 'selected', terminalId: target }
+    }
+    if (!autoCreate) return { status: 'empty' }
+    const requestId = createId('ws-activate')
+    const granted = requestCreateGrant({ viewId, requestId, workspaceKey })
+    return { status: 'creating', requestId, grantStatus: granted.status }
+  }
+
+  /**
+   * E 线（项目关闭回收）：杀掉并移除该项目在本视图的全部终端，释放
+   * per-window 8 上限。kill 是异步的（host 稍后 exit 事件对已移除终端
+   * 报 unknown-terminal，自然忽略）；active 若属于被回收项目则回退到
+   * 同项目剩余（已空 → null，renderer 处于终端模式时自动重建）。
+   */
+  function reapWorkspace({ viewId, workspaceKey }) {
+    const view = getView(viewId)
+    validateWorkspaceKey(workspaceKey)
+    let count = 0
+    for (const id of [...view.terminalIds]) {
+      const descriptor = terminals.get(id)
+      if (!descriptor || descriptor.workspaceKey !== workspaceKey) continue
+      if (descriptor.status === 'creating' || descriptor.status === 'running') {
+        sendCommand({ type: 'kill', terminalId: id })
+      }
+      removeTerminal(descriptor, { notifyView: false })
+      count += 1
+    }
+    view.activeByWorkspace.delete(workspaceKey)
+    if (view.activeTerminalId && !terminals.has(view.activeTerminalId)) {
+      view.activeTerminalId = null
+    }
+    pushViewState(view)
+    return { status: 'reaped', count }
+  }
+
   function getViewState(viewId) {
     const view = getView(viewId)
     return {
@@ -277,7 +354,12 @@ function createTerminalBroker({
       terminals: view.terminalIds
         .map(id => terminals.get(id))
         .filter(Boolean)
-        .map(descriptor => ({ terminalId: descriptor.terminalId, title: descriptor.title, status: descriptor.status })),
+        .map(descriptor => ({
+          terminalId: descriptor.terminalId,
+          title: descriptor.title,
+          status: descriptor.status,
+          workspaceKey: descriptor.workspaceKey,
+        })),
       activeTerminalId: view.activeTerminalId,
     }
   }
@@ -332,6 +414,8 @@ function createTerminalBroker({
     terminals.set(terminalId, descriptor)
     view.terminalIds.push(terminalId)
     view.activeTerminalId = terminalId
+    // E 线：该项目上次活跃槽同步到新终端（切回项目时恢复本会话）
+    view.activeByWorkspace.set(descriptor.workspaceKey, terminalId)
     sendToHost(createCommand)
     pushViewState(view)
     return { status: 'creating', terminalId }
@@ -491,6 +575,8 @@ function createTerminalBroker({
     requestCreateGrant,
     selectTerminal,
     killActive,
+    activateWorkspace,
+    reapWorkspace,
     getViewState,
     handleViewCreate,
     handleViewAttach,

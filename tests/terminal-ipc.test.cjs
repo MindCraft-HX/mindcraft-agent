@@ -42,6 +42,7 @@ function createHarness({ role = 'main-workbench', viewId = 'view-1' } = {}) {
     submitBounds: input => { managerCalls.push(['submitBounds', input]); return { applied: true, visible: true } },
     focusView: input => { managerCalls.push(['focusView', input]); return { applied: true } },
     requestNewTerminal: input => { managerCalls.push(['requestNewTerminal', input]); return { status: 'granted', requestId: input.requestId } },
+    activateWorkspace: input => { managerCalls.push(['activateWorkspace', input]); return { status: 'selected', terminalId: 't-1' } },
     setTheme: input => { managerCalls.push(['setTheme', input]); return { applied: true } },
     markReady: id => { managerCalls.push(['markReady', id]); return { status: 'ready' } },
     viewIdForSender: id => (id === 777 ? viewId : null),
@@ -51,6 +52,7 @@ function createHarness({ role = 'main-workbench', viewId = 'view-1' } = {}) {
   const broker = {
     selectTerminal: input => { brokerCalls.push(['selectTerminal', input]); return { status: 'selected' } },
     killActive: input => { brokerCalls.push(['killActive', input]); return { status: 'kill-requested', terminalId: 't-1' } },
+    reapWorkspace: input => { brokerCalls.push(['reapWorkspace', input]); return { status: 'reaped', count: 0 } },
     handleViewCreate: input => { brokerCalls.push(['handleViewCreate', input]); return { status: 'creating', terminalId: 't-1' } },
     handleViewAttach: input => { brokerCalls.push(['handleViewAttach', input]) },
     handleViewWrite: input => { brokerCalls.push(['handleViewWrite', input]) },
@@ -242,4 +244,53 @@ test('内链面（#6）：web-link 经 TERMINAL_OPEN_IN_APP 路由到宿主窗�
     { url: 'https://example.com/docs', windowId: 'win-1' },
     { url: 'http://localhost:5173', windowId: 'win-1' },
   ])
+})
+
+// ── E 线：每项目终端（activate-workspace / reap-workspace 控制面）──
+
+test('E：ACTIVATE_WORKSPACE 控制面转发，autoCreate 默认 true、windowId 由 sender 推导', () => {
+  const h = createHarness()
+  const ok = h.ipcMain.invoke(CORE_CHANNELS.TERMINAL_VIEW_ACTIVATE_WORKSPACE, { sender: CONTROL_SENDER }, {
+    windowId: 'win-evil', // 伪造字段无效
+    workspaceKey: 'ws-a',
+  })
+  assert.deepEqual(ok, { status: 'selected', terminalId: 't-1' })
+  assert.deepEqual(h.managerCalls, [['activateWorkspace', { windowId: 'win-1', workspaceKey: 'ws-a', autoCreate: true }]])
+
+  h.ipcMain.invoke(CORE_CHANNELS.TERMINAL_VIEW_ACTIVATE_WORKSPACE, { sender: CONTROL_SENDER }, { workspaceKey: 'ws-b', autoCreate: false })
+  assert.deepEqual(h.managerCalls.at(-1), ['activateWorkspace', { windowId: 'win-1', workspaceKey: 'ws-b', autoCreate: false }])
+})
+
+test('E：ACTIVATE_WORKSPACE role/坏 workspaceKey 被拒，不触达 viewManager', () => {
+  const denied = createHarness({ role: null })
+  const r = denied.ipcMain.invoke(CORE_CHANNELS.TERMINAL_VIEW_ACTIVATE_WORKSPACE, { sender: CONTROL_SENDER }, { workspaceKey: 'ws-a' })
+  assert.equal(r.code, 'role')
+  assert.equal(denied.managerCalls.length, 0)
+
+  const h = createHarness()
+  for (const bad of ['', '\0', 'x'.repeat(2048), 42]) {
+    const result = h.ipcMain.invoke(CORE_CHANNELS.TERMINAL_VIEW_ACTIVATE_WORKSPACE, { sender: CONTROL_SENDER }, { workspaceKey: bad })
+    assert.equal(result.code, 'workspace-key', JSON.stringify(bad))
+  }
+  assert.equal(h.managerCalls.length, 0)
+})
+
+test('E：REAP_WORKSPACE 控制面转发，viewId 由 sender 推导；role/坏 key 被拒', () => {
+  const h = createHarness()
+  const ok = h.ipcMain.invoke(CORE_CHANNELS.TERMINAL_VIEW_REAP_WORKSPACE, { sender: CONTROL_SENDER }, {
+    viewId: 'view-evil', // 伪造字段无效
+    workspaceKey: 'ws-a',
+  })
+  assert.deepEqual(ok, { status: 'reaped', count: 0 })
+  assert.deepEqual(h.brokerCalls, [['reapWorkspace', { viewId: 'view-1', workspaceKey: 'ws-a' }]])
+
+  const denied = createHarness({ role: null })
+  const r = denied.ipcMain.invoke(CORE_CHANNELS.TERMINAL_VIEW_REAP_WORKSPACE, { sender: CONTROL_SENDER }, { workspaceKey: 'ws-a' })
+  assert.equal(r.code, 'role')
+  assert.equal(denied.brokerCalls.length, 0)
+
+  const bad = h.ipcMain.invoke(CORE_CHANNELS.TERMINAL_VIEW_REAP_WORKSPACE, { sender: CONTROL_SENDER }, { workspaceKey: '' })
+  assert.equal(bad.code, 'workspace-key')
+  // 坏 key 未触达 broker
+  assert.equal(h.brokerCalls.length, 1)
 })

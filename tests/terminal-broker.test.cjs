@@ -306,3 +306,143 @@ test('host error 事件：descriptor 标 crashed 并投影状态', () => {
   assert.equal(h.broker.getViewState('view-1').terminals[0].status, 'crashed')
   assert.equal(h.lastRendererPush('win-1').payload.terminals[0].status, 'crashed')
 })
+
+// ── E 线：每项目独立终端（激活/自动建/回收 + workspaceKey 投影）──
+
+test('E：VIEW_STATE/getViewState 每终端补 workspaceKey；创建时该项目活跃槽记忆', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  const t1 = createTerminal(h, { requestId: 'r1', workspaceKey: 'ws-a' })
+  const t2 = createTerminal(h, { requestId: 'r2', workspaceKey: 'ws-b' })
+  for (const [terminalId, ws] of [[t1, 'ws-a'], [t2, 'ws-b']]) {
+    const state = h.broker.getViewState('view-1')
+    const entry = state.terminals.find(t => t.terminalId === terminalId)
+    assert.equal(entry.workspaceKey, ws, `terminal ${terminalId} workspaceKey`)
+    const renderer = h.lastRendererPush('win-1').payload
+    assert.equal(renderer.terminals.find(t => t.terminalId === terminalId).workspaceKey, ws)
+  }
+  // 轻量投影仍然不含 cwd（设计 6.3 不变）
+  assert.equal(JSON.stringify(h.lastRendererPush('win-1').payload).includes('D:/repo'), false)
+})
+
+test('E：activateWorkspace 选中已有项目终端（记忆槽优先于最新）并发 ACTIVATE', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  const t1 = createTerminal(h, { requestId: 'r1', workspaceKey: 'ws-a' })
+  const t2 = createTerminal(h, { requestId: 'r2', workspaceKey: 'ws-a' })
+  const t3 = createTerminal(h, { requestId: 'r3', workspaceKey: 'ws-b' })
+  // ws-a 记忆槽 = t2（该 ws 最后创建）。手动把 ws-a 记忆槽改到较旧的 t1
+  //（模拟用户之前在 ws-a 里点过 t1 tab）
+  h.broker.selectTerminal({ viewId: 'view-1', terminalId: t1 })
+  assert.equal(h.broker.getViewState('view-1').activeTerminalId, t1)
+  // 切到 ws-b（模拟用户此刻在项目 B）→ active = t3
+  h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-b' })
+  assert.equal(h.broker.getViewState('view-1').activeTerminalId, t3)
+
+  // 切回 ws-a → 恢复记忆槽 t1，而非最新 t2
+  const pushesBefore = h.viewPushes.length
+  const result = h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-a' })
+  assert.deepEqual(result, { status: 'selected', terminalId: t1 })
+  assert.equal(h.broker.getViewState('view-1').activeTerminalId, t1)
+  assert.equal(h.lastViewPush('view-1', BROKER_CHANNELS.ACTIVATE).payload.terminalId, t1)
+  assert.ok(h.viewPushes.length > pushesBefore, '切项目应产生 ACTIVATE/投影')
+
+  // 已是活跃目标 → noop：不重复发 ACTIVATE
+  const pushesAfter = h.viewPushes.length
+  const noop = h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-a' })
+  assert.equal(noop.status, 'selected')
+  assert.equal(noop.terminalId, t1)
+  assert.equal(h.viewPushes.length, pushesAfter, '已活跃不应重复推送')
+})
+
+test('E：activateWorkspace 空项目 autoCreate 经 grant 流程自动建首个', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  const result = h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-a', autoCreate: true })
+  assert.equal(result.status, 'creating')
+  assert.equal(result.grantStatus, 'granted')
+  assert.ok(result.requestId)
+  const grantPush = h.lastViewPush('view-1', BROKER_CHANNELS.CREATE_GRANT)
+  assert.equal(grantPush.payload.requestId, result.requestId)
+  assert.equal(h.hostCommands.length, 0, 'grant 阶段尚未 spawn')
+  // 消费 token 真正 spawn → 会话属于 ws-a 且成为该项目活跃槽
+  const terminalId = h.broker.handleViewCreate({
+    viewId: 'view-1', requestId: result.requestId, cwdToken: grantPush.payload.cwdToken, cols: 80, rows: 24,
+  }).terminalId
+  assert.ok(terminalId)
+  const state = h.broker.getViewState('view-1')
+  assert.equal(state.terminals[0].workspaceKey, 'ws-a')
+  assert.equal(state.activeTerminalId, terminalId)
+})
+
+test('E：activateWorkspace 空项目 autoCreate=false 返回 empty，不建不推', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  const pushesBefore = h.viewPushes.length
+  const result = h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-a', autoCreate: false })
+  assert.deepEqual(result, { status: 'empty' })
+  assert.equal(h.viewPushes.length, pushesBefore, 'empty 不产生任何推送')
+  assert.equal(h.hostCommands.length, 0)
+})
+
+test('E：activateWorkspace 未授权/超限经 grant 拒绝（抛 TerminalProtocolError）', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  assert.equal(codeOf(() => h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-x', autoCreate: true })), 'workspace-not-authorized')
+  // 窗口塞满 → autoCreate 建不了，grant 限额拒绝
+  for (let i = 0; i < LIMITS.MAX_TERMINALS_PER_WINDOW; i += 1) {
+    createTerminal(h, { requestId: `r-${i}` })
+  }
+  assert.equal(codeOf(() => h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-b', autoCreate: true })), 'limit')
+})
+
+test('E：reapWorkspace 杀+清该项目全部终端，active 悬空置 null，不影响他项目槽', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  const t1 = createTerminal(h, { requestId: 'r1', workspaceKey: 'ws-a' })
+  const t2 = createTerminal(h, { requestId: 'r2', workspaceKey: 'ws-b' })
+  const t3 = createTerminal(h, { requestId: 'r3', workspaceKey: 'ws-a' })
+  // active = t3（ws-a），ws-a 记忆槽 = t3，ws-b 记忆槽 = t2
+  const result = h.broker.reapWorkspace({ viewId: 'view-1', workspaceKey: 'ws-a' })
+  assert.deepEqual(result, { status: 'reaped', count: 2 })
+  assert.deepEqual(h.hostCommands.filter(c => c.type === 'kill').map(c => c.terminalId).sort(), [t1, t3].sort())
+  const state = h.broker.getViewState('view-1')
+  assert.deepEqual(state.terminals.map(t => t.terminalId), [t2])
+  assert.equal(state.terminals[0].workspaceKey, 'ws-b')
+  // active 属于被回收项目 → null（绝不跳到 ws-b 的 t2）
+  assert.equal(state.activeTerminalId, null)
+  // ws-b 记忆槽保留：再激活 ws-b 恢复 t2
+  const activate = h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-b' })
+  assert.deepEqual(activate, { status: 'selected', terminalId: t2 })
+  assert.equal(h.broker.getViewState('view-1').activeTerminalId, t2)
+})
+
+test('E：reapWorkspace 后 active 属于他项目时保留', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  const t1 = createTerminal(h, { requestId: 'r1', workspaceKey: 'ws-a' })
+  const t2 = createTerminal(h, { requestId: 'r2', workspaceKey: 'ws-b' })
+  h.broker.selectTerminal({ viewId: 'view-1', terminalId: t2 }) // active = t2 (ws-b)
+  const result = h.broker.reapWorkspace({ viewId: 'view-1', workspaceKey: 'ws-a' })
+  assert.deepEqual(result, { status: 'reaped', count: 1 })
+  const state = h.broker.getViewState('view-1')
+  assert.deepEqual(state.terminals.map(t => t.terminalId), [t2])
+  assert.equal(state.activeTerminalId, t2)
+  // 空 workspace 回收 → count 0，无副作用
+  const noop = h.broker.reapWorkspace({ viewId: 'view-1', workspaceKey: 'ws-gone' })
+  assert.deepEqual(noop, { status: 'reaped', count: 0 })
+  assert.deepEqual(h.broker.getViewState('view-1').terminals.map(t => t.terminalId), [t2])
+})
+
+test('E：removeTerminal 活跃回退只限同项目，绝不跨项目跳', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  const t1 = createTerminal(h, { requestId: 'r1', workspaceKey: 'ws-a' })
+  const t2 = createTerminal(h, { requestId: 'r2', workspaceKey: 'ws-b' })
+  h.broker.selectTerminal({ viewId: 'view-1', terminalId: t1 })
+  // t1 (ws-a) 退出：同项目已无剩余 → active 置 null，而不是跳到 ws-b 的 t2
+  h.broker.handleHostEvent({ ...WIN_CMD, type: 'exit', terminalId: t1, exitCode: 0, signal: '' })
+  const state = h.broker.getViewState('view-1')
+  assert.deepEqual(state.terminals.map(t => t.terminalId), [t2])
+  assert.equal(state.activeTerminalId, null)
+})

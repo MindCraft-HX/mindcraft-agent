@@ -151,6 +151,32 @@ function registerTerminalIpc({ ipcMain, broker, viewManager, roles, controlRoles
     }
   })
 
+  // E 线（每项目独立终端）：切到某项目 → 恢复其会话/自动建首个。走
+  // viewManager.activateWorkspace（视图加载中排队，ready 后兑现）。
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_VIEW_ACTIVATE_WORKSPACE, (event, payload = {}) => {
+    try {
+      assertControlSender(event.sender)
+      return viewManager.activateWorkspace({
+        windowId: windowIdFor(event.sender),
+        workspaceKey: validateWorkspaceKey(payload.workspaceKey),
+        autoCreate: payload.autoCreate !== false,
+      })
+    } catch (err) {
+      return toErrorPayload(err)
+    }
+  })
+
+  // E 线（项目关闭回收）：杀掉并移除该项目在本窗口的全部终端，释放上限。
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_VIEW_REAP_WORKSPACE, (event, payload = {}) => {
+    try {
+      assertControlSender(event.sender)
+      const viewId = viewIdForWindow(windowIdFor(event.sender))
+      return broker.reapWorkspace({ viewId, workspaceKey: validateWorkspaceKey(payload.workspaceKey) })
+    } catch (err) {
+      return toErrorPayload(err)
+    }
+  })
+
   // T5：主题不绑 viewEpoch——per-window 缓存跨 view 重建存活（viewManager
   // 在 markReady 重放），renderer 无需等 ready 即可设置
   ipcMain.handle(CORE_CHANNELS.TERMINAL_SET_THEME, (event, payload = {}) => {

@@ -19,6 +19,8 @@ const TERMINAL_CHANNELS = Object.freeze({
   TERMINAL_VIEW_NEW: 'terminal-view-new',
   TERMINAL_VIEW_SELECT: 'terminal-view-select',
   TERMINAL_VIEW_KILL_ACTIVE: 'terminal-view-kill-active',
+  TERMINAL_VIEW_ACTIVATE_WORKSPACE: 'terminal-view-activate-workspace',
+  TERMINAL_VIEW_REAP_WORKSPACE: 'terminal-view-reap-workspace',
   // 投影（main -> workbench renderer）
   TERMINAL_VIEW_STATE: 'terminal-view-state',
   TERMINAL_VIEW_ERROR: 'terminal-view-error',
