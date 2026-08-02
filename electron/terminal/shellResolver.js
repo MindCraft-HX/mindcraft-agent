@@ -71,6 +71,12 @@ function buildTerminalEnv({ platform = process.platform, sourceEnv = process.env
   const env = {
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
+    // D2：dev server 不自动弹系统浏览器（验收：不要无关紧要的系统浏览器弹窗，
+    // 而是由终端 URL 点击后在 app 内浏览器模块打开）。BROWSER=none 是 Vite/
+    // create-react-app 等 Web 工具遵守的"禁用自动 open"约定；原生客户端
+    //（Tauri/Electron dev 等）不走 BROWSER，不受影响。allowlist 从不透传宿主
+    // BROWSER 值，故此处固定注入 none 为 app 内开发语义。
+    BROWSER: 'none',
   }
   if (platform === 'win32') {
     for (const key of WIN_ENV_ALLOWLIST) {

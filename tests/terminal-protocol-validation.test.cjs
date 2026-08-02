@@ -115,7 +115,7 @@ test('resolveShellCandidates: Windows pwsh 优先，posix $SHELL 去重', () => 
   assert.deepEqual(noShell.map(c => c.shell), ['/bin/zsh', '/bin/bash'])
 })
 
-test('buildTerminalEnv: 只含 allowlist，绝不透传 provider/API key', () => {
+test('buildTerminalEnv: 只含 allowlist + D2 BROWSER=none，绝不透传 provider/API key', () => {
   const win = buildTerminalEnv({
     platform: 'win32',
     sourceEnv: {
@@ -132,6 +132,9 @@ test('buildTerminalEnv: 只含 allowlist，绝不透传 provider/API key', () =>
   assert.equal(win.Path, 'C:\\Windows\\system32')
   assert.equal(win.SYSTEMROOT, 'C:\\Windows')
   assert.equal(win.TERM, 'xterm-256color')
+  // D2：PTY env 固定注入 BROWSER=none——dev server 不自动弹系统浏览器，
+  // 页面由终端 URL 点击后在 app 内浏览器模块打开（Vite/CRA 遵守该约定）
+  assert.equal(win.BROWSER, 'none')
   // T5b：profile 兼容放宽——标准系统/路径变量进 PTY（大小写不敏感摘取）
   assert.equal(win.UserProfile, 'C:\\Users\\x')
   assert.equal(win.TMP, 'C:\\Users\\x\\AppData\\Local\\Temp')
@@ -148,6 +151,7 @@ test('buildTerminalEnv: 只含 allowlist，绝不透传 provider/API key', () =>
   assert.equal(posix.PATH, '/usr/bin')
   assert.equal(posix.HOME, '/Users/x')
   assert.equal(posix.OPENAI_API_KEY, undefined)
+  assert.equal(posix.BROWSER, 'none')
 })
 
 test('sanitizeExternalUrl（T5d）：只放行 http/https，其余静默拒绝', () => {
