@@ -176,7 +176,27 @@ consoleCollect(webContents)         — 收集 console 条目（open-design runt
 
 线 B 不依赖线 A（可先行，为线 A 验收铺路）；线 A 验收使用线 B 的截图能力。
 
+### 7.1 `test-results/` 约定（E3）
+
+| 类别 | 文件名 | 说明 |
+| --- | --- | --- |
+| 成功模式 | `phase7-browser-chrome.png` / `phase7-preview-page.png` | 固定名，每次运行覆盖——预期模式的验收依据 |
+| 失败模式 | `failure-renderer-<stamp>.png` | 主 renderer 截图（浏览器 chrome 可见），时间戳后缀不覆盖历史 |
+| 失败模式 | `failure-preview-<stamp>.png` | 浏览器模块 active tab 截图（best effort，无预览 tab 时跳过） |
+| 失败模式 | `failure-renderer-<stamp>.json` | 结构性 DOM 摘要（元素计数/挂载标志；P 红线 3：不含 URL/标题/地址栏值） |
+| 失败模式 | `failure-summary.txt` | 本次捕获清单 + route（人工快速定位入口） |
+
+捕获时机与判据：suite 任一用例失败且 app 仍存活时，`after()` 在杀进程前自动落盘。
+判据 = 用例体抛未捕获异常（断言失败/超时）；跳过/正常返回不落盘。node:test 的
+`TestContext.passed` 在用例体内恒为实时态（false），不能用于 try/finally，故
+`smoke-boot.cjs` 以包装器 `captureIt` 包裹每个 `it`（catch 后置位再 rethrow）。
+重启用例（Phase 3b）后外层 `readyData` 跟随最新实例，保证诊断打当前存活的 driverPort。
+
+保留策略：`test-results/` 已 gitignore，本地保留便于诊断；CI 保留最近一次运行产物。
+
 > **线 B 实施状态（2026-08-02）**：E1 完成，commit `9f9071c`（`tests/e2e/e2e-driver.cjs` 零依赖驱动 helper：capturePage/evalInPage/findRect/click/input/type/waitFor/consoleCollect，Electron 36 console-message 新签名兼容 + 测试桩 Buffer/NativeImage 双兼容；`tests/e2e/e2e-driver.test.cjs` 9 用例），gate：npm test 341、contract 799。坑：Node 扩展名省略 require 不自动补 `.cjs`，须显式 `require('./e2e-driver.cjs')`。E2 完成（commit 见 §10.13 台账）：`e2eSmokeHook.js` 暴露 HTTP 驱动端口（127.0.0.1 随机端口，POST /rpc eval/capture/input，target win | preview-active）+ `previewViewManager.getTabWebContents` 探针访问器 + `tests/e2e/e2e-hook-client.cjs` webContents-like 代理（E1 driver 直接复用）+ smoke-boot Phase 7 三条用例（加载/多标签/截图落 test-results/）。**同时修复真实产品 bug**：`navigationCoordinator.dispatch` 的 already-active 短路豁免 `open-preview`（否则模块已是当前路由时二次消息链接 URL 被吞）。gate 全绿：npm test 342、dev 冒烟 29/29（含 Phase 7）、打包冒烟 29/29。
+
+> **线 B 实施状态（2026-08-02）— E3 完成**（commit 见 §10.14 台账）：截图规范落地。`test-results/` 约定见 §7.1；捕获判据 = 用例体抛未捕获异常（断言失败/超时）即置位，跳过/正常返回不置位（node:test 的 `TestContext.passed` 在用例体内恒为 false，故以包装器 `captureIt` 包裹每个 it）。失败注入模拟验证：dev 冒烟强制失败 → `failure-renderer-*.png`（166KB）/ `failure-preview-*.png` / `failure-renderer-*.json` / `failure-summary.txt` 正常落盘，DOM 摘要确认无 URL/标题/地址栏值。gate 全绿：npm test 342、dev 冒烟 29/29、打包冒烟 29/29，成功路径不产生失败件。
 
 > **实施状态（2026-08-02）**：线 A B1–B6 全部完成，commit `c172b97`（原型+计划）→ `74bf549`（B2）→ `1aa74a3`（B4）→ `56aee7a`（B5）→ `2889edd`（B6）。B6 为 code-review 收尾（`119bbd3..HEAD` 全分支 8 角度 + 自核验），9 项修复（A1 全局外链处理器跳过预览视图 / A2 日志去 URL / A3 补 will-redirect / A4 adapter.dispose / B1 pending 溢出明确拒绝 / B2 drain 微任务归一 / C2 requestId 全路径回显 / C6 syncState merge / G5 图标），gate 全绿：npm test 332、contract 799、build、e2e 26（含 Phase 6 浏览器模块断言）。线 A 验收遗留：win 打包冒烟见台账 §10.11。
 
@@ -217,7 +237,7 @@ consoleCollect(webContents)         — 收集 console 条目（open-design runt
 - 分屏、splitter 拖动、parked 折叠、窗口 resize 下 view bounds 始终正确，隐藏不残留、不抢焦点。
 - 消息内 URL 可“在浏览器中打开”送入浏览器模块。
 - 终端回归不受影响（view 管线泛化不破坏 terminalViewManager 语义）。
-- E2E 双冒烟（dev + packaged）通过；浏览器模块用例含截图。
+- E2E 双冒烟（dev + packaged）通过；浏览器模块用例含截图，失败自动落盘诊断截图（约定见 §7.1）。
 
 ---
 

@@ -30,6 +30,23 @@ const { describe, it, before, after } = require('node:test');
 const driver = require('./e2e-driver.cjs');
 const { createWebContentsProxy } = require('./e2e-hook-client.cjs');
 
+// 线 B E3：截图规范——任何用例失败都置位，after() 在杀进程前把诊断件落盘到
+// test-results/（约定见设计文档 §7.1）。用包装器捕获失败：node:test 的
+// TestContext.passed 在用例体内恒为 false（实时态而非结果态），无法用于
+// try/finally 判据，故以"用例体抛未捕获异常即失败"包装每个 it。跳过/正常
+// 返回不置位；断言失败/超时抛错必然置位。
+let suiteHadFailure = false;
+function captureIt(name, fn) {
+  it(name, async function (t) {
+    try {
+      await fn(t);
+    } catch (error) {
+      suiteHadFailure = true;
+      throw error;
+    }
+  });
+}
+
 const ROOT = path.resolve(__dirname, '..', '..');
 // T3 起包含终端真机链路探针（沙箱视图加载 + 真 PTY spawn + echo 往返），
 // 最坏路径显著长于纯 boot smoke，默认超时放宽到 90s。
@@ -169,12 +186,66 @@ describe('Electron E2E Boot Smoke (T196)', () => {
   let previewServer = null;
   let previewPort = 0;
 
-  it('electron binary is available', () => {
+  // E3 截图规范：suite 有失败且 app 仍存活时，把诊断件落盘到 test-results/
+  // （成功模式截图 phase7-*.png 固定名覆盖；失败件带时间戳后缀不覆盖历史）。
+  // 逐项独立 try/catch——app 崩溃等极端情况下一项失败不阻断其余诊断采集。
+  // P 红线 3（不记录 URL/标题/浏览历史/地址栏输入）：结构性 DOM 摘要只留
+  // 元素计数与挂载标志，显式省略地址栏值；不 dump innerText/标题。
+  async function captureFailureArtifacts() {
+    const resultsDir = path.join(ROOT, 'test-results');
+    fs.mkdirSync(resultsDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const captured = [];
+
+    try {
+      const winProxy = createWebContentsProxy(readyData.driverPort, 'win');
+      const shot = await driver.capturePage(winProxy, path.join(resultsDir, `failure-renderer-${stamp}.png`));
+      captured.push(`failure-renderer-${stamp}.png (${shot.bytes} bytes)`);
+    } catch (error) {
+      captured.push(`failure-renderer capture failed: ${error.message}`);
+    }
+
+    try {
+      const previewProxy = createWebContentsProxy(readyData.driverPort, 'preview-active');
+      const shot = await driver.capturePage(previewProxy, path.join(resultsDir, `failure-preview-${stamp}.png`));
+      captured.push(`failure-preview-${stamp}.png (${shot.bytes} bytes)`);
+    } catch (error) {
+      captured.push(`failure-preview skipped: ${error.message}`);
+    }
+
+    try {
+      const winProxy = createWebContentsProxy(readyData.driverPort, 'win');
+      const dom = await driver.evalInPage(winProxy, `(() => ({
+        hasBrowserPreview: !!document.querySelector('.browser-preview'),
+        tabCount: document.querySelectorAll('.bp-tab').length,
+        addressPresent: !!document.querySelector('.bp-address'),
+        addressValueOmitted: true,
+        route: ${JSON.stringify(readyData.route || '')},
+      }))()`);
+      const dumpPath = path.join(resultsDir, `failure-renderer-${stamp}.json`);
+      fs.writeFileSync(dumpPath, JSON.stringify(dom, null, 2));
+      captured.push(`failure-renderer-${stamp}.json (structural DOM dump, URLs omitted)`);
+    } catch (error) {
+      captured.push(`failure-renderer DOM dump failed: ${error.message}`);
+    }
+
+    const summaryPath = path.join(resultsDir, 'failure-summary.txt');
+    fs.writeFileSync(summaryPath, [
+      `MindCraft E2E failure artifacts — ${new Date().toISOString()}`,
+      `route: ${readyData.route || ''}`,
+      ...captured,
+      '',
+    ].join('\n'));
+    console.warn('[e2e] suite had failures; diagnostics under test-results/:');
+    for (const line of captured) console.warn(`[e2e]   ${line}`);
+  }
+
+  captureIt('electron binary is available', () => {
     const bin = findElectronBinary();
     assert.ok(bin, 'electron binary not found in node_modules/.bin');
   });
 
-  it('app boots and signals readiness', async function (t) {
+  captureIt('app boots and signals readiness', async function (t) {
     if (process.env.SKIP_E2E || process.env.CI) {
       t.skip();
       return;
@@ -217,7 +288,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     readyData = result.readyData;
   });
 
-  it('main window loads expected route', function (t) {
+  captureIt('main window loads expected route', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.ok(readyData.route, 'should have route');
     const validRoutes = ['#/main/home', '#/main/codeHub', '#/main/claudeCode', '#/main/codex'];
@@ -227,7 +298,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     );
   });
 
-  it('preload bridge is intact', function (t) {
+  captureIt('preload bridge is intact', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.hasPreloadBridge, true, 'window.electronAPI must exist');
     assert.ok(Array.isArray(readyData.preloadKeys), 'preloadKeys should be array');
@@ -244,12 +315,12 @@ describe('Electron E2E Boot Smoke (T196)', () => {
 
   // ── Phase 1: IPC contract smoke ──
 
-  it('Phase 1: preload bridge ping works', function (t) {
+  captureIt('Phase 1: preload bridge ping works', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.pingOk, true, 'pingOk should be true');
   });
 
-  it('Phase 1: provider count is zero for fresh userData', function (t) {
+  captureIt('Phase 1: provider count is zero for fresh userData', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.providerCount, 0,
       'providerCount should be 0 for fresh userData');
@@ -257,7 +328,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
 
   // ── Phase 2: Settings boundary ──
 
-  it('Phase 2: settings store is accessible', function (t) {
+  captureIt('Phase 2: settings store is accessible', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.settingsLoaded, true, 'settingsLoaded should be true');
     assert.ok(Array.isArray(readyData.settingsKeys), 'settingsKeys should be array');
@@ -269,7 +340,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     );
   });
 
-  it('Phase 2: app version is defined', function (t) {
+  captureIt('Phase 2: app version is defined', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.ok(typeof readyData.appVersion === 'string' && readyData.appVersion.length > 0,
       'appVersion should be non-empty string');
@@ -277,25 +348,25 @@ describe('Electron E2E Boot Smoke (T196)', () => {
 
   // ── Phase 3: Session restore ──
 
-  it('Phase 3: Claude session listing returns zero', function (t) {
+  captureIt('Phase 3: Claude session listing returns zero', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.claudeSessionsCount, 0,
       'claudeSessionsCount should be 0 for empty userData');
   });
 
-  it('Phase 3: CodeX session listing returns zero', function (t) {
+  captureIt('Phase 3: CodeX session listing returns zero', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.codexSessionsCount, 0,
       'codexSessionsCount should be 0 for empty userData');
   });
 
-  it('Phase 3: Claude scan finds seeded session', function (t) {
+  captureIt('Phase 3: Claude scan finds seeded session', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.claudeSeededCount, 1,
       'should find exactly 1 seeded Claude session');
   });
 
-  it('Phase 3: CodeX scan finds seeded session', function (t) {
+  captureIt('Phase 3: CodeX scan finds seeded session', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.codexSeededCount, 1,
       'should find exactly 1 seeded CodeX session');
@@ -303,19 +374,19 @@ describe('Electron E2E Boot Smoke (T196)', () => {
 
   // ── Phase 4: Provider CRUD smoke ──
 
-  it('Phase 4: provider CRUD roundtrip succeeds', function (t) {
+  captureIt('Phase 4: provider CRUD roundtrip succeeds', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.providerRoundtripOk, true,
       'providerRoundtripOk should be true');
   });
 
-  it('Phase 4: initial provider count is zero', function (t) {
+  captureIt('Phase 4: initial provider count is zero', function (t) {
     if (!readyData?.providerCrudDetail) { t.skip(); return; }
     assert.strictEqual(readyData.providerCrudDetail.initialCount, 0,
       'initial provider count should be 0');
   });
 
-  it('Phase 4: write-then-delete is consistent', function (t) {
+  captureIt('Phase 4: write-then-delete is consistent', function (t) {
     if (!readyData?.providerCrudDetail) { t.skip(); return; }
     const d = readyData.providerCrudDetail;
     assert.strictEqual(d.afterWriteCount, 1, 'after write should be 1');
@@ -324,7 +395,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
 
   // ── Phase 2b: Settings sanitizer ──
 
-  it('Phase 2b: sanitizer removes MindCraft fields from settings.json', function (t) {
+  captureIt('Phase 2b: sanitizer removes MindCraft fields from settings.json', function (t) {
     if (!readyData?.sanitizerDetail) { t.skip(); return; }
     const d = readyData.sanitizerDetail;
     assert.strictEqual(d.hasGitMirrorUrl, false,
@@ -335,7 +406,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
       'permissionPolicy must NOT leak into settings.json');
   });
 
-  it('Phase 2b: sanitizer preserves SDK-owned fields', function (t) {
+  captureIt('Phase 2b: sanitizer preserves SDK-owned fields', function (t) {
     if (!readyData?.sanitizerDetail) { t.skip(); return; }
     const d = readyData.sanitizerDetail;
     assert.strictEqual(d.modelPreserved, true,
@@ -344,7 +415,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
       'skipWebFetchPreflight (SDK field) must be preserved in settings.json');
   });
 
-  it('Phase 2b: sanitizer roundtrip succeeds', function (t) {
+  captureIt('Phase 2b: sanitizer roundtrip succeeds', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.sanitizerOk, true,
       'sanitizerOk should be true');
@@ -352,41 +423,41 @@ describe('Electron E2E Boot Smoke (T196)', () => {
 
   // ── Phase 5: Terminal roundtrip（T3，设计 6.x 真机链路）──
 
-  it('Phase 5: terminal view + PTY roundtrip succeeds', function (t) {
+  captureIt('Phase 5: terminal view + PTY roundtrip succeeds', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.terminalOk, true,
       `terminalOk should be true, detail: ${JSON.stringify(readyData.terminalDetail)}`);
   });
 
-  it('Phase 5: sandboxed terminal view became ready', function (t) {
+  captureIt('Phase 5: sandboxed terminal view became ready', function (t) {
     if (!readyData?.terminalDetail) { t.skip(); return; }
     assert.strictEqual(readyData.terminalDetail.viewReady, true, 'viewReady should be true');
   });
 
-  it('Phase 5: byte-level echo roundtrip through real PTY', function (t) {
+  captureIt('Phase 5: byte-level echo roundtrip through real PTY', function (t) {
     if (!readyData?.terminalDetail) { t.skip(); return; }
     assert.strictEqual(readyData.terminalDetail.echoed, true, 'echoed should be true');
   });
 
-  it('Phase 5: killActive reclaims the terminal', function (t) {
+  captureIt('Phase 5: killActive reclaims the terminal', function (t) {
     if (!readyData?.terminalDetail) { t.skip(); return; }
     assert.strictEqual(readyData.terminalDetail.killed, true, 'killed should be true');
   });
 
   // ── Phase 6: 浏览器预览模块（P8/B4：消息链接"在浏览器中打开"）──
 
-  it('Phase 6: message link opens the browser preview module and echoes the URL', function (t) {
+  captureIt('Phase 6: message link opens the browser preview module and echoes the URL', function (t) {
     if (!readyData) { t.skip(); return; }
     assert.strictEqual(readyData.previewOk, true,
       `previewOk should be true, detail: ${JSON.stringify(readyData.previewDetail)}`);
   });
 
-  it('Phase 6: browser preview module actually mounted', function (t) {
+  captureIt('Phase 6: browser preview module actually mounted', function (t) {
     if (!readyData?.previewDetail) { t.skip(); return; }
     assert.strictEqual(readyData.previewDetail.mounted, true, '.browser-preview should mount');
   });
 
-  it('Phase 6: address bar echoes the dispatched URL', function (t) {
+  captureIt('Phase 6: address bar echoes the dispatched URL', function (t) {
     if (!readyData?.previewDetail) { t.skip(); return; }
     assert.strictEqual(readyData.previewDetail.address, 'https://e2e-preview.example.com/page',
       '.bp-address should echo the message-link URL');
@@ -412,7 +483,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     return false;
   }
 
-  it('Phase 7: browser module opens a real localhost page — title propagates through the full chain', async function (t) {
+  captureIt('Phase 7: browser module opens a real localhost page — title propagates through the full chain', async function (t) {
     if (phase7Skip(t)) return;
     previewServer = await startPreviewServer();
     previewPort = previewServer.address().port;
@@ -439,7 +510,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     assert.strictEqual(address, pageUrl, '.bp-address should echo the localhost page URL');
   });
 
-  it('Phase 7: multi-tab — open / switch / close via driver clicks', async function (t) {
+  captureIt('Phase 7: multi-tab — open / switch / close via driver clicks', async function (t) {
     if (phase7Skip(t)) return;
     if (!previewServer) { t.skip('preview server not started'); return; }
     const pageUrl = `http://127.0.0.1:${previewPort}/page`;
@@ -480,7 +551,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     );
   });
 
-  it('Phase 7: screenshot — renderer chrome + preview page land in test-results/', async function (t) {
+  captureIt('Phase 7: screenshot — renderer chrome + preview page land in test-results/', async function (t) {
     if (phase7Skip(t)) return;
     if (!previewServer) { t.skip('preview server not started'); return; }
     const resultsDir = path.join(ROOT, 'test-results');
@@ -505,7 +576,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
 
   // ── Phase 3b: Restart and verify no duplicates ──
 
-  it('Phase 3b: reboot preserves session count (no duplicates)', async function (t) {
+  captureIt('Phase 3b: reboot preserves session count (no duplicates)', async function (t) {
     if (!readyData || process.env.SKIP_E2E || process.env.CI) {
       t.skip();
       return;
@@ -533,6 +604,9 @@ describe('Electron E2E Boot Smoke (T196)', () => {
       readyFileSuffix: '.e2e-ready-2',
     });
     electronProcess = result.process;
+    // E3：外层 readyData 跟随最新实例——after() 失败诊断要打当前存活的
+    // driverPort，不能停留在第一个实例的旧端口（首个实例已被杀）。
+    readyData = result.readyData;
     const secondData = result.readyData;
 
     // Session counts must NOT have doubled
@@ -548,7 +622,15 @@ describe('Electron E2E Boot Smoke (T196)', () => {
       'fresh CodeX scan should return 0 after restart');
   });
 
-  after(() => {
+  after(async () => {
+    // E3 截图规范：先落盘失败诊断件（app 仍存活时），再杀进程/清理。
+    if (suiteHadFailure && electronProcess && !electronProcess.killed && readyData?.driverPort) {
+      try {
+        await captureFailureArtifacts();
+      } catch (error) {
+        console.warn(`[e2e] failure artifact capture errored: ${error.message}`);
+      }
+    }
     // Ensure electron is killed
     try { if (electronProcess && !electronProcess.killed) electronProcess.kill(); } catch (_) {}
     // Close the Phase 7 local preview server
