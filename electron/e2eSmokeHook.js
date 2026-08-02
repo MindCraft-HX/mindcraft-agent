@@ -338,6 +338,17 @@ function installE2EHook(win, deps = {}) {
               terminalDetail.echoed = echoed;
               if (!echoed) {
                 terminalDetail.screenSample = String(await readScreen()).slice(-200);
+                // 失败诊断：区分"数据面未送达"（recentOutput 空）vs
+                // "xterm 渲染/可见性"（recentOutput 有内容但屏空/pane 缺失）
+                terminalDetail.recentOutput = String(
+                  await viewWc.executeJavaScript("window.__terminalRecentOutput || ''")
+                ).slice(-2000);
+                terminalDetail.paneCount = await viewWc.executeJavaScript(
+                  "document.querySelectorAll('.terminal-pane').length");
+                terminalDetail.activePaneCount = await viewWc.executeJavaScript(
+                  "document.querySelectorAll('.terminal-pane.is-active').length");
+                terminalDetail.viewBanner = String(await viewWc.executeJavaScript(
+                  "(document.getElementById('terminal-banner') || {}).textContent || ''"));
               }
 
               // 5. kill active → 投影清空
@@ -363,6 +374,11 @@ function installE2EHook(win, deps = {}) {
       // 桥：renderer 控制面 → terminalIpc → viewManager → broker → host
       // spawn PTY（每项目独立 shell）。
       let terminalElineDetail = {};
+      // E 线 cleanup 变量提升到 try 外：finally 无条件回收（即使断言中途
+      // throw 也清 PTY/授权/临时目录，不留 e2e 残迹——review #11）
+      let elineWsA = null;
+      let elineWsB = null;
+      let elineApiCall = null;
       try {
         const fs9 = require('fs');
         const path9 = require('path');
@@ -377,12 +393,15 @@ function installE2EHook(win, deps = {}) {
         const entryB = registerOpenedWorkspace({ cwd: projB, label: 'proj-b', source: 'e2e-eline' });
         const wsA = entryA && entryA.workspaceKey;
         const wsB = entryB && entryB.workspaceKey;
+        elineWsA = wsA || null;
+        elineWsB = wsB || null;
         const viewId = `terminal-view-win-${win.webContents.id}`;
         const readState = () => {
           try { return broker.getViewState(viewId); } catch (_) { return { terminals: [] }; }
         };
         const sleep = ms => new Promise(r => setTimeout(r, ms));
         const apiCall = expr => win.webContents.executeJavaScript(`(async () => ${expr})()`);
+        elineApiCall = apiCall;
         const waitRunning = async (wsKey) => {
           for (let i = 0; i < 20; i += 1) {
             const term = readState().terminals.find(t => t.workspaceKey === wsKey && t.status === 'running');
@@ -441,14 +460,39 @@ function installE2EHook(win, deps = {}) {
             aTabs.length === 1 &&
             bTabs.length === 1);
 
-          // 清理：回收两个 workspace，释放 PTY/额度
-          await apiCall(`window.electronAPI.terminalReapWorkspace({ workspaceKey: ${JSON.stringify(wsA)} })`);
-          await apiCall(`window.electronAPI.terminalReapWorkspace({ workspaceKey: ${JSON.stringify(wsB)} })`);
         } else {
           terminalElineDetail = { ok: false, error: 'workspace registration or broker missing' };
         }
       } catch (e) {
         terminalElineDetail = { ...terminalElineDetail, ok: false, error: e.message };
+      } finally {
+        // 清理（任何结果都执行）：回收两个 workspace 释放 PTY/额度 + 撤销
+        // e2e-eline 授权 + 删除临时目录——不留 e2e 残迹（review #11）
+        try {
+          if (elineWsA && elineApiCall) {
+            await elineApiCall(`window.electronAPI.terminalReapWorkspace({ workspaceKey: ${JSON.stringify(elineWsA)} })`);
+          }
+          if (elineWsB && elineApiCall) {
+            await elineApiCall(`window.electronAPI.terminalReapWorkspace({ workspaceKey: ${JSON.stringify(elineWsB)} })`);
+          }
+        } catch (_) {
+          // 回收尽力而为——不掩盖主流程结果
+        }
+        try {
+          const registry = require('./workbench/workspaceAccess').getWorkspaceRegistry();
+          if (registry && typeof registry.revokeWorkspace === 'function') {
+            if (elineWsA) registry.revokeWorkspace(elineWsA);
+            if (elineWsB) registry.revokeWorkspace(elineWsB);
+          }
+        } catch (_) {}
+        try {
+          const path9 = require('path');
+          const homeDir9 = process.env.HOME || process.env.USERPROFILE || require('os').homedir();
+          const fs9 = require('fs');
+          for (const dir of ['e2e-proj-a', 'e2e-proj-b']) {
+            try { fs9.rmSync(path9.join(homeDir9, dir), { recursive: true, force: true }); } catch (_) {}
+          }
+        } catch (_) {}
       }
 
       // ── Phase 6: 浏览器预览模块（P8/B4：消息链接"在浏览器中打开"）──

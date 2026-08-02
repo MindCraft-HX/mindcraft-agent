@@ -632,8 +632,10 @@ main `terminalBroker` 是授权、renderer owner mapping、terminal descriptor�
 | `TERMINAL_VIEW_FOCUS` | main-workbench renderer -> main | `{ requestId }`；只聚焦已有 view |
 | `TERMINAL_VIEW_NEW` | main-workbench renderer -> main | `{ requestId, workspaceKey }`；不携带 cwd、shell 或命令输入 |
 | `TERMINAL_VIEW_SELECT` | main-workbench renderer -> main | `{ requestId, terminalId }`；只选择 owner 的已有终端 |
-| `TERMINAL_VIEW_KILL_ACTIVE` | main-workbench renderer -> main | `{ requestId }`；由 terminal view 的 active id 决定目标 |
-| `TERMINAL_VIEW_STATE` | main -> main-workbench renderer | `{ terminals: [{ terminalId, title, status }], activeTerminalId }`；无 cwd、输入或输出 |
+| `TERMINAL_VIEW_KILL_ACTIVE` | main-workbench renderer -> main | `{ requestId, workspaceKey? }`；由 terminal view 的 active id 决定目标；E 线补 workspaceKey 守卫（只 kill 当前项目 active，防切项目后误杀他项目会话） |
+| `TERMINAL_VIEW_STATE` | main -> main-workbench renderer | `{ terminals: [{ terminalId, title, status, workspaceKey }], activeTerminalId }`；轻量投影，无 cwd、输入或输出；workspaceKey 供 E 线 renderer 按当前项目过滤 tab（只单播给 owner 窗口 renderer） |
+| `TERMINAL_VIEW_ACTIVATE_WORKSPACE` | main-workbench renderer -> main | `{ workspaceKey, autoCreate }`；E 线：切到某项目恢复其会话/自动建首个；autoCreate 只在 renderer 终端模式下为 true |
+| `TERMINAL_VIEW_REAP_WORKSPACE` | main-workbench renderer -> main | `{ workspaceKey }`；E 线：项目关闭时回收其全部终端（幂等） |
 | `TERMINAL_VIEW_READY` | terminal view -> main | `{ viewEpoch }`；preload/data listener 已就绪 |
 | `TERMINAL_CREATE_GRANT` | main -> terminal view | `{ requestId, cwdToken }`；一次性授权 |
 | `TERMINAL_CREATE` | terminal view -> main | `{ requestId, cwdToken, cols, rows, shellProfile? }` |
