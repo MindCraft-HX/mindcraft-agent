@@ -243,9 +243,10 @@ test('open-preview 无 URL + beside（侧栏"浏览器"入口，验收 Q1）：a
   }])
 })
 
-test('open-preview 带 URL 永不 toggle（验收 Q1：消息/终端链接必须 reveal + 交付 URL）', async () => {
+test('open-preview 带 URL 不 toggle（验收 Q1：模块在 secondary 时 URL 打开只 reveal + 交付）', async () => {
   const calls = { push: [], open: [], previewActivate: [] }
-  // 浏览器在 secondary active 时带 URL 打开：不得 toggle，走 openSingleton + 激活
+  // 浏览器在 secondary active 时带 URL 打开：不得 toggle（Q1），也不触发 D3 的
+  // 强制回分屏（已在分屏）——move 若被调用即抛错。primary 场景见 D3 用例。
   const storeWithMove = {
     getSnapshot() { return { layout: this._layout } },
     open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
@@ -268,6 +269,30 @@ test('open-preview 带 URL 永不 toggle（验收 Q1：消息/终端链接必须
     opts: { target: 'beside' },
   }])
   assert.deepEqual(calls.previewActivate, [{ url: 'https://example.com/p' }])
+})
+
+test('open-preview 带 URL（D3）：模块已在 primary（全屏合并态）→ 先移回 secondary 再交付 URL', async () => {
+  const calls = { push: [], open: [], move: [], previewActivate: [] }
+  const store = {
+    getSnapshot() { return { layout: this._layout } },
+    open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
+    move(itemId, targetGroupId) { calls.move.push({ itemId, targetGroupId }) },
+  }
+  // 模块已在 primary 且为 active tab（openItem target:'active' 落 active 组）
+  store._layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'active' })
+  const registry = forwardingRegistry(itemId => (
+    itemId === WEB_PREVIEW_ITEM_ID
+      ? { activate: async context => { calls.previewActivate.push(context) } }
+      : null
+  ))
+  const adapter = createWorkbenchNavigationAdapter({ router: { async push() {} }, store, registry })
+  setWorkbenchNotifier(() => {})
+  const result = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside', url: 'https://example.com/d3' }))
+  assert.equal(result.accepted, true)
+  // D3：先强制移回分页（secondary），再交付 URL——联动开发保证分屏
+  assert.deepEqual(calls.move, [{ itemId: WEB_PREVIEW_ITEM_ID, targetGroupId: SECONDARY_GROUP_ID }])
+  assert.deepEqual(calls.previewActivate, [{ url: 'https://example.com/d3' }])
+  assert.equal(calls.open.length, 1, 'openSingleton 仍执行（reveal + 激活前置）')
 })
 
 test('open-preview 首次打开（B4/P8）：adapter 未绑定 → 激活排队，绑定后排空交付', async () => {

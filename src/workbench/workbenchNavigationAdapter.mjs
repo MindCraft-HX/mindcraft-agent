@@ -19,7 +19,7 @@
  */
 
 import { LEGACY_DOCUMENT_HOME_RESOURCE_ID, normalizeWorkbenchIntent, resolveIntentRoute } from './navigationIntent.mjs'
-import { openItemBlockReason } from './layoutModel.mjs'
+import { openItemBlockReason, PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from './layoutModel.mjs'
 import { notifyWorkbenchLimit } from './workbenchNotices.mjs'
 import { toggleDocumentHomePagedCommand, toggleItemPagedCommand } from './workbenchShellModel.mjs'
 import {
@@ -145,8 +145,17 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
             return { accepted: false, requestId: intent.requestId, reason: previewBlocked }
           }
           if (intent.url) {
+            // D3（联动开发）：带 URL 的打开保证分屏——浏览器模块若已处于全屏
+            // 合并态（primary，整窗接管），先移回分页（secondary）再交付 URL，
+            // 编辑器+预览左右联动（验收 Q3："不可能在浏览器页面吧"）。移不动
+            //（primary 空槽守卫）时原样 reveal，URL 仍确定性交付。
+            const layoutNow = store.getSnapshot().layout
+            const previewGroup = layoutNow?.groups?.find(candidate => candidate.itemIds.includes(WEB_PREVIEW_ITEM_ID))
+            if (previewGroup && previewGroup.id === PRIMARY_GROUP_ID) {
+              store.move(WEB_PREVIEW_ITEM_ID, SECONDARY_GROUP_ID)
+            }
             // activateWhenBound（B4/P8）：首次打开模块未绑定（onMounted 才
-            // bindAdapter）时排队，绑定后排空——消息链接的 URL 确定性交付。
+            // bindAdapter）时排队，绑定后排空——消息/终端链接的 URL 确定性交付。
             const activation = await registry?.activateWhenBound(WEB_PREVIEW_ITEM_ID, { url: intent.url })
             if (activation?.accepted === false) {
               return { accepted: false, requestId: intent.requestId, reason: activation.reason || activation.code || 'activation-failed' }
