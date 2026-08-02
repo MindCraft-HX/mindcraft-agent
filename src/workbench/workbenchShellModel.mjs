@@ -33,6 +33,7 @@ export function iconForItem(itemId) {
   const type = typeForItem(itemId)
   if (type === 'chat') return 'chat'
   if (type === 'document-home') return 'docs'
+  if (type === 'web-preview') return 'browser'
   return ''
 }
 

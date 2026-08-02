@@ -187,7 +187,10 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
       if (!state || !Array.isArray(state.tabs)) return
       const record = {}
       for (const tab of state.tabs) record[tab.tabId] = tab
-      tabsRecord.value = record
+      // B6 review C6：merge 而非整体替换——syncStateFromMain 与 in-flight
+      // openUrl（renderer 已种本地 tab、main 快照尚未包含）竞态时，保留
+      // renderer 已有而快照缺失的 tab，避免过期快照覆盖新开 tab。
+      tabsRecord.value = { ...tabsRecord.value, ...record }
       if (!activeTabId.value && state.activeTabId && record[state.activeTabId]) {
         activeTabId.value = state.activeTabId
         addressInput.value = String(record[state.activeTabId].url || '')

@@ -93,6 +93,11 @@ const windowRoles = createWindowRoleRegistry()
 // 按注册表鉴权。必须在 registerAgentIPCs 之前初始化（回调注入闭包引用）。
 initWorkspaceAccess()
 let nextWorkbenchWindowInstance = 0
+// 预览视图的 webContents 集合（B6 review A1）：全局"外链默认系统浏览器打开"
+// 处理器（web-contents-created）必须跳过预览视图——预览视图自带导航鉴权
+// （previewViewManager 的 will-navigate/will-redirect），全局处理器会拦截
+// 其页内导航并重复外链。createView 创建预览视图时登记，处理器回调时查表。
+const previewWebContents = new Set()
 
 let initUrl = path.join(__dirname, "../dist/index.html")
 // 开发模式：优先使用 Vite dev server（HMR 支持）
@@ -517,14 +522,18 @@ app.whenReady().then(async () => {
   // ── Phase 2A 线A 浏览器预览（计划 5.x）：每个 tab 一个沙箱 WebContentsView，
   // 复用同一 surfaceCoordinator；页面状态经 webContents 事件在 main 采集后
   // 单播 renderer；shell.openExternal 注入为 port（previewViewManager 纯逻辑）。
-  const previewLogger = scope => entry =>
+  // 诊断日志默认 no-op（CLAUDE.md 无默认 dev 噪音），MINDCRAFT_PREVIEW_DEBUG 开启
+  const previewLogger = scope => entry => {
+    if (!process.env.MINDCRAFT_PREVIEW_DEBUG) return
     console.warn(`[preview-${scope}]`, JSON.stringify(entry).slice(0, 300))
+  }
   previewViewManager = createPreviewViewManager({
     createView: options => {
       const view = new WebContentsView(options)
-      // 诊断：加载失败直通主进程日志（不含页面字节）
-      view.webContents.on('did-fail-load', (_e, code, desc, url) => {
-        console.warn('[preview-view] did-fail-load:', code, desc, String(url).slice(0, 200))
+      previewWebContents.add(view.webContents)
+      // 诊断：加载失败直通主进程日志（红线③：URL/标题不落日志——只记错误码与描述）
+      view.webContents.on('did-fail-load', (_e, code, desc) => {
+        console.warn('[preview-view] did-fail-load:', code, desc)
       })
       return view
     },
@@ -644,6 +653,8 @@ app.on("window-all-closed", function () {
 // 外部链接默认游览器打开
 app.on("web-contents-created", (event, contents) => {
   contents.on("new-window", (event, url) => {
+    // 预览视图自带导航鉴权（previewViewManager），跳过全局外链处理
+    if (previewWebContents.has(contents)) return
     const ownerWindow = contents.getOwnerBrowserWindow();
     if (ownerWindow && ownerWindow.getTitle() === "MindCraft-Agent") {
       // 如果是 createWindow 创建的窗口，打开外部浏览器
@@ -652,6 +663,8 @@ app.on("web-contents-created", (event, contents) => {
     }
   });
   contents.on("will-navigate", (event, url) => {
+    // 预览视图自带导航鉴权（previewViewManager），跳过全局外链处理
+    if (previewWebContents.has(contents)) return
     const ownerWindow = contents.getOwnerBrowserWindow();
     if (ownerWindow && ownerWindow.getTitle() === "MindCraft-Agent") {
       // 如果是 createWindow 创建的窗口，打开外部浏览器

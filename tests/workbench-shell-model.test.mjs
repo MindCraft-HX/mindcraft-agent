@@ -77,6 +77,16 @@ test('projectGroupTabs projects a type icon for item tabs (F3)', () => {
   assert.equal(tabs.find(tab => tab.kind === 'agent-placeholder').icon, undefined)
 })
 
+test('iconForItem maps web-preview to the browser icon (B6 G5/C3)', async () => {
+  const { iconForItem } = await import('../src/workbench/workbenchShellModel.mjs')
+  assert.equal(iconForItem('web:preview'), 'browser')
+  assert.equal(iconForItem('chat:simple'), 'chat')
+  assert.equal(iconForItem('document:home'), 'docs')
+  // agent slot 走 cluster 投影，无 item 图标
+  assert.equal(iconForItem('agent:codehub'), '')
+  assert.equal(iconForItem('unknown:id'), '')
+})
+
 test('agent slot expands into a continuous project tab cluster', () => {
   const layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true })
   const snapshot = {

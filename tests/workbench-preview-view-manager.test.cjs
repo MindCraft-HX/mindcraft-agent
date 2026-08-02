@@ -289,6 +289,59 @@ test('will-navigate：同源放行；异源转 openExternal；file:// deny', () 
   assert.equal(h.openExternalCalls.length, 1)
 })
 
+test('will-redirect：与服务端 302/307 同一鉴权口径（B6 A3，异源不得被页内跟随）', () => {
+  const h = createHarness()
+  h.manager.openTab({ windowId: W, window: h.win, url: 'http://a.test/' })
+  const wc = h.win.children[0].webContents
+  // 同源重定向：放行
+  let prevented = false
+  wc.emit('will-redirect', { preventDefault() { prevented = true } }, 'http://a.test/other')
+  assert.equal(prevented, false)
+  assert.equal(h.openExternalCalls.length, 0)
+  // 异源重定向：preventDefault + openExternal（修复前 302 被页内跟随）
+  prevented = false
+  wc.emit('will-redirect', { preventDefault() { prevented = true } }, 'https://evil.test/x')
+  assert.equal(prevented, true)
+  assert.deepEqual(h.openExternalCalls, ['https://evil.test/x'])
+  // file:// 重定向：preventDefault，不 openExternal
+  prevented = false
+  wc.emit('will-redirect', { preventDefault() { prevented = true } }, 'file:///C:/x.html')
+  assert.equal(prevented, true)
+  assert.equal(h.openExternalCalls.length, 1)
+})
+
+test('openTab requestId 回显：created/revealed/url-rejected/tabs-limit/window-id 全路径一致 (B6 C2)', () => {
+  const h = createHarness()
+  // created：成功路径回显
+  const created = h.manager.openTab({ windowId: W, window: h.win, url: 'http://a.test/', requestId: 'req-1' })
+  assert.equal(created.status, 'created')
+  assert.equal(created.requestId, 'req-1')
+  // revealed：复用已有 URL
+  const revealed = h.manager.openTab({ windowId: W, window: h.win, url: 'http://a.test/', requestId: 'req-2' })
+  assert.equal(revealed.status, 'revealed')
+  assert.equal(revealed.requestId, 'req-2')
+  // url-rejected
+  const rejected = h.manager.openTab({ windowId: W, window: h.win, url: 'file:///C:/x.html', requestId: 'req-3' })
+  assert.equal(rejected.code, 'url-rejected')
+  assert.equal(rejected.requestId, 'req-3')
+  // tabs-limit
+  const full = createHarness()
+  for (let i = 0; i < LIMITS.MAX_TABS_PER_WINDOW; i += 1) {
+    full.manager.openTab({ windowId: W, window: full.win, url: `http://localhost:${8000 + i}/` })
+  }
+  const limited = full.manager.openTab({ windowId: W, window: full.win, url: 'http://example.com/', requestId: 'req-4' })
+  assert.equal(limited.code, 'tabs-limit')
+  assert.equal(limited.requestId, 'req-4')
+  // window-id 错误路径（修复前缺回显）
+  const badWin = h.manager.openTab({ windowId: '', window: h.win, url: 'http://a.test/', requestId: 'req-5' })
+  assert.equal(badWin.code, 'window-id')
+  assert.equal(badWin.requestId, 'req-5')
+  // window-missing 路径（新 harness：未注册 window 时才触发 ensureWindow 校验）
+  const missing = createHarness().manager.openTab({ windowId: W, window: null, url: 'http://a.test/', requestId: 'req-6' })
+  assert.equal(missing.code, 'window-missing')
+  assert.equal(missing.requestId, 'req-6')
+})
+
 test('window.open handler：http(s) 转 openExternal + deny；file:// 仅 deny', () => {
   const h = createHarness()
   h.manager.openTab({ windowId: W, window: h.win, url: 'http://a.test/' })

@@ -222,6 +222,7 @@ test('open-preview 首次打开（B4/P8）：adapter 未绑定 → 激活排队�
     deactivate: () => ({ status: 'ok' }),
     requestClose: () => Promise.resolve({ status: 'ok', closeKind: 'hide' }),
   })
+  await Promise.resolve() // flush drain 的微任务链（B6 B2：fire-and-forget 归一 async rejection）
   assert.deepEqual(calls.previewActivate, [{ url: 'https://example.com/p' }])
 })
 

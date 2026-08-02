@@ -184,6 +184,23 @@ function createPreviewViewManager({
       }
     })
 
+    // 服务端 302/307 重定向（B6 review A3）：will-redirect 不经 will-navigate，
+    // 不拦则异源重定向被页内跟随（偏离"异源转系统浏览器"设计）。与
+    // will-navigate 同一鉴权口径。
+    wc.on('will-redirect', (event, url) => {
+      if (record.closed) return
+      const decision = decideNavigation({ currentUrl: record.url, targetUrl: url })
+      if (decision.action === 'allow') return
+      event.preventDefault()
+      if (decision.action === 'open-external') {
+        try {
+          openExternal(decision.url)
+        } catch (err) {
+          logger({ kind: 'preview-open-external-error', windowId: record.windowId, message: String(err && err.message || err) })
+        }
+      }
+    })
+
     // window.open / target=_blank：一律不开子窗口（P7 无多窗口）
     wc.setWindowOpenHandler(({ url }) => {
       const decision = decideWindowOpen({ targetUrl: url })
@@ -322,7 +339,8 @@ function createPreviewViewManager({
 
   function openTab({ windowId, window, url, requestId }) {
     if (typeof windowId !== 'string' || windowId.length === 0) {
-      return { status: 'error', code: 'window-id' }
+      // B6 review C2：window-id 错误路径补 requestId 回显（与其余错误一致）
+      return { status: 'error', code: 'window-id', requestId }
     }
     const normalized = normalizePreviewUrl(url)
     if (!normalized) {
@@ -347,7 +365,8 @@ function createPreviewViewManager({
       return { status: 'error', code: 'tabs-limit', requestId }
     }
     try {
-      return createTab(windowRecord, { url: normalized })
+      // B6 review C2：成功路径补 requestId 回显（reveal/error 已有）
+      return { ...createTab(windowRecord, { url: normalized }), requestId }
     } catch (err) {
       logger({ kind: 'preview-open-error', windowId, message: String(err && err.message || err) })
       return { status: 'error', code: 'tab-create-failed', requestId }

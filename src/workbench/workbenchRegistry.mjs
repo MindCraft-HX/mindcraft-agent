@@ -120,7 +120,9 @@ export function createWorkbenchRegistry() {
     if (pending) {
       pendingActivations.delete(key)
       for (const context of pending) {
-        try { void adapter.activate(context) } catch (_) { /* activate 抛错不阻断绑定 */ }
+        // B6 review B2：activate 可能返回 Promise，try/catch 只捕同步抛错——
+        // async rejection 未处理会变 unhandled rejection。用微任务链归一。
+        Promise.resolve().then(() => adapter.activate(context)).catch(() => { /* activate 抛错/拒绝不阻断绑定 */ })
       }
     }
     return () => { if (singletonAdapters.get(key) === adapter) singletonAdapters.delete(key) }
@@ -158,6 +160,9 @@ export function createWorkbenchRegistry() {
     if (queue.length < MAX_PENDING_ACTIVATIONS) {
       queue.push(context)
       pendingActivations.set(itemId, queue)
+    } else {
+      // B6 review B1：队列溢出明确拒绝（不静默丢弃却回 accepted:true）
+      return Promise.resolve({ accepted: false, reason: 'pending-overflow', deferred: true })
     }
     return Promise.resolve({ accepted: true, deferred: true })
   }

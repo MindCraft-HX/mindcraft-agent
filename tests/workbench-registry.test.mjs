@@ -99,11 +99,12 @@ test('activateWhenBound（B4/P8 竞态修复）：未绑定时排队，绑定后
   assert.equal(first.deferred, true)
   assert.deepEqual(activated, [])
 
-  // 绑定后排空：排队的激活上下文确定性交付
+  // 绑定后排空：排队的激活上下文确定性交付（drain 走微任务链，B6 B2）
   const previewAdapter = createStubAdapter({
     activate: async context => { activated.push(context) },
   })
   registry.bindAdapter(WEB_PREVIEW_ITEM_ID, previewAdapter)
+  await Promise.resolve() // flush fire-and-forget drain 的微任务
   assert.deepEqual(activated, [{ url: 'https://example.com/a' }])
 
   // 已绑定：立即激活（deferred:false），不排队
@@ -111,6 +112,28 @@ test('activateWhenBound（B4/P8 竞态修复）：未绑定时排队，绑定后
   assert.equal(second.accepted, true)
   assert.equal(second.deferred, false)
   assert.deepEqual(activated, [{ url: 'https://example.com/a' }, { url: 'https://example.com/b' }])
+})
+
+test('activateWhenBound：pending 队列溢出明确拒绝，不静默丢弃 (B6 B1)', async () => {
+  const registry = createWorkbenchRegistry()
+  // 未绑定模块，连续压入超过 MAX_PENDING_ACTIVATIONS 的激活
+  const results = []
+  for (let i = 0; i < 18; i += 1) {
+    results.push(await registry.activateWhenBound(WEB_PREVIEW_ITEM_ID, { url: `https://example.com/${i}` }))
+  }
+  for (let i = 0; i < 16; i += 1) {
+    assert.deepEqual(results[i], { accepted: true, deferred: true }, `queue slot ${i}`)
+  }
+  // 第 17、18 个溢出：明确拒绝（修复前静默丢弃却回 accepted:true）
+  assert.deepEqual(results[16], { accepted: false, reason: 'pending-overflow', deferred: true })
+  assert.deepEqual(results[17], { accepted: false, reason: 'pending-overflow', deferred: true })
+
+  // 绑定后：仅前 16 个交付，溢出的 2 个不进入队列
+  const activated = []
+  const adapter = createStubAdapter({ activate: async context => { activated.push(context) } })
+  registry.bindAdapter(WEB_PREVIEW_ITEM_ID, adapter)
+  await Promise.resolve() // flush fire-and-forget drain 的微任务
+  assert.equal(activated.length, 16)
 })
 
 test('activateWhenBound：未知 item 拒绝；activate 抛错归一 accepted:false 不 reject', async () => {

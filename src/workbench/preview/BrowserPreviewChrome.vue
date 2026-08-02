@@ -278,6 +278,9 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onShortcutKeydown, true)
   if (unbindAdapter) unbindAdapter()
   unbindAdapter = null
+  // B6 review A4：显式释放 adapter 的 subscribeChange 订阅（卫生项，
+  // controller 的 changeListeners 闭包不被循环引用泄漏）
+  adapter.dispose?.()
   adapterRuntime?.notifyAdapterChanged(WEB_PREVIEW_ITEM_ID)
 })
 
