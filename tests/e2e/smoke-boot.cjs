@@ -643,6 +643,49 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     assert.strictEqual(blankState.hasBlankHint, true, 'blank viewport hint should be visible (no native view yet)');
   });
 
+  // ── Phase 8c: 浏览器内页全屏/分页 toggle（验收 Q1）──
+  // 浏览器模块内页工具栏分页/全屏按钮：模块在 secondary（分页）→ 点击 →
+  // primary（全屏合并态，agent 同栏）→ 再点回 secondary。断言按钮文案翻转
+  //（splitTarget 随真实 layout 移动重算）+ strip 分组归属变化。
+
+  captureIt('Phase 8c: browser in-page toggle moves the module primary↔secondary (验收 Q1)', async function (t) {
+    if (phase7Skip(t)) return;
+    if (!previewServer) { t.skip('preview server not started'); return; }
+    const winProxy = createWebContentsProxy(readyData.driverPort, 'win');
+    const beforeText = await driver.evalInPage(winProxy, "((document.querySelector('.bp-toggle')||{}).textContent||'').trim()");
+    if (!beforeText) { t.skip('browser toggle button not present'); return; }
+
+    // 第一次点击：分页 → 全屏（模块移入 primary，与 agent 同栏）
+    await driver.click(winProxy, '.bp-toggle');
+    await driver.waitFor(
+      () => driver.evalInPage(winProxy, "((document.querySelector('.bp-toggle')||{}).textContent||'').trim()")
+        .then(text => text.length > 0 && text !== beforeText),
+      { timeout: 10000, interval: 200, message: 'toggle label flips after moving module to primary' },
+    );
+
+    // strip 分组归属：浏览器 tab（title=web:preview）现应位于 primary strip
+    const primaryHasBrowser = await driver.evalInPage(winProxy, `(() => {
+      const strips = document.querySelectorAll('.wb-tabs');
+      if (!strips.length) return false;
+      return Array.from(strips[0].querySelectorAll('.wb-tab')).some(el => el.getAttribute('title') === 'web:preview');
+    })()`);
+    assert.strictEqual(primaryHasBrowser, true, 'browser module tab should be in the primary strip after fullscreen toggle');
+
+    // 第二次点击：全屏 → 分页（模块移回 secondary，独立右栏）
+    await driver.click(winProxy, '.bp-toggle');
+    await driver.waitFor(
+      () => driver.evalInPage(winProxy, "((document.querySelector('.bp-toggle')||{}).textContent||'').trim()")
+        .then(text => text === beforeText),
+      { timeout: 10000, interval: 200, message: 'toggle label returns after moving module back to secondary' },
+    );
+    const secondaryHasBrowser = await driver.evalInPage(winProxy, `(() => {
+      const strips = document.querySelectorAll('.wb-tabs');
+      if (strips.length < 2) return false;
+      return Array.from(strips[1].querySelectorAll('.wb-tab')).some(el => el.getAttribute('title') === 'web:preview');
+    })()`);
+    assert.strictEqual(secondaryHasBrowser, true, 'browser module tab should be back in the secondary strip after paged toggle');
+  });
+
   // ── Phase 3b: Restart and verify no duplicates ──
 
   captureIt('Phase 3b: reboot preserves session count (no duplicates)', async function (t) {

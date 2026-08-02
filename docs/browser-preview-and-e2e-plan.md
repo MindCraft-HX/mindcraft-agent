@@ -1,6 +1,6 @@
 # 浏览器预览模块 + E2E 强化 · 实施计划
 
-> 状态：**线 A（B1–B6）全部完成**（2026-08-01 确认 · 2026-08-02 收尾，gate 全绿） · 线 B（E1–E3 E2E 强化）：**E1/E2/E3 全部完成**（2026-08-02，双冒烟全绿） · **验收反馈 #5/#6 修复完成**（2026-08-02，gate + e2e 全绿，见台账 §10.15/§10.16）
+> 状态：**线 A（B1–B6）全部完成**（2026-08-01 确认 · 2026-08-02 收尾，gate 全绿） · 线 B（E1–E3 E2E 强化）：**E1/E2/E3 全部完成**（2026-08-02，双冒烟全绿） · **验收反馈 #5/#6 修复完成**（2026-08-02，gate + e2e 全绿，见台账 §10.15/§10.16） · **验收 Q1 浏览器全屏/分页 toggle 完成**（2026-08-02：与文档模块一致的全屏合并态↔分页 toggle，侧栏入口 + 内页工具栏按钮双入口；三边界提交 f84ec95/251539e/916ae53，gate + dev e2e 32/32 全绿，见台账 §10.17）
 > 原型：`docs/prototypes/browser-preview-prototype.html`
 > 关联：`docs/workbench-split-and-terminal.md`（Workbench / 终端架构，浏览器模块沿用其 6.x 原生 view 管线）
 > 实施台账：`docs/local/workbench-phase2a-todo.md` §10.1–10.11（B1–B6 每边界记录）
@@ -199,6 +199,8 @@ consoleCollect(webContents)         — 收集 console 条目（open-design runt
 > **线 B 实施状态（2026-08-02）— E3 完成**（commit 见 §10.14 台账）：截图规范落地。`test-results/` 约定见 §7.1；捕获判据 = 用例体抛未捕获异常（断言失败/超时）即置位，跳过/正常返回不置位（node:test 的 `TestContext.passed` 在用例体内恒为 false，故以包装器 `captureIt` 包裹每个 it）。失败注入模拟验证：dev 冒烟强制失败 → `failure-renderer-*.png`（166KB）/ `failure-preview-*.png` / `failure-renderer-*.json` / `failure-summary.txt` 正常落盘，DOM 摘要确认无 URL/标题/地址栏值。gate 全绿：npm test 342、dev 冒烟 29/29、打包冒烟 29/29，成功路径不产生失败件。
 
 > **验收反馈修复（2026-08-02）— #5 空白新标签页 + #6 终端 web-link → app 内浏览器**（commit 见台账 §10.15/§10.16）：① 点工具栏"+"立即创建可见空白伪 tab（`blank ⇔ !viewEpoch`，原生 view 延后到真实 URL 提交），不再隐性只聚焦地址栏；② 终端 Ctrl/Cmd+点击 http(s) 链接不再走系统外链，而是经 TERMINAL_OPEN_IN_APP → windowId 反查 → OPEN_PREVIEW → workbench 浏览器模块打开（localhost/dev server 主场景），TERMINAL_OPEN_EXTERNAL 通道保留（浏览器模块自身异源外链仍转系统浏览器）。e2e 新增 target 'terminal' + Phase 8（#6 全链路）/ Phase 8b（#5 空白 tab）。gate 全绿：npm test 352、contract 802、build、dev 冒烟 31/31。
+
+> **验收 Q1（2026-08-02）— 浏览器全屏/分页 toggle**（commit 见台账 §10.17，三边界 `f84ec95`/`251539e`/`916ae53`）：浏览器模块补齐与文档模块一致的**全屏合并态（primary）↔ 分页（secondary）toggle**。入口双份：侧栏"浏览器"入口 toggle + 浏览器内页工具栏按钮。实现 = 文档 toggle 状态机泛化为 `toggleItemPagedCommand({ itemId, store, layout })`（判定只看所在 group 的 activeItemId），文档入口变薄包装；携带 URL 的打开（消息/终端链接）永不 toggle——必须 reveal + 交付 URL。e2e 新增 Phase 8c（内页按钮驱动模块 primary↔secondary 往返 + strip 归属断言，文案 locale 无关）。gate 全绿：npm test 355、contract 806、build、dev 冒烟 32/32。
 
 > **实施状态（2026-08-02）**：线 A B1–B6 全部完成，commit `c172b97`（原型+计划）→ `74bf549`（B2）→ `1aa74a3`（B4）→ `56aee7a`（B5）→ `2889edd`（B6）。B6 为 code-review 收尾（`119bbd3..HEAD` 全分支 8 角度 + 自核验），9 项修复（A1 全局外链处理器跳过预览视图 / A2 日志去 URL / A3 补 will-redirect / A4 adapter.dispose / B1 pending 溢出明确拒绝 / B2 drain 微任务归一 / C2 requestId 全路径回显 / C6 syncState merge / G5 图标），gate 全绿：npm test 332、contract 799、build、e2e 26（含 Phase 6 浏览器模块断言）。线 A 验收遗留：win 打包冒烟见台账 §10.11。
 
