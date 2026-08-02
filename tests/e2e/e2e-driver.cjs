@@ -115,7 +115,10 @@ async function input(webContents, events) {
     throw new Error('[e2e-driver] input: webContents.sendInputEvent missing')
   }
   const list = Array.isArray(events) ? events : [events]
-  for (const event of list) webContents.sendInputEvent(event)
+  // await 每次 sendInputEvent：真实 wc 返回 undefined（无操作），E2E 代理
+  // 返回 Promise（HTTP 串行转发），保证 keyDown/char/keyUp 与 mousePressed/
+  // mouseReleased 的顺序不被打乱。
+  for (const event of list) await webContents.sendInputEvent(event)
   return list.length
 }
 

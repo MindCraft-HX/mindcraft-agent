@@ -12,6 +12,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const http = require('http');
 
 function installE2EHook(win, deps = {}) {
   const mode = process.env.MINDCRAFT_E2E_TEST;
@@ -412,6 +413,7 @@ function installE2EHook(win, deps = {}) {
 
       const signal = {
         mode,
+        driverPort,
         route,
         preloadKeys,
         hasPreloadBridge,
@@ -467,15 +469,114 @@ function installE2EHook(win, deps = {}) {
     }
   }
 
-  // Wait for the window to finish loading, then signal readiness
-  if (win.webContents.isLoading()) {
-    win.webContents.once('did-finish-load', () => {
-      // Small delay to let the renderer bootstrap
-      setTimeout(emitReady, 2000);
+  // ── Driver port（线 B E2）──
+  // 暴露 HTTP 驱动端口（127.0.0.1 随机端口）：测试侧经
+  // tests/e2e/e2e-hook-client.cjs 封装为 webContents-like 代理，由
+  // tests/e2e/e2e-driver.cjs 驱动。零依赖（node:http），仅 E2E 模式激活。
+  // 原语：eval（executeJavaScript）/ capture（capturePage→base64）/ input
+  // （sendInputEvent）。target：'win'（主 renderer）| 'preview-active'
+  // （浏览器模块 active tab 的沙箱 webContents）。
+  let driverPort = null;
+
+  function startDriverServer() {
+    return new Promise((resolve, reject) => {
+      const { previewViewManager } = deps;
+      const mainWc = win.webContents;
+      function resolveDriverTarget(target) {
+        if (target === 'preview-active') {
+          const windowId = `win-${mainWc.id}`;
+          try {
+            const state = previewViewManager && typeof previewViewManager.getState === 'function'
+              ? previewViewManager.getState(windowId)
+              : null;
+            if (!state || !Array.isArray(state.tabs) || state.tabs.length === 0) return null;
+            const activeId = state.activeTabId || state.tabs[state.tabs.length - 1].tabId;
+            const wc = typeof previewViewManager.getTabWebContents === 'function'
+              ? previewViewManager.getTabWebContents(windowId, activeId)
+              : null;
+            return wc && !wc.isDestroyed() ? wc : null;
+          } catch (_) {
+            return null;
+          }
+        }
+        return mainWc;
+      }
+      async function handleRpc(rpc) {
+        const wc = resolveDriverTarget(rpc.target || 'win');
+        if (!wc) return { ok: false, error: `target-unavailable:${rpc.target || 'win'}` };
+        if (rpc.op === 'eval') {
+          return { ok: true, result: await wc.executeJavaScript(rpc.code) };
+        }
+        if (rpc.op === 'capture') {
+          const image = await wc.capturePage(rpc.rect);
+          if (image == null) return { ok: false, error: 'capture-null' };
+          if (typeof image.isEmpty === 'function' && image.isEmpty()) return { ok: false, error: 'capture-empty' };
+          const png = typeof image.toPNG === 'function' ? image.toPNG() : image;
+          if (!Buffer.isBuffer(png)) return { ok: false, error: 'capture-not-png' };
+          return { ok: true, pngBase64: png.toString('base64'), bytes: png.length };
+        }
+        if (rpc.op === 'input') {
+          const events = Array.isArray(rpc.events) ? rpc.events : [rpc.events];
+          for (const event of events) wc.sendInputEvent(event);
+          return { ok: true, count: events.length };
+        }
+        return { ok: false, error: `unknown-op:${rpc.op}` };
+      }
+      const server = http.createServer((req, res) => {
+        if (req.method !== 'POST') {
+          res.writeHead(405, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'method-not-allowed' }));
+          return;
+        }
+        let body = '';
+        req.on('data', chunk => {
+          body += chunk;
+          if (body.length > 1e6) req.destroy();
+        });
+        req.on('end', () => {
+          let rpc;
+          try {
+            rpc = JSON.parse(body || '{}');
+          } catch {
+            res.writeHead(400, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'bad-json' }));
+            return;
+          }
+          handleRpc(rpc).then(result => {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify(result));
+          }).catch(err => {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: String(err && err.message || err) }));
+          });
+        });
+      });
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve(server.address().port));
     });
-  } else {
-    setTimeout(emitReady, 2000);
   }
+
+  function scheduleReady() {
+    // Wait for the window to finish loading, then signal readiness
+    if (win.webContents.isLoading()) {
+      win.webContents.once('did-finish-load', () => {
+        // Small delay to let the renderer bootstrap
+        setTimeout(emitReady, 2000);
+      });
+    } else {
+      setTimeout(emitReady, 2000);
+    }
+  }
+
+  // 驱动端口就绪后再调度 ready 信号，保证 readyData.driverPort 可用
+  startDriverServer().then(port => {
+    driverPort = port;
+    console.log('[e2e] driver port:', port);
+    scheduleReady();
+  }).catch(err => {
+    console.error('[e2e] failed to start driver port:', err.message);
+    scheduleReady();
+  });
 
   // ── Phase 1: Read-only IPC contract smoke ──
   // Register a test IPC handler that the test harness can call

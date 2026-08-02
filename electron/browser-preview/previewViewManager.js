@@ -529,6 +529,16 @@ function createPreviewViewManager({
     }
   }
 
+  /**
+   * E2 探针（线 B E2）：按 windowId/tabId 取该 tab 的沙箱 webContents。
+   * 仅供 main 侧测试/验收探针使用，不参与控制面；不存在/已关闭返回 null。
+   */
+  function getTabWebContents(windowId, tabId) {
+    const record = findTab(windowId, tabId)
+    if (!record || record.closed) return null
+    return (record.view && record.view.webContents) || null
+  }
+
   return {
     openTab,
     navigate,
@@ -543,6 +553,7 @@ function createPreviewViewManager({
     focusTab,
     destroyWindow,
     getState,
+    getTabWebContents,
   }
 }
 

@@ -23,8 +23,12 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const http = require('http');
 const assert = require('node:assert');
 const { describe, it, before, after } = require('node:test');
+// 线 B E2：驱动 helper + main 侧驱动端口客户端
+const driver = require('./e2e-driver.cjs');
+const { createWebContentsProxy } = require('./e2e-hook-client.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 // T3 起包含终端真机链路探针（沙箱视图加载 + 真 PTY spawn + echo 往返），
@@ -161,6 +165,9 @@ describe('Electron E2E Boot Smoke (T196)', () => {
   let seedCodexCwd;
   let electronProcess;
   let readyData;
+  // Phase 7：浏览器模块 E2E 用的本地预览页服务器
+  let previewServer = null;
+  let previewPort = 0;
 
   it('electron binary is available', () => {
     const bin = findElectronBinary();
@@ -385,6 +392,117 @@ describe('Electron E2E Boot Smoke (T196)', () => {
       '.bp-address should echo the message-link URL');
   });
 
+  // ── Phase 7: 浏览器模块 E2E（线 B E2：驱动端口 + 加载/标签/截图）──
+  // 经 main 侧驱动端口（readyData.driverPort）把测试进程的本地 http 页面
+  // 送入浏览器模块，验证完整链路：预览 view 加载真实 localhost 页面 →
+  // page-title-updated → main 单播 → renderer tab 标题/地址栏 → 截图落盘。
+
+  function startPreviewServer() {
+    const server = http.createServer((req, res) => {
+      const title = req.url === '/other' ? 'E2E Other Page' : 'E2E Preview Page';
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(`<!DOCTYPE html><html><head><title>${title}</title></head><body><h1>${title}</h1></body></html>`);
+    });
+    return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
+  }
+
+  function phase7Skip(t) {
+    if (process.env.SKIP_E2E || process.env.CI) { t.skip(); return true; }
+    if (!readyData?.driverPort) { t.skip('driver port not available'); return true; }
+    return false;
+  }
+
+  it('Phase 7: browser module opens a real localhost page — title propagates through the full chain', async function (t) {
+    if (phase7Skip(t)) return;
+    previewServer = await startPreviewServer();
+    previewPort = previewServer.address().port;
+    const pageUrl = `http://127.0.0.1:${previewPort}/page`;
+    const winProxy = createWebContentsProxy(readyData.driverPort, 'win');
+
+    // 经驱动端口派发消息链接意图（P8 与 B4 同一事件路径）
+    await driver.evalInPage(winProxy, `(() => {
+      window.dispatchEvent(new CustomEvent('mindcraft-open-preview', { detail: { url: ${JSON.stringify(pageUrl)} } }));
+      return true;
+    })()`);
+
+    // 全链路证明：.bp-tab.active 标题成为页面 <title>（仅当预览 view 真的
+    // 加载了页面，title 才会经 main 单播回 renderer）
+    await driver.waitFor(
+      () => driver.evalInPage(winProxy,
+        "(document.querySelector('.bp-tab.active .bp-tab-title') || {}).textContent || ''")
+        .then(text => text.trim() === 'E2E Preview Page'),
+      { timeout: 25000, interval: 500, message: 'preview tab title becomes page title' },
+    );
+
+    // 地址栏回显归一化 URL
+    const address = await driver.evalInPage(winProxy, "(document.querySelector('.bp-address') || {}).value || ''");
+    assert.strictEqual(address, pageUrl, '.bp-address should echo the localhost page URL');
+  });
+
+  it('Phase 7: multi-tab — open / switch / close via driver clicks', async function (t) {
+    if (phase7Skip(t)) return;
+    if (!previewServer) { t.skip('preview server not started'); return; }
+    const pageUrl = `http://127.0.0.1:${previewPort}/page`;
+    const otherUrl = `http://127.0.0.1:${previewPort}/other`;
+    const winProxy = createWebContentsProxy(readyData.driverPort, 'win');
+
+    // 打开第二个 URL → 新 tab 出现且 active
+    await driver.evalInPage(winProxy, `(() => {
+      window.dispatchEvent(new CustomEvent('mindcraft-open-preview', { detail: { url: ${JSON.stringify(otherUrl)} } }));
+      return true;
+    })()`);
+    await driver.waitFor(
+      () => driver.evalInPage(winProxy, `Boolean(document.querySelector('.bp-tab[title="${otherUrl}"]'))`),
+      { timeout: 15000, interval: 300, message: 'second tab appears' },
+    );
+    const activeUrlAfterOpen = await driver.evalInPage(winProxy,
+      "(document.querySelector('.bp-tab.active') || {getAttribute:()=>''}).getAttribute('title') || ''");
+    assert.strictEqual(activeUrlAfterOpen, otherUrl, 'newest tab should be active');
+
+    // 切回第一个 tab
+    await driver.click(winProxy, `.bp-tab[title="${pageUrl}"]`);
+    await driver.waitFor(
+      () => driver.evalInPage(winProxy,
+        "(document.querySelector('.bp-tab.active') || {getAttribute:()=>''}).getAttribute('title') || ''")
+        .then(v => v === pageUrl),
+      { timeout: 10000, interval: 200, message: 'switch back to first tab' },
+    );
+    const addressAfterSwitch = await driver.evalInPage(winProxy, "(document.querySelector('.bp-address') || {}).value || ''");
+    assert.strictEqual(addressAfterSwitch, pageUrl, 'address bar follows the active tab');
+
+    // 关闭第二个 tab → 数量回落
+    const countBeforeClose = await driver.evalInPage(winProxy, "document.querySelectorAll('.bp-tab').length");
+    await driver.click(winProxy, `.bp-tab[title="${otherUrl}"] .bp-tab-close`);
+    await driver.waitFor(
+      () => driver.evalInPage(winProxy, "document.querySelectorAll('.bp-tab').length")
+        .then(n => n === countBeforeClose - 1),
+      { timeout: 10000, interval: 200, message: 'second tab closed' },
+    );
+  });
+
+  it('Phase 7: screenshot — renderer chrome + preview page land in test-results/', async function (t) {
+    if (phase7Skip(t)) return;
+    if (!previewServer) { t.skip('preview server not started'); return; }
+    const resultsDir = path.join(ROOT, 'test-results');
+    fs.mkdirSync(resultsDir, { recursive: true });
+
+    // 1) 主 renderer 截图（浏览器 chrome 可见）
+    const winProxy = createWebContentsProxy(readyData.driverPort, 'win');
+    const chromeShot = await driver.capturePage(winProxy, path.join(resultsDir, 'phase7-browser-chrome.png'));
+    assert.ok(chromeShot.bytes > 500, `renderer screenshot should be non-trivial, got ${chromeShot.bytes} bytes`);
+
+    // 2) 预览 view 截图（真实页面内容；未就绪时重试）
+    const previewProxy = createWebContentsProxy(readyData.driverPort, 'preview-active');
+    const pageShot = await driver.waitFor(
+      () => driver.capturePage(previewProxy, path.join(resultsDir, 'phase7-preview-page.png'))
+        .then(result => result)
+        .catch(() => null),
+      { timeout: 15000, interval: 500, message: 'preview view capture' },
+    );
+    assert.ok(pageShot && pageShot.bytes > 200,
+      `preview screenshot should be non-trivial, got ${pageShot ? pageShot.bytes : 'null'} bytes`);
+  });
+
   // ── Phase 3b: Restart and verify no duplicates ──
 
   it('Phase 3b: reboot preserves session count (no duplicates)', async function (t) {
@@ -433,6 +551,8 @@ describe('Electron E2E Boot Smoke (T196)', () => {
   after(() => {
     // Ensure electron is killed
     try { if (electronProcess && !electronProcess.killed) electronProcess.kill(); } catch (_) {}
+    // Close the Phase 7 local preview server
+    try { if (previewServer) previewServer.close(); } catch (_) {}
     // Cleanup temp dir
     try { if (tempUserData) fs.rmSync(tempUserData, { recursive: true, force: true }); } catch (_) {}
   });

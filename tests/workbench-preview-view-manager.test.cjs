@@ -257,6 +257,18 @@ test('closeTab：移除 view + 注销 surface；destroyWindow 清空全部', () 
   assert.equal(h.manager.destroyWindow(W).status, 'noop')
 })
 
+test('getTabWebContents：E2 探针按 windowId/tabId 取沙箱 webContents；缺失/关闭返回 null', () => {
+  const h = createHarness()
+  h.manager.openTab({ windowId: W, window: h.win, url: 'http://a.test/' })
+  assert.equal(h.manager.getTabWebContents(W, 'preview-1'), h.win.children[0].webContents)
+  // 未知 tab / 未注册窗口 → null
+  assert.equal(h.manager.getTabWebContents(W, 'preview-99'), null)
+  assert.equal(h.manager.getTabWebContents('win-nope', 'preview-1'), null)
+  // 关闭后 → null（record 已移除）
+  h.manager.closeTab({ windowId: W, tabId: 'preview-1' })
+  assert.equal(h.manager.getTabWebContents(W, 'preview-1'), null)
+})
+
 test('render-process-gone：回收视图 + 单播 PREVIEW_VIEW_ERROR；迟到事件不误伤', () => {
   const h = createHarness()
   h.manager.openTab({ windowId: W, window: h.win, url: 'http://a.test/' })

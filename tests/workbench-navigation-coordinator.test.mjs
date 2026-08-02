@@ -166,6 +166,32 @@ test('already-active navigation short-circuits without bumping the epoch or re-n
   assert.equal(dispatched.length, 1, '重复导航不再下发 adapter')
 })
 
+test('open-preview 即使路由已 active 仍下发 adapter（B4：二次消息链接 URL 不被吞）', async () => {
+  const { coordinator, dispatched } = createHarness()
+
+  // 第一次：工作区路由尚未 active → 正常下发
+  const first = await coordinator.dispatch(
+    { requestId: 'pv-1', type: 'open-preview', url: 'http://a.test/' },
+    { origin: 'sidebar' },
+  )
+  assert.equal(first.accepted, true)
+  assert.equal(coordinator.getEpoch(), 1)
+  assert.equal(dispatched.length, 1)
+  assert.equal(dispatched[0].url, 'http://a.test/')
+
+  // 第二次：open-preview 路由恒为工作区（lastNavigation 已是工作区 fullPath），
+  // 不得 already-active 短路——URL 必须送达 adapter（否则消息链接二次点击被吞）
+  const second = await coordinator.dispatch(
+    { requestId: 'pv-2', type: 'open-preview', url: 'http://b.test/' },
+    { origin: 'sidebar' },
+  )
+  assert.equal(second.accepted, true)
+  assert.equal(second.reason, undefined, 'open-preview 不得 already-active 短路')
+  assert.equal(dispatched.length, 2, 'open-preview 仍须下发 adapter')
+  assert.equal(dispatched[1].url, 'http://b.test/')
+  assert.equal(coordinator.getEpoch(), 2, 'open-preview 下发改动 epoch（新事务）')
+})
+
 test('expectedEpoch token rejects late transactions with stale-epoch', async () => {
   const { coordinator } = createHarness()
 
