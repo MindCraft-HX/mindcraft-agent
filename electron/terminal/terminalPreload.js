@@ -50,6 +50,8 @@ const CORE_CHANNELS = Object.freeze({
   TERMINAL_VIEW_THEME: 'terminal-view-theme',
   // 外链面（T5d）：view -> main，main 校验协议后 shell.openExternal
   TERMINAL_OPEN_EXTERNAL: 'terminal-open-external',
+  // 验收反馈（2026-08-02）：view -> main，web-link → app 内浏览器预览模块
+  TERMINAL_OPEN_IN_APP: 'terminal-open-in-app',
 })
 
 function subscribe(channel, callback) {
@@ -71,6 +73,9 @@ contextBridge.exposeInMainWorld('terminalBridge', {
 
   // 外链面（T5d）：仅 { url }；main 侧 sanitizeExternalUrl 校验后才打开
   openExternal: payload => ipcRenderer.send(CORE_CHANNELS.TERMINAL_OPEN_EXTERNAL, payload),
+  // 验收反馈（2026-08-02）：web-link → app 内浏览器（仅 { url }；main 侧
+  // sanitizeExternalUrl 校验后路由到宿主窗口的 workbench 浏览器模块）
+  openInApp: payload => ipcRenderer.send(CORE_CHANNELS.TERMINAL_OPEN_IN_APP, payload),
 
   // 事件面（main -> view，单播）
   onCreateGrant: callback => subscribe(CORE_CHANNELS.TERMINAL_CREATE_GRANT, callback),

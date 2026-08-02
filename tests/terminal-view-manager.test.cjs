@@ -213,6 +213,17 @@ test('sendToView / viewIdForSender 按 record 寻址', () => {
   assert.equal(h.manager.sendToView('terminal-view-nope', { channel: 'c' }), false)
 })
 
+test('windowIdForSender（#6）：按 webContents id 反向寻址宿主窗口；未知 sender 返回 null', () => {
+  const h = createHarness()
+  h.manager.ensureView({ windowId: W, window: h.win })
+  const wcId = h.viewOf(W).webContents.id
+  assert.equal(h.manager.windowIdForSender(wcId), W)
+  assert.equal(h.manager.windowIdForSender(42), null)
+  // 视图销毁后反向寻址失效（不残留）
+  h.manager.destroyWindow(W)
+  assert.equal(h.manager.windowIdForSender(wcId), null)
+})
+
 test('setTheme（T5）：view 缺席/loading 时缓存延迟应用；ready 时立即单播；重建后 markReady 重放', () => {
   const h = createHarness()
   const theme = { background: '#141414', foreground: '#e0e0e0' }

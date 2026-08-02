@@ -40,6 +40,9 @@ const TERMINAL_CHANNELS = Object.freeze({
   TERMINAL_VIEW_THEME: 'terminal-view-theme',
   // 外链面（T5d）：terminal view -> main，Ctrl/Cmd+点击 web-link 打开
   TERMINAL_OPEN_EXTERNAL: 'terminal-open-external',
+  // 验收反馈（2026-08-02）：terminal view -> main，Ctrl/Cmd+点击 web-link
+  // → app 内浏览器预览模块（localhost/dev server 主场景）
+  TERMINAL_OPEN_IN_APP: 'terminal-open-in-app',
 })
 
 module.exports = { TERMINAL_CHANNELS }

@@ -318,6 +318,9 @@ const CORE_CHANNELS = Object.freeze({
   OPEN_EXTERNAL_WINDOW: 'open-external-window',
   OPEN_MD_VIEWER: 'open-md-viewer',
   OPEN_MD_WIN: 'open-md-win',
+  // 验收反馈（2026-08-02）：main -> workbench renderer 打开浏览器预览模块
+  // （终端 web-link 等 main 侧来源）→ renderer 归一为 open-preview intent。
+  OPEN_PREVIEW: 'open-preview',
   OPEN_SYSTEM_SETTINGS: 'open-system-settings',
   OPEN_TAB_BY_NAME: 'open-tab-by-name',
 
@@ -359,6 +362,10 @@ const CORE_CHANNELS = Object.freeze({
   // T5d：view -> main 外部链接打开（Ctrl/Cmd+点击 web-link；
   // main 侧 sanitizeExternalUrl 校验协议后 shell.openExternal）
   TERMINAL_OPEN_EXTERNAL: 'terminal-open-external',
+  // 验收反馈（2026-08-02）：终端 web-link Ctrl/Cmd+点击 → app 内浏览器
+  // 预览模块（localhost/dev server 主场景）。terminalIpc 校验后经注入端口
+  // openInApp(url, windowId) 路由到宿主窗口的 workbench renderer。
+  TERMINAL_OPEN_IN_APP: 'terminal-open-in-app',
 
   // Browser preview（线A，B2/B3）：控制面只收 main-workbench role；
   // 页面状态经 webContents 事件在 main 侧采集（无数据面通道——预览 view

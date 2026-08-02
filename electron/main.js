@@ -132,6 +132,7 @@ let terminalBroker = null
 let terminalViewManager = null
 // Phase 2A 线A：浏览器预览模块（B2：main view 层）
 let previewViewManager = null
+let terminalOpenPreviewSeq = 0
 
 function queueAssociatedMarkdown(commandLine) {
   const filePath = findAssociatedMarkdownPath(commandLine, { existsSync: fs.existsSync })
@@ -516,6 +517,24 @@ app.whenReady().then(async () => {
     resolveWindow: sender => BrowserWindow.fromWebContents(sender),
     // T5d：终端 web-link 外链（shell.openExternal 在此注入，terminalIpc 保持纯逻辑）
     openExternal: url => shell.openExternal(url),
+    // 验收反馈（2026-08-02）：终端 web-link → app 内浏览器预览模块。
+    // openInApp(url, windowId) 向终端所属 windowId 的 workbench renderer 发
+    // OPEN_PREVIEW；windowId 由 terminalViewManager.windowIdForSender 反查
+    //（数据面 sender 是终端视图 webContents）。URL 已在 terminalIpc 过
+    // sanitizeExternalUrl（http/https），renderer 侧再经 normalizePreviewUrl
+    // 归一，双保险。
+    openInApp: (url, windowId) => {
+      const target = BrowserWindow.getAllWindows().find(w =>
+        !w.isDestroyed() && w.webContents && !w.webContents.isDestroyed() && `win-${w.webContents.id}` === windowId)
+      if (!target) return
+      if (target.isMinimized()) target.restore()
+      target.show()
+      target.focus()
+      target.webContents.send(CORE_CHANNELS.OPEN_PREVIEW, {
+        url,
+        requestId: `terminal-open-preview-${Date.now()}-${++terminalOpenPreviewSeq}`,
+      })
+    },
     logger: terminalLogger('ipc'),
   })
 

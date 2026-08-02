@@ -339,6 +339,7 @@ function openPlugin(pluginId) {
 // 主进程 push 属 external-route origin；协调器再做一次 requestId 幂等。
 const pushedIntentQueue = createIntentQueue({ limit: 20 })
 let disposeOpenMdViewer = null
+let disposeOpenPreview = null
 let legacyOpenSeq = 0
 let previewLinkSeq = 0
 // P8/B4：agent 消息链接 hover 菜单"在浏览器中打开" → open-preview intent。
@@ -374,6 +375,20 @@ onMounted(async () => {
       source: 'legacy-open-md-viewer',
     }, { origin: 'external-route' })
   })
+  // 验收反馈（2026-08-02）：main -> renderer 打开浏览器预览模块（终端 web-link
+  // Ctrl/Cmd+点击等 main 侧来源）。载荷 { url, requestId }；与消息链接共用
+  // previewLinkEventToIntent 工厂（URL 政策一致），source 标注 terminal-link。
+  disposeOpenPreview = window.electronAPI?.onOpenPreview?.((payload) => {
+    const intent = previewLinkEventToIntent({
+      url: payload?.url,
+      __previewRequestId: typeof payload?.requestId === 'string' && payload.requestId
+        ? payload.requestId
+        : `preview-open-${Date.now()}-${++previewLinkSeq}`,
+      __source: 'terminal-link',
+    })
+    if (!intent) return
+    void navigationCoordinator.dispatch(intent, { origin: 'external-route' })
+  })
   // 插件系统：加载已安装列表 + 监听主进程变更
   await pluginStore.loadInstalledPlugins()
   pluginStore.listenForRegistryChanges()
@@ -381,6 +396,7 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener('mindcraft-open-preview', onOpenPreviewFromLink)
   if (typeof disposeOpenMdViewer === 'function') disposeOpenMdViewer()
+  if (typeof disposeOpenPreview === 'function') disposeOpenPreview()
   pluginStore.cleanup()
 })
 

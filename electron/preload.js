@@ -97,6 +97,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on(CORE_CHANNELS.OPEN_MD_VIEWER, handler)
     return () => ipcRenderer.removeListener(CORE_CHANNELS.OPEN_MD_VIEWER, handler)
   },
+  // 验收反馈（2026-08-02）：main -> renderer 打开浏览器预览模块
+  // （终端 web-link 等 main 侧来源）；载荷 { url, requestId }
+  onOpenPreview: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.OPEN_PREVIEW, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.OPEN_PREVIEW, handler)
+  },
   onEditorOpenSearch: (callback) => {
     const handler = (_event, data) => callback(data)
     ipcRenderer.on(CORE_CHANNELS.EDITOR_OPEN_SEARCH, handler)

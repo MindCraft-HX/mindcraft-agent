@@ -338,6 +338,16 @@ function createTerminalViewManager({
   }
 
   /**
+   * 验收反馈（2026-08-02）：终端 web-link → app 内浏览器。数据面 sender
+   * 是终端视图 webContents，需反查其宿主窗口 windowId（win-<wc.id>），
+   * main 侧才知向哪个 workbench renderer 发 OPEN_PREVIEW。
+   */
+  function windowIdForSender(webContentsId) {
+    const record = findRecordByWebContentsId(webContentsId)
+    return record ? record.windowId : null
+  }
+
+  /**
    * T5 主题：不带 epoch——主题不是几何/可见性那种对重建敏感的期望态，
    * per-window 缓存跨重建存活，view ready 时重放（markReady）。
    * 载荷已在 terminalIpc 入口过 sanitizeTerminalTheme。
@@ -399,6 +409,7 @@ function createTerminalViewManager({
     requestNewTerminal,
     setTheme,
     viewIdForSender,
+    windowIdForSender,
     sendToView,
     destroyWindow,
     getState,

@@ -45,6 +45,7 @@ function createHarness({ role = 'main-workbench', viewId = 'view-1' } = {}) {
     setTheme: input => { managerCalls.push(['setTheme', input]); return { applied: true } },
     markReady: id => { managerCalls.push(['markReady', id]); return { status: 'ready' } },
     viewIdForSender: id => (id === 777 ? viewId : null),
+    windowIdForSender: id => (id === 777 ? 'win-1' : null),
     getState: windowId => (windowId === 'win-1' ? { viewId } : null),
   }
   const broker = {
@@ -57,6 +58,7 @@ function createHarness({ role = 'main-workbench', viewId = 'view-1' } = {}) {
     handleViewKill: input => { brokerCalls.push(['handleViewKill', input]) },
   }
   const openExternalCalls = []
+  const openInAppCalls = []
   registerTerminalIpc({
     ipcMain,
     broker,
@@ -65,8 +67,9 @@ function createHarness({ role = 'main-workbench', viewId = 'view-1' } = {}) {
     controlRoles: ['main-workbench', 'standalone-agent'],
     resolveWindow: sender => (sender.id === 1 ? { contentView: {} } : null),
     openExternal: url => { openExternalCalls.push(url) },
+    openInApp: (url, windowId) => { openInAppCalls.push({ url, windowId }) },
   })
-  return { ipcMain, brokerCalls, managerCalls, openExternalCalls }
+  return { ipcMain, brokerCalls, managerCalls, openExternalCalls, openInAppCalls }
 }
 
 const CONTROL_SENDER = { id: 1 }
@@ -220,4 +223,23 @@ test('外链面（T5d）：未注册 sender / 非 http(s) URL 静默丢弃，合
   h.ipcMain.emit(CORE_CHANNELS.TERMINAL_OPEN_EXTERNAL, { sender: VIEW_SENDER }, { url: 'https://example.com/docs' })
   h.ipcMain.emit(CORE_CHANNELS.TERMINAL_OPEN_EXTERNAL, { sender: VIEW_SENDER }, { url: 'http://localhost:5173' })
   assert.deepEqual(h.openExternalCalls, ['https://example.com/docs', 'http://localhost:5173'])
+})
+
+test('内链面（#6）：web-link 经 TERMINAL_OPEN_IN_APP 路由到宿主窗口 windowId', () => {
+  const h = createHarness()
+  // 非注册视图 sender：不路由
+  h.ipcMain.emit(CORE_CHANNELS.TERMINAL_OPEN_IN_APP, { sender: { id: 1234 } }, { url: 'https://example.com' })
+  assert.equal(h.openInAppCalls.length, 0)
+  // 协议/形状非法：不路由（file://、javascript:、空、超长、非字符串）
+  for (const url of ['file:///c:/windows/system32', 'javascript:alert(1)', '', 'x'.repeat(3000), 42]) {
+    h.ipcMain.emit(CORE_CHANNELS.TERMINAL_OPEN_IN_APP, { sender: VIEW_SENDER }, { url })
+  }
+  assert.equal(h.openInAppCalls.length, 0)
+  // 合法 http/https 从注册视图 sender 路由到其宿主窗口（windowId 由 main 推导）
+  h.ipcMain.emit(CORE_CHANNELS.TERMINAL_OPEN_IN_APP, { sender: VIEW_SENDER }, { url: 'https://example.com/docs' })
+  h.ipcMain.emit(CORE_CHANNELS.TERMINAL_OPEN_IN_APP, { sender: VIEW_SENDER }, { url: 'http://localhost:5173' })
+  assert.deepEqual(h.openInAppCalls, [
+    { url: 'https://example.com/docs', windowId: 'win-1' },
+    { url: 'http://localhost:5173', windowId: 'win-1' },
+  ])
 })

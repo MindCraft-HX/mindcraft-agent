@@ -37,7 +37,7 @@ function assertUint(value, name, max) {
   return value
 }
 
-function registerTerminalIpc({ ipcMain, broker, viewManager, roles, controlRoles, resolveWindow, openExternal, logger = () => {} } = {}) {
+function registerTerminalIpc({ ipcMain, broker, viewManager, roles, controlRoles, resolveWindow, openExternal, openInApp, logger = () => {} } = {}) {
   if (!ipcMain) throw new Error('terminal ipc requires ipcMain')
   if (!broker) throw new Error('terminal ipc requires a broker')
   if (!viewManager) throw new Error('terminal ipc requires a view manager')
@@ -227,6 +227,25 @@ function registerTerminalIpc({ ipcMain, broker, viewManager, roles, controlRoles
       const url = sanitizeExternalUrl(payload && payload.url)
       if (!url.ok) return
       if (typeof openExternal === 'function') openExternal(url.url)
+    } catch {
+      // 竞态忽略
+    }
+  })
+
+  // 验收反馈（2026-08-02）：终端 web-link → app 内浏览器预览模块。同一
+  // sanitizeExternalUrl 校验面（只放行 http/https）；openInApp(url, windowId)
+  // 由 main.js 注入，向终端所属 windowId 的 workbench renderer 发 OPEN_PREVIEW。
+  ipcMain.on(CORE_CHANNELS.TERMINAL_OPEN_IN_APP, (event, payload = {}) => {
+    try {
+      const viewId = viewManager.viewIdForSender(event.sender.id)
+      if (!viewId) return // 非注册视图：静默丢弃
+      const url = sanitizeExternalUrl(payload && payload.url)
+      if (!url.ok) return
+      const windowId = typeof viewManager.windowIdForSender === 'function'
+        ? viewManager.windowIdForSender(event.sender.id)
+        : null
+      if (!windowId) return
+      if (typeof openInApp === 'function') openInApp(url.url, windowId)
     } catch {
       // 竞态忽略
     }

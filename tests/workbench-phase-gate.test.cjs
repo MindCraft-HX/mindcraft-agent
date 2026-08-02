@@ -888,23 +888,38 @@ test('T5d: tab 视觉分层（药丸+分隔线）+ 按钮加大 + URL Ctrl/Cmd+�
   assert.doesNotMatch(chrome, /\.terminal-dock-tab\.active \{[^}]*box-shadow/s)
   assert.match(chrome, /\.terminal-dock-action \{[^}]*width: 2[6-9]px/s)
   // ② web-links：addon 脚本进 CSP 白名单（script-src 'self' 相对路径），
-  // createInstance 加载且 Ctrl/Cmd 门控
+  // createInstance 加载且 Ctrl/Cmd 门控；点击经 bridge.openInApp 上报
+  // （#6：终端 web-link → app 内浏览器预览模块，不再走系统外链）
   const indexHtml = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'index.html'), 'utf8')
   assert.match(indexHtml, /@xterm\/addon-web-links\/lib\/addon-web-links\.js/)
   const viewRenderer = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'terminal.js'), 'utf8')
   assert.match(viewRenderer, /new WebLinksAddon\.WebLinksAddon/)
   assert.match(viewRenderer, /event\.ctrlKey \|\| event\.metaKey/)
-  assert.match(viewRenderer, /bridge\.openExternal\(\{ url: uri \}\)/)
-  // ③ 通道 lockstep 三镜像 + preload 桥方法
+  assert.match(viewRenderer, /bridge\.openInApp\(\{ url: uri \}\)/)
+  assert.match(viewRenderer, /typeof bridge\.openInApp === 'function'/)
+  // ③ 通道 lockstep 三镜像 + preload 桥方法（外链面 T5d 保留，内链面 #6 新增）
   const ipcChannels = fs.readFileSync(path.join(root, 'packages', 'agent', 'shared', 'ipcChannels.js'), 'utf8')
   assert.match(ipcChannels, /TERMINAL_OPEN_EXTERNAL: 'terminal-open-external'/)
+  assert.match(ipcChannels, /TERMINAL_OPEN_IN_APP: 'terminal-open-in-app'/)
+  const terminalChannels = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalChannels.js'), 'utf8')
+  assert.match(terminalChannels, /TERMINAL_OPEN_IN_APP: 'terminal-open-in-app'/)
   const preload = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalPreload.js'), 'utf8')
   assert.match(preload, /openExternal: payload => ipcRenderer\.send\(CORE_CHANNELS\.TERMINAL_OPEN_EXTERNAL, payload\)/)
+  assert.match(preload, /openInApp: payload => ipcRenderer\.send\(CORE_CHANNELS\.TERMINAL_OPEN_IN_APP, payload\)/)
   // ④ main 侧校验 + 注入端口（terminalIpc 保持纯逻辑不 require electron）
   const validation = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalValidation.js'), 'utf8')
   assert.match(validation, /function sanitizeExternalUrl\(input\)/)
   const terminalIpc = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalIpc.js'), 'utf8')
   assert.match(terminalIpc, /sanitizeExternalUrl\(payload && payload\.url\)/)
+  // #6：内链面按 webContents sender 反查宿主窗口 windowId，再交给 openInApp 端口
+  assert.match(terminalIpc, /windowIdForSender\(event\.sender\.id\)/)
+  assert.match(terminalIpc, /openInApp\(url\.url, windowId\)/)
   const main = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8')
   assert.match(main, /openExternal: url => shell\.openExternal\(url\)/)
+  // #6：openInApp 注入端口——按 windowId 找宿主窗口，发 OPEN_PREVIEW（url+requestId）
+  assert.match(main, /openInApp: \(url, windowId\) => \{/)
+  assert.match(main, /CORE_CHANNELS\.OPEN_PREVIEW, \{/)
+  assert.match(main, /requestId: `terminal-open-preview-/)
+  const mainPreload = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8')
+  assert.match(mainPreload, /onOpenPreview: \(callback\) => \{/)
 })
