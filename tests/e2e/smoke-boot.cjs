@@ -574,6 +574,75 @@ describe('Electron E2E Boot Smoke (T196)', () => {
       `preview screenshot should be non-trivial, got ${pageShot ? pageShot.bytes : 'null'} bytes`);
   });
 
+  // ── Phase 8: 终端 web-link → app 内浏览器（验收反馈 #6）──
+  // 在终端沙箱视图里调用与 WebLinksAddon 完全相同的 terminalBridge.openInApp
+  // （即 Ctrl/Cmd+点击 URL 的代码路径），验证 main 侧 TERMINAL_OPEN_IN_APP →
+  // windowId 反查 → OPEN_PREVIEW → workbench 浏览器模块新 tab 全链路。
+
+  captureIt('Phase 8: terminal web-link opens in the in-app browser module (#6)', async function (t) {
+    if (phase7Skip(t)) return;
+    if (!previewServer) { t.skip('preview server not started'); return; }
+    const pageUrl = `http://127.0.0.1:${previewPort}/terminal-open`;
+    const winProxy = createWebContentsProxy(readyData.driverPort, 'win');
+    const termProxy = createWebContentsProxy(readyData.driverPort, 'terminal');
+
+    // 终端视图必须仍存活（Phase 5 建的 view；PTY 已 kill，view/webContents 仍在）
+    await driver.waitFor(
+      () => driver.evalInPage(termProxy,
+        "typeof window.terminalBridge !== 'undefined' && typeof window.terminalBridge.openInApp === 'function'"),
+      { timeout: 10000, interval: 300, message: 'terminal view bridge ready' },
+    );
+
+    // 模拟 Ctrl+点击 web-link：走与 WebLinksAddon handler 相同的桥方法
+    const fired = await driver.evalInPage(termProxy,
+      `(() => { window.terminalBridge.openInApp({ url: ${JSON.stringify(pageUrl)} }); return true; })()`);
+    assert.strictEqual(fired, true, 'openInApp should be callable in terminal view');
+
+    // 主 renderer 浏览器模块出现该 URL 的 tab 且 active、地址栏回显
+    await driver.waitFor(
+      () => driver.evalInPage(winProxy, `Boolean(document.querySelector('.bp-tab[title="${pageUrl}"]'))`),
+      { timeout: 15000, interval: 300, message: 'in-app browser tab appears from terminal link' },
+    );
+    const activeUrl = await driver.evalInPage(winProxy,
+      "(document.querySelector('.bp-tab.active') || {getAttribute:()=>''}).getAttribute('title') || ''");
+    assert.strictEqual(activeUrl, pageUrl, 'terminal link tab should be active');
+    const address = await driver.evalInPage(winProxy, "(document.querySelector('.bp-address') || {}).value || ''");
+    assert.strictEqual(address, pageUrl, '.bp-address should echo the terminal link URL');
+  });
+
+  // ── Phase 8b: 点 + 立即建可见"新标签页"伪 tab（验收反馈 #5）──
+  // 不需要先输入网址——点击 + 后 tab strip 立即出现空白新 tab（active），
+  // viewport 显示空白起始提示；原生 view 延后到真实 URL 提交时才创建。
+
+  captureIt('Phase 8b: clicking + immediately creates a visible blank new-tab (#5)', async function (t) {
+    if (phase7Skip(t)) return;
+    if (!previewServer) { t.skip('preview server not started'); return; }
+    const winProxy = createWebContentsProxy(readyData.driverPort, 'win');
+    const countBefore = await driver.evalInPage(winProxy, "document.querySelectorAll('.bp-tab').length");
+    if (countBefore < 1) { t.skip('browser module has no tabs yet'); return; }
+
+    await driver.click(winProxy, '.bp-new');
+    await driver.waitFor(
+      () => driver.evalInPage(winProxy, "document.querySelectorAll('.bp-tab').length")
+        .then(n => n === countBefore + 1),
+      { timeout: 10000, interval: 200, message: 'blank tab appears immediately after clicking +' },
+    );
+
+    const blankState = await driver.evalInPage(winProxy, `(() => {
+      const el = document.querySelector('.bp-tab.active');
+      if (!el) return { active: false };
+      const title = (el.querySelector('.bp-tab-title') || {}).textContent || '';
+      return {
+        active: true,
+        isEmptyTitle: title.trim().length === 0 || title.includes('新标签页') || title.toLowerCase().includes('new tab'),
+        hasBlankHint: !!document.querySelector('.bp-viewport.is-blank .bp-blank'),
+      };
+    })()`);
+    assert.strictEqual(blankState.active, true, 'new blank tab should be active after clicking +');
+    assert.strictEqual(blankState.isEmptyTitle, true, 'blank tab should show the new-tab placeholder title');
+    assert.strictEqual(blankState.hasBlankHint, true, 'blank viewport hint should be visible (no native view yet)');
+  });
+
   // ── Phase 3b: Restart and verify no duplicates ──
 
   captureIt('Phase 3b: reboot preserves session count (no duplicates)', async function (t) {

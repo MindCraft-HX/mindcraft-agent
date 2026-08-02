@@ -499,6 +499,20 @@ function installE2EHook(win, deps = {}) {
             return null;
           }
         }
+        // #6：终端视图（沙箱 terminal-renderer）——测试侧经它调用与
+        // WebLinksAddon 相同的 terminalBridge.openInApp，验证终端 web-link
+        // → main → OPEN_PREVIEW → app 内浏览器 全链路。
+        if (target === 'terminal') {
+          const { webContents } = require('electron');
+          try {
+            const wc = webContents.getAllWebContents().find(w => {
+              try { return w.getURL().includes('terminal-renderer'); } catch (_) { return false; }
+            });
+            return wc && !wc.isDestroyed() ? wc : null;
+          } catch (_) {
+            return null;
+          }
+        }
         return mainWc;
       }
       async function handleRpc(rpc) {
