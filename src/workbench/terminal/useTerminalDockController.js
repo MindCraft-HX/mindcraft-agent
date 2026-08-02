@@ -68,7 +68,8 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
   const terminalMode = computed(() => mode.value === TERMINAL_DOCK_MODE.TERMINAL)
   const pickerOpen = computed(() => Boolean(adapterSnapshot.value?.pickerOpen))
   const workspaceKey = computed(() => adapterSnapshot.value?.workspaceContext?.workspaceKey || '')
-  const terminalTabs = computed(() => projectTerminalTabs(viewState.value))
+  // E 线：tab strip 只显示当前项目的会话（每项目独立终端）；切项目即换一组
+  const terminalTabs = computed(() => projectTerminalTabs(viewState.value, workspaceKey.value))
   const viewportHeight = computed(() => dockHeightFor(expanded.value, savedExpandedPx.value))
 
   function readExpandedPref() {
@@ -238,8 +239,24 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
   }
 
   // ---- 订阅与监听 ----
+  // E 线（项目关闭回收）：从 adapter 投影的 tabs（每 tab 带 workspaceKey）
+  // 做 diff——workspaceKey 从集合消失 = 项目已关闭 → 回收其全部终端
+  // （释放 per-window 8 上限，broker 侧 reapWorkspace 幂等清空）。只在终端
+  // 视图就绪后回收（视图未建则无终端可回收）。
+  let knownTabWorkspaces = null
+  function reapClosedWorkspaces(snapshot) {
+    const current = new Set((snapshot?.tabs || []).map(tab => tab?.workspaceKey).filter(Boolean))
+    if (knownTabWorkspaces && phase.value === 'ready' && viewEpoch.value && typeof api?.terminalReapWorkspace === 'function') {
+      for (const ws of knownTabWorkspaces) {
+        if (!current.has(ws)) api.terminalReapWorkspace({ workspaceKey: ws })
+      }
+    }
+    knownTabWorkspaces = current
+  }
+
   const unsubscribeAdapter = adapter.subscribe?.(snapshot => {
     adapterSnapshot.value = snapshot
+    reapClosedWorkspaces(snapshot)
   })
 
   const unsubscribeViewState = typeof api?.onTerminalViewState === 'function'
@@ -266,6 +283,23 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
   watch([mode, pickerOpen, () => readSurfaceState().visible], submitVisibility)
   watch([terminalMode, expanded], () => {
     if (terminalMode.value) scheduleBounds()
+  })
+
+  // E 线（每项目独立终端）：切到某项目 → 恢复其终端会话（无则自动建首个）。
+  // 只在视图就绪后触发——首次进入终端模式的首建仍由 enterTerminalMode 的
+  // decideTerminalEntry 兜底，避免用户在未用过终端前被后台 spawn shell。
+  watch(workspaceKey, async ws => {
+    if (disposed || !ws || phase.value !== 'ready' || !viewEpoch.value) return
+    if (typeof api?.terminalActivateWorkspace !== 'function') return
+    try {
+      const result = await api.terminalActivateWorkspace({ workspaceKey: ws, autoCreate: true })
+      if (disposed) return
+      if (result && result.status === 'error') {
+        dockError.value = { code: String(result.code || 'activate-failed'), message: String(result.message || '') }
+      }
+    } catch {
+      // IPC 失败静默——dock 仍在，进入终端模式时再兜底
+    }
   })
 
   function onDocumentVisibility() {

@@ -94,16 +94,27 @@ export function computeDockVisibilityFactors({
   }
 }
 
-/** VIEW_STATE 轻量投影 → strip tab 描述符（无 cwd/输入/输出，设计 6.3）。 */
-export function projectTerminalTabs(viewState) {
+/**
+ * VIEW_STATE 轻量投影 → strip tab 描述符（无 cwd/输入/输出，设计 6.3）。
+ * E 线（每项目独立终端）：按 workspaceKey 过滤——tab strip 只显示当前项目
+ * 的会话，切项目即换一组终端（与输入框内容每项目 context 对齐）。无活动
+ * workspace 时投影为空（没有项目上下文就没有可显示的会话）。
+ */
+export function projectTerminalTabs(viewState, workspaceKey) {
   const terminals = Array.isArray(viewState?.terminals) ? viewState.terminals : []
   const activeTerminalId = typeof viewState?.activeTerminalId === 'string' ? viewState.activeTerminalId : null
-  return terminals.slice(0, 16).map(entry => ({
-    terminalId: String(entry?.terminalId || ''),
-    title: String(entry?.title || ''),
-    status: String(entry?.status || ''),
-    active: String(entry?.terminalId || '') === activeTerminalId,
-  })).filter(tab => tab.terminalId)
+  const scope = typeof workspaceKey === 'string' && workspaceKey.length > 0 ? workspaceKey : null
+  if (!scope) return []
+  return terminals
+    .slice(0, 16)
+    .filter(entry => String(entry?.workspaceKey || '') === scope)
+    .map(entry => ({
+      terminalId: String(entry?.terminalId || ''),
+      title: String(entry?.title || ''),
+      status: String(entry?.status || ''),
+      active: String(entry?.terminalId || '') === activeTerminalId,
+    }))
+    .filter(tab => tab.terminalId)
 }
 
 /** expandedSizePx 偏好范围校验（设计 8.1：serializer 只保存经范围校验的值）。 */

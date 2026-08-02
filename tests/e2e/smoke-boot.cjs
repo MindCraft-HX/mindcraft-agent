@@ -731,6 +731,35 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     await driver.waitFor(() => moduleInStrip(1), { timeout: 10000, interval: 200, message: 'D3: browser module returns to secondary strip' });
   });
 
+  // ── Phase 9: 每项目独立终端（E 线真机链路）──
+  // 主进程探针在首个 boot 内完成：注册两个 workspace → activateWorkspace
+  // 各自自动建首个 PTY → 切回恢复同一会话 → VIEW_STATE 投影每终端带
+  // workspaceKey。断言经真实 preload 桥 + broker + host spawn 的完整链路。
+
+  captureIt('Phase 9: 切到项目 B 自动建 B 的独立终端（不同会话）', function (t) {
+    if (!readyData) { t.skip(); return; }
+    const d = readyData.terminalElineDetail;
+    if (!d) { t.skip('terminalElineDetail not captured'); return; }
+    assert.strictEqual(d.ok, true,
+      `E 线真机链路应全通，detail: ${JSON.stringify(d)}`);
+    assert.strictEqual(d.tabsAreDistinct, true,
+      '项目 A/B 的首个终端应是不同会话（terminalId 不同）');
+    assert.strictEqual(d.taWorkspaceKey, d.wsA, '项目 A 终端 workspaceKey 应等于 wsA');
+    assert.strictEqual(d.tbWorkspaceKey, d.wsB, '项目 B 终端 workspaceKey 应等于 wsB');
+  });
+
+  captureIt('Phase 9: 切回项目 A 恢复同一会话（active 回到 A，不重复建）', function (t) {
+    if (!readyData) { t.skip(); return; }
+    const d = readyData.terminalElineDetail;
+    if (!d) { t.skip('terminalElineDetail not captured'); return; }
+    assert.strictEqual(d.taActiveOnBack, true,
+      `切回 A 后 activeTerminalId 应回到 A 的终端，detail: ${JSON.stringify(d)}`);
+    assert.strictEqual(d.terminalCountBack, 2,
+      '两个项目各 1 个终端，总数应为 2');
+    assert.strictEqual(d.projectionHasWorkspaceKey, true,
+      'VIEW_STATE 投影每终端应带 workspaceKey');
+  });
+
   // ── Phase 3b: Restart and verify no duplicates ──
 
   captureIt('Phase 3b: reboot preserves session count (no duplicates)', async function (t) {

@@ -54,6 +54,10 @@ export function createAgentWorkbenchAdapter({
       notification: Boolean(tab.hasDoneNotification),
       iconClass: String(tab.iconClass || ''),
       iconStyle: tab.iconStyle && typeof tab.iconStyle === 'object' ? { ...tab.iconStyle } : {},
+      // E 线（每项目独立终端）：每 tab 的 workspaceKey（归一化，非完整 cwd）——
+      // 供 terminalDockController 对"项目关闭"做 diff-reap（被关闭项目的
+      // workspaceKey 从 tabs 集合消失 → 回收其全部终端）。
+      workspaceKey: workspaceKeyFromCwd(tab?.cwd),
     })).filter(tab => tab.id)
     return {
       itemId: 'agent:codehub',

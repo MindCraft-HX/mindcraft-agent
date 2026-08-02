@@ -35,20 +35,29 @@ test('可见性因子：四因子 AND 语义，mode/picker/surface/document 各�
   assert.equal(fallback.hostVisible, false)
 })
 
-test('tab 投影：只携带轻量字段，active 标记对齐 activeTerminalId，坏结构防御', () => {
-  const tabs = projectTerminalTabs({
+test('E 线 tab 投影：按 workspaceKey 过滤，只携带轻量字段，active 对齐 activeTerminalId', () => {
+  const viewState = {
     terminals: [
-      { terminalId: 't1', title: 'repo: PowerShell', status: 'running', cwd: 'D:/secret', output: 'leak' },
-      { terminalId: 't2', title: 'repo: PowerShell (2)', status: 'exited' },
+      { terminalId: 't1', title: 'PowerShell', status: 'running', workspaceKey: 'cwd:d:/repo/a', cwd: 'D:/secret', output: 'leak' },
+      { terminalId: 't2', title: 'PowerShell (2)', status: 'exited', workspaceKey: 'cwd:d:/repo/a' },
+      { terminalId: 't3', title: 'PowerShell', status: 'running', workspaceKey: 'cwd:d:/repo/b' },
     ],
-    activeTerminalId: 't2',
-  })
-  assert.deepEqual(tabs, [
-    { terminalId: 't1', title: 'repo: PowerShell', status: 'running', active: false },
-    { terminalId: 't2', title: 'repo: PowerShell (2)', status: 'exited', active: true },
+    activeTerminalId: 't3',
+  }
+  // 项目 A：只见 A 的两个会话，t3（B）被过滤；active 只对可见项生效
+  assert.deepEqual(projectTerminalTabs(viewState, 'cwd:d:/repo/a'), [
+    { terminalId: 't1', title: 'PowerShell', status: 'running', active: false },
+    { terminalId: 't2', title: 'PowerShell (2)', status: 'exited', active: false },
   ])
-  assert.deepEqual(projectTerminalTabs(null), [])
-  assert.deepEqual(projectTerminalTabs({ terminals: [{ title: 'no-id' }] }), [])
+  // 项目 B：只见 B 的会话且标记 active
+  assert.deepEqual(projectTerminalTabs(viewState, 'cwd:d:/repo/b'), [
+    { terminalId: 't3', title: 'PowerShell', status: 'running', active: true },
+  ])
+  // 无活动 workspace → 空（每项目独立终端：没有项目上下文就没有会话）
+  assert.deepEqual(projectTerminalTabs(viewState), [])
+  assert.deepEqual(projectTerminalTabs(viewState, ''), [])
+  assert.deepEqual(projectTerminalTabs(null, 'cwd:d:/repo/a'), [])
+  assert.deepEqual(projectTerminalTabs({ terminals: [{ title: 'no-id', workspaceKey: 'cwd:d:/repo/a' }] }, 'cwd:d:/repo/a'), [])
 })
 
 test('高度钳制：非法值回落 collapsed，越界收敛到 MIN/MAX', () => {

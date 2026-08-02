@@ -781,7 +781,7 @@ test('T4: input dock Teleport wiring + control-plane-only lock + panel anchor/v-
   assert.match(agentSurface, /adapter\.subscribe\?\.\(snapshot => \{\s*adapterSnapshot\.value = snapshot\s*\}\)/)
   // ② 控制器/Chrome 只走控制面 API（红线：主渲染进程无数据面——无 write/data/attach）。
   const controller = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'useTerminalDockController.js'), 'utf8')
-  for (const method of ['terminalEnsureView', 'terminalSetVisibility', 'terminalSetBounds', 'terminalNew', 'terminalSelect', 'terminalKillActive', 'terminalFocusView', 'onTerminalViewState', 'onTerminalViewError']) {
+  for (const method of ['terminalEnsureView', 'terminalSetVisibility', 'terminalSetBounds', 'terminalNew', 'terminalSelect', 'terminalKillActive', 'terminalFocusView', 'terminalActivateWorkspace', 'terminalReapWorkspace', 'onTerminalViewState', 'onTerminalViewError']) {
     assert.ok(controller.includes(`api.${method}`) || controller.includes(`api?.${method}`), `controller must use control-plane ${method}`)
   }
   assert.doesNotMatch(controller, /terminalWrite|terminalData|terminalAttach|terminalBridge/)
@@ -960,4 +960,25 @@ test('T5d: tab 视觉分层（药丸+分隔线）+ 按钮加大 + URL Ctrl/Cmd+�
   assert.match(main, /requestId: `terminal-open-preview-/)
   const mainPreload = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8')
   assert.match(mainPreload, /onOpenPreview: \(callback\) => \{/)
+})
+
+test('E 线：每项目独立终端——dock 按 workspaceKey 过滤 + 切换激活/关闭回收控制面 + adapter 投影', () => {
+  // ① 控制器：tab 投影按当前 workspaceKey 过滤（切项目即换一组终端）
+  const controller = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'useTerminalDockController.js'), 'utf8')
+  assert.match(controller, /projectTerminalTabs\(viewState\.value, workspaceKey\.value\)/)
+  // ② 切换项目 → terminalActivateWorkspace(autoCreate:true)：恢复记忆槽/自动建首个
+  assert.match(controller, /watch\(workspaceKey, async ws => \{/)
+  assert.match(controller, /terminalActivateWorkspace\(\{ workspaceKey: ws, autoCreate: true \}\)/)
+  // ③ 项目关闭 → 从 adapter tabs 集合 diff 消失项 → terminalReapWorkspace 回收
+  assert.match(controller, /reapClosedWorkspaces\(snapshot\)/)
+  assert.match(controller, /terminalReapWorkspace\(\{ workspaceKey: ws \}\)/)
+  // ④ dock model：projectTerminalTabs 接受 workspaceKey 参数并做 scope 过滤
+  const dockModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'terminalDockModel.mjs'), 'utf8')
+  assert.match(dockModel, /export function projectTerminalTabs\(viewState, workspaceKey\)/)
+  assert.match(dockModel, /entry\?\.workspaceKey/)
+  // ⑤ adapter：每 tab 投影补 workspaceKey（归一化身份，非完整 cwd）供关闭 diff
+  const adapter = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'workbench', 'agentAdapter.mjs'), 'utf8')
+  assert.match(adapter, /workspaceKey: workspaceKeyFromCwd\(tab\?\.cwd\)/)
+  // ⑥ 控制面仍无数据面（红线不变）
+  assert.doesNotMatch(controller, /terminalWrite|terminalData|terminalAttach|terminalBridge/)
 })

@@ -357,6 +357,100 @@ function installE2EHook(win, deps = {}) {
         terminalDetail = { ...terminalDetail, error: e.message };
       }
 
+      // ── Phase 9: E 线每项目独立终端（E1 真机链路）──
+      // 两个 workspace → activateWorkspace 各自自动建首个 → 切回恢复同一
+      // 会话；VIEW_STATE 投影每终端带 workspaceKey。全链路经真实 preload
+      // 桥：renderer 控制面 → terminalIpc → viewManager → broker → host
+      // spawn PTY（每项目独立 shell）。
+      let terminalElineDetail = {};
+      try {
+        const fs9 = require('fs');
+        const path9 = require('path');
+        const homeDir9 = process.env.HOME || process.env.USERPROFILE || require('os').homedir();
+        const projA = path9.join(homeDir9, 'e2e-proj-a');
+        const projB = path9.join(homeDir9, 'e2e-proj-b');
+        fs9.mkdirSync(projA, { recursive: true });
+        fs9.mkdirSync(projB, { recursive: true });
+        const { registerOpenedWorkspace } = require('./workbench/workspaceAccess');
+        const broker = deps.terminalBroker;
+        const entryA = registerOpenedWorkspace({ cwd: projA, label: 'proj-a', source: 'e2e-eline' });
+        const entryB = registerOpenedWorkspace({ cwd: projB, label: 'proj-b', source: 'e2e-eline' });
+        const wsA = entryA && entryA.workspaceKey;
+        const wsB = entryB && entryB.workspaceKey;
+        const viewId = `terminal-view-win-${win.webContents.id}`;
+        const readState = () => {
+          try { return broker.getViewState(viewId); } catch (_) { return { terminals: [] }; }
+        };
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const apiCall = expr => win.webContents.executeJavaScript(`(async () => ${expr})()`);
+        const waitRunning = async (wsKey) => {
+          for (let i = 0; i < 20; i += 1) {
+            const term = readState().terminals.find(t => t.workspaceKey === wsKey && t.status === 'running');
+            if (term) return term;
+            await sleep(500);
+          }
+          return null;
+        };
+
+        if (wsA && wsB && broker) {
+          // 视图已由 Phase 5 ensure（同一 boot 内复用）；幂等重确认一次
+          let viewReady = false;
+          for (let i = 0; i < 10 && !viewReady; i += 1) {
+            const st = await apiCall('window.electronAPI.terminalEnsureView()');
+            if (st && st.status === 'ready') viewReady = true;
+            else await sleep(500);
+          }
+          terminalElineDetail.viewReady = viewReady;
+
+          // A：首次激活 → 自动建首个（TA，workspaceKey=wsA）
+          const a0 = await apiCall(`window.electronAPI.terminalActivateWorkspace({ workspaceKey: ${JSON.stringify(wsA)}, autoCreate: true })`);
+          const ta = await waitRunning(wsA);
+
+          // B：切到另一项目 → 自动建 B 的首个（TB，workspaceKey=wsB，不同会话）
+          const b0 = await apiCall(`window.electronAPI.terminalActivateWorkspace({ workspaceKey: ${JSON.stringify(wsB)}, autoCreate: true })`);
+          const tb = await waitRunning(wsB);
+
+          // 切回 A：恢复同一会话（active 回到 TA，终端数不变，不重复建）
+          const backToA = await apiCall(`window.electronAPI.terminalActivateWorkspace({ workspaceKey: ${JSON.stringify(wsA)}, autoCreate: true })`);
+          const stateBack = readState();
+
+          terminalElineDetail.wsA = wsA;
+          terminalElineDetail.wsB = wsB;
+          terminalElineDetail.activateAStatus = a0 && a0.status;
+          terminalElineDetail.activateBStatus = b0 && b0.status;
+          terminalElineDetail.taId = ta && ta.terminalId;
+          terminalElineDetail.tbId = tb && tb.terminalId;
+          terminalElineDetail.taWorkspaceKey = ta && ta.workspaceKey;
+          terminalElineDetail.tbWorkspaceKey = tb && tb.workspaceKey;
+          terminalElineDetail.backToAStatus = backToA && backToA.status;
+          terminalElineDetail.activeBack = stateBack.activeTerminalId;
+          terminalElineDetail.terminalCountBack = stateBack.terminals.length;
+
+          const aTabs = stateBack.terminals.filter(t => t.workspaceKey === wsA);
+          const bTabs = stateBack.terminals.filter(t => t.workspaceKey === wsB);
+          terminalElineDetail.taActiveOnBack = stateBack.activeTerminalId === (ta && ta.terminalId);
+          terminalElineDetail.tabsAreDistinct = Boolean(ta && tb && ta.terminalId !== tb.terminalId);
+          terminalElineDetail.projectionHasWorkspaceKey = stateBack.terminals.every(
+            t => typeof t.workspaceKey === 'string' && t.workspaceKey.length > 0);
+          terminalElineDetail.ok = Boolean(
+            viewReady &&
+            terminalElineDetail.tabsAreDistinct &&
+            terminalElineDetail.taActiveOnBack &&
+            terminalElineDetail.projectionHasWorkspaceKey &&
+            stateBack.terminals.length === 2 &&
+            aTabs.length === 1 &&
+            bTabs.length === 1);
+
+          // 清理：回收两个 workspace，释放 PTY/额度
+          await apiCall(`window.electronAPI.terminalReapWorkspace({ workspaceKey: ${JSON.stringify(wsA)} })`);
+          await apiCall(`window.electronAPI.terminalReapWorkspace({ workspaceKey: ${JSON.stringify(wsB)} })`);
+        } else {
+          terminalElineDetail = { ok: false, error: 'workspace registration or broker missing' };
+        }
+      } catch (e) {
+        terminalElineDetail = { ...terminalElineDetail, ok: false, error: e.message };
+      }
+
       // ── Phase 6: 浏览器预览模块（P8/B4：消息链接"在浏览器中打开"）──
       // dispatch mindcraft-open-preview（模拟 render.js hover 菜单点击）→
       // 断言 .browser-preview 模块挂载 + .bp-address 回显 URL。事件级集成
@@ -409,6 +503,7 @@ function installE2EHook(win, deps = {}) {
       if (!providerRoundtripOk && providerCrudDetail.initialCount === -1) phasesErrored.push('phase4:providerCRUD');
       if (!sanitizerOk) phasesErrored.push('phase2b:sanitizer');
       if (!terminalOk) phasesErrored.push('phase5:terminal');
+      if (!terminalElineDetail.ok) phasesErrored.push('phase9:terminal-eline');
       if (!previewOk) phasesErrored.push('phase6:preview-link');
 
       const signal = {
@@ -440,6 +535,8 @@ function installE2EHook(win, deps = {}) {
         // Phase 5
         terminalOk,
         terminalDetail,
+        // Phase 9 (E 线每项目独立终端)
+        terminalElineDetail,
         // Phase 6
         previewOk,
         previewDetail,

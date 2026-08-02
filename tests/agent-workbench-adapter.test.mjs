@@ -26,6 +26,8 @@ test('agent adapter projects lightweight project tabs without exposing panel dat
       id: 'claude:1', projectId: '1', agentType: 'claudeCode', title: 'Project',
       running: true, pending: false, notification: true,
       iconClass: 'claude-icon', iconStyle: { color: 'orange' },
+      // E 线：每 tab 的 workspaceKey（归一化，非完整 cwd）——供终端项目关闭 diff-reap
+      workspaceKey: 'cwd:d:/repo',
     }],
     // T4：dock 投影缺省安全（ports 未提供 → 轻量 null/false，绝不抛）
     inputDock: null,
