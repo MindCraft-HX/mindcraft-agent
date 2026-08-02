@@ -15,7 +15,10 @@ import {
 import {
   createDefaultLayout,
   MAX_WORKBENCH_ITEMS,
+  moveItem,
   openItem,
+  PRIMARY_GROUP_ID,
+  SECONDARY_GROUP_ID,
 } from '../src/workbench/layoutModel.mjs'
 import { setWorkbenchNotifier } from '../src/workbench/workbenchNotices.mjs'
 import { createWorkbenchStore } from '../src/workbench/workbenchStore.mjs'
@@ -192,6 +195,79 @@ test('open-preview 无 URL（P1/P4：侧栏"浏览器"入口空白起始页）�
     opts: { target: 'beside' },
   }])
   assert.deepEqual(calls.previewActivate, [])
+})
+
+test('open-preview 无 URL + beside（侧栏"浏览器"入口，验收 Q1）：active 时 toggle primary↔secondary，未打开时 beside 打开', async () => {
+  const calls = { move: [], open: [], previewActivate: [] }
+  const router = { async push() {} }
+  const store = {
+    getSnapshot() { return { layout: this._layout } },
+    open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
+    move(itemId, targetGroupId) { calls.move.push({ itemId, targetGroupId }) },
+  }
+  store._layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'beside' })
+  const registry = forwardingRegistry(itemId => (
+    itemId === WEB_PREVIEW_ITEM_ID
+      ? { activate: async context => { calls.previewActivate.push(context) } }
+      : null
+  ))
+  const adapter = createWorkbenchNavigationAdapter({ router, store, registry })
+  setWorkbenchNotifier(() => {})
+
+  // 浏览器在 secondary 且是 active tab → toggle 到 primary（全屏合并态）：
+  // 已存在只移动不 open，无 URL 不激活
+  const result = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
+  assert.equal(result.accepted, true)
+  assert.deepEqual(calls.move, [{ itemId: WEB_PREVIEW_ITEM_ID, targetGroupId: PRIMARY_GROUP_ID }])
+  assert.deepEqual(calls.open, [])
+  assert.deepEqual(calls.previewActivate, [])
+
+  // 浏览器现在在 primary 且 active → 再点 toggle 回 secondary（分页）
+  calls.move.length = 0
+  store._layout = moveItem(store._layout, WEB_PREVIEW_ITEM_ID, PRIMARY_GROUP_ID)
+  const second = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
+  assert.equal(second.accepted, true)
+  assert.deepEqual(calls.move, [{ itemId: WEB_PREVIEW_ITEM_ID, targetGroupId: SECONDARY_GROUP_ID }])
+
+  // 浏览器不在布局 → beside 打开（reveal/open 分支收口进 toggleItemPagedCommand）
+  calls.move.length = 0
+  calls.open.length = 0
+  store._layout = createDefaultLayout()
+  const third = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
+  assert.equal(third.accepted, true)
+  assert.deepEqual(calls.move, [])
+  assert.deepEqual(calls.open, [{
+    itemId: WEB_PREVIEW_ITEM_ID,
+    item: { type: 'web-preview', singleton: true },
+    opts: { target: 'beside' },
+  }])
+})
+
+test('open-preview 带 URL 永不 toggle（验收 Q1：消息/终端链接必须 reveal + 交付 URL）', async () => {
+  const calls = { push: [], open: [], previewActivate: [] }
+  // 浏览器在 secondary active 时带 URL 打开：不得 toggle，走 openSingleton + 激活
+  const storeWithMove = {
+    getSnapshot() { return { layout: this._layout } },
+    open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
+    move(itemId, targetGroupId) { throw new Error('带 URL 的 open-preview 不得触发 move') },
+  }
+  storeWithMove._layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'beside' })
+  const registry = forwardingRegistry(itemId => (
+    itemId === WEB_PREVIEW_ITEM_ID
+      ? { activate: async context => { calls.previewActivate.push(context) } }
+      : null
+  ))
+  const adapter2 = createWorkbenchNavigationAdapter({ router: { async push() {} }, store: storeWithMove, registry })
+  setWorkbenchNotifier(() => {})
+  const result = await adapter2.dispatch(intent({ type: 'open-preview', target: 'beside', url: 'https://example.com/p' }))
+  assert.equal(result.accepted, true)
+  // 已存在 → reveal（beside open），URL 原样交付 adapter
+  assert.deepEqual(calls.open, [{
+    itemId: WEB_PREVIEW_ITEM_ID,
+    item: { type: 'web-preview', singleton: true },
+    opts: { target: 'beside' },
+  }])
+  assert.deepEqual(calls.previewActivate, [{ url: 'https://example.com/p' }])
 })
 
 test('open-preview 首次打开（B4/P8）：adapter 未绑定 → 激活排队，绑定后排空交付', async () => {

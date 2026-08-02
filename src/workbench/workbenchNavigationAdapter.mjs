@@ -21,7 +21,7 @@
 import { LEGACY_DOCUMENT_HOME_RESOURCE_ID, normalizeWorkbenchIntent, resolveIntentRoute } from './navigationIntent.mjs'
 import { openItemBlockReason } from './layoutModel.mjs'
 import { notifyWorkbenchLimit } from './workbenchNotices.mjs'
-import { toggleDocumentHomePagedCommand } from './workbenchShellModel.mjs'
+import { toggleDocumentHomePagedCommand, toggleItemPagedCommand } from './workbenchShellModel.mjs'
 import {
   AGENT_ITEM_ID,
   CHAT_ITEM_ID,
@@ -127,6 +127,19 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
         // 归一化后的 URL 经 adapter.activate({ url }) 交给浏览器模块（新建
         // 预览标签并导航；URL 已在 intent 层经 normalizePreviewUrl 拦截非法 scheme）。
         if (intent.type === 'open-preview') {
+          // 侧栏"浏览器"入口（无 URL + beside，验收 Q1）对齐"文档"入口：浏览器
+          // 模块是所在 group 的 active tab → primary（全屏合并态）↔ secondary
+          // （分页）toggle；否则 reveal/open beside（toggleItemPagedCommand 收口
+          // reveal/open 与 20 上限提示，边界12-② 同一预检）。携带 URL 的打开
+          // （P8 消息链接 / 验收#6 终端 web-link）永不 toggle——必须 reveal 并
+          // 交付 URL，否则二次消息链接会被吞成一次纯移动。
+          if (!intent.url && intent.target === 'beside') {
+            const toggled = toggleItemPagedCommand({ itemId: WEB_PREVIEW_ITEM_ID, store, layout: store.getSnapshot().layout })
+            if (toggled.status === 'blocked') {
+              return { accepted: false, requestId: intent.requestId, reason: toggled.reason }
+            }
+            return { accepted: true, requestId: intent.requestId, intent }
+          }
           const previewBlocked = openSingleton(WEB_PREVIEW_ITEM_ID, intent)
           if (previewBlocked) {
             return { accepted: false, requestId: intent.requestId, reason: previewBlocked }

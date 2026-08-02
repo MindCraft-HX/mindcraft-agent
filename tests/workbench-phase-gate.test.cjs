@@ -659,6 +659,13 @@ test('browser module in-page toggle button moves web:preview between groups (验
   // 模块所在 group 判定：primary → 'right'（点击=分页），否则 'left'（全屏）
   assert.match(chrome, /return group\.id === PRIMARY_GROUP_ID \? 'right' : 'left'/)
 
+  // 侧栏"浏览器"入口（无 URL + beside，验收 Q1）→ toggleItemPagedCommand 复用
+  // 同一状态机；携带 URL 的打开（消息/终端链接）永不 toggle
+  const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
+  assert.match(adapter, /toggleItemPagedCommand\(\{ itemId: WEB_PREVIEW_ITEM_ID, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
+  assert.match(adapter, /!intent\.url && intent\.target === 'beside'/)
+  assert.match(adapter, /toggled\.status === 'blocked'/)
+
   // i18n 双语 key（与 doc.togglePaged/toggleFull 同文案，preview 命名空间自持）
   const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
   const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
