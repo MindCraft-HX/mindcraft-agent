@@ -1035,6 +1035,8 @@
 		"more": "More",
 		"newTab": "New Tab",
 		"newTabTitle": "New Tab",
+		"togglePaged": "Paged",
+		"toggleFull": "Fullscreen",
 		"addressPlaceholder": "Enter http(s) URL",
 		"copyLink": "Copy Link",
 		"openInSystemBrowser": "Open in System Browser",

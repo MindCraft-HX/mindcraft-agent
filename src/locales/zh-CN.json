@@ -1035,6 +1035,8 @@
 		"more": "更多",
 		"newTab": "新标签页",
 		"newTabTitle": "新标签页",
+		"togglePaged": "分页",
+		"toggleFull": "全屏模式",
 		"addressPlaceholder": "输入 http(s) 地址",
 		"copyLink": "复制链接",
 		"openInSystemBrowser": "系统浏览器打开",

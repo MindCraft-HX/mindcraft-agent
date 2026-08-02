@@ -71,6 +71,14 @@
         </svg>
       </div>
 
+      <button
+        v-if="splitTarget"
+        class="bp-btn bp-toggle"
+        type="button"
+        :title="$t(splitTarget === 'left' ? 'preview.toggleFull' : 'preview.togglePaged')"
+        @click="onToggleSplit()"
+      >{{ $t(splitTarget === 'left' ? 'preview.toggleFull' : 'preview.togglePaged') }}</button>
+
       <el-dropdown trigger="click" @command="onMoreCommand">
         <button class="bp-btn" type="button" :title="$t('preview.more')" aria-label="$t('preview.more')">
           <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3.2" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="8" cy="12.8" r="1.2"/></svg>
@@ -161,12 +169,14 @@
  * 页面状态（url/title/loading/error）全部由 PREVIEW_VIEW_STATE 单播投影，
  * 本组件不做任何 DOM 侵入（红线②）。
  */
-import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { WEB_PREVIEW_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
+import { PRIMARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
+import { splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
 import { classifyPreviewShortcut, previewLoadErrorInfo, previewTabTitle, tabFaviconSeed } from './browserPreviewModel.mjs'
 import { createBrowserPreviewAdapter } from './browserPreviewAdapter.mjs'
 import { useBrowserPreviewController } from './useBrowserPreviewController.js'
@@ -179,7 +189,7 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
-const { registry } = getWorkbench()
+const { registry, store } = getWorkbench()
 const adapterRuntime = inject(ADAPTER_RUNTIME_INJECT_KEY, null)
 
 const viewportRef = ref(null)
@@ -190,6 +200,24 @@ const controller = useBrowserPreviewController({
   viewportRef,
 })
 const adapter = createBrowserPreviewAdapter({ controller })
+
+// ---- 全屏/分页 toggle（验收 Q1，镜像 DocumentHome 内页按钮） ----
+// 布局订阅：按钮方向（分页 / 全屏）跟随浏览器模块所在 group；点击走
+// splitItemCommand 在 primary（全屏合并态）↔ secondary（分页）之间移动。
+const layoutSnapshot = shallowRef(store.getSnapshot().layout)
+let unsubscribeLayout = null
+
+const splitTarget = computed(() => {
+  const group = layoutSnapshot.value.groups.find(candidate => candidate.itemIds.includes(WEB_PREVIEW_ITEM_ID))
+  if (!group) return ''
+  return group.id === PRIMARY_GROUP_ID ? 'right' : 'left'
+})
+
+function onToggleSplit() {
+  // 与文档模块内页按钮同一命令：模块已在布局（按钮 v-if splitTarget 门控），
+  // 纯 primary↔secondary 移动，不变式（primary 不搬空等）由 moveTabCommand 兜底
+  splitItemCommand({ itemId: WEB_PREVIEW_ITEM_ID, store, layout: store.getSnapshot().layout })
+}
 
 const activeTab = computed(() => controller.activeTab.value)
 const editingAddress = computed(() => controller.editingAddress.value)
@@ -273,10 +301,13 @@ onMounted(() => {
   unbindAdapter = registry.bindAdapter(WEB_PREVIEW_ITEM_ID, adapter)
   adapterRuntime?.notifyAdapterChanged(WEB_PREVIEW_ITEM_ID)
   document.addEventListener('keydown', onShortcutKeydown, true)
+  unsubscribeLayout = store.subscribe(next => { layoutSnapshot.value = next.layout })
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onShortcutKeydown, true)
+  if (unsubscribeLayout) unsubscribeLayout()
+  unsubscribeLayout = null
   if (unbindAdapter) unbindAdapter()
   unbindAdapter = null
   // B6 review A4：显式释放 adapter 的 subscribeChange 订阅（卫生项，
@@ -337,6 +368,16 @@ defineExpose({ createWorkbenchAdapter })
   width: 15px;
   height: 15px;
   display: block;
+}
+
+/* 全屏/分页 toggle（验收 Q1）：文本按钮（镜像文档模块工具栏），
+   按钮文案表达目标模式——分页（在 primary） / 全屏模式（在 secondary） */
+.bp-toggle {
+  width: auto;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--cc-text-dim, #64748b);
+  white-space: nowrap;
 }
 
 .bp-sep {

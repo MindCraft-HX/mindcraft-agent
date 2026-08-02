@@ -643,6 +643,29 @@ test('primary strip hosts a paged-toggle button sharing the sidebar doc toggle s
   assert.doesNotMatch(shell, /store\.open\(DOCUMENT_HOME_ITEM_ID/)
 })
 
+test('browser module in-page toggle button moves web:preview between groups (验收 Q1)', () => {
+  // 浏览器模块内页工具栏全屏/分页按钮（验收 Q1，镜像 DocumentHome 内页按钮）：
+  // 布局订阅算 splitTarget（primary→分页 / secondary→全屏模式），点击走
+  // splitItemCommand 作用于 web:preview；i18n 复用 preview.togglePaged/toggleFull
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'preview', 'BrowserPreviewChrome.vue'), 'utf8')
+  assert.match(chrome, /import \{[^}]*shallowRef[^}]*\} from 'vue'/)
+  assert.match(chrome, /import \{[^}]*splitItemCommand[^}]*\} from '@\/workbench\/workbenchShellModel\.mjs'/)
+  assert.match(chrome, /const \{ registry, store \} = getWorkbench\(\)/)
+  assert.match(chrome, /class="bp-btn bp-toggle"/)
+  assert.match(chrome, /v-if="splitTarget"/)
+  assert.match(chrome, /\$t\(splitTarget === 'left' \? 'preview\.toggleFull' : 'preview\.togglePaged'\)/)
+  assert.match(chrome, /splitItemCommand\(\{ itemId: WEB_PREVIEW_ITEM_ID, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
+  assert.match(chrome, /store\.subscribe\(next => \{ layoutSnapshot\.value = next\.layout \}\)/)
+  // 模块所在 group 判定：primary → 'right'（点击=分页），否则 'left'（全屏）
+  assert.match(chrome, /return group\.id === PRIMARY_GROUP_ID \? 'right' : 'left'/)
+
+  // i18n 双语 key（与 doc.togglePaged/toggleFull 同文案，preview 命名空间自持）
+  const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
+  const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
+  assert.match(zh, /"togglePaged": "分页",\s*"toggleFull": "全屏模式"/)
+  assert.match(en, /"togglePaged": "Paged",\s*"toggleFull": "Fullscreen"/)
+})
+
 test('document toolbar path is compact and click reveals the containing folder (P4-10/边界14)', () => {
   // 边界14（真机反馈：全路径在窄分页下太占位置）：工具栏路径收敛为末两段
   // 紧凑显示（完整路径留 title），点击经 reveal-in-folder 上抛 → shell
