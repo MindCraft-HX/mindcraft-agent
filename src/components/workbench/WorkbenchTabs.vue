@@ -152,6 +152,7 @@ import {
   AGENT_ITEM_ID,
   CHAT_ITEM_ID,
   DOCUMENT_HOME_ITEM_ID,
+  WEB_PREVIEW_ITEM_ID,
 } from '@/workbench/workbenchRegistry.mjs'
 
 defineOptions({ name: 'WorkbenchTabs' })
@@ -286,6 +287,12 @@ const ICON_PATHS = {
   file: ['M4 1.5h5l3 3V13a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 4 13Z', 'M9 1.5V5h3.5'],
   chat: ['M3 3.5h10A1.5 1.5 0 0 1 14.5 5v5a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11.5H3A1.5 1.5 0 0 1 1.5 10V5A1.5 1.5 0 0 1 3 3.5Z'],
   docs: ['M2 4.5A1.5 1.5 0 0 1 3.5 3h3L8 4.5h4.5A1.5 1.5 0 0 1 14 6v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11Z'],
+  // 浏览器预览模块（web-preview）：地球图标
+  browser: [
+    'M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z',
+    'M2.5 8h11',
+    'M8 2.5c1.3 1.4 2 3.4 2 5.5s-.7 4.1-2 5.5c-1.3-1.4-2-3.4-2-5.5s.7-4.1 2-5.5Z',
+  ],
   // strip 分页按钮图标（边界13：并入同一图标管线，不再内联手绘 SVG）
   split: [
     'M2.5 3h11A1.5 1.5 0 0 1 15 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5v-7A1.5 1.5 0 0 1 2.5 3Z',
@@ -302,6 +309,7 @@ function displayTitle(tab) {
   if (tab.kind === 'agent-placeholder' || tab.itemId === AGENT_ITEM_ID) return i18n.global.t('workbench.agentPlaceholder')
   if (tab.itemId === CHAT_ITEM_ID) return i18n.global.t('workbench.chatPlaceholder')
   if (tab.itemId === DOCUMENT_HOME_ITEM_ID) return i18n.global.t('workbench.docsHome')
+  if (tab.itemId === WEB_PREVIEW_ITEM_ID) return i18n.global.t('workbench.browser')
   return tab.itemId
 }
 </script>
@@ -493,6 +501,7 @@ function displayTitle(tab) {
 .wb-tab-file-icon.is-file { color: #64748b; }
 .wb-tab-file-icon.is-chat { color: #0891b2; }
 .wb-tab-file-icon.is-docs { color: #d97706; }
+.wb-tab-file-icon.is-browser { color: #0ea5e9; }
 
 .wb-tab-title {
   display: inline-flex;

@@ -97,6 +97,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on(CORE_CHANNELS.OPEN_MD_VIEWER, handler)
     return () => ipcRenderer.removeListener(CORE_CHANNELS.OPEN_MD_VIEWER, handler)
   },
+  // 验收反馈（2026-08-02）：main -> renderer 打开浏览器预览模块
+  // （终端 web-link 等 main 侧来源）；载荷 { url, requestId }
+  onOpenPreview: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.OPEN_PREVIEW, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.OPEN_PREVIEW, handler)
+  },
   onEditorOpenSearch: (callback) => {
     const handler = (_event, data) => callback(data)
     ipcRenderer.on(CORE_CHANNELS.EDITOR_OPEN_SEARCH, handler)
@@ -199,9 +206,53 @@ contextBridge.exposeInMainWorld("electronAPI", {
   pluginReadAsset: (pluginId, relativePath) => ipcRenderer.invoke(CORE_CHANNELS.PLUGIN_READ_ASSET, pluginId, relativePath),
   pluginReadEntry: (pluginId) => ipcRenderer.invoke(CORE_CHANNELS.PLUGIN_READ_ENTRY, pluginId),
   onPluginRegistryChanged: (callback) => {
-    const handler = (_event, data) => callback(data)
+    const handler = (_event, plugins) => callback(plugins)
     ipcRenderer.on(CORE_CHANNELS.PLUGIN_REGISTRY_CHANGED, handler)
     return () => ipcRenderer.removeListener(CORE_CHANNELS.PLUGIN_REGISTRY_CHANGED, handler)
+  },
+  // ── Phase 4 终端控制面（设计 6.3：数据面不经过本进程，只有轻量投影）──
+  terminalEnsureView: () => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_ENSURE),
+  terminalSetVisibility: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_VISIBILITY, payload),
+  terminalSetBounds: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_BOUNDS, payload),
+  terminalFocusView: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_FOCUS, payload),
+  terminalNew: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_NEW, payload),
+  terminalSelect: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_SELECT, payload),
+  terminalKillActive: () => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_VIEW_KILL_ACTIVE),
+  terminalSetTheme: (payload) => ipcRenderer.invoke(CORE_CHANNELS.TERMINAL_SET_THEME, payload),
+  onTerminalViewState: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.TERMINAL_VIEW_STATE, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.TERMINAL_VIEW_STATE, handler)
+  },
+  onTerminalViewError: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.TERMINAL_VIEW_ERROR, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.TERMINAL_VIEW_ERROR, handler)
+  },
+
+  // ── Browser preview 控制面（计划 5.3/5.4：只有控制面，无数据面通道；
+  // 预览 view 全沙箱不加 preload，页面状态经 PREVIEW_VIEW_STATE 单播）──
+  previewOpen: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_OPEN, payload),
+  previewNavigate: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_NAVIGATE, payload),
+  previewBack: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_BACK, payload),
+  previewForward: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_FORWARD, payload),
+  previewReload: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_RELOAD, payload),
+  previewStop: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_STOP, payload),
+  previewCloseTab: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_CLOSE_TAB, payload),
+  previewDevTools: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_DEVTOOLS, payload),
+  previewSetVisibility: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_VISIBILITY, payload),
+  previewSetBounds: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_BOUNDS, payload),
+  previewFocus: (payload) => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_FOCUS, payload),
+  previewGetState: () => ipcRenderer.invoke(CORE_CHANNELS.PREVIEW_VIEW_STATE),
+  onPreviewViewState: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.PREVIEW_VIEW_STATE, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.PREVIEW_VIEW_STATE, handler)
+  },
+  onPreviewViewError: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.PREVIEW_VIEW_ERROR, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.PREVIEW_VIEW_ERROR, handler)
   },
 
 });

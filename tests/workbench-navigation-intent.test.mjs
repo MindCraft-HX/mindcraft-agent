@@ -8,6 +8,7 @@ import {
   documentPayloadToIntent,
   LEGACY_DOCUMENT_HOME_RESOURCE_ID,
   normalizeWorkbenchIntent,
+  previewLinkEventToIntent,
   resolveIntentRoute,
   WORKBENCH_WORKSPACE_PATH,
 } from '../src/workbench/navigationIntent.mjs'
@@ -37,6 +38,38 @@ test('rejects malformed intent payloads', () => {
   assert.equal(normalizeWorkbenchIntent({ requestId: 'x', type: 'unknown' }), null)
 })
 
+test('open-preview 归一化 URL（P8：消息 URL → 浏览器模块）；非法 scheme 拒（P5）', () => {
+  // 显式 http(s) 原样保留；无 scheme 的 localhost/域名补 http://
+  const normalized = normalizeWorkbenchIntent({
+    requestId: 'pv-1', type: 'open-preview', source: 'agent-message', url: 'localhost:5173',
+  })
+  assert.equal(normalized.type, 'open-preview')
+  assert.equal(normalized.url, 'http://localhost:5173/')
+  assert.equal(normalized.target, 'active')
+  assert.equal(normalized.source, 'agent-message')
+
+  const https = normalizeWorkbenchIntent({ requestId: 'pv-2', type: 'open-preview', url: 'https://example.com/a' })
+  assert.equal(https.url, 'https://example.com/a')
+
+  // 非 http(s)/内嵌凭证/空 → intent 无效（安全边界在导航层前置拦截）
+  assert.equal(normalizeWorkbenchIntent({ requestId: 'pv-3', type: 'open-preview', url: 'file:///C:/x.html' }), null)
+  assert.equal(normalizeWorkbenchIntent({ requestId: 'pv-4', type: 'open-preview', url: 'javascript:alert(1)' }), null)
+  assert.equal(normalizeWorkbenchIntent({ requestId: 'pv-5', type: 'open-preview', url: 'http://user:pass@example.com' }), null)
+  assert.equal(normalizeWorkbenchIntent({ requestId: 'pv-6', type: 'open-preview', url: '' }), null)
+})
+
+test('open-preview url 可选（P1/P4：侧栏"浏览器"入口空白起始页，不携带 URL）', () => {
+  // 未传 url → intent 有效，无 url 字段（模块以空白起始页打开）
+  const blank = normalizeWorkbenchIntent({ requestId: 'pv-blank', type: 'open-preview', source: 'sidebar' })
+  assert.equal(blank.type, 'open-preview')
+  assert.equal(blank.url, undefined)
+  assert.equal(blank.source, 'sidebar')
+  // 显式传 null 同样视为未携带（侧栏入口可能统一传 null 占位）
+  const nullUrl = normalizeWorkbenchIntent({ requestId: 'pv-null', type: 'open-preview', url: null })
+  assert.equal(nullUrl.type, 'open-preview')
+  assert.equal(nullUrl.url, undefined)
+})
+
 test('queue is idempotent by request id and bounded', () => {
   const queue = createIntentQueue({ limit: 2 })
   assert.equal(queue.push({ requestId: 'a', type: 'focus-agent' }), true)
@@ -44,6 +77,36 @@ test('queue is idempotent by request id and bounded', () => {
   assert.equal(queue.push({ requestId: 'b', type: 'focus-chat' }), true)
   assert.equal(queue.push({ requestId: 'c', type: 'focus-agent' }), true)
   assert.deepEqual(queue.drain().map(intent => intent.requestId), ['b', 'c'])
+})
+
+test('previewLinkEventToIntent（P8/B4）：消息链接事件 → open-preview intent，target 恒 beside', () => {
+  const intent = previewLinkEventToIntent({
+    url: 'https://example.com/page',
+    __previewRequestId: 'pv-link-1',
+  })
+  assert.deepEqual(intent, {
+    requestId: 'pv-link-1',
+    type: 'open-preview',
+    target: 'beside',
+    source: 'agent-message-link',
+    url: 'https://example.com/page',
+  })
+
+  // 无 scheme 的 localhost 补 http://（与 open-preview 同一 URL 政策）
+  const local = previewLinkEventToIntent({ url: 'localhost:5173', __previewRequestId: 'pv-link-2' })
+  assert.equal(local.url, 'http://localhost:5173/')
+  assert.equal(local.target, 'beside')
+
+  // P5：非法 scheme / 空 url → 拒绝（不触达导航）
+  assert.equal(previewLinkEventToIntent({ url: 'file:///C:/x.html', __previewRequestId: 'pv-link-3' }), null)
+  assert.equal(previewLinkEventToIntent({ url: 'javascript:alert(1)' }), null)
+  assert.equal(previewLinkEventToIntent({ url: '' }), null)
+  assert.equal(previewLinkEventToIntent({}), null)
+  assert.equal(previewLinkEventToIntent(null), null)
+
+  // 未提供 requestId 时自生成（Main.vue 可省），格式与 dispatcher 同族
+  const auto = previewLinkEventToIntent({ url: 'https://example.com' })
+  assert.match(auto.requestId, /^preview-link-\d+-\d+$/)
 })
 
 test('document payload becomes a bounded open-document intent', () => {
@@ -206,4 +269,9 @@ test('resolveIntentRoute 单一工作区：workspace 模式所有 intent 恒映�
     resolveIntentRoute({ requestId: 'r4', type: 'focus-agent', agentTarget: { agent: 'codex', projectId: 'p1' } }, { workspace: true }),
     { path: '/main/codeHub', query: { agent: 'codex', projectId: 'p1' } },
   )
+
+  // open-preview：浏览器预览模块只存在于 Workbench，恒映射工作区（P8）
+  const preview = { requestId: 'r5', type: 'open-preview', url: 'http://localhost:5173' }
+  assert.deepEqual(resolveIntentRoute(preview, { workspace: true }), { path: '/main/codeHub' })
+  assert.deepEqual(resolveIntentRoute(preview), { path: '/main/codeHub' })
 })

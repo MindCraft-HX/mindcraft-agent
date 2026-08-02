@@ -1,0 +1,41 @@
+/* 终端视图基础样式。四主题经 applyTheme 注入（body 背景同步主题底色，
+ * xterm 填不满的缝隙不露黑框）；这里的 #1e1e1e 只是首帧占位。 */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #1e1e1e;
+}
+
+#terminal-root {
+  position: absolute;
+  inset: 0;
+}
+
+.terminal-pane {
+  position: absolute;
+  inset: 0;
+  display: none;
+  padding: 4px 0 0 6px;
+  box-sizing: border-box;
+}
+
+.terminal-pane.is-active {
+  display: block;
+}
+
+.terminal-banner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 4px 10px;
+  font: 12px/1.5 -apple-system, "Segoe UI", sans-serif;
+  color: #f48771;
+  background: rgba(90, 29, 29, 0.85);
+  z-index: 10;
+  pointer-events: none;
+}

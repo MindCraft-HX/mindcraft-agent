@@ -27,6 +27,9 @@ test('agent adapter projects lightweight project tabs without exposing panel dat
       running: true, pending: false, notification: true,
       iconClass: 'claude-icon', iconStyle: { color: 'orange' },
     }],
+    // T4：dock 投影缺省安全（ports 未提供 → 轻量 null/false，绝不抛）
+    inputDock: null,
+    pickerOpen: false,
   })
   adapter.activate({ agentTarget: { projectId: 'claude:1' } })
   assert.deepEqual(calls, [{ id: 'claude:1', target: { projectId: 'claude:1' } }])
@@ -62,6 +65,32 @@ test('agent adapter delegates external tab commands and releases subscriptions',
   // showAgentPicker 缺省安全（可选 port）
   const minimal = createAgentWorkbenchAdapter({ getTabs: () => [], activateProject: () => {} })
   minimal.showAgentPicker()
+})
+
+test('T4: input dock projection + setInputDockMode delegation stay lightweight', () => {
+  const calls = []
+  const adapter = createAgentWorkbenchAdapter({
+    getTabs: () => [],
+    getActiveProject: () => null,
+    activateProject: () => {},
+    getInputDock: () => ({ mode: 'terminal', activeAnchorId: 'codehub-dock-anchor-claudeCode' }),
+    setInputDockMode: mode => { calls.push(mode); return { ok: true } },
+    getPickerOpen: () => true,
+  })
+  const snapshot = adapter.getSnapshot()
+  assert.deepEqual(snapshot.inputDock, { mode: 'terminal', activeAnchorId: 'codehub-dock-anchor-claudeCode' })
+  assert.equal(snapshot.pickerOpen, true)
+  // 投影是纯数据拷贝：不暴露 composer 内容/草稿/附件任何字段
+  assert.deepEqual(Object.keys(snapshot.inputDock).sort(), ['activeAnchorId', 'mode'])
+
+  assert.deepEqual(adapter.setInputDockMode('chat'), { ok: true })
+  assert.deepEqual(calls, ['chat'])
+
+  // port 缺失 → 明确失败原因，不抛
+  const minimal = createAgentWorkbenchAdapter({ getTabs: () => [], activateProject: () => {} })
+  assert.deepEqual(minimal.setInputDockMode('terminal'), { ok: false, reason: 'adapter-missing' })
+  assert.equal(minimal.getSnapshot().inputDock, null)
+  assert.equal(minimal.getSnapshot().pickerOpen, false)
 })
 
 test('chat adapter activates a session without exposing messages', async () => {

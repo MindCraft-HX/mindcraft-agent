@@ -82,7 +82,7 @@ import WorkbenchGroup from './WorkbenchGroup.vue'
 import WorkbenchItemHost from './WorkbenchItemHost.vue'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
-import { AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
+import { AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { setWorkbenchNotifier } from '@/workbench/workbenchNotices.mjs'
 import {
   ADAPTER_RUNTIME_INJECT_KEY,
@@ -193,6 +193,7 @@ const ADAPTER_SUBSCRIPTION_SOURCES = Object.freeze([
   { key: AGENT_ITEM_ID, resolve: registry => registry.resolveAdapter(AGENT_ITEM_ID) },
   { key: CHAT_ITEM_ID, resolve: registry => registry.resolveAdapter(CHAT_ITEM_ID) },
   { key: DOCUMENT_HOME_ITEM_ID, resolve: registry => registry.resolveAdapter(DOCUMENT_HOME_ITEM_ID) },
+  { key: WEB_PREVIEW_ITEM_ID, resolve: registry => registry.resolveAdapter(WEB_PREVIEW_ITEM_ID) },
 ])
 
 function refreshAdapterSubscriptions() {

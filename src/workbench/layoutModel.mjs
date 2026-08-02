@@ -10,8 +10,8 @@ export const MAX_WORKBENCH_ITEMS = 20
 // 模块级分页（边界6c）：item 只有 singleton 模块类型——文件级 document 类型
 // 随模块级收敛退役（文档模块内部的文件 tab 由 mdViewer 自持 openDocTabs）。
 // 旧持久化布局里的 document:* item 在 normalize 时按未知类型丢弃。
-const ITEM_TYPES = new Set(['agent', 'chat', 'document-home'])
-const SINGLETON_ITEM_IDS = new Set(['agent:codehub', 'chat:simple', 'document:home'])
+const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
+const SINGLETON_ITEM_IDS = new Set(['agent:codehub', 'chat:simple', 'document:home', 'web:preview'])
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 function clone(value) {
@@ -323,6 +323,19 @@ export function mergeSecondaryGroup(layout) {
   next.groups = [primary]
   primary.size = 1
   next.activeGroupId = PRIMARY_GROUP_ID
+  return next
+}
+
+// T5：input dock 展开高度偏好（设计 8.1：descriptor 唯一持久化的 dock
+// 字段；mode/expanded 运行态不进布局）。钳制边界与 layoutSchema 一致。
+export function setInputDockExpandedSize(layout, px) {
+  const normalized = normalizeLayout(layout)
+  const numeric = Number(px)
+  if (!Number.isFinite(numeric)) return normalized
+  const clamped = Math.min(900, Math.max(240, Math.round(numeric)))
+  if (clamped === normalized.inputDock.expandedSizePx) return normalized
+  const next = nextLayout(normalized)
+  next.inputDock = { expandedSizePx: clamped }
   return next
 }
 

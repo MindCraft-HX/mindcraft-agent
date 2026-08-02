@@ -9,17 +9,47 @@ import {
   AGENT_ITEM_ID,
   CHAT_ITEM_ID,
   DOCUMENT_HOME_ITEM_ID,
+  WEB_PREVIEW_ITEM_ID,
+  createWorkbenchRegistry,
 } from '../src/workbench/workbenchRegistry.mjs'
 import {
   createDefaultLayout,
   MAX_WORKBENCH_ITEMS,
+  moveItem,
   openItem,
+  PRIMARY_GROUP_ID,
+  SECONDARY_GROUP_ID,
 } from '../src/workbench/layoutModel.mjs'
 import { setWorkbenchNotifier } from '../src/workbench/workbenchNotices.mjs'
 import { createWorkbenchStore } from '../src/workbench/workbenchStore.mjs'
 
+// 模拟真实 registry 的 activateWhenBound 语义：已绑定 → 转发 activate 并归一
+// 结果；未绑定 → deferred:true（真实实现排队，此处 harness 不需要真实队列）。
+function forwardingRegistry(resolveAdapter) {
+  return {
+    resolveAdapter,
+    // 与真实 registry.activateWhenBound 同语义：已绑定 → 转发 activate 并归一
+    // accepted（兼容 { accepted } 与 controller verdict { ok, code }）；未绑定
+    // → deferred:true（真实实现排队，此处 harness 不需要真实队列）。
+    activateWhenBound(itemId, context) {
+      const adapter = this.resolveAdapter(itemId)
+      if (!adapter) return Promise.resolve({ accepted: true, deferred: true })
+      return Promise.resolve()
+        .then(() => adapter.activate(context))
+        .then(result => {
+          const verdict = result && typeof result === 'object' ? result : {}
+          const accepted = typeof verdict.accepted === 'boolean' ? verdict.accepted
+            : typeof verdict.ok === 'boolean' ? verdict.ok
+              : true
+          return { ...verdict, accepted, deferred: false }
+        })
+        .catch(error => ({ accepted: false, reason: error?.message || 'activation-failed', deferred: false }))
+    },
+  }
+}
+
 function createHarness({ layout = null } = {}) {
-  const calls = { push: [], open: [], agentActivate: [], chatActivate: [], notify: [] }
+  const calls = { push: [], open: [], agentActivate: [], chatActivate: [], previewActivate: [], notify: [] }
   const router = {
     async push(route) { calls.push.push(route) },
   }
@@ -27,13 +57,12 @@ function createHarness({ layout = null } = {}) {
     getSnapshot() { return { layout: layout || createDefaultLayout() } },
     open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
   }
-  const registry = {
-    resolveAdapter(itemId) {
-      if (itemId === AGENT_ITEM_ID) return { activate: context => calls.agentActivate.push(context) }
-      if (itemId === CHAT_ITEM_ID) return { activate: async context => { calls.chatActivate.push(context) } }
-      return null
-    },
-  }
+  const registry = forwardingRegistry(itemId => {
+    if (itemId === AGENT_ITEM_ID) return { activate: context => calls.agentActivate.push(context) }
+    if (itemId === CHAT_ITEM_ID) return { activate: async context => { calls.chatActivate.push(context) } }
+    if (itemId === WEB_PREVIEW_ITEM_ID) return { activate: async context => { calls.previewActivate.push(context) } }
+    return null
+  })
   const adapter = createWorkbenchNavigationAdapter({ router, store, registry })
   setWorkbenchNotifier(reason => calls.notify.push(reason))
   return { adapter, calls }
@@ -126,6 +155,178 @@ test('open-document 真实路径 → 聚焦 document:home 模块（边界6a：�
   assert.equal(beside.calls.open[0].opts.target, 'beside')
 })
 
+test('open-preview（P8）：store.open web:preview + 归一化 URL 经 browser adapter 激活', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({
+    type: 'open-preview',
+    target: 'beside',
+    url: 'localhost:5173',
+  }))
+  assert.equal(result.accepted, true)
+  // 单一工作区（边界6b）：跳回工作区并聚焦浏览器模块 tab
+  assert.deepEqual(calls.push, [{ path: '/main/codeHub' }])
+  assert.deepEqual(calls.open, [{
+    itemId: WEB_PREVIEW_ITEM_ID,
+    item: { type: 'web-preview', singleton: true },
+    opts: { target: 'beside' },
+  }])
+  // URL 已在 intent 层归一化（无 scheme 补 http://），原样交给浏览器模块
+  assert.deepEqual(calls.previewActivate, [{ url: 'http://localhost:5173/' }])
+})
+
+test('open-preview 非法 URL（P5：file:// 等）→ intent 无效，不触达 store/browser', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({ type: 'open-preview', url: 'file:///C:/x.html' }))
+  assert.equal(result.accepted, false)
+  assert.equal(result.reason, 'invalid-intent')
+  assert.deepEqual(calls.open, [])
+  assert.deepEqual(calls.previewActivate, [])
+  assert.deepEqual(calls.push, [])
+})
+
+test('open-preview 无 URL（P1/P4：侧栏"浏览器"入口空白起始页）→ 聚焦模块但不激活 URL', async () => {
+  const { adapter, calls } = createHarness()
+  const result = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
+  assert.equal(result.accepted, true)
+  // 只 open 模块 tab（空白起始态，P4），不调用 adapter.activate（无 URL 不建原生 view）
+  assert.deepEqual(calls.open, [{
+    itemId: WEB_PREVIEW_ITEM_ID,
+    item: { type: 'web-preview', singleton: true },
+    opts: { target: 'beside' },
+  }])
+  assert.deepEqual(calls.previewActivate, [])
+})
+
+test('open-preview 无 URL + beside（侧栏"浏览器"入口，验收 Q1）：active 时 toggle primary↔secondary，未打开时 beside 打开', async () => {
+  const calls = { move: [], open: [], previewActivate: [] }
+  const router = { async push() {} }
+  const store = {
+    getSnapshot() { return { layout: this._layout } },
+    open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
+    move(itemId, targetGroupId) { calls.move.push({ itemId, targetGroupId }) },
+  }
+  store._layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'beside' })
+  const registry = forwardingRegistry(itemId => (
+    itemId === WEB_PREVIEW_ITEM_ID
+      ? { activate: async context => { calls.previewActivate.push(context) } }
+      : null
+  ))
+  const adapter = createWorkbenchNavigationAdapter({ router, store, registry })
+  setWorkbenchNotifier(() => {})
+
+  // 浏览器在 secondary 且是 active tab → toggle 到 primary（全屏合并态）：
+  // 已存在只移动不 open，无 URL 不激活
+  const result = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
+  assert.equal(result.accepted, true)
+  assert.deepEqual(calls.move, [{ itemId: WEB_PREVIEW_ITEM_ID, targetGroupId: PRIMARY_GROUP_ID }])
+  assert.deepEqual(calls.open, [])
+  assert.deepEqual(calls.previewActivate, [])
+
+  // 浏览器现在在 primary 且 active → 再点 toggle 回 secondary（分页）
+  calls.move.length = 0
+  store._layout = moveItem(store._layout, WEB_PREVIEW_ITEM_ID, PRIMARY_GROUP_ID)
+  const second = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
+  assert.equal(second.accepted, true)
+  assert.deepEqual(calls.move, [{ itemId: WEB_PREVIEW_ITEM_ID, targetGroupId: SECONDARY_GROUP_ID }])
+
+  // 浏览器不在布局 → beside 打开（reveal/open 分支收口进 toggleItemPagedCommand）
+  calls.move.length = 0
+  calls.open.length = 0
+  store._layout = createDefaultLayout()
+  const third = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
+  assert.equal(third.accepted, true)
+  assert.deepEqual(calls.move, [])
+  assert.deepEqual(calls.open, [{
+    itemId: WEB_PREVIEW_ITEM_ID,
+    item: { type: 'web-preview', singleton: true },
+    opts: { target: 'beside' },
+  }])
+})
+
+test('open-preview 带 URL 不 toggle（验收 Q1：模块在 secondary 时 URL 打开只 reveal + 交付）', async () => {
+  const calls = { push: [], open: [], previewActivate: [] }
+  // 浏览器在 secondary active 时带 URL 打开：不得 toggle（Q1），也不触发 D3 的
+  // 强制回分屏（已在分屏）——move 若被调用即抛错。primary 场景见 D3 用例。
+  const storeWithMove = {
+    getSnapshot() { return { layout: this._layout } },
+    open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
+    move(itemId, targetGroupId) { throw new Error('带 URL 的 open-preview 不得触发 move') },
+  }
+  storeWithMove._layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'beside' })
+  const registry = forwardingRegistry(itemId => (
+    itemId === WEB_PREVIEW_ITEM_ID
+      ? { activate: async context => { calls.previewActivate.push(context) } }
+      : null
+  ))
+  const adapter2 = createWorkbenchNavigationAdapter({ router: { async push() {} }, store: storeWithMove, registry })
+  setWorkbenchNotifier(() => {})
+  const result = await adapter2.dispatch(intent({ type: 'open-preview', target: 'beside', url: 'https://example.com/p' }))
+  assert.equal(result.accepted, true)
+  // 已存在 → reveal（beside open），URL 原样交付 adapter
+  assert.deepEqual(calls.open, [{
+    itemId: WEB_PREVIEW_ITEM_ID,
+    item: { type: 'web-preview', singleton: true },
+    opts: { target: 'beside' },
+  }])
+  assert.deepEqual(calls.previewActivate, [{ url: 'https://example.com/p' }])
+})
+
+test('open-preview 带 URL（D3）：模块已在 primary（全屏合并态）→ 先移回 secondary 再交付 URL', async () => {
+  const calls = { push: [], open: [], move: [], previewActivate: [] }
+  const store = {
+    getSnapshot() { return { layout: this._layout } },
+    open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
+    move(itemId, targetGroupId) { calls.move.push({ itemId, targetGroupId }) },
+  }
+  // 模块已在 primary 且为 active tab（openItem target:'active' 落 active 组）
+  store._layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'active' })
+  const registry = forwardingRegistry(itemId => (
+    itemId === WEB_PREVIEW_ITEM_ID
+      ? { activate: async context => { calls.previewActivate.push(context) } }
+      : null
+  ))
+  const adapter = createWorkbenchNavigationAdapter({ router: { async push() {} }, store, registry })
+  setWorkbenchNotifier(() => {})
+  const result = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside', url: 'https://example.com/d3' }))
+  assert.equal(result.accepted, true)
+  // D3：先强制移回分页（secondary），再交付 URL——联动开发保证分屏
+  assert.deepEqual(calls.move, [{ itemId: WEB_PREVIEW_ITEM_ID, targetGroupId: SECONDARY_GROUP_ID }])
+  assert.deepEqual(calls.previewActivate, [{ url: 'https://example.com/d3' }])
+  assert.equal(calls.open.length, 1, 'openSingleton 仍执行（reveal + 激活前置）')
+})
+
+test('open-preview 首次打开（B4/P8）：adapter 未绑定 → 激活排队，绑定后排空交付', async () => {
+  // 真实 registry：首次打开 web:preview 时组件尚未挂载（adapter 未绑定），
+  // URL 不得静默丢失——activateWhenBound 排队，bindAdapter 后排空
+  const calls = { push: [], open: [], previewActivate: [] }
+  const router = { async push(route) { calls.push.push(route) } }
+  const store = {
+    getSnapshot() { return { layout: createDefaultLayout() } },
+    open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
+  }
+  const registry = createWorkbenchRegistry()
+  const adapter = createWorkbenchNavigationAdapter({ router, store, registry })
+
+  // 未绑定（模块首次打开）：dispatch 接受，URL 排队不丢
+  const result = await adapter.dispatch(intent({
+    type: 'open-preview', target: 'beside', url: 'https://example.com/p',
+  }))
+  assert.equal(result.accepted, true)
+  assert.equal(calls.open[0].itemId, WEB_PREVIEW_ITEM_ID)
+  assert.deepEqual(calls.previewActivate, [])
+
+  // 绑定浏览器模块 adapter（模拟 onMounted bindAdapter）→ 排空：URL 确定性交付
+  registry.bindAdapter(WEB_PREVIEW_ITEM_ID, {
+    getSnapshot: () => ({}),
+    subscribe: () => () => {},
+    activate: async context => { calls.previewActivate.push(context) },
+    deactivate: () => ({ status: 'ok' }),
+    requestClose: () => Promise.resolve({ status: 'ok', closeKind: 'hide' }),
+  })
+  await Promise.resolve() // flush drain 的微任务链（B6 B2：fire-and-forget 归一 async rejection）
+  assert.deepEqual(calls.previewActivate, [{ url: 'https://example.com/p' }])
+})
+
 test('单一工作区（边界6b）：已在工作区跳过冗余导航，区外恒跳 /main/codeHub', async () => {
   function harnessAt(currentPath) {
     const calls = { push: [], open: [] }
@@ -202,12 +403,10 @@ test('chat activate 抛错：dispatch 归一为 accepted:false，不 reject（R5
   const throwingChat = createWorkbenchNavigationAdapter({
     router: { async push() {} },
     store: { getSnapshot: () => ({ layout: createDefaultLayout() }), open() {} },
-    registry: {
-      resolveAdapter(itemId) {
-        if (itemId === CHAT_ITEM_ID) return { activate: async () => { throw new Error('session-gone') } }
-        return null
-      },
-    },
+    registry: forwardingRegistry(itemId => {
+      if (itemId === CHAT_ITEM_ID) return { activate: async () => { throw new Error('session-gone') } }
+      return null
+    }),
   })
   const chatResult = await throwingChat.dispatch(intent({ type: 'focus-chat', chatTarget: { sessionId: 's-1' } }))
   assert.equal(chatResult.accepted, false)

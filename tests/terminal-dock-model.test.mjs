@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  TERMINAL_DOCK_EXPANDED_PREF,
+  TERMINAL_DOCK_HEIGHT,
+  TERMINAL_XTERM_THEMES,
+  clampDockHeight,
+  clampExpandedPref,
+  computeDockVisibilityFactors,
+  createDockRequestIdFactory,
+  decideTerminalEntry,
+  dockHeightFor,
+  interpretControlResult,
+  interpretEnsureResult,
+  projectTerminalTabs,
+  xtermThemeFor,
+} from '../src/workbench/terminal/terminalDockModel.mjs'
+
+test('可见性因子：四因子 AND 语义，mode/picker/surface/document 各自独立翻转', () => {
+  assert.deepEqual(
+    computeDockVisibilityFactors({ surfaceVisible: true, documentVisible: true, mode: 'terminal', pickerOpen: false }),
+    { hostVisible: true, windowVisible: true, terminalMode: true, unoccluded: true },
+  )
+  // chat 模式：terminalMode=false → main coordinator 隐藏 view（不销毁）
+  assert.equal(computeDockVisibilityFactors({ surfaceVisible: true, mode: 'chat' }).terminalMode, false)
+  // surface 被覆盖/隐藏
+  assert.equal(computeDockVisibilityFactors({ surfaceVisible: false, mode: 'terminal' }).hostVisible, false)
+  // picker 等弹层遮挡
+  assert.equal(computeDockVisibilityFactors({ surfaceVisible: true, mode: 'terminal', pickerOpen: true }).unoccluded, false)
+  // 窗口隐藏（托盘/最小化）
+  assert.equal(computeDockVisibilityFactors({ surfaceVisible: true, mode: 'terminal', documentVisible: false }).windowVisible, false)
+  // 缺省安全：全缺省 = 全隐藏（chat 模式 + 不可见 surface）
+  const fallback = computeDockVisibilityFactors()
+  assert.equal(fallback.terminalMode, false)
+  assert.equal(fallback.hostVisible, false)
+})
+
+test('tab 投影：只携带轻量字段，active 标记对齐 activeTerminalId，坏结构防御', () => {
+  const tabs = projectTerminalTabs({
+    terminals: [
+      { terminalId: 't1', title: 'repo: PowerShell', status: 'running', cwd: 'D:/secret', output: 'leak' },
+      { terminalId: 't2', title: 'repo: PowerShell (2)', status: 'exited' },
+    ],
+    activeTerminalId: 't2',
+  })
+  assert.deepEqual(tabs, [
+    { terminalId: 't1', title: 'repo: PowerShell', status: 'running', active: false },
+    { terminalId: 't2', title: 'repo: PowerShell (2)', status: 'exited', active: true },
+  ])
+  assert.deepEqual(projectTerminalTabs(null), [])
+  assert.deepEqual(projectTerminalTabs({ terminals: [{ title: 'no-id' }] }), [])
+})
+
+test('高度钳制：非法值回落 collapsed，越界收敛到 MIN/MAX', () => {
+  assert.equal(clampDockHeight(Number.NaN), TERMINAL_DOCK_HEIGHT.COLLAPSED)
+  assert.equal(clampDockHeight('abc'), TERMINAL_DOCK_HEIGHT.COLLAPSED)
+  assert.equal(clampDockHeight(10), TERMINAL_DOCK_HEIGHT.MIN)
+  assert.equal(clampDockHeight(9999), TERMINAL_DOCK_HEIGHT.MAX)
+  assert.equal(clampDockHeight(300), 300)
+  assert.equal(dockHeightFor(false), TERMINAL_DOCK_HEIGHT.COLLAPSED)
+})
+
+test('展开高度偏好（T5，设计 8.1）：钳制对齐布局 schema 240–900/420，expanded 读取持久偏好', () => {
+  assert.equal(clampExpandedPref(Number.NaN), TERMINAL_DOCK_EXPANDED_PREF.DEFAULT)
+  assert.equal(clampExpandedPref(undefined), TERMINAL_DOCK_EXPANDED_PREF.DEFAULT)
+  assert.equal(clampExpandedPref('abc'), TERMINAL_DOCK_EXPANDED_PREF.DEFAULT)
+  assert.equal(clampExpandedPref(10), TERMINAL_DOCK_EXPANDED_PREF.MIN)
+  assert.equal(clampExpandedPref(9999), TERMINAL_DOCK_EXPANDED_PREF.MAX)
+  assert.equal(clampExpandedPref(512.6), 513)
+  // 未保存偏好时展开 = 默认 420（不是旧的运行态常量 520）
+  assert.equal(dockHeightFor(true), TERMINAL_DOCK_EXPANDED_PREF.DEFAULT)
+  assert.equal(dockHeightFor(true, 600), 600)
+  assert.equal(dockHeightFor(true, 99999), TERMINAL_DOCK_EXPANDED_PREF.MAX)
+  assert.equal(dockHeightFor(false, 600), TERMINAL_DOCK_HEIGHT.COLLAPSED)
+})
+
+test('xterm 四主题映射（T5，设计 7.2）：四主题齐备，未知回落 dark，含基础色 + 16 色 ANSI 盘', () => {
+  assert.deepEqual(Object.keys(TERMINAL_XTERM_THEMES).sort(), ['blue', 'brown', 'dark', 'light'])
+  for (const name of ['dark', 'light', 'blue', 'brown']) {
+    const theme = xtermThemeFor(name)
+    assert.equal(typeof theme.background, 'string')
+    assert.equal(typeof theme.foreground, 'string')
+    assert.ok(theme.background.startsWith('#'))
+    // 16 色 ANSI 盘齐备
+    for (const key of ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
+      'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite']) {
+      assert.equal(typeof theme[key], 'string', `${name}.${key}`)
+    }
+  }
+  assert.equal(xtermThemeFor('nope'), TERMINAL_XTERM_THEMES.dark)
+  assert.equal(xtermThemeFor(undefined), TERMINAL_XTERM_THEMES.dark)
+  // 冻结：渲染器不能意外改写共享主题对象
+  assert.ok(Object.isFrozen(TERMINAL_XTERM_THEMES.dark))
+})
+
+test('requestId 工厂：同毫秒内单调不重复，前缀透传', () => {
+  const nextId = createDockRequestIdFactory({ now: () => 1000 })
+  const first = nextId('term')
+  const second = nextId('term')
+  assert.notEqual(first, second)
+  assert.ok(first.startsWith('term-'))
+  assert.ok(second > first)
+})
+
+test('进入终端模式决策：未 ready 先 ensure，ready 无终端自动创建，有终端只显示', () => {
+  assert.equal(decideTerminalEntry({ phase: 'idle', terminalCount: 0 }), 'ensure')
+  assert.equal(decideTerminalEntry({ phase: 'ensuring', terminalCount: 3 }), 'ensure')
+  assert.equal(decideTerminalEntry({ phase: 'error', terminalCount: 3 }), 'ensure')
+  assert.equal(decideTerminalEntry({ phase: 'ready', terminalCount: 0 }), 'create')
+  assert.equal(decideTerminalEntry({ phase: 'ready', terminalCount: 2 }), 'show')
+})
+
+test('ensure 应答解释：ready 携带整数 viewEpoch，loading/created 继续轮询，error 归一', () => {
+  assert.deepEqual(interpretEnsureResult({ status: 'ready', viewEpoch: 3 }), { kind: 'ready', viewEpoch: 3 })
+  assert.deepEqual(interpretEnsureResult({ status: 'loading' }), { kind: 'pending' })
+  assert.deepEqual(interpretEnsureResult({ status: 'created' }), { kind: 'pending' })
+  assert.deepEqual(interpretEnsureResult({ status: 'ready', viewEpoch: 'x' }), { kind: 'error', code: 'unknown', message: '' })
+  assert.deepEqual(interpretEnsureResult({ status: 'error', code: 'role', message: 'denied' }), { kind: 'error', code: 'role', message: 'denied' })
+  assert.deepEqual(interpretEnsureResult(null), { kind: 'error', code: 'no-response' })
+})
+
+test('控制面错误归一：error payload 提取 code/message，其余视为成功', () => {
+  assert.deepEqual(interpretControlResult({ status: 'error', code: 'workspace-not-authorized', message: 'x' }),
+    { ok: false, code: 'workspace-not-authorized', message: 'x' })
+  assert.deepEqual(interpretControlResult({ status: 'granted' }), { ok: true })
+  assert.deepEqual(interpretControlResult(undefined), { ok: true })
+})

@@ -318,6 +318,9 @@ const CORE_CHANNELS = Object.freeze({
   OPEN_EXTERNAL_WINDOW: 'open-external-window',
   OPEN_MD_VIEWER: 'open-md-viewer',
   OPEN_MD_WIN: 'open-md-win',
+  // 验收反馈（2026-08-02）：main -> workbench renderer 打开浏览器预览模块
+  // （终端 web-link 等 main 侧来源）→ renderer 归一为 open-preview intent。
+  OPEN_PREVIEW: 'open-preview',
   OPEN_SYSTEM_SETTINGS: 'open-system-settings',
   OPEN_TAB_BY_NAME: 'open-tab-by-name',
 
@@ -332,6 +335,56 @@ const CORE_CHANNELS = Object.freeze({
   // Workbench platform (main-workbench only)
   WORKBENCH_LAYOUT_LOAD: 'workbench-layout-load',
   WORKBENCH_LAYOUT_SAVE: 'workbench-layout-save',
+  // Terminal (Phase 4)：control plane 只收 main-workbench/standalone-agent role；
+  // data plane 只收已注册 terminal view（sender 校验在 electron/terminal/terminalIpc.js）
+  TERMINAL_VIEW_ENSURE: 'terminal-view-ensure',
+  TERMINAL_VIEW_VISIBILITY: 'terminal-view-visibility',
+  TERMINAL_VIEW_BOUNDS: 'terminal-view-bounds',
+  TERMINAL_VIEW_FOCUS: 'terminal-view-focus',
+  TERMINAL_VIEW_NEW: 'terminal-view-new',
+  TERMINAL_VIEW_SELECT: 'terminal-view-select',
+  TERMINAL_VIEW_KILL_ACTIVE: 'terminal-view-kill-active',
+  TERMINAL_VIEW_STATE: 'terminal-view-state',
+  TERMINAL_VIEW_ERROR: 'terminal-view-error',
+  TERMINAL_VIEW_READY: 'terminal-view-ready',
+  TERMINAL_CREATE: 'terminal-create',
+  TERMINAL_ATTACH: 'terminal-attach',
+  TERMINAL_WRITE: 'terminal-write',
+  TERMINAL_RESIZE: 'terminal-resize',
+  TERMINAL_KILL: 'terminal-kill',
+  TERMINAL_CREATE_GRANT: 'terminal-create-grant',
+  TERMINAL_ACTIVATE: 'terminal-activate',
+  TERMINAL_DATA: 'terminal-data',
+  TERMINAL_EXIT: 'terminal-exit',
+  TERMINAL_HOST_CRASHED: 'terminal-host-crashed',
+  TERMINAL_SET_THEME: 'terminal-set-theme',
+  TERMINAL_VIEW_THEME: 'terminal-view-theme',
+  // T5d：view -> main 外部链接打开（Ctrl/Cmd+点击 web-link；
+  // main 侧 sanitizeExternalUrl 校验协议后 shell.openExternal）
+  TERMINAL_OPEN_EXTERNAL: 'terminal-open-external',
+  // 验收反馈（2026-08-02）：终端 web-link Ctrl/Cmd+点击 → app 内浏览器
+  // 预览模块（localhost/dev server 主场景）。terminalIpc 校验后经注入端口
+  // openInApp(url, windowId) 路由到宿主窗口的 workbench renderer。
+  TERMINAL_OPEN_IN_APP: 'terminal-open-in-app',
+
+  // Browser preview（线A，B2/B3）：控制面只收 main-workbench role；
+  // 页面状态经 webContents 事件在 main 侧采集（无数据面通道——预览 view
+  // 不加 preload，加载任意 http(s) 页面时不向页面暴露任何桥）。
+  PREVIEW_VIEW_OPEN: 'preview-view-open',
+  PREVIEW_VIEW_NAVIGATE: 'preview-view-navigate',
+  PREVIEW_VIEW_BACK: 'preview-view-back',
+  PREVIEW_VIEW_FORWARD: 'preview-view-forward',
+  PREVIEW_VIEW_RELOAD: 'preview-view-reload',
+  PREVIEW_VIEW_STOP: 'preview-view-stop',
+  PREVIEW_VIEW_CLOSE_TAB: 'preview-view-close-tab',
+  PREVIEW_VIEW_DEVTOOLS: 'preview-view-devtools',
+  PREVIEW_VIEW_VISIBILITY: 'preview-view-visibility',
+  PREVIEW_VIEW_BOUNDS: 'preview-view-bounds',
+  PREVIEW_VIEW_FOCUS: 'preview-view-focus',
+  // 投影（main -> workbench renderer，单播）
+  PREVIEW_VIEW_STATE: 'preview-view-state',
+  PREVIEW_VIEW_ERROR: 'preview-view-error',
+
   CLOSE_COORDINATOR_REQUEST: 'close-coordinator-request',
   CLOSE_COORDINATOR_RESPONSE: 'close-coordinator-response',
 

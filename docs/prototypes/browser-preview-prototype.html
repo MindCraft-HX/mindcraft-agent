@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MindCraft · 浏览器预览模块 · HTML 原型图</title>
+<style>
+  :root {
+    --bg: #141414;
+    --bg-panel: #1a1a1a;
+    --bg-elev: #212121;
+    --bg-elev2: #2a2a2a;
+    --border: #2a2a2a;
+    --border-soft: rgba(255,255,255,0.06);
+    --text: #e0e0e0;
+    --text-dim: #9a9a9a;
+    --text-mute: #6f6f6f;
+    --primary: #c6613f;
+    --primary-dim: #7d3a22;
+    --blue: #4a9eff;
+    --green: #4caf50;
+    --warn: #f0a020;
+    --radius: 10px;
+    --radius-sm: 6px;
+    font-size: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: #0d0d0d;
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 20px 48px;
+  }
+  .proto-head { max-width: 1180px; width: 100%; margin-bottom: 18px; }
+  .proto-head h1 { font-size: 18px; margin: 0 0 4px; font-weight: 700; }
+  .proto-head p { margin: 0; color: var(--text-dim); font-size: 13px; line-height: 1.6; }
+  .proto-head code { background: var(--bg-elev2); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; font-size: 12px; }
+
+  /* ===== 模拟窗口 ===== */
+  .window {
+    width: 1180px;
+    height: 760px;
+    background: var(--bg);
+    border: 1px solid #3a3a3a;
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 24px 80px rgba(0,0,0,.55);
+  }
+  .win-titlebar {
+    height: 38px;
+    background: #1d1d1d;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    flex-shrink: 0;
+  }
+  .win-dots { display: flex; gap: 7px; margin-right: 14px; }
+  .win-dots i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .win-dots i:nth-child(1){ background:#e85d5d; }
+  .win-dots i:nth-child(2){ background:#e8b95d; }
+  .win-dots i:nth-child(3){ background:#67c97a; }
+  .win-title { font-size: 12px; color: var(--text-mute); }
+  .win-btns { margin-left: auto; display: flex; gap: 2px; }
+  .win-btns span { width: 34px; height: 22px; border-radius: 4px; display: flex; align-items: center; justify-content: center; color: var(--text-dim); font-size: 11px; }
+
+  .win-body { flex: 1; display: flex; min-height: 0; }
+
+  /* ===== 左导航 ===== */
+  .sidebar {
+    width: 168px;
+    background: var(--bg-panel);
+    border-right: 1px solid var(--border);
+    padding: 10px 8px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .nav-label { font-size: 10px; color: var(--text-mute); text-transform: uppercase; letter-spacing: .08em; padding: 8px 10px 4px; }
+  .nav-item {
+    display: flex; align-items: center; gap: 9px;
+    padding: 7px 10px; border-radius: 7px; cursor: pointer;
+    font-size: 12.5px; color: var(--text-dim);
+  }
+  .nav-item:hover { background: var(--bg-elev); color: var(--text); }
+  .nav-item.active { background: var(--primary-dim); color: #fff; }
+  .nav-item.new { outline: 1px dashed var(--primary); outline-offset: -1px; }
+  .nav-item .ico { width: 16px; height: 16px; flex-shrink: 0; opacity:.85; }
+  .nav-item .badge-new { margin-left:auto; font-size:9px; color: var(--primary); border:1px solid var(--primary); border-radius:4px; padding:0 4px; }
+
+  /* ===== 右区 ===== */
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+
+  /* 组合 tab strip（模块级） */
+  .strip {
+    height: 38px; background: var(--bg-panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: flex-end; padding: 0 8px; flex-shrink: 0;
+  }
+  .mod-tab {
+    display: flex; align-items: center; gap: 7px;
+    height: 32px; padding: 0 14px; border-radius: 8px 8px 0 0;
+    font-size: 12.5px; color: var(--text-dim); border: 1px solid transparent; border-bottom: none;
+  }
+  .mod-tab.active { background: var(--bg); color: var(--text); border-color: var(--border); position: relative; top: 1px; }
+  .mod-tab .glyph { font-size: 11px; }
+  .mod-tab .close { color: var(--text-mute); font-size: 13px; margin-left: 2px; }
+  .strip .spacer { flex: 1; }
+
+  /* ===== 浏览器模块 ===== */
+  .browser {
+    flex: 1; display: flex; flex-direction: column; min-height: 0;
+    position: relative; padding: 10px 10px 0;
+  }
+  .browser-note {
+    font-size: 11px; color: var(--blue); margin: 0 0 8px; line-height: 1.5;
+  }
+  .browser-note b { color: var(--blue); }
+
+  /* 浏览器工具栏（host DOM，位于 native view 外） */
+  .browser-toolbar {
+    display: flex; align-items: center; gap: 6px;
+    background: var(--bg-elev); border: 1px solid var(--border); border-radius: 9px;
+    padding: 6px 8px; margin-bottom: 8px; flex-shrink: 0;
+  }
+  .tb-btn {
+    width: 28px; height: 28px; border-radius: 7px; border: none;
+    background: transparent; color: var(--text-dim); cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .tb-btn:hover:not(:disabled) { background: var(--bg-elev2); color: var(--text); }
+  .tb-btn:disabled { opacity: .35; cursor: default; }
+  .tb-btn svg { width: 15px; height: 15px; }
+  .tb-sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
+
+  .urlbar {
+    flex: 1; height: 28px; min-width: 0;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  }
+  .urlbar .lock { width: 11px; height: 11px; color: var(--green); flex-shrink: 0; }
+  .urlbar input {
+    flex: 1; background: transparent; border: none; outline: none;
+    color: var(--text); font-size: 12.5px; min-width: 0;
+  }
+  .urlbar .url-scheme { color: var(--text-mute); font-size: 12px; white-space: nowrap; }
+  .urlbar .url-host { color: var(--text); font-size: 12px; white-space: nowrap; }
+  .urlbar .refresh-spin { width: 13px; height: 13px; color: var(--blue); animation: spin 1s linear infinite; }
+
+  /* 预览标签栏 */
+  .preview-tabs { display: flex; align-items: flex-end; gap: 4px; padding: 0 2px; flex-shrink: 0; }
+  .pv-tab {
+    display: flex; align-items: center; gap: 6px;
+    height: 30px; max-width: 210px; padding: 0 8px 0 10px;
+    background: var(--bg-elev); border: 1px solid var(--border); border-bottom: none;
+    border-radius: 8px 8px 0 0; font-size: 12px; color: var(--text-dim);
+    cursor: pointer; position: relative; top: 1px;
+  }
+  .pv-tab.active { background: var(--bg-elev2); color: var(--text); }
+  .pv-tab .fav { width: 13px; height: 13px; border-radius: 3px; flex-shrink: 0; }
+  .pv-tab .ttl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pv-tab .x { color: var(--text-mute); font-size: 12px; margin-left: 2px; }
+  .pv-tab .x:hover { color: var(--text); }
+  .pv-new {
+    width: 28px; height: 30px; border-radius: 8px 8px 0 0; border: 1px dashed var(--border);
+    background: transparent; color: var(--text-mute); font-size: 15px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  /* ===== 页面内容区（native WebContentsView）===== */
+  .viewport-wrap { flex: 1; min-height: 0; padding-bottom: 10px; }
+  .viewport {
+    height: 100%; border-radius: 0 0 9px 9px; overflow: hidden;
+    position: relative; background: #fff; color: #222;
+    border: 1px solid var(--border); border-top: none;
+  }
+  /* 标注 native view 边界 */
+  .native-badge {
+    position: absolute; top: 0; right: 0; z-index: 5;
+    background: rgba(198,97,63,.12); border: 1px dashed var(--primary);
+    color: var(--primary); font-size: 10px; padding: 1px 6px; border-radius: 0 0 0 7px;
+    letter-spacing: .03em;
+  }
+  /* mock 页面内容 */
+  .mock-page { height: 100%; display: flex; flex-direction: column; }
+  .mock-nav { height: 44px; background: #f7f5f2; border-bottom: 1px solid #e8e4de; display: flex; align-items: center; gap: 8px; padding: 0 16px; }
+  .mock-logo { width: 22px; height: 22px; border-radius: 6px; background: #4a4a4a; }
+  .mock-link { width: 58px; height: 9px; background: #d8d2ca; border-radius: 4px; }
+  .mock-hero { padding: 34px 30px 20px; }
+  .mock-title { width: 40%; height: 22px; background: #2c2c2c; border-radius: 5px; }
+  .mock-sub { width: 62%; height: 11px; background: #c9c3bb; border-radius: 5px; margin-top: 12px; }
+  .mock-cards { display: flex; gap: 14px; padding: 8px 30px; }
+  .mock-card { flex: 1; height: 120px; background: #f2efe9; border-radius: 10px; border: 1px solid #e5e0d8; }
+  .mock-statusbar { margin-top: auto; height: 26px; background: #f7f5f2; border-top: 1px solid #e8e4de; display: flex; align-items: center; gap: 14px; padding: 0 16px; font-size: 10px; color: #9a948c; }
+
+  /* ===== 底部状态栏 ===== */
+  .browser-status {
+    height: 26px; flex-shrink: 0; display: flex; align-items: center; gap: 16px;
+    padding: 0 12px; font-size: 11px; color: var(--text-mute);
+    border-top: 1px solid var(--border); background: var(--bg-panel);
+  }
+
+  /* ===== 待确认需求面板 ===== */
+  .todo-panel {
+    position: fixed; right: 18px; top: 18px; width: 320px;
+    background: #231f16; border: 1px solid #4a3c22; border-radius: 12px;
+    box-shadow: 0 16px 50px rgba(0,0,0,.6);
+    z-index: 50; font-size: 12px; max-height: calc(100vh - 36px); overflow: auto;
+  }
+  .todo-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 14px; border-bottom: 1px solid rgba(240,160,32,.25);
+    color: var(--warn); font-weight: 700; font-size: 13px;
+  }
+  .todo-head .count { background: rgba(240,160,32,.18); border-radius: 10px; padding: 0 8px; font-size: 11px; }
+  .todo-list { padding: 8px 6px 10px; }
+  .todo-item {
+    display: flex; gap: 9px; padding: 8px 8px; border-radius: 8px; line-height: 1.55;
+  }
+  .todo-item:hover { background: rgba(255,255,255,.03); }
+  .todo-item .tag {
+    flex-shrink: 0; width: 26px; height: 20px; border-radius: 5px; margin-top: 1px;
+    background: rgba(240,160,32,.16); color: var(--warn); font-weight: 700;
+    display: flex; align-items: center; justify-content: center; font-size: 11px;
+  }
+  .todo-item .q { color: var(--text-dim); }
+  .todo-item .q b { color: var(--text); font-weight: 600; }
+
+  .legend {
+    max-width: 1180px; width: 100%; margin-top: 20px;
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+  }
+  .legend h3 { margin: 0 0 8px; font-size: 13px; }
+  .legend-grid { display: flex; flex-wrap: wrap; gap: 10px 24px; font-size: 12px; color: var(--text-dim); }
+  .legend-item { display: flex; align-items: center; gap: 7px; }
+  .chip { width: 14px; height: 14px; border-radius: 4px; flex-shrink: 0; }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<div class="proto-head">
+  <h1>MindCraft · 浏览器预览模块 — HTML 原型图（需求对齐用）</h1>
+  <p>目标：在工作区导航和分页体系中新增“浏览器预览”模块，复用沙箱 <code>WebContentsView</code> 内核（终端 Phase 4 已验证管线），提供全套浏览器交互，用于预览交互式 Web 应用与任意 http(s) 页面。<b>需求已于 2026-08-01 确认</b>，右侧清单为确认结论。</p>
+</div>
+
+<div class="todo-panel">
+  <div class="todo-head">需求确认（2026-08-01） <span class="count">已对齐</span></div>
+  <div class="todo-list">
+    <div class="todo-item"><span class="tag">✓P1</span><div class="q">模块入口形态：侧栏“<b>浏览器</b>”入口 + 组合 tab strip 中<b>模块级 tab</b>（与文档一致）<b>——已确认</b></div></div>
+    <div class="todo-item"><span class="tag">✓P2</span><div class="q">地址栏<b>直接输入任意 http(s) URL</b>，同时支持 agent 产物（<b>localhost</b>）快捷打开 <b>——已确认，两者都要</b></div></div>
+    <div class="todo-item"><span class="tag">✓P3</span><div class="q">预览标签上限 <b>8</b>（对齐终端 8/窗口）<b>——已确认</b></div></div>
+    <div class="todo-item"><span class="tag">✓P4</span><div class="q"><b>起始页空白</b>（不做内置起始页）<b>——已确认</b></div></div>
+    <div class="todo-item"><span class="tag">✓P5</span><div class="q">只放行 <b>http/https</b>；<code>file://</code> <b>不放行</b>（本地 HTML 预览走文档模块既有能力）<b>——已确认</b></div></div>
+    <div class="todo-item"><span class="tag">✓P6</span><div class="q">工具栏“全套”：前后/刷新/主页/地址栏/新标签 + <b>复制链接 / 系统浏览器打开 / 开发者工具</b> <b>——已确认</b></div></div>
+    <div class="todo-item"><span class="tag">✓P7</span><div class="q">V1 <b>不做</b>历史记录、书签、多窗口、下载管理 <b>——已确认</b></div></div>
+    <div class="todo-item"><span class="tag">✓P8</span><div class="q">agent 消息内 URL 链接提供<b>“在浏览器中打开”</b>入口 → 送进浏览器模块 <b>——已确认</b></div></div>
+    <div class="todo-item"><span class="tag">✓P9</span><div class="q"><b>侧栏“插件”入口隐藏</b>（当前用不到）<b>——已确认</b></div></div>
+  </div>
+</div>
+
+<div class="window">
+  <!-- 窗口标题栏 -->
+  <div class="win-titlebar">
+    <div class="win-dots"><i></i><i></i><i></i></div>
+    <div class="win-title">MindCraft-Agent</div>
+    <div class="win-btns"><span>—</span><span>□</span><span>×</span></div>
+  </div>
+
+  <div class="win-body">
+    <!-- 左导航 -->
+    <div class="sidebar">
+      <div class="nav-label">工作区</div>
+      <div class="nav-item"><svg class="ico" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h10a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 13 14H3a1.5 1.5 0 0 1-1.5-1.5v-9zM3 4v1.5h10V4H3z"/></svg>首页</div>
+      <div class="nav-item active"><svg class="ico" viewBox="0 0 16 16" fill="currentColor"><path d="M3 2.5h7.5l2.5 2.5v8.5A1.5 1.5 0 0 1 11.5 15h-8.5A1.5 1.5 0 0 1 1.5 13.5v-10A1.5 1.5 0 0 1 3 2.5zM7 8h4V7H7v1zm0 2h4V9H7v1zm-2-2h1V7H5v1zm0 2h1V9H5v1z"/></svg>项目</div>
+      <div class="nav-item"><svg class="ico" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 3h13a.5.5 0 0 1 .5.5v9a.5.5 0 0 1-.5.5h-13a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5zM3 4v1h10V4H3zM3 6.5v1h10v-1H3zM3 8.5v1h7v-1H3zM11 8.5v2h2v-2h-2z"/></svg>文档</div>
+      <div class="nav-item"><svg class="ico" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5a6.5 6.5 0 0 0-5.3 10.3L2 15l3.2-1.4A6.5 6.5 0 1 0 8 1.5zm3 7h-4.5v-1H11v1zm0-2h-6v-1h6v1z"/></svg>对话</div>
+      <!-- 插件入口：按需求隐藏（当前用不到） -->
+      <div class="nav-item new">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M1.5 8a6.5 6.5 0 0 1 13 0A6.5 6.5 0 0 1 1.5 8zM2 8h12M8 1.8c1.2 1.3 1.9 3.7 1.9 6.2S9.2 12.9 8 14.2C6.8 12.9 6.1 10.5 6.1 8S6.8 2.1 8 1.8z"/></svg>
+        浏览器 <span class="badge-new">NEW</span>
+      </div>
+    </div>
+
+    <!-- 右区 -->
+    <div class="main">
+      <!-- 组合 tab strip -->
+      <div class="strip">
+        <div class="mod-tab"><span class="glyph">◈</span> Claude · 项目A</div>
+        <div class="mod-tab"><span class="glyph">▤</span> 文档 <span class="close">×</span></div>
+        <div class="mod-tab"><span class="glyph">💬</span> 对话 <span class="close">×</span></div>
+        <div class="mod-tab active"><span class="glyph">🌐</span> 浏览器 <span class="close">×</span></div>
+        <div class="spacer"></div>
+      </div>
+
+      <!-- 浏览器模块 -->
+      <div class="browser">
+        <p class="browser-note">▲ <b>红色虚线框 = 沙箱 WebContentsView（原生层）</b>；工具栏/标签栏/状态栏均为 host DOM（不被原生层吞点击，同终端 dock 架构）</p>
+
+        <!-- 工具栏 -->
+        <div class="browser-toolbar">
+          <button class="tb-btn" title="后退" disabled><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5.5 8L10 13"/></svg></button>
+          <button class="tb-btn" title="前进" disabled><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l4.5 5L6 13"/></svg></button>
+          <button class="tb-btn" title="刷新"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.6h-2.6"/></svg></button>
+          <button class="tb-btn" title="主页"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M2.5 7.5L8 2.5l5.5 5v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-6z"/></svg></button>
+          <div class="tb-sep"></div>
+          <div class="urlbar">
+            <svg class="lock" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5A3 3 0 0 0 5 4.5V6H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-1V4.5A3 3 0 0 0 8 1.5zm-1.5 3A1.5 1.5 0 0 1 8 3a1.5 1.5 0 0 1 1.5 1.5V6h-3V4.5z"/></svg>
+            <span class="url-scheme">http://</span><span class="url-host">localhost:5173</span>
+          </div>
+          <button class="tb-btn" title="更多"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3.2" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="8" cy="12.8" r="1.2"/></svg></button>
+          <div class="tb-sep"></div>
+          <button class="tb-btn" title="新标签页"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+        </div>
+
+        <!-- 预览标签栏 -->
+        <div class="preview-tabs">
+          <div class="pv-tab active"><span class="fav" style="background:#4a9eff"></span><span class="ttl">localhost:5173 — Example App</span><span class="x">×</span></div>
+          <div class="pv-tab"><span class="fav" style="background:#e8b95d"></span><span class="ttl">Claude 设计系统参考</span><span class="x">×</span></div>
+          <div class="pv-tab"><span class="fav" style="background:#67c97a"></span><span class="ttl">localhost:4173 — 报告预览</span><span class="x">×</span></div>
+          <button class="pv-new" title="新建预览标签">+</button>
+        </div>
+
+        <!-- 页面内容区（native WebContentsView）-->
+        <div class="viewport-wrap">
+          <div class="viewport">
+            <div class="native-badge">WebContentsView（沙箱）</div>
+            <div class="mock-page">
+              <div class="mock-nav">
+                <div class="mock-logo"></div>
+                <div class="mock-link"></div><div class="mock-link"></div><div class="mock-link"></div>
+              </div>
+              <div class="mock-hero">
+                <div class="mock-title"></div>
+                <div class="mock-sub"></div>
+              </div>
+              <div class="mock-cards"><div class="mock-card"></div><div class="mock-card"></div><div class="mock-card"></div></div>
+              <div class="mock-statusbar">Example Web App · 由 Agent 生成 · 实时交互</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 状态栏 -->
+      <div class="browser-status">
+        <span>就绪</span>
+        <span>100%</span>
+        <span style="margin-left:auto">8 个预览标签上限 · URL 鉴权 http/https</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="legend">
+  <h3>图例说明</h3>
+  <div class="legend-grid">
+    <span class="legend-item"><span class="chip" style="background:var(--bg-elev);border:1px dashed var(--primary)"></span>原生 WebContentsView（沙箱，只加载页面，无 Node）</span>
+    <span class="legend-item"><span class="chip" style="background:var(--bg-elev);border:1px solid var(--border)"></span>Host DOM chrome（工具栏/标签栏/状态栏，控制面）</span>
+    <span class="legend-item"><span class="chip" style="background:var(--primary-dim)"></span>侧栏新入口（当前选中态）</span>
+    <span class="legend-item"><span class="chip" style="background:var(--bg-elev2)"></span>模块级 tab / 预览标签（可关闭/新建/拖拽排序）</span>
+  </div>
+</div>
+
+</body>
+</html>

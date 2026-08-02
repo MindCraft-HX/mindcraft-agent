@@ -7,7 +7,7 @@ const VERSION = 2
 const LEGACY_VERSION = 1
 const PRIMARY_GROUP_ID = 'group-primary'
 const SECONDARY_GROUP_ID = 'group-secondary'
-const ITEM_TYPES = new Set(['agent', 'chat', 'document-home'])
+const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 function safeString(value, limit = 1024) {

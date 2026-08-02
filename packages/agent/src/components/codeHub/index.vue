@@ -144,6 +144,7 @@ import { perfStart } from '../agentCommon/utils/rendererPerfProbe.mjs'
 import { startActivation, getActivationId } from '../agentCommon/utils/activationContext.js'
 import { createAgentWorkbenchAdapter } from '../../workbench/agentAdapter.mjs'
 import { normalizeSurfaceState } from '../../workbench/surfaceState.mjs'
+import { createInputDockShell, inputDockAnchorId } from '../../workbench/inputDockShell.mjs'
 
 const claudeTheme = useClaudeThemeStore()
 const route = useRoute()
@@ -366,6 +367,12 @@ function createWorkbenchAdapter() {
     createProject: createProjectForAgent,
     showAgentPicker: () => openAgentPicker('user'),
     getSurfaceState: () => normalizedSurfaceState.value,
+    getInputDock: () => ({
+      mode: inputDock.getMode(),
+      activeAnchorId: inputDock.getActiveAnchor()?.anchorId || null,
+    }),
+    setInputDockMode: mode => inputDock.setMode(mode),
+    getPickerOpen: () => showAgentPicker.value,
     focus: () => rootRef.value?.focus?.(),
   })
   return workbenchAdapter
@@ -384,6 +391,8 @@ watch(
   () => workbenchAdapter?.publish(),
   { deep: true },
 )
+// T4：picker 开合进入 adapter 快照（host 终端 dock 的 occlusion 因子）
+watch(showAgentPicker, () => workbenchAdapter?.publish())
 
 function doSwitchProject(tab, preferredChat = null) {
   const stop = perfStart('codehub.doSwitchProject')
@@ -751,6 +760,31 @@ provide('codehubSwitchToAgent', (agentKey) => {
   }
 })
 provide('codehubOpenSharedSettings', openSharedSettings)
+
+// ── 输入 dock shell（T4，设计 6.1/7.2）──
+// CodeHub 是 AgentInputDockShell 的唯一 owner：provider 面板挂载时经
+// provide 的 registerAnchor 登记各自输入区锚点（anchorId === DOM id），
+// active agent 切换时同步激活锚点；mode 是运行时状态（永不持久化）。
+// host 经 adapter 快照读 mode/activeAnchorId，经 setInputDockMode 切模式。
+const inputDock = createInputDockShell()
+const inputDockMode = ref(inputDock.getMode())
+inputDock.subscribe(snapshot => {
+  inputDockMode.value = snapshot.mode
+  workbenchAdapter?.publish()
+})
+watch(activeAgent, agentKey => {
+  if (agentKey) inputDock.activateAnchor(inputDockAnchorId(agentKey))
+}, { immediate: true })
+provide('codehubInputDock', {
+  mode: inputDockMode,
+  registerAnchor(anchorId, agentType) {
+    const result = inputDock.registerAnchor({ anchorId, agentType })
+    // 面板可能晚于 activeAgent watch 挂载：注册时若自己就是当前 agent，补激活
+    if (result.ok && agentType === activeAgent.value) inputDock.activateAnchor(anchorId)
+    return result
+  },
+  unregisterAnchor: anchorId => inputDock.unregisterAnchor(anchorId),
+})
 
 // ── 侧边栏「项目」通知指示器 ──
 // Main.vue 提供这些 ref，codeHub 根据 unifiedTabs 状态来更新它们

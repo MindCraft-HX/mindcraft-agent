@@ -10,6 +10,7 @@ import {
   INPUT_DOCK_MODE,
   INPUT_DOCK_SLOT,
   createInputDockShell,
+  inputDockAnchorId,
 } from '../packages/agent/src/workbench/inputDockShell.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -117,6 +118,20 @@ test('registerAnchor disposer unregisters its own anchor', () => {
   assert.equal(shell.getSnapshot().anchors.length, 1)
   unregister()
   assert.equal(shell.getSnapshot().anchors.length, 0)
+})
+
+test('inputDockAnchorId: 消毒非法字符、限长、确定性（anchorId === DOM id 契约）', () => {
+  // 两个真实 agent key
+  assert.equal(inputDockAnchorId('claudeCode'), 'codehub-dock-anchor-claudeCode')
+  assert.equal(inputDockAnchorId('codex'), 'codehub-dock-anchor-codex')
+  // 非法字符剥除（DOM id 安全），空结果回落占位
+  assert.equal(inputDockAnchorId('claude Code:v2!'), 'codehub-dock-anchor-claudeCodev2')
+  assert.equal(inputDockAnchorId(''), 'codehub-dock-anchor-')
+  // 限长：agentType 段截到 64（与 shell 的 MAX_AGENT_TYPE_LENGTH 对齐），防超长 id
+  const long = `a${'b'.repeat(200)}`
+  assert.equal(inputDockAnchorId(long).length, 'codehub-dock-anchor-'.length + 64)
+  // 确定性：同输入同输出（Teleport 选择器依赖）
+  assert.equal(inputDockAnchorId('claudeCode'), inputDockAnchorId('claudeCode'))
 })
 
 test('red line: the shell carries no DOM, terminal, or src/workbench coupling', () => {

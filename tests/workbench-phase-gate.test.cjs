@@ -504,17 +504,17 @@ test('file-level document item type machinery is fully retired (P4-6/边界6c)',
   // 旧持久化布局的 document:* item 由 normalize 按未知类型丢弃（迁移自动完成，
   // 单测锁定），main 进程 schema 与 renderer 同一类型集合。
   const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
-  assert.match(layoutModel, /new Set\(\['agent', 'chat', 'document-home'\]\)/)
+  assert.match(layoutModel, /new Set\(\['agent', 'chat', 'document-home', 'web-preview'\]\)/)
   assert.doesNotMatch(layoutModel, /MAX_DOCUMENT_ITEMS|documents-limit|filePath/)
   assert.doesNotMatch(layoutModel, /'document'/)
 
   const schema = fs.readFileSync(path.join(root, 'electron', 'workbench', 'layoutSchema.js'), 'utf8')
-  assert.match(schema, /new Set\(\['agent', 'chat', 'document-home'\]\)/)
+  assert.match(schema, /new Set\(\['agent', 'chat', 'document-home', 'web-preview'\]\)/)
   assert.doesNotMatch(schema, /documentCount/)
   assert.doesNotMatch(schema, /'document'/)
 
   const registry = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchRegistry.mjs'), 'utf8')
-  assert.match(registry, /export const ITEM_TYPE = Object\.freeze\(\{\s*AGENT: 'agent',\s*CHAT: 'chat',\s*DOCUMENT_HOME: 'document-home',\s*\}\)/)
+  assert.match(registry, /export const ITEM_TYPE = Object\.freeze\(\{\s*AGENT: 'agent',\s*CHAT: 'chat',\s*DOCUMENT_HOME: 'document-home',\s*WEB_PREVIEW: 'web-preview',\s*\}\)/)
   assert.doesNotMatch(registry, /documentItemId|parseDocumentItemId|typedAdapters|resolveTypedAdapter|DOCUMENT_ITEM_PREFIX|DIRTY/)
   assert.doesNotMatch(registry, /'document'/)
 
@@ -601,12 +601,17 @@ test('split defaults to 50/50 with VSCode-style focus and attention colors; side
   assert.match(adapter, /toggleDocumentHomePagedCommand\(\{ store, layout: store\.getSnapshot\(\)\.layout \}\)/)
   assert.match(adapter, /toggled\.status === 'blocked'/)
   const shellModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
-  assert.match(shellModel, /homeGroup\.activeItemId === DOCUMENT_HOME_ITEM_ID/)
-  assert.match(shellModel, /store\.move\(DOCUMENT_HOME_ITEM_ID, targetGroupId\)/)
+  // 泛化状态机（验收 Q1：浏览器模块复用同一 toggleItemPagedCommand）——
+  // 谓词只看 group 内 activeItemId、不看 activeGroupId（评审 边界12-①）
+  assert.match(shellModel, /export function toggleItemPagedCommand\(\{ itemId, store, layout \} = \{\}\)/)
+  assert.match(shellModel, /group\.activeItemId === itemId/)
+  assert.match(shellModel, /store\.move\(itemId, targetGroupId\)/)
   // 边界12-②：reveal/open 收口进命令——同一预检 + 上限提示，不再两处实现
-  assert.match(shellModel, /openItemBlockReason\(layout, DOCUMENT_HOME_ITEM_ID, descriptor\)/)
+  assert.match(shellModel, /openItemBlockReason\(layout, itemId, descriptor\)/)
   assert.match(shellModel, /notifyWorkbenchLimit\(blockReason\)/)
-  assert.match(shellModel, /store\.open\(DOCUMENT_HOME_ITEM_ID, descriptor, \{ target: 'beside' \}\)/)
+  assert.match(shellModel, /store\.open\(itemId, descriptor, \{ target: 'beside' \}\)/)
+  // 文档模块专用薄包装：侧栏"文档"入口与 strip 分页按钮沿用（委托泛化命令）
+  assert.match(shellModel, /toggleItemPagedCommand\(\{ itemId: DOCUMENT_HOME_ITEM_ID, store, layout \}\)/)
   // descriptor 唯一事实源在 registry（评审清理：字面量第 4 份拷贝消除）
   const registrySrc = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchRegistry.mjs'), 'utf8')
   assert.match(registrySrc, /export function descriptorForItem\(itemId\)/)
@@ -636,6 +641,36 @@ test('primary strip hosts a paged-toggle button sharing the sidebar doc toggle s
   assert.match(shell, /function onTogglePaged\(\) \{\s*toggleDocumentHomePagedCommand\(\{ store, layout: snapshot\.value\.layout \}\)/)
   assert.match(shell, /homeGroup\.id === SECONDARY_GROUP_ID && homeGroup\.activeItemId === DOCUMENT_HOME_ITEM_ID/)
   assert.doesNotMatch(shell, /store\.open\(DOCUMENT_HOME_ITEM_ID/)
+})
+
+test('browser module in-page toggle button moves web:preview between groups (验收 Q1)', () => {
+  // 浏览器模块内页工具栏全屏/分页按钮（验收 Q1，镜像 DocumentHome 内页按钮）：
+  // 布局订阅算 splitTarget（primary→分页 / secondary→全屏模式），点击走
+  // splitItemCommand 作用于 web:preview；i18n 复用 preview.togglePaged/toggleFull
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'preview', 'BrowserPreviewChrome.vue'), 'utf8')
+  assert.match(chrome, /import \{[^}]*shallowRef[^}]*\} from 'vue'/)
+  assert.match(chrome, /import \{[^}]*splitItemCommand[^}]*\} from '@\/workbench\/workbenchShellModel\.mjs'/)
+  assert.match(chrome, /const \{ registry, store \} = getWorkbench\(\)/)
+  assert.match(chrome, /class="bp-btn bp-toggle"/)
+  assert.match(chrome, /v-if="splitTarget"/)
+  assert.match(chrome, /\$t\(splitTarget === 'left' \? 'preview\.toggleFull' : 'preview\.togglePaged'\)/)
+  assert.match(chrome, /splitItemCommand\(\{ itemId: WEB_PREVIEW_ITEM_ID, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
+  assert.match(chrome, /store\.subscribe\(next => \{ layoutSnapshot\.value = next\.layout \}\)/)
+  // 模块所在 group 判定：primary → 'right'（点击=分页），否则 'left'（全屏）
+  assert.match(chrome, /return group\.id === PRIMARY_GROUP_ID \? 'right' : 'left'/)
+
+  // 侧栏"浏览器"入口（无 URL + beside，验收 Q1）→ toggleItemPagedCommand 复用
+  // 同一状态机；携带 URL 的打开（消息/终端链接）永不 toggle
+  const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
+  assert.match(adapter, /toggleItemPagedCommand\(\{ itemId: WEB_PREVIEW_ITEM_ID, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
+  assert.match(adapter, /!intent\.url && intent\.target === 'beside'/)
+  assert.match(adapter, /toggled\.status === 'blocked'/)
+
+  // i18n 双语 key（与 doc.togglePaged/toggleFull 同文案，preview 命名空间自持）
+  const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
+  const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
+  assert.match(zh, /"togglePaged": "分页",\s*"toggleFull": "全屏模式"/)
+  assert.match(en, /"togglePaged": "Paged",\s*"toggleFull": "Fullscreen"/)
 })
 
 test('document toolbar path is compact and click reveals the containing folder (P4-10/边界14)', () => {
@@ -733,4 +768,196 @@ test('agent adapter publishes background tab state changes; strip active uses th
   assert.match(tabs, /\.wb-tab\.active \{[^}]*color: var\(--cc-primary, #2563eb\)/s)
   const docHome = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
   assert.match(docHome, /\.doc-tab\.active \{[^}]*border-bottom: 2px solid var\(--doc-accent\)/s)
+})
+
+test('T4: input dock Teleport wiring + control-plane-only lock + panel anchor/v-show', () => {
+  // ① AgentSurface：dock chrome 经 defer Teleport 落入 provider 输入区 anchor
+  // （anchorId === DOM id 契约，host 零共享 import 直接 '#'+id 选 target）；
+  // chrome 随 activeAnchorId 切换移动不重建（PTY 不中断）。
+  const agentSurface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'AgentSurface.vue'), 'utf8')
+  assert.match(agentSurface, /<Teleport v-if="dockAnchorTarget && boundAdapter" defer :to="dockAnchorTarget">/)
+  assert.match(agentSurface, /<TerminalDockChrome :adapter="boundAdapter" :surface-state="codeHubSurfaceState" \/>/)
+  assert.match(agentSurface, /adapterSnapshot\.value\?\.inputDock\?\.activeAnchorId/)
+  assert.match(agentSurface, /adapter\.subscribe\?\.\(snapshot => \{\s*adapterSnapshot\.value = snapshot\s*\}\)/)
+  // ② 控制器/Chrome 只走控制面 API（红线：主渲染进程无数据面——无 write/data/attach）。
+  const controller = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'useTerminalDockController.js'), 'utf8')
+  for (const method of ['terminalEnsureView', 'terminalSetVisibility', 'terminalSetBounds', 'terminalNew', 'terminalSelect', 'terminalKillActive', 'terminalFocusView', 'onTerminalViewState', 'onTerminalViewError']) {
+    assert.ok(controller.includes(`api.${method}`) || controller.includes(`api?.${method}`), `controller must use control-plane ${method}`)
+  }
+  assert.doesNotMatch(controller, /terminalWrite|terminalData|terminalAttach|terminalBridge/)
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'TerminalDockChrome.vue'), 'utf8')
+  assert.doesNotMatch(chrome, /terminalWrite|terminalData|terminalAttach|terminalBridge/)
+  // ③ 数据面 channel 字符串在整个 src/ 渲染域绝迹（view 与 main 之间的字节
+  // 通道只存在于 electron/ 与终端 view 沙箱内）
+  const srcFiles = []
+  const walk = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (/\.(vue|js|mjs|cjs)$/.test(entry.name)) srcFiles.push(full)
+    }
+  }
+  walk(path.join(root, 'src'))
+  for (const file of srcFiles) {
+    const source = fs.readFileSync(file, 'utf8')
+    assert.doesNotMatch(source, /'terminal-(write|data|attach)'/, `${path.relative(root, file)} must not touch data-plane channels`)
+  }
+  // ④ CodeHub 拥有 dock shell 并 provide 给 panel；adapter 携带 dock 投影端口
+  const codeHub = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', 'codeHub', 'index.vue'), 'utf8')
+  assert.match(codeHub, /provide\('codehubInputDock', \{/)
+  assert.match(codeHub, /createInputDockShell|createInputDockShell\(\)/)
+  assert.match(codeHub, /getInputDock: \(\) => \(\{/)
+  assert.match(codeHub, /setInputDockMode: mode => inputDock\.setMode\(mode\)/)
+  assert.match(codeHub, /getPickerOpen: \(\) => showAgentPicker\.value/)
+  // ⑤ 两个 provider panel：anchor 注册/注销 + 对话输入区 v-show 互斥（草稿不丢）
+  for (const [file, agentKey] of [['claudeCode', 'claudeCode'], ['codeX', 'codex']]) {
+    const panel = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', file, 'index.vue'), 'utf8')
+    assert.match(panel, new RegExp(`inject\\('codehubInputDock', null\\)`), `${file} must inject the dock`)
+    assert.match(panel, new RegExp(`inputDockAnchorId\\('${agentKey}'\\)`), `${file} must register its anchor`)
+    assert.match(panel, /registerAnchor\?\.\(dockAnchorId/, `${file} must register on mount`)
+    assert.match(panel, /unregisterAnchor\?\.\(dockAnchorId\)/, `${file} must unregister on unmount`)
+    assert.match(panel, /<div class="cc-dock-anchor" :id="dockAnchorId"><\/div>/, `${file} must render the anchor div`)
+    assert.match(panel, /v-show="dockMode !== 'terminal'"/, `${file} composer must v-show (not v-if) against terminal mode`)
+  }
+})
+
+test('T5: shortcuts via store + 4-theme xterm map + drag-resize persistence + theme control plane', () => {
+  // ① 快捷键接入全局 shortcut store（设计 7.1：不各自监听键盘）；toggle/new
+  // 带 event.repeat 守卫 + enabled 门控（surface 隐藏不截获）；store 把原始
+  // event 传给 handler（repeat 守卫的数据来源）
+  const shortcuts = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'settings', 'defaultShortcuts.js'), 'utf8')
+  assert.match(shortcuts, /'terminal\.toggle': \{[^}]*keys: 'Ctrl\+`'/s)
+  assert.match(shortcuts, /'terminal\.new': \{[^}]*keys: 'Ctrl\+Shift\+`'/s)
+  assert.match(shortcuts, /terminal: '终端'/)
+  const controller = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'useTerminalDockController.js'), 'utf8')
+  assert.match(controller, /shortcutStore\.register\?\.\('terminal\.toggle', event => \{\s*if \(event\?\.repeat\) return/)
+  assert.match(controller, /shortcutStore\.register\?\.\('terminal\.new', event => \{\s*if \(event\?\.repeat\) return/)
+  assert.match(controller, /shortcutEnabled/)
+  assert.match(controller, /unregisterToggle\?\.\(\)/)
+  assert.match(controller, /unregisterNew\?\.\(\)/)
+  const shortcutStore = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'stores', 'useShortcutStore.js'), 'utf8')
+  assert.match(shortcutStore, /bestEntry\.handler\(event\)/)
+  // ② 主题是控制面：controller 用 terminalSetTheme，仍无数据面；
+  // 渲染器四主题键 ⊆ main sanitize allowlist（否则键被静默丢弃）
+  assert.ok(controller.includes('api.terminalSetTheme') || controller.includes('api?.terminalSetTheme'))
+  assert.doesNotMatch(controller, /terminalWrite|terminalData|terminalAttach|terminalBridge/)
+  assert.match(controller, /xtermThemeFor\(claudeTheme\.theme\)/)
+  const themeSrc = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalTheme.js'), 'utf8')
+  const allowed = new Set([...themeSrc.matchAll(/'(\w+)'/g)].map(m => m[1]))
+  const dockModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'terminalDockModel.mjs'), 'utf8')
+  const themeKeys = new Set([...dockModel.matchAll(/\b(\w+): '#[0-9a-fA-F]/g)].map(m => m[1]))
+  for (const key of themeKeys) {
+    assert.ok(allowed.has(key), `xterm theme key "${key}" must be inside terminalTheme ALLOWED_KEYS`)
+  }
+  // ③ expandedSizePx 持久化链路（设计 8.1）：op + OPS 注册 + store typed
+  // 公共入口 + controller 调用；拖拽手柄存在且 pointerup 持久化
+  const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
+  assert.match(layoutModel, /export function setInputDockExpandedSize/)
+  const store = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchStore.mjs'), 'utf8')
+  assert.match(store, /setInputDockExpandedSize: \(layout, \[px\]\)/)
+  assert.match(store, /setInputDockExpandedSize\(px\) \{ return dispatch\('setInputDockExpandedSize', \[px\]\) \}/)
+  assert.match(controller, /store\?\.setInputDockExpandedSize\?\.\(clamped\)/)
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'TerminalDockChrome.vue'), 'utf8')
+  assert.match(chrome, /class="terminal-dock-resize"/)
+  assert.match(chrome, /@pointerdown="onResizeStart"/)
+  assert.match(chrome, /applyExpandedHeight\(startHeight \+ \(startY - e\.clientY\), \{ persist: true \}\)/)
+  // ④ main 侧：viewManager per-window 缓存 + ready 重放；preload/view 接线
+  const viewManager = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalViewManager.js'), 'utf8')
+  assert.match(viewManager, /function setTheme\(\{ windowId, theme \}\)/)
+  assert.match(viewManager, /themes\.get\(record\.windowId\)/)
+  const preload = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8')
+  assert.match(preload, /terminalSetTheme: \(payload\) => ipcRenderer\.invoke\(CORE_CHANNELS\.TERMINAL_SET_THEME, payload\)/)
+  const viewRenderer = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'terminal.js'), 'utf8')
+  assert.match(viewRenderer, /bridge\.onTheme\(payload => applyTheme\(payload && payload\.theme\)\)/)
+  // ⑤ 多 tab 语义落点（设计 7.2）：broker 标题编号去重 + 上限截断；Chrome
+  // tab strip 渲染 terminalTabs 投影（机制在 T4 已接线，T5 锁定存在性）
+  const broker = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalBroker.js'), 'utf8')
+  assert.match(broker, /function titleWithNumbering\(descriptor, shellLabel\)/)
+  assert.match(broker, /`\$\{base\} \(\$\{n\}\)`/)
+  assert.match(chrome, /v-for="tab in dock\.terminalTabs\.value"/)
+})
+
+test('T5b: 验收反馈修复——tab 无 cwd 前缀 + 容器化 dock + 主题同步底色 + env 放宽', () => {
+  // ① tab 名固定 shell 名+编号：broker 标题不再拼 workspace label
+  // （cwd 恒为项目文件夹，路径重复且会被 profile OSC 动态标题污染）
+  const broker = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalBroker.js'), 'utf8')
+  assert.doesNotMatch(broker, /`\$\{descriptor\.label\}: \$\{shellLabel\}`/)
+  // ② dock 对齐原型：终端模式单容器（描边+圆角+overflow hidden），
+  // viewport 不再有独立 margin/radius/黑底（--cc-terminal-bg 绝迹）
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'TerminalDockChrome.vue'), 'utf8')
+  assert.match(chrome, /\.terminal-dock\.is-terminal \{[^}]*border-radius: 10px[^}]*overflow: hidden/s)
+  assert.match(chrome, /\.is-terminal \.terminal-dock-bar \{[^}]*border-bottom/s)
+  assert.match(chrome, /\.terminal-dock-mode\.active \{[^}]*box-shadow: inset 0 -2px var\(--cc-primary/s)
+  assert.doesNotMatch(chrome, /--cc-terminal-bg/)
+  // ③ 沙箱 view 的 body 背景跟随主题（xterm 填不满的缝隙不露黑框）
+  const viewRenderer = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'terminal.js'), 'utf8')
+  assert.match(viewRenderer, /document\.body\.style\.background = theme\.background/)
+  // ④ env allowlist 放宽含 profile 依赖的标准变量，密钥仍不进
+  const resolver = fs.readFileSync(path.join(root, 'electron', 'terminal', 'shellResolver.js'), 'utf8')
+  for (const key of ['USERPROFILE', 'HOMEDRIVE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'PSModulePath']) {
+    assert.ok(resolver.includes(`'${key}'`), `WIN_ENV_ALLOWLIST must include ${key}`)
+  }
+})
+
+test('T5c: 模式按钮去项目名 + 进入即聚焦（pendingFocus 一次性兑现）', () => {
+  // ① 终端模式按钮不拼项目名（已在项目 tab 上下文内，重复信息）
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'TerminalDockChrome.vue'), 'utf8')
+  assert.doesNotMatch(chrome, /activeProjectTitle/)
+  const controller = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'useTerminalDockController.js'), 'utf8')
+  assert.doesNotMatch(controller, /activeProjectTitle/)
+  // ② focus/visibility 竞态：focusView 对 not-visible 排队 one-shot
+  // pendingFocus，可见性/边界提交使 view 转可见时兑现（进入即输入，
+  // 不需要手点终端）；coordinator 的可见前拒 focus 语义不变
+  const viewManager = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalViewManager.js'), 'utf8')
+  assert.match(viewManager, /record\.pendingFocus = true/)
+  assert.match(viewManager, /function flushPendingFocus\(record, result\)/)
+  assert.match(viewManager, /if \(!record\.pendingFocus \|\| !result\.applied \|\| !result\.visible\) return/)
+})
+
+test('T5d: tab 视觉分层（药丸+分隔线）+ 按钮加大 + URL Ctrl/Cmd+点击打开外链', () => {
+  // ① 两层导航分层：mode 保留下划线，终端实例 tab 改底色药丸（去双下划线），
+  // 中间细分隔线；动作按钮命中区加大
+  const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'TerminalDockChrome.vue'), 'utf8')
+  assert.match(chrome, /class="terminal-dock-divider"/)
+  assert.match(chrome, /\.terminal-dock-tab\.active \{[^}]*background: var\(--cc-bg-active/s)
+  assert.doesNotMatch(chrome, /\.terminal-dock-tab\.active \{[^}]*box-shadow/s)
+  assert.match(chrome, /\.terminal-dock-action \{[^}]*width: 2[6-9]px/s)
+  // ② web-links：addon 脚本进 CSP 白名单（script-src 'self' 相对路径），
+  // createInstance 加载且点击经 bridge.openInApp 上报（#6：终端 web-link →
+  // app 内浏览器预览模块，不再走系统外链；D1：普通单击即打开——不再要求
+  // Ctrl/Cmd 修饰键，正在选中文本时经 term.hasSelection() 守卫防误开）
+  const indexHtml = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'index.html'), 'utf8')
+  assert.match(indexHtml, /@xterm\/addon-web-links\/lib\/addon-web-links\.js/)
+  const viewRenderer = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'terminal.js'), 'utf8')
+  assert.match(viewRenderer, /new WebLinksAddon\.WebLinksAddon/)
+  // D1：Ctrl/Cmd 门控必须已移除（普通单击即打开）；选中守卫在场
+  assert.doesNotMatch(viewRenderer, /event\.ctrlKey \|\| event\.metaKey/)
+  assert.match(viewRenderer, /term\.hasSelection\(\)/)
+  assert.match(viewRenderer, /bridge\.openInApp\(\{ url: uri \}\)/)
+  assert.match(viewRenderer, /typeof bridge\.openInApp === 'function'/)
+  // ③ 通道 lockstep 三镜像 + preload 桥方法（外链面 T5d 保留，内链面 #6 新增）
+  const ipcChannels = fs.readFileSync(path.join(root, 'packages', 'agent', 'shared', 'ipcChannels.js'), 'utf8')
+  assert.match(ipcChannels, /TERMINAL_OPEN_EXTERNAL: 'terminal-open-external'/)
+  assert.match(ipcChannels, /TERMINAL_OPEN_IN_APP: 'terminal-open-in-app'/)
+  const terminalChannels = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalChannels.js'), 'utf8')
+  assert.match(terminalChannels, /TERMINAL_OPEN_IN_APP: 'terminal-open-in-app'/)
+  const preload = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalPreload.js'), 'utf8')
+  assert.match(preload, /openExternal: payload => ipcRenderer\.send\(CORE_CHANNELS\.TERMINAL_OPEN_EXTERNAL, payload\)/)
+  assert.match(preload, /openInApp: payload => ipcRenderer\.send\(CORE_CHANNELS\.TERMINAL_OPEN_IN_APP, payload\)/)
+  // ④ main 侧校验 + 注入端口（terminalIpc 保持纯逻辑不 require electron）
+  const validation = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalValidation.js'), 'utf8')
+  assert.match(validation, /function sanitizeExternalUrl\(input\)/)
+  const terminalIpc = fs.readFileSync(path.join(root, 'electron', 'terminal', 'terminalIpc.js'), 'utf8')
+  assert.match(terminalIpc, /sanitizeExternalUrl\(payload && payload\.url\)/)
+  // #6：内链面按 webContents sender 反查宿主窗口 windowId，再交给 openInApp 端口
+  assert.match(terminalIpc, /windowIdForSender\(event\.sender\.id\)/)
+  assert.match(terminalIpc, /openInApp\(url\.url, windowId\)/)
+  const main = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8')
+  assert.match(main, /openExternal: url => shell\.openExternal\(url\)/)
+  // #6：openInApp 注入端口——按 windowId 找宿主窗口，发 OPEN_PREVIEW（url+requestId）
+  assert.match(main, /openInApp: \(url, windowId\) => \{/)
+  assert.match(main, /CORE_CHANNELS\.OPEN_PREVIEW, \{/)
+  assert.match(main, /requestId: `terminal-open-preview-/)
+  const mainPreload = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8')
+  assert.match(mainPreload, /onOpenPreview: \(callback\) => \{/)
 })

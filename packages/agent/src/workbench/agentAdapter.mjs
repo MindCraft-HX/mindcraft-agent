@@ -17,6 +17,9 @@ export function createAgentWorkbenchAdapter({
   createProject,
   showAgentPicker,
   getSurfaceState,
+  getInputDock,
+  setInputDockMode,
+  getPickerOpen,
   focus,
   requestClose,
 } = {}) {
@@ -58,6 +61,11 @@ export function createAgentWorkbenchAdapter({
       activeProjectId: String(getActiveProject?.() || ''),
       surfaceState: getSurfaceState?.() || null,
       workspaceContext: getWorkspaceContext(),
+      // 输入 dock 轻量投影（T4）：mode/activeAnchorId 供 host 定位 chrome
+      // 与计算可见性因子；pickerOpen 供 occlusion 因子。不暴露 composer
+      // 内容、草稿或 provider 内部状态。
+      inputDock: typeof getInputDock === 'function' ? getInputDock() || null : null,
+      pickerOpen: typeof getPickerOpen === 'function' ? Boolean(getPickerOpen()) : false,
       tabs,
     }
   }
@@ -98,6 +106,12 @@ export function createAgentWorkbenchAdapter({
     /** 打开现有 Agent picker（组合 strip 的 "+" 按钮；host 不得自建选择器）。 */
     showAgentPicker() {
       if (typeof showAgentPicker === 'function') showAgentPicker()
+    },
+    /** 输入 dock 模式切换（T4：host chrome 的模式标签唯一入口）。 */
+    setInputDockMode(mode) {
+      return typeof setInputDockMode === 'function'
+        ? setInputDockMode(mode)
+        : { ok: false, reason: 'adapter-missing' }
     },
     publish,
     dispose() {

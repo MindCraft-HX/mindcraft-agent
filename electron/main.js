@@ -13,6 +13,8 @@ const {
   webContents,
   systemPreferences,
   Tray,
+  WebContentsView,
+  utilityProcess,
 } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const axios = require("axios");
@@ -77,13 +79,25 @@ const { createCloseHandshake, shouldProceedWithQuit } = require('./workbench/clo
 const { createDocumentRepository } = require('./documents/documentRepository')
 const { registerDocumentIpc } = require('./documents/documentIpc')
 const { createDocumentWatchManager } = require('./documents/documentWatchManager')
-const { initWorkspaceAccess, registerOpenedWorkspace, isWorkspaceAuthorizedCwd } = require('./workbench/workspaceAccess')
+const { initWorkspaceAccess, registerOpenedWorkspace, isWorkspaceAuthorizedCwd, getWorkspaceRegistry } = require('./workbench/workspaceAccess')
+const { createSurfaceCoordinator } = require('./surfaces/nativeSurfaceCoordinator')
+const { createTerminalBroker } = require('./terminal/terminalBroker')
+const { createTerminalViewManager } = require('./terminal/terminalViewManager')
+const { createTerminalHostSupervisor } = require('./terminal/terminalHostSupervisor')
+const { registerTerminalIpc } = require('./terminal/terminalIpc')
+const { createPreviewViewManager } = require('./browser-preview/previewViewManager')
+const { registerPreviewIpc } = require('./browser-preview/previewIpc')
 
 const windowRoles = createWindowRoleRegistry()
 // authorized workspace registry（B8/C4）：项目打开才登记，workspace 级通道
 // 按注册表鉴权。必须在 registerAgentIPCs 之前初始化（回调注入闭包引用）。
 initWorkspaceAccess()
 let nextWorkbenchWindowInstance = 0
+// 预览视图的 webContents 集合（B6 review A1）：全局"外链默认系统浏览器打开"
+// 处理器（web-contents-created）必须跳过预览视图——预览视图自带导航鉴权
+// （previewViewManager 的 will-navigate/will-redirect），全局处理器会拦截
+// 其页内导航并重复外链。createView 创建预览视图时登记，处理器回调时查表。
+const previewWebContents = new Set()
 
 let initUrl = path.join(__dirname, "../dist/index.html")
 // 开发模式：优先使用 Vite dev server（HMR 支持）
@@ -112,6 +126,13 @@ let quitPersistenceFinished = false
 let closeHandshake = null
 let closeHandshakeApproved = false
 let documentWatchManager = null
+// Phase 4 终端三层（设计 6.x）：whenReady 内装配
+let terminalSupervisor = null
+let terminalBroker = null
+let terminalViewManager = null
+// Phase 2A 线A：浏览器预览模块（B2：main view 层）
+let previewViewManager = null
+let terminalOpenPreviewSeq = 0
 
 function queueAssociatedMarkdown(commandLine) {
   const filePath = findAssociatedMarkdownPath(commandLine, { existsSync: fs.existsSync })
@@ -157,6 +178,15 @@ app.on('before-quit', (event) => {
   isAppQuitting = true
   flushSettings()
   try { documentWatchManager?.dispose() } catch (_) {}
+  // 终端宿主优雅退出（设计 6.2）：先发 shutdown 等 ack（短超时强杀），
+  // 不阻塞 persistDb 的退出挂起流程。
+  try {
+    if (terminalSupervisor && terminalSupervisor.isAlive()) {
+      const terminalShutdown = terminalSupervisor.shutdown({ graceMs: 1500 })
+      terminalBroker?.shutdownHost()
+      terminalShutdown.catch(() => {})
+    }
+  } catch (_) {}
   if (quitPersistenceFinished) return
   event.preventDefault()
   if (quitPersistenceStarted) return
@@ -275,9 +305,12 @@ function createWindow() {
   win.webContents.on('render-process-gone', (_e, details) => {
     console.error('[main] renderer gone:', JSON.stringify(details));
   });
-  // 关闭窗口时清理拖拽计时器
+  // 关闭窗口时清理拖拽计时器 + 所属终端视图（PTY 随 owner 窗口回收，设计 6.2）
+  const mainWindowTerminalId = `win-${win.webContents.id}`
   win.on('closed', () => {
     clearDragState()
+    try { terminalViewManager?.destroyWindow(mainWindowTerminalId) } catch (_) {}
+    try { previewViewManager?.destroyWindow(mainWindowTerminalId) } catch (_) {}
   })
 
   // 关闭窗口：开发模式退出（先经 CloseCoordinator dirty 守卫），生产模式隐藏到托盘
@@ -421,6 +454,122 @@ app.whenReady().then(async () => {
     createWindowInstanceId: () => `workbench-${Date.now()}-${++nextWorkbenchWindowInstance}`,
   })
 
+  // ── Phase 4 终端（设计 6.x）：view（沙箱 WebContentsView）↔ broker（main）
+  // ↔ host（utilityProcess，node-pty 唯一宿主）。数据面字节不经过主 renderer。
+  const pushTerminalToRenderer = (windowId, payload) => {
+    const target = BrowserWindow.getAllWindows().find(w =>
+      !w.isDestroyed() && w.webContents && !w.webContents.isDestroyed() && `win-${w.webContents.id}` === windowId)
+    if (target) target.webContents.send(payload.channel, payload)
+  }
+  const terminalLogger = scope => entry =>
+    console.warn(`[terminal-${scope}]`, JSON.stringify(entry).slice(0, 300))
+  const surfaceCoordinator = createSurfaceCoordinator()
+  terminalSupervisor = createTerminalHostSupervisor({
+    forkProcess: (modulePath, args, options) => utilityProcess.fork(modulePath, args, options),
+    entryPath: path.join(__dirname, 'terminal', 'terminalHostEntry.cjs'),
+    onEvent: message => terminalBroker.handleHostEvent(message),
+    onCrash: () => terminalBroker.hostCrashed(),
+    logger: terminalLogger('host'),
+  })
+  terminalBroker = createTerminalBroker({
+    sendToHost: command => {
+      if (process.env.MINDCRAFT_TERMINAL_DEBUG) console.log('[terminal-debug] cmd->host:', command.type, command.terminalId || '')
+      terminalSupervisor.send(command)
+    },
+    pushToView: (viewId, payload) => {
+      if (process.env.MINDCRAFT_TERMINAL_DEBUG) console.log('[terminal-debug] push->view:', payload.channel, payload.terminalId || '', payload.seq || '')
+      return terminalViewManager && terminalViewManager.sendToView(viewId, payload)
+    },
+    pushToRenderer: pushTerminalToRenderer,
+    resolveWorkspace: key => {
+      const registry = getWorkspaceRegistry()
+      return registry ? registry.resolveWorkspace(key) : null
+    },
+    logger: terminalLogger('broker'),
+  })
+  terminalViewManager = createTerminalViewManager({
+    createView: options => {
+      const view = new WebContentsView(options)
+      // 诊断：终端视图的 console / 加载失败直通主进程日志（不含数据面字节）
+      view.webContents.on('console-message', (...args) => {
+        const ev = args[0]
+        const message = ev && typeof ev === 'object' && 'message' in ev ? ev.message : args[1]
+        console.log('[terminal-view]', String(message).slice(0, 300))
+      })
+      view.webContents.on('did-fail-load', (_e, code, desc, url) => {
+        console.warn('[terminal-view] did-fail-load:', code, desc, String(url).slice(0, 200))
+      })
+      return view
+    },
+    coordinator: surfaceCoordinator,
+    broker: terminalBroker,
+    preloadPath: path.join(__dirname, 'terminal', 'terminalPreload.js'),
+    rendererPath: path.join(__dirname, 'terminal-renderer', 'index.html'),
+    pushToRenderer: pushTerminalToRenderer,
+    logger: terminalLogger('view'),
+  })
+  registerTerminalIpc({
+    ipcMain,
+    broker: terminalBroker,
+    viewManager: terminalViewManager,
+    roles: windowRoles,
+    controlRoles: Object.values(WINDOW_ROLES),
+    resolveWindow: sender => BrowserWindow.fromWebContents(sender),
+    // T5d：终端 web-link 外链（shell.openExternal 在此注入，terminalIpc 保持纯逻辑）
+    openExternal: url => shell.openExternal(url),
+    // 验收反馈（2026-08-02）：终端 web-link → app 内浏览器预览模块。
+    // openInApp(url, windowId) 向终端所属 windowId 的 workbench renderer 发
+    // OPEN_PREVIEW；windowId 由 terminalViewManager.windowIdForSender 反查
+    //（数据面 sender 是终端视图 webContents）。URL 已在 terminalIpc 过
+    // sanitizeExternalUrl（http/https），renderer 侧再经 normalizePreviewUrl
+    // 归一，双保险。
+    openInApp: (url, windowId) => {
+      const target = BrowserWindow.getAllWindows().find(w =>
+        !w.isDestroyed() && w.webContents && !w.webContents.isDestroyed() && `win-${w.webContents.id}` === windowId)
+      if (!target) return
+      if (target.isMinimized()) target.restore()
+      target.show()
+      target.focus()
+      target.webContents.send(CORE_CHANNELS.OPEN_PREVIEW, {
+        url,
+        requestId: `terminal-open-preview-${Date.now()}-${++terminalOpenPreviewSeq}`,
+      })
+    },
+    logger: terminalLogger('ipc'),
+  })
+
+  // ── Phase 2A 线A 浏览器预览（计划 5.x）：每个 tab 一个沙箱 WebContentsView，
+  // 复用同一 surfaceCoordinator；页面状态经 webContents 事件在 main 采集后
+  // 单播 renderer；shell.openExternal 注入为 port（previewViewManager 纯逻辑）。
+  // 诊断日志默认 no-op（CLAUDE.md 无默认 dev 噪音），MINDCRAFT_PREVIEW_DEBUG 开启
+  const previewLogger = scope => entry => {
+    if (!process.env.MINDCRAFT_PREVIEW_DEBUG) return
+    console.warn(`[preview-${scope}]`, JSON.stringify(entry).slice(0, 300))
+  }
+  previewViewManager = createPreviewViewManager({
+    createView: options => {
+      const view = new WebContentsView(options)
+      previewWebContents.add(view.webContents)
+      // 诊断：加载失败直通主进程日志（红线③：URL/标题不落日志——只记错误码与描述）
+      view.webContents.on('did-fail-load', (_e, code, desc) => {
+        console.warn('[preview-view] did-fail-load:', code, desc)
+      })
+      return view
+    },
+    coordinator: surfaceCoordinator,
+    openExternal: url => shell.openExternal(url),
+    pushToRenderer: pushTerminalToRenderer,
+    logger: previewLogger('view'),
+  })
+  registerPreviewIpc({
+    ipcMain,
+    viewManager: previewViewManager,
+    roles: windowRoles,
+    controlRoles: Object.values(WINDOW_ROLES),
+    resolveWindow: sender => BrowserWindow.fromWebContents(sender),
+    logger: previewLogger('ipc'),
+  })
+
   if (!process.env.MINDCRAFT_E2E_NO_TRAY) tray = createTray(win, __dirname)
   createStore()
   setupIpcHandlers(NODE_ENV, NODE_PLATFORM);
@@ -429,7 +578,7 @@ app.whenReady().then(async () => {
 
   // T196 E2E smoke hook — no-op unless MINDCRAFT_E2E_TEST env is set
   const { installE2EHook } = require('./e2eSmokeHook');
-  installE2EHook(win);
+  installE2EHook(win, { terminalBroker, previewViewManager });
 
   // 插件系统：IPC handlers + 注册表立即加载（轻量），目录扫描延迟执行
   loadRegistry()
@@ -453,11 +602,25 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle(CORE_CHANNELS.OPEN_CLAUDE_WIN, () => {
     const agentWindow = openClaudeWin({ initUrl, env: NODE_ENV })
-    if (agentWindow) windowRoles.registerWindow(agentWindow, WINDOW_ROLES.STANDALONE_AGENT)
+    if (agentWindow) {
+      windowRoles.registerWindow(agentWindow, WINDOW_ROLES.STANDALONE_AGENT)
+      const standaloneWindowId = `win-${agentWindow.webContents.id}`
+      agentWindow.on('closed', () => {
+        try { terminalViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
+        try { previewViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
+      })
+    }
   });
   ipcMain.handle(CORE_CHANNELS.OPEN_CODEX_WIN, () => {
     const agentWindow = openCodexWin({ initUrl, env: NODE_ENV })
-    if (agentWindow) windowRoles.registerWindow(agentWindow, WINDOW_ROLES.STANDALONE_AGENT)
+    if (agentWindow) {
+      windowRoles.registerWindow(agentWindow, WINDOW_ROLES.STANDALONE_AGENT)
+      const standaloneWindowId = `win-${agentWindow.webContents.id}`
+      agentWindow.on('closed', () => {
+        try { terminalViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
+        try { previewViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
+      })
+    }
   });
 
   // 通用目录选择（claude 和 codex 共用）
@@ -509,6 +672,8 @@ app.on("window-all-closed", function () {
 // 外部链接默认游览器打开
 app.on("web-contents-created", (event, contents) => {
   contents.on("new-window", (event, url) => {
+    // 预览视图自带导航鉴权（previewViewManager），跳过全局外链处理
+    if (previewWebContents.has(contents)) return
     const ownerWindow = contents.getOwnerBrowserWindow();
     if (ownerWindow && ownerWindow.getTitle() === "MindCraft-Agent") {
       // 如果是 createWindow 创建的窗口，打开外部浏览器
@@ -517,6 +682,8 @@ app.on("web-contents-created", (event, contents) => {
     }
   });
   contents.on("will-navigate", (event, url) => {
+    // 预览视图自带导航鉴权（previewViewManager），跳过全局外链处理
+    if (previewWebContents.has(contents)) return
     const ownerWindow = contents.getOwnerBrowserWindow();
     if (ownerWindow && ownerWindow.getTitle() === "MindCraft-Agent") {
       // 如果是 createWindow 创建的窗口，打开外部浏览器

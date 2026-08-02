@@ -68,9 +68,22 @@ function isTrustedPrimaryPathOpen(event) {
     && !event.altKey
 }
 
+/**
+ * 消息链接 → 浏览器预览 URL（B4/P8）：
+ * 只认 `a.md-link` 且 href 为 http(s) 的链接，排除 `data-path-candidate`
+ * 文件链接（那些走 openPathCandidateFromElement）。纯函数，stub anchor 可在
+ * node 测试。返回归一化前的 href 字符串；不匹配返回 ''。
+ */
+function getHttpMessageLinkHref(anchor) {
+  if (!anchor || typeof anchor.getAttribute !== 'function') return ''
+  if (typeof anchor.hasAttribute === 'function' && anchor.hasAttribute('data-path-candidate')) return ''
+  const href = String(anchor.getAttribute('href') || '').trim()
+  return /^https?:\/\//i.test(href) ? href : ''
+}
+
 function openExternalLinkFromElement(target) {
-  const href = String(target?.getAttribute?.('href') || '').trim()
-  if (!/^https?:\/\//i.test(href)) return false
+  const href = getHttpMessageLinkHref(target)
+  if (!href) return false
   window.electronAPI?.openExternalWindow?.(href)
   return true
 }
@@ -94,6 +107,115 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
     if (!openExternalLinkFromElement(target)) return
     event.preventDefault()
   })
+}
+
+// ── 消息链接 hover 菜单（B4/P8：消息内 URL 可"在浏览器中打开"）──
+// 菜单注入 document.body 浮层，只对 a.md-link[href] 且 http(s) 的链接出现；
+// 点击"在浏览器中打开"派发 mindcraft-open-preview CustomEvent，Main.vue
+// 监听后转 open-preview intent（P8 桥）。红线：packages/agent 不 import
+// src/workbench，agent → 主 renderer 一律走 window 事件桥（mindcraft-toast
+// 同模式）。菜单可见性由 window.__mindcraftPreviewLinkEnabled 门控
+// （Main.vue 在 workbenchUiEnabled 时置 true；独立 claude/codex 窗口无
+// 浏览器模块，不显示死按钮）。
+let previewLinkMenuEl = null
+let previewLinkAnchorEl = null
+let previewLinkHideTimer = null
+const PREVIEW_LINK_HIDE_DELAY_MS = 180
+
+function ensurePreviewLinkMenu() {
+  if (previewLinkMenuEl) return previewLinkMenuEl
+  const el = document.createElement('div')
+  el.className = 'mc-link-menu'
+  el.setAttribute('role', 'menu')
+  const item = document.createElement('button')
+  item.type = 'button'
+  item.className = 'mc-link-menu-item'
+  item.textContent = '在浏览器中打开'
+  item.addEventListener('click', (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const url = previewLinkAnchorEl ? getHttpMessageLinkHref(previewLinkAnchorEl) : ''
+    hidePreviewLinkMenu()
+    if (url) {
+      window.dispatchEvent(new CustomEvent('mindcraft-open-preview', { detail: { url } }))
+    }
+  })
+  el.appendChild(item)
+  // 光标从链接移到菜单上时不触发隐藏
+  el.addEventListener('mouseover', () => { clearTimeout(previewLinkHideTimer) })
+  document.body.appendChild(el)
+  previewLinkMenuEl = el
+  return el
+}
+
+function positionPreviewLinkMenu(anchor) {
+  const el = ensurePreviewLinkMenu()
+  const rect = anchor.getBoundingClientRect()
+  if (!rect || (rect.width === 0 && rect.height === 0)) {
+    hidePreviewLinkMenu()
+    return
+  }
+  el.style.display = 'block'
+  // offsetHeight 在 display:block 之后可读（一次性 layout）
+  const menuHeight = el.offsetHeight || 30
+  const menuWidth = el.offsetWidth || 120
+  const top = Math.max(6, Math.min(rect.bottom + 6, window.innerHeight - menuHeight - 6))
+  const left = Math.max(6, Math.min(rect.left, window.innerWidth - menuWidth - 6))
+  el.style.top = `${Math.round(top)}px`
+  el.style.left = `${Math.round(left)}px`
+  el.classList.add('is-visible')
+}
+
+function showPreviewLinkMenu(anchor) {
+  clearTimeout(previewLinkHideTimer)
+  previewLinkAnchorEl = anchor
+  positionPreviewLinkMenu(anchor)
+}
+
+function scheduleHidePreviewLinkMenu() {
+  clearTimeout(previewLinkHideTimer)
+  previewLinkHideTimer = setTimeout(hidePreviewLinkMenu, PREVIEW_LINK_HIDE_DELAY_MS)
+}
+
+function hidePreviewLinkMenu() {
+  clearTimeout(previewLinkHideTimer)
+  previewLinkAnchorEl = null
+  if (previewLinkMenuEl) {
+    previewLinkMenuEl.classList.remove('is-visible')
+    previewLinkMenuEl.style.display = 'none'
+  }
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__mindcraftPreviewLinkBound) {
+  window.__mindcraftPreviewLinkBound = true
+  const isPreviewLinkEnabled = () => window.__mindcraftPreviewLinkEnabled === true
+  // mouseover 捕获：命中 http(s) 消息链接 → 显示菜单（靠近链接下方，视口 clamp）
+  document.addEventListener('mouseover', (event) => {
+    if (!isPreviewLinkEnabled()) return
+    const anchor = event.target?.closest?.('a.md-link[href]')
+    if (!anchor || !getHttpMessageLinkHref(anchor)) return
+    showPreviewLinkMenu(anchor)
+  }, true)
+  // mouseout 捕获：离开链接 → 延时隐藏（移到菜单上会被菜单 mouseover 取消）
+  document.addEventListener('mouseout', (event) => {
+    const menu = previewLinkMenuEl
+    const to = event.relatedTarget
+    if (to && menu && (to === menu || menu.contains(to))) return
+    const anchor = event.target?.closest?.('a.md-link[href]')
+    if (anchor && getHttpMessageLinkHref(anchor)) scheduleHidePreviewLinkMenu()
+  }, true)
+  // 任意滚动/滚动容器滚动：菜单是 fixed 定位，链接已位移 → 立即隐藏
+  document.addEventListener('scroll', hidePreviewLinkMenu, true)
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') hidePreviewLinkMenu()
+  }, true)
+  // 点击菜单外任意处隐藏（点击菜单项按钮时 target 在菜单内 → 保留）
+  document.addEventListener('mousedown', (event) => {
+    if (!previewLinkMenuEl) return
+    const target = event.target
+    if (target && (target === previewLinkMenuEl || previewLinkMenuEl.contains(target))) return
+    hidePreviewLinkMenu()
+  }, true)
 }
 
 function escapeHtml(str) {
@@ -749,6 +871,7 @@ export function renderContent(text, label) {
 export { escapeHtml }
 export {
   getDocumentOpenErrorMessage,
+  getHttpMessageLinkHref,
   openPathCandidateFromElement,
   isTrustedPrimaryPathOpen,
   isAbsoluteFilePath,

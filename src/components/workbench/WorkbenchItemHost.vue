@@ -33,6 +33,7 @@ import { computed, provide, toRef } from 'vue'
 import AgentSurface from './AgentSurface.vue'
 import ChatSurface from './ChatSurface.vue'
 import DocumentHomeSurface from './DocumentHomeSurface.vue'
+import BrowserPreviewChrome from '@/workbench/preview/BrowserPreviewChrome.vue'
 import WorkbenchItemPlaceholder from './WorkbenchItemPlaceholder.vue'
 import { typeForItem } from '@/workbench/workbenchRegistry.mjs'
 import { SURFACE_STATE_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
@@ -53,6 +54,7 @@ const CONTENT_COMPONENTS = {
   agent: AgentSurface,
   chat: ChatSurface,
   'document-home': DocumentHomeSurface,
+  'web-preview': BrowserPreviewChrome,
 }
 const contentComponent = computed(() => CONTENT_COMPONENTS[itemType.value] || WorkbenchItemPlaceholder)
 

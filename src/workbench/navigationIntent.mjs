@@ -1,4 +1,6 @@
-const INTENT_TYPES = new Set(['focus-agent', 'open-document', 'focus-chat'])
+import { normalizePreviewUrl } from './previewUrlPolicy.mjs'
+
+const INTENT_TYPES = new Set(['focus-agent', 'open-document', 'focus-chat', 'open-preview'])
 const TARGETS = new Set(['active', 'beside'])
 
 /** Workbench 正式 UI 的宿主路由（单一工作区，边界6b）：文档/对话是工作区
@@ -24,6 +26,15 @@ export function normalizeWorkbenchIntent(raw) {
     const resourceId = boundedString(raw.resourceId)
     if (!resourceId) return null
     intent.resourceId = resourceId
+  }
+  if (raw.type === 'open-preview') {
+    // P1 侧栏"浏览器"入口以空白起始页打开（P4）——url 可选；仅当显式传入
+    // 时才要求合法 http(s)（P2/P5：file:// 等非法 scheme 归一化返回 '' → 拒绝）。
+    if (raw.url !== undefined && raw.url !== null) {
+      const url = normalizePreviewUrl(raw.url)
+      if (!url) return null
+      intent.url = url
+    }
   }
   if (boundedString(raw.workspaceKey)) intent.workspaceKey = raw.workspaceKey
   if (raw.agentTarget && typeof raw.agentTarget === 'object' && !Array.isArray(raw.agentTarget)) {
@@ -117,6 +128,11 @@ export function resolveIntentRoute(intent, { workspace = false } = {}) {
     if (intent.agentTarget?.sessionId) query.sessionId = intent.agentTarget.sessionId
     return Object.keys(query).length ? { path: '/main/codeHub', query } : { path: '/main/codeHub' }
   }
+  if (intent.type === 'open-preview') {
+    // 浏览器预览模块只存在于 Workbench（模块级 tab）；workspace 模式
+    // 恒映射工作区，模块聚焦由 workbench adapter 经 store.open 完成。
+    return { path: WORKBENCH_WORKSPACE_PATH }
+  }
   return null
 }
 
@@ -173,5 +189,30 @@ export function documentPayloadToIntent(payload = {}) {
     target: 'beside',
     source: boundedString(payload.source, 128) || 'document-open',
     resourceId,
+  })
+}
+
+let previewLinkSeq = 0
+
+/**
+ * 打开浏览器预览的负载 → 合法 open-preview intent（P8/B4 消息链接 + 验收
+ * 反馈 #6：终端 web-link 经 main→renderer OPEN_PREVIEW 共用此工厂）。
+ * URL 政策与 open-preview 共用 normalizePreviewUrl（P5 拒绝 file:// 等非法
+ * scheme）；target 恒 beside（分屏打开，不顶掉 agent 对话）；source 由调用
+ * 方经 __source 标注（缺省 agent-message-link）；requestId 可由调用方显式
+ * 传入（__previewRequestId），缺省时按 时间戳+实例序号 自生成。
+ */
+export function previewLinkEventToIntent(payload = {}) {
+  const url = typeof payload?.url === 'string' ? payload.url.trim() : ''
+  if (!url) return null
+  const explicitRequestId = boundedString(payload.__previewRequestId, 128)
+  const requestId = explicitRequestId || `preview-link-${Date.now()}-${++previewLinkSeq}`
+  const source = boundedString(payload.__source, 128) || 'agent-message-link'
+  return normalizeWorkbenchIntent({
+    requestId,
+    type: 'open-preview',
+    target: 'beside',
+    source,
+    url,
   })
 }

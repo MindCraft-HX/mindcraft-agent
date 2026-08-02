@@ -3,7 +3,7 @@
   "productName": "MindCraft-Agent",
   "copyright": "Copyright © 2025 GENITOP",
   "releaseInfo": {
-    "releaseNotesFile": "release/release-1.4.0.md"
+    "releaseNotesFile": "release/release-1.4.1.md"
   },
   "extraMetadata": {
     "mode": "production",
@@ -58,7 +58,13 @@
     "dist/**/*",
     "electron/**/*",
     "packages/agent/**/*",
+    "!**/*.pdb",
+    "!node_modules/node-pty/prebuilds/win32-*/**",
     "!node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**"
+  ],
+  "asarUnpack": [
+    "node_modules/node-pty/build/**/*",
+    "node_modules/node-pty/prebuilds/**/*"
   ],
   "directories": {
     "output": "dist_electron"

@@ -69,6 +69,21 @@
               <span v-show="!sidebarCollapsed" class="sidebar-label">{{ $t('nav.chat') }}</span>
             </div>
 
+            <div
+              class="sidebar-item"
+              @click="openBrowser"
+              :title="$t('nav.browser')"
+            >
+              <div class="sidebar-icon-wrapper">
+                <svg class="nav-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="10" cy="10" r="7"/>
+                  <path d="M3 10h14"/>
+                  <path d="M10 3c1.6 1.6 2.5 4.4 2.5 7s-.9 5.4-2.5 7c-1.6-1.6-2.5-4.4-2.5-7s.9-5.4 2.5-7z"/>
+                </svg>
+              </div>
+              <span v-show="!sidebarCollapsed" class="sidebar-label">{{ $t('nav.browser') }}</span>
+            </div>
+
             <!-- 分隔线（有已安装插件时显示） -->
             <div v-if="enabledPlugins.length > 0" class="sidebar-separator"></div>
 
@@ -94,8 +109,10 @@
               <span v-show="!sidebarCollapsed" class="sidebar-label">{{ plugin.name }}</span>
             </div>
 
-            <!-- "+" 按钮：进入插件市场 -->
+            <!-- "+" 按钮：进入插件市场。P9 定稿：侧栏"插件"入口隐藏（当前用不到）——
+                 v-if 门控保留恢复路径（改回 true 即显示）；已安装插件项仍正常展示 -->
             <div
+              v-if="showPluginMarketEntry"
               class="sidebar-item sidebar-item--add"
               :class="{ active: activeIndex === '/main/pluginMarket' }"
               @click="$router.push('/main/pluginMarket')"
@@ -216,7 +233,7 @@ import { SharedSettings, useClaudeThemeStore } from '@mindcraft/agent';
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue';
 import { storeToRefs } from 'pinia';
 import { usePluginStore } from '@/stores/pluginStore';
-import { createIntentDispatcher, createIntentQueue, documentPayloadToIntent, WORKBENCH_WORKSPACE_PATH } from '@/workbench/navigationIntent.mjs';
+import { createIntentDispatcher, createIntentQueue, documentPayloadToIntent, previewLinkEventToIntent, WORKBENCH_WORKSPACE_PATH } from '@/workbench/navigationIntent.mjs';
 import { getNavigationCoordinator } from '@/workbench/navigationCoordinatorInstance.mjs';
 import { getAppCloseCoordinator } from '@/lifecycle/appCloseCoordinator.mjs';
 import WorkbenchShell from '@/components/workbench/WorkbenchShell.vue';
@@ -269,6 +286,12 @@ const onWorkbenchRoute = computed(() => route.path === WORKBENCH_WORKSPACE_PATH)
 // 归类，projection 不再触发 open/focus；requestId 幂等 + 重复导航短路。
 const navigationCoordinator = getNavigationCoordinator();
 
+// P8/B4：消息内 URL"在浏览器中打开"hover 菜单门控——仅 Workbench 正式 UI 下
+// 有浏览器模块；独立 claude/codex 窗口与旧 UI（flag=0）不显示消息链接菜单。
+if (workbenchUiEnabled) {
+  window.__mindcraftPreviewLinkEnabled = true
+}
+
 // 侧栏入口统一走 typed navigation intent（设计 4.4）。
 // /main/home、/main/pluginMarket 与插件路由不是 workbench 业务面，保持直接路由。
 const dispatchNavIntent = createIntentDispatcher({
@@ -281,6 +304,13 @@ const openAgentHub = () => dispatchNavIntent({ type: 'focus-agent' })
 // 在右栏分屏打开（布局尚无该模块时自动创建 secondary），agent 对话恒在
 // 左栏不被顶掉；模块已在布局时 openItem 只做 reveal/激活（VSCode 语义）。
 const openChatHome = () => dispatchNavIntent({ type: 'focus-chat', target: 'beside' })
+// P1：侧栏"浏览器"入口 → 浏览器预览模块。无 URL（P4 空白起始页）——
+// open-preview intent 的 url 可选，模块以空白态打开；target:'beside' 与
+// 对话/文档模块同一语义（分屏打开，agent 对话不被顶掉）。
+const openBrowser = () => dispatchNavIntent({ type: 'open-preview', target: 'beside' })
+
+// P9：侧栏"插件"市场入口隐藏（当前用不到）；恢复时改回 true
+const showPluginMarketEntry = false
 
 const activeIndex = computed(() => {
   return route.meta.parent || "/main/codeHub"
@@ -309,8 +339,23 @@ function openPlugin(pluginId) {
 // 主进程 push 属 external-route origin；协调器再做一次 requestId 幂等。
 const pushedIntentQueue = createIntentQueue({ limit: 20 })
 let disposeOpenMdViewer = null
+let disposeOpenPreview = null
 let legacyOpenSeq = 0
+let previewLinkSeq = 0
+// P8/B4：agent 消息链接 hover 菜单"在浏览器中打开" → open-preview intent。
+// render.js 派发 window 事件（packages/agent 不 import src/workbench，走事件
+// 桥）；此处归一到 typed intent 并经导航协调器 dispatch（origin=external-route，
+// 与主进程 push 的文档打开同一 origin 语义）。
+const onOpenPreviewFromLink = (event) => {
+  const intent = previewLinkEventToIntent({
+    url: event?.detail?.url,
+    __previewRequestId: `preview-link-${Date.now()}-${++previewLinkSeq}`,
+  })
+  if (!intent) return
+  void navigationCoordinator.dispatch(intent, { origin: 'external-route' })
+}
 onMounted(async () => {
+  window.addEventListener('mindcraft-open-preview', onOpenPreviewFromLink)
   disposeOpenMdViewer = window.electronAPI?.onOpenMdViewer?.((payload) => {
     const intent = documentPayloadToIntent(payload)
     if (intent) {
@@ -330,12 +375,28 @@ onMounted(async () => {
       source: 'legacy-open-md-viewer',
     }, { origin: 'external-route' })
   })
+  // 验收反馈（2026-08-02）：main -> renderer 打开浏览器预览模块（终端 web-link
+  // Ctrl/Cmd+点击等 main 侧来源）。载荷 { url, requestId }；与消息链接共用
+  // previewLinkEventToIntent 工厂（URL 政策一致），source 标注 terminal-link。
+  disposeOpenPreview = window.electronAPI?.onOpenPreview?.((payload) => {
+    const intent = previewLinkEventToIntent({
+      url: payload?.url,
+      __previewRequestId: typeof payload?.requestId === 'string' && payload.requestId
+        ? payload.requestId
+        : `preview-open-${Date.now()}-${++previewLinkSeq}`,
+      __source: 'terminal-link',
+    })
+    if (!intent) return
+    void navigationCoordinator.dispatch(intent, { origin: 'external-route' })
+  })
   // 插件系统：加载已安装列表 + 监听主进程变更
   await pluginStore.loadInstalledPlugins()
   pluginStore.listenForRegistryChanges()
 })
 onUnmounted(() => {
+  window.removeEventListener('mindcraft-open-preview', onOpenPreviewFromLink)
   if (typeof disposeOpenMdViewer === 'function') disposeOpenMdViewer()
+  if (typeof disposeOpenPreview === 'function') disposeOpenPreview()
   pluginStore.cleanup()
 })
 

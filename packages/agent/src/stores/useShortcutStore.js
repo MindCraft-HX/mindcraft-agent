@@ -309,8 +309,10 @@ export const useShortcutStore = defineStore('shortcut', () => {
     event.stopPropagation()
 
     // fire-and-forget: 不 await handler 返回值，避免阻塞事件处理
+    // handler 接收原始 event（T5 起）——toggle 类快捷键需要 event.repeat
+    // 守卫（长按不应反复翻转），既有无参 handler 不受影响
     try {
-      const result = bestEntry.handler()
+      const result = bestEntry.handler(event)
       if (result && typeof result.catch === 'function') {
         result.catch(() => {})
       }

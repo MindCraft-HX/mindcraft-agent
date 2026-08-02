@@ -231,6 +231,42 @@ test('mutation during an in-flight save triggers a follow-up flush', async () =>
   assert.equal(store.getSnapshot().dirty, false)
 })
 
+test('setInputDockExpandedSize persists the dock height pref through the typed op (T5e W2)', async () => {
+  const clock = createManualScheduler()
+  const persistence = createPersistence()
+  const store = createWorkbenchStore({ persistence, scheduler: clock.scheduler })
+  await store.boot()
+  assert.equal(store.getSnapshot().layout.inputDock.expandedSizePx, 420)
+
+  const snap = store.setInputDockExpandedSize(700)
+  assert.equal(snap.layout.inputDock.expandedSizePx, 700)
+  assert.equal(store.getSnapshot().dirty, true)
+  assert.equal(clock.size, 1)
+
+  clock.runAll()
+  await Promise.resolve()
+  assert.equal(persistence.calls.save.length, 1)
+  assert.equal(persistence.calls.save[0].layout.inputDock.expandedSizePx, 700)
+  assert.equal(store.getSnapshot().dirty, false)
+})
+
+test('setInputDockExpandedSize clamps out-of-range and no-ops on the same value', async () => {
+  const clock = createManualScheduler()
+  const persistence = createPersistence()
+  const store = createWorkbenchStore({ persistence, scheduler: clock.scheduler })
+  await store.boot()
+
+  assert.equal(store.setInputDockExpandedSize(9999).layout.inputDock.expandedSizePx, 900)
+  assert.equal(store.setInputDockExpandedSize(10).layout.inputDock.expandedSizePx, 240)
+  assert.equal(store.setInputDockExpandedSize('700').layout.inputDock.expandedSizePx, 700)
+  assert.equal(store.setInputDockExpandedSize(NaN).layout.inputDock.expandedSizePx, 700) // 非法值保持当前值
+
+  // 同值不再调度写盘（clamped === current → no-op）
+  const pending = clock.size
+  store.setInputDockExpandedSize(900)
+  assert.equal(clock.size, pending)
+})
+
 test('dispose stops notifications and boot is idempotent', async () => {
   const persistence = createPersistence()
   const store = createWorkbenchStore({ persistence })

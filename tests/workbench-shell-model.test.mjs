@@ -16,7 +16,9 @@ import {
   titleForItem,
   cycleWorkbenchItemCommand,
   toggleDocumentHomePagedCommand,
+  toggleItemPagedCommand,
 } from '../src/workbench/workbenchShellModel.mjs'
+import { WEB_PREVIEW_ITEM_ID } from '../src/workbench/workbenchRegistry.mjs'
 
 test('titleForItem prefers the adapter title and stays empty otherwise (i18n by the Vue layer)', () => {
   assert.equal(titleForItem('chat:simple', { title: '未保存的会话' }), '未保存的会话')
@@ -75,6 +77,16 @@ test('projectGroupTabs projects a type icon for item tabs (F3)', () => {
   assert.equal(iconByItemId.get('document:home'), 'docs')
   // agent cluster tab 不带 item 图标（走 iconClass 投影）
   assert.equal(tabs.find(tab => tab.kind === 'agent-placeholder').icon, undefined)
+})
+
+test('iconForItem maps web-preview to the browser icon (B6 G5/C3)', async () => {
+  const { iconForItem } = await import('../src/workbench/workbenchShellModel.mjs')
+  assert.equal(iconForItem('web:preview'), 'browser')
+  assert.equal(iconForItem('chat:simple'), 'chat')
+  assert.equal(iconForItem('document:home'), 'docs')
+  // agent slot 走 cluster 投影，无 item 图标
+  assert.equal(iconForItem('agent:codehub'), '')
+  assert.equal(iconForItem('unknown:id'), '')
 })
 
 test('agent slot expands into a continuous project tab cluster', () => {
@@ -671,6 +683,49 @@ test('toggleDocumentHomePagedCommand: 20 上限时 reveal 被阻断并明确提�
   } finally {
     setWorkbenchNotifier(null)
   }
+})
+
+test('toggleItemPagedCommand: 浏览器模块复用同一状态机（验收 Q1：primary↔secondary / reveal / 未知拒绝）', () => {
+  const calls = []
+  const store = {
+    move(itemId, targetGroupId) { calls.push(['move', itemId, targetGroupId]) },
+    open(itemId, item, opts) { calls.push(['open', itemId, opts]) },
+  }
+  const preview = WEB_PREVIEW_ITEM_ID
+  const previewItem = { type: 'web-preview', singleton: true }
+
+  // 浏览器不在布局 → revealed：beside 打开（与文档同一 reveal 分支收口）
+  let layout = createDefaultLayout()
+  assert.deepEqual(toggleItemPagedCommand({ itemId: preview, store, layout }), { status: 'revealed' })
+  assert.deepEqual(calls, [['open', preview, { target: 'beside' }]])
+
+  // 在 secondary 且是 active tab → 移到 primary（全屏合并态）
+  calls.length = 0
+  layout = openItem(layout, preview, previewItem, { target: 'beside' })
+  assert.equal(layout.groups[1].activeItemId, preview)
+  assert.deepEqual(
+    toggleItemPagedCommand({ itemId: preview, store, layout }),
+    { status: 'toggled', targetGroupId: PRIMARY_GROUP_ID },
+  )
+  assert.deepEqual(calls, [['move', preview, PRIMARY_GROUP_ID]])
+
+  // 在 primary 且是 active tab → 移到 secondary（分页）
+  calls.length = 0
+  layout = moveItem(layout, preview, PRIMARY_GROUP_ID)
+  assert.equal(layout.groups[0].activeItemId, preview)
+  assert.deepEqual(
+    toggleItemPagedCommand({ itemId: preview, store, layout }),
+    { status: 'toggled', targetGroupId: SECONDARY_GROUP_ID },
+  )
+  assert.deepEqual(calls, [['move', preview, SECONDARY_GROUP_ID]])
+
+  // 未知 itemId → rejected，不触碰 store（命令不自造 descriptor）
+  calls.length = 0
+  assert.deepEqual(
+    toggleItemPagedCommand({ itemId: 'unknown:item', store, layout }),
+    { status: 'rejected', reason: 'unknown-item' },
+  )
+  assert.deepEqual(calls, [])
 })
 
 test('cycleWorkbenchItemCommand: Ctrl+Tab 到底跨界（边界16）', () => {

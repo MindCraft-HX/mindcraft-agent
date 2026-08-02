@@ -12,6 +12,7 @@
 export const SHORTCUT_GROUPS = {
   codehub: 'CodeHub Tab',
   history: '历史会话',
+  terminal: '终端',
 }
 
 export const DEFAULT_SHORTCUTS = {
@@ -51,5 +52,20 @@ export const DEFAULT_SHORTCUTS = {
     group: 'history',
     label: '打开选中会话',
     keys: 'Ctrl+Enter',
+  },
+
+  // ─── 终端 dock（T5，设计 7.1）───
+  // 全平台 Ctrl+`：与一期约定一致（默认全部 Ctrl 修饰键）；macOS 的 Cmd+`
+  // 是系统级“同应用窗口循环”，不可占用。设计表中的 macOS Cmd+` 按此落地，
+  // 偏差记录见台账 §14。
+  'terminal.toggle': {
+    group: 'terminal',
+    label: '打开/聚焦终端',
+    keys: 'Ctrl+`',
+  },
+  'terminal.new': {
+    group: 'terminal',
+    label: '新建终端',
+    keys: 'Ctrl+Shift+`',
   },
 }

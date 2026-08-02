@@ -134,7 +134,14 @@ export function createNavigationCoordinator({
     }
     rememberRequest(intent.requestId)
     const fullPath = router.resolve(route).fullPath
-    if (isAlreadyActive(fullPath)) {
+    // open-preview 恒携带需经 adapter 交付的 URL（B4/P8：消息链接"在浏览器中
+    // 打开"）；open-preview 路由恒为工作区（URL 在 intent 里不在路由里），
+    // 工作区已是当前路由时若走 already-active 短路，第二次及以后的链接 URL
+    // 会被静默吞掉。故 open-preview 豁免短路，确保 URL 确定性送达浏览器模块。
+    // 其余 intent 的 already-active 短路保留（open-document 内容走 main 的
+    // md-content 通道，不依赖 adapter 再交付）。
+    const needsAdapterPayloadDelivery = intent.type === 'open-preview'
+    if (!needsAdapterPayloadDelivery && isAlreadyActive(fullPath)) {
       return { accepted: true, reason: 'already-active', requestId: intent.requestId, epoch }
     }
     epoch += 1
