@@ -57,8 +57,19 @@ export function interpretControlResult(result) {
 }
 
 /**
+ * 空白伪 tab 判定（验收反馈 #5）："+" 新开的 tab 是 renderer 本地占位
+ * （viewEpoch 缺失，无 main 原生 view），输入 URL 回车后才升级为真实 tab。
+ * 原始记录（无 viewEpoch）与投影记录（viewEpoch 归一为 0）都命中。
+ */
+export function isBlankPreviewTab(state = {}) {
+  return !state || !state.viewEpoch
+}
+
+/**
  * tabs 记录（{ [tabId]: main 下发的 state }）→ 顺序化投影列表。
  * 顺序 = 插入序（打开序）；main 的 tabId 是 main 签发的引用，本模块只投影。
+ * blank 标记 = 无原生 view 的 renderer 本地占位 tab（strip 立即可见，
+ * 可见性/边界/焦点/关闭均须跳过，见 useBrowserPreviewController）。
  */
 export function projectPreviewTabs(tabsRecord = {}) {
   return Object.values(tabsRecord)
@@ -66,6 +77,7 @@ export function projectPreviewTabs(tabsRecord = {}) {
     .map(entry => ({
       tabId: String(entry?.tabId || ''),
       viewEpoch: Number(entry?.viewEpoch) || 0,
+      blank: !entry?.viewEpoch,
       url: String(entry?.url || ''),
       title: String(entry?.title || ''),
       loading: Boolean(entry?.loading),

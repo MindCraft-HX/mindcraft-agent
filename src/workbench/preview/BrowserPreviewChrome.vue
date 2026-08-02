@@ -29,7 +29,7 @@
       <button
         class="bp-btn"
         type="button"
-        :disabled="!activeTab"
+        :disabled="!activeTab || activeTab.blank"
         :title="$t('preview.reload')"
         @click="controller.reload()"
       >
@@ -77,9 +77,9 @@
         </button>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item command="copy-link" :disabled="!activeTab">{{ $t('preview.copyLink') }}</el-dropdown-item>
-            <el-dropdown-item command="open-external" :disabled="!activeTab">{{ $t('preview.openInSystemBrowser') }}</el-dropdown-item>
-            <el-dropdown-item command="devtools" :disabled="!activeTab">{{ $t('preview.devtools') }}</el-dropdown-item>
+            <el-dropdown-item command="copy-link" :disabled="!activeTab || activeTab.blank">{{ $t('preview.copyLink') }}</el-dropdown-item>
+            <el-dropdown-item command="open-external" :disabled="!activeTab || activeTab.blank">{{ $t('preview.openInSystemBrowser') }}</el-dropdown-item>
+            <el-dropdown-item command="devtools" :disabled="!activeTab || activeTab.blank">{{ $t('preview.devtools') }}</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
@@ -129,8 +129,9 @@
 
     <!-- viewport（native WebContentsView 锚点） -->
     <div class="bp-viewport-wrap">
-      <div ref="viewportRef" class="bp-viewport" :class="{ 'is-blank': !activeTab }">
-        <div v-if="!activeTab" class="bp-blank">
+      <!-- 空白伪 tab（验收反馈 #5）也显示空白起始提示：activeTab 存在但无原生 view -->
+      <div ref="viewportRef" class="bp-viewport" :class="{ 'is-blank': !activeTab || activeTab.blank }">
+        <div v-if="!activeTab || activeTab.blank" class="bp-blank">
           <p class="bp-blank-title">{{ $t('preview.blankHint') }}</p>
         </div>
         <div v-else-if="viewError" class="bp-error-hint" :title="viewError.url">

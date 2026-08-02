@@ -17,6 +17,7 @@ import {
   createPreviewRequestIdFactory,
   interpretControlResult,
   interpretOpenResult,
+  isBlankPreviewTab,
   pickFallbackActiveTab,
   PREVIEW_LIMITS,
   previewErrorKey,
@@ -77,17 +78,38 @@ test('projectPreviewTabs: order-preserving projection capped at 8 (P3)', () => {
   const projected = projectPreviewTabs(entries)
   assert.equal(projected.length, PREVIEW_LIMITS.MAX_TABS_PER_WINDOW)
   assert.deepEqual(projected.map(t => t.tabId), ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8'])
-  // 字段投影 + 缺省兜底
+  // 字段投影 + 缺省兜底（blank=false：真实 tab 有原生 view）
   assert.deepEqual(projected[0], {
-    tabId: 't1', viewEpoch: 1, url: 'https://x1.example', title: 'T1', loading: false, canGoBack: false, canGoForward: false, error: null,
+    tabId: 't1', viewEpoch: 1, blank: false, url: 'https://x1.example', title: 'T1', loading: false, canGoBack: false, canGoForward: false, error: null,
   })
   const sparse = projectPreviewTabs({ a: { tabId: 'a', url: 'https://a.example' } })
   assert.deepEqual(sparse[0], {
-    tabId: 'a', viewEpoch: 0, url: 'https://a.example', title: '', loading: false, canGoBack: false, canGoForward: false, error: null,
+    tabId: 'a', viewEpoch: 0, blank: true, url: 'https://a.example', title: '', loading: false, canGoBack: false, canGoForward: false, error: null,
   })
   // 空 tabId 过滤
   assert.deepEqual(projectPreviewTabs({ bad: { url: 'https://x.example' } }), [])
   assert.deepEqual(projectPreviewTabs({}), [])
+
+  // 空白伪 tab（renderer 本地占位，无 viewEpoch）保持原样投影
+  const withBlank = projectPreviewTabs({
+    blank1: { tabId: 'blank-1', blank: true },
+    t9: { tabId: 't9', viewEpoch: 9, url: 'https://x9.example' },
+  })
+  assert.deepEqual(withBlank.map(t => [t.tabId, t.blank]), [['blank-1', true], ['t9', false]])
+})
+
+test('isBlankPreviewTab: 无原生 view 的占位 tab 判定（原始记录与投影记录同口径）', () => {
+  // 原始空白记录（无 viewEpoch）→ true
+  assert.equal(isBlankPreviewTab({ tabId: 'blank-1', blank: true }), true)
+  assert.equal(isBlankPreviewTab({ tabId: 'blank-1' }), true)
+  // 原始真实记录（有 viewEpoch）→ false
+  assert.equal(isBlankPreviewTab({ tabId: 't1', viewEpoch: 3 }), false)
+  // 投影记录：viewEpoch 归一无缺失 → 0 为空白、≥1 为真实
+  assert.equal(isBlankPreviewTab(projectPreviewTabs({ b: { tabId: 'b' } })[0]), true)
+  assert.equal(isBlankPreviewTab(projectPreviewTabs({ t: { tabId: 't', viewEpoch: 5 } })[0]), false)
+  // 空/缺失 → 空白
+  assert.equal(isBlankPreviewTab(null), true)
+  assert.equal(isBlankPreviewTab(undefined), true)
 })
 
 test('pickFallbackActiveTab: rightmost remaining; none → null', () => {

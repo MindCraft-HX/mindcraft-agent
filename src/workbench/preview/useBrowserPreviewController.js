@@ -20,6 +20,7 @@ import {
   interpretControlResult,
   interpretOpenResult,
   pickFallbackActiveTab,
+  PREVIEW_LIMITS,
   previewErrorKey,
   projectPreviewTabs,
 } from './browserPreviewModel.mjs'
@@ -40,6 +41,22 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
   const nextRequestId = createPreviewRequestIdFactory()
   let disposed = false
   let rafHandle = 0
+  /** 空白伪 tab 序号（验收反馈 #5）：纯 renderer 本地占位，无 main 原生 view。 */
+  let blankTabSeq = 0
+  function createBlankTab() {
+    blankTabSeq += 1
+    return {
+      tabId: `blank-${blankTabSeq}`,
+      viewEpoch: null,
+      url: '',
+      title: '',
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      error: null,
+      blank: true,
+    }
+  }
 
   // ---- 变更通知（adapter 快照投影用；Vue 响应式以外的最小事件面） ----
   const changeListeners = new Set()
@@ -89,6 +106,8 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
   function submitVisibilityForAllTabs() {
     if (typeof api?.previewSetVisibility !== 'function') return
     for (const tab of projectPreviewTabs(tabsRecord.value)) {
+      // 空白伪 tab 无原生 view：跳过，避免 viewEpoch=0 的无效控制面提交
+      if (!tab.viewEpoch) continue
       api.previewSetVisibility({
         tabId: tab.tabId,
         viewEpoch: tab.viewEpoch,
@@ -100,7 +119,8 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
 
   function submitBounds() {
     const active = activeTab.value
-    if (!active || typeof api?.previewSetBounds !== 'function') return
+    // 空白伪 tab 无原生 view：不提交 bounds（viewEpoch 缺失）
+    if (!active || !active.viewEpoch || typeof api?.previewSetBounds !== 'function') return
     const el = viewportRef?.value
     if (!el || typeof el.getBoundingClientRect !== 'function') return
     const rect = el.getBoundingClientRect()
@@ -128,7 +148,8 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
 
   function focusActiveTab() {
     const active = activeTab.value
-    if (!active || typeof api?.previewFocus !== 'function') return
+    // 空白伪 tab 无原生 view：跳过焦点控制面
+    if (!active || !active.viewEpoch || typeof api?.previewFocus !== 'function') return
     api.previewFocus({ tabId: active.tabId, viewEpoch: active.viewEpoch })
   }
 
@@ -162,18 +183,21 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
       if (!tabId) return
       const remaining = { ...tabsRecord.value }
       delete remaining[tabId]
-      tabsRecord.value = remaining
       if (activeTabId.value === tabId) {
         const fallback = pickFallbackActiveTab(remaining)
         if (fallback) {
           activeTabId.value = fallback
           addressInput.value = String(remaining[fallback].url || '')
         } else {
-          activeTabId.value = null
+          // 崩溃回收后无剩余：回到空白起始（一个"新标签页"伪 tab）
+          const blank = createBlankTab()
+          remaining[blank.tabId] = blank
+          activeTabId.value = blank.tabId
           addressInput.value = ''
-          pendingNewTab.value = true
+          pendingNewTab.value = false
         }
       }
+      tabsRecord.value = remaining
       statusMessage.value = String(payload?.error?.reason || payload?.error?.code || 'view-crashed')
       notifyChange()
     })
@@ -228,18 +252,29 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
       statusMessage.value = previewErrorKey(verdict.code)
       return verdict
     }
-    // 先种一条本地记录（strip 立即可见），真实 url/title/loading 由 STATE 收敛
-    const existing = tabsRecord.value[verdict.tabId]
-    applyState(existing || {
-      tabId: verdict.tabId,
-      viewEpoch: verdict.viewEpoch,
-      url,
-      title: '',
-      loading: true,
-      canGoBack: false,
-      canGoForward: false,
-      error: null,
-    })
+    // 空白伪 tab 升级（验收反馈 #5）：active 是本地空白占位时，移除占位、
+    // 让真实 tab 顶替它——不残留"新标签页"空 tab。无空白则种本地记录
+    //（strip 立即可见），真实 url/title/loading 由 STATE 收敛。
+    const activeId = activeTabId.value
+    let nextRecord = tabsRecord.value
+    if (activeId && nextRecord[activeId]?.blank) {
+      const { [activeId]: _dropped, ...rest } = nextRecord
+      nextRecord = rest
+    }
+    const existing = nextRecord[verdict.tabId]
+    tabsRecord.value = {
+      ...nextRecord,
+      [verdict.tabId]: existing || {
+        tabId: verdict.tabId,
+        viewEpoch: verdict.viewEpoch,
+        url,
+        title: '',
+        loading: true,
+        canGoBack: false,
+        canGoForward: false,
+        error: null,
+      },
+    }
     statusMessage.value = ''
     setActiveTab(verdict.tabId)
     return verdict
@@ -254,7 +289,8 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
       statusMessage.value = previewErrorKey('url-rejected')
       return { ok: false, code: 'url-rejected' }
     }
-    if (pendingNewTab.value || !activeTab.value) return openUrl(raw)
+    // 空白伪 tab（含 pendingNewTab 兼容）或无 active → open（空白由 openUrl 升级）
+    if (pendingNewTab.value || !activeTab.value || activeTab.value.blank) return openUrl(raw)
     if (typeof api?.previewNavigate !== 'function') return { ok: false, code: 'bridge-missing' }
     const result = await api.previewNavigate({ tabId: activeTab.value.tabId, url: raw })
     const verdict = interpretControlResult(result)
@@ -267,11 +303,32 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
     return verdict
   }
 
-  /** P4 空白起始页："+" 只聚焦地址栏（无 URL 不建原生 view）。 */
+  /**
+   * 新建 tab（验收反馈 #5）："+" 立即在 strip 落一个可见"新标签页"伪 tab
+   *（renderer 本地占位，无原生 view），输入 URL 回车经 openUrl 升级为真实
+   * tab（红线①：原生 view 只在真正加载 http(s) 时才建）。已在空白 tab 上
+   * 重复点击不叠空白，只回焦地址栏；达 8 上限拒绝并提示（不静默）。
+   */
   function newTab() {
-    pendingNewTab.value = true
+    if (activeTab.value?.blank) {
+      editingAddress.value = false
+      statusMessage.value = ''
+      return
+    }
+    if (Object.keys(tabsRecord.value).length >= PREVIEW_LIMITS.MAX_TABS_PER_WINDOW) {
+      statusMessage.value = previewErrorKey('tabs-limit')
+      return
+    }
+    const blank = createBlankTab()
+    tabsRecord.value = { ...tabsRecord.value, [blank.tabId]: blank }
+    activeTabId.value = blank.tabId
+    pendingNewTab.value = false
     editingAddress.value = false
+    addressInput.value = ''
     statusMessage.value = ''
+    submitVisibilityForAllTabs()
+    scheduleBounds()
+    notifyChange()
   }
 
   /** P6 主页按钮：P4 无主页 URL，语义 = 聚焦地址栏准备新输入。 */
@@ -289,12 +346,13 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
   }
 
   async function closeTab(tabId) {
-    if (typeof api?.previewCloseTab === 'function') {
+    const tab = tabsRecord.value[tabId]
+    // 空白伪 tab 无 main 对应 view：不触达 previewCloseTab（避免 tab-absent 噪声）
+    if (tab?.viewEpoch && typeof api?.previewCloseTab === 'function') {
       await api.previewCloseTab({ tabId })
     }
     const remaining = { ...tabsRecord.value }
     delete remaining[tabId]
-    tabsRecord.value = remaining
     if (activeTabId.value === tabId) {
       const fallback = pickFallbackActiveTab(remaining)
       if (fallback) {
@@ -303,11 +361,15 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
         submitVisibilityForAllTabs()
         scheduleBounds()
       } else {
-        activeTabId.value = null
+        // 全部关完：回到空白起始——落一个"新标签页"伪 tab（strip 不空）
+        const blank = createBlankTab()
+        remaining[blank.tabId] = blank
+        activeTabId.value = blank.tabId
         addressInput.value = ''
-        pendingNewTab.value = true
+        pendingNewTab.value = false
       }
     }
+    tabsRecord.value = remaining
     notifyChange()
   }
 
@@ -344,10 +406,13 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
     return navigator.clipboard.writeText(active.url).then(() => true, () => false)
   }
 
-  /** 空白起始页：聚焦地址栏（adapter.activate 无 URL 时）。 */
+  /**
+   * 空白起始页（adapter.activate 无 URL 时）：确保 strip 有一个可立即输入的
+   * "新标签页"伪 tab（已在空白 tab 则复用，不叠）。地址栏焦点由宿主负责。
+   */
   function focusBlankStart() {
-    pendingNewTab.value = true
     statusMessage.value = ''
+    if (!activeTab.value?.blank) newTab()
   }
 
   function setEditingAddress(value) {
@@ -394,6 +459,7 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
     // 兜底隐藏：surface 卸载（窗口关闭/布局重构）时 native view 不得残留遮挡
     if (typeof api?.previewSetVisibility === 'function') {
       for (const tab of projectPreviewTabs(tabsRecord.value)) {
+        if (!tab.viewEpoch) continue // 空白伪 tab 无原生 view
         api.previewSetVisibility({
           tabId: tab.tabId,
           viewEpoch: tab.viewEpoch,
