@@ -59,7 +59,7 @@ const {
   annotateClaudeHistoryMessagesWithTurnTokens,
   readJsonlPageLinesFromTail,
 } = require('./claude/historyReader')
-const { perfStartIpc, setPerfEnabled } = require('./shared/mainPerfProbe')
+const { perfStartIpc, perfCount, setPerfEnabled } = require('./shared/mainPerfProbe')
 
 // ---- Shared Skills Marketplace (Batch 4) ----
 const {
@@ -3215,6 +3215,11 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           // 轮询间隔缩短到 1s，提升状态栏动态感。
           const pollStart = Date.now()
           let pollerRecord = null
+          // A1: transcript 推进基线。每次 poll 前 stat 对比 {size, mtimeMs}，
+          // 无推进（响应没有新增内容）时跳过 JSONL 全量读取与 metrics IPC，
+          // 避免流式期间每秒同步重读整个 session.jsonl 阻塞主进程事件循环。
+          // 对齐 CodeX didCodexTranscriptAdvance（codexAgent.js）。null = 基线未建立，视为推进。
+          let pollerTranscriptStat = null
           const pollInterval = setInterval(async () => {
             const s = getOwnedSession()
             if (!s) {
@@ -3224,6 +3229,25 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             }
             const cliId = cliSessionIds.get(chatKey)
             if (!cliId) return
+            let transcriptAdvanced = true
+            try {
+              const transcriptFile = claudeMetrics.resolveJsonlPath(cliId)
+              if (transcriptFile) {
+                const st = fs.statSync(transcriptFile)
+                const next = { size: st.size, mtimeMs: st.mtimeMs }
+                transcriptAdvanced = pollerTranscriptStat
+                  ? next.size !== pollerTranscriptStat.size || next.mtimeMs !== pollerTranscriptStat.mtimeMs
+                  : true
+                pollerTranscriptStat = next
+              }
+            } catch (_) {
+              // stat 失败（文件暂不可读）按推进处理，下次再试
+              transcriptAdvanced = true
+            }
+            if (!transcriptAdvanced) {
+              perfCount('claude-metrics.poll-transcript-idle')
+              return
+            }
             const metrics = await claudeMetrics.pollMetrics(cliId, s.cwd, s.model, true, {
               tokenSinceMs: pollStart,
             })

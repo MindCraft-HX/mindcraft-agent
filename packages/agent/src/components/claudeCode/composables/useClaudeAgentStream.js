@@ -580,11 +580,15 @@ export function useClaudeAgentStream({
           return
         }
         if (msg.compact_result === 'success') {
-          // compact 成功但尚未收到 compact_boundary 时的状态
+          // compact 成功但尚未收到 compact_boundary 时的状态。
+          // 对齐 compact_boundary 分支：立即清除 _compacting，避免状态栏"压缩中"
+          // 在 agent 已恢复响应时残留（SDK 可能不发送后续 compact_boundary）。
           const compactingMsg = tab.messages.find(m => m._isCompact && m._compacting)
           if (compactingMsg) {
+            compactingMsg._compacting = false
             compactingMsg.text = '上下文压缩完成，正在整理...'
           }
+          tab._compacting = false
           return
         }
         // status: 'requesting' 等 → 不展示，过于频繁

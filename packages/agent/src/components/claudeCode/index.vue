@@ -391,6 +391,7 @@ import {
 import { useSessionRefresh } from '../agentCommon/composables/useSessionRefresh'
 import { useSessionDraft } from '../agentCommon/composables/useSessionDraft.js'
 import { useAgentMetricsController } from '../agentCommon/composables/useAgentMetricsController.js'
+import { areClaudeMetricsEquivalent } from './utils/claudeMetricsMerge.mjs'
 import { useClaudeThemeStore } from '../../stores/claudeTheme.js'
 import { useScrollBottom } from './composables/useScrollBottom.js'
 import { applyToolResult, safeIpcPayload, stripSystemContextTags as stripSystemContextTagsShared } from '../agentCommon/utils/helpers.js'
@@ -647,6 +648,7 @@ const {
   ensureThinkingStart(tab, durationMs = 0) {
     markClaudeStreamActivity(tab, { type: 'metrics_timer' }, Date.now() - (durationMs || 0))
   },
+  areMetricsEquivalent: areClaudeMetricsEquivalent,
 })
 let _unregAgentEvent = null
 
