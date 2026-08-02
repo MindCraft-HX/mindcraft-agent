@@ -687,6 +687,50 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     assert.strictEqual(secondaryHasBrowser, true, 'browser module tab should be back in the secondary strip after paged toggle');
   });
 
+  // ── Phase 8d: 终端链接 → 浏览器模块强制分屏（D3 联动开发）──
+  // 验收 Q3："不可能在浏览器页面吧"——带 URL 的打开必须落回项目页内的分页
+  // 布局。用例：先把浏览器模块切到全屏合并态（primary），再触发终端链接
+  //（D1 起任意点击都走 bridge.openInApp 这条链路）→ 断言模块自动回到
+  // secondary（分页）+ 新 URL tab active。
+
+  captureIt('Phase 8d: terminal link forces paged split even when browser module is fullscreen (D3)', async function (t) {
+    if (phase7Skip(t)) return;
+    if (!previewServer) { t.skip('preview server not started'); return; }
+    const winProxy = createWebContentsProxy(readyData.driverPort, 'win');
+    const termProxy = createWebContentsProxy(readyData.driverPort, 'terminal');
+    const pageUrl = `http://127.0.0.1:${previewPort}/terminal-open-d3`;
+
+    // 辅助：查询 web:preview 当前所在 strip（primary=0 / secondary=1）
+    const moduleInStrip = (index) => driver.evalInPage(winProxy, `(() => {
+      const strips = document.querySelectorAll('.wb-tabs');
+      if (strips.length <= ${index}) return false;
+      return Array.from(strips[${index}].querySelectorAll('.wb-tab')).some(el => el.getAttribute('title') === 'web:preview');
+    })()`);
+
+    // 1) 确保浏览器模块处于全屏合并态（primary）
+    const inPrimary = await moduleInStrip(0);
+    if (!inPrimary) {
+      const toggle = await driver.evalInPage(winProxy, "((document.querySelector('.bp-toggle')||{}).textContent||'').trim()");
+      if (!toggle) { t.skip('browser toggle button not present'); return; }
+      await driver.click(winProxy, '.bp-toggle');
+      await driver.waitFor(() => moduleInStrip(0), { timeout: 10000, interval: 200, message: 'browser module enters fullscreen (primary) before D3 link test' });
+    }
+
+    // 2) 触发终端链接（与 Phase 8 同一桥路径 = D1 起任意点击的链路）
+    await driver.evalInPage(termProxy,
+      `(() => { window.terminalBridge.openInApp({ url: ${JSON.stringify(pageUrl)} }); return true; })()`);
+
+    // 3) 新 URL tab active + 模块回到分页（secondary）
+    await driver.waitFor(
+      () => driver.evalInPage(winProxy, `Boolean(document.querySelector('.bp-tab[title="${pageUrl}"]'))`),
+      { timeout: 15000, interval: 300, message: 'D3: terminal link tab appears' },
+    );
+    const activeUrl = await driver.evalInPage(winProxy,
+      "(document.querySelector('.bp-tab.active') || {getAttribute:()=>''}).getAttribute('title') || ''");
+    assert.strictEqual(activeUrl, pageUrl, 'D3: terminal link tab should be active');
+    await driver.waitFor(() => moduleInStrip(1), { timeout: 10000, interval: 200, message: 'D3: browser module returns to secondary strip' });
+  });
+
   // ── Phase 3b: Restart and verify no duplicates ──
 
   captureIt('Phase 3b: reboot preserves session count (no duplicates)', async function (t) {
