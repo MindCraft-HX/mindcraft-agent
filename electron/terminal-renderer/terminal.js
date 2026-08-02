@@ -83,14 +83,18 @@ function createInstance(requestId) {
   })
   const fit = new FitAddon.FitAddon()
   term.loadAddon(fit)
-  // T5d：URL 识别 + Ctrl/Cmd+点击在 app 内浏览器打开（VSCode 语义；普通点击
-  // 不触发，避免选择/点击文本时误开链接）。沙箱 view 无 shell 能力，经
-  // terminalBridge.openInApp 上报，main 侧 sanitizeExternalUrl 校验后路由到
-  // 宿主窗口的 workbench 浏览器预览模块（localhost/dev server 主场景）。
-  // 浏览器模块内的异源外链仍按预览 URL 政策转系统浏览器，故不另设系统外链。
+  // T5d：URL 识别 + 点击在 app 内浏览器打开。验收（D1）：普通单击即打开——
+  // 联动开发主场景（终端跑 npm run dev → 点 URL → 浏览器模块分屏打开）。
+  // xterm 的 WebLinksAddon 已区分 click 与拖拽选中（拖拽选择不触发链接）；
+  // 正在选中文本（term.hasSelection()）也不触发，避免误开。Ctrl/Cmd+点击
+  // 同样打开。沙箱 view 无 shell 能力，经 terminalBridge.openInApp 上报，
+  // main 侧 sanitizeExternalUrl 校验后路由到宿主窗口的 workbench 浏览器
+  // 预览模块（localhost/dev server 主场景）。浏览器模块内的异源外链仍按
+  // 预览 URL 政策转系统浏览器，故不另设系统外链。
   if (typeof WebLinksAddon !== 'undefined' && typeof bridge.openInApp === 'function') {
     term.loadAddon(new WebLinksAddon.WebLinksAddon((event, uri) => {
-      if (event && (event.ctrlKey || event.metaKey)) bridge.openInApp({ url: uri })
+      if (term.hasSelection()) return
+      bridge.openInApp({ url: uri })
     }))
   }
   term.open(el)

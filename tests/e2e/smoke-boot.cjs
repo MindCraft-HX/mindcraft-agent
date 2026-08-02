@@ -574,10 +574,11 @@ describe('Electron E2E Boot Smoke (T196)', () => {
       `preview screenshot should be non-trivial, got ${pageShot ? pageShot.bytes : 'null'} bytes`);
   });
 
-  // ── Phase 8: 终端 web-link → app 内浏览器（验收反馈 #6）──
+  // ── Phase 8: 终端 web-link → app 内浏览器（验收反馈 #6 / D1）──
   // 在终端沙箱视图里调用与 WebLinksAddon 完全相同的 terminalBridge.openInApp
-  // （即 Ctrl/Cmd+点击 URL 的代码路径），验证 main 侧 TERMINAL_OPEN_IN_APP →
-  // windowId 反查 → OPEN_PREVIEW → workbench 浏览器模块新 tab 全链路。
+  //（D1 起任意点击——普通单击或 Ctrl/Cmd+点击——都走这条桥路径），验证 main
+  // 侧 TERMINAL_OPEN_IN_APP → windowId 反查 → OPEN_PREVIEW → workbench
+  // 浏览器模块新 tab 全链路。
 
   captureIt('Phase 8: terminal web-link opens in the in-app browser module (#6)', async function (t) {
     if (phase7Skip(t)) return;
@@ -593,7 +594,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
       { timeout: 10000, interval: 300, message: 'terminal view bridge ready' },
     );
 
-    // 模拟 Ctrl+点击 web-link：走与 WebLinksAddon handler 相同的桥方法
+    // 模拟点击 web-link（D1：任意点击/修饰键点击都走同一桥方法）
     const fired = await driver.evalInPage(termProxy,
       `(() => { window.terminalBridge.openInApp({ url: ${JSON.stringify(pageUrl)} }); return true; })()`);
     assert.strictEqual(fired, true, 'openInApp should be callable in terminal view');

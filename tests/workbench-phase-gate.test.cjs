@@ -923,13 +923,16 @@ test('T5d: tab 视觉分层（药丸+分隔线）+ 按钮加大 + URL Ctrl/Cmd+�
   assert.doesNotMatch(chrome, /\.terminal-dock-tab\.active \{[^}]*box-shadow/s)
   assert.match(chrome, /\.terminal-dock-action \{[^}]*width: 2[6-9]px/s)
   // ② web-links：addon 脚本进 CSP 白名单（script-src 'self' 相对路径），
-  // createInstance 加载且 Ctrl/Cmd 门控；点击经 bridge.openInApp 上报
-  // （#6：终端 web-link → app 内浏览器预览模块，不再走系统外链）
+  // createInstance 加载且点击经 bridge.openInApp 上报（#6：终端 web-link →
+  // app 内浏览器预览模块，不再走系统外链；D1：普通单击即打开——不再要求
+  // Ctrl/Cmd 修饰键，正在选中文本时经 term.hasSelection() 守卫防误开）
   const indexHtml = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'index.html'), 'utf8')
   assert.match(indexHtml, /@xterm\/addon-web-links\/lib\/addon-web-links\.js/)
   const viewRenderer = fs.readFileSync(path.join(root, 'electron', 'terminal-renderer', 'terminal.js'), 'utf8')
   assert.match(viewRenderer, /new WebLinksAddon\.WebLinksAddon/)
-  assert.match(viewRenderer, /event\.ctrlKey \|\| event\.metaKey/)
+  // D1：Ctrl/Cmd 门控必须已移除（普通单击即打开）；选中守卫在场
+  assert.doesNotMatch(viewRenderer, /event\.ctrlKey \|\| event\.metaKey/)
+  assert.match(viewRenderer, /term\.hasSelection\(\)/)
   assert.match(viewRenderer, /bridge\.openInApp\(\{ url: uri \}\)/)
   assert.match(viewRenderer, /typeof bridge\.openInApp === 'function'/)
   // ③ 通道 lockstep 三镜像 + preload 桥方法（外链面 T5d 保留，内链面 #6 新增）
