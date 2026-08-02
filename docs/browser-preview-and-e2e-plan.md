@@ -1,6 +1,6 @@
 # 浏览器预览模块 + E2E 强化 · 实施计划
 
-> 状态：**线 A（B1–B6）全部完成**（2026-08-01 确认 · 2026-08-02 收尾，gate 全绿） · 线 B（E1–E3 E2E 强化）进行中
+> 状态：**线 A（B1–B6）全部完成**（2026-08-01 确认 · 2026-08-02 收尾，gate 全绿） · 线 B（E1–E3 E2E 强化）：**E1 驱动 helper 完成**（2026-08-02，gate 全绿），E2/E3 进行中
 > 原型：`docs/prototypes/browser-preview-prototype.html`
 > 关联：`docs/workbench-split-and-terminal.md`（Workbench / 终端架构，浏览器模块沿用其 6.x 原生 view 管线）
 > 实施台账：`docs/local/workbench-phase2a-todo.md` §10.1–10.11（B1–B6 每边界记录）
@@ -175,6 +175,8 @@ consoleCollect(webContents)         — 收集 console 条目（open-design runt
 | E3 | 截图规范 | `test-results/` 输出、失败附截图、文档 | + e2e |
 
 线 B 不依赖线 A（可先行，为线 A 验收铺路）；线 A 验收使用线 B 的截图能力。
+
+> **线 B 实施状态（2026-08-02）**：E1 完成，commit `9f9071c`（`tests/e2e/e2e-driver.cjs` 零依赖驱动 helper：capturePage/evalInPage/findRect/click/input/type/waitFor/consoleCollect，Electron 36 console-message 新签名兼容 + 测试桩 Buffer/NativeImage 双兼容；`tests/e2e/e2e-driver.test.cjs` 9 用例），gate：npm test 341、contract 799。坑：Node 扩展名省略 require 不自动补 `.cjs`，须显式 `require('./e2e-driver.cjs')`。
 
 > **实施状态（2026-08-02）**：线 A B1–B6 全部完成，commit `c172b97`（原型+计划）→ `74bf549`（B2）→ `1aa74a3`（B4）→ `56aee7a`（B5）→ `2889edd`（B6）。B6 为 code-review 收尾（`119bbd3..HEAD` 全分支 8 角度 + 自核验），9 项修复（A1 全局外链处理器跳过预览视图 / A2 日志去 URL / A3 补 will-redirect / A4 adapter.dispose / B1 pending 溢出明确拒绝 / B2 drain 微任务归一 / C2 requestId 全路径回显 / C6 syncState merge / G5 图标），gate 全绿：npm test 332、contract 799、build、e2e 26（含 Phase 6 浏览器模块断言）。线 A 验收遗留：win 打包冒烟见台账 §10.11。
 
