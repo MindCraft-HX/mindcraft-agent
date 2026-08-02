@@ -70,6 +70,23 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
   const workspaceKey = computed(() => adapterSnapshot.value?.workspaceContext?.workspaceKey || '')
   // E 线：tab strip 只显示当前项目的会话（每项目独立终端）；切项目即换一组
   const terminalTabs = computed(() => projectTerminalTabs(viewState.value, workspaceKey.value))
+  // E 线（最后会话退出自动重建）：终端模式下当前项目最后一个终端退出后自动
+  // 重建一个（保持"进入终端模式即有 shell"的语义）。数字 count 只在数量真正
+  // 变化时触发 watch——status/标题等更新不会误触发。每 workspace 只自动重建
+  // 一次：重建的会话若又被显式关闭，不再打扰（防 spawn 循环）。
+  const activeTabCount = computed(() => terminalTabs.value.length)
+  let lastAutoRebuildWorkspace = ''
+  async function autoRebuildAfterLastExit() {
+    if (!terminalMode.value || !workspaceKey.value) return
+    if (phase.value !== 'ready' || !viewEpoch.value) return
+    if (activeTabCount.value > 0) return
+    if (lastAutoRebuildWorkspace === workspaceKey.value) return
+    lastAutoRebuildWorkspace = workspaceKey.value
+    await newTerminal()
+  }
+  watch(activeTabCount, count => {
+    if (count === 0) autoRebuildAfterLastExit()
+  })
   const viewportHeight = computed(() => dockHeightFor(expanded.value, savedExpandedPx.value))
 
   function readExpandedPref() {
@@ -193,6 +210,9 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
 
   async function enterTerminalMode() {
     dockError.value = null
+    // 显式进入终端模式重新武装自动重建护栏（F-E：接下来一次最后会话退出
+    // 会再次自动重建）
+    lastAutoRebuildWorkspace = ''
     const entry = decideTerminalEntry({ phase: phase.value, terminalCount: terminalTabs.value.length })
     if (entry === 'ensure') {
       const ensured = await ensureViewReady()
@@ -218,7 +238,10 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
   }
 
   function killActiveTerminal() {
-    api.terminalKillActive()
+    // E 线（每项目独立终端）：kill 只针对当前项目的 active——broker 侧按
+    // workspaceKey 守卫，防止切项目后 activeTerminalId 仍指向他项目会话时
+    // 误杀别人项目的终端（active seam）。
+    api.terminalKillActive({ workspaceKey: workspaceKey.value })
   }
 
   function focusView() {
@@ -239,16 +262,36 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
   }
 
   // ---- 订阅与监听 ----
-  // E 线（项目关闭回收）：从 adapter 投影的 tabs（每 tab 带 workspaceKey）
-  // 做 diff——workspaceKey 从集合消失 = 项目已关闭 → 回收其全部终端
-  // （释放 per-window 8 上限，broker 侧 reapWorkspace 幂等清空）。只在终端
-  // 视图就绪后回收（视图未建则无终端可回收）。
+  // E 线（项目关闭回收）：从 adapter 投影的全量 workspaceKeys 集合做 diff
+  // ——workspaceKey 从集合消失 = 项目已关闭 → 回收其全部终端（释放
+  // per-window 8 上限，broker 侧 reapWorkspace 幂等清空）。只用全量集合
+  // （tabs 上限 20 只约束投影体积；关闭 diff 必须覆盖全部打开项目，否则第
+  // 21+ 个项目的终端会因从未进投影而永不回收、或因滚出上限被误回收）。
+  // 只在终端视图就绪后回收（视图未建则无终端可回收）。
+  // F-G：连续缺席 ≥2 次快照才回收——启动/重排瞬间 tabs 短暂为空不误杀
+  // 全部项目；计数跨快照保持（knownTabWorkspaces 被重置为空也不丢计数）。
+  const REAP_ABSENT_STREAK = 2
   let knownTabWorkspaces = null
+  const absentStreaks = new Map()
   function reapClosedWorkspaces(snapshot) {
-    const current = new Set((snapshot?.tabs || []).map(tab => tab?.workspaceKey).filter(Boolean))
-    if (knownTabWorkspaces && phase.value === 'ready' && viewEpoch.value && typeof api?.terminalReapWorkspace === 'function') {
-      for (const ws of knownTabWorkspaces) {
-        if (!current.has(ws)) api.terminalReapWorkspace({ workspaceKey: ws })
+    const current = new Set(Array.isArray(snapshot?.workspaceKeys) ? snapshot.workspaceKeys : [])
+    if (!knownTabWorkspaces) {
+      // 首快照只建基线，不裁决（避免把"尚未观测"误判为"已关闭"）
+      knownTabWorkspaces = current
+      absentStreaks.clear()
+      return
+    }
+    const tracked = new Set([...knownTabWorkspaces, ...absentStreaks.keys()])
+    for (const ws of tracked) {
+      if (current.has(ws)) absentStreaks.delete(ws)
+      else absentStreaks.set(ws, (absentStreaks.get(ws) || 0) + 1)
+    }
+    if (phase.value === 'ready' && viewEpoch.value && typeof api?.terminalReapWorkspace === 'function') {
+      for (const [ws, streak] of absentStreaks) {
+        if (streak >= REAP_ABSENT_STREAK) {
+          api.terminalReapWorkspace({ workspaceKey: ws })
+          absentStreaks.delete(ws)
+        }
       }
     }
     knownTabWorkspaces = current
@@ -292,7 +335,12 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     if (disposed || !ws || phase.value !== 'ready' || !viewEpoch.value) return
     if (typeof api?.terminalActivateWorkspace !== 'function') return
     try {
-      const result = await api.terminalActivateWorkspace({ workspaceKey: ws, autoCreate: true })
+      // E 线：仅终端模式下才 autoCreate——chat 模式切项目只恢复已存在的
+      // 会话记忆槽，绝不在后台 spawn shell（用户未用过终端前不被惊扰）。
+      const result = await api.terminalActivateWorkspace({
+        workspaceKey: ws,
+        autoCreate: terminalMode.value,
+      })
       if (disposed) return
       if (result && result.status === 'error') {
         dockError.value = { code: String(result.code || 'activate-failed'), message: String(result.message || '') }

@@ -60,6 +60,23 @@ test('E 线 tab 投影：按 workspaceKey 过滤，只携带轻量字段，activ
   assert.deepEqual(projectTerminalTabs({ terminals: [{ title: 'no-id', workspaceKey: 'cwd:d:/repo/a' }] }, 'cwd:d:/repo/a'), [])
 })
 
+test('E 线 tab 投影：先按 workspace 过滤再钳 16 上限（切片在过滤之后）', () => {
+  const terminals = []
+  for (let i = 0; i < 17; i += 1) {
+    terminals.push({ terminalId: `a${i}`, title: 'PowerShell', status: 'running', workspaceKey: 'cwd:d:/repo/a' })
+  }
+  for (let i = 0; i < 5; i += 1) {
+    terminals.push({ terminalId: `b${i}`, title: 'PowerShell', status: 'running', workspaceKey: 'cwd:d:/repo/b' })
+  }
+  const viewState = { terminals, activeTerminalId: 'a0' }
+  const tabsA = projectTerminalTabs(viewState, 'cwd:d:/repo/a')
+  assert.equal(tabsA.length, 16, '同一项目 17 个会话钳到 16')
+  // 若先全局 slice(0,16) 再 filter，b* 会被截掉——现在必须能看到全部 5 个 B 会话
+  const tabsB = projectTerminalTabs(viewState, 'cwd:d:/repo/b')
+  assert.equal(tabsB.length, 5, 'B 项目 5 个会话不被全局截断吞掉')
+  assert.deepEqual(tabsB.map(t => t.terminalId), ['b0', 'b1', 'b2', 'b3', 'b4'])
+})
+
 test('高度钳制：非法值回落 collapsed，越界收敛到 MIN/MAX', () => {
   assert.equal(clampDockHeight(Number.NaN), TERMINAL_DOCK_HEIGHT.COLLAPSED)
   assert.equal(clampDockHeight('abc'), TERMINAL_DOCK_HEIGHT.COLLAPSED)

@@ -105,9 +105,11 @@ export function projectTerminalTabs(viewState, workspaceKey) {
   const activeTerminalId = typeof viewState?.activeTerminalId === 'string' ? viewState.activeTerminalId : null
   const scope = typeof workspaceKey === 'string' && workspaceKey.length > 0 ? workspaceKey : null
   if (!scope) return []
+  // 先按当前项目过滤，再钳 16 上限——16 是对"该项目可见 tab"的数量约束，
+  // 不是全局截断（若先 slice 再 filter，同一项目第 17 个会话会被错误丢弃）。
   return terminals
-    .slice(0, 16)
     .filter(entry => String(entry?.workspaceKey || '') === scope)
+    .slice(0, 16)
     .map(entry => ({
       terminalId: String(entry?.terminalId || ''),
       title: String(entry?.title || ''),

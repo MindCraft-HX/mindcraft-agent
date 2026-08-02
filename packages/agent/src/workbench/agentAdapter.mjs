@@ -44,7 +44,8 @@ export function createAgentWorkbenchAdapter({
   }
 
   function getSnapshot() {
-    const tabs = (getTabs() || []).slice(0, 20).map(tab => ({
+    const rawTabs = getTabs() || []
+    const tabs = rawTabs.slice(0, 20).map(tab => ({
       id: String(tab.id || ''),
       projectId: String(tab.projectId || ''),
       agentType: String(tab.agentType || ''),
@@ -54,9 +55,9 @@ export function createAgentWorkbenchAdapter({
       notification: Boolean(tab.hasDoneNotification),
       iconClass: String(tab.iconClass || ''),
       iconStyle: tab.iconStyle && typeof tab.iconStyle === 'object' ? { ...tab.iconStyle } : {},
-      // E 线（每项目独立终端）：每 tab 的 workspaceKey（归一化，非完整 cwd）——
-      // 供 terminalDockController 对"项目关闭"做 diff-reap（被关闭项目的
-      // workspaceKey 从 tabs 集合消失 → 回收其全部终端）。
+      // E 线（每项目独立终端）：每 tab 的 workspaceKey（归一化 cwd，完整路径
+      // 无截断——只加 `cwd:` 前缀）——供 terminalDockController 对"项目关闭"
+      // 做 diff-reap（被关闭项目的 workspaceKey 从集合消失 → 回收其全部终端）。
       workspaceKey: workspaceKeyFromCwd(tab?.cwd),
     })).filter(tab => tab.id)
     return {
@@ -71,6 +72,10 @@ export function createAgentWorkbenchAdapter({
       inputDock: typeof getInputDock === 'function' ? getInputDock() || null : null,
       pickerOpen: typeof getPickerOpen === 'function' ? Boolean(getPickerOpen()) : false,
       tabs,
+      // E 线（关闭回收）：全量 workspaceKey 集合（不截断——tabs 上限 20 只
+      // 约束投影体积；关闭 diff 必须覆盖全部打开项目，否则第 21+ 个项目的
+      // 终端会因从未进投影而永不回收、或因滚出上限被误回收其仍在运行的会话）。
+      workspaceKeys: [...new Set(rawTabs.map(tab => workspaceKeyFromCwd(tab?.cwd)).filter(Boolean))],
     }
   }
 

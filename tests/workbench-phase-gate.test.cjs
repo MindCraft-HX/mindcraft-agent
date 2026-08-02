@@ -966,19 +966,24 @@ test('E 线：每项目独立终端——dock 按 workspaceKey 过滤 + 切换�
   // ① 控制器：tab 投影按当前 workspaceKey 过滤（切项目即换一组终端）
   const controller = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'useTerminalDockController.js'), 'utf8')
   assert.match(controller, /projectTerminalTabs\(viewState\.value, workspaceKey\.value\)/)
-  // ② 切换项目 → terminalActivateWorkspace(autoCreate:true)：恢复记忆槽/自动建首个
+  // ② 切换项目 → terminalActivateWorkspace(autoCreate: 仅终端模式下 true)：
+  //    恢复记忆槽/自动建首个；chat 模式切项目不后台 spawn shell
   assert.match(controller, /watch\(workspaceKey, async ws => \{/)
-  assert.match(controller, /terminalActivateWorkspace\(\{ workspaceKey: ws, autoCreate: true \}\)/)
-  // ③ 项目关闭 → 从 adapter tabs 集合 diff 消失项 → terminalReapWorkspace 回收
+  assert.match(controller, /terminalActivateWorkspace\(\{/)
+  assert.match(controller, /autoCreate: terminalMode\.value/)
+  // ③ 项目关闭 → 从 adapter 全量 workspaceKeys 集合 diff 消失项 →
+  //    terminalReapWorkspace 回收（连续缺席≥2 快照防瞬时空投影误杀）
   assert.match(controller, /reapClosedWorkspaces\(snapshot\)/)
   assert.match(controller, /terminalReapWorkspace\(\{ workspaceKey: ws \}\)/)
   // ④ dock model：projectTerminalTabs 接受 workspaceKey 参数并做 scope 过滤
   const dockModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'terminal', 'terminalDockModel.mjs'), 'utf8')
   assert.match(dockModel, /export function projectTerminalTabs\(viewState, workspaceKey\)/)
   assert.match(dockModel, /entry\?\.workspaceKey/)
-  // ⑤ adapter：每 tab 投影补 workspaceKey（归一化身份，非完整 cwd）供关闭 diff
+  // ⑤ adapter：每 tab 投影 workspaceKey（归一化 cwd，完整路径无截断）+ 全量
+  //    workspaceKeys 集合（不截断）供关闭 diff
   const adapter = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'workbench', 'agentAdapter.mjs'), 'utf8')
   assert.match(adapter, /workspaceKey: workspaceKeyFromCwd\(tab\?\.cwd\)/)
+  assert.match(adapter, /workspaceKeys: \[\.\.\.new Set/)
   // ⑥ 控制面仍无数据面（红线不变）
   assert.doesNotMatch(controller, /terminalWrite|terminalData|terminalAttach|terminalBridge/)
 })
