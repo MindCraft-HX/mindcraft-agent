@@ -156,6 +156,12 @@ function createTerminalBroker({
         return other && other.workspaceKey === descriptor.workspaceKey
       })
       view.activeTerminalId = sameWorkspace.length > 0 ? sameWorkspace[sameWorkspace.length - 1] : null
+      // 同项目回退：terminal view 必须切到新 active 的缓冲（不 push ACTIVATE
+      // 则 xterm 仍停在已退出会话，active id 与缓冲脱节）。reap/destroy 走
+      // notifyView=false，由调用方自己管理投影/生命周期，不额外发。
+      if (notifyView && view.activeTerminalId) {
+        pushToView(view.viewId, { channel: BROKER_CHANNELS.ACTIVATE, terminalId: view.activeTerminalId })
+      }
     }
     if (notifyView) pushViewState(view)
   }
@@ -166,6 +172,11 @@ function createTerminalBroker({
       if (grant.expiresAt <= cutoff) {
         grantsByToken.delete(token)
         grantTokensByRequest.delete(`${grant.viewId}::${grant.requestId}`)
+        // 同步清 per-workspace 待签发标记：该 grant 已作废，后续激活可重签
+        const view = views.get(grant.viewId)
+        if (view && view.pendingByWorkspace.get(grant.workspaceKey) === grant.requestId) {
+          view.pendingByWorkspace.delete(grant.workspaceKey)
+        }
       }
     }
   }
@@ -185,7 +196,9 @@ function createTerminalBroker({
     }
     // activeByWorkspace：每项目上次活跃终端（E 线：每项目独立终端语义）——
     // 切回某项目时恢复其会话，而不是全局单个 active 槽
-    const view = { viewId, viewEpoch, ownerHostWindowId, terminalIds: [], activeTerminalId: null, activeByWorkspace: new Map() }
+    // pendingByWorkspace：每项目未消费 grant 的 requestId（duplicate-create
+    // 去重——连续/并发 activateWorkspace 不得为同一项目签发两个 token）
+    const view = { viewId, viewEpoch, ownerHostWindowId, terminalIds: [], activeTerminalId: null, activeByWorkspace: new Map(), pendingByWorkspace: new Map() }
     views.set(viewId, view)
     return { ...view, terminalIds: [], activeTerminalId: null }
   }
@@ -261,6 +274,8 @@ function createTerminalBroker({
     }
     grantsByToken.set(token, grant)
     grantTokensByRequest.set(requestKey, token)
+    // 登记 per-workspace 待签发标记（duplicate-create 去重依据）
+    view.pendingByWorkspace.set(workspaceKey, requestId)
     pushToView(viewId, { channel: BROKER_CHANNELS.CREATE_GRANT, requestId, cwdToken: token })
     return { status: 'granted', requestId }
   }
@@ -276,11 +291,22 @@ function createTerminalBroker({
     return { status: 'selected' }
   }
 
-  function killActive({ viewId }) {
+  function killActive({ viewId, workspaceKey }) {
     const view = getView(viewId)
     if (!view.activeTerminalId) return { status: 'noop' }
     const descriptor = terminals.get(view.activeTerminalId)
-    if (descriptor && (descriptor.status === 'creating' || descriptor.status === 'running')) {
+    if (!descriptor) return { status: 'noop' }
+    // E 线（每项目独立终端）：kill 只对当前项目的 active 生效。切项目后
+    // activeTerminalId 可能仍指向上一项目的会话（active seam）——不加守卫
+    // 会在新项目里把别人项目的终端杀掉。workspaceKey 缺省（e2e 裸调用/旧
+    // 调用方）保持旧行为：杀当前 active。
+    if (workspaceKey != null) {
+      validateWorkspaceKey(workspaceKey)
+      if (descriptor.workspaceKey !== workspaceKey) {
+        return { status: 'noop', reason: 'workspace-mismatch' }
+      }
+    }
+    if (descriptor.status === 'creating' || descriptor.status === 'running') {
       sendCommand({ type: 'kill', terminalId: descriptor.terminalId })
     }
     return { status: 'kill-requested', terminalId: view.activeTerminalId }
@@ -298,6 +324,9 @@ function createTerminalBroker({
   function activateWorkspace({ viewId, workspaceKey, autoCreate = true }) {
     const view = getView(viewId)
     validateWorkspaceKey(workspaceKey)
+    // 先驱逐过期 grant：pending 检查不会命中已作废的 requestId（否则过期
+    // token 的 pending 标记会残留，导致后续激活永远复用失效 grant）
+    evictExpiredGrants()
     const candidates = view.terminalIds
       .map(id => terminals.get(id))
       .filter(descriptor => descriptor && descriptor.workspaceKey === workspaceKey)
@@ -315,6 +344,12 @@ function createTerminalBroker({
       return { status: 'selected', terminalId: target }
     }
     if (!autoCreate) return { status: 'empty' }
+    // duplicate-create 去重：同项目已有未消费 grant（连续/并发切换）时复用其
+    // requestId，不重复签发第二个 token——否则一次切换会 spawn 出两个同项目终端
+    const pending = view.pendingByWorkspace.get(workspaceKey)
+    if (pending) {
+      return { status: 'creating', requestId: pending, grantStatus: 'pending' }
+    }
     const requestId = createId('ws-activate')
     const granted = requestCreateGrant({ viewId, requestId, workspaceKey })
     return { status: 'creating', requestId, grantStatus: granted.status }
@@ -340,6 +375,8 @@ function createTerminalBroker({
       count += 1
     }
     view.activeByWorkspace.delete(workspaceKey)
+    // 项目已关闭：其未消费 grant 一并作废（标记清除，待签发表不再指向它）
+    view.pendingByWorkspace.delete(workspaceKey)
     if (view.activeTerminalId && !terminals.has(view.activeTerminalId)) {
       view.activeTerminalId = null
     }
@@ -416,6 +453,9 @@ function createTerminalBroker({
     view.activeTerminalId = terminalId
     // E 线：该项目上次活跃槽同步到新终端（切回项目时恢复本会话）
     view.activeByWorkspace.set(descriptor.workspaceKey, terminalId)
+    // grant 已消费 → 清 per-workspace 待签发标记（该 workspace 现在有终端，
+    // 后续 activateWorkspace 走 candidates 分支）
+    view.pendingByWorkspace.delete(descriptor.workspaceKey)
     sendToHost(createCommand)
     pushViewState(view)
     return { status: 'creating', terminalId }

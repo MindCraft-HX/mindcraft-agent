@@ -141,11 +141,16 @@ function registerTerminalIpc({ ipcMain, broker, viewManager, roles, controlRoles
     }
   })
 
-  ipcMain.handle(CORE_CHANNELS.TERMINAL_VIEW_KILL_ACTIVE, event => {
+  ipcMain.handle(CORE_CHANNELS.TERMINAL_VIEW_KILL_ACTIVE, (event, payload = {}) => {
     try {
       assertControlSender(event.sender)
       const viewId = viewIdForWindow(windowIdFor(event.sender))
-      return broker.killActive({ viewId })
+      return broker.killActive({
+        viewId,
+        // E 线：kill 只对当前项目生效（renderer 报当前 workspaceKey；缺省
+        // 保持旧行为——e2e 裸调用、无项目上下文时杀当前 active）
+        workspaceKey: payload.workspaceKey == null ? undefined : validateWorkspaceKey(payload.workspaceKey),
+      })
     } catch (err) {
       return toErrorPayload(err)
     }

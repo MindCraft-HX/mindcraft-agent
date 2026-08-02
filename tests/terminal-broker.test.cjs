@@ -385,6 +385,73 @@ test('E：activateWorkspace 空项目 autoCreate=false 返回 empty，不建不�
   assert.equal(h.hostCommands.length, 0)
 })
 
+test('E：activateWorkspace duplicate-create 去重——同项目未消费 grant 复用 requestId', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  const first = h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-a', autoCreate: true })
+  assert.equal(first.status, 'creating')
+  assert.equal(first.grantStatus, 'granted')
+  // 连续/并发同项目激活：复用同一 requestId（pending），不签发第二个 token
+  const second = h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-a', autoCreate: true })
+  assert.deepEqual(second, { status: 'creating', requestId: first.requestId, grantStatus: 'pending' })
+  const grantPushes = h.viewPushes.filter(p => p.viewId === 'view-1' && p.payload.channel === BROKER_CHANNELS.CREATE_GRANT)
+  assert.equal(grantPushes.length, 1, '同项目并发激活只签发一个 token')
+  // 消费 token 后 pending 清空：后续激活走 candidates 分支，不再重复签发
+  h.broker.handleViewCreate({
+    viewId: 'view-1', requestId: first.requestId, cwdToken: grantPushes[0].payload.cwdToken, cols: 80, rows: 24,
+  })
+  const after = h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-a', autoCreate: true })
+  assert.equal(after.status, 'selected')
+  assert.ok(after.terminalId)
+  assert.equal(h.viewPushes.filter(p => p.viewId === 'view-1' && p.payload.channel === BROKER_CHANNELS.CREATE_GRANT).length, 1)
+})
+
+test('E：grant 过期清 per-workspace pending 标记，后续激活可重签新 token', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  const first = h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-a', autoCreate: true })
+  assert.equal(first.grantStatus, 'granted')
+  h.advance(LIMITS.TOKEN_TTL_MS + 1)
+  const second = h.broker.activateWorkspace({ viewId: 'view-1', workspaceKey: 'ws-a', autoCreate: true })
+  assert.equal(second.status, 'creating')
+  assert.equal(second.grantStatus, 'granted')
+  assert.notEqual(second.requestId, first.requestId, '过期后不再复用旧 requestId')
+  assert.equal(h.viewPushes.filter(p => p.viewId === 'view-1' && p.payload.channel === BROKER_CHANNELS.CREATE_GRANT).length, 2)
+})
+
+test('E：removeTerminal 同项目回退时 push ACTIVATE 切换 xterm 缓冲', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  const t1 = createTerminal(h, { requestId: 'r1', workspaceKey: 'ws-a' })
+  const t2 = createTerminal(h, { requestId: 'r2', workspaceKey: 'ws-a' })
+  h.broker.selectTerminal({ viewId: 'view-1', terminalId: t1 })
+  h.broker.handleHostEvent({ ...WIN_CMD, type: 'exit', terminalId: t1, exitCode: 0, signal: '' })
+  const activate = h.lastViewPush('view-1', BROKER_CHANNELS.ACTIVATE)
+  assert.equal(activate.payload.terminalId, t2, '同项目回退应 push ACTIVATE 切到 t2')
+  assert.equal(h.broker.getViewState('view-1').activeTerminalId, t2)
+  // 另一项目的唯一会话退出 → 回退置 null，无 ACTIVATE（F-E renderer 侧负责重建）
+  const t3 = createTerminal(h, { requestId: 'r3', workspaceKey: 'ws-b' })
+  h.broker.handleHostEvent({ ...WIN_CMD, type: 'exit', terminalId: t3, exitCode: 0, signal: '' })
+  assert.equal(h.broker.getViewState('view-1').activeTerminalId, null)
+  const afterNull = h.lastViewPush('view-1', BROKER_CHANNELS.ACTIVATE)
+  assert.equal(afterNull.payload.terminalId, t2, 't3 退出后不应再发 ACTIVATE（lastViewPush 仍是 t1→t2 的）')
+})
+
+test('E：killActive 按 workspaceKey 守卫——切项目后不误杀他项目会话', () => {
+  const h = createHarness({ workspaces: WORKSPACES })
+  setupView(h)
+  const tA = createTerminal(h, { requestId: 'rA', workspaceKey: 'ws-a' })
+  const tB = createTerminal(h, { requestId: 'rB', workspaceKey: 'ws-b' })
+  assert.equal(h.broker.getViewState('view-1').activeTerminalId, tB) // 最后创建
+  // 当前项目是 ws-a，但 active 仍是 ws-b 的 tB（active seam）→ 守卫拦截
+  const result = h.broker.killActive({ viewId: 'view-1', workspaceKey: 'ws-a' })
+  assert.deepEqual(result, { status: 'noop', reason: 'workspace-mismatch' })
+  assert.equal(h.hostCommands.filter(c => c.type === 'kill').length, 0)
+  // 缺省 workspaceKey（e2e 裸调用）保持旧行为：杀当前 active
+  h.broker.killActive({ viewId: 'view-1' })
+  assert.deepEqual(h.hostCommands.at(-1), { ...WIN_CMD, type: 'kill', terminalId: tB })
+})
+
 test('E：activateWorkspace 未授权/超限经 grant 拒绝（抛 TerminalProtocolError）', () => {
   const h = createHarness({ workspaces: WORKSPACES })
   setupView(h)
