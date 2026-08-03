@@ -17,7 +17,9 @@ const API_BASE_PRESETS = Object.freeze([
   { id: 'openai', agentType: 'codex', label: 'OpenAI', url: 'https://api.openai.com/v1', apiFormat: 'responses', keywords: ['openai', 'official', 'gpt'] },
   { id: 'volcengine-agentplan-codex', agentType: 'codex', label: '火山 AgentPlan', url: 'https://ark.cn-beijing.volces.com/api/coding/v3', apiFormat: 'chat', keywords: ['volcengine', 'ark', '火山'] },
   { id: 'doubao-seed-codex', agentType: 'codex', label: '豆包 Seed', url: 'https://ark.cn-beijing.volces.com/api/v3', apiFormat: 'chat', keywords: ['doubao', 'volcengine', '豆包'] },
-  { id: 'deepseek', agentType: 'codex', label: 'DeepSeek', url: 'https://api.deepseek.com', apiFormat: 'chat', keywords: ['deepseek', '深度求索'] },
+  // DeepSeek v4-flash 起原生支持 Responses API（官方专为 Codex 适配），
+  // 不再默认锁定 chat 接口；不填 apiFormat 即走全局默认 responses。
+  { id: 'deepseek', agentType: 'codex', label: 'DeepSeek', url: 'https://api.deepseek.com', keywords: ['deepseek', '深度求索'] },
   { id: 'zhipu', agentType: 'codex', label: '智谱 GLM', url: 'https://open.bigmodel.cn/api/paas/v4', apiFormat: 'chat', keywords: ['zhipu', 'glm', 'bigmodel', '智谱'] },
   { id: 'bailian', agentType: 'codex', label: '阿里云百炼', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiFormat: 'chat', keywords: ['bailian', 'dashscope', 'qwen', '百炼', '通义'] },
   { id: 'kimi-api', agentType: 'codex', label: 'Kimi API', url: 'https://api.moonshot.cn/v1', apiFormat: 'chat', keywords: ['kimi', 'moonshot', '月之暗面'] },

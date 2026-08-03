@@ -30,7 +30,9 @@ test('API Base catalog separates Claude and Codex protocol presets', () => {
   })
   assert.ok(claude.every(item => item.agentType === 'claude'))
   assert.ok(codex.some(item => item.id === 'openai' && item.apiFormat === 'responses'))
-  assert.ok(codex.some(item => item.id === 'deepseek' && item.apiFormat === 'chat'))
+  // DeepSeek 不锁定默认接口：v4-flash 起原生支持 Responses API，
+  // 省略 apiFormat 即走全局默认 responses（与 mindcraft-api 一致）。
+  assert.ok(codex.some(item => item.id === 'deepseek' && !('apiFormat' in item)))
   assert.deepEqual(codex.find(item => item.id === 'kimi-coding-plan'), {
     id: 'kimi-coding-plan',
     agentType: 'codex',
