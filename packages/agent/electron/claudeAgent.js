@@ -92,6 +92,7 @@ const {
   CANCELLED_INTERACTIVE_REQUEST,
   createClaudeInteractiveRequestRegistry,
 } = require('./claude/interactiveRequestRegistry')
+const { createParkedQueryRegistry } = require('./claude/parkedQueryRegistry')
 
 // 用户在询问弹窗中主动选择 '暂不回答' 的哨兵值，与中断取消区分。
 const USER_DECLINED_ASK_QUESTION = Symbol('user-declined-ask-question')
@@ -1273,7 +1274,28 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       return null
     }
   })
-  ipcMain.handle(CLAUDE_CHANNELS.DELETE_SESSION_FILE, (_, { filePath }) => {
+  ipcMain.handle(CLAUDE_CHANNELS.DELETE_SESSION_FILE, async (_, { filePath }) => {
+    // 删除会话时同步回收其 CLI 进程，避免子进程变孤儿常驻：
+    // 已完成 turn 的驻留 query 直接 close；仍在运行的 run 按用户中止处理（对齐 AGENT_ABORT）。
+    try {
+      let db = null
+      try { db = await getDb({ userDataDir: getMindCraftUserDataDir() }) } catch (_) {}
+      const record = (db && findByProviderScan(db, 'claude', { filePath }))
+        || findSessionRecordByProvider({ agent: 'claude', filePath }, sessionRegistryOptionsForTest || {})
+      const chatKey = record?.chatKey || ''
+      if (chatKey) {
+        parkedQueries.close(chatKey, '会话已删除')
+        const active = agentSessions.get(chatKey)
+        if (active && !active.abortRequested) {
+          active.abortRequested = true
+          interactiveRequests.cancelRun(chatKey, active.runId)
+          try { active.abortController?.abort?.() } catch (_) {}
+          try { active.query?.close?.() } catch (_) {}
+        }
+      }
+    } catch (e) {
+      console.warn('[claude-delete-session-file] runtime cleanup failed:', e?.message || e)
+    }
     return deleteClaudeSessionArtifacts(filePath)
   })
   ipcMain.handle(CLAUDE_CHANNELS.SAVE_CODE_PANEL_STATE, (_, payload) => {
@@ -2742,6 +2764,13 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   // 并对应磁盘上的 `<cliSessionId>.jsonl`。磁盘 artifact 不应使用 chatKey 定位。
   const agentSessions = new Map()  // chatKey -> { runId, query, event, abortController, model, cwd }
   const cliSessionIds = new Map()  // chatKey -> SDK session_id (for resume)
+  // 已完成 turn 的驻留 CLI 进程回收：done 后子进程不退出（等待后台收尾），
+  // 闲置超时由 reaper 关闭，避免文件 watcher/内存常驻累积。下条消息走 resume 重建。
+  const parkedQueries = createParkedQueryRegistry({
+    idleMs: Number(process.env.MINDCRAFT_CLAUDE_PARKED_IDLE_MS) || 10 * 60 * 1000,
+    log: (msg) => console.log(`[Claude] 回收驻留查询，${msg}`),
+  })
+  parkedQueries.startReaper()
   const sessionModels = new Map()  // chatKey -> model used by last completed query
   const metricsPollers = new Map() // chatKey -> { runId, interval, startTime }
   const slowNoticeSent = new Set() // chatKey 已提示"响应较慢"
@@ -2768,6 +2797,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       try { session.query?.close?.() } catch (_) {}
       releaseClaudeRun(sid, session.runId)
     }
+    parkedQueries.closeAll('运行时重置')
     clearAllStores()
     // 注意：不清理 cliSessionIds。它们是 renderer chatKey -> SDK 会话 UUID 的映射，
     // 仅用于 resume 查询，不依赖当前 SDK 实例。Provider 切换后 renderer 会重新注册所有聊天。
@@ -2940,6 +2970,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         abortRequested: false,
         resultReceived: false,
       }
+      // 新 turn 开始：上一个已完成 turn 的驻留进程不再需要（resume 由新进程接手）。
+      parkedQueries.close(chatKey, '新查询开始')
       agentSessions.set(chatKey, sessionRun)
       const bootWatch = setTimeout(() => {
         if (!gotAnyMessage && ownsClaudeRun(agentSessions, chatKey, runId)) {
@@ -3327,6 +3359,14 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             pendingSessionMetaByChatKey.delete(chatKey)
             safeSend(sender, CLAUDE_CHANNELS.AGENT_DONE, finalPayload)
             releaseClaudeRun(chatKey, runId)
+            // done 已送达但子进程仍驻留（等待后台收尾事件）。登记为 parked，
+            // 由 reaper 在闲置超时后关闭，避免 watcher/内存随会话数累积。
+            parkedQueries.park(chatKey, {
+              query: q,
+              abortController,
+              tracker: backgroundTaskTracker,
+              runId,
+            })
             return true
           }
 
@@ -3527,6 +3567,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           }
         } finally {
           clearTimeout(bootWatch)
+          // 消息循环已结束（子进程退出/被回收）：同步移除 parked 登记，避免重复 close
+          parkedQueries.untrack(chatKey, runId)
           // 停止 metrics 轮询器
           const poller = metricsPollers.get(chatKey)
           if (poller?.runId === runId) {
