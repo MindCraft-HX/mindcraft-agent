@@ -1,6 +1,30 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 
 /**
+ * 写剪贴板：优先标准 Clipboard API；当文档无焦点（如焦点滞留在已隐藏的
+ * 原生终端视图）或无权限时 writeText 会 reject，降级到 Electron 主进程
+ * 剪贴板（不依赖文档焦点）。返回是否写入成功。
+ */
+async function writeClipboardText(text) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    // 无权限/文档无焦点 → 尝试 Electron 降级
+  }
+  try {
+    const clipboard = window.electronAPI?.clipboard?.()
+    if (clipboard && typeof clipboard.writeText === 'function') {
+      clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // 降级不可用则静默失败
+  }
+  return false
+}
+
+/**
  * 划词复制 Composable
  * 鼠标拖动选中文本后，在选区末尾浮出复制按钮
  *
@@ -81,16 +105,13 @@ export function useSelectionCopy(containerRef) {
     const text = sel.toString()
     if (!text) return
 
-    try {
-      await navigator.clipboard.writeText(text)
-      copied.value = true
-      setTimeout(() => {
-        showBtn.value = false
-        copied.value = false
-      }, 800)
-    } catch {
-      // 降级：无 clipboard 权限时静默失败
-    }
+    const ok = await writeClipboardText(text)
+    if (!ok) return
+    copied.value = true
+    setTimeout(() => {
+      showBtn.value = false
+      copied.value = false
+    }, 800)
   }
 
   /** 外部调用：手动关闭按钮 */

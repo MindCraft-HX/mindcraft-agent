@@ -28,7 +28,9 @@ function createFakeView() {
     loadFile(p) { this.loadedFiles.push(p) },
     isDestroyed() { return this.destroyed },
     close() { this.destroyed = true },
-    focus() {},
+    focus() { this.focused = true },
+    focused: false,
+    isFocused() { return this.focused },
   }
   const view = {
     webContents: wc,
@@ -50,6 +52,10 @@ function createFakeWindow() {
         const i = children.indexOf(v)
         if (i >= 0) children.splice(i, 1)
       },
+    },
+    webContents: {
+      focusCount: 0,
+      focus() { this.focusCount += 1 },
     },
   }
 }
@@ -332,4 +338,34 @@ test('focusView（T5c）：view 不可见时排队 one-shot pendingFocus，转�
   // 已可见时 focusView 直接生效
   assert.deepEqual(h.manager.focusView({ windowId: W, viewEpoch: 1 }), { applied: true })
   assert.equal(focusCalls, 2)
+})
+
+test('焦点归还：持焦 view 被隐藏/移除时焦点还给主窗口；未持焦不打扰', () => {
+  const h = createHarness()
+  h.manager.ensureView({ windowId: W, window: h.win })
+  const view = h.viewOf(W)
+  h.manager.markReady(view.webContents.id)
+  const visibleFactors = { hostVisible: true, windowVisible: true, terminalMode: true, unoccluded: true }
+  const hiddenFactors = { ...visibleFactors, terminalMode: false }
+
+  // 可见且持焦 → 隐藏 → 焦点归还主窗口（否则主页面 document.hasFocus()
+  // 持续 false，navigator.clipboard 等需焦点 API 被静默拒绝）
+  h.manager.submitVisibility({ windowId: W, viewEpoch: 1, visibilityRevision: 1, factors: visibleFactors })
+  assert.equal(view.visible, true)
+  view.webContents.focus()
+  h.manager.submitVisibility({ windowId: W, viewEpoch: 1, visibilityRevision: 2, factors: hiddenFactors })
+  assert.equal(view.visible, false)
+  assert.equal(h.win.webContents.focusCount, 1)
+
+  // 未持焦时隐藏 → 不打扰（用户已自行点回主页面）
+  h.manager.submitVisibility({ windowId: W, viewEpoch: 1, visibilityRevision: 3, factors: visibleFactors })
+  view.webContents.focused = false
+  h.manager.submitVisibility({ windowId: W, viewEpoch: 1, visibilityRevision: 4, factors: hiddenFactors })
+  assert.equal(h.win.webContents.focusCount, 1)
+
+  // removeView 路径（teardown 回收）：持焦被回收同样归还
+  h.manager.submitVisibility({ windowId: W, viewEpoch: 1, visibilityRevision: 5, factors: visibleFactors })
+  view.webContents.focus()
+  h.manager.destroyWindow(W)
+  assert.equal(h.win.webContents.focusCount, 2)
 })

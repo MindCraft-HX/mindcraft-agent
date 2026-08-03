@@ -149,6 +149,18 @@ function createTerminalViewManager({
     }
     records.set(windowId, record)
 
+    // 焦点归还：view 持焦时被隐藏/移除，焦点会滞留在不可见视图上（主页面
+    // document.hasFocus() 持续 false，剪贴板等需焦点的 API 被静默拒绝）。
+    // 仅在 view 确实持焦时归还——用户已自行点回主页面（isFocused=false）
+    // 或窗口正销毁时不打扰。
+    const restoreFocusIfHeld = () => {
+      try {
+        if (view.webContents.isFocused()) window.webContents.focus()
+      } catch {
+        // 窗口/视图销毁竞态，忽略
+      }
+    }
+
     coordinator.registerSurface({
       surfaceId: viewId,
       viewEpoch,
@@ -159,6 +171,7 @@ function createTerminalViewManager({
           } catch {
             // 竞态忽略
           }
+          if (!visible) restoreFocusIfHeld()
         },
         setBounds(bounds) {
           try {
@@ -173,6 +186,7 @@ function createTerminalViewManager({
           } catch {
             // 窗口已销毁，忽略
           }
+          restoreFocusIfHeld()
         },
         focus() {
           try {
