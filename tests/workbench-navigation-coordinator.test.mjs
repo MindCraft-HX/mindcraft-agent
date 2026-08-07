@@ -163,7 +163,44 @@ test('already-active navigation short-circuits without bumping the epoch or re-n
   assert.equal(again.accepted, true)
   assert.equal(again.reason, 'already-active')
   assert.equal(coordinator.getEpoch(), 1, '重复导航不涨 epoch')
-  assert.equal(dispatched.length, 1, '重复导航不再下发 adapter')
+  assert.equal(dispatched.length, 1, 'legacy 模式重复导航不再下发 adapter')
+})
+
+test('workspace 模式：already-active 短路不吞 adapter 交付（侧栏假死回归）', async () => {
+  // 复现现场（验收回归）：回过首页/插件页再点"项目"后，lastNavigation
+  // 停在裸工作区路由 /main/codeHub；此后侧栏"对话/文档"的目标 fullPath
+  // 与确认路由一致。workspace 模式下路由不编码目标模块，短路若吞掉
+  // adapter 交付，store.open 永不执行——侧栏图标点击假死，重启才恢复。
+  const router = createMockRouter()
+  const dispatched = []
+  // 模拟真实 workbench adapter：原地（目标即当前路由）不 push，只做内容激活
+  const adapter = {
+    dispatch: async (intent) => {
+      dispatched.push(intent)
+      return { accepted: true, requestId: intent.requestId }
+    },
+  }
+  const coordinator = createNavigationCoordinator({ router, adapter, workspaceRouting: true })
+  // 初始确认：裸工作区路由（等价于"首页 → 项目"后的状态）
+  router.confirm({ path: '/main/codeHub' })
+
+  const chat = await coordinator.dispatch(
+    { requestId: 'w1', type: 'focus-chat' },
+    { origin: 'sidebar' },
+  )
+  assert.equal(chat.accepted, true)
+  assert.equal(dispatched.length, 1, 'workspace 模式 already-active 不得吞掉 adapter 交付')
+  assert.equal(dispatched[0].type, 'focus-chat')
+  assert.equal(router.pushed.length, 0, '原地导航不发 router.push')
+  assert.equal(coordinator.getEpoch(), 0, '原地导航不涨 epoch')
+
+  const docs = await coordinator.dispatch(
+    { requestId: 'w2', type: 'open-document', resourceId: 'legacy://document-viewer' },
+    { origin: 'sidebar' },
+  )
+  assert.equal(docs.accepted, true)
+  assert.equal(dispatched.length, 2)
+  assert.equal(dispatched[1].type, 'open-document')
 })
 
 test('open-preview 即使路由已 active 仍下发 adapter（B4：二次消息链接 URL 不被吞）', async () => {

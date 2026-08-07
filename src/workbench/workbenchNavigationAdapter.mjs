@@ -68,11 +68,18 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
       if (!intent) return { accepted: false, reason: 'invalid-intent' }
       // 单一工作区（边界6b）：所有 intent 恒映射 /main/codeHub——侧栏
       // "文档/对话"点击 = 跳回项目工作区并聚焦对应模块 tab（store.open）
-      const currentPath = router.currentRoute?.value?.path
+      const currentRoute = router.currentRoute?.value
       const route = resolveIntentRoute(intent, { workspace: true })
       if (!route) return { accepted: false, reason: 'unsupported-intent' }
-      // 原地打开（路径未变且无 query 更新）跳过冗余导航，直接激活内容
-      if (route.path !== currentPath || (route.query && Object.keys(route.query).length)) {
+      // 原地打开（目标与当前路由一致）跳过冗余导航，直接激活内容。
+      // 优先 fullPath 精确比较：query 也完全相同时跳过——coordinator 会把
+      // already-active 的 intent 透传过来，重复 push 只制造 redundant
+      // navigation 噪音；测试 fake 无 resolve 时回退 path+query 启发式。
+      const targetFullPath = typeof router.resolve === 'function' ? router.resolve(route).fullPath : null
+      const isSameRoute = targetFullPath !== null
+        ? targetFullPath === currentRoute?.fullPath
+        : route.path === currentRoute?.path && !(route.query && Object.keys(route.query).length)
+      if (!isSameRoute) {
         try {
           await router.push(route)
         } catch (error) {

@@ -142,7 +142,16 @@ export function createNavigationCoordinator({
     // md-content 通道，不依赖 adapter 再交付）。
     const needsAdapterPayloadDelivery = intent.type === 'open-preview'
     if (!needsAdapterPayloadDelivery && isAlreadyActive(fullPath)) {
-      return { accepted: true, reason: 'already-active', requestId: intent.requestId, epoch }
+      // workspace 模式（Workbench 正式 UI）：路由不编码目标模块（全部 intent
+      // 恒映射 /main/codeHub），模块聚焦经 adapter → store.open 完成——短路
+      // 只能省冗余 router 导航，intent 仍须交付 adapter；否则"回过首页/插件
+      // 页再点项目"后 lastNavigation 停在裸工作区路由，整侧栏激活被吞（图标
+      // 点击假死、重启才恢复）。legacy 模式路由即内容，维持原短路语义不变。
+      if (!workspaceRouting) {
+        return { accepted: true, reason: 'already-active', requestId: intent.requestId, epoch }
+      }
+      const result = await adapter.dispatch(intent)
+      return { ...(result || {}), requestId: intent.requestId, epoch }
     }
     epoch += 1
     const txEpoch = epoch
