@@ -505,3 +505,43 @@ test('边界7/8d：beside 分屏打开 + reveal + 已聚焦时 toggle 全屏/分
   assert.deepEqual(layout.groups[1].itemIds, ['chat:simple', 'document:home'])
   assert.equal(layout.groups[1].activeItemId, 'document:home')
 })
+
+test('focus-chat 模块入口（无会话 + beside）：active 时 toggle 全屏/分页，对齐文档/浏览器入口', async () => {
+  // 侧栏/首页"对话"入口与"文档/浏览器"同一手势（toggleItemPagedCommand）：
+  // 对话模块已聚焦时再点 = primary（全屏合并态）↔ secondary（分页）移动
+  const store = createWorkbenchStore({ persistence: null })
+  const adapter = createWorkbenchNavigationAdapter({ router: { async push() {} }, store })
+
+  // 侧栏"对话"点击（beside）：chat 落在 secondary
+  const first = await adapter.dispatch(intent({ type: 'focus-chat', target: 'beside' }))
+  assert.equal(first.accepted, true)
+  let layout = store.getSnapshot().layout
+  assert.equal(layout.groups.length, 2)
+  assert.deepEqual(layout.groups[1].itemIds, ['chat:simple'])
+  assert.equal(layout.groups[1].activeItemId, 'chat:simple')
+
+  // 对话模块已聚焦时再点 = toggle 到 primary（全屏合并态）
+  await adapter.dispatch(intent({ type: 'focus-chat', target: 'beside' }))
+  layout = store.getSnapshot().layout
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub', 'chat:simple'])
+  assert.equal(layout.groups[0].activeItemId, 'chat:simple')
+
+  // 全屏态再点 = toggle 回 secondary（分页）
+  await adapter.dispatch(intent({ type: 'focus-chat', target: 'beside' }))
+  layout = store.getSnapshot().layout
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(layout.groups[1].itemIds, ['chat:simple'])
+  assert.equal(layout.groups[1].activeItemId, 'chat:simple')
+
+  // 携带 chatTarget 的 intent 永不 toggle：对话模块已聚焦时也保持 reveal +
+  // 会话定位语义（首页会话卡片二次点击不得被吞成纯移动）
+  const targeted = await adapter.dispatch(intent({
+    type: 'focus-chat',
+    target: 'beside',
+    chatTarget: { sessionId: 's-1' },
+  }))
+  assert.equal(targeted.accepted, true)
+  layout = store.getSnapshot().layout
+  assert.deepEqual(layout.groups[1].itemIds, ['chat:simple'])
+  assert.equal(layout.groups[1].activeItemId, 'chat:simple')
+})

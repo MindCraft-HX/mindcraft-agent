@@ -116,6 +116,19 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
         }
 
         if (intent.type === 'focus-chat') {
+          // 全屏/分页 toggle（对齐"文档/浏览器"入口，同一 toggleItemPagedCommand
+          // 状态机）：侧栏/首页"对话"入口（无会话定位 + beside）——对话模块是
+          // 所在 group 的 active tab 时在 primary（全屏合并态）↔ secondary
+          //（分页）之间移动；否则 beside 打开/reveal 聚焦。携带 chatTarget 的
+          // intent（跳到具体会话，如首页会话卡片）永不 toggle——必须 reveal
+          // 并交付会话定位，否则二次点击会被吞成一次纯移动。
+          if (!intent.chatTarget?.sessionId && intent.target === 'beside') {
+            const toggled = toggleItemPagedCommand({ itemId: CHAT_ITEM_ID, store, layout: store.getSnapshot().layout })
+            if (toggled.status === 'blocked') {
+              return { accepted: false, requestId: intent.requestId, reason: toggled.reason }
+            }
+            return { accepted: true, requestId: intent.requestId, intent }
+          }
           const chatBlocked = openSingleton(CHAT_ITEM_ID, intent)
           if (chatBlocked) {
             return { accepted: false, requestId: intent.requestId, reason: chatBlocked }
