@@ -202,14 +202,17 @@ const controller = useBrowserPreviewController({
 const adapter = createBrowserPreviewAdapter({ controller })
 
 // ---- 全屏/分页 toggle（验收 Q1，镜像 DocumentHome 内页按钮） ----
-// 布局订阅：按钮方向（分页 / 全屏）跟随浏览器模块所在 group；点击走
-// splitItemCommand 在 primary（全屏合并态）↔ secondary（分页）之间移动。
-const layoutSnapshot = shallowRef(store.getSnapshot().layout)
+// 布局订阅：按钮方向（分页 / 全屏）跟随浏览器模块所在 group 与最大化态；
+// 点击走 splitItemCommand——secondary 时全屏 = 临时最大化（布局不动），
+// primary 时分页 = 移回 secondary。
+const storeSnapshot = shallowRef(store.getSnapshot())
 let unsubscribeLayout = null
 
 const splitTarget = computed(() => {
-  const group = layoutSnapshot.value.groups.find(candidate => candidate.itemIds.includes(WEB_PREVIEW_ITEM_ID))
+  const group = storeSnapshot.value.layout.groups.find(candidate => candidate.itemIds.includes(WEB_PREVIEW_ITEM_ID))
   if (!group) return ''
+  // 所在 group 已最大化（全屏）→ 按钮 = 分页（退出最大化）
+  if (storeSnapshot.value.maximizedGroupId === group.id) return 'right'
   return group.id === PRIMARY_GROUP_ID ? 'right' : 'left'
 })
 
@@ -301,7 +304,7 @@ onMounted(() => {
   unbindAdapter = registry.bindAdapter(WEB_PREVIEW_ITEM_ID, adapter)
   adapterRuntime?.notifyAdapterChanged(WEB_PREVIEW_ITEM_ID)
   document.addEventListener('keydown', onShortcutKeydown, true)
-  unsubscribeLayout = store.subscribe(next => { layoutSnapshot.value = next.layout })
+  unsubscribeLayout = store.subscribe(next => { storeSnapshot.value = next })
 })
 
 onBeforeUnmount(() => {

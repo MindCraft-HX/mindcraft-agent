@@ -30,6 +30,8 @@ import {
   mergeSecondaryGroup,
   resizeGroups,
   setInputDockExpandedSize,
+  PRIMARY_GROUP_ID,
+  SECONDARY_GROUP_ID,
 } from './layoutModel.mjs'
 
 const DEFAULT_DEBOUNCE_MS = 300
@@ -67,6 +69,9 @@ export function createWorkbenchStore({
   let saveTimer = null
   let saveInFlight = false
   let bootPromise = null
+  // 模块全屏 = 所在 group 临时最大化（整窗接管）：纯运行时 UI 状态——
+  // 不进 layout、不持久化（重启/重载后恢复分屏），退出最大化布局原样恢复。
+  let maximizedGroupId = null
   const listeners = new Set()
 
   function snapshot() {
@@ -76,6 +81,7 @@ export function createWorkbenchStore({
       windowInstanceId,
       dirty,
       lastSaveError,
+      maximizedGroupId,
     }
   }
 
@@ -162,6 +168,11 @@ export function createWorkbenchStore({
     const next = apply(layout, args)
     if (sameLayout(next, layout)) return snapshot()
     layout = next
+    // 最大化自动解除：任何 mutation 把激活归属迁出最大化 group（跨组激活、
+    // 最大化组腾空被 merge 等）→ 解除最大化，保证被激活的内容必然可见
+    if (maximizedGroupId && layout.activeGroupId !== maximizedGroupId) {
+      maximizedGroupId = null
+    }
     dirty = true
     scheduleSave()
     notify()
@@ -209,6 +220,19 @@ export function createWorkbenchStore({
     resize(primarySize) { return dispatch('resize', [primarySize]) },
     /** T5e：input dock 展开高度偏好持久化（设计 8.1）——typed op 公共入口。 */
     setInputDockExpandedSize(px) { return dispatch('setInputDockExpandedSize', [px]) },
+
+    /**
+     * 模块全屏（临时最大化）：groupId 为 PRIMARY/SECONDARY 时该 group 整窗
+     * 接管（另一 group 与 splitter 隐藏，布局不变）；null 退出最大化。
+     * 纯运行时状态——不 dirty、不落盘；跨组激活由 dispatch 自动解除。
+     */
+    setMaximizedGroup(groupId) {
+      const next = groupId === PRIMARY_GROUP_ID || groupId === SECONDARY_GROUP_ID ? groupId : null
+      if (next === maximizedGroupId) return snapshot()
+      maximizedGroupId = next
+      notify()
+      return snapshot()
+    },
 
     /** 立即写盘（应用退出/窗口关闭前调用）；无脏数据或不可持久化时直接返回。 */
     flush,

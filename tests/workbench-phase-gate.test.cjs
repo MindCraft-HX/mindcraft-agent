@@ -173,11 +173,17 @@ test('narrow-shell parking folds secondary without rewriting ownership (P3-7b)',
   // shell：ResizeObserver 判定 + parked 时 secondary/splitter 隐藏、primary 占满
   // （边界2 起模板收敛到 computed：表达式主体仍在 secondaryVisible/splitterVisible 内）
   assert.match(shell, /new ResizeObserver\(\(\) => updateNarrowParked\(\)\)/)
-  assert.match(shell, /const secondaryVisible = computed\(\(\) =>\s*\(twoGroups\.value && !narrowParked\.value\) \|\| showSecondaryDropTarget\.value/)
-  assert.match(shell, /const splitterVisible = computed\(\(\) =>\s*twoGroups\.value && !narrowParked\.value/)
+  // 模块全屏（2026-08-10 用户定稿）：最大化态经 maximizedGroupId 隐藏另一
+  // group + splitter（primary v-show=primaryVisible；布局不动、退出原样恢复）
+  assert.match(shell, /const secondaryVisible = computed\(\(\) =>\s*\(\(twoGroups\.value && !narrowParked\.value\) \|\| showSecondaryDropTarget\.value\)\s*&& maximizedGroupId\.value !== PRIMARY_GROUP_ID/)
+  assert.match(shell, /const primaryVisible = computed\(\(\) => maximizedGroupId\.value !== SECONDARY_GROUP_ID\)/)
+  assert.match(shell, /v-show="primaryVisible"/)
+  assert.match(shell, /const splitterVisible = computed\(\(\) =>\s*twoGroups\.value && !narrowParked\.value && !maximizedGroupId\.value/)
   assert.match(shell, /v-if="splitterVisible"/)
   assert.match(shell, /v-show="secondaryVisible"/)
-  assert.match(shell, /parkedGroupId: narrowParked\.value \? SECONDARY_GROUP_ID : null/)
+  // parked group：最大化态 = 另一 group 临时 park；窄屏 parked 为既有机制
+  assert.match(shell, /parkedGroupId: maximizedGroupId\.value/)
+  assert.match(shell, /: \(narrowParked\.value \? SECONDARY_GROUP_ID : null\)/)
   // parked 提升：导航命中 parked item 经 queueMicrotask 移入 primary（不重入 dispatch）
   assert.match(shell, /resolveParkedPromotion\(next\.layout\)/)
   assert.match(shell, /queueMicrotask/)
@@ -274,8 +280,10 @@ test('Ctrl+W ignores key auto-repeat (R7)', () => {
 
 test('in-flight splitter drag is cancelled when the splitter unmounts (R6)', () => {
   // narrowParked 翻转销毁 splitter（v-if），在途拖拽不取消则 dragState 残留、
-  // 布局冻结在 dragSize（pointermove/up 随元素销毁丢失）
-  assert.match(shell, /watch\(narrowParked, parked => \{\s*if \(parked\) cancelSplitterDrag\(\)/)
+  // 布局冻结在 dragSize（pointermove/up 随元素销毁丢失）；最大化切换同样销毁
+  // splitter（splitterVisible 翻 false）——同一取消收口
+  assert.match(shell, /watch\(narrowParked, parked => \{\s*if \(parked\) \{\s*cancelSplitterDrag\(\)/)
+  assert.match(shell, /watch\(maximizedGroupId, \(\) => \{\s*cancelSplitterDrag\(\)/)
   assert.match(shell, /function cancelSplitterDrag\(\) \{\s*if \(!dragState\) return/)
   assert.match(shell, /removeEventListener\('pointerup', onSplitterUp\)/)
 })
@@ -396,9 +404,11 @@ test('sidebar entries converge to the single workspace and show a pending badge 
   // legacy adapter（flag 关）不开 workspace——历史映射 /main/mdViewer 不变
   assert.match(intent, /const route = resolveIntentRoute\(intent\)/)
 
-  // workbench adapter 恒 workspace 解析；原地激活跳过冗余导航
+  // workbench adapter 恒 workspace 解析；原地激活跳过冗余导航（fullPath 精确
+  // 比较：coordinator 透传的已激活 intent 不再制造 redundant push）
   const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
-  assert.match(adapter, /const currentPath = router\.currentRoute\?\.value\?\.path/)
+  assert.match(adapter, /const currentRoute = router\.currentRoute\?\.value/)
+  assert.match(adapter, /targetFullPath === currentRoute\?\.fullPath/)
   assert.match(adapter, /resolveIntentRoute\(intent, \{ workspace: true \}\)/)
   const coordinator = fs.readFileSync(path.join(root, 'src', 'workbench', 'navigationCoordinator.mjs'), 'utf8')
   assert.match(coordinator, /workspaceRouting = false/)
@@ -655,8 +665,10 @@ test('browser module in-page toggle button moves web:preview between groups (验
   assert.match(chrome, /v-if="splitTarget"/)
   assert.match(chrome, /\$t\(splitTarget === 'left' \? 'preview\.toggleFull' : 'preview\.togglePaged'\)/)
   assert.match(chrome, /splitItemCommand\(\{ itemId: WEB_PREVIEW_ITEM_ID, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
-  assert.match(chrome, /store\.subscribe\(next => \{ layoutSnapshot\.value = next\.layout \}\)/)
-  // 模块所在 group 判定：primary → 'right'（点击=分页），否则 'left'（全屏）
+  assert.match(chrome, /store\.subscribe\(next => \{ storeSnapshot\.value = next \}\)/)
+  // 模块所在 group 判定：primary → 'right'（点击=分页），否则 'left'（全屏）；
+  // 所在 group 已最大化 → 'right'（点击=退出最大化）
+  assert.match(chrome, /if \(storeSnapshot\.value\.maximizedGroupId === group\.id\) return 'right'/)
   assert.match(chrome, /return group\.id === PRIMARY_GROUP_ID \? 'right' : 'left'/)
 
   // 侧栏"浏览器"入口（无 URL + beside，验收 Q1）→ toggleItemPagedCommand 复用

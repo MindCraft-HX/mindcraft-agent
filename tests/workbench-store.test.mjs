@@ -280,3 +280,40 @@ test('dispose stops notifications and boot is idempotent', async () => {
   store.open('note:readme', NOTE)
   assert.equal(notified, 0)
 })
+
+test('maximizedGroupId：set/clear + 跨组激活自动解除 + 不进持久化载荷', async () => {
+  const { scheduler } = createManualScheduler()
+  const persistence = createPersistence({ loadResult: { ok: true, layout: null, windowInstanceId: 'w1' } })
+  const store = createWorkbenchStore({ persistence, scheduler })
+  await store.boot()
+
+  store.open('chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  assert.equal(store.getSnapshot().maximizedGroupId, null)
+
+  // 进入/重复进入/退出
+  store.setMaximizedGroup('group-secondary')
+  assert.equal(store.getSnapshot().maximizedGroupId, 'group-secondary')
+  store.setMaximizedGroup('group-secondary')
+  assert.equal(store.getSnapshot().maximizedGroupId, 'group-secondary')
+  // 非法值归一为 null（退出）
+  store.setMaximizedGroup('bogus-group')
+  assert.equal(store.getSnapshot().maximizedGroupId, null)
+
+  // 同组激活（最大化 group 内切 tab）→ 最大化保留
+  store.setMaximizedGroup('group-secondary')
+  store.open('chat:simple', { type: 'chat', singleton: true }, { target: 'active' })
+  assert.equal(store.getSnapshot().maximizedGroupId, 'group-secondary')
+
+  // 跨组激活（点回项目区）→ 自动解除（被激活内容必须可见）
+  store.open('agent:codehub', { type: 'agent', singleton: true }, { target: 'active' })
+  assert.equal(store.getSnapshot().maximizedGroupId, null)
+
+  // 不持久化：save 载荷只有 windowInstanceId/revision/layout 三键
+  store.setMaximizedGroup('group-secondary')
+  await store.flush()
+  const saves = persistence.calls.save
+  assert.ok(saves.length > 0)
+  const payload = saves[saves.length - 1]
+  assert.equal('maximizedGroupId' in payload, false)
+  assert.deepEqual(Object.keys(payload).sort(), ['layout', 'revision', 'windowInstanceId'])
+})

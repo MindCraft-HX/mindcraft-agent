@@ -576,6 +576,7 @@ test('splitItemCommand 在 primary/secondary 之间移动（向右拆分/移回�
   assert.deepEqual(calls, [[homeId, SECONDARY_GROUP_ID]])
 
   // chat 已在 secondary → 移回 primary（移回左侧；腾空自动 merge 由 store.move 负责）
+  // ——fake store 无 setMaximizedGroup：legacy move 回退路径
   calls.length = 0
   layout = openItem(layout, chatId, { type: 'chat', singleton: true }, { target: 'beside' })
   assert.deepEqual(
@@ -583,6 +584,31 @@ test('splitItemCommand 在 primary/secondary 之间移动（向右拆分/移回�
     { status: 'moved', itemId: chatId, targetGroupId: PRIMARY_GROUP_ID },
   )
   assert.deepEqual(calls, [[chatId, PRIMARY_GROUP_ID]])
+
+  // 真实 store 路径（setMaximizedGroup 可用）：chat 在 secondary → 全屏 = 临时
+  // 最大化（布局不动、无 move）；再点 = 退出最大化
+  const capableCalls = []
+  const capable = {
+    _max: null,
+    getSnapshot() { return { maximizedGroupId: this._max } },
+    open(...args) { capableCalls.push(['open', ...args]) },
+    move(...args) { capableCalls.push(['move', ...args]) },
+    setMaximizedGroup(id) { capableCalls.push(['maximize', id]); this._max = id },
+  }
+  assert.deepEqual(
+    splitItemCommand({ itemId: chatId, store: capable, layout }),
+    { status: 'toggled', maximizedGroupId: SECONDARY_GROUP_ID },
+  )
+  assert.deepEqual(capableCalls, [
+    ['open', chatId, { type: 'chat', singleton: true }, { target: 'active' }],
+    ['maximize', SECONDARY_GROUP_ID],
+  ])
+  capableCalls.length = 0
+  assert.deepEqual(
+    splitItemCommand({ itemId: chatId, store: capable, layout }),
+    { status: 'toggled', maximizedGroupId: null },
+  )
+  assert.deepEqual(capableCalls, [['maximize', null]])
 
   // 未知 item / 缺参 → 拒绝且不触碰 store
   calls.length = 0
@@ -608,11 +634,14 @@ test('splitItemCommand 在 primary/secondary 之间移动（向右拆分/移回�
   assert.deepEqual(calls, [])
 })
 
-test('toggleDocumentHomePagedCommand: 文档模块是所在组 active tab 时 primary↔secondary，否则 reveal/open (边界11/12)', () => {
+test('toggleDocumentHomePagedCommand: 文档模块是所在组 active tab 时全屏=最大化/分页=移动，否则 reveal/open (边界11/12)', () => {
   const calls = []
   const store = {
+    _max: null,
     move(itemId, targetGroupId) { calls.push(['move', itemId, targetGroupId]) },
     open(itemId, item, opts) { calls.push(['open', itemId, opts]) },
+    getSnapshot() { return { maximizedGroupId: this._max } },
+    setMaximizedGroup(id) { calls.push(['maximize', id]); this._max = id },
   }
   const home = 'document:home'
   const docItem = { type: 'document-home', singleton: true }
@@ -630,7 +659,7 @@ test('toggleDocumentHomePagedCommand: 文档模块是所在组 active tab 时 pr
   assert.deepEqual(toggleDocumentHomePagedCommand({ store, layout }), { status: 'revealed' })
   assert.deepEqual(calls, [['open', home, { target: 'beside' }]])
 
-  // 在 secondary 且是 active tab → 移到 primary（全屏合并态）。
+  // 在 secondary 且是 active tab → 全屏 = secondary 临时最大化（布局不动，无 move）。
   // 谓词只看 activeItemId 不看 activeGroupId（评审 边界12-①）：strip 按钮所在
   // primary group 的 pointerdown capture 会先同步激活 primary——即使
   // activeGroupId 已被翻成 primary，回全屏 toggle 依然成立（修复前此场景
@@ -643,9 +672,18 @@ test('toggleDocumentHomePagedCommand: 文档模块是所在组 active tab 时 pr
   assert.equal(layout.groups[1].activeItemId, home)
   assert.deepEqual(
     toggleDocumentHomePagedCommand({ store, layout }),
-    { status: 'toggled', targetGroupId: PRIMARY_GROUP_ID },
+    { status: 'toggled', maximizedGroupId: SECONDARY_GROUP_ID },
   )
-  assert.deepEqual(calls, [['move', home, PRIMARY_GROUP_ID]])
+  // 激活归属同步 secondary（open active）后最大化；布局不动（无 move）
+  assert.deepEqual(calls, [['open', home, { target: 'active' }], ['maximize', SECONDARY_GROUP_ID]])
+
+  // 全屏态再点 = 退出最大化（原样恢复，无 move）
+  calls.length = 0
+  assert.deepEqual(
+    toggleDocumentHomePagedCommand({ store, layout }),
+    { status: 'toggled', maximizedGroupId: null },
+  )
+  assert.deepEqual(calls, [['maximize', null]])
 
   // 在 primary 且是 active tab → 移到 secondary（分页）
   calls.length = 0
@@ -685,11 +723,14 @@ test('toggleDocumentHomePagedCommand: 20 上限时 reveal 被阻断并明确提�
   }
 })
 
-test('toggleItemPagedCommand: 浏览器模块复用同一状态机（验收 Q1：primary↔secondary / reveal / 未知拒绝）', () => {
+test('toggleItemPagedCommand: 浏览器模块复用同一状态机（验收 Q1：全屏=最大化/分页=移动 / reveal / 未知拒绝）', () => {
   const calls = []
   const store = {
+    _max: null,
     move(itemId, targetGroupId) { calls.push(['move', itemId, targetGroupId]) },
     open(itemId, item, opts) { calls.push(['open', itemId, opts]) },
+    getSnapshot() { return { maximizedGroupId: this._max } },
+    setMaximizedGroup(id) { calls.push(['maximize', id]); this._max = id },
   }
   const preview = WEB_PREVIEW_ITEM_ID
   const previewItem = { type: 'web-preview', singleton: true }
@@ -699,15 +740,23 @@ test('toggleItemPagedCommand: 浏览器模块复用同一状态机（验收 Q1�
   assert.deepEqual(toggleItemPagedCommand({ itemId: preview, store, layout }), { status: 'revealed' })
   assert.deepEqual(calls, [['open', preview, { target: 'beside' }]])
 
-  // 在 secondary 且是 active tab → 移到 primary（全屏合并态）
+  // 在 secondary 且是 active tab → 全屏 = secondary 临时最大化（布局不动，无 move）
   calls.length = 0
   layout = openItem(layout, preview, previewItem, { target: 'beside' })
   assert.equal(layout.groups[1].activeItemId, preview)
   assert.deepEqual(
     toggleItemPagedCommand({ itemId: preview, store, layout }),
-    { status: 'toggled', targetGroupId: PRIMARY_GROUP_ID },
+    { status: 'toggled', maximizedGroupId: SECONDARY_GROUP_ID },
   )
-  assert.deepEqual(calls, [['move', preview, PRIMARY_GROUP_ID]])
+  assert.deepEqual(calls, [['open', preview, { target: 'active' }], ['maximize', SECONDARY_GROUP_ID]])
+
+  // 全屏态再点 = 退出最大化（原样恢复）
+  calls.length = 0
+  assert.deepEqual(
+    toggleItemPagedCommand({ itemId: preview, store, layout }),
+    { status: 'toggled', maximizedGroupId: null },
+  )
+  assert.deepEqual(calls, [['maximize', null]])
 
   // 在 primary 且是 active tab → 移到 secondary（分页）
   calls.length = 0

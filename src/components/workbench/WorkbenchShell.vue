@@ -5,6 +5,7 @@
       anchor 不销毁；merge 瞬间 item 的 Teleport target 原子切到 primary。
     -->
     <WorkbenchGroup
+      v-show="primaryVisible"
       :group="primaryGroup"
       :tabs="tabsFor(PRIMARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === PRIMARY_GROUP_ID"
@@ -127,7 +128,11 @@ const mountedIds = shallowRef(hostPlan.value.mounted)
 function advanceHostPlan() {
   hostPlan.value = resolveItemHostPlan(snapshot.value.layout, mountedIds.value, {
     shellVisible: props.visible,
-    parkedGroupId: narrowParked.value ? SECONDARY_GROUP_ID : null,
+    // 最大化态 = 另一 group 临时"park"（item 保持挂载与 Teleport target，
+    // 仅 visible/active 翻 false）；窄屏 parked 为既有机制
+    parkedGroupId: maximizedGroupId.value
+      ? (maximizedGroupId.value === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID)
+      : (narrowParked.value ? SECONDARY_GROUP_ID : null),
   })
   mountedIds.value = hostPlan.value.mounted
 }
@@ -224,10 +229,23 @@ provide(ADAPTER_RUNTIME_INJECT_KEY, {
 
 const twoGroups = computed(() => snapshot.value.layout.groups.length > 1)
 
+// 模块全屏（临时最大化）：整窗接管的 group；null = 正常分屏/合并
+const maximizedGroupId = computed(() => snapshot.value.maximizedGroupId || null)
+
 // group 数变化（分屏/合并）不触发 resize，也要重判 parked；parked 切换要推进 host 计划
 watch(twoGroups, () => updateNarrowParked())
 watch(narrowParked, parked => {
-  if (parked) cancelSplitterDrag() // 声明提升：splitter 销毁时在途拖拽必须取消（R6）
+  if (parked) {
+    cancelSplitterDrag() // 声明提升：splitter 销毁时在途拖拽必须取消（R6）
+    // 窄屏 parked 接管 secondary 的显隐——最大化态让位（避免两 group 同时不可见）
+    if (maximizedGroupId.value) store.setMaximizedGroup(null)
+  }
+  advanceHostPlan()
+})
+// 最大化切换同样销毁 splitter（splitterVisible 翻 false）：在途拖拽必须取消（同 R6）；
+// host 计划的 parked group 也要随最大化态重推
+watch(maximizedGroupId, () => {
+  cancelSplitterDrag()
   advanceHostPlan()
 })
 
@@ -246,9 +264,12 @@ function tabsFor(groupId) {
 }
 
 const secondaryVisible = computed(() =>
-  (twoGroups.value && !narrowParked.value) || showSecondaryDropTarget.value,
+  ((twoGroups.value && !narrowParked.value) || showSecondaryDropTarget.value)
+  && maximizedGroupId.value !== PRIMARY_GROUP_ID,
 )
-const splitterVisible = computed(() => twoGroups.value && !narrowParked.value)
+// 模块全屏：最大化 secondary 时 primary（项目区）整窗让位，布局不动
+const primaryVisible = computed(() => maximizedGroupId.value !== SECONDARY_GROUP_ID)
+const splitterVisible = computed(() => twoGroups.value && !narrowParked.value && !maximizedGroupId.value)
 
 // 窗口控制按钮只压在窗口最右缘的 strip 上：仅最右可见 group 渲染 spacer
 // 预留位（边界9）——分屏时 primary strip 渲染 spacer 只会白吃 138px。
@@ -264,6 +285,8 @@ const splitterVisible = computed(() => twoGroups.value && !narrowParked.value)
 // （togglePaged）——tooltip 不许诺第一次点击做不到的事
 const pagedToggleTitleKey = computed(() => {
   const homeGroup = snapshot.value.layout.groups.find(group => group.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
+  // 文档所在 group 已最大化 → 按钮 = 退出全屏（分页）
+  if (homeGroup && maximizedGroupId.value === homeGroup.id) return 'doc.togglePaged'
   return homeGroup && homeGroup.id === SECONDARY_GROUP_ID && homeGroup.activeItemId === DOCUMENT_HOME_ITEM_ID
     ? 'doc.toggleFull'
     : 'doc.togglePaged'

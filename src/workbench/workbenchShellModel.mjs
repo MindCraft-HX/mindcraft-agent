@@ -274,15 +274,43 @@ export function moveTabCommand({ tab, targetGroupId, store, layout } = {}) {
 /**
  * 向右拆分命令（设计 126：文档工具栏"向右拆分"图标，moveItem 复用）：
  * item 在 primary → 移入 secondary（无 secondary 时 moveItem ensureSecondary
- * 即分屏）；已在 secondary → 移回 primary（腾空 secondary 自动 merge）。
+ * 即分屏）；item 在 secondary → 全屏 = 所在 group 临时最大化（整窗接管，
+ * 布局不动；再点退出最大化原样恢复——见 maximizeSecondaryCommand）。
  * 不变式（primary 不搬空等）由 moveTabCommand 前置校验兜底。
  */
 export function splitItemCommand({ itemId, store, layout } = {}) {
   if (!itemId || !store || !layout) return { status: 'rejected', reason: 'invalid-item' }
   const source = layout.groups?.find(group => group.itemIds.includes(itemId))
   if (!source) return { status: 'rejected', reason: 'unknown-item' }
+  if (source.id === SECONDARY_GROUP_ID && typeof store.setMaximizedGroup === 'function') {
+    return maximizeSecondaryCommand({ itemId, store })
+  }
   const targetGroupId = source.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
   return moveTabCommand({ tab: { kind: 'item', itemId }, targetGroupId, store, layout })
+}
+
+/**
+ * 模块全屏（用户定稿 2026-08-10）：全屏 = secondary 临时最大化——整窗接管、
+ * 布局不动（同组其他分页、分屏比例全部保留），再点退出最大化原样恢复。
+ * 旧语义"移入 primary 等腾空 merge"在共享右栏时退化为左右挪动（对话与文档
+ * 共栏时永远进不了全屏），已废弃；primary 的 item 维持"分页 = 移回
+ * secondary"不变。最大化态在 workbenchStore 运行时（不持久化），跨组激活
+ * 自动解除。测试 fake 无 setMaximizedGroup 时调用方回退 legacy move 语义。
+ */
+function maximizeSecondaryCommand({ itemId, store } = {}) {
+  const maximized = typeof store.getSnapshot === 'function'
+    ? store.getSnapshot().maximizedGroupId || null
+    : null
+  if (maximized === SECONDARY_GROUP_ID) {
+    store.setMaximizedGroup(null)
+    return { status: 'toggled', maximizedGroupId: null }
+  }
+  // 先把激活归属同步到 secondary（toggle 谓词只看 group 内 active tab，
+  // activeGroupId 可能在 primary）——最大化后 Ctrl+W 等命令作用于可见 group
+  const descriptor = descriptorForItem(itemId)
+  if (descriptor) store.open(itemId, descriptor, { target: 'active' })
+  store.setMaximizedGroup(SECONDARY_GROUP_ID)
+  return { status: 'toggled', maximizedGroupId: SECONDARY_GROUP_ID }
 }
 
 /**
@@ -354,6 +382,11 @@ export function toggleItemPagedCommand({ itemId, store, layout } = {}) {
   if (!itemId) return { status: 'rejected', reason: 'invalid-item' }
   const group = layout?.groups?.find(candidate => candidate.itemIds.includes(itemId))
   if (group && group.activeItemId === itemId) {
+    // secondary 的 active tab → 全屏 = 临时最大化（布局不动，见
+    // maximizeSecondaryCommand）；primary 的 active tab → 分页 = 移回 secondary
+    if (group.id === SECONDARY_GROUP_ID && typeof store.setMaximizedGroup === 'function') {
+      return maximizeSecondaryCommand({ itemId, store })
+    }
     const targetGroupId = group.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
     store.move(itemId, targetGroupId)
     return { status: 'toggled', targetGroupId }

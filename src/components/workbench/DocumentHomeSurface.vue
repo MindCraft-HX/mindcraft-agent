@@ -52,23 +52,25 @@ const moduleSurfaceState = computed(() => ({
   groupId: props.surfaceState.groupId || 'workbench',
 }))
 
-// 布局订阅：拆分按钮的方向（右拆/移回）跟随模块所在 group
-const layoutSnapshot = shallowRef(store.getSnapshot().layout)
+// 布局订阅：拆分按钮的方向（全屏/分页）跟随模块所在 group 与最大化态
+const storeSnapshot = shallowRef(store.getSnapshot())
 let unsubscribeLayout = null
 
 const splitTarget = computed(() => {
-  const group = layoutSnapshot.value.groups.find(candidate => candidate.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
+  const group = storeSnapshot.value.layout.groups.find(candidate => candidate.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
   if (!group) return ''
+  // 所在 group 已最大化（全屏）→ 按钮 = 分页（退出最大化）
+  if (storeSnapshot.value.maximizedGroupId === group.id) return 'right'
   return group.id === PRIMARY_GROUP_ID ? 'right' : 'left'
 })
 
 function onSplitRight() {
-  // 模块级拆分（边界6 决策③：只有模块粒度，无文件级并排）
+  // 模块级拆分/全屏（边界6 决策③：只有模块粒度，无文件级并排）
   splitItemCommand({ itemId: DOCUMENT_HOME_ITEM_ID, store, layout: store.getSnapshot().layout })
 }
 
 onMounted(() => {
-  unsubscribeLayout = store.subscribe(next => { layoutSnapshot.value = next.layout })
+  unsubscribeLayout = store.subscribe(next => { storeSnapshot.value = next })
   const adapter = mdViewerRef.value?.createWorkbenchAdapter?.()
   if (adapter) {
     unbindAdapter = registry.bindAdapter(DOCUMENT_HOME_ITEM_ID, adapter)
