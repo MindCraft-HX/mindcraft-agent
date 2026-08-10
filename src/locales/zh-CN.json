@@ -366,6 +366,8 @@
 		"compress": "压缩上下文（AI 摘要）",
 		"compressShort": "压缩",
 		"compressed": "已压缩上下文",
+		"togglePaged": "分页",
+		"toggleFull": "全屏模式",
 		"send": "发送 (Enter)",
 		"sendShort": "发送",
 		"stop": "停止生成",

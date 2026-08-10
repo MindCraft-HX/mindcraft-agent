@@ -33,6 +33,15 @@
             @click="onCompress"
             :title="$t('chat.compress')"
           >{{ $t('chat.compressShort') }}</button>
+          <!-- 全屏/分页切换（镜像 mdViewer 的 splitTarget/split-right 协议）：
+               workbench 宿主（ChatSurface）下发 splitTarget 时出现，点击经
+               emit 交还宿主走 splitItemCommand；独立路由用法无 prop 不显示 -->
+          <button
+            v-if="splitTarget"
+            class="topbar-btn"
+            :title="$t(splitTarget === 'left' ? 'chat.toggleFull' : 'chat.togglePaged')"
+            @click="emit('split-right')"
+          >{{ $t(splitTarget === 'left' ? 'chat.toggleFull' : 'chat.togglePaged') }}</button>
         </div>
         <div class="drag-spacer"></div>
       </div>
@@ -98,7 +107,12 @@ const props = defineProps({
     type: Object,
     default: () => ({ visible: true, active: true, groupId: 'route' }),
   },
+  // 全屏/分页按钮（workbench 宿主下发）：'left'=在分页（按钮=全屏模式），
+  // 'right'=在全屏合并态（按钮=分页）；空串 = 非 workbench 用法，不显示
+  splitTarget: { type: String, default: '' },
 })
+
+const emit = defineEmits(['split-right'])
 
 // 主题
 const claudeTheme = useClaudeThemeStore()

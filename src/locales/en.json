@@ -366,6 +366,8 @@
 		"compress": "Compress Context (AI Summary)",
 		"compressShort": "Compress",
 		"compressed": "Context Compressed",
+		"togglePaged": "Paged",
+		"toggleFull": "Fullscreen",
 		"send": "Send (Enter)",
 		"sendShort": "Send",
 		"stop": "Stop Generating",

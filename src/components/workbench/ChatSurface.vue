@@ -7,7 +7,9 @@
   <ChatView
     ref="chatViewRef"
     :surface-state="chatSurfaceState"
+    :split-target="splitTarget"
     class="wb-chat-surface"
+    @split-right="onSplitRight"
   />
 </template>
 
@@ -18,12 +20,18 @@
  * 与 AgentSurface 同一接线模式：挂载时经 defineExpose 的
  * createWorkbenchAdapter() 绑定 registry（singleton 按 itemId），卸载
  * 对称解绑，经 ADAPTER_RUNTIME_INJECT_KEY 通知 shell 刷新订阅。
+ *
+ * 全屏/分页按钮（对齐 DocumentHomeSurface / BrowserPreviewChrome）：
+ * splitTarget 跟随模块所在 group，点击走 splitItemCommand 在 primary
+ *（全屏合并态）↔ secondary（分页）之间移动。
  */
-import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { ChatView } from '@mindcraft/agent'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { CHAT_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
+import { PRIMARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
+import { splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
 
 defineOptions({ name: 'WorkbenchChatSurface' })
 
@@ -32,7 +40,7 @@ const props = defineProps({
   surfaceState: { type: Object, required: true },
 })
 
-const { registry } = getWorkbench()
+const { store, registry } = getWorkbench()
 const adapterRuntime = inject(ADAPTER_RUNTIME_INJECT_KEY, null)
 
 const chatViewRef = ref(null)
@@ -44,7 +52,23 @@ const chatSurfaceState = computed(() => ({
   groupId: props.surfaceState.groupId || 'workbench',
 }))
 
+// 布局订阅：拆分按钮的方向（全屏/分页）跟随模块所在 group
+const layoutSnapshot = shallowRef(store.getSnapshot().layout)
+let unsubscribeLayout = null
+
+const splitTarget = computed(() => {
+  const group = layoutSnapshot.value.groups.find(candidate => candidate.itemIds.includes(CHAT_ITEM_ID))
+  if (!group) return ''
+  return group.id === PRIMARY_GROUP_ID ? 'right' : 'left'
+})
+
+function onSplitRight() {
+  // 模块级拆分（与文档/浏览器模块内页按钮同一命令）
+  splitItemCommand({ itemId: CHAT_ITEM_ID, store, layout: store.getSnapshot().layout })
+}
+
 onMounted(() => {
+  unsubscribeLayout = store.subscribe(next => { layoutSnapshot.value = next.layout })
   const adapter = chatViewRef.value?.createWorkbenchAdapter?.()
   if (!adapter) return
   unbindAdapter = registry.bindAdapter(CHAT_ITEM_ID, adapter)
@@ -54,6 +78,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (unbindAdapter) unbindAdapter()
   unbindAdapter = null
+  if (unsubscribeLayout) unsubscribeLayout()
+  unsubscribeLayout = null
   adapterRuntime?.notifyAdapterChanged(CHAT_ITEM_ID)
 })
 </script>
