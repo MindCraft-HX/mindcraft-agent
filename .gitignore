@@ -94,3 +94,6 @@ mindcraft.db-*
 
 __pycache__/
 _test/
+
+# Local installer archive
+releases/installers/
