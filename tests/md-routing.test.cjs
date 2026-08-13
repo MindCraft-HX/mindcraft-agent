@@ -150,3 +150,57 @@ test('normalizeMdPayload drops oversized content and invalid openMode/size', () 
 
   assert.deepEqual(normalized, { filePath: 'D:/repo/docs/big.md' })
 })
+
+// ── ready 标志的重置信号（T060-D hash 路由回归）──
+// hash 路由跳转是 in-place 同文档导航，也会触发 did-start-loading；
+// 重置信号必须是 did-start-navigation 且 mainFrame && !isInPlace，
+// 否则应用内每次路由切换都把 ready 永久打回 false（mdViewer 已挂载
+// 不会重新 onMounted drain），后续文件链接点击只入队无人消费。
+
+function createNavFakeWindow() {
+  const handlers = {}
+  return {
+    sent: [],
+    webContents: {
+      on(channel, fn) { (handlers[channel] ||= []).push(fn) },
+      send(channel, payload) { this.sent?.push?.({ channel, payload }) },
+    },
+    fireNav(url, isInPlace, isMainFrame) {
+      for (const fn of handlers['did-start-navigation'] || []) fn({}, url, isInPlace, isMainFrame)
+    },
+    isDestroyed() { return false },
+    isMinimized() { return false },
+    restore() {},
+    show() {},
+    focus() {},
+    on() {},
+  }
+}
+
+test('hash 路由跳转（in-place 同文档导航）不重置 mdViewerReady', () => {
+  __test__.resetForTest()
+  const win = createNavFakeWindow()
+  setMainWindow(win)
+  __test__.setReady(true)
+
+  // 应用内路由切换：#/main/home → #/main/codeHub（同文档 in-place）
+  win.fireNav('file:///app/index.html#/main/home', true, true)
+  win.fireNav('file:///app/index.html#/main/codeHub', true, true)
+
+  assert.equal(__test__.getState().mdViewerReady, true)
+})
+
+test('真实跨文档加载（刷新/loadURL）重置 mdViewerReady', () => {
+  __test__.resetForTest()
+  const win = createNavFakeWindow()
+  setMainWindow(win)
+  __test__.setReady(true)
+
+  win.fireNav('file:///app/index.html#/main/home', false, true)
+  assert.equal(__test__.getState().mdViewerReady, false)
+
+  // 子 frame 的跨文档导航不影响主 ready 标志
+  __test__.setReady(true)
+  win.fireNav('https://example.com/frame', false, false)
+  assert.equal(__test__.getState().mdViewerReady, true)
+})

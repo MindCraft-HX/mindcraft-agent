@@ -42,7 +42,15 @@ function normalizeMdPayload(raw) {
 function setMainWindow(win) {
   mainWin = win
   if (win && !win.isDestroyed()) {
-    win.webContents.on('did-start-loading', () => { mdViewerReady = false })
+    // 只有跨文档的真实加载（刷新/loadURL/loadFile）才重置 ready。
+    // hash 路由跳转（in-place 同文档导航）同样触发 did-start-loading，
+    // 但页面实例存活、onMdContent 监听器仍在——若用它做重置信号，
+    // 每次应用内路由切换都会把 ready 永久打回 false（无人再置真，
+    // mdViewer 已挂载不会重新 onMounted drain），后续文件链接点击只
+    // 入队无人消费：文档分页在但对应文档不打开（T060-D 经 hash 路由回归）。
+    win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) mdViewerReady = false
+    })
     win.on('closed', () => { mainWin = null; mdViewerReady = false; pendingPayloads = [] })
   }
 }
