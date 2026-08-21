@@ -551,17 +551,20 @@ async function getGitInfo(cwd, { forceRefresh = false } = {}) {
   }
 
   try {
-    const { stdout: workTreeCheck } = await execFileAsync('git', ['rev-parse', '--is-inside-work-tree'], { cwd, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
+    // timeout + windowsHide：git 在网络盘/杀毒软件干扰下可能挂起，无 timeout 的
+    // execFile 永不 reap，git.exe 会随 metrics 轮询挂一个漏一个（进程泄漏）。
+    const GIT_OPTS = { cwd, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 5000, windowsHide: true }
+    const { stdout: workTreeCheck } = await execFileAsync('git', ['rev-parse', '--is-inside-work-tree'], GIT_OPTS)
     if (workTreeCheck.trim() !== 'true') return null
 
     let branch = ''
     try {
-      branch = (await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })).stdout.trim()
+      branch = (await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], GIT_OPTS)).stdout.trim()
     } catch (_) {}
 
     let changes = 0
     try {
-      const shortStatus = (await execFileAsync('git', ['status', '--short'], { cwd, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })).stdout.trim()
+      const shortStatus = (await execFileAsync('git', ['status', '--short'], GIT_OPTS)).stdout.trim()
       if (shortStatus) {
         changes = shortStatus.split('\n').filter(l => l.trim()).length
       }

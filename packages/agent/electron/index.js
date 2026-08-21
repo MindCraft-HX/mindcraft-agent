@@ -1,5 +1,5 @@
 const { ipcMain } = require('electron')
-const { setupClaudeHandlers } = require('./claudeAgent')
+const { setupClaudeHandlers, resetClaudeRuntime } = require('./claudeAgent')
 const { setupCodexCliHandlers, resetCodexRuntime } = require('./codexAgent')
 const { getDiagnosticsEnabled, setDiagnosticsEnabled } = require('./diagnosticsFileUtils')
 const { registerLocalSearchIpc } = require('./localSearch')
@@ -64,4 +64,5 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
 module.exports = {
   registerAgentIPCs,
   resetCodexRuntime,
+  resetClaudeRuntime,
 }

@@ -46,6 +46,7 @@ const { perfStartIpc, perfCount } = require('./shared/mainPerfProbe')
 const { getAgentProtocol } = require('./agentProtocolBridge')
 const { CODEX_CHANNELS, CORE_CHANNELS } = require('../shared/ipcChannels')
 const {
+  CODEX_TERMINAL_CLOSE_GRACE_MS,
   armCodexTerminalCloseWatchdog,
   canStartCodexSessionRun,
   didCodexTranscriptAdvance,
@@ -2312,6 +2313,21 @@ function closeCodexSessionRun(session, {
   try { session.resolveCompletion?.() } catch (_) {}
 }
 
+// 删除会话等场景下回收运行中的 run（对齐 claude DELETE_SESSION_FILE 的清理）：
+// abort + taskkill root + 毁 stdout 读端。codex 的 shell 孙进程（bash/gcc 等
+// 后台命令）可能继承 stdout 写端，不毁读端则 for-await 永远等不到 EOF，
+// 迭代器/finally/session 条目永久残留，进程树也变孤儿常驻。
+function abortActiveCodexRun(chatKey) {
+  if (!chatKey) return false
+  const active = codexSessions.get(chatKey)
+  if (!active || active.abortRequested) return false
+  active.abortRequested = true
+  try { active.abortController?.abort?.() } catch (_) {}
+  try { active.thread?.cancel?.() } catch (_) {}
+  try { active.thread?.forceCloseAfterTerminal?.() } catch (_) {}
+  return true
+}
+
 function resetCodexRuntime() {
   for (const [, poller] of codexMetricsPollers.entries()) {
     clearInterval(poller.interval)
@@ -2525,6 +2541,11 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           turnTimedOut = true
           console.warn('[codex] turn idle timeout after', TURN_TIMEOUT_MS / 60000, 'min, aborting session', sessionId)
           try { abortController.abort() } catch (_) {}
+          // 挂死场景下 root 被 taskkill 后，stdout 写端可能仍被其 shell 孙进程
+          // （bash/gcc 等未退出的命令）持有，for-await 永远等不到 EOF → 迭代器、
+          // finally、session 条目永久残留。补毁读端释放迭代器（与 terminal-close
+          // watchdog 同一语义，thread 尚未绑定时为空操作）。
+          try { codexSessions.get(sessionId)?.thread?.forceCloseAfterTerminal?.() } catch (_) {}
           const sender = codexSessions.get(sessionId)?.event?.sender || event.sender
           safeSend(sender, CODEX_CHANNELS.AGENT_MESSAGE, {
             sessionId,
@@ -3461,6 +3482,17 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         if (s.thread && typeof s.thread.cancel === 'function') await s.thread.cancel()
         else if (s.thread && typeof s.thread.stop === 'function') await s.thread.stop()
       } catch (_) {}
+      // 宽限 root 退出并自行关闭传输；若其 shell 孙进程继承 stdout 不放，
+      // 迭代器永远等不到 EOF（session 永久残留，后续查询只能拿到
+      // session_already_running）。宽限期满仍没关传输则强制毁读端。
+      const abortRunId = s.runId
+      const abortForceCloseTimer = setTimeout(() => {
+        const cur = codexSessions.get(sessionId)
+        if (cur && cur.runId === abortRunId && !cur.streamClosed) {
+          try { cur.thread?.forceCloseAfterTerminal?.() } catch (_) {}
+        }
+      }, CODEX_TERMINAL_CLOSE_GRACE_MS)
+      abortForceCloseTimer.unref?.()
       // Keep ownership until the iterator finally closes; otherwise a new run
       // can overlap a process that is still flushing its transcript.
       s.abortRequested = true
@@ -3531,6 +3563,8 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       clearCodexJsonlCaches()
       deleteSessionRecordsByProvider({ agent: 'codex', filePath })
       if (record?.chatKey) {
+        // 同步回收运行中的 run，避免子进程变孤儿常驻（对齐 claude 侧删除语义）
+        abortActiveCodexRun(record.chatKey)
         detachCodexResumeMapping({
           sessionId: record.chatKey,
           cliSessionId: record.provider?.cliSessionId || '',
@@ -3580,6 +3614,8 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         chatKey,
       })
       if (chatKey) {
+        // 同步回收运行中的 run，避免子进程变孤儿常驻（对齐 claude 侧删除语义）
+        abortActiveCodexRun(chatKey)
         detachCodexResumeMapping({ sessionId: chatKey, cliSessionId, filePath })
         removeStore(chatKey)
         // T201: also clean up SQLite
@@ -4505,6 +4541,8 @@ module.exports = {
     shouldIncludeCodexScanSummary,
     finalizeCodexSessionDoneState,
     closeCodexSessionRun,
+    abortActiveCodexRun,
+    codexSessions,
     markCodexSessionDoneSent,
     parseSimpleTomlContent,
     buildRuntimeConfigFromToml,

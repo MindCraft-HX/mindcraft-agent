@@ -2809,6 +2809,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     resetClaudeSdkPromise()
     resetSystemClaudeCache()
   }
+  _resetAgentRuntimeRef = resetAgentRuntime
 
   ipcMain.handle(CLAUDE_CHANNELS.AGENT_QUERY, async (event, { prompt, images, cwd, sessionId, runMode, model: modelOverride, effort: effortOverride, modelTier: modelTierOverride, sessionInstruction }) => {
     const chatKey = sessionId
@@ -4300,8 +4301,17 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   })
 }
 
+// setupClaudeHandlers 内的 resetAgentRuntime 是闭包，退出钩子（before-quit /
+// 更新安装）需要模块级入口：Windows 上 Electron 退出不会自动回收 spawn 的
+// 子进程，不在这里 abort 会把 claude CLI 及其 shell 孙进程留成孤儿常驻。
+let _resetAgentRuntimeRef = null
+function resetClaudeRuntime(reason) {
+  try { _resetAgentRuntimeRef?.(reason) } catch (_) {}
+}
+
 module.exports = {
   setupClaudeHandlers,
+  resetClaudeRuntime,
   getClaudeProviderStorage: () => _claudeProviderStorage,
   __test__: {
     analyzeClaudeJsonlFileIntegrity,
