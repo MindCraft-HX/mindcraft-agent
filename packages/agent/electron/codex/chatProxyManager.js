@@ -30,7 +30,7 @@ function buildProxyCodexConfig(proxyBaseUrl) {
 
   return {
     model_provider: PROXY_PROVIDER_ID,
-    wire_api: 'responses',
+    // wire_api 只能放在 provider section 内；根级 wire_api 不是合法 codex 配置键
     model_providers: {
       [PROXY_PROVIDER_ID]: {
         name: 'MindCraft Chat Proxy',

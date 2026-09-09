@@ -198,11 +198,12 @@ function buildCodexToml({ name, url, model, reasoningEffort, apiFormat }) {
   lines.push('model_provider = "custom"');
   if (model) lines.push(`model = "${escapeTomlValue(model)}"`);
   if (reasoningEffort) lines.push(`model_reasoning_effort = "${escapeTomlValue(reasoningEffort)}"`);
-  lines.push(`wire_api = "${wireApi}"`);
   lines.push('');
   lines.push('[model_providers.custom]');
   lines.push(`name = "${escapeTomlValue(name)}"`);
   lines.push(`base_url = "${escapeTomlValue(url)}"`);
+  // wire_api 是 provider 级键；写在根级会被 codex 忽略（--strict-config 下报错）
+  lines.push(`wire_api = "${wireApi}"`);
   lines.push('requires_openai_auth = true');
   lines.push('');
 

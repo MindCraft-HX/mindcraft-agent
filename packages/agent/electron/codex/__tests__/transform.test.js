@@ -550,6 +550,86 @@ async function runTests() {
     assert.strictEqual(result.max_tokens, 4096)
   })
 
+  test('request: old image tool outputs are stripped, last 2 keep base64', () => {
+    const img = n => `data:image/png;base64,${'A'.repeat(1024)}${n}`
+    const imageOutput = n => [{ type: 'input_image', image_url: img(n) }]
+    const result = responsesToChatCompletions({
+      model: 'kimi-k3',
+      input: [
+        { type: 'function_call', call_id: 'c1', name: 'view_image', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'c1', output: imageOutput(1) },
+        { type: 'function_call', call_id: 'c2', name: 'view_image', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'c2', output: imageOutput(2) },
+        { type: 'function_call', call_id: 'c3', name: 'view_image', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'c3', output: imageOutput(3) },
+        { type: 'function_call', call_id: 'c4', name: 'view_image', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'c4', output: imageOutput(4) },
+      ],
+    })
+    const tools = result.messages.filter(m => m.role === 'tool')
+    assert.strictEqual(tools.length, 4)
+    // 前 2 个被剥离：无 base64，有占位符
+    assert.doesNotMatch(tools[0].content, /data:image\/png;base64,AAAA/)
+    assert.match(tools[0].content, /image omitted from history/)
+    assert.doesNotMatch(tools[1].content, /data:image\/png;base64,AAAA/)
+    assert.match(tools[1].content, /image omitted from history/)
+    // 最近 2 个保留完整 base64
+    assert.match(tools[2].content, new RegExp(`data:image/png;base64,A+3`))
+    assert.match(tools[3].content, new RegExp(`data:image/png;base64,A+4`))
+  })
+
+  test('request: two or fewer image tool outputs are never stripped', () => {
+    const img = `data:image/png;base64,${'B'.repeat(2048)}`
+    const imageOutput = () => [{ type: 'input_image', image_url: img }]
+    const result = responsesToChatCompletions({
+      model: 'kimi-k3',
+      input: [
+        { type: 'function_call', call_id: 'c1', name: 'view_image', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'c1', output: imageOutput() },
+        { type: 'function_call', call_id: 'c2', name: 'view_image', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'c2', output: imageOutput() },
+      ],
+    })
+    const tools = result.messages.filter(m => m.role === 'tool')
+    assert.strictEqual(tools.length, 2)
+    assert.match(tools[0].content, /data:image\/png;base64,BBBB/)
+    assert.match(tools[1].content, /data:image\/png;base64,BBBB/)
+    assert.doesNotMatch(tools[0].content, /image omitted/)
+  })
+
+  test('request: image data URL inside JSON-string tool output is stripped', () => {
+    const img = `data:image/png;base64,${'C'.repeat(1500)}`
+    const asString = n => JSON.stringify([{ type: 'input_image', image_url: `${img}${n}` }])
+    const result = responsesToChatCompletions({
+      model: 'kimi-k3',
+      input: [
+        { type: 'function_call_output', call_id: 'c1', output: asString(1) },
+        { type: 'function_call_output', call_id: 'c2', output: asString(2) },
+        { type: 'function_call_output', call_id: 'c3', output: asString(3) },
+      ],
+    })
+    const tools = result.messages.filter(m => m.role === 'tool')
+    assert.doesNotMatch(tools[0].content, /base64,CCCC/)
+    assert.match(tools[0].content, /image omitted from history/)
+    assert.match(tools[1].content, /base64,CCCC/)
+    assert.match(tools[2].content, /base64,CCCC/)
+    // 占位符不破坏 JSON 字符串结构
+    assert.doesNotThrow(() => JSON.parse(tools[0].content))
+  })
+
+  test('request: non-image tool outputs are untouched', () => {
+    const result = responsesToChatCompletions({
+      model: 'm',
+      input: [
+        { type: 'function_call_output', call_id: 'c1', output: 'plain text result' },
+        { type: 'function_call_output', call_id: 'c2', output: { rows: [1, 2, 3] } },
+      ],
+    })
+    const tools = result.messages.filter(m => m.role === 'tool')
+    assert.strictEqual(tools[0].content, 'plain text result')
+    assert.strictEqual(tools[1].content, '{"rows":[1,2,3]}')
+  })
+
   // 鈺愨晲鈺?闈炴祦寮忓搷搴旇浆鎹?鈺愨晲鈺?
   test('request: function_call + function_call_output flushes assistant tool_calls before tool message', () => {
     const result = responsesToChatCompletions({
@@ -622,7 +702,8 @@ async function runTests() {
   test('proxy config: builds per-process Codex provider override', () => {
     const cfg = buildProxyCodexConfig('http://127.0.0.1:4312/v1/')
     assert.strictEqual(cfg.model_provider, PROXY_PROVIDER_ID)
-    assert.strictEqual(cfg.wire_api, 'responses')
+    // wire_api 只允许出现在 provider section 内，根级是非法 codex 键
+    assert.strictEqual(cfg.wire_api, undefined)
     assert.strictEqual(cfg.model_providers[PROXY_PROVIDER_ID].base_url, 'http://127.0.0.1:4312/v1')
     assert.strictEqual(cfg.model_providers[PROXY_PROVIDER_ID].wire_api, 'responses')
   })

@@ -74,8 +74,9 @@ describe('buildClaudeSettingsConfig', () => {
     assert.strictEqual(cfg.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'claude-opus-4-5');
     assert.strictEqual(cfg.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'claude-haiku-4-5');
     assert.strictEqual(cfg.model, 'sonnet');
-    assert.strictEqual(cfg.language, 'zh-CN');
-    assert.strictEqual(cfg.permissionPolicy, 'ask');
+    // MindCraft app-only fields are intentionally excluded from export (see 1148b68)
+    assert.strictEqual(cfg.language, undefined);
+    assert.strictEqual(cfg.permissionPolicy, undefined);
     assert.strictEqual(cfg.effortLevel, 'medium');
   });
 
@@ -107,7 +108,10 @@ describe('buildClaudeSettingsConfig', () => {
     assert.strictEqual(cfg.env.ANTHROPIC_CUSTOM_KEY, 'custom-value');
     // Overlayed top-level
     assert.strictEqual(cfg.model, 'opus');
-    assert.strictEqual(cfg.language, 'en');
+    // config.language 'zh-CN' is a MindCraft app locale → stripped on export;
+    // provider.language is not overlaid (app-only field, see 1148b68)
+    assert.strictEqual(cfg.language, undefined);
+    assert.strictEqual(cfg.permissionPolicy, undefined);
   });
 
   it('detects ANTHROPIC_API_KEY variant', () => {
@@ -413,8 +417,9 @@ describe('roundtrip', () => {
     assert.strictEqual(parsed.website, 'https://console.roundtrip.com');
     assert.strictEqual(parsed.note, 'Test note');
     assert.strictEqual(parsed.selectedTier, 'opus');
-    assert.strictEqual(parsed.language, 'en');
-    assert.strictEqual(parsed.permissionPolicy, 'always');
+    // language/permissionPolicy are app-only fields, stripped on export → re-import yields defaults
+    assert.strictEqual(parsed.language, '');
+    assert.strictEqual(parsed.permissionPolicy, '');
     assert.strictEqual(parsed.effortLevel, 'high');
     // Tier models should be roundtripped
     assert.strictEqual(parsed.tierModels.opus, 'opus-model');

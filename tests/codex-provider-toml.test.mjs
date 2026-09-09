@@ -27,6 +27,21 @@ test('buildManagedProviderToml keeps provider string values quoted and closed', 
   assert.doesNotMatch(toml, /^env_key\s*=/m)
 })
 
+test('buildManagedProviderToml puts wire_api inside the provider section, not at root', () => {
+  const toml = buildManagedProviderToml({
+    name: 'mindcraft',
+    model: 'kimi-k3',
+    url: 'https://api.mindcraft.com.cn/v1',
+    apiKey: 'sk-test',
+  })
+
+  // 根级（第一个 section 之前）不得出现 wire_api —— codex 只认 provider 级 wire_api，
+  // 根级是无效键（--strict-config 直接报错）
+  const root = toml.split(/^\[/m)[0]
+  assert.doesNotMatch(root, /wire_api/)
+  assert.match(toml, /^\[model_providers\.mindcraft\]$(.|\n)*?^wire_api = "responses"$/m)
+})
+
 test('buildManagedProviderToml quotes provider table keys that need escaping', () => {
   const toml = buildManagedProviderToml({
     name: 'foo.bar baz',

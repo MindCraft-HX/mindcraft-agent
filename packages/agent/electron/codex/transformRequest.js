@@ -8,6 +8,53 @@
 const { applyReasoningToChatBody, inferReasoningConfig } = require('./reasoningMapper')
 const { stripSystemContextTags } = require('../../shared/systemContextTags.cjs')
 
+/**
+ * view_image 等工具会把截图以 input_image(base64 data URL) 形式留在
+ * function_call_output 里。Chat 协议下 tool 消息只能携带文本，这些 base64
+ * 会被上游按「文本 token」计费——每张截图动辄几万到几十万 tokens，且每个
+ * 请求重复发送。历史里的图片一旦超过上游窗口，连自动压缩请求都会超限
+ * （实测: 压缩请求 1.13M tokens > kimi 1M 上限 → 会话永久卡死）。
+ *
+ * 对策: 只保留最近 KEEP_RECENT_IMAGE_TOOL_OUTPUTS 个含图 tool 输出，
+ * 更早的 data URL 替换为占位符。模型需要时可重新调用 view_image。
+ */
+const KEEP_RECENT_IMAGE_TOOL_OUTPUTS = 2
+const IMAGE_DATA_URL_RE = /data:image\/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g
+
+function outputContainsImageDataUrl(output) {
+  if (typeof output === 'string') {
+    IMAGE_DATA_URL_RE.lastIndex = 0
+    return IMAGE_DATA_URL_RE.test(output)
+  }
+  if (output && typeof output === 'object') {
+    try { IMAGE_DATA_URL_RE.lastIndex = 0; return IMAGE_DATA_URL_RE.test(JSON.stringify(output)) } catch (_) { return false }
+  }
+  return false
+}
+
+function imageOmittedPlaceholder(urlLength) {
+  const kb = Math.max(1, Math.round(urlLength / 1024))
+  return `[image omitted from history to save context (~${kb}KB data URL); call view_image again if you need to re-examine it]`
+}
+
+function stripImageDataUrls(value, stats) {
+  if (typeof value === 'string') {
+    IMAGE_DATA_URL_RE.lastIndex = 0
+    return value.replace(IMAGE_DATA_URL_RE, (match) => {
+      stats.count += 1
+      stats.bytes += match.length
+      return imageOmittedPlaceholder(match.length)
+    })
+  }
+  if (Array.isArray(value)) return value.map(item => stripImageDataUrls(item, stats))
+  if (value && typeof value === 'object') {
+    const out = {}
+    for (const [key, item] of Object.entries(value)) out[key] = stripImageDataUrls(item, stats)
+    return out
+  }
+  return value
+}
+
 function canonicalizeJsonValue(value) {
   if (Array.isArray(value)) {
     return value.map(canonicalizeJsonValue)
@@ -233,7 +280,19 @@ function appendInputMessages(input, messages) {
     try { return canonicalJsonStringify(output) } catch (_) { return String(output) }
   }
 
-  for (const item of input) {
+  // 找出所有含 base64 图片的 tool 输出；除最近 N 个外全部剥离
+  const imageOutputIndexes = []
+  input.forEach((item, index) => {
+    if (item && item.type === 'function_call_output' && outputContainsImageDataUrl(item.output)) {
+      imageOutputIndexes.push(index)
+    }
+  })
+  const stripBeforeIndex = imageOutputIndexes.length > KEEP_RECENT_IMAGE_TOOL_OUTPUTS
+    ? imageOutputIndexes[imageOutputIndexes.length - KEEP_RECENT_IMAGE_TOOL_OUTPUTS]
+    : -1
+
+  for (let itemIndex = 0; itemIndex < input.length; itemIndex++) {
+    const item = input[itemIndex]
     if (!item) continue
 
     switch (item.type || item.role) {
@@ -244,10 +303,18 @@ function appendInputMessages(input, messages) {
       }
       case 'function_call_output': {
         flushPendingToolCalls()
+        let output = item.output
+        if (itemIndex < stripBeforeIndex && outputContainsImageDataUrl(output)) {
+          const stats = { count: 0, bytes: 0 }
+          output = stripImageDataUrls(output, stats)
+          if (stats.count) {
+            console.log(`[codex-proxy] stripped ${stats.count} image data URL(s) from tool output #${itemIndex}, saved ~${Math.round(stats.bytes / 1024)}KB`)
+          }
+        }
         messages.push({
           role: 'tool',
           tool_call_id: item.call_id || '',
-          content: canonicalizeOutput(item.output),
+          content: canonicalizeOutput(output),
         })
         break
       }
@@ -529,4 +596,7 @@ module.exports = {
   responsesReasoningItemText,
   canonicalJsonStringify,
   canonicalizeJsonStringIfParseable,
+  stripImageDataUrls,
+  outputContainsImageDataUrl,
+  KEEP_RECENT_IMAGE_TOOL_OUTPUTS,
 }
