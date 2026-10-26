@@ -7,8 +7,12 @@ const VERSION = 2
 const LEGACY_VERSION = 1
 const PRIMARY_GROUP_ID = 'group-primary'
 const SECONDARY_GROUP_ID = 'group-secondary'
-const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
+const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview', 'webapp'])
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+// 与 renderer layoutModel 同口径：webapp 是多实例类型，itemId 必须是
+// webapp:<workspaceId> 形态（前缀 + 小写 slug；深度校验在 renderer 的
+// workspaceIdentity，此处是持久化防线）。
+const WEBAPP_ITEM_ID_PATTERN = /^webapp:[a-z0-9][a-z0-9-]{0,63}$/
 
 function safeString(value, limit = 1024) {
   return typeof value === 'string' && value.length > 0 && value.length <= limit && !UNSAFE_KEYS.has(value)
@@ -16,6 +20,7 @@ function safeString(value, limit = 1024) {
 
 function validateItem(itemId, raw) {
   if (!safeString(itemId) || !raw || typeof raw !== 'object' || Array.isArray(raw) || !ITEM_TYPES.has(raw.type)) return null
+  if (raw.type === 'webapp' && !WEBAPP_ITEM_ID_PATTERN.test(itemId)) return null
   const item = { type: raw.type }
   if (raw.singleton === true) item.singleton = true
   if (safeString(raw.resourceId)) item.resourceId = raw.resourceId

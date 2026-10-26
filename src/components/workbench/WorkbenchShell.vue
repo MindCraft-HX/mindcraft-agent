@@ -84,6 +84,7 @@ import WorkbenchItemHost from './WorkbenchItemHost.vue'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
 import { AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
+import { isWebappItemId } from '@/workbench/webapp/protocol/workspaceIdentity.mjs'
 import { setWorkbenchNotifier } from '@/workbench/workbenchNotices.mjs'
 import {
   ADAPTER_RUNTIME_INJECT_KEY,
@@ -149,6 +150,8 @@ onMounted(async () => {
   unsubscribe = store.subscribe(next => {
     snapshot.value = next
     advanceHostPlan()
+    // webapp 多实例订阅源随布局增减（打开/关闭受管应用后立即对齐快照键）
+    refreshAdapterSubscriptions()
     // parked 提升（设计 717）：parked 期间导航/命令激活 secondary item →
     // 移入 primary。微任务避免在 store 通知回调内重入 dispatch；移动后
     // activeGroupId=primary，下一快照 resolveParkedPromotion 返回 null 收敛
@@ -193,16 +196,30 @@ const adapterSnapshots = shallowRef({})
 const adapterSubscriptions = new Map() // 订阅键 -> unsubscribe
 
 // singleton item 按 itemId 解析（模块级分页，边界6a：文档模块 adapter 由
-// DocumentHomeSurface 内嵌的 mdViewer 经 createWorkbenchAdapter 绑定）
-const ADAPTER_SUBSCRIPTION_SOURCES = Object.freeze([
+// DocumentHomeSurface 内嵌的 mdViewer 经 createWorkbenchAdapter 绑定）；
+// webapp:<id> 受管应用为多实例 item（交接 §4）——订阅源动态并入当前布局
+// 中的 webapp itemId，关闭（remove）后随源消失自动退订。
+const SINGLETON_ADAPTER_SOURCES = Object.freeze([
   { key: AGENT_ITEM_ID, resolve: registry => registry.resolveAdapter(AGENT_ITEM_ID) },
   { key: CHAT_ITEM_ID, resolve: registry => registry.resolveAdapter(CHAT_ITEM_ID) },
   { key: DOCUMENT_HOME_ITEM_ID, resolve: registry => registry.resolveAdapter(DOCUMENT_HOME_ITEM_ID) },
   { key: WEB_PREVIEW_ITEM_ID, resolve: registry => registry.resolveAdapter(WEB_PREVIEW_ITEM_ID) },
 ])
 
+function adapterSubscriptionSources() {
+  const sources = [...SINGLETON_ADAPTER_SOURCES]
+  for (const itemId of Object.keys(snapshot.value?.layout?.items || {})) {
+    if (isWebappItemId(itemId)) {
+      sources.push({ key: itemId, resolve: registry => registry.resolveAdapter(itemId) })
+    }
+  }
+  return sources
+}
+
 function refreshAdapterSubscriptions() {
-  for (const source of ADAPTER_SUBSCRIPTION_SOURCES) {
+  const sources = adapterSubscriptionSources()
+  const liveKeys = new Set(sources.map(source => source.key))
+  for (const source of sources) {
     const adapter = source.resolve(registry)
     const existing = adapterSubscriptions.get(source.key)
     if (!adapter) {
@@ -219,6 +236,15 @@ function refreshAdapterSubscriptions() {
     })
     adapterSubscriptions.set(source.key, { adapter, unsubscribe })
     adapterSnapshots.value = { ...adapterSnapshots.value, [source.key]: adapter.getSnapshot() }
+  }
+  // 已不在布局中的 webapp 实例：退订并清掉残留快照（remove 关闭路径）
+  for (const key of [...adapterSubscriptions.keys()]) {
+    if (liveKeys.has(key)) continue
+    adapterSubscriptions.get(key)?.unsubscribe()
+    adapterSubscriptions.delete(key)
+    if (adapterSnapshots.value[key] !== undefined) {
+      adapterSnapshots.value = { ...adapterSnapshots.value, [key]: undefined }
+    }
   }
 }
 

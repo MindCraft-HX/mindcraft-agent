@@ -293,6 +293,13 @@ const ICON_PATHS = {
     'M2.5 8h11',
     'M8 2.5c1.3 1.4 2 3.4 2 5.5s-.7 4.1-2 5.5c-1.3-1.4-2-3.4-2-5.5s.7-4.1 2-5.5Z',
   ],
+  // 受管 Web 应用（webapp:<id>，交接 §4）：应用窗口 + 业务行
+  webapp: [
+    'M2.5 3.5h11A1.5 1.5 0 0 1 15 5v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5V5a1.5 1.5 0 0 1 1.5-1.5Z',
+    'M1 6h14',
+    'M5 9h4',
+    'M5 10.8h6',
+  ],
   // strip 分页按钮图标（边界13：并入同一图标管线，不再内联手绘 SVG）
   split: [
     'M2.5 3h11A1.5 1.5 0 0 1 15 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5v-7A1.5 1.5 0 0 1 2.5 3Z',
@@ -502,6 +509,7 @@ function displayTitle(tab) {
 .wb-tab-file-icon.is-chat { color: #0891b2; }
 .wb-tab-file-icon.is-docs { color: #d97706; }
 .wb-tab-file-icon.is-browser { color: #0ea5e9; }
+.wb-tab-file-icon.is-webapp { color: #0d9488; }
 
 .wb-tab-title {
   display: inline-flex;
