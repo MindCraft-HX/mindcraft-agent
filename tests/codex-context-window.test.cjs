@@ -23,9 +23,9 @@ function runModelWindowTests() {
   assert.equal(getCodexContextWindowForModel('gpt-5-turbo'), 258400)
   assert.equal(getCodexContextWindowForModel('gpt-4'), 128000)
   assert.equal(getCodexContextWindowForModel('gpt-4-turbo'), 128000)
-  // NOTE: 'gpt-4' check precedes 'gpt-4o', so gpt-4o* gets 128K (existing behaviour)
-  assert.equal(getCodexContextWindowForModel('gpt-4o'), 128000)
-  assert.equal(getCodexContextWindowForModel('gpt-4o-mini'), 128000)
+  // 'gpt-4o' 分支先于 'gpt-4'（1f3bcd0 起 gpt-4o* 专用 200K 窗口）
+  assert.equal(getCodexContextWindowForModel('gpt-4o'), 200000)
+  assert.equal(getCodexContextWindowForModel('gpt-4o-mini'), 200000)
   assert.equal(getCodexContextWindowForModel('o1'), 200000)
   assert.equal(getCodexContextWindowForModel('o3-mini'), 200000)
   assert.equal(getCodexContextWindowForModel('claude-3.5-sonnet'), 200000)
