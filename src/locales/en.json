@@ -453,10 +453,10 @@
 		"apiFormatResponses": "OpenAI Responses (official/compatible)",
 		"apiFormatChat": "OpenAI Chat Completions",
 		"proxyHint": "The local agent proxy will automatically perform Responses ↔ Chat protocol translation for this provider",
-		"contextWindow": "Context Window (tokens)",
-		"contextWindowHint": "Leave blank for Codex auto-detection; use 1048576 for Kimi K3.1 Pro",
+		"contextWindow": "Context window (tokens)",
+		"contextWindowHint": "Applies globally to all Codex providers. Leave empty to let Codex decide per model (typically 258400 for third-party models); set to the model max context length to override",
 		"contextWindowPlaceholder": "Auto",
-		"contextWindowInvalid": "Context window must be a positive integer, or left blank for automatic configuration",
+		"contextWindowInvalid": "Context window must be an integer between 200000 and 1048576 (tokens), or empty for automatic",
 		"modelNav": "↑↓ Navigate  ↵ Confirm  Esc Cancel",
 		"recommend": "Recommended",
 		"latest": "Latest",
@@ -767,7 +767,11 @@
 		"altModel1": "Alternative Model 1",
 		"altModel2": "Alternative Model 2",
 		"altModel3": "Alternative Model 3",
-		"altModelPlaceholder": "Enter alternative model name"
+		"altModelPlaceholder": "Enter alternative model name",
+		"contextWindowSaved": "Context window saved",
+		"contextWindowAutoSaved": "Restored to automatic (decided by Codex)",
+		"contextWindowEffective": "Effective: {value}",
+		"contextWindowAuto": "Effective: auto"
 	},
 	"system": {
 		"claudeSlow": "Claude is responding slowly (loading context or waiting for network), please wait…",

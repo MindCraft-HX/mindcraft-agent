@@ -17,7 +17,13 @@ const { getCodexDefault, setCodexDefault } = require('../settingsFacade');
 const { appendPreservedCodexConfigSections } = require('./configTomlPreserve');
 const { previewLocalCliConfig, annotateConflicts, commitImport } = require('../db/import/index');
 const { getDb, persistDb } = require('../db/index');
-const { parseSimpleTomlContent } = require('./configManager');
+const {
+  parseSimpleTomlContent,
+  normalizeCodexContextWindow,
+  CODEX_CONTEXT_WINDOW_MIN,
+  CODEX_CONTEXT_WINDOW_MAX,
+} = require('./configManager');
+const { getCodexContextWindowForModel } = require('./contextWindow');
 
 function registerConfigIpc(ipcMain, {
   readRuntimeConfig,
@@ -122,6 +128,36 @@ function registerConfigIpc(ipcMain, {
       c.set('runtime', r);
     } catch (_) {}
     return true;
+  });
+
+  // ---- Context Window (global) ----
+  ipcMain.handle(CODEX_CHANNELS.GET_CONTEXT_WINDOW, () => {
+    const rt = readRuntimeConfig();
+    let saved = 0;
+    try {
+      const c = new Conf({ name: 'mindcraft-codex' });
+      saved = normalizeCodexContextWindow((c.get('runtime') || {}).contextWindow);
+    } catch (_) {}
+    // effective 兜底到按模型推断的具体数值，让设置页始终显示直观数字而非 0
+    const effective = normalizeCodexContextWindow(rt.contextWindow)
+      || getCodexContextWindowForModel(rt.model);
+    return { saved, effective };
+  });
+  ipcMain.handle(CODEX_CHANNELS.SET_CONTEXT_WINDOW, (_, value) => {
+    const normalized = normalizeCodexContextWindow(value);
+    if (normalized && (normalized < CODEX_CONTEXT_WINDOW_MIN || normalized > CODEX_CONTEXT_WINDOW_MAX)) {
+      return { ok: false, error: 'range' };
+    }
+    try {
+      const c = new Conf({ name: 'mindcraft-codex' });
+      const r = c.get('runtime') || {};
+      if (normalized) r.contextWindow = normalized;
+      else delete r.contextWindow;
+      c.set('runtime', r);
+      return { ok: true };
+    } catch (_) {
+      return { ok: false, error: 'persist' };
+    }
   });
 
   // ---- Legacy Config Import ----

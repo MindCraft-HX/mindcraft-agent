@@ -166,7 +166,7 @@ async function main() {
   };
   const wait = (fn, message, timeout = 20000) => driver.waitFor(fn, { timeout, interval: 250, message });
 
-  async function openProviderForm() {
+  async function openCodexSettings() {
     await evalJs(`(() => {
       const item = [...document.querySelectorAll('.sidebar-item')].find(el => el.querySelector('.el-icon'))
       if (!item) return false
@@ -181,28 +181,50 @@ async function main() {
       return true
     })()`);
     await wait(() => evalJs(`/codex/i.test(document.querySelector('.shared-settings-tab.active')?.textContent || '')`), 'codex settings tab active');
+    await wait(() => evalJs(`Boolean(document.querySelector('.context-window-input'))`), 'global context window input');
+  }
+
+  async function openProviderForm() {
+    await openCodexSettings();
     await wait(() => evalJs(`Boolean(document.querySelector('.settings-panel .sp-item-btn.edit'))`), 'codex provider edit button');
     await evalJs(`document.querySelector('.settings-panel .sp-item-btn.edit').click()`);
-    await wait(() => evalJs(`Boolean(document.querySelector('.pf-panel input[type="number"]'))`), 'provider form context input');
-  }
-
-  async function setContextValue(value) {
-    await evalJs(`(() => {
-      const input = document.querySelector('.pf-panel input[type="number"]')
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-      setter.call(input, ${JSON.stringify(value)})
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      input.dispatchEvent(new Event('change', { bubbles: true }))
-      return input.value
-    })()`);
-  }
-
-  async function saveProvider() {
-    await evalJs(`document.querySelector('.pf-panel .pf-footer .settings-btn.primary').click()`);
+    await wait(() => evalJs(`Boolean(document.querySelector('.pf-panel'))`), 'provider form opens');
   }
 
   async function closeSharedSettings() {
     await evalJs(`document.querySelector('.shared-settings-close')?.click()`);
+  }
+
+  async function setGlobalContextValue(value) {
+    await evalJs(`(() => {
+      const input = document.querySelector('.context-window-input')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, ${JSON.stringify(value)})
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      return input.value
+    })()`);
+  }
+
+  async function saveGlobalContextWindow() {
+    await evalJs(`document.querySelector('.cw-save').click()`);
+  }
+
+  async function getContextWindowInfo() {
+    return evalJs(`window.electronAPI.codexGetContextWindow()`);
+  }
+
+  async function setProviderApiFormat(format) {
+    await openProviderForm();
+    await evalJs(`(() => {
+      const select = [...document.querySelectorAll('.pf-panel select')].at(-1)
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set
+      setter.call(select, ${JSON.stringify(format)})
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      return select.value
+    })()`);
+    await evalJs(`document.querySelector('.pf-panel .pf-footer .settings-btn.primary').click()`);
+    await wait(() => evalJs(`!document.querySelector('.pf-panel')`), 'provider save closes form');
+    await closeSharedSettings();
   }
 
   function readRuns() {
@@ -252,90 +274,114 @@ async function main() {
   }
 
   try {
-    await openProviderForm();
-    const legacyValue = await evalJs(`document.querySelector('.pf-panel input[type="number"]').value`);
-    check('legacy TOML value is shown before first Provider save', legacyValue === '524288', legacyValue);
+    await openCodexSettings();
+    // 场景1：渠道编辑表单不再有渠道级上下文窗口字段（进表单验证后关闭）
+    await wait(() => evalJs(`Boolean(document.querySelector('.settings-panel .sp-item-btn.edit'))`), 'codex provider edit button');
+    await evalJs(`document.querySelector('.settings-panel .sp-item-btn.edit').click()`);
+    await wait(() => evalJs(`Boolean(document.querySelector('.pf-panel'))`), 'provider form opens');
+    const formHasContextInput = await evalJs(`Boolean(document.querySelector('.pf-panel input[type="number"]'))`);
+    check('provider form has no per-provider context window field', !formHasContextInput);
+    await evalJs(`document.querySelector('.pf-panel .pf-footer .settings-btn.cancel').click()`);
+    await wait(() => evalJs(`!document.querySelector('.pf-panel')`), 'provider form closes');
 
-    await setContextValue('1.5');
-    await saveProvider();
-    await new Promise(resolve => setTimeout(resolve, 600));
-    const invalidBlocked = await evalJs(`Boolean(document.querySelector('.pf-panel'))`);
-    const tomlAfterInvalid = await evalJs(`window.electronAPI.codexReadConfigToml()`);
-    check('fractional value cannot be saved', invalidBlocked && /model_context_window\s*=\s*524288/.test(tomlAfterInvalid));
+    // 场景2：TOML legacy 524288 兜底（saved=0 自动，effective=524288），输入框直接显示具体数值
+    let info = await getContextWindowInfo();
+    check('TOML root value surfaces as effective while saved stays automatic',
+      info?.saved === 0 && info?.effective === 524288, JSON.stringify(info));
+    const shownValue = await evalJs(`document.querySelector('.context-window-input').value`);
+    check('input shows the concrete effective value directly', shownValue === '524288', shownValue);
+    // 未修改时 blur/保存按钮不隐式写入显式值
+    await evalJs(`document.querySelector('.context-window-input').blur()`);
+    await saveGlobalContextWindow();
+    await new Promise(r => setTimeout(r, 300));
+    info = await getContextWindowInfo();
+    check('pristine input never writes an explicit value', info?.saved === 0, JSON.stringify(info));
 
-    await setContextValue('1048576');
-    await saveProvider();
-    await wait(() => evalJs(`!document.querySelector('.pf-panel')`), 'valid provider save closes form');
-    const saved = await evalJs(`window.electronAPI.codexGetProviders()`);
-    check('UI saves positive context window to Provider storage', saved?.providers?.[0]?.contextWindow === 1048576,
-      JSON.stringify(saved?.providers?.[0]?.contextWindow));
+    // 场景3：非法/越界值拒绝保存
+    for (const bad of ['1.5', '50000', '2000000']) {
+      await setGlobalContextValue(bad);
+      await saveGlobalContextWindow();
+      await new Promise(r => setTimeout(r, 400));
+      const after = await getContextWindowInfo();
+      check(`invalid value ${bad} is rejected`, after?.saved === 0, JSON.stringify(after));
+    }
 
-    await openProviderForm();
-    const reopened = await evalJs(`({
-      value: document.querySelector('.pf-panel input[type="number"]').value,
-      toml: document.querySelector('.pf-panel .toml-editor').value
-    })`);
-    check('reopened form shows value and managed TOML', reopened.value === '1048576' && /model_context_window\s*=\s*1048576/.test(reopened.toml));
-    await evalJs(`document.querySelector('.pf-panel input[type="number"]').scrollIntoView({ block: 'center' })`);
-    await new Promise(resolve => setTimeout(resolve, 3500));
-    const screenshot = path.join(ROOT, 'test-results', 'codex-context-window.png');
-    await driver.capturePage(winProxy, screenshot);
-    console.log('[codex-context] screenshot:', screenshot);
-    await saveProvider();
-    await wait(() => evalJs(`!document.querySelector('.pf-panel')`), 'close reopened form');
+    // 场景4：保存全局 1048576
+    await setGlobalContextValue('1048576');
+    await saveGlobalContextWindow();
+    await new Promise(r => setTimeout(r, 400));
+    info = await getContextWindowInfo();
+    check('global value persists (saved=1048576, effective=1048576)',
+      info?.saved === 1048576 && info?.effective === 1048576, JSON.stringify(info));
     await closeSharedSettings();
 
+    // 场景5：Responses argv 注入
     const responsesRun = await runQuery('e2e-context-responses', 'responses-window', { waitForMetrics: true });
-    const responsesConfig = configValues(responsesRun.args);
-    check('Responses run passes numeric CLI override', responsesConfig.includes('model_context_window=1048576'),
-      JSON.stringify(responsesConfig));
-    const fallbackMetrics = responsesRun.liveMetrics;
-    check('metrics use configured fallback without context event', fallbackMetrics?.contextWindow === 1048576,
-      JSON.stringify(fallbackMetrics && { contextWindow: fallbackMetrics.contextWindow, model: fallbackMetrics.model }));
+    check('Responses run passes numeric CLI override', configValues(responsesRun.args).includes('model_context_window=1048576'),
+      JSON.stringify(configValues(responsesRun.args)));
+    // 场景6：无事件时指标 fallback = 配置值
+    check('metrics use configured fallback without context event', responsesRun.liveMetrics?.contextWindow === 1048576,
+      JSON.stringify(responsesRun.liveMetrics && { contextWindow: responsesRun.liveMetrics.contextWindow }));
 
+    // 场景7：事件窗口优先
     const eventRun = await runQuery('e2e-context-event', 'event-window', { waitForMetrics: true });
-    check('event-priority run still receives configured override', configValues(eventRun.args).includes('model_context_window=1048576'));
-    const eventMetrics = eventRun.liveMetrics;
-    check('Codex event window wins over configured fallback', eventMetrics?.contextWindow === 200000,
-      JSON.stringify(eventMetrics && { contextWindow: eventMetrics.contextWindow }));
+    check('Codex event window wins over configured fallback', eventRun.liveMetrics?.contextWindow === 200000,
+      JSON.stringify(eventRun.liveMetrics && { contextWindow: eventRun.liveMetrics.contextWindow }));
 
+    // 场景8：renderer reload 后 conf 持久化
     await evalJs(`location.reload()`);
-    await new Promise(resolve => setTimeout(resolve, 2500));
+    await new Promise(r => setTimeout(r, 2500));
     await wait(() => evalJs(`Boolean(window.electronAPI && document.querySelector('.sidebar-item'))`), 'renderer reload');
-    await openProviderForm();
-    const afterReload = await evalJs(`document.querySelector('.pf-panel input[type="number"]').value`);
-    check('Provider value survives renderer reload', afterReload === '1048576', afterReload);
+    info = await getContextWindowInfo();
+    check('global value survives renderer reload', info?.saved === 1048576, JSON.stringify(info));
 
-    await setContextValue('');
-    await saveProvider();
-    await wait(() => evalJs(`!document.querySelector('.pf-panel')`), 'automatic mode save');
-    await closeSharedSettings();
-    const automatic = await evalJs(`window.electronAPI.codexGetProviders()`);
-    const automaticToml = await evalJs(`window.electronAPI.codexReadConfigToml()`);
-    check('blank restores automatic mode and removes TOML override',
-      automatic?.providers?.[0]?.contextWindow === 0 && !/model_context_window\s*=/.test(automaticToml));
-    const automaticRun = await runQuery('e2e-context-automatic', 'automatic-window');
-    check('automatic mode does not inject model_context_window',
-      !configValues(automaticRun.args).some(value => value.startsWith('model_context_window=')),
-      JSON.stringify(configValues(automaticRun.args)));
-
-    await openProviderForm();
-    await setContextValue('1048576');
-    await evalJs(`(() => {
-      const select = [...document.querySelectorAll('.pf-panel select')].at(-1)
-      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set
-      setter.call(select, 'chat')
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-      return select.value
-    })()`);
-    await saveProvider();
-    await wait(() => evalJs(`!document.querySelector('.pf-panel')`), 'chat provider save');
-    await closeSharedSettings();
+    // 场景9：全局跨渠道 —— 切 chat proxy 后 override 仍在且 proxy 配置保留
+    await setProviderApiFormat('chat');
     const chatRun = await runQuery('e2e-context-chat', 'chat-window');
     const chatConfig = configValues(chatRun.args);
-    check('Chat proxy keeps its config and receives context override',
-      chatConfig.includes('model_context_window=1048576') && chatConfig.some(value => value.startsWith('model_providers.')),
+    check('global override reaches chat proxy without clobbering its config',
+      chatConfig.includes('model_context_window=1048576') && chatConfig.some(v => v.startsWith('model_providers.')),
       JSON.stringify(chatConfig));
+
+    // 场景10：清空全局 → TOML 524288 恢复兜底；删掉 TOML 根级 → 纯自动不注入
+    await openCodexSettings();
+    await setGlobalContextValue('');
+    await saveGlobalContextWindow();
+    await new Promise(r => setTimeout(r, 400));
+    info = await getContextWindowInfo();
+    check('blank restores automatic saved and TOML fallback effective',
+      info?.saved === 0 && info?.effective === 524288, JSON.stringify(info));
+    const afterBlankShown = await evalJs(`document.querySelector('.context-window-input').value`);
+    check('input falls back to TOML value after clearing', afterBlankShown === '524288', afterBlankShown);
+    await closeSharedSettings();
+    let tomlRun = await runQuery('e2e-context-blank', 'blank-window');
+    check('blank falls back to TOML root override in argv',
+      configValues(tomlRun.args).includes('model_context_window=524288'),
+      JSON.stringify(configValues(tomlRun.args)));
+
+    fs.writeFileSync(path.join(codexDir, 'config.toml'), [
+      'model = "kimi-k3.1-pro"',
+      'model_provider = "e2e"',
+      '',
+      '[model_providers.e2e]',
+      'name = "E2E"',
+      'base_url = "https://e2e.invalid/v1"',
+      'wire_api = "responses"',
+      'experimental_bearer_token = "sk-e2e-not-a-secret"',
+      '',
+    ].join('\n'));
+    const autoRun = await runQuery('e2e-context-automatic', 'automatic-window');
+    check('automatic mode injects no model_context_window',
+      !configValues(autoRun.args).some(v => v.startsWith('model_context_window=')),
+      JSON.stringify(configValues(autoRun.args)));
+
+    // 截图留档
+    await openCodexSettings();
+    await evalJs(`document.querySelector('.context-window-input').scrollIntoView({ block: 'center' })`);
+    await new Promise(r => setTimeout(r, 2500));
+    const screenshot = path.join(ROOT, 'test-results', 'codex-context-window-global.png');
+    await driver.capturePage(winProxy, screenshot);
+    console.log('[codex-context] screenshot:', screenshot);
   } catch (error) {
     failures += 1;
     console.error('[codex-context] ERROR:', error.stack || error.message);

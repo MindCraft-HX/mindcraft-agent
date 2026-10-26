@@ -8,7 +8,7 @@ import {
   normalizeCodexContextWindow,
 } from '../packages/agent/src/components/codeX/utils/providerToml.mjs'
 
-test('context window is persisted as a root Codex override and blank means automatic', () => {
+test('context window is global: provider TOML never writes or strips the root override', () => {
   const toml = buildManagedProviderToml({
     name: 'kimi',
     model: 'kimi-k3.1-pro',
@@ -16,17 +16,25 @@ test('context window is persisted as a root Codex override and blank means autom
     contextWindow: 1048576,
   })
 
-  assert.match(toml, /^model_context_window = 1048576$/m)
-  assert.equal(extractProviderDraftFromToml(toml).contextWindow, 1048576)
+  // 渠道 managed TOML 不再包含根级 model_context_window（全局配置归设置页管）
+  assert.doesNotMatch(toml, /model_context_window/)
+  assert.equal(extractProviderDraftFromToml('model = "kimi"\nmodel_context_window = 1048576').contextWindow, 1048576)
   assert.equal(normalizeCodexContextWindow(''), 0)
   assert.equal(normalizeCodexContextWindow('1048576'), 1048576)
   assert.equal(normalizeCodexContextWindow('1.5'), 0)
   assert.equal(normalizeCodexContextWindow('-1'), 0)
 
-  const automatic = buildManagedProviderToml({ name: 'kimi', contextWindow: 0 })
-  assert.doesNotMatch(automatic, /model_context_window/)
-  const merged = mergeManagedProviderToml(toml, automatic)
-  assert.doesNotMatch(merged, /model_context_window/)
+  // provider 保存（merge）不得清理根级既有的全局/手写 override
+  const existing = [
+    'model = "kimi-k3.1-pro"',
+    'model_context_window = 524288',
+    '',
+    '[model_providers.kimi]',
+    'name = "kimi"',
+    '',
+  ].join('\n')
+  const merged = mergeManagedProviderToml(existing, buildManagedProviderToml({ name: 'kimi', model: 'kimi-k3.1-pro' }))
+  assert.match(merged, /^model_context_window = 524288$/m)
 })
 
 test('buildManagedProviderToml keeps provider string values quoted and closed', () => {

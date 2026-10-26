@@ -156,6 +156,8 @@ const CODEX_CHANNELS = Object.freeze({
   SET_WEB_SEARCH: 'codex-set-web-search',
   GET_API_FORMAT: 'codex-get-api-format',
   SET_API_FORMAT: 'codex-set-api-format',
+  GET_CONTEXT_WINDOW: 'codex-get-context-window',
+  SET_CONTEXT_WINDOW: 'codex-set-context-window',
   GET_BASE_URL: 'codex-get-base-url',
   GET_EXECUTABLE_PATH: 'codex-get-executable-path',
   SET_BASE_URL: 'codex-set-base-url',

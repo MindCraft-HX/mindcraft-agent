@@ -198,15 +198,20 @@ test('request runtime uses the active SQLite provider instead of stale legacy pr
   })
 })
 
-test('runtime config resolves provider context window and preserves automatic mode', () => {
+test('runtime config resolves context window: global user setting wins, provider legacy then toml', () => {
   const toml = parseSimpleTomlContent(`
 model = "kimi-k3.1-pro"
-model_context_window = 1048576
+model_context_window = 524288
 `)
-  assert.equal(buildRuntimeConfigFromToml(toml, {}).contextWindow, 1048576)
+  // TOML 兜底
+  assert.equal(buildRuntimeConfigFromToml(toml, {}).contextWindow, 524288)
+  // 全局用户设置（设置页）优先于 provider legacy 与 TOML
+  assert.equal(buildRuntimeConfigFromToml(toml, { contextWindow: 1048576 }, { contextWindow: 200000 }).contextWindow, 1048576)
+  // 无全局设置时 provider legacy（beta.18 渠道级遗留）次之
   assert.equal(buildRuntimeConfigFromToml(toml, {}, { contextWindow: 200000 }).contextWindow, 200000)
   assert.equal(buildRuntimeConfigFromToml({}, {}, { contextWindow: '1048576' }).contextWindow, 1048576)
   assert.equal(buildRuntimeConfigFromToml({}, {}, { contextWindow: '1.5' }).contextWindow, 0)
+  assert.equal(buildRuntimeConfigFromToml(toml, {}, {}).contextWindow, 524288)
 })
 
 test('top-level agent_message stream events are normalized for renderer consumption', () => {

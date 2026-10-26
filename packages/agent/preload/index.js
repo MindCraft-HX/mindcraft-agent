@@ -235,6 +235,8 @@ function createAgentBridge(ipcRenderer) {
   codexSetReasoningEffort: (effort) => ipcRenderer.invoke(CODEX_CHANNELS.SET_REASONING_EFFORT, effort),
   codexGetApiFormat: () => ipcRenderer.invoke(CODEX_CHANNELS.GET_API_FORMAT),
   codexSetApiFormat: (format) => ipcRenderer.invoke(CODEX_CHANNELS.SET_API_FORMAT, format),
+  codexGetContextWindow: () => ipcRenderer.invoke(CODEX_CHANNELS.GET_CONTEXT_WINDOW),
+  codexSetContextWindow: (value) => ipcRenderer.invoke(CODEX_CHANNELS.SET_CONTEXT_WINDOW, value),
   codexImportLegacyConfig: (customPath) => ipcRenderer.invoke(CODEX_CHANNELS.IMPORT_LEGACY_CONFIG, customPath),
   codexConfigImportPickFile: () => ipcRenderer.invoke(CODEX_CHANNELS.CONFIG_IMPORT_PICK_FILE),
   codexConfigImportPreview: (payload) => ipcRenderer.invoke(CODEX_CHANNELS.CONFIG_IMPORT_PREVIEW, payload),

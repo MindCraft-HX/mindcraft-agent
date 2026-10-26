@@ -63,6 +63,26 @@
           </div>
         </div>
 
+        <!-- 上下文窗口（全局，所有 Codex 渠道生效；输入框直接显示当前生效值） -->
+        <div class="theme-row">
+          <span class="theme-label">{{ $t('agent.contextWindow') }}</span>
+          <div class="theme-options context-window-row">
+            <input
+              class="mode-select context-window-input"
+              type="number"
+              :min="contextWindowMin"
+              :max="contextWindowMax"
+              step="1000"
+              v-model="globalContextWindow"
+              :placeholder="$t('agent.contextWindowPlaceholder')"
+              @input="markContextWindowDirty"
+              @keyup.enter="saveGlobalContextWindow"
+              @blur="saveGlobalContextWindow"
+            />
+            <button class="env-path-btn cw-save" @click="saveGlobalContextWindow" :title="$t('common.save')">{{ $t('common.save') }}</button>
+          </div>
+        </div>
+
         <!-- 环境状态栏 -->
         <div class="env-status-bar">
           <template v-if="envChecking">
@@ -182,6 +202,8 @@ import { useCodexConfigStore } from '../../../stores/codexConfig.js'
 import ProviderForm from './ProviderForm.vue'
 import ConfirmDialog from '../../agentCommon/components/ConfirmDialog.vue'
 import {
+  CODEX_CONTEXT_WINDOW_MIN as contextWindowMin,
+  CODEX_CONTEXT_WINDOW_MAX as contextWindowMax,
   buildManagedProviderToml,
   extractProviderDraftFromToml,
   mergeManagedProviderToml,
@@ -371,6 +393,55 @@ function showSandboxToast(s) {
   ElMessage.success(t('settings.sandbox.modeChanged', { label: t(s.labelKey) }))
 }
 
+// ---- 全局上下文窗口（所有 Codex 渠道生效；渠道级不再单独配置） ----
+// 输入框直接显示当前生效值（saved 优先，否则 Codex/TOML 决定的 effective），
+// 用户修改后保存为显式覆盖；清空则回到自动。未修改时 blur 不触发保存。
+const globalContextWindow = ref('')
+let contextWindowRestoring = false
+let contextWindowPristine = true
+
+async function loadGlobalContextWindow() {
+  try {
+    const info = await window.electronAPI?.codexGetContextWindow?.()
+    contextWindowRestoring = true
+    const shown = info?.saved > 0 ? info.saved : (info?.effective || 0)
+    globalContextWindow.value = shown > 0 ? String(shown) : ''
+    contextWindowPristine = true
+  } catch (_) {
+  } finally {
+    contextWindowRestoring = false
+  }
+}
+
+function markContextWindowDirty() {
+  if (!contextWindowRestoring) contextWindowPristine = false
+}
+
+async function saveGlobalContextWindow() {
+  if (contextWindowRestoring || contextWindowPristine) return
+  const raw = String(globalContextWindow.value ?? '').trim()
+  if (!raw) {
+    const res = await window.electronAPI?.codexSetContextWindow?.(0)
+    if (res?.ok) {
+      ElMessage.success(t('agent.contextWindowAutoSaved'))
+      await loadGlobalContextWindow()
+    }
+    return
+  }
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value) || value < contextWindowMin || value > contextWindowMax) {
+    ElMessage.warning(t('agent.contextWindowInvalid'))
+    return
+  }
+  const res = await window.electronAPI?.codexSetContextWindow?.(value)
+  if (res?.ok) {
+    ElMessage.success(t('agent.contextWindowSaved'))
+    await loadGlobalContextWindow()
+  }
+}
+
+loadGlobalContextWindow()
+
 defineExpose({ openSettings })
 
 async function loadProviders() {
@@ -388,16 +459,13 @@ async function loadProviders() {
       const reasoningEffort = await window.electronAPI?.codexGetReasoningEffort?.() || ''
       const apiFormat = await window.electronAPI?.codexGetApiFormat?.() || 'responses'
       const localToml = await window.electronAPI?.codexReadConfigToml?.() || ''
-      const localDraft = extractProviderDraftFromToml(localToml)
-      const contextWindow = localDraft.contextWindow
       settingsForm.value.providers = [{
         id: crypto.randomUUID(),
         name: 'default',
         key, url, model, reasoningEffort: normalizeCodexReasoningEffort(reasoningEffort),
-        contextWindow,
         apiFormat,
         authJson: key ? { OPENAI_API_KEY: key } : {},
-        tomlText: localToml || buildManagedProviderToml({ name: 'default', model, url, reasoningEffort, contextWindow, apiFormat, apiKey: key }),
+        tomlText: localToml || buildManagedProviderToml({ name: 'default', model, url, reasoningEffort, apiFormat, apiKey: key }),
       }]
       settingsForm.value.activeIdx = 0
       settingsForm.value.selectedIdx = 0
@@ -429,7 +497,6 @@ function normalizeProviderRecord(provider = {}) {
     url: provider.url || draft.url || '',
     model: provider.model || draft.model || '',
     reasoningEffort: normalizeCodexReasoningEffort(provider.reasoningEffort || draft.reasoningEffort),
-    contextWindow: normalizeCodexContextWindow(provider.contextWindow ?? draft.contextWindow),
     apiFormat: provider.apiFormat || draft.apiFormat || 'responses',
     alternativeModels: Array.isArray(provider.alternativeModels) ? provider.alternativeModels.map(s => (s || '').trim()) : [],
     authJson: provider.authJson || (key ? { OPENAI_API_KEY: key } : {}),
@@ -1023,4 +1090,10 @@ function closeSettings() {
 .compact-reset-btn:hover { border-color: var(--cc-border-focus); color: var(--cc-text); }
 
 /* Import Dialog */
+</style>
+
+<style lang="scss" scoped>
+.context-window-row { display: flex; align-items: center; gap: 8px; }
+.context-window-input { width: 180px; }
+.cw-save { flex-shrink: 0; }
 </style>

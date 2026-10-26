@@ -130,13 +130,15 @@ function findManagedProviderSection(lines, preferredProviderKey = '') {
   return { providerKey, start, end }
 }
 
+export const CODEX_CONTEXT_WINDOW_MIN = 200000
+export const CODEX_CONTEXT_WINDOW_MAX = 1048576
+
 export function buildManagedProviderToml(provider = {}) {
   const name = normalizeProviderName(provider.name)
   const model = String(provider.model || '').trim()
   const url = String(provider.url || '').trim()
   const apiKey = String(provider.apiKey || '').trim()
   const reasoningEffort = normalizeCodexReasoningEffort(provider.reasoningEffort)
-  const contextWindow = normalizeCodexContextWindow(provider.contextWindow)
 
   const apiFormat = String(provider.apiFormat || '').trim()
 
@@ -144,7 +146,6 @@ export function buildManagedProviderToml(provider = {}) {
   if (reasoningEffort) out.push(`model_reasoning_effort = ${quoteTomlString(reasoningEffort)}`)
   out.push(`model = ${quoteTomlString(model)}`)
   out.push(`model_provider = ${quoteTomlString(name)}`)
-  if (contextWindow) out.push(`model_context_window = ${contextWindow}`)
   if (apiFormat) out.push(`api_format = ${quoteTomlString(apiFormat)}`)
   out.push('')
   out.push(`[model_providers.${quoteTomlKey(name)}]`)
@@ -212,12 +213,26 @@ export function mergeManagedProviderToml(existingToml = '', providerToml = '') {
     }
     if (skipManagedSection) continue
     if (/^\[.*\]$/.test(trimmed)) inTopLevel = false
-    if (inTopLevel && /^(model|model_provider|model_reasoning_effort|model_context_window|wire_api|api_format)\s*=/.test(trimmed)) continue
+    if (inTopLevel && /^(model|model_provider|model_reasoning_effort|wire_api|api_format)\s*=/.test(trimmed)) continue
 
     if (!skipManagedSection) out.push(line)
   }
 
   const rest = out.join('\n').replace(/^\s+|\s+$/g, '')
   if (!rest) return `${nextBlock}\n`
-  return `${nextBlock}\n\n${rest}\n`
+
+  // 保留的旧根级键（如全局 model_context_window）必须仍位于第一个 section 之前，
+  // 否则会被解析进下一个 [model_providers.*] 段而失效（TOML 无嵌套回退）。
+  const splitRootFromSections = (text) => {
+    const lines = String(text || '').split('\n')
+    const firstSection = lines.findIndex(l => /^\[.*\]$/.test(l.trim()))
+    const rootLines = firstSection === -1 ? lines : lines.slice(0, firstSection)
+    const sectionLines = firstSection === -1 ? [] : lines.slice(firstSection)
+    return { root: rootLines.join('\n').replace(/^\s+|\s+$/g, ''), sections: sectionLines.join('\n').replace(/^\s+|\s+$/g, '') }
+  }
+  const nextParts = splitRootFromSections(nextBlock)
+  const restParts = splitRootFromSections(rest)
+  const rootLevel = [nextParts.root, restParts.root].filter(Boolean).join('\n')
+  const body = [rootLevel, nextParts.sections, restParts.sections].filter(Boolean).join('\n\n')
+  return `${body}\n`
 }

@@ -61,19 +61,6 @@
         </div>
 
         <div class="setting-group">
-          <label class="setting-label">{{ $t('agent.contextWindow') }}</label>
-          <div class="setting-tip">{{ $t('agent.contextWindowHint') }}</div>
-          <input
-            class="setting-input"
-            v-model="contextWindow"
-            type="number"
-            min="1"
-            step="1"
-            :placeholder="$t('agent.contextWindowPlaceholder')"
-          />
-        </div>
-
-        <div class="setting-group">
           <label class="setting-label">Reasoning Effort</label>
           <select class="setting-input" v-model="reasoningEffort">
             <option value="low">low</option>
@@ -124,7 +111,6 @@ import {
   buildManagedProviderToml,
   extractProviderDraftFromToml,
   mergeManagedProviderToml,
-  normalizeCodexContextWindow,
   normalizeCodexReasoningEffort,
 } from '../utils/providerToml.mjs'
 
@@ -140,7 +126,6 @@ const showKey = ref(false)
 const hydratingFromProps = ref(false)
 const form = reactive({ name: '', key: '', url: '', model: '' })
 const reasoningEffort = ref('')
-const contextWindow = ref('')
 const apiFormat = ref('responses')
 const altModels = ref(['', '', ''])
 const authJsonText = ref('')
@@ -166,7 +151,7 @@ watch(() => form.key, (key) => {
 })
 
 watch(
-  () => [form.name, form.url, form.model, reasoningEffort.value, contextWindow.value, apiFormat.value, altModels.value[0], altModels.value[1], altModels.value[2]],
+  () => [form.name, form.url, form.model, reasoningEffort.value, apiFormat.value, altModels.value[0], altModels.value[1], altModels.value[2]],
   () => {
     if (hydratingFromProps.value) return
     syncManagedTomlFromForm()
@@ -185,8 +170,6 @@ function initFromProps() {
   form.url = provider.url || draft.url || ''
   form.model = provider.model || draft.model || ''
   reasoningEffort.value = normalizeCodexReasoningEffort(provider.reasoningEffort || draft.reasoningEffort)
-  const configuredContextWindow = normalizeCodexContextWindow(provider.contextWindow ?? draft.contextWindow)
-  contextWindow.value = configuredContextWindow ? String(configuredContextWindow) : ''
   apiFormat.value = provider.apiFormat || draft.apiFormat || 'responses'
   const alt = provider.alternativeModels || []
   altModels.value = [
@@ -213,7 +196,6 @@ function buildDefaultToml() {
     model: form.model,
     url: form.url,
     reasoningEffort: reasoningEffort.value,
-    contextWindow: normalizeCodexContextWindow(contextWindow.value),
     apiFormat: apiFormat.value,
     apiKey: form.key,
   })}# [projects.'/absolute/path/to/project']
@@ -227,7 +209,6 @@ function syncManagedTomlFromForm() {
     model: form.model,
     url: form.url,
     reasoningEffort: reasoningEffort.value,
-    contextWindow: normalizeCodexContextWindow(contextWindow.value),
     apiFormat: apiFormat.value,
     apiKey: form.key,
   })
@@ -337,12 +318,6 @@ function onSave() {
     ElMessage.warning(t('settings.pleaseFillApiKey'))
     return
   }
-  const normalizedContextWindow = normalizeCodexContextWindow(contextWindow.value)
-  if (String(contextWindow.value ?? '').trim() && !normalizedContextWindow) {
-    ElMessage.warning(t('agent.contextWindowInvalid'))
-    return
-  }
-
   syncManagedTomlFromForm()
   emit('save', {
     provider: {
@@ -352,7 +327,6 @@ function onSave() {
       url: form.url,
       model: form.model,
       reasoningEffort: normalizeCodexReasoningEffort(reasoningEffort.value),
-      contextWindow: normalizedContextWindow,
       apiFormat: apiFormat.value,
       alternativeModels: altModels.value.map(s => (s || '').trim()),
       authJson,

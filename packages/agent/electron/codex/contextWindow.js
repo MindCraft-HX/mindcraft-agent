@@ -26,9 +26,9 @@ function getCodexContextWindowForModel(model) {
   if (!lower) return 258400
   // gpt-5 series: SDK reports 1M but CodeX binary caps at ~258K
   if (lower.includes('gpt-5')) return 258400
+  if (lower.includes('gpt-4o')) return 200000
   // GPT-4 series: 128K
   if (lower.includes('gpt-4')) return 128000
-  if (lower.includes('gpt-4o')) return 200000
   if (lower.startsWith('o')) return 200000
   if (lower.includes('claude')) return 200000
   return 258400

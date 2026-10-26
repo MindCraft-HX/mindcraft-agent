@@ -209,7 +209,8 @@ function createCodexConfigManager(opts = {}) {
     const baseURL = providerBaseURL || userBaseURL || tomlBaseURL
     const model = userModel || providerModel || tomlModel
     const reasoningEffort = _normalize(userEffort || providerEffort || tomlEffort)
-    const contextWindow = providerContextWindow || userContextWindow || tomlContextWindow
+    // 全局用户设置（设置页『上下文窗口』）优先；provider 级字段仅为 beta.18 渠道级遗留的迁移兼容，TOML 根级值最后兜底
+    const contextWindow = userContextWindow || providerContextWindow || tomlContextWindow
     const apiFormat = providerApiFormat || userApiFormat || normalizeCodexApiFormatValue(tomlApiFormat) || 'responses'
 
     return { apiKey, baseURL, model, reasoningEffort, contextWindow, apiFormat }
@@ -278,7 +279,13 @@ function createCodexConfigManager(opts = {}) {
 }
 
 // ---- Flat exports for stateless TOML utils ----
+/** 全局『上下文窗口』允许范围（tokens）：下限 200000，上限 1048576（Kimi K3.1 Pro 的 1M）。 */
+const CODEX_CONTEXT_WINDOW_MIN = 200000;
+const CODEX_CONTEXT_WINDOW_MAX = 1048576;
+
 module.exports = {
+  CODEX_CONTEXT_WINDOW_MIN,
+  CODEX_CONTEXT_WINDOW_MAX,
   parseTomlStringValue,
   stripTomlInlineComment,
   splitTomlDottedKey,

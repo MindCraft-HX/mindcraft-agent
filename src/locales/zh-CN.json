@@ -454,9 +454,9 @@
 		"apiFormatChat": "OpenAI Chat Completions",
 		"proxyHint": "代码智能体本地代理层将为该供应商自动进行 Responses ↔ Chat 协议转换",
 		"contextWindow": "上下文窗口（tokens）",
-		"contextWindowHint": "留空则由 Codex 自动确定；Kimi K3.1 Pro 可填 1048576",
+		"contextWindowHint": "全局生效于所有 Codex 渠道。留空由 Codex 按模型自动确定（第三方模型通常为 258400）；覆盖时填写模型最大上下文长度",
 		"contextWindowPlaceholder": "自动",
-		"contextWindowInvalid": "上下文窗口必须是正整数，或留空使用自动配置",
+		"contextWindowInvalid": "上下文窗口须为 200000–1048576 之间的整数（单位 tokens），或留空使用自动配置",
 		"modelNav": "↑↓ 导航  ↵ 确认  Esc 取消",
 		"recommend": "推荐",
 		"latest": "最新",
@@ -767,7 +767,11 @@
 		"altModel1": "备选模型 1",
 		"altModel2": "备选模型 2",
 		"altModel3": "备选模型 3",
-		"altModelPlaceholder": "输入备选模型名称"
+		"altModelPlaceholder": "输入备选模型名称",
+		"contextWindowSaved": "上下文窗口已保存",
+		"contextWindowAutoSaved": "已恢复为自动（由 Codex 决定）",
+		"contextWindowEffective": "当前生效：{value}",
+		"contextWindowAuto": "当前生效：自动"
 	},
 	"system": {
 		"claudeSlow": "Claude 响应较慢（可能在加载上下文或等待网络），请稍候…",
