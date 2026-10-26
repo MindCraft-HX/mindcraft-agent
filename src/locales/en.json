@@ -1043,6 +1043,15 @@
 			"guide": "Page Guide",
 			"guideHint": "Deep links and semantic anchors declared by the app"
 		},
+		"view": {
+			"loading": "Loading…",
+			"crashed": "The page stopped rendering",
+			"retry": "Retry",
+			"back": "Back",
+			"forward": "Forward",
+			"reload": "Reload",
+			"fallback": "Loading managed page…"
+		},
 		"guide": {
 			"title": "Page Guide",
 			"hint": "Anchors (data-mc-anchor) are the stable contract for report evidence locating; keep them stable across page changes."
@@ -1068,7 +1077,8 @@
 			"closeSpot": "Close",
 			"navWorkspace": "Workspace",
 			"genericStatA": "Data pending",
-			"genericStatB": "Connectors"
+			"genericStatB": "Connectors",
+			"nativeHint": "The managed app page is hosted by a native view; its session lives in this workspace partition."
 		},
 		"report": {
 			"generatedAt": "Generated {time}",

@@ -346,7 +346,9 @@ export function buildFictionalWebappDataset() {
 /** dataset → workspaceId 索引；未知 id 返回 null（渲染层显示空态）。 */
 export function findFictionalWorkspace(dataset, workspaceId) {
   const list = dataset?.workspaces || []
-  return list.find(entry => entry.manifest.workspaceId === workspaceId) || null
+  const entry = list.find(item => item.manifest.workspaceId === workspaceId) || null
+  // 标记虚拟来源：舞台据此决定用假页还是原生 view（交接 §6 第2步）
+  return entry ? { ...entry, fictional: true } : entry
 }
 
 /**

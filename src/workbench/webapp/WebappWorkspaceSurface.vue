@@ -46,7 +46,7 @@
       </header>
 
       <div class="wa-body">
-        <WebappStageWork v-show="state.mode === 'work'" :controller="controller" />
+        <WebappStageWork v-show="state.mode === 'work'" :controller="controller" :view-controller="nativeView ? viewController : null" />
         <WebappStageReport v-if="state.mode === 'report'" :controller="controller" />
         <WebappStageProcess v-if="state.mode === 'process'" :controller="controller" />
 
@@ -101,6 +101,7 @@ import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.m
 import { PRIMARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
 import { splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
 import { useWebappWorkspaceController } from './useWebappWorkspaceController.js'
+import { useWebappViewController } from './useWebappViewController.js'
 import { createWebappWorkspaceAdapter } from './webappWorkspaceAdapter.mjs'
 import WebappStageWork from './WebappStageWork.vue'
 import WebappStageReport from './WebappStageReport.vue'
@@ -124,6 +125,17 @@ const modes = Object.freeze(['work', 'report', 'process'])
 
 const controller = useWebappWorkspaceController({ itemId: props.itemId })
 const adapter = controller.ready.value ? createWebappWorkspaceAdapter({ controller }) : null
+
+/**
+ * 原生 view 控制器（W5）：非虚拟工作区挂载即 webappOpen；虚拟工作区
+ *（*.mindcraft.example 假页）内部 no-op，不建原生 view。
+ */
+const viewController = useWebappViewController({
+  stageController: controller,
+  surfaceState: props.surfaceState,
+  guideOpen,
+})
+const nativeView = computed(() => controller.ready.value && !controller.state.value?.fictional)
 
 const state = computed(() => controller.state.value)
 
@@ -168,6 +180,7 @@ onBeforeUnmount(() => {
   unbindAdapter = null
   adapterRuntime?.notifyAdapterChanged(props.itemId)
   adapter?.dispose?.()
+  viewController.dispose()
 })
 </script>
 

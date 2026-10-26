@@ -37,23 +37,24 @@ export function initWebappStageState(workspaceEntry) {
   const stage = workspaceEntry?.stage
   const manifest = workspaceEntry?.manifest
   if (!stage || !manifest?.workspaceId) return null
-  const tasks = [...stage.tasks]
+  const tasks = [...(stage.tasks || [])]
     .sort((a, b) => (a.order || 0) - (b.order || 0))
     .map(task => ({ ...task, events: [...task.events] }))
-  if (!tasks.length) return null
+  // 用户创建的受管应用初始无任务（空抽屉/空报告是合法状态）
   return {
     workspaceId: manifest.workspaceId,
     displayName: manifest.displayName,
     manifest,
+    fictional: Boolean(workspaceEntry.fictional),
     badge: stage.badge || '',
     env: stage.env || '',
     modeChips: Array.isArray(stage.modeChips) ? [...stage.modeChips] : [],
     authSummary: stage.authSummary ? { ...stage.authSummary } : null,
     mode: 'work',
     drawerOpen: false,
-    activeTaskId: tasks[0].id,
+    activeTaskId: tasks[0]?.id || null,
     tasks,
-    reports: { ...stage.reports },
+    reports: { ...(stage.reports || {}) },
     composerDraft: '',
     /** 挂起的证据定位（stageFocusEvidence 写入，作业面消费后清空）。 */
     pendingFocus: null,

@@ -1043,6 +1043,15 @@
 			"guide": "页面指引",
 			"guideHint": "查看应用声明的深链接与语义锚点"
 		},
+		"view": {
+			"loading": "加载中…",
+			"crashed": "页面已停止显示",
+			"retry": "重试",
+			"back": "后退",
+			"forward": "前进",
+			"reload": "刷新",
+			"fallback": "受管页面加载中…"
+		},
 		"guide": {
 			"title": "页面指引",
 			"hint": "锚点（data-mc-anchor）是报告证据定位的稳定契约；页面改动需保持锚点稳定。"
@@ -1068,7 +1077,8 @@
 			"closeSpot": "关闭",
 			"navWorkspace": "工作台",
 			"genericStatA": "数据待接入",
-			"genericStatB": "连接器"
+			"genericStatB": "连接器",
+			"nativeHint": "受管应用页面由原生视图承载；登录态与存储保留在此工作区的持久会话分区。"
 		},
 		"report": {
 			"generatedAt": "生成时间 {time}",

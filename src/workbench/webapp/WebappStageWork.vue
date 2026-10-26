@@ -6,19 +6,63 @@
     pendingFocus（报告证据定位）→ 覆盖层提示 + 聚焦卡片；关闭即清除。
   -->
   <div class="wa-work">
-    <!-- 左侧应用导航（虚构；数据来自 manifest.deepLinks，锚点即稳定契约） -->
+    <!-- 左侧应用导航：原生 view 时可点击深链接；虚构假页仅静态 -->
     <nav class="wa-work-nav">
       <p class="wa-work-nav-title">{{ state.displayName }}</p>
       <ul>
-        <li v-for="link in deepLinks" :key="link.route" :title="link.anchor ? `data-mc-anchor=${link.anchor}` : link.route">
+        <li
+          v-for="link in deepLinks"
+          :key="link.route"
+          :class="{ 'is-clickable': Boolean(viewController) }"
+          :title="link.anchor ? `data-mc-anchor=${link.anchor}` : link.route"
+          @click="onDeepLink(link)"
+        >
           <span class="wa-work-nav-dot" aria-hidden="true"></span>{{ link.name }}
         </li>
       </ul>
       <p class="wa-work-nav-user">{{ state.env || '测试环境' }}</p>
     </nav>
 
-    <!-- 业务页面主体（虚构假页） -->
-    <div class="wa-work-main" :class="{ 'is-spotted': Boolean(state.pendingFocus) }">
+    <!-- 业务页面主体：原生 view（真实受管应用）或虚构假页（演示数据集） -->
+    <div
+      class="wa-work-main"
+      :class="{ 'is-spotted': Boolean(state.pendingFocus) && !viewController }"
+    >
+      <template v-if="viewController">
+        <header class="wa-work-head wa-work-head-row">
+          <div>
+            <h2>{{ state.displayName }}</h2>
+            <p>{{ $t('webapp.work.nativeHint') }}</p>
+          </div>
+          <div class="wa-view-toolbar">
+            <button
+              type="button"
+              :title="$t('webapp.view.back')"
+              :disabled="!viewSnapshot?.canGoBack"
+              @click="viewController.goBack()"
+            >‹</button>
+            <button
+              type="button"
+              :title="$t('webapp.view.forward')"
+              :disabled="!viewSnapshot?.canGoForward"
+              @click="viewController.goForward()"
+            >›</button>
+            <button type="button" :title="$t('webapp.view.reload')" @click="viewController.reload()">⟳</button>
+            <span v-if="viewSnapshot?.loading" class="wa-view-chip is-loading">{{ $t('webapp.view.loading') }}</span>
+            <span v-else-if="fatalError" class="wa-view-chip is-error">
+              {{ $t('webapp.view.crashed') }}
+              <button type="button" @click="retryOpen()">{{ $t('webapp.view.retry') }}</button>
+            </span>
+          </div>
+        </header>
+
+        <!-- 原生 view 挂载位：view 覆盖此矩形；覆盖层（抽屉/指引）打开时 view 隐藏 -->
+        <div :ref="el => viewController.bindViewport(el)" class="wa-work-viewport">
+          <p v-if="!viewSnapshot" class="wa-work-viewport-fallback">{{ $t('webapp.view.fallback') }}</p>
+        </div>
+      </template>
+
+      <template v-else>
       <header class="wa-work-head">
         <h2>{{ isErp ? $t('webapp.work.erpTitle') : $t('webapp.work.genericTitle') }}</h2>
         <p>{{ $t('webapp.work.sourceHint') }}</p>
@@ -53,7 +97,7 @@
         </div>
       </div>
 
-      <!-- 证据定位覆盖层（V1 深链接语义；Phase 5 换宿主蒙板） -->
+      <!-- 证据定位覆盖层（虚构假页专属；原生 view 的定位 = 深链接导航） -->
       <div v-if="state.pendingFocus" class="wa-work-spot">
         <div class="wa-work-spot-card">
           <p class="wa-work-spot-title">{{ $t('webapp.work.locateTitle') }}</p>
@@ -64,6 +108,7 @@
           </div>
         </div>
       </div>
+      </template>
     </div>
   </div>
 </template>
@@ -81,6 +126,8 @@ defineOptions({ name: 'WebappStageWork' })
 
 const props = defineProps({
   controller: { type: Object, required: true },
+  /** 原生 view 控制器（W5）；null = 虚拟演示工作区（渲染虚构假页） */
+  viewController: { type: Object, default: null },
 })
 
 const { t } = useI18n()
@@ -88,6 +135,19 @@ const showFilterHint = ref(false)
 
 const state = computed(() => props.controller.state.value)
 const isErp = computed(() => state.value?.workspaceId === 'zhijiang-erp')
+const viewSnapshot = computed(() => props.viewController?.viewState?.value || null)
+const fatalError = computed(() => props.viewController?.fatal?.value || null)
+
+/** 左侧导航 = manifest.deepLinks；原生 view 时点击即深链接导航。 */
+function onDeepLink(link) {
+  if (!props.viewController || !link?.route) return
+  void props.viewController.navigate(link.route)
+}
+
+/** 打开失败/崩溃后的重试：重新 webappOpen（分区会话仍在）。 */
+function retryOpen() {
+  void props.viewController?.open()
+}
 
 /** 应用导航 = manifest.deepLinks（受管应用声明的稳定入口）。 */
 const deepLinks = computed(() => {
@@ -149,6 +209,8 @@ const spotText = computed(() => {
 .wa-work-nav li { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; }
 .wa-work-nav li:first-child { background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06)); color: var(--cc-text, #334155); }
 .wa-work-nav-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cc-primary, #2563eb); opacity: 0.5; }
+.wa-work-nav li.is-clickable { cursor: pointer; }
+.wa-work-nav li.is-clickable:hover { color: var(--cc-primary, #2563eb); }
 .wa-work-nav-user { margin: auto 0 0; font-size: 12px; color: var(--cc-text-muted, #94a3b8); }
 
 .wa-work-main {
@@ -170,6 +232,66 @@ const spotText = computed(() => {
 }
 .wa-work-head h2 { margin: 0 0 4px; font-size: 17px; color: var(--cc-text, #334155); }
 .wa-work-head p { margin: 0; font-size: 12px; color: var(--cc-text-muted, #94a3b8); }
+.wa-work-head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* 原生 view 工具条（后退/前进/刷新 + 状态 chip） */
+.wa-view-toolbar { display: flex; align-items: center; gap: 6px; flex: none; }
+.wa-view-toolbar button {
+  min-width: 26px;
+  padding: 3px 8px;
+  border: 1px solid var(--cc-border-medium, #d4deea);
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13px;
+  color: var(--cc-text-dim, #64748b);
+  cursor: pointer;
+}
+.wa-view-toolbar button:hover:not(:disabled) { color: var(--cc-primary, #2563eb); border-color: var(--cc-primary, #2563eb); }
+.wa-view-toolbar button:disabled { opacity: 0.4; cursor: default; }
+.wa-view-chip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.wa-view-chip.is-loading { background: var(--cc-bg-hover, rgba(0, 0, 0, 0.05)); color: var(--cc-text-dim, #64748b); }
+.wa-view-chip.is-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(220, 38, 38, 0.08);
+  color: #dc2626;
+}
+.wa-view-chip.is-error button {
+  padding: 1px 8px;
+  border: 1px solid rgba(220, 38, 38, 0.4);
+  border-radius: 999px;
+  background: transparent;
+  color: #dc2626;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+/* 原生 view 挂载位：受管页面以原生矩形覆盖此处；无 view 时显示回退文案 */
+.wa-work-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--cc-border-medium, #d4deea);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--cc-bg-secondary, #f7fafc);
+}
+.wa-work-viewport-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--cc-text-muted, #94a3b8);
+}
 
 .wa-work-stats { display: flex; gap: 12px; flex-wrap: wrap; }
 .wa-work-stat {

@@ -392,6 +392,25 @@ const CORE_CHANNELS = Object.freeze({
   PREVIEW_VIEW_STATE: 'preview-view-state',
   PREVIEW_VIEW_ERROR: 'preview-view-error',
 
+  // WebApp 受管应用工作区（交接 §4）：一个 (windowId, workspaceId) 一个
+  // 沙箱 WebContentsView（持久分区 persist:webapp-<id>，无 preload）；
+  // 控制面只收 main-workbench role；导航鉴权按 manifest 白名单
+  // （webapp/webappPolicy.cjs，与 renderer 协议 parity 测试锁定）。
+  WEBAPP_VIEW_OPEN: 'webapp-view-open',
+  WEBAPP_VIEW_NAVIGATE: 'webapp-view-navigate',
+  WEBAPP_VIEW_BACK: 'webapp-view-back',
+  WEBAPP_VIEW_FORWARD: 'webapp-view-forward',
+  WEBAPP_VIEW_RELOAD: 'webapp-view-reload',
+  WEBAPP_VIEW_STOP: 'webapp-view-stop',
+  WEBAPP_VIEW_CLOSE: 'webapp-view-close',
+  WEBAPP_VIEW_DEVTOOLS: 'webapp-view-devtools',
+  WEBAPP_VIEW_VISIBILITY: 'webapp-view-visibility',
+  WEBAPP_VIEW_BOUNDS: 'webapp-view-bounds',
+  WEBAPP_VIEW_FOCUS: 'webapp-view-focus',
+  // 投影（main -> workbench renderer，单播；只含状态码不含凭证）
+  WEBAPP_VIEW_STATE: 'webapp-view-state',
+  WEBAPP_VIEW_ERROR: 'webapp-view-error',
+
   CLOSE_COORDINATOR_REQUEST: 'close-coordinator-request',
   CLOSE_COORDINATOR_RESPONSE: 'close-coordinator-response',
 
