@@ -44,6 +44,7 @@ export function initWebappStageState(workspaceEntry) {
   return {
     workspaceId: manifest.workspaceId,
     displayName: manifest.displayName,
+    manifest,
     badge: stage.badge || '',
     env: stage.env || '',
     modeChips: Array.isArray(stage.modeChips) ? [...stage.modeChips] : [],

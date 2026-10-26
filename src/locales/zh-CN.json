@@ -1031,6 +1031,113 @@
 		"resetAll": "恢复全部默认",
 		"conflict": "与其他快捷键冲突"
 	},
+	"webapp": {
+		"empty": "该工作区暂不可用（未注册的受管应用）",
+		"mode": {
+			"work": "作业",
+			"report": "报告",
+			"process": "过程"
+		},
+		"head": {
+			"urlHint": "受管应用起始地址（仅显示域名）",
+			"guide": "页面指引",
+			"guideHint": "查看应用声明的深链接与语义锚点"
+		},
+		"guide": {
+			"title": "页面指引",
+			"hint": "锚点（data-mc-anchor）是报告证据定位的稳定契约；页面改动需保持锚点稳定。"
+		},
+		"work": {
+			"erpTitle": "客户管理",
+			"genericTitle": "业务页面",
+			"sourceHint": "原应用页面继续作为业务事实源；Agent 不复制这套界面。",
+			"searchField": "客户名称 / 编码",
+			"regionField": "区域：华南",
+			"ownerField": "负责人：全部",
+			"queryButton": "查询",
+			"colCode": "客户编码",
+			"colName": "客户名称",
+			"colRegion": "区域",
+			"colOwner": "负责人",
+			"colProject": "项目",
+			"colReceipt": "年度回款",
+			"colStatus": "状态",
+			"locateTitle": "定位到业务对象",
+			"spotHint": "报告证据对应的页面位置",
+			"showFilters": "看筛选条件",
+			"closeSpot": "关闭",
+			"navWorkspace": "工作台",
+			"genericStatA": "数据待接入",
+			"genericStatB": "连接器"
+		},
+		"report": {
+			"generatedAt": "生成时间 {time}",
+			"dataAsOf": "数据截至 {date}",
+			"readonlyNote": "Agent 只读分析，未修改业务数据",
+			"pendingBadge": "1 项待确认",
+			"conclusion": "结论",
+			"basis": "依据",
+			"nextStep": "下一步",
+			"findings": "优先异常",
+			"proposalTitle": "建议动作 · Proposal",
+			"proposalCount": "共 {count} 条",
+			"previewJson": "预览 JSON",
+			"confirm": "确认生成",
+			"reject": "拒绝",
+			"confirmed": "已确认：草稿进入应用草稿流",
+			"rejectedStatus": "已拒绝：仅保留审计记录",
+			"evidence": "数据来源",
+			"evidenceCount": "{count} 条",
+			"locate": "定位页面",
+			"empty": "当前任务暂无报告"
+		},
+		"process": {
+			"empty": "当前任务暂无过程事件",
+			"kindTaskCreated": "任务创建",
+			"kindUserInput": "用户输入",
+			"kindAuthorization": "授权检查",
+			"kindToolCall": "调用工具",
+			"kindToolResult": "读取数据包",
+			"kindAssistantMessage": "Agent 消息",
+			"kindReportGenerated": "生成结构化报告",
+			"kindAwaiting": "等待人工确认",
+			"kindDecision": "人工决策",
+			"kindError": "错误",
+			"kindTaskDone": "任务完成",
+			"kindTaskCancelled": "任务已取消",
+			"metaCustomers": "客户 {count} 条",
+			"metaContracts": "合同 {count} 条",
+			"metaDrafts": "草稿 {count} 条"
+		},
+		"drawer": {
+			"title": "项目任务",
+			"newHint": "新建任务（Phase 4 接入）",
+			"searchPlaceholder": "搜索当前项目任务",
+			"groupActive": "当前与进行中",
+			"groupDone": "最近完成",
+			"empty": "没有匹配的任务",
+			"authRead": "授权：",
+			"authWrite": "写入：",
+			"audit": "查看能力与审计",
+			"auditHint": "授权审计视图（Phase 4 接入）"
+		},
+		"bar": {
+			"taskHint": "点击查看项目任务",
+			"noTask": "暂无任务",
+			"placeholder": "给 Agent 下达指令…",
+			"stop": "停止",
+			"stopHint": "停止当前任务（Phase 4 接入 Runtime）",
+			"send": "发送"
+		},
+		"status": {
+			"created": "已创建",
+			"running": "执行中",
+			"awaiting": "待确认",
+			"done": "已完成",
+			"failed": "失败",
+			"cancelled": "已取消"
+		}
+	},
 	"workbench": {
 		"agentPlaceholder": "智能体",
 		"chatPlaceholder": "对话",

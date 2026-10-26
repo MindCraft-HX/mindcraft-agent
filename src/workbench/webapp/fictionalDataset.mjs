@@ -359,3 +359,11 @@ export const ERP_WORK_VIEW_STATS = Object.freeze([
   { label: '待跟进', value: '8' },
   { label: '年度回款', value: '¥860k' },
 ])
+
+/** 作业视图虚构客户行（原型客户列表；仅演示渲染，非业务数据）。 */
+export const ERP_WORK_VIEW_ROWS = Object.freeze([
+  { code: 'C-001', name: '华南示例科技有限公司', region: '华南', owner: '陈经理', project: '智能制造一期', receipt: '¥260,000', status: '待跟进' },
+  { code: 'C-008', name: '深圳样例智能制造有限公司', region: '华南', owner: '陈经理', project: '产线升级', receipt: '¥412,000', status: '正常' },
+  { code: 'C-026', name: '广州演示服务有限公司', region: '华南', owner: '林经理', project: '运维托管', receipt: '¥96,000', status: '待跟进' },
+  { code: 'C-031', name: '珠海测试实业有限公司', region: '华南', owner: '林经理', project: '园区改造', receipt: '¥158,000', status: '正常' },
+])
