@@ -31,9 +31,19 @@ const {
 // Harness
 // ---------------------------------------------------------------------------
 
+const tempDirsToCleanup = []
 function makeTempUserData() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-session-registry-claude-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-session-registry-claude-'))
+  tempDirsToCleanup.push(dir)
+  return dir
 }
+// node:test 每个测试文件独立进程：exit 钩子里同步清空临时目录
+// （此前无任何清理，%TEMP% 曾堆积数千个 *-claude-* 测试目录）
+process.on('exit', () => {
+  for (const dir of tempDirsToCleanup) {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch (_) {}
+  }
+})
 
 function makePanelState(overrides = {}) {
   return {

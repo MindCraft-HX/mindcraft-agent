@@ -20,7 +20,9 @@ const API_BASE_PRESETS = Object.freeze([
   // DeepSeek v4-flash 起原生支持 Responses API（官方专为 Codex 适配），
   // 不再默认锁定 chat 接口；不填 apiFormat 即走全局默认 responses。
   { id: 'deepseek', agentType: 'codex', label: 'DeepSeek', url: 'https://api.deepseek.com', keywords: ['deepseek', '深度求索'] },
-  { id: 'zhipu', agentType: 'codex', label: '智谱 GLM', url: 'https://open.bigmodel.cn/api/paas/v4', apiFormat: 'chat', keywords: ['zhipu', 'glm', 'bigmodel', '智谱'] },
+  // 智谱 Responses 专用端点（/api/v1），与 chat 专用的 /api/paas/v4 不同；
+  // 不填 apiFormat 即走全局默认 responses。
+  { id: 'zhipu', agentType: 'codex', label: '智谱 GLM', url: 'https://open.bigmodel.cn/api/v1', keywords: ['zhipu', 'glm', 'bigmodel', '智谱'] },
   { id: 'bailian', agentType: 'codex', label: '阿里云百炼', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiFormat: 'chat', keywords: ['bailian', 'dashscope', 'qwen', '百炼', '通义'] },
   { id: 'kimi-api', agentType: 'codex', label: 'Kimi API', url: 'https://api.moonshot.cn/v1', apiFormat: 'chat', keywords: ['kimi', 'moonshot', '月之暗面'] },
   { id: 'kimi-coding-plan', agentType: 'codex', label: 'Kimi Coding Plan', url: 'https://api.kimi.com/coding/v1', apiFormat: 'chat', keywords: ['kimi', 'coding', 'plan', '月之暗面'] },

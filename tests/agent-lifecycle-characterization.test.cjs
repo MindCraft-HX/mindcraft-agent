@@ -126,13 +126,20 @@ test('CodeX duplicate query guard: rejects if session still running', () => {
 
 test('Claude queued input: uses streamInput() only before the main result', () => {
   const source = fs.readFileSync(claudeAgentPath, 'utf8')
+  const runOwnershipSource = fs.readFileSync(
+    path.join(repoRoot, 'packages/agent/electron/claude/runOwnership.js'),
+    'utf8',
+  )
 
+  // 路由决策已收敛到 resolveClaudeRunRouting（claude/runOwnership.js 纯函数）：
+  // reject/replace 分流之后，只有主 turn 未结束的活跃查询才走到 streamInput。
   assert.match(
     source,
-    /canStreamInputToClaudeRun\(existing\)[\s\S]*existing\.query\.streamInput/,
+    /const routing = resolveClaudeRunRouting\(existing[\s\S]*routing\.action === 'replace'[\s\S]*existing\.query\.streamInput/,
     'expected streamInput() only for a Query whose main turn is still active',
   )
-  assert.match(source, /const mainTurnFinished = existing\.resultReceived === true/)
+  assert.match(source, /require\('\.\/claude\/runOwnership'\)/)
+  assert.match(runOwnershipSource, /const mainTurnFinished = session\.resultReceived === true/)
 })
 
 test('CodeX queued input: codex-chat-continue handler exists', () => {

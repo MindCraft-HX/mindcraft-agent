@@ -264,6 +264,7 @@ function registerSystemImportIpc(ipcMain, deps) {
               url: p.url || '',
               model: p.model || '',
               reasoningEffort: p.reasoningEffort || '',
+              contextWindow: p.contextWindow || 0,
               apiFormat: p.apiFormat || '',
               authJson: p.authJson || {},
               alternativeModels: Array.isArray(p.alternativeModels) ? p.alternativeModels : [],

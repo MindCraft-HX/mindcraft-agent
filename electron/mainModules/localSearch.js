@@ -437,9 +437,12 @@ function searchText(options = {}) {
   }
 }
 
-function buildRgFilesArgs({ globs = [], hidden = false } = {}) {
+function buildRgFilesArgs({ globs = [], hidden = false, noIgnore = false } = {}) {
   const args = ['--files']
   if (hidden) args.push('--hidden')
+  // --no-ignore：忽略 .gitignore/.ignore 规则，列出全部文件。仅由文档路径
+  // 点击的兜底搜索在"首轮落空"后按需传入（见 documentLocator.collectFallbackMatches）。
+  if (noIgnore) args.push('--no-ignore')
   for (const glob of Array.isArray(globs) ? globs : []) {
     if (glob) args.push('-g', glob)
   }

@@ -448,6 +448,7 @@ describe('roundtrip', () => {
       url: 'https://api.codexrt.com/v1',
       model: 'rt-model',
       reasoningEffort: 'low',
+      contextWindow: 1048576,
       apiFormat: 'chat',
     };
 
@@ -463,6 +464,7 @@ describe('roundtrip', () => {
     assert.strictEqual(parsed.config.url, 'https://api.codexrt.com/v1');
     assert.strictEqual(parsed.config.model, 'rt-model');
     assert.strictEqual(parsed.config.reasoningEffort, 'low');
+    assert.strictEqual(parsed.config.contextWindow, 1048576);
     assert.strictEqual(parsed.config.apiFormat, 'chat');
   });
 

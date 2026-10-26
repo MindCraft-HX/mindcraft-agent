@@ -146,12 +146,12 @@ test('claude reused query failures finalize the run instead of leaving session s
   )
   assert.match(
     source,
-    /mainTurnFinished[\s\S]*releaseClaudeRun\(chatKey, existing\.runId\)[\s\S]*canStreamInputToClaudeRun\(existing\)/,
+    /routing\.action === 'replace'[\s\S]*existing\.abortController\?\.abort[\s\S]*releaseClaudeRun\(chatKey, existing\.runId\)/,
     'expected a Query trailing after result to be replaced instead of receiving streamInput',
   )
   assert.match(
     source,
-    /isClaudeBackgroundCleanupResult\(msg\)\) continue/,
+    /isClaudeBackgroundCleanupResult\(msg\)\) \{[\s\S]*sawAnySdkResult = true[\s\S]*continue/,
     'expected background task cleanup results to remain distinct from user turn results',
   )
   assert.match(

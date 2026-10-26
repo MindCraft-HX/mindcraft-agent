@@ -2,6 +2,8 @@ import {
   isAbsoluteFilePath,
   isStrongLocalPathCandidate,
   normalizeLocalPathHref,
+  stripLocalPathLineSuffix,
+  splitLocalPathLineSuffix,
   splitLocalPathText,
 } from './localPathTokenizer.js'
 
@@ -11,7 +13,7 @@ function createTextToken(Token, content) {
   return token
 }
 
-function createPathTokens(Token, label, candidate) {
+function createPathTokens(Token, label, candidate, line = 0) {
   const open = new Token('link_open', 'a', 1)
   open.attrs = [
     ['class', 'md-link md-file-link'],
@@ -19,6 +21,8 @@ function createPathTokens(Token, label, candidate) {
     ['title', `打开 ${candidate}`],
     ['data-path-candidate', candidate],
   ]
+  // 行号引用（app.js:42）：点击打开后查看器定位到该行。纯数字，无注入面。
+  if (line > 0) open.attrs.push(['data-line', String(line)])
 
   const text = createTextToken(Token, label)
   const close = new Token('link_close', 'a', -1)
@@ -33,7 +37,7 @@ function splitTextToken(Token, token) {
   for (const segment of segments) {
     if (!segment.content) continue
     if (segment.type === 'path') {
-      tokens.push(...createPathTokens(Token, segment.content, segment.candidate))
+      tokens.push(...createPathTokens(Token, segment.content, segment.candidate, segment.line))
     } else {
       tokens.push(createTextToken(Token, segment.content))
     }
@@ -53,7 +57,7 @@ function splitTextRun(Token, run) {
   for (const segment of segments) {
     if (!segment.content) continue
     if (segment.type === 'path') {
-      tokens.push(...createPathTokens(Token, segment.content, segment.candidate))
+      tokens.push(...createPathTokens(Token, segment.content, segment.candidate, segment.line))
     } else {
       tokens.push(createTextToken(Token, segment.content))
     }
@@ -72,8 +76,10 @@ function getHtmlInlineTag(content = '') {
 }
 
 function normalizeLocalLinkHref(href = '') {
-  const value = String(href || '').trim()
-  if (!value || /^https?:\/\//i.test(value) || /^mailto:/i.test(value) || /^#/i.test(value)) return ''
+  const raw = String(href || '').trim()
+  if (!raw || /^https?:\/\//i.test(raw) || /^mailto:/i.test(raw) || /^#/i.test(raw)) return ''
+  // 行号后缀（src/app.js:42）剥离后再分类，链接打开干净路径
+  const value = stripLocalPathLineSuffix(raw)
   const localHref = normalizeLocalPathHref(value)
   if (isAbsoluteFilePath(value) || isStrongLocalPathCandidate(localHref)) return localHref || value
   if (isStrongLocalPathCandidate(value)) return value
@@ -150,6 +156,9 @@ export function markdownItLocalPathPlugin(md) {
       tokens[idx].attrSet('href', '#')
       tokens[idx].attrSet('title', `打开 ${localHref}`)
       tokens[idx].attrSet('data-path-candidate', localHref)
+      // md 链接 [x](docs/index.md:42)：对原始 href 提取行号（strip 前的原文）
+      const { line: hrefLine } = splitLocalPathLineSuffix(href.trim())
+      if (hrefLine > 0) tokens[idx].attrSet('data-line', String(hrefLine))
     } else if (/^https?:\/\//i.test(href)) {
       tokens[idx].attrSet('class', 'md-link')
       tokens[idx].attrSet('target', '_blank')

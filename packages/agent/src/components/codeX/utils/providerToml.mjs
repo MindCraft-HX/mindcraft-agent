@@ -5,6 +5,12 @@ import { normalizeCodexReasoningEffort } from './normalizeReasoningEffort.mjs'
 
 export { normalizeCodexReasoningEffort }
 
+export function normalizeCodexContextWindow(value) {
+  if (value === '' || value === null || value === undefined) return 0
+  const number = Number(value)
+  return Number.isSafeInteger(number) && number > 0 ? number : 0
+}
+
 export function normalizeProviderName(name) {
   const value = String(name || '').trim()
   return value || DEFAULT_PROVIDER_NAME
@@ -130,6 +136,7 @@ export function buildManagedProviderToml(provider = {}) {
   const url = String(provider.url || '').trim()
   const apiKey = String(provider.apiKey || '').trim()
   const reasoningEffort = normalizeCodexReasoningEffort(provider.reasoningEffort)
+  const contextWindow = normalizeCodexContextWindow(provider.contextWindow)
 
   const apiFormat = String(provider.apiFormat || '').trim()
 
@@ -137,6 +144,7 @@ export function buildManagedProviderToml(provider = {}) {
   if (reasoningEffort) out.push(`model_reasoning_effort = ${quoteTomlString(reasoningEffort)}`)
   out.push(`model = ${quoteTomlString(model)}`)
   out.push(`model_provider = ${quoteTomlString(name)}`)
+  if (contextWindow) out.push(`model_context_window = ${contextWindow}`)
   if (apiFormat) out.push(`api_format = ${quoteTomlString(apiFormat)}`)
   out.push('')
   out.push(`[model_providers.${quoteTomlKey(name)}]`)
@@ -163,6 +171,7 @@ export function extractProviderDraftFromToml(tomlText = '') {
     name: providerName,
     model: String(root.model || '').trim(),
     reasoningEffort: normalizeCodexReasoningEffort(root.model_reasoning_effort || root.reasoning_effort),
+    contextWindow: normalizeCodexContextWindow(root.model_context_window),
     apiFormat: String(providerFields.api_format || root.api_format || '').trim(),
     url: String(providerFields.base_url || root.base_url || '').trim(),
     apiKey: String(providerFields.experimental_bearer_token || root.experimental_bearer_token || root.auth_token || '').trim(),
@@ -203,7 +212,7 @@ export function mergeManagedProviderToml(existingToml = '', providerToml = '') {
     }
     if (skipManagedSection) continue
     if (/^\[.*\]$/.test(trimmed)) inTopLevel = false
-    if (inTopLevel && /^(model|model_provider|model_reasoning_effort|wire_api|api_format)\s*=/.test(trimmed)) continue
+    if (inTopLevel && /^(model|model_provider|model_reasoning_effort|model_context_window|wire_api|api_format)\s*=/.test(trimmed)) continue
 
     if (!skipManagedSection) out.push(line)
   }

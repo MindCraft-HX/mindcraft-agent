@@ -36,6 +36,12 @@ function normalizeMdPayload(raw) {
   if (typeof raw.size === 'number' && Number.isFinite(raw.size) && raw.size >= 0) {
     payload.size = raw.size
   }
+  // 行号引用（app.js:42 → 定位到第 42 行）：整数 1..9_999_999 才透传，
+  // 0/负数/字符串/NaN/超界一律丢弃（0 与缺失等价 = 无行号）。
+  if (typeof raw.line === 'number' && Number.isFinite(raw.line)
+    && raw.line >= 1 && raw.line <= 9_999_999) {
+    payload.line = Math.floor(raw.line)
+  }
   return payload
 }
 

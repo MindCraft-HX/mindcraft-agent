@@ -5,7 +5,7 @@
 <script setup>
 import { ref, onActivated, onDeactivated, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { EditorView, keymap, lineNumbers, highlightSpecialChars, drawSelection } from '@codemirror/view'
-import { EditorState } from '@codemirror/state'
+import { EditorState, EditorSelection } from '@codemirror/state'
 import { history, redo, undo } from '@codemirror/commands'
 import { closeBracketsKeymap, closeBrackets } from '@codemirror/autocomplete'
 import { bracketMatching, foldGutter, foldKeymap, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
@@ -195,7 +195,36 @@ function getEditorView() {
   return editorView
 }
 
-defineExpose({ focus, getEditorView })
+// 行号定位（app.js:42）：选中该行（活动行高亮）并居中滚动。
+// 不 focus——不抢用户焦点；行号越界时 clamp 到末行。
+function revealLine(lineNumber) {
+  if (!editorView) return false
+  const target = Math.floor(Number(lineNumber))
+  if (!Number.isFinite(target) || target < 1) return false
+  const { doc } = editorView.state
+  const clamped = Math.min(target, doc.lines)
+  const line = doc.line(clamped)
+  editorView.dispatch({
+    selection: EditorSelection.cursor(line.from),
+    effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+  })
+  return true
+}
+
+// 滚动访问器：这套布局下 .cm-editor-host（height:100% + overflow:auto）才是
+// 真实滚动容器——.cm-scroller 无高度约束随内容撑开，其 scrollTop 恒为 0，
+// 读写 CM scrollDOM 会静默失效（code tab 滚动记忆/恢复必须走 host）。
+function getScrollTop() {
+  return editorHost.value?.scrollTop ?? 0
+}
+
+function setScrollTop(top) {
+  if (!editorHost.value) return false
+  editorHost.value.scrollTop = Math.max(0, Number(top) || 0)
+  return true
+}
+
+defineExpose({ focus, getEditorView, revealLine, getScrollTop, setScrollTop })
 </script>
 
 <style scoped>

@@ -42,6 +42,17 @@
         >
           {{ $t(splitTarget === 'left' ? 'doc.toggleFull' : 'doc.togglePaged') }}
         </button>
+        <!-- 手动刷新（任务 #24）：外部工具改完文件后兜底重读（自动 watch 之外
+             的确定性入口，也是用户心智上的"刷新按键"） -->
+        <button
+          v-if="currentTab.filePath"
+          class="toolbar-btn toolbar-btn-refresh"
+          :title="$t('doc.refreshTitle')"
+          @click="emit('refresh')"
+        >
+          <el-icon><Refresh /></el-icon>
+          {{ $t('doc.refresh') }}
+        </button>
         <span class="doc-type">{{ currentTab.ext ? `.${currentTab.ext}` : 'file' }}</span>
         <!-- 路径元信息（边界14）：紧凑末两段显示（完整路径留 title），
              有 filePath 时可点击 → reveal-in-folder 打开所在文件夹；
@@ -126,7 +137,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 defineOptions({ name: 'DocumentHome' })
-import { FolderOpened, Loading } from '@element-plus/icons-vue'
+import { FolderOpened, Loading, Refresh } from '@element-plus/icons-vue'
 import { isEditableFile, EDIT_MODE } from '@/components/mdViewer/editState.mjs'
 import { compactDocumentPath } from '@/components/mdViewer/documentPathDisplay.mjs'
 
@@ -154,6 +165,7 @@ const emit = defineEmits([
   'close-tabs',
   'reorder',
   'reveal-in-folder',
+  'refresh',
 ])
 
 // 工具栏路径紧凑显示（边界14）：末两段 + … 前缀；本组件不触达 IPC，
@@ -174,6 +186,13 @@ const modeSegmentButtons = computed(() => {
     return [
       { mode: EDIT_MODE.EDIT_ONLY, label: 'doc.source' },
       { mode: EDIT_MODE.PREVIEW_ONLY, label: 'doc.preview' },
+    ]
+  }
+  if (viewerType === 'svg') {
+    // SVG 图形优先（用户打开 SVG 主要看图）；源码用 CM xml 高亮，无分屏。
+    return [
+      { mode: EDIT_MODE.PREVIEW_ONLY, label: 'doc.preview' },
+      { mode: EDIT_MODE.EDIT_ONLY, label: 'doc.source' },
     ]
   }
   return []

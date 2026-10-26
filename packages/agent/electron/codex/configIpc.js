@@ -321,6 +321,7 @@ function registerConfigIpc(ipcMain, {
             url: p.url || '',
             model: p.model || '',
             reasoningEffort: p.reasoningEffort || '',
+            contextWindow: p.contextWindow || 0,
             apiFormat: p.apiFormat || '',
             authJson: p.authJson || {},
             alternativeModels: Array.isArray(p.alternativeModels) ? p.alternativeModels : [],
@@ -344,6 +345,7 @@ function registerConfigIpc(ipcMain, {
           url: p.url || p.config?.url || '',
           model: p.model || p.config?.model || '',
           reasoningEffort: p.reasoningEffort || p.config?.reasoningEffort || '',
+          contextWindow: p.contextWindow || p.config?.contextWindow || 0,
           apiFormat: p.apiFormat || p.config?.apiFormat || 'responses',
           authJson: p.config?.authJson || p.authJson || {},
           alternativeModels: Array.isArray(p.config?.alternativeModels)

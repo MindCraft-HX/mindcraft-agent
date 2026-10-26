@@ -476,24 +476,45 @@ onBeforeUnmount(() => {
 })
 
 function getScrollTop() {
-  const editorScroll = editorRef.value?.getEditorView?.()?.scrollDOM
-  return editorScroll?.scrollTop ?? scrollContainer.value?.scrollTop ?? 0
+  // 编辑分支：CM 宿主元素（.cm-editor-host）才是真实滚动容器（见
+  // CodeMirrorEditor.getScrollTop 注释）；只读分支用虚拟滚动容器。
+  const editorTop = editorRef.value?.getScrollTop?.()
+  if (Number.isFinite(editorTop)) return editorTop
+  return scrollContainer.value?.scrollTop ?? 0
 }
 
 function setScrollTop(top) {
   const nextTop = Math.max(0, Number(top) || 0)
-  const editorScroll = editorRef.value?.getEditorView?.()?.scrollDOM
-  if (editorScroll) {
-    editorScroll.scrollTop = nextTop
-    return
-  }
+  if (editorRef.value?.setScrollTop?.(nextTop)) return
   if (scrollContainer.value) {
     scrollContainer.value.scrollTop = nextTop
     handleScroll()
   }
 }
 
-defineExpose({ getScrollTop, setScrollTop })
+// 行号定位（app.js:42）：编辑分支 CodeMirrorEditor 是 defineAsyncComponent
+// 双级异步（组件加载 + nextTick 挂载），编辑器实例到位前轮询等待；
+// 只读分支直接走既有 scrollToLine（clamp/折叠展开/虚拟滚动/焦点高亮全复用）。
+function revealLine(lineNumber) {
+  const target = Math.floor(Number(lineNumber))
+  if (!Number.isFinite(target) || target < 1) return false
+  if (props.isEditable) {
+    const maxAttempts = 20
+    let attempts = 0
+    const tryReveal = () => {
+      attempts += 1
+      if (editorRef.value?.revealLine?.(target)) return true
+      if (attempts >= maxAttempts) return false
+      setTimeout(tryReveal, 100)
+      return false
+    }
+    return tryReveal()
+  }
+  scrollToLine(target, 'center')
+  return true
+}
+
+defineExpose({ getScrollTop, setScrollTop, revealLine })
 </script>
 
 <style scoped>

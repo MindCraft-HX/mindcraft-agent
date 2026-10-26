@@ -10,23 +10,50 @@
  * - 可见性因子只经 computePreviewVisibilityFactors 计算，不自行翻转。
  * - viewEpoch 只来自 main 的 openTab/STATE 投影；view 崩溃（VIEW_ERROR）
  *   后该 tab 立即回收，active 回退到剩余最右 tab。
- * - 不记录 URL/标题/浏览历史/地址栏输入（红线③）——全部只驻留运行态 ref。
+ * - 红线③（2026-10-14 修订）：本地持久化仅限页签会话（openPreviewTabs）与
+ *   用户开启「记录浏览历史」（默认开、可关可清，设置键 previewHistoryEnabled）
+ *   时的最近历史（previewHistory，上限 200）；地址栏输入永不持久化；URL/
+ *   标题绝不落日志。持久化经 settings KV（app-settings.json），契约见
+ *   browserPreviewPersistence.mjs。
+ * - 页签会话恢复为懒加载：恢复占位 tab（restore-N，无原生 view）仅显示
+ *   标题/URL，激活时才经 previewOpen 升级为真实 tab；restore-N id 永不
+ *   发往 main。
  */
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { normalizePreviewUrl } from '../previewUrlPolicy.mjs'
+import { isAllowedPreviewUrl, normalizePreviewUrl } from '../previewUrlPolicy.mjs'
 import {
   computePreviewVisibilityFactors,
   createPreviewRequestIdFactory,
+  createRestoredTab,
   interpretControlResult,
   interpretOpenResult,
+  isRestoredPreviewTab,
   pickFallbackActiveTab,
   PREVIEW_LIMITS,
   previewErrorKey,
+  projectHistoryForList,
   projectPreviewTabs,
+  replaceTabInRecord,
 } from './browserPreviewModel.mjs'
+import {
+  appendPreviewHistoryEntry,
+  deletePreviewHistoryEntries,
+  migratePreviewHistoryPayload,
+  migratePreviewTabsPayload,
+  serializePreviewHistory,
+  serializePreviewTabs,
+  updateTopPreviewHistoryTitle,
+} from './browserPreviewPersistence.mjs'
 
-export function useBrowserPreviewController({ surfaceState, viewportRef, api = window.electronAPI } = {}) {
-  // ---- 状态（运行态只驻留 ref，不落 store/日志/设置，红线③） ----
+/** settings KV 键（app-settings.json misc 段）。 */
+const PREVIEW_TABS_STORE_KEY = 'openPreviewTabs'
+const PREVIEW_HISTORY_STORE_KEY = 'previewHistory'
+const PREVIEW_HISTORY_ENABLED_STORE_KEY = 'previewHistoryEnabled'
+/** 设置页开关变化 → 已挂载模块即时刷新（设置弹窗遮罩下无可见性变化，必须事件） */
+const PREVIEW_HISTORY_CHANGED_EVENT = 'mindcraft-preview-history-changed'
+
+export function useBrowserPreviewController({ surfaceState, viewportRef, api = window.electronAPI, persistDelayMs = 300 } = {}) {
+  // ---- 状态（运行态只驻留 ref；页签会话/历史经契约层持久化，见红线③修订） ----
   /** { [tabId]: main 投影的 state }；不可变更新（整包替换）保持 computed 响应 */
   const tabsRecord = shallowRef({})
   /** active tab 事实源在 renderer（main 只维护 reveal 用的 lastActiveTabId） */
@@ -37,6 +64,19 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
   const statusMessage = ref('')
   const devToolsOpen = ref(false)
   const visibilityRevision = ref(0)
+
+  // ---- 浏览历史 + 会话恢复状态（红线③修订：settings KV 本地持久化） ----
+  /** 最近历史（最新在前，上限见 PREVIEW_HISTORY_LIMITS）；投影给空白页列表 */
+  const historyEntries = shallowRef([])
+  /** 「记录浏览历史」开关（设置页可关；缺省 = 开启） */
+  const historyEnabled = ref(true)
+  /** 会话恢复进行中：抑制防抖写入（doc-tabs 的 skip-while-restoring 同款） */
+  let restoringTabs = false
+  /** 懒加载在途的恢复占位 tab（双击守卫：一次激活只发一次 previewOpen） */
+  const loadingRestoredTabs = new Set()
+  let restoreTabSeq = 0
+  let tabsPersistTimer = 0
+  let historyPersistTimer = 0
 
   const nextRequestId = createPreviewRequestIdFactory()
   let disposed = false
@@ -61,6 +101,7 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
   // ---- 变更通知（adapter 快照投影用；Vue 响应式以外的最小事件面） ----
   const changeListeners = new Set()
   function notifyChange() {
+    scheduleTabsPersist()
     for (const listener of changeListeners) listener()
   }
   function subscribeChange(listener) {
@@ -75,6 +116,8 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
   })
   const previewTabs = computed(() => projectPreviewTabs(tabsRecord.value))
   const tabCount = computed(() => Object.keys(tabsRecord.value).length)
+  /** 空白页浏览历史列表投影（最新在前，默认 12 条） */
+  const historyList = computed(() => projectHistoryForList(historyEntries.value))
 
   function readSurfaceState() {
     const raw = typeof surfaceState === 'function'
@@ -159,6 +202,16 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
     const previous = tabsRecord.value[state.tabId]
     const next = { ...(previous || {}), ...state }
     tabsRecord.value = { ...tabsRecord.value, [state.tabId]: next }
+    // 历史记录钩子（红线③修订）：url 变 = 新导航（地址栏/页内跳转/重定向，
+    // 相邻同 URL 去重在契约层吸收 openUrl+STATE 双发）；仅 title 变 = 补齐
+    // 栈顶条目标题（page-title-updated 晚到，只改栈顶防后台 tab 污染旧条目）
+    if (previous) {
+      if (state.url && state.url !== previous.url) {
+        recordHistory(String(next.url || ''), String(next.title || ''))
+      } else if (state.title && state.title !== previous.title) {
+        enrichHistoryTitle(String(next.url || ''), String(state.title))
+      }
+    }
     if (state.tabId === activeTabId.value && !editingAddress.value) {
       addressInput.value = String(next.url || '')
     }
@@ -203,12 +256,16 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
     })
     : null
 
-  /** renderer 重载/模块重挂时与 main 现状对齐（main 的 viewManager 存活）。 */
+  /**
+   * renderer 重载/模块重挂时与 main 现状对齐（main 的 viewManager 存活）。
+   * 返回拉取到的 state（供挂载流程判断是否需要会话恢复）；IPC 缺失/失败
+   * 返回 null。
+   */
   async function syncStateFromMain() {
-    if (typeof api?.previewGetState !== 'function') return
+    if (typeof api?.previewGetState !== 'function') return null
     try {
       const state = await api.previewGetState()
-      if (!state || !Array.isArray(state.tabs)) return
+      if (!state || !Array.isArray(state.tabs)) return null
       const record = {}
       for (const tab of state.tabs) record[tab.tabId] = tab
       // B6 review C6：merge 而非整体替换——syncStateFromMain 与 in-flight
@@ -220,8 +277,10 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
         addressInput.value = String(record[state.activeTabId].url || '')
       }
       notifyChange()
+      return state
     } catch {
       // IPC 失败静默——空白起始态即可用
+      return null
     }
   }
 
@@ -236,6 +295,8 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
     scheduleBounds()
     focusActiveTab()
     notifyChange()
+    // 懒加载（产品决策）：会话恢复占位 tab 首次激活时才真正加载
+    if (isRestoredPreviewTab(tabsRecord.value[tabId])) void loadRestoredTab(tabId)
   }
 
   /** 打开/聚焦 URL（P2/P5：地址栏与 adapter 共用；非法输入不触达 main）。 */
@@ -252,29 +313,34 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
       statusMessage.value = previewErrorKey(verdict.code)
       return verdict
     }
+    recordHistory(url, '')
     // 空白伪 tab 升级（验收反馈 #5）：active 是本地空白占位时，移除占位、
     // 让真实 tab 顶替它——不残留"新标签页"空 tab。无空白则种本地记录
     //（strip 立即可见），真实 url/title/loading 由 STATE 收敛。
+    // 会话恢复占位 tab（restored）同走"顶替"，但经 replaceTabInRecord
+    // 保持 strip 原位（恢复序不丢）；revealed 去重（同 URL 已开）时丢弃
+    // 占位符、聚焦既有 tab（Chrome 式合并，条数减一）。
     const activeId = activeTabId.value
+    const activeEntry = activeId ? tabsRecord.value[activeId] : null
     let nextRecord = tabsRecord.value
-    if (activeId && nextRecord[activeId]?.blank) {
+    if (activeId && activeEntry?.blank) {
       const { [activeId]: _dropped, ...rest } = nextRecord
       nextRecord = rest
     }
     const existing = nextRecord[verdict.tabId]
-    tabsRecord.value = {
-      ...nextRecord,
-      [verdict.tabId]: existing || {
-        tabId: verdict.tabId,
-        viewEpoch: verdict.viewEpoch,
-        url,
-        title: '',
-        loading: true,
-        canGoBack: false,
-        canGoForward: false,
-        error: null,
-      },
+    const seeded = existing || {
+      tabId: verdict.tabId,
+      viewEpoch: verdict.viewEpoch,
+      url,
+      title: '',
+      loading: true,
+      canGoBack: false,
+      canGoForward: false,
+      error: null,
     }
+    tabsRecord.value = activeId && isRestoredPreviewTab(activeEntry)
+      ? replaceTabInRecord(nextRecord, activeId, seeded)
+      : { ...nextRecord, [verdict.tabId]: seeded }
     statusMessage.value = ''
     setActiveTab(verdict.tabId)
     return verdict
@@ -289,8 +355,9 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
       statusMessage.value = previewErrorKey('url-rejected')
       return { ok: false, code: 'url-rejected' }
     }
-    // 空白伪 tab（含 pendingNewTab 兼容）或无 active → open（空白由 openUrl 升级）
-    if (pendingNewTab.value || !activeTab.value || activeTab.value.blank) return openUrl(raw)
+    // 空白伪 tab（含 pendingNewTab 兼容）/ 会话恢复占位 tab / 无 active →
+    // open（占位由 openUrl 原位升级；restore-N id 永不进 previewNavigate）
+    if (pendingNewTab.value || !activeTab.value || activeTab.value.blank || isRestoredPreviewTab(activeTab.value)) return openUrl(raw)
     if (typeof api?.previewNavigate !== 'function') return { ok: false, code: 'bridge-missing' }
     const result = await api.previewNavigate({ tabId: activeTab.value.tabId, url: raw })
     const verdict = interpretControlResult(result)
@@ -376,6 +443,12 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
   async function controlOnActive(method, payload = {}) {
     const active = activeTab.value
     if (!active) return { ok: false, code: 'no-active-tab' }
+    // 会话恢复占位 tab：任何控制面动作（刷新/后退/停止/DevTools）语义 =
+    // 激活并加载（restore-N id 不得发往 main 控制面）
+    if (isRestoredPreviewTab(active)) {
+      void loadRestoredTab(active.tabId)
+      return { ok: false, code: 'restored-pending' }
+    }
     if (typeof api?.[method] !== 'function') return { ok: false, code: 'bridge-missing' }
     const result = await api[method]({ tabId: active.tabId, ...payload })
     const verdict = interpretControlResult(result)
@@ -419,6 +492,195 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
     editingAddress.value = Boolean(value)
   }
 
+  // ---- 页签会话持久化（红线③修订：settings KV，仿 openDocTabs） ----
+  /** 当前 strip → 持久化 payload（只含有 URL 的 tab；active 指向空白/缺失 → 最右） */
+  function serializeCurrentTabs() {
+    const urlTabs = projectPreviewTabs(tabsRecord.value).filter(tab => tab.url)
+    let activeIndex = urlTabs.length - 1
+    if (activeTabId.value && tabsRecord.value[activeTabId.value]?.url) {
+      const index = urlTabs.findIndex(tab => tab.tabId === activeTabId.value)
+      if (index >= 0) activeIndex = index
+    }
+    return serializePreviewTabs({ tabs: urlTabs, activeIndex })
+  }
+
+  function scheduleTabsPersist() {
+    if (restoringTabs || typeof api?.setSetting !== 'function') return
+    if (tabsPersistTimer) clearTimeout(tabsPersistTimer)
+    tabsPersistTimer = setTimeout(() => {
+      tabsPersistTimer = 0
+      if (disposed) return
+      try { api.setSetting(PREVIEW_TABS_STORE_KEY, serializeCurrentTabs()) } catch { /* 静默 */ }
+    }, persistDelayMs)
+  }
+
+  function flushTabsPersist() {
+    if (tabsPersistTimer) {
+      clearTimeout(tabsPersistTimer)
+      tabsPersistTimer = 0
+    }
+    if (typeof api?.setSetting !== 'function') return
+    try { api.setSetting(PREVIEW_TABS_STORE_KEY, serializeCurrentTabs()) } catch { /* 静默 */ }
+  }
+
+  /**
+   * 会话恢复（挂载时 main 无 tab = 新装启动才走）：持久化 payload →
+   * restore-N 占位 tab 序列（懒加载），激活页签立即加载；恢复期间
+   * restoringTabs 抑制防抖写入，finally 归一化终笔（doc-tabs 同款）。
+   * 与 intent/adapter.activate 竞态：二次守卫——已有真实/占位 tab 则让位。
+   */
+  async function maybeRestoreTabs() {
+    if (restoringTabs) return
+    if (typeof api?.getSetting !== 'function') return
+    if (Object.keys(tabsRecord.value).length > 0) return
+    restoringTabs = true
+    let restored = false
+    try {
+      let payload = null
+      try { payload = migratePreviewTabsPayload(await api.getSetting(PREVIEW_TABS_STORE_KEY)) } catch { payload = null }
+      if (Object.keys(tabsRecord.value).length > 0) return
+      if (!payload || !Array.isArray(payload.tabs) || payload.tabs.length === 0) return
+      restored = true
+      const record = {}
+      for (const tab of payload.tabs) {
+        restoreTabSeq += 1
+        const restored = createRestoredTab({ tabId: `restore-${restoreTabSeq}`, url: tab.url, title: tab.title })
+        record[restored.tabId] = restored
+      }
+      const ids = Object.keys(record)
+      const rawIndex = Number.isInteger(payload.activeIndex) ? payload.activeIndex : ids.length - 1
+      const activeIndex = Math.min(Math.max(rawIndex, 0), ids.length - 1)
+      tabsRecord.value = record
+      activeTabId.value = ids[activeIndex]
+      addressInput.value = String(record[ids[activeIndex]].url || '')
+      notifyChange()
+      // 恢复的 active 页签立即加载（产品决策：懒加载，激活者例外）
+      await loadRestoredTab(activeTabId.value)
+    } finally {
+      restoringTabs = false
+      // 只有真正恢复过才终笔归一化会话；未恢复（无 payload/让位）不覆写存储
+      //（防把未来版本的 payload 用空会话冲掉）
+      if (restored) scheduleTabsPersist()
+    }
+  }
+
+  /**
+   * 懒加载一个恢复占位 tab：经 openUrl 升级（自带历史记录与 main 的同 URL
+   * 去重）。失败（bridge/策略边缘）→ 丢占位符回退最右，或空白起始。
+   */
+  async function loadRestoredTab(tabId) {
+    const tab = tabsRecord.value[tabId]
+    if (!isRestoredPreviewTab(tab)) return
+    if (loadingRestoredTabs.has(tabId)) return
+    loadingRestoredTabs.add(tabId)
+    // 占位符乐观标记 loading（strip/工具栏立即反馈）
+    tabsRecord.value = { ...tabsRecord.value, [tabId]: { ...tab, loading: true } }
+    notifyChange()
+    try {
+      const verdict = await openUrl(tab.url)
+      if (!verdict.ok) {
+        const remaining = { ...tabsRecord.value }
+        delete remaining[tabId]
+        if (activeTabId.value === tabId) {
+          const fallback = pickFallbackActiveTab(remaining)
+          if (fallback) {
+            activeTabId.value = fallback
+            addressInput.value = String(remaining[fallback].url || '')
+          } else {
+            const blank = createBlankTab()
+            remaining[blank.tabId] = blank
+            activeTabId.value = blank.tabId
+            addressInput.value = ''
+          }
+        }
+        tabsRecord.value = remaining
+        notifyChange()
+      }
+    } finally {
+      loadingRestoredTabs.delete(tabId)
+    }
+  }
+
+  // ---- 浏览历史（红线③修订：开关默认开，settings KV，上限 200） ----
+  async function loadHistoryState() {
+    if (typeof api?.getSetting !== 'function') return
+    try {
+      const [historyRaw, enabledRaw] = await Promise.all([
+        api.getSetting(PREVIEW_HISTORY_STORE_KEY),
+        api.getSetting(PREVIEW_HISTORY_ENABLED_STORE_KEY),
+      ])
+      historyEnabled.value = enabledRaw !== false
+      historyEntries.value = migratePreviewHistoryPayload(historyRaw)?.entries || []
+    } catch { /* 静默：默认开启 + 空历史 */ }
+  }
+
+  function scheduleHistoryPersist() {
+    if (typeof api?.setSetting !== 'function') return
+    if (historyPersistTimer) clearTimeout(historyPersistTimer)
+    historyPersistTimer = setTimeout(() => {
+      historyPersistTimer = 0
+      if (disposed) return
+      try { api.setSetting(PREVIEW_HISTORY_STORE_KEY, serializePreviewHistory({ entries: historyEntries.value })) } catch { /* 静默 */ }
+    }, persistDelayMs)
+  }
+
+  function persistHistoryNow() {
+    if (historyPersistTimer) {
+      clearTimeout(historyPersistTimer)
+      historyPersistTimer = 0
+    }
+    if (typeof api?.setSetting !== 'function') return
+    try { api.setSetting(PREVIEW_HISTORY_STORE_KEY, serializePreviewHistory({ entries: historyEntries.value })) } catch { /* 静默 */ }
+  }
+
+  /** 记录一次导航（openUrl / applyState url 变化两个钩子；相邻同 URL 去重在契约层）。 */
+  function recordHistory(url, title) {
+    if (!historyEnabled.value) return
+    const clean = String(url || '')
+    if (!clean || !isAllowedPreviewUrl(clean)) return
+    historyEntries.value = appendPreviewHistoryEntry(historyEntries.value, { url: clean, title: String(title || ''), visitedAt: Date.now() })
+    scheduleHistoryPersist()
+  }
+
+  /** 补齐栈顶条目标题（page-title-updated 晚到；只改栈顶同 URL 条目）。 */
+  function enrichHistoryTitle(url, title) {
+    if (!historyEnabled.value || !historyEntries.value.length) return
+    const updated = updateTopPreviewHistoryTitle(historyEntries.value, String(url || ''), String(title || ''))
+    if (updated !== historyEntries.value) {
+      historyEntries.value = updated
+      scheduleHistoryPersist()
+    }
+  }
+
+  /** 删除某 URL 的全部历史条目（空白页单条删除；立即落盘）。 */
+  function removeHistoryEntry(url) {
+    const target = String(url || '')
+    if (!target) return
+    historyEntries.value = deletePreviewHistoryEntries(historyEntries.value, target)
+    persistHistoryNow()
+  }
+
+  /** 清空历史（空白页/设置页两个入口；立即落盘）。 */
+  function clearHistory() {
+    historyEntries.value = []
+    persistHistoryNow()
+  }
+
+  function onHistorySettingChanged() {
+    void loadHistoryState()
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener(PREVIEW_HISTORY_CHANGED_EVENT, onHistorySettingChanged)
+  }
+
+  function onBeforeUnloadFlush() {
+    flushTabsPersist()
+    persistHistoryNow()
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', onBeforeUnloadFlush)
+  }
+
   // ---- watchers / 生命周期 ----
   watch(() => readSurfaceState().visible, visible => {
     if (visible) {
@@ -447,6 +709,22 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
   }, { immediate: true })
 
   onBeforeUnmount(() => {
+    // 持久化终笔先行（模块隐藏即卸载 surface，main 的 view 仍存活——
+    // 此时写入的会话/历史是最新事实）；再置 disposed 阻断后续防抖回调
+    flushTabsPersist()
+    persistHistoryNow()
+    if (tabsPersistTimer) {
+      clearTimeout(tabsPersistTimer)
+      tabsPersistTimer = 0
+    }
+    if (historyPersistTimer) {
+      clearTimeout(historyPersistTimer)
+      historyPersistTimer = 0
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener(PREVIEW_HISTORY_CHANGED_EVENT, onHistorySettingChanged)
+      window.removeEventListener('beforeunload', onBeforeUnloadFlush)
+    }
     disposed = true
     unsubscribeViewState?.()
     unsubscribeViewError?.()
@@ -470,7 +748,15 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
     }
   })
 
-  void syncStateFromMain()
+  void (async () => {
+    // 先与 main 现状对齐：重载场景（main 存活有 tabs）走既有 merge 路径；
+    // main 无 tab（新装启动，viewManager 的 window 记录仅在 openTab 时创建）
+    // 才尝试会话恢复
+    const mainState = await syncStateFromMain()
+    const mainTabs = Array.isArray(mainState?.tabs) ? mainState.tabs : []
+    if (mainTabs.length === 0) await maybeRestoreTabs()
+  })()
+  void loadHistoryState()
 
   return {
     tabs: previewTabs,
@@ -482,6 +768,8 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
     pendingNewTab,
     statusMessage,
     devToolsOpen,
+    historyList,
+    historyEnabled,
     openUrl,
     submitAddress,
     newTab,
@@ -498,6 +786,8 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
     focusBlankStart,
     focusActiveTab,
     setEditingAddress,
+    removeHistoryEntry,
+    clearHistory,
     submitVisibilityForAllTabs,
     scheduleBounds,
     subscribeChange,

@@ -151,6 +151,39 @@ test('normalizeMdPayload drops oversized content and invalid openMode/size', () 
   assert.deepEqual(normalized, { filePath: 'D:/repo/docs/big.md' })
 })
 
+// ── 行号定位（app.js:42）：line 字段白名单 ──
+test('normalizeMdPayload keeps integer line 1..9_999_999 and floors it', () => {
+  __test__.resetForTest()
+
+  assert.equal(__test__.normalizeMdPayload({ filePath: 'D:/a.js', line: 42 }).line, 42)
+  assert.equal(__test__.normalizeMdPayload({ filePath: 'D:/a.js', line: 1 }).line, 1)
+  assert.equal(__test__.normalizeMdPayload({ filePath: 'D:/a.js', line: 9_999_999 }).line, 9999999)
+  assert.equal(__test__.normalizeMdPayload({ filePath: 'D:/a.js', line: 7.9 }).line, 7)
+})
+
+test('normalizeMdPayload drops invalid line values entirely', () => {
+  __test__.resetForTest()
+
+  // 1.5 属于合法数值（floor 为 1 透传），不属于"非法丢弃"集合
+  for (const bad of ['42', 0, -5, NaN, Infinity, 1e9, null, undefined, { line: 42 }, [42]]) {
+    const normalized = __test__.normalizeMdPayload({ filePath: 'D:/a.js', line: bad })
+    assert.equal('line' in normalized, false, `line=${JSON.stringify(bad)} must be dropped`)
+  }
+})
+
+test('openMdInMain forwards line through the md-content payload', () => {
+  __test__.resetForTest()
+  const win = createFakeWindow()
+  setMainWindow(win)
+  __test__.setReady(true)
+
+  openMdInMain({ filePath: 'D:/repo/src/app.js', line: 120, openMode: 'textViewer' })
+
+  assert.deepEqual(win.sent.map(item => item.channel), ['md-content', 'open-md-viewer'])
+  assert.equal(win.sent[0].payload.line, 120)
+  assert.equal(__test__.getState().pendingPayloads[0].line, 120)
+})
+
 // ── ready 标志的重置信号（T060-D hash 路由回归）──
 // hash 路由跳转是 in-place 同文档导航，也会触发 did-start-loading；
 // 重置信号必须是 did-start-navigation 且 mainFrame && !isInPlace，

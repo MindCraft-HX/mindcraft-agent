@@ -3,6 +3,7 @@ import markdownItMermaid from "@DatatracCorporation/markdown-it-mermaid";
 import hljs from "highlight.js";
 import { useMitt } from "./mitt.js";
 import { markdownItLocalPathPlugin } from "@mindcraft/agent/render";
+import { markdownItSourceLinePlugin } from "./markdownSourceLinePlugin.js";
 
 const mitt = useMitt();
 
@@ -73,6 +74,9 @@ const md_ = new MarkdownIt({
 });
 md_.use(markdownItMermaid);
 md_.use(markdownItLocalPathPlugin);
+// 源行映射（data-source-line）：文档查看器行号定位用；链尾注册，
+// 在 local-path linkify 改写 children 之后仍只加块级 attr，零冲突。
+md_.use(markdownItSourceLinePlugin);
 
 const slugify = (text) =>
   String(text || "")

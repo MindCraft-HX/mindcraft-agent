@@ -28,9 +28,19 @@ const {
   normalizeSessionInstructionInput,
 } = require('./sessionRegistry')
 
+const tempDirsToCleanup = []
 function makeTempUserData() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-session-registry-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-session-registry-'))
+  tempDirsToCleanup.push(dir)
+  return dir
 }
+// node:test 每个测试文件独立进程：exit 钩子里同步清空临时目录。
+// （此前无任何清理，%TEMP% 曾堆积 2.5 万+ 个 mindcraft-session-registry-*）
+process.on('exit', () => {
+  for (const dir of tempDirsToCleanup) {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch (_) {}
+  }
+})
 
 test('buildSessionRecordFromChat normalizes Claude chat mapping', () => {
   const record = buildSessionRecordFromChat(

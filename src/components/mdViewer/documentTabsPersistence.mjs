@@ -37,14 +37,18 @@ function sanitizeTabEntry(raw) {
   }
 }
 
-function sanitizeScrollTops(raw, validIds) {
+function sanitizeScrollTops(raw, validFilePaths) {
   const out = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
-  for (const [id, top] of Object.entries(raw)) {
+  for (const [key, top] of Object.entries(raw)) {
     if (Object.keys(out).length >= MAX_SCROLL_ENTRIES) break
-    // 只保留仍在持久化 tab 集合中的条目，数值必须非负有限
-    if (!validIds.has(id)) continue
-    if (typeof top === 'number' && Number.isFinite(top) && top >= 0) out[id] = top
+    // 只保留仍在持久化 tab 集合中的条目，数值必须非负有限。
+    // 键语义 = filePath（tab 稳定身份）：tab.id 含时间戳随机数，文档模块
+    // 重开（workbench hide→reopen）后 payload 不带 id、tab 重建 id 全新，
+    // 按 id 键的 scrollTop 永远匹配不上（beta.14 实测反馈"重开置顶"）。
+    // 旧版本按 id 键的存量条目自然被过滤丢弃（滚动位置非关键数据）。
+    if (!validFilePaths.has(key)) continue
+    if (typeof top === 'number' && Number.isFinite(top) && top >= 0) out[key] = top
   }
   return out
 }
@@ -59,12 +63,13 @@ export function serializeDocTabs({ tabs, activeTabId, scrollTops } = {}) {
     .filter(Boolean)
     .slice(0, MAX_TABS)
   const validIds = new Set(list.map(tab => tab.id))
+  const validFilePaths = new Set(list.map(tab => tab.filePath))
   return {
     version: DOC_TABS_PERSIST_VERSION,
     tabs: list,
     // active tab 指向未持久化的 tab（如内联文档）时归一为空，恢复端回退首个 tab
     activeTabId: validIds.has(activeTabId) ? activeTabId : '',
-    scrollTops: sanitizeScrollTops(scrollTops, validIds),
+    scrollTops: sanitizeScrollTops(scrollTops, validFilePaths),
   }
 }
 

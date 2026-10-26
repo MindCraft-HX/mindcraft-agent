@@ -381,7 +381,15 @@ export function useCodexAgentStream({
   inferToolFailureFromText, createToolMessage, onNewMessage, trimMessages,
   onCompactBoundary = () => {},
 }) {
-  function handleToolItem(tab, item, isFinal) {
+  function handleToolItem(tab, item, isFinal, runId = '') {
+    // 非代理链路（直连 responses provider）下真实工具项的 id 是每进程从 item_0
+    // 重启的序号；应用每轮新开一个 CLI 进程，裸 id 会跨轮碰撞，upsert 覆盖
+    // 位于对话上方的旧卡片。用主进程附带的 runId 做键前缀隔离。
+    // 代理链路 id 全局唯一，加前缀不改变行为。
+    const scopedToolUseId = (rawId) => {
+      if (!rawId) return ''
+      return runId ? `${runId}:${rawId}` : String(rawId)
+    }
     // apply_patch 特殊处理：custom_tool_call 类型，需要解析 input 文本构建 _fileChanges
     if (item.type === 'custom_tool_call' && item.name === 'apply_patch') {
       const patchText = item.input || ''
@@ -394,7 +402,7 @@ export function useCodexAgentStream({
         _diffHunks: c.diffHunks || [],
         diffLines: [],
       }))
-      const toolUseId = item.call_id || item.id
+      const toolUseId = scopedToolUseId(item.call_id || item.id)
       if (CODEX_DEBUG) console.log('[codex-stream] apply_patch call', {
         itemId: item.id,
         callId: item.call_id,
@@ -424,7 +432,7 @@ export function useCodexAgentStream({
     }
 
     if (item.type === 'function_call') {
-      const toolUseId = item.call_id || item.id
+      const toolUseId = scopedToolUseId(item.call_id || item.id)
       if (!toolUseId) return
       const name = item.name || 'tool'
       const args = tryParseJsonObject(item.arguments || '{}') || {}
@@ -463,8 +471,8 @@ export function useCodexAgentStream({
     const toolName = typeof handler.toolName === 'function' ? handler.toolName(item) : handler.toolName
 
     const toolUseId = item.type === 'file_change'
-      ? (item.id || item.call_id)
-      : (item.call_id || item.id)
+      ? scopedToolUseId(item.id || item.call_id)
+      : scopedToolUseId(item.call_id || item.id)
     const matchedExisting = typeof handler.findExistingMessage === 'function'
       ? handler.findExistingMessage(tab, item)
       : null
@@ -618,10 +626,11 @@ export function useCodexAgentStream({
       }
 
       tab.currentAssistantId = null
-      handleToolItem(tab, item, isFinal)
+      handleToolItem(tab, item, isFinal, msg._runId || '')
       if (item.type === 'file_change') {
+        const scopedFindId = (msg._runId ? `${msg._runId}:` : '') + (item.id || item.call_id)
         const justUpserted = [...tab.messages].reverse().find(
-          m => m.role === 'tool' && m.toolUseId === (item.id || item.call_id)
+          m => m.role === 'tool' && m.toolUseId === scopedFindId
         )
         if (CODEX_DEBUG) console.log('[codex-stream] file_change rendered', {
           found: !!justUpserted,
@@ -754,6 +763,8 @@ export function useCodexAgentStream({
         throttledSave()
         return
       }
+      // startup_warning（codex ≥0.162 启动期配置/模型告警）已由主进程拦截，
+      // 只记主进程日志、不再下发；此处不渲染，即使收到也静默忽略（落入下方兜底）。
       // 已知的 system subtype 已在上面处理，未知 subtype 仅打日志不渲染
       if (CODEX_DEBUG) {
         console.warn('[codex] onAgentMessage: unhandled system subtype:', msg.subtype, 'text preview:', String(msg.message).slice(0, 200))

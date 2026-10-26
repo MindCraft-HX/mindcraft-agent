@@ -661,6 +661,27 @@ export function useClaudeAgentStream({
     scrollBottom(tab.id)
   }
 
+  /**
+   * 断流可见化（2026-10-15 GT-HMI 会话反馈）：非用户中止的意外结束必须
+   * 在渲染端留下明确痕迹 —— 此前唯一表现是输入框解锁，用户只看到 agent
+   * "莫名停了"，无法区分静默故障与正常完成。
+   */
+  function notifyUnexpectedRunEnd(tab, reason) {
+    const text = reason === 'failed'
+      ? '本轮执行失败，对话已中断。直接发送新消息即可重试，本会话上下文不会丢失。'
+      : '本轮对话流意外中断（未收到完成结果）。直接发送新消息即可恢复本会话继续。'
+    pushMessage(tab, onNewMessage, {
+      id: nextMsgId(),
+      role: 'assistant',
+      text,
+      _interruptedNotice: true,
+    })
+    try {
+      window.dispatchEvent(new CustomEvent('mindcraft-toast', { detail: { type: 'warning', message: text } }))
+    } catch (_) { /* 测试环境无 window.dispatchEvent */ }
+    scrollBottom(tab.id)
+  }
+
   function onAgentDone({ sessionId: chatKey, cliSessionId, filePath, reason = 'completed' }) {
     const tab = tabs.value.find(t => t.sessionId === chatKey)
     if (!tab) return
@@ -703,6 +724,10 @@ export function useClaudeAgentStream({
         recommendedDoneReason: reason,
       }
       tab._hasDanglingToolRecovery = true
+      // aborted = 用户主动中止，无需提示；interrupted/failed = 意外结束，必须可见
+      if (reason === 'interrupted' || reason === 'failed') {
+        notifyUnexpectedRunEnd(tab, reason)
+      }
     }
 
     if (projects && getActiveProjectId) {

@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="viewerRootRef"
     class="doc-viewer"
     :data-path-context-cwd="currentContextDir"
     :data-path-context-workspace-root="currentContextDir"
@@ -24,6 +25,7 @@
       @close-tabs="closeTabs"
       @reorder="reorderTabs"
       @reveal-in-folder="revealCurrentTabInFolder"
+      @refresh="refreshActiveTab"
     />
 
     <!-- 单文档内容区：viewer 选择/编辑 props/加载遮罩全部内聚在 DocumentItemView -->
@@ -99,6 +101,14 @@ import { getAppCloseCoordinator } from '@/lifecycle/appCloseCoordinator.mjs'
 const tabs = ref([])
 const activeTabId = ref('')
 const itemViewRef = ref(null)
+const viewerRootRef = ref(null)
+// workbench v-show 布局塌缩检测（详见 setupLayoutScrollMemory 注释）
+let _layoutObserver = null
+let _collapsedByLayout = false
+
+// 每个待执行的"定位到第 N 行"请求（tabId → { line }），消费即删。
+// 行号不进 tab 对象/持久化白名单——重启不残留，只在打开/点击瞬间生效。
+const pendingLineReveals = new Map()
 const seenPayloadKeys = new Map()
 const MAX_SEEN_PAYLOAD_KEYS = 200
 // 每个文档标签页的滚动位置记忆
@@ -205,18 +215,72 @@ async function handleDocumentChanged(payload) {
         state.text = document.draftText
         state.isDirty = false
       }
+      // 刷新前快照滚动位置：viewer 重建归零会触发 scroll 捕获覆盖 Map，
+      // 闭包快照让恢复不受时序影响
+      const savedPos = tabScrollTops.get(scrollMemoryKey(tab))
       tab.text = document.draftText
       tabReloadRevisions[tab.id] = (tabReloadRevisions[tab.id] || 0) + 1
+      restoreDocTabScroll(tab.id, savedPos)
     } else if (document.status === 'conflict') {
       ElMessage.warning(i18n.global.t('doc.externalChangeConflict'))
     }
   } catch (_) {}
 }
 
+// 手动刷新当前标签页（任务 #24）：外部工具改完文件的确定性兜底入口。
+// md/code/html 走 controller.refreshForExternalChange（与自动 watch 同一条
+// 路径，干净文档静默重载并保持滚动位置）；pdf/图片等 legacy 类型重读
+// 二进制 + reloadRevision 强制 viewer 重建。脏草稿先确认丢弃。
+async function refreshActiveTab() {
+  const tabId = activeTabId.value
+  const tab = tabs.value.find(item => item.id === tabId)
+  if (!tab?.filePath) return
+  const state = editStates[tabId]
+  if (state?.isDirty) {
+    try {
+      await ElMessageBox.confirm(
+        i18n.global.t('doc.discardEditsConfirm'),
+        i18n.global.t('doc.unsavedChanges'),
+        { confirmButtonText: i18n.global.t('common.ok'), cancelButtonText: i18n.global.t('common.cancel'), type: 'warning' },
+      )
+    } catch (_) { return }
+    // 草稿已确认丢弃：置干净走静默重载分支（保留 state 对象结构，
+    // handleDocumentChanged 内部会回填新文本）
+    state.isDirty = false
+  }
+  const controller = getDocumentController()
+  if (tab.canonicalDocumentKey && controller) {
+    try {
+      const identity = await createDocumentElectronAdapter().describe(tab.filePath)
+      if (!identity) {
+        ElMessage.warning(i18n.global.t('doc.refreshFailed'))
+        return
+      }
+      await handleDocumentChanged({ canonicalDocumentKey: tab.canonicalDocumentKey, identity })
+      // 重置 watch 基线：把刚读到的 signature 记为已通知，避免紧随的
+      // fs 事件把同一状态重复回报
+      watchDocumentIdentity(identity)
+      ElMessage.success(i18n.global.t('doc.refreshed'))
+    } catch (_) {}
+    return
+  }
+  // legacy 类型（pdf/图片等）
+  const file = await window.electronAPI?.readFileByPath?.(tab.filePath)
+  if (!file) {
+    ElMessage.warning(i18n.global.t('doc.refreshFailed'))
+    return
+  }
+  const savedPos = tabScrollTops.get(scrollMemoryKey(tab))
+  upsertTab({ ...tab, isLoading: false, isLoadError: false, data: file.data, type: file.type, size: file.size })
+  tabReloadRevisions[tabId] = (tabReloadRevisions[tabId] || 0) + 1
+  restoreDocTabScroll(tabId, savedPos)
+  ElMessage.success(i18n.global.t('doc.refreshed'))
+}
+
 function usesDocumentController(payload = {}) {
   if (!payload?.filePath) return false
   const viewerType = resolveDocumentViewerType({ filePath: payload.filePath })
-  return viewerType === 'markdown' || viewerType === 'code' || viewerType === 'html'
+  return viewerType === 'markdown' || viewerType === 'code' || viewerType === 'html' || viewerType === 'svg'
 }
 
 // 防止 activeTabId watcher 在取消切换时重入
@@ -554,13 +618,24 @@ watch(activeTabId, async (newId, oldId) => {
   }
 })
 
-// 恢复标签页的滚动位置
-function restoreDocTabScroll(tabId) {
+// 滚动记忆键：filePath（tab 稳定身份）。tab.id 含时间戳随机数，workbench
+// 文档分页重开后 payload 不带 id、tab 重建 id 全新，按 id 键永远匹配不上
+// （"重开置顶"实测反馈）。内联文档无 filePath 退回 id 键（会话内仍可用）。
+function scrollMemoryKey(tab) {
+  return tab?.filePath || tab?.id || ''
+}
+
+// 恢复标签页的滚动位置。savedOverride：调用方捕获的快照值（刷新/外部变更
+// 重建 viewer 会先归零 scrollTop 并触发 scroll 捕获覆盖 Map，闭包快照不受影响）。
+function restoreDocTabScroll(tabId, savedOverride) {
   if (!tabId) return
+  // 有待执行的行定位时跳过滚动记忆恢复：避免"先拉回记忆位置再拉到目标行"双跳。
+  // pending 条目存活期仅几百 ms（双 rAF 后消费），抑制无副作用。
+  if (pendingLineReveals.has(tabId)) return
   const tab = tabs.value.find(item => item.id === tabId)
   const scrollOwner = getCurrentDocumentTabScrollOwner(tab)
   if (!scrollOwner) return
-  const saved = tabScrollTops.get(tabId)
+  const saved = savedOverride != null ? savedOverride : tabScrollTops.get(scrollMemoryKey(tab))
   if (saved == null) return
   nextTick(() => {
     requestAnimationFrame(() => {
@@ -584,24 +659,91 @@ function restoreDocTabScroll(tabId) {
 function saveCurrentTabScroll(tabId) {
   if (!tabId) return
   const tab = tabs.value.find(item => item.id === tabId)
+  const key = scrollMemoryKey(tab)
+  if (!key) return
   const scrollOwner = getCurrentDocumentTabScrollOwner(tab)
   if (!scrollOwner) return
   if (scrollOwner === 'code-viewer') {
     const top = itemViewRef.value?.getViewerScrollTop?.()
-    if (Number.isFinite(top) && top >= 0) tabScrollTops.set(tabId, top)
+    if (Number.isFinite(top) && top >= 0) tabScrollTops.set(key, top)
     return
   }
   const body = itemViewRef.value?.getBodyElement?.()
   if (!body) return
   const top = body.scrollTop
   // keep-alive 切出后 DOM 已销毁（scrollHeight=0），不要覆盖已有的正确值
-  if (body.scrollHeight === 0 && body.clientHeight === 0 && tabScrollTops.has(tabId)) {
+  if (body.scrollHeight === 0 && body.clientHeight === 0 && tabScrollTops.has(key)) {
     return
   }
-  tabScrollTops.set(tabId, top)
+  tabScrollTops.set(key, top)
+}
+
+// ── 布局塌缩滚动记忆（workbench v-show 场景）──
+// WorkbenchItemHost 用 v-show 隐藏文档分页：组件不销毁、onDeactivated/
+// onBeforeUnmount 均不触发，display:none 折叠布局后浏览器把 .doc-body 的
+// scrollTop 钳为 0 且恢复显示不还原（"分页重开置顶"实测反馈）。两件事配合：
+// 1) 根节点捕获阶段监听 scroll：滚动位置连续写入 tabScrollTops——塌缩后
+//    再读 scrollTop 恒为 0，事后保存必然错过真实值，只能边滚边记；
+//    （scroll 不冒泡但捕获可拦截，一个监听器覆盖 body/CM/只读容器全部滚动源）
+// 2) ResizeObserver 观察根元素：contentRect 全 0 = 被布局隐藏，恢复尺寸时
+//    用 Map 里的最新值还原滚动，并补一次持久化（防隐藏期间直接退出丢记忆）。
+function onRootScrollCapture() {
+  if (!activeTabId.value) return
+  saveCurrentTabScroll(activeTabId.value)
+}
+
+function setupLayoutScrollMemory() {
+  const root = viewerRootRef.value
+  if (!root) return
+  root.addEventListener('scroll', onRootScrollCapture, { capture: true, passive: true })
+  if (typeof ResizeObserver === 'undefined') return
+  _layoutObserver = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const collapsed = entry.contentRect.width === 0 && entry.contentRect.height === 0
+      if (collapsed && !_collapsedByLayout) {
+        _collapsedByLayout = true
+        // tabScrollTops 已由滚动监听连续更新，塌缩瞬间只需补持久化
+        persistDocTabs()
+      } else if (!collapsed && _collapsedByLayout) {
+        _collapsedByLayout = false
+        if (activeTabId.value) restoreDocTabScroll(activeTabId.value)
+      }
+    }
+  })
+  _layoutObserver.observe(root)
+}
+
+function teardownLayoutScrollMemory() {
+  _layoutObserver?.disconnect?.()
+  _layoutObserver = null
+  viewerRootRef.value?.removeEventListener('scroll', onRootScrollCapture, { capture: true })
 }
 
 // 鍚屾搴旂敤 payload锛氱珛鍗冲垱寤?tab銆佹洿鏂?UI銆傝繑鍥為渶瑕佸紓姝ヨ鍙栫殑 pendingTab锛堟垨 null锛?
+// ── 行号定位（app.js:42 → 打开后滚动+高亮到第 42 行）──
+// payload.line 经 mdRouting 白名单透传；tabId 键控一次性请求。
+function noteLineReveal(tabId, line) {
+  if (!tabId || !line) return
+  pendingLineReveals.set(tabId, { line })
+}
+
+// 双 rAF 后执行（与 restoreDocTabScroll 相同时序约定，viewer DOM 已挂载；
+// restore 已被 pending 条目抑制，reveal 是唯一滚动来源）。
+function flushLineReveal(tabId) {
+  if (!pendingLineReveals.has(tabId)) return
+  nextTick(() => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const pending = pendingLineReveals.get(tabId)
+        if (!pending) return
+        pendingLineReveals.delete(tabId) // 消费即删（用户已切走/成败都不重试）
+        if (activeTabId.value !== tabId) return
+        itemViewRef.value?.revealLine?.(pending.line)
+      })
+    })
+  })
+}
+
 function applyPayloadSync(payload = {}) {
   const existing = findTabByFilePath(payload.filePath)
   // Text documents are always loaded through the canonical main-process
@@ -615,6 +757,8 @@ function applyPayloadSync(payload = {}) {
     })
     upsertTab(readyTab)
     activeTabId.value = readyTab.id
+    noteLineReveal(readyTab.id, payload.line)
+    flushLineReveal(readyTab.id)
     saveRecentDoc(payload)
     return null
   }
@@ -622,6 +766,9 @@ function applyPayloadSync(payload = {}) {
   // 宸叉湁闈炲姞杞戒腑鐨?tab锛氱洿鎺ュ垏鎹€備絾澶辫触 tab 闇€閲嶈瘯璇诲彇
   if (existing && !existing.isLoading && !existing.isLoadError) {
     activeTabId.value = existing.id
+    // 核心场景：同文件 tab 已存在再点不同行——tab 只激活不重载，定位经 reveal 生效
+    noteLineReveal(existing.id, payload.line)
+    flushLineReveal(existing.id)
     return null
   }
 
@@ -634,6 +781,8 @@ function applyPayloadSync(payload = {}) {
 
   upsertTab(pendingTab)
   activeTabId.value = pendingTab.id
+  // 内容未加载：先记录，completePayloadAsync 成功后 flush
+  noteLineReveal(pendingTab.id, payload.line)
   return pendingTab
 }
 
@@ -650,7 +799,16 @@ async function completePayloadAsync(payload = {}, pendingTab) {
     // 文件加载完成，初始化编辑状态
     initEditState(completedTab)
     saveRecentDoc(ready)
+    // 内容就绪后执行待定的行定位（payload 携带 line 时才有记录）
+    flushLineReveal(completedTab.id)
+    // 滚动记忆兜底恢复：drain 优先路径（restoreDocTabs 因 hadPriorActiveTab
+    // 提前 return）下 watcher 的 .then 可能与本次加载竞争，无论哪条路径先
+    // 完成，都尝试恢复一次（restoreDocTabScroll 自带 saved==null /
+    // pendingReveals 守卫，幂等无害）。
+    restoreDocTabScroll(completedTab.id)
   } catch (error) {
+    // 读取失败：清掉 pending 条目，避免滞留阻塞该 tab 今后的滚动恢复
+    pendingLineReveals.delete(pendingTab?.id)
     const errorTab = {
       ...pendingTab,
       isLoading: false,
@@ -726,9 +884,11 @@ function removeTabState(id) {
   const idx = tabs.value.findIndex(tab => tab.id === id)
   if (idx < 0) return
   unwatchDocumentTab(tabs.value[idx])
+  const removedKey = scrollMemoryKey(tabs.value[idx])
   tabs.value.splice(idx, 1)
   // 清理被删除标签页的滚动位置和编辑状态
-  tabScrollTops.delete(id)
+  if (removedKey) tabScrollTops.delete(removedKey)
+  pendingLineReveals.delete(id)
   delete editStates[id]
   delete tabEditModes[id]
   delete tabReloadRevisions[id]
@@ -929,10 +1089,13 @@ onMounted(async () => {
   await restoreDocTabs()
   // 落地页最近文档（无 tab 时展示；不 await 阻塞恢复路径）
   void loadRecentDocs()
+  // v-show 布局塌缩检测 + 滚动连续记忆（workbench 文档分页重开场景）
+  setupLayoutScrollMemory()
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocGlobalKeydown)
+  teardownLayoutScrollMemory()
   saveCurrentTabScroll(activeTabId.value)
   persistDocTabs()
   clearTimeout(_persistTimer)

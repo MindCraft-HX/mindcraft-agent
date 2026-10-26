@@ -43,7 +43,7 @@ test('DocumentItemView is a pure view: no controller, no IPC, no persistence', (
 })
 
 test('DocumentItemView owns viewer map, loading mask and editor layout switch', () => {
-  for (const viewer of ['MarkdownViewer', 'CodeTextViewer', 'HtmlViewer', 'PdfViewer', 'UnsupportedViewer']) {
+  for (const viewer of ['MarkdownViewer', 'CodeTextViewer', 'HtmlViewer', 'SvgViewer', 'PdfViewer', 'UnsupportedViewer']) {
     assert.ok(itemView.includes(viewer), `VIEWER_MAP 缺 ${viewer}`)
   }
   assert.ok(itemView.includes('doc-loading-mask'), '加载遮罩内聚在 item view')
@@ -57,6 +57,58 @@ test('DocumentItemView exposes scroll accessors for the shell scroll memory', ()
   assert.ok(itemView.includes('getBodyElement'), 'body 滚动容器访问器')
   assert.ok(shell.includes('itemViewRef.value?.getViewerScrollTop?.()'), 'shell 经访问器读 code 滚动')
   assert.ok(shell.includes('itemViewRef.value?.getBodyElement?.()'), 'shell 经访问器取 body 元素')
+})
+
+// ── 行号定位契约：revealLine 逐层转发，shell 经 pendingLineReveals 编排 ──
+test('line reveal contract: shell orchestrates, viewers implement revealLine', () => {
+  const codeViewer = read('src/components/mdViewer/viewers/CodeTextViewer.vue')
+  const cmEditor = read('src/components/mdViewer/editors/CodeMirrorEditor.vue')
+  const mdViewer = read('src/components/mdViewer/viewers/MarkdownViewer.vue')
+
+  assert.ok(shell.includes('pendingLineReveals'), 'shell 持有 pendingLineReveals 一次性请求表')
+  assert.ok(shell.includes('itemViewRef.value?.revealLine?.('), 'shell 经 itemViewRef 转发行定位')
+  assert.ok(itemView.includes('revealLine: (line) => viewerRef.value?.revealLine?.(line)'), 'ItemView 转发给当前 viewer')
+  assert.ok(codeViewer.includes('function revealLine('), 'CodeTextViewer 双分支（CM/只读）revealLine')
+  assert.ok(cmEditor.includes('function revealLine(') && cmEditor.includes('EditorView.scrollIntoView'), 'CodeMirrorEditor revealLine 居中滚动')
+  assert.ok(mdViewer.includes('function revealLine(') && mdViewer.includes('findLineAnchor'), 'MarkdownViewer 源行锚点定位')
+  assert.ok(mdViewer.includes('md-line-flash'), '定位落点闪烁提示样式')
+  assert.equal(codeViewer.includes("from '@codemirror/view'"), false, 'CodeTextViewer 不得直接 import CM（破坏懒加载 chunk）')
+})
+
+// ── 滚动记忆契约：workbench v-show 隐藏不销毁组件，浏览器钳 0 后无法事后保存，
+//    只能滚动时连续记录 + ResizeObserver 恢复显示时还原 ──
+test('scroll memory contract: continuous capture + layout collapse recovery', () => {
+  const codeViewer = read('src/components/mdViewer/viewers/CodeTextViewer.vue')
+  const cmEditor = read('src/components/mdViewer/editors/CodeMirrorEditor.vue')
+
+  // shell：根节点捕获监听 scroll（不冒泡但捕获可拦截，覆盖 body/CM/只读全部滚动源）
+  assert.ok(shell.includes('ref="viewerRootRef"'), '模板根必须挂 viewerRootRef 供观察')
+  assert.ok(shell.includes('function setupLayoutScrollMemory(') && shell.includes('function teardownLayoutScrollMemory('), '塌缩检测生命周期成对出现')
+  assert.ok(shell.includes("addEventListener('scroll', onRootScrollCapture, { capture: true, passive: true })"), 'scroll 捕获监听必须 passive+capture')
+  assert.ok(shell.includes('new ResizeObserver('), 'ResizeObserver 观察根元素塌缩/恢复')
+  assert.ok(shell.includes('onRootScrollCapture'))
+  assert.ok(shell.includes('scrollMemoryKey(tab)'), '滚动记忆键走 filePath 稳定身份')
+
+  // CodeMirrorEditor：真实滚动容器是 .cm-editor-host（height:100%+overflow:auto），
+  // .cm-scroller 无高度约束 scrollTop 恒 0——访问器必须读写 host
+  assert.ok(cmEditor.includes('function getScrollTop(') && cmEditor.includes('editorHost.value?.scrollTop'), 'CM 编辑器滚动读取必须走宿主元素')
+  assert.ok(cmEditor.includes('function setScrollTop('), 'CM 编辑器滚动恢复必须走宿主元素')
+  assert.ok(codeViewer.includes('editorRef.value?.getScrollTop?.()'), 'CodeTextViewer 优先用编辑器宿主访问器')
+  assert.equal(codeViewer.includes('getEditorView?.()?.scrollDOM'), false, 'scrollDOM 恒 0 的读取路径必须移除')
+})
+
+// ── 外部变更刷新契约（任务 #24）：自动 watch 之外的手动刷新兜底 ──
+test('external refresh contract: toolbar refresh routes through the controller path', () => {
+  assert.ok(home.includes("emit('refresh')"), '工具栏刷新按钮必须上抛 refresh')
+  assert.ok(home.includes('toolbar-btn-refresh'), '刷新按钮样式钩子')
+  assert.ok(shell.includes('@refresh="refreshActiveTab"'), 'shell 接线 refreshActiveTab')
+  assert.ok(shell.includes('function refreshActiveTab('), 'shell 持有刷新编排')
+  // 脏草稿确认（与关闭 tab 同一确认文案）+ controller 复用外部变更路径
+  assert.ok(shell.includes("doc.discardEditsConfirm"), '脏草稿刷新前必须确认丢弃')
+  assert.ok(shell.includes('handleDocumentChanged({ canonicalDocumentKey:'), '手动刷新复用外部变更处理路径')
+  // 刷新后滚动位置闭包快照（防 viewer 重建归零的 scroll 捕获覆盖）
+  assert.ok(shell.includes('restoreDocTabScroll(tab.id, savedPos)'), '外部变更重载后按快照恢复滚动')
+  assert.ok(shell.includes('restoreDocTabScroll(tabId, savedPos)'), 'legacy 刷新后按快照恢复滚动')
 })
 
 test('shell composes DocumentHome and no longer owns tab chrome', () => {
@@ -75,7 +127,7 @@ test('DocumentHome owns toolbar and tab strip interactions, emits all operations
   assert.ok(home.includes('doc-tab-context-menu'), '右键菜单保留')
   assert.ok(home.includes('draggable="true"'), '拖拽排序保留')
   assert.ok(home.includes('onTabKeydown'), '键盘导航保留')
-  for (const evt of ['update:activeTabId', 'open-file', 'save', 'set-mode', 'close-tab', 'close-tabs', 'reorder']) {
+  for (const evt of ['update:activeTabId', 'open-file', 'save', 'set-mode', 'close-tab', 'close-tabs', 'reorder', 'refresh']) {
     assert.ok(home.includes(`'${evt}'`), `DocumentHome 必须声明 emit ${evt}`)
   }
   assert.equal(home.includes('electronAPI'), false, 'home chrome 不得触达 IPC')

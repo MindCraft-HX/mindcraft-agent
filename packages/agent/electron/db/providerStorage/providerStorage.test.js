@@ -50,6 +50,7 @@ test('daoToLegacyProvider converts CodeX row to legacy shape', () => {
       url: 'https://api.openai.com',
       model: 'gpt-4',
       reasoningEffort: 'medium',
+      contextWindow: 1048576,
       apiFormat: 'responses',
       authJson: { OPENAI_API_KEY: 'sk-test' },
       tomlText: '[provider]\nkey="sk-test"',
@@ -65,6 +66,7 @@ test('daoToLegacyProvider converts CodeX row to legacy shape', () => {
   assert.equal(legacy.url, 'https://api.openai.com');
   assert.equal(legacy.model, 'gpt-4');
   assert.equal(legacy.reasoningEffort, 'medium');
+  assert.equal(legacy.contextWindow, 1048576);
   assert.equal(legacy.apiFormat, 'responses');
   assert.deepEqual(legacy.alternativeModels, ['gpt-3.5-turbo']);
 });
@@ -123,6 +125,7 @@ test('legacyToDaoProvider converts CodeX legacy to DAO shape', () => {
     url: 'https://api.example.com',
     model: 'gpt-4',
     reasoningEffort: 'high',
+    contextWindow: 1048576,
     apiFormat: 'chat',
     authJson: {},
     tomlText: '',
@@ -133,6 +136,7 @@ test('legacyToDaoProvider converts CodeX legacy to DAO shape', () => {
   assert.equal(dao.name, 'CodeX');
   assert.equal(dao.config.key, 'sk-key');
   assert.equal(dao.config.model, 'gpt-4');
+  assert.equal(dao.config.contextWindow, 1048576);
   assert.equal(dao.config.apiFormat, 'chat');
 });
 

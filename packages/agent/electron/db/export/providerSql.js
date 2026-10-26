@@ -137,6 +137,8 @@ function buildCodexProviderInsert(provider, sortIndex, { includeSecrets = true, 
   const apiKey = includeSecrets ? (provider.key || '') : '';
   const model = provider.model || '';
   const reasoningEffort = provider.reasoningEffort || '';
+  const rawContextWindow = Number(provider.contextWindow);
+  const contextWindow = Number.isSafeInteger(rawContextWindow) && rawContextWindow > 0 ? rawContextWindow : 0;
   const apiFormat = provider.apiFormat || 'responses';
 
   // Build settings_config = { auth: {OPENAI_API_KEY}, config: "toml..." }
@@ -145,6 +147,7 @@ function buildCodexProviderInsert(provider, sortIndex, { includeSecrets = true, 
     url: provider.url || '',
     model,
     reasoningEffort,
+    contextWindow,
     apiFormat,
   });
 
@@ -191,13 +194,14 @@ function buildCodexProviderInsert(provider, sortIndex, { includeSecrets = true, 
  * @param {string} opts.apiFormat — 'chat' | 'responses'
  * @returns {string} TOML config block
  */
-function buildCodexToml({ name, url, model, reasoningEffort, apiFormat }) {
+function buildCodexToml({ name, url, model, reasoningEffort, contextWindow = 0, apiFormat }) {
   const wireApi = apiFormat === 'chat' ? 'chat' : 'responses';
   const lines = [];
 
   lines.push('model_provider = "custom"');
   if (model) lines.push(`model = "${escapeTomlValue(model)}"`);
   if (reasoningEffort) lines.push(`model_reasoning_effort = "${escapeTomlValue(reasoningEffort)}"`);
+  if (contextWindow > 0) lines.push(`model_context_window = ${contextWindow}`);
   lines.push('');
   lines.push('[model_providers.custom]');
   lines.push(`name = "${escapeTomlValue(name)}"`);

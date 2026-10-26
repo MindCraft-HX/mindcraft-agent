@@ -462,11 +462,36 @@ function runQueryCodexStatusBarMetricsAggregatesLatestTurnFromTotalDeltaTest() {
   })
 }
 
+function runBuildLiveMetricsUsesConfiguredContextFallbackTest() {
+  const payload = {
+    info: {
+      last_token_usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 },
+    },
+  }
+  const fallback = __test__.buildCodexMetricsFromTokenCountPayload(payload, {
+    model: 'kimi-k3.1-pro',
+    configuredContextWindow: 1048576,
+  })
+  assert.equal(fallback.contextWindow, 1048576)
+
+  const reported = __test__.buildCodexMetricsFromTokenCountPayload({
+    info: {
+      last_token_usage: payload.info.last_token_usage,
+      model_context_window: 200000,
+    },
+  }, {
+    model: 'kimi-k3.1-pro',
+    configuredContextWindow: 1048576,
+  })
+  assert.equal(reported.contextWindow, 200000)
+}
+
 async function run() {
   runNormalizeCodexUsageTest()
   runBuildPerTurnTokensPrefersParsedMetricsTest()
   runBuildPerTurnTokensFallsBackToUsageTest()
   runBuildLiveMetricsFromTokenCountPayloadTest()
+  runBuildLiveMetricsUsesConfiguredContextFallbackTest()
   runBuildLiveMetricsKeepsZeroCacheFromLastUsageTest()
   runBuildLiveMetricsFromTokenCountTotalsFallbackTest()
   runBuildLiveMetricsPrefersTurnTotalDeltaOverLastUsageTest()

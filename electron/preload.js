@@ -76,6 +76,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   openMdWin: (payload) => ipcRenderer.invoke(CORE_CHANNELS.OPEN_MD_WIN, payload),
   resolveDocumentCandidate: (payload) => ipcRenderer.invoke(CORE_CHANNELS.RESOLVE_DOCUMENT_CANDIDATE, payload),
   openDocumentCandidate: (payload) => ipcRenderer.invoke(CORE_CHANNELS.OPEN_DOCUMENT_CANDIDATE, payload),
+  // 路径右键菜单动作（复制路径/复制文件/打开所在文件夹）
+  documentCandidateAction: (payload) => ipcRenderer.invoke(CORE_CHANNELS.DOCUMENT_CANDIDATE_ACTION, payload),
   describeDocument: (filePath) => ipcRenderer.invoke(CORE_CHANNELS.DOCUMENT_DESCRIBE, filePath),
   readDocument: (identity) => ipcRenderer.invoke(CORE_CHANNELS.DOCUMENT_READ, identity),
   writeDocument: (payload) => ipcRenderer.invoke(CORE_CHANNELS.DOCUMENT_WRITE, payload),

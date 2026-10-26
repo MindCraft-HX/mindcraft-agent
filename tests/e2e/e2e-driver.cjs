@@ -81,7 +81,8 @@ async function findRect(webContents, selector) {
  * - 默认（options.coordinates !== true）：优先 element.click()（DOM 事件）——
  *   对 Vue/按钮 handler 足够且不依赖真实坐标；元素缺失抛错。
  * - options.coordinates === true：真实坐标点击，经 sendInputEvent 下发
- *   mousePressed + mouseReleased（对齐 open-design Input.dispatchMouseEvent 模式）。
+ *   mouseDown + mouseUp（Electron sendInputEvent 的事件类型名，不是 CDP 的
+ *   mousePressed/mouseReleased —— 用错名 Electron 直接抛 "Invalid event object"）。
  * - 返回 { method: 'dom' | 'input', x?, y? }。
  */
 async function click(webContents, selector, options = {}) {
@@ -99,8 +100,8 @@ async function click(webContents, selector, options = {}) {
   const x = Math.round(rect.x + rect.width / 2)
   const y = Math.round(rect.y + rect.height / 2)
   await input(webContents, [
-    { type: 'mousePressed', x, y, button: 'left', clickCount: 1 },
-    { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 },
+    { type: 'mouseDown', x, y, button: 'left', clickCount: 1 },
+    { type: 'mouseUp', x, y, button: 'left', clickCount: 1 },
   ])
   return { method: 'input', x, y }
 }
@@ -116,8 +117,8 @@ async function input(webContents, events) {
   }
   const list = Array.isArray(events) ? events : [events]
   // await 每次 sendInputEvent：真实 wc 返回 undefined（无操作），E2E 代理
-  // 返回 Promise（HTTP 串行转发），保证 keyDown/char/keyUp 与 mousePressed/
-  // mouseReleased 的顺序不被打乱。
+  // 返回 Promise（HTTP 串行转发），保证 keyDown/char/keyUp 与 mouseDown/
+  // mouseUp 的顺序不被打乱。
   for (const event of list) await webContents.sendInputEvent(event)
   return list.length
 }

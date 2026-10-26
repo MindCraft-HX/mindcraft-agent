@@ -101,6 +101,12 @@ function selectCodexTomlProvider(modelProviders, providerId) {
   return Object.values(modelProviders).find(v => v && typeof v === 'object' && ('base_url' in v || 'experimental_bearer_token' in v)) || null
 }
 
+function normalizeCodexContextWindow(value) {
+  if (value === '' || value === null || value === undefined) return 0
+  const number = Number(value)
+  return Number.isSafeInteger(number) && number > 0 ? number : 0
+}
+
 function normalizeCodexApiFormatValue(format = '') {
   const value = String(format || '').trim()
   if (value === 'chat') return 'chat'
@@ -149,6 +155,7 @@ function createCodexConfigManager(opts = {}) {
       baseURL: String(provider.url || tomlRuntime.baseURL || '').trim(),
       model: String(provider.model || tomlRuntime.model || '').trim(),
       reasoningEffort: _normalize(provider.reasoningEffort || tomlRuntime.reasoningEffort || ''),
+      contextWindow: normalizeCodexContextWindow(provider.contextWindow ?? tomlRuntime.contextWindow),
       apiFormat: normalizeCodexApiFormatValue(provider.apiFormat || tomlRuntime.apiFormat || ''),
     }
   }
@@ -167,6 +174,7 @@ function createCodexConfigManager(opts = {}) {
     let tomlBaseURL = toml.base_url || ''
     let tomlModel = toml.model || ''
     let tomlEffort = toml.model_reasoning_effort || toml.reasoning_effort || toml.reason_effort || ''
+    const tomlContextWindow = normalizeCodexContextWindow(toml.model_context_window)
     let tomlApiFormat = toml.api_format || ''
 
     const provider = selectCodexTomlProvider(toml.model_providers, toml.model_provider)
@@ -187,21 +195,24 @@ function createCodexConfigManager(opts = {}) {
     const providerBaseURL = activeProviderRuntime.baseURL || ''
     const providerModel = activeProviderRuntime.model || ''
     const providerEffort = activeProviderRuntime.reasoningEffort || ''
+    const providerContextWindow = normalizeCodexContextWindow(activeProviderRuntime.contextWindow)
     const providerApiFormat = normalizeCodexApiFormatValue(activeProviderRuntime.apiFormat)
 
     const userApiKey = userRuntime.apiKey || ''
     const userBaseURL = userRuntime.baseURL || ''
     const userModel = userRuntime.model || ''
     const userEffort = userRuntime.reasoningEffort || userRuntime.reasonEffort || ''
+    const userContextWindow = normalizeCodexContextWindow(userRuntime.contextWindow)
     const userApiFormat = normalizeCodexApiFormatValue(userRuntime.apiFormat)
 
     const apiKey = providerApiKey || userApiKey || tomlApiKey
     const baseURL = providerBaseURL || userBaseURL || tomlBaseURL
     const model = userModel || providerModel || tomlModel
     const reasoningEffort = _normalize(userEffort || providerEffort || tomlEffort)
+    const contextWindow = providerContextWindow || userContextWindow || tomlContextWindow
     const apiFormat = providerApiFormat || userApiFormat || normalizeCodexApiFormatValue(tomlApiFormat) || 'responses'
 
-    return { apiKey, baseURL, model, reasoningEffort, apiFormat }
+    return { apiKey, baseURL, model, reasoningEffort, contextWindow, apiFormat }
   }
 
   function readRuntimeConfig() {
@@ -249,6 +260,7 @@ function createCodexConfigManager(opts = {}) {
     parseSimpleTomlContent,
     parseSimpleToml,
     selectCodexTomlProvider,
+    normalizeCodexContextWindow,
     normalizeCodexApiFormatValue,
 
     // Config (stateful, uses injected deps)
@@ -273,6 +285,7 @@ module.exports = {
   parseSimpleTomlContent,
   parseSimpleToml,
   selectCodexTomlProvider,
+  normalizeCodexContextWindow,
   normalizeCodexApiFormatValue,
   createCodexConfigManager,
 };

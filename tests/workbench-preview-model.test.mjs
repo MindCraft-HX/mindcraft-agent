@@ -15,15 +15,20 @@ import {
   classifyPreviewShortcut,
   computePreviewVisibilityFactors,
   createPreviewRequestIdFactory,
+  createRestoredTab,
+  formatHistoryRelativeTime,
   interpretControlResult,
   interpretOpenResult,
   isBlankPreviewTab,
+  isRestoredPreviewTab,
   pickFallbackActiveTab,
   PREVIEW_LIMITS,
   previewErrorKey,
   previewLoadErrorInfo,
   previewTabTitle,
+  projectHistoryForList,
   projectPreviewTabs,
+  replaceTabInRecord,
   tabFaviconSeed,
 } from '../src/workbench/preview/browserPreviewModel.mjs'
 
@@ -78,13 +83,13 @@ test('projectPreviewTabs: order-preserving projection capped at 8 (P3)', () => {
   const projected = projectPreviewTabs(entries)
   assert.equal(projected.length, PREVIEW_LIMITS.MAX_TABS_PER_WINDOW)
   assert.deepEqual(projected.map(t => t.tabId), ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8'])
-  // 字段投影 + 缺省兜底（blank=false：真实 tab 有原生 view）
+  // 字段投影 + 缺省兜底（blank=false：真实 tab 有原生 view；2026-10-14 投影新增 restored）
   assert.deepEqual(projected[0], {
-    tabId: 't1', viewEpoch: 1, blank: false, url: 'https://x1.example', title: 'T1', loading: false, canGoBack: false, canGoForward: false, error: null,
+    tabId: 't1', viewEpoch: 1, blank: false, restored: false, url: 'https://x1.example', title: 'T1', loading: false, canGoBack: false, canGoForward: false, error: null,
   })
   const sparse = projectPreviewTabs({ a: { tabId: 'a', url: 'https://a.example' } })
   assert.deepEqual(sparse[0], {
-    tabId: 'a', viewEpoch: 0, blank: true, url: 'https://a.example', title: '', loading: false, canGoBack: false, canGoForward: false, error: null,
+    tabId: 'a', viewEpoch: 0, blank: true, restored: false, url: 'https://a.example', title: '', loading: false, canGoBack: false, canGoForward: false, error: null,
   })
   // 空 tabId 过滤
   assert.deepEqual(projectPreviewTabs({ bad: { url: 'https://x.example' } }), [])
@@ -213,4 +218,116 @@ test('classifyPreviewShortcut: Ctrl/Cmd+L/R/W 分派；无 active tab 时 R/W �
   assert.equal(classifyPreviewShortcut({ ...base, shift: true, key: 'r', hasActiveTab: true }), null)
   assert.equal(classifyPreviewShortcut({ ctrl: false, meta: false, alt: false, shift: false, key: 'w', hasActiveTab: true }), null)
   assert.equal(classifyPreviewShortcut({ ...base, key: 't', hasActiveTab: true }), null)
+})
+
+// ── 会话恢复 + 浏览历史（红线③修订，2026-10-14） ──────────────────────
+
+test('createRestoredTab: 占位工厂（无原生 view、restored 标记、URL/标题持久化值）', () => {
+  const tab = createRestoredTab({ tabId: 'restore-1', url: 'https://a.example/', title: 'A' })
+  assert.deepEqual(tab, {
+    tabId: 'restore-1',
+    viewEpoch: null,
+    url: 'https://a.example/',
+    title: 'A',
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    error: null,
+    blank: false,
+    restored: true,
+  })
+  // 缺省兜底
+  assert.equal(createRestoredTab().tabId, '')
+  assert.equal(createRestoredTab({}).url, '')
+})
+
+test('isRestoredPreviewTab / isBlankPreviewTab: 占位两态互斥（restored 不是空白）', () => {
+  const restored = createRestoredTab({ tabId: 'restore-1', url: 'https://a.example/' })
+  assert.equal(isRestoredPreviewTab(restored), true)
+  assert.equal(isBlankPreviewTab(restored), false)
+  // 真实 tab（升级后有 viewEpoch）：既非 restored 也非 blank
+  assert.equal(isRestoredPreviewTab({ tabId: 't1', viewEpoch: 1, restored: true }), false)
+  assert.equal(isBlankPreviewTab({ tabId: 't1', viewEpoch: 1 }), false)
+  // 空白伪 tab：blank 非 restored
+  const blank = { tabId: 'blank-1', blank: true }
+  assert.equal(isRestoredPreviewTab(blank), false)
+  assert.equal(isBlankPreviewTab(blank), true)
+  // 空/缺失
+  assert.equal(isRestoredPreviewTab(null), false)
+  assert.equal(isRestoredPreviewTab(undefined), false)
+})
+
+test('projectPreviewTabs: restored 投影（占位 true / 升级后 false）', () => {
+  const projected = projectPreviewTabs({
+    'restore-1': createRestoredTab({ tabId: 'restore-1', url: 'https://a.example/', title: 'A' }),
+    't1': { tabId: 't1', viewEpoch: 1, url: 'https://b.example/', restored: true },
+  })
+  assert.deepEqual(projected.map(tab => [tab.tabId, tab.restored, tab.blank]), [
+    ['restore-1', true, false],
+    ['t1', false, false],
+  ])
+})
+
+test('replaceTabInRecord: 占位原位替换保 key 插入序（= strip 序）', () => {
+  const record = {
+    'restore-1': createRestoredTab({ tabId: 'restore-1', url: 'https://a.example/' }),
+    'restore-2': createRestoredTab({ tabId: 'restore-2', url: 'https://b.example/' }),
+    'restore-3': createRestoredTab({ tabId: 'restore-3', url: 'https://c.example/' }),
+  }
+  const upgraded = { tabId: 't-real-1', viewEpoch: 1, url: 'https://b.example/' }
+  const next = replaceTabInRecord(record, 'restore-2', upgraded)
+  // 占位位置顶替，恢复序不丢
+  assert.deepEqual(Object.keys(next), ['restore-1', 't-real-1', 'restore-3'])
+  assert.equal(next['t-real-1'], upgraded)
+  // 入参 record 不被修改
+  assert.deepEqual(Object.keys(record), ['restore-1', 'restore-2', 'restore-3'])
+})
+
+test('replaceTabInRecord: revealed 去重——newTab 已在 record 其他位置 → 仅移除占位不重复插入', () => {
+  const existing = { tabId: 't-real-1', viewEpoch: 1, url: 'https://a.example/' }
+  const record = {
+    't-real-1': existing,
+    'restore-2': createRestoredTab({ tabId: 'restore-2', url: 'https://a.example/' }),
+  }
+  const next = replaceTabInRecord(record, 'restore-2', existing)
+  assert.deepEqual(Object.keys(next), ['t-real-1'])
+  assert.equal(next['t-real-1'], existing)
+  // 占位不存在（防御路径）→ 按追加处理
+  const appended = replaceTabInRecord({ 'restore-1': record['restore-2'] }, 'missing', existing)
+  assert.deepEqual(Object.keys(appended), ['restore-1', 't-real-1'])
+})
+
+test('projectHistoryForList: 空白页历史投影（title 兜底 host、path 去/、解析失败丢弃、limit）', () => {
+  const out = projectHistoryForList([
+    { url: 'https://a.example/docs?q=1', title: '文档', visitedAt: 300 },
+    { url: 'https://b.example/', title: '', visitedAt: 200 }, // 无标题 → host 兜底；path '/' → ''
+    { url: 'not a url', title: 'bad', visitedAt: 150 }, // 解析失败 → 丢弃
+    { url: 'http://c.example:8080/x', title: 'C', visitedAt: 100 },
+  ])
+  assert.deepEqual(out.map(item => [item.url, item.title, item.host, item.path]), [
+    ['https://a.example/docs?q=1', '文档', 'a.example', '/docs?q=1'],
+    ['https://b.example/', 'b.example', 'b.example', ''],
+    ['http://c.example:8080/x', 'C', 'c.example:8080', '/x'],
+  ])
+  // limit 截断 + 非法 limit 兜底 12
+  const many = []
+  for (let i = 0; i < 20; i += 1) many.push({ url: `https://h${i}.example/`, title: `T${i}`, visitedAt: i })
+  assert.equal(projectHistoryForList(many, { limit: 5 }).length, 5)
+  assert.equal(projectHistoryForList(many, { limit: 0 }).length, 12)
+  assert.deepEqual(projectHistoryForList(null), [])
+})
+
+test('formatHistoryRelativeTime: 相对时间分桶（刚刚/分钟/小时/天，i18n key + 参数）', () => {
+  const now = 1_760_000_000_000
+  assert.deepEqual(formatHistoryRelativeTime(now - 10_000, now), { key: 'preview.history.timeJustNow', params: {} })
+  assert.deepEqual(formatHistoryRelativeTime(now - 89_000, now), { key: 'preview.history.timeJustNow', params: {} })
+  assert.deepEqual(formatHistoryRelativeTime(now - 120_000, now), { key: 'preview.history.minutesAgo', params: { n: 2 } })
+  assert.deepEqual(formatHistoryRelativeTime(now - 59 * 60_000, now), { key: 'preview.history.minutesAgo', params: { n: 59 } })
+  assert.deepEqual(formatHistoryRelativeTime(now - 60 * 60_000, now), { key: 'preview.history.hoursAgo', params: { n: 1 } })
+  assert.deepEqual(formatHistoryRelativeTime(now - 23 * 3_600_000, now), { key: 'preview.history.hoursAgo', params: { n: 23 } })
+  assert.deepEqual(formatHistoryRelativeTime(now - 24 * 3_600_000, now), { key: 'preview.history.daysAgo', params: { n: 1 } })
+  assert.deepEqual(formatHistoryRelativeTime(now - 3 * 86_400_000, now), { key: 'preview.history.daysAgo', params: { n: 3 } })
+  // 未来时间戳 → delta 钳 0 = 刚刚；非法时间戳 → 按 epoch 0（极旧 = N 天前）
+  assert.deepEqual(formatHistoryRelativeTime(now + 60_000, now), { key: 'preview.history.timeJustNow', params: {} })
+  assert.equal(formatHistoryRelativeTime(undefined, now).key, 'preview.history.daysAgo')
 })

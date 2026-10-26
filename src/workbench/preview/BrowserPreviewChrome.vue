@@ -140,7 +140,40 @@
       <!-- 空白伪 tab（验收反馈 #5）也显示空白起始提示：activeTab 存在但无原生 view -->
       <div ref="viewportRef" class="bp-viewport" :class="{ 'is-blank': !activeTab || activeTab.blank }">
         <div v-if="!activeTab || activeTab.blank" class="bp-blank">
-          <p class="bp-blank-title">{{ $t('preview.blankHint') }}</p>
+          <div class="bp-blank-card">
+            <p class="bp-blank-title">{{ $t('preview.blankHint') }}</p>
+            <!-- 红线③修订：最近浏览历史（设置开关，默认开；上限 200 存储 / 展示 12） -->
+            <p v-if="!historyEnabled" class="bp-history-hint">{{ $t('preview.history.disabled') }}</p>
+            <p v-else-if="historyItems.length === 0" class="bp-history-hint">{{ $t('preview.history.empty') }}</p>
+            <div v-else class="bp-history">
+              <div class="bp-history-head">
+                <span class="bp-history-heading">{{ $t('preview.history.title') }}</span>
+                <button class="bp-history-clear" type="button" @click="onClearHistory">{{ $t('preview.history.clear') }}</button>
+              </div>
+              <ul class="bp-history-list">
+                <li
+                  v-for="(item, index) in historyItems"
+                  :key="`${item.url}#${index}`"
+                  class="bp-history-item"
+                  :title="item.url"
+                  @click="onOpenHistoryItem(item)"
+                >
+                  <span class="bp-fav" :style="{ background: tabFaviconSeed(item.url) }" aria-hidden="true"></span>
+                  <span class="bp-history-main">
+                    <span class="bp-history-item-title">{{ item.title }}</span>
+                    <span class="bp-history-item-sub">{{ item.host }}{{ item.path }} · {{ item.timeText }}</span>
+                  </span>
+                  <button
+                    class="bp-history-remove"
+                    type="button"
+                    :aria-label="$t('preview.history.removeItem')"
+                    :title="$t('preview.history.removeItem')"
+                    @click.stop="onRemoveHistoryItem(item)"
+                  >×</button>
+                </li>
+              </ul>
+            </div>
+          </div>
         </div>
         <div v-else-if="viewError" class="bp-error-hint" :title="viewError.url">
           <svg class="bp-error-hint-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.8a1 1 0 0 1 .87.5l6.2 10.7A1 1 0 0 1 14.2 14H1.8a1 1 0 0 1-.87-1.5l6.2-10.7A1 1 0 0 1 8 1.8zM8 6a.8.8 0 0 0-.8.8v2.9a.8.8 0 0 0 1.6 0V6.8A.8.8 0 0 0 8 6zm0 6.2a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8z"/></svg>
@@ -171,13 +204,13 @@
  */
 import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { WEB_PREVIEW_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
 import { PRIMARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
 import { splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
-import { classifyPreviewShortcut, previewLoadErrorInfo, previewTabTitle, tabFaviconSeed } from './browserPreviewModel.mjs'
+import { classifyPreviewShortcut, formatHistoryRelativeTime, previewLoadErrorInfo, previewTabTitle, tabFaviconSeed } from './browserPreviewModel.mjs'
 import { createBrowserPreviewAdapter } from './browserPreviewAdapter.mjs'
 import { useBrowserPreviewController } from './useBrowserPreviewController.js'
 
@@ -234,6 +267,32 @@ const viewError = computed(() => {
 
 /** https → 绿锁；http/无 URL → 中性锁（原型 lock 语义不误导）。 */
 const isSecureUrl = computed(() => /^https:/i.test(String(activeTab.value?.url || '')))
+
+// ---- 空白页浏览历史（红线③修订：仅展示持久化最近历史，点击直达） ----
+const historyEnabled = computed(() => controller.historyEnabled.value)
+const historyItems = computed(() => controller.historyList.value.map(item => {
+  const rel = formatHistoryRelativeTime(item.visitedAt)
+  return { ...item, timeText: t(rel.key, rel.params) }
+}))
+
+function onOpenHistoryItem(item) {
+  void controller.openUrl(item.url)
+}
+function onRemoveHistoryItem(item) {
+  controller.removeHistoryEntry(item.url)
+}
+function onClearHistory() {
+  ElMessageBox.confirm(t('preview.history.clearConfirm'), t('preview.history.title'), {
+    type: 'warning',
+    confirmButtonText: t('preview.history.clear'),
+    cancelButtonText: t('preview.history.cancel'),
+  })
+    .then(() => {
+      controller.clearHistory()
+      ElMessage.success(t('preview.history.cleared'))
+    })
+    .catch(() => { /* 取消：不动 */ })
+}
 
 const statusText = computed(() => {
   // 加载错误优先占位状态栏（与 viewport 内错误提示一致）
@@ -553,10 +612,127 @@ defineExpose({ createWorkbenchAdapter })
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+}
+.bp-blank-card {
+  width: min(560px, 88%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  box-sizing: border-box;
 }
 .bp-blank-title {
   color: var(--cc-text-muted, #94a3b8);
   font-size: 13px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.bp-history-hint {
+  color: var(--cc-text-muted, #94a3b8);
+  font-size: 12px;
+  text-align: center;
+}
+.bp-history {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bp-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+.bp-history-heading {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cc-text-dim, #64748b);
+}
+.bp-history-clear {
+  border: none;
+  background: transparent;
+  color: var(--cc-text-muted, #94a3b8);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.bp-history-clear:hover {
+  color: var(--cc-danger, #ef4444);
+  background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06));
+}
+.bp-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bp-history-list::-webkit-scrollbar { width: 5px; }
+.bp-history-list::-webkit-scrollbar-thumb {
+  background: var(--cc-border-strong, #94a3b8);
+  border-radius: 999px;
+}
+.bp-history-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.bp-history-item:hover {
+  background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06));
+}
+.bp-history-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.bp-history-item-title {
+  font-size: 12.5px;
+  color: var(--cc-text, #334155);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bp-history-item-sub {
+  font-size: 11px;
+  color: var(--cc-text-muted, #94a3b8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bp-history-remove {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cc-text-muted, #94a3b8);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.bp-history-item:hover .bp-history-remove {
+  display: inline-flex;
+}
+.bp-history-remove:hover {
+  background: var(--cc-bg-hover, rgba(0, 0, 0, 0.08));
+  color: var(--cc-text, #334155);
 }
 .bp-error-hint {
   position: absolute;

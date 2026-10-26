@@ -312,6 +312,30 @@ test('open-preview 带 URL（D3）：模块已在 primary（全屏合并态）�
   assert.equal(calls.open.length, 1, 'openSingleton 仍执行（reveal + 激活前置）')
 })
 
+test('open-preview 带 URL（D3）：模块全屏（secondary 最大化）→ 退出最大化恢复分屏再交付 URL', async () => {
+  const calls = { push: [], open: [], move: [], maximize: [], previewActivate: [] }
+  const store = {
+    _max: SECONDARY_GROUP_ID,
+    getSnapshot() { return { layout: this._layout, maximizedGroupId: this._max } },
+    open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
+    move(itemId, targetGroupId) { calls.move.push({ itemId, targetGroupId }) },
+    setMaximizedGroup(id) { calls.maximize.push(id); this._max = id },
+  }
+  store._layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'beside' })
+  const registry = forwardingRegistry(itemId => (
+    itemId === WEB_PREVIEW_ITEM_ID
+      ? { activate: async context => { calls.previewActivate.push(context) } }
+      : null
+  ))
+  const adapter = createWorkbenchNavigationAdapter({ router: { async push() {} }, store, registry })
+  setWorkbenchNotifier(() => {})
+  const result = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside', url: 'https://example.com/d3-fullscreen' }))
+  assert.equal(result.accepted, true)
+  assert.deepEqual(calls.maximize, [null], 'D3：全屏打开 URL 必须退出最大化')
+  assert.deepEqual(calls.move, [], '模块已在 secondary，无需 move')
+  assert.deepEqual(calls.previewActivate, [{ url: 'https://example.com/d3-fullscreen' }])
+})
+
 test('open-preview 首次打开（B4/P8）：adapter 未绑定 → 激活排队，绑定后排空交付', async () => {
   // 真实 registry：首次打开 web:preview 时组件尚未挂载（adapter 未绑定），
   // URL 不得静默丢失——activateWhenBound 排队，bindAdapter 后排空

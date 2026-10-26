@@ -64,11 +64,12 @@ const CODE_TEXT_EXTS = new Set([
   'gql',
   'csv',
   'rst',
-  'svg',
   'lock',
 ])
 const HTML_EXTS = new Set(['html', 'htm'])
 const PDF_EXTS = new Set(['pdf'])
+// SVG 独立 viewer：图形预览（img data URI）+ 源码编辑（CM xml 高亮）
+const SVG_EXTS = new Set(['svg'])
 
 export function inferDocumentExtension(filePath = '') {
   const value = String(filePath || '').trim()
@@ -85,6 +86,7 @@ export function resolveDocumentViewerType({ filePath = '' } = {}) {
   if (MARKDOWN_EXTS.has(ext)) return 'markdown'
   if (CODE_TEXT_EXTS.has(ext)) return 'code'
   if (HTML_EXTS.has(ext)) return 'html'
+  if (SVG_EXTS.has(ext)) return 'svg'
   if (PDF_EXTS.has(ext)) return 'pdf'
   return 'unsupported'
 }
@@ -98,6 +100,7 @@ export function getDocumentAcceptExtensions() {
     ...MARKDOWN_EXTS,
     ...CODE_TEXT_EXTS,
     ...HTML_EXTS,
+    ...SVG_EXTS,
     ...PDF_EXTS,
   ]
 }

@@ -89,11 +89,12 @@ describe('验收反馈 #5："+" 立即建可见"新标签页"伪 tab', () => {
     assert.equal(tab.viewEpoch, null, '空白 tab 无原生 view（viewEpoch 缺失）')
     assert.equal(tab.url, '')
     assert.equal(controller.activeTabId.value, tab.tabId)
-    // strip 投影：blank 标记跟随
+    // strip 投影：blank 标记跟随（2026-10-14 会话恢复功能为投影新增 restored 字段）
     assert.deepEqual(controller.tabs.value[0], {
       tabId: tab.tabId,
       viewEpoch: 0,
       blank: true,
+      restored: false,
       url: '',
       title: '',
       loading: false,

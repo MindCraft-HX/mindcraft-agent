@@ -15,6 +15,7 @@
  */
 
 const providerDao = require('../dao/providers');
+const { normalizeCodexContextWindow } = require('../../codex/configManager');
 const { PROJECTION_STATUS } = require('../schema');
 const {
   normalizeClaudeProviderStorageShape,
@@ -57,6 +58,7 @@ function daoToLegacyProvider(row) {
       ...base,
       model: row.config?.model || '',
       reasoningEffort: row.config?.reasoningEffort || '',
+      contextWindow: normalizeCodexContextWindow(row.config?.contextWindow),
       apiFormat: row.config?.apiFormat || 'responses',
       authJson: row.config?.authJson || { OPENAI_API_KEY: row.config?.key || '' },
       tomlText: row.config?.tomlText || '',
@@ -93,6 +95,7 @@ function legacyToDaoProvider(legacyProvider, agentType) {
         url: legacyProvider.url || '',
         model: legacyProvider.model || '',
         reasoningEffort: legacyProvider.reasoningEffort || '',
+        contextWindow: normalizeCodexContextWindow(legacyProvider.contextWindow),
         apiFormat: legacyProvider.apiFormat || 'responses',
         authJson: legacyProvider.authJson || {},
         tomlText: legacyProvider.tomlText || '',

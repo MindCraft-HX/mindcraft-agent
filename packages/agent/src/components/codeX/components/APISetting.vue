@@ -185,6 +185,7 @@ import {
   buildManagedProviderToml,
   extractProviderDraftFromToml,
   mergeManagedProviderToml,
+  normalizeCodexContextWindow,
   normalizeCodexReasoningEffort,
 } from '../utils/providerToml.mjs'
 
@@ -386,13 +387,17 @@ async function loadProviders() {
       const model = await window.electronAPI?.codexGetModel?.() || ''
       const reasoningEffort = await window.electronAPI?.codexGetReasoningEffort?.() || ''
       const apiFormat = await window.electronAPI?.codexGetApiFormat?.() || 'responses'
+      const localToml = await window.electronAPI?.codexReadConfigToml?.() || ''
+      const localDraft = extractProviderDraftFromToml(localToml)
+      const contextWindow = localDraft.contextWindow
       settingsForm.value.providers = [{
         id: crypto.randomUUID(),
         name: 'default',
         key, url, model, reasoningEffort: normalizeCodexReasoningEffort(reasoningEffort),
+        contextWindow,
         apiFormat,
         authJson: key ? { OPENAI_API_KEY: key } : {},
-        tomlText: buildManagedProviderToml({ name: 'default', model, url, reasoningEffort, apiFormat, apiKey: key }),
+        tomlText: localToml || buildManagedProviderToml({ name: 'default', model, url, reasoningEffort, contextWindow, apiFormat, apiKey: key }),
       }]
       settingsForm.value.activeIdx = 0
       settingsForm.value.selectedIdx = 0
@@ -424,6 +429,7 @@ function normalizeProviderRecord(provider = {}) {
     url: provider.url || draft.url || '',
     model: provider.model || draft.model || '',
     reasoningEffort: normalizeCodexReasoningEffort(provider.reasoningEffort || draft.reasoningEffort),
+    contextWindow: normalizeCodexContextWindow(provider.contextWindow ?? draft.contextWindow),
     apiFormat: provider.apiFormat || draft.apiFormat || 'responses',
     alternativeModels: Array.isArray(provider.alternativeModels) ? provider.alternativeModels.map(s => (s || '').trim()) : [],
     authJson: provider.authJson || (key ? { OPENAI_API_KEY: key } : {}),
@@ -456,6 +462,7 @@ async function repairCodexCliConfig() {
       model: p.model,
       url: p.url,
       reasoningEffort: p.reasoningEffort,
+      contextWindow: p.contextWindow,
       apiFormat: p.apiFormat || 'responses',
       apiKey: p.key,
     })
@@ -488,6 +495,7 @@ async function applyProvider(idx) {
       model: p.model,
       url: p.url,
       reasoningEffort: normalizeCodexReasoningEffort(p.reasoningEffort),
+      contextWindow: p.contextWindow,
       apiFormat: p.apiFormat || 'responses',
       apiKey: p.key,
     })
@@ -572,7 +580,7 @@ async function editProviderByIdx(i) {
 }
 
 function addProvider() {
-  const p = { name: '', key: '', url: '', model: '', reasoningEffort: '', apiFormat: 'responses', authJson: {}, tomlText: '' }
+  const p = { name: '', key: '', url: '', model: '', reasoningEffort: '', contextWindow: 0, apiFormat: 'responses', authJson: {}, tomlText: '' }
   settingsForm.value.providers.push(p)
   settingsForm.value.selectedIdx = settingsForm.value.providers.length - 1
   editingNewProvider.value = true
@@ -591,13 +599,14 @@ async function copyProvider(i) {
 
 /** 简易 TOML key=value 提取（仅解析 CodeX config.toml 所需字段） */
 function extractTomlFields(tomlText) {
-  const result = { auth_token: '', base_url: '', model: '', reasoning_effort: '', api_format: '' }
+  const result = { auth_token: '', base_url: '', model: '', reasoning_effort: '', context_window: 0, api_format: '' }
   if (!tomlText) return result
   const draft = extractProviderDraftFromToml(tomlText)
   result.auth_token = draft.apiKey || ''
   result.base_url = draft.url || ''
   result.model = draft.model || ''
   result.reasoning_effort = draft.reasoningEffort || ''
+  result.context_window = draft.contextWindow || 0
   result.api_format = draft.apiFormat || ''
   let inSection = false
   for (const rawLine of tomlText.split('\n')) {
@@ -660,6 +669,7 @@ async function importFromFile(i) {
     p.url = fields.base_url
     p.model = fields.model
     p.reasoningEffort = normalizeCodexReasoningEffort(fields.reasoning_effort)
+    p.contextWindow = normalizeCodexContextWindow(fields.context_window)
     p.apiFormat = fields.api_format || 'responses'
     p.authJson = fields.auth_token ? { OPENAI_API_KEY: fields.auth_token } : {}
     p.tomlText = tomlText

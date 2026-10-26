@@ -307,6 +307,9 @@ const CORE_CHANNELS = Object.freeze({
   // Window / document
   OPEN_DOCUMENT_CANDIDATE: 'open-document-candidate',
   RESOLVE_DOCUMENT_CANDIDATE: 'resolve-document-candidate',
+  // 路径右键菜单动作（复制路径/复制文件/打开所在文件夹）：解析 + 安全门
+  // 与 OPEN_DOCUMENT_CANDIDATE 共用 resolveCandidatePath 语义。
+  DOCUMENT_CANDIDATE_ACTION: 'document-candidate-action',
   DOCUMENT_DESCRIBE: 'document-describe',
   DOCUMENT_READ: 'document-read',
   DOCUMENT_WRITE: 'document-write',

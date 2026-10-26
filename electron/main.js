@@ -59,6 +59,7 @@ const { setupAutoUpdater } = require("./mainModules/autoUpdate");
 const { loadRegistry, scanAndValidate, scanDevPlugins, registerIPCHandlers: registerPluginHandlers, getInstalledPlugins } = require("./mainModules/pluginManager");
 
 const { registerAgentIPCs, resetCodexRuntime, resetClaudeRuntime } = require("../packages/agent/electron");
+const { installExitForensics, installPowerForensics } = require("./mainModules/exitForensics");
 const { openClaudeWin } = require("./claudeWindow/index.js");
 const { openCodexWin } = require("./codexWindow/index.js");
 const { findAssociatedMarkdownPath } = require('./fileAssociation');
@@ -98,6 +99,9 @@ let nextWorkbenchWindowInstance = 0
 // （previewViewManager 的 will-navigate/will-redirect），全局处理器会拦截
 // 其页内导航并重复外链。createView 创建预览视图时登记，处理器回调时查表。
 const previewWebContents = new Set()
+
+// 主进程退出/异常取证（beta.10）：越早挂越能覆盖启动阶段异常
+installExitForensics()
 
 let initUrl = path.join(__dirname, "../dist/index.html")
 // 开发模式：优先使用 Vite dev server（HMR 支持）
@@ -578,6 +582,9 @@ app.whenReady().then(async () => {
   })
 
   if (!process.env.MINDCRAFT_E2E_NO_TRAY) tray = createTray(win, __dirname)
+  // 电源事件取证（powerMonitor 须 ready 后使用）：待机/恢复/AC 切换与
+  // 应用死亡窗口的对齐依据（10-18 死亡#2 被 13:53-13:56 两次待机包住）
+  installPowerForensics();
   createStore()
   setupIpcHandlers(NODE_ENV, NODE_PLATFORM);
   setupHostIpcHandlers();

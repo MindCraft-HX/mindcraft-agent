@@ -24,6 +24,7 @@ test('html is an editable viewer type', () => {
   assert.ok(EDITABLE_VIEWER_TYPES.has('html'))
   assert.ok(EDITABLE_VIEWER_TYPES.has('markdown'))
   assert.ok(EDITABLE_VIEWER_TYPES.has('code'))
+  assert.ok(EDITABLE_VIEWER_TYPES.has('svg'))
 })
 
 test('html tab with filePath is editable; size cap still applies', () => {
@@ -36,7 +37,37 @@ test('default edit mode: html opens in source, markdown/code open in preview', (
   assert.equal(defaultEditMode('html'), EDIT_MODE.EDIT_ONLY)
   assert.equal(defaultEditMode('markdown'), EDIT_MODE.PREVIEW_ONLY)
   assert.equal(defaultEditMode('code'), EDIT_MODE.PREVIEW_ONLY)
+  assert.equal(defaultEditMode('svg'), EDIT_MODE.PREVIEW_ONLY)
   assert.equal(defaultEditMode(undefined), EDIT_MODE.PREVIEW_ONLY)
+})
+
+// ── SVG 预览契约（任务 #25）：img data URI 渲染（脚本免疫）+ CM 源码模式 ──
+test('SvgViewer renders via img data URI (script-immune) and keeps source editing', () => {
+  const viewer = fs.readFileSync(path.join(root, 'src/components/mdViewer/viewers/SvgViewer.vue'), 'utf8')
+  // img 上下文渲染：SVG 内嵌脚本不执行、外部引用不加载——绝不允许 iframe/内联 DOM 注入
+  assert.ok(viewer.includes('data:image/svg+xml'), 'preview must render via img data URI')
+  assert.ok(viewer.includes('encodeURIComponent'), 'svg text must be percent-encoded into the data URI')
+  assert.equal(viewer.includes('<iframe'), false, 'svg preview must not use iframe (script execution surface)')
+  assert.ok(viewer.includes('CodeMirrorEditor'), 'source mode must use the shared CodeMirror editor')
+  assert.ok(viewer.includes("update:editorText"), 'editor input must flow to the mdViewer edit state')
+  assert.equal(viewer.includes('EDIT_MODE.SPLIT'), false, 'svg has no split mode')
+  // 空/坏内容兜底提示
+  assert.ok(viewer.includes('doc.svgEmpty') && viewer.includes('doc.svgBroken'), 'empty/broken fallbacks')
+})
+
+test('mdViewer wires svg into the controller path and the mode segment', () => {
+  const shell = fs.readFileSync(path.join(root, 'src/components/mdViewer/index.vue'), 'utf8')
+  assert.ok(shell.includes("viewerType === 'svg'"), 'svg must go through the document controller (watch/save)')
+  const home = fs.readFileSync(path.join(root, 'src/documents/DocumentHome.vue'), 'utf8')
+  const svgBranch = home.match(/if \(viewerType === 'svg'\) \{([\s\S]*?)\n  \}/)?.[1] || ''
+  assert.ok(svgBranch.includes("label: 'doc.preview'"), 'svg mode segment must include preview first')
+  assert.ok(svgBranch.includes("label: 'doc.source'"), 'svg mode segment must include source')
+  assert.equal(svgBranch.includes('EDIT_MODE.SPLIT'), false, 'svg mode segment must not include split')
+  // e2e 实证踩坑：currentViewerProps 的 editMode 投影白名单漏掉 svg 时，
+  // 源码按钮点亮、body 也切 is-editor，但 viewer 永远收到 preview-only
+  const host = fs.readFileSync(path.join(root, 'src/documents/DocumentItemView.vue'), 'utf8')
+  const modeProjection = host.match(/const mode = editable && \(([^)]*)\)/)?.[1] || ''
+  assert.ok(modeProjection.includes("tab.viewerType === 'svg'"), 'editMode projection must include svg (else source mode never activates)')
 })
 
 test('HtmlViewer provides isolated interactive preview and CodeMirror source modes only', () => {

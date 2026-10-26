@@ -131,6 +131,35 @@
       </div>
     </div>
 
+    <div class="ss-section">
+      <div class="ss-section-title">{{ L('浏览器', 'Browser') }}</div>
+      <div class="ss-section-body">
+        <div class="ss-item ss-item-update">
+          <span class="ss-item-label">{{ L('记录浏览历史', 'Keep browsing history') }}</span>
+          <label class="ss-switch">
+            <input
+              type="checkbox"
+              :checked="historyEnabled"
+              @change="handleHistoryToggle"
+            />
+            <span class="ss-switch-slider"></span>
+          </label>
+          <span class="ss-status" :class="historyEnabled ? 'ss-status--ok' : 'ss-status--dim'">
+            {{ historyEnabled ? L('已开启', 'Enabled') : L('已关闭', 'Disabled') }}
+          </span>
+        </div>
+        <div class="ss-item ss-item-update">
+          <span class="ss-item-label">{{ L('清空已记录的浏览历史（不可恢复）', 'Clear recorded browsing history (irreversible)') }}</span>
+          <button
+            class="ss-action-btn"
+            type="button"
+            :disabled="historyBusy"
+            @click="handleClearHistory"
+          >{{ L('清空历史', 'Clear history') }}</button>
+        </div>
+      </div>
+    </div>
+
   </div>
 </template>
 
@@ -156,6 +185,9 @@ const initialized = ref(false)
 const diagnosticsEnabled = ref(false)
 const autoStartEnabled = ref(false)
 const pendingManualCheckId = ref(0)
+// 浏览器模块：记录浏览历史开关（settings KV previewHistoryEnabled，缺省=开启）
+const historyEnabled = ref(true)
+const historyBusy = ref(false)
 
 let cleanupListener = null
 
@@ -218,6 +250,45 @@ async function handleAutoStartToggle(event) {
   }
 }
 
+/**
+ * 浏览器模块历史开关（settings KV 'previewHistoryEnabled'，缺省=开启）。
+ * 写后派发 window CustomEvent：设置弹窗遮盖下浏览器模块无可见性变化，
+ * 已挂载的控制器必须靠事件即时重读（开关关闭=停止记录，开启=恢复记录）。
+ */
+async function handleHistoryToggle(event) {
+  const enabled = Boolean(event?.target?.checked)
+  historyEnabled.value = enabled
+  try {
+    await window.electronAPI?.setSetting?.('previewHistoryEnabled', enabled)
+    notifyPreviewHistoryChanged()
+  } catch (_) {
+    historyEnabled.value = !enabled
+  }
+}
+
+/** 清空已持久化的浏览历史（settings KV 'previewHistory' → 空列表）。 */
+async function handleClearHistory() {
+  historyBusy.value = true
+  try {
+    await window.electronAPI?.setSetting?.('previewHistory', { version: 1, entries: [] })
+    notifyPreviewHistoryChanged()
+  } catch (_) {
+    // 静默：保留现状
+  } finally {
+    historyBusy.value = false
+  }
+}
+
+function notifyPreviewHistoryChanged() {
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('mindcraft-preview-history-changed'))
+    }
+  } catch (_) {
+    // 静默
+  }
+}
+
 async function openSettings() {
   if (initialized.value) return
   initialized.value = true
@@ -237,6 +308,12 @@ async function openSettings() {
   try {
     const v = await window.electronAPI?.getLoginItemSettings?.()
     autoStartEnabled.value = Boolean(v)
+  } catch (_) {}
+
+  try {
+    // 缺省 = 开启（previewHistoryEnabled 仅在用户显式关闭时为 false）
+    const saved = await window.electronAPI?.getSetting?.('previewHistoryEnabled')
+    historyEnabled.value = saved !== false
   } catch (_) {}
 
   try {

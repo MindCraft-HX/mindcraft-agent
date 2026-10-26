@@ -5,7 +5,29 @@ import {
   buildManagedProviderToml,
   extractProviderDraftFromToml,
   mergeManagedProviderToml,
+  normalizeCodexContextWindow,
 } from '../packages/agent/src/components/codeX/utils/providerToml.mjs'
+
+test('context window is persisted as a root Codex override and blank means automatic', () => {
+  const toml = buildManagedProviderToml({
+    name: 'kimi',
+    model: 'kimi-k3.1-pro',
+    url: 'https://api.moonshot.cn/v1',
+    contextWindow: 1048576,
+  })
+
+  assert.match(toml, /^model_context_window = 1048576$/m)
+  assert.equal(extractProviderDraftFromToml(toml).contextWindow, 1048576)
+  assert.equal(normalizeCodexContextWindow(''), 0)
+  assert.equal(normalizeCodexContextWindow('1048576'), 1048576)
+  assert.equal(normalizeCodexContextWindow('1.5'), 0)
+  assert.equal(normalizeCodexContextWindow('-1'), 0)
+
+  const automatic = buildManagedProviderToml({ name: 'kimi', contextWindow: 0 })
+  assert.doesNotMatch(automatic, /model_context_window/)
+  const merged = mergeManagedProviderToml(toml, automatic)
+  assert.doesNotMatch(merged, /model_context_window/)
+})
 
 test('buildManagedProviderToml keeps provider string values quoted and closed', () => {
   const toml = buildManagedProviderToml({

@@ -55,6 +55,7 @@ experimental_bearer_token = "sk-test"
     baseURL: 'https://api.example.com/v1',
     model: 'gpt-5.4',
     reasoningEffort: 'xhigh',
+    contextWindow: 0,
     apiFormat: 'responses',
   })
 })
@@ -74,6 +75,7 @@ experimental_bearer_token = "sk-dot"
     baseURL: 'https://dot.example.com/v1',
     model: 'gpt-5.4',
     reasoningEffort: '',
+    contextWindow: 0,
     apiFormat: 'responses',
   })
 })
@@ -96,6 +98,7 @@ experimental_bearer_token = "sk-toml"
     baseURL: 'https://user.example.com/v1',
     model: 'user-model',
     reasoningEffort: 'high',
+    contextWindow: 0,
     apiFormat: 'responses',
   })
 })
@@ -119,6 +122,7 @@ api_format = "chat"
     baseURL: 'https://api.mindcraft.com.cn/v1',
     model: 'deepseek-v4-pro',
     reasoningEffort: '',
+    contextWindow: 0,
     apiFormat: 'chat',
   })
 })
@@ -140,6 +144,7 @@ api_format = "chat"
     baseURL: 'https://stale.example.com/v1',
     model: 'gpt-5.5',
     reasoningEffort: 'high',
+    contextWindow: 0,
     apiFormat: 'chat',
   }, {
     apiKey: 'MC-real-token',
@@ -152,6 +157,7 @@ api_format = "chat"
     baseURL: 'https://api.mindcraft.com.cn/v1',
     model: 'gpt-5.5',
     reasoningEffort: 'high',
+    contextWindow: 0,
     apiFormat: 'responses',
   })
 })
@@ -176,6 +182,7 @@ test('request runtime uses the active SQLite provider instead of stale legacy pr
         url: 'https://api.kimi.com/coding/v1',
         model: 'kimi-k3',
         reasoningEffort: 'high',
+        contextWindow: 1048576,
         apiFormat: 'chat',
       },
     },
@@ -186,8 +193,20 @@ test('request runtime uses the active SQLite provider instead of stale legacy pr
     baseURL: 'https://api.kimi.com/coding/v1',
     model: 'kimi-k3',
     reasoningEffort: 'high',
+    contextWindow: 1048576,
     apiFormat: 'chat',
   })
+})
+
+test('runtime config resolves provider context window and preserves automatic mode', () => {
+  const toml = parseSimpleTomlContent(`
+model = "kimi-k3.1-pro"
+model_context_window = 1048576
+`)
+  assert.equal(buildRuntimeConfigFromToml(toml, {}).contextWindow, 1048576)
+  assert.equal(buildRuntimeConfigFromToml(toml, {}, { contextWindow: 200000 }).contextWindow, 200000)
+  assert.equal(buildRuntimeConfigFromToml({}, {}, { contextWindow: '1048576' }).contextWindow, 1048576)
+  assert.equal(buildRuntimeConfigFromToml({}, {}, { contextWindow: '1.5' }).contextWindow, 0)
 })
 
 test('top-level agent_message stream events are normalized for renderer consumption', () => {

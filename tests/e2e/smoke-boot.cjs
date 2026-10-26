@@ -649,42 +649,58 @@ describe('Electron E2E Boot Smoke (T196)', () => {
   // primary（全屏合并态，agent 同栏）→ 再点回 secondary。断言按钮文案翻转
   //（splitTarget 随真实 layout 移动重算）+ strip 分组归属变化。
 
-  captureIt('Phase 8c: browser in-page toggle moves the module primary↔secondary (验收 Q1)', async function (t) {
+  captureIt('Phase 8c: browser in-page toggle switches paged split ↔ module fullscreen (验收 Q1)', async function (t) {
     if (phase7Skip(t)) return;
     if (!previewServer) { t.skip('preview server not started'); return; }
     const winProxy = createWebContentsProxy(readyData.driverPort, 'win');
-    const beforeText = await driver.evalInPage(winProxy, "((document.querySelector('.bp-toggle')||{}).textContent||'').trim()");
-    if (!beforeText) { t.skip('browser toggle button not present'); return; }
-
-    // 第一次点击：分页 → 全屏（模块移入 primary，与 agent 同栏）
-    await driver.click(winProxy, '.bp-toggle');
-    await driver.waitFor(
-      () => driver.evalInPage(winProxy, "((document.querySelector('.bp-toggle')||{}).textContent||'').trim()")
-        .then(text => text.length > 0 && text !== beforeText),
-      { timeout: 10000, interval: 200, message: 'toggle label flips after moving module to primary' },
-    );
-
-    // strip 分组归属：浏览器 tab（title=web:preview）现应位于 primary strip
-    const primaryHasBrowser = await driver.evalInPage(winProxy, `(() => {
-      const strips = document.querySelectorAll('.wb-tabs');
-      if (!strips.length) return false;
-      return Array.from(strips[0].querySelectorAll('.wb-tab')).some(el => el.getAttribute('title') === 'web:preview');
+    const readToggleText = () => driver.evalInPage(winProxy,
+      "((document.querySelector('.bp-toggle')||{}).textContent||'').trim()");
+    // 现行语义（2026-08-10 定稿）：全屏 = 所在 group（secondary）临时最大化，
+    // 布局不动——模块 tab 始终留在 secondary strip，不存在"移入 primary"。
+    const primaryVisible = () => driver.evalInPage(winProxy, `(() => {
+      const groups = document.querySelectorAll('.wb-shell > .wb-group');
+      return groups.length > 0 && getComputedStyle(groups[0]).display !== 'none';
     })()`);
-    assert.strictEqual(primaryHasBrowser, true, 'browser module tab should be in the primary strip after fullscreen toggle');
-
-    // 第二次点击：全屏 → 分页（模块移回 secondary，独立右栏）
-    await driver.click(winProxy, '.bp-toggle');
-    await driver.waitFor(
-      () => driver.evalInPage(winProxy, "((document.querySelector('.bp-toggle')||{}).textContent||'').trim()")
-        .then(text => text === beforeText),
-      { timeout: 10000, interval: 200, message: 'toggle label returns after moving module back to secondary' },
-    );
-    const secondaryHasBrowser = await driver.evalInPage(winProxy, `(() => {
+    const browserInSecondary = () => driver.evalInPage(winProxy, `(() => {
       const strips = document.querySelectorAll('.wb-tabs');
       if (strips.length < 2) return false;
       return Array.from(strips[1].querySelectorAll('.wb-tab')).some(el => el.getAttribute('title') === 'web:preview');
     })()`);
-    assert.strictEqual(secondaryHasBrowser, true, 'browser module tab should be back in the secondary strip after paged toggle');
+    const toggleText = await readToggleText();
+    if (!toggleText) { t.skip('browser toggle button not present'); return; }
+
+    // 稳定到"分页"起始态（前序用例可能把模块留在全屏）
+    if (!(await browserInSecondary())) {
+      await driver.click(winProxy, '.bp-toggle');
+      await driver.waitFor(browserInSecondary, { timeout: 10000, interval: 200, message: 'browser module starts in the secondary strip' });
+    }
+    if (!(await primaryVisible())) {
+      await driver.click(winProxy, '.bp-toggle');
+      await driver.waitFor(primaryVisible, { timeout: 10000, interval: 200, message: 'leave fullscreen before the toggle test' });
+    }
+    const beforeText = await readToggleText();
+
+    // 第一次点击：分页 → 全屏（secondary 最大化，primary 隐藏，布局不动）
+    await driver.click(winProxy, '.bp-toggle');
+    await driver.waitFor(
+      () => readToggleText().then(text => text.length > 0 && text !== beforeText),
+      { timeout: 10000, interval: 200, message: 'toggle label flips after entering module fullscreen' },
+    );
+    await driver.waitFor(
+      () => primaryVisible().then(visible => visible === false),
+      { timeout: 10000, interval: 200, message: 'primary group yields while the module is fullscreen' },
+    );
+    assert.strictEqual(await browserInSecondary(), true,
+      'fullscreen must not move the module between strips (layout unchanged)');
+
+    // 第二次点击：全屏 → 分页（退出最大化，primary 恢复，模块仍在 secondary）
+    await driver.click(winProxy, '.bp-toggle');
+    await driver.waitFor(primaryVisible, { timeout: 10000, interval: 200, message: 'primary group returns after leaving module fullscreen' });
+    await driver.waitFor(
+      () => readToggleText().then(text => text === beforeText),
+      { timeout: 10000, interval: 200, message: 'toggle label returns after leaving fullscreen' },
+    );
+    assert.strictEqual(await browserInSecondary(), true, 'module returns to the same secondary strip');
   });
 
   // ── Phase 8d: 终端链接 → 浏览器模块强制分屏（D3 联动开发）──
@@ -700,27 +716,28 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     const termProxy = createWebContentsProxy(readyData.driverPort, 'terminal');
     const pageUrl = `http://127.0.0.1:${previewPort}/terminal-open-d3`;
 
-    // 辅助：查询 web:preview 当前所在 strip（primary=0 / secondary=1）
-    const moduleInStrip = (index) => driver.evalInPage(winProxy, `(() => {
-      const strips = document.querySelectorAll('.wb-tabs');
-      if (strips.length <= ${index}) return false;
-      return Array.from(strips[${index}].querySelectorAll('.wb-tab')).some(el => el.getAttribute('title') === 'web:preview');
+    // 现行语义：全屏 = secondary 临时最大化（primary 隐藏），模块始终在 secondary。
+    const primaryVisible = () => driver.evalInPage(winProxy, `(() => {
+      const groups = document.querySelectorAll('.wb-shell > .wb-group');
+      return groups.length > 0 && getComputedStyle(groups[0]).display !== 'none';
     })()`);
 
-    // 1) 确保浏览器模块处于全屏合并态（primary）
-    const inPrimary = await moduleInStrip(0);
-    if (!inPrimary) {
+    // 1) 确保浏览器模块处于全屏（secondary 最大化）
+    if (await primaryVisible()) {
       const toggle = await driver.evalInPage(winProxy, "((document.querySelector('.bp-toggle')||{}).textContent||'').trim()");
       if (!toggle) { t.skip('browser toggle button not present'); return; }
       await driver.click(winProxy, '.bp-toggle');
-      await driver.waitFor(() => moduleInStrip(0), { timeout: 10000, interval: 200, message: 'browser module enters fullscreen (primary) before D3 link test' });
+      await driver.waitFor(
+        () => primaryVisible().then(visible => visible === false),
+        { timeout: 10000, interval: 200, message: 'browser module enters fullscreen (secondary maximized) before D3 link test' },
+      );
     }
 
     // 2) 触发终端链接（与 Phase 8 同一桥路径 = D1 起任意点击的链路）
     await driver.evalInPage(termProxy,
       `(() => { window.terminalBridge.openInApp({ url: ${JSON.stringify(pageUrl)} }); return true; })()`);
 
-    // 3) 新 URL tab active + 模块回到分页（secondary）
+    // 3) 新 URL tab active + 带 URL 的联动打开必须退出全屏、恢复分页分屏
     await driver.waitFor(
       () => driver.evalInPage(winProxy, `Boolean(document.querySelector('.bp-tab[title="${pageUrl}"]'))`),
       { timeout: 15000, interval: 300, message: 'D3: terminal link tab appears' },
@@ -728,7 +745,7 @@ describe('Electron E2E Boot Smoke (T196)', () => {
     const activeUrl = await driver.evalInPage(winProxy,
       "(document.querySelector('.bp-tab.active') || {getAttribute:()=>''}).getAttribute('title') || ''");
     assert.strictEqual(activeUrl, pageUrl, 'D3: terminal link tab should be active');
-    await driver.waitFor(() => moduleInStrip(1), { timeout: 10000, interval: 200, message: 'D3: browser module returns to secondary strip' });
+    await driver.waitFor(primaryVisible, { timeout: 10000, interval: 200, message: 'D3: URL open exits module fullscreen and restores the paged split' });
   });
 
   // ── Phase 9: 每项目独立终端（E 线真机链路）──
@@ -758,6 +775,108 @@ describe('Electron E2E Boot Smoke (T196)', () => {
       '两个项目各 1 个终端，总数应为 2');
     assert.strictEqual(d.projectionHasWorkspaceKey, true,
       'VIEW_STATE 投影每终端应带 workspaceKey');
+  });
+
+  // ── Phase 10: 路径右键菜单（复制文件路径 / 复制文件 / 打开所在文件夹）──
+  // 真实链路：seedCwd 建真实文件 → 页面注入 data-path-candidate 锚点 →
+  // dispatch contextmenu → .mc-path-menu 浮层 → 点菜单项 → IPC 到 main 侧
+  // runDocumentCandidateAction → 系统剪贴板。
+  // copy-path 用 electronAPI.clipboard().readText() 断言；
+  // copy-file 由测试进程 spawn powershell Get-Clipboard -Format FileDropList
+  // 断言（Electron clipboard 写不了 CF_HDROP，win32 走 Set-Clipboard）。
+  // reveal-in-folder 会弹真实 Explorer 窗口，e2e 里不点（人工验收覆盖）。
+
+  captureIt('Phase 10: 右键路径锚点弹出三项菜单，复制路径写入剪贴板', async function (t) {
+    if (phase7Skip(t)) return;
+    const { execFileSync } = require('child_process');
+    fs.mkdirSync(seedCwd, { recursive: true });
+    const targetFile = path.join(seedCwd, 'e2e-path-menu-target.txt');
+    fs.writeFileSync(targetFile, 'e2e path menu target', 'utf8');
+    const winProxy = createWebContentsProxy(readyData.driverPort, 'win');
+
+    // 注入带 cwd 上下文的路径锚点（相对路径 → 验证 resolveCandidatePath 解析）
+    await driver.evalInPage(winProxy, `(() => {
+      document.querySelector('#e2e-path-menu-fixture')?.remove();
+      const wrap = document.createElement('div');
+      wrap.id = 'e2e-path-menu-fixture';
+      wrap.setAttribute('data-path-context-cwd', ${JSON.stringify(seedCwd)});
+      wrap.setAttribute('data-path-context-source', 'agent-message');
+      wrap.style.cssText = 'position:fixed;left:40px;top:40px;z-index:1;';
+      const a = document.createElement('a');
+      a.className = 'md-link md-file-link';
+      a.href = '#';
+      a.setAttribute('data-path-candidate', 'e2e-path-menu-target.txt');
+      a.textContent = 'e2e-path-menu-target.txt';
+      wrap.appendChild(a);
+      document.body.appendChild(wrap);
+      return true;
+    })()`);
+
+    // dispatch contextmenu（合成事件：捕获阶段监听，bubbles 即可命中）
+    await driver.evalInPage(winProxy, `(() => {
+      const a = document.querySelector('#e2e-path-menu-fixture a[data-path-candidate]');
+      a.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
+      return true;
+    })()`);
+
+    // 菜单出现且三项顺序正确
+    await driver.waitFor(
+      () => driver.evalInPage(winProxy,
+        "Boolean(document.querySelector('.mc-path-menu.is-visible'))"),
+      { timeout: 10000, interval: 200, message: 'path context menu visible' },
+    );
+    const labels = await driver.evalInPage(winProxy,
+      "Array.from(document.querySelectorAll('.mc-path-menu .mc-link-menu-item')).map(el => el.textContent)");
+    assert.deepStrictEqual(labels, ['复制文件路径', '复制文件', '打开文件所在文件夹'],
+      'menu should have the three actions in order');
+
+    // 清空剪贴板后点「复制文件路径」→ 剪贴板 = 解析后的绝对路径
+    await driver.evalInPage(winProxy, `(() => { window.electronAPI.clipboard().clear(); return true; })()`);
+    await driver.click(winProxy, '.mc-path-menu .mc-link-menu-item[data-path-action="copy-path"]');
+    await driver.waitFor(
+      () => driver.evalInPage(winProxy, 'window.electronAPI.clipboard().readText()')
+        .then(text => text === targetFile),
+      { timeout: 10000, interval: 300, message: 'clipboard holds the resolved absolute path' },
+    );
+    const clipText = await driver.evalInPage(winProxy, 'window.electronAPI.clipboard().readText()');
+    assert.strictEqual(clipText, targetFile, 'copy-path writes the resolved absolute path');
+
+    // 菜单点击后应已关闭
+    const menuGone = await driver.evalInPage(winProxy,
+      "Boolean(document.querySelector('.mc-path-menu.is-visible'))");
+    assert.strictEqual(menuGone, false, 'menu closes after running an action');
+
+    // 「复制文件」→ win32 用 Get-Clipboard -Format FileDropList 验证
+    if (process.platform === 'win32') {
+      await driver.evalInPage(winProxy, `(() => {
+        const a = document.querySelector('#e2e-path-menu-fixture a[data-path-candidate]');
+        a.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
+        return true;
+      })()`);
+      await driver.waitFor(
+        () => driver.evalInPage(winProxy,
+          "Boolean(document.querySelector('.mc-path-menu.is-visible'))"),
+        { timeout: 10000, interval: 200, message: 'path context menu visible again' },
+      );
+      await driver.click(winProxy, '.mc-path-menu .mc-link-menu-item[data-path-action="copy-file"]');
+      await driver.waitFor(
+        () => new Promise((resolve) => {
+          try {
+            const out = execFileSync('powershell.exe',
+              ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard -Format FileDropList'],
+              { encoding: 'utf8', timeout: 10000 });
+            resolve(out.includes('e2e-path-menu-target.txt'));
+          } catch (_) { resolve(false); }
+        }),
+        { timeout: 15000, interval: 500, message: 'clipboard FileDropList contains the copied file' },
+      );
+    }
+
+    // 清理 fixture
+    await driver.evalInPage(winProxy, `(() => {
+      document.querySelector('#e2e-path-menu-fixture')?.remove();
+      return true;
+    })()`);
   });
 
   // ── Phase 3b: Restart and verify no duplicates ──

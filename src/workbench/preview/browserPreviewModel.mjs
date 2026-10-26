@@ -5,7 +5,9 @@
  * - 主 renderer 只有控制面（open/navigate/back/forward/reload/stop/
  *   devtools/visibility/bounds/focus/state），绝不接触预览 view 的
  *   DOM/字节/console——页面状态全部经 PREVIEW_VIEW_STATE 单播投影。
- * - 不记录 URL/标题/浏览历史/地址栏输入（红线③）。
+ * - 红线③（2026-10-14 修订）：本地持久化仅限页签会话（openPreviewTabs，
+ *   上限 8）与用户开启「记录浏览历史」（默认开、可关可清）时的最近历史
+ *   （previewHistory，上限 200）；地址栏输入永不持久化；URL/标题绝不落日志。
  * - 可见性因子只在本模块计算（computePreviewVisibilityFactors），任何
  *   调用方不得自行拼因子（A3-2：空因子不得可见）。
  *
@@ -60,16 +62,65 @@ export function interpretControlResult(result) {
  * 空白伪 tab 判定（验收反馈 #5）："+" 新开的 tab 是 renderer 本地占位
  * （viewEpoch 缺失，无 main 原生 view），输入 URL 回车后才升级为真实 tab。
  * 原始记录（无 viewEpoch）与投影记录（viewEpoch 归一为 0）都命中。
+ * 会话恢复的 restored 占位 tab（有 url、无原生 view）不是空白 tab——
+ * 地址栏显示其 URL、可关闭、激活即加载。
  */
 export function isBlankPreviewTab(state = {}) {
-  return !state || !state.viewEpoch
+  return !state || (!state.viewEpoch && !state.restored)
+}
+
+/** 会话恢复占位 tab 判定：有持久化 URL、尚无原生 view（懒加载未触发）。 */
+export function isRestoredPreviewTab(state = {}) {
+  return Boolean(state?.restored) && !state.viewEpoch
+}
+
+/** 会话恢复占位 tab 工厂（与 createBlankTab 同字段族；tabId 永不发往 main）。 */
+export function createRestoredTab({ tabId, url, title } = {}) {
+  return {
+    tabId: String(tabId || ''),
+    viewEpoch: null,
+    url: String(url || ''),
+    title: String(title || ''),
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    error: null,
+    blank: false,
+    restored: true,
+  }
+}
+
+/**
+ * 占位 tab 原位替换为真实 tab：重建 record 保持 key 插入序（= strip 序），
+ * 占位符位置顶替为 newTab；若 newTab.tabId 已存在于 record 其他位置
+ * （openUrl 命中 main 的 revealed 去重），仅移除占位符不重复插入。
+ */
+export function replaceTabInRecord(tabsRecord = {}, placeholderId = '', newTab = null) {
+  const entries = Object.entries(tabsRecord)
+  // revealed 去重：newTab 已在 record 其他位置 → 只移除占位符，不重复插入
+  const duplicateId = Boolean(newTab?.tabId) && newTab.tabId !== placeholderId
+    && Object.prototype.hasOwnProperty.call(tabsRecord, newTab.tabId)
+  const out = {}
+  let replaced = false
+  for (const [key, value] of entries) {
+    if (key === placeholderId) {
+      if (newTab && newTab.tabId && !duplicateId) out[newTab.tabId] = newTab
+      replaced = true
+      continue
+    }
+    out[key] = value
+  }
+  // 占位符不存在（防御）：按普通追加处理
+  if (!replaced && newTab?.tabId && !duplicateId) out[newTab.tabId] = newTab
+  return out
 }
 
 /**
  * tabs 记录（{ [tabId]: main 下发的 state }）→ 顺序化投影列表。
  * 顺序 = 插入序（打开序）；main 的 tabId 是 main 签发的引用，本模块只投影。
- * blank 标记 = 无原生 view 的 renderer 本地占位 tab（strip 立即可见，
- * 可见性/边界/焦点/关闭均须跳过，见 useBrowserPreviewController）。
+ * blank 标记 = 无原生 view 的 renderer 本地"新标签页"占位 tab（strip 立即
+ * 可见，可见性/边界/焦点/关闭均须跳过，见 useBrowserPreviewController）。
+ * restored 标记 = 会话恢复占位 tab（有 url、懒加载，激活即真实加载）。
  */
 export function projectPreviewTabs(tabsRecord = {}) {
   return Object.values(tabsRecord)
@@ -77,7 +128,8 @@ export function projectPreviewTabs(tabsRecord = {}) {
     .map(entry => ({
       tabId: String(entry?.tabId || ''),
       viewEpoch: Number(entry?.viewEpoch) || 0,
-      blank: !entry?.viewEpoch,
+      blank: !entry?.viewEpoch && !entry?.restored,
+      restored: Boolean(entry?.restored) && !entry?.viewEpoch,
       url: String(entry?.url || ''),
       title: String(entry?.title || ''),
       loading: Boolean(entry?.loading),
@@ -121,6 +173,45 @@ export function tabFaviconSeed(input = '') {
     hash = ((hash << 5) - hash + value.charCodeAt(i)) | 0
   }
   return `hsl(${Math.abs(hash) % 360}, 45%, 55%)`
+}
+
+/**
+ * 浏览历史 → 空白页列表投影（红线③修订：仅展示持久化的最近历史）。
+ * URL 解析失败的条目丢弃；title 空时回退 host；path 截断去 query。
+ * 纯函数不依赖 i18n/DOM。
+ */
+export function projectHistoryForList(entries = [], { limit = 12 } = {}) {
+  const cap = Number.isInteger(limit) && limit > 0 ? limit : 12
+  const out = []
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (out.length >= cap) break
+    const url = String(entry?.url || '')
+    let host = ''
+    let path = ''
+    try {
+      const parsed = new URL(url)
+      host = parsed.host || ''
+      path = (parsed.pathname === '/' ? '' : parsed.pathname) + (parsed.search || '')
+    } catch {
+      continue
+    }
+    if (!host) continue
+    const title = String(entry?.title || '').trim() || host
+    out.push({ url, title, host, path, visitedAt: Number(entry?.visitedAt) || 0 })
+  }
+  return out
+}
+
+/**
+ * visitedAt → 相对时间 i18n key + 参数（仿 previewErrorKey，纯函数不引 i18n）：
+ * 刚刚（<90s）/ N 分钟前（<60m）/ N 小时前（<24h）/ N 天前。
+ */
+export function formatHistoryRelativeTime(visitedAt, now = Date.now()) {
+  const delta = Math.max(0, Math.floor((now - (Number(visitedAt) || 0)) / 1000))
+  if (delta < 90) return { key: 'preview.history.timeJustNow', params: {} }
+  if (delta < 3600) return { key: 'preview.history.minutesAgo', params: { n: Math.floor(delta / 60) } }
+  if (delta < 86400) return { key: 'preview.history.hoursAgo', params: { n: Math.floor(delta / 3600) } }
+  return { key: 'preview.history.daysAgo', params: { n: Math.floor(delta / 86400) } }
 }
 
 /** 控制面 requestId：时间戳 + 实例序号（同一 renderer 内单调，双击去重友好）。 */

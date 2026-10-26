@@ -131,9 +131,11 @@ test('click：默认 element.click()（DOM）；缺失抛错；坐标模式经 s
   const result = await click(wcReal, '.btn', { coordinates: true })
   assert.equal(result.method, 'input')
   assert.deepEqual(result, { method: 'input', x: 110, y: 65 })
+  // Electron sendInputEvent 的事件类型名必须是 mouseDown/mouseUp（CDP 的
+  // mousePressed/mouseReleased 会被真 Electron 拒绝："Invalid event object"）
   assert.deepEqual(wcReal.state.sentInputs, [
-    { type: 'mousePressed', x: 110, y: 65, button: 'left', clickCount: 1 },
-    { type: 'mouseReleased', x: 110, y: 65, button: 'left', clickCount: 1 },
+    { type: 'mouseDown', x: 110, y: 65, button: 'left', clickCount: 1 },
+    { type: 'mouseUp', x: 110, y: 65, button: 'left', clickCount: 1 },
   ])
 })
 

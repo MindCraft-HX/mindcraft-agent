@@ -24,12 +24,17 @@ assert.equal(resolveDocumentViewerType({ filePath: 'index.html' }), 'html')
 assert.equal(resolveDocumentViewerType({ filePath: 'manual.pdf' }), 'pdf')
 assert.equal(resolveDocumentViewerType({ filePath: 'slides.pptx' }), 'unsupported')
 
+// SVG 独立 viewer：图形预览（img data URI）+ 源码编辑（不再落入纯文本 code 分支）
+assert.equal(resolveDocumentViewerType({ filePath: 'logo.svg' }), 'svg')
+assert.equal(resolveDocumentViewerType({ filePath: 'D:/work/assets/icon.SVG' }), 'svg')
+
 assert.equal(isPreviewableDocument({ filePath: 'note.md' }), true)
 assert.equal(isPreviewableDocument({ filePath: 'component.ts' }), true)
 assert.equal(isPreviewableDocument({ filePath: 'script.py' }), true)
 assert.equal(isPreviewableDocument({ filePath: 'main.java' }), true)
 assert.equal(isPreviewableDocument({ filePath: 'page.html' }), true)
 assert.equal(isPreviewableDocument({ filePath: 'file.pdf' }), true)
+assert.equal(isPreviewableDocument({ filePath: 'diagram.svg' }), true)
 assert.equal(isPreviewableDocument({ filePath: 'sheet.xlsx' }), false)
 
 console.log('document viewer registry test passed')

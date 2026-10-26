@@ -28,7 +28,7 @@ MindCraft 需要在工作区内直接查看**交互式 Web 应用**（agent 产�
 | P4 | 起始页 | 空白页，V1 不做内置起始页 |
 | P5 | URL 鉴权 | 仅放行 http/https；**file:// 不放行**（本地 HTML 预览走文档模块既有能力） |
 | P6 | 工具栏按钮集 | 后退/前进/刷新/主页/地址栏/新标签 + 复制链接/在系统浏览器打开/开发者工具 |
-| P7 | V1 不做 | 历史记录、书签、多窗口、下载管理 |
+| P7 | V1 不做 | 书签、多窗口、下载管理（V1.1 已加入：页签会话恢复 + 可开关的最近浏览历史，2026-10-14） |
 | P8 | 与 agent 集成 | 消息内 URL 链接提供“在浏览器中打开”入口 → 送入浏览器模块 |
 | P9 | 侧栏“插件”入口 | **隐藏**（当前用不到） |
 
@@ -218,7 +218,11 @@ consoleCollect(webContents)         — 收集 console 条目（open-design runt
 
 1. 预览 view 只加载 http/https；`file://` 与其他 scheme 一律拒绝。
 2. 主 renderer 不接触预览 view 的 DOM/字节/console；只经控制面拿 URL/标题/加载态。
-3. **不记录** URL、标题、浏览历史、地址栏输入到日志/设置/store。
+3. **不记录** URL、标题、浏览历史、地址栏输入到**日志**（任何情况下 URL/标题绝不落日志）。
+   **（2026-10-14 修订）** 本地持久化按产品决策放开两项、仅限 settings KV（`app-settings.json` misc 段）：
+   - 页签会话 `openPreviewTabs`（≤8 条 `{url,title}` + activeIndex，恢复时 URL 重新过 `isAllowedPreviewUrl`，tabId 永不持久化，懒加载恢复）；
+   - 「记录浏览历史」开关开启（默认开、设置页可关可清，`previewHistoryEnabled`）时的最近历史 `previewHistory`（≤200 条，最新在前）。
+   地址栏输入**仍然永不持久化**；开关关闭即停止记录（已存数据保留至用户清空）。契约见 `src/workbench/preview/browserPreviewPersistence.mjs`。
 4. 外部链接一律经注入的 `shell.openExternal`，不在 APP 内开子浏览器窗口。
 5. 预览 view 全沙箱，无 preload 特权（仅标题/URL 上报 channel）。
 
@@ -253,7 +257,7 @@ consoleCollect(webContents)         — 收集 console 条目（open-design runt
 
 - Playwright 第二层（定位器/报告/并行）——线 B 稳定后按需评估。
 - open-design 的 template+data 数据绑定、connector、刷新链路、OAuth。
-- 历史记录、书签、多窗口、下载管理、起始页、内置开发者工具面板。
+- 书签、多窗口、下载管理、起始页、内置开发者工具面板。（历史记录 + 页签会话恢复已于 V1.1 加入，2026-10-14；见 §8 红线③修订）
 - 浏览器模块进入 dock（保持模块级，V1 不混入输入 dock）。
 
 ---

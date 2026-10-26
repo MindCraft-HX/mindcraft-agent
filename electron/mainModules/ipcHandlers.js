@@ -1,10 +1,11 @@
-const { app, ipcMain, dialog, shell } = require("electron");
+const { app, ipcMain, dialog, shell, clipboard } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const compressing = require("compressing");
 const { exec } = require("child_process");
 const { openMdInMain } = require('../mdRouting')
-const { openDocumentCandidate, resolveCandidatePath } = require('./documentLocator')
+const { openDocumentCandidate, resolveCandidatePath, runDocumentCandidateAction } = require('./documentLocator')
+const { copyFilesToClipboard } = require('./fileClipboard')
 const { CORE_CHANNELS } = require('../../packages/agent/shared/ipcChannels');
 
 
@@ -174,6 +175,17 @@ function setupIpcHandlers(env, platform) {
         openMdInMain(docPayload)
       },
       openWithDefault: async (filePath) => shell.openPath(filePath),
+    })
+  })
+
+  // 路径右键菜单动作（复制路径/复制文件/打开所在文件夹）：
+  // 解析与安全门在 runDocumentCandidateAction，这里只接真实系统能力。
+  ipcMain.handle(CORE_CHANNELS.DOCUMENT_CANDIDATE_ACTION, async (_event, payload = {}) => {
+    return runDocumentCandidateAction({
+      ...payload,
+      writeClipboardText: async (text) => clipboard.writeText(String(text || '')),
+      showItemInFolder: (filePath) => shell.showItemInFolder(filePath),
+      copyFilesToClipboard: (filePaths) => copyFilesToClipboard(filePaths),
     })
   })
 }

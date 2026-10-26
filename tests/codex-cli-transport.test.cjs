@@ -63,8 +63,12 @@ test('resume and thread id cannot be consumed as variadic image paths', () => {
 
 test('nested config overrides are serialized without npm package coupling', () => {
   assert.deepEqual(serializeConfigOverrides({
+    model_context_window: 1048576,
     model_providers: { mindcraft: { wire_api: 'responses' } },
-  }), ['model_providers.mindcraft.wire_api="responses"'])
+  }), [
+    'model_context_window=1048576',
+    'model_providers.mindcraft.wire_api="responses"',
+  ])
 })
 
 test('optional CLI arguments degrade safely for an older compatible executable', () => {

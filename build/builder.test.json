@@ -1,5 +1,5 @@
 {
-  "appId": "com.mindcraft.agent",
+  "appId": "com.mindcraft.agent.test",
   "productName": "MindCraft-Agent-Test",
   "copyright": "Copyright © 2025 GENITOP",
   "extraMetadata": {
@@ -47,6 +47,20 @@
     "icon": "dist/logo-white.png",
     "target": [
       "nsis"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "md",
+        "name": "Markdown 文件",
+        "description": "Markdown Document",
+        "role": "Editor"
+      },
+      {
+        "ext": "markdown",
+        "name": "Markdown 文件",
+        "description": "Markdown Document",
+        "role": "Editor"
+      }
     ]
   },
   "publish": [

@@ -14,9 +14,19 @@ const {
 } = require('./diagnosticsFileUtils')
 const { init: facadeInit, _reset: facadeReset, _flush: facadeFlush } = require('./settingsFacade')
 
+const tempDirsToCleanup = []
 function makeTempDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-diag-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-diag-'))
+  tempDirsToCleanup.push(dir)
+  return dir
 }
+// node:test 每个测试文件独立进程：exit 钩子里同步清空临时目录
+// （此前无任何清理，%TEMP% 曾堆积上百个 mindcraft-diag-* 测试目录）
+process.on('exit', () => {
+  for (const dir of tempDirsToCleanup) {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch (_) {}
+  }
+})
 
 test('trimTextToMaxBytes truncates oversized text', () => {
   const result = trimTextToMaxBytes('x'.repeat(100), 32, { marker: '[cut]' })

@@ -169,9 +169,14 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
             // 合并态（primary，整窗接管），先移回分页（secondary）再交付 URL，
             // 编辑器+预览左右联动（验收 Q3："不可能在浏览器页面吧"）。移不动
             //（primary 空槽守卫）时原样 reveal，URL 仍确定性交付。
-            const layoutNow = store.getSnapshot().layout
+            const snapshotNow = store.getSnapshot()
+            const layoutNow = snapshotNow.layout
             const previewGroup = layoutNow?.groups?.find(candidate => candidate.itemIds.includes(WEB_PREVIEW_ITEM_ID))
-            if (previewGroup && previewGroup.id === PRIMARY_GROUP_ID) {
+            if (previewGroup && snapshotNow.maximizedGroupId === previewGroup.id && typeof store.setMaximizedGroup === 'function') {
+              // 全屏（2026-08-10 定稿）= 所在 group 临时最大化，布局不动。带 URL
+              // 的联动打开必须退出最大化恢复分屏（D3），否则整窗仍是浏览器。
+              store.setMaximizedGroup(null)
+            } else if (previewGroup && previewGroup.id === PRIMARY_GROUP_ID) {
               store.move(WEB_PREVIEW_ITEM_ID, SECONDARY_GROUP_ID)
             }
             // activateWhenBound（B4/P8）：首次打开模块未绑定（onMounted 才

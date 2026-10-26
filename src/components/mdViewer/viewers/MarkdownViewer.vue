@@ -1,5 +1,5 @@
 <template>
-  <div class="viewer-markdown" :class="{ 'markdown-body': editMode === 'preview-only' }">
+  <div ref="rootRef" class="viewer-markdown" :class="{ 'markdown-body': editMode === 'preview-only' }">
     <!-- 仅预览模式：现有只读行为 -->
     <template v-if="editMode === 'preview-only'">
       <div v-html="html"></div>
@@ -19,8 +19,9 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { renderHtml } from '@/utils/MarkdownIt.js'
+import { findLineAnchor } from '../markdownLineAnchor.mjs'
 
 const MarkdownEditor = defineAsyncComponent(() => import('../editors/MarkdownEditor.vue'))
 
@@ -34,7 +35,23 @@ const props = defineProps({
 
 defineEmits(['update:editorText', 'update:dirty'])
 
+const rootRef = ref(null)
+
 const html = computed(() => renderHtml(props.text || ''))
+
+// 行号定位（docs/readme.md:120 → 滚动到源 120 行所在块并闪烁提示）。
+// 仅预览态支持：编辑/分屏由 MarkdownEditor 接管，v1 不做行定位。
+function revealLine(lineNumber) {
+  if (props.editMode !== 'preview-only') return false
+  const anchor = findLineAnchor(rootRef.value, lineNumber)
+  if (!anchor) return false
+  anchor.scrollIntoView({ block: 'center' })
+  anchor.classList.add('md-line-flash')
+  setTimeout(() => anchor.classList.remove('md-line-flash'), 2000)
+  return true
+}
+
+defineExpose({ revealLine })
 </script>
 
 <style scoped>
@@ -282,5 +299,16 @@ const html = computed(() => renderHtml(props.text || ''))
   height: auto;
   margin: 1rem auto;
   border-radius: 12px;
+}
+
+/* 行号定位闪烁提示：背景从 accent 28% 渐隐到透明（2s 与 revealLine 定时一致） */
+.viewer-markdown:deep([data-source-line].md-line-flash) {
+  animation: md-line-flash-fade 2s ease-out forwards;
+  border-radius: 8px;
+}
+
+@keyframes md-line-flash-fade {
+  0% { background: color-mix(in srgb, var(--doc-accent) 28%, transparent); }
+  100% { background: transparent; }
 }
 </style>

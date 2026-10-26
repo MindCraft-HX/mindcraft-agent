@@ -28,6 +28,8 @@ const { buildFullInstructionPrompt } = require('./sessionInstructionAttachments'
 const { findLegacyUserData } = require('./findLegacyUserData')
 const { t: lt } = require('./localeHelper')
 const { getMindCraftUserDataDir } = require('./userDataPath')
+const { logRunLifecycleEvent, recordClaudeStderrChunk } = require('./agentRunLifecycleLog')
+const { observeClaudeProcesses } = require('./claudeProcObserver')
 const { getDb, persistDb } = require('./db/index')
 const { getClaudePref, setClaudePref, getDiagnosticsClaudeFreeze, setDiagnosticsClaudeFreeze } = require('./settingsFacade')
 const { previewLocalCliConfig, annotateConflicts, commitImport } = require('./db/import/index')
@@ -60,6 +62,7 @@ const {
   readJsonlPageLinesFromTail,
 } = require('./claude/historyReader')
 const { perfStartIpc, perfCount, setPerfEnabled } = require('./shared/mainPerfProbe')
+const { deferSdkEndInput } = require('./claude/endInputControl')
 
 // ---- Shared Skills Marketplace (Batch 4) ----
 const {
@@ -99,7 +102,7 @@ const USER_DECLINED_ASK_QUESTION = Symbol('user-declined-ask-question')
 const { normalizeClaudeRunMode, resolveClaudePermissionMode } = require('./claude/runMode')
 const { normalizeClaudePlanReviewAction } = require('./claude/planReview')
 const { inspectClaudeResumeRecovery } = require('./claude/resumeRecovery')
-const { canStreamInputToClaudeRun, deleteClaudeRunIfOwned, ownsClaudeRun } = require('./claude/runOwnership')
+const { deleteClaudeRunIfOwned, ownsClaudeRun, resolveClaudeRunRouting } = require('./claude/runOwnership')
 
 function getClaudeFreezeDiagEnabled() {
   return getDiagnosticsClaudeFreeze()
@@ -898,6 +901,10 @@ async function readInstalledPlugins() {
 }
 
 function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
+  // 取证锚点：handlers 就绪即落一条（应用启动时间 + pid，断流日志与
+  // 应用生命周期对齐用；也让日志文件在启动时即创建，而非首条消息时）
+  logRunLifecycleEvent('claude:handlers-ready', { pid: process.pid })
+
   // 应用启动时立即预热 SDK，避免第一次对话时冷启动延迟
   loadClaudeAgentSdk().catch(() => {})
 
@@ -1287,6 +1294,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         parkedQueries.close(chatKey, '会话已删除')
         const active = agentSessions.get(chatKey)
         if (active && !active.abortRequested) {
+          logRunLifecycleEvent('claude:run-abort', { chatKey, runId: active.runId, source: 'delete-session' })
           active.abortRequested = true
           interactiveRequests.cancelRun(chatKey, active.runId)
           try { active.abortController?.abort?.() } catch (_) {}
@@ -2879,33 +2887,39 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     }
 
     // 主 turn 尚未返回 result 时可继续输入；result 后仍存活的 Query 只负责后台收尾。
+    // 路由决策见 resolveClaudeRunRouting（runOwnership.js，纯函数含回归测试）：
+    // SDK 已见过任意 result（含被过滤的零轮后台清理 result）的查询禁止 streamInput，
+    // 否则 SDK 会在写入后立即关闭 stdin，权限问答通道随之断裂（弹窗永久失效）。
     const existing = agentSessions.get(chatKey)
     if (existing) {
-      if (existing.abortRequested) return false
-      if (!existing.query) return false
-      // 当前会话正在运行时若切换了模型，关闭旧会话并按新模型重新创建。
-      const runtimeChanged = (
-        (existing.model || '') !== (model || '') ||
-        (existing.baseURL || '') !== (baseURL || '') ||
-        (existing.apiKey || '') !== (apiKey || '')
-      )
-      const mainTurnFinished = existing.resultReceived === true
-      const controlStreamBroken = existing.controlStreamBroken === true
-      if (runtimeChanged || mainTurnFinished || controlStreamBroken) {
+      const routing = resolveClaudeRunRouting(existing, { model, baseURL, apiKey })
+      if (routing.action === 'reject') return false
+      if (routing.action === 'replace') {
+        // 取证：旧运行被替换中止（区分"应用主动替换"与"进程自行死亡"）
+        logRunLifecycleEvent('claude:run-replaced', {
+          chatKey, oldRunId: existing.runId,
+          controlStreamBroken: routing.controlStreamBroken || false,
+          sdkSawAnyResult: routing.sdkSawAnyResult || false,
+          runtimeChanged: routing.runtimeChanged || false,
+          mainTurnFinished: routing.mainTurnFinished || false,
+        })
         try { existing.abortController?.abort?.() } catch (_) {}
         try { existing.query?.close?.() } catch (_) {}
         // 只清除 SDK Query 对象，保留 cliSessionIds 以便 resume 对话历史。
         releaseClaudeRun(chatKey, existing.runId)
-        if (controlStreamBroken && !runtimeChanged) {
+        if (routing.controlStreamBroken && !routing.runtimeChanged) {
           console.log(`[Claude] 权限控制流已断裂，chatKey=${chatKey.slice(-8)}，废弃旧查询并以新进程 resume。`)
         }
-        if (runtimeChanged) {
+        if (routing.sdkSawAnyResult && !routing.runtimeChanged && !routing.mainTurnFinished && !routing.controlStreamBroken) {
+          console.log(`[Claude] 查询已见过后台清理 result（sawAnySdkResult），chatKey=${chatKey.slice(-8)}，禁用 streamInput 改走新查询以保住权限通道。`)
+        }
+        if (routing.runtimeChanged) {
           console.log(`[Claude] 检测到运行时配置变更，chatKey=${chatKey.slice(-8)}，已中止旧查询。` +
             `模型: ${existing.model || '(none)'} → ${model || '(none)'}，` +
             `cliSessionId: ${cliSessionIds.get(chatKey) || '(none)'}`)
         }
         // 不 return，继续执行后续逻辑以创建新查询并 resume
-      } else if (canStreamInputToClaudeRun(existing)) {
+      } else {
         existing.event = event
         const userMsg = {
           type: 'user',
@@ -2917,14 +2931,17 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         }
         ;(async () => {
           try {
+            // 取证：本条消息走"活跃查询续写"（streamInput）而非新建进程
+            logRunLifecycleEvent('claude:stream-input', {
+              chatKey, runId: existing.runId,
+              promptChars: String(prompt || '').length,
+            })
             await existing.query.streamInput((async function* () { yield userMsg })())
           } catch (err) {
             await finalizeReusedQueryFailure(existing, err)
           }
         })()
         return
-      } else {
-        return false
       }
     }
 
@@ -2949,9 +2966,15 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       let gotAnyMessage = false
       let resultReceived = false
       let doneSent = false
+      // 延迟 SDK transport.endInput()（见 claude/endInputControl.js）：
+      // resume 时 CLI 可能先发"零轮后台清理 result"，SDK 会把它当成首个
+      // result 并立刻关闭 stdin，导致 --permission-prompt-tool stdio 的权限
+      // 问答通道断裂（工具秒失败 "Stream closed"，弹窗永远不出现）。
+      let endInputDeferral = null
       const liveSampleCounts = { sdkLiveCount: 0, jsonlPollCount: 0, tokenCountCount: 0, sdkResultCount: 0, sawLiveTurnTokens: false, sawFinalTurnTokens: false }
       let _agentRunDoneFilePath = '' // PR 2：在 result/fallback 捕获 filePath，finally 使用
       let exitCode = 0
+      const runStartedAt = Date.now()
       const resolvedCwd = path.resolve(cwd || process.cwd())
       const extraDirs = additionalDirsFromUserText(resolvedCwd, prompt || '')
       const getOwnedSession = () => ownsClaudeRun(agentSessions, chatKey, runId)
@@ -2970,10 +2993,18 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         runMode: mode,
         abortRequested: false,
         resultReceived: false,
+        sawAnySdkResult: false,
       }
       // 新 turn 开始：上一个已完成 turn 的驻留进程不再需要（resume 由新进程接手）。
       parkedQueries.close(chatKey, '新查询开始')
       agentSessions.set(chatKey, sessionRun)
+      // 取证：新运行创建（后续 run-end 缺席 = 进程创建即失败）
+      logRunLifecycleEvent('claude:run-start', {
+        chatKey, runId,
+        resume: resumedSessionId || '',
+        model: model || '',
+        cwd: resolvedCwd,
+      })
       const bootWatch = setTimeout(() => {
         if (!gotAnyMessage && ownsClaudeRun(agentSessions, chatKey, runId)) {
           if (slowNoticeSent.has(chatKey)) return
@@ -3041,6 +3072,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               ...(rid && resumeRecovery?.resumeSessionAt ? { resumeSessionAt: resumeRecovery.resumeSessionAt } : {}),
               settingSources: ['user'],
               pathToClaudeCodeExecutable: systemClaudePath,
+              // 取证：捕获 CLI 子进程 stderr（heap OOM / 未捕获异常会打到 stderr，
+              // 默认随进程消失）。致命特征即时落盘，完整尾巴由 finally flush。
+              stderr: (data) => recordClaudeStderrChunk(sessionRun, data, { chatKey, runId }),
               thinking: internalConf.get('claudeThinkingEnabled', true)
                 ? { type: 'adaptive' }
                 : { type: 'disabled' },
@@ -3237,6 +3271,20 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             return
           }
           sessionRun.query = q
+          // 挂起 SDK 主动关闭 stdin 的请求：只有本 turn 的主 result（或收尾兜底）
+          // 才真正放行。onDefer 在"提前结果"与"主结果后 SDK 才请求关闭"两种时序
+          // 下都生效：若主 result 已到，直接放行；否则记为提前拦截，等待主 result。
+          endInputDeferral = deferSdkEndInput(q, {
+            onDefer: () => {
+              if (sessionRun.resultReceived) {
+                endInputDeferral?.flush?.()
+                return
+              }
+              sessionRun.endInputDeferredEarly = true
+              logRunLifecycleEvent('claude:end-input-deferred-early', { chatKey, runId })
+            },
+          })
+          sessionRun.endInputDeferral = endInputDeferral
           if (sessionRun.runMode !== mode) {
             await q.setPermissionMode(resolveClaudePermissionMode(sessionRun.runMode))
           }
@@ -3398,7 +3446,13 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             }
             // Claude Code 2.1.214 may emit a zero-turn result while reconciling
             // a stopped background task before it processes the current input.
-            if (isClaudeBackgroundCleanupResult(msg)) continue
+            // 该 result 不下发渲染，但 SDK 内部 firstResultReceived 已置真：
+            // 记 sawAnySdkResult，之后禁止对本查询 streamInput()（否则 SDK 会在
+            // 写入输入后立即 endInput() 关闭 stdin，权限问答通道断裂，弹窗失效）。
+            if (isClaudeBackgroundCleanupResult(msg)) {
+              sessionRun.sawAnySdkResult = true
+              continue
+            }
             const compactBoundaryMetrics = extractClaudeCompactBoundaryMetricsFromSdkMessage(msg, model || '')
             if (compactBoundaryMetrics) {
               emitClaudeMetricsViaStore(sender, {
@@ -3450,6 +3504,12 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             if (msg.type === 'result') {
               resultReceived = true
               sessionRun.resultReceived = true
+              // 与 SDK 的 firstResultReceived 对齐：见过任何 result 后本查询不再
+              // 接受 streamInput（resultReceived 已强制 replace，此处显式同名语义）。
+              sessionRun.sawAnySdkResult = true
+              // 主 turn 已结束：此时才真正关闭 CLI stdin（零轮清理 result 走不到
+              // 这里，已在 isClaudeBackgroundCleanupResult 分支 continue）。
+              try { endInputDeferral?.flush?.() } catch (_) {}
               liveSampleCounts.sdkResultCount += 1
               const usage = msg.usage || {}
               const finalTurnMetrics = buildClaudeFinalTurnMetricsFromResultUsage(usage, model || msg.model || '')
@@ -3493,6 +3553,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 sessionRun.controlStreamBroken = true
                 const cancelledCount = interactiveRequests.cancelRun(chatKey, runId)
                 console.warn(`[Claude] 检测到权限控制流断裂（Stream closed），chatKey=${chatKey.slice(-8)}，已取消 ${cancelledCount} 个挂起交互请求；下一条消息将重建查询。`)
+                logRunLifecycleEvent('claude:control-broken', { chatKey, runId, cancelledRequests: cancelledCount })
               }
             }
             safeSend(sender,CLAUDE_CHANNELS.AGENT_MESSAGE, { sessionId, msg })
@@ -3535,6 +3596,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           if (sessionRun.abortRequested) return
           const sender = getOwnedSender()
           const errMsg = err?.message || String(err)
+          // 取证：消息循环以异常结束（SDK/CLI 抛错）。errMsg 截断防日志爆炸。
+          logRunLifecycleEvent('claude:run-error', { chatKey, runId, errMsg: errMsg.slice(0, 300) })
           if (err?.message?.includes('No conversation found') && resumedSessionId) {
             console.warn(`[Claude] resume 失败 (No conversation found)，chatKey=${chatKey.slice(-8)}，cliSessionId=${resumedSessionId}，已阻止无上下文分支`)
             safeSend(sender,CLAUDE_CHANNELS.AGENT_MESSAGE, {
@@ -3568,6 +3631,12 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           }
         } finally {
           clearTimeout(bootWatch)
+          // 兜底：主 result 未到达（abort/异常）时放行 stdin，避免 CLI 挂起。
+          try { endInputDeferral?.flush?.() } catch (_) {}
+          // 取证：run-end 汇总（reason/exitCode/悬挂工具调用/时长）——
+          // "无声断流"事后判断的唯一权威记录。
+          let endReason = resultReceived ? 'completed' : 'unknown'
+          let endDanglingToolUse = false
           // 消息循环已结束（子进程退出/被回收）：同步移除 parked 登记，避免重复 close
           parkedQueries.untrack(chatKey, runId)
           // 停止 metrics 轮询器
@@ -3604,6 +3673,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                   fallbackReason: exitCode === 0 ? 'interrupted' : 'failed',
                   sessionFileIntegrity,
                 })
+            endReason = doneReason
+            endDanglingToolUse = Boolean(sessionFileIntegrity?.hasDanglingToolUse)
             fallbackDonePayload = buildClaudeAgentDonePayload({
               sessionId,
               cliSessionId: finalCliSessionId,
@@ -3642,6 +3713,31 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             safeSend(event.sender, CORE_CHANNELS.AGENT_EVENT, runDoneEvent)
           }
           resolve(exitCode)
+          // 取证：本 run 的 stderr 尾巴（正常时基本为空；CLI 死亡时是死因原文）
+          if (sessionRun.stderrTail) {
+            logRunLifecycleEvent('claude:stderr-tail', {
+              chatKey, runId,
+              chars: sessionRun.stderrTail.length,
+              chunks: sessionRun.stderrChunks || 0,
+              tail: sessionRun.stderrTail.slice(-1500),
+            })
+          }
+          logRunLifecycleEvent('claude:run-end', {
+            chatKey, runId,
+            reason: endReason,
+            exitCode,
+            resultReceived,
+            sawAnySdkResult: sessionRun.sawAnySdkResult || false,
+            abortRequested: sessionRun.abortRequested || false,
+            controlStreamBroken: sessionRun.controlStreamBroken || false,
+            endInputDeferralInstalled: endInputDeferral?.installed === true,
+            endInputDeferredEarly: sessionRun.endInputDeferredEarly === true,
+            endInputFlushed: endInputDeferral?.flushed?.() === true,
+            danglingToolUse: endDanglingToolUse,
+            durationMs: Date.now() - runStartedAt,
+          })
+          // 取证：内存水位快照（异步、尽力而为，永不抛错）
+          void observeClaudeProcesses()
         }
       })()
     })
@@ -3651,6 +3747,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const chatKey = sessionId
     const s = agentSessions.get(chatKey)
     if (s && !s.abortRequested) {
+      logRunLifecycleEvent('claude:run-abort', { chatKey, runId: s.runId, source: 'user' })
       s.abortRequested = true
       interactiveRequests.cancelRun(chatKey, s.runId)
       try { s.abortController?.abort?.() } catch (_) {}

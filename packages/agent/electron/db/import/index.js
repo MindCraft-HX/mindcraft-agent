@@ -71,7 +71,7 @@ function selectCodexTomlProvider(cliConfig = {}) {
 
 function mergeCodexImportConfig(existingConfig = {}, incomingConfig = {}) {
   const merged = { ...existingConfig };
-  for (const key of ['key', 'url', 'model', 'reasoningEffort', 'apiFormat']) {
+  for (const key of ['key', 'url', 'model', 'reasoningEffort', 'apiFormat', 'contextWindow']) {
     const value = incomingConfig[key];
     if (value !== undefined && value !== null && String(value).trim() !== '') {
       merged[key] = value;
@@ -125,6 +125,7 @@ function previewLocalCliConfig({ agentType, cliConfig }) {
     const url = provider.base_url || cliConfig.base_url || '';
     const model = cliConfig.model || '';
     const reasoningEffort = cliConfig.model_reasoning_effort || cliConfig.reasoning_effort || '';
+    const contextWindow = cliConfig.model_context_window || 0;
     const apiFormat = provider.api_format || cliConfig.api_format || cliConfig.wire_api || '';
 
     if (!key && !url && !model) {
@@ -142,6 +143,7 @@ function previewLocalCliConfig({ agentType, cliConfig }) {
           url,
           model,
           reasoningEffort,
+          contextWindow,
           apiFormat,
           authJson: key ? { OPENAI_API_KEY: key } : {},
           alternativeModels: [],

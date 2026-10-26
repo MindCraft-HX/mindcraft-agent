@@ -20,29 +20,38 @@ test('serialize stamps the version and keeps only whitelisted bounded fields', (
   const out = serializeDocTabs({
     tabs: [tab('a'), { ...tab('b'), isLoading: true, text: 'x'.repeat(5000), binary: {} }],
     activeTabId: 'a',
-    scrollTops: { a: 120 },
+    scrollTops: { 'D:/repo/a.md': 120 },
   })
   assert.equal(out.version, DOC_TABS_PERSIST_VERSION)
   assert.deepEqual(out.tabs, [tab('a'), tab('b')])
   assert.equal(out.activeTabId, 'a')
-  assert.deepEqual(out.scrollTops, { a: 120 })
+  assert.deepEqual(out.scrollTops, { 'D:/repo/a.md': 120 })
 })
 
 test('serialize drops tabs without id or filePath (inline docs stay unpersisted)', () => {
   const out = serializeDocTabs({
     tabs: [tab('a'), { id: 'inline', name: 'chat.md' }, { filePath: 'D:/repo/no-id.md' }, null, 'junk'],
     activeTabId: 'inline',
-    scrollTops: { inline: 50, a: 10 },
+    scrollTops: { inline: 50, 'D:/repo/a.md': 10 },
   })
   assert.deepEqual(out.tabs.map(t => t.id), ['a'])
   // activeTabId / scrollTops 指向未持久化 tab 时归一丢弃
   assert.equal(out.activeTabId, '')
-  assert.deepEqual(out.scrollTops, { a: 10 })
+  assert.deepEqual(out.scrollTops, { 'D:/repo/a.md': 10 })
+})
+
+test('serialize keys scrollTops by filePath and drops legacy id-keyed entries', () => {
+  const out = serializeDocTabs({
+    tabs: [tab('a')],
+    // 旧版本按 tab.id 存键——升级后自然丢弃（tab 重建 id 全新，id 键本就匹配不上）
+    scrollTops: { a: 99, 'D:/repo/a.md': 42 },
+  })
+  assert.deepEqual(out.scrollTops, { 'D:/repo/a.md': 42 })
 })
 
 test('serialize bounds tab count and scroll entries', () => {
   const tabs = Array.from({ length: 60 }, (_, i) => tab(`t${i}`))
-  const scrollTops = Object.fromEntries(tabs.map(t => [t.id, 1]))
+  const scrollTops = Object.fromEntries(tabs.map(t => [t.filePath, 1]))
   const out = serializeDocTabs({ tabs, scrollTops })
   assert.equal(out.tabs.length, 50)
   assert.equal(Object.keys(out.scrollTops).length, 50)
@@ -52,14 +61,14 @@ test('migrate upgrades legacy v0 payloads (no version field)', () => {
   const legacy = {
     tabs: [tab('a'), { id: 'bad' }],
     activeTabId: 'a',
-    scrollTops: { a: 33, ghost: 1 },
+    scrollTops: { 'D:/repo/a.md': 33, ghost: 1 },
   }
   const migrated = migrateDocTabsPayload(legacy)
   assert.equal(migrated.version, DOC_TABS_PERSIST_VERSION)
   assert.deepEqual(migrated.tabs, [tab('a')])
   assert.equal(migrated.activeTabId, 'a')
   // ghost 不在持久化 tab 集合中，迁移时清掉
-  assert.deepEqual(migrated.scrollTops, { a: 33 })
+  assert.deepEqual(migrated.scrollTops, { 'D:/repo/a.md': 33 })
 })
 
 test('migrate refuses future versions and unusable structures', () => {

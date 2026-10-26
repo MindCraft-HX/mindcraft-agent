@@ -5,6 +5,7 @@ import {
   isStrongLocalPathCandidate,
   normalizeLocalPathHref,
   splitLocalPathText,
+  splitLocalPathLineSuffix,
   trimLocalPathCandidate,
 } from './markdown/localPathTokenizer.js'
 export { markdownItLocalPathPlugin } from './markdown/localPathPlugin.js'
@@ -36,10 +37,25 @@ function dispatchPathOpenToast(message, type = 'warning') {
 
 function getDocumentOpenErrorMessage(result) {
   if (!result) return '文档打开失败'
-  if (result.reason === 'multiple-matches') return '找到多个候选文件，请补全路径后再试'
-  if (result.reason === 'not-found') return '未找到对应文件，请确认路径是否正确'
+  if (result.reason === 'multiple-matches') return '找到多个候选路径，请补全后再试'
+  if (result.reason === 'not-found') {
+    // 带上查找范围：用户一眼能看出"点的是示例路径，但工作区里没这个目录"，
+    // 而不是误以为点击功能坏了（beta.5 实测反馈正是这个误会）。
+    const base = String(result.searchBase || '').trim()
+    return base
+      ? `未找到对应文件或文件夹（已在 ${base} 下查找），请确认路径是否正确`
+      : '未找到对应文件或文件夹（当前会话未关联工作区目录），请确认路径是否正确'
+  }
   if (result.reason === 'empty-candidate') return '未识别到可打开的路径'
-  if (result.reason === 'outside-workspace-absolute-path') return 'Absolute paths outside the workspace are blocked'
+  if (result.reason === 'blocked-network-path') return '出于安全考虑，未打开消息中的网络路径（UNC），请确认来源后手动访问'
+  if (result.reason === 'unsupported-platform') return '当前平台暂不支持复制文件'
+  if (result.reason === 'copy-file-failed') return '复制文件失败'
+  if (result.reason === 'blocked-executable-file') {
+    const name = String(result.filePath || '').split(/[\\/]/).pop() || ''
+    return name
+      ? `出于安全考虑，不会自动打开 ${name}（可执行文件），请确认来源后手动运行`
+      : '出于安全考虑，不会自动打开可执行文件，请确认来源后手动运行'
+  }
   if (result.openMode === 'system-default' && result.shellResult) return result.shellResult
   return '文档打开失败'
 }
@@ -47,9 +63,12 @@ function getDocumentOpenErrorMessage(result) {
 async function openPathCandidateFromElement(target, source = '') {
   const rawText = target?.getAttribute?.('data-path-candidate') || ''
   if (!rawText) return
+  // 行号引用（app.js:42）：随载荷下发，查看器打开后定位到该行
+  const line = Number(target?.getAttribute?.('data-line')) || 0
   const context = getPathContext(target)
   const result = await window.electronAPI?.openDocumentCandidate?.({
     rawText,
+    line,
     workspaceRoot: context.workspaceRoot,
     cwd: context.cwd,
     source: source || context.source || 'agent-message',
@@ -218,6 +237,120 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
   }, true)
 }
 
+// ── 路径链接右键菜单（复制文件路径 / 复制文件 / 打开所在文件夹）──
+// 复用 .mc-link-menu 样式（markdown.css 已主题化）。动作统一走 main 侧
+// documentCandidateAction：先按左键打开同一套 resolveCandidatePath 语义把
+// candidate 解析为绝对路径（UNC 网络路径在 agent-message 来源下被拦截），
+// 再执行具体动作；错误 toast 复用 getDocumentOpenErrorMessage。
+const PATH_CONTEXT_MENU_ITEMS = [
+  { action: 'copy-path', label: '复制文件路径', successToast: '已复制文件路径' },
+  { action: 'copy-file', label: '复制文件', successToast: '已复制文件，可在目标位置粘贴' },
+  { action: 'reveal-in-folder', label: '打开文件所在文件夹', successToast: '' },
+]
+
+/** contextmenu 事件是否落在路径锚点上（stub event 可在 node 测试）。 */
+function shouldHandlePathContextMenu(event) {
+  const target = event?.target?.closest?.('[data-path-candidate]')
+  return Boolean(target)
+}
+
+let pathContextMenuEl = null
+let pathContextMenuAnchor = null
+
+function ensurePathContextMenu() {
+  if (pathContextMenuEl) return pathContextMenuEl
+  const el = document.createElement('div')
+  el.className = 'mc-link-menu mc-path-menu'
+  el.setAttribute('role', 'menu')
+  for (const item of PATH_CONTEXT_MENU_ITEMS) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'mc-link-menu-item'
+    button.dataset.pathAction = item.action
+    button.textContent = item.label
+    button.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const anchor = pathContextMenuAnchor
+      hidePathContextMenu()
+      if (anchor) void runPathContextMenuAction(anchor, item)
+    })
+    el.appendChild(button)
+  }
+  document.body.appendChild(el)
+  pathContextMenuEl = el
+  return el
+}
+
+function showPathContextMenu(anchor, clientX, clientY) {
+  const el = ensurePathContextMenu()
+  pathContextMenuAnchor = anchor
+  el.style.display = 'block'
+  // offsetHeight/offsetWidth 在 display:block 之后可读（一次性 layout）
+  const menuHeight = el.offsetHeight || 90
+  const menuWidth = el.offsetWidth || 140
+  const top = Math.max(6, Math.min(clientY, window.innerHeight - menuHeight - 6))
+  const left = Math.max(6, Math.min(clientX, window.innerWidth - menuWidth - 6))
+  el.style.top = `${Math.round(top)}px`
+  el.style.left = `${Math.round(left)}px`
+  el.classList.add('is-visible')
+}
+
+function hidePathContextMenu() {
+  pathContextMenuAnchor = null
+  if (pathContextMenuEl) {
+    pathContextMenuEl.classList.remove('is-visible')
+    pathContextMenuEl.style.display = 'none'
+  }
+}
+
+async function runPathContextMenuAction(anchor, item) {
+  const rawText = anchor?.getAttribute?.('data-path-candidate') || ''
+  if (!rawText) return
+  const context = getPathContext(anchor)
+  const result = await window.electronAPI?.documentCandidateAction?.({
+    rawText,
+    workspaceRoot: context.workspaceRoot,
+    cwd: context.cwd,
+    source: context.source || 'agent-message',
+    action: item.action,
+  })
+  if (!result?.ok) {
+    dispatchPathOpenToast(getDocumentOpenErrorMessage(result))
+    return
+  }
+  if (item.successToast) {
+    dispatchPathOpenToast(item.successToast, 'success')
+  }
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__mindcraftPathContextMenuBound) {
+  window.__mindcraftPathContextMenuBound = true
+  // 捕获阶段：命中路径锚点则接管（preventDefault 同时压制主进程原生编辑菜单）
+  document.addEventListener('contextmenu', (event) => {
+    const target = event.target?.closest?.('[data-path-candidate]')
+    if (!target) {
+      hidePathContextMenu()
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    showPathContextMenu(target, event.clientX || 0, event.clientY || 0)
+  }, true)
+  // 菜单外按下、Escape、滚动、失焦均关闭（菜单项 click 时 target 在菜单内 → 保留）
+  document.addEventListener('mousedown', (event) => {
+    if (!pathContextMenuEl) return
+    const target = event.target
+    if (target && (target === pathContextMenuEl || pathContextMenuEl.contains(target))) return
+    hidePathContextMenu()
+  }, true)
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') hidePathContextMenu()
+  }, true)
+  document.addEventListener('scroll', hidePathContextMenu, true)
+  window.addEventListener('blur', hidePathContextMenu)
+}
+
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')
@@ -236,21 +369,24 @@ function escapeAttr(str) {
   return escapeHtml(str).replace(/"/g, '&quot;')
 }
 
-function createPathCandidateAnchor(label, candidate) {
+function createPathCandidateAnchor(label, candidate, line = 0) {
   const escapedCandidate = escapeAttr(candidate)
-  return `<a class="md-link md-file-link" href="#" title="打开 ${escapedCandidate}" data-path-candidate="${escapedCandidate}">${label}</a>`
+  // 行号引用（app.js:42）：点击打开后查看器定位到该行。纯数字，无注入面。
+  const lineAttr = line > 0 ? ` data-line="${line}"` : ''
+  return `<a class="md-link md-file-link" href="#" title="打开 ${escapedCandidate}" data-path-candidate="${escapedCandidate}"${lineAttr}>${label}</a>`
 }
 
-function createInlineCodePathCandidateAnchor(code) {
+function createInlineCodePathCandidateAnchor(code, candidate = '', line = 0) {
   const escapedCode = escapeHtmlPreserveEntities(code)
-  const escapedCandidate = escapeAttr(code)
-  return `<a class="md-link md-file-link inline-code" href="#" title="打开 ${escapedCandidate}" data-path-candidate="${escapedCandidate}">${escapedCode}</a>`
+  const escapedCandidate = escapeAttr(candidate || code)
+  const lineAttr = line > 0 ? ` data-line="${line}"` : ''
+  return `<a class="md-link md-file-link inline-code" href="#" title="打开 ${escapedCandidate}" data-path-candidate="${escapedCandidate}"${lineAttr}>${escapedCode}</a>`
 }
 
 function linkifyStrongLocalPaths(input = '') {
   return splitLocalPathText(input).map((segment) => {
     if (segment.type !== 'path') return segment.content
-    return createPathCandidateAnchor(escapeHtmlPreserveEntities(segment.content), segment.candidate)
+    return createPathCandidateAnchor(escapeHtmlPreserveEntities(segment.content), segment.candidate, segment.line)
   }).join('')
 }
 
@@ -389,14 +525,14 @@ function highlightCodePreservePathCandidates(code, lang) {
   const protectedCode = splitLocalPathText(code).map((segment) => {
     if (segment.type !== 'path') return segment.content
     const token = `\x00MCPATH${placeholders.length}\x00`
-    placeholders.push({ token, candidate: segment.candidate, label: segment.content })
+    placeholders.push({ token, candidate: segment.candidate, label: segment.content, line: segment.line })
     return token
   }).join('')
 
   let highlighted = highlightCode(protectedCode, lang)
   for (const item of placeholders) {
     const tokenHtml = escapeHtml(item.token)
-    const anchor = createPathCandidateAnchor(escapeHtmlPreserveEntities(item.label), item.candidate)
+    const anchor = createPathCandidateAnchor(escapeHtmlPreserveEntities(item.label), item.candidate, item.line)
     highlighted = highlighted.split(tokenHtml).join(anchor)
   }
   return highlighted
@@ -410,9 +546,14 @@ function renderInline(text) {
   s = s.replace(/\\([*_~`#\[\]()!\\])/g, (_, ch) => ch)
   s = s.replace(/`([^`\n]+)`/g, (_, code) => {
     const token = `\x00MCINLINECODE${inlineCodeTokens.length}\x00`
+    // 行内代码路径同样剥离去号后缀：标签保留原文（含 :42），candidate 用干净路径；
+    // 行号提取自 trim 后的原文（trimLocalPathCandidate 之后 :42 仍在结尾）
+    const trimmedCode = trimLocalPathCandidate(code)
+    const { path: codeStrippedPath, line: codeLine } = splitLocalPathLineSuffix(trimmedCode)
+    const codeCandidate = codeStrippedPath
     inlineCodeTokens.push(
-      isStrongLocalPathCandidate(code)
-        ? createInlineCodePathCandidateAnchor(code)
+      isStrongLocalPathCandidate(codeCandidate)
+        ? createInlineCodePathCandidateAnchor(code, codeCandidate, codeLine)
         : `<code class="inline-code">${code}</code>`
     )
     return token
@@ -429,12 +570,16 @@ function renderInline(text) {
     if (/^https?:\/\//i.test(normalizedHref)) {
       return `<a class="md-link" href="${escapeAttr(normalizedHref)}" target="_blank" rel="noopener noreferrer">${label}</a>`
     }
-    const localHref = normalizeLocalPathHref(normalizedHref)
-    if (isAbsoluteFilePath(normalizedHref) || isStrongLocalPathCandidate(localHref)) {
-      return createPathCandidateAnchor(label, localHref || normalizedHref)
+    // markdown 链接 href 剥离行号后缀：[label](src/app.js:42) 打开的是 app.js，
+    // 行号提取用于 data-line（查看器定位）
+    const { path: strippedHrefPath, line: hrefLine } = splitLocalPathLineSuffix(trimLocalPathCandidate(normalizedHref))
+    const strippedHref = strippedHrefPath
+    const localHref = normalizeLocalPathHref(strippedHref)
+    if (isAbsoluteFilePath(strippedHref) || isStrongLocalPathCandidate(localHref)) {
+      return createPathCandidateAnchor(label, localHref || strippedHref, hrefLine)
     }
-    if (isStrongLocalPathCandidate(normalizedHref)) {
-      return createPathCandidateAnchor(label, normalizedHref)
+    if (isStrongLocalPathCandidate(strippedHref)) {
+      return createPathCandidateAnchor(label, strippedHref, hrefLine)
     }
     return `<a class="md-link" href="${escapeAttr(normalizedHref)}">${label}</a>`
   })
@@ -874,6 +1019,8 @@ export {
   getHttpMessageLinkHref,
   openPathCandidateFromElement,
   isTrustedPrimaryPathOpen,
+  PATH_CONTEXT_MENU_ITEMS,
+  shouldHandlePathContextMenu,
   isAbsoluteFilePath,
   isStrongLocalPathCandidate,
   normalizeLocalPathHref,

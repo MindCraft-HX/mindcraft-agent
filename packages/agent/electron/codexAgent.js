@@ -63,6 +63,7 @@ const {
   parseSimpleTomlContent,
   parseSimpleToml,
   selectCodexTomlProvider,
+  normalizeCodexContextWindow,
   normalizeCodexApiFormatValue,
   createCodexConfigManager,
 } = require('./codex/configManager')
@@ -290,6 +291,7 @@ async function queryCodexStatusBarMetrics({ sessionId = '', cliSessionId = '', f
     fallbackFilePath: filePath,
   })
   const running = Boolean(thinking)
+  const configuredContextWindow = codexSessions.get(sessionId)?.contextWindow || 0
   const currentTurnSnapshot = getCurrentSnapshot(sessionId) || null
   const finalTurnSnapshot = getFinalSnapshot(sessionId) || null
   const currentTurnTokenSnapshot = hasMeaningfulTurnTokenSnapshot(currentTurnSnapshot)
@@ -315,11 +317,11 @@ async function queryCodexStatusBarMetrics({ sessionId = '', cliSessionId = '', f
       const cached = getCachedMetricsAggregate(resolvedFilePath)
       if (cached) sessionMetrics = { ...cached.result }
     } else {
-      sessionMetrics = await getCodexSessionMetricsByFile(resolvedFilePath, model || '', cwd || '', { forceGitRefresh })
+      sessionMetrics = await getCodexSessionMetricsByFile(resolvedFilePath, model || '', cwd || '', { forceGitRefresh, configuredContextWindow })
     }
   } else if (sessionId || cliSessionId) {
     if (!lightOnly) {
-      sessionMetrics = await getCodexSessionMetrics(sessionId || cliSessionId, model || '', cwd || '', { forceGitRefresh })
+      sessionMetrics = await getCodexSessionMetrics(sessionId || cliSessionId, model || '', cwd || '', { forceGitRefresh, configuredContextWindow })
     }
   }
   subSession({ hasSessionMetrics: sessionMetrics ? 1 : 0 })
@@ -416,8 +418,28 @@ const CONFIG_TOML_FILE = path.join(CODEX_CONFIG_DIR, 'config.toml')
 let SESSIONS_DIR = path.join(CODEX_CONFIG_DIR, 'sessions')
 let sessionRegistryOptionsForTest = null
 const CODEX_METRICS_POLL_INTERVAL_MS = 1000
+// 全量聚合（重读整个 rollout JSONL）不能跟着 1s 轮询跑：活跃会话每轮都会让
+// mtime/size 变化并使缓存失效，60MB+ 会话会以每秒一次的频率被完整重读，
+// 主进程内存会在两分钟内被 GC 追不上地推到数 GB 并静默 OOM。实时 token 已由
+// 尾部 120 行采样提供，聚合值只需低频刷新。
+const CODEX_METRICS_AGGREGATE_MIN_INTERVAL_MS = 30000
 const CODEX_LIVE_GIT_REFRESH_COOLDOWN_MS = 5000
 const CODEX_SESSION_LOAD_LOG_MAX_BYTES = DEFAULT_MAX_BYTES
+// 超过该大小的 JSONL 不进入行缓存：巨型 rollout 缓存一次就是上百 MB，
+// 且任何追加都会使整份缓存失效，既占内存又制造重复解析。
+const JSONL_LINE_CACHE_MAX_BYTES = 8 * 1024 * 1024
+
+/** 全量聚合节流闸门：单飞 + 最小间隔。 */
+function shouldRefreshCodexAggregate(sessionRun, now = Date.now()) {
+  if (!sessionRun || sessionRun.__aggregateInFlight) return false
+  if (!sessionRun.__lastAggregateAt) return true
+  return now - sessionRun.__lastAggregateAt >= CODEX_METRICS_AGGREGATE_MIN_INTERVAL_MS
+}
+
+/** 巨型 rollout 只读不缓存，避免缓存常驻 + 每次追加全量失效。 */
+function shouldCacheJsonlLines(fileSize) {
+  return Number.isFinite(fileSize) && fileSize > 0 && fileSize <= JSONL_LINE_CACHE_MAX_BYTES
+}
 
 // ---- CodeX Config Manager (factory — needs constants above) ----
 const _codexCfg = createCodexConfigManager({
@@ -449,6 +471,7 @@ function getActiveCodexProviderRuntimeFromRows(rows = []) {
     url: activeProvider.config?.url || '',
     model: activeProvider.config?.model || '',
     reasoningEffort: activeProvider.config?.reasoningEffort || '',
+    contextWindow: activeProvider.config?.contextWindow,
     apiFormat: activeProvider.config?.apiFormat || '',
     tomlText: activeProvider.config?.tomlText || '',
   })
@@ -464,6 +487,7 @@ function mergeCodexRequestRuntime(fallbackRuntime = {}, activeProviderRuntime = 
     baseURL: activeProviderRuntime.baseURL || fallbackRuntime.baseURL || '',
     model: activeProviderRuntime.model || fallbackRuntime.model || '',
     reasoningEffort: activeProviderRuntime.reasoningEffort || fallbackRuntime.reasoningEffort || '',
+    contextWindow: normalizeCodexContextWindow(activeProviderRuntime.contextWindow || fallbackRuntime.contextWindow),
     apiFormat: activeProviderRuntime.apiFormat || fallbackRuntime.apiFormat || 'responses',
   }
 }
@@ -818,9 +842,10 @@ function readJsonlLines(filePath, maxLines = Infinity) {
   try {
     // ⚠️ 此函数仅被 async 调用方使用；调用方已改为流式异步读取
     // 保留此同步路径用于向后兼容，但新代码应使用 readJsonlLinesAsync
+    const fileSize = fs.statSync(filePath).size
     const content = fs.readFileSync(filePath, 'utf8')
     const lines = content.split(/\r?\n/).filter(Boolean)
-    jsonlLineCache.set(filePath, { lines })
+    if (shouldCacheJsonlLines(fileSize)) jsonlLineCache.set(filePath, { lines })
     return maxLines === Infinity ? lines : lines.slice(0, maxLines)
   } catch (_) { return [] }
 }
@@ -832,6 +857,7 @@ async function readJsonlLinesAsync(filePath, maxLines = Infinity) {
     return maxLines === Infinity ? cached.lines : cached.lines.slice(0, maxLines)
   }
   try {
+    const fileSize = fs.statSync(filePath).size
     const lines = []
     const stream = fs.createReadStream(filePath, { encoding: 'utf8', highWaterMark: 64 * 1024 })
     let remainder = ''
@@ -844,7 +870,7 @@ async function readJsonlLinesAsync(filePath, maxLines = Infinity) {
       }
     }
     if (remainder.trim()) lines.push(remainder)
-    jsonlLineCache.set(filePath, { lines })
+    if (shouldCacheJsonlLines(fileSize)) jsonlLineCache.set(filePath, { lines })
     return maxLines === Infinity ? lines : lines.slice(0, maxLines)
   } catch (_) { return [] }
 }
@@ -962,6 +988,7 @@ function readJsonlPageLinesFromTail(filePath, page = 0, pageSize = 60) {
 function extractLatestCodexLiveTurnMetricsFromJsonl(filePath, {
   model = '',
   turnStartedAt = 0,
+  configuredContextWindow = 0,
   now = Date.now(),
 } = {}) {
   if (!filePath || !fs.existsSync(filePath)) return null
@@ -985,6 +1012,7 @@ function extractLatestCodexLiveTurnMetricsFromJsonl(filePath, {
     model,
     durationMs: Math.max(0, latest.ts - startedAt || now - startedAt),
     turnStartTotals: startTotals,
+    configuredContextWindow,
   })
   if (!metrics || !hasMeaningfulCodexTurnMetrics(metrics)) return null
   return metrics
@@ -1234,6 +1262,7 @@ function buildCodexMetricsFromTokenCountPayload(payload = {}, {
   gitBranch = '',
   gitChanges = 0,
   turnStartTotals = null,
+  configuredContextWindow = 0,
 } = {}) {
   const info = payload?.info || payload || {}
   const total = info.total_token_usage || {}
@@ -1244,7 +1273,11 @@ function buildCodexMetricsFromTokenCountPayload(payload = {}, {
   const cacheReadTokens = toNonNegativeNumber(liveTurnMetrics.cacheReadTokens)
   const cacheCreationTokens = toNonNegativeNumber(liveTurnMetrics.cacheCreationTokens)
   const contextUsage = pickCodexContextUsage(info, payload)
-  const contextWindow = pickCodexContextWindow(info, payload, getCodexContextWindowForModel(model))
+  const contextWindow = pickCodexContextWindow(
+    info,
+    payload,
+    toPositiveNumber(configuredContextWindow, getCodexContextWindowForModel(model)),
+  )
   if (inputTokens <= 0 && outputTokens <= 0 && cacheReadTokens <= 0 && cacheCreationTokens <= 0 && contextUsage <= 0) {
     return null
   }
@@ -1271,7 +1304,7 @@ function buildCodexMetricsFromTokenCountPayload(payload = {}, {
 // NOTE: Transcript/session aggregate helper only. Valid for history restore, diagnostics,
 // and session context refresh. Its aggregate token totals must never be used as StatusBar
 // current-turn `in/out/cache`; StatusBar must read TurnStore live/final snapshots.
-async function getCodexSessionMetricsByFile(filePath, model = '', fallbackCwd = '', { forceGitRefresh = false } = {}) {
+async function getCodexSessionMetricsByFile(filePath, model = '', fallbackCwd = '', { forceGitRefresh = false, configuredContextWindow = 0 } = {}) {
   try {
     if (!filePath || !fs.existsSync(filePath)) return null
     // T177: 优先走 aggregate 缓存 — 文件未变时直接返回已聚合结果
@@ -1424,7 +1457,7 @@ async function getCodexSessionMetricsByFile(filePath, model = '', fallbackCwd = 
 
     const speedSec = totalSpeedDurationMs / 1000
 
-    if (!contextWindow) contextWindow = getCodexContextWindowForModel(model)
+    if (!contextWindow) contextWindow = toPositiveNumber(configuredContextWindow, getCodexContextWindowForModel(model))
 
     const result = {
       model: model || '',
@@ -1471,7 +1504,10 @@ async function getCodexSessionMetrics(sessionId, model = '', fallbackCwd = '', o
   })
   if (!matched) return null
   const sessionCwd = codexSessions.get(sessionId)?.cwd || fallbackCwd || ''
-  return await getCodexSessionMetricsByFile(matched, model, sessionCwd, options)
+  return await getCodexSessionMetricsByFile(matched, model, sessionCwd, {
+    ...options,
+    configuredContextWindow: toPositiveNumber(options.configuredContextWindow, codexSessions.get(sessionId)?.contextWindow),
+  })
 }
 
 function extractSessionSummary(filePath) {
@@ -2405,6 +2441,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     const baseURL = runtime.baseURL || ''
     const model = modelOverride?.trim() || runtime.model || ''
     const reasoningEffort = String(reasoningEffortOverride?.trim() || runtime.reasoningEffort || '').trim()
+    const contextWindow = normalizeCodexContextWindow(runtime.contextWindow)
     const apiFormat = String(runtime.apiFormat || '').trim() || 'responses'
     const sandboxMode = frontendSandbox || readSandboxMode()
     const resolvedCwd = path.resolve(cwd || process.cwd())
@@ -2485,7 +2522,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       const fileChangeReducer = createFileChangeEventReducer()
 
       const sessionState = {
-        runId, thread: null, abortController, event, model, baseURL, apiKey,
+        runId, thread: null, abortController, event, model, baseURL, apiKey, contextWindow,
         sessionId, startTime: Date.now(), cwd: resolvedCwd,
         resultReceived: false, doneSent: false, streamClosed: false,
         completionPromise, resolveCompletion, diagnosticId,
@@ -2505,6 +2542,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         baseURL: baseURL || '',
         apiFormat: apiFormat || '',
         reasoningEffort: reasoningEffort || '',
+        contextWindow: contextWindow || 0,
         // P0: canResumePreviousThread 已移除，始终尝试 resume
         previousFingerprint: sessionFingerprints.get(sessionId) || '',
         nextFingerprint,
@@ -2600,12 +2638,16 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           if (!cliCapability.compatible) {
             throw new Error('Codex CLI must support `exec --json` and `exec resume`')
           }
+          const codexConfig = {
+            ...(proxyCodexConfig || {}),
+            ...(contextWindow ? { model_context_window: contextWindow } : {}),
+          }
           const codex = new CodexCliClient({
             executablePath,
             capabilities: cliCapability.capabilities,
             apiKey,
             ...(effectiveBaseUrl ? { baseUrl: effectiveBaseUrl } : {}),
-            ...(proxyCodexConfig ? { config: proxyCodexConfig } : {}),
+            config: codexConfig,
             env: augmentEnvWithBundledRg({
               ...getFullEnv(),
               OPENAI_API_KEY: apiKey,
@@ -2741,6 +2783,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
             const liveMetrics = extractLatestCodexLiveTurnMetricsFromJsonl(filePath, {
               model: model || '',
               turnStartedAt: s.startTime || pollStart,
+              configuredContextWindow: contextWindow,
             })
             let sawJsonlPollSample = false
             if (liveMetrics) {
@@ -2760,20 +2803,33 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
                 rawUsage: liveMetrics.rawUsage || null,
               }, sessionId, model || '')
             }
-            const metrics = await getCodexSessionMetricsByFile(filePath, model || '', s.cwd || '')
-            if (metrics) {
-              sawJsonlPollSample = true
-              emitCodexMetricsViaStore(s.event?.sender, {
-                source: 'jsonl-poll',
-                scope: 'session-context',
-                contextUsage: metrics.contextUsage,
-                contextWindow: metrics.contextWindow,
-                durationMs: metrics.durationMs,
-                costUsd: metrics.costUsd,
-                gitBranch: metrics.gitBranch || '',
-                gitChanges: metrics.gitChanges || 0,
-                rawUsage: metrics.rawUsage || null,
-              }, sessionId, model || '')
+            // 全量聚合限频 + 单飞：1s 轮询里只有尾部采样负责实时 token；
+            // 完整 JSONL 重读（含 JSON.parse）每 30s 至多一次，且同一会话
+            // 不允许并发叠加，避免大 rollout 把主进程推到 OOM。
+            const aggregateNow = Date.now()
+            if (shouldRefreshCodexAggregate(s, aggregateNow)) {
+              s.__lastAggregateAt = aggregateNow
+              s.__aggregateInFlight = true
+              let metrics = null
+              try {
+                metrics = await getCodexSessionMetricsByFile(filePath, model || '', s.cwd || '', { configuredContextWindow: contextWindow })
+              } finally {
+                s.__aggregateInFlight = false
+              }
+              if (metrics) {
+                sawJsonlPollSample = true
+                emitCodexMetricsViaStore(s.event?.sender, {
+                  source: 'jsonl-poll',
+                  scope: 'session-context',
+                  contextUsage: metrics.contextUsage,
+                  contextWindow: metrics.contextWindow,
+                  durationMs: metrics.durationMs,
+                  costUsd: metrics.costUsd,
+                  gitBranch: metrics.gitBranch || '',
+                  gitChanges: metrics.gitChanges || 0,
+                  rawUsage: metrics.rawUsage || null,
+                }, sessionId, model || '')
+              }
             }
             if (sawJsonlPollSample) liveSampleCounts.jsonlPollCount += 1
           }, CODEX_METRICS_POLL_INTERVAL_MS)
@@ -2784,6 +2840,8 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           const authoritativeFileChangeIds = new Set()
           pendingItemIds = new Set()
           let turnCompletedSeen = false
+          // codex ≥0.162 会在 turn.started 之前把配置/模型告警作为 item error 发出
+          let turnStartedSeen = false
           doneSent = false
           let turnCompletedAt = 0
           let lastItemProgressAt = 0
@@ -2980,6 +3038,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
                 gitBranch: '',
                 gitChanges: 0,
                 turnStartTotals: session?._liveTurnStartTotals || null,
+                configuredContextWindow: contextWindow,
               })
               if (liveMetrics) {
                 if ((liveMetrics.inputTokens || 0) > 0 || (liveMetrics.outputTokens || 0) > 0 || (liveMetrics.cacheReadTokens || 0) > 0 || (liveMetrics.cacheCreationTokens || 0) > 0) liveSampleCounts.sawLiveTurnTokens = true
@@ -3066,10 +3125,35 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
               })
             }
 
+            if (ev.type === 'turn.started' || ev.type === 'task_started') {
+              turnStartedSeen = true
+            }
+
             // 转发 item 事件到前端
             if (ev.type === 'item.started' || ev.type === 'item.updated' || ev.type === 'item.completed') {
               lastItemProgressAt = Date.now()
               const item = ev.item
+
+              // codex ≥0.162 在 turn.started 之前把配置/模型告警当作 item error 发出
+              // （每次 exec 进程启动都发，id 固定 item_0/1/2）。这不是真正的执行错误：
+              // 内容是 CLI 配置级噪音（废弃配置键、自定义模型无内置元数据），
+              // 对用户没有可操作性，且每个新会话都会重复出现。
+              // 只记主进程日志（按会话去重），不进入对话渲染；真正的执行错误
+              // 发生在 turn 期间（turnStartedSeen 后），不受此分支影响。
+              // 旧版 CLI 不发此类事件，此分支对新旧版本均安全。
+              if (!turnStartedSeen && item?.type === 'error') {
+                const warnText = String(item.message || '').trim()
+                const sess = codexSessions.get(sessionId)
+                if (warnText && sess) {
+                  if (!sess._startupWarningsLogged) sess._startupWarningsLogged = new Set()
+                  if (!sess._startupWarningsLogged.has(warnText)) {
+                    if (sess._startupWarningsLogged.size >= 20) sess._startupWarningsLogged.clear()
+                    sess._startupWarningsLogged.add(warnText)
+                    console.warn(`[codex] CLI startup warning (suppressed in chat): ${warnText}`)
+                  }
+                }
+                continue
+              }
 
               if (item?.id) {
                 if (ev.type === 'item.started' || ev.type === 'item.updated') pendingItemIds.add(item.id)
@@ -3109,7 +3193,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
                     const updatedItem = { ...itemBase, changes: enrichedChanges }
                     const s = codexSessions.get(sessionId)?.event?.sender || event.sender
                     if (!forwardItemId || updatedItem.id !== forwardItemId) return
-                    safeSend(s, CODEX_CHANNELS.AGENT_MESSAGE, { sessionId, msg: { type: 'item.updated', item: updatedItem } })
+                    safeSend(s, CODEX_CHANNELS.AGENT_MESSAGE, { sessionId, msg: { type: 'item.updated', item: updatedItem, _runId: runId } })
                   })
                   .catch(err => {
                     console.warn('[codex] file_change preview update failed', err?.message || err)
@@ -3155,7 +3239,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
                 }
               }
               const sender = codexSessions.get(sessionId)?.event?.sender || event.sender
-              safeSend(sender, CODEX_CHANNELS.AGENT_MESSAGE, { sessionId, msg: { type: ev.type, item: forwardItem } })
+              // _runId：每轮 exec 进程的标识，renderer 用它给 upsert 键加前缀，
+              // 防止非代理链路 item_N id 跨轮碰撞覆盖旧卡片
+              safeSend(sender, CODEX_CHANNELS.AGENT_MESSAGE, { sessionId, msg: { type: ev.type, item: forwardItem, _runId: runId } })
             }
 
             if (ev.type === 'turn.completed' || ev.type === 'task_complete') {
@@ -3183,7 +3269,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
             const topLevelAgentMessage = normalizeTopLevelCodexStreamEvent(ev)
             if (topLevelAgentMessage) {
               const sender = codexSessions.get(sessionId)?.event?.sender || event.sender
-              safeSend(sender, CODEX_CHANNELS.AGENT_MESSAGE, { sessionId, msg: topLevelAgentMessage })
+              safeSend(sender, CODEX_CHANNELS.AGENT_MESSAGE, { sessionId, msg: { ...topLevelAgentMessage, _runId: runId } })
               continue
             }
 
@@ -4560,6 +4646,10 @@ module.exports = {
       clearCodexJsonlCaches()
     },
     clearCodexJsonlCaches,
+    shouldRefreshCodexAggregate,
+    shouldCacheJsonlLines,
+    CODEX_METRICS_AGGREGATE_MIN_INTERVAL_MS,
+    JSONL_LINE_CACHE_MAX_BYTES,
     setSessionRegistryOptionsForTest: (options) => {
       sessionRegistryOptionsForTest = options
     },

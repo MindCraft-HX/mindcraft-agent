@@ -212,6 +212,7 @@ function mapCcSwitchRow(row, source) {
   let baseUrl = '';
   let model = '';
   let reasoningEffort = '';
+  let contextWindow = 0;
   let apiFormat = '';
 
   // Claude-specific UI/runtime fields
@@ -329,6 +330,7 @@ function mapCcSwitchRow(row, source) {
           const v = kv2[2].trim().replace(/^"|"$/g, '');
           if (k === 'model') model = v || model;
           if (k === 'model_reasoning_effort') reasoningEffort = v || reasoningEffort;
+          if (k === 'model_context_window') contextWindow = Number(v) || contextWindow;
           if (k === 'wire_api') apiFormat = v || apiFormat;
           continue;
         }
@@ -379,6 +381,7 @@ function mapCcSwitchRow(row, source) {
           url: baseUrl,
           model,
           reasoningEffort,
+          contextWindow,
           apiFormat,
         },
     metadata,

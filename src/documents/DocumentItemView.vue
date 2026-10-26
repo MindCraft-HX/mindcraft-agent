@@ -55,6 +55,7 @@ import { Loading, WarningFilled } from '@element-plus/icons-vue'
 import MarkdownViewer from '@/components/mdViewer/viewers/MarkdownViewer.vue'
 import CodeTextViewer from '@/components/mdViewer/viewers/CodeTextViewer.vue'
 import HtmlViewer from '@/components/mdViewer/viewers/HtmlViewer.vue'
+import SvgViewer from '@/components/mdViewer/viewers/SvgViewer.vue'
 import PdfViewer from '@/components/mdViewer/viewers/PdfViewer.vue'
 import UnsupportedViewer from '@/components/mdViewer/viewers/UnsupportedViewer.vue'
 import { isEditableFile, EDIT_MODE } from '@/components/mdViewer/editState.mjs'
@@ -79,6 +80,7 @@ const VIEWER_MAP = {
   markdown: MarkdownViewer,
   code: CodeTextViewer,
   html: HtmlViewer,
+  svg: SvgViewer,
   pdf: PdfViewer,
   unsupported: UnsupportedViewer,
 }
@@ -110,7 +112,7 @@ const currentViewerProps = computed(() => {
   const tab = props.tab
   if (!tab) return {}
   const editable = isEditableFile(tab)
-  const mode = editable && (tab.viewerType === 'markdown' || tab.viewerType === 'html')
+  const mode = editable && (tab.viewerType === 'markdown' || tab.viewerType === 'html' || tab.viewerType === 'svg')
     ? props.editMode
     : EDIT_MODE.PREVIEW_ONLY
   const state = props.editState
@@ -136,6 +138,8 @@ defineExpose({
   getViewerScrollTop: () => viewerRef.value?.getScrollTop?.(),
   setViewerScrollTop: (top) => viewerRef.value?.setScrollTop?.(top),
   getBodyElement: () => bodyRef.value,
+  // 行号定位（app.js:42）：转发给当前 viewer；viewer 未实现时为 undefined = 不支持
+  revealLine: (line) => viewerRef.value?.revealLine?.(line),
 })
 </script>
 
