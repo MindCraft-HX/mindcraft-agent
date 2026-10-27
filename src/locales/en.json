@@ -1052,6 +1052,24 @@
 			"reload": "Reload",
 			"fallback": "Loading managed page…"
 		},
+		"tabs": {
+			"add": "New managed app"
+		},
+		"create": {
+			"title": "New managed app workspace",
+			"nameLabel": "App name",
+			"namePlaceholder": "e.g. Zhijiang ERP",
+			"urlLabel": "Start URL (http/https)",
+			"urlPlaceholder": "https://erp.example.com/customers",
+			"idHint": "Workspace id (auto):",
+			"cancel": "Cancel",
+			"confirm": "Create & open",
+			"invalidName": "Please enter an app name",
+			"invalidUrl": "Please enter a valid http(s) start URL",
+			"persistFailed": "Failed to write catalog, please retry",
+			"bridgeMissing": "Settings storage unavailable",
+			"note": "Navigation allowlist = the start URL origin: the managed page stays within it and outbound links go to the system browser. Extra origins/SSO and connector declarations arrive with manifest import."
+		},
 		"guide": {
 			"title": "Page Guide",
 			"hint": "Anchors (data-mc-anchor) are the stable contract for report evidence locating; keep them stable across page changes."

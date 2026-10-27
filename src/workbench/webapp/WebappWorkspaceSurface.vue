@@ -94,7 +94,7 @@
  * 时经 registry.bindAdapter 绑定到 itemId（多实例键），经
  * ADAPTER_RUNTIME_INJECT_KEY 通知 shell 刷新订阅。
  */
-import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
@@ -124,7 +124,23 @@ const guideOpen = ref(false)
 const modes = Object.freeze(['work', 'report', 'process'])
 
 const controller = useWebappWorkspaceController({ itemId: props.itemId })
-const adapter = controller.ready.value ? createWebappWorkspaceAdapter({ controller }) : null
+
+/**
+ * adapter 绑定对"晚到的 ready"健壮：用户目录是 settings KV 异步水合
+ *（W6），挂载时 state 可能仍为 null——watch ready 后补建并补绑。
+ */
+let adapter = null
+let adapterMounted = false
+let unbindAdapter = null
+function ensureAdapter() {
+  if (adapter || !controller.ready.value) return
+  adapter = createWebappWorkspaceAdapter({ controller })
+  if (adapterMounted) {
+    unbindAdapter = registry.bindAdapter(props.itemId, adapter)
+    adapterRuntime?.notifyAdapterChanged(props.itemId)
+  }
+}
+watch(controller.ready, ensureAdapter, { immediate: true })
 
 /**
  * 原生 view 控制器（W5）：非虚拟工作区挂载即 webappOpen；虚拟工作区
@@ -166,10 +182,10 @@ function onToggleSplit() {
   splitItemCommand({ itemId: props.itemId, store, layout: store.getSnapshot().layout })
 }
 
-let unbindAdapter = null
 onMounted(() => {
   unsubscribeLayout = store.subscribe(next => { storeSnapshot.value = next })
-  if (adapter) {
+  adapterMounted = true
+  if (adapter && !unbindAdapter) {
     unbindAdapter = registry.bindAdapter(props.itemId, adapter)
     adapterRuntime?.notifyAdapterChanged(props.itemId)
   }

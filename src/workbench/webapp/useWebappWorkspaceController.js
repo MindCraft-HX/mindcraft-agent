@@ -14,7 +14,6 @@
 import { computed, shallowRef } from 'vue'
 import {
   buildFictionalWebappDataset,
-  findFictionalWorkspace,
 } from './fictionalDataset.mjs'
 import {
   currentTaskOf,
@@ -33,6 +32,11 @@ import {
   timelineOf,
 } from './webappStageModel.mjs'
 import { parseWebappItemId } from './protocol/workspaceIdentity.mjs'
+import {
+  migrateWebappCatalogPayload,
+  resolveWebappWorkspaceEntry,
+  WEBAPP_CATALOG_STORE_KEY,
+} from './webappWorkspaceCatalog.mjs'
 
 // 数据集模块级缓存：虚拟种子全局一份（纯函数产物，无共享可变状态）
 let datasetCache = null
@@ -41,11 +45,68 @@ function fictionalDataset() {
   return datasetCache
 }
 
-export function useWebappWorkspaceController({ itemId } = {}) {
+// 用户目录模块级缓存（settings KV 异步读取；创建对话框写入后调
+// refreshWebappCatalogCache 使缓存与存储对齐）
+let catalogCache = null
+let catalogLoadPromise = null
+
+/** 当前缓存的用户 manifest 目录（拷贝；未加载返回空数组）。 */
+export function webappCatalogManifests() {
+  return catalogCache ? [...catalogCache] : []
+}
+
+/** 使目录缓存失效并重读 settings KV（创建/删除受管应用后调用）。 */
+export function refreshWebappCatalogCache(api = (typeof window !== 'undefined' ? window.electronAPI : null)) {
+  catalogCache = null
+  if (!api?.getSetting) return Promise.resolve([])
+  catalogLoadPromise = (async () => {
+    let manifests = []
+    try {
+      manifests = migrateWebappCatalogPayload(await api.getSetting(WEBAPP_CATALOG_STORE_KEY))?.manifests || []
+    } catch {
+      manifests = []
+    }
+    catalogCache = manifests
+    return [...manifests]
+  })()
+  return catalogLoadPromise
+}
+
+function ensureCatalogLoaded(api) {
+  if (catalogCache) return Promise.resolve([...catalogCache])
+  if (!api?.getSetting) return Promise.resolve([])
+  if (!catalogLoadPromise) void refreshWebappCatalogCache(api)
+  return catalogLoadPromise || Promise.resolve([])
+}
+
+export function useWebappWorkspaceController({
+  itemId,
+  api = (typeof window !== 'undefined' ? window.electronAPI : null),
+} = {}) {
   const workspaceId = parseWebappItemId(itemId)
-  const entry = workspaceId ? findFictionalWorkspace(fictionalDataset(), workspaceId) : null
+  const entry = workspaceId
+    ? resolveWebappWorkspaceEntry({
+      dataset: fictionalDataset(),
+      catalogManifests: webappCatalogManifests(),
+      workspaceId,
+    })
+    : null
   const state = shallowRef(initWebappStageState(entry))
   const ready = computed(() => Boolean(state.value))
+
+  // 虚拟数据集未命中且目录未加载：异步水合（用户创建的工作区首挂路径）
+  if (!state.value && workspaceId) {
+    void ensureCatalogLoaded(api).then(manifests => {
+      if (state.value) return
+      const resolved = resolveWebappWorkspaceEntry({
+        dataset: fictionalDataset(),
+        catalogManifests: manifests,
+        workspaceId,
+      })
+      const hydrated = initWebappStageState(resolved)
+      if (hydrated) commit(hydrated)
+    })
+  }
 
   const listeners = new Set()
   function emitChange() {

@@ -1052,6 +1052,24 @@
 			"reload": "刷新",
 			"fallback": "受管页面加载中…"
 		},
+		"tabs": {
+			"add": "新建受管应用"
+		},
+		"create": {
+			"title": "新建受管应用工作区",
+			"nameLabel": "应用名称",
+			"namePlaceholder": "例如：智匠 ERP",
+			"urlLabel": "起始 URL（http/https）",
+			"urlPlaceholder": "https://erp.example.com/customers",
+			"idHint": "工作区标识（自动生成）：",
+			"cancel": "取消",
+			"confirm": "创建并打开",
+			"invalidName": "请填写应用名称",
+			"invalidUrl": "请输入有效的 http(s) 起始 URL",
+			"persistFailed": "目录写入失败，请重试",
+			"bridgeMissing": "设置存储不可用",
+			"note": "导航白名单 = 起始地址的源（origin）：受管页面只停留在该源内，外部链接转系统浏览器。多源/SSO 与连接器声明将在声明导入时配置。"
+		},
 		"guide": {
 			"title": "页面指引",
 			"hint": "锚点（data-mc-anchor）是报告证据定位的稳定契约；页面改动需保持锚点稳定。"

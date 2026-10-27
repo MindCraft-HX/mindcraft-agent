@@ -11,6 +11,7 @@
       :is-active-group="snapshot.layout.activeGroupId === PRIMARY_GROUP_ID"
       :reserve-window-controls="!secondaryVisible"
       :paged-toggle="pagedToggleTitleKey"
+      :webapp-add="true"
       :size-fraction="sizeFractionFor(PRIMARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(PRIMARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(PRIMARY_GROUP_ID)"
@@ -21,6 +22,7 @@
       @tab-drag-start="onTabDragStart"
       @tab-drag-end="onTabDragEnd"
       @toggle-paged="onTogglePaged"
+      @open-webapp-create="webappCreateOpen = true"
     />
     <div
       v-if="splitterVisible"
@@ -57,6 +59,8 @@
       :item-id="itemId"
       :state="hostPlan.states[itemId]"
     />
+    <!-- 受管应用创建对话框（W6）：strip 右端入口打开；created → store.open -->
+    <WebappCreateDialog v-model="webappCreateOpen" @created="onWebappCreated" />
   </div>
 </template>
 
@@ -81,6 +85,7 @@ import { ElMessage } from 'element-plus'
 import { i18n } from '@/i18n'
 import WorkbenchGroup from './WorkbenchGroup.vue'
 import WorkbenchItemHost from './WorkbenchItemHost.vue'
+import WebappCreateDialog from '@/workbench/webapp/WebappCreateDialog.vue'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
 import { AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
@@ -320,6 +325,12 @@ const pagedToggleTitleKey = computed(() => {
 
 function onTogglePaged() {
   toggleDocumentHomePagedCommand({ store, layout: snapshot.value.layout })
+}
+
+// ---- 受管应用创建（W6）：manifest 已入目录并刷新缓存，这里只开工作区 ----
+const webappCreateOpen = ref(false)
+function onWebappCreated(manifest) {
+  store.open(`webapp:${manifest.workspaceId}`, { type: 'webapp' })
 }
 
 function sizeFractionFor(groupId) {

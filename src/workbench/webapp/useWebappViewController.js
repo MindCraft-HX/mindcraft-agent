@@ -124,9 +124,11 @@ export function useWebappViewController({
   }
 
   // ---- 打开 / 重开（crashed 或 open 失败后的重试入口） ----
+  let openedOnce = false
   async function open() {
     const current = manifest()
     if (!enabled() || !current) return { ok: false, code: 'disabled' }
+    openedOnce = true
     const result = await api.webappOpen({
       requestId: nextRequestId('webapp-open'),
       manifest: current,
@@ -217,6 +219,12 @@ export function useWebappViewController({
     : null
 
   // ---- 因子响应（模式切换/抽屉/指引/宿主可见性 → 重新提交可见性） ----
+  // 目录异步水合：manifest 晚到（用户创建的工作区）时首次自动 open
+  watch(
+    () => Boolean(stageState() && !stageState().fictional),
+    live => { if (live && !openedOnce) void open() },
+  )
+
   watch(
     () => [
       stageState()?.mode,
