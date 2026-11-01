@@ -34,6 +34,7 @@ import AgentSurface from './AgentSurface.vue'
 import ChatSurface from './ChatSurface.vue'
 import DocumentHomeSurface from './DocumentHomeSurface.vue'
 import BrowserPreviewChrome from '@/workbench/preview/BrowserPreviewChrome.vue'
+import WebappWorkspaceSurface from '@/workbench/webapp/WebappWorkspaceSurface.vue'
 import WorkbenchItemPlaceholder from './WorkbenchItemPlaceholder.vue'
 import { typeForItem } from '@/workbench/workbenchRegistry.mjs'
 import { SURFACE_STATE_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
@@ -49,12 +50,14 @@ const props = defineProps({
 const itemType = computed(() => typeForItem(props.itemId) || 'unknown')
 
 // 按类型的内容组件映射（模块级分页，边界6a）：document:home = 完整 mdViewer
-// 模块嵌入；文件级 document:* item 体系已删除，残留的未知类型回落占位
+// 模块嵌入；webapp = 受管应用单主舞台（多实例，交接 §4）；文件级
+// document:* item 体系已删除，残留的未知类型回落占位
 const CONTENT_COMPONENTS = {
   agent: AgentSurface,
   chat: ChatSurface,
   'document-home': DocumentHomeSurface,
   'web-preview': BrowserPreviewChrome,
+  webapp: WebappWorkspaceSurface,
 }
 const contentComponent = computed(() => CONTENT_COMPONENTS[itemType.value] || WorkbenchItemPlaceholder)
 

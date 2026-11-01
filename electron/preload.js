@@ -259,4 +259,29 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => ipcRenderer.removeListener(CORE_CHANNELS.PREVIEW_VIEW_ERROR, handler)
   },
 
+  // ── WebApp 受管应用工作区控制面（交接 §4）：一个 workspace 一个持久分区
+  // 沙箱 view（无 preload、无数据面通道）；页面状态经 WEBAPP_VIEW_STATE 单播 ──
+  webappOpen: (payload) => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_OPEN, payload),
+  webappNavigate: (payload) => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_NAVIGATE, payload),
+  webappBack: (payload) => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_BACK, payload),
+  webappForward: (payload) => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_FORWARD, payload),
+  webappReload: (payload) => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_RELOAD, payload),
+  webappStop: (payload) => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_STOP, payload),
+  webappClose: (payload) => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_CLOSE, payload),
+  webappDevTools: (payload) => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_DEVTOOLS, payload),
+  webappSetVisibility: (payload) => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_VISIBILITY, payload),
+  webappSetBounds: (payload) => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_BOUNDS, payload),
+  webappFocus: (payload) => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_FOCUS, payload),
+  webappGetState: () => ipcRenderer.invoke(CORE_CHANNELS.WEBAPP_VIEW_STATE),
+  onWebappViewState: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.WEBAPP_VIEW_STATE, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.WEBAPP_VIEW_STATE, handler)
+  },
+  onWebappViewError: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.WEBAPP_VIEW_ERROR, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.WEBAPP_VIEW_ERROR, handler)
+  },
+
 });

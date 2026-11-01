@@ -9,6 +9,7 @@
       :is-active-group="isActiveGroup"
       :reserve-window-controls="reserveWindowControls"
       :paged-toggle="pagedToggle"
+      :webapp-add="webappAdd"
       :dragged-tab="draggedTab"
       @activate="tab => emit('activate', group.id, tab)"
       @close="tab => emit('close-item', tab)"
@@ -17,6 +18,7 @@
       @tab-drag-start="tab => emit('tab-drag-start', tab, group.id)"
       @tab-drag-end="() => emit('tab-drag-end')"
       @toggle-paged="() => emit('toggle-paged')"
+      @open-webapp-create="() => emit('open-webapp-create')"
     />
     <!--
       group content anchor 常驻（设计 3.1）：即使 group 暂时不在布局中
@@ -48,12 +50,14 @@ const props = defineProps({
   reserveWindowControls: { type: Boolean, default: true },
   // 分页按钮 i18n key（边界11）：仅主栏 strip 非空（shell 判定下发）
   pagedToggle: { type: String, default: '' },
+  // 受管应用创建入口（W6）：仅主栏 strip 渲染（shell 下发）
+  webappAdd: { type: Boolean, default: false },
   // 双 group 时 primary 的比例（拖动中为本地预览值）；单 group 为 null
   sizeFraction: { type: Number, default: null },
   // 跨组拖拽：仅当拖源在另一 group 时 shell 传入该 tab，本 strip 成为移动目标
   draggedTab: { type: Object, default: null },
 })
-const emit = defineEmits(['activate', 'close-item', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'toggle-paged'])
+const emit = defineEmits(['activate', 'close-item', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'toggle-paged', 'open-webapp-create'])
 
 const anchorId = computed(() => anchorIdForGroup(props.group.id))
 

@@ -34,6 +34,7 @@ export function iconForItem(itemId) {
   if (type === 'chat') return 'chat'
   if (type === 'document-home') return 'docs'
   if (type === 'web-preview') return 'browser'
+  if (type === 'webapp') return 'webapp'
   return ''
 }
 
@@ -140,6 +141,7 @@ export function splitterSizesAfterDrag(startPrimarySize, deltaPx, containerWidth
  * 不存在统一"删除 item"函数）：
  * - none：拒绝（agent:codehub 不提供关闭）
  * - hide：仅从布局移除引用（chat:simple / document:home），实例保留
+ * - remove：从布局真实移除并销毁实例（webapp:<id> 受管应用，交接 §4）
  * （文件级 document 的 dirty guard 分发已随模块级收敛退役——文档 dirty
  * 由嵌入的 mdViewer 模块内部自持，workbench 不再按文件粒度关闭）
  */
@@ -147,6 +149,12 @@ export function requestItemClose({ itemId, store } = {}) {
   const caps = capabilitiesForItem(itemId)
   if (!caps) return { status: 'rejected', reason: 'unknown-item' }
   if (!caps.canClose || caps.closeKind === CLOSE_KIND.NONE) return { status: 'rejected', reason: 'not-closable' }
+  if (caps.closeKind === CLOSE_KIND.REMOVE) {
+    // 受管应用实例：真实移除（layoutModel.closeItem 对非 singleton 生效；
+    // host plan 随之 unmount，实例数据随 item 释放）
+    store.close(itemId)
+    return { status: 'closed' }
+  }
   store.hide(itemId)
   return { status: 'closed' }
 }

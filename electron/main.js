@@ -88,6 +88,8 @@ const { createTerminalHostSupervisor } = require('./terminal/terminalHostSupervi
 const { registerTerminalIpc } = require('./terminal/terminalIpc')
 const { createPreviewViewManager } = require('./browser-preview/previewViewManager')
 const { registerPreviewIpc } = require('./browser-preview/previewIpc')
+const { createWebappViewManager } = require('./webapp/webappViewManager')
+const { registerWebappIpc } = require('./webapp/webappIpc')
 
 const windowRoles = createWindowRoleRegistry()
 // authorized workspace registry（B8/C4）：项目打开才登记，workspace 级通道
@@ -136,6 +138,7 @@ let terminalBroker = null
 let terminalViewManager = null
 // Phase 2A 线A：浏览器预览模块（B2：main view 层）
 let previewViewManager = null
+let webappViewManager = null
 let terminalOpenPreviewSeq = 0
 
 function queueAssociatedMarkdown(commandLine) {
@@ -321,6 +324,7 @@ function createWindow() {
     clearDragState()
     try { terminalViewManager?.destroyWindow(mainWindowTerminalId) } catch (_) {}
     try { previewViewManager?.destroyWindow(mainWindowTerminalId) } catch (_) {}
+    try { webappViewManager?.destroyWindow(mainWindowTerminalId) } catch (_) {}
   })
 
   // 关闭窗口：开发模式退出（先经 CloseCoordinator dirty 守卫），生产模式隐藏到托盘
@@ -581,6 +585,27 @@ app.whenReady().then(async () => {
     logger: previewLogger('ipc'),
   })
 
+  // ── 受管 Web 应用工作区（交接 §4）：一个 (windowId, workspaceId) 一个
+  // 沙箱 WebContentsView（持久分区 persist:webapp-<id>，无 preload）；
+  // 导航鉴权按 manifest 白名单（webappPolicy.cjs）；状态单播 renderer。
+  webappViewManager = createWebappViewManager({
+    createView: options => new WebContentsView(options),
+    coordinator: surfaceCoordinator,
+    openExternal: url => shell.openExternal(url),
+    pushToRenderer: pushTerminalToRenderer,
+    logger: scope => entry => {
+      if (!process.env.MINDCRAFT_PREVIEW_DEBUG) return
+      console.warn(`[webapp-${scope}]`, JSON.stringify(entry).slice(0, 300))
+    },
+  })
+  registerWebappIpc({
+    ipcMain,
+    viewManager: webappViewManager,
+    roles: windowRoles,
+    controlRoles: Object.values(WINDOW_ROLES),
+    resolveWindow: sender => BrowserWindow.fromWebContents(sender),
+  })
+
   if (!process.env.MINDCRAFT_E2E_NO_TRAY) tray = createTray(win, __dirname)
   // 电源事件取证（powerMonitor 须 ready 后使用）：待机/恢复/AC 切换与
   // 应用死亡窗口的对齐依据（10-18 死亡#2 被 13:53-13:56 两次待机包住）
@@ -622,6 +647,7 @@ app.whenReady().then(async () => {
       agentWindow.on('closed', () => {
         try { terminalViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
         try { previewViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
+        try { webappViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
       })
     }
   });
@@ -633,6 +659,7 @@ app.whenReady().then(async () => {
       agentWindow.on('closed', () => {
         try { terminalViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
         try { previewViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
+        try { webappViewManager?.destroyWindow(standaloneWindowId) } catch (_) {}
       })
     }
   });
