@@ -92,6 +92,7 @@ import {
 import {
   buildWebappManifestFromUserInput,
   findWebappManifestByStartUrl,
+  mergeWebappExtraOrigins,
   serializeWebappCatalog,
   suggestWebappWorkspaceId,
   upsertWebappManifest,
@@ -174,10 +175,30 @@ async function onConfirm() {
   }
   const catalog = manifests.value
   // 同一 startUrl 查重：重复"创建"会生成新 workspaceId/新分区，登录态
-  // 看似丢失——命中直接打开既有工作区（W7）。
+  // 看似丢失——命中直接打开既有工作区（W7）；若填了附加允许源则合并进
+  // 既有 manifest（同 id，分区/登录态不变），这是已创建应用补 SSO 白
+  // 名单的通路。shell 会对已打开的工作区发 revealed open 更新 main 侧
+  // 策略（startUrl 不变，不导航、不重置当前页面）。
   const existing = findWebappManifestByStartUrl(catalog, startUrl.value)
   if (existing) {
-    openExisting(existing)
+    let target = existing
+    const additions = parseExtraOriginsInput()
+    if (additions.length) {
+      const merged = mergeWebappExtraOrigins(existing, additions)
+      if (merged && merged.ssoOrigins.join('|') !== (existing.ssoOrigins || []).join('|')) {
+        try {
+          await api.setSetting(WEBAPP_CATALOG_STORE_KEY, serializeWebappCatalog({
+            manifests: upsertWebappManifest(catalog, merged),
+          }))
+        } catch {
+          error.value = t('webapp.create.persistFailed')
+          return
+        }
+        await refreshWebappCatalogCache(api)
+        target = merged
+      }
+    }
+    openExisting(target)
     displayName.value = ''
     startUrl.value = ''
     extraOrigins.value = ''

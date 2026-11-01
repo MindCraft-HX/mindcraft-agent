@@ -15,6 +15,7 @@ import test from 'node:test'
 import {
   buildWebappManifestFromUserInput,
   findWebappManifestByStartUrl,
+  mergeWebappExtraOrigins,
   migrateWebappCatalogPayload,
   removeWebappManifest,
   resolveWebappWorkspaceEntry,
@@ -180,4 +181,22 @@ test('findWebappManifestByStartUrl（W7 防重复创建）：同 startUrl 命中
   assert.equal(findWebappManifestByStartUrl(list, 'not a url'), null)
   assert.equal(findWebappManifestByStartUrl(list, 'ftp://app-a.example/home'), null)
   assert.equal(findWebappManifestByStartUrl(null, 'https://app-a.example/home'), null)
+})
+
+test('mergeWebappExtraOrigins（W7 既有应用补 SSO 源）：同 id 合并并集，分区不变', () => {
+  const existing = buildWebappManifestFromUserInput({
+    displayName: '智匠 ERP',
+    startUrl: 'https://erp.example.com/customers',
+    workspaceId: 'zhijiang',
+    extraOrigins: ['https://sso.example.com'],
+  })
+  const merged = mergeWebappExtraOrigins(existing, ['https://login.example.com', 'https://sso.example.com'])
+  assert.equal(merged.workspaceId, 'zhijiang') // 同 id → persist:webapp-zhijiang 分区与登录态保留
+  assert.equal(merged.startUrl, existing.startUrl)
+  assert.deepEqual(merged.ssoOrigins, ['https://sso.example.com', 'https://login.example.com'])
+  assert.deepEqual(merged.allowedOrigins, ['https://erp.example.com'])
+  // 无新增时结果不变（调用方据此跳过写盘）
+  const noop = mergeWebappExtraOrigins(existing, ['https://sso.example.com'])
+  assert.equal(noop.ssoOrigins.join('|'), existing.ssoOrigins.join('|'))
+  assert.equal(mergeWebappExtraOrigins(null, ['https://x.example']), null)
 })

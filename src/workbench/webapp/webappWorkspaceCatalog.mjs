@@ -134,6 +134,25 @@ export function buildWebappManifestFromUserInput(input) {
 }
 
 /**
+ * 把附加允许源合并进既有 manifest（W7：已创建应用补 SSO 白名单的通路）。
+ * 同一 workspaceId → persist 分区与登录态不变；ssoOrigins 取并集去重。
+ * 注意：重建 allowedOrigins=[startUrl origin]，适用于用户创建的单源
+ * 条目；未来声明导入的多源条目需走专门编辑通路。
+ */
+export function mergeWebappExtraOrigins(manifest, extraOrigins) {
+  if (!manifest) return null
+  return buildWebappManifestFromUserInput({
+    displayName: manifest.displayName,
+    startUrl: manifest.startUrl,
+    workspaceId: manifest.workspaceId,
+    extraOrigins: [
+      ...(Array.isArray(manifest.ssoOrigins) ? manifest.ssoOrigins : []),
+      ...(Array.isArray(extraOrigins) ? extraOrigins : []),
+    ],
+  })
+}
+
+/**
  * 按起始地址查找目录条目（W7 防重复创建）：同一 startUrl 重复"创建"
  * 会经 uniquifyWorkspaceId 生成新 workspaceId → 新持久分区 → 登录态
  * "丢失"。创建前先查重，命中应直接打开既有工作区（同一 workspaceId，

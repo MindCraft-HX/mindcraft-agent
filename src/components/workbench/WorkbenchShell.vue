@@ -328,10 +328,17 @@ function onTogglePaged() {
   toggleDocumentHomePagedCommand({ store, layout: snapshot.value.layout })
 }
 
-// ---- 受管应用创建（W6）：manifest 已入目录并刷新缓存，这里只开工作区 ----
+// ---- 受管应用创建/启动器（W6/W7）：manifest 已入目录并刷新缓存 ----
 const webappCreateOpen = ref(false)
 function onWebappCreated(manifest) {
-  store.open(`webapp:${manifest.workspaceId}`, { type: 'webapp' })
+  const itemId = `webapp:${manifest.workspaceId}`
+  // 工作区已打开时补一次 revealed open：把最新 manifest（如启动器合并的
+  // 附加允许源）同步到 main 侧 record.policy——startUrl 不变不会导航，
+  // 当前页面与登录态都不受影响；未打开则不预建 view（由 controller 首开）。
+  if (snapshot.value.layout.items[itemId] && window.electronAPI?.webappOpen) {
+    void window.electronAPI.webappOpen({ manifest, requestId: `webapp-reveal-${Date.now().toString(36)}` })
+  }
+  store.open(itemId, { type: 'webapp' })
 }
 
 function sizeFractionFor(groupId) {
