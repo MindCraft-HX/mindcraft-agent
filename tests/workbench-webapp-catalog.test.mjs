@@ -14,6 +14,7 @@ import test from 'node:test'
 
 import {
   buildWebappManifestFromUserInput,
+  findWebappManifestByStartUrl,
   migrateWebappCatalogPayload,
   removeWebappManifest,
   resolveWebappWorkspaceEntry,
@@ -139,4 +140,44 @@ test('resolveWebappWorkspaceEntry：虚拟优先；目录命中空舞台；未�
   assert.deepEqual(catalogOnly.stage, { tasks: [], reports: {} })
   // 未知
   assert.equal(resolveWebappWorkspaceEntry({ dataset, catalogManifests: [], workspaceId: 'ghost' }), null)
+})
+
+test('extraOrigins（W7）：解析为 ssoOrigins——去重、排除 start origin、非法丢弃', () => {
+  const manifest = buildWebappManifestFromUserInput({
+    displayName: '智匠 ERP',
+    startUrl: 'https://erp.example.com/customers',
+    workspaceId: 'zhijiang',
+    extraOrigins: [
+      'https://sso.example.com/login?next=%2F', // 完整 URL → 取 origin
+      'https://sso.example.com',                // 重复 → 去重
+      'https://erp.example.com',                // = start origin → 排除（避免与主白名单重复计数）
+      'https://api.example.com',
+      'file:///C:/x.html',                      // 非 http(s) → 丢弃
+      'https://user:pass@evil.example',         // 内嵌凭证 → 丢弃
+      'not a url',                              // 畸形 → 丢弃
+      '',
+    ],
+  })
+  assert.ok(manifest)
+  assert.deepEqual(manifest.allowedOrigins, ['https://erp.example.com'])
+  assert.deepEqual(manifest.ssoOrigins, ['https://sso.example.com', 'https://api.example.com'])
+  // 非数组输入不炸（降级为空 SSO 白名单）
+  const noSso = buildWebappManifestFromUserInput({
+    displayName: 'x', startUrl: 'https://a.example/', workspaceId: 'x', extraOrigins: 'https://sso.example.com',
+  })
+  assert.deepEqual(noSso.ssoOrigins, [])
+})
+
+test('findWebappManifestByStartUrl（W7 防重复创建）：同 startUrl 命中既有条目', () => {
+  const existing = userManifest('app-a')
+  const list = [existing, userManifest('app-b')]
+  // 命中：返回同一 workspaceId（重开复用 persist 分区，登录态保留）
+  assert.equal(findWebappManifestByStartUrl(list, 'https://app-a.example/home'), existing)
+  assert.equal(findWebappManifestByStartUrl(list, '  https://app-a.example/home  '), existing)
+  // 不同路径/未注册/非法输入 → null
+  assert.equal(findWebappManifestByStartUrl(list, 'https://app-a.example/other'), null)
+  assert.equal(findWebappManifestByStartUrl(list, 'https://ghost.example/home'), null)
+  assert.equal(findWebappManifestByStartUrl(list, 'not a url'), null)
+  assert.equal(findWebappManifestByStartUrl(list, 'ftp://app-a.example/home'), null)
+  assert.equal(findWebappManifestByStartUrl(null, 'https://app-a.example/home'), null)
 })

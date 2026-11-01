@@ -65,5 +65,9 @@ export function projectWebappViewState(state) {
     error: state.error && typeof state.error === 'object'
       ? { code: String(state.error.code || ''), description: String(state.error.description || '').slice(0, 256) }
       : null,
+    // 导航拦截提示（W7）：code + 目标 origin（域名级），供舞台提示条展示
+    notice: state.notice && typeof state.notice === 'object'
+      ? { code: String(state.notice.code || ''), origin: String(state.notice.origin || '').slice(0, 256) }
+      : null,
   }
 }

@@ -56,6 +56,26 @@
           </div>
         </header>
 
+        <!-- 加载失败 / 导航拦截横幅（W7）：必须放在 viewport 外——原生
+             WebContentsView 恒在 DOM 之上，viewport 内的提示会被受管页面
+             覆盖而看不见（"登录后空白"曾经就是这样无声的） -->
+        <div v-if="viewSnapshot?.error" class="wa-view-banner is-error" role="alert">
+          <span class="wa-view-banner-text">
+            {{ $t('webapp.view.loadFailed') }}
+            <small v-if="viewSnapshot.error.description">{{ viewSnapshot.error.description }}</small>
+          </span>
+          <button type="button" class="wa-view-banner-action" @click="retryLoad()">{{ $t('webapp.view.retry') }}</button>
+        </div>
+        <div v-else-if="visibleNotice" class="wa-view-banner is-notice" role="status">
+          <span class="wa-view-banner-text">{{ noticeText }}</span>
+          <button
+            type="button"
+            class="wa-view-banner-dismiss"
+            :title="$t('webapp.view.dismiss')"
+            @click="dismissedNoticeKey = visibleNotice.key"
+          >×</button>
+        </div>
+
         <!-- 原生 view 挂载位：view 覆盖此矩形；覆盖层（抽屉/指引）打开时 view 隐藏 -->
         <div :ref="el => viewController.bindViewport(el)" class="wa-work-viewport">
           <p v-if="!viewSnapshot" class="wa-work-viewport-fallback">{{ $t('webapp.view.fallback') }}</p>
@@ -148,6 +168,34 @@ function onDeepLink(link) {
 function retryOpen() {
   void props.viewController?.open()
 }
+
+/** 页面加载失败后的重试：view 仍在就 reload，已回收则重新 open。 */
+function retryLoad() {
+  const vc = props.viewController
+  if (!vc) return
+  if (vc.viewEpoch?.value) void vc.reload()
+  else void vc.open()
+}
+
+// ---- 导航拦截提示（W7）：code+origin 做去重键，关闭后同一条不再弹 ----
+const dismissedNoticeKey = ref('')
+const visibleNotice = computed(() => {
+  const notice = viewSnapshot.value?.notice
+  if (!notice?.code) return null
+  const key = `${notice.code}|${notice.origin || ''}`
+  if (key === dismissedNoticeKey.value) return null
+  return { ...notice, key }
+})
+const noticeText = computed(() => {
+  const notice = visibleNotice.value
+  if (!notice) return ''
+  const key = {
+    'external-opened': 'webapp.view.externalOpened',
+    'redirect-blocked': 'webapp.view.redirectBlocked',
+    'navigation-denied': 'webapp.view.navigationDenied',
+  }[notice.code]
+  return key ? t(key, { origin: notice.origin || '—' }) : notice.code
+})
 
 /** 应用导航 = manifest.deepLinks（受管应用声明的稳定入口）。 */
 const deepLinks = computed(() => {
@@ -271,6 +319,50 @@ const spotText = computed(() => {
   font-size: 11px;
   cursor: pointer;
 }
+
+/* 加载失败/导航拦截横幅（viewport 外，原生 view 覆盖不到） */
+.wa-view-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  flex: none;
+}
+.wa-view-banner.is-error {
+  background: rgba(220, 38, 38, 0.07);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  color: #dc2626;
+}
+.wa-view-banner.is-notice {
+  background: rgba(217, 119, 6, 0.07);
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  color: var(--cc-warning, #d97706);
+}
+.wa-view-banner-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wa-view-banner-text small { display: block; opacity: 0.75; font-size: 11px; }
+.wa-view-banner-action {
+  flex: none;
+  padding: 2px 12px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.wa-view-banner-dismiss {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.wa-view-banner-dismiss:hover { opacity: 1; }
 
 /* 原生 view 挂载位：受管页面以原生矩形覆盖此处；无 view 时显示回退文案 */
 .wa-work-viewport {

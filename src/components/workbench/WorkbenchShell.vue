@@ -59,8 +59,9 @@
       :item-id="itemId"
       :state="hostPlan.states[itemId]"
     />
-    <!-- 受管应用创建对话框（W6）：strip 右端入口打开；created → store.open -->
-    <WebappCreateDialog v-model="webappCreateOpen" @created="onWebappCreated" />
+    <!-- 受管应用启动器/创建对话框（W6/W7）：strip 右端入口打开；
+         created/open 统一 store.open（open = 目录既有工作区原 id 重开） -->
+    <WebappCreateDialog v-model="webappCreateOpen" @created="onWebappCreated" @open="onWebappCreated" />
   </div>
 </template>
 

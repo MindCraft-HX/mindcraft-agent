@@ -1050,17 +1050,28 @@
 			"back": "Back",
 			"forward": "Forward",
 			"reload": "Reload",
-			"fallback": "Loading managed page…"
+			"fallback": "Loading managed page…",
+			"loadFailed": "Page failed to load",
+			"externalOpened": "External link opened in the system browser ({origin})",
+			"redirectBlocked": "Redirect to {origin} was blocked by the navigation allowlist. If this is a login/SSO address, re-create the app with that origin in “Extra allowed origins” (same start URL reuses the existing workspace and session).",
+			"navigationDenied": "A navigation was blocked by the security policy",
+			"dismiss": "Dismiss"
 		},
 		"tabs": {
-			"add": "New managed app"
+			"add": "Managed apps"
 		},
 		"create": {
-			"title": "New managed app workspace",
+			"title": "Managed app workspaces",
+			"existingTitle": "Existing apps (reopening keeps your session)",
+			"newTitle": "New app",
+			"open": "Open",
 			"nameLabel": "App name",
 			"namePlaceholder": "e.g. Zhijiang ERP",
 			"urlLabel": "Start URL (http/https)",
 			"urlPlaceholder": "https://erp.example.com/customers",
+			"extraOriginsLabel": "Extra allowed origins (optional, for login/SSO redirects)",
+			"extraOriginsPlaceholder": "https://sso.example.com, https://api.example.com",
+			"extraOriginsHint": "Separate multiple origins with commas. If login redirects to another domain, add its origin here — otherwise the redirect is blocked and the page stays blank.",
 			"idHint": "Workspace id (auto):",
 			"cancel": "Cancel",
 			"confirm": "Create & open",
@@ -1068,7 +1079,7 @@
 			"invalidUrl": "Please enter a valid http(s) start URL",
 			"persistFailed": "Failed to write catalog, please retry",
 			"bridgeMissing": "Settings storage unavailable",
-			"note": "Navigation allowlist = the start URL origin: the managed page stays within it and outbound links go to the system browser. Extra origins/SSO and connector declarations arrive with manifest import."
+			"note": "Navigation allowlist = start URL origin + extra allowed origins: the managed page stays within it and outbound links go to the system browser. Re-creating with the same start URL opens the existing workspace instead (session preserved)."
 		},
 		"guide": {
 			"title": "Page Guide",

@@ -64,6 +64,7 @@ function createWebappViewManager({
       canGoBack,
       canGoForward,
       error: record.error,
+      notice: record.notice,
     }
   }
 
@@ -100,14 +101,33 @@ function createWebappViewManager({
       publishState(record)
     }
 
+    // 导航拦截的用户可见反馈（W7）：白名单外跳转被静默 prevent 时页面
+    // 看似"空白/卡住"，必须把拦截事实经 STATE 推给舞台提示条。notice 只
+    // 带 code + 目标 origin（域名级，与既有 state.url 同一暴露面），完整
+    // URL 仍不进日志。
+    const setNotice = (code, targetUrl) => {
+      if (record.closed) return
+      let origin = ''
+      try {
+        const parsed = new URL(targetUrl)
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') origin = parsed.origin
+      } catch {
+        // 畸形 URL 不带 origin
+      }
+      record.notice = { code, origin }
+      publish()
+    }
+
     wc.on('did-navigate', (_event, url) => {
       if (record.closed) return
       record.url = url
+      record.notice = null
       publish()
     })
     wc.on('did-navigate-in-page', (_event, url) => {
       if (record.closed) return
       record.url = url
+      record.notice = null
       publish()
     })
     wc.on('did-start-loading', () => {
@@ -152,6 +172,9 @@ function createWebappViewManager({
         } catch (err) {
           logger({ kind: 'webapp-open-external-error', windowId: record.windowId, workspaceId: record.workspaceId, message: String(err && err.message || err) })
         }
+        setNotice('external-opened', url)
+      } else {
+        setNotice('navigation-denied', url)
       }
     })
     wc.on('will-redirect', (event, url) => {
@@ -162,6 +185,9 @@ function createWebappViewManager({
       const verdict = decideManagedNavigation({ policy: record.policy, targetUrl: url })
       if (verdict.action === 'allow') return
       event.preventDefault()
+      // 重定向链（典型 SSO 登录 302）被白名单拦截：不转系统浏览器（会把
+      // 登录流程扯出受管视图），但给出可见提示指引补充 SSO 白名单。
+      setNotice(verdict.action === 'open-external' ? 'redirect-blocked' : 'navigation-denied', url)
     })
 
     wc.setWindowOpenHandler(({ url }) => {
@@ -172,6 +198,7 @@ function createWebappViewManager({
         } catch (err) {
           logger({ kind: 'webapp-open-external-error', windowId: record.windowId, workspaceId: record.workspaceId, message: String(err && err.message || err) })
         }
+        setNotice('external-opened', url)
       }
       return { action: 'deny' }
     })
@@ -254,8 +281,10 @@ function createWebappViewManager({
       window: windowRecord.window,
       policy,
       url: policy.startUrl,
+      startUrl: policy.startUrl,
       loading: true,
       error: null,
+      notice: null,
       lastFactors: null,
       pendingFocus: false,
       closed: false,
@@ -278,6 +307,7 @@ function createWebappViewManager({
   function navigateRecord(record, url) {
     record.loading = true
     record.error = null
+    record.notice = null
     try {
       const result = record.view.webContents.loadURL(url)
       if (result && typeof result.catch === 'function') {
@@ -315,9 +345,13 @@ function createWebappViewManager({
 
     const existing = windowRecord.views.get(policy.workspaceId)
     if (existing && !existing.closed) {
-      // 策略可更新（受管应用声明变更后重开同一工作区）；起始地址不同则导航
+      // 策略可更新（受管应用声明变更后重开同一工作区）；只有声明的
+      // startUrl 本身变化才导航——不能拿"当前页面 URL !== startUrl"当
+      // 条件：登录/分页后当前 URL 早已离开起始页，重复 open（布局重建、
+      // 宿主重挂载）会把用户强行拉回起始页，看起来就是"又要重来"（W7）。
       existing.policy = policy
-      if (existing.url !== policy.startUrl) {
+      if (existing.startUrl !== policy.startUrl) {
+        existing.startUrl = policy.startUrl
         existing.url = policy.startUrl
         navigateRecord(existing, policy.startUrl)
       }

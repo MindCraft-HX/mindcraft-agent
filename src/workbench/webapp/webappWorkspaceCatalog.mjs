@@ -79,15 +79,19 @@ export function suggestWebappWorkspaceId(displayName, existingIds = [], base = '
 }
 
 /**
- * 创建对话框输入 → manifest（W6 最小契约）：
+ * 创建对话框输入 → manifest（W6 最小契约，W7 扩展附加允许源）：
  * - displayName 必填有界；startUrl 必须是 http(s)；
- * - allowedOrigins = [startUrl origin]（V1 不开放多 origin 编辑；
- *   SSO origin 等深配置走后续受管应用声明导入）；
+ * - allowedOrigins = [startUrl origin]；
+ * - extraOrigins（可选，字符串数组，每项为 origin 或完整 URL）→ 解析为
+ *   http(s) origin、去重、排除 startUrl origin 后放入 ssoOrigins——登录/
+ *   SSO 跨 origin 跳转链（302 redirect）必须落在导航白名单内，否则被
+ *   will-redirect 拦截表现为"登录后空白"；
  * - deepLinks/anchors/connectors 留空（接入 Phase 4 连接器时补）。
- * 非法输入返回 null（不部分构造）。
+ * 非法输入返回 null（不部分构造）；extraOrigins 中的非法项静默丢弃
+ * （与 normalizeWorkspaceManifest 的降级口径一致）。
  */
 export function buildWebappManifestFromUserInput(input) {
-  const { displayName, startUrl, workspaceId, existingIds = [] } =
+  const { displayName, startUrl, workspaceId, existingIds = [], extraOrigins = [] } =
     input && typeof input === 'object' ? input : {}
   const name = typeof displayName === 'string' ? displayName.trim() : ''
   if (!name) return null
@@ -99,6 +103,20 @@ export function buildWebappManifestFromUserInput(input) {
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
   if (url.username || url.password) return null
+  const ssoOrigins = []
+  for (const value of Array.isArray(extraOrigins) ? extraOrigins : []) {
+    let origin = ''
+    try {
+      const parsed = new URL(String(value || '').trim())
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password) {
+        origin = parsed.origin
+      }
+    } catch {
+      continue
+    }
+    if (!origin || origin === url.origin || ssoOrigins.includes(origin)) continue
+    ssoOrigins.push(origin)
+  }
   const id = workspaceId || suggestWebappWorkspaceId(name, existingIds)
   const manifest = normalizeWorkspaceManifest({
     schemaVersion: 1,
@@ -106,13 +124,32 @@ export function buildWebappManifestFromUserInput(input) {
     displayName: name,
     startUrl: url.toString(),
     allowedOrigins: [url.origin],
-    ssoOrigins: [],
+    ssoOrigins,
     deepLinks: [],
     anchors: [],
     connectors: [],
     capabilities: [],
   })
   return manifest
+}
+
+/**
+ * 按起始地址查找目录条目（W7 防重复创建）：同一 startUrl 重复"创建"
+ * 会经 uniquifyWorkspaceId 生成新 workspaceId → 新持久分区 → 登录态
+ * "丢失"。创建前先查重，命中应直接打开既有工作区（同一 workspaceId，
+ * persist:webapp-<id> 分区与登录态才留得住）。
+ */
+export function findWebappManifestByStartUrl(manifests, startUrl) {
+  let normalized = ''
+  try {
+    const url = new URL(String(startUrl || '').trim())
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    normalized = url.toString()
+  } catch {
+    return null
+  }
+  const list = Array.isArray(manifests) ? manifests : []
+  return list.find(item => item?.startUrl === normalized) || null
 }
 
 /**

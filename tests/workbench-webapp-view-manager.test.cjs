@@ -263,6 +263,58 @@ test('will-navigate 鉴权：白名单外 http(s) preventDefault + 转系统浏�
   assert.equal(h.openExternalCalls.length, 2)
 })
 
+test('openWorkspace：页面已离开 startUrl 后重复 open 不得拉回起始页（W7 回归）', () => {
+  const h = createHarness()
+  h.manager.openWorkspace({ windowId: W, window: h.win, manifest: MANIFEST })
+  const wc = h.views[0].webContents
+  // 模拟用户登录后跳到应用内深页（当前 URL 不再是 startUrl）
+  wc.emit('did-navigate', null, 'https://erp-test.mindcraft.example/customers/C-001')
+  const again = h.manager.openWorkspace({ windowId: W, window: h.win, manifest: MANIFEST })
+  assert.equal(again.status, 'revealed')
+  // 不发生任何新导航（宿主重建/分页重开保持当前页面）
+  assert.equal(wc.loadedUrls.length, 1)
+  assert.equal(h.manager.getState(W).workspaces[0].url, 'https://erp-test.mindcraft.example/customers/C-001')
+  // 声明的 startUrl 真的变了（manifest 更新）才导航
+  const moved = { ...MANIFEST, startUrl: 'https://erp-test.mindcraft.example/receipts' }
+  h.manager.openWorkspace({ windowId: W, window: h.win, manifest: moved })
+  assert.equal(wc.loadedUrls.length, 2)
+  assert.equal(wc.loadedUrls[1], moved.startUrl)
+})
+
+test('导航拦截反馈（W7）：拦截事实经 STATE.notice 推送；成功导航清除', () => {
+  const h = createHarness()
+  h.manager.openWorkspace({ windowId: W, window: h.win, manifest: MANIFEST })
+  const wc = h.views[0].webContents
+  const lastState = () => {
+    const pushes = h.rendererPushes.filter(p => p.payload.channel === CORE_CHANNELS.WEBAPP_VIEW_STATE)
+    return pushes[pushes.length - 1]?.payload.state
+  }
+  const event = { preventDefault() {} }
+  // 白名单外页内导航 → 转系统浏览器 + external-opened 提示（带目标 origin，不带完整 URL）
+  wc.emit('will-navigate', event, 'https://evil.example/phish?token=secret')
+  assert.equal(lastState().notice.code, 'external-opened')
+  assert.equal(lastState().notice.origin, 'https://evil.example')
+  assert.ok(!JSON.stringify(lastState().notice).includes('token'))
+  // SSO 302 重定向被白名单拦截 → redirect-blocked（不转系统浏览器）
+  wc.emit('will-redirect', event, 'https://sso-other.example/login')
+  assert.equal(lastState().notice.code, 'redirect-blocked')
+  assert.equal(lastState().notice.origin, 'https://sso-other.example')
+  // 非 http(s) 目标 → navigation-denied，无 origin
+  wc.emit('will-navigate', event, 'file:///C:/Windows/win.ini')
+  assert.equal(lastState().notice.code, 'navigation-denied')
+  assert.equal(lastState().notice.origin, '')
+  // 白名单内成功导航 → notice 清除（提示条随状态收敛）
+  wc.emit('did-navigate', null, 'https://erp-test.mindcraft.example/customers')
+  assert.equal(lastState().notice, null)
+  // window.open 转系统浏览器同样给出提示
+  wc.windowOpenHandler({ url: 'https://elsewhere.example/x' })
+  assert.equal(lastState().notice.code, 'external-opened')
+  // did-fail-load → error 状态推送（舞台错误横幅数据源）
+  wc.emit('did-fail-load', null, -105, 'NAME_NOT_RESOLVED')
+  assert.equal(lastState().error.code, 'load-failed')
+  assert.equal(lastState().loading, false)
+})
+
 test('closeWorkspace/destroyWindow：surface 注销 + view 从窗口摘除', () => {
   const h = createHarness()
   h.manager.openWorkspace({ windowId: W, window: h.win, manifest: MANIFEST })
