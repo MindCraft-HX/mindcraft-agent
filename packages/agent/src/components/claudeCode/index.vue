@@ -2204,12 +2204,59 @@ function onOrchestrateEnsureSession(data) {
   debugLog('sessionRefresh', 'orchestrate ensure-session materialized', { chatKey, project: project.id })
 }
 
-// 指挥控制台面板"跳转"：claude 会话切到对应 chat；codex 会话切到 CodeX 视图
-function onOrchestratorPanelJump(row) {
+// 指挥控制台面板"跳转"（beta.30 支持跨项目）：claude 会话切到对应 chat——
+// 目标在其他项目时先切换项目；项目未打开时按 row.cwd 打开（与 selectDir 同
+// 形态，populateProjectChatsFromScan 共用）并在扫描后选中目标会话。
+// codex 会话切到 CodeX 视图（跨 provider 由 codex 侧处理选中）。
+function _normCwd(s) {
+  return String(s || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+function findProjectByCwd(cwd) {
+  if (!cwd) return null
+  return projects.value.find(p => p.cwd && _normCwd(p.cwd) === _normCwd(cwd)) || null
+}
+
+async function onOrchestratorPanelJump(row) {
   if (!row) return
   if (row.provider === 'claude') {
-    const chat = projects.value.flatMap(p => p.chats || []).find(c => c.sessionId === row.chatKey)
-    if (chat) switchChat(chat.id)
+    // 全局找目标 chat（含其他已打开项目）
+    let targetProj = null
+    let chat = null
+    for (const p of projects.value) {
+      const hit = (p.chats || []).find(c => c.sessionId === row.chatKey)
+      if (hit) { targetProj = p; chat = hit; break }
+    }
+    if (chat && targetProj) {
+      if (activeProjectId.value !== targetProj.id) await switchProject(targetProj.id)
+      switchChat(chat.id)
+      return
+    }
+    // 项目未打开（或会话尚未扫描出）：按 row.cwd 打开项目后重试
+    if (!row.cwd) return
+    const proj = findProjectByCwd(row.cwd)
+    if (proj) {
+      if (activeProjectId.value !== proj.id) await switchProject(proj.id)
+      let hit = (proj.chats || []).find(c => c.sessionId === row.chatKey)
+      if (!hit) {
+        // 新编排会话可能还没进侧栏：后台扫描合并一次再找
+        await refreshProjectSessionsInBackground(proj)
+        hit = (proj.chats || []).find(c => c.sessionId === row.chatKey)
+      }
+      if (hit) switchChat(hit.id)
+      return
+    }
+    // 项目不存在：按 cwd 新建（跳转=用户明确意图，自动打开目标项目）
+    const p = createProject()
+    p.name = String(row.cwd).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p.name
+    p.cwd = row.cwd
+    p.cwdLocked = true
+    projects.value.push(p)
+    activeProjectId.value = p.id
+    activeChatId.value = null
+    setLastProjectCwd(row.cwd)
+    await populateProjectChatsFromScan(p, row.cwd, { preferSessionId: row.chatKey })
+    saveHistory()
   } else if (row.provider === 'codex') {
     switchToCodex()
   }
@@ -2775,20 +2822,10 @@ function reorderProjects({ fromIndex, toIndex }) {
   saveHistory({ immediate: true })
 }
 
-async function selectDir(project, onAfterSelect) {
-  if (!project || project.cwdLocked) return
-  if (!window.electronAPI?.claudeSelectDirectory) return
-  let dir
-  try {
-    dir = await window.electronAPI.claudeSelectDirectory()
-  } catch (e) {
-    console.warn('[selectDir] failed:', e?.message || e)
-    return
-  }
-  if (!dir) return
-  project.cwd = dir
-  project.cwdLocked = true
-  setLastProjectCwd(dir)
+// 扫描 cwd 并填充 project.chats（selectDir 与编排面板跨项目跳转共用，beta.30 抽出）。
+// preferSessionId 存在时优先选中该会话（跳转意图）；onEmptyMessage 供"目录刚
+// 设置"场景给新 chat 塞一条系统提示。返回优先选中的 chat（未命中返回 null）。
+async function populateProjectChatsFromScan(project, dir, { preferSessionId = '', onEmptyMessage = null } = {}) {
   if (!(project.chats?.length)) sidebarLoading.value = true
   try {
     const sessions = await loadProjectSessions(dir)
@@ -2821,8 +2858,11 @@ async function selectDir(project, onAfterSelect) {
           metrics: {},
         }
       })
-      const firstChatId = project.chats[0]?.id || null
-      if (firstChatId) switchChat(firstChatId)
+      const prefer = preferSessionId
+        ? project.chats.find(c => c.sessionId === preferSessionId || c.cliSessionId === preferSessionId) || null
+        : null
+      const targetId = prefer?.id || project.chats[0]?.id || null
+      if (targetId) switchChat(targetId)
       // 注册 cliSessionId 到主进程，使得在历史对话上发送消息时能 resume 旧会话
       const sessionMap = {}
       for (const c of project.chats) {
@@ -2833,12 +2873,16 @@ async function selectDir(project, onAfterSelect) {
       if (Object.keys(sessionMap).length) {
         window.electronAPI?.claudeRegisterCliSessions?.(sessionMap)
       }
-    } else if (!project.chats.length) {
+      return prefer
+    }
+    if (!project.chats.length) {
       const c = createChat()
-      if (onAfterSelect) {
-        const msg = onAfterSelect(t('agent.workDirSet', { dir }))
-        c.messages.push(msg)
-        touchChatUpdatedAt(c)
+      if (typeof onEmptyMessage === 'function') {
+        const msg = onEmptyMessage()
+        if (msg) {
+          c.messages.push(msg)
+          touchChatUpdatedAt(c)
+        }
       }
       project.chats.push(c)
       switchChat(c.id)
@@ -2846,6 +2890,26 @@ async function selectDir(project, onAfterSelect) {
   } finally {
     sidebarLoading.value = false
   }
+  return null
+}
+
+async function selectDir(project, onAfterSelect) {
+  if (!project || project.cwdLocked) return
+  if (!window.electronAPI?.claudeSelectDirectory) return
+  let dir
+  try {
+    dir = await window.electronAPI.claudeSelectDirectory()
+  } catch (e) {
+    console.warn('[selectDir] failed:', e?.message || e)
+    return
+  }
+  if (!dir) return
+  project.cwd = dir
+  project.cwdLocked = true
+  setLastProjectCwd(dir)
+  await populateProjectChatsFromScan(project, dir, {
+    onEmptyMessage: onAfterSelect ? () => onAfterSelect(t('agent.workDirSet', { dir })) : null,
+  })
   saveHistory()
   nextTick(() => focusChatInput())
 }

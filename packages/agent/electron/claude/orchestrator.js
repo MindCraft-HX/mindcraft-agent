@@ -22,7 +22,7 @@
 // 让渲染端预创建目标会话（见 claudeAgent.js / codexAgent.js 接线）。
 
 const ORCHESTRATOR_MCP_SERVER_NAME = 'mindcraft-orchestrator'
-const ORCHESTRATOR_MCP_VERSION = '1.2.0'
+const ORCHESTRATOR_MCP_VERSION = '1.3.0'
 const CHAT_KEY_TAIL_MIN_LEN = 6
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
 const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1000
@@ -161,10 +161,11 @@ function isSelfReference(commander, ctx, target) {
  * `session-${id}-${Date.now()}` 同族（`session-` 前缀 + 唯一尾段），
  * 渲染端物化（ORCHESTRATE_ENSURE_SESSION）对格式无假设，仅要求全局唯一；
  * 尾段 ≥12 位（36 进制），chatKey 尾号匹配（≥6 位）可正常引用。
+ * codex 加 `-cdx-` 中缀便于日志/取证区分 provider（功能上无约束）。
  */
-function createChatKeyForOrchestration() {
+function createChatKeyForOrchestration(provider) {
   const uniq = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
-  return `session-orch-${uniq}`
+  return String(provider) === 'codex' ? `session-orch-cdx-${uniq}` : `session-orch-${uniq}`
 }
 
 // —— 等待 ——
@@ -202,6 +203,77 @@ async function waitForChatKeys(chatKeys, timeoutMs, provider) {
   return results
 }
 
+// —— 跨项目编排活动登记（beta.30 面板"最近激活"数据源）——
+// 每次 orchestrate_send 成功（含 create / 面板分派，统一经 toolSend）登记目标
+// 会话。面板快照与工具的目标解析池据此跨项目：面板从"当前项目全部会话"
+// 改为"最近编排的会话"；send/stop/wait/status 的解析池 = 本项目扫描 ∪ 登记
+// 表（按 chatKey 去重）。运行状态经 provider runtime 全局查询，与项目是否
+// 在 UI 打开无关；项目未打开时 transcript 照常落盘，点击跳转才按需打开。
+const orchestratedTargets = new Map() // chatKey -> entry
+const ORCHESTRATED_TARGETS_LIMIT = 30
+
+function projectDisplayName(cwd) {
+  const s = String(cwd || '').replace(/[\\/]+$/, '')
+  const idx = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'))
+  return (idx >= 0 ? s.slice(idx + 1) : s) || '(未知项目)'
+}
+
+/** send/create 成功后登记（或刷新）编排目标。 */
+function recordOrchestratedTarget(entry) {
+  const chatKey = entry?.chatKey
+  if (!chatKey) return
+  orchestratedTargets.set(chatKey, {
+    provider: String(entry.provider || 'claude'),
+    chatKey,
+    title: entry.title || '(未命名)',
+    cwd: entry.cwd || '',
+    projectName: projectDisplayName(entry.cwd),
+    ...(entry.cliSessionId ? { cliSessionId: String(entry.cliSessionId) } : {}),
+    ...(entry.filePath ? { filePath: String(entry.filePath) } : {}),
+    resumeAllowed: entry.resumeAllowed !== false,
+    updatedAt: entry.updatedAt || Date.now(),
+    fileSizeBytes: entry.fileSizeBytes || 0,
+    by: entry.by || '',
+    lastAt: Date.now(),
+  })
+  // 上限淘汰最旧（lastAt 升序删除），防长期运行无限增长
+  if (orchestratedTargets.size > ORCHESTRATED_TARGETS_LIMIT) {
+    const stale = [...orchestratedTargets.entries()]
+      .sort((a, b) => (a[1].lastAt || 0) - (b[1].lastAt || 0))
+      .slice(0, orchestratedTargets.size - ORCHESTRATED_TARGETS_LIMIT)
+    for (const [k] of stale) orchestratedTargets.delete(k)
+  }
+}
+
+/** 登记表条目转 matchSession 可用的 summary 形状（带 cwd，跨项目执行依据）。 */
+function orchestratedTargetToSummary(entry) {
+  return {
+    chatKey: entry.chatKey,
+    title: entry.title,
+    cliSessionId: entry.cliSessionId || '',
+    filePath: entry.filePath || '',
+    resumeAllowed: entry.resumeAllowed,
+    cwd: entry.cwd,
+    updatedAt: entry.updatedAt,
+    fileSize: entry.fileSizeBytes,
+  }
+}
+
+/**
+ * 目标解析池：本项目扫描结果 ∪ 登记表跨项目会话（按 chatKey 去重）。
+ * 登记条目在扫描池缺位时补入（含本项目 registry 缺失场景），不产生歧义重复。
+ */
+async function resolveSessionPool(ctxCwd, provider) {
+  const rt = resolveDeps(provider)
+  const sessions = await rt.listProjectSessions(ctxCwd)
+  const pool = Array.isArray(sessions) ? sessions.slice() : []
+  const poolKeys = new Set(pool.map(s => s?.chatKey).filter(Boolean))
+  for (const entry of orchestratedTargets.values()) {
+    if (!poolKeys.has(entry.chatKey)) pool.push(orchestratedTargetToSummary(entry))
+  }
+  return pool
+}
+
 // —— 工具实现 ——
 // ctx = { cwd, provider, commander: { provider, chatKey } }
 // 返回 CallToolResult：{ content: [{ type: 'text', text }], isError? }
@@ -230,8 +302,27 @@ function resolveProviderArg(ctx, args) {
 async function toolListSessions(args) {
   const rp = resolveProviderArg(this, args)
   if (rp.error) return textResult(rp.error, true)
+  // recent:true —— 跨项目模式（beta.30）：列出最近编排过的会话（登记表，
+  // 跨 provider，带项目标注）。这些会话可直接作为 orchestrate_send 目标
+  // （send 解析池自动含登记表），实现跨项目指挥。
+  if (args?.recent === true) {
+    const lines = [...orchestratedTargets.values()].map(e => {
+      let state = null
+      try { state = resolveDeps(e.provider).getRuntimeState(e.chatKey) } catch (_) {}
+      return {
+        ...sessionBrief({ ...e, fileSize: e.fileSizeBytes }, state),
+        // 跨项目列表 title 可能撞名（不同项目同名会话），带完整 chatKey 保精确引用
+        chatKey: e.chatKey,
+        provider: e.provider,
+        project: e.projectName,
+        cwd: e.cwd,
+      }
+    })
+    return textResult(JSON.stringify({ scope: 'recent-orchestrated', cwd: this.cwd, count: lines.length, sessions: lines }))
+  }
   const rt = resolveDeps(rp.provider)
-  const sessions = await rt.listProjectSessions(this.cwd)
+  // 本项目扫描 ∪ 登记表跨项目会话（与 send 解析池一致，去重）
+  const sessions = await resolveSessionPool(this.cwd, rp.provider)
   const lines = sessions.map(s => sessionBrief(s, rt.getRuntimeState(s.chatKey)))
   return textResult(JSON.stringify({ provider: rp.provider, cwd: this.cwd, count: lines.length, sessions: lines }))
 }
@@ -244,19 +335,19 @@ async function toolSend(args) {
   const { session, prompt, run_mode: runMode = 'edit_automatically', wait = false, timeout_seconds: timeoutSeconds } = args || {}
   if (!session || !prompt) return textResult('参数缺失：需要 session 和 prompt', true)
 
-  const sessions = await rt.listProjectSessions(this.cwd)
+  // 解析池：本项目扫描 ∪ 登记表跨项目会话（beta.30 跨项目指挥）
+  const sessions = await resolveSessionPool(this.cwd, provider)
   const matched = matchSession(session, sessions)
   if (matched.error) {
     // create:true —— 目标不存在时按给定名称新建会话（worker 按需扩张，beta.29）。
-    // 仅 claude provider：新会话 = 全新 chatKey 走程序化 query（与 UI 新建首条
-    // 消息同路径），SDK 落 transcript 后 binding/registry 由既有链路自动闭环。
+    // 双 provider 同构：新会话 = 全新 chatKey 走程序化 query（与 UI 新建首条消息
+    // 同路径）。claude：SDK query 新 transcript + 早注册绑定；codex：startThread
+    // 新线程 + 首个 thread.started 事件绑定 identity 并写 registry（两侧均有
+    // 既有链路自动闭环，扫描刷新按 chatKey 索引对账回填 filePath/cliSessionId）。
     if (args?.create === true) {
-      if (rp.provider !== 'claude') {
-        return textResult('当前 provider（codex）暂不支持编排时创建新会话：请在界面新建 CodeX 会话后再派发', true)
-      }
       const name = String(session).trim().slice(0, 60)
       if (!name) return textResult('create 模式下 session 必须是新会话的名称', true)
-      const chatKey = createChatKeyForOrchestration()
+      const chatKey = createChatKeyForOrchestration(rp.provider)
       rt.log(`${provider}:orchestrate-send-create`, {
         commander: this.commander,
         newChatKey: chatKey,
@@ -269,8 +360,9 @@ async function toolSend(args) {
           prompt,
           cwd: this.cwd,
           sessionId: chatKey,
-          runMode,
-          // transcript 落会话名标签：次日扫描提取标题即用户可读名（与 UI 建会话一致）
+          ...(provider === 'claude' ? { runMode } : {}),
+          // transcript 落会话名标签：扫描提取标题即用户可读名（与 UI 建会话一致，
+          // codex 侧标题提取最优先读该标签——sessionTitleUtils 双端已实现）
           sessionName: name,
           _orchestration: {
             by: this.commander?.chatKey || '',
@@ -280,6 +372,7 @@ async function toolSend(args) {
       } catch (err) {
         return textResult(`创建并发送失败：${err?.message || err}`, true)
       }
+      recordOrchestratedTarget({ provider, chatKey, title: name, cwd: this.cwd, by: this.commander?.chatKey || '' })
       return textResult(JSON.stringify({
         sent: true,
         created: true,
@@ -316,9 +409,15 @@ async function toolSend(args) {
     }
   }
 
+  // 跨项目目标（登记表条目带 cwd）：query/ensure 用目标自己的项目目录，
+  // transcript 落对项目、渲染端物化到正确项目（本项目会话 summary 无 cwd，
+  // 回落到指挥会话目录）。
+  const targetCwd = target.cwd || this.cwd
+
   rt.log(`${provider}:orchestrate-send`, {
     commander: this.commander,
     targetChatKey: target.chatKey,
+    ...(targetCwd !== this.cwd ? { targetCwd } : {}),
     promptChars: String(prompt).length,
     runMode,
   })
@@ -326,7 +425,7 @@ async function toolSend(args) {
   try {
     await rt.runProgrammaticQuery({
       prompt,
-      cwd: this.cwd,
+      cwd: targetCwd,
       sessionId: target.chatKey,
       ...(provider === 'codex' ? {} : { runMode }),
       _orchestration: {
@@ -343,6 +442,19 @@ async function toolSend(args) {
   } catch (err) {
     return textResult(`发送失败：${err?.message || err}`, true)
   }
+
+  recordOrchestratedTarget({
+    provider,
+    chatKey: target.chatKey,
+    title: target.title,
+    cwd: targetCwd,
+    cliSessionId: target.cliSessionId,
+    filePath: target.filePath,
+    resumeAllowed: true,
+    updatedAt: target.updatedAt,
+    fileSizeBytes: target.fileSize,
+    by: this.commander?.chatKey || '',
+  })
 
   if (!wait) {
     return textResult(JSON.stringify({
@@ -367,7 +479,8 @@ async function toolStatus(args) {
   const rp = resolveProviderArg(this, args)
   if (rp.error) return textResult(rp.error, true)
   const rt = resolveDeps(rp.provider)
-  const sessions = await rt.listProjectSessions(this.cwd)
+  // 解析池 = 本项目扫描 ∪ 登记表（跨项目编排目标，beta.30）
+  const sessions = await resolveSessionPool(this.cwd, rp.provider)
   const hint = args?.session
   let list = sessions
   if (hint) {
@@ -391,7 +504,7 @@ async function toolWait(args) {
   const rt = resolveDeps(rp.provider)
   const names = Array.isArray(args?.sessions) ? args.sessions : []
   if (names.length === 0) return textResult('参数缺失：需要 sessions 数组', true)
-  const sessions = await rt.listProjectSessions(this.cwd)
+  const sessions = await resolveSessionPool(this.cwd, rp.provider)
   const targets = []
   for (const name of names) {
     const matched = matchSession(name, sessions)
@@ -421,7 +534,7 @@ async function toolStop(args) {
   const rt = resolveDeps(rp.provider)
   const { session } = args || {}
   if (!session) return textResult('参数缺失：需要 session', true)
-  const sessions = await rt.listProjectSessions(this.cwd)
+  const sessions = await resolveSessionPool(this.cwd, rp.provider)
   const matched = matchSession(session, sessions)
   if (matched.error) return textResult(matched.error, true)
   if (isSelfReference(this.commander, this, matched.session)) {
@@ -450,8 +563,12 @@ function buildToolSpecs() {
   return [
     {
       name: 'orchestrate_list_sessions',
-      description: '列出当前项目指定 provider 的所有会话（标题、chatKey 尾号、运行状态、是否可恢复）。编排前先调用它确认目标会话名称。',
-      inputSchema: { provider: providerParam },
+      description: '列出当前项目指定 provider 的所有会话（标题、chatKey 尾号、运行状态、是否可恢复），含最近编排过的跨项目会话。' +
+        'recent:true 则列出最近编排的会话（跨项目、跨 provider，带 project 标注）——跨项目指挥时先用它找目标。编排前先调用它确认目标会话名称。',
+      inputSchema: {
+        provider: providerParam,
+        recent: zz.boolean().optional().describe('true：列出最近编排过的会话（跨项目、跨 provider）'),
+      },
       handler: toolListSessions,
       write: false,
     },
@@ -464,16 +581,17 @@ function buildToolSpecs() {
     },
     {
       name: 'orchestrate_send',
-      description: '向同项目的另一个会话注入一条用户消息（底层调用，无需切换界面；目标会话 UI 会实时展示执行过程）。' +
+      description: '向另一个会话注入一条用户消息（底层调用，无需切换界面；目标会话 UI 会实时展示执行过程）。' +
+        '目标可为跨项目会话（list_sessions 里带 project/cwd 标注的会话可直接发送，transcript 落在目标项目）。' +
         '参数：session（标题或 chatKey 尾号）、prompt（完整指令文本）、run_mode（仅 claude：edit_automatically 默认自动执行；ask_before_edits 则目标会话内逐步确认）、' +
-        'create（默认 false；true 时若目标会话不存在，则以 session 为名称新建 claude 会话并直接派发，适合为新任务开新 worker）、' +
+        'create（默认 false；true 时若目标会话不存在，则以 session 为名称新建会话并直接派发，claude/codex 均支持，适合为新任务开新 worker）、' +
         'wait（默认 false 立即返回；true 则阻塞到目标会话本轮完成）、timeout_seconds（wait 模式超时，默认 1800）。' +
         '同会话运行中不可重复发送（返回 busy），先 orchestrate_wait。注意：不传 create 时只能发给 orchestrate_list_sessions 里已存在的会话。',
       inputSchema: {
         session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）；create:true 时为新会话名称'),
         prompt: zz.string().min(1).describe('要注入的完整指令文本'),
         run_mode: zz.enum(['edit_automatically', 'ask_before_edits']).optional().describe('仅 claude provider，默认 edit_automatically'),
-        create: zz.boolean().optional().describe('默认 false；true 时目标不存在则以 session 为名新建 claude 会话并派发（仅 claude provider）'),
+        create: zz.boolean().optional().describe('默认 false；true 时目标不存在则以 session 为名新建会话并派发（claude/codex 均支持）'),
         wait: zz.boolean().optional().describe('默认 false；true 时阻塞等待目标会话本轮完成'),
         timeout_seconds: timeoutParam,
         provider: providerParam,
@@ -602,35 +720,42 @@ async function dispatchOrchestratorTool(tool, args, ctx) {
 // （busy 互斥、scan 认领、预激活、_orchestrated 气泡全部生效）。
 
 /**
- * 项目内双 provider 会话快照（轻量字段，供面板轮询）。
- * @returns {Promise<Array<{provider,title,chatKey,chatKeyTail,running,resumeAllowed,updatedAt,fileSizeBytes}>>}
+ * 指挥控制台面板快照（beta.30 起数据源改为编排活动登记表）。
+ * 面板展示"最近编排的会话"（跨项目、跨 provider），不再列当前项目全部会话：
+ * 用户需求——控制台只显示本次/最近激活的目标，支持跨项目会话调用。
+ * 运行状态经 provider runtime 全局查询，与目标项目是否在 UI 打开无关；
+ * 项目未打开时 transcript 照常落盘（预激活物化按 cwd 找项目，未打开则跳过），
+ * 点击跳转时渲染端按 cwd 切换/打开项目。
+ * 登记表是主进程内存态（send 成功即登记，LRU 30），应用重启后为空——
+ * "本次激活"语义，不引入持久化（红线：编排不新增持久化）。
+ * @param {string} [_cwd] 兼容保留（旧签名按项目扫描），不再读取。
+ * @returns {Promise<Array<{provider,title,chatKey,chatKeyTail,running,resumeAllowed,updatedAt,fileSizeBytes,cwd,projectName}>>}
  */
-async function getOrchestratorPanelSnapshot(cwd) {
+async function getOrchestratorPanelSnapshot(_cwd) {
   const rows = []
-  for (const provider of PROVIDERS) {
+  for (const entry of orchestratedTargets.values()) {
     let rt
-    try { rt = resolveDeps(provider) } catch (_) { continue }
+    try { rt = resolveDeps(entry.provider) } catch (_) { continue }
+    let running = false
     try {
-      const sessions = await rt.listProjectSessions(cwd)
-      for (const s of (Array.isArray(sessions) ? sessions : [])) {
-        if (!s?.chatKey) continue
-        const state = rt.getRuntimeState(s.chatKey)
-        rows.push({
-          provider,
-          title: s.title || '(未命名)',
-          chatKey: s.chatKey,
-          chatKeyTail: String(s.chatKey).slice(-8),
-          running: Boolean(state?.running && !state.resultReceived),
-          resumeAllowed: s.resumeAllowed !== false,
-          updatedAt: s.updatedAt || 0,
-          fileSizeBytes: s.fileSize || 0,
-        })
-      }
-    } catch (err) {
-      rt.log?.(`${provider}:panel-snapshot-failed`, { error: err?.message || String(err) })
-    }
+      const state = rt.getRuntimeState(entry.chatKey)
+      running = Boolean(state?.running && !state.resultReceived)
+    } catch (_) { /* runtime 查询异常按空闲展示，行不丢 */ }
+    rows.push({
+      provider: entry.provider,
+      title: entry.title,
+      chatKey: entry.chatKey,
+      chatKeyTail: String(entry.chatKey).slice(-8),
+      running,
+      resumeAllowed: entry.resumeAllowed,
+      updatedAt: entry.updatedAt || 0,
+      fileSizeBytes: entry.fileSizeBytes || 0,
+      cwd: entry.cwd || '',
+      projectName: entry.projectName || projectDisplayName(entry.cwd),
+    })
   }
-  rows.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+  // 运行中置顶，其余按最近更新倒序（"最近激活"排序语义）
+  rows.sort((a, b) => (Number(b.running) - Number(a.running)) || ((b.updatedAt || 0) - (a.updatedAt || 0)))
   return rows
 }
 
@@ -686,5 +811,10 @@ module.exports = {
     buildToolSpecs,
     toolSpecToJsonSchema,
     ORCHESTRATOR_MCP_VERSION,
+    // 测试隔离：登记表是模块级状态，用例间需显式清空（防跨用例泄漏）
+    clearOrchestratedTargetsForTest: () => orchestratedTargets.clear(),
+    recordOrchestratedTarget,
+    getOrchestratedTargetsForTest: () => orchestratedTargets,
+    resolveSessionPool,
   },
 }

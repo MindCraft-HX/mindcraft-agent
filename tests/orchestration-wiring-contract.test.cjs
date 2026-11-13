@@ -163,17 +163,20 @@ test('切回项目恢复"上次查看的会话"+ 收起信息坞（编排期指�
   }
 })
 
-test('编排按需建会话（beta.29）：send 支持 create 模式且 codex 拒绝、sessionName 透传', () => {
+test('编排按需建会话（beta.29/30）：send 支持 create 模式且双 provider 同构、sessionName 透传', () => {
   // 背景（beta.28 用户反馈）：gaotongfont-web 项目 AI 派活时目标会话不存在，
   // orchestrate_send 报"未找到会话"后 AI 只能落盘任务书等用户手动建会话。
-  // 契约：send 带 create:true 时按 session 名新建 claude 会话（全新 chatKey +
-  // sessionName 透传保证扫描标题可读）；codex provider 明确拒绝；未传 create
+  // 契约：send 带 create:true 时按 session 名新建会话（全新 chatKey +
+  // sessionName 透传保证扫描标题可读）；claude/codex 双 provider 同构
+  // （codex 走 startThread + thread.started 绑定，链路既有）；未传 create
   // 的错误必须带 hint 引导 AI 重试，而不是静默失败。
   const src = read('packages/agent/electron/claude/orchestrator.js')
   assert.match(src, /args\?\.create === true/, 'toolSend 必须有 create 分支')
   assert.match(src, /createChatKeyForOrchestration/, 'create 分支必须生成全新 chatKey')
   assert.match(src, /session-orch-/, '编排新建会话的 chatKey 必须有专属前缀（区别于 UI 建的 session-）')
-  assert.match(src, /暂不支持编排时创建新会话/, 'codex provider create 必须明确拒绝')
+  assert.match(src, /session-orch-cdx-/, 'codex 新建会话 chatKey 必须有 cdx 区分前缀（日志/取证）')
+  // runMode 是 claude 专属语义，codex 分支不得透传（exec 单向模式无 run_mode）
+  assert.match(src, /provider === 'claude' \? \{ runMode \} : \{\}/, 'runMode 仅 claude 透传')
   assert.match(src, /sessionName: name/, 'create 分支必须透传 sessionName（transcript 会话名标签，扫描标题可读）')
   assert.match(src, /"create":\s*true/, '未传 create 的错误提示必须引导 AI 带 create 重试')
   // send 工具 schema 必须声明 create 参数（MCP 侧 LLM 可见）
@@ -182,6 +185,40 @@ test('编排按需建会话（beta.29）：send 支持 create 模式且 codex �
   assert.ok(send, 'orchestrate_send 工具必须存在')
   assert.ok(send.inputSchema.create, 'send 的 inputSchema 必须含 create 参数')
   assert.match(send.description, /create/, 'send 的 description 必须说明 create 用法')
+})
+
+test('跨项目编排（beta.30）：登记表数据源 + 解析池 + 面板跳转打开目标项目', () => {
+  // 背景：用户需求——控制台不再列当前项目全部会话，只显示本次/最近激活的
+  // 编排目标（跨项目、跨 provider）；跨项目目标在 codeHub 已打开时正常显示
+  // 运行状态，未打开时不自动渲染（transcript 落盘），点击跳转才打开项目。
+  // 契约分四层：编排核心登记表、工具解析池、面板数据源/派活 cwd、双视图跳转。
+  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  assert.match(orch, /const orchestratedTargets = new Map\(\)/, '必须有编排活动登记表（面板"最近激活"数据源）')
+  assert.match(orch, /ORCHESTRATED_TARGETS_LIMIT/, '登记表必须有 LRU 上限（内存态防无限增长）')
+  assert.match(orch, /function resolveSessionPool\(/, '必须有统一解析池（本项目扫描 ∪ 登记表）')
+  assert.match(orch, /targetCwd !== this\.cwd \? \{ targetCwd \}/, '跨项目 send 的日志必须记录目标项目目录（取证）')
+  // 快照数据源必须是登记表（getOrchestratorPanelSnapshot 内不得再按 cwd 扫描）
+  const snapIdx = orch.indexOf('async function getOrchestratorPanelSnapshot')
+  const snapBody = orch.slice(snapIdx, orch.indexOf('\n}', snapIdx))
+  assert.ok(snapIdx > 0)
+  assert.match(snapBody, /for \(const entry of orchestratedTargets\.values\(\)\)/, '快照数据源=登记表（跨项目）')
+  assert.doesNotMatch(snapBody, /listProjectSessions/, '快照不得再按项目扫描（否则跨项目目标不可见）')
+  assert.match(snapBody, /cwd: entry\.cwd \|\| ''/, '快照行必须带 cwd（渲染端派活/跳转依据）')
+
+  // 面板：跨项目行用目标 cwd 派活/停止（transcript 落目标项目）
+  const panel = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
+  assert.match(panel, /cwd: row\.cwd \|\| props\.cwd/, '面板 send/stop 必须用目标会话自己的 cwd')
+  assert.match(panel, /row\.cwd !== props\.cwd/, '跨项目行必须有项目 chip（区分来源项目）')
+
+  // 双视图：跳转支持跨项目（按 cwd 找/建项目 + 选中目标会话）
+  for (const view of ['claudeCode', 'codeX']) {
+    const src = read(`packages/agent/src/components/${view}/index.vue`)
+    assert.match(src, /findProjectByCwd/, `${view} 跳转必须支持按 cwd 定位项目`)
+    assert.match(src, /onOrchestratorPanelJump[\s\S]{0,600}switchProject/, `${view} 跨项目跳转必须先切项目再选会话`)
+  }
+  // codex 选中链：跳转意图 > 运行中 > 上次查看 > 首个（跳转不被 worker 顶走）
+  const codexSrc = read('packages/agent/src/components/codeX/index.vue')
+  assert.match(codexSrc, /pendingJump\?\.id \|\| running\?\.id \|\| lastViewed\?\.id/, 'codex 项目加载选中优先级：跳转意图最前')
 })
 
 test('script setup TDZ 红线：watch 首参必须先声明后使用（beta.24/25 ClaudeCode 白屏事故）', () => {

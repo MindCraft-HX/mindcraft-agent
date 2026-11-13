@@ -13,6 +13,11 @@
         <span class="orch-card__provider" :class="`is-${row.provider}`">
           {{ row.provider === 'codex' ? 'CodeX' : 'Claude' }}
         </span>
+        <span
+          v-if="row.cwd && row.cwd !== props.cwd"
+          class="orch-card__project"
+          :title="row.cwd"
+        >{{ row.projectName || row.cwd }}</span>
         <span class="orch-card__title" :title="row.title">{{ row.title }}</span>
         <span class="orch-card__status" :class="row.running ? 'is-running' : 'is-idle'">
           <span class="orch-card__dot"></span>{{ row.running ? $t('agent.orchPanelRunning') : $t('agent.orchPanelIdle') }}
@@ -74,8 +79,9 @@
 // 监控为主——每卡片显示运行状态/耗时/当前动作/最近输出；人工派活收进卡片
 // 操作（hover「派任务」展开内联输入），复用 orchestrate_send / orchestrate_stop
 // 全链路（busy 互斥、scan 认领、预激活、_orchestrated 气泡均生效）。
-// 数据源：主进程 orchestratorPanelSnapshot（轻量字段，3s 轮询）；
-// 本地已打开 chats 仅补充"当前动作/最新输出/耗时起点"（纯内存计算）。
+// 数据源（beta.30）：主进程编排活动登记表（orchestratorPanelSnapshot，跨项目、
+// 跨 provider 的"最近编排会话"，3s 轮询）；跨项目行带项目 chip，派活/停止落
+// 目标项目 cwd；本地已打开 chats 仅补充"当前动作/最新输出/耗时起点"（纯内存计算）。
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 
 const props = defineProps({
@@ -167,7 +173,8 @@ function showError(row, text) {
 }
 
 async function refresh() {
-  if (!props.cwd || !window.electronAPI?.orchestratorPanelSnapshot) return
+  // beta.30：快照数据源=主进程编排活动登记表（跨项目），不再依赖本面板 cwd
+  if (!window.electronAPI?.orchestratorPanelSnapshot) return
   loading.value = true
   try {
     const res = await window.electronAPI.orchestratorPanelSnapshot(props.cwd)
@@ -188,7 +195,8 @@ async function sendRow(row) {
   sending.value = new Set(sending.value).add(key)
   try {
     const res = await window.electronAPI.orchestratorPanelSend({
-      cwd: props.cwd,
+      // 跨项目行用目标自己的 cwd（transcript/物化落目标项目）
+      cwd: row.cwd || props.cwd,
       session: row.chatKey,
       prompt,
       provider: row.provider,
@@ -219,7 +227,7 @@ async function stopRow(row) {
   stopping.value = new Set(stopping.value).add(key)
   try {
     const res = await window.electronAPI.orchestratorPanelStop({
-      cwd: props.cwd,
+      cwd: row.cwd || props.cwd,
       session: row.chatKey,
       provider: row.provider,
     })
@@ -242,11 +250,6 @@ onMounted(() => {
     void refresh()
   }, POLL_INTERVAL_MS)
   elapsedTimer = setInterval(() => { nowTick.value = Date.now() }, 1000)
-})
-
-watch(() => props.cwd, () => {
-  rows.value = []
-  void refresh()
 })
 
 onBeforeUnmount(() => {
@@ -300,6 +303,19 @@ defineExpose({ refresh })
 }
 .orch-card__provider.is-codex { color: #2f9e8f; border-color: rgba(47, 158, 143, 0.45); }
 .orch-card__provider.is-claude { color: var(--cc-accent, #e8a23d); border-color: rgba(232, 162, 61, 0.45); }
+/* 跨项目行 chip（beta.30）：目标会话不在当前项目时标注来源项目 */
+.orch-card__project {
+  flex: none;
+  max-width: 120px;
+  font-size: 10px;
+  color: var(--cc-text-muted);
+  border: 1px dashed var(--cc-border);
+  border-radius: 5px;
+  padding: 1px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .orch-card__title {
   flex: 1 1 auto;
   min-width: 0;

@@ -10,7 +10,7 @@
 const assert = require('node:assert/strict')
 const http = require('node:http')
 const path = require('node:path')
-const test = require('node:test')
+const { test, beforeEach } = require('node:test')
 
 const orchestrator = require(path.join(__dirname, '..', 'packages/agent/electron/claude/orchestrator'))
 const { startOrchestratorHttpBridge } = require(path.join(__dirname, '..', 'packages/agent/electron/orchestratorBridge/httpServer'))
@@ -50,41 +50,67 @@ function registerFixtureDeps({ runningKeys = [] } = {}) {
 
 const fixtureState = { sent: [], claims: [], aborted: [] }
 
-test('panel snapshot: 双 provider 轻量字段 + running 合并 + 按更新时间排序', async () => {
-  registerFixtureDeps({ runningKeys: ['codex::scan-abc123'] })
+// 登记表是模块级状态（beta.30 面板数据源），用例间显式清空防泄漏
+beforeEach(() => {
+  orchestrator._internal.clearOrchestratedTargetsForTest()
+  fixtureState.sent.length = 0
+  fixtureState.claims.length = 0
+  fixtureState.aborted.length = 0
+})
+
+test('panel snapshot（beta.30）: 数据源=登记表，跨项目行带 cwd/projectName，running 置顶', async () => {
+  registerFixtureDeps({ runningKeys: ['codex::xproj-8888'] })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '优化2',
+    cwd: 'D:/proj', cliSessionId: 'uuid-2', filePath: 'w2.jsonl', by: 'console', updatedAt: 200,
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex::xproj-8888', title: '别的项目实验',
+    cwd: 'D:/other-project', by: 'console', updatedAt: 100,
+  })
   const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
-  assert.equal(rows.length, 3)
+  assert.equal(rows.length, 2, '只列登记表会话（本项目扫描会话不再入快照）')
   // 轻量字段白名单：不允许携带 messages 等重负载
   for (const row of rows) {
     for (const key of Object.keys(row)) {
       assert.ok(
-        ['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes'].includes(key),
+        ['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName'].includes(key),
         `snapshot row 含非白名单字段: ${key}`
       )
     }
   }
-  const codexRow = rows.find(r => r.provider === 'codex')
+  // running 置顶（codex 行 updatedAt 更旧但 running，须排第一）
+  const codexRow = rows[0]
+  assert.equal(codexRow.provider, 'codex')
   assert.equal(codexRow.running, true)
-  assert.equal(codexRow.resumeAllowed, false)
+  assert.equal(codexRow.cwd, 'D:/other-project')
+  assert.equal(codexRow.projectName, 'other-project')
   const claudeIdle = rows.find(r => r.chatKey === 'claude::cmd-aabbccdd-2222')
   assert.equal(claudeIdle.running, false)
-  // updatedAt 降序
-  assert.ok(rows[0].updatedAt >= rows[1].updatedAt && rows[1].updatedAt >= rows[2].updatedAt)
+  assert.equal(claudeIdle.projectName, 'proj')
 })
 
-test('panel snapshot: 未注册的 provider 被跳过且不抛错', async () => {
-  // 只注册 claude（codex 覆盖为坏实现会抛错——改为临时不注册不可行，Map 已注册），
-  // 此处验证 listProjectSessions 抛错时另一 provider 仍完整返回。
-  orchestrator.registerOrchestratorProvider('codex', {
-    listProjectSessions: async () => { throw new Error('codex scan down') },
-    getRuntimeState: () => null,
-    log: () => {},
-  })
-  const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
-  assert.equal(rows.filter(r => r.provider === 'claude').length, 2)
-  assert.equal(rows.filter(r => r.provider === 'codex').length, 0)
-  // 恢复双 provider fixture
+test('panel snapshot（beta.30）: 登记表为空时返回空数组（应用重启后"最近激活"从零开始）', async () => {
   registerFixtureDeps()
+  const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
+  assert.deepEqual(rows, [])
+})
+
+test('panel send（beta.30）: 发送成功即登记目标，跨项目目标保留其 cwd', async () => {
+  registerFixtureDeps()
+  const res = await orchestrator.dispatchOrchestratorPanelSend({
+    cwd: 'D:/proj',
+    session: '优化2',
+    prompt: '从面板下发',
+    provider: 'claude',
+  })
+  assert.equal(res.isError, false, res.content?.[0]?.text)
+  const table = orchestrator._internal.getOrchestratedTargetsForTest()
+  assert.equal(table.size, 1)
+  const entry = table.get('claude::cmd-aabbccdd-2222')
+  assert.equal(entry.cwd, 'D:/proj')
+  assert.equal(entry.title, '优化2')
+  assert.equal(entry.by, 'console')
 })
 
 test('panel send: 走 orchestrate_send 全链路，commander=ui/console 永不自指', async () => {

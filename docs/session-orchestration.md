@@ -1,7 +1,7 @@
 # 会话编排（Session Orchestration）
 
-> 状态：P1 已落地（2026-11-13，双 provider + 指挥控制台 + 预激活）。本文是该能力的
-> 架构契约，改动编排行为前先读本文。
+> 状态：P1 已落地（2026-11-13，双 provider + 指挥控制台 + 预激活；beta.30 起支持
+> 跨项目目标与"最近激活"面板）。本文是该能力的架构契约，改动编排行为前先读本文。
 > 关联代码：`packages/agent/electron/claude/orchestrator.js`（编排核心，provider 无关）、
 > `packages/agent/electron/orchestratorBridge/`（CodeX 触发面）、
 > `claudeAgent.js` / `codexAgent.js`（驱动层接线）、
@@ -11,10 +11,11 @@
 
 ## 1. 能力定义
 
-一个"指挥"会话（普通 ClaudeCode 或 CodeX 会话）可以驱动**同项目的其他会话（两种
-provider 皆可）**：注入用户消息、查询状态、等待完成、中止运行。被驱动的会话在 UI 上
-获得与手动输入完全一致的实时效果（流式消息、运行状态、权限弹窗），全程不需要切换
-会话、不模拟鼠标键盘。人也可以通过"指挥控制台"面板以同样链路直接分派。
+一个"指挥"会话（普通 ClaudeCode 或 CodeX 会话）可以驱动**其他会话（两种 provider
+皆可，beta.30 起含跨项目会话）**：注入用户消息、查询状态、等待完成、中止运行。
+被驱动的会话在 UI 上获得与手动输入完全一致的实时效果（流式消息、运行状态、权限
+弹窗），全程不需要切换会话、不模拟鼠标键盘。人也可以通过"指挥控制台"面板以同样
+链路直接分派。
 
 动机：多会话并行实验场景（如 gt-font-factory 的 V3 实验线）此前只能靠人工在会话间
 中转指令，或用 RPA 模拟键鼠，既慢又不可审计。
@@ -92,22 +93,47 @@ default_tools_approval_mode = "approve"   # 枚举 auto/prompt/writes/approve
 
 目标 provider 是 codex 时不发送 `runMode`（exec 单向模式无 run_mode 语义）。
 
-### 3.1 按需建会话（create 模式，beta.29）
+### 3.1 按需建会话（create 模式，beta.29 起，beta.30 双 provider）
 
 `orchestrate_send` 带 `create: true` 且目标会话不存在时，以 `session` 为名称
-**新建 claude 会话**并直接派发（worker 按需扩张：新任务开新会话，不必先让用户
-去 UI 手动建）。实现要点：
+**新建会话**并直接派发（worker 按需扩张：新任务开新会话，不必先让用户
+去 UI 手动建）。claude / codex 双 provider 同构：
 
-- 新 chatKey 由核心层生成（`session-orch-<36进制时间戳+随机>` 专属前缀，
-  渲染端 ORCHESTRATE_ENSURE_SESSION 物化对格式无假设）；
+- 新 chatKey 由核心层生成（claude：`session-orch-<uniq>`；codex：
+  `session-orch-cdx-<uniq>`，36 进制时间戳+随机尾段，渲染端
+  ORCHESTRATE_ENSURE_SESSION 物化对格式无假设）；
 - `sessionName` 随 query 透传 → transcript 落 `<mindcraft_session_name>` 标签，
-  次日扫描标题即用户可读名（与 UI 建会话一致）；
-- 与 UI 新建会话首条消息同路径：SDK 落 transcript 后 cliSessionId 绑定、
-  registry record 由既有链路（early session_id 注册 + binding repair）自动闭环；
-- **仅 claude provider**：codex 侧明确拒绝（CLI 会话创建语义不同），提示在
-  界面新建后派发；
+  扫描标题即用户可读名（与 UI 建会话一致，双端标题提取最优先读该标签）；
+- 与 UI 新建会话首条消息同路径，身份绑定由既有链路自动闭环：
+  - claude：SDK 流首 `session_id` 早注册（AGENT_EARLY_CLI_SESSION）+ binding repair；
+  - codex：`startThread` 新线程 → 首个 `thread.started` 事件经
+    `bindCodexThreadIdentity` 绑定 identity 并写 registry；
+  - 双端渲染端扫描刷新按 chatKey 索引对账，回填 filePath/cliSessionId，无重复条目；
+- `runMode` 仅 claude 透传（codex exec 单向模式无 run_mode 语义）；
 - 未传 `create` 且目标不存在：错误附 `hint` 引导模型带 `create: true` 重试
   （beta.28 用户反馈：AI 报"未找到会话"后只能落盘任务书等用户手动建会话）。
+
+### 3.2 跨项目目标（beta.30）
+
+指挥会话可以驱动**其他项目**的会话（此前限同 cwd）：
+
+- **登记表**（`orchestratedTargets`，主进程 Map，chatKey→entry，LRU 30）：
+  每次 `orchestrate_send` 成功（普通 + create + 面板分派，统一经 `toolSend`）
+  登记目标会话（provider/title/cwd/projectName/cliSessionId/filePath/by/lastAt）。
+  内存态不持久化（红线：编排不新增持久化），应用重启后为空——"本次/最近激活"语义；
+- **解析池**（`resolveSessionPool`）：`send/status/wait/stop` 的目标解析 =
+  本项目扫描 ∪ 登记表（按 chatKey 去重）。顺带修复 registry 缺失 chatKey 的
+  本项目会话被静默跳过的老问题；
+- **跨项目执行**：目标 summary 带 `cwd` 时，`payload.cwd` / ensure / transcript
+  落**目标项目**（本项目会话无 cwd 字段，回落指挥会话 cwd）；日志记录
+  `targetCwd` 取证；
+- **发现入口**：`orchestrate_list_sessions { recent: true }` 列登记表会话
+  （跨 provider，带 `project`/`cwd`/完整 `chatKey` 标注，title 跨项目可能撞名）；
+- **预激活边界**：`ORCHESTRATE_ENSURE_SESSION` 渲染端按 cwd 找项目物化——目标
+  项目未在 codeHub 打开时无处物化（不自动打开项目），transcript 照常落盘，
+  打开目标项目时从官方 JSONL 恢复。这与 §4.6 的懒挂载边界一致；
+- **运行状态**：面板与 `status` 经 provider runtime 全局查询，与目标项目是否
+  在 UI 打开无关。
 
 ## 4. 关键语义
 
@@ -185,17 +211,25 @@ claude 侧物化在 `claudeCode/index.vue` 的 `onOrchestrateEnsureSession`（�
 ### 4.7 指挥控制台面板
 
 `agentCommon/OrchestratorPanel.vue`，挂 ClaudeCode 与 CodeX 两视图工具栏下方，
-默认折叠。数据源 `ORCHESTRATOR_PANEL_SNAPSHOT`（轻量字段白名单：
-provider/title/chatKey/chatKeyTail/running/resumeAllowed/updatedAt/fileSizeBytes，
-展开时 3s 轮询，document.hidden 跳过）；活动摘要从本地已打开 chats 内存计算，
-**不**经 IPC 传完整 messages（性能红线）。跳转：同 provider 切 chat，跨 provider
-切视图。面板自身会话从列表排除。
+默认折叠。数据源 `ORCHESTRATOR_PANEL_SNAPSHOT`（**beta.30 起为编排活动登记表**：
+"本次/最近编排的会话"，跨项目跨 provider，不再列当前项目全部会话；轻量字段
+白名单：provider/title/chatKey/chatKeyTail/running/resumeAllowed/updatedAt/
+fileSizeBytes/cwd/projectName，展开时 3s 轮询，document.hidden 跳过）；运行中
+置顶、其余按 updatedAt 倒序。跨项目行带项目名 chip；面板派活/停止传
+`row.cwd || props.cwd`（跨项目时 transcript 落目标项目）。活动摘要从本地已打开
+chats 内存计算，**不**经 IPC 传完整 messages（性能红线）。
+
+跳转（beta.30 跨项目）：同 provider 先按 `row.cwd` 定位项目（`findProjectByCwd`，
+未打开则按 cwd 新建项目并扫描）再选中目标会话；codex 侧选中优先级链含
+`pendingJump`（跳转意图 > 运行中 > 上次查看 > 首个）；claude 侧经共用
+`populateProjectChatsFromScan`。跨 provider 切视图。面板自身会话从列表排除。
 
 ## 5. 数据与红线
 
-- 编排不新增持久化：目标解析走 SQLite sessions/scan 缓存，取证走
-  `logRunLifecycleEvent`（`claude:orchestrate-send`、`codex:orchestrate-send` 等），
-  不写官方目录、不加 sidecar。
+- 编排不新增持久化：目标解析走 SQLite sessions/scan 缓存 + 内存登记表
+  （`orchestratedTargets`，LRU 30，重启即空），取证走
+  `logRunLifecycleEvent`（`claude:orchestrate-send`、`codex:orchestrate-send`
+  等），不写官方目录、不加 sidecar。
 - 编排目标不含 Codex 原生 subagent 线程（`spawn_agent` 产生的 rollout）：
   扫描层 `extractCodexSessionSummary` 对 `thread_source==='subagent'` 返回
   null，入库/claim 另有防御，存量经 v6 迁移清理。subagent 由其父 CLI 进程
@@ -212,4 +246,4 @@ provider/title/chatKey/chatKeyTail/running/resumeAllowed/updatedAt/fileSizeBytes
 
 - 编排历史与复跑（编排元数据持久化，归属 MindCraft 自有数据）。
 - CodeX 侧人工门禁（需 app-server 双向协议替代 exec 单向模式后才有审批回路）。
-- 跨项目编排（当前限同 cwd，列表来自 `listProjectSessions(cwd)`）。
+- 跨 provider 跳转的"切视图后自动选中目标会话"（当前跨 provider 只切视图）。

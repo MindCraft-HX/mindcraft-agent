@@ -8,7 +8,7 @@
 
 const assert = require('node:assert/strict')
 const path = require('node:path')
-const test = require('node:test')
+const { test, beforeEach } = require('node:test')
 
 const orchestrator = require(path.join(__dirname, '..', 'packages/agent/electron/claude/orchestrator'))
 const { matchSession, isSelfReference, chatKeyTailMatches } = orchestrator._internal
@@ -19,6 +19,11 @@ const SESSIONS = [
   { chatKey: 'claude::cmd-aabbccdd-3333', title: '矢量算法V3优化3', cliSessionId: 'uuid-w3', filePath: 'w3.jsonl', resumeAllowed: true },
   { chatKey: 'claude::cmd-aabbccdd-4444', title: '矢量算法V3优化4', cliSessionId: 'uuid-w4', filePath: 'w4.jsonl', resumeAllowed: false },
 ]
+
+// 登记表是模块级状态（beta.30 跨项目编排活动表），用例间显式清空防泄漏
+beforeEach(() => {
+  orchestrator._internal.clearOrchestratedTargetsForTest()
+})
 
 test('matchSession: title 精确匹配（忽略大小写）', () => {
   const r = matchSession('矢量算法V3优化2', SESSIONS)
@@ -267,7 +272,7 @@ test('toolSend: create:true 目标不存在时新建会话并派发（beta.29 wo
   assert.ok(logs.some(([e]) => e === 'claude:orchestrate-send-create'))
 })
 
-test('toolSend: create:true 对 codex provider 明确拒绝（暂不支持按需建会话）', async () => {
+test('toolSend: create:true 对 codex provider 同样新建会话并派发（session-orch-cdx- 前缀，不带 runMode）', async () => {
   const sent = []
   const codexDeps = {
     listProjectSessions: async () => [],
@@ -282,11 +287,20 @@ test('toolSend: create:true 对 codex provider 明确拒绝（暂不支持按需
   // codex 指挥会话经 HTTP bridge（dispatchOrchestratorTool）分发，ctx 带 provider；
   // buildOrchestratorMcpServer 是 ClaudeCode 进程内入口，恒为 claude 身份。
   const r = await orchestrator.dispatchOrchestratorTool('orchestrate_send',
-    { session: '新worker', prompt: 'x', create: true },
+    { session: '新worker', prompt: '评估一下', create: true },
     { provider: 'codex', cwd: 'D:/proj', commander: { provider: 'codex', chatKey: 'codex::cmd-1' }, allowWrite: true })
-  assert.equal(r.isError, true)
-  assert.ok(/暂不支持编排时创建新会话/.test(r.content[0].text))
-  assert.equal(sent.length, 0)
+  assert.equal(r.isError, false)
+  assert.equal(sent.length, 1)
+  // codex 专属前缀（日志/取证区分 provider；功能上无格式约束）
+  assert.match(sent[0].sessionId, /^session-orch-cdx-[a-z0-9]{10,}$/)
+  assert.equal(sent[0].sessionName, '新worker')
+  assert.equal(sent[0]._orchestration.by, 'codex::cmd-1')
+  assert.equal(sent[0]._orchestration.target.title, '新worker')
+  // runMode 是 claude 专属语义（codex exec 单向模式无 run_mode），不透传
+  assert.equal('runMode' in sent[0], false)
+  const payload = JSON.parse(r.content[0].text)
+  assert.equal(payload.created, true)
+  assert.equal(payload.provider, 'codex')
 })
 
 test('toolSend: 未传 create 且目标不存在时，错误提示 create 通路（AI 一步重试不再落盘等建）', async () => {
@@ -308,4 +322,154 @@ test('toolSend: 未传 create 且目标不存在时，错误提示 create 通路
   const payload = JSON.parse(r.content[0].text)
   assert.equal(payload.error, '未找到会话 "字库选型清单"')
   assert.ok(/"create":\s*true/.test(payload.hint))
+})
+
+// —— beta.30：跨项目编排（登记表 + 解析池 + 面板"最近激活"）——
+
+test('toolSend: 登记表跨项目目标可解析，query/ensure 落目标项目 cwd（beta.30 跨项目指挥）', async () => {
+  const sent = []
+  const logs = []
+  orchestrator.initOrchestrator({
+    // 本项目扫描不含"跨项目worker"——只有登记表知道它
+    listProjectSessions: async () => SESSIONS,
+    runProgrammaticQuery: async (p) => { sent.push(p) },
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: (e, d) => logs.push([e, d]),
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude',
+    chatKey: 'claude::xproj-worker-9999',
+    title: '跨项目worker',
+    cwd: 'D:/other-project',
+    cliSessionId: 'uuid-xp',
+    filePath: 'xp.jsonl',
+    resumeAllowed: true,
+    by: 'claude::cmd-aabbccdd-1111',
+  })
+  orchestrator.setSdkLoader(async () => ({ createSdkMcpServer: (opts) => ({ tools: opts.tools }) }))
+  const server = await orchestrator.buildOrchestratorMcpServer({
+    cwd: 'D:/proj', commander: { provider: 'claude', chatKey: 'claude::cmd-aabbccdd-1111' }, orchestrationDriven: false,
+  })
+  const sendTool = server.tools.find(t => t.name === 'orchestrate_send')
+  const ok = await sendTool.handler({ session: '跨项目worker', prompt: '去别的项目干活' })
+  assert.equal(ok.isError, false)
+  assert.equal(sent.length, 1)
+  // 跨项目执行语义：payload.cwd = 目标会话自己的项目目录（transcript/物化落对项目）
+  assert.equal(sent[0].cwd, 'D:/other-project')
+  assert.equal(sent[0].sessionId, 'claude::xproj-worker-9999')
+  assert.equal(sent[0]._orchestration.target.title, '跨项目worker')
+  // 日志记录跨项目目标目录（取证）
+  assert.ok(logs.some(([, d]) => d && d.targetCwd === 'D:/other-project'))
+})
+
+test('resolveSessionPool: 本项目扫描 ∪ 登记表，按 chatKey 去重不产生重复条目', async () => {
+  orchestrator.initOrchestrator({
+    listProjectSessions: async () => SESSIONS,
+    runProgrammaticQuery: async () => {},
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+  // 本项目已有 2222 + 登记表同 chatKey 条目（跨 provider 也可能同 key 语义）→ 只保留一条
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '矢量算法V3优化2', cwd: 'D:/proj', by: 'x',
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex::xproj-7777', title: '远端codex会话', cwd: 'D:/far', by: 'x',
+  })
+  const pool = await orchestrator._internal.resolveSessionPool('D:/proj', 'claude')
+  const keys = pool.map(s => s.chatKey)
+  assert.equal(keys.filter(k => k === 'claude::cmd-aabbccdd-2222').length, 1, '同 chatKey 不得重复')
+  assert.ok(keys.includes('claude::cmd-aabbccdd-1111'), '本项目扫描会话在池内')
+  assert.ok(keys.includes('codex::xproj-7777'), '登记表跨 provider 条目入池（send 可直接选中）')
+})
+
+test('toolListSessions recent:true: 跨项目跨 provider 列登记表会话，带 project/cwd 标注', async () => {
+  orchestrator.initOrchestrator({
+    listProjectSessions: async () => SESSIONS,
+    runProgrammaticQuery: async () => {},
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+  orchestrator.registerOrchestratorProvider('codex', {
+    listProjectSessions: async () => [],
+    runProgrammaticQuery: async () => {},
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '本项目worker', cwd: 'D:/proj', by: 'x',
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex::xproj-7777', title: '远端codex会话', cwd: 'D:/far-project', by: 'x',
+  })
+  const r = await orchestrator.dispatchOrchestratorTool('orchestrate_list_sessions', { recent: true },
+    { provider: 'claude', cwd: 'D:/proj', commander: { provider: 'claude', chatKey: 'claude::cmd-aabbccdd-1111' } })
+  const payload = JSON.parse(r.content[0].text)
+  assert.equal(payload.scope, 'recent-orchestrated')
+  assert.equal(payload.sessions.length, 2)
+  const far = payload.sessions.find(s => s.chatKey === 'codex::xproj-7777')
+  assert.equal(far.provider, 'codex')
+  assert.equal(far.project, 'far-project')
+  assert.equal(far.cwd, 'D:/far-project')
+})
+
+test('面板快照（beta.30）：数据源=登记表（跨项目），running 置顶，行带 cwd/projectName', async () => {
+  orchestrator.initOrchestrator({
+    listProjectSessions: async () => SESSIONS,
+    runProgrammaticQuery: async () => {},
+    // 3333 在跑但未登记（本项目扫描会话）→ 快照不得含它；
+    // run-0002 已登记且在跑 → 置顶
+    getRuntimeState: (chatKey) => {
+      if (chatKey === 'claude::cmd-aabbccdd-3333') return { running: true, resultReceived: false, runId: 'r-run' }
+      if (chatKey === 'claude::xproj-run-0002') return { running: true, resultReceived: false, runId: 'r2' }
+      return null
+    },
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::xproj-idle-0001', title: '空闲跨项目worker', cwd: 'D:/other-project', by: 'x',
+    updatedAt: 2000,
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::xproj-run-0002', title: '运行中跨项目worker', cwd: 'D:/other-project', by: 'x',
+    updatedAt: 1000,
+  })
+  // 快照不再读 cwd（旧签名兼容保留）；断言数据源是登记表
+  const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
+  assert.equal(rows.length, 2, '只列登记表会话，不再列本项目扫描会话')
+  assert.ok(!rows.some(r => r.chatKey === 'claude::cmd-aabbccdd-3333'), '未登记的本项目会话不入快照')
+  // running 置顶（run-0002 updatedAt 更旧但 running，须排第一）
+  assert.equal(rows[0].chatKey, 'claude::xproj-run-0002')
+  assert.equal(rows[0].running, true)
+  assert.equal(rows[1].chatKey, 'claude::xproj-idle-0001')
+  for (const row of rows) {
+    assert.ok(['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName'].every(k => k in row),
+      `快照行字段完整：${Object.keys(row).join(',')}`)
+    assert.equal(row.cwd, 'D:/other-project')
+    assert.equal(row.projectName, 'other-project')
+  }
+})
+
+test('登记表 LRU：上限 30，最旧（lastAt）淘汰', () => {
+  for (let i = 0; i < 35; i++) {
+    orchestrator._internal.recordOrchestratedTarget({
+      provider: 'claude', chatKey: `claude::lru-${String(i).padStart(4, '0')}`, title: `t${i}`, cwd: 'D:/p', by: 'x',
+    })
+  }
+  const table = orchestrator._internal.getOrchestratedTargetsForTest()
+  assert.equal(table.size, 30)
+  assert.ok(!table.has('claude::lru-0000'), '最早登记的条目被淘汰')
+  assert.ok(!table.has('claude::lru-0004'))
+  assert.ok(table.has('claude::lru-0005'), '第 6 条起保留')
+  assert.ok(table.has('claude::lru-0034'), '最新条目保留')
 })

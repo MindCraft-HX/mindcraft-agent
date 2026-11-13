@@ -775,7 +775,7 @@
 		"contextWindowAuto": "Effective: auto",
 		"orchestratorConsoleTag": "From orchestration console",
 		"orchPanelTitle": "Orchestration Console",
-		"orchPanelEmpty": "No other sessions in this project",
+		"orchPanelEmpty": "No orchestration activity yet — sessions you dispatch to (including cross-project) will appear here",
 		"orchPanelRunning": "Running",
 		"orchPanelIdle": "Idle",
 		"orchPanelRunningCount": "{n} running",

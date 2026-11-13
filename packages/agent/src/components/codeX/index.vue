@@ -1556,12 +1556,60 @@ function refreshOrchPanel() {
   void orchPanelRef.value?.refresh?.()
 }
 
-// 指挥控制台面板"跳转"：codex 会话切到对应 chat；claude 会话切到 ClaudeCode 视图
-function onOrchestratorPanelJump(row) {
+// 指挥控制台面板"跳转"（beta.30 支持跨项目）：codex 会话切到对应 chat——
+// 目标在其他项目时先切换项目；项目未打开时按 row.cwd 打开（与 selectDir 同
+// 形态）并等待扫描后选中目标会话（_pendingJumpSessionId 暂存跳转意图）。
+// claude 会话切到 ClaudeCode 视图（跨 provider 由 claude 侧处理选中）。
+const _pendingJumpSessionId = ref(null)
+
+function _normCwd(s) {
+  return String(s || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+function findProjectByCwd(cwd) {
+  if (!cwd) return null
+  return projects.value.find(p => p.cwd && _normCwd(p.cwd) === _normCwd(cwd)) || null
+}
+
+async function onOrchestratorPanelJump(row) {
   if (!row) return
   if (row.provider === 'codex') {
-    const chat = projects.value.flatMap(p => p.chats || []).find(c => c.sessionId === row.chatKey)
-    if (chat) switchChat(chat.id)
+    // 全局找目标 chat（含其他已打开项目）
+    let targetProj = null
+    let chat = null
+    for (const p of projects.value) {
+      const hit = (p.chats || []).find(c => c.sessionId === row.chatKey)
+      if (hit) { targetProj = p; chat = hit; break }
+    }
+    if (chat && targetProj) {
+      if (activeProjectId.value !== targetProj.id) switchProject(targetProj.id)
+      switchChat(chat.id)
+      return
+    }
+    // 项目未打开（或会话尚未扫描）：按 row.cwd 打开项目后重试
+    if (!row.cwd) return
+    const proj = findProjectByCwd(row.cwd)
+    if (proj) {
+      if (activeProjectId.value !== proj.id) switchProject(proj.id)
+      // 扫描刷新一次（新建的编排会话可能还没进侧栏），选中链消费跳转意图
+      _pendingJumpSessionId.value = row.chatKey
+      sidebarLoading.value = true
+      try { await loadProjectChatsFromCodexSessions(proj, proj.cwd) } finally { sidebarLoading.value = false }
+      return
+    }
+    // 项目不存在：按 cwd 新建（跳转=用户明确意图，自动打开目标项目）
+    const id = nextProjectId()
+    const name = String(row.cwd).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || t('agent.newProject')
+    const newProj = { id, name, cwd: row.cwd, cwdLocked: true, chats: [] }
+    projects.value.push(newProj)
+    activeProjectId.value = id
+    activeChatId.value = null
+    _pendingJumpSessionId.value = row.chatKey
+    setLastProjectCwd(row.cwd)
+    loadProjectSettings(newProj)
+    sidebarLoading.value = true
+    try { await loadProjectChatsFromCodexSessions(newProj, row.cwd) } finally { sidebarLoading.value = false }
+    saveHistory()
   } else if (row.provider === 'claude') {
     switchToClaude()
   }
@@ -1628,11 +1676,16 @@ async function loadProjectChatsFromCodexSessions(proj, cwd) {
     chat.cwd = cwd
     proj.chats = [chat]
   }
-  // 选中优先级：运行中会话 > 上次查看（编排期指挥会话不被 worker 顶走）> 首个
+  // 选中优先级：面板跨项目跳转意图 > 运行中会话 > 上次查看（编排期指挥会话
+  // 不被 worker 顶走）> 首个（beta.30：orchestrator panel jump 消费点）
+  const pendingJump = _pendingJumpSessionId.value
+    ? proj.chats.find(c => c.sessionId === _pendingJumpSessionId.value || c.cliSessionId === _pendingJumpSessionId.value)
+    : null
   const running = proj.chats.find(c => c.thinking)
   const lastViewed = proj.chats.find(c => c.id === proj._lastViewedChatId)
-  const targetId = running?.id || lastViewed?.id || proj.chats[0]?.id || null
+  const targetId = pendingJump?.id || running?.id || lastViewed?.id || proj.chats[0]?.id || null
   if (targetId) switchChat(targetId)
+  if (pendingJump) _pendingJumpSessionId.value = null
 }
 
 async function refreshProjectSessionsInBackground(project) {

@@ -65,9 +65,10 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
   // 预激活、_orchestrated 气泡对面板分派同样生效）
   {
     const orchestrator = require('./claude/orchestrator')
+    // beta.30 起快照数据源=编排活动登记表（跨项目），不再依赖调用方 cwd
     targetIpcMain.handle(CORE_CHANNELS.ORCHESTRATOR_PANEL_SNAPSHOT, (_e, { cwd } = {}) => {
-      if (!cwd || typeof cwd !== 'string') return Promise.resolve({ ok: false, error: 'cwd required' })
-      return orchestrator.getOrchestratorPanelSnapshot(cwd)
+      void cwd
+      return orchestrator.getOrchestratorPanelSnapshot()
     })
     targetIpcMain.handle(CORE_CHANNELS.ORCHESTRATOR_PANEL_SEND, (_e, payload = {}) => {
       if (!payload?.cwd || !payload?.session || !payload?.prompt) {

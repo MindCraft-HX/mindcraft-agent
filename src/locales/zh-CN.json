@@ -775,7 +775,7 @@
 		"contextWindowAuto": "当前生效：自动",
 		"orchestratorConsoleTag": "来自指挥控制台",
 		"orchPanelTitle": "指挥控制台",
-		"orchPanelEmpty": "当前项目暂无其他会话",
+		"orchPanelEmpty": "暂无编排活动：向其他会话派发任务后，这里会显示最近编排的会话（含跨项目）",
 		"orchPanelRunning": "运行中",
 		"orchPanelIdle": "空闲",
 		"orchPanelRunningCount": "{n} 个在跑",
