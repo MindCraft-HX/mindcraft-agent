@@ -97,3 +97,8 @@ _test/
 
 # Local installer archive
 releases/installers/
+
+# Local-only ops notes & secrets (never commit)
+private/
+# Temp diagnostics
+tests/e2e/.tmp-diag/

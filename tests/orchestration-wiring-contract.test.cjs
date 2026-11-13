@@ -163,6 +163,27 @@ test('切回项目恢复"上次查看的会话"+ 收起信息坞（编排期指�
   }
 })
 
+test('编排按需建会话（beta.29）：send 支持 create 模式且 codex 拒绝、sessionName 透传', () => {
+  // 背景（beta.28 用户反馈）：gaotongfont-web 项目 AI 派活时目标会话不存在，
+  // orchestrate_send 报"未找到会话"后 AI 只能落盘任务书等用户手动建会话。
+  // 契约：send 带 create:true 时按 session 名新建 claude 会话（全新 chatKey +
+  // sessionName 透传保证扫描标题可读）；codex provider 明确拒绝；未传 create
+  // 的错误必须带 hint 引导 AI 重试，而不是静默失败。
+  const src = read('packages/agent/electron/claude/orchestrator.js')
+  assert.match(src, /args\?\.create === true/, 'toolSend 必须有 create 分支')
+  assert.match(src, /createChatKeyForOrchestration/, 'create 分支必须生成全新 chatKey')
+  assert.match(src, /session-orch-/, '编排新建会话的 chatKey 必须有专属前缀（区别于 UI 建的 session-）')
+  assert.match(src, /暂不支持编排时创建新会话/, 'codex provider create 必须明确拒绝')
+  assert.match(src, /sessionName: name/, 'create 分支必须透传 sessionName（transcript 会话名标签，扫描标题可读）')
+  assert.match(src, /"create":\s*true/, '未传 create 的错误提示必须引导 AI 带 create 重试')
+  // send 工具 schema 必须声明 create 参数（MCP 侧 LLM 可见）
+  const specs = require('../packages/agent/electron/claude/orchestrator')._internal.buildToolSpecs()
+  const send = specs.find(t => t.name === 'orchestrate_send')
+  assert.ok(send, 'orchestrate_send 工具必须存在')
+  assert.ok(send.inputSchema.create, 'send 的 inputSchema 必须含 create 参数')
+  assert.match(send.description, /create/, 'send 的 description 必须说明 create 用法')
+})
+
 test('script setup TDZ 红线：watch 首参必须先声明后使用（beta.24/25 ClaudeCode 白屏事故）', () => {
   // 事故回放：dockTabs/watch(taskBarVisible) 被插在 taskBarVisible 声明之前，
   // setup 同步执行到 watch 行即抛 ReferenceError（TDZ）→ claudeCode 面板挂载

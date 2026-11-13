@@ -76,7 +76,7 @@ async function main() {
   fs.mkdirSync(userData, { recursive: true })
   fs.mkdirSync(homeDir, { recursive: true })
 
-  // ── seed Claude 会话（smoke-boot Phase 3 同款）──
+  // ── seed Claude + CodeX 会话（smoke-boot Phase 3 同款）──
   const seedCwd = 'D:\\e2e-seed'
   const namePart = seedCwd.split('').map(c => (/[a-zA-Z0-9]/).test(c) ? c : '-').join('')
   const seedProjectDir = path.join(homeDir, '.claude', 'projects', namePart)
@@ -85,6 +85,13 @@ async function main() {
   fs.writeFileSync(
     path.join(seedProjectDir, `${seedSessionId}.jsonl`),
     JSON.stringify({ type: 'user', message: { role: 'user', content: 'e2e' }, cwd: seedCwd, sessionId: seedSessionId }) + '\n'
+  )
+  const seedCodexDir = path.join(homeDir, '.codex', 'sessions', namePart)
+  fs.mkdirSync(seedCodexDir, { recursive: true })
+  fs.writeFileSync(
+    path.join(seedCodexDir, 'e2e-seed-cdx-001.jsonl'),
+    JSON.stringify({ type: 'session_meta', payload: { id: 'e2e-seed-cdx-001', cwd: seedCwd } }) + '\n' +
+    JSON.stringify({ type: 'user', message: { role: 'user', content: 'e2e' } }) + '\n'
   )
 
   console.log('[diag] exe =', EXE)
@@ -152,6 +159,22 @@ async function main() {
         returnByValue: true,
       }).catch(e => ({ result: { value: String(e) } }))
       console.log('  dom:', dom.result?.value)
+      // 直调面板快照 IPC：验证 seed 的双 provider 会话是否被列出（chatKey 缺失会被
+      // orchestrator 静默 continue → 面板"暂无其他会话"但侧栏正常，beta.28 用户反馈）
+      const snap = await c.send('Runtime.evaluate', {
+        expression: `(async () => {
+          const api = window.electronAPI || {}
+          const rows = await (api.orchestratorPanelSnapshot
+            ? api.orchestratorPanelSnapshot('D:\\\\e2e-seed') : null)
+          if (!Array.isArray(rows)) return 'IPC-missing:' + typeof rows
+          return JSON.stringify(rows.map(r => ({
+            p: r.provider, key: r.chatKey ? String(r.chatKey).slice(0, 6) + '..' + String(r.chatKey).slice(-6) : 'EMPTY', t: (r.title || '').slice(0, 14),
+          })))
+        })()`,
+        awaitPromise: true,
+        returnByValue: true,
+      }).catch(e => ({ result: { value: 'ERR:' + e.message } }))
+      console.log('  snapshot:', snap.result?.value)
     }
   } finally {
     proc.kill()

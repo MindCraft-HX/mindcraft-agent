@@ -86,11 +86,28 @@ default_tools_approval_mode = "approve"   # 枚举 auto/prompt/writes/approve
 | --- | --- | --- |
 | `orchestrate_list_sessions` | 只读 | 列出项目指定 provider 的会话（标题、chatKey 尾 8 位、运行状态、是否可 resume） |
 | `orchestrate_status` | 只读 | 查询单个/全部会话运行状态 |
-| `orchestrate_send` | 写 | 注入消息。参数 `session`、`prompt`、`run_mode`（仅 claude）、`wait`、`timeout_seconds`、`provider`（默认同指挥会话） |
+| `orchestrate_send` | 写 | 注入消息。参数 `session`、`prompt`、`run_mode`（仅 claude）、`create`、`wait`、`timeout_seconds`、`provider`（默认同指挥会话） |
 | `orchestrate_wait` | 写 | 等待一批会话完成（done 事件 + 2s 轮询双通道，默认 30min 上限 60min） |
 | `orchestrate_stop` | 写 | 中止运行中的会话（等价 UI 停止按钮） |
 
 目标 provider 是 codex 时不发送 `runMode`（exec 单向模式无 run_mode 语义）。
+
+### 3.1 按需建会话（create 模式，beta.29）
+
+`orchestrate_send` 带 `create: true` 且目标会话不存在时，以 `session` 为名称
+**新建 claude 会话**并直接派发（worker 按需扩张：新任务开新会话，不必先让用户
+去 UI 手动建）。实现要点：
+
+- 新 chatKey 由核心层生成（`session-orch-<36进制时间戳+随机>` 专属前缀，
+  渲染端 ORCHESTRATE_ENSURE_SESSION 物化对格式无假设）；
+- `sessionName` 随 query 透传 → transcript 落 `<mindcraft_session_name>` 标签，
+  次日扫描标题即用户可读名（与 UI 建会话一致）；
+- 与 UI 新建会话首条消息同路径：SDK 落 transcript 后 cliSessionId 绑定、
+  registry record 由既有链路（early session_id 注册 + binding repair）自动闭环；
+- **仅 claude provider**：codex 侧明确拒绝（CLI 会话创建语义不同），提示在
+  界面新建后派发；
+- 未传 `create` 且目标不存在：错误附 `hint` 引导模型带 `create: true` 重试
+  （beta.28 用户反馈：AI 报"未找到会话"后只能落盘任务书等用户手动建会话）。
 
 ## 4. 关键语义
 

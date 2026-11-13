@@ -232,3 +232,80 @@ test('toolSend: 自指被拒绝', async () => {
   assert.equal(r.isError, true)
   assert.ok(/自指/.test(r.content[0].text))
 })
+
+test('toolSend: create:true 目标不存在时新建会话并派发（beta.29 worker 按需扩张）', async () => {
+  const sent = []
+  const logs = []
+  orchestrator.initOrchestrator({
+    listProjectSessions: async () => SESSIONS,
+    runProgrammaticQuery: async (p) => { sent.push(p) },
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: (e, d) => logs.push([e, d]),
+  })
+  orchestrator.setSdkLoader(async () => ({ createSdkMcpServer: (opts) => ({ tools: opts.tools }) }))
+  const server = await orchestrator.buildOrchestratorMcpServer({
+    cwd: 'D:/proj', commander: { provider: 'claude', chatKey: 'claude::cmd-aabbccdd-1111' }, orchestrationDriven: false,
+  })
+  const sendTool = server.tools.find(t => t.name === 'orchestrate_send')
+  const ok = await sendTool.handler({ session: '字库选型清单', prompt: '技术评估任务书…', create: true })
+  assert.equal(ok.isError, false)
+  assert.equal(sent.length, 1)
+  // 全新 chatKey：session-orch- 前缀 + 唯一尾段（渲染端物化对格式无假设）
+  assert.match(sent[0].sessionId, /^session-orch-[a-z0-9]{10,}$/)
+  // sessionName 透传：transcript 落会话名标签，次日扫描标题可读
+  assert.equal(sent[0].sessionName, '字库选型清单')
+  assert.equal(sent[0]._orchestration.by, 'claude::cmd-aabbccdd-1111')
+  assert.equal(sent[0]._orchestration.target.title, '字库选型清单')
+  assert.equal(sent[0]._orchestration.target.cliSessionId, '')
+  // 返回体声明 created，且提示后续 status/wait 可跟进
+  const payload = JSON.parse(ok.content[0].text)
+  assert.equal(payload.created, true)
+  assert.equal(payload.target.title, '字库选型清单')
+  assert.ok(/orchestrate_wait|orchestrate_status/.test(payload.hint))
+  assert.ok(logs.some(([e]) => e === 'claude:orchestrate-send-create'))
+})
+
+test('toolSend: create:true 对 codex provider 明确拒绝（暂不支持按需建会话）', async () => {
+  const sent = []
+  const codexDeps = {
+    listProjectSessions: async () => [],
+    runProgrammaticQuery: async (p) => { sent.push(p) },
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  }
+  orchestrator.initOrchestrator(codexDeps)
+  orchestrator.registerOrchestratorProvider('codex', codexDeps)
+  // codex 指挥会话经 HTTP bridge（dispatchOrchestratorTool）分发，ctx 带 provider；
+  // buildOrchestratorMcpServer 是 ClaudeCode 进程内入口，恒为 claude 身份。
+  const r = await orchestrator.dispatchOrchestratorTool('orchestrate_send',
+    { session: '新worker', prompt: 'x', create: true },
+    { provider: 'codex', cwd: 'D:/proj', commander: { provider: 'codex', chatKey: 'codex::cmd-1' }, allowWrite: true })
+  assert.equal(r.isError, true)
+  assert.ok(/暂不支持编排时创建新会话/.test(r.content[0].text))
+  assert.equal(sent.length, 0)
+})
+
+test('toolSend: 未传 create 且目标不存在时，错误提示 create 通路（AI 一步重试不再落盘等建）', async () => {
+  orchestrator.initOrchestrator({
+    listProjectSessions: async () => SESSIONS,
+    runProgrammaticQuery: async () => { throw new Error('should not send') },
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+  orchestrator.setSdkLoader(async () => ({ createSdkMcpServer: (opts) => ({ tools: opts.tools }) }))
+  const server = await orchestrator.buildOrchestratorMcpServer({
+    cwd: 'D:/proj', commander: { provider: 'claude', chatKey: 'claude::cmd-aabbccdd-1111' }, orchestrationDriven: false,
+  })
+  const sendTool = server.tools.find(t => t.name === 'orchestrate_send')
+  const r = await sendTool.handler({ session: '字库选型清单', prompt: 'x' })
+  assert.equal(r.isError, true)
+  const payload = JSON.parse(r.content[0].text)
+  assert.equal(payload.error, '未找到会话 "字库选型清单"')
+  assert.ok(/"create":\s*true/.test(payload.hint))
+})

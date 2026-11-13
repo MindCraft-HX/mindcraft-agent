@@ -22,7 +22,7 @@
 // 让渲染端预创建目标会话（见 claudeAgent.js / codexAgent.js 接线）。
 
 const ORCHESTRATOR_MCP_SERVER_NAME = 'mindcraft-orchestrator'
-const ORCHESTRATOR_MCP_VERSION = '1.1.0'
+const ORCHESTRATOR_MCP_VERSION = '1.2.0'
 const CHAT_KEY_TAIL_MIN_LEN = 6
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
 const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1000
@@ -156,6 +156,17 @@ function isSelfReference(commander, ctx, target) {
     target?.chatKey === commander.chatKey)
 }
 
+/**
+ * 编排建新会话的 chatKey（beta.29 create 模式）。格式与渲染端
+ * `session-${id}-${Date.now()}` 同族（`session-` 前缀 + 唯一尾段），
+ * 渲染端物化（ORCHESTRATE_ENSURE_SESSION）对格式无假设，仅要求全局唯一；
+ * 尾段 ≥12 位（36 进制），chatKey 尾号匹配（≥6 位）可正常引用。
+ */
+function createChatKeyForOrchestration() {
+  const uniq = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+  return `session-orch-${uniq}`
+}
+
 // —— 等待 ——
 
 function waitOnce(chatKey, timeoutMs, provider) {
@@ -236,8 +247,53 @@ async function toolSend(args) {
   const sessions = await rt.listProjectSessions(this.cwd)
   const matched = matchSession(session, sessions)
   if (matched.error) {
+    // create:true —— 目标不存在时按给定名称新建会话（worker 按需扩张，beta.29）。
+    // 仅 claude provider：新会话 = 全新 chatKey 走程序化 query（与 UI 新建首条
+    // 消息同路径），SDK 落 transcript 后 binding/registry 由既有链路自动闭环。
+    if (args?.create === true) {
+      if (rp.provider !== 'claude') {
+        return textResult('当前 provider（codex）暂不支持编排时创建新会话：请在界面新建 CodeX 会话后再派发', true)
+      }
+      const name = String(session).trim().slice(0, 60)
+      if (!name) return textResult('create 模式下 session 必须是新会话的名称', true)
+      const chatKey = createChatKeyForOrchestration()
+      rt.log(`${provider}:orchestrate-send-create`, {
+        commander: this.commander,
+        newChatKey: chatKey,
+        title: name,
+        promptChars: String(prompt).length,
+        runMode,
+      })
+      try {
+        await rt.runProgrammaticQuery({
+          prompt,
+          cwd: this.cwd,
+          sessionId: chatKey,
+          runMode,
+          // transcript 落会话名标签：次日扫描提取标题即用户可读名（与 UI 建会话一致）
+          sessionName: name,
+          _orchestration: {
+            by: this.commander?.chatKey || '',
+            target: { title: name, cliSessionId: '', filePath: '' },
+          },
+        })
+      } catch (err) {
+        return textResult(`创建并发送失败：${err?.message || err}`, true)
+      }
+      return textResult(JSON.stringify({
+        sent: true,
+        created: true,
+        provider,
+        target: { title: name, chatKeyTail: String(chatKey).slice(-8) },
+        hint: '已按该名称新建会话并注入指令，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询或 orchestrate_wait 等待完成',
+      }))
+    }
     const candidates = (matched.candidates || []).map(s => sessionBrief(s, null))
-    return textResult(JSON.stringify({ error: matched.error, candidates }), true)
+    return textResult(JSON.stringify({
+      error: matched.error,
+      hint: 'orchestrate_send 只能发给已存在会话；若要按此名称新建会话并直接派发，请加参数 "create": true',
+      candidates,
+    }), true)
   }
   const target = matched.session
   if (isSelfReference(this.commander, this, target)) {
@@ -410,12 +466,14 @@ function buildToolSpecs() {
       name: 'orchestrate_send',
       description: '向同项目的另一个会话注入一条用户消息（底层调用，无需切换界面；目标会话 UI 会实时展示执行过程）。' +
         '参数：session（标题或 chatKey 尾号）、prompt（完整指令文本）、run_mode（仅 claude：edit_automatically 默认自动执行；ask_before_edits 则目标会话内逐步确认）、' +
+        'create（默认 false；true 时若目标会话不存在，则以 session 为名称新建 claude 会话并直接派发，适合为新任务开新 worker）、' +
         'wait（默认 false 立即返回；true 则阻塞到目标会话本轮完成）、timeout_seconds（wait 模式超时，默认 1800）。' +
-        '同会话运行中不可重复发送（返回 busy），先 orchestrate_wait。',
+        '同会话运行中不可重复发送（返回 busy），先 orchestrate_wait。注意：不传 create 时只能发给 orchestrate_list_sessions 里已存在的会话。',
       inputSchema: {
-        session: sessionParam,
+        session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）；create:true 时为新会话名称'),
         prompt: zz.string().min(1).describe('要注入的完整指令文本'),
         run_mode: zz.enum(['edit_automatically', 'ask_before_edits']).optional().describe('仅 claude provider，默认 edit_automatically'),
+        create: zz.boolean().optional().describe('默认 false；true 时目标不存在则以 session 为名新建 claude 会话并派发（仅 claude provider）'),
         wait: zz.boolean().optional().describe('默认 false；true 时阻塞等待目标会话本轮完成'),
         timeout_seconds: timeoutParam,
         provider: providerParam,
@@ -622,6 +680,7 @@ module.exports = {
     matchSession,
     isSelfReference,
     chatKeyTailMatches,
+    createChatKeyForOrchestration,
     subscribeTurnDone,
     waitForChatKeys,
     buildToolSpecs,
