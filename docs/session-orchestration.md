@@ -93,11 +93,11 @@ default_tools_approval_mode = "approve"   # 枚举 auto/prompt/writes/approve
 
 目标 provider 是 codex 时不发送 `runMode`（exec 单向模式无 run_mode 语义）。
 
-### 3.1 按需建会话（create 模式，beta.29 起，beta.30 双 provider）
+### 3.1 按需建会话（create 模式，beta.29 起，beta.30 双 provider，beta.31 自动兜底）
 
-`orchestrate_send` 带 `create: true` 且目标会话不存在时，以 `session` 为名称
-**新建会话**并直接派发（worker 按需扩张：新任务开新会话，不必先让用户
-去 UI 手动建）。claude / codex 双 provider 同构：
+`orchestrate_send` 目标会话不存在时，以 `session` 为名称**新建会话**并直接
+派发（worker 按需扩张：新任务开新会话，不必先让用户去 UI 手动建）。
+claude / codex 双 provider 同构：
 
 - 新 chatKey 由核心层生成（claude：`session-orch-<uniq>`；codex：
   `session-orch-cdx-<uniq>`，36 进制时间戳+随机尾段，渲染端
@@ -110,8 +110,13 @@ default_tools_approval_mode = "approve"   # 枚举 auto/prompt/writes/approve
     `bindCodexThreadIdentity` 绑定 identity 并写 registry；
   - 双端渲染端扫描刷新按 chatKey 索引对账，回填 filePath/cliSessionId，无重复条目；
 - `runMode` 仅 claude 透传（codex exec 单向模式无 run_mode 语义）；
-- 未传 `create` 且目标不存在：错误附 `hint` 引导模型带 `create: true` 重试
-  （beta.28 用户反馈：AI 报"未找到会话"后只能落盘任务书等用户手动建会话）。
+- **自动兜底（beta.31）**：目标不存在且**无近似会话**（candidates 空）时，
+  未传 `create` 也自动走新建路径，返回体标注 `autoCreated: true` 与
+  `note`（模型可感知可纠正）。实测依据：beta.30 下模型拿到 hint 也不传
+  `create`（gaotongfont-web 指挥会话七次重试全部丢失该参数，transcript
+  取证），"显式开关"依赖模型执行可靠度不成立；
+- 多命中歧义（candidates 非空，如标题中缀命中多个会话）**不**自动新建：
+  报错并列出候选要求精确引用，防止打错的标题静默建出错误会话。
 
 ### 3.2 跨项目目标（beta.30）
 

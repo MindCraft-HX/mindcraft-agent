@@ -172,6 +172,11 @@ test('编排按需建会话（beta.29/30）：send 支持 create 模式且双 pr
   // 的错误必须带 hint 引导 AI 重试，而不是静默失败。
   const src = read('packages/agent/electron/claude/orchestrator.js')
   assert.match(src, /args\?\.create === true/, 'toolSend 必须有 create 分支')
+  // beta.31 自动兜底：beta.30 实测模型拿到 hint 也不传 create（七连败取证），
+  // 完全无匹配时服务端必须自动走 create 路径（返回 autoCreated 标注），
+  // 多命中歧义仍报错列候选——不许回到"报错等模型传参"的旧路。
+  assert.match(src, /Array\.isArray\(matched\.candidates\) && matched\.candidates\.length > 0/, '必须有歧义判定（candidates 非空 = 多命中，不自动新建）')
+  assert.match(src, /autoCreated: true/, '自动兜底必须在返回体标注 autoCreated（模型可感知可纠正）')
   assert.match(src, /createChatKeyForOrchestration/, 'create 分支必须生成全新 chatKey')
   assert.match(src, /session-orch-/, '编排新建会话的 chatKey 必须有专属前缀（区别于 UI 建的 session-）')
   assert.match(src, /session-orch-cdx-/, 'codex 新建会话 chatKey 必须有 cdx 区分前缀（日志/取证）')

@@ -22,7 +22,7 @@
 // 让渲染端预创建目标会话（见 claudeAgent.js / codexAgent.js 接线）。
 
 const ORCHESTRATOR_MCP_SERVER_NAME = 'mindcraft-orchestrator'
-const ORCHESTRATOR_MCP_VERSION = '1.3.0'
+const ORCHESTRATOR_MCP_VERSION = '1.3.1'
 const CHAT_KEY_TAIL_MIN_LEN = 6
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
 const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1000
@@ -344,7 +344,14 @@ async function toolSend(args) {
     // 同路径）。claude：SDK query 新 transcript + 早注册绑定；codex：startThread
     // 新线程 + 首个 thread.started 事件绑定 identity 并写 registry（两侧均有
     // 既有链路自动闭环，扫描刷新按 chatKey 索引对账回填 filePath/cliSessionId）。
-    if (args?.create === true) {
+    // beta.31 自动兜底：beta.30 实测（gaotongfont-web 指挥会话）模型拿到 hint
+    // 也不传 create，七次重试全部丢失该参数后幻觉"schema 过滤"放弃——依赖模型
+    // 执行可靠度的显式开关在真实场景不成立。完全无匹配（无 candidates = 显然
+    // 要新建）时服务端自动按 create 处理（返回 autoCreated 标注）；多命中
+    // （candidates 非空 = 歧义）仍报错要求精确引用，不按打错的标题静默建会话。
+    const ambiguous = Array.isArray(matched.candidates) && matched.candidates.length > 0
+    if (args?.create === true || !ambiguous) {
+      const explicitCreate = args?.create === true
       const name = String(session).trim().slice(0, 60)
       if (!name) return textResult('create 模式下 session 必须是新会话的名称', true)
       const chatKey = createChatKeyForOrchestration(rp.provider)
@@ -354,6 +361,7 @@ async function toolSend(args) {
         title: name,
         promptChars: String(prompt).length,
         runMode,
+        ...(explicitCreate ? {} : { autoCreated: true, reason: matched.error }),
       })
       try {
         await rt.runProgrammaticQuery({
@@ -376,9 +384,11 @@ async function toolSend(args) {
       return textResult(JSON.stringify({
         sent: true,
         created: true,
+        ...(explicitCreate ? {} : { autoCreated: true, note: `${matched.error}；无近似会话，已按该名称自动新建并派发` }),
         provider,
         target: { title: name, chatKeyTail: String(chatKey).slice(-8) },
-        hint: '已按该名称新建会话并注入指令，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询或 orchestrate_wait 等待完成',
+        hint: '已按该名称新建会话并注入指令，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询或 orchestrate_wait 等待完成'
+          + (explicitCreate ? '' : '；若本意是发给某个已有会话，请先 orchestrate_list_sessions 核对标题'),
       }))
     }
     const candidates = (matched.candidates || []).map(s => sessionBrief(s, null))
@@ -584,14 +594,14 @@ function buildToolSpecs() {
       description: '向另一个会话注入一条用户消息（底层调用，无需切换界面；目标会话 UI 会实时展示执行过程）。' +
         '目标可为跨项目会话（list_sessions 里带 project/cwd 标注的会话可直接发送，transcript 落在目标项目）。' +
         '参数：session（标题或 chatKey 尾号）、prompt（完整指令文本）、run_mode（仅 claude：edit_automatically 默认自动执行；ask_before_edits 则目标会话内逐步确认）、' +
-        'create（默认 false；true 时若目标会话不存在，则以 session 为名称新建会话并直接派发，claude/codex 均支持，适合为新任务开新 worker）、' +
+        'create（目标不存在且无近似会话时自动以 session 为名新建会话并直接派发，claude/codex 均支持，适合为新任务开新 worker；多命中歧义时报错并列出候选，需精确引用）' +
         'wait（默认 false 立即返回；true 则阻塞到目标会话本轮完成）、timeout_seconds（wait 模式超时，默认 1800）。' +
-        '同会话运行中不可重复发送（返回 busy），先 orchestrate_wait。注意：不传 create 时只能发给 orchestrate_list_sessions 里已存在的会话。',
+        '同会话运行中不可重复发送（返回 busy），先 orchestrate_wait。',
       inputSchema: {
         session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）；create:true 时为新会话名称'),
         prompt: zz.string().min(1).describe('要注入的完整指令文本'),
         run_mode: zz.enum(['edit_automatically', 'ask_before_edits']).optional().describe('仅 claude provider，默认 edit_automatically'),
-        create: zz.boolean().optional().describe('默认 false；true 时目标不存在则以 session 为名新建会话并派发（claude/codex 均支持）'),
+        create: zz.boolean().optional().describe('默认 false；目标不存在且无近似会话时会自动新建并派发（返回 autoCreated），多命中歧义时仍报错需精确引用；显式传 true 强制按新建处理'),
         wait: zz.boolean().optional().describe('默认 false；true 时阻塞等待目标会话本轮完成'),
         timeout_seconds: timeoutParam,
         provider: providerParam,

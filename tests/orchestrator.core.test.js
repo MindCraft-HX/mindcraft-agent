@@ -303,7 +303,40 @@ test('toolSend: create:true 对 codex provider 同样新建会话并派发（ses
   assert.equal(payload.provider, 'codex')
 })
 
-test('toolSend: 未传 create 且目标不存在时，错误提示 create 通路（AI 一步重试不再落盘等建）', async () => {
+test('toolSend: 未传 create 且目标不存在（无近似会话）时自动新建并派发（beta.31 兜底：模型不传 create 不再卡死）', async () => {
+  // beta.30 实测（gaotongfont-web 指挥会话七连败取证）：模型拿到 hint 也不传
+  // create，重试只换 provider/wait/timeout 排列组合，最后幻觉"schema 过滤"
+  // 放弃。兜底：完全无匹配 = 显然要新建 → 服务端自动走 create 路径并标注
+  // autoCreated；不能再回到"报错等模型传参"的旧路。
+  const sent = []
+  const logs = []
+  orchestrator.initOrchestrator({
+    listProjectSessions: async () => SESSIONS,
+    runProgrammaticQuery: async (p) => { sent.push(p) },
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: (e, d) => logs.push([e, d]),
+  })
+  orchestrator.setSdkLoader(async () => ({ createSdkMcpServer: (opts) => ({ tools: opts.tools }) }))
+  const server = await orchestrator.buildOrchestratorMcpServer({
+    cwd: 'D:/proj', commander: { provider: 'claude', chatKey: 'claude::cmd-aabbccdd-1111' }, orchestrationDriven: false,
+  })
+  const sendTool = server.tools.find(t => t.name === 'orchestrate_send')
+  const r = await sendTool.handler({ session: '字库选型清单', prompt: 'x' })
+  assert.equal(r.isError, false)
+  const payload = JSON.parse(r.content[0].text)
+  assert.equal(payload.sent, true)
+  assert.equal(payload.created, true)
+  assert.equal(payload.autoCreated, true)
+  assert.ok(payload.note.includes('未找到会话'))
+  // 走的还是 create 链路：全新 chatKey + sessionName 标签
+  assert.ok(sent[0].sessionId.startsWith('session-orch-'))
+  assert.equal(sent[0].sessionName, '字库选型清单')
+  assert.ok(logs.some(([e, d]) => e === 'claude:orchestrate-send-create' && d && d.autoCreated === true))
+})
+
+test('toolSend: 多命中歧义（candidates 非空）时不自动新建，仍报错列候选（防打错标题静默建会话）', async () => {
   orchestrator.initOrchestrator({
     listProjectSessions: async () => SESSIONS,
     runProgrammaticQuery: async () => { throw new Error('should not send') },
@@ -317,11 +350,12 @@ test('toolSend: 未传 create 且目标不存在时，错误提示 create 通路
     cwd: 'D:/proj', commander: { provider: 'claude', chatKey: 'claude::cmd-aabbccdd-1111' }, orchestrationDriven: false,
   })
   const sendTool = server.tools.find(t => t.name === 'orchestrate_send')
-  const r = await sendTool.handler({ session: '字库选型清单', prompt: 'x' })
+  // SESSIONS 里有多个标题含"优化"的会话 → 包含匹配多命中
+  const r = await sendTool.handler({ session: '优化', prompt: 'x' })
   assert.equal(r.isError, true)
   const payload = JSON.parse(r.content[0].text)
-  assert.equal(payload.error, '未找到会话 "字库选型清单"')
-  assert.ok(/"create":\s*true/.test(payload.hint))
+  assert.ok(Array.isArray(payload.candidates) && payload.candidates.length > 1)
+  assert.ok(!payload.created)
 })
 
 // —— beta.30：跨项目编排（登记表 + 解析池 + 面板"最近激活"）——
