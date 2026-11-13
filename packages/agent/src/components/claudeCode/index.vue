@@ -988,6 +988,9 @@ watch(taskBarVisible, (visible) => {
     dockCollapsed.value = false
   }
 })
+// 切换项目时收起信息坞：dock 展开态是视图级的，不随项目重置会串上下文
+// （beta.27 用户反馈：新项目打开时控制台"默认展开"，实为上个项目的残留）
+watch(activeProjectId, () => { dockCollapsed.value = true })
 
 function dismissActiveTaskBar() {
   const tab = activeTab.value
@@ -2284,10 +2287,12 @@ async function switchProject(id, preferredChat = null) {
     return
   }
 
-  // 立即用缓存渲染侧栏（0 延迟）
+  // 立即用缓存渲染侧栏（0 延迟）。选中优先级：上次查看 > 首个
+  // （编排期 worker 频繁收尾会把最近活跃顶到首位，优先恢复指挥会话）
   if (p.chats?.length) {
-    const firstChatId = p.chats[0]?.id || null
-    if (firstChatId) switchChat(firstChatId)
+    const lastViewed = p.chats.find(c => c.id === p._lastViewedChatId)
+    const targetId = lastViewed?.id || p.chats[0]?.id || null
+    if (targetId) switchChat(targetId)
     nextTick(() => focusChatInput())
   }
   } finally { stop({ activationId: getActivationId() }) }
@@ -2583,7 +2588,11 @@ function switchChat(id) {
     if (oldChat) pauseMount(oldChat)
   }
   activeChatId.value = id
-  const chat = activeProject.value?.chats?.find(c => c.id === id) || null
+  // 会话编排（beta.28）：记录"该项目上次查看的会话"，切回项目时优先恢复
+  // （编排期 worker 频繁收尾顶到最近活跃首位，chats[0] 不再是用户想看的）
+  const proj = activeProject.value
+  if (proj) proj._lastViewedChatId = id
+  const chat = proj?.chats?.find(c => c.id === id) || null
   // 实时更新斜杠面板的模型/effort显示
   loadModelPanelState()
   // 同步更新状态栏模型名（refreshMetricsForChat 会异步补齐正确的值）

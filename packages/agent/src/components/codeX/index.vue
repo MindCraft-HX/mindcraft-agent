@@ -1543,6 +1543,9 @@ async function onOrchestrateEnsureSession(data) {
 const orchDockCollapsed = ref(true)
 const orchRunningCount = ref(0)
 const orchPanelRef = ref(null)
+// 切换项目时收起信息坞：dock 展开态是视图级的，不随项目重置会串上下文
+// （beta.27 用户反馈：新项目打开时控制台"默认展开"，实为上个项目的残留）
+watch(activeProjectId, () => { orchDockCollapsed.value = true })
 const orchDockTabs = computed(() => [{
   key: 'sessions',
   label: t('agent.topDockTabSessions'),
@@ -1625,8 +1628,11 @@ async function loadProjectChatsFromCodexSessions(proj, cwd) {
     chat.cwd = cwd
     proj.chats = [chat]
   }
-  const firstChatId = proj.chats[0]?.id || null
-  if (firstChatId) switchChat(firstChatId)
+  // 选中优先级：运行中会话 > 上次查看（编排期指挥会话不被 worker 顶走）> 首个
+  const running = proj.chats.find(c => c.thinking)
+  const lastViewed = proj.chats.find(c => c.id === proj._lastViewedChatId)
+  const targetId = running?.id || lastViewed?.id || proj.chats[0]?.id || null
+  if (targetId) switchChat(targetId)
 }
 
 async function refreshProjectSessionsInBackground(project) {
@@ -2076,7 +2082,12 @@ function switchChat(id) {
     if (oldChat) pauseMount(oldChat)
   }
   activeChatId.value = id
-  const chat = activeProject.value?.chats?.find(c => c.id === id) || null
+  // 会话编排（beta.28）：记录"该项目上次查看的会话"。编排期 worker 频繁收尾
+  // 会把最近活跃排序顶到首位，切回项目时若无条件选 chats[0]，用户会被带离
+  // 正在关注的指挥会话（restore 优先级见 loadProjectChatsFromCodexSessions）
+  const proj = activeProject.value
+  if (proj) proj._lastViewedChatId = id
+  const chat = proj?.chats?.find(c => c.id === id) || null
   if (chat) trimMessages(chat)
   resetScrollPrev()
   void refreshMetricsForChat(chat, 'switch-chat')

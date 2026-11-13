@@ -143,6 +143,26 @@ test('编排 turn 运行时状态：被编排会话的 thinking 生命周期（�
   assert.match(panelSrc, /emit\('running-count'/, '面板必须上抛运行计数（供 dock tab 徽标）')
 })
 
+test('切回项目恢复"上次查看的会话"+ 收起信息坞（编排期指挥会话不被 worker 顶走）', () => {
+  // 背景（beta.27 用户反馈）：编排期 worker 会话频繁收尾，最近活跃排序把它们
+  // 顶到 chats[0]，切换项目时无条件选 chats[0] 会把用户带离正在关注的指挥会话。
+  // 契约：switchChat 记录 project._lastViewedChatId；项目加载/切换的选中
+  // 优先级含 lastViewed；切换项目时 TopDock 收起（展开态是视图级，跨项目残留）。
+  for (const [file, restoreMarker] of [
+    // codex：loadProjectChatsFromCodexSessions 结尾 running > lastViewed > chats[0]
+    ['packages/agent/src/components/codeX/index.vue', /running\?\.id \|\| lastViewed\?\.id \|\| proj\.chats\[0\]/],
+    // claude：switchProject 缓存渲染路径 lastViewed > chats[0]
+    //（preferred/运行中会话优先级在其上方，保持既有行为）
+    ['packages/agent/src/components/claudeCode/index.vue', /lastViewed\?\.id \|\| p\.chats\[0\]/],
+  ]) {
+    const src = read(file)
+    assert.match(src, /proj(?:ect)?\._lastViewedChatId = id/, `${file} switchChat 必须记录上次查看会话`)
+    assert.match(src, restoreMarker, `${file} 项目加载选中优先级必须含 lastViewed（指挥会话不被 worker 顶走）`)
+    assert.match(src, /watch\(activeProjectId, \(\) => \{ (orchD|d)ockCollapsed\.value = true \}\)/,
+      `${file} 切换项目必须收起信息坞（视图级展开态跨项目残留）`)
+  }
+})
+
 test('script setup TDZ 红线：watch 首参必须先声明后使用（beta.24/25 ClaudeCode 白屏事故）', () => {
   // 事故回放：dockTabs/watch(taskBarVisible) 被插在 taskBarVisible 声明之前，
   // setup 同步执行到 watch 行即抛 ReferenceError（TDZ）→ claudeCode 面板挂载
