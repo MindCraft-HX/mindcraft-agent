@@ -142,6 +142,7 @@ function createAgentBridge(ipcRenderer) {
   onClaudeAgentPlanReview: (callback) => ipcRenderer.on(CLAUDE_CHANNELS.AGENT_PLAN_REVIEW, (_, data) => callback(data)),
   onClaudeAgentMetrics: (callback) => ipcRenderer.on(CLAUDE_CHANNELS.AGENT_METRICS, (_, data) => callback(data)),
   onClaudeAgentEarlyCliSession: (callback) => ipcRenderer.on(CLAUDE_CHANNELS.AGENT_EARLY_CLI_SESSION, (_, data) => callback(data)),
+  onClaudeOrchestrateEnsureSession: (callback) => ipcRenderer.on(CLAUDE_CHANNELS.ORCHESTRATE_ENSURE_SESSION, (_, data) => callback(data)),
   offClaudeAgentMetrics: (callback) => ipcRenderer.removeListener(CLAUDE_CHANNELS.AGENT_METRICS, callback),
   claudePermissionResponse: (payload) => ipcRenderer.invoke(CLAUDE_CHANNELS.PERMISSION_RESPONSE, payload),
   claudeAskQuestionResponse: (payload) => ipcRenderer.invoke(CLAUDE_CHANNELS.ASK_QUESTION_RESPONSE, payload),
@@ -154,6 +155,7 @@ function createAgentBridge(ipcRenderer) {
     ipcRenderer.removeAllListeners(CLAUDE_CHANNELS.AGENT_PLAN_REVIEW)
     ipcRenderer.removeAllListeners(CLAUDE_CHANNELS.AGENT_METRICS)
     ipcRenderer.removeAllListeners(CLAUDE_CHANNELS.AGENT_EARLY_CLI_SESSION)
+    ipcRenderer.removeAllListeners(CLAUDE_CHANNELS.ORCHESTRATE_ENSURE_SESSION)
   },
   // 简易对话：Claude
   claudeChat: (payload) => ipcRenderer.invoke(CLAUDE_CHANNELS.CHAT, payload),
@@ -206,10 +208,12 @@ function createAgentBridge(ipcRenderer) {
   onCodexAgentMessage: (callback) => ipcRenderer.on(CODEX_CHANNELS.AGENT_MESSAGE, (_, data) => callback(data)),
   onCodexAgentDone: (callback) => ipcRenderer.on(CODEX_CHANNELS.AGENT_DONE, (_, data) => callback(data)),
   onCodexAgentMetrics: (callback) => ipcRenderer.on(CODEX_CHANNELS.AGENT_METRICS, (_, data) => callback(data)),
+  onCodexOrchestrateEnsureSession: (callback) => ipcRenderer.on(CODEX_CHANNELS.ORCHESTRATE_ENSURE_SESSION, (_, data) => callback(data)),
   offCodexAgentListeners: () => {
     ipcRenderer.removeAllListeners(CODEX_CHANNELS.AGENT_MESSAGE)
     ipcRenderer.removeAllListeners(CODEX_CHANNELS.AGENT_DONE)
     ipcRenderer.removeAllListeners(CODEX_CHANNELS.AGENT_METRICS)
+    ipcRenderer.removeAllListeners(CODEX_CHANNELS.ORCHESTRATE_ENSURE_SESSION)
   },
   // Codex 配置管理
   codexGetProviders: () => ipcRenderer.invoke(CODEX_CHANNELS.GET_PROVIDERS),
@@ -262,6 +266,10 @@ function createAgentBridge(ipcRenderer) {
   // Git workspace changes drawer (shared: ClaudeCode + CodeX)
   gitGetWorkspaceChanges: (cwd) => ipcRenderer.invoke(CORE_CHANNELS.GIT_WORKSPACE_CHANGES, { cwd }),
   gitGetFileDiff: (cwd, relativePath, changeKind) => ipcRenderer.invoke(CORE_CHANNELS.GIT_FILE_DIFF, { cwd, relativePath, changeKind }),
+  // 会话编排指挥控制台（shared：ClaudeCode / CodeX 视图的面板）
+  orchestratorPanelSnapshot: (cwd) => ipcRenderer.invoke(CORE_CHANNELS.ORCHESTRATOR_PANEL_SNAPSHOT, { cwd }),
+  orchestratorPanelSend: (payload) => ipcRenderer.invoke(CORE_CHANNELS.ORCHESTRATOR_PANEL_SEND, payload),
+  orchestratorPanelStop: (payload) => ipcRenderer.invoke(CORE_CHANNELS.ORCHESTRATOR_PANEL_STOP, payload),
   codexLoadCodePanelState: () => ipcRenderer.invoke(CODEX_CHANNELS.LOAD_CODE_PANEL_STATE),
   codexSaveCodePanelState: (payload) => ipcRenderer.invoke(CODEX_CHANNELS.SAVE_CODE_PANEL_STATE, payload),
   codexSaveCodePanelStateSync: (payload) => ipcRenderer.sendSync(CODEX_CHANNELS.SAVE_CODE_PANEL_STATE_SYNC, payload),

@@ -59,6 +59,29 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
 
   targetIpcMain.handle(CORE_CHANNELS.GET_DIAGNOSTICS_ENABLED, () => ({ enabled: getDiagnosticsEnabled() }))
   targetIpcMain.handle(CORE_CHANNELS.SET_DIAGNOSTICS_ENABLED, (_e, { enabled }) => setDiagnosticsEnabled(enabled))
+
+  // 会话编排指挥控制台（渲染端面板 → 编排核心；provider 无关，复用
+  // orchestrate_send / orchestrate_stop 全链路：busy 互斥、scan 认领、
+  // 预激活、_orchestrated 气泡对面板分派同样生效）
+  {
+    const orchestrator = require('./claude/orchestrator')
+    targetIpcMain.handle(CORE_CHANNELS.ORCHESTRATOR_PANEL_SNAPSHOT, (_e, { cwd } = {}) => {
+      if (!cwd || typeof cwd !== 'string') return Promise.resolve({ ok: false, error: 'cwd required' })
+      return orchestrator.getOrchestratorPanelSnapshot(cwd)
+    })
+    targetIpcMain.handle(CORE_CHANNELS.ORCHESTRATOR_PANEL_SEND, (_e, payload = {}) => {
+      if (!payload?.cwd || !payload?.session || !payload?.prompt) {
+        return Promise.resolve({ content: [{ type: 'text', text: '参数缺失：cwd/session/prompt' }], isError: true })
+      }
+      return orchestrator.dispatchOrchestratorPanelSend(payload)
+    })
+    targetIpcMain.handle(CORE_CHANNELS.ORCHESTRATOR_PANEL_STOP, (_e, payload = {}) => {
+      if (!payload?.cwd || !payload?.session) {
+        return Promise.resolve({ content: [{ type: 'text', text: '参数缺失：cwd/session' }], isError: true })
+      }
+      return orchestrator.dispatchOrchestratorPanelStop(payload)
+    })
+  }
 }
 
 module.exports = {

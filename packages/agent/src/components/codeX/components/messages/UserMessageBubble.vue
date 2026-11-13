@@ -1,5 +1,10 @@
 <template>
   <div class="user-msg">
+    <!-- 会话编排：来自指挥会话/控制台的程序化指令标识 -->
+    <div v-if="msg.orchestratedBy" class="orchestrated-tag">
+      <span class="orchestrated-dot"></span>{{ orchestratedLabel }}
+    </div>
+
     <div v-if="hasExtras" class="user-extras">
       <div v-for="(code, i) in codeBlocks" :key="'code-'+i" class="extra-card code-card" v-html="renderContent(code, 'CodeX:UserBubble:code')"></div>
 
@@ -32,6 +37,7 @@
 <script setup>
 import { renderContent } from '../../../agentCommon/render.js'
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import '../../../agentCommon/markdown.css'
 
 const props = defineProps({
@@ -39,6 +45,12 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['openImage'])
+
+const { t } = useI18n()
+// 会话编排来源标识：'console' = 指挥控制台面板分派；其他 = 指挥会话 chatKey 尾号
+const orchestratedLabel = computed(() => props.msg.orchestratedBy === 'console'
+  ? t('agent.orchestratorConsoleTag')
+  : `${t('agent.orchestratedBy')} · ${props.msg.orchestratedBy}`)
 
 function splitTextAndCode(raw = '') {
   const s = String(raw || '').replace(/\r\n/g, '\n')
@@ -110,6 +122,18 @@ function getImageSrc(block) {
 .user-msg {
   margin-left: auto; max-width: 78%;
   display: flex; flex-direction: column; gap: 6px;
+}
+/* 指挥指令标识（会话编排程序化下发的 user 消息） */
+.orchestrated-tag {
+  align-self: flex-end;
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; color: var(--cc-text-secondary);
+  background: var(--cc-bg-secondary); border: 1px solid var(--cc-border);
+  border-radius: 10px; padding: 2px 8px; user-select: none;
+}
+.orchestrated-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--cc-accent, #e8a23d); flex: none;
 }
 .user-bubble {
   background: var(--cc-user-bg); color: var(--cc-user-text);

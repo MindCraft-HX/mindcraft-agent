@@ -446,6 +446,53 @@ function migrateV5(db, { userDataDir } = {}) {
 }
 
 /**
+ * v6 migration: purge Codex native subagent session records (data cleanup).
+ *
+ * Codex CLI (>= 0.162) can spawn native subagent threads inside a session;
+ * each lands as an independent rollout-*.jsonl that the scanner historically
+ * ingested as `codex::scan-*` registry records.  Those records can never be
+ * safely resumed (their parent CLI process owns the transcript — resuming
+ * from MindCraft would concurrently write the same jsonl), so existing
+ * records whose binding points at a subagent thread file are deleted.
+ * Official transcript files under ~/.codex/sessions are never touched.
+ *
+ * Idempotent: after the purge + scan-layer filter, no subagent records can
+ * re-enter the registry, so re-running is a no-op.
+ *
+ * @param {import('sql.js').Database} db
+ * @returns {{ ok: boolean, version: number, message: string, purged?: number }}
+ */
+function migrateV6(db) {
+  if (!db || typeof db.run !== 'function' || typeof db.exec !== 'function') {
+    return { ok: false, version: 0, message: 'Invalid db instance' };
+  }
+
+  const currentVersion = getDbVersion(db);
+
+  try {
+    if (currentVersion >= 6) {
+      return { ok: true, version: currentVersion, message: `Already at v${currentVersion}, no v6 migration needed`, purged: 0 };
+    }
+    if (currentVersion < 5) {
+      return { ok: false, version: currentVersion, message: 'Must run migrateV5 before migrateV6' };
+    }
+
+    // Lazy require to avoid a load-time cycle (db → migrations → repository).
+    const { purgeCodexSubagentSessionRecords } = require('../../sessionRepository');
+    const result = purgeCodexSubagentSessionRecords(db);
+    if (!result.ok) {
+      return { ok: false, version: currentVersion, message: `Migration v6 failed: ${result.error || 'purge failed'}` };
+    }
+
+    db.run('PRAGMA user_version = 6');
+
+    return { ok: true, version: 6, message: `Migrated to v6; purged ${result.purged} Codex subagent session records`, purged: result.purged };
+  } catch (e) {
+    return { ok: false, version: currentVersion, message: `Migration v6 failed: ${e.message}` };
+  }
+}
+
+/**
  * Run all migrations in order to bring the DB to the latest version.
  *
  * @param {import('sql.js').Database} db
@@ -466,7 +513,10 @@ function runMigrations(db, opts = {}) {
   const v4 = migrateV4(db, opts);
   if (!v4.ok) return v4;
 
-  return migrateV5(db, opts);
+  const v5 = migrateV5(db, opts);
+  if (!v5.ok) return v5;
+
+  return migrateV6(db);
 }
 
 /**
@@ -495,4 +545,4 @@ function parseJsonObject(str) {
   }
 }
 
-module.exports = { migrateV1, migrateV2, migrateV3, migrateV4, migrateV5, runMigrations, getDbVersion };
+module.exports = { migrateV1, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, runMigrations, getDbVersion };

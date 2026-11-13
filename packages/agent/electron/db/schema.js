@@ -137,7 +137,8 @@ const INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_session_runtime_model ON session_runtime(model)',
 ];
 
-const SCHEMA_VERSION = 5;
+// v6 is a data cleanup (Codex subagent record purge), not a schema change.
+const SCHEMA_VERSION = 6;
 
 module.exports = {
   TABLES,

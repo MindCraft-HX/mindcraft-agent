@@ -1,0 +1,73 @@
+{
+  "appId": "com.mindcraft.agent",
+  "productName": "MindCraft-Agent",
+  "copyright": "Copyright © 2025 GENITOP",
+  "extraMetadata": {
+    "name": "mindcraft-agent",
+    "mode": "testing",
+    "platform": "WIN"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true
+  },
+  "extraResources": [
+    {
+      "from": "./plugins/vendors",
+      "to": "vendors",
+      "filter": [
+        "**/*"
+      ]
+    },
+    {
+      "from": "./tools/rg",
+      "to": "tools/rg",
+      "filter": [
+        "win-x64/rg.exe",
+        "win-x64/LICENSE-MIT"
+      ]
+    }
+  ],
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "packages/agent/**/*",
+    "!**/*.pdb",
+    "!node_modules/node-pty/prebuilds/darwin-*/**",
+    "!node_modules/node-pty/prebuilds/win32-arm64/**"
+  ],
+  "asarUnpack": [
+    "node_modules/node-pty/build/**/*",
+    "node_modules/node-pty/prebuilds/**/*",
+    "packages/agent/electron/orchestratorBridge/**/*"
+  ],
+  "directories": {
+    "output": "dist_electron"
+  },
+  "win": {
+    "icon": "dist/logo-white.png",
+    "target": [
+      "nsis"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "md",
+        "name": "Markdown 文件",
+        "description": "Markdown Document",
+        "role": "Editor"
+      },
+      {
+        "ext": "markdown",
+        "name": "Markdown 文件",
+        "description": "Markdown Document",
+        "role": "Editor"
+      }
+    ]
+  },
+  "publish": [
+    {
+      "provider": "generic",
+      "url": "https://download.mindcraft.com.cn/MindCraft-Agent/installer/win"
+    }
+  ]
+}

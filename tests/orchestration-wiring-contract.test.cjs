@@ -1,0 +1,175 @@
+'use strict'
+
+// 会话编排 P1 渲染端/接线契约测试：源码切片断言（与 agent-lifecycle-
+// characterization 同族）。锁定的不是实现细节，而是编排链路的关键接线点：
+//   1. codex 渲染端必须处理 _orchestrated user 消息（否则合成气泡被丢弃）
+//   2. 双 provider 渲染端必须注册 ORCHESTRATE_ENSURE_SESSION 预激活监听
+//   3. 程序化入口必须先发 ensure 再发 user 气泡（webContents.send 保序依赖）
+//   4. preload 必须暴露面板三件套 + ensure 监听，且 off* 清理覆盖
+//   5. 主进程共享入口注册面板 IPC，且面板 send/stop 必须经 orchestrator 分发
+// 契约见 docs/session-orchestration.md。
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+
+const ROOT = path.resolve(__dirname, '..')
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
+
+test('codex 渲染端：_orchestrated user 消息有渲染分支（不被 unhandled 丢弃）', () => {
+  const src = read('packages/agent/src/components/codeX/composables/useCodexAgentStream.js')
+  assert.match(src, /msg\.type === 'user' && msg\._orchestrated/, 'codex onAgentMessage 必须显式处理编排 user 消息')
+  assert.match(src, /orchestratedBy/, 'codex 推送 user 消息必须带 orchestratedBy 标识')
+})
+
+test('claude 渲染端：_orchestrated user 消息有渲染分支', () => {
+  const src = read('packages/agent/src/components/claudeCode/composables/useClaudeAgentStream.js')
+  assert.match(src, /msg\._orchestrated/, 'claude onAgentMessage 必须处理 _orchestrated user 消息')
+  assert.match(src, /orchestratedBy/)
+})
+
+test('双 provider 渲染端：注册 ORCHESTRATE_ENSURE_SESSION 预激活监听并物化 chat', () => {
+  for (const [file, register, boundMarker] of [
+    ['packages/agent/src/components/claudeCode/index.vue', 'onClaudeOrchestrateEnsureSession', /_pendingSessionBinding:\s*false/],
+    // codex 侧无 _pendingSessionBinding 概念，物化经 buildChatFromSessionSummary
+    // 携带 resumeAllowed: true（已绑定、可恢复）
+    ['packages/agent/src/components/codeX/index.vue', 'onCodexOrchestrateEnsureSession', /resumeAllowed:\s*true/],
+  ]) {
+    const src = read(file)
+    assert.match(src, new RegExp(register), `${file} 必须注册 ${register}`)
+    assert.match(src, /onOrchestrateEnsureSession/, `${file} 必须有物化 chat 的 handler`)
+    assert.match(src, boundMarker, `${file} 物化的 chat 必须是已绑定态`)
+  }
+})
+
+test('程序化入口：先发 ensure（保序），再发 _orchestrated 气泡，再执行 query', () => {
+  for (const [file, channelConst] of [
+    ['packages/agent/electron/claudeAgent.js', 'CLAUDE_CHANNELS.ORCHESTRATE_ENSURE_SESSION'],
+    ['packages/agent/electron/codexAgent.js', 'CODEX_CHANNELS.ORCHESTRATE_ENSURE_SESSION'],
+  ]) {
+    const src = read(file)
+    const ensureIdx = src.indexOf(channelConst)
+    const bubbleIdx = src.indexOf('_orchestrated: { by: payload._orchestration?.by')
+    const queryIdx = src.indexOf('return handle' + (file.includes('claude') ? 'Claude' : 'Codex') + 'AgentQuery({ sender }, payload)')
+    assert.ok(ensureIdx > 0, `${file} 必须发送 ${channelConst}`)
+    assert.ok(bubbleIdx > 0, `${file} 必须发送 _orchestrated user 气泡`)
+    assert.ok(queryIdx > 0, `${file} 必须执行程序化 query`)
+    assert.ok(ensureIdx < bubbleIdx && bubbleIdx < queryIdx, `${file} ensure → 气泡 → query 顺序不可颠倒`)
+  }
+})
+
+test('preload：面板三件套 + ensure 监听 + off 清理', () => {
+  const src = read('packages/agent/preload/index.js')
+  for (const api of [
+    'orchestratorPanelSnapshot', 'orchestratorPanelSend', 'orchestratorPanelStop',
+    'onClaudeOrchestrateEnsureSession', 'onCodexOrchestrateEnsureSession',
+  ]) {
+    assert.ok(src.includes(api), `preload 必须暴露 ${api}`)
+  }
+  assert.match(src, /removeAllListeners\(CLAUDE_CHANNELS\.ORCHESTRATE_ENSURE_SESSION\)/, 'offClaudeAgentListeners 必须清理 ensure 监听')
+  assert.match(src, /removeAllListeners\(CODEX_CHANNELS\.ORCHESTRATE_ENSURE_SESSION\)/, 'offCodexAgentListeners 必须清理 ensure 监听')
+})
+
+test('通道注册表：编排通道齐备（硬约束，防裸字符串）', () => {
+  const channels = require('../packages/agent/shared/ipcChannels')
+  assert.equal(channels.CLAUDE_CHANNELS.ORCHESTRATE_ENSURE_SESSION, 'claude-orchestrate-ensure-session')
+  assert.equal(channels.CODEX_CHANNELS.ORCHESTRATE_ENSURE_SESSION, 'codex-orchestrate-ensure-session')
+  for (const ch of ['ORCHESTRATOR_PANEL_SNAPSHOT', 'ORCHESTRATOR_PANEL_SEND', 'ORCHESTRATOR_PANEL_STOP']) {
+    assert.ok(channels.CORE_CHANNELS[ch], `CORE_CHANNELS.${ch} 必须注册`)
+    assert.ok(channels.ALL_CHANNELS.has(channels.CORE_CHANNELS[ch]))
+  }
+})
+
+test('共享入口：面板 IPC 注册且经编排核心分发（不允许旁路 busy/claim 保护）', () => {
+  const src = read('packages/agent/electron/index.js')
+  assert.match(src, /ORCHESTRATOR_PANEL_SNAPSHOT/)
+  assert.match(src, /ORCHESTRATOR_PANEL_SEND/)
+  assert.match(src, /ORCHESTRATOR_PANEL_STOP/)
+  assert.match(src, /orchestrator\.getOrchestratorPanelSnapshot/, '快照必须来自编排核心')
+  assert.match(src, /orchestrator\.dispatchOrchestratorPanelSend/, '面板分派必须复用 orchestrate_send 链路')
+  assert.match(src, /orchestrator\.dispatchOrchestratorPanelStop/, '面板停止必须复用 orchestrate_stop 链路')
+})
+
+test('面板组件：轻量数据契约（不引入完整 messages）', () => {
+  const src = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
+  assert.match(src, /orchestratorPanelSnapshot/, '面板数据源必须是轻量快照 IPC')
+  assert.match(src, /POLL_INTERVAL_MS/, '轮询必须有节流间隔')
+  // 不允许把 chat.messages 数组作为 prop 整体传入面板（性能红线）
+  assert.doesNotMatch(src, /:messages=|:chats-messages=/)
+})
+
+test('打包：mcpStdioServer 经 asarUnpack 解包，运行时重写 asar 路径', () => {
+  const pkg = JSON.parse(read('package.json'))
+  assert.ok(
+    (pkg.build?.asarUnpack || []).some(p => String(p).includes('orchestratorBridge')),
+    'asarUnpack 必须包含 orchestratorBridge'
+  )
+  const src = read('packages/agent/electron/codexAgent.js')
+  assert.match(src, /\.asar\.unpacked/, 'codexAgent 必须在打包态重写到解包路径')
+})
+
+test('编排 turn 运行时状态：被编排会话的 thinking 生命周期（侧栏标识/输入锁/停止按钮）', () => {
+  // 背景（beta.22 实测）：编排驱动的 turn 无人在渲染端做启动标记，IDLE 态 chat
+  // 的流活动被 markXxxStreamActivity 守卫忽略 → 侧栏 thinking 不亮、输入锁
+  // (isCodexTurnLocked) 失效（用户可并发写入）、停止按钮不显示。
+  // 契约：两侧 stream composable 的 _orchestrated user 气泡分支必须补启动标记。
+  const codexSrc = read('packages/agent/src/components/codeX/composables/useCodexAgentStream.js')
+  const codexIdx = codexSrc.indexOf("msg.type === 'user' && msg._orchestrated")
+  assert.ok(codexIdx > 0, 'codex stream 必须处理 _orchestrated user 气泡')
+  const codexBranch = codexSrc.slice(codexIdx, codexIdx + 1200)
+  assert.match(codexBranch, /tab\._awaitingDone = true/, 'codex 编排气泡必须置 _awaitingDone（流活动守卫的钥匙）')
+  assert.match(codexBranch, /markCodexStreamActivity\(tab/, 'codex 编排气泡必须触发流活动标记（置 thinking）')
+
+  const claudeSrc = read('packages/agent/src/components/claudeCode/composables/useClaudeAgentStream.js')
+  const claudeIdx = claudeSrc.indexOf('msg._orchestrated && block.text')
+  assert.ok(claudeIdx > 0, 'claude stream 必须处理 _orchestrated user 气泡')
+  const claudeBranch = claudeSrc.slice(claudeIdx, claudeIdx + 1200)
+  assert.match(claudeBranch, /markClaudeTurnStarting\(tab\)/, 'claude 编排气泡必须做 turn 启动标记（置 thinking）')
+
+  // 顶部信息坞（beta.24）：TopDock 统一持有 header（整行点击伸缩）与 tab，
+  // 面板降级为纯内容（监控为主），派活收进卡片 hover 操作
+  const dockSrc = read('packages/agent/src/components/agentCommon/TopDock.vue')
+  assert.match(dockSrc, /<header[^>]*@click="toggleCollapsed"/, 'TopDock header 整行可点击伸缩')
+  assert.match(dockSrc, /top-dock__actions" @click\.stop/, '动作按钮区域必须阻止冒泡')
+  assert.match(dockSrc, /update:activeKey/, 'TopDock 必须支持 tab 切换（v-model:active-key）')
+  for (const view of ['claudeCode', 'codeX']) {
+    const src = read(`packages/agent/src/components/${view}/index.vue`)
+    assert.match(src, /<TopDock/, `${view} 视图必须经 TopDock 承载顶部信息坞`)
+  }
+  const panelSrc = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
+  assert.match(panelSrc, /dispatchKey === rowKey\(row\)/, '派活输入必须收进卡片操作（点击展开，非常驻）')
+  assert.doesNotMatch(panelSrc, /<header/, '面板不得再持有自己的 header（由 TopDock 统一）')
+  assert.match(panelSrc, /emit\('running-count'/, '面板必须上抛运行计数（供 dock tab 徽标）')
+})
+
+test('script setup TDZ 红线：watch 首参必须先声明后使用（beta.24/25 ClaudeCode 白屏事故）', () => {
+  // 事故回放：dockTabs/watch(taskBarVisible) 被插在 taskBarVisible 声明之前，
+  // setup 同步执行到 watch 行即抛 ReferenceError（TDZ）→ claudeCode 面板挂载
+  // 失败整屏空白。e2e 冒烟不挂载 provider 面板（CodeHub 需先发现会话），
+  // 静态扫描是唯一防线。
+  for (const file of [
+    'packages/agent/src/components/claudeCode/index.vue',
+    'packages/agent/src/components/codeX/index.vue',
+  ]) {
+    const src = read(file)
+    const lines = src.split('\n')
+    // 顶层 const/let 声明行号（script setup 主体无缩进；缩进的是函数体内声明）
+    const decl = new Map()
+    lines.forEach((line, i) => {
+      const m = line.match(/^(?:const|let)\s+([\w$]+)/)
+      if (m) decl.set(m[1], i + 1)
+    })
+    lines.forEach((line, i) => {
+      const m = line.match(/watch\(\s*([\w$]+)\s*,/)
+      if (!m) return
+      const declLine = decl.get(m[1])
+      if (declLine === undefined) return // 导入/解构来源的响应式对象，非本文件顶层声明
+      assert.ok(
+        declLine < i + 1,
+        `${file}:${i + 1} watch(${m[1]}) 出现在其声明（line ${declLine}）之前——` +
+        'setup TDZ ReferenceError，面板挂载即白屏'
+      )
+    })
+  }
+})

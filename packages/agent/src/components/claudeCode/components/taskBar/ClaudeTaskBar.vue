@@ -1,6 +1,6 @@
 <template>
-  <section v-if="visible" class="claude-task-bar">
-    <header class="claude-task-bar__header">
+  <section v-if="visible" class="claude-task-bar" :class="{ 'is-bare': bare }">
+    <header v-if="!bare" class="claude-task-bar__header">
       <div
         class="claude-task-bar__summary"
         role="button"
@@ -79,6 +79,8 @@ const props = defineProps({
   planItems: { type: Array, default: () => [] },
   executionItems: { type: Array, default: () => [] },
   collapsed: { type: Boolean, default: false },
+  // 嵌入 TopDock 时去自身 header/外框（折叠与关闭由 dock 统一管理）
+  bare: { type: Boolean, default: false },
 })
 
 defineEmits(['toggle-collapsed', 'close'])
@@ -130,6 +132,20 @@ const phaseLabel = computed(() => {
   background: linear-gradient(180deg, var(--cc-bg-secondary) 0%, var(--cc-bg) 100%);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
   overflow: hidden;
+}
+
+/* 嵌入 TopDock：去外框/阴影/边距（bar 壳由 dock 提供） */
+.claude-task-bar.is-bare {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  overflow: visible;
+}
+.claude-task-bar.is-bare .claude-task-bar__body {
+  border-top: none;
+  padding: 0;
 }
 
 .claude-task-bar__header {

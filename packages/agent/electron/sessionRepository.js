@@ -17,6 +17,12 @@ const fs = require('fs');
 // Lazy — avoids circular dependency at module load time
 let _sessionsDao = null;
 let _sessionRegistry = null;
+let _sessionTitleUtils = null;
+
+function sessionTitleUtils() {
+  if (!_sessionTitleUtils) _sessionTitleUtils = require('./sessionTitleUtils');
+  return _sessionTitleUtils;
+}
 
 function sessionsDao() {
   if (!_sessionsDao) _sessionsDao = require('./db/dao/sessions');
@@ -582,6 +588,14 @@ function ensureFromProviderScan(db, agent, scanSummary = {}, project = {}) {
   const dao = sessionsDao();
   const keys = buildProviderKeys(agent, scanSummary);
   if (!keys.length) return null;
+  // 入库防御：Codex 原生 subagent 线程不进会话注册表。主过滤点在
+  // extractCodexSessionSummary（扫描层返回 null），此处拦截其他调用路径
+  // 绕过扫描层直接 ensure 的情况（纵深防御第二层）。
+  // 见 docs/codex-subagent-vs-orchestration.md §4 R3/R4。
+  if (String(agent) === 'codex' && scanSummary.filePath &&
+      sessionTitleUtils().isCodexSubagentThreadFile(scanSummary.filePath)) {
+    return null;
+  }
 
   // Try all candidate keys to find an existing row
   let row = null;
@@ -752,6 +766,20 @@ function claimScannedProviderBinding(db, { agent, chatKey, cliSessionId, filePat
     filePath: targetFilePath,
   });
   if (!record || record.chatKey !== chatKey) return { ok: false, error: 'Provider binding does not belong to this chat' };
+  // claim 防御（R1）：Codex 原生 subagent 线程由其父 CLI 进程管理
+  // （spawn_agent / send_input / resume_agent）。认领后 MindCraft 起
+  // `codex exec resume` 会与父进程并发写同一 jsonl（transcript 交错、
+  // 互相触发 turn_aborted、token 统计混乱，且静默发生）。明确拒绝。
+  // 见 docs/codex-subagent-vs-orchestration.md §4 R1。
+  if (String(agent || '') === 'codex') {
+    const bindingFilePath = record.provider?.filePath || targetFilePath;
+    if (bindingFilePath && sessionTitleUtils().isCodexSubagentThreadFile(bindingFilePath)) {
+      return {
+        ok: false,
+        error: 'Codex subagent threads are managed by their parent session and cannot be claimed or resumed (avoid concurrent writes to the same transcript)',
+      };
+    }
+  }
   try {
     db.run('BEGIN');
     let bindings = dao.listSessionBindings(db, chatKey);
@@ -791,6 +819,39 @@ function claimScannedProviderBinding(db, { agent, chatKey, cliSessionId, filePat
     try { db.run('ROLLBACK'); } catch (_) {}
     return { ok: false, error: error.message };
   }
+}
+
+/**
+ * Purge Codex subagent session records (one-time cleanup, idempotent).
+ *
+ * Codex CLI's native subagent threads (spawn_agent) land as independent
+ * rollout-*.jsonl files that the scanner historically ingested as
+ * `codex::scan-*` records.  Such records can never be safely resumed (their
+ * parent CLI process owns the transcript), so they are removed from the
+ * registry.  Only MindCraft registry rows are deleted — the official
+ * transcript files under ~/.codex/sessions are never touched.
+ *
+ * A record is purged when ANY of its bindings points at a file whose
+ * session_meta identifies a subagent thread.  Records whose file is missing
+ * or unreadable are kept (no evidence → no deletion).
+ *
+ * @param {import('sql.js').Database} db
+ * @returns {{ ok: boolean, purged: number, chatKeys: string[] }}
+ */
+function purgeCodexSubagentSessionRecords(db) {
+  const dao = sessionsDao();
+  if (!db) return { ok: false, purged: 0, chatKeys: [] };
+  const rows = dao.listSessions(db, { agent: 'codex' });
+  const chatKeys = [];
+  for (const row of rows) {
+    const bindings = dao.listSessionBindings(db, row.chatKey);
+    const isSubagent = bindings.some(binding =>
+      binding.filePath && sessionTitleUtils().isCodexSubagentThreadFile(binding.filePath));
+    if (!isSubagent) continue;
+    const result = dao.deleteSession(db, row.chatKey);
+    if (result.ok) chatKeys.push(row.chatKey);
+  }
+  return { ok: true, purged: chatKeys.length, chatKeys };
 }
 
 /**
@@ -1082,6 +1143,7 @@ module.exports = {
   resolveClaudeProviderBinding,
   isOwnedProviderBinding,
   claimScannedProviderBinding,
+  purgeCodexSubagentSessionRecords,
   upsertRuntimeByProvider,
   restorePanelState,
   backfillUserTitlesFromPanelState,

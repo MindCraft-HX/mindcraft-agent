@@ -9,7 +9,7 @@ const { beginTurn, submitSample, getCurrentSnapshot, clearCurrentTurn, removeSto
 const { readPluginsState } = require('./pluginState')
 const claudeMetrics = require('./claudeMetrics')
 const claudeMemory = require('./claudeMemory')
-const { extractClaudeSessionTitle } = require('./sessionTitleUtils')
+const { extractClaudeSessionTitle, wrapMindcraftSessionName } = require('./sessionTitleUtils')
 const { augmentEnvWithBundledRg } = require('./localSearch')
 const {
   deleteSessionRecordsByProvider,
@@ -23,6 +23,7 @@ const {
   upsertRuntimeByProvider,
   setSessionTitle,
   deleteSession,
+  claimScannedProviderBinding,
 } = require('./sessionRepository')
 const { buildFullInstructionPrompt } = require('./sessionInstructionAttachments')
 const { findLegacyUserData } = require('./findLegacyUserData')
@@ -44,6 +45,7 @@ const {
   resolveSkillTargetDir,
   safeTempDir,
 } = require('./skillsSecurity')
+const orchestrator = require('./claude/orchestrator')
 
 const CLAUDE_FREEZE_DIAG_MAX_BYTES = DEFAULT_MAX_BYTES
 const CLAUDE_METRICS_POLL_INTERVAL_MS = 1000
@@ -224,6 +226,9 @@ function getCachedClaudeSessionTitle(filePath, fileSize, updatedAt) {
 /** 安全发送 IPC，避免窗口已销毁时抛错 */
 function safeSend(sender, channel, ...args) {
   try {
+    // 会话编排（P0）：AGENT_DONE 单点 observer——正常 done 与 fallback done
+    // 两个发送点都经过这里，通知编排核心解除 wait（崩溃兜底由其内部轮询负责）。
+    if (channel === CLAUDE_CHANNELS.AGENT_DONE) orchestrator.notifyOrchestratorTurnDone(args[0])
     if (sender && typeof sender.isDestroyed === 'function' && !sender.isDestroyed()) {
       sender.send(channel, ...args)
     }
@@ -1216,7 +1221,23 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             msgData._source_type = sourceType
             if (entry.isMeta === true) msgData._isMeta = true
             if (entry.attachment) msgData._attachment = entry.attachment
-            if (entry.type === 'user' && entry.message) msgData._is_user_wrapper = true
+            if (entry.type === 'user' && entry.message) {
+              msgData._is_user_wrapper = true
+              // MindCraft \u4F1A\u8BDD\u540D\u6807\u7B7E\u5DF2\u968F\u6D88\u606F\u843D\u76D8 transcript\uFF08\u6807\u9898\u5143\u6570\u636E\uFF09\uFF0C
+              // \u5386\u53F2\u8BFB\u56DE\u65F6\u4ECE\u5C55\u793A\u5C42\u5265\u6389
+              const stripTag = (value) => {
+                if (typeof value === 'string' && value.includes('<mindcraft_session_name')) {
+                  return value.replace(/<mindcraft_session_name>[\s\S]*?<\/mindcraft_session_name>\s*/, '')
+                }
+                if (Array.isArray(value)) {
+                  return value.map(block => (block && typeof block.text === 'string' && block.text.includes('<mindcraft_session_name'))
+                    ? { ...block, text: block.text.replace(/<mindcraft_session_name>[\s\S]*?<\/mindcraft_session_name>\s*/, '') }
+                    : block)
+                }
+                return value
+              }
+              msgData.content = stripTag(msgData.content)
+            }
             else if (sourceType === 'assistant') {
               msgData._is_assistant_wrapper = true
             }
@@ -2819,7 +2840,33 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   }
   _resetAgentRuntimeRef = resetAgentRuntime
 
-  ipcMain.handle(CLAUDE_CHANNELS.AGENT_QUERY, async (event, { prompt, images, cwd, sessionId, runMode, model: modelOverride, effort: effortOverride, modelTier: modelTierOverride, sessionInstruction }) => {
+  // 会话编排（P0）：handler 具名化，ipcMain.handle 与程序化入口
+  // （runClaudeAgentQueryProgrammatic）共用同一实现，零行为分叉。
+  // _orchestration 仅由编排入口注入：{ by: <指挥会话 chatKey> }，
+  // 用于断环（该 turn 的 MCP 工具集不含 send/stop）与取证日志。
+  async function buildOrchestratorMcpServersForQuery(resolvedCwd, commanderChatKey, orchestration) {
+    try {
+      const server = await orchestrator.buildOrchestratorMcpServer({
+        cwd: resolvedCwd,
+        commander: { provider: 'claude', chatKey: commanderChatKey || '' },
+        orchestrationDriven: Boolean(orchestration?.by),
+      })
+      if (!server) return {}
+      return { mcpServers: { [orchestrator.ORCHESTRATOR_MCP_SERVER_NAME]: server } }
+    } catch (err) {
+      logRunLifecycleEvent('claude:orchestrate-mcp-failed', { error: err?.message || String(err) })
+      return {}
+    }
+  }
+
+  async function handleClaudeAgentQuery(event, { prompt, images, cwd, sessionId, sessionName, runMode, model: modelOverride, effort: effortOverride, modelTier: modelTierOverride, sessionInstruction, _orchestration }) {
+    // MindCraft 会话名随消息落盘 transcript（消息内容的一部分）：标题提取
+    // 最优先读它，用户改名后下一轮即生效。编排/程序化路径不拼装。
+    // 幂等：先剥开头的旧标签再重拼最新名。
+    if (prompt) {
+      const stripped = String(prompt).replace(/^<mindcraft_session_name>[\s\S]*?<\/mindcraft_session_name>\s*/, '')
+      prompt = sessionName ? (wrapMindcraftSessionName(sessionName) + stripped) : stripped
+    }
     const chatKey = sessionId
     let sessionDb = null
     try { sessionDb = await getDb({ userDataDir: getMindCraftUserDataDir() }) } catch (_) {}
@@ -3098,6 +3145,11 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 ...(baseURL ? { ANTHROPIC_BASE_URL: baseURL } : {}),
                 ...runtime.tierEnv,
               }),
+              // 会话编排（P0）：进程内 MCP server（createSdkMcpServer），
+              // 零子进程/零网络/不写官方目录。每个 turn 新实例，闭包绑定
+              // (cwd, chatKey)；编排驱动的 turn 只注入只读工具（断环）。
+              // 构建失败不阻断会话（降级为无编排工具）。
+              ...(await buildOrchestratorMcpServersForQuery(resolvedCwd, chatKey, _orchestration)),
               canUseTool: async (toolName, input, meta) => {
                 gotAnyMessage = true
                 const fp = input && (input.file_path || input.path)
@@ -3741,18 +3793,112 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         }
       })()
     })
+  }
+
+  ipcMain.handle(CLAUDE_CHANNELS.AGENT_QUERY, handleClaudeAgentQuery)
+
+  // —— 会话编排（P0）接线 ——
+  // 程序化发送入口：编排核心（MCP orchestrate_send 工具）不经过渲染进程输入框，
+  // 复用 AGENT_QUERY 全链路。合成 event 仅含 sender——handler 内部对 event 的全部
+  // 使用都是 event.sender / 整体赋值给 sessionRun.event，BrowserWindow.webContents
+  // 完全满足；无存活窗口时 sender 为 undefined，safeSend 静默丢弃，transcript 仍落盘。
+  function getPreferredOrchestratorSender() {
+    try {
+      const { BrowserWindow } = require('electron')
+      const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
+      return win ? win.webContents : undefined
+    } catch (_) {
+      return undefined
+    }
+  }
+
+  async function runClaudeAgentQueryProgrammatic(payload) {
+    const sender = getPreferredOrchestratorSender()
+    // 预激活：目标会话若从未在本窗口打开过，渲染端没有对应 chat 对象，后续流式
+    // 消息会被丢弃。先发 ORCHESTRATE_ENSURE_SESSION（webContents.send 保序，
+    // 渲染端同步物化 chat 后，后面的 AGENT_MESSAGE 才会到达）。
+    if (sender && payload?.sessionId) {
+      const target = payload._orchestration?.target || {}
+      safeSend(sender, CLAUDE_CHANNELS.ORCHESTRATE_ENSURE_SESSION, {
+        cwd: payload.cwd || '',
+        chatKey: payload.sessionId,
+        cliSessionId: target.cliSessionId || '',
+        filePath: target.filePath || '',
+        title: target.title || '',
+      })
+    }
+    // 渲染端输入框发送时会在本地把用户消息 push 进目标会话消息列表；程序化注入
+    // 走不到那条路，这里补一条带 _orchestrated 标记的 user 消息，让目标会话 UI
+    // 实时显示"来自指挥的指令"（渲染端仅对带标记的 user 文本渲染气泡，
+    // 不影响 tool_result 流）。
+    if (sender && payload?.sessionId && payload?.prompt) {
+      safeSend(sender, CLAUDE_CHANNELS.AGENT_MESSAGE, {
+        sessionId: payload.sessionId,
+        msg: {
+          type: 'user',
+          _orchestrated: { by: payload._orchestration?.by || '' },
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: String(payload.prompt) }],
+          },
+        },
+      })
+    }
+    return handleClaudeAgentQuery({ sender }, payload)
+  }
+
+  function getClaudeOrchestrationRuntimeState(chatKey) {
+    const s = agentSessions.get(chatKey)
+    if (!s) return null
+    return {
+      running: true,
+      runId: s.runId,
+      resultReceived: Boolean(s.resultReceived),
+      aborted: Boolean(s.abortRequested),
+      model: s.model || '',
+    }
+  }
+
+  async function claimClaudeSessionForOrchestration(chatKey, cliSessionId, filePath) {
+    try {
+      const sessionDb = await getDb({ userDataDir: getMindCraftUserDataDir() })
+      return claimScannedProviderBinding(sessionDb, {
+        agent: 'claude',
+        chatKey,
+        cliSessionId,
+        filePath,
+      })
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) }
+    }
+  }
+
+  orchestrator.setSdkLoader(loadClaudeAgentSdk)
+  orchestrator.initOrchestrator({
+    listProjectSessions: (cwd) => scanCliSessionsForProject(cwd),
+    runProgrammaticQuery: runClaudeAgentQueryProgrammatic,
+    getRuntimeState: getClaudeOrchestrationRuntimeState,
+    claimSession: claimClaudeSessionForOrchestration,
+    abortSession: (chatKey) => abortClaudeSession(chatKey, 'orchestration'),
+    log: (event, data) => logRunLifecycleEvent(event, data),
   })
 
-  ipcMain.handle(CLAUDE_CHANNELS.AGENT_ABORT, (_, sessionId) => {
+  function abortClaudeSession(sessionId, source = 'user') {
     const chatKey = sessionId
     const s = agentSessions.get(chatKey)
     if (s && !s.abortRequested) {
-      logRunLifecycleEvent('claude:run-abort', { chatKey, runId: s.runId, source: 'user' })
+      logRunLifecycleEvent('claude:run-abort', { chatKey, runId: s.runId, source })
       s.abortRequested = true
       interactiveRequests.cancelRun(chatKey, s.runId)
       try { s.abortController?.abort?.() } catch (_) {}
       try { s.query?.close?.() } catch (_) {}
+      return true
     }
+    return false
+  }
+
+  ipcMain.handle(CLAUDE_CHANNELS.AGENT_ABORT, (_, sessionId) => {
+    abortClaudeSession(sessionId, 'user')
   })
 
   // 运行时更新 runMode（用户在运行中途切换模式时生效）

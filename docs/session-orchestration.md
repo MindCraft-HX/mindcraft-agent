@@ -1,0 +1,198 @@
+# 会话编排（Session Orchestration）
+
+> 状态：P1 已落地（2026-11-13，双 provider + 指挥控制台 + 预激活）。本文是该能力的
+> 架构契约，改动编排行为前先读本文。
+> 关联代码：`packages/agent/electron/claude/orchestrator.js`（编排核心，provider 无关）、
+> `packages/agent/electron/orchestratorBridge/`（CodeX 触发面）、
+> `claudeAgent.js` / `codexAgent.js`（驱动层接线）、
+> `packages/agent/src/components/agentCommon/OrchestratorPanel.vue`（控制台面板）、
+> `tests/orchestrator.core.test.js`、`tests/orchestrator.panel.test.js`、
+> `tests/orchestration-wiring-contract.test.cjs`。
+
+## 1. 能力定义
+
+一个"指挥"会话（普通 ClaudeCode 或 CodeX 会话）可以驱动**同项目的其他会话（两种
+provider 皆可）**：注入用户消息、查询状态、等待完成、中止运行。被驱动的会话在 UI 上
+获得与手动输入完全一致的实时效果（流式消息、运行状态、权限弹窗），全程不需要切换
+会话、不模拟鼠标键盘。人也可以通过"指挥控制台"面板以同样链路直接分派。
+
+动机：多会话并行实验场景（如 gt-font-factory 的 V3 实验线）此前只能靠人工在会话间
+中转指令，或用 RPA 模拟键鼠，既慢又不可审计。
+
+## 2. 架构分层（三触发面，一编排核心，双驱动层）
+
+```text
+触发层 ① ClaudeCode 会话：createSdkMcpServer 进程内 MCP（零子进程/零网络）
+       ② CodeX 会话：mcp_servers 注入 → mcpStdioServer.js 子进程
+          → 127.0.0.1 HTTP bridge（随机端口 + 随机 token）
+       ③ 指挥控制台面板：CORE_CHANNELS.ORCHESTRATOR_PANEL_* IPC（人直接分派）
+           ↓ 三面共用 buildToolSpecs() 单一事实源 + dispatchOrchestratorTool
+编排核心 packages/agent/electron/claude/orchestrator.js（不 require 任一 agent）
+           目标解析 / busy 互斥 / scan 会话认领 / wait 聚合 / 断环 / 预激活元数据
+           ↓ registerOrchestratorProvider('claude'|'codex', dep) 依赖注入
+驱动层 claude：runClaudeAgentQueryProgrammatic → handleClaudeAgentQuery（与 AGENT_QUERY 同实现）
+       codex：runCodexAgentQueryProgrammatic → handleCodexAgentQuery（同上）
+           ↓ 现有链路：resume → query()/exec → agentSessions/codexSessions → safeSend
+UI      useClaudeAgentStream / useCodexAgentStream 的 onAgentMessage 按 chatKey 路由
+        （与激活 tab 无关）；_orchestrated user 气泡带"来自指挥"徽标
+```
+
+硬规则：
+
+- 编排核心不 require `claudeAgent.js` / `codexAgent.js`（避免环依赖）；运行时能力由
+  各 agent 在 setup 时注入：`listProjectSessions / runProgrammaticQuery /
+  getRuntimeState / claimSession / abortSession / log`。
+- 程序化入口与 IPC handler 共用同一 handler 实现；合成 event 只含 `sender`
+  （主窗口 webContents），handler 内对 event 的使用全部是 `event.sender` / 整体赋值。
+- 触发面 ① 的 MCP server 每个 turn 新建实例，闭包绑定 `(cwd, commander)`；构建失败
+  降级为无编排工具，不阻断会话。触发面 ② 的注入失败同样降级 warn。
+- 面板分派/停止**必须**经 `dispatchOrchestratorPanelSend/Stop` 复用
+  `orchestrate_send / orchestrate_stop` 全链路（busy 互斥、scan 认领、预激活、
+  `_orchestrated` 气泡全部生效），禁止旁路直调 agent handler。
+
+### 2.1 CodeX 触发面配方（实测验证，勿凭记忆改）
+
+codex CLI 外部进程，进程内 MCP 不可能。注入方式（每 turn 的 `-c` config 覆盖，
+不污染 `~/.codex/config.toml`）：
+
+```toml
+[mcp_servers.mindcraft_orchestrator]
+command = "<process.execPath>"
+args = ["<mcpStdioServer.js 绝对路径>"]
+default_tools_approval_mode = "approve"   # 枚举 auto/prompt/writes/approve
+# env 注入走 thread 级 extraEnv（cliTransport 合并进 spawn env，不进 CLI 参数）：
+#   ELECTRON_RUN_AS_NODE=1, ORCH_BRIDGE_PORT, ORCH_BRIDGE_TOKEN, ORCH_CTX(JSON)
+```
+
+- `default_tools_approval_mode="approve"` 是唯一能让 MCP 工具在
+  `approval_policy=never`（exec 单向模式固定值）下放行的取值。
+- 打包态：`orchestratorBridge` 经 electron-builder `asarUnpack` 解包，
+  `resolveOrchestratorServerScript()` 把 `.asar` 重写为 `.asar.unpacked`
+  （ELECTRON_RUN_AS_NODE 模式读不了 asar 内脚本）。
+- bridge 安全边界：仅监听 127.0.0.1、随机端口、`crypto.randomBytes(24)` token
+  （仅经 env 注入子进程）、请求体上限 1MB。
+
+### 2.2 权限门禁差异（两 provider 不同，产品上可接受）
+
+- ClaudeCode：MCP 工具名不在 `canUseTool` safeTools 白名单 → 每次写工具调用在
+  指挥会话 UI 弹人工确认（允许一次/总是允许/拒绝）。这是主要人工干预通道。
+- CodeX：exec 单向模式无审批回路，MCP 工具以 `approve` 预放行（与会话级
+  `approval_policy=never` 既有行为一致）。防护依赖核心层：busy 互斥、自指拒绝、
+  断环（被编排驱动的 codex turn `allowWrite=false`，写工具直接拒绝）。
+
+## 3. 工具集（server 名：`mindcraft-orchestrator`）
+
+| 工具 | 类型 | 说明 |
+| --- | --- | --- |
+| `orchestrate_list_sessions` | 只读 | 列出项目指定 provider 的会话（标题、chatKey 尾 8 位、运行状态、是否可 resume） |
+| `orchestrate_status` | 只读 | 查询单个/全部会话运行状态 |
+| `orchestrate_send` | 写 | 注入消息。参数 `session`、`prompt`、`run_mode`（仅 claude）、`wait`、`timeout_seconds`、`provider`（默认同指挥会话） |
+| `orchestrate_wait` | 写 | 等待一批会话完成（done 事件 + 2s 轮询双通道，默认 30min 上限 60min） |
+| `orchestrate_stop` | 写 | 中止运行中的会话（等价 UI 停止按钮） |
+
+目标 provider 是 codex 时不发送 `runMode`（exec 单向模式无 run_mode 语义）。
+
+## 4. 关键语义
+
+### 4.1 目标解析（`matchSession`）
+
+优先级：chatKey 精确 > chatKey 尾号（≥6 位，右锚定）> cliSessionId > 标题精确
+（忽略大小写）> 标题前缀 > 标题包含（中缀简称，仅唯一命中）。多命中返回错误并附
+候选列表，不猜测。自指判定：commander 与目标**同 provider 且同 chatKey** 才算自指
+（跨 provider 永不自指）。
+
+标题来源（用户口中的会话名 → 目标的映射依据），按优先级：
+1. **MindCraft 会话名标签**（`<mindcraft_session_name>`）：UI 显示名随用户消息
+   落盘 transcript（主进程 query 入口统一拼装，编排/程序化路径不拼；历史读回
+   双端剥离展示层）。用户改名后下一轮即生效，registry 重建也不丢；
+2. 用户在 UI 手动重命名（titleSource=user，SQLite 优先输出）；
+3. 首条真实用户消息：claude 一直可用；codex exec 会话从
+   `response_item/message(user)` 提取（滤 CLI 注入的 AGENTS.md / skills 行）；
+4. 兜底名：线程 ID 尾 8 位。
+因此指挥会话说"让优化2跑一轮"，模型经 `orchestrate_list_sessions` 即可按
+标题选中目标，无需记 sessionId / filePath。
+
+### 4.2 busy 互斥
+
+目标会话存在活跃 run（`running && !resultReceived`）时 `orchestrate_send` 返回
+busy 错误，提示先 `orchestrate_wait`。不排队、不替换——编排方不允许隐式中止用户
+在看的 run。面板分派走同一互斥。
+
+### 4.3 scan 会话认领
+
+目标 `resumeAllowed === false`（仅 scan 发现、无真实绑定）时，先走
+`claimScannedProviderBinding`（source: scan → user），认领后 AGENT_QUERY 开头的
+provider binding 解析自然拿到 cliSessionId 并 resume。唯一使 scan 绑定可 resume
+的路径不变。claude 侧经 `claimClaudeSessionForOrchestration`，codex 侧经
+`claimCodexSessionForOrchestration`（额外维护 `cliSessionIds` Map + persistDb）。
+
+### 4.4 断环（防递归编排）
+
+`orchestrate_send` 拒绝自指。程序化驱动的 turn 通过
+`payload._orchestration = { by, target }` 标记：
+
+- claude：其 MCP 工具集只含只读工具（`orchestrationDriven=true` 过滤写工具）；
+- codex：ORCH_CTX 的 `allowWrite=false`，bridge `call_tool` 分发时拒绝写工具。
+
+工作会话不能再驱动别的会话，从根本上断 A→B→A 环。指挥控制台面板的 commander 为
+`{ provider: 'ui', chatKey: 'console' }`（provider 'ui' 不在 PROVIDERS 内，
+永不触发自指保护），其气泡徽标显示"来自指挥控制台"。
+
+### 4.5 wait 双通道
+
+`AGENT_DONE` 不保证触发（崩溃场景，见 `session-pitfalls.md`）。等待 =
+done 事件订阅（两侧 safeSend 的 AGENT_DONE observer 调
+`notifyOrchestratorTurnDone`）+ 2s 轮询 `getRuntimeState`（runtime 消失视为结束）
+双通道，任一先到即解除。超时上限 60min。
+
+### 4.6 预激活目标会话（P1 已实施，消除消息丢弃）
+
+程序化发送前，主进程先发 `ORCHESTRATE_ENSURE_SESSION`（claude/codex 各自通道），
+渲染端同步物化 chat：按 cwd 找项目 → 按 chatKey 找/建 chat（复用扫描物化形态，
+`sessionId=chatKey`、cliSessionId、filePath、标题、已绑定态），不切换活跃会话。
+`webContents.send` 保序，ensure 先于后续 AGENT_MESSAGE 到达。随后：
+
+1. `_orchestrated` user 气泡（渲染端仅对带标记的 user 文本渲染，带"来自指挥"徽标）；
+2. `handleXxxAgentQuery({ sender }, payload)` 走全链路。
+
+claude 侧物化在 `claudeCode/index.vue` 的 `onOrchestrateEnsureSession`（新建 chat
+含完整 runMode/taskState 形态）；codex 侧在 `codeX/index.vue`（复用
+`buildChatFromSessionSummary`）。项目不在侧栏时无处物化，transcript 仍完整落盘。
+
+已知边界：codeHub 按 agentType 懒挂载视图组件（`mountedMap` + `v-show` 常驻）。
+跨 provider 编排（如 claude 指挥驱动 codex 目标）要求目标 provider 视图至少打开过
+一次（监听器在其 onMounted 注册）；否则该 turn 的流式 UI 无处渲染，transcript 仍
+完整落盘，打开目标会话时从官方 JSONL 恢复。这与编排之前的跨视图流式行为一致，
+不是编排引入的回归。
+
+### 4.7 指挥控制台面板
+
+`agentCommon/OrchestratorPanel.vue`，挂 ClaudeCode 与 CodeX 两视图工具栏下方，
+默认折叠。数据源 `ORCHESTRATOR_PANEL_SNAPSHOT`（轻量字段白名单：
+provider/title/chatKey/chatKeyTail/running/resumeAllowed/updatedAt/fileSizeBytes，
+展开时 3s 轮询，document.hidden 跳过）；活动摘要从本地已打开 chats 内存计算，
+**不**经 IPC 传完整 messages（性能红线）。跳转：同 provider 切 chat，跨 provider
+切视图。面板自身会话从列表排除。
+
+## 5. 数据与红线
+
+- 编排不新增持久化：目标解析走 SQLite sessions/scan 缓存，取证走
+  `logRunLifecycleEvent`（`claude:orchestrate-send`、`codex:orchestrate-send` 等），
+  不写官方目录、不加 sidecar。
+- 编排目标不含 Codex 原生 subagent 线程（`spawn_agent` 产生的 rollout）：
+  扫描层 `extractCodexSessionSummary` 对 `thread_source==='subagent'` 返回
+  null，入库/claim 另有防御，存量经 v6 迁移清理。subagent 由其父 CLI 进程
+  管理，MindCraft 认领后 resume 会与父进程并发写同一 transcript（R1）。
+  详见 `docs/codex-subagent-vs-orchestration.md`。
+- Token metrics 不受影响：编排 turn 与普通 turn 走同一条
+  `normalizer → TurnStore → snapshot` 链路，无新消费方。
+- 会话身份三层模型（chatKey / cliSessionId / filePath）不混用；工具入参只接受
+  标题/chatKey 尾号/cliSessionId，内部一律换算成 chatKey。
+- 面板快照行字段受契约测试白名单约束（`tests/orchestrator.panel.test.js`），
+  新增字段需同步白名单与文档。
+
+## 6. 后续方向（未实施）
+
+- 编排历史与复跑（编排元数据持久化，归属 MindCraft 自有数据）。
+- CodeX 侧人工门禁（需 app-server 双向协议替代 exec 单向模式后才有审批回路）。
+- 跨项目编排（当前限同 cwd，列表来自 `listProjectSessions(cwd)`）。

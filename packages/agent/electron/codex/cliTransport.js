@@ -113,7 +113,12 @@ class CodexCliThread {
       config: this.client.config,
       capabilities: this.client.capabilities,
     })
-    const env = { ...this.client.env }
+    const env = {
+      ...this.client.env,
+      // 会话编排：thread 级 env 透传（stdio MCP server 的 bridge 端口/token/ctx）。
+      // buildCodexCliArgs 只序列化已知字段，extraEnv 不会泄漏进 CLI 参数。
+      ...(this.threadOptions.extraEnv && typeof this.threadOptions.extraEnv === 'object' ? this.threadOptions.extraEnv : null),
+    }
     if (this.client.apiKey) env.CODEX_API_KEY = this.client.apiKey
     const executable = this.client.executablePath
     const useShim = isWindowsCommandShim(executable, this.client.platform)

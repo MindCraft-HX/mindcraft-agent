@@ -13,8 +13,10 @@ const codexAgentPath = path.join(repoRoot, 'packages/agent/electron/codexAgent.j
 
 test('Claude abort: abortController.abort() fires before query.close()', () => {
   const source = fs.readFileSync(claudeAgentPath, 'utf8')
+  // 会话编排（P0）：abort 逻辑提取为 abortClaudeSession（IPC handler 与编排
+  // orchestrator.abortSession 共用）；切片改为函数体到 handler 注册处。
   const abortBody = source.slice(
-    source.indexOf('ipcMain.handle(CLAUDE_CHANNELS.AGENT_ABORT'),
+    source.indexOf('function abortClaudeSession'),
     source.indexOf('ipcMain.handle(CLAUDE_CHANNELS.AGENT_UPDATE_RUNMODE'),
   )
 
@@ -28,7 +30,7 @@ test('Claude abort: abortController.abort() fires before query.close()', () => {
 test('Claude abort: retains run ownership and defers done to the finalizer', () => {
   const source = fs.readFileSync(claudeAgentPath, 'utf8')
   const abortBody = source.slice(
-    source.indexOf('ipcMain.handle(CLAUDE_CHANNELS.AGENT_ABORT'),
+    source.indexOf('function abortClaudeSession'),
     source.indexOf('ipcMain.handle(CLAUDE_CHANNELS.AGENT_UPDATE_RUNMODE'),
   )
 

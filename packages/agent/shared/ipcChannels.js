@@ -138,6 +138,9 @@ const CLAUDE_CHANNELS = Object.freeze({
   STREAM_THINKING: 'claude-stream-thinking',
   STREAM_TOOL_START: 'claude-stream-tool-start',
   STREAM_TOOL_INPUT: 'claude-stream-tool-input',
+
+  // 会话编排：主进程 → 渲染端，程序化发送前确保目标 chat 已在侧栏物化
+  ORCHESTRATE_ENSURE_SESSION: 'claude-orchestrate-ensure-session',
 });
 
 const CODEX_CHANNELS = Object.freeze({
@@ -217,6 +220,9 @@ const CODEX_CHANNELS = Object.freeze({
   STREAM_CHUNK: 'codex-stream-chunk',
   STREAM_THINKING: 'codex-stream-thinking',
   STREAM_TOOL_DELTA: 'codex-stream-tool-delta',
+
+  // 会话编排：主进程 → 渲染端，程序化发送前确保目标 chat 已在侧栏物化
+  ORCHESTRATE_ENSURE_SESSION: 'codex-orchestrate-ensure-session',
 
   // Chat
   CHAT: 'codex-chat',
@@ -507,6 +513,11 @@ const CORE_CHANNELS = Object.freeze({
   // Git workspace changes (shared drawer for ClaudeCode + CodeX)
   GIT_WORKSPACE_CHANGES: 'core-git-workspace-changes',
   GIT_FILE_DIFF: 'core-git-file-diff',
+
+  // 会话编排指挥控制台（渲染端面板 → 主进程编排核心；provider 无关）
+  ORCHESTRATOR_PANEL_SNAPSHOT: 'core-orchestrator-panel-snapshot',
+  ORCHESTRATOR_PANEL_SEND: 'core-orchestrator-panel-send',
+  ORCHESTRATOR_PANEL_STOP: 'core-orchestrator-panel-stop',
 
   // Performance diagnostics
   SET_PERF_ENABLED: 'agent-set-perf-enabled',

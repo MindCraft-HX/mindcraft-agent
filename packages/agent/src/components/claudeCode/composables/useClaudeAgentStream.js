@@ -15,6 +15,7 @@ import {
 import {
   markClaudeDone,
   markClaudeStreamActivity,
+  markClaudeTurnStarting,
 } from '../utils/claudeRuntimeState.mjs'
 import { attachTurnTokensToLastRenderableMessage } from '../../agentCommon/utils/turnTokensAttachment.mjs'
 import { sortChatsByRecencyInPlace } from '../../agentCommon/utils/chatRecency.mjs'
@@ -300,6 +301,21 @@ export function useClaudeAgentStream({
             inferToolFailureFromText, isBashTool, isReadTool, isWriteTool, isEditTool,
           })
           syncPlanTaskStateFromToolResult(tab, block.tool_use_id, block.content, saveHistory, msg)
+        } else if (block.type === 'text' && msg._orchestrated && block.text) {
+          // 会话编排（P0）：主进程程序化注入的指令。渲染端输入框本地 push 的
+          // 用户气泡走不到程序化路径，这里补渲染；仅对带 _orchestrated 标记的
+          // user 文本生效，不影响 tool_result 流。
+          // 同 codex 侧：编排 turn 启动标记（否则 IDLE 态 chat 的流活动被
+          // markClaudeStreamActivity 守卫忽略，侧栏 thinking/输入锁/停止按钮失效）。
+          if (!tab.thinking) markClaudeTurnStarting(tab)
+          tab.currentAssistantId = null
+          pushMessage(tab, onNewMessage, {
+            id: nextMsgId(),
+            role: 'user',
+            text: block.text,
+            orchestratedBy: msg._orchestrated?.by ? String(msg._orchestrated.by).slice(-8) : '',
+          })
+          throttledScrollBottom(tab.id, scrollBottom)
         }
       }
     }

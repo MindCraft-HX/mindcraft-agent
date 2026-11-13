@@ -58,15 +58,38 @@
         @select-dir="() => selectDir(activeProject)"
         @switch-agent="switchToCodex"
       />
-      <ClaudeTaskBar
-        :visible="taskBarVisible"
-        :phase="activeTaskPhase"
-        :plan-items="activePlanTaskItems"
-        :execution-items="activeExecutionTaskItems"
-        :collapsed="activeTaskCollapsed"
-        @toggle-collapsed="toggleActiveTaskBarCollapsed"
-        @close="dismissActiveTaskBar"
-      />
+      <!-- 顶部信息坞：任务进度 + 会话监控（指挥控制台）合并为一条 Tab 栏 -->
+      <TopDock :tabs="dockTabs" v-model:active-key="dockActiveKey" v-model:collapsed="dockCollapsed">
+        <template #actions>
+          <button v-if="dockActiveKey === 'task'" type="button" class="top-dock-action" @click="dismissActiveTaskBar">
+            {{ $t('common.close') }}
+          </button>
+          <button
+            v-else-if="dockActiveKey === 'sessions'"
+            type="button"
+            class="top-dock-action"
+            @click="refreshOrchPanel"
+          >{{ $t('agent.orchPanelRefresh') }}</button>
+        </template>
+        <ClaudeTaskBar
+          v-if="dockActiveKey === 'task'"
+          bare
+          :visible="true"
+          :phase="activeTaskPhase"
+          :plan-items="activePlanTaskItems"
+          :execution-items="activeExecutionTaskItems"
+          :collapsed="false"
+        />
+        <OrchestratorPanel
+          v-else-if="dockActiveKey === 'sessions'"
+          ref="orchPanelRef"
+          :cwd="activeProject?.cwd || ''"
+          :active-chat-key="activeTab?.sessionId || ''"
+          :chats="activeProject?.chats || []"
+          @running-count="n => orchRunningCount = n"
+          @jump="onOrchestratorPanelJump"
+        />
+      </TopDock>
 
       <!-- 请求中提示 -->
       <!-- <BusyBanner :thinking="Boolean(activeTab?.thinking)" :firstAwaitingAssistant="firstAwaitingAssistant" /> -->
@@ -359,6 +382,8 @@ import SelectModel from './components/SelectModel.vue'
 import HistorySidebar from './components/HistorySidebar.vue'
 import ClaudeToolbar from './components/ClaudeToolbar.vue'
 import ClaudeTaskBar from './components/taskBar/ClaudeTaskBar.vue'
+import OrchestratorPanel from '../agentCommon/OrchestratorPanel.vue'
+import TopDock from '../agentCommon/TopDock.vue'
 import BusyBanner from './components/BusyBanner.vue'
 import ImageAttachmentBar from './components/ImageAttachmentBar.vue'
 import ImageLightbox from './components/ImageLightbox.vue'
@@ -914,6 +939,7 @@ const activePlanTaskItems = computed(() => activeTaskViewModel.value.planItems |
 const activeExecutionTaskItems = computed(() => activeTaskViewModel.value.executionItems || [])
 const activeTaskPhase = computed(() => activeTaskState.value.phase || 'idle')
 const activeTaskCollapsed = computed(() => Boolean(activeTaskState.value.collapsed))
+
 const activeBackgroundTaskCount = computed(() => (
   Array.isArray(activeTab.value?._activeBackgroundTasks)
     ? activeTab.value._activeBackgroundTasks.length
@@ -923,6 +949,44 @@ const taskBarVisible = computed(() => {
   const state = activeTaskState.value
   if (!state || state.dismissed || !state.visible) return false
   return activePlanTaskItems.value.length > 0 || activeExecutionTaskItems.value.length > 0
+})
+
+// 顶部信息坞（TopDock）：任务进度 + 会话监控合并一条 Tab 栏。
+// 注意：本块引用上方 taskBarVisible，必须声明在其后（beta.24/25 白屏事故：
+// watch(taskBarVisible, ...) 放在声明前，setup 同步执行触发 TDZ
+// ReferenceError → claudeCode 面板挂载失败整屏空白）
+const dockActiveKey = ref('sessions')
+const dockCollapsed = ref(true)
+const orchRunningCount = ref(0)
+const orchPanelRef = ref(null)
+const taskBadgeText = computed(() => {
+  const items = activePlanTaskItems.value
+  if (!items.length) return ''
+  const done = items.filter(i => String(i.status || '').toLowerCase().startsWith('compl')).length
+  return `${done}/${items.length}`
+})
+const dockTabs = computed(() => {
+  const tabs = []
+  if (taskBarVisible.value) {
+    tabs.push({ key: 'task', label: t('agent.topDockTabTask'), badge: taskBadgeText.value })
+  }
+  tabs.push({
+    key: 'sessions',
+    label: t('agent.topDockTabSessions'),
+    badge: orchRunningCount.value ? String(orchRunningCount.value) : '',
+    accent: true,
+  })
+  return tabs
+})
+function refreshOrchPanel() {
+  void orchPanelRef.value?.refresh?.()
+}
+// 新任务出现 → 自动切到任务 tab 并展开（保持原任务栏"出现即可见"的行为）
+watch(taskBarVisible, (visible) => {
+  if (visible) {
+    dockActiveKey.value = 'task'
+    dockCollapsed.value = false
+  }
 })
 
 function dismissActiveTaskBar() {
@@ -2087,6 +2151,67 @@ function createProject() {
   return { id, name: t('agent.newProject'), cwd: '', cwdLocked: false, chats: [], hasDoneNotification: false }
 }
 
+// 会话编排：主进程程序化发送前请求物化目标 chat。目标会话若从未在本窗口
+// 打开过（只在磁盘/扫描记录中存在），渲染端没有 chat 对象，流式消息会被丢弃。
+// 这里按扫描摘要同步创建 chat（不切换活跃会话，不打扰用户当前视图）。
+function onOrchestrateEnsureSession(data) {
+  const chatKey = String(data?.chatKey || '')
+  if (!chatKey) return
+  const cwd = String(data?.cwd || '')
+  const project = projects.value.find(p => p.cwd && p.cwd.toLowerCase() === cwd.toLowerCase())
+  if (!project) return // 项目不在侧栏：无处物化，transcript 仍完整落盘
+  const existing = (project.chats || []).find(c => getClaudeChatKey(c) === chatKey)
+  if (existing) {
+    // 已物化：只补齐缺失的绑定信息，不动消息与活跃状态
+    if (!getClaudeCliSessionId(existing) && data.cliSessionId) existing.cliSessionId = String(data.cliSessionId)
+    if (!getClaudeSessionFilePath(existing) && data.filePath) existing.filePath = String(data.filePath)
+    return
+  }
+  const rawTitle = String(data?.title || '')
+  const name = rawTitle
+    ? rawTitle.slice(0, 35).trim() + (rawTitle.length > 35 ? '...' : '')
+    : `${t('chat.sessionPrefix')}${String(data.cliSessionId || chatKey).slice(0, 8)}`
+  const newChat = {
+    id: nextChatId(),
+    name,
+    sessionId: chatKey,
+    cliSessionId: data.cliSessionId ? String(data.cliSessionId) : null,
+    createdAt: null,
+    updatedAt: null,
+    fileSize: null,
+    model: claudeDefaultModel.value || null,
+    effort: normalizeClaudeEffort(claudeDefaultEffort.value) || 'medium',
+    modelTier: normalizeClaudeModelTier(claudeDefaultTier.value) || null,
+    runMode: getInheritedClaudeRunMode(project),
+    thinking: false,
+    messages: [],
+    currentAssistantId: null,
+    filePath: data.filePath ? String(data.filePath) : '',
+    _pendingSessionBinding: false,
+    titleSource: '',
+    _userRenamed: false,
+    taskState: createEmptyTaskState(),
+    _taskToolUseIds: new Set(),
+    metrics: {},
+  }
+  project.chats.unshift(newChat)
+  if (newChat.cliSessionId) {
+    window.electronAPI?.claudeRegisterCliSessions?.({ [chatKey]: newChat.cliSessionId })
+  }
+  debugLog('sessionRefresh', 'orchestrate ensure-session materialized', { chatKey, project: project.id })
+}
+
+// 指挥控制台面板"跳转"：claude 会话切到对应 chat；codex 会话切到 CodeX 视图
+function onOrchestratorPanelJump(row) {
+  if (!row) return
+  if (row.provider === 'claude') {
+    const chat = projects.value.flatMap(p => p.chats || []).find(c => c.sessionId === row.chatKey)
+    if (chat) switchChat(chat.id)
+  } else if (row.provider === 'codex') {
+    switchToCodex()
+  }
+}
+
 function teardownHistoryTopObserver() {
   if (historyTopObserver) {
     historyTopObserver.disconnect()
@@ -3151,6 +3276,8 @@ async function sendMessage() {
       prompt: promptToSend, images: imgs,
       cwd: activeProject.value?.cwd || undefined,
       sessionId: tab.sessionId,
+      // MindCraft 会话名：主进程拼标签落盘 transcript，标题提取最优先读它
+      sessionName: typeof tab.name === 'string' ? tab.name : '',
       model: getClaudeTabModel(tab),
       effort: getClaudeTabEffort(tab),
       modelTier: normalizeClaudeModelTier(tab.modelTier) || undefined,
@@ -3459,6 +3586,8 @@ async function sendMessage() {
       prompt: promptToSend, images: imgs,
       cwd: activeProject.value?.cwd || undefined,
       sessionId: tab.sessionId,
+      // MindCraft 会话名：主进程拼标签落盘 transcript，标题提取最优先读它
+      sessionName: typeof tab.name === 'string' ? tab.name : '',
       model: getClaudeTabModel(tab),
       effort: getClaudeTabEffort(tab),
       modelTier: normalizeClaudeModelTier(tab.modelTier) || undefined,
@@ -3742,6 +3871,7 @@ onMounted(() => {
   window.addEventListener('beforeunload', flushHistoryOnUnload)
   window.addEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
   window.electronAPI.onClaudeAgentMessage(onAgentMessage)
+  window.electronAPI.onClaudeOrchestrateEnsureSession?.(onOrchestrateEnsureSession)
   window.electronAPI.onClaudeAgentDone((payload) => {
     onAgentDone(payload)
     scheduleClaudeDoneMetricsRefresh(payload?.sessionId || '')

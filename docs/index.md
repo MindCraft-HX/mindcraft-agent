@@ -9,6 +9,7 @@ open-source repository.
 | --- | --- |
 | Architecture and ownership | [agent-architecture.md](./agent-architecture.md) |
 | Session identity and recovery | [session-pitfalls.md](./session-pitfalls.md) |
+| Session orchestration (cross-session driving) | [session-orchestration.md](./session-orchestration.md) |
 | Codex runtime lifecycle and external CLI | [codex-runtime-lifecycle.md](./codex-runtime-lifecycle.md) |
 | Provider runtime dependency and upgrade policy | [provider-runtime-dependency-policy.md](./provider-runtime-dependency-policy.md) |
 | Token metrics contract | [token-metrics-contract.md](./token-metrics-contract.md) |

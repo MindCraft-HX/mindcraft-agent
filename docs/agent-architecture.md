@@ -284,6 +284,7 @@ App 专属字段必须写入 MindCraft 自有配置，例如 `claude-internal.js
 | 领域 | 文档 | 测试 |
 |------|------|------|
 | 会话陷阱 | `docs/session-pitfalls.md` | `tests/*session*`, `tests/*runtime*` |
+| 会话编排 | `docs/session-orchestration.md` | `tests/orchestrator.core.test.js`、`tests/orchestrator.panel.test.js`、`tests/orchestration-wiring-contract.test.cjs` |
 | Token metrics | `docs/token-metrics-contract.md`, `docs/token-metrics.md` | `tests/*token*`, `tests/*metrics*` |
 | SDK 能力 | `docs/sdk-feature-gaps.md` | 按具体 adapter 增补 |
 | settings 污染 | `docs/settings-json-pollution.md` | 配置读写相关测试 |

@@ -9,7 +9,7 @@ const { DEFAULT_MAX_BYTES, appendLogLineWithRotation } = require('./diagnosticsF
 const { logMetricSample, logTurnSampleSummary } = require('./tokenMetrics/diagnostics')
 const { beginTurn, submitSample, clearCurrentTurn, getCurrentSnapshot, getFinalSnapshot, removeStore, clearAllStores } = require('./tokenMetrics/turnStore')
 const { shouldStopTurnTimeoutOnEvent } = require('./codexTurnState')
-const { extractCodexSessionSummary } = require('./sessionTitleUtils')
+const { extractCodexSessionSummary, isCodexSubagentThreadFile, wrapMindcraftSessionName, extractMindcraftSessionName } = require('./sessionTitleUtils')
 const { getGitInfo } = require('./claudeMetrics')
 const { getCodexPanelStatePaths, getCodexPanelStateReadCandidates } = require('./codexPanelStatePaths')
 const { augmentEnvWithBundledRg } = require('./localSearch')
@@ -42,6 +42,8 @@ const {
   safeTempDir,
 } = require('./skillsSecurity')
 const { perfStartIpc, perfCount } = require('./shared/mainPerfProbe')
+const orchestrator = require('./claude/orchestrator')
+const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer')
 
 const { getAgentProtocol } = require('./agentProtocolBridge')
 const { CODEX_CHANNELS, CORE_CHANNELS } = require('../shared/ipcChannels')
@@ -124,6 +126,9 @@ const { registerCodexLeafIpcs } = require('./codex/index');
 /** 安全发送 IPC，避免窗口已销毁时抛错 */
 function safeSend(sender, channel, ...args) {
   try {
+    // 会话编排：finalizer 的 AGENT_DONE 单点 observer（解除编排 wait；
+    // 崩溃兜底由编排核心内部轮询负责）。
+    if (channel === CODEX_CHANNELS.AGENT_DONE) orchestrator.notifyOrchestratorTurnDone(args[0])
     if (sender && typeof sender.isDestroyed === 'function' && !sender.isDestroyed()) {
       sender.send(channel, ...args)
     }
@@ -1882,8 +1887,23 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
           if (role === 'user' || role === 'assistant' || role === 'system') {
             const text = buildMessageTextFromContent(row.payload.content)
             if (text || hasRenderableMessageContent(row.payload.content)) {
+              // MindCraft 会话名标签已随消息落盘 transcript（标题元数据），
+              // 历史读回时从展示层剥掉（text 与 content 块双剥）
+              let displayText = text
+              let displayContent = row.payload.content
+              if (role === 'user' && extractMindcraftSessionName(text)) {
+                displayText = text.replace(/<mindcraft_session_name>[\s\S]*?<\/mindcraft_session_name>\s*/, '').trim()
+                if (Array.isArray(row.payload.content)) {
+                  displayContent = row.payload.content.map(block => {
+                    if (block && typeof block.text === 'string' && block.text.includes('<mindcraft_session_name')) {
+                      return { ...block, text: block.text.replace(/<mindcraft_session_name>[\s\S]*?<\/mindcraft_session_name>\s*/, '').trim() }
+                    }
+                    return block
+                  })
+                }
+              }
               pushHistoryMessage(messages, seenMessages, {
-                role, text, content: row.payload.content,
+                role, text: displayText, content: displayContent,
                 ...(role === 'assistant' && row.payload.phase ? { _codexPhase: row.payload.phase } : {}),
                 ...(role === 'assistant' && row.payload.internal_chat_message_metadata_passthrough?.turn_id
                   ? { _codexTurnId: row.payload.internal_chat_message_metadata_passthrough.turn_id }
@@ -2427,7 +2447,18 @@ function shouldResumeCodexSession({ previousCliId } = {}) {
 }
 
 function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
-  ipcMain.handle(CODEX_CHANNELS.AGENT_QUERY, async (event, { prompt, images, cwd, sessionId, networkAccessEnabled, webSearchMode, additionalDirectories, sandboxMode: frontendSandbox, model: modelOverride, reasoningEffort: reasoningEffortOverride }) => {
+  // 会话编排：handler 具名化，ipcMain.handle 与程序化入口
+  // （runCodexAgentQueryProgrammatic）共用同一实现。_orchestration 仅由编排
+  // 注入：{ by: <指挥会话 chatKey> }，用于断环（该 turn 的 MCP 工具集只读）。
+  async function handleCodexAgentQuery(event, { prompt, images, cwd, sessionId, sessionName, networkAccessEnabled, webSearchMode, additionalDirectories, sandboxMode: frontendSandbox, model: modelOverride, reasoningEffort: reasoningEffortOverride, _orchestration }) {
+    // MindCraft 会话名随消息落盘到官方 transcript（消息内容的一部分，不写
+    // 官方目录之外的文件）：标题提取最优先读它（UI 命名 > 首条消息兜底），
+    // 用户改名后下一轮即生效。编排/程序化路径不带 sessionName，不拼装。
+    // 幂等：先剥掉开头的旧标签（排队 flush 重放等场景）再重拼最新名。
+    if (prompt) {
+      const stripped = String(prompt).replace(/^<mindcraft_session_name>[\s\S]*?<\/mindcraft_session_name>\s*/, '')
+      prompt = sessionName ? (wrapMindcraftSessionName(sessionName) + stripped) : stripped
+    }
     const runtime = await readCodexRuntimeConfigForRequest()
     if (CODEX_DEBUG) console.log('[codex-diag] readRuntimeConfig:', {
       hasApiKey: !!runtime.apiKey,
@@ -2642,6 +2673,39 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
             ...(proxyCodexConfig || {}),
             ...(contextWindow ? { model_context_window: contextWindow } : {}),
           }
+
+          // 会话编排（CodeX 侧）：把 mindcraft-orchestrator stdio MCP server 注入
+          // 本 turn 的 config 覆盖（-c mcp_servers.…，不污染 ~/.codex/config.toml）。
+          // server 进程由 codex CLI spawn，经 127.0.0.1 HTTP bridge 回主进程编排核心。
+          // default_tools_approval_mode="approve"：exec 单向模式下 MCP 工具调用无审批
+          // 回路（与会话级 approval_policy=never 一致）；断环/busy/自指保护在核心层。
+          let orchestrationExtraEnv = null
+          try {
+            const bridge = await ensureOrchestratorBridge()
+            const allowWrite = !(_orchestration && _orchestration.by)
+            const serverScript = resolveOrchestratorServerScript()
+            orchestrationExtraEnv = {
+              ELECTRON_RUN_AS_NODE: '1',
+              ORCH_BRIDGE_PORT: String(bridge.port),
+              ORCH_BRIDGE_TOKEN: bridge.token,
+              ORCH_CTX: JSON.stringify({
+                provider: 'codex',
+                cwd: resolvedCwd,
+                commander: { provider: 'codex', chatKey: sessionId },
+                allowWrite,
+              }),
+            }
+            codexConfig.mcp_servers = {
+              [orchestrator.ORCHESTRATOR_MCP_SERVER_NAME.replace(/-/g, '_')]: {
+                command: process.execPath,
+                args: [serverScript],
+                env: orchestrationExtraEnv,
+                default_tools_approval_mode: 'approve',
+              },
+            }
+          } catch (err) {
+            console.warn('[codex-orchestrator] MCP 注入失败（降级为无编排工具）:', err?.message || err)
+          }
           const codex = new CodexCliClient({
             executablePath,
             capabilities: cliCapability.capabilities,
@@ -2657,6 +2721,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
 
           const threadOptions = {
             workingDirectory: resolvedCwd,
+            // 会话编排：thread 级 env（bridge 端口/token/ctx），由 cliTransport
+            // 合并进 spawn env；不会进入 CLI 参数。
+            ...(orchestrationExtraEnv ? { extraEnv: orchestrationExtraEnv } : {}),
             skipGitRepoCheck: true,
             // `codex exec --json` is one-way: stdin closes after the prompt,
             // 无法回复 CLI 发出的 ExecApprovalRequest 事件（需要双向 app-server 协议）。
@@ -3556,6 +3623,118 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         }
       })()
     })
+  }
+
+  ipcMain.handle(CODEX_CHANNELS.AGENT_QUERY, handleCodexAgentQuery)
+
+  // —— 会话编排（CodeX 侧）接线 ——
+  // bridge 懒启动：第一次需要注入 MCP 时才拉起 127.0.0.1 HTTP bridge。
+  let orchestratorBridge = null
+  async function ensureOrchestratorBridge() {
+    if (orchestratorBridge) return orchestratorBridge
+    orchestratorBridge = await startOrchestratorHttpBridge({
+      describeTools: (allowWrite) => orchestrator.describeOrchestratorTools(allowWrite),
+      dispatch: (tool, args, ctx) => orchestrator.dispatchOrchestratorTool(tool, args, ctx),
+      log: (m) => console.log(`[codex-orchestrator] ${m}`),
+    })
+    return orchestratorBridge
+  }
+
+  // 打包态：mcpStdioServer.js 经 asarUnpack 解包到 app.asar.unpacked，
+  // ELECTRON_RUN_AS_NODE 外部 spawn 读不了 asar 内脚本，这里重写到解包路径。
+  function resolveOrchestratorServerScript() {
+    const p = path.join(__dirname, 'orchestratorBridge', 'mcpStdioServer.js')
+    const unpacked = p.replace(/\.asar([\\/])/, '.asar.unpacked$1')
+    if (unpacked !== p) {
+      try { if (fs.existsSync(unpacked)) return unpacked } catch (_) {}
+    }
+    return p
+  }
+
+  function getCodexOrchestrationRuntimeState(chatKey) {
+    const s = codexSessions.get(chatKey)
+    if (!s) return null
+    return {
+      running: !(s.doneSent || s.resultReceived === true),
+      runId: s.runId,
+      resultReceived: s.resultReceived === true,
+      aborted: Boolean(s.abortRequested),
+      model: s.model || '',
+    }
+  }
+
+  function abortCodexSessionForOrchestration(chatKey) {
+    const s = codexSessions.get(chatKey)
+    if (!s) return false
+    try { s.abortController?.abort?.() } catch (_) {}
+    if (s.__bootWatch) { clearTimeout(s.__bootWatch); s.__bootWatch = null }
+    return true
+  }
+
+  function getPreferredOrchestratorSender() {
+    try {
+      const { BrowserWindow } = require('electron')
+      const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
+      return win ? win.webContents : undefined
+    } catch (_) {
+      return undefined
+    }
+  }
+
+  async function runCodexAgentQueryProgrammatic(payload) {
+    const sender = getPreferredOrchestratorSender()
+    // 预激活：目标会话若从未在本窗口打开过，渲染端没有对应 chat 对象，后续流式
+    // 消息会被丢弃。先发 ORCHESTRATE_ENSURE_SESSION（webContents.send 保序，
+    // 渲染端同步物化 chat 后，后面的 AGENT_MESSAGE 才会到达）。
+    if (sender && payload?.sessionId) {
+      const target = payload._orchestration?.target || {}
+      safeSend(sender, CODEX_CHANNELS.ORCHESTRATE_ENSURE_SESSION, {
+        cwd: payload.cwd || '',
+        chatKey: payload.sessionId,
+        cliSessionId: target.cliSessionId || '',
+        filePath: target.filePath || '',
+        title: target.title || '',
+      })
+    }
+    // 与 claude 侧一致：先渲染"来自指挥的指令"用户气泡（渲染端仅对带
+    // _orchestrated 标记的 user 文本生效，不影响 tool_result 流）。
+    if (sender && payload?.sessionId && payload?.prompt) {
+      safeSend(sender, CODEX_CHANNELS.AGENT_MESSAGE, {
+        sessionId: payload.sessionId,
+        msg: {
+          type: 'user',
+          _orchestrated: { by: payload._orchestration?.by || '' },
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: String(payload.prompt) }],
+          },
+        },
+      })
+    }
+    return handleCodexAgentQuery({ sender }, payload)
+  }
+
+  async function claimCodexSessionForOrchestration(chatKey, cliSessionId, filePath) {
+    try {
+      const db = await getDb({ userDataDir: (sessionRegistryOptionsForTest?.userDataDir || getMindCraftUserDataDir()) })
+      const result = claimScannedProviderBinding(db, { agent: 'codex', chatKey, cliSessionId, filePath })
+      if (result.ok) {
+        cliSessionIds.set(chatKey, cliSessionId)
+        await persistDb()
+      }
+      return result
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) }
+    }
+  }
+
+  orchestrator.registerOrchestratorProvider('codex', {
+    listProjectSessions: (cwd) => Promise.resolve(listSessionsByCwd(cwd)),
+    runProgrammaticQuery: runCodexAgentQueryProgrammatic,
+    getRuntimeState: getCodexOrchestrationRuntimeState,
+    claimSession: claimCodexSessionForOrchestration,
+    abortSession: abortCodexSessionForOrchestration,
+    log: (event, data) => console.log(`[codex-orchestrator] ${event}`, data || ''),
   })
 
   ipcMain.handle(CODEX_CHANNELS.AGENT_ABORT, async (_, sessionId) => {
@@ -4068,6 +4247,27 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     }
   }
 
+  // Codex 原生 subagent 兼容：面板状态里历史遗留的 subagent 聊天条目
+  // （此前经 scan 物化 + isRestoredNonResumable 保留分支）会长期滞留侧栏。
+  // 渲染层无 fs 访问，判别只能在主进程做（读 rollout 首行 meta）。
+  // 无证据（无 filePath / 文件缺失）不删；幂等。渲染端随后保存面板状态时
+  // 自然覆盖掉这些条目。见 docs/codex-subagent-vs-orchestration.md §5.1。
+  function pruneCodexSubagentPanelChats(panelState) {
+    if (!panelState || !Array.isArray(panelState.projects)) return { changed: false, panelState }
+    let changed = false
+    for (const project of panelState.projects) {
+      if (!Array.isArray(project?.chats) || !project.chats.length) continue
+      const kept = project.chats.filter(chat => {
+        const fp = chat?.filePath
+        if (!fp) return true
+        if (isCodexSubagentThreadFile(fp)) { changed = true; return false }
+        return true
+      })
+      if (kept.length !== project.chats.length) project.chats = kept
+    }
+    return { changed, panelState }
+  }
+
   async function readPanelState() {
     // T201: try SQLite restore before JSON fallback
     let db = null
@@ -4079,6 +4279,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'))
         if (!parsed || typeof parsed !== 'object') continue
         const normalized = normalizePanelState(parsed)
+        pruneCodexSubagentPanelChats(normalized)
         if (candidate === LEGACY_PANEL_STATE_FILE && !fs.existsSync(PANEL_STATE_FILE)) {
           writePanelState(normalized)
         }

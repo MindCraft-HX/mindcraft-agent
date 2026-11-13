@@ -1,0 +1,393 @@
+<template>
+  <div class="orch-panel">
+    <div v-if="!loading && visibleRows.length === 0" class="orch-panel__empty">
+      {{ $t('agent.orchPanelEmpty') }}
+    </div>
+    <div
+      v-for="row in visibleRows"
+      :key="row.provider + ':' + row.chatKey"
+      class="orch-card"
+      :class="{ 'is-running': row.running }"
+    >
+      <div class="orch-card__head">
+        <span class="orch-card__provider" :class="`is-${row.provider}`">
+          {{ row.provider === 'codex' ? 'CodeX' : 'Claude' }}
+        </span>
+        <span class="orch-card__title" :title="row.title">{{ row.title }}</span>
+        <span class="orch-card__status" :class="row.running ? 'is-running' : 'is-idle'">
+          <span class="orch-card__dot"></span>{{ row.running ? $t('agent.orchPanelRunning') : $t('agent.orchPanelIdle') }}
+          <span v-if="row.running && elapsedText(row)" class="orch-card__elapsed">{{ elapsedText(row) }}</span>
+        </span>
+        <!-- 派活收进卡片操作（监控为主）：hover 显示，点击展开内联输入 -->
+        <button
+          v-if="!row.running"
+          type="button"
+          class="orch-card__btn is-dispatch-toggle"
+          :class="{ 'is-open': dispatchKey === rowKey(row) }"
+          @click="toggleDispatch(row)"
+        >{{ $t('agent.orchPanelDispatchTask') }}</button>
+        <button
+          v-if="row.provider === 'claude'"
+          type="button"
+          class="orch-card__btn"
+          @click="$emit('jump', row)"
+        >{{ $t('agent.orchPanelJump') }}</button>
+        <button
+          v-if="row.running"
+          type="button"
+          class="orch-card__btn is-danger"
+          :disabled="stopping.has(rowKey(row))"
+          @click="stopRow(row)"
+        >{{ $t('agent.orchPanelStop') }}</button>
+      </div>
+
+      <div class="orch-card__activity" :title="activityText(row)">
+        <span v-if="activityText(row)" class="orch-card__activity-text">{{ activityText(row) }}</span>
+        <span v-else class="orch-card__activity-muted">—</span>
+      </div>
+
+      <div v-if="dispatchKey === rowKey(row)" class="orch-card__dispatch">
+        <input
+          class="orch-card__input"
+          type="text"
+          :value="drafts[rowKey(row)] || ''"
+          :placeholder="$t('agent.orchPanelDispatchPlaceholder')"
+          @input="setDraft(row, $event)"
+          @keydown.enter.prevent="sendRow(row)"
+          @keydown.esc.stop="dispatchKey = null"
+        />
+        <button
+          type="button"
+          class="orch-card__btn is-send"
+          :disabled="!drafts[rowKey(row)]?.trim() || sending.has(rowKey(row))"
+          @click="sendRow(row)"
+        >{{ $t('agent.orchPanelDispatch') }}</button>
+        <button type="button" class="orch-card__btn" @click="dispatchKey = null">{{ $t('common.cancel') }}</button>
+      </div>
+      <div v-if="errors[rowKey(row)]" class="orch-card__error">{{ errors[rowKey(row)] }}</div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+// 会话监控面板（前"指挥控制台"内容区，beta.24 起 header/折叠由 TopDock 统一持有）：
+// 监控为主——每卡片显示运行状态/耗时/当前动作/最近输出；人工派活收进卡片
+// 操作（hover「派任务」展开内联输入），复用 orchestrate_send / orchestrate_stop
+// 全链路（busy 互斥、scan 认领、预激活、_orchestrated 气泡均生效）。
+// 数据源：主进程 orchestratorPanelSnapshot（轻量字段，3s 轮询）；
+// 本地已打开 chats 仅补充"当前动作/最新输出/耗时起点"（纯内存计算）。
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+
+const props = defineProps({
+  cwd: { type: String, default: '' },
+  // 当前（指挥）会话 chatKey：从面板列表中排除自身
+  activeChatKey: { type: String, default: '' },
+  // 当前项目的本 provider chats（仅用于活动摘要，不参与面板数据源）
+  chats: { type: Array, default: () => [] },
+})
+
+const emit = defineEmits(['jump', 'running-count'])
+
+const POLL_INTERVAL_MS = 3000
+const rows = shallowRef([])
+const loading = ref(false)
+const drafts = ref({})   // rowKey -> 文本草稿（快照刷新不丢）
+const errors = ref({})   // rowKey -> 错误文本
+const sending = ref(new Set())
+const stopping = ref(new Set())
+const dispatchKey = ref(null) // 展开内联派活输入的卡片
+let pollTimer = null
+let errorTimers = new Map()
+let elapsedTimer = null
+const nowTick = ref(Date.now())
+
+function rowKey(row) { return row.provider + ':' + row.chatKey }
+
+const visibleRows = computed(() => rows.value.filter(r => r.chatKey !== props.activeChatKey))
+const runningCount = computed(() => visibleRows.value.filter(r => r.running).length)
+
+watch(runningCount, (n) => emit('running-count', n))
+
+// 本地活动摘要：chatKey -> { text, thinkingStart }（轻量，一次遍历）
+const activityByKey = computed(() => {
+  const map = new Map()
+  for (const chat of props.chats || []) {
+    const key = typeof chat?.sessionId === 'string' ? chat.sessionId : ''
+    if (!key) continue
+    const msgs = chat.messages
+    if (!Array.isArray(msgs) || msgs.length === 0) continue
+    let text = ''
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i]
+      if (m?.role === 'tool') { text = `🔧 ${m.toolName || m.rawType || 'tool'} · ${m.status || ''}`.trim(); break }
+      if (m?.role === 'assistant' && typeof m.text === 'string' && m.text.trim()) {
+        text = m.text.replace(/\s+/g, ' ').trim().slice(0, 90)
+        break
+      }
+    }
+    map.set(key, { text, thinkingStart: chat.thinking ? (chat._thinkingStart || 0) : 0 })
+  }
+  return map
+})
+
+function activityText(row) {
+  return activityByKey.value.get(row.chatKey)?.text || ''
+}
+
+// 运行耗时（本地有 chat 才有起点；秒级 tick 与 3s 快照共同驱动刷新）
+function elapsedText(row) {
+  const startedAt = activityByKey.value.get(row.chatKey)?.thinkingStart
+  if (!startedAt) return ''
+  const sec = Math.max(0, Math.floor((nowTick.value - startedAt) / 1000))
+  if (sec < 60) return `${sec}s`
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return m >= 60 ? `${Math.floor(m / 60)}h${m % 60}m` : `${m}m${String(s).padStart(2, '0')}s`
+}
+
+function toggleDispatch(row) {
+  const key = rowKey(row)
+  dispatchKey.value = dispatchKey.value === key ? null : key
+}
+
+function setDraft(row, ev) {
+  drafts.value = { ...drafts.value, [rowKey(row)]: ev?.target?.value || '' }
+}
+
+function showError(row, text) {
+  const key = rowKey(row)
+  errors.value = { ...errors.value, [key]: String(text).slice(0, 160) }
+  if (errorTimers.has(key)) clearTimeout(errorTimers.get(key))
+  errorTimers.set(key, setTimeout(() => {
+    const next = { ...errors.value }
+    delete next[key]
+    errors.value = next
+    errorTimers.delete(key)
+  }, 6000))
+}
+
+async function refresh() {
+  if (!props.cwd || !window.electronAPI?.orchestratorPanelSnapshot) return
+  loading.value = true
+  try {
+    const res = await window.electronAPI.orchestratorPanelSnapshot(props.cwd)
+    rows.value = Array.isArray(res) ? res : []
+  } catch (err) {
+    // 快照失败保持旧数据，不打断面板
+    rows.value = []
+    console.warn('[orchestrator-panel] snapshot failed:', err?.message || err)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function sendRow(row) {
+  const key = rowKey(row)
+  const prompt = (drafts.value[key] || '').trim()
+  if (!prompt || row.running || sending.value.has(key)) return
+  sending.value = new Set(sending.value).add(key)
+  try {
+    const res = await window.electronAPI.orchestratorPanelSend({
+      cwd: props.cwd,
+      session: row.chatKey,
+      prompt,
+      provider: row.provider,
+      ...(row.provider === 'claude' ? { runMode: 'edit_automatically' } : {}),
+    })
+    const text = res?.content?.[0]?.text || ''
+    if (res?.isError) {
+      showError(row, text || 'send failed')
+    } else {
+      drafts.value = { ...drafts.value, [key]: '' }
+      dispatchKey.value = null
+      row.running = true
+      rows.value = [...rows.value]
+      void refresh()
+    }
+  } catch (err) {
+    showError(row, err?.message || String(err))
+  } finally {
+    const next = new Set(sending.value)
+    next.delete(key)
+    sending.value = next
+  }
+}
+
+async function stopRow(row) {
+  const key = rowKey(row)
+  if (stopping.value.has(key)) return
+  stopping.value = new Set(stopping.value).add(key)
+  try {
+    const res = await window.electronAPI.orchestratorPanelStop({
+      cwd: props.cwd,
+      session: row.chatKey,
+      provider: row.provider,
+    })
+    if (res?.isError) showError(row, res?.content?.[0]?.text || 'stop failed')
+    else void refresh()
+  } catch (err) {
+    showError(row, err?.message || String(err))
+  } finally {
+    const next = new Set(stopping.value)
+    next.delete(key)
+    stopping.value = next
+  }
+}
+
+// 面板经 TopDock 内容区挂载（折叠/tab 切换时卸载）：挂载即刷新 + 轮询
+onMounted(() => {
+  void refresh()
+  pollTimer = setInterval(() => {
+    if (document.hidden) return
+    void refresh()
+  }, POLL_INTERVAL_MS)
+  elapsedTimer = setInterval(() => { nowTick.value = Date.now() }, 1000)
+})
+
+watch(() => props.cwd, () => {
+  rows.value = []
+  void refresh()
+})
+
+onBeforeUnmount(() => {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+  if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
+  for (const t of errorTimers.values()) clearTimeout(t)
+  errorTimers.clear()
+})
+
+defineExpose({ refresh })
+</script>
+
+<style scoped>
+.orch-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.orch-panel__empty {
+  color: var(--cc-text-muted);
+  font-size: 12px;
+  padding: 8px 4px;
+  text-align: center;
+}
+
+.orch-card {
+  border: 1px solid var(--cc-border);
+  border-radius: 8px;
+  background: var(--cc-bg);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.orch-card.is-running { border-color: color-mix(in srgb, var(--cc-accent, #e8a23d) 55%, var(--cc-border)); }
+.orch-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.orch-card__provider {
+  flex: none;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  border-radius: 5px;
+  padding: 1px 6px;
+  border: 1px solid var(--cc-border);
+  color: var(--cc-text-secondary);
+}
+.orch-card__provider.is-codex { color: #2f9e8f; border-color: rgba(47, 158, 143, 0.45); }
+.orch-card__provider.is-claude { color: var(--cc-accent, #e8a23d); border-color: rgba(232, 162, 61, 0.45); }
+.orch-card__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cc-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orch-card__status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+.orch-card__status.is-idle { color: var(--cc-text-muted); }
+.orch-card__status.is-running { color: var(--cc-accent, #e8a23d); }
+.orch-card__dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor;
+}
+.orch-card__status.is-running .orch-card__dot {
+  animation: orch-pulse 1.2s ease-in-out infinite;
+}
+@keyframes orch-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.orch-card__elapsed {
+  color: var(--cc-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.orch-card__btn {
+  flex: none;
+  font-size: 11px;
+  border: 1px solid var(--cc-border);
+  background: var(--cc-bg-secondary);
+  color: var(--cc-text-secondary);
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.orch-card__btn:hover:not(:disabled) { color: var(--cc-text); border-color: var(--cc-text-muted); }
+.orch-card__btn:disabled { opacity: 0.5; cursor: default; }
+.orch-card__btn.is-danger { color: #d9534f; border-color: rgba(217, 83, 79, 0.45); }
+.orch-card__btn.is-send { color: var(--cc-accent, #e8a23d); border-color: rgba(232, 162, 61, 0.45); }
+/* 派活入口收进卡片操作：默认半隐，hover/展开时全显（监控为主的视觉层级） */
+.orch-card__btn.is-dispatch-toggle { opacity: 0; transition: opacity 0.12s ease; }
+.orch-card:hover .orch-card__btn.is-dispatch-toggle,
+.orch-card__btn.is-dispatch-toggle.is-open,
+.orch-card:focus-within .orch-card__btn.is-dispatch-toggle { opacity: 1; }
+
+.orch-card__activity {
+  font-size: 11px;
+  color: var(--cc-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-height: 14px;
+}
+.orch-card__activity-muted { color: var(--cc-text-muted); }
+
+.orch-card__dispatch {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.orch-card__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--cc-text);
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  outline: none;
+}
+.orch-card__input:focus { border-color: var(--cc-accent, #e8a23d); }
+.orch-card__input:disabled { opacity: 0.55; }
+.orch-card__error {
+  font-size: 11px;
+  color: #d9534f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

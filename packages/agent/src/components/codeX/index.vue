@@ -55,6 +55,21 @@
           @switch-agent="switchToClaude"
         />
 
+        <!-- 顶部信息坞（单 tab 退化形态）：会话监控面板 -->
+        <TopDock :tabs="orchDockTabs" v-model:collapsed="orchDockCollapsed">
+          <template #actions>
+            <button type="button" class="top-dock-action" @click="refreshOrchPanel">{{ $t('agent.orchPanelRefresh') }}</button>
+          </template>
+          <OrchestratorPanel
+            ref="orchPanelRef"
+            :cwd="activeProject?.cwd || ''"
+            :active-chat-key="activeTab?.sessionId || ''"
+            :chats="activeProject?.chats || []"
+            @running-count="n => orchRunningCount = n"
+            @jump="onOrchestratorPanelJump"
+          />
+        </TopDock>
+
         <div class="cc-messages-wrap">
         <div class="cc-messages-area">
           <template v-for="t in activeTab ? [activeTab] : []" :key="t.id">
@@ -275,6 +290,8 @@ import ConfirmDialog from '../agentCommon/components/ConfirmDialog.vue'
 import APISetting from './components/APISetting.vue'
 import HistorySidebar from './components/HistorySidebar.vue'
 import CodexToolbar from './components/CodexToolbar.vue'
+import OrchestratorPanel from '../agentCommon/OrchestratorPanel.vue'
+import TopDock from '../agentCommon/TopDock.vue'
 import ManagePlugins from '../claudeCode/components/ManagePlugins.vue'
 import ManageSkills from '../claudeCode/components/ManageSkills.vue'
 import MentionPopup from './components/MentionPopup.vue'
@@ -1463,7 +1480,7 @@ async function buildChatFromSessionSummary(summary) {
   const chatId = summary.chatKey ? `chat-${summary.chatKey}` : `chat-${providerSessionId || Date.now()}`
   const chat = makeRestoredChat({
     id: chatId,
-    name: summary.name || `${t('chat.sessionPrefix')}${String(summary.id || '').slice(0, 13)}`,
+    name: summary.name || `${t('chat.sessionPrefix')}${String(summary.id || '').slice(-8)}`,
     sessionId: chatKey,
     cliSessionId: providerSessionId,
     filePath: summary.filePath,
@@ -1490,6 +1507,63 @@ function loadDeferredHistory(chat) {
   switchChat(chat.id)
 }
 
+// 会话编排：主进程程序化发送前请求物化目标 chat。目标会话若从未在本窗口
+// 打开过（只在磁盘/扫描记录中存在），渲染端没有 chat 对象，流式消息会被丢弃。
+// 复用 buildChatFromSessionSummary 同步创建 chat（不切换活跃会话）。
+async function onOrchestrateEnsureSession(data) {
+  const chatKey = String(data?.chatKey || '')
+  if (!chatKey) return
+  const cwd = String(data?.cwd || '')
+  const project = projects.value.find(p => p.cwd && p.cwd.toLowerCase() === cwd.toLowerCase())
+  if (!project) return // 项目不在侧栏：无处物化，transcript 仍完整落盘
+  const existing = (project.chats || []).find(c => c.sessionId === chatKey || c.cliSessionId === data.cliSessionId)
+  if (existing) {
+    if (!existing.cliSessionId && data.cliSessionId) existing.cliSessionId = String(data.cliSessionId)
+    if (!existing.filePath && data.filePath) existing.filePath = String(data.filePath)
+    return
+  }
+  const chat = await buildChatFromSessionSummary({
+    chatKey,
+    cliSessionId: data.cliSessionId || '',
+    providerSessionId: data.cliSessionId || '',
+    name: data.title || '',
+    filePath: data.filePath || '',
+    createdAt: null,
+    updatedAt: null,
+    resumeAllowed: true,
+  })
+  project.chats.unshift(chat)
+  if (chat.sessionId && chat.cliSessionId) {
+    window.electronAPI.codexRegisterCliSessions?.({ [chat.sessionId]: chat.cliSessionId })
+  }
+  debugLog('sessionRefresh', 'orchestrate ensure-session materialized', { chatKey, project: project.id })
+}
+
+// 顶部信息坞（单 tab 退化形态）：会话监控面板状态
+const orchDockCollapsed = ref(true)
+const orchRunningCount = ref(0)
+const orchPanelRef = ref(null)
+const orchDockTabs = computed(() => [{
+  key: 'sessions',
+  label: t('agent.topDockTabSessions'),
+  badge: orchRunningCount.value ? String(orchRunningCount.value) : '',
+  accent: true,
+}])
+function refreshOrchPanel() {
+  void orchPanelRef.value?.refresh?.()
+}
+
+// 指挥控制台面板"跳转"：codex 会话切到对应 chat；claude 会话切到 ClaudeCode 视图
+function onOrchestratorPanelJump(row) {
+  if (!row) return
+  if (row.provider === 'codex') {
+    const chat = projects.value.flatMap(p => p.chats || []).find(c => c.sessionId === row.chatKey)
+    if (chat) switchChat(chat.id)
+  } else if (row.provider === 'claude') {
+    switchToClaude()
+  }
+}
+
 async function loadProjectChatsFromCodexSessions(proj, cwd) {
   const summaries = await window.electronAPI.codexListSessionsByCwd?.(cwd) || []
 
@@ -1508,7 +1582,7 @@ async function loadProjectChatsFromCodexSessions(proj, cwd) {
     const normalizedPath = String(summary.filePath || '').replace(/\\/g, '/')
     const providerSessionId = summary.providerSessionId || summary.cliSessionId || summary.id || ''
     const cached = cacheByPath[normalizedPath] || cacheBySid[summary.chatKey] || cacheBySid[providerSessionId] || null
-    const name = summary.name || `${t('chat.sessionPrefix')}${String(summary.id || '').slice(0, 13)}`
+    const name = summary.name || `${t('chat.sessionPrefix')}${String(summary.id || '').slice(-8)}`
 
     if (cached) {
       if (!cached._userRenamed) cached.name = name
@@ -1604,7 +1678,7 @@ async function refreshProjectSessionsInBackground(project) {
       const normalizedPath = String(summary.filePath || '').replace(/\\/g, '/')
       const providerSessionId = summary.providerSessionId || summary.cliSessionId || summary.id || ''
       const cached = cacheByPath[normalizedPath] || cacheBySid[summary.chatKey] || cacheBySid[providerSessionId] || null
-      const name = summary.name || `${t('chat.sessionPrefix')}${String(summary.id || '').slice(0, 13)}`
+      const name = summary.name || `${t('chat.sessionPrefix')}${String(summary.id || '').slice(-8)}`
 
       if (cached) {
         if (!cached._userRenamed) cached.name = name
@@ -2424,6 +2498,9 @@ async function sendMessage(textOverride = null, targetTab = null) {
   const rawPayload = {
     prompt: finalPrompt, images, cwd: ownerProject?.cwd || '',
     sessionId: tab.sessionId,
+    // MindCraft 会话名（UI 显示名）：主进程拼成 <mindcraft_session_name> 标签
+    // 随消息落盘 transcript，标题提取最优先读它（改名下一轮即生效）
+    sessionName: typeof tab.name === 'string' ? tab.name : '',
     sandboxMode: tab.sandboxMode,
     networkAccessEnabled: tab.networkAccessEnabled,
     webSearchMode: tab.webSearchMode,
@@ -3203,6 +3280,7 @@ onMounted(async () => {
   window.addEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
   window.addEventListener('codex-open-plugins', () => { codexPluginsRef.value?.open?.() })
   window.electronAPI.onCodexAgentMessage(onAgentMessage)
+  window.electronAPI.onCodexOrchestrateEnsureSession?.(onOrchestrateEnsureSession)
   window.electronAPI.onCodexAgentDone((payload) => {
     onAgentDone(payload)
     scheduleCodexDoneMetricsRefresh(payload?.sessionId || '')

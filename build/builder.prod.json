@@ -40,7 +40,8 @@
   ],
   "asarUnpack": [
     "node_modules/node-pty/build/**/*",
-    "node_modules/node-pty/prebuilds/**/*"
+    "node_modules/node-pty/prebuilds/**/*",
+    "packages/agent/electron/orchestratorBridge/**/*"
   ],
   "directories": {
     "output": "dist_electron"

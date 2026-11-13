@@ -1,0 +1,631 @@
+'use strict'
+
+// 会话编排核心：让"指挥"会话通过底层调用驱动同项目的其他 ClaudeCode / CodeX 会话。
+//
+// 设计要点（docs/session-orchestration.md 为完整契约）：
+// - 本模块不 require claudeAgent.js / codexAgent.js（避免环依赖）；provider 运行时
+//   能力由各 agent 在 setup 时通过 registerOrchestratorProvider() 注入。
+// - 双触发面，共享同一份工具定义（buildOrchestratorToolDefs）：
+//   1) ClaudeCode：SDK createSdkMcpServer 进程内 MCP（零子进程/零网络/不写官方目录）；
+//   2) CodeX：stdio MCP 子进程（orchestratorBridge/mcpStdioServer.js）经 127.0.0.1
+//      HTTP bridge 转发到 dispatchOrchestratorTool()（codex exec 是外部 CLI，进程内不可能）。
+// - 断环：由编排驱动的 turn（payload._orchestration）只注入只读工具（allowWrite=false），
+//   避免 A 驱动 B、B 又驱动 A 的递归编排。
+// - ClaudeCode 侧权限门禁免费获得：MCP 工具名不在 canUseTool 的 safeTools 白名单内，
+//   模型每次调用都会在指挥会话 UI 弹确认。CodeX 侧 exec 单向模式无审批回路，
+//   MCP server 以 default_tools_approval_mode="approve" 预放行（与其会话级
+//   approval_policy=never 的既有行为一致），busy/自指保护仍在核心层兜底。
+// - AGENT_DONE 不保证触发（崩溃场景），等待采用"done 事件 + 轮询兜底"双通道。
+//
+// 已知限制：目标会话若从未在本窗口打开过，渲染进程没有对应 chat 对象，流式消息
+// 会被丢弃（transcript 仍完整落盘）。程序化入口发送 ORCHESTRATE_ENSURE_SESSION
+// 让渲染端预创建目标会话（见 claudeAgent.js / codexAgent.js 接线）。
+
+const ORCHESTRATOR_MCP_SERVER_NAME = 'mindcraft-orchestrator'
+const ORCHESTRATOR_MCP_VERSION = '1.1.0'
+const CHAT_KEY_TAIL_MIN_LEN = 6
+const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
+const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1000
+const WAIT_POLL_INTERVAL_MS = 2000
+const PROVIDERS = ['claude', 'codex']
+
+// zod 由 claude-agent-sdk 依赖并扁平安装；loader 在运行环境注入（测试可替换）。
+let _zod = null
+function z() {
+  if (!_zod) _zod = require('zod')
+  return _zod.z || _zod
+}
+
+// —— 运行时注入（按 provider 注册：claude / codex）——
+const providerDeps = new Map()
+
+/**
+ * @param {string} provider  'claude' | 'codex'
+ * @param {object} dep
+ * @param {Function} dep.listProjectSessions  (cwd) => Promise<Array>  扫描摘要（含 chatKey/title/cliSessionId/filePath/resumeAllowed）
+ * @param {Function} dep.runProgrammaticQuery (payload) => Promise      程序化 AGENT_QUERY（合成 event）
+ * @param {Function} dep.getRuntimeState      (chatKey) => ({ running, runId, resultReceived, model } | null)
+ * @param {Function} dep.claimSession         (chatKey, cliSessionId, filePath) => ({ ok, error })
+ * @param {Function} [dep.abortSession]       (chatKey) => boolean
+ * @param {Function} dep.log                  (event, data) => void     取证日志
+ */
+function registerOrchestratorProvider(provider, dep) {
+  if (!provider || !dep) return
+  providerDeps.set(String(provider), dep)
+}
+
+/** 向后兼容：P0 时代的 claude 单 provider 注入。 */
+function initOrchestrator(dep) {
+  registerOrchestratorProvider('claude', dep)
+}
+
+function resolveDeps(provider) {
+  const dep = providerDeps.get(String(provider || 'claude'))
+  if (!dep) throw new Error(`orchestrator runtime not initialized for provider "${provider}"`)
+  return dep
+}
+
+// —— turn 完成订阅（各 agent 的 safeSend AGENT_DONE observer 调用；崩溃兜底靠轮询）——
+const turnDoneListeners = new Map() // chatKey -> Set<(payload) => void>
+
+function subscribeTurnDone(chatKey, fn) {
+  if (!chatKey || typeof fn !== 'function') return () => {}
+  let set = turnDoneListeners.get(chatKey)
+  if (!set) {
+    set = new Set()
+    turnDoneListeners.set(chatKey, set)
+  }
+  set.add(fn)
+  return () => {
+    set.delete(fn)
+    if (set.size === 0) turnDoneListeners.delete(chatKey)
+  }
+}
+
+/** agent 侧在发送 AGENT_DONE 时调用（正常 done 与 fallback done 两个发送点都要经过）。 */
+function notifyOrchestratorTurnDone(payload) {
+  const chatKey = payload?.sessionId || ''
+  if (!chatKey) return
+  const set = turnDoneListeners.get(chatKey)
+  if (!set || set.size === 0) return
+  for (const fn of [...set]) {
+    try { fn(payload) } catch (_) {}
+  }
+}
+
+// —— 目标解析 ——
+
+function normalizeHint(value) {
+  return String(value || '').trim().toLowerCase()
+}
+
+function chatKeyTailMatches(hint, chatKey) {
+  if (!hint || !chatKey) return false
+  if (hint === chatKey.toLowerCase()) return true
+  const idx = chatKey.toLowerCase().lastIndexOf(hint)
+  return idx > 0 && idx + hint.length === chatKey.length && hint.length >= CHAT_KEY_TAIL_MIN_LEN
+}
+
+/**
+ * 在项目会话列表中解析目标。匹配优先级：
+ * chatKey 精确/尾号 > cliSessionId 精确 > title 精确（忽略大小写）> title 前缀
+ * > title 包含（中缀简称，仅唯一命中）。多命中视为歧义错误并返回候选清单。
+ */
+function matchSession(hint, sessions) {
+  const q = normalizeHint(hint)
+  if (!q) return { error: '目标会话不能为空' }
+  const list = Array.isArray(sessions) ? sessions : []
+
+  const byKey = list.find(s => s.chatKey && (s.chatKey.toLowerCase() === q || chatKeyTailMatches(q, s.chatKey)))
+  if (byKey) return { session: byKey }
+
+  const byCli = list.find(s => s.cliSessionId && s.cliSessionId.toLowerCase() === q)
+  if (byCli) return { session: byCli }
+
+  const byTitleExact = list.filter(s => normalizeHint(s.title) === q)
+  if (byTitleExact.length === 1) return { session: byTitleExact[0] }
+  if (byTitleExact.length > 1) {
+    return { error: `标题 "${hint}" 命中 ${byTitleExact.length} 个会话，请用更长的标题或 chatKey 尾号`, candidates: byTitleExact }
+  }
+
+  const byPrefix = list.filter(s => {
+    const t = normalizeHint(s.title)
+    return t && t.startsWith(q)
+  })
+  if (byPrefix.length === 1) return { session: byPrefix[0] }
+  if (byPrefix.length > 1) {
+    return { error: `前缀 "${hint}" 命中 ${byPrefix.length} 个会话，请提供更长前缀`, candidates: byPrefix }
+  }
+
+  // 包含匹配（最后一级，仅唯一命中）：支持"优化2"这类中缀简称。
+  const byContains = list.filter(s => {
+    const t = normalizeHint(s.title)
+    return t && t.includes(q)
+  })
+  if (byContains.length === 1) return { session: byContains[0] }
+  if (byContains.length > 1) {
+    return { error: `"${hint}" 命中 ${byContains.length} 个会话，请提供更完整的标题`, candidates: byContains }
+  }
+  return { error: `未找到会话 "${hint}"` }
+}
+
+/** 指挥会话自身不可作为目标（同 provider 且同 chatKey 才算自指）。 */
+function isSelfReference(commander, ctx, target) {
+  return Boolean(commander?.chatKey &&
+    String(commander.provider || 'claude') === String(ctx.provider || 'claude') &&
+    target?.chatKey === commander.chatKey)
+}
+
+// —— 等待 ——
+
+function waitOnce(chatKey, timeoutMs, provider) {
+  return new Promise((resolve) => {
+    let settled = false
+    let timer = null
+    let poller = null
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      if (poller) clearInterval(poller)
+      unsubscribe()
+      resolve(result)
+    }
+    const unsubscribe = subscribeTurnDone(chatKey, (payload) => {
+      finish({ chatKey, done: true, reason: payload?.reason || 'completed' })
+    })
+    // 兜底轮询：AGENT_DONE 不保证触发（崩溃/被替换），runtime 消失也视为结束。
+    poller = setInterval(() => {
+      const state = resolveDeps(provider).getRuntimeState(chatKey)
+      if (!state || !state.running) {
+        finish({ chatKey, done: true, reason: state?.aborted ? 'aborted' : 'completed' })
+      }
+    }, WAIT_POLL_INTERVAL_MS)
+    timer = setTimeout(() => finish({ chatKey, done: false, reason: 'timeout' }), timeoutMs)
+  })
+}
+
+async function waitForChatKeys(chatKeys, timeoutMs, provider) {
+  const boundedTimeout = Math.min(Math.max(Number(timeoutMs) || DEFAULT_WAIT_TIMEOUT_MS, 1000), MAX_WAIT_TIMEOUT_MS)
+  const results = await Promise.all(chatKeys.map(k => waitOnce(k, boundedTimeout, provider)))
+  return results
+}
+
+// —— 工具实现 ——
+// ctx = { cwd, provider, commander: { provider, chatKey } }
+// 返回 CallToolResult：{ content: [{ type: 'text', text }], isError? }
+
+function textResult(text, isError = false) {
+  return { content: [{ type: 'text', text: String(text) }], isError }
+}
+
+function sessionBrief(s, state) {
+  return {
+    title: s.title || '(未命名)',
+    chatKeyTail: String(s.chatKey || '').slice(-8),
+    running: Boolean(state?.running),
+    resumeAllowed: s.resumeAllowed !== false,
+    updatedAt: s.updatedAt || 0,
+    fileSizeBytes: s.fileSize || 0,
+  }
+}
+
+function resolveProviderArg(ctx, args) {
+  const p = String(args?.provider || ctx.provider || 'claude')
+  if (!PROVIDERS.includes(p)) return { error: `未知 provider "${p}"（支持 ${PROVIDERS.join('/')}）` }
+  return { provider: p }
+}
+
+async function toolListSessions(args) {
+  const rp = resolveProviderArg(this, args)
+  if (rp.error) return textResult(rp.error, true)
+  const rt = resolveDeps(rp.provider)
+  const sessions = await rt.listProjectSessions(this.cwd)
+  const lines = sessions.map(s => sessionBrief(s, rt.getRuntimeState(s.chatKey)))
+  return textResult(JSON.stringify({ provider: rp.provider, cwd: this.cwd, count: lines.length, sessions: lines }))
+}
+
+async function toolSend(args) {
+  const rp = resolveProviderArg(this, args)
+  if (rp.error) return textResult(rp.error, true)
+  const rt = resolveDeps(rp.provider)
+  const provider = rp.provider
+  const { session, prompt, run_mode: runMode = 'edit_automatically', wait = false, timeout_seconds: timeoutSeconds } = args || {}
+  if (!session || !prompt) return textResult('参数缺失：需要 session 和 prompt', true)
+
+  const sessions = await rt.listProjectSessions(this.cwd)
+  const matched = matchSession(session, sessions)
+  if (matched.error) {
+    const candidates = (matched.candidates || []).map(s => sessionBrief(s, null))
+    return textResult(JSON.stringify({ error: matched.error, candidates }), true)
+  }
+  const target = matched.session
+  if (isSelfReference(this.commander, this, target)) {
+    return textResult('不能把指令发给自己所在的会话（禁止自指编排）', true)
+  }
+
+  const state = rt.getRuntimeState(target.chatKey)
+  if (state?.running && !state.resultReceived) {
+    return textResult(JSON.stringify({
+      error: `会话 "${target.title}" 正在运行中（runId=${state.runId}）`,
+      hint: '请先 orchestrate_wait 等它完成，或换一个空闲会话',
+    }), true)
+  }
+
+  // scan 发现、尚未被任何真实 chatKey 认领的会话：先认领为可 resume。
+  if (target.resumeAllowed === false) {
+    const claimed = await rt.claimSession(target.chatKey, target.cliSessionId, target.filePath)
+    if (!claimed?.ok) {
+      return textResult(`认领会话失败：${claimed?.error || 'unknown'}`, true)
+    }
+  }
+
+  rt.log(`${provider}:orchestrate-send`, {
+    commander: this.commander,
+    targetChatKey: target.chatKey,
+    promptChars: String(prompt).length,
+    runMode,
+  })
+
+  try {
+    await rt.runProgrammaticQuery({
+      prompt,
+      cwd: this.cwd,
+      sessionId: target.chatKey,
+      ...(provider === 'codex' ? {} : { runMode }),
+      _orchestration: {
+        by: this.commander?.chatKey || '',
+        // 目标元数据：runProgrammaticQuery 先发 ORCHESTRATE_ENSURE_SESSION
+        // 让渲染端物化 chat（未打开过的会话流式消息不会被丢弃）。
+        target: {
+          title: target.title || '',
+          cliSessionId: target.cliSessionId || '',
+          filePath: target.filePath || '',
+        },
+      },
+    })
+  } catch (err) {
+    return textResult(`发送失败：${err?.message || err}`, true)
+  }
+
+  if (!wait) {
+    return textResult(JSON.stringify({
+      sent: true,
+      provider,
+      target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
+      hint: '指令已注入，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询或 orchestrate_wait 等待完成',
+    }))
+  }
+
+  const timeoutMs = (Number(timeoutSeconds) || 0) * 1000
+  const [result] = await waitForChatKeys([target.chatKey], timeoutMs, provider)
+  return textResult(JSON.stringify({
+    sent: true,
+    provider,
+    target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
+    wait: result,
+  }))
+}
+
+async function toolStatus(args) {
+  const rp = resolveProviderArg(this, args)
+  if (rp.error) return textResult(rp.error, true)
+  const rt = resolveDeps(rp.provider)
+  const sessions = await rt.listProjectSessions(this.cwd)
+  const hint = args?.session
+  let list = sessions
+  if (hint) {
+    const matched = matchSession(hint, sessions)
+    if (matched.error) return textResult(matched.error, true)
+    list = [matched.session]
+  }
+  const lines = list.map(s => {
+    const state = rt.getRuntimeState(s.chatKey)
+    return {
+      ...sessionBrief(s, state),
+      state: state ? { runId: state.runId, resultReceived: Boolean(state.resultReceived), model: state.model || '' } : null,
+    }
+  })
+  return textResult(JSON.stringify({ provider: rp.provider, sessions: lines }))
+}
+
+async function toolWait(args) {
+  const rp = resolveProviderArg(this, args)
+  if (rp.error) return textResult(rp.error, true)
+  const rt = resolveDeps(rp.provider)
+  const names = Array.isArray(args?.sessions) ? args.sessions : []
+  if (names.length === 0) return textResult('参数缺失：需要 sessions 数组', true)
+  const sessions = await rt.listProjectSessions(this.cwd)
+  const targets = []
+  for (const name of names) {
+    const matched = matchSession(name, sessions)
+    if (matched.error) return textResult(`解析 "${name}" 失败：${matched.error}`, true)
+    targets.push(matched.session)
+  }
+  // 已空闲的会话立即返回 done。
+  const pending = targets.filter(t => {
+    const st = rt.getRuntimeState(t.chatKey)
+    return st?.running && !st.resultReceived
+  })
+  if (pending.length === 0) {
+    return textResult(JSON.stringify({ allDone: true, results: targets.map(t => ({ title: t.title, done: true, reason: 'already-idle' })) }))
+  }
+  const timeoutMs = (Number(args?.timeout_seconds) || 0) * 1000
+  const results = await waitForChatKeys(pending.map(t => t.chatKey), timeoutMs, rp.provider)
+  const byKey = new Map(results.map(r => [r.chatKey, r]))
+  return textResult(JSON.stringify({
+    allDone: results.every(r => r.done),
+    results: targets.map(t => byKey.get(t.chatKey) || { title: t.title, done: true, reason: 'already-idle' }),
+  }))
+}
+
+async function toolStop(args) {
+  const rp = resolveProviderArg(this, args)
+  if (rp.error) return textResult(rp.error, true)
+  const rt = resolveDeps(rp.provider)
+  const { session } = args || {}
+  if (!session) return textResult('参数缺失：需要 session', true)
+  const sessions = await rt.listProjectSessions(this.cwd)
+  const matched = matchSession(session, sessions)
+  if (matched.error) return textResult(matched.error, true)
+  if (isSelfReference(this.commander, this, matched.session)) {
+    return textResult('不能停止自己所在的会话', true)
+  }
+  if (typeof rt.abortSession !== 'function') {
+    return textResult(`当前 provider（${rp.provider}）不支持编排中止`, true)
+  }
+  const state = rt.getRuntimeState(matched.session.chatKey)
+  if (!state?.running) return textResult(JSON.stringify({ stopped: false, reason: 'not-running' }))
+  rt.abortSession(matched.session.chatKey)
+  return textResult(JSON.stringify({ stopped: true, target: { title: matched.session.title, chatKeyTail: String(matched.session.chatKey).slice(-8) } }))
+}
+
+// —— 工具目录（单一事实源）——
+
+const TOOL_WRITERS = new Set(['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop'])
+
+function buildToolSpecs() {
+  const zz = z()
+  const sessionParam = zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）')
+  const timeoutParam = zz.number().int().positive().optional().describe('超时秒数，默认 1800，上限 3600')
+  const providerParam = zz.enum(['claude', 'codex']).optional()
+    .describe('目标会话的 provider，默认与指挥会话相同（claude=编程会话，codex=CodeX 会话）')
+
+  return [
+    {
+      name: 'orchestrate_list_sessions',
+      description: '列出当前项目指定 provider 的所有会话（标题、chatKey 尾号、运行状态、是否可恢复）。编排前先调用它确认目标会话名称。',
+      inputSchema: { provider: providerParam },
+      handler: toolListSessions,
+      write: false,
+    },
+    {
+      name: 'orchestrate_status',
+      description: '查询指定会话（或全部会话）的运行状态。session 参数是标题或 chatKey 尾号。',
+      inputSchema: { session: sessionParam.optional(), provider: providerParam },
+      handler: toolStatus,
+      write: false,
+    },
+    {
+      name: 'orchestrate_send',
+      description: '向同项目的另一个会话注入一条用户消息（底层调用，无需切换界面；目标会话 UI 会实时展示执行过程）。' +
+        '参数：session（标题或 chatKey 尾号）、prompt（完整指令文本）、run_mode（仅 claude：edit_automatically 默认自动执行；ask_before_edits 则目标会话内逐步确认）、' +
+        'wait（默认 false 立即返回；true 则阻塞到目标会话本轮完成）、timeout_seconds（wait 模式超时，默认 1800）。' +
+        '同会话运行中不可重复发送（返回 busy），先 orchestrate_wait。',
+      inputSchema: {
+        session: sessionParam,
+        prompt: zz.string().min(1).describe('要注入的完整指令文本'),
+        run_mode: zz.enum(['edit_automatically', 'ask_before_edits']).optional().describe('仅 claude provider，默认 edit_automatically'),
+        wait: zz.boolean().optional().describe('默认 false；true 时阻塞等待目标会话本轮完成'),
+        timeout_seconds: timeoutParam,
+        provider: providerParam,
+      },
+      handler: toolSend,
+      write: true,
+    },
+    {
+      name: 'orchestrate_wait',
+      description: '等待一个或多个会话完成当前轮。参数：sessions（标题/chatKey 尾号数组）、timeout_seconds（默认 1800）。返回每个会话的完成状态。',
+      inputSchema: {
+        sessions: zz.array(zz.string()).min(1).describe('目标会话列表（标题或 chatKey 尾号）'),
+        timeout_seconds: timeoutParam,
+        provider: providerParam,
+      },
+      handler: toolWait,
+      write: true,
+    },
+    {
+      name: 'orchestrate_stop',
+      description: '中止一个正在运行的会话（等价于在 UI 点停止按钮）。参数：session（标题或 chatKey 尾号）。',
+      inputSchema: { session: sessionParam, provider: providerParam },
+      handler: toolStop,
+      write: true,
+    },
+  ]
+}
+
+// —— 触发面 1：ClaudeCode 进程内 MCP（createSdkMcpServer）——
+
+let _sdkLoader = null
+function setSdkLoader(loader) { _sdkLoader = loader }
+async function loadClaudeAgentSdkSafe() {
+  // loader 为返回 SDK 模块（Promise）的函数，如 claudeAgent.js 的 loadClaudeAgentSdk。
+  if (typeof _sdkLoader !== 'function') throw new Error('orchestrator SDK loader not configured')
+  const mod = await _sdkLoader()
+  if (!mod?.createSdkMcpServer) throw new Error('SDK module has no createSdkMcpServer export')
+  return mod
+}
+
+/**
+ * 每次 query() 调用前构造新实例；闭包绑定 cwd 与指挥会话身份。
+ * @param {object} opts
+ * @param {string} opts.cwd                 指挥会话的项目目录
+ * @param {{provider:string, chatKey:string}} [opts.commander]  发起会话身份
+ * @param {boolean} opts.orchestrationDriven 本 turn 本身由编排驱动 → 只给只读工具（断环）
+ */
+async function buildOrchestratorMcpServer({ cwd, commander, orchestrationDriven = false }) {
+  const { createSdkMcpServer } = await loadClaudeAgentSdkSafe()
+  const ctx = { cwd, provider: 'claude', commander: commander || { provider: 'claude', chatKey: '' } }
+  const specs = buildToolSpecs().filter(t => !orchestrationDriven || !t.write)
+  return createSdkMcpServer({
+    name: ORCHESTRATOR_MCP_SERVER_NAME,
+    version: ORCHESTRATOR_MCP_VERSION,
+    alwaysLoad: true,
+    instructions: 'MindCraft 会话编排工具：驱动同项目的其他 ClaudeCode / CodeX 会话执行任务。' +
+      'ClaudeCode 会话中发送类工具调用会先请求用户批准；目标会话 UI 实时展示执行过程。',
+    tools: specs.map(s => ({
+      name: s.name,
+      description: s.description,
+      inputSchema: s.inputSchema,
+      handler: s.handler.bind(ctx),
+    })),
+  })
+}
+
+// —— 触发面 2：CodeX stdio MCP 经 HTTP bridge ——
+// mcpStdioServer.js 启动时 POST __list_tools 获取目录（JSON Schema 形式，按
+// allowWrite 过滤），call_tool 时 POST { tool, args, ctx }。ctx 由主进程在注入
+// env（ORCH_CTX）时写死，包含 provider/cwd/commander/allowWrite。
+
+let _jsonSchemaCache = null
+
+/** zod shape -> JSON Schema（stdio tools/list 用）。失败的字段降级为 string。 */
+function toolSpecToJsonSchema(spec) {
+  if (!_jsonSchemaCache) _jsonSchemaCache = new Map()
+  if (_jsonSchemaCache.has(spec.name)) return _jsonSchemaCache.get(spec.name)
+  const zz = z()
+  const properties = {}
+  const required = []
+  for (const [key, shape] of Object.entries(spec.inputSchema || {})) {
+    try {
+      properties[key] = zz.toJSONSchema(shape, { unrepresentable: 'any' })
+    } catch (_) {
+      properties[key] = { type: 'string' }
+    }
+    const desc = shape?.description
+    if (desc && typeof desc === 'string' && !properties[key].description) properties[key].description = desc
+    // zod v4：optional 字段的 _zod.def.type === 'optional'，非 optional 即必填。
+    const isOptional = shape?._zod?.def?.type === 'optional'
+    if (!isOptional) required.push(key)
+  }
+  const schema = { type: 'object', properties, ...(required.length ? { required } : {}) }
+  _jsonSchemaCache.set(spec.name, schema)
+  return schema
+}
+
+/** HTTP bridge __list_tools：JSON Schema 工具目录（按 allowWrite 过滤写工具）。 */
+function describeOrchestratorTools(allowWrite = true) {
+  return buildToolSpecs()
+    .filter(t => allowWrite || !t.write)
+    .map(t => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: toolSpecToJsonSchema(t),
+    }))
+}
+
+/** HTTP bridge call_tool 分发。ctx = { provider, cwd, commander, allowWrite }。 */
+async function dispatchOrchestratorTool(tool, args, ctx) {
+  const spec = buildToolSpecs().find(t => t.name === tool)
+  if (!spec) return textResult(`未知编排工具 "${tool}"`, true)
+  if (spec.write && ctx && ctx.allowWrite === false) {
+    return textResult(`工具 "${tool}" 在当前上下文被禁用（编排驱动的 turn 不允许再次编排）`, true)
+  }
+  const bound = spec.handler.bind({
+    cwd: ctx?.cwd || '',
+    provider: ctx?.provider || 'codex',
+    commander: ctx?.commander || null,
+  })
+  return bound(args || {})
+}
+
+// —— 指挥控制台面板（渲染端 UI 触发面）——
+// 面板不经过模型，直接以"人"的身份复用 orchestrate_send/stop 全链路
+// （busy 互斥、scan 认领、预激活、_orchestrated 气泡全部生效）。
+
+/**
+ * 项目内双 provider 会话快照（轻量字段，供面板轮询）。
+ * @returns {Promise<Array<{provider,title,chatKey,chatKeyTail,running,resumeAllowed,updatedAt,fileSizeBytes}>>}
+ */
+async function getOrchestratorPanelSnapshot(cwd) {
+  const rows = []
+  for (const provider of PROVIDERS) {
+    let rt
+    try { rt = resolveDeps(provider) } catch (_) { continue }
+    try {
+      const sessions = await rt.listProjectSessions(cwd)
+      for (const s of (Array.isArray(sessions) ? sessions : [])) {
+        if (!s?.chatKey) continue
+        const state = rt.getRuntimeState(s.chatKey)
+        rows.push({
+          provider,
+          title: s.title || '(未命名)',
+          chatKey: s.chatKey,
+          chatKeyTail: String(s.chatKey).slice(-8),
+          running: Boolean(state?.running && !state.resultReceived),
+          resumeAllowed: s.resumeAllowed !== false,
+          updatedAt: s.updatedAt || 0,
+          fileSizeBytes: s.fileSize || 0,
+        })
+      }
+    } catch (err) {
+      rt.log?.(`${provider}:panel-snapshot-failed`, { error: err?.message || String(err) })
+    }
+  }
+  rows.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+  return rows
+}
+
+/** 面板快速分派：以控制台身份走 orchestrate_send。 */
+function dispatchOrchestratorPanelSend({ cwd, session, prompt, provider, runMode }) {
+  return dispatchOrchestratorTool('orchestrate_send', {
+    session,
+    prompt,
+    ...(runMode ? { run_mode: runMode } : {}),
+    ...(provider ? { provider } : {}),
+    wait: false,
+  }, {
+    cwd,
+    provider: provider || 'claude',
+    // provider 'ui' 不在 PROVIDERS 内 → 永不触发自指保护
+    commander: { provider: 'ui', chatKey: 'console' },
+  })
+}
+
+/** 面板停止：以控制台身份走 orchestrate_stop。 */
+function dispatchOrchestratorPanelStop({ cwd, session, provider }) {
+  return dispatchOrchestratorTool('orchestrate_stop', {
+    session,
+    ...(provider ? { provider } : {}),
+  }, {
+    cwd,
+    provider: provider || 'claude',
+    commander: { provider: 'ui', chatKey: 'console' },
+  })
+}
+
+module.exports = {
+  ORCHESTRATOR_MCP_SERVER_NAME,
+  PROVIDERS,
+  initOrchestrator,
+  registerOrchestratorProvider,
+  buildOrchestratorMcpServer,
+  describeOrchestratorTools,
+  dispatchOrchestratorTool,
+  getOrchestratorPanelSnapshot,
+  dispatchOrchestratorPanelSend,
+  dispatchOrchestratorPanelStop,
+  setSdkLoader,
+  notifyOrchestratorTurnDone,
+  // 测试导出
+  _internal: {
+    matchSession,
+    isSelfReference,
+    chatKeyTailMatches,
+    subscribeTurnDone,
+    waitForChatKeys,
+    buildToolSpecs,
+    toolSpecToJsonSchema,
+    ORCHESTRATOR_MCP_VERSION,
+  },
+}

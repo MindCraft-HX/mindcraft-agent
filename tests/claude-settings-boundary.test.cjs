@@ -71,7 +71,7 @@ test('claude provider activation syncs official runtime settings without legacy 
 
   assert.match(
     source,
-    /ipcMain\.handle\(CLAUDE_CHANNELS\.AGENT_QUERY[\s\S]*const runtime = resolveEffectiveRuntimeConfig\(\)/,
+    /async function handleClaudeAgentQuery[\s\S]*const runtime = resolveEffectiveRuntimeConfig\(\)/,
     'expected claude-agent-query to use effective active provider runtime config',
   )
   assert.match(

@@ -569,6 +569,38 @@ export function useCodexAgentStream({
     const isWorking = msg.type === 'assistant' || msg.type === 'item.started' || msg.type === 'item.updated'
     if (isWorking) markCodexStreamActivity(tab, msg)
 
+    // 会话编排：来自指挥会话的程序化 user 消息（主进程 runCodexAgentQueryProgrammatic
+    // 下发，带 _orchestrated 标记；codex CLI 事件流里不存在 type:'user'）。
+    // 仅渲染"来自指挥的指令"文本气泡，与 claude 侧 useClaudeAgentStream 对齐。
+    if (msg.type === 'user' && msg._orchestrated) {
+      // 编排 turn 启动标记：物化/恢复的 chat 处于 IDLE 且无 _awaitingDone 时，
+      // markCodexStreamActivity 的守卫会忽略后续流活动（手动路径由 sendMessage
+      // 先做启动标记，编排路径此前无人做）——导致侧栏 thinking 不亮、输入锁
+      // (isCodexTurnLocked) 与停止按钮全部失效。这里补上，使被编排会话的
+      // 运行时状态与手动运行完全一致；turn 结束仍由 markCodexTerminalSeen /
+      // onAgentDone 既有链路清理。
+      if (!tab.thinking && !tab._awaitingDone) {
+        tab._awaitingDone = true
+        markCodexStreamActivity(tab, msg)
+      }
+      const content = msg.message?.content
+      const text = Array.isArray(content)
+        ? content.map(b => (b?.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('')
+        : ''
+      if (text.trim()) {
+        tab.currentAssistantId = null
+        pushMessage(tab, onNewMessage, {
+          id: nextMsgId(),
+          role: 'user',
+          text,
+          orchestratedBy: msg._orchestrated?.by ? String(msg._orchestrated.by).slice(-8) : '',
+        })
+        throttledScroll(tab.id)
+        throttledSave()
+      }
+      return
+    }
+
     if (msg.type === 'turn.completed' || msg.type === 'task_complete') {
       sweepRunningToolMessages(tab, 'done')
       attachPerTurnTokens(tab, msg._perTurnTokens, { replace: false })
