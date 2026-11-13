@@ -10,12 +10,9 @@ export const MAX_WORKBENCH_ITEMS = 20
 // 模块级分页（边界6c）：item 只有 singleton 模块类型——文件级 document 类型
 // 随模块级收敛退役（文档模块内部的文件 tab 由 mdViewer 自持 openDocTabs）。
 // 旧持久化布局里的 document:* item 在 normalize 时按未知类型丢弃。
-// 受管 Web 应用（交接 §4）：新增多实例 'webapp' 类型——itemId 形如
-// webapp:<workspaceId>，一个受管应用实例一个 item，close 即真实移除。
-const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview', 'webapp'])
+const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
 const SINGLETON_ITEM_IDS = new Set(['agent:codehub', 'chat:simple', 'document:home', 'web:preview'])
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-const WEBAPP_ITEM_PREFIX = 'webapp:'
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value))
@@ -46,9 +43,6 @@ function isSafeItemId(value) {
 function normalizeItem(itemId, raw) {
   if (!isSafeItemId(itemId) || !raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   if (!ITEM_TYPES.has(raw.type)) return null
-  // webapp 是多实例类型：itemId 必须是 webapp:<workspaceId> 形态（前缀 +
-  // 非空小写 slug 段；深度校验在 workspaceIdentity，此处做持久化防线）。
-  if (raw.type === 'webapp' && !/^webapp:[a-z0-9][a-z0-9-]{0,63}$/.test(itemId)) return null
 
   const item = { type: raw.type }
   if (raw.singleton === true) item.singleton = true

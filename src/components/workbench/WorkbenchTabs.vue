@@ -120,25 +120,7 @@
       按钮底下（同 DocumentHome 的 doc-tabs-window-spacer 方案）。仅最右
       可见 group 的 strip 渲染（其余栏位没有窗口按钮，渲染只会白吃 138px）。
     -->
-    <div v-if="webappAdd || pagedToggle || reserveWindowControls" class="wb-tabs-trailing">
-      <!--
-        受管应用创建入口（W6，交接 §7）：不新增左侧栏目——挂在 strip 右端
-        工具区（仅主栏 strip 渲染，shell 下发 webappAdd）；点击打开创建
-        对话框（名称 + 起始 URL → manifest 入 settings KV 目录）。
-      -->
-      <button
-        v-if="webappAdd"
-        class="wb-tab-paged-toggle is-webapp-add"
-        type="button"
-        :title="$t('webapp.tabs.add')"
-        :aria-label="$t('webapp.tabs.add')"
-        tabindex="-1"
-        @click.stop="emit('open-webapp-create')"
-      >
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path v-for="d in iconPathsFor('webapp-add')" :key="d" :d="d" />
-        </svg>
-      </button>
+    <div v-if="pagedToggle || reserveWindowControls" class="wb-tabs-trailing">
       <button
         v-if="pagedToggle"
         class="wb-tab-paged-toggle"
@@ -186,13 +168,11 @@ const props = defineProps({
   // 分页按钮（边界11）：i18n key（doc.togglePaged/toggleFull），空串隐藏——
   // 仅主栏 strip 渲染，点击语义与侧栏"文档"toggle 一致
   pagedToggle: { type: String, default: '' },
-  // 受管应用创建入口（W6）：仅主栏 strip 渲染（shell 下发）
-  webappAdd: { type: Boolean, default: false },
   // 跨组拖拽：shell 只把"别的 group 正在拖的 tab"传下来（本组拖源传 null），
   // strip 据此成为移动 drop target
   draggedTab: { type: Object, default: null },
 })
-const emit = defineEmits(['activate', 'close', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'toggle-paged', 'open-webapp-create'])
+const emit = defineEmits(['activate', 'close', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'toggle-paged'])
 
 // 主辅分区（边界8b）：agent cluster tab（含占位/"+"）与模块 item tab 分列
 // 两个独立滚动区（布局层保证 agent item 恒为 group 首位，过滤保持相对序）
@@ -313,24 +293,10 @@ const ICON_PATHS = {
     'M2.5 8h11',
     'M8 2.5c1.3 1.4 2 3.4 2 5.5s-.7 4.1-2 5.5c-1.3-1.4-2-3.4-2-5.5s.7-4.1 2-5.5Z',
   ],
-  // 受管 Web 应用（webapp:<id>，交接 §4）：应用窗口 + 业务行
-  webapp: [
-    'M2.5 3.5h11A1.5 1.5 0 0 1 15 5v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5V5a1.5 1.5 0 0 1 1.5-1.5Z',
-    'M1 6h14',
-    'M5 9h4',
-    'M5 10.8h6',
-  ],
   // strip 分页按钮图标（边界13：并入同一图标管线，不再内联手绘 SVG）
   split: [
     'M2.5 3h11A1.5 1.5 0 0 1 15 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5v-7A1.5 1.5 0 0 1 2.5 3Z',
     'M8 3v10',
-  ],
-  // 受管应用创建（W6）：应用窗口 + 右下角加号
-  'webapp-add': [
-    'M2.5 3.5h11A1.5 1.5 0 0 1 15 5v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5V5a1.5 1.5 0 0 1 1.5-1.5Z',
-    'M1 6h14',
-    'M12.5 8.2v4.2',
-    'M10.4 10.3h4.2',
   ],
 }
 
@@ -536,7 +502,6 @@ function displayTitle(tab) {
 .wb-tab-file-icon.is-chat { color: #0891b2; }
 .wb-tab-file-icon.is-docs { color: #d97706; }
 .wb-tab-file-icon.is-browser { color: #0ea5e9; }
-.wb-tab-file-icon.is-webapp { color: #0d9488; }
 
 .wb-tab-title {
   display: inline-flex;
@@ -616,10 +581,6 @@ function displayTitle(tab) {
   background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06));
   color: var(--cc-primary, #2563eb);
 }
-
-/* 受管应用创建入口（W6）：teal 与 webapp tab 图标同色系 */
-.wb-tab-paged-toggle.is-webapp-add { color: #0d9488; }
-.wb-tab-paged-toggle.is-webapp-add:hover { color: #0f766e; }
 
 .wb-tab-close {
   width: 18px;
