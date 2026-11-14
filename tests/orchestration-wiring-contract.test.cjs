@@ -435,6 +435,35 @@ test('图片附件（beta.36）：image_paths 存在性校验 + 双 provider 入
   assert.match(codexAgent, /images\.push\(\{ path: p \}\)/, 'codex 入口必须转 {path} 形状（直传不落临时文件）')
 })
 
+test('重命名 MCP 工具（beta.42）：orchestrate_rename_session 与侧栏改名同链路 + 登记表 provider 跟随', () => {
+  // 背景：指挥官 agent 实测反馈"没有暴露重命名会话的 MCP API，只有 list/
+  // send/status/stop/wait"——改名能力此前只接 UI（侧栏 IPC / 控制台面板），
+  // agent 无从调用。beta.42 把改名暴露为 MCP 工具：写 SQLite
+  // title_source='user'（与侧栏手动改名等价）+ 登记表刷新。
+  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  // 工具目录：注册为写工具（allowWrite=false / 编排驱动 turn 断环拒绝）
+  assert.match(orch, /name: 'orchestrate_rename_session'/, '工具目录必须注册 rename 工具')
+  assert.match(orch, /const TOOL_WRITERS = new Set\(\['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session'\]\)/, 'TOOL_WRITERS 必须含 rename（写权限管控）')
+  assert.match(orch, /handler: toolRenameSession,\s*\n\s*write: true/, 'rename 必须标记 write:true')
+  // 与侧栏/面板改名同链路：同一 SQLite 写点 + 登记表刷新点
+  assert.match(orch, /async function toolRenameSession/, '工具实现函数')
+  assert.match(orch, /const result = setSessionTitle\(db, target\.chatKey, trimmed, \{\s*\n\s*agent: provider,/, 'rename 工具必须经 setSessionTitle（用户级标题，与侧栏改名同链路）')
+  assert.match(orch, /refreshOrchestratedTargetTitle\(target\.chatKey, trimmed\)/, 'rename 工具必须刷新登记表（recent 列表/控制台快照立即生效）')
+  // 跨 provider：与 send/status/stop 一致的兜底语义
+  assert.match(orch, /const resolved = await matchSessionWithFallback\(this\.cwd, rp\.provider, hint\)\s*\n\s*const matched = resolved\.matched\s*\n\s*if \(matched\.error\) \{\s*\n\s*return textResult\(matched\.altHint \? `\$\{matched\.error\}；\$\{matched\.altHint\}` : matched\.error, true\)\s*\n\s*\}\s*\n\s*const provider = resolved\.crossProvider \? resolved\.provider : rp\.provider/, 'rename 目标解析必须复用跨 provider 兜底')
+  // db 隔离钩子：sql.js 纯 WASM 在纯 node 测试可真实加载，两处改名写点
+  // 必须经 resolveDbUserDataDir（防测试写 ~/.mindcraft-agent 真实 fallback 库）
+  assert.match(orch, /function resolveDbUserDataDir\(\)/, 'db userDataDir 解析函数（测试可注入隔离目录）')
+  assert.match(orch, /function setDbUserDataDirForTest\(dir\)/, '测试隔离钩子导出')
+  const renameCalls = orch.match(/getDb\(\{ userDataDir: [^}]+ \}\)/g) || []
+  assert.ok(renameCalls.every(c => c.includes('resolveDbUserDataDir()')), `两处改名写点必须统一走 resolveDbUserDataDir（got ${JSON.stringify(renameCalls)}）`)
+  // 登记表 provider 跟随（beta.42）：解析池合并登记表跨 provider 目标，
+  // 命中后必须跟随条目真实 provider（否则按请求 provider 错路由）
+  assert.match(orch, /provider: entry\.provider,\s*\n\s*cliSessionId: entry\.cliSessionId \|\| ''/, 'orchestratedTargetToSummary 必须带 provider')
+  assert.match(orch, /const regProvider = matched\.session\?\.provider/, '命中登记条目时读取真实 provider')
+  assert.match(orch, /crossProvider: \{ from: provider, to: regProvider, reason: '登记表条目属于另一 provider' \}/, '登记表跨 provider 命中必须返回 crossProvider 标注并跟随路由')
+})
+
 test('script setup TDZ 红线：watch 首参必须先声明后使用（beta.24/25 ClaudeCode 白屏事故）', () => {
   // 事故回放：dockTabs/watch(taskBarVisible) 被插在 taskBarVisible 声明之前，
   // setup 同步执行到 watch 行即抛 ReferenceError（TDZ）→ claudeCode 面板挂载

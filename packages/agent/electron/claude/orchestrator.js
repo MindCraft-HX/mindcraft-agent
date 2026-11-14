@@ -178,7 +178,31 @@ function matchSession(hint, sessions) {
 async function matchSessionWithFallback(cwd, provider, hint, { allowCross = true } = {}) {
   const sessions = await resolveSessionPool(cwd, provider)
   const matched = matchSession(hint, sessions)
-  if (!matched.error) return { matched, provider, sessions }
+  if (!matched.error) {
+    // beta.42：命中的是登记表跨 provider 条目（解析池含跨项目/跨 provider
+    // 编排目标）→ 跟随条目真实 provider，否则 send/status/stop/rename 会按
+    // 请求 provider 的 runtime 错路由（真实故障：claude 池直接命中 codex
+    // 登记条目，指令被发往 claude runtime）
+    const regProvider = matched.session?.provider
+    if (regProvider && PROVIDERS.includes(regProvider) && regProvider !== provider) {
+      if (!allowCross) {
+        return {
+          matched: {
+            ...matched,
+            altHint: `命中目标实际属于 provider "${regProvider}"（尾号 ${String(matched.session.chatKey).slice(-8)}）——请显式传 provider: "${regProvider}"`,
+          },
+          provider, sessions,
+        }
+      }
+      return {
+        matched,
+        provider: regProvider,
+        sessions,
+        crossProvider: { from: provider, to: regProvider, reason: '登记表条目属于另一 provider' },
+      }
+    }
+    return { matched, provider, sessions }
+  }
   const other = provider === 'claude' ? 'codex' : 'claude'
   let altSessions = null
   try { altSessions = await resolveSessionPool(cwd, other) } catch (_) { altSessions = null }
@@ -567,6 +591,9 @@ function orchestratedTargetToSummary(entry) {
   return {
     chatKey: entry.chatKey,
     title: entry.title,
+    // beta.42：条目真实 provider——解析池合并登记表跨 provider 目标（跨项目
+    // 指挥设计），命中方需据此跟随路由，否则会按请求 provider 错发
+    provider: entry.provider,
     cliSessionId: entry.cliSessionId || '',
     filePath: entry.filePath || '',
     resumeAllowed: entry.resumeAllowed,
@@ -1062,9 +1089,61 @@ async function toolStop(args) {
   }))
 }
 
+/**
+ * 重命名会话（beta.42，MCP 工具）：指挥官 agent 直接改会话标题。
+ * 与侧栏改名同链路——SQLite sessions 表写 title_source='user'（扫描合并时
+ * 用户标题优先于文件摘要标题，侧栏/会话控制台/编排列表重启后仍显示新名），
+ * 登记表同步刷新（recent 列表、控制台快照、跨项目匹配池立即生效）。
+ * 目标解析与 send/status/stop 一致：跨 provider 兜底唯一命中自动跟随。
+ * SQLite 写失败不阻塞登记表更新（degraded 标注，下次重命名可重试）。
+ */
+async function toolRenameSession(args) {
+  const rp = resolveProviderArg(this, args)
+  if (rp.error) return textResult(rp.error, true)
+  const trimmed = String(args?.title || '').trim().slice(0, 120)
+  if (!trimmed) return textResult('参数缺失：title（新标题，非空，≤120 字符）', true)
+  const hint = String(args?.session || '').trim()
+  if (!hint) return textResult('参数缺失：session（目标会话标题或 chatKey 尾号）', true)
+  const resolved = await matchSessionWithFallback(this.cwd, rp.provider, hint)
+  const matched = resolved.matched
+  if (matched.error) {
+    return textResult(matched.altHint ? `${matched.error}；${matched.altHint}` : matched.error, true)
+  }
+  const provider = resolved.crossProvider ? resolved.provider : rp.provider
+  const target = matched.session
+  const previousTitle = target.title || ''
+  // SQLite 持久化（与侧栏 AGENT_SET_SESSION_TITLE / 面板重命名同一写点）
+  let dbError = ''
+  try {
+    const { getDb, persistDb } = require('../db')
+    const { setSessionTitle } = require('../sessionRepository')
+    const db = await getDb({ userDataDir: resolveDbUserDataDir() })
+    const result = setSessionTitle(db, target.chatKey, trimmed, {
+      agent: provider,
+      cwd: target.cwd || this.cwd,
+      cliSessionId: target.cliSessionId || '',
+      filePath: target.filePath || '',
+    })
+    if (result?.ok) await persistDb()
+    else dbError = result?.error || 'setSessionTitle failed'
+  } catch (e) {
+    dbError = e?.message || String(e)
+  }
+  refreshOrchestratedTargetTitle(target.chatKey, trimmed)
+  return textResult(JSON.stringify({
+    renamed: true,
+    ...(dbError ? { degraded: true, dbError } : {}),
+    provider,
+    target: { title: trimmed, chatKeyTail: String(target.chatKey).slice(-8) },
+    ...(previousTitle && previousTitle !== trimmed ? { previousTitle } : {}),
+    ...(resolved.crossProvider ? { crossProvider: resolved.crossProvider } : {}),
+    note: '改名已生效（用户级标题，与侧栏手动改名等价）：侧栏、会话控制台与编排列表统一显示新名；后续编排用新名或尾号引用均可',
+  }))
+}
+
 // —— 工具目录（单一事实源）——
 
-const TOOL_WRITERS = new Set(['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop'])
+const TOOL_WRITERS = new Set(['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session'])
 
 function buildToolSpecs() {
   const zz = z()
@@ -1136,6 +1215,20 @@ function buildToolSpecs() {
       description: '中止一个正在运行的会话（等价于在 UI 点停止按钮）。参数：session（标题或 chatKey 尾号）。',
       inputSchema: { session: sessionParam, provider: providerParam },
       handler: toolStop,
+      write: true,
+    },
+    {
+      name: 'orchestrate_rename_session',
+      description: '重命名目标会话（beta.42）：把 session 改成新标题 title。与用户在侧栏手动改名完全等价（用户级标题）——' +
+        '侧栏、会话控制台、编排列表（含 recent:true）统一显示新名，后续编排用新名或尾号引用均可。' +
+        '适用于统一 worker 命名（如 Worker2-实现线）或修正自动摘要标题。目标可为 claude/codex 任一 provider 的会话；' +
+        '指定 provider 未命中时自动到另一 provider 唯一匹配（返回 crossProvider 标注）。注意：本工具不删除会话，删除请在 UI 侧栏操作。',
+      inputSchema: {
+        session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）'),
+        title: zz.string().min(1).describe('新标题（非空，≤120 字符，首尾空格自动去除）'),
+        provider: providerParam,
+      },
+      handler: toolRenameSession,
       write: true,
     },
   ]
@@ -1342,6 +1435,16 @@ function refreshOrchestratedTargetTitle(chatKey, title) {
   return true
 }
 
+// beta.42：db userDataDir 解析（测试可注入隔离目录——sql.js 纯 WASM 在纯
+// node 测试环境可真实加载，不隔离会把测试数据写进 ~/.mindcraft-agent 真实库）
+let _dbUserDataDirOverride = null
+function resolveDbUserDataDir() {
+  if (typeof _dbUserDataDirOverride === 'string' && _dbUserDataDirOverride) return _dbUserDataDirOverride
+  const { getMindCraftUserDataDir } = require('../userDataPath')
+  return getMindCraftUserDataDir()
+}
+function setDbUserDataDirForTest(dir) { _dbUserDataDirOverride = dir || null }
+
 /**
  * 面板重命名会话（beta.39）：登记表条目改标题 + SQLite sessions 表写
  * title_source='user'（扫描合并时 registry title 优先，侧栏/控制台同步生效）。
@@ -1362,8 +1465,7 @@ async function renameOrchestratorPanelSession({ provider, chatKey, title }) {
   try {
     const { getDb, persistDb } = require('../db')
     const { setSessionTitle } = require('../sessionRepository')
-    const { getMindCraftUserDataDir } = require('../userDataPath')
-    const db = await getDb({ userDataDir: getMindCraftUserDataDir() })
+    const db = await getDb({ userDataDir: resolveDbUserDataDir() })
     const result = setSessionTitle(db, key, trimmed, {
       agent: entry.provider, cwd: entry.cwd || '',
       cliSessionId: entry.cliSessionId || '', filePath: entry.filePath || '',
@@ -1428,6 +1530,7 @@ module.exports = {
     buildToolSpecs,
     toolSpecToJsonSchema,
     ORCHESTRATOR_MCP_VERSION,
+    setDbUserDataDirForTest,
     // 测试隔离：登记表是模块级状态，用例间需显式清空（防跨用例泄漏）
     clearOrchestratedTargetsForTest: () => orchestratedTargets.clear(),
     recordOrchestratedTarget,

@@ -8,7 +8,9 @@
 // 契约见 docs/session-orchestration.md。
 
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
 const http = require('node:http')
+const os = require('node:os')
 const path = require('node:path')
 const { test, beforeEach } = require('node:test')
 
@@ -208,16 +210,25 @@ test('panel stop: 复用 orchestrate_stop，正确路由到目标 provider', asy
   assert.deepEqual(fixtureState.aborted, ['codex::scan-abc123'])
 })
 
-test('panel rename（beta.39）: 登记表改标题 + 快照立即生效；SQLite 写失败降级不回滚', async () => {
+test('panel rename（beta.39）: 登记表改标题 + 快照立即生效；SQLite 落 title_source=user', async () => {
   registerFixtureDeps()
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '优化2',
     cwd: 'D:/proj', cliSessionId: 'uuid-2', filePath: 'w2.jsonl', by: 'console', byCwd: 'D:/proj', updatedAt: 100,
   })
-  // SQLite require 在无 db 环境抛错 → rename 走 degraded 分支（登记表仍生效）
-  const res = await orchestrator.renameOrchestratorPanelSession({
-    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '  新名字带空格  ',
-  })
+  // db 隔离：sql.js 纯 WASM 在纯 node 可真实加载，不隔离会把测试写进
+  // ~/.mindcraft-agent 真实 fallback 库（beta.42 修正的测试卫生问题）
+  const tmpDb = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-panel-rename-'))
+  orchestrator._internal.setDbUserDataDirForTest(tmpDb)
+  let res
+  try {
+    res = await orchestrator.renameOrchestratorPanelSession({
+      provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '  新名字带空格  ',
+    })
+  } finally {
+    orchestrator._internal.setDbUserDataDirForTest(null)
+  }
+  fs.rmSync(tmpDb, { recursive: true, force: true })
   assert.equal(res.ok, true, JSON.stringify(res))
   const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
   assert.equal(rows[0].title, '新名字带空格', '标题去空格落登记表，快照立即显示')
@@ -363,6 +374,79 @@ test('跨 provider 兜底（beta.41）: 显式 create:true 保持新建语义不
   assert.ok(!parsed.crossProvider, '显式新建不跨 provider')
 })
 
+// —— orchestrate_rename_session（beta.42）——
+// 指挥官 agent 实测反馈"没有暴露重命名会话的 MCP API，只有 list/send/
+// status/stop/wait"——改名能力此前只接 UI（侧栏 IPC / 控制台面板），agent
+// 无从调用。beta.42 把改名暴露为 MCP 工具：与侧栏改名同链路（SQLite
+// title_source='user' + 登记表刷新），目标解析与 send 一致（跨 provider 兜底）。
+
+test('rename 工具（beta.42）: SQLite 落用户级标题 + 登记表同步 + 跨 provider 兜底 + 快照立即生效', async () => {
+  const sent = []; const aborted = []
+  registerCrossProviderDeps({ sent, aborted })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex-session-chat-34-1794304236225', title: 'Worker2-实现线',
+    cwd: 'D:/gt-font-factory', cliSessionId: '01a1c4df', filePath: 'rollout-34.jsonl',
+    by: 'cmd-commander', byCwd: 'D:/gt-font-factory', updatedAt: 300,
+  })
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-rename-tool-'))
+  orchestrator._internal.setDbUserDataDirForTest(tmp)
+  try {
+    // 指挥官默认 claude（被旧上下文误导）→ 跨 provider 兜底命中 codex 改名目标
+    const res = await orchestrator.dispatchOrchestratorTool('orchestrate_rename_session', {
+      session: 'Worker2-实现线', title: '  Worker2-前端重构  ',
+    }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: { provider: 'claude', chatKey: 'cmd-commander' } })
+    assert.equal(res.isError, false, res.content?.[0]?.text)
+    const parsed = JSON.parse(res.content[0].text)
+    assert.equal(parsed.renamed, true)
+    assert.equal(parsed.provider, 'codex', '跨 provider 兜底跟随目标 provider')
+    assert.ok(parsed.crossProvider, '返回 crossProvider 标注')
+    assert.equal(parsed.target.title, 'Worker2-前端重构', '标题去首尾空格')
+    assert.equal(parsed.target.chatKeyTail, '1794304236225'.slice(-8))
+    assert.equal(parsed.previousTitle, 'Worker2-实现线')
+    assert.ok(!parsed.degraded, `SQLite 正常落库（got ${parsed.dbError || 'ok'}）`)
+
+    // SQLite：sessions 表新标题 + title_source='user'（扫描合并优先于文件摘要）
+    const { getDb } = require(path.join(__dirname, '..', 'packages/agent/electron/db'))
+    const db = await getDb({ userDataDir: tmp })
+    const rows = db.exec("SELECT title, title_source FROM sessions WHERE chat_key = 'codex-session-chat-34-1794304236225'")
+    assert.equal(rows[0].values[0][0], 'Worker2-前端重构')
+    assert.equal(rows[0].values[0][1], 'user', '用户级标题（与侧栏手动改名等价）')
+
+    // 登记表同步：recent 列表 / 控制台快照立即显示新名
+    const snapshot = await orchestrator.getOrchestratorPanelSnapshot('D:/gt-font-factory')
+    assert.ok(snapshot.some(r => r.title === 'Worker2-前端重构'), '快照立即显示新名')
+  } finally {
+    orchestrator._internal.setDbUserDataDirForTest(null)
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('rename 工具（beta.42）: 参数校验 + 目标不存在报错 + allowWrite=false 拒绝', async () => {
+  const sent = []; const aborted = []
+  registerCrossProviderDeps({ sent, aborted })
+  const ctx = { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null }
+  // title 缺失
+  const noTitle = await orchestrator.dispatchOrchestratorTool('orchestrate_rename_session', {
+    session: 'Worker2-实现线', title: '   ',
+  }, ctx)
+  assert.equal(noTitle.isError, true)
+  // session 缺失
+  const noSession = await orchestrator.dispatchOrchestratorTool('orchestrate_rename_session', {
+    title: '新名',
+  }, ctx)
+  assert.equal(noSession.isError, true)
+  // 两 provider 均无命中
+  const miss = await orchestrator.dispatchOrchestratorTool('orchestrate_rename_session', {
+    session: '不存在的会话', title: '新名',
+  }, ctx)
+  assert.equal(miss.isError, true)
+  // write 工具受 allowWrite=false 约束（编排驱动 turn 断环）
+  const blocked = await orchestrator.dispatchOrchestratorTool('orchestrate_rename_session', {
+    session: 'Worker2-实现线', title: '新名',
+  }, { ...ctx, allowWrite: false })
+  assert.equal(blocked.isError, true)
+})
+
 // —— HTTP bridge（CodeX stdio MCP server → 主进程编排核心）——
 
 function rpcCall(port, token, body) {
@@ -405,10 +489,11 @@ test('bridge: token 鉴权 + __list_tools 按 allowWrite 过滤 + call_tool 转�
     const roTools = JSON.parse(ro.body.content[0].text)
     assert.ok(roTools.every(t => !t.name.includes('send') && !t.name.includes('stop')))
 
-    // allowWrite=true → 全量
+    // allowWrite=true → 全量（beta.42 起含 orchestrate_rename_session）
     const rw = await rpcCall(bridge.port, bridge.token, { op: '__list_tools', allowWrite: true })
     const rwTools = JSON.parse(rw.body.content[0].text)
-    assert.equal(rwTools.length, 5)
+    assert.equal(rwTools.length, 6)
+    assert.ok(rwTools.some(t => t.name === 'orchestrate_rename_session'))
 
     // call_tool：ctx.allowWrite=false 时写工具被拒（断环）
     fixtureState.sent.length = 0
