@@ -163,6 +163,11 @@ test('切回项目恢复"上次查看的会话"+ 收起信息坞（编排期指�
     assert.match(src, /watch\(activeProjectId, \(\) => \{ (orchD|d)ockCollapsed\.value = true \}\)/,
       `${file} 切换项目必须收起信息坞（视图级展开态跨项目残留）`)
   }
+  // beta.38：codex switchProject 快速路径（有缓存不扫描）此前漏配恢复链——
+  // getLatestChatId（最近活跃）兜底把用户带离上次查看的会话；与扫描路径双锁定
+  const codexSrc2 = read('packages/agent/src/components/codeX/index.vue')
+  assert.match(codexSrc2, /running\?\.id \|\| lastViewed\?\.id \|\| getLatestChatId/,
+    'codex switchProject 快速路径选中优先级必须含 lastViewed（扫描路径之外不得回退到纯最近活跃）')
 })
 
 test('编排按需建会话（beta.29/30）：send 支持 create 模式且双 provider 同构、sessionName 透传', () => {

@@ -2338,7 +2338,9 @@ async function switchProject(id, preferredChat = null) {
   if (p) p.hasDoneNotification = false
   const preferred = findPreferredChat(p?.chats, preferredChat)
   if (!p?.cwdLocked || !p?.cwd) {
-    const firstChatId = preferred?.id || p?.chats?.[0]?.id || null
+    // 选中优先级与下方缓存路径一致：指定 > 上次查看 > 首个（beta.38 对齐）
+    const lastViewed0 = p?.chats?.find(c => c.id === p._lastViewedChatId)
+    const firstChatId = preferred?.id || lastViewed0?.id || p?.chats?.[0]?.id || null
     if (firstChatId) switchChat(firstChatId)
     return
   }

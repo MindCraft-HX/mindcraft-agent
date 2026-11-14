@@ -2093,8 +2093,14 @@ function switchProject(id, preferredChat = null) {
   if (preferred) {
     switchChat(preferred.id)
   } else {
-    const latestChatId = getLatestChatId(p?.chats || [])
-    if (latestChatId) switchChat(latestChatId)
+    // 选中优先级：运行中 > 上次查看 > 最近活跃兜底（beta.38）。切回项目须恢复
+    // 上次查看的会话——编排期 worker 频繁收尾顶到最近活跃首位，getLatestChatId
+    // 兜底会把用户带离正在关注的会话（扫描路径 loadProjectChatsFromCodexSessions
+    // beta.28 已有同款链，此快速路径此前漏配，契约现已双路径锁定）
+    const running = (p?.chats || []).find(c => c.thinking) || null
+    const lastViewed = (p?.chats || []).find(c => c.id === p?._lastViewedChatId) || null
+    const targetId = running?.id || lastViewed?.id || getLatestChatId(p?.chats || [])
+    if (targetId) switchChat(targetId)
     else activeChatId.value = null
   }
   if (p?.cwdLocked && p?.cwd) {
