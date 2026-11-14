@@ -443,7 +443,7 @@ test('重命名 MCP 工具（beta.42）：orchestrate_rename_session 与侧栏�
   const orch = read('packages/agent/electron/claude/orchestrator.js')
   // 工具目录：注册为写工具（allowWrite=false / 编排驱动 turn 断环拒绝）
   assert.match(orch, /name: 'orchestrate_rename_session'/, '工具目录必须注册 rename 工具')
-  assert.match(orch, /const TOOL_WRITERS = new Set\(\['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session'\]\)/, 'TOOL_WRITERS 必须含 rename（写权限管控）')
+  assert.match(orch, /const TOOL_WRITERS = new Set\(\['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'\]\)/, 'TOOL_WRITERS 必须含 rename/delete（写权限管控）')
   assert.match(orch, /handler: toolRenameSession,\s*\n\s*write: true/, 'rename 必须标记 write:true')
   // 与侧栏/面板改名同链路：同一 SQLite 写点 + 登记表刷新点
   assert.match(orch, /async function toolRenameSession/, '工具实现函数')
@@ -535,4 +535,39 @@ test('运行态对账（beta.43）：主进程权威 active-runs 三件套 + 双
   assert.match(cxIndex, /async function reconcileCodexActiveRuns\(\)/, 'codex 渲染端对账函数（复用既有 restoreCodexActiveRuns）')
   const cxEnsureCalls = cxIndex.match(/void reconcileCodexActiveRuns\(\)/g) || []
   assert.ok(cxEnsureCalls.length >= 2, `codex ensure 两分支必须对账（got ${cxEnsureCalls.length}）`)
+})
+
+test('删除 MCP 工具（beta.44）：orchestrate_delete_session 与面板删除同链路 + confirm 门 + 运行中拒绝', () => {
+  // 背景：beta.42 rename 上线后 agent 侧仍无删除能力（"删除请在 UI 侧栏操作"），
+  // 用户要求 agent 可直接清理误建/临时 worker。beta.44 把删除暴露为 MCP 工具，
+  // 与控制台面板 deleteRow 完全同链路；agent 无 UI 两步确认 → confirm:true
+  // 强制门 + 运行中拒绝（防孤儿进程）。
+  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  assert.match(orch, /name: 'orchestrate_delete_session'/, '工具目录必须注册 delete 工具')
+  assert.match(orch, /const TOOL_WRITERS = new Set\(\['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'\]\)/, 'TOOL_WRITERS 必须含 delete（写权限管控 + 断环）')
+  assert.match(orch, /handler: toolDeleteSession,\s*\n\s*write: true/, 'delete 必须标记 write:true')
+  assert.match(orch, /async function toolDeleteSession/, '工具实现函数')
+  // confirm 强制门（agent 侧无 UI 两步确认的替代）
+  assert.match(orch, /if \(args\?\.confirm !== true\) \{\s*\n\s*return textResult\('未确认：删除不可恢复/, 'confirm !== true 必须拒绝')
+  // 运行中拒绝（与 unregisterOrchestratorPanelSession 同兜底语义）
+  assert.match(orch, /if \(state\?\.running && !state\.resultReceived\) \{\s*\n\s*return textResult\(`会话运行中（runId \$\{state\.runId \|\| ''\}\）：请先 orchestrate_stop 停止后再删除`, true\)/, '运行中目标必须拒绝删除')
+  // 同链路 1：经 dep.deleteSessionArtifacts（各 agent 注入 DELETE_SESSION_FILE 全链路）
+  assert.match(orch, /typeof rt\?\.deleteSessionArtifacts === 'function'/, '必须经 provider dep 删除工件')
+  // 同链路 2：注销登记表 + 与面板 ORCHESTRATOR_PANEL_DELETE 同通道广播
+  assert.match(orch, /orchestratedTargets\.delete\(chatKey\)/, '登记表注销')
+  assert.match(orch, /function broadcastSessionDeleted\(\{ provider, chatKey, filePath \}\)/, '删除广播函数')
+  assert.match(orch, /wc\.send\(CORE_CHANNELS\.ORCHESTRATOR_SESSION_DELETED, \{ provider, chatKey, filePath \}\)/, '广播载荷与面板删除 IPC 一致（各窗口清内存 chats）')
+  // rename 工具描述同步指向 delete 工具（不再说"删除请在 UI 侧栏操作"）
+  assert.ok(!/删除请在 UI 侧栏操作/.test(orch), 'rename 描述不得再引导去 UI 删除')
+
+  // agent 侧接线：DELETE_SESSION_FILE 抽具名函数（IPC 与 MCP dep 共用，零分叉）
+  const claudeAgent = read('packages/agent/electron/claudeAgent.js')
+  assert.match(claudeAgent, /async function deleteClaudeSessionWithCleanup\(filePath\)/, 'claude 删除全链路抽函数')
+  assert.match(claudeAgent, /ipcMain\.handle\(CLAUDE_CHANNELS\.DELETE_SESSION_FILE, async \(_, \{ filePath \}\) => \{\s*\n\s*return deleteClaudeSessionWithCleanup\(filePath\)/, 'IPC handler 复用抽函数')
+  assert.match(claudeAgent, /deleteSessionArtifacts: deleteClaudeSessionWithCleanup,/, 'orchestrator dep 注入（MCP 工具同链路）')
+
+  const codexAgent = read('packages/agent/electron/codexAgent.js')
+  assert.match(codexAgent, /async function deleteCodexSessionWithCleanup\(filePath\)/, 'codex 删除全链路抽函数')
+  assert.match(codexAgent, /ipcMain\.handle\(CODEX_CHANNELS\.DELETE_SESSION_FILE, async \(_, \{ filePath \}\) => \{\s*\n\s*return deleteCodexSessionWithCleanup\(filePath\)/, 'codex IPC handler 复用抽函数')
+  assert.match(codexAgent, /deleteSessionArtifacts: deleteCodexSessionWithCleanup,/, 'codex orchestrator dep 注入')
 })

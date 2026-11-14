@@ -447,6 +447,154 @@ test('rename 工具（beta.42）: 参数校验 + 目标不存在报错 + allowWr
   assert.equal(blocked.isError, true)
 })
 
+// —— orchestrate_delete_session（beta.44）——
+// 与控制台面板"删除"同链路：1) provider 侧 DELETE_SESSION_FILE 语义（dep
+// deleteSessionArtifacts：transcript + 会话库记录 + 运行回收）；2) 注销编排
+// 登记表 + 广播各窗口清内存 chats。agent 侧无 UI 两步确认 → confirm:true
+// 强制门 + 运行中拒绝。
+
+function registerDeleteDeps({ deletedFiles, runningKeys = [] }) {
+  const mk = (provider, sessions) => ({
+    listProjectSessions: async () => sessions,
+    runProgrammaticQuery: async () => {},
+    getRuntimeState: (k) => (runningKeys.includes(k) ? { running: true, runId: 'run-x', resultReceived: false } : null),
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    // 基线池无真实文件；真实删除语义由用例内联覆写（真实 fs + 真实 db）
+    deleteSessionArtifacts: async () => { return false },
+    log: () => {},
+  })
+  orchestrator.registerOrchestratorProvider('claude', mk('claude', [
+    { chatKey: 'claude::cmd-delete-1111', title: '临时worker', cliSessionId: 'uuid-del', filePath: '', resumeAllowed: true, updatedAt: 50 },
+  ]))
+  orchestrator.registerOrchestratorProvider('codex', mk('codex', [
+    { chatKey: 'codex-session-chat-77-1799999999999', title: '误建Worker', cliSessionId: 'cx-del', filePath: '', resumeAllowed: true, updatedAt: 60 },
+  ]))
+}
+
+test('delete 工具（beta.44）: confirm 门 + 运行中拒绝 + 真删 transcript/db/登记表 + 跨 provider 跟随', async () => {
+  const deletedFiles = []
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-delete-tool-'))
+  const transcript = path.join(tmp, 'rollout-77.jsonl')
+  fs.writeFileSync(transcript, '{"type":"session_meta"}\n')
+  registerDeleteDeps({ deletedFiles })
+  // 让 codex 目标携带真实 transcript 路径 + 登记表条目 + db 行
+  orchestrator.registerOrchestratorProvider('codex', {
+    listProjectSessions: async () => [
+      { chatKey: 'codex-session-chat-77-1799999999999', title: '误建Worker', cliSessionId: 'cx-del', filePath: transcript, resumeAllowed: true, updatedAt: 60 },
+    ],
+    runProgrammaticQuery: async () => {},
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    deleteSessionArtifacts: async (fp) => {
+      if (!fs.existsSync(fp)) return false
+      fs.unlinkSync(fp); deletedFiles.push(fp)
+      const { getDb, persistDb } = require(path.join(__dirname, '..', 'packages/agent/electron/db'))
+      const { deleteSession } = require(path.join(__dirname, '..', 'packages/agent/electron/sessionRepository'))
+      const db = await getDb({ userDataDir: tmp })
+      deleteSession(db, 'codex-session-chat-77-1799999999999')
+      await persistDb()
+      return true
+    },
+    log: () => {},
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex-session-chat-77-1799999999999', title: '误建Worker',
+    cwd: 'D:/gt-font-factory', cliSessionId: 'cx-del', filePath: transcript,
+    by: 'cmd-commander', byCwd: 'D:/gt-font-factory', updatedAt: 60,
+  })
+  orchestrator._internal.setDbUserDataDirForTest(tmp)
+  const ctx = { cwd: 'D:/gt-font-factory', provider: 'claude', commander: { provider: 'claude', chatKey: 'cmd-commander' } }
+  try {
+    // 1) confirm 缺失 → 拒绝（等价面板两步确认）
+    const unconfirmed = await orchestrator.dispatchOrchestratorTool('orchestrate_delete_session', {
+      session: '误建Worker',
+    }, ctx)
+    assert.equal(unconfirmed.isError, true)
+    assert.match(unconfirmed.content[0].text, /confirm/)
+    assert.ok(fs.existsSync(transcript), '未确认不得动文件')
+
+    // 2) 运行中 → 拒绝（防孤儿进程；与面板删除同兜底）
+    orchestrator.registerOrchestratorProvider('codex', {
+      listProjectSessions: async () => [
+        { chatKey: 'codex-session-chat-77-1799999999999', title: '误建Worker', cliSessionId: 'cx-del', filePath: transcript, resumeAllowed: true, updatedAt: 60 },
+      ],
+      runProgrammaticQuery: async () => {},
+      getRuntimeState: () => ({ running: true, runId: 'run-99', resultReceived: false }),
+      claimSession: async () => ({ ok: true }), abortSession: () => true,
+      deleteSessionArtifacts: async () => true, log: () => {},
+    })
+    const busy = await orchestrator.dispatchOrchestratorTool('orchestrate_delete_session', {
+      session: '误建Worker', confirm: true,
+    }, ctx)
+    assert.equal(busy.isError, true)
+    assert.match(busy.content[0].text, /运行中/)
+    assert.ok(fs.existsSync(transcript), '运行中不得动文件')
+
+    // 3) 空闲 + confirm → 全链路删除（默认 claude 被误导 → 跨 provider 跟随 codex）
+    orchestrator.registerOrchestratorProvider('codex', {
+      listProjectSessions: async () => [
+        { chatKey: 'codex-session-chat-77-1799999999999', title: '误建Worker', cliSessionId: 'cx-del', filePath: transcript, resumeAllowed: true, updatedAt: 60 },
+      ],
+      runProgrammaticQuery: async () => {},
+      getRuntimeState: () => null,
+      claimSession: async () => ({ ok: true }), abortSession: () => true,
+      deleteSessionArtifacts: async (fp) => {
+        if (!fs.existsSync(fp)) return false
+        fs.unlinkSync(fp); deletedFiles.push(fp)
+        const { getDb, persistDb } = require(path.join(__dirname, '..', 'packages/agent/electron/db'))
+        const { deleteSession } = require(path.join(__dirname, '..', 'packages/agent/electron/sessionRepository'))
+        const db = await getDb({ userDataDir: tmp })
+        deleteSession(db, 'codex-session-chat-77-1799999999999')
+        await persistDb()
+        return true
+      },
+      log: () => {},
+    })
+    const res = await orchestrator.dispatchOrchestratorTool('orchestrate_delete_session', {
+      session: '误建Worker', confirm: true,
+    }, ctx)
+    assert.equal(res.isError, false, res.content?.[0]?.text)
+    const parsed = JSON.parse(res.content[0].text)
+    assert.equal(parsed.deleted, true)
+    assert.equal(parsed.provider, 'codex', '跨 provider 兜底跟随目标 provider')
+    assert.ok(parsed.crossProvider)
+    assert.equal(parsed.transcriptFileDeleted, true)
+    assert.equal(parsed.registryRemoved, true)
+    assert.ok(!fs.existsSync(transcript), 'transcript 文件真删')
+    assert.deepEqual(deletedFiles, [transcript], 'deleteSessionArtifacts 恰好调用一次')
+    // 登记表同步：快照不再包含该行
+    const snapshot = await orchestrator.getOrchestratorPanelSnapshot('D:/gt-font-factory')
+    assert.ok(!snapshot.some(r => r.chatKey === 'codex-session-chat-77-1799999999999'), '登记表行消失')
+  } finally {
+    orchestrator._internal.setDbUserDataDirForTest(null)
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('delete 工具（beta.44）: 参数校验 + 目标不存在报错 + allowWrite=false 拒绝（断环）', async () => {
+  const deletedFiles = []
+  registerDeleteDeps({ deletedFiles })
+  const ctx = { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null }
+  // session 缺失
+  const noSession = await orchestrator.dispatchOrchestratorTool('orchestrate_delete_session', {
+    confirm: true,
+  }, ctx)
+  assert.equal(noSession.isError, true)
+  // 两 provider 均无命中
+  const miss = await orchestrator.dispatchOrchestratorTool('orchestrate_delete_session', {
+    session: '不存在的会话', confirm: true,
+  }, ctx)
+  assert.equal(miss.isError, true)
+  // write 工具受 allowWrite=false 约束（编排驱动 turn 断环：被编排的 worker 不得再删别人）
+  const blocked = await orchestrator.dispatchOrchestratorTool('orchestrate_delete_session', {
+    session: '临时worker', confirm: true,
+  }, { ...ctx, allowWrite: false })
+  assert.equal(blocked.isError, true)
+  assert.deepEqual(deletedFiles, [], '任何拒绝路径都不得触碰文件')
+})
+
 // —— HTTP bridge（CodeX stdio MCP server → 主进程编排核心）——
 
 function rpcCall(port, token, body) {
@@ -492,8 +640,9 @@ test('bridge: token 鉴权 + __list_tools 按 allowWrite 过滤 + call_tool 转�
     // allowWrite=true → 全量（beta.42 起含 orchestrate_rename_session）
     const rw = await rpcCall(bridge.port, bridge.token, { op: '__list_tools', allowWrite: true })
     const rwTools = JSON.parse(rw.body.content[0].text)
-    assert.equal(rwTools.length, 6)
+    assert.equal(rwTools.length, 7)
     assert.ok(rwTools.some(t => t.name === 'orchestrate_rename_session'))
+    assert.ok(rwTools.some(t => t.name === 'orchestrate_delete_session'))
 
     // call_tool：ctx.allowWrite=false 时写工具被拒（断环）
     fixtureState.sent.length = 0

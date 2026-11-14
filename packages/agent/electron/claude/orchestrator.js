@@ -1141,9 +1141,81 @@ async function toolRenameSession(args) {
   }))
 }
 
+/**
+ * orchestrate_delete_session（beta.44）：指挥官直接删除会话。
+ * 与控制台面板"删除"（OrchestratorPanel.deleteRow）完全同链路：
+ * 1) provider 侧 DELETE_SESSION_FILE 语义——dep.deleteSessionArtifacts
+ *    （transcript 文件 + 会话库记录 + 运行回收，由各 agent 注入）
+ * 2) 注销编排登记表 + 广播各窗口清理内存 chats（ORCHESTRATOR_SESSION_DELETED）
+ * 安全门（比面板更严，agent 侧无 UI 两步确认）：
+ * - confirm !== true 直接拒绝（删除不可恢复）
+ * - 运行中拒绝（防孤儿进程；与 unregisterOrchestratorPanelSession 同兜底）
+ * 目标解析与 send/status/stop/rename 一致：跨 provider 兜底唯一命中自动跟随。
+ */
+async function toolDeleteSession(args) {
+  const rp = resolveProviderArg(this, args)
+  if (rp.error) return textResult(rp.error, true)
+  if (args?.confirm !== true) {
+    return textResult('未确认：删除不可恢复（transcript 文件 + 会话库记录 + 界面会话行一并清除）。请显式传 confirm: true 后重试', true)
+  }
+  const hint = String(args?.session || '').trim()
+  if (!hint) return textResult('参数缺失：session（目标会话标题或 chatKey 尾号）', true)
+  const resolved = await matchSessionWithFallback(this.cwd, rp.provider, hint)
+  const matched = resolved.matched
+  if (matched.error) {
+    return textResult(matched.altHint ? `${matched.error}；${matched.altHint}` : matched.error, true)
+  }
+  const provider = resolved.crossProvider ? resolved.provider : rp.provider
+  const target = matched.session
+  const chatKey = target.chatKey
+  // 运行中拒绝（与控制台面板删除同兜底；防孤儿进程）
+  let rt = null
+  try { rt = resolveDeps(provider) } catch (_) {}
+  let state = null
+  try { state = rt?.getRuntimeState?.(chatKey) } catch (_) {}
+  if (state?.running && !state.resultReceived) {
+    return textResult(`会话运行中（runId ${state.runId || ''}）：请先 orchestrate_stop 停止后再删除`, true)
+  }
+  // 1) transcript 文件 + 会话库记录 + 运行回收（与面板 DELETE_SESSION_FILE 同链路）
+  const filePath = target.filePath || ''
+  let fileDeleted = false
+  let fileError = ''
+  if (filePath && typeof rt?.deleteSessionArtifacts === 'function') {
+    try { fileDeleted = await rt.deleteSessionArtifacts(filePath) }
+    catch (e) { fileError = e?.message || String(e) }
+  }
+  // 2) 注销编排登记表 + 广播各窗口清内存 chats（不在登记表的扫描会话同样允许删）
+  const wasRegistered = orchestratedTargets.has(chatKey)
+  orchestratedTargets.delete(chatKey)
+  broadcastSessionDeleted({ provider, chatKey, filePath })
+  return textResult(JSON.stringify({
+    deleted: true,
+    ...(fileError ? { degraded: true, fileError } : {}),
+    provider,
+    target: { title: target.title || '', chatKeyTail: String(chatKey).slice(-8) },
+    transcriptFileDeleted: fileDeleted,
+    ...(wasRegistered ? { registryRemoved: true } : {}),
+    ...(resolved.crossProvider ? { crossProvider: resolved.crossProvider } : {}),
+    note: '删除已执行（与控制台面板删除同链路，不可恢复）：transcript 文件、会话库记录、编排登记表与各窗口会话行已清理',
+  }))
+}
+
+// 删除广播：与 ORCHESTRATOR_PANEL_DELETE 处理器（electron/index.js）同通道同载荷，
+// 各窗口渲染端 onOrchestratorSessionDeleted 清内存 chats。无 electron（纯 node
+// 测试）时静默跳过。
+function broadcastSessionDeleted({ provider, chatKey, filePath }) {
+  try {
+    const { webContents } = require('electron')
+    const { CORE_CHANNELS } = require('../../shared/ipcChannels')
+    for (const wc of webContents.getAllWebContents()) {
+      wc.send(CORE_CHANNELS.ORCHESTRATOR_SESSION_DELETED, { provider, chatKey, filePath })
+    }
+  } catch (_) { /* 无 electron 环境：广播跳过 */ }
+}
+
 // —— 工具目录（单一事实源）——
 
-const TOOL_WRITERS = new Set(['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session'])
+const TOOL_WRITERS = new Set(['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'])
 
 function buildToolSpecs() {
   const zz = z()
@@ -1222,13 +1294,27 @@ function buildToolSpecs() {
       description: '重命名目标会话（beta.42）：把 session 改成新标题 title。与用户在侧栏手动改名完全等价（用户级标题）——' +
         '侧栏、会话控制台、编排列表（含 recent:true）统一显示新名，后续编排用新名或尾号引用均可。' +
         '适用于统一 worker 命名（如 Worker2-实现线）或修正自动摘要标题。目标可为 claude/codex 任一 provider 的会话；' +
-        '指定 provider 未命中时自动到另一 provider 唯一匹配（返回 crossProvider 标注）。注意：本工具不删除会话，删除请在 UI 侧栏操作。',
+        '指定 provider 未命中时自动到另一 provider 唯一匹配（返回 crossProvider 标注）。',
       inputSchema: {
         session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）'),
         title: zz.string().min(1).describe('新标题（非空，≤120 字符，首尾空格自动去除）'),
         provider: providerParam,
       },
       handler: toolRenameSession,
+      write: true,
+    },
+    {
+      name: 'orchestrate_delete_session',
+      description: '删除目标会话（beta.44，不可恢复）：transcript 文件、会话库记录、编排登记表与各窗口会话行一并清除，' +
+        '与控制台面板"删除"完全同链路。安全门：必须显式传 confirm: true（等价面板两步确认）；运行中的会话拒绝删除' +
+        '（先 orchestrate_stop）。目标可为 claude/codex 任一 provider；指定 provider 未命中时自动到另一 provider ' +
+        '唯一匹配（返回 crossProvider 标注）。适用于清理误建/临时的 worker 会话；常规收尾建议保留会话记录以备审计。',
+      inputSchema: {
+        session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）'),
+        confirm: zz.boolean().describe('必须显式传 true 确认删除（不可恢复；等价面板两步确认）'),
+        provider: providerParam,
+      },
+      handler: toolDeleteSession,
       write: true,
     },
   ]

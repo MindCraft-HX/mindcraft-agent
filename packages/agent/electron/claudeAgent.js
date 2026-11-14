@@ -1306,7 +1306,10 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       return null
     }
   })
-  ipcMain.handle(CLAUDE_CHANNELS.DELETE_SESSION_FILE, async (_, { filePath }) => {
+  // beta.44：DELETE_SESSION_FILE 全链路（运行回收 + 工件删除）抽具名函数——
+  // ipcMain.handle（UI 侧栏/面板）与 orchestrate_delete_session MCP 工具
+  // （经 orchestrator dep deleteSessionArtifacts 注入）共用，零行为分叉。
+  async function deleteClaudeSessionWithCleanup(filePath) {
     // 删除会话时同步回收其 CLI 进程，避免子进程变孤儿常驻：
     // 已完成 turn 的驻留 query 直接 close；仍在运行的 run 按用户中止处理（对齐 AGENT_ABORT）。
     try {
@@ -1330,6 +1333,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       console.warn('[claude-delete-session-file] runtime cleanup failed:', e?.message || e)
     }
     return deleteClaudeSessionArtifacts(filePath)
+  }
+  ipcMain.handle(CLAUDE_CHANNELS.DELETE_SESSION_FILE, async (_, { filePath }) => {
+    return deleteClaudeSessionWithCleanup(filePath)
   })
   ipcMain.handle(CLAUDE_CHANNELS.SAVE_CODE_PANEL_STATE, (_, payload) => {
     try {
@@ -3939,6 +3945,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     getRuntimeState: getClaudeOrchestrationRuntimeState,
     claimSession: claimClaudeSessionForOrchestration,
     abortSession: (chatKey) => abortClaudeSession(chatKey, 'orchestration'),
+    // beta.44 orchestrate_delete_session：与 DELETE_SESSION_FILE IPC 同链路
+    // （transcript + SQLite 记录 + 驻留/运行中 run 回收）
+    deleteSessionArtifacts: deleteClaudeSessionWithCleanup,
     log: (event, data) => logRunLifecycleEvent(event, data),
     // beta.35 运行中插队预检：编排层 when_busy:"interrupt" 先看目标 run 能否
     // 安全走 streamInput（并入当前轮）。用 run 自身的 runtime 值比对（编排

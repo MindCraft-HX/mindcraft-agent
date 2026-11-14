@@ -3753,6 +3753,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     getRuntimeState: getCodexOrchestrationRuntimeState,
     claimSession: claimCodexSessionForOrchestration,
     abortSession: abortCodexSessionForOrchestration,
+    // beta.44 orchestrate_delete_session：与 DELETE_SESSION_FILE IPC 同链路
+    // （transcript + 扫描缓存/记录 + 运行中 run 回收 + SQLite）
+    deleteSessionArtifacts: deleteCodexSessionWithCleanup,
     log: (event, data) => console.log(`[codex-orchestrator] ${event}`, data || ''),
   })
 
@@ -3836,7 +3839,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     finally { _pendingCodexScans.delete(normalizedTarget) }
   })
 
-  ipcMain.handle(CODEX_CHANNELS.DELETE_SESSION_FILE, async (_, { filePath }) => {
+  // beta.44：DELETE_SESSION_FILE 全链路抽具名函数——ipcMain.handle（UI 侧栏/面板）
+  // 与 orchestrate_delete_session MCP 工具（经 orchestrator dep 注入）共用，零行为分叉。
+  async function deleteCodexSessionWithCleanup(filePath) {
     try {
       if (!filePath || !fs.existsSync(filePath)) return false
       let db = null
@@ -3864,6 +3869,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       console.warn('[codex-delete-session-file] failed:', e?.message || e)
       return false
     }
+  }
+  ipcMain.handle(CODEX_CHANNELS.DELETE_SESSION_FILE, async (_, { filePath }) => {
+    return deleteCodexSessionWithCleanup(filePath)
   })
 
   // T182: 获取单个 session 文件的 stat（用于 agent done 后精准更新 fileSize）
