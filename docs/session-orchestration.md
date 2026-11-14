@@ -3,7 +3,8 @@
 > 状态：P1 已落地（2026-11-13，双 provider + 指挥控制台 + 预激活；beta.30 起支持
 > 跨项目目标与"最近激活"面板；beta.31 起 send 自动新建兜底 + 派发启动窗口 +
 > 编排总开关 + 空活动隐藏控制台；beta.32 起控制台行带最近任务摘要；
-> **beta.33 起完成推送**：子会话完成自动汇报注入指挥会话（攒批合并））。
+> **beta.33 起完成推送**（攒批合并注入指挥会话）与**会话排队**
+> （when_busy:"queue"，turn done 自动按序发送））。
 > 本文是该能力的架构契约，改动编排行为前先读本文。
 > 关联代码：`packages/agent/electron/claude/orchestrator.js`（编排核心，provider 无关）、
 > `packages/agent/electron/orchestratorBridge/`（CodeX 触发面）、
@@ -170,6 +171,26 @@ tools/call 有 **300s 硬超时**——beta.30 实测（gt-font-factory）：长
 token 提示：推送会自动开启指挥会话新 turn（消费 token），闭环长任务链可按次
 `notify:false` 关闭。`orchestrate_wait` 仍是有效的主动同步原语（事件驱动秒回），
 推送只是让"等结果"从 pull 变 push。
+
+### 3.1.4 会话排队（beta.33，when_busy:"queue"）
+
+`orchestrate_send` 目标 busy（运行中）时的行为由 `when_busy` 决定：
+
+- **`reject`（默认，beta.33 前的既有行为）**：报错 + hint（wait/换会话/排队）。
+  默认不静默排队——拿到 `sent:true` 但指令实际排在半小时后会扰乱模型时间线
+  认知，且排着的指令可能因前一条结果而过期；排队必须是**指挥官的显式选择**；
+- **`queue`**：指令进目标会话 FIFO（`dispatchQueues`，主进程 Map，上限
+  `ORCH_DISPATCH_QUEUE_LIMIT=5`），返回 `{ queued:true, position }`；登记行
+  lastPrompt 刷新为排队任务（面板摘要可见最新安排）。**双 provider 均支持**——
+  队列在主进程，不受 codex CLI 单轮串行/无法注入的限制；
+- **消费**：turn done（`notifyOrchestratorTurnDone` 单点）自动按序发送队首
+  （链式——该 turn 的 done 再消费下一条）；done 瞬间仍在跑（竞态）不抢跑；
+  出队发送落 `orchestrate-queue-dispatch` 日志，启动失败丢弃该条并落
+  `orchestrate-queue-dispatch-error`；
+- **可见/可取消**：`orchestrate_status` 行带 `queuedDispatches` 数；
+  `orchestrate_stop` 叫停语义含"别再干新活"——连带清空该会话队列并在返回中
+  标注 `clearedQueue`；
+- 内存态不持久化（红线一致），应用重启即清。
 
 ### 3.2 跨项目目标（beta.30）
 

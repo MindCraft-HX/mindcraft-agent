@@ -290,6 +290,23 @@ test('完成推送（beta.33）：攒批合并注入指挥会话 + report 断环
   assert.match(claudeAgent, /orchestrationDriven: Boolean\(orchestration\?\.by\) && orchestration\?\.report !== true/, 'claude 断环必须豁免 report turn')
   const codexAgent = read('packages/agent/electron/codexAgent.js')
   assert.match(codexAgent, /_orchestration\.report !== true/, 'codex 断环必须豁免 report turn')
+})
+
+test('会话排队（beta.33）：when_busy:"queue" FIFO + turn done 自动消费 + stop 连带清空', () => {
+  // 背景：busy 默认 reject（不静默排队——拿到 sent:true 实际排在半小时后
+  // 会扰乱模型时间线认知）；排队是指挥官的显式选择。队列在主进程（双 provider
+  // 均支持，不受 codex CLI 单轮串行限制），内存态不持久化。
+  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  assert.match(orch, /ORCH_DISPATCH_QUEUE_LIMIT = 5/, '队列上限常量')
+  assert.match(orch, /const dispatchQueues = new Map\(\)/, '队列存储')
+  assert.match(orch, /function drainDispatchQueue/, 'turn done 消费函数')
+  assert.match(orch, /void drainDispatchQueue\(chatKey\)/, 'drain 必须挂在 notifyOrchestratorTurnDone')
+  assert.match(orch, /when_busy: zz\.enum\(\['reject', 'queue'\]\)/, 'send schema 必须有 when_busy')
+  assert.match(orch, /orchestrate-send-queued/, '入队落取证日志')
+  assert.match(orch, /orchestrate-queue-dispatch`,/, '出队发送落日志')
+  assert.match(orch, /orchestrate-queue-dispatch-error/, '出队失败落日志')
+  assert.match(orch, /queuedDispatches/, 'status 行必须带队列长度')
+  assert.match(orch, /clearedQueue/, 'stop 必须连带清空队列并在返回中标注')
 
   // 控制台 tab：空活动隐藏（双视图），独立 5s 探测（面板卸载后轮询停转的补偿）
   for (const view of ['claudeCode', 'codeX']) {

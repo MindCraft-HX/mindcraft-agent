@@ -32,6 +32,10 @@ const WAIT_POLL_INTERVAL_MS = 2000
 const ORCH_REPORT_COALESCE_MS = 5000
 // 推送注入失败重试上限（防风暴；失败明细落 orchestrate-report-push-error 日志）
 const ORCH_REPORT_MAX_ATTEMPTS = 3
+// 会话排队（beta.33）：when_busy:"queue" 的派发指令进入目标会话 FIFO 队列，
+// turn 结束自动按序发送下一条（双 provider 均支持——队列在主进程，不受
+// codex CLI 单轮串行限制）。上限防失控，内存态不持久化（与登记表同红线）
+const ORCH_DISPATCH_QUEUE_LIMIT = 5
 const PROVIDERS = ['claude', 'codex']
 
 // zod 由 claude-agent-sdk 依赖并扁平安装；loader 在运行环境注入（测试可替换）。
@@ -93,6 +97,8 @@ function notifyOrchestratorTurnDone(payload) {
   if (!chatKey) return
   // 完成推送入批（beta.33）：非编排目标/关闭推送的面板派活在内部自行过滤
   try { queueOrchDoneReport(payload) } catch (_) { /* 推送失败不影响 done 分发 */ }
+  // 队列消费（beta.33）：turn 结束自动发送该会话排队的下一条指令
+  try { void drainDispatchQueue(chatKey) } catch (_) { /* 队列失败不影响 done 分发 */ }
   const set = turnDoneListeners.get(chatKey)
   if (!set || set.size === 0) return
   for (const fn of [...set]) {
@@ -451,6 +457,54 @@ function formatOrchReport(items, stillRunning) {
   return `【编排汇报】以下 ${items.length} 个子会话本轮已结束，结果可能相互关联，请通盘考虑后再决定下一步（验收/追问/派发新任务）：\n${lines.join('\n')}${runningLine}`
 }
 
+// —— 会话排队（beta.33）：when_busy:"queue" 的派发指令 FIFO，turn done 自动发下一条 ——
+
+const dispatchQueues = new Map() // chatKey -> Array<{prompt, runMode, by, notifyDone, queuedAt}>
+
+/** turn 结束时消费队首：目标空闲则立即发送下一条（链式——该 turn 的 done 再消费下一条）。 */
+async function drainDispatchQueue(chatKey) {
+  const queue = dispatchQueues.get(chatKey)
+  if (!queue || queue.length === 0) return
+  const entry = orchestratedTargets.get(chatKey)
+  // 登记行被 LRU 挤掉/不存在：队列失去路由依据，整队失效（日志留痕）
+  if (!entry) {
+    dispatchQueues.delete(chatKey)
+    return
+  }
+  let rt
+  try { rt = resolveDeps(entry.provider) } catch (_) { dispatchQueues.delete(chatKey); return }
+  let state = null
+  try { state = rt.getRuntimeState(chatKey) } catch (_) {}
+  // 竞态保护：done 瞬间仍在跑（罕见），留给下一次 done 消费，不抢跑
+  if (state?.running && !state.resultReceived) return
+  const item = queue.shift()
+  if (queue.length === 0) dispatchQueues.delete(chatKey)
+  rt.log(`${entry.provider}:orchestrate-queue-dispatch`, {
+    commander: item.by,
+    targetChatKey: chatKey,
+    promptChars: String(item.prompt).length,
+    remaining: queue.length,
+  })
+  const launchErr = await launchQueryWithStartupWindow(rt, entry.provider, {
+    prompt: item.prompt,
+    cwd: entry.cwd || '',
+    sessionId: chatKey,
+    ...(entry.provider === 'claude' ? { runMode: item.runMode || 'edit_automatically' } : {}),
+    _orchestration: {
+      by: item.by,
+      target: { title: entry.title, cliSessionId: entry.cliSessionId || '', filePath: entry.filePath || '' },
+      queuedDispatch: true,
+    },
+  })
+  if (launchErr) {
+    // 启动失败该条丢弃（重试对已删会话无意义），明细落日志取证
+    rt.log(`${entry.provider}:orchestrate-queue-dispatch-error`, {
+      targetChatKey: chatKey,
+      error: String(launchErr).slice(0, 300),
+    })
+  }
+}
+
 /** 登记表条目转 matchSession 可用的 summary 形状（带 cwd，跨项目执行依据）。 */
 function orchestratedTargetToSummary(entry) {
   return {
@@ -608,10 +662,51 @@ async function toolSend(args) {
 
   const state = rt.getRuntimeState(target.chatKey)
   if (state?.running && !state.resultReceived) {
+    // beta.33 排队：when_busy:"queue" 时指令进目标会话 FIFO（turn done 自动
+    // 按序发送）；默认 reject 保持"busy 即报错"——排队是指挥官的显式选择，
+    // 不静默排队（拿到 sent:true 实际排在半小时后会扰乱模型时间线认知）
+    if (String(args?.when_busy || 'reject') !== 'queue') {
+      return textResult(JSON.stringify({
+        error: `会话 "${target.title}" 正在运行中（runId=${state.runId}）`,
+        hint: '可 orchestrate_wait 等它完成、换一个空闲会话，或传 when_busy:"queue" 把指令排入该会话队列（本轮结束后自动发送）',
+      }), true)
+    }
+    const queue = dispatchQueues.get(target.chatKey) || []
+    if (queue.length >= ORCH_DISPATCH_QUEUE_LIMIT) {
+      return textResult(JSON.stringify({
+        error: `会话 "${target.title}" 队列已满（${queue.length}/${ORCH_DISPATCH_QUEUE_LIMIT}）`,
+        hint: '该会话积压任务过多，建议换一个空闲会话或用 create 新建 worker',
+      }), true)
+    }
+    queue.push({ prompt, runMode, by: this.commander?.chatKey || '', notifyDone: args?.notify !== false, queuedAt: Date.now() })
+    dispatchQueues.set(target.chatKey, queue)
+    // 刷新登记行：面板摘要显示最新（排队中的）任务；推送跟随最新指挥官
+    recordOrchestratedTarget({
+      provider,
+      chatKey: target.chatKey,
+      title: target.title,
+      cwd: target.cwd || this.cwd,
+      cliSessionId: target.cliSessionId,
+      filePath: target.filePath,
+      resumeAllowed: true,
+      by: this.commander?.chatKey || '',
+      byCwd: this.cwd,
+      notifyDone: args?.notify !== false,
+      lastPrompt: prompt,
+    })
+    rt.log(`${provider}:orchestrate-send-queued`, {
+      commander: this.commander,
+      targetChatKey: target.chatKey,
+      position: queue.length,
+      promptChars: String(prompt).length,
+    })
     return textResult(JSON.stringify({
-      error: `会话 "${target.title}" 正在运行中（runId=${state.runId}）`,
-      hint: '请先 orchestrate_wait 等它完成，或换一个空闲会话',
-    }), true)
+      queued: true,
+      position: queue.length,
+      provider,
+      target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
+      hint: `指令已排入队列第 ${queue.length} 位，目标会话当前轮结束后自动按序发送；orchestrate_status 可查队列长度，orchestrate_stop 会连带清空该会话队列`,
+    }))
   }
 
   // scan 发现、尚未被任何真实 chatKey 认领的会话：先认领为可 resume。
@@ -706,8 +801,10 @@ async function toolStatus(args) {
   }
   const lines = list.map(s => {
     const state = rt.getRuntimeState(s.chatKey)
+    const queue = dispatchQueues.get(s.chatKey)
     return {
       ...sessionBrief(s, state),
+      ...(queue && queue.length ? { queuedDispatches: queue.length } : {}),
       state: state ? { runId: state.runId, resultReceived: Boolean(state.resultReceived), model: state.model || '' } : null,
     }
   })
@@ -760,9 +857,19 @@ async function toolStop(args) {
     return textResult(`当前 provider（${rp.provider}）不支持编排中止`, true)
   }
   const state = rt.getRuntimeState(matched.session.chatKey)
-  if (!state?.running) return textResult(JSON.stringify({ stopped: false, reason: 'not-running' }))
+  // beta.33：叫停语义含"别再干新活"——连带清空该会话未发送的排队指令
+  const queue = dispatchQueues.get(matched.session.chatKey)
+  const clearedQueue = queue ? queue.length : 0
+  if (queue) dispatchQueues.delete(matched.session.chatKey)
+  if (!state?.running) {
+    return textResult(JSON.stringify({ stopped: false, reason: 'not-running', ...(clearedQueue ? { clearedQueue } : {}) }))
+  }
   rt.abortSession(matched.session.chatKey)
-  return textResult(JSON.stringify({ stopped: true, target: { title: matched.session.title, chatKeyTail: String(matched.session.chatKey).slice(-8) } }))
+  return textResult(JSON.stringify({
+    stopped: true,
+    target: { title: matched.session.title, chatKeyTail: String(matched.session.chatKey).slice(-8) },
+    ...(clearedQueue ? { clearedQueue } : {}),
+  }))
 }
 
 // —— 工具目录（单一事实源）——
@@ -802,8 +909,9 @@ function buildToolSpecs() {
         '参数：session（标题或 chatKey 尾号）、prompt（完整指令文本）、run_mode（仅 claude：edit_automatically 默认自动执行；ask_before_edits 则目标会话内逐步确认）、' +
         'create（目标不存在且无近似会话时自动以 session 为名新建会话并直接派发，claude/codex 均支持，适合为新任务开新 worker；多命中歧义时报错并列出候选，需精确引用）' +
         'wait（默认 false 立即返回；true 则阻塞到目标会话本轮完成）、timeout_seconds（wait 模式超时，默认 1800）、' +
-        'notify（默认 true：目标完成后自动推送汇报到本会话，多个子会话完成会合并成一条，无需轮询）。' +
-        '同会话运行中不可重复发送（返回 busy），先 orchestrate_wait。',
+        'notify（默认 true：目标完成后自动推送汇报到本会话，多个子会话完成会合并成一条，无需轮询）、' +
+        'when_busy（默认 reject：目标运行中报错；queue：把指令排入目标会话队列，本轮结束后自动按序发送，双 provider 均支持）。' +
+        '同会话运行中默认不可重复发送（返回 busy）。',
       inputSchema: {
         session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）；create:true 时为新会话名称'),
         prompt: zz.string().min(1).describe('要注入的完整指令文本'),
@@ -812,6 +920,7 @@ function buildToolSpecs() {
         wait: zz.boolean().optional().describe('默认 false；true 时阻塞等待目标会话本轮完成'),
         timeout_seconds: timeoutParam,
         notify: zz.boolean().optional().describe('默认 true：目标完成后推送汇报到本会话（多目标完成自动合并成一条推送），false 关闭'),
+        when_busy: zz.enum(['reject', 'queue']).optional().describe('默认 reject：目标运行中报错（提示 wait/换会话）；queue：排入目标会话 FIFO 队列（上限 5 条），当前轮结束后自动按序发送，返回 queued/position'),
         provider: providerParam,
       },
       handler: toolSend,
@@ -1050,5 +1159,10 @@ module.exports = {
       }
       pendingReports.clear()
     },
+    // 会话排队（beta.33）
+    drainDispatchQueue,
+    ORCH_DISPATCH_QUEUE_LIMIT,
+    getDispatchQueuesForTest: () => dispatchQueues,
+    clearDispatchQueuesForTest: () => dispatchQueues.clear(),
   },
 }

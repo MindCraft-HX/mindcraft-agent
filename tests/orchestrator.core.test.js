@@ -24,6 +24,7 @@ const SESSIONS = [
 beforeEach(() => {
   orchestrator._internal.clearOrchestratedTargetsForTest()
   orchestrator._internal.clearPendingReportsForTest()
+  orchestrator._internal.clearDispatchQueuesForTest()
 })
 
 test('matchSession: title 精确匹配（忽略大小写）', () => {
@@ -717,4 +718,132 @@ test('完成推送：注入失败重入批重试，超限放弃并落日志', as
   assert.equal(calls, 3, '初始 + 重试共 3 次')
   assert.ok(logs.some(([e, d]) => e === 'claude:orchestrate-report-push-error' && d.dropped === true), '超限放弃落日志')
   assert.equal(orchestrator._internal.getPendingReportsForTest().size, 0, '超限后批清空')
+})
+
+// —— beta.33：会话排队（when_busy:"queue"，turn done 自动按序发送）——
+
+function setupQueueRuntime({ injected = [], logs = [], runImpl, stateOf } = {}) {
+  orchestrator.initOrchestrator({
+    listProjectSessions: async () => SESSIONS,
+    runProgrammaticQuery: runImpl || (async (p) => { injected.push(p) }),
+    getRuntimeState: stateOf || (() => null),
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: (e, d) => logs.push([e, d]),
+  })
+  orchestrator.setSdkLoader(async () => ({ createSdkMcpServer: (opts) => ({ tools: opts.tools }) }))
+}
+
+async function buildSendTool() {
+  const server = await orchestrator.buildOrchestratorMcpServer({
+    cwd: 'D:/proj', commander: { provider: 'claude', chatKey: CMD }, orchestrationDriven: false,
+  })
+  return server.tools.find(t => t.name === 'orchestrate_send')
+}
+
+test('排队：busy 时 when_busy:"queue" 入队并返回 position，不立即发送', async () => {
+  const injected = []
+  const logs = []
+  setupQueueRuntime({
+    injected, logs,
+    stateOf: (chatKey) => (chatKey === 'claude::cmd-aabbccdd-2222' ? { running: true, resultReceived: false, runId: 'r1' } : null),
+  })
+  const sendTool = await buildSendTool()
+  const r = await sendTool.handler({ session: '矢量算法V3优化2', prompt: '第二批任务', when_busy: 'queue' })
+  assert.equal(r.isError, false)
+  const payload = JSON.parse(r.content[0].text)
+  assert.equal(payload.queued, true)
+  assert.equal(payload.position, 1)
+  assert.equal(injected.length, 0, '排队不立即发送')
+  const queues = orchestrator._internal.getDispatchQueuesForTest()
+  assert.equal(queues.get('claude::cmd-aabbccdd-2222').length, 1)
+  // 登记行 lastPrompt 刷新为排队任务（面板摘要可见最新安排）
+  assert.equal(orchestrator._internal.getOrchestratedTargetsForTest().get('claude::cmd-aabbccdd-2222').lastPrompt, '第二批任务')
+  assert.ok(logs.some(([e]) => e === 'claude:orchestrate-send-queued'), '入队落日志')
+})
+
+test('排队：默认 reject 不回归（busy 仍报错），队列上限满时报错', async () => {
+  const logs = []
+  setupQueueRuntime({
+    logs,
+    stateOf: (chatKey) => (chatKey === 'claude::cmd-aabbccdd-2222' ? { running: true, resultReceived: false, runId: 'r1' } : null),
+  })
+  const sendTool = await buildSendTool()
+  const rejected = await sendTool.handler({ session: '矢量算法V3优化2', prompt: 'x' })
+  assert.equal(rejected.isError, true, '默认 busy 即报错（不静默排队）')
+  assert.ok(JSON.parse(rejected.content[0].text).hint.includes('when_busy'), '报错 hint 引导排队选项')
+
+  for (let i = 0; i < orchestrator._internal.ORCH_DISPATCH_QUEUE_LIMIT; i++) {
+    const ok = await sendTool.handler({ session: '矢量算法V3优化2', prompt: `任务${i}`, when_busy: 'queue' })
+    assert.equal(ok.isError, false)
+  }
+  const overflow = await sendTool.handler({ session: '矢量算法V3优化2', prompt: '溢出', when_busy: 'queue' })
+  assert.equal(overflow.isError, true, '超上限报错')
+  assert.ok(JSON.parse(overflow.content[0].text).error.includes('队列已满'))
+})
+
+test('排队：turn done 自动按序发送队首（FIFO，链式消费）', async () => {
+  const injected = []
+  const logs = []
+  let running = true
+  setupQueueRuntime({
+    injected, logs,
+    stateOf: (chatKey) => (chatKey === 'claude::cmd-aabbccdd-2222' && running ? { running: true, resultReceived: false, runId: 'r1' } : null),
+  })
+  const sendTool = await buildSendTool()
+  await sendTool.handler({ session: '矢量算法V3优化2', prompt: '任务A', when_busy: 'queue' })
+  await sendTool.handler({ session: '矢量算法V3优化2', prompt: '任务B', when_busy: 'queue' })
+  assert.equal(injected.length, 0)
+  // 目标 turn 结束（空闲）→ done 消费队首
+  running = false
+  await orchestrator._internal.drainDispatchQueue('claude::cmd-aabbccdd-2222')
+  assert.equal(injected.length, 1, '只发队首一条')
+  assert.equal(injected[0].prompt, '任务A', 'FIFO 顺序')
+  assert.equal(injected[0]._orchestration.queuedDispatch, true, '排队派发标记')
+  assert.equal(orchestrator._internal.getDispatchQueuesForTest().get('claude::cmd-aabbccdd-2222').length, 1, '队尾保留')
+  assert.ok(logs.some(([e]) => e === 'claude:orchestrate-queue-dispatch'))
+  // 该 turn 的 done 再消费下一条（链式）
+  await orchestrator._internal.drainDispatchQueue('claude::cmd-aabbccdd-2222')
+  assert.equal(injected.length, 2)
+  assert.equal(injected[1].prompt, '任务B')
+  assert.ok(!orchestrator._internal.getDispatchQueuesForTest().has('claude::cmd-aabbccdd-2222'), '清空后队列删除')
+})
+
+test('排队：done 瞬间仍在跑（竞态）不抢跑，stop 连带清空队列', async () => {
+  const injected = []
+  const logs = []
+  setupQueueRuntime({
+    injected, logs,
+    stateOf: () => ({ running: true, resultReceived: false, runId: 'r1' }),
+  })
+  const sendTool = await buildSendTool()
+  await sendTool.handler({ session: '矢量算法V3优化2', prompt: '任务A', when_busy: 'queue' })
+  await orchestrator._internal.drainDispatchQueue('claude::cmd-aabbccdd-2222')
+  assert.equal(injected.length, 0, '仍 running 不得抢跑')
+  assert.equal(orchestrator._internal.getDispatchQueuesForTest().get('claude::cmd-aabbccdd-2222').length, 1, '队列保留')
+  // stop 清空队列（叫停 = 别再干新活）
+  const server = await orchestrator.buildOrchestratorMcpServer({
+    cwd: 'D:/proj', commander: { provider: 'claude', chatKey: CMD }, orchestrationDriven: false,
+  })
+  const stopTool = server.tools.find(t => t.name === 'orchestrate_stop')
+  const stopped = await stopTool.handler({ session: '矢量算法V3优化2' })
+  const payload = JSON.parse(stopped.content[0].text)
+  assert.equal(payload.stopped, true)
+  assert.equal(payload.clearedQueue, 1, 'stop 返回清除的队列数')
+  assert.ok(!orchestrator._internal.getDispatchQueuesForTest().has('claude::cmd-aabbccdd-2222'))
+})
+
+test('排队：status 可见队列长度', async () => {
+  setupQueueRuntime({
+    stateOf: (chatKey) => (chatKey === 'claude::cmd-aabbccdd-2222' ? { running: true, resultReceived: false, runId: 'r1' } : null),
+  })
+  const sendTool = await buildSendTool()
+  await sendTool.handler({ session: '矢量算法V3优化2', prompt: '任务A', when_busy: 'queue' })
+  const server = await orchestrator.buildOrchestratorMcpServer({
+    cwd: 'D:/proj', commander: { provider: 'claude', chatKey: CMD }, orchestrationDriven: false,
+  })
+  const statusTool = server.tools.find(t => t.name === 'orchestrate_status')
+  const r = await statusTool.handler({ session: '矢量算法V3优化2' })
+  const payload = JSON.parse(r.content[0].text)
+  assert.equal(payload.sessions[0].queuedDispatches, 1, 'status 行带排队数')
 })
