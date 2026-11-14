@@ -277,6 +277,92 @@ test('registry title refresh（beta.40）: 侧栏改名同步登记表，recent 
   assert.equal(hit.session?.chatKey, 'codex-session-chat-36-1794305064633')
 })
 
+// —— 跨 provider 兜底（beta.41）——
+// 复刻 gt-font-factory 实测：worker 实为 codex 会话且用户已在侧栏改名（如
+// "Worker2-实现线"），指挥官被旧上下文误导传 provider:'claude'——claude 池
+// 只有另一批从未改名的 session-orch 会话（"Worker2-R3"），双方各说各话；
+// 更糟的是"无命中→自动新建"兜底会按新名在 claude 静默分裂出同名会话。
+
+function registerCrossProviderDeps({ sent, aborted }) {
+  const mk = (provider, sessions) => ({
+    listProjectSessions: async () => sessions,
+    runProgrammaticQuery: async (p) => { sent.push(p) },
+    getRuntimeState: (k) => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: (k) => { aborted.push(k); return true },
+    log: () => {},
+  })
+  orchestrator.registerOrchestratorProvider('claude', mk('claude', [
+    { chatKey: 'session-orch-mwg52gkxgv9e', title: 'Worker2-R3', cliSessionId: 'uuid-w2r3', filePath: 'w2r3.jsonl', resumeAllowed: true, updatedAt: 200 },
+  ]))
+  orchestrator.registerOrchestratorProvider('codex', mk('codex', [
+    { chatKey: 'codex-session-chat-34-1794304236225', title: 'Worker2-实现线', cliSessionId: '01a1c4df', filePath: 'rollout-34.jsonl', resumeAllowed: true, updatedAt: 300 },
+  ]))
+}
+
+test('跨 provider 兜底（beta.41）: 传错 provider 时按改名后的新标题直接命中另一 provider 目标', async () => {
+  const sent = []; const aborted = []
+  registerCrossProviderDeps({ sent, aborted })
+  const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: 'Worker2-实现线', prompt: '继续实现', provider: 'claude',
+  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: { provider: 'codex', chatKey: 'cmd-commander' } })
+  assert.equal(res.isError, false, res.content?.[0]?.text)
+  const parsed = JSON.parse(res.content[0].text)
+  assert.equal(parsed.provider, 'codex', '按目标 provider 路由')
+  assert.ok(parsed.crossProvider, '返回 crossProvider 标注')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].sessionId, 'codex-session-chat-34-1794304236225', '指令送达 codex 改名会话')
+})
+
+test('跨 provider 兜底（beta.41）: 另一 provider 仅有近似候选时报提示，不自动新建同名会话', async () => {
+  const sent = []; const aborted = []
+  registerCrossProviderDeps({ sent, aborted })
+  // 覆盖 codex 池为两个同前缀"日志审计"的近似会话（prefix 多命中 → 歧义候选）
+  orchestrator.registerOrchestratorProvider('codex', {
+    listProjectSessions: async () => [
+      { chatKey: 'codex-a1', title: '日志审计-主会话', resumeAllowed: true, updatedAt: 1 },
+      { chatKey: 'codex-a2', title: '日志审计备份', resumeAllowed: true, updatedAt: 2 },
+    ],
+    runProgrammaticQuery: async (p) => { sent.push(p) },
+    getRuntimeState: () => null, claimSession: async () => ({ ok: true }), abortSession: () => true, log: () => {},
+  })
+  const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: '日志审计', prompt: 'x', provider: 'claude',
+  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null })
+  assert.equal(res.isError, true)
+  const parsed = JSON.parse(res.content[0].text)
+  assert.ok(parsed.crossProviderHint?.includes('codex'), '提示另一 provider 候选')
+  assert.equal(sent.length, 0, '近似候选存在时不得自动新建（防同名分裂）')
+})
+
+test('跨 provider 兜底（beta.41）: status/stop 同样跟随目标 provider 路由', async () => {
+  const sent = []; const aborted = []
+  registerCrossProviderDeps({ sent, aborted })
+  const st = await orchestrator.dispatchOrchestratorTool('orchestrate_status', {
+    session: 'Worker2-实现线', provider: 'claude',
+  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null })
+  assert.equal(st.isError, false, st.content?.[0]?.text)
+  assert.equal(JSON.parse(st.content[0].text).provider, 'codex')
+  const stop = await orchestrator.dispatchOrchestratorTool('orchestrate_stop', {
+    session: 'Worker2-实现线', provider: 'claude',
+  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null })
+  assert.equal(stop.isError, false, stop.content?.[0]?.text)
+  assert.equal(JSON.parse(stop.content[0].text).stopped, false, '目标空闲返回 not-running（跨路由已生效，无报错）')
+})
+
+test('跨 provider 兜底（beta.41）: 显式 create:true 保持新建语义不跨', async () => {
+  const sent = []; const aborted = []
+  registerCrossProviderDeps({ sent, aborted })
+  const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: 'Worker2-实现线', prompt: 'x', provider: 'claude', create: true,
+  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null })
+  assert.equal(res.isError, false, res.content?.[0]?.text)
+  const parsed = JSON.parse(res.content[0].text)
+  assert.equal(parsed.provider, 'claude', '显式 create 在指定 provider 新建')
+  assert.equal(parsed.created, true)
+  assert.ok(!parsed.crossProvider, '显式新建不跨 provider')
+})
+
 // —— HTTP bridge（CodeX stdio MCP server → 主进程编排核心）——
 
 function rpcCall(port, token, body) {

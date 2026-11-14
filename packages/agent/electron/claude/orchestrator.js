@@ -164,6 +164,59 @@ function matchSession(hint, sessions) {
   return { error: `未找到会话 "${hint}"` }
 }
 
+/**
+ * 跨 provider 目标解析（beta.41）：指挥官常被旧上下文误导传错 provider——
+ * 实测场景（gt-font-factory）：worker 实为 codex 会话且用户已在侧栏改名，
+ * 指挥官却按旧认知查 claude 列表/send，看到的是另一批从未改名的 claude
+ * 会话，双方各说各话；更糟的是"无命中→自动新建"兜底会按新名静默分裂出
+ * 一个同名 claude 会话。指定池未命中时自动尝试另一 provider 的解析池：
+ *   - 唯一命中 → 返回 { matched, provider, sessions, crossProvider }，
+ *     调用方按目标 provider 路由（send/stop 直接作用到正确会话）。
+ *   - 另一池歧义 → matched 附 altHint（候选清单），按歧义处理，不自动新建。
+ *   - 另一池也无命中 → 原样返回（保持既有 create 自动兜底语义）。
+ */
+async function matchSessionWithFallback(cwd, provider, hint, { allowCross = true } = {}) {
+  const sessions = await resolveSessionPool(cwd, provider)
+  const matched = matchSession(hint, sessions)
+  if (!matched.error) return { matched, provider, sessions }
+  const other = provider === 'claude' ? 'codex' : 'claude'
+  let altSessions = null
+  try { altSessions = await resolveSessionPool(cwd, other) } catch (_) { altSessions = null }
+  if (!altSessions || !altSessions.length) return { matched, provider, sessions }
+  const alt = matchSession(hint, altSessions)
+  if (alt.session) {
+    if (!allowCross) {
+      // 提示模式（wait 等批量目标可能混 provider 的调用方）：不切换路由，
+      // 但把另一 provider 的精确匹配告知指挥官，由其显式指定
+      return {
+        matched: {
+          ...matched,
+          altHint: `provider "${other}" 下有精确匹配 "${alt.session.title}"（尾号 ${String(alt.session.chatKey).slice(-8)}）——目标在另一 provider，请显式传 provider: "${other}"`,
+        },
+        provider, sessions,
+      }
+    }
+    return {
+      matched: { session: alt.session },
+      provider: other,
+      sessions: altSessions,
+      crossProvider: { from: provider, to: other, reason: matched.error },
+    }
+  }
+  if (Array.isArray(alt.candidates) && alt.candidates.length) {
+    const list = alt.candidates.slice(0, 5)
+      .map(s => `"${s.title}"（尾号 ${String(s.chatKey).slice(-8)}）`).join('、')
+    return {
+      matched: {
+        ...matched,
+        altHint: `provider "${provider}" 未找到，但 provider "${other}" 下有 ${alt.candidates.length} 个近似会话：${list}——目标可能在另一 provider，请显式传 provider: "${other}" 或改用尾号精确引用`,
+      },
+      provider, sessions,
+    }
+  }
+  return { matched, provider, sessions }
+}
+
 /** 指挥会话自身不可作为目标（同 provider 且同 chatKey 才算自指）。 */
 function isSelfReference(commander, ctx, target) {
   return Boolean(commander?.chatKey &&
@@ -604,8 +657,8 @@ async function toolListSessions(args) {
 async function toolSend(args) {
   const rp = resolveProviderArg(this, args)
   if (rp.error) return textResult(rp.error, true)
-  const rt = resolveDeps(rp.provider)
-  const provider = rp.provider
+  let rt = resolveDeps(rp.provider)
+  let provider = rp.provider
   const { session, prompt, run_mode: runMode = 'edit_automatically', wait = false, timeout_seconds: timeoutSeconds } = args || {}
   if (!session || !prompt) return textResult('参数缺失：需要 session 和 prompt', true)
 
@@ -631,9 +684,20 @@ async function toolSend(args) {
     }
   }
 
-  // 解析池：本项目扫描 ∪ 登记表跨项目会话（beta.30 跨项目指挥）
-  const sessions = await resolveSessionPool(this.cwd, provider)
-  const matched = matchSession(session, sessions)
+  // 解析池：本项目扫描 ∪ 登记表跨项目会话（beta.30 跨项目指挥）。
+  // beta.41 跨 provider 兜底：指定池未命中时查另一 provider（指挥官被旧
+  // 上下文误导传错 provider 时，按新名直接命中目标会话，而不是撞上另一
+  // provider 的同名旧会话、或在自动新建兜底里分裂出同名新会话）。显式
+  // create:true 是明确的新建意图，保持不跨。
+  const resolved = await matchSessionWithFallback(this.cwd, provider, session, { allowCross: args?.create !== true })
+  let crossProvider = null
+  if (resolved.crossProvider) {
+    crossProvider = resolved.crossProvider
+    provider = resolved.provider
+    rt = resolveDeps(provider)
+    try { rt.log('orchestrate-send-cross-provider', { ...crossProvider, hint: String(session) }) } catch (_) {}
+  }
+  const matched = resolved.matched
   if (matched.error) {
     // create:true —— 目标不存在时按给定名称新建会话（worker 按需扩张，beta.29）。
     // 双 provider 同构：新会话 = 全新 chatKey 走程序化 query（与 UI 新建首条消息
@@ -645,7 +709,9 @@ async function toolSend(args) {
     // 执行可靠度的显式开关在真实场景不成立。完全无匹配（无 candidates = 显然
     // 要新建）时服务端自动按 create 处理（返回 autoCreated 标注）；多命中
     // （candidates 非空 = 歧义）仍报错要求精确引用，不按打错的标题静默建会话。
-    const ambiguous = Array.isArray(matched.candidates) && matched.candidates.length > 0
+    // beta.41：另一 provider 有近似会话（altHint）也视为歧义——目标很可能
+    // 传错了 provider，自动新建会分裂出同名会话。
+    const ambiguous = (Array.isArray(matched.candidates) && matched.candidates.length > 0) || Boolean(matched.altHint)
     if (args?.create === true || !ambiguous) {
       const explicitCreate = args?.create === true
       const name = String(session).trim().slice(0, 60)
@@ -689,10 +755,14 @@ async function toolSend(args) {
     return textResult(JSON.stringify({
       error: matched.error,
       hint: 'orchestrate_send 只能发给已存在会话；若要按此名称新建会话并直接派发，请加参数 "create": true',
+      ...(matched.altHint ? { crossProviderHint: matched.altHint } : {}),
       candidates,
     }), true)
   }
   const target = matched.session
+  const crossNote = crossProvider
+    ? `按 "${crossProvider.from}" 未命中，已跨 provider 匹配 ${provider} 目标会话（${crossProvider.reason}）`
+    : ''
   if (isSelfReference(this.commander, this, target)) {
     return textResult('不能把指令发给自己所在的会话（禁止自指编排）', true)
   }
@@ -775,6 +845,7 @@ async function toolSend(args) {
         queued: true,
         position: queue.length,
         provider,
+        ...(crossNote ? { crossProvider: crossNote } : {}),
         target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
         hint: `指令已排入队列第 ${queue.length} 位，目标会话当前轮结束后自动按序发送；orchestrate_status 可查队列长度，orchestrate_stop 会连带清空该会话队列`,
       }))
@@ -857,6 +928,7 @@ async function toolSend(args) {
       sent: true,
       ...(interruptMode === 'stream-input' ? { interrupted: true, mode: 'stream-input' } : {}),
       provider,
+      ...(crossNote ? { crossProvider: crossNote } : {}),
       target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
       hint: interruptNote || '指令已注入，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询或 orchestrate_wait 等待完成',
     }))
@@ -868,6 +940,7 @@ async function toolSend(args) {
     sent: true,
     ...(interruptMode === 'stream-input' ? { interrupted: true, mode: 'stream-input' } : {}),
     provider,
+    ...(crossNote ? { crossProvider: crossNote } : {}),
     target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
     ...(interruptNote ? { note: interruptNote } : {}),
     wait: result,
@@ -877,14 +950,23 @@ async function toolSend(args) {
 async function toolStatus(args) {
   const rp = resolveProviderArg(this, args)
   if (rp.error) return textResult(rp.error, true)
-  const rt = resolveDeps(rp.provider)
+  let rt = resolveDeps(rp.provider)
+  let provider = rp.provider
   // 解析池 = 本项目扫描 ∪ 登记表（跨项目编排目标，beta.30）
   const sessions = await resolveSessionPool(this.cwd, rp.provider)
   const hint = args?.session
   let list = sessions
   if (hint) {
-    const matched = matchSession(hint, sessions)
-    if (matched.error) return textResult(matched.error, true)
+    // beta.41：指定池未命中时跨 provider 兜底（查询类工具跟随目标 provider）
+    const resolved = await matchSessionWithFallback(this.cwd, rp.provider, hint)
+    const matched = resolved.matched
+    if (matched.error) {
+      return textResult(matched.altHint ? `${matched.error}；${matched.altHint}` : matched.error, true)
+    }
+    if (resolved.crossProvider) {
+      provider = resolved.provider
+      rt = resolveDeps(provider)
+    }
     list = [matched.session]
   }
   const lines = list.map(s => {
@@ -896,7 +978,7 @@ async function toolStatus(args) {
       state: state ? { runId: state.runId, resultReceived: Boolean(state.resultReceived), model: state.model || '' } : null,
     }
   })
-  return textResult(JSON.stringify({ provider: rp.provider, sessions: lines }))
+  return textResult(JSON.stringify({ provider, sessions: lines }))
 }
 
 async function toolWait(args) {
@@ -908,8 +990,18 @@ async function toolWait(args) {
   const sessions = await resolveSessionPool(this.cwd, rp.provider)
   const targets = []
   for (const name of names) {
-    const matched = matchSession(name, sessions)
-    if (matched.error) return textResult(`解析 "${name}" 失败：${matched.error}`, true)
+    let matched = matchSession(name, sessions)
+    // beta.41：未命中时附另一 provider 候选提示（wait 批量目标可能混
+    // provider，不自动跨路由，由指挥官显式指定）
+    if (matched.error && !Array.isArray(matched.candidates)) {
+      try {
+        const alt = await matchSessionWithFallback(this.cwd, rp.provider, name, { allowCross: false })
+        if (alt.matched.altHint) matched = alt.matched
+      } catch (_) {}
+    }
+    if (matched.error) {
+      return textResult(`解析 "${name}" 失败：${matched.error}${matched.altHint ? `；${matched.altHint}` : ''}`, true)
+    }
     targets.push(matched.session)
   }
   // 已空闲的会话立即返回 done。
@@ -932,17 +1024,27 @@ async function toolWait(args) {
 async function toolStop(args) {
   const rp = resolveProviderArg(this, args)
   if (rp.error) return textResult(rp.error, true)
-  const rt = resolveDeps(rp.provider)
+  let rt = resolveDeps(rp.provider)
+  let provider = rp.provider
   const { session } = args || {}
   if (!session) return textResult('参数缺失：需要 session', true)
-  const sessions = await resolveSessionPool(this.cwd, rp.provider)
-  const matched = matchSession(session, sessions)
-  if (matched.error) return textResult(matched.error, true)
+  // beta.41：跨 provider 兜底（指挥官传错 provider 时停到正确会话——按旧
+  // 名/新名都能唯一命中才跨，歧义仍报候选）
+  const resolved = await matchSessionWithFallback(this.cwd, rp.provider, session)
+  const matched = resolved.matched
+  if (matched.error) {
+    return textResult(matched.altHint ? `${matched.error}；${matched.altHint}` : matched.error, true)
+  }
+  if (resolved.crossProvider) {
+    provider = resolved.provider
+    rt = resolveDeps(provider)
+    try { rt.log('orchestrate-stop-cross-provider', { ...resolved.crossProvider, hint: String(session) }) } catch (_) {}
+  }
   if (isSelfReference(this.commander, this, matched.session)) {
     return textResult('不能停止自己所在的会话', true)
   }
   if (typeof rt.abortSession !== 'function') {
-    return textResult(`当前 provider（${rp.provider}）不支持编排中止`, true)
+    return textResult(`当前 provider（${provider}）不支持编排中止`, true)
   }
   const state = rt.getRuntimeState(matched.session.chatKey)
   // beta.33：叫停语义含"别再干新活"——连带清空该会话未发送的排队指令
@@ -969,7 +1071,7 @@ function buildToolSpecs() {
   const sessionParam = zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）')
   const timeoutParam = zz.number().int().positive().optional().describe('超时秒数，默认 1800，上限 3600')
   const providerParam = zz.enum(['claude', 'codex']).optional()
-    .describe('目标会话的 provider，默认与指挥会话相同（claude=编程会话，codex=CodeX 会话）')
+    .describe('目标会话的 provider，默认与指挥会话相同（claude=编程会话，codex=CodeX 会话）。拿不准时可不传：send/status/stop 在指定 provider 下找不到会话时会自动到另一 provider 唯一匹配（返回 crossProvider 标注）')
 
   return [
     {
@@ -1001,6 +1103,7 @@ function buildToolSpecs() {
         'image_paths（随指令附带的本地图片绝对路径数组，≤4 张，双 provider 均支持——设计稿/截图直接给目标会话看）、' +
         'when_busy（默认 reject：目标运行中报错；queue：把指令排入目标会话队列，本轮结束后自动按序发送，双 provider 均支持；' +
         'interrupt：仅 claude——立即并入目标当前运行轮，不打断原工作，agent 在同一轮内通盘考虑原任务与新指令）。' +
+        '用户在侧栏改过的会话名即此处可用的标题（双 provider 均实时生效）；指定 provider 未命中时自动到另一 provider 唯一匹配（返回 crossProvider 标注），不会误建同名新会话。' +
         '同会话运行中默认不可重复发送（返回 busy）。',
       inputSchema: {
         session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）；create:true 时为新会话名称'),
