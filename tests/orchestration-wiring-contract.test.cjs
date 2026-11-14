@@ -170,6 +170,25 @@ test('切回项目恢复"上次查看的会话"+ 收起信息坞（编排期指�
     'codex switchProject 快速路径选中优先级必须含 lastViewed（扫描路径之外不得回退到纯最近活跃）')
 })
 
+test('上次查看会话跨重启持久化（beta.38）：保存白名单 + 主进程写盘不得剥字段', () => {
+  // 背景（beta.38 用户反馈）：切换项目不回上次查看会话、自动选第一个。运行时
+  // 修复只对"不重启"有效——_lastViewedChatId 是运行时字段，保存链路上有两处
+  // 剥离导致装包/重启必丢：① claude adapter buildPanelState 显式白名单不含
+  // 该字段；② 主进程 writeClaudeCodePanelState 只写 lastCwd+projects（连
+  // activeProjectId/activeChatId 也剥，codex 侧 writePanelState 原样写全）。
+  // 契约：双 provider adapter 的 buildPanelState/applyProjects 均保留
+  // _lastViewedChatId；claude 写盘保留活跃选中字段。
+  const adapter = read('packages/agent/src/components/agentCommon/composables/historyProviderAdapter.mjs')
+  const persistSpreads = adapter.match(/\.\.\.\(p\._lastViewedChatId \? \{ _lastViewedChatId: p\._lastViewedChatId \} : \{\}\)/g) || []
+  assert.ok(persistSpreads.length >= 4,
+    `adapter 双 provider 的 buildPanelState+applyProjects 共 4 处必须保留 _lastViewedChatId（实际 ${persistSpreads.length} 处）`)
+  const claudeMain = read('packages/agent/electron/claudeAgent.js')
+  assert.match(claudeMain, /activeProjectId: typeof payload\?\.activeProjectId === 'string' \? payload\.activeProjectId : null/,
+    'writeClaudeCodePanelState 必须持久化 activeProjectId（不得剥掉活跃选中）')
+  assert.match(claudeMain, /activeChatId: typeof payload\?\.activeChatId === 'string' \? payload\.activeChatId : null/,
+    'writeClaudeCodePanelState 必须持久化 activeChatId')
+})
+
 test('编排按需建会话（beta.29/30）：send 支持 create 模式且双 provider 同构、sessionName 透传', () => {
   // 背景（beta.28 用户反馈）：gaotongfont-web 项目 AI 派活时目标会话不存在，
   // orchestrate_send 报"未找到会话"后 AI 只能落盘任务书等用户手动建会话。

@@ -81,6 +81,9 @@ export function createClaudeHistoryAdapter({
           id: p.id, name: p.name, cwd: p.cwd,
           cwdLocked: Boolean(p.cwdLocked),
           hasDoneNotification: Boolean(p.hasDoneNotification),
+          // beta.38：上次查看会话跨重启持久化（保存侧此前被白名单剥掉，
+          // 恢复侧 applyProjects 一直读不到，装包/重启必回到第一个）
+          ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}),
           chats: p.chats || [],
         })),
         mapChat: c => {
@@ -161,6 +164,9 @@ export function createClaudeHistoryAdapter({
         return {
           id: p.id, name: p.name, cwd: p.cwd || '',
           cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: Boolean(p.hasDoneNotification),
+          // beta.38：上次查看会话跨重启持久化（装新包/重启后切换项目不再回到
+          // 第一个；此前运行时字段恢复时被剥，用户每次装包测试必失败）
+          ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}),
           chats: restoredChats,
         }
       })
@@ -259,6 +265,7 @@ export function createCodexHistoryAdapter({
         projects: projects.map(p => ({
           id: p.id, name: p.name, cwd: p.cwd,
           cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: Boolean(p.hasDoneNotification),
+          ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}), // beta.38 跨重启持久化
           additionalDirectories: p.additionalDirectories || [],
           chats: (p.chats || []).map(c => {
             const persistable = buildPersistableCodexChat(c)
@@ -323,6 +330,7 @@ export function createCodexHistoryAdapter({
         return {
           id: p.id, name: p.name, cwd: p.cwd || '',
           cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: Boolean(p.hasDoneNotification),
+          ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}), // beta.38 跨重启持久化
           additionalDirectories: p.additionalDirectories || [],
           chats,
         }

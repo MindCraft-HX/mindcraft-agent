@@ -852,6 +852,10 @@ function writeClaudeCodePanelState(payload) {
   const tabs = Array.isArray(payload?.tabs) ? payload.tabs : null
   const body = JSON.stringify({
     lastCwd: payload?.lastCwd != null ? String(payload.lastCwd) : '',
+    // beta.38：持久化活跃项目/会话选中（此前写盘剥掉，重启后活跃选中丢失，
+    // 回落到“最新会话”；codex 侧 writePanelState 本就原样写全 payload）
+    activeProjectId: typeof payload?.activeProjectId === 'string' ? payload.activeProjectId : null,
+    activeChatId: typeof payload?.activeChatId === 'string' ? payload.activeChatId : null,
     projects: projects || tabs || [],
   }, null, 2)
   fs.writeFileSync(tmp, body, 'utf8')
