@@ -77,10 +77,10 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
   {
     const orchestrator = require('./claude/orchestrator')
     const { getOrchestrationEnabled } = require('./settingsFacade')
-    // beta.30 起快照数据源=编排活动登记表（跨项目），不再依赖调用方 cwd
+    // beta.30 起快照数据源=编排活动登记表（跨项目）；beta.37 起按 cwd 过滤
+    // 发起项目（只显示当前项目指挥的会话），cwd 缺省退化为全局视图
     targetIpcMain.handle(CORE_CHANNELS.ORCHESTRATOR_PANEL_SNAPSHOT, (_e, { cwd } = {}) => {
-      void cwd
-      return orchestrator.getOrchestratorPanelSnapshot()
+      return orchestrator.getOrchestratorPanelSnapshot(cwd)
     })
     targetIpcMain.handle(CORE_CHANNELS.ORCHESTRATOR_PANEL_SEND, (_e, payload = {}) => {
       if (!payload?.cwd || !payload?.session || !payload?.prompt) {

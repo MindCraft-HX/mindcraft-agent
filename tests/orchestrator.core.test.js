@@ -520,6 +520,50 @@ test('toolListSessions recent:true: 跨项目跨 provider 列登记表会话，�
   assert.equal(far.cwd, 'D:/far-project')
 })
 
+test('toolListSessions 默认列表（beta.37 视野隔离）：本项目 ∪ 本指挥官编排过的目标，其他指挥官/面板/异 provider 的目标不混入', async () => {
+  orchestrator.initOrchestrator({
+    listProjectSessions: async () => SESSIONS,
+    runProgrammaticQuery: async () => {},
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+  const me = 'claude::cmd-aabbccdd-1111'
+  // 本指挥官编排过的跨项目 claude 目标 → 默认列表可见（跨项目指挥能力保留）
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::xproj-mine-0001', title: '我指挥的跨项目worker', cwd: 'D:/other-project', by: me,
+  })
+  // 其他指挥官编排过的跨项目目标 → 不得混入（用户痛点：无关会话串台）
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::xproj-other-0002', title: '别人指挥的官网切图', cwd: 'D:/mindcraft-web', by: 'claude::cmd-someone-else',
+  })
+  // 面板分派（by='console'，本项目 cwd 但扫描池缺位）→ 不得混入
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::xproj-console-0003', title: '面板派发会话', cwd: 'D:/proj', by: 'console',
+  })
+  // 本指挥官的异 provider 目标 → 不得混入 provider=claude 列表
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex::xproj-mine-0004', title: '我指挥的codex目标', cwd: 'D:/far', by: me,
+  })
+  const r = await orchestrator.dispatchOrchestratorTool('orchestrate_list_sessions', {},
+    { provider: 'claude', cwd: 'D:/proj', commander: { provider: 'claude', chatKey: me } })
+  const titles = JSON.parse(r.content[0].text).sessions.map(s => s.title)
+  assert.ok(titles.includes('矢量算法V3优化2'), '本项目扫描会话在列')
+  assert.ok(titles.includes('我指挥的跨项目worker'), '本指挥官编排过的跨项目目标可见')
+  assert.ok(!titles.includes('别人指挥的官网切图'), '其他指挥官编排过的目标不得混入')
+  assert.ok(!titles.includes('面板派发会话'), '面板分派的目标不得混入')
+  assert.ok(!titles.includes('我指挥的codex目标'), '异 provider 登记条目不得混入 claude 列表')
+  // recent:true 保持全局视图（跨指挥官目标的发现入口不收窄）
+  const rr = await orchestrator.dispatchOrchestratorTool('orchestrate_list_sessions', { recent: true },
+    { provider: 'claude', cwd: 'D:/proj', commander: { provider: 'claude', chatKey: me } })
+  const recentTitles = JSON.parse(rr.content[0].text).sessions.map(s => s.title)
+  assert.ok(recentTitles.includes('别人指挥的官网切图') && recentTitles.includes('面板派发会话'), 'recent:true 仍全局可见')
+  // send 解析池（不传隔离键）保持全局：经 recent 发现的目标仍可直接指挥
+  const poolTitles = (await orchestrator._internal.resolveSessionPool('D:/proj', 'claude')).map(s => s.title)
+  assert.ok(poolTitles.includes('别人指挥的官网切图'), '解析池保持全局（跨指挥官指挥能力不受影响）')
+})
+
 test('面板快照（beta.30）：数据源=登记表（跨项目），running 置顶，行带 cwd/projectName/lastPrompt', async () => {
   orchestrator.initOrchestrator({
     listProjectSessions: async () => SESSIONS,
@@ -537,17 +581,22 @@ test('面板快照（beta.30）：数据源=登记表（跨项目），running �
   })
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'claude', chatKey: 'claude::xproj-idle-0001', title: '空闲跨项目worker', cwd: 'D:/other-project', by: 'x',
-    updatedAt: 2000,
+    byCwd: 'D:/proj', updatedAt: 2000,
   })
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'claude', chatKey: 'claude::xproj-run-0002', title: '运行中跨项目worker', cwd: 'D:/other-project', by: 'x',
-    updatedAt: 1000,
+    byCwd: 'D:/proj', updatedAt: 1000,
     // 多行 prompt 摘要单行化 + 截断 90（面板跨项目行"实质内容"）
     lastPrompt: `第一行\n第二行   ${'x'.repeat(100)}`,
   })
-  // 快照不再读 cwd（旧签名兼容保留）；断言数据源是登记表
+  // 别的项目发起的编排 → 不得混入本项目控制台（beta.37 视野隔离）
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::xproj-foreign-0003', title: '别项目指挥的会话', cwd: 'D:/proj', by: 'y',
+    byCwd: 'D:/elsewhere', updatedAt: 3000,
+  })
+  // beta.37：快照按 byCwd=发起项目过滤（数据源仍是登记表，不按项目扫描）
   const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
-  assert.equal(rows.length, 2, '只列登记表会话，不再列本项目扫描会话')
+  assert.equal(rows.length, 2, '只列本项目发起的编排（含跨项目目标），别项目发起的被过滤')
   assert.ok(!rows.some(r => r.chatKey === 'claude::cmd-aabbccdd-3333'), '未登记的本项目会话不入快照')
   // running 置顶（run-0002 updatedAt 更旧但 running，须排第一）
   assert.equal(rows[0].chatKey, 'claude::xproj-run-0002')

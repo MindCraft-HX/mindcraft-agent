@@ -247,6 +247,15 @@ UI 在运行中的会话发消息，本就走 `handleClaudeAgentQuery` 的 exist
 - **解析池**（`resolveSessionPool`）：`send/status/wait/stop` 的目标解析 =
   本项目扫描 ∪ 登记表（按 chatKey 去重）。顺带修复 registry 缺失 chatKey 的
   本项目会话被静默跳过的老问题；
+- **视野隔离**（beta.37）：`list_sessions` 默认列表 = 本项目扫描 ∪ **本指挥官**
+  编排过的登记条目（`by` 匹配 commander chatKey 且 provider 一致）——登记表是
+  全局共享的，不过滤会把其他指挥官/面板（`by='console'`）编排的目标串进无关
+  指挥官的列表。send 解析池**不隔离**（全局）：跨指挥官目标经 `recent:true`
+  发现后仍可直接指挥；无 commander 上下文的调用退化为全局视图；
+- **面板视野**（beta.37）：指挥控制台快照按 **byCwd**（发起项目）过滤——
+  只显示当前项目指挥的会话（含指挥到其他项目的目标行，`byCwd` 与目标 `cwd`
+  分离：面板跨项目派发带 `originCwd`，MCP 派发 `byCwd`=指挥会话项目）。
+  cwd 缺省（旧调用方）退化为全局视图；
 - **跨项目执行**：目标 summary 带 `cwd` 时，`payload.cwd` / ensure / transcript
   落**目标项目**（本项目会话无 cwd 字段，回落指挥会话 cwd）；日志记录
   `targetCwd` 取证；

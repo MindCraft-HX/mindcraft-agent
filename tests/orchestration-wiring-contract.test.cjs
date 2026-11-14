@@ -211,11 +211,16 @@ test('跨项目编排（beta.30）：登记表数据源 + 解析池 + 面板跳�
   assert.match(snapBody, /for \(const entry of orchestratedTargets\.values\(\)\)/, '快照数据源=登记表（跨项目）')
   assert.doesNotMatch(snapBody, /listProjectSessions/, '快照不得再按项目扫描（否则跨项目目标不可见）')
   assert.match(snapBody, /cwd: entry\.cwd \|\| ''/, '快照行必须带 cwd（渲染端派活/跳转依据）')
+  // beta.37 视野隔离：快照按 byCwd（发起项目）过滤——控制台只显示当前项目指挥的会话
+  assert.match(snapBody, /normalizeCwdKey\(entry\.byCwd\)/, '快照必须按 byCwd（发起项目）过滤（防其他项目指挥的会话串台）')
+  assert.match(orch, /commander\?\.cwd \|\| this\.cwd/, '登记 byCwd 必须优先取 commander.cwd（面板跨项目派发时与目标 cwd 分离）')
 
   // 面板：跨项目行用目标 cwd 派活/停止（transcript 落目标项目）
   const panel = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
   assert.match(panel, /cwd: row\.cwd \|\| props\.cwd/, '面板 send/stop 必须用目标会话自己的 cwd')
   assert.match(panel, /row\.cwd !== props\.cwd/, '跨项目行必须有项目 chip（区分来源项目）')
+  assert.match(panel, /originCwd: props\.cwd/, '面板派发必须带 originCwd（发起项目，byCwd 登记依据）')
+  assert.match(panel, /orchestratorPanelSnapshot\(props\.cwd\)/, '快照请求必须带面板项目 cwd（视野过滤依据）')
 
   // 双视图：跳转支持跨项目（按 cwd 找/建项目 + 选中目标会话）
   for (const view of ['claudeCode', 'codeX']) {

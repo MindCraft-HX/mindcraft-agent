@@ -62,14 +62,19 @@ test('panel snapshot（beta.30）: 数据源=登记表，跨项目行带 cwd/pro
   registerFixtureDeps({ runningKeys: ['codex::xproj-8888'] })
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '优化2',
-    cwd: 'D:/proj', cliSessionId: 'uuid-2', filePath: 'w2.jsonl', by: 'console', updatedAt: 200,
+    cwd: 'D:/proj', cliSessionId: 'uuid-2', filePath: 'w2.jsonl', by: 'console', byCwd: 'D:/proj', updatedAt: 200,
   })
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'codex', chatKey: 'codex::xproj-8888', title: '别的项目实验',
-    cwd: 'D:/other-project', by: 'console', updatedAt: 100,
+    cwd: 'D:/other-project', by: 'console', byCwd: 'D:/proj', updatedAt: 100,
+  })
+  // 别的项目发起的编排 → 不得混入（beta.37 视野隔离）
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::xproj-foreign-9999', title: '外项目指挥',
+    cwd: 'D:/proj', by: 'other', byCwd: 'D:/elsewhere', updatedAt: 300,
   })
   const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
-  assert.equal(rows.length, 2, '只列登记表会话（本项目扫描会话不再入快照）')
+  assert.equal(rows.length, 2, '只列本项目发起的编排（跨项目目标行保留），外项目发起的被过滤')
   // 轻量字段白名单：不允许携带 messages 等重负载
   // （beta.32 增 lastPrompt：登记时派发 prompt 的单行截断摘要，跨项目行"实质内容"）
   for (const row of rows) {
@@ -112,6 +117,28 @@ test('panel send（beta.30）: 发送成功即登记目标，跨项目目标保�
   assert.equal(entry.cwd, 'D:/proj')
   assert.equal(entry.title, '优化2')
   assert.equal(entry.by, 'console')
+  // beta.37：未传 originCwd 时 byCwd 回落 ctx.cwd（目标项目），兼容旧调用
+  assert.equal(entry.byCwd, 'D:/proj')
+})
+
+test('panel send（beta.37）: originCwd 登记为发起面板项目（跨项目派发时与目标 cwd 分离）', async () => {
+  registerFixtureDeps()
+  const res = await orchestrator.dispatchOrchestratorPanelSend({
+    cwd: 'D:/gaotongfont-web',       // 目标在别的项目（transcript 落目标项目）
+    originCwd: 'D:/mindcraft-agent', // 发起面板所在项目
+    session: '优化2',
+    prompt: '跨项目面板派发',
+    provider: 'claude',
+  })
+  assert.equal(res.isError, false, res.content?.[0]?.text)
+  const entry = orchestrator._internal.getOrchestratedTargetsForTest().get('claude::cmd-aabbccdd-2222')
+  assert.equal(entry.cwd, 'D:/gaotongfont-web', '目标 cwd=跨项目目录')
+  assert.equal(entry.byCwd, 'D:/mindcraft-agent', 'byCwd=发起面板项目（控制台过滤依据）')
+  // 发起项目的控制台看得到；目标项目/其他项目的控制台看不到
+  const mine = await orchestrator.getOrchestratorPanelSnapshot('D:/mindcraft-agent')
+  const theirs = await orchestrator.getOrchestratorPanelSnapshot('D:/gaotongfont-web')
+  assert.equal(mine.length, 1)
+  assert.equal(theirs.length, 0)
 })
 
 test('panel send: 走 orchestrate_send 全链路，commander=ui/console 永不自指', async () => {

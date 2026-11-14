@@ -178,7 +178,8 @@ function showError(row, text) {
 }
 
 async function refresh() {
-  // beta.30：快照数据源=主进程编排活动登记表（跨项目），不再依赖本面板 cwd
+  // beta.30：快照数据源=主进程编排活动登记表；beta.37：按 props.cwd 过滤
+  // 发起项目——只显示当前项目指挥的会话（含指挥到其他项目的目标行）
   if (!window.electronAPI?.orchestratorPanelSnapshot) return
   loading.value = true
   try {
@@ -202,6 +203,8 @@ async function sendRow(row) {
     const res = await window.electronAPI.orchestratorPanelSend({
       // 跨项目行用目标自己的 cwd（transcript/物化落目标项目）
       cwd: row.cwd || props.cwd,
+      // beta.37：发起面板项目（登记 byCwd，控制台按它过滤"当前项目指挥的会话"）
+      originCwd: props.cwd,
       session: row.chatKey,
       prompt,
       provider: row.provider,

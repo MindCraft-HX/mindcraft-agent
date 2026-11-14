@@ -526,13 +526,20 @@ function orchestratedTargetToSummary(entry) {
 /**
  * 目标解析池：本项目扫描结果 ∪ 登记表跨项目会话（按 chatKey 去重）。
  * 登记条目在扫描池缺位时补入（含本项目 registry 缺失场景），不产生歧义重复。
+ * opts.commanderKey（视野隔离，beta.37）：提供时登记条目仅补入"该指挥官自己
+ * 编排过的"（by 匹配）且 provider 一致的目标——其他指挥官/面板（by='console'）
+ * 编排的会话不进入其列表视野（登记表是全局共享的，不过滤会串台）。仅
+ * list_sessions 默认列表使用；send/status/wait/stop 的解析池不传该参数
+ * （保持全局：跨指挥官目标经 recent:true 发现后仍可直接指挥）。
  */
-async function resolveSessionPool(ctxCwd, provider) {
+async function resolveSessionPool(ctxCwd, provider, opts = {}) {
   const rt = resolveDeps(provider)
   const sessions = await rt.listProjectSessions(ctxCwd)
   const pool = Array.isArray(sessions) ? sessions.slice() : []
   const poolKeys = new Set(pool.map(s => s?.chatKey).filter(Boolean))
+  const commanderKey = opts.commanderKey || ''
   for (const entry of orchestratedTargets.values()) {
+    if (commanderKey && (entry.by !== commanderKey || entry.provider !== provider)) continue
     if (!poolKeys.has(entry.chatKey)) pool.push(orchestratedTargetToSummary(entry))
   }
   return pool
@@ -585,8 +592,11 @@ async function toolListSessions(args) {
     return textResult(JSON.stringify({ scope: 'recent-orchestrated', cwd: this.cwd, count: lines.length, sessions: lines }))
   }
   const rt = resolveDeps(rp.provider)
-  // 本项目扫描 ∪ 登记表跨项目会话（与 send 解析池一致，去重）
-  const sessions = await resolveSessionPool(this.cwd, rp.provider)
+  // 本项目扫描 ∪ 本指挥官编排过的登记条目（beta.37 视野隔离：其他指挥官/面板
+  // 的目标不混入默认列表，跨项目指挥能力保留——仅限自己发起过的；无 commander
+  // 上下文时不隔离，退化为全局视图）。send 解析池仍全局，与列表不必一一对应。
+  const commanderKey = this.commander?.chatKey || ''
+  const sessions = await resolveSessionPool(this.cwd, rp.provider, { commanderKey })
   const lines = sessions.map(s => sessionBrief(s, rt.getRuntimeState(s.chatKey)))
   return textResult(JSON.stringify({ provider: rp.provider, cwd: this.cwd, count: lines.length, sessions: lines }))
 }
@@ -664,7 +674,7 @@ async function toolSend(args) {
         },
       })
       if (launchErr) return textResult(`创建并发送失败：${launchErr}`, true)
-      recordOrchestratedTarget({ provider, chatKey, title: name, cwd: this.cwd, by: this.commander?.chatKey || '', byCwd: this.cwd, notifyDone: args?.notify !== false, lastPrompt: prompt })
+      recordOrchestratedTarget({ provider, chatKey, title: name, cwd: this.cwd, by: this.commander?.chatKey || '', byCwd: this.commander?.cwd || this.cwd, notifyDone: args?.notify !== false, lastPrompt: prompt })
       return textResult(JSON.stringify({
         sent: true,
         created: true,
@@ -751,7 +761,7 @@ async function toolSend(args) {
         filePath: target.filePath,
         resumeAllowed: true,
         by: this.commander?.chatKey || '',
-        byCwd: this.cwd,
+        byCwd: this.commander?.cwd || this.cwd,
         notifyDone: args?.notify !== false,
         lastPrompt: prompt,
       })
@@ -831,7 +841,7 @@ async function toolSend(args) {
     updatedAt: target.updatedAt,
     fileSizeBytes: target.fileSize,
     by: this.commander?.chatKey || '',
-    byCwd: this.cwd,
+    byCwd: this.commander?.cwd || this.cwd,
     notifyDone: args?.notify !== false,
     lastPrompt: prompt,
   })
@@ -964,8 +974,8 @@ function buildToolSpecs() {
   return [
     {
       name: 'orchestrate_list_sessions',
-      description: '列出当前项目指定 provider 的所有会话（标题、chatKey 尾号、运行状态、是否可恢复），含最近编排过的跨项目会话。' +
-        'recent:true 则列出最近编排的会话（跨项目、跨 provider，带 project 标注）——跨项目指挥时先用它找目标。编排前先调用它确认目标会话名称。',
+      description: '列出当前项目指定 provider 的所有会话（标题、chatKey 尾号、运行状态、是否可恢复），并附本指挥官最近编排过的跨项目会话（跨项目指挥目标可直接发送）。' +
+        '其他指挥官/面板编排过的目标不在默认列表（避免无关会话混入），可用 recent:true 查看（跨项目、跨 provider，带 project 标注）。编排前先调用它确认目标会话名称。',
       inputSchema: {
         provider: providerParam,
         recent: zz.boolean().optional().describe('true：列出最近编排过的会话（跨项目、跨 provider）'),
@@ -1127,21 +1137,31 @@ async function dispatchOrchestratorTool(tool, args, ctx) {
 // 面板不经过模型，直接以"人"的身份复用 orchestrate_send/stop 全链路
 // （busy 互斥、scan 认领、预激活、_orchestrated 气泡全部生效）。
 
+/** cwd 归一化（去尾斜杠 + 小写，Windows 盘符/分隔符容错）——byCwd 过滤比较基准。 */
+function normalizeCwdKey(cwd) {
+  return String(cwd || '').replace(/[\\/]+$/, '').toLowerCase()
+}
+
 /**
  * 指挥控制台面板快照（beta.30 起数据源改为编排活动登记表）。
  * 面板展示"最近编排的会话"（跨项目、跨 provider），不再列当前项目全部会话：
  * 用户需求——控制台只显示本次/最近激活的目标，支持跨项目会话调用。
+ * beta.37 视野隔离：cwd 提供时仅展示**从该项目发起**的编排（byCwd 匹配，
+ * 含指挥到其他项目的目标行）——登记表全局共享，不过滤会把其他项目指挥的
+ * 会话混进本项目的控制台。cwd 为空（旧调用方/测试）退化为全局视图。
  * 运行状态经 provider runtime 全局查询，与目标项目是否在 UI 打开无关；
  * 项目未打开时 transcript 照常落盘（预激活物化按 cwd 找项目，未打开则跳过），
  * 点击跳转时渲染端按 cwd 切换/打开项目。
  * 登记表是主进程内存态（send 成功即登记，LRU 30），应用重启后为空——
  * "本次激活"语义，不引入持久化（红线：编排不新增持久化）。
- * @param {string} [_cwd] 兼容保留（旧签名按项目扫描），不再读取。
+ * @param {string} [cwd] 面板所在项目目录（发起方），提供时按 byCwd 过滤。
  * @returns {Promise<Array<{provider,title,chatKey,chatKeyTail,running,resumeAllowed,updatedAt,fileSizeBytes,cwd,projectName,lastPrompt}>>}
  */
-async function getOrchestratorPanelSnapshot(_cwd) {
+async function getOrchestratorPanelSnapshot(cwd) {
+  const scopeKey = normalizeCwdKey(cwd)
   const rows = []
   for (const entry of orchestratedTargets.values()) {
+    if (scopeKey && normalizeCwdKey(entry.byCwd) !== scopeKey) continue
     let rt
     try { rt = resolveDeps(entry.provider) } catch (_) { continue }
     let running = false
@@ -1168,8 +1188,8 @@ async function getOrchestratorPanelSnapshot(_cwd) {
   return rows
 }
 
-/** 面板快速分派：以控制台身份走 orchestrate_send。 */
-function dispatchOrchestratorPanelSend({ cwd, session, prompt, provider, runMode }) {
+/** 面板快速分派：以控制台身份走 orchestrate_send。originCwd=面板所在项目（byCwd 登记依据）。 */
+function dispatchOrchestratorPanelSend({ cwd, session, prompt, provider, runMode, originCwd }) {
   return dispatchOrchestratorTool('orchestrate_send', {
     session,
     prompt,
@@ -1179,8 +1199,9 @@ function dispatchOrchestratorPanelSend({ cwd, session, prompt, provider, runMode
   }, {
     cwd,
     provider: provider || 'claude',
-    // provider 'ui' 不在 PROVIDERS 内 → 永不触发自指保护
-    commander: { provider: 'ui', chatKey: 'console' },
+    // provider 'ui' 不在 PROVIDERS 内 → 永不触发自指保护；
+    // cwd=目标项目（跨项目行），commander.cwd=发起面板项目（登记 byCwd 用）
+    commander: { provider: 'ui', chatKey: 'console', ...(originCwd ? { cwd: originCwd } : {}) },
   })
 }
 
