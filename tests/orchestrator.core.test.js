@@ -416,6 +416,9 @@ test('toolSend: 派发不再等目标整轮（wait:false 秒回，长任务不�
   assert.ok(elapsed < 2500, `send 必须在启动窗口内返回（实测 ${elapsed}ms），不得等目标整轮`)
   // 登记表立即有行（面板"最近激活"即时可见——beta.30 面板空的另一半根因）
   assert.ok(orchestrator._internal.getOrchestratedTargetsForTest().has('claude::cmd-aabbccdd-2222'))
+  // beta.32：登记行带最近派发任务摘要（跨项目行的"实质内容"，面板回落展示）
+  const entry = orchestrator._internal.getOrchestratedTargetsForTest().get('claude::cmd-aabbccdd-2222')
+  assert.equal(entry.lastPrompt, '长任务')
 })
 
 // —— beta.30：跨项目编排（登记表 + 解析池 + 面板"最近激活"）——
@@ -515,7 +518,7 @@ test('toolListSessions recent:true: 跨项目跨 provider 列登记表会话，�
   assert.equal(far.cwd, 'D:/far-project')
 })
 
-test('面板快照（beta.30）：数据源=登记表（跨项目），running 置顶，行带 cwd/projectName', async () => {
+test('面板快照（beta.30）：数据源=登记表（跨项目），running 置顶，行带 cwd/projectName/lastPrompt', async () => {
   orchestrator.initOrchestrator({
     listProjectSessions: async () => SESSIONS,
     runProgrammaticQuery: async () => {},
@@ -537,6 +540,8 @@ test('面板快照（beta.30）：数据源=登记表（跨项目），running �
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'claude', chatKey: 'claude::xproj-run-0002', title: '运行中跨项目worker', cwd: 'D:/other-project', by: 'x',
     updatedAt: 1000,
+    // 多行 prompt 摘要单行化 + 截断 90（面板跨项目行"实质内容"）
+    lastPrompt: `第一行\n第二行   ${'x'.repeat(100)}`,
   })
   // 快照不再读 cwd（旧签名兼容保留）；断言数据源是登记表
   const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
@@ -545,9 +550,11 @@ test('面板快照（beta.30）：数据源=登记表（跨项目），running �
   // running 置顶（run-0002 updatedAt 更旧但 running，须排第一）
   assert.equal(rows[0].chatKey, 'claude::xproj-run-0002')
   assert.equal(rows[0].running, true)
+  assert.equal(rows[0].lastPrompt, `第一行 第二行 ${'x'.repeat(82)}`, 'lastPrompt 单行化 + 90 截断')
   assert.equal(rows[1].chatKey, 'claude::xproj-idle-0001')
+  assert.equal(rows[1].lastPrompt, '', '未传 lastPrompt 的登记行为空串（面板回落不显示）')
   for (const row of rows) {
-    assert.ok(['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName'].every(k => k in row),
+    assert.ok(['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName', 'lastPrompt'].every(k => k in row),
       `快照行字段完整：${Object.keys(row).join(',')}`)
     assert.equal(row.cwd, 'D:/other-project')
     assert.equal(row.projectName, 'other-project')

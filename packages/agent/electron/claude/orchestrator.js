@@ -264,6 +264,11 @@ function projectDisplayName(cwd) {
   return (idx >= 0 ? s.slice(idx + 1) : s) || '(未知项目)'
 }
 
+/** 派发 prompt 摘要（单行化 + 截断，供面板跨项目行展示）。 */
+function normalizeLastPrompt(prompt) {
+  return String(prompt || '').replace(/\s+/g, ' ').trim().slice(0, 90)
+}
+
 /** send/create 成功后登记（或刷新）编排目标。 */
 function recordOrchestratedTarget(entry) {
   const chatKey = entry?.chatKey
@@ -280,6 +285,9 @@ function recordOrchestratedTarget(entry) {
     updatedAt: entry.updatedAt || Date.now(),
     fileSizeBytes: entry.fileSizeBytes || 0,
     by: entry.by || '',
+    // 最近派发的任务摘要（beta.32）：跨项目/跨 provider 行的"实质内容"——
+    // 面板本地 chats 摘要只覆盖当前项目，登记行带 prompt 摘要兜底展示
+    lastPrompt: normalizeLastPrompt(entry.lastPrompt),
     lastAt: Date.now(),
   })
   // 上限淘汰最旧（lastAt 升序删除），防长期运行无限增长
@@ -423,7 +431,7 @@ async function toolSend(args) {
         },
       })
       if (launchErr) return textResult(`创建并发送失败：${launchErr}`, true)
-      recordOrchestratedTarget({ provider, chatKey, title: name, cwd: this.cwd, by: this.commander?.chatKey || '' })
+      recordOrchestratedTarget({ provider, chatKey, title: name, cwd: this.cwd, by: this.commander?.chatKey || '', lastPrompt: prompt })
       return textResult(JSON.stringify({
         sent: true,
         created: true,
@@ -507,6 +515,7 @@ async function toolSend(args) {
     updatedAt: target.updatedAt,
     fileSizeBytes: target.fileSize,
     by: this.commander?.chatKey || '',
+    lastPrompt: prompt,
   })
 
   if (!wait) {
@@ -782,7 +791,7 @@ async function dispatchOrchestratorTool(tool, args, ctx) {
  * 登记表是主进程内存态（send 成功即登记，LRU 30），应用重启后为空——
  * "本次激活"语义，不引入持久化（红线：编排不新增持久化）。
  * @param {string} [_cwd] 兼容保留（旧签名按项目扫描），不再读取。
- * @returns {Promise<Array<{provider,title,chatKey,chatKeyTail,running,resumeAllowed,updatedAt,fileSizeBytes,cwd,projectName}>>}
+ * @returns {Promise<Array<{provider,title,chatKey,chatKeyTail,running,resumeAllowed,updatedAt,fileSizeBytes,cwd,projectName,lastPrompt}>>}
  */
 async function getOrchestratorPanelSnapshot(_cwd) {
   const rows = []
@@ -805,6 +814,7 @@ async function getOrchestratorPanelSnapshot(_cwd) {
       fileSizeBytes: entry.fileSizeBytes || 0,
       cwd: entry.cwd || '',
       projectName: entry.projectName || projectDisplayName(entry.cwd),
+      lastPrompt: entry.lastPrompt || '',
     })
   }
   // 运行中置顶，其余按最近更新倒序（"最近激活"排序语义）

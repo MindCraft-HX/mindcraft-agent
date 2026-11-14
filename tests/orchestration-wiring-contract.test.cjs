@@ -259,6 +259,13 @@ test('编排总开关 + 空活动隐藏控制台 + 派发启动窗口（beta.31�
   assert.match(orch, /orchestrate-send-async-error/, '窗口后失败必须落 async-error 日志')
   assert.match(orch, /launchQueryWithStartupWindow\(rt, provider/, 'send/create 派发必须走启动窗口')
 
+  // 跨项目行"实质内容"（beta.32）：登记行带最近派发任务摘要，面板跨项目行回落展示
+  assert.match(orch, /normalizeLastPrompt\(entry\.lastPrompt\)/, '登记行必须存 lastPrompt 摘要')
+  assert.match(orch, /lastPrompt: entry\.lastPrompt \|\| ''/, '面板快照行必须输出 lastPrompt')
+  assert.ok((orch.match(/lastPrompt: prompt/g) || []).length >= 2, 'send/create 两条登记路径都必须传派发 prompt')
+  const panel = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
+  assert.match(panel, /row\.lastPrompt/, '面板 activityText 必须回落登记行 lastPrompt')
+
   // 控制台 tab：空活动隐藏（双视图），独立 5s 探测（面板卸载后轮询停转的补偿）
   for (const view of ['claudeCode', 'codeX']) {
     const src = read(`packages/agent/src/components/${view}/index.vue`)

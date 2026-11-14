@@ -81,7 +81,8 @@
 // 全链路（busy 互斥、scan 认领、预激活、_orchestrated 气泡均生效）。
 // 数据源（beta.30）：主进程编排活动登记表（orchestratorPanelSnapshot，跨项目、
 // 跨 provider 的"最近编排会话"，3s 轮询）；跨项目行带项目 chip，派活/停止落
-// 目标项目 cwd；本地已打开 chats 仅补充"当前动作/最新输出/耗时起点"（纯内存计算）。
+// 目标项目 cwd；本地已打开 chats 仅补充"当前动作/最新输出/耗时起点"（纯内存
+// 计算），跨项目行无本地 chat，回落登记行 lastPrompt（beta.32 最近派发任务摘要）。
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 
 const props = defineProps({
@@ -136,8 +137,12 @@ const activityByKey = computed(() => {
   return map
 })
 
+// 活动摘要：本地已打开的 chat 有实时"当前动作"（tool/assistant 流式内存）；
+// 跨项目/跨 provider 行本地无 chat，回落登记行自带的最近派发任务摘要
+// （beta.32，orchestrator.js recordOrchestratedTarget.lastPrompt）
 function activityText(row) {
-  return activityByKey.value.get(row.chatKey)?.text || ''
+  return activityByKey.value.get(row.chatKey)?.text
+    || (row.lastPrompt ? `📋 ${row.lastPrompt}` : '')
 }
 
 // 运行耗时（本地有 chat 才有起点；秒级 tick 与 3s 快照共同驱动刷新）

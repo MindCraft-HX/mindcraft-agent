@@ -247,10 +247,12 @@ bar"有任务才出现"一致）——面板随 dock 卸载后内部轮询停转
 为编排活动登记表**：
 "本次/最近编排的会话"，跨项目跨 provider，不再列当前项目全部会话；轻量字段
 白名单：provider/title/chatKey/chatKeyTail/running/resumeAllowed/updatedAt/
-fileSizeBytes/cwd/projectName，展开时 3s 轮询，document.hidden 跳过）；运行中
-置顶、其余按 updatedAt 倒序。跨项目行带项目名 chip；面板派活/停止传
+fileSizeBytes/cwd/projectName/lastPrompt，展开时 3s 轮询，document.hidden 跳过）；
+运行中置顶、其余按 updatedAt 倒序。跨项目行带项目名 chip；面板派活/停止传
 `row.cwd || props.cwd`（跨项目时 transcript 落目标项目）。活动摘要从本地已打开
-chats 内存计算，**不**经 IPC 传完整 messages（性能红线）。
+chats 内存计算，**不**经 IPC 传完整 messages（性能红线）；跨项目/跨 provider 行
+本地无 chat，**beta.32 起回落登记行自带的 `lastPrompt`**（最近派发任务的单行
+截断摘要，send/create 登记时写入）。
 
 跳转（beta.30 跨项目）：同 provider 先按 `row.cwd` 定位项目（`findProjectByCwd`，
 未打开则按 cwd 新建项目并扫描）再选中目标会话；codex 侧选中优先级链含

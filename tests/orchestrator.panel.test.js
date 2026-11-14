@@ -71,10 +71,11 @@ test('panel snapshot（beta.30）: 数据源=登记表，跨项目行带 cwd/pro
   const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
   assert.equal(rows.length, 2, '只列登记表会话（本项目扫描会话不再入快照）')
   // 轻量字段白名单：不允许携带 messages 等重负载
+  // （beta.32 增 lastPrompt：登记时派发 prompt 的单行截断摘要，跨项目行"实质内容"）
   for (const row of rows) {
     for (const key of Object.keys(row)) {
       assert.ok(
-        ['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName'].includes(key),
+        ['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName', 'lastPrompt'].includes(key),
         `snapshot row 含非白名单字段: ${key}`
       )
     }
