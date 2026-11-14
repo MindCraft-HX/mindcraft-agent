@@ -124,6 +124,8 @@ function createAgentBridge(ipcRenderer) {
   claudeWriteClipboard: (text) => ipcRenderer.invoke(CLAUDE_CHANNELS.WRITE_CLIPBOARD, text),
   claudeScanCliSessions: (cwd) => ipcRenderer.invoke(CLAUDE_CHANNELS.SCAN_CLI_SESSIONS, { cwd }),
   claudeRegisterCliSessions: (map) => ipcRenderer.invoke(CLAUDE_CHANNELS.REGISTER_CLI_SESSIONS, map),
+  // beta.43 运行态对账：主进程当前运行中的 claude run 列表（对齐 codexGetActiveRuns）
+  claudeGetActiveRuns: () => ipcRenderer.invoke(CLAUDE_CHANNELS.AGENT_ACTIVE_RUNS),
   // Memory 管理
   claudeMemoryList: (cwd, scope) => ipcRenderer.invoke(CLAUDE_CHANNELS.MEMORY_LIST, { cwd, scope }),
   claudeMemoryRead: ({ cwd, filename, scope }) => ipcRenderer.invoke(CLAUDE_CHANNELS.MEMORY_READ, { cwd, filename, scope }),

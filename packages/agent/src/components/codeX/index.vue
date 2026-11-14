@@ -1520,6 +1520,9 @@ async function onOrchestrateEnsureSession(data) {
   if (existing) {
     if (!existing.cliSessionId && data.cliSessionId) existing.cliSessionId = String(data.cliSessionId)
     if (!existing.filePath && data.filePath) existing.filePath = String(data.filePath)
+    // beta.43 运行态对账：existing 为扫描物化的 IDLE tab 时补点亮（queue/interrupt
+    // 场景 run 已在跑）
+    void reconcileCodexActiveRuns()
     return
   }
   const chat = await buildChatFromSessionSummary({
@@ -1537,6 +1540,25 @@ async function onOrchestrateEnsureSession(data) {
     window.electronAPI.codexRegisterCliSessions?.({ [chat.sessionId]: chat.cliSessionId })
   }
   debugLog('sessionRefresh', 'orchestrate ensure-session materialized', { chatKey, project: project.id })
+  // beta.43：新物化分支同样对账
+  void reconcileCodexActiveRuns()
+}
+
+// beta.43 运行态对账（对齐 claude 侧 reconcileClaudeActiveRuns）：启动恢复只做
+// 一次对账不够——ensure 物化/项目重开后 chats 同样为 IDLE。in-flight 锁防抖。
+let _codexActiveRunsReconciling = false
+async function reconcileCodexActiveRuns() {
+  if (_codexActiveRunsReconciling) return
+  _codexActiveRunsReconciling = true
+  try {
+    const activeRuns = await window.electronAPI?.codexGetActiveRuns?.() || []
+    const restored = restoreCodexActiveRuns(projects.value.flatMap(project => project.chats || []), activeRuns)
+    if (restored > 0) debugLog('sessionRefresh', 'active-runs reconciled', { restored })
+  } catch (e) {
+    debugLog('sessionRefresh', 'active-runs reconcile failed', { error: e?.message || String(e) })
+  } finally {
+    _codexActiveRunsReconciling = false
+  }
 }
 
 // 顶部信息坞（单 tab 退化形态）：会话监控面板状态

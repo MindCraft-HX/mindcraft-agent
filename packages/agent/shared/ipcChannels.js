@@ -129,6 +129,10 @@ const CLAUDE_CHANNELS = Object.freeze({
   AGENT_PLAN_REVIEW: 'claude-agent-plan-review',
   AGENT_METRICS: 'claude-agent-metrics',
   AGENT_EARLY_CLI_SESSION: 'claude-agent-early-cli-session',
+  // beta.43 运行态对账：渲染端查询主进程当前运行中的 run 列表（agentSessions 权威）。
+  // 侧栏 thinking 是易失内存态，扫描重建/项目重开/启动恢复后会丢失——用户报告
+  // "会话明明在跑侧栏却不亮运行中"即此因。对齐 codex 侧 AGENT_ACTIVE_RUNS。
+  AGENT_ACTIVE_RUNS: 'claude-agent-active-runs',
   PERMISSION_RESPONSE: 'claude-permission-response',
   ASK_QUESTION_RESPONSE: 'claude-ask-question-response',
   PLAN_REVIEW_RESPONSE: 'claude-plan-review-response',

@@ -567,7 +567,13 @@ export function useCodexAgentStream({
     if (!tab) return
 
     const isWorking = msg.type === 'assistant' || msg.type === 'item.started' || msg.type === 'item.updated'
-    if (isWorking) markCodexStreamActivity(tab, msg)
+    if (isWorking) {
+      // beta.43 IDLE 唤醒：扫描重建/恢复物化的 IDLE tab（错过 turn 启动标记）收到
+      // working 流消息即 run 存活，先置 _awaitingDone 让 markCodexStreamActivity
+      // 守卫放行——与编排 user 注入分支同模式，防止侧栏 thinking 卡死不自愈。
+      if (!tab.thinking && !tab._awaitingDone) tab._awaitingDone = true
+      markCodexStreamActivity(tab, msg)
+    }
 
     // 会话编排：来自指挥会话的程序化 user 消息（主进程 runCodexAgentQueryProgrammatic
     // 下发，带 _orchestrated 标记；codex CLI 事件流里不存在 type:'user'）。

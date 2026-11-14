@@ -494,3 +494,45 @@ test('script setup TDZ 红线：watch 首参必须先声明后使用（beta.24/2
     })
   }
 })
+
+test('运行态对账（beta.43）：主进程权威 active-runs 三件套 + 双 provider 渲染端唤醒/对账', () => {
+  // 背景：用户实测报告"会话明明在跑，侧栏没亮运行中"（gaotongfont-web
+  // "多国语言速查工具"，orchestrate_status 显示 running:true 而侧栏 dot 熄灭）。
+  // 根因：claude 渲染端 populateProjectChatsFromScan 全量替换 chats（新对象
+  // thinking=false），IDLE 态被 markClaudeStreamActivity 守卫卡死不自愈；codex
+  // 侧有启动一次性对账但缺中途挂点。修复 = 主进程 active-runs 权威查询
+  // （对齐 codex AGENT_ACTIVE_RUNS）+ 渲染端扫描/ensure/启动三挂点对账 +
+  // working 流消息 IDLE 唤醒。
+  const chans = read('packages/agent/shared/ipcChannels.js')
+  assert.match(chans, /AGENT_ACTIVE_RUNS: 'claude-agent-active-runs'/, 'CLAUDE_CHANNELS 必须注册 AGENT_ACTIVE_RUNS（对齐 codex）')
+
+  const agent = read('packages/agent/electron/claudeAgent.js')
+  assert.match(agent, /function listActiveClaudeRuns\(sessions = agentSessions\)/, '主进程必须提供 active-runs 权威列表（数据源 agentSessions，run 结束即除名）')
+  assert.match(agent, /ipcMain\.handle\(CLAUDE_CHANNELS\.AGENT_ACTIVE_RUNS, \(\) => listActiveClaudeRuns\(\)\)/, 'active-runs 必须 IPC 注册')
+  assert.match(agent, /startedAt: runStartedAt,\s*\n\s*cwd: resolvedCwd,/, 'sessionRun 必须携带 startedAt（渲染端点亮时回填真实计时起点）')
+
+  const preload = read('packages/agent/preload/index.js')
+  assert.match(preload, /claudeGetActiveRuns: \(\) => ipcRenderer\.invoke\(CLAUDE_CHANNELS\.AGENT_ACTIVE_RUNS\)/, 'preload 必须暴露 claudeGetActiveRuns')
+
+  const rtState = read('packages/agent/src/components/claudeCode/utils/claudeRuntimeState.mjs')
+  assert.match(rtState, /export function restoreClaudeActiveRuns\(chats = \[\], activeRuns = \[\]\)/, 'restoreClaudeActiveRuns 导出（行为锁定见 claudeRuntimeRestore.test.js）')
+
+  const ccIndex = read('packages/agent/src/components/claudeCode/index.vue')
+  assert.match(ccIndex, /async function reconcileClaudeActiveRuns\(\)/, '渲染端对账函数')
+  // 三挂点：扫描重建尾部（主力）+ ensure 两分支 + 启动恢复
+  assert.match(ccIndex, /\/\/ beta\.43 运行态对账：chats 刚被全量替换[\s\S]*?void reconcileClaudeActiveRuns\(\)\s*\n\s*return prefer/, 'populateProjectChatsFromScan 尾部必须对账（全量替换后点亮运行中会话）')
+  const ensureCalls = ccIndex.match(/void reconcileClaudeActiveRuns\(\)/g) || []
+  assert.ok(ensureCalls.length >= 4, `ensure 两分支 + 扫描尾部 + 启动恢复至少 4 处对账挂点（got ${ensureCalls.length}）`)
+  assert.match(ccIndex, /restoreClaudeActiveRuns\(projects\.value\.flatMap\(p => p\.chats \|\| \[\]\), activeRuns\)/, '对账必须覆盖所有已打开项目的 chats')
+
+  const ccStream = read('packages/agent/src/components/claudeCode/composables/useClaudeAgentStream.js')
+  assert.match(ccStream, /if \(!tab\.thinking\) markClaudeTurnStarting\(tab\)\s*\n\s*markClaudeStreamActivity\(tab, msg\)/, 'isWorkingMsg 分支必须先唤醒再记活动（IDLE 守卫卡死自愈）')
+
+  const cxStream = read('packages/agent/src/components/codeX/composables/useCodexAgentStream.js')
+  assert.match(cxStream, /if \(!tab\.thinking && !tab\._awaitingDone\) tab\._awaitingDone = true\s*\n\s*markCodexStreamActivity\(tab, msg\)/, 'codex isWorking 分支对称唤醒（置 _awaitingDone 放行守卫）')
+
+  const cxIndex = read('packages/agent/src/components/codeX/index.vue')
+  assert.match(cxIndex, /async function reconcileCodexActiveRuns\(\)/, 'codex 渲染端对账函数（复用既有 restoreCodexActiveRuns）')
+  const cxEnsureCalls = cxIndex.match(/void reconcileCodexActiveRuns\(\)/g) || []
+  assert.ok(cxEnsureCalls.length >= 2, `codex ensure 两分支必须对账（got ${cxEnsureCalls.length}）`)
+})

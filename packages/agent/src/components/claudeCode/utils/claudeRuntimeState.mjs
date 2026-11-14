@@ -63,6 +63,26 @@ export function markClaudeTurnStarting(tab, now = Date.now()) {
   return tab
 }
 
+// beta.43 运行态对账：扫描重建/项目重开/启动恢复后，UI tab 的 thinking 是易失
+// 内存态（populateProjectChatsFromScan 全量替换 chats），运行中会话的侧栏指示会
+// 丢失且被 markClaudeStreamActivity 的 IDLE 守卫卡住无法自愈。这里按主进程
+// agentSessions 权威列表（listActiveClaudeRuns）重新点亮：thinking 起点
+// 回填 run.startedAt（不重置已在跑的计时），对齐 codex restoreCodexActiveRuns。
+export function restoreClaudeActiveRuns(chats = [], activeRuns = []) {
+  const tabsByChatKey = new Map((Array.isArray(chats) ? chats : [])
+    .filter(tab => tab?.sessionId)
+    .map(tab => [tab.sessionId, tab]))
+  let restored = 0
+  for (const run of Array.isArray(activeRuns) ? activeRuns : []) {
+    const tab = tabsByChatKey.get(run?.chatKey)
+    if (!tab) continue
+    if (tab.thinking) { restored += 1; continue }
+    markClaudeTurnStarting(tab, Number(run.startedAt) || Date.now())
+    restored += 1
+  }
+  return restored
+}
+
 export function markClaudeStreamActivity(tab, _msg = null, now = Date.now()) {
   if (!tab) return tab
   const state = getRuntimeState(tab)

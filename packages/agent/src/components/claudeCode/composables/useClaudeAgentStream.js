@@ -186,7 +186,15 @@ export function useClaudeAgentStream({
     }
 
     const isWorkingMsg = msg.type === 'assistant' || msg.type === 'user' || msg.type === 'tool_result'
-    if (isWorkingMsg) markClaudeStreamActivity(tab, msg)
+    if (isWorkingMsg) {
+      // beta.43 IDLE 唤醒：working 流消息到达本身即 run 存活的强证据（AGENT_DONE
+      // 与消息同一事件序保序送达，turn 结束进入 IDLE 后不会再有 working 消息）。
+      // tab 是扫描重建/恢复物化的 IDLE 对象时（错过 turn 启动标记），先唤醒再记
+      // 活动——否则 markClaudeStreamActivity 的 IDLE 守卫会卡死侧栏"运行中"圆点、
+      // 输入锁与停止按钮（内容仍渲染，指示永不亮）。与编排 user 注入分支同模式。
+      if (!tab.thinking) markClaudeTurnStarting(tab)
+      markClaudeStreamActivity(tab, msg)
+    }
 
     if (msg.type === 'assistant') {
       const content = msg.message?.content

@@ -3045,6 +3045,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         event,
         abortController,
         model,
+        startedAt: runStartedAt,
         cwd: resolvedCwd,
         baseURL,
         apiKey,
@@ -3896,6 +3897,26 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       model: s.model || '',
     }
   }
+
+  // beta.43 运行态对账：渲染端查询当前运行中的 run 列表（agentSessions 为权威，
+  // run 结束 releaseClaudeRun 即除名，不会滞留误报）。对齐 codex 侧
+  // listActiveCodexRuns / CODEX_CHANNELS.AGENT_ACTIVE_RUNS，供渲染端在扫描重建、
+  // 项目重开、启动恢复后重新点亮侧栏"运行中"指示。
+  function listActiveClaudeRuns(sessions = agentSessions) {
+    const active = []
+    for (const [chatKey, s] of sessions.entries()) {
+      if (!chatKey || !s) continue
+      active.push({
+        chatKey,
+        runId: s.runId || '',
+        startedAt: Number(s.startedAt) || Date.now(),
+        model: s.model || '',
+      })
+    }
+    return active
+  }
+
+  ipcMain.handle(CLAUDE_CHANNELS.AGENT_ACTIVE_RUNS, () => listActiveClaudeRuns())
 
   async function claimClaudeSessionForOrchestration(chatKey, cliSessionId, filePath) {
     try {

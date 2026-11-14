@@ -446,6 +446,7 @@ import {
   markClaudeIdle,
   markClaudeStreamActivity,
   markClaudeTurnStarting,
+  restoreClaudeActiveRuns,
   sanitizeClaudePersistedMetrics,
 } from './utils/claudeRuntimeState.mjs'
 import { shouldApplyClaudeProviderDefaultsToChat } from './utils/claudeProviderDefaults.mjs'
@@ -2215,6 +2216,10 @@ function onOrchestrateEnsureSession(data) {
     // 已物化：只补齐缺失的绑定信息，不动消息与活跃状态
     if (!getClaudeCliSessionId(existing) && data.cliSessionId) existing.cliSessionId = String(data.cliSessionId)
     if (!getClaudeSessionFilePath(existing) && data.filePath) existing.filePath = String(data.filePath)
+    // beta.43 运行态对账：existing 是扫描/恢复物化的 IDLE tab 时（错过 turn 启动
+    // 标记），向主进程核对一次运行态并点亮（when_busy:queue/interrupt 场景 run
+    // 已在跑）。新物化分支靠随后的注入 user 消息标记，这里统一兜底。
+    void reconcileClaudeActiveRuns()
     return
   }
   const rawTitle = String(data?.title || '')
@@ -2249,6 +2254,28 @@ function onOrchestrateEnsureSession(data) {
     window.electronAPI?.claudeRegisterCliSessions?.({ [chatKey]: newChat.cliSessionId })
   }
   debugLog('sessionRefresh', 'orchestrate ensure-session materialized', { chatKey, project: project.id })
+  // beta.43：新物化分支同样对账（queue/interrupt 时 run 已在跑，物化即点亮）
+  void reconcileClaudeActiveRuns()
+}
+
+// beta.43 运行态对账：向主进程查询运行中的 run（agentSessions 权威），把扫描
+// 重建/项目重开/启动恢复时丢失的 thinking 态重新点亮。侧栏"运行中"圆点、输入
+// 锁与停止按钮全部依赖 chat.thinking；populateProjectChatsFromScan 全量替换
+// chats 后 IDLE 态 tab 会被 markClaudeStreamActivity 守卫卡死——内容照常流式
+// 渲染但指示永不自愈（用户报告"没亮运行中"的根因）。in-flight 锁防抖。
+let _claudeActiveRunsReconciling = false
+async function reconcileClaudeActiveRuns() {
+  if (_claudeActiveRunsReconciling) return
+  _claudeActiveRunsReconciling = true
+  try {
+    const activeRuns = await window.electronAPI?.claudeGetActiveRuns?.() || []
+    const restored = restoreClaudeActiveRuns(projects.value.flatMap(p => p.chats || []), activeRuns)
+    if (restored > 0) debugLog('sessionRefresh', 'active-runs reconciled', { restored })
+  } catch (e) {
+    debugLog('sessionRefresh', 'active-runs reconcile failed', { error: e?.message || String(e) })
+  } finally {
+    _claudeActiveRunsReconciling = false
+  }
 }
 
 // 指挥控制台面板"跳转"（beta.30 支持跨项目）：claude 会话切到对应 chat——
@@ -2922,6 +2949,9 @@ async function populateProjectChatsFromScan(project, dir, { preferSessionId = ''
       if (Object.keys(sessionMap).length) {
         window.electronAPI?.claudeRegisterCliSessions?.(sessionMap)
       }
+      // beta.43 运行态对账：chats 刚被全量替换（新对象 thinking=false），运行中
+      // 会话的侧栏指示会丢；向主进程核对并点亮（含编排驱动/他窗口驱动的 run）。
+      void reconcileClaudeActiveRuns()
       return prefer
     }
     if (!project.chats.length) {
@@ -4088,6 +4118,9 @@ function initNonCritical() {
       if (!p?.cwdLocked || !p?.cwd) continue
       void refreshProjectSessionsInBackground(p)
     }
+    // beta.43 启动对账：上次会话未完成的 run（如编排驱动中重启 UI/重载窗口），
+    // 恢复的 chats 全为 IDLE；扫描完成后的对账挂点也会覆盖，这里先补一次即时态
+    void reconcileClaudeActiveRuns()
     initializing.value = false
   }).catch(() => {
     // 加载失败时创建新项目（仅独立模式）
