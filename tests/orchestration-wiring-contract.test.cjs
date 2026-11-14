@@ -571,3 +571,29 @@ test('删除 MCP 工具（beta.44）：orchestrate_delete_session 与面板删�
   assert.match(codexAgent, /ipcMain\.handle\(CODEX_CHANNELS\.DELETE_SESSION_FILE, async \(_, \{ filePath \}\) => \{\s*\n\s*return deleteCodexSessionWithCleanup\(filePath\)/, 'codex IPC handler 复用抽函数')
   assert.match(codexAgent, /deleteSessionArtifacts: deleteCodexSessionWithCleanup,/, 'codex orchestrator dep 注入')
 })
+
+test('codex 指挥官致盲三连修（beta.45）：汇报推送 provider 前缀 + 解析池隔离 + 派发秒败检测', () => {
+  // 真实故障（2026-11-14，gt-font-factory 矢量字库 V3 E2E）：beta.33 完成推送的
+  // commanderProviderOf 误判 'codex::' 前缀（真实 chatKey 是 codex-session-*）→
+  // codex 指挥官的汇报全部被 claude 执行器 resume codex uuid 秒败（40+ 次无一
+  // 成功）→ 指挥官全天收不到 worker 汇报；自救探测时 send(provider:'claude')
+  // 又在"claude 池"命中登记表里的 codex worker（补池不分 provider）→ 错误执行
+  // 器 + sent:true 假成功 → 反复重发无果 → 弃 codex 全体漂移到 claude 新建。
+  // 三处修复：前缀判定（治致盲）、池按 provider 隔离（治错路由）、启动窗口内
+  // 秒败如实上报（治假成功）。教训一并锁死：panel 测试的 chatKey 假格式
+  // （codex::）恰与笔误互相吻合，逃过全部既有测试——beta.45 用例全部改用
+  // 真实格式（codex-session-* / session-*）。
+  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  // 修复 1：汇报推送按真实 chatKey 前缀路由（codex-session- → codex）
+  assert.match(orch, /startsWith\('codex-session-'\) \? 'codex' : 'claude'/, 'commanderProviderOf 必须按真实前缀 codex-session- 判定')
+  assert.ok(!/startsWith\('codex::'\)/.test(orch), '幽灵前缀 codex:: 不得残留')
+  // 修复 2：解析池按 provider 隔离（登记表补池不得混入异 provider 条目）
+  assert.match(orch, /if \(entry\.provider !== provider\) continue/, 'resolveSessionPool 补池必须过滤异 provider 条目')
+  // 修复 3：启动窗口内秒败检测（claude resolve(exitCode) / codex resolve({ok})）
+  assert.match(orch, /function programmaticLaunchFailed\(provider, value\)/, '秒败判定函数')
+  assert.match(orch, /typeof value === 'number' && value !== 0/, 'claude exitCode 非 0 = 启动即败')
+  assert.match(orch, /value\.ok === false/, 'codex ok:false = 启动即败')
+  assert.match(orch, /resolve\(programmaticLaunchFailed\(provider, value\)\)/, '启动窗口 then 分支必须走秒败检测（不再无条件 sent:true）')
+  // 测试导出面（panel 用例直接锁行为）
+  assert.match(orch, /commanderProviderOf,\s*\n\s*programmaticLaunchFailed,/, '_internal 导出两个判定函数')
+})

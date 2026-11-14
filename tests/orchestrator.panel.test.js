@@ -595,6 +595,147 @@ test('delete 工具（beta.44）: 参数校验 + 目标不存在报错 + allowWr
   assert.deepEqual(deletedFiles, [], '任何拒绝路径都不得触碰文件')
 })
 
+// —— beta.45：codex 指挥官致盲三连修（汇报推送 provider 前缀 / 解析池隔离 / 派发秒败假成功）——
+// 真实故障（2026-11-14，gt-font-factory）：beta.33 起汇报推送把 codex 指挥官
+// （chatKey 实为 codex-session-* 前缀）误判为 claude，用 claude 执行器 resume
+// codex uuid 秒败 40+ 次 → 指挥官全天收不到 worker 汇报；自救时 send(provider:
+// 'claude') 又在"claude 池"命中 codex worker（登记表补池不分 provider）→ 错误
+// 执行器 + sent:true 假成功 → 反复重发无果 → 弃 codex 换 claude 新建，全体漂移。
+// 教训：本块全部使用真实格式 chatKey（codex-session-* / session-*）——此前的
+// `codex::` 假格式恰与 beta.33 笔误互相吻合，导致缺陷逃过全部既有测试。
+
+function registerBeta45Deps({ sent, running = {} } = {}) {
+  const mk = (provider, sessions) => ({
+    listProjectSessions: async () => sessions,
+    // 模拟两侧 handle 的真实返回形状：claude resolve(exitCode)，codex resolve({ok})
+    runProgrammaticQuery: async (p) => {
+      sent.push({ provider, payload: p })
+      return provider === 'claude' ? 0 : { ok: true, sessionId: p?.sessionId }
+    },
+    getRuntimeState: (k) => running[k] || null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+  orchestrator.registerOrchestratorProvider('claude', mk('claude', [])) // claude 侧本项目无会话（贴近当天现场）
+  orchestrator.registerOrchestratorProvider('codex', mk('codex', [
+    { chatKey: 'codex-session-chat-34-1794304236225', title: 'worker2', cliSessionId: '01a1c4df', filePath: 'rollout-34.jsonl', resumeAllowed: true, updatedAt: 300 },
+  ]))
+}
+
+test('指挥官 provider 判定（beta.45）: codex-session- 前缀 → codex，session- 前缀 → claude', () => {
+  const { commanderProviderOf } = orchestrator._internal
+  assert.equal(commanderProviderOf('codex-session-chat-72-1792572075712'), 'codex', 'codex UI 建会话 chatKey')
+  assert.equal(commanderProviderOf('codex-session-1783266317235-vvbt6l0b'), 'codex', 'codex 程序化 chatKey')
+  assert.equal(commanderProviderOf('session-chat-239-1794627607941'), 'claude', 'claude UI 建会话 chatKey')
+  assert.equal(commanderProviderOf('session-orch-mwg52gkxgv9e'), 'claude', 'claude 编排建 chatKey')
+})
+
+test('汇报推送路由（beta.45）: codex 指挥官的完成汇报走 codex 执行器，不再误入 claude', async () => {
+  orchestrator._internal.clearPendingReportsForTest()
+  const sent = []
+  registerBeta45Deps({ sent })
+  const commander = 'codex-session-chat-72-1792572075712'
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex-session-chat-34-1794304236225', title: 'worker2',
+    cwd: 'D:/gt-font-factory', by: commander, byCwd: 'D:/gt-font-factory', notifyDone: true,
+  })
+  orchestrator._internal.queueOrchDoneReport({ sessionId: 'codex-session-chat-34-1794304236225' })
+  await orchestrator._internal.flushOrchReports(commander)
+  const toCommander = sent.filter(s => s.payload?.sessionId === commander)
+  assert.equal(toCommander.length, 1, '汇报注入恰好一次')
+  assert.equal(toCommander[0].provider, 'codex', 'codex 指挥官由 codex 执行器唤醒（修复前：claude 执行器 resume codex uuid 必败）')
+  assert.equal(toCommander[0].payload?._orchestration?.report, true, 'report turn 断环豁免标记')
+  orchestrator._internal.clearPendingReportsForTest()
+})
+
+test('解析池隔离（beta.45）: create:true + 显式 provider 不再命中登记表异 provider 同名会话', async () => {
+  const sent = []
+  registerBeta45Deps({ sent })
+  const commander = { provider: 'codex', chatKey: 'codex-session-chat-72-1792572075712' }
+  const ctx = { cwd: 'D:/gt-font-factory', provider: 'codex', commander }
+  // 登记表预置 codex worker2（模拟此前编排过）——它不得混入"claude 池"
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex-session-chat-34-1794304236225', title: 'worker2',
+    cwd: 'D:/gt-font-factory', by: commander.chatKey, byCwd: 'D:/gt-font-factory', notifyDone: true,
+  })
+
+  // create:true + 显式 provider:'claude'：模型明确要建 claude worker——池隔离后
+  // claude 池无 worker2，直接按名新建 claude 会话（修复前：命中 codex worker2，
+  // claude 执行器 resume codex uuid，sent:true 假成功）
+  const created = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: 'Worker2', prompt: '你是 Worker2', provider: 'claude', create: true,
+  }, ctx)
+  assert.equal(created.isError, false, created.content?.[0]?.text)
+  const createdBody = JSON.parse(created.content[0].text)
+  assert.equal(createdBody.created, true)
+  assert.equal(createdBody.provider, 'claude')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].provider, 'claude', '由 claude 执行器新建（不再错发 codex 会话）')
+  assert.ok(String(sent[0].payload.sessionId).startsWith('session-orch'), '新建的是 claude chatKey')
+  // 登记表旧 codex 条目未被覆盖（两个目标并存，各归各 provider）
+  const targets = orchestrator._internal.getOrchestratedTargetsForTest()
+  assert.equal(targets.get('codex-session-chat-34-1794304236225')?.provider, 'codex')
+})
+
+test('解析池隔离（beta.45）: 池空时跨 provider 兜底仍跟随目标真实 provider 送达', async () => {
+  const sent = []
+  registerBeta45Deps({ sent })
+  const commander = { provider: 'codex', chatKey: 'codex-session-chat-72-1792572075712' }
+  const ctx = { cwd: 'D:/gt-font-factory', provider: 'codex', commander }
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex-session-chat-34-1794304236225', title: 'worker2',
+    cwd: 'D:/gt-font-factory', by: commander.chatKey, byCwd: 'D:/gt-font-factory', notifyDone: true,
+  })
+
+  // create 缺省（false）：claude 池（扫描空 + 无 claude 登记条目）未命中 +
+  // codex 侧精确命中 → beta.41 兜底跟随真实 provider，codex 执行器送达
+  // （指挥官传错 provider 也能到对的会话；池隔离不影响这条兜底链路）
+  const crossed = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: 'worker2', prompt: '继续', provider: 'claude',
+  }, ctx)
+  assert.equal(crossed.isError, false, crossed.content?.[0]?.text)
+  const crossBody = JSON.parse(crossed.content[0].text)
+  assert.equal(crossBody.provider, 'codex', '跨 provider 兜底跟随目标真实 provider')
+  assert.ok(crossBody.crossProvider, '带 crossProvider 标注')
+  assert.equal(sent.filter(s => s.provider === 'codex').length, 1, '由 codex 执行器送达')
+  assert.equal(sent.filter(s => s.provider === 'claude').length, 0, 'claude 执行器零调用')
+})
+
+test('派发秒败检测（beta.45）: 窗口内 CLI 秒退按失败上报，不再 sent:true 假成功', async () => {
+  const { programmaticLaunchFailed, launchQueryWithStartupWindow, ORCH_DISPATCH_STARTUP_WINDOW_MS } = orchestrator._internal
+  // 形状判定（claude resolve(exitCode) / codex resolve({ok,error})）
+  assert.ok(programmaticLaunchFailed('claude', -1), 'claude exitCode -1 = 秒败（No conversation found 场景）')
+  assert.equal(programmaticLaunchFailed('claude', 0), null, 'claude exitCode 0 = 正常秒完成')
+  assert.equal(programmaticLaunchFailed('claude', undefined), null, 'interrupt stream-input 立即返回（undefined）不算败')
+  assert.ok(programmaticLaunchFailed('codex', { ok: false, error: 'rollout missing' }), 'codex ok:false = 秒败')
+  assert.equal(programmaticLaunchFailed('codex', { ok: true }), null, 'codex ok:true = 正常')
+  assert.equal(programmaticLaunchFailed('codex', undefined), null, '形状缺失不算败')
+
+  // 启动窗口集成：秒败 resolve 立即返回错误；正常秒完成返回 null；超窗返回 null
+  const mkRt = (value) => ({ runProgrammaticQuery: async () => value, log: () => {} })
+  assert.ok(await launchQueryWithStartupWindow(mkRt(-1), 'claude', { sessionId: 'x' }), 'claude 秒败 → 错误字符串')
+  assert.ok(await launchQueryWithStartupWindow(mkRt({ ok: false, error: 'boom' }), 'codex', { sessionId: 'x' }), 'codex 秒败 → 错误字符串')
+  assert.equal(await launchQueryWithStartupWindow(mkRt(0), 'claude', { sessionId: 'x' }), null, '正常秒完成 → null')
+  assert.ok(ORCH_DISPATCH_STARTUP_WINDOW_MS > 0, '默认窗口常量在位')
+
+  // 全链路：send 到已有会话，目标 run 秒退 → 指挥官拿到 isError 而非 sent:true
+  const sentFail = []
+  orchestrator.registerOrchestratorProvider('claude', {
+    listProjectSessions: async () => [
+      { chatKey: 'session-chat-239-1794627607941', title: '速查工具', cliSessionId: 'e2ba4545', filePath: 'w.jsonl', resumeAllowed: true, updatedAt: 1 },
+    ],
+    runProgrammaticQuery: async (p) => { sentFail.push(p); return -1 }, // CLI 秒退（resume 找不到会话）
+    getRuntimeState: () => null, claimSession: async () => ({ ok: true }), abortSession: () => true, log: () => {},
+  })
+  const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: '速查工具', prompt: '继续',
+  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: { provider: 'codex', chatKey: 'codex-session-chat-72-1792572075712' } })
+  assert.equal(res.isError, true, '秒败必须如实报错')
+  assert.match(res.content[0].text, /发送失败|立即退出/, `错误文本可读：${res.content[0].text.slice(0, 120)}`)
+  assert.equal(sentFail.length, 1, '目标 run 确实被启动过一次')
+})
+
 // —— HTTP bridge（CodeX stdio MCP server → 主进程编排核心）——
 
 function rpcCall(port, token, body) {

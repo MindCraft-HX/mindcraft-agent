@@ -270,6 +270,26 @@ function createChatKeyForOrchestration(provider) {
 // 超窗仍在跑 = 派发成功异步执行（后台失败落日志，状态经 status/wait/UI 查询）。
 const ORCH_DISPATCH_STARTUP_WINDOW_MS = 3000
 
+/**
+ * 窗口内完成的 run 是否"启动即败"（beta.45）。
+ * claude 侧 handleClaudeAgentQuery resolve(exitCode)；codex 侧 resolve({ok,error})。
+ * 正常秒完成的任务（exitCode 0 / ok:true）返回 null（派发成功）。
+ */
+function programmaticLaunchFailed(provider, value) {
+  try {
+    if (provider === 'codex') {
+      if (value && typeof value === 'object' && value.ok === false) {
+        return `目标会话启动后立即退出：${value.error || '未知错误'}`
+      }
+      return null
+    }
+    if (typeof value === 'number' && value !== 0) {
+      return `目标会话启动后立即退出（exitCode ${value}，常见原因：resume 的会话文件不存在 / CLI 启动失败）`
+    }
+  } catch (_) { /* 形状异常按成功处理，交由 status/wait 兜底 */ }
+  return null
+}
+
 function launchQueryWithStartupWindow(rt, provider, payload, windowMs = ORCH_DISPATCH_STARTUP_WINDOW_MS) {
   return new Promise((resolve) => {
     let settled = false
@@ -280,11 +300,16 @@ function launchQueryWithStartupWindow(rt, provider, payload, windowMs = ORCH_DIS
     }, windowMs)
     if (typeof timer.unref === 'function') timer.unref() // 不 hold 事件循环（测试/CLI 场景）
     Promise.resolve(rt.runProgrammaticQuery(payload)).then(
-      () => {
+      (value) => {
         if (settled) return
         settled = true
         clearTimeout(timer)
-        resolve(null) // turn 已完成（同样算派发成功）
+        // beta.45 窗口内完成 ≠ 必然成功：CLI 启动即退（如 resume 找不到会话——
+        // "No conversation found" exitCode -1）时 runProgrammaticQuery 也 resolve，
+        // 此前一律算"派发成功"返回 sent:true 假成功（真实故障：指挥官以为指令
+        // 已送达，反复重发无果，最终弃 codex 侧换 claude 新建，worker 全体漂移）。
+        // 秒败如实上报，send/report-push/queue 各调用方走既有失败分支。
+        resolve(programmaticLaunchFailed(provider, value))
       },
       (err) => {
         if (settled) {
@@ -406,7 +431,13 @@ function recordOrchestratedTarget(entry) {
 const pendingReports = new Map() // commanderChatKey -> { byCwd, items: Map<targetChatKey, item>, timer, attempts }
 
 function commanderProviderOf(chatKey) {
-  return String(chatKey || '').startsWith('codex::') ? 'codex' : 'claude'
+  // beta.45 修复：codex 会话 chatKey 恒为 `codex-session-` 前缀（如
+  // codex-session-chat-72-*、codex-session-1783*），claude 恒为 `session-` 前缀。
+  // 此前误判 `'codex::'`（beta.33 笔误，该格式从未存在过）——codex 指挥官的
+  // 完成汇报推送全部按 claude 路由，用 claude 执行器 resume codex 的 uuid
+  // 必然 "No conversation found" 秒败，指挥官全天收不到任何 worker 汇报
+  // （2026-11-14 实测 40+ 次推送无一成功，间接引发 worker 全体漂移 claude）。
+  return String(chatKey || '').startsWith('codex-session-') ? 'codex' : 'claude'
 }
 
 /** 目标 transcript 尾部提取最后一条 assistant 回复（失败返回空串，推送降级）。 */
@@ -619,7 +650,14 @@ async function resolveSessionPool(ctxCwd, provider, opts = {}) {
   const poolKeys = new Set(pool.map(s => s?.chatKey).filter(Boolean))
   const commanderKey = opts.commanderKey || ''
   for (const entry of orchestratedTargets.values()) {
-    if (commanderKey && (entry.by !== commanderKey || entry.provider !== provider)) continue
+    // beta.45 池按 provider 隔离（一线根治）：登记表是跨 provider 全局的，
+    // 不过滤会混入异 provider 会话——真实故障：codex 指挥官 send(provider:'claude')
+    // 在"claude 池"里命中 codex worker，指令被发往 claude 执行器（resume codex
+    // uuid 秒败）。matchSessionWithFallback 的登记条目 provider 跟随（beta.42）
+    // 是二线兜底，此处从源头保证池纯净。跨项目指挥不受影响：同 provider 的
+    // 跨 cwd 条目照常补入；跨 provider 指挥仍走 beta.41 未命中兜底链路。
+    if (entry.provider !== provider) continue
+    if (commanderKey && entry.by !== commanderKey) continue
     if (!poolKeys.has(entry.chatKey)) pool.push(orchestratedTargetToSummary(entry))
   }
   return pool
@@ -1628,6 +1666,9 @@ module.exports = {
     formatOrchReport,
     ORCH_REPORT_COALESCE_MS,
     ORCH_REPORT_MAX_ATTEMPTS,
+    // beta.45：汇报推送 provider 判定 + 派发秒败检测
+    commanderProviderOf,
+    programmaticLaunchFailed,
     getPendingReportsForTest: () => pendingReports,
     clearPendingReportsForTest: () => {
       for (const batch of pendingReports.values()) {

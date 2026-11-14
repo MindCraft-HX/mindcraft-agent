@@ -479,11 +479,18 @@ test('resolveSessionPool: 本项目扫描 ∪ 登记表，按 chatKey 去重不�
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'codex', chatKey: 'codex::xproj-7777', title: '远端codex会话', cwd: 'D:/far', by: 'x',
   })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::xproj-8888', title: '跨项目claude会话', cwd: 'D:/far', by: 'x',
+  })
   const pool = await orchestrator._internal.resolveSessionPool('D:/proj', 'claude')
   const keys = pool.map(s => s.chatKey)
   assert.equal(keys.filter(k => k === 'claude::cmd-aabbccdd-2222').length, 1, '同 chatKey 不得重复')
   assert.ok(keys.includes('claude::cmd-aabbccdd-1111'), '本项目扫描会话在池内')
-  assert.ok(keys.includes('codex::xproj-7777'), '登记表跨 provider 条目入池（send 可直接选中）')
+  // beta.45 池按 provider 隔离：codex 登记条目不得混入 claude 池（真实故障：
+  // send(provider:'claude') 命中 codex worker → claude 执行器 resume codex
+  // uuid 秒败 + sent:true 假成功）；同 provider 跨项目条目照常补入
+  assert.ok(!keys.includes('codex::xproj-7777'), '登记表异 provider 条目不入池（跨 provider 走 beta.41 未命中兜底）')
+  assert.ok(keys.includes('claude::xproj-8888'), '同 provider 跨项目条目照常入池（跨项目指挥不受影响）')
 })
 
 test('toolListSessions recent:true: 跨项目跨 provider 列登记表会话，带 project/cwd 标注', async () => {
