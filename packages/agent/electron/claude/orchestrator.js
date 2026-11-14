@@ -22,11 +22,16 @@
 // 让渲染端预创建目标会话（见 claudeAgent.js / codexAgent.js 接线）。
 
 const ORCHESTRATOR_MCP_SERVER_NAME = 'mindcraft-orchestrator'
-const ORCHESTRATOR_MCP_VERSION = '1.3.1'
+const ORCHESTRATOR_MCP_VERSION = '1.3.2'
 const CHAT_KEY_TAIL_MIN_LEN = 6
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
 const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1000
 const WAIT_POLL_INTERVAL_MS = 2000
+// 完成推送攒批窗口（beta.33）：窗口内多个子会话完成合并成一条汇报注入指挥
+// 会话（子会话结果间可能有顺序关联，逐条唤醒会漏用兄弟结论）
+const ORCH_REPORT_COALESCE_MS = 5000
+// 推送注入失败重试上限（防风暴；失败明细落 orchestrate-report-push-error 日志）
+const ORCH_REPORT_MAX_ATTEMPTS = 3
 const PROVIDERS = ['claude', 'codex']
 
 // zod 由 claude-agent-sdk 依赖并扁平安装；loader 在运行环境注入（测试可替换）。
@@ -86,6 +91,8 @@ function subscribeTurnDone(chatKey, fn) {
 function notifyOrchestratorTurnDone(payload) {
   const chatKey = payload?.sessionId || ''
   if (!chatKey) return
+  // 完成推送入批（beta.33）：非编排目标/关闭推送的面板派活在内部自行过滤
+  try { queueOrchDoneReport(payload) } catch (_) { /* 推送失败不影响 done 分发 */ }
   const set = turnDoneListeners.get(chatKey)
   if (!set || set.size === 0) return
   for (const fn of [...set]) {
@@ -285,6 +292,10 @@ function recordOrchestratedTarget(entry) {
     updatedAt: entry.updatedAt || Date.now(),
     fileSizeBytes: entry.fileSizeBytes || 0,
     by: entry.by || '',
+    // 派发者上下文（beta.33 完成推送）：byCwd = 指挥会话自己的项目目录（跨项目
+    // 派发时与目标 cwd 不同，注入指挥会话必须用它）；notifyDone=false 不推送
+    ...(entry.byCwd ? { byCwd: String(entry.byCwd) } : {}),
+    notifyDone: entry.notifyDone !== false,
     // 最近派发的任务摘要（beta.32）：跨项目/跨 provider 行的"实质内容"——
     // 面板本地 chats 摘要只覆盖当前项目，登记行带 prompt 摘要兜底展示
     lastPrompt: normalizeLastPrompt(entry.lastPrompt),
@@ -297,6 +308,147 @@ function recordOrchestratedTarget(entry) {
       .slice(0, orchestratedTargets.size - ORCHESTRATED_TARGETS_LIMIT)
     for (const [k] of stale) orchestratedTargets.delete(k)
   }
+}
+
+// —— 完成推送（beta.33）：子会话 turn 结束 → 聚合汇报注入指挥会话 ——
+// 攒批（coalescing）：窗口（ORCH_REPORT_COALESCE_MS）内多个子会话完成合并成
+// 一条推送、指挥会话一个 turn 通盘处理；指挥会话 busy 则继续攒到空闲——避免
+// 逐条唤醒导致"处理 2 号汇报时 3 号结论不在上下文"的信息浪费。摘要读目标
+// transcript 尾部（500 字截断，不丢关键信息也不灌全文，完整内容可打开目标
+// 会话查看）。推送 turn 标记 _orchestration.report=true：断环豁免（report
+// turn 是指挥官的决策 turn，保留完整编排权），且注入失败自动重试（≤3 次）。
+
+const pendingReports = new Map() // commanderChatKey -> { byCwd, items: Map<targetChatKey, item>, timer, attempts }
+
+function commanderProviderOf(chatKey) {
+  return String(chatKey || '').startsWith('codex::') ? 'codex' : 'claude'
+}
+
+/** 目标 transcript 尾部提取最后一条 assistant 回复（失败返回空串，推送降级）。 */
+function extractReportSummary(entry, payload) {
+  const filePath = payload?.filePath || entry.filePath || ''
+  if (!filePath) return ''
+  try {
+    const { extractLastAssistantSummary } = require('../sessionTitleUtils')
+    return extractLastAssistantSummary(filePath, entry.provider)
+  } catch (_) { return '' }
+}
+
+/** AGENT_DONE 入批：同目标重复 done 取最新；面板派活（console）/notify 关闭跳过。 */
+function queueOrchDoneReport(payload) {
+  const chatKey = String(payload?.sessionId || '')
+  const entry = chatKey ? orchestratedTargets.get(chatKey) : null
+  if (!entry) return
+  if (entry.notifyDone === false) return
+  const by = entry.by || ''
+  if (!by || by === 'console' || by === chatKey) return
+  // byCwd 缺失（无法定位指挥会话项目）宁可不推不错推；登记表是内存态，
+  // 所有行都经 send 登记（必带 byCwd），此分支实际只防手写测试数据
+  if (!entry.byCwd) return
+  let batch = pendingReports.get(by)
+  if (!batch) {
+    batch = { byCwd: entry.byCwd, items: new Map(), timer: null, attempts: 0 }
+    pendingReports.set(by, batch)
+  }
+  batch.byCwd = entry.byCwd
+  batch.items.set(chatKey, {
+    targetChatKey: chatKey,
+    title: entry.title,
+    provider: entry.provider,
+    cwd: entry.cwd || '',
+    reason: payload?.reason === 'aborted' ? 'aborted' : 'completed',
+    doneAt: Date.now(),
+    summary: extractReportSummary(entry, payload),
+  })
+  if (batch.timer) clearTimeout(batch.timer)
+  batch.timer = setTimeout(() => { void flushOrchReports(by) }, ORCH_REPORT_COALESCE_MS)
+  if (typeof batch.timer.unref === 'function') batch.timer.unref()
+}
+
+/** 攒批到期冲刷：指挥会话空闲 → 注入合并汇报；busy → 续攒等空闲。 */
+async function flushOrchReports(commanderChatKey) {
+  const batch = pendingReports.get(commanderChatKey)
+  if (!batch || batch.items.size === 0) { pendingReports.delete(commanderChatKey); return }
+  const provider = commanderProviderOf(commanderChatKey)
+  let rt
+  try { rt = resolveDeps(provider) } catch (_) { pendingReports.delete(commanderChatKey); return }
+  let state = null
+  try { state = rt.getRuntimeState(commanderChatKey) } catch (_) {}
+  if (state?.running && !state.resultReceived) {
+    // 指挥会话在跑：续攒（新到达的完成自动并入同一批，不丢）
+    if (batch.timer) clearTimeout(batch.timer)
+    batch.timer = setTimeout(() => { void flushOrchReports(commanderChatKey) }, ORCH_REPORT_COALESCE_MS)
+    if (typeof batch.timer.unref === 'function') batch.timer.unref()
+    return
+  }
+  pendingReports.delete(commanderChatKey)
+  if (batch.timer) clearTimeout(batch.timer)
+  const items = [...batch.items.values()].sort((a, b) => a.doneAt - b.doneAt)
+  const stillRunning = listRunningTargetsOf(commanderChatKey)
+  const prompt = formatOrchReport(items, stillRunning)
+  rt.log(`${provider}:orchestrate-report-push`, {
+    commander: commanderChatKey,
+    targets: items.map(i => `${i.provider}:${i.targetChatKey}`),
+    count: items.length,
+    attempt: (batch.attempts || 0) + 1,
+    ...(stillRunning.length ? { stillRunning: stillRunning.map(s => s.title) } : {}),
+  })
+  const launchErr = await launchQueryWithStartupWindow(rt, provider, {
+    prompt,
+    cwd: batch.byCwd,
+    sessionId: commanderChatKey,
+    ...(provider === 'claude' ? { runMode: 'edit_automatically' } : {}),
+    _orchestration: {
+      by: 'orchestration-report',
+      // 断环豁免标记：report turn 是指挥官的决策 turn，保留完整编排权
+      report: true,
+      targets: items.map(i => ({ title: i.title, chatKey: i.targetChatKey, provider: i.provider })),
+    },
+  })
+  if (launchErr) {
+    // 注入失败不丢汇报：重入批重试（≤3 次），超限落日志（指挥会话可能已被删除）
+    if ((batch.attempts || 0) + 1 < ORCH_REPORT_MAX_ATTEMPTS) {
+      const retry = { byCwd: batch.byCwd, items: batch.items, timer: null, attempts: (batch.attempts || 0) + 1 }
+      pendingReports.set(commanderChatKey, retry)
+      retry.timer = setTimeout(() => { void flushOrchReports(commanderChatKey) }, ORCH_REPORT_COALESCE_MS)
+      if (typeof retry.timer.unref === 'function') retry.timer.unref()
+    }
+    rt.log(`${provider}:orchestrate-report-push-error`, {
+      commander: commanderChatKey,
+      error: String(launchErr).slice(0, 300),
+      dropped: (batch.attempts || 0) + 1 >= ORCH_REPORT_MAX_ATTEMPTS,
+    })
+  }
+}
+
+/** 该指挥官名下仍在运行的其他编排目标（汇报附全貌，辅助叫停/再派决策）。 */
+function listRunningTargetsOf(commanderChatKey) {
+  const out = []
+  for (const entry of orchestratedTargets.values()) {
+    if (entry.by !== commanderChatKey) continue
+    let running = false
+    try {
+      const state = resolveDeps(entry.provider).getRuntimeState(entry.chatKey)
+      running = Boolean(state?.running && !state.resultReceived)
+    } catch (_) {}
+    if (running) out.push({ title: entry.title, provider: entry.provider, chatKeyTail: String(entry.chatKey).slice(-8) })
+  }
+  return out
+}
+
+function formatOrchReport(items, stillRunning) {
+  const lines = items.map((it, idx) => {
+    const tail = String(it.targetChatKey).slice(-8)
+    const verdict = it.reason === 'aborted' ? '已被停止' : '已完成'
+    const summary = it.summary
+      ? `，结果摘要：${it.summary}`
+      : '（未能提取结果摘要，可打开该会话或用 orchestrate_status 查看）'
+    return `${idx + 1}. [${it.provider}] ${it.title}（尾号 ${tail}）${verdict}${summary}`
+  })
+  const runningLine = stillRunning.length
+    ? `\n\n仍在运行的子会话：${stillRunning.map(s => `${s.title}（${s.provider}，尾号 ${s.chatKeyTail}）`).join('、')}——可 orchestrate_wait 继续等或 orchestrate_stop 叫停。`
+    : ''
+  return `【编排汇报】以下 ${items.length} 个子会话本轮已结束，结果可能相互关联，请通盘考虑后再决定下一步（验收/追问/派发新任务）：\n${lines.join('\n')}${runningLine}`
 }
 
 /** 登记表条目转 matchSession 可用的 summary 形状（带 cwd，跨项目执行依据）。 */
@@ -431,7 +583,7 @@ async function toolSend(args) {
         },
       })
       if (launchErr) return textResult(`创建并发送失败：${launchErr}`, true)
-      recordOrchestratedTarget({ provider, chatKey, title: name, cwd: this.cwd, by: this.commander?.chatKey || '', lastPrompt: prompt })
+      recordOrchestratedTarget({ provider, chatKey, title: name, cwd: this.cwd, by: this.commander?.chatKey || '', byCwd: this.cwd, notifyDone: args?.notify !== false, lastPrompt: prompt })
       return textResult(JSON.stringify({
         sent: true,
         created: true,
@@ -515,6 +667,8 @@ async function toolSend(args) {
     updatedAt: target.updatedAt,
     fileSizeBytes: target.fileSize,
     by: this.commander?.chatKey || '',
+    byCwd: this.cwd,
+    notifyDone: args?.notify !== false,
     lastPrompt: prompt,
   })
 
@@ -647,7 +801,8 @@ function buildToolSpecs() {
         '目标可为跨项目会话（list_sessions 里带 project/cwd 标注的会话可直接发送，transcript 落在目标项目）。' +
         '参数：session（标题或 chatKey 尾号）、prompt（完整指令文本）、run_mode（仅 claude：edit_automatically 默认自动执行；ask_before_edits 则目标会话内逐步确认）、' +
         'create（目标不存在且无近似会话时自动以 session 为名新建会话并直接派发，claude/codex 均支持，适合为新任务开新 worker；多命中歧义时报错并列出候选，需精确引用）' +
-        'wait（默认 false 立即返回；true 则阻塞到目标会话本轮完成）、timeout_seconds（wait 模式超时，默认 1800）。' +
+        'wait（默认 false 立即返回；true 则阻塞到目标会话本轮完成）、timeout_seconds（wait 模式超时，默认 1800）、' +
+        'notify（默认 true：目标完成后自动推送汇报到本会话，多个子会话完成会合并成一条，无需轮询）。' +
         '同会话运行中不可重复发送（返回 busy），先 orchestrate_wait。',
       inputSchema: {
         session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）；create:true 时为新会话名称'),
@@ -656,6 +811,7 @@ function buildToolSpecs() {
         create: zz.boolean().optional().describe('默认 false；目标不存在且无近似会话时会自动新建并派发（返回 autoCreated），多命中歧义时仍报错需精确引用；显式传 true 强制按新建处理'),
         wait: zz.boolean().optional().describe('默认 false；true 时阻塞等待目标会话本轮完成'),
         timeout_seconds: timeoutParam,
+        notify: zz.boolean().optional().describe('默认 true：目标完成后推送汇报到本会话（多目标完成自动合并成一条推送），false 关闭'),
         provider: providerParam,
       },
       handler: toolSend,
@@ -881,5 +1037,18 @@ module.exports = {
     recordOrchestratedTarget,
     getOrchestratedTargetsForTest: () => orchestratedTargets,
     resolveSessionPool,
+    // 完成推送（beta.33）：攒批/冲刷/格式化 + 测试隔离
+    queueOrchDoneReport,
+    flushOrchReports,
+    formatOrchReport,
+    ORCH_REPORT_COALESCE_MS,
+    ORCH_REPORT_MAX_ATTEMPTS,
+    getPendingReportsForTest: () => pendingReports,
+    clearPendingReportsForTest: () => {
+      for (const batch of pendingReports.values()) {
+        if (batch.timer) clearTimeout(batch.timer)
+      }
+      pendingReports.clear()
+    },
   },
 }

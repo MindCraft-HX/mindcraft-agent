@@ -332,9 +332,43 @@ function extractCodexSessionSummary(filePath, collectSessionTailRiskSummary) {
   }
 }
 
+/**
+ * 提取会话最后一条 assistant 回复摘要（编排完成推送用，beta.33）。
+ * 从 transcript 尾部从后往前找：claude 为 type:'assistant' 的 message.content
+ * text 项；codex 为 event_msg/agent_message 或 response_item/message(role:assistant)。
+ * 单行化 + 截断（推送消息要控制长度，完整内容指挥会话可打开目标会话查看）。
+ * @param {string} filePath transcript 路径（claude jsonl / codex rollout jsonl）
+ * @param {'claude'|'codex'} provider
+ * @returns {string} 摘要（找不到返回空串）
+ */
+function extractLastAssistantSummary(filePath, provider) {
+  const lines = readTailLines(filePath, 256 * 1024)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const row = safeParseJson(lines[i])
+    if (!row) continue
+    let text = ''
+    if (provider === 'codex') {
+      if (row.type === 'event_msg' && row.payload?.type === 'agent_message') {
+        text = String(row.payload.message || '')
+      } else if (row.type === 'response_item' && row.payload?.type === 'message' && row.payload.role === 'assistant') {
+        const content = Array.isArray(row.payload.content) ? row.payload.content : []
+        text = content.map(c => (c && typeof c.text === 'string') ? c.text : '').join('\n')
+      }
+    } else {
+      if (row.type !== 'assistant' || !row.message) continue
+      const content = Array.isArray(row.message.content) ? row.message.content : []
+      text = content.filter(c => c && c.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
+    }
+    text = String(text || '').trim()
+    if (text) return text.replace(/\s+/g, ' ').trim().slice(0, 500)
+  }
+  return ''
+}
+
 module.exports = {
   extractClaudeSessionTitle,
   extractCodexSessionSummary,
+  extractLastAssistantSummary,
   findCustomTitleInLines,
   isCodexSubagentThreadMeta,
   readCodexSessionMetaFromFile,

@@ -2,7 +2,9 @@
 
 > 状态：P1 已落地（2026-11-13，双 provider + 指挥控制台 + 预激活；beta.30 起支持
 > 跨项目目标与"最近激活"面板；beta.31 起 send 自动新建兜底 + 派发启动窗口 +
-> 编排总开关 + 空活动隐藏控制台）。本文是该能力的架构契约，改动编排行为前先读本文。
+> 编排总开关 + 空活动隐藏控制台；beta.32 起控制台行带最近任务摘要；
+> **beta.33 起完成推送**：子会话完成自动汇报注入指挥会话（攒批合并））。
+> 本文是该能力的架构契约，改动编排行为前先读本文。
 > 关联代码：`packages/agent/electron/claude/orchestrator.js`（编排核心，provider 无关）、
 > `packages/agent/electron/orchestratorBridge/`（CodeX 触发面）、
 > `claudeAgent.js` / `codexAgent.js`（驱动层接线）、
@@ -141,6 +143,33 @@ tools/call 有 **300s 硬超时**——beta.30 实测（gt-font-factory）：长
 - codex 会话不注入 stdio MCP（`mcp_servers` config 覆盖不加）；
 - 指挥控制台 tab 隐藏（双视图）；面板 send/stop IPC 直接拒绝；
 - 进行中的编排任务不受影响（只挡新注入/新分派入口）。
+
+### 3.1.3 完成推送（beta.33，攒批合并注入指挥会话）
+
+`orchestrate_send` 默认 `notify:true`：目标 turn 结束时自动把汇报注入**指挥会话**
+（agent-to-agent 闭环，指挥官无需轮询）。核心行为（`queueOrchDoneReport` /
+`flushOrchReports`，挂在 `notifyOrchestratorTurnDone` 单点 observer 上）：
+
+- **攒批（coalescing）**：5s 窗口（`ORCH_REPORT_COALESCE_MS`）内多个子会话完成
+  合并成**一条**推送、指挥会话一个 turn 通盘处理——子会话结果间可能有顺序关联
+  （3 号结论对 2 号的处置有用），逐条唤醒会漏用兄弟结论；
+- **busy 续攒**：指挥会话运行中不注入，继续攒到空闲（新到达的完成自动并入同批）；
+- **不丢信息**：每个目标带 transcript 尾部提取的最后一条 assistant 回复（500 字
+  截断，`extractLastAssistantSummary`，claude/codex 双格式），提取失败提示"打开
+  目标会话查看"；汇报还附**仍在运行的其他子会话**清单（辅助叫停/再派决策）；
+  注入失败重入批重试 ≤3 次（`ORCH_REPORT_MAX_ATTEMPTS`），超限落
+  `orchestrate-report-push-error` 日志（dropped:true）；
+- **断环豁免**：推送注入的 turn 带 `_orchestration.report:true`——它是"指挥官被
+  唤醒的决策 turn"，双 provider 的断环规则（被编排驱动只给只读工具）必须豁免，
+  指挥官保留完整编排权；注入渲染复用 `_orchestrated` 气泡（by=orchestration-report）；
+- **跳过推送**：面板派活（by=console，人自己在看控制台）、`notify:false`（send
+  参数按次关闭）、登记行无 `byCwd`（无法定位指挥会话项目，宁可不推不错推）；
+- **嵌套语义**：指挥 B 本身被 A 驱动时，B 的 worker 完成同样推给 B（B 空闲后注入，
+  report turn 有全权）；`by` 为最近派发者——多指挥官场景"谁最后派的活谁收汇报"。
+
+token 提示：推送会自动开启指挥会话新 turn（消费 token），闭环长任务链可按次
+`notify:false` 关闭。`orchestrate_wait` 仍是有效的主动同步原语（事件驱动秒回），
+推送只是让"等结果"从 pull 变 push。
 
 ### 3.2 跨项目目标（beta.30）
 

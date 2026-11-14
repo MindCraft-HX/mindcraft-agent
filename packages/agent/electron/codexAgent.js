@@ -2689,7 +2689,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           if (orchestrationEnabled) {
             try {
               const bridge = await ensureOrchestratorBridge()
-              const allowWrite = !(_orchestration && _orchestration.by)
+              // 断环：被编排驱动的 turn 只给只读工具；report turn（完成推送唤醒的
+              // 指挥官决策 turn，beta.33）豁免——指挥官需要完整编排权处理汇报
+              const allowWrite = !(_orchestration && _orchestration.by && _orchestration.report !== true)
               const serverScript = resolveOrchestratorServerScript()
               orchestrationExtraEnv = {
                 ELECTRON_RUN_AS_NODE: '1',

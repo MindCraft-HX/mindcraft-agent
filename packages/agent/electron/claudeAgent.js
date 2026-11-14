@@ -2854,7 +2854,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       const server = await orchestrator.buildOrchestratorMcpServer({
         cwd: resolvedCwd,
         commander: { provider: 'claude', chatKey: commanderChatKey || '' },
-        orchestrationDriven: Boolean(orchestration?.by),
+        // 断环：被编排驱动的 turn 只注入只读工具；report turn（完成推送唤醒的
+        // 指挥官决策 turn，beta.33）豁免——指挥官需要完整编排权处理汇报
+        orchestrationDriven: Boolean(orchestration?.by) && orchestration?.report !== true,
       })
       if (!server) return {}
       return { mcpServers: { [orchestrator.ORCHESTRATOR_MCP_SERVER_NAME]: server } }

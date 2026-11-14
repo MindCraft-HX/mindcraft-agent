@@ -265,6 +265,31 @@ test('编排总开关 + 空活动隐藏控制台 + 派发启动窗口（beta.31�
   assert.ok((orch.match(/lastPrompt: prompt/g) || []).length >= 2, 'send/create 两条登记路径都必须传派发 prompt')
   const panel = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
   assert.match(panel, /row\.lastPrompt/, '面板 activityText 必须回落登记行 lastPrompt')
+})
+
+test('完成推送（beta.33）：攒批合并注入指挥会话 + report 断环豁免', () => {
+  // 背景：wait 是指挥官主动 pull；子会话完成无人推送时指挥官只能轮询。
+  // 完成事件（AGENT_DONE）已单点汇聚 notifyOrchestratorTurnDone——在此挂
+  // 推送器：攒批窗口内多个完成合并成一条注入（子会话结果可能有顺序关联，
+  // 逐条唤醒会漏用兄弟结论），指挥会话 busy 续攒，失败重试 ≤3 次。
+  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  assert.match(orch, /ORCH_REPORT_COALESCE_MS = 5000/, '攒批窗口常量')
+  assert.match(orch, /ORCH_REPORT_MAX_ATTEMPTS = 3/, '推送重试上限')
+  assert.match(orch, /function queueOrchDoneReport/, '入批函数')
+  assert.match(orch, /function flushOrchReports/, '冲刷函数')
+  assert.match(orch, /orchestrate-report-push/, '推送落取证日志')
+  assert.match(orch, /orchestrate-report-push-error/, '失败/放弃落日志')
+  assert.match(orch, /report: true,/, '推送 turn 带 report 标记（断环豁免依据）')
+  assert.match(orch, /byCwd: entry\.byCwd/, '登记行必须带指挥会话 cwd（byCwd）')
+  assert.match(orch, /notify: zz\.boolean\(\)\.optional\(\)/, 'send schema 必须有 notify 参数')
+  // 摘要提取：transcript 尾部最后一条 assistant 回复（claude/codex 双格式）
+  const titleUtils = read('packages/agent/electron/sessionTitleUtils.js')
+  assert.match(titleUtils, /function extractLastAssistantSummary/, '尾部摘要提取函数')
+  // report turn = 指挥官被唤醒的决策 turn，双 provider 断环规则必须豁免
+  const claudeAgent = read('packages/agent/electron/claudeAgent.js')
+  assert.match(claudeAgent, /orchestrationDriven: Boolean\(orchestration\?\.by\) && orchestration\?\.report !== true/, 'claude 断环必须豁免 report turn')
+  const codexAgent = read('packages/agent/electron/codexAgent.js')
+  assert.match(codexAgent, /_orchestration\.report !== true/, 'codex 断环必须豁免 report turn')
 
   // 控制台 tab：空活动隐藏（双视图），独立 5s 探测（面板卸载后轮询停转的补偿）
   for (const view of ['claudeCode', 'codeX']) {

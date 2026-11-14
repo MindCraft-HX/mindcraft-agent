@@ -23,6 +23,7 @@ const SESSIONS = [
 // 登记表是模块级状态（beta.30 跨项目编排活动表），用例间显式清空防泄漏
 beforeEach(() => {
   orchestrator._internal.clearOrchestratedTargetsForTest()
+  orchestrator._internal.clearPendingReportsForTest()
 })
 
 test('matchSession: title 精确匹配（忽略大小写）', () => {
@@ -573,4 +574,147 @@ test('登记表 LRU：上限 30，最旧（lastAt）淘汰', () => {
   assert.ok(!table.has('claude::lru-0004'))
   assert.ok(table.has('claude::lru-0005'), '第 6 条起保留')
   assert.ok(table.has('claude::lru-0034'), '最新条目保留')
+})
+
+// —— beta.33：完成推送（攒批合并注入指挥会话，不逐条唤醒）——
+
+const CMD = 'claude::cmd-aabbccdd-1111'
+
+function setupReportRuntime({ injected = [], logs = [], runImpl, stateOf } = {}) {
+  orchestrator.initOrchestrator({
+    listProjectSessions: async () => SESSIONS,
+    runProgrammaticQuery: runImpl || (async (p) => { injected.push(p) }),
+    getRuntimeState: stateOf || (() => null),
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: (e, d) => logs.push([e, d]),
+  })
+}
+
+test('完成推送：多个目标完成合并成一条汇报注入指挥会话（攒批）', async () => {
+  const injected = []
+  const logs = []
+  setupReportRuntime({ injected, logs })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '矢量算法V3优化2', cwd: 'D:/proj',
+    by: CMD, byCwd: 'D:/proj',
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex::xproj-worker-9527', title: '跨项目codex工人', cwd: 'D:/other',
+    by: CMD, byCwd: 'D:/proj',
+  })
+  orchestrator.notifyOrchestratorTurnDone({ sessionId: 'claude::cmd-aabbccdd-2222' })
+  orchestrator.notifyOrchestratorTurnDone({ sessionId: 'codex::xproj-worker-9527', reason: 'aborted' })
+  const pending = orchestrator._internal.getPendingReportsForTest()
+  assert.equal(pending.size, 1, '同指挥官合并成一批')
+  assert.equal(pending.get(CMD).items.size, 2, '两个目标并入同批')
+  await orchestrator._internal.flushOrchReports(CMD)
+  assert.equal(injected.length, 1, '必须恰好一次注入（一条合并汇报，不逐条唤醒）')
+  const prompt = injected[0].prompt
+  assert.ok(prompt.includes('编排汇报'), '汇报标头')
+  assert.ok(prompt.includes('矢量算法V3优化2') && prompt.includes('跨项目codex工人'), '两个目标都在')
+  assert.ok(prompt.includes('已被停止'), 'aborted 目标标注已停止')
+  assert.ok(prompt.includes('未能提取结果摘要'), '摘要提取失败时提示查全文（不丢线索）')
+  // 注入目标 = 指挥会话（by 前缀解析 provider），cwd = 指挥会话项目目录
+  assert.equal(injected[0].sessionId, CMD)
+  assert.equal(injected[0].cwd, 'D:/proj')
+  assert.equal(injected[0]._orchestration.report, true, 'report 标记（断环豁免依据）')
+  assert.equal(injected[0]._orchestration.targets.length, 2)
+  assert.ok(logs.some(([e]) => e === 'claude:orchestrate-report-push'), '推送落取证日志')
+})
+
+test('完成推送：指挥会话 busy 时续攒，空闲后合并注入', async () => {
+  const injected = []
+  let commanderBusy = true
+  setupReportRuntime({
+    injected,
+    stateOf: (chatKey) => (chatKey === CMD && commanderBusy ? { running: true, resultReceived: false, runId: 'r1' } : null),
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '优化2', cwd: 'D:/proj', by: CMD, byCwd: 'D:/proj',
+  })
+  orchestrator.notifyOrchestratorTurnDone({ sessionId: 'claude::cmd-aabbccdd-2222' })
+  await orchestrator._internal.flushOrchReports(CMD)
+  assert.equal(injected.length, 0, 'busy 不得注入')
+  assert.ok(orchestrator._internal.getPendingReportsForTest().has(CMD), '批保留续攒')
+  // busy 期间又有目标完成 → 并入同批（不丢）
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-3333', title: '优化3', cwd: 'D:/proj', by: CMD, byCwd: 'D:/proj',
+  })
+  orchestrator.notifyOrchestratorTurnDone({ sessionId: 'claude::cmd-aabbccdd-3333' })
+  commanderBusy = false
+  await orchestrator._internal.flushOrchReports(CMD)
+  assert.equal(injected.length, 1)
+  assert.ok(injected[0].prompt.includes('优化2') && injected[0].prompt.includes('优化3'), '续攒期间到达的完成并入同批')
+})
+
+test('完成推送：面板派活（console）/notify:false 不推送', () => {
+  const injected = []
+  setupReportRuntime({ injected })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '面板派的目标', cwd: 'D:/proj',
+    by: 'console', byCwd: 'D:/proj',
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-3333', title: '关闭推送', cwd: 'D:/proj',
+    by: CMD, byCwd: 'D:/proj', notifyDone: false,
+  })
+  orchestrator.notifyOrchestratorTurnDone({ sessionId: 'claude::cmd-aabbccdd-2222' })
+  orchestrator.notifyOrchestratorTurnDone({ sessionId: 'claude::cmd-aabbccdd-3333' })
+  assert.equal(orchestrator._internal.getPendingReportsForTest().size, 0, '两种情况均不入批')
+})
+
+test('完成推送：摘要读 transcript 尾部（claude/codex 双格式）', async () => {
+  const os = require('node:os')
+  const fs = require('node:fs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-report-'))
+  const claudeFile = path.join(dir, 'w2.jsonl')
+  fs.writeFileSync(claudeFile, [
+    JSON.stringify({ type: 'user', message: { content: '任务' } }),
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'claude 工人最终结论：压缩到 1.9MB' }] } }),
+    '',
+  ].join('\n'))
+  // 首行是 readTailLines 的半行丢弃位（真实 rollout 结构：session_meta 打头）
+  const codexFile = path.join(dir, 'rollout.jsonl')
+  fs.writeFileSync(codexFile, [
+    JSON.stringify({ type: 'session_meta', payload: { id: 'x', cwd: 'D:/other' } }),
+    JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message', message: 'codex 工人最终结论：全部 exact' } }),
+    '',
+  ].join('\n'))
+  const injected = []
+  setupReportRuntime({ injected })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '优化2', cwd: 'D:/proj',
+    by: CMD, byCwd: 'D:/proj', filePath: claudeFile,
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex::xproj-worker-9527', title: 'codex工人', cwd: 'D:/other',
+    by: CMD, byCwd: 'D:/proj', filePath: codexFile,
+  })
+  orchestrator.notifyOrchestratorTurnDone({ sessionId: 'claude::cmd-aabbccdd-2222', filePath: claudeFile })
+  orchestrator.notifyOrchestratorTurnDone({ sessionId: 'codex::xproj-worker-9527', filePath: codexFile })
+  await orchestrator._internal.flushOrchReports(CMD)
+  assert.equal(injected.length, 1)
+  assert.ok(injected[0].prompt.includes('claude 工人最终结论：压缩到 1.9MB'), 'claude 尾部摘要')
+  assert.ok(injected[0].prompt.includes('codex 工人最终结论：全部 exact'), 'codex 尾部摘要')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('完成推送：注入失败重入批重试，超限放弃并落日志', async () => {
+  let calls = 0
+  const logs = []
+  setupReportRuntime({
+    logs,
+    runImpl: () => { calls++; return Promise.reject(new Error('指挥会话已删除')) },
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '优化2', cwd: 'D:/proj', by: CMD, byCwd: 'D:/proj',
+  })
+  orchestrator.notifyOrchestratorTurnDone({ sessionId: 'claude::cmd-aabbccdd-2222' })
+  await orchestrator._internal.flushOrchReports(CMD)
+  await orchestrator._internal.flushOrchReports(CMD)
+  await orchestrator._internal.flushOrchReports(CMD)
+  assert.equal(calls, 3, '初始 + 重试共 3 次')
+  assert.ok(logs.some(([e, d]) => e === 'claude:orchestrate-report-push-error' && d.dropped === true), '超限放弃落日志')
+  assert.equal(orchestrator._internal.getPendingReportsForTest().size, 0, '超限后批清空')
 })
