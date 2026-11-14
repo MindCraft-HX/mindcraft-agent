@@ -3819,8 +3819,35 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     }
   }
 
+  // 本地图片文件 → SDK dataUrl 形状（编排 image_paths 附件，beta.36）。
+  // 扩展名推媒体类型；读失败返回 null 由调用方落日志跳过（不中断派发）。
+  function loadLocalImageAsDataUrl(filePath) {
+    try {
+      const p = String(filePath || '')
+      if (!p) return null
+      const buf = fs.readFileSync(p)
+      if (!buf || !buf.length) return null
+      const ext = path.extname(p).toLowerCase()
+      const mediaType = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }[ext] || 'image/png'
+      return { dataUrl: `data:${mediaType};base64,${buf.toString('base64')}`, mediaType }
+    } catch (_) {
+      return null
+    }
+  }
+
   async function runClaudeAgentQueryProgrammatic(payload) {
     const sender = getPreferredOrchestratorSender()
+    // beta.36 图片附件：编排 send 的 image_paths（本地绝对路径）转 SDK 的
+    // dataUrl 形状（与 UI 粘贴图片同链路，buildContent 直接消费）。
+    // 存在性已在编排层校验，此处读失败（权限/竞态删除）跳过并落日志。
+    const images = Array.isArray(payload?.images) ? [...payload.images] : []
+    if (Array.isArray(payload?.imagePaths) && payload.imagePaths.length) {
+      for (const imgPath of payload.imagePaths) {
+        const conv = loadLocalImageAsDataUrl(imgPath)
+        if (conv) images.push(conv)
+        else logRunLifecycleEvent('claude:orchestrate-image-load-failed', { path: String(imgPath).slice(0, 260) })
+      }
+    }
     // 预激活：目标会话若从未在本窗口打开过，渲染端没有对应 chat 对象，后续流式
     // 消息会被丢弃。先发 ORCHESTRATE_ENSURE_SESSION（webContents.send 保序，
     // 渲染端同步物化 chat 后，后面的 AGENT_MESSAGE 才会到达）。
@@ -3851,7 +3878,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         },
       })
     }
-    return handleClaudeAgentQuery({ sender }, payload)
+    return handleClaudeAgentQuery({ sender }, { ...payload, images, imagePaths: undefined })
   }
 
   function getClaudeOrchestrationRuntimeState(chatKey) {
@@ -3888,6 +3915,15 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     claimSession: claimClaudeSessionForOrchestration,
     abortSession: (chatKey) => abortClaudeSession(chatKey, 'orchestration'),
     log: (event, data) => logRunLifecycleEvent(event, data),
+    // beta.35 运行中插队预检：编排层 when_busy:"interrupt" 先看目标 run 能否
+    // 安全走 streamInput（并入当前轮）。用 run 自身的 runtime 值比对（编排
+    // payload 不携带 model/baseURL/apiKey，runtimeChanged 恒 false；若用户
+    // 恰在此刻切换运行时配置，实际派发会走 replace 以新查询送达，指令不丢）。
+    peekRunRouting: (chatKey) => {
+      const s = agentSessions.get(chatKey)
+      if (!s) return { action: 'idle' }
+      return resolveClaudeRunRouting(s, { model: s.model || '', baseURL: s.baseURL || '', apiKey: s.apiKey || '' })
+    },
   })
 
   function abortClaudeSession(sessionId, source = 'user') {

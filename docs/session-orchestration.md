@@ -4,7 +4,9 @@
 > 跨项目目标与"最近激活"面板；beta.31 起 send 自动新建兜底 + 派发启动窗口 +
 > 编排总开关 + 空活动隐藏控制台；beta.32 起控制台行带最近任务摘要；
 > **beta.33 起完成推送**（攒批合并注入指挥会话）与**会话排队**
-> （when_busy:"queue"，turn done 自动按序发送））。
+> （when_busy:"queue"，turn done 自动按序发送）；**beta.35 起运行中插队**
+> （claude 专属 when_busy:"interrupt"，streamInput 并入当前轮）；**beta.36 起
+> 图片附件**（image_paths，双 provider））。
 > 本文是该能力的架构契约，改动编排行为前先读本文。
 > 关联代码：`packages/agent/electron/claude/orchestrator.js`（编排核心，provider 无关）、
 > `packages/agent/electron/orchestratorBridge/`（CodeX 触发面）、
@@ -192,6 +194,48 @@ token 提示：推送会自动开启指挥会话新 turn（消费 token），闭
   标注 `clearedQueue`；
 - 内存态不持久化（红线一致），应用重启即清。
 
+### 3.1.5 运行中插队（beta.35，when_busy:"interrupt"，claude 专属）
+
+UI 在运行中的会话发消息，本就走 `handleClaudeAgentQuery` 的 existing 分支
+`query.streamInput`（往当前轮并入一条 user 消息，**不打断原工作**，agent 在
+同一轮内通盘考虑原任务与新指令）。beta.35 把这条路暴露给编排层：
+
+- **`when_busy:"interrupt"`**：先经 provider deps 的 `peekRunRouting(chatKey)`
+  预检（复用路由纯函数 `resolveClaudeRunRouting`，用 run 自身 runtime 值比对，
+  `runtimeChanged` 恒 false）。预检 `action==='stream-input'` → 走统一派发路径
+  （底层自动 streamInput 并入），返回 `{ interrupted:true, mode:'stream-input' }`，
+  落 `orchestrate-send-interrupt` 取证日志，`_orchestration.interrupt` 标记随
+  payload 下发；该轮结束照常走完成推送（notify）；
+- **不可安全注入时如实报错**（不静默换方式）：预检 `reject`（查询正在中止/
+  无 Query）或 `replace`（**SDK 已见过任意 result**——此时 streamInput 会在写入
+  后立即关闭 stdin，权限问答通道断裂；或权限控制流已断裂）→ 报错带 routing
+  原因，hint 引导改用 `queue`/`wait`。打断重启（replace 的真实动作）**不是**
+  插队，不代模型做主；
+- **codex 明确不支持**：exec 单轮串行，注入消息会被 CLI 丢弃——直接报错引导
+  `queue`（队列在主进程，不受 CLI 限制）；
+- **竞态**：busy 检查与预检之间目标恰好空闲（`idle`）→ 按普通发送直接送达
+  （不报错），返回注明"未插队"；
+- **断环语义**：streamInput 不重建 Query，目标轮的 MCP 工具集保持不变——
+  `interrupt` 标记不参与断环判定（`orchestrationDriven` 只在新建查询时计算）。
+  即被并入的轮保持原有权限模式；若该轮由用户手动开启，则不受编排断环保护，
+  指挥官注入的指令由模型在同一轮内自行权衡。
+
+### 3.1.6 图片附件（beta.36，image_paths，双 provider）
+
+`orchestrate_send` 可随指令附带本地图片（绝对路径数组，≤4 张）——设计稿/
+截图直接给目标会话看：
+
+- **存在性在编排层校验**（`fs.existsSync`）：不存在即报错列出缺失项，不静默
+  丢图（指挥官拿到 sent:true 却没图会误判）；超上限报错；
+- **形状转换在双 provider 程序化入口**（与 UI 粘贴图片同链路）：
+  claude `loadLocalImageAsDataUrl` → `{ dataUrl, mediaType }`（buildContent 消费；
+  读失败跳过并落 `orchestrate-image-load-failed` 日志）；codex → `{ path }`
+  （`resolveImageInputPath` 对存在的系统路径直传，不落临时文件）；
+- **排队任务图片随队保留**（queue item 存 `imagePaths`，出队派发原样带上）；
+  插队（interrupt）路径经统一 launch payload 同样透传；
+- token 提示：图片体积会显著增加目标会话输入 token（base64 放大），指挥官
+  应节制使用。
+
 ### 3.2 跨项目目标（beta.30）
 
 指挥会话可以驱动**其他项目**的会话（此前限同 cwd）：
@@ -236,9 +280,10 @@ token 提示：推送会自动开启指挥会话新 turn（消费 token），闭
 
 ### 4.2 busy 互斥
 
-目标会话存在活跃 run（`running && !resultReceived`）时 `orchestrate_send` 返回
-busy 错误，提示先 `orchestrate_wait`。不排队、不替换——编排方不允许隐式中止用户
-在看的 run。面板分派走同一互斥。
+目标会话存在活跃 run（`running && !resultReceived`）时 `orchestrate_send` 默认
+返回 busy 错误，提示先 `orchestrate_wait`。不隐式中止、不隐式排队——编排方不
+允许悄悄替换用户在看的 run。显式出路两条：`when_busy:"queue"`（排队，§3.1.4）、
+`when_busy:"interrupt"`（claude 并入当前轮，§3.1.5）。面板分派走同一互斥。
 
 ### 4.3 scan 会话认领
 

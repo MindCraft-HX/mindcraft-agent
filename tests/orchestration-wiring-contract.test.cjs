@@ -51,7 +51,9 @@ test('程序化入口：先发 ensure（保序），再发 _orchestrated 气泡�
     const src = read(file)
     const ensureIdx = src.indexOf(channelConst)
     const bubbleIdx = src.indexOf('_orchestrated: { by: payload._orchestration?.by')
-    const queryIdx = src.indexOf('return handle' + (file.includes('claude') ? 'Claude' : 'Codex') + 'AgentQuery({ sender }, payload)')
+    // beta.36：query 调用带 imagePaths→images 形状转换后的 payload（不再原样透传）
+    const queryRe = new RegExp('return handle' + (file.includes('claude') ? 'Claude' : 'Codex') + 'AgentQuery\\(\\{ sender \\}, \\{ \\.\\.\\.payload, images')
+    const queryIdx = src.search(queryRe)
     assert.ok(ensureIdx > 0, `${file} 必须发送 ${channelConst}`)
     assert.ok(bubbleIdx > 0, `${file} 必须发送 _orchestrated user 气泡`)
     assert.ok(queryIdx > 0, `${file} 必须执行程序化 query`)
@@ -301,7 +303,7 @@ test('会话排队（beta.33）：when_busy:"queue" FIFO + turn done 自动消�
   assert.match(orch, /const dispatchQueues = new Map\(\)/, '队列存储')
   assert.match(orch, /function drainDispatchQueue/, 'turn done 消费函数')
   assert.match(orch, /void drainDispatchQueue\(chatKey\)/, 'drain 必须挂在 notifyOrchestratorTurnDone')
-  assert.match(orch, /when_busy: zz\.enum\(\['reject', 'queue'\]\)/, 'send schema 必须有 when_busy')
+  assert.match(orch, /when_busy: zz\.enum\(\['reject', 'queue', 'interrupt'\]\)/, 'send schema 必须有 when_busy（beta.35 扩展 interrupt）')
   assert.match(orch, /orchestrate-send-queued/, '入队落取证日志')
   assert.match(orch, /orchestrate-queue-dispatch`,/, '出队发送落日志')
   assert.match(orch, /orchestrate-queue-dispatch-error/, '出队失败落日志')
@@ -314,6 +316,44 @@ test('会话排队（beta.33）：when_busy:"queue" FIFO + turn done 自动消�
     assert.match(src, /probeOrchActivity/, `${view} 必须有活动探测`)
     assert.match(src, /orchActivityCount\.value (=== 0|> 0)/, `${view} tab 显隐必须依赖活动数`)
   }
+})
+
+test('运行中插队（beta.35）：claude 专属 when_busy:"interrupt" 复用 streamInput 通路', () => {
+  // 背景：UI 在运行中会话发消息本就走 handleClaudeAgentQuery 的 existing
+  // 分支 query.streamInput（并入当前轮，不打断）。编排版插队=预检路由可安全
+  // 注入（resolveClaudeRunRouting action==='stream-input'）后走同一派发路径。
+  // 限制复述：SDK 已见过任意 result 的查询禁 streamInput（写入后立即关 stdin
+  // 断权限问答通道）——预检不可注入时如实报错，回落 queue/wait 由指挥官选择。
+  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  assert.match(orch, /whenBusy === 'interrupt'/, 'busy 分支必须处理 interrupt')
+  assert.match(orch, /rt\.peekRunRouting/, '必须经 provider 预检（peekRunRouting）')
+  assert.match(orch, /peek\?\.action !== 'stream-input' && peek\?\.action !== 'idle'/, '仅 stream-input/idle 放行，其余报错回落')
+  assert.match(orch, /codex 不支持运行中插队/, 'codex 必须明确报不支持（exec 单轮串行）')
+  assert.match(orch, /orchestrate-send\$\{interruptMode === 'stream-input' \? '-interrupt' : ''\}/, "插队派发落独立取证日志（orchestrate-send-interrupt）")
+  assert.match(orch, /interrupted: true/, '成功返回必须带 interrupted 标注')
+  assert.match(orch, /interruptMode \? \{ interrupt: interruptMode \}/, '派发 _orchestration 带插队取证标记')
+  // claude 侧 deps：预检函数（用 run 自身 runtime 值比对，不误判 replace）
+  const claudeAgent = read('packages/agent/electron/claudeAgent.js')
+  assert.match(claudeAgent, /peekRunRouting: \(chatKey\) =>/, 'claudeAgent deps 必须注册 peekRunRouting')
+  assert.match(claudeAgent, /resolveClaudeRunRouting\(s, \{ model: s\.model/, '预检必须复用路由纯函数')
+})
+
+test('图片附件（beta.36）：image_paths 存在性校验 + 双 provider 入口形状转换', () => {
+  // 背景：指挥官常需要把设计稿/截图直接给目标会话看。claude=转 dataUrl（与
+  // UI 粘贴同链路 buildContent）；codex={path} 直传（resolveImageInputPath
+  // 对存在的系统路径不落临时文件）。存在性在编排层校验（静默丢图会骗指挥官）。
+  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  assert.match(orch, /ORCH_IMAGE_ATTACH_LIMIT = 4/, '图片上限常量')
+  assert.match(orch, /image_paths: zz\.array\(zz\.string\(\)\)\.optional\(\)/, 'send schema 必须有 image_paths')
+  assert.match(orch, /图片路径不存在/, '不存在路径必须如实报错')
+  assert.match(orch, /imagePaths\.length \? \{ imagePaths \}/, '统一派发 payload 必须透传 imagePaths')
+  assert.match(orch, /prompt, runMode, imagePaths, by:/, '排队任务必须随队保留图片')
+  assert.match(orch, /imagePaths: item\.imagePaths \}/, '出队派发必须带图片')
+  const claudeAgent = read('packages/agent/electron/claudeAgent.js')
+  assert.match(claudeAgent, /function loadLocalImageAsDataUrl/, 'claude 入口必须有 本地文件→dataUrl 转换')
+  assert.match(claudeAgent, /orchestrate-image-load-failed/, '读图失败必须落日志（不静默）')
+  const codexAgent = read('packages/agent/electron/codexAgent.js')
+  assert.match(codexAgent, /images\.push\(\{ path: p \}\)/, 'codex 入口必须转 {path} 形状（直传不落临时文件）')
 })
 
 test('script setup TDZ 红线：watch 首参必须先声明后使用（beta.24/25 ClaudeCode 白屏事故）', () => {

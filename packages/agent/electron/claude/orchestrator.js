@@ -22,7 +22,7 @@
 // 让渲染端预创建目标会话（见 claudeAgent.js / codexAgent.js 接线）。
 
 const ORCHESTRATOR_MCP_SERVER_NAME = 'mindcraft-orchestrator'
-const ORCHESTRATOR_MCP_VERSION = '1.3.2'
+const ORCHESTRATOR_MCP_VERSION = '1.3.3'
 const CHAT_KEY_TAIL_MIN_LEN = 6
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
 const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1000
@@ -36,6 +36,8 @@ const ORCH_REPORT_MAX_ATTEMPTS = 3
 // turn 结束自动按序发送下一条（双 provider 均支持——队列在主进程，不受
 // codex CLI 单轮串行限制）。上限防失控，内存态不持久化（与登记表同红线）
 const ORCH_DISPATCH_QUEUE_LIMIT = 5
+// 图片附件上限（beta.36）：防滥用（base64 体积放大，claude 侧转 dataUrl）
+const ORCH_IMAGE_ATTACH_LIMIT = 4
 const PROVIDERS = ['claude', 'codex']
 
 // zod 由 claude-agent-sdk 依赖并扁平安装；loader 在运行环境注入（测试可替换）。
@@ -459,7 +461,7 @@ function formatOrchReport(items, stillRunning) {
 
 // —— 会话排队（beta.33）：when_busy:"queue" 的派发指令 FIFO，turn done 自动发下一条 ——
 
-const dispatchQueues = new Map() // chatKey -> Array<{prompt, runMode, by, notifyDone, queuedAt}>
+const dispatchQueues = new Map() // chatKey -> Array<{prompt, runMode, imagePaths, by, notifyDone, queuedAt}>
 
 /** turn 结束时消费队首：目标空闲则立即发送下一条（链式——该 turn 的 done 再消费下一条）。 */
 async function drainDispatchQueue(chatKey) {
@@ -483,6 +485,7 @@ async function drainDispatchQueue(chatKey) {
     commander: item.by,
     targetChatKey: chatKey,
     promptChars: String(item.prompt).length,
+    ...(Array.isArray(item.imagePaths) && item.imagePaths.length ? { imageCount: item.imagePaths.length } : {}),
     remaining: queue.length,
   })
   const launchErr = await launchQueryWithStartupWindow(rt, entry.provider, {
@@ -490,6 +493,7 @@ async function drainDispatchQueue(chatKey) {
     cwd: entry.cwd || '',
     sessionId: chatKey,
     ...(entry.provider === 'claude' ? { runMode: item.runMode || 'edit_automatically' } : {}),
+    ...(Array.isArray(item.imagePaths) && item.imagePaths.length ? { imagePaths: item.imagePaths } : {}),
     _orchestration: {
       by: item.by,
       target: { title: entry.title, cliSessionId: entry.cliSessionId || '', filePath: entry.filePath || '' },
@@ -595,6 +599,28 @@ async function toolSend(args) {
   const { session, prompt, run_mode: runMode = 'edit_automatically', wait = false, timeout_seconds: timeoutSeconds } = args || {}
   if (!session || !prompt) return textResult('参数缺失：需要 session 和 prompt', true)
 
+  // beta.36 图片附件：随指令附带本地图片（绝对路径）。存在性在此校验（诚实
+  // 报错——静默丢图会让指挥官误以为图已送达）；形状转换（claude=dataUrl /
+  // codex=路径直传）在各自 programmatic 入口做，与 UI 粘贴图片同链路。
+  const imagePaths = (Array.isArray(args?.image_paths) ? args.image_paths : [])
+    .map(p => String(p || '').trim()).filter(Boolean)
+  if (imagePaths.length) {
+    if (imagePaths.length > ORCH_IMAGE_ATTACH_LIMIT) {
+      return textResult(`图片最多 ${ORCH_IMAGE_ATTACH_LIMIT} 张（收到 ${imagePaths.length} 张）`, true)
+    }
+    let fs = null
+    try { fs = require('fs') } catch (_) {}
+    const missing = imagePaths.filter(p => {
+      try { return !fs?.existsSync(p) } catch (_) { return true }
+    })
+    if (missing.length) {
+      return textResult(JSON.stringify({
+        error: `图片路径不存在：${missing.join('；')}`,
+        hint: '请核对绝对路径（可用 Read/Glob 工具确认），路径必须在本机可访问',
+      }), true)
+    }
+  }
+
   // 解析池：本项目扫描 ∪ 登记表跨项目会话（beta.30 跨项目指挥）
   const sessions = await resolveSessionPool(this.cwd, provider)
   const matched = matchSession(session, sessions)
@@ -628,6 +654,7 @@ async function toolSend(args) {
         cwd: this.cwd,
         sessionId: chatKey,
         ...(provider === 'claude' ? { runMode } : {}),
+        ...(imagePaths.length ? { imagePaths } : {}),
         // transcript 落会话名标签：扫描提取标题即用户可读名（与 UI 建会话一致，
         // codex 侧标题提取最优先读该标签——sessionTitleUtils 双端已实现）
         sessionName: name,
@@ -661,52 +688,87 @@ async function toolSend(args) {
   }
 
   const state = rt.getRuntimeState(target.chatKey)
+  // interruptMode（beta.35 运行中插队）：'stream-input'=并入目标当前运行轮；
+  // 'idle'=busy 检查与预检之间目标恰好空闲，按普通发送送达。两种都落到下方
+  // 统一发送路径（launch 对 streamInput 立即返回，不影响启动窗口）。
+  let interruptMode = null
   if (state?.running && !state.resultReceived) {
-    // beta.33 排队：when_busy:"queue" 时指令进目标会话 FIFO（turn done 自动
-    // 按序发送）；默认 reject 保持"busy 即报错"——排队是指挥官的显式选择，
-    // 不静默排队（拿到 sent:true 实际排在半小时后会扰乱模型时间线认知）
-    if (String(args?.when_busy || 'reject') !== 'queue') {
+    const whenBusy = String(args?.when_busy || 'reject')
+    // beta.34 运行中插队（claude 专属）：往目标正在跑的 turn 并入一条 user
+    // 消息（复用 UI 插队通路 query.streamInput，不打断原工作，agent 在同一
+    // 轮内通盘考虑原任务与新指令）。codex exec 单轮串行，注入无处安放。
+    if (whenBusy === 'interrupt') {
+      if (provider !== 'claude') {
+        return textResult(JSON.stringify({
+          error: 'codex 不支持运行中插队（exec 单轮串行，注入消息会被 CLI 丢弃）',
+          hint: '请改用 when_busy:"queue" 排队（本轮结束后自动发送），或 orchestrate_wait 等待',
+        }), true)
+      }
+      let peek = null
+      try { peek = rt.peekRunRouting ? rt.peekRunRouting(target.chatKey) : null } catch (err) {
+        peek = { action: 'error', error: err?.message || String(err) }
+      }
+      if (peek?.action !== 'stream-input' && peek?.action !== 'idle') {
+        // reject：查询正在中止/已无 Query；replace：SDK 已见过 result 或权限
+        // 控制流断裂——此时 streamInput 会断权限通道，并入即强制重启查询，
+        // 都不是安全的"插队"，如实报错让指挥官改选 queue/wait。
+        const reasonMap = {
+          reject: '目标查询正在中止或已无活动 Query',
+          replace: '目标查询已不可安全注入（权限控制流断裂 / SDK 已见过 result），并入将强制重启查询',
+          error: `插队预检失败：${peek?.error || 'unknown'}`,
+        }
+        return textResult(JSON.stringify({
+          error: `当前无法插队（routing=${peek?.action || 'unknown'}）：${reasonMap[peek?.action] || '未知状态'}`,
+          hint: '可改用 when_busy:"queue" 排队，或 orchestrate_wait 等待本轮结束后再派发',
+        }), true)
+      }
+      interruptMode = peek.action
+    } else if (whenBusy !== 'queue') {
+      // beta.33 排队：when_busy:"queue" 时指令进目标会话 FIFO（turn done 自动
+      // 按序发送）；默认 reject 保持"busy 即报错"——排队是指挥官的显式选择，
+      // 不静默排队（拿到 sent:true 实际排在半小时后会扰乱模型时间线认知）
       return textResult(JSON.stringify({
         error: `会话 "${target.title}" 正在运行中（runId=${state.runId}）`,
-        hint: '可 orchestrate_wait 等它完成、换一个空闲会话，或传 when_busy:"queue" 把指令排入该会话队列（本轮结束后自动发送）',
+        hint: '可 orchestrate_wait 等它完成、换一个空闲会话，或传 when_busy:"queue" 把指令排入该会话队列（本轮结束后自动发送）；claude 目标还可 when_busy:"interrupt" 插队（不打断地并入当前运行轮）',
       }), true)
-    }
-    const queue = dispatchQueues.get(target.chatKey) || []
-    if (queue.length >= ORCH_DISPATCH_QUEUE_LIMIT) {
+    } else {
+      const queue = dispatchQueues.get(target.chatKey) || []
+      if (queue.length >= ORCH_DISPATCH_QUEUE_LIMIT) {
+        return textResult(JSON.stringify({
+          error: `会话 "${target.title}" 队列已满（${queue.length}/${ORCH_DISPATCH_QUEUE_LIMIT}）`,
+          hint: '该会话积压任务过多，建议换一个空闲会话或用 create 新建 worker',
+        }), true)
+      }
+      queue.push({ prompt, runMode, imagePaths, by: this.commander?.chatKey || '', notifyDone: args?.notify !== false, queuedAt: Date.now() })
+      dispatchQueues.set(target.chatKey, queue)
+      // 刷新登记行：面板摘要显示最新（排队中的）任务；推送跟随最新指挥官
+      recordOrchestratedTarget({
+        provider,
+        chatKey: target.chatKey,
+        title: target.title,
+        cwd: target.cwd || this.cwd,
+        cliSessionId: target.cliSessionId,
+        filePath: target.filePath,
+        resumeAllowed: true,
+        by: this.commander?.chatKey || '',
+        byCwd: this.cwd,
+        notifyDone: args?.notify !== false,
+        lastPrompt: prompt,
+      })
+      rt.log(`${provider}:orchestrate-send-queued`, {
+        commander: this.commander,
+        targetChatKey: target.chatKey,
+        position: queue.length,
+        promptChars: String(prompt).length,
+      })
       return textResult(JSON.stringify({
-        error: `会话 "${target.title}" 队列已满（${queue.length}/${ORCH_DISPATCH_QUEUE_LIMIT}）`,
-        hint: '该会话积压任务过多，建议换一个空闲会话或用 create 新建 worker',
-      }), true)
+        queued: true,
+        position: queue.length,
+        provider,
+        target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
+        hint: `指令已排入队列第 ${queue.length} 位，目标会话当前轮结束后自动按序发送；orchestrate_status 可查队列长度，orchestrate_stop 会连带清空该会话队列`,
+      }))
     }
-    queue.push({ prompt, runMode, by: this.commander?.chatKey || '', notifyDone: args?.notify !== false, queuedAt: Date.now() })
-    dispatchQueues.set(target.chatKey, queue)
-    // 刷新登记行：面板摘要显示最新（排队中的）任务；推送跟随最新指挥官
-    recordOrchestratedTarget({
-      provider,
-      chatKey: target.chatKey,
-      title: target.title,
-      cwd: target.cwd || this.cwd,
-      cliSessionId: target.cliSessionId,
-      filePath: target.filePath,
-      resumeAllowed: true,
-      by: this.commander?.chatKey || '',
-      byCwd: this.cwd,
-      notifyDone: args?.notify !== false,
-      lastPrompt: prompt,
-    })
-    rt.log(`${provider}:orchestrate-send-queued`, {
-      commander: this.commander,
-      targetChatKey: target.chatKey,
-      position: queue.length,
-      promptChars: String(prompt).length,
-    })
-    return textResult(JSON.stringify({
-      queued: true,
-      position: queue.length,
-      provider,
-      target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
-      hint: `指令已排入队列第 ${queue.length} 位，目标会话当前轮结束后自动按序发送；orchestrate_status 可查队列长度，orchestrate_stop 会连带清空该会话队列`,
-    }))
   }
 
   // scan 发现、尚未被任何真实 chatKey 认领的会话：先认领为可 resume。
@@ -722,22 +784,26 @@ async function toolSend(args) {
   // 回落到指挥会话目录）。
   const targetCwd = target.cwd || this.cwd
 
-  rt.log(`${provider}:orchestrate-send`, {
+  rt.log(`${provider}:orchestrate-send${interruptMode === 'stream-input' ? '-interrupt' : ''}`, {
     commander: this.commander,
     targetChatKey: target.chatKey,
     ...(targetCwd !== this.cwd ? { targetCwd } : {}),
     promptChars: String(prompt).length,
     runMode,
+    ...(interruptMode ? { interrupt: interruptMode } : {}),
   })
 
   // beta.31：只等启动窗口（3s）——不等目标整轮（codex CLI 300s 硬超时会炸，
   // 见 launchQueryWithStartupWindow 注释）。启动失败立即上报；成功则登记
   // 后立即返回，目标 turn 异步执行（wait:true 再经 waitForChatKeys 阻塞）。
+  // interrupt（beta.35）：目标有活跃 Query 时底层走 streamInput 并入当前轮
+  // （handleClaudeAgentQuery 立即返回，不等整轮）；启动窗口语义不变。
   const launchErr = await launchQueryWithStartupWindow(rt, provider, {
     prompt,
     cwd: targetCwd,
     sessionId: target.chatKey,
     ...(provider === 'codex' ? {} : { runMode }),
+    ...(imagePaths.length ? { imagePaths } : {}),
     _orchestration: {
       by: this.commander?.chatKey || '',
       // 目标元数据：runProgrammaticQuery 先发 ORCHESTRATE_ENSURE_SESSION
@@ -747,6 +813,9 @@ async function toolSend(args) {
         cliSessionId: target.cliSessionId || '',
         filePath: target.filePath || '',
       },
+      // 取证标注：本次派发经运行中插队（stream-input=并入当前轮；idle=预检
+      // 时恰好空闲）。不影响断环判定——streamInput 不重建 Query，工具集不变。
+      ...(interruptMode ? { interrupt: interruptMode } : {}),
     },
   })
   if (launchErr) return textResult(`发送失败：${launchErr}`, true)
@@ -767,12 +836,19 @@ async function toolSend(args) {
     lastPrompt: prompt,
   })
 
+  // interrupt 结果标注：stream-input=已并入运行轮；idle=目标恰好空闲直接发送
+  const interruptNote = interruptMode === 'stream-input'
+    ? '指令已并入目标会话当前运行轮（不打断原工作，agent 会在同一轮内通盘考虑原任务与新指令）；该轮结束按 notify 设置推送汇报'
+    : interruptMode === 'idle'
+      ? '目标在预检时恰好已空闲，指令已直接发送（未插队）'
+      : ''
   if (!wait) {
     return textResult(JSON.stringify({
       sent: true,
+      ...(interruptMode === 'stream-input' ? { interrupted: true, mode: 'stream-input' } : {}),
       provider,
       target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
-      hint: '指令已注入，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询或 orchestrate_wait 等待完成',
+      hint: interruptNote || '指令已注入，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询或 orchestrate_wait 等待完成',
     }))
   }
 
@@ -780,8 +856,10 @@ async function toolSend(args) {
   const [result] = await waitForChatKeys([target.chatKey], timeoutMs, provider)
   return textResult(JSON.stringify({
     sent: true,
+    ...(interruptMode === 'stream-input' ? { interrupted: true, mode: 'stream-input' } : {}),
     provider,
     target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
+    ...(interruptNote ? { note: interruptNote } : {}),
     wait: result,
   }))
 }
@@ -910,7 +988,9 @@ function buildToolSpecs() {
         'create（目标不存在且无近似会话时自动以 session 为名新建会话并直接派发，claude/codex 均支持，适合为新任务开新 worker；多命中歧义时报错并列出候选，需精确引用）' +
         'wait（默认 false 立即返回；true 则阻塞到目标会话本轮完成）、timeout_seconds（wait 模式超时，默认 1800）、' +
         'notify（默认 true：目标完成后自动推送汇报到本会话，多个子会话完成会合并成一条，无需轮询）、' +
-        'when_busy（默认 reject：目标运行中报错；queue：把指令排入目标会话队列，本轮结束后自动按序发送，双 provider 均支持）。' +
+        'image_paths（随指令附带的本地图片绝对路径数组，≤4 张，双 provider 均支持——设计稿/截图直接给目标会话看）、' +
+        'when_busy（默认 reject：目标运行中报错；queue：把指令排入目标会话队列，本轮结束后自动按序发送，双 provider 均支持；' +
+        'interrupt：仅 claude——立即并入目标当前运行轮，不打断原工作，agent 在同一轮内通盘考虑原任务与新指令）。' +
         '同会话运行中默认不可重复发送（返回 busy）。',
       inputSchema: {
         session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）；create:true 时为新会话名称'),
@@ -920,7 +1000,8 @@ function buildToolSpecs() {
         wait: zz.boolean().optional().describe('默认 false；true 时阻塞等待目标会话本轮完成'),
         timeout_seconds: timeoutParam,
         notify: zz.boolean().optional().describe('默认 true：目标完成后推送汇报到本会话（多目标完成自动合并成一条推送），false 关闭'),
-        when_busy: zz.enum(['reject', 'queue']).optional().describe('默认 reject：目标运行中报错（提示 wait/换会话）；queue：排入目标会话 FIFO 队列（上限 5 条），当前轮结束后自动按序发送，返回 queued/position'),
+        image_paths: zz.array(zz.string()).optional().describe('随指令附带的本地图片绝对路径（≤4 张，须存在；claude/codex 均支持，排队任务图片随队保留）'),
+        when_busy: zz.enum(['reject', 'queue', 'interrupt']).optional().describe('默认 reject：目标运行中报错（提示 wait/换会话）；queue：排入目标会话 FIFO 队列（上限 5 条），当前轮结束后自动按序发送，返回 queued/position；interrupt（仅 claude）：指令立即并入目标当前运行轮（不打断原工作，返回 interrupted/mode），若不可安全并入则报错回落提示 queue/wait'),
         provider: providerParam,
       },
       handler: toolSend,
@@ -1162,6 +1243,7 @@ module.exports = {
     // 会话排队（beta.33）
     drainDispatchQueue,
     ORCH_DISPATCH_QUEUE_LIMIT,
+    ORCH_IMAGE_ATTACH_LIMIT,
     getDispatchQueuesForTest: () => dispatchQueues,
     clearDispatchQueuesForTest: () => dispatchQueues.clear(),
   },

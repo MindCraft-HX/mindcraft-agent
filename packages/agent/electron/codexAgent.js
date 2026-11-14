@@ -3721,7 +3721,16 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         },
       })
     }
-    return handleCodexAgentQuery({ sender }, payload)
+    // beta.36 图片附件：编排 send 的 image_paths（本地绝对路径）转 codex 的
+    // { path } 形状（resolveImageInputPath 对存在的系统路径直传，不落临时文件）。
+    const images = Array.isArray(payload?.images) ? [...payload.images] : []
+    if (Array.isArray(payload?.imagePaths) && payload.imagePaths.length) {
+      for (const imgPath of payload.imagePaths) {
+        const p = String(imgPath || '').trim()
+        if (p && fs.existsSync(p)) images.push({ path: p })
+      }
+    }
+    return handleCodexAgentQuery({ sender }, { ...payload, images, imagePaths: undefined })
   }
 
   async function claimCodexSessionForOrchestration(chatKey, cliSessionId, filePath) {

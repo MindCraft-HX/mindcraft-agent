@@ -722,7 +722,7 @@ test('完成推送：注入失败重入批重试，超限放弃并落日志', as
 
 // —— beta.33：会话排队（when_busy:"queue"，turn done 自动按序发送）——
 
-function setupQueueRuntime({ injected = [], logs = [], runImpl, stateOf } = {}) {
+function setupQueueRuntime({ injected = [], logs = [], runImpl, stateOf, peekOf } = {}) {
   orchestrator.initOrchestrator({
     listProjectSessions: async () => SESSIONS,
     runProgrammaticQuery: runImpl || (async (p) => { injected.push(p) }),
@@ -730,6 +730,7 @@ function setupQueueRuntime({ injected = [], logs = [], runImpl, stateOf } = {}) 
     claimSession: async () => ({ ok: true }),
     abortSession: () => true,
     log: (e, d) => logs.push([e, d]),
+    ...(peekOf ? { peekRunRouting: peekOf } : {}),
   })
   orchestrator.setSdkLoader(async () => ({ createSdkMcpServer: (opts) => ({ tools: opts.tools }) }))
 }
@@ -846,4 +847,136 @@ test('排队：status 可见队列长度', async () => {
   const r = await statusTool.handler({ session: '矢量算法V3优化2' })
   const payload = JSON.parse(r.content[0].text)
   assert.equal(payload.sessions[0].queuedDispatches, 1, 'status 行带排队数')
+})
+
+// —— beta.35：运行中插队（when_busy:"interrupt"，claude 专属 streamInput 并入）——
+
+test('插队：busy 的 claude 目标经预检 stream-input 并入当前轮，返回 interrupted', async () => {
+  const injected = []
+  const logs = []
+  setupQueueRuntime({
+    injected, logs,
+    stateOf: (chatKey) => (chatKey === 'claude::cmd-aabbccdd-2222' ? { running: true, resultReceived: false, runId: 'r1' } : null),
+    peekOf: (chatKey) => (chatKey === 'claude::cmd-aabbccdd-2222' ? { action: 'stream-input' } : { action: 'idle' }),
+  })
+  const sendTool = await buildSendTool()
+  const r = await sendTool.handler({ session: '矢量算法V3优化2', prompt: '补充：顺带检查边界', when_busy: 'interrupt' })
+  assert.equal(r.isError, false)
+  const payload = JSON.parse(r.content[0].text)
+  assert.equal(payload.interrupted, true)
+  assert.equal(payload.mode, 'stream-input')
+  assert.ok(payload.hint.includes('不打断'), '返回说明不打断语义')
+  assert.equal(injected.length, 1, '立即走派发（底层 streamInput 并入运行轮）')
+  assert.equal(injected[0]._orchestration.interrupt, 'stream-input', '派发 payload 带插队取证标记')
+  assert.ok(!orchestrator._internal.getDispatchQueuesForTest().has('claude::cmd-aabbccdd-2222'), '不进队列')
+  assert.ok(logs.some(([e, d]) => e === 'claude:orchestrate-send-interrupt' && d.interrupt === 'stream-input'), '插队落独立日志事件')
+})
+
+test('插队：预检不可安全注入（replace/reject）如实报错并引导 queue/wait，不发送', async () => {
+  const injected = []
+  setupQueueRuntime({
+    injected,
+    stateOf: () => ({ running: true, resultReceived: false, runId: 'r1' }),
+    peekOf: () => ({ action: 'replace' }),
+  })
+  const sendTool = await buildSendTool()
+  const r = await sendTool.handler({ session: '矢量算法V3优化2', prompt: '插', when_busy: 'interrupt' })
+  assert.equal(r.isError, true)
+  const payload = JSON.parse(r.content[0].text)
+  assert.ok(payload.error.includes('routing=replace'), '报错带 routing 原因')
+  assert.ok(payload.hint.includes('queue'), 'hint 引导排队回落')
+  assert.equal(injected.length, 0, '不可注入时不得发送')
+})
+
+test('插队：codex 目标明确报错不支持（exec 单轮串行），引导 queue', async () => {
+  setupQueueRuntime({
+    stateOf: () => ({ running: true, resultReceived: false, runId: 'r1' }),
+  })
+  orchestrator.registerOrchestratorProvider('codex', {
+    listProjectSessions: async () => [{ chatKey: 'codex::xproj-worker-9527', title: 'codex工人', cliSessionId: 'uuid-cx', filePath: 'cx.jsonl', resumeAllowed: true }],
+    runProgrammaticQuery: async () => { throw new Error('不得触达 codex 派发') },
+    getRuntimeState: () => ({ running: true, resultReceived: false, runId: 'r9' }),
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+  const sendTool = await buildSendTool()
+  const r = await sendTool.handler({ session: 'codex::xproj-worker-9527', prompt: '插队尝试', when_busy: 'interrupt', provider: 'codex' })
+  assert.equal(r.isError, true)
+  const payload = JSON.parse(r.content[0].text)
+  assert.ok(payload.error.includes('codex 不支持'), '明确 codex 不支持')
+  assert.ok(payload.hint.includes('queue'), '引导排队')
+})
+
+test('插队：busy 检查与预检之间目标恰好空闲（idle 竞态）按普通发送送达', async () => {
+  const injected = []
+  setupQueueRuntime({
+    injected,
+    // busy=true 后 peek 已 idle（turn 恰好结束）：不报错，直接发送
+    stateOf: () => ({ running: true, resultReceived: false, runId: 'r1' }),
+    peekOf: () => ({ action: 'idle' }),
+  })
+  const sendTool = await buildSendTool()
+  const r = await sendTool.handler({ session: '矢量算法V3优化2', prompt: '刚好空闲', when_busy: 'interrupt' })
+  assert.equal(r.isError, false)
+  const payload = JSON.parse(r.content[0].text)
+  assert.equal(payload.sent, true)
+  assert.ok(!('interrupted' in payload), '未并入运行轮（目标已空闲）')
+  assert.ok(payload.hint.includes('直接发送'), 'note 说明降级为直接发送')
+  assert.equal(injected.length, 1)
+})
+
+// —— beta.36：图片附件（image_paths，双 provider，排队任务图片随队保留）——
+
+test('图片：合法路径透传 imagePaths 给派发 payload；不存在路径如实报错不发送', async () => {
+  const fs = require('node:fs')
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'orch-img-'))
+  const img1 = path.join(dir, 'a.png')
+  const img2 = path.join(dir, 'b.jpg')
+  fs.writeFileSync(img1, Buffer.from('89504e47', 'hex'))
+  fs.writeFileSync(img2, Buffer.from('ffd8ffe0', 'hex'))
+  try {
+    const injected = []
+    setupQueueRuntime({ injected })
+    const sendTool = await buildSendTool()
+    const ok = await sendTool.handler({ session: '矢量算法V3优化2', prompt: '照图改', image_paths: [img1, img2] })
+    assert.equal(ok.isError, false)
+    assert.equal(injected.length, 1)
+    assert.deepEqual(injected[0].imagePaths, [img1, img2], 'imagePaths 原样透传（形状转换在 provider 入口）')
+
+    const bad = await sendTool.handler({ session: '矢量算法V3优化2', prompt: 'x', image_paths: [path.join(dir, 'nope.png')] })
+    assert.equal(bad.isError, true, '不存在路径必须报错（不静默丢图）')
+    assert.ok(JSON.parse(bad.content[0].text).error.includes('不存在'))
+    assert.equal(injected.length, 1, '失败不派发')
+
+    const paths = []
+    for (let i = 0; i <= orchestrator._internal.ORCH_IMAGE_ATTACH_LIMIT; i++) paths.push(img1)
+    const over = await sendTool.handler({ session: '矢量算法V3优化2', prompt: 'x', image_paths: paths })
+    assert.equal(over.isError, true, '超上限报错')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('图片：排队任务图片随队保留，出队派发带 imagePaths', async () => {
+  const fs = require('node:fs')
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'orch-imgq-'))
+  const img = path.join(dir, 'shot.png')
+  fs.writeFileSync(img, Buffer.from('89504e47', 'hex'))
+  try {
+    const injected = []
+    let running = true
+    setupQueueRuntime({
+      injected,
+      stateOf: (chatKey) => (chatKey === 'claude::cmd-aabbccdd-2222' && running ? { running: true, resultReceived: false, runId: 'r1' } : null),
+    })
+    const sendTool = await buildSendTool()
+    await sendTool.handler({ session: '矢量算法V3优化2', prompt: '带图任务', when_busy: 'queue', image_paths: [img] })
+    running = false
+    await orchestrator._internal.drainDispatchQueue('claude::cmd-aabbccdd-2222')
+    assert.equal(injected.length, 1)
+    assert.deepEqual(injected[0].imagePaths, [img], '出队派发不丢图')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
