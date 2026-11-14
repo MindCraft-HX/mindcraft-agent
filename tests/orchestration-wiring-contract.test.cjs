@@ -226,6 +226,47 @@ test('跨项目编排（beta.30）：登记表数据源 + 解析池 + 面板跳�
   assert.match(codexSrc, /pendingJump\?\.id \|\| running\?\.id \|\| lastViewed\?\.id/, 'codex 项目加载选中优先级：跳转意图最前')
 })
 
+test('编排总开关 + 空活动隐藏控制台 + 派发启动窗口（beta.31）', () => {
+  // 背景 1（开关）：编排 MCP 默认随安装注入所有会话（claude 进程内 SDK MCP /
+  //   codex stdio MCP），其他用户无感知也无从关闭——加设置总开关（默认开启）。
+  // 背景 2（300s 超时）：gt-font-factory 实测 codex 指挥会话派发全量
+  //   "timed out awaiting tools/call after 300s"——runProgrammaticQuery 等目标
+  //   整轮才 resolve，wait:false 语义未兑现；登记表/面板/日志全空但目标在跑。
+  // 背景 3（空 tab）：无编排活动时控制台列表恒空，与任务 bar"有任务才出现"
+  //   不一致——空时隐藏 tab。
+  const channels = require('../packages/agent/shared/ipcChannels')
+  assert.equal(channels.CORE_CHANNELS.GET_ORCHESTRATION_ENABLED, 'get-orchestration-enabled')
+  assert.equal(channels.CORE_CHANNELS.SET_ORCHESTRATION_ENABLED, 'set-orchestration-enabled')
+
+  // facade：默认开启（老用户升级无感知），存 app.orchestrationEnabled
+  const facade = read('packages/agent/electron/settingsFacade.js')
+  assert.match(facade, /getOrchestrationEnabled/, 'facade 必须有编排开关读')
+  assert.match(facade, /orchestrationEnabled === 'boolean' \? s\.orchestrationEnabled : true/, '缺省必须为 true')
+
+  // 双 provider 注入点受控（每 turn 现查，关掉即时生效）
+  const claudeAgent = read('packages/agent/electron/claudeAgent.js')
+  assert.match(claudeAgent, /buildOrchestratorMcpServersForQuery[\s\S]{0,400}getOrchestrationEnabled/, 'claude MCP 注入前必须查开关')
+  const codexAgent = read('packages/agent/electron/codexAgent.js')
+  assert.match(codexAgent, /if \(orchestrationEnabled\) \{[\s\S]{0,1200}mcp_servers/, 'codex MCP 注入必须在开关内')
+
+  // 面板分派拒绝（关掉后面板 IPC 不再触达编排核心）
+  const sharedEntry = read('packages/agent/electron/index.js')
+  assert.match(sharedEntry, /会话编排已在设置中关闭/, '面板 send/stop 必须受开关拒绝')
+
+  // 派发启动窗口：wait:false 不等目标整轮（3s 窗口，后台失败落日志）
+  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  assert.match(orch, /ORCH_DISPATCH_STARTUP_WINDOW_MS = 3000/, '启动窗口常量必须存在')
+  assert.match(orch, /orchestrate-send-async-error/, '窗口后失败必须落 async-error 日志')
+  assert.match(orch, /launchQueryWithStartupWindow\(rt, provider/, 'send/create 派发必须走启动窗口')
+
+  // 控制台 tab：空活动隐藏（双视图），独立 5s 探测（面板卸载后轮询停转的补偿）
+  for (const view of ['claudeCode', 'codeX']) {
+    const src = read(`packages/agent/src/components/${view}/index.vue`)
+    assert.match(src, /probeOrchActivity/, `${view} 必须有活动探测`)
+    assert.match(src, /orchActivityCount\.value (=== 0|> 0)/, `${view} tab 显隐必须依赖活动数`)
+  }
+})
+
 test('script setup TDZ 红线：watch 首参必须先声明后使用（beta.24/25 ClaudeCode 白屏事故）', () => {
   // 事故回放：dockTabs/watch(taskBarVisible) 被插在 taskBarVisible 声明之前，
   // setup 同步执行到 watch 行即抛 ReferenceError（TDZ）→ claudeCode 面板挂载

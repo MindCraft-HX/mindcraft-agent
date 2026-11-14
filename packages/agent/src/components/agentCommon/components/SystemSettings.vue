@@ -132,6 +132,29 @@
     </div>
 
     <div class="ss-section">
+      <div class="ss-section-title">{{ L('会话编排', 'Orchestration') }}</div>
+      <div class="ss-section-body">
+        <div class="ss-item ss-item-update">
+          <span class="ss-item-label">{{ L('多会话协作（指挥会话驱动其他会话执行任务）', 'Multi-session orchestration') }}</span>
+          <label class="ss-switch">
+            <input
+              type="checkbox"
+              :checked="orchestrationEnabled"
+              @change="handleOrchestrationToggle"
+            />
+            <span class="ss-switch-slider"></span>
+          </label>
+          <span class="ss-status" :class="orchestrationEnabled ? 'ss-status--ok' : 'ss-status--dim'">
+            {{ orchestrationEnabled ? L('已开启', 'Enabled') : L('已关闭', 'Disabled') }}
+          </span>
+        </div>
+        <div class="ss-item ss-item-update">
+          <span class="ss-item-label">{{ L('关闭后：会话内不注入编排工具，指挥控制台隐藏（进行中的编排任务不受影响）', 'When off: orchestration tools are not injected and the console is hidden (running tasks are unaffected)') }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="ss-section">
       <div class="ss-section-title">{{ L('浏览器', 'Browser') }}</div>
       <div class="ss-section-body">
         <div class="ss-item ss-item-update">
@@ -239,6 +262,28 @@ async function handleDiagnosticsToggle(event) {
   }
 }
 
+// 会话编排总开关（beta.31，缺省开启）：关闭后 MCP 不注入 + 控制台隐藏，
+// 每个新 turn 现查设置即时生效；打开设置面板时拉取当前值
+const orchestrationEnabled = ref(true)
+async function handleOrchestrationToggle(event) {
+  const enabled = Boolean(event?.target?.checked)
+  orchestrationEnabled.value = enabled
+  try {
+    const result = await window.electronAPI?.setOrchestrationEnabled?.(enabled)
+    orchestrationEnabled.value = Boolean(result?.enabled)
+  } catch (_) {
+    orchestrationEnabled.value = !enabled
+  }
+}
+async function loadOrchestrationEnabled() {
+  try {
+    const result = await window.electronAPI?.getOrchestrationEnabled?.()
+    if (result && typeof result.enabled === 'boolean') {
+      orchestrationEnabled.value = result.enabled
+    }
+  } catch (_) { /* 读取失败按默认开启 */ }
+}
+
 async function handleAutoStartToggle(event) {
   const enabled = Boolean(event?.target?.checked)
   autoStartEnabled.value = enabled
@@ -304,6 +349,8 @@ async function openSettings() {
     const result = await window.electronAPI?.getDiagnosticsEnabled?.()
     diagnosticsEnabled.value = Boolean(result?.enabled)
   } catch (_) {}
+
+  await loadOrchestrationEnabled()
 
   try {
     const v = await window.electronAPI?.getLoginItemSettings?.()

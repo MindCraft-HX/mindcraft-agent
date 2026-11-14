@@ -60,11 +60,23 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
   targetIpcMain.handle(CORE_CHANNELS.GET_DIAGNOSTICS_ENABLED, () => ({ enabled: getDiagnosticsEnabled() }))
   targetIpcMain.handle(CORE_CHANNELS.SET_DIAGNOSTICS_ENABLED, (_e, { enabled }) => setDiagnosticsEnabled(enabled))
 
+  // 会话编排总开关（beta.31）：默认开启；关闭后 MCP 不注入 + 控制台隐藏 +
+  // 面板分派/停止拒绝（读侧每次现查 facade，开关即时生效无需重启会话）
+  {
+    const { getOrchestrationEnabled, setOrchestrationEnabled } = require('./settingsFacade')
+    targetIpcMain.handle(CORE_CHANNELS.GET_ORCHESTRATION_ENABLED, () => ({ enabled: getOrchestrationEnabled() }))
+    targetIpcMain.handle(CORE_CHANNELS.SET_ORCHESTRATION_ENABLED, (_e, { enabled } = {}) => {
+      setOrchestrationEnabled(Boolean(enabled))
+      return { enabled: getOrchestrationEnabled() }
+    })
+  }
+
   // 会话编排指挥控制台（渲染端面板 → 编排核心；provider 无关，复用
   // orchestrate_send / orchestrate_stop 全链路：busy 互斥、scan 认领、
   // 预激活、_orchestrated 气泡对面板分派同样生效）
   {
     const orchestrator = require('./claude/orchestrator')
+    const { getOrchestrationEnabled } = require('./settingsFacade')
     // beta.30 起快照数据源=编排活动登记表（跨项目），不再依赖调用方 cwd
     targetIpcMain.handle(CORE_CHANNELS.ORCHESTRATOR_PANEL_SNAPSHOT, (_e, { cwd } = {}) => {
       void cwd
@@ -74,11 +86,17 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
       if (!payload?.cwd || !payload?.session || !payload?.prompt) {
         return Promise.resolve({ content: [{ type: 'text', text: '参数缺失：cwd/session/prompt' }], isError: true })
       }
+      if (!getOrchestrationEnabled()) {
+        return Promise.resolve({ content: [{ type: 'text', text: '会话编排已在设置中关闭' }], isError: true })
+      }
       return orchestrator.dispatchOrchestratorPanelSend(payload)
     })
     targetIpcMain.handle(CORE_CHANNELS.ORCHESTRATOR_PANEL_STOP, (_e, payload = {}) => {
       if (!payload?.cwd || !payload?.session) {
         return Promise.resolve({ content: [{ type: 'text', text: '参数缺失：cwd/session' }], isError: true })
+      }
+      if (!getOrchestrationEnabled()) {
+        return Promise.resolve({ content: [{ type: 'text', text: '会话编排已在设置中关闭' }], isError: true })
       }
       return orchestrator.dispatchOrchestratorPanelStop(payload)
     })

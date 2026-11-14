@@ -315,6 +315,22 @@ function setDiagnosticsEnabled(enabled) {
 // Public: App (locale, theme)
 // ---------------------------------------------------------------------------
 
+/**
+ * 会话编排总开关（beta.31）。默认开启：MindCraft 的核心能力之一，安装即用；
+ * 关闭后双 provider 不注入编排 MCP、指挥控制台隐藏（面板分派 IPC 同步拒绝）。
+ * 存 app.orchestrationEnabled，缺省 true（未写过设置的老用户不受影响）。
+ */
+function getOrchestrationEnabled() {
+  const s = _getSection('app');
+  return typeof s.orchestrationEnabled === 'boolean' ? s.orchestrationEnabled : true;
+}
+
+function setOrchestrationEnabled(enabled) {
+  const s = _ensureSection('app');
+  s.orchestrationEnabled = Boolean(enabled);
+  _scheduleFlush();
+}
+
 function getLocale() {
   const s = _getSection('app');
   return s.locale || null;
@@ -456,6 +472,8 @@ module.exports = {
   setDiagnosticsEnabled,
   getLocale,
   setLocale,
+  getOrchestrationEnabled,
+  setOrchestrationEnabled,
   getTheme,
   setTheme,
   getCodexDefault,

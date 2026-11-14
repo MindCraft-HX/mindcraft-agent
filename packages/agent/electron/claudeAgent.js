@@ -2845,6 +2845,11 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   // _orchestration 仅由编排入口注入：{ by: <指挥会话 chatKey> }，
   // 用于断环（该 turn 的 MCP 工具集不含 send/stop）与取证日志。
   async function buildOrchestratorMcpServersForQuery(resolvedCwd, commanderChatKey, orchestration) {
+    // beta.31 编排总开关：设置里关闭后不注入编排 MCP（每个 turn 现查，即时生效）
+    try {
+      const { getOrchestrationEnabled } = require('./settingsFacade')
+      if (!getOrchestrationEnabled()) return {}
+    } catch (_) { /* 设置读取失败按默认开启 */ }
     try {
       const server = await orchestrator.buildOrchestratorMcpServer({
         cwd: resolvedCwd,

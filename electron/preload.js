@@ -164,6 +164,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getAppVersion: () => ipcRenderer.invoke(CORE_CHANNELS.GET_APP_VERSION),
   getDiagnosticsEnabled: () => ipcRenderer.invoke(CORE_CHANNELS.GET_DIAGNOSTICS_ENABLED),
   setDiagnosticsEnabled: (enabled) => ipcRenderer.invoke(CORE_CHANNELS.SET_DIAGNOSTICS_ENABLED, { enabled }),
+  // 会话编排总开关（beta.31）：默认开启；关闭后 MCP 不注入 + 指挥控制台隐藏
+  getOrchestrationEnabled: () => ipcRenderer.invoke(CORE_CHANNELS.GET_ORCHESTRATION_ENABLED),
+  setOrchestrationEnabled: (enabled) => ipcRenderer.invoke(CORE_CHANNELS.SET_ORCHESTRATION_ENABLED, { enabled }),
 
   // Clipboard
   clipboard: () => clipboard,

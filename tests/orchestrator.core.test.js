@@ -358,6 +358,66 @@ test('toolSend: 多命中歧义（candidates 非空）时不自动新建，仍�
   assert.ok(!payload.created)
 })
 
+test('launchQueryWithStartupWindow: 启动窗口三态（pending→成功 / 秒级 resolve→成功 / reject→上报；后台失败落日志）', async () => {
+  // beta.31 wait:false 语义修复的单元覆盖：gt-font-factory 实测派发全量
+  // "timed out awaiting tools/call after 300s"——runProgrammaticQuery 等整轮
+  // turn，codex CLI 300s 硬超时先炸。窗口函数必须：pending 视为派发成功、
+  // 启动期 reject 上报错误、窗口后 reject 落 async-error 日志。
+  const logs = []
+  const rt = {
+    // 长任务（远超窗口，但最终会 settle——避免 node:test 悬空 promise 告警）
+    runProgrammaticQuery: () => new Promise((resolve) => setTimeout(resolve, 400)),
+    log: (e, d) => logs.push([e, d]),
+  }
+  const pending = await orchestrator._internal.launchQueryWithStartupWindow(rt, 'codex', { sessionId: 'k1' }, 20)
+  assert.equal(pending, null, 'pending（窗口超时）= 派发成功，不等整轮')
+
+  const fast = await orchestrator._internal.launchQueryWithStartupWindow({ runProgrammaticQuery: async () => 'done' }, 'codex', {}, 20)
+  assert.equal(fast, null, '秒级完成同样算派发成功')
+
+  const fail = await orchestrator._internal.launchQueryWithStartupWindow(
+    { runProgrammaticQuery: async () => { throw new Error('spawn 失败') } }, 'codex', {}, 20)
+  assert.match(fail, /spawn 失败/, '启动期失败必须上报调用方')
+
+  // 窗口后失败：调用方已拿到 null（派发成功），后台 reject 落日志
+  const lateLogs = []
+  const lateRt = {
+    runProgrammaticQuery: () => new Promise((_, rej) => setTimeout(() => rej(new Error('turn 中途崩溃')), 30)),
+    log: (e, d) => lateLogs.push([e, d]),
+  }
+  const late = await orchestrator._internal.launchQueryWithStartupWindow(lateRt, 'claude', { sessionId: 'k2', _orchestration: { by: 'cmd' } }, 10)
+  assert.equal(late, null)
+  await new Promise((r) => setTimeout(r, 60))
+  assert.ok(lateLogs.some(([e]) => e === 'claude:orchestrate-send-async-error'), '窗口后失败必须落 async-error 日志')
+})
+
+test('toolSend: 派发不再等目标整轮（wait:false 秒回，长任务不触发 codex 300s 超时）', async () => {
+  const sent = []
+  orchestrator.initOrchestrator({
+    listProjectSessions: async () => SESSIONS,
+    // 模拟真实长任务：promise 长时间不 resolve（handleXxxAgentQuery 等整轮 turn）
+    runProgrammaticQuery: (p) => { sent.push(p); return new Promise((resolve) => setTimeout(resolve, 300)) },
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+  orchestrator.setSdkLoader(async () => ({ createSdkMcpServer: (opts) => ({ tools: opts.tools }) }))
+  const server = await orchestrator.buildOrchestratorMcpServer({
+    cwd: 'D:/proj', commander: { provider: 'claude', chatKey: 'claude::cmd-aabbccdd-1111' }, orchestrationDriven: false,
+  })
+  const sendTool = server.tools.find(t => t.name === 'orchestrate_send')
+  const t0 = Date.now()
+  const r = await sendTool.handler({ session: '矢量算法V3优化2', prompt: '长任务' })
+  const elapsed = Date.now() - t0
+  assert.equal(r.isError, false)
+  const payload = JSON.parse(r.content[0].text)
+  assert.equal(payload.sent, true)
+  assert.ok(elapsed < 2500, `send 必须在启动窗口内返回（实测 ${elapsed}ms），不得等目标整轮`)
+  // 登记表立即有行（面板"最近激活"即时可见——beta.30 面板空的另一半根因）
+  assert.ok(orchestrator._internal.getOrchestratedTargetsForTest().has('claude::cmd-aabbccdd-2222'))
+})
+
 // —— beta.30：跨项目编排（登记表 + 解析池 + 面板"最近激活"）——
 
 test('toolSend: 登记表跨项目目标可解析，query/ensure 落目标项目 cwd（beta.30 跨项目指挥）', async () => {

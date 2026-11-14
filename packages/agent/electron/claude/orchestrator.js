@@ -168,6 +168,52 @@ function createChatKeyForOrchestration(provider) {
   return String(provider) === 'codex' ? `session-orch-cdx-${uniq}` : `session-orch-${uniq}`
 }
 
+// —— 派发启动窗口（beta.31 wait:false 语义修复）——
+// runProgrammaticQuery 的 promise 要等目标会话整轮完成才 resolve（双 provider
+// 的 handleXxxAgentQuery 全程 await），而 codex CLI 对 MCP tools/call 有 300s
+// 硬超时——长任务派发必然超时（gt-font-factory 实测：worker 派发全量
+// "timed out awaiting tools/call after 300s"，登记表空、面板空、编排日志 0 条，
+// 但目标 turn 实际在跑）。修复：send/create 派发只等一个短启动窗口——
+// 窗口内 reject = 启动失败（上报调用方）；resolve = turn 秒级完成；
+// 超窗仍在跑 = 派发成功异步执行（后台失败落日志，状态经 status/wait/UI 查询）。
+const ORCH_DISPATCH_STARTUP_WINDOW_MS = 3000
+
+function launchQueryWithStartupWindow(rt, provider, payload, windowMs = ORCH_DISPATCH_STARTUP_WINDOW_MS) {
+  return new Promise((resolve) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      resolve(null) // 派发成功（异步执行中）
+    }, windowMs)
+    if (typeof timer.unref === 'function') timer.unref() // 不 hold 事件循环（测试/CLI 场景）
+    Promise.resolve(rt.runProgrammaticQuery(payload)).then(
+      () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(null) // turn 已完成（同样算派发成功）
+      },
+      (err) => {
+        if (settled) {
+          // 窗口外后台失败：转日志取证（不吞异常）
+          try {
+            rt.log(`${provider}:orchestrate-send-async-error`, {
+              commander: payload?._orchestration?.by || '',
+              targetChatKey: payload?.sessionId || '',
+              error: String(err?.message || err),
+            })
+          } catch (_) { /* 日志失败不影响主流程 */ }
+          return
+        }
+        settled = true
+        clearTimeout(timer)
+        resolve(String(err?.message || err)) // 启动失败：上报调用方
+      },
+    )
+  })
+}
+
 // —— 等待 ——
 
 function waitOnce(chatKey, timeoutMs, provider) {
@@ -363,23 +409,20 @@ async function toolSend(args) {
         runMode,
         ...(explicitCreate ? {} : { autoCreated: true, reason: matched.error }),
       })
-      try {
-        await rt.runProgrammaticQuery({
-          prompt,
-          cwd: this.cwd,
-          sessionId: chatKey,
-          ...(provider === 'claude' ? { runMode } : {}),
-          // transcript 落会话名标签：扫描提取标题即用户可读名（与 UI 建会话一致，
-          // codex 侧标题提取最优先读该标签——sessionTitleUtils 双端已实现）
-          sessionName: name,
-          _orchestration: {
-            by: this.commander?.chatKey || '',
-            target: { title: name, cliSessionId: '', filePath: '' },
-          },
-        })
-      } catch (err) {
-        return textResult(`创建并发送失败：${err?.message || err}`, true)
-      }
+      const launchErr = await launchQueryWithStartupWindow(rt, provider, {
+        prompt,
+        cwd: this.cwd,
+        sessionId: chatKey,
+        ...(provider === 'claude' ? { runMode } : {}),
+        // transcript 落会话名标签：扫描提取标题即用户可读名（与 UI 建会话一致，
+        // codex 侧标题提取最优先读该标签——sessionTitleUtils 双端已实现）
+        sessionName: name,
+        _orchestration: {
+          by: this.commander?.chatKey || '',
+          target: { title: name, cliSessionId: '', filePath: '' },
+        },
+      })
+      if (launchErr) return textResult(`创建并发送失败：${launchErr}`, true)
       recordOrchestratedTarget({ provider, chatKey, title: name, cwd: this.cwd, by: this.commander?.chatKey || '' })
       return textResult(JSON.stringify({
         sent: true,
@@ -432,26 +475,26 @@ async function toolSend(args) {
     runMode,
   })
 
-  try {
-    await rt.runProgrammaticQuery({
-      prompt,
-      cwd: targetCwd,
-      sessionId: target.chatKey,
-      ...(provider === 'codex' ? {} : { runMode }),
-      _orchestration: {
-        by: this.commander?.chatKey || '',
-        // 目标元数据：runProgrammaticQuery 先发 ORCHESTRATE_ENSURE_SESSION
-        // 让渲染端物化 chat（未打开过的会话流式消息不会被丢弃）。
-        target: {
-          title: target.title || '',
-          cliSessionId: target.cliSessionId || '',
-          filePath: target.filePath || '',
-        },
+  // beta.31：只等启动窗口（3s）——不等目标整轮（codex CLI 300s 硬超时会炸，
+  // 见 launchQueryWithStartupWindow 注释）。启动失败立即上报；成功则登记
+  // 后立即返回，目标 turn 异步执行（wait:true 再经 waitForChatKeys 阻塞）。
+  const launchErr = await launchQueryWithStartupWindow(rt, provider, {
+    prompt,
+    cwd: targetCwd,
+    sessionId: target.chatKey,
+    ...(provider === 'codex' ? {} : { runMode }),
+    _orchestration: {
+      by: this.commander?.chatKey || '',
+      // 目标元数据：runProgrammaticQuery 先发 ORCHESTRATE_ENSURE_SESSION
+      // 让渲染端物化 chat（未打开过的会话流式消息不会被丢弃）。
+      target: {
+        title: target.title || '',
+        cliSessionId: target.cliSessionId || '',
+        filePath: target.filePath || '',
       },
-    })
-  } catch (err) {
-    return textResult(`发送失败：${err?.message || err}`, true)
-  }
+    },
+  })
+  if (launchErr) return textResult(`发送失败：${launchErr}`, true)
 
   recordOrchestratedTarget({
     provider,
@@ -816,6 +859,8 @@ module.exports = {
     isSelfReference,
     chatKeyTailMatches,
     createChatKeyForOrchestration,
+    launchQueryWithStartupWindow,
+    ORCH_DISPATCH_STARTUP_WINDOW_MS,
     subscribeTurnDone,
     waitForChatKeys,
     buildToolSpecs,

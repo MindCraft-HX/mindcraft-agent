@@ -959,6 +959,29 @@ const dockActiveKey = ref('sessions')
 const dockCollapsed = ref(true)
 const orchRunningCount = ref(0)
 const orchPanelRef = ref(null)
+// beta.31：编排总开关（设置里关闭 → 不注入 MCP + 控制台 tab 隐藏）；无编排活动
+// 时隐藏 sessions tab（与任务 bar"有任务才出现"一致）。tab 隐藏后面板随 slot
+// 卸载、内部 3s 轮询停转，所以这里独立做 5s 轻量探测（快照=主进程内存登记表），
+// 活动从无到有 → tab 出现（TopDock 自带 activeKey 消失时的落位兜底）。
+const orchEnabled = ref(true)
+const orchActivityCount = ref(0)
+let orchProbeTimer = null
+async function probeOrchActivity() {
+  if (document.hidden) return
+  try {
+    const res = await window.electronAPI?.orchestratorPanelSnapshot?.('')
+    orchActivityCount.value = Array.isArray(res) ? res.length : 0
+  } catch (_) { /* 探测失败保持现状 */ }
+}
+onMounted(async () => {
+  try {
+    const r = await window.electronAPI?.getOrchestrationEnabled?.()
+    if (r && typeof r.enabled === 'boolean') orchEnabled.value = r.enabled
+  } catch (_) { /* 读取失败按默认开启 */ }
+  void probeOrchActivity()
+  orchProbeTimer = setInterval(() => { void probeOrchActivity() }, 5000)
+})
+onBeforeUnmount(() => { if (orchProbeTimer) clearInterval(orchProbeTimer) })
 const taskBadgeText = computed(() => {
   const items = activePlanTaskItems.value
   if (!items.length) return ''
@@ -970,12 +993,14 @@ const dockTabs = computed(() => {
   if (taskBarVisible.value) {
     tabs.push({ key: 'task', label: t('agent.topDockTabTask'), badge: taskBadgeText.value })
   }
-  tabs.push({
-    key: 'sessions',
-    label: t('agent.topDockTabSessions'),
-    badge: orchRunningCount.value ? String(orchRunningCount.value) : '',
-    accent: true,
-  })
+  if (orchEnabled.value && orchActivityCount.value > 0) {
+    tabs.push({
+      key: 'sessions',
+      label: t('agent.topDockTabSessions'),
+      badge: orchRunningCount.value ? String(orchRunningCount.value) : '',
+      accent: true,
+    })
+  }
   return tabs
 })
 function refreshOrchPanel() {

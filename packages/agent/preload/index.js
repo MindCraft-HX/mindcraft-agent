@@ -270,6 +270,9 @@ function createAgentBridge(ipcRenderer) {
   orchestratorPanelSnapshot: (cwd) => ipcRenderer.invoke(CORE_CHANNELS.ORCHESTRATOR_PANEL_SNAPSHOT, { cwd }),
   orchestratorPanelSend: (payload) => ipcRenderer.invoke(CORE_CHANNELS.ORCHESTRATOR_PANEL_SEND, payload),
   orchestratorPanelStop: (payload) => ipcRenderer.invoke(CORE_CHANNELS.ORCHESTRATOR_PANEL_STOP, payload),
+  // 会话编排总开关（beta.31）：默认开启；关闭后 MCP 不注入 + 指挥控制台隐藏
+  getOrchestrationEnabled: () => ipcRenderer.invoke(CORE_CHANNELS.GET_ORCHESTRATION_ENABLED),
+  setOrchestrationEnabled: (enabled) => ipcRenderer.invoke(CORE_CHANNELS.SET_ORCHESTRATION_ENABLED, { enabled }),
   codexLoadCodePanelState: () => ipcRenderer.invoke(CODEX_CHANNELS.LOAD_CODE_PANEL_STATE),
   codexSaveCodePanelState: (payload) => ipcRenderer.invoke(CODEX_CHANNELS.SAVE_CODE_PANEL_STATE, payload),
   codexSaveCodePanelStateSync: (payload) => ipcRenderer.sendSync(CODEX_CHANNELS.SAVE_CODE_PANEL_STATE_SYNC, payload),

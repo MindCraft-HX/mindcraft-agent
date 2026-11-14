@@ -2680,31 +2680,39 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           // default_tools_approval_mode="approve"：exec 单向模式下 MCP 工具调用无审批
           // 回路（与会话级 approval_policy=never 一致）；断环/busy/自指保护在核心层。
           let orchestrationExtraEnv = null
+          // beta.31 编排总开关：设置里关闭后不注入 stdio MCP（每 turn 现查，即时生效）
+          let orchestrationEnabled = true
           try {
-            const bridge = await ensureOrchestratorBridge()
-            const allowWrite = !(_orchestration && _orchestration.by)
-            const serverScript = resolveOrchestratorServerScript()
-            orchestrationExtraEnv = {
-              ELECTRON_RUN_AS_NODE: '1',
-              ORCH_BRIDGE_PORT: String(bridge.port),
-              ORCH_BRIDGE_TOKEN: bridge.token,
-              ORCH_CTX: JSON.stringify({
-                provider: 'codex',
-                cwd: resolvedCwd,
-                commander: { provider: 'codex', chatKey: sessionId },
-                allowWrite,
-              }),
+            const { getOrchestrationEnabled } = require('./settingsFacade')
+            orchestrationEnabled = getOrchestrationEnabled()
+          } catch (_) { /* 设置读取失败按默认开启 */ }
+          if (orchestrationEnabled) {
+            try {
+              const bridge = await ensureOrchestratorBridge()
+              const allowWrite = !(_orchestration && _orchestration.by)
+              const serverScript = resolveOrchestratorServerScript()
+              orchestrationExtraEnv = {
+                ELECTRON_RUN_AS_NODE: '1',
+                ORCH_BRIDGE_PORT: String(bridge.port),
+                ORCH_BRIDGE_TOKEN: bridge.token,
+                ORCH_CTX: JSON.stringify({
+                  provider: 'codex',
+                  cwd: resolvedCwd,
+                  commander: { provider: 'codex', chatKey: sessionId },
+                  allowWrite,
+                }),
+              }
+              codexConfig.mcp_servers = {
+                [orchestrator.ORCHESTRATOR_MCP_SERVER_NAME.replace(/-/g, '_')]: {
+                  command: process.execPath,
+                  args: [serverScript],
+                  env: orchestrationExtraEnv,
+                  default_tools_approval_mode: 'approve',
+                },
+              }
+            } catch (err) {
+              console.warn('[codex-orchestrator] MCP 注入失败（降级为无编排工具）:', err?.message || err)
             }
-            codexConfig.mcp_servers = {
-              [orchestrator.ORCHESTRATOR_MCP_SERVER_NAME.replace(/-/g, '_')]: {
-                command: process.execPath,
-                args: [serverScript],
-                env: orchestrationExtraEnv,
-                default_tools_approval_mode: 'approve',
-              },
-            }
-          } catch (err) {
-            console.warn('[codex-orchestrator] MCP 注入失败（降级为无编排工具）:', err?.message || err)
           }
           const codex = new CodexCliClient({
             executablePath,

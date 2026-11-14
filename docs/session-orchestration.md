@@ -1,7 +1,8 @@
 # 会话编排（Session Orchestration）
 
 > 状态：P1 已落地（2026-11-13，双 provider + 指挥控制台 + 预激活；beta.30 起支持
-> 跨项目目标与"最近激活"面板）。本文是该能力的架构契约，改动编排行为前先读本文。
+> 跨项目目标与"最近激活"面板；beta.31 起 send 自动新建兜底 + 派发启动窗口 +
+> 编排总开关 + 空活动隐藏控制台）。本文是该能力的架构契约，改动编排行为前先读本文。
 > 关联代码：`packages/agent/electron/claude/orchestrator.js`（编排核心，provider 无关）、
 > `packages/agent/electron/orchestratorBridge/`（CodeX 触发面）、
 > `claudeAgent.js` / `codexAgent.js`（驱动层接线）、
@@ -118,6 +119,29 @@ claude / codex 双 provider 同构：
 - 多命中歧义（candidates 非空，如标题中缀命中多个会话）**不**自动新建：
   报错并列出候选要求精确引用，防止打错的标题静默建出错误会话。
 
+### 3.1.1 派发启动窗口（beta.31，wait:false 语义兑现）
+
+`runProgrammaticQuery` 的 promise 要等目标会话**整轮**完成才 resolve（双
+provider 的 handleXxxAgentQuery 全程 await），而 codex CLI 对 MCP
+tools/call 有 **300s 硬超时**——beta.30 实测（gt-font-factory）：长任务派发
+全量 `timed out awaiting tools/call after 300s`，登记表空、面板空、编排日志
+0 条，但目标 turn 实际在跑（UI 蓝点）。修复：send/create 派发只等
+`ORCH_DISPATCH_STARTUP_WINDOW_MS`（3s）启动窗口——窗口内 reject = 启动
+失败（上报调用方）；resolve = turn 秒级完成；超窗仍在跑 = 派发成功异步执行
+（`orchestrate-send-async-error` 落日志，状态经 status/wait/UI 查询）。
+登记（面板可见）在窗口后立即发生，不再等整轮。
+
+### 3.1.2 编排总开关（beta.31）
+
+设置 → 会话编排（`app-settings.json` 的 `app.orchestrationEnabled`，**缺省
+开启**——MindCraft 核心能力，安装即用；关闭是显式选择）。关闭后：
+
+- claude 会话不注入编排 MCP（`buildOrchestratorMcpServersForQuery` 每 turn
+  现查，即时生效，无需重启会话）；
+- codex 会话不注入 stdio MCP（`mcp_servers` config 覆盖不加）；
+- 指挥控制台 tab 隐藏（双视图）；面板 send/stop IPC 直接拒绝；
+- 进行中的编排任务不受影响（只挡新注入/新分派入口）。
+
 ### 3.2 跨项目目标（beta.30）
 
 指挥会话可以驱动**其他项目**的会话（此前限同 cwd）：
@@ -216,7 +240,11 @@ claude 侧物化在 `claudeCode/index.vue` 的 `onOrchestrateEnsureSession`（�
 ### 4.7 指挥控制台面板
 
 `agentCommon/OrchestratorPanel.vue`，挂 ClaudeCode 与 CodeX 两视图工具栏下方，
-默认折叠。数据源 `ORCHESTRATOR_PANEL_SNAPSHOT`（**beta.30 起为编排活动登记表**：
+默认折叠。**beta.31 起无编排活动（登记表空）时整个控制台 tab 隐藏**（与任务
+bar"有任务才出现"一致）——面板随 dock 卸载后内部轮询停转，视图侧独立 5s
+轻量探测（`probeOrchActivity`，快照同源）驱动 tab 从无到有出现；编排总开关
+关闭时同样隐藏（§3.1.2）。数据源 `ORCHESTRATOR_PANEL_SNAPSHOT`（**beta.30 起
+为编排活动登记表**：
 "本次/最近编排的会话"，跨项目跨 provider，不再列当前项目全部会话；轻量字段
 白名单：provider/title/chatKey/chatKeyTail/running/resumeAllowed/updatedAt/
 fileSizeBytes/cwd/projectName，展开时 3s 轮询，document.hidden 跳过）；运行中

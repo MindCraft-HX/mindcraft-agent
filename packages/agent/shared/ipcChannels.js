@@ -511,6 +511,9 @@ const CORE_CHANNELS = Object.freeze({
   GET_APP_VERSION: 'get-app-version',
   GET_DIAGNOSTICS_ENABLED: 'get-diagnostics-enabled',
   SET_DIAGNOSTICS_ENABLED: 'set-diagnostics-enabled',
+  // 会话编排总开关（beta.31：默认开启，关闭后不注入编排 MCP、隐藏指挥控制台）
+  GET_ORCHESTRATION_ENABLED: 'get-orchestration-enabled',
+  SET_ORCHESTRATION_ENABLED: 'set-orchestration-enabled',
   GET_APP_UPDATE_STATUS: 'get-app-update-status',
   GET_UPDATE_INFO_DATA: 'get-update-info-data',
   APP_UPDATE_STATUS: 'app-update-status',
