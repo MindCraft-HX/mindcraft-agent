@@ -1181,6 +1181,8 @@ async function getOrchestratorPanelSnapshot(cwd) {
       cwd: entry.cwd || '',
       projectName: entry.projectName || projectDisplayName(entry.cwd),
       lastPrompt: entry.lastPrompt || '',
+      // beta.39：会话控制台行操作（删除会话）需要底层 transcript 路径
+      filePath: entry.filePath || '',
     })
   }
   // 运行中置顶，其余按最近更新倒序（"最近激活"排序语义）
@@ -1217,6 +1219,65 @@ function dispatchOrchestratorPanelStop({ cwd, session, provider }) {
   })
 }
 
+/**
+ * 面板重命名会话（beta.39）：登记表条目改标题 + SQLite sessions 表写
+ * title_source='user'（扫描合并时 registry title 优先，侧栏/控制台同步生效）。
+ * SQLite 写失败不阻塞登记表更新（文件名兜底仍在，下次重命名可重试）。
+ */
+async function renameOrchestratorPanelSession({ provider, chatKey, title }) {
+  const key = String(chatKey || '')
+  const trimmed = String(title || '').trim().slice(0, 120)
+  if (!key || !trimmed) return { ok: false, error: '参数缺失：chatKey/title' }
+  const entry = orchestratedTargets.get(key)
+  if (!entry) return { ok: false, error: '会话不在编排登记表（先派发任务后可管理）' }
+
+  entry.title = trimmed
+  entry.updatedAt = Date.now()
+  orchestratedTargets.set(key, entry)
+
+  // SQLite 持久化（title_source='user'）：双端扫描合并 record.title 优先于
+  // 文件摘要标题，故侧栏与下次启动后的控制台均显示用户重命名
+  let dbError = ''
+  try {
+    const { getDb, persistDb } = require('../db')
+    const { setSessionTitle } = require('../sessionRepository')
+    const { getMindCraftUserDataDir } = require('../userDataPath')
+    const db = await getDb({ userDataDir: getMindCraftUserDataDir() })
+    const result = setSessionTitle(db, key, trimmed, {
+      agent: entry.provider, cwd: entry.cwd || '',
+      cliSessionId: entry.cliSessionId || '', filePath: entry.filePath || '',
+    })
+    if (result?.ok) await persistDb()
+    else dbError = result?.error || ''
+  } catch (e) {
+    dbError = e?.message || String(e)
+  }
+  // registry 写失败时登记表已更新（本进程内控制台立即生效），返回降级说明
+  return dbError ? { ok: true, degraded: true, error: dbError } : { ok: true }
+}
+
+/**
+ * 面板删除会话（beta.39）：从登记表注销（会话文件与 SQLite record 由渲染层
+ * 先行调用 claude/codex 既有 DELETE_SESSION_FILE 链路清理——运行回收、
+ * transcript 删除、record 删除一体）。注销后行即从快照消失。
+ */
+function unregisterOrchestratorPanelSession({ provider, chatKey }) {
+  const key = String(chatKey || '')
+  if (!key) return { ok: false, error: '参数缺失：chatKey' }
+  const entry = orchestratedTargets.get(key)
+  if (!entry) return { ok: false, error: '会话不在编排登记表' }
+  // 运行中的目标不删（渲染层已隐藏入口，此处兜底拒绝，防孤儿进程）
+  try {
+    const rt = resolveDeps(entry.provider)
+    const state = rt.getRuntimeState(key)
+    if (state?.running && !state.resultReceived) {
+      return { ok: false, error: '会话运行中，请先停止再删除' }
+    }
+  } catch (_) { /* runtime 查询异常放行（无运行态可回收） */ }
+  orchestratedTargets.delete(key)
+  return { ok: true, provider: entry.provider, chatKey: key, filePath: entry.filePath || '' }
+}
+
 module.exports = {
   ORCHESTRATOR_MCP_SERVER_NAME,
   PROVIDERS,
@@ -1228,6 +1289,8 @@ module.exports = {
   getOrchestratorPanelSnapshot,
   dispatchOrchestratorPanelSend,
   dispatchOrchestratorPanelStop,
+  renameOrchestratorPanelSession,
+  unregisterOrchestratorPanelSession,
   setSdkLoader,
   notifyOrchestratorTurnDone,
   // 测试导出

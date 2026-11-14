@@ -270,6 +270,15 @@ function createAgentBridge(ipcRenderer) {
   orchestratorPanelSnapshot: (cwd) => ipcRenderer.invoke(CORE_CHANNELS.ORCHESTRATOR_PANEL_SNAPSHOT, { cwd }),
   orchestratorPanelSend: (payload) => ipcRenderer.invoke(CORE_CHANNELS.ORCHESTRATOR_PANEL_SEND, payload),
   orchestratorPanelStop: (payload) => ipcRenderer.invoke(CORE_CHANNELS.ORCHESTRATOR_PANEL_STOP, payload),
+  // beta.39 会话控制台行操作：重命名/删除会话（删除=先 DELETE_SESSION_FILE
+  // 清 transcript/SQLite，再注销登记表并广播各窗口清内存 chats）
+  orchestratorPanelRenameSession: (payload) => ipcRenderer.invoke(CORE_CHANNELS.ORCHESTRATOR_PANEL_RENAME, payload),
+  orchestratorPanelDeleteSession: (payload) => ipcRenderer.invoke(CORE_CHANNELS.ORCHESTRATOR_PANEL_DELETE, payload),
+  onOrchestratorSessionDeleted: (callback) => {
+    const handler = (_, data) => callback(data)
+    ipcRenderer.on(CORE_CHANNELS.ORCHESTRATOR_SESSION_DELETED, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.ORCHESTRATOR_SESSION_DELETED, handler)
+  },
   // 会话编排总开关（beta.31）：默认开启；关闭后 MCP 不注入 + 指挥控制台隐藏
   getOrchestrationEnabled: () => ipcRenderer.invoke(CORE_CHANNELS.GET_ORCHESTRATION_ENABLED),
   setOrchestrationEnabled: (enabled) => ipcRenderer.invoke(CORE_CHANNELS.SET_ORCHESTRATION_ENABLED, { enabled }),

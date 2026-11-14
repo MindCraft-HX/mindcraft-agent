@@ -93,6 +93,34 @@ test('共享入口：面板 IPC 注册且经编排核心分发（不允许旁路
   assert.match(src, /orchestrator\.dispatchOrchestratorPanelStop/, '面板停止必须复用 orchestrate_stop 链路')
 })
 
+test('会话控制台行管理（beta.39）：重命名/删除全链路 + 删除广播清内存', () => {
+  // 背景（beta.39 用户建议）：会话控制台只能派活/停止，希望能直接重命名和
+  // 删除会话。契约：重命名=登记表+SQLite（title_source='user'，扫描合并
+  // registry 优先，侧栏同步生效）；删除=先走双 provider 既有
+  // DELETE_SESSION_FILE（transcript+SQLite+运行回收），再注销登记表并广播
+  // ORCHESTRATOR_SESSION_DELETED——各窗口视图监听清内存 chats，防 saveHistory
+  // 把死引用写回 panel state（跨项目删除时目标视图无感知）。
+  const mainSrc = read('packages/agent/electron/index.js')
+  assert.match(mainSrc, /ORCHESTRATOR_PANEL_RENAME[\s\S]*renameOrchestratorPanelSession/, '重命名 IPC 必须落到编排核心')
+  assert.match(mainSrc, /ORCHESTRATOR_PANEL_DELETE[\s\S]*unregisterOrchestratorPanelSession/, '删除 IPC 必须注销登记表')
+  assert.match(mainSrc, /ORCHESTRATOR_SESSION_DELETED/, '删除后必须广播事件')
+  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  assert.match(orch, /title_source='user'/, '重命名必须以用户标题落 SQLite（扫描合并时 registry 优先）')
+  assert.match(orch, /running && !state\.resultReceived[\s\S]*?会话运行中，请先停止再删除/, '主进程必须兜底拒绝删除运行中目标')
+  const preloadSrc = read('packages/agent/preload/index.js')
+  assert.match(preloadSrc, /orchestratorPanelRenameSession/, 'preload 必须暴露重命名 IPC')
+  assert.match(preloadSrc, /orchestratorPanelDeleteSession/, 'preload 必须暴露删除 IPC')
+  assert.match(preloadSrc, /onOrchestratorSessionDeleted/, 'preload 必须暴露删除广播监听')
+  const panelSrc = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
+  assert.match(panelSrc, /confirmDeleteKey/, '删除必须两步确认（防误触不可恢复操作）')
+  assert.match(panelSrc, /claudeDeleteSessionFile|codexDeleteSessionFile/, '删除必须先走既有 DELETE_SESSION_FILE 链路（transcript+SQLite+运行回收一体）')
+  for (const view of ['packages/agent/src/components/claudeCode/index.vue', 'packages/agent/src/components/codeX/index.vue']) {
+    const src = read(view)
+    assert.match(src, /onOrchestratorSessionDeleted/, `${view} 必须监听删除广播`)
+    assert.match(src, /saveHistory\(\{ immediate: true \}\)/, `${view} 删除清理后必须立即落盘（防死引用写回）`)
+  }
+})
+
 test('面板组件：轻量数据契约（不引入完整 messages）', () => {
   const src = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
   assert.match(src, /orchestratorPanelSnapshot/, '面板数据源必须是轻量快照 IPC')

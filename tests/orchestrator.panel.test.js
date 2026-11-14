@@ -76,11 +76,12 @@ test('panel snapshot（beta.30）: 数据源=登记表，跨项目行带 cwd/pro
   const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
   assert.equal(rows.length, 2, '只列本项目发起的编排（跨项目目标行保留），外项目发起的被过滤')
   // 轻量字段白名单：不允许携带 messages 等重负载
-  // （beta.32 增 lastPrompt：登记时派发 prompt 的单行截断摘要，跨项目行"实质内容"）
+  // （beta.32 增 lastPrompt：登记时派发 prompt 的单行截断摘要，跨项目行"实质内容"；
+  //  beta.39 增 filePath：控制台删除会话需底层 transcript 路径）
   for (const row of rows) {
     for (const key of Object.keys(row)) {
       assert.ok(
-        ['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName', 'lastPrompt'].includes(key),
+        ['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName', 'lastPrompt', 'filePath'].includes(key),
         `snapshot row 含非白名单字段: ${key}`
       )
     }
@@ -205,6 +206,50 @@ test('panel stop: 复用 orchestrate_stop，正确路由到目标 provider', asy
   const parsed = JSON.parse(res.content[0].text)
   assert.equal(parsed.stopped, true)
   assert.deepEqual(fixtureState.aborted, ['codex::scan-abc123'])
+})
+
+test('panel rename（beta.39）: 登记表改标题 + 快照立即生效；SQLite 写失败降级不回滚', async () => {
+  registerFixtureDeps()
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '优化2',
+    cwd: 'D:/proj', cliSessionId: 'uuid-2', filePath: 'w2.jsonl', by: 'console', byCwd: 'D:/proj', updatedAt: 100,
+  })
+  // SQLite require 在无 db 环境抛错 → rename 走 degraded 分支（登记表仍生效）
+  const res = await orchestrator.renameOrchestratorPanelSession({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '  新名字带空格  ',
+  })
+  assert.equal(res.ok, true, JSON.stringify(res))
+  const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
+  assert.equal(rows[0].title, '新名字带空格', '标题去空格落登记表，快照立即显示')
+  // 未登记的会话 / 空标题 → 拒绝
+  const miss = await orchestrator.renameOrchestratorPanelSession({ chatKey: 'claude::ghost', title: 'x' })
+  assert.equal(miss.ok, false)
+  const blank = await orchestrator.renameOrchestratorPanelSession({ chatKey: 'claude::cmd-aabbccdd-2222', title: '   ' })
+  assert.equal(blank.ok, false)
+})
+
+test('panel delete（beta.39）: 注销登记表行消失；运行中目标拒绝删除；带 filePath 回传', async () => {
+  registerFixtureDeps({ runningKeys: ['codex::scan-abc123'] })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::cmd-aabbccdd-2222', title: '优化2',
+    cwd: 'D:/proj', cliSessionId: 'uuid-2', filePath: 'w2.jsonl', by: 'console', byCwd: 'D:/proj', updatedAt: 100,
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex::scan-abc123', title: 'Codex实验',
+    cwd: 'D:/proj', cliSessionId: 'cx-1', filePath: 'cx.jsonl', by: 'console', byCwd: 'D:/proj', updatedAt: 90,
+  })
+  // 运行中 → 拒绝（渲染层隐藏入口之外的主进程兜底）
+  const busy = await Promise.resolve(orchestrator.unregisterOrchestratorPanelSession({ chatKey: 'codex::scan-abc123' }))
+  assert.equal(busy.ok, false)
+  assert.match(busy.error, /运行中/)
+  // 空闲 → 注销成功，回传 provider/filePath（IPC 层广播各窗口清内存 chats 用）
+  const ok = await Promise.resolve(orchestrator.unregisterOrchestratorPanelSession({ chatKey: 'claude::cmd-aabbccdd-2222' }))
+  assert.equal(ok.ok, true)
+  assert.equal(ok.provider, 'claude')
+  assert.equal(ok.filePath, 'w2.jsonl')
+  const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
+  assert.equal(rows.length, 1, '被删行从快照消失，运行中行保留')
+  assert.equal(rows[0].chatKey, 'codex::scan-abc123')
 })
 
 // —— HTTP bridge（CodeX stdio MCP server → 主进程编排核心）——

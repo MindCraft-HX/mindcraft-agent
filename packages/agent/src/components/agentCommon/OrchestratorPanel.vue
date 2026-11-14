@@ -18,7 +18,20 @@
           class="orch-card__project"
           :title="row.cwd"
         >{{ row.projectName || row.cwd }}</span>
-        <span class="orch-card__title" :title="row.title">{{ row.title }}</span>
+        <!-- 重命名态：标题位替换为内联输入（Enter 确认 / Esc 取消） -->
+        <input
+          v-if="renameKey === rowKey(row)"
+          ref="renameInputRef"
+          class="orch-card__rename-input"
+          type="text"
+          :value="renameDraft"
+          :placeholder="$t('agent.orchPanelRenamePlaceholder')"
+          @input="renameDraft = $event.target.value"
+          @keydown.enter.prevent="confirmRename(row)"
+          @keydown.esc.stop="cancelRename"
+          @blur="confirmRename(row)"
+        />
+        <span v-else class="orch-card__title" :title="row.title">{{ row.title }}</span>
         <span class="orch-card__status" :class="row.running ? 'is-running' : 'is-idle'">
           <span class="orch-card__dot"></span>{{ row.running ? $t('agent.orchPanelRunning') : $t('agent.orchPanelIdle') }}
           <span v-if="row.running && elapsedText(row)" class="orch-card__elapsed">{{ elapsedText(row) }}</span>
@@ -44,6 +57,24 @@
           :disabled="stopping.has(rowKey(row))"
           @click="stopRow(row)"
         >{{ $t('agent.orchPanelStop') }}</button>
+        <!-- beta.39 行管理：重命名（✎）+ 删除（×，两步确认防误触） -->
+        <button
+          v-if="renameKey !== rowKey(row)"
+          type="button"
+          class="orch-card__btn is-icon is-dispatch-toggle"
+          :disabled="renaming.has(rowKey(row))"
+          :title="$t('agent.orchPanelRename')"
+          @click="startRename(row)"
+        >✎</button>
+        <button
+          v-if="!row.running"
+          type="button"
+          class="orch-card__btn is-icon is-dispatch-toggle"
+          :class="{ 'is-armed is-open': confirmDeleteKey === rowKey(row) }"
+          :disabled="deleting.has(rowKey(row))"
+          :title="confirmDeleteKey === rowKey(row) ? $t('agent.orchPanelDeleteConfirm') : $t('agent.orchPanelDelete')"
+          @click="deleteRow(row)"
+        >{{ confirmDeleteKey === rowKey(row) ? $t('agent.orchPanelDeleteConfirm') : '×' }}</button>
       </div>
 
       <div class="orch-card__activity" :title="activityText(row)">
@@ -83,7 +114,7 @@
 // 跨 provider 的"最近编排会话"，3s 轮询）；跨项目行带项目 chip，派活/停止落
 // 目标项目 cwd；本地已打开 chats 仅补充"当前动作/最新输出/耗时起点"（纯内存
 // 计算），跨项目行无本地 chat，回落登记行 lastPrompt（beta.32 最近派发任务摘要）。
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 
 const props = defineProps({
   cwd: { type: String, default: '' },
@@ -103,6 +134,14 @@ const errors = ref({})   // rowKey -> 错误文本
 const sending = ref(new Set())
 const stopping = ref(new Set())
 const dispatchKey = ref(null) // 展开内联派活输入的卡片
+// beta.39 行管理：重命名内联输入 + 删除两步确认
+const renameKey = ref(null)
+const renameDraft = ref('')
+const renaming = ref(new Set())
+const confirmDeleteKey = ref(null) // 第一击武装（变"确认删除？"），4s 超时还原
+const deleting = ref(new Set())
+let confirmDeleteTimer = null
+let renameInputRef = ref(null)
 let pollTimer = null
 let errorTimers = new Map()
 let elapsedTimer = null
@@ -250,6 +289,98 @@ async function stopRow(row) {
   }
 }
 
+// ── beta.39 行管理：重命名 / 删除 ────────────────────────────────
+// 重命名：登记表 + SQLite（title_source='user'，扫描合并时 registry 优先，
+// 侧栏/下次启动后的控制台同步显示新名）
+function startRename(row) {
+  renameKey.value = rowKey(row)
+  renameDraft.value = row.title || ''
+  nextTick(() => {
+    const el = Array.isArray(renameInputRef.value) ? renameInputRef.value[0] : renameInputRef.value
+    el?.focus()
+    el?.select?.()
+  })
+}
+
+function cancelRename() {
+  renameKey.value = null
+  renameDraft.value = ''
+}
+
+async function confirmRename(row) {
+  const key = rowKey(row)
+  if (renameKey.value !== key || renaming.value.has(key)) return
+  const newName = renameDraft.value.trim()
+  const oldName = row.title || ''
+  if (!newName || newName === oldName) { cancelRename(); return }
+  renaming.value = new Set(renaming.value).add(key)
+  try {
+    const res = await window.electronAPI.orchestratorPanelRenameSession({
+      provider: row.provider,
+      chatKey: row.chatKey,
+      title: newName,
+    })
+    if (!res?.ok) {
+      showError(row, res?.error || '重命名失败')
+    } else {
+      row.title = newName
+      rows.value = [...rows.value]
+      cancelRename()
+      // degraded=登记表已改但 SQLite 写失败：提示但不回滚（显示已生效）
+      if (res.degraded) showError(row, res.error || '已重命名（本次未持久化到会话库，重启后可能回退）')
+    }
+  } catch (err) {
+    showError(row, err?.message || String(err))
+  } finally {
+    const next = new Set(renaming.value)
+    next.delete(key)
+    renaming.value = next
+  }
+}
+
+// 删除：两步确认（第一击武装变"确认删除？"，4s 超时还原；第二击执行）。
+// 链路：先 DELETE_SESSION_FILE（transcript + SQLite record + 运行回收，
+// 双 provider 既有 IPC），再注销编排登记表（行消失 + 各窗口清内存 chats）
+async function deleteRow(row) {
+  const key = rowKey(row)
+  if (deleting.value.has(key)) return
+  if (confirmDeleteKey.value !== key) {
+    confirmDeleteKey.value = key
+    if (confirmDeleteTimer) clearTimeout(confirmDeleteTimer)
+    confirmDeleteTimer = setTimeout(() => { confirmDeleteKey.value = null }, 4000)
+    return
+  }
+  if (confirmDeleteTimer) { clearTimeout(confirmDeleteTimer); confirmDeleteTimer = null }
+  confirmDeleteKey.value = null
+  deleting.value = new Set(deleting.value).add(key)
+  try {
+    // 1) 删底层会话文件（不存在时跳过——登记行可能先于落盘）
+    if (row.filePath) {
+      const del = row.provider === 'codex'
+        ? window.electronAPI?.codexDeleteSessionFile
+        : window.electronAPI?.claudeDeleteSessionFile
+      try { await del?.(row.filePath) } catch (_) {}
+    }
+    // 2) 注销编排登记表（内部兜底拒绝运行中目标 + 广播各窗口清 chats）
+    const res = await window.electronAPI.orchestratorPanelDeleteSession({
+      provider: row.provider,
+      chatKey: row.chatKey,
+    })
+    if (!res?.ok) {
+      showError(row, res?.error || '删除失败')
+      return
+    }
+    rows.value = rows.value.filter(r => rowKey(r) !== key)
+    void refresh()
+  } catch (err) {
+    showError(row, err?.message || String(err))
+  } finally {
+    const next = new Set(deleting.value)
+    next.delete(key)
+    deleting.value = next
+  }
+}
+
 // 面板经 TopDock 内容区挂载（折叠/tab 切换时卸载）：挂载即刷新 + 轮询
 onMounted(() => {
   void refresh()
@@ -263,6 +394,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
   if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
+  if (confirmDeleteTimer) { clearTimeout(confirmDeleteTimer); confirmDeleteTimer = null }
   for (const t of errorTimers.values()) clearTimeout(t)
   errorTimers.clear()
 })
@@ -378,6 +510,25 @@ defineExpose({ refresh })
 .orch-card:hover .orch-card__btn.is-dispatch-toggle,
 .orch-card__btn.is-dispatch-toggle.is-open,
 .orch-card:focus-within .orch-card__btn.is-dispatch-toggle { opacity: 1; }
+/* beta.39 行管理：✎/× 图标按钮（窄），删除武装态保持常显 + 红底警示 */
+.orch-card__btn.is-icon { padding: 2px 6px; line-height: 1.2; }
+.orch-card__btn.is-icon.is-armed {
+  color: #fff;
+  background: #d9534f;
+  border-color: #d9534f;
+}
+.orch-card__rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cc-text);
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-accent, #e8a23d);
+  border-radius: 6px;
+  padding: 2px 8px;
+  outline: none;
+}
 
 .orch-card__activity {
   font-size: 11px;

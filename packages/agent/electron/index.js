@@ -100,6 +100,30 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
       }
       return orchestrator.dispatchOrchestratorPanelStop(payload)
     })
+    // beta.39 会话控制台行操作：重命名（登记表 + SQLite title_source='user'）
+    targetIpcMain.handle(CORE_CHANNELS.ORCHESTRATOR_PANEL_RENAME, (_e, payload = {}) => {
+      if (!payload?.chatKey || !payload?.title) {
+        return Promise.resolve({ ok: false, error: '参数缺失：chatKey/title' })
+      }
+      return orchestrator.renameOrchestratorPanelSession(payload)
+    })
+    // beta.39 删除会话：渲染层已先行 DELETE_SESSION_FILE（transcript/SQLite/
+    // 运行回收），此处注销编排登记表并广播——所有窗口的内存 chats 同步清理
+    // （跨项目删除时目标项目视图不知道文件已没了，不广播会残留死会话）
+    targetIpcMain.handle(CORE_CHANNELS.ORCHESTRATOR_PANEL_DELETE, (_e, payload = {}) => {
+      const result = orchestrator.unregisterOrchestratorPanelSession(payload)
+      if (result?.ok) {
+        try {
+          const { webContents } = require('electron')
+          for (const wc of webContents.getAllWebContents()) {
+            wc.send(CORE_CHANNELS.ORCHESTRATOR_SESSION_DELETED, {
+              provider: result.provider, chatKey: result.chatKey, filePath: result.filePath,
+            })
+          }
+        } catch (_) { /* 广播失败不影响注销结果 */ }
+      }
+      return result
+    })
   }
 }
 

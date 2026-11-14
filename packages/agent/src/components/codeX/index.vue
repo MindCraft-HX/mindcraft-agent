@@ -1566,6 +1566,28 @@ onMounted(async () => {
   orchProbeTimer = setInterval(() => { void probeOrchActivity() }, 5000)
 })
 onBeforeUnmount(() => { if (orchProbeTimer) clearInterval(orchProbeTimer) })
+// beta.39 会话被（任意窗口的）会话控制台删除：从内存 projects 清理该 chat，
+// 防止 saveHistory 把死引用写回 panel state（跨项目删除时目标视图无感知）
+let offOrchSessionDeleted = null
+onMounted(() => {
+  offOrchSessionDeleted = window.electronAPI?.onOrchestratorSessionDeleted?.((data) => {
+    const key = data?.chatKey || ''
+    if (!key || data?.provider === 'claude') return
+    let touched = false
+    for (const p of projects.value) {
+      const before = p.chats?.length || 0
+      if (!before) continue
+      p.chats = (p.chats || []).filter(c => c.sessionId !== key)
+      if (p.chats.length !== before) touched = true
+    }
+    if (!touched) return
+    if (activeProject.value && !activeProject.value.chats.some(c => c.id === activeChatId.value)) {
+      activeChatId.value = activeProject.value.chats[0]?.id || null
+    }
+    saveHistory({ immediate: true })
+  })
+})
+onBeforeUnmount(() => { offOrchSessionDeleted?.(); offOrchSessionDeleted = null })
 // 切换项目时收起信息坞：dock 展开态是视图级的，不随项目重置会串上下文
 // （beta.27 用户反馈：新项目打开时控制台"默认展开"，实为上个项目的残留）
 watch(activeProjectId, () => { orchDockCollapsed.value = true })

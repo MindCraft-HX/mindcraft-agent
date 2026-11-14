@@ -787,7 +787,11 @@
 		"orchPanelDispatchPlaceholder": "Type an instruction to send…",
 		"orchPanelDispatchTask": "Dispatch",
 		"topDockTabTask": "Task",
-		"topDockTabSessions": "Console"
+		"topDockTabSessions": "Console",
+		"orchPanelRename": "Rename",
+		"orchPanelRenamePlaceholder": "New name, Enter to confirm",
+		"orchPanelDelete": "Delete session (incl. transcript, irreversible)",
+		"orchPanelDeleteConfirm": "Confirm delete?"
 	},
 	"system": {
 		"claudeSlow": "Claude is responding slowly (loading context or waiting for network), please wait…",

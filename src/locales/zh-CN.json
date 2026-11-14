@@ -787,7 +787,11 @@
 		"orchPanelDispatchPlaceholder": "输入指令，发送到该会话…",
 		"orchPanelDispatchTask": "派任务",
 		"topDockTabTask": "任务",
-		"topDockTabSessions": "会话控制台"
+		"topDockTabSessions": "会话控制台",
+		"orchPanelRename": "重命名",
+		"orchPanelRenamePlaceholder": "输入新名称，回车确认",
+		"orchPanelDelete": "删除会话（含底层 transcript，不可恢复）",
+		"orchPanelDeleteConfirm": "确认删除？"
 	},
 	"system": {
 		"claudeSlow": "Claude 响应较慢（可能在加载上下文或等待网络），请稍候…",
