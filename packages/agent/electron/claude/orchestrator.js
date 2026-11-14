@@ -1220,6 +1220,26 @@ function dispatchOrchestratorPanelStop({ cwd, session, provider }) {
 }
 
 /**
+ * 登记表标题刷新（beta.40）：侧栏改名（AGENT_SET_SESSION_TITLE）写 SQLite
+ * 成功后由 IPC 层回调，同步刷新编排登记表快照 title。登记表是
+ * list_sessions recent:true 跨项目列表、会话控制台面板快照、跨项目 send
+ * 匹配池（resolveSessionPool 登记条目补集）的数据源——不刷新则用户改名后
+ * 编排侧继续显示/匹配旧标题。未登记的会话静默忽略（返回 false）。
+ * 与 renameOrchestratorPanelSession 共用此写点，防两处逻辑漂移。
+ */
+function refreshOrchestratedTargetTitle(chatKey, title) {
+  const key = String(chatKey || '')
+  const trimmed = String(title || '').trim().slice(0, 120)
+  if (!key || !trimmed) return false
+  const entry = orchestratedTargets.get(key)
+  if (!entry) return false
+  entry.title = trimmed
+  entry.updatedAt = Date.now()
+  orchestratedTargets.set(key, entry)
+  return true
+}
+
+/**
  * 面板重命名会话（beta.39）：登记表条目改标题 + SQLite sessions 表写
  * title_source='user'（扫描合并时 registry title 优先，侧栏/控制台同步生效）。
  * SQLite 写失败不阻塞登记表更新（文件名兜底仍在，下次重命名可重试）。
@@ -1231,9 +1251,7 @@ async function renameOrchestratorPanelSession({ provider, chatKey, title }) {
   const entry = orchestratedTargets.get(key)
   if (!entry) return { ok: false, error: '会话不在编排登记表（先派发任务后可管理）' }
 
-  entry.title = trimmed
-  entry.updatedAt = Date.now()
-  orchestratedTargets.set(key, entry)
+  refreshOrchestratedTargetTitle(key, trimmed)
 
   // SQLite 持久化（title_source='user'）：双端扫描合并 record.title 优先于
   // 文件摘要标题，故侧栏与下次启动后的控制台均显示用户重命名
@@ -1291,6 +1309,7 @@ module.exports = {
   dispatchOrchestratorPanelStop,
   renameOrchestratorPanelSession,
   unregisterOrchestratorPanelSession,
+  refreshOrchestratedTargetTitle,
   setSdkLoader,
   notifyOrchestratorTurnDone,
   // 测试导出

@@ -252,6 +252,31 @@ test('panel delete（beta.39）: 注销登记表行消失；运行中目标拒�
   assert.equal(rows[0].chatKey, 'codex::scan-abc123')
 })
 
+test('registry title refresh（beta.40）: 侧栏改名同步登记表，recent 列表/控制台快照/跨项目匹配池立即生效', async () => {
+  registerFixtureDeps()
+  // 复刻用户场景：codex worker 会话曾被编排（登记快照为旧标题），用户侧栏改名
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex-session-chat-36-1794305064633', title: 'worker4',
+    cwd: 'D:/gt-font-factory', by: 'console', byCwd: 'D:/gt-font-factory', updatedAt: 100,
+  })
+  // 未登记的 key / 空标题 → 静默忽略
+  assert.equal(orchestrator.refreshOrchestratedTargetTitle('codex::ghost', '新名'), false)
+  assert.equal(orchestrator.refreshOrchestratedTargetTitle('codex-session-chat-36-1794305064633', '   '), false)
+  // 命中 → 登记表、控制台快照立即显示新名（去空白）
+  assert.equal(orchestrator.refreshOrchestratedTargetTitle('codex-session-chat-36-1794305064633', '  Worker4-复审线  '), true)
+  const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/gt-font-factory')
+  assert.equal(rows[0].title, 'Worker4-复审线')
+  // list_sessions recent:true（跨项目列表）显示新名 —— 用户截图症状的直接回归
+  const recent = await orchestrator.dispatchOrchestratorTool('orchestrate_list_sessions', { recent: true }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null })
+  const parsed = JSON.parse(recent.content[0].text)
+  assert.equal(parsed.sessions[0].title, 'Worker4-复审线')
+  assert.equal(parsed.sessions[0].chatKey, 'codex-session-chat-36-1794305064633')
+  // 跨项目 send 匹配池：目标不在发起项目扫描池时由登记条目补集提供，须按新标题命中
+  const pool = await orchestrator._internal.resolveSessionPool('D:/elsewhere', 'codex')
+  const hit = orchestrator._internal.matchSession('Worker4-复审线', pool)
+  assert.equal(hit.session?.chatKey, 'codex-session-chat-36-1794305064633')
+})
+
 // —— HTTP bridge（CodeX stdio MCP server → 主进程编排核心）——
 
 function rpcCall(port, token, body) {

@@ -121,6 +121,28 @@ test('会话控制台行管理（beta.39）：重命名/删除全链路 + 删除
   }
 })
 
+test('侧栏改名同步编排登记表（beta.40）：recent 列表/跨项目匹配不再显示旧标题', () => {
+  // 背景（beta.40 用户反馈）：侧栏改名只写 SQLite（title_source='user'，扫描
+  // 合并链路正常），但编排登记表快照 title 不刷新——list_sessions recent:true
+  // 与会话控制台继续显示旧标题，跨项目 send 按新名匹配失败（登记条目补集是
+  // 扫描池外目标的唯一来源）。契约：AGENT_SET_SESSION_TITLE 成功后必须回调
+  // refreshOrchestratedTargetTitle；面板重命名与侧栏改名共用该写点。
+  const ipcSrc = read('packages/agent/electron/sessionInstructionIpc.js')
+  const m = ipcSrc.match(/AGENT_SET_SESSION_TITLE[\s\S]*?stop\(\); return result/)
+  assert.ok(m, '必须存在 AGENT_SET_SESSION_TITLE handler')
+  assert.match(
+    m[0].slice(0, 900),
+    /refreshOrchestratedTargetTitle\(payload\.chatKey, payload\.title\)/,
+    '改名写库成功后必须刷新编排登记表（recent 列表/控制台/跨项目匹配数据源）'
+  )
+  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  assert.match(orch, /function refreshOrchestratedTargetTitle/, '编排核心必须提供登记表标题刷新写点')
+  // renameOrchestratorPanelSession 不得再各自为政（共用写点防漂移）
+  const renameIdx = orch.indexOf('async function renameOrchestratorPanelSession')
+  assert.match(orch.slice(renameIdx, renameIdx + 900), /refreshOrchestratedTargetTitle\(key, trimmed\)/,
+    '面板重命名必须复用 refresh 写点')
+})
+
 test('面板组件：轻量数据契约（不引入完整 messages）', () => {
   const src = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
   assert.match(src, /orchestratorPanelSnapshot/, '面板数据源必须是轻量快照 IPC')

@@ -39,7 +39,16 @@ function registerSessionInstructionIpc(ipcMain) {
       let db = null
       try { db = await getDb({ userDataDir: getMindCraftUserDataDir() }) } catch (_) {}
       const result = setSessionTitle(db, payload.chatKey, payload.title, payload)
-      if (result?.ok) await persistDb()
+      if (result?.ok) {
+        await persistDb()
+        // beta.40：同步刷新编排登记表快照 title（recent:true 跨项目列表、
+        // 会话控制台面板、跨项目 send 匹配池的数据源）。lazy require 防循环
+        // 依赖；刷新失败不影响改名本身（登记表是内存态，最多旧名残留）。
+        try {
+          const { refreshOrchestratedTargetTitle } = require('./claude/orchestrator')
+          refreshOrchestratedTargetTitle(payload.chatKey, payload.title)
+        } catch (_) {}
+      }
       stop(); return result
     } catch (err) {
       stop(); return { ok: false, error: err?.message || 'write failed' }
