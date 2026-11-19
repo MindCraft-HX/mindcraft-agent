@@ -1,7 +1,7 @@
 # Provider Runtime Dependency Policy
 
-> Assessed: 2026-07-18
-> Baseline: Codex CLI 0.144.5, Claude Code CLI 2.1.214, Claude Agent SDK 0.3.214.
+> Assessed: 2026-07-18 (CodeBuddy row added 2026-11-19)
+> Baseline: Codex CLI 0.144.5, Claude Code CLI 2.1.214, Claude Agent SDK 0.3.214, CodeBuddy CLI 2.185.0.
 > Registry latest at assessment time: 0.144.5, 2.1.214, and 0.3.214 respectively.
 
 This document records how MindCraft integrates and upgrades its programming
@@ -14,11 +14,40 @@ owners and must not be treated as one update unit.
 | --- | --- | --- |
 | Codex | MindCraft `CodexCliTransport` -> configured external `codex exec --json` | Keep the direct external CLI transport |
 | Claude Code | Bundled `@anthropic-ai/claude-agent-sdk` -> configured external `claude` executable | Keep the official Agent SDK and external CLI |
+| CodeBuddy | MindCraft `CodebuddyCliTransport` -> configured external `codebuddy -p --output-format stream-json` | Direct external CLI transport; no SDK (closed-source, none published); baseline v2.185.0 |
 
 Both providers use user-installed external executables. Claude additionally
 keeps an application SDK because MindCraft consumes its typed bidirectional
 control surface: `query()`, `streamInput()`, `canUseTool`, hooks, permissions,
 and `supportedCommands()`.
+
+## CodeBuddy: Direct CLI Transport (added 2026-11-19, P1)
+
+CodeBuddy CLI (`@tencent-ai/codebuddy-code`, commands `codebuddy`/`cbc`) is a
+user-installed external executable; MindCraft never bundles a runtime. There is
+no published SDK, and the CLI's `-p --output-format stream-json` surface is a
+Claude-Code-homologous JSONL protocol, which MindCraft already knows how to
+own (spawn + line parsing + lifecycle reconciliation).
+
+P0 protocol assessment (v2.185.0, `docs/codebuddy-provider-plan.md` appendix A)
+locked the contract with recorded fixtures:
+
+- Auth: environment-variable injection (`CODEBUDDY_API_KEY` /
+  `CODEBUDDY_BASE_URL`) or user-managed official login; keys are never written
+  to plaintext files by MindCraft.
+- Errors: the exit code is always 0; failures surface via `result.is_error`
+  plus `errors[]`, so exit-code handling must not gate protocol errors.
+- Abort: no graceful abort event; MindCraft terminates the owned process tree
+  (`taskkill /t /f`) and synthesizes the terminal message itself.
+- Permission model: two run modes only (`-y` auto vs read-only denial).
+- Resume: `-r <sessionId>`; the session id is read back from `system/init`.
+
+Capability gating follows the Codex pattern: probe `--help` for
+`-p`/`--output-format stream-json`/`-r` before use, reject incompatible
+executables explicitly, and never fall back to a bundled runtime.
+Re-evaluate when Tencent documents a stable bidirectional surface
+(app-server equivalent); until then the exec-style transport is the
+production dependency.
 
 ## Codex: Direct CLI Instead Of SDK
 
