@@ -235,6 +235,19 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 | usage_update | tokenMetrics 从 snapshot 事件的 `total.usage` 与 result.usage 双路取数 |
 | 未知事件 | 容忍 + debug 日志透传 |
 
+### A.6 登录流程侦察（In-App Login 实现路径，P0 步骤 3）
+
+- **TUI 捕获路线不可行**：spawn 交互式 `codebuddy`（stdin/stdout pipe、TERM=dumb）输出 0 字节——TUI 在非 TTY 下不渲染。In-App Login 不能走"spawn + 捕获 TUI 输出重绘"路线；winpty 托管真 TTY 可作为 P2 备选（本次后台 winpty 实验未成功，Electron 下需 node-pty）。
+- **登录协议形态**（CLI 打包产物源码侦察）：OAuth2 风格——`deviceCode` flow 与 `authorizationUrl`（含 `tokenUrl`/`refreshUrl`/`pkce_required`/`scopes` 完整 OAuth 元数据，protobuf-ts 结构）双模式并存；密码流（`password` $case）为 VS Code 插件版路径。SSO 端点 `https://tencent.sso.codebuddy.cn/v2`。
+- **登录态落盘**（源码 `getAuthSavePath` 确认）：`~/.codebuddy/auth/<authId 哈希>.info`（authId 来自 product.json 的 authentication.id；与已观察到的 `local_storage/entry_*.info` 同族 .info 格式）。未登录时该目录不存在。Electron 托管子进程与用户终端 CLI **天然共享**此登录态（同一 home 目录），无需额外桥接。
+- **`CODEBUDDY_AUTH_TOKEN` 环境变量**（env-vars.md 官方文档）：平台认证令牌，可用于所有平台接口调用——MindCraft 托管会话的令牌注入点（无需依赖落盘文件）。
+- **定案建议（P2 实现时验证）**：In-App Login 首选"node-pty 托管 TUI + 解析授权 URL/二维码 → 应用内渲染"，需用户协助完成一次真实扫码后：确认 `auth/*.info` 的 token 结构/刷新字段/过期信号，录制官方云端模型全链路 fixtures（补充 A.3 差异清单的官方通道部分）。此两 项不阻塞 P1-P3（免登录通道已全量验证）。
+
+### A.7 免登录注入方式补充（P1 实现直接采用）
+
+除 models.json 外，实测确认**纯环境变量路径**同样全量可用：`CODEBUDDY_API_KEY`（-p 非交互模式始终使用）+ `CODEBUDDY_BASE_URL`（覆盖 API 端点），任意 `--model` 名直接透传给端点。与 codex transport 的 `env.CODEX_API_KEY` 注入完全同构——**P1 的 CodebuddyCliTransport 首选此方式注入**（无文件写入、每会话独立、与 codex 实现对称）；models.json 生成（`${VAR}` 引用）保留为 P2 渠道移植特性（用户自定义多模型场景）。
+
 ### A.5 变更记录
 
 - 2026-11-19 P0：初版。附录 A 落盘；3.1 节 historyReader 由"复用后定"修正为"独立实现"（依据 A.3 第 9 条）；R1/R2 定案（免登录路径可用、run_mode 两档）。官方账号登录路径（微信扫码）fixtures 待用户协助后补录（不阻塞 P1-P3，登录态存放位置与过期行为后置验证）。
+- 2026-11-19 P0 补充：登录流程侦察完成（A.6）——TUI 捕获不可行、协议为 OAuth2 deviceCode+authorizationUrl、落盘 `~/.codebuddy/auth/*.info`；纯环境变量注入路径验证通过并定为 P1 首选（A.7）。P0 门禁达成：免登录通道 fixtures 齐全、差异清单定稿、In-App Login 实现路径明确（node-pty 方向，真实扫码验证后置）。
