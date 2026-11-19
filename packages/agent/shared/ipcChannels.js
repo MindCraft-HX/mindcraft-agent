@@ -273,6 +273,43 @@ const CODEX_CHANNELS = Object.freeze({
   SELECT_DIRECTORY: 'codex-select-directory',
 });
 
+// CodeBuddy（腾讯 CodeBuddy CLI）通道。
+// 命名约定：`codebuddy:<verb>-<noun>`（P1 最小闭环 + P2 预留），
+// 语义对齐 CODEX_CHANNELS 同名条目，便于前端按 provider 前缀泛化。
+const CODEBUDDY_CHANNELS = Object.freeze({
+  // Environment & CLI
+  CHECK_ENVIRONMENT: 'codebuddy:check-environment',
+  CHECK_LATEST_VERSION: 'codebuddy:check-latest-version',
+  INSTALL_CLI: 'codebuddy:install-cli',
+  GET_EXECUTABLE_PATH: 'codebuddy:get-executable-path',
+  SET_EXECUTABLE_PATH: 'codebuddy:set-executable-path',
+  BROWSE_EXECUTABLE: 'codebuddy:browse-executable',
+
+  // Provider / channel config（SQLite 为权威存储）
+  GET_PROVIDERS: 'codebuddy:get-providers',
+  SET_PROVIDERS: 'codebuddy:set-providers',
+  GET_API_CONFIG: 'codebuddy:get-api-config',
+  SET_API_CONFIG: 'codebuddy:set-api-config',
+  GET_MODEL: 'codebuddy:get-model',
+  SET_MODEL: 'codebuddy:set-model',
+  LIST_AVAILABLE_MODELS: 'codebuddy:list-available-models',
+
+  // Agent lifecycle（主进程 → 渲染端推送 + 渲染端调用）
+  AGENT_QUERY: 'codebuddy:agent-query',
+  AGENT_ABORT: 'codebuddy:agent-abort',
+  AGENT_DONE: 'codebuddy:agent-done',
+  AGENT_MESSAGE: 'codebuddy:agent-message',
+  AGENT_METRICS: 'codebuddy:agent-metrics',
+  AGENT_ACTIVE_RUNS: 'codebuddy:agent-active-runs',
+
+  // Session lifecycle
+  SCAN_SESSIONS: 'codebuddy:scan-sessions',
+  GET_SESSION: 'codebuddy:get-session',
+  DELETE_SESSION: 'codebuddy:delete-session',
+  RENAME_SESSION: 'codebuddy:rename-session',
+  GET_SESSION_TITLE: 'codebuddy:get-session-title',
+});
+
 const CORE_CHANNELS = Object.freeze({
   // Settings & config
   GET_SETTING: 'get-setting',
@@ -545,12 +582,14 @@ const CORE_CHANNELS = Object.freeze({
 const ALL_CHANNELS = new Set([
   ...Object.values(CLAUDE_CHANNELS),
   ...Object.values(CODEX_CHANNELS),
+  ...Object.values(CODEBUDDY_CHANNELS),
   ...Object.values(CORE_CHANNELS),
 ]);
 
 module.exports = {
   CLAUDE_CHANNELS,
   CODEX_CHANNELS,
+  CODEBUDDY_CHANNELS,
   CORE_CHANNELS,
   ALL_CHANNELS,
 };

@@ -1,0 +1,243 @@
+'use strict';
+
+/**
+ * CodeBuddy CLI transport（参照 codex/cliTransport.js 模式）。
+ *
+ * P0 实测协议差异（docs/codebuddy-provider-plan.md 附录 A.3/A.4）落地点：
+ * - prompt 经 stdin 传入（`-p` 无参数时从 stdin 读取，实测可行），
+ *   避免长 prompt 撞 Windows 命令行长度限制。
+ * - 鉴权经环境变量注入：CODEBUDDY_API_KEY / CODEBUDDY_BASE_URL（A.7）。
+ * - 退出码恒 0：协议级错误不体现在 exitCode，靠 result.is_error + errors[]
+ *   判定（A.4 决策①）。exitCode!==0 仅出现在 CLI 自身崩溃 → 此时抛错。
+ * - abort：CLI 无优雅中止事件，taskkill /t /f 终止进程树后由调用方
+ *   自构 turn_aborted 消息（A.4 决策⑤，与 codex terminateOwnedChild 同款）。
+ * - run_mode 两档：'auto'（-y 跳过权限）与 'readonly'（无 -y，工具调用被
+ *   tool_result is_error=true 拒绝，A.4 决策②）。
+ * - resume：-r <sessionId>；session_id 从 system/init 事件回读绑定。
+ */
+
+const { execFile, spawn } = require('child_process');
+const readline = require('readline');
+
+function isWindowsCommandShim(executablePath, platform = process.platform) {
+  return platform === 'win32' && /\.(cmd|bat)$/i.test(String(executablePath || ''));
+}
+
+function terminateOwnedChild(child, { platform = process.platform, execFileImpl = execFile } = {}) {
+  if (!child || child.exitCode !== null || child.killed) return false;
+  if (platform === 'win32' && Number.isInteger(child.pid)) {
+    execFileImpl('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }, () => {});
+    return true;
+  }
+  try { return child.kill('SIGTERM'); } catch (_) { return false; }
+}
+
+/**
+ * run_mode 两档（A.4 决策②）：
+ * - 'auto'：追加 -y（跳过权限确认；HIGH/CRITICAL 仍会询问，CLI 内部兜底）
+ * - 'readonly'（默认）：不追加 -y，工具调用被 CLI 以 tool_result is_error 拒绝
+ */
+const PERMISSION_MODES = Object.freeze({
+  AUTO: 'auto',
+  READONLY: 'readonly',
+});
+
+function buildCodebuddyCliArgs({
+  threadId = '',
+  model = '',
+  permissionMode = PERMISSION_MODES.READONLY,
+  additionalDirectories = [],
+  capabilities = null,
+} = {}) {
+  const args = ['-p', '--output-format', 'stream-json'];
+  if (model) args.push('--model', model);
+  // resume 必须在 prompt 之前；prompt 走 stdin，无位置参数
+  if (threadId) args.push('-r', threadId);
+  if (permissionMode === PERMISSION_MODES.AUTO) args.push('-y');
+  const dirs = capabilities?.additionalDirectories !== false && Array.isArray(additionalDirectories)
+    ? additionalDirectories
+    : [];
+  for (const directory of dirs) {
+    if (directory) args.push('--add-dir', directory);
+  }
+  return args;
+}
+
+class CodebuddyCliThread {
+  constructor(client, threadId, threadOptions = {}) {
+    this.client = client;
+    this.id = threadId || null;
+    this.threadOptions = threadOptions;
+    this.child = null;
+    this.lines = null;
+  }
+
+  async runStreamed(input, { signal } = {}) {
+    return { events: this.runStreamedInternal(input, { signal }) };
+  }
+
+  async *runStreamedInternal(input, { signal } = {}) {
+    const prompt = typeof input === 'string'
+      ? input
+      : (Array.isArray(input)
+        ? input.filter(part => part?.type === 'text').map(part => part.text).join('\n\n')
+        : '');
+    const args = buildCodebuddyCliArgs({
+      ...this.threadOptions,
+      threadId: this.id || '',
+      capabilities: this.client.capabilities,
+    });
+    const env = {
+      ...this.client.env,
+      ...(this.threadOptions.extraEnv && typeof this.threadOptions.extraEnv === 'object'
+        ? this.threadOptions.extraEnv
+        : null),
+    };
+    if (this.client.apiKey) env.CODEBUDDY_API_KEY = this.client.apiKey;
+    if (this.client.baseUrl) env.CODEBUDDY_BASE_URL = this.client.baseUrl;
+    const executable = this.client.executablePath;
+    const useShim = isWindowsCommandShim(executable, this.client.platform);
+    const command = useShim ? 'cmd.exe' : executable;
+    const commandArgs = useShim ? ['/c', executable, ...args] : args;
+    const child = this.client.spawn(command, commandArgs, {
+      cwd: this.threadOptions.workingDirectory || undefined,
+      env,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    this.child = child;
+    let spawnError = null;
+    let aborted = false;
+    const abort = () => {
+      aborted = true;
+      terminateOwnedChild(child, { platform: this.client.platform, execFileImpl: this.client.execFile });
+    };
+    if (signal) {
+      if (signal.aborted) abort();
+      else signal.addEventListener('abort', abort, { once: true });
+    }
+    const stderrChunks = [];
+    child.stderr?.on('data', chunk => stderrChunks.push(Buffer.from(chunk)));
+    child.once('error', error => { spawnError = error; });
+    const exit = new Promise(resolve => {
+      child.once('exit', (code, exitSignal) => resolve({ code, signal: exitSignal }));
+    });
+    if (!child.stdin || !child.stdout) {
+      abort();
+      throw new Error('CodeBuddy CLI child process has no stdin/stdout');
+    }
+    child.stdin.end(prompt);
+    const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+    this.lines = lines;
+    let consumedNormally = false;
+    try {
+      for await (const line of lines) {
+        if (!String(line).trim()) continue;
+        let event;
+        try {
+          event = JSON.parse(line);
+        } catch (error) {
+          throw new Error(`CodeBuddy CLI emitted non-JSON stdout: ${String(line).slice(0, 240)}`, { cause: error });
+        }
+        // 会话绑定：system/init 携带 session_id（A.2 事件 schema）
+        if (event?.type === 'system' && event?.subtype === 'init' && event?.session_id) {
+          this.id = event.session_id;
+        }
+        yield event;
+      }
+      const result = await exit;
+      if (spawnError) throw spawnError;
+      if (aborted || signal?.aborted) {
+        const error = new Error('The operation was aborted');
+        error.name = 'AbortError';
+        throw error;
+      }
+      // A.4 决策①：CBC 退出码恒 0，协议错误靠 result.is_error（transform 层）。
+      // 非零退出码只在 CLI 自身崩溃（node 异常等）时出现。
+      if (result.code !== 0 || result.signal) {
+        const detail = result.signal ? `signal ${result.signal}` : `code ${result.code ?? 1}`;
+        throw new Error(`CodeBuddy CLI exited with ${detail}: ${Buffer.concat(stderrChunks).toString('utf8')}`);
+      }
+      consumedNormally = true;
+    } finally {
+      lines.close();
+      if (signal) signal.removeEventListener('abort', abort);
+      // Parser/stream failures must not leave a child writing an unobserved
+      // transcript after MindCraft has released its iterator.
+      if (!consumedNormally && child.exitCode === null && !child.killed) {
+        terminateOwnedChild(child, { platform: this.client.platform, execFileImpl: this.client.execFile });
+      }
+      this.child = null;
+      this.lines = null;
+    }
+  }
+
+  forceCloseAfterTerminal() {
+    if (!this.child) return false;
+    const child = this.child;
+    const terminated = terminateOwnedChild(child, { platform: this.client.platform, execFileImpl: this.client.execFile });
+    // A descendant can inherit stdout after the root process has already
+    // exited. Closing this run's read side releases the iterator even when the
+    // old root PID can no longer be targeted by taskkill.
+    let readSideClosed = false;
+    try {
+      if (this.lines) {
+        this.lines.close();
+        readSideClosed = true;
+      }
+      if (child.stdout && !child.stdout.destroyed) {
+        child.stdout.destroy();
+        readSideClosed = true;
+      }
+    } catch (_) {}
+    return terminated || readSideClosed;
+  }
+
+  cancel() {
+    terminateOwnedChild(this.child, { platform: this.client.platform, execFileImpl: this.client.execFile });
+  }
+
+  stop() {
+    this.cancel();
+  }
+}
+
+class CodebuddyCliClient {
+  constructor({
+    executablePath,
+    apiKey = '',
+    baseUrl = '',
+    capabilities = null,
+    env = process.env,
+    spawnImpl = spawn,
+    execFileImpl = execFile,
+    platform = process.platform,
+  } = {}) {
+    if (!executablePath) throw new Error('CodeBuddy CLI executable path is required');
+    this.executablePath = executablePath;
+    this.apiKey = apiKey;
+    this.baseUrl = baseUrl;
+    this.capabilities = capabilities;
+    this.env = { ...env };
+    this.spawn = spawnImpl;
+    this.execFile = execFileImpl;
+    this.platform = platform;
+  }
+
+  startThread(options = {}) {
+    return new CodebuddyCliThread(this, '', options);
+  }
+
+  resumeThread(id, options = {}) {
+    return new CodebuddyCliThread(this, id, options);
+  }
+}
+
+module.exports = {
+  CodebuddyCliClient,
+  CodebuddyCliThread,
+  buildCodebuddyCliArgs,
+  isWindowsCommandShim,
+  terminateOwnedChild,
+  PERMISSION_MODES,
+};
