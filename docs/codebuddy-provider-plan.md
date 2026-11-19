@@ -247,7 +247,32 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 
 除 models.json 外，实测确认**纯环境变量路径**同样全量可用：`CODEBUDDY_API_KEY`（-p 非交互模式始终使用）+ `CODEBUDDY_BASE_URL`（覆盖 API 端点），任意 `--model` 名直接透传给端点。与 codex transport 的 `env.CODEX_API_KEY` 注入完全同构——**P1 的 CodebuddyCliTransport 首选此方式注入**（无文件写入、每会话独立、与 codex 实现对称）；models.json 生成（`${VAR}` 引用）保留为 P2 渠道移植特性（用户自定义多模型场景）。
 
+### A.8 渠道移植侦察（1.3 节"渠道体系整体可移植"策略的 P0 实测）
+
+**MindCraft 渠道体系盘点**（SQLite providers 表，两个开发实例，脱敏；密钥零落盘）：
+
+| 渠道 | 协议（apiFormat） | 端点 | 移植判定 |
+|---|---|---|---|
+| GLM Codingplan（主实例 active） | OpenAI Responses | `open.bigmodel.cn/api/v1` | **直接移植 ✅ 已实测**（`api:"openai-responses"`） |
+| kimi-coding-plan / kimi-codingplan | OpenAI Chat / Responses | `api.kimi.com/coding/v1` | **直接移植 ✅ 已实测**（chat 格式） |
+| MindCraft 官方中转（default/MindCraft） | OpenAI Responses | `api.mindcraft.com.cn/v1` | 直接移植（与 GLM 同类型，未单测） |
+| MindCraft-Gray | OpenAI Responses | `grayapi.mindcraft.com.cn/v1` | 直接移植（同上） |
+| deepseek（dev 实例） | OpenAI Chat | `api.mindcraft.com.cn/v1` | 直接移植（与 kimi 同类型） |
+| claude 侧全部渠道 | Anthropic | mindcraft 中转 / `open.bigmodel.cn/api/anthropic` / `api.deepseek.com/anthropic` / `api.kimi.com/coding/` / 豆包 `ark.../api/coding` | **无需逐条转换**：智谱/kimi/MindCraft 中转三家在 codex 侧已有同 key 的 OpenAI 端点（双协议并存），移植时优先匹配同厂商 codex 渠道 |
+| DouBaoSeed（claude 侧） | Anthropic | `ark.cn-beijing.volces.com/api/coding` | 候选：火山引擎 OpenAI 兼容端点（`/api/v3` 系列）——**未经确认，P2 实现时列候选让用户选择，不猜 URL** |
+
+**移植验证记录**（模型名必须传端点认识的真名，不能用自定义 id）：
+- ✅ kimi chat：`url=api.kimi.com/coding/v1/chat/completions`，自定义 id 需 `--model <id>` 选中但**发往端点的 model 名透传 id**——自定义 id 时端点必须接受任意名（kimi 中转接受）；GLM responses 端点**不接受**自定义名（返回 `finish_reason=error` 空流），**必须用渠道配置的真实模型名（如 GLM-5.3）作为 models.json 的 id**。
+- ✅ GLM responses：`api:"openai-responses"` + `url=open.bigmodel.cn/api/v1` + 渠道 key（与 claude 侧 GLM-CodingPlan 同 key，智谱双协议同账号通用得到实证）。
+
+**渠道移植转换模块规格（P2 设置页直接复用，P1 不实现）**：
+- 输入：MindCraft provider 行（agent_type/name/config_json）+ 用户选择。
+- 判定链：`config.apiFormat==='chat'` → chat 条目（url 补 `/chat/completions`）；`apiFormat==='responses'|'openai'` → `api:"openai-responses"` 条目（url 原样）；`(anthropic)` → 按 base_url 域名匹配同厂商 codex 渠道（bigmodel→api/v1、kimi→coding/v1、mindcraft→/v1），无匹配时列候选端点让用户确认。
+- 输出：models.json 条目（`id` 用渠道真实模型名、`apiKey` 用 `${MC_CB_<HASH>}` 环境变量引用）+ 需注入的环境变量清单（MindCraft 托管子进程时随 spawn env 注入，不落明文文件）。
+- 命名建议：`packages/agent/electron/codebuddy/channelPort.js`（纯函数：provider row → {modelsEntry, envBindings}，方便单测）。
+
 ### A.5 变更记录
 
 - 2026-11-19 P0：初版。附录 A 落盘；3.1 节 historyReader 由"复用后定"修正为"独立实现"（依据 A.3 第 9 条）；R1/R2 定案（免登录路径可用、run_mode 两档）。官方账号登录路径（微信扫码）fixtures 待用户协助后补录（不阻塞 P1-P3，登录态存放位置与过期行为后置验证）。
 - 2026-11-19 P0 补充：登录流程侦察完成（A.6）——TUI 捕获不可行、协议为 OAuth2 deviceCode+authorizationUrl、落盘 `~/.codebuddy/auth/*.info`；纯环境变量注入路径验证通过并定为 P1 首选（A.7）。P0 门禁达成：免登录通道 fixtures 齐全、差异清单定稿、In-App Login 实现路径明确（node-pty 方向，真实扫码验证后置）。
+- 2026-11-19 P0 补充 2（渠道策略升级）：渠道体系整体盘点 + 双协议移植验证（A.8）——kimi(chat) 与 GLM(responses) 两类 OpenAI 兼容渠道实测移植成功；Anthropic 渠道优先匹配同厂商 codex 侧端点而非自行转换；豆包等无 OpenAI 端点渠道列候选交用户确认；channelPort.js 转换模块规格定型（P2 用）。
