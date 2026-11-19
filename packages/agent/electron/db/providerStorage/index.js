@@ -22,6 +22,9 @@ const {
   normalizeClaudeStoredConfig,
   normalizeClaudeTierData,
 } = require('./claudeShape');
+const {
+  normalizeCodebuddyProviderStorageShape,
+} = require('./codebuddyShape');
 
 /**
  * Claude provider shape boundary:
@@ -68,6 +71,16 @@ function daoToLegacyProvider(row) {
     };
   }
 
+  if (row.agentType === 'codebuddy') {
+    return {
+      ...base,
+      model: row.config?.model || '',
+      permissionMode: row.config?.permissionMode || 'readonly',
+      website: row.metadata?.website || '',
+      note: row.metadata?.note || '',
+    };
+  }
+
   // Claude
   const tierData = normalizeClaudeTierData(row.config || {}, row.metadata || {});
   return {
@@ -105,6 +118,20 @@ function legacyToDaoProvider(legacyProvider, agentType) {
       },
       metadata: {},
     };
+  }
+
+  if (agentType === 'codebuddy') {
+    const { config: storedConfig, metadata } = normalizeCodebuddyProviderStorageShape({
+      config: {
+        key: legacyProvider.key || '',
+        url: legacyProvider.url || '',
+        model: legacyProvider.model || '',
+        permissionMode: legacyProvider.permissionMode,
+      },
+      metadata: {},
+      provider: legacyProvider,
+    });
+    return { name: legacyProvider.name, config: storedConfig, metadata };
   }
 
   // Claude
@@ -147,7 +174,7 @@ function daoListToLegacyPayload(daoRows) {
  * an empty result when legacy data exists.
  *
  * @param {import('sql.js').Database} db
- * @param {string} agentType — 'codex' | 'claude'
+ * @param {string} agentType — 'codex' | 'claude' | 'codebuddy'
  * @param {() => object|null} [legacyReader] — reads legacy store, returns payload or null
  * @returns {{ providers: Array<object>, activeIdx: number }}
  */

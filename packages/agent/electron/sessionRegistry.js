@@ -103,6 +103,7 @@ function normalizeAgent(agent) {
   const raw = String(agent || '').trim().toLowerCase()
   if (raw === 'claude' || raw === 'claudecode' || raw === 'claude-code') return 'claude'
   if (raw === 'codex' || raw === 'codexcode' || raw === 'code-x') return 'codex'
+  if (raw === 'codebuddy' || raw === 'code-buddy' || raw === 'cbc') return 'codebuddy'
   return raw || 'unknown'
 }
 
@@ -130,7 +131,8 @@ function normalizeRuntimeFields(fields = {}) {
 }
 
 function createRegistryChatKey(agent) {
-  const prefix = normalizeAgent(agent) === 'codex' ? 'codex-session' : 'session'
+  const normalized = normalizeAgent(agent)
+  const prefix = normalized === 'codex' ? 'codex-session' : (normalized === 'codebuddy' ? 'codebuddy-session' : 'session')
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 

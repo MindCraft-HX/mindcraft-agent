@@ -16,7 +16,7 @@ const TABLES = {
   session_runtime: 'session_runtime',
 };
 
-const VALID_AGENT_TYPES = ['claude', 'codex'];
+const VALID_AGENT_TYPES = ['claude', 'codex', 'codebuddy'];
 const VALID_PROVIDER_SOURCES = ['mindcraft', 'cc-switch', 'local-cli'];
 
 const PROJECTION_STATUS = {
