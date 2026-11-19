@@ -235,13 +235,26 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 | usage_update | tokenMetrics 从 snapshot 事件的 `total.usage` 与 result.usage 双路取数 |
 | 未知事件 | 容忍 + debug 日志透传 |
 
-### A.6 登录流程侦察（In-App Login 实现路径，P0 步骤 3）
+### A.6 登录流程侦察定案（In-App Login 实现路径，P0 步骤 3 完成）
 
-- **TUI 捕获路线不可行**：spawn 交互式 `codebuddy`（stdin/stdout pipe、TERM=dumb）输出 0 字节——TUI 在非 TTY 下不渲染。In-App Login 不能走"spawn + 捕获 TUI 输出重绘"路线；winpty 托管真 TTY 可作为 P2 备选（本次后台 winpty 实验未成功，Electron 下需 node-pty）。
-- **登录协议形态**（CLI 打包产物源码侦察）：OAuth2 风格——`deviceCode` flow 与 `authorizationUrl`（含 `tokenUrl`/`refreshUrl`/`pkce_required`/`scopes` 完整 OAuth 元数据，protobuf-ts 结构）双模式并存；密码流（`password` $case）为 VS Code 插件版路径。SSO 端点 `https://tencent.sso.codebuddy.cn/v2`。
-- **登录态落盘**（源码 `getAuthSavePath` 确认）：`~/.codebuddy/auth/<authId 哈希>.info`（authId 来自 product.json 的 authentication.id；与已观察到的 `local_storage/entry_*.info` 同族 .info 格式）。未登录时该目录不存在。Electron 托管子进程与用户终端 CLI **天然共享**此登录态（同一 home 目录），无需额外桥接。
-- **`CODEBUDDY_AUTH_TOKEN` 环境变量**（env-vars.md 官方文档）：平台认证令牌，可用于所有平台接口调用——MindCraft 托管会话的令牌注入点（无需依赖落盘文件）。
-- **定案建议（P2 实现时验证）**：In-App Login 首选"node-pty 托管 TUI + 解析授权 URL/二维码 → 应用内渲染"，需用户协助完成一次真实扫码后：确认 `auth/*.info` 的 token 结构/刷新字段/过期信号，录制官方云端模型全链路 fixtures（补充 A.3 差异清单的官方通道部分）。此两 项不阻塞 P1-P3（免登录通道已全量验证）。
+**pty 实测机器形态**（node-pty@1.1.0 托管真 TTY，Windows ConPTY，fixtures：`tests/fixtures/codebuddy/login-tty-{raw.bin,clean.txt}`）：
+
+1. TUI 启动首先弹**文件夹信任对话框**（"Do you trust the files in this folder?"，4 选项）——MindCraft 托管时需先回车确认（或用 `--setting-sources`/settings 预信任规避，P2 验证）。
+2. `/login` → **登录方式菜单**四选一：Chinese Site / International Site / Enterprise Domain / iOA (Tencent only)。
+3. 回车（默认第一项）→ 输出 `Generating login URL...` → 进入 **`Waiting for auth... (Press ESC to cancel)` 轮询等待**（CLI 内部轮询，界面持续重绘）。
+4. 输出 `Browser didn't open? Use the url below to sign in:` + **授权 URL**（可正则提取的纯文本）：
+   `https://copilot.tencent.com/login?platform=CLI&state=<uuid>&version=2.185.0`（OAuth state 防 CSRF）
+5. URL 旁渲染**小型 ASCII 二维码**（约 160 个 █▀▄ block 字符）。
+6. TUI 另起本地 **Web UI 服务**（`http://127.0.0.1:<port>`）——注意与登录无关，勿误当回调地址。
+7. spawn+pipe（非 TTY）下 TUI **零输出**——In-App Login 必须用 pty（node-pty）托管，普通 spawn 捕获路线不可行。
+
+**源码佐证**：OAuth2 风格 `deviceCode` flow + `authorizationUrl`（含 `tokenUrl`/`refreshUrl`/`pkce_required`/`scopes`，protobuf-ts 结构）；SSO 端点 `https://tencent.sso.codebuddy.cn/v2`。
+
+**登录态落盘**（源码 `getAuthSavePath` 确认）：`~/.codebuddy/auth/<authId 哈希>.info`（authId 来自 product.json 的 authentication.id）。未登录时目录不存在；Electron 托管子进程与用户终端 CLI 天然共享（同一 home）。**`CODEBUDDY_AUTH_TOKEN`** 环境变量可注入平台令牌。
+
+**In-App Login 实现路径（定案）**：node-pty 托管 TUI → `loginStreamParser.js`（已落地，见下）状态机提取授权 URL → MindCraft 用 URL 重新生成二维码图（`qrcode` 库）或应用内 BrowserWindow 打开 `copilot.tencent.com/login?...` → 监测 CLI 轮询结果（成功输出形态待真实扫码确认）→ 读 `~/.codebuddy/auth/*.info` 确认登录态。
+
+**已落地可复用模块**：`packages/agent/electron/codebuddy/loginStreamParser.js` —— 纯函数状态机（DETECTING → METHOD_MENU → GENERATING → WAITING_AUTH → URL_READY），滚动缓冲容忍 ANSI 重绘与任意分块；`nextInput()` 给出各状态应发送的按键。单测 `tests/codebuddy-login-stream-parser.test.mjs`（6 用例全绿，含真实 URL 形态与分块切割）。P2 的登录 UI 直接消费此模块。
 
 ### A.7 免登录注入方式补充（P1 实现直接采用）
 
@@ -276,3 +289,4 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 - 2026-11-19 P0：初版。附录 A 落盘；3.1 节 historyReader 由"复用后定"修正为"独立实现"（依据 A.3 第 9 条）；R1/R2 定案（免登录路径可用、run_mode 两档）。官方账号登录路径（微信扫码）fixtures 待用户协助后补录（不阻塞 P1-P3，登录态存放位置与过期行为后置验证）。
 - 2026-11-19 P0 补充：登录流程侦察完成（A.6）——TUI 捕获不可行、协议为 OAuth2 deviceCode+authorizationUrl、落盘 `~/.codebuddy/auth/*.info`；纯环境变量注入路径验证通过并定为 P1 首选（A.7）。P0 门禁达成：免登录通道 fixtures 齐全、差异清单定稿、In-App Login 实现路径明确（node-pty 方向，真实扫码验证后置）。
 - 2026-11-19 P0 补充 2（渠道策略升级）：渠道体系整体盘点 + 双协议移植验证（A.8）——kimi(chat) 与 GLM(responses) 两类 OpenAI 兼容渠道实测移植成功；Anthropic 渠道优先匹配同厂商 codex 侧端点而非自行转换；豆包等无 OpenAI 端点渠道列候选交用户确认；channelPort.js 转换模块规格定型（P2 用）。
+- 2026-11-19 P0 补充 3（登录一等特性）：A.6 升级为定案——node-pty 实测登录机器形态（信任对话框 → 四选一菜单 → 轮询等待 → 可提取授权 URL + ASCII 二维码）；`loginStreamParser.js` 解析模块落地 + 6 用例单测全绿（P2 In-App Login 直接消费）；真实扫码后的官方通道 fixtures 与 token 刷新观察列入用户协助清单。
