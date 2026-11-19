@@ -276,6 +276,10 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 
 除 models.json 外，实测确认**纯环境变量路径**同样全量可用：`CODEBUDDY_API_KEY`（-p 非交互模式始终使用）+ `CODEBUDDY_BASE_URL`（覆盖 API 端点），任意 `--model` 名直接透传给端点。与 codex transport 的 `env.CODEX_API_KEY` 注入完全同构——**P1 的 CodebuddyCliTransport 首选此方式注入**（无文件写入、每会话独立、与 codex 实现对称）；models.json 生成（`${VAR}` 引用）保留为 P2 渠道移植特性（用户自定义多模型场景）。
 
+**P1 实测补充**：`-p` 无位置参数时 CLI 从 **stdin 读取 prompt**（`echo '…' | codebuddy -p --output-format stream-json` 实测可行）——transport 据此走 `stdin.end(prompt)`（与 codex 同款），避免长 prompt 撞 Windows 命令行长度限制。
+
+**apiKeySource 语义修正（P1 实测）**：该字段反映 **CLI 当前生效的鉴权通道**而非本次所用模型的通道——官方登录态下调用 models.json 自定义模型时 `apiKeySource` 仍为 `copilot.tencent.com`。P2 状态栏显示"当前通道"时应理解为会话级而非模型级。
+
 ### A.8 渠道移植侦察（1.3 节"渠道体系整体可移植"策略的 P0 实测）
 
 **MindCraft 渠道体系盘点**（SQLite providers 表，两个开发实例，脱敏；密钥零落盘）：
@@ -305,5 +309,6 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 - 2026-11-19 P0：初版。附录 A 落盘；3.1 节 historyReader 由"复用后定"修正为"独立实现"（依据 A.3 第 9 条）；R1/R2 定案（免登录路径可用、run_mode 两档）。官方账号登录路径（微信扫码）fixtures 待用户协助后补录（不阻塞 P1-P3，登录态存放位置与过期行为后置验证）。
 - 2026-11-19 P0 补充：登录流程侦察完成（A.6）——TUI 捕获不可行、协议为 OAuth2 deviceCode+authorizationUrl、落盘 `~/.codebuddy/auth/*.info`；纯环境变量注入路径验证通过并定为 P1 首选（A.7）。
 - 2026-11-19 P0 官方通道完成（用户扫码协助）：**A.6 登录态落盘位置修正**——实际为 `~/.codebuddy/local_storage/entry_<md5>.info`（源码推断的 `auth/` 目录不存在）；token 本体不在文件系统明文与凭据管理器（追查定案：CLI/daemon 内部管理，MindCraft 用 `init.apiKeySource` 作权威登录信号）；官方通道 4 fixtures 录制（事件序列与免登录一致）；`init.apiKeySource` 区分鉴权通道（`copilot.tencent.com` vs `www.codebuddy.ai`）；16 官方模型清单入 A.6。**P0 门禁全部达成**：两条鉴权通道 fixtures 齐全、差异清单定稿、In-App Login 真实扫码实证。
+- 2026-11-19 P1 完成：provider 骨架落地（`CODEBUDDY_CHANNELS` 26 通道、environment/cliCapabilities/cliTransport/streamTransform/sessionScan/environmentIpc 六模块 + codebuddyAgent.js 最小闭环 + 存储层枚举注册）。实测补充两项进 A.7（stdin 传 prompt、apiKeySource 会话级语义）。npm test 全量 440 绿（含 codebuddy 44 用例）；门禁冒烟 `tests/e2e/smoke-codebuddy-p1.cjs` 真实 CLI 全链路 SMOKE OK（探测/配置/对话流式/工具 item/metrics/abort）。**注**：门禁中"设置页探测/流式渲染"的 UI 部分属 P2 前端范围，P1 以主进程级 IPC 冒烟等价覆盖。
 - 2026-11-19 P0 补充 2（渠道策略升级）：渠道体系整体盘点 + 双协议移植验证（A.8）——kimi(chat) 与 GLM(responses) 两类 OpenAI 兼容渠道实测移植成功；Anthropic 渠道优先匹配同厂商 codex 侧端点而非自行转换；豆包等无 OpenAI 端点渠道列候选交用户确认；channelPort.js 转换模块规格定型（P2 用）。
 - 2026-11-19 P0 补充 3（登录一等特性）：A.6 升级为定案——node-pty 实测登录机器形态（信任对话框 → 四选一菜单 → 轮询等待 → 可提取授权 URL + ASCII 二维码）；`loginStreamParser.js` 解析模块落地 + 6 用例单测全绿（P2 In-App Login 直接消费）；真实扫码后的官方通道 fixtures 与 token 刷新观察列入用户协助清单。
