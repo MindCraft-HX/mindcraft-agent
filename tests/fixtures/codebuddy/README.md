@@ -24,3 +24,7 @@
 | `image-stream.jsonl` | stdin stream-json + base64 PNG | CC 兼容图片输入：`{type:"image",source:{type:"base64",media_type,data}}`；assistant 正确识别 |
 | `red16.png` | 图片输入用的 16x16 红色 PNG | 配合 image-stream 重放 |
 | `login-tty-raw.bin` / `login-tty-clean.txt` | node-pty 托管 TUI：信任对话框 → `/login` → 方式菜单 → Chinese Site → 授权 URL + ASCII 二维码（未扫码，30s 后杀进程） | In-App Login 机器形态：授权 URL 正则可提取（`copilot.tencent.com/login?platform=CLI&state=...`）、`Waiting for auth` 轮询、`loginStreamParser.js` 的真实回归数据 |
+| `official-basic-stream.jsonl` | **官方登录通道**：`-p --model hy4flash-free --output-format stream-json -y`（扫码登录后） | 官方通道事件序列与免登录一致；`init.apiKeySource === "copilot.tencent.com"`（区别于免登录的 `www.codebuddy.ai`） |
+| `official-toolcall-stream.jsonl` | 官方通道 + `-y` 创建文件并读出 | 官方通道工具调用全链路同 A.2/A.3（thinking → tool_use → file-history-snapshot → tool_result → result） |
+| `official-resume-stream.jsonl` | 官方通道 + `-r <sessionId>` 续问 | 官方通道 resume 上下文恢复 |
+| `official-noy-stream.jsonl` | 官方通道、无 `-y` 创建文件 | 官方通道权限拒绝形态同免登录（tool_result is_error=true，result 仍 success） |
