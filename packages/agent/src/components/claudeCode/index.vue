@@ -3410,8 +3410,10 @@ async function sendMessage() {
       images: imgs,
       files,
     })
-    // 第一条消息自动作为标题（除非用户已手动重命名）
-    if (countVisibleClaudeUserMessages(tab.messages) === 1 && !tab._userRenamed) {
+    // 第一条消息自动作为标题（仅限未命名的新会话：用户已手动重命名、或会话
+    // 已有名字——扫描标题/编排 create 命名/历史恢复——时不覆盖。编排创建的会话
+    // 没有人工首条消息，_userRenamed 保护不到，必须认 name）
+    if (countVisibleClaudeUserMessages(tab.messages) === 1 && !tab._userRenamed && (!tab.name || tab.name === t('chat.newChat'))) {
       tab.name = text ? text.slice(0, 24) + (text.length > 24 ? '…' : '') : files.map(f => f.name).join(', ')
     }
     scrollBottom(tab.id, true)
@@ -3696,8 +3698,9 @@ async function sendMessage() {
     images: imgs, // 兼容旧逻辑（如后续发送复用）
     files, // 兼容旧逻辑
   })
-  // 第一条消息自动作为标题（除非用户已手动重命名）
-  if (countVisibleClaudeUserMessages(tab.messages) === 1 && !tab._userRenamed) {
+  // 第一条消息自动作为标题（仅限未命名的新会话，规则同上方发送路径：
+  // 已有名字的会话——扫描/编排创建/恢复——不被首条人工输入覆盖）
+  if (countVisibleClaudeUserMessages(tab.messages) === 1 && !tab._userRenamed && (!tab.name || tab.name === t('chat.newChat'))) {
     tab.name = text ? text.slice(0, 24) + (text.length > 24 ? '…' : '') : files.map(f => f.name).join(', ')
   }
   scrollBottom(tab.id)

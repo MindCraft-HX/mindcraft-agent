@@ -2582,8 +2582,9 @@ async function sendMessage(textOverride = null, targetTab = null) {
   if (!existingQueuedUserMsg) {
     trimMessages(tab, true)
     tab.messages.push(userMsg)
-    // 第一条消息自动作为标题（除非用户已手动重命名）
-    if (countVisibleCodexUserMessages(tab.messages) === 1 && !tab._userRenamed) {
+    // 第一条消息自动作为标题（仅限未命名的新会话：已有名字——扫描标题/
+    // 编排 create 命名/历史恢复——的会话不被首条人工输入覆盖，同 claude 侧）
+    if (countVisibleCodexUserMessages(tab.messages) === 1 && !tab._userRenamed && (!tab.name || tab.name === t('chat.newChat'))) {
       tab.name = text ? text.slice(0, 24) + (text.length > 24 ? '…' : '') : (fileAttachments.length ? fileAttachments.map(f => f.name).join(', ') : undefined)
     }
     touchChatUpdatedAt(tab)

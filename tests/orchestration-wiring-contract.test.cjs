@@ -464,6 +464,19 @@ test('重命名 MCP 工具（beta.42）：orchestrate_rename_session 与侧栏�
   assert.match(orch, /crossProvider: \{ from: provider, to: regProvider, reason: '登记表条目属于另一 provider' \}/, '登记表跨 provider 命中必须返回 crossProvider 标注并跟随路由')
 })
 
+test('会话命名保护（beta.46）：首条消息自动命名不得覆盖已有名字的会话', () => {
+  // 事故回放：编排 create 的会话"天生带名字、无人工首条消息"，而自动命名
+  // 的唯一保护是 _userRenamed（仅手动改名置真）——创建时给的名字不受保护。
+  // 用户打开子会话首次手动输入（历史未水化时计数=1），名字被输入内容覆盖
+  // 并随 sessionName 标签写进 transcript 持久化。修复：自动命名仅限"未命名
+  // 的新会话"（name 为空或仍是默认 chat.newChat 占位名）。
+  const claude = read('packages/agent/src/components/claudeCode/index.vue')
+  const claudeGuards = claude.match(/countVisibleClaudeUserMessages\(tab\.messages\) === 1 && !tab\._userRenamed && \(!tab\.name \|\| tab\.name === t\('chat\.newChat'\)\)/g) || []
+  assert.equal(claudeGuards.length, 2, 'claude 两条发送路径都必须带"默认名才自动命名"闸门')
+  const codex = read('packages/agent/src/components/codeX/index.vue')
+  assert.match(codex, /countVisibleCodexUserMessages\(tab\.messages\) === 1 && !tab\._userRenamed && \(!tab\.name \|\| tab\.name === t\('chat\.newChat'\)\)/, 'codex 发送路径必须带同一闸门')
+})
+
 test('script setup TDZ 红线：watch 首参必须先声明后使用（beta.24/25 ClaudeCode 白屏事故）', () => {
   // 事故回放：dockTabs/watch(taskBarVisible) 被插在 taskBarVisible 声明之前，
   // setup 同步执行到 watch 行即抛 ReferenceError（TDZ）→ claudeCode 面板挂载
