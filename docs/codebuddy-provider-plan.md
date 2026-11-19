@@ -110,7 +110,7 @@
 - `codebuddy/transformStream.js` — stream-json 事件 → MindCraft 统一消息模型；**优先复用 claude 侧解析**（协议同源），差异点：usage_update 事件、fileRewindError、后台任务事件
 - `codebuddy/transformRequest.js` — 请求组装：`-p -y --output-format stream-json` 基线、run_mode 映射（见 2.1 差异项 2）、图片 base64、conversationRequestId 生成（UUIDv7 小写 32 hex）
 - `codebuddy/runLifecycle.js` — 会话生命周期、abort、resume（`--resume <id>`）
-- `codebuddy/historyReader.js` — 本地会话文件读取（P0 实测确认其 transcript 落盘位置与格式后定型）
+- `codebuddy/historyReader.js` — 本地会话文件读取（P0 已定型：transcript 在 `~/.codebuddy/projects/<cwd-dash>/<sessionId>.jsonl`，**Responses 风格条目** message/reasoning/function_call/function_call_result，与 CC 落盘格式不同，须独立实现转换，见附录 A.3-9）
 - `codebuddy/index.js` — leaf IPC 注册（参照 claude/index.js 的 registerClaudeLeafIpcs 拆分模式）
 - `codebuddyAgent.js`（根，参照 codexAgent.js 体量做减法）— 主 IPC handler、DB 挂接、编排挂接
 
@@ -183,3 +183,58 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 3. 侧栏会话管理（列表/删除/重命名/标题提取）对 codebuddy 会话生效。
 4. mindcraft-orchestrator 可 send/wait/stop/rename codebuddy 会话，跨 provider 编排（claude↔codex↔codebuddy）可用。
 5. 全量 `npm test`、`npm run test:contract`、`npm run build` 通过；政策文档更新含 CodeBuddy 决策行。
+
+## 附录 A：P0 协议实测记录（2026-11-19，CLI v2.185.0，win32）
+
+> 实测环境：`@tencent-ai/codebuddy-code` 2.185.0（npm 全局，`codebuddy`/`cbc` 双命令，win32 npm cmd shim）。鉴权走**免登录主路径**：项目级 `.codebuddy/models.json` 自定义模型（OpenAI Chat Completions 兼容中转，`apiKey: "${MC_CB_KEY}"` 环境变量引用），全程未登录腾讯账号。fixtures 归档于 `tests/fixtures/codebuddy/`（含 README 说明每个文件的录制条件与锁定行为）。
+
+### A.1 鉴权结论（R1 解答）
+
+- **免登录路径完全可用**：仅 models.json + 环境变量 key，`-p`/stream-json/长驻多轮/`--resume`/图片/工具调用全链路验证通过，无需任何腾讯账号登录。models.json 支持用户级 `~/.codebuddy/models.json` 与项目级 `<workspace>/.codebuddy/models.json`（后者优先），支持热重载（1s 防抖）。
+- models.json 关键字段：`{ models:[{id,name,vendor,apiKey,url,api,maxInputTokens,maxOutputTokens,supportsToolCall,supportsImages,relatedModels}], availableModels:[...] }`；`url` 必须是完整 endpoint（一般以 `/chat/completions` 结尾）；`api:"openai-responses"` 走 Responses API（`url` 填 base URL）；`apiKey`/`url` 支持 `${VAR}` 环境变量引用（CLI 启动时解析）。
+- **鉴权错误信号**（未登录/key 失效）：进程退出码仍为 **0**；text/json 模式输出固定文案 `Authentication required. Please use /login command to sign in to your account`；stream-json 模式 assistant 消息文本与 `result.errors[]` 均含该文案，`result.subtype="error_during_execution"`、`is_error=true`。UI 判断重新登录/检查 key 依据：`result.is_error && errors.join().includes("Authentication required")`。
+- `init.apiKeySource` 字段存在（免登录自备 key 时仍显示 `www.codebuddy.ai`，不能用它区分鉴权方式，只能看 models.json 配置）。
+
+### A.2 stdout stream-json 事件 schema（真实事件序列）
+
+正常 turn：`system/init → system/status → system/usage_update(kind=delta,带 stage) → assistant* → system/usage_update(kind=snapshot,带 total/stages) → result`。
+
+- **init**：CC 兼容字段齐全（session_id/tools/mcp_servers/model/permissionMode/slash_commands/output_style），扩展 `uuid`、`apiKeySource`、`__timestamp`。自定义模型显示为 `model:"custom-local:<id>"`。
+- **system/status**：CBC 特有（`status:null` 占位），transform 层忽略即可。
+- **usage_update**：CBC 特有，`_meta["codebuddy.ai/turnUsage"]` 含 `{version,scope:"turn",kind:"delta"|"snapshot",requestId,total:{usage,creditStatus},stages}`；delta 带 `stage`/`delta`，snapshot 带 `total`/`stages`。tokenMetrics 可从 snapshot 的 `total.usage` 取。
+- **assistant**：`message.content[]` 类型观察到 `text`/`thinking`/`tool_use`；`message.usage` 为 CC 结构。thinking 为独立 content 块（kimi 实测；CC 是 thinking 块签名不同——`{type:"thinking",thinking:"..."}`）。
+- **user**（tool_result 回流）：`message.content[].tool_result.content` 为 `[{type:"text",text}]` 数组，CC 同构。
+- **file-history-snapshot**：CBC 特有，**stdout 流上也会输出**（工具改动文件时，`{messageId,isSnapshotUpdate,snapshot:{trackedFileBackups}}`），transform 层忽略或用于文件快照 UI（不做）。
+- **result**：`subtype:"success"|"error_during_execution"`、`is_error`、`errors[]`（**数组**，CC 是 `error` 字符串）、`permission_denials[]`、`duration_ms/duration_api_ms/num_turns/total_cost_usd/usage/modelUsage`、`_meta["codebuddy.ai/turnUsage"]`。
+
+### A.3 与 CC 的差异清单（定稿，transform 实现依据）
+
+1. **退出码恒 0**：鉴权失败、权限拒绝、正常完成全部 exit 0。错误判定必须解析 result（不能靠进程退出码，codex transport 的 exitCode 判定逻辑不适用）。
+2. `result.errors[]` 数组 vs CC `error` 字符串；`result.permission_denials[]` 新增。
+3. CBC 特有事件：`system/status`、`system/usage_update`、`file-history-snapshot`（stdout 流上出现）。未知事件类型需容忍透传（R6 缓解措施确认必要）。
+4. **权限模型**：`-p` 模式下**无挂起等待确认态**——不带 `-y` 时工具调用直接以 `tool_result(is_error=true)` 拒绝（文案含"非交互模式下无法弹出授权确认"），turn 仍以 `result/success` 结束、`permission_denials=[]`。**run_mode 映射定案：仅两档**——`auto`（`-y` 全自动）与 `read-only`（不带 `-y`，工具全拒）；UI 需降级提示（R2 定案）。`--permission-prompt-tool` 确认不存在于 help。
+5. **abort 无优雅事件**：turn 进行中被外部终止（SIGINT/SIGTERM/taskkill）时 stdout 无任何收尾事件（无 result/abort 类消息）。MindCraft abort 实现 = `taskkill /pid <pid> /t /f` 杀进程树（Windows cmd shim 包装，codex `terminateOwnedChild` 同款）+ MindCraft 自构 abort 系统消息。
+6. **stdin EOF 后长驻进程不退出**：`--input-format stream-json` 模式收到 result 后进程继续等待下一条输入。MindCraft transport 生命周期：turn 完成 = 收到 `result` 事件（UI 层面），进程复用或由 MindCraft 主动管理关闭（与 codex 的 stdin `-` 单发模式不同，codebuddy 可做真长驻复用，P2 决策）。
+7. **stdin 多条消息一次性写入会上下文隔离**：第二条消息看不到第一条的对话（各自独立 turn 处理，即使串行输出）。**正确姿势：等上一轮 `result` 事件后再写下一条**（此时上下文正确延续，session_id 不变）。transport 必须串行排队发送。
+8. `conversationRequestId`：客户端生成的请求关联 id（32 位小写 UUIDv7 十六进制）；CBC 每轮在 result 的 `_requestId` 自动生成新 id，客户端 rid 相同与否不影响行为（对照组实测一致）。图片消息与 rid 组合无特殊要求。
+9. **transcript 落盘格式与 CC 完全不同**（修正 3.1 节预判）：落盘位置 `~/.codebuddy/projects/<cwd 连字符映射>/<sessionId>.jsonl`（同 CC 目录模式），但事件是 Responses 风格独立条目：`message`（role + `content:[{type:"input_text"|...}]`）、`reasoning`（parentId 关联，providerData 带 model/stepSeq）、`function_call`、`function_call_result`、`session-meta`、`file-history-snapshot`。**historyReader 不能复用 claude 侧 reader，必须独立实现 transcript→统一消息模型的转换**（3.1 节 historyReader.js 定型依据）。
+10. 图片输入：CC 兼容 `{type:"image",source:{type:"base64",media_type,data}}`（stdin stream-json 实测识别成功）。
+11. resume：`-r <sessionId>` 与 `-p` 组合正常，session_id 不变、上下文恢复。另有 `--session-id <uuid>` 可预指定会话 id、`--resume-create-missing`（job worker 复活路径）、`--fork-session`、`--no-session-persistence`。
+12. help 确认的 CC 兼容面：`-p/--output-format/--input-format/--include-partial-messages/--allowedTools/--disallowedTools/--permission-mode(acceptEdits|bypassPermissions|default|plan|dontAsk|auto——比 CC 多 dontAsk/auto)/--append-system-prompt/--system-prompt/--mcp-config/--strict-mcp-config/--settings/--add-dir/--max-turns/--effort/--model/--fallback-model/--autocompact`。CBC 特有：`--tools`、`--channels`、`--replay-user-messages`、`--bg/--background`、`--acp`、`--serve`、`--sandbox`、rewind 隐藏 flag。
+13. `--include-partial-messages`：SSE 增量输出（本次未录制，P2 渲染优化时按需补录）。
+
+### A.4 差异项处理决策（进 P1 实现规格）
+
+| 差异 | 决策 |
+|---|---|
+| 退出码恒 0 | transport 不依赖 exitCode 判错；以 result.is_error / result.errors 为准；stdout 提前关闭且无 result 视为传输异常 |
+| run_mode 两档 | `auto → -y`；其余（ask/手动确认）→ 不带 `-y`（工具拒绝，UI 明示限制文案） |
+| abort | taskkill /t /f + 自构 abort 消息（照抄 codex terminateOwnedChild） |
+| 长驻复用 | P1 先做每 turn 一个 `-p` 进程（含 `-r` resume），进程复用模式（stdin 长驻）作为 P2 优化项评估 |
+| historyReader | 独立实现（message/reasoning/function_call/function_call_result 四类转换） |
+| usage_update | tokenMetrics 从 snapshot 事件的 `total.usage` 与 result.usage 双路取数 |
+| 未知事件 | 容忍 + debug 日志透传 |
+
+### A.5 变更记录
+
+- 2026-11-19 P0：初版。附录 A 落盘；3.1 节 historyReader 由"复用后定"修正为"独立实现"（依据 A.3 第 9 条）；R1/R2 定案（免登录路径可用、run_mode 两档）。官方账号登录路径（微信扫码）fixtures 待用户协助后补录（不阻塞 P1-P3，登录态存放位置与过期行为后置验证）。

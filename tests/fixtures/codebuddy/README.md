@@ -1,0 +1,25 @@
+# CodeBuddy CLI P0 协议实测 fixtures
+
+> 录制环境：CodeBuddy CLI v2.185.0（`@tencent-ai/codebuddy-code`），Windows 11 x64，Git Bash spawn。
+> 鉴权：**免登录路径** —— 项目级 `.codebuddy/models.json` 自定义模型（`mc-p0-kimi` → OpenAI Chat Completions 兼容中转）+ `apiKey: "${MC_CB_KEY}"` 环境变量注入。未登录腾讯账号。
+> 用途：`tests/codebuddy-*.test.mjs` 以这些真实输出锁协议行为（事件 schema、字段名、错误信号）。
+> 注意：`image-stream.jsonl` 中的 base64 已替换为 `<BASE64_IMAGE_PLACEHOLDER>`；所有文件均经密钥泄漏检查。
+
+| 文件 | 录制条件 | 锁定的行为 |
+|---|---|---|
+| `version.txt` | `codebuddy --version` | 版本输出格式（`2.185.0` 单行） |
+| `basic-text.txt` | `-p --output-format text` | 纯文本单发输出 |
+| `basic-json.json` | `-p --output-format json` | 单结果 JSON 结构 |
+| `basic-stream.jsonl` | `-p --output-format stream-json` | 正常事件序列：init → status → usage_update(delta) → assistant* → usage_update(snapshot) → result/success |
+| `unauth-stream-json.jsonl` | 未配置 key/未登录 | 鉴权失败事件链：init → status → assistant(错误文本) → usage_update → result(error_during_execution, is_error=true, errors[]) |
+| `unauth-json.txt` | 同上，text 格式 | 鉴权错误文本输出 |
+| `toolcall-y-stream.jsonl` | `-y` + "创建文件并读出" | 工具调用全链路：thinking → tool_use → **file-history-snapshot** → user(tool_result) → … → result |
+| `toolcall-noy-stream.jsonl` | 无 `-y` + "创建文件" | 权限拒绝形态：tool_use → user(tool_result **is_error=true**) → 模型文本解释失败；**result 仍是 success、permission_denials=[]** |
+| `resume-stream.jsonl` | `-r <sessionId>` | resume：session_id 不变、上下文恢复、事件序列同单发 |
+| `multiturn-difrid-stream.jsonl` | `--input-format stream-json` 长驻，串行两轮（等前一轮 result），不同 conversationRequestId | 多轮上下文延续；每轮一个 init；session_id 不变；stdin EOF 后进程不退出 |
+| `multiturn-samerid-stream.jsonl` | 同上，两轮相同 conversationRequestId | 行为与不同 rid 一致（CBC 每轮自动生成内部 `_requestId`） |
+| `stdin-multi.jsonl` | multiturn 实验的 stdin 输入样本 | stream-json 输入格式（user/message/content[]/conversationRequestId） |
+| `abort-sigint-stream.jsonl` | turn 进行中 SIGINT（cmd wrapper） | 被杀时无任何优雅事件（连 result 都没有） |
+| `abort-taskkill-stream.jsonl` | turn 完成后 taskkill /t /f | Windows 进程树终止路径（MindCraft abort 实现方式） |
+| `image-stream.jsonl` | stdin stream-json + base64 PNG | CC 兼容图片输入：`{type:"image",source:{type:"base64",media_type,data}}`；assistant 正确识别 |
+| `red16.png` | 图片输入用的 16x16 红色 PNG | 配合 image-stream 重放 |
