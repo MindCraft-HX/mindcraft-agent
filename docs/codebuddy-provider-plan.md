@@ -55,11 +55,16 @@
 - 模型选择环境变量：`CODEBUDDY_SMALL_FAST_MODEL`（lite）、`CODEBUDDY_BIG_SLOW_MODEL`（reasoning）、`CODEBUDDY_CODE_SUBAGENT_MODEL`（子代理）
 - 注意：官方未明示配置自定义模型后能否完全跳过平台登录——P0 必须实测
 
+**双通道并重，均为一等特性：**
+- **账号登录通道（差异化特性）**：官方云端模型免费额度（混元/DeepSeek），用户体验入口是**应用内登录（In-App Login）**——登录全程在 MindCraft UI 内完成（授权 URL/二维码渲染在应用内弹窗/面板），绝不引导用户打开终端 CLI。此能力为 codebuddy provider 独有（claude/codex 无账号登录概念），是产品差异化亮点。登录态落盘后所有会话复用，设置页展示登录账号状态与过期提示。
+- **自备 key 通道（models.json 渠道移植）**：对齐 claude/codex 的设置页配置模式，面向内网/企业客户与已有渠道用户，不依赖腾讯账号。
+
 需实测：
-- 登录态存放位置（用户目录下配置文件？）
-- Electron 托管子进程能否复用已登录态
-- token 过期行为与错误信号（用于 UI 提示重新登录）
-- 仅配置 models.json + 自备 key（不登录平台账号）能否完整跑通 headless 全流程
+- **主路径**：仅配置 models.json + 自备 key（不登录平台账号）能否完整跑通 headless 全流程（含工具调用、会话 resume）
+- 主路径 key 来源（渠道移植，优先级从高到低）：a) MindCraft 渠道体系中已配置的 OpenAI 兼容渠道（codex provider 中转等）直接复用；b) 智谱 GLM Coding Plan 等 Anthropic 协议渠道 → 转换为同厂商 OpenAI 兼容端点（智谱双协议：Anthropic 兼容给 claude 用，OpenAI 兼容端点给 codebuddy 用，同一账号/套餐）；c) 向用户索取或本地 Ollama。注意：部分套餐条款限定"官方支持的指定工具"（如 GLM Coding Plan），渠道移植的合规性由用户自行确认，UI 不做隐藏。
+- **产品特性（P2）**：codebuddy 设置页接入 MindCraft 现有渠道体系——用户从已配置渠道列表一键选择 → 自动协议判定/端点转换 → 生成 models.json（apiKey 走 `${VAR}` 环境变量注入，不明文落盘）
+- 登录态存放位置（用户目录下配置文件？）与 Electron 托管子进程复用（后置验证，非阻塞）
+- token 过期行为与错误信号（用于 UI 提示）（后置验证，非阻塞）
 - MindCraft 托管环境下注入 models.json + 环境变量的产品化方案（UI 配置 → 生成文件）
 
 ### 1.4 腾讯系插件生态结论
@@ -82,7 +87,13 @@
 | --- | --- | --- |
 | CodeBuddy | MindCraft `CodebuddyCliTransport` -> 外部 `codebuddy -p --output-format stream-json` | 直接外部 CLI transport，不用其 SDK |
 
-### 2.2 明确不做
+### 2.3 Git 约定
+
+- 开发分支：`feature/codebuddy-provider`（自 `develop` 切出，方案文档已随分支提交）。
+- 按阶段分批提交，提交信息遵循项目现有风格（`feat(codebuddy): ...` / `fix(codebuddy): ...`）。
+- 不 push、不合回 develop，除非用户明确要求。
+
+### 2.4 明确不做
 
 - 不捆绑/热更新 CodeBuddy 运行时（用户自装，含引导安装 UI 可后置）。
 - 不集成 WorkBuddy。
@@ -130,10 +141,11 @@
 ## 4. 实施阶段
 
 ### P0 — CLI 协议实测（本机，不动产品代码）
-1. `npm install -g @tencent-ai/codebuddy-code`，完成登录（如需扫码，请用户协助一次）。
+1. `npm install -g @tencent-ai/codebuddy-code`（已完成，v2.185.0）。**免登录主路径优先**：先配置 models.json + 自备 key 验证全流程；官方账号登录验证后置为可选步骤，需用户协助扫码时单独申请。
 2. 录制并归档 fixtures：`-p` 单发 text/json/stream-json；`--input-format stream-json` 长驻多轮；`--resume`；带/不带 `-y` 的权限行为；abort（SIGINT/SIGTERM）；图片输入；transcript 落盘位置与格式；`--version` 输出；**免登录路径**（仅 models.json + 自备 key 跑通 headless 全流程）。
-3. 产出《P0 协议实测记录》补充进本文件附录：真实事件 schema、鉴权落点、与 CC 的差异清单核实。
-4. **门禁**：fixtures 齐全、差异清单定稿。若协议与文档严重不符（事件结构对不上），回到方案层重估。
+3. **登录流程侦察（恢复为一等优先级）**：未登录态下 spawn 交互式 `codebuddy`，捕获登录输出的机器形态（授权 URL？终端 ASCII 二维码？轮询接口？），确认登录态落盘位置/格式/过期字段——这决定 In-App Login 的实现方式（URL 渲染 vs 二维码重绘 vs 直接嵌入）。需要真实扫码拿到登录态后：录制官方模型全链路 fixtures、观察 token 刷新行为。
+4. 产出《P0 协议实测记录》补充进本文件附录：真实事件 schema、鉴权落点、登录流程形态、与 CC 的差异清单核实。
+5. **门禁**：fixtures 齐全（含免登录 + 官方登录两条通道）、差异清单定稿、In-App Login 实现路径明确。若协议与文档严重不符（事件结构对不上），回到方案层重估。
 
 ### P1 — Provider 骨架（主进程可跑通）
 environment 探测 + ipcChannels + codebuddyAgent 最小闭环（check-env、chat-send、chat-abort、scan-sessions）+ providerStorage + 单测。决策记录合并进政策文档。
@@ -141,7 +153,8 @@ environment 探测 + ipcChannels + codebuddyAgent 最小闭环（check-env、cha
 
 ### P2 — 完整会话体验
 resume/continue、会话历史读写、删除/重命名、abort 中断恢复、tokenMetrics 接入、前端 codeBuddy/ 面板 + i18n + 表单配置（参照 codex-provider-form）。
-- **门禁**：`npm test` + `npm run build` + 手动冒烟（新建/恢复/中断/删除会话、图片输入）。
+**应用内登录（In-App Login，一等特性）**：托管 CLI 登录流程——spawn 交互式登录进程，捕获其输出的授权 URL/二维码（形态以 P0 侦察为准：URL 则应用内 BrowserWindow/内嵌 webview 打开或渲染二维码，ASCII 二维码则解析重渲染），登录成功后读取落盘登录态；设置页展示登录账号/额度状态，过期时提示重新授权。渠道配置（models.json 生成 + ${VAR} 注入）与登录状态同页管理。
+- **门禁**：`npm test` + `npm run build` + 手动冒烟（新建/恢复/中断/删除会话、图片输入、应用内完成一次扫码登录）。
 
 ### P3 — 编排器接入
 orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注。
