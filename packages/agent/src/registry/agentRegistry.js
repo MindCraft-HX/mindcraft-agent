@@ -98,6 +98,50 @@ export const AGENT_DEFINITIONS = [
       ],
     },
   },
+  {
+    key: 'codeBuddy',
+    name: 'CodeBuddy',
+    kind: 'coding-agent',
+    iconClass: 'mindcraft-flow-win-iconfont icon-mindcraft-kaifazhepingtai',
+    iconStyle: { fontSize: '18px', color: '#0052D9' },
+    description: '腾讯 CodeBuddy 编程智能体，官方云端模型含免费额度，支持自备渠道',
+    descriptionKey: 'agent.codeBuddyDesc',
+    routeAlias: 'codeBuddy',
+
+    runtime: {
+      location: 'local',
+      provider: 'codebuddy',
+      defaultTransport: 'ipc',
+    },
+
+    capabilities: {
+      projectWorkspace: true,
+      tools: true,
+      fileRead: true,
+      fileWrite: true,
+      shell: true,
+      images: true,
+      webSearch: false,
+      approvals: false,
+      remote: false,
+      resumable: true,
+      longRunning: false,
+    },
+
+    protocol: {
+      commandVersion: 1,
+      eventVersion: 1,
+      domains: [
+        AgentDomain.TURN_STARTED,
+        AgentDomain.STREAM_ACTIVITY,
+        AgentDomain.TURN_TERMINAL,
+        AgentDomain.RUN_DONE,
+        AgentDomain.METRICS_UPDATED,
+        AgentDomain.BINDING_UPDATED,
+        AgentDomain.ERROR,
+      ],
+    },
+  },
 ]
 
 /** Map<agentKey, definition> — O(1) 查找 */
@@ -127,7 +171,7 @@ export function getAgentKeys() {
 const REQUIRED_TOP_FIELDS = ['key', 'name', 'kind', 'runtime', 'capabilities', 'protocol']
 const VALID_KINDS = new Set(['coding-agent', 'chat-agent', 'custom-agent'])
 const VALID_LOCATIONS = new Set(['local', 'remote'])
-const VALID_PROVIDERS = new Set(['claude', 'codex', 'openai', 'anthropic', 'custom'])
+const VALID_PROVIDERS = new Set(['claude', 'codex', 'codebuddy', 'openai', 'anthropic', 'custom'])
 const VALID_TRANSPORTS = new Set(['ipc', 'websocket', 'http'])
 const REQUIRED_RUNTIME_FIELDS = ['location', 'provider', 'defaultTransport']
 const REQUIRED_CAPABILITY_KEYS = [

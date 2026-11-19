@@ -1,9 +1,10 @@
-let CORE_CHANNELS, CLAUDE_CHANNELS, CODEX_CHANNELS
+let CORE_CHANNELS, CLAUDE_CHANNELS, CODEX_CHANNELS, CODEBUDDY_CHANNELS
 try {
   const ipcChannels = require('../shared/ipcChannels')
   CORE_CHANNELS = ipcChannels.CORE_CHANNELS
   CLAUDE_CHANNELS = ipcChannels.CLAUDE_CHANNELS
   CODEX_CHANNELS = ipcChannels.CODEX_CHANNELS
+  CODEBUDDY_CHANNELS = ipcChannels.CODEBUDDY_CHANNELS
 } catch (_) {
   // Fallback: ONLY covers streaming push events.
   // Push events MUST survive a failed require because ipcRenderer.on(undefined)
@@ -25,6 +26,12 @@ try {
     STREAM_CHUNK: 'codex-stream-chunk',
     STREAM_THINKING: 'codex-stream-thinking',
     STREAM_TOOL_DELTA: 'codex-stream-tool-delta',
+  }
+  CODEBUDDY_CHANNELS = {
+    AGENT_DONE: 'codebuddy:agent-done',
+    AGENT_MESSAGE: 'codebuddy:agent-message',
+    AGENT_METRICS: 'codebuddy:agent-metrics',
+    LOGIN_STATE: 'codebuddy:login-state',
   }
 }
 
@@ -324,6 +331,41 @@ function createAgentBridge(ipcRenderer) {
   },
   // CodeHub SessionIndex (T184)
   loadCodehubSessionIndex: () => ipcRenderer.invoke(CORE_CHANNELS.LOAD_CODEHUB_SESSION_INDEX),
+  // CodeBuddy Agent（P2：会话体验 + 环境变量渠道 + In-App Login）
+  codebuddyCheckEnvironment: (forceRefresh = false) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.CHECK_ENVIRONMENT, forceRefresh),
+  codebuddyCheckLatestVersion: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.CHECK_LATEST_VERSION),
+  codebuddyInstallCli: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.INSTALL_CLI),
+  codebuddyGetExecutablePath: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.GET_EXECUTABLE_PATH),
+  codebuddySetExecutablePath: (p) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SET_EXECUTABLE_PATH, p),
+  codebuddyBrowseExecutable: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.BROWSE_EXECUTABLE),
+  codebuddyGetApiConfig: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.GET_API_CONFIG),
+  codebuddySetApiConfig: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SET_API_CONFIG, payload),
+  codebuddyGetModel: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.GET_MODEL),
+  codebuddySetModel: (model) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SET_MODEL, model),
+  codebuddyListAvailableModels: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LIST_AVAILABLE_MODELS),
+  codebuddyAgentQuery: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.AGENT_QUERY, payload),
+  codebuddyAgentAbort: (sessionId) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.AGENT_ABORT, sessionId),
+  codebuddyGetActiveRuns: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.AGENT_ACTIVE_RUNS),
+  onCodebuddyAgentMessage: (callback) => ipcRenderer.on(CODEBUDDY_CHANNELS.AGENT_MESSAGE, (_, data) => callback(data)),
+  onCodebuddyAgentDone: (callback) => ipcRenderer.on(CODEBUDDY_CHANNELS.AGENT_DONE, (_, data) => callback(data)),
+  onCodebuddyAgentMetrics: (callback) => ipcRenderer.on(CODEBUDDY_CHANNELS.AGENT_METRICS, (_, data) => callback(data)),
+  offCodebuddyAgentListeners: () => {
+    ipcRenderer.removeAllListeners(CODEBUDDY_CHANNELS.AGENT_MESSAGE)
+    ipcRenderer.removeAllListeners(CODEBUDDY_CHANNELS.AGENT_DONE)
+    ipcRenderer.removeAllListeners(CODEBUDDY_CHANNELS.AGENT_METRICS)
+    ipcRenderer.removeAllListeners(CODEBUDDY_CHANNELS.LOGIN_STATE)
+  },
+  codebuddyScanSessions: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SCAN_SESSIONS, payload),
+  codebuddyGetSession: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.GET_SESSION, payload),
+  codebuddyDeleteSession: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.DELETE_SESSION, payload),
+  codebuddyRenameSession: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.RENAME_SESSION, payload),
+  codebuddyGetSessionTitle: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.GET_SESSION_TITLE, payload),
+  codebuddyLoginStart: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGIN_START),
+  codebuddyLoginCancel: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGIN_CANCEL),
+  codebuddyLoginGetStatus: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGIN_GET_STATUS),
+  onCodebuddyLoginState: (callback) => ipcRenderer.on(CODEBUDDY_CHANNELS.LOGIN_STATE, (_, data) => callback(data)),
+  codebuddyPortChannelPreview: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.PORT_CHANNEL_PREVIEW, payload),
+  codebuddyPortChannelCommit: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.PORT_CHANNEL_COMMIT, payload),
   // Home 页数据
   loadRecentProject: () => ipcRenderer.invoke(CORE_CHANNELS.HOME_GET_RECENT_PROJECT),
   loadTodayStats: () => ipcRenderer.invoke(CORE_CHANNELS.HOME_GET_TODAY_STATS),

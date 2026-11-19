@@ -103,3 +103,42 @@ export function createCodexTabAdapter({ getLastProjectCwd }) {
     selectDirectory: undefined,
   }
 }
+
+/**
+ * Create a CodeBuddy tab provider adapter.
+ *
+ * run_mode 仅两档（A.4 决策②）：'auto'（-y 跳过权限）与 'readonly'
+ * （工具调用被 tool_result is_error 拒绝）——tab 默认带 runMode 字段，
+ * 面板 run mode 选择器据此降级展示两档。
+ *
+ * @param {object} deps
+ * @param {() => string} deps.getLastProjectCwd
+ * @returns {object} adapter for useAgentTabs
+ */
+export function createCodebuddyTabAdapter({ getLastProjectCwd }) {
+  return {
+    createTab(id, cwd) {
+      return {
+        id,
+        name: '新对话',
+        sessionId: `codebuddy-session-${id}-${Date.now()}`,
+        cwd: cwd || getLastProjectCwd?.() || '',
+        thinking: false,
+        messages: [],
+        currentAssistantId: null,
+        runMode: 'readonly',
+      }
+    },
+
+    abortSession(sessionId) {
+      window.electronAPI?.codebuddyAgentAbort?.(sessionId)
+    },
+
+    onActivate() {
+      // no-op
+    },
+
+    // CodeBuddy has no selectDirectory（cwd 经面板工作区上下文传入）
+    selectDirectory: undefined,
+  }
+}

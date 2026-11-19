@@ -50,7 +50,7 @@ export const AgentCommand = {
 const VALID_DOMAINS = new Set(Object.values(AgentDomain))
 const VALID_TERMINAL_KINDS = new Set(Object.values(TerminalKind))
 const VALID_COMMANDS = new Set(Object.values(AgentCommand))
-const VALID_AGENTS = new Set(['claudeCode', 'codex'])
+const VALID_AGENTS = new Set(['claudeCode', 'codex', 'codeBuddy'])
 const VALID_TRANSPORTS = new Set(['ipc', 'websocket'])
 
 // ── ID 生成 ──
