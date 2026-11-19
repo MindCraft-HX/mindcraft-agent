@@ -5,6 +5,8 @@
  *
  * P1 范围：environment / cliCapabilities / cliTransport / streamTransform /
  * environmentIpc / loginStreamParser（P0 落地，P2 In-App Login 消费）。
+ * P2 批次 A 追加：historyReader（transcript 读取）/ channelPort（渠道移植）/
+ * loginHost（In-App Login 进程托管）。
  */
 
 module.exports = {
@@ -14,5 +16,8 @@ module.exports = {
   ...require('./streamTransform'),
   ...require('./sessionScan'),
   ...require('./loginStreamParser'),
+  ...require('./historyReader'),
+  ...require('./channelPort'),
+  ...require('./loginHost'),
   registerCodebuddyEnvironmentIpc: require('./environmentIpc').registerCodebuddyEnvironmentIpc,
 };

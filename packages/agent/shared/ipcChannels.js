@@ -308,6 +308,16 @@ const CODEBUDDY_CHANNELS = Object.freeze({
   DELETE_SESSION: 'codebuddy:delete-session',
   RENAME_SESSION: 'codebuddy:rename-session',
   GET_SESSION_TITLE: 'codebuddy:get-session-title',
+
+  // In-App Login（P2 一等特性：pty 托管 + 状态推送）
+  LOGIN_START: 'codebuddy:login-start',
+  LOGIN_CANCEL: 'codebuddy:login-cancel',
+  LOGIN_STATE: 'codebuddy:login-state',
+  LOGIN_GET_STATUS: 'codebuddy:login-get-status',
+
+  // 渠道移植（P2 设置页消费；转换规则见 codebuddy/channelPort.js）
+  PORT_CHANNEL_PREVIEW: 'codebuddy:port-channel-preview',
+  PORT_CHANNEL_COMMIT: 'codebuddy:port-channel-commit',
 });
 
 const CORE_CHANNELS = Object.freeze({

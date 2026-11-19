@@ -48,6 +48,7 @@ function buildCodebuddyCliArgs({
   permissionMode = PERMISSION_MODES.READONLY,
   additionalDirectories = [],
   capabilities = null,
+  inputFormat = '',
 } = {}) {
   const args = ['-p', '--output-format', 'stream-json'];
   if (model) args.push('--model', model);
@@ -60,7 +61,30 @@ function buildCodebuddyCliArgs({
   for (const directory of dirs) {
     if (directory) args.push('--add-dir', directory);
   }
+  // 图片输入：stdin 走 CC 兼容 stream-json 用户消息（A.2 实测 image-stream）
+  if (inputFormat) args.push('--input-format', inputFormat);
   return args;
+}
+
+/** AGENT_QUERY 的 images → CC 兼容 content blocks（image-stream.jsonl 形态） */
+function toContentBlocks(input) {
+  const parts = Array.isArray(input)
+    ? input
+    : [{ type: 'text', text: typeof input === 'string' ? input : '' }];
+  const blocks = [];
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') continue;
+    if (part.type === 'text' && typeof part.text === 'string' && part.text) {
+      blocks.push({ type: 'text', text: part.text });
+    } else if (part.type === 'image' && part.source) {
+      // source 已是 {type:'base64',media_type,data} 形态；防御性校验必填字段
+      const { type, media_type: mediaType, data } = part.source;
+      if (type === 'base64' && mediaType && data) {
+        blocks.push({ type: 'image', source: { type: 'base64', media_type: mediaType, data } });
+      }
+    }
+  }
+  return blocks;
 }
 
 class CodebuddyCliThread {
@@ -77,15 +101,19 @@ class CodebuddyCliThread {
   }
 
   async *runStreamedInternal(input, { signal } = {}) {
-    const prompt = typeof input === 'string'
-      ? input
-      : (Array.isArray(input)
-        ? input.filter(part => part?.type === 'text').map(part => part.text).join('\n\n')
-        : '');
+    const blocks = toContentBlocks(input);
+    const hasImages = blocks.some(block => block.type === 'image');
+    const stdinPayload = hasImages
+      ? `${JSON.stringify({
+        type: 'user',
+        message: { role: 'user', content: blocks },
+      })}\n`
+      : blocks.map(block => block.text).join('\n\n');
     const args = buildCodebuddyCliArgs({
       ...this.threadOptions,
       threadId: this.id || '',
       capabilities: this.client.capabilities,
+      inputFormat: hasImages ? 'stream-json' : '',
     });
     const env = {
       ...this.client.env,
@@ -126,7 +154,7 @@ class CodebuddyCliThread {
       abort();
       throw new Error('CodeBuddy CLI child process has no stdin/stdout');
     }
-    child.stdin.end(prompt);
+    child.stdin.end(stdinPayload);
     const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     this.lines = lines;
     let consumedNormally = false;
@@ -237,6 +265,7 @@ module.exports = {
   CodebuddyCliClient,
   CodebuddyCliThread,
   buildCodebuddyCliArgs,
+  toContentBlocks,
   isWindowsCommandShim,
   terminateOwnedChild,
   PERMISSION_MODES,

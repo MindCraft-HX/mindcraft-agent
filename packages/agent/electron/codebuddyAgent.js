@@ -18,10 +18,24 @@
 const { ipcMain } = require('electron');
 const { Conf } = require('electron-conf');
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
 const { createRuntimeConf } = require('./shared/createRuntimeConf');
 const { getFullEnv } = require('./shared/shellPathHelper');
 const { t: lt } = require('./localeHelper');
 const { CODEBUDDY_CHANNELS } = require('../shared/ipcChannels');
+const { getMindCraftUserDataDir } = require('./userDataPath');
+const { getDb, persistDb } = require('./db');
+const {
+  findSessionRecordByProvider,
+  deleteSessionRecordsByProvider,
+  setSessionTitle: setRegistrySessionTitle,
+} = require('./sessionRegistry');
+const {
+  findByProviderScan,
+  setSessionTitle: setRepoSessionTitle,
+  deleteSession: deleteRepoSession,
+} = require('./sessionRepository');
 
 const {
   findGlobalCodebuddyPath,
@@ -42,6 +56,13 @@ const {
   getCodebuddyProjectsDir,
   scanCodebuddySessions,
 } = require('./codebuddy/sessionScan');
+const { readCodebuddyHistorySync } = require('./codebuddy/historyReader');
+const { portProviderToCodebuddy } = require('./codebuddy/channelPort');
+const {
+  createCodebuddyLoginHost,
+  probeCodebuddyLoginChannel,
+  LOGIN_HOST_STATES,
+} = require('./codebuddy/loginHost');
 
 // ---- 运行时配置（Conf，P2 换 SQLite providers 权威层） ----
 
@@ -69,6 +90,8 @@ function readCodebuddyRequestRuntime() {
 const codebuddySessions = new Map();
 /** @type {Map<string, string>} sessionId → CBC cliSessionId（resume 绑定） */
 const cliSessionIds = new Map();
+/** In-App Login 托管进程单例（LOGIN_START/LOGIN_CANCEL 管理） */
+let loginHostInstance = null;
 
 let sessionSeq = 0;
 function nextCodebuddySessionRunId() {
@@ -168,6 +191,211 @@ function setupCodebuddyCliHandlers() {
     return scanCodebuddySessions({ homeDir, limit });
   });
 
+  // ---- P2 批次 A：会话生命周期（transcript 读写 + registry 清理） ----
+
+  function locateCodebuddyTranscript({ homeDir, cliSessionId, filePath } = {}) {
+    if (filePath && fs.existsSync(filePath)) return filePath;
+    if (!cliSessionId) return '';
+    const { sessions } = scanCodebuddySessions({ homeDir, limit: 2000 });
+    const hit = sessions.find(s => s.cliSessionId === cliSessionId);
+    return hit ? hit.filePath : '';
+  }
+
+  ipcMain.handle(CODEBUDDY_CHANNELS.GET_SESSION, (_, { homeDir, cliSessionId, filePath } = {}) => {
+    const resolved = locateCodebuddyTranscript({ homeDir, cliSessionId, filePath });
+    if (!resolved) return { exists: false, events: [], meta: {}, filePath: '' };
+    const { events, meta } = readCodebuddyHistorySync(resolved);
+    return { exists: true, events, meta, filePath: resolved };
+  });
+
+  // 标题提取：transcript 无标题字段，取首条 user 消息截断（A.3 第 9 条）
+  ipcMain.handle(CODEBUDDY_CHANNELS.GET_SESSION_TITLE, (_, { homeDir, cliSessionId, filePath } = {}) => {
+    const resolved = locateCodebuddyTranscript({ homeDir, cliSessionId, filePath });
+    if (!resolved) return { title: '', found: false };
+    const { events } = readCodebuddyHistorySync(resolved, { maxLines: 400 });
+    const firstUser = events.find(e => e.type === 'user');
+    const blocks = Array.isArray(firstUser?.message?.content) ? firstUser.message.content : [];
+    const text = blocks.map(b => (typeof b?.text === 'string' ? b.text : '')).join(' ').replace(/\s+/g, ' ').trim();
+    if (!text) return { title: '', found: false };
+    const title = text.length > 80 ? `${text.slice(0, 80)}…` : text;
+    return { title, found: true };
+  });
+
+  function abortActiveCodebuddyRun(sessionId) {
+    const s = codebuddySessions.get(sessionId);
+    if (!s || s.abortRequested) return false;
+    s.abortRequested = true;
+    try { s.abortController?.abort?.(); } catch (_) {}
+    try { s.thread?.cancel?.(); } catch (_) {}
+    try { s.thread?.forceCloseAfterTerminal?.(); } catch (_) {}
+    return true;
+  }
+
+  ipcMain.handle(CODEBUDDY_CHANNELS.DELETE_SESSION, async (_, {
+    filePath, cliSessionId, chatKey, sessionId,
+  } = {}) => {
+    try {
+      const resolved = locateCodebuddyTranscript({ cliSessionId, filePath });
+      let deletedTranscript = false;
+      if (resolved && fs.existsSync(resolved)) {
+        fs.unlinkSync(resolved);
+        deletedTranscript = true;
+      }
+      const key = chatKey || sessionId || '';
+      const deletedRecords = deleteSessionRecordsByProvider({
+        agent: 'codebuddy',
+        filePath: resolved,
+        cliSessionId,
+        chatKey: key,
+      });
+      if (key) {
+        // 同步回收运行中的 run，避免子进程变孤儿常驻（对齐 codex 删除语义）
+        abortActiveCodebuddyRun(key);
+        codebuddySessions.delete(key);
+        cliSessionIds.delete(key);
+        let db = null;
+        try { db = await getDb({ userDataDir: getMindCraftUserDataDir() }); } catch (_) {}
+        if (db) {
+          deleteRepoSession(db, key);
+          await persistDb();
+        }
+      }
+      return { ok: deletedTranscript || deletedRecords > 0, deletedTranscript, deletedRecords };
+    } catch (e) {
+      return { ok: false, error: e?.message || String(e), deletedTranscript: false, deletedRecords: 0 };
+    }
+  });
+
+  ipcMain.handle(CODEBUDDY_CHANNELS.RENAME_SESSION, async (_, { sessionId, title } = {}) => {
+    if (!sessionId || !title) return { success: false, error: 'missing sessionId or title' };
+    try {
+      // SQLite 权威层优先，JSON registry 回退（与 codex RENAME_SESSION 同链路）
+      let db = null;
+      let record = null;
+      try { db = await getDb({ userDataDir: getMindCraftUserDataDir() }); } catch (_) {}
+      if (db) record = findByProviderScan(db, 'codebuddy', { cliSessionId: sessionId });
+      if (!record?.chatKey) {
+        record = findSessionRecordByProvider({ agent: 'codebuddy', cliSessionId: sessionId });
+      }
+      if (!record?.chatKey) return { success: false, error: 'registry session not found' };
+      const titleArgs = {
+        agent: 'codebuddy',
+        cwd: record.cwd,
+        cliSessionId: record.provider?.cliSessionId || sessionId,
+        filePath: record.provider?.filePath || '',
+      };
+      let result = null;
+      if (db) result = setRepoSessionTitle(db, record.chatKey, title, titleArgs);
+      if (!result?.ok) result = setRegistrySessionTitle(record.chatKey, title, titleArgs);
+      if (result?.ok && db) await persistDb();
+      return { success: Boolean(result?.ok), error: result?.error };
+    } catch (e) {
+      return { success: false, error: e?.message || 'unknown' };
+    }
+  });
+
+  // ---- P2 批次 A：In-App Login（pty 托管，A.6 定案路径） ----
+
+  /** ② 信号：local_storage 出现含 userId 的大 entry（d43e9699 形态，A.6） */
+  function checkCodebuddyLoginStorage(homeDir = os.homedir()) {
+    try {
+      const dir = path.join(homeDir, '.codebuddy', 'local_storage');
+      if (!fs.existsSync(dir)) return false;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || !/^entry_.+\.info$/i.test(entry.name)) continue;
+        const entryPath = path.join(dir, entry.name);
+        try {
+          const stat = fs.statSync(entryPath);
+          if (stat.size < 2048) continue; // internal/productFeatures 小 entry 非登录标志
+          const head = fs.readFileSync(entryPath, 'utf8').slice(0, 65536);
+          if (head.includes('userId')) return true;
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  ipcMain.handle(CODEBUDDY_CHANNELS.LOGIN_START, async (event) => {
+    if (loginHostInstance) return { ok: false, reason: 'already_running' };
+    const executablePath = findGlobalCodebuddyPath();
+    if (!executablePath) return { ok: false, reason: 'cli_not_found' };
+    const sender = event.sender;
+    let lastState = LOGIN_HOST_STATES.STARTING;
+    loginHostInstance = createCodebuddyLoginHost({
+      executablePath,
+      cwd: os.homedir(),
+      env: getFullEnv(),
+      spawnPty: (file, args, opts) => require('node-pty').spawn(file, args, opts),
+      checkLoginStorage: () => checkCodebuddyLoginStorage(),
+      onState: (state, payload) => {
+        lastState = state;
+        safeSend(sender, CODEBUDDY_CHANNELS.LOGIN_STATE, { state, ...payload });
+        if (state === LOGIN_HOST_STATES.EXITED) loginHostInstance = null;
+      },
+    });
+    await loginHostInstance.start();
+    return { ok: lastState !== LOGIN_HOST_STATES.FAILED, state: lastState };
+  });
+
+  ipcMain.handle(CODEBUDDY_CHANNELS.LOGIN_CANCEL, async () => {
+    if (!loginHostInstance) return { ok: false, reason: 'not_running' };
+    loginHostInstance.cancel();
+    return { ok: true };
+  });
+
+  // ③ 权威信号：探活 init.apiKeySource（copilot.tencent.com=官方登录）
+  ipcMain.handle(CODEBUDDY_CHANNELS.LOGIN_GET_STATUS, async () => {
+    const hasStorage = checkCodebuddyLoginStorage();
+    const executablePath = findGlobalCodebuddyPath();
+    if (!executablePath) {
+      return { hasStorage, cliFound: false, official: false, apiKeySource: '', model: '', error: 'cli_not_found' };
+    }
+    const rt = readCodebuddyRequestRuntime();
+    const probe = await probeCodebuddyLoginChannel({
+      executablePath,
+      ...(rt.apiKey ? { apiKey: rt.apiKey } : {}),
+      ...(rt.baseUrl ? { baseUrl: rt.baseUrl } : {}),
+      env: getFullEnv(),
+    });
+    return {
+      hasStorage,
+      cliFound: true,
+      probeOk: probe.ok,
+      official: Boolean(probe.official),
+      apiKeySource: probe.apiKeySource || '',
+      model: probe.model || '',
+      error: probe.error || '',
+    };
+  });
+
+  // ---- P2 批次 A：渠道移植（channelPort 接线，A.8 三类转换） ----
+
+  ipcMain.handle(CODEBUDDY_CHANNELS.PORT_CHANNEL_PREVIEW, (_, { provider } = {}) => {
+    const result = portProviderToCodebuddy(provider || {}, { modelsMode: true });
+    // key 本体不回传渲染端，只回传存在性（与 GET_API_CONFIG 同策略）
+    return {
+      ok: result.ok,
+      reason: result.reason || '',
+      warnings: result.warnings || [],
+      protocol: result.protocol,
+      baseUrl: result.baseUrl,
+      hasApiKey: Boolean(result.apiKey),
+      model: result.model,
+      envVarName: result.envVarName || '',
+      modelsEntry: result.modelsEntry || null,
+      candidates: result.candidates || [],
+    };
+  });
+
+  ipcMain.handle(CODEBUDDY_CHANNELS.PORT_CHANNEL_COMMIT, (_, { provider } = {}) => {
+    const result = portProviderToCodebuddy(provider || {});
+    if (!result.ok) return { ok: false, reason: result.reason, warnings: result.warnings };
+    codebuddyRuntimeConf.set('codebuddyApiKey', result.apiKey);
+    codebuddyRuntimeConf.set('codebuddyBaseUrl', result.baseUrl);
+    if (result.model) codebuddyRuntimeConf.set('codebuddyModel', result.model);
+    return { ok: true, warnings: result.warnings };
+  });
+
   ipcMain.handle(CODEBUDDY_CHANNELS.AGENT_ACTIVE_RUNS, () => listActiveCodebuddyRuns());
 
   ipcMain.handle(CODEBUDDY_CHANNELS.AGENT_ABORT, async (_, sessionId) => {
@@ -186,6 +414,7 @@ function setupCodebuddyCliHandlers() {
 
   ipcMain.handle(CODEBUDDY_CHANNELS.AGENT_QUERY, async (event, {
     prompt,
+    images,
     cwd,
     sessionId,
     model: modelOverride,
@@ -297,7 +526,19 @@ function setupCodebuddyCliHandlers() {
         resetTurnTimeout();
 
         try {
-          const { events } = await thread.runStreamed(String(prompt || ''), { signal: abortController.signal });
+          // 图片输入：text + CC 兼容 base64 image blocks（A.2 实测 stdin stream-json 形态）
+          const inputParts = Array.isArray(images) && images.length
+            ? [
+              { type: 'text', text: String(prompt || '') },
+              ...images
+                .filter(img => img && typeof img.base64 === 'string' && img.base64)
+                .map(img => ({
+                  type: 'image',
+                  source: { type: 'base64', media_type: img.mediaType || 'image/png', data: img.base64 },
+                })),
+            ]
+            : String(prompt || '');
+          const { events } = await thread.runStreamed(inputParts, { signal: abortController.signal });
           for await (const cbEvent of events) {
             const cur = codebuddySessions.get(sessionId);
             if (!cur || cur.runId !== runId) return;
@@ -352,6 +593,8 @@ function resetCodebuddyRuntime() {
   }
   codebuddySessions.clear();
   cliSessionIds.clear();
+  try { loginHostInstance?.cancel?.(); } catch (_) {}
+  loginHostInstance = null;
 }
 
 module.exports = {

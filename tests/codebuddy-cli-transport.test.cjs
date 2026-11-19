@@ -6,6 +6,7 @@ const { PassThrough } = require('node:stream')
 const {
   CodebuddyCliClient,
   buildCodebuddyCliArgs,
+  toContentBlocks,
   terminateOwnedChild,
   PERMISSION_MODES,
 } = require('../packages/agent/electron/codebuddy/cliTransport')
@@ -179,4 +180,81 @@ test('Windows cancellation terminates only the owned child process tree', () => 
   })
   assert.equal(terminated, true)
   assert.deepEqual(calls, [{ command: 'taskkill.exe', args: ['/pid', '4242', '/t', '/f'] }])
+})
+
+test('image input: --input-format stream-json + CC-style base64 blocks on stdin (A.2)', async () => {
+  const B64 = 'iVBORw0KGgo='
+  let spawned = null
+  const stdinChunks = []
+  const child = makeFakeChild()
+  child.stdin.on('data', chunk => stdinChunks.push(String(chunk)))
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    env: {},
+    spawnImpl(command, args, options) {
+      spawned = { command, args, options }
+      return child
+    },
+    platform: 'linux',
+  })
+  const { events } = await client.startThread().runStreamed([
+    { type: 'text', text: '这是什么' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: B64 } },
+  ])
+  const seen = []
+  const consume = (async () => { for await (const event of events) seen.push(event) })()
+
+  // 图片输入：args 加 --input-format stream-json（image-stream.jsonl 实测形态）
+  const idx = spawned.args.indexOf('--input-format')
+  assert.equal(idx > 0, true)
+  assert.equal(spawned.args[idx + 1], 'stream-json')
+  const stdinText = stdinChunks.join('')
+  const payload = JSON.parse(stdinText.trim())
+  assert.equal(payload.type, 'user')
+  assert.equal(payload.message.role, 'user')
+  assert.deepEqual(payload.message.content[0], { type: 'text', text: '这是什么' })
+  assert.deepEqual(payload.message.content[1], { type: 'image', source: { type: 'base64', media_type: 'image/png', data: B64 } })
+
+  child.stdout.end('{"type":"result","subtype":"success","is_error":false}\n')
+  child.emit('exit', 0, null)
+  await consume
+})
+
+test('image input: plain text prompt keeps bare stdin form (no stream-json args)', async () => {
+  const spawned = null
+  let capturedArgs = []
+  const child = makeFakeChild()
+  const stdinChunks = []
+  child.stdin.on('data', chunk => stdinChunks.push(String(chunk)))
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    env: {},
+    spawnImpl(_command, args) { capturedArgs = args; return child },
+    platform: 'linux',
+  })
+  const { events } = await client.startThread().runStreamed('纯文本')
+  const consume = (async () => { for await (const _event of events) {} })()
+  assert.equal(capturedArgs.includes('--input-format'), false)
+  assert.deepEqual(stdinChunks, ['纯文本'])
+  child.stdout.end('{"type":"result","subtype":"success","is_error":false}\n')
+  child.emit('exit', 0, null)
+  await consume
+  void spawned
+})
+
+test('toContentBlocks: filters malformed image parts and empty text', () => {
+  const blocks = toContentBlocks([
+    { type: 'text', text: '' },
+    { type: 'text', text: 'a' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: '' } }, // data 空 → 丢弃
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'xx' } },
+    null,
+    'plain-string',
+  ])
+  assert.deepEqual(blocks, [
+    { type: 'text', text: 'a' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'xx' } },
+  ])
+  // 字符串输入直通 text block
+  assert.deepEqual(toContentBlocks('hello'), [{ type: 'text', text: 'hello' }])
 })
