@@ -357,12 +357,15 @@ async function deleteRow(row) {
     // 1) 删底层会话文件（不存在时跳过——登记行可能先于落盘）
     if (row.filePath || row.provider === 'codebuddy') {
       if (row.provider === 'codebuddy') {
-        // CodeBuddy：DELETE_SESSION 一个 IPC 覆盖 transcript + SQLite 记录清理
-        // （chatKey = cliSessionId，filePath 仅用于 transcript 定位）
+        // CodeBuddy：DELETE_SESSION 一个 IPC 覆盖 transcript + registry/SQLite 记录清理。
+        // P3 chatKey 规范：编排登记行 chatKey 为 `codebuddy-session-<cliSessionId>`
+        // （渲染端 chat.sessionId 同族）——cliSessionId 需剥前缀取裸值，否则
+        // transcript 定位（文件名=裸 uuid）失败。
+        const cliId = String(row.chatKey || '').replace(/^codebuddy-session-/, '')
         try {
           await window.electronAPI?.codebuddyDeleteSession?.({
             chatKey: row.chatKey,
-            cliSessionId: row.chatKey,
+            cliSessionId: cliId,
             filePath: row.filePath,
           })
         } catch (_) {}

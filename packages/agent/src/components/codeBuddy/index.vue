@@ -1598,12 +1598,67 @@ function filterCodebuddySystemMessages(messages) {
   })
 }
 
+// 会话编排（P3）：主进程程序化发送前请求物化目标 chat。目标会话若从未在本窗口
+// 打开过（只在磁盘/扫描记录中存在），渲染端没有 chat 对象，流式消息会被丢弃。
+// chatKey 形态说明：主进程编排层 codebuddy chatKey 恒为最终形态
+// （`codebuddy-session-<cliSessionId>` 或编排新建 `session-orch-cbb-*`），与
+// chat.sessionId 直接同值——不能走 buildChatFromSessionSummary 的二次前缀派生
+// （它把 summary.chatKey 再包一层 codebuddy-session-），物化后显式对齐 sessionId。
+async function onOrchestrateEnsureSession(data) {
+  const chatKey = String(data?.chatKey || '')
+  if (!chatKey) return
+  const cwd = String(data?.cwd || '')
+  const project = projects.value.find(p => p.cwd && p.cwd.toLowerCase() === cwd.toLowerCase())
+  if (!project) return // 项目不在侧栏：无处物化，transcript 仍完整落盘
+  const existing = (project.chats || []).find(c => c.sessionId === chatKey || (data.cliSessionId && c.cliSessionId === data.cliSessionId))
+  if (existing) {
+    if (!existing.cliSessionId && data.cliSessionId) existing.cliSessionId = String(data.cliSessionId)
+    if (!existing.filePath && data.filePath) existing.filePath = String(data.filePath)
+    void reconcileCodebuddyActiveRuns()
+    return
+  }
+  const chat = buildChatFromSessionSummary({
+    chatKey,
+    cliSessionId: data.cliSessionId || '',
+    filePath: data.filePath || '',
+    title: data.title || '',
+    cwd,
+    updatedAt: null,
+  })
+  // 编排 chatKey 已是最终形态：覆盖 sessionId 防二次前缀派生；id 保持
+  // chat-<chatKey> 全局唯一，后续 AGENT_MESSAGE/AGENT_DONE 按 sessionId 精确命中
+  chat.sessionId = chatKey
+  if (data.cliSessionId && !chat.cliSessionId) chat.cliSessionId = String(data.cliSessionId)
+  project.chats.unshift(chat)
+  debugLog('sessionRefresh', 'orchestrate ensure-session materialized', { chatKey, project: project.id })
+  void reconcileCodebuddyActiveRuns()
+}
+
+// 运行态对账（对齐 claude/codex reconcile*ActiveRuns）：主进程存活 run → 点亮
+// 对应 tab。onMounted 启动恢复与编排 ensure 物化共用（in-flight 锁防抖）。
+let _codebuddyActiveRunsReconciling = false
+async function reconcileCodebuddyActiveRuns() {
+  if (_codebuddyActiveRunsReconciling) return
+  _codebuddyActiveRunsReconciling = true
+  try {
+    const activeRuns = await window.electronAPI.codebuddyGetActiveRuns?.() || []
+    const restored = restoreCodebuddyActiveRuns(projects.value.flatMap(project => project.chats || []), activeRuns)
+    if (restored > 0) debugLog('sessionRefresh', 'active-runs reconciled', { restored })
+  } catch (e) {
+    debugLog('sessionRefresh', 'active-runs reconcile failed', { error: e?.message || String(e) })
+  } finally {
+    _codebuddyActiveRunsReconciling = false
+  }
+}
+
 onMounted(async () => {
   await loadCodebuddyModelDefaults()
   window.addEventListener('beforeunload', persistActiveInputDraft)
   window.addEventListener('beforeunload', flushOnUnload)
   window.addEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
   window.electronAPI.onCodebuddyAgentMessage(onAgentMessage)
+  // 会话编排（P3）：程序化派发预激活物化（与 claude/codex 同链路）
+  window.electronAPI.onCodebuddyOrchestrateEnsureSession?.(onOrchestrateEnsureSession)
   window.electronAPI.onCodebuddyAgentDone((payload) => {
     onAgentDone(payload)
     // 若有排队消息，当前 turn 结束后自动 flush
@@ -1658,8 +1713,7 @@ onMounted(async () => {
       void refreshProjectSessionsInBackground(project)
     }
     // 运行态对账：主进程存活 run → 点亮对应 tab（中断恢复链路）
-    const activeRuns = await window.electronAPI.codebuddyGetActiveRuns?.() || []
-    restoreCodebuddyActiveRuns(projects.value.flatMap(project => project.chats || []), activeRuns)
+    await reconcileCodebuddyActiveRuns()
   }
   isReady.value = true
   initializing.value = false
