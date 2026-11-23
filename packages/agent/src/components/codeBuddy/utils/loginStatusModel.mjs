@@ -22,8 +22,9 @@ const BUSY_LOGIN_STATES = ['starting', 'negotiating', 'url-ready']
 
 /**
  * 归一 LOGIN_STATE 推送 payload。
- * @returns {{ state: string, authorizationUrl: string, error: string } | null}
+ * @returns {{ state: string, authorizationUrl: string, error: string, reason: string } | null}
  *          非法/空 payload 返回 null（调用方静默忽略）。
+ *          reason = 失败原因码（pty-spawn-failed / auth-wait-timeout / …），决定提示文案。
  */
 export function normalizeLoginStateEvent(data = {}) {
   if (!data || typeof data !== 'object') return null
@@ -33,7 +34,41 @@ export function normalizeLoginStateEvent(data = {}) {
     state,
     authorizationUrl: typeof data.authorizationUrl === 'string' ? data.authorizationUrl : '',
     error: typeof data.error === 'string' ? data.error : '',
+    reason: typeof data.reason === 'string' ? data.reason : '',
   }
+}
+
+/**
+ * exited 是终态之后 pty 回收完毕的清理态，不是新的登录结果（上线前审查 D2）：
+ * 它到达时界面停留的终态决定去向——失败则原地保留失败原因（直到用户下次操作），
+ * 成功 / 取消则回到空闲。
+ */
+export function resolveLoginStateAfterExit(previousState = '') {
+  return previousState === 'failed' ? 'failed' : 'idle'
+}
+
+/** 失败原因码 → 提示文案 key（未登记的原因码回落到通用的「登录失败」） */
+const LOGIN_FAILURE_REASON_KEYS = {
+  'pty-spawn-failed': 'agent.cbLoginFailSpawn',
+  'login-menu-not-detected': 'agent.cbLoginFailMenu',
+  'auth-wait-timeout': 'agent.cbLoginTimeout',
+  'process-exited': 'agent.cbLoginFailExited',
+  'negotiate-error': 'agent.cbLoginFailNegotiate',
+}
+
+export function loginFailureTextKey(reason = '') {
+  return LOGIN_FAILURE_REASON_KEYS[String(reason || '')] || 'agent.cbLoginFailed'
+}
+
+/**
+ * 登录失败提示：按原因码取文案；主进程透出的原始错误信息（spawn 报错等）附在括号里。
+ * @param {{ reason?: string, error?: string, t?: (key: string) => string }} [input]
+ */
+export function computeLoginFailureText({ reason = '', error = '', t = null } = {}) {
+  const key = loginFailureTextKey(reason)
+  const head = typeof t === 'function' ? t(key) : key
+  const detail = String(error || '').trim()
+  return detail ? `${head}（${detail}）` : head
 }
 
 /**

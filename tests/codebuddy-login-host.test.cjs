@@ -14,6 +14,7 @@ const { PassThrough } = require('node:stream');
 const {
   createCodebuddyLoginHost,
   probeCodebuddyLoginChannel,
+  isLoginSuccessText,
   LOGIN_HOST_STATES,
 } = require('../packages/agent/electron/codebuddy/loginHost');
 
@@ -54,15 +55,20 @@ function makeManualClock() {
 const MENU_TEXT = '  Select login method:\r\n  ❯ Chinese Site\r\n    International Site';
 const URL_TEXT = 'Browser didn\'t open? Use the url below to sign in:\r\nhttps://copilot.tencent.com/login?platform=CLI&state=0f1e2d3c-4b5a-4678-9abc-def012345678&version=2.185.0';
 
-function createHarness({ checkLoginStorage = () => false } = {}) {
-  const ptyFactory = makeMockPty();
+/**
+ * @param {object} [opts]
+ * @param {() => string} [opts.readLoginStorageFingerprint] 登录标志 entry 的内容指纹（'' = 尚不存在）
+ * @param {Function} [opts.spawnPty]
+ */
+function createHarness({ readLoginStorageFingerprint = () => '', spawnPty } = {}) {
+  const ptyFactory = spawnPty || makeMockPty();
   const clock = makeManualClock();
   const states = [];
   const host = createCodebuddyLoginHost({
     executablePath: 'C:/fake/codebuddy.cmd',
     cwd: 'D:/w',
     spawnPty: ptyFactory,
-    checkLoginStorage,
+    readLoginStorageFingerprint,
     delay: clock.delay,
     timings: { storagePollIntervalMs: 5, storagePollTimeoutMs: 1000 },
     onState: (state, payload) => states.push({ state, payload }),
@@ -70,9 +76,27 @@ function createHarness({ checkLoginStorage = () => false } = {}) {
   return { host, pty: ptyFactory(), clock, states };
 }
 
+/** 登录菜单 → URL 就绪（信任对话框已确认之后） */
+function emitUrlSequence(pty) {
+  pty.emitData(MENU_TEXT); // METHOD_MENU → parser 自动 '\r'
+  pty.emitData('Generating login URL...');
+  pty.emitData('Waiting for auth... (Press ESC to cancel)');
+  pty.emitData(URL_TEXT);
+}
+
+/** 信任对话框 → 登录菜单 → URL 就绪 */
+async function driveToUrlReady(h) {
+  await h.host.start();
+  await h.clock.flush(1); // trust settle → 写 '\r'
+  emitUrlSequence(h.pty);
+  assert.equal(h.host.state, LOGIN_HOST_STATES.URL_READY);
+}
+
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
 test('happy path: trust → menu → URL ready → storage signal → logged-in', async () => {
-  let storageFlag = false;
-  const h = createHarness({ checkLoginStorage: () => storageFlag });
+  let fingerprint = ''; // 未登录机器：登录标志 entry 尚不存在
+  const h = createHarness({ readLoginStorageFingerprint: () => fingerprint });
   await h.host.start();
   const pty = h.pty;
   await h.clock.flush(1); // trust settle → 写 '\r'
@@ -85,7 +109,7 @@ test('happy path: trust → menu → URL ready → storage signal → logged-in'
   assert.equal(h.host.state, LOGIN_HOST_STATES.URL_READY);
   assert.equal(h.host.authorizationUrl, 'https://copilot.tencent.com/login?platform=CLI&state=0f1e2d3c-4b5a-4678-9abc-def012345678&version=2.185.0');
 
-  storageFlag = true;
+  fingerprint = 'fp-after-scan';
   await new Promise(r => setTimeout(r, 40)); // storage 轮询命中
   assert.equal(h.host.state, LOGIN_HOST_STATES.EXITED);
   assert.ok(h.states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN && s.payload.signal === 'local-storage'));
@@ -186,6 +210,163 @@ test('start twice and cancel-before-start are guarded', async () => {
   idle.cancel(); // 未 start：no-op
   assert.equal(idle.state, LOGIN_HOST_STATES.IDLE);
   void h;
+});
+
+// ---------------------------------------------------------------------------
+// 上线前审查 D3：② 信号必须有基线；① 信号排除否定形态
+// ---------------------------------------------------------------------------
+
+test('D3: a login entry that already existed is NOT a success signal by itself', async () => {
+  // 修复前：entry 存在即 LOGGED_IN——已登录机器上 URL 就绪后的第一个轮询周期就判成功
+  const h = createHarness({ readLoginStorageFingerprint: () => 'fp-existing' });
+  await driveToUrlReady(h);
+  await sleep(60); // 远超一个轮询周期（5ms）
+  assert.equal(h.host.state, LOGIN_HOST_STATES.URL_READY, '指纹没变：仍在等用户扫码');
+  assert.equal(h.states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN), false);
+  h.host.cancel();
+  assert.equal(h.host.state, LOGIN_HOST_STATES.EXITED);
+});
+
+test('D3: the login entry appearing on a machine without one is a success signal', async () => {
+  let fingerprint = '';
+  const h = createHarness({ readLoginStorageFingerprint: () => fingerprint });
+  await driveToUrlReady(h);
+  await sleep(40);
+  assert.equal(h.host.state, LOGIN_HOST_STATES.URL_READY);
+
+  fingerprint = 'fp-new-login';
+  await sleep(40);
+  assert.equal(h.host.state, LOGIN_HOST_STATES.EXITED);
+  assert.ok(h.states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN && s.payload.signal === 'local-storage'));
+  assert.equal(h.pty.killed, true);
+});
+
+test('D3: a content change of a pre-existing entry is a success signal (account switch / re-login)', async () => {
+  let fingerprint = 'fp-old-account';
+  const h = createHarness({ readLoginStorageFingerprint: () => fingerprint });
+  await driveToUrlReady(h);
+  await sleep(40);
+  assert.equal(h.host.state, LOGIN_HOST_STATES.URL_READY);
+
+  fingerprint = 'fp-new-account';
+  await sleep(40);
+  assert.equal(h.host.state, LOGIN_HOST_STATES.EXITED);
+  assert.ok(h.states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN && s.payload.signal === 'local-storage'));
+});
+
+test('D3: baseline is taken before the pty is spawned and refreshed when the URL is ready', async () => {
+  const reads = [];
+  let spawnCount = 0;
+  let fingerprint = 'fp-existing';
+  const ptyFactory = makeMockPty();
+  const clock = makeManualClock();
+  const states = [];
+  const host = createCodebuddyLoginHost({
+    executablePath: 'C:/fake/codebuddy.cmd',
+    cwd: 'D:/w',
+    spawnPty: (...args) => { spawnCount += 1; return ptyFactory(...args); },
+    readLoginStorageFingerprint: () => { reads.push({ afterSpawn: spawnCount > 0 }); return fingerprint; },
+    delay: clock.delay,
+    timings: { storagePollIntervalMs: 5, storagePollTimeoutMs: 1000 },
+    onState: (state, payload) => states.push({ state, payload }),
+  });
+  await host.start();
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].afterSpawn, false, '基线早于 pty 拉起');
+
+  // CLI 启动期间的写入（spawn 之后、URL 就绪之前）：刷新后的基线已包含它
+  fingerprint = 'fp-cli-startup-write';
+  await clock.flush(1);
+  emitUrlSequence(ptyFactory());
+  assert.equal(host.state, LOGIN_HOST_STATES.URL_READY);
+  assert.equal(reads.length, 2, 'URL 就绪时刷新基线');
+  await sleep(60);
+  assert.equal(host.state, LOGIN_HOST_STATES.URL_READY, '启动写入不算本次登录');
+
+  // URL 就绪之后的指纹变化（用户扫码落盘）才算
+  fingerprint = 'fp-login';
+  await sleep(40);
+  assert.equal(host.state, LOGIN_HOST_STATES.EXITED);
+  assert.ok(states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN && s.payload.signal === 'local-storage'));
+});
+
+test('D3: fingerprint reader failures never crash the login flow', async () => {
+  let calls = 0;
+  const h = createHarness({ readLoginStorageFingerprint: () => { calls += 1; throw new Error('EACCES'); } });
+  await driveToUrlReady(h);
+  await sleep(40);
+  assert.equal(h.host.state, LOGIN_HOST_STATES.URL_READY);
+  assert.ok(calls >= 2);
+  h.host.cancel();
+  assert.equal(h.host.state, LOGIN_HOST_STATES.EXITED);
+});
+
+test('D3: auth wait timeout without any storage change → failed(auth-wait-timeout)', async () => {
+  // 已登录机器 + 指纹不变 + 没有扫码：不能再秒判成功，必须走到超时
+  const ptyFactory = makeMockPty();
+  const clock = makeManualClock();
+  const states = [];
+  const host = createCodebuddyLoginHost({
+    executablePath: 'C:/fake/codebuddy.cmd',
+    cwd: 'D:/w',
+    spawnPty: ptyFactory,
+    readLoginStorageFingerprint: () => 'fp-existing',
+    delay: clock.delay,
+    timings: { storagePollIntervalMs: 5, storagePollTimeoutMs: 30 },
+    onState: (state, payload) => states.push({ state, payload }),
+  });
+  await host.start();
+  await clock.flush(1);
+  const pty = ptyFactory();
+  emitUrlSequence(pty);
+  assert.equal(host.state, LOGIN_HOST_STATES.URL_READY);
+  await sleep(80);
+  assert.ok(states.some(s => s.state === LOGIN_HOST_STATES.FAILED && s.payload.reason === 'auth-wait-timeout'));
+  assert.equal(states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN), false);
+  assert.equal(host.state, LOGIN_HOST_STATES.EXITED);
+});
+
+test('D3: "not logged in" style hints are not success text', () => {
+  for (const text of [
+    'You are not logged in. Please run /login first.',
+    'not logged in',
+    'Never logged in on this machine',
+    "You aren't logged in",
+    "User hasn't been logged in yet",
+    '\x1b[31m  not logged in  \x1b[0m',
+  ]) {
+    assert.equal(isLoginSuccessText(text), false, `not a success text: ${text}`);
+  }
+  for (const text of [
+    'Login successful!',
+    '\x1b[32m  Login successful!  \x1b[0m',
+    'You are already logged in as user@example.com',
+    'login was successful',
+    '登录成功',
+    'not logged in before — now Login successful',
+  ]) {
+    assert.equal(isLoginSuccessText(text), true, `success text: ${text}`);
+  }
+});
+
+test('D3: a "not logged in" hint printed by the TUI does not finish the login', async () => {
+  const h = createHarness({ readLoginStorageFingerprint: () => 'fp-existing' });
+  await driveToUrlReady(h);
+  h.pty.emitData('\x1b[33m You are not logged in. Run /login to authenticate.\x1b[0m');
+  await sleep(40);
+  assert.equal(h.host.state, LOGIN_HOST_STATES.URL_READY);
+  assert.equal(h.states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN), false);
+  h.host.cancel();
+});
+
+test('D3: success text split across two pty chunks is still detected', async () => {
+  const h = createHarness();
+  await driveToUrlReady(h);
+  h.pty.emitData('\x1b[32m  Login succ');
+  assert.equal(h.host.state, LOGIN_HOST_STATES.URL_READY);
+  h.pty.emitData('essful!  \x1b[0m');
+  assert.equal(h.host.state, LOGIN_HOST_STATES.EXITED);
+  assert.ok(h.states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN && s.payload.signal === 'tui-text'));
 });
 
 test('probeCodebuddyLoginChannel: init.apiKeySource decides official login', async () => {

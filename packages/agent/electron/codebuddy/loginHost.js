@@ -34,6 +34,25 @@ const LOGIN_HOST_STATES = Object.freeze({
 /** ① 成功文案信号：CLI 版本可能中英文混合，宽松匹配 + 可注入覆盖 */
 const DEFAULT_SUCCESS_PATTERN = /(login\s+(?:was\s+)?success(?:ful)?|logged\s+in|already\s+logged\s+in|登录成功|登陆成功)/i;
 
+/**
+ * 否定形态（"not logged in" / "never logged in" / "isn't logged in"）：未登录的 CLI 恰恰会打印
+ * 这类提示，不先剔除就会被 DEFAULT_SUCCESS_PATTERN 里的 `logged\s+in` 误判成登录成功。
+ */
+const NEGATED_LOGIN_PHRASE = /(?:\bnot\b|\bnever\b|n't)\s+(?:(?:yet|been)\s+)?logged[\s-]*in\b/gi;
+
+/** 裸文本（剥离 ANSI 转义 + 块元素）用于 ① 成功文案匹配 */
+function stripAnsi(text) {
+  return String(text || '')
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ' ')
+    .replace(/[▀-▟⠀-⣿]/g, ' ');
+}
+
+/** ① 信号判定：否定短语先剔除再匹配成功文案 */
+function isLoginSuccessText(rawText, pattern = DEFAULT_SUCCESS_PATTERN) {
+  if (!pattern || typeof pattern.test !== 'function') return false;
+  return pattern.test(stripAnsi(rawText).replace(NEGATED_LOGIN_PHRASE, ' '));
+}
+
 const DEFAULTS = {
   trustSettleDelayMs: 1200, // 首块输出后等待 TUI 稳定（信任对话框渲染）
   loginRetryDelayMs: 800, // /login 重试间隔
@@ -50,8 +69,10 @@ const DEFAULTS = {
  * @param {(file:string,args:string[],opts:object)=>object} [options.spawnPty]
  *        pty 工厂（默认 node-pty spawn；测试注入 mock）。返回
  *        { write(data), kill(), pid, onData(cb), onExit(cb) }。
- * @param {() => boolean} [options.checkLoginStorage]
- *        登录态落盘检测（默认 local_storage 大 entry 存在）。
+ * @param {() => string} [options.readLoginStorageFingerprint]
+ *        登录标志 entry 的内容指纹（默认恒为 ''）。start() 在拉起 pty 之前取一次基线；
+ *        ② 信号只在指纹相对基线「从无到有」或「内容变化」时成立——已登录机器上
+ *        entry 本来就在，只看「存在与否」会在 URL 就绪后的第一个轮询周期误判成功。
  * @param {(ms:number) => Promise<void>} [options.delay]
  * @param {(state:string, payload?:object) => void} [options.onState]
  * @param {RegExp} [options.successPattern] TUI 成功文案（① 信号）
@@ -63,7 +84,7 @@ function createCodebuddyLoginHost(options = {}) {
     cwd,
     env,
     spawnPty,
-    checkLoginStorage,
+    readLoginStorageFingerprint,
     delay = (ms) => new Promise(resolve => { setTimeout(resolve, ms); }),
     onState = () => {},
     successPattern = DEFAULT_SUCCESS_PATTERN,
@@ -80,6 +101,9 @@ function createCodebuddyLoginHost(options = {}) {
       }
       if (parserState === LOGIN_STATES.URL_READY) {
         setState(LOGIN_HOST_STATES.URL_READY, { authorizationUrl: payload?.authorizationUrl });
+        // 基线刷新：URL 就绪之前用户还无从扫码，这段时间里的 local_storage 变化
+        //（CLI 启动时的写入 / token 刷新）不能算作本次登录成功
+        baselineFingerprint = readFingerprint();
         startStoragePolling();
       }
     },
@@ -92,6 +116,18 @@ function createCodebuddyLoginHost(options = {}) {
   let storagePollDeadline = 0;
   let loginRetries = 0;
   let negotiateStopped = false;
+  /** ② 信号基线：start() 拉起 pty 之前取；'' = 登录标志 entry 尚不存在 */
+  let baselineFingerprint = '';
+  /** ① 信号匹配用的裸文本尾巴（成功文案可能被 pty 分块切开） */
+  let textTail = '';
+
+  function readFingerprint() {
+    try {
+      return readLoginStorageFingerprint ? String(readLoginStorageFingerprint() ?? '') : '';
+    } catch (_) {
+      return '';
+    }
+  }
 
   function setState(next, payload) {
     if (terminal && next !== LOGIN_HOST_STATES.EXITED) return;
@@ -122,34 +158,37 @@ function createCodebuddyLoginHost(options = {}) {
     try { target.write(data); } catch (_) {}
   }
 
-  /** 裸文本（剥离 ANSI 转义 + 块元素）用于 ① 成功文案匹配 */
-  function stripAnsi(text) {
-    return String(text || '')
-      .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ' ')
-      .replace(/[▀-▟⠀-⣿]/g, ' ');
-  }
-
   function handleData(chunk) {
     if (terminal) return;
     parser.write(String(chunk || ''));
-    if (successPattern.test(stripAnsi(chunk))) {
+    textTail = (textTail + stripAnsi(chunk)).slice(-512);
+    if (isLoginSuccessText(textTail, successPattern)) {
       finish(LOGIN_HOST_STATES.LOGGED_IN, { signal: 'tui-text' });
     }
   }
 
-  /** ② 信号：URL 就绪后轮询 local_storage 大 entry（d43e9699 形态） */
+  /**
+   * ② 信号：URL 就绪后轮询 local_storage 大 entry（d43e9699 形态）。
+   * 相对基线「从无到有」（基线为空）或「内容变化」才算数。
+   */
+  function loginStorageChangedSinceBaseline() {
+    const current = readFingerprint();
+    if (!baselineFingerprint) return Boolean(current);
+    return current !== baselineFingerprint;
+  }
+
   function startStoragePolling() {
     if (storagePollTimer) return;
     storagePollDeadline = Date.now() + cfg.storagePollTimeoutMs;
-    storagePollTimer = setInterval(async () => {
+    storagePollTimer = setInterval(() => {
       if (terminal) { stopStoragePolling(); return; }
       if (Date.now() > storagePollDeadline) {
         finish(LOGIN_HOST_STATES.FAILED, { reason: 'auth-wait-timeout' });
         return;
       }
-      let ok = false;
-      try { ok = Boolean(checkLoginStorage ? checkLoginStorage() : false); } catch (_) {}
-      if (ok) finish(LOGIN_HOST_STATES.LOGGED_IN, { signal: 'local-storage' });
+      let changed = false;
+      try { changed = loginStorageChangedSinceBaseline(); } catch (_) {}
+      if (changed) finish(LOGIN_HOST_STATES.LOGGED_IN, { signal: 'local-storage' });
     }, cfg.storagePollIntervalMs);
     if (storagePollTimer.unref) storagePollTimer.unref();
   }
@@ -187,6 +226,8 @@ function createCodebuddyLoginHost(options = {}) {
       if (!executablePath) throw new Error('CodeBuddy CLI executable path is required');
       if (state !== LOGIN_HOST_STATES.IDLE) throw new Error('login host already started');
       setState(LOGIN_HOST_STATES.STARTING);
+      // ② 信号基线必须早于 pty 拉起：CLI 启动本身也可能写 local_storage
+      baselineFingerprint = readFingerprint();
       let created;
       try {
         created = spawnPty
@@ -289,6 +330,7 @@ async function probeCodebuddyLoginChannel({
 module.exports = {
   LOGIN_HOST_STATES,
   DEFAULT_SUCCESS_PATTERN,
+  isLoginSuccessText,
   createCodebuddyLoginHost,
   probeCodebuddyLoginChannel,
 };

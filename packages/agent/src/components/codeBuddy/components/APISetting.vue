@@ -226,9 +226,11 @@ import { ElMessage } from 'element-plus'
 import ConfirmDialog from '../../agentCommon/components/ConfirmDialog.vue'
 import {
   computeLoginBadge,
+  computeLoginFailureText,
   computeLoginNeedsReauth,
   isBusyLoginState,
   normalizeLoginStateEvent,
+  resolveLoginStateAfterExit,
 } from '../utils/loginStatusModel.mjs'
 
 const { t } = useI18n()
@@ -407,29 +409,44 @@ const loginBadgeText = computed(() => t(computeLoginBadge({
 }).textKey))
 
 let _offLoginState = null
+
+/**
+ * LOGIN_STATE 推送 → 界面状态。
+ * exited 只是终态之后 pty 回收完毕的清理态：失败原因必须留在界面上，直到用户下次操作
+ *（修复前：failed 之后紧跟 exited，界面立刻被顶回空闲，用户看不到为什么失败）。
+ */
+function applyLoginStateEvent(data = {}) {
+  const evt = normalizeLoginStateEvent(data)
+  if (!evt) return
+  const { state, authorizationUrl: url, error, reason } = evt
+  if (state === 'exited') {
+    loginStarting.value = false
+    loginState.value = resolveLoginStateAfterExit(loginState.value)
+    return
+  }
+  loginState.value = state
+  if (state === 'url-ready' && url) authorizationUrl.value = url
+  if (state === 'logged-in') {
+    lastTerminalState.value = 'logged-in'
+    authorizationUrl.value = ''
+    loginError.value = ''
+    loginStarting.value = false
+    ElMessage.success(t('agent.cbLoginSuccess'))
+    void refreshLoginStatus()
+    emit('providerActivated')
+  } else if (state === 'failed') {
+    lastTerminalState.value = 'failed'
+    authorizationUrl.value = ''
+    loginError.value = computeLoginFailureText({ reason, error, t })
+    loginStarting.value = false
+  } else if (state === 'cancelled') {
+    loginStarting.value = false
+    authorizationUrl.value = ''
+  }
+}
+
 onMounted(() => {
-  _offLoginState = window.electronAPI?.onCodebuddyLoginState?.((data = {}) => {
-    const evt = normalizeLoginStateEvent(data)
-    if (!evt) return
-    const { state, authorizationUrl: url, error } = evt
-    loginState.value = state
-    if (state === 'url-ready' && url) authorizationUrl.value = url
-    if (state === 'logged-in') {
-      lastTerminalState.value = 'logged-in'
-      authorizationUrl.value = ''
-      loginStarting.value = false
-      ElMessage.success(t('agent.cbLoginSuccess'))
-      void refreshLoginStatus()
-      emit('providerActivated')
-    } else if (state === 'failed') {
-      lastTerminalState.value = 'failed'
-      loginError.value = error
-      loginStarting.value = false
-    } else if (state === 'cancelled' || state === 'exited') {
-      loginStarting.value = false
-      if (state === 'cancelled') authorizationUrl.value = ''
-    }
-  })
+  _offLoginState = window.electronAPI?.onCodebuddyLoginState?.(applyLoginStateEvent)
 })
 onBeforeUnmount(() => {
   if (_offLoginState) _offLoginState()
@@ -444,15 +461,23 @@ async function startLogin() {
   try {
     const result = await window.electronAPI?.codebuddyLoginStart?.()
     if (!result?.ok) {
+      const reason = String(result?.reason || '')
       loginStarting.value = false
-      loginState.value = result?.reason === 'already_running' ? 'negotiating' : 'failed'
-      loginError.value = result?.reason === 'cli_not_found' ? t('agent.cbLoginCliNotFound') : t('agent.cbLoginFailed')
+      if (reason === 'already_running') {
+        loginState.value = 'negotiating'
+        return
+      }
+      // 主进程如实给出失败原因（pty 拉不起来等）：不再一律显示「登录失败」
+      loginState.value = 'failed'
+      loginError.value = reason === 'cli_not_found'
+        ? t('agent.cbLoginCliNotFound')
+        : computeLoginFailureText({ reason: result?.failureReason, error: result?.error, t })
     }
     // ok → 后续状态经 LOGIN_STATE 推送驱动
   } catch (e) {
     loginStarting.value = false
     loginState.value = 'failed'
-    loginError.value = e?.message || String(e)
+    loginError.value = computeLoginFailureText({ error: e?.message || String(e), t })
   }
 }
 

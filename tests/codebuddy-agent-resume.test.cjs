@@ -460,4 +460,100 @@ test('D1: a window can be re-opened after a failed login was closed', async () =
   openAuthWindow(null, 'https://copilot.tencent.com/login?state=2')
   assert.equal(authWindowCalls.open.length, 1)
   assert.equal(authWindowCalls.close, 0)
+  await loginCancel()
+})
+
+// ---------------------------------------------------------------------------
+// D2：LOGIN_START 必须如实回报同步失败（pty 拉不起来等），不能被随后的 exited 顶成 ok
+// ---------------------------------------------------------------------------
+
+test('D2: a login that fails before start() returns is reported as ok:false with the real reason', async () => {
+  const cases = [
+    { reason: 'pty-spawn-failed', error: 'spawn C:\\fake\\codebuddy.cmd ENOENT' },
+    { reason: 'process-exited', error: '' },
+    { reason: 'login-menu-not-detected', error: '' },
+  ]
+  for (const failure of cases) {
+    resetLoginDoubles((host) => { host.emit(LOGIN_HOST_STATES.FAILED, failure); host.emit(LOGIN_HOST_STATES.EXITED) })
+    const sender = makeSender()
+    const res = await loginStart({ sender })
+    // 修复前：{ ok:true, state:'exited' }
+    assert.equal(res.ok, false, `${failure.reason}: ok`)
+    assert.equal(res.state, 'failed', `${failure.reason}: state`)
+    assert.equal(res.reason, 'login_failed')
+    assert.equal(res.failureReason, failure.reason)
+    assert.equal(res.error, failure.error, '原始错误信息透出（不是 API Key）')
+    // 渲染端同时收到 failed → exited 两条推送，failed 的载荷带原因
+    const pushes = sender.sent.filter((m) => m.channel === CODEBUDDY_CHANNELS.LOGIN_STATE).map((m) => m.payload)
+    assert.deepEqual(pushes.map((p) => p.state), ['failed', 'exited'])
+    assert.equal(pushes[0].reason, failure.reason)
+    assert.equal(pushes[0].error, failure.error)
+  }
+})
+
+test('D2: a login still in flight when start() returns reports ok:true and the current state', async () => {
+  resetLoginDoubles((host) => host.emit(LOGIN_HOST_STATES.URL_READY, { authorizationUrl: 'https://copilot.tencent.com/login?state=live' }))
+  const res = await loginStart({ sender: makeSender() })
+  assert.deepEqual(res, { ok: true, state: 'url-ready' })
+  await loginCancel()
+})
+
+test('D2: start() throwing releases the login host and reports start_failed', async () => {
+  resetLoginDoubles(() => { throw new Error('node-pty unavailable') })
+  const res = await loginStart({ sender: makeSender() })
+  assert.equal(res.ok, false)
+  assert.equal(res.reason, 'start_failed')
+  assert.equal(res.state, 'failed')
+  assert.equal(res.error, 'node-pty unavailable')
+
+  // 修复前：实例不被清理，之后的登录永远 already_running
+  resetLoginDoubles((host) => host.emit(LOGIN_HOST_STATES.URL_READY, { authorizationUrl: 'https://copilot.tencent.com/login?state=again' }))
+  const next = await loginStart({ sender: makeSender() })
+  assert.equal(next.ok, true, '下一次登录不会被 already_running 挡住')
+  await loginCancel()
+})
+
+// ---------------------------------------------------------------------------
+// D3：② 信号的指纹读取器（LOGIN_START 注入 loginHost）
+// ---------------------------------------------------------------------------
+
+test('D3: LOGIN_START injects a login-storage fingerprint reader (none → entry → changed → gone)', async () => {
+  const storageDir = path.join(tmpHome, '.codebuddy', 'local_storage')
+  fs.rmSync(storageDir, { recursive: true, force: true })
+  const loginGetStatus = handlers[CODEBUDDY_CHANNELS.LOGIN_GET_STATUS]
+  assert.ok(loginGetStatus, 'LOGIN_GET_STATUS handler must be registered')
+
+  resetLoginDoubles((host) => host.emit(LOGIN_HOST_STATES.URL_READY, { authorizationUrl: 'https://copilot.tencent.com/login?state=fp' }))
+  await loginStart({ sender: makeSender() })
+  const readFingerprint = loginHostCalls.at(-1).options.readLoginStorageFingerprint
+  assert.equal(typeof readFingerprint, 'function')
+
+  assert.equal(readFingerprint(), '', '没有 local_storage：基线为空')
+  assert.equal((await loginGetStatus()).hasStorage, false)
+
+  fs.mkdirSync(storageDir, { recursive: true })
+  const write = (name, content) => fs.writeFileSync(path.join(storageDir, name), content)
+  // 小 entry / 不含 userId 的 entry 都不是登录标志
+  write('entry_internal.info', JSON.stringify({ userId: 'u', v: 1 }))
+  write('entry_flags.info', JSON.stringify({ k: 'x'.repeat(4000) }))
+  assert.equal(readFingerprint(), '', '小 entry 与无 userId 的 entry 不计入')
+  assert.equal((await loginGetStatus()).hasStorage, false)
+
+  const accountEntry = (token) => JSON.stringify({ userId: 'u-1', token }).padEnd(4096, ' ')
+  write('entry_account.info', accountEntry('token-1'))
+  const fp1 = readFingerprint()
+  assert.match(fp1, /^[0-9a-f]{40}$/)
+  assert.equal(readFingerprint(), fp1, '内容不变则指纹稳定')
+  assert.equal(fp1.includes('token-1'), false, '指纹不泄露 entry 内容')
+  assert.equal((await loginGetStatus()).hasStorage, true)
+
+  write('entry_account.info', accountEntry('token-2'))
+  const fp2 = readFingerprint()
+  assert.notEqual(fp2, fp1, '内容变化 → 指纹变化')
+
+  fs.unlinkSync(path.join(storageDir, 'entry_account.info'))
+  assert.equal(readFingerprint(), '', 'entry 被清 → 指纹回到空')
+  assert.equal((await loginGetStatus()).hasStorage, false)
+
+  await loginCancel()
 })

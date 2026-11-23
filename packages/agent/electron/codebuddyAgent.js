@@ -20,6 +20,7 @@ const { Conf } = require('electron-conf');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const crypto = require('crypto');
 const { createRuntimeConf } = require('./shared/createRuntimeConf');
 const { getFullEnv } = require('./shared/shellPathHelper');
 const { t: lt } = require('./localeHelper');
@@ -381,11 +382,15 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       || state === LOGIN_HOST_STATES.FAILED;
   }
 
-  /** ② 信号：local_storage 出现含 userId 的大 entry（d43e9699 形态，A.6） */
-  function checkCodebuddyLoginStorage(homeDir = os.homedir()) {
+  /**
+   * 登录标志 entry：local_storage 下 ≥2048 字节且内容含 userId 的 entry_*.info（d43e9699 形态，A.6）。
+   * 每项描述为「文件名:大小:mtime:内容摘要」——供 ② 信号区分「从无到有」与「内容变化」。
+   */
+  function listCodebuddyLoginStorageEntries(homeDir = os.homedir()) {
+    const out = [];
     try {
       const dir = path.join(homeDir, '.codebuddy', 'local_storage');
-      if (!fs.existsSync(dir)) return false;
+      if (!fs.existsSync(dir)) return out;
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         if (!entry.isFile() || !/^entry_.+\.info$/i.test(entry.name)) continue;
         const entryPath = path.join(dir, entry.name);
@@ -393,11 +398,29 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
           const stat = fs.statSync(entryPath);
           if (stat.size < 2048) continue; // internal/productFeatures 小 entry 非登录标志
           const head = fs.readFileSync(entryPath, 'utf8').slice(0, 65536);
-          if (head.includes('userId')) return true;
+          if (!head.includes('userId')) continue;
+          const digest = crypto.createHash('sha1').update(head).digest('hex');
+          out.push(`${entry.name}:${stat.size}:${Math.floor(stat.mtimeMs)}:${digest}`);
         } catch (_) {}
       }
     } catch (_) {}
-    return false;
+    return out.sort();
+  }
+
+  /** ② 信号（存在性）：local_storage 出现含 userId 的大 entry。登录状态徽标用 */
+  function checkCodebuddyLoginStorage(homeDir = os.homedir()) {
+    return listCodebuddyLoginStorageEntries(homeDir).length > 0;
+  }
+
+  /**
+   * ② 信号（内容指纹）：登录标志 entry 的整体指纹，没有合格 entry 时为 ''。
+   * loginHost 在拉起 pty 之前取基线，之后只在指纹「从无到有」或「变化」时判成功
+   * （上线前审查 D3）。指纹只含文件名 / 大小 / mtime / 摘要，不含 entry 内容本身。
+   */
+  function readCodebuddyLoginStorageFingerprint(homeDir = os.homedir()) {
+    const entries = listCodebuddyLoginStorageEntries(homeDir);
+    if (!entries.length) return '';
+    return crypto.createHash('sha1').update(entries.join('|')).digest('hex');
   }
 
   ipcMain.handle(CODEBUDDY_CHANNELS.LOGIN_START, async (event) => {
@@ -406,23 +429,47 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     if (!executablePath) return { ok: false, reason: 'cli_not_found' };
     const sender = event.sender;
     let lastState = LOGIN_HOST_STATES.STARTING;
+    // start() 返回前就到达的终态。loginHost.finish 固定在终态之后立刻推 exited（pty 回收完毕
+    // 的清理态），只看 lastState 会把同步失败（pty 拉不起来等）报成 ok（上线前审查 D2）
+    let outcome = null;
     loginHostInstance = createCodebuddyLoginHost({
       executablePath,
       cwd: os.homedir(),
       env: getFullEnv(),
       spawnPty: (file, args, opts) => require('node-pty').spawn(file, args, opts),
-      checkLoginStorage: () => checkCodebuddyLoginStorage(),
+      // ② 信号：loginHost 在拉起 pty 之前取指纹基线，只在 local_storage 相对基线变化时判成功
+      readLoginStorageFingerprint: () => readCodebuddyLoginStorageFingerprint(),
       onState: (state, payload) => {
         lastState = state;
-        // 登录终态（成功 / 取消 / 失败 / 超时）即自动关闭应用内授权窗口：
-        // 留着一个已经不会被回调的登录页只会误导用户继续扫一张失效的码
-        if (isTerminalLoginState(state)) closeCodebuddyAuthWindow();
+        if (isTerminalLoginState(state)) {
+          outcome = { state, payload: payload || {} };
+          // 登录终态（成功 / 取消 / 失败 / 超时）即自动关闭应用内授权窗口：
+          // 留着一个已经不会被回调的登录页只会误导用户继续扫一张失效的码
+          closeCodebuddyAuthWindow();
+        }
         safeSend(sender, CODEBUDDY_CHANNELS.LOGIN_STATE, { state, ...payload });
         if (state === LOGIN_HOST_STATES.EXITED) loginHostInstance = null;
       },
     });
-    await loginHostInstance.start();
-    return { ok: lastState !== LOGIN_HOST_STATES.FAILED, state: lastState };
+    const instance = loginHostInstance;
+    try {
+      await instance.start();
+    } catch (error) {
+      // start() 抛错时 loginHost 不会推 exited：自己释放，否则之后的登录永远 already_running
+      if (loginHostInstance === instance) loginHostInstance = null;
+      return {
+        ok: false,
+        reason: 'start_failed',
+        state: LOGIN_HOST_STATES.FAILED,
+        error: error?.message || String(error),
+      };
+    }
+    const failure = outcome?.state === LOGIN_HOST_STATES.FAILED ? outcome.payload : null;
+    return {
+      ok: !failure,
+      state: failure ? LOGIN_HOST_STATES.FAILED : lastState,
+      ...(failure ? { reason: 'login_failed', failureReason: String(failure.reason || ''), error: String(failure.error || '') } : {}),
+    };
   });
 
   ipcMain.handle(CODEBUDDY_CHANNELS.LOGIN_CANCEL, async () => {
