@@ -59,7 +59,7 @@
     </div>
 
     <!-- 项目设置 -->
-    <div v-if="sidebarOpen && projectCwd" class="project-settings">
+    <div v-if="showProjectSettings && sidebarOpen && projectCwd" class="project-settings">
       <div class="ps-header" @click="psExpanded = !psExpanded">
         <span class="ps-title">{{ $t('agent.projectSettings') }}</span>
         <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" :class="{ rotated: !psExpanded }">
@@ -197,6 +197,11 @@ const props = defineProps({
   projectAdditionalDirs: {
     type: Array,
     default: () => []
+  },
+  // 隐藏「项目设置/额外目录」区块（CodeBuddy 无额外目录能力，传 false）
+  showProjectSettings: {
+    type: Boolean,
+    default: true
   },
 })
 

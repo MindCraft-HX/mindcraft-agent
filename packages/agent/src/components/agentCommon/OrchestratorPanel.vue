@@ -11,7 +11,7 @@
     >
       <div class="orch-card__head">
         <span class="orch-card__provider" :class="`is-${row.provider}`">
-          {{ row.provider === 'codex' ? 'CodeX' : 'Claude' }}
+          {{ row.provider === 'codex' ? 'CodeX' : row.provider === 'codebuddy' ? 'CodeBuddy' : 'Claude' }}
         </span>
         <span
           v-if="row.cwd && row.cwd !== props.cwd"
@@ -355,11 +355,23 @@ async function deleteRow(row) {
   deleting.value = new Set(deleting.value).add(key)
   try {
     // 1) 删底层会话文件（不存在时跳过——登记行可能先于落盘）
-    if (row.filePath) {
-      const del = row.provider === 'codex'
-        ? window.electronAPI?.codexDeleteSessionFile
-        : window.electronAPI?.claudeDeleteSessionFile
-      try { await del?.(row.filePath) } catch (_) {}
+    if (row.filePath || row.provider === 'codebuddy') {
+      if (row.provider === 'codebuddy') {
+        // CodeBuddy：DELETE_SESSION 一个 IPC 覆盖 transcript + SQLite 记录清理
+        // （chatKey = cliSessionId，filePath 仅用于 transcript 定位）
+        try {
+          await window.electronAPI?.codebuddyDeleteSession?.({
+            chatKey: row.chatKey,
+            cliSessionId: row.chatKey,
+            filePath: row.filePath,
+          })
+        } catch (_) {}
+      } else {
+        const del = row.provider === 'codex'
+          ? window.electronAPI?.codexDeleteSessionFile
+          : window.electronAPI?.claudeDeleteSessionFile
+        try { await del?.(row.filePath) } catch (_) {}
+      }
     }
     // 2) 注销编排登记表（内部兜底拒绝运行中目标 + 广播各窗口清 chats）
     const res = await window.electronAPI.orchestratorPanelDeleteSession({
@@ -443,6 +455,7 @@ defineExpose({ refresh })
 }
 .orch-card__provider.is-codex { color: #2f9e8f; border-color: rgba(47, 158, 143, 0.45); }
 .orch-card__provider.is-claude { color: var(--cc-accent, #e8a23d); border-color: rgba(232, 162, 61, 0.45); }
+.orch-card__provider.is-codebuddy { color: #5b8def; border-color: rgba(91, 141, 239, 0.45); }
 /* 跨项目行 chip（beta.30）：目标会话不在当前项目时标注来源项目 */
 .orch-card__project {
   flex: none;

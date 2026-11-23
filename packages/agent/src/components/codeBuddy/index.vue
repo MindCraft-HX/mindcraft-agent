@@ -1,0 +1,1918 @@
+<template>
+  <div
+    class="cc-wrap"
+    :class="[themeClass, { 'cc-first-query-lock': firstAwaitingAssistant }]"
+    @dragover.prevent
+    @drop.prevent="onDrop"
+  >
+    <ProjectTabs
+      v-if="!embedded"
+      :projects="projectTabSummaries"
+      :activeProjectId="activeProjectId"
+      @switchProject="switchProject"
+      @deleteProject="requestDeleteProject"
+      @newProject="newProject"
+      @closeAll="closeAllProjects"
+      @reorderProjects="reorderProjects"
+    />
+
+    <div class="cc-content">
+      <HistorySidebar
+        :sessions="activeProject?.chats || []"
+        :activeId="activeChatId"
+        v-model:sidebarOpen="sidebarOpen"
+        :newChatDisabled="!activeProject?.cwdLocked"
+        :loading="sidebarLoading"
+        :refreshing="sidebarRefreshing"
+        :project-cwd="activeProject?.cwd || ''"
+        :show-project-settings="false"
+        @switchTab="switchChat"
+        @requestDelete="requestDeleteChat"
+        @openSettings="openSettings"
+        @newChat="newChat"
+        @refresh="refreshSessions({ force: true })"
+        @rename="handleRenameChat"
+      />
+
+      <div class="cc-main">
+        <div v-if="initializing" class="cc-init-overlay">
+          <div class="cc-init-card">
+            <div class="cc-init-spinner"></div>
+            <div class="cc-init-title">{{ $t('agent.restoringSession') }}</div>
+            <div class="cc-init-sub">{{ $t('agent.restoringSessionHint') }}</div>
+          </div>
+        </div>
+        <APISetting ref="apiSettingRef" @providerActivated="handleProviderActivated"></APISetting>
+
+        <!-- 顶部信息坞（单 tab 退化形态）：会话监控面板 -->
+        <TopDock :tabs="orchDockTabs" v-model:collapsed="orchDockCollapsed">
+          <template #actions>
+            <button type="button" class="top-dock-action" @click="refreshOrchPanel">{{ $t('agent.orchPanelRefresh') }}</button>
+          </template>
+          <OrchestratorPanel
+            ref="orchPanelRef"
+            :cwd="activeProject?.cwd || ''"
+            :active-chat-key="activeTab?.sessionId || ''"
+            :chats="activeProject?.chats || []"
+            @running-count="n => orchRunningCount = n"
+            @jump="onOrchestratorPanelJump"
+          />
+        </TopDock>
+
+        <div class="cc-messages-wrap">
+        <div class="cc-messages-area">
+          <template v-for="t in activeTab ? [activeTab] : []" :key="t.id">
+            <div
+              class="cc-messages cc-messages-body"
+              :ref="el => setMsgRef(t.id, el)"
+              @scroll.passive="onMessagesScroll"
+            >
+              <MessageList
+                :tab="t"
+                :project-cwd="activeProject?.cwd || ''"
+                :currentPlanOverview="null"
+                :firstAwaitingAssistant="firstAwaitingAssistant"
+                :setHistoryTopSentinelRef="() => {}"
+                :toolIcon="toolIcon"
+                :toolLabel="toolLabel"
+                :isWriteTool="isWriteTool"
+                :isEditTool="isEditTool"
+                :isBashTool="isBashTool"
+                :isReadTool="isReadTool"
+                @openImage="openImageLightbox"
+                @jumpToMessage="jumpToMessage"
+              />
+            </div>
+          </template>
+          <ScrollToPrevMsg :show="showScrollPrevBtn" @scroll-prev="handleScrollPrev" />
+          <ScrollToBottom :show="showScrollBottomBtn" :newMsgCount="newMsgCount" @scroll="handleScrollBottom" />
+
+          <div v-if="!activeTab" class="cc-messages cc-messages-placeholder">
+            <div class="cc-messages-placeholder-inner">
+              <div class="cc-ph-icon mindcraft-flow-win-iconfont icon-mindcraft-kaifazhepingtai"></div>
+              <div class="cc-ph-title">CodeBuddy</div>
+              <p v-if="!activeProject?.cwdLocked" class="cc-ph-sub">{{ $t('agent.selectFirst') }}</p>
+              <p v-else class="cc-ph-sub">{{ $t('agent.selectOrNew') }}</p>
+              <button
+                v-if="!activeProject?.cwdLocked"
+                class="cc-browse-btn"
+                type="button"
+                @click="selectDir(activeProject)"
+              >
+                <svg width="22" height="22" viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M1 3.5A1.5 1.5 0 012.5 2h2.764c.958 0 1.76.56 2.311 1.184C7.985 3.648 8.48 4 9 4h4.5A1.5 1.5 0 0115 5.5v7a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 011 12.5v-9z"/>
+                </svg>
+                {{ $t('agent.selectFolder') }}
+              </button>
+            </div>
+          </div>
+        </div>
+        </div>
+
+        <!-- 输入 dock 锚点（T4）：host 可信 chrome 经 Teleport 落入此元素 -->
+        <div class="cc-dock-anchor" :id="dockAnchorId"></div>
+
+        <ImageAttachmentBar v-show="dockMode !== 'terminal'" :images="pendingImages" @preview="openImageLightbox" @remove="(idx) => removeAt(idx)" />
+
+        <div class="cc-input-area" v-show="dockMode !== 'terminal'">
+          <div class="input-box">
+            <textarea
+              ref="inputEl"
+              v-model="inputText"
+              class="cc-textarea"
+              :placeholder="!activeProject?.cwdLocked ? $t('agent.selectFolderFirst') : (!activeTab ? $t('agent.selectOrNewChat') : (isCodebuddyTurnLocked(activeTab) ? $t('agent.queueMsg') : $t('agent.sendMsgCodebuddy')))"
+              :disabled="!activeProject?.cwdLocked || !activeTab"
+              @keydown="onKeydown"
+              @compositionstart="onCompositionStart"
+              @compositionend="onCompositionEnd"
+              @blur="persistActiveInputDraft"
+              @paste="onPaste($event)"
+              rows="1"
+            ></textarea>
+            <div class="input-actions">
+              <button v-if="activeTab?.thinking" type="button" class="abort-btn" @click="abortSession" :title="$t('agent.abortShort')">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M5 3.5h6A1.5 1.5 0 0112.5 5v6a1.5 1.5 0 01-1.5 1.5H5A1.5 1.5 0 013.5 11V5A1.5 1.5 0 015 3.5z"/></svg>
+              </button>
+              <button class="send-btn" :disabled="!canSend" :title="isCodebuddyTurnLocked(activeTab) ? $t('agent.queueSend') : $t('chat.sendShort')" @click="sendMessage">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M15.964.686a.5.5 0 00-.65-.65L.767 5.855H.766l-.452.18a.5.5 0 00-.082.887l.41.26.001.002 4.995 3.178 3.178 4.995.002.002.26.41a.5.5 0 00.886-.083l6-15Zm-1.833 1.89L6.637 10.07l-.215-.338a.5.5 0 00-.154-.154l-.338-.215 7.494-7.494 1.178-.471-.47 1.178z"/></svg>
+              </button>
+            </div>
+          </div>
+          <!-- CodeBuddy 工具栏：图片 + run mode 两档（auto/readonly） -->
+          <div class="cb-toolbar">
+            <button class="cb-toolbar-btn" :disabled="!activeProject?.cwdLocked || !activeTab" :title="$t('agent.addImage')" @click="addImageClick">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M14.002 13a2 2 0 01-2 2h-10a2 2 0 01-2-2V5A2 2 0 012 3h10a2 2 0 012 2v8zm-1.5-8.5h-9a.5.5 0 00-.5.5v6.4l1.8-1.8a.5.5 0 01.7 0l2 2 2.7-3.6a.5.5 0 01.8 0l2.5 3.3V5a.5.5 0 00-.5-.5zM5.5 7a1.5 1.5 0 113 0 1.5 1.5 0 01-3 0z"/></svg>
+            </button>
+            <div class="cb-runmode" :title="$t('agent.runModeHint')">
+              <button
+                type="button"
+                class="cb-runmode-btn"
+                :class="{ active: (activeTab?.runMode || 'readonly') === 'readonly' }"
+                @click="setRunMode('readonly')"
+              >{{ $t('agent.runModeReadonly') }}</button>
+              <button
+                type="button"
+                class="cb-runmode-btn"
+                :class="{ active: activeTab?.runMode === 'auto' }"
+                @click="setRunMode('auto')"
+              >{{ $t('agent.runModeAuto') }}</button>
+            </div>
+          </div>
+          <input ref="fileInputRef" type="file" multiple style="display:none" @change="onFileSelect" />
+        </div>
+
+        <div v-if="dragging" class="drop-mask">{{ $t('agent.dragFile') }}</div>
+        <ImageLightbox :src="imageLightboxSrc" @close="closeImageLightbox" />
+        <StatusBarMetrics
+          :metrics="statusBarMetrics"
+          :liveDurationMs="metricsLiveDurationMs"
+          :compacting="false"
+          :finalizing="Boolean(activeTab?._awaitingDone && !activeTab?.thinking)"
+          :compact-disabled="true"
+          compact-hint-key="agent.codexAutoCompactDesc"
+          compacting-key="agent.codexAutoCompacting"
+          :gitInteractive="true"
+          @send-message="sendFromStatusBar"
+          @git-click="showGitDrawer = true"
+        />
+        <ConfirmDialog ref="confirmDialogRef" />
+      </div>
+
+      <GitChangesDrawer
+        v-model="showGitDrawer"
+        :cwd="activeProject?.cwd || ''"
+        :gitState="gitWorkspaceState"
+      />
+    </div>
+  </div>
+</template>
+
+<script setup>
+
+import { ref, computed, onMounted, onUnmounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, watch, inject } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { inputDockAnchorId } from '../../workbench/inputDockShell.mjs'
+
+defineOptions({ name: 'codeBuddy' })
+const embedded = inject('codehubEmbedded', false)
+const openSharedSettings = inject('codehubOpenSharedSettings', null)
+const codehubActiveAgent = inject('codehubActiveAgent', null)
+const codehubSurfaceState = inject('codehubSurfaceState', null)
+const isPanelActive = computed(() => (
+  (!codehubSurfaceState || codehubSurfaceState.value?.active !== false)
+  && (!codehubActiveAgent || codehubActiveAgent.value === 'codeBuddy')
+))
+
+// 输入 dock（T4，设计 6.1）：composer 经 v-show 保活隐藏，anchorId 即输入区锚点
+const codehubInputDock = inject('codehubInputDock', null)
+const dockAnchorId = inputDockAnchorId('codebuddy')
+const dockMode = computed(() => codehubInputDock?.mode?.value || 'chat')
+onMounted(() => codehubInputDock?.registerAnchor?.(dockAnchorId, 'codebuddy'))
+onBeforeUnmount(() => codehubInputDock?.unregisterAnchor?.(dockAnchorId))
+watch(dockMode, mode => {
+  if (mode === 'chat') nextTick(() => focusChatInput())
+})
+
+function focusChatInput() {
+  if (!isPanelActive.value) return
+  inputEl.value?.focus()
+}
+const isReady = ref(false)
+
+// 组件（复用 codeX 面板件与 agentCommon 共享件）
+import ProjectTabs from '../codeX/components/ProjectTabs.vue'
+import HistorySidebar from '../codeX/components/HistorySidebar.vue'
+import MessageList from '../codeX/components/messages/MessageList.vue'
+import APISetting from './components/APISetting.vue'
+import ConfirmDialog from '../agentCommon/components/ConfirmDialog.vue'
+import OrchestratorPanel from '../agentCommon/OrchestratorPanel.vue'
+import TopDock from '../agentCommon/TopDock.vue'
+import ImageAttachmentBar from '../agentCommon/components/ImageAttachmentBar.vue'
+import ImageLightbox from '../agentCommon/components/ImageLightbox.vue'
+import StatusBarMetrics from '../agentCommon/components/StatusBarMetrics.vue'
+import GitChangesDrawer from '../agentCommon/components/GitChangesDrawer.vue'
+import { useGitWorkspaceChanges } from '../agentCommon/composables/useGitWorkspaceChanges.js'
+import ScrollToBottom from '../agentCommon/components/ScrollToBottom.vue'
+import ScrollToPrevMsg from '../agentCommon/components/ScrollToPrevMsg.vue'
+
+// Composables
+import { useCodebuddyAgentStream } from './composables/useCodebuddyAgentStream.js'
+import { useCodebuddyTabs } from './composables/useCodebuddyTabs.js'
+import { useCodebuddyHistory } from './composables/useCodebuddyHistory.js'
+import { useInputHistory } from '../agentCommon/composables/useInputHistory.js'
+import { useSessionRefresh } from '../agentCommon/composables/useSessionRefresh'
+import { useSessionDraft } from '../agentCommon/composables/useSessionDraft.js'
+import {
+  buildStatusBarMetricsView,
+  hasAgentStatusBarSnapshot,
+  useAgentMetricsController,
+} from '../agentCommon/composables/useAgentMetricsController.js'
+import { canFlushQueuedInputTarget, resolveQueuedInputFlushTarget, shouldQueueRejectedCodexInput } from '../codeX/utils/queuedInputFlush.mjs'
+import {
+  applyCodebuddyMetrics,
+  markCodebuddyAbortRequested,
+  markCodebuddyIdle,
+  markCodebuddyQueued,
+  markCodebuddyTurnAccepted,
+  markCodebuddyTurnStarting,
+  isCodebuddyTurnLocked,
+  mergeCodebuddyUpdatedAt,
+  mergeScannedChatsPreservingRuntime,
+  restoreCodebuddyActiveRuns,
+  sanitizeCodebuddyPersistedMetrics,
+} from './utils/codebuddyRuntimeState.mjs'
+import { codebuddyEventsToMessages } from './utils/codebuddyHistoryEvents.mjs'
+import {
+  isCodeXEditToolName,
+  isCodeXReadToolName,
+  isCodeXWriteToolName,
+} from '../codeX/utils/toolNameMatchers.mjs'
+
+// Shared composables
+import { useScrollBottom } from '../agentCommon/composables/useScrollBottom.js'
+import { useImageAttachments } from '../agentCommon/composables/useImageAttachments.js'
+import { mergeCodexMetrics, areCodexMetricsEquivalent } from '../codeX/utils/codexMetricsMerge.mjs'
+import { attachTurnTokensToLastRenderableMessage, hasMeaningfulTurnTokens } from '../agentCommon/utils/turnTokensAttachment.mjs'
+import { useClaudeThemeStore } from '../../stores/claudeTheme.js'
+import { countVisibleCodexUserMessages, isVisibleCodexUserMessage } from '../codeX/utils/visibleUserMessages.mjs'
+import { resolveToolMeta, resolveToolLabel, resolveToolIconKey } from '../agentCommon/tools/toolMeta.js'
+import { safeIpcPayload, stripSystemContextTags as stripSystemContextTagsShared } from '../agentCommon/utils/helpers.js'
+import { playDoneSound } from '../agentCommon/utils/playDoneSound.js'
+import { getActivationId } from '../agentCommon/utils/activationContext.js'
+import { log as debugLog } from '../agentCommon/utils/rendererDebug.mjs'
+import { createMetricsDedupTracker } from '../agentCommon/utils/metricsDedupHelper.js'
+import { buildProjectTabSummary, getCwdBasename } from '../agentCommon/utils/projectTabSummary.mjs'
+import { useTextareaAutosize } from '../agentCommon/composables/useTextareaAutosize.js'
+import { useChatScrollState } from '../agentCommon/composables/useChatScrollState.js'
+import { useScheduledSessionRefresh } from '../agentCommon/composables/useScheduledSessionRefresh.js'
+import { shouldPlayNotificationSound } from '../agentCommon/runtime/agentNotificationGate.mjs'
+import { canHydrateChatFromDisk, shouldResetMessagesForDiskReload } from '../agentCommon/utils/historyHydrationAuthority.mjs'
+
+const themeStore = useClaudeThemeStore()
+const themeClass = computed(() => `cc-theme-${themeStore.theme}`)
+const router = useRouter()
+const { t } = useI18n()
+
+// CodeBuddy 默认模型（运行时 conf；AGENT_QUERY 主进程亦会兜底）
+const codebuddyDefaultModel = ref('')
+async function loadCodebuddyModelDefaults() {
+  try {
+    const model = await window.electronAPI?.codebuddyGetModel?.() || ''
+    codebuddyDefaultModel.value = String(model || '').trim()
+  } catch (_) {
+    codebuddyDefaultModel.value = ''
+  }
+}
+
+function imageDataUrlToBase64(dataUrl = '') {
+  if (!dataUrl || typeof dataUrl !== 'string') return ''
+  const idx = dataUrl.indexOf('base64,')
+  if (idx < 0) return ''
+  return dataUrl.slice(idx + 'base64,'.length)
+}
+
+/** UI 内容 blocks（渲染用；主进程实际收 prompt + images base64） */
+function buildUserContentBlocks(text, imgs = [], files = []) {
+  const blocks = []
+  const trimmed = (text || '').trim()
+  if (trimmed) blocks.push({ type: 'text', text: trimmed })
+
+  for (const img of Array.isArray(imgs) ? imgs : []) {
+    const data = imageDataUrlToBase64(img?.dataUrl || '')
+    if (!data) continue
+    blocks.push({
+      type: 'image',
+      source: {
+        type: 'base64',
+        media_type: img?.mediaType || 'image/png',
+        data,
+      },
+    })
+  }
+
+  for (const f of Array.isArray(files) ? files : []) {
+    blocks.push({
+      type: 'file',
+      source: {
+        filename: f?.name || t('agent.file'),
+        size: f?.size || 0,
+      },
+    })
+  }
+
+  return blocks
+}
+
+const codehubSwitchToAgent = inject('codehubSwitchToAgent', null)
+const initializing = ref(true)
+
+// CodeBuddy 面板不做 codex 式跨 agent 切换按钮；embedded 下由 host 处理
+function switchToClaude() {
+  if (codehubSwitchToAgent) codehubSwitchToAgent('claudeCode')
+  else router.push('/main/claudeCode')
+}
+
+const MAX_MESSAGES = 60
+let projectCounter = 0
+let chatCounter = 0
+let msgId = 0
+
+const nextMsgId = () => ++msgId
+function touchChatUpdatedAt(tab) {
+  if (tab) tab.updatedAt = Date.now()
+}
+
+function pushTabMessage(tab, msg) {
+  if (!tab) return
+  tab.messages.push(msg)
+  touchChatUpdatedAt(tab)
+  const proj = projects.value.find(p => p.chats.some(c => c.id === tab.id))
+  if (proj) sortChatsByRecency(proj.chats)
+  bumpScrollCount()
+}
+const nextProjectId = () => `proj-${++projectCounter}`
+const nextChatId = () => `chat-${++chatCounter}`
+const nextTabId = () => nextChatId()
+
+const projects = ref([])
+const activeProjectId = ref(null)
+const activeChatId = ref(null)
+const showGitDrawer = ref(false)
+const gitWorkspaceState = useGitWorkspaceChanges((err) => {
+  console.error('[GitWorkspace]', err)
+})
+const inputText = ref('')
+const inputEl = ref(null)
+const textareaAutosize = useTextareaAutosize()
+watch(inputEl, (el) => { if (el) textareaAutosize.bindTextarea(el) }, { immediate: true })
+const { handleHistoryKeydown, pushToHistory, resetHistory } = useInputHistory()
+const isComposing = ref(false)
+
+function findCodebuddyChatById(chatId) {
+  if (!chatId) return null
+  for (const project of projects.value || []) {
+    const chat = (project?.chats || []).find(c => c.id === chatId)
+    if (chat) return chat
+  }
+  return null
+}
+
+const sessionDraft = useSessionDraft({
+  inputText,
+  getActiveChat: () => activeTab.value,
+  labelPrefix: 'codebuddy.',
+})
+const persistActiveInputDraft = sessionDraft.persistActiveDraftNow
+
+let newChatLock = false
+let _unregAgentEvent = null
+const _codebuddyMetricsTracker = createMetricsDedupTracker()
+const _metricsJustSent = new Map() // sessionId -> timestamp
+const METRICS_DEDUP_TTL_MS = 300
+const msgRefs = {}
+
+async function switchToAgent(agentKey) {
+  if (codehubSwitchToAgent) codehubSwitchToAgent(agentKey)
+  else router.push('/main/' + agentKey)
+}
+
+const projectsDirWatcher = null
+
+const activeMsgContainer = ref(null)
+const { show: showScrollBottomBtn, newMsgCount, onScroll: onScrollHook, scrollToBottom: scrollToBottomActive, scrollOrBump, bumpCount: bumpScrollCount, syncLayout } = useScrollBottom(activeMsgContainer)
+
+// 跨 chat 滚动状态保存/恢复
+const { saveScroll: saveChatScroll, restoreScroll: restoreChatScroll, clearScroll: clearChatScroll } =
+  useChatScrollState({ getScrollEl: (chatKey) => msgRefs[chatKey], syncLayout })
+
+// 共享 session 刷新调度（按 project cooldown + 延迟去重）
+const sidebarLoading = ref(false)
+const sidebarRefreshing = ref(false)
+const { refreshSessions, cancelScheduledRefresh } = useScheduledSessionRefresh({
+  getActiveProject: () => activeProject.value,
+  isRefreshing: sidebarRefreshing,
+  setRefreshing: (v) => { sidebarRefreshing.value = v },
+  refreshProject: (p) => refreshProjectSessionsInBackground(p),
+  setLoading: (v) => { sidebarLoading.value = v },
+  perfLabel: 'codebuddy',
+})
+const showScrollPrevBtn = ref(false)
+let scrollPrevCurrentId = null
+
+const activeProject = computed(() => projects.value.find(p => p.id === activeProjectId.value) || null)
+const activeTab = computed(() => {
+  const p = activeProject.value
+  if (!p) return null
+  return (p.chats || []).find(c => c.id === activeChatId.value) || null
+})
+
+const {
+  pendingImages, imageLightboxSrc, dragging, fileInputRef,
+  removeAt, openImageLightbox, closeImageLightbox,
+  onDrop, dispose, addImageClick, onFileSelect, onPaste,
+} = useImageAttachments({ getActiveTab: () => activeTab.value })
+
+function setMsgRef(id, el) {
+  if (!el) { if (id != null) delete msgRefs[id]; return }
+  msgRefs[id] = el
+  if (id === activeChatId.value) {
+    activeMsgContainer.value = el
+  }
+}
+
+function smartScrollBottom(chatId) {
+  const id = chatId || activeChatId.value
+  requestAnimationFrame(() => {
+    if (id === activeChatId.value) {
+      scrollToBottomActive(false)
+      return
+    }
+    const el = msgRefs[id]
+    if (!el) return
+    el.scrollTo({ top: 999999, behavior: 'instant' })
+  })
+}
+
+// 智能滚动：活跃 tab 用 scrollOrBump（尊重用户上翻位置），后台 tab 强滚
+function smartScrollToBottom(chatId, smooth = true) {
+  const id = chatId || activeChatId.value
+  if (id === activeChatId.value) {
+    requestAnimationFrame(() => {
+      if (id !== activeChatId.value) return
+      scrollOrBump(smooth)
+    })
+  } else {
+    const el = msgRefs[id]
+    if (!el) return
+    nextTick(() => { if (el) el.scrollTop = el.scrollHeight })
+  }
+}
+
+function jumpToMessage(messageId) {
+  if (messageId == null) return
+  const el = activeMsgContainer.value
+  if (!el) return
+  const row = el.querySelector(`.msg-row[data-msg-id="${messageId}"]`)
+  if (!row) return
+  row.scrollIntoView({ behavior: 'auto', block: 'start' })
+}
+
+// ── 统一 project tab summary ──
+const projectTabSummaries = computed(() => {
+  return projects.value.map(p =>
+    buildProjectTabSummary(p, {
+      getName: (proj) => getCwdBasename(proj.cwd) || t('codehub.noFolder'),
+    })
+  )
+})
+
+// Tool helpers（共享 toolMeta + codeX 匹配器：归一协议同构）
+function isWriteTool(name) { return isCodeXWriteToolName(name) }
+function isEditTool(name) { return isCodeXEditToolName(name) }
+function isBashTool(name) { return ['shell', 'bash', 'execute', 'command_execution', 'powershell'].includes((name || '').toLowerCase()) }
+function isReadTool(name) { return isCodeXReadToolName(name) }
+
+function toolIcon(name) {
+  return resolveToolIconKey(name)
+}
+function toolLabel(name) {
+  return resolveToolLabel(name) || name || t('agent.toolLabel')
+}
+
+function inferToolFailureFromText(toolName, text) {
+  if (!text) return false
+  const lower = text.toLowerCase()
+  if (isBashTool(toolName)) return /(error|failed|exception|not found|no such)/i.test(lower) && text.length < 500
+  return false
+}
+
+function createToolMessage(opts) {
+  const msg = { id: nextMsgId(), role: 'tool', status: opts.status || 'done', ...opts }
+  return msg
+}
+
+function createNewChat() {
+  const id = nextChatId()
+  return {
+    id, name: t('chat.newChat'), sessionId: `codebuddy-session-${id}-${Date.now()}`,
+    cwd: activeProject.value?.cwd || '',
+    createdAt: Date.now(),
+    draftText: '',
+    inputHistory: [],
+    thinking: false, messages: [], currentAssistantId: null,
+    metrics: null,
+    model: codebuddyDefaultModel.value || null,
+    // run_mode 两档（A.4 决策②）：readonly 默认 / auto 全自动
+    runMode: 'readonly',
+    _thinkingStart: null,
+    _awaitingDone: false,
+    cliSessionId: '', filePath: '',
+    hasMoreHistory: false,
+    currentPage: 0,
+    pageSize: 60,
+    _messagesLoaded: true,
+  }
+}
+
+function makeRestoredChat(c, messages) {
+  const restoredMessages = Array.isArray(messages) ? messages : []
+  const n = Math.min(MAX_MESSAGES, restoredMessages.length)
+  const msgs = restoredMessages.slice(-n)
+  return {
+    id: c.id, name: c.name, sessionId: c.sessionId,
+    cwd: c.cwd || '',
+    thinking: false, messages: msgs, currentAssistantId: null,
+    metrics: sanitizeCodebuddyPersistedMetrics(c.metrics),
+    model: c.model || c.metrics?.model || null,
+    runMode: c.runMode === 'auto' ? 'auto' : 'readonly',
+    _thinkingStart: c._thinkingStart || null,
+    // 冷启动恢复不延续 turn lock（异常退出防死锁，与 codex 同规则）
+    _awaitingDone: false,
+    cliSessionId: c.cliSessionId || '', filePath: c.filePath || '',
+    createdAt: c.createdAt ?? null, updatedAt: c.updatedAt ?? null, fileSize: c.fileSize ?? null,
+    titleSource: c.titleSource || (c._userRenamed ? 'user' : ''),
+    _userRenamed: Boolean(c._userRenamed),
+    // CodeBuddy resume 绑定在主进程内存（cliSessionIds Map），渲染端无需 claim；
+    // 重启后 Map 清空 → 下一条消息自然开新 CLI 线程（P2 简化）
+    _resumeAllowed: c._resumeAllowed !== false,
+    hasMoreHistory: false,
+    currentPage: 0,
+    pageSize: 60,
+    _messagesLoaded: Boolean(msgs.length),
+    _restoredFromPanelState: Boolean(c._restoredFromPanelState),
+  }
+}
+
+function getChatSortTime(chat) {
+  const value = chat?.updatedAt || chat?.createdAt
+  if (!value) return 0
+  const time = new Date(value).getTime()
+  return Number.isFinite(time) ? time : 0
+}
+
+function sortChatsByRecency(chats = []) {
+  return chats.sort((a, b) => getChatSortTime(b) - getChatSortTime(a))
+}
+
+function getLatestChatId(chats = []) {
+  return sortChatsByRecency([...(chats || [])])[0]?.id || null
+}
+
+/** 扫描 summary → chat 对象（chatKey=cliSessionId 稳定派生 id/sessionId） */
+function buildChatFromSessionSummary(summary) {
+  const chatKey = summary.chatKey || summary.cliSessionId || `codebuddy-session-${nextChatId()}-${Date.now()}`
+  const chatId = `chat-${chatKey}`
+  return makeRestoredChat({
+    id: chatId,
+    name: summary.title || `${t('chat.sessionPrefix')}${String(chatKey).slice(-8)}`,
+    sessionId: `codebuddy-session-${chatKey}`,
+    cliSessionId: summary.cliSessionId || chatKey,
+    filePath: summary.filePath || '',
+    cwd: summary.cwd || '',
+    createdAt: null,
+    updatedAt: summary.updatedAt || null,
+    fileSize: summary.size || null,
+    metrics: null,
+    titleSource: 'provider',
+    _userRenamed: false,
+    _resumeAllowed: true,
+  }, [])
+}
+
+/** 扫描会话懒加载：GET_SESSION → 归一事件 → UI messages */
+async function ensureCodebuddySessionMessagesLoaded(chat) {
+  if (!chat?.cliSessionId || chat._messagesLoaded) return
+  if (!window.electronAPI?.codebuddyGetSession) return
+  try {
+    const result = await window.electronAPI.codebuddyGetSession({
+      cliSessionId: chat.cliSessionId,
+      filePath: chat.filePath || '',
+    })
+    if (!result?.exists || !Array.isArray(result.events) || !result.events.length) {
+      chat._messagesLoaded = true
+      return
+    }
+    if (!canHydrateChatFromDisk(chat, { hasIncomingDiskMessages: true })) return
+    const messages = codebuddyEventsToMessages(result.events, {
+      nextMsgId,
+      toolMatchers: { isWriteTool, isEditTool, isBashTool, isReadTool },
+      cwd: chat.cwd || '',
+    })
+    if (shouldResetMessagesForDiskReload(chat)) chat.messages = []
+    chat.messages = messages.slice(-MAX_MESSAGES)
+    chat._messagesLoaded = true
+    chat.hasMoreHistory = false
+  } catch (e) {
+    console.warn('[codebuddy] load scanned session failed:', e?.message || e)
+    chat._messagesLoaded = true
+  }
+}
+
+// ── 历史持久化 ──
+const { saveHistory, flushOnUnload, loadHistory, getLastProjectCwd, setLastProjectCwd } = useCodebuddyHistory({
+  projects, setProjects: v => { projects.value = v },
+  getProjectCounter: () => projectCounter, setProjectCounter: v => { projectCounter = v },
+  getChatCounter: () => chatCounter, setChatCounter: v => { chatCounter = v },
+  getMsgId: () => msgId, setMsgId: v => { msgId = v },
+  makeRestoredChat,
+  filterMessage: filterCodebuddySystemMessages,
+})
+
+const confirmDialogRef = ref(null)
+let scrollThrottleTimer = null
+let wheelThrottleTimer = null
+
+// Tab management
+const { sidebarOpen } = useCodebuddyTabs({
+  tabs: computed(() => activeProject.value?.chats || []),
+  activeId: activeChatId, inputEl, confirmDialogRef,
+  saveHistory, scrollBottom: smartScrollBottom, setupHistoryTopObserver: () => {},
+  getLastProjectCwd, nextTabId,
+})
+
+// Stream handler
+const codehubHasNotification = inject('codehubHasNotification', null)
+const codehubHasRunning = inject('codehubHasRunning', null)
+watch(
+  () => projectTabSummaries.value.some(tp => tp.hasDoneNotification),
+  (has) => {
+    if (codehubHasNotification) codehubHasNotification.value = has
+  },
+  { immediate: true }
+)
+watch(
+  () => projectTabSummaries.value.some(tp => tp.runningCount > 0),
+  (has) => {
+    if (codehubHasRunning) codehubHasRunning.value = has
+  },
+  { immediate: true }
+)
+
+const { onAgentMessage, onAgentDone } = useCodebuddyAgentStream({
+  tabs: computed(() => {
+    const p = activeProject.value
+    return p ? (p.chats || []) : []
+  }),
+  projects, getActiveProjectId: () => activeProjectId.value, isPanelActive,
+  onBackgroundTaskDone() {
+    if (codehubHasNotification) codehubHasNotification.value = true
+  },
+  scrollBottom: smartScrollToBottom, saveHistory, nextMsgId,
+  isWriteTool, isEditTool, isBashTool, isReadTool, inferToolFailureFromText, createToolMessage,
+  onNewMessage: () => {},
+  trimMessages,
+})
+const firstAwaitingAssistant = ref(false)
+watch(() => [activeTab.value?.thinking, activeTab.value?.messages?.length], () => {
+  const tab = activeTab.value
+  const msgs = tab?.messages || []
+  firstAwaitingAssistant.value = Boolean(tab?.thinking && !msgs.length)
+})
+
+// Scroll event handlers
+function onMessagesScroll(e) {
+  if (scrollThrottleTimer) return
+  scrollThrottleTimer = setTimeout(() => { scrollThrottleTimer = null }, 50)
+  onScrollHook()
+  updateScrollPrevFromScroll(e.target)
+}
+
+function onMessagesWheel(e) {
+  if (wheelThrottleTimer) return
+  wheelThrottleTimer = setTimeout(() => { wheelThrottleTimer = null }, 50)
+  onScrollHook()
+}
+
+function updateScrollPrevFromScroll(el) {
+  const tab = activeTab.value
+  if (!tab) return
+  const msgEls = el.querySelectorAll('.msg-row.user')
+  const scrollTop = el.scrollTop
+  let ci = -1
+  for (let i = 0; i < msgEls.length; i++) { if (msgEls[i].offsetTop >= scrollTop - 20) { ci = i; break } }
+  if (ci < 0) ci = Math.max(0, msgEls.length - 1)
+  scrollPrevCurrentId = msgEls[ci]?.dataset.msgId || null
+}
+
+function updateScrollPrevBtn() {
+  const tab = activeTab.value
+  if (!tab) { showScrollPrevBtn.value = false; scrollPrevCurrentId = null; return }
+  const userCount = countVisibleCodexUserMessages(tab.messages)
+  if (userCount <= 1) { showScrollPrevBtn.value = false; scrollPrevCurrentId = null; return }
+  showScrollPrevBtn.value = true
+}
+
+function resetScrollPrev() { scrollPrevCurrentId = null; showScrollPrevBtn.value = false }
+
+function handleScrollBottom() { smartScrollBottom(); resetScrollPrev() }
+function handleScrollPrev() {
+  const el = activeMsgContainer.value
+  if (!el) return
+  const msgEls = el.querySelectorAll('.msg-row.user')
+  if (msgEls.length <= 1) return
+  const scrollTop = el.scrollTop
+  let currentIndex = -1
+  for (let i = 0; i < msgEls.length; i++) {
+    if (msgEls[i].offsetTop >= scrollTop - 20) {
+      currentIndex = i
+      break
+    }
+  }
+  if (currentIndex < 0) currentIndex = Math.max(0, msgEls.length - 1)
+  doScrollPrev(el, currentIndex)
+}
+
+function doScrollPrev(el, fallbackIndex = -1) {
+  const msgEls = el.querySelectorAll('.msg-row.user')
+  if (msgEls.length <= 1) return
+  let currentIndex = fallbackIndex >= 0 ? fallbackIndex : -1
+  if (currentIndex < 0 && scrollPrevCurrentId) {
+    for (let i = 0; i < msgEls.length; i++) {
+      if (msgEls[i].dataset.msgId === scrollPrevCurrentId) {
+        currentIndex = i
+        break
+      }
+    }
+  }
+  if (currentIndex < 0) currentIndex = Math.max(0, msgEls.length - 1)
+  const targetIdx = Math.max(0, currentIndex - 1)
+  const targetEl = msgEls[targetIdx]
+  if (!targetEl) return
+  scrollPrevCurrentId = targetEl.dataset.msgId
+  targetEl.scrollIntoView({ behavior: 'auto', block: 'start' })
+  showScrollPrevBtn.value = targetIdx > 0
+}
+
+// Project management
+function newProject() {
+  const id = nextProjectId()
+  projects.value.push({ id, name: t('agent.newProject'), cwd: '', cwdLocked: false, chats: [] })
+  activeProjectId.value = id
+  activeChatId.value = null
+  inputText.value = ''
+  pendingImages.value = []
+  saveHistory()
+  nextTick(() => focusChatInput())
+}
+
+// 根据首页/外部跳转指定的会话标识查找目标会话
+function findPreferredChat(chats, preferred) {
+  if (!preferred || !chats?.length) return null
+  const { chatId, sessionId } = preferred
+  if (sessionId) {
+    const bySession = chats.find(c => c.cliSessionId === sessionId || c.sessionId === sessionId)
+    if (bySession) return bySession
+  }
+  if (chatId != null && chatId !== '') {
+    const byId = chats.find(c => String(c.id) === String(chatId))
+    if (byId) return byId
+  }
+  return null
+}
+
+function switchProject(id, preferredChat = null) {
+  activeProjectId.value = id
+  const p = activeProject.value
+  if (p) p.hasDoneNotification = false
+  const preferred = findPreferredChat(p?.chats, preferredChat)
+  if (preferred) {
+    switchChat(preferred.id)
+  } else {
+    const running = (p?.chats || []).find(c => c.thinking) || null
+    const lastViewed = (p?.chats || []).find(c => c.id === p?._lastViewedChatId) || null
+    const targetId = running?.id || lastViewed?.id || getLatestChatId(p?.chats || [])
+    if (targetId) switchChat(targetId)
+    else activeChatId.value = null
+  }
+  if (p?.cwdLocked && p?.cwd && !p.chats?.length) {
+    void refreshProjectSessionsInBackground(p)
+  }
+}
+
+async function requestDeleteProject(project) {
+  if (!project) return
+  const full = projects.value.find(p => p.id === project.id)
+  if (!full) return
+  const hasRunning = (full.chats || []).some(c => c.thinking)
+  if (hasRunning) {
+    const ok = await confirmDialogRef.value?.open({
+      message: t('agent.closeProjectTab'),
+    })
+    if (!ok) return
+  }
+  const idx = projects.value.findIndex(p => p.id === project.id)
+  if (idx < 0) return
+  for (const c of full.chats || []) window.electronAPI.codebuddyAgentAbort?.(c.sessionId)
+  projects.value.splice(idx, 1)
+  if (activeProjectId.value === project.id) {
+    activeProjectId.value = projects.value[Math.max(0, idx - 1)]?.id || null
+    const p = activeProject.value
+    activeChatId.value = getLatestChatId(p?.chats || [])
+  }
+  saveHistory()
+}
+
+function closeAllProjects() {
+  for (const p of projects.value) {
+    for (const c of p.chats || []) window.electronAPI.codebuddyAgentAbort?.(c.sessionId)
+  }
+  projects.value = []
+  activeProjectId.value = null
+  activeChatId.value = null
+  saveHistory()
+}
+
+function reorderProjects({ fromIndex, toIndex }) {
+  if (fromIndex < 0 || toIndex < 0 || fromIndex >= projects.value.length || toIndex >= projects.value.length) return
+  if (fromIndex === toIndex) return
+  const item = projects.value.splice(fromIndex, 1)[0]
+  projects.value.splice(toIndex, 0, item)
+  saveHistory()
+}
+
+function switchChat(id) {
+  if (activeChatId.value) {
+    saveChatScroll(activeChatId.value)
+  }
+  activeChatId.value = id
+  const proj = activeProject.value
+  if (proj) proj._lastViewedChatId = id
+  const chat = proj?.chats?.find(c => c.id === id) || null
+  if (chat) trimMessages(chat)
+  resetScrollPrev()
+  syncMetricsTimerForActiveTab()
+  // 扫描恢复的会话：磁盘懒加载（GET_SESSION → 归一事件映射）
+  if (chat?.cliSessionId && !chat._messagesLoaded && !(chat.messages || []).length) {
+    chat._loadingMessages = true
+    void ensureCodebuddySessionMessagesLoaded(chat).finally(() => {
+      chat._loadingMessages = false
+      requestAnimationFrame(() => {
+        activeMsgContainer.value = msgRefs[id] || null
+        restoreChatScroll(id)
+        smartScrollBottom(id)
+        focusChatInput()
+      })
+    })
+    return
+  }
+  requestAnimationFrame(() => {
+    activeMsgContainer.value = msgRefs[id] || null
+    restoreChatScroll(id)
+    focusChatInput()
+  })
+}
+
+function newChat() {
+  if (newChatLock) return
+  if (!activeProject.value?.cwdLocked) return
+  newChatLock = true
+  try {
+    const chat = createNewChat()
+    activeProject.value.chats.unshift(chat)
+    activeChatId.value = chat.id
+    saveHistory()
+    requestAnimationFrame(() => { focusChatInput(); smartScrollBottom(); resetScrollPrev() })
+  } finally {
+    setTimeout(() => { newChatLock = false }, 300)
+  }
+}
+
+async function requestDeleteChat(chat) {
+  if (!chat) return
+  const ok = await confirmDialogRef.value?.open(chat.filePath
+    ? {
+        message: t('agent.codebuddyDeleteConfirm'),
+        okText: t('common.delete'),
+        cancelText: t('common.cancel'),
+      }
+    : { message: t('agent.confirmDeleteChat') })
+  if (!ok) return
+  window.electronAPI.codebuddyAgentAbort?.(chat.sessionId)
+  // 删除磁盘 transcript + registry 记录，防止刷新时重新出现
+  await window.electronAPI.codebuddyDeleteSession?.({
+    chatKey: chat.sessionId,
+    filePath: chat.filePath || '',
+    cliSessionId: chat.cliSessionId || '',
+  })
+  const p = activeProject.value
+  if (!p) return
+  const idx = p.chats.findIndex(c => c.id === chat.id)
+  if (idx < 0) return
+  p.chats.splice(idx, 1)
+  clearChatScroll(chat.id)
+  if (activeChatId.value === chat.id) {
+    const nextId = p.chats[idx]?.id || p.chats[idx - 1]?.id || null
+    if (nextId) switchChat(nextId)
+    else {
+      activeChatId.value = null
+      newChat()
+    }
+  }
+  saveHistory({ immediate: true })
+}
+
+async function handleRenameChat(session, newName) {
+  const p = activeProject.value
+  if (!p) return
+  const chat = p.chats.find(c => c.id === session.id)
+  if (!chat) return
+  // 已绑定 CLI 会话：SQLite/registry 权威层改名（扫描恢复后仍保留）
+  if (chat.cliSessionId && window.electronAPI?.codebuddyRenameSession) {
+    try {
+      const result = await window.electronAPI.codebuddyRenameSession({
+        sessionId: chat.cliSessionId,
+        title: newName,
+      })
+      if (!result?.success) {
+        ElMessage.error(result?.error || t('agent.renameFailed'))
+        return
+      }
+    } catch (e) {
+      ElMessage.error(e?.message || t('agent.renameFailed'))
+      return
+    }
+  }
+  chat.name = newName
+  chat._userRenamed = true
+  chat.titleSource = 'user'
+  saveHistory({ immediate: true })
+}
+
+function selectDir(project) {
+  const p = project || activeProject.value
+  if (!p) return
+  const id = p.id
+  window.electronAPI.codebuddySelectDirectory?.().then(async dir => {
+    if (!dir) return
+    const proj = projects.value.find(pp => pp.id === id)
+    if (!proj) return
+    proj.cwd = dir
+    proj.cwdLocked = true
+    setLastProjectCwd(dir)
+    if (!(proj.chats?.length)) sidebarLoading.value = true
+    try {
+      await loadProjectChatsFromScan(proj, dir)
+    } finally {
+      sidebarLoading.value = false
+    }
+    saveHistory()
+  })
+}
+
+function openSettings() {
+  if (embedded) {
+    openSharedSettings?.()
+  } else {
+    apiSettingRef.value?.openSettings?.()
+  }
+}
+
+async function handleProviderActivated() {
+  await loadCodebuddyModelDefaults()
+  const nextModel = String(codebuddyDefaultModel.value || '').trim()
+  const tab = activeTab.value
+  if (tab) {
+    tab.model = tab.model || nextModel || null
+    pushTabMessage(tab, { id: nextMsgId(), role: 'system', text: t('agent.switchedApi') })
+    smartScrollToBottom(tab.id)
+  }
+  saveHistory()
+}
+
+function onMindCraftProviderActivated(event) {
+  if (event?.detail?.agentType !== 'codebuddy') return
+  void handleProviderActivated()
+}
+
+// ── 会话扫描恢复 ──
+
+function _normCwd(s) {
+  return String(s || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+function findProjectByCwd(cwd) {
+  if (!cwd) return null
+  return projects.value.find(p => p.cwd && _normCwd(p.cwd) === _normCwd(cwd)) || null
+}
+
+async function fetchCodebuddyScanSummaries() {
+  const result = await window.electronAPI.codebuddyScanSessions?.({}) || {}
+  return Array.isArray(result?.sessions) ? result.sessions : []
+}
+
+/** 初次打开项目：扫描 + 合并 + 选中（跳转意图 > 运行中 > 上次查看 > 首个） */
+async function loadProjectChatsFromScan(proj, cwd) {
+  const summaries = await fetchCodebuddyScanSummaries()
+  const scoped = summaries.filter(s => _normCwd(s.cwd) === _normCwd(cwd))
+  const nextChats = scoped.map(s => buildChatFromSessionSummary(s))
+  const mergedChats = mergeScannedChatsPreservingRuntime(proj.chats, nextChats, {
+    activeChatId: activeChatId.value,
+  })
+  proj.chats = mergedChats.length ? sortChatsByRecency(mergedChats) : []
+  if (!proj.chats.length) {
+    const chat = createNewChat()
+    chat.cwd = cwd
+    proj.chats = [chat]
+  }
+  const running = proj.chats.find(c => c.thinking)
+  const lastViewed = proj.chats.find(c => c.id === proj._lastViewedChatId)
+  const targetId = running?.id || lastViewed?.id || proj.chats[0]?.id || null
+  if (targetId) switchChat(targetId)
+}
+
+async function refreshProjectSessionsInBackground(project) {
+  if (!project?.cwd || !window.electronAPI?.codebuddyScanSessions) return null
+  let newCount = 0
+  try {
+    const summaries = await fetchCodebuddyScanSummaries()
+    if (!Array.isArray(summaries)) return null
+    if (project.id !== activeProjectId.value) return null
+    const scoped = summaries.filter(s => _normCwd(s.cwd) === _normCwd(project.cwd))
+
+    if (!scoped.length) {
+      if (!project.chats?.length) {
+        const chat = createNewChat()
+        chat.cwd = project.cwd
+        project.chats = [chat]
+        switchChat(chat.id)
+      }
+      return { newCount: 0, changedCount: 0, totalCount: project.chats?.length || 0 }
+    }
+
+    // cache 匹配：保留 _userRenamed / runtime 等前端状态
+    const cacheBySid = {}
+    for (const chat of project.chats || []) {
+      if (chat.cliSessionId) cacheBySid[chat.cliSessionId] = chat
+      if (chat.sessionId) cacheBySid[chat.sessionId] = chat
+      const fromKey = String(chat.sessionId || '').replace(/^codebuddy-session-/, '')
+      if (fromKey) cacheBySid[fromKey] = chat
+    }
+
+    // 竞态防护：thinking 但尚未拿到 cliSessionId 的聊天，等 onAgentDone 后再匹配
+    const hasPendingNewChat = (project.chats || []).some(
+      c => c.thinking && !c.cliSessionId && !c.filePath
+    )
+
+    const nextChats = []
+    for (const summary of scoped) {
+      if (project.id !== activeProjectId.value) return null
+      const sid = summary.cliSessionId || summary.chatKey || ''
+      const cached = cacheBySid[sid] || null
+
+      if (cached) {
+        if (!cached._userRenamed && summary.title) cached.name = summary.title
+        cached.updatedAt = mergeCodebuddyUpdatedAt(cached.updatedAt, summary.updatedAt)
+        cached.filePath = summary.filePath || cached.filePath || ''
+        cached.cliSessionId = sid || cached.cliSessionId
+        if (!cached.cwd && summary.cwd) cached.cwd = summary.cwd
+        cached.fileSize = summary.size || null
+        cached.sessionId = cached.sessionId || `codebuddy-session-${sid}`
+        // 磁盘有更新且非活跃展示中 → 允许下次切回时重读
+        if (summary.updatedAt && cached.updatedAt && summary.updatedAt > cached.updatedAt + 50
+          && cached.id !== activeChatId.value && !cached.thinking) {
+          cached._messagesLoaded = Boolean(cached.messages?.length) && cached._messagesLoaded
+        }
+        nextChats.push(cached)
+        continue
+      }
+
+      if (hasPendingNewChat) continue
+      newCount++
+      nextChats.push(buildChatFromSessionSummary(summary))
+    }
+
+    const mergedChats = mergeScannedChatsPreservingRuntime(project.chats, nextChats, {
+      activeChatId: activeChatId.value,
+    })
+    project.chats = mergedChats.length ? sortChatsByRecency(mergedChats) : project.chats
+
+    if (!project.chats.find(c => c.id === activeChatId.value)) {
+      const fallbackChatId = project.chats[0]?.id || null
+      if (fallbackChatId) switchChat(fallbackChatId)
+      else activeChatId.value = null
+    }
+
+    saveHistory()
+    return { newCount, changedCount: 0, totalCount: project.chats?.length || 0 }
+  } catch (_) {}
+  return null
+}
+
+// 会话刷新增强：窗口聚焦自动刷新 + 键盘快捷键（嵌入模式不注册）
+if (!embedded) {
+  useSessionRefresh(refreshSessions)
+}
+
+// ── 顶部信息坞（会话监控面板） ──
+const orchDockCollapsed = ref(true)
+const orchRunningCount = ref(0)
+const orchPanelRef = ref(null)
+const orchEnabled = ref(true)
+const orchActivityCount = ref(0)
+let orchProbeTimer = null
+async function probeOrchActivity() {
+  if (document.hidden) return
+  try {
+    const res = await window.electronAPI?.orchestratorPanelSnapshot?.('')
+    orchActivityCount.value = Array.isArray(res) ? res.length : 0
+  } catch (_) { /* 探测失败保持现状 */ }
+}
+onMounted(async () => {
+  try {
+    const r = await window.electronAPI?.getOrchestrationEnabled?.()
+    if (r && typeof r.enabled === 'boolean') orchEnabled.value = r.enabled
+  } catch (_) { /* 读取失败按默认开启 */ }
+  void probeOrchActivity()
+  orchProbeTimer = setInterval(() => { void probeOrchActivity() }, 5000)
+})
+onBeforeUnmount(() => { if (orchProbeTimer) clearInterval(orchProbeTimer) })
+
+// 会话被（任意窗口的）会话控制台删除：从内存 projects 清理该 chat
+let offOrchSessionDeleted = null
+onMounted(() => {
+  offOrchSessionDeleted = window.electronAPI?.onOrchestratorSessionDeleted?.((data) => {
+    const key = data?.chatKey || ''
+    if (!key || (data?.provider && data.provider !== 'codebuddy')) return
+    let touched = false
+    for (const p of projects.value) {
+      const before = p.chats?.length || 0
+      if (!before) continue
+      p.chats = (p.chats || []).filter(c => c.sessionId !== key)
+      if (p.chats.length !== before) touched = true
+    }
+    if (!touched) return
+    if (activeProject.value && !activeProject.value.chats.some(c => c.id === activeChatId.value)) {
+      activeChatId.value = activeProject.value.chats[0]?.id || null
+    }
+    saveHistory({ immediate: true })
+  })
+})
+onBeforeUnmount(() => { offOrchSessionDeleted?.(); offOrchSessionDeleted = null })
+
+watch(activeProjectId, () => { orchDockCollapsed.value = true })
+const orchDockTabs = computed(() => {
+  if (!orchEnabled.value || orchActivityCount.value === 0) return []
+  return [{
+    key: 'sessions',
+    label: t('agent.topDockTabSessions'),
+    badge: orchRunningCount.value ? String(orchRunningCount.value) : '',
+    accent: true,
+  }]
+})
+function refreshOrchPanel() {
+  void orchPanelRef.value?.refresh?.()
+}
+
+// 指挥控制台"跳转"（跨项目）：codebuddy 会话切到对应 chat
+const _pendingJumpSessionId = ref(null)
+
+async function onOrchestratorPanelJump(row) {
+  if (!row) return
+  if (row.provider === 'codebuddy') {
+    let targetProj = null
+    let chat = null
+    for (const p of projects.value) {
+      const hit = (p.chats || []).find(c => c.sessionId === row.chatKey)
+      if (hit) { targetProj = p; chat = hit; break }
+    }
+    if (chat && targetProj) {
+      if (activeProjectId.value !== targetProj.id) switchProject(targetProj.id)
+      switchChat(chat.id)
+      return
+    }
+    if (!row.cwd) return
+    let proj = findProjectByCwd(row.cwd)
+    if (!proj) {
+      // 项目不存在：按 cwd 新建（跳转=用户明确意图）
+      const id = nextProjectId()
+      const name = String(row.cwd).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || t('agent.newProject')
+      proj = { id, name, cwd: row.cwd, cwdLocked: true, chats: [] }
+      projects.value.push(proj)
+      setLastProjectCwd(row.cwd)
+    }
+    if (activeProjectId.value !== proj.id) switchProject(proj.id)
+    _pendingJumpSessionId.value = row.chatKey
+    sidebarLoading.value = true
+    try { await loadProjectChatsFromScan(proj, proj.cwd) } finally { sidebarLoading.value = false }
+    // 扫描后消费跳转意图
+    const target = (proj.chats || []).find(c =>
+      c.sessionId === _pendingJumpSessionId.value || c.cliSessionId === _pendingJumpSessionId.value)
+    if (target) switchChat(target.id)
+    _pendingJumpSessionId.value = null
+  } else if (row.provider === 'claude') {
+    switchToClaude()
+  } else if (row.provider === 'codex') {
+    void switchToAgent('codex')
+  }
+}
+
+// ── run mode 两档 ──
+function setRunMode(mode) {
+  const tab = activeTab.value
+  if (!tab) return
+  const next = mode === 'auto' ? 'auto' : 'readonly'
+  if (tab.runMode === next) return
+  tab.runMode = next
+  saveHistory()
+}
+
+// ── 发送 ──
+async function sendMessage(textOverride = null, targetTab = null) {
+  if (isComposing.value) return
+  const tab = targetTab || activeTab.value
+  const isQueuedFlush = Boolean(targetTab)
+  const rawText = typeof textOverride === 'string'
+    ? textOverride
+    : (inputEl.value?.value || inputText.value || '')
+  const text = rawText.trim()
+  const composerAttachments = isQueuedFlush ? [] : pendingImages.value
+  if ((!text && !composerAttachments.length) || !tab) return
+  if (!isQueuedFlush) sessionDraft.clearTimer()
+  const ownerProject = isQueuedFlush
+    ? projects.value.find((project) => (project?.chats || []).some((chat) => chat.id === tab.id)) || null
+    : activeProject.value
+  if (!ownerProject?.cwdLocked) return
+  // 兼容旧数据：缺字段发送前补齐
+  if (!tab.runMode) tab.runMode = 'readonly'
+  if (!tab.model) tab.model = codebuddyDefaultModel.value || null
+
+  // CodeBuddy resume 绑定在主进程内存（cliSessionIds Map）——渲染端无 claim
+  if (isCodebuddyTurnLocked(tab)) {
+    const hadQueuedInput = Boolean(tab._queuedInput)
+    tab._queuedInput = text
+    if (!isQueuedFlush) {
+      inputText.value = ''
+      void sessionDraft.clearDraftForChat(tab)
+      if (!hadQueuedInput) {
+        ElMessage.info({ message: t('agent.codebuddyQueued'), duration: 1600 })
+      }
+    }
+    return
+  }
+
+  const imageAttachments = composerAttachments
+    .filter(img => img?.isImage)
+    .map(({ dataUrl, mediaType, path, name, size }) => ({
+      dataUrl,
+      mediaType: mediaType || 'image/png',
+      path: path || '',
+      name: name || '',
+      size: size || 0,
+    }))
+  const fileAttachments = composerAttachments
+    .filter(img => !img?.isImage)
+    .map(({ name, size, path }) => ({
+      name: name || t('agent.file'),
+      size: size || 0,
+      path: path || '',
+    }))
+  const queuedInputMessageId = isQueuedFlush ? tab._queuedInputMessageId : null
+  const existingQueuedUserMsg = queuedInputMessageId
+    ? tab.messages.find(m => m.id === queuedInputMessageId && isVisibleCodexUserMessage(m))
+    : null
+  const userMsg = existingQueuedUserMsg || {
+    id: nextMsgId(),
+    role: 'user',
+    text,
+    content: buildUserContentBlocks(text, imageAttachments, fileAttachments),
+    images: imageAttachments,
+    files: fileAttachments,
+  }
+  if (!existingQueuedUserMsg) {
+    trimMessages(tab, true)
+    tab.messages.push(userMsg)
+    // 首条消息自动命名（已命名会话——扫描标题/历史恢复/手动改名——不覆盖）
+    if (countVisibleCodexUserMessages(tab.messages) === 1 && !tab._userRenamed && (!tab.name || tab.name === t('chat.newChat'))) {
+      tab.name = text ? text.slice(0, 24) + (text.length > 24 ? '…' : '') : (fileAttachments.length ? fileAttachments.map(f => f.name).join(', ') : undefined)
+    }
+    touchChatUpdatedAt(tab)
+    if (ownerProject?.chats) sortChatsByRecency(ownerProject.chats)
+  }
+  // 飞行锁 + 乐观 thinking：必须在 await 之前设置（与 codex 同因）
+  markCodebuddyTurnStarting(tab)
+
+  // 主进程 images 形态：{ base64, mediaType }（CC 兼容 base64 blocks）
+  const images = imageAttachments.map(({ dataUrl, mediaType }) => ({
+    base64: imageDataUrlToBase64(dataUrl),
+    mediaType: mediaType || 'image/png',
+  })).filter(img => img.base64)
+  if (!isQueuedFlush) {
+    pendingImages.value = []
+    inputText.value = ''
+    void sessionDraft.clearDraftForChat(tab)
+    nextTick(() => {
+      if (inputEl.value) {
+        textareaAutosize.resizeNow()
+      }
+    })
+  }
+  if (!Array.isArray(tab.inputHistory)) tab.inputHistory = []
+  pushToHistory(text, tab.inputHistory)
+  saveHistory({ immediate: true, force: true })
+  smartScrollBottom()
+
+  const rawPayload = {
+    prompt: text,
+    images,
+    cwd: ownerProject?.cwd || '',
+    sessionId: tab.sessionId,
+    model: tab.model || '',
+    permissionMode: tab.runMode === 'auto' ? 'auto' : 'readonly',
+  }
+  const payload = safeIpcPayload(rawPayload, 'codebuddyAgentQuery')
+  let accepted = true
+  let queryResult = null
+  try {
+    queryResult = await window.electronAPI.codebuddyAgentQuery?.(payload)
+    accepted = !queryResult || queryResult.accepted !== false
+  } catch (_) {
+    accepted = false
+  }
+  if (!accepted) {
+    // 清除乐观 thinking，再按拒绝类型决定排队或提示
+    markCodebuddyIdle(tab)
+    stopMetricsTimer()
+    if (shouldQueueRejectedCodexInput(queryResult)) {
+      markCodebuddyQueued(tab, { text, messageId: userMsg.id })
+      tab.metrics = {
+        ...buildNewTurnMetrics(tab),
+        sessionId: tab.sessionId,
+        model: tab.model || tab.metrics?.model || codebuddyDefaultModel.value || '',
+        thinking: false,
+      }
+      if (tab.id === activeChatId.value) {
+        syncActiveMetricsFromTab(tab, {
+          model: tab.model || tab.metrics?.model || codebuddyDefaultModel.value || '',
+        })
+      }
+      saveHistory()
+      return
+    }
+    // 非 queueable 拒绝：保留用户消息，仅清理 thinking（避免消息消失体验）
+    markCodebuddyIdle(tab)
+    ElMessage.warning({ message: t('agent.codebuddyBusy'), showClose: true, duration: 5000 })
+    saveHistory()
+    return
+  }
+  // IPC 确认接受（AGENT_QUERY 立即返回 accepted）
+  if (queuedInputMessageId && tab._queuedInputMessageId === queuedInputMessageId) {
+    tab._queuedInputMessageId = null
+  }
+  if (tab.thinking) {
+    markCodebuddyTurnAccepted(tab, {
+      ...buildNewTurnMetrics(tab),
+      sessionId: tab.sessionId,
+      model: tab.metrics?.model || tab.model || codebuddyDefaultModel.value || '',
+      thinking: true,
+    })
+    if (tab.id === activeChatId.value) {
+      syncActiveMetricsFromTab(tab, {
+        model: tab.metrics?.model || tab.model || codebuddyDefaultModel.value || '',
+      })
+      startMetricsTimer(tab._thinkingStart)
+    }
+  }
+}
+
+function sendFromStatusBar(text) {
+  inputText.value = String(text || '')
+  if (inputEl.value) inputEl.value.value = inputText.value
+  sendMessage(inputText.value)
+}
+
+async function abortSession() {
+  const tab = activeTab.value
+  if (!tab) return
+  if (tab._queuedInput) tab._queuedInput = ''
+  if (tab._queuedInputMessageId) tab._queuedInputMessageId = null
+  // 立即隐藏停止按钮；_awaitingDone 挡住 sendMessage 直到 AGENT_DONE 释放
+  markCodebuddyAbortRequested(tab)
+  stopMetricsTimer()
+  try {
+    await window.electronAPI.codebuddyAgentAbort?.(tab.sessionId)
+  } catch (_) {
+    // abort 失败不阻塞状态清理
+  }
+  saveHistory()
+}
+
+// IME
+function onCompositionStart() { isComposing.value = true }
+function onCompositionEnd(e) {
+  isComposing.value = false
+}
+function onKeydown(e) {
+  if (e?.isComposing || isComposing.value) return
+  const tab = activeTab.value
+  if (tab && !Array.isArray(tab.inputHistory)) tab.inputHistory = []
+  if (tab && handleHistoryKeydown(e, inputEl.value, tab.inputHistory, (val) => { inputText.value = val })) return
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage() }
+}
+
+// ── metrics（仅推送：AGENT_METRICS；无查询 IPC） ──
+const {
+  metricsLiveDurationMs,
+  buildNewTurnMetrics,
+  syncTimerForTab: syncMetricsTimerForActiveTabRecord,
+  syncActiveMetricsFromTab,
+  applyMetricsToTab,
+  stopMetricsTimer,
+  startMetricsTimer,
+} = useAgentMetricsController({
+  mergeMetrics: mergeCodexMetrics,
+  areMetricsEquivalent: areCodexMetricsEquivalent,
+})
+
+function syncCodexFooterTurnTokens(tab, metrics, { replace = false } = {}) {
+  if (!tab || !hasMeaningfulTurnTokens(metrics)) return false
+  return attachTurnTokensToLastRenderableMessage(tab.messages || [], {
+    inputTokens: metrics.inputTokens,
+    outputTokens: metrics.outputTokens,
+    cacheReadTokens: metrics.cacheReadTokens,
+    cacheCreationTokens: metrics.cacheCreationTokens,
+    durationMs: metrics.durationMs,
+    costUsd: metrics.costUsd || 0,
+  }, {
+    nextMsgId,
+    replace,
+  })
+}
+
+const statusBarMetrics = computed(() => {
+  const tab = activeTab.value
+  return buildStatusBarMetricsView(tab, {
+    model: tab?.model || tab?.metrics?.model || '',
+  })
+})
+
+function syncMetricsTimerForActiveTab() {
+  syncMetricsTimerForActiveTabRecord(activeTab.value)
+}
+
+function onMetricsUpdate(data) {
+  if (!data?.sessionId) return
+  const tab = projects.value.flatMap(p => p.chats || []).find(c => c.sessionId === data.sessionId)
+  if (!tab) return
+  const { thinking: metricsThinking, ...metricsPayload } = data
+  const mergedMetrics = applyMetricsToTab(tab, metricsPayload)
+  if (data.model) tab.model = data.model
+  if (typeof metricsThinking === 'boolean') {
+    applyCodebuddyMetrics(tab, { ...data, thinking: metricsThinking })
+  }
+  if (!tab.thinking) {
+    syncCodexFooterTurnTokens(tab, mergedMetrics, { replace: false })
+  }
+  if (tab.id === activeChatId.value) {
+    syncMetricsTimerForActiveTabRecord(tab)
+    syncActiveMetricsFromTab(tab, {
+      model: tab.model || tab.metrics?.model || '',
+    })
+  }
+}
+
+// Refs
+const apiSettingRef = ref(null)
+
+// 同步草稿：切换 chat 时持久化旧 chat / 加载新 chat
+watch(
+  () => activeTab.value?.id || '',
+  (id, oldId) => {
+    void sessionDraft.persistDraftForChat(findCodebuddyChatById(oldId), inputText.value)
+    const tab = activeTab.value
+    void sessionDraft.loadDraftForChat(tab).finally(() => {
+      nextTick(() => textareaAutosize.resizeNow())
+    })
+    resetHistory()
+  },
+  { immediate: true }
+)
+
+// 活跃 tab 运行态变化 → metrics 计时器与状态栏同步
+watch(
+  () => ({
+    id: activeTab.value?.id || '',
+    sessionId: activeTab.value?.sessionId || '',
+    thinking: Boolean(activeTab.value?.thinking),
+    thinkingStart: activeTab.value?._thinkingStart || 0,
+  }),
+  () => {
+    const tab = activeTab.value
+    syncMetricsTimerForActiveTab()
+    syncActiveMetricsFromTab(tab, {
+      model: tab?.model || tab?.metrics?.model || codebuddyDefaultModel.value || '',
+    })
+  },
+  { immediate: true }
+)
+
+watch(inputText, () => {
+  if (!activeTab.value) return
+  sessionDraft.scheduleActiveDraftPersist()
+})
+
+const canSend = computed(() => {
+  if (!activeProject.value?.cwdLocked || !activeTab.value) return false
+  return Boolean((inputText.value || '').trim() || pendingImages.value.length)
+})
+
+function trimMessages(tab, skipScrollCompensation) {
+  if (!tab || (tab.messages || []).length <= MAX_MESSAGES) return
+  const overflow = tab.messages.length - MAX_MESSAGES
+  tab.messages.splice(0, overflow)
+  tab.currentPage = 0
+  tab.pageSize = tab.pageSize || 60
+
+  if (!skipScrollCompensation) {
+    const scrollEl = msgRefs[tab.id]
+    const oldScrollHeight = scrollEl ? scrollEl.scrollHeight : 0
+    const oldScrollTop = scrollEl ? scrollEl.scrollTop : 0
+    nextTick(() => {
+      if (!scrollEl) return
+      const newScrollHeight = scrollEl.scrollHeight
+      scrollEl.scrollTop = oldScrollTop - (oldScrollHeight - newScrollHeight)
+    })
+  }
+}
+
+/** CodeBuddy 用户消息过滤：剥离系统上下文标签 + 空消息丢弃 */
+function filterCodebuddySystemMessages(messages) {
+  return (Array.isArray(messages) ? messages : []).filter(m => {
+    if (m?.type === 'system' && m?.subtype === 'init') return false
+    if (m?.role === 'system' || m?.type === 'system') {
+      const text = typeof m?.text === 'string' ? m.text : ''
+      if (!stripSystemContextTagsShared(text)) return false
+    }
+    if (m?.role === 'user') {
+      if (typeof m?.text === 'string' && m.text) {
+        m.text = stripSystemContextTagsShared(m.text)
+      }
+      const text = typeof m?.text === 'string' ? m.text.trim() : ''
+      const hasAttachment = Array.isArray(m?.content) && m.content.some(b =>
+        (b?.type === 'image' && b.source) || (b?.type === 'file' && b.source))
+      if (!text && !hasAttachment) return false
+      if (!isVisibleCodexUserMessage(m)) return false
+    }
+    return true
+  })
+}
+
+onMounted(async () => {
+  await loadCodebuddyModelDefaults()
+  window.addEventListener('beforeunload', persistActiveInputDraft)
+  window.addEventListener('beforeunload', flushOnUnload)
+  window.addEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
+  window.electronAPI.onCodebuddyAgentMessage(onAgentMessage)
+  window.electronAPI.onCodebuddyAgentDone((payload) => {
+    onAgentDone(payload)
+    // 若有排队消息，当前 turn 结束后自动 flush
+    const target = resolveQueuedInputFlushTarget({
+      payload,
+      projects: projects.value,
+      activeProject: activeProject.value,
+    })
+    if (!canFlushQueuedInputTarget(target)) return
+    const { tab, text } = target
+    tab._queuedInput = ''
+    const queuedInputMessageId = tab._queuedInputMessageId || null
+    nextTick(async () => {
+      // targetTab lets queued flush run without stealing the user's active tab.
+      await nextTick()
+      await sendMessage(text, tab)
+      if (tab._queuedInputMessageId === queuedInputMessageId) tab._queuedInputMessageId = null
+    })
+  })
+  window.electronAPI.onCodebuddyAgentMetrics?.(onMetricsUpdate)
+  _unregAgentEvent = window.electronAPI.onAgentEvent((event) => {
+    const { shouldPlay } = shouldPlayNotificationSound(event)
+    if (shouldPlay) playDoneSound()
+  })
+
+  window.electronAPI.codebuddyGetModel?.().then(m => {
+    if (!m) return
+    codebuddyDefaultModel.value = String(m || '').trim()
+    const tab = activeTab.value
+    if (!tab) return
+    tab.metrics = { ...(tab.metrics || {}), sessionId: tab.sessionId, model: tab.metrics?.model || m }
+  })
+
+  const restored = await loadHistory()
+  if (!restored) {
+    newProject()
+  } else {
+    activeProjectId.value = projects.value[projects.value.length - 1]?.id || null
+    const p = activeProject.value
+    if (p?.chats?.length) p.chats = sortChatsByRecency(p.chats)
+    const latestChatId = getLatestChatId(p?.chats || [])
+    if (latestChatId) switchChat(latestChatId)
+    else activeChatId.value = null
+    // 先 await 活跃项目扫描（resume 绑定在主进程内存，重启后映射由首轮
+    // AGENT_QUERY 的 thread.id 回填；扫描只负责侧栏恢复）
+    const activeProj = activeProject.value
+    if (activeProj?.cwdLocked && activeProj?.cwd) {
+      await refreshProjectSessionsInBackground(activeProj)
+    }
+    for (const project of projects.value) {
+      if (project === activeProj || !project?.cwdLocked || !project?.cwd) continue
+      void refreshProjectSessionsInBackground(project)
+    }
+    // 运行态对账：主进程存活 run → 点亮对应 tab（中断恢复链路）
+    const activeRuns = await window.electronAPI.codebuddyGetActiveRuns?.() || []
+    restoreCodebuddyActiveRuns(projects.value.flatMap(project => project.chats || []), activeRuns)
+  }
+  isReady.value = true
+  initializing.value = false
+})
+
+// --- expose for codeHub unified tabs ---
+defineExpose({
+  projectTabData: projectTabSummaries,
+  activeProjectId,
+  createProject() { newProject(); return activeProjectId.value },
+  switchProject,
+  deleteProject(id) { const p = projects.value.find(x => x.id === id); if (p) requestDeleteProject(p) },
+  refreshSessions,
+  cancelScheduledRefresh,
+  ready: isReady,
+})
+
+onDeactivated(() => {
+  if (activeChatId.value) saveChatScroll(activeChatId.value)
+})
+
+onActivated(() => {
+  nextTick(() => { if (activeChatId.value) restoreChatScroll(activeChatId.value) })
+})
+
+onUnmounted(() => {
+  cancelScheduledRefresh()
+  stopMetricsTimer()
+  window.removeEventListener('beforeunload', persistActiveInputDraft)
+  window.removeEventListener('beforeunload', flushOnUnload)
+  window.removeEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
+  void persistActiveInputDraft()
+  flushOnUnload()
+  sessionDraft.dispose()
+  dispose()
+  _unregAgentEvent?.()
+  window.electronAPI.offCodebuddyAgentListeners?.()
+  if (scrollThrottleTimer) { clearTimeout(scrollThrottleTimer); scrollThrottleTimer = null }
+  if (wheelThrottleTimer) { clearTimeout(wheelThrottleTimer); wheelThrottleTimer = null }
+})
+</script>
+
+<style>
+.cc-wrap {
+  --scrollbar-size: 6px;
+  --scrollbar-radius: 4px;
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: var(--cc-scrollbar-thumb);
+  --scrollbar-thumb-hover: var(--cc-scrollbar-thumb-hover);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+.cc-wrap * { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track); }
+.cc-wrap ::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); background-color: transparent; }
+.cc-wrap ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+.cc-wrap ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--scrollbar-radius); }
+.cc-wrap ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
+
+.cc-wrap {
+  display: flex; flex-direction: column; width: 100%; height: 100%;
+  background: var(--cc-bg); color: var(--cc-text); overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 13px;
+}
+.cc-content { display: flex; flex: 1; overflow: hidden; min-height: 0; }
+.cc-main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; min-height: 0; }
+
+.cc-init-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--cc-bg) 86%, transparent);
+  backdrop-filter: blur(6px);
+}
+
+.cc-init-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-width: 280px;
+  max-width: 360px;
+  padding: 22px 24px;
+  border: 1px solid var(--cc-border);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--cc-bg-secondary) 92%, transparent);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.18);
+}
+
+.cc-init-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--cc-border) 75%, transparent);
+  border-top-color: var(--cc-primary);
+  animation: cc-init-spin var(--mc-loading-spinner-duration) linear infinite;
+}
+
+.cc-init-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cc-text);
+}
+
+.cc-init-sub {
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--cc-text-muted);
+}
+
+@keyframes cc-init-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.cc-wrap.cc-first-query-lock :deep(.cc-toolbar) {
+  pointer-events: none; opacity: 0.52; user-select: none; filter: saturate(0.7); overflow: hidden;
+}
+
+.cc-messages-area {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.cc-messages-wrap {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--cc-bg);
+}
+.cc-messages { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 0 8px; transition: padding-top 0.2s ease; }
+.cc-messages-placeholder { display: flex; align-items: center; justify-content: center; pointer-events: none; user-select: none; }
+.cc-messages-placeholder-inner { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 280px; text-align: center; }
+.cc-ph-icon { font-size: 28px; color: var(--cc-primary); opacity: 0.45; }
+.cc-ph-title { font-size: 14px; font-weight: 600; color: var(--cc-ph-title); }
+.cc-ph-sub { margin: 0; font-size: 12px; line-height: 1.5; color: var(--cc-ph-sub); }
+.cc-browse-btn {
+  display: flex; align-items: center; gap: 10px;
+  margin-top: 16px; padding: 14px 32px;
+  background: var(--cc-primary); color: var(--cc-btn-primary-text);
+  border: none; border-radius: 10px;
+  font-size: 16px; font-weight: 700;
+  cursor: pointer; pointer-events: auto;
+  transition: background 0.15s, transform 0.15s, box-shadow 0.15s;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.15);
+}
+.cc-browse-btn:hover {
+  background: var(--cc-primary-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 18px rgba(0,0,0,0.22);
+}
+.cc-browse-btn svg { flex-shrink: 0; opacity: 0.9; }
+
+.cc-input-area {
+  padding: 8px 10px 10px; flex-shrink: 0; background: var(--cc-bg);
+  border-top: 1px solid var(--cc-border-light); position: relative;
+  width: 100%; box-sizing: border-box; max-height: none;
+}
+.input-box {
+  display: flex; align-items: flex-end; gap: 5px; background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border); border-radius: 10px; padding: 6px 6px 6px 11px;
+  min-height: 26px; margin-bottom: 4px; max-height: 200px; transition: border-color 0.15s;
+}
+.input-box:focus-within {
+  border-color: var(--cc-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cc-primary) 22%, transparent);
+}
+.cc-textarea:focus { box-shadow: none !important; }
+.cc-textarea {
+  flex: 1; background: none; border: none; outline: none; color: var(--cc-text);
+  font-size: 13px; line-height: 1.5; resize: none; min-height: 22px; max-height: 160px;
+  font-family: inherit; padding: 0;
+}
+.cc-textarea::placeholder { color: var(--cc-text-placeholder); }
+.input-actions { display: flex; align-items: flex-end; gap: 3px; }
+.send-btn {
+  width: 28px; height: 28px; border-radius: 6px; background: var(--cc-primary); border: none;
+  color: var(--cc-btn-primary-text); cursor: pointer; display: flex; align-items: center; justify-content: center;
+  transition: background 0.12s;
+}
+.send-btn:disabled { background: var(--cc-btn-disabled-bg); color: var(--cc-btn-disabled-text); cursor: default; }
+.send-btn:not(:disabled):hover { background: var(--cc-primary-hover); }
+.abort-btn {
+  width: 28px; height: 28px; border-radius: 6px; background: var(--cc-primary); border: none;
+  color: var(--cc-btn-primary-text); cursor: pointer; display: flex; align-items: center; justify-content: center;
+  transition: background 0.12s, transform 0.08s;
+}
+.abort-btn:hover { background: var(--cc-primary-hover); }
+.abort-btn:active { transform: scale(0.96); }
+
+/* CodeBuddy 工具栏：图片 + run mode 两档 */
+.cb-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 2px 2px;
+}
+.cb-toolbar-btn {
+  width: 26px; height: 24px; border-radius: 6px; border: none; background: transparent;
+  color: var(--cc-text-muted); cursor: pointer; display: flex; align-items: center; justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+.cb-toolbar-btn:hover:not(:disabled) { background: var(--cc-menu-hover); color: var(--cc-text); }
+.cb-toolbar-btn:disabled { opacity: 0.4; cursor: default; }
+.cb-runmode {
+  display: flex; align-items: center; gap: 2px;
+  background: var(--cc-bg-secondary); border: 1px solid var(--cc-border);
+  border-radius: 8px; padding: 2px;
+}
+.cb-runmode-btn {
+  border: none; background: transparent; color: var(--cc-text-muted);
+  font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 6px; cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.cb-runmode-btn:hover { color: var(--cc-text); }
+.cb-runmode-btn.active {
+  background: var(--cc-primary); color: var(--cc-btn-primary-text);
+}
+
+.drop-mask {
+  position: fixed; inset: 0; background: var(--cc-drop-mask-bg);
+  border: 2px dashed var(--cc-primary); z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; color: var(--cc-primary); pointer-events: none;
+}
+
+.top-dock-action {
+  border: none; background: transparent; color: var(--cc-text-muted);
+  font-size: 12px; cursor: pointer; padding: 2px 8px; border-radius: 6px;
+}
+.top-dock-action:hover { background: var(--cc-menu-hover); color: var(--cc-text); }
+
+.cc-wrap .hljs { background: transparent !important; color: var(--cc-hljs-text) !important; }
+.cc-wrap .hljs-keyword { color: var(--cc-hljs-keyword) !important; }
+.cc-wrap .hljs-built_in { color: var(--cc-hljs-built_in) !important; }
+.cc-wrap .hljs-string { color: var(--cc-hljs-string) !important; }
+.cc-wrap .hljs-number { color: var(--cc-hljs-number) !important; }
+.cc-wrap .hljs-comment { color: var(--cc-hljs-comment) !important; font-style: italic; }
+.cc-wrap .hljs-function { color: var(--cc-hljs-function) !important; }
+.cc-wrap .hljs-title { color: var(--cc-hljs-function) !important; }
+.cc-wrap .hljs-params { color: var(--cc-hljs-params) !important; }
+.cc-wrap .hljs-variable { color: var(--cc-hljs-params) !important; }
+.cc-wrap .hljs-attr { color: var(--cc-hljs-params) !important; }
+.cc-wrap .hljs-name { color: var(--cc-hljs-type) !important; }
+.cc-wrap .hljs-tag { color: var(--cc-hljs-tag) !important; }
+.cc-wrap .hljs-type { color: var(--cc-hljs-type) !important; }
+.cc-wrap .hljs-literal { color: var(--cc-hljs-tag) !important; }
+.cc-wrap .hljs-operator { color: var(--cc-hljs-operator) !important; }
+.cc-wrap .hljs-punctuation { color: var(--cc-hljs-operator) !important; }
+</style>

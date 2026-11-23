@@ -11,6 +11,7 @@
 import { defineAsyncComponent } from 'vue'
 import ClaudeAPISetting from '../components/claudeCode/components/APISetting.vue'
 import CodexAPISetting from '../components/codeX/components/APISetting.vue'
+import CodeBuddyAPISetting from '../components/codeBuddy/components/APISetting.vue'
 
 export const AGENT_COMPONENTS = {
   claudeCode: {
@@ -20,5 +21,9 @@ export const AGENT_COMPONENTS = {
   codex: {
     panel: defineAsyncComponent(() => import('../components/codeX/index.vue')),
     settings: CodexAPISetting,
+  },
+  codeBuddy: {
+    panel: defineAsyncComponent(() => import('../components/codeBuddy/index.vue')),
+    settings: CodeBuddyAPISetting,
   },
 }
