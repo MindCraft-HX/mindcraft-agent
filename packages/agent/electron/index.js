@@ -1,7 +1,7 @@
 const { ipcMain } = require('electron')
 const { setupClaudeHandlers, resetClaudeRuntime } = require('./claudeAgent')
 const { setupCodexCliHandlers, resetCodexRuntime } = require('./codexAgent')
-const { setupCodebuddyCliHandlers, resetCodebuddyRuntime } = require('./codebuddyAgent')
+const { setupCodebuddyCliHandlers, resetCodebuddyRuntime, readCodebuddyRequestRuntime, writeCodebuddyRequestRuntime } = require('./codebuddyAgent')
 const { getDiagnosticsEnabled, setDiagnosticsEnabled } = require('./diagnosticsFileUtils')
 const { registerLocalSearchIpc } = require('./localSearch')
 const { setupHomeMetricsHandlers } = require('./homeMetrics')
@@ -42,6 +42,10 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
         readCodexConfigTomlRaw: codexStorage.readCodexConfigTomlRaw,
         readClaudeRuntimeConfig: claudeStorage.readRuntimeConfigFromUserSettingsFile,
         getDb,  // T174: DB singleton for repository-backed reads
+        // C6：codebuddy 运行时渠道（Conf）与系统导入/导出桥接——导出时 SQLite 无
+        // codebuddy 行则据此合成；导入成功后把激活渠道写回运行时。只影响 codebuddy
+        readCodebuddyRuntime: readCodebuddyRequestRuntime,
+        writeCodebuddyRuntime: writeCodebuddyRequestRuntime,
       }
       registerSystemImportIpc(targetIpcMain, deps)
       registerSystemExportIpc(targetIpcMain, deps)

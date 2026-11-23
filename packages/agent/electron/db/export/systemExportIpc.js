@@ -61,16 +61,48 @@ async function readClaudeFromRepo(deps) {
 /**
  * Read CodeBuddy providers from repository（同级补全项 4）。
  * codebuddy 无 legacy 存储（P1 起即 SQLite），无 legacy fallback。
+ * C6：SQLite 无 codebuddy 行时，从运行时 conf（聊天实际读取的渠道）合成一条，
+ * 让导出备份到用户真正在用的配置；运行时也未配置（仅官方登录态）则不合成，
+ * claude/codex 的导出结果与现在完全一致。
  */
 async function readCodebuddyFromRepo(deps) {
+  let payload = { providers: [], activeIdx: -1 };
   try {
     const { getProviders } = require('../providerStorage');
     if (deps.getDb) {
       const db = await deps.getDb({ userDataDir: deps.userDataDir });
-      return getProviders(db, 'codebuddy');
+      payload = getProviders(db, 'codebuddy');
     }
-  } catch (_) { /* fall through */ }
-  return { providers: [], activeIdx: -1 };
+  } catch (_) { payload = { providers: [], activeIdx: -1 }; }
+  if (payload?.providers?.length) return payload;
+  const runtimeProvider = buildRuntimeCodebuddyProvider(deps.readCodebuddyRuntime);
+  return runtimeProvider ? { providers: [runtimeProvider], activeIdx: 0 } : { providers: [], activeIdx: -1 };
+}
+
+/** 导出侧合成渠道的固定名称（运行时 conf 不带名称） */
+const RUNTIME_CODEBUDDY_PROVIDER_NAME = 'CodeBuddy';
+
+/**
+ * 运行时 conf → legacy provider 形态（与 providerStorage.daoToLegacyProvider 的
+ * codebuddy 分支同形）。key 与 url 都为空视为“未配置”（官方登录态），返回 null。
+ * 密钥脱敏不在这里做：buildProviderSqlExport 按 includeSecrets 统一清空 key。
+ */
+function buildRuntimeCodebuddyProvider(readRuntime) {
+  if (typeof readRuntime !== 'function') return null;
+  let runtime = null;
+  try { runtime = readRuntime(); } catch (_) { return null; }
+  const key = String(runtime?.apiKey || '').trim();
+  const url = String(runtime?.baseUrl || '').trim();
+  if (!key && !url) return null;
+  return {
+    name: RUNTIME_CODEBUDDY_PROVIDER_NAME,
+    key,
+    url,
+    model: String(runtime?.model || '').trim(),
+    permissionMode: runtime?.permissionMode === 'auto' ? 'auto' : 'readonly',
+    website: '',
+    note: '',
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -86,6 +118,8 @@ async function readCodebuddyFromRepo(deps) {
  * @param {function(string, any): any} deps.claudeGetConfig
  * @param {function} deps.getDb — DB singleton accessor
  * @param {string} deps.userDataDir
+ * @param {function(): {apiKey:string,baseUrl:string,model:string,permissionMode:string}} [deps.readCodebuddyRuntime] —
+ *   codebuddy 运行时渠道；SQLite 无 codebuddy 行时据此合成导出行（C6）
  */
 function registerSystemExportIpc(ipcMain, deps) {
   // ---- Preview ----
@@ -213,4 +247,4 @@ function registerSystemExportIpc(ipcMain, deps) {
   });
 }
 
-module.exports = { registerSystemExportIpc };
+module.exports = { registerSystemExportIpc, buildRuntimeCodebuddyProvider };

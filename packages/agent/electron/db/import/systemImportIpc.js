@@ -19,6 +19,7 @@ const { CORE_CHANNELS } = require('../../../shared/ipcChannels');
 const { previewCcSwitchFile, previewLocalCliConfig, annotateConflicts, commitImport } = require('./index');
 const { getDb, persistDb } = require('../index');
 const { getProviders } = require('../providerStorage');
+const { toCodebuddyRuntime } = require('../providerStorage/codebuddyShape');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -72,6 +73,20 @@ async function readCodebuddyFromRepo(deps) {
   return { providers: [], activeIdx: -1 };
 }
 
+/**
+ * Pick the imported CodeBuddy channel to project into the runtime conf（C6）。
+ * 决策顺序（UI 按预览顺序提交）里第一条被标记为当前渠道的优先，否则第一条。
+ * 只在本次真正导入（add / overwrite / rename）的行里选。
+ */
+function pickImportedCodebuddyChannel(decisions, previewMap) {
+  const imported = [];
+  for (const d of (decisions || [])) {
+    const preview = previewMap.get(d?.tempId);
+    if (preview?.agentType === 'codebuddy') imported.push(preview);
+  }
+  return imported.find((p) => p.isActive === true) || imported[0] || null;
+}
+
 // ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
@@ -87,6 +102,8 @@ async function readCodebuddyFromRepo(deps) {
  * @param {string} deps.userDataDir
  * @param {function(): string} [deps.readCodexConfigTomlRaw] — for local-cli CodeX import
  * @param {function(): object} [deps.readClaudeRuntimeConfig] — for local-cli Claude import
+ * @param {function(): {apiKey:string,baseUrl:string,model:string,permissionMode:string}} [deps.readCodebuddyRuntime] — codebuddy 运行时渠道（C6）
+ * @param {function({apiKey:string,baseUrl:string,model:string,permissionMode:string}): void} [deps.writeCodebuddyRuntime] — 导入成功后写 codebuddy 运行时渠道（C6）
  */
 function registerSystemImportIpc(ipcMain, deps) {
   const {
@@ -366,6 +383,28 @@ function registerSystemImportIpc(ipcMain, deps) {
       // ---- Persist DB ----
       await persistDb();
 
+      // ---- Project the imported CodeBuddy channel into the runtime conf（C6）----
+      // codebuddy 聊天只读运行时 conf（SQLite 行对运行时不可见）：导入提交成功后把
+      // 本次导入的激活渠道写进去，导入的配置才真正生效。CC Switch 文件标记的
+      // 当前渠道优先，否则取本次导入的第一条。只动 codebuddy，claude/codex 不变。
+      let codebuddyRuntimeApplied = false;
+      if (codebuddyResult.ok && codebuddyResult.imported > 0 && typeof deps.writeCodebuddyRuntime === 'function') {
+        try {
+          const channel = pickImportedCodebuddyChannel(codebuddyDecisions, previewMap);
+          const runtime = channel ? toCodebuddyRuntime(channel.config || {}) : null;
+          const current = typeof deps.readCodebuddyRuntime === 'function' ? deps.readCodebuddyRuntime() : null;
+          if (runtime && !runtime.apiKey && String(current?.apiKey || '').trim()) {
+            // 脱敏导出（key 为空）不得清掉正在使用的 key：SQLite 照常落库，运行时不改
+            codebuddyResult.warnings.push('Imported CodeBuddy channel has no API Key (redacted export); the runtime channel was left unchanged');
+          } else if (runtime) {
+            deps.writeCodebuddyRuntime(runtime);
+            codebuddyRuntimeApplied = true;
+          }
+        } catch (e) {
+          codebuddyResult.warnings.push('CodeBuddy runtime channel was not applied: ' + (e?.message || 'unknown error'));
+        }
+      }
+
       return {
         ok: codexResult.ok && claudeResult.ok && codebuddyResult.ok,
         imported: (codexResult.imported || 0) + (claudeResult.imported || 0) + (codebuddyResult.imported || 0),
@@ -374,7 +413,11 @@ function registerSystemImportIpc(ipcMain, deps) {
         details: {
           codex: { imported: codexResult.imported || 0, skipped: codexResult.skipped || 0 },
           claude: { imported: claudeResult.imported || 0, skipped: claudeResult.skipped || 0 },
-          codebuddy: { imported: codebuddyResult.imported || 0, skipped: codebuddyResult.skipped || 0 },
+          codebuddy: {
+            imported: codebuddyResult.imported || 0,
+            skipped: codebuddyResult.skipped || 0,
+            runtimeApplied: codebuddyRuntimeApplied,
+          },
         },
         warnings: [
           ...(codexResult.warnings || []),
@@ -388,4 +431,4 @@ function registerSystemImportIpc(ipcMain, deps) {
   });
 }
 
-module.exports = { registerSystemImportIpc };
+module.exports = { registerSystemImportIpc, pickImportedCodebuddyChannel };

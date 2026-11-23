@@ -300,7 +300,7 @@ test('import IPC dispatches codebuddy decisions and reports them in details', ()
   assert.match(src, /const codebuddyDecisions = \[\]/);
   assert.match(src, /preview\.agentType === 'codebuddy'/);
   assert.match(src, /agentType: 'codebuddy'/);
-  assert.match(src, /codebuddy: \{ imported: codebuddyResult\.imported/);
+  assert.match(src, /codebuddy: \{\s*imported: codebuddyResult\.imported \|\| 0,\s*skipped: codebuddyResult\.skipped \|\| 0,\s*runtimeApplied: codebuddyRuntimeApplied,\s*\}/);
   // conflict 注解按 agentType 选择对应存储
   assert.match(src, /p\.agentType === 'codebuddy' \? codebuddyStored/);
 });
@@ -358,4 +358,320 @@ test('import/export completion messages only mention CodeBuddy when a codebuddy 
     importSrc,
     /codebuddyExported > 0 \? 'settings\.exportDoneWithCodebuddy' : 'settings\.exportDone'/,
   );
+});
+
+// ---------------------------------------------------------------------------
+// D. 运行时桥接（上线前审查 C6）：真实注册系统导入/导出 IPC
+//    假 ipcMain + 假 dialog + sql.js 内存库；runtime 是运行时 conf 的可变替身。
+//    不启动应用、不读真实 conf，全部使用假密钥 fixture。
+// ---------------------------------------------------------------------------
+
+const os = require('os');
+const ELECTRON_DIR = path.join(ROOT, 'packages', 'agent', 'electron');
+const EXPORT_IPC_PATH = path.join(ELECTRON_DIR, 'db', 'export', 'systemExportIpc.js');
+const IMPORT_IPC_PATH = path.join(ELECTRON_DIR, 'db', 'import', 'systemImportIpc.js');
+const { CORE_CHANNELS } = require('../packages/agent/shared/ipcChannels');
+const C6_TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-cb-c6-'));
+process.on('exit', () => {
+  try { fs.rmSync(C6_TMP, { recursive: true, force: true }); } catch (_) {}
+});
+
+function stubModule(resolvedPath, exports) {
+  require.cache[resolvedPath] = { id: resolvedPath, filename: resolvedPath, loaded: true, exports, children: [], paths: [] };
+}
+
+// IPC 模块在加载时解构捕获 electron.dialog / db getDb：stub 只能装一次，
+// 之后每个 harness 经这个共享 holder 切换当前用例的库与保存路径
+const C6_SHARED = { db: null, saveTarget: '' };
+try {
+  stubModule(require.resolve('electron', { paths: [path.dirname(EXPORT_IPC_PATH)] }), {
+    dialog: { showSaveDialog: async () => ({ canceled: !C6_SHARED.saveTarget, filePath: C6_SHARED.saveTarget }) },
+  });
+} catch (_) { /* electron 不可解析时用例会直接暴露 */ }
+stubModule(path.join(ELECTRON_DIR, 'db', 'index.js'), {
+  getDb: async () => C6_SHARED.db,
+  persistDb: async () => {},
+});
+
+const CODEX_FIXTURE = { name: 'Codex Pro', key: 'sk-codex-fixture', url: 'https://codex.example', model: 'gpt-x' };
+const CLAUDE_FIXTURE = {
+  name: 'Claude Pro',
+  key: 'sk-claude-fixture',
+  url: 'https://claude.example',
+  config: { env: { ANTHROPIC_AUTH_TOKEN: 'sk-claude-fixture', ANTHROPIC_BASE_URL: 'https://claude.example' } },
+};
+
+/**
+ * @param {object} opts
+ * @param {object} opts.db sql.js 内存库
+ * @param {object} opts.runtime 运行时 conf 替身（会被导入写入覆盖）
+ * @param {string} [opts.saveTarget] 导出对话框返回的路径（空 = 用户取消）
+ * @param {boolean} [opts.withRuntimeDeps=false] 是否注入 readCodebuddyRuntime / writeCodebuddyRuntime
+ *   （false = 修复前的 deps 形态，用于“无 codebuddy 配置时结果不变”的对照）
+ * @param {boolean} [opts.withLegacyProviders=false] 是否带上 claude/codex fixture
+ */
+function createSystemIpc({ db, runtime, saveTarget = '', withRuntimeDeps = true, withLegacyProviders = false }) {
+  const handlers = {};
+  const writes = [];
+  C6_SHARED.db = db;
+  C6_SHARED.saveTarget = saveTarget;
+  const deps = {
+    getDb: async () => db,
+    userDataDir: C6_TMP,
+    readCodexProviders: () => (withLegacyProviders ? { providers: [CODEX_FIXTURE], activeIdx: 0 } : null),
+    claudeGetConfig: () => (withLegacyProviders
+      ? { providers: [CLAUDE_FIXTURE], activeIdx: 0 }
+      : { providers: [], activeIdx: -1 }),
+    claudeSetConfig() {},
+    ...(withRuntimeDeps ? {
+      readCodebuddyRuntime: () => ({ ...runtime }),
+      writeCodebuddyRuntime: (next) => { writes.push({ ...next }); Object.assign(runtime, next); },
+    } : {}),
+  };
+  const { registerSystemExportIpc } = require(EXPORT_IPC_PATH);
+  const { registerSystemImportIpc } = require(IMPORT_IPC_PATH);
+  const ipcMain = { handle(channel, fn) { handlers[channel] = fn; } };
+  registerSystemExportIpc(ipcMain, deps);
+  registerSystemImportIpc(ipcMain, deps);
+  return { handlers, writes };
+}
+
+/** 去掉每次导出都会变的字段（随机行 id / tempId / conflict 注解）后比较解析结果 */
+const comparableProviders = (providers) => providers.map(({ id, tempId, conflict, ...rest }) => {
+  const metadata = rest.metadata ? { ...rest.metadata } : rest.metadata;
+  if (metadata?.ccSwitch) metadata.ccSwitch = { ...metadata.ccSwitch, id: '<row-id>' };
+  return { ...rest, metadata };
+});
+
+test('C6 runtime → export: no SQLite row + a runtime channel exports one synthesized codebuddy row', async () => {
+  const db = await createFreshDb();
+  try {
+    const runtime = { apiKey: FAKE_KEY, baseUrl: 'https://runtime.example/v1', model: 'GLM-5.3', permissionMode: 'auto' };
+    const target = path.join(C6_TMP, 'rt-export.sql');
+    const { handlers } = createSystemIpc({ db, runtime, saveTarget: target });
+
+    const preview = await handlers[CORE_CHANNELS.CONFIG_EXPORT_PREVIEW]();
+    assert.equal(preview.ok, true);
+    assert.equal(preview.codebuddyCount, 1);
+    assert.equal(preview.codebuddyActiveIdx, 0);
+    assert.equal(preview.hasSecrets, true);
+
+    const saved = await handlers[CORE_CHANNELS.CONFIG_EXPORT_SAVE]({}, { includeSecrets: true });
+    assert.equal(saved.ok, true, saved.error);
+    assert.equal(saved.codebuddyCount, 1);
+    const parsed = parseCcSwitchExport(fs.readFileSync(target, 'utf8'));
+    const cb = parsed.providers.filter((p) => p.agentType === 'codebuddy');
+    assert.equal(cb.length, 1);
+    assert.equal(cb[0].name, 'CodeBuddy');
+    assert.deepEqual(cb[0].config, {
+      key: FAKE_KEY, url: 'https://runtime.example/v1', model: 'GLM-5.3', permissionMode: 'auto',
+    });
+
+    // 脱敏导出：key 清空，其余字段保留，密钥不出现在文件里
+    const redacted = await handlers[CORE_CHANNELS.CONFIG_EXPORT_SAVE]({}, { includeSecrets: false });
+    assert.equal(redacted.ok, true, redacted.error);
+    const sql = fs.readFileSync(target, 'utf8');
+    assert.equal(sql.includes(FAKE_KEY), false, '脱敏导出不得带出密钥');
+    assert.deepEqual(parseCcSwitchExport(sql).providers[0].config, {
+      key: '', url: 'https://runtime.example/v1', model: 'GLM-5.3', permissionMode: 'auto',
+    });
+  } finally {
+    db.close();
+  }
+});
+
+test('C6: with no codebuddy config at all (official login only) the export is identical to the pre-fix deps shape', async () => {
+  const run = async (withRuntimeDeps) => {
+    const db = await createFreshDb();
+    try {
+      const target = path.join(C6_TMP, `none-${withRuntimeDeps}.sql`);
+      const { handlers } = createSystemIpc({
+        db,
+        saveTarget: target,
+        withRuntimeDeps,
+        withLegacyProviders: true,
+        // 仅官方登录态：运行时没有 key / url（model 可能留着上次选的默认模型，不算配置）
+        runtime: { apiKey: '', baseUrl: '', model: 'glm-5.3', permissionMode: 'readonly' },
+      });
+      const preview = await handlers[CORE_CHANNELS.CONFIG_EXPORT_PREVIEW]();
+      const saved = await handlers[CORE_CHANNELS.CONFIG_EXPORT_SAVE]({}, { includeSecrets: true });
+      return { preview, saved, parsed: comparableProviders(parseCcSwitchExport(fs.readFileSync(target, 'utf8')).providers) };
+    } finally {
+      db.close();
+    }
+  };
+  const before = await run(false); // 修复前的 deps 形态
+  const after = await run(true);
+
+  for (const r of [before, after]) {
+    assert.equal(r.preview.ok, true);
+    assert.equal(r.preview.codebuddyCount, 0);
+    assert.equal(r.preview.codebuddyActiveIdx, -1);
+    assert.equal(r.saved.ok, true, r.saved.error);
+    assert.equal(r.saved.codebuddyCount, 0);
+    assert.equal(r.saved.exported, 2);
+    assert.equal(r.parsed.some((p) => p.agentType === 'codebuddy'), false);
+  }
+  assert.deepEqual(after.preview, before.preview);
+  const { filePath: _fp0, ...savedBefore } = before.saved;
+  const { filePath: _fp1, ...savedAfter } = after.saved;
+  assert.deepEqual(savedAfter, savedBefore);
+  assert.deepEqual(after.parsed, before.parsed, 'claude/codex 行逐字段一致');
+});
+
+test('C6: SQLite codebuddy rows win — the runtime channel does not add a second row', async () => {
+  const db = await createFreshDb();
+  try {
+    const sql = buildProviderSqlExport({ codebuddyProviders: [LEGACY_PROVIDER], includeSecrets: true });
+    const previewProviders = parseWithTempIds(sql).filter((p) => p.agentType === 'codebuddy');
+    assert.equal(commitImport(db, {
+      providers: [{ tempId: previewProviders[0].tempId, action: 'add' }],
+      previewProviders, existingProviders: [], agentType: 'codebuddy', source: 'cc-switch', sourcePath: null,
+    }).ok, true);
+
+    const target = path.join(C6_TMP, 'sqlite-wins.sql');
+    const { handlers } = createSystemIpc({
+      db,
+      runtime: { apiKey: 'sk-runtime-fixture', baseUrl: 'https://runtime.example/v1', model: 'm', permissionMode: 'readonly' },
+      saveTarget: target,
+    });
+    const preview = await handlers[CORE_CHANNELS.CONFIG_EXPORT_PREVIEW]();
+    assert.equal(preview.codebuddyCount, 1);
+    const saved = await handlers[CORE_CHANNELS.CONFIG_EXPORT_SAVE]({}, { includeSecrets: true });
+    assert.equal(saved.codebuddyCount, 1);
+    const cb = parseCcSwitchExport(fs.readFileSync(target, 'utf8')).providers.filter((p) => p.agentType === 'codebuddy');
+    assert.equal(cb.length, 1);
+    assert.equal(cb[0].name, 'GLM Coding', 'SQLite 行原样导出');
+    assert.equal(fs.readFileSync(target, 'utf8').includes('sk-runtime-fixture'), false);
+  } finally {
+    db.close();
+  }
+});
+
+/** 写一份可被 CONFIG_IMPORT_COMMIT 重新解析的 .sql，并返回预览（带 tempId） */
+async function importFile(handlers, name, exportOpts) {
+  const filePath = path.join(C6_TMP, name);
+  fs.writeFileSync(filePath, buildProviderSqlExport({ includeSecrets: true, ...exportOpts }), 'utf8');
+  const preview = await handlers[CORE_CHANNELS.CONFIG_IMPORT_PREVIEW]({}, { source: 'cc-switch', filePath });
+  assert.equal(preview.ok, true, (preview.warnings || []).join('; '));
+  return { filePath, providers: preview.providers };
+}
+
+const addAll = (providers) => providers.map((p) => ({ tempId: p.tempId, action: 'add' }));
+
+test('C6 import → runtime: the active imported codebuddy channel is written into the runtime conf', async () => {
+  const db = await createFreshDb();
+  try {
+    const runtime = { apiKey: 'sk-runtime-fixture', baseUrl: 'https://runtime.example/v1', model: 'm', permissionMode: 'readonly' };
+    const { handlers, writes } = createSystemIpc({ db, runtime });
+    const { filePath, providers } = await importFile(handlers, 'import-active.sql', {
+      codexProviders: [CODEX_FIXTURE],
+      codebuddyProviders: [
+        { ...LEGACY_PROVIDER, name: 'GLM Backup A', url: 'https://a.example/v1' },
+        { ...LEGACY_PROVIDER, name: 'GLM Backup B', url: 'https://b.example/v1', permissionMode: 'readonly' },
+      ],
+      codebuddyActiveIdx: 1,
+      includeActive: true, // 文件标记 B 为当前渠道
+    });
+    assert.equal(providers.filter((p) => p.agentType === 'codebuddy').length, 2);
+
+    const result = await handlers[CORE_CHANNELS.CONFIG_IMPORT_COMMIT]({}, {
+      source: 'cc-switch', filePath, providers: addAll(providers),
+    });
+    assert.equal(result.ok, true, (result.warnings || []).join('; '));
+    assert.equal(result.details.codebuddy.imported, 2);
+    assert.equal(result.details.codebuddy.runtimeApplied, true);
+
+    // 运行时：只写激活渠道那一条（B），四个字段齐全
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0], {
+      apiKey: FAKE_KEY, baseUrl: 'https://b.example/v1', model: 'GLM-5.3', permissionMode: 'readonly',
+    });
+    assert.deepEqual(runtime, writes[0]);
+
+    // SQLite：两条都落库，且保持既有语义（导入不自动激活）
+    const stored = getProviders(db, 'codebuddy');
+    assert.deepEqual(stored.providers.map((p) => p.name), ['GLM Backup A', 'GLM Backup B']);
+    assert.equal(stored.activeIdx, -1);
+    // codex 不受影响
+    assert.equal(getProviders(db, 'codex').providers.length, 1);
+    assert.equal((await handlers[CORE_CHANNELS.CONFIG_EXPORT_PREVIEW]()).codexCount, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test('C6 import → runtime: without an active mark the first imported channel is applied; a redacted import never wipes the runtime key', async () => {
+  const db = await createFreshDb();
+  try {
+    // ① 文件未标记当前渠道 → 取第一条
+    const runtime = { apiKey: '', baseUrl: '', model: '', permissionMode: 'readonly' };
+    const first = createSystemIpc({ db, runtime });
+    const fileA = await importFile(first.handlers, 'import-no-active.sql', {
+      codebuddyProviders: [
+        { ...LEGACY_PROVIDER, name: 'A', url: 'https://a.example/v1' },
+        { ...LEGACY_PROVIDER, name: 'B', url: 'https://b.example/v1' },
+      ],
+      includeActive: false,
+    });
+    const resA = await first.handlers[CORE_CHANNELS.CONFIG_IMPORT_COMMIT]({}, {
+      source: 'cc-switch', filePath: fileA.filePath, providers: addAll(fileA.providers),
+    });
+    assert.equal(resA.details.codebuddy.runtimeApplied, true);
+    assert.equal(first.writes.length, 1);
+    assert.equal(first.writes[0].baseUrl, 'https://a.example/v1');
+
+    // ② 脱敏文件（key 为空）导入到已有 key 的运行时：SQLite 照常落库，运行时不被清空
+    const redacted = createSystemIpc({ db, runtime: { ...runtime, apiKey: 'sk-keep-me-fixture' } });
+    const fileB = await importFile(redacted.handlers, 'import-redacted.sql', {
+      codebuddyProviders: [{ ...LEGACY_PROVIDER, name: 'Redacted', url: 'https://r.example/v1' }],
+      includeSecrets: false,
+      includeActive: true,
+      codebuddyActiveIdx: 0,
+    });
+    const resB = await redacted.handlers[CORE_CHANNELS.CONFIG_IMPORT_COMMIT]({}, {
+      source: 'cc-switch', filePath: fileB.filePath, providers: addAll(fileB.providers),
+    });
+    assert.equal(resB.ok, true);
+    assert.equal(resB.details.codebuddy.imported, 1);
+    assert.equal(resB.details.codebuddy.runtimeApplied, false);
+    assert.equal(redacted.writes.length, 0, '运行时未被写入');
+    assert.equal(getProviders(db, 'codebuddy').providers.length, 3, 'SQLite 照常落库');
+    assert.equal(resB.warnings.some((w) => /no API Key/.test(w)), true, '给出提示');
+    assert.equal(JSON.stringify(resB).includes('sk-keep-me-fixture'), false, '返回值不得带出密钥');
+  } finally {
+    db.close();
+  }
+});
+
+test('C6: an import without codebuddy rows leaves the runtime conf untouched', async () => {
+  const db = await createFreshDb();
+  try {
+    const runtime = { apiKey: 'sk-keep-me-fixture', baseUrl: 'https://runtime.example/v1', model: 'm', permissionMode: 'auto' };
+    const { handlers, writes } = createSystemIpc({ db, runtime });
+    const file = await importFile(handlers, 'import-codex-only.sql', { codexProviders: [CODEX_FIXTURE] });
+    const result = await handlers[CORE_CHANNELS.CONFIG_IMPORT_COMMIT]({}, {
+      source: 'cc-switch', filePath: file.filePath, providers: addAll(file.providers),
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.details.codex.imported, 1);
+    assert.deepEqual(result.details.codebuddy, { imported: 0, skipped: 0, runtimeApplied: false });
+    assert.equal(writes.length, 0);
+    assert.deepEqual(runtime, { apiKey: 'sk-keep-me-fixture', baseUrl: 'https://runtime.example/v1', model: 'm', permissionMode: 'auto' });
+  } finally {
+    db.close();
+  }
+});
+
+test('C6: the production entry wires the codebuddy runtime conf into the system import/export deps', () => {
+  // electron/index.js：deps 带上运行时读写（可选依赖，claude/codex 路径不读它们）
+  const entrySrc = readRepo('packages/agent/electron/index.js');
+  assert.match(entrySrc, /readCodebuddyRuntime: readCodebuddyRequestRuntime,/);
+  assert.match(entrySrc, /writeCodebuddyRuntime: writeCodebuddyRequestRuntime,/);
+
+  // codebuddyAgent：SET_API_CONFIG 与系统导入共用同一个写入函数（只写传入字段）
+  const agentSrc = readRepo('packages/agent/electron/codebuddyAgent.js');
+  assert.match(agentSrc, /function writeCodebuddyRequestRuntime\(/);
+  assert.match(agentSrc, /SET_API_CONFIG, \(_, payload = \{\}\) => \{\s*writeCodebuddyRequestRuntime\(payload\);\s*return \{ ok: true \};\s*\}\)/);
+  assert.match(agentSrc, /\n\s+writeCodebuddyRequestRuntime,\s*\n\s+buildCodebuddyAgentDonePayload,/);
 });

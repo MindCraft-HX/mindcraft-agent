@@ -92,6 +92,22 @@ function readCodebuddyRequestRuntime() {
   };
 }
 
+/**
+ * 写运行时渠道配置：只写传入（!== undefined）的字段。
+ * SET_API_CONFIG（设置页）与系统级导入（C6：导入成功后把激活渠道落到运行时）共用。
+ */
+function writeCodebuddyRequestRuntime({ apiKey, baseUrl, model, permissionMode } = {}) {
+  if (apiKey !== undefined) codebuddyRuntimeConf.set('codebuddyApiKey', String(apiKey || '').trim());
+  if (baseUrl !== undefined) codebuddyRuntimeConf.set('codebuddyBaseUrl', String(baseUrl || '').trim());
+  if (model !== undefined) codebuddyRuntimeConf.set('codebuddyModel', String(model || '').trim());
+  if (permissionMode !== undefined) {
+    const normalized = String(permissionMode).trim() === PERMISSION_MODES.AUTO
+      ? PERMISSION_MODES.AUTO
+      : PERMISSION_MODES.READONLY;
+    codebuddyRuntimeConf.set('codebuddyPermissionMode', normalized);
+  }
+}
+
 // ---- 会话状态（与 codexAgent 同构的轻量版） ----
 
 /** @type {Map<string, object>} sessionId → run state */
@@ -188,16 +204,8 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       permissionMode: rt.permissionMode,
     };
   });
-  ipcMain.handle(CODEBUDDY_CHANNELS.SET_API_CONFIG, (_, { apiKey, baseUrl, model, permissionMode } = {}) => {
-    if (apiKey !== undefined) codebuddyRuntimeConf.set('codebuddyApiKey', String(apiKey || '').trim());
-    if (baseUrl !== undefined) codebuddyRuntimeConf.set('codebuddyBaseUrl', String(baseUrl || '').trim());
-    if (model !== undefined) codebuddyRuntimeConf.set('codebuddyModel', String(model || '').trim());
-    if (permissionMode !== undefined) {
-      const normalized = String(permissionMode).trim() === PERMISSION_MODES.AUTO
-        ? PERMISSION_MODES.AUTO
-        : PERMISSION_MODES.READONLY;
-      codebuddyRuntimeConf.set('codebuddyPermissionMode', normalized);
-    }
+  ipcMain.handle(CODEBUDDY_CHANNELS.SET_API_CONFIG, (_, payload = {}) => {
+    writeCodebuddyRequestRuntime(payload);
     return { ok: true };
   });
 
@@ -932,6 +940,7 @@ module.exports = {
   scanCodebuddySessions,
   getCodebuddyProjectsDir,
   readCodebuddyRequestRuntime,
+  writeCodebuddyRequestRuntime,
   buildCodebuddyAgentDonePayload,
   codebuddySessions,
   __test__: {
