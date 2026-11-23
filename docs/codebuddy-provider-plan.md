@@ -92,6 +92,7 @@
 - 开发分支：`feature/codebuddy-provider`（自 `develop` 切出，方案文档已随分支提交）。
 - 按阶段分批提交，提交信息遵循项目现有风格（`feat(codebuddy): ...` / `fix(codebuddy): ...`）。
 - 不 push、不合回 develop，除非用户明确要求。
+- 2026-11-23 起：开发目录改为 git worktree `mindcraft-agent-codebuddy`（同仓独立检出本分支），主目录停 `develop` 归另一会话使用——主目录只读参考，不写不构建；`develop` 已提交的主线更新经 `git merge develop` 同步进本分支；`node_modules` 为指向主目录的 junction，共享依赖，禁止删除/重装，尽量不新增依赖。
 
 ### 2.4 明确不做
 
@@ -312,3 +313,5 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 - 2026-11-19 P1 完成：provider 骨架落地（`CODEBUDDY_CHANNELS` 26 通道、environment/cliCapabilities/cliTransport/streamTransform/sessionScan/environmentIpc 六模块 + codebuddyAgent.js 最小闭环 + 存储层枚举注册）。实测补充两项进 A.7（stdin 传 prompt、apiKeySource 会话级语义）。npm test 全量 440 绿（含 codebuddy 44 用例）；门禁冒烟 `tests/e2e/smoke-codebuddy-p1.cjs` 真实 CLI 全链路 SMOKE OK（探测/配置/对话流式/工具 item/metrics/abort）。**注**：门禁中"设置页探测/流式渲染"的 UI 部分属 P2 前端范围，P1 以主进程级 IPC 冒烟等价覆盖。
 - 2026-11-19 P0 补充 2（渠道策略升级）：渠道体系整体盘点 + 双协议移植验证（A.8）——kimi(chat) 与 GLM(responses) 两类 OpenAI 兼容渠道实测移植成功；Anthropic 渠道优先匹配同厂商 codex 侧端点而非自行转换；豆包等无 OpenAI 端点渠道列候选交用户确认；channelPort.js 转换模块规格定型（P2 用）。
 - 2026-11-19 P0 补充 3（登录一等特性）：A.6 升级为定案——node-pty 实测登录机器形态（信任对话框 → 四选一菜单 → 轮询等待 → 可提取授权 URL + ASCII 二维码）；`loginStreamParser.js` 解析模块落地 + 6 用例单测全绿（P2 In-App Login 直接消费）；真实扫码后的官方通道 fixtures 与 token 刷新观察列入用户协助清单。
+- 2026-11-19 P2 批次 A 完成（e055450，主进程地基）：`historyReader.js`（transcript → 与 streamTransform 同构归一事件，历史恢复与实时流共用渲染）、`channelPort.js`（A.8 三类转换落地，modelsMode 输出 `${MC_CB_PORT_<HASH>}` 引用）、`loginHost.js`（pty 托管状态机：信任对话框确认 → `/login`+`\r` 分步重试 → URL 提取 → 成功双信号 TUI 文案/local_storage userId entry + `probeCodebuddyLoginChannel` 权威探活；全依赖注入可 mock）、cliTransport 图片输入（stdin `--input-format stream-json` + CC 兼容 base64 blocks）、codebuddyAgent 会话生命周期（GET_SESSION/GET_SESSION_TITLE/DELETE_SESSION/RENAME_SESSION）+ LOGIN/PORT 通道 + AGENT_QUERY images。测试 +34 用例，全量 1158 绿，泄漏扫描 CLEAN。
+- 2026-11-19 渲染端接线完成（bb4965e）：`agentRegistry.js` codeBuddy 定义注册（provider 白名单 +codebuddy、图标 `icon-mindcraft-kaifazhepingtai`、webSearch/approvals=false）、`agentProtocol.mjs` VALID_AGENTS +codeBuddy、preload 28 个 `codebuddy*` 桥接方法（含 LOGIN_STATE 推送监听，mock parity 验证）、`tabProviderAdapter.mjs` `createCodebuddyTabAdapter`（run_mode 两档，默认 readonly）。2026-11-23 合并 develop（beta.46，7eb43a5）后全量 719+440 绿。
