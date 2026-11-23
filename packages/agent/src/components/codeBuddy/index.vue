@@ -670,6 +670,14 @@ const { saveHistory, flushOnUnload, loadHistory, getLastProjectCwd, setLastProje
   getMsgId: () => msgId, setMsgId: v => { msgId = v },
   makeRestoredChat,
   filterMessage: filterCodebuddySystemMessages,
+  // 会话列表没存上（磁盘满 / 目录无权限 / 文件被占用）：不说一声，重启后最近的会话
+  // 丢了也无从察觉（上线前审查 E2）。连续失败只提示一次
+  onPersistFailed: (error) => {
+    ElMessage.warning({
+      message: t('agent.codebuddyPersistFailed', { reason: String(error || 'unknown') }),
+      duration: 6000,
+    })
+  },
 })
 
 const confirmDialogRef = ref(null)

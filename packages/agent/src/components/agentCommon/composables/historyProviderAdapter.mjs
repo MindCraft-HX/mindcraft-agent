@@ -383,6 +383,8 @@ export function createCodexHistoryAdapter({
  * @param {Function} deps.isSuspiciousSlashChat - ghost slash-chat detection
  * @param {Function} deps.isMeaningfulCodebuddyLocalDraft - from codexEmptyDraft (agentCommon)
  * @param {Function} deps.filterMessage - provider-specific message filter
+ * @param {Function} [deps.onSaveFailed] - (error: string) => void，会话列表落盘失败时回调
+ *        （上线前审查 E2：连续失败只报第一次，成功后复位）
  * @returns {object} adapter for useAgentHistory
  */
 export function createCodebuddyHistoryAdapter({
@@ -390,8 +392,24 @@ export function createCodebuddyHistoryAdapter({
   isSuspiciousSlashChat,
   isMeaningfulCodebuddyLocalDraft,
   filterMessage,
+  onSaveFailed = null,
 }) {
   const cooldownGuard = createSaveCooldownGuard(500)
+
+  // 落盘失败提示去抖：保存按 500ms 冷却连续触发，失败期间只报第一次，成功后复位。
+  // 此前主进程写失败恒回 true，界面无从得知会话列表没存上（重启后最近的会话就没了）
+  let saveFailureReported = false
+  function reportSaveResult(result) {
+    if (result?.ok === false) {
+      if (saveFailureReported) return
+      saveFailureReported = true
+      const error = String(result.error || '')
+      console.warn('[codebuddy] panel state save failed:', error)
+      if (typeof onSaveFailed === 'function') onSaveFailed(error)
+      return
+    }
+    saveFailureReported = false
+  }
 
   function scoreRestoredChat(chat) {
     const messagesCount = Array.isArray(chat?.messages) ? chat.messages.length : 0
@@ -504,14 +522,18 @@ export function createCodebuddyHistoryAdapter({
     async saveAsync(payload, { force = false } = {}) {
       if (!force && cooldownGuard()) return
       try {
-        await window.electronAPI?.codebuddySaveCodePanelState?.(payload)
-      } catch (_) {}
+        reportSaveResult(await window.electronAPI?.codebuddySaveCodePanelState?.(payload))
+      } catch (e) {
+        reportSaveResult({ ok: false, error: e?.message || String(e) })
+      }
     },
 
     saveSync(payload) {
       try {
-        window.electronAPI?.codebuddySaveCodePanelStateSync?.(payload)
-      } catch (_) {}
+        reportSaveResult(window.electronAPI?.codebuddySaveCodePanelStateSync?.(payload))
+      } catch (e) {
+        reportSaveResult({ ok: false, error: e?.message || String(e) })
+      }
     },
 
     async loadRemote() {

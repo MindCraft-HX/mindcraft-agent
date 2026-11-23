@@ -817,6 +817,7 @@
 		"codebuddyExecError": "执行异常",
 		"codebuddySendRejected": "CodeBuddy 未能接收这条消息：{reason}",
 		"codebuddyDeleteFailed": "删除 CodeBuddy 会话失败：{reason}",
+		"codebuddyPersistFailed": "CodeBuddy 会话列表保存失败（{reason}），重启后可能丢失最近的会话",
 		"cbLoginTitle": "登录状态",
 		"cbLoginStart": "应用内登录",
 		"cbLoginStarting": "启动中…",

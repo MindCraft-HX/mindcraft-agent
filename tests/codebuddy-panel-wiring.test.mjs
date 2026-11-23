@@ -1,21 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createCodebuddyHistoryAdapter } from '../packages/agent/src/components/agentCommon/composables/historyProviderAdapter.mjs'
 
 /**
- * CodeBuddy 面板接线核对（上线前审查 P3-1 / P3-7 / P3-8 / P3-11 的回归测试）。
+ * CodeBuddy 面板接线核对（上线前审查 P3-1 / P3-7 / P3-8 / P3-11 / E2 的回归测试）。
  *
  * 这几处修复都在 .vue 的模板 / 事件处理里，node 下跑不了组件，这里核对「接了哪根线」；
  * 能脱离组件跑的纯逻辑另有行为测试：
  *   - P3-7：loginStatusModel.mjs 的进度归一（codebuddy-login-status-model.test.mjs）、
  *           主进程 already_running / GET_STATUS 带回进度（codebuddy-agent-resume.test.cjs）
  *   - P3-11：这里把 _normCwd 抠出来真跑一遍
+ *   - E2：history adapter 不依赖组件，这里直接跑（存盘失败的去抖与回调）
  */
 
 const PANEL_DIR = '../packages/agent/src/components/codeBuddy/'
 
 /** 读源码并统一成 LF（工作区里不少文件是 CRLF，片段的结束标记按 LF 写） */
 const read = (rel) => fs.readFileSync(new URL(PANEL_DIR + rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+
+/** 面板之外的仓库源码（路径相对仓库根） */
+const readRepo = (rel) => fs.readFileSync(new URL('../' + rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 /** 取 startMarker 起到 endMarker 之前的源码片段；任一标记找不到即失败（防止重构后静默空转） */
 function slice(source, startMarker, endMarker) {
@@ -132,4 +137,109 @@ test('P3-11: 编排 ensure-session 用 findProjectByCwd（斜杠方向 / 尾斜�
   // 不是「归一过头」：不同路径仍然不同
   assert.notEqual(normalize('d:/work/demo'), normalize('d:/work/demo2'))
   assert.notEqual(normalize('d:/work/demo'), normalize('e:/work/demo'))
+})
+
+// ---------------------------------------------------------------------------
+// E2：会话列表没存上要传到界面上
+// ---------------------------------------------------------------------------
+
+test('E2: 会话列表落盘失败——adapter 连续失败只报一次，成功后复位，IPC 抛错同样算失败', async () => {
+  const reported = []
+  const warns = []
+  const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const prevWarn = console.warn
+  let outcome = { ok: true }
+  globalThis.window = {
+    electronAPI: {
+      codebuddySaveCodePanelState: async () => outcome,
+      codebuddySaveCodePanelStateSync: () => outcome,
+    },
+  }
+  console.warn = (...args) => warns.push(args.join(' '))
+  try {
+    const adapter = createCodebuddyHistoryAdapter({
+      buildPersistableChat: c => c,
+      isSuspiciousSlashChat: () => false,
+      isMeaningfulCodebuddyLocalDraft: () => true,
+      filterMessage: arr => arr,
+      onSaveFailed: (error) => reported.push(String(error)),
+    })
+    const payload = { projects: [] }
+
+    // 保存成功：不报
+    await adapter.saveAsync(payload, { force: true })
+    assert.deepEqual(reported, [])
+
+    // 连续失败：保存按冷却连续触发，只提示第一次（日志也只记一次）
+    // 修复前：主进程写失败恒回 true，这里永远收不到失败
+    outcome = { ok: false, error: 'EPERM' }
+    await adapter.saveAsync(payload, { force: true })
+    await adapter.saveAsync(payload, { force: true })
+    adapter.saveSync(payload)
+    assert.deepEqual(reported, ['EPERM'])
+    assert.equal(warns.length, 1)
+    assert.match(warns[0], /EPERM/)
+
+    // 成功一次后复位：下一次失败要再提示
+    outcome = { ok: true }
+    await adapter.saveAsync(payload, { force: true })
+    outcome = { ok: false, error: 'ENOSPC' }
+    adapter.saveSync(payload)
+    assert.deepEqual(reported, ['EPERM', 'ENOSPC'])
+
+    // IPC 本身抛错（invoke 被拒绝 / preload 断掉）同样算失败
+    outcome = { ok: true }
+    await adapter.saveAsync(payload, { force: true })
+    globalThis.window.electronAPI.codebuddySaveCodePanelState = async () => { throw new Error('ipc broken') }
+    await adapter.saveAsync(payload, { force: true })
+    assert.equal(reported.at(-1), 'ipc broken')
+    globalThis.window.electronAPI.codebuddySaveCodePanelState = async () => ({ ok: true })
+    await adapter.saveAsync(payload, { force: true })
+    globalThis.window.electronAPI.codebuddySaveCodePanelStateSync = () => { throw new Error('sync broken') }
+    adapter.saveSync(payload)
+    assert.deepEqual(reported, ['EPERM', 'ENOSPC', 'ipc broken', 'sync broken'])
+
+    // 不在 Electron 里（没有 electronAPI）：不算落盘失败，也不抛
+    globalThis.window = {}
+    reported.length = 0
+    await adapter.saveAsync(payload, { force: true })
+    adapter.saveSync(payload)
+    assert.deepEqual(reported, [])
+
+    // 没接回调的面板照常工作
+    const bare = createCodebuddyHistoryAdapter({ buildPersistableChat: c => c, onSaveFailed: null })
+    globalThis.window = { electronAPI: { codebuddySaveCodePanelState: async () => ({ ok: false, error: 'EPERM' }) } }
+    await bare.saveAsync(payload, { force: true })
+  } finally {
+    console.warn = prevWarn
+    if (prevWindow) Object.defineProperty(globalThis, 'window', prevWindow)
+    else delete globalThis.window
+  }
+})
+
+test('E2: 落盘失败一路接到界面——主进程返回真实结果，面板提示里带上原因', () => {
+  // 主进程：两个保存通道都原样返回 store 的 { ok, error }
+  // 修复前：async 处理器隐式返回 true、sync 通道回 event.returnValue = true
+  const agent = readRepo('packages/agent/electron/codebuddyAgent.js')
+  const save = slice(agent, "ipcMain.handle(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE, (_, payload) =>", '\n')
+  // 片段截到行尾：…(_, payload) => writeCodebuddyPanelState(payload));
+  assert.match(save, /=> writeCodebuddyPanelState\(payload\)\);$/)
+  assert.doesNotMatch(save, /return true/)
+  const saveSync = slice(agent, 'ipcMain.on(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE_SYNC, (event, payload) => {', '\n  })')
+  assert.match(saveSync, /event\.returnValue = writeCodebuddyPanelState\(payload\)/)
+  assert.doesNotMatch(saveSync, /returnValue = true/)
+
+  // 渲染端 composable：把面板的回调交给 adapter
+  const composable = read('composables/useCodebuddyHistory.js')
+  assert.match(composable, /onPersistFailed = null,/)
+  assert.match(composable, /onSaveFailed: onPersistFailed,/)
+
+  // 面板：失败时提示用户，文案里带失败原因
+  const panel = read('index.vue')
+  const call = slice(panel, 'useCodebuddyHistory({', '\n})')
+  const handler = slice(call, 'onPersistFailed: (error) => {', '\n  },')
+  assert.match(handler, /ElMessage\.warning\(\{/)
+  assert.match(handler, /message: t\('agent\.codebuddyPersistFailed', \{ reason: String\(error \|\| 'unknown'\) \}\)/)
+  // 失败提示不能是「静默 console」
+  assert.doesNotMatch(handler, /console\./)
 })

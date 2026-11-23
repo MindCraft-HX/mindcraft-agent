@@ -48,6 +48,14 @@ function createCodebuddyPanelStateStore({ userDataDir, fsImpl = fs, consoleImpl 
     }
   }
 
+  /**
+   * 原子写 panel state。
+   * @returns {{ ok: boolean, error: string }}
+   *   失败不再只落一条日志就当成功（上线前审查 E2）：磁盘满 / 目录无权限 / 目标文件被
+   *   占用时 rename 会抛错，此前 IPC 恒返回 true——渲染端无从得知会话列表没存上，
+   *   重启后最近的会话就没了。error 取系统错误码（EACCES / ENOSPC / EPERM …），
+   *   没有错误码时取错误消息。
+   */
   function writePanelState(payload) {
     try {
       const dir = path.dirname(PANEL_STATE_FILE);
@@ -55,8 +63,10 @@ function createCodebuddyPanelStateStore({ userDataDir, fsImpl = fs, consoleImpl 
       const tmp = `${PANEL_STATE_FILE}.${process.pid}.tmp`;
       fsImpl.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
       fsImpl.renameSync(tmp, PANEL_STATE_FILE);
+      return { ok: true, error: '' };
     } catch (e) {
       consoleImpl.warn('[codebuddy] writePanelState failed:', e?.message || e, 'file=', PANEL_STATE_FILE);
+      return { ok: false, error: String(e?.code || e?.message || e) };
     }
   }
 

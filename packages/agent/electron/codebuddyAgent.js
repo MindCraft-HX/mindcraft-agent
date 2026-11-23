@@ -571,13 +571,10 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     createCodebuddyPanelStateStore({ userDataDir: getMindCraftUserDataDir() });
 
   ipcMain.handle(CODEBUDDY_CHANNELS.LOAD_CODE_PANEL_STATE, () => readCodebuddyPanelState());
-  ipcMain.handle(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE, (_, payload) => {
-    writeCodebuddyPanelState(payload);
-    return true;
-  });
+  // 返回 { ok, error } 而不是恒 true：渲染端据此提示「会话列表没存上」（上线前审查 E2）
+  ipcMain.handle(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE, (_, payload) => writeCodebuddyPanelState(payload));
   ipcMain.on(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE_SYNC, (event, payload) => {
-    writeCodebuddyPanelState(payload);
-    event.returnValue = true;
+    event.returnValue = writeCodebuddyPanelState(payload);
   });
 
   // ---- P2 批次 A：渠道移植（channelPort 接线，A.8 三类转换） ----
@@ -967,18 +964,30 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       }));
   }
 
-  /** 本地图片文件 → {base64, mediaType}（AGENT_QUERY stdin image blocks 消费形态） */
+  /**
+   * 编排附件单图上限（字节）。编排传入的是本地任意路径：一张几十 MB 的截图 / 录屏
+   * 整读再 base64 会瞬间占掉数倍内存，而模型侧同样收不了（上线前审查 E4）
+   */
+  const CODEBUDDY_ORCH_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+
+  /**
+   * 本地图片文件 → {base64, mediaType}（AGENT_QUERY stdin image blocks 消费形态）。
+   * @returns {{ image: object|null, reason: string }}
+   *   reason = 没带上的原因码（too_large 超过上限 / unreadable 读不到），'' = 已带上
+   */
   function loadLocalImageAsCodebuddyBase64(filePath) {
     try {
       const p = String(filePath || '');
-      if (!p) return null;
+      if (!p) return { image: null, reason: 'unreadable' };
+      // 先看大小再读：超限的文件不进内存
+      if (fs.statSync(p).size > CODEBUDDY_ORCH_IMAGE_MAX_BYTES) return { image: null, reason: 'too_large' };
       const buf = fs.readFileSync(p);
-      if (!buf || !buf.length) return null;
+      if (!buf || !buf.length) return { image: null, reason: 'unreadable' };
       const ext = path.extname(p).toLowerCase();
       const mediaType = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }[ext] || 'image/png';
-      return { base64: buf.toString('base64'), mediaType };
+      return { image: { base64: buf.toString('base64'), mediaType }, reason: '' };
     } catch (_) {
-      return null;
+      return { image: null, reason: 'unreadable' };
     }
   }
 
@@ -1024,13 +1033,37 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     }
     // P3 图片附件：编排 send 的 image_paths（本地绝对路径）读文件转 base64
     // （AGENT_QUERY 消费 {base64, mediaType}，stdin stream-json image blocks）。
-    // 存在性已在编排层校验，此处读失败（权限/竞态删除）跳过并落日志。
+    // 存在性已在编排层校验；此处读不到 / 超过单图上限的跳过、落日志，并在目标会话里
+    // 留一条可见提示——指挥端看着「已附图」，目标却只收到文字，不说一声无从察觉（E4）
     const images = Array.isArray(payload?.images) ? [...payload.images] : [];
+    const skippedImages = [];
     if (Array.isArray(payload?.imagePaths) && payload.imagePaths.length) {
       for (const imgPath of payload.imagePaths) {
-        const conv = loadLocalImageAsCodebuddyBase64(imgPath);
-        if (conv) images.push(conv);
-        else console.log('[codebuddy-orchestrator] orchestrate-image-load-failed', { path: String(imgPath).slice(0, 260) });
+        const loaded = loadLocalImageAsCodebuddyBase64(imgPath);
+        if (loaded.image) {
+          images.push(loaded.image);
+        } else {
+          skippedImages.push({ path: String(imgPath), reason: loaded.reason });
+          console.log('[codebuddy-orchestrator] orchestrate-image-load-failed', {
+            path: String(imgPath).slice(0, 260),
+            reason: loaded.reason,
+          });
+        }
+      }
+    }
+    if (sender && payload?.sessionId) {
+      for (const skipped of skippedImages) {
+        const reasonText = skipped.reason === 'too_large'
+          ? lt('codebuddy.imageSkippedTooLarge', { limitMb: CODEBUDDY_ORCH_IMAGE_MAX_BYTES / (1024 * 1024) })
+          : lt('codebuddy.imageSkippedUnreadable');
+        safeSend(sender, CODEBUDDY_CHANNELS.AGENT_MESSAGE, {
+          sessionId: payload.sessionId,
+          msg: {
+            type: 'system',
+            subtype: 'notice',
+            message: { content: [{ type: 'text', text: lt('codebuddy.imageSkipped', { name: path.basename(skipped.path), reason: reasonText }) }] },
+          },
+        });
       }
     }
     const outcome = await handleCodebuddyAgentQuery({ sender }, {

@@ -25,6 +25,7 @@ export function useCodebuddyHistory({
   setMsgId,
   makeRestoredChat,
   filterMessage,
+  onPersistFailed = null,
 }) {
   // ── ghost chat 检测（与 codeX 同规则：slash 残留不落库） ─────────────
 
@@ -45,6 +46,8 @@ export function useCodebuddyHistory({
     isSuspiciousSlashChat,
     isMeaningfulCodebuddyLocalDraft,
     filterMessage,
+    // 会话列表落盘失败（磁盘满 / 文件被占用）：面板据此提示用户（上线前审查 E2）
+    onSaveFailed: onPersistFailed,
   })
 
   return useAgentHistory({

@@ -64,8 +64,13 @@ stubModule(path.join(ELECTRON_DIR, 'userDataPath.js'), { getMindCraftUserDataDir
 stubModule(path.join(ELECTRON_DIR, 'db', 'index.js'), { getDb: async () => null, persistDb: async () => {} })
 stubModule(path.join(ELECTRON_DIR, 'shared', 'shellPathHelper.js'), { getFullEnv: () => ({}) })
 stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'environmentIpc.js'), { registerCodebuddyEnvironmentIpc() {} })
+/** 面板状态写入结果覆写（E2：IPC 必须把失败如实带回渲染端） */
+let panelWriteOutcome = { ok: true, error: '' }
 stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'panelState.js'), {
-  createCodebuddyPanelStateStore: () => ({ readPanelState: () => null, writePanelState() {} }),
+  createCodebuddyPanelStateStore: () => ({
+    readPanelState: () => null,
+    writePanelState: () => ({ ...panelWriteOutcome }),
+  }),
 })
 /** 应用内授权窗口开合记录（上线前审查 D1 / D2：登录终态必须关窗） */
 const authWindowCalls = { open: [], close: 0 }
@@ -137,6 +142,7 @@ function makeThread(threadId, options) {
     id: threadId || null,
     options,
     async runStreamed(_input, { signal: _signal } = {}) {
+      thread.lastInput = _input // 用例核对图片附件是否真的进了本轮输入（E4）
       const events = script
       script = []
       return {
@@ -172,6 +178,8 @@ const loginStart = handlers[CODEBUDDY_CHANNELS.LOGIN_START]
 const loginCancel = handlers[CODEBUDDY_CHANNELS.LOGIN_CANCEL]
 const openAuthWindow = handlers[CODEBUDDY_CHANNELS.OPEN_AUTH_WINDOW]
 assert.ok(loginStart && loginCancel && openAuthWindow, 'LOGIN_START / LOGIN_CANCEL / OPEN_AUTH_WINDOW handlers must be registered')
+const savePanelState = handlers[CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE]
+assert.ok(savePanelState, 'SAVE_CODE_PANEL_STATE handler must be registered')
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -454,6 +462,110 @@ test('E5: a finished run keeps its registry entry but lets go of the CLI thread'
   const second = await agentQuery({ sender }, { prompt: '再来', cwd: tmpHome, sessionId, model: 'm1' })
   assert.equal(second.accepted, true)
   await waitFor(() => sender.sent.filter(m => m.channel === CODEBUDDY_CHANNELS.AGENT_DONE).length === 2, '第二轮 AGENT_DONE')
+})
+
+// ---------------------------------------------------------------------------
+// E2：面板状态没存上要如实告诉渲染端
+// ---------------------------------------------------------------------------
+
+test('E2: SAVE_CODE_PANEL_STATE returns the store result instead of an unconditional true', async () => {
+  try {
+    panelWriteOutcome = { ok: true, error: '' }
+    assert.deepEqual(await savePanelState(null, { lastCwd: '', projects: [] }), { ok: true, error: '' })
+    // 修复前：写失败也返回 true——界面无从得知会话列表没存上
+    panelWriteOutcome = { ok: false, error: 'ENOSPC' }
+    assert.deepEqual(await savePanelState(null, { lastCwd: '', projects: [] }), { ok: false, error: 'ENOSPC' })
+  } finally {
+    panelWriteOutcome = { ok: true, error: '' }
+  }
+})
+
+// ---------------------------------------------------------------------------
+// E4：编排附件超过单图上限——不读、不发给 CLI、目标会话里留一条提示
+// ---------------------------------------------------------------------------
+
+const noticeTextsOf = (sender) => messagesOf(sender)
+  .filter(m => m.type === 'system' && m.subtype === 'notice')
+  .map(systemErrorText)
+
+async function orchestratedSendWithImages(imagePaths, sessionId = `session-orch-cbb-img-${++seq}`) {
+  capabilityGate = Promise.resolve()
+  let threadSeen = null
+  script = [async (thread) => { threadSeen = thread }, init('cli-orch-img'), result()]
+  cliCalls.length = 0
+  const sender = makeSender()
+  windows.length = 0
+  windows.push({ isDestroyed: () => false, webContents: sender })
+  const res = await orchestratorDeps.codebuddy.runProgrammaticQuery({
+    prompt: '看图',
+    cwd: tmpHome,
+    sessionId,
+    imagePaths,
+    _orchestration: { by: 'cmd-1', target: {} },
+  })
+  assert.equal(res.accepted, true)
+  await waitFor(() => doneOf(sender), 'AGENT_DONE')
+  return { sender, threadSeen, sessionId }
+}
+
+const imageBlocksOf = (thread) => thread.lastInput.filter(part => part?.type === 'image')
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+test('E4: an image over the per-image limit is not read or sent, and the target chat is told', async () => {
+  // 稀疏文件：逻辑大小 20 MB + 1 字节，不占磁盘；修复前会整读进内存再 base64
+  const hugePath = path.join(tmpHome, 'huge.png')
+  fs.closeSync(fs.openSync(hugePath, 'w'))
+  fs.truncateSync(hugePath, 20 * 1024 * 1024 + 1)
+  const smallPath = path.join(tmpHome, 'small.png')
+  fs.writeFileSync(smallPath, PNG_MAGIC)
+  try {
+    const { sender, threadSeen } = await orchestratedSendWithImages([hugePath, smallPath])
+    // 只有没超限的那张进了本轮输入
+    const imageBlocks = imageBlocksOf(threadSeen)
+    assert.equal(imageBlocks.length, 1)
+    assert.equal(imageBlocks[0].source.data, PNG_MAGIC.toString('base64'))
+    assert.equal(imageBlocks[0].source.media_type, 'image/png')
+
+    // 指挥端看着「已附图」，目标却少了一张：在目标会话里说一声（不是错误，本轮照常执行）
+    const notices = noticeTextsOf(sender)
+    assert.equal(notices.length, 1)
+    assert.match(notices[0], /huge\.png/)
+    assert.match(notices[0], /20 MB/)
+    assert.doesNotMatch(notices[0], /small\.png/)
+    assert.equal(messagesOf(sender).some(m => m.type === 'system' && m.subtype === 'error'), false)
+  } finally {
+    windows.length = 0
+    fs.rmSync(hugePath, { force: true })
+  }
+})
+
+test('E4: an image that cannot be read is skipped with its own notice', async () => {
+  const goodPath = path.join(tmpHome, 'good.jpg')
+  fs.writeFileSync(goodPath, Buffer.from([0xff, 0xd8, 0xff, 0xe0]))
+  try {
+    const { sender, threadSeen } = await orchestratedSendWithImages([path.join(tmpHome, 'vanished.png'), goodPath])
+    const imageBlocks = imageBlocksOf(threadSeen)
+    assert.equal(imageBlocks.length, 1)
+    assert.equal(imageBlocks[0].source.media_type, 'image/jpeg')
+    const notices = noticeTextsOf(sender)
+    assert.equal(notices.length, 1)
+    assert.match(notices[0], /vanished\.png/)
+    assert.match(notices[0], /读取失败/)
+  } finally {
+    windows.length = 0
+  }
+})
+
+test('E4: a fully valid image set is sent as is, with no notice', async () => {
+  const goodPath = path.join(tmpHome, 'good.png')
+  fs.writeFileSync(goodPath, PNG_MAGIC)
+  try {
+    const { sender, threadSeen } = await orchestratedSendWithImages([goodPath])
+    assert.equal(imageBlocksOf(threadSeen).length, 1)
+    assert.deepEqual(noticeTextsOf(sender), [])
+  } finally {
+    windows.length = 0
+  }
 })
 
 // ---------------------------------------------------------------------------

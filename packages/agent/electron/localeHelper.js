@@ -17,6 +17,12 @@ const MSG = {
     'codebuddy.cliIncompatibleNoVersion': 'CodeBuddy CLI 与本应用不兼容（未能识别版本号）：缺少参数 {missing}。请更新 CodeBuddy CLI 后重试。',
     // 编排派发被发送前检查拦下时，补在目标会话里的可见提示
     'codebuddy.orchLaunchFailed': '这条来自指挥会话的指令没有被执行：{reason}',
+    // 编排附件没带上时，留在目标会话里的可见提示（上线前审查 E4）
+    'codebuddy.imageSkipped': '这张图片没有随指令一起发送：{name}（{reason}）',
+    'codebuddy.imageSkippedTooLarge': '超过单图 {limitMb} MB 上限',
+    'codebuddy.imageSkippedUnreadable': '文件读取失败',
+    // 设置页「检查更新」请求超时（上线前审查 E3）
+    'codebuddy.versionCheckTimeout': '请求超时，请检查网络后重试',
     'plan.rejected': '用户拒绝了计划',
     'perm.denied': '用户拒绝了本次工具权限请求',
     'perm.readonly': '当前权限策略为只读模式，已拒绝写入或执行类工具。',
@@ -75,6 +81,12 @@ const MSG = {
     'codebuddy.cliIncompatibleNoVersion': 'CodeBuddy CLI is not compatible with this app (version not recognized): missing option(s) {missing}. Please update the CodeBuddy CLI and retry.',
     // Visible note left in the target chat when a dispatched instruction is stopped by a pre-launch check
     'codebuddy.orchLaunchFailed': 'This instruction from the commander chat was not run: {reason}',
+    // Visible note left in the target chat when an attached image is not sent (review E4)
+    'codebuddy.imageSkipped': 'This image was not sent with the instruction: {name} ({reason})',
+    'codebuddy.imageSkippedTooLarge': 'larger than the {limitMb} MB per-image limit',
+    'codebuddy.imageSkippedUnreadable': 'the file could not be read',
+    // Settings "check for updates" request timed out (review E3)
+    'codebuddy.versionCheckTimeout': 'The request timed out. Check your network connection and retry',
     'plan.rejected': 'User rejected the plan',
     'perm.denied': 'User denied this tool permission request',
     'perm.readonly': 'Current permission policy is read-only. Write or execute tools are denied.',

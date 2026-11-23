@@ -11,6 +11,7 @@ const { dialog } = require('electron');
 const { CODEBUDDY_CHANNELS } = require('../../shared/ipcChannels');
 const { getFullEnv } = require('../shared/shellPathHelper');
 const { getCodebuddyCliCapabilities } = require('./cliCapabilities');
+const { fetchCodebuddyLatestVersion } = require('./latestVersion');
 
 function registerCodebuddyEnvironmentIpc(ipcMain, {
   findGlobalCodebuddyPath,
@@ -118,25 +119,18 @@ function registerCodebuddyEnvironmentIpc(ipcMain, {
     return { node, npm, codebuddy };
   });
 
+  // 查询带时限（上线前审查 E3）：镜像站失败（超时 / 状态码 / 解析）自动换官方源，
+  // 整体到点即返回——设置页的「检查更新」不会永远停在「检查中」
   ipcMain.handle(CODEBUDDY_CHANNELS.CHECK_LATEST_VERSION, async () => {
     try {
-      const https = require('https');
-      return new Promise((resolve) => {
-        https.get('https://registry.npmmirror.com/@tencent-ai/codebuddy-code/latest', (res) => {
-          let data = '';
-          res.on('data', (chunk) => { data += chunk; });
-          res.on('end', () => {
-            try {
-              const json = JSON.parse(data);
-              resolve({ ok: true, version: json.version || null });
-            } catch {
-              resolve({ ok: false, error: lt('claude.parseFailed') });
-            }
-          });
-        }).on('error', (e) => {
-          resolve({ ok: false, error: e?.message || String(e) });
-        });
-      });
+      const result = await fetchCodebuddyLatestVersion();
+      if (result.ok) return { ok: true, version: result.version };
+      const error = result.reason === 'timeout'
+        ? lt('codebuddy.versionCheckTimeout')
+        : result.reason === 'parse'
+          ? lt('claude.parseFailed')
+          : result.error;
+      return { ok: false, error };
     } catch (e) {
       return { ok: false, error: e?.message || String(e) };
     }

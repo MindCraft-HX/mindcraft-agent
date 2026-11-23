@@ -88,3 +88,46 @@ test('writePanelState creates missing directory tree', () => {
   store.writePanelState({ lastCwd: '', projects: [] });
   assert.ok(fs.existsSync(path.join(dir, 'codebuddy', 'panel-state.json')));
 });
+
+test('writePanelState reports success as { ok: true }', () => {
+  const store = createCodebuddyPanelStateStore({ userDataDir: makeTempDir() });
+  assert.deepEqual(store.writePanelState({ lastCwd: 'D:/w', projects: [] }), { ok: true, error: '' });
+});
+
+test('E2: a failed write returns { ok: false, error } instead of swallowing the error', () => {
+  const dir = makeTempDir();
+  const good = createCodebuddyPanelStateStore({ userDataDir: dir });
+  good.writePanelState({ lastCwd: 'D:/first', projects: [] });
+
+  // 目标文件被别的进程占着：rename 抛 EPERM（磁盘满 / 目录无权限是同一类）
+  const fsImpl = Object.create(fs);
+  fsImpl.renameSync = () => {
+    const err = new Error("EPERM: operation not permitted, rename 'panel-state.json.1.tmp' -> 'panel-state.json'");
+    err.code = 'EPERM';
+    throw err;
+  };
+  const warns = [];
+  const failing = createCodebuddyPanelStateStore({
+    userDataDir: dir,
+    fsImpl,
+    consoleImpl: { warn: (...args) => warns.push(args.join(' ')) },
+  });
+  const result = failing.writePanelState({ lastCwd: 'D:/second', projects: [] });
+  // 修复前：返回 undefined、只落一条日志——IPC 那头恒回 true，界面无从得知没存上
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'EPERM', '取系统错误码');
+  assert.ok(warns.some(w => w.includes('writePanelState failed')), '仍然落日志');
+  // 已落盘的那份不受影响（写 tmp 失败 / 改名失败都不碰原文件）
+  assert.equal(good.readPanelState().lastCwd, 'D:/first');
+});
+
+test('E2: a failure without an error code reports the error message', () => {
+  const fsImpl = Object.create(fs);
+  fsImpl.mkdirSync = () => { throw new Error('disk full'); };
+  const store = createCodebuddyPanelStateStore({
+    userDataDir: makeTempDir(),
+    fsImpl,
+    consoleImpl: { warn: () => {} },
+  });
+  assert.deepEqual(store.writePanelState({ lastCwd: '', projects: [] }), { ok: false, error: 'disk full' });
+});
