@@ -132,10 +132,14 @@ const ITEM_TOOL_HANDLERS = {
         exit_code: item.exit_code,
       }, null, 2),
     }),
-    status: (item, isFinal) => normalizeToolStatus(item.status, isFinal),
-    onFinal: (toolMsg, item) => {
+    // streamTransform 的完成事件不带 status，只带 exit_code（is_error → 1）：
+    // 非 0 退出必须标红，与历史映射（codebuddyHistoryEvents 的 exit_code === 1）同一判定
+    status: (item, isFinal) => normalizeToolStatus(item.exit_code === 1 ? 'failed' : item.status, isFinal),
+    onFinal: (toolMsg, item, toolUseId) => {
       toolMsg.expanded = true
-      applyToolResult(toolMsg._messagesContext || [], item.id, item.aggregated_output || '', item.status === 'failed', {
+      // 按本卡的作用域 id（runId:call_id）查找：卡片的 toolUseId 是带 runId 前缀的，
+      // 用裸 item.id 永远查不到，applyToolResult 一直空转（失败命令从不标红）
+      applyToolResult(toolMsg._messagesContext || [], toolUseId, item.aggregated_output || '', item.status === 'failed' || item.exit_code === 1, {
         inferToolFailureFromText: toolMsg._inferToolFailureFromText,
         isBashTool: toolMsg._isBashTool,
         isReadTool: toolMsg._isReadTool,
@@ -239,7 +243,7 @@ export function useCodebuddyAgentStream({
         msg._isReadTool = isReadTool
         msg._isWriteTool = isWriteTool
         msg._isEditTool = isEditTool
-        handler.onFinal(msg, item)
+        handler.onFinal(msg, item, toolUseId)
         delete msg._messagesContext
         delete msg._inferToolFailureFromText
         delete msg._isBashTool

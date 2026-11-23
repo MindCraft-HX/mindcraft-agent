@@ -166,3 +166,38 @@ test('C4: function_call completed without arguments keeps the preview parsed at 
   assert.equal(tab.messages.filter(m => m.role === 'tool').length, 2)
   assert.equal(tab.messages.at(-1).status, 'done')
 })
+
+test('D12: a shell command that exits non-zero is marked as an error in the live view (same rule as history mapping)', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { tab, send } = mkStream({}, { isBashTool: (name) => name === 'shell' })
+  const started = {
+    type: 'item.started',
+    item: { type: 'command_execution', call_id: '1', id: '1', command: 'npm test', aggregated_output: '' },
+  }
+  // streamTransform.handleToolResult 的真实形态：不带 status，只带 exit_code
+  const completed = (callId, exitCode, output) => ({
+    type: 'item.completed',
+    item: { type: 'command_execution', call_id: callId, id: callId, command: '', aggregated_output: output, exit_code: exitCode },
+  })
+
+  send(started)
+  assert.equal(tab.messages.at(-1).status, 'running')
+  send(completed('1', 1, 'npm ERR! Test failed.  See above for more details.'))
+  const failed = tab.messages[tab.messages.length - 1]
+  assert.equal(failed.toolUseId, 'r1:1', '前置：卡片 id 带 runId 前缀')
+  assert.equal(failed.status, 'error')
+  assert.equal(failed.toolError, 'npm ERR! Test failed.  See above for more details.')
+  assert.equal(failed.bashOutput, 'npm ERR! Test failed.  See above for more details.', '结果按作用域 id 回填到本卡')
+  assert.equal(failed.expanded, true)
+
+  // 退出码 0：正常完成，不因输出里出现 error 字样而标红
+  send({ type: 'item.started', item: { type: 'command_execution', call_id: '2', id: '2', command: 'grep -c error a.js', aggregated_output: '' } })
+  send(completed('2', 0, '0'))
+  assert.equal(tab.messages.at(-1).status, 'done')
+  assert.equal(tab.messages.at(-1).toolError, '')
+
+  // 下一轮 runId 不同、call_id 复用：新卡不被上一轮的卡顶掉
+  send({ type: 'item.started', _runId: 'r2', item: { type: 'command_execution', call_id: '1', id: '1', command: 'ls', aggregated_output: '' } })
+  assert.equal(tab.messages.filter(m => m.role === 'tool').length, 3)
+  assert.equal(tab.messages.at(-1).toolUseId, 'r2:1')
+})
