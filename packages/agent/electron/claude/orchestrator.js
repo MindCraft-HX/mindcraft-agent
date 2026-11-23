@@ -38,7 +38,9 @@ const ORCH_REPORT_MAX_ATTEMPTS = 3
 const ORCH_DISPATCH_QUEUE_LIMIT = 5
 // 图片附件上限（beta.36）：防滥用（base64 体积放大，claude 侧转 dataUrl）
 const ORCH_IMAGE_ATTACH_LIMIT = 4
-const PROVIDERS = ['claude', 'codex']
+// P3 多 provider 泛化：统一注册表（claude/codex 既有行为不变，codebuddy 走
+// 同一套 provider dep 契约）。跨 provider 回退按此顺序遍历其余池。
+const PROVIDERS = ['claude', 'codex', 'codebuddy']
 
 // zod 由 claude-agent-sdk 依赖并扁平安装；loader 在运行环境注入（测试可替换）。
 let _zod = null
@@ -51,7 +53,7 @@ function z() {
 const providerDeps = new Map()
 
 /**
- * @param {string} provider  'claude' | 'codex'
+ * @param {string} provider  'claude' | 'codex' | 'codebuddy'
  * @param {object} dep
  * @param {Function} dep.listProjectSessions  (cwd) => Promise<Array>  扫描摘要（含 chatKey/title/cliSessionId/filePath/resumeAllowed）
  * @param {Function} dep.runProgrammaticQuery (payload) => Promise      程序化 AGENT_QUERY（合成 event）
@@ -165,15 +167,20 @@ function matchSession(hint, sessions) {
 }
 
 /**
- * 跨 provider 目标解析（beta.41）：指挥官常被旧上下文误导传错 provider——
- * 实测场景（gt-font-factory）：worker 实为 codex 会话且用户已在侧栏改名，
- * 指挥官却按旧认知查 claude 列表/send，看到的是另一批从未改名的 claude
+ * 跨 provider 目标解析（beta.41；P3 多 provider 泛化）：指挥官常被旧上下文误导
+ * 传错 provider——实测场景（gt-font-factory）：worker 实为 codex 会话且用户已在
+ * 侧栏改名，指挥官却按旧认知查 claude 列表/send，看到的是另一批从未改名的 claude
  * 会话，双方各说各话；更糟的是"无命中→自动新建"兜底会按新名静默分裂出
- * 一个同名 claude 会话。指定池未命中时自动尝试另一 provider 的解析池：
- *   - 唯一命中 → 返回 { matched, provider, sessions, crossProvider }，
+ * 一个同名 claude 会话。指定池未命中时在**其余 provider** 的解析池里找：
+ *   - 恰有一个 provider 精确命中 → 返回 { matched, provider, sessions, crossProvider }，
  *     调用方按目标 provider 路由（send/stop 直接作用到正确会话）。
- *   - 另一池歧义 → matched 附 altHint（候选清单），按歧义处理，不自动新建。
- *   - 另一池也无命中 → 原样返回（保持既有 create 自动兜底语义）。
+ *   - 多个 provider 均精确命中 → matched 附 altHint 列出各 provider 候选，
+ *     按歧义处理，不自动跨（跨 provider 自动路由在多候选下不可靠）。
+ *   - 命中 provider 池内歧义（candidates）→ matched 附 altHint（候选清单），
+ *     按歧义处理，不自动新建。
+ *   - 其余 provider 均无命中 → 原样返回（保持既有 create 自动兜底语义）。
+ * 两 provider 世界（claude/codex）下"其余 provider"恒只有一个，唯一命中即
+ * beta.41 原语义；文案与返回结构逐字保持。
  */
 async function matchSessionWithFallback(cwd, provider, hint, { allowCross = true } = {}) {
   const sessions = await resolveSessionPool(cwd, provider)
@@ -203,12 +210,24 @@ async function matchSessionWithFallback(cwd, provider, hint, { allowCross = true
     }
     return { matched, provider, sessions }
   }
-  const other = provider === 'claude' ? 'codex' : 'claude'
-  let altSessions = null
-  try { altSessions = await resolveSessionPool(cwd, other) } catch (_) { altSessions = null }
-  if (!altSessions || !altSessions.length) return { matched, provider, sessions }
-  const alt = matchSession(hint, altSessions)
-  if (alt.session) {
+  // P3 泛化：逐个其余 provider 池查找（dep 未注册的 provider 视为无会话，
+  // 静默跳过——三 provider 渐进接入互不阻塞）。精确命中与近似候选分开收集。
+  const altHits = []
+  for (const other of PROVIDERS) {
+    if (other === provider) continue
+    let altSessions = null
+    try { altSessions = await resolveSessionPool(cwd, other) } catch (_) { altSessions = null }
+    if (!altSessions || !altSessions.length) continue
+    const alt = matchSession(hint, altSessions)
+    if (alt.session) {
+      altHits.push({ other, altSessions, alt, kind: 'exact' })
+    } else if (Array.isArray(alt.candidates) && alt.candidates.length) {
+      altHits.push({ other, altSessions, alt, kind: 'candidates' })
+    }
+  }
+  const exactHits = altHits.filter(h => h.kind === 'exact')
+  if (exactHits.length === 1) {
+    const { other, altSessions, alt } = exactHits[0]
     if (!allowCross) {
       // 提示模式（wait 等批量目标可能混 provider 的调用方）：不切换路由，
       // 但把另一 provider 的精确匹配告知指挥官，由其显式指定
@@ -227,13 +246,30 @@ async function matchSessionWithFallback(cwd, provider, hint, { allowCross = true
       crossProvider: { from: provider, to: other, reason: matched.error },
     }
   }
-  if (Array.isArray(alt.candidates) && alt.candidates.length) {
-    const list = alt.candidates.slice(0, 5)
-      .map(s => `"${s.title}"（尾号 ${String(s.chatKey).slice(-8)}）`).join('、')
+  if (exactHits.length > 1) {
+    // 多 provider 同时精确命中：自动路由不可靠（选错 provider 指令落错执行器），
+    // 列出全部候选让指挥官显式指定 provider
+    const list = exactHits
+      .map(h => `provider "${h.other}" 下有精确匹配 "${h.alt.session.title}"（尾号 ${String(h.alt.session.chatKey).slice(-8)}）`)
+      .join('；')
     return {
       matched: {
         ...matched,
-        altHint: `provider "${provider}" 未找到，但 provider "${other}" 下有 ${alt.candidates.length} 个近似会话：${list}——目标可能在另一 provider，请显式传 provider: "${other}" 或改用尾号精确引用`,
+        altHint: `${list}——多个 provider 均命中，请显式传 provider 指定目标`,
+      },
+      provider, sessions,
+    }
+  }
+  const candHits = altHits.filter(h => h.kind === 'candidates')
+  if (candHits.length >= 1) {
+    const { other, alt } = candHits[0]
+    const list = alt.candidates.slice(0, 5)
+      .map(s => `"${s.title}"（尾号 ${String(s.chatKey).slice(-8)}）`).join('、')
+    const moreNote = candHits.length > 1 ? `（另有 ${candHits.length - 1} 个 provider 也有近似会话）` : ''
+    return {
+      matched: {
+        ...matched,
+        altHint: `provider "${provider}" 未找到，但 provider "${other}" 下有 ${alt.candidates.length} 个近似会话：${list}${moreNote}——目标可能在另一 provider，请显式传 provider: "${other}" 或改用尾号精确引用`,
       },
       provider, sessions,
     }
@@ -253,11 +289,15 @@ function isSelfReference(commander, ctx, target) {
  * `session-${id}-${Date.now()}` 同族（`session-` 前缀 + 唯一尾段），
  * 渲染端物化（ORCHESTRATE_ENSURE_SESSION）对格式无假设，仅要求全局唯一；
  * 尾段 ≥12 位（36 进制），chatKey 尾号匹配（≥6 位）可正常引用。
- * codex 加 `-cdx-` 中缀便于日志/取证区分 provider（功能上无约束）。
+ * codex 加 `-cdx-`、codebuddy 加 `-cbb-` 中缀便于日志/取证区分 provider
+ * （功能上无约束；inferProviderFromChatKey 据此识别编排新建的会话）。
  */
 function createChatKeyForOrchestration(provider) {
   const uniq = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
-  return String(provider) === 'codex' ? `session-orch-cdx-${uniq}` : `session-orch-${uniq}`
+  const p = String(provider)
+  if (p === 'codex') return `session-orch-cdx-${uniq}`
+  if (p === 'codebuddy') return `session-orch-cbb-${uniq}`
+  return `session-orch-${uniq}`
 }
 
 // —— 派发启动窗口（beta.31 wait:false 语义修复）——
@@ -272,14 +312,26 @@ const ORCH_DISPATCH_STARTUP_WINDOW_MS = 3000
 
 /**
  * 窗口内完成的 run 是否"启动即败"（beta.45）。
- * claude 侧 handleClaudeAgentQuery resolve(exitCode)；codex 侧 resolve({ok,error})。
- * 正常秒完成的任务（exitCode 0 / ok:true）返回 null（派发成功）。
+ * claude 侧 handleClaudeAgentQuery resolve(exitCode)；codex 侧 resolve({ok,error})；
+ * codebuddy 侧 AGENT_QUERY 立即 resolve({accepted, runId, reason?})（异步驱动
+ * turn，不等整轮）——accepted:false 即拒绝接收（运行中互斥 / 会话关闭）。
+ * 正常秒完成的任务（exitCode 0 / ok:true / accepted:true）返回 null（派发成功）。
+ * codebuddy 侧 CLI 缺失/不兼容为 reject（throw），由启动窗口的 reject 分支上报。
  */
 function programmaticLaunchFailed(provider, value) {
   try {
     if (provider === 'codex') {
       if (value && typeof value === 'object' && value.ok === false) {
         return `目标会话启动后立即退出：${value.error || '未知错误'}`
+      }
+      return null
+    }
+    if (provider === 'codebuddy') {
+      if (value && typeof value === 'object' && value.accepted === false) {
+        const reason = value.reason === 'session_already_running'
+          ? '会话已在运行中（先 orchestrate_stop 或等本轮完成，或派发时传 when_busy:"queue"）'
+          : String(value.reason || '未知原因')
+        return `目标会话拒绝接收指令：${reason}`
       }
       return null
     }
@@ -430,6 +482,25 @@ function recordOrchestratedTarget(entry) {
 
 const pendingReports = new Map() // commanderChatKey -> { byCwd, items: Map<targetChatKey, item>, timer, attempts }
 
+/**
+ * chatKey 前缀 → provider 推断（P3 表驱动，测试锁定）。各 provider 会话
+ * chatKey 形态：
+ *   claude    `session-*`（UI/编排新建同族，无中缀）
+ *   codex     `codex-session-*`（UI）、`session-orch-cdx-*`（编排新建）
+ *   codebuddy `codebuddy-session-<cliSessionId>`（UI/编排扫描池，dep 层规范）、
+ *             `session-orch-cbb-*`（编排新建）
+ * 无法识别（空 / 裸 cliSessionId）回落 claude——与 beta.45 前行为一致
+ * （进入推送路由的指挥会话 chatKey 必然来自物化链路，形态可枚举）。
+ */
+function inferProviderFromChatKey(chatKey) {
+  const key = String(chatKey || '')
+  if (key.startsWith('session-orch-cdx-')) return 'codex'
+  if (key.startsWith('session-orch-cbb-')) return 'codebuddy'
+  if (key.startsWith('codebuddy-session-')) return 'codebuddy'
+  // beta.45 契约锁定形态（wiring contract）：codex-session- → codex，其余 → claude
+  return key.startsWith('codex-session-') ? 'codex' : 'claude'
+}
+
 function commanderProviderOf(chatKey) {
   // beta.45 修复：codex 会话 chatKey 恒为 `codex-session-` 前缀（如
   // codex-session-chat-72-*、codex-session-1783*），claude 恒为 `session-` 前缀。
@@ -437,7 +508,12 @@ function commanderProviderOf(chatKey) {
   // 完成汇报推送全部按 claude 路由，用 claude 执行器 resume codex 的 uuid
   // 必然 "No conversation found" 秒败，指挥官全天收不到任何 worker 汇报
   // （2026-11-14 实测 40+ 次推送无一成功，间接引发 worker 全体漂移 claude）。
-  return String(chatKey || '').startsWith('codex-session-') ? 'codex' : 'claude'
+  // P3：登记条目显式 provider 优先（比前缀推断权威——登记表记录了 send 时
+  // 跟随后的真实 provider；指挥会话若曾作为编排目标被登记，推送路由按其
+  // 真实 provider 走），前缀推断兜底。
+  const entry = orchestratedTargets.get(String(chatKey || ''))
+  if (entry?.provider && PROVIDERS.includes(entry.provider)) return entry.provider
+  return inferProviderFromChatKey(chatKey)
 }
 
 /** 目标 transcript 尾部提取最后一条 assistant 回复（失败返回空串，推送降级）。 */
@@ -844,8 +920,13 @@ async function toolSend(args) {
     // 轮内通盘考虑原任务与新指令）。codex exec 单轮串行，注入无处安放。
     if (whenBusy === 'interrupt') {
       if (provider !== 'claude') {
+        // P3：按实际 provider 给准确原因。codex 保持 beta.34 原文案（wiring
+        // contract 锁定字面量）；codebuddy 等其余 provider 用各自准确原因。
+        const interruptError = provider === 'codex'
+          ? 'codex 不支持运行中插队（exec 单轮串行，注入消息会被 CLI 丢弃）'
+          : `${provider} 不支持运行中插队（${provider} CLI 无运行中注入通道，运行中的会话拒绝新输入（session_already_running））`
         return textResult(JSON.stringify({
-          error: 'codex 不支持运行中插队（exec 单轮串行，注入消息会被 CLI 丢弃）',
+          error: interruptError,
           hint: '请改用 when_busy:"queue" 排队（本轮结束后自动发送），或 orchestrate_wait 等待',
         }), true)
       }
@@ -948,7 +1029,8 @@ async function toolSend(args) {
     prompt,
     cwd: targetCwd,
     sessionId: target.chatKey,
-    ...(provider === 'codex' ? {} : { runMode }),
+    // run_mode 仅 claude 有意义（codex exec / codebuddy CLI 均无该参数，不传）
+    ...(provider === 'claude' ? { runMode } : {}),
     ...(imagePaths.length ? { imagePaths } : {}),
     _orchestration: {
       by: this.commander?.chatKey || '',
@@ -1259,8 +1341,8 @@ function buildToolSpecs() {
   const zz = z()
   const sessionParam = zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）')
   const timeoutParam = zz.number().int().positive().optional().describe('超时秒数，默认 1800，上限 3600')
-  const providerParam = zz.enum(['claude', 'codex']).optional()
-    .describe('目标会话的 provider，默认与指挥会话相同（claude=编程会话，codex=CodeX 会话）。拿不准时可不传：send/status/stop 在指定 provider 下找不到会话时会自动到另一 provider 唯一匹配（返回 crossProvider 标注）')
+  const providerParam = zz.enum(['claude', 'codex', 'codebuddy']).optional()
+    .describe('目标会话的 provider，默认与指挥会话相同（claude=编程会话，codex=CodeX 会话，codebuddy=CodeBuddy 会话）。拿不准时可不传：send/status/stop 在指定 provider 下找不到会话时会自动到其余 provider 里唯一匹配（返回 crossProvider 标注；多个 provider 均命中时列候选要求显式指定）')
 
   return [
     {
@@ -1286,13 +1368,13 @@ function buildToolSpecs() {
       description: '向另一个会话注入一条用户消息（底层调用，无需切换界面；目标会话 UI 会实时展示执行过程）。' +
         '目标可为跨项目会话（list_sessions 里带 project/cwd 标注的会话可直接发送，transcript 落在目标项目）。' +
         '参数：session（标题或 chatKey 尾号）、prompt（完整指令文本）、run_mode（仅 claude：edit_automatically 默认自动执行；ask_before_edits 则目标会话内逐步确认）、' +
-        'create（目标不存在且无近似会话时自动以 session 为名新建会话并直接派发，claude/codex 均支持，适合为新任务开新 worker；多命中歧义时报错并列出候选，需精确引用）' +
+        'create（目标不存在且无近似会话时自动以 session 为名新建会话并直接派发，claude/codex/codebuddy 均支持，适合为新任务开新 worker；多命中歧义时报错并列出候选，需精确引用）' +
         'wait（默认 false 立即返回；true 则阻塞到目标会话本轮完成）、timeout_seconds（wait 模式超时，默认 1800）、' +
         'notify（默认 true：目标完成后自动推送汇报到本会话，多个子会话完成会合并成一条，无需轮询）、' +
-        'image_paths（随指令附带的本地图片绝对路径数组，≤4 张，双 provider 均支持——设计稿/截图直接给目标会话看）、' +
-        'when_busy（默认 reject：目标运行中报错；queue：把指令排入目标会话队列，本轮结束后自动按序发送，双 provider 均支持；' +
+        'image_paths（随指令附带的本地图片绝对路径数组，≤4 张，各 provider 均支持——设计稿/截图直接给目标会话看）、' +
+        'when_busy（默认 reject：目标运行中报错；queue：把指令排入目标会话队列，本轮结束后自动按序发送，各 provider 均支持；' +
         'interrupt：仅 claude——立即并入目标当前运行轮，不打断原工作，agent 在同一轮内通盘考虑原任务与新指令）。' +
-        '用户在侧栏改过的会话名即此处可用的标题（双 provider 均实时生效）；指定 provider 未命中时自动到另一 provider 唯一匹配（返回 crossProvider 标注），不会误建同名新会话。' +
+        '用户在侧栏改过的会话名即此处可用的标题（各 provider 均实时生效）；指定 provider 未命中时自动到其余 provider 里唯一匹配（返回 crossProvider 标注），不会误建同名新会话。' +
         '同会话运行中默认不可重复发送（返回 busy）。',
       inputSchema: {
         session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）；create:true 时为新会话名称'),
@@ -1302,7 +1384,7 @@ function buildToolSpecs() {
         wait: zz.boolean().optional().describe('默认 false；true 时阻塞等待目标会话本轮完成'),
         timeout_seconds: timeoutParam,
         notify: zz.boolean().optional().describe('默认 true：目标完成后推送汇报到本会话（多目标完成自动合并成一条推送），false 关闭'),
-        image_paths: zz.array(zz.string()).optional().describe('随指令附带的本地图片绝对路径（≤4 张，须存在；claude/codex 均支持，排队任务图片随队保留）'),
+        image_paths: zz.array(zz.string()).optional().describe('随指令附带的本地图片绝对路径（≤4 张，须存在；claude/codex/codebuddy 均支持，排队任务图片随队保留）'),
         when_busy: zz.enum(['reject', 'queue', 'interrupt']).optional().describe('默认 reject：目标运行中报错（提示 wait/换会话）；queue：排入目标会话 FIFO 队列（上限 5 条），当前轮结束后自动按序发送，返回 queued/position；interrupt（仅 claude）：指令立即并入目标当前运行轮（不打断原工作，返回 interrupted/mode），若不可安全并入则报错回落提示 queue/wait'),
         provider: providerParam,
       },
@@ -1331,8 +1413,8 @@ function buildToolSpecs() {
       name: 'orchestrate_rename_session',
       description: '重命名目标会话（beta.42）：把 session 改成新标题 title。与用户在侧栏手动改名完全等价（用户级标题）——' +
         '侧栏、会话控制台、编排列表（含 recent:true）统一显示新名，后续编排用新名或尾号引用均可。' +
-        '适用于统一 worker 命名（如 Worker2-实现线）或修正自动摘要标题。目标可为 claude/codex 任一 provider 的会话；' +
-        '指定 provider 未命中时自动到另一 provider 唯一匹配（返回 crossProvider 标注）。',
+        '适用于统一 worker 命名（如 Worker2-实现线）或修正自动摘要标题。目标可为 claude/codex/codebuddy 任一 provider 的会话；' +
+        '指定 provider 未命中时自动到其余 provider 里唯一匹配（返回 crossProvider 标注）。',
       inputSchema: {
         session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）'),
         title: zz.string().min(1).describe('新标题（非空，≤120 字符，首尾空格自动去除）'),
@@ -1345,8 +1427,8 @@ function buildToolSpecs() {
       name: 'orchestrate_delete_session',
       description: '删除目标会话（beta.44，不可恢复）：transcript 文件、会话库记录、编排登记表与各窗口会话行一并清除，' +
         '与控制台面板"删除"完全同链路。安全门：必须显式传 confirm: true（等价面板两步确认）；运行中的会话拒绝删除' +
-        '（先 orchestrate_stop）。目标可为 claude/codex 任一 provider；指定 provider 未命中时自动到另一 provider ' +
-        '唯一匹配（返回 crossProvider 标注）。适用于清理误建/临时的 worker 会话；常规收尾建议保留会话记录以备审计。',
+        '（先 orchestrate_stop）。目标可为 claude/codex/codebuddy 任一 provider；指定 provider 未命中时自动到其余 ' +
+        'provider 里唯一匹配（返回 crossProvider 标注）。适用于清理误建/临时的 worker 会话；常规收尾建议保留会话记录以备审计。',
       inputSchema: {
         session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）'),
         confirm: zz.boolean().describe('必须显式传 true 确认删除（不可恢复；等价面板两步确认）'),
@@ -1666,9 +1748,10 @@ module.exports = {
     formatOrchReport,
     ORCH_REPORT_COALESCE_MS,
     ORCH_REPORT_MAX_ATTEMPTS,
-    // beta.45：汇报推送 provider 判定 + 派发秒败检测
+    // beta.45：汇报推送 provider 判定 + 派发秒败检测（P3：inferProviderFromChatKey 表驱动前缀推断）
     commanderProviderOf,
     programmaticLaunchFailed,
+    inferProviderFromChatKey,
     getPendingReportsForTest: () => pendingReports,
     clearPendingReportsForTest: () => {
       for (const batch of pendingReports.values()) {
