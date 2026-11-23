@@ -213,6 +213,186 @@ test('abort signal terminates the owned child tree and surfaces AbortError', asy
   await assert.rejects(consume, (err) => err.name === 'AbortError')
 })
 
+// ---------------------------------------------------------------------------
+// 独立验收 TR4 / TR3：收尾不再无限期等 stdout 的 EOF 和进程退出
+//
+// 修复前：for await 一直读到 stdout EOF，再无上限地 await exit。后代进程继承了 stdout
+// 写端（auto 模式下拉起的长驻命令）/ 进程树杀不掉时，这两件事永远不来——result 之后
+// 会话照样「运行中」到 10 分钟空闲超时；中止之后会话一直锁在「收尾中」。
+// ---------------------------------------------------------------------------
+
+const INIT_LINE = '{"type":"system","subtype":"init","session_id":"cb-1"}\n'
+const ANSWER_LINE = '{"type":"assistant","message":{"content":[{"type":"text","text":"answer"}]}}\n'
+const RESULT_LINE = '{"type":"result","subtype":"success","is_error":false}\n'
+const KILL_777 = '/pid 777 /t /f'
+
+test('TR4: after result the turn completes without waiting for stdout EOF or process exit', async () => {
+  const kills = []
+  const child = makeFakeChild(777)
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    env: {},
+    spawnImpl() { return child },
+    execFileImpl(_command, args) { kills.push(args.join(' ')) },
+    platform: 'win32',
+    resultExitGraceMs: 60,
+  })
+  const thread = client.startThread()
+  const outcomePromise = consumeWithDeadline((await thread.runStreamed('hello')).events, 3000)
+  child.stdout.write(INIT_LINE)
+  child.stdout.write(ANSWER_LINE)
+  child.stdout.write(RESULT_LINE)
+  // 根进程还活着（在等它拉起的子命令），stdout 也没有 EOF——两者都不会到来
+
+  const outcome = await outcomePromise
+  assert.equal(outcome.ok, true, 'result 送达即收尾，不等 EOF')
+  assert.deepEqual(outcome.events.map(e => e.type), ['system', 'assistant', 'result'])
+  assert.deepEqual(kills, [KILL_777], '宽限期内没等到根进程自己退出 → 收掉进程树')
+  assert.equal(thread.child, null)
+  // 后代进程还攥着管道：这一轮结束之后不再攒它的输出
+  assert.equal(child.stderr.listenerCount('data'), 0, 'stderr 监听已摘除')
+  assert.equal(child.stdout.destroyed, false, '读端不 destroy（后代进程写管道时不能出错）')
+})
+
+test('TR4: root already exited but a descendant keeps stdout open — completes promptly, nothing to kill', async () => {
+  const kills = []
+  const child = makeFakeChild()
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    env: {},
+    spawnImpl() { return child },
+    execFileImpl(_command, args) { kills.push(args.join(' ')) },
+    platform: 'win32',
+    resultExitGraceMs: 4000,
+  })
+  const outcomePromise = consumeWithDeadline((await client.startThread().runStreamed('hello')).events, 3000)
+  child.stdout.write(RESULT_LINE)
+  child.exitCode = 0
+  child.emit('exit', 0, null) // 根进程已退；后代还攥着 stdout 写端 → 没有 EOF
+  const started = Date.now()
+
+  const outcome = await outcomePromise
+  assert.equal(outcome.ok, true)
+  assert.ok(Date.now() - started < 1000, `根进程退了就收尾，不等满宽限期（实际 ${Date.now() - started}ms）`)
+  assert.deepEqual(kills, [])
+})
+
+test('TR4: an abort that lands after result does not turn the finished turn into aborted/failed', async () => {
+  const kills = []
+  const child = makeFakeChild(777)
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    env: {},
+    spawnImpl() { return child },
+    execFileImpl(_command, args) { kills.push(args.join(' ')) },
+    platform: 'win32',
+    resultExitGraceMs: 4000,
+  })
+  const controller = new AbortController()
+  const outcomePromise = consumeWithDeadline(
+    (await client.startThread().runStreamed('hello', { signal: controller.signal })).events, 3000)
+  child.stdout.write(RESULT_LINE)
+  controller.abort() // 用户在收尾窗口里点了停止：进程树被杀，退出码是被杀的码
+  await waitFor(() => kills.length === 1)
+  child.exitCode = 1
+  child.stdout.end()
+  child.emit('exit', 1, null)
+
+  const outcome = await outcomePromise
+  assert.equal(outcome.ok, true, '回答已完整送达：按正常完成收尾')
+  assert.deepEqual(outcome.events.map(e => e.type), ['result'])
+})
+
+test('TR4: a non-zero exit after result that is not caused by us is still reported', async () => {
+  const child = makeFakeChild()
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    env: {},
+    spawnImpl() { return child },
+    platform: 'linux',
+  })
+  const outcomePromise = consumeWithDeadline((await client.startThread().runStreamed('hello')).events, 3000)
+  child.stdout.write(RESULT_LINE)
+  child.stderr.write('teardown crash')
+  child.exitCode = 7
+  child.emit('exit', 7, null) // 不是我们杀的：CLI 自己在收尾阶段崩了，照实报
+
+  const outcome = await outcomePromise
+  assert.equal(outcome.ok, false)
+  assert.match(outcome.error.message, /CodeBuddy CLI exited with code 7: teardown crash/)
+})
+
+test('TR4: output ended without a result and the process never exits — explicit error, tree killed', async () => {
+  const kills = []
+  const child = makeFakeChild(777)
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    env: {},
+    spawnImpl() { return child },
+    execFileImpl(_command, args) { kills.push(args.join(' ')) },
+    platform: 'win32',
+    resultExitGraceMs: 60,
+  })
+  const outcomePromise = consumeWithDeadline((await client.startThread().runStreamed('hello')).events, 3000)
+  child.stdout.end()
+
+  const outcome = await outcomePromise
+  assert.equal(outcome.ok, false)
+  assert.match(outcome.error.message, /did not exit within 60ms after its output ended without a result/)
+  assert.deepEqual(kills, [KILL_777])
+})
+
+test('TR3: aborting an unkillable process still settles with AbortError within a bounded time', async () => {
+  const kills = []
+  const child = makeFakeChild(777)
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    env: {},
+    spawnImpl() { return child },
+    execFileImpl(_command, args) { kills.push(args.join(' ')) },
+    platform: 'win32',
+    abortDrainMs: 40,
+    abortExitGraceMs: 80,
+  })
+  const thread = client.startThread()
+  const controller = new AbortController()
+  const outcomePromise = consumeWithDeadline(
+    (await thread.runStreamed('hello', { signal: controller.signal })).events, 3000)
+  const started = Date.now()
+  controller.abort()
+  // taskkill 调过了，但进程没死：既没有 exit，stdout 也没有 EOF
+
+  const outcome = await outcomePromise
+  assert.equal(outcome.ok, false)
+  assert.equal(outcome.error.name, 'AbortError')
+  assert.ok(Date.now() - started < 1500, `等不到进程退出也要收尾（实际 ${Date.now() - started}ms）`)
+  assert.equal(kills.length >= 1, true, '中止时收过进程树（finally 里对还活着的进程会再补一次）')
+  assert.equal(thread.child, null)
+})
+
+test('TR3: abort still hands over the events buffered before it', async () => {
+  const child = makeFakeChild()
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    env: {},
+    spawnImpl() { return child },
+    platform: 'linux',
+    abortDrainMs: 4000, // 排空窗口内事件照常送达；这里进程确实被杀死了（管道随之关闭）
+  })
+  const controller = new AbortController()
+  const { events } = await client.startThread().runStreamed('hello', { signal: controller.signal })
+  const seen = []
+  const consume = (async () => { for await (const event of events) seen.push(event) })()
+  child.stdout.write(INIT_LINE)
+  child.stdout.write(ANSWER_LINE)
+  controller.abort()
+  child.stdout.end()
+  child.emit('exit', null, 'SIGTERM')
+
+  await assert.rejects(consume, (err) => err.name === 'AbortError')
+  assert.deepEqual(seen.map(e => e.type), ['system', 'assistant'], '中止前已经到达的事件不丢')
+})
+
 test('malformed JSON terminates the owned child before propagating the parser error', async () => {
   const calls = []
   const child = makeFakeChild()

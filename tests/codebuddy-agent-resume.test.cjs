@@ -148,7 +148,8 @@ function makeThread(threadId, options) {
       return {
         events: (async function* () {
           for (const ev of events) {
-            if (typeof ev === 'function') { await ev(thread); continue }
+            // 函数项拿到本轮 signal：可以模拟「被中止时 CLI 线程以 AbortError 结束」
+            if (typeof ev === 'function') { await ev(thread, _signal); continue }
             if (ev instanceof Error) throw ev
             // 与真实 transport 一致：system/init 回填 thread.id
             if (ev?.type === 'system' && ev.subtype === 'init' && ev.session_id) thread.id = ev.session_id
@@ -462,6 +463,62 @@ test('E5: a finished run keeps its registry entry but lets go of the CLI thread'
   const second = await agentQuery({ sender }, { prompt: '再来', cwd: tmpHome, sessionId, model: 'm1' })
   assert.equal(second.accepted, true)
   await waitFor(() => sender.sent.filter(m => m.channel === CODEBUDDY_CHANNELS.AGENT_DONE).length === 2, '第二轮 AGENT_DONE')
+})
+
+// ---------------------------------------------------------------------------
+// 独立验收 M6：空闲超时被报成「已停止」
+// ---------------------------------------------------------------------------
+
+/** 假装 CLI 挂死：不再有事件；被中止时线程以 AbortError 结束（真实 transport 的行为） */
+const hangUntilAborted = async (_thread, signal) => {
+  await new Promise(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+  const error = new Error('The operation was aborted')
+  error.name = 'AbortError'
+  throw error
+}
+
+test('M6: an idle timeout ends the turn as failed — not aborted — and releases the session', async () => {
+  // 修复前：超时标志声明在 try 内，catch 看不到；watchdog 的 abort 让 transport 抛 AbortError，
+  // 于是挂死的轮次被按「用户中止」收尾，渲染端落一个「已停止」
+  codebuddyAgent.__test__.setTurnIdleTimeoutMs(60)
+  let sessionId
+  let sender
+  try {
+    const run = await runTurn({ cliSessionId: '' }, [init('cli-hang'), hangUntilAborted])
+    sessionId = run.sessionId
+    sender = run.sender
+    assert.equal(run.done.reason, 'failed', '空闲超时挂死不是用户中止')
+    const errors = messagesOf(sender).filter(m => m.type === 'system' && m.subtype === 'error')
+    assert.equal(errors.length, 1, '只有 watchdog 的超时提示，不再追加一条报错')
+    assert.equal(abortMessagesOf(sender).length, 0)
+    const entry = codebuddyAgent.codebuddySessions.get(sessionId)
+    assert.equal(entry.streamClosed, true)
+    assert.equal(entry.thread, null)
+    assert.equal(activeRuns().length, 0)
+  } finally {
+    codebuddyAgent.__test__.setTurnIdleTimeoutMs(0) // 回落默认（10 分钟）
+  }
+  // 会话没有留在「运行中」：下一轮照常可发
+  script = [init('cli-hang'), result()]
+  const second = await agentQuery({ sender }, { prompt: '再来', cwd: tmpHome, sessionId, model: 'm1' })
+  assert.equal(second.accepted, true)
+  await waitFor(() => sender.sent.filter(m => m.channel === CODEBUDDY_CHANNELS.AGENT_DONE).length === 2, '超时之后的下一轮 AGENT_DONE')
+})
+
+test('M6 control: a user stop during a live turn still ends as aborted', async () => {
+  let started = null
+  const hasStarted = new Promise((resolve) => { started = resolve })
+  script = [async (thread, signal) => { started(); await hangUntilAborted(thread, signal) }, init('cli-user-stop'), result()]
+  const sender = makeSender()
+  const sessionId = 'codebuddy-session-user-stop'
+  await agentQuery({ sender }, { prompt: 'hi', cwd: tmpHome, sessionId, model: 'm1' })
+  await hasStarted
+  assert.deepEqual(await agentAbort({ sender }, sessionId), { ok: true })
+  const done = await waitFor(() => doneOf(sender), 'AGENT_DONE')
+  assert.equal(done.reason, 'aborted', '用户点的停止才是 aborted')
+  assert.equal(abortMessagesOf(sender).length, 1)
+  const errors = messagesOf(sender).filter(m => m.type === 'system' && m.subtype === 'error')
+  assert.equal(errors.length, 0, '用户中止不追加报错')
 })
 
 // ---------------------------------------------------------------------------

@@ -127,6 +127,9 @@ const LAUNCH_FAILURE_REASONS = new Set(['cli_not_found', 'cli_incompatible', 'cl
 const INCOMPATIBLE_FLAGS_FALLBACK = ['-p/--print', '--output-format', '-r/--resume'];
 /** In-App Login 托管进程单例（LOGIN_START/LOGIN_CANCEL 管理） */
 let loginHostInstance = null;
+/** 轮次空闲超时：这么多毫秒没有任何 CLI 事件视为挂死（默认 10 分钟）。测试经 __test__ 调短 */
+const TURN_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+let turnIdleTimeoutMs = TURN_IDLE_TIMEOUT_MS;
 
 let sessionSeq = 0;
 function nextCodebuddySessionRunId() {
@@ -731,6 +734,11 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     (async () => {
       let doneReason = 'completed';
       let transformerDone = false;
+      // 空闲超时标志必须声明在 try 之外：catch 里靠它区分「超时收掉」和「用户中止」——
+      // 两者在 transport 里都表现为 AbortError。独立验收 M6：此前它声明在 try 内，
+      // catch 看不到，超时挂死的轮次被报成 aborted（「已停止」），下面那句
+      // finalize('failed') 也永远走不到
+      let turnTimedOut = false;
       const finalize = (reason) => {
         if (transformerDone) return;
         transformerDone = true;
@@ -781,8 +789,6 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
         });
 
         // 轮次空闲超时保护（10 分钟无事件视为挂死）
-        const TURN_TIMEOUT_MS = 10 * 60 * 1000;
-        let turnTimedOut = false;
         let turnTimeout = null;
         const resetTurnTimeout = () => {
           if (turnTimeout) clearTimeout(turnTimeout);
@@ -795,7 +801,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
               sessionId,
               msg: { type: 'system', subtype: 'error', message: { content: [{ type: 'text', text: lt('codebuddy.timeout') }] } },
             });
-          }, TURN_TIMEOUT_MS);
+          }, turnIdleTimeoutMs);
         };
         resetTurnTimeout();
 
@@ -874,7 +880,11 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       } catch (err) {
         // CLI 崩溃时的错误文本带着 stderr 原文：先打码再进 IPC（独立验收 TR8）
         const errMsg = maskCodebuddySecret(err?.message || String(err || ''), runtime.apiKey);
-        if (err?.name === 'AbortError' || errMsg.includes('The operation was aborted')) {
+        if (turnTimedOut) {
+          // 空闲超时：watchdog 已发过超时提示，这里只定收尾原因。不是用户中止——
+          // 报成 aborted 渲染端会落「已停止」
+          finalize('failed');
+        } else if (err?.name === 'AbortError' || errMsg.includes('The operation was aborted')) {
           finalize('aborted');
         } else {
           finalize('failed');
@@ -1132,6 +1142,7 @@ function resetCodebuddyRuntime() {
   cliSessionIds.clear();
   try { loginHostInstance?.cancel?.(); } catch (_) {}
   loginHostInstance = null;
+  turnIdleTimeoutMs = TURN_IDLE_TIMEOUT_MS;
 }
 
 module.exports = {
@@ -1148,5 +1159,6 @@ module.exports = {
     nextCodebuddySessionRunId,
     readCodebuddyPermissionMode,
     maskCodebuddySecret,
+    setTurnIdleTimeoutMs(ms) { turnIdleTimeoutMs = Number.isFinite(ms) && ms > 0 ? ms : TURN_IDLE_TIMEOUT_MS },
   },
 };

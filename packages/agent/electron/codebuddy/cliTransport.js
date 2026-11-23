@@ -14,6 +14,8 @@
  * - run_mode 两档：'auto'（-y 跳过权限）与 'readonly'（无 -y，工具调用被
  *   tool_result is_error=true 拒绝，A.4 决策②）。
  * - resume：-r <sessionId>；session_id 从 system/init 事件回读绑定。
+ * - 收尾有上限（独立验收 TR4/TR3）：result 送达后不再等 stdout 的 EOF；进程退不掉 /
+ *   杀不掉也只等一小会儿（RESULT_EXIT_GRACE_MS 等三个常量），不让会话永远锁在「运行中」。
  */
 
 const { execFile, spawn } = require('child_process');
@@ -27,6 +29,38 @@ const { maskCodebuddySecret, tailOfText } = require('./secretMask');
 const STDERR_TAIL_CHARS = 2000;
 /** 不是合法 stream-json 的一行 stdout 带进错误信息的上限 */
 const BAD_STDOUT_CHARS = 240;
+/**
+ * 收尾等待的上限（毫秒）。独立验收 TR4/TR3：此前 result 之后一直等 stdout 的 EOF 和进程退出，
+ * 而后代进程继承了 stdout 写端 / 进程树杀不掉时这两件事永远不来，会话就一直锁在「运行中」
+ * - RESULT_EXIT_GRACE_MS：result 已送达之后等根进程自己退出
+ * - ABORT_DRAIN_MS：中止之后给已缓冲的事件排空，之后不再读 stdout
+ * - ABORT_EXIT_GRACE_MS：中止之后等进程退出
+ */
+const RESULT_EXIT_GRACE_MS = 5000;
+const ABORT_DRAIN_MS = 500;
+const ABORT_EXIT_GRACE_MS = 2000;
+
+function positiveMillis(value, fallback) {
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+/**
+ * 最多等 promise 这么久。超时不算失败：调用方按「等不到就自己收尾」处理
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} ms
+ * @returns {Promise<{ timedOut: boolean, value: T | undefined }>}
+ */
+function settleWithin(promise, ms) {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => resolve({ timedOut: true, value: undefined }), ms);
+    if (timer.unref) timer.unref();
+    Promise.resolve(promise).then(
+      value => { clearTimeout(timer); resolve({ timedOut: false, value }); },
+      () => { clearTimeout(timer); resolve({ timedOut: false, value: undefined }); },
+    );
+  });
+}
 
 function isWindowsCommandShim(executablePath, platform = process.platform) {
   return platform === 'win32' && /\.(cmd|bat)$/i.test(String(executablePath || ''));
@@ -159,16 +193,35 @@ class CodebuddyCliThread {
     this.child = child;
     let spawnError = null;
     let aborted = false;
+    let abortKilled = false;
+    let lines = null;
+    let abortDrainTimer = null;
+    /**
+     * 不再等 stdout 的 EOF：关掉 readline（进行中的 for await 随之结束），流保持 flowing
+     * 把后续输出直接丢弃。不 destroy 读端——后代进程（CLI 拉起的长驻命令）还攥着写端时，
+     * 关掉管道会让它写出错；保持 flowing 既不攒内存也不会让它写堵塞
+     */
+    const stopReading = () => {
+      try { lines?.close(); } catch (_) {}
+      try { child.stdout?.resume?.(); } catch (_) {}
+    };
     const abort = () => {
       aborted = true;
-      terminateOwnedChild(child, { platform: this.client.platform, execFileImpl: this.client.execFile });
+      abortKilled = terminateOwnedChild(child, { platform: this.client.platform, execFileImpl: this.client.execFile });
+      // 进程树杀不掉 / 根进程已退而后代还攥着 stdout 写端时 EOF 永远不来：给一小段时间让
+      // 已缓冲的事件排空，之后不再等（独立验收 TR3：否则这一轮永远收不了尾，会话一直「收尾中」）
+      if (!abortDrainTimer) {
+        abortDrainTimer = setTimeout(stopReading, positiveMillis(this.client.abortDrainMs, ABORT_DRAIN_MS));
+        if (abortDrainTimer.unref) abortDrainTimer.unref();
+      }
     };
     if (signal) {
       if (signal.aborted) abort();
       else signal.addEventListener('abort', abort, { once: true });
     }
     const stderrChunks = [];
-    child.stderr?.on('data', chunk => stderrChunks.push(Buffer.from(chunk)));
+    const onStderrData = chunk => stderrChunks.push(Buffer.from(chunk));
+    child.stderr?.on('data', onStderrData);
     let settleExit = null;
     const exit = new Promise(resolve => { settleExit = resolve; });
     // spawn 失败（可执行文件缺失、cwd 被删/移走等）时 Node 只发 'error'、不发 'exit'：
@@ -189,10 +242,11 @@ class CodebuddyCliThread {
     // 真正的失败经 stdout 关闭 + exit 事件走下面的正常错误链，这里只需吞掉写入端噪音。
     child.stdin.on('error', () => {});
     child.stdin.end(stdinPayload);
-    const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+    lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     this.lines = lines;
     let consumedNormally = false;
     try {
+      let sawResult = false;
       for await (const line of lines) {
         if (!String(line).trim()) continue;
         let event;
@@ -208,20 +262,58 @@ class CodebuddyCliThread {
           this.id = event.session_id;
         }
         yield event;
+        // result 是每轮的最后一个事件（A.2：每轮必以 result 收尾）：交给调用方之后不再读 stdout
+        if (event?.type === 'result') {
+          sawResult = true;
+          break;
+        }
       }
-      const result = await exit;
+      // 独立验收 TR4：result 之后不等 stdout 的 EOF。后代进程（auto 模式下拉起的长驻命令等）
+      // 继承了 stdout 写端，根进程也常常要等它们结束才退——等下去这一轮就一直「运行中」，
+      // 直到 10 分钟空闲超时才被当成挂死收掉，而回答其实早就完整送达了。所以 result 之后
+      // 只等根进程自己退出一小会儿；等不到就收掉进程树，按 result 正常收尾。
+      // 独立验收 TR3：中止之后同理——进程杀不掉也不能让会话永远锁着。
+      // 没等到 result 输出就断了的情况也一样有上限，并且如实报出来。
+      const exitGraceMs = positiveMillis(this.client.resultExitGraceMs, RESULT_EXIT_GRACE_MS);
+      const exitedOnItsOwn = { code: 0, signal: null };
+      let settled;
+      // 进程是被我们收掉的：之后的退出码不是 CLI 自己的状态，不能当崩溃报
+      let forcedFinish = abortKilled;
+      if (sawResult) {
+        stopReading();
+        settled = await settleWithin(exit, exitGraceMs);
+        if (settled.timedOut) {
+          terminateOwnedChild(child, { platform: this.client.platform, execFileImpl: this.client.execFile });
+          forcedFinish = true;
+          settled = { timedOut: false, value: exitedOnItsOwn };
+        }
+      } else if (aborted || signal?.aborted) {
+        settled = await settleWithin(exit, positiveMillis(this.client.abortExitGraceMs, ABORT_EXIT_GRACE_MS));
+        if (settled.timedOut) {
+          forcedFinish = true;
+          settled = { timedOut: false, value: exitedOnItsOwn };
+        }
+      } else {
+        settled = await settleWithin(exit, exitGraceMs);
+        if (settled.timedOut) {
+          // finally 里会收掉进程树；这里只负责把「没等到 result 也没退出」如实报出来
+          throw new Error(`CodeBuddy CLI did not exit within ${exitGraceMs}ms after its output ended without a result (process tree terminated)`);
+        }
+      }
+      const result = settled.value;
       if (spawnError) throw describeSpawnFailure(spawnError, {
         executablePath: this.client.executablePath,
         workingDirectory: this.threadOptions.workingDirectory,
       });
-      if (aborted || signal?.aborted) {
+      // result 已经送达就不算中止：之后的「停止」/ 超时对这一轮没有意义（回答是完整的）
+      if (!sawResult && (aborted || signal?.aborted)) {
         const error = new Error('The operation was aborted');
         error.name = 'AbortError';
         throw error;
       }
       // A.4 决策①：CBC 退出码恒 0，协议错误靠 result.is_error（transform 层）。
       // 非零退出码只在 CLI 自身崩溃（node 异常等）时出现。
-      if (result.code !== 0 || result.signal) {
+      if ((result.code !== 0 || result.signal) && !forcedFinish) {
         const detail = result.signal ? `signal ${result.signal}` : `code ${result.code ?? 1}`;
         // 独立验收 TR8：stderr 原文会进 system/error 消息并落到面板状态文件。
         // 网关回显的鉴权头、调试输出里的环境变量都在这里——只留末尾一段，并且打码
@@ -233,8 +325,14 @@ class CodebuddyCliThread {
       }
       consumedNormally = true;
     } finally {
+      if (abortDrainTimer) clearTimeout(abortDrainTimer);
       lines.close();
       if (signal) signal.removeEventListener('abort', abort);
+      // 这一轮不再消费输出：摘掉攒 stderr 的监听，读端保持 flowing 直接丢弃（同 stopReading，
+      // 不 destroy）。否则后代进程活着多久，stderrChunks 就攒多久
+      child.stderr?.removeListener?.('data', onStderrData);
+      try { child.stdout?.resume?.(); } catch (_) {}
+      try { child.stderr?.resume?.(); } catch (_) {}
       // Parser/stream failures must not leave a child writing an unobserved
       // transcript after MindCraft has released its iterator.
       if (!consumedNormally && child.exitCode === null && !child.killed) {
@@ -285,6 +383,9 @@ class CodebuddyCliClient {
     spawnImpl = spawn,
     execFileImpl = execFile,
     platform = process.platform,
+    resultExitGraceMs = RESULT_EXIT_GRACE_MS,
+    abortDrainMs = ABORT_DRAIN_MS,
+    abortExitGraceMs = ABORT_EXIT_GRACE_MS,
   } = {}) {
     if (!executablePath) throw new Error('CodeBuddy CLI executable path is required');
     this.executablePath = executablePath;
@@ -295,6 +396,10 @@ class CodebuddyCliClient {
     this.spawn = spawnImpl;
     this.execFile = execFileImpl;
     this.platform = platform;
+    // 收尾等待上限（见 cliTransport 顶部三个常量的说明）；非有限数 / 负数回落默认值
+    this.resultExitGraceMs = positiveMillis(resultExitGraceMs, RESULT_EXIT_GRACE_MS);
+    this.abortDrainMs = positiveMillis(abortDrainMs, ABORT_DRAIN_MS);
+    this.abortExitGraceMs = positiveMillis(abortExitGraceMs, ABORT_EXIT_GRACE_MS);
   }
 
   startThread(options = {}) {
