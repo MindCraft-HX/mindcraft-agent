@@ -610,3 +610,47 @@ test('codex 指挥官致盲三连修（beta.45）：汇报推送 provider 前缀
   // 测试导出面（panel 用例直接锁行为）
   assert.match(orch, /commanderProviderOf,\s*\n\s*programmaticLaunchFailed,/, '_internal 导出两个判定函数')
 })
+
+test('codebuddy 编排接入（P3）：dep 注册 + AGENT_DONE observer + 物化通道 + chatKey 规范', () => {
+  // P3 三 provider 泛化落地侧：orchestrator 侧行为由 tests/orchestrator-codebuddy.test.cjs
+  // 锁（mock dep 注入）；本块锁 codebuddy 侧接线文本（纯 node 下 electron ipcMain
+  // 未初始化，dep 注册链路无法直接执行——按本测试文件惯例用源码文本断言锁）。
+  const cb = read('packages/agent/electron/codebuddyAgent.js')
+  // dep 注册（与 claude/codex 同契约：P3 provider dep 契约第三实现）
+  assert.match(cb, /orchestrator\.registerOrchestratorProvider\('codebuddy', \{/, 'codebuddy dep 必须注册进统一注册表')
+  assert.match(cb, /listProjectSessions: \(cwd\) => Promise\.resolve\(listCodebuddySessionsForOrchestration\(cwd\)\)/, '扫描池走 chatKey 规范化包装')
+  assert.match(cb, /runProgrammaticQuery: runCodebuddyAgentQueryProgrammatic/, '程序化派发入口')
+  assert.match(cb, /getRuntimeState: getCodebuddyOrchestrationRuntimeState/, '运行态上报（panel/queue/interrupt 判据）')
+  assert.match(cb, /claimSession: async \(\) => \(\{ ok: true \}\)/, 'claim 放行（扫描池 resume 恒可行）')
+  assert.match(cb, /abortSession: \(chatKey\) => abortActiveCodebuddyRun\(chatKey\)/, 'orchestrate_stop 接 abort')
+  assert.match(cb, /deleteSessionArtifacts: deleteCodebuddySessionArtifacts/, 'orchestrate_delete_session 同链路')
+  // AGENT_DONE observer：完成推送（beta.33 机制）对 codebuddy 生效
+  assert.match(cb, /channel === CODEBUDDY_CHANNELS\.AGENT_DONE\) orchestrator\.notifyOrchestratorTurnDone\(args\[0\]\)/, 'safeSend 必须单点上报 turn done（queue 出队与完成推送依赖）')
+  // AGENT_QUERY 抽具名函数（IPC 与编排程序化入口共用，零分叉）
+  assert.match(cb, /async function handleCodebuddyAgentQuery\(event, \{/, 'AGENT_QUERY handler 抽函数')
+  assert.match(cb, /ipcMain\.handle\(CODEBUDDY_CHANNELS\.AGENT_QUERY, \(event, payload\) => handleCodebuddyAgentQuery\(event, payload\)\)/, 'IPC handler 复用抽函数')
+  // resume 兜底：编排派发带 cliSessionIdOverride（UI 不发该字段行为不变）
+  assert.match(cb, /cliSessionId: cliSessionIdOverride/, 'AGENT_QUERY 支持 cliSessionIdOverride 参数')
+  assert.match(cb, /cliSessionIds\.get\(sessionId\) \|\| String\(cliSessionIdOverride \|\| ''\)\.trim\(\)/, 'resume 链路：内存 Map 优先，编排 override 兜底')
+  // chatKey 规范化（P3 不歧义方案）：扫描池 chatKey 加 codebuddy-session- 前缀，
+  // 与渲染端 chat.sessionId 派生同族——前缀推断（commanderProviderOf）唯一依据
+  assert.match(cb, /chatKey: `codebuddy-session-\$\{s\.cliSessionId\}`/, '扫描池 chatKey 必须规范成 codebuddy-session-<cliSessionId>')
+  // create cwd 门（不静默落任意目录）
+  assert.match(cb, /编排目标缺少工作区目录（cwd）/, 'dep 派发 cwd 为空必须明确报错')
+  // image_paths → base64（dep 入口形状转换，与 claude dataUrl / codex bridge 同位）
+  assert.match(cb, /loadLocalImageAsCodebuddyBase64\(/, '图片附件入口形状转换')
+
+  // IPC 通道注册（命名族：codebuddy:<verb>-<noun）+ preload 桥
+  const channels = read('packages/agent/shared/ipcChannels.js')
+  assert.match(channels, /ORCHESTRATE_ENSURE_SESSION: 'codebuddy:orchestrate-ensure-session'/, '渲染端物化通道（对齐 claude/codex 同名通道）')
+  const preload = read('packages/agent/preload/index.js')
+  assert.match(preload, /onCodebuddyOrchestrateEnsureSession: \(callback\) => ipcRenderer\.on\(CODEBUDDY_CHANNELS\.ORCHESTRATE_ENSURE_SESSION, \(_, data\) => callback\(data\)\)/, 'preload 物化订阅桥')
+  assert.match(preload, /removeAllListeners\(CODEBUDDY_CHANNELS\.ORCHESTRATE_ENSURE_SESSION\)/, 'off 批量解绑必须含物化通道（防切项目泄漏监听）')
+
+  // 渲染端物化：主进程 ORCHESTRATE_ENSURE_SESSION → chat 物化（chat.sessionId
+  // 显式覆盖防二次前缀）+ 启动运行态对账
+  const vue = read('packages/agent/src/components/codeBuddy/index.vue')
+  assert.match(vue, /async function onOrchestrateEnsureSession\(data\)/, '物化入口函数')
+  assert.match(vue, /onCodebuddyOrchestrateEnsureSession\?\.\(onOrchestrateEnsureSession\)/, 'onMounted 订阅物化事件')
+  assert.match(vue, /async function reconcileCodebuddyActiveRuns\(\)/, '运行态对账抽函数（启动恢复/物化后共用）')
+})
