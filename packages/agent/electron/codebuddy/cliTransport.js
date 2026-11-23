@@ -33,6 +33,20 @@ function terminateOwnedChild(child, { platform = process.platform, execFileImpl 
 }
 
 /**
+ * spawn 失败的错误补上下文：cwd 不存在时 libuv 同样报 ENOENT，原始错误里
+ * 只看得到可执行文件名，用户分不清是 CLI 没装还是项目目录没了。
+ * 只带路径，不带 env（鉴权走 CODEBUDDY_API_KEY 环境变量，不得进入任何错误信息）。
+ */
+function describeSpawnFailure(error, { executablePath = '', workingDirectory = '' } = {}) {
+  const reason = error instanceof Error ? error.message : String(error);
+  const context = [`executable: ${executablePath || '(unknown)'}`];
+  if (workingDirectory) context.push(`cwd: ${workingDirectory}`);
+  const wrapped = new Error(`CodeBuddy CLI failed to start (${reason}; ${context.join(', ')})`, { cause: error });
+  if (error && typeof error === 'object' && error.code) wrapped.code = error.code;
+  return wrapped;
+}
+
+/**
  * run_mode 两档（A.4 决策②）：
  * - 'auto'：追加 -y（跳过权限确认；HIGH/CRITICAL 仍会询问，CLI 内部兜底）
  * - 'readonly'（默认）：不追加 -y，工具调用被 CLI 以 tool_result is_error 拒绝
@@ -146,14 +160,25 @@ class CodebuddyCliThread {
     }
     const stderrChunks = [];
     child.stderr?.on('data', chunk => stderrChunks.push(Buffer.from(chunk)));
-    child.once('error', error => { spawnError = error; });
-    const exit = new Promise(resolve => {
-      child.once('exit', (code, exitSignal) => resolve({ code, signal: exitSignal }));
+    let settleExit = null;
+    const exit = new Promise(resolve => { settleExit = resolve; });
+    // spawn 失败（可执行文件缺失、cwd 被删/移走等）时 Node 只发 'error'、不发 'exit'：
+    // 这里必须一并结束 exit promise，否则 await exit 永不返回、上层会话锁永不释放。
+    // 用 on 而非 once：finally 里 terminateOwnedChild 的 kill 失败还会再发一次 'error'，
+    // once 摘掉监听后那一次就成了主进程未捕获异常。
+    child.on('error', error => {
+      // 保留首个错误（spawn 根因）；后续的是清理阶段 kill 失败之类，不覆盖
+      if (!spawnError) spawnError = error;
+      settleExit({ code: null, signal: null });
     });
+    child.once('exit', (code, exitSignal) => settleExit({ code, signal: exitSignal }));
     if (!child.stdin || !child.stdout) {
       abort();
       throw new Error('CodeBuddy CLI child process has no stdin/stdout');
     }
+    // CLI 没读完 stdin 就退出时，写入端会异步 emit EPIPE/EOF；没有监听器就是未捕获异常。
+    // 真正的失败经 stdout 关闭 + exit 事件走下面的正常错误链，这里只需吞掉写入端噪音。
+    child.stdin.on('error', () => {});
     child.stdin.end(stdinPayload);
     const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     this.lines = lines;
@@ -174,7 +199,10 @@ class CodebuddyCliThread {
         yield event;
       }
       const result = await exit;
-      if (spawnError) throw spawnError;
+      if (spawnError) throw describeSpawnFailure(spawnError, {
+        executablePath: this.client.executablePath,
+        workingDirectory: this.threadOptions.workingDirectory,
+      });
       if (aborted || signal?.aborted) {
         const error = new Error('The operation was aborted');
         error.name = 'AbortError';
@@ -268,5 +296,6 @@ module.exports = {
   toContentBlocks,
   isWindowsCommandShim,
   terminateOwnedChild,
+  describeSpawnFailure,
   PERMISSION_MODES,
 };

@@ -2,6 +2,9 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { PassThrough } = require('node:stream')
+const os = require('node:os')
+const path = require('node:path')
+const { spawn: realSpawn } = require('node:child_process')
 
 const {
   CodebuddyCliClient,
@@ -257,4 +260,146 @@ test('toContentBlocks: filters malformed image parts and empty text', () => {
   ])
   // 字符串输入直通 text block
   assert.deepEqual(toContentBlocks('hello'), [{ type: 'text', text: 'hello' }])
+})
+
+// ---------------------------------------------------------------------------
+// 上线前审查 C2：spawn 失败不得永久挂起
+//
+// spawn 失败（项目目录被删/移走、CLI 可执行文件缺失）时 Node 只发 child 'error'、
+// 不发 'exit'；修复前 await exit 永不返回，上层会话锁永不释放。
+// ---------------------------------------------------------------------------
+
+function missingPath(...parts) {
+  return path.join(os.tmpdir(), 'mc-codebuddy-missing', ...parts, `gone-${process.pid}-${Date.now()}`)
+}
+
+/** 带硬超时的消费：挂起时以断言失败收场，而不是拖死整个测试文件 */
+async function consumeWithDeadline(events, ms = 8000) {
+  let timer = null
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`stream consumer did not settle within ${ms}ms (spawn failure hang)`)), ms)
+  })
+  const consume = (async () => {
+    const seen = []
+    for await (const event of events) seen.push(event)
+    return { ok: true, events: seen }
+  })()
+  try {
+    return await Promise.race([consume, deadline])
+  } catch (error) {
+    return { ok: false, error }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// 真实 spawn，但不启动 codebuddy CLI：可执行文件用 node 自身 + 一个不存在的 cwd，
+// CreateProcess 直接失败（不产生任何进程，也不发任何模型请求）
+test('spawn failure with a missing cwd rejects instead of hanging forever', { timeout: 30000 }, async () => {
+  const cwd = missingPath('project-was-moved')
+  const client = new CodebuddyCliClient({ executablePath: process.execPath, env: {}, spawnImpl: realSpawn })
+  const thread = client.startThread({ workingDirectory: cwd })
+  const { events } = await thread.runStreamed('hello')
+
+  const outcome = await consumeWithDeadline(events)
+  assert.equal(outcome.ok, false, 'the stream must reject when the child cannot be spawned')
+  assert.match(outcome.error.message, /CodeBuddy CLI failed to start/)
+  assert.match(outcome.error.message, /ENOENT/)
+  assert.ok(outcome.error.message.includes(cwd), 'error names the working directory so a moved project is diagnosable')
+  assert.equal(thread.child, null)
+})
+
+test('spawn failure with a missing executable rejects instead of hanging forever', { timeout: 30000 }, async () => {
+  const executablePath = missingPath('cli', 'codebuddy-missing.exe')
+  const client = new CodebuddyCliClient({ executablePath, env: {}, spawnImpl: realSpawn })
+  const thread = client.startThread({ workingDirectory: os.tmpdir() })
+  const { events } = await thread.runStreamed('hello')
+
+  const outcome = await consumeWithDeadline(events)
+  assert.equal(outcome.ok, false)
+  assert.match(outcome.error.message, /CodeBuddy CLI failed to start/)
+  assert.ok(outcome.error.message.includes(executablePath))
+  assert.equal(thread.child, null)
+})
+
+// 确定性用例：fake child 只发 'error'、永不发 'exit'（即 spawn 失败的事件形态）
+test('child "error" without "exit" settles the stream with the spawn cause', async () => {
+  const child = makeFakeChild()
+  const executablePath = 'C:/npm/node_modules/codebuddy/bin/codebuddy.exe'
+  const cwd = 'Q:/moved-away/project'
+  const client = new CodebuddyCliClient({
+    executablePath,
+    env: { CODEBUDDY_API_KEY: 'sk-never-in-errors' },
+    spawnImpl() { return child },
+    platform: 'win32',
+  })
+  const thread = client.startThread({ workingDirectory: cwd })
+  const outcomePromise = consumeWithDeadline((await thread.runStreamed('hello')).events)
+  // 消费者已跑完同步段（stdin.end + readline），现在模拟 Node 的失败形态
+  child.stdout.end()
+  child.emit('error', Object.assign(new Error('spawn cmd.exe ENOENT'), { code: 'ENOENT' }))
+
+  const outcome = await outcomePromise
+  assert.equal(outcome.ok, false)
+  assert.equal(outcome.error.code, 'ENOENT', 'original errno is preserved for callers that branch on it')
+  assert.match(outcome.error.message, /CodeBuddy CLI failed to start \(spawn cmd\.exe ENOENT/)
+  assert.ok(outcome.error.message.includes(`executable: ${executablePath}`))
+  assert.ok(outcome.error.message.includes(`cwd: ${cwd}`))
+  assert.doesNotMatch(outcome.error.message, /sk-never-in-errors/, 'api key from env never reaches the error text')
+  assert.equal(thread.child, null)
+})
+
+test('a second child "error" (kill failure during cleanup) is still handled', async () => {
+  const child = makeFakeChild()
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    env: {},
+    spawnImpl() { return child },
+    platform: 'linux',
+  })
+  const uncaught = []
+  const onUncaught = (error) => uncaught.push(error)
+  process.on('uncaughtException', onUncaught)
+  try {
+    const outcomePromise = consumeWithDeadline((await client.startThread().runStreamed('hello')).events)
+    child.emit('error', new Error('spawn codebuddy EACCES'))
+    child.emit('error', new Error('kill EPERM'))
+    child.stdout.end()
+    const outcome = await outcomePromise
+    assert.equal(outcome.ok, false)
+    assert.match(outcome.error.message, /spawn codebuddy EACCES/)
+    assert.deepEqual(uncaught, [], 'the once-listener must not be removed after the first error')
+  } finally {
+    process.removeListener('uncaughtException', onUncaught)
+  }
+})
+
+test('stdin EPIPE after the CLI exits early is absorbed (no uncaught exception)', async () => {
+  // payload 较大且 CLI 提前退出：写入端异步 emit EPIPE/EOF，没有监听器就是主进程未捕获异常
+  const child = makeFakeChild()
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    env: {},
+    spawnImpl() { return child },
+    platform: 'linux',
+  })
+  const uncaught = []
+  const onUncaught = (error) => uncaught.push(error)
+  process.on('uncaughtException', onUncaught)
+  try {
+    const outcomePromise = consumeWithDeadline((await client.startThread().runStreamed('x'.repeat(256 * 1024))).events)
+    // 写入端的错误在 end() 之后异步到达——先让它落地（此时消费仍在等 stdout），
+    // 再让进程退出；顺序反过来测试会先于错误跑完
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(child.stdin.writableEnded, true)
+    child.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))
+    child.stdout.end()
+    child.emit('exit', 1, null)
+    const outcome = await outcomePromise
+    assert.equal(outcome.ok, false)
+    assert.match(outcome.error.message, /CodeBuddy CLI exited with code 1/)
+    assert.deepEqual(uncaught, [])
+  } finally {
+    process.removeListener('uncaughtException', onUncaught)
+  }
 })
