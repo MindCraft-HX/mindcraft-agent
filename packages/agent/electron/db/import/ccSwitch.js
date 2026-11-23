@@ -175,8 +175,8 @@ const LEGACY_COLUMN_ORDER = [
 function mapCcSwitchRow(row, source) {
   const appType = String(row.app_type || '').trim().toLowerCase();
 
-  // Filter: only support known agent types
-  const supportedTypes = ['codex', 'claude'];
+  // Filter: only support known agent types（同级补全项 4：+codebuddy）
+  const supportedTypes = ['codex', 'claude', 'codebuddy'];
   if (!supportedTypes.includes(appType)) {
     return { __skipped: true, reason: `unsupported app_type: "${row.app_type}"`, raw: row };
   }
@@ -354,6 +354,18 @@ function mapCcSwitchRow(row, source) {
     // Fallback: try flat settings_config keys
     if (!model) model = settings.model || '';
     if (!apiFormat) apiFormat = meta.apiFormat || settings.api_format || settings.apiFormat || 'openai';
+  } else if (appType === 'codebuddy') {
+    // MindCraft codebuddy 导出形态（providerSql.buildCodebuddyProviderInsert）：
+    //   settings_config = { key, url, model, permissionMode }
+    //   meta = { apiFormat: 'openai', source: 'mindcraft', website, note }
+    // 外部 CC Switch 没有 codebuddy app_type，此分支只消费我们自己的导出
+    apiKey = String(settings.key || '');
+    baseUrl = String(settings.url || '');
+    model = String(settings.model || '');
+    apiFormat = 'openai';
+
+    website = String(meta.website || row.website_url || '').trim();
+    note = String(meta.note || row.notes || '').trim();
   }
 
   // Preserve unknown CC Switch fields in metadata
@@ -366,24 +378,44 @@ function mapCcSwitchRow(row, source) {
       rawSettings: typeof row.settings_config === 'string' ? row.settings_config : JSON.stringify(row.settings_config || {}),
     },
   };
+  // codebuddy：website/note 从导出 meta 还原（daoToLegacyProvider 读
+  // metadata.website/note），commitImport 原样落 metadata_json
+  if (appType === 'codebuddy') {
+    metadata.website = website;
+    metadata.note = note;
+  }
+
+  let config;
+  if (appType === 'claude') {
+    config = {
+      ...(runtimeConfig || {}),
+      key: apiKey,
+      url: baseUrl,
+    };
+  } else if (appType === 'codebuddy') {
+    // 与 providerStorage/codebuddyShape legacy 形态一致（permissionMode
+    // 缺省由 normalizeCodebuddyProviderStorageShape 兜底 readonly）
+    config = {
+      key: apiKey,
+      url: baseUrl,
+      model,
+      permissionMode: String(settings.permissionMode || 'readonly'),
+    };
+  } else {
+    config = {
+      key: apiKey,
+      url: baseUrl,
+      model,
+      reasoningEffort,
+      contextWindow,
+      apiFormat,
+    };
+  }
 
   return {
     agentType: appType,
     name,
-    config: appType === 'claude'
-      ? {
-          ...(runtimeConfig || {}),
-          key: apiKey,
-          url: baseUrl,
-        }
-      : {
-          key: apiKey,
-          url: baseUrl,
-          model,
-          reasoningEffort,
-          contextWindow,
-          apiFormat,
-        },
+    config,
     metadata,
     isActive,
     // Claude-specific UI/runtime fields (preserved by commitImport)

@@ -16,6 +16,9 @@
           <div v-if="claudeCount > 0" class="export-count">
             {{ $t('settings.exportClaudeCount', { n: claudeCount }) }}
           </div>
+          <div v-if="codebuddyCount > 0" class="export-count">
+            {{ $t('settings.exportCodebuddyCount', { n: codebuddyCount }) }}
+          </div>
         </div>
 
         <div v-if="incompleteNames && incompleteNames.length > 0" class="export-incomplete">
@@ -67,6 +70,7 @@ import { ref } from 'vue'
 defineProps({
   claudeCount: { type: Number, default: 0 },
   codexCount: { type: Number, default: 0 },
+  codebuddyCount: { type: Number, default: 0 },
   hasSecrets: { type: Boolean, default: false },
   incompleteNames: { type: Array, default: () => [] },
 })

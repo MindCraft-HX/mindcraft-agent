@@ -34,6 +34,8 @@ function buildProviderSqlExport({
   claudeActiveIdx = -1,
   codexProviders = [],
   codexActiveIdx = -1,
+  codebuddyProviders = [],
+  codebuddyActiveIdx = -1,
   includeSecrets = true,
   includeActive = false,
 } = {}) {
@@ -63,6 +65,15 @@ function buildProviderSqlExport({
   for (let i = 0; i < codexProviders.length; i++) {
     const isActive = includeActive && (i === codexActiveIdx);
     const insert = buildCodexProviderInsert(codexProviders[i], sort, { includeSecrets, isActive });
+    lines.push(insert);
+    lines.push('');
+    sort += 1;
+  }
+
+  // CodeBuddy providers（同级补全项 4：备份/迁移不丢 codebuddy 渠道）
+  for (let i = 0; i < codebuddyProviders.length; i++) {
+    const isActive = includeActive && (i === codebuddyActiveIdx);
+    const insert = buildCodebuddyProviderInsert(codebuddyProviders[i], sort, { includeSecrets, isActive });
     lines.push(insert);
     lines.push('');
     sort += 1;
@@ -164,6 +175,66 @@ function buildCodexProviderInsert(provider, sortIndex, { includeSecrets = true, 
   return buildInsertRow({
     id,
     app_type: 'codex',
+    name,
+    settings_config: JSON.stringify(settingsConfig),
+    website_url: null,
+    category: null,
+    created_at: nowSec,
+    sort_index: sortIndex,
+    notes: null,
+    icon: null,
+    icon_color: null,
+    meta: JSON.stringify(meta),
+    is_current: isActive ? 1 : 0,
+    in_failover_queue: 0,
+    cost_multiplier: '1.0',
+    limit_daily_usd: null,
+    limit_monthly_usd: null,
+    provider_type: null,
+  });
+}
+
+/**
+ * Build a single INSERT for a CodeBuddy provider.
+ *
+ * settings_config 平铺 { key, url, model, permissionMode }（与
+ * providerStorage/codebuddyShape.js 的存储形态一致）；website/note 放
+ * meta（daoToLegacyProvider 读 metadata.website/note）。密钥处理与
+ * claude/codex 同规则：includeSecrets=false 时清空，不产生新的明文路径。
+ *
+ * @param {object} provider — legacy shape { name, key, url, model, permissionMode, website, note }
+ * @param {number} sortIndex
+ * @param {object}  opts
+ * @param {boolean} opts.includeSecrets
+ * @param {boolean} opts.isActive
+ * @returns {string} INSERT SQL
+ */
+function buildCodebuddyProviderInsert(provider, sortIndex, { includeSecrets = true, isActive = false } = {}) {
+  const id = uuid();
+  const name = provider.name || '';
+  const apiKey = includeSecrets ? (provider.key || '') : '';
+  const model = provider.model || '';
+  const permissionMode = provider.permissionMode === 'auto' ? 'auto' : 'readonly';
+
+  const settingsConfig = {
+    key: apiKey,
+    url: provider.url || '',
+    model,
+    permissionMode,
+  };
+
+  const meta = {
+    apiFormat: 'openai',
+    source: 'mindcraft',
+    website: provider.website || '',
+    note: provider.note || '',
+  };
+
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  return buildInsertRow({
+    id,
+    app_type: 'codebuddy',
     name,
     settings_config: JSON.stringify(settingsConfig),
     website_url: null,
@@ -459,6 +530,7 @@ module.exports = {
   buildProviderSqlExport,
   buildClaudeProviderInsert,
   buildCodexProviderInsert,
+  buildCodebuddyProviderInsert,
   buildCodexToml,
   buildClaudeSettingsConfig,
   escapeSqlLiteral,

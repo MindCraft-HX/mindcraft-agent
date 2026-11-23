@@ -58,6 +58,20 @@ async function readClaudeFromRepo(deps) {
     : null;
 }
 
+/**
+ * Read CodeBuddy providers from repository（同级补全项 4）。
+ * codebuddy 无 legacy 存储（P1 起即 SQLite），无 legacy fallback。
+ */
+async function readCodebuddyFromRepo(deps) {
+  try {
+    if (deps.getDb) {
+      const db = await deps.getDb({ userDataDir: deps.userDataDir });
+      return getProviders(db, 'codebuddy');
+    }
+  } catch (_) { /* fall through */ }
+  return { providers: [], activeIdx: -1 };
+}
+
 // ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
@@ -116,10 +130,14 @@ function registerSystemImportIpc(ipcMain, deps) {
         const codexStored = codexPayload?.providers || [];
         const claudePayload = await readClaudeFromRepo(deps);
         const claudeStored = claudePayload?.providers || [];
+        const codebuddyPayload = await readCodebuddyFromRepo(deps);
+        const codebuddyStored = codebuddyPayload?.providers || [];
 
         // Annotate per agent type
         const annotated = preview.providers.map((p) => {
-          const existing = p.agentType === 'codex' ? codexStored : claudeStored;
+          const existing = p.agentType === 'codex'
+            ? codexStored
+            : p.agentType === 'codebuddy' ? codebuddyStored : claudeStored;
           const existingNames = new Set(
             existing.map((ep) => (ep.name || '').toLowerCase()).filter(Boolean),
           );
@@ -133,6 +151,7 @@ function registerSystemImportIpc(ipcMain, deps) {
           summary: {
             codex: annotated.filter((p) => p.agentType === 'codex').length,
             claude: annotated.filter((p) => p.agentType === 'claude').length,
+            codebuddy: annotated.filter((p) => p.agentType === 'codebuddy').length,
             skipped: preview.warnings ? preview.warnings.filter((w) => w.includes('unsupported app_type')).length : 0,
           },
           providers: annotated,
@@ -219,6 +238,7 @@ function registerSystemImportIpc(ipcMain, deps) {
 
       const codexDecisions = [];
       const claudeDecisions = [];
+      const codebuddyDecisions = [];
       let skipped = 0;
 
       for (const d of (decisions || [])) {
@@ -235,6 +255,8 @@ function registerSystemImportIpc(ipcMain, deps) {
           codexDecisions.push(d);
         } else if (preview.agentType === 'claude') {
           claudeDecisions.push(d);
+        } else if (preview.agentType === 'codebuddy') {
+          codebuddyDecisions.push(d);
         } else {
           skipped += 1;
         }
@@ -308,21 +330,56 @@ function registerSystemImportIpc(ipcMain, deps) {
 
         }
 
+      // ---- Commit CodeBuddy providers（同级补全项 4）----
+      let codebuddyResult = { ok: true, imported: 0, skipped: 0, providers: [], warnings: [], backupPath: '' };
+      if (codebuddyDecisions.length > 0) {
+        const codebuddyPayload = await readCodebuddyFromRepo(deps);
+        const codebuddyExisting = codebuddyPayload?.providers || [];
+        const codebuddyActiveIdx = codebuddyPayload?.activeIdx ?? -1;
+
+        // Always clear CC Switch active flag — MindCraft manages its own active state
+        const codebuddyPreviewForCommit = previewProviders
+          .filter((p) => p.agentType === 'codebuddy')
+          .map((p) => ({ ...p, isActive: false }));
+
+        codebuddyResult = commitImport(db, {
+          providers: codebuddyDecisions,
+          previewProviders: codebuddyPreviewForCommit,
+          existingProviders: codebuddyExisting.map((p, i) => ({
+            id: p.id,  // real UUID from repository
+            name: p.name,
+            config: {
+              key: p.key || '',
+              url: p.url || '',
+              model: p.model || '',
+              permissionMode: p.permissionMode === 'auto' ? 'auto' : 'readonly',
+            },
+            isActive: i === codebuddyActiveIdx,
+          })),
+          agentType: 'codebuddy',
+          source,
+          sourcePath: filePath || null,
+          userDataDir,
+        });
+      }
+
       // ---- Persist DB ----
       await persistDb();
 
       return {
-        ok: codexResult.ok && claudeResult.ok,
-        imported: (codexResult.imported || 0) + (claudeResult.imported || 0),
-        skipped: skipped + (codexResult.skipped || 0) + (claudeResult.skipped || 0),
-        backupPath: codexResult.backupPath || claudeResult.backupPath || '',
+        ok: codexResult.ok && claudeResult.ok && codebuddyResult.ok,
+        imported: (codexResult.imported || 0) + (claudeResult.imported || 0) + (codebuddyResult.imported || 0),
+        skipped: skipped + (codexResult.skipped || 0) + (claudeResult.skipped || 0) + (codebuddyResult.skipped || 0),
+        backupPath: codexResult.backupPath || claudeResult.backupPath || codebuddyResult.backupPath || '',
         details: {
           codex: { imported: codexResult.imported || 0, skipped: codexResult.skipped || 0 },
           claude: { imported: claudeResult.imported || 0, skipped: claudeResult.skipped || 0 },
+          codebuddy: { imported: codebuddyResult.imported || 0, skipped: codebuddyResult.skipped || 0 },
         },
         warnings: [
           ...(codexResult.warnings || []),
           ...(claudeResult.warnings || []),
+          ...(codebuddyResult.warnings || []),
         ],
       };
     } catch (e) {

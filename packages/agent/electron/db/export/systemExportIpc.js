@@ -58,6 +58,21 @@ async function readClaudeFromRepo(deps) {
     : null;
 }
 
+/**
+ * Read CodeBuddy providers from repository（同级补全项 4）。
+ * codebuddy 无 legacy 存储（P1 起即 SQLite），无 legacy fallback。
+ */
+async function readCodebuddyFromRepo(deps) {
+  try {
+    const { getProviders } = require('../providerStorage');
+    if (deps.getDb) {
+      const db = await deps.getDb({ userDataDir: deps.userDataDir });
+      return getProviders(db, 'codebuddy');
+    }
+  } catch (_) { /* fall through */ }
+  return { providers: [], activeIdx: -1 };
+}
+
 // ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
@@ -78,32 +93,39 @@ function registerSystemExportIpc(ipcMain, deps) {
     try {
       const codexPayload = await readCodexFromRepo(deps);
       const claudePayload = await readClaudeFromRepo(deps);
+      const codebuddyPayload = await readCodebuddyFromRepo(deps);
       const codexStored = codexPayload?.providers || [];
       const claudeStored = claudePayload?.providers || [];
+      const codebuddyStored = codebuddyPayload?.providers || [];
 
       const codexActiveIdx = codexPayload?.activeIdx ?? -1;
       const claudeActiveIdx = claudePayload?.activeIdx ?? -1;
+      const codebuddyActiveIdx = codebuddyPayload?.activeIdx ?? -1;
 
       // Check for providers missing critical fields
       const incompleteClaude = claudeStored.filter((p) => !p.key && (!p.config || !p.config.env));
       const incompleteCodex = codexStored.filter((p) => !p.key);
+      const incompleteCodebuddy = codebuddyStored.filter((p) => !p.key && !p.url);
 
       return {
         ok: true,
         codexCount: codexStored.length,
         claudeCount: claudeStored.length,
+        codebuddyCount: codebuddyStored.length,
         codexActiveIdx,
         claudeActiveIdx,
+        codebuddyActiveIdx,
         hasSecrets: claudeStored.some((p) => {
           if (p.key) return true;
           const env = p.config?.env || {};
           return (typeof env.ANTHROPIC_AUTH_TOKEN === 'string' && env.ANTHROPIC_AUTH_TOKEN.length > 0)
               || (typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY.length > 0);
-        }) || codexStored.some((p) => p.key),
-        incompleteCount: incompleteClaude.length + incompleteCodex.length,
+        }) || codexStored.some((p) => p.key) || codebuddyStored.some((p) => p.key),
+        incompleteCount: incompleteClaude.length + incompleteCodex.length + incompleteCodebuddy.length,
         incompleteNames: [
           ...incompleteClaude.map((p) => p.name || '(unnamed)'),
           ...incompleteCodex.map((p) => p.name || '(unnamed)'),
+          ...incompleteCodebuddy.map((p) => p.name || '(unnamed)'),
         ],
       };
     } catch (e) {
@@ -119,12 +141,15 @@ function registerSystemExportIpc(ipcMain, deps) {
       // Read providers: both from repository (T174)
       const codexPayload = await readCodexFromRepo(deps);
       const claudePayload = await readClaudeFromRepo(deps);
+      const codebuddyPayload = await readCodebuddyFromRepo(deps);
       const codexStored = codexPayload?.providers || [];
       const claudeStored = claudePayload?.providers || [];
+      const codebuddyStored = codebuddyPayload?.providers || [];
       const codexActiveIdx = codexPayload?.activeIdx ?? -1;
       const claudeActiveIdx = claudePayload?.activeIdx ?? -1;
+      const codebuddyActiveIdx = codebuddyPayload?.activeIdx ?? -1;
 
-      if (claudeStored.length === 0 && codexStored.length === 0) {
+      if (claudeStored.length === 0 && codexStored.length === 0 && codebuddyStored.length === 0) {
         return { ok: false, error: 'No providers to export' };
       }
 
@@ -155,6 +180,8 @@ function registerSystemExportIpc(ipcMain, deps) {
         claudeActiveIdx,
         codexProviders: codexStored,
         codexActiveIdx,
+        codebuddyProviders: codebuddyStored,
+        codebuddyActiveIdx,
         includeSecrets,
         includeActive,
       });
@@ -163,7 +190,7 @@ function registerSystemExportIpc(ipcMain, deps) {
       fs.writeFileSync(result.filePath, sql, 'utf8');
 
       // Build summary (without sensitive data)
-      const exported = claudeStored.length + codexStored.length;
+      const exported = claudeStored.length + codexStored.length + codebuddyStored.length;
       const warnings = [];
       if (!includeSecrets) {
         warnings.push('Keys were redacted (hidden-key export)');
@@ -175,6 +202,7 @@ function registerSystemExportIpc(ipcMain, deps) {
         exported,
         codexCount: codexStored.length,
         claudeCount: claudeStored.length,
+        codebuddyCount: codebuddyStored.length,
         includeSecrets,
         warnings,
       };

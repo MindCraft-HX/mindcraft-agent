@@ -30,6 +30,7 @@
       v-if="showExportDialog"
       :claude-count="exportPreview.claudeCount"
       :codex-count="exportPreview.codexCount"
+      :codebuddy-count="exportPreview.codebuddyCount"
       :has-secrets="exportPreview.hasSecrets"
       :incomplete-names="exportPreview.incompleteNames"
       @confirm="doExport"
@@ -73,6 +74,25 @@
           <template v-if="claudeProviders.length">
             <div class="import-group-header">{{ $t('settings.importAgentTypeClaude') }} ({{ claudeProviders.length }})</div>
             <div v-for="p in claudeProviders" :key="p.tempId" class="import-preview-item" :class="{ conflict: p.conflict }">
+              <div class="import-preview-avatar">{{ (p.name || '?')[0].toUpperCase() }}</div>
+              <div class="import-preview-info">
+                <div class="import-preview-name">{{ p.name || '?' }}</div>
+                <div class="import-preview-detail">{{ p.config?.model || '' }} <span v-if="p.config?.url" class="import-preview-url">— {{ p.config.url }}</span></div>
+                <div v-if="p.conflict" class="import-conflict-badge">{{ $t('settings.importConflictName') }}</div>
+              </div>
+              <select v-model="p._action" class="import-action-select">
+                <option value="add">{{ $t('settings.importActionAdd') }}</option>
+                <option v-if="p.conflict" value="overwrite">{{ $t('settings.importActionOverwrite') }}</option>
+                <option v-if="p.conflict" value="rename">{{ $t('settings.importRename') }}</option>
+                <option value="skip">{{ $t('settings.importActionSkip') }}</option>
+              </select>
+              <input v-if="p._action === 'rename'" v-model="p._finalName" class="import-rename-input" :placeholder="p.name" />
+            </div>
+          </template>
+          <!-- CodeBuddy group（同级补全项 4： MindCraft 导出回环含 codebuddy 渠道） -->
+          <template v-if="codebuddyProviders.length">
+            <div class="import-group-header">{{ $t('settings.importAgentTypeCodebuddy') }} ({{ codebuddyProviders.length }})</div>
+            <div v-for="p in codebuddyProviders" :key="p.tempId" class="import-preview-item" :class="{ conflict: p.conflict }">
               <div class="import-preview-avatar">{{ (p.name || '?')[0].toUpperCase() }}</div>
               <div class="import-preview-info">
                 <div class="import-preview-name">{{ p.name || '?' }}</div>
@@ -134,6 +154,7 @@ const importFilePath = ref('')
 
 const codexProviders = computed(() => importAllProviders.value.filter((p) => p.agentType === 'codex'))
 const claudeProviders = computed(() => importAllProviders.value.filter((p) => p.agentType === 'claude'))
+const codebuddyProviders = computed(() => importAllProviders.value.filter((p) => p.agentType === 'codebuddy'))
 const hasImportActions = computed(() =>
   importAllProviders.value.some((p) => p._action !== 'skip'),
 )
@@ -207,6 +228,7 @@ async function commitImport() {
       t('settings.importSuccessSummary', {
         codex: result.details?.codex?.imported || 0,
         claude: result.details?.claude?.imported || 0,
+        codebuddy: result.details?.codebuddy?.imported || 0,
         skipped: result.skipped || 0,
       }),
     )
@@ -219,7 +241,7 @@ async function commitImport() {
 
 // ---- Export ----
 const showExportDialog = ref(false)
-const exportPreview = ref({ claudeCount: 0, codexCount: 0, hasSecrets: false, incompleteNames: [] })
+const exportPreview = ref({ claudeCount: 0, codexCount: 0, codebuddyCount: 0, hasSecrets: false, incompleteNames: [] })
 
 async function handleExportConfig() {
   try {
@@ -228,13 +250,14 @@ async function handleExportConfig() {
       alert(t('settings.exportFailed') + ': ' + (result?.error || ''))
       return
     }
-    if (result.codexCount === 0 && result.claudeCount === 0) {
+    if (result.codexCount === 0 && result.claudeCount === 0 && result.codebuddyCount === 0) {
       alert(t('settings.exportNoProviders'))
       return
     }
     exportPreview.value = {
       claudeCount: result.claudeCount || 0,
       codexCount: result.codexCount || 0,
+      codebuddyCount: result.codebuddyCount || 0,
       hasSecrets: result.hasSecrets || false,
       incompleteNames: result.incompleteNames || [],
     }
@@ -256,6 +279,7 @@ async function doExport({ includeSecrets, includeActive }) {
     alert(t('settings.exportDone', {
       codex: result.codexCount || 0,
       claude: result.claudeCount || 0,
+      codebuddy: result.codebuddyCount || 0,
       total: result.exported || 0,
     }))
   } catch (e) {
