@@ -11,6 +11,12 @@ const MSG = {
     'codebuddy.noResult': 'CodeBuddy CLI 已退出但没有返回结果事件（本轮没有收到回复）。请重试；若持续出现，请检查 CodeBuddy CLI 版本。',
     'codebuddy.resumeFailedHint': '（本轮为续聊 CodeBuddy 会话 …{session}；若该会话已在 CodeBuddy 侧被清理，请新建会话后继续。）',
     'codebuddy.resumeMismatchNotice': 'CodeBuddy 没有按原会话 …{old} 续聊，而是返回了新会话 …{new}：本轮回答可能不包含之前的上下文。若原会话已不在 CodeBuddy 侧，之后的消息将继续在这个新会话中进行。',
+    // 发送前检查失败的原因（上线前审查 D6：随 AGENT_QUERY 的 accepted:false 回执带给渲染端 / 编排器）
+    'codebuddy.cliNotFound': '未找到 CodeBuddy CLI，请先安装 CodeBuddy CLI，或在设置中手动指定可执行文件路径。',
+    'codebuddy.cliIncompatible': 'CodeBuddy CLI v{version} 与本应用不兼容：缺少参数 {missing}。请更新 CodeBuddy CLI 后重试。',
+    'codebuddy.cliIncompatibleNoVersion': 'CodeBuddy CLI 与本应用不兼容（未能识别版本号）：缺少参数 {missing}。请更新 CodeBuddy CLI 后重试。',
+    // 编排派发被发送前检查拦下时，补在目标会话里的可见提示
+    'codebuddy.orchLaunchFailed': '这条来自指挥会话的指令没有被执行：{reason}',
     'plan.rejected': '用户拒绝了计划',
     'perm.denied': '用户拒绝了本次工具权限请求',
     'perm.readonly': '当前权限策略为只读模式，已拒绝写入或执行类工具。',
@@ -63,6 +69,12 @@ const MSG = {
     'codebuddy.noResult': 'CodeBuddy CLI exited without a result event (no reply was received for this turn). Please retry; if this keeps happening, check the CodeBuddy CLI version.',
     'codebuddy.resumeFailedHint': ' (This turn was resuming CodeBuddy session …{session}. If that session no longer exists on the CodeBuddy side, start a new chat.)',
     'codebuddy.resumeMismatchNotice': 'CodeBuddy did not resume session …{old} and answered in a new session …{new} instead: this reply may not include the earlier context. If the original session is gone from the CodeBuddy side, later messages will continue in the new session.',
+    // Pre-launch check failures (review D6: carried by the AGENT_QUERY accepted:false reply to the renderer / orchestrator)
+    'codebuddy.cliNotFound': 'CodeBuddy CLI was not found. Install the CodeBuddy CLI, or set the executable path manually in Settings.',
+    'codebuddy.cliIncompatible': 'CodeBuddy CLI v{version} is not compatible with this app: missing option(s) {missing}. Please update the CodeBuddy CLI and retry.',
+    'codebuddy.cliIncompatibleNoVersion': 'CodeBuddy CLI is not compatible with this app (version not recognized): missing option(s) {missing}. Please update the CodeBuddy CLI and retry.',
+    // Visible note left in the target chat when a dispatched instruction is stopped by a pre-launch check
+    'codebuddy.orchLaunchFailed': 'This instruction from the commander chat was not run: {reason}',
     'plan.rejected': 'User rejected the plan',
     'perm.denied': 'User denied this tool permission request',
     'perm.readonly': 'Current permission policy is read-only. Write or execute tools are denied.',

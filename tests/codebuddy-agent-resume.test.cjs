@@ -3,7 +3,8 @@
 /**
  * 上线前审查 C1：重启后 / 侧栏扫描出的会话续聊必须 resume 原 CLI 会话。
  * 同一 harness 顺带覆盖主进程 IPC 层的其它审查项：C3（RENAME_SESSION）、
- * C5（能力探测窗口内中止）。
+ * C5（能力探测窗口内中止）、D1/D2/D3（登录）、D4/D5（会话扫描与删除）、
+ * D6（发送前检查失败回 accepted:false）。
  *
  * 加载真实 codebuddyAgent.js，stub 掉 electron、CLI 客户端、能力探测与
  * 转写目录（指向临时 home），直接调用注册到 ipcMain 的 AGENT_QUERY 等 handler。
@@ -40,19 +41,23 @@ function stubModule(resolvedPath, exports) {
   return exports
 }
 
+/** 主窗口列表：编排派发取第一个未销毁窗口的 webContents 当渲染端 sender（D6） */
+const windows = []
 try {
   stubModule(require.resolve('electron', { paths: [ELECTRON_DIR] }), {
     ipcMain: {
       handle(channel, fn) { handlers[channel] = fn },
       on() {},
     },
-    BrowserWindow: { getAllWindows: () => [] },
+    BrowserWindow: { getAllWindows: () => windows },
   })
 } catch (_) { /* electron 未安装时 require 本身就会失败，用例会直接暴露 */ }
 
 const orchestratorCalls = []
+/** 各 provider 注册进编排器的 dep（D6：直接驱动 codebuddy 的 runProgrammaticQuery） */
+const orchestratorDeps = {}
 stubModule(path.join(ELECTRON_DIR, 'claude', 'orchestrator.js'), {
-  registerOrchestratorProvider() {},
+  registerOrchestratorProvider(provider, dep) { orchestratorDeps[provider] = dep },
   notifyOrchestratorTurnDone(payload) { orchestratorCalls.push(payload) },
 })
 stubModule(path.join(ELECTRON_DIR, 'userDataPath.js'), { getMindCraftUserDataDir: () => tmpHome })
@@ -93,9 +98,11 @@ stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'loginHost.js'), {
   },
   probeCodebuddyLoginChannel: async () => ({ ok: false }),
 })
+/** CLI 路径覆写（'' = 未安装，上线前审查 D6）；默认按已安装处理 */
+let cliPath = 'C:/fake/codebuddy.cmd'
 stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'environment.js'), {
-  findGlobalCodebuddyPath: () => 'C:/fake/codebuddy.cmd',
-  findGlobalCodebuddyPathAsync: async () => 'C:/fake/codebuddy.cmd',
+  findGlobalCodebuddyPath: () => cliPath,
+  findGlobalCodebuddyPathAsync: async () => cliPath,
   getConfiguredCodebuddyPath: () => '',
   isExecutableHealthy: () => true,
   isExecutableHealthyAsync: async () => true,
@@ -106,11 +113,13 @@ stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'environment.js'), {
 })
 /** 能力探测闸门：默认立即放行；用例把它换成挂起的 Promise 模拟冷缓存探测窗口 */
 let capabilityGate = Promise.resolve()
-/** 探测结果覆写（null = 兼容）；codebuddyAgent 在加载时解构捕获了函数，只能经闭包变量切换 */
+/** 探测结果覆写（null = 兼容）；Error 项 = 探测本身抛错。codebuddyAgent 在加载时
+ * 解构捕获了函数，只能经闭包变量切换 */
 let capabilityOutcome = null
 stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'cliCapabilities.js'), {
   getCodebuddyCliCapabilities: async () => {
     await capabilityGate
+    if (capabilityOutcome instanceof Error) throw capabilityOutcome
     return capabilityOutcome || { compatible: true, capabilities: {}, version: '0.0.0-fake' }
   },
 })
@@ -361,19 +370,126 @@ test('C5: abort during the capability probe is honoured — CLI never starts, AG
   }
 })
 
-test('C5: a failed probe releases the pending registration and still rejects AGENT_QUERY', async () => {
+// ---------------------------------------------------------------------------
+// D6：发送前检查失败不再 reject——与运行中互斥同一种回执 { accepted:false, reason, error }
+// ---------------------------------------------------------------------------
+
+test('D6: an incompatible CLI resolves AGENT_QUERY with accepted:false, the version and the missing flags', async () => {
   capabilityGate = Promise.resolve()
-  capabilityOutcome = { compatible: false, capabilities: {} }
+  capabilityOutcome = { compatible: false, capabilities: { printMode: true }, version: '1.2.3', missing: ['-r/--resume'] }
   try {
     const sender = makeSender()
-    await assert.rejects(
-      agentQuery({ sender }, { prompt: 'hi', cwd: tmpHome, sessionId: 'codebuddy-session-bad-cli', model: 'm1' }),
-      /must support/,
-    )
-    assert.equal(activeRuns().length, 0, '探测失败的 run 不留在运行表里')
-    assert.equal(doneOf(sender), undefined, 'rejected 的查询不发 AGENT_DONE（与修复前一致，渲染端按 rejected 解锁）')
+    const res = await agentQuery({ sender }, { prompt: 'hi', cwd: tmpHome, sessionId: 'codebuddy-session-bad-cli', model: 'm1' })
+    // 修复前：reject Error('… must support …')——渲染端 catch(_) 拿不到原因
+    assert.equal(res.accepted, false)
+    assert.equal(res.reason, 'cli_incompatible')
+    assert.match(res.error, /v1\.2\.3/, '写明探测到的版本号')
+    assert.match(res.error, /-r\/--resume/, '写明缺了哪个参数')
+    assert.equal(res.runId, undefined, '被拒绝的 run 不对外给 runId')
+    assert.equal(activeRuns().length, 0, '被拒绝的 run 不留在运行表里')
+    assert.equal(cliCalls.length, 0, 'CLI 没有被启动')
+    assert.equal(doneOf(sender), undefined, '面板路径的拒绝不发 AGENT_DONE（渲染端按 accepted:false 解锁）')
   } finally {
     capabilityOutcome = null
+  }
+})
+
+test('D6: an incompatible CLI without a recognizable version still names every required flag', async () => {
+  capabilityGate = Promise.resolve()
+  capabilityOutcome = { compatible: false, capabilities: {}, missing: [] }
+  try {
+    const res = await agentQuery({ sender: makeSender() }, { prompt: 'hi', cwd: tmpHome, sessionId: 'codebuddy-session-bad-cli-2', model: 'm1' })
+    assert.equal(res.reason, 'cli_incompatible')
+    assert.match(res.error, /版本号/)
+    assert.match(res.error, /-p\/--print, --output-format, -r\/--resume/, '探测结果没带 missing 明细时按最小能力集兜底')
+  } finally {
+    capabilityOutcome = null
+  }
+})
+
+test('D6: a missing CLI reports cli_not_found instead of a reject', async () => {
+  capabilityGate = Promise.resolve()
+  cliPath = ''
+  try {
+    const res = await agentQuery({ sender: makeSender() }, { prompt: 'hi', cwd: tmpHome, sessionId: 'codebuddy-session-no-cli', model: 'm1' })
+    assert.equal(res.accepted, false)
+    assert.equal(res.reason, 'cli_not_found')
+    assert.match(res.error, /CodeBuddy CLI/)
+    assert.equal(activeRuns().length, 0)
+  } finally {
+    cliPath = 'C:/fake/codebuddy.cmd'
+  }
+})
+
+test('D6: a probe that throws reports cli_probe_failed with its message', async () => {
+  capabilityGate = Promise.resolve()
+  capabilityOutcome = new Error('spawn cmd.exe ENOENT')
+  try {
+    const res = await agentQuery({ sender: makeSender() }, { prompt: 'hi', cwd: tmpHome, sessionId: 'codebuddy-session-probe-throw', model: 'm1' })
+    assert.deepEqual(res, { accepted: false, reason: 'cli_probe_failed', error: 'spawn cmd.exe ENOENT' })
+    assert.equal(activeRuns().length, 0)
+  } finally {
+    capabilityOutcome = null
+  }
+})
+
+test('D6: a launch-failure error never carries the API key in clear text', () => {
+  const mask = codebuddyAgent.__test__.maskCodebuddySecret
+  assert.equal(mask('boom sk-test-secret-123 while probing', 'sk-test-secret-123'), 'boom *** while probing')
+  assert.equal(mask('no secret here', ''), 'no secret here')
+  assert.equal(mask(null, 'sk-x'), '')
+})
+
+test('D6: an orchestrated launch failure leaves the reason in the target chat and unlocks it', async () => {
+  capabilityGate = Promise.resolve()
+  capabilityOutcome = { compatible: false, capabilities: {}, version: '1.2.3', missing: ['-r/--resume'] }
+  const sender = makeSender()
+  windows.push({ isDestroyed: () => false, webContents: sender })
+  try {
+    const res = await orchestratorDeps.codebuddy.runProgrammaticQuery({
+      prompt: '来自指挥的指令',
+      cwd: tmpHome,
+      sessionId: 'session-orch-cbb-d6',
+      _orchestration: { by: 'cmd-1', target: { cliSessionId: 'cli-bound-d6' } },
+    })
+    assert.equal(res.accepted, false)
+    assert.equal(res.reason, 'cli_incompatible')
+    const shape = sender.sent.map(m => `${m.channel.split(':')[1]}:${m.payload?.msg?.type || ''}`)
+    // 物化 → 「来自指挥的指令」气泡（已把目标会话置于等待 AGENT_DONE）→ 原因 → AGENT_DONE(failed)
+    assert.deepEqual(shape, ['orchestrate-ensure-session:', 'agent-message:user', 'agent-message:system', 'agent-done:'])
+    const notice = sender.sent[2].payload
+    assert.equal(notice.sessionId, 'session-orch-cbb-d6')
+    assert.equal(notice.msg.subtype, 'error')
+    assert.match(systemErrorText(notice.msg), /v1\.2\.3/)
+    assert.match(systemErrorText(notice.msg), /-r\/--resume/)
+    const done = sender.sent[3].payload
+    assert.equal(done.reason, 'failed')
+    assert.equal(done.cliSessionId, 'cli-bound-d6', '保留目标已有的 resume 绑定')
+    assert.ok(orchestratorCalls.some(p => p.sessionId === 'session-orch-cbb-d6' && p.reason === 'failed'), 'AGENT_DONE observer 照常收到')
+  } finally {
+    windows.length = 0
+    capabilityOutcome = null
+  }
+})
+
+test('D6: an orchestrated target that is merely busy gets no synthetic notice or AGENT_DONE', async () => {
+  let release = null
+  script = [() => new Promise((resolve) => { release = resolve }), result()]
+  const sender = makeSender()
+  windows.push({ isDestroyed: () => false, webContents: sender })
+  const sessionId = 'codebuddy-session-d6-busy'
+  try {
+    const first = await agentQuery({ sender }, { prompt: '第一轮', cwd: tmpHome, sessionId, model: 'm1' })
+    assert.equal(first.accepted, true)
+    const second = await orchestratorDeps.codebuddy.runProgrammaticQuery({ prompt: '插队', cwd: tmpHome, sessionId })
+    assert.deepEqual(second, { accepted: false, reason: 'session_already_running' })
+    assert.equal(sender.sent.filter(m => m.channel === CODEBUDDY_CHANNELS.AGENT_DONE).length, 0, '真正的那一轮还没结束：不得补发 AGENT_DONE')
+    release()
+    const done = await waitFor(() => doneOf(sender), 'AGENT_DONE')
+    assert.equal(done.reason, 'completed', '解锁仍由正在跑的那一轮负责')
+  } finally {
+    release?.()
+    windows.length = 0
   }
 })
 

@@ -94,6 +94,13 @@ function readCodebuddyRequestRuntime() {
   };
 }
 
+/** 错误文本进入 IPC 载荷 / 日志前打码：当前 API Key 原样出现在文本里时替换为 *** */
+function maskCodebuddySecret(text, secret) {
+  const out = String(text ?? '');
+  const key = String(secret || '');
+  return key ? out.split(key).join('***') : out;
+}
+
 /**
  * 写运行时渠道配置：只写传入（!== undefined）的字段。
  * SET_API_CONFIG（设置页）与系统级导入（C6：导入成功后把激活渠道落到运行时）共用。
@@ -116,6 +123,10 @@ function writeCodebuddyRequestRuntime({ apiKey, baseUrl, model, permissionMode }
 const codebuddySessions = new Map();
 /** @type {Map<string, string>} sessionId → CBC cliSessionId（resume 绑定） */
 const cliSessionIds = new Map();
+/** AGENT_QUERY 拒绝接收的原因里属于「发送前检查失败」的几种（run 从未启动） */
+const LAUNCH_FAILURE_REASONS = new Set(['cli_not_found', 'cli_incompatible', 'cli_probe_failed']);
+/** 能力探测结果未带 missing 明细时的兜底（cliTransport 实际下发的参数） */
+const INCOMPATIBLE_FLAGS_FALLBACK = ['-p/--print', '--output-format', '-r/--resume'];
 /** In-App Login 托管进程单例（LOGIN_START/LOGIN_CANCEL 管理） */
 let loginHostInstance = null;
 
@@ -636,19 +647,43 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     // 调用方告知的绑定写回内存 Map：本轮 AGENT_ACTIVE_RUNS 与 AGENT_DONE 才能回传同一个 id
     if (prevCliId && !cliSessionIds.has(sessionId)) cliSessionIds.set(sessionId, prevCliId);
 
+    // 发送前检查（CLI 是否存在 / 能力是否兼容）。失败不再 throw：与「运行中互斥」
+    // 用同一种回执 { accepted:false, reason, error }——真实原因经 IPC 到达渲染端与
+    // 编排器。throw 形态下渲染端的 catch(_) 拿不到原因，只能一律提示「会话正在运行」。
     let executablePath = '';
     let cliCapability = null;
+    let launchFailure = null;
     try {
       executablePath = findGlobalCodebuddyPath();
-      if (!executablePath) throw new Error('CodeBuddy CLI executable was not found');
-      cliCapability = await getCodebuddyCliCapabilities(executablePath);
-      if (!cliCapability.compatible) {
-        throw new Error('CodeBuddy CLI must support `-p --output-format stream-json` and `-r` resume');
+      if (!executablePath) {
+        launchFailure = { reason: 'cli_not_found', error: lt('codebuddy.cliNotFound') };
+      } else {
+        cliCapability = await getCodebuddyCliCapabilities(executablePath);
+        if (!cliCapability.compatible) {
+          const missing = (Array.isArray(cliCapability.missing) && cliCapability.missing.length
+            ? cliCapability.missing
+            : INCOMPATIBLE_FLAGS_FALLBACK).join(', ');
+          const version = String(cliCapability.version || '').replace(/^v/, '');
+          launchFailure = {
+            reason: 'cli_incompatible',
+            error: version
+              ? lt('codebuddy.cliIncompatible', { version, missing })
+              : lt('codebuddy.cliIncompatibleNoVersion', { missing }),
+          };
+        }
       }
     } catch (err) {
-      // run 没启动过：撤掉登记（不留幽灵运行态），错误照旧经 AGENT_QUERY reject 上抛
+      // 探测本身失败（CLI 起不来 / 超时）：不等于不兼容，原因单独标注
+      launchFailure = { reason: 'cli_probe_failed', error: String(err?.message || err) };
+    }
+    if (launchFailure) {
+      // run 没启动过：撤掉登记（不留幽灵运行态）
       if (codebuddySessions.get(sessionId) === sessionState) codebuddySessions.delete(sessionId);
-      throw err;
+      return {
+        accepted: false,
+        reason: launchFailure.reason,
+        error: maskCodebuddySecret(launchFailure.error, runtime.apiKey),
+      };
     }
 
     if (sessionState.abortRequested || abortController.signal.aborted) {
@@ -961,7 +996,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
         else console.log('[codebuddy-orchestrator] orchestrate-image-load-failed', { path: String(imgPath).slice(0, 260) });
       }
     }
-    return handleCodebuddyAgentQuery({ sender }, {
+    const outcome = await handleCodebuddyAgentQuery({ sender }, {
       ...payload,
       images,
       imagePaths: undefined,
@@ -969,6 +1004,31 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       // 的 cliSessionId resume 目标 transcript（空则 startThread 新会话——create 路径）
       cliSessionId: String(payload?._orchestration?.target?.cliSessionId || '').trim(),
     });
+    // 发送前检查失败（CLI 缺失 / 不兼容 / 探测失败）：上面的「来自指挥的指令」气泡
+    // 已把目标会话置于「等待 AGENT_DONE」。补一条可见原因，并补发 AGENT_DONE(failed)
+    // 解锁——否则目标会话停在「运行中」，用户在里面再也发不出消息。
+    // session_already_running 不在此列：目标的 AGENT_DONE 由正在跑的那一轮负责。
+    if (outcome?.accepted === false && LAUNCH_FAILURE_REASONS.has(outcome.reason)) {
+      notifyOrchestratedLaunchFailure(sender, payload, outcome);
+    }
+    return outcome;
+  }
+
+  function notifyOrchestratedLaunchFailure(sender, payload, outcome) {
+    if (!sender || !payload?.sessionId) return;
+    safeSend(sender, CODEBUDDY_CHANNELS.AGENT_MESSAGE, {
+      sessionId: payload.sessionId,
+      msg: {
+        type: 'system',
+        subtype: 'error',
+        message: { content: [{ type: 'text', text: lt('codebuddy.orchLaunchFailed', { reason: outcome.error }) }] },
+      },
+    });
+    safeSend(sender, CODEBUDDY_CHANNELS.AGENT_DONE, buildCodebuddyAgentDonePayload({
+      sessionId: payload.sessionId,
+      cliSessionId: String(payload?._orchestration?.target?.cliSessionId || '').trim(),
+      reason: 'failed',
+    }));
   }
 
   /** 编排删除（dep.deleteSessionArtifacts）：与 DELETE_SESSION IPC 同链路。 */
@@ -1015,5 +1075,6 @@ module.exports = {
   __test__: {
     nextCodebuddySessionRunId,
     readCodebuddyPermissionMode,
+    maskCodebuddySecret,
   },
 };

@@ -266,6 +266,7 @@ import {
   sanitizeCodebuddyPersistedMetrics,
 } from './utils/codebuddyRuntimeState.mjs'
 import { codebuddyEventsToMessages } from './utils/codebuddyHistoryEvents.mjs'
+import { resolveCodebuddySendRejection } from './utils/sendRejectionModel.mjs'
 import {
   isCodeXEditToolName,
   isCodeXReadToolName,
@@ -1375,11 +1376,13 @@ async function sendMessage(textOverride = null, targetTab = null) {
   const payload = safeIpcPayload(rawPayload, 'codebuddyAgentQuery')
   let accepted = true
   let queryResult = null
+  let queryError = ''
   try {
     queryResult = await window.electronAPI.codebuddyAgentQuery?.(payload)
     accepted = !queryResult || queryResult.accepted !== false
-  } catch (_) {
+  } catch (e) {
     accepted = false
+    queryError = String(e?.message || e || '')
   }
   if (!accepted) {
     // 清除乐观 thinking，再按拒绝类型决定排队或提示
@@ -1403,7 +1406,16 @@ async function sendMessage(textOverride = null, targetTab = null) {
     }
     // 非 queueable 拒绝：保留用户消息，仅清理 thinking（避免消息消失体验）
     markCodebuddyIdle(tab)
-    ElMessage.warning({ message: t('agent.codebuddyBusy'), showClose: true, duration: 5000 })
+    // D6：主进程对 CLI 缺失 / 版本不兼容回 { accepted:false, reason, error }，
+    // 如实显示原因；没有可读原因时才沿用「会话正在运行」
+    const rejection = resolveCodebuddySendRejection(queryResult, queryError)
+    ElMessage.warning({
+      message: rejection.busy
+        ? t('agent.codebuddyBusy')
+        : t('agent.codebuddySendRejected', { reason: rejection.detail }),
+      showClose: true,
+      duration: rejection.busy ? 5000 : 8000,
+    })
     saveHistory()
     return
   }

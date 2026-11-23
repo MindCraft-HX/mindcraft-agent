@@ -806,6 +806,7 @@
 		"codebuddyDeleteConfirm": "Delete this CodeBuddy session? The CLI session record will be removed as well.",
 		"codebuddyQueued": "CodeBuddy session is running — input queued and will be sent when idle",
 		"codebuddyBusy": "CodeBuddy session is running",
+		"codebuddySendRejected": "CodeBuddy could not accept this message: {reason}",
 		"cbLoginTitle": "Login status",
 		"cbLoginStart": "In-app login",
 		"cbLoginStarting": "Starting…",

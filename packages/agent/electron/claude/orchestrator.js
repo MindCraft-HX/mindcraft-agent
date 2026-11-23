@@ -320,14 +320,19 @@ function createChatKeyForOrchestration(provider) {
 // 窗口内 reject = 启动失败（上报调用方）；resolve = turn 秒级完成；
 // 超窗仍在跑 = 派发成功异步执行（后台失败落日志，状态经 status/wait/UI 查询）。
 const ORCH_DISPATCH_STARTUP_WINDOW_MS = 3000
+// codebuddy 专用窗口：它的首次派发前有 CLI 能力探测（冷缓存经 cmd shim 跑
+// --version/--help，单次上限 5s），3s 可能在探测结束前到期——之后才到的
+// 「拒绝接收」（accepted:false）就成了超窗结果，无法再上报调用方。只对
+// codebuddy 放宽到覆盖探测上限；claude/codex 仍是 3s。
+const CODEBUDDY_DISPATCH_STARTUP_WINDOW_MS = 8000
 
 /**
  * 窗口内完成的 run 是否"启动即败"（beta.45）。
  * claude 侧 handleClaudeAgentQuery resolve(exitCode)；codex 侧 resolve({ok,error})；
- * codebuddy 侧 AGENT_QUERY 立即 resolve({accepted, runId, reason?})（异步驱动
- * turn，不等整轮）——accepted:false 即拒绝接收（运行中互斥 / 会话关闭）。
+ * codebuddy 侧 AGENT_QUERY 立即 resolve({accepted, runId, reason?, error?})（异步
+ * 驱动 turn，不等整轮）——accepted:false 即拒绝接收：运行中互斥（session_already_running）
+ * 或发送前检查失败（cli_not_found / cli_incompatible / cli_probe_failed，带可读 error）。
  * 正常秒完成的任务（exitCode 0 / ok:true / accepted:true）返回 null（派发成功）。
- * codebuddy 侧 CLI 缺失/不兼容为 reject（throw），由启动窗口的 reject 分支上报。
  */
 function programmaticLaunchFailed(provider, value) {
   try {
@@ -339,10 +344,13 @@ function programmaticLaunchFailed(provider, value) {
     }
     if (provider === 'codebuddy') {
       if (value && typeof value === 'object' && value.accepted === false) {
-        const reason = value.reason === 'session_already_running'
-          ? '会话已在运行中（先 orchestrate_stop 或等本轮完成，或派发时传 when_busy:"queue"）'
-          : String(value.reason || '未知原因')
-        return `目标会话拒绝接收指令：${reason}`
+        if (value.reason === 'session_already_running') {
+          return '目标会话拒绝接收指令：会话已在运行中（先 orchestrate_stop 或等本轮完成，或派发时传 when_busy:"queue"）'
+        }
+        const reason = String(value.reason || '')
+        const error = String(value.error || '').trim()
+        if (error) return `目标会话拒绝接收指令：${reason ? `${reason} — ` : ''}${error}`
+        return `目标会话拒绝接收指令：${reason || '未知原因'}`
       }
       return null
     }
@@ -355,16 +363,37 @@ function programmaticLaunchFailed(provider, value) {
 
 function launchQueryWithStartupWindow(rt, provider, payload, windowMs = ORCH_DISPATCH_STARTUP_WINDOW_MS) {
   return new Promise((resolve) => {
+    // codebuddy 走覆盖能力探测的窗口（见 CODEBUDDY_DISPATCH_STARTUP_WINDOW_MS）；
+    // 显式传了 windowMs 的调用方（测试）按传入值
+    const effectiveWindowMs = provider === 'codebuddy' && windowMs === ORCH_DISPATCH_STARTUP_WINDOW_MS
+      ? CODEBUDDY_DISPATCH_STARTUP_WINDOW_MS
+      : windowMs
     let settled = false
     const timer = setTimeout(() => {
       if (settled) return
       settled = true
       resolve(null) // 派发成功（异步执行中）
-    }, windowMs)
+    }, effectiveWindowMs)
     if (typeof timer.unref === 'function') timer.unref() // 不 hold 事件循环（测试/CLI 场景）
     Promise.resolve(rt.runProgrammaticQuery(payload)).then(
       (value) => {
-        if (settled) return
+        if (settled) {
+          // 窗口外才到的 codebuddy「拒绝接收」（accepted:false）：状态已按「派发成功
+          // 异步执行」返回调用方，改不了口——转日志取证（与下方 reject 分支一致）
+          if (provider === 'codebuddy') {
+            const lateFailure = programmaticLaunchFailed(provider, value)
+            if (lateFailure) {
+              try {
+                rt.log(`${provider}:orchestrate-send-async-rejected`, {
+                  commander: payload?._orchestration?.by || '',
+                  targetChatKey: payload?.sessionId || '',
+                  error: lateFailure,
+                })
+              } catch (_) { /* 日志失败不影响主流程 */ }
+            }
+          }
+          return
+        }
         settled = true
         clearTimeout(timer)
         // beta.45 窗口内完成 ≠ 必然成功：CLI 启动即退（如 resume 找不到会话——
@@ -1031,7 +1060,7 @@ async function toolSend(args) {
     ...(interruptMode ? { interrupt: interruptMode } : {}),
   })
 
-  // beta.31：只等启动窗口（3s）——不等目标整轮（codex CLI 300s 硬超时会炸，
+  // beta.31：只等启动窗口（3s；codebuddy 8s，覆盖 CLI 能力探测）——不等目标整轮（codex CLI 300s 硬超时会炸，
   // 见 launchQueryWithStartupWindow 注释）。启动失败立即上报；成功则登记
   // 后立即返回，目标 turn 异步执行（wait:true 再经 waitForChatKeys 阻塞）。
   // interrupt（beta.35）：目标有活跃 Query 时底层走 streamInput 并入当前轮
@@ -1742,6 +1771,7 @@ module.exports = {
     createChatKeyForOrchestration,
     launchQueryWithStartupWindow,
     ORCH_DISPATCH_STARTUP_WINDOW_MS,
+    CODEBUDDY_DISPATCH_STARTUP_WINDOW_MS,
     subscribeTurnDone,
     waitForChatKeys,
     buildToolSpecs,

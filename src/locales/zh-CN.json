@@ -806,6 +806,7 @@
 		"codebuddyDeleteConfirm": "确定删除该 CodeBuddy 会话吗？对应的 CLI 会话记录也将删除。",
 		"codebuddyQueued": "CodeBuddy 会话运行中，输入已排队，待空闲自动发送",
 		"codebuddyBusy": "CodeBuddy 会话正在运行",
+		"codebuddySendRejected": "CodeBuddy 未能接收这条消息：{reason}",
 		"cbLoginTitle": "登录状态",
 		"cbLoginStart": "应用内登录",
 		"cbLoginStarting": "启动中…",

@@ -32,6 +32,9 @@ const {
     inferProviderFromChatKey,
     commanderProviderOf,
     programmaticLaunchFailed,
+    launchQueryWithStartupWindow,
+    ORCH_DISPATCH_STARTUP_WINDOW_MS,
+    CODEBUDDY_DISPATCH_STARTUP_WINDOW_MS,
     waitForChatKeys,
     subscribeTurnDone,
     clearOrchestratedTargetsForTest,
@@ -119,6 +122,71 @@ test('programmaticLaunchFailed: codebuddy accepted:false 如实报拒绝原因',
   assert.match(busy, /会话已在运行中/)
   const other = programmaticLaunchFailed('codebuddy', { accepted: false, reason: 'cli_not_found' })
   assert.match(other, /cli_not_found/)
+})
+
+test('programmaticLaunchFailed: codebuddy 发送前检查失败（D6）带上主进程给的可读原因', () => {
+  // CLI 缺失 / 不兼容 / 探测失败不再是 reject，而是 accepted:false + reason + error
+  const out = programmaticLaunchFailed('codebuddy', {
+    accepted: false,
+    reason: 'cli_incompatible',
+    error: 'CodeBuddy CLI v1.2.3 与本应用不兼容：缺少参数 -r/--resume。请更新 CodeBuddy CLI 后重试。',
+  })
+  assert.match(out, /拒绝接收指令/)
+  assert.match(out, /cli_incompatible/, '机器可读的 reason 保留（调用方可能按它分支）')
+  assert.match(out, /v1\.2\.3/)
+  assert.match(out, /-r\/--resume/)
+  // 运行中互斥的文案逐字不变
+  const busy = programmaticLaunchFailed('codebuddy', { accepted: false, reason: 'session_already_running', error: '不该出现' })
+  assert.match(busy, /会话已在运行中（先 orchestrate_stop 或等本轮完成，或派发时传 when_busy:"queue"）$/)
+  assert.doesNotMatch(busy, /不该出现/)
+})
+
+test('launchQueryWithStartupWindow: codebuddy 窗口放宽到覆盖 CLI 能力探测，窗口内的拒绝如实上报', async (t) => {
+  // 修复前：codebuddy 也用 3s 窗口。冷缓存探测（经 cmd shim 跑 --version/--help）常超过 3s，
+  // 之后才到的 accepted:false 是超窗结果——被静默丢弃，调用方拿到 sent:true 的假成功
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  assert.equal(ORCH_DISPATCH_STARTUP_WINDOW_MS, 3000, 'claude/codex 窗口不变')
+  assert.ok(CODEBUDDY_DISPATCH_STARTUP_WINDOW_MS > 5000, 'codebuddy 窗口覆盖探测单次 5s 上限')
+  const logs = []
+  const rt = {
+    log: (...args) => logs.push(args),
+    runProgrammaticQuery: () => new Promise((resolve) => setTimeout(
+      () => resolve({ accepted: false, reason: 'cli_not_found', error: '未找到 CodeBuddy CLI，请先安装。' }), 4000)),
+  }
+  const pending = launchQueryWithStartupWindow(rt, 'codebuddy', { sessionId: 'session-orch-cbb-win' })
+  t.mock.timers.tick(3500)
+  t.mock.timers.tick(600)
+  assert.equal(await pending, '目标会话拒绝接收指令：cli_not_found — 未找到 CodeBuddy CLI，请先安装。')
+  assert.equal(logs.length, 0, '窗口内上报不走日志分支')
+})
+
+test('launchQueryWithStartupWindow: claude/codex 仍是 3s；codebuddy 超窗后的拒绝落日志取证', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  // claude：3s 到点即按「派发成功异步执行」返回（既有行为）
+  const never = { log() {}, runProgrammaticQuery: () => new Promise(() => {}) }
+  const claudePending = launchQueryWithStartupWindow(never, 'claude', {})
+  const codexPending = launchQueryWithStartupWindow(never, 'codex', {})
+  t.mock.timers.tick(3000)
+  assert.equal(await claudePending, null)
+  assert.equal(await codexPending, null)
+
+  // codebuddy 超过放宽后的窗口才到的拒绝：状态已返回，改不了口——转日志
+  const logs = []
+  const rt = {
+    log: (...args) => logs.push(args),
+    runProgrammaticQuery: () => new Promise((resolve) => setTimeout(
+      () => resolve({ accepted: false, reason: 'cli_probe_failed', error: 'timeout' }), CODEBUDDY_DISPATCH_STARTUP_WINDOW_MS + 1000)),
+  }
+  const cbPending = launchQueryWithStartupWindow(rt, 'codebuddy', { sessionId: 'session-orch-cbb-late', _orchestration: { by: 'cmd-1' } })
+  t.mock.timers.tick(CODEBUDDY_DISPATCH_STARTUP_WINDOW_MS)
+  assert.equal(await cbPending, null, '超窗仍按派发成功返回（既有语义）')
+  t.mock.timers.tick(1000)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(logs.length, 1, '超窗的拒绝不静默丢弃')
+  assert.equal(logs[0][0], 'codebuddy:orchestrate-send-async-rejected')
+  assert.equal(logs[0][1].commander, 'cmd-1')
+  assert.equal(logs[0][1].targetChatKey, 'session-orch-cbb-late')
+  assert.match(logs[0][1].error, /cli_probe_failed/)
 })
 
 test('programmaticLaunchFailed: claude/codex 既有形态行为保持', () => {
@@ -304,6 +372,31 @@ test('toolSend: codebuddy 目标启动秒败（dep reject）如实上报，不�
   }, { cwd: 'D:/proj-cb', provider: 'codebuddy', commander: null })
   assert.equal(res.isError, true)
   assert.match(res.content[0].text, /CodeBuddy CLI executable was not found/)
+  assert.equal(getOrchestratedTargetsForTest().has(CB_SESSION.chatKey), false, '失败不登记')
+})
+
+test('toolSend: codebuddy 目标被发送前检查拦下（accepted:false + error，D6）如实上报，不登记', async () => {
+  // 真实 dep 对 CLI 缺失 / 不兼容不再 throw，而是 resolve({ accepted:false, reason, error })
+  const launched = []
+  orchestrator.registerOrchestratorProvider('codebuddy', {
+    listProjectSessions: async () => [{ ...CB_SESSION, resumeAllowed: true }],
+    runProgrammaticQuery: async (payload) => {
+      launched.push(payload)
+      return { accepted: false, reason: 'cli_incompatible', error: 'CodeBuddy CLI v1.2.3 与本应用不兼容：缺少参数 -r/--resume。' }
+    },
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    log: () => {},
+  })
+  const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: 'CodeBuddy Worker', prompt: 'x', provider: 'codebuddy',
+  }, { cwd: 'D:/proj-cb', provider: 'codebuddy', commander: null })
+  assert.equal(launched.length, 1)
+  assert.equal(res.isError, true)
+  assert.match(res.content[0].text, /拒绝接收指令/)
+  assert.match(res.content[0].text, /cli_incompatible/)
+  assert.match(res.content[0].text, /v1\.2\.3/, '指挥会话看得到不兼容的版本号')
+  assert.match(res.content[0].text, /-r\/--resume/, '以及缺了什么')
   assert.equal(getOrchestratedTargetsForTest().has(CB_SESSION.chatKey), false, '失败不登记')
 })
 
