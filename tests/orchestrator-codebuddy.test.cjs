@@ -7,7 +7,8 @@
 // - commanderProviderOf 登记条目显式 provider 优先 + 前缀兜底
 // - createChatKeyForOrchestration codebuddy 中缀（session-orch-cbb-*）
 // - programmaticLaunchFailed codebuddy 形态（AGENT_QUERY 立即 resolve）
-// - matchSessionWithFallback 多 provider 唯一匹配 / 歧义列候选
+// - matchSessionWithFallback 多 provider 唯一匹配 / 歧义（回退范围：claude/codex
+//   指挥会话不看 codebuddy 池；codebuddy 指挥会话回退到 claude/codex）列候选
 // - send/status/wait/stop/rename/delete codebuddy 分支（run_mode 不传）
 // - when_busy queue / interrupt 报错文案按 provider
 // - 完成推送（formatOrchReport provider 标注 + codebuddy 指挥路由）
@@ -308,25 +309,137 @@ test('toolSend: codebuddy 目标启动秒败（dep reject）如实上报，不�
 
 // ---------------------------------------------------------------------------
 // D. 跨 provider 回退：多 provider 唯一匹配 / 歧义
+//
+// 补充项（回退收紧）：claude/codex 指挥会话的回退范围只有另一个老 provider
+// （LEGACY_FALLBACK_PROVIDERS），codebuddy 池不参与——与 codebuddy 接入前
+// （PROVIDERS 仅 claude/codex）的结果逐项一致；显式 provider:"codebuddy" 时
+// 回退到 claude/codex 的逻辑保持。
 // ---------------------------------------------------------------------------
 
-test('跨 provider 回退: claude 池未命中 → codebuddy 池唯一命中自动跟随', async () => {
-  const { launched } = registerCodebuddyDep({ sessions: [CB_SESSION] })
-  orchestrator.registerOrchestratorProvider('claude', {
-    listProjectSessions: async () => [{ chatKey: 'session-claude-1', title: '完全无关', resumeAllowed: true }],
-    runProgrammaticQuery: async () => ({ accepted: true }),
+/** 三个 provider 的 dep 一次性注册齐：dep 注册表是模块级状态，逐用例显式覆盖，
+ *  保证每个用例的池内容只由本用例决定（不依赖前序用例注册了什么）。 */
+function registerFallbackDeps({ claude = [], codex = [], codebuddy = [] } = {}) {
+  const calls = { claude: [], codex: [], codebuddy: [] }
+  const listed = { claude: 0, codex: 0, codebuddy: 0 }
+  const register = (provider) => orchestrator.registerOrchestratorProvider(provider, {
+    listProjectSessions: async () => {
+      listed[provider] += 1
+      return (provider === 'codebuddy' ? codebuddy : provider === 'codex' ? codex : claude)
+        .map(s => ({ resumeAllowed: true, ...s }))
+    },
+    runProgrammaticQuery: async (payload) => {
+      calls[provider].push(payload)
+      return { accepted: true, runId: `${provider}-mock-1` }
+    },
     getRuntimeState: () => null,
     claimSession: async () => ({ ok: true }),
     log: () => {},
   })
+  register('claude')
+  register('codex')
+  register('codebuddy')
+  return { calls, listed }
+}
+
+const CODEX_SESSION = {
+  chatKey: 'codex-session-legacy-7777-8888-9999-aaaa-bbbbccccdddd',
+  title: 'Legacy Worker',
+  cliSessionId: '7777-8888-9999-aaaa-bbbbccccdddd',
+  filePath: 'legacy-worker.jsonl',
+  cwd: 'D:/proj-cb',
+  updatedAt: 500,
+}
+
+test('跨 provider 回退: claude 指挥会话池未命中时不看 codebuddy 池，自动新建（与 develop 一致）', async () => {
+  const { calls, listed } = registerFallbackDeps({ codebuddy: [CB_SESSION] })
   const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
-    session: 'CodeBuddy Worker', prompt: '跨 provider 派发', provider: 'claude',
+    session: 'CodeBuddy Worker', prompt: '按 claude 派发', provider: 'claude',
   }, { cwd: 'D:/proj-cb', provider: 'claude', commander: { provider: 'claude', chatKey: 'session-cmd-3' } })
   assert.equal(res.isError, false, res.content?.[0]?.text)
   const parsed = JSON.parse(res.content[0].text)
-  assert.equal(parsed.provider, 'codebuddy', '按目标 provider 路由')
-  assert.match(String(parsed.crossProvider || ''), /跨 provider 匹配 codebuddy/, '返回 crossProvider 标注（字符串 crossNote）')
-  assert.equal(launched[0].sessionId, CB_SESSION.chatKey)
+  // develop 语义：claude/codex 两池均无命中 → 无近似候选 → 自动按名称新建 claude 会话
+  assert.equal(parsed.autoCreated, true, '本池与老 provider 池均未命中 → 自动新建')
+  assert.equal(parsed.created, true)
+  assert.equal(parsed.provider, 'claude', '新建在请求的 provider 下，不被路由到 codebuddy')
+  assert.equal(parsed.crossProvider, undefined, '不产生跨 provider 标注')
+  assert.equal(calls.claude.length, 1, 'claude dep 派发一次（新建会话）')
+  assert.match(calls.claude[0].sessionId, /^session-orch-(?!cdx|cbb)/)
+  assert.equal(calls.codebuddy.length, 0, 'codebuddy dep 不被派发')
+  assert.equal(listed.codebuddy, 0, 'claude 指挥会话不查 codebuddy 池')
+  assert.equal(listed.codex, 1, '另一个老 provider 池照常查')
+})
+
+test('跨 provider 回退: codex 指挥会话池未命中时不看 codebuddy 池，自动新建（与 develop 一致）', async () => {
+  const { calls, listed } = registerFallbackDeps({ codebuddy: [CB_SESSION] })
+  const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: 'CodeBuddy Worker', prompt: '按 codex 派发', provider: 'codex',
+  }, { cwd: 'D:/proj-cb', provider: 'codex', commander: { provider: 'codex', chatKey: 'session-orch-cdx-k0q7w9e2x4m6' } })
+  assert.equal(res.isError, false, res.content?.[0]?.text)
+  const parsed = JSON.parse(res.content[0].text)
+  assert.equal(parsed.autoCreated, true)
+  assert.equal(parsed.provider, 'codex')
+  assert.match(calls.codex[0].sessionId, /^session-orch-cdx-/, '新建的是 codex 会话')
+  assert.equal(calls.codebuddy.length, 0, 'codebuddy dep 不被派发')
+  assert.equal(listed.codebuddy, 0, 'codex 指挥会话不查 codebuddy 池')
+})
+
+test('跨 provider 回退: 老 provider 唯一命中 + codebuddy 也唯一命中 → 照常跨到老 provider', async () => {
+  // develop 上"其余 provider"只有另一个老 provider：唯一命中即跨过去。
+  // 回退未收紧时会报"多个 provider 均命中"（codebuddy 池多出一个精确命中）。
+  const { calls, listed } = registerFallbackDeps({ codex: [CODEX_SESSION], codebuddy: [CB_SESSION] })
+  const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: 'Legacy Worker', prompt: 'x', provider: 'claude',
+  }, { cwd: 'D:/proj-cb', provider: 'claude', commander: { provider: 'claude', chatKey: 'session-cmd-4' } })
+  assert.equal(res.isError, false, res.content?.[0]?.text)
+  const parsed = JSON.parse(res.content[0].text)
+  assert.equal(parsed.sent, true)
+  assert.equal(parsed.provider, 'codex', '按目标 provider 路由')
+  assert.match(String(parsed.crossProvider || ''), /跨 provider 匹配 codex/)
+  assert.doesNotMatch(String(parsed.crossProvider || ''), /codebuddy/)
+  assert.equal(calls.codex[0].sessionId, CODEX_SESSION.chatKey)
+  assert.equal(calls.codebuddy.length, 0, 'codebuddy dep 不被派发')
+  assert.equal(listed.codebuddy, 0, 'claude 指挥会话不查 codebuddy 池')
+})
+
+test('跨 provider 回退: codebuddy 池只有近似候选 → 不视为歧义，自动新建（与 develop 一致）', async () => {
+  // codebuddy 池里"CodeBuddy Worker"包含匹配目标名"Worker"（近似候选）。
+  // 回退未收紧时会附 altHint 报错且不新建；develop 上不存在这一池 → 自动新建。
+  const { calls } = registerFallbackDeps({ codebuddy: [CB_SESSION] })
+  const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: 'Worker', prompt: 'x', provider: 'claude',
+  }, { cwd: 'D:/proj-cb', provider: 'claude', commander: { provider: 'claude', chatKey: 'session-cmd-5' } })
+  assert.equal(res.isError, false, res.content?.[0]?.text)
+  const parsed = JSON.parse(res.content[0].text)
+  assert.equal(parsed.autoCreated, true)
+  assert.equal(parsed.crossProviderHint, undefined, '不附 codebuddy 候选提示')
+  assert.equal(calls.claude.length, 1)
+  assert.equal(calls.codebuddy.length, 0)
+})
+
+test('跨 provider 回退: codebuddy 指挥会话池未命中 → claude 池唯一命中自动跟随（现状保持）', async () => {
+  const { calls } = registerFallbackDeps({ claude: [{ chatKey: 'session-claude-legacy-1', title: 'Legacy Claude', resumeAllowed: true }] })
+  const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: 'Legacy Claude', prompt: 'x', provider: 'codebuddy',
+  }, { cwd: 'D:/proj-cb', provider: 'codebuddy', commander: { provider: 'codebuddy', chatKey: 'session-orch-cbb-k0q7w9e2x4m6' } })
+  assert.equal(res.isError, false, res.content?.[0]?.text)
+  const parsed = JSON.parse(res.content[0].text)
+  assert.equal(parsed.sent, true)
+  assert.equal(parsed.provider, 'claude', 'codebuddy 指挥会话仍可回退到 claude 池')
+  assert.match(String(parsed.crossProvider || ''), /跨 provider 匹配 claude/)
+  assert.equal(calls.claude[0].sessionId, 'session-claude-legacy-1')
+  assert.equal(calls.codebuddy.length, 0)
+})
+
+test('跨 provider 回退: codebuddy 指挥会话池未命中 → codex 池唯一命中自动跟随（现状保持）', async () => {
+  const { calls } = registerFallbackDeps({ codex: [CODEX_SESSION] })
+  const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: 'Legacy Worker', prompt: 'x', provider: 'codebuddy',
+  }, { cwd: 'D:/proj-cb', provider: 'codebuddy', commander: { provider: 'codebuddy', chatKey: 'session-orch-cbb-k0q7w9e2x4m7' } })
+  assert.equal(res.isError, false, res.content?.[0]?.text)
+  const parsed = JSON.parse(res.content[0].text)
+  assert.equal(parsed.provider, 'codex')
+  assert.equal(calls.codex[0].sessionId, CODEX_SESSION.chatKey)
+  assert.equal(calls.codebuddy.length, 0)
 })
 
 test('跨 provider 回退: 多个 provider 同时精确命中 → 列候选不自动跨', async () => {
@@ -562,6 +675,36 @@ test('完成推送: claude 指挥官收到 codebuddy 目标汇报（跨 provider
   await flushOrchReports('session-cmd-claude')
   assert.equal(reports.length, 1)
   assert.match(reports[0].prompt, /\[codebuddy\] CB Worker2/, '汇报行带 codebuddy 标注')
+})
+
+test('完成推送: session-orch-cdx-* 指挥会话按 codex 推送汇报（编排新建的 codex 指挥官）', async () => {
+  // 补充项回归锁：编排新建的 codex 指挥会话 chatKey 形态 session-orch-cdx-*，
+  // 登记表无其条目 → 前缀推断为 codex，汇报经 codex dep 注入（不落 claude/codebuddy）
+  const pushed = { claude: [], codex: [], codebuddy: [] }
+  for (const p of ['claude', 'codex', 'codebuddy']) {
+    orchestrator.registerOrchestratorProvider(p, {
+      listProjectSessions: async () => [],
+      runProgrammaticQuery: async (payload) => { pushed[p].push(payload); return { accepted: true } },
+      getRuntimeState: () => null,
+      claimSession: async () => ({ ok: true }),
+      log: () => {},
+    })
+  }
+  const commanderKey = 'session-orch-cdx-k0q7w9e2x4m8'
+  assert.equal(commanderProviderOf(commanderKey), 'codex')
+  recordOrchestratedTarget({
+    provider: 'codebuddy', chatKey: 'codebuddy-session-cdx-target01', title: 'CB Worker4',
+    cwd: '/p', by: commanderKey, byCwd: '/p', notifyDone: true,
+  })
+  queueOrchDoneReport({ sessionId: 'codebuddy-session-cdx-target01', reason: 'completed' })
+  await flushOrchReports(commanderKey)
+  assert.equal(pushed.codex.length, 1, '汇报经 codex dep 推送')
+  assert.equal(pushed.codex[0].sessionId, commanderKey)
+  assert.match(pushed.codex[0].prompt, /\[codebuddy\] CB Worker4/)
+  assert.equal(pushed.codex[0]._orchestration?.report, true)
+  assert.equal('runMode' in pushed.codex[0], false, 'codex 推送不带 run_mode')
+  assert.equal(pushed.claude.length, 0)
+  assert.equal(pushed.codebuddy.length, 0)
 })
 
 // ---------------------------------------------------------------------------

@@ -39,8 +39,12 @@ const ORCH_DISPATCH_QUEUE_LIMIT = 5
 // 图片附件上限（beta.36）：防滥用（base64 体积放大，claude 侧转 dataUrl）
 const ORCH_IMAGE_ATTACH_LIMIT = 4
 // P3 多 provider 泛化：统一注册表（claude/codex 既有行为不变，codebuddy 走
-// 同一套 provider dep 契约）。跨 provider 回退按此顺序遍历其余池。
+// 同一套 provider dep 契约）。
 const PROVIDERS = ['claude', 'codex', 'codebuddy']
+// 跨 provider 回退的"其余池"范围（补充项）：claude/codex 指挥会话只在两个老
+// provider 之间回退——与 codebuddy 接入前（PROVIDERS 仅 claude/codex）完全一致。
+// codebuddy 池只在显式传 provider:"codebuddy" 时参与（此时回退到 claude/codex）。
+const LEGACY_FALLBACK_PROVIDERS = ['claude', 'codex']
 
 // zod 由 claude-agent-sdk 依赖并扁平安装；loader 在运行环境注入（测试可替换）。
 let _zod = null
@@ -179,8 +183,12 @@ function matchSession(hint, sessions) {
  *   - 命中 provider 池内歧义（candidates）→ matched 附 altHint（候选清单），
  *     按歧义处理，不自动新建。
  *   - 其余 provider 均无命中 → 原样返回（保持既有 create 自动兜底语义）。
- * 两 provider 世界（claude/codex）下"其余 provider"恒只有一个，唯一命中即
- * beta.41 原语义；文案与返回结构逐字保持。
+ * 回退范围（补充项）：provider 为 claude/codex 时"其余 provider"恒只有另一个
+ * 老 provider（LEGACY_FALLBACK_PROVIDERS），codebuddy 池不参与——与 codebuddy
+ * 接入前的行为逐字一致（另一池唯一命中即 beta.41 原语义并跟随路由；只有另一
+ * 池的近似候选才算歧义，不因 codebuddy 池里有会话而报"多个 provider 均命中"
+ * 或阻止自动新建）。provider 为 codebuddy 时回退到 claude、codex 两个池，
+ * 多池命中按歧义处理。文案与返回结构逐字保持。
  */
 async function matchSessionWithFallback(cwd, provider, hint, { allowCross = true } = {}) {
   const sessions = await resolveSessionPool(cwd, provider)
@@ -212,8 +220,11 @@ async function matchSessionWithFallback(cwd, provider, hint, { allowCross = true
   }
   // P3 泛化：逐个其余 provider 池查找（dep 未注册的 provider 视为无会话，
   // 静默跳过——三 provider 渐进接入互不阻塞）。精确命中与近似候选分开收集。
+  // 回退范围：只有显式 codebuddy 才看全部其余池；其余（claude/codex）只在两个
+  // 老 provider 间回退，机器上存在 codebuddy 会话不改变 claude/codex 的解析结果。
+  const fallbackPool = provider === 'codebuddy' ? PROVIDERS : LEGACY_FALLBACK_PROVIDERS
   const altHits = []
-  for (const other of PROVIDERS) {
+  for (const other of fallbackPool) {
     if (other === provider) continue
     let altSessions = null
     try { altSessions = await resolveSessionPool(cwd, other) } catch (_) { altSessions = null }
