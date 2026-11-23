@@ -44,7 +44,10 @@ export function useCodebuddyHistory({
   const adapter = createCodebuddyHistoryAdapter({
     buildPersistableChat: buildPersistableCodebuddyChat,
     isSuspiciousSlashChat,
-    isMeaningfulCodebuddyLocalDraft,
+    // 与 codex 同一份判定（agentCommon/codexEmptyDraft）：adapter 的参数名是
+    // isMeaningfulCodebuddyLocalDraft。独立验收 B.1：此前这里直接写了一个不存在的
+    // 标识符，面板 <script setup> 顶层一执行就 ReferenceError，整个 CodeBuddy 面板打不开
+    isMeaningfulCodebuddyLocalDraft: isMeaningfulCodexLocalDraft,
     filterMessage,
     // 会话列表落盘失败（磁盘满 / 文件被占用）：面板据此提示用户（上线前审查 E2）
     onSaveFailed: onPersistFailed,
