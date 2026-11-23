@@ -221,6 +221,109 @@ function runEstimateClaudeCostUsesRegularInputPlusCacheCreationTest() {
   assert.equal(cost, expected)
 }
 
+// ==================== CodeBuddy（同级补全项 5）====================
+
+function runParseCodebuddyLinesAggregatesAssistantUsageRowsTest() {
+  // 真实 transcript 形态：type='message' + role='assistant'，usage 在
+  // message.usage（与 streamTransform extractTurnUsage 同源四字段），
+  // timestamp 为毫秒数
+  const lines = [
+    line({
+      type: 'message',
+      role: 'assistant',
+      timestamp: 1795097456945,
+      message: {
+        usage: {
+          input_tokens: 24843,
+          output_tokens: 151,
+          total_tokens: 24994,
+          cache_read_input_tokens: 24576,
+        },
+      },
+    }),
+    line({
+      type: 'message',
+      role: 'assistant',
+      timestamp: 1795097517880,
+      message: {
+        usage: {
+          input_tokens: 1000,
+          output_tokens: 200,
+          cache_read_input_tokens: 800,
+          cache_creation_input_tokens: 64,
+        },
+      },
+    }),
+  ]
+
+  const result = __test__.parseCodebuddyLines(lines)
+  // 逐行累加（每次 assistant 行是一次真实请求，语义同 Claude）
+  assert.equal(result.input, 25843)
+  assert.equal(result.output, 351)
+  assert.equal(result.cacheRead, 25376)
+  assert.equal(result.cacheCreation, 64)
+}
+
+function runParseCodebuddyLinesSkipsNonUsageRowsTest() {
+  const lines = [
+    line({ type: 'message', role: 'user', timestamp: 1795097456945, message: {} }),
+    line({ type: 'reasoning', timestamp: 1795097456946 }),
+    line({ type: 'file-history-snapshot', timestamp: 1795097456947 }),
+    line({ type: 'session-meta' }),
+    // assistant 但无 usage（错误行/中断行）
+    line({ type: 'message', role: 'assistant', timestamp: 1795097456948 }),
+    // 不是 JSON 的坏行
+    'not-json-at-all',
+  ]
+
+  const result = __test__.parseCodebuddyLines(lines)
+  assert.equal(result.input, 0)
+  assert.equal(result.output, 0)
+  assert.equal(result.cacheRead, 0)
+  assert.equal(result.dateMap.size, 0)
+}
+
+function runParseCodebuddyLinesDateMapSplitsByDayTest() {
+  const lines = [
+    line({
+      type: 'message',
+      role: 'assistant',
+      timestamp: 1795010000000, // 2026-06-23 之前某刻（本地时区）
+      message: { usage: { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 50 } },
+    }),
+    line({
+      type: 'message',
+      role: 'assistant',
+      timestamp: 1795097456945,
+      message: { usage: { input_tokens: 200, output_tokens: 20, cache_read_input_tokens: 80 } },
+    }),
+  ]
+
+  const result = __test__.parseCodebuddyLines(lines)
+  assert.equal(result.dateMap.size, 2)
+  // 两个不同毫秒落在两个本地日：各自聚合、互不串档
+  const days = [...result.dateMap.values()]
+  const dayInputs = days.map((v) => v.input).sort((a, b) => a - b)
+  assert.deepEqual(dayInputs, [100, 200])
+}
+
+function runParseCodebuddyLinesAcceptsIsoTimestampTest() {
+  const lines = [
+    line({
+      type: 'message',
+      role: 'assistant',
+      timestamp: '2026-06-25T10:00:00.000Z',
+      message: { usage: { input_tokens: 500, output_tokens: 25, cache_read_input_tokens: 300 } },
+    }),
+  ]
+
+  const result = __test__.parseCodebuddyLines(lines)
+  assert.equal(result.input, 500)
+  assert.equal(result.output, 25)
+  assert.equal(result.cacheRead, 300)
+  assert.ok(result.dateMap.size >= 1)
+}
+
 function run() {
   runParseClaudeLinesNativeModelTest()
   runParseClaudeLinesThirdPartyModelTest()
@@ -229,6 +332,10 @@ function run() {
   runParseCodexLinesDateMapUsesCumulativeDeltasTest()
   runParseCodexLinesSumsLastUsageWhenTotalsAreMissingTest()
   runEstimateClaudeCostUsesRegularInputPlusCacheCreationTest()
+  runParseCodebuddyLinesAggregatesAssistantUsageRowsTest()
+  runParseCodebuddyLinesSkipsNonUsageRowsTest()
+  runParseCodebuddyLinesDateMapSplitsByDayTest()
+  runParseCodebuddyLinesAcceptsIsoTimestampTest()
   console.log('home metrics tests passed')
 }
 

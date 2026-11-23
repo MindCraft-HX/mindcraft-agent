@@ -224,6 +224,65 @@ function parseCodexLines(lines) {
   return { input: totalInput, output: totalOutput, cacheRead: totalCacheRead, cacheCreation: totalCacheCreation, dateMap, hasTokens }
 }
 
+// ==================== CodeBuddy JSONL 解析 ====================
+
+/**
+ * 解析 CodeBuddy JSONL transcript，按日期聚合 token（同级补全项 5）。
+ *
+ * transcript 行形态（~/.codebuddy/projects/<project>/<sessionId>.jsonl）：
+ *   { type: 'message', role: 'assistant', timestamp: <ms number>,
+ *     message: { usage: { input_tokens, output_tokens,
+ *                         cache_read_input_tokens, cache_creation_input_tokens } } }
+ *
+ * usage 归一与运行时 AGENT_METRICS 同源——参照
+ * codebuddy/streamTransform.js extractTurnUsage 对 usage_update 的取法：
+ * 四字段直接读取。每个 assistant 行是一次真实模型请求，逐行累加
+ * （语义同 Claude，非 Codex 的累积总量）。
+ *
+ * 成本不估算：codebuddy 是第三方 OpenAI 兼容渠道集合，模型单价各异，
+ * 无可靠单价表，costUsd 恒 0（字段齐平，便于 UI 未来接入）。
+ * @returns { input, output, cacheRead, cacheCreation, dateMap }
+ */
+function parseCodebuddyLines(lines) {
+  let totalInput = 0, totalOutput = 0, totalCacheRead = 0, totalCacheCreation = 0
+  const dateMap = new Map()
+
+  function addToDate(ts, inp, out, cr, cc) {
+    if (!ts) return
+    const d = formatDateLocal(ts)
+    const cur = dateMap.get(d) || { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }
+    cur.input += inp
+    cur.output += out
+    cur.cacheRead += cr
+    cur.cacheCreation += cc
+    dateMap.set(d, cur)
+  }
+
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line)
+      if (parsed.type !== 'message' || parsed.role !== 'assistant') continue
+      const usage = parsed.message?.usage
+      if (!usage || typeof usage !== 'object') continue
+      const ts = typeof parsed.timestamp === 'number'
+        ? parsed.timestamp
+        : (parsed.timestamp ? Date.parse(parsed.timestamp) : null)
+
+      const inp = Number(usage.input_tokens || 0)
+      const out = Number(usage.output_tokens || 0)
+      const cr = Number(usage.cache_read_input_tokens || 0)
+      const cc = Number(usage.cache_creation_input_tokens || 0)
+      totalInput += inp
+      totalOutput += out
+      totalCacheRead += cr
+      totalCacheCreation += cc
+      addToDate(ts, inp, out, cr, cc)
+    } catch (_) {}
+  }
+
+  return { input: totalInput, output: totalOutput, cacheRead: totalCacheRead, cacheCreation: totalCacheCreation, dateMap }
+}
+
 // ==================== 成本估算 ====================
 
 function estimateClaudeCost(input, output, cacheRead, cacheCreation) {
@@ -292,15 +351,40 @@ function getTodayStats() {
   }
   codex.costUsd = estimateCodexCost(codex.inputTokens, codex.outputTokens, codex.cacheReadTokens)
 
+  // 扫描 CodeBuddy sessions（同级补全项 5；projects/<project>/<sessionId>.jsonl 与 claude 同构）
+  let codebuddy = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0, sessionCount: 0 }
+  const codebuddyProjectsDir = path.join(os.homedir(), '.codebuddy', 'projects')
+  if (fs.existsSync(codebuddyProjectsDir)) {
+    walkDir(codebuddyProjectsDir, 2, (filePath) => {
+      try {
+        const stat = fs.statSync(filePath)
+        if (formatDateLocal(stat.mtimeMs) !== today) return
+      } catch (_) { return }
+
+      const lines = readJsonlLinesCached(filePath)
+      if (!lines.length) return
+      const result = parseCodebuddyLines(lines)
+      const todayStats = result.dateMap.get(today)
+      if (todayStats && (todayStats.input > 0 || todayStats.output > 0 || todayStats.cacheRead > 0 || todayStats.cacheCreation > 0)) {
+        codebuddy.inputTokens += todayStats.input
+        codebuddy.outputTokens += todayStats.output
+        codebuddy.cacheReadTokens += todayStats.cacheRead
+        codebuddy.cacheCreationTokens += todayStats.cacheCreation
+        codebuddy.sessionCount++
+      }
+    })
+  }
+  // 成本不估算：第三方渠道单价各异，见 parseCodebuddyLines 注释
+
   const combined = {
-    inputTokens: claude.inputTokens + codex.inputTokens,
-    outputTokens: claude.outputTokens + codex.outputTokens,
-    cacheReadTokens: claude.cacheReadTokens + codex.cacheReadTokens,
-    cacheCreationTokens: claude.cacheCreationTokens + codex.cacheCreationTokens,
-    costUsd: claude.costUsd + codex.costUsd,
+    inputTokens: claude.inputTokens + codex.inputTokens + codebuddy.inputTokens,
+    outputTokens: claude.outputTokens + codex.outputTokens + codebuddy.outputTokens,
+    cacheReadTokens: claude.cacheReadTokens + codex.cacheReadTokens + codebuddy.cacheReadTokens,
+    cacheCreationTokens: claude.cacheCreationTokens + codex.cacheCreationTokens + codebuddy.cacheCreationTokens,
+    costUsd: claude.costUsd + codex.costUsd + codebuddy.costUsd,
   }
 
-  return { claude, codex, combined }
+  return { claude, codex, codebuddy, combined }
 }
 
 // ==================== 趋势数据 ====================
@@ -314,6 +398,7 @@ function getTokenTrend(days) {
 
   const claudeProjectsDir = path.join(os.homedir(), '.claude', 'projects')
   const codexSessionsDir = path.join(os.homedir(), '.codex', 'sessions')
+  const codebuddyProjectsDir = path.join(os.homedir(), '.codebuddy', 'projects')
   const cutoffTs = startOfLocalDayTs(Math.max(days - 1, 0))
 
   // 聚合 Map: dateStr -> { claudeInput, claudeOutput, claudeCacheRead, codexInput, codexOutput, codexCacheRead, codexCacheCreation }
@@ -330,7 +415,7 @@ function getTokenTrend(days) {
       if (!lines.length) return
       const { dateMap } = parseClaudeLines(lines)
       for (const [date, vals] of dateMap) {
-        const cur = dateAgg.get(date) || { claudeInput: 0, claudeOutput: 0, claudeCacheRead: 0, codexInput: 0, codexOutput: 0, codexCacheRead: 0, codexCacheCreation: 0 }
+        const cur = dateAgg.get(date) || { claudeInput: 0, claudeOutput: 0, claudeCacheRead: 0, codexInput: 0, codexOutput: 0, codexCacheRead: 0, codexCacheCreation: 0, codebuddyInput: 0, codebuddyOutput: 0, codebuddyCacheRead: 0, codebuddyCacheCreation: 0 }
         cur.claudeInput += vals.input
         cur.claudeOutput += vals.output
         cur.claudeCacheRead += (vals.cacheRead || 0)
@@ -350,11 +435,32 @@ function getTokenTrend(days) {
       if (!lines.length) return
       const { dateMap } = parseCodexLines(lines)
       for (const [date, vals] of dateMap) {
-        const cur = dateAgg.get(date) || { claudeInput: 0, claudeOutput: 0, claudeCacheRead: 0, codexInput: 0, codexOutput: 0, codexCacheRead: 0, codexCacheCreation: 0 }
+        const cur = dateAgg.get(date) || { claudeInput: 0, claudeOutput: 0, claudeCacheRead: 0, codexInput: 0, codexOutput: 0, codexCacheRead: 0, codexCacheCreation: 0, codebuddyInput: 0, codebuddyOutput: 0, codebuddyCacheRead: 0, codebuddyCacheCreation: 0 }
         cur.codexInput += vals.input
         cur.codexOutput += vals.output
         cur.codexCacheRead += (vals.cacheRead || 0)
         cur.codexCacheCreation += (vals.cacheCreation || 0)
+        dateAgg.set(date, cur)
+      }
+    })
+  }
+
+  // CodeBuddy（同级补全项 5）
+  if (fs.existsSync(codebuddyProjectsDir)) {
+    walkDir(codebuddyProjectsDir, 2, (filePath) => {
+      try {
+        const stat = fs.statSync(filePath)
+        if (stat.mtimeMs < cutoffTs) return
+      } catch (_) { return }
+      const lines = readJsonlLinesCached(filePath)
+      if (!lines.length) return
+      const { dateMap } = parseCodebuddyLines(lines)
+      for (const [date, vals] of dateMap) {
+        const cur = dateAgg.get(date) || { claudeInput: 0, claudeOutput: 0, claudeCacheRead: 0, codexInput: 0, codexOutput: 0, codexCacheRead: 0, codexCacheCreation: 0, codebuddyInput: 0, codebuddyOutput: 0, codebuddyCacheRead: 0, codebuddyCacheCreation: 0 }
+        cur.codebuddyInput += (vals.input || 0)
+        cur.codebuddyOutput += (vals.output || 0)
+        cur.codebuddyCacheRead += (vals.cacheRead || 0)
+        cur.codebuddyCacheCreation += (vals.cacheCreation || 0)
         dateAgg.set(date, cur)
       }
     })
@@ -381,9 +487,13 @@ function getTokenTrend(days) {
         codexOutput: agg.codexOutput,
         codexCacheRead: agg.codexCacheRead,
         codexCacheCreation: agg.codexCacheCreation,
-        totalInput: agg.claudeInput + agg.codexInput,
-        totalOutput: agg.claudeOutput + agg.codexOutput,
-        totalCache: agg.claudeCacheRead + agg.codexCacheRead,
+        codebuddyInput: agg.codebuddyInput || 0,
+        codebuddyOutput: agg.codebuddyOutput || 0,
+        codebuddyCacheRead: agg.codebuddyCacheRead || 0,
+        codebuddyCacheCreation: agg.codebuddyCacheCreation || 0,
+        totalInput: agg.claudeInput + agg.codexInput + (agg.codebuddyInput || 0),
+        totalOutput: agg.claudeOutput + agg.codexOutput + (agg.codebuddyOutput || 0),
+        totalCache: agg.claudeCacheRead + agg.codexCacheRead + (agg.codebuddyCacheRead || 0),
       })
     } else {
       result.push({
@@ -391,6 +501,7 @@ function getTokenTrend(days) {
         dateFull: dateStr,
         claudeInput: 0, claudeOutput: 0, claudeCacheRead: 0,
         codexInput: 0, codexOutput: 0, codexCacheRead: 0, codexCacheCreation: 0,
+        codebuddyInput: 0, codebuddyOutput: 0, codebuddyCacheRead: 0, codebuddyCacheCreation: 0,
         totalInput: 0, totalOutput: 0, totalCache: 0,
       })
     }
@@ -516,6 +627,7 @@ function setupHomeMetricsHandlers(ipcMain) {
       return {
         claude: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0, sessionCount: 0 },
         codex: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0, sessionCount: 0 },
+        codebuddy: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0, sessionCount: 0 },
         combined: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0 },
       }
     }
@@ -549,6 +661,7 @@ module.exports = {
   __test__: {
     parseClaudeLines,
     parseCodexLines,
+    parseCodebuddyLines,
     estimateClaudeCost,
     estimateCodexCost,
   },
