@@ -532,13 +532,9 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     // 内存 Map 优先（本进程内已确认的绑定），其次调用方告知的 cliSessionId
     const prevCliId = cliSessionIds.get(sessionId) || String(cliSessionIdOverride || '').trim();
 
-    const executablePath = findGlobalCodebuddyPath();
-    if (!executablePath) throw new Error('CodeBuddy CLI executable was not found');
-    const cliCapability = await getCodebuddyCliCapabilities(executablePath);
-    if (!cliCapability.compatible) {
-      throw new Error('CodeBuddy CLI must support `-p --output-format stream-json` and `-r` resume');
-    }
-
+    // C5：先登记、再 await。能力探测冷缓存要数秒（Windows 下经 cmd shim 跑
+    // --version/--help），这段时间 AGENT_ABORT 必须找得到这个 run——否则探测结束后
+    // 照常启动 CLI，用户的「停止」被静默忽略。
     const runId = nextCodebuddySessionRunId();
     const abortController = new AbortController();
     const sessionState = {
@@ -556,6 +552,34 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     codebuddySessions.set(sessionId, sessionState);
     // 调用方告知的绑定写回内存 Map：本轮 AGENT_ACTIVE_RUNS 与 AGENT_DONE 才能回传同一个 id
     if (prevCliId && !cliSessionIds.has(sessionId)) cliSessionIds.set(sessionId, prevCliId);
+
+    let executablePath = '';
+    let cliCapability = null;
+    try {
+      executablePath = findGlobalCodebuddyPath();
+      if (!executablePath) throw new Error('CodeBuddy CLI executable was not found');
+      cliCapability = await getCodebuddyCliCapabilities(executablePath);
+      if (!cliCapability.compatible) {
+        throw new Error('CodeBuddy CLI must support `-p --output-format stream-json` and `-r` resume');
+      }
+    } catch (err) {
+      // run 没启动过：撤掉登记（不留幽灵运行态），错误照旧经 AGENT_QUERY reject 上抛
+      if (codebuddySessions.get(sessionId) === sessionState) codebuddySessions.delete(sessionId);
+      throw err;
+    }
+
+    if (sessionState.abortRequested || abortController.signal.aborted) {
+      // 探测窗口内用户点了停止：不启动 CLI，直接按 aborted 收尾。AGENT_ABORT 已下发
+      // system/abort；这里必须补发 AGENT_DONE——渲染端以它为唯一权威的解锁信号
+      sessionState.streamClosed = true;
+      sessionState.doneSent = true;
+      safeSend(event.sender, CODEBUDDY_CHANNELS.AGENT_DONE, buildCodebuddyAgentDonePayload({
+        sessionId,
+        cliSessionId: cliSessionIds.get(sessionId) || '',
+        reason: 'aborted',
+      }));
+      return { accepted: true, runId, aborted: true };
+    }
 
     // 异步驱动 turn；AGENT_QUERY 立即返回 accepted（与 codex 一致）
     (async () => {

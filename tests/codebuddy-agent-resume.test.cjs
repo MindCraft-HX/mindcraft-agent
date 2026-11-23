@@ -74,8 +74,15 @@ stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'environment.js'), {
   isInstallingCodebuddy: () => false,
   setInstallingCodebuddy() {},
 })
+/** 能力探测闸门：默认立即放行；用例把它换成挂起的 Promise 模拟冷缓存探测窗口 */
+let capabilityGate = Promise.resolve()
+/** 探测结果覆写（null = 兼容）；codebuddyAgent 在加载时解构捕获了函数，只能经闭包变量切换 */
+let capabilityOutcome = null
 stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'cliCapabilities.js'), {
-  getCodebuddyCliCapabilities: async () => ({ compatible: true, capabilities: {}, version: '0.0.0-fake' }),
+  getCodebuddyCliCapabilities: async () => {
+    await capabilityGate
+    return capabilityOutcome || { compatible: true, capabilities: {}, version: '0.0.0-fake' }
+  },
 })
 
 /** 下一轮 thread 要回放的事件；函数项用于"CLI 在本轮内落盘 / 阻塞"等副作用，Error 项即抛出 */
@@ -115,7 +122,8 @@ const codebuddyAgent = require(path.join(ELECTRON_DIR, 'codebuddyAgent.js'))
 codebuddyAgent.setupCodebuddyCliHandlers({ getParentWindow: () => null })
 const agentQuery = handlers[CODEBUDDY_CHANNELS.AGENT_QUERY]
 const activeRuns = handlers[CODEBUDDY_CHANNELS.AGENT_ACTIVE_RUNS]
-assert.ok(agentQuery && activeRuns, 'AGENT_QUERY / AGENT_ACTIVE_RUNS handlers must be registered')
+const agentAbort = handlers[CODEBUDDY_CHANNELS.AGENT_ABORT]
+assert.ok(agentQuery && activeRuns && agentAbort, 'AGENT_QUERY / AGENT_ABORT / AGENT_ACTIVE_RUNS handlers must be registered')
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -147,6 +155,7 @@ const messagesOf = (sender) => sender.sent
   .filter(m => m.channel === CODEBUDDY_CHANNELS.AGENT_MESSAGE)
   .map(m => m.payload.msg)
 const systemErrorText = (msg) => (msg.message?.content || []).map(b => b.text).join('')
+const nextTickish = () => new Promise(resolve => setImmediate(resolve))
 
 let seq = 0
 async function runTurn(payloadOverrides, events) {
@@ -282,4 +291,54 @@ test('resume turn that crashes keeps the original error and appends the resume h
     && systemErrorText(errors[0]).includes(`续聊 CodeBuddy 会话 …${'cli-crash'.slice(-8)}`),
     systemErrorText(errors[0]),
   )
+})
+
+// ---------------------------------------------------------------------------
+// C5：能力探测窗口内点「停止」
+// ---------------------------------------------------------------------------
+
+test('C5: abort during the capability probe is honoured — CLI never starts, AGENT_DONE(aborted) still arrives', async () => {
+  let release = null
+  capabilityGate = new Promise((resolve) => { release = resolve })
+  cliCalls.length = 0
+  try {
+    const sender = makeSender()
+    const sessionId = 'codebuddy-session-stop-probe'
+    const queryPromise = agentQuery({ sender }, { prompt: 'hi', cwd: tmpHome, sessionId, model: 'm1', cliSessionId: 'cli-bound' })
+    await nextTickish()
+    assert.equal(activeRuns().length, 1, 'run 在探测期间即已登记（不是等探测结束）')
+
+    // 修复前：{ ok:false, reason:'not_running' }，探测结束后 CLI 照常启动跑到完成
+    const abortResult = await agentAbort({ sender }, sessionId)
+    assert.equal(abortResult.ok, true)
+    release()
+
+    const accepted = await queryPromise
+    assert.equal(accepted.accepted, true)
+    assert.equal(cliCalls.length, 0, 'CLI 进程没有被启动')
+    const done = await waitFor(() => doneOf(sender), 'AGENT_DONE')
+    assert.equal(done.reason, 'aborted')
+    assert.equal(done.cliSessionId, 'cli-bound')
+    assert.equal(messagesOf(sender).some(m => m.type === 'system' && m.subtype === 'abort'), true)
+    assert.equal(activeRuns().length, 0, '收尾后不留幽灵运行态')
+  } finally {
+    release()
+    capabilityGate = Promise.resolve()
+  }
+})
+
+test('C5: a failed probe releases the pending registration and still rejects AGENT_QUERY', async () => {
+  capabilityGate = Promise.resolve()
+  capabilityOutcome = { compatible: false, capabilities: {} }
+  try {
+    const sender = makeSender()
+    await assert.rejects(
+      agentQuery({ sender }, { prompt: 'hi', cwd: tmpHome, sessionId: 'codebuddy-session-bad-cli', model: 'm1' }),
+      /must support/,
+    )
+    assert.equal(activeRuns().length, 0, '探测失败的 run 不留在运行表里')
+    assert.equal(doneOf(sender), undefined, 'rejected 的查询不发 AGENT_DONE（与修复前一致，渲染端按 rejected 解锁）')
+  } finally {
+    capabilityOutcome = null
+  }
 })
