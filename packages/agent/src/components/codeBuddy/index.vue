@@ -26,6 +26,7 @@
         :refreshing="sidebarRefreshing"
         :project-cwd="activeProject?.cwd || ''"
         :show-project-settings="false"
+        agent-key="codeBuddy"
         @switchTab="switchChat"
         @requestDelete="requestDeleteChat"
         @openSettings="openSettings"
@@ -1954,7 +1955,7 @@ onUnmounted(() => {
 
 .cc-wrap .hljs { background: transparent !important; color: var(--cc-hljs-text) !important; }
 .cc-wrap .hljs-keyword { color: var(--cc-hljs-keyword) !important; }
-.cc-wrap .hljs-built_in { color: var(--cc-hljs-built_in) !important; }
+.cc-wrap .hljs-built_in { color: var(--cc-hljs-built-in) !important; }
 .cc-wrap .hljs-string { color: var(--cc-hljs-string) !important; }
 .cc-wrap .hljs-number { color: var(--cc-hljs-number) !important; }
 .cc-wrap .hljs-comment { color: var(--cc-hljs-comment) !important; font-style: italic; }

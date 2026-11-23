@@ -318,13 +318,44 @@ test('import UI renders a codebuddy group and dialog exposes the count', () => {
   assert.match(dialogSrc, /settings\.exportCodebuddyCount/);
 });
 
+// 上线前审查 S3：claude/codex 既有的导入/导出完成提示 key 不得改值。
+// CodeBuddy 段只出现在新增的 *WithCodebuddy key 里，且仅当本轮确有 codebuddy 渠道时才使用。
+const LEGACY_IMPORT_SUMMARY = {
+  'zh-CN': '导入完成：CodeX {codex} 项，Claude Code {claude} 项，跳过 {skipped} 项',
+  en: 'Import complete: CodeX {codex}, Claude Code {claude}, skipped {skipped}',
+};
+const LEGACY_EXPORT_DONE = {
+  'zh-CN': '导出完成：CodeX {codex} 项，Claude Code {claude} 项，共 {total} 项',
+  en: 'Export complete: CodeX {codex}, Claude Code {claude}, {total} total',
+};
+
 test('i18n locales carry the codebuddy import/export strings', () => {
   for (const locale of ['zh-CN', 'en']) {
     const raw = readRepo(`src/locales/${locale}.json`);
     const dict = JSON.parse(raw);
     assert.equal(dict.settings.importAgentTypeCodebuddy, 'CodeBuddy');
     assert.ok(dict.settings.exportCodebuddyCount);
-    assert.match(dict.settings.importSuccessSummary, /\{codebuddy\}/);
-    assert.match(dict.settings.exportDone, /\{codebuddy\}/);
+    assert.equal(dict.settings.importSuccessSummary, LEGACY_IMPORT_SUMMARY[locale], `${locale}: importSuccessSummary must keep its pre-CodeBuddy text`);
+    assert.equal(dict.settings.exportDone, LEGACY_EXPORT_DONE[locale], `${locale}: exportDone must keep its pre-CodeBuddy text`);
+    assert.doesNotMatch(dict.settings.importSuccessSummary, /codebuddy/i);
+    assert.doesNotMatch(dict.settings.exportDone, /codebuddy/i);
+    assert.match(dict.settings.importSuccessSummaryWithCodebuddy, /\{codebuddy\}/);
+    assert.match(dict.settings.exportDoneWithCodebuddy, /\{codebuddy\}/);
+    // 新 key 与旧 key 的占位符集合（除 codebuddy 外）一致，避免运行时漏参
+    const placeholders = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
+    assert.equal(placeholders(dict.settings.importSuccessSummaryWithCodebuddy), 'claude,codebuddy,codex,skipped');
+    assert.equal(placeholders(dict.settings.exportDoneWithCodebuddy), 'claude,codebuddy,codex,total');
   }
+});
+
+test('import/export completion messages only mention CodeBuddy when a codebuddy channel was involved', () => {
+  const importSrc = readRepo('packages/agent/src/components/agentCommon/components/ImportConfig.vue');
+  assert.match(
+    importSrc,
+    /codebuddyImported > 0 \? 'settings\.importSuccessSummaryWithCodebuddy' : 'settings\.importSuccessSummary'/,
+  );
+  assert.match(
+    importSrc,
+    /codebuddyExported > 0 \? 'settings\.exportDoneWithCodebuddy' : 'settings\.exportDone'/,
+  );
 });

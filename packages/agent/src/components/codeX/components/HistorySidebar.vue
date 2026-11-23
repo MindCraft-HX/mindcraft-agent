@@ -203,6 +203,13 @@ const props = defineProps({
     type: Boolean,
     default: true
   },
+  // 历史会话快捷键启用门禁比对的 agent key（与 codehubActiveAgent 同一命名空间）。
+  // codeX 面板不传 → 'codex'；复用本组件的其它面板（codeBuddy）必须传自己的 key，
+  // 否则门禁恒等于「当前 agent 是 codex」，隐藏实例会抢走 codex 的快捷键。
+  agentKey: {
+    type: String,
+    default: 'codex'
+  },
 })
 
 const emit = defineEmits([
@@ -223,12 +230,11 @@ const _shortcutUnregisters = []
 
 const codehubActiveAgent = inject('codehubActiveAgent', null)
 const codehubSurfaceState = inject('codehubSurfaceState', null)
-const AGENT_KEY = 'codex'
 
 function isPanelActive() {
   if (codehubSurfaceState?.value?.active === false) return false
   if (!codehubActiveAgent) return true
-  return codehubActiveAgent.value === AGENT_KEY
+  return codehubActiveAgent.value === props.agentKey
 }
 
 /** visibleDateGroups 展平为线性列表 */

@@ -224,8 +224,11 @@ async function commitImport() {
     }
 
     const { ElMessage } = await import('element-plus')
+    // 既有 key（importSuccessSummary / exportDone）原文不含 CodeBuddy 段：仅当本轮真的
+    // 导入/导出了 codebuddy 渠道时才用带 CodeBuddy 的版本，claude/codex 的提示文案保持原样
+    const codebuddyImported = result.details?.codebuddy?.imported || 0
     ElMessage.success(
-      t('settings.importSuccessSummary', {
+      t(codebuddyImported > 0 ? 'settings.importSuccessSummaryWithCodebuddy' : 'settings.importSuccessSummary', {
         codex: result.details?.codex?.imported || 0,
         claude: result.details?.claude?.imported || 0,
         codebuddy: result.details?.codebuddy?.imported || 0,
@@ -276,7 +279,8 @@ async function doExport({ includeSecrets, includeActive }) {
       alert(t('settings.exportFailed') + ': ' + (result?.error || ''))
       return
     }
-    alert(t('settings.exportDone', {
+    const codebuddyExported = result.codebuddyCount || 0
+    alert(t(codebuddyExported > 0 ? 'settings.exportDoneWithCodebuddy' : 'settings.exportDone', {
       codex: result.codexCount || 0,
       claude: result.claudeCount || 0,
       codebuddy: result.codebuddyCount || 0,

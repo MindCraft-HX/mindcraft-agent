@@ -95,3 +95,145 @@ test('Claude renderer provider refresh never aborts the newly activated runtime'
     'main-process resetAgentRuntime already stops old queries; a late renderer abort can kill the first new-provider turn',
   )
 })
+
+// ---------------------------------------------------------------------------
+// 上线前审查 S1/S2：codeBuddy 面板复用 codeX 的 HistorySidebar 与全局高亮样式
+// ---------------------------------------------------------------------------
+
+const CODEX_SIDEBAR_URL = new URL('../packages/agent/src/components/codeX/components/HistorySidebar.vue', import.meta.url)
+const CODEBUDDY_PANEL_URL = new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url)
+const HISTORY_ACTIONS = ['history.nextSession', 'history.prevSession', 'history.openSession']
+// 与 packages/agent/src/settings/defaultShortcuts.js 的 history.* 默认绑定一致
+const HISTORY_KEY = {
+  'history.prevSession': 'ArrowUp',
+  'history.nextSession': 'ArrowDown',
+  'history.openSession': 'Enter',
+}
+
+/** 逐字取出 HistorySidebar 的门禁函数源码（不手抄逻辑，组件怎么写就怎么跑） */
+function extractSidebarGate(source) {
+  const fn = source.match(/function isPanelActive\(\) \{[\s\S]*?\n\}/)
+  assert.ok(fn, 'HistorySidebar.isPanelActive must remain inspectable')
+  const prop = source.match(/agentKey:\s*\{\s*type:\s*String,\s*default:\s*'([^']+)'/)
+  assert.ok(prop, 'HistorySidebar must declare an agentKey String prop with a default')
+  return { gateSource: fn[0], defaultAgentKey: prop[1] }
+}
+
+test('HistorySidebar shortcut gate is keyed by the mounting panel agent, not a hardcoded agent', async () => {
+  const sidebarSource = fs.readFileSync(CODEX_SIDEBAR_URL, 'utf8')
+  const { gateSource, defaultAgentKey } = extractSidebarGate(sidebarSource)
+
+  // codeX 面板不传 agent-key → 默认 'codex'，与写死时的行为逐字一致
+  assert.equal(defaultAgentKey, 'codex')
+  assert.match(gateSource, /codehubActiveAgent\.value === props\.agentKey/)
+  assert.doesNotMatch(gateSource, /===\s*'(codex|codeBuddy|claudeCode)'/)
+
+  // 复用方必须显式传自己的 key；codeX 自己不传（保持默认）
+  const codebuddySource = fs.readFileSync(CODEBUDDY_PANEL_URL, 'utf8')
+  assert.match(codebuddySource, /<HistorySidebar[\s\S]*?agent-key="codeBuddy"/)
+  const codexSource = fs.readFileSync(
+    new URL('../packages/agent/src/components/codeX/index.vue', import.meta.url),
+    'utf8',
+  )
+  assert.doesNotMatch(codexSource, /agent-key=/)
+
+  // 行为验证：真实 useShortcutStore + 逐字取出的门禁函数。回归场景是
+  // 「codeBuddy 面板先挂载、当前激活 codex」——两个侧栏实例同时 enabled 时
+  // store 取先注册的那个，codex 的历史会话快捷键被隐藏的 codeBuddy 侧栏抢走。
+  // 先加载 vue / pinia（此时 document 未定义，runtime-dom 走 Node 分支），
+  // 再装最小 window/document/localStorage 桩给 store 的全局 keydown 监听用
+  const { createPinia, setActivePinia } = await import('pinia')
+  const { ref } = await import('vue')
+
+  const keydownListeners = []
+  const prevGlobals = {
+    window: globalThis.window,
+    document: globalThis.document,
+    localStorage: globalThis.localStorage,
+  }
+  globalThis.window = {
+    addEventListener(type, fn) { if (type === 'keydown') keydownListeners.push(fn) },
+  }
+  globalThis.document = { activeElement: null, querySelector: () => null, addEventListener() {} }
+  globalThis.localStorage = { getItem: () => null, setItem() {} }
+
+  try {
+    const { useShortcutStore } = await import('../packages/agent/src/stores/useShortcutStore.js')
+    setActivePinia(createPinia())
+    const store = useShortcutStore()
+
+    const activeAgent = ref('codex')
+    const fired = []
+    const buildGate = new Function('props', 'codehubActiveAgent', 'codehubSurfaceState', `${gateSource}\nreturn isPanelActive;`)
+
+    /** 模拟一个面板里的 <HistorySidebar> 实例：onMounted 注册三个 history.* 快捷键 */
+    const mountSidebar = (label, props) => {
+      const isPanelActive = buildGate(props, activeAgent, null)
+      const unregisters = HISTORY_ACTIONS.map((actionId) => store.register(
+        actionId,
+        () => { fired.push(`${label}:${actionId}`) },
+        { priority: 100, enabled: isPanelActive },
+      ))
+      return () => unregisters.forEach((fn) => fn())
+    }
+
+    const dispatch = (actionId) => {
+      fired.length = 0
+      assert.equal(keydownListeners.length, 1, 'shortcut store mounts exactly one global keydown listener')
+      keydownListeners[0]({ key: HISTORY_KEY[actionId], ctrlKey: true, preventDefault() {}, stopPropagation() {} })
+      return [...fired]
+    }
+
+    for (const mountOrder of [
+      ['codeX-panel', 'codeBuddy-panel'], // 常规顺序
+      ['codeBuddy-panel', 'codeX-panel'], // 回归触发顺序
+    ]) {
+      const unmounts = mountOrder.map((label) => mountSidebar(
+        label,
+        label === 'codeX-panel' ? { agentKey: defaultAgentKey } : { agentKey: 'codeBuddy' },
+      ))
+      try {
+        for (const actionId of HISTORY_ACTIONS) {
+          activeAgent.value = 'codex'
+          assert.deepEqual(dispatch(actionId), [`codeX-panel:${actionId}`], `${mountOrder.join(' → ')} / active=codex / ${actionId}`)
+          activeAgent.value = 'codeBuddy'
+          assert.deepEqual(dispatch(actionId), [`codeBuddy-panel:${actionId}`], `${mountOrder.join(' → ')} / active=codeBuddy / ${actionId}`)
+        }
+      } finally {
+        unmounts.forEach((fn) => fn())
+      }
+    }
+
+    // 都没启用时（激活的是别的 agent）不得触发任何侧栏
+    const unmount = mountSidebar('codeX-panel', { agentKey: defaultAgentKey })
+    try {
+      activeAgent.value = 'claudeCode'
+      assert.deepEqual(dispatch('history.nextSession'), [])
+    } finally {
+      unmount()
+    }
+  } finally {
+    globalThis.window = prevGlobals.window
+    globalThis.document = prevGlobals.document
+    globalThis.localStorage = prevGlobals.localStorage
+  }
+})
+
+test('codeBuddy panel global highlight rules only use theme-defined variables', () => {
+  // 三个面板的 <style> 都非 scoped 且带 !important：变量名写错会让声明在
+  // computed-value time 失效，codeBuddy 样式块（懒加载、排在最后）经级联把
+  // claude/codex 代码块的高亮色压成正文色。
+  const panelSource = fs.readFileSync(CODEBUDDY_PANEL_URL, 'utf8')
+  const used = [...panelSource.matchAll(/var\((--cc-hljs-[A-Za-z_-]+)\)/g)].map((m) => m[1])
+  assert.ok(used.length > 0)
+  assert.ok(used.includes('--cc-hljs-built-in'))
+
+  const defined = new Set()
+  for (const theme of ['blue', 'brown', 'dark', 'light']) {
+    const css = fs.readFileSync(new URL(`../src/styles/cc-theme-${theme}.css`, import.meta.url), 'utf8')
+    for (const m of css.matchAll(/(--cc-hljs-[A-Za-z_-]+)\s*:/g)) defined.add(m[1])
+  }
+  for (const variable of used) {
+    assert.ok(defined.has(variable), `codeBuddy/index.vue references undefined theme variable ${variable}`)
+  }
+})
