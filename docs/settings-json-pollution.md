@@ -189,3 +189,4 @@ SDK 配置     → ~/.claude/settings.json
 | v2 | 2026-06-16 | 基于 `sdk.d.ts` 重新验证；纠正 `autoCompactWindow` 判定；纠正 `effortLevel:max` 判定 |
 | v3 | 2026-06-16 | T118/T119 实施完成：所有污染字段已迁移，effortLevel 已修正，死代码已清理，API 已补全 |
 | v4 | 2026-07-01 | 补强官方 settings 写入净化防线；`gitMirrorUrl` / `memoryInjectMode` 写入前统一迁到 internalConf |
+| v5 | 2026-11-23 | `autoCompactWindow` 影子值防护：历史"变回默认 200000"已定因为 2026-07-19 前设置页按模型表静默钳制（`066e359` 已修）。现 run 启动时字段缺失优先恢复 `internalConf.claudeAutoCompactWindowShadow`，恢复/回填记 `claude:settings-autocompact-refill` lifecycle 事件，外部整文件重写丢字段可自愈且可归因 |

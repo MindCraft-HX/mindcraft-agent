@@ -104,6 +104,15 @@ const USER_DECLINED_ASK_QUESTION = Symbol('user-declined-ask-question')
 const { normalizeClaudeRunMode, resolveClaudePermissionMode } = require('./claude/runMode')
 const { normalizeClaudePlanReviewAction } = require('./claude/planReview')
 const { inspectClaudeResumeRecovery } = require('./claude/resumeRecovery')
+const {
+  explainKimiServerMcpHistoryError,
+  isKimiRuntime,
+  transcriptHasServerMcpHistory,
+} = require('./claude/providerHistoryCompatibility')
+const {
+  ensureServerMcpHistoryProxy,
+  shutdownServerMcpHistoryProxies,
+} = require('./claude/serverMcpHistoryProxy')
 const { deleteClaudeRunIfOwned, ownsClaudeRun, resolveClaudeRunRouting } = require('./claude/runOwnership')
 
 function getClaudeFreezeDiagEnabled() {
@@ -1660,6 +1669,15 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         }
       }
       writeGlobalSettings(s)
+      // 同步影子值：用户显式清空时影子清零，回填退回默认值；保存有效值时影子跟随，
+      // 官方 settings.json 后续被外部重写丢字段时可在 run 启动恢复用户原值。
+      try {
+        if (typeof s.autoCompactWindow === 'number' && s.autoCompactWindow > 0) {
+          internalConf.set('claudeAutoCompactWindowShadow', s.autoCompactWindow)
+        } else {
+          internalConf.set('claudeAutoCompactWindowShadow', 0)
+        }
+      } catch (_) {}
       return { ok: true, value: s.autoCompactWindow }
     } catch (_) { return { ok: false } }
   })
@@ -2837,6 +2855,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       releaseClaudeRun(sid, session.runId)
     }
     parkedQueries.closeAll('运行时重置')
+    void shutdownServerMcpHistoryProxies()
     clearAllStores()
     // 注意：不清理 cliSessionIds。它们是 renderer chatKey -> SDK 会话 UUID 的映射，
     // 仅用于 resume 查询，不依赖当前 SDK 实例。Provider 切换后 renderer 会重新注册所有聊天。
@@ -3087,9 +3106,13 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         }
       }, 30000)
       ;(async () => {
+        const resumedTranscriptPath = resumedSessionId
+          ? path.join(getClaudeProjectsRootDir(resolvedCwd), `${resumedSessionId}.jsonl`)
+          : ''
         const resumeRecovery = resumedSessionId
-          ? await inspectClaudeResumeRecovery(path.join(getClaudeProjectsRootDir(resolvedCwd), `${resumedSessionId}.jsonl`))
+          ? await inspectClaudeResumeRecovery(resumedTranscriptPath)
           : null
+        let serverMcpHistoryProxyBaseUrl = ''
         const runQuery = async (rid) => {
           if (!ownsClaudeRun(agentSessions, chatKey, runId) || sessionRun.abortRequested) return
           const { query } = await loadClaudeAgentSdk()
@@ -3117,14 +3140,43 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           // query() 的 Options 类型不含此字段，显式传参被静默忽略。
           // 若用户未在设置面板配置过，写入固定默认值 200K 以确保自动压缩生效
           // （不对模型窗口做硬编码假设，第三方模型窗口无法穷举）。
+          // 字段在位时同步影子值；缺失时优先恢复影子值而非写死默认值，并记录
+          // lifecycle 事件 —— 官方 settings.json 可能被外部整文件重写丢掉该字段，
+          // 静默回填默认值会被感知为"上下文长度自己变回默认"且无法定位删除者。
           ;(() => {
-            const s = readGlobalSettings()
-            if (s.autoCompactWindow === undefined) {
-              s.autoCompactWindow = 200000
-              writeGlobalSettings(s)
-            }
+            try {
+              const s = readGlobalSettings()
+              if (s.autoCompactWindow === undefined) {
+                const shadow = Number(internalConf.get('claudeAutoCompactWindowShadow', 0))
+                const restored = Number.isFinite(shadow) && shadow > 0
+                s.autoCompactWindow = restored ? Math.round(shadow) : 200000
+                writeGlobalSettings(s)
+                logRunLifecycleEvent('claude:settings-autocompact-refill', {
+                  chatKey, runId, value: s.autoCompactWindow,
+                  source: restored ? 'shadow' : 'default',
+                })
+              } else if (Number(s.autoCompactWindow) > 0) {
+                internalConf.set('claudeAutoCompactWindowShadow', Math.round(Number(s.autoCompactWindow)))
+              }
+            } catch (_) {}
           })()
           const sessionInstructionPrompt = await buildSessionInstructionPrompt(sessionInstruction)
+          // 跨渠道 resume 的请求级兼容：Kimi 不接受 GLM 留下的服务端 MCP 块。
+          // 仅在实际存在这类历史时启用本机回环代理，将 HTTP 请求中的块转换为
+          // 保留输入/结果的历史文本；官方 JSONL 与会话 UUID 均保持不变。
+          if (rid && isKimiRuntime({ model, baseURL }) && await transcriptHasServerMcpHistory(resumedTranscriptPath)) {
+            try {
+              const compatibilityProxy = await ensureServerMcpHistoryProxy(baseURL)
+              serverMcpHistoryProxyBaseUrl = compatibilityProxy.baseUrl
+              logRunLifecycleEvent('claude:server-mcp-history-proxy', { chatKey, runId, enabled: true })
+            } catch (proxyErr) {
+              // 代理启动失败时保留原直连路径；若上游仍拒绝，synthetic 400 提示会兜底。
+              logRunLifecycleEvent('claude:server-mcp-history-proxy', {
+                chatKey, runId, enabled: false,
+                error: String(proxyErr?.message || proxyErr).slice(0, 200),
+              })
+            }
+          }
           const q = query({
             prompt: (async function* () { yield userMsg })(),
             options: {
@@ -3136,6 +3188,11 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               resume: rid,
               ...(rid && resumeRecovery?.resumeSessionAt ? { resumeSessionAt: resumeRecovery.resumeSessionAt } : {}),
               settingSources: ['user'],
+              // settings.json 的 env 优先于子进程 env；代理地址必须通过 flag
+              // settings 层注入，否则 user settings 会把请求重新指回原始上游。
+              ...(serverMcpHistoryProxyBaseUrl ? {
+                settings: { env: { ANTHROPIC_BASE_URL: serverMcpHistoryProxyBaseUrl } },
+              } : {}),
               pathToClaudeCodeExecutable: systemClaudePath,
               // 取证：捕获 CLI 子进程 stderr（heap OOM / 未捕获异常会打到 stderr，
               // 默认随进程消失）。致命特征即时落盘，完整尾巴由 finally flush。
@@ -3160,7 +3217,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               env: buildSystemClaudeEnv({
                 PYTHONUTF8: '1',
                 ...(apiKey ? { ANTHROPIC_AUTH_TOKEN: apiKey } : {}),
-                ...(baseURL ? { ANTHROPIC_BASE_URL: baseURL } : {}),
+                ...((serverMcpHistoryProxyBaseUrl || baseURL)
+                  ? { ANTHROPIC_BASE_URL: serverMcpHistoryProxyBaseUrl || baseURL }
+                  : {}),
                 ...runtime.tierEnv,
               }),
               // 会话编排（P0）：进程内 MCP server（createSdkMcpServer），
@@ -3626,7 +3685,16 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 logRunLifecycleEvent('claude:control-broken', { chatKey, runId, cancelledRequests: cancelledCount })
               }
             }
-            safeSend(sender,CLAUDE_CHANNELS.AGENT_MESSAGE, { sessionId, msg })
+            // Claude Code 将上游 400 作为 synthetic assistant 消息发出，而非抛入 catch。
+            // 只在已确认的 Kimi 400 错误路径只读扫描官方转录，给出可操作的兼容性提示；
+            // 不改写转录，也不通过无 resume 的新查询制造无上下文分支。
+            const outgoingMsg = await explainKimiServerMcpHistoryError(msg, {
+              model,
+              baseURL,
+              transcriptPath: resumedTranscriptPath,
+              notice: lt('claude.kimiServerMcpHistory'),
+            })
+            safeSend(sender,CLAUDE_CHANNELS.AGENT_MESSAGE, { sessionId, msg: outgoingMsg })
             if (resultReceived && !doneSent && !backgroundTaskTracker.hasActiveTasks() && backgroundTaskTracker.hasPendingDonePayload()) {
               await sendCompletedDoneIfReady(sender, null, { force: true })
             }

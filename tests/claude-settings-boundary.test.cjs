@@ -230,6 +230,45 @@ test('claude provider config editor keeps MindCraft app fields out of official c
   )
 })
 
+test('claude autoCompactWindow survives external settings.json rewrites via shadow restore', () => {
+  const source = fs.readFileSync(claudeAgentPath, 'utf8')
+
+  const setStart = source.indexOf('ipcMain.handle(CLAUDE_CHANNELS.SET_AUTO_COMPACT_WINDOW')
+  const setEnd = source.indexOf('function readLanguage()', setStart)
+  const setBody = source.slice(setStart, setEnd)
+  assert.match(
+    setBody,
+    /internalConf\.set\('claudeAutoCompactWindowShadow', s\.autoCompactWindow\)/,
+    'saving a compact window must refresh the shadow copy',
+  )
+  assert.match(
+    setBody,
+    /internalConf\.set\('claudeAutoCompactWindowShadow', 0\)/,
+    'clearing the compact window must clear the shadow so refills fall back to the default',
+  )
+
+  assert.match(
+    source,
+    /const shadow = Number\(internalConf\.get\('claudeAutoCompactWindowShadow', 0\)\)/,
+    'run-start refill must consult the shadow copy before writing the default',
+  )
+  assert.match(
+    source,
+    /s\.autoCompactWindow = restored \? Math\.round\(shadow\) : 200000/,
+    'run-start refill must restore the shadow value instead of always writing the default',
+  )
+  assert.match(
+    source,
+    /logRunLifecycleEvent\('claude:settings-autocompact-refill', \{\s*chatKey, runId, value: s\.autoCompactWindow,\s*source: restored \? 'shadow' : 'default',/,
+    'every refill must be logged so external deletions stay attributable',
+  )
+  assert.match(
+    source,
+    /internalConf\.set\('claudeAutoCompactWindowShadow', Math\.round\(Number\(s\.autoCompactWindow\)\)\)/,
+    'observing a healthy value must refresh the shadow copy',
+  )
+})
+
 test('claude provider UI persists and restores provider-specific model defaults', () => {
   const formSource = fs.readFileSync(claudeProviderFormPath, 'utf8')
   const settingSource = fs.readFileSync(claudeApiSettingPath, 'utf8')
