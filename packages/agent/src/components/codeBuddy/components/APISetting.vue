@@ -234,6 +234,7 @@ import {
   computeLoginNeedsReauth,
   isBusyLoginState,
   normalizeLoginStateEvent,
+  resolveAlreadyRunningLoginState,
   resolveLoginStateAfterExit,
 } from '../utils/loginStatusModel.mjs'
 
@@ -470,7 +471,11 @@ async function startLogin() {
       const reason = String(result?.reason || '')
       loginStarting.value = false
       if (reason === 'already_running') {
-        loginState.value = 'negotiating'
+        // 登录已在进行（登录中重开设置页）：按主进程带回的进度恢复界面，
+        // 授权 URL 卡片不丢（上线前审查 P3-7）
+        const progress = resolveAlreadyRunningLoginState(result)
+        loginState.value = progress.state
+        if (progress.state === 'url-ready') authorizationUrl.value = progress.authorizationUrl
         return
       }
       // 主进程如实给出失败原因（pty 拉不起来等）：不再一律显示「登录失败」
@@ -499,7 +504,21 @@ async function refreshLoginStatus() {
     const status = await window.electronAPI?.codebuddyLoginGetStatus?.()
     if (status) loginStatus.value = status
     if (status?.official) lastTerminalState.value = 'logged-in'
+    restoreInProgressLogin(status?.loginProgress)
   } catch (_) {}
+}
+
+/**
+ * 登录进行中关掉又重开设置页（上线前审查 P3-7）：设置页实例是重建的，内存里的登录状态
+ * 全丢。按主进程带回的进度恢复界面——授权 URL 卡片不丢，不必取消后重来。
+ */
+function restoreInProgressLogin(progress) {
+  // 本实例已在跟踪这次登录（或用户刚点了登录按钮）：不覆盖
+  if (loginStarting.value || isBusyLoginState(loginState.value)) return
+  const restored = resolveAlreadyRunningLoginState(progress)
+  if (!isBusyLoginState(restored.state)) return
+  loginState.value = restored.state
+  authorizationUrl.value = restored.authorizationUrl
 }
 
 async function copyAuthUrl() {

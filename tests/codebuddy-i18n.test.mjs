@@ -92,6 +92,7 @@ test('D11: 面板不再借用其它 agent 的品牌文案', () => {
     'settings.codebuddyNewVersionMsg', 'settings.codebuddyUpdatedTo', 'settings.codebuddyUpdateCompleteRefresh',
     'settings.codebuddyManualPath',
     'agent.codebuddyAutoCompactDesc', 'agent.codebuddyAutoCompacting',
+    'agent.codebuddySendRejected', 'agent.codebuddyDeleteFailed',
   ]) {
     for (const [lang, dict] of Object.entries(locales)) {
       const value = lookup(dict, key)

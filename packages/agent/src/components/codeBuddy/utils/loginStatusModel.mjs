@@ -47,6 +47,27 @@ export function resolveLoginStateAfterExit(previousState = '') {
   return previousState === 'failed' ? 'failed' : 'idle'
 }
 
+/**
+ * 登录已在进行时，界面该显示成什么（上线前审查 P3-7）。
+ * 输入是主进程带回的登录进度 { state, authorizationUrl }，两个来源同构：
+ *   - LOGIN_START 的返回值（reason = already_running：登录中又点了一次「应用内登录」）
+ *   - LOGIN_GET_STATUS 的 loginProgress（登录中关掉又重开设置页：设置页实例是重建的，
+ *     内存里的登录状态全丢，打开时按它恢复——授权 URL 卡片不丢，不必取消后重来）
+ * @param {object|null} result
+ * @returns {{ state: string, authorizationUrl: string }}
+ *          进度不是进行中状态（没在登录 / 登录刚结束、托管进程即将释放）时回 idle
+ */
+export function resolveAlreadyRunningLoginState(result = null) {
+  const state = String(result?.state || '')
+  if (!BUSY_LOGIN_STATES.includes(state)) return { state: 'idle', authorizationUrl: '' }
+  const authorizationUrl = String(result?.authorizationUrl || '').trim()
+  if (state !== 'url-ready') return { state, authorizationUrl: '' }
+  // url-ready 却没带 URL：退回「协商中」，不渲染一张空卡片
+  return authorizationUrl
+    ? { state, authorizationUrl }
+    : { state: 'negotiating', authorizationUrl: '' }
+}
+
 /** 失败原因码 → 提示文案 key（未登记的原因码回落到通用的「登录失败」） */
 const LOGIN_FAILURE_REASON_KEYS = {
   'pty-spawn-failed': 'agent.cbLoginFailSpawn',

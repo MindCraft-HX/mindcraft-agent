@@ -89,7 +89,12 @@ stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'loginHost.js'), {
     const host = {
       options,
       state: LOGIN_HOST_STATES.STARTING,
-      emit(state, payload = {}) { host.state = state; options.onState(state, payload) },
+      authorizationUrl: '',
+      emit(state, payload = {}) {
+        host.state = state
+        if (payload.authorizationUrl !== undefined) host.authorizationUrl = payload.authorizationUrl
+        options.onState(state, payload)
+      },
       cancel() { host.emit(LOGIN_HOST_STATES.CANCELLED, { reason: 'user-cancelled' }); host.emit(LOGIN_HOST_STATES.EXITED) },
       async start() { if (loginHostOnStart) await loginHostOnStart(host) },
     }
@@ -626,6 +631,64 @@ test('D2: start() throwing releases the login host and reports start_failed', as
   resetLoginDoubles((host) => host.emit(LOGIN_HOST_STATES.URL_READY, { authorizationUrl: 'https://copilot.tencent.com/login?state=again' }))
   const next = await loginStart({ sender: makeSender() })
   assert.equal(next.ok, true, '下一次登录不会被 already_running 挡住')
+  await loginCancel()
+})
+
+// ---------------------------------------------------------------------------
+// P3-7：登录进行中重开设置页——already_running 带回当前进度（授权 URL 卡片不丢）
+// ---------------------------------------------------------------------------
+
+test('P3-7: a second LOGIN_START during an in-flight login reports already_running with the current state and URL', async () => {
+  const AUTH_URL = 'https://copilot.tencent.com/login?state=progress'
+  resetLoginDoubles((host) => host.emit(LOGIN_HOST_STATES.URL_READY, { authorizationUrl: AUTH_URL }))
+  const hostsBefore = loginHostCalls.length
+  const first = await loginStart({ sender: makeSender() })
+  assert.equal(first.ok, true)
+
+  // 重开设置页后的新实例再点「应用内登录」
+  const second = await loginStart({ sender: makeSender() })
+  assert.equal(second.ok, false)
+  assert.equal(second.reason, 'already_running')
+  // 修复前只有 reason：新实例只能显示「等待登录结果」，授权 URL 卡片丢失，只能取消后重来
+  assert.equal(second.state, 'url-ready')
+  assert.equal(second.authorizationUrl, AUTH_URL)
+  assert.equal(loginHostCalls.length, hostsBefore + 1, '不重复拉起 pty')
+
+  await loginCancel()
+  // 登录结束后再点：正常发起新的登录
+  resetLoginDoubles((host) => host.emit(LOGIN_HOST_STATES.NEGOTIATING))
+  const third = await loginStart({ sender: makeSender() })
+  assert.equal(third.ok, true)
+  await loginCancel()
+})
+
+test('P3-7: LOGIN_GET_STATUS reports the in-flight login progress and clears it once the login is over', async () => {
+  const AUTH_URL = 'https://copilot.tencent.com/login?state=status'
+  const loginGetStatus = handlers[CODEBUDDY_CHANNELS.LOGIN_GET_STATUS]
+  assert.ok(loginGetStatus, 'LOGIN_GET_STATUS handler must be registered')
+
+  // 没在登录
+  assert.equal((await loginGetStatus()).loginProgress, null)
+
+  resetLoginDoubles((host) => host.emit(LOGIN_HOST_STATES.URL_READY, { authorizationUrl: AUTH_URL }))
+  await loginStart({ sender: makeSender() })
+  const inFlight = await loginGetStatus()
+  // 重开设置页时新实例打开即拉状态：进度随状态一起带回，界面直接恢复
+  assert.deepEqual(inFlight.loginProgress, { state: 'url-ready', authorizationUrl: AUTH_URL })
+  // 既有字段不受影响
+  assert.equal(inFlight.cliFound, true)
+  assert.equal(inFlight.official, false)
+  assert.equal(inFlight.apiKeySource, '')
+  assert.equal(inFlight.model, '')
+
+  await loginCancel()
+  // 取消 → exited：托管进程已释放
+  assert.equal((await loginGetStatus()).loginProgress, null)
+
+  // 还在协商（没有 URL）：进度只有状态
+  resetLoginDoubles((host) => host.emit(LOGIN_HOST_STATES.NEGOTIATING))
+  await loginStart({ sender: makeSender() })
+  assert.deepEqual((await loginGetStatus()).loginProgress, { state: 'negotiating', authorizationUrl: '' })
   await loginCancel()
 })
 

@@ -816,6 +816,7 @@
 		"codebuddyAutoCompacting": "CodeBuddy is auto-compacting context…",
 		"codebuddyExecError": "Execution error",
 		"codebuddySendRejected": "CodeBuddy could not accept this message: {reason}",
+		"codebuddyDeleteFailed": "Failed to delete the CodeBuddy session: {reason}",
 		"cbLoginTitle": "Login status",
 		"cbLoginStart": "In-app login",
 		"cbLoginStarting": "Starting…",

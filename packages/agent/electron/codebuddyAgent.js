@@ -445,8 +445,33 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     return crypto.createHash('sha1').update(entries.join('|')).digest('hex');
   }
 
+  /**
+   * 登录托管进程的进行中进度（上线前审查 P3-7）：登录中关掉又重开设置页时，设置页实例是
+   * 重建的（共享设置弹层按 v-if 销毁重建），内存里的登录状态全丢。LOGIN_START 的
+   * already_running 与 LOGIN_GET_STATUS 把进行中的 state / 授权 URL 一并带回，新实例据此
+   * 恢复界面。未在登录或已到终态（托管进程即将释放）时为 null。
+   */
+  function describeCodebuddyLoginProgress(host = loginHostInstance) {
+    if (!host) return null;
+    const state = host.state;
+    if (state !== LOGIN_HOST_STATES.STARTING
+      && state !== LOGIN_HOST_STATES.NEGOTIATING
+      && state !== LOGIN_HOST_STATES.URL_READY) {
+      return null;
+    }
+    return { state, authorizationUrl: String(host.authorizationUrl || '') };
+  }
+
   ipcMain.handle(CODEBUDDY_CHANNELS.LOGIN_START, async (event) => {
-    if (loginHostInstance) return { ok: false, reason: 'already_running' };
+    if (loginHostInstance) {
+      // 登录已在进行：带上当前进度。登录中重开设置页时新实例据此恢复界面
+      //（授权 URL 卡片不丢，不必取消后重来；上线前审查 P3-7）
+      return {
+        ok: false,
+        reason: 'already_running',
+        ...(describeCodebuddyLoginProgress() || { state: '', authorizationUrl: '' }),
+      };
+    }
     const executablePath = findGlobalCodebuddyPath();
     if (!executablePath) return { ok: false, reason: 'cli_not_found' };
     const sender = event.sender;
@@ -516,7 +541,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     const hasStorage = checkCodebuddyLoginStorage();
     const executablePath = findGlobalCodebuddyPath();
     if (!executablePath) {
-      return { hasStorage, cliFound: false, official: false, apiKeySource: '', model: '', error: 'cli_not_found' };
+      return { hasStorage, cliFound: false, official: false, apiKeySource: '', model: '', error: 'cli_not_found', loginProgress: describeCodebuddyLoginProgress() };
     }
     const rt = readCodebuddyRequestRuntime();
     const probe = await probeCodebuddyLoginChannel({
@@ -533,6 +558,8 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       apiKeySource: probe.apiKeySource || '',
       model: probe.model || '',
       error: probe.error || '',
+      // 探活之后再取：探活期间这次登录可能已经结束
+      loginProgress: describeCodebuddyLoginProgress(),
     };
   });
 

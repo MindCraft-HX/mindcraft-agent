@@ -43,7 +43,10 @@
             <div class="cc-init-sub">{{ $t('agent.restoringSessionHint') }}</div>
           </div>
         </div>
-        <APISetting ref="apiSettingRef" @providerActivated="handleProviderActivated"></APISetting>
+        <!-- embedded（共享设置）下设置页实例由 SharedSettings 挂载；面板自己不再常驻一个
+             永不显示的实例——两个实例都订阅登录状态，登录成功会被处理两遍
+             （2 条「登录成功」toast + 当前会话里 2 条「已切换 API」系统消息，上线前审查 P3-1） -->
+        <APISetting v-if="!embedded" ref="apiSettingRef" @providerActivated="handleProviderActivated"></APISetting>
 
         <!-- 顶部信息坞（单 tab 退化形态）：会话监控面板 -->
         <TopDock :tabs="orchDockTabs" v-model:collapsed="orchDockCollapsed">
@@ -942,11 +945,18 @@ async function requestDeleteChat(chat) {
   if (!ok) return
   window.electronAPI.codebuddyAgentAbort?.(chat.sessionId)
   // 删除磁盘 transcript + registry 记录，防止刷新时重新出现
-  await window.electronAPI.codebuddyDeleteSession?.({
+  const deleteResult = await window.electronAPI.codebuddyDeleteSession?.({
     chatKey: chat.sessionId,
     filePath: chat.filePath || '',
     cliSessionId: chat.cliSessionId || '',
-  })
+  }) || {}
+  // 主进程给了原因的失败（文件被占用 / 路径不在会话目录内 / 抛错）：如实提示并保留侧栏条目。
+  // 此前返回值不检查、条目直接移除——磁盘记录还在，下次扫描又「复活」
+  //（上线前审查 P3-8）。不带原因的 ok:false = 本来就没有可删的记录（从未发过消息的新会话），照常移除
+  if (deleteResult.ok === false && deleteResult.error) {
+    ElMessage.error(t('agent.codebuddyDeleteFailed', { reason: String(deleteResult.error) }))
+    return
+  }
   const p = activeProject.value
   if (!p) return
   const idx = p.chats.findIndex(c => c.id === chat.id)
@@ -1651,7 +1661,9 @@ async function onOrchestrateEnsureSession(data) {
   const chatKey = String(data?.chatKey || '')
   if (!chatKey) return
   const cwd = String(data?.cwd || '')
-  const project = projects.value.find(p => p.cwd && p.cwd.toLowerCase() === cwd.toLowerCase())
+  // 与 findProjectByCwd 同一归一（斜杠方向 / 尾斜杠 / 大小写）：裸 toLowerCase 比对在
+  // 编排传来的 cwd 与侧栏里的写法不一致时找不到项目，物化失败、后续流消息全被丢弃
+  const project = cwd ? findProjectByCwd(cwd) : null
   if (!project) return // 项目不在侧栏：无处物化，transcript 仍完整落盘
   const existing = (project.chats || []).find(c => c.sessionId === chatKey || (data.cliSessionId && c.cliSessionId === data.cliSessionId))
   if (existing) {

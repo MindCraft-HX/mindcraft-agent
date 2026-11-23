@@ -10,6 +10,7 @@ import {
   loginFailureTextKey,
   isBusyLoginState,
   normalizeLoginStateEvent,
+  resolveAlreadyRunningLoginState,
   resolveLoginStateAfterExit,
 } from '../packages/agent/src/components/codeBuddy/utils/loginStatusModel.mjs'
 
@@ -124,6 +125,50 @@ test('D2: failure message keys exist in both locale files (zh-CN / en)', () => {
     assert.doesNotMatch(String(zh.agent[name]), /Codex|Claude|CodeX/i, `zh-CN ${key}`)
     assert.doesNotMatch(String(en.agent[name]), /Codex|Claude|CodeX/i, `en ${key}`)
   }
+})
+
+// ---------------------------------------------------------------------------
+// 上线前审查 P3-7：登录进行中重开设置页——按主进程带回的进度恢复界面
+// ---------------------------------------------------------------------------
+
+test('P3-7: resolveAlreadyRunningLoginState restores the in-flight progress reported by the main process', () => {
+  const AUTH_URL = 'https://example.com/auth?state=1'
+  // url-ready + URL：授权 URL 卡片原样恢复
+  assert.deepEqual(
+    resolveAlreadyRunningLoginState({ state: 'url-ready', authorizationUrl: AUTH_URL }),
+    { state: 'url-ready', authorizationUrl: AUTH_URL },
+  )
+  // 修复前：already_running 一律显示「协商中」，授权 URL 卡片丢失
+  assert.notDeepEqual(
+    resolveAlreadyRunningLoginState({ state: 'url-ready', authorizationUrl: AUTH_URL }),
+    { state: 'negotiating', authorizationUrl: '' },
+  )
+  // 还在启动 / 协商：没有 URL 可显示
+  assert.deepEqual(resolveAlreadyRunningLoginState({ state: 'starting' }), { state: 'starting', authorizationUrl: '' })
+  assert.deepEqual(
+    resolveAlreadyRunningLoginState({ state: 'negotiating', authorizationUrl: '' }),
+    { state: 'negotiating', authorizationUrl: '' },
+  )
+  // url-ready 却没带 URL：不渲染一张空卡片
+  assert.deepEqual(
+    resolveAlreadyRunningLoginState({ state: 'url-ready', authorizationUrl: '   ' }),
+    { state: 'negotiating', authorizationUrl: '' },
+  )
+})
+
+test('P3-7: resolveAlreadyRunningLoginState reports idle when nothing is in flight', () => {
+  // 登录刚结束（托管进程还没释放）时又点了登录：界面必须回到可重新发起的空闲态，
+  // 不能卡在「等待登录结果」
+  const notInFlight = [null, undefined, {}, 'url-ready', { state: '' }, { state: 'idle' }, { state: 'logged-in' },
+    { state: 'cancelled' }, { state: 'failed' }, { state: 'exited' }, { state: 'bogus' }]
+  for (const progress of notInFlight) {
+    assert.deepEqual(resolveAlreadyRunningLoginState(progress), { state: 'idle', authorizationUrl: '' }, JSON.stringify(progress))
+  }
+  // 非进行中状态即使带了 URL 也不恢复
+  assert.deepEqual(
+    resolveAlreadyRunningLoginState({ state: 'failed', authorizationUrl: 'https://example.com/auth' }),
+    { state: 'idle', authorizationUrl: '' },
+  )
 })
 
 console.log('codebuddy login status model test passed')
