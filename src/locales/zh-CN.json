@@ -841,7 +841,8 @@
 		"cbPortCommitFailed": "移植失败：",
 		"cbPortCommitDone": "渠道已移植到 CodeBuddy",
 		"cbPortFailReason": "该渠道暂无法自动移植：{reason}",
-		"cbInstallFirst": "请先安装 CodeBuddy CLI"
+		"cbInstallFirst": "请先安装 CodeBuddy CLI",
+		"cbLoginOpenSystem": "在系统浏览器中打开"
 	},
 	"system": {
 		"claudeSlow": "Claude 响应较慢（可能在加载上下文或等待网络），请稍候…",

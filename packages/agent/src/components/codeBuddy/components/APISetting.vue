@@ -99,6 +99,7 @@
           <div class="cb-login-url-actions">
             <button class="env-path-btn" @click="copyAuthUrl">{{ $t('agent.cbLoginCopyUrl') }}</button>
             <button class="env-path-btn save" @click="openAuthUrl">{{ $t('agent.cbLoginOpenUrl') }}</button>
+            <button class="env-path-btn" @click="openAuthUrlInSystemBrowser">{{ $t('agent.cbLoginOpenSystem') }}</button>
           </div>
         </div>
         <div v-else-if="loginState === 'starting' || loginState === 'negotiating'" class="cb-login-hint">
@@ -487,6 +488,13 @@ async function openAuthUrl() {
     result = await window.electronAPI?.codebuddyOpenAuthWindow?.(authorizationUrl.value)
   } catch (_) {}
   if (!result?.ok) {
+    window.electronAPI?.openExternalWindow?.(authorizationUrl.value)
+  }
+}
+
+function openAuthUrlInSystemBrowser() {
+  // 应用内窗口页面走不通时的一键改道：直接走系统默认浏览器
+  if (authorizationUrl.value) {
     window.electronAPI?.openExternalWindow?.(authorizationUrl.value)
   }
 }

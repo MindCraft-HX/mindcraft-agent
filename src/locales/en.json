@@ -841,7 +841,8 @@
 		"cbPortCommitFailed": "Porting failed: ",
 		"cbPortCommitDone": "Channel ported to CodeBuddy",
 		"cbPortFailReason": "This channel cannot be ported automatically: {reason}",
-		"cbInstallFirst": "Install the CodeBuddy CLI first"
+		"cbInstallFirst": "Install the CodeBuddy CLI first",
+		"cbLoginOpenSystem": "Open in system browser"
 	},
 	"system": {
 		"claudeSlow": "Claude is responding slowly (loading context or waiting for network), please wait…",

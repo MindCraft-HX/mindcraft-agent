@@ -129,7 +129,7 @@ function buildCodebuddyAgentDonePayload({ sessionId, cliSessionId = '', reason =
 
 // ---- IPC 注册 ----
 
-function setupCodebuddyCliHandlers() {
+function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
   // 环境检测 / 安装 / 路径选择
   registerCodebuddyEnvironmentIpc(ipcMain, {
     findGlobalCodebuddyPath,
@@ -339,6 +339,8 @@ function setupCodebuddyCliHandlers() {
       checkLoginStorage: () => checkCodebuddyLoginStorage(),
       onState: (state, payload) => {
         lastState = state;
+        // 登录成功即自动关闭应用内授权窗口（用户无需手动关）
+        if (state === LOGIN_HOST_STATES.LOGGED_IN) closeCodebuddyAuthWindow();
         safeSend(sender, CODEBUDDY_CHANNELS.LOGIN_STATE, { state, ...payload });
         if (state === LOGIN_HOST_STATES.EXITED) loginHostInstance = null;
       },
@@ -353,8 +355,12 @@ function setupCodebuddyCliHandlers() {
     return { ok: true };
   });
 
-  // A.6 定案：授权 URL 应用内 BrowserWindow 打开（白名单域，单例窗口）
-  const openCodebuddyAuthWindow = createCodebuddyAuthWindowOpener({ BrowserWindow });
+  // A.6 定案：授权 URL 应用内 BrowserWindow 打开（白名单域，单例窗口，
+  // 挂主窗口为非模态子窗口；登录成功信号自动关闭）
+  const { openCodebuddyAuthWindow, closeCodebuddyAuthWindow } = createCodebuddyAuthWindowOpener({
+    BrowserWindow,
+    getParentWindow,
+  });
   ipcMain.handle(CODEBUDDY_CHANNELS.OPEN_AUTH_WINDOW, (_, url) => openCodebuddyAuthWindow(url));
 
   // ③ 权威信号：探活 init.apiKeySource（copilot.tencent.com=官方登录）
