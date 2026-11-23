@@ -170,6 +170,7 @@ export function useCodebuddyAgentStream({
       const toolUseId = scopedToolUseId(item.call_id || item.id)
       if (!toolUseId) return
       const name = item.name || 'tool'
+      const hasArguments = Boolean(item.arguments)
       const args = tryParseJsonObject(item.arguments || '{}') || {}
       const previewState = buildFunctionCallToolState({
         toolName: name,
@@ -180,19 +181,29 @@ export function useCodebuddyAgentStream({
         isReadTool,
       })
 
-      upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, (existing, isNew) => ({
-        ...(!isNew ? {} : {
-          toolName: name,
-          rawType: item.type || name,
-          activityLabel: getActivityLabel(name),
-          toolUseId,
-          expanded: true,
-          ...previewState,
-        }),
-        ...(isNew ? {} : previewState),
-        status: normalizeToolStatus(item.status, isFinal),
-        text: JSON.stringify(args, null, 2),
-      }))
+      upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, (existing, isNew) => {
+        // completed 事件可能不带 arguments（streamTransform.handleToolResult 回传空串）：
+        // 此时重建的 previewState 全是空值，Object.assign 会把 started/updated 阶段
+        // 解析出的 filePath / newContent / diff 输入整体清空——卡片一完成就变空白。
+        // 仅在携带 arguments 时重建预览；否则只推进状态（与历史映射
+        // codebuddyHistoryEvents 的同款规则一致，恢复历史与实时流卡片不走样）
+        if (!isNew && !hasArguments) {
+          return { status: normalizeToolStatus(item.status, isFinal) }
+        }
+        return {
+          ...(!isNew ? {} : {
+            toolName: name,
+            rawType: item.type || name,
+            activityLabel: getActivityLabel(name),
+            toolUseId,
+            expanded: true,
+            ...previewState,
+          }),
+          ...(isNew ? {} : previewState),
+          status: normalizeToolStatus(item.status, isFinal),
+          text: JSON.stringify(args, null, 2),
+        }
+      })
       return
     }
 

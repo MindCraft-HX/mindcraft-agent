@@ -11,7 +11,7 @@ import { useCodebuddyAgentStream } from '../packages/agent/src/components/codeBu
 
 const SID = 'codebuddy-session-x'
 
-function mkStream(tabOverrides = {}) {
+function mkStream(tabOverrides = {}, streamOverrides = {}) {
   let n = 0
   const nextMsgId = () => ++n
   const tab = {
@@ -30,6 +30,7 @@ function mkStream(tabOverrides = {}) {
     inferToolFailureFromText: () => false,
     createToolMessage: (o) => ({ id: nextMsgId(), role: 'tool', status: o.status || 'done', ...o }),
     onNewMessage() {}, trimMessages() {},
+    ...streamOverrides,
   })
   const send = (msg) => stream.onAgentMessage({ sessionId: SID, msg: { _runId: 'r1', ...msg } })
   return { tab, stream, send, saves }
@@ -114,4 +115,54 @@ test('C1: renderer payload carries the tab binding; the stale "renderer never se
   )
   assert.doesNotMatch(main, /渲染端 UI 不发该字段/)
   assert.doesNotMatch(panel, /下一条消息自然开新 CLI 线程/)
+})
+
+// ---------------------------------------------------------------------------
+// C4：实时工具卡完成即变空白
+// ---------------------------------------------------------------------------
+
+test('C4: function_call completed without arguments keeps the preview parsed at item.started', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { tab, send } = mkStream({}, {
+    isWriteTool: (name) => String(name || '').toLowerCase() === 'write',
+  })
+  const started = {
+    type: 'item.started',
+    item: {
+      type: 'function_call', call_id: 'call_1', id: 'call_1', name: 'Write',
+      arguments: JSON.stringify({ file_path: 'D:/w/a.js', content: 'hello world' }), aggregated_output: '',
+    },
+  }
+  // streamTransform.handleToolResult 的真实形态：arguments 为空串，只带结果与状态
+  const completed = {
+    type: 'item.completed',
+    item: {
+      type: 'function_call', call_id: 'call_1', id: 'call_1', name: 'Write',
+      arguments: '', aggregated_output: 'File written successfully', status: 'completed',
+    },
+  }
+  send(started)
+  const card = tab.messages.find(m => m.role === 'tool')
+  assert.equal(card.status, 'running')
+  assert.equal(card.filePath, 'D:/w/a.js')
+  assert.equal(card.newContent, 'hello world')
+  assert.equal(card.diffLines.length, 0, '前置：started 阶段 diff 输入尚未展开')
+
+  send(completed)
+  assert.equal(tab.messages.filter(m => m.role === 'tool').length, 1, '同一张卡，不新建')
+  assert.equal(card.status, 'done')
+  assert.equal(card.filePath, 'D:/w/a.js', '完成时不得被空 arguments 清空')
+  assert.equal(card.newContent, 'hello world')
+  assert.equal(card._diffInput?.newStr, 'hello world', 'diff 输入保留')
+  assert.equal(card.text, JSON.stringify({ file_path: 'D:/w/a.js', content: 'hello world' }, null, 2), 'text 保留 started 时的参数')
+
+  // 带 arguments 的更新事件仍然重建预览（参数流式补全的场景）
+  send({ type: 'item.updated', item: { ...started.item, arguments: JSON.stringify({ file_path: 'D:/w/b.js', content: 'v2' }) } })
+  assert.equal(card.filePath, 'D:/w/b.js')
+  assert.equal(card.newContent, 'v2')
+
+  // 没有 started、直接到的 completed（丢事件兜底）：仍建卡，状态落 done
+  send({ type: 'item.completed', item: { ...completed.item, call_id: 'call_2', id: 'call_2' } })
+  assert.equal(tab.messages.filter(m => m.role === 'tool').length, 2)
+  assert.equal(tab.messages.at(-1).status, 'done')
 })
