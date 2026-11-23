@@ -576,7 +576,7 @@ function makeRestoredChat(c, messages) {
     titleSource: c.titleSource || (c._userRenamed ? 'user' : ''),
     _userRenamed: Boolean(c._userRenamed),
     // CodeBuddy resume 绑定在主进程内存（cliSessionIds Map），渲染端无需 claim；
-    // 重启后 Map 清空 → 下一条消息自然开新 CLI 线程（P2 简化）
+    // 重启后 Map 清空，由每轮 AGENT_QUERY 带上 tab.cliSessionId 告知主进程续聊
     _resumeAllowed: c._resumeAllowed !== false,
     hasMoreHistory: false,
     currentPage: 0,
@@ -1361,6 +1361,9 @@ async function sendMessage(textOverride = null, targetTab = null) {
     sessionId: tab.sessionId,
     model: tab.model || '',
     permissionMode: tab.runMode === 'auto' ? 'auto' : 'readonly',
+    // resume 绑定（C1）：主进程内存 Map 重启后为空，每轮带上 tab.cliSessionId
+    // 才能续聊原 CLI 会话（新会话首轮为空串 → 主进程 startThread）
+    cliSessionId: tab.cliSessionId || '',
   }
   const payload = safeIpcPayload(rawPayload, 'codebuddyAgentQuery')
   let accepted = true
@@ -1703,8 +1706,8 @@ onMounted(async () => {
     const latestChatId = getLatestChatId(p?.chats || [])
     if (latestChatId) switchChat(latestChatId)
     else activeChatId.value = null
-    // 先 await 活跃项目扫描（resume 绑定在主进程内存，重启后映射由首轮
-    // AGENT_QUERY 的 thread.id 回填；扫描只负责侧栏恢复）
+    // 先 await 活跃项目扫描（扫描负责侧栏恢复；扫描出的会话与重启前恢复的会话
+    // 都带 cliSessionId，续聊由每轮 AGENT_QUERY 的 cliSessionId 字段告知主进程）
     const activeProj = activeProject.value
     if (activeProj?.cwdLocked && activeProj?.cwd) {
       await refreshProjectSessionsInBackground(activeProj)

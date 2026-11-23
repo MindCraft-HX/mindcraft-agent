@@ -138,8 +138,17 @@ function hasActiveCodebuddyRuns() {
   return listActiveCodebuddyRuns().length > 0;
 }
 
-function buildCodebuddyAgentDonePayload({ sessionId, cliSessionId = '', reason = 'completed' } = {}) {
-  return { sessionId, cliSessionId, reason };
+function buildCodebuddyAgentDonePayload({ sessionId, cliSessionId = '', filePath = '', reason = 'completed' } = {}) {
+  // filePath 仅在已定位到 transcript 时携带（未定位时保持原载荷形态）
+  return filePath
+    ? { sessionId, cliSessionId, filePath, reason }
+    : { sessionId, cliSessionId, reason };
+}
+
+/** 续聊轮次以异常收场（CLI 崩溃 / 无 result 退出）时附在错误后的说明 */
+function codebuddyResumeFailureHint(cliSessionId) {
+  if (!cliSessionId) return '';
+  return ` ${lt('codebuddy.resumeFailedHint', { session: String(cliSessionId).slice(-8) })}`;
 }
 
 // ---- 会话发现：叶子模块 codebuddy/sessionScan.js（无 Electron 依赖，可单测） ----
@@ -220,10 +229,11 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
 
   // ---- P2 批次 A：会话生命周期（transcript 读写 + registry 清理） ----
 
-  function locateCodebuddyTranscript({ homeDir, cliSessionId, filePath } = {}) {
+  function locateCodebuddyTranscript({ homeDir, cliSessionId, filePath, cwd = '' } = {}) {
     if (filePath && fs.existsSync(filePath)) return filePath;
     if (!cliSessionId) return '';
-    const { sessions } = scanCodebuddySessions({ homeDir, limit: 2000 });
+    // cwd 只用于映射目录预筛（目录不存在时 scan 自动回退全扫）
+    const { sessions } = scanCodebuddySessions({ homeDir, limit: 2000, cwd });
     const hit = sessions.find(s => s.cliSessionId === cliSessionId);
     return hit ? hit.filePath : '';
   }
@@ -502,9 +512,10 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     sessionId,
     model: modelOverride,
     permissionMode: permissionModeOverride,
-    // P3 编排：程序化注入可带 resume 绑定（渲染端 UI 不发该字段，行为不变）。
-    // 编排 send 到渲染端未打开过的目标（跨项目/重启后）时内存 cliSessionIds
-    // 无记录，无此兜底会 startThread 新开会话而非 resume 目标 transcript。
+    // resume 绑定的渲染端来源：每轮带 tab.cliSessionId（上线前审查 C1）。
+    // 绑定只在主进程内存（cliSessionIds），重启后 Map 为空——渲染端不告知的话，
+    // 旧会话重启后的第一条消息会 startThread 新开 CLI 会话、丢掉全部上下文。
+    // P3 编排注入同样走该字段（目标未在渲染端打开过时内存无记录）。
     cliSessionId: cliSessionIdOverride,
   } = {}) {
     const existing = codebuddySessions.get(sessionId);
@@ -518,6 +529,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       ? permissionModeOverride
       : runtime.permissionMode;
     const resolvedCwd = path.resolve(cwd || process.cwd());
+    // 内存 Map 优先（本进程内已确认的绑定），其次调用方告知的 cliSessionId
     const prevCliId = cliSessionIds.get(sessionId) || String(cliSessionIdOverride || '').trim();
 
     const executablePath = findGlobalCodebuddyPath();
@@ -542,6 +554,8 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       abortRequested: false,
     };
     codebuddySessions.set(sessionId, sessionState);
+    // 调用方告知的绑定写回内存 Map：本轮 AGENT_ACTIVE_RUNS 与 AGENT_DONE 才能回传同一个 id
+    if (prevCliId && !cliSessionIds.has(sessionId)) cliSessionIds.set(sessionId, prevCliId);
 
     // 异步驱动 turn；AGENT_QUERY 立即返回 accepted（与 codex 一致）
     (async () => {
@@ -606,7 +620,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
             const cur = codebuddySessions.get(sessionId);
             safeSend(cur?.event?.sender || event.sender, CODEBUDDY_CHANNELS.AGENT_MESSAGE, {
               sessionId,
-              msg: { type: 'system', subtype: 'error', message: { content: [{ type: 'text', text: lt('codex.timeout') || 'Turn timed out' }] } },
+              msg: { type: 'system', subtype: 'error', message: { content: [{ type: 'text', text: lt('codebuddy.timeout') }] } },
             });
           }, TURN_TIMEOUT_MS);
         };
@@ -626,17 +640,60 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
             ]
             : String(prompt || '');
           const { events } = await thread.runStreamed(inputParts, { signal: abortController.signal });
+          let sawResult = false;
+          let initSeen = false;
           for await (const cbEvent of events) {
             const cur = codebuddySessions.get(sessionId);
             if (!cur || cur.runId !== runId) return;
             resetTurnTimeout();
+            if (cbEvent?.type === 'result') sawResult = true;
+            // 续聊校验（C1）：resume 轮次的 system/init 必须回同一个 session_id
+            // （实测 resume 时 id 不变，A.3 第 11 条）。回的是另一个 id = CLI 没有
+            // 按请求续聊——唯一能可靠识别的「目标会话在 CLI 侧不存在」形态
+            // （CLI 自行新建了会话）。此时继续本轮作答，但必须明确告知用户上下文
+            // 可能未带入，不能静默换成新会话。其余失败形态（CLI 报错 / 崩溃 /
+            // 无 result 退出）一律给出明确错误，不自行回落新开会话。
+            if (!initSeen && cbEvent?.type === 'system' && cbEvent?.subtype === 'init') {
+              initSeen = true;
+              const returnedId = String(cbEvent.session_id || '');
+              if (prevCliId && returnedId && returnedId !== prevCliId) {
+                safeSend(cur.event?.sender, CODEBUDDY_CHANNELS.AGENT_MESSAGE, {
+                  sessionId,
+                  msg: {
+                    type: 'system',
+                    subtype: 'notice',
+                    message: { content: [{ type: 'text', text: lt('codebuddy.resumeMismatchNotice', {
+                      old: prevCliId.slice(-8),
+                      new: returnedId.slice(-8),
+                    }) }] },
+                    _runId: runId,
+                  },
+                });
+              }
+            }
             transformer.write(cbEvent);
             // resume 绑定：transport 已从 system/init 提取 session_id
             if (thread.id && cliSessionIds.get(sessionId) !== thread.id) {
               cliSessionIds.set(sessionId, thread.id);
             }
           }
-          finalize('completed');
+          if (sawResult) {
+            finalize('completed');
+          } else {
+            // CLI 以 0 退出却没有任何 result 事件（A.2：每轮必以 result 收尾）——
+            // 多为把错误打到 stderr 后静默退出。按 completed 收尾会让用户看到
+            // 「消息发出去了但没有任何回复」，这里给出明确错误。
+            finalize('failed');
+            const cur = codebuddySessions.get(sessionId);
+            safeSend(cur.event?.sender, CODEBUDDY_CHANNELS.AGENT_MESSAGE, {
+              sessionId,
+              msg: {
+                type: 'system',
+                subtype: 'error',
+                message: { content: [{ type: 'text', text: `${lt('codebuddy.noResult')}${codebuddyResumeFailureHint(prevCliId)}` }] },
+              },
+            });
+          }
         } finally {
           if (turnTimeout) clearTimeout(turnTimeout);
         }
@@ -650,7 +707,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
           const cur = codebuddySessions.get(sessionId);
           safeSend(cur?.event?.sender || event.sender, CODEBUDDY_CHANNELS.AGENT_MESSAGE, {
             sessionId,
-            msg: { type: 'system', subtype: 'error', message: { content: [{ type: 'text', text: errMsg }] } },
+            msg: { type: 'system', subtype: 'error', message: { content: [{ type: 'text', text: `${errMsg}${codebuddyResumeFailureHint(prevCliId)}` }] } },
           });
         }
       } finally {
@@ -659,9 +716,16 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
           cur.streamClosed = true;
           if (!cur.doneSent) {
             cur.doneSent = true;
+            const finalCliId = cliSessionIds.get(sessionId) || '';
+            // transcript 由 CLI 在本轮内落盘：按最终 cliSessionId 重新定位，
+            // 渲染端据此更新 tab.filePath（新会话首轮 / 回落到新会话后都要重定位）
+            const finalFilePath = finalCliId
+              ? locateCodebuddyTranscript({ cliSessionId: finalCliId, cwd: resolvedCwd })
+              : '';
             safeSend(cur.event?.sender, CODEBUDDY_CHANNELS.AGENT_DONE, buildCodebuddyAgentDonePayload({
               sessionId,
-              cliSessionId: cliSessionIds.get(sessionId) || '',
+              cliSessionId: finalCliId,
+              filePath: finalFilePath,
               reason: doneReason,
             }));
           }

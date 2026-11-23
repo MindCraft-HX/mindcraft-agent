@@ -1,0 +1,285 @@
+'use strict'
+
+/**
+ * 上线前审查 C1：重启后 / 侧栏扫描出的会话续聊必须 resume 原 CLI 会话。
+ *
+ * 加载真实 codebuddyAgent.js，stub 掉 electron、CLI 客户端、能力探测与
+ * 转写目录（指向临时 home），直接调用注册到 ipcMain 的 AGENT_QUERY handler。
+ * 不启动 codebuddy CLI，不发任何模型请求。
+ */
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+
+const ELECTRON_DIR = path.join(__dirname, '..', 'packages', 'agent', 'electron')
+const { CODEBUDDY_CHANNELS } = require('../packages/agent/shared/ipcChannels')
+const { PERMISSION_MODES } = require('../packages/agent/electron/codebuddy/cliTransport')
+const { getCodebuddyProjectsDir, _internal: { mappedProjectDirName } } = require('../packages/agent/electron/codebuddy/sessionScan')
+
+// 转写扫描只看临时 home（os.homedir 在调用时取值）
+const realHomedir = os.homedir
+const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-cb-resume-'))
+os.homedir = () => tmpHome
+process.on('exit', () => {
+  os.homedir = realHomedir
+  try { fs.rmSync(tmpHome, { recursive: true, force: true }) } catch (_) {}
+})
+
+// ---------------------------------------------------------------------------
+// stubs
+// ---------------------------------------------------------------------------
+
+const handlers = {}
+function stubModule(resolvedPath, exports) {
+  require.cache[resolvedPath] = { id: resolvedPath, filename: resolvedPath, loaded: true, exports, children: [], paths: [] }
+  return exports
+}
+
+try {
+  stubModule(require.resolve('electron', { paths: [ELECTRON_DIR] }), {
+    ipcMain: {
+      handle(channel, fn) { handlers[channel] = fn },
+      on() {},
+    },
+    BrowserWindow: { getAllWindows: () => [] },
+  })
+} catch (_) { /* electron 未安装时 require 本身就会失败，用例会直接暴露 */ }
+
+const orchestratorCalls = []
+stubModule(path.join(ELECTRON_DIR, 'claude', 'orchestrator.js'), {
+  registerOrchestratorProvider() {},
+  notifyOrchestratorTurnDone(payload) { orchestratorCalls.push(payload) },
+})
+stubModule(path.join(ELECTRON_DIR, 'userDataPath.js'), { getMindCraftUserDataDir: () => tmpHome })
+stubModule(path.join(ELECTRON_DIR, 'db', 'index.js'), { getDb: async () => null, persistDb: async () => {} })
+stubModule(path.join(ELECTRON_DIR, 'shared', 'shellPathHelper.js'), { getFullEnv: () => ({}) })
+stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'environmentIpc.js'), { registerCodebuddyEnvironmentIpc() {} })
+stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'panelState.js'), {
+  createCodebuddyPanelStateStore: () => ({ readPanelState: () => null, writePanelState() {} }),
+})
+stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'authWindow.js'), {
+  createCodebuddyAuthWindowOpener: () => ({ openCodebuddyAuthWindow() {}, closeCodebuddyAuthWindow() {} }),
+})
+stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'environment.js'), {
+  findGlobalCodebuddyPath: () => 'C:/fake/codebuddy.cmd',
+  findGlobalCodebuddyPathAsync: async () => 'C:/fake/codebuddy.cmd',
+  getConfiguredCodebuddyPath: () => '',
+  isExecutableHealthy: () => true,
+  isExecutableHealthyAsync: async () => true,
+  clearGlobalCodebuddyPathCache() {},
+  setCodebuddyConfRef() {},
+  isInstallingCodebuddy: () => false,
+  setInstallingCodebuddy() {},
+})
+stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'cliCapabilities.js'), {
+  getCodebuddyCliCapabilities: async () => ({ compatible: true, capabilities: {}, version: '0.0.0-fake' }),
+})
+
+/** 下一轮 thread 要回放的事件；函数项用于"CLI 在本轮内落盘 / 阻塞"等副作用，Error 项即抛出 */
+let script = []
+const cliCalls = []
+function makeThread(threadId, options) {
+  const thread = {
+    id: threadId || null,
+    options,
+    async runStreamed(_input, { signal: _signal } = {}) {
+      const events = script
+      script = []
+      return {
+        events: (async function* () {
+          for (const ev of events) {
+            if (typeof ev === 'function') { await ev(thread); continue }
+            if (ev instanceof Error) throw ev
+            // 与真实 transport 一致：system/init 回填 thread.id
+            if (ev?.type === 'system' && ev.subtype === 'init' && ev.session_id) thread.id = ev.session_id
+            yield ev
+          }
+        })(),
+      }
+    },
+    cancel() {},
+    forceCloseAfterTerminal() { return false },
+  }
+  return thread
+}
+class FakeCliClient {
+  startThread(options) { cliCalls.push({ kind: 'start', options }); return makeThread(null, options) }
+  resumeThread(id, options) { cliCalls.push({ kind: 'resume', id, options }); return makeThread(id, options) }
+}
+stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'cliTransport.js'), { CodebuddyCliClient: FakeCliClient, PERMISSION_MODES })
+
+const codebuddyAgent = require(path.join(ELECTRON_DIR, 'codebuddyAgent.js'))
+codebuddyAgent.setupCodebuddyCliHandlers({ getParentWindow: () => null })
+const agentQuery = handlers[CODEBUDDY_CHANNELS.AGENT_QUERY]
+const activeRuns = handlers[CODEBUDDY_CHANNELS.AGENT_ACTIVE_RUNS]
+assert.ok(agentQuery && activeRuns, 'AGENT_QUERY / AGENT_ACTIVE_RUNS handlers must be registered')
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+const init = (sessionId) => ({ type: 'system', subtype: 'init', session_id: sessionId, model: 'm1' })
+const result = (extra = {}) => ({ type: 'result', subtype: 'success', is_error: false, session_id: 'x', ...extra })
+
+function makeSender() {
+  const sent = []
+  return { sent, isDestroyed: () => false, send(channel, payload) { sent.push({ channel, payload }) } }
+}
+
+function waitFor(check, what, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeoutMs
+    const poll = () => {
+      const hit = check()
+      if (hit) return resolve(hit)
+      if (Date.now() >= deadline) return reject(new Error(`timed out waiting for ${what}`))
+      setImmediate(poll)
+    }
+    poll()
+  })
+}
+
+const doneOf = (sender) => sender.sent.find(m => m.channel === CODEBUDDY_CHANNELS.AGENT_DONE)?.payload
+const messagesOf = (sender) => sender.sent
+  .filter(m => m.channel === CODEBUDDY_CHANNELS.AGENT_MESSAGE)
+  .map(m => m.payload.msg)
+const systemErrorText = (msg) => (msg.message?.content || []).map(b => b.text).join('')
+
+let seq = 0
+async function runTurn(payloadOverrides, events) {
+  script = events
+  cliCalls.length = 0
+  orchestratorCalls.length = 0
+  const sender = makeSender()
+  const sessionId = `codebuddy-session-t${++seq}`
+  const accepted = await agentQuery({ sender }, {
+    prompt: '继续',
+    cwd: tmpHome,
+    sessionId,
+    model: 'm1',
+    permissionMode: 'readonly',
+    ...payloadOverrides,
+  })
+  assert.deepEqual(accepted, { accepted: true, runId: accepted.runId })
+  const done = await waitFor(() => doneOf(sender), 'AGENT_DONE')
+  return { sender, sessionId, done, call: cliCalls[0] }
+}
+
+// ---------------------------------------------------------------------------
+// tests
+// ---------------------------------------------------------------------------
+
+test('restart → first turn of an old chat resumes the CLI session named by the renderer payload', async () => {
+  // 重启后主进程内存 Map 为空；渲染端 payload 带 tab.cliSessionId
+  const { call, done } = await runTurn({ cliSessionId: 'cli-old-session' }, [
+    init('cli-old-session'),
+    result(),
+  ])
+  assert.equal(call.kind, 'resume')
+  assert.equal(call.id, 'cli-old-session', '-r <cliSessionId>，而不是 startThread 新开会话')
+  assert.equal(done.cliSessionId, 'cli-old-session')
+  assert.equal(done.reason, 'completed')
+})
+
+test('renderer-supplied binding is visible to AGENT_ACTIVE_RUNS before system/init arrives', async () => {
+  // run 在 system/init 之前 thread.id 还是空：此时只能靠写回内存 Map 的绑定回传，
+  // 渲染端重启后的运行态对账（restoreActiveRuns 按 cliSessionId 匹配）才认得出这个 run
+  let started = null
+  let release = null
+  const hasStarted = new Promise((resolve) => { started = resolve })
+  const gate = new Promise((resolve) => { release = resolve })
+  script = [async () => { started(); await gate }, init('cli-inflight'), result()]
+  const sender = makeSender()
+  await agentQuery({ sender }, {
+    prompt: 'hi', cwd: tmpHome, sessionId: 'codebuddy-session-active', model: 'm1', cliSessionId: 'cli-inflight',
+  })
+  try {
+    await hasStarted
+    const runs = activeRuns()
+    assert.equal(runs.length, 1)
+    assert.equal(runs[0].chatKey, 'codebuddy-session-active')
+    assert.equal(runs[0].cliSessionId, 'cli-inflight', 'init 到达前即回传调用方告知的绑定')
+  } finally {
+    release()
+  }
+  const done = await waitFor(() => doneOf(sender), 'AGENT_DONE')
+  assert.equal(done.cliSessionId, 'cli-inflight')
+})
+
+test('new session: first turn learns the CLI session id and AGENT_DONE relocates the transcript path', async () => {
+  const cwd = path.join(tmpHome, 'proj')
+  fs.mkdirSync(cwd, { recursive: true })
+  const writeTranscript = () => {
+    const dir = path.join(getCodebuddyProjectsDir(tmpHome), mappedProjectDirName(cwd))
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'cli-brand-new.jsonl'), '{}\n')
+  }
+  const { call, done } = await runTurn({ cliSessionId: '', cwd }, [
+    init('cli-brand-new'),
+    writeTranscript, // CLI 在本轮内落盘
+    result(),
+  ])
+  assert.equal(call.kind, 'start', '没有绑定 → startThread')
+  assert.equal(done.cliSessionId, 'cli-brand-new')
+  assert.equal(path.basename(done.filePath), 'cli-brand-new.jsonl', 'AGENT_DONE 携带按 cliSessionId 重新定位的 transcript 路径')
+  assert.equal(fs.existsSync(done.filePath), true)
+})
+
+test('resume answered in a different session: explicit notice, turn still completes, tab rebinds to the returned id', async () => {
+  const { call, done, sender } = await runTurn({ cliSessionId: 'cli-gone' }, [
+    init('cli-fresh'),
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'answer' }] } },
+    result(),
+  ])
+  assert.equal(call.kind, 'resume')
+  const messages = messagesOf(sender)
+  const noticeIndex = messages.findIndex(m => m.type === 'system' && m.subtype === 'notice')
+  assert.ok(noticeIndex >= 0, 'CLI 未按请求续聊时必须给用户明确提示')
+  const notice = messages[noticeIndex]
+  // 提示里只露会话 id 尾 8 位（与转写文件名/侧栏一致）
+  const tail = (id) => id.slice(-8)
+  assert.ok(systemErrorText(notice).includes(`…${tail('cli-gone')}`) && systemErrorText(notice).includes(`…${tail('cli-fresh')}`), systemErrorText(notice))
+  const assistantIndex = messages.findIndex(m => m.type === 'assistant')
+  assert.ok(assistantIndex > noticeIndex, '提示先于回复到达')
+  assert.equal(done.reason, 'completed')
+  assert.equal(done.cliSessionId, 'cli-fresh')
+})
+
+test('resume turn where the CLI reports an error keeps the original binding and surfaces the CLI text', async () => {
+  const { done, sender } = await runTurn({ cliSessionId: 'cli-missing' }, [
+    init('cli-missing'),
+    result({ subtype: 'error_during_execution', is_error: true, errors: ['Session not found: cli-missing'] }),
+  ])
+  const messages = messagesOf(sender)
+  const errorItem = messages.find(m => m.type === 'item.completed' && m.item?.type === 'error')
+  assert.ok(errorItem, 'CLI 报错以 error item 原样透出')
+  assert.equal(errorItem.item.text, 'Session not found: cli-missing')
+  assert.equal(done.cliSessionId, 'cli-missing', '绑定不被清空（下一轮仍按原会话续聊）')
+})
+
+test('CLI exits 0 without a result event: explicit failure instead of a silent completed turn', async () => {
+  const { done, sender } = await runTurn({ cliSessionId: '' }, [
+    init('cli-silent'),
+  ])
+  assert.equal(done.reason, 'failed')
+  const errors = messagesOf(sender).filter(m => m.type === 'system' && m.subtype === 'error')
+  assert.equal(errors.length, 1)
+  assert.match(systemErrorText(errors[0]), /CodeBuddy CLI 已退出但没有返回结果事件/)
+})
+
+test('resume turn that crashes keeps the original error and appends the resume hint', async () => {
+  const { done, sender } = await runTurn({ cliSessionId: 'cli-crash' }, [
+    new Error('CodeBuddy CLI exited with code 1: boom'),
+  ])
+  assert.equal(done.reason, 'failed')
+  const errors = messagesOf(sender).filter(m => m.type === 'system' && m.subtype === 'error')
+  assert.equal(errors.length, 1)
+  assert.ok(
+    systemErrorText(errors[0]).startsWith('CodeBuddy CLI exited with code 1: boom ')
+    && systemErrorText(errors[0]).includes(`续聊 CodeBuddy 会话 …${'cli-crash'.slice(-8)}`),
+    systemErrorText(errors[0]),
+  )
+})

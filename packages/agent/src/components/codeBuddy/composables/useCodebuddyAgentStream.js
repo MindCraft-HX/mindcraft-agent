@@ -336,6 +336,28 @@ export function useCodebuddyAgentStream({
         if (msg.subtype === 'init') {
           // 会话元信息：model/permissionMode 可回填状态栏；不渲染
           if (msg.model && !tab.model) tab.model = msg.model
+          // 新会话首轮：从 system/init 学习 CLI 会话 id 并立即写回（C1）。
+          // 不等 AGENT_DONE——首轮进行中退出应用，重启后也能凭它续聊；
+          // 已有绑定的 resume 轮次由主进程保证 id 一致，这里不覆盖
+          if (msg.session_id && !tab.cliSessionId) {
+            tab.cliSessionId = String(msg.session_id)
+            throttledSave()
+          }
+          return
+        }
+        if (msg.subtype === 'notice') {
+          // 主进程的非致命提示（如：CLI 未按原会话续聊而是返回了新会话）。
+          // 单独一条系统气泡，不改运行态；后面的回复另起气泡
+          tab.currentAssistantId = null
+          const noticeContent = msg.message?.content
+          const noticeText = Array.isArray(noticeContent)
+            ? noticeContent.filter(b => b.type === 'text').map(b => b.text).join('\n')
+            : ''
+          if (noticeText) {
+            pushMessage(tab, onNewMessage, { id: nextMsgId(), role: 'system', text: `⚠️ ${noticeText}` })
+          }
+          throttledScroll(tab.id)
+          throttledSave()
           return
         }
         if (msg.subtype === 'abort') {
@@ -390,7 +412,13 @@ export function useCodebuddyAgentStream({
     if (lastThinking) {
       lastThinking.status = 'done'
     }
-    markCodebuddyDone(tab, { cliSessionId, filePath, reason })
+    // AGENT_DONE 可能不带 cliSessionId / filePath（run 在 system/init 前失败、
+    // transcript 未定位到）：空值不得清掉 tab 已有的绑定，否则下一轮会丢上下文新开会话
+    markCodebuddyDone(tab, {
+      cliSessionId: cliSessionId || undefined,
+      filePath: filePath || undefined,
+      reason,
+    })
     if (ownerProject && reason === 'completed') {
       if (shouldNotifyOnTaskDone({
         ownerProjectId: ownerProject.id,
