@@ -101,7 +101,9 @@ function loadCurrentTab() {
 }
 
 function notifyProviderActivated(agentType) {
-  if (agentType !== 'claude' && agentType !== 'codex') return
+  // 同级补全项 3：codebuddy 面板同样监听本事件（detail.agentType ===
+  // 'codebuddy'），切渠道后刷新；claude/codex 行为不变
+  if (agentType !== 'claude' && agentType !== 'codex' && agentType !== 'codebuddy') return
   window.dispatchEvent(new CustomEvent('mindcraft-provider-activated', {
     detail: { agentType },
   }))
