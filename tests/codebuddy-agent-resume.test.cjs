@@ -376,12 +376,94 @@ test('C5: abort during the capability probe is honoured — CLI never starts, AG
 })
 
 // ---------------------------------------------------------------------------
+// E6 / E5：已收尾的 run 不再被 abort 拖进「等待 AGENT_DONE」；收尾后放手 thread
+// ---------------------------------------------------------------------------
+
+const abortMessagesOf = (sender) => messagesOf(sender).filter(m => m.type === 'system' && m.subtype === 'abort')
+
+test('E6: aborting a finished session is reported as not_running and sends no system/abort', async () => {
+  const { sessionId, sender } = await runTurn({}, [init('cli-finished'), result()])
+  const doneBefore = doneOf(sender)
+  const messagesBefore = messagesOf(sender).length
+  // 修复前：{ ok:true } 并下发 system/abort。之后再不会有 AGENT_DONE，而渲染端收到
+  // abort 即进入「等待 AGENT_DONE」——标签页永久停在收尾中。删除一个已结束的会话
+  //（requestDeleteChat 会先 abort 一次）正好踩在这条路径上：删除一旦失败，这个会话就废了
+  const res = await agentAbort({ sender }, sessionId)
+  assert.deepEqual(res, { ok: false, reason: 'not_running' })
+  assert.equal(messagesOf(sender).length, messagesBefore, '已收尾的会话不再收到任何流消息')
+  assert.equal(abortMessagesOf(sender).length, 0)
+  assert.equal(doneOf(sender), doneBefore, 'AGENT_DONE 不重发')
+})
+
+test('E6: abort of an unknown session is not_running', async () => {
+  const sender = makeSender()
+  assert.deepEqual(await agentAbort({ sender }, 'codebuddy-session-never-existed'), { ok: false, reason: 'not_running' })
+  assert.equal(sender.sent.length, 0)
+})
+
+test('E6: a repeated abort while a stop is in flight is a no-op — exactly one system/abort', async () => {
+  let started = null
+  let release = null
+  const hasStarted = new Promise((resolve) => { started = resolve })
+  const gate = new Promise((resolve) => { release = resolve })
+  script = [async () => { started(); await gate }, init('cli-stop-twice'), result()]
+  cliCalls.length = 0
+  const sender = makeSender()
+  const sessionId = 'codebuddy-session-stop-twice'
+  await agentQuery({ sender }, { prompt: 'hi', cwd: tmpHome, sessionId, model: 'm1' })
+  try {
+    await hasStarted
+    assert.deepEqual(await agentAbort({ sender }, sessionId), { ok: true })
+    // 修复前：第二次同样 ok:true 并再发一条 system/abort
+    assert.deepEqual(await agentAbort({ sender }, sessionId), { ok: false, reason: 'already_aborting' })
+    assert.equal(orchestratorDeps.codebuddy.abortSession(sessionId), false, '编排侧的中止同样只生效一次')
+  } finally {
+    release()
+  }
+  await waitFor(() => doneOf(sender), 'AGENT_DONE')
+  assert.equal(abortMessagesOf(sender).length, 1)
+})
+
+test('E5: a finished run keeps its registry entry but lets go of the CLI thread', async () => {
+  let threadSeen = null
+  let entryThreadDuringRun
+  script = [async (thread) => {
+    threadSeen = thread
+    entryThreadDuringRun = codebuddyAgent.codebuddySessions.get(sessionId)?.thread
+  }, init('cli-release'), result()]
+  cliCalls.length = 0
+  const sender = makeSender()
+  const sessionId = 'codebuddy-session-release'
+  await agentQuery({ sender }, { prompt: 'hi', cwd: tmpHome, sessionId, model: 'm1' })
+  const done = await waitFor(() => doneOf(sender), 'AGENT_DONE')
+  assert.equal(done.reason, 'completed')
+  assert.ok(threadSeen && entryThreadDuringRun === threadSeen, 'run 进行中条目持有 thread')
+
+  const entry = codebuddyAgent.codebuddySessions.get(sessionId)
+  assert.ok(entry, '条目保留到会话删除：编排 runtime 状态查询 / 同会话互斥判断还要用')
+  assert.equal(entry.streamClosed, true)
+  // 修复前：条目一直攥着 thread（CLI 客户端的环境变量副本 / 鉴权）——每聊完一个会话多留一份
+  assert.equal(entry.thread, null, '收尾后放手 CLI 客户端与线程对象')
+  assert.deepEqual(orchestratorDeps.codebuddy.getRuntimeState(sessionId), {
+    running: false, runId: entry.runId, resultReceived: true, aborted: false, model: '',
+  })
+  assert.equal(activeRuns().length, 0)
+
+  // 保留的条目不挡下一轮：互斥判断看 streamClosed，不看条目在不在
+  script = [init('cli-release'), result()]
+  const second = await agentQuery({ sender }, { prompt: '再来', cwd: tmpHome, sessionId, model: 'm1' })
+  assert.equal(second.accepted, true)
+  await waitFor(() => sender.sent.filter(m => m.channel === CODEBUDDY_CHANNELS.AGENT_DONE).length === 2, '第二轮 AGENT_DONE')
+})
+
+// ---------------------------------------------------------------------------
 // D6：发送前检查失败不再 reject——与运行中互斥同一种回执 { accepted:false, reason, error }
 // ---------------------------------------------------------------------------
 
 test('D6: an incompatible CLI resolves AGENT_QUERY with accepted:false, the version and the missing flags', async () => {
   capabilityGate = Promise.resolve()
   capabilityOutcome = { compatible: false, capabilities: { printMode: true }, version: '1.2.3', missing: ['-r/--resume'] }
+  cliCalls.length = 0 // 上面的用例直接调 agentQuery 起过 CLI，这里只数本轮
   try {
     const sender = makeSender()
     const res = await agentQuery({ sender }, { prompt: 'hi', cwd: tmpHome, sessionId: 'codebuddy-session-bad-cli', model: 'm1' })

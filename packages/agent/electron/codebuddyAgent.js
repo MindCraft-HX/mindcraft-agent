@@ -280,7 +280,9 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
 
   function abortActiveCodebuddyRun(sessionId) {
     const s = codebuddySessions.get(sessionId);
-    if (!s || s.abortRequested) return false;
+    // 条目在 run 收尾后仍保留（编排 runtime 状态查询 / 同会话互斥判断要用），所以
+    // 「有条目」不等于「在跑」：已收尾的 run 没有可中止的东西（上线前审查 E6）
+    if (!s || s.streamClosed || s.abortRequested) return false;
     s.abortRequested = true;
     try { s.abortController?.abort?.(); } catch (_) {}
     try { s.thread?.cancel?.(); } catch (_) {}
@@ -610,7 +612,11 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
 
   ipcMain.handle(CODEBUDDY_CHANNELS.AGENT_ABORT, async (_, sessionId) => {
     const s = codebuddySessions.get(sessionId);
-    if (!s) return { ok: false, reason: 'not_running' };
+    // 只对进行中的 run 下发 system/abort（上线前审查 E6）。已收尾的 run 之后不会再有
+    // AGENT_DONE，而渲染端收到 abort 就进入「等待 AGENT_DONE」——标签页会永久锁在
+    // 收尾中。触发点并不罕见：删除一个已结束的会话会先 abort 一次（requestDeleteChat）
+    if (!s || s.streamClosed) return { ok: false, reason: 'not_running' };
+    if (s.abortRequested) return { ok: false, reason: 'already_aborting' };
     try { s.abortController?.abort?.(); } catch (_) {}
     try { s.thread?.cancel?.(); } catch (_) {}
     s.abortRequested = true;
@@ -898,6 +904,10 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
               reason: doneReason,
             }));
           }
+          // run 已收尾：放手 CLI 客户端（环境变量副本 / 鉴权）与线程对象。条目本身
+          // 保留到会话删除——编排 runtime 状态查询与「同会话互斥」判断还要用，但不必
+          // 替每个聊完的会话一直攥着这些（上线前审查 E5）
+          cur.thread = null;
         }
       }
     })();
