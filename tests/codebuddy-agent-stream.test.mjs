@@ -256,3 +256,40 @@ test('D11: an error event without text uses the localized fallback supplied by t
   env.send({ type: 'system', subtype: 'error', message: { content: [{ type: 'text', text: 'CLI exited with code 1' }] } })
   assert.equal(env.tab.messages.at(-1).text, '⚠️ CLI exited with code 1')
 })
+
+// ---------------------------------------------------------------------------
+// 收尾：卸载时清掉还没到点的节流落盘；turn 结束时未完成的工具卡一律收尾
+// ---------------------------------------------------------------------------
+
+test('dispose(): a throttled save that has not fired yet is dropped on unmount', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const text = { type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } }
+  // 对照：不 dispose 时 3s 后照常落盘
+  const control = mkStream()
+  control.send(text)
+  assert.equal(control.saves.length, 0, '节流窗口内先不落盘')
+  t.mock.timers.tick(3000)
+  assert.equal(control.saves.length, 1)
+
+  // 修复前：historyTimer 卸载时不清，面板都没了还会再存一次
+  const { stream, send, saves } = mkStream()
+  send(text)
+  assert.equal(saves.length, 0)
+  stream.dispose()
+  t.mock.timers.tick(6000)
+  assert.equal(saves.length, 0, '面板卸载后不再落盘')
+})
+
+test('turn.completed closes tool cards that never received item.completed, whether the turn failed or not (same as codex)', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const success of [undefined, true, false]) {
+    const { tab, send } = mkStream()
+    send({ type: 'item.started', item: { type: 'command_execution', call_id: '1', id: '1', command: 'npm test', aggregated_output: '' } })
+    send({ type: 'item.started', item: { type: 'reasoning', call_id: '2', id: '2', text: 'thinking…' } })
+    const statuses = () => tab.messages.filter(m => m.role === 'tool').map(m => m.status)
+    assert.deepEqual(statuses(), ['running', 'running'], '前置：两张卡都还在进行中')
+    send({ type: 'turn.completed', success })
+    // 失败 / 中止不代表这些工具本身失败：只收尾，不标红（各自的状态由自己的 item.completed 表达）
+    assert.deepEqual(statuses(), ['done', 'done'], `success=${success}`)
+  }
+})

@@ -820,6 +820,7 @@
 		"codebuddyPersistFailed": "Failed to save the CodeBuddy session list ({reason}); recent sessions may be missing after restart",
 		"codebuddyHistoryLoadFailed": "Could not load the local history of the CodeBuddy session “{name}”: {reason}. Switch back to this session to retry.",
 		"codebuddyHistoryTailOnly": "Earlier turns are not shown: only the most recent part is kept in the view. The full record is in CodeBuddy's local session file",
+		"codebuddyQueuedWithAttachments": "CodeBuddy is still running. Messages with images or files are not queued — your content stays in the composer; send it after this turn ends",
 		"cbLoginTitle": "Login status",
 		"cbLoginStart": "In-app login",
 		"cbLoginStarting": "Starting…",

@@ -320,7 +320,9 @@ export function useCodebuddyAgentStream({
       }
 
       if (msg.type === 'turn.completed') {
-        sweepRunningToolMessages(tab, msg.success === false ? 'done' : 'done')
+        // 本轮结束时还没收到 item.completed 的工具卡一律收尾（与 codex 同款）：turn 失败
+        //（success=false / 中止）不代表这些工具本身失败，失败与否由各张卡自己的状态表达
+        sweepRunningToolMessages(tab, 'done')
         markCodebuddyTerminalSeen(tab)
         throttledScroll(tab.id)
         saveHistory({ immediate: true })
@@ -457,5 +459,13 @@ export function useCodebuddyAgentStream({
     saveHistory()
   }
 
-  return { onAgentMessage, onAgentDone }
+  /** 组件卸载时调用：清掉还没到点的节流落盘（否则卸载后还会再存一次） */
+  function dispose() {
+    if (historyTimer) {
+      clearTimeout(historyTimer)
+      historyTimer = null
+    }
+  }
+
+  return { onAgentMessage, onAgentDone, dispose }
 }

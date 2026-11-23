@@ -800,7 +800,7 @@ watch(
   { immediate: true }
 )
 
-const { onAgentMessage, onAgentDone } = useCodebuddyAgentStream({
+const { onAgentMessage, onAgentDone, dispose: disposeAgentStream } = useCodebuddyAgentStream({
   tabs: computed(() => {
     const p = activeProject.value
     return p ? (p.chats || []) : []
@@ -1419,6 +1419,12 @@ async function sendMessage(textOverride = null, targetTab = null) {
 
   // CodeBuddy resume 绑定在主进程内存（cliSessionIds Map）——渲染端无 claim
   if (isCodebuddyTurnLocked(tab)) {
+    // 带图片 / 文件的消息不排队：排队只存文字，本轮结束发出去时附件不在（附件还留在输入框里）。
+    // 内容原样留在输入框，等本轮结束后再发
+    if (composerAttachments.length) {
+      ElMessage.info({ message: t('agent.codebuddyQueuedWithAttachments'), duration: 4000 })
+      return
+    }
     const hadQueuedInput = Boolean(tab._queuedInput)
     tab._queuedInput = text
     if (!isQueuedFlush) {
@@ -1572,6 +1578,8 @@ async function sendMessage(textOverride = null, targetTab = null) {
 function sendFromStatusBar(text) {
   inputText.value = String(text || '')
   if (inputEl.value) inputEl.value.value = inputText.value
+  // 输入框内容已被整段替换，进行中的组字到此为止：否则 sendMessage 把这次发送当成「回车上屏」挡回
+  isComposing.value = false
   sendMessage(inputText.value)
 }
 
@@ -1583,18 +1591,23 @@ async function abortSession() {
   // 立即隐藏停止按钮；_awaitingDone 挡住 sendMessage 直到 AGENT_DONE 释放
   markCodebuddyAbortRequested(tab)
   stopMetricsTimer()
+  let abortResult = null
   try {
-    await window.electronAPI.codebuddyAgentAbort?.(tab.sessionId)
+    abortResult = await window.electronAPI.codebuddyAgentAbort?.(tab.sessionId)
   } catch (_) {
     // abort 失败不阻塞状态清理
   }
+  // 主进程里这个 run 已经不在了（比如窗口重载后没收到 AGENT_DONE，界面还停在运行中）：不会再有
+  // AGENT_DONE 来解锁，标签页会一直锁在收尾中——直接回到空闲。already_aborting 不动：done 马上就到
+  if (abortResult?.reason === 'not_running') markCodebuddyIdle(tab)
   saveHistory()
 }
 
 // IME
 function onCompositionStart() { isComposing.value = true }
-function onCompositionEnd(e) {
+function onCompositionEnd() {
   isComposing.value = false
+  flushCompositionWaitingQueuedInput()
 }
 function onKeydown(e) {
   if (e?.isComposing || isComposing.value) return
@@ -1832,21 +1845,45 @@ function onCodebuddyAgentDone(payload) {
   const settledChat = payload?.sessionId ? findCodebuddyChatBySessionId(payload.sessionId) : null
   if (settledChat && !settledChat._messagesLoaded) void ensureCodebuddySessionMessagesLoaded(settledChat)
   // 若有排队消息，当前 turn 结束后自动 flush
+  void flushCodebuddyQueuedInput(payload)
+}
+
+// 输入法组字期间到期的排队消息发送：先记下会话，等 compositionend 再发（见 flushCodebuddyQueuedInput）
+const compositionFlushWaiting = new Set()
+
+/**
+ * 本轮结束后发送这个会话里排队的消息（targetTab lets queued flush run without stealing the
+ * user's active tab）。
+ *
+ * 输入法正在组字时先不取走：sendMessage 在组字期间不发送（回车是「上屏」不是「发送」），取走之后
+ * 再被挡回，这条排队消息就没了。等 compositionend 再按会话重新找一遍排队内容来发——这期间被
+ * 停止（排队已清空）或会话被删除（找不到）的自然就不发了。
+ */
+async function flushCodebuddyQueuedInput(payload) {
   const target = resolveQueuedInputFlushTarget({
     payload,
     projects: projects.value,
     activeProject: activeProject.value,
   })
   if (!canFlushQueuedInputTarget(target)) return
+  if (isComposing.value) {
+    compositionFlushWaiting.add(target.tab)
+    return
+  }
   const { tab, text } = target
   tab._queuedInput = ''
   const queuedInputMessageId = tab._queuedInputMessageId || null
-  nextTick(async () => {
-    // targetTab lets queued flush run without stealing the user's active tab.
-    await nextTick()
-    await sendMessage(text, tab)
-    if (tab._queuedInputMessageId === queuedInputMessageId) tab._queuedInputMessageId = null
-  })
+  await nextTick()
+  await nextTick()
+  await sendMessage(text, tab)
+  if (tab._queuedInputMessageId === queuedInputMessageId) tab._queuedInputMessageId = null
+}
+
+function flushCompositionWaitingQueuedInput() {
+  if (!compositionFlushWaiting.size) return
+  const waiting = [...compositionFlushWaiting]
+  compositionFlushWaiting.clear()
+  for (const tab of waiting) void flushCodebuddyQueuedInput({ sessionId: tab.sessionId })
 }
 
 onMounted(async () => {
@@ -1927,6 +1964,7 @@ onUnmounted(() => {
   window.removeEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
   void persistActiveInputDraft()
   flushOnUnload()
+  disposeAgentStream()
   sessionDraft.dispose()
   dispose()
   _unregAgentEvent?.()

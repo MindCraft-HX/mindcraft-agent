@@ -820,6 +820,7 @@
 		"codebuddyPersistFailed": "CodeBuddy 会话列表保存失败（{reason}），重启后可能丢失最近的会话",
 		"codebuddyHistoryLoadFailed": "CodeBuddy 会话「{name}」的本地记录加载失败：{reason}（切回这个会话会重试）",
 		"codebuddyHistoryTailOnly": "更早的对话没有显示：界面只保留最近的部分，完整记录在 CodeBuddy 的本地会话文件里",
+		"codebuddyQueuedWithAttachments": "CodeBuddy 正在运行：带图片 / 文件的消息不排队，内容已留在输入框，等本轮结束后再发送",
 		"cbLoginTitle": "登录状态",
 		"cbLoginStart": "应用内登录",
 		"cbLoginStarting": "启动中…",
