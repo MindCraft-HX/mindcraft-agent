@@ -301,6 +301,9 @@ const CODEBUDDY_CHANNELS = Object.freeze({
   AGENT_MESSAGE: 'codebuddy:agent-message',
   AGENT_METRICS: 'codebuddy:agent-metrics',
   AGENT_ACTIVE_RUNS: 'codebuddy:agent-active-runs',
+  // 会话编排（P3）：程序化派发前预激活——目标 chat 未在窗口打开过时渲染端
+  // 物化 chat 对象，否则流式消息被丢弃（与 claude/codex 同名通道同语义）
+  ORCHESTRATE_ENSURE_SESSION: 'codebuddy:orchestrate-ensure-session',
 
   // Session lifecycle
   SCAN_SESSIONS: 'codebuddy:scan-sessions',

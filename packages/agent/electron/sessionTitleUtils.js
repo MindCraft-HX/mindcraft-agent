@@ -335,10 +335,11 @@ function extractCodexSessionSummary(filePath, collectSessionTailRiskSummary) {
 /**
  * 提取会话最后一条 assistant 回复摘要（编排完成推送用，beta.33）。
  * 从 transcript 尾部从后往前找：claude 为 type:'assistant' 的 message.content
- * text 项；codex 为 event_msg/agent_message 或 response_item/message(role:assistant)。
+ * text 项；codex 为 event_msg/agent_message 或 response_item/message(role:assistant)；
+ * codebuddy 为 type:'message' role:'assistant'（Responses 风格 content[].text）。
  * 单行化 + 截断（推送消息要控制长度，完整内容指挥会话可打开目标会话查看）。
- * @param {string} filePath transcript 路径（claude jsonl / codex rollout jsonl）
- * @param {'claude'|'codex'} provider
+ * @param {string} filePath transcript 路径（claude jsonl / codex rollout jsonl / codebuddy jsonl）
+ * @param {'claude'|'codex'|'codebuddy'} provider
  * @returns {string} 摘要（找不到返回空串）
  */
 function extractLastAssistantSummary(filePath, provider) {
@@ -352,6 +353,13 @@ function extractLastAssistantSummary(filePath, provider) {
         text = String(row.payload.message || '')
       } else if (row.type === 'response_item' && row.payload?.type === 'message' && row.payload.role === 'assistant') {
         const content = Array.isArray(row.payload.content) ? row.payload.content : []
+        text = content.map(c => (c && typeof c.text === 'string') ? c.text : '').join('\n')
+      }
+    } else if (provider === 'codebuddy') {
+      // Responses 风格（historyReader transcriptRowToEvent 同源）：message 行
+      // role=assistant，content[] 的 text 字段拼取（output_text/input_text 同构）
+      if (row.type === 'message' && row.role === 'assistant') {
+        const content = Array.isArray(row.content) ? row.content : []
         text = content.map(c => (c && typeof c.text === 'string') ? c.text : '').join('\n')
       }
     } else {

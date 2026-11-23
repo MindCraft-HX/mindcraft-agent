@@ -350,10 +350,13 @@ function createAgentBridge(ipcRenderer) {
   onCodebuddyAgentMessage: (callback) => ipcRenderer.on(CODEBUDDY_CHANNELS.AGENT_MESSAGE, (_, data) => callback(data)),
   onCodebuddyAgentDone: (callback) => ipcRenderer.on(CODEBUDDY_CHANNELS.AGENT_DONE, (_, data) => callback(data)),
   onCodebuddyAgentMetrics: (callback) => ipcRenderer.on(CODEBUDDY_CHANNELS.AGENT_METRICS, (_, data) => callback(data)),
+  // 会话编排（P3）：程序化派发前预激活物化（与 claude/codex 同名方法同语义）
+  onCodebuddyOrchestrateEnsureSession: (callback) => ipcRenderer.on(CODEBUDDY_CHANNELS.ORCHESTRATE_ENSURE_SESSION, (_, data) => callback(data)),
   offCodebuddyAgentListeners: () => {
     ipcRenderer.removeAllListeners(CODEBUDDY_CHANNELS.AGENT_MESSAGE)
     ipcRenderer.removeAllListeners(CODEBUDDY_CHANNELS.AGENT_DONE)
     ipcRenderer.removeAllListeners(CODEBUDDY_CHANNELS.AGENT_METRICS)
+    ipcRenderer.removeAllListeners(CODEBUDDY_CHANNELS.ORCHESTRATE_ENSURE_SESSION)
     ipcRenderer.removeAllListeners(CODEBUDDY_CHANNELS.LOGIN_STATE)
   },
   codebuddyScanSessions: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SCAN_SESSIONS, payload),

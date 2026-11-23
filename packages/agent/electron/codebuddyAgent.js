@@ -66,6 +66,10 @@ const {
   probeCodebuddyLoginChannel,
   LOGIN_HOST_STATES,
 } = require('./codebuddy/loginHost');
+// P3 会话编排：注册 codebuddy provider dep + AGENT_DONE 单点 observer。
+// 本模块不与 orchestrator 内部互相 require（orchestrator 通过 dep 契约回调），
+// 依赖方向单向，无环。
+const orchestrator = require('./claude/orchestrator');
 
 // ---- 运行时配置（Conf，P2 换 SQLite providers 权威层） ----
 
@@ -105,14 +109,26 @@ function nextCodebuddySessionRunId() {
 /** 安全发送 IPC，避免窗口已销毁时抛错 */
 function safeSend(sender, channel, ...args) {
   try {
+    // 会话编排（P3）：AGENT_DONE 单点 observer——解除编排 wait、完成汇报推送
+    // 入批、队列消费都在 orchestrator 侧（崩溃兜底由其内部轮询负责）。
+    if (channel === CODEBUDDY_CHANNELS.AGENT_DONE) orchestrator.notifyOrchestratorTurnDone(args[0]);
     if (sender && !sender.isDestroyed()) sender.send(channel, ...args);
   } catch (_) {}
 }
 
-function listActiveCodebuddyRuns(sessions = codebuddySessions) {
+function listActiveCodebuddyRuns(sessions = codebuddySessions, cliIds = cliSessionIds) {
   const out = [];
-  for (const [sessionId, s] of sessions) {
-    if (!s.streamClosed) out.push({ sessionId, runId: s.runId, startedAt: s.startTime });
+  for (const [chatKey, s] of sessions) {
+    if (!chatKey || !s || s.streamClosed) continue;
+    // 字段与 claude/codex 的 AGENT_ACTIVE_RUNS 对齐（chatKey/cliSessionId）——
+    // 渲染端共享 restoreActiveRuns 按 run.chatKey 匹配 tab.sessionId；此前
+    // 返回 sessionId 字段导致恢复对账全部 miss（运行态永不点亮）
+    out.push({
+      chatKey,
+      runId: s.runId || '',
+      cliSessionId: s.thread?.id || cliIds.get(chatKey) || '',
+      startedAt: Number(s.startTime) || 0,
+    });
   }
   return out;
 }
@@ -241,36 +257,67 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     return true;
   }
 
+  /**
+   * transcript + registry 记录 + 运行回收（DELETE_SESSION IPC 与编排 dep
+   * deleteSessionArtifacts 共用同一条清理链路，防两处逻辑漂移）。
+   * cliSessionId/chatKey 缺失时按已定位的 transcript 路径反查 SQLite 记录
+   * 补 chatKey（编排删除场景 dep 只带 filePath）。
+   */
+  async function deleteCodebuddySessionRecords({ filePath, cliSessionId, chatKey } = {}) {
+    const resolved = locateCodebuddyTranscript({ cliSessionId, filePath });
+    let deletedTranscript = false;
+    if (resolved && fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+      deletedTranscript = true;
+    }
+    const deletedRecords = deleteSessionRecordsByProvider({
+      agent: 'codebuddy',
+      filePath: resolved,
+      cliSessionId,
+      chatKey: chatKey || '',
+    });
+    let key = String(chatKey || '').trim();
+    if (!key && resolved) {
+      try {
+        const db = await getDb({ userDataDir: getMindCraftUserDataDir() });
+        if (db) {
+          const rec = findByProviderScan(db, 'codebuddy', { filePath: resolved });
+          if (rec?.chatKey) key = String(rec.chatKey);
+        }
+      } catch (_) { /* 反查失败不阻塞 transcript/registry 清理 */ }
+    }
+    let dbDeleted = false;
+    if (key) {
+      // 同步回收运行中的 run，避免子进程变孤儿常驻（对齐 codex 删除语义）
+      abortActiveCodebuddyRun(key);
+      codebuddySessions.delete(key);
+      cliSessionIds.delete(key);
+      let db = null;
+      try { db = await getDb({ userDataDir: getMindCraftUserDataDir() }); } catch (_) {}
+      if (db) {
+        deleteRepoSession(db, key);
+        await persistDb();
+        dbDeleted = true;
+      }
+    }
+    return { deletedTranscript, deletedRecords, dbDeleted };
+  }
+
   ipcMain.handle(CODEBUDDY_CHANNELS.DELETE_SESSION, async (_, {
     filePath, cliSessionId, chatKey, sessionId,
   } = {}) => {
     try {
-      const resolved = locateCodebuddyTranscript({ cliSessionId, filePath });
-      let deletedTranscript = false;
-      if (resolved && fs.existsSync(resolved)) {
-        fs.unlinkSync(resolved);
-        deletedTranscript = true;
-      }
-      const key = chatKey || sessionId || '';
-      const deletedRecords = deleteSessionRecordsByProvider({
-        agent: 'codebuddy',
-        filePath: resolved,
+      const result = await deleteCodebuddySessionRecords({
+        filePath,
         cliSessionId,
-        chatKey: key,
+        chatKey: chatKey || sessionId || '',
       });
-      if (key) {
-        // 同步回收运行中的 run，避免子进程变孤儿常驻（对齐 codex 删除语义）
-        abortActiveCodebuddyRun(key);
-        codebuddySessions.delete(key);
-        cliSessionIds.delete(key);
-        let db = null;
-        try { db = await getDb({ userDataDir: getMindCraftUserDataDir() }); } catch (_) {}
-        if (db) {
-          deleteRepoSession(db, key);
-          await persistDb();
-        }
-      }
-      return { ok: deletedTranscript || deletedRecords > 0, deletedTranscript, deletedRecords };
+      // ok 判定与既有语义逐字一致（transcript 或 registry 记录任一命中）
+      return {
+        ok: result.deletedTranscript || result.deletedRecords > 0,
+        deletedTranscript: result.deletedTranscript,
+        deletedRecords: result.deletedRecords,
+      };
     } catch (e) {
       return { ok: false, error: e?.message || String(e), deletedTranscript: false, deletedRecords: 0 };
     }
@@ -447,14 +494,22 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     return { ok: true };
   });
 
-  ipcMain.handle(CODEBUDDY_CHANNELS.AGENT_QUERY, async (event, {
+  /**
+   * 单发 turn（AGENT_QUERY IPC 与编排 dep runProgrammaticQuery 共用入口，
+   * 返回 {accepted, runId} 立即——turn 异步驱动，完成经 AGENT_DONE 推送）。
+   */
+  async function handleCodebuddyAgentQuery(event, {
     prompt,
     images,
     cwd,
     sessionId,
     model: modelOverride,
     permissionMode: permissionModeOverride,
-  } = {}) => {
+    // P3 编排：程序化注入可带 resume 绑定（渲染端 UI 不发该字段，行为不变）。
+    // 编排 send 到渲染端未打开过的目标（跨项目/重启后）时内存 cliSessionIds
+    // 无记录，无此兜底会 startThread 新开会话而非 resume 目标 transcript。
+    cliSessionId: cliSessionIdOverride,
+  } = {}) {
     const existing = codebuddySessions.get(sessionId);
     if (existing && !existing.streamClosed) {
       return { accepted: false, reason: 'session_already_running' };
@@ -466,7 +521,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       ? permissionModeOverride
       : runtime.permissionMode;
     const resolvedCwd = path.resolve(cwd || process.cwd());
-    const prevCliId = cliSessionIds.get(sessionId) || '';
+    const prevCliId = cliSessionIds.get(sessionId) || String(cliSessionIdOverride || '').trim();
 
     const executablePath = findGlobalCodebuddyPath();
     if (!executablePath) throw new Error('CodeBuddy CLI executable was not found');
@@ -618,6 +673,151 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     })();
 
     return { accepted: true, runId };
+  }
+  ipcMain.handle(CODEBUDDY_CHANNELS.AGENT_QUERY, (event, payload) => handleCodebuddyAgentQuery(event, payload));
+
+  // ---- P3 会话编排：codebuddy provider dep 注册（与 claude/codex 同构） ----
+
+  function getPreferredOrchestratorSender() {
+    try {
+      const { BrowserWindow: BW } = require('electron');
+      const win = BW.getAllWindows().find(w => !w.isDestroyed());
+      return win ? win.webContents : undefined;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  /** 编排 runtime 状态查询（对齐 claude/codex 形态；无记录返回 null=空闲） */
+  function getCodebuddyOrchestrationRuntimeState(chatKey) {
+    const s = codebuddySessions.get(chatKey);
+    if (!s) return null;
+    return {
+      running: !s.streamClosed,
+      runId: s.runId,
+      resultReceived: s.doneSent === true,
+      aborted: Boolean(s.abortRequested),
+      model: '',
+    };
+  }
+
+  /**
+   * 编排解析池（dep.listProjectSessions）：项目目录过滤的扫描摘要。
+   * P3 chatKey 规范：`codebuddy-session-<cliSessionId>`——渲染端
+   * buildChatFromSessionSummary 会把扫描 summary 的 chatKey（裸 cliSessionId）
+   * 派生为 `codebuddy-session-${chatKey}` 作为 chat.sessionId；编排层直接用
+   * 最终形态，保证主进程 runtime（codebuddySessions 的 key=渲染端 sessionId）、
+   * AGENT_MESSAGE/AGENT_DONE 推送、完成推送路由（inferProviderFromChatKey
+   * 识别 codebuddy-session- 前缀）全链路同 key。cliSessionId 保留裸值供
+   * resume/删除/transcript 定位链路。
+   */
+  function listCodebuddySessionsForOrchestration(cwd) {
+    const wanted = String(cwd || '').trim();
+    const normalize = (p) => String(p || '').replace(/[\\/]+$/, '').toLowerCase();
+    const summaries = buildCodebuddySessionSummaries({ readHistorySync: readCodebuddyHistorySync });
+    return (Array.isArray(summaries) ? summaries : [])
+      .filter(s => !wanted || (s?.cwd && normalize(s.cwd) === normalize(wanted)))
+      .map(s => ({
+        ...s,
+        chatKey: `codebuddy-session-${s.cliSessionId}`,
+        resumeAllowed: true,
+        fileSize: s.size || 0,
+      }));
+  }
+
+  /** 本地图片文件 → {base64, mediaType}（AGENT_QUERY stdin image blocks 消费形态） */
+  function loadLocalImageAsCodebuddyBase64(filePath) {
+    try {
+      const p = String(filePath || '');
+      if (!p) return null;
+      const buf = fs.readFileSync(p);
+      if (!buf || !buf.length) return null;
+      const ext = path.extname(p).toLowerCase();
+      const mediaType = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }[ext] || 'image/png';
+      return { base64: buf.toString('base64'), mediaType };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /**
+   * 编排程序化派发入口（dep.runProgrammaticQuery）：cwd 校验 → 预激活物化 →
+   * "来自指挥的指令"气泡 → 图片 base64 转换 → 复用 AGENT_QUERY 主链路。
+   */
+  async function runCodebuddyAgentQueryProgrammatic(payload) {
+    // 编排派发必须带工作区目录（transcript 落盘位置 + 渲染端物化项目定位）。
+    // create 兜底用指挥会话 cwd；仍为空说明上下文异常——明确报错，不静默落
+    // 主进程 process.cwd()（会话会落到任意目录）。
+    if (!String(payload?.cwd || '').trim()) {
+      throw new Error('编排目标缺少工作区目录（cwd）：无法确定 codebuddy 会话落盘位置，请在指挥会话所在项目内派发或显式指定目标 cwd');
+    }
+    const sender = getPreferredOrchestratorSender();
+    // 预激活：目标会话若从未在本窗口打开过，渲染端没有对应 chat 对象，后续流式
+    // 消息会被丢弃。先发 ORCHESTRATE_ENSURE_SESSION（webContents.send 保序，
+    // 渲染端同步物化 chat 后，后面的 AGENT_MESSAGE 才会到达）。
+    if (sender && payload?.sessionId) {
+      const target = payload._orchestration?.target || {};
+      safeSend(sender, CODEBUDDY_CHANNELS.ORCHESTRATE_ENSURE_SESSION, {
+        cwd: payload.cwd || '',
+        chatKey: payload.sessionId,
+        cliSessionId: target.cliSessionId || '',
+        filePath: target.filePath || '',
+        title: target.title || '',
+      });
+    }
+    // 与 claude/codex 一致：先渲染"来自指挥的指令"用户气泡（渲染端仅对带
+    // _orchestrated 标记的 user 文本渲染气泡，不影响 tool_result 流）。
+    if (sender && payload?.sessionId && payload?.prompt) {
+      safeSend(sender, CODEBUDDY_CHANNELS.AGENT_MESSAGE, {
+        sessionId: payload.sessionId,
+        msg: {
+          type: 'user',
+          _orchestrated: { by: payload._orchestration?.by || '' },
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: String(payload.prompt) }],
+          },
+        },
+      });
+    }
+    // P3 图片附件：编排 send 的 image_paths（本地绝对路径）读文件转 base64
+    // （AGENT_QUERY 消费 {base64, mediaType}，stdin stream-json image blocks）。
+    // 存在性已在编排层校验，此处读失败（权限/竞态删除）跳过并落日志。
+    const images = Array.isArray(payload?.images) ? [...payload.images] : [];
+    if (Array.isArray(payload?.imagePaths) && payload.imagePaths.length) {
+      for (const imgPath of payload.imagePaths) {
+        const conv = loadLocalImageAsCodebuddyBase64(imgPath);
+        if (conv) images.push(conv);
+        else console.log('[codebuddy-orchestrator] orchestrate-image-load-failed', { path: String(imgPath).slice(0, 260) });
+      }
+    }
+    return handleCodebuddyAgentQuery({ sender }, {
+      ...payload,
+      images,
+      imagePaths: undefined,
+      // resume 绑定兜底：目标未在渲染端打开过时内存无记录，用登记表/扫描池带
+      // 的 cliSessionId resume 目标 transcript（空则 startThread 新会话——create 路径）
+      cliSessionId: String(payload?._orchestration?.target?.cliSessionId || '').trim(),
+    });
+  }
+
+  /** 编排删除（dep.deleteSessionArtifacts）：与 DELETE_SESSION IPC 同链路。 */
+  async function deleteCodebuddySessionArtifacts(filePath) {
+    const result = await deleteCodebuddySessionRecords({ filePath, cliSessionId: '', chatKey: '' });
+    return Boolean(result.deletedTranscript || result.deletedRecords > 0 || result.dbDeleted);
+  }
+
+  orchestrator.registerOrchestratorProvider('codebuddy', {
+    listProjectSessions: (cwd) => Promise.resolve(listCodebuddySessionsForOrchestration(cwd)),
+    runProgrammaticQuery: runCodebuddyAgentQueryProgrammatic,
+    getRuntimeState: getCodebuddyOrchestrationRuntimeState,
+    // codebuddy 无 SQLite 扫描绑定认领链路（扫描池 resume 恒可行：CLI -r resume
+    // 与 transcript 文件一一对应），claim 直接放行
+    claimSession: async () => ({ ok: true }),
+    abortSession: (chatKey) => abortActiveCodebuddyRun(chatKey),
+    // beta.44 orchestrate_delete_session：与 DELETE_SESSION IPC 同链路
+    deleteSessionArtifacts: deleteCodebuddySessionArtifacts,
+    log: (event, data) => console.log(`[codebuddy-orchestrator] ${event}`, data || ''),
   });
 }
 
