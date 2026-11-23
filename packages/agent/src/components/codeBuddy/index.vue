@@ -206,11 +206,14 @@ const isPanelActive = computed(() => (
   && (!codehubActiveAgent || codehubActiveAgent.value === 'codeBuddy')
 ))
 
-// 输入 dock（T4，设计 6.1）：composer 经 v-show 保活隐藏，anchorId 即输入区锚点
+// 输入 dock（T4，设计 6.1）：composer 经 v-show 保活隐藏，anchorId 即输入区锚点。
+// anchorId / agentType 必须用注册表里的 agent key（codeBuddy，与 codeHub 的
+// activeAgent 同一拼写）：此前写成 'codebuddy'，CodeHub 按 activeAgent 激活锚点时
+// 找不到它，终端 dock 无法附着到本面板的输入区（上线前审查 D10）
 const codehubInputDock = inject('codehubInputDock', null)
-const dockAnchorId = inputDockAnchorId('codebuddy')
+const dockAnchorId = inputDockAnchorId('codeBuddy')
 const dockMode = computed(() => codehubInputDock?.mode?.value || 'chat')
-onMounted(() => codehubInputDock?.registerAnchor?.(dockAnchorId, 'codebuddy'))
+onMounted(() => codehubInputDock?.registerAnchor?.(dockAnchorId, 'codeBuddy'))
 onBeforeUnmount(() => codehubInputDock?.unregisterAnchor?.(dockAnchorId))
 watch(dockMode, mode => {
   if (mode === 'chat') nextTick(() => focusChatInput())
