@@ -22,8 +22,8 @@
     />
 
     <div v-if="tab.messages.length === 0" class="cc-empty">
-      <div class="empty-icon mindcraft-flow-win-iconfont icon-mindcraft-codex1"></div>
-      <div class="empty-title">Codex</div>
+      <div class="empty-icon" :class="emptyIconClass"></div>
+      <div class="empty-title">{{ emptyTitle }}</div>
       <div class="empty-sub">{{ $t('agent.startChatHint') }}</div>
     </div>
 
@@ -41,7 +41,7 @@
     </div>
 
     <div v-if="tab.thinking" class="msg-assistant thinking-row">
-      <div class="assistant-avatar gpt-avatar icon iconfont icon-ChatGPT"></div>
+      <div class="assistant-avatar" :class="thinkingAvatarClass"></div>
       <div class="thinking-wrap">
         <div class="thinking-dots"><span></span><span></span><span></span></div>
         <span class="thinking-label" :class="{ 'first-awaiting': firstAwaitingAssistant }">{{ firstAwaitingAssistant ? $t('agent.firstRequest') : $t('agent.responding') }}</span>
@@ -72,6 +72,11 @@ defineProps({
   isEditTool: { type: Function, required: true },
   isBashTool: { type: Function, required: true },
   isReadTool: { type: Function, required: true },
+  // 品牌外观（可选；默认值 = codeX 原样，不传时渲染结果不变）：空态图标 / 空态标题、
+  // 思考行头像。codeBuddy 面板复用本组件时传入自己的，不再显示 Codex / ChatGPT 字样
+  emptyIconClass: { type: String, default: 'mindcraft-flow-win-iconfont icon-mindcraft-codex1' },
+  emptyTitle: { type: String, default: 'Codex' },
+  thinkingAvatarClass: { type: String, default: 'gpt-avatar icon iconfont icon-ChatGPT' },
 })
 
 const emit = defineEmits(['openImage', 'jumpToMessage', 'dismissPlanOverview'])

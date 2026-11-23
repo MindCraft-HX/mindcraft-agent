@@ -230,3 +230,29 @@ test('E7: a default-model change applies to every idle chat, not only to the act
   assert.match(beforeSend, /if \(codebuddyDefaultModel\.value\) tab\.model = codebuddyDefaultModel\.value/)
   assert.doesNotMatch(beforeSend, /if \(!tab\.model\) tab\.model = codebuddyDefaultModel\.value \|\| null/)
 })
+
+// ---------------------------------------------------------------------------
+// D11：system/error 没带可读文本时的兜底文案跟随界面语言
+// ---------------------------------------------------------------------------
+
+test('D11: an error event without text uses the localized fallback supplied by the panel', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const mk = (errorText) => mkStream({}, { errorText })
+  const errorEvent = { type: 'system', subtype: 'error', message: { content: [] } }
+
+  // 面板传了兜底文案：用面板的（跟随界面语言）
+  let env = mk(() => 'Something went wrong')
+  env.send(errorEvent)
+  assert.equal(env.tab.messages.at(-1).text, '⚠️ Something went wrong')
+  // 面板没传 / 返回空：中性英文兜底，不再写死中文
+  env = mk(undefined)
+  env.send(errorEvent)
+  assert.equal(env.tab.messages.at(-1).text, '⚠️ Error')
+  env = mk(() => '')
+  env.send(errorEvent)
+  assert.equal(env.tab.messages.at(-1).text, '⚠️ Error')
+  // 主进程带了可读文本：原样显示，兜底不参与
+  env = mk(() => 'fallback')
+  env.send({ type: 'system', subtype: 'error', message: { content: [{ type: 'text', text: 'CLI exited with code 1' }] } })
+  assert.equal(env.tab.messages.at(-1).text, '⚠️ CLI exited with code 1')
+})

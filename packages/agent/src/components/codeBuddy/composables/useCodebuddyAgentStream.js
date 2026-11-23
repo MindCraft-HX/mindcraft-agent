@@ -161,6 +161,9 @@ export function useCodebuddyAgentStream({
   scrollBottom, saveHistory, nextMsgId,
   isWriteTool, isEditTool, isBashTool, isReadTool,
   inferToolFailureFromText, createToolMessage, onNewMessage, trimMessages,
+  // system/error 没带可读文本时的兜底文案（面板传 () => t('agent.codebuddyExecError')，
+  // 跟随界面语言；之前是写死的中文，英文界面也显示中文）
+  errorText = null,
 }) {
   function handleToolItem(tab, item, isFinal, runId = '') {
     // 与 codex 同款 runId 前缀隔离：codebuddy call_id 是短序号形态，
@@ -391,7 +394,8 @@ export function useCodebuddyAgentStream({
           const text = Array.isArray(content)
             ? content.filter(b => b.type === 'text').map(b => b.text).join('\n')
             : String(msg.message || '')
-          pushMessage(tab, onNewMessage, { id: nextMsgId(), role: 'system', text: `⚠️ ${text || '执行异常'}` })
+          const fallbackText = typeof errorText === 'function' ? String(errorText() || '') : ''
+          pushMessage(tab, onNewMessage, { id: nextMsgId(), role: 'system', text: `⚠️ ${text || fallbackText || 'Error'}` })
           throttledScroll(tab.id)
           throttledSave()
           return

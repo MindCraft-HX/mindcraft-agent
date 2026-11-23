@@ -58,7 +58,7 @@
               <input
                 class="env-path-input"
                 v-model="customExePath"
-                :placeholder="envStatus?.codebuddy?.path || $t('settings.manualPath')"
+                :placeholder="envStatus?.codebuddy?.path || $t('settings.codebuddyManualPath')"
                 @keyup.enter="saveExecutablePath"
               />
               <button class="env-path-btn" @click="browseExecutable" :title="$t('settings.browse')">{{ $t('settings.browse') }}</button>
@@ -299,11 +299,11 @@ async function installCodebuddy() {
       const ver = envStatus.value?.codebuddy?.version
       const installedPath = result?.path || envStatus.value?.codebuddy?.path || ''
       if (ver && installedPath) {
-        ElMessage.success(`${t('settings.codexInstallSuccess', { version: extractVersion(ver) })}\n${t('agent.path')}${installedPath}`)
+        ElMessage.success(`${t('settings.codebuddyInstallSuccess', { version: extractVersion(ver) })}\n${t('agent.path')}${installedPath}`)
       } else if (ver) {
-        ElMessage.success(t('settings.codexInstallSuccess', { version: extractVersion(ver) }))
+        ElMessage.success(t('settings.codebuddyInstallSuccess', { version: extractVersion(ver) }))
       } else {
-        ElMessage.success(t('settings.codexInstallSuccessRefresh'))
+        ElMessage.success(t('settings.codebuddyInstallSuccessRefresh'))
       }
     } else {
       ElMessage.error(result?.message || t('system.installFail'))
@@ -335,7 +335,7 @@ async function checkForUpdate() {
       envUpdateAvailable.value = true
       envLatestVersion.value = latestVer
       const ok = await confirmDialogRef.value?.open({
-        message: t('settings.codexNewVersionMsg', { latest: latestVer, local: localVer }),
+        message: t('settings.codebuddyNewVersionMsg', { latest: latestVer, local: localVer }),
         okText: t('settings.updateNow'),
         cancelText: t('settings.later'),
       })
@@ -352,8 +352,8 @@ async function checkForUpdate() {
             envLatestVersion.value = ''
             const newVer = envStatus.value?.codebuddy?.version
             ElMessage.success(newVer
-              ? t('settings.codexUpdatedTo', { version: extractVersion(newVer) })
-              : t('settings.codexUpdateCompleteRefresh'))
+              ? t('settings.codebuddyUpdatedTo', { version: extractVersion(newVer) })
+              : t('settings.codebuddyUpdateCompleteRefresh'))
           } else {
             ElMessage.error(t('settings.updateFailed') + (result?.message || t('system.unknownError')))
           }

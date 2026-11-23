@@ -73,6 +73,9 @@
                 :project-cwd="activeProject?.cwd || ''"
                 :currentPlanOverview="null"
                 :firstAwaitingAssistant="firstAwaitingAssistant"
+                empty-icon-class="mindcraft-flow-win-iconfont icon-mindcraft-kaifazhepingtai"
+                empty-title="CodeBuddy"
+                thinking-avatar-class="gpt-avatar mindcraft-flow-win-iconfont icon-mindcraft-kaifazhepingtai"
                 :setHistoryTopSentinelRef="() => {}"
                 :toolIcon="toolIcon"
                 :toolLabel="toolLabel"
@@ -170,8 +173,8 @@
           :compacting="false"
           :finalizing="Boolean(activeTab?._awaitingDone && !activeTab?.thinking)"
           :compact-disabled="true"
-          compact-hint-key="agent.codexAutoCompactDesc"
-          compacting-key="agent.codexAutoCompacting"
+          compact-hint-key="agent.codebuddyAutoCompactDesc"
+          compacting-key="agent.codebuddyAutoCompacting"
           :gitInteractive="true"
           @send-message="sendFromStatusBar"
           @git-click="showGitDrawer = true"
@@ -706,6 +709,8 @@ const { onAgentMessage, onAgentDone } = useCodebuddyAgentStream({
     if (codehubHasNotification) codehubHasNotification.value = true
   },
   scrollBottom: smartScrollToBottom, saveHistory, nextMsgId,
+  // 错误气泡的兜底文案跟随界面语言（D11）
+  errorText: () => t('agent.codebuddyExecError'),
   isWriteTool, isEditTool, isBashTool, isReadTool, inferToolFailureFromText, createToolMessage,
   onNewMessage: () => {},
   trimMessages,
