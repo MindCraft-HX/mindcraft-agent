@@ -1018,9 +1018,19 @@ function openSettings() {
 async function handleProviderActivated() {
   await loadCodebuddyModelDefaults()
   const nextModel = String(codebuddyDefaultModel.value || '').trim()
+  // 面板没有按会话选模型的入口：tab.model 只是「当前默认模型」的缓存，设置变更后
+  // 所有会话跟着走。之前只在为空时填充——改了默认模型（或移植渠道后模型 ID 变了），
+  // 已有会话仍把旧模型 ID 当 modelOverride 发给主进程（上线前审查 P2-1 / E7）
+  for (const project of projects.value) {
+    for (const chat of project?.chats || []) {
+      // 运行中的会话不动：本轮用的还是旧模型，结束后由下一次发送按默认模型对齐
+      if (!chat || chat.thinking || chat._awaitingDone) continue
+      chat.model = nextModel || null
+      if (nextModel && chat.metrics) chat.metrics = { ...(chat.metrics || {}), model: nextModel }
+    }
+  }
   const tab = activeTab.value
   if (tab) {
-    tab.model = tab.model || nextModel || null
     pushTabMessage(tab, { id: nextMsgId(), role: 'system', text: t('agent.switchedApi') })
     smartScrollToBottom(tab.id)
   }
@@ -1288,7 +1298,9 @@ async function sendMessage(textOverride = null, targetTab = null) {
   if (!ownerProject?.cwdLocked) return
   // 兼容旧数据：缺字段发送前补齐
   if (!tab.runMode) tab.runMode = 'readonly'
-  if (!tab.model) tab.model = codebuddyDefaultModel.value || null
+  // 发送前与当前默认模型对齐（设置页改过默认模型 / 移植过渠道时正处于运行中的会话，
+  // 没赶上 handleProviderActivated 的批量更新，在这里补上）；默认模型为空时不动
+  if (codebuddyDefaultModel.value) tab.model = codebuddyDefaultModel.value
 
   // CodeBuddy resume 绑定在主进程内存（cliSessionIds Map）——渲染端无 claim
   if (isCodebuddyTurnLocked(tab)) {

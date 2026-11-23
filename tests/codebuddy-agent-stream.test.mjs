@@ -201,3 +201,32 @@ test('D12: a shell command that exits non-zero is marked as an error in the live
   assert.equal(tab.messages.filter(m => m.role === 'tool').length, 3)
   assert.equal(tab.messages.at(-1).toolUseId, 'r2:1')
 })
+
+// ---------------------------------------------------------------------------
+// E7：设置里改默认模型，已有会话跟着走（面板没有按会话选模型的入口）
+// ---------------------------------------------------------------------------
+
+test('E7: a default-model change applies to every idle chat, not only to the active one / only when empty', () => {
+  const panel = fs.readFileSync(
+    new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url),
+    'utf8',
+  )
+  const start = panel.indexOf('async function handleProviderActivated()')
+  const end = panel.indexOf('\nfunction onMindCraftProviderActivated', start)
+  assert.ok(start >= 0 && end > start)
+  const body = panel.slice(start, end)
+  // 遍历所有项目的所有会话（与 codeX 的 handleProviderActivated 同形）
+  assert.match(body, /for \(const project of projects\.value\)/)
+  assert.match(body, /for \(const chat of project\?\.chats \|\| \[\]\)/)
+  // 直接赋值：旧的「只为空时填充」写法会让已有会话一直带着旧模型 ID
+  assert.match(body, /chat\.model = nextModel \|\| null/)
+  assert.doesNotMatch(body, /tab\.model = tab\.model \|\|/)
+
+  // 发送前与当前默认模型对齐（错过批量更新的运行中会话在这里补上）
+  const sendStart = panel.indexOf('async function sendMessage(')
+  const sendEnd = panel.indexOf('const rawPayload = {', sendStart)
+  assert.ok(sendStart >= 0 && sendEnd > sendStart)
+  const beforeSend = panel.slice(sendStart, sendEnd)
+  assert.match(beforeSend, /if \(codebuddyDefaultModel\.value\) tab\.model = codebuddyDefaultModel\.value/)
+  assert.doesNotMatch(beforeSend, /if \(!tab\.model\) tab\.model = codebuddyDefaultModel\.value \|\| null/)
+})
