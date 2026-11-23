@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const {
   isCodebuddyAuthUrl,
   createCodebuddyAuthWindowOpener,
+  AUTH_SESSION_PARTITION,
 } = require('../packages/agent/electron/codebuddy/authWindow');
 
 // ---------------------------------------------------------------------------
@@ -46,6 +47,29 @@ test('rejects bare whitelisted-suffix lookalike hosts without a subdomain', () =
 // B. createCodebuddyAuthWindowOpener：单例复用 + 拒绝时不开窗 + parent 挂载
 // ---------------------------------------------------------------------------
 
+/** 可记录的 webContents：事件监听（支持多 handler / 两种事件形态）+ window.open 处理器 */
+function makeMockWebContents() {
+  const handlers = {};
+  return {
+    handlers,
+    windowOpenHandler: null,
+    on(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); },
+    /** 旧形态：位置参数 (event, url, isInPlace, isMainFrame, ...) */
+    emitLegacy(ev, url, isMainFrame = true) {
+      const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      for (const fn of handlers[ev] || []) fn(event, url, false, isMainFrame, 1, 2);
+      return event;
+    },
+    /** Electron ≥33 形态：参数只在 event 对象上 */
+    emitModern(ev, url, isMainFrame = true) {
+      const event = { url, isMainFrame, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      for (const fn of handlers[ev] || []) fn(event);
+      return event;
+    },
+    setWindowOpenHandler(fn) { this.windowOpenHandler = fn; },
+  };
+}
+
 function makeMockBrowserWindow() {
   const created = [];
   class MockBrowserWindow {
@@ -56,6 +80,7 @@ function makeMockBrowserWindow() {
       this.closed = false;
       this.destroyed = false;
       this.handlers = {};
+      this.webContents = makeMockWebContents();
       created.push(this);
     }
     loadURL(url) { this.loadedUrls.push(url); }
@@ -66,9 +91,34 @@ function makeMockBrowserWindow() {
     setMenu() {}
     close() { this.closed = true; this.destroyed = true; this.emit('closed'); }
     on(ev, fn) { this.handlers[ev] = fn; }
-    emit(ev) { if (this.handlers[ev]) this.handlers[ev](); }
+    emit(ev, ...args) { if (this.handlers[ev]) this.handlers[ev](...args); }
   }
   return { MockBrowserWindow, created };
+}
+
+/** 假的 electron.session：记录 fromPartition 的调用，返回可查询已注册权限处理器的 session */
+function makeMockSession() {
+  const partitionsRequested = [];
+  const permissionRequestHandler = { current: null };
+  const permissionCheckHandler = { current: null };
+  const authSession = {
+    setPermissionRequestHandler(fn) { permissionRequestHandler.current = fn; },
+    setPermissionCheckHandler(fn) { permissionCheckHandler.current = fn; },
+  };
+  return {
+    partitionsRequested,
+    permissionRequestHandler,
+    permissionCheckHandler,
+    fromPartition(name) {
+      partitionsRequested.push(name);
+      return authSession;
+    },
+  };
+}
+
+function makeMockShell() {
+  const opened = [];
+  return { opened, shell: { openExternal(url) { opened.push(url); } } };
 }
 
 test('opener rejects untrusted URLs without creating a window', () => {
@@ -179,6 +229,175 @@ test('closeAuthWindow is a safe no-op when no window is open', () => {
 
   assert.doesNotThrow(() => close());
   assert.equal(created.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// D. 加固（上线前审查 D1）：内存 partition / 权限全拒 / 导航只放 https / 弹窗改道 / 标题固定
+// ---------------------------------------------------------------------------
+
+const AUTH_URL = 'https://copilot.tencent.com/login?platform=CLI&state=a';
+
+function makeHardenedOpener() {
+  const { MockBrowserWindow, created } = makeMockBrowserWindow();
+  const mockSession = makeMockSession();
+  const { shell: mockShell, opened } = makeMockShell();
+  const opener = createCodebuddyAuthWindowOpener({
+    BrowserWindow: MockBrowserWindow,
+    session: mockSession,
+    shell: mockShell,
+  });
+  return { created, mockSession, opened, ...opener };
+}
+
+test('D1: the auth window lives in a dedicated in-memory partition (never persist:, never the default session)', () => {
+  const { created, mockSession, openCodebuddyAuthWindow: open } = makeHardenedOpener();
+
+  open(AUTH_URL);
+
+  const partition = created[0].options.webPreferences.partition;
+  assert.equal(partition, AUTH_SESSION_PARTITION);
+  assert.equal(String(partition).startsWith('persist:'), false, 'in-memory session: no persist: prefix');
+  assert.equal(partition === '', false, 'never the default session (empty partition)');
+  // 权限处理器必须挂在同一个专用 partition 上
+  assert.deepEqual(mockSession.partitionsRequested, [AUTH_SESSION_PARTITION]);
+});
+
+test('D1: opener still works (and skips session hardening) when the session module is not injected', () => {
+  const { MockBrowserWindow, created } = makeMockBrowserWindow();
+  const { openCodebuddyAuthWindow: open } = createCodebuddyAuthWindowOpener({ BrowserWindow: MockBrowserWindow });
+
+  const result = open(AUTH_URL);
+
+  assert.equal(result.ok, true);
+  assert.equal(created[0].options.webPreferences.partition, AUTH_SESSION_PARTITION);
+});
+
+test('D1: the auth session denies every permission request and permission check', () => {
+  const { openCodebuddyAuthWindow: open, mockSession } = makeHardenedOpener();
+
+  open(AUTH_URL);
+
+  const requestHandler = mockSession.permissionRequestHandler.current;
+  const checkHandler = mockSession.permissionCheckHandler.current;
+  assert.equal(typeof requestHandler, 'function', 'setPermissionRequestHandler registered');
+  assert.equal(typeof checkHandler, 'function', 'setPermissionCheckHandler registered');
+
+  for (const permission of ['media', 'geolocation', 'notifications', 'clipboard-read', 'openExternal', 'unknown-future-permission']) {
+    let decision = 'unset';
+    requestHandler({}, permission, (granted) => { decision = granted; });
+    assert.equal(decision, false, `permission request "${permission}" denied`);
+    assert.equal(checkHandler({}, permission, 'unknown', {}), false, `permission check "${permission}" denied`);
+  }
+});
+
+test('D1: reusing the window re-arms the permission handlers on the same partition (idempotent)', () => {
+  const { openCodebuddyAuthWindow: open, created, mockSession } = makeHardenedOpener();
+
+  open(AUTH_URL);
+  open('https://copilot.tencent.com/login?state=b');
+
+  assert.equal(created.length, 1, 'still a singleton');
+  assert.equal(mockSession.permissionRequestHandler.current instanceof Function, true);
+  assert.equal(mockSession.permissionCheckHandler.current instanceof Function, true);
+});
+
+test('D1: in-window navigation is https-only — any https host passes, non-https is blocked (no domain filter)', () => {
+  const { openCodebuddyAuthWindow: open, created } = makeHardenedOpener();
+  open(AUTH_URL);
+  const contents = created[0].webContents;
+
+  // 第三方登录会经过非白名单域：只要是 https 就放行
+  assert.equal(contents.emitLegacy('will-navigate', 'https://open.weixin.qq.com/connect/qrconnect?appid=x').defaultPrevented, false);
+  assert.equal(contents.emitLegacy('will-navigate', 'https://login.qq.com/?x=1').defaultPrevented, false);
+  assert.equal(contents.emitLegacy('will-navigate', 'https://graph.qq.com/oauth2.0/authorize').defaultPrevented, false);
+
+  for (const blocked of [
+    'http://copilot.tencent.com/login',
+    'http://neverssl.com/',
+    'file:///C:/Windows/win.ini',
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    'ms-settings:',
+    'not-a-url',
+    '',
+  ]) {
+    assert.equal(contents.emitLegacy('will-navigate', blocked).defaultPrevented, true, `blocked: ${blocked}`);
+  }
+});
+
+test('D1: https-only navigation guard honours both the legacy and the Electron ≥33 event shapes', () => {
+  const { openCodebuddyAuthWindow: open, created } = makeHardenedOpener();
+  open(AUTH_URL);
+  const contents = created[0].webContents;
+
+  // 新形态：只有 event.url
+  assert.equal(contents.emitModern('will-navigate', 'https://copilot.tencent.com/callback').defaultPrevented, false);
+  assert.equal(contents.emitModern('will-navigate', 'http://copilot.tencent.com/callback').defaultPrevented, true);
+  // 子框架（isMainFrame:false）同样不得离开 https
+  assert.equal(contents.emitModern('will-navigate', 'http://evil.example.com/frame', false).defaultPrevented, true);
+});
+
+test('D1: server redirects inside the window are held to the same https-only rule', () => {
+  const { openCodebuddyAuthWindow: open, created } = makeHardenedOpener();
+  open(AUTH_URL);
+  const contents = created[0].webContents;
+
+  assert.equal(contents.emitLegacy('will-redirect', 'https://login.tencent.com/sso?next=/x').defaultPrevented, false);
+  assert.equal(contents.emitLegacy('will-redirect', 'http://copilot.tencent.com/downgrade').defaultPrevented, true);
+  assert.equal(contents.emitModern('will-redirect', 'http://copilot.tencent.com/downgrade').defaultPrevented, true);
+});
+
+test('D1: popups are always denied — https goes to the system browser, anything else is dropped', () => {
+  const { openCodebuddyAuthWindow: open, created, opened } = makeHardenedOpener();
+  open(AUTH_URL);
+  const handler = created[0].webContents.windowOpenHandler;
+
+  assert.equal(typeof handler, 'function', 'setWindowOpenHandler registered');
+  assert.deepEqual(handler({ url: 'https://open.weixin.qq.com/connect/qrconnect?appid=x', disposition: 'popup' }), { action: 'deny' });
+  assert.deepEqual(opened, ['https://open.weixin.qq.com/connect/qrconnect?appid=x']);
+
+  for (const dropped of ['file:///C:/Windows/win.ini', 'javascript:alert(1)', 'http://evil.example.com/', '']) {
+    assert.deepEqual(handler({ url: dropped, disposition: 'popup' }), { action: 'deny' }, `denied: ${dropped}`);
+  }
+  assert.deepEqual(handler({}), { action: 'deny' }, 'missing url object still denied');
+  assert.equal(opened.length, 1, 'only the https popup reached the system browser');
+});
+
+test('D1: window.open guard degrades safely when shell is not injected', () => {
+  const { MockBrowserWindow, created } = makeMockBrowserWindow();
+  const { openCodebuddyAuthWindow: open } = createCodebuddyAuthWindowOpener({
+    BrowserWindow: MockBrowserWindow,
+    session: makeMockSession(),
+  });
+  open(AUTH_URL);
+  const handler = created[0].webContents.windowOpenHandler;
+
+  assert.deepEqual(handler({ url: 'https://open.weixin.qq.com/x' }), { action: 'deny' });
+  assert.deepEqual(handler({ url: 'file:///C:/Windows/win.ini' }), { action: 'deny' });
+});
+
+test('D1: page title changes are ignored so the chromeless window keeps its trusted title', () => {
+  const { openCodebuddyAuthWindow: open, created } = makeHardenedOpener();
+  open(AUTH_URL);
+
+  assert.equal(created[0].options.title, 'CodeBuddy 登录');
+  const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+  created[0].emit('page-title-updated', event, 'Windows 安全中心');
+  assert.equal(event.defaultPrevented, true);
+});
+
+test('D1: hardening is re-applied to a window opened after the previous one was closed', () => {
+  const { openCodebuddyAuthWindow: open, created } = makeHardenedOpener();
+  open(AUTH_URL);
+  created[0].destroyed = true;
+  created[0].emit('closed');
+
+  open('https://copilot.tencent.com/login?state=2');
+
+  assert.equal(created.length, 2);
+  assert.equal(typeof created[1].webContents.windowOpenHandler, 'function');
+  assert.equal(created[1].webContents.emitLegacy('will-navigate', 'http://x.example.com/').defaultPrevented, true);
 });
 
 console.log('codebuddy auth window test passed');

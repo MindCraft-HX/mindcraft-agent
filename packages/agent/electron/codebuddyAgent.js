@@ -15,7 +15,7 @@
  * 渠道体系后由此处读取合并（三层合并与 codex 对齐）。
  */
 
-const { ipcMain, BrowserWindow } = require('electron');
+const { ipcMain, BrowserWindow, session, shell } = require('electron');
 const { Conf } = require('electron-conf');
 const path = require('path');
 const fs = require('fs');
@@ -374,6 +374,13 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
 
   // ---- P2 批次 A：In-App Login（pty 托管，A.6 定案路径） ----
 
+  /** 登录终态：之后的 exited 只是 pty 回收完毕的清理态（loginHost.finish 的固定收尾） */
+  function isTerminalLoginState(state) {
+    return state === LOGIN_HOST_STATES.LOGGED_IN
+      || state === LOGIN_HOST_STATES.CANCELLED
+      || state === LOGIN_HOST_STATES.FAILED;
+  }
+
   /** ② 信号：local_storage 出现含 userId 的大 entry（d43e9699 形态，A.6） */
   function checkCodebuddyLoginStorage(homeDir = os.homedir()) {
     try {
@@ -407,8 +414,9 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       checkLoginStorage: () => checkCodebuddyLoginStorage(),
       onState: (state, payload) => {
         lastState = state;
-        // 登录成功即自动关闭应用内授权窗口（用户无需手动关）
-        if (state === LOGIN_HOST_STATES.LOGGED_IN) closeCodebuddyAuthWindow();
+        // 登录终态（成功 / 取消 / 失败 / 超时）即自动关闭应用内授权窗口：
+        // 留着一个已经不会被回调的登录页只会误导用户继续扫一张失效的码
+        if (isTerminalLoginState(state)) closeCodebuddyAuthWindow();
         safeSend(sender, CODEBUDDY_CHANNELS.LOGIN_STATE, { state, ...payload });
         if (state === LOGIN_HOST_STATES.EXITED) loginHostInstance = null;
       },
@@ -424,10 +432,13 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
   });
 
   // A.6 定案：授权 URL 应用内 BrowserWindow 打开（白名单域，单例窗口，
-  // 挂主窗口为非模态子窗口；登录成功信号自动关闭）
+  // 挂主窗口为非模态子窗口；登录终态自动关闭）。session / shell 注入给窗口加固
+  //（独立内存 partition + 权限全拒 + 弹窗改道系统浏览器，见 authWindow.js）
   const { openCodebuddyAuthWindow, closeCodebuddyAuthWindow } = createCodebuddyAuthWindowOpener({
     BrowserWindow,
     getParentWindow,
+    session,
+    shell,
   });
   ipcMain.handle(CODEBUDDY_CHANNELS.OPEN_AUTH_WINDOW, (_, url) => openCodebuddyAuthWindow(url));
 

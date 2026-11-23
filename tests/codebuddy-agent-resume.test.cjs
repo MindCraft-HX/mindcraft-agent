@@ -62,8 +62,36 @@ stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'environmentIpc.js'), { register
 stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'panelState.js'), {
   createCodebuddyPanelStateStore: () => ({ readPanelState: () => null, writePanelState() {} }),
 })
+/** 应用内授权窗口开合记录（上线前审查 D1 / D2：登录终态必须关窗） */
+const authWindowCalls = { open: [], close: 0 }
 stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'authWindow.js'), {
-  createCodebuddyAuthWindowOpener: () => ({ openCodebuddyAuthWindow() {}, closeCodebuddyAuthWindow() {} }),
+  createCodebuddyAuthWindowOpener: () => ({
+    openCodebuddyAuthWindow(url) { authWindowCalls.open.push(url); return { ok: true, reused: false } },
+    closeCodebuddyAuthWindow() { authWindowCalls.close += 1 },
+  }),
+})
+/**
+ * 假的 loginHost（不拉 pty）：真实模块只在 node 层跑通状态机（见 codebuddy-login-host.test.cjs），
+ * 这里只验证 codebuddyAgent 对登录状态的 IPC 编排。用例经 loginHostOnStart 推送状态序列。
+ */
+const realLoginHost = require(path.join(ELECTRON_DIR, 'codebuddy', 'loginHost.js'))
+const { LOGIN_HOST_STATES } = realLoginHost
+const loginHostCalls = []
+let loginHostOnStart = null
+stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'loginHost.js'), {
+  LOGIN_HOST_STATES,
+  createCodebuddyLoginHost(options) {
+    const host = {
+      options,
+      state: LOGIN_HOST_STATES.STARTING,
+      emit(state, payload = {}) { host.state = state; options.onState(state, payload) },
+      cancel() { host.emit(LOGIN_HOST_STATES.CANCELLED, { reason: 'user-cancelled' }); host.emit(LOGIN_HOST_STATES.EXITED) },
+      async start() { if (loginHostOnStart) await loginHostOnStart(host) },
+    }
+    loginHostCalls.push(host)
+    return host
+  },
+  probeCodebuddyLoginChannel: async () => ({ ok: false }),
 })
 stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'environment.js'), {
   findGlobalCodebuddyPath: () => 'C:/fake/codebuddy.cmd',
@@ -126,6 +154,10 @@ const agentQuery = handlers[CODEBUDDY_CHANNELS.AGENT_QUERY]
 const activeRuns = handlers[CODEBUDDY_CHANNELS.AGENT_ACTIVE_RUNS]
 const agentAbort = handlers[CODEBUDDY_CHANNELS.AGENT_ABORT]
 assert.ok(agentQuery && activeRuns && agentAbort, 'AGENT_QUERY / AGENT_ABORT / AGENT_ACTIVE_RUNS handlers must be registered')
+const loginStart = handlers[CODEBUDDY_CHANNELS.LOGIN_START]
+const loginCancel = handlers[CODEBUDDY_CHANNELS.LOGIN_CANCEL]
+const openAuthWindow = handlers[CODEBUDDY_CHANNELS.OPEN_AUTH_WINDOW]
+assert.ok(loginStart && loginCancel && openAuthWindow, 'LOGIN_START / LOGIN_CANCEL / OPEN_AUTH_WINDOW handlers must be registered')
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -373,4 +405,59 @@ test('C3: rename with a registry record keeps the original path (title written t
   assert.equal(record?.chatKey, 'codebuddy-session-cli-registered')
   assert.equal(record?.title, '重构计划', '命中登记表：原链路照常把标题写回')
   assert.equal(record?.titleSource, 'user')
+})
+
+// ---------------------------------------------------------------------------
+// D1：应用内授权窗口随登录终态关闭（不只登录成功）
+// ---------------------------------------------------------------------------
+
+const loginStatesOf = (sender) => sender.sent
+  .filter((m) => m.channel === CODEBUDDY_CHANNELS.LOGIN_STATE)
+  .map((m) => m.payload.state)
+
+function resetLoginDoubles(onStart = null) {
+  loginHostOnStart = onStart
+  authWindowCalls.open.length = 0
+  authWindowCalls.close = 0
+}
+
+test('D1: every login terminal state closes the in-app auth window; url-ready keeps it open', async () => {
+  const AUTH_URL = 'https://copilot.tencent.com/login?platform=CLI&state=1'
+  const terminals = [
+    { name: 'cancelled', emit: (host) => host.cancel(), expected: 'cancelled' },
+    { name: 'failed (pty spawn)', emit: (host) => { host.emit(LOGIN_HOST_STATES.FAILED, { reason: 'pty-spawn-failed', error: 'spawn boom' }); host.emit(LOGIN_HOST_STATES.EXITED) }, expected: 'failed' },
+    { name: 'failed (auth wait timeout)', emit: (host) => { host.emit(LOGIN_HOST_STATES.FAILED, { reason: 'auth-wait-timeout' }); host.emit(LOGIN_HOST_STATES.EXITED) }, expected: 'failed' },
+    { name: 'failed (login menu not detected)', emit: (host) => { host.emit(LOGIN_HOST_STATES.FAILED, { reason: 'login-menu-not-detected' }); host.emit(LOGIN_HOST_STATES.EXITED) }, expected: 'failed' },
+    { name: 'failed (process exited)', emit: (host) => { host.emit(LOGIN_HOST_STATES.FAILED, { reason: 'process-exited' }); host.emit(LOGIN_HOST_STATES.EXITED) }, expected: 'failed' },
+    { name: 'logged-in', emit: (host) => { host.emit(LOGIN_HOST_STATES.LOGGED_IN, { signal: 'local-storage' }); host.emit(LOGIN_HOST_STATES.EXITED) }, expected: 'logged-in' },
+  ]
+
+  for (const entry of terminals) {
+    resetLoginDoubles((host) => host.emit(LOGIN_HOST_STATES.URL_READY, { authorizationUrl: AUTH_URL }))
+    const sender = makeSender()
+    const started = await loginStart({ sender })
+    assert.equal(started.ok, true, `${entry.name}: start`)
+    openAuthWindow(null, AUTH_URL)
+    assert.equal(authWindowCalls.close, 0, `${entry.name}: url-ready 不关窗（用户正在扫码）`)
+    assert.equal(authWindowCalls.open.length, 1)
+
+    await entry.emit(loginHostCalls.at(-1))
+
+    assert.equal(authWindowCalls.close, 1, `${entry.name}: 终态关窗（恰好一次，exited 不重复关）`)
+    assert.equal(loginStatesOf(sender).at(-2), entry.expected)
+    assert.equal(loginStatesOf(sender).at(-1), LOGIN_HOST_STATES.EXITED)
+  }
+})
+
+test('D1: a window can be re-opened after a failed login was closed', async () => {
+  resetLoginDoubles((host) => { host.emit(LOGIN_HOST_STATES.FAILED, { reason: 'process-exited' }); host.emit(LOGIN_HOST_STATES.EXITED) })
+  await loginStart({ sender: makeSender() })
+  assert.equal(authWindowCalls.close, 1)
+
+  resetLoginDoubles((host) => host.emit(LOGIN_HOST_STATES.URL_READY, { authorizationUrl: 'https://copilot.tencent.com/login?state=2' }))
+  const again = await loginStart({ sender: makeSender() })
+  assert.equal(again.ok, true, '失败的登录已释放，不会被 already_running 挡住')
+  openAuthWindow(null, 'https://copilot.tencent.com/login?state=2')
+  assert.equal(authWindowCalls.open.length, 1)
+  assert.equal(authWindowCalls.close, 0)
 })
