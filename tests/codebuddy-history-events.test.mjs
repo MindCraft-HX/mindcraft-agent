@@ -156,4 +156,85 @@ test('non-array input yields empty message list', () => {
   assert.deepEqual(codebuddyEventsToMessages(undefined, { nextMsgId: makeMsgId() }), [])
 })
 
+// ---------------------------------------------------------------------------
+// 上线前审查 D13：call_id 跨轮复用、未配对的 item.started
+// ---------------------------------------------------------------------------
+
+const user = (text) => ({ type: 'user', message: { content: [{ type: 'text', text }] } })
+const shellStarted = (callId, command) => ({
+  type: 'item.started',
+  item: { type: 'command_execution', call_id: callId, id: callId, command, status: 'in_progress' },
+})
+const shellCompleted = (callId, output, exitCode = 0) => ({
+  type: 'item.completed',
+  item: { type: 'command_execution', call_id: callId, id: callId, command: '', status: 'completed', exit_code: exitCode, aggregated_output: output },
+})
+
+test('D13: a call_id reused in a later turn never merges into the previous turn\'s card', () => {
+  // codebuddy 的 call_id 是短序号形态，两轮都用 '1'
+  const msgs = codebuddyEventsToMessages([
+    user('第一轮'),
+    shellStarted('1', 'ls'),
+    shellCompleted('1', 'a.txt'),
+    user('第二轮'),
+    shellStarted('1', 'pwd'),
+    shellCompleted('1', 'D:/w'),
+  ], { nextMsgId: makeMsgId() })
+
+  const shells = msgs.filter(m => m.role === 'tool')
+  assert.equal(msgs.filter(m => m.role === 'user').length, 2)
+  assert.equal(shells.length, 2, '两轮各一张卡（修复前第二轮会并进第一轮的卡）')
+  assert.equal(shells[0].bashCmd, 'ls')
+  assert.equal(shells[0].bashOutput, 'a.txt')
+  assert.equal(shells[0].status, 'done')
+  assert.equal(shells[1].bashCmd, 'pwd')
+  assert.equal(shells[1].bashOutput, 'D:/w')
+  assert.equal(shells[1].status, 'done')
+  // 两张卡在各自轮次里的位置：user → tool → user → tool
+  assert.deepEqual(msgs.map(m => m.role), ['user', 'tool', 'user', 'tool'])
+
+  // 同一轮内的重复完成事件 / 缺 started 的完成事件：仍落回本轮的卡，不新建
+  const sameTurn = codebuddyEventsToMessages([
+    user('一轮'),
+    shellStarted('2', 'ls'),
+    shellCompleted('2', 'x'),
+    shellCompleted('2', 'x'),
+  ], { nextMsgId: makeMsgId() })
+  assert.equal(sameTurn.filter(m => m.role === 'tool').length, 1)
+})
+
+test('D13: a tool that never received its completion settles as done once its turn is over', () => {
+  // 轮次被中止：transcript 里只有 started，没有结果行
+  const abortedThenNextTurn = codebuddyEventsToMessages([
+    user('跑个长命令'),
+    shellStarted('7', 'npm run build'),
+    user('算了，换个问题'),
+    shellStarted('8', 'ls'),
+    shellCompleted('8', 'ok'),
+  ], { nextMsgId: makeMsgId() })
+  const tools = abortedThenNextTurn.filter(m => m.role === 'tool')
+  assert.equal(tools.length, 2)
+  assert.equal(tools[0].bashCmd, 'npm run build')
+  assert.equal(tools[0].status, 'done', '下一轮开始时，上一轮没等到结果的卡不再停在运行中')
+  assert.equal(tools[1].status, 'done')
+
+  // transcript 到头仍是未完成状态（崩溃 / 正在别处运行时落盘）
+  const endsMidTurn = codebuddyEventsToMessages([
+    user('开始'),
+    shellStarted('9', 'sleep 1000'),
+    { type: 'item.started', item: { type: 'function_call', call_id: '10', id: '10', name: 'Read', arguments: '{"file_path":"a.js"}' } },
+  ], { nextMsgId: makeMsgId() })
+  const unfinished = endsMidTurn.filter(m => m.role === 'tool')
+  assert.equal(unfinished.length, 2)
+  assert.deepEqual(unfinished.map(m => m.status), ['done', 'done'])
+
+  // 已经标红的卡（失败结果已到）不受收尾影响
+  const failedStays = codebuddyEventsToMessages([
+    user('开始'),
+    shellStarted('11', 'false'),
+    shellCompleted('11', 'boom', 1),
+  ], { nextMsgId: makeMsgId() })
+  assert.equal(failedStays.filter(m => m.role === 'tool')[0].status, 'error')
+})
+
 console.log('codebuddy history events test passed')

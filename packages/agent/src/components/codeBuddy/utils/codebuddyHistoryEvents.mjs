@@ -38,7 +38,9 @@ function getActivityLabel(toolName) {
  */
 export function codebuddyEventsToMessages(events, { nextMsgId, toolMatchers = {}, cwd = '' } = {}) {
   const messages = []
-  const pending = new Map() // call_id → tool 消息
+  const pending = new Map() // call_id → 进行中的 tool 消息
+  /** 当前轮次在 messages 里的起点（最后一个 user 消息之后） */
+  let turnStart = 0
   const {
     isWriteTool = () => false,
     isEditTool = () => false,
@@ -50,7 +52,26 @@ export function codebuddyEventsToMessages(events, { nextMsgId, toolMatchers = {}
     if (!callId) return null
     const direct = pending.get(callId)
     if (direct) return direct
-    return messages.find(m => m.role === 'tool' && m.toolUseId === String(callId)) || null
+    // 只在当前轮次内找（上线前审查 D13）：codebuddy 的 call_id 是短序号形态，跨轮可能
+    // 复用——全量查找会命中上一轮已完成的同名卡，把这一轮的工具并进去（位置错、输出错配）。
+    // 从后往前：同轮内重复的完成事件落回最近那张卡
+    for (let i = messages.length - 1; i >= turnStart; i--) {
+      const m = messages[i]
+      if (m.role === 'tool' && m.toolUseId === String(callId)) return m
+    }
+    return null
+  }
+
+  /**
+   * 轮次收尾：始终没等到完成事件的工具卡不能停在「运行中」。该轮已结束（下一条 user
+   * 消息）或 transcript 到头（被中止 / 崩溃 / 缺结果行），卡片按「已结束」显示——
+   * 与实时视图 turn 结束时收尾 running 卡的规则一致
+   */
+  function settleUnfinishedTools() {
+    for (const msg of pending.values()) {
+      if (msg.status === 'running') msg.status = 'done'
+    }
+    pending.clear()
   }
 
   for (const ev of Array.isArray(events) ? events : []) {
@@ -58,6 +79,7 @@ export function codebuddyEventsToMessages(events, { nextMsgId, toolMatchers = {}
       const blocks = Array.isArray(ev.message?.content) ? ev.message.content : []
       const text = blocks.map(b => (typeof b?.text === 'string' ? b.text : '')).join('')
       if (!text.trim()) continue
+      settleUnfinishedTools()
       messages.push({
         id: nextMsgId(),
         role: 'user',
@@ -66,6 +88,7 @@ export function codebuddyEventsToMessages(events, { nextMsgId, toolMatchers = {}
         images: [],
         files: [],
       })
+      turnStart = messages.length
       continue
     }
 
@@ -229,6 +252,8 @@ export function codebuddyEventsToMessages(events, { nextMsgId, toolMatchers = {}
       if (!isFinal && callId) pending.set(callId, genericMsg)
     }
   }
+
+  settleUnfinishedTools()
 
   return messages
 }
