@@ -56,6 +56,7 @@ const {
   getCodebuddyProjectsDir,
   scanCodebuddySessions,
   buildCodebuddySessionSummaries,
+  readCodebuddySessionHeadSummary,
 } = require('./codebuddy/sessionScan');
 const { readCodebuddyHistorySync } = require('./codebuddy/historyReader');
 const { createCodebuddyPanelStateStore } = require('./codebuddy/panelState');
@@ -207,12 +208,12 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
   ipcMain.handle(CODEBUDDY_CHANNELS.LIST_AVAILABLE_MODELS, () => ({ models: OFFICIAL_MODELS }));
 
   // P2 批次 B：返回前端可消费的 summary（cwd + 标题 + mtime/size），
-  // 面板侧栏按 cwd 过滤合并（buildCodebuddySessionSummaries 注入 historyReader）
+  // 面板侧栏按 cwd 过滤合并。同级补全项 1：摘要只读 transcript 头部 +
+  // 缓存（与编排 dep 共用同一入口，不再注入整文件读取器）
   ipcMain.handle(CODEBUDDY_CHANNELS.SCAN_SESSIONS, async (_, { homeDir, limit } = {}) => {
     const summaries = buildCodebuddySessionSummaries({
       homeDir,
       limit: Number(limit) || 100,
-      readHistorySync: readCodebuddyHistorySync,
     });
     return { sessions: summaries };
   });
@@ -234,17 +235,13 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     return { exists: true, events, meta, filePath: resolved };
   });
 
-  // 标题提取：transcript 无标题字段，取首条 user 消息截断（A.3 第 9 条）
+  // 标题提取：transcript 无标题字段，取首条 user 消息截断（A.3 第 9 条）。
+  // 同级补全项 1：只读头部固定字节 + 缓存复用（不再整读 maxLines 行）
   ipcMain.handle(CODEBUDDY_CHANNELS.GET_SESSION_TITLE, (_, { homeDir, cliSessionId, filePath } = {}) => {
     const resolved = locateCodebuddyTranscript({ homeDir, cliSessionId, filePath });
     if (!resolved) return { title: '', found: false };
-    const { events } = readCodebuddyHistorySync(resolved, { maxLines: 400 });
-    const firstUser = events.find(e => e.type === 'user');
-    const blocks = Array.isArray(firstUser?.message?.content) ? firstUser.message.content : [];
-    const text = blocks.map(b => (typeof b?.text === 'string' ? b.text : '')).join(' ').replace(/\s+/g, ' ').trim();
-    if (!text) return { title: '', found: false };
-    const title = text.length > 80 ? `${text.slice(0, 80)}…` : text;
-    return { title, found: true };
+    const { title } = readCodebuddySessionHeadSummary(resolved);
+    return { title, found: Boolean(title) };
   });
 
   function abortActiveCodebuddyRun(sessionId) {
@@ -714,7 +711,9 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
   function listCodebuddySessionsForOrchestration(cwd) {
     const wanted = String(cwd || '').trim();
     const normalize = (p) => String(p || '').replace(/[\\/]+$/, '').toLowerCase();
-    const summaries = buildCodebuddySessionSummaries({ readHistorySync: readCodebuddyHistorySync });
+    // 同级补全项 1：cwd 直传 summaries 入口做映射目录预筛（跨 provider
+    // 回退每次未命中都会走到这里）；行内 cwd 精筛保留（映射有损兜底）
+    const summaries = buildCodebuddySessionSummaries({ cwd: wanted });
     return (Array.isArray(summaries) ? summaries : [])
       .filter(s => !wanted || (s?.cwd && normalize(s.cwd) === normalize(wanted)))
       .map(s => ({
