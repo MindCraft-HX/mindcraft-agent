@@ -654,3 +654,46 @@ test('codebuddy 编排接入（P3）：dep 注册 + AGENT_DONE observer + 物化
   assert.match(vue, /onCodebuddyOrchestrateEnsureSession\?\.\(onOrchestrateEnsureSession\)/, 'onMounted 订阅物化事件')
   assert.match(vue, /async function reconcileCodebuddyActiveRuns\(\)/, '运行态对账抽函数（启动恢复/物化后共用）')
 })
+
+test('codebuddy preload：登录状态订阅返回解绑函数，解绑只摘自己这个监听器（上线前审查 D9）', () => {
+  // preload 是纯工厂（createAgentBridge(ipcRenderer)），ipcRenderer 用最小 mock
+  const { createAgentBridge } = require('../packages/agent/preload/index.js')
+  const listeners = new Map()
+  const ipcRenderer = {
+    on: (channel, fn) => {
+      if (!listeners.has(channel)) listeners.set(channel, new Set())
+      listeners.get(channel).add(fn)
+      return ipcRenderer // Electron 语义：on() 返回 ipcRenderer 自身，不是解绑函数
+    },
+    removeListener: (channel, fn) => { listeners.get(channel)?.delete(fn); return ipcRenderer },
+    removeAllListeners: (channel) => { listeners.delete(channel); return ipcRenderer },
+    invoke: () => Promise.resolve(undefined),
+    send: () => {},
+    sendSync: () => undefined,
+  }
+  const bridge = createAgentBridge(ipcRenderer)
+
+  const { CODEBUDDY_CHANNELS } = require('../packages/agent/shared/ipcChannels')
+  const channel = CODEBUDDY_CHANNELS.LOGIN_STATE
+  const seenByPanelInstance = []
+  const seenBySettingsInstance = []
+  createAgentBridge(ipcRenderer).onCodebuddyLoginState((data) => seenByPanelInstance.push(data))
+  const offSettingsInstance = bridge.onCodebuddyLoginState((data) => seenBySettingsInstance.push(data))
+  assert.equal(typeof offSettingsInstance, 'function', 'onCodebuddyLoginState 必须返回解绑函数（旧实现返回 ipcRenderer 对象，卸载时调用会抛 TypeError，监听摘不掉）')
+
+  const push = (payload) => { for (const fn of [...(listeners.get(channel) || [])]) fn({}, payload) }
+  push({ state: 'url-ready', authorizationUrl: 'https://copilot.tencent.com/x' })
+  assert.equal(seenByPanelInstance.length, 1)
+  assert.equal(seenBySettingsInstance.length, 1)
+
+  // 共享设置页关掉：只摘设置页实例这一个监听，面板内嵌实例照常收
+  offSettingsInstance()
+  push({ state: 'logged-in' })
+  assert.equal(seenBySettingsInstance.length, 1, '已解绑的实例不再收到推送')
+  assert.equal(seenByPanelInstance.length, 2, '其它订阅方不受影响')
+
+  // 面板卸载的整频道清空仍覆盖 LOGIN_STATE
+  bridge.offCodebuddyAgentListeners()
+  push({ state: 'exited' })
+  assert.equal(seenByPanelInstance.length, 2, 'offCodebuddyAgentListeners 之后不再有残留监听')
+})

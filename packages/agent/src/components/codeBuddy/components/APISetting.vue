@@ -449,7 +449,9 @@ onMounted(() => {
   _offLoginState = window.electronAPI?.onCodebuddyLoginState?.(applyLoginStateEvent)
 })
 onBeforeUnmount(() => {
-  if (_offLoginState) _offLoginState()
+  // preload 返回解绑函数（D9）；旧形态（返回 ipcRenderer 对象）时不是函数，不调用
+  if (typeof _offLoginState === 'function') _offLoginState()
+  _offLoginState = null
 })
 
 async function startLogin() {

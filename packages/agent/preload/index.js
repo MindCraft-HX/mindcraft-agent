@@ -368,7 +368,14 @@ function createAgentBridge(ipcRenderer) {
   codebuddyLoginCancel: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGIN_CANCEL),
   codebuddyLoginGetStatus: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGIN_GET_STATUS),
   codebuddyOpenAuthWindow: (url) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.OPEN_AUTH_WINDOW, url),
-  onCodebuddyLoginState: (callback) => ipcRenderer.on(CODEBUDDY_CHANNELS.LOGIN_STATE, (_, data) => callback(data)),
+  // 返回解绑函数（与 onAgentEvent 同款）：登录状态有多个订阅方（面板内嵌的设置实例 +
+  // 共享设置页里的实例），设置页关掉时按监听器摘除。面板卸载时的整频道清空
+  //（offCodebuddyAgentListeners）管不到「只关设置页」这一步，不摘会一直泄漏
+  onCodebuddyLoginState: (callback) => {
+    const handler = (_, data) => callback(data)
+    ipcRenderer.on(CODEBUDDY_CHANNELS.LOGIN_STATE, handler)
+    return () => ipcRenderer.removeListener(CODEBUDDY_CHANNELS.LOGIN_STATE, handler)
+  },
   codebuddyPortChannelPreview: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.PORT_CHANNEL_PREVIEW, payload),
   codebuddyPortChannelCommit: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.PORT_CHANNEL_COMMIT, payload),
   // 面板持久化（P2 批次 B：纯 JSON panel state）
