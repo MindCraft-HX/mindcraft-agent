@@ -29,13 +29,43 @@ function textFromContent(content) {
 }
 
 /**
+ * 截断上限（行）：超过后只保留最新的一段，见 ingestTranscriptWindow。
+ * 长会话（上万次工具调用）恢复时，用户要看的是最近聊到哪，而不是会话开头。
+ */
+const DEFAULT_MAX_LINES = 20000;
+
+const SESSION_ID_PATTERN = /"sessionId"\s*:\s*"([^"]+)"/;
+
+function createMeta() {
+  return {
+    sessionId: '',
+    contextWindow: 0,
+    /** 实际解析进事件的行数（尾窗内；截断时不含开头被丢掉的半轮） */
+    lineCount: 0,
+    /** 文件总行数（含空行 / 垃圾行；结尾换行不算一行） */
+    totalLines: 0,
+    /** 没有进事件的开头行数（= totalLines - lineCount） */
+    skippedLines: 0,
+    /** 是否发生了截断（渲染端据此提示「仅显示最近的部分」） */
+    truncated: false,
+  };
+}
+
+function normalizeMaxLines(maxLines) {
+  const n = Math.floor(Number(maxLines));
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_LINES;
+}
+
+/**
  * 同步读取整个 transcript 为归一事件列表（小文件；大文件用流式版本）。
+ * 超过 maxLines 时保留**最新**的行（上线前审查 E1：原来保留最早的 maxLines 行，
+ * 长会话恢复出来的是会话开头，最新的消息反而看不到）。
  * @param {string} filePath
  * @returns {{ events: object[], meta: object }}
  */
-function readCodebuddyHistorySync(filePath, { maxLines = 20000 } = {}) {
+function readCodebuddyHistorySync(filePath, { maxLines = DEFAULT_MAX_LINES } = {}) {
   const events = [];
-  const meta = { sessionId: '', contextWindow: 0, lineCount: 0 };
+  const meta = createMeta();
   if (!filePath || !fs.existsSync(filePath)) return { events, meta };
   const raw = fs.readFileSync(filePath, 'utf8');
   ingestTranscriptLines(raw, { maxLines }, events, meta);
@@ -43,31 +73,35 @@ function readCodebuddyHistorySync(filePath, { maxLines = 20000 } = {}) {
 }
 
 /**
- * 流式读取（大 transcript；逐行回调，不驻留全量字符串）。
+ * 流式读取（大 transcript；不驻留全量字符串，只保留尾窗的行）。
+ * 截断语义与同步版本一致（同一个 ingestTranscriptWindow）：回调在读完文件、
+ * 确定尾窗之后逐事件触发。
  */
-async function readCodebuddyHistoryStream(filePath, { maxLines = 20000, onEvent = () => {} } = {}) {
-  const meta = { sessionId: '', contextWindow: 0, lineCount: 0 };
+async function readCodebuddyHistoryStream(filePath, { maxLines = DEFAULT_MAX_LINES, onEvent = () => {} } = {}) {
   const events = [];
+  const meta = createMeta();
   if (!filePath || !fs.existsSync(filePath)) return { events, meta };
+  const limit = normalizeMaxLines(maxLines);
   const rl = readline.createInterface({
     input: fs.createReadStream(filePath, { encoding: 'utf8' }),
     crlfDelay: Infinity,
   });
-  let count = 0;
+  // 尾窗环形缓冲：读满后每进一行挤掉最旧的一行（不做 shift——窗口两万行时是 O(n²)）
+  const ring = [];
+  const fallback = { sessionId: '' };
+  let total = 0;
   for await (const line of rl) {
-    if (count >= maxLines) break;
-    count += 1;
-    const parsed = safeParse(line);
-    if (parsed) {
-      const event = transcriptRowToEvent(parsed);
-      if (event) {
-        events.push(event);
-        onEvent(event);
-      }
-      collectMeta(parsed, meta);
+    if (total >= limit) {
+      collectMetaFromSkippedLine(ring[total % limit], meta, fallback);
+      ring[total % limit] = line;
+    } else {
+      ring.push(line);
     }
+    total += 1;
   }
-  meta.lineCount = count;
+  const split = total % limit;
+  const kept = total > limit ? ring.slice(split).concat(ring.slice(0, split)) : ring.slice(0, total);
+  ingestTranscriptWindow(kept, { dropped: Math.max(0, total - limit), fallback }, events, meta, onEvent);
   return { events, meta };
 }
 
@@ -86,19 +120,84 @@ function collectMeta(row, meta) {
   }
 }
 
-function ingestTranscriptLines(raw, { maxLines }, events, meta) {
-  const lines = raw.split('\n');
-  let count = 0;
-  for (const line of lines) {
-    if (count >= maxLines) break;
-    count += 1;
+function ingestTranscriptLines(raw, { maxLines }, events, meta, onEvent = () => {}) {
+  const lines = String(raw || '').split('\n');
+  // 结尾换行切出的空元素不是一行（与流式版本 readline 的行数口径一致）
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  const limit = normalizeMaxLines(maxLines);
+  const dropped = Math.max(0, lines.length - limit);
+  const fallback = { sessionId: '' };
+  for (let i = 0; i < dropped; i += 1) collectMetaFromSkippedLine(lines[i], meta, fallback);
+  ingestTranscriptWindow(lines.slice(dropped), { dropped, fallback }, events, meta, onEvent);
+}
+
+/**
+ * 被丢掉的头部行只取元信息（头部可能有上万行，不逐行 JSON.parse）：
+ * session-meta 行取 sessionId / contextWindow；其余行留一个 sessionId 兜底
+ * （尾窗里的行都没带 sessionId 时用）。
+ */
+function collectMetaFromSkippedLine(line, meta, fallback) {
+  if (line.includes('session-meta')) {
     const parsed = safeParse(line);
+    if (parsed?.type === 'session-meta') {
+      collectMeta(parsed, meta);
+      return;
+    }
+  }
+  if (!meta.sessionId && !fallback.sessionId && line.includes('"sessionId"')) {
+    const matched = SESSION_ID_PATTERN.exec(line);
+    if (matched) fallback.sessionId = matched[1];
+  }
+}
+
+/**
+ * 尾窗里第一条 user 消息的下标（没有则 -1）。先用子串预筛，只对候选行做 JSON 解析。
+ * 判定与渲染端一致：空文本的 user 行不算（codebuddyEventsToMessages 会跳过）。
+ */
+function findTurnStart(lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!lines[i].includes('"user"')) continue;
+    const row = safeParse(lines[i]);
+    if (row?.type === 'message' && row.role === 'user' && textFromContent(row.content).trim()) return i;
+  }
+  return -1;
+}
+
+/**
+ * 尾窗 ingestion（同步 / 流式共用，两处截断语义不会漂移）。
+ * 截断后窗口开头是被切断的半轮（工具卡孤悬、没有对应的提问）——起点对齐到窗口里
+ * 第一条 user 消息，整轮起显示；窗口里一条 user 消息都没有（单轮就有上万行）时
+ * 照常从窗口开头显示，不清空。
+ * @param {string[]} kept        尾窗内的行（已是最新的一段）
+ * @param {{ dropped?: number, fallback?: { sessionId: string } }} info
+ *        dropped = 文件开头被丢掉的行数（0 = 没截断）
+ * @param {object[]} events
+ * @param {object} meta
+ * @param {(event: object) => void} [onEvent]
+ */
+function ingestTranscriptWindow(kept, { dropped = 0, fallback = { sessionId: '' } } = {}, events, meta, onEvent = () => {}) {
+  let start = 0;
+  if (dropped > 0) {
+    const turnStart = findTurnStart(kept);
+    if (turnStart > 0) start = turnStart;
+  }
+  let count = 0;
+  for (let i = start; i < kept.length; i += 1) {
+    count += 1;
+    const parsed = safeParse(kept[i]);
     if (!parsed) continue;
     const event = transcriptRowToEvent(parsed);
-    if (event) events.push(event);
+    if (event) {
+      events.push(event);
+      onEvent(event);
+    }
     collectMeta(parsed, meta);
   }
   meta.lineCount = count;
+  meta.totalLines = dropped + kept.length;
+  meta.skippedLines = dropped + start;
+  meta.truncated = meta.skippedLines > 0;
+  if (!meta.sessionId && fallback.sessionId) meta.sessionId = fallback.sessionId;
 }
 
 /**
