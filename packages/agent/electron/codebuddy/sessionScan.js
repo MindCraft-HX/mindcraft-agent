@@ -47,7 +47,68 @@ function scanCodebuddySessions({ homeDir = os.homedir(), limit = 200 } = {}) {
   return { projectsDir: root, sessions: sessions.slice(0, Math.max(0, limit)) };
 }
 
+/**
+ * 组装前端可消费的会话 summary（P2 批次 B：面板侧栏扫描恢复）。
+ *
+ * 每个会话读 titleMaxLines 行 transcript 提取：
+ * - cwd：transcript 行自带的 cwd 字段（session-meta / message 行均有）
+ * - title：首条 user 消息文本（与 GET_SESSION_TITLE 同规则，80 字符截断）
+ *
+ * readHistorySync 由调用方注入（readCodebuddyHistorySync），保持本模块
+ * 无 historyReader 依赖、可独立单测。
+ *
+ * @returns {Array<{ chatKey: string, cliSessionId: string, filePath: string,
+ *   cwd: string, title: string, updatedAt: number, size: number }>}
+ */
+function buildCodebuddySessionSummaries({
+  homeDir = os.homedir(),
+  limit = 100,
+  titleMaxLines = 200,
+  readHistorySync,
+} = {}) {
+  if (typeof readHistorySync !== 'function') return [];
+  const { sessions } = scanCodebuddySessions({ homeDir, limit });
+  const summaries = [];
+  for (const s of sessions) {
+    try {
+      const { events } = readHistorySync(s.filePath, { maxLines: titleMaxLines });
+      const firstUser = events.find(e => e.type === 'user');
+      const blocks = Array.isArray(firstUser?.message?.content) ? firstUser.message.content : [];
+      const text = blocks.map(b => (typeof b?.text === 'string' ? b.text : '')).join(' ').replace(/\s+/g, ' ').trim();
+      const title = text ? (text.length > 80 ? `${text.slice(0, 80)}…` : text) : '';
+      summaries.push({
+        chatKey: s.cliSessionId,
+        cliSessionId: s.cliSessionId,
+        filePath: s.filePath,
+        cwd: pickRowCwd(s.filePath) || '',
+        title,
+        updatedAt: s.mtimeMs,
+        size: s.size,
+      });
+    } catch (_) {}
+  }
+  return summaries;
+}
+
+/** 从 transcript 头部行提取 cwd（session-meta / message 行的 cwd 字段） */
+function pickRowCwd(filePath) {
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const lines = raw.split('\n');
+    for (const line of lines.slice(0, 20)) {
+      const trimmed = String(line || '').trim();
+      if (!trimmed) continue;
+      try {
+        const row = JSON.parse(trimmed);
+        if (row && typeof row.cwd === 'string' && row.cwd) return row.cwd;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return '';
+}
+
 module.exports = {
   getCodebuddyProjectsDir,
   scanCodebuddySessions,
+  buildCodebuddySessionSummaries,
 };

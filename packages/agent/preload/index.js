@@ -338,6 +338,7 @@ function createAgentBridge(ipcRenderer) {
   codebuddyGetExecutablePath: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.GET_EXECUTABLE_PATH),
   codebuddySetExecutablePath: (p) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SET_EXECUTABLE_PATH, p),
   codebuddyBrowseExecutable: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.BROWSE_EXECUTABLE),
+  codebuddySelectDirectory: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SELECT_DIRECTORY),
   codebuddyGetApiConfig: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.GET_API_CONFIG),
   codebuddySetApiConfig: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SET_API_CONFIG, payload),
   codebuddyGetModel: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.GET_MODEL),
@@ -366,6 +367,10 @@ function createAgentBridge(ipcRenderer) {
   onCodebuddyLoginState: (callback) => ipcRenderer.on(CODEBUDDY_CHANNELS.LOGIN_STATE, (_, data) => callback(data)),
   codebuddyPortChannelPreview: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.PORT_CHANNEL_PREVIEW, payload),
   codebuddyPortChannelCommit: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.PORT_CHANNEL_COMMIT, payload),
+  // 面板持久化（P2 批次 B：纯 JSON panel state）
+  codebuddyLoadCodePanelState: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOAD_CODE_PANEL_STATE),
+  codebuddySaveCodePanelState: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE, payload),
+  codebuddySaveCodePanelStateSync: (payload) => ipcRenderer.sendSync(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE_SYNC, payload),
   // Home 页数据
   loadRecentProject: () => ipcRenderer.invoke(CORE_CHANNELS.HOME_GET_RECENT_PROJECT),
   loadTodayStats: () => ipcRenderer.invoke(CORE_CHANNELS.HOME_GET_TODAY_STATS),

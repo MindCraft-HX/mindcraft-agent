@@ -190,6 +190,13 @@ function registerCodebuddyEnvironmentIpc(ipcMain, {
     if (result.canceled || !result.filePaths.length) return null;
     return result.filePaths[0];
   });
+
+  // 工作区目录选择（面板「选择文件夹」入口，与 claude/codex 同语义）
+  ipcMain.handle(CODEBUDDY_CHANNELS.SELECT_DIRECTORY, async () => {
+    const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+    if (result.canceled || !result.filePaths.length) return null;
+    return result.filePaths[0];
+  });
 }
 
 module.exports = { registerCodebuddyEnvironmentIpc };

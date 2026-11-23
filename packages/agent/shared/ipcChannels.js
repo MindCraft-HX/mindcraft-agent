@@ -318,6 +318,14 @@ const CODEBUDDY_CHANNELS = Object.freeze({
   // 渠道移植（P2 设置页消费；转换规则见 codebuddy/channelPort.js）
   PORT_CHANNEL_PREVIEW: 'codebuddy:port-channel-preview',
   PORT_CHANNEL_COMMIT: 'codebuddy:port-channel-commit',
+
+  // Panel state（前端会话面板持久化；纯 JSON 存储，语义对齐 codex 同名条目）
+  LOAD_CODE_PANEL_STATE: 'codebuddy:get-panel-state',
+  SAVE_CODE_PANEL_STATE: 'codebuddy:save-panel-state',
+  SAVE_CODE_PANEL_STATE_SYNC: 'codebuddy:save-panel-state-sync',
+
+  // 工作区
+  SELECT_DIRECTORY: 'codebuddy:select-directory',
 });
 
 const CORE_CHANNELS = Object.freeze({

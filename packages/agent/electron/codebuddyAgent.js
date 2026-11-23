@@ -55,8 +55,10 @@ const { registerCodebuddyEnvironmentIpc } = require('./codebuddy/environmentIpc'
 const {
   getCodebuddyProjectsDir,
   scanCodebuddySessions,
+  buildCodebuddySessionSummaries,
 } = require('./codebuddy/sessionScan');
 const { readCodebuddyHistorySync } = require('./codebuddy/historyReader');
+const { createCodebuddyPanelStateStore } = require('./codebuddy/panelState');
 const { portProviderToCodebuddy } = require('./codebuddy/channelPort');
 const {
   createCodebuddyLoginHost,
@@ -187,8 +189,15 @@ function setupCodebuddyCliHandlers() {
   ];
   ipcMain.handle(CODEBUDDY_CHANNELS.LIST_AVAILABLE_MODELS, () => ({ models: OFFICIAL_MODELS }));
 
+  // P2 批次 B：返回前端可消费的 summary（cwd + 标题 + mtime/size），
+  // 面板侧栏按 cwd 过滤合并（buildCodebuddySessionSummaries 注入 historyReader）
   ipcMain.handle(CODEBUDDY_CHANNELS.SCAN_SESSIONS, async (_, { homeDir, limit } = {}) => {
-    return scanCodebuddySessions({ homeDir, limit });
+    const summaries = buildCodebuddySessionSummaries({
+      homeDir,
+      limit: Number(limit) || 100,
+      readHistorySync: readCodebuddyHistorySync,
+    });
+    return { sessions: summaries };
   });
 
   // ---- P2 批次 A：会话生命周期（transcript 读写 + registry 清理） ----
@@ -366,6 +375,21 @@ function setupCodebuddyCliHandlers() {
       model: probe.model || '',
       error: probe.error || '',
     };
+  });
+
+  // ---- P2 批次 B：面板持久化（纯 JSON 原子写，简化 codex 的 SQLite 回填链路） ----
+
+  const { readPanelState: readCodebuddyPanelState, writePanelState: writeCodebuddyPanelState } =
+    createCodebuddyPanelStateStore({ userDataDir: getMindCraftUserDataDir() });
+
+  ipcMain.handle(CODEBUDDY_CHANNELS.LOAD_CODE_PANEL_STATE, () => readCodebuddyPanelState());
+  ipcMain.handle(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE, (_, payload) => {
+    writeCodebuddyPanelState(payload);
+    return true;
+  });
+  ipcMain.on(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE_SYNC, (event, payload) => {
+    writeCodebuddyPanelState(payload);
+    event.returnValue = true;
   });
 
   // ---- P2 批次 A：渠道移植（channelPort 接线，A.8 三类转换） ----
