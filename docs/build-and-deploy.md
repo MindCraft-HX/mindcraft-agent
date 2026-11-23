@@ -1,6 +1,6 @@
 # Build & Deploy Guide
 
-> 最后更新：2026-07-17
+> 最后更新：2026-11-20
 >
 > 目标：让打包和部署流程可靠、可重复、不出错。Windows + macOS 双平台构建。
 
@@ -13,9 +13,10 @@ mindcraft-agent/
 ├── build/                  # electron-builder 配置
 │   ├── builder.prod.json       # 生产 Windows 构建
 │   ├── builder.prod.ios.json   # 生产 macOS 构建
-│   ├── builder.test.json       # 测试 Windows 构建
+│   ├── builder.beta.json       # 常规 Windows beta 构建（MindCraft-Agent）
+│   ├── builder.test.json       # 隔离 Test 构建（MindCraft-Agent-Test）
 │   ├── builder.test.ios.json   # 测试 macOS 构建
-│   ├── build.js                # 版本注入脚本（有坑，见 §2，已弃用）
+│   ├── build.js                # 版本注入脚本（现状见 §2）
 │   └── notarize.js             # macOS 公证
 ├── dist/                      # Vite 构建输出
 ├── electron/                  # Electron 主进程 + preload
@@ -42,13 +43,35 @@ npm version → 手动更新 config.json & builder config → vite build → ele
 
 ---
 
-## 2. build.js 的坑（必读）
+## 2. 构建类型与 build.js 现状（必读）
 
-`build/build.js` 负责版本注入，但 **版本读取方式是坏的**，且整个注入机制过度工程化。
+### 不要混用 beta、Test 和正式版
 
-**结论：跳过 build.js，手动管理版本**。流程见 §4。
+| 场景 | 命令 / 配置 | 产品名 | appId | 更新清单 |
+| --- | --- | --- | --- | --- |
+| 常规 Windows beta | `npm run electron:build-beta-win` / `builder.beta.json` | `MindCraft-Agent` | `com.mindcraft.agent` | `beta.yml` |
+| 隔离 Windows Test | `npm run electron:build-beta` / `builder.test.json` | `MindCraft-Agent-Test` | `com.mindcraft.agent.test` | Test 对应清单 |
+| Windows 正式版 | `builder.prod.json` | `MindCraft-Agent` | `com.mindcraft.agent` | `latest.yml` |
 
-不要执行 `npm run electron:build-prod`，直接执行 vite build + electron-builder。
+日常所说的“打 beta 包”指 **常规 beta（`electron:build-beta-win`）**，不是 Test 包，也不是去掉 beta 后缀的正式版。只有明确要求隔离 Test 产物时才使用 `electron:build-beta`。
+
+### build.js 现状
+
+`build.js` 曾把 release notes 写成 `release-undefined.md`，该问题已于 2026-06-16 增加版本回退修复。当前 `--version` 参数本身不负责升版本；脚本优先读取 `npm_config_setv`，否则保留 `package.json` 中已有版本。因此：
+
+1. 先按发布任务正确设置 `package.json` 与 `src/utils/config.json` 的版本。
+2. 常规 beta 可直接使用 `npm run electron:build-beta-win`。
+3. 正式版仍须提前创建对应的 `release/release-x.x.x.md` 并核对 `releaseNotesFile`；§3 的直接构建命令可用于显式执行正式版流程。
+4. 构建后检查版本文件副作用，不得回滚任务前已存在的用户改动。
+
+### 构建源与产物核验
+
+- 如果交付内容仍在主工作区未提交，**主工作区当前源码就是构建源**。不得切换到只含已提交内容的 worktree 后直接打包。
+- 如确需隔离构建目录，必须同步全部相关修改和未跟踪文件，并在构建前后核对源码哈希。
+- 打包成功不等于交付成功。至少核验产品名、完整版本号、安装包哈希，以及本次修改的运行文件在 asar 内与交付源逐字节一致。
+- 涉及运行链路的修复还须用本次打包应用执行真实验收；不得拿旧构建或其他配置的 E2E 结果替代。
+
+生产包流程见 §4。
 
 ---
 
@@ -60,6 +83,16 @@ npm version → 手动更新 config.json & builder config → vite build → ele
 npm run dev           # 启动 Vite dev server + Electron（端口 16288）
 npm run electron      # 用已构建的 dist/ 启动 Electron（调试用）
 ```
+
+### 常规 beta 包（Windows）
+
+```powershell
+# 先将 package.json 与 src/utils/config.json 设置为同一个完整 beta 版本
+npm run electron:build-beta-win
+# 产物：MindCraft-Agent Setup x.x.x-beta.N.exe + blockmap + beta.yml
+```
+
+不要使用 `npm run electron:build-beta` 代替；后者生成的是隔离的 `MindCraft-Agent-Test`。
 
 ### 生产包（Windows）
 
@@ -314,9 +347,9 @@ MindCraft-Agent v1.2.11 更新日志
 
 ### Q: 构建报 `releaseNotesFile 'release/release-undefined.md' not found`
 
-**原因**：执行了 `npm run electron:build-prod`，build.js 把 releaseNotesFile 写成了 `release-undefined`。
+**原因**：历史版本的 `build.js` 缺少版本回退，或当前版本 / releaseNotesFile 配置错误。
 
-**修复**：跳过 build.js 直接构建（见 §3 命令），手动管理版本号。
+**修复**：先核对 `package.json`、`src/utils/config.json` 与 `releaseNotesFile` 的版本一致，并确保对应 release notes 文件存在。常规 beta 使用 `electron:build-beta-win`；正式版按 §3 显式构建。
 
 ### Q: 安装包图标是彩色的
 

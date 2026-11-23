@@ -47,6 +47,7 @@ const MSG = {
     'claude.networkError': '网络错误',
     'claude.queryFailed': '查询失败',
     'claude.sessionTitle': '新对话',
+    'claude.kimiServerMcpHistory': '已定位：当前 Kimi 渠道不接受旧 GLM 会话中的服务端 MCP 历史块（mcp_tool_use / mcp_tool_result），因此恢复会话时返回 400。请新建 Kimi 会话并携带任务交接摘要继续；原会话未被修改，可切回兼容渠道后继续。',
   },
   en: {
     'claude.slow': 'Claude is responding slowly (loading context or waiting for network), please wait…',
@@ -93,6 +94,7 @@ const MSG = {
     'claude.networkError': 'Network error',
     'claude.queryFailed': 'Query failed',
     'claude.sessionTitle': 'New Chat',
+    'claude.kimiServerMcpHistory': 'Cause identified: this Kimi endpoint rejects server-side MCP history blocks (mcp_tool_use / mcp_tool_result) left by the previous GLM session, so resuming returns 400. Start a new Kimi chat with a task handoff summary. The original transcript is unchanged and can be resumed with a compatible provider.',
   },
 }
 
