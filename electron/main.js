@@ -58,7 +58,7 @@ const { setupIpcHandlers, setupHostIpcHandlers } = require("./mainModules/ipcHan
 const { setupAutoUpdater } = require("./mainModules/autoUpdate");
 const { loadRegistry, scanAndValidate, scanDevPlugins, registerIPCHandlers: registerPluginHandlers, getInstalledPlugins } = require("./mainModules/pluginManager");
 
-const { registerAgentIPCs, resetCodexRuntime, resetClaudeRuntime } = require("../packages/agent/electron");
+const { registerAgentIPCs, resetCodexRuntime, resetClaudeRuntime, resetCodebuddyRuntime } = require("../packages/agent/electron");
 const { installExitForensics, installPowerForensics } = require("./mainModules/exitForensics");
 const { openClaudeWin } = require("./claudeWindow/index.js");
 const { openCodexWin } = require("./codexWindow/index.js");
@@ -187,6 +187,7 @@ app.on('before-quit', (event) => {
   // fire-and-forget（内部 taskkill /t），不阻塞下方持久化退出流程。
   try { resetCodexRuntime?.() } catch (_) {}
   try { resetClaudeRuntime?.('app-quit') } catch (_) {}
+  try { resetCodebuddyRuntime?.('app-quit') } catch (_) {}
   try { documentWatchManager?.dispose() } catch (_) {}
   // 终端宿主优雅退出（设计 6.2）：先发 shutdown 等 ack（短超时强杀），
   // 不阻塞 persistDb 的退出挂起流程。
@@ -390,6 +391,7 @@ function prepareForUpdateInstall() {
   try { globalShortcut.unregisterAll() } catch (_) {}
   try { resetCodexRuntime?.() } catch (e) { console.warn('[main] reset codex runtime before update failed:', e?.message || e) }
   try { resetClaudeRuntime?.('update-install') } catch (e) { console.warn('[main] reset claude runtime before update failed:', e?.message || e) }
+  try { resetCodebuddyRuntime?.('update-install') } catch (e) { console.warn('[main] reset codebuddy runtime before update failed:', e?.message || e) }
   try {
     if (tray && !tray.isDestroyed?.()) tray.destroy()
   } catch (_) {}
@@ -613,6 +615,8 @@ app.whenReady().then(async () => {
     // 等 workspace 级通道按注册表鉴权（设计 4.x，B8/C4）。
     onWorkspaceOpened: registerOpenedWorkspace,
     isWorkspaceAuthorized: isWorkspaceAuthorizedCwd,
+    // codebuddy 应用内授权窗口挂主窗口为非模态子窗口（A.6 In-App Login）
+    getParentWindow: () => win,
   });
   ipcMain.handle(CORE_CHANNELS.OPEN_CLAUDE_WIN, () => {
     const agentWindow = openClaudeWin({ initUrl, env: NODE_ENV })

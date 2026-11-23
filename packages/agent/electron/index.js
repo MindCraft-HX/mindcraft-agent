@@ -1,6 +1,7 @@
 const { ipcMain } = require('electron')
 const { setupClaudeHandlers, resetClaudeRuntime } = require('./claudeAgent')
 const { setupCodexCliHandlers, resetCodexRuntime } = require('./codexAgent')
+const { setupCodebuddyCliHandlers, resetCodebuddyRuntime } = require('./codebuddyAgent')
 const { getDiagnosticsEnabled, setDiagnosticsEnabled } = require('./diagnosticsFileUtils')
 const { registerLocalSearchIpc } = require('./localSearch')
 const { setupHomeMetricsHandlers } = require('./homeMetrics')
@@ -14,9 +15,12 @@ const { registerGitWorkspaceIpc } = require('./gitWorkspace')
 const { getDb } = require('./db')
 const { getLocale: facadeGetLocale, setLocale: facadeSetLocale } = require('./settingsFacade')
 
-function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorkspaceAuthorized } = {}) {
+function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorkspaceAuthorized, getParentWindow } = {}) {
   setupClaudeHandlers({ onWorkspaceOpened })
   setupCodexCliHandlers({ onWorkspaceOpened })
+  // P2 补线：codebuddy 主进程 IPC 装载（此前仅在 P1 冒烟脚本中直调，
+  // 生产入口遗漏——所有 codebuddy:* 通道在真实应用未注册）
+  setupCodebuddyCliHandlers({ getParentWindow })
   registerLocalSearchIpc(targetIpcMain)
   setupHomeMetricsHandlers(targetIpcMain)
   registerSessionInstructionIpc(targetIpcMain)
@@ -131,4 +135,5 @@ module.exports = {
   registerAgentIPCs,
   resetCodexRuntime,
   resetClaudeRuntime,
+  resetCodebuddyRuntime,
 }
