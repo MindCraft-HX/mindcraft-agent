@@ -20,8 +20,8 @@ import {
 // ── 现有定义完整性 ──
 
 describe('AGENT_DEFINITIONS', () => {
-  it('contains exactly 2 agents', () => {
-    assert.equal(AGENT_DEFINITIONS.length, 2)
+  it('contains exactly 3 agents (claudeCode, codex, codeBuddy)', () => {
+    assert.equal(AGENT_DEFINITIONS.length, 3)
   })
 
   it('all definitions have unique keys', () => {
@@ -57,6 +57,24 @@ describe('AGENT_DEFINITIONS', () => {
     assert.ok(Array.isArray(d.protocol.domains))
   })
 
+  it('codeBuddy definition has all required fields', () => {
+    const d = getAgent('codeBuddy')
+    assert.ok(d, 'codeBuddy not found')
+    assert.equal(d.kind, 'coding-agent')
+    assert.equal(d.runtime.location, 'local')
+    assert.equal(d.runtime.provider, 'codebuddy')
+    assert.equal(d.runtime.defaultTransport, 'ipc')
+    // run_mode 仅两档：无逐工具审批；CLI 无 web_search 事件
+    assert.equal(d.capabilities.webSearch, false)
+    assert.equal(d.capabilities.approvals, false)
+    assert.equal(d.capabilities.images, true)
+    assert.equal(d.capabilities.resumable, true)
+    assert.equal(d.protocol.commandVersion, 1)
+    assert.ok(Array.isArray(d.protocol.domains))
+    assert.equal(d.routeAlias, 'codeBuddy')
+    assert.equal(d.descriptionKey, 'agent.codeBuddyDesc')
+  })
+
   it('existing UI fields are preserved (backward compat)', () => {
     const d = getAgent('claudeCode')
     assert.ok(d.iconClass)
@@ -76,7 +94,8 @@ describe('AGENT_DEFINITIONS', () => {
     const keys = getAgentKeys()
     assert.ok(keys.includes('claudeCode'))
     assert.ok(keys.includes('codex'))
-    assert.equal(keys.length, 2)
+    assert.ok(keys.includes('codeBuddy'))
+    assert.equal(keys.length, 3)
   })
 
   it('getAgent returns undefined for unknown key', () => {
