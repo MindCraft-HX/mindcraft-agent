@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { createCodebuddyHistoryAdapter } from '../packages/agent/src/components/agentCommon/composables/historyProviderAdapter.mjs'
 
 /**
- * CodeBuddy 面板接线核对（上线前审查 P3-1 / P3-7 / P3-8 / P3-11 / E2 的回归测试）。
+ * CodeBuddy 面板接线核对（上线前审查 P3-1 / P3-7 / P3-8 / P3-9 / P3-11 / E2 的回归测试）。
  *
  * 这几处修复都在 .vue 的模板 / 事件处理里，node 下跑不了组件，这里核对「接了哪根线」；
  * 能脱离组件跑的纯逻辑另有行为测试：
@@ -12,6 +12,7 @@ import { createCodebuddyHistoryAdapter } from '../packages/agent/src/components/
  *           主进程 already_running / GET_STATUS 带回进度（codebuddy-agent-resume.test.cjs）
  *   - P3-11：这里把 _normCwd 抠出来真跑一遍
  *   - E2：history adapter 不依赖组件，这里直接跑（存盘失败的去抖与回调）
+ *   - P3-9：历史对位 / 裁剪 / 扣留回放（codebuddy-history-hydration.test.mjs）
  */
 
 const PANEL_DIR = '../packages/agent/src/components/codeBuddy/'
@@ -242,4 +243,84 @@ test('E2: 落盘失败一路接到界面——主进程返回真实结果，面�
   assert.match(handler, /message: t\('agent\.codebuddyPersistFailed', \{ reason: String\(error \|\| 'unknown'\) \}\)/)
   // 失败提示不能是「静默 console」
   assert.doesNotMatch(handler, /console\./)
+})
+
+// ---------------------------------------------------------------------------
+// P3-9：历史懒加载——加载失败不再当成空会话；只补更早的历史、不替换内存消息
+//（对位 / 裁剪 / 扣留回放的规则有行为测试：codebuddy-history-hydration.test.mjs）
+// ---------------------------------------------------------------------------
+
+test('P3-9: 历史懒加载——加载失败不再当成空会话；内存已有消息时只把更早的磁盘历史接到前面', () => {
+  const panel = read('index.vue')
+  const load = slice(panel, 'async function ensureCodebuddySessionMessagesLoaded(chat) {', FUNCTION_END)
+
+  // 同一会话同时只加载一次
+  assert.match(load, /^ {2}if \(chat\._loadingMessages\) return\n {2}chat\._loadingMessages = true\n/m)
+
+  // 修复前：catch 里直接 _messagesLoaded = true——读失败的会话在界面上就是一个空白会话，而且再也不重试
+  const catchBlock = slice(load, '} catch (e) {', '\n  } finally {')
+  assert.doesNotMatch(catchBlock, /^\s*chat\._messagesLoaded = true/m)
+  assert.match(catchBlock, /ElMessage\.warning\(\{/)
+  assert.match(catchBlock, /message: t\('agent\.codebuddyHistoryLoadFailed', \{ name: chat\.name \|\| '', reason: String\(e\?\.message \|\| e\) \}\)/)
+
+  // 整段采用磁盘只在内存里没有消息时
+  // 修复前：运行中的会话也会先清空内存消息再整段替换——本轮刚产生的消息全丢
+  const replaceBranch = slice(load, 'if (!memory.length) {', '\n    }')
+  assert.match(replaceBranch, /chat\.messages = composeCodebuddyHistoryTail\(\{/)
+  assert.match(replaceBranch, /notice: cropped \? buildCodebuddyHistoryCroppedNotice\(\) : null/)
+  assert.doesNotMatch(panel, /shouldResetMessagesForDiskReload/)
+  assert.doesNotMatch(panel, /\._messagesLoaded = true\s+chat\.messages = /)
+
+  // 内存里已有消息：运行中以内存为准不加载；空闲后只把更早的轮次接到前面
+  const hydrateGuard = load.indexOf('if (!canHydrateChatFromDisk(chat, { hasIncomingDiskMessages: true })) return')
+  const merge = load.indexOf('const merged = mergeOlderDiskHistory(memory, diskMessages)')
+  assert.ok(hydrateGuard >= 0 && merge > hydrateGuard, '先判断能否水合，再合并')
+  // 磁盘还没记到内存里的轮次：保持未加载，稍后重试——不能标成已加载
+  const behind = load.indexOf("if (merged.status === 'disk_behind') return")
+  const markLoaded = load.indexOf('chat._messagesLoaded = true', merge)
+  assert.ok(behind > merge && markLoaded > behind, '顺序：合并 → disk_behind 直接返回 → 才标记已加载')
+  assert.match(load, /prependCodebuddyHistory\(chat, merged\.prepend, isCodebuddyHistoryCropped\(\{/)
+  // 接上来的历史落在视口上方：用户正在看的那条消息不跳
+  const prepend = slice(panel, 'function prependCodebuddyHistory(chat, older, cropped) {', FUNCTION_END)
+  assert.match(prepend, /scrollEl\.scrollTop = oldScrollTop \+ \(scrollEl\.scrollHeight - oldScrollHeight\)/)
+})
+
+test('P3-9: 懒加载期间扣住目标会话的消息流（AGENT_DONE 也扣）；接不上的会话在切回 / 编排物化 / 本轮结束时补做', () => {
+  const panel = read('index.vue')
+  const load = slice(panel, 'async function ensureCodebuddySessionMessagesLoaded(chat) {', FUNCTION_END)
+  const done = slice(panel, 'function onCodebuddyAgentDone(payload) {', FUNCTION_END)
+  const message = slice(panel, 'function onCodebuddyAgentMessageOrdered(payload) {', FUNCTION_END)
+
+  // 扣留规则在纯模块里（有行为测试）；面板只负责接线
+  const gate = slice(panel, 'const heldCodebuddyStream = createHeldCodebuddyStream({', '\n})')
+  assert.match(gate, /resolveChat: payload => findCodebuddyChatBySessionId\(payload\?\.sessionId\)/)
+  assert.match(gate, /applyMessage: onAgentMessage/)
+  assert.match(gate, /applyDone: onCodebuddyAgentDone/)
+  // 加载结束（无论成功失败）后回放
+  assert.match(load, /\} finally \{\n {4}chat\._loadingMessages = false\n {4}heldCodebuddyStream\.replay\(chat\)/)
+  // 两个入口都先过扣留，没扣下才真正处理
+  assert.match(done, /^function onCodebuddyAgentDone\(payload\) \{\n {2}if \(heldCodebuddyStream\.done\(payload\)\) return\n {2}onAgentDone\(payload\)/)
+  assert.match(message, /^function onCodebuddyAgentMessageOrdered\(payload\) \{\n {2}if \(heldCodebuddyStream\.message\(payload\)\) return\n {2}onAgentMessage\(payload\)/)
+  // 监听器注册的是带扣留的入口
+  assert.match(panel, /onCodebuddyAgentMessage\(onCodebuddyAgentMessageOrdered\)/)
+  assert.match(panel, /onCodebuddyAgentDone\(onCodebuddyAgentDone\)/)
+
+  // 本轮结束：上次加载失败的、或懒加载结果回来前会话已经在运行的——现在空闲了，补做
+  assert.match(done, /const settledChat = payload\?\.sessionId \? findCodebuddyChatBySessionId\(payload\.sessionId\) : null\n {2}if \(settledChat && !settledChat\._messagesLoaded\) void ensureCodebuddySessionMessagesLoaded\(settledChat\)/)
+
+  // 编排物化：目标会话已存在但历史没读过 → 趁指令气泡还没到先读历史
+  const ensure = slice(panel, 'async function onOrchestrateEnsureSession(data) {', FUNCTION_END)
+  const existingBranch = slice(ensure, 'if (existing) {', '\n  }')
+  assert.match(existingBranch, /void ensureCodebuddySessionMessagesLoaded\(existing\)/)
+
+  // 切回会话：已有消息但历史还没接上的同样触发（修复前只有空会话才触发，接不上的永远不会再试）
+  const switchChatFn = slice(panel, 'function switchChat(id) {', FUNCTION_END)
+  assert.match(switchChatFn, /if \(chat\?\.cliSessionId && !chat\._messagesLoaded\) \{/)
+  assert.doesNotMatch(switchChatFn, /_messagesLoaded && !\(chat\.messages \|\| \[\]\)\.length\)/)
+  // 懒加载期间用户已经切走：不把容器 / 滚动 / 焦点抢回那个会话
+  const lazy = slice(switchChatFn, 'void ensureCodebuddySessionMessagesLoaded(chat).finally(() => {', '\n      })')
+  assert.match(lazy, /if \(activeChatId\.value !== chatId\) return/)
+  // 删掉的空操作：_messagesLoaded = Boolean(有消息) && _messagesLoaded 恒不变，注释却写着「允许下次切回时重读」
+  assert.doesNotMatch(panel, /cached\._messagesLoaded = Boolean\(/)
+  assert.doesNotMatch(panel, /允许下次切回时重读/)
 })

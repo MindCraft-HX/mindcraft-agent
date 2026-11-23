@@ -818,6 +818,8 @@
 		"codebuddySendRejected": "CodeBuddy 未能接收这条消息：{reason}",
 		"codebuddyDeleteFailed": "删除 CodeBuddy 会话失败：{reason}",
 		"codebuddyPersistFailed": "CodeBuddy 会话列表保存失败（{reason}），重启后可能丢失最近的会话",
+		"codebuddyHistoryLoadFailed": "CodeBuddy 会话「{name}」的本地记录加载失败：{reason}（切回这个会话会重试）",
+		"codebuddyHistoryTailOnly": "更早的对话没有显示：界面只保留最近的部分，完整记录在 CodeBuddy 的本地会话文件里",
 		"cbLoginTitle": "登录状态",
 		"cbLoginStart": "应用内登录",
 		"cbLoginStarting": "启动中…",

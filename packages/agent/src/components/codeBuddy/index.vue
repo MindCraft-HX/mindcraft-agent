@@ -275,6 +275,14 @@ import {
   sanitizeCodebuddyPersistedMetrics,
 } from './utils/codebuddyRuntimeState.mjs'
 import { codebuddyEventsToMessages } from './utils/codebuddyHistoryEvents.mjs'
+import {
+  composeCodebuddyHistoryTail,
+  composeCodebuddyHistoryWithPrefix,
+  createHeldCodebuddyStream,
+  isCodebuddyHistoryCropped,
+  mergeOlderDiskHistory,
+} from './utils/codebuddyHistoryHydration.mjs'
+import { findChatBySessionId } from '../codeX/utils/sessionRouting.mjs'
 import { resolveCodebuddySendRejection } from './utils/sendRejectionModel.mjs'
 import {
   isCodeXEditToolName,
@@ -300,7 +308,7 @@ import { useTextareaAutosize } from '../agentCommon/composables/useTextareaAutos
 import { useChatScrollState } from '../agentCommon/composables/useChatScrollState.js'
 import { useScheduledSessionRefresh } from '../agentCommon/composables/useScheduledSessionRefresh.js'
 import { shouldPlayNotificationSound } from '../agentCommon/runtime/agentNotificationGate.mjs'
-import { canHydrateChatFromDisk, shouldResetMessagesForDiskReload } from '../agentCommon/utils/historyHydrationAuthority.mjs'
+import { canHydrateChatFromDisk } from '../agentCommon/utils/historyHydrationAuthority.mjs'
 
 const themeStore = useClaudeThemeStore()
 const themeClass = computed(() => `cc-theme-${themeStore.theme}`)
@@ -633,10 +641,61 @@ function buildChatFromSessionSummary(summary) {
   }, [])
 }
 
-/** 扫描会话懒加载：GET_SESSION → 归一事件 → UI messages */
+function findCodebuddyChatBySessionId(sessionId) {
+  return findChatBySessionId({
+    sessionId,
+    projects: projects.value,
+    tabs: activeProject.value?.chats || [],
+  })?.tab || null
+}
+
+/** 「更早的对话没有显示」提示：界面只保留最近 MAX_MESSAGES 条消息 */
+function buildCodebuddyHistoryCroppedNotice() {
+  return { id: nextMsgId(), role: 'system', text: `⚠️ ${t('agent.codebuddyHistoryTailOnly')}` }
+}
+
+/**
+ * 把更早的磁盘历史接到内存消息前面（只补前缀，不动内存里的消息；规则见
+ * codebuddyHistoryHydration）。界面只留最近 MAX_MESSAGES 条，所以只接放得下的最后一段。
+ */
+function prependCodebuddyHistory(chat, older, cropped) {
+  if (!older.length && !cropped) return
+  const isActive = chat.id === activeChatId.value
+  const scrollEl = isActive ? msgRefs[chat.id] : null
+  const oldScrollHeight = scrollEl ? scrollEl.scrollHeight : 0
+  const oldScrollTop = scrollEl ? scrollEl.scrollTop : 0
+  chat.messages = composeCodebuddyHistoryWithPrefix({
+    memory: chat.messages,
+    older,
+    notice: cropped ? buildCodebuddyHistoryCroppedNotice() : null,
+    limit: MAX_MESSAGES,
+  })
+  if (!isActive) return
+  nextTick(() => {
+    if (!scrollEl || activeChatId.value !== chat.id) return
+    // 视口停在原来在看的那条消息上：接上来的旧历史落在视口上方，不产生跳动
+    scrollEl.scrollTop = oldScrollTop + (scrollEl.scrollHeight - oldScrollHeight)
+    resetScrollPrev()
+  })
+}
+
+/**
+ * 扫描 / 编排物化的会话懒加载：GET_SESSION → 归一事件 → UI messages。
+ *
+ * - 内存里还没有消息：整段采用磁盘（只留最近 MAX_MESSAGES 条，是尾部的话顶部给一条提示）。
+ * - 内存里已经有消息（懒加载结果回来之前来了新消息）：只把更早的磁盘历史接到前面；
+ *   会话在运行时以内存为准，等本轮结束（AGENT_DONE）再试。
+ * - 加载失败不当成「已加载的空会话」：保持未加载、提示用户，切回这个会话 / 本轮结束时重试
+ *   （上线前审查 P3-9）
+ *
+ * 进行期间 chat._loadingMessages = true：这个会话的消息流先被扣住
+ * （见 createHeldCodebuddyStream），结果回来后按原顺序回放。
+ */
 async function ensureCodebuddySessionMessagesLoaded(chat) {
   if (!chat?.cliSessionId || chat._messagesLoaded) return
   if (!window.electronAPI?.codebuddyGetSession) return
+  if (chat._loadingMessages) return
+  chat._loadingMessages = true
   try {
     const result = await window.electronAPI.codebuddyGetSession({
       cliSessionId: chat.cliSessionId,
@@ -646,19 +705,50 @@ async function ensureCodebuddySessionMessagesLoaded(chat) {
       chat._messagesLoaded = true
       return
     }
-    if (!canHydrateChatFromDisk(chat, { hasIncomingDiskMessages: true })) return
-    const messages = codebuddyEventsToMessages(result.events, {
+    const diskMessages = codebuddyEventsToMessages(result.events, {
       nextMsgId,
       toolMatchers: { isWriteTool, isEditTool, isBashTool, isReadTool },
       cwd: chat.cwd || '',
     })
-    if (shouldResetMessagesForDiskReload(chat)) chat.messages = []
-    chat.messages = messages.slice(-MAX_MESSAGES)
+    const memory = Array.isArray(chat.messages) ? chat.messages : []
+    if (!memory.length) {
+      const cropped = isCodebuddyHistoryCropped({
+        diskMessageCount: diskMessages.length,
+        shownCount: Math.min(diskMessages.length, MAX_MESSAGES),
+        truncated: result.meta?.truncated,
+      })
+      chat.messages = composeCodebuddyHistoryTail({
+        disk: diskMessages,
+        notice: cropped ? buildCodebuddyHistoryCroppedNotice() : null,
+        limit: MAX_MESSAGES,
+      })
+      chat._messagesLoaded = true
+      chat.hasMoreHistory = false
+      return
+    }
+    // 运行中：内存优先（historyHydrationAuthority），本轮结束后由 AGENT_DONE 补做
+    if (!canHydrateChatFromDisk(chat, { hasIncomingDiskMessages: true })) return
+    const merged = mergeOlderDiskHistory(memory, diskMessages)
+    // 磁盘还没记到内存里的这些轮次：保持未加载，稍后再试
+    if (merged.status === 'disk_behind') return
     chat._messagesLoaded = true
     chat.hasMoreHistory = false
+    prependCodebuddyHistory(chat, merged.prepend, isCodebuddyHistoryCropped({
+      diskMessageCount: diskMessages.length,
+      shownCount: merged.prepend.length,
+      truncated: result.meta?.truncated,
+    }))
   } catch (e) {
     console.warn('[codebuddy] load scanned session failed:', e?.message || e)
-    chat._messagesLoaded = true
+    // 此前直接置 _messagesLoaded = true：加载失败的会话在界面上就是一个空白会话，且不再重试
+    ElMessage.warning({
+      message: t('agent.codebuddyHistoryLoadFailed', { name: chat.name || '', reason: String(e?.message || e) }),
+      showClose: true,
+      duration: 8000,
+    })
+  } finally {
+    chat._loadingMessages = false
+    heldCodebuddyStream.replay(chat)
   }
 }
 
@@ -906,18 +996,23 @@ function switchChat(id) {
   resetScrollPrev()
   syncMetricsTimerForActiveTab()
   // 扫描恢复的会话：磁盘懒加载（GET_SESSION → 归一事件映射）
-  if (chat?.cliSessionId && !chat._messagesLoaded && !(chat.messages || []).length) {
-    chat._loadingMessages = true
-    void ensureCodebuddySessionMessagesLoaded(chat).finally(() => {
-      chat._loadingMessages = false
-      requestAnimationFrame(() => {
-        activeMsgContainer.value = msgRefs[id] || null
-        restoreChatScroll(id)
-        smartScrollBottom(id)
-        focusChatInput()
+  if (chat?.cliSessionId && !chat._messagesLoaded) {
+    if (!(chat.messages || []).length) {
+      const chatId = id
+      void ensureCodebuddySessionMessagesLoaded(chat).finally(() => {
+        requestAnimationFrame(() => {
+          // 懒加载期间用户可能已经切走：不把容器 / 滚动 / 焦点抢回这个会话
+          if (activeChatId.value !== chatId) return
+          activeMsgContainer.value = msgRefs[chatId] || null
+          restoreChatScroll(chatId)
+          smartScrollBottom(chatId)
+          focusChatInput()
+        })
       })
-    })
-    return
+      return
+    }
+    // 已有消息但历史还没接上（懒加载结果回来前会话已经在运行）：会话空闲的话现在补做
+    void ensureCodebuddySessionMessagesLoaded(chat)
   }
   requestAnimationFrame(() => {
     activeMsgContainer.value = msgRefs[id] || null
@@ -1154,11 +1249,8 @@ async function refreshProjectSessionsInBackground(project) {
         if (!cached.cwd && summary.cwd) cached.cwd = summary.cwd
         cached.fileSize = summary.size || null
         cached.sessionId = cached.sessionId || `codebuddy-session-${sid}`
-        // 磁盘有更新且非活跃展示中 → 允许下次切回时重读
-        if (summary.updatedAt && cached.updatedAt && summary.updatedAt > cached.updatedAt + 50
-          && cached.id !== activeChatId.value && !cached.thinking) {
-          cached._messagesLoaded = Boolean(cached.messages?.length) && cached._messagesLoaded
-        }
+        // 注意：磁盘内容比内存新（比如在终端 CLI 里接着聊过）时这里不重读——已有消息的
+        // 会话始终以内存为准，重开应用前看不到外部新增的轮次
         nextChats.push(cached)
         continue
       }
@@ -1677,6 +1769,10 @@ async function onOrchestrateEnsureSession(data) {
   if (existing) {
     if (!existing.cliSessionId && data.cliSessionId) existing.cliSessionId = String(data.cliSessionId)
     if (!existing.filePath && data.filePath) existing.filePath = String(data.filePath)
+    // 从没在本窗口打开过的历史会话：趁指令气泡 / 流消息还没到，先把磁盘历史读进来
+    // （加载期间这个会话的消息流先被扣住，结果回来后按原顺序回放；加载失败或没赶上的，
+    // 本轮结束时由 AGENT_DONE 补做——上线前审查 P3-9）
+    void ensureCodebuddySessionMessagesLoaded(existing)
     void reconcileCodebuddyActiveRuns()
     return
   }
@@ -1714,33 +1810,54 @@ async function reconcileCodebuddyActiveRuns() {
   }
 }
 
+// ── 历史懒加载期间扣住目标会话的消息流（上线前审查 P3-9，规则见 codebuddyHistoryHydration）──
+// 懒加载进行中时，这个会话的 AGENT_MESSAGE / AGENT_DONE 先按到达顺序扣住，加载完成后回放：
+// 结果回来之前会话里只要先落了一条流消息且在运行，磁盘历史就水合不进来（内存优先）——
+// 编排派发时指令气泡恰恰比 GET_SESSION 的结果先到
+const heldCodebuddyStream = createHeldCodebuddyStream({
+  resolveChat: payload => findCodebuddyChatBySessionId(payload?.sessionId),
+  applyMessage: onAgentMessage,
+  applyDone: onCodebuddyAgentDone,
+})
+
+function onCodebuddyAgentMessageOrdered(payload) {
+  if (heldCodebuddyStream.message(payload)) return
+  onAgentMessage(payload)
+}
+
+function onCodebuddyAgentDone(payload) {
+  if (heldCodebuddyStream.done(payload)) return
+  onAgentDone(payload)
+  // 历史还没接上的会话（上次加载失败，或懒加载结果回来前会话已经在运行）：现在空闲了，补做
+  const settledChat = payload?.sessionId ? findCodebuddyChatBySessionId(payload.sessionId) : null
+  if (settledChat && !settledChat._messagesLoaded) void ensureCodebuddySessionMessagesLoaded(settledChat)
+  // 若有排队消息，当前 turn 结束后自动 flush
+  const target = resolveQueuedInputFlushTarget({
+    payload,
+    projects: projects.value,
+    activeProject: activeProject.value,
+  })
+  if (!canFlushQueuedInputTarget(target)) return
+  const { tab, text } = target
+  tab._queuedInput = ''
+  const queuedInputMessageId = tab._queuedInputMessageId || null
+  nextTick(async () => {
+    // targetTab lets queued flush run without stealing the user's active tab.
+    await nextTick()
+    await sendMessage(text, tab)
+    if (tab._queuedInputMessageId === queuedInputMessageId) tab._queuedInputMessageId = null
+  })
+}
+
 onMounted(async () => {
   await loadCodebuddyModelDefaults()
   window.addEventListener('beforeunload', persistActiveInputDraft)
   window.addEventListener('beforeunload', flushOnUnload)
   window.addEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
-  window.electronAPI.onCodebuddyAgentMessage(onAgentMessage)
+  window.electronAPI.onCodebuddyAgentMessage(onCodebuddyAgentMessageOrdered)
   // 会话编排（P3）：程序化派发预激活物化（与 claude/codex 同链路）
   window.electronAPI.onCodebuddyOrchestrateEnsureSession?.(onOrchestrateEnsureSession)
-  window.electronAPI.onCodebuddyAgentDone((payload) => {
-    onAgentDone(payload)
-    // 若有排队消息，当前 turn 结束后自动 flush
-    const target = resolveQueuedInputFlushTarget({
-      payload,
-      projects: projects.value,
-      activeProject: activeProject.value,
-    })
-    if (!canFlushQueuedInputTarget(target)) return
-    const { tab, text } = target
-    tab._queuedInput = ''
-    const queuedInputMessageId = tab._queuedInputMessageId || null
-    nextTick(async () => {
-      // targetTab lets queued flush run without stealing the user's active tab.
-      await nextTick()
-      await sendMessage(text, tab)
-      if (tab._queuedInputMessageId === queuedInputMessageId) tab._queuedInputMessageId = null
-    })
-  })
+  window.electronAPI.onCodebuddyAgentDone(onCodebuddyAgentDone)
   window.electronAPI.onCodebuddyAgentMetrics?.(onMetricsUpdate)
   _unregAgentEvent = window.electronAPI.onAgentEvent((event) => {
     const { shouldPlay } = shouldPlayNotificationSound(event)
