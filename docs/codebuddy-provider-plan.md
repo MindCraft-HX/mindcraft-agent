@@ -156,6 +156,11 @@ resume/continue、会话历史读写、删除/重命名、abort 中断恢复、t
 **应用内登录（In-App Login，一等特性）**：托管 CLI 登录流程——spawn 交互式登录进程，捕获其输出的授权 URL/二维码（形态以 P0 侦察为准：URL 则应用内 BrowserWindow/内嵌 webview 打开或渲染二维码，ASCII 二维码则解析重渲染），登录成功后读取落盘登录态；设置页展示登录账号/额度状态，过期时提示重新授权。渠道配置（models.json 生成 + ${VAR} 注入）与登录状态同页管理。
 - **门禁**：`npm test` + `npm run build` + 手动冒烟（新建/恢复/中断/删除会话、图片输入、应用内完成一次扫码登录）。
 
+**P2 实现形态标注（2026-11-23 批次 B 落地后回写）**：
+- **tokenMetrics 接入**：落地为 AGENT_METRICS 直推链路——streamTransform 的 usage_update 归一为 `{inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens}`（scope: turn-live/turn-final）→ 渲染端 `applyCodebuddyMetrics` → 复用 agentCommon 的 `StatusBarMetrics` 展示。`electron/tokenMetrics/` 聚合模块（turnStore/diagnostics）为 claude 专属；codex 与 codebuddy 同构走直推，不接该模块。
+- **登录额度展示**：CLI 未暴露额度查询接口（A.6：token 由 CLI/daemon 内部管理），设置页展示账号状态（official 徽章 / apiKeySource / 探活 model）为当前可达上限；额度展示列为 CLI 能力缺口，不阻塞 P2 关门。
+- **授权页打开方式**：落地为应用内 BrowserWindow（`codebuddy:open-auth-window`，白名单域 `copilot.tencent.com` 与 `*.tencent.com`/`*.codebuddy.cn`，sandbox 收紧、无地址栏防钓鱼）+ 系统浏览器回退；二维码重渲染未做（需引入 qrcode 新依赖，按开发规则未引入，URL 卡片复制链接等价可用）。
+
 ### P3 — 编排器接入
 orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注。
 - **门禁**：`npm run test:contract`；冒烟：从指挥会话向 codebuddy 会话 send/wait/stop。
@@ -314,3 +319,33 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 - 2026-11-19 P0 补充 3（登录一等特性）：A.6 升级为定案——node-pty 实测登录机器形态（信任对话框 → 四选一菜单 → 轮询等待 → 可提取授权 URL + ASCII 二维码）；`loginStreamParser.js` 解析模块落地 + 6 用例单测全绿（P2 In-App Login 直接消费）；真实扫码后的官方通道 fixtures 与 token 刷新观察列入用户协助清单。
 - 2026-11-19 P2 批次 A 完成（e055450，主进程地基）：`historyReader.js`（transcript → 与 streamTransform 同构归一事件，历史恢复与实时流共用渲染）、`channelPort.js`（A.8 三类转换落地，modelsMode 输出 `${MC_CB_PORT_<HASH>}` 引用）、`loginHost.js`（pty 托管状态机：信任对话框确认 → `/login`+`\r` 分步重试 → URL 提取 → 成功双信号 TUI 文案/local_storage userId entry + `probeCodebuddyLoginChannel` 权威探活；全依赖注入可 mock）、cliTransport 图片输入（stdin `--input-format stream-json` + CC 兼容 base64 blocks）、codebuddyAgent 会话生命周期（GET_SESSION/GET_SESSION_TITLE/DELETE_SESSION/RENAME_SESSION）+ LOGIN/PORT 通道 + AGENT_QUERY images。测试 +34 用例，全量 1158 绿，泄漏扫描 CLEAN。
 - 2026-11-19 渲染端接线完成（bb4965e）：`agentRegistry.js` codeBuddy 定义注册（provider 白名单 +codebuddy、图标 `icon-mindcraft-kaifazhepingtai`、webSearch/approvals=false）、`agentProtocol.mjs` VALID_AGENTS +codeBuddy、preload 28 个 `codebuddy*` 桥接方法（含 LOGIN_STATE 推送监听，mock parity 验证）、`tabProviderAdapter.mjs` `createCodebuddyTabAdapter`（run_mode 两档，默认 readonly）。2026-11-23 合并 develop（beta.46，7eb43a5）后全量 719+440 绿。
+- 2026-11-23 2.3 节修正（35aba27）+ 合并 develop beta.48（c2bd097，test 脚本并集、version 1.4.8-beta.48）+ 三 agent 契约测试（13a0cb3，注册表 codeBuddy 定义字段锁定）。
+- 2026-11-23 P2 批次 B 完成（5 提交，全量 766+440 绿 / contract 925 绿 / build 退出码 0）：
+  1. `7e10646` refactor(agentCommon)：codeX sessionLifecycle 263 行状态机行为保持抽取到 `agentCommon/utils/sessionRuntimeState.mjs`（createSessionLifecycle({runtimeField}) 工厂），codeX 退化为委托薄壳，codex 全部既有测试护航；
+  2. `820292a` feat(codebuddy) 主进程：panel state 纯 JSON 原子写存储（userData/codebuddy/panel-state.json）、SCAN_SESSIONS 会话 summaries（chatKey=cliSessionId/cwd/title/updatedAt）、SELECT_DIRECTORY 工作区目录选择、panel state 通道命名修正为 `codebuddy:<verb>-<noun>` 约定；
+  3. `22c6390` feat(codebuddy) 渲染端模块：codebuddyRuntimeState 薄壳、codebuddyEventsToMessages 历史事件映射（call_id pending 合并）、loginStatusModel 登录状态模型（payload 归一/徽章/重授权判定）、tab/history/stream 三 composables、createCodebuddyHistoryAdapter；
+  4. `82a50ef` feat(codebuddy) 面板与设置页：codeBuddy/index.vue（多 tab、扫描恢复懒加载、resume/abort/删除/重命名、图片输入、发送排队、metrics 推送、git 抽屉、编排跳转、run_mode 内联切换）+ APISetting.vue 五块（环境检测安装/In-App Login 卡片/环境变量渠道表单/模型选择/渠道一键移植预览确认）+ 注册表/HistorySidebar（showProjectSettings prop）/OrchestratorPanel（显示名+删除链路+徽章配色）接线 + i18n 52 词条；
+  5. `710f4c0` test(codebuddy)：4 测试文件 32 用例 + package.json 登记。
+- 2026-11-23 P2 补齐（auth window）：`codebuddy:open-auth-window` 应用内授权窗口（白名单域 + sandbox 收紧单例，A.6 定案「应用内 BrowserWindow 打开」落地），openAuthUrl 失败回退系统浏览器；isCodebuddyAuthUrl/单例复用 7 用例单测。P2 全清单逐项核对完成（冒烟清单见附录 A.9）。
+
+### A.9 合并后待冒烟清单（P2 门禁「手动冒烟」项，须在真实应用验证）
+
+以下每条含操作步骤与预期结果。P2 代码级门禁（npm test / test:contract / build）已全绿，本清单为合并 develop 前的最后一道人工验证。
+
+| # | 项 | 步骤 | 预期 |
+|---|---|---|---|
+| 1 | 新建会话与流式输出 | 切到 CodeBuddy 页签 → 选工作区 → 新建会话 → 发送一句话 | assistant 文本流式渲染；thinking 卡出现并收起；turn 完成后状态栏出现 token 统计（inputTokens/outputTokens/cache） |
+| 2 | run_mode 两档 | 面板右上内联切换器 readonly ↔ auto 各发一轮带文件写入意图的指令 | readonly：CLI 拒绝改动工作区文件且有权限提示文案；auto：直接执行；重启面板后默认档沿用设置页「默认权限档」 |
+| 3 | resume/会话恢复 | 发送数轮 → 新建会话 → 侧栏点回旧会话继续发问 | 回答延续旧上下文（主进程 prevCliId resumeThread）；重启应用后侧栏扫描出历史会话（按 cwd 过滤），点击懒加载历史消息且卡片形态与实时流一致 |
+| 4 | abort 中断恢复 | 运行中点停止，锁释放后再次发送 | 流停止、输入解锁可立即再发送；再次发送仍绑定原 CLI 会话上下文 |
+| 5 | 删除/重命名/标题 | 侧栏对 codebuddy 会话删除、重命名 | 删除：transcript 文件 + SQLite 记录同步清除（DELETE_SESSION 单 IPC）；重命名：改名持久化，重启后仍生效 |
+| 6 | 图片输入 | 会话输入区粘贴/添加图片并发送 | CLI 收到 base64 blocks，回答正确识别图片内容 |
+| 7 | In-App Login 全链路（**需用户协助扫码**） | 设置页登录卡 → 「应用内登录」→ 授权页完成扫码 | 授权 URL 在应用内窗口打开（copilot.tencent.com，白名单域）；复制链接与系统浏览器回退可用；扫码后 toast「CodeBuddy 登录成功」、徽章变「已登录（官方账号）」并显示探活 model；CLI 长驻轮询无需终端操作 |
+| 8 | 过期重授权提示 | 官方登录态过期（或手动清 local_storage）后打开设置页 | 徽章转「未登录/环境变量渠道」；出现「登录已过期，请重新登录」提示 |
+| 9 | 环境变量渠道配置 | 设置页填 CODEBUDDY_API_KEY + CODEBUDDY_BASE_URL 保存 → 新开会话对话 | 会话走该端点；重开设置页 API Key 输入框为空（只回 hasApiKey 存在性，不回明文） |
+| 10 | 渠道一键移植 | 设置页「渠道一键移植」选 MindCraft 渠道 → 预览转换 → 确认移植 | 预览显示协议/baseUrl/envVarName（`${MC_CB_PORT_*}` 形态）/model/warnings；确认后 models.json 条目生成且 apiKey 为 `${VAR}` 引用不落明文；豆包类无 OpenAI 端点的 anthropic 渠道给出候选列表（火山方舟等），不猜 URL，用户确认后才提交 |
+| 11 | 编排面板接入 | TopDock 打开编排面板观察 codebuddy 会话行 | 显示蓝色 CodeBuddy 徽章；跳转/停止/删除三分支均可操作 |
+| 12 | 设置页环境检测 | 打开 CodeBuddy 设置页 | node/npm/CodeBuddy 版本探测；未装时一键安装可用；检查更新与手动路径（浏览/保存）可用 |
+| 13 | token 统计展示 | 跑一轮带工具调用的会话 | 状态栏 token 数随 usage_update 实时更新（turn-live），turn 结束落定（turn-final）；重启面板后历史 tab 的 token 统计不残留本轮值（sanitize 持久化） |
+
+**已知能力缺口（不阻塞 P2 关门）**：登录额度/配额展示（CLI 未暴露查询接口，见 P2 实现形态标注）；官方登录 token 刷新全程由 CLI 内部处理，MindCraft 不读 token 本体。
