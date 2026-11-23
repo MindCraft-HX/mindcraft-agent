@@ -9,6 +9,7 @@ const {
   scanCodebuddySessions,
   buildCodebuddySessionSummaries,
   readCodebuddySessionHeadSummary,
+  isCodebuddyTranscriptPath,
   HEAD_MAX_BYTES,
   SUMMARY_CACHE_LIMIT,
   clearCodebuddySummaryCacheForTest,
@@ -261,4 +262,144 @@ test('项1: 多行 user content 与 80 字符截断规则保持（GET_SESSION_TI
   const summaries = buildCodebuddySessionSummaries({ homeDir: home })
   const expect = `${(long + ' 第二段').slice(0, 80)}…`
   assert.equal(summaries[0].title, expect)
+})
+
+// ===========================================================================
+// 上线前审查 D4：SCAN_SESSIONS 的全局 top-N 会把当前项目的会话挤掉
+// ===========================================================================
+
+function writeAndReturn(filePath, cwd, firstUser) {
+  writeTranscript(filePath, { cwd, firstUser })
+  return filePath
+}
+
+test('D4: without cwd the global limit is taken by the newest project; with cwd the project keeps its own sessions', () => {
+  clearCodebuddySummaryCacheForTest()
+  const home = makeTranscriptHome()
+  const dirA = path.join(home, '.codebuddy', 'projects', _internal.mappedProjectDirName('D:\\proj-a'))
+  const dirB = path.join(home, '.codebuddy', 'projects', _internal.mappedProjectDirName('D:\\proj-b'))
+  fs.mkdirSync(dirA, { recursive: true })
+  fs.mkdirSync(dirB, { recursive: true })
+  const base = Date.now() - 10 * 60 * 1000
+  let tick = 0
+  const stamp = (file) => {
+    tick += 1000
+    fs.utimesSync(file, new Date(base + tick), new Date(base + tick))
+  }
+  // A 项目 3 条较旧、B 项目 3 条较新
+  for (const id of ['a1', 'a2', 'a3']) stamp(writeAndReturn(path.join(dirA, `${id}.jsonl`), 'D:\\proj-a', id))
+  for (const id of ['b1', 'b2', 'b3']) stamp(writeAndReturn(path.join(dirB, `${id}.jsonl`), 'D:\\proj-b', id))
+
+  // 不带 cwd：全局 top-3 全是 B 的（渲染端再按 A 的 cwd 过滤 → 0 条）
+  const global = buildCodebuddySessionSummaries({ homeDir: home, limit: 3 })
+  assert.deepEqual(global.map(x => x.cliSessionId), ['b3', 'b2', 'b1'])
+  assert.equal(global.filter(x => x.cwd === 'D:\\proj-a').length, 0, '修复前：A 的会话被挤出前 N 条')
+
+  // 带 cwd：先按映射目录预筛再截断，A 的 3 条都在
+  const scoped = buildCodebuddySessionSummaries({ homeDir: home, limit: 3, cwd: 'D:\\proj-a' })
+  assert.deepEqual(scoped.map(x => x.cliSessionId), ['a3', 'a2', 'a1'])
+  assert.ok(scoped.every(x => x.cwd === 'D:\\proj-a'))
+  // 截断仍然生效（只是范围变成了本项目）
+  assert.deepEqual(
+    buildCodebuddySessionSummaries({ homeDir: home, limit: 2, cwd: 'D:\\proj-a' }).map(x => x.cliSessionId),
+    ['a3', 'a2'],
+  )
+})
+
+// ===========================================================================
+// 上线前审查 D5：DELETE_SESSION 只能删 ~/.codebuddy/projects/ 之内的 .jsonl
+// ===========================================================================
+
+test('D5: isCodebuddyTranscriptPath accepts only absolute .jsonl paths inside ~/.codebuddy/projects', () => {
+  const home = makeTempHome()
+  const projectDir = path.join(home, '.codebuddy', 'projects', 'd-proj')
+  const nestedDir = path.join(projectDir, 'nested')
+  fs.mkdirSync(nestedDir, { recursive: true })
+  const inside = path.join(projectDir, 'abc.jsonl')
+  const deeper = path.join(nestedDir, 'deeper.jsonl')
+  fs.writeFileSync(inside, '{}')
+  fs.writeFileSync(deeper, '{}')
+
+  assert.equal(isCodebuddyTranscriptPath(inside, { homeDir: home }), true)
+  assert.equal(isCodebuddyTranscriptPath(deeper, { homeDir: home }), true, '子目录内的也算')
+  assert.equal(isCodebuddyTranscriptPath(path.join(projectDir, 'not-yet-written.jsonl'), { homeDir: home }), true, '尚不存在的合法路径（字面比较）')
+  assert.equal(isCodebuddyTranscriptPath(inside.replace(/\\/g, '/'), { homeDir: home }), true, '正斜杠形态')
+
+  for (const bad of [
+    path.join(home, 'outside.jsonl'),
+    path.join(home, '.codebuddy', 'projects.jsonl'), // 与 projects 同级的文件，不在目录内
+    path.join(home, '.codebuddy', 'sessions', 'x.jsonl'),
+    path.join(projectDir, 'notes.txt'),
+    path.join(projectDir, 'abc.jsonl.txt'),
+    path.join(projectDir, 'abc.jsonl.'),
+    `${inside}::$DATA`, // NTFS 备用数据流
+    path.join(projectDir, '..', '..', 'outside.jsonl'), // .. 穿越到 home 下
+    path.join(projectDir, 'sub.jsonl', '..', '..', '..', 'outside.jsonl'),
+    path.join(home, '.codebuddy', 'projects'), // 目录本身
+    path.join(home, '.codebuddy', 'projects-evil', 'x.jsonl'), // 前缀相似的兄弟目录（projects-evil 不是 projects/ 之内）
+    'projects/abc.jsonl', // 相对路径
+    path.join(projectDir, 'abc.JSONL.bak'),
+  ]) {
+    assert.equal(isCodebuddyTranscriptPath(bad, { homeDir: home }), false, `rejected: ${bad}`)
+  }
+  for (const bad of ['', null, undefined, 42, {}, []]) {
+    assert.equal(isCodebuddyTranscriptPath(bad, { homeDir: home }), false, `rejected: ${String(bad)}`)
+  }
+})
+
+test('D5: path containment is case-insensitive on Windows and case-sensitive on Linux', () => {
+  // 用不存在的路径：存在时 realpath 会把大小写规范成磁盘上的真实形态，测不到比较规则本身
+  const home = path.join(os.tmpdir(), 'cb-scan-case-home-nonexistent')
+  const upperHome = path.join(os.tmpdir(), 'CB-SCAN-CASE-HOME-NONEXISTENT')
+  const file = path.join(home, '.codebuddy', 'projects', 'D-Proj', 'abc.jsonl')
+  // 把能翻转的字母大小写都翻过来（目录名 + 文件名）
+  const swapped = file.replace(/[a-zA-Z]/g, (ch) => (ch === ch.toLowerCase() ? ch.toUpperCase() : ch.toLowerCase()))
+  const backSlashed = swapped.replace(/\\/g, '/')
+
+  assert.equal(isCodebuddyTranscriptPath(swapped, { homeDir: home, platform: 'win32' }), true)
+  assert.equal(isCodebuddyTranscriptPath(backSlashed, { homeDir: upperHome, platform: 'win32' }), true, 'home 与路径大小写、分隔符不同也算在内')
+  assert.equal(isCodebuddyTranscriptPath(swapped, { homeDir: home, platform: 'linux' }), false)
+  assert.equal(isCodebuddyTranscriptPath(file, { homeDir: home, platform: 'linux' }), true)
+  assert.equal(isCodebuddyTranscriptPath(file, { homeDir: home, platform: 'darwin' }), true)
+
+  // 真实存在的文件：本机 win32 下大小写不同的写法也认（realpath 规范化）
+  const realHome = makeTempHome()
+  const realFile = path.join(realHome, '.codebuddy', 'projects', 'd-proj', 'abc.jsonl')
+  fs.mkdirSync(path.dirname(realFile), { recursive: true })
+  fs.writeFileSync(realFile, '{}')
+  if (process.platform === 'win32') {
+    assert.equal(isCodebuddyTranscriptPath(realFile.toUpperCase(), { homeDir: realHome }), true)
+  }
+})
+
+test('D5: a junction inside projects/ pointing elsewhere is not a codebuddy transcript location', () => {
+  const home = makeTempHome()
+  const elsewhere = path.join(home, 'elsewhere')
+  const projectDir = path.join(home, '.codebuddy', 'projects', 'd-proj')
+  fs.mkdirSync(elsewhere, { recursive: true })
+  fs.mkdirSync(projectDir, { recursive: true })
+  fs.writeFileSync(path.join(elsewhere, 'victim.jsonl'), 'keep me')
+  const link = path.join(projectDir, 'link')
+  try {
+    fs.symlinkSync(elsewhere, link, process.platform === 'win32' ? 'junction' : 'dir')
+  } catch (error) {
+    // 环境不允许建链接：跳过（不代表失败）
+    assert.ok(error)
+    return
+  }
+  try {
+    assert.equal(isCodebuddyTranscriptPath(path.join(link, 'victim.jsonl'), { homeDir: home }), false, '字面上在 projects/ 里，实际在别处')
+  } finally {
+    try { fs.rmSync(link, { recursive: false, force: true }) } catch (_) {}
+  }
+})
+
+test('D5: isCodebuddyTranscriptPath follows the injected home (not the real ~/.codebuddy)', () => {
+  const homeA = makeTempHome()
+  const homeB = makeTempHome()
+  const file = path.join(homeB, '.codebuddy', 'projects', 'd', 'x.jsonl')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, '{}')
+  assert.equal(isCodebuddyTranscriptPath(file, { homeDir: homeB }), true)
+  assert.equal(isCodebuddyTranscriptPath(file, { homeDir: homeA }), false, '别的 home 下的 projects 不算')
 })

@@ -238,9 +238,32 @@ function buildCodebuddySessionSummaries({
   return summaries;
 }
 
+/**
+ * transcript 路径白名单（上线前审查 D5）：DELETE_SESSION 只允许删
+ * ~/.codebuddy/projects/ 之内的 .jsonl——会话发现只认这个目录，别处的 .jsonl
+ * 不是本应用的会话文件。
+ * - 必须是绝对路径 + .jsonl 结尾
+ * - 先取 realpath 再比较：projects 目录里的 junction / 符号链接指向别处时不算在内
+ * - 分隔符归一；Windows 不区分大小写
+ */
+function isCodebuddyTranscriptPath(filePath, { homeDir = os.homedir(), platform = process.platform } = {}) {
+  if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) return false;
+  if (!/\.jsonl$/i.test(filePath)) return false;
+  const normalize = (target) => {
+    let real = target;
+    try { real = fs.realpathSync.native(target); } catch (_) { /* 不存在：按字面路径比较 */ }
+    const resolved = path.resolve(real).replace(/\\/g, '/');
+    return platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const root = `${normalize(getCodebuddyProjectsDir(homeDir))}/`;
+  const target = normalize(filePath);
+  return target.startsWith(root) && target.length > root.length;
+}
+
 module.exports = {
   getCodebuddyProjectsDir,
   scanCodebuddySessions,
+  isCodebuddyTranscriptPath,
   buildCodebuddySessionSummaries,
   readCodebuddySessionHeadSummary,
   HEAD_MAX_BYTES,

@@ -1039,14 +1039,16 @@ function findProjectByCwd(cwd) {
   return projects.value.find(p => p.cwd && _normCwd(p.cwd) === _normCwd(cwd)) || null
 }
 
-async function fetchCodebuddyScanSummaries() {
-  const result = await window.electronAPI.codebuddyScanSessions?.({}) || {}
+async function fetchCodebuddyScanSummaries(cwd = '') {
+  // 带 cwd：主进程先按映射目录预筛再截断。不带 cwd 是全局限量（上线前审查 D4）——
+  // 别的项目里较新的会话会把本项目的会话挤出前 N 条，下面再按 cwd 过滤就少了
+  const result = await window.electronAPI.codebuddyScanSessions?.({ cwd: cwd || '' }) || {}
   return Array.isArray(result?.sessions) ? result.sessions : []
 }
 
 /** 初次打开项目：扫描 + 合并 + 选中（跳转意图 > 运行中 > 上次查看 > 首个） */
 async function loadProjectChatsFromScan(proj, cwd) {
-  const summaries = await fetchCodebuddyScanSummaries()
+  const summaries = await fetchCodebuddyScanSummaries(cwd)
   const scoped = summaries.filter(s => _normCwd(s.cwd) === _normCwd(cwd))
   // 用户改名只落在面板状态（C3）：扫描重建 chat 对象时按 cliSessionId 继承
   const nextChats = inheritCodebuddyUserTitles(
@@ -1072,7 +1074,7 @@ async function refreshProjectSessionsInBackground(project) {
   if (!project?.cwd || !window.electronAPI?.codebuddyScanSessions) return null
   let newCount = 0
   try {
-    const summaries = await fetchCodebuddyScanSummaries()
+    const summaries = await fetchCodebuddyScanSummaries(project.cwd)
     if (!Array.isArray(summaries)) return null
     if (project.id !== activeProjectId.value) return null
     const scoped = summaries.filter(s => _normCwd(s.cwd) === _normCwd(project.cwd))

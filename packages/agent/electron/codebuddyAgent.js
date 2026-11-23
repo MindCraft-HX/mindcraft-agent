@@ -58,6 +58,7 @@ const {
   scanCodebuddySessions,
   buildCodebuddySessionSummaries,
   readCodebuddySessionHeadSummary,
+  isCodebuddyTranscriptPath,
 } = require('./codebuddy/sessionScan');
 const { readCodebuddyHistorySync } = require('./codebuddy/historyReader');
 const { createCodebuddyPanelStateStore } = require('./codebuddy/panelState');
@@ -228,10 +229,13 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
   // P2 批次 B：返回前端可消费的 summary（cwd + 标题 + mtime/size），
   // 面板侧栏按 cwd 过滤合并。同级补全项 1：摘要只读 transcript 头部 +
   // 缓存（与编排 dep 共用同一入口，不再注入整文件读取器）
-  ipcMain.handle(CODEBUDDY_CHANNELS.SCAN_SESSIONS, async (_, { homeDir, limit } = {}) => {
+  ipcMain.handle(CODEBUDDY_CHANNELS.SCAN_SESSIONS, async (_, { homeDir, limit, cwd } = {}) => {
     const summaries = buildCodebuddySessionSummaries({
       homeDir,
       limit: Number(limit) || 100,
+      // 带上 cwd：先按映射目录预筛再截断。不带 cwd 时是「全局限量」（上线前审查 D4）——
+      // 别的项目里较新的会话会把本项目的会话挤出前 N 条，渲染端再按 cwd 过滤就少了
+      cwd: typeof cwd === 'string' ? cwd.trim() : '',
     });
     return { sessions: summaries };
   });
@@ -283,6 +287,12 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     const resolved = locateCodebuddyTranscript({ cliSessionId, filePath });
     let deletedTranscript = false;
     if (resolved && fs.existsSync(resolved)) {
+      // 上线前审查 D5：filePath 来自渲染端 / 面板状态，可能是任意路径。只删
+      // ~/.codebuddy/projects/ 之内的 .jsonl；不合规则整条删除请求拒绝（记录也不动），
+      // 不能出现「文件没删、登记行却没了」的半删状态
+      if (!isCodebuddyTranscriptPath(resolved)) {
+        return { ok: false, error: 'invalid_transcript_path', deletedTranscript: false, deletedRecords: 0, dbDeleted: false };
+      }
       fs.unlinkSync(resolved);
       deletedTranscript = true;
     }
@@ -330,9 +340,10 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       });
       // ok 判定与既有语义逐字一致（transcript 或 registry 记录任一命中）
       return {
-        ok: result.deletedTranscript || result.deletedRecords > 0,
+        ok: Boolean(result.ok ?? (result.deletedTranscript || result.deletedRecords > 0)),
         deletedTranscript: result.deletedTranscript,
         deletedRecords: result.deletedRecords,
+        ...(result.error ? { error: result.error } : {}),
       };
     } catch (e) {
       return { ok: false, error: e?.message || String(e), deletedTranscript: false, deletedRecords: 0 };

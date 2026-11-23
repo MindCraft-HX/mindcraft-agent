@@ -557,3 +557,107 @@ test('D3: LOGIN_START injects a login-storage fingerprint reader (none → entry
 
   await loginCancel()
 })
+
+// ---------------------------------------------------------------------------
+// D4 / D5：SCAN_SESSIONS 透传 cwd；DELETE_SESSION 只删 projects/ 之内的 .jsonl
+// ---------------------------------------------------------------------------
+
+const scanSessions = handlers[CODEBUDDY_CHANNELS.SCAN_SESSIONS]
+const deleteSession = handlers[CODEBUDDY_CHANNELS.DELETE_SESSION]
+assert.ok(scanSessions && deleteSession, 'SCAN_SESSIONS / DELETE_SESSION handlers must be registered')
+
+/** 在 home 下的映射目录里落一份 transcript（mtime 可控） */
+function seedTranscript(home, cwd, id, mtime) {
+  const dir = path.join(getCodebuddyProjectsDir(home), mappedProjectDirName(cwd))
+  fs.mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, `${id}.jsonl`)
+  fs.writeFileSync(file, `${JSON.stringify({ type: 'session-meta', sessionId: id, cwd })}\n`)
+  fs.utimesSync(file, mtime, mtime)
+  return file
+}
+
+test('D4: SCAN_SESSIONS passes cwd through so a project keeps its own sessions under the global limit', async () => {
+  const now = Date.now()
+  const seen = []
+  for (const [i, id] of ['a1', 'a2', 'a3'].entries()) seen.push(seedTranscript(tmpHome, 'D:\proj-a', id, new Date(now + i * 1000)))
+  for (const [i, id] of ['b1', 'b2', 'b3'].entries()) seen.push(seedTranscript(tmpHome, 'D:\proj-b', id, new Date(now + 10000 + i * 1000)))
+
+  // 不带 cwd（旧行为）：全局 top-3 全是 B 的
+  const global = await scanSessions({}, { limit: 3 })
+  assert.deepEqual(global.sessions.map(s => s.cliSessionId), ['b3', 'b2', 'b1'])
+  // 带 cwd：先预筛再截断
+  const scoped = await scanSessions({}, { limit: 3, cwd: 'D:\proj-a' })
+  assert.deepEqual(scoped.sessions.map(s => s.cliSessionId), ['a3', 'a2', 'a1'])
+  assert.ok(scoped.sessions.every(s => s.cwd === 'D:\proj-a'))
+  assert.deepEqual(scoped.sessions.map(s => s.filePath), seen.slice(0, 3).reverse())
+  // 非字符串 / 空白 cwd 等价于不带（不抛、不改变旧行为）
+  assert.deepEqual((await scanSessions({}, { limit: 3, cwd: '   ' })).sessions.map(s => s.cliSessionId), ['b3', 'b2', 'b1'])
+  assert.deepEqual((await scanSessions({}, { limit: 3, cwd: 42 })).sessions.map(s => s.cliSessionId), ['b3', 'b2', 'b1'])
+  // 不带 limit：默认 100 条（同一 harness 里其它用例落过 transcript，只断言这 6 条都在）
+  const all = new Set((await scanSessions({}, {})).sessions.map(s => s.cliSessionId))
+  for (const id of ['a1', 'a2', 'a3', 'b1', 'b2', 'b3']) assert.equal(all.has(id), true, id)
+})
+
+test('D4: the panel asks the main process for a cwd-scoped scan (source contract)', () => {
+  const panel = fs.readFileSync(path.join(__dirname, '..', 'packages', 'agent', 'src', 'components', 'codeBuddy', 'index.vue'), 'utf8')
+  assert.match(panel, /codebuddyScanSessions\?\.\(\{ cwd: cwd \|\| '' \}\)/)
+  assert.match(panel, /async function loadProjectChatsFromScan\(proj, cwd\) \{\s*const summaries = await fetchCodebuddyScanSummaries\(cwd\)/)
+  assert.match(panel, /const summaries = await fetchCodebuddyScanSummaries\(project\.cwd\)/)
+  assert.doesNotMatch(panel, /fetchCodebuddyScanSummaries\(\)/, '没有不带 cwd 的调用点')
+})
+
+test('D5: DELETE_SESSION refuses a transcript path outside ~/.codebuddy/projects and leaves everything in place', async () => {
+  const sessionRegistry = require(path.join(ELECTRON_DIR, 'sessionRegistry.js'))
+  const outside = path.join(tmpHome, 'outside-transcript.jsonl')
+  fs.writeFileSync(outside, 'keep me')
+  const chatKey = 'codebuddy-session-outside-transcript'
+  assert.equal(sessionRegistry.setSessionTitle(chatKey, 'keep', { agent: 'codebuddy', cliSessionId: 'outside-transcript', cwd: tmpHome }).ok, true)
+
+  const res = await deleteSession({}, { filePath: outside, cliSessionId: 'outside-transcript', chatKey })
+
+  assert.equal(res.ok, false)
+  assert.equal(res.error, 'invalid_transcript_path')
+  assert.equal(res.deletedTranscript, false)
+  assert.equal(fs.existsSync(outside), true, 'projects/ 之外的文件不能被删')
+  assert.ok(sessionRegistry.findSessionRecordByProvider({ agent: 'codebuddy', cliSessionId: 'outside-transcript' }), '拒绝时不留半删状态：登记表记录不动')
+})
+
+test('D5: DELETE_SESSION refuses non-jsonl files and .. traversal even when they sit next to projects/', async () => {
+  const projectsDir = getCodebuddyProjectsDir(tmpHome)
+  fs.mkdirSync(path.join(projectsDir, 'd-proj'), { recursive: true })
+  const notJsonl = path.join(projectsDir, 'd-proj', 'important.db')
+  const traversal = path.join(tmpHome, '.codebuddy', 'config.jsonl')
+  fs.writeFileSync(notJsonl, 'keep me')
+  fs.writeFileSync(traversal, 'keep me')
+
+  // 字面上从 projects/ 里出发，归一后落在 projects/ 之外
+  const disguised = path.join(projectsDir, 'd-proj', 'sub', '..', '..', '..', 'config.jsonl')
+  assert.equal(path.resolve(disguised), path.resolve(traversal))
+  for (const [label, target] of [['non-jsonl', notJsonl], ['traversal', disguised]]) {
+    const res = await deleteSession({}, { filePath: target, chatKey: `codebuddy-session-${label}` })
+    assert.equal(res.ok, false, label)
+    assert.equal(res.error, 'invalid_transcript_path', label)
+  }
+  assert.equal(fs.existsSync(notJsonl), true)
+  assert.equal(fs.existsSync(traversal), true)
+})
+
+test('D5: DELETE_SESSION still deletes a real transcript inside ~/.codebuddy/projects', async () => {
+  const file = seedTranscript(tmpHome, 'D:\proj-d5', 'd5-inside', new Date())
+  const res = await deleteSession({}, { filePath: file, cliSessionId: 'd5-inside', chatKey: 'codebuddy-session-d5-inside' })
+  assert.equal(res.ok, true)
+  assert.equal(res.deletedTranscript, true)
+  assert.equal(res.error, undefined)
+  assert.equal(fs.existsSync(file), false)
+})
+
+test('D5: deleting a chat whose transcript is already gone keeps clearing records (no false refusal)', async () => {
+  // transcript 不存在 → 没有「删文件」这一步，登记表照常清理（草稿会话 / 已被外部删除）
+  const sessionRegistry = require(path.join(ELECTRON_DIR, 'sessionRegistry.js'))
+  assert.equal(sessionRegistry.setSessionTitle('codebuddy-session-gone', 'x', { agent: 'codebuddy', cliSessionId: 'gone', cwd: tmpHome }).ok, true)
+  const res = await deleteSession({}, { filePath: path.join(tmpHome, 'nope', 'gone.jsonl'), cliSessionId: 'gone', chatKey: 'codebuddy-session-gone' })
+  assert.equal(res.ok, true, '登记表记录命中')
+  assert.equal(res.deletedTranscript, false)
+  assert.equal(res.deletedRecords > 0, true)
+  assert.equal(sessionRegistry.findSessionRecordByProvider({ agent: 'codebuddy', cliSessionId: 'gone' }), null)
+})
