@@ -261,6 +261,7 @@ import {
   isCodebuddyTurnLocked,
   mergeCodebuddyUpdatedAt,
   mergeScannedChatsPreservingRuntime,
+  inheritCodebuddyUserTitles,
   restoreCodebuddyActiveRuns,
   sanitizeCodebuddyPersistedMetrics,
 } from './utils/codebuddyRuntimeState.mjs'
@@ -1047,7 +1048,11 @@ async function fetchCodebuddyScanSummaries() {
 async function loadProjectChatsFromScan(proj, cwd) {
   const summaries = await fetchCodebuddyScanSummaries()
   const scoped = summaries.filter(s => _normCwd(s.cwd) === _normCwd(cwd))
-  const nextChats = scoped.map(s => buildChatFromSessionSummary(s))
+  // 用户改名只落在面板状态（C3）：扫描重建 chat 对象时按 cliSessionId 继承
+  const nextChats = inheritCodebuddyUserTitles(
+    scoped.map(s => buildChatFromSessionSummary(s)),
+    proj.chats,
+  )
   const mergedChats = mergeScannedChatsPreservingRuntime(proj.chats, nextChats, {
     activeChatId: activeChatId.value,
   })

@@ -2,9 +2,11 @@
 
 /**
  * 上线前审查 C1：重启后 / 侧栏扫描出的会话续聊必须 resume 原 CLI 会话。
+ * 同一 harness 顺带覆盖主进程 IPC 层的其它审查项：C3（RENAME_SESSION）、
+ * C5（能力探测窗口内中止）。
  *
  * 加载真实 codebuddyAgent.js，stub 掉 electron、CLI 客户端、能力探测与
- * 转写目录（指向临时 home），直接调用注册到 ipcMain 的 AGENT_QUERY handler。
+ * 转写目录（指向临时 home），直接调用注册到 ipcMain 的 AGENT_QUERY 等 handler。
  * 不启动 codebuddy CLI，不发任何模型请求。
  */
 
@@ -341,4 +343,34 @@ test('C5: a failed probe releases the pending registration and still rejects AGE
   } finally {
     capabilityOutcome = null
   }
+})
+
+// ---------------------------------------------------------------------------
+// C3：改名必败
+// ---------------------------------------------------------------------------
+
+const renameSession = handlers[CODEBUDDY_CHANNELS.RENAME_SESSION]
+assert.ok(renameSession, 'RENAME_SESSION handler must be registered')
+
+test('C3: rename without a registry record is not an error — the title lives in panel state', async () => {
+  // 修复前：{ success:false, error:'registry session not found' } → 渲染端报错并放弃改名
+  const res = await renameSession({ sender: makeSender() }, { sessionId: 'cli-unregistered', title: '重构计划' })
+  assert.equal(res.success, true)
+  assert.equal(res.error, undefined)
+  assert.equal(res.registryUpdated, false, '如实告知：登记表没有改，名字由面板状态承载')
+})
+
+test('C3: rename with a registry record keeps the original path (title written to the registry)', async () => {
+  const sessionRegistry = require(path.join(ELECTRON_DIR, 'sessionRegistry.js'))
+  const seeded = sessionRegistry.setSessionTitle('codebuddy-session-cli-registered', 'seed title', {
+    agent: 'codebuddy', cliSessionId: 'cli-registered', cwd: tmpHome,
+  })
+  assert.equal(seeded.ok, true)
+  const res = await renameSession({ sender: makeSender() }, { sessionId: 'cli-registered', title: '重构计划' })
+  assert.equal(res.success, true)
+  assert.equal(res.registryUpdated, true)
+  const record = sessionRegistry.findSessionRecordByProvider({ agent: 'codebuddy', cliSessionId: 'cli-registered' })
+  assert.equal(record?.chatKey, 'codebuddy-session-cli-registered')
+  assert.equal(record?.title, '重构计划', '命中登记表：原链路照常把标题写回')
+  assert.equal(record?.titleSource, 'user')
 })

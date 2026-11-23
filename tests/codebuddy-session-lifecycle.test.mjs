@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 
 import {
   applyCodebuddyMetrics,
   buildPersistableCodebuddyChat,
   claimCodebuddySessionForSend,
+  inheritCodebuddyUserTitles,
   isCodebuddyTurnLocked,
   markCodebuddyAborted,
   markCodebuddyAbortRequested,
@@ -236,6 +238,51 @@ test('mergeScannedChatsPreservingRuntime keeps locked and unbound runtime chats'
   assert.deepEqual(merged.map(c => c.id), [
     'chat-cb-2', 'chat-cb-3', 'chat-cb-1', 'chat-cb-draft', 'chat-cb-restored',
   ])
+})
+
+// ---------------------------------------------------------------------------
+// C3：改名落在面板状态后，侧栏刷新 / 重启 / 扫描重建都不得丢
+// ---------------------------------------------------------------------------
+
+test('C3: rebuilding the sidebar from a scan inherits user renames by cliSessionId', () => {
+  const existing = [
+    { id: 'chat-12', cliSessionId: 'cli-a', name: '我的命名', _userRenamed: true, titleSource: 'user' },
+    { id: 'chat-13', cliSessionId: 'cli-b', name: '自动标题', _userRenamed: false, titleSource: 'provider' },
+  ]
+  const scanned = [
+    { id: 'chat-cli-a', cliSessionId: 'cli-a', name: '首条用户消息截断', _userRenamed: false, titleSource: 'provider' },
+    { id: 'chat-cli-b', cliSessionId: 'cli-b', name: '另一条自动标题', _userRenamed: false, titleSource: 'provider' },
+    { id: 'chat-cli-c', cliSessionId: 'cli-c', name: '新扫出的会话', _userRenamed: false, titleSource: 'provider' },
+  ]
+  const next = inheritCodebuddyUserTitles(scanned, existing)
+  assert.equal(next.length, 3)
+  assert.deepEqual(next[0], {
+    id: 'chat-cli-a', cliSessionId: 'cli-a', name: '我的命名', _userRenamed: true, titleSource: 'user',
+  })
+  assert.equal(next[1], scanned[1], '没有用户改名的 chat 保持原引用')
+  assert.equal(next[2], scanned[2])
+  assert.equal(scanned[0].name, '首条用户消息截断', '入参不被改写')
+
+  // 没有任何用户改名：原数组原样返回
+  assert.equal(inheritCodebuddyUserTitles(scanned, [existing[1]]), scanned)
+  assert.equal(inheritCodebuddyUserTitles(scanned, []), scanned)
+  assert.deepEqual(inheritCodebuddyUserTitles([], existing), [])
+})
+
+test('C3: the panel keeps user titles across refresh, restart and scan rebuild (source contract)', () => {
+  const panel = fs.readFileSync(
+    new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url),
+    'utf8',
+  )
+  // 侧栏刷新：已有 chat 对象上的用户改名不被扫描标题覆盖
+  assert.match(panel, /if \(!cached\._userRenamed && summary\.title\) cached\.name = summary\.title/)
+  // 重启：面板状态恢复时带回 name / titleSource / _userRenamed
+  assert.match(panel, /titleSource: c\.titleSource \|\| \(c\._userRenamed \? 'user' : ''\),\s*_userRenamed: Boolean\(c\._userRenamed\),/)
+  // 扫描重建（选目录 / 控制台跳转）：按 cliSessionId 继承
+  assert.match(panel, /inheritCodebuddyUserTitles\(\s*scoped\.map\(s => buildChatFromSessionSummary\(s\)\),\s*proj\.chats,?\s*\)/)
+  // 渲染端：IPC 成功才落面板状态（失败仍报错返回）
+  assert.match(panel, /if \(!result\?\.success\) \{\s*ElMessage\.error\(result\?\.error \|\| t\('agent\.renameFailed'\)\)\s*return\s*\}\s*\} catch \(e\) \{\s*ElMessage\.error\(e\?\.message \|\| t\('agent\.renameFailed'\)\)\s*return/)
+  assert.match(panel, /chat\.name = newName\s*chat\._userRenamed = true\s*chat\.titleSource = 'user'/)
 })
 
 console.log('codebuddy session lifecycle test passed')

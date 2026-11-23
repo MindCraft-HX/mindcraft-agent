@@ -341,7 +341,13 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       if (!record?.chatKey) {
         record = findSessionRecordByProvider({ agent: 'codebuddy', cliSessionId: sessionId });
       }
-      if (!record?.chatKey) return { success: false, error: 'registry session not found' };
+      if (!record?.chatKey) {
+        // 面板会话通常没有登记表记录：codebuddy 无 SQLite 扫描绑定链路，记录只经
+        // 编排等外部途径写入。查不到不是失败——名字落在面板状态（chat.name /
+        // _userRenamed / titleSource，随面板状态持久化）。修复前这里返回
+        // success:false，渲染端据此报错并放弃改名（上线前审查 C3：改名必败）
+        return { success: true, registryUpdated: false };
+      }
       const titleArgs = {
         agent: 'codebuddy',
         cwd: record.cwd,
@@ -352,7 +358,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       if (db) result = setRepoSessionTitle(db, record.chatKey, title, titleArgs);
       if (!result?.ok) result = setRegistrySessionTitle(record.chatKey, title, titleArgs);
       if (result?.ok && db) await persistDb();
-      return { success: Boolean(result?.ok), error: result?.error };
+      return { success: Boolean(result?.ok), error: result?.error, registryUpdated: Boolean(result?.ok) };
     } catch (e) {
       return { success: false, error: e?.message || 'unknown' };
     }

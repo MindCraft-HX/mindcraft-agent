@@ -77,6 +77,33 @@ export function applyCodebuddyMetrics(tab, data = {}) {
 
 export const mergeScannedChatsPreservingRuntime = lifecycle.mergeScannedChatsPreservingRuntime
 
+/**
+ * 扫描重建侧栏时继承用户改名（上线前审查 C3）。
+ *
+ * codebuddy 会话通常没有登记表记录，RENAME_SESSION 查不到记录时名字只落在面板
+ * 状态（chat.name / _userRenamed / titleSource）。refreshProjectSessionsInBackground
+ * 复用既有 chat 对象所以天然保留；loadProjectChatsFromScan（选目录 / 控制台跳转）
+ * 会用扫描结果重建 chat 对象——这里按 cliSessionId 把用户改名带到新对象上。
+ * 返回新数组；命中的 chat 返回带用户标题的副本，其余保持原引用。
+ */
+export function inheritCodebuddyUserTitles(scannedChats = [], existingChats = []) {
+  const userTitles = new Map()
+  for (const chat of Array.isArray(existingChats) ? existingChats : []) {
+    const cliSessionId = String(chat?.cliSessionId || '').trim()
+    if (!cliSessionId) continue
+    if (chat._userRenamed || chat.titleSource === 'user') {
+      if (chat.name) userTitles.set(cliSessionId, chat.name)
+    }
+  }
+  if (!userTitles.size) return scannedChats
+  return (Array.isArray(scannedChats) ? scannedChats : []).map(chat => {
+    if (chat?._userRenamed || chat?.titleSource === 'user') return chat
+    const userName = userTitles.get(String(chat?.cliSessionId || '').trim())
+    if (!userName) return chat
+    return { ...chat, name: userName, _userRenamed: true, titleSource: 'user' }
+  })
+}
+
 export const sanitizeCodebuddyPersistedMetrics = sanitizeSessionPersistedMetrics
 
 export function buildPersistableCodebuddyChat(chat = {}) {
