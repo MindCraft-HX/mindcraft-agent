@@ -220,10 +220,14 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import ConfirmDialog from '../../agentCommon/components/ConfirmDialog.vue'
+import {
+  isPortPreviewCurrent,
+  resolvePortCommitSource,
+} from '../utils/channelPortModel.mjs'
 import {
   computeLoginBadge,
   computeLoginFailureText,
@@ -594,8 +598,16 @@ async function saveApiConfig() {
 const portSources = ref([])
 const portSourceIdx = ref(-1)
 const portPreview = ref(null)
+/** 预览所针对的渠道（发起预览时的快照）：「写入」必须落在它身上，不能用当前选中项 */
+const portPreviewSource = ref(null)
 const portPreviewing = ref(false)
 const portCommitting = ref(false)
+
+// 下拉改选 / 渠道列表重载：旧预览卡片不再对应当前选中项，连同卡片里的「写入」按钮一起清掉
+watch(portSourceIdx, () => {
+  portPreview.value = null
+  portPreviewSource.value = null
+})
 
 async function loadPortSources() {
   try {
@@ -633,18 +645,29 @@ async function previewPort() {
   if (!src) return
   portPreviewing.value = true
   portPreview.value = null
+  portPreviewSource.value = null
   try {
     const result = await window.electronAPI?.codebuddyPortChannelPreview?.({ provider: toProviderRow(src) })
+    // 预览在途期间下拉改选 / 渠道列表重载：结果不属于当前选中项，作废
+    if (!isPortPreviewCurrent({ sources: portSources.value, selectedIndex: portSourceIdx.value, requestedSource: src })) return
     portPreview.value = result || { ok: false, reason: 'empty' }
+    portPreviewSource.value = src
   } catch (e) {
+    if (!isPortPreviewCurrent({ sources: portSources.value, selectedIndex: portSourceIdx.value, requestedSource: src })) return
     portPreview.value = { ok: false, reason: e?.message || String(e), warnings: [], candidates: [] }
+    portPreviewSource.value = src
   } finally {
     portPreviewing.value = false
   }
 }
 
 async function commitPort() {
-  const src = portSources.value[portSourceIdx.value]
+  // 写入的是「预览卡片对应的那个渠道」，不是点击写入那一刻下拉里的选中项（上线前审查 D8）
+  const src = resolvePortCommitSource({
+    sources: portSources.value,
+    selectedIndex: portSourceIdx.value,
+    previewSource: portPreviewSource.value,
+  })
   if (!src || !portPreview.value?.ok) return
   const ok = await confirmDialogRef.value?.open({
     message: t('agent.cbPortCommitConfirm', { name: src.name || '' }),
@@ -664,6 +687,7 @@ async function commitPort() {
     }
     ElMessage.success(t('agent.cbPortCommitDone'))
     portPreview.value = null
+    portPreviewSource.value = null
     await loadApiConfig()
     emit('providerActivated')
   } catch (e) {
