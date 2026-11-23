@@ -89,10 +89,9 @@
 
 ### 2.3 Git 约定
 
-- 开发分支：`feature/codebuddy-provider`（自 `develop` 切出，方案文档已随分支提交）。
+- 开发分支：`feature/codebuddy-provider`，在主工作目录检出开发（自 `develop` 切出，方案文档已随分支提交）。
 - 按阶段分批提交，提交信息遵循项目现有风格（`feat(codebuddy): ...` / `fix(codebuddy): ...`）。
-- 不 push、不合回 develop，除非用户明确要求。
-- 2026-11-23 起：开发目录改为 git worktree `mindcraft-agent-codebuddy`（同仓独立检出本分支），主目录停 `develop` 归另一会话使用——主目录只读参考，不写不构建；`develop` 已提交的主线更新经 `git merge develop` 同步进本分支；`node_modules` 为指向主目录的 junction，共享依赖，禁止删除/重装，尽量不新增依赖。
+- 不 push。`develop` 是主线：develop 有新提交就合并进本分支；用户验收后才合回 develop。
 
 ### 2.4 明确不做
 
