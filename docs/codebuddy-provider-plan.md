@@ -338,6 +338,42 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 
   门禁：npm test 两段 846+440=1286 绿 / test:contract 940 绿 / vite build 退出码 0。冒烟项追加 A.9（#17-19）。
 - 2026-11-23 上线前审查 · 补充项（编排跨 provider 回退收紧）：`matchSessionWithFallback` 的"本池未命中"回退循环自 P3 起遍历 `PROVIDERS` 全部其余池（含 codebuddy），claude/codex 指挥会话因此与 develop 产生三种结果差异——①本池与老 provider 池均未命中、codebuddy 池唯一命中：develop 自动新建，被路由到 codebuddy；②老 provider 唯一命中、codebuddy 也唯一命中：develop 能跨过去，报"多个 provider 均命中"；③codebuddy 池只有近似候选：develop 自动新建，报错且不新建。修复：新增 `LEGACY_FALLBACK_PROVIDERS = ['claude','codex']`，回退循环改为 `fallbackPool = provider === 'codebuddy' ? PROVIDERS : LEGACY_FALLBACK_PROVIDERS`——claude/codex 指挥会话只在两个老 provider 间回退（与 develop 逐项一致），codebuddy 池只在显式 `provider:"codebuddy"` 时参与（此时回退到 claude/codex 的现状保持）；"命中的登记表条目属于另一 provider 则跟随"分支、工具描述文案、返回结构均未动。测试：`tests/orchestrator-codebuddy.test.cjs` 35→42 用例（原"claude 池未命中 → codebuddy 池唯一命中自动跟随"改为断言不回退、保持自动新建；补 codex 指挥会话同款、老 provider 与 codebuddy 各唯一命中时照常跨到老 provider、codebuddy 近似候选不阻止自动新建、codebuddy 指挥会话回退 claude/codex 各一条、`session-orch-cdx-*` 指挥会话按 codex 推送汇报）；变异验证：回退循环改回 `PROVIDERS` 后新增的 4 条 claude/codex 用例全部失败。orchestrator 四套件 42+45+26+28 全绿（claude/codex 既有用例零改动）。A.9 #15 预期同步修正。
+- 2026-11-23 上线前审查 · 第一批（`0ffaa80`，修复影响 claude / codex 的三处共享代码回归）：
+  - S1 codeX `HistorySidebar` 的历史会话快捷键门禁写死 `AGENT_KEY='codex'`，codeBuddy 面板复用该组件却没传 agent key——codeBuddy 面板先挂载时，codex 激活态下两个侧栏实例都认为自己启用，`history.nextSession / prevSession / openSession` 被隐藏的 codeBuddy 侧栏抢走。新增 prop `agentKey`（默认 `'codex'`），codeBuddy 传 `agent-key="codeBuddy"`，codeX 不传、行为不变。
+  - S2 codeBuddy/index.vue 全局样式引用了不存在的变量 `--cc-hljs-built_in`（应为 `--cc-hljs-built-in`）。该规则非 scoped 且带 `!important`，CodeBuddy 标签打开过一次后会压掉 claude / codex 代码块的内置函数高亮。
+  - S3 `settings.importSuccessSummary` / `settings.exportDone` 两个既有 key 被改值，claude / codex 的导入导出提示固定多出「CodeBuddy 0 项」。恢复 develop 原文，新增 `importSuccessSummaryWithCodebuddy` / `exportDoneWithCodebuddy`，ImportConfig 仅在 codebuddy 数量 > 0 时使用新 key。
+  - 测试：shared-settings-provider-notification +2（S1 用真实 shortcut store 做行为回归，覆盖两种挂载顺序；S2 校验全局高亮规则引用的变量在四个主题中都有定义）、codebuddy-config-export-import +1。
+- 2026-11-23 上线前审查 · C 批（会话生命周期，6 提交）：
+  1. `0674445` C1 续聊 resume 原 CLI 会话：AGENT_QUERY payload 带 cliSessionId（绑定只在主进程内存，重启后旧会话的第一条消息此前会新开会话、丢掉全部上下文）。新会话首轮 system/init 的 session_id 立即写回 tab 并节流落盘（不等 AGENT_DONE）；AGENT_DONE 按最终 cliSessionId 重新定位 transcript 并带 filePath，空值不清掉已有绑定；续聊目标在 CLI 侧不存在时，只在「system/init 回了另一个 session_id」这一可靠形态回落到新会话并推送提示，CLI 报错 / 崩溃 / 无 result 事件按失败给出明确错误。新增 `tests/codebuddy-agent-resume.test.cjs`（真实 codebuddyAgent + stub CLI，不启动 CLI、不发模型请求）与 `tests/codebuddy-agent-stream.test.mjs`。
+  2. `da55ac7` C2 spawn 失败不再永久挂起：child 'error' 时一并结束 exit promise（spawn 失败时 Node 只发 'error' 不发 'exit'，修复前会话锁永不释放）；spawn 错误包一层写明可执行文件路径与工作目录的说明（不带 env，密钥不进错误文本）；child.stdin 加 'error' 监听，EPIPE / EOF 不再成为主进程未捕获异常。
+  3. `d26f867` C3 侧栏改名不再因登记表无记录而必败：RENAME_SESSION 查不到登记表记录返回 `success:true + registryUpdated:false`，名字落在面板状态；`inheritCodebuddyUserTitles` 按 cliSessionId 把用户改名带到扫描重建的 chat 对象上。
+  4. `a550a4f` C4 实时工具卡完成事件不带 arguments 时不再清空预览（只推进状态；与历史映射 codebuddyHistoryEvents 同款规则）。
+  5. `7d0f552` C5 能力探测窗口内点「停止」不再丢失中止：AGENT_QUERY 在 await 能力探测之前先登记 run；探测期间已中止则不启动 CLI，直接补发 AGENT_DONE(aborted)；探测失败撤掉登记、不留幽灵运行态。
+  6. `575229f` C6 导入 / 导出与运行时渠道配置打通：导出时 SQLite 无 codebuddy 行则从运行时 conf 合成一条（includeSecrets=false 时 key 照既有规则清空）；导入提交成功后把本次导入的激活渠道写进运行时 conf，脱敏文件（key 为空）不清掉正在使用的 key，只落 SQLite 并给出提示；`writeCodebuddyRequestRuntime` 抽出共用。claude / codex 路径不变。
+- 2026-11-24 上线前审查 · D 批（主进程 / 设置页 / 面板，12 提交）：
+  1. `c4d2e8d` D1 应用内授权窗口加固：独立内存 partition（`codebuddy-auth`，不与主窗口共享 cookie / 存储 / 权限授予），该 session 的权限请求与权限检查一律拒绝；setWindowOpenHandler 一律 deny（https 链接改道系统浏览器，其余丢弃）；导航 / 重定向只放行 https；page-title-updated 不生效；登录成功 / 取消 / 失败 / 超时统一关窗。
+  2. `e892c32` D2 / D3：登录失败原因留在界面——LOGIN_START 如实返回 `{ ok:false, reason:'login_failed', failureReason, error }`（此前同步失败被顶成 `{ ok:true, state:'exited' }`），start() 抛错时释放 loginHostInstance，渲染端失败时原地保留原因直到用户下次操作（+5 个 codebuddy 专属 i18n key）；登录 ② 信号加指纹基线（`readLoginStorageFingerprint`：文件名 / 大小 / mtime / 摘要，不含内容本身），只在「从无到有」或「内容变化」时成立。
+  3. `d7ad671` D4 / D5：SCAN_SESSIONS 透传 cwd，先按映射目录预筛再截断（此前渲染端不带 cwd，全局 top-100 会被别的项目里较新的会话占满）；`isCodebuddyTranscriptPath`（绝对路径 + .jsonl + realpath 后位于 `~/.codebuddy/projects/` 之内，Windows 不区分大小写），删除链路对「存在且不合规」的 transcript 路径整条拒绝（`invalid_transcript_path`，不留半删状态）。
+  4. `b68b952` D7 能力探测按选项簇匹配（长短名顺序、分隔符、占位符、缩进换行风格不影响判定），结果增加 `missing`，不兼容提示带版本号与缺失参数；不兼容结果只缓存 30s（CLI 升级后不必重启应用）。
+  5. `b968485` D6 发送前检查失败回 `accepted:false`（reason ∈ cli_not_found | cli_incompatible | cli_probe_failed）并如实显示原因（`agent.codebuddySendRejected`，进入 IPC 前对当前 API Key 打码）；编排目标会话补一条可见原因并补发 AGENT_DONE(failed)；编排器仅 codebuddy 分支的启动窗口放宽到 8s，claude / codex 仍是 3s、运行中互斥文案逐字不变。
+  6. `7301304` D10 输入 dock 锚点改用注册表 agent key（`codeBuddy`），终端 dock 可附着到输入区；仅改 codebuddy 面板自身。
+  7. `c57c536` D12 实时视图里非 0 退出的 shell 命令标红（`exit_code === 1` 视为 failed，与历史映射同一判定）；applyToolResult 改按本卡的作用域 id（runId:call_id）回填（此前永远查不到、整个回填空转）。
+  8. `38b52eb` D9 preload `onCodebuddyLoginState` 返回解绑函数，设置页卸载时监听不再泄漏（此前每开关一次共享设置页多泄漏一个，之后每次登录成功多弹一条 toast）。
+  9. `c004f3e` D8 渠道移植「预览 A、写入 B」：预览时记下所针对的渠道，写入只落在它身上；下拉改选 / 渠道列表重载清掉旧预览卡片与「写入」按钮；在途预览迟到的结果作废。判定抽成纯函数 `channelPortModel.mjs`。
+  10. `760d459` P2-1 / E7 设置里改默认模型 / 移植渠道后，已有会话跟着用新模型：新默认模型写回所有项目的所有空闲会话，运行中的会话不动；发送前与当前默认模型对齐。此前旧模型 ID 在新渠道上不存在，会话直接不可用。
+  11. `ed90769` D11 品牌文案不再指向 Codex / Claude：设置页安装 / 更新 / 检查新版本 / 路径占位符、状态栏压缩提示、空态改用 CodeBuddy 专属 key（zh / en 各 9 个，全部新增）；错误气泡的兜底文案走 i18n；复用的 codeX `MessageList` 增加 3 个可选 prop（默认值 = codeX 原样）。新增 `tests/codebuddy-i18n.test.mjs`。
+  12. `9079775` D13 历史视图：call_id 配对只在当前轮次内找（不再把新一轮的工具并进前一轮的同名卡）；轮次收尾时没等到完成事件的工具卡按「已结束」显示（被中止 / 崩溃的轮次不再永远转圈）。
+- 2026-11-24 上线前审查 · E 批与 P3 收尾（6 提交）：
+  1. `d9b553b` P3-7 登录进行中重开设置页不丢授权卡片（LOGIN_GET_STATUS 新增 `loginProgress`，already_running 同样带回进度）；P3-1 embedded（共享设置）下面板不再常驻第二个设置页实例（此前一次登录成功触发两遍 handleProviderActivated）；P3-8 删除失败如实提示并保留侧栏条目（`agent.codebuddyDeleteFailed`，此前条目直接移除、下次扫描又「复活」）；P3-11 编排 ensure-session 用 `findProjectByCwd`（斜杠方向 / 尾斜杠 / 大小写归一）找项目。新增 `tests/codebuddy-panel-wiring.test.mjs`。
+  2. `84cc7a6` E6 / E5：AGENT_ABORT 对已收尾的会话回 `{ ok:false, reason:'not_running' }` 且不发任何消息，停止进行中重复点回 `already_aborting`（此前对已结束的会话点停止会下发 system/abort，之后再没有 AGENT_DONE，标签页永久锁在收尾中）；`abortActiveCodebuddyRun` 在 streamClosed 时直接返回。run 收尾后置空 thread（放手 CLI 客户端的环境变量副本 / 鉴权 / stderr 缓冲），条目保留到会话删除。
+  3. `dfa52f4` E1 长会话历史截断保留最新的一段：historyReader 超过 maxLines（20000 行）时保留最新的行（此前保留最早的行，聊得久的会话重新打开只能看到会话开头），窗口起点对齐到第一条 user 消息、整轮起显示；meta 增加 `totalLines / skippedLines / truncated`；同步与流式两个读取口共用 `ingestTranscriptWindow`。抽查 34.5 MB / 10.8 万行的合成 transcript：同步 85 ms、流式 163 ms，两者事件与 meta 一致。
+  4. `0fa4cfe` E2 / E3 / E4：会话列表落盘失败不再被吞掉（`writePanelState` 返回 `{ ok, error }`，连续失败只报第一次，`agent.codebuddyPersistFailed`）；「检查更新」带时限（新模块 `latestVersion.js`：单请求 5s、整体 8s，非 200 / 响应体超 256KB / JSON 解析失败都算失败，镜像站失败自动换官方源）；编排附件单图上限 20MB（超限的先看大小、不读入内存，并在目标会话留一条 system/notice）。新增 `tests/codebuddy-latest-version.test.mjs`。
+  5. `75fb601` P3-9 历史懒加载：加载失败不再当成空会话（保持未加载、提示原因 `agent.codebuddyHistoryLoadFailed`，切回这个会话 / 本轮结束时重试）；加载期间扣住目标会话的消息流（AGENT_DONE 也扣）并按原顺序回放，空闲后只把更早的磁盘历史按用户轮次对位接到内存消息前面（内存消息一条不动）；界面只保留最近 60 条，长会话 / 被截断的 transcript 在顶部给「更早的对话没有显示」提示（`agent.codebuddyHistoryTailOnly`），接上旧历史时视口停在原来在看的那条消息上；懒加载期间用户已切走则不抢回容器 / 滚动 / 焦点。规则抽成纯模块 `codebuddyHistoryHydration.mjs`，新增 `tests/codebuddy-history-hydration.test.mjs`。
+  6. `750d32b` P3-11 收尾：输入法组字时到期的排队消息改为 compositionend 之后再发（此前先把排队内容取走再发送、被挡回后这条消息就没了；这期间被停止或会话被删除的不再发）；运行中带图片 / 文件的消息不排队、内容原样留在输入框（`agent.codebuddyQueuedWithAttachments`）；主进程回 `not_running` 时停止直接回到空闲（不再等永远不会来的 AGENT_DONE）；面板卸载时清掉流 composable 里未到点的节流落盘。新增 `tests/codebuddy-composer-runtime.test.mjs`（把面板里的排队发送 / 停止函数抠出来真跑）。
+
+  门禁：各提交落地前都跑过受影响的测试文件，多数另做了变异核对（把修复撤掉后，对应用例按预期失败）；`750d32b` 时 codebuddy 相关 27 个测试文件共 410 用例全绿，vite build 退出码 0。全量门禁与独立验收的复测结果见后续记录。
+
+  **已知局限（记录在案，不在本轮处理范围）**：① 用户在应用之外（自己的终端里用 CodeBuddy CLI）产生的对话，应用运行期间不会重新读取，重启后才出现；② 历史对位按「可见的用户轮次数」计算——内存里若有没被 CLI 接收的气泡（发送被拒时气泡保留），轮次数会比磁盘多，接点偏晚，少接几轮更早的（只补前缀、不替换，内存消息不会丢）；③ 界面是最近 60 条消息的滚动窗口，不是完整历史；④ 登录额度 / 配额展示（CLI 未暴露查询接口）、登录二维码在应用内另行渲染、Skills / MCP 同步属于 P4（未开始，等明确指示）；⑤ LOGIN_STATE 没有做 多窗口广播（单窗口不受影响）；⑥ codex 面板的「主进程已无 run 时停止不解锁」「组字期间排队消息丢失」是同样的旧行为，按约定本轮没有动 codex。
 
 ### A.9 合并后待冒烟清单（P2 门禁「手动冒烟」项，须在真实应用验证）
 
@@ -364,9 +400,41 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 | 17 | 会话控制台统一索引：重启后 Tab 栏含 codebuddy（同级补全项 2） | 在 codebuddy 面板建过项目 → 完全重启应用 → 打开会话控制台统一 Tab 栏 | 无需先挂载 codebuddy 面板，统一 Tab 栏直接出现 codebuddy 项目 Tab（来自 panel-state.json 索引，图标与其他 agent 一致）；点击可切到 codebuddy 面板并恢复对应会话 |
 | 18 | 共享设置切渠道后面板刷新（同级补全项 3） | 共享设置弹窗 → CodeBuddy 页签 → 激活/切换一个渠道 → 关闭弹窗回 codebuddy 面板 | 面板收到 `mindcraft-provider-activated`（agentType='codebuddy'）事件后自动刷新渠道状态与模型默认值，无需重开面板或重启应用；claude/codex 页签的原有刷新行为不变 |
 | 19 | 配置导出导入含 codebuddy 渠道（同级补全项 4） | 设置页「导出配置」→ 确认弹窗观察计数 → 导出 .sql → 再走「导入」选同一 .sql 观察预览 → 提交 | 确认弹窗出现「CodeBuddy 提供商：N 项」（N>0 时）；导入预览出现 CodeBuddy 分组、可逐项 add/rename/skip；提交后 codebuddy 渠道还原（名称/URL/模型/权限档/官网/备注），「隐藏密钥后导出」时还原的 key 为空且无明文密钥落盘新路径 |
+| 20 | 重启后续聊不分叉（C1，`0674445`） | 发两轮 → 完全退出应用 → 重开 → 侧栏点回该会话再发一句 | 懒加载出之前的两轮；新回答延续旧上下文（resume 原 CLI 会话，不是新开会话）；没有「CLI 未按原会话续聊」之类的提示 |
+| 21 | 首轮进行中退出应用（C1） | 新会话发出第一条后等几秒（让面板状态落盘）→ 轮次还在跑时完全退出 → 重开 | 该会话仍在侧栏；点回去再发消息，续的是同一个 CLI 会话 |
+| 22 | 工作目录被删 / 移走（C2，`da55ac7`） | 会话跑过一轮后，在资源管理器里把该会话的工作区目录改名或移走 → 回到该会话再发一条 | 给出写明可执行文件路径与工作目录的错误提示（不是裸 ENOENT）；会话解锁、不会一直转圈；错误文本里不出现任何密钥 |
+| 23 | 发送前检查失败的原因可见（D6 / D7，`b968485` / `b68b952`） | 设置页把 CLI 路径改成一个不存在的路径后发消息；再改回正确路径 | 提示「CodeBuddy 未能接收这条消息：…」并写明原因（找不到 CLI / 版本不兼容及缺失的参数），输入内容保留、会话不会卡在运行中；改回后可正常发送（找不到 CLI 不缓存，版本不兼容的结果最多缓存 30 秒） |
+| 24 | 冷启动后立刻停止（C5，`7d0f552`） | 应用启动后的第一个 codebuddy 会话直接发一条要跑一会儿的指令，发出后 1 秒内点停止 | 即使能力探测还在进行（冷缓存要几秒），停止也生效：CLI 不会被启动起来一路跑完，输入框解锁 |
+| 25 | 工具卡完成后不空白（C4，`a550a4f`） | 让模型写一个文件 / 改一段代码 | 工具卡从运行中到完成，文件路径、改动内容 / diff 预览一直在，不会一完成就变空白 |
+| 26 | 失败命令实时标红（D12，`c57c536`） | 让模型执行一条会失败的命令（例如列一个不存在的目录） | 这张命令卡实时标红并显示失败，与重启后历史里的显示一致（修复前实时绿标、重启后红标） |
+| 27 | 历史里的工具卡不串轮、不永久转圈（D13，`9079775`） | 同一会话连续两轮各调用同名工具；再来一轮中途中止 | 历史里第二轮的工具在第二轮自己的卡片上（位置、命令、输出不串）；被中止那轮未完成的工具卡显示为已结束 |
+| 28 | 改名持久化（C3，`d26f867`） | 侧栏给 codebuddy 会话改名 → 切到别的工作区再切回 → 完全重启应用 | 改名一直保留，改名不报错 |
+| 29 | 对已结束的会话点停止 / 删除（E6 / P3-8，`84cc7a6` / `d9b553b`） | ①在一个已回答完的会话上点停止；②删除一个已结束的会话；③用 PowerShell 独占打开该会话的 transcript（`[IO.File]::Open('<路径>','Open','ReadWrite','None')`）后再点删除 | ①标签页不会卡在「收尾中」，输入框立即可用；②删除成功；③提示「删除 CodeBuddy 会话失败：…」且侧栏条目保留，不会下次扫描又冒出来 |
+| 30 | 界面卡在运行中时点停止（`750d32b`） | 标签页显示运行中、但主进程里已经没有这个 run（例如窗口重载后没收到完成信号）时点停止 | 直接回到空闲、可以继续发消息（修复前要等一个不会再来的完成信号） |
+| 31 | 输入法组字时排队消息不丢（`750d32b`） | 会话运行中，在排队框里输入一句话 → 本轮即将结束时用输入法在输入框打字、停在组字状态（拼音不上屏）→ 等本轮结束 → 上屏 | 排队的那句话不会消失：组字结束后自动发出，且只发一次 |
+| 32 | 运行中带附件不排队（`750d32b`） | 会话运行中，在输入框输入一句话并粘贴一张图片 → 发送 | 提示「CodeBuddy 正在运行：带图片 / 文件的消息不排队…」；文字和图片都还在输入框；本轮结束后不会自动发出一条没有附件的消息 |
+| 33 | 会话列表没存上会提示（E2，`0fa4cfe`） | 用另一个程序独占打开应用数据目录下的 `codebuddy/panel-state.json` → 新建一个会话或改一个会话名 → 释放文件后再操作一次 | 提示「CodeBuddy 会话列表保存失败（…），重启后可能丢失最近的会话」，连续失败只提示一次；释放后下一次保存成功、不再提示 |
+| 34 | 长会话显示最新的一段（E1，`dfa52f4`） | 打开一个聊得很久的会话（transcript 超过 2 万行） | 显示的是最近聊到的内容（不是会话开头），首条是完整的一轮；顶部有「更早的对话没有显示」提示 |
+| 35 | 旧历史接在新一轮前面（P3-9，`75fb601`） | 侧栏点一个从没打开过的历史会话，在它加载出来之前立刻发一条消息；另由指挥会话 orchestrate_send 派发到一个没打开过的历史会话 | 旧历史在新一轮的上方，不重复、不丢消息，视图停在原来在看的位置；本轮结束后正常解锁 |
+| 36 | 历史加载失败可重试（P3-9） | 独占打开某个历史会话的 transcript → 切到该会话 → 释放文件 → 切走再切回 | 出现「CodeBuddy 会话「…」的本地记录加载失败：…（切回这个会话会重试）」的警告，会话不被当成空白会话；切回后历史正常加载 |
+| 37 | 会话扫描按项目过滤（D4，`d7ad671`） | 在两个不同工作区各建若干会话，其中一个工作区会话很多 → 切到另一个工作区 | 该工作区自己的会话都列出来（不被别的项目的新会话挤掉） |
+| 38 | 登录失败原因可见（D2，`e892c32`） | 触发一次登录失败（断网后点「应用内登录」，或在授权页取消） | 卡片上留下失败原因（不是回到空白的空闲态），下次操作时才清掉；随后能立刻重新发起登录（不会一直提示已在登录中） |
+| 39 | 登录中重开设置页不丢授权卡片（P3-7 / P3-1，`d9b553b`；D1，`c4d2e8d`） | 点「应用内登录」→ 授权卡片出现后切到别的设置页签再切回；关掉共享设置弹窗重新打开；登录进行中再点一次「应用内登录」；最后分别完成一次扫码成功、取消 / 超时 | 授权卡片每次都还在（授权链接或「协商中」），不是空白；扫码成功后授权窗口自动关闭，取消 / 失败 / 超时也会关窗；「登录成功」toast 与「已切换 API」系统消息各只出现一条 |
+| 40 | 授权窗口隔离（D1） | 在应用内授权窗口里点页面上的外链（新窗口形式）；观察窗口标题 | 新窗口请求不新开窗口：https 链接改道系统浏览器，其余丢弃；非 https 的导航被拦下；窗口标题不被页面改写 |
+| 41 | 登录订阅不泄漏（D9，`38b52eb`） | 开关共享设置页 5 次 → 登录成功 | 「登录成功」toast 只弹一次 |
+| 42 | 检查更新到点即返回（E3，`0fa4cfe`） | 断网后在设置页点「检查更新」→ 恢复网络再点一次 | 8 秒内返回失败 /「请求超时」提示，不会一直转圈；恢复后能正常拿到版本号 |
+| 43 | 渠道移植预览与写入配对（D8，`c004f3e`） | 设置页「渠道一键移植」选渠道 A → 预览 → 不点写入，改选渠道 B → 重新预览 B → 写入 | 改选后 A 的预览卡片连同「写入」按钮一起消失；写入后生成的 models.json 条目对应的是 B，envVarName / model 与预览一致 |
+| 44 | 改默认模型 / 移植渠道后旧会话可用（P2-1 / E7，`760d459`） | 已有若干会话 → 设置页把默认模型换成另一个（或移植到一个新渠道并切换）→ 回到一个旧的空闲会话发消息；对一个运行中的会话同样操作 | 空闲会话用新模型 / 新渠道回答（不会因为旧模型 ID 在新渠道上不存在而报错）；运行中的那一轮仍是旧模型，下一轮用新模型 |
+| 45 | 导入的渠道可用于聊天（C6，`575229f`） | 设置页配好环境变量渠道并聊一轮 → 导出配置 → 在设置页把渠道换成另一条 → 导入刚才的文件；再用「隐藏密钥」导出的文件做一次 | 导出文件里有正在用的这条 codebuddy 渠道；导入提交后新开的会话走导入的渠道；「隐藏密钥」导入时正在使用的 key 不被清空且有提示 |
+| 46 | 文案不再指向 Codex / Claude（D11，`ed90769`） | 切英文界面走一遍设置页的安装 / 检查更新 / 路径输入，触发一次压缩提示与一次报错 | 全部是 CodeBuddy 文案，没有「Codex 安装成功」「CodeX 正在自动压缩上下文」；英文界面没有冒出中文 |
+| 47 | 编排附件单图超限（E4，`0fa4cfe`） | 从指挥会话 orchestrate_send 一张超过 20MB 的本地图片给 codebuddy 会话 | 目标会话里出现带文件名与原因的系统提示（图片未附上），指令本身照常执行 |
+| 48 | 终端 dock 附着输入区（D10，`7301304`） | 在 codeBuddy 面板里把终端面板停靠到输入区（与其他 agent 面板同样的操作） | 能正常附着、激活（修复前锚点 id 写成 `codebuddy`，与注册表的 `codeBuddy` 对不上，找不到锚点） |
+| 49 | claude / codex 不受影响（S1–S3，`0ffaa80`） | 先打开过 CodeBuddy 标签 → 回到 codex 面板按「下一个 / 上一个会话」快捷键；看 claude / codex 会话里代码块的内置函数高亮；各做一次导入 / 导出 | codex 侧栏切换的是 codex 自己的会话；高亮正常；导入导出提示里没有「CodeBuddy 0 项」 |
 
 > **P3 冒烟项说明（#14-16）**：这三项只能在 feature 分支合并 develop 后的**真实应用**里验证——当前运行中的应用是 develop 构建（不带 P3 代码），且指挥会话的 MCP 工具定义（mindcraft-orchestrator server）尚不含 codebuddy provider 分支的 schema/文案；代码级门禁已由 npm test 两段 846+440=1286 绿（orchestrator-codebuddy 36 用例在第一段，mock dep 注入）+ wiring contract 源码文本断言覆盖。合并后建议按 #14 → #15 → #16 顺序冒烟。
 
 > **同级补全冒烟项说明（#17-19）**：同级补全项 5（首页用量统计）为**数据层交付**——当前 src/views/Home.vue 无用量卡片消费 HOME_GET_TODAY_STATS / HOME_GET_TOKEN_TREND，无 UI 可冒烟，暂不列入表格；数据层已由 tests/home-metrics.test.cjs 覆盖，解析假设经本机真实 transcript 验证（assistant 行 `message.usage` 四字段、数字毫秒 timestamp），待首页卡片接入后自然进入冒烟范围。#17-19 依赖 41f489b 生产入口修复后的真实应用构建。
+
+> **上线前审查修复冒烟项说明（#20-49）**：对应 A.5 中 `0ffaa80` … `750d32b` 的修复。代码级都有行为测试覆盖，但同样只能在真实应用里做最终确认。D5（删除只认会话目录内的 transcript）与 E5（run 收尾后释放 CLI 客户端）没有可手工操作的界面路径，由 `tests/codebuddy-session-scan.test.mjs`、`tests/codebuddy-agent-resume.test.cjs` 覆盖。当前运行中的应用仍是 develop 构建：要从本分支验证，需要先从 `feature/codebuddy-provider` 打包，或合并 develop 后再打包。建议顺序：#20 → #29 → #35 → #39（续聊、停止、历史接续、登录是本轮改动最集中的四处），其余按表格顺序。
 
 **已知能力缺口（不阻塞 P2 关门）**：登录额度/配额展示（CLI 未暴露查询接口，见 P2 实现形态标注）；官方登录 token 刷新全程由 CLI 内部处理，MindCraft 不读 token 本体。
