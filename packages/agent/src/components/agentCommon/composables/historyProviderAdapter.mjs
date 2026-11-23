@@ -366,3 +366,163 @@ export function createCodexHistoryAdapter({
     flushSkipsStreaming: true,
   }
 }
+
+// ── CodeBuddy adapter ─────────────────────────────────────────────
+
+/**
+ * Create a CodeBuddy history provider adapter.
+ *
+ * 与 codex adapter 同构（streamTransform 归一事件流与 codeX 面板协议兼容），
+ * 差异点：
+ * - IPC 走 codebuddy*（主进程侧为纯 JSON panel state，无 SQLite 回填）
+ * - runtime 字段以 buildPersistableChat（codebuddyRuntimeState）注入
+ * - resume 主进程内存绑定（cliSessionIds），无 codexRegisterCliSessions 通道
+ *
+ * @param {object} deps
+ * @param {Function} deps.buildPersistableChat - from codebuddyRuntimeState
+ * @param {Function} deps.isSuspiciousSlashChat - ghost slash-chat detection
+ * @param {Function} deps.isMeaningfulCodebuddyLocalDraft - from codexEmptyDraft (agentCommon)
+ * @param {Function} deps.filterMessage - provider-specific message filter
+ * @returns {object} adapter for useAgentHistory
+ */
+export function createCodebuddyHistoryAdapter({
+  buildPersistableChat,
+  isSuspiciousSlashChat,
+  isMeaningfulCodebuddyLocalDraft,
+  filterMessage,
+}) {
+  const cooldownGuard = createSaveCooldownGuard(500)
+
+  function scoreRestoredChat(chat) {
+    const messagesCount = Array.isArray(chat?.messages) ? chat.messages.length : 0
+    const hasFile = chat?.filePath ? 1 : 0
+    const updatedAt = new Date(chat?.updatedAt || chat?.createdAt || 0).getTime() || 0
+    return (messagesCount * 1000) + (hasFile * 100) + updatedAt
+  }
+
+  function dedupeRestoredChats(chats) {
+    const byId = new Map()
+    for (const chat of chats) {
+      const key = String(chat?.id || '')
+      if (!key) continue
+      const prev = byId.get(key)
+      if (!prev || scoreRestoredChat(chat) >= scoreRestoredChat(prev)) {
+        byId.set(key, chat)
+      }
+    }
+    return Array.from(byId.values())
+  }
+
+  function getChatSortTime(chat) {
+    const value = chat?.updatedAt || chat?.createdAt
+    if (!value) return 0
+    const time = new Date(value).getTime()
+    return Number.isFinite(time) ? time : 0
+  }
+
+  return {
+    buildPanelState({ projects, lastCwd, skipStreaming }) {
+      const streamingIds = skipStreaming
+        ? new Set(projects.flatMap(p => (p.chats || []).filter(t => t.thinking || t._awaitingDone).map(t => t.sessionId)))
+        : new Set()
+
+      return {
+        lastCwd,
+        projects: projects.map(p => ({
+          id: p.id, name: p.name, cwd: p.cwd,
+          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: Boolean(p.hasDoneNotification),
+          ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}),
+          chats: (p.chats || []).map(c => {
+            const persistable = buildPersistableChat(c)
+            return {
+              id: persistable.id, name: persistable.name, sessionId: persistable.sessionId,
+              runMode: persistable.runMode || null,
+              messages: streamingIds.has(c.sessionId) ? [] : (persistable.messages || []),
+              metrics: persistable.metrics || null,
+              model: persistable.model || null,
+              _thinkingStart: persistable._thinkingStart,
+              _awaitingDone: persistable._awaitingDone,
+              cliSessionId: persistable.cliSessionId, filePath: persistable.filePath,
+              createdAt: persistable.createdAt ?? null, updatedAt: persistable.updatedAt ?? null,
+              titleSource: persistable.titleSource || '',
+              _userRenamed: Boolean(persistable._userRenamed),
+              _resumeAllowed: persistable._resumeAllowed !== false,
+              inputHistory: persistable.inputHistory || [],
+            }
+          }),
+        })),
+      }
+    },
+
+    normalizeMessages(messages, getMsgId, setMsgId) {
+      const arr = Array.isArray(messages) ? messages : []
+      const filtered = typeof filterMessage === 'function' ? filterMessage(arr) : arr
+      filtered.forEach(m => { if (m?.id > getMsgId()) setMsgId(m.id) })
+      filtered.forEach(m => {
+        if (m?.role === 'system' && m?.compactTitle && !m?._isCompact) {
+          m._isCompact = true
+        }
+      })
+      return filtered
+    },
+
+    applyProjects(remote, { setProjects, getProjectCounter, setProjectCounter, getChatCounter, setChatCounter, makeRestoredChat, getMsgId, setMsgId }) {
+      const data = Array.isArray(remote?.projects) ? remote.projects : []
+      if (!data.length) return false
+
+      const restored = data.map(p => {
+        const pNum = parseInt(String(p.id).replace('proj-', '')) || 0
+        if (pNum > getProjectCounter()) setProjectCounter(pNum)
+
+        const chats = dedupeRestoredChats(filterSubagentChats(Array.isArray(p.chats) ? p.chats : [])
+          .map(c => {
+            const cNum = parseInt(String(c.id).replace('chat-', '')) || 0
+            if (cNum > getChatCounter()) setChatCounter(cNum)
+            const messages = this.normalizeMessages(c.messages, getMsgId, setMsgId)
+            if (typeof isSuspiciousSlashChat === 'function' && isSuspiciousSlashChat(c, messages)) return null
+            if (!isMeaningfulCodebuddyLocalDraft(c, messages)) return null
+            const restoredChat = makeRestoredChat(c, messages)
+            restoredChat._restoredFromPanelState = true
+            restoredChat._resumeAllowed = c._resumeAllowed !== false
+            return restoredChat
+          })
+          .filter(Boolean))
+          .sort((a, b) => getChatSortTime(b) - getChatSortTime(a))
+
+        return {
+          id: p.id, name: p.name, cwd: p.cwd || '',
+          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: Boolean(p.hasDoneNotification),
+          ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}),
+          chats,
+        }
+      })
+
+      setProjects(restored)
+      return { loaded: true }
+    },
+
+    async saveAsync(payload, { force = false } = {}) {
+      if (!force && cooldownGuard()) return
+      try {
+        await window.electronAPI?.codebuddySaveCodePanelState?.(payload)
+      } catch (_) {}
+    },
+
+    saveSync(payload) {
+      try {
+        window.electronAPI?.codebuddySaveCodePanelStateSync?.(payload)
+      } catch (_) {}
+    },
+
+    async loadRemote() {
+      try {
+        return await window.electronAPI?.codebuddyLoadCodePanelState?.()
+      } catch (_) {
+        return null
+      }
+    },
+
+    // CodeBuddy flushOnUnload skips streaming messages（与 codex 一致）
+    flushSkipsStreaming: true,
+  }
+}
