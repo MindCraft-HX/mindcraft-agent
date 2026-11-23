@@ -15,6 +15,7 @@ const path = require('path')
 const { app } = require('electron')
 const { getCodexPanelStatePaths } = require('./codexPanelStatePaths')
 const { getMindCraftUserDataDir } = require('./userDataPath')
+const { getCodebuddyPanelStatePath } = require('./codebuddy/panelState')
 const { getDb } = require('./db')
 const { listSessions } = require('./sessionRepository')
 const { CORE_CHANNELS } = require('../shared/ipcChannels')
@@ -30,6 +31,9 @@ const AGENT_TYPE_MAP = Object.freeze({
   codex: 'codex',
   codexcode: 'codex',
   'code-x': 'codex',
+  // 同级补全项 2：codebuddy 会话进入控制台统一索引（映射值与渲染端
+  // agentRegistry 注册 key 一致，getAgentMeta 才能取到图标元数据）
+  codebuddy: 'codeBuddy',
 })
 
 function toCodeHubAgentType(raw) {
@@ -65,6 +69,18 @@ function readCodexPanelState() {
   // one-time legacy migration; this hot path must never read ~/.codex.
   const { primary } = getCodexPanelStatePaths()
   return readPanelState(primary)
+}
+
+function readCodebuddyPanelState() {
+  // 同级补全项 2：路径取自 codebuddy/panelState.js（存储权威），与面板
+  // 读写共用同一路径；只读不触发扫描/写盘。projects 结构
+  // {id,name,cwd,cwdLocked,chats} 与 extractTabsFromPanelState 期望一致
+  try {
+    const userData = getMindCraftUserDataDir()
+    return readPanelState(getCodebuddyPanelStatePath(userData))
+  } catch (_) {
+    return null
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -267,6 +283,18 @@ async function loadCodehubSessionIndex() {
     warnings.push(`Failed to read Codex panel-state: ${err.message}`)
   }
 
+  // Phase 4: Read CodeBuddy panel-state（同级补全项 2：重启后统一 Tab 栏
+  // 直接出现 codebuddy 项目，不等面板挂载推送运行态补丁）
+  try {
+    const codebuddyState = readCodebuddyPanelState()
+    if (codebuddyState) {
+      const codebuddyTabs = extractTabsFromPanelState(codebuddyState, 'codeBuddy', registryIndex, warnings)
+      tabs.push(...codebuddyTabs)
+    }
+  } catch (err) {
+    warnings.push(`Failed to read CodeBuddy panel-state: ${err.message}`)
+  }
+
   return {
     ok: true,
     tabs,
@@ -298,6 +326,7 @@ module.exports = {
     deriveProjectName,
     extractTabsFromPanelState,
     readCodexPanelState,
+    readCodebuddyPanelState,
     buildRegistryProjectIndex,
     toSafeTab,
     TAB_WHITELIST,

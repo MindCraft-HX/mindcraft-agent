@@ -16,6 +16,14 @@ const path = require('path');
 
 const DEFAULT_PANEL_STATE = { lastCwd: '', projects: [] };
 
+/**
+ * codebuddy 面板状态文件路径（存储权威）。
+ * codehubSessionIndex 的只读索引从这里取路径，不要再写一份路径常量。
+ */
+function getCodebuddyPanelStatePath(userDataDir) {
+  return path.join(userDataDir, 'codebuddy', 'panel-state.json');
+}
+
 function normalizePanelState(parsed) {
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.projects)) {
     return { ...DEFAULT_PANEL_STATE };
@@ -27,7 +35,7 @@ function normalizePanelState(parsed) {
 }
 
 function createCodebuddyPanelStateStore({ userDataDir, fsImpl = fs, consoleImpl = console } = {}) {
-  const PANEL_STATE_FILE = path.join(userDataDir, 'codebuddy', 'panel-state.json');
+  const PANEL_STATE_FILE = getCodebuddyPanelStatePath(userDataDir);
 
   function readPanelState() {
     try {
@@ -59,4 +67,5 @@ module.exports = {
   DEFAULT_PANEL_STATE,
   normalizePanelState,
   createCodebuddyPanelStateStore,
+  getCodebuddyPanelStatePath,
 };

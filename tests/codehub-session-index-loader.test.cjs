@@ -38,6 +38,9 @@ const {
   },
 } = require('../packages/agent/electron/codehubSessionIndex.js')
 
+// 同级补全项 2：codebuddy 接入控制台统一索引
+const { getCodebuddyPanelStatePath } = require('../packages/agent/electron/codebuddy/panelState.js')
+
 // ---------------------------------------------------------------------------
 // toCodeHubAgentType
 // ---------------------------------------------------------------------------
@@ -342,4 +345,73 @@ test('extractTabsFromPanelState reads hasDoneNotification from project', () => {
   assert.equal(tabs.find(t => t.id === 'codex:p1').hasDoneNotification, true)
   assert.equal(tabs.find(t => t.id === 'codex:p2').hasDoneNotification, false)
   assert.equal(tabs.find(t => t.id === 'codex:p3').hasDoneNotification, false) // missing = false
+})
+
+// ---------------------------------------------------------------------------
+// 同级补全项 2：codebuddy 接入控制台统一会话索引
+// ---------------------------------------------------------------------------
+
+test('codebuddy 映射进统一索引且既有映射不变', () => {
+  assert.equal(toCodeHubAgentType('codebuddy'), 'codeBuddy')
+  // 既有映射逐条保持
+  assert.equal(toCodeHubAgentType('claude'), 'claudeCode')
+  assert.equal(toCodeHubAgentType('codex'), 'codex')
+})
+
+test('codebuddy panel-state 提取 tabs：结构与 claude/codex 同构', () => {
+  const panelState = {
+    projects: [
+      {
+        id: 'cb-proj-1',
+        name: 'cb workspace',
+        cwd: 'D:/proj-cb',
+        cwdLocked: true,
+        chats: [
+          { id: 'c1', updatedAt: 1700000010000 },
+          { id: 'c2', updatedAt: 1700000020000 },
+        ],
+        hasDoneNotification: true,
+        createdAt: 1700000000000,
+      },
+      // 空占位项目（无 cwd/无 chats/未锁）应跳过——与 claude/codex 同规则
+      { id: 'cb-empty', name: '新项目', cwd: '', cwdLocked: false, chats: [] },
+    ],
+  }
+  const registryIndex = new Map([['codeBuddy:cb-proj-1', { maxUpdatedAt: 1700000030000, sessionCount: 5 }]])
+  const tabs = extractTabsFromPanelState(panelState, 'codeBuddy', registryIndex, [])
+  assert.equal(tabs.length, 1, '空占位项目不入索引')
+  const tab = tabs[0]
+  assert.equal(tab.id, 'codeBuddy:cb-proj-1', 'tab id 用注册表 key（渲染端 getAgentMeta 匹配）')
+  assert.equal(tab.agentType, 'codeBuddy')
+  assert.equal(tab.name, 'cb workspace')
+  assert.equal(tab.cwd, 'D:/proj-cb')
+  assert.equal(tab.cwdLocked, true)
+  assert.equal(tab.updatedAt, 1700000030000, 'registry 补充取 max（chat 最新 1700000020000 < registry 1700000030000）')
+  assert.equal(tab.hasDoneNotification, true)
+  assert.equal(tab.source, 'panel-state')
+})
+
+test('codebuddy panel-state 无 chats 时 updatedAt 回落 createdAt', () => {
+  const panelState = {
+    projects: [{ id: 'cb-proj-2', name: 'fresh', cwd: 'D:/fresh', createdAt: 1700000090000 }],
+  }
+  const tabs = extractTabsFromPanelState(panelState, 'codeBuddy', new Map(), [])
+  assert.equal(tabs.length, 1)
+  assert.equal(tabs[0].updatedAt, 1700000090000)
+})
+
+test('codebuddy 面板状态路径取自 panelState.js 权威导出（不再写路径常量）', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../packages/agent/electron/codehubSessionIndex.js'), 'utf8')
+  assert.match(source, /require\('\.\/codebuddy\/panelState'\)/, '路径必须从 panelState.js 导入')
+  assert.match(source, /getCodebuddyPanelStatePath\(/, '使用权威路径函数')
+  assert.doesNotMatch(source, /codebuddy[\/'"]+,?\s*['"]panel-state\.json/, '不得内联路径常量')
+  // 路径函数本身与存储工厂一致
+  const dir = tmpDir()
+  const p = getCodebuddyPanelStatePath(dir)
+  assert.equal(p.replaceAll('\\', '/').includes('/codebuddy/panel-state.json'), true, '路径形态 <userData>/codebuddy/panel-state.json')
+  assert.equal(path.basename(path.dirname(p)), 'codebuddy')
+  // 工厂与导出函数产出同一路径（存储权威单一来源）
+  const { createCodebuddyPanelStateStore } = require('../packages/agent/electron/codebuddy/panelState.js')
+  const store = createCodebuddyPanelStateStore({ userDataDir: dir })
+  assert.equal(store.panelStateFile, p)
 })
