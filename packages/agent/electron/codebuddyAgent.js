@@ -52,6 +52,7 @@ const {
 const { CodebuddyCliClient, PERMISSION_MODES } = require('./codebuddy/cliTransport');
 const { getCodebuddyCliCapabilities } = require('./codebuddy/cliCapabilities');
 const { createCodebuddyStreamTransformer } = require('./codebuddy/streamTransform');
+const { maskCodebuddySecret } = require('./codebuddy/secretMask');
 const { registerCodebuddyEnvironmentIpc } = require('./codebuddy/environmentIpc');
 const {
   getCodebuddyProjectsDir,
@@ -94,12 +95,9 @@ function readCodebuddyRequestRuntime() {
   };
 }
 
-/** 错误文本进入 IPC 载荷 / 日志前打码：当前 API Key 原样出现在文本里时替换为 *** */
-function maskCodebuddySecret(text, secret) {
-  const out = String(text ?? '');
-  const key = String(secret || '');
-  return key ? out.split(key).join('***') : out;
-}
+// 错误文本进入 IPC 载荷 / 日志前打码：codebuddy/secretMask.js（当前 API Key 精确替换 +
+// 凭据常见形态兜底）。独立验收 TR8：此前只有「发送前检查失败」一处打码，CLI 崩溃时
+// 带着凭据的 stderr 会原样进 system/error 消息并落到面板状态文件
 
 /**
  * 写运行时渠道配置：只写传入（!== undefined）的字段。
@@ -757,6 +755,9 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
         s.thread = thread;
 
         const transformer = createCodebuddyStreamTransformer({
+          // 网关报错文本可能回显鉴权凭据（"Incorrect API key provided: sk-…" 一类）：
+          // 进入 error item / turn.completed.errors 之前打码
+          redact: (text) => maskCodebuddySecret(text, runtime.apiKey),
           onEvent: (msg) => {
             const cur = codebuddySessions.get(sessionId);
             if (!cur || cur.runId !== runId) return;
@@ -871,7 +872,8 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
         }
         if (turnTimedOut) finalize('failed');
       } catch (err) {
-        const errMsg = err?.message || String(err || '');
+        // CLI 崩溃时的错误文本带着 stderr 原文：先打码再进 IPC（独立验收 TR8）
+        const errMsg = maskCodebuddySecret(err?.message || String(err || ''), runtime.apiKey);
         if (err?.name === 'AbortError' || errMsg.includes('The operation was aborted')) {
           finalize('aborted');
         } else {

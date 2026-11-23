@@ -52,9 +52,11 @@ function extractTurnUsage(event) {
 /**
  * 构造可复放的 transformer。usage/model 信息通过 context 注入。
  *
- * @param {{ onEvent?: (msg: object) => void, onMetrics?: (sample: object) => void }} handlers
+ * @param {{ onEvent?: (msg: object) => void, onMetrics?: (sample: object) => void, redact?: (text: string) => string }} handlers
+ *   redact：错误文本（result.errors[]）进入事件之前的打码函数（codebuddyAgent 注入
+ *   maskCodebuddySecret）。只作用于错误文本——助手回复、工具输出原样透传
  */
-function createCodebuddyStreamTransformer({ onEvent = () => {}, onMetrics = () => {} } = {}) {
+function createCodebuddyStreamTransformer({ onEvent = () => {}, onMetrics = () => {}, redact = null } = {}) {
   /** @type {Map<string, {type:string,name:string}>} call_id → 工具形态 */
   const toolCalls = new Map();
   let sawAnyResult = false;
@@ -167,7 +169,10 @@ function createCodebuddyStreamTransformer({ onEvent = () => {}, onMetrics = () =
       if (sawAnyResult) return; // 防御：一个 turn 只收一个 result
       sawAnyResult = true;
       const usage = event.usage || {};
-      const errors = Array.isArray(event.errors) ? event.errors.filter(Boolean) : [];
+      // 错误文本先打码（字符串项才处理，其它形态保持原样）
+      const errors = Array.isArray(event.errors)
+        ? event.errors.filter(Boolean).map(error => (typeof error === 'string' && redact ? redact(error) : error))
+        : [];
       onMetrics({
         kind: 'final',
         inputTokens: Number(usage.input_tokens || 0),

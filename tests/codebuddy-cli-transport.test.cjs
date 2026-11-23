@@ -135,6 +135,62 @@ test('non-zero exit code (CLI crash) propagates an error with stderr detail', as
   await assert.rejects(consume, /CodeBuddy CLI exited with code 1: node:internal error/)
 })
 
+// ---------------------------------------------------------------------------
+// 独立验收 TR8：CLI 崩溃时错误文本带着 stderr 原文进 system/error 消息并落到面板状态文件
+// ---------------------------------------------------------------------------
+
+test('TR8: crash error text never carries the channel API key / credential shapes, and keeps only the stderr tail', async () => {
+  const KEY = 'cb-live-key-7f3a9c2e5b81'
+  const child = makeFakeChild()
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    apiKey: KEY,
+    env: {},
+    spawnImpl() { return child },
+    platform: 'linux',
+  })
+  const { events } = await client.startThread().runStreamed('hello')
+  const consume = (async () => { for await (const _event of events) {} })()
+  child.stderr.write(`${'verbose: tick\n'.repeat(800)}`) // 14000 字符的调试噪音，原因在最后
+  child.stderr.write(
+    `upstack request failed\nAuthorization: Bearer abcdefghijklmnop.qrstuvwxyz.012345\n`
+    + `CODEBUDDY_API_KEY=${KEY}\nsk-abcdefghijklmnopqrstuvwx rejected\nError: Invalid API key\n`,
+  )
+  child.stdout.end()
+  child.emit('exit', 1, null)
+
+  await assert.rejects(consume, (err) => {
+    assert.match(err.message, /^CodeBuddy CLI exited with code 1: ….*tick\n/, '调试噪音只留末尾一截')
+    assert.match(err.message, /Authorization: \*\*\*/, '鉴权头打码（不是当前 Key 也一样）')
+    assert.match(err.message, /CODEBUDDY_API_KEY=\*\*\*/, '当前渠道的 Key 原样出现 → 打码')
+    assert.match(err.message, /sk-\*\*\* rejected/, '厂商前缀形态兜底')
+    assert.match(err.message, /Error: Invalid API key\n$/, '真正的失败原因保留')
+    assert.doesNotMatch(err.message, /cb-live-key-7f3a9c2e5b81|abcdefghijklmnop|qrstuvwxyz/)
+    assert.ok(err.message.length < 2100, `只带 stderr 末尾一段（实际 ${err.message.length} 字符）`)
+    return true
+  })
+})
+
+test('TR8: a non-JSON stdout line never carries the API key', async () => {
+  const KEY = 'sk-test-secret-123'
+  const child = makeFakeChild()
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    apiKey: KEY,
+    env: {},
+    spawnImpl() { return child },
+    platform: 'linux',
+  })
+  const { events } = await client.startThread().runStreamed('hello')
+  const consume = (async () => { for await (const _event of events) {} })()
+  child.stdout.end(`[debug] env CODEBUDDY_API_KEY=${KEY} token=abcdefgh123456\n`)
+  await assert.rejects(consume, (err) => {
+    assert.match(err.message, /non-JSON stdout: \[debug\] env CODEBUDDY_API_KEY=\*\*\* token=\*\*\*/)
+    assert.doesNotMatch(err.message, /sk-test-secret-123|abcdefgh123456/)
+    return true
+  })
+})
+
 test('abort signal terminates the owned child tree and surfaces AbortError', async () => {
   const calls = []
   const child = makeFakeChild(777)

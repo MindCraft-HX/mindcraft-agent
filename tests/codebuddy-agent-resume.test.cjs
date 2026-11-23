@@ -639,6 +639,46 @@ test('D6: a launch-failure error never carries the API key in clear text', () =>
   assert.equal(mask(null, 'sk-x'), '')
 })
 
+test('TR8: a crash whose error text carries the channel API key never reaches the renderer in clear text', async () => {
+  const KEY = 'cb-live-key-7f3a9c2e5b81'
+  const setApiConfig = handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG]
+  setApiConfig(null, { apiKey: KEY })
+  try {
+    const { done, sender } = await runTurn({ cliSessionId: '' }, [
+      new Error(`CodeBuddy CLI exited with code 1: Error: Invalid API key ${KEY}\nAuthorization: Bearer abcdefghijklmnop.qrstuvwxyz`),
+    ])
+    assert.equal(done.reason, 'failed')
+    const errors = messagesOf(sender).filter(m => m.type === 'system' && m.subtype === 'error')
+    assert.equal(errors.length, 1)
+    const text = systemErrorText(errors[0])
+    assert.doesNotMatch(text, /cb-live-key-7f3a9c2e5b81|abcdefghijklmnop/, 'Key 与凭据不得明文进入 IPC 载荷')
+    assert.match(text, /^CodeBuddy CLI exited with code 1: Error: Invalid API key \*\*\*\nAuthorization: \*\*\*/)
+  } finally {
+    setApiConfig(null, { apiKey: '' })
+  }
+})
+
+test('TR8: gateway error text echoed by the CLI (result.errors[]) is masked in the error item and turn.completed', async () => {
+  const KEY = 'cb-live-key-7f3a9c2e5b81'
+  const setApiConfig = handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG]
+  setApiConfig(null, { apiKey: KEY })
+  try {
+    const { done, sender } = await runTurn({ cliSessionId: '' }, [
+      init('cli-auth-fail'),
+      result({ subtype: 'error_during_execution', is_error: true, errors: [`Incorrect API key provided: ${KEY}`] }),
+    ])
+    assert.equal(done.reason, 'completed', 'result 事件已到：按 CLI 协议这一轮是完整收尾（is_error 在事件里表达）')
+    const messages = messagesOf(sender)
+    const errorItem = messages.find(m => m.type === 'item.completed' && m.item?.type === 'error')
+    assert.equal(errorItem.item.text, 'Incorrect API key provided: ***')
+    const turnCompleted = messages.find(m => m.type === 'turn.completed')
+    assert.deepEqual(turnCompleted.errors, ['Incorrect API key provided: ***'])
+    assert.equal(JSON.stringify(sender.sent).includes(KEY), false, '整条 IPC 流里都不出现 Key')
+  } finally {
+    setApiConfig(null, { apiKey: '' })
+  }
+})
+
 test('D6: an orchestrated launch failure leaves the reason in the target chat and unlocks it', async () => {
   capabilityGate = Promise.resolve()
   capabilityOutcome = { compatible: false, capabilities: {}, version: '1.2.3', missing: ['-r/--resume'] }

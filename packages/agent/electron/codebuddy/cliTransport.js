@@ -18,6 +18,15 @@
 
 const { execFile, spawn } = require('child_process');
 const readline = require('readline');
+const { maskCodebuddySecret, tailOfText } = require('./secretMask');
+
+/**
+ * CLI 崩溃时带进错误信息的 stderr 上限（字符）。取末尾：失败原因几乎总在最后几行，
+ * 而调试输出可能有几千行，整段进 IPC 消息和面板状态文件没有意义
+ */
+const STDERR_TAIL_CHARS = 2000;
+/** 不是合法 stream-json 的一行 stdout 带进错误信息的上限 */
+const BAD_STDOUT_CHARS = 240;
 
 function isWindowsCommandShim(executablePath, platform = process.platform) {
   return platform === 'win32' && /\.(cmd|bat)$/i.test(String(executablePath || ''));
@@ -190,7 +199,9 @@ class CodebuddyCliThread {
         try {
           event = JSON.parse(line);
         } catch (error) {
-          throw new Error(`CodeBuddy CLI emitted non-JSON stdout: ${String(line).slice(0, 240)}`, { cause: error });
+          // 独立验收 TR8：CLI 直接打到 stdout 的文本什么都有可能带（调试输出 / 配置回显），
+          // 这条错误会原样进 system/error 消息——先打码
+          throw new Error(`CodeBuddy CLI emitted non-JSON stdout: ${maskCodebuddySecret(String(line).slice(0, BAD_STDOUT_CHARS), this.client.apiKey)}`, { cause: error });
         }
         // 会话绑定：system/init 携带 session_id（A.2 事件 schema）
         if (event?.type === 'system' && event?.subtype === 'init' && event?.session_id) {
@@ -212,7 +223,13 @@ class CodebuddyCliThread {
       // 非零退出码只在 CLI 自身崩溃（node 异常等）时出现。
       if (result.code !== 0 || result.signal) {
         const detail = result.signal ? `signal ${result.signal}` : `code ${result.code ?? 1}`;
-        throw new Error(`CodeBuddy CLI exited with ${detail}: ${Buffer.concat(stderrChunks).toString('utf8')}`);
+        // 独立验收 TR8：stderr 原文会进 system/error 消息并落到面板状态文件。
+        // 网关回显的鉴权头、调试输出里的环境变量都在这里——只留末尾一段，并且打码
+        const stderrText = tailOfText(
+          maskCodebuddySecret(Buffer.concat(stderrChunks).toString('utf8'), this.client.apiKey),
+          STDERR_TAIL_CHARS,
+        );
+        throw new Error(`CodeBuddy CLI exited with ${detail}: ${stderrText}`);
       }
       consumedNormally = true;
     } finally {

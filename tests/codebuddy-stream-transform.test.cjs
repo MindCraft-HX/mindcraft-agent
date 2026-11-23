@@ -154,3 +154,45 @@ test('unit: extractTurnUsage reads _meta turnUsage snapshot (A.2 schema)', () =>
   })
   assert.equal(extractTurnUsage({ _meta: {} }), null)
 })
+
+// ---------------------------------------------------------------------------
+// 独立验收 TR8：网关报错文本（result.errors[]）可能回显鉴权凭据
+// ---------------------------------------------------------------------------
+
+test('TR8: redact is applied to result.errors[] only — assistant text and tool output pass through untouched', () => {
+  const KEY = 'cb-live-key-7f3a9c2e5b81'
+  const redacted = []
+  const transformer = createCodebuddyStreamTransformer({
+    onEvent: msg => redacted.push(msg),
+    redact: text => text.split(KEY).join('***'),
+  })
+  const plain = []
+  const control = createCodebuddyStreamTransformer({ onEvent: msg => plain.push(msg) })
+
+  const script = [
+    { type: 'assistant', message: { content: [{ type: 'text', text: `your key is ${KEY}` }] } },
+    {
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'c1', content: `cat .env → CODEBUDDY_API_KEY=${KEY}` }] },
+    },
+    { type: 'result', subtype: 'error_during_execution', is_error: true, errors: [`Incorrect API key provided: ${KEY}`, { code: 'E_AUTH' }, 'second error'] },
+  ]
+  for (const event of script) { transformer.write(event); control.write(event) }
+
+  const errorItem = redacted.find(e => e.type === 'item.completed' && e.item?.type === 'error')
+  // error item 的文本是 errors.join('; ')：对象项按旧行为拼成 [object Object]
+  assert.equal(errorItem.item.text, 'Incorrect API key provided: ***; [object Object]; second error')
+  const done = redacted.find(e => e.type === 'turn.completed')
+  assert.deepEqual(done.errors, ['Incorrect API key provided: ***', { code: 'E_AUTH' }, 'second error'], '字符串项打码，其它形态原样')
+  assert.equal(JSON.stringify([errorItem, done]).includes(KEY), false, '错误通道（error item + turn.completed）里不出现 Key')
+
+  // 助手回复与工具输出不经过打码（那是模型 / 工具的内容，不是错误文本）
+  const assistant = redacted.find(e => e.type === 'assistant')
+  assert.equal(assistant.message.content[0].text, `your key is ${KEY}`)
+  const toolDone = redacted.find(e => e.type === 'item.completed' && e.item?.type === 'function_call')
+  assert.equal(toolDone.item.aggregated_output, `cat .env → CODEBUDDY_API_KEY=${KEY}`)
+
+  // 不注入 redact（旧行为）时错误文本原样
+  const controlDone = plain.find(e => e.type === 'turn.completed')
+  assert.deepEqual(controlDone.errors, [`Incorrect API key provided: ${KEY}`, { code: 'E_AUTH' }, 'second error'])
+})
