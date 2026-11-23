@@ -479,8 +479,14 @@ async function copyAuthUrl() {
   }
 }
 
-function openAuthUrl() {
-  if (authorizationUrl.value) {
+async function openAuthUrl() {
+  if (!authorizationUrl.value) return
+  // A.6 定案：优先应用内授权窗口（白名单域）；被拒或不可用时回退系统浏览器
+  let result = null
+  try {
+    result = await window.electronAPI?.codebuddyOpenAuthWindow?.(authorizationUrl.value)
+  } catch (_) {}
+  if (!result?.ok) {
     window.electronAPI?.openExternalWindow?.(authorizationUrl.value)
   }
 }

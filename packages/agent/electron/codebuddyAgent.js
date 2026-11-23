@@ -15,7 +15,7 @@
  * 渠道体系后由此处读取合并（三层合并与 codex 对齐）。
  */
 
-const { ipcMain } = require('electron');
+const { ipcMain, BrowserWindow } = require('electron');
 const { Conf } = require('electron-conf');
 const path = require('path');
 const fs = require('fs');
@@ -59,6 +59,7 @@ const {
 } = require('./codebuddy/sessionScan');
 const { readCodebuddyHistorySync } = require('./codebuddy/historyReader');
 const { createCodebuddyPanelStateStore } = require('./codebuddy/panelState');
+const { createCodebuddyAuthWindowOpener } = require('./codebuddy/authWindow');
 const { portProviderToCodebuddy } = require('./codebuddy/channelPort');
 const {
   createCodebuddyLoginHost,
@@ -351,6 +352,10 @@ function setupCodebuddyCliHandlers() {
     loginHostInstance.cancel();
     return { ok: true };
   });
+
+  // A.6 定案：授权 URL 应用内 BrowserWindow 打开（白名单域，单例窗口）
+  const openCodebuddyAuthWindow = createCodebuddyAuthWindowOpener({ BrowserWindow });
+  ipcMain.handle(CODEBUDDY_CHANNELS.OPEN_AUTH_WINDOW, (_, url) => openCodebuddyAuthWindow(url));
 
   // ③ 权威信号：探活 init.apiKeySource（copilot.tencent.com=官方登录）
   ipcMain.handle(CODEBUDDY_CHANNELS.LOGIN_GET_STATUS, async () => {

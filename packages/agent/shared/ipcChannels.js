@@ -314,6 +314,7 @@ const CODEBUDDY_CHANNELS = Object.freeze({
   LOGIN_CANCEL: 'codebuddy:login-cancel',
   LOGIN_STATE: 'codebuddy:login-state',
   LOGIN_GET_STATUS: 'codebuddy:login-get-status',
+  OPEN_AUTH_WINDOW: 'codebuddy:open-auth-window',
 
   // 渠道移植（P2 设置页消费；转换规则见 codebuddy/channelPort.js）
   PORT_CHANNEL_PREVIEW: 'codebuddy:port-channel-preview',

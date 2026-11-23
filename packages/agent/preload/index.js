@@ -364,6 +364,7 @@ function createAgentBridge(ipcRenderer) {
   codebuddyLoginStart: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGIN_START),
   codebuddyLoginCancel: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGIN_CANCEL),
   codebuddyLoginGetStatus: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGIN_GET_STATUS),
+  codebuddyOpenAuthWindow: (url) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.OPEN_AUTH_WINDOW, url),
   onCodebuddyLoginState: (callback) => ipcRenderer.on(CODEBUDDY_CHANNELS.LOGIN_STATE, (_, data) => callback(data)),
   codebuddyPortChannelPreview: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.PORT_CHANNEL_PREVIEW, payload),
   codebuddyPortChannelCommit: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.PORT_CHANNEL_COMMIT, payload),
