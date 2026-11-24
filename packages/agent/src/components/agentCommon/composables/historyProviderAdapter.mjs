@@ -465,6 +465,9 @@ export function createCodebuddyHistoryAdapter({
               titleSource: persistable.titleSource || '',
               _userRenamed: Boolean(persistable._userRenamed),
               _resumeAllowed: persistable._resumeAllowed !== false,
+              ...(typeof persistable._messagesLoaded === 'boolean'
+                ? { _messagesLoaded: persistable._messagesLoaded }
+                : {}),
               inputHistory: persistable.inputHistory || [],
             }
           }),

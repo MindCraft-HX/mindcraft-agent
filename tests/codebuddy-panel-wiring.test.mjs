@@ -320,6 +320,24 @@ test('B3-1/2/3: 已显示条数包含内存消息；裁减保留专用提示且�
   assert.match(prepend, /limit: MAX_MESSAGES/)
 })
 
+test('B3-5: 真实 adapter 保存载荷保留 _messagesLoaded，旧 mock 缺字段时不强加默认值', () => {
+  const adapter = createCodebuddyHistoryAdapter({
+    buildPersistableChat: c => ({ ...c }),
+    isSuspiciousSlashChat: () => false,
+    isMeaningfulCodebuddyLocalDraft: () => true,
+    filterMessage: arr => arr,
+  })
+  const build = chat => adapter.buildPanelState({
+    projects: [{ id: 'proj-1', name: 'p', cwd: 'D:/work', chats: [chat] }],
+    lastCwd: 'D:/work',
+    skipStreaming: false,
+  }).projects[0].chats[0]
+
+  assert.equal(build({ id: 'chat-a', sessionId: 'a', _messagesLoaded: false })._messagesLoaded, false)
+  assert.equal(build({ id: 'chat-b', sessionId: 'b', _messagesLoaded: true })._messagesLoaded, true)
+  assert.equal(Object.hasOwn(build({ id: 'chat-c', sessionId: 'c' }), '_messagesLoaded'), false)
+})
+
 test('B3-5/6: 空结果保持可重试；删除后不提示，连续失败只提示一次并持久化加载进度', () => {
   const panel = read('index.vue')
   const load = slice(panel, 'async function ensureCodebuddySessionMessagesLoaded(chat) {', FUNCTION_END)
