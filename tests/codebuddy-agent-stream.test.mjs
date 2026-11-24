@@ -98,6 +98,28 @@ test('C1: AGENT_DONE with a relocated transcript path updates cliSessionId and f
   assert.equal(tab.thinking, false)
 })
 
+// ---------------------------------------------------------------------------
+// 独立验收 R6：CLI 没按原会话续聊（回了另一个 id）时，旧会话的路径作废
+// ---------------------------------------------------------------------------
+
+test('R6: AGENT_DONE with a different cliSessionId but no filePath drops the stale path of the previous CLI session', () => {
+  // 续聊时 CLI 另起了一个会话；本轮结束又没定位到新 transcript（载荷里没有 filePath）。
+  // 修复前：cliSessionId 换成了新的，filePath 还是旧会话的文件——之后删除会话、
+  // 读取历史作用的都是旧会话的记录，新会话的记录删不掉，下次扫描又回来
+  const { tab, stream } = mkStream({ cliSessionId: 'cli-old', filePath: 'D:/t/cli-old.jsonl' })
+  stream.onAgentDone({ sessionId: SID, cliSessionId: 'cli-new', reason: 'completed' })
+  assert.equal(tab.cliSessionId, 'cli-new')
+  assert.equal(tab.filePath, '', '旧路径跟着旧 id 一起作废（之后由主进程按 id 找）')
+  assert.equal(tab.thinking, false)
+})
+
+test('R6 control: the same cliSessionId without a filePath keeps the known path (the transcript was merely not re-located)', () => {
+  const { tab, stream } = mkStream({ cliSessionId: 'cli-1', filePath: 'D:/t/cli-1.jsonl' })
+  stream.onAgentDone({ sessionId: SID, cliSessionId: 'cli-1', reason: 'failed' })
+  assert.equal(tab.cliSessionId, 'cli-1')
+  assert.equal(tab.filePath, 'D:/t/cli-1.jsonl', '会话没换：已知路径不能丢')
+})
+
 test('C1: renderer payload carries the tab binding; the stale "renderer never sends this field" comments are gone', () => {
   const panel = fs.readFileSync(
     new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url),

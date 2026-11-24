@@ -110,6 +110,14 @@ test('P3-8: 删除会话——主进程给了原因的失败如实提示并保�
   assert.doesNotMatch(guardBody, /splice|switchChat|newChat/)
   // 不带原因的 ok:false = 本来就没有可删的记录（从未发过消息的新会话），照常移除
   assert.doesNotMatch(fn, /if \(deleteResult\.ok === false\) \{/)
+
+  // 独立验收 R6：路径没定位到（CLI 另起会话后旧路径已作废）时主进程按 id 找 transcript，
+  // 照样会删磁盘上的会话记录——确认文案不能只看 filePath；删除请求必须带上 id
+  assert.match(fn, /confirmDialogRef\.value\?\.open\(chat\.filePath \|\| chat\.cliSessionId\n {4}\? \{/)
+  const callIndex = fn.indexOf('codebuddyDeleteSession?.(')
+  const payload = slice(fn.slice(callIndex), '({', '})')
+  // slice 不含结束标记：截到收尾的 `})` 之前
+  assert.match(payload, /^\(\{\n {4}chatKey: chat\.sessionId,\n {4}filePath: chat\.filePath \|\| '',\n {4}cliSessionId: chat\.cliSessionId \|\| '',\n {2}$/)
 })
 
 // ---------------------------------------------------------------------------
@@ -124,6 +132,8 @@ test('P3-11: 编排 ensure-session 用 findProjectByCwd（斜杠方向 / 尾斜�
   // 物化失败 → 后续流消息全被丢弃
   assert.doesNotMatch(fn, /p\.cwd\.toLowerCase\(\) === cwd\.toLowerCase\(\)/)
   assert.match(fn, /if \(!project\) return/)
+  // 独立验收 R5：cwd 先去掉首尾空白——否则物化出来的会话带着带空格的 cwd
+  assert.match(fn, /const cwd = String\(data\?\.cwd \|\| ''\)\.trim\(\)/)
 
   // 归一规则真跑一遍（把 _normCwd 抠出来执行；片段不含结尾的 }，这里补上）
   const norm = slice(panel, 'function _normCwd(s) {', FUNCTION_END)
@@ -138,6 +148,12 @@ test('P3-11: 编排 ensure-session 用 findProjectByCwd（斜杠方向 / 尾斜�
   // 不是「归一过头」：不同路径仍然不同
   assert.notEqual(normalize('d:/work/demo'), normalize('d:/work/demo2'))
   assert.notEqual(normalize('d:/work/demo'), normalize('e:/work/demo'))
+  // 独立验收 R5：首尾空白不算路径的一部分（修复前：' d:\\work\\demo ' 对不上项目，物化被丢）
+  assert.equal(normalize(' d:\\work\\demo '), 'd:/work/demo')
+  assert.equal(normalize('\tD:/work/demo\n'), 'd:/work/demo')
+  assert.equal(normalize('   '), '')
+  // 路径中间的空格是路径的一部分，不能动
+  assert.equal(normalize('D:/my work/demo'), 'd:/my work/demo')
 })
 
 // ---------------------------------------------------------------------------

@@ -1038,7 +1038,9 @@ function newChat() {
 
 async function requestDeleteChat(chat) {
   if (!chat) return
-  const ok = await confirmDialogRef.value?.open(chat.filePath
+  // 有 CLI 会话 id 就会连磁盘上的会话记录一起删（路径没定位到时主进程按 id 找），
+  // 所以确认文案看的是「有没有绑定」，不只是 filePath
+  const ok = await confirmDialogRef.value?.open(chat.filePath || chat.cliSessionId
     ? {
         message: t('agent.codebuddyDeleteConfirm'),
         okText: t('common.delete'),
@@ -1163,7 +1165,8 @@ function onMindCraftProviderActivated(event) {
 // ── 会话扫描恢复 ──
 
 function _normCwd(s) {
-  return String(s || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  // 首尾空白先去掉（独立验收 R5）：编排传来的 cwd 带一个首/尾空格时，否则对不上任何项目
+  return String(s || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 }
 
 function findProjectByCwd(cwd) {
@@ -1773,7 +1776,7 @@ function filterCodebuddySystemMessages(messages) {
 async function onOrchestrateEnsureSession(data) {
   const chatKey = String(data?.chatKey || '')
   if (!chatKey) return
-  const cwd = String(data?.cwd || '')
+  const cwd = String(data?.cwd || '').trim()
   // 与 findProjectByCwd 同一归一（斜杠方向 / 尾斜杠 / 大小写）：裸 toLowerCase 比对在
   // 编排传来的 cwd 与侧栏里的写法不一致时找不到项目，物化失败、后续流消息全被丢弃
   const project = cwd ? findProjectByCwd(cwd) : null

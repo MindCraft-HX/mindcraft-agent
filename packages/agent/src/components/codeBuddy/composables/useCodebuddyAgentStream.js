@@ -435,9 +435,13 @@ export function useCodebuddyAgentStream({
     }
     // AGENT_DONE 可能不带 cliSessionId / filePath（run 在 system/init 前失败、
     // transcript 未定位到）：空值不得清掉 tab 已有的绑定，否则下一轮会丢上下文新开会话
+    // 例外（独立验收 R6）：CLI 没按原会话续聊、回了另一个 id，而新 transcript 没定位到。
+    // 旧路径属于旧 id，必须跟着一起作废——留着的话之后删除会话、读取历史作用的
+    // 还是旧会话的文件（新会话的记录删不掉，下次扫描又回来）
+    const reboundWithoutPath = Boolean(cliSessionId) && Boolean(tab.cliSessionId) && tab.cliSessionId !== cliSessionId
     markCodebuddyDone(tab, {
       cliSessionId: cliSessionId || undefined,
-      filePath: filePath || undefined,
+      filePath: filePath || (reboundWithoutPath ? '' : undefined),
       reason,
     })
     if (ownerProject && reason === 'completed') {
