@@ -1,4 +1,5 @@
 import { isVisibleCodexUserMessage } from '../../codeX/utils/visibleUserMessages.mjs'
+import { stripSystemContextTags } from '../../agentCommon/utils/helpers.js'
 
 /**
  * CodeBuddy 历史水合的纯逻辑（不依赖组件，node 下可直接测；接线在 codeBuddy/index.vue）。
@@ -12,23 +13,54 @@ import { isVisibleCodexUserMessage } from '../../codeX/utils/visibleUserMessages
  * 这里给的是「把更早的磁盘历史接到内存消息前面」的规则：只补前缀，不动内存里的任何消息。
  */
 
-function countUserTurns(messages) {
-  let count = 0
-  for (const message of messages) {
-    if (isVisibleCodexUserMessage(message)) count += 1
+function normalizeUserText(message) {
+  const contentText = Array.isArray(message?.content)
+    ? message.content.map(block => typeof block?.text === 'string' ? block.text : '').join('')
+    : ''
+  const raw = contentText || (typeof message?.text === 'string' ? message.text : '')
+  return stripSystemContextTags(raw).replace(/\r\n?/g, '\n').trim()
+}
+
+function collectUserTurns(messages) {
+  const turns = []
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]
+    // 面板明确知道这条没有被 CLI 接收；它仍留在内存里展示，但不参与磁盘对位
+    if (message?._codebuddyNotAccepted || !isVisibleCodexUserMessage(message)) continue
+    const text = normalizeUserText(message)
+    turns.push({ index, text, comparable: Boolean(text) })
   }
-  return count
+  return turns
+}
+
+/** 内存用户轮次的连续后缀与磁盘尾部能匹配多长；附件-only 等无文本轮次不能据此猜测接点 */
+function matchingSuffixLength(memoryTurns, diskTurns) {
+  const max = Math.min(memoryTurns.length, diskTurns.length)
+  for (let length = max; length > 0; length -= 1) {
+    let matches = true
+    for (let offset = 0; offset < length; offset += 1) {
+      const memoryTurn = memoryTurns[memoryTurns.length - length + offset]
+      const diskTurn = diskTurns[diskTurns.length - length + offset]
+      if (!memoryTurn.comparable || !diskTurn.comparable || memoryTurn.text !== diskTurn.text) {
+        matches = false
+        break
+      }
+    }
+    if (matches) return length
+  }
+  return 0
 }
 
 /**
  * 算出应该接到内存消息前面的那一段磁盘历史。
  *
- * 对位规则：内存里的消息都是这次运行期间新产生的轮次，对应磁盘上最新的同样多轮；
- * 磁盘上更早的轮次接到内存消息前面。
- * - 磁盘上的轮次比内存里还少 → 不动（transcript 还没记到内存里的这些轮次），调用方保持
- *   「未加载」，本轮结束后再试。
- * - 只补前缀、不替换：接点无论算得准不准，内存里的消息都不会丢。已知偏差：内存里若有
- *   没被 CLI 接收的气泡（发送被拒时气泡保留），轮次数会比磁盘多，接点偏晚，少接几轮更早的。
+ * 对位规则：归一化可见用户文本后，让内存用户轮次的连续后缀对齐磁盘尾部，只补磁盘锚点
+ * 之前的内容，不替换内存消息。磁盘落后、内容不同或只有附件而无法比较时返回 disk_behind，
+ * 调用方保持「未加载」，本轮结束后再试。
+ * - 重复指令按最长连续后缀定位，不会一上来就误配到较早的同文轮次。
+ * - 未接收气泡用 _codebuddyNotAccepted 排除；旧数据里没有标记的唯一文本前缀也可跳过。
+ *   若未匹配前缀还出现在待接入磁盘里，则可能重复，保守返回 disk_behind。
+ * - 内存里没有待对位的用户轮次（只有系统提示 / 全是已标记的未接收气泡）时，磁盘全是更早历史。
  *
  * @param {object[]} memoryMessages - 内存里现有的消息
  * @param {object[]} diskMessages - transcript 映射出来的消息（整个会话）
@@ -38,25 +70,33 @@ function countUserTurns(messages) {
 export function mergeOlderDiskHistory(memoryMessages, diskMessages) {
   const memory = Array.isArray(memoryMessages) ? memoryMessages : []
   const disk = Array.isArray(diskMessages) ? diskMessages : []
-  const memoryTurns = countUserTurns(memory)
-  const diskTurns = countUserTurns(disk)
+  const memoryTurns = collectUserTurns(memory)
+  const diskTurns = collectUserTurns(disk)
 
-  if (diskTurns < memoryTurns) return { status: 'disk_behind', prepend: [] }
-  const olderTurns = diskTurns - memoryTurns
-  if (olderTurns <= 0) return { status: 'nothing_older', prepend: [] }
-  // 第 olderTurns 个（0 基）用户轮次起的内容内存里已经有了：只取它之前的
-  return { status: 'prepended', prepend: disk.slice(0, indexOfUserTurn(disk, olderTurns)) }
-}
-
-/** 第 turnNumber 个（0 基）用户轮次所在消息的下标；没有这么多轮时返回数组长度 */
-function indexOfUserTurn(messages, turnNumber) {
-  let seen = 0
-  for (let index = 0; index < messages.length; index += 1) {
-    if (!isVisibleCodexUserMessage(messages[index])) continue
-    if (seen === turnNumber) return index
-    seen += 1
+  if (!memoryTurns.length) {
+    return disk.length
+      ? { status: 'prepended', prepend: disk.slice() }
+      : { status: 'nothing_older', prepend: [] }
   }
-  return messages.length
+  const matched = matchingSuffixLength(memoryTurns, diskTurns)
+  if (!matched) return { status: 'disk_behind', prepend: [] }
+
+  const olderDiskTurns = diskTurns.slice(0, diskTurns.length - matched)
+  // 兼容没有未接收标记的旧内存：唯一文本的本地前缀可以跳过；若它也存在于待接入的
+  // 磁盘前缀，跳过就会把同一轮接重，因此不能猜。附件-only 同理无法证明不重复。
+  const unmatchedMemoryTurns = memoryTurns.slice(0, memoryTurns.length - matched)
+  for (const memoryTurn of unmatchedMemoryTurns) {
+    if (!memoryTurn.comparable) return { status: 'disk_behind', prepend: [] }
+    if (olderDiskTurns.some(diskTurn => diskTurn.comparable && diskTurn.text === memoryTurn.text)) {
+      return { status: 'disk_behind', prepend: [] }
+    }
+  }
+
+  const anchor = diskTurns[diskTurns.length - matched].index
+  const prepend = disk.slice(0, anchor)
+  return prepend.length
+    ? { status: 'prepended', prepend }
+    : { status: 'nothing_older', prepend: [] }
 }
 
 /**

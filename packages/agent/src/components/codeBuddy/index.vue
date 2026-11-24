@@ -1550,6 +1550,8 @@ async function sendMessage(textOverride = null, targetTab = null) {
       return
     }
     // 非 queueable 拒绝：保留用户消息，仅清理 thinking（避免消息消失体验）
+    // 专用标记供历史水合排除这条本地气泡；它从未进入 CLI transcript，不能参与对位
+    userMsg._codebuddyNotAccepted = true
     markCodebuddyIdle(tab)
     // D6：主进程对 CLI 缺失 / 版本不兼容回 { accepted:false, reason, error }，
     // 如实显示原因；没有可读原因时才沿用「会话正在运行」

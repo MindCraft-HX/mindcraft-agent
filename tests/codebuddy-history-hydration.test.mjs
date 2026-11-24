@@ -94,7 +94,7 @@ test('P3-9: 磁盘上没有更早的轮次时什么都不接', () => {
   assert.deepEqual(mergeOlderDiskHistory([], []), { status: 'nothing_older', prepend: [] })
 })
 
-test('P3-9: 只按轮次数对位，不按文本——重复的短指令（“继续”）不会接重', () => {
+test('B3-4: 重复的短指令按最长连续后缀对位，不会接重', () => {
   const repeated = [user('继续'), assistant('一'), user('继续'), assistant('二'), user('继续'), assistant('三')]
   const memory = [user('继续'), assistant('三')]
   const merged = mergeOlderDiskHistory(memory, repeated)
@@ -102,26 +102,63 @@ test('P3-9: 只按轮次数对位，不按文本——重复的短指令（“�
   assert.equal(texts([...merged.prepend, ...memory]).filter(t => t === 'U:继续').length, 3)
 })
 
-test('P3-9: 已知偏差——内存里有没被 CLI 接收的气泡时少接一轮，但不接重', () => {
-  // 发送被拒时气泡保留在内存里；磁盘上没有这一轮
+test('B3-4: 旧数据里未接收的唯一文本前缀不会挤掉更早历史', () => {
+  // 旧版本发送被拒时也保留气泡，但没有专用标记；磁盘上没有这一轮
   const memory = [user('被拒的那条'), user('第三问'), assistant('答三')]
   const merged = mergeOlderDiskHistory(memory, disk())
   assert.equal(merged.status, 'prepended')
-  // 磁盘 3 轮 - 内存 2 轮 = 只接 1 轮（实际更早的是 2 轮，少接了「第二问」那一轮）
-  assert.deepEqual(texts(merged.prepend), ['U:第一问', 'assistant', 'tool'])
+  // 后缀「第三问」对齐磁盘尾部，前两轮都接上，被拒气泡仍原样留在内存
+  assert.deepEqual(texts(merged.prepend), ['U:第一问', 'assistant', 'tool', 'U:第二问', 'tool', 'assistant'])
+  assert.deepEqual(texts([...merged.prepend, ...memory]).filter(t => t.startsWith('U:')), ['U:第一问', 'U:第二问', 'U:被拒的那条', 'U:第三问'])
 })
 
-test('P3-9: 轮次按「可见用户消息」计——只有系统上下文标签的不算，带附件的算', () => {
+test('B3-4: 明确标记的未接收气泡在前缀 / 中间 / 末尾都不参与对位', () => {
+  const rejected = (text) => user(text, { _codebuddyNotAccepted: true })
+  const middle = mergeOlderDiskHistory([
+    user('第二问'), rejected('中间未接收'), user('第三问'), assistant('答三'),
+  ], disk())
+  assert.equal(middle.status, 'prepended')
+  assert.deepEqual(texts(middle.prepend), ['U:第一问', 'assistant', 'tool'])
+
+  const trailing = mergeOlderDiskHistory([
+    user('第三问'), assistant('答三'), rejected('末尾未接收'),
+  ], disk())
+  assert.equal(trailing.status, 'prepended')
+  assert.deepEqual(texts(trailing.prepend), ['U:第一问', 'assistant', 'tool', 'U:第二问', 'tool', 'assistant'])
+
+  const onlyRejected = mergeOlderDiskHistory([rejected('唯一一条未接收')], disk())
+  assert.equal(onlyRejected.status, 'prepended')
+  assert.equal(onlyRejected.prepend.length, 8)
+})
+
+test('B3-4: 磁盘落后或内容不同不能按相同轮数误认为已加载', () => {
+  const memory = [user('指令一'), assistant('回复一'), user('指令二'), assistant('回复二')]
+  const behind = [user('更早'), assistant('旧回复'), user('指令一'), assistant('回复一')]
+  assert.deepEqual(mergeOlderDiskHistory(memory, behind), { status: 'disk_behind', prepend: [] })
+
+  const unrelatedSameCount = [user('旧问题一'), assistant('旧答一'), user('旧问题二'), assistant('旧答二')]
+  assert.deepEqual(mergeOlderDiskHistory(memory, unrelatedSameCount), { status: 'disk_behind', prepend: [] })
+
+  // 未匹配前缀也出现在待接磁盘里时，跳过它会重复，必须保守等待
+  const ambiguous = [user('第一问'), user('本地未接收'), user('第三问')]
+  assert.equal(mergeOlderDiskHistory(ambiguous, disk()).status, 'disk_behind')
+})
+
+test('B3-4: 轮次按可见用户消息收集；系统标签归一后比较，附件-only 不猜接点', () => {
   const tagOnly = user('<system-reminder>环境信息</system-reminder>')
   const withImage = user('', { content: [{ type: 'image', source: { type: 'base64', data: 'AAAA' } }] })
 
-  // 磁盘：第一问 → 一行只有环境标签的「用户消息」→ 答一；再一轮只发了图片 → 回复
   const snapshot = [user('第一问'), tagOnly, assistant('答一'), withImage, assistant('图片看过了')]
-  // 内存：图片那一轮 + 回复。磁盘 2 轮、内存 1 轮 → 更早的只有第一轮（标签行不算一轮）
   const memory = [{ ...withImage, id: 500 }, { ...assistant('图片看过了'), id: 501 }]
-  const merged = mergeOlderDiskHistory(memory, snapshot)
-  // 标签行不算一轮，但它排在接点之前，照常带进来（与「内存为空、整段采用磁盘」时展示的内容一致）
-  assert.deepEqual(texts(merged.prepend), ['U:第一问', 'U:<system-reminder>环境信息</system-reminder>', 'assistant'])
+  // 最新内存轮次只有附件，历史映射也可能丢失附件细节，无法证明它对应磁盘哪一轮
+  assert.deepEqual(mergeOlderDiskHistory(memory, snapshot), { status: 'disk_behind', prepend: [] })
+
+  // 有文本时附件不影响比较；系统上下文标签与换行差异不应制造假的不匹配
+  const diskText = user('<system-reminder>环境信息</system-reminder>\r\n第三问')
+  const memoryText = user('第三问')
+  const aligned = mergeOlderDiskHistory([memoryText], [user('第一问'), assistant('答一'), diskText, assistant('答三')])
+  assert.equal(aligned.status, 'prepended')
+  assert.deepEqual(texts(aligned.prepend), ['U:第一问', 'assistant'])
 })
 
 test('P3-9: 入参不是数组时按空处理，不抛错', () => {
