@@ -962,7 +962,9 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
    */
   function listCodebuddySessionsForOrchestration(cwd) {
     const wanted = String(cwd || '').trim();
-    const normalize = (p) => String(p || '').replace(/[\\/]+$/, '').toLowerCase();
+    // 与渲染端 _normCwd 同规则（独立验收 O2）：斜杠方向只是写法差异，
+    // 否则编排池按正斜杠 cwd 查反斜杠 transcript（或反过来）会把本项目会话全部滤掉
+    const normalize = (p) => String(p || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
     // 同级补全项 1：cwd 直传 summaries 入口做映射目录预筛（跨 provider
     // 回退每次未命中都会走到这里）；行内 cwd 精筛保留（映射有损兜底）
     const summaries = buildCodebuddySessionSummaries({ cwd: wanted });

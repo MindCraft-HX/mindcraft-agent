@@ -1068,6 +1068,24 @@ test('D4: SCAN_SESSIONS passes cwd through so a project keeps its own sessions u
   for (const id of ['a1', 'a2', 'a3', 'b1', 'b2', 'b3']) assert.equal(all.has(id), true, id)
 })
 
+test('O2: orchestration session pooling treats slash direction, trailing separators and surrounding whitespace as the same cwd', async () => {
+  const now = Date.now()
+  seedTranscript(tmpHome, 'D:\\work\\demo-o2', 'o2-backslash', new Date(now + 20000))
+  seedTranscript(tmpHome, 'D:/work/demo-o2', 'o2-forward', new Date(now + 21000))
+  seedTranscript(tmpHome, 'D:/work/other-o2', 'o2-other', new Date(now + 22000))
+
+  for (const cwd of [' d:/WORK/demo-o2/ ', ' D:\\WORK\\demo-o2\\ ']) {
+    const sessions = await orchestratorDeps.codebuddy.listProjectSessions(cwd)
+    const ids = sessions.map(s => s.cliSessionId)
+    assert.ok(ids.includes('o2-backslash'), `${cwd}: 反斜杠 transcript 应命中`)
+    assert.ok(ids.includes('o2-forward'), `${cwd}: 正斜杠 transcript 应命中`)
+    assert.equal(ids.includes('o2-other'), false, '不同项目不能混入')
+    for (const session of sessions.filter(s => s.cliSessionId.startsWith('o2-'))) {
+      assert.equal(session.chatKey, `codebuddy-session-${session.cliSessionId}`)
+    }
+  }
+})
+
 test('D4: the panel asks the main process for a cwd-scoped scan (source contract)', () => {
   const panel = fs.readFileSync(path.join(__dirname, '..', 'packages', 'agent', 'src', 'components', 'codeBuddy', 'index.vue'), 'utf8')
   assert.match(panel, /codebuddyScanSessions\?\.\(\{ cwd: cwd \|\| '' \}\)/)
