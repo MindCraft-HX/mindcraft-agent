@@ -741,7 +741,7 @@ async function ensureCodebuddySessionMessagesLoaded(chat) {
     chat.hasMoreHistory = false
     prependCodebuddyHistory(chat, merged.prepend, isCodebuddyHistoryCropped({
       diskMessageCount: diskMessages.length,
-      shownCount: merged.prepend.length + memory.length,
+      shownCount: Math.min(merged.prepend.length + memory.length, MAX_MESSAGES),
       truncated: result.meta?.truncated,
     }))
   } catch (e) {

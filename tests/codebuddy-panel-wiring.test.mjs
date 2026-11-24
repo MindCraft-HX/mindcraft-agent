@@ -304,8 +304,8 @@ test('P3-9: 历史懒加载——加载失败不再当成空会话；内存已�
 test('B3-1/2/3: 已显示条数包含内存消息；裁减保留专用提示且总数不超上限', () => {
   const panel = read('index.vue')
   const load = slice(panel, 'async function ensureCodebuddySessionMessagesLoaded(chat) {', FUNCTION_END)
-  // B3-1：内存里的消息也来自磁盘，不能只算本次接上的 prepend，否则完整显示也插假提示
-  assert.match(load, /shownCount: merged\.prepend\.length \+ memory\.length/)
+  // B3-1：提示按真正保留下来的条数判断；接上后超出 MAX_MESSAGES 的部分同样算被裁掉
+  assert.match(load, /shownCount: Math\.min\(merged\.prepend\.length \+ memory\.length, MAX_MESSAGES\)/)
 
   // B3-2：专用标记让 trimMessages 能识别并保留提示；普通 system 消息不参与
   const notice = slice(panel, 'function buildCodebuddyHistoryCroppedNotice() {', FUNCTION_END)
