@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  capCodebuddyHistoryMessages,
   composeCodebuddyHistoryTail,
   composeCodebuddyHistoryWithPrefix,
   createHeldCodebuddyStream,
@@ -183,11 +184,34 @@ test('P3-9: 内存已有消息时——提示 + 放得下的最后一段更早�
   const full = composeCodebuddyHistoryWithPrefix({ memory, older, limit: 2 })
   assert.equal(full.length, 2)
   const fullWithHint = composeCodebuddyHistoryWithPrefix({ memory, older, notice: hint, limit: 2 })
-  assert.deepEqual(fullWithHint.map(m => m.text), ['更早的对话没有显示', '第三问', '答三'])
+  // B3-3：提示也占名额；内存本身已满时从最旧的一条让位，总数不能变成 limit + 1
+  assert.deepEqual(fullWithHint.map(m => m.text), ['更早的对话没有显示', '答三'])
+  assert.equal(fullWithHint.length, 2)
 
   // 没有更早的历史、也不需要提示：原样返回内存
   assert.deepEqual(composeCodebuddyHistoryWithPrefix({ memory, older: [] }).map(m => m.text), ['第三问', '答三'])
   assert.deepEqual(composeCodebuddyHistoryWithPrefix({ memory: [], older: [] }), [])
+})
+
+test('B3-2: trimming keeps a leading cropped-history notice and still enforces the limit', () => {
+  const hint = { ...notice('更早的对话没有显示'), _codebuddyHistoryCroppedNotice: true }
+  const messages = [hint, user('旧问题'), assistant('旧回答'), user('新问题'), assistant('新回答')]
+
+  const trimmed = capCodebuddyHistoryMessages(messages, 4)
+  assert.deepEqual(trimmed.map(m => m.text), ['更早的对话没有显示', '旧回答', '新问题', '新回答'])
+  assert.equal(trimmed[0], hint, '提示对象保留，不会被当成普通旧消息裁掉')
+  assert.equal(messages.length, 5, '纯函数不修改输入')
+  assert.notEqual(trimmed, messages)
+
+  // 没有提示时维持原行为：只留尾部
+  assert.deepEqual(capCodebuddyHistoryMessages(messages.slice(1), 2).map(m => m.text), ['新问题', '新回答'])
+  // 普通 system 提示没有专用标记，不享受保留待遇
+  const ordinary = [notice('普通系统提示'), ...messages.slice(1)]
+  assert.deepEqual(capCodebuddyHistoryMessages(ordinary, 2).map(m => m.text), ['新问题', '新回答'])
+  // 边界：只剩提示一个名额；limit 0 则什么都不留
+  assert.deepEqual(capCodebuddyHistoryMessages(messages, 1).map(m => m.text), ['更早的对话没有显示'])
+  assert.deepEqual(capCodebuddyHistoryMessages(messages, 0), [])
+  assert.deepEqual(capCodebuddyHistoryMessages(undefined, 2), [])
 })
 
 // ---------------------------------------------------------------------------

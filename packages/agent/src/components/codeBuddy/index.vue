@@ -276,6 +276,7 @@ import {
 } from './utils/codebuddyRuntimeState.mjs'
 import { codebuddyEventsToMessages } from './utils/codebuddyHistoryEvents.mjs'
 import {
+  capCodebuddyHistoryMessages,
   composeCodebuddyHistoryTail,
   composeCodebuddyHistoryWithPrefix,
   createHeldCodebuddyStream,
@@ -651,7 +652,12 @@ function findCodebuddyChatBySessionId(sessionId) {
 
 /** 「更早的对话没有显示」提示：界面只保留最近 MAX_MESSAGES 条消息 */
 function buildCodebuddyHistoryCroppedNotice() {
-  return { id: nextMsgId(), role: 'system', text: `⚠️ ${t('agent.codebuddyHistoryTailOnly')}` }
+  return {
+    id: nextMsgId(),
+    role: 'system',
+    _codebuddyHistoryCroppedNotice: true,
+    text: `⚠️ ${t('agent.codebuddyHistoryTailOnly')}`,
+  }
 }
 
 /**
@@ -735,7 +741,7 @@ async function ensureCodebuddySessionMessagesLoaded(chat) {
     chat.hasMoreHistory = false
     prependCodebuddyHistory(chat, merged.prepend, isCodebuddyHistoryCropped({
       diskMessageCount: diskMessages.length,
-      shownCount: merged.prepend.length,
+      shownCount: merged.prepend.length + memory.length,
       truncated: result.meta?.truncated,
     }))
   } catch (e) {
@@ -1728,8 +1734,9 @@ const canSend = computed(() => {
 
 function trimMessages(tab, skipScrollCompensation) {
   if (!tab || (tab.messages || []).length <= MAX_MESSAGES) return
-  const overflow = tab.messages.length - MAX_MESSAGES
-  tab.messages.splice(0, overflow)
+  // 「更早的对话没有显示」是持续状态，不是最旧的一条聊天：裁减时保留它（独立验收 B3-2）
+  const trimmed = capCodebuddyHistoryMessages(tab.messages, MAX_MESSAGES)
+  tab.messages.splice(0, tab.messages.length, ...trimmed)
   tab.currentPage = 0
   tab.pageSize = tab.pageSize || 60
 

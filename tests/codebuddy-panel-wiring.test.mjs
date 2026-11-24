@@ -301,6 +301,25 @@ test('P3-9: 历史懒加载——加载失败不再当成空会话；内存已�
   assert.match(prepend, /scrollEl\.scrollTop = oldScrollTop \+ \(scrollEl\.scrollHeight - oldScrollHeight\)/)
 })
 
+test('B3-1/2/3: 已显示条数包含内存消息；裁减保留专用提示且总数不超上限', () => {
+  const panel = read('index.vue')
+  const load = slice(panel, 'async function ensureCodebuddySessionMessagesLoaded(chat) {', FUNCTION_END)
+  // B3-1：内存里的消息也来自磁盘，不能只算本次接上的 prepend，否则完整显示也插假提示
+  assert.match(load, /shownCount: merged\.prepend\.length \+ memory\.length/)
+
+  // B3-2：专用标记让 trimMessages 能识别并保留提示；普通 system 消息不参与
+  const notice = slice(panel, 'function buildCodebuddyHistoryCroppedNotice() {', FUNCTION_END)
+  assert.match(notice, /_codebuddyHistoryCroppedNotice: true/)
+  const trim = slice(panel, 'function trimMessages(tab, skipScrollCompensation) {', FUNCTION_END)
+  assert.match(trim, /const trimmed = capCodebuddyHistoryMessages\(tab\.messages, MAX_MESSAGES\)/)
+  assert.match(trim, /tab\.messages\.splice\(0, tab\.messages\.length, \.\.\.trimmed\)/)
+  assert.doesNotMatch(trim, /const overflow = tab\.messages\.length - MAX_MESSAGES/)
+
+  // B3-3 的上限不变量由 compose/cap 纯函数行为测试锁定；这里锁面板确实传入 MAX_MESSAGES
+  const prepend = slice(panel, 'function prependCodebuddyHistory(chat, older, cropped) {', FUNCTION_END)
+  assert.match(prepend, /limit: MAX_MESSAGES/)
+})
+
 test('P3-9: 懒加载期间扣住目标会话的消息流（AGENT_DONE 也扣）；接不上的会话在切回 / 编排物化 / 本轮结束时补做', () => {
   const panel = read('index.vue')
   const load = slice(panel, 'async function ensureCodebuddySessionMessagesLoaded(chat) {', FUNCTION_END)

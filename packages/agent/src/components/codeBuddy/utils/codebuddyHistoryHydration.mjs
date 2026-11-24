@@ -67,6 +67,28 @@ export function isCodebuddyHistoryCropped({ diskMessageCount = 0, shownCount = 0
   return Boolean(truncated) || diskMessageCount > shownCount
 }
 
+/** 「更早的对话没有显示」提示的专用标记：普通消息裁减不能把它当旧消息先删掉 */
+export function isCodebuddyHistoryCroppedNotice(message) {
+  return Boolean(message?._codebuddyHistoryCroppedNotice)
+}
+
+/**
+ * 把消息裁到 limit 条。首条若是「更早的对话没有显示」提示则保留它，从其余消息头部裁；
+ * 否则维持普通的尾部保留。返回新数组，不改调用方列表（独立验收 B3-2 / B3-3）。
+ */
+export function capCodebuddyHistoryMessages(messages, limit = Infinity) {
+  const list = Array.isArray(messages) ? messages : []
+  if (!Number.isFinite(limit) || list.length <= limit) return list.slice()
+  const max = Math.max(0, Math.floor(limit))
+  if (max === 0) return []
+  const keepNotice = isCodebuddyHistoryCroppedNotice(list[0])
+  const room = max - (keepNotice ? 1 : 0)
+  return [
+    ...(keepNotice ? [list[0]] : []),
+    ...(room > 0 ? list.slice(keepNotice ? 1 : 0).slice(-room) : []),
+  ]
+}
+
 /**
  * 懒加载期间扣住目标会话的消息流（接线在 codeBuddy/index.vue）。
  *
@@ -125,22 +147,24 @@ export function createHeldCodebuddyStream({ resolveChat, applyMessage, applyDone
  */
 export function composeCodebuddyHistoryTail({ disk, notice = null, limit = Infinity } = {}) {
   const diskMessages = Array.isArray(disk) ? disk : []
-  if (!notice) return diskMessages.slice(-limit)
-  const room = Math.max(0, limit - 1)
-  return [notice, ...(room > 0 ? diskMessages.slice(-room) : [])]
+  // 组合入口统一补上专用标记：即使调用方只给了文本，后续 trim 也知道要保留它
+  const leadingNotice = notice ? { ...notice, _codebuddyHistoryCroppedNotice: true } : null
+  return capCodebuddyHistoryMessages(leadingNotice ? [leadingNotice, ...diskMessages] : diskMessages, limit)
 }
 
 /**
  * 内存里已有消息时采用的列表：顶部提示（是尾部的话）+ 放得下的最后一段更早历史 + 内存消息
- * 原样排在后面。内存消息一条不动；更早的历史放不下就只留提示。
+ * 原样排在后面。更早的历史放不下就只留提示；内存本身已超上限时与普通裁减一样从最旧的消息
+ * 让出名额，但顶部提示保留，总数始终不超过 limit。
  */
 export function composeCodebuddyHistoryWithPrefix({ memory, older, notice = null, limit = Infinity } = {}) {
   const memoryMessages = Array.isArray(memory) ? memory : []
   const olderMessages = Array.isArray(older) ? older : []
-  const room = Math.max(0, limit - memoryMessages.length - (notice ? 1 : 0))
-  return [
-    ...(notice ? [notice] : []),
+  const leadingNotice = notice ? { ...notice, _codebuddyHistoryCroppedNotice: true } : null
+  const room = Math.max(0, limit - memoryMessages.length - (leadingNotice ? 1 : 0))
+  return capCodebuddyHistoryMessages([
+    ...(leadingNotice ? [leadingNotice] : []),
     ...(room > 0 ? olderMessages.slice(-room) : []),
     ...memoryMessages,
-  ]
+  ], limit)
 }
