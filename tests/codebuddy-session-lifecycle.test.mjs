@@ -139,6 +139,12 @@ test('queued state keeps runtime lock without displaying a new running timer', (
   assert.equal(Object.hasOwn(persistable, '_codebuddyRuntimeState'), false)
 })
 
+test('CodeBuddy panel state persists whether disk history is still waiting to hydrate', () => {
+  assert.equal(buildPersistableCodebuddyChat({ sessionId: 'a', _messagesLoaded: false })._messagesLoaded, false)
+  assert.equal(buildPersistableCodebuddyChat({ sessionId: 'b', _messagesLoaded: true })._messagesLoaded, true)
+  assert.equal(buildPersistableCodebuddyChat({ sessionId: 'c' })._messagesLoaded, false)
+})
+
 test('persisted metrics exclude per-turn token fields from panel state', () => {
   const dirtyMetrics = {
     model: 'gpt-5.5',

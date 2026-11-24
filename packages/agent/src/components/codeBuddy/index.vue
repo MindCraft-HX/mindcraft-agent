@@ -601,7 +601,8 @@ function makeRestoredChat(c, messages) {
     hasMoreHistory: false,
     currentPage: 0,
     pageSize: 60,
-    _messagesLoaded: Boolean(msgs.length),
+    // 旧面板状态没有这个字段时维持原行为；新状态记住「尚未接上」，重启后继续补历史
+    _messagesLoaded: typeof c._messagesLoaded === 'boolean' ? c._messagesLoaded : Boolean(msgs.length),
     _restoredFromPanelState: Boolean(c._restoredFromPanelState),
   }
 }
@@ -708,7 +709,7 @@ async function ensureCodebuddySessionMessagesLoaded(chat) {
       filePath: chat.filePath || '',
     })
     if (!result?.exists || !Array.isArray(result.events) || !result.events.length) {
-      chat._messagesLoaded = true
+      // 文件暂未定位到 / 还没有事件都不能当成「已加载的空会话」，下次切回或收尾时重试
       return
     }
     const diskMessages = codebuddyEventsToMessages(result.events, {
@@ -729,6 +730,7 @@ async function ensureCodebuddySessionMessagesLoaded(chat) {
         limit: MAX_MESSAGES,
       })
       chat._messagesLoaded = true
+      chat._historyLoadFailureNotified = false
       chat.hasMoreHistory = false
       return
     }
@@ -738,6 +740,7 @@ async function ensureCodebuddySessionMessagesLoaded(chat) {
     // 磁盘还没记到内存里的这些轮次：保持未加载，稍后再试
     if (merged.status === 'disk_behind') return
     chat._messagesLoaded = true
+    chat._historyLoadFailureNotified = false
     chat.hasMoreHistory = false
     prependCodebuddyHistory(chat, merged.prepend, isCodebuddyHistoryCropped({
       diskMessageCount: diskMessages.length,
@@ -746,6 +749,11 @@ async function ensureCodebuddySessionMessagesLoaded(chat) {
     }))
   } catch (e) {
     console.warn('[codebuddy] load scanned session failed:', e?.message || e)
+    // 请求发出后会话可能已被删除：结果不再属于任何可见会话，不弹无关错误
+    if (!findCodebuddyChatBySessionId(chat.sessionId)) return
+    // 连续重试仍失败只提示首次；成功接上后会复位，下一次故障再提示
+    if (chat._historyLoadFailureNotified) return
+    chat._historyLoadFailureNotified = true
     // 此前直接置 _messagesLoaded = true：加载失败的会话在界面上就是一个空白会话，且不再重试
     ElMessage.warning({
       message: t('agent.codebuddyHistoryLoadFailed', { name: chat.name || '', reason: String(e?.message || e) }),

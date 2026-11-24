@@ -320,6 +320,22 @@ test('B3-1/2/3: 已显示条数包含内存消息；裁减保留专用提示且�
   assert.match(prepend, /limit: MAX_MESSAGES/)
 })
 
+test('B3-5/6: 空结果保持可重试；删除后不提示，连续失败只提示一次并持久化加载进度', () => {
+  const panel = read('index.vue')
+  const load = slice(panel, 'async function ensureCodebuddySessionMessagesLoaded(chat) {', FUNCTION_END)
+  const empty = slice(load, 'if (!result?.exists || !Array.isArray(result.events) || !result.events.length) {', '\n    }')
+  assert.doesNotMatch(empty, /_messagesLoaded = true/)
+
+  const failed = slice(load, '  } catch (e) {', '\n  } finally {')
+  assert.match(failed, /if \(!findCodebuddyChatBySessionId\(chat\.sessionId\)\) return/)
+  assert.match(failed, /if \(chat\._historyLoadFailureNotified\) return/)
+  assert.match(failed, /chat\._historyLoadFailureNotified = true/)
+  assert.equal((load.match(/chat\._historyLoadFailureNotified = false/g) || []).length, 2, '两条成功路径都复位连续失败提示')
+
+  const restored = slice(panel, 'function makeRestoredChat(c, messages) {', FUNCTION_END)
+  assert.match(restored, /_messagesLoaded: typeof c\._messagesLoaded === 'boolean' \? c\._messagesLoaded : Boolean\(msgs\.length\)/)
+})
+
 test('B3-4: 非排队拒收气泡带未接收标记，不参与后续磁盘历史对位', () => {
   const panel = read('index.vue')
   const send = slice(panel, 'async function sendMessage(textOverride = null, targetTab = null) {', FUNCTION_END)
