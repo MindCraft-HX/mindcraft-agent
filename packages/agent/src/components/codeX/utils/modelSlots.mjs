@@ -1,6 +1,10 @@
 // Defaults used only when the active provider has not configured a model slot.
 // Stored provider models and existing sessions always take precedence.
-export const CODEX_MODEL_SLOT_FALLBACKS = ['gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-5.6-luna']
+// beta.51：常量来源改为 shared/providerModelGuard——主进程发送链路的模型归属校验
+// 必须与本选择器的候选集一致（tests/provider-model-guard.test.cjs 锁定 parity）。
+import { CODEX_MODEL_SLOT_FALLBACKS as SHARED_CODEX_MODEL_SLOT_FALLBACKS } from '../../../../shared/providerModelGuard.mjs'
+
+export const CODEX_MODEL_SLOT_FALLBACKS = SHARED_CODEX_MODEL_SLOT_FALLBACKS
 
 function normalizeProvidersState(stored) {
   const providers = Array.isArray(stored)

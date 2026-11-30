@@ -25,12 +25,19 @@
  *   main:before-quit / main:will-quit / main:window-all-closed /
  *   power:suspend / power:resume / power:on-ac / power:on-battery /
  *   power:lock-screen / power:unlock-screen
+ *   （单实例转交，见 main.js：main:second-instance-forwarded /
+ *    main:second-instance / main:navigate-local-markdown /
+ *    main:open-external-failed）
  *
  * 判读指南（下次再跳时）：
  *   - 有 main:will-quit → 应用走了正常退出路径，读 before-quit 前的最后
  *     事件定位触发者；
  *   - 无任何 main:* 退出事件但有新 forensics-ready → 进程被外部直接终止
  *     （安装器/taskkill/系统）或硬崩溃（对照 Windows 事件日志）；
+ *   - 例外：forensics-ready 后紧跟同一 pid 的 main:second-instance-forwarded
+ *     → 那是"把文件转交给主实例"的短命第二实例（设计如此：转交完立即
+ *     app.exit，不发退出事件），不是崩溃；主实例侧对应一条
+ *     main:second-instance（argc/argKinds/识别到的 doc）；
  *   - 死亡窗口与 power:suspend/resume 重叠 → 待机路径（驱动/GPU）。
  *
  * 依赖注入（processObj/appObj/powerMonitorObj/log）供单测在纯 node 环境

@@ -533,8 +533,15 @@ const CORE_CHANNELS = Object.freeze({
   SAVE_THEME: 'save-theme',
   FLASH_TASKBAR: 'flash-taskbar',
   APPEND_TASK_LOG: 'append-task-log',
+  // 任务结束提示取证（beta.51）：渲染端 → 主进程单向上报，追加到
+  // logs/agent-run-lifecycle.log（白名单字段 + 限长 + 限频，只记录不参与判定）
+  NOTIFY_DIAGNOSTIC_LOG: 'notify-diagnostic-log',
   MD_CONTENT: 'md-content',
   MD_VIEWER_READY: 'md-viewer-ready',
+  // 主窗口渲染端就绪握手（Main.vue onMounted 注册完 OPEN_MD_VIEWER 监听后发出）：
+  // 冷启动/首帧期间排队的关联文档只在此之后投递——ready-to-show 早于懒加载的
+  // Main.vue 挂载，那时推送无人监听会被丢弃（冷启动双击 .md 时有时不打开）
+  MAIN_RENDERER_READY: 'main-renderer-ready',
   EDITOR_OPEN_SEARCH: 'editor-open-search',
   EDITOR_SEARCH_ENABLED: 'editor-search-enabled',
 });

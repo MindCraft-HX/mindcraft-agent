@@ -375,6 +375,11 @@ onMounted(async () => {
       source: 'legacy-open-md-viewer',
     }, { origin: 'external-route' })
   })
+  // 主窗口就绪握手：OPEN_MD_VIEWER 监听已注册，此时 main 才投递冷启动/首帧期间
+  // 排队的关联文档（系统转交的 .md）。此前由 ready-to-show 触发投递，而它在首帧
+  // （本懒加载路由组件挂载前约 100~500 ms）就触发，推送落到无人监听的渲染端被
+  // 丢弃——应用未运行时双击 .md 时有时不打开。必须同步发在第一个 await 之前。
+  window.electronAPI?.notifyMainRendererReady?.()
   // 验收反馈（2026-08-02）：main -> renderer 打开浏览器预览模块（终端 web-link
   // Ctrl/Cmd+点击等 main 侧来源）。载荷 { url, requestId }；与消息链接共用
   // previewLinkEventToIntent 工厂（URL 政策一致），source 标注 terminal-link。

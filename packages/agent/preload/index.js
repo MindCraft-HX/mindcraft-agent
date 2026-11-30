@@ -337,6 +337,8 @@ function createAgentBridge(ipcRenderer) {
     ipcRenderer.on(CORE_CHANNELS.AGENT_EVENT, handler)
     return () => ipcRenderer.removeListener(CORE_CHANNELS.AGENT_EVENT, handler)
   },
+  // 任务结束提示取证（beta.51）：单向 send，不等回包，不抛错
+  logNotifyDiagnostic: (payload) => ipcRenderer.send(CORE_CHANNELS.NOTIFY_DIAGNOSTIC_LOG, payload),
   }
 }
 

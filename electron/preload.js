@@ -99,6 +99,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on(CORE_CHANNELS.OPEN_MD_VIEWER, handler)
     return () => ipcRenderer.removeListener(CORE_CHANNELS.OPEN_MD_VIEWER, handler)
   },
+  // 主窗口就绪握手：须在 onOpenMdViewer 注册之后调用（见 Main.vue onMounted）
+  notifyMainRendererReady: () => ipcRenderer.send(CORE_CHANNELS.MAIN_RENDERER_READY),
   // 验收反馈（2026-08-02）：main -> renderer 打开浏览器预览模块
   // （终端 web-link 等 main 侧来源）；载荷 { url, requestId }
   onOpenPreview: (callback) => {

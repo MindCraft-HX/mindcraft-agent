@@ -1,0 +1,178 @@
+// 双运行时共享模块：Node/Electron 主进程 require .cjs（本地 node 22.11 无
+// require(esm)），vite renderer import .mjs 孪生（vite dev 不做 CJS 源码
+// interop）。两文件正文必须逐字节一致（仅 exports 行不同），由
+// tests/provider-model-guard.test.cjs 机械锁定——改一边必须同步另一边。
+//
+// Provider 模型归属校验（beta.51）
+//
+// 背景：切换 provider 时刻意不改写历史会话的模型（4a0e21c），但会话记录的模型名
+// 属于切换前的 provider——带着它去请求新 provider 就是"模型不能调用"（切子会话后
+// 指挥其他子会话报模型不可用即此因）。这里提供唯一一套"会话模型 → 当前激活
+// provider 可用模型"的解析规则，两处使用：
+//   - 主进程发送链路（claudeAgent.js / codexAgent.js）做权威校验：覆盖 UI 发送、
+//     编排派发、排队重放、汇报推送等所有入口，不依赖会话是否在 UI 里打开过；
+//   - 渲染端激活会话时用同一规则对齐显示（状态栏 / 模型面板 / 会话记录）。
+//
+// 规则与切 provider 时写给"当前会话 / 未发送草稿"的默认值同源
+// （claudeProviderDefaults.mjs resolveClaudeProviderDefaults；CodeX 侧
+// handleProviderActivated 写主模型）——历史会话在"被用到"的那一刻补上同一次切换：
+//   - 会话记录的模型仍在当前 provider 的可用集合里 → 保留；
+//   - 否则（属于切换前的 provider）→ 换成当前 provider 的默认档模型，会话档位
+//     同步为默认档（会话在旧 provider 上选的档位不跨 provider 保留）；
+//   - 无法判断（激活 provider 未配置任何模型）时保持原值，绝不凭空改写。
+
+'use strict'
+
+const CLAUDE_MODEL_TIERS = ['haiku', 'sonnet', 'opus', 'reasoning']
+
+// CodeX 模型选择器的兜底槽位（与 codeX/utils/modelSlots.mjs 共用同一常量）：
+// 仅当激活 provider 的对应备选槽未配置时补位。
+const CODEX_MODEL_SLOT_FALLBACKS = ['gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-5.6-luna']
+
+function normalizeClaudeTierModels(tierModels) {
+  const result = { haiku: '', sonnet: '', opus: '', reasoning: '' }
+  if (!tierModels || typeof tierModels !== 'object') return result
+  for (const tier of CLAUDE_MODEL_TIERS) {
+    result[tier] = String(tierModels[tier] || '').trim()
+  }
+  return result
+}
+
+function normalizeClaudeTier(value) {
+  const tier = String(value || '').trim().toLowerCase()
+  return CLAUDE_MODEL_TIERS.includes(tier) ? tier : ''
+}
+
+// 模型在 provider 的 tier 表里对应的 tier（同模型占多个 tier 时取最低档）
+function claudeTierOfModel(tierModels, model) {
+  if (!model) return ''
+  for (const tier of CLAUDE_MODEL_TIERS) {
+    if (tierModels[tier] && tierModels[tier] === model) return tier
+  }
+  return ''
+}
+
+/**
+ * 解析 Claude 会话本次应使用的模型。
+ *
+ * @param {object} options
+ * @param {string} [options.requestedModel] 会话记录 / UI 请求的模型名（可为空）
+ * @param {string} [options.requestedTier]   会话记录的 tier（haiku|sonnet|opus|reasoning）
+ * @param {object} [options.activeTierModels] 激活 provider 的 tier 模型表
+ * @param {string} [options.activeSelectedTier] 激活 provider 的默认 tier
+ * @param {string} [options.fallbackModel]   激活 provider 的默认模型
+ * @returns {{ model: string, tier: string, remapped: boolean, previousModel?: string }}
+ */
+function resolveClaudeSessionModel({
+  requestedModel = '',
+  requestedTier = '',
+  activeTierModels = {},
+  activeSelectedTier = '',
+  fallbackModel = '',
+} = {}) {
+  const requested = String(requestedModel || '').trim()
+  const fallback = String(fallbackModel || '').trim()
+  const tierModels = normalizeClaudeTierModels(activeTierModels)
+  const known = CLAUDE_MODEL_TIERS.map(tier => tierModels[tier]).filter(Boolean)
+  const recordedTier = normalizeClaudeTier(requestedTier)
+
+  // 激活 provider 未配置任何 tier 模型：无从判断，保持原值
+  if (known.length === 0) {
+    return { model: requested || fallback, tier: recordedTier, remapped: false }
+  }
+
+  // 模型属于当前激活 provider：保留，顺带补全缺失的 tier
+  if (known.includes(requested)) {
+    return { model: requested, tier: recordedTier || claudeTierOfModel(tierModels, requested), remapped: false }
+  }
+
+  // 默认档模型，取值顺序与 resolveClaudeProviderDefaults 的 model 一致：
+  // 默认 tier 对应的模型 → 默认模型（claudeGetModel）→ 第一个已配置的档
+  const defaultTier = normalizeClaudeTier(activeSelectedTier)
+  const defaultModel = (defaultTier && tierModels[defaultTier]) || fallback || known[0]
+  const defaultResolvedTier = claudeTierOfModel(tierModels, defaultModel) || defaultTier || ''
+
+  // 未指定模型 / tier 别名（历史数据里 model 可能存 tier 名）：别名档已配置则取
+  // 别名档的模型，其余一律默认档。都不算改写（会话没有记具体模型）
+  const aliasTier = normalizeClaudeTier(requested)
+  if (!requested || aliasTier) {
+    if (aliasTier && tierModels[aliasTier]) {
+      return { model: tierModels[aliasTier], tier: aliasTier, remapped: false }
+    }
+    return { model: defaultModel, tier: defaultResolvedTier, remapped: false }
+  }
+
+  // 失效模型（属于切换前的 provider）：换成当前 provider 的默认档，会话原档位不保留
+  return {
+    model: defaultModel,
+    tier: defaultResolvedTier,
+    remapped: true,
+    previousModel: requested,
+  }
+}
+
+/**
+ * 激活 CodeX provider 的可用模型集合，镜像模型选择器
+ * （codeX/utils/modelSlots.mjs buildCodexModelSlots）的候选：
+ * 默认槽 = provider 主模型；备选槽 i = provider 备选 i，未配置则用兜底槽位 i；去重保序。
+ */
+function buildCodexActiveModelSet({ activeModel = '', alternativeModels = [] } = {}) {
+  const models = []
+  const seen = new Set()
+  // 与选择器同序：候选已出现过则顺延到下一个候选（备选 i 重复时由兜底槽位 i 补位）
+  const pushFirst = (candidates) => {
+    for (const candidate of candidates) {
+      const model = String(candidate || '').trim()
+      if (model && !seen.has(model)) {
+        models.push(model)
+        seen.add(model)
+        return
+      }
+    }
+  }
+  pushFirst([activeModel])
+  const alts = Array.isArray(alternativeModels) ? alternativeModels : []
+  for (let i = 0; i < CODEX_MODEL_SLOT_FALLBACKS.length; i++) {
+    pushFirst([alts[i], CODEX_MODEL_SLOT_FALLBACKS[i]])
+  }
+  return models
+}
+
+/**
+ * 解析 CodeX 会话本次应使用的模型。
+ *
+ * @param {object} options
+ * @param {string} [options.requestedModel]    会话记录 / UI 请求的模型名（可为空）
+ * @param {string} [options.activeModel]       激活 provider 的主模型（为空视为无从判断）
+ * @param {string[]} [options.alternativeModels] 激活 provider 的备选模型
+ * @param {string} [options.runtimeModel]      运行时默认模型（无激活 provider 时的回落）
+ * @returns {{ model: string, remapped: boolean, previousModel?: string }}
+ */
+function resolveCodexSessionModel({
+  requestedModel = '',
+  activeModel = '',
+  alternativeModels = [],
+  runtimeModel = '',
+} = {}) {
+  const requested = String(requestedModel || '').trim()
+  const active = String(activeModel || '').trim()
+
+  // 无激活 provider 模型：无从判断，保持原值（空则回落运行时默认）
+  if (!active) {
+    return { model: requested || String(runtimeModel || '').trim(), remapped: false }
+  }
+
+  const known = buildCodexActiveModelSet({ activeModel: active, alternativeModels })
+  if (!requested || known.includes(requested)) {
+    return { model: requested || known[0], remapped: false }
+  }
+  return { model: known[0], remapped: true, previousModel: requested }
+}
+
+export {
+  CLAUDE_MODEL_TIERS,
+  CODEX_MODEL_SLOT_FALLBACKS,
+  buildCodexActiveModelSet,
+  resolveClaudeSessionModel,
+  resolveCodexSessionModel,
+}

@@ -13,6 +13,7 @@ const { registerCodehubSessionIndexIpc } = require('./codehubSessionIndex')
 const { registerGitWorkspaceIpc } = require('./gitWorkspace')
 const { getDb } = require('./db')
 const { getLocale: facadeGetLocale, setLocale: facadeSetLocale } = require('./settingsFacade')
+const { registerNotifyDiagnosticIpc } = require('./agentRunLifecycleLog')
 
 function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorkspaceAuthorized } = {}) {
   setupClaudeHandlers({ onWorkspaceOpened })
@@ -22,6 +23,8 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
   registerSessionInstructionIpc(targetIpcMain)
   registerCodehubSessionIndexIpc(targetIpcMain)
   registerGitWorkspaceIpc(targetIpcMain, { isWorkspaceAuthorized })
+  // 任务结束提示取证（beta.51）：渲染端单向上报 → logs/agent-run-lifecycle.log
+  registerNotifyDiagnosticIpc(targetIpcMain)
 
   // System-level import IPC (T163): CC Switch SQL may contain both CodeX and Claude providers
   {

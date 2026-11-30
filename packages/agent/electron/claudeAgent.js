@@ -37,6 +37,7 @@ const { previewLocalCliConfig, annotateConflicts, commitImport } = require('./db
 const { getProviders, setProviders } = require('./db/providerStorage')
 const { normalizeClaudeTierData } = require('./db/providerStorage/claudeShape')
 const { CLAUDE_CHANNELS, CORE_CHANNELS } = require('../shared/ipcChannels')
+const { resolveClaudeSessionModel } = require('../shared/providerModelGuard.cjs')
 const {
   cloneWithFallback: cloneSkillRepoWithFallback,
   copySkillDirAtomic,
@@ -2920,14 +2921,36 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const baseURL = runtime.baseURL
     const cliSessionIdForMeta = cliSessionIds.get(chatKey) || ''
     const sessionMeta = cliSessionIdForMeta ? await readClaudeSessionMeta(cwd, cliSessionIdForMeta) : {}
+    // beta.51 模型归属校验：会话记录的模型可能属于切换前的 provider（切 provider
+    // 时刻意不改写历史会话）——带着它请求新 provider 就是"模型不能调用"。换成当前
+    // 激活 provider 的默认档模型（与切 provider 时写给当前会话的默认值同源）；规则
+    // 与渲染端激活对齐共用 shared/providerModelGuard。UI 发送 / 编排派发 / 排队
+    // 重放 / 汇报推送都经此处。
+    const resolvedModel = resolveClaudeSessionModel({
+      requestedModel: modelOverride || sessionMeta.model || runtime.model,
+      requestedTier: modelTierOverride || sessionMeta.modelTier || '',
+      activeTierModels: runtime.tierModels,
+      activeSelectedTier: runtime.selectedTier,
+      fallbackModel: runtime.model,
+    })
     const requestedMeta = normalizeClaudeSessionMeta({
-      model: modelOverride || sessionMeta.model || runtime.model,
+      model: resolvedModel.model,
       effort: effortOverride || sessionMeta.effort || readEffortLevel(),
-      modelTier: modelTierOverride || sessionMeta.modelTier || '',
+      modelTier: resolvedModel.tier,
     })
     const model = requestedMeta.model || runtime.model
     const effort = requestedMeta.effort || readEffortLevel()
     pendingSessionMetaByChatKey.set(chatKey, { model, effort, modelTier: requestedMeta.modelTier })
+    if (resolvedModel.remapped) {
+      // 取证：只记模型名（不含任何凭据）；source 区分请求方是 UI 还是会话记录
+      logRunLifecycleEvent('claude:model-remapped', {
+        chatKey,
+        from: resolvedModel.previousModel,
+        to: model,
+        tier: requestedMeta.modelTier,
+        source: modelOverride ? 'ui' : 'session',
+      })
+    }
     const permissionPolicy = readPermissionPolicy()
     const mode = normalizeClaudeRunMode(runMode)
 

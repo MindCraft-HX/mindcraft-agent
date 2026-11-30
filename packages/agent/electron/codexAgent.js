@@ -47,6 +47,8 @@ const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer
 
 const { getAgentProtocol } = require('./agentProtocolBridge')
 const { CODEX_CHANNELS, CORE_CHANNELS } = require('../shared/ipcChannels')
+const { resolveCodexSessionModel } = require('../shared/providerModelGuard.cjs')
+const { logRunLifecycleEvent } = require('./agentRunLifecycleLog')
 const {
   CODEX_TERMINAL_CLOSE_GRACE_MS,
   armCodexTerminalCloseWatchdog,
@@ -497,18 +499,33 @@ function mergeCodexRequestRuntime(fallbackRuntime = {}, activeProviderRuntime = 
   }
 }
 
-async function readCodexRuntimeConfigForRequest() {
+// beta.51：除 runtime 外一并返回激活 provider 的可用模型槽位，供发送链路做模型
+// 归属校验（shared/providerModelGuard）。modelSlots 为 null = 无激活 provider /
+// DB 不可用，调用方视为"无从判断"保持原值。runtime 形状与旧 API 完全一致。
+async function readCodexRequestRuntimeWithModelSlots() {
   const fallbackRuntime = readRuntimeConfig()
   try {
     const db = await getDb({ userDataDir: getMindCraftUserDataDir() })
-    return mergeCodexRequestRuntime(
-      fallbackRuntime,
-      getActiveCodexProviderRuntimeFromRows(listProviders(db, 'codex')),
-    )
+    const rows = listProviders(db, 'codex')
+    const activeProviderRuntime = getActiveCodexProviderRuntimeFromRows(rows)
+    const activeProvider = Array.isArray(rows) ? rows.find(provider => provider?.isActive) : null
+    const modelSlots = activeProvider
+      ? {
+          model: String(activeProviderRuntime.model || '').trim(),
+          alternativeModels: Array.isArray(activeProvider.config?.alternativeModels)
+            ? activeProvider.config.alternativeModels
+            : [],
+        }
+      : null
+    return { runtime: mergeCodexRequestRuntime(fallbackRuntime, activeProviderRuntime), modelSlots }
   } catch (_) {
     // DB unavailability must not prevent existing legacy configurations from running.
-    return fallbackRuntime
+    return { runtime: fallbackRuntime, modelSlots: null }
   }
+}
+
+async function readCodexRuntimeConfigForRequest() {
+  return (await readCodexRequestRuntimeWithModelSlots()).runtime
 }
 
 function getCodexUploadsDir() {
@@ -2459,7 +2476,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       const stripped = String(prompt).replace(/^<mindcraft_session_name>[\s\S]*?<\/mindcraft_session_name>\s*/, '')
       prompt = sessionName ? (wrapMindcraftSessionName(sessionName) + stripped) : stripped
     }
-    const runtime = await readCodexRuntimeConfigForRequest()
+    const { runtime, modelSlots } = await readCodexRequestRuntimeWithModelSlots()
     if (CODEX_DEBUG) console.log('[codex-diag] readRuntimeConfig:', {
       hasApiKey: !!runtime.apiKey,
       baseURL: runtime.baseURL,
@@ -2470,7 +2487,25 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     })
     const apiKey = runtime.apiKey || ''
     const baseURL = runtime.baseURL || ''
-    const model = modelOverride?.trim() || runtime.model || ''
+    // beta.51 模型归属校验：会话记录的模型可能属于切换前的 provider（切 provider
+    // 时不改写历史会话）——带着它请求新 provider 就是"模型不能调用"。不在激活
+    // provider 候选集内则回落到激活 provider 的主模型；规则与渲染端激活对齐共用
+    // shared/providerModelGuard。无激活 provider 时无从判断，保持原值。
+    const resolvedModel = resolveCodexSessionModel({
+      requestedModel: modelOverride,
+      activeModel: modelSlots?.model || '',
+      alternativeModels: modelSlots?.alternativeModels || [],
+      runtimeModel: runtime.model || '',
+    })
+    const model = resolvedModel.model
+    if (resolvedModel.remapped) {
+      // 取证：只记模型名（不含任何凭据）
+      logRunLifecycleEvent('codex:model-remapped', {
+        sessionId,
+        from: resolvedModel.previousModel,
+        to: model,
+      })
+    }
     const reasoningEffort = String(reasoningEffortOverride?.trim() || runtime.reasoningEffort || '').trim()
     const contextWindow = normalizeCodexContextWindow(runtime.contextWindow)
     const apiFormat = String(runtime.apiFormat || '').trim() || 'responses'
