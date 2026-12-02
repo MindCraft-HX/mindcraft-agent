@@ -107,6 +107,7 @@ autoCompactWindow?: number;
 
 - **原判定（v1）**：误判为 APP 专属
 - **更正（v2）**：SDK 原生字段 (`sdk.d.ts:4632`)，当前实现正确，保留
+- **生效补强（v6）**：Claude Code 对非 `claude-` 前缀的模型一律按 200K 模型窗口计算，并把自动压缩窗口封顶其内（设 500K 仍在不到 200K 处压缩）。现 run 启动时若压缩窗口设置 > 200000 且环境未显式声明，则在 Claude Code 子进程环境写入 `CLAUDE_CODE_MAX_CONTEXT_TOKENS=设置值`（`claude/environment.js` `resolveClaudeModelContextEnv`），不写入 `settings.json`；`claude-` 前缀模型 Claude Code 按自带窗口表计算，设置超过模型自身窗口时不生效
 
 ### 5. `effortLevel` → 修正为 `xhigh` ✅
 
@@ -190,3 +191,4 @@ SDK 配置     → ~/.claude/settings.json
 | v3 | 2026-06-16 | T118/T119 实施完成：所有污染字段已迁移，effortLevel 已修正，死代码已清理，API 已补全 |
 | v4 | 2026-07-01 | 补强官方 settings 写入净化防线；`gitMirrorUrl` / `memoryInjectMode` 写入前统一迁到 internalConf |
 | v5 | 2026-11-23 | `autoCompactWindow` 影子值防护：历史"变回默认 200000"已定因为 2026-07-19 前设置页按模型表静默钳制（`066e359` 已修）。现 run 启动时字段缺失优先恢复 `internalConf.claudeAutoCompactWindowShadow`，恢复/回填记 `claude:settings-autocompact-refill` lifecycle 事件，外部整文件重写丢字段可自愈且可归因 |
+| v6 | 2026-12-02 | 压缩窗口对任意模型生效：run 启动的 Claude Code 子进程环境声明 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`（设置 > 200000 且未显式声明时），修复第三方模型设 500K 仍在不到 200K 处自动压缩；回归测试 `tests/claude-model-context-env.test.cjs`、`tests/e2e/repro-claude-compact-window.cjs` |

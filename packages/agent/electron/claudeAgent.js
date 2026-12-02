@@ -86,6 +86,7 @@ const {
   resetSystemClaudeCache,
   resetClaudeSdkPromise,
   buildSystemClaudeEnv,
+  resolveClaudeModelContextEnv,
   setClaudeConfRef,
   isInstallingClaudeCode,
   setInstallingClaudeCode,
@@ -938,6 +939,18 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     try {
       const p = getSettingsPath()
       if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8'))
+    } catch {}
+    return {}
+  }
+  /**
+   * 把"自动压缩窗口"设置声明为 Claude Code 的模型上下文窗口。
+   * Claude Code 对非 claude- 前缀的模型一律按 200K 窗口计算并据此封顶自动压缩窗口（设 500K 仍
+   * 在 ≈167K 压缩）；进程环境 CLAUDE_CODE_MAX_CONTEXT_TOKENS 是它读取这类模型窗口的入口。
+   * 设置 ≤ 200K 或未设置时返回空对象，不改变现有行为。须在 run 启动的回填之后调用。
+   */
+  function buildClaudeModelContextEnv() {
+    try {
+      return resolveClaudeModelContextEnv(readGlobalSettings()?.autoCompactWindow)
     } catch {}
     return {}
   }
@@ -3244,6 +3257,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                   ? { ANTHROPIC_BASE_URL: serverMcpHistoryProxyBaseUrl || baseURL }
                   : {}),
                 ...runtime.tierEnv,
+                // 第三方模型：把压缩窗口设置声明为模型窗口，否则 Claude Code 按 200K 封顶
+                ...buildClaudeModelContextEnv(),
               }),
               // 会话编排（P0）：进程内 MCP server（createSdkMcpServer），
               // 零子进程/零网络/不写官方目录。每个 turn 新实例，闭包绑定
@@ -4275,6 +4290,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             ...(apiKey ? { ANTHROPIC_AUTH_TOKEN: apiKey } : {}),
             ...(baseURL ? { ANTHROPIC_BASE_URL: baseURL } : {}),
             ...tierEnv,
+            ...buildClaudeModelContextEnv(),
           }),
         },
       })
