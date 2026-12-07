@@ -14,8 +14,6 @@ mindcraft-agent/
 │   ├── builder.prod.json       # 生产 Windows 构建
 │   ├── builder.prod.ios.json   # 生产 macOS 构建
 │   ├── builder.beta.json       # 常规 Windows beta 构建（MindCraft-Agent）
-│   ├── builder.test.json       # 隔离 Test 构建（MindCraft-Agent-Test）
-│   ├── builder.test.ios.json   # 测试 macOS 构建
 │   ├── build.js                # 版本注入脚本（现状见 §2）
 │   └── notarize.js             # macOS 公证
 ├── dist/                      # Vite 构建输出
@@ -45,15 +43,14 @@ npm version → 手动更新 config.json & builder config → vite build → ele
 
 ## 2. 构建类型与 build.js 现状（必读）
 
-### 不要混用 beta、Test 和正式版
+### 不要混用 beta 和正式版
 
 | 场景 | 命令 / 配置 | 产品名 | appId | 更新清单 |
 | --- | --- | --- | --- | --- |
 | 常规 Windows beta | `npm run electron:build-beta-win` / `builder.beta.json` | `MindCraft-Agent` | `com.mindcraft.agent` | `beta.yml` |
-| 隔离 Windows Test | `npm run electron:build-beta` / `builder.test.json` | `MindCraft-Agent-Test` | `com.mindcraft.agent.test` | Test 对应清单 |
 | Windows 正式版 | `builder.prod.json` | `MindCraft-Agent` | `com.mindcraft.agent` | `latest.yml` |
 
-日常所说的“打 beta 包”指 **常规 beta（`electron:build-beta-win`）**，不是 Test 包，也不是去掉 beta 后缀的正式版。只有明确要求隔离 Test 产物时才使用 `electron:build-beta`。
+日常所说的“打 beta 包”指 **常规 beta（`electron:build-beta-win`）**，不是去掉 beta 后缀的正式版。隔离的 Test 产品（`MindCraft-Agent-Test`）已于 2026-12-03 移除。
 
 ### build.js 现状
 
@@ -92,7 +89,7 @@ npm run electron:build-beta-win
 # 产物：MindCraft-Agent Setup x.x.x-beta.N.exe + blockmap + beta.yml
 ```
 
-不要使用 `npm run electron:build-beta` 代替；后者生成的是隔离的 `MindCraft-Agent-Test`。
+`electron:build-beta`（隔离的 Test 产品 `MindCraft-Agent-Test`）已于 2026-12-03 移除；macOS 只保留 `electron:build-prod-ios`。
 
 ### 生产包（Windows）
 

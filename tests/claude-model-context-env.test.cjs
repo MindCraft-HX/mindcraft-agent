@@ -80,7 +80,15 @@ test('claude model context env never overrides an explicitly configured window a
 })
 
 test('claude model context env tolerates a missing base environment', () => {
-  assert.deepEqual(resolveClaudeModelContextEnv(500000, undefined), { CLAUDE_CODE_MAX_CONTEXT_TOKENS: '500000' })
+  // 省略 baseEnv 时实现会回退到 process.env。本测试进程可能正跑在 MindCraft 启动的 Claude Code 里
+  // （它自己就会声明 CLAUDE_CODE_MAX_CONTEXT_TOKENS），先临时摘掉，断言才只验证“缺省入参”这一行为
+  const saved = process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS
+  delete process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS
+  try {
+    assert.deepEqual(resolveClaudeModelContextEnv(500000, undefined), { CLAUDE_CODE_MAX_CONTEXT_TOKENS: '500000' })
+  } finally {
+    if (saved !== undefined) process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = saved
+  }
   assert.deepEqual(resolveClaudeModelContextEnv(500000, null), { CLAUDE_CODE_MAX_CONTEXT_TOKENS: '500000' })
 })
 
