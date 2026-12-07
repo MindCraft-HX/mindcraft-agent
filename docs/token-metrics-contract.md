@@ -1,6 +1,6 @@
 ﻿# Token Metrics Contract
 
-> Last updated: 2026-07-19
+> Last updated: 2026-12-07
 > Purpose: replace ad-hoc token metric fixes with a strict data contract for ClaudeCode and CodeX.
 
 ## 1. Decision
@@ -278,3 +278,113 @@ Regression coverage:
 Debug rule:
 
 - If StatusBar and message footer disagree after refresh, first inspect panel state restore/persist paths before changing provider formulas.
+
+## 8. Transcript Reading: Tail + Incremental
+
+Added 2026-12 after the long-session incident. `claudeMetrics` and `homeMetrics` read every provider
+transcript with `readFileSync` + `split('\n')` and kept the line arrays resident forever. With a
+481 MB session the main-process heap reached the 4 GB V8 limit: the main process exited at once and
+every session disconnected. The official CLI does not read its transcript this way; it was
+MindCraft-specific.
+
+### 8.1 Permanent contract
+
+- Main-process code must not read a provider transcript whole into memory and must not keep
+  transcript lines resident. All transcript reads go through `packages/agent/electron/shared/jsonlScan.js`
+  (byte-range chunks, at most one 4 MB chunk in memory; `*Sync` variants run to completion, async
+  variants yield to the event loop between chunks).
+- User-visible numbers do not change. The Claude turn result, the running-turn result
+  (`tokenSinceMs`) and the home per-day totals equal the previous whole-file parsing. The old
+  algorithm is embedded as the reference in `tests/claude-transcript-tail-scan.test.cjs` and
+  `tests/home-metrics-tail-scan.test.cjs`; keep them green when touching this area.
+- Provider transcripts are append-only from MindCraft's point of view: never written, never
+  repaired, no sidecar files.
+
+### 8.2 What is read
+
+| Consumer | First access | Later | Bounds |
+| --- | --- | --- | --- |
+| Claude turn metrics (`getTokenMetricsByFile`, default) | Backward from EOF to the last real user-turn boundary, then forward from there to EOF | New bytes only | Lookback for the previous context sample and the previous request: 64 MB |
+| Claude running turn (`tokenSinceMs`) | Backward to the last request older than `tokenSinceMs - 5 s`, then replay that region | New bytes only | The run's rows plus a few seconds of margin |
+| Claude speed (`getSpeedMetricsByFile`) | Shares the turn state | Shared | Current turn only |
+| Claude cwd (`getLatestSessionCwdByFile`) | Last 256 KB, growing ×4 | Not cached | 4 MB |
+| Claude integrity (`analyzeClaudeJsonlFileIntegrity`) | Backward pairing of `tool_use` / `tool_result`, stops at a `result` row | Not cached | 64 MB |
+| Home Claude per-day (`getClaudeDateMap`) | Backward until a chunk has no request at or after the window start | New bytes; a larger window reads further back | Stops after 16 consecutive chunks without requests |
+| Home Codex per-day (`getCodexDateMap`) | Whole rollout streamed once (deltas of cumulative totals need file order). Rollouts live at `~/.codex/sessions/YYYY/MM/DD/`, three levels down | New bytes only | None needed: streamed, nothing retained |
+| Codex live turn metrics (`getCodexSessionMetricsByFile`) | Whole rollout streamed once per call | Not cached | Same reads as before, nothing retained |
+
+Why the tail is enough:
+
+- The StatusBar restore wants the latest user turn, so only rows after the last real user-turn
+  boundary matter. Rows before it are needed only as fallback facts (previous context sample,
+  previous request timestamp), read by bounded lookback.
+- `tokenSinceMs` is taken before the CLI process is spawned, so every request of the run is written
+  after the run's own boundary row. Assistant-row timestamps increase with file order, so the run's
+  rows start right after the last request older than `tokenSinceMs - 5 s`.
+- Claude transcript timestamps are ISO strings, so the old numeric-only speed algorithm always
+  returned `null` on real transcripts; the StatusBar speed comes from the `pollMetrics` fallback.
+
+Row filtering (`claude/transcriptRows.js`) is only allowed to over-parse, never to skip a relevant
+row: a row is skipped only when it is a `user` row without other metric-type tokens whose content
+array starts with a `tool_result` block, has no later `text` block, and has no numeric timestamp.
+Measured on 31 real transcripts: no boundary or metric row was skipped.
+
+### 8.3 Cache registration
+
+| Owner | Key | Source of truth | Content | Invalidation | Limit |
+| --- | --- | --- | --- | --- | --- |
+| `claudeMetrics` `_transcriptStates` | Transcript path; signature `size + mtimeMs` | Provider transcript (append-only) | Per file: read offset, "current turn" accumulators, a few file-level facts. No rows | File shrinks, or size unchanged with a new mtime (truncated/replaced) → dropped and rebuilt; `clearClaudeMetricsCaches()`; missing file removed on next access | 500 files; the whole map is cleared above that |
+| `claudeMetrics` `_runAccumulators` | Transcript path; one `tokenSinceMs` per run | Same | Replay offset + running-turn accumulator | Replaced when `tokenSinceMs` changes; read failure drops it | One per file |
+| `homeMetrics` `_claudeDateStates` / `_codexDateStates` | Transcript path; signature `size + mtimeMs` | Same | Per-day totals + scanned range (Claude) or running accumulator (Codex). No rows | Same signature rule; whole map cleared above 2000 entries | 2000 files |
+
+Change policy: any new state derived from a transcript must be registered here with the same
+columns, must store aggregates only, and must name its invalidation trigger.
+
+### 8.4 Work map
+
+| Priority | Path | Mode | Dedupe | Invalidation |
+| --- | --- | --- | --- | --- |
+| P0 | `pollMetrics` (1 s poller, running turn) | Async, yields per chunk | `_transcriptScans` / `_runScans` via `trackDedup(..., 0)` | Signature mismatch |
+| P0 | `analyzeClaudeJsonlFileIntegrity` (done-payload reason) | Sync, tail only | Not needed (single pass) | Not cached |
+| P1 | `getTokenMetrics` / `getSpeedMetrics` / `getLatestSessionCwd` (tab switch, restore, background aggregate) | Async, except the 256 KB cwd tail read | `_transcriptScans` | Signature mismatch |
+| P2 | `getTodayStats` / `getTokenTrend` (home page) | Async | `_dateScans` | Signature mismatch, 30 s trend cache |
+| P3 | `getCodexSessionMetricsByFile` (Codex live turn) | Async streaming | Caller-owned | Not cached |
+
+Probes: `claude-metrics.getTokenMetrics` / `getSpeedMetrics` / `pollMetrics` `perfStartIpc` spans
+remain and are still gated by `MCPF_PERF=1`. The `claude-metrics.readJsonlLines` probe was removed
+together with the whole-file read.
+
+### 8.5 Accepted differences from whole-file parsing
+
+All of them are invisible or stale-by-construction; do not "fix" them by reading more:
+
+- `compactBoundary*` in the default (restore) mode is `0` when the last compact boundary lies
+  before the current turn. Only the running-turn poll uses these fields, and that mode is
+  time-scoped, so it is unaffected.
+- When the current turn has no context sample and the previous sample is more than 64 MB earlier,
+  context is reported as `0` instead of the stale sample.
+- The integrity check ignores dangling tool calls that are older than 64 MB (observed once in 31
+  real transcripts: three 12-02 leftovers 157 MB before EOF of a 481 MB session).
+- Home Claude per-day totals may include a few rows from the chunk where the backward scan stopped
+  (rows older than the window); totals for dates inside the window are exact.
+
+### 8.6 Coverage
+
+- `tests/agent-shared-jsonl-scan.test.cjs`: chunked scan primitives (line boundaries, partial
+  trailing lines, backward chunk start on a line boundary or inside a line, CRLF, multi-byte
+  characters split across chunks, yielding, read accounting).
+- `tests/claude-transcript-tail-scan.test.cjs`: seeded random transcripts (many boundary shapes,
+  large `tool_result` rows, compact/context rows, unrelated rows, blank/broken rows, ISO and
+  numeric timestamps, chunk sizes down to 29 bytes) versus the old algorithm; incremental appends
+  with half-written lines; truncation and same-size replacement; concurrent callers share one scan;
+  a 44 MB file reads 12 MB on first access with zero heap growth.
+- `tests/home-metrics-tail-scan.test.cjs`: Claude window growth and incremental totals, Codex
+  per-day totals with half-written lines and replacement, home "today" and trend equal the old
+  implementation, old files are not read whole.
+- `tests/claude-agent-done-payload.test.cjs`: integrity pairing across chunks, including `result`
+  rows and out-of-order rows, equals whole-file parsing.
+- `tests/e2e/repro-claude-transcript-tail-scan.cjs` (manual, real app + real Claude Code CLI
+  `--resume` against a seeded synthetic transcript, fake local API endpoint, isolated HOME): home
+  totals, restored turn metrics, live metric pushes and post-run turn metrics equal the embedded
+  old algorithm; main-process private memory stays flat (154 MB at 100 MB, 164 MB at 200 MB, versus
+  651 → 867 MB for the previous build at 100 MB). Results and screenshots land in `test-results/`.

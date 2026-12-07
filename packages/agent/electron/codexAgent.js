@@ -14,6 +14,7 @@ const { getGitInfo } = require('./claudeMetrics')
 const { getCodexPanelStatePaths, getCodexPanelStateReadCandidates } = require('./codexPanelStatePaths')
 const { augmentEnvWithBundledRg } = require('./localSearch')
 const { createFileDerivedCache, trackDedup } = require('./shared/localDerivedCache')
+const { iterateLines } = require('./shared/jsonlScan')
 const { createRuntimeConf } = require('./shared/createRuntimeConf')
 const { deleteSessionRecordsByProvider, detachSessionProviderBinding, findSessionRecordByProvider, restorePanelStateFromSessionRegistry } = require('./sessionRegistry')
 const { findByProviderScan, ensureFromProviderScan, mergeRegistryFields, claimScannedProviderBinding, getOwnedProviderBinding, isOwnedProviderBinding, upsertRuntimeByProvider, setSessionTitle, deleteSession, restorePanelState, backfillUserTitlesFromPanelState } = require('./sessionRepository')
@@ -1341,8 +1342,6 @@ async function getCodexSessionMetricsByFile(filePath, model = '', fallbackCwd = 
       }
     }
     perfCount('codex-metrics.aggregate-cache-miss')
-    const lines = await readJsonlLinesAsync(filePath, Infinity)
-    if (!lines.length) return null
 
     let inputTokens = 0
     let outputTokens = 0
@@ -1390,12 +1389,11 @@ async function getCodexSessionMetricsByFile(filePath, model = '', fallbackCwd = 
       hasPendingTurn = false
     }
 
-    let yieldCounter = 0
-    for (const line of lines) {
-      // T177: 每 5000 行 yield event loop，避免冷启动大文件时长时间阻塞
-      if (++yieldCounter % 5000 === 0) {
-        await new Promise(resolve => setImmediate(resolve))
-      }
+    let lineCount = 0
+    // 流式逐行读取：不把整份 rollout 放进行数组（最大的 rollout 有 250 MB 以上）。
+    // 每处理完一块让出一次事件循环（见 shared/jsonlScan.iterateLines），冷启动大文件时不会长时间阻塞。
+    for await (const line of iterateLines(filePath)) {
+      lineCount += 1
       const row = safeJsonParse(line)
       if (!row) continue
 
@@ -1476,6 +1474,8 @@ async function getCodexSessionMetricsByFile(filePath, model = '', fallbackCwd = 
 
     // 结算最后一轮
     settleCodexTurn()
+    // 空文件（或只有空行）没有可聚合的内容
+    if (!lineCount) return null
 
     const speedSec = totalSpeedDurationMs / 1000
 

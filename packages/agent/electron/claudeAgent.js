@@ -116,6 +116,7 @@ const {
   shutdownServerMcpHistoryProxies,
 } = require('./claude/serverMcpHistoryProxy')
 const { deleteClaudeRunIfOwned, ownsClaudeRun, resolveClaudeRunRouting } = require('./claude/runOwnership')
+const { lineRanges, parseRange, rangeHasAny, scanRangesBackwardSync } = require('./shared/jsonlScan')
 
 function getClaudeFreezeDiagEnabled() {
   return getDiagnosticsClaudeFreeze()
@@ -473,49 +474,74 @@ function finalizeClaudeDoneReason({
   return 'interrupted'
 }
 
-function analyzeClaudeJsonlFileIntegrity(filePath) {
+// 完整性检查只看转录尾部：run 没拿到 result 时要判断的是“刚才这一轮有没有工具调用没等到结果”，
+// 相关的行一定在末尾。整份读入几百 MB 的转录会瞬间占满主进程堆（2026-12 长会话退出事故的诱因之一）。
+const CLAUDE_INTEGRITY_TAIL_BYTES = 64 * 1024 * 1024
+
+/**
+ * 转录尾部有没有“发起了但没等到结果”的工具调用。
+ * 从文件末尾往前配对 tool_use / tool_result：块内按旧 → 新配对，块间用 openNewer / resultsNewer
+ * 把“更靠后的块里出现过、但对应的另一半在更早的块里”的调用对上；遇到 result 行就把之前的配对
+ * 清零并停止往更早的块读，最多回看 maxBytes（默认 64 MB）。
+ * 与整份解析的差别：更早的、从没等到结果的工具调用不再影响判断。
+ */
+function analyzeClaudeJsonlFileIntegrity(filePath, { maxBytes = CLAUDE_INTEGRITY_TAIL_BYTES, chunkBytes } = {}) {
   try {
     if (!filePath || !fs.existsSync(filePath)) return null
-    const text = fs.readFileSync(filePath, 'utf8')
-    const lines = text.split(/\r?\n/).filter(Boolean)
-    const openToolUses = new Set()
+    // 从后往前匹配：块内按旧→新配对；resultsNewer 记录“更靠后的块里出现过、但对应的 tool_use 还没看到”的结果
+    let openNewer = new Set()
+    let resultsNewer = new Set()
     let hasResultRow = false
-    for (const line of lines) {
-      try {
-        const entry = JSON.parse(line)
-        const type = entry?.type || entry?._source_type || ''
-        if (type === 'result') {
-          hasResultRow = true
-          openToolUses.clear()
-          continue
-        }
-        const isAssistantEntry = type === 'assistant' || (type === 'message' && entry?.message?.role === 'assistant')
-        const isUserEntry = type === 'user' || (type === 'message' && entry?.message?.role === 'user')
-        if (isAssistantEntry && Array.isArray(entry?.message?.content)) {
-          for (const block of entry.message.content) {
-            if (block?.type === 'tool_use') {
-              const toolUseId = String(block?.id || '').trim()
-              if (toolUseId) openToolUses.add(toolUseId)
+    scanRangesBackwardSync(filePath, (buf, from, to) => {
+      const openChunk = new Set()
+      const resultsChunk = new Set()
+      // 块内是旧 → 新处理的：遇到 result 行要清零，但同一块里更靠后的行还得照常处理
+      let sawResultRow = false
+      const addToolUse = (toolUseId) => {
+        if (!toolUseId) return
+        if (resultsNewer.has(toolUseId)) resultsNewer.delete(toolUseId)
+        else openChunk.add(toolUseId)
+      }
+      const addToolResult = (toolUseId) => {
+        if (!toolUseId) return
+        if (openChunk.has(toolUseId)) openChunk.delete(toolUseId)
+        else resultsChunk.add(toolUseId)
+      }
+      for (const [s, e] of lineRanges(buf, from, to)) {
+        if (rangeHasAny(buf, s, e, ['"tool_use"', '"tool_result"', '"result"'])) {
+          const entry = parseRange(buf, s, e)
+          const type = entry?.type || entry?._source_type || ''
+          if (type === 'result') {
+            // 只清掉这条 result 行之前的配对（本块里更早的行）；更靠后的块在文件里位于 result 行之后，不受影响
+            hasResultRow = true
+            sawResultRow = true
+            openChunk.clear()
+            resultsChunk.clear()
+            continue
+          }
+          const isAssistantEntry = type === 'assistant' || (type === 'message' && entry?.message?.role === 'assistant')
+          const isUserEntry = type === 'user' || (type === 'message' && entry?.message?.role === 'user')
+          if (isAssistantEntry && Array.isArray(entry?.message?.content)) {
+            for (const block of entry.message.content) {
+              if (block?.type === 'tool_use') addToolUse(String(block?.id || '').trim())
+              if (block?.type === 'tool_result') addToolResult(String(block?.tool_use_id || block?.toolUseId || '').trim())
             }
-            if (block?.type === 'tool_result') {
-              const toolUseId = String(block?.tool_use_id || block?.toolUseId || '').trim()
-              if (toolUseId) openToolUses.delete(toolUseId)
+          }
+          if (isUserEntry && Array.isArray(entry?.message?.content)) {
+            for (const block of entry.message.content) {
+              if (block?.type === 'tool_result') addToolResult(String(block?.tool_use_id || block?.toolUseId || '').trim())
             }
           }
         }
-        if (isUserEntry && Array.isArray(entry?.message?.content)) {
-          for (const block of entry.message.content) {
-            if (block?.type === 'tool_result') {
-              const toolUseId = String(block?.tool_use_id || block?.toolUseId || '').trim()
-              if (toolUseId) openToolUses.delete(toolUseId)
-            }
-          }
-        }
-      } catch (_) {}
-    }
+      }
+      for (const id of openChunk) openNewer.add(id)
+      for (const id of resultsChunk) resultsNewer.add(id)
+      // result 行把之前的配对全部清零：更早的块不需要再看
+      return !sawResultRow
+    }, { maxBytes, chunkBytes })
     return {
       hasResult: hasResultRow,
-      hasDanglingToolUse: openToolUses.size > 0,
+      hasDanglingToolUse: openNewer.size > 0,
     }
   } catch (_) {
     return null
