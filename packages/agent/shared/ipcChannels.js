@@ -145,6 +145,7 @@ const CLAUDE_CHANNELS = Object.freeze({
 
   // 会话编排：主进程 → 渲染端，程序化发送前确保目标 chat 已在侧栏物化
   ORCHESTRATE_ENSURE_SESSION: 'claude-orchestrate-ensure-session',
+  ORCHESTRATE_ACTIVE_PROJECT: 'claude-orchestrate-active-project',
 });
 
 const CODEX_CHANNELS = Object.freeze({
@@ -227,6 +228,7 @@ const CODEX_CHANNELS = Object.freeze({
 
   // 会话编排：主进程 → 渲染端，程序化发送前确保目标 chat 已在侧栏物化
   ORCHESTRATE_ENSURE_SESSION: 'codex-orchestrate-ensure-session',
+  ORCHESTRATE_ACTIVE_PROJECT: 'codex-orchestrate-active-project',
 
   // Chat
   CHAT: 'codex-chat',

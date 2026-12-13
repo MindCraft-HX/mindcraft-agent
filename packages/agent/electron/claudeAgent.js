@@ -65,6 +65,7 @@ const {
   readJsonlPageLinesFromTail,
 } = require('./claude/historyReader')
 const { perfStartIpc, perfCount, setPerfEnabled } = require('./shared/mainPerfProbe')
+const { createOrchestratorSenderRouter } = require('./shared/orchestratorSenderRouter')
 const { deferSdkEndInput } = require('./claude/endInputControl')
 
 // ---- Shared Skills Marketplace (Batch 4) ----
@@ -3950,17 +3951,26 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   // —— 会话编排（P0）接线 ——
   // 程序化发送入口：编排核心（MCP orchestrate_send 工具）不经过渲染进程输入框，
   // 复用 AGENT_QUERY 全链路。合成 event 仅含 sender——handler 内部对 event 的全部
-  // 使用都是 event.sender / 整体赋值给 sessionRun.event，BrowserWindow.webContents
+  // 使用都是 event.sender / 整体赋值给 sessionRun.event，目标项目窗口的 webContents
   // 完全满足；无存活窗口时 sender 为 undefined，safeSend 静默丢弃，transcript 仍落盘。
-  function getPreferredOrchestratorSender() {
-    try {
-      const { BrowserWindow } = require('electron')
-      const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
-      return win ? win.webContents : undefined
-    } catch (_) {
-      return undefined
-    }
+  const orchestratorSenderRouter = createOrchestratorSenderRouter({
+    getFallbackSender: () => {
+      try {
+        const { BrowserWindow } = require('electron')
+        const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
+        return win ? win.webContents : undefined
+      } catch (_) {
+        return undefined
+      }
+    },
+  })
+  function getPreferredOrchestratorSender(cwd) {
+    return orchestratorSenderRouter.getSender(cwd)
   }
+  // CodeHub 只在用户实际激活 agent 项目标签时登记；后台恢复/扫描不得抢路由。
+  ipcMain.handle(CLAUDE_CHANNELS.ORCHESTRATE_ACTIVE_PROJECT, (event, { cwd } = {}) => {
+    return orchestratorSenderRouter.noteProjectSender(cwd, event.sender)
+  })
 
   // 本地图片文件 → SDK dataUrl 形状（编排 image_paths 附件，beta.36）。
   // 扩展名推媒体类型；读失败返回 null 由调用方落日志跳过（不中断派发）。
@@ -3979,7 +3989,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   }
 
   async function runClaudeAgentQueryProgrammatic(payload) {
-    const sender = getPreferredOrchestratorSender()
+    const sender = getPreferredOrchestratorSender(payload?.cwd)
     // beta.36 图片附件：编排 send 的 image_paths（本地绝对路径）转 SDK 的
     // dataUrl 形状（与 UI 粘贴图片同链路，buildContent 直接消费）。
     // 存在性已在编排层校验，此处读失败（权限/竞态删除）跳过并落日志。

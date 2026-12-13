@@ -43,6 +43,7 @@ const {
   safeTempDir,
 } = require('./skillsSecurity')
 const { perfStartIpc, perfCount } = require('./shared/mainPerfProbe')
+const { createOrchestratorSenderRouter } = require('./shared/orchestratorSenderRouter')
 const orchestrator = require('./claude/orchestrator')
 const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer')
 
@@ -3716,18 +3717,27 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     return true
   }
 
-  function getPreferredOrchestratorSender() {
-    try {
-      const { BrowserWindow } = require('electron')
-      const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
-      return win ? win.webContents : undefined
-    } catch (_) {
-      return undefined
-    }
+  const orchestratorSenderRouter = createOrchestratorSenderRouter({
+    getFallbackSender: () => {
+      try {
+        const { BrowserWindow } = require('electron')
+        const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
+        return win ? win.webContents : undefined
+      } catch (_) {
+        return undefined
+      }
+    },
+  })
+  function getPreferredOrchestratorSender(cwd) {
+    return orchestratorSenderRouter.getSender(cwd)
   }
+  // CodeHub 只在用户实际激活 agent 项目标签时登记；后台恢复/扫描不得抢路由。
+  ipcMain.handle(CODEX_CHANNELS.ORCHESTRATE_ACTIVE_PROJECT, (event, { cwd } = {}) => {
+    return orchestratorSenderRouter.noteProjectSender(cwd, event.sender)
+  })
 
   async function runCodexAgentQueryProgrammatic(payload) {
-    const sender = getPreferredOrchestratorSender()
+    const sender = getPreferredOrchestratorSender(payload?.cwd)
     // 预激活：目标会话若从未在本窗口打开过，渲染端没有对应 chat 对象，后续流式
     // 消息会被丢弃。先发 ORCHESTRATE_ENSURE_SESSION（webContents.send 保序，
     // 渲染端同步物化 chat 后，后面的 AGENT_MESSAGE 才会到达）。

@@ -145,6 +145,7 @@ function createAgentBridge(ipcRenderer) {
   onClaudeAgentMetrics: (callback) => ipcRenderer.on(CLAUDE_CHANNELS.AGENT_METRICS, (_, data) => callback(data)),
   onClaudeAgentEarlyCliSession: (callback) => ipcRenderer.on(CLAUDE_CHANNELS.AGENT_EARLY_CLI_SESSION, (_, data) => callback(data)),
   onClaudeOrchestrateEnsureSession: (callback) => ipcRenderer.on(CLAUDE_CHANNELS.ORCHESTRATE_ENSURE_SESSION, (_, data) => callback(data)),
+  claudeOrchestratorNoteActiveProject: (cwd) => ipcRenderer.invoke(CLAUDE_CHANNELS.ORCHESTRATE_ACTIVE_PROJECT, { cwd }),
   offClaudeAgentMetrics: (callback) => ipcRenderer.removeListener(CLAUDE_CHANNELS.AGENT_METRICS, callback),
   claudePermissionResponse: (payload) => ipcRenderer.invoke(CLAUDE_CHANNELS.PERMISSION_RESPONSE, payload),
   claudeAskQuestionResponse: (payload) => ipcRenderer.invoke(CLAUDE_CHANNELS.ASK_QUESTION_RESPONSE, payload),
@@ -211,6 +212,7 @@ function createAgentBridge(ipcRenderer) {
   onCodexAgentDone: (callback) => ipcRenderer.on(CODEX_CHANNELS.AGENT_DONE, (_, data) => callback(data)),
   onCodexAgentMetrics: (callback) => ipcRenderer.on(CODEX_CHANNELS.AGENT_METRICS, (_, data) => callback(data)),
   onCodexOrchestrateEnsureSession: (callback) => ipcRenderer.on(CODEX_CHANNELS.ORCHESTRATE_ENSURE_SESSION, (_, data) => callback(data)),
+  codexOrchestratorNoteActiveProject: (cwd) => ipcRenderer.invoke(CODEX_CHANNELS.ORCHESTRATE_ACTIVE_PROJECT, { cwd }),
   offCodexAgentListeners: () => {
     ipcRenderer.removeAllListeners(CODEX_CHANNELS.AGENT_MESSAGE)
     ipcRenderer.removeAllListeners(CODEX_CHANNELS.AGENT_DONE)

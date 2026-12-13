@@ -1909,7 +1909,10 @@ async function refreshProjectSessionsInBackground(project) {
 
     saveHistory()
     return { newCount, changedCount, totalCount: project.chats?.length || 0 }
-  } catch (_) {}
+  } catch (_) {} finally {
+    // 扫描会新建/替换 chat 对象；按主进程权威 run 状态恢复侧栏运行指示。
+    await reconcileCodexActiveRuns()
+  }
   return null
 }
 

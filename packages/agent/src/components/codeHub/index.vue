@@ -481,6 +481,27 @@ function getPanel(agentType) {
 
 // ── 初始化：T184 SessionIndex — load index first, then wait for panels to patch runtime ──
 const indexRestored = ref(false)
+
+// 编排目标窗口只认用户实际激活的 agent 项目；后台恢复/扫描不登记，避免另一个
+// 窗口的同名项目抢走路由。watch 的 key 只含 agent+cwd，运行状态变化不会重复 IPC。
+const activeOrchestratorProjectKey = computed(() => {
+  if (!indexRestored.value) return ''
+  const tab = unifiedTabs.value.find(item => item.id === activeTabId.value)
+  return tab?.cwd ? `${tab.agentType}\n${tab.cwd}` : ''
+})
+watch(activeOrchestratorProjectKey, key => {
+  if (!key) return
+  const tab = unifiedTabs.value.find(item => item.id === activeTabId.value)
+  if (!tab?.cwd) return
+  const api = window.electronAPI
+  const notify = tab.agentType === 'claudeCode'
+    ? api?.claudeOrchestratorNoteActiveProject
+    : api?.codexOrchestratorNoteActiveProject
+  try {
+    const pending = notify?.(tab.cwd)
+    pending?.catch?.(() => {})
+  } catch (_) { /* 路由登记失败不影响项目切换 */ }
+})
 let _panelWatchCleanups = []
 let pendingSwitch = null
 let pendingCreateAgent = null

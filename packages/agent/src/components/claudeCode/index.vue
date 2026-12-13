@@ -2695,7 +2695,10 @@ async function refreshProjectSessionsInBackground(p) {
     }
     saveHistory()
     return { newCount, changedCount, totalCount: p.chats?.length || 0 }
-  } catch (_) {}
+  } catch (_) {} finally {
+    // 扫描会新建/替换 chat 对象；无论成功或失败都按主进程权威 run 状态重新点亮。
+    await reconcileClaudeActiveRuns()
+  }
   return null
 }
 
