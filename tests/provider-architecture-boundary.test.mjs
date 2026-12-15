@@ -7,6 +7,9 @@
  *      主进程 electron/claude、electron/codex、electron/codebuddy 与各 *Agent.js）。
  *   b. provider 目录之间不互相 import（含模板组件引用）。
  *   c. 共享设施的文件名与导出名不含 provider 名（claude / codex / codebuddy 等）。
+ *   e. 例外登记（P0.5c）：packages/agent/electron/providers/ 的注册项按设计以 provider 命名
+ *      （指南 4.1，文件名即 provider id），不受 c 项约束；作为交换，注册项只能引用自己
+ *      provider 的实现，注册项之间不互相引用。
  *
  * 解析方式（不是粗糙正则）：
  *   - .vue 经 vue/compiler-sfc 的 parse() 切出 script / script setup / template 块；
@@ -305,12 +308,10 @@ const gaps = (() => {
 const BASELINE = {
   // a. 共享目录 → provider 目录：现状为零，必须保持为零。
   sharedToProvider: [],
-  // b. provider 目录互相 import。共 18 条 import 语句、16 个被引用的目标文件。
+  // b. provider 目录互相 import。共 16 条 import 语句、14 个被引用的目标文件。
+  //    （P0.5c 已清零 B1/B2：编排核心上提为 electron/shared/orchestrator.js，
+  //    codex / codebuddy 不再反向引用 claude/。）
   crossProvider: [
-    // ── 主进程：编排核心目前住在 electron/claude/，codex / codebuddy 反向 require。
-    //    清零阶段：P0.5c（声明式注册，编排器上提为平台设施）。
-    "codex → claude: packages/agent/electron/codexAgent.js:47 import './claude/orchestrator'（packages/agent/electron/claude/orchestrator.js）",
-    "codebuddy → claude: packages/agent/electron/codebuddyAgent.js:76 import './claude/orchestrator'（packages/agent/electron/claude/orchestrator.js）",
     // ── codeX → claudeCode：ManagePlugins / ManageSkills / ToolAgent。
     //    清零阶段：P5（随「Claude 面板是否纳入壳」决策，方案 5.3 第 1/8 项）。
     "codex → claude: packages/agent/src/components/codex/index.vue:295 import '../claudeCode/components/ManagePlugins.vue'（packages/agent/src/components/claudeCode/components/ManagePlugins.vue）",
@@ -392,5 +393,34 @@ describe('T1 架构边界（基线模式）', () => {
   it('d. 所有模块引用与模板组件都可静态追踪（无解析逃逸口）', () => {
     assert.deepEqual(gaps.untraceable, BASELINE.untraceable,
       '出现无法静态解析的引用或模板组件，需要扩展解析器而不是放过')
+  })
+
+  it('e. 注册项目录按设计以 provider 命名（登记为 c 项命名规则的豁免），注册项只引用自己的 provider 实现', () => {
+    // 指南 4.1：每个 provider 一个注册项文件，文件名即 provider id——注册项本来就该以 provider 命名。
+    // packages/agent/electron/providers 不在 SHARED_DIRS 内，本就不受 c 项「共享设施命名」约束；
+    // 这里显式登记这条例外，并用一条真实边界守住它：注册项之间不互相引用，注册项只引用
+    // 自己 provider 的实现（平台文件 registry.js / index.js 不得引用任何 provider 实现）。
+    const dir = path.join(ROOT, 'packages/agent/electron/providers')
+    assert.ok(fs.existsSync(dir), 'providers/ 注册项目录应存在')
+    const files = walk(dir)
+    const violations = []
+    for (const file of files) {
+      const ownId = path.basename(file, path.extname(file))
+      for (const script of parseScripts(file, fs.readFileSync(file, 'utf8'))) {
+        for (const ref of extractRefs(script).refs) {
+          if (ref.specifier === null) continue
+          const target = resolveSpecifier(file, ref.specifier)
+          if (!target) continue // 裸模块名或共享模块，与 provider 边界无关
+          const tz = zoneOf(target)
+          if (tz.zone === 'provider' && tz.provider !== ownId) {
+            violations.push(`${rel(file)}:${ref.line} import '${ref.specifier}' → ${tz.provider}`)
+          }
+        }
+      }
+    }
+    assert.deepEqual(violations, [],
+      '注册项只能引用自己 provider 的实现；需要跨 provider 共用的东西上提到 agentCommon 或 electron/shared')
+    // 豁免只对注册项目录生效：共享设施目录里出现以 provider 命名的文件仍由 c 项报出。
+    assert.ok(!SHARED_DIRS.includes('packages/agent/electron/providers'))
   })
 })
