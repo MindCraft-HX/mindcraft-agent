@@ -105,8 +105,11 @@ export const AGENT_DEFINITIONS = [
     // 官方 CLI 仍叫 codebuddy，改名需要对不上 CLI 或做数据迁移。
     name: 'WorkBuddy',
     kind: 'coding-agent',
-    iconClass: 'mindcraft-flow-win-iconfont icon-mindcraft-kaifazhepingtai',
-    iconStyle: { fontSize: '18px', color: '#0052D9' },
+    // 图片型品牌图标（WorkBuddy 官方 logo）：类定义在同目录 agentIcons.css，由渲染端的
+    // agentRegistryComponents.js 引入——本文件是纯数据，Node 下的测试会直接 import，不能引 CSS。
+    // 盒子 1em × 1em，尺寸只由 fontSize 决定；图片自带颜色，所以不给 color。
+    iconClass: 'agent-icon-workbuddy',
+    iconStyle: { fontSize: '18px' },
     description: '腾讯 WorkBuddy 编程智能体（原 CodeBuddy），官方云端模型含免费额度，支持自备渠道',
     descriptionKey: 'agent.codeBuddyDesc',
     routeAlias: 'codeBuddy',

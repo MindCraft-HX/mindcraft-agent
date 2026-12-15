@@ -149,14 +149,15 @@ test('D11: 复用的 codeX MessageList 品牌外观有默认值，codeBuddy 面�
   // codeX 自己不传 → 仍是默认外观
   const codex = fs.readFileSync(path.join(ROOT, 'packages/agent/src/components/codeX/index.vue'), 'utf8')
   assert.doesNotMatch(codex, /empty-icon-class|empty-title=|thinking-avatar-class/)
-  // codeBuddy 面板传入自己的图标与标题
+  // codeBuddy 面板传入自己的：WorkBuddy 官方 logo（图片型图标类，定义在 registry/agentIcons.css）
+  // 与 WorkBuddy 标题；不再出现旧的 CodeBuddy 字体图标
   const panel = files.find((f) => f.file.endsWith('codeBuddy/index.vue')).source
   const start = panel.indexOf('<MessageList')
   const tag = panel.slice(start, panel.indexOf('/>', start))
-  assert.match(tag, /empty-icon-class="[^"]*icon-mindcraft-kaifazhepingtai"/)
+  assert.match(tag, /empty-icon-class="agent-icon-workbuddy"/)
   assert.match(tag, /empty-title="WorkBuddy"/)
-  assert.match(tag, /thinking-avatar-class="[^"]*icon-mindcraft-kaifazhepingtai"/)
-  assert.doesNotMatch(tag, /codex1|ChatGPT/)
+  assert.match(tag, /thinking-avatar-class="agent-icon-workbuddy"/)
+  assert.doesNotMatch(tag, /codex1|ChatGPT|icon-mindcraft-kaifazhepingtai/)
 })
 
 // ---------------------------------------------------------------------------
@@ -237,8 +238,14 @@ test('更名: 设置页环境检测区写明品牌名与命令行工具的官方
   }
 })
 
-test('更名: 面板占位用 WorkBuddy 名称，不再出现 CodeBuddy', () => {
+test('更名: 面板空态 / 占位 / 思考头像用 WorkBuddy 名称与官方 logo，不再用旧的 CodeBuddy 字体图标', () => {
   const panel = files.find((f) => f.file.endsWith('codeBuddy/index.vue')).source
+  assert.match(panel, /<div class="cc-ph-icon agent-icon-workbuddy"><\/div>/)
   assert.match(panel, /<div class="cc-ph-title">WorkBuddy<\/div>/)
+  // 旧的 CodeBuddy 字体图标在整个面板目录里不再出现（空态与思考头像走 MessageList 的
+  // empty-icon-class / thinking-avatar-class，见上一条用例）
+  for (const { file, source } of files) {
+    assert.doesNotMatch(source, /icon-mindcraft-kaifazhepingtai/, `${file} 仍在用旧的 CodeBuddy 字体图标`)
+  }
   assert.doesNotMatch(panel, />CodeBuddy</)
 })
