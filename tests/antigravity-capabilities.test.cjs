@@ -1,0 +1,104 @@
+'use strict'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const {
+  capabilitiesFromAcpHelp,
+  getAntigravityCapabilities,
+  probeAntigravityLoginStatus,
+  clearAntigravityCapabilitiesCache,
+  COMPATIBLE_CACHE_TTL_MS,
+  INCOMPATIBLE_CACHE_TTL_MS,
+} = require('../packages/agent/electron/antigravity/cliCapabilities')
+const { checkAntigravityReadiness, normalizeAntigravityBaseUrl } = require('../packages/agent/electron/antigravity/readiness')
+
+const HELP = `Usage: agy.exe acp [flags]\nFlags:\n  --add-dir Add a directory\n  --stdio Use stdio JSON-RPC transport\n  --process-per-session Isolate sessions\n  --dangerously-skip-permissions Auto approve\n  --gemini-dir Gemini files\n`
+
+function fakeExec({ help = HELP, loginCode = 1, calls = [] } = {}) {
+  return (command, args, options, callback) => {
+    calls.push(args)
+    if (args.includes('--version')) return callback(null, '1.5.31\n', '')
+    if (args.includes('--help')) return callback(null, '', help)
+    if (args[0] === 'login' && args[1] === '--status') {
+      const error = new Error(loginCode === 0 ? '' : 'exit 1')
+      error.code = loginCode
+      return loginCode === 0 ? callback(null, 'Logged in\n', '') : callback(error, '', 'Not logged in\n')
+    }
+    throw new Error(`unexpected args: ${args.join(' ')}`)
+  }
+}
+
+test('capabilities: parses ACP help from stderr, records version and login status', async () => {
+  clearAntigravityCapabilitiesCache()
+  const calls = []
+  let now = 1000
+  const options = { platform: 'linux', execFileImpl: fakeExec({ calls }), now: () => now }
+  const first = await getAntigravityCapabilities('/agy', options)
+  assert.equal(first.version, '1.5.31')
+  assert.equal(first.compatible, true)
+  assert.deepEqual(first.missing, [])
+  assert.equal(first.capabilities.processPerSession, true)
+  assert.equal(first.login.loggedIn, false)
+  await getAntigravityCapabilities('/agy', options)
+  assert.equal(calls.filter(args => args.includes('--help')).length, 1, 'compatible result is cached')
+  now += COMPATIBLE_CACHE_TTL_MS + 1
+  await getAntigravityCapabilities('/agy', options)
+  assert.equal(calls.filter(args => args.includes('--help')).length, 2, 'compatible cache does not exceed CLI update TTL')
+})
+
+test('capabilities: incompatible result expires after the short TTL', async () => {
+  clearAntigravityCapabilitiesCache()
+  const calls = []
+  let now = 0
+  const options = { platform: 'linux', execFileImpl: fakeExec({ help: 'Flags:\n  --help help\n', calls }), now: () => now, includeLoginStatus: false }
+  const result = await getAntigravityCapabilities('/agy', options)
+  assert.equal(result.compatible, false)
+  assert.ok(result.missing.includes('--stdio'))
+  await getAntigravityCapabilities('/agy', options)
+  assert.equal(calls.filter(args => args.includes('--help')).length, 1)
+  now += INCOMPATIBLE_CACHE_TTL_MS + 1
+  await getAntigravityCapabilities('/agy', options)
+  assert.equal(calls.filter(args => args.includes('--help')).length, 2)
+})
+
+test('capabilities: login --status is read-only and distinguishes logged in/out/error', async () => {
+  const loggedIn = await probeAntigravityLoginStatus('/agy', { platform: 'linux', execFileImpl: fakeExec({ loginCode: 0 }) })
+  assert.deepEqual(loggedIn, { loggedIn: true, status: 'logged_in', output: 'Logged in' })
+  const loggedOut = await probeAntigravityLoginStatus('/agy', { platform: 'linux', execFileImpl: fakeExec({ loginCode: 1 }) })
+  assert.equal(loggedOut.loggedIn, false)
+  const failed = await probeAntigravityLoginStatus('/agy', {
+    platform: 'linux',
+    execFileImpl: (command, args, options, callback) => callback(Object.assign(new Error('spawn failed'), { code: 'ENOENT' }), '', ''),
+  })
+  assert.equal(failed.status, 'error')
+})
+
+test('readiness: API key mode probes the endpoint; subscription mode only checks login status', async () => {
+  assert.equal(normalizeAntigravityBaseUrl('https://proxy.example/antigravity/v1beta/'), 'https://proxy.example/antigravity')
+  let loginCalls = 0
+  const api = await checkAntigravityReadiness({
+    apiKey: 'secret', baseUrl: 'https://proxy.example/antigravity',
+    probeEndpoint: async url => ({ ok: true, reachable: true, status: 404, url }),
+    probeLoginStatus: async () => { loginCalls += 1; return { loggedIn: false } },
+  })
+  assert.equal(api.ready, true)
+  assert.equal(api.mode, 'api_key_endpoint')
+  assert.equal(loginCalls, 0, 'proxy mode does not require agy subscription login')
+
+  const subscription = await checkAntigravityReadiness({
+    executablePath: '/agy',
+    probeLoginStatus: async () => { loginCalls += 1; return { loggedIn: false, status: 'logged_out' } },
+  })
+  assert.equal(subscription.ready, false)
+  assert.equal(subscription.reason, 'subscription_not_logged_in')
+  assert.equal(loginCalls, 1)
+})
+
+test('readiness: unavailable endpoint and missing key fail before any ACP spawn', async () => {
+  const unavailable = await checkAntigravityReadiness({ apiKey: 'secret', baseUrl: 'https://proxy.invalid', probeEndpoint: async () => ({ ok: false, reachable: false }) })
+  assert.equal(unavailable.ready, false)
+  assert.equal(unavailable.reason, 'endpoint_unavailable')
+  const missing = await checkAntigravityReadiness({ baseUrl: 'https://proxy.invalid' })
+  assert.equal(missing.reason, 'api_key_missing')
+  assert.deepEqual(capabilitiesFromAcpHelp('').stdio, false)
+})
