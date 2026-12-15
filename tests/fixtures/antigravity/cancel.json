@@ -1,0 +1,695 @@
+{
+  "name": "cancel",
+  "permissionPending": {
+    "sessionId": "00000000-0000-4000-8000-000000000006",
+    "response": {
+      "jsonrpc": "2.0",
+      "result": {
+        "stopReason": "cancelled",
+        "usage": {
+          "inputTokens": 11360,
+          "outputTokens": 601,
+          "cachedReadTokens": 0,
+          "cachedWriteTokens": 0,
+          "thoughtTokens": 530,
+          "totalTokens": 11961
+        }
+      },
+      "id": 48044
+    },
+    "updates": [
+      {
+        "t": 597,
+        "sessionId": "00000000-0000-4000-8000-000000000007",
+        "update": {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            },
+            {
+              "name": "compact",
+              "description": "Compact the conversation now (summarize history to free up the context window)."
+            },
+            {
+              "name": "schedule",
+              "description": "Run an instruction on a recurring schedule or as a one-time timer."
+            },
+            {
+              "name": "browser",
+              "description": "Invoke a browser agent for web tasks."
+            },
+            {
+              "name": "plan",
+              "description": "Plan carefully before executing a task."
+            },
+            {
+              "name": "grill-me",
+              "description": "Interview me to align on a plan."
+            },
+            {
+              "name": "learn",
+              "description": "Reflect on recent successes or corrections to capture reusable skills or rules."
+            },
+            {
+              "name": "agy-customizations",
+              "description": "Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers."
+            },
+            {
+              "name": "antigravity-guide",
+              "description": "Guide and live docs workflow for Google Antigravity (AGY, `agy` CLI, App, IDE, extensions, Python SDK). Activate for questions on Antigravity features, models, sign-in, plans, Google Workspace, Gemini for business (Team Standard and Team Premium), pay-as-you-go (PAYG), pricing, billing, quotas, AI credits, upgrades, releases, or customizations—including short names (\"Neon\", \"Carbon\", \"Hydrogen\", \"Orchestrator\") when asking about models or plans, not unrelated products like Neon Postgres."
+            },
+            {
+              "name": "run-workflow",
+              "description": "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows)."
+            },
+            {
+              "name": "swarm",
+              "description": "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its own conversation, collaborating through a shared message board. Use when the work splits into pieces that can be done at the same time, or when a second pair of eyes should check the first pair's work."
+            },
+            {
+              "name": "usage",
+              "description": "Show session token usage and account quota"
+            }
+          ]
+        }
+      },
+      {
+        "t": 599,
+        "sessionId": "00000000-0000-4000-8000-000000000007",
+        "update": {
+          "sessionUpdate": "usage_update",
+          "used": 0,
+          "size": 1048576
+        }
+      },
+      {
+        "t": 632,
+        "sessionId": "00000000-0000-4000-8000-000000000006",
+        "update": {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            },
+            {
+              "name": "compact",
+              "description": "Compact the conversation now (summarize history to free up the context window)."
+            },
+            {
+              "name": "schedule",
+              "description": "Run an instruction on a recurring schedule or as a one-time timer."
+            },
+            {
+              "name": "browser",
+              "description": "Invoke a browser agent for web tasks."
+            },
+            {
+              "name": "plan",
+              "description": "Plan carefully before executing a task."
+            },
+            {
+              "name": "grill-me",
+              "description": "Interview me to align on a plan."
+            },
+            {
+              "name": "learn",
+              "description": "Reflect on recent successes or corrections to capture reusable skills or rules."
+            },
+            {
+              "name": "agy-customizations",
+              "description": "Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers."
+            },
+            {
+              "name": "antigravity-guide",
+              "description": "Guide and live docs workflow for Google Antigravity (AGY, `agy` CLI, App, IDE, extensions, Python SDK). Activate for questions on Antigravity features, models, sign-in, plans, Google Workspace, Gemini for business (Team Standard and Team Premium), pay-as-you-go (PAYG), pricing, billing, quotas, AI credits, upgrades, releases, or customizations—including short names (\"Neon\", \"Carbon\", \"Hydrogen\", \"Orchestrator\") when asking about models or plans, not unrelated products like Neon Postgres."
+            },
+            {
+              "name": "run-workflow",
+              "description": "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows)."
+            },
+            {
+              "name": "swarm",
+              "description": "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its own conversation, collaborating through a shared message board. Use when the work splits into pieces that can be done at the same time, or when a second pair of eyes should check the first pair's work."
+            },
+            {
+              "name": "usage",
+              "description": "Show session token usage and account quota"
+            }
+          ]
+        }
+      },
+      {
+        "t": 641,
+        "sessionId": "00000000-0000-4000-8000-000000000006",
+        "update": {
+          "sessionUpdate": "usage_update",
+          "used": 0,
+          "size": 1048576
+        }
+      },
+      {
+        "t": 4300,
+        "sessionId": "00000000-0000-4000-8000-000000000006",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "title": "Create cancel-test.txt File"
+        }
+      },
+      {
+        "t": 4496,
+        "sessionId": "00000000-0000-4000-8000-000000000006",
+        "update": {
+          "sessionUpdate": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "Target directory verified for creating the cancellation artifact. Writing the required single-line content into the designated text file.\n\n"
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 6381,
+        "sessionId": "00000000-0000-4000-8000-000000000006",
+        "update": {
+          "sessionUpdate": "usage_update",
+          "used": 11961,
+          "size": 1048576,
+          "_meta": {
+            "antigravity": {
+              "turnUsage": {
+                "inputTokens": 11360,
+                "outputTokens": 601,
+                "cachedReadTokens": 0,
+                "cachedWriteTokens": 0,
+                "thoughtTokens": 530,
+                "totalTokens": 11961
+              }
+            }
+          }
+        }
+      },
+      {
+        "t": 6385,
+        "sessionId": "00000000-0000-4000-8000-000000000006",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_13096485460640005828",
+          "name": "write_file",
+          "args": {
+            "Content": "to be cancelled\n",
+            "Path": "D:\\workspace\\cancel-test.txt"
+          },
+          "status": "in_progress",
+          "kind": "edit",
+          "title": "File cancel-test.txt",
+          "locations": [
+            {
+              "path": "D:\\workspace\\cancel-test.txt"
+            }
+          ],
+          "rawInput": {
+            "Content": "to be cancelled\n",
+            "Path": "D:\\workspace\\cancel-test.txt"
+          }
+        }
+      },
+      {
+        "t": 6424,
+        "sessionId": "00000000-0000-4000-8000-000000000006",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_13096485460640005828",
+          "name": "write_file",
+          "args": {
+            "Content": "to be cancelled\n",
+            "Path": "D:\\workspace\\cancel-test.txt"
+          },
+          "status": "pending",
+          "kind": "edit",
+          "title": "File cancel-test.txt",
+          "locations": [
+            {
+              "path": "D:\\workspace\\cancel-test.txt"
+            }
+          ],
+          "rawInput": {
+            "Content": "to be cancelled\n",
+            "Path": "D:\\workspace\\cancel-test.txt"
+          }
+        }
+      },
+      {
+        "t": 7432,
+        "sessionId": "00000000-0000-4000-8000-000000000006",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_13096485460640005828",
+          "name": "write_file",
+          "args": {
+            "Content": "to be cancelled\n",
+            "Path": "D:\\workspace\\cancel-test.txt"
+          },
+          "status": "in_progress",
+          "kind": "edit",
+          "title": "File cancel-test.txt",
+          "locations": [
+            {
+              "path": "D:\\workspace\\cancel-test.txt"
+            }
+          ],
+          "rawInput": {
+            "Content": "to be cancelled\n",
+            "Path": "D:\\workspace\\cancel-test.txt"
+          }
+        }
+      },
+      {
+        "t": 7433,
+        "sessionId": "00000000-0000-4000-8000-000000000006",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_13096485460640005828",
+          "name": "write_file",
+          "args": {
+            "Content": "to be cancelled\n",
+            "Path": "D:\\workspace\\cancel-test.txt"
+          },
+          "status": "failed",
+          "kind": "edit",
+          "title": "File /D:/workspace/cancel-test.txt",
+          "locations": [
+            {
+              "path": "/D:/workspace/cancel-test.txt"
+            }
+          ],
+          "rawInput": {
+            "Content": "to be cancelled\n",
+            "Path": "D:\\workspace\\cancel-test.txt"
+          }
+        }
+      }
+    ],
+    "permissionRequests": [
+      {
+        "t": 6424,
+        "id": "1",
+        "params": {
+          "sessionId": "00000000-0000-4000-8000-000000000006",
+          "toolCall": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_13096485460640005828",
+            "name": "write_file",
+            "args": {
+              "Content": "to be cancelled\n",
+              "Path": "D:\\workspace\\cancel-test.txt"
+            },
+            "status": "pending",
+            "kind": "edit",
+            "title": "File cancel-test.txt",
+            "locations": [
+              {
+                "path": "D:\\workspace\\cancel-test.txt"
+              }
+            ],
+            "rawInput": {
+              "Content": "to be cancelled\n",
+              "Path": "D:\\workspace\\cancel-test.txt"
+            },
+            "content": [
+              {
+                "type": "diff",
+                "path": "D:\\workspace\\cancel-test.txt",
+                "newText": "to be cancelled\n"
+              }
+            ]
+          },
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "deny",
+              "name": "Deny",
+              "kind": "reject_once"
+            }
+          ]
+        }
+      }
+    ],
+    "cancelSentAt": null,
+    "cancelledAt": 1797319358608,
+    "waitedMs": 6924
+  },
+  "generationBeforeOutput": {
+    "sessionId": "00000000-0000-4000-8000-000000000008",
+    "response": {
+      "jsonrpc": "2.0",
+      "result": {
+        "stopReason": "cancelled"
+      },
+      "id": 37319
+    },
+    "updates": [
+      {
+        "t": 7530,
+        "sessionId": "00000000-0000-4000-8000-000000000008",
+        "update": {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            },
+            {
+              "name": "compact",
+              "description": "Compact the conversation now (summarize history to free up the context window)."
+            },
+            {
+              "name": "schedule",
+              "description": "Run an instruction on a recurring schedule or as a one-time timer."
+            },
+            {
+              "name": "browser",
+              "description": "Invoke a browser agent for web tasks."
+            },
+            {
+              "name": "plan",
+              "description": "Plan carefully before executing a task."
+            },
+            {
+              "name": "grill-me",
+              "description": "Interview me to align on a plan."
+            },
+            {
+              "name": "learn",
+              "description": "Reflect on recent successes or corrections to capture reusable skills or rules."
+            },
+            {
+              "name": "agy-customizations",
+              "description": "Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers."
+            },
+            {
+              "name": "antigravity-guide",
+              "description": "Guide and live docs workflow for Google Antigravity (AGY, `agy` CLI, App, IDE, extensions, Python SDK). Activate for questions on Antigravity features, models, sign-in, plans, Google Workspace, Gemini for business (Team Standard and Team Premium), pay-as-you-go (PAYG), pricing, billing, quotas, AI credits, upgrades, releases, or customizations—including short names (\"Neon\", \"Carbon\", \"Hydrogen\", \"Orchestrator\") when asking about models or plans, not unrelated products like Neon Postgres."
+            },
+            {
+              "name": "run-workflow",
+              "description": "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows)."
+            },
+            {
+              "name": "swarm",
+              "description": "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its own conversation, collaborating through a shared message board. Use when the work splits into pieces that can be done at the same time, or when a second pair of eyes should check the first pair's work."
+            },
+            {
+              "name": "usage",
+              "description": "Show session token usage and account quota"
+            }
+          ]
+        }
+      },
+      {
+        "t": 7530,
+        "sessionId": "00000000-0000-4000-8000-000000000008",
+        "update": {
+          "sessionUpdate": "usage_update",
+          "used": 0,
+          "size": 1048576
+        }
+      },
+      {
+        "t": 11299,
+        "sessionId": "00000000-0000-4000-8000-000000000008",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "title": "Windows沙箱机制概述"
+        }
+      }
+    ],
+    "cancelSentAt": 5002,
+    "waitedMs": 5007,
+    "chunkCount": 0,
+    "partialText": ""
+  },
+  "generationAfterOutput": {
+    "response": {
+      "jsonrpc": "2.0",
+      "result": {
+        "stopReason": "cancelled",
+        "usage": {
+          "inputTokens": 11359,
+          "outputTokens": 1164,
+          "cachedReadTokens": 0,
+          "cachedWriteTokens": 0,
+          "thoughtTokens": 965,
+          "totalTokens": 12523
+        }
+      },
+      "id": 170
+    },
+    "updates": [
+      {
+        "t": 723,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            },
+            {
+              "name": "compact",
+              "description": "Compact the conversation now (summarize history to free up the context window)."
+            },
+            {
+              "name": "schedule",
+              "description": "Run an instruction on a recurring schedule or as a one-time timer."
+            },
+            {
+              "name": "browser",
+              "description": "Invoke a browser agent for web tasks."
+            },
+            {
+              "name": "plan",
+              "description": "Plan carefully before executing a task."
+            },
+            {
+              "name": "grill-me",
+              "description": "Interview me to align on a plan."
+            },
+            {
+              "name": "learn",
+              "description": "Reflect on recent successes or corrections to capture reusable skills or rules."
+            },
+            {
+              "name": "agy-customizations",
+              "description": "Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers."
+            },
+            {
+              "name": "antigravity-guide",
+              "description": "Guide and live docs workflow for Google Antigravity (AGY, `agy` CLI, App, IDE, extensions, Python SDK). Activate for questions on Antigravity features, models, sign-in, plans, Google Workspace, Gemini for business (Team Standard and Team Premium), pay-as-you-go (PAYG), pricing, billing, quotas, AI credits, upgrades, releases, or customizations—including short names (\"Neon\", \"Carbon\", \"Hydrogen\", \"Orchestrator\") when asking about models or plans, not unrelated products like Neon Postgres."
+            },
+            {
+              "name": "run-workflow",
+              "description": "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows)."
+            },
+            {
+              "name": "swarm",
+              "description": "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its own conversation, collaborating through a shared message board. Use when the work splits into pieces that can be done at the same time, or when a second pair of eyes should check the first pair's work."
+            },
+            {
+              "name": "usage",
+              "description": "Show session token usage and account quota"
+            }
+          ]
+        }
+      },
+      {
+        "t": 729,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "usage_update",
+          "used": 0,
+          "size": 1048576
+        }
+      },
+      {
+        "t": 4380,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "title": "WAL 模式详细概述"
+        }
+      },
+      {
+        "t": 5594,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "Initial approach assumed a standard database architecture overview, but focusing merely on basic definitions misses the core performance implications. Realized the explanation needs deeper technical nuance regarding concurrency and rollback mechanics. Structuring the overview around page-level journaling versus log-based serialization clarifies why concurrency improves drastically in this mode.\n\n"
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 8954,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "Drafting the document outline highlights the necessity to contrast traditional journaling directly against the append-only log structure. Initial inclination to cover distributed engines adds unnecessary scope dilution, prompting a refocusing entirely on single-node relational mechanisms and checkpointing trade-offs. Organizing sections around concurrency benefits and synchronization constraints forms the logical core of the final summary.\n\n"
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 12509,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "Detailed architectural breakdown requires expanding on append-only write paths, read routing logic, and background checkpoint synchronization. Initially overlooked the edge cases involving network filesystems and shared memory dependencies, necessitating a dedicated section on storage constraints and file growth limits.\n\n"
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 12636,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "# 《WAL 模式概述》\n\n**WAL（Write-Ahead Logging，预写日志）"
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 12852,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "模式**是现代数据库和存储引擎中广泛采用的一种核心并发控制与崩溃恢复技术（如在 SQLite、PostgreSQL"
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 13072,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "、MySQL InnoDB 等存储体系中均有核心应用）。其基本设计理念是**“修改先行记录到日志，"
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 13420,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "随后再应用到主数据”**。在 WAL 模式下，系统通过将随机写转为顺序写、分离"
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 13575,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "读写操作，大幅提升了系统的并发读写性能与数据可靠性。\n\n---\n\n### 一、 "
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 13821,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "核心概念与基本原理\n\n在传统的“回滚日志（Rollback Journal）”模式中，对数据库进行修改时，必须"
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 14149,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "先将旧数据备份到回滚日志，然后直接修改主数据库文件。这种方式往往需要较重的锁"
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 14410,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "机制，导致“读阻塞写，写也阻塞读”。\n\nWAL 模式则采取截然相反的思路：\n"
+          },
+          "messageId": "step-1"
+        }
+      },
+      {
+        "t": 14598,
+        "sessionId": "00000000-0000-4000-8000-000000000009",
+        "update": {
+          "sessionUpdate": "usage_update",
+          "used": 12523,
+          "size": 1048576,
+          "_meta": {
+            "antigravity": {
+              "turnUsage": {
+                "inputTokens": 11359,
+                "outputTokens": 1164,
+                "cachedReadTokens": 0,
+                "cachedWriteTokens": 0,
+                "thoughtTokens": 965,
+                "totalTokens": 12523
+              }
+            }
+          }
+        }
+      }
+    ],
+    "cancelSentAt": 14009,
+    "chunkCount": 8,
+    "partialText": "# 《WAL 模式概述》\n\n**WAL（Write-Ahead Logging，预写日志）模式**是现代数据库和存储引擎中广泛采用的一种核心并发控制与崩溃恢复技术（如在 SQLite、PostgreSQL、MySQL InnoDB 等存储体系中均有核心应用）。其基本设计理念是**“修改先行记录到日志，随后再应用到主数据”**。在 WAL 模式下，系统通过将随机写转为顺序写、分离读写操作，大幅提升了系统的并发读写性能与数据可靠性。\n\n---\n\n### 一、 核心概念与基本原理\n\n在传统的“回滚日志（Rollback Journal）”模式中，对数据库进行修改时，必须先将旧数据备份到回滚日志，然后直接修改主数据库文件。这种方式往往需要较重的锁机制，导致“读阻塞写，写也阻塞读”。\n\nWAL 模式则采取截然相反的思路：\n",
+    "acpMeta": {
+      "exitInfo": {
+        "code": 0,
+        "signal": null
+      },
+      "oauthTriggered": false,
+      "durationMs": 15561
+    }
+  }
+}

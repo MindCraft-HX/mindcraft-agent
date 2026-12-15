@@ -1,0 +1,873 @@
+{
+  "name": "d4-load-list",
+  "a1SessionId": "00000000-0000-4000-8000-000000000001",
+  "calls": [
+    {
+      "method": "session/list",
+      "params": {},
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "sessions": [
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000010",
+              "cwd": "/workspace/recording",
+              "title": "Electron SQLite Chat History Plan",
+              "updatedAt": "2026-12-15T07:23:52Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000011",
+              "cwd": "/workspace/recording",
+              "title": "图片颜色分析",
+              "updatedAt": "2026-12-15T07:23:08Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000008",
+              "cwd": "/workspace/recording",
+              "title": "Windows沙箱机制概述",
+              "updatedAt": "2026-12-15T07:22:38Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000006",
+              "cwd": "/workspace/recording",
+              "title": "Create cancel-test.txt File",
+              "updatedAt": "2026-12-15T07:22:37Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000005",
+              "cwd": "/workspace/recording",
+              "title": "List Current Directory Files",
+              "updatedAt": "2026-12-15T07:21:01Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000004",
+              "cwd": "/workspace/recording",
+              "title": "Create Created-By-Agent.txt File",
+              "updatedAt": "2026-12-15T07:20:52Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000002",
+              "cwd": "/workspace/recording",
+              "title": "Read Note First Line",
+              "updatedAt": "2026-12-15T07:20:31Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000001",
+              "cwd": "/workspace/recording",
+              "title": "记住数字8731",
+              "updatedAt": "2026-12-15T07:18:35Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000012",
+              "cwd": "/workspace/recording",
+              "title": "只回复两个字：你好",
+              "updatedAt": "2026-12-15T07:17:34Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000013",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:33:14Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000014",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:31:51Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000015",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:31:43Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000016",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:30:57Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000017",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:30:55Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000018",
+              "cwd": "/workspace/recording",
+              "title": "请用 read_file 工具读取当前工作目录下的 tool-demo.txt，然后只�...",
+              "updatedAt": "2026-12-15T06:30:22Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000019",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:29:40Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000020",
+              "cwd": "/workspace/recording",
+              "title": "Only Reply Ok Instruction",
+              "updatedAt": "2026-12-15T06:29:25Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000021",
+              "cwd": "/workspace/recording",
+              "title": "Requesting Simple OK Reply",
+              "updatedAt": "2026-12-15T06:28:10Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000022",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:27:46Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000023",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:27:30Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000024",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:27:14Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000025",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:26:13Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000026",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:24:47Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000027",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:23:10Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000028",
+              "cwd": "/workspace/recording",
+              "title": "Hello from mock.",
+              "updatedAt": "2026-12-15T06:17:14Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000029",
+              "cwd": "/workspace/recording",
+              "title": "Say hi in one word.",
+              "updatedAt": "2026-12-15T06:16:22Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000030",
+              "cwd": "/workspace/recording",
+              "title": "Say hi in one word.",
+              "updatedAt": "2026-12-15T06:01:03Z"
+            }
+          ]
+        },
+        "id": 20
+      },
+      "updatesAfter": [
+        {
+          "t": 724,
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            },
+            {
+              "name": "compact",
+              "description": "Compact the conversation now (summarize history to free up the context window)."
+            },
+            {
+              "name": "schedule",
+              "description": "Run an instruction on a recurring schedule or as a one-time timer."
+            },
+            {
+              "name": "browser",
+              "description": "Invoke a browser agent for web tasks."
+            },
+            {
+              "name": "plan",
+              "description": "Plan carefully before executing a task."
+            },
+            {
+              "name": "grill-me",
+              "description": "Interview me to align on a plan."
+            },
+            {
+              "name": "learn",
+              "description": "Reflect on recent successes or corrections to capture reusable skills or rules."
+            },
+            {
+              "name": "agy-customizations",
+              "description": "Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers."
+            },
+            {
+              "name": "antigravity-guide",
+              "description": "Guide and live docs workflow for Google Antigravity (AGY, `agy` CLI, App, IDE, extensions, Python SDK). Activate for questions on Antigravity features, models, sign-in, plans, Google Workspace, Gemini for business (Team Standard and Team Premium), pay-as-you-go (PAYG), pricing, billing, quotas, AI credits, upgrades, releases, or customizations—including short names (\"Neon\", \"Carbon\", \"Hydrogen\", \"Orchestrator\") when asking about models or plans, not unrelated products like Neon Postgres."
+            },
+            {
+              "name": "run-workflow",
+              "description": "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows)."
+            },
+            {
+              "name": "swarm",
+              "description": "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its own conversation, collaborating through a shared message board. Use when the work splits into pieces that can be done at the same time, or when a second pair of eyes should check the first pair's work."
+            },
+            {
+              "name": "usage",
+              "description": "Show session token usage and account quota"
+            }
+          ]
+        },
+        {
+          "t": 725,
+          "sessionUpdate": "usage_update",
+          "used": 0,
+          "size": 1048576
+        }
+      ]
+    },
+    {
+      "method": "session/list",
+      "params": {
+        "cwd": "<cwd>"
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "sessions": [
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000010",
+              "cwd": "/workspace/recording",
+              "title": "Electron SQLite Chat History Plan",
+              "updatedAt": "2026-12-15T07:23:52Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000011",
+              "cwd": "/workspace/recording",
+              "title": "图片颜色分析",
+              "updatedAt": "2026-12-15T07:23:08Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000008",
+              "cwd": "/workspace/recording",
+              "title": "Windows沙箱机制概述",
+              "updatedAt": "2026-12-15T07:22:38Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000006",
+              "cwd": "/workspace/recording",
+              "title": "Create cancel-test.txt File",
+              "updatedAt": "2026-12-15T07:22:37Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000005",
+              "cwd": "/workspace/recording",
+              "title": "List Current Directory Files",
+              "updatedAt": "2026-12-15T07:21:01Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000004",
+              "cwd": "/workspace/recording",
+              "title": "Create Created-By-Agent.txt File",
+              "updatedAt": "2026-12-15T07:20:52Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000002",
+              "cwd": "/workspace/recording",
+              "title": "Read Note First Line",
+              "updatedAt": "2026-12-15T07:20:31Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000001",
+              "cwd": "/workspace/recording",
+              "title": "记住数字8731",
+              "updatedAt": "2026-12-15T07:18:35Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000012",
+              "cwd": "/workspace/recording",
+              "title": "只回复两个字：你好",
+              "updatedAt": "2026-12-15T07:17:34Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000013",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:33:14Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000014",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:31:51Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000015",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:31:43Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000016",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:30:57Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000017",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:30:55Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000018",
+              "cwd": "/workspace/recording",
+              "title": "请用 read_file 工具读取当前工作目录下的 tool-demo.txt，然后只�...",
+              "updatedAt": "2026-12-15T06:30:22Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000019",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:29:40Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000020",
+              "cwd": "/workspace/recording",
+              "title": "Only Reply Ok Instruction",
+              "updatedAt": "2026-12-15T06:29:25Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000021",
+              "cwd": "/workspace/recording",
+              "title": "Requesting Simple OK Reply",
+              "updatedAt": "2026-12-15T06:28:10Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000022",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:27:46Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000023",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:27:30Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000024",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:27:14Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000025",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:26:13Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000026",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:24:47Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000027",
+              "cwd": "/workspace/recording",
+              "title": "只回复 OK",
+              "updatedAt": "2026-12-15T06:23:10Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000028",
+              "cwd": "/workspace/recording",
+              "title": "Hello from mock.",
+              "updatedAt": "2026-12-15T06:17:14Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000029",
+              "cwd": "/workspace/recording",
+              "title": "Say hi in one word.",
+              "updatedAt": "2026-12-15T06:16:22Z"
+            },
+            {
+              "sessionId": "00000000-0000-4000-8000-000000000030",
+              "cwd": "/workspace/recording",
+              "title": "Say hi in one word.",
+              "updatedAt": "2026-12-15T06:01:03Z"
+            }
+          ]
+        },
+        "id": 21
+      },
+      "updatesAfter": []
+    },
+    {
+      "method": "session/load",
+      "params": {
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "cwd": "<cwd>",
+        "mcpServers": []
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "sessionId": "00000000-0000-4000-8000-000000000001",
+          "models": {
+            "availableModels": [
+              {
+                "modelId": "gemini-4-neon-high",
+                "name": "Gemini 4 Neon (High)"
+              },
+              {
+                "modelId": "gemini-4-neon-xhigh",
+                "name": "Gemini 4 Neon (XHigh)"
+              },
+              {
+                "modelId": "gemini-4-neon-medium",
+                "name": "Gemini 4 Neon (Medium)"
+              },
+              {
+                "modelId": "gemini-4-neon-low",
+                "name": "Gemini 4 Neon (Low)"
+              },
+              {
+                "modelId": "gemini-4-carbon-high",
+                "name": "Gemini 4 Carbon (High)"
+              },
+              {
+                "modelId": "gemini-4-carbon-medium",
+                "name": "Gemini 4 Carbon (Medium)"
+              },
+              {
+                "modelId": "gemini-4-carbon-low",
+                "name": "Gemini 4 Carbon (Low)"
+              },
+              {
+                "modelId": "gemini-4-hydrogen-high",
+                "name": "Gemini 4 Hydrogen (High)"
+              },
+              {
+                "modelId": "gemini-4-hydrogen-xhigh",
+                "name": "Gemini 4 Hydrogen (XHigh)"
+              },
+              {
+                "modelId": "gemini-4-hydrogen-medium",
+                "name": "Gemini 4 Hydrogen (Medium)"
+              },
+              {
+                "modelId": "gemini-4-hydrogen-low",
+                "name": "Gemini 4 Hydrogen (Low)"
+              },
+              {
+                "modelId": "gemini-4-argon-high",
+                "name": "Gemini 4 Argon (High)"
+              },
+              {
+                "modelId": "gemini-4-argon-medium",
+                "name": "Gemini 4 Argon (Medium)"
+              },
+              {
+                "modelId": "gemini-4-argon-low",
+                "name": "Gemini 4 Argon (Low)"
+              },
+              {
+                "modelId": "gemini-3.8-flash-high",
+                "name": "Gemini 3.8 Flash (High)"
+              },
+              {
+                "modelId": "gemini-3.8-flash-medium",
+                "name": "Gemini 3.8 Flash (Medium)"
+              },
+              {
+                "modelId": "gemini-3.8-flash-low",
+                "name": "Gemini 3.8 Flash (Low)"
+              },
+              {
+                "modelId": "gemini-3.7-flash-high",
+                "name": "Gemini 3.7 Flash (High)"
+              },
+              {
+                "modelId": "gemini-3.7-flash-medium",
+                "name": "Gemini 3.7 Flash (Medium)"
+              },
+              {
+                "modelId": "gemini-3.7-flash-low",
+                "name": "Gemini 3.7 Flash (Low)"
+              },
+              {
+                "modelId": "gemini-3.6-flash-high",
+                "name": "Gemini 3.6 Flash (High)"
+              },
+              {
+                "modelId": "gemini-3.6-flash-medium",
+                "name": "Gemini 3.6 Flash (Medium)"
+              },
+              {
+                "modelId": "gemini-3.6-flash-low",
+                "name": "Gemini 3.6 Flash (Low)"
+              },
+              {
+                "modelId": "gemini-3.1-pro-high",
+                "name": "Gemini 3.1 Pro (High)"
+              },
+              {
+                "modelId": "gemini-3.1-pro-low",
+                "name": "Gemini 3.1 Pro (Low)"
+              }
+            ],
+            "currentModelId": "gemini-3.1-pro-low"
+          },
+          "modes": {
+            "currentModeId": "default",
+            "availableModes": [
+              {
+                "id": "default",
+                "name": "Default",
+                "description": "Ask before edits and commands, per your permission settings."
+              },
+              {
+                "id": "accept-edits",
+                "name": "Accept edits",
+                "description": "Approve file edits in the workspace without asking."
+              },
+              {
+                "id": "plan",
+                "name": "Plan",
+                "description": "Plan carefully before executing a task."
+              }
+            ]
+          },
+          "configOptions": [
+            {
+              "id": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "gemini-3.1-pro",
+              "options": [
+                {
+                  "value": "gemini-4-neon",
+                  "name": "Gemini 4 Neon"
+                },
+                {
+                  "value": "gemini-4-carbon",
+                  "name": "Gemini 4 Carbon"
+                },
+                {
+                  "value": "gemini-4-hydrogen",
+                  "name": "Gemini 4 Hydrogen"
+                },
+                {
+                  "value": "gemini-4-argon",
+                  "name": "Gemini 4 Argon"
+                },
+                {
+                  "value": "gemini-3.8-flash",
+                  "name": "Gemini 3.8 Flash"
+                },
+                {
+                  "value": "gemini-3.7-flash",
+                  "name": "Gemini 3.7 Flash"
+                },
+                {
+                  "value": "gemini-3.6-flash",
+                  "name": "Gemini 3.6 Flash"
+                },
+                {
+                  "value": "gemini-3.1-pro",
+                  "name": "Gemini 3.1 Pro"
+                }
+              ]
+            },
+            {
+              "id": "thought_level",
+              "name": "Thinking Level",
+              "category": "thought_level",
+              "type": "select",
+              "currentValue": "low",
+              "options": [
+                {
+                  "value": "low",
+                  "name": "Low"
+                },
+                {
+                  "value": "high",
+                  "name": "High"
+                }
+              ]
+            },
+            {
+              "id": "mode",
+              "name": "Mode",
+              "category": "mode",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "Default",
+                  "description": "Ask before edits and commands, per your permission settings."
+                },
+                {
+                  "value": "accept-edits",
+                  "name": "Accept edits",
+                  "description": "Approve file edits in the workspace without asking."
+                },
+                {
+                  "value": "plan",
+                  "name": "Plan",
+                  "description": "Plan carefully before executing a task."
+                }
+              ]
+            }
+          ]
+        },
+        "id": 22
+      },
+      "updatesAfter": [
+        {
+          "t": 983,
+          "sessionUpdate": "user_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "请记住数字 8731。只回复：已记住"
+          }
+        },
+        {
+          "t": 985,
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "已记住"
+          },
+          "messageId": "step-1"
+        },
+        {
+          "t": 986,
+          "sessionUpdate": "user_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "用中文写一段约 300 字的说明，介绍 SQLite 的 WAL 模式为什么适合一读多写的场景。"
+          }
+        },
+        {
+          "t": 986,
+          "sessionUpdate": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "SQLite WAL mode allows simultaneous read and write operations, resolving the traditional bottleneck where exclusive locks block all readers during writes. Concurrent readers access the database file while a single writer appends to the log, avoiding the locking conflicts of rollback journaling.\n\nPremise relies on a potential misconception regarding concurrency limits. SQLite exclusively restricts writes to a single thread at a time, rendering true multi-writer support invalid even under logging journal modifications. Clarification must redirect toward concurrent reader allowance alongside sequential single-writer handling rather than validating simultaneous multi-writer architectures.\n\nTerminology implies multiple concurrent writers, requiring explicit correction to reflect single-writer serial constraints. Re-framing the response around high-frequency write throughput alongside concurrent reads ensures technical precision regarding sequential write-ahead logging mechanics.\n\nSequential log appends optimize write performance by eliminating main-file synchronization overhead, reducing write-lock duration for queued transactions. Shared memory indexing isolates reads from active writes, removing traditional lock contention and preventing busy errors during high-frequency concurrent operations.\n\n"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 986,
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "SQLite 的 WAL（Write-Ahead Logging，预写日志）模式之所以非常适合读写并发场景，核心在于其改变了传统回滚日志的加锁与写入机制，实现了**“读写互不阻塞”**。\n\n需要明确的是，SQLite 底层在同一时刻严格仅允许**单一写入者**（多个并发写入请求需排队或序列化执行）。但在读写并存、写入频繁的场景下，WAL 模式具有显著优势：\n\n1. **写性能极高，锁持有时间短**：写操作不再直接修改主数据库文件，而是以追加（Append）方式按顺序写入独立的 `-wal` 日志文件。顺序 I/O 配合轻量提交，使得写事务提交极快，大幅缩短了写锁的占用时间，让密集的写入任务能高效快速地依次完成。\n2. **读写完全解耦**：读取者通过共享内存索引（wal-index）查询主文件与 WAL 中的最新版本，写入过程完全不会阻塞读取，读取也不会阻碍写入事务的提交。\n\n因此，WAL 模式极大降低了并发争用与 `SQLITE_BUSY` 的发生率，显著提升了高频读写场景下的整体吞吐量。"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 987,
+          "sessionUpdate": "user_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "我刚才让你记住的数字是什么？只回复数字本身。"
+          }
+        },
+        {
+          "t": 987,
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "8731"
+          },
+          "messageId": "step-5"
+        }
+      ]
+    },
+    {
+      "method": "session/load",
+      "params": {
+        "sessionId": "00000000-0000-4000-8000-000000000031",
+        "cwd": "<cwd>",
+        "mcpServers": []
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "error": {
+          "code": -32002,
+          "message": "Session not found: 00000000-0000-4000-8000-000000000031"
+        },
+        "id": 23
+      },
+      "updatesAfter": []
+    }
+  ],
+  "afterLoadTurn": {
+    "response": {
+      "jsonrpc": "2.0",
+      "result": {
+        "stopReason": "end_turn",
+        "usage": {
+          "inputTokens": 2562,
+          "outputTokens": 218,
+          "cachedReadTokens": 11317,
+          "cachedWriteTokens": 0,
+          "thoughtTokens": 214,
+          "totalTokens": 14097
+        }
+      },
+      "id": 37165
+    },
+    "updates": [
+      {
+        "t": 1124,
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            },
+            {
+              "name": "compact",
+              "description": "Compact the conversation now (summarize history to free up the context window)."
+            },
+            {
+              "name": "schedule",
+              "description": "Run an instruction on a recurring schedule or as a one-time timer."
+            },
+            {
+              "name": "browser",
+              "description": "Invoke a browser agent for web tasks."
+            },
+            {
+              "name": "plan",
+              "description": "Plan carefully before executing a task."
+            },
+            {
+              "name": "grill-me",
+              "description": "Interview me to align on a plan."
+            },
+            {
+              "name": "learn",
+              "description": "Reflect on recent successes or corrections to capture reusable skills or rules."
+            },
+            {
+              "name": "agy-customizations",
+              "description": "Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers."
+            },
+            {
+              "name": "antigravity-guide",
+              "description": "Guide and live docs workflow for Google Antigravity (AGY, `agy` CLI, App, IDE, extensions, Python SDK). Activate for questions on Antigravity features, models, sign-in, plans, Google Workspace, Gemini for business (Team Standard and Team Premium), pay-as-you-go (PAYG), pricing, billing, quotas, AI credits, upgrades, releases, or customizations—including short names (\"Neon\", \"Carbon\", \"Hydrogen\", \"Orchestrator\") when asking about models or plans, not unrelated products like Neon Postgres."
+            },
+            {
+              "name": "run-workflow",
+              "description": "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows)."
+            },
+            {
+              "name": "swarm",
+              "description": "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its own conversation, collaborating through a shared message board. Use when the work splits into pieces that can be done at the same time, or when a second pair of eyes should check the first pair's work."
+            },
+            {
+              "name": "usage",
+              "description": "Show session token usage and account quota"
+            }
+          ]
+        }
+      },
+      {
+        "t": 1125,
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "usage_update",
+          "used": 13667,
+          "size": 1048576
+        }
+      },
+      {
+        "t": 1125,
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "title": "记住数字8731"
+        }
+      },
+      {
+        "t": 6211,
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "Query requests retrieval of the previously stored numerical value. Checking conversation history for the exact integer provided earlier yields 8731. Constraint strictly mandates formatting the final output solely as the raw number.\n\n"
+          },
+          "messageId": "step-8"
+        }
+      },
+      {
+        "t": 6557,
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "8731"
+          },
+          "messageId": "step-8"
+        }
+      },
+      {
+        "t": 6969,
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "update": {
+          "sessionUpdate": "usage_update",
+          "used": 14097,
+          "size": 1048576,
+          "_meta": {
+            "antigravity": {
+              "turnUsage": {
+                "inputTokens": 2562,
+                "outputTokens": 218,
+                "cachedReadTokens": 11317,
+                "cachedWriteTokens": 0,
+                "thoughtTokens": 214,
+                "totalTokens": 14097
+              }
+            }
+          }
+        }
+      }
+    ],
+    "answer": "8731",
+    "waitedMs": 5987
+  },
+  "acpMeta": {
+    "framing": "ndjson",
+    "exitInfo": {
+      "code": 0,
+      "signal": null
+    },
+    "oauthTriggered": false,
+    "lifetimeKilled": false,
+    "durationMs": 7774,
+    "stderrText": ""
+  }
+}

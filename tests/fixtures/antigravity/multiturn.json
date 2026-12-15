@@ -1,0 +1,615 @@
+{
+  "name": "a1-multiturn",
+  "sessionId": "00000000-0000-4000-8000-000000000001",
+  "sessionNewResult": {
+    "sessionId": "00000000-0000-4000-8000-000000000001",
+    "models": {
+      "availableModels": [
+        {
+          "modelId": "gemini-4-neon-high",
+          "name": "Gemini 4 Neon (High)"
+        },
+        {
+          "modelId": "gemini-4-neon-xhigh",
+          "name": "Gemini 4 Neon (XHigh)"
+        },
+        {
+          "modelId": "gemini-4-neon-medium",
+          "name": "Gemini 4 Neon (Medium)"
+        },
+        {
+          "modelId": "gemini-4-neon-low",
+          "name": "Gemini 4 Neon (Low)"
+        },
+        {
+          "modelId": "gemini-4-carbon-high",
+          "name": "Gemini 4 Carbon (High)"
+        },
+        {
+          "modelId": "gemini-4-carbon-medium",
+          "name": "Gemini 4 Carbon (Medium)"
+        },
+        {
+          "modelId": "gemini-4-carbon-low",
+          "name": "Gemini 4 Carbon (Low)"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-high",
+          "name": "Gemini 4 Hydrogen (High)"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-xhigh",
+          "name": "Gemini 4 Hydrogen (XHigh)"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-medium",
+          "name": "Gemini 4 Hydrogen (Medium)"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-low",
+          "name": "Gemini 4 Hydrogen (Low)"
+        },
+        {
+          "modelId": "gemini-4-argon-high",
+          "name": "Gemini 4 Argon (High)"
+        },
+        {
+          "modelId": "gemini-4-argon-medium",
+          "name": "Gemini 4 Argon (Medium)"
+        },
+        {
+          "modelId": "gemini-4-argon-low",
+          "name": "Gemini 4 Argon (Low)"
+        },
+        {
+          "modelId": "gemini-3.8-flash-high",
+          "name": "Gemini 3.8 Flash (High)"
+        },
+        {
+          "modelId": "gemini-3.8-flash-medium",
+          "name": "Gemini 3.8 Flash (Medium)"
+        },
+        {
+          "modelId": "gemini-3.8-flash-low",
+          "name": "Gemini 3.8 Flash (Low)"
+        },
+        {
+          "modelId": "gemini-3.7-flash-high",
+          "name": "Gemini 3.7 Flash (High)"
+        },
+        {
+          "modelId": "gemini-3.7-flash-medium",
+          "name": "Gemini 3.7 Flash (Medium)"
+        },
+        {
+          "modelId": "gemini-3.7-flash-low",
+          "name": "Gemini 3.7 Flash (Low)"
+        },
+        {
+          "modelId": "gemini-3.6-flash-high",
+          "name": "Gemini 3.6 Flash (High)"
+        },
+        {
+          "modelId": "gemini-3.6-flash-medium",
+          "name": "Gemini 3.6 Flash (Medium)"
+        },
+        {
+          "modelId": "gemini-3.6-flash-low",
+          "name": "Gemini 3.6 Flash (Low)"
+        },
+        {
+          "modelId": "gemini-3.1-pro-high",
+          "name": "Gemini 3.1 Pro (High)"
+        },
+        {
+          "modelId": "gemini-3.1-pro-low",
+          "name": "Gemini 3.1 Pro (Low)"
+        }
+      ],
+      "currentModelId": "gemini-3.1-pro-low"
+    },
+    "modes": {
+      "currentModeId": "default",
+      "availableModes": [
+        {
+          "id": "default",
+          "name": "Default",
+          "description": "Ask before edits and commands, per your permission settings."
+        },
+        {
+          "id": "accept-edits",
+          "name": "Accept edits",
+          "description": "Approve file edits in the workspace without asking."
+        },
+        {
+          "id": "plan",
+          "name": "Plan",
+          "description": "Plan carefully before executing a task."
+        }
+      ]
+    },
+    "configOptions": [
+      {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "gemini-3.1-pro",
+        "options": [
+          {
+            "value": "gemini-4-neon",
+            "name": "Gemini 4 Neon"
+          },
+          {
+            "value": "gemini-4-carbon",
+            "name": "Gemini 4 Carbon"
+          },
+          {
+            "value": "gemini-4-hydrogen",
+            "name": "Gemini 4 Hydrogen"
+          },
+          {
+            "value": "gemini-4-argon",
+            "name": "Gemini 4 Argon"
+          },
+          {
+            "value": "gemini-3.8-flash",
+            "name": "Gemini 3.8 Flash"
+          },
+          {
+            "value": "gemini-3.7-flash",
+            "name": "Gemini 3.7 Flash"
+          },
+          {
+            "value": "gemini-3.6-flash",
+            "name": "Gemini 3.6 Flash"
+          },
+          {
+            "value": "gemini-3.1-pro",
+            "name": "Gemini 3.1 Pro"
+          }
+        ]
+      },
+      {
+        "id": "thought_level",
+        "name": "Thinking Level",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "low",
+        "options": [
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          }
+        ]
+      },
+      {
+        "id": "mode",
+        "name": "Mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default",
+            "description": "Ask before edits and commands, per your permission settings."
+          },
+          {
+            "value": "accept-edits",
+            "name": "Accept edits",
+            "description": "Approve file edits in the workspace without asking."
+          },
+          {
+            "value": "plan",
+            "name": "Plan",
+            "description": "Plan carefully before executing a task."
+          }
+        ]
+      }
+    ]
+  },
+  "turns": [
+    {
+      "prompt": "请记住数字 8731。只回复：已记住",
+      "promptId": 100,
+      "waitedMs": 4401,
+      "chunkCount": 1,
+      "textLength": 3,
+      "textPreview": "已记住",
+      "updateKinds": [
+        "available_commands_update",
+        "usage_update",
+        "session_info_update",
+        "agent_message_chunk",
+        "usage_update"
+      ],
+      "updates": [
+        {
+          "t": 636,
+          "kind": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            },
+            {
+              "name": "compact",
+              "description": "Compact the conversation now (summarize history to free up the context window)."
+            },
+            {
+              "name": "schedule",
+              "description": "Run an instruction on a recurring schedule or as a one-time timer."
+            },
+            {
+              "name": "browser",
+              "description": "Invoke a browser agent for web tasks."
+            },
+            {
+              "name": "plan",
+              "description": "Plan carefully before executing a task."
+            },
+            {
+              "name": "grill-me",
+              "description": "Interview me to align on a plan."
+            },
+            {
+              "name": "learn",
+              "description": "Reflect on recent successes or corrections to capture reusable skills or rules."
+            },
+            {
+              "name": "agy-customizations",
+              "description": "Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers."
+            },
+            {
+              "name": "antigravity-guide",
+              "description": "Guide and live docs workflow for Google Antigravity (AGY, `agy` CLI, App, IDE, extensions, Python SDK). Activate for questions on Antigravity features, models, sign-in, plans, Google Workspace, Gemini for business (Team Standard and Team Premium), pay-as-you-go (PAYG), pricing, billing, quotas, AI credits, upgrades, releases, or customizations—including short names (\"Neon\", \"Carbon\", \"Hydrogen\", \"Orchestrator\") when asking about models or plans, not unrelated products like Neon Postgres."
+            },
+            {
+              "name": "run-workflow",
+              "description": "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows)."
+            },
+            {
+              "name": "swarm",
+              "description": "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its own conversation, collaborating through a shared message board. Use when the work splits into pieces that can be done at the same time, or when a second pair of eyes should check the first pair's work."
+            },
+            {
+              "name": "usage",
+              "description": "Show session token usage and account quota"
+            }
+          ]
+        },
+        {
+          "t": 644,
+          "kind": "usage_update",
+          "used": 0,
+          "size": 1048576
+        },
+        {
+          "t": 4344,
+          "kind": "session_info_update",
+          "title": "记住数字8731"
+        },
+        {
+          "t": 4879,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "已记住"
+          },
+          "messageId": "step-1"
+        },
+        {
+          "t": 4910,
+          "kind": "usage_update",
+          "used": 11469,
+          "size": 1048576,
+          "_meta": {
+            "antigravity": {
+              "turnUsage": {
+                "inputTokens": 11344,
+                "outputTokens": 125,
+                "cachedReadTokens": 0,
+                "cachedWriteTokens": 0,
+                "thoughtTokens": 123,
+                "totalTokens": 11469
+              }
+            }
+          }
+        }
+      ],
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 11344,
+            "outputTokens": 125,
+            "cachedReadTokens": 0,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 123,
+            "totalTokens": 11469
+          }
+        },
+        "id": 100
+      }
+    },
+    {
+      "prompt": "用中文写一段约 300 字的说明，介绍 SQLite 的 WAL 模式为什么适合一读多写的场景。",
+      "promptId": 101,
+      "waitedMs": 19546,
+      "chunkCount": 12,
+      "textLength": 452,
+      "textPreview": "SQLite 的 WAL（Write-Ahead Logging，预写日志）模式之所以非常适合读写并发场景，核心在于其改变了传统回滚日志的加锁与写入机制，实现了**“读写互不阻塞”**。\n\n需要明确的是，SQLite 底层在同一时刻严格仅允许**单一写入者**（多个并发写入请求需排队或序列化执行）。但在读写并存、写入频繁的场景下，WAL 模式具有显著优势：\n\n1. **写性能极高，锁持有时间短**：写操作不再直接修改主数据库文件，而是以追加（Append）方式按顺序写入独立的 `-wal` 日志文件。顺序 I/O 配合轻量提交，使得写事务提交极快，大幅缩短了写锁的占用时间，让密集的写入任务能高效快速地依次完成。\n2. **读写完全解耦**：读取者通过共享内存索引（wal-index）查询主文件与 WAL 中的最新版本，写入过程完全不会阻塞读取，读取也不会阻碍写入事务的提交。\n\n因此，WAL",
+      "updateKinds": [
+        "agent_thought_chunk",
+        "agent_thought_chunk",
+        "agent_thought_chunk",
+        "agent_thought_chunk",
+        "agent_message_chunk",
+        "agent_message_chunk",
+        "agent_message_chunk",
+        "agent_message_chunk",
+        "agent_message_chunk",
+        "agent_message_chunk",
+        "agent_message_chunk",
+        "agent_message_chunk",
+        "agent_message_chunk",
+        "agent_message_chunk",
+        "agent_message_chunk",
+        "agent_message_chunk",
+        "usage_update"
+      ],
+      "updates": [
+        {
+          "t": 10793,
+          "kind": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "SQLite WAL mode allows simultaneous read and write operations, resolving the traditional bottleneck where exclusive locks block all readers during writes. Concurrent readers access the database file while a single writer appends to the log, avoiding the locking conflicts of rollback journaling.\n\n"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 13508,
+          "kind": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "Premise relies on a potential misconception regarding concurrency limits. SQLite exclusively restricts writes to a single thread at a time, rendering true multi-writer support invalid even under logging journal modifications. Clarification must redirect toward concurrent reader allowance alongside sequential single-writer handling rather than validating simultaneous multi-writer architectures.\n\n"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 16977,
+          "kind": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "Terminology implies multiple concurrent writers, requiring explicit correction to reflect single-writer serial constraints. Re-framing the response around high-frequency write throughput alongside concurrent reads ensures technical precision regarding sequential write-ahead logging mechanics.\n\n"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 20879,
+          "kind": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "Sequential log appends optimize write performance by eliminating main-file synchronization overhead, reducing write-lock duration for queued transactions. Shared memory indexing isolates reads from active writes, removing traditional lock contention and preventing busy errors during high-frequency concurrent operations.\n\n"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 22506,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "SQLite 的 WAL（"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 22507,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "Write-Ahead Logging，预写日志）模式之所以非常适合读写并发场景，核心在于其改变了传统"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 22508,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "回滚日志的加锁与写入机制，实现了**“读写互不阻塞”**。\n\n需要明确的是"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 22575,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "，SQLite 底层在同一时刻严格仅允许**单一写入者**（多个并发写入请求需排队或序列化执行"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 22800,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "）。但在读写并存、写入频繁的场景下，WAL 模式具有显著优势：\n\n1. **"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 23069,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "写性能极高，锁持有时间短**：写操作不再直接修改主数据库文件，而是以追加（Append）方式按顺序"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 24095,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "写入独立的 `-wal` 日志文件。顺序 I/O 配合轻量提交，使得写事务提交极快，大幅"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 24095,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "缩短了写锁的占用时间，让密集的写入任务能高效快速地依次完成。\n2. **"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 24096,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "读写完全解耦**：读取者通过共享内存索引（wal-index）查询主文件与 WAL 中的"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 24097,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "最新版本，写入过程完全不会阻塞读取，读取也不会阻碍写入事务的提交。\n\n因此，WAL "
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 24104,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "模式极大降低了并发争用与 `SQLITE_BUSY` 的发生率，显著提升了高频读写场景下的"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 24160,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "整体吞吐量。"
+          },
+          "messageId": "step-3"
+        },
+        {
+          "t": 24458,
+          "kind": "usage_update",
+          "used": 13253,
+          "size": 1048576,
+          "_meta": {
+            "antigravity": {
+              "turnUsage": {
+                "inputTokens": 2284,
+                "outputTokens": 1691,
+                "cachedReadTokens": 9278,
+                "cachedWriteTokens": 0,
+                "thoughtTokens": 1425,
+                "totalTokens": 13253
+              }
+            }
+          }
+        }
+      ],
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 2284,
+            "outputTokens": 1691,
+            "cachedReadTokens": 9278,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 1425,
+            "totalTokens": 13253
+          }
+        },
+        "id": 101
+      }
+    },
+    {
+      "prompt": "我刚才让你记住的数字是什么？只回复数字本身。",
+      "promptId": 102,
+      "waitedMs": 6574,
+      "chunkCount": 1,
+      "textLength": 4,
+      "textPreview": "8731",
+      "updateKinds": [
+        "agent_message_chunk",
+        "usage_update"
+      ],
+      "updates": [
+        {
+          "t": 30583,
+          "kind": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "8731"
+          },
+          "messageId": "step-5"
+        },
+        {
+          "t": 31032,
+          "kind": "usage_update",
+          "used": 13667,
+          "size": 1048576,
+          "_meta": {
+            "antigravity": {
+              "turnUsage": {
+                "inputTokens": 3884,
+                "outputTokens": 134,
+                "cachedReadTokens": 9649,
+                "cachedWriteTokens": 0,
+                "thoughtTokens": 130,
+                "totalTokens": 13667
+              }
+            }
+          }
+        }
+      ],
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 3884,
+            "outputTokens": 134,
+            "cachedReadTokens": 9649,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 130,
+            "totalTokens": 13667
+          }
+        },
+        "id": 102
+      }
+    }
+  ],
+  "acpMeta": {
+    "framing": "ndjson",
+    "exitInfo": {
+      "code": 0,
+      "signal": null
+    },
+    "oauthTriggered": false,
+    "lifetimeKilled": false,
+    "durationMs": 32252,
+    "stderrText": ""
+  }
+}
