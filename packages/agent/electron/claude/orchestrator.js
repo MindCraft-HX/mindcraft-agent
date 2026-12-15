@@ -65,6 +65,10 @@ const providerDeps = new Map()
  * @param {Function} dep.claimSession         (chatKey, cliSessionId, filePath) => ({ ok, error })
  * @param {Function} [dep.abortSession]       (chatKey) => boolean
  * @param {Function} dep.log                  (event, data) => void     取证日志
+ * @param {Function} [dep.deleteSessionArtifacts] (filePath) => Promise  删除会话产物（编排面板删除链路；
+ *        与 provider 侧 DELETE_SESSION 同一清理链路，claude / codex / codebuddy 均已注入）
+ * @param {Function} [dep.peekRunRouting]     (chatKey) => object|null   运行路由快照（仅 claude 注入，
+ *        用于 run 归属判定；其它 provider 缺省时跳过该判定）
  */
 function registerOrchestratorProvider(provider, dep) {
   if (!provider || !dep) return
