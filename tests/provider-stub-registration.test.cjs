@@ -97,6 +97,7 @@ const P = Object.freeze({
   h7launch: 'H7 启动结果判定：按桩声明的 launchResult 把「可执行文件不存在」判为启动失败',
   h7panel: 'H7 面板分派：dispatchOrchestratorPanelSend / 面板快照 / 停止到达桩',
   h7interrupt: 'H7 运行中插队：按桩声明的 interruptUnsupportedReason 报错',
+  h7runMode: 'H7 run_mode 缺省值：取目标 provider 自己的 runMode.default',
   h8: 'H8 providerStorage：daoToLegacyProvider / legacyToDaoProvider 分派到桩的 shape',
   h9: 'H9 db 枚举：VALID_AGENT_TYPES 包含桩',
   h12: 'H12 会话控制台索引：id / 别名映射，读取循环调到桩的 panelStateFile',
@@ -117,19 +118,18 @@ const G = Object.freeze({
   h16: 'H16 首页用量：homeMetrics.js 未消费注册项钩子（仍按三家各写一套扫描与解析）',
   h10: 'H10 配置导入导出：导出 / 导入 IPC 与 providerSql 仍按三家手写，注册项 importExport 无消费方',
   h11: 'H11 ccSwitch 映射：mapCcSwitchRow 不认识新 provider（supportedTypes 写死三家）',
-  h7runMode: 'H7 run_mode 缺省值：取自缺省 provider 的声明而非目标 provider 的声明',
 })
 
 const PROBE_GROUPS = Object.freeze({
   ipc: [P.h4, P.h5, P.h6, P.h6reset, P.h20],
-  orchestrator: [P.h7table, P.h7prefix, P.h7schema, P.h7dispatch, P.h7launch, P.h7panel, P.h7interrupt],
+  orchestrator: [P.h7table, P.h7prefix, P.h7schema, P.h7dispatch, P.h7launch, P.h7panel, P.h7interrupt, P.h7runMode],
   storage: [P.h8, P.h9, P.h12, P.h14, P.h15, P.h19],
   renderer: [P.h1, P.h3, P.h13, P.h17, P.h18],
   notYetDerived: [],
 })
 const GAP_GROUPS = Object.freeze({
   ipc: [],
-  orchestrator: [G.h7runMode],
+  orchestrator: [],
   storage: [],
   renderer: [],
   notYetDerived: [G.h16, G.h10, G.h11],
@@ -1021,7 +1021,7 @@ const GROUP_RUNNERS = {
   },
 
   // ── 编排核心 ──
-  async orchestrator({ assert, req, check, gap, tmp }) {
+  async orchestrator({ assert, req, check, tmp }) {
     const stub = createStubProvider({ req, tmp })
     const orchestrator = req('electron/shared/orchestrator.js')
     const registry = req('electron/providers/index.js')
@@ -1118,15 +1118,16 @@ const GROUP_RUNNERS = {
         '不支持插队的报错应带桩声明的 interruptUnsupportedReason')
     })
 
-    // 缺口探测：不传 run_mode 时，目标 provider 收到的缺省值应取自它自己的 runMode.default
-    {
+    await check(P.h7runMode, async () => {
+      // 不传 run_mode：目标 provider 收到的缺省值必须来自它自己的 runMode.default，
+      // 不能沿用缺省 provider（claude）的 edit_automatically。
       stub.dep.running.clear()
       const before = stub.hooks.queries.length
-      await orchestrator.dispatchOrchestratorTool('orchestrate_send', { session: 'aaaa11', prompt: '缺省 run_mode' }, ctx)
-      const runMode = stub.hooks.queries.length > before ? stub.hooks.queries.at(-1).runMode : undefined
-      gap(G.h7runMode, runMode === 'stub_mode',
-        `不传 run_mode 时目标 provider 收到 runMode=${JSON.stringify(runMode)}（桩声明的缺省是 "stub_mode"；现取自缺省 provider 的声明）`)
-    }
+      const result = await orchestrator.dispatchOrchestratorTool('orchestrate_send', { session: 'aaaa11', prompt: '缺省 run_mode' }, ctx)
+      assert.equal(result.isError, false, result.content[0].text)
+      assert.equal(stub.hooks.queries.length, before + 1)
+      assert.equal(stub.hooks.queries.at(-1).runMode, 'stub_mode')
+    })
   },
 
   // ── 存储、会话库、会话索引、标题、用量 ──

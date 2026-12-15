@@ -246,7 +246,7 @@ dep 有两个来源：注册项的 `orchestration.deps: () => dep`（惰性，�
 
 程序化派发的前置步骤（cwd 校验、ensure-session 物化、指令气泡、图片读取与超限提示、启动失败补发 `AGENT_DONE`）目标由共享样板完成，provider 只实现发起一轮的入口。**现状**：样板（`cliOrchestrationDeps`）尚未建，三家各有一份。
 
-已知缺口（T3 登记，第 12.7 节）：不传 `run_mode` 时，缺省值取自缺省 provider（声明 `default: true` 的那家）的 `runMode.default`，而不是目标 provider 自己的声明。内建三家只有 claude 支持 run_mode 且它就是缺省 provider，现网无影响；新 provider 声明自有 run_mode 取值时会收到不合法的缺省值，接入前要先修。
+`run_mode` 缺省值按目标 provider 的 `runMode.default` 取值；目标未声明 `runMode` 时保持旧回退，取缺省 provider 的声明。T3 用声明自有档位与缺省值的桩 provider 做硬断言；内建三家的行为不变。
 
 ### 4.6 导入导出与 ccSwitch（M6）
 
@@ -274,7 +274,7 @@ dep 有两个来源：注册项的 `orchestration.deps: () => dep`（惰性，�
 | H4 | IPC 通道组 | `shared/ipcChannels.js` | M1 的 `channels` + `ipcChannels.js` 一行登记（4.3） | T2、T3、T4 |
 | H5 | preload 桥 | `preload/index.js` | 新 provider：由 `channels` 的桥接声明生成；既有三家：手写兼容桥，未迁移（12.7） | T2、T3、T5 |
 | H6 | 生产入口挂载（setup、reset） | `electron/index.js`、根 `electron/main.js` | 自动（`mountProviderHandlers` / `resetAllProviderRuntimes`） | T2、T3 |
-| H7 | 编排器（provider 列表、回退、前缀表、新建前缀、启动窗口、返回形状、run_mode、interrupt、zod enum、工具描述、dep） | `electron/shared/orchestrator.js` | 从 M1 的 `orchestration` 派生；dep 用 `orchestration.deps` 惰性提供。缺口：run_mode 缺省值取自缺省 provider（12.7） | T2、T3 |
+| H7 | 编排器（provider 列表、回退、前缀表、新建前缀、启动窗口、返回形状、run_mode、interrupt、zod enum、工具描述、dep） | `electron/shared/orchestrator.js` | 从 M1 的 `orchestration` 派生；dep 用 `orchestration.deps` 惰性提供；run_mode 缺省值取目标 provider 的声明 | T2、T3 |
 | H8 | providerStorage shape | `db/providerStorage/` | M1 的 `storage.shape` | T2、T3 |
 | H9 | db 枚举 | `db/schema.js` | 从 M1 派生 | T2、T3 |
 | H10 | 配置导入导出 | `ImportConfig.vue`、`ExportConfirmDialog.vue`、`systemExportIpc.js`、`systemImportIpc.js`、`providerSql.js` | **仍按三家手写**，注册项的 `importExport` 无消费方（12.7） | T2、T3 |
@@ -461,14 +461,15 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线；P0.5c（20
 
 由 T3（`tests/provider-stub-registration.test.cjs`，P0.5c 落地）注册桩 provider 后实测得出，2026-12-15 固化为基线。两类基线都只减不增：能力修掉后 T3 失败并提示把对应探测改成硬断言；平台文件的硬编码减少后 T3 失败并提示回填处数与指纹。
 
-**尚未由注册项派生的能力（4 项）**
+**尚未由注册项派生的能力（3 项）**
 
 | # | 能力项 | 现状 | 清零阶段 |
 |---|---|---|---|
 | S1 | H16 首页用量 | `homeMetrics.js` 仍按 Claude / CodeBuddy / Codex 各写一套扫描根、解析器与成本估算；注册项的 `homeMetrics` 钩子没有消费方 | H16 表驱动化（P0.5c 余项，待排期） |
 | S2 | H10 配置导入导出 | `providerSql.js`、`systemExportIpc.js`、`systemImportIpc.js`、`ImportConfig.vue`、`ExportConfirmDialog.vue` 仍按三家各写一段；`electron/index.js` 里导入导出 IPC 的 deps 按内建两家手写注入；注册项的 `importExport` 钩子没有消费方 | H10 表驱动化（P0.5c 余项，待排期） |
 | S3 | H11 ccSwitch 映射 | `mapCcSwitchRow` 的 supportedTypes 与分支写死三家 | H11 表驱动化（P0.5c 余项，待排期） |
-| S4 | H7 run_mode 缺省值 | 不传 `run_mode` 时取缺省 provider 的 `runMode.default`，不是目标 provider 自己的声明。内建三家无影响（只有 claude 支持 run_mode，且它就是缺省 provider）；新 provider 声明自有取值时会收到不合法的缺省值 | 新 provider 接入编排之前（P3 前）修 |
+
+原 S4（H7 run_mode 缺省值）已清零：按目标 provider 的 `runMode.default` 取值，未声明时保持缺省 provider 回退；T3 桩用例已从未派生清单移为硬断言。
 
 不在上表、但接入新 provider 时仍要自己写的（设计如此，不是缺口）：面板与设置页组件（H2）、环境检测 handler（H20 的 provider 侧，消费共享 `cliEnvironment` / `cliEnvironmentIpc`）、i18n 词条与图标（H21、H22）、程序化派发前置样板（`cliOrchestrationDeps` 待建，见 4.5）。
 

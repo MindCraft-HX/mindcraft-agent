@@ -115,8 +115,10 @@ function runModeValues() {
   return values
 }
 
-function defaultRunMode() {
-  return orchestrationOf(defaultProvider())?.runMode?.default || ''
+function defaultRunMode(provider = defaultProvider()) {
+  return orchestrationOf(provider)?.runMode?.default
+    || orchestrationOf(defaultProvider())?.runMode?.default
+    || ''
 }
 
 function supportsInterrupt(provider) {
@@ -748,7 +750,7 @@ async function flushOrchReports(commanderChatKey) {
     prompt,
     cwd: batch.byCwd,
     sessionId: commanderChatKey,
-    ...runModePayload(provider, defaultRunMode()),
+    ...runModePayload(provider, defaultRunMode(provider)),
     _orchestration: {
       by: 'orchestration-report',
       // 断环豁免标记：report turn 是指挥官的决策 turn，保留完整编排权
@@ -835,7 +837,7 @@ async function drainDispatchQueue(chatKey) {
     prompt: item.prompt,
     cwd: entry.cwd || '',
     sessionId: chatKey,
-    ...runModePayload(entry.provider, item.runMode || defaultRunMode()),
+    ...runModePayload(entry.provider, item.runMode || defaultRunMode(entry.provider)),
     ...(Array.isArray(item.imagePaths) && item.imagePaths.length ? { imagePaths: item.imagePaths } : {}),
     _orchestration: {
       by: item.by,
@@ -959,7 +961,8 @@ async function toolSend(args) {
   if (rp.error) return textResult(rp.error, true)
   let rt = resolveDeps(rp.provider)
   let provider = rp.provider
-  const { session, prompt, run_mode: runMode = defaultRunMode(), wait = false, timeout_seconds: timeoutSeconds } = args || {}
+  const { session, prompt, wait = false, timeout_seconds: timeoutSeconds } = args || {}
+  let runMode = args?.run_mode
   if (!session || !prompt) return textResult('参数缺失：需要 session 和 prompt', true)
 
   // beta.36 图片附件：随指令附带本地图片（绝对路径）。存在性在此校验（诚实
@@ -997,6 +1000,7 @@ async function toolSend(args) {
     rt = resolveDeps(provider)
     try { rt.log('orchestrate-send-cross-provider', { ...crossProvider, hint: String(session) }) } catch (_) {}
   }
+  if (runMode === undefined) runMode = defaultRunMode(provider)
   const matched = resolved.matched
   if (matched.error) {
     // create:true —— 目标不存在时按给定名称新建会话（worker 按需扩张，beta.29）。

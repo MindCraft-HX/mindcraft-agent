@@ -307,7 +307,7 @@ P0 协议实测（并行，只读）
 - 主进程注册项落在 `packages/agent/electron/providers/<id>.js`，组合根 `providers/index.js`；通道组工厂 `defineChannelGroup` / `registerChannelGroup` 落在 `ipcChannels.js`，新 provider 的 preload 桥由通道组的桥接声明生成（既有三家的手写桥未迁移）。
 - 编排核心上提为 `packages/agent/electron/shared/orchestrator.js`，`claude/orchestrator.js` 保留为 re-export 垫片；T1 的 B1/B2（codex / codebuddy 反向引用 claude）随之清零。
 - 会话索引、会话库、标题提取的通用路径、用量归一、共享设置通知、编排面板、活动项目登记均按注册表派生。
-- T3（`tests/provider-stub-registration.test.cjs`）的结论：注册一个假 provider 后，24 项能力探测全绿；H16 首页用量、H10 导入导出、H11 ccSwitch 仍未由注册项派生，连同「run_mode 缺省值取自缺省 provider」一起登记为基线。逐项见指南第 4、5、12.7 节。
+- T3（`tests/provider-stub-registration.test.cjs`）的结论：注册一个假 provider 后，25 项能力探测全绿；H16 首页用量、H10 导入导出、H11 ccSwitch 仍未由注册项派生并登记为基线。「run_mode 缺省值取目标 provider」已修复并转为硬断言。逐项见指南第 4、5、12.7 节。
 - 新增一个 CLI 型 provider 的实际步骤（通道组模块 + `ipcChannels.js` 一行登记 + 注册项 + 组合根一行 + 渲染端定义）见指南 4.1；通道组登记行的写法有一个加载环陷阱，见指南 4.3。
 
 ### 2.5 标准设施清单与落点
@@ -637,7 +637,7 @@ IPC 通道 `antigravity:<verb>-<noun>`，以 WorkBuddy 的 36 个为基线：去
 
 Antigravity 接入时 `orchestrator.js` **零改动**（由 3.1 派生）。注册项里声明：`legacyFallback: false`、`sessionKeyPrefix: 'antigravity-session-'`、`createInfix: 'session-orch-ag-'`、`startupWindowMs: 8000`。
 
-落地后的字段名（P0.5c）：`sessionKeyPrefix` 是注册项的顶层字段（不放在 `orchestration` 里），上文的 `createInfix` 在代码里叫 `createPrefix`；完整形状见指南 4.1。接入前还有一处要先修：编排核心在调用方不传 `run_mode` 时，缺省值取自缺省 provider 而不是目标 provider 的声明（指南 12.7 的 S4）。Antigravity 的 run_mode 取值（default / accept-edits / plan）与缺省 provider 不同，会直接撞上。
+落地后的字段名（P0.5c）：`sessionKeyPrefix` 是注册项的顶层字段（不放在 `orchestration` 里），上文的 `createInfix` 在代码里叫 `createPrefix`；完整形状见指南 4.1。原 S4 已修复：编排核心在调用方不传 `run_mode` 时按目标 provider 的 `runMode.default` 取值，目标未声明时保持旧回退；Antigravity 的 default / accept-edits / plan 可独立声明。
 
 ### 3.9 文档
 
@@ -1062,3 +1062,4 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
   - **未竟项**（原在 2.4 / 2.5 / 3.1 清单内，转后续）：导入导出与 ccSwitch 表驱动化、`homeMetrics` 表驱动化、`cliOrchestrationDeps` 设施、`providerModelGuard` 按注册项派生（T1-c N4）、既有三家 preload 手写桥迁移到声明式。
   - **门禁**：npm test 1200 + 500 条（1199 + 500 通过，0 失败，1 跳过；较上一基线 +34，即 T3）；contract 179 文件 1475 条全过（+1 文件 +34）；build 通过。T3 变异验证 4 项：零基线文件加 codex 分支、已登记文件加 codex 分支、面板模板加 stubProbe 三元均被报出文件与行号；「纯数据通道模块 + 一行登记」全绿。
   - **提交**：c990932、f541efe、fd7714b、763b649、75e8a92、6f778dc、1cce541、f0f3a7c、a6300cf、7ad80f3、8a43505、0a5960e、a7e0ef7、cdebf96、c416dfd、9a39613、d8cd7e3、1d0288f、5643c19、e1948e3。
+- 2026-12-15 主进程余项 S4 完成：编排 `run_mode` 缺省值改取实际目标 provider 的 `runMode.default`（含跨 provider 命中后的目标；未声明时保持旧回退）。T3 桩 provider 的自有档位 / 缺省值探测由基线缺口升级为硬断言，Claude / CodeX 既有编排用例零改动通过。
