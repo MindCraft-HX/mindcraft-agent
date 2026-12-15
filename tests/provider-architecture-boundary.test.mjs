@@ -316,7 +316,7 @@ const gaps = (() => {
 const BASELINE = {
   // a. 共享目录 → provider 目录：现状为零，必须保持为零。
   sharedToProvider: [],
-  // b. provider 目录互相 import。P0.5d utils 上提后剩 6 条 import 语句。
+  // b. provider 目录互相 import。P0.5d 渲染端上提后仅剩 B3–B5 三条。
   //    （P0.5c 已清零 B1/B2：编排核心上提为 electron/shared/orchestrator.js，
   //    codex / codebuddy 不再反向引用 claude/。）
   crossProvider: [
@@ -324,11 +324,7 @@ const BASELINE = {
     //    清零阶段：P5（随「Claude 面板是否纳入壳」决策，方案 5.3 第 1/8 项）。
     "codex → claude: packages/agent/src/components/codex/index.vue:295 import '../claudeCode/components/ManagePlugins.vue'（packages/agent/src/components/claudeCode/components/ManagePlugins.vue）",
     "codex → claude: packages/agent/src/components/codex/index.vue:296 import '../claudeCode/components/ManageSkills.vue'（packages/agent/src/components/claudeCode/components/ManageSkills.vue）",
-    "codex → claude: packages/agent/src/components/codex/components/messages/ToolMessageCard.vue:65 import '../../../claudeCode/components/messages/tools/ToolAgent.vue'（packages/agent/src/components/claudeCode/components/messages/tools/ToolAgent.vue）",
-    // ── codeBuddy → codeX：剩余 3 个面板组件，待组件上提。
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/index.vue:235 import '../codeX/components/ProjectTabs.vue'（packages/agent/src/components/codeX/components/ProjectTabs.vue）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/index.vue:236 import '../codeX/components/HistorySidebar.vue'（packages/agent/src/components/codeX/components/HistorySidebar.vue）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/index.vue:237 import '../codeX/components/messages/MessageList.vue'（packages/agent/src/components/codeX/components/messages/MessageList.vue）",
+    "codex → claude: packages/agent/src/components/codex/components/messages/ToolMessageCard.vue:7 import '../../../claudeCode/components/messages/tools/ToolAgent.vue'（packages/agent/src/components/claudeCode/components/messages/tools/ToolAgent.vue）",
   ],
   // c. 共享设施命名带 provider 名。清零阶段：P0.5b/P0.5c（adapter 参数化工厂、模型守卫按注册项派生）。
   sharedNames: [

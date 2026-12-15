@@ -232,9 +232,9 @@ function focusChatInput() {
 const isReady = ref(false)
 
 // 组件（复用 agentCommon 共享件）
-import ProjectTabs from '../codeX/components/ProjectTabs.vue'
-import HistorySidebar from '../codeX/components/HistorySidebar.vue'
-import MessageList from '../codeX/components/messages/MessageList.vue'
+import ProjectTabs from '../agentCommon/components/ProjectTabs.vue'
+import HistorySidebar from '../agentCommon/components/HistorySidebar.vue'
+import MessageList from '../agentCommon/components/messages/MessageList.vue'
 import APISetting from './components/APISetting.vue'
 import ConfirmDialog from '../agentCommon/components/ConfirmDialog.vue'
 import OrchestratorPanel from '../agentCommon/OrchestratorPanel.vue'
