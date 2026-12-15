@@ -711,10 +711,13 @@ const CORE_CHANNELS = Object.freeze({
   EDITOR_SEARCH_ENABLED: 'editor-search-enabled',
 });
 
+const ANTIGRAVITY_CHANNELS = defineChannelGroup('antigravity', require('./channels/antigravity'));
+
 registerChannelGroup('claude', CLAUDE_CHANNELS);
 registerChannelGroup('codex', CODEX_CHANNELS);
 registerChannelGroup('codebuddy', CODEBUDDY_CHANNELS);
 registerChannelGroup('core', CORE_CHANNELS);
+registerChannelGroup('antigravity', ANTIGRAVITY_CHANNELS);
 
 // ── 额外通道组登记 ──
 // 新 provider 在此登记一行（定义模块须为纯数据：不依赖 Electron、不在加载期产生副作用）：
@@ -733,5 +736,6 @@ module.exports = {
   CODEX_CHANNELS,
   CODEBUDDY_CHANNELS,
   CORE_CHANNELS,
+  ANTIGRAVITY_CHANNELS,
   ALL_CHANNELS,
 };

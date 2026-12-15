@@ -6,5 +6,6 @@
 require('./claude')
 require('./codex')
 require('./codebuddy')
+require('./antigravity')
 
 module.exports = require('./registry')
