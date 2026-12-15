@@ -11,10 +11,10 @@ const {
   permissionRequestToEvent,
 } = require('../packages/agent/electron/antigravity/acpSessionTransform')
 
-function collector() {
+function collector(replaySeen) {
   const events = []
   const metrics = []
-  const transformer = createAcpSessionTransformer({ onEvent: event => events.push(event), onMetrics: (sample, meta) => metrics.push({ sample, ...meta }) })
+  const transformer = createAcpSessionTransformer({ onEvent: event => events.push(event), onMetrics: (sample, meta) => metrics.push({ sample, ...meta }), ...(replaySeen ? { replaySeen } : {}) })
   return { events, metrics, transformer }
 }
 
@@ -84,6 +84,7 @@ test('transform: load replay is marked and deduplicated; identical live deltas a
   const { events, metrics, transformer } = collector()
   const load = replay.calls.find(call => call.method === 'session/load' && call.updatesAfter.length)
   const writeAll = () => {
+    transformer.beginReplay()
     for (const update of load.updatesAfter) transformer.write({ sessionId: replay.a1SessionId, update, replay: true, phase: 'replay' })
   }
   writeAll()
@@ -96,4 +97,18 @@ test('transform: load replay is marked and deduplicated; identical live deltas a
   transformer.write({ sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'same' }, messageId: 'step-live' }, phase: 'live' })
   transformer.write({ sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'same' }, messageId: 'step-live' }, phase: 'live' })
   assert.equal(events.length, count + 2)
+})
+
+test('transform: repeated text within one history batch survives, repeated load across runs dedupes', () => {
+  const replaySeen = new Set()
+  const first = collector(replaySeen)
+  const second = collector(replaySeen)
+  const update = { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'same question' } }
+  for (const current of [first, second]) {
+    current.transformer.beginReplay()
+    current.transformer.write({ sessionId: 'same-session', update, replay: true })
+    current.transformer.write({ sessionId: 'same-session', update, replay: true })
+  }
+  assert.equal(first.events.length, 2, 'two real occurrences in history are both rendered')
+  assert.equal(second.events.length, 0, 'the identical replay batch is not appended again on the next run')
 })

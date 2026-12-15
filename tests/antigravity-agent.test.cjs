@@ -184,6 +184,26 @@ test('agent: callback permission is answered through IPC; cancel resolves the sa
   await h.agent.resetAntigravityRuntime()
 })
 
+test('agent: repeated session/load across runs does not append the same replay twice', async () => {
+  const h = harness()
+  for (let turn = 0; turn < 2; turn += 1) {
+    const accepted = await h.agent.handleAgentQuery({ sender: h.sender }, {
+      sessionId: 'antigravity-session-replay', cwd: process.cwd(), prompt: `turn-${turn}`, cliSessionId: 'existing',
+    })
+    const deadline = Date.now() + 1000
+    let done = null
+    while (!done && Date.now() < deadline) {
+      done = h.pushed.find(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_DONE && item.payload.runId === accepted.runId)?.payload
+      if (!done) await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    assert.equal(done?.reason, 'completed')
+  }
+  const oldHistory = h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE
+    && item.payload.msg?.type === 'user' && item.payload.msg.message?.content?.[0]?.text === 'old-history')
+  assert.equal(oldHistory.length, 1)
+  await h.agent.resetAntigravityRuntime()
+})
+
 test('agent: stale finalizer cannot close out a replacement run and close wait is bounded', async () => {
   let releaseClose
   const h = harness({ closeImpl: () => new Promise(resolve => { releaseClose = resolve }) })
@@ -198,6 +218,19 @@ test('agent: stale finalizer cannot close out a replacement run and close wait i
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(h.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_DONE && item.payload.runId !== 'replacement'), false)
   assert.equal(h.agent.__state.runs.get('antigravity-session-stale').runId, 'replacement')
+})
+
+test('agent: finalizer emits done within its configured close-time bound', async () => {
+  const h = harness({ closeImpl: () => new Promise(() => {}) })
+  const transport = h.manager.acquire('antigravity-session-timeout', { runtime: {} })
+  transport.promptImpl = async () => { throw new Error('close me') }
+  const startedAt = Date.now()
+  await h.agent.handleAgentQuery({ sender: h.sender }, { sessionId: 'antigravity-session-timeout', cwd: process.cwd(), prompt: 'fail' })
+  const done = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-timeout', 500)
+  assert.ok(done, 'unresponsive transport close must not prevent AGENT_DONE')
+  assert.equal(done.payload.reason, 'failed')
+  assert.ok(Date.now() - startedAt < 500)
+  assert.equal(h.agent.listActiveRuns().length, 0)
 })
 
 test('runtime config: active provider owns credentials and writeback; fallback is only used without a row', async () => {
