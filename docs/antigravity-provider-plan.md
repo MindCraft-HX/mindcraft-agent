@@ -1,11 +1,11 @@
 # Antigravity Provider 集成开发方案（开发前评估）
 
 > Created: 2026-12-15
-> Status: **Draft – 评估中，待 P0 实测**
+> Status: **P0 实测完成（两阶段），待开发**
 > 参照政策: `docs/provider-runtime-dependency-policy.md`
 > 接入契约: `docs/provider-onboarding-guide.md`（目标态，随 P0.5 落地）
 > 估算基准: `docs/codebuddy-provider-plan.md`（P0 → 独立验收，77 提交 / 20,861 行 / 6 个日历日）
-> P0 实测: 已另行派发（会话「Antigravity P0实测」），产出 `docs/local/antigravity-p0/report.md`；本文附录 A 只保留计划清单
+> P0 实测: **已完成（agy v1.5.31，两阶段）**。第一阶段 `docs/local/antigravity-p0/report.md`，真实模型第二阶段 `docs/local/antigravity-p0/report-phase2.md`，逐项修订依据 `docs/local/antigravity-p0/plan-deltas.md`；脱敏录制在 `docs/local/antigravity-p0/raw/`（含 `raw/phase2/`），后续按报告归档建议迁入 `tests/fixtures/antigravity/`。反代对接报告：`docs/local/antigravity-proxy/report.md`
 > 盘点原始记录: `docs/local/antigravity-eval/inventory.md`（不入库）
 > 分支: `feature/codehub-expansion`。WorkBuddy（原 CodeBuddy）更名与 Antigravity 在同一分支开发，统一验收后合回 `develop`
 
@@ -41,7 +41,7 @@
 
 ### 0.3 收敛清单
 
-**A. 新建标准设施（13 项）**：`cliEnvironment`、`cliHelpParser`、`panelStateStore`、`secretMask`、`cliEnvironmentIpc` + `CliEnvironmentSetting`、`cliOrchestrationDeps`、`conversationLog`、`jsonlHeadSummary`、ACP 客户端、stream-json transport 骨架、`createAgentStreamComposable`、历史水合对位、`CliAgentPanelShell` + profile。明细见 2.5。
+**A. 新建标准设施（13 项）**：`cliEnvironment`、`cliHelpParser`、`panelStateStore`、`secretMask`、`cliEnvironmentIpc` + `CliEnvironmentSetting`、`cliOrchestrationDeps`、备选的 `conversationLog`、`jsonlHeadSummary`、ACP 客户端、stream-json transport 骨架、`createAgentStreamComposable`、历史水合对位、`CliAgentPanelShell` + profile。明细见 2.5。P0 后 Antigravity 的主历史来源已改为官方 transcript，自持日志不再是必建主路径。
 
 **B. 既有重复收敛**：WorkBuddy 16 处、Codex 11 处，明细见 2.6。`agentCommon` 与 `electron/shared` 现有的 `sessionRuntimeState`、`jsonlScan`、`cliExecutor`、`shellPathHelper`、`localDerivedCache` 直接消费，不重造。
 
@@ -55,15 +55,16 @@
 
 ### 0.5 Antigravity 的集成形态与鉴权
 
-- **集成形态：ACP（`agy acp`）为主通道**，作为底座的标准 transport 之一；headless stream-json 只作 P0 对照与降级预案；不采用 Python SDK。决定性依据：图片输入是硬要求，headless 的 stdin 只接受 text block【文档】，ACP 支持附件【文档】。
-- **鉴权双通道并重**：订阅账号登录（`agy login`，`agy login --status` 检测复用）与 API key（AI Studio 的 `GEMINI_API_KEY` + `modelProvider: gemini` + 自定义端点）。界面写明两者的计费区别。网关的 Gemini 原生入口降为 API key 通道的可选增强。
-- **会话历史改为 MindCraft 自持会话日志**【推断，P0 后定稿】：agy 的会话库是未文档化的 SQLite，仓库没有任何 SQLite 读取引擎【盘点】，ACP 的 `session/load` 又不回放历史【文档】。
+- **集成形态：ACP（`agy acp`）为主通道，已经真实模型验证**。agy v1.5.31 经账号反代验证了多轮上下文、长回复分片、工具调用与 diff、权限双向确认、取消、图片输入、思考块、运行时切换模型/模式、`session/load` 历史回放与 `session/list` 全量会话列表。headless stream-json 定位为辅助通道（环境/能力探测、只读一次性任务）；图片输入与权限批准只能走 ACP【实测：P0 第二阶段】。
+- **鉴权主路径：账号反代（服务器集中部署、内部使用）+ AI Studio API key（可选）+ 订阅登录检测（兼容）**。CLIProxyAPI v8.1.27 已完成 15 次 agy 运行、0 次 OAuth；客户端注入 `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL`，headless 另加 `--settings` 与 `--print-timeout 30s`，不写用户 settings.json【实测：反代报告 §6、P0 `plan-deltas.md` §2/§7】。
+- **会话历史主路径：官方 `transcript_full.jsonl` + `session/load` 回放 + `session/list`**。P0 证实 `session/load` 实际会回放用户、回复与思考，`session/list` 可列全量会话；文本 transcript 可读，无需解析 SQLite protobuf。MindCraft 自持会话日志降为备选【实测：P0 第二阶段 §6、§8】。
 
-### 0.6 最大不确定性
+### 0.6 当前主要不确定性
 
-1. **两条鉴权通道在国内网络下的可达性都没有实测**。API key 通道的默认端点直连超时【实测】；订阅通道的推理端点是否可达尚未测过。
-2. **ACP 下 agy 是否上报 token 用量**，官方文档只字未提。
-3. **Codex 与 WorkBuddy 的重复度还没有量化**，Codex 的收敛深度要等这组数字。
+1. **ACP 用量问题已解决**：每轮用量位于 `session/prompt.result.usage`，回合末 `usage_update._meta.antigravity.turnUsage` 与其一致，`usage_update.used/size` 可驱动上下文占用；headless 与 ACP 的 total 口径不同，必须分别归一【实测：P0 第二阶段 §10】。
+2. **国内网络的模型流量阻塞已由账号反代解除**：agy 经反代时无需直连 Google，反代不可达会重试到超时，所以发送前必须探活；真实官方 Gemini 端点（非反代）行为仍未验证【实测：反代报告 §6.6/§6.8】。
+3. **仍未验证**：真实 `agy login/logout` 及登录态落盘位置、官方端点、`session/fork`、elicitation、子代理、`accept-edits`、`--dangerously-skip-permissions`、`--json-schema`、多 agy 并发、无控制台未认证 headless、间歇性启动挂起成因（完整清单见附录 A）。
+4. **Codex 与 WorkBuddy 的重复度仍待量化**，Codex 的收敛深度要等这组数字。
 
 ## 1. 背景调研事实
 
@@ -71,7 +72,7 @@
 
 | 表面 | 要点 | 来源 |
 |---|---|---|
-| CLI `agy` | Windows 安装 `irm https://antigravity.google/cli/install.ps1 \| iex`，装到 `%LOCALAPPDATA%\agy\bin`；最新 v1.5.30（2026-12-12），三周内从 v1.5.16 迭代 14 版 | 【文档】 |
+| CLI `agy` | Windows 安装 `irm https://antigravity.google/cli/install.ps1 \| iex`，装到 `%LOCALAPPDATA%\agy\bin`；文档抓取时最新 v1.5.30，**P0 实际安装并验证 v1.5.31**（单文件 exe，Google 签名）。三周内从 v1.5.16 快速迭代 | 【文档 + 实测】 |
 | 子命令 | `acp`、`login`（`--no-browser`、`--status`）、`logout`、`models`、`agents`、`conversations`（list/clean/compact）、`usage`（`--json`）、`mcp`、`plugin`、`update`、`changelog`、`remote-control` | 【文档】reference |
 | ACP | `agy acp` 启动 stdio 上的 JSON-RPC 服务，自报 `Antigravity ACP Server`，protocol version 1 | 【文档】ide/extensions/acp |
 | Python SDK | `google-antigravity` v0.1.24，2026-11-19 发布，`Development Status :: 3 - Alpha`，Apache-2.0，Python ≥3.10，win_amd64 wheel 42.8 MB | 【文档】PyPI |
@@ -90,21 +91,24 @@
 | `--print-timeout` | `0s` | 0 表示不限时 |
 | `--json-schema`、`--disable-slash-commands`、`--add-dir`、`--agent`、`--sandbox`、`--dangerously-skip-permissions`、`--log-file` | — | 见 reference |
 
-口径差异：任务书提到 `-r/--resume`（v1.5.16 加入），reference 页只列 `-c/--continue` 与 `--conversation`【待P0】以 `agy --help` 为准。
+P0 已用 `agy --help` 核实：`-r/--resume` 存在；`--mode` 的帮助只列 `accept-edits, auto, plan`，显式传 `--mode default` 会警告（default 由空值/`agentMode:""` 表示）。help 输出在 **stderr**；多余位置参数可能被忽略并直接执行，transport 不得拼接未校验参数【实测：第一阶段 §2】。
 
-环境变量【文档】：`GEMINI_API_KEY`（`modelProvider` 为 `gemini` 时生效）、`AGY_CLI_DISABLE_AUTO_UPDATE=true`（关闭自动更新）。
+环境变量：P0 实测使用 `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`；`AGY_CLI_DISABLE_AUTO_UPDATE` 未找到可用的关闭开关，不纳入实现假设。自动更新检查实测 TTL 为 **15 分钟**，能力探测结果不得长期缓存【实测：第一阶段 §4】。
 
 ### 1.3 headless 模式【文档】cli/headless
 
-- 输出事件三种，以顶层 `event` 区分：`init`、`step_update`、`result`。文档的 jq 示例是 `.step_update.text_delta`、`.result.usage`，暗示 payload 嵌套在以事件名命名的键下【待P0】。
-- `result` 与 `json` 信封同形：`conversation_id`、`status`、`response`、`error`、`duration_seconds`、`num_turns`、`structured_output`、`json_schema`、`usage{input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens}`。
+- 输出事件三种，以顶层 `event` 区分：`init`、`step_update`、`result`。P0 已确认每行是**嵌套** `{"event":"…","conversation_id":"…","<event>":{…}}`，载荷取同名键【实测：第一阶段 §8】。
+- `result` 与 `json` 信封同形：`conversation_id`、`status`、`response`、`error`、`duration_seconds`、`num_turns`、`structured_output`、`json_schema`、`usage{input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens}`；软拒绝另有 `denied_actions`。
 - `status` 取值：`SUCCESS` / `ERROR` / `CANCELED` / `INTERRUPTED` / `INVALID` / `WAITING` / `RUNNING`。成功 exit 0，失败非零。
-- stdin 流式会话：`{"event":"user","message":{"content":"..."}}`；`content` 只支持 text block，其它 block 类型以 ERROR 结束（exit 1）。`response` 是当前轮，`num_turns` / `usage` / `duration_seconds` 是**会话累计**。
+- stdin 流式会话：`{"event":"user","message":{"content":"..."}}`；`content` 只支持 text block，图片块实测 `ERROR` + exit 1。`response` 是当前轮，`num_turns` / `usage` / `duration_seconds` 是**会话累计**；当轮用量取最后一个 step。
+- `step_type` 除 `user_input/agent_response/tool/checkpoint` 外，实测 resume/continue 还有 `system_message`；模型发起工具调用时先出现无 `text_delta` 的 `agent_response` 步，再到 tool 步。
 - 没有 `session_id`（叫 `conversation_id`）、没有 cost、没有 `is_error` / `subtype`、没有 thinking 增量事件。
 
-### 1.4 ACP【文档】ide/extensions/acp + 公开 schema
+### 1.4 ACP【文档】ide/extensions/acp + 公开 schema + P0 实测
 
-- 公开 schema（`@zed-industries/agent-client-protocol@0.4.5`【实测】经 CDN 取得并解析）里的方法：`initialize`、`authenticate`、`session/new`、`session/load`、`session/prompt`、`session/cancel`、`session/update`、`session/request_permission`、`session/set_mode`、`session/set_model`、`fs/*`、`terminal/*`。
+**P0 对 agy v1.5.31 的实测补充/纠偏**：`initialize` 返回 protocolVersion 1、`promptCapabilities.image:true` 与 `sessionCapabilities{resume,close,load,list,fork,additionalDirectories}`；`session/new` 直接返回 25 个模型、三档模式和 configOptions。实测到 10 种 `session/update`：available_commands_update、usage_update、session_info_update、current_mode_update、config_option_update、agent_message_chunk、agent_thought_chunk、tool_call、tool_call_update、user_message_chunk。**agy 的权限 options 只有 allow_once/reject_once**，没有公开 schema 中的 always 选项；**`session/load` 实际回放历史**；`session/list` 存在但不按 cwd 过滤；usage 位于 `session/prompt.result.usage` 与 `usage_update._meta.antigravity.turnUsage`。这些以 P0 录制为准。
+
+以下为文档与公开 schema 的原始事实：- 公开 schema（`@zed-industries/agent-client-protocol@0.4.5`【实测】经 CDN 取得并解析）里的方法：`initialize`、`authenticate`、`session/new`、`session/load`、`session/prompt`、`session/cancel`、`session/update`、`session/request_permission`、`session/set_mode`、`session/set_model`、`fs/*`、`terminal/*`。
 - **不在公开 schema 内**（Antigravity 扩展或 SDK 2.x 新增）：`session/fork`、会话列表、`session/set_config_option`（`model` / `thought_level` / `mode`）。
 - `session/update` 变体：`user_message_chunk`、`agent_message_chunk`、`agent_thought_chunk`、`tool_call`、`tool_call_update`、`plan`、`available_commands_update`、`current_mode_update`。
 - `tool_call` 字段：`toolCallId`、`title`、`kind`（read/edit/delete/move/search/execute/think/fetch/switch_mode/other）、`status`（pending/in_progress/completed/failed）、`content`、`locations`、`rawInput`、`rawOutput`。
@@ -131,21 +135,21 @@
 
 **API key 通道**【文档】settings / plans
 
-- `settings.json` 里 `"modelProvider":"gemini"` + `GEMINI_API_KEY`；自定义端点用 `GOOGLE_GEMINI_BASE_URL`；`customModels` 的 `modelName` 形如 `gemini-api://<base_url>/models/<model>`。官方口径是「只设环境变量无效」【待P0】；另两条候选注入路径是 `--settings '{"modelProvider":"gemini"}'`（不落盘）与 ACP `authenticate{methodId:'gemini-api-key'}`。
+- `settings.json` 里 `"modelProvider":"gemini"` + `GEMINI_API_KEY`；自定义端点用 `GOOGLE_GEMINI_BASE_URL`；`customModels` 的 `modelName` 形如 `gemini-api://<base_url>/models/<model>`。P0 已证实：headless 用 `--settings '{"modelProvider":"gemini"}'` 即可，ACP 只需环境变量（`authenticate` 可省），**都不写 settings.json**。
 - 边界：仅个人账号；「applies to local conversations and commit message generation only」；App 不支持 BYO endpoint（CLI 支持）。
-- 计费：走 Gemini API 的按量计费，不走套餐配额。两条通道是否完全互不占用配额，文档没有明说【待P0】；界面上的计费说明以官方计费页为准。
+- 计费：走 Gemini API 的按量计费，不走套餐配额；与订阅套餐配额的具体关系以官方计费页为准，真实官方端点行为未实测。
 
 **配置与更新**【文档】settings / troubleshooting
 
 - `~/.gemini/antigravity-cli/settings.json`（有 schema），只写与默认值不同的键；`--settings` 的覆盖不保存。hooks / MCP / plugins 在 `~/.gemini/config/` 或 `<workspace>/.agents/`。
 - 权限规则：`action(target)`，`deny > ask > allow`；动作有 `read_file`、`write_file`、`read_url`、`execute_url`、`download_url`、`command`、`mcp`。
-- 自动更新默认开启，`AGY_CLI_DISABLE_AUTO_UPDATE=true` 关闭。
+- 自动更新检查实测 TTL 为 **15 分钟**；P0 未找到关闭开关，不能假设存在禁用更新环境变量【实测：第一阶段 §4】。
 
 **网络**
 
 - 【实测，用户提供】`antigravity.google` 可达（安装脚本与 schema 均 200）；`generativelanguage.googleapis.com` 直连超时；本机没有代理环境变量。
 - 【实测】`agentclientprotocol.com` 与 `raw.githubusercontent.com` 不可达（ECONNREFUSED / ECONNRESET），`cdn.jsdelivr.net` 可达。
-- 【待P0】订阅通道的推理端点在国内是否可达，没有任何实测。【非官方】`pi-antigravity` 的 readme 提到 agy 会直连 `cloudcode-pa` 端点，与 `generativelanguage.googleapis.com` 不是同一个域名。
+- 【实测】账号反代已解除主路径的模型流量阻塞：agy 经 `GOOGLE_GEMINI_BASE_URL` 指向反代后，模型请求只到反代，不需直连 Google；15 次 agy 运行 0 次 OAuth。反代自身到 Google 的上游代理在服务端配置。真实官方端点（非反代）行为仍未验证。
 - 【实测，用户提供】MindCraft 生产网关 `api.mindcraft.com.cn` 的 `/v1beta/*` 返回 404，`/v1/*` 返回 401。
 
 ### 1.7 权限模式与沙箱【文档】permissions / sandbox
@@ -159,12 +163,14 @@
 
 - v1.5.7 起未指定时 `-p` 默认 `auto`，不可用时回落 `default`。headless 无法批准的动作是**软拒绝**：运行继续、exit 0、stderr 提示。
 - `auto` 的前提：Windows v1.4.4+ 且 terminal sandbox 可用；**商业 / 企业账号不可用**。Windows sandbox「Requires Windows 11 24H2 or later with the August 2026 update or later」。
-- 本机 Windows 11 build 26300【实测】，高于 24H2 的最低 build；是否已装 2026-08 更新未确认【待P0】。
+- 本机 Windows 11 build 26300，P0 的 ACP `session/new` 只返回 default / accept-edits / plan，`set_mode(auto)` 返回 **-32602**；因此产品不展示 auto。headless auto 与沙箱本体仍未单独实测【实测：P0 第二阶段 §5】。
 
-### 1.8 会话存储与配额【文档】
+### 1.8 会话存储与配额【文档 + P0 实测】
 
-- 会话存在 SQLite 数据库（不是 jsonl），位于 app data directory，**文档未给路径与表结构**；≥10 MB 可 compact；按 cwd 作用域。`agy conversations list` 只读列出 ID / SIZE / MODIFIED / STATUS / TITLE。`/docs/cli/artifacts` 只讲终端内的产物审阅，没有落盘路径。
-- 配额查询：`agy usage --json`（v1.5.22+）。
+- P0 已定位三类存储：每会话 `conversations/<id>.db`（WAL + protobuf blob）、全局 `conversation_summaries.db`（WAL，标题/preview/workspace_uris/FTS5）、每会话文本 `brain/<id>/.system_generated/logs/{transcript.jsonl,transcript_full.jsonl}`。首版只使用 ACP `session/list` 与 `transcript_full.jsonl`，不解析 protobuf。
+- `transcript_full.jsonl` 的 `tool_calls.args` 类型正常；普通 `transcript.jsonl` 会过度转义。图片原文件在 `brain/<id>/.user_uploaded/`，由 `USER_INPUT.media` 关联。
+- `agy conversations list` 可列 ID / SIZE / MODIFIED / STATUS / TITLE；ACP `session/list` 返回 sessionId/cwd/title/updatedAt 且不按 cwd 过滤。
+- 配额查询：`agy usage --json`（v1.5.22+）。反代 v8.1.27 没有 Antigravity 配额提供方，只能提供请求级计数，不能把计数当成套餐剩余额度【实测：反代报告 §4.4】。
 
 ### 1.9 第三方集成旁证【非官方】（npm readme，2026-12-15）
 
@@ -177,7 +183,7 @@
 
 ### 1.10 本机与仓库现状【实测】
 
-- 本机：`agy` 未安装；Node v22.11.0；Python 3.12.7；Electron 36.9.2。
+- 本机：P0 前 `agy` 未安装；现已在 `%LOCALAPPDATA%\agy\bin\agy.exe` 安装并实测 **v1.5.31**。Node v22.11.0；Python 3.12.7；Electron 36.9.2。
 - 仓库没有任何 ACP 客户端基础设施，也没有任何 Python 运行时依赖或打包先例。
 - 仓库**没有 SQLite 读取引擎**：`packages/agent/electron/db` 没有引用 `better-sqlite3` / `sqlite3` / `node:sqlite`。
 - 渠道体系 `apiFormat` 只有 `chat` / `responses` / `openai` / `anthropic`，没有 `gemini`。
@@ -306,7 +312,7 @@ P0 协议实测（并行，只读）
 | 4 | `secretMask` | `electron/shared/` | `codebuddy/secretMask.js` | WorkBuddy、Antigravity |
 | 5 | `cliEnvironmentIpc` + `CliEnvironmentSetting` | `electron/shared/`、`agentCommon/components/` | 三份 `environmentIpc.js`、三份设置页环境检测块 | 三家 CLI 型 |
 | 6 | `cliOrchestrationDeps`（dep 样板 + 程序化派发前置） | `electron/shared/` | 三家 agent 里各一份的程序化入口 | 全部 |
-| 7 | `conversationLog`（MindCraft 自持会话日志） | `electron/shared/`，建在 `jsonlScan` 上 | — | Antigravity |
+| 7 | `conversationLog`（**备选**的 MindCraft 自持会话日志） | `electron/shared/`，建在 `jsonlScan` 上 | — | Antigravity（仅官方 transcript 不可用时；主路径见 2.10） |
 | 8 | `jsonlHeadSummary`（头部摘要 + 缓存） | `electron/shared/`，建在 `jsonlScan` 与 `localDerivedCache` 上 | `codebuddy/sessionScan.js` 的头读与 LRU、整读文件的历史读取 | WorkBuddy、Antigravity |
 | 9 | ACP 客户端 | `electron/shared/acp/` | — | Antigravity；后续 WorkBuddy |
 | 10 | stream-json transport 骨架 | `electron/shared/` | `codex/cliTransport.js`、`codebuddy/cliTransport.js` 的公共部分 | WorkBuddy、Codex（深度待定） |
@@ -372,30 +378,32 @@ claudeCode 面板 16,752 行、`index.vue` 4,537 行、`claudeAgent.js` 4,803 �
 
 顺带修补的既有缺口：`CONTRACT_PATTERNS` 纳入 `codebuddy-*.test.*`；`ipc-channel-registry` 扫描全部通道组；补 `agent.codeBuddyDesc`；`orchestrator.js` 的 dep 契约 JSDoc 补上 `deleteSessionArtifacts` 与 `peekRunRouting`。
 
-### 2.8 集成形态：ACP 主通道
+### 2.8 集成形态：ACP 主通道（P0 已验证）
 
-| 维度 | CLI headless stream-json | ACP（`agy acp`） | Python SDK |
+**P0 定案**：主通道是长驻 stdio 的 `agy acp`。真实模型已经验证多轮、工具、权限、图片、`session/load` 回放、`session/list`、取消与用量；headless 仅用于环境/能力探测（`--version`、help、`login --status`）与 CI 式只读一次性任务。**图片输入和需要权限批准的操作只能走 ACP**：headless stdin 图片块会 `ERROR` + exit 1，需要批准的操作会经 `result.denied_actions` 软拒绝【实测：`plan-deltas.md` §1/§3/§4】。
+
+| 维度 | CLI headless stream-json（辅助） | ACP（`agy acp`，主通道） | Python SDK（不采用） |
 |---|---|---|---|
-| 图片输入 | 不支持（stdin 只收 text block）【文档】 | 支持【文档】 | 支持【文档】 |
-| 进程模型 | 每轮一个进程，或 stdin 长驻 | 长驻进程 + 多 session；可 `--process-per-session` 隔离 | Python 进程 + `localharness` 子进程 |
-| 续聊 | `--conversation <id>`，每次新进程 | `session/load`，不回放历史 | `save_dir` + `conversation_id` |
-| 权限确认 | 无（软拒绝） | `session/request_permission` | `policy.ask_user(handler)` |
-| 运行时切换模式 / 模型 | 不支持 | `session/set_mode`、`session/set_model`、扩展的 `set_config_option` | 需新建 Agent |
-| 用量上报 | `result.usage`【文档】 | **未文档化**【待P0】 | `usage_metadata`【文档】 |
+| 图片输入 | 不支持，stdin 只收 text block【实测】 | `{type:'image',data,mimeType}` 已识别真实图片【实测】 | 支持【文档】 |
+| 进程模型 | 每轮一个进程，或 stdin 长驻；每轮 CLI + 内嵌 language server | 长驻进程 + 多 session；`--process-per-session` 的隔离行为仍未验证 | Python 进程 + `localharness` 子进程 |
+| 续聊 | `--conversation <id>` / `-c`，同 id、上下文延续 | `session/load`，**实际回放历史**且上下文完整【实测】 | `save_dir` + `conversation_id` |
+| 权限确认 | 无；软拒绝后 exit 0 | `session/request_permission` 双向应答，允许/拒绝均已实测【实测】 | `policy.ask_user(handler)` |
+| 运行时切换模式 / 模型 | 不支持 | `session/set_mode`、`session/set_model`、`set_config_option` 已实测 | 需新建 Agent |
+| 用量上报 | step 级本轮、result 会话累计 | `session/prompt.result.usage` 本轮；`usage_update._meta.antigravity.turnUsage`【实测】 | `usage_metadata`【文档】 |
 | 新增运行时依赖 | 无 | 无 | **Python 运行时 + 42.8 MB 二进制** |
-| MindCraft 现有基础 | 与 codebuddy 同构 | 零基础，需新建客户端 | 零基础，且无 Python 先例 |
+| MindCraft 现有基础 | spawn + JSONL 可复用部分骨架，但 transform 独立 | 共享 ACP 客户端已另行开工 | 零基础，且无 Python 先例 |
 
 对照 `docs/provider-runtime-dependency-policy.md`：
 
 1. **用户自装的外部可执行文件**：CLI 与 ACP 都满足。SDK 要在 Electron 应用里引入 Python 解释器与 `localharness`。
 2. **保留 MindCraft 自己的 run ownership、transcript 恢复与生命周期对账**：SDK 是完整的 agent 循环封装，会把这三件事让渡给外部库，这正是政策否决 Codex SDK 的理由。
 3. **SDK 随 MindCraft 升级且走门禁**：SDK 仍是 Alpha（0.1.24，自 2026-05 的 0.1.0 起 7 个月仍在 0.1.x）。
-4. **CLI 探测 `--version` 与 help**：ACP 沿用，探测 `agy --version` 与 `agy acp --help`。
-5. **渠道移植**：现有渠道以 OpenAI Chat / Responses 与 Anthropic 协议为主。CLI 的 API key 模式只说 Gemini 协议；SDK 的 `LocalOpenAIAgentConfig` 只有 Chat Completions 且没有 `api_key` 字段。无论哪条路线，「把 Antigravity 的 agent 壳跑在 MindCraft 现有渠道上」都不能开箱即得。
+4. **CLI 探测 `--version` 与 help**：ACP 能力直接读 `initialize`（protocolVersion、agentCapabilities、authMethods），模型/模式读 `session/new`，不必用 `agy models` 试跑。
+5. **渠道移植**：现有渠道以 OpenAI Chat / Responses 与 Anthropic 协议为主；agy 需要 Gemini 原生协议。账号反代提供该协议，MindCraft 客户端只配置自定义端点与 key，不把现有 OpenAI 端点误当作 agy 端点。
 
-**降级预案**：若 P0 证明 ACP 在关键项上不可用（不上报用量、`session/load` 不可靠、API key 模式下 ACP 不可认证），回到 stream-json，图片输入需要另行决策。
+**transform 分两套、共用消息模型**：`acpSessionTransform` 处理 ACP JSON-RPC 与 10 种 `session/update`；`headlessStreamTransform` 处理嵌套的 `init/step_update/result`（含 `system_message`、`denied_actions`）。事件与 usage 口径不同，不共用解析器【实测：`plan-deltas.md` §1/§6】。
 
-**ACP 客户端的实现**：自写零依赖的最小 JSON-RPC 客户端【推断：约 600–800 行含测试】，用 P0 的真实录制做契约测试。备选是官方 `@agentclientprotocol/sdk` 2.15.0（peer：`zod ^3.25.76 || ^4.0.0` 与项目的 zod 4.4.3 兼容；`@modelcontextprotocol/server ^2.4.0` 与项目固定的 `@modelcontextprotocol/sdk 1.29.0` 是不同的包）。若采用，按政策的 Application SDK 门禁处理。
+**ACP 客户端的实现**：自写零依赖的最小 JSON-RPC 客户端【估算：约 600–800 行含测试】，用 P0 的真实录制做契约测试。备选是官方 `@agentclientprotocol/sdk` 2.15.0；若采用，按政策的 Application SDK 门禁处理。
 
 ### 2.9 ACP 客户端：底座的标准 transport 之一
 
@@ -405,72 +413,114 @@ claudeCode 面板 16,752 行、`index.vue` 4,537 行、`claudeAgent.js` 4,803 �
 |---|---|
 | `jsonRpcConnection.js` | spawn 任意 ACP agent；ndjson 分帧；请求 id 关联与超时；通知分发；agent→client 请求的分发；进程退出、stderr 尾窗、关闭 |
 | `acpClient.js` | `initialize` / `authenticate` / `session/new` / `session/load` / `session/prompt` / `session/cancel` / `set_mode` / `set_model`；按 session 订阅 `session/update`；挂起权限请求的取消语义 |
-| `acpPermission.js` | 权限请求策略：自动允许 / 自动拒绝 / 转交 UI；`allow_always` 的记忆写 MindCraft 自有配置 |
+| `acpPermission.js` | 权限请求策略：自动允许 / 自动拒绝 / 转交 UI；agy 只提供 `allow_once` / `reject_once`，「本会话不再询问」由 MindCraft 的会话级策略实现，不写 agent 官方 settings |
 | `acpSchema.js` | 方法名、`sessionUpdate` 变体、`ToolKind`、`ToolStatus`、`StopReason` 常量 |
 
 与 claude 侧 `Query` 生命周期对齐：逻辑 terminal、transport 关闭、`agent_done` 是三个边界；每个 run 持有 `runId`，旧 finalizer 不碰替换后的 run。
 
-### 2.10 会话历史：MindCraft 自持会话日志【推断，P0 后定稿】
+### 2.10 会话历史：官方 transcript + ACP 回放与列表（P0 后定稿）
 
-ACP 恢复会话不回放历史，agy 的会话库又是未文档化的 SQLite，仓库也没有 SQLite 读取引擎。建议落点 `<userData>/antigravity/conversations/<conversation_id>.jsonl`，由主进程适配层在事件到达时追加写，内容是与实时流同构的归一事件，读取建在 `jsonlScan` 上。
+**主路径改为「`transcript_full.jsonl` 读历史 + `session/load` 恢复并渲染回放 + `session/list` 建会话索引」**，不再以 MindCraft 自持会话日志为主。依据：P0 第二阶段 §6 证实 `session/load` 会回放 `user_message_chunk`、整条 `agent_message_chunk` 与 `agent_thought_chunk`，load 后上下文完整；§6 同时证实 `session/list` 返回全量会话；§8 证实文本 transcript 已足够恢复工具、思考与媒体，无需解析 SQLite protobuf。官方文档「load 不回放历史」的说法以本机 agy v1.5.31 实测为准【实测：`plan-deltas.md` §4/§5】。
 
-- 与数据归属规则一致：MindCraft 自有数据在 `userData`，不写 `~/.gemini`。需要在 `docs/agent-architecture.md` §4.1 / §4.2 增加 Antigravity 一行。
-- 代价：用户在 MindCraft 之外（终端、IDE、App）产生的 Antigravity 会话不会出现在 MindCraft 里；agy 侧的记录由用户用 `agy conversations clean` 自行管理，界面要说明。
-- 备选：只读 agy 的 SQLite。前提是 P0 查清路径、WAL 模式、表结构、并发只读的可行性，且仓库要引入读取能力。只作为 P4 的「导入外部会话」增强项评估。
+| 职责 | 实测结论与实现决策 |
+|---|---|
+| 会话列表 | ACP `session/list` 返回 `{sessions:[{sessionId,cwd,title,updatedAt}]}`；**传 cwd 也不过滤**，MindCraft 按 cwd 自行过滤。agy 自动标题可直接使用；摘要库 `conversation_summaries.db` 只作后备 |
+| 历史文件 | 每会话 `~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript_full.jsonl`，作为 `filePath` 与 historyReader 主来源 |
+| transcript 版本 | `transcript.jsonl` 的 `tool_calls.args` 会字符串化并过度转义；**选 `transcript_full.jsonl`**，其 args 类型正常。只有拿不到 full 时才对普通版做去转义 |
+| 历史步骤 | 按 `USER_INPUT`、`PLANNER_RESPONSE`（文本、thinking、tool_calls、token 字段）、`GENERIC`（工具结果，DONE/ERROR/CANCELED）、`SYSTEM_MESSAGE` 四类映射到统一消息模型 |
+| 用户文本与媒体 | `USER_INPUT.content` 里的 `<USER_REQUEST>`、`<ADDITIONAL_METADATA>`、`<USER_SETTINGS_CHANGE>` 包装通过共享 `stripSystemContextTags()` 体系统一剥离；图片按 `media:[{mime_type,uri}]` 从 `brain/<id>/.user_uploaded/` 还原 |
+| 恢复会话 | `session/load` 返回与新会话相同的 models/modes/configOptions，并回放历史。回放通知必须标为历史、与磁盘历史/当前内存消息去重，不能当成新生成再追加一次；不存在的 id 返回 `-32002`，再按失败/新建策略处理 |
+| SQLite | 每会话 `conversations/<id>.db` 为 WAL + protobuf blob，**不解析**。若后备读取摘要库，只用 `mode=ro` + `busy_timeout`，不用 `immutable=1`；只读打开 WAL 仍会创建/更新 `-shm`。主路径直接读追加写的 transcript 文本 |
 
-### 2.11 鉴权：双通道并重
+**MindCraft 自持会话日志降为备选**：只在官方 transcript 缺失、版本漂移导致不可读，或需要保存 agy 未落盘的 MindCraft 编排上下文时启用；不再作为 T 阶段的必建主路径。用户在 MindCraft 之外使用同一 CLI 数据目录产生的 ACP/headless 会话，可通过 `session/list` 发现；App/IDE 会话不能列出或加载的限制不变【文档 + P0 实测】。
 
-| | 订阅账号通道 | API key 通道 |
-|---|---|---|
-| 用户操作 | 应用内发起 `agy login`，或自行在终端完成 | 填入 AI Studio 的 Key |
-| 登录态检测 | `agy login --status`（exit 0 / 1，v1.5.28+；旧版本降级为「无法检测」） | Key 存在性 |
-| 凭据存放 | 系统凭据管理器，MindCraft 不读凭据本体 | MindCraft 自有 conf，只回传存在性，不回明文 |
-| ACP 鉴权方法 | `oauth-personal` | `gemini-api-key` |
-| 计费 | Antigravity 套餐配额（5 小时 / 每周刷新，随档位） | Gemini API 按量计费 |
-| 配额展示 | `agy usage --json` | 不适用（或展示 API 用量，P0 确认） |
-| 功能边界 | 完整（auto 模式需个人账号 + 沙箱） | 「local conversations」，无 Remote Agents 等 |
-| 国内网络 | 推理端点可达性【待P0】 | 默认端点直连超时【实测】 |
+**数据归属**：官方 transcript、会话库与上传媒体仍由 agy 持有，MindCraft 只读，不往 `~/.gemini` 写 sidecar；会话标题、映射与 UI 状态仍写 MindCraft `userData`。`docs/agent-architecture.md` §4.1 / §4.2 按此补 Antigravity 一行。
 
-- **应用内登录**【待P0 确认输出格式】：spawn `agy login --no-browser` → 解析它打印的 URL → 应用内授权窗口或系统浏览器打开 → 用户粘贴授权码 → 写入子进程 stdin。这是标准 OAuth，不需要像 WorkBuddy 那样用 pty 托管 TUI。授权窗口复用 `codebuddy/authWindow.js` 的加固做法（独立 partition、权限全拒、弹窗改道系统浏览器、导航只放行 https），上提为共享设施。
-- **`modelProvider` 的生效方式**按优先级实测后选定：ACP `authenticate{methodId:'gemini-api-key'}` → `--settings '{"modelProvider":"gemini"}'`（不落盘）→ 写 `settings.json`。只有前两条都不成立才写官方文件，且只写这一个键。
-- **界面**：设置页两个并列卡片，各自写明计费方式、配额来源、可用功能差异；状态栏显示当前通道；两通道可切换，切换时是否互相影响【待P0】。
+### 2.11 鉴权与就绪判定：账号反代主路径
 
-### 2.12 渠道方案
+**主路径 = 账号反代（服务器集中部署，内部使用）+ AI Studio API key（可选）+ 订阅登录检测（兼容）**。不再把「在每台机器上完成 Google OAuth」作为产品主路径。
 
-网关的 Gemini 原生入口降为 **API key 通道的可选增强**，不阻塞主流程。
-
-| 选项 | 定位 | 客户端成本 | 风险 |
+| 路径 | 定位与实测状态 | 就绪判定 | 计费与凭据边界 |
 |---|---|---|---|
-| A. 自有 Key + 代理 | API key 通道的开发验证路径 | 低。spawn 已透传完整环境变量，只需设置页加一个可选的「代理地址」 | agy 是否遵循 `HTTPS_PROXY` 未经官方确认；【非官方】`dsh-bundle-antigravity-acp` 提供「出网代理地址」设置，是正面旁证 |
-| B. 网关新增 Gemini 原生协议入口 | API key 通道的可选增强（自定义端点的一个预设） | 中。新增 `apiFormat: 'gemini'`（渠道表单、shape、导入导出、ccSwitch 枚举） | 网关要兼容 agy 实际调用的路径、鉴权头、SSE 形态，以 P0 抓包为准 |
-| C. 第三方 Gemini 协议中转 | 兜底 | 零。自定义端点 + Key 两个字段天然覆盖 | 密钥交给第三方 |
-| D. 本地协议转换代理 | 不做 | 最高 | agy 的系统提示与工具集面向 Gemini，换模型后工具循环质量不可控 |
+| **账号反代** | 主路径。CLIProxyAPI v8.1.27 + Pro 订阅账号，agy headless/ACP 共 15 次运行 **0 次 OAuth**；P0 第二阶段又通过真实模型验证完整 ACP 能力 | 反代探活 + key 存在；`agy login --status` 仍可显示未登录，属于正常的两套登录态 | 消耗反代所绑订阅账号的套餐配额。OAuth 凭据由服务器持有；MindCraft 不读 token 本体，只保存/注入分发的反代 key |
+| **AI Studio API key** | 可选。注入方式已用 mock 与反代验证；**真实官方 Gemini 端点未验证** | key 存在 + 端点探活；默认官方端点国内直连超时 | Gemini API 按量计费；Key 只回传存在性，不回明文 |
+| **订阅登录检测** | 兼容项，不做应用内 OAuth 产品化 | `agy login --status`（exit 0 已登录 / 1 未登录）；已登录、过期、登出行为仍未实测 | 用户若已自行登录，可复用 agy 缓存登录态；MindCraft 不读凭据本体 |
 
-订阅账号通道不涉及渠道选择，但同样受国内网络可达性影响（1.6）。
+**统一注入方式**：
 
-### 2.13 用量归一
+```text
+GEMINI_API_KEY=<反代 key 或 AI Studio key>
+GOOGLE_GEMINI_BASE_URL=<服务基址，不带 /v1beta>
+agy acp
+agy -p … --settings '{"modelProvider":"gemini"}' --print-timeout 30s
+```
 
-UI 语义固定：`in = regular input + cache creation`，`out`，`cache`，`context`。
+- ACP 有环境 key 时 `authenticate{gemini-api-key}` 可省；headless 必须带会话级 `--settings`。**不写用户的 `~/.gemini/antigravity-cli/settings.json`**【实测：`plan-deltas.md` §2】。
+- **transport 必须内置就绪判定与 OAuth 守护**：未就绪时绝不 spawn headless 对话进程。未登录且非 API Key 模式的 10 种 `-p` 组合都打印 OAuth 链接并挂起、stdout 为零，与官方「快速失败」文档相反；守护需监视 stderr 的 `Authentication required` / `Please visit the URL`，命中即杀整棵进程树、标记该配置且不重试。守护只是兜底，不能阻止 agy 同时自行打开浏览器。
+- **反代探活前置**：反代不可达时 agy 会重试到 `--print-timeout`（exit 3），不退回登录；发送前探活失败应立即给出明确错误，不让用户等到超时。真实模型 5–20 秒，headless 默认 `--print-timeout 30s`，长输出/旗舰模型再放宽。
+- **启动看门狗**：曾观察到间歇性启动挂起（连 `--version` 也无输出，成因未定），transport 对「启动后 N 秒无输出」要有超时、杀进程树与可读错误。
+- ACP 未认证时 `session/new` 返回 `-32000 Authentication required`，不触发 OAuth，界面直接报凭据未就绪。
+- `GOOGLE_GEMINI_BASE_URL` **不带 `/v1beta`**；agy 自拼 `/v1beta/models/<基名>:streamGenerateContent?alt=sse`。反代必须认识 agy 默认模型基名 `gemini-3.1-pro-preview`（配置 `fork:true` 别名）或显式选择受支持模型；agy 请求 URL 只带基名，不带思考档位。
+- agy 经反代时模型流量无需直连 Google；遥测/更新检查可走系统代理，可选 `NO_PROXY=127.0.0.1,localhost` 保持回环直连。反代自身到 Google 的上游代理由服务端配置，不由 MindCraft 客户端猜测。
 
-| UI 字段 | 建议归一 | 依据与待确认 |
+### 2.12 渠道方案：服务器集中部署账号反代
+
+按用户最新决定，形态定为：**在服务器集中部署 CLIProxyAPI，订阅账号登录一次，按人 / 按机器分发 key，供用户自己的多台机器与员工内部使用，不对外公开**。多账号轮询由服务端用于额度扩容。它不是「把请求转换给别的模型」的本地协议转换代理，而是把订阅账号包装成 Gemini 原生端点，agy 仍运行自己的 agent 循环。
+
+| 层 | 方案 |
+|---|---|
+| MindCraft 客户端 | 只配置**自定义端点 + key**，经 `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL` 注入；发送前探活。无需在各客户端重复做 Google OAuth，也无需为反代单独发明一套渠道 UI |
+| 服务端 | 集中部署 CLIProxyAPI，持有 OAuth 凭据、管理订阅账号与模型别名、执行多账号轮询、按人/机器签发和吊销 key、记录用量与可用性。仅绑定受控内网地址并配置访问控制，不暴露到公网 |
+| 管理界面 | **先用反代自带管理页**；若未来自研管理界面，放在 **mindcraft-web 的 admin 模块**（mindcraft-admin 已合并进 mindcraft-web），不在桌面端堆一套服务器管理功能 |
+| 个人用户备选 | 本地 sidecar 形式的 CLIProxyAPI（回环端点 + 本地登录 + 本机 key），作为没有集中服务器时的备选；其二进制管理、进程托管与凭据保护另行做产品化评估，不是 P1 前置 |
+| 可选增强 | AI Studio 官方 key 直连（真实官方端点未验证）；MindCraft 网关未来新增 Gemini 原生协议入口，作为自定义端点的另一预设，仍不阻塞本次交付 |
+| 不做 | 把 agy 请求转换到现有 OpenAI / Anthropic 渠道上的本地协议转换代理（agy 的工具集与系统提示面向 Gemini，换模型后质量不可控） |
+
+**对接约束已实测**：基址不带 `/v1beta`；agy 实际调用 `POST /v1beta/models/<基名>:streamGenerateContent?alt=sse`，不先 `countTokens` 或列模型；默认模型基名必须有别名或显式换模型；反代不可达时 agy 重试到超时，客户端必须提前探活。
+
+**服务端风险必须明示**：CLIProxyAPI 是非官方第三方接入，存在服务条款、账号风控与供应链风险；OAuth refresh token 以明文 JSON 存于服务端，scope 含 `cloud-platform`，需做服务器文件权限、备份与访问控制；工具默认绑定全部网卡，集中部署前必须改成受控监听并启用管理鉴权。多账号轮询只用于内部额度扩容，不构成绕过服务限制的对外服务。产品化前需法务/商务评估，详见反代报告 §8。
+
+### 2.13 用量归一（P0 实测定稿）
+
+UI 语义固定：`in = regular input + cache creation`，`out`，`cache`，`context`。agy 的 **input 已扣除缓存读、output 已含 thoughts**，不要再减 cache 或重复加 thinking；`cachedWriteTokens` / cache creation 实测恒 0。
+
+| UI 字段 | headless | ACP |
 |---|---|---|
-| `in` | `input_tokens - cache_read_tokens`（若 input 含 cache read）或 `input_tokens` | 文档样例 `input 10415 + output 657 = total 11072`，判断不了 input 是否含 cache read【待P0】 |
-| `out` | `output_tokens + thinking_tokens`（若 output 不含 thinking） | 样例里 thinking 不在 total 中【待P0】 |
-| `cache` | `cache_read_tokens` | — |
-| cache creation | 恒 0 | agy 没有这个字段 |
-| `context` | 不展示 | agy 不提供；不伪造 |
+| `in` | `input_tokens`（= `promptTokenCount − cachedContentTokenCount`） | `inputTokens` |
+| `out` | `output_tokens`（= candidates + thoughts） | `outputTokens`（已含 `thoughtTokens`） |
+| `cache` | `cache_read_tokens` | `cachedReadTokens` |
+| cache creation | 0 | `cachedWriteTokens`，实测恒 0 |
+| `context` | 无当前上下文指标，不展示 | `usage_update.used / size`（实测 `size = 1048576`）直接驱动上下文指示 |
 
-两个前提都要 P0 确认：ACP 下 usage 报在哪里，以及是每轮值还是会话累计。归一模块放在主进程，作为注册项的一部分，供 tokenMetrics normalizer 使用。
+**取数位置与累计口径**：
 
-### 2.14 权限模式映射【推断，待P0】
-
-| MindCraft run_mode | agy 模式 | 说明 |
+| 通道 | 当轮用量 | 累计值 / 校验 |
 |---|---|---|
-| `auto` | `--mode auto` 或 `accept-edits` + 自动批准 | 对齐 WorkBuddy 的 `auto`；`auto` 需要沙箱与个人账号 |
-| `plan` | `--mode plan` | 与 claude 的 plan 档同义 |
-| `readonly` | `default` + `--settings '{"permissions":{"deny":["command(*)"]}}'` | 实现方式待实测 |
+| headless | **最后一个 step 的 `step_update.usage`**；长回复按 `step_index` 聚合 ACTIVE 分片 | `result.usage`、`num_turns`、`duration_seconds` 是会话累计（`--conversation` 与 stdin 多轮均如此），不得用于当轮状态栏。`result.response` 仍是当轮 |
+| ACP | `session/prompt.result.usage`；回合末 `usage_update._meta.antigravity.turnUsage` 与其一致 | `totalTokens = inputTokens + outputTokens + cachedReadTokens`，且 `usage_update.used == totalTokens` |
 
-权限确认是顺带获得的增强项，不是硬要求（现有三个 provider 的 `capabilities.approvals` 都是 `false`）。P2 先内置「权限请求一律拒绝」的默认处理器，P4 再做权限卡片，届时把 `approvals` 置为 `true`，面板壳按能力声明启用。
+两条通道的 total **只用于一致性校验，不直接喂 UI**：
+
+- headless：`total_tokens = input_tokens + output_tokens`，**不含缓存读**。
+- ACP：`totalTokens = inputTokens + outputTokens + cachedReadTokens`，**含缓存读**。
+
+同一会话若混用两个 total，会差一个 `cachedReadTokens`。归一模块放在主进程，按通道分别实现，作为注册项的一部分供 tokenMetrics normalizer 使用【实测：P0 第二阶段 §10、`plan-deltas.md` §6】。
+
+### 2.14 权限模式映射（P0 实测定稿）
+
+**run_mode 只提供三档：`default` / `accept-edits` / `plan`，不展示 `auto`**。本机 agy v1.5.31 的 `session/new` 只返回这三档，`set_mode(auto)` 实测返回 `-32602 "Auto mode is not available: it needs the OS terminal sandbox and may not be rolled out to you yet"`【实测：P0 第二阶段 §5】。
+
+| MindCraft run_mode | agy 行为 | UI 说明 |
+|---|---|---|
+| `default` | 文件写入、命令执行等按权限规则请求确认 | 权限请求允许后执行；拒绝后工具 `failed`，回合仍可 `end_turn` |
+| `accept-edits` | 自动批准工作区文件编辑，命令仍按策略处理 | 模式存在已由 ACP 返回确认；完整行为仍列未验证项 |
+| `plan` | 先规划；实测可含需要批准的只读侦察工具 | 计划输出就是普通 `agent_message_chunk` 文本，没有专门 `plan` 通知 |
+
+**权限请求只有两项**：`allow (allow_once)` 与 `deny (reject_once)`，没有 `allow_always` / `reject_always`。客户端应答形态为 `result:{outcome:{outcome:'selected',optionId:'allow'|'deny'}}`。未决时 turn 挂起，但其它 ACP 方法仍可应答；transport 必须保证无 UI 时也能默认拒绝，不能让会话永久等待。
+
+- **「本会话不再询问」由 MindCraft 策略实现**：会话级自动允许 / 自动拒绝规则保存在 MindCraft 自有配置，不写 agy settings；也可以由用户显式选择 `--dangerously-skip-permissions` 的受控运行方式（该 flag 本身尚未实测）。
+- 权限卡片是 ACP 顺带获得的增强项，不是 headless 可替代能力。P2 先实现不挂起的 allow/deny 应答链路与保守默认；P4 再完善权限卡片和「本会话不再询问」UI，届时把 `capabilities.approvals` 置为 `true`，面板壳按能力声明启用。
+- headless 的权限结果另按 `result.denied_actions:[{action,display_name}]` 显示软拒绝：exit 0、response 可能为空、工具步不一定有 error，不能按退出码或 `tool_info.error` 判定【实测：P0 第二阶段 §7】。
 
 ### 2.15 Git 与分支
 
@@ -481,11 +531,13 @@ UI 语义固定：`in = regular input + cache creation`，`out`，`cache`，`con
 ### 2.16 明确不做
 
 - 不集成 Python SDK，不打包 Python 运行时。
-- 不读 agy 的 SQLite 会话库作为首版历史来源，不引入原生 SQLite 依赖。
+- 不解析 agy 每会话 SQLite 库里的 protobuf，也不引入原生 SQLite 依赖；主历史来源是 `transcript_full.jsonl`。摘要库若作后备只读，按 2.10 的 WAL 约束执行。
+- 不把 MindCraft 自持会话日志作为首版主历史来源；它只保留为官方 transcript 不可用时的备选。
 - 不捆绑或热更新 `agy`。
-- 不写 `~/.gemini` 下的官方配置，除非 2.11 的前两条注入路径都不成立。
+- 不写 `~/.gemini` 下的官方配置；API Key / 反代模式经环境变量与会话级 `--settings` 注入已实测可行。
+- 不把应用内 Google OAuth 作为产品主路径；订阅登录只检测兼容，账号反代的登录在服务端完成。
 - 本期不动 Claude Code 的内部逻辑；不强行动 Codex 的特有逻辑。
-- WorkBuddy 迁移到 `codebuddy-acp-server`、导入 App / IDE 会话、本地协议转换代理，均不在本次范围。
+- WorkBuddy 迁移到 `codebuddy-acp-server`、恢复 App / IDE 会话、把 agy 请求转换到其它模型协议的本地代理，均不在本次范围。
 
 ### 2.17 与 codebuddy 的差异清单（逐项）
 
@@ -495,19 +547,19 @@ UI 语义固定：`in = regular input + cache creation`，`out`，`cache`，`con
 | 2 | 事件 schema | Claude Code 同源：`assistant`（完整文本块）、`tool_result`、`result` | `session/update`：文本与思考都是增量；工具是「卡」模型 | 事件转换独立实现（附录 B） |
 | 3 | 会话标识 | `session_id`，从 `system/init` 回读 | `conversation_id`（UUID）；没有 `session_id` | 三层身份不变；换绑检测靠 `session/load` 是否报 `-32002` |
 | 4 | 错误判定 | 退出码恒 0，靠 `result.is_error` | JSON-RPC error + `stopReason` + 进程退出码 | 多源判定 |
-| 5 | 用量字段 | 四字段齐全，本轮值 | 五字段，无 cache creation；ACP 下上报位置未知 | 按 2.13 归一；`context` 不展示【待P0】 |
-| 6 | 权限模式与软拒绝 | 两档 `run_mode`，无权限通道 | 四种模式；headless 软拒绝；ACP 权限请求暂停 turn | `readonly` 档重新定义（2.14） |
-| 7 | 图片输入 | stdin 里的 base64 image block | ACP prompt 的 `image{data, mimeType}`；headless 不支持 | 图片附件组件照常使用 |
-| 8 | 会话落盘 | jsonl 目录，删文件即删会话 | 未文档化的 SQLite；无删除子命令 | 历史改为自持日志（2.10） |
-| 9 | 续聊 | `-r <sessionId>`，新进程 | `session/load`，不回放历史 | 历史从自持日志渲染 |
-| 10 | 登录 | pty 托管 TUI 提取授权 URL | 标准 OAuth（`agy login --no-browser`）+ 授权码 | 不需要 pty 托管【待P0】 |
-| 11 | 配额 | CLI 未暴露查询接口 | `agy usage --json` | 可以展示 |
-| 12 | 配置目录 | `~/.codebuddy/` | `~/.gemini/antigravity-cli/settings.json` 等 | MindCraft 不写 |
-| 13 | 模型清单 | 硬编码 16 个官方模型 | `agy models`；`--effort` 五档；`session/set_model` | 模型列表改为探测【待P0】 |
-| 14 | 自动更新 | 无 | 默认开启 | 新增漂移风险源 |
-| 15 | 网络 | 腾讯与自定义端点 | Google 端点 | 前置阻塞项 |
+| 5 | 用量字段 | 四字段齐全，本轮值 | ACP `result.usage` 本轮；headless step 本轮、result 累计；两通道 total 口径不同 | 按 2.13 分通道归一；ACP `used/size` 驱动上下文 |
+| 6 | 权限模式与软拒绝 | 两档 `run_mode`，无权限通道 | ACP 三档 default / accept-edits / plan，权限请求暂停 turn；headless 软拒绝到 `denied_actions` | 不展示 auto；权限只有 allow/deny，会话级免再问由 MindCraft 实现 |
+| 7 | 图片输入 | stdin 里的 base64 image block | ACP prompt 的 `image{data, mimeType}`；headless 不支持 | 图片附件组件照常使用，必须走 ACP |
+| 8 | 会话落盘 | jsonl 目录，删文件即删会话 | 每会话 SQLite（WAL + protobuf）+ 官方 `transcript_full.jsonl` + 上传媒体目录 | 历史以官方 full transcript 为主，列表用 `session/list`；不解 protobuf |
+| 9 | 续聊 | `-r <sessionId>`，新进程 | `session/load`，**实测回放历史**且上下文完整 | 回放标历史并去重，不当新生成追加 |
+| 10 | 登录 | pty 托管 TUI 提取授权 URL | 主路径是服务端账号反代；AI Studio key 可选；agy 订阅登录仅检测兼容 | 不做应用内 OAuth；反代与 agy 是两套登录态 |
+| 11 | 配额 | CLI 未暴露查询接口 | `agy usage --json`；反代只有请求计数、无 Antigravity 配额提供方 | 配额能力按实际通道降级，不伪造剩余额度 |
+| 12 | 配置目录 | `~/.codebuddy/` | `~/.gemini/antigravity-cli/` 等 | MindCraft 不写；headless 用会话级 `--settings` |
+| 13 | 模型清单 | 硬编码 16 个官方模型 | ACP `session/new` 返回 25 个模型及 thought_level；`set_model` 可切换 | 模型列表直接读 ACP，无需 `agy models` |
+| 14 | 自动更新 | 无 | 默认开启，检查 TTL 15 分钟；未找到关闭开关 | 能力缓存不超过 TTL，按真实 fixture 锁协议 |
+| 15 | 网络 | 腾讯与自定义端点 | Google 官方端点国内不可直达；账号反代已实测可解 | 主路径用集中反代，客户端发送前探活 |
 
-会话库需要实测的表结构问题（对应附录 A 的 E1–E5）：文件路径；journal 模式；表与列；消息体是 JSON 文本还是二进制 blob；agy 运行中只读查询是否可行；compact 之后历史是否完整；`agy conversations list` 的输出字段；headless 与 ACP 产生的会话是否同库；App / IDE 会话是否同库；多目录会话的 cwd 归属。
+会话库的实测结构已明确：每会话 WAL SQLite 的 payload 是 protobuf blob，摘要库存标题、cwd、preview 与 FTS；首版无需解析它们。后续仍需关注 compact 后 transcript 完整性、App / IDE 会话不可见限制、以及多目录会话的 cwd 归属（附录 A 标出未验证项）。
 
 ## 3. 改动清单（文件级）
 
@@ -532,7 +584,7 @@ UI 语义固定：`in = regular input + cache creation`，`out`，`cache`，`con
 
 ### 3.2 标准设施：主进程（`packages/agent/electron/shared/`）
 
-`cliEnvironment.js`、`cliHelpParser.js`、`panelStateStore.js`、`secretMask.js`、`cliEnvironmentIpc.js`、`cliOrchestrationDeps.js`、`conversationLog.js`、`jsonlHeadSummary.js`、`acp/`（`jsonRpcConnection.js`、`acpClient.js`、`acpPermission.js`、`acpSchema.js`）、stream-json transport 骨架、`authWindow.js`（从 `codebuddy/authWindow.js` 上提，参数化白名单域）。
+`cliEnvironment.js`、`cliHelpParser.js`、`panelStateStore.js`、`secretMask.js`、`cliEnvironmentIpc.js`、`cliOrchestrationDeps.js`、备选的 `conversationLog.js`、`jsonlHeadSummary.js`、`acp/`（`jsonRpcConnection.js`、`acpClient.js`、`acpPermission.js`、`acpSchema.js`）、stream-json transport 骨架、`authWindow.js`（从 `codebuddy/authWindow.js` 上提，参数化白名单域）。Antigravity 的官方 transcript 读取复用 `jsonlScan`，不再把 `conversationLog.js` 列为 T 阶段必建项。
 
 ### 3.3 标准设施：渲染端（`packages/agent/src/components/agentCommon/`）
 
@@ -556,20 +608,22 @@ UI 语义固定：`in = regular input + cache creation`，`out`，`cache`，`con
 
 | 文件 | 职责 | 来源 |
 |---|---|---|
-| `environment` 配置 | 候选名 `agy` / `agy.exe` / `agy.cmd`，安装目录 `%LOCALAPPDATA%\agy\bin` | 配置 |
-| `capabilities` 规则 | `agy acp --help` 必须出现的选项；`agy login --status` 是否存在 | 配置 |
-| `acpTransport.js` | 共享 ACP 客户端 + agy 专属部分：spawn 参数、env 注入、认证方法选择、`set_config_option` | 新写 |
-| `streamTransform.js` | `session/update` → 归一事件（附录 B） | 新写 |
-| `usageNormalizer.js` | agy usage → 四字段 | 新写 |
-| `login.js` | `agy login --no-browser` 的托管：URL 提取、授权码回写、`--status` 检测 | 新写 |
-| `quota.js` | `agy usage --json` 解析 | 新写 |
-| `historyEvents.js` | 自持日志事件 → 消息 | 新写 |
-| `panelProfile.mjs` | 面板 profile | 新写 |
-| 设置页差异块 | 双通道卡片、模型与 effort、默认模式、配额 | 新写 |
+| `environment` 配置 | 候选名 `agy` / `agy.exe` / `agy.cmd`，安装目录 `%LOCALAPPDATA%\agy\bin\agy.exe`；help 在 stderr | 配置 |
+| `capabilities` 规则 | `--version`、help、`login --status` 快速探测；ACP 能力以 `initialize`、模型/模式以 `session/new` 为准；能力缓存不超过 15 分钟更新 TTL | 新写 |
+| `readiness.js` | 反代探活 + key 存在、`login --status` 订阅登录检测；OAuth 守护、启动无输出看门狗；未就绪不启动 headless 对话 | 新写 |
+| `acpTransport.js` | 共享 ACP 客户端 + agy 专属部分：spawn 参数、`GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL` 注入、`set_config_option`；进程树管理 | 新写 |
+| `acpSessionTransform.js` | 10 种 `session/update` + 工具/权限/load 回放 → 归一事件 | 新写 |
+| `headlessStreamTransform.js` | 辅助通道的嵌套 `init/step_update/result`，含 `system_message` 与 `denied_actions` | 新写 |
+| `usageNormalizer.js` | 按 ACP / headless 两通道归一；step 级当轮、result 累计、ACP `used/size` 上下文 | 新写 |
+| `historyReader.js` | 读取官方 `transcript_full.jsonl`，按四类 step 映射、剥包装、还原 media；不解 SQLite protobuf | 新写 |
+| `sessionIndex.js` | ACP `session/list` + cwd 过滤 + 标题；后备摘要库只读 | 新写 |
+| `quota.js`（P4 可选） | `agy usage --json` 或反代请求计数；不把请求计数伪装成套餐配额 | 新写 |
+| `panelProfile.mjs` | 面板 profile；run_mode 仅 default / accept-edits / plan | 新写 |
+| 设置页差异块 | 反代端点/key 主卡片、AI Studio key 可选卡片、订阅登录检测、模型与 thought_level、三档模式 | 新写 |
 
-`packages/agent/electron/providers/antigravity.js`（注册项）、`packages/agent/electron/db/providerStorage/antigravityShape.js`、`packages/agent/src/components/antigravity/`（面板薄壳、设置页、两个 adapter 各一行）、`tests/fixtures/antigravity/`（P0 产出）。
+`packages/agent/electron/providers/antigravity.js`（注册项）、`packages/agent/electron/db/providerStorage/antigravityShape.js`、`packages/agent/src/components/antigravity/`（面板薄壳、设置页、两个 adapter 各一行）。P0 脱敏录制当前在 `docs/local/antigravity-p0/raw/`，按两阶段报告的归档建议整理为 `tests/fixtures/antigravity/`（区分真实模型与 mock 响应）。
 
-IPC 通道 `antigravity:<verb>-<noun>`，以 WorkBuddy 的 36 个为基线：去掉渠道移植 2 个，登录相关收敛为 `LOGIN_START` / `LOGIN_CANCEL` / `LOGIN_GET_STATUS`，新增 `GET_QUOTA`；`RESPOND_PERMISSION` 留到 P4。
+IPC 通道 `antigravity:<verb>-<noun>`，以 WorkBuddy 的 36 个为基线：去掉渠道移植 2 个与应用内 OAuth 登录托管，保留 `LOGIN_GET_STATUS`（仅订阅登录检测），新增 `GET_QUOTA`（P4 可选）与 `RESPOND_PERMISSION`（P2 最小 allow/deny 链路，P4 完整权限卡片）。
 
 ### 3.8 编排器
 
@@ -583,9 +637,11 @@ Antigravity 接入时 `orchestrator.js` **零改动**（由 3.1 派生）。注�
 
 ### 4.1 阶段
 
-**P0 — 协议实测**（并行，只读；另行派发，本文不执行）
+**P0 — 协议实测（已完成：两阶段 / 9 项关键结论，agy v1.5.31）**
 
-范围见附录 A。**门禁**：ACP 路线成立需要同时满足——至少一条鉴权通道可认证并完成一轮对话；图片输入可用；`session/load` 可恢复；用量有上报位置；`agy acp --help` 能力面清楚。任何一项不成立，回到 2.8 重估并上报用户。
+第一阶段完成安装、help/settings、未认证形态、OAuth 守护依据、mock 请求与事件、目录/SQLite/transcript；第二阶段经账号反代完成真实模型的 ACP 多轮、工具/权限、取消、图片、思考/模式/模型、load/list、headless 对照、transcript 与用量口径验证。报告：`docs/local/antigravity-p0/report.md`、`report-phase2.md`；逐项结论与 P1 决策：`plan-deltas.md`。录制在 `raw/` 与 `raw/phase2/`，后续按报告归档建议整理为 `tests/fixtures/antigravity/`。
+
+**门禁结果**：ACP 路线成立——反代通道可认证并完成真实对话；图片输入可用；`session/load` 可恢复且回放历史；用量位置与口径已定；`agy acp --help` 与 `initialize` 能力面已录制。headless 图片/权限限制、auto 不可用等约束已回写，不再按原文档假设开发。
 
 **P0.5 — codeHub 底座平台化**（新增的独立阶段）
 
@@ -599,20 +655,20 @@ Antigravity 接入时 `orchestrator.js` **零改动**（由 3.1 派生）。注�
 | P0.5f Codex 收敛与全量回归 | 2.6 的 Codex 三档 | codex 既有测试零改动通过；全量四道门禁；codex 真实冒烟（新建、续聊、中止、删除、导入导出） |
 | P0.5g 契约文档定稿 | 指南与实现对齐 | 指南每一项的状态与代码一致 |
 
-**T — ACP 客户端与自持会话日志**（底座的标准 transport 之一）
+**T — 共享 ACP 客户端（已并行开工，会话「共享ACP客户端」）**
 
-`electron/shared/acp/` 四个模块；`conversationLog.js`（建在 `jsonlScan` 上）。
-**门禁**：T7 用 P0 的真实录制锁协议；`electron/shared/acp/` 不含 agy 专属逻辑（T1 对此生效）；全量四道门禁。
+`electron/shared/acp/` 四个模块；`conversationLog.js` 降为备选，不再随主路径强制交付。Antigravity 的历史读取直接使用官方 `transcript_full.jsonl`。
+**门禁**：T7 用 P0 的真实录制锁协议（含 10 种 `session/update`、权限、load 回放、usage）；`electron/shared/acp/` 不含 agy 专属逻辑（T1 对此生效）；全量四道门禁。
 
 **P1 — Antigravity 骨架（主进程可跑通）**
 
-注册项；差异模块中的环境配置、能力规则、`acpTransport`、`streamTransform`、`usageNormalizer`；最小闭环（check-env、chat-send、chat-abort、metrics、会话日志追加写）；shape；单测。
-**门禁**：`npm test` 全绿；主进程级冒烟脚本**经生产入口** `registerAgentIPCs` 注册（WorkBuddy 当年漏挂生产入口，单测全绿但真实应用不可用），跑通探测、配置、一轮流式对话、工具卡、用量、中止；T2 对 antigravity 全绿。
+注册项；差异模块中的环境配置、能力规则、`readiness`、`acpTransport`、`acpSessionTransform`、辅助的 `headlessStreamTransform`、`usageNormalizer`；最小闭环（check-env、反代探活、chat-send、chat-abort、metrics、官方 transcript 定位与读取）；shape；单测。
+**门禁**：`npm test` 全绿；主进程级冒烟脚本**经生产入口** `registerAgentIPCs` 注册（WorkBuddy 当年漏挂生产入口，单测全绿但真实应用不可用），跑通探测、反代配置与探活、一轮 ACP 流式对话、工具卡、权限应答、用量、取消；未就绪 headless 不启动、OAuth 守护与启动看门狗可触发；T2 对 antigravity 全绿。
 
 **P2 — Antigravity 完整会话体验**
 
-会话历史（自持日志读写、尾窗截断、懒加载对位）；续聊（`session/load`，`-32002` 时回落新建并提示）；删除 / 重命名；中止的有界收尾；长驻进程崩溃后的重连与会话恢复；tokenMetrics 接入；双通道设置页（含应用内登录）；i18n；图标。
-**门禁**：`npm test` + `npm run build` + 手动冒烟（新建 / 恢复 / 中止 / 删除会话、图片输入、重启后续聊不分叉、两条鉴权通道各跑通一轮、CLI 路径错误时原因可见）。
+会话历史（官方 `transcript_full.jsonl` 读取、四类 step 映射、包装剥离、media 还原、尾窗截断与懒加载对位）；`session/list` 会话索引；续聊（`session/load` 回放去重，`-32002` 时明确失败或经确认新建）；删除 / 重命名；`session/cancel` + 进程树兜底的有界收尾；长驻进程崩溃后的重连与会话恢复；tokenMetrics 分通道接入；反代端点/key 设置页 + AI Studio 可选 + 订阅登录检测；最小 allow/deny 权限链路；i18n；图标。
+**门禁**：`npm test` + `npm run build` + 手动冒烟（新建 / 恢复 / 中止 / 删除会话、图片输入、权限允许与拒绝、load 回放不重复、重启后续聊不分叉、反代主路径跑通、反代不可达时立即报错、订阅登录状态如实展示、CLI 路径错误时原因可见）。
 
 **P3 — Antigravity 编排接入**
 
@@ -637,8 +693,8 @@ WorkBuddy 迁移到 `codebuddy-acp-server`；Claude 面板是否纳入壳；本�
 - **关键路径**：P0.5a → P0.5b → P0.5d → P0.5e → 审查验收；Antigravity 这条线是 T → P1 → P2 → P3 → 审查验收，其中 T 依赖 P0 的真实录制，P1 依赖 P0.5b 与 P0.5c。
 - **P0 与 P0.5 并行**：P0 只读、不改产品代码，P0.5 不等 P0 的结论。
 - **P0.5 内部**：P0.5b 与 P0.5c 可分两个会话并行（接口先定：注册项的形状）；P0.5d 依赖 P0.5b 的产物；P0.5e 与 P0.5f 串行（用户指定的顺序：先 WorkBuddy 消费，再 Codex 消费）。
-- **Antigravity 与 P0.5 后半并行**：T 可在 P0 录制到手后立即开始，只依赖 `electron/shared/acp/` 是新目录，不碰任何既有 provider；P1 等 P0.5b、P0.5c 完成。P2 的主进程部分与渲染端部分可分两个会话并行。
-- **前置阻塞项**：P0 需要至少一条鉴权通道可用。API key 通道的默认端点不可达，订阅通道的端点可达性未测，所以「网络 / 端点方案」仍是 P0 的前置确认项（5.2）。
+- **Antigravity 与 P0.5 后半并行**：T 已由会话「共享ACP客户端」并行开工，只依赖 `electron/shared/acp/` 新目录与已到手的 P0 真实录制，不碰既有 provider；P1 等 P0.5b、P0.5c 完成。P2 的主进程部分与渲染端部分可分两个会话并行。
+- **P0 的前置网络阻塞已由账号反代解除**：反代链路已实测，后续开发可直接使用自定义端点 + key；真实官方端点与订阅登录的产品兼容仍按未验证项处理，不再阻塞主路径。
 
 ### 4.3 工作量估算（按 AI 开发周期）
 
@@ -655,7 +711,7 @@ WorkBuddy 迁移到 `codebuddy-acp-server`；Claude 面板是否纳入壳；本�
 | P0.5f Codex 收敛与全量回归 | 2–3 | 70–100 | 8–11 | 8–11 | 净 -1k |
 | P0.5g 契约文档定稿 | 1 | 15–20 | 2 | 1–2 | — |
 | **P0.5 小计** | **13–15** | **395–540** | **46–60** | **44–61** | **净 +9k** |
-| T ACP 客户端与自持会话日志 | 1–2 | 45–60 | 5–7 | 5–7 | 2.5k |
+| T ACP 客户端（自持会话日志降为备选） | 1–2 | 45–60 | 5–7 | 5–7 | 2.5k |
 | P1 Antigravity 骨架 | 1 | 30–40 | 4–5 | 4–6 | 2.5k |
 | P2 Antigravity 完整会话体验 | 2 | 60–80 | 8–10 | 8–10 | 4.5k |
 | P3 Antigravity 编排接入 | 1 | 10–15 | 1–2 | 2–4 | 1k |
@@ -683,7 +739,13 @@ WorkBuddy 迁移到 `codebuddy-acp-server`；Claude 面板是否纳入壳；本�
 
 合计约 **3.5–5.5k 行（测试 1.5–2.5k）、15–25 提交、3–5 会话、20–30 小时**，约为 codebuddy 的 1/4–1/6 行数、1/3–1/5 提交。
 
-Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为它同时带来 ACP transport 与自持会话日志两项新设施——这两项计入 T 阶段，是给底座添的东西。
+Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为它同时带来 ACP transport 与官方 transcript 历史适配两项新工作；ACP transport 计入 T 阶段，是给底座添的能力。
+
+**P0 后校准（不重算总估算）**：
+
+- **减少**：主历史来源改为官方 `transcript_full.jsonl` + `session/list` + `session/load`，不再必须把自持日志设施、追加写与独立会话索引作为主路径交付；ACP 的多轮、工具、权限、图片、取消和 usage 已用真实模型验证，协议探索与降级方案的不确定性显著下降，测试可直接使用真实录制。
+- **转移**：省下的工作量转为 `transcript_full` 四类 step 映射、包装剥离、media 还原、load 回放去重、两套 transform 与用量归一，以及反代探活、OAuth 守护、启动看门狗和进程树管理。账号反代采用集中服务端部署，避免把本地 sidecar 管理计入 P1。
+- **结论**：4.3 的阶段小时、轮次与提交数保持不变；T/P1/P2 的内部构成按上述变化执行，剩余风险主要是 transcript 版本漂移与附录 A 的未验证项，而不是「ACP 能否工作」。
 
 ### 4.4 平台化的控制手段
 
@@ -703,23 +765,31 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
 
 **Antigravity 接入相关**
 
-| # | 风险 | 影响 | 缓解 |
+| # | 风险 / 实测状态 | 影响 | 缓解 / 当前结论 |
 |---|---|---|---|
-| R1 | 国内网络可达性：API key 通道的默认端点直连超时【实测】；订阅通道的推理端点可达性未测【待P0】 | 阻塞 P0 与所有国内用户 | P0 两条通道都测；5.2 的网络方案 |
-| R2 | `auto` 模式在 Windows 要求 Win11 24H2 + 2026-08 更新 + 个人账号 + terminal sandbox；商业 / 企业账号不可用【文档】 | 部分用户没有全自动档 | 能力探测后降级并提示 |
-| R3 | 协议漂移：CLI 三周 14 版，默认自动更新；`session/fork`、会话列表、`set_config_option` 不在公开 schema | 升级后断裂 | 照政策的升级门禁：记录 `--version` 与 `agy acp --help`，T7 用真实 fixture 锁，不追新；设置 `AGY_CLI_DISABLE_AUTO_UPDATE=true`【待P0】；设置页把当前版本与已验证基线对比 |
-| R4 | 会话库是未文档化的 SQLite，仓库也没有 SQLite 引擎【盘点】 | 历史读取脆弱 | 2.10 自持日志；SQLite 只读列为 P4 可选项 |
-| R5 | 订阅通道的凭据在系统凭据管理器【文档】 | — | MindCraft 不读凭据本体，只用 `agy login --status`；API Key 不落明文 |
-| R6 | ACP 不能列出 / 恢复 App 与 IDE 的会话（`-32002`）【文档】 | 外部会话不可见 | 界面说明；MindCraft 自持会话索引 |
-| R7 | SDK 是 Alpha | — | 不采用 |
-| R8 | ACP 下是否上报 usage / cost 官方未说明；【非官方】称有「exact token usage」 | 可能没有 token 统计 | P0 必测；缺失时不展示，不估算 |
-| R9 | API key 模式的功能边界（仅本地会话；`agy models`、`agy usage` 在该模式下的输出未知） | 模型列表与配额展示可能不可用 | P0 实测；不可用时模型列表退化为手工输入 |
-| R10 | 【非官方】stream-json 引擎曾因 `--agent` 被按 4× 计配额后回滚 | 走套餐账号时配额策略可能再变 | ACP 引擎不传 `--agent`；用量以 `agy usage` 实测为准 |
-| R11 | 两条鉴权通道切换时是否互相影响（`settings.json` 的 `modelProvider` 是否影响订阅通道） | 切换后不可用 | P0 实测；设置页切换前提示 |
-| R12 | 本文的协议细节都来自文档与公开 schema，未经 agy 实测 | 设计可能落空 | 一切以 P0 为准；附录 A 列出每个设计点对应的实测项 |
-| R14 | 长驻进程稳定性：一个 `agy acp` 进程服务多会话时的资源与串扰；`--process-per-session` 的隔离与回收策略不明 | 单会话崩溃波及全部会话 | P0 对比两种模式；run ownership 与重连按 claude 侧的 `runId` 模型 |
-| R15 | 公开 schema 是 npm 包 0.4.5 的版本，不是 agy 的实现 | 扩展方法与字段名可能不同 | P0 录制 `initialize` 响应与全部往返；T7 用真实 fixture |
-| R22 | 渠道体系没有 `gemini` 这个 `apiFormat`；网关没有 Gemini 入口 | 选项 B 需要两侧排期 | 已降为可选增强，不阻塞；P0 的端点抓包作为接口清单 |
+| R1 | 官方 Google 端点国内不可直达；**账号反代链路已实测可用**，真实官方端点仍未验证 | 官方直连仍可能不可用，但不阻塞反代主路径 | 主路径用集中反代；发送前探活；AI Studio 官方 key 仅可选 |
+| R2 | `auto` 在本机 ACP 不可用，`set_mode(auto)` → **-32602**【已实测】 | 展示 auto 会直接报错 | UI 只提供 default / accept-edits / plan |
+| R3 | CLI 迭代快、自动更新检查 TTL **15 分钟**，P0 未找到关闭开关 | 协议可能漂移，能力缓存过期 | 能力缓存不超过 15 分钟；记录版本/help/initialize；T7 用真实 fixture 锁协议，不追新 |
+| R4 | 每会话 SQLite 是 WAL + protobuf，仓库无 SQLite 引擎【实测】 | 解析成本高且脆弱 | **已由官方 `transcript_full.jsonl` 解除**；不解析 protobuf，列表用 `session/list` |
+| R5 | agy 文档称凭据在 keyring，但 P0 静态线索显示也可能落文件；真实登录态落盘位置未验证 | 登录兼容检测不能假设存储形态 | MindCraft 不读凭据本体，只用 `login --status`；反代凭据由服务端管理 |
+| R6 | ACP 不能列出 / 恢复 App 与 IDE 的会话（`-32002`）【文档】 | 外部 App/IDE 会话不可见 | 界面说明；ACP/headless 同 CLI 数据目录会话用 `session/list` |
+| R7 | Python SDK 是 Alpha | — | 不采用 |
+| R8 | **已解决：ACP 确实上报用量**。位置为 `session/prompt.result.usage` 与 `usage_update._meta.antigravity.turnUsage`；`used/size` 驱动上下文 | headless 与 ACP total 口径不同，混用会错算 | 按 2.13 分通道归一；headless 当轮取 step，ACP 当轮取 result |
+| R9 | API key 模式的 `agy models` / `agy usage` 行为曾与登录态耦合 | 模型列表与配额展示可能不可用 | 模型列表改从 ACP `session/new` 获取（实测 25 个）；配额按实际通道降级，不伪造 |
+| R10 | 【非官方】stream-json 引擎曾因 `--agent` 被按 4× 计配额后回滚 | 走套餐账号时配额策略可能再变 | ACP 引擎不传 `--agent`；以真实 usage 与反代计数为准 |
+| R11 | 反代、AI Studio key、agy 订阅登录之间的切换行为未完整实测 | 切换后可能不可用 | 设置页明确三套状态；发送前重新判定就绪，不只在启动时判定 |
+| R12 | 核心 ACP 路径已实测，但仍有未验证面（见下） | 未验证功能不得写成已支持 | 附录 A 逐项标注；未验证项保持 feature flag / 后续阶段 |
+| R14 | `--process-per-session`、多 agy 并发、崩溃恢复未实测 | 进程隔离与重连策略仍不确定 | 首版采用受控长驻进程模型；并发与崩溃恢复列专项测试 |
+| R15 | 公开 schema 不是 agy 完整实现 | 仅按 schema 开发会漏扩展事件 | 以 P0 真实 `initialize` 与往返回放为准；未知 update 容忍透传 |
+| R22 | 渠道体系没有 `gemini` 这个 `apiFormat`；网关没有 Gemini 入口 | 网关增强需要两侧排期 | 主路径只需自定义端点 + key，不依赖网关改造 |
+| R23 | **未就绪 headless 会挂起并弹 OAuth**：10 种组合全部如此，stdout 为零，与文档相反 | 会话卡死、反复弹浏览器 | 未就绪绝不 spawn；transport 内置 OAuth 守护（stderr 命中即杀进程树、标记配置、不重试） |
+| R24 | 曾出现间歇性启动挂起，连 `--version` 都无输出，成因未定 | 探测与会话可能无响应 | 启动后 N 秒无输出看门狗 + 杀进程树 + 可读错误 |
+| R25 | headless 每轮 ≥1–2 个进程（CLI + 内嵌 language server），ACP 也需进程树管理 | 只杀根进程可能遗留子进程 | cancel 后按进程树杀兜底；运行态与 `runId` 对齐 |
+| R26 | 反代不可达时 agy 重试到 `--print-timeout`（exit 3），不退回登录 | 用户长时间等待后才看到错误 | **发送前先探活反代**，失败立即报错；headless 默认 30s timeout |
+| R27 | 反代为非官方第三方接入：服务条款/账号风控、无签名二进制、OAuth token 明文、默认绑定全网卡 | 集中部署有合规与凭据泄漏风险 | 内部使用、不公开；受控监听、管理鉴权、最小权限与凭据保护；产品化前法务/商务评估（反代报告 §8） |
+| R28 | agy 默认模型基名在反代上未必存在；思考档位未稳定传到上游（成因未复核） | 默认对话可能 400，模型/档位行为不一致 | 配 `fork:true` 别名或显式选模型；模型兼容性列入冒烟，不把档位行为写成保证 |
+
+**仍未验证项（按 `plan-deltas.md` §9 保留）**：elicitation（`ask_question` 表单）、`session/fork`、子代理、`accept-edits` 完整行为、`--dangerously-skip-permissions`、`--json-schema`、并发多 agy；真实官方端点（非反代）、登录态落盘位置（文件 vs 密钥链）、无控制台 spawn 时未认证 headless 是否快速失败、间歇性启动挂起成因；反代思考档位传递问题未专项复核。
 
 **底座平台化相关**
 
@@ -735,29 +805,20 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
 
 ### 5.2 需要用户决定或协助的事项
 
-**网络 / 端点方案（单列，P0 前置）**
+**网络 / 端点方案（已决定并完成本机实测）**
 
-| 选项 | 适用通道 | 需要什么 | 客户端成本 | 风险 |
-|---|---|---|---|---|
-| E. 订阅账号登录 + 代理 | 订阅 | 一个可用的 Google 账号；可用代理 | 低（应用内登录） | 推理端点可达性【待P0】；账号所在地区是否有权使用 Antigravity 由用户自查 |
-| A. 自有 Google AI Studio Key + 代理 | API key | 一个 Key；可用代理 | 最低（spawn 已透传环境变量，设置页加一个可选的「代理地址」） | agy 是否遵循 `HTTPS_PROXY` 没有官方说明；【非官方】`dsh-bundle-antigravity-acp` 提供了「出网代理地址」设置，是正面旁证 |
-| B. 网关新增 Gemini 原生协议入口 | API key 的可选增强 | 网关团队排期；P0 抓包给出路径、鉴权头、SSE 清单 | 中（新增 `apiFormat: gemini`） | 兼容面随 agy 版本变化 |
-| C. 第三方 Gemini 协议中转 | API key 的兜底 | 无 | 零 | 密钥交给第三方 |
-| D. 本地协议转换代理 | — | — | 最高 | 不做 |
+主路径采用**服务器集中部署的账号反代（CLIProxyAPI）**：登录一次、按人/按机器发 key，供用户多台机器与员工内部使用，不对外公开；多账号轮询用于额度扩容。MindCraft 客户端只需自定义端点 + key。AI Studio 官方 key 为可选项；本地 sidecar 为个人用户备选；网关 Gemini 原生入口仍为可选增强。管理界面先用反代自带管理页，未来若自研放 mindcraft-web 的 admin 模块。详见 2.12。
 
-**建议**：P0 把 E 与 A 两条都测，确认两条鉴权通道各自在国内网络下怎么跑通；B 作为可选增强另行排期，不绑定本次交付；C 零成本保留。需要用户确认：P0 用哪几条，以及是否推动 B。
+**后续仍需决定或协助**
 
-**其它事项**
-
-1. **本机安装 `agy`**：P0 的前置条件。官方脚本 `irm https://antigravity.google/cli/install.ps1 | iex`，装到 `%LOCALAPPDATA%\agy\bin`。需要用户授权安装。
-2. **开发用凭据**：一个 Gemini API Key（API key 通道）；一个可用于登录的 Google 账号（订阅通道）。
-3. **权限确认的顺序**：建议 P2 先对所有权限请求自动拒绝，P4 再做确认卡片。
-4. **会话历史策略**：自持日志（推荐）还是只读 SQLite，P0 出结论后二选一。
-5. **合并与基线**：请指挥会话在 develop 合并与更名完成后给出全量基线数字。
-6. **是否补做 Codex 相似度盘点**：建议补做一次小范围的（只比 `cliTransport`、`cliCapabilities`、panel state 三处，约 1 个会话），用来定 Codex 的收敛深度。
-7. **验收协助**：真实网络环境下的冒烟；统一验收的窗口。
-8. **品牌素材**：现有 iconfont 里没有 Gemini / Antigravity / Google 相关的图标类，需要新增素材。
-9. **顺带发现的缺口**（不阻塞，建议随 P0.5a 一并修）：`agent.codeBuddyDesc` 这个 i18n key 在注册表里被引用并被契约测试锁定，但两个 locale 文件里都不存在。
+1. **集中服务器部署与分发**：生产服务器、受控监听、管理鉴权、上游代理、OAuth 凭据文件权限与备份、按人/机器的 key 签发/吊销流程；产品化前完成法务/商务评估。
+2. **本地 sidecar 是否纳入后续版本**：个人用户无集中服务器时的备选，需另行评估二进制获取、进程托管和凭据保护，不阻塞 P1。
+3. **权限界面节奏**：P2 先完成 allow/deny 不挂起链路，P4 完善权限卡片与「本会话不再询问」。
+4. **合并与基线**：请指挥会话在 develop 合并与更名完成后给出全量基线数字。
+5. **是否补做 Codex 相似度盘点**：建议补做一次小范围盘点（只比 `cliTransport`、`cliCapabilities`、panel state 三处，约 1 个会话），用来定 Codex 的收敛深度。
+6. **验收协助**：真实反代服务下的多机/多用户冒烟与统一验收窗口。
+7. **品牌素材**：现有 iconfont 里没有 Gemini / Antigravity / Google 相关的图标类，需要新增素材。
+8. **P0 后续补测（不阻塞主路径）**：真实官方端点、订阅登录态、并发与崩溃恢复，以及附录 A 标注的其它未验证项。
 
 ### 5.3 需要用户拍板的平台化取舍点
 
@@ -789,118 +850,158 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
 **Antigravity**
 
 9. 设置页可探测 / 配置 `agy` 路径，健康检查含版本展示与已验证基线对比；未安装时有安装指引。
-10. 两条鉴权通道各自可跑通一轮对话；设置页写明两者的计费区别、配额来源与功能差异；`agy login --status` 的检测结果可见；应用内登录可用（【待P0】确认可行后）。
-11. 新建 antigravity 会话：流式文本、思考卡、工具卡、图片输入、中止、续聊全链路可用；长驻进程崩溃后会话可恢复，不出现永久「运行中」。
-12. 侧栏会话管理（列表 / 删除 / 重命名 / 标题提取）对 antigravity 会话生效；重启应用后历史可恢复且续聊不分叉。
-13. token 统计按 2.13 的口径展示；agy 不提供的量不显示；任何数字都不估算。
+10. 账号反代主路径可跑通：自定义端点 + key、探活失败立即报错、agy 无需本机 OAuth；AI Studio key 可选配置；订阅登录状态可检测且不与反代登录态混淆。界面如实说明计费与凭据归属，不做应用内 Google OAuth 主流程。
+11. 新建 antigravity 会话：流式文本、思考卡、工具卡、图片输入、allow/deny 权限链路、取消、续聊全链路可用；长驻进程崩溃后会话可恢复，不出现永久「运行中」。
+12. 侧栏会话管理基于 `session/list` 生效；历史从 `transcript_full.jsonl` 恢复，`session/load` 回放不重复；重启应用后历史可恢复且续聊不分叉。
+13. token 统计按 2.13 的口径展示；headless 与 ACP total 不混用；ACP `used/size` 驱动上下文；任何数字都不估算。
 14. `mindcraft-orchestrator` 可 send / wait / stop / rename / delete antigravity 会话；claude / codex 指挥会话的既有回退与歧义行为与 `develop` 逐项一致。
 15. 共享 ACP 层不含 agy 专属逻辑，T7 用 P0 的真实录制护航。
 16. `docs/provider-runtime-dependency-policy.md` 增加 Antigravity 决策行与 ACP transport 的说明；`docs/agent-architecture.md` §4.1 / §4.2 增加 Antigravity 的数据归属。
 
-## 附录 A：P0 协议实测清单（计划）
+## 附录 A：P0 协议实测清单与结果（两阶段完成）
 
-> 执行方：会话「Antigravity P0实测」，报告写入 `docs/local/antigravity-p0/report.md`，fixtures 写入 `tests/fixtures/antigravity/`（README 记录每个文件的录制条件与 agy 版本）。每项对应正文的一个设计点。
+> 实测版本：agy v1.5.31，Windows 11，2026-12-15。第一阶段报告 `docs/local/antigravity-p0/report.md`，第二阶段真实模型报告 `docs/local/antigravity-p0/report-phase2.md`，修订清单 `plan-deltas.md`。
+> 证据在 `docs/local/antigravity-p0/raw/` 与 `raw/phase2/`，均已脱敏；其中第一阶段 mock 的事件与请求由 agy 真实产生，但模型回复来自 mock。后续按报告 §11/§12 的归档建议整理到 `tests/fixtures/antigravity/`，必须保留「真实模型 / mock」标注。
+> 状态口径：**完成** = 该项核心结论已实测；**部分完成** = 已覆盖主路径但仍有明确边界；**未验证** = 不得写成已支持。
 
 **环境与网络**
 
-| # | 目的 | 命令 / 做法 | 录制 | 要确认的结论 |
-|---|---|---|---|---|
-| A1 | 安装与版本 | `irm https://antigravity.google/cli/install.ps1 \| iex`；`agy --version`；`agy --help`；`agy acp --help` | `version.txt`、`help.txt`、`acp-help.txt` | 实际安装路径、是否为独立 exe、flag 清单（含 `-r` 是否存在） |
-| A2a | 订阅通道的端点 | 代理下用订阅账号跑一轮对话，记录 agy 访问的域名与路径 | `endpoints-subscription.md` | 推理端点是否直连可达、是否需要代理（R1） |
-| A2b | API key 通道的端点 | 代理下用 API key 跑一轮对话，记录域名、路径、鉴权头、SSE 形态 | `endpoints-apikey.md` | agy 是否遵循 `HTTPS_PROXY` / `NO_PROXY`；调用面清单（选项 B 的接口清单） |
-| A3 | 自动更新 | 设置 `AGY_CLI_DISABLE_AUTO_UPDATE=true` 后观察 | `auto-update.md` | 该变量是否生效、是否影响功能 |
+| # | 目的 | 状态 | 实测结论 / 剩余边界 |
+|---|---|---|---|
+| A1 | 安装与版本 | **完成** | v1.5.31 单文件 exe、Google 签名；安装于 `%LOCALAPPDATA%\agy\bin\agy.exe`；`-r/--resume` 存在；help 在 stderr；acp flag 已录制 |
+| A2a | 订阅通道的端点 | **部分完成** | 反代到 Pro 订阅账号的全链路已通，agy 模型流量无需直连 Google；真实官方端点直连行为未验证 |
+| A2b | API key 通道的端点 | **完成（反代 / mock）** | `POST /v1beta/models/<基名>:streamGenerateContent?alt=sse`、`x-goog-api-key`、SSE 与工具两跳已录；基址不带 `/v1beta`。官方 AI Studio 端点未验证 |
+| A3 | 自动更新 | **部分完成** | 检查 TTL 15 分钟已确认；未找到关闭开关，`AGY_CLI_DISABLE_AUTO_UPDATE` 不作为可用假设 |
 
-**鉴权：API key 通道**
+**鉴权：API key / 反代通道**
 
-| # | 目的 | 做法 | 录制 | 结论 |
-|---|---|---|---|---|
-| B1 | `modelProvider` 生效方式 | 分别只设 `GEMINI_API_KEY`、加 `--settings '{"modelProvider":"gemini"}'`、ACP `authenticate{methodId:'gemini-api-key'}`、写 `settings.json` | 每种的输出 | 四条路径哪些可用（决定 2.11） |
-| B2 | 未认证行为 | 无 Key 无登录态运行 | 输出与退出码 | 错误形态（headless 退出码、ACP `-32000`） |
-| B4 | 自定义端点 | 设 `GOOGLE_GEMINI_BASE_URL` 指向本地记录型服务 | 请求样例 | 端点变量是否生效、请求路径与头 |
-| B5 | API key 模式边界 | `agy models`、`agy usage --json` | 输出 | 该模式下模型列表与配额的可用性（R9） |
+| # | 目的 | 状态 | 实测结论 / 剩余边界 |
+|---|---|---|---|
+| B1 | `modelProvider` 生效方式 | **完成** | headless 用会话级 `--settings`；ACP 只需 `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL`，`authenticate` 可省；不写 settings.json |
+| B2 | 未认证行为 | **完成** | 未登录非 key 模式的 10 种 headless 组合均打印 OAuth 链接并挂起、stdout 零输出；ACP `session/new` 返回 -32000 且不弹 OAuth |
+| B4 | 自定义端点 | **完成** | `GOOGLE_GEMINI_BASE_URL` 已分别对 mock 与反代验证；反代不可达会重试到 timeout，必须发送前探活 |
+| B5 | API key 模式边界 | **部分完成** | ACP `session/new` 可直接提供 25 个模型；`agy usage` / `agy models` 与登录态、反代能力相关，配额不能假定可查 |
 
-**鉴权：订阅账号通道**
+**鉴权：agy 订阅登录（兼容项）**
 
-| # | 目的 | 做法 | 录制 | 结论 |
-|---|---|---|---|---|
-| B3 | 登录态检测 | 已登录、未登录、凭据过期三种状态下跑 `agy login --status` | 输出与退出码 | 检测信号是否稳定 |
-| B6 | 应用内登录的机器形态 | spawn `agy login --no-browser`，记录 stdout / stderr | `login-no-browser.txt` | URL 与提示语的格式、等待授权码的输入方式、超时；授权码与回调 URL 是否都能通过 stdin 接受 |
-| B7 | 登录的结果形态 | 完成一次登录；再做一次取消与一次超时 | 输出与退出码 | 成功 / 取消 / 超时各自怎么表现（2.11 的应用内登录依据） |
-| B8 | 登出 | `agy logout` 后跑 `agy login --status` 与一轮对话 | 输出 | 登出后两条通道的表现 |
-| B9 | ACP 复用登录态 | 已登录状态下 `authenticate{methodId:'oauth-personal'}`，不触发浏览器流程 | 往返 | 是否复用缓存凭据 |
-| B10 | 订阅账号下的模型与配额 | `agy models`、`agy usage --json`；开关 `useG1Credits` | 输出 | 模型清单、配额字段形态（设置页配额展示的依据） |
-| B11 | 账号类型的影响 | 确认本机账号是个人还是商业 / 企业 | 记录 | 对 `auto` 模式与 `unsandboxed` 规则的影响（R2） |
-| B12 | 两通道切换 | 先启用订阅通道再切 API key 通道，再切回 | 每步的输出 | `modelProvider` 是否影响订阅通道（R11） |
+| # | 目的 | 状态 | 实测结论 / 剩余边界 |
+|---|---|---|---|
+| B3 | 登录态检测 | **部分完成** | 未登录时 `agy login --status` exit 1、快速返回；已登录与过期状态未验证。反代登录后该命令仍为未登录，属两套状态 |
+| B6 | 登录的机器形态 | **部分完成** | OAuth URL、PKCE S256、授权码回调页与粘贴码形态已录；完整 `--no-browser` 成功流程未执行 |
+| B7 | 登录成功 / 取消 / 超时 | **未验证** | P0 约束下未执行 `agy login` |
+| B8 | 登出 | **未验证** | 未执行 `agy logout` |
+| B9 | ACP 复用 agy 缓存登录态 | **未验证** | 仅验证反代/key 鉴权；`oauth-personal` 复用未测 |
+| B10 | 订阅账号下模型与配额 | **未验证（agy 登录态）** | 反代已识别 Pro 账号，但 `agy usage` 的真实登录态输出与 `useG1Credits` 未测；反代无 Antigravity 配额提供方 |
+| B11 | 账号类型对 auto 的影响 | **部分完成** | 反代绑定账号识别为 Pro；本机 ACP auto 不可用已确认，headless auto / 沙箱本体未单独验证 |
+| B12 | 三条鉴权路径切换 | **未验证** | 不做静默切换；发送前重新判定就绪 |
 
 **ACP 握手与会话**
 
-| # | 目的 | 做法 | 录制 | 结论 |
-|---|---|---|---|---|
-| C1 | 握手 | 最小 node 脚本 spawn `agy acp`，`initialize` | `acp-initialize.json` | `protocolVersion`、`agentCapabilities`（`loadSession`、`promptCapabilities.image`）、`authMethods`、`_meta` 扩展 |
-| C2 | 一轮对话 | `session/new` → `session/prompt` → 收齐 `session/update` → 响应 | `acp-basic.jsonl`（完整往返） | 事件顺序、文本是否增量、`stopReason`、usage 报在哪里 |
-| C3 | 图片输入 | prompt 带 `image{data,mimeType}` | `acp-image.jsonl` | 是否接受、模型是否识别图片内容 |
-| C4 | 工具调用 | 让模型读文件、改文件、跑命令 | `acp-tools.jsonl` | `tool_call` / `tool_call_update` 的字段形态 |
-| C5 | 思考与计划 | 触发 `agent_thought_chunk`、`plan` | `acp-thought.jsonl` | 增量形态与字段 |
-| C6 | 续聊 | `session/load` 同一 `sessionId` | `acp-resume.jsonl` | 是否不回放历史；加载不存在 / App 会话时的 `-32002` |
-| C7 | 模式与模型 | `session/set_mode`、`session/set_model`、`set_config_option` | `acp-mode-model.jsonl` | 各方法的参数名、可选值、是否生效 |
-| C8 | 中止 | turn 进行中 `session/cancel` | `acp-cancel.jsonl` | 收尾事件形态、挂起权限请求是否需回 `cancelled` |
-| C9 | 权限请求 | `default` 模式下触发需批准的操作 | `acp-permission.jsonl` | `session/request_permission` 的 options 形态；挂起时 turn 的表现 |
-| C10 | 进程模型 | 默认与 `--process-per-session` 各开多个 session | `acp-process-model.md` | 进程数、空闲回收、单会话崩溃的影响面（R14） |
-| C11 | 进程崩溃恢复 | 运行中杀掉 agy 进程后重启并 `session/load` | 记录 | 恢复是否可行、未落盘内容是否丢失 |
+| # | 目的 | 状态 | 实测结论 / 剩余边界 |
+|---|---|---|---|
+| C1 | 握手 | **完成** | protocolVersion 1、image=true、load/list/fork 等 sessionCapabilities、authMethods 与 `_meta.antigravity` 已录 |
+| C2 | 一轮 / 多轮对话 | **完成** | 多轮上下文、长回复分片、`end_turn`、usage_update 与 prompt result 已录 |
+| C3 | 图片输入 | **完成** | base64 image block 被真实模型正确识别；原图落 `.user_uploaded/` |
+| C4 | 工具调用 | **完成** | read/edit/execute、toolCallId、rawInput/rawOutput、locations、diff content、completed/failed 已录 |
+| C5 | 思考与计划 | **完成** | `agent_thought_chunk` 存在；plan 输出是普通文本，无专门 plan 通知 |
+| C6 | 续聊 | **完成** | `session/load` 回放用户/回复/思考且上下文完整；不存在 id → -32002。App/IDE 会话仍未覆盖 |
+| C7 | 模式与模型 | **完成** | set_mode/set_model/set_config_option 已录；auto → -32602；通知可同步 UI |
+| C8 | 中止 | **完成** | 权限挂起、无产出、有产出三种取消均录；prompt 返回 `stopReason:cancelled`，有产出后可带 usage |
+| C9 | 权限请求 | **完成** | options 只有 allow_once/reject_once；允许与拒绝路径均实测；未决时 turn 挂起、其它方法可应答 |
+| C10 | 进程模型 | **部分完成** | headless 每轮 ≥1–2 进程、进程树要求已确认；`--process-per-session`、多 agy 并发与隔离未验证 |
+| C11 | 进程崩溃恢复 | **未验证** | load 本身已验证，但「杀掉运行中 agy 后重启恢复」未单独实测 |
 
 **用量**
 
-| # | 目的 | 做法 | 录制 | 结论 |
-|---|---|---|---|---|
-| D1 | usage 位置 | 从 C2–C4 的往返里找 usage | 标注在 fixture README | ACP 下是否有 usage、报在 `_meta` 的哪个键 |
-| D2 | 口径 | 对比多轮的 usage 数值 | `usage-samples.json` | `input_tokens` 是否含 `cache_read_tokens`；`output_tokens` 是否含 `thinking_tokens`；每轮值还是累计（2.13） |
+| # | 目的 | 状态 | 实测结论 / 剩余边界 |
+|---|---|---|---|
+| D1 | usage 位置 | **完成** | ACP：`session/prompt.result.usage` + `usage_update._meta.antigravity.turnUsage`；headless：step 与 result |
+| D2 | 口径 | **完成** | headless total 不含缓存读且 result 累计；ACP totalTokens 含缓存读且 result 为本轮；used==totalTokens，size=1048576 |
 
 **会话落盘**
 
-| # | 目的 | 做法 | 录制 | 结论 |
-|---|---|---|---|---|
-| E1 | 库位置 | 运行后查找 `%APPDATA%`、`%LOCALAPPDATA%`、`~/.gemini` 下新增的文件 | `storage-location.md` | SQLite 文件路径、journal 模式 |
-| E2 | 表结构 | 用只读方式打开，导出 schema | `storage-schema.sql` | 表、消息体编码（JSON 还是 blob） |
-| E3 | 并发只读 | agy 运行中用只读连接查询 | 记录 | 是否可行（R4 的备选方案依据） |
-| E4 | `agy conversations list` | 带 `--limit`、`--sort`，尝试 `--json` | `conversations-list.txt` | 输出字段、是否支持 JSON |
-| E5 | 会话可见范围 | 两条通道产生的会话是否同库；headless 产生的会话能否被 ACP `session/load`；App / IDE 会话是否同库 | 记录 | 各表面的会话是否互通（R6） |
+| # | 目的 | 状态 | 实测结论 / 剩余边界 |
+|---|---|---|---|
+| E1 | 库位置 | **完成** | 每会话 WAL SQLite、摘要库、brain 下 transcript/transcript_full 与 `.user_uploaded/` 已定位 |
+| E2 | 表结构 | **完成** | 摘要库与每会话库 schema 已只读导出；每会话 payload 为 protobuf blob；首版不解析 |
+| E3 | 并发只读 | **部分完成** | `mode=ro` + busy_timeout 可用，WAL 只读会创建/更新 `-shm`，不能用 immutable=1；与长时间运行中的 agy 并发压力未测，主路径直接读 transcript |
+| E4 | `agy conversations list` | **完成** | ID/SIZE/MODIFIED/STATUS/TITLE 已录；ACP `session/list` 字段与不过滤 cwd 行为也已录 |
+| E5 | 会话可见范围 | **部分完成** | `session/list` 可列全量 CLI 会话，transcript 可读；App/IDE 会话仍不能假定可列出或恢复，多目录 cwd 归属未专项验证 |
 
 **headless 对照**
 
-| # | 目的 | 命令 | 录制 | 结论 |
-|---|---|---|---|---|
-| F1 | 三种输出格式 | `agy -p "<prompt>" --output-format text` / `json` / `stream-json` | `basic-text.txt`、`basic-json.json`、`basic-stream.jsonl` | 信封是扁平还是嵌套；事件全集 |
-| F2 | 续聊 | `--conversation <id>`、`-c` | `resume-stream.jsonl` | 是否延续上下文、`conversation_id` 是否不变 |
-| F3 | 图片 | stdin stream-json 发 image block | `image-attempt.jsonl` | 确认被拒（exit 1） |
-| F4 | 软拒绝 | `default` 模式下让模型跑命令 | `soft-deny.jsonl` | stderr 提示内容、turn 是否继续 |
-| F5 | 沙箱可用性 | 本机 `auto` 模式是否可用 | `auto-mode.md` | 2026-08 更新与 sandbox 状态（R2） |
+| # | 目的 | 状态 | 实测结论 / 剩余边界 |
+|---|---|---|---|
+| F1 | 三种输出格式 | **完成** | text/json/stream-json 均有录制；stream-json 为嵌套事件，含 init/step_update/result |
+| F2 | 续聊 | **完成** | `--conversation` 与 `-c` 同 id、上下文延续；step 本轮、result 累计；resume 插入 system_message |
+| F3 | 图片 | **完成** | stdin 图片块 `ERROR` + exit 1，确认必须走 ACP |
+| F4 | 软拒绝 | **完成** | `result.denied_actions` + 空 response + exit 0 + stderr 提示，不能靠 tool_info.error 或退出码 |
+| F5 | 沙箱 / auto | **部分完成** | ACP auto → -32602 已确认；headless auto 与沙箱本体未单独实验 |
 
 **稳定性**
 
-| # | 目的 | 做法 | 录制 | 结论 |
-|---|---|---|---|---|
-| G1 | 长任务 | 跑 10 分钟以上的任务 | 记录 | 是否有超时、断流 |
-| G2 | 配额耗尽 | （若可行）触发限额 | `quota-exhausted.jsonl` | 错误形态，用于界面提示 |
+| # | 目的 | 状态 | 实测结论 / 剩余边界 |
+|---|---|---|---|
+| G1 | 长任务 | **未验证（10 分钟阈值）** | 已录长输出与 62 秒 plan 回合；10 分钟以上任务未测。间歇性启动挂起发生过，成因未定 |
+| G2 | 配额耗尽 | **未验证** | 未触发限额；反代也无套餐剩余额度提供方 |
 
-## 附录 B：ACP → 统一消息模型映射【推断，待P0 校准】
+**`plan-deltas.md` §9 保留的未验证项**：elicitation（`ask_question` 表单）、`session/fork`、子代理、`accept-edits` 完整行为、`--dangerously-skip-permissions`、`--json-schema`、并发多 agy；真实官方端点、登录态落盘位置、无控制台 spawn 时未认证 headless、间歇性启动挂起成因；反代思考档位传递未专项复核。
 
-输出与 WorkBuddy 的事件转换同构（`assistant` / `item.*` / `turn.completed` / `system`），渲染端沿用同一套卡片处理。
+## 附录 B：ACP → 统一消息模型映射【P0 实测校准，agy v1.5.31】
 
-| ACP 事件 | 归一事件 |
+输出与 WorkBuddy 的事件转换同构（`assistant` / `item.*` / `turn.completed` / `system`），渲染端沿用同一套卡片处理。`acpSessionTransform` 与 headless 解析分开，未知 update 类型容忍透传并记录，不把协议扩展当成错误。
+
+### B.1 实测的 10 种 `session/update`
+
+| `sessionUpdate` | 归一处理 |
 |---|---|
-| `agent_message_chunk`（text） | `{type:'assistant', message:{content:[{type:'text', text}]}}`，按增量逐条追加 |
-| `agent_thought_chunk` | `{type:'item.updated', item:{type:'reasoning', text}}` |
-| `tool_call`，`kind=execute` | `item.started` + `command_execution`（`call_id = toolCallId`） |
-| `tool_call`，`kind=edit` / `delete` / `move` | `item.started` + 文件变更卡（带 `locations` 与 diff 内容） |
-| `tool_call`，其它 kind | `item.started` + `function_call` |
-| `tool_call_update`，`status=completed/failed` | `item.completed`，按状态回填输出与失败标记 |
-| `plan` | todo / 计划项（P4 深化） |
-| `current_mode_update` | `system` 模式变更提示 |
-| `session/prompt` 响应 `stopReason=end_turn` | `turn.completed{success:true}` |
-| `stopReason=cancelled` | `turn.completed{success:false, subtype:'aborted'}` |
-| `stopReason=refusal/max_tokens/max_turn_requests` | `turn.completed{success:false}` + error item |
-| JSON-RPC error `-32000` / `-32002` / 其它 | `system/error`（打码后）+ `turn.completed{success:false}` |
-| `session/request_permission` | P2：自动拒绝并落 system 提示；P4：权限卡片 |
+| `available_commands_update` | 更新 slash command / capability 元数据，不生成聊天消息 |
+| `usage_update` | `used/size` 更新上下文；回合末从 `_meta.antigravity.turnUsage` 生成 turn-final metrics |
+| `session_info_update{title}` | 更新会话标题，不生成普通消息 |
+| `current_mode_update{currentModeId}` | 同步当前 run_mode，可生成轻量模式变更提示 |
+| `config_option_update{configOptions}` | 同步 model、thought_level、mode 选择器与当前值 |
+| `agent_message_chunk` | 实时 turn：按 `messageId:"step-n"` 聚合文本 delta 为 assistant 消息；load 回放：一整条历史回复，标 `_historyReplay`，不重复追加 |
+| `agent_thought_chunk` | 映射 reasoning / thinking 卡；load 回放时同样标历史 |
+| `tool_call` | `item.started/updated`，`call_id = toolCallId`；保存 `name`、`args`、`kind`、`title`、`locations`、`rawInput` 与 status |
+| `tool_call_update` | 按同一 `toolCallId` 更新状态；completed/failed 时回填 `rawOutput` 与 `content[]` |
+| `user_message_chunk` | load 回放的用户原文（无 `<USER_REQUEST>` 包装），标 `_historyReplay`；与 transcript/内存用户消息去重 |
+
+### B.2 工具卡字段
+
+| agy 形态 | 统一工具卡 |
+|---|---|
+| `kind:'execute'` | `command_execution`；命令优先取 `rawInput` / `args`，输出取 `rawOutput` 或 text content |
+| `kind:'edit'` | 文件变更卡；`locations[].path` 提供路径，`content:[{type:'diff',path,newText}]` 直接渲染 diff |
+| `kind:'read'` 及其它 kind | 读文件或通用 `function_call` 卡；`name` / `args` / `title` 作标题与参数，`rawInput` 保留原始输入 |
+| `status:pending/in_progress` | 工具运行中或等待权限；权限 pending 不得被误判为失败 |
+| `status:completed` | `item.completed`；输出可来自 `rawOutput` 或 `{type:'content',content:{type:'text',text}}` |
+| `status:failed` | 工具失败；权限拒绝的 rawOutput/content 是拒绝说明，回合仍可能 `end_turn`，不自动等同整轮失败 |
+
+注意：进行中与完成时的路径分隔符可能不同；工具关联只用 `toolCallId`，不要用路径或工具名配对。
+
+### B.3 会话方法、权限与终态
+
+| ACP 方法 / 结果 | 处理 |
+|---|---|
+| `initialize` | 读取 protocolVersion、agentCapabilities、authMethods 与 `_meta.antigravity`，不通过试跑探测能力 |
+| `session/new` / `session/load` result | 绑定 sessionId，读取 models、modes、configOptions；load 的通知按 B.1 的历史回放处理 |
+| `session/list` | 建会话索引；自行按 cwd 过滤，agy 标题可沿用 |
+| `session/request_permission` | 权限卡只有「允许 / 拒绝」；应答 `result:{outcome:{outcome:'selected',optionId:'allow'|'deny'}}`。没有 always；会话级免再问由 MindCraft 策略实现 |
+| `session/cancel` | 发送取消通知并清理挂起权限，prompt 最终返回 `stopReason:'cancelled'`；进程树杀仅作兜底 |
+| `stopReason:'end_turn'` | `turn.completed{success:true}`；权限拒绝导致的 failed 工具不必然推翻整轮成功 |
+| `stopReason:'cancelled'` | `turn.completed{success:false,subtype:'aborted'}`；有产出后可带 usage，无产出时可能没有 usage |
+| `stopReason:'refusal'/'max_tokens'/'max_turn_requests'` | `turn.completed{success:false}` + error item（这些值来自 schema，未逐一实测） |
+| `-32000` | 凭据未就绪；不要触发 headless/OAuth 等待 |
+| `-32002` | 会话不存在；续聊失败按明确策略处理，不静默换绑 |
+| `-32602` | 非法或不可用模式（本机 auto 实测）；UI 不展示 auto |
+| plan 模式输出 | 普通 `agent_message_chunk` 文本；不要等待专门的 `plan` 类型通知 |
+
+### B.4 用量与 headless 软拒绝
+
+- ACP 当轮 usage 在 `session/prompt.result.usage`；回合末 `usage_update._meta.antigravity.turnUsage` 与之一致。`totalTokens = inputTokens + outputTokens + cachedReadTokens`，`used == totalTokens`，`size = 1048576`。
+- headless 当轮取最后一个 `step_update.usage`；`result.usage` 为会话累计。`total_tokens = input_tokens + output_tokens`，**不含缓存读**。详细 UI 映射见 2.13。
+- headless 软拒绝映射为权限提示：`result.denied_actions:[{action,display_name}]` + 空 response + exit 0 + stderr 说明；不是退出码错误，也不要求 `tool_info.error` 存在。
+- 官方历史恢复不经过实时 ACP 映射：另由 `historyReader` 读取 `transcript_full.jsonl`，处理 `USER_INPUT` / `PLANNER_RESPONSE` / `GENERIC` / `SYSTEM_MESSAGE`、包装标签与 media（见 2.10）。
 
 ## 附录 C：来源清单（2026-12-15 抓取）
 
@@ -922,12 +1023,19 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
 - npm readme：`pi-antigravity` 0.17.0、`@estebanforge/pi-antigravity-bridge` 1.23.3、`@ycodium-ai/agent-antigravity` 0.2.7729、`dsh-bundle-antigravity-acp` 2.1.3
 - npm 元数据：`@agentclientprotocol/sdk` 2.15.0、`@tencent-ai/codebuddy-code` 2.191.1
 
+**P0 两阶段与反代实测（agy v1.5.31，2026-12-15）**
+
+- 第一阶段：`docs/local/antigravity-p0/report.md`——安装/help/settings、未认证与 OAuth 形态、mock 请求与事件、目录、SQLite schema、文本 transcript。
+- 第二阶段：`docs/local/antigravity-p0/report-phase2.md`——经本机账号反代的真实模型：ACP 多轮/工具/权限/图片/取消/模式/load/list、headless 对照、transcript_full 与 usage 口径。
+- 逐项修订依据：`docs/local/antigravity-p0/plan-deltas.md`；原始脱敏录制：`docs/local/antigravity-p0/raw/` 与 `raw/phase2/`。
+- 账号反代：`docs/local/antigravity-proxy/report.md`——CLIProxyAPI v8.1.27 选型、部署、登录、四种协议验证、agy 15 次运行 0 OAuth、模型别名、网络与风险。
+
 **仓库与实测**
 
 - `docs/codebuddy-provider-plan.md` 及 WorkBuddy（原 CodeBuddy）源码、共享层、`orchestrator.js`、生产入口
 - 2026-12-15 的只读盘点，原始记录在 `docs/local/antigravity-eval/inventory.md`：全仓接线点（34 个源码文件 + 34 个测试文件）、既有共享设施、13 项公共骨架现状、横向能力矩阵、测试基础设施
 - 用户提供的本机网络与网关实测（2026-12-15）
-- 本机环境：`agy` 未安装、Node v22.11.0、Python 3.12.7、Electron 36.9.2
+- 本机环境：Node v22.11.0、Python 3.12.7、Electron 36.9.2；P0 前未安装 agy，现已安装并完成 v1.5.31 两阶段实测。
 
 ## 附录 D：变更记录
 
@@ -935,3 +1043,4 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
 - 2026-12-15 修订一（定位升级）：按用户要求把方案从「接一个 provider」改为「先把 codeHub 做成底座」。新增独立阶段 P0.5「codeHub 底座平台化」与「底座够扎实」的可验证定义；新增接入契约 `docs/provider-onboarding-guide.md`；新增 WorkBuddy 与 Codex 的收敛清单、平台化风险与取舍点；重排阶段并重算估算；鉴权改为双通道并重；网关 Gemini 入口降为 API key 通道的可选增强；P0 清单补订阅登录相关项。
 - 2026-12-15 已知未完成：Codex 与 WorkBuddy 的重复骨架相似度没有量化（盘点在会话结束时中止），`docs/local/antigravity-eval/inventory.md` 第 C 节与本文 1.12 标「待补」；Codex 的收敛深度在补齐之前只承诺档 1。
 - 2026-12-15 P0.5a 完成：T1/T2 以基线模式进门禁。实测修正两处盘点口径——① 跨 provider 引用比盘点多：除渲染端 codeBuddy→codeX（10 个目标文件 13 条 import）与 codeX→claudeCode（3 条）外，主进程还有 codexAgent.js 与 codebuddyAgent.js 各一条 require `./claude/orchestrator`，合计 18 条；② `agent.codeBuddyDesc` 双语词条已随更名提交补上，无需再修。T2 新发现真实 i18n 缺口：`codeX/HistorySidebar.vue` 引用 `agent.refreshList`/`agent.rename` 与实际词条 `chat.*` 错配（登记基线，P0.5d 清零）。T1 命名缺口新增登记 `ipcChannels.js` 的通道组常量（P0.5c 保留别名后再评估）。既有缺口修补：contract 模式纳入 25 个 codebuddy 测试文件（全绿）、通道扫描覆盖 CODEBUDDY 组（无新增硬错误）、orchestrator dep JSDoc 补 `deleteSessionArtifacts`/`peekRunRouting`。提交：631190c、df93541、9e6fb90、59ea9ee、a313900。
+- 2026-12-15 P0 两阶段实测回写：Status 改为「P0 实测完成（两阶段），待开发」。依据 `plan-deltas.md`、第一阶段 `report.md`、真实模型第二阶段 `report-phase2.md` 与反代报告，定案：① ACP 主通道经真实模型验证，headless 仅作探测/只读辅助；② 历史主路径改为官方 `transcript_full.jsonl` + `session/load` 回放 + `session/list`，自持日志降备选；③ 鉴权主路径改为服务器集中部署的账号反代（内部按人/机器发 key），AI Studio key 可选、订阅登录仅检测兼容；④ ACP/headless 用量位置与等式定稿；⑤ run_mode 仅 default/accept-edits/plan，权限只有 allow/deny；⑥ 补入 OAuth 守护、启动看门狗、反代探活、进程树与 15 分钟更新 TTL 等 transport 必备约束；⑦ 附录 A 改逐项实测结果，附录 B 按真实 ACP 事件校正，4.3 增加 P0 后校准但不重算总估算。
