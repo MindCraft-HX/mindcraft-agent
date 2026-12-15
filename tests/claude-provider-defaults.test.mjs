@@ -33,7 +33,7 @@ test('Claude provider defaults recover legacy config values without provider met
 
   assert.equal(result.selectedTier, 'opus')
   assert.equal(result.model, 'legacy-opus-model')
-  assert.equal(result.effortLevel, 'xhigh')
+  assert.equal(result.effortLevel, 'max')
 })
 
 test('Claude provider activation updates only the active chat and unsent drafts', () => {

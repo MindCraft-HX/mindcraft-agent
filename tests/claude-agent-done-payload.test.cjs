@@ -356,7 +356,7 @@ async function runSessionMetaReadWriteTest() {
 
   assert.deepEqual(await __test__.readClaudeSessionMeta(cwd, cliSessionId), {
     model: 'claude-sonnet-4-20250514',
-    effort: 'xhigh',
+    effort: 'max',
   })
 
   const metaPath = __test__.buildClaudeAgentDonePayload({ cwd, cliSessionId }).filePath.replace(/\.jsonl$/i, '.meta.json')
@@ -379,7 +379,7 @@ async function runSessionMetaLegacySidecarFallbackTest() {
 
   assert.deepEqual(await __test__.readClaudeSessionMeta(cwd, cliSessionId), {
     model: 'legacy-model',
-    effort: 'xhigh',
+    effort: 'max',
   })
 
   __test__.setSessionRegistryOptionsForTest(null)
