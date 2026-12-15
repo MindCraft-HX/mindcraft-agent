@@ -79,8 +79,12 @@ async function readCodebuddyFromRepo(deps) {
   return runtimeProvider ? { providers: [runtimeProvider], activeIdx: 0 } : { providers: [], activeIdx: -1 };
 }
 
-/** 导出侧合成渠道的固定名称（运行时 conf 不带名称） */
-const RUNTIME_CODEBUDDY_PROVIDER_NAME = 'CodeBuddy';
+/**
+ * 导出侧合成渠道的固定名称（运行时 conf 不带名称）。
+ * 品牌更名后新写 'WorkBuddy'；更名前导出的文件里写的是 'CodeBuddy'，导入侧按
+ * agentType 识别渠道、不按名称匹配，旧文件照常可用。
+ */
+const RUNTIME_CODEBUDDY_PROVIDER_NAME = 'WorkBuddy';
 
 /**
  * 运行时 conf → legacy provider 形态（与 providerStorage.daoToLegacyProvider 的

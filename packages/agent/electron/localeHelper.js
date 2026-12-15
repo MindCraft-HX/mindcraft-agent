@@ -7,10 +7,11 @@ const MSG = {
     'codex.slow': 'Codex 响应较慢，请稍候…',
     'codex.timeout': 'Codex 执行超时（10 分钟无响应），已自动中断。请重试。',
     // CodeBuddy 专属消息（只走 codebuddy 新分支，既有 key 的文案与取值不变）
-    'codebuddy.timeout': 'CodeBuddy 执行超时（10 分钟无响应），已自动中断。请重试。',
+    // 品牌措辞：MindCraft 里的 agent / 会话叫 WorkBuddy；官方命令行工具本体仍叫 CodeBuddy CLI
+    'codebuddy.timeout': 'WorkBuddy 执行超时（10 分钟无响应），已自动中断。请重试。',
     'codebuddy.noResult': 'CodeBuddy CLI 已退出但没有返回结果事件（本轮没有收到回复）。请重试；若持续出现，请检查 CodeBuddy CLI 版本。',
-    'codebuddy.resumeFailedHint': '（本轮为续聊 CodeBuddy 会话 …{session}；若该会话已在 CodeBuddy 侧被清理，请新建会话后继续。）',
-    'codebuddy.resumeMismatchNotice': 'CodeBuddy 没有按原会话 …{old} 续聊，而是返回了新会话 …{new}：本轮回答可能不包含之前的上下文。若原会话已不在 CodeBuddy 侧，之后的消息将继续在这个新会话中进行。',
+    'codebuddy.resumeFailedHint': '（本轮为续聊 WorkBuddy 会话 …{session}；若该会话已在 WorkBuddy 侧被清理，请新建会话后继续。）',
+    'codebuddy.resumeMismatchNotice': 'WorkBuddy 没有按原会话 …{old} 续聊，而是返回了新会话 …{new}：本轮回答可能不包含之前的上下文。若原会话已不在 WorkBuddy 侧，之后的消息将继续在这个新会话中进行。',
     // 发送前检查失败的原因（上线前审查 D6：随 AGENT_QUERY 的 accepted:false 回执带给渲染端 / 编排器）
     'codebuddy.cliNotFound': '未找到 CodeBuddy CLI，请先安装 CodeBuddy CLI，或在设置中手动指定可执行文件路径。',
     'codebuddy.cliIncompatible': 'CodeBuddy CLI v{version} 与本应用不兼容：缺少参数 {missing}。请更新 CodeBuddy CLI 后重试。',
@@ -71,10 +72,10 @@ const MSG = {
     'codex.slow': 'Codex is responding slowly, please wait…',
     'codex.timeout': 'Codex execution timed out (10 min no response), automatically aborted. Please retry.',
     // CodeBuddy-only messages (codebuddy branch only; existing keys are untouched)
-    'codebuddy.timeout': 'CodeBuddy execution timed out (10 min no response), automatically aborted. Please retry.',
+    'codebuddy.timeout': 'WorkBuddy execution timed out (10 min no response), automatically aborted. Please retry.',
     'codebuddy.noResult': 'CodeBuddy CLI exited without a result event (no reply was received for this turn). Please retry; if this keeps happening, check the CodeBuddy CLI version.',
-    'codebuddy.resumeFailedHint': ' (This turn was resuming CodeBuddy session …{session}. If that session no longer exists on the CodeBuddy side, start a new chat.)',
-    'codebuddy.resumeMismatchNotice': 'CodeBuddy did not resume session …{old} and answered in a new session …{new} instead: this reply may not include the earlier context. If the original session is gone from the CodeBuddy side, later messages will continue in the new session.',
+    'codebuddy.resumeFailedHint': ' (This turn was resuming WorkBuddy session …{session}. If that session no longer exists on the WorkBuddy side, start a new chat.)',
+    'codebuddy.resumeMismatchNotice': 'WorkBuddy did not resume session …{old} and answered in a new session …{new} instead: this reply may not include the earlier context. If the original session is gone from the WorkBuddy side, later messages will continue in the new session.',
     // Pre-launch check failures (review D6: carried by the AGENT_QUERY accepted:false reply to the renderer / orchestrator)
     'codebuddy.cliNotFound': 'CodeBuddy CLI was not found. Install the CodeBuddy CLI, or set the executable path manually in Settings.',
     'codebuddy.cliIncompatible': 'CodeBuddy CLI v{version} is not compatible with this app: missing option(s) {missing}. Please update the CodeBuddy CLI and retry.',

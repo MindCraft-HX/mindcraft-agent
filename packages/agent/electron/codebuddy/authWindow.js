@@ -22,7 +22,7 @@ const AUTH_HOST_EXACT = ['copilot.tencent.com'];
 const AUTH_HOST_SUFFIXES = ['.tencent.com', '.codebuddy.cn'];
 /** 授权窗口专用 session：不带 persist: 前缀 = 纯内存，应用退出即丢弃 */
 const AUTH_SESSION_PARTITION = 'codebuddy-auth';
-const AUTH_WINDOW_TITLE = 'CodeBuddy 登录';
+const AUTH_WINDOW_TITLE = 'WorkBuddy 登录';
 
 function parseTrustedUrl(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return null;

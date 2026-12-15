@@ -139,7 +139,7 @@ function registerCodebuddyEnvironmentIpc(ipcMain, {
   ipcMain.handle(CODEBUDDY_CHANNELS.INSTALL_CLI, async () => {
     if (isInstallingCodebuddy()) return { success: false, message: lt('install.inProgress') };
     if (typeof hasActiveCodebuddyRuns === 'function' && hasActiveCodebuddyRuns()) {
-      return { success: false, message: 'End active CodeBuddy runs before updating the executable.' };
+      return { success: false, message: 'End active WorkBuddy runs before updating the executable.' };
     }
     setInstallingCodebuddy(true);
     try {

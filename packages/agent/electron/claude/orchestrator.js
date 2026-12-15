@@ -1382,7 +1382,7 @@ function buildToolSpecs() {
   const sessionParam = zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）')
   const timeoutParam = zz.number().int().positive().optional().describe('超时秒数，默认 1800，上限 3600')
   const providerParam = zz.enum(['claude', 'codex', 'codebuddy']).optional()
-    .describe('目标会话的 provider，默认与指挥会话相同（claude=编程会话，codex=CodeX 会话，codebuddy=CodeBuddy 会话）。拿不准时可不传：send/status/stop 在指定 provider 下找不到会话时会自动到其余 provider 里唯一匹配（返回 crossProvider 标注；多个 provider 均命中时列候选要求显式指定）')
+    .describe('目标会话的 provider，默认与指挥会话相同（claude=编程会话，codex=CodeX 会话，codebuddy=WorkBuddy 会话）。拿不准时可不传：send/status/stop 在指定 provider 下找不到会话时会自动到其余 provider 里唯一匹配（返回 crossProvider 标注；多个 provider 均命中时列候选要求显式指定）')
 
   return [
     {

@@ -292,7 +292,7 @@ async function loadCodehubSessionIndex() {
       tabs.push(...codebuddyTabs)
     }
   } catch (err) {
-    warnings.push(`Failed to read CodeBuddy panel-state: ${err.message}`)
+    warnings.push(`Failed to read WorkBuddy panel-state: ${err.message}`)
   }
 
   return {

@@ -152,7 +152,7 @@ function portProviderToCodebuddy(providerRow = {}, options = {}) {
     result.envBindings = [{ envVar: envVarName }];
     result.modelsEntry = {
       id: model || 'custom-model',
-      name: String(providerRow.name || model || 'CodeBuddy Ported Channel'),
+      name: String(providerRow.name || model || 'WorkBuddy Ported Channel'),
       vendor: String(providerRow.name || 'ported'),
       apiKey: `\${${envVarName}}`,
       url: baseUrl,

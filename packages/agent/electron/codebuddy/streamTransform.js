@@ -185,7 +185,7 @@ function createCodebuddyStreamTransformer({ onEvent = () => {}, onMetrics = () =
         emitItemEvent('completed', {
           type: 'error',
           call_id: `cb-error-${Date.now()}`,
-          text: errors.length ? errors.join('; ') : 'Unknown CodeBuddy error',
+          text: errors.length ? errors.join('; ') : 'Unknown WorkBuddy error',
         });
       }
       onEvent({

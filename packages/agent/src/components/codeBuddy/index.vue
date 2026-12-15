@@ -77,7 +77,7 @@
                 :currentPlanOverview="null"
                 :firstAwaitingAssistant="firstAwaitingAssistant"
                 empty-icon-class="mindcraft-flow-win-iconfont icon-mindcraft-kaifazhepingtai"
-                empty-title="CodeBuddy"
+                empty-title="WorkBuddy"
                 thinking-avatar-class="gpt-avatar mindcraft-flow-win-iconfont icon-mindcraft-kaifazhepingtai"
                 :setHistoryTopSentinelRef="() => {}"
                 :toolIcon="toolIcon"
@@ -97,7 +97,7 @@
           <div v-if="!activeTab" class="cc-messages cc-messages-placeholder">
             <div class="cc-messages-placeholder-inner">
               <div class="cc-ph-icon mindcraft-flow-win-iconfont icon-mindcraft-kaifazhepingtai"></div>
-              <div class="cc-ph-title">CodeBuddy</div>
+              <div class="cc-ph-title">WorkBuddy</div>
               <p v-if="!activeProject?.cwdLocked" class="cc-ph-sub">{{ $t('agent.selectFirst') }}</p>
               <p v-else class="cc-ph-sub">{{ $t('agent.selectOrNew') }}</p>
               <button

@@ -395,13 +395,13 @@ function registerSystemImportIpc(ipcMain, deps) {
           const current = typeof deps.readCodebuddyRuntime === 'function' ? deps.readCodebuddyRuntime() : null;
           if (runtime && !runtime.apiKey && String(current?.apiKey || '').trim()) {
             // 脱敏导出（key 为空）不得清掉正在使用的 key：SQLite 照常落库，运行时不改
-            codebuddyResult.warnings.push('Imported CodeBuddy channel has no API Key (redacted export); the runtime channel was left unchanged');
+            codebuddyResult.warnings.push('Imported WorkBuddy channel has no API Key (redacted export); the runtime channel was left unchanged');
           } else if (runtime) {
             deps.writeCodebuddyRuntime(runtime);
             codebuddyRuntimeApplied = true;
           }
         } catch (e) {
-          codebuddyResult.warnings.push('CodeBuddy runtime channel was not applied: ' + (e?.message || 'unknown error'));
+          codebuddyResult.warnings.push('WorkBuddy runtime channel was not applied: ' + (e?.message || 'unknown error'));
         }
       }
 

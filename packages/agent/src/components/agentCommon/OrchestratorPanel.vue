@@ -11,7 +11,7 @@
     >
       <div class="orch-card__head">
         <span class="orch-card__provider" :class="`is-${row.provider}`">
-          {{ row.provider === 'codex' ? 'CodeX' : row.provider === 'codebuddy' ? 'CodeBuddy' : 'Claude' }}
+          {{ row.provider === 'codex' ? 'CodeX' : row.provider === 'codebuddy' ? 'WorkBuddy' : 'Claude' }}
         </span>
         <span
           v-if="row.cwd && row.cwd !== props.cwd"

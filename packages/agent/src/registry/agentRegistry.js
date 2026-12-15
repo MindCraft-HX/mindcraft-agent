@@ -100,11 +100,14 @@ export const AGENT_DEFINITIONS = [
   },
   {
     key: 'codeBuddy',
-    name: 'CodeBuddy',
+    // 2026-12-15 品牌更名：用户可见名称 CodeBuddy → WorkBuddy（腾讯把 CodeBuddy 产品品牌升级为
+    // WorkBuddy）。key / provider / routeAlias / descriptionKey 等内部标识保持不变——
+    // 官方 CLI 仍叫 codebuddy，改名需要对不上 CLI 或做数据迁移。
+    name: 'WorkBuddy',
     kind: 'coding-agent',
     iconClass: 'mindcraft-flow-win-iconfont icon-mindcraft-kaifazhepingtai',
     iconStyle: { fontSize: '18px', color: '#0052D9' },
-    description: '腾讯 CodeBuddy 编程智能体，官方云端模型含免费额度，支持自备渠道',
+    description: '腾讯 WorkBuddy 编程智能体（原 CodeBuddy），官方云端模型含免费额度，支持自备渠道',
     descriptionKey: 'agent.codeBuddyDesc',
     routeAlias: 'codeBuddy',
 

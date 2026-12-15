@@ -33,7 +33,7 @@
               </span>
               <span class="env-item" :class="envStatus.codebuddy?.installed ? 'ok' : 'err'">
                 <span class="env-dot"></span>
-                CodeBuddy {{ envStatus.codebuddy?.installed ? (envStatus.codebuddy.version ? `v${extractVersion(envStatus.codebuddy.version)}` : $t('settings.installed')) : $t('settings.notInstalled') }}
+                CodeBuddy CLI {{ envStatus.codebuddy?.installed ? (envStatus.codebuddy.version ? `v${extractVersion(envStatus.codebuddy.version)}` : $t('settings.installed')) : $t('settings.notInstalled') }}
               </span>
               <button v-if="envStatus.codebuddy?.installed"
                 class="env-update-btn" :class="{ updating: envCheckingUpdate }"
@@ -51,6 +51,8 @@
               <span v-else-if="!envStatus.codebuddy?.installed && !envStatus.npm?.installed" class="env-hint-inline">{{ $t('settings.needNpmHint') }}</span>
               <button class="env-refresh-btn" @click="checkEnvironment(true)" :title="$t('settings.redetect')">↻</button>
             </div>
+            <!-- 品牌名是 WorkBuddy；这里检测 / 安装 / 更新的是官方命令行工具，它的名称仍是 CodeBuddy CLI -->
+            <div class="env-path-hint cb-cli-note">{{ $t('agent.cbCliNameNote') }}</div>
             <div v-if="envStatus.codebuddy?.path" class="env-path-hint">
               {{ $t('agent.path') }}{{ envStatus.codebuddy.path }}
             </div>
