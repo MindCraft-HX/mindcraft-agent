@@ -11,7 +11,7 @@
     >
       <div class="orch-card__head">
         <span class="orch-card__provider" :class="`is-${row.provider}`">
-          {{ row.provider === 'codex' ? 'CodeX' : row.provider === 'codebuddy' ? 'WorkBuddy' : 'Claude' }}
+          {{ getProviderShortName(row.provider) }}
         </span>
         <span
           v-if="row.cwd && row.cwd !== props.cwd"
@@ -45,7 +45,7 @@
           @click="toggleDispatch(row)"
         >{{ $t('agent.orchPanelDispatchTask') }}</button>
         <button
-          v-if="row.provider === 'claude'"
+          v-if="canJumpToProvider(row.provider)"
           type="button"
           class="orch-card__btn"
           @click="$emit('jump', row)"
@@ -115,6 +115,12 @@
 // 目标项目 cwd；本地已打开 chats 仅补充"当前动作/最新输出/耗时起点"（纯内存
 // 计算），跨项目行无本地 chat，回落登记行 lastPrompt（beta.32 最近派发任务摘要）。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import {
+  buildProviderSessionDeleteCall,
+  canJumpToProvider,
+  getProviderRunMode,
+  getProviderShortName,
+} from './runtime/providerCapabilities.mjs'
 
 const props = defineProps({
   cwd: { type: String, default: '' },
@@ -250,7 +256,7 @@ async function sendRow(row) {
       session: row.chatKey,
       prompt,
       provider: row.provider,
-      ...(row.provider === 'claude' ? { runMode: 'edit_automatically' } : {}),
+      ...(getProviderRunMode(row.provider) ? { runMode: getProviderRunMode(row.provider) } : {}),
     })
     const text = res?.content?.[0]?.text || ''
     if (res?.isError) {
@@ -357,27 +363,12 @@ async function deleteRow(row) {
   confirmDeleteKey.value = null
   deleting.value = new Set(deleting.value).add(key)
   try {
-    // 1) 删底层会话文件（不存在时跳过——登记行可能先于落盘）
-    if (row.filePath || row.provider === 'codebuddy') {
-      if (row.provider === 'codebuddy') {
-        // CodeBuddy：DELETE_SESSION 一个 IPC 覆盖 transcript + registry/SQLite 记录清理。
-        // P3 chatKey 规范：编排登记行 chatKey 为 `codebuddy-session-<cliSessionId>`
-        // （渲染端 chat.sessionId 同族）——cliSessionId 需剥前缀取裸值，否则
-        // transcript 定位（文件名=裸 uuid）失败。
-        const cliId = String(row.chatKey || '').replace(/^codebuddy-session-/, '')
-        try {
-          await window.electronAPI?.codebuddyDeleteSession?.({
-            chatKey: row.chatKey,
-            cliSessionId: cliId,
-            filePath: row.filePath,
-          })
-        } catch (_) {}
-      } else {
-        const del = row.provider === 'codex'
-          ? window.electronAPI?.codexDeleteSessionFile
-          : window.electronAPI?.claudeDeleteSessionFile
-        try { await del?.(row.filePath) } catch (_) {}
-      }
+    // 1) 按注册声明删除底层会话产物；尚未落盘时跳过，异常不阻断登记注销。
+    const deleteCall = buildProviderSessionDeleteCall(row)
+    if (deleteCall) {
+      try {
+        await window.electronAPI?.[deleteCall.api]?.(...deleteCall.args)
+      } catch (_) {}
     }
     // 2) 注销编排登记表（内部兜底拒绝运行中目标 + 广播各窗口清 chats）
     const res = await window.electronAPI.orchestratorPanelDeleteSession({

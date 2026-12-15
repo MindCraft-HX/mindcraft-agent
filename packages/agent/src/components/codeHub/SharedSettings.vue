@@ -32,6 +32,7 @@
 import { ref, computed, reactive, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAgentRegistry } from '../../registry/useAgentRegistry.js'
+import { getRegisteredProviders } from '../../registry/agentRegistry.js'
 import SystemSettings from '../agentCommon/components/SystemSettings.vue'
 import ShortcutSettings from '../agentCommon/components/ShortcutSettings.vue'
 import ImportConfig from '../agentCommon/components/ImportConfig.vue'
@@ -101,9 +102,8 @@ function loadCurrentTab() {
 }
 
 function notifyProviderActivated(agentType) {
-  // 同级补全项 3：codebuddy 面板同样监听本事件（detail.agentType ===
-  // 'codebuddy'），切渠道后刷新；claude/codex 行为不变
-  if (agentType !== 'claude' && agentType !== 'codex' && agentType !== 'codebuddy') return
+  // 合法通知域由注册表派生；未知或空 provider 仍拒绝，新增 provider 无需改这里。
+  if (!getRegisteredProviders().includes(agentType)) return
   window.dispatchEvent(new CustomEvent('mindcraft-provider-activated', {
     detail: { agentType },
   }))

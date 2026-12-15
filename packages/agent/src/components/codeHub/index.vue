@@ -139,6 +139,7 @@ import { orderCodeHubTabs, reconcileCodeHubTabOrder } from './tabOrder.mjs'
 import { useSessionIndex } from './useSessionIndex.mjs'
 import { shouldAutoShowAgentPicker } from './agentPickerPrompt.mjs'
 import { useAgentRegistry } from '../../registry/useAgentRegistry.js'
+import { getActiveProjectApi } from '../agentCommon/runtime/providerCapabilities.mjs'
 import { useKeyboardShortcuts } from '../../composables/useKeyboardShortcuts.js'
 import { perfStart } from '../agentCommon/utils/rendererPerfProbe.mjs'
 import { startActivation, getActivationId } from '../agentCommon/utils/activationContext.js'
@@ -495,14 +496,9 @@ const activeOrchestratorProjectKey = computed(() => {
 function noteActiveOrchestratorProject(tab) {
   if (!indexRestored.value || !tab?.cwd) return
   const api = window.electronAPI
-  // 只有 claude / codex 有活动项目登记通道。codeBuddy 等其它 agent 的标签不能落到
-  // codex 分支——否则会把它的工作目录登记成 Codex 的路由目标，多窗口下同目录的
-  // codex 面板就收不到编排派发（登记按工作目录、最近激活优先）。
-  const notify = tab.agentType === 'claudeCode'
-    ? api?.claudeOrchestratorNoteActiveProject
-    : tab.agentType === 'codex'
-      ? api?.codexOrchestratorNoteActiveProject
-      : null
+  // 是否登记、登记到哪个 API 均由注册项声明；显式 false 与未知 agent 都不调用。
+  const apiName = getActiveProjectApi(tab.agentType)
+  const notify = apiName ? api?.[apiName] : null
   try {
     const pending = notify?.(tab.cwd)
     pending?.catch?.(() => {})
