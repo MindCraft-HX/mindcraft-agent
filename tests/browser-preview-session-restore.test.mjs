@@ -123,6 +123,23 @@ async function settle(ms = 12) {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
+/**
+ * 等到页签会话（openPreviewTabs）落盘次数达到 count 为止。
+ * 恢复终笔走防抖定时器 setTimeout(persistDelayMs)，而恢复链路靠微任务推进；事件循环在
+ * 「排定 settle 定时器」与「微任务排空」之间被换出十几毫秒时（契约门禁并发跑上百个测试
+ * 进程就会出现），固定睡眠会在终笔之前醒来——断言读到的是初始存储值。落盘类断言以它为准。
+ */
+async function waitForTabsPersist(calls, count = 1, timeoutMs = 2000) {
+  const persisted = () => calls.filter(call => call.method === 'setSetting' && call.args.key === 'openPreviewTabs').length
+  const start = Date.now()
+  while (persisted() < count) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`等待页签会话落盘超时：期望 ${count} 次，实际 ${persisted()} 次`)
+    }
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+}
+
 function openCalls(calls) {
   return calls.filter(call => call.method === 'previewOpen')
 }
@@ -157,6 +174,8 @@ describe('会话恢复：冷启动（main 无 tab）', () => {
       },
     })
     await settle()
+    // 恢复终笔（归一化会话）落盘后再断言：见 waitForTabsPersist 的说明
+    await waitForTabsPersist(calls)
 
     // strip 序保持恢复序；激活位（index 1）原位升级为真实 tab
     assert.deepEqual(controller.tabs.value.map(tab => tab.tabId), ['restore-1', 't-real-1', 'restore-3'])
