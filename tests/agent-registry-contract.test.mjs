@@ -26,8 +26,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 // ── 现有定义完整性 ──
 
 describe('AGENT_DEFINITIONS', () => {
-  it('contains exactly 3 agents (claudeCode, codex, codeBuddy)', () => {
-    assert.equal(AGENT_DEFINITIONS.length, 3)
+  it('exposes a non-empty declarative registry instead of locking a provider count', () => {
+    assert.ok(AGENT_DEFINITIONS.length > 0)
+    assert.equal(agentRegistryMap.size, AGENT_DEFINITIONS.length)
+    for (const definition of AGENT_DEFINITIONS) {
+      assert.equal(validateAgentDefinition(definition).valid, true)
+    }
   })
 
   it('all definitions have unique keys', () => {
@@ -109,7 +113,7 @@ describe('AGENT_DEFINITIONS', () => {
     assert.ok(keys.includes('claudeCode'))
     assert.ok(keys.includes('codex'))
     assert.ok(keys.includes('codeBuddy'))
-    assert.equal(keys.length, 3)
+    assert.deepEqual(keys, AGENT_DEFINITIONS.map(definition => definition.key))
   })
 
   it('getAgent returns undefined for unknown key', () => {
@@ -169,7 +173,7 @@ describe('validateAgentDefinition', () => {
   it('rejects invalid kind', () => {
     const r = validateAgentDefinition({
       key: 'test', name: 'Test', kind: 'invalid-kind',
-      runtime: { location: 'local', provider: 'custom', defaultTransport: 'ipc' },
+      runtime: { location: 'local', provider: 'claude', defaultTransport: 'ipc' },
       capabilities: makeCapabilities(),
       protocol: { commandVersion: 1, eventVersion: 1, domains: [] },
     })
@@ -180,7 +184,7 @@ describe('validateAgentDefinition', () => {
   it('rejects invalid runtime.location', () => {
     const r = validateAgentDefinition({
       key: 'test', name: 'Test', kind: 'coding-agent',
-      runtime: { location: 'mars', provider: 'custom', defaultTransport: 'ipc' },
+      runtime: { location: 'mars', provider: 'claude', defaultTransport: 'ipc' },
       capabilities: makeCapabilities(),
       protocol: { commandVersion: 1, eventVersion: 1, domains: [] },
     })
@@ -202,7 +206,7 @@ describe('validateAgentDefinition', () => {
   it('rejects invalid protocol.commandVersion type', () => {
     const r = validateAgentDefinition({
       key: 'test', name: 'Test', kind: 'coding-agent',
-      runtime: { location: 'local', provider: 'custom', defaultTransport: 'ipc' },
+      runtime: { location: 'local', provider: 'claude', defaultTransport: 'ipc' },
       capabilities: makeCapabilities(),
       protocol: { commandVersion: '1', eventVersion: 1, domains: [] },
     })
@@ -213,7 +217,7 @@ describe('validateAgentDefinition', () => {
   it('rejects unknown domains', () => {
     const r = validateAgentDefinition({
       key: 'test', name: 'Test', kind: 'coding-agent',
-      runtime: { location: 'local', provider: 'custom', defaultTransport: 'ipc' },
+      runtime: { location: 'local', provider: 'claude', defaultTransport: 'ipc' },
       capabilities: makeCapabilities(),
       protocol: { commandVersion: 1, eventVersion: 1, domains: ['agent.unknown'] },
     })
@@ -224,7 +228,7 @@ describe('validateAgentDefinition', () => {
   it('rejects non-object capabilities', () => {
     const r = validateAgentDefinition({
       key: 'test', name: 'Test', kind: 'coding-agent',
-      runtime: { location: 'local', provider: 'custom', defaultTransport: 'ipc' },
+      runtime: { location: 'local', provider: 'claude', defaultTransport: 'ipc' },
       capabilities: 'not-an-object',
       protocol: { commandVersion: 1, eventVersion: 1, domains: [] },
     })
@@ -235,7 +239,7 @@ describe('validateAgentDefinition', () => {
   it('accepts a minimal valid definition', () => {
     const r = validateAgentDefinition({
       key: 'test', name: 'Test Agent', kind: 'chat-agent',
-      runtime: { location: 'remote', provider: 'openai', defaultTransport: 'websocket' },
+      runtime: { location: 'remote', provider: 'claude', defaultTransport: 'websocket' },
       capabilities: makeCapabilities(),
       protocol: { commandVersion: 1, eventVersion: 1, domains: [] },
     })
@@ -258,7 +262,7 @@ describe('validateAgentDefinition', () => {
   it('rejects capabilities missing required boolean keys', () => {
     const r = validateAgentDefinition({
       key: 'test', name: 'Test', kind: 'coding-agent',
-      runtime: { location: 'local', provider: 'custom', defaultTransport: 'ipc' },
+      runtime: { location: 'local', provider: 'claude', defaultTransport: 'ipc' },
       capabilities: { projectWorkspace: true },
       protocol: { commandVersion: 1, eventVersion: 1, domains: [] },
     })
@@ -272,7 +276,7 @@ describe('validateAgentDefinition', () => {
     caps.projectWorkspace = 'yes'
     const r = validateAgentDefinition({
       key: 'test', name: 'Test', kind: 'coding-agent',
-      runtime: { location: 'local', provider: 'custom', defaultTransport: 'ipc' },
+      runtime: { location: 'local', provider: 'claude', defaultTransport: 'ipc' },
       capabilities: caps,
       protocol: { commandVersion: 1, eventVersion: 1, domains: [] },
     })
