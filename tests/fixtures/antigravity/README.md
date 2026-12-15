@@ -21,5 +21,6 @@
 | `cancel.json` | `raw/phase2/{b2d3-cancel,d3b-cancel-partial}/summary.json` | 权限挂起时 cancel、尚无产出时 cancel、已有分片后 cancel；三者 prompt 都返回 `stopReason:cancelled`，只有后两种是否有 usage 的差异按录制保留 |
 | `modes-models.json` | `raw/phase2/d2-modes-models/summary.json` | set_mode/set_model 返回 `{}`；set_config_option 返回全量 configOptions；current_mode/config_option 通知；非法模式 `-32602`；权限未决时其它方法仍能应答 |
 | `load-list.json` | `raw/phase2/d4-load-list/summary.json` | session/list 结构与 cwd 不过滤的实测；session/load 回放 user/agent/thought；load 返回与 new 同构能力；不存在 session 返回 `-32002`；load 后多轮上下文继续 |
+| `transcript-full.jsonl` | `raw/phase2/f-transcript/{b1-read-file,h-series}/transcript_full.jsonl` | 官方 full transcript 的 USER_INPUT / PLANNER_RESPONSE / GENERIC / SYSTEM_MESSAGE 四类行、包装剥离、工具参数与输出；路径已脱敏 |
 
 这些 fixtures 由 `tests/acp-fixtures.test.cjs` 直接做 schema 与行为断言；假 ACP server 契约测试则验证客户端实际收发、关联、取消与回放标记。二者分工是「真实形态」与「客户端行为」分别锁定。
