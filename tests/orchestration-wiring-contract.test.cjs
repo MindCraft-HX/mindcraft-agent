@@ -76,11 +76,11 @@ test('跨项目/跨窗口编排：活动项目登记目标 sender，后台扫描
   const hub = read('packages/agent/src/components/codeHub/index.vue')
   assert.match(hub, /activeOrchestratorProjectKey/, 'CodeHub 必须按活动 agent 项目登记目标窗口')
   assert.match(hub, /activeTabId\.value = tab\.id[\s\S]{0,260}noteActiveOrchestratorProject\(tab\)/, '实际激活 Tab 时必须同步登记，不能只依赖派生 key watcher')
-  assert.match(hub, /claudeOrchestratorNoteActiveProject|codexOrchestratorNoteActiveProject/, 'CodeHub 必须调用活动项目登记 API')
+  assert.match(hub, /getActiveProjectApi\(tab\.agentType\)/, 'CodeHub 必须按注册声明解析活动项目登记 API；逐 provider 行为由下一条契约执行验证')
 })
 
-test('活动项目登记只认 claude / codex：codeBuddy 标签不得登记成 Codex 的路由目标', () => {
-  // 登记按工作目录、最近激活优先。CodeHub 的标签不止 claude / codex 两种（还有 codeBuddy）：
+test('活动项目登记按注册声明路由：codeBuddy 标签不得登记成 Codex 的路由目标', async () => {
+  // 契约升级：不再抠三运算符源码，真实加载注册声明 adapter 后执行同一组件函数。
   // 若用「非 claudeCode 即 codex」的二分法，激活 codeBuddy 标签会把它的工作目录登记给 Codex，
   // 多窗口下同目录的 codex 面板就收不到编排派发。把函数源码抠出来真跑，逐个 agent 类型验证。
   const hub = read('packages/agent/src/components/codeHub/index.vue')
@@ -90,8 +90,9 @@ test('活动项目登记只认 claude / codex：codeBuddy 标签不得登记成 
   assert.ok(bodyEnd > start, 'noteActiveOrchestratorProject 函数体必须能定位到结束')
   const fnSource = hub.slice(start, bodyEnd + 2)
 
+  const { getActiveProjectApi } = await import('../packages/agent/src/components/agentCommon/runtime/providerCapabilities.mjs')
   const calls = []
-  const note = new Function('window', 'indexRestored', `${fnSource}\nreturn noteActiveOrchestratorProject;`)(
+  const note = new Function('window', 'indexRestored', 'getActiveProjectApi', `${fnSource}\nreturn noteActiveOrchestratorProject;`)(
     {
       electronAPI: {
         claudeOrchestratorNoteActiveProject: (cwd) => { calls.push(['claude', cwd]); return Promise.resolve(true) },
@@ -99,6 +100,7 @@ test('活动项目登记只认 claude / codex：codeBuddy 标签不得登记成 
       },
     },
     { value: true },
+    getActiveProjectApi,
   )
 
   // claude / codex 的既有行为不变：各登记到自己的通道
@@ -114,7 +116,7 @@ test('活动项目登记只认 claude / codex：codeBuddy 标签不得登记成 
   assert.deepEqual(calls, [], 'codeBuddy / 未知 agent 的标签不能登记成任何 provider 的活动项目')
 
   // 没有 electronAPI（非 Electron 环境）时不抛错
-  const bare = new Function('window', 'indexRestored', `${fnSource}\nreturn noteActiveOrchestratorProject;`)({}, { value: true })
+  const bare = new Function('window', 'indexRestored', 'getActiveProjectApi', `${fnSource}\nreturn noteActiveOrchestratorProject;`)({}, { value: true }, getActiveProjectApi)
   assert.doesNotThrow(() => bare({ agentType: 'codex', cwd: 'D:/proj' }))
 })
 
@@ -153,7 +155,7 @@ test('共享入口：面板 IPC 注册且经编排核心分发（不允许旁路
   assert.match(src, /orchestrator\.dispatchOrchestratorPanelStop/, '面板停止必须复用 orchestrate_stop 链路')
 })
 
-test('会话控制台行管理（beta.39）：重命名/删除全链路 + 删除广播清内存', () => {
+test('会话控制台行管理（beta.39）：重命名/删除全链路 + 删除广播清内存', async () => {
   // 背景（beta.39 用户建议）：会话控制台只能派活/停止，希望能直接重命名和
   // 删除会话。契约：重命名=登记表+SQLite（title_source='user'，扫描合并
   // registry 优先，侧栏同步生效）；删除=先走双 provider 既有
@@ -173,7 +175,21 @@ test('会话控制台行管理（beta.39）：重命名/删除全链路 + 删除
   assert.match(preloadSrc, /onOrchestratorSessionDeleted/, 'preload 必须暴露删除广播监听')
   const panelSrc = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
   assert.match(panelSrc, /confirmDeleteKey/, '删除必须两步确认（防误触不可恢复操作）')
-  assert.match(panelSrc, /claudeDeleteSessionFile|codexDeleteSessionFile/, '删除必须先走既有 DELETE_SESSION_FILE 链路（transcript+SQLite+运行回收一体）')
+  // 契约升级：不再锁面板里的三家 API 分支原文，验证声明式 adapter 生成同一 IPC 调用。
+  const { buildProviderSessionDeleteCall } = await import('../packages/agent/src/components/agentCommon/runtime/providerCapabilities.mjs')
+  assert.deepEqual(
+    buildProviderSessionDeleteCall({ provider: 'claude', chatKey: 'session-a', filePath: 'D:/a.jsonl' }),
+    { api: 'claudeDeleteSessionFile', args: ['D:/a.jsonl'] },
+  )
+  assert.deepEqual(
+    buildProviderSessionDeleteCall({ provider: 'codex', chatKey: 'codex-session-b', filePath: 'D:/b.jsonl' }),
+    { api: 'codexDeleteSessionFile', args: ['D:/b.jsonl'] },
+  )
+  assert.deepEqual(
+    buildProviderSessionDeleteCall({ provider: 'codebuddy', chatKey: 'codebuddy-session-c' }),
+    { api: 'codebuddyDeleteSession', args: [{ chatKey: 'codebuddy-session-c', cliSessionId: 'c', filePath: undefined }] },
+  )
+  assert.equal(buildProviderSessionDeleteCall({ provider: 'claude', chatKey: 'session-unwritten' }), null)
   for (const view of ['packages/agent/src/components/claudeCode/index.vue', 'packages/agent/src/components/codeX/index.vue']) {
     const src = read(view)
     assert.match(src, /onOrchestratorSessionDeleted/, `${view} 必须监听删除广播`)
