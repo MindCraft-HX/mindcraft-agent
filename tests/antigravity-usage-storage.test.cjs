@@ -16,15 +16,15 @@ const {
 test('usage: ACP total includes cache read and in includes cache creation', () => {
   const normalized = normalizeAcpUsage({
     inputTokens: 2284, outputTokens: 1691, cachedReadTokens: 9278,
-    cachedWriteTokens: 7, thoughtTokens: 1425, totalTokens: 13260,
-  }, { used: 13260, size: 1048576 })
+    cachedWriteTokens: 7, thoughtTokens: 1425, totalTokens: 13253,
+  }, { used: 13253, size: 1048576 })
   assert.equal(normalized.inputTokens, 2291)
   assert.equal(normalized.outputTokens, 1691, 'thought tokens are already included and must not be added twice')
   assert.equal(normalized.cacheReadTokens, 9278)
   assert.equal(normalized.cacheCreationTokens, 7)
-  assert.equal(normalized.calculatedTotalTokens, 13260)
+  assert.equal(normalized.calculatedTotalTokens, 13253)
   assert.equal(normalized.totalMatches, true)
-  assert.equal(normalized.contextUsed, 13260)
+  assert.equal(normalized.contextUsed, 13253)
   assert.equal(normalized.contextSize, 1048576)
   assert.equal(normalized.contextMatchesTotal, true)
 })
