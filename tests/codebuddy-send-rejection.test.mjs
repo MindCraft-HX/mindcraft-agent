@@ -85,7 +85,8 @@ test('D6: agent.codebuddySendRejected exists in both locales with a {reason} slo
   for (const [name, locale] of [['zh-CN', load('zh-CN.json')], ['en', load('en.json')]]) {
     const text = String(locale.agent?.codebuddySendRejected || '')
     assert.match(text, /\{reason\}/, `${name} needs the {reason} slot`)
-    assert.match(text, /CodeBuddy/, `${name} names the product`)
+    // 品牌更名：会话 / agent 叫 WorkBuddy（官方命令行工具才叫 CodeBuddy CLI）
+    assert.match(text, /WorkBuddy/, `${name} names the product`)
     assert.doesNotMatch(text, /Codex|Claude|CodeX/i, `${name} brand mismatch`)
     assert.ok(locale.agent?.codebuddyBusy, `${name} keeps the busy fallback`)
   }

@@ -66,10 +66,10 @@ test('C1: an existing binding is never overwritten by system/init (resume ids ar
 test('C1: resume-mismatch notice renders as its own system bubble without touching the run lock', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { tab, send } = mkStream({ thinking: true, _awaitingDone: true })
-  send({ type: 'system', subtype: 'notice', message: { content: [{ type: 'text', text: 'CodeBuddy 没有按原会话续聊' }] } })
+  send({ type: 'system', subtype: 'notice', message: { content: [{ type: 'text', text: 'WorkBuddy 没有按原会话续聊' }] } })
   assert.equal(tab.messages.length, 1)
   assert.equal(tab.messages[0].role, 'system')
-  assert.match(tab.messages[0].text, /^⚠️ CodeBuddy 没有按原会话续聊$/)
+  assert.match(tab.messages[0].text, /^⚠️ WorkBuddy 没有按原会话续聊$/)
   assert.equal(tab.thinking, true, '提示不是终态：锁保持到 AGENT_DONE')
   assert.equal(tab._awaitingDone, true)
   // 其后的回复另起气泡，不拼进上一条

@@ -345,7 +345,7 @@ test('resume turn that crashes keeps the original error and appends the resume h
   assert.equal(errors.length, 1)
   assert.ok(
     systemErrorText(errors[0]).startsWith('CodeBuddy CLI exited with code 1: boom ')
-    && systemErrorText(errors[0]).includes(`续聊 CodeBuddy 会话 …${'cli-crash'.slice(-8)}`),
+    && systemErrorText(errors[0]).includes(`续聊 WorkBuddy 会话 …${'cli-crash'.slice(-8)}`),
     systemErrorText(errors[0]),
   )
 })

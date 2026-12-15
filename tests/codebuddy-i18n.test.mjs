@@ -5,12 +5,14 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
- * CodeBuddy 面板的文案核对（上线前审查 D11 / P3-10 的回归测试）。
+ * WorkBuddy（原 CodeBuddy）面板的文案核对（上线前审查 D11 / P3-10 的回归测试）。
  *
  * 1. 面板源码里出现的每个 i18n key 在 zh-CN / en 两份文案里都存在且非空
  * 2. 面板不得借用其它 agent 的品牌文案（"Codex 安装成功" / "手动输入 claude 路径" /
  *    "CodeX 正在自动压缩上下文" 这类 key 存在但指向别的产品的文案）
  * 3. 不再出现写死的中文兜底文案（'执行异常'）
+ * 4. 品牌更名（2026-12-15）：用户可见名称 CodeBuddy → WorkBuddy，图标换成 WorkBuddy 官方 logo。
+ *    官方 CLI 没有改名，所以 agent / 会话 / 渠道 / 登录写 WorkBuddy，命令行工具本体写 CodeBuddy CLI。
  */
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -86,11 +88,12 @@ test('D11: 面板不再借用其它 agent 的品牌文案', () => {
   }
   assert.deepEqual(offenders, [])
 
-  // CodeBuddy 专属 key 的文案必须是 CodeBuddy 品牌
+  // 品牌措辞规则（2026-12-15 更名：CodeBuddy → WorkBuddy）。腾讯把 CodeBuddy 的产品品牌升级为
+  // WorkBuddy，但官方命令行工具没有改名（命令仍是 codebuddy / cbc）。MindCraft 里的 agent /
+  // 会话 / 渠道 / 登录叫 WorkBuddy；官方命令行工具本体仍叫 CodeBuddy CLI。
+  //
+  // 说 agent / 会话的 key：必须写 WorkBuddy，不得再出现 CodeBuddy
   for (const key of [
-    'settings.codebuddyInstallSuccess', 'settings.codebuddyInstallSuccessRefresh',
-    'settings.codebuddyNewVersionMsg', 'settings.codebuddyUpdatedTo', 'settings.codebuddyUpdateCompleteRefresh',
-    'settings.codebuddyManualPath',
     'agent.codebuddyAutoCompactDesc', 'agent.codebuddyAutoCompacting',
     'agent.codebuddySendRejected', 'agent.codebuddyDeleteFailed', 'agent.codebuddyPersistFailed',
     'agent.codebuddyHistoryLoadFailed', 'agent.codebuddyHistoryTailOnly',
@@ -98,7 +101,26 @@ test('D11: 面板不再借用其它 agent 的品牌文案', () => {
   ]) {
     for (const [lang, dict] of Object.entries(locales)) {
       const value = lookup(dict, key)
-      assert.match(value, /codebuddy/i, `${lang} ${key} 应写明 CodeBuddy`)
+      assert.match(value, /WorkBuddy/, `${lang} ${key} 应写明 WorkBuddy`)
+      assert.doesNotMatch(value, /CodeBuddy/, `${lang} ${key} 不得再写 CodeBuddy`)
+      assert.doesNotMatch(value, /Codex|CodeX|Claude|ChatGPT/i, `${lang} ${key} 不得出现别的品牌`)
+    }
+  }
+
+  // 说官方命令行工具本体的 key（安装 / 更新 / 探测 / 启动失败 / 不兼容）：必须是 CodeBuddy CLI，
+  // 不能写成 WorkBuddy，也不能出现不带 CLI 的裸 CodeBuddy
+  for (const key of [
+    'settings.codebuddyInstallSuccess', 'settings.codebuddyInstallSuccessRefresh',
+    'settings.codebuddyNewVersionMsg', 'settings.codebuddyUpdatedTo', 'settings.codebuddyUpdateCompleteRefresh',
+    'settings.codebuddyCheck', 'settings.codebuddyManualPath',
+    'agent.cbLoginCliNotFound', 'agent.cbLoginFailSpawn', 'agent.cbLoginFailMenu',
+    'agent.cbLoginFailExited', 'agent.cbLoginFailNegotiate', 'agent.cbInstallFirst',
+  ]) {
+    for (const [lang, dict] of Object.entries(locales)) {
+      const value = lookup(dict, key)
+      assert.doesNotMatch(value, /WorkBuddy/, `${lang} ${key} 说的是命令行工具，不应写成 WorkBuddy`)
+      assert.match(value, /codebuddy/i, `${lang} ${key} 应写明 CodeBuddy CLI`)
+      assert.doesNotMatch(value, /CodeBuddy(?! CLI)/, `${lang} ${key} 的 CodeBuddy 必须带 CLI`)
       assert.doesNotMatch(value, /Codex|CodeX|Claude|ChatGPT/i, `${lang} ${key} 不得出现别的品牌`)
     }
   }
@@ -127,12 +149,96 @@ test('D11: 复用的 codeX MessageList 品牌外观有默认值，codeBuddy 面�
   // codeX 自己不传 → 仍是默认外观
   const codex = fs.readFileSync(path.join(ROOT, 'packages/agent/src/components/codeX/index.vue'), 'utf8')
   assert.doesNotMatch(codex, /empty-icon-class|empty-title=|thinking-avatar-class/)
-  // codeBuddy 面板传入
+  // codeBuddy 面板传入自己的图标与标题
   const panel = files.find((f) => f.file.endsWith('codeBuddy/index.vue')).source
   const start = panel.indexOf('<MessageList')
   const tag = panel.slice(start, panel.indexOf('/>', start))
   assert.match(tag, /empty-icon-class="[^"]*icon-mindcraft-kaifazhepingtai"/)
-  assert.match(tag, /empty-title="CodeBuddy"/)
+  assert.match(tag, /empty-title="WorkBuddy"/)
   assert.match(tag, /thinking-avatar-class="[^"]*icon-mindcraft-kaifazhepingtai"/)
   assert.doesNotMatch(tag, /codex1|ChatGPT/)
+})
+
+// ---------------------------------------------------------------------------
+// 品牌更名（2026-12-15）：用户可见名称 CodeBuddy → WorkBuddy，图标换成 WorkBuddy 官方 logo。
+// 官方 CLI 没有改名（npm 包仍是 @tencent-ai/codebuddy-code，命令 codebuddy / cbc），
+// 所以文案规则是：agent / 会话 / 渠道 / 登录 = WorkBuddy，命令行工具本体 = CodeBuddy CLI。
+// ---------------------------------------------------------------------------
+
+/** 把嵌套文案摊平成 [完整 key, value] */
+function flatEntries(dict, prefix = '', out = []) {
+  for (const [k, v] of Object.entries(dict)) {
+    if (v && typeof v === 'object') flatEntries(v, `${prefix}${k}.`, out)
+    else out.push([`${prefix}${k}`, v])
+  }
+  return out
+}
+
+const isCodebuddyKey = (key) => /codebuddy|cb[A-Z]|^settings\.cb/i.test(key)
+
+// 有意说明品牌曾用名的两处：注册表描述、设置页环境检测区的说明
+const MENTIONS_FORMER_NAME = new Set(['agent.codeBuddyDesc', 'agent.cbCliNameNote'])
+
+test('更名: 两份文案里的 CodeBuddy 只以 "CodeBuddy CLI" 出现（说明曾用名的两处除外）', () => {
+  for (const [lang, dict] of Object.entries(locales)) {
+    let seen = 0
+    for (const [key, value] of flatEntries(dict)) {
+      if (typeof value !== 'string' || !value.includes('CodeBuddy')) continue
+      seen += 1
+      if (MENTIONS_FORMER_NAME.has(key)) {
+        assert.match(value, /WorkBuddy/, `${lang} ${key} 应同时写明 WorkBuddy`)
+        continue
+      }
+      assert.doesNotMatch(value, /CodeBuddy(?! CLI)/, `${lang} ${key} 出现了不带 CLI 的 CodeBuddy：${value}`)
+    }
+    assert.ok(seen >= 10, `${lang} 应核对到足够多的品牌文案（实际 ${seen}），规则失效时这里先报`)
+  }
+})
+
+test('更名: 两份文案的键集合一致，codebuddy 相关词条的英文界面不混入中文', () => {
+  const zhKeys = new Set(flatEntries(locales.zh).map(([k]) => k))
+  const enKeys = new Set(flatEntries(locales.en).map(([k]) => k))
+  assert.deepEqual([...zhKeys].filter((k) => !enKeys.has(k)), [], 'en 缺少的键')
+  assert.deepEqual([...enKeys].filter((k) => !zhKeys.has(k)), [], 'zh 缺少的键')
+
+  // 英文界面不得冒出中文（中文文案里出现 CLI / API Key 这类术语是正常的，不做反向限制）
+  for (const [key, value] of flatEntries(locales.en)) {
+    if (typeof value !== 'string' || !isCodebuddyKey(key) || !/CodeBuddy|WorkBuddy/.test(value)) continue
+    assert.doesNotMatch(value, /[一-鿿]/, `en ${key} 混入了中文：${value}`)
+  }
+})
+
+test('更名: 注册表 codeBuddy 的 descriptionKey 在两份文案里都存在并写明 WorkBuddy', () => {
+  // 此前这个 key 根本不存在：AgentPicker 与 CodeHub 的「新增 agent」选择器用 $t(descriptionKey)
+  // 渲染，卡片描述显示的是原始 key "agent.codeBuddyDesc"。
+  const registry = fs.readFileSync(path.join(ROOT, 'packages/agent/src/registry/agentRegistry.js'), 'utf8')
+  assert.match(registry, /descriptionKey: 'agent\.codeBuddyDesc'/)
+  for (const [lang, dict] of Object.entries(locales)) {
+    const value = lookup(dict, 'agent.codeBuddyDesc')
+    assert.equal(typeof value, 'string', `${lang} 缺少 agent.codeBuddyDesc`)
+    assert.match(value, /WorkBuddy/, `${lang} agent.codeBuddyDesc 应写明 WorkBuddy`)
+    assert.match(value, /原 CodeBuddy|formerly CodeBuddy/, `${lang} agent.codeBuddyDesc 应说明曾用名`)
+  }
+})
+
+test('更名: 设置页环境检测区写明品牌名与命令行工具的官方名称', () => {
+  const setting = files.find((f) => f.file.endsWith('codeBuddy/components/APISetting.vue')).source
+  // 环境栏里检测 / 安装 / 更新的是官方命令行工具：这一项写 CodeBuddy CLI（版本号也是 CLI 的）
+  assert.match(setting, /CodeBuddy CLI \{\{ envStatus\.codebuddy\?\.installed/)
+  assert.doesNotMatch(setting, /\n\s*CodeBuddy \{\{ envStatus/)
+  // 环境检测区有一句说明：品牌名是 WorkBuddy，命令行工具官方名称仍为 CodeBuddy CLI
+  assert.match(setting, /\$t\('agent\.cbCliNameNote'\)/)
+  for (const [lang, dict] of Object.entries(locales)) {
+    const value = lookup(dict, 'agent.cbCliNameNote')
+    assert.equal(typeof value, 'string', `${lang} 缺少 agent.cbCliNameNote`)
+    assert.match(value, /WorkBuddy/, `${lang} 说明应提到 WorkBuddy`)
+    assert.match(value, /CodeBuddy CLI/, `${lang} 说明应写明 CodeBuddy CLI`)
+    assert.match(value, /codebuddy \/ cbc/, `${lang} 说明应给出命令 codebuddy / cbc`)
+  }
+})
+
+test('更名: 面板占位用 WorkBuddy 名称，不再出现 CodeBuddy', () => {
+  const panel = files.find((f) => f.file.endsWith('codeBuddy/index.vue')).source
+  assert.match(panel, /<div class="cc-ph-title">WorkBuddy<\/div>/)
+  assert.doesNotMatch(panel, />CodeBuddy</)
 })

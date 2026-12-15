@@ -73,6 +73,10 @@ describe('AGENT_DEFINITIONS', () => {
     assert.ok(Array.isArray(d.protocol.domains))
     assert.equal(d.routeAlias, 'codeBuddy')
     assert.equal(d.descriptionKey, 'agent.codeBuddyDesc')
+    // 品牌更名（2026-12-15）：腾讯把 CodeBuddy 的产品品牌升级为 WorkBuddy。key / provider /
+    // routeAlias / descriptionKey 等内部标识不变（官方 CLI 仍叫 codebuddy）。
+    assert.equal(d.name, 'WorkBuddy')
+    assert.match(d.description, /WorkBuddy/)
   })
 
   it('existing UI fields are preserved (backward compat)', () => {

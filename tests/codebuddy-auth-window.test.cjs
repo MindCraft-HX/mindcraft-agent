@@ -381,7 +381,7 @@ test('D1: page title changes are ignored so the chromeless window keeps its trus
   const { openCodebuddyAuthWindow: open, created } = makeHardenedOpener();
   open(AUTH_URL);
 
-  assert.equal(created[0].options.title, 'CodeBuddy 登录');
+  assert.equal(created[0].options.title, 'WorkBuddy 登录');
   const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
   created[0].emit('page-title-updated', event, 'Windows 安全中心');
   assert.equal(event.defaultPrevented, true);

@@ -333,7 +333,8 @@ test('i18n locales carry the codebuddy import/export strings', () => {
   for (const locale of ['zh-CN', 'en']) {
     const raw = readRepo(`src/locales/${locale}.json`);
     const dict = JSON.parse(raw);
-    assert.equal(dict.settings.importAgentTypeCodebuddy, 'CodeBuddy');
+    // 品牌更名：用户可见名称 CodeBuddy → WorkBuddy
+    assert.equal(dict.settings.importAgentTypeCodebuddy, 'WorkBuddy');
     assert.ok(dict.settings.exportCodebuddyCount);
     assert.equal(dict.settings.importSuccessSummary, LEGACY_IMPORT_SUMMARY[locale], `${locale}: importSuccessSummary must keep its pre-CodeBuddy text`);
     assert.equal(dict.settings.exportDone, LEGACY_EXPORT_DONE[locale], `${locale}: exportDone must keep its pre-CodeBuddy text`);
@@ -462,7 +463,8 @@ test('C6 runtime → export: no SQLite row + a runtime channel exports one synth
     const parsed = parseCcSwitchExport(fs.readFileSync(target, 'utf8'));
     const cb = parsed.providers.filter((p) => p.agentType === 'codebuddy');
     assert.equal(cb.length, 1);
-    assert.equal(cb[0].name, 'CodeBuddy');
+    // 品牌更名后新导出写 WorkBuddy（更名前的文件写的是 CodeBuddy，见下方兼容用例）
+    assert.equal(cb[0].name, 'WorkBuddy');
     assert.deepEqual(cb[0].config, {
       key: FAKE_KEY, url: 'https://runtime.example/v1', model: 'GLM-5.3', permissionMode: 'auto',
     });
@@ -558,6 +560,36 @@ async function importFile(handlers, name, exportOpts) {
 }
 
 const addAll = (providers) => providers.map((p) => ({ tempId: p.tempId, action: 'add' }));
+
+test('品牌更名兼容：更名前导出的文件（codebuddy 行显示名为 CodeBuddy）照常导入并生效', async () => {
+  // 导入侧按 agentType 识别渠道，不按显示名匹配；新导出写 WorkBuddy，旧文件里的 CodeBuddy
+  // 只是一个标签，原样落库，不能让用户已有的导出文件失效。
+  const db = await createFreshDb();
+  try {
+    const runtime = { apiKey: '', baseUrl: '', model: '', permissionMode: 'readonly' };
+    const { handlers, writes } = createSystemIpc({ db, runtime });
+    for (const legacyName of ['CodeBuddy', 'WorkBuddy']) {
+      const { filePath, providers } = await importFile(handlers, `import-legacy-name-${legacyName}.sql`, {
+        codebuddyProviders: [{ ...LEGACY_PROVIDER, name: legacyName, url: `https://${legacyName.toLowerCase()}.example/v1` }],
+        includeActive: true,
+        codebuddyActiveIdx: 0,
+      });
+      const result = await handlers[CORE_CHANNELS.CONFIG_IMPORT_COMMIT]({}, {
+        source: 'cc-switch', filePath, providers: addAll(providers),
+      });
+      assert.equal(result.ok, true, (result.warnings || []).join('; '));
+      assert.equal(result.details.codebuddy.imported, 1);
+      assert.equal(result.details.codebuddy.runtimeApplied, true);
+      // 显示名原样保留（不改写用户数据里的标签）
+      assert.ok(getProviders(db, 'codebuddy').providers.some((p) => p.name === legacyName));
+      // 该渠道写入运行时并生效
+      assert.equal(writes[writes.length - 1].baseUrl, `https://${legacyName.toLowerCase()}.example/v1`);
+    }
+    assert.equal(getProviders(db, 'codebuddy').providers.map((p) => p.name).sort().join(','), 'CodeBuddy,WorkBuddy');
+  } finally {
+    db.close();
+  }
+});
 
 test('C6 import → runtime: the active imported codebuddy channel is written into the runtime conf', async () => {
   const db = await createFreshDb();
