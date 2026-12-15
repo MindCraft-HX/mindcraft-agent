@@ -33,7 +33,7 @@
           </div>
         </div>
       </div>
-      <div class="model-cmd-effort">
+      <div class="model-cmd-effort" :title="supportsMaxUltra ? '' : 'max / ultra require Codex CLI ≥ 0.162.0; older versions use xhigh.'">
         <span class="model-effort-label">{{ $t('agent.thinkingEffort') }}</span>
         <div class="effort-dots">
           <button
@@ -47,29 +47,40 @@
           <span class="effort-dot-label">{{ efforts[effortIndex]?.label || '' }}</span>
         </div>
       </div>
+      <div v-if="!supportsMaxUltra" class="model-effort-version-hint">max / ultra require Codex CLI ≥ 0.162.0; older versions use xhigh.</div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, nextTick } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { normalizeCodexReasoningEffort } from '../utils/providerToml.mjs'
+import {
+  getCodexReasoningEfforts,
+  supportsCodexMaxUltraReasoningEffort,
+} from '../utils/normalizeReasoningEffort.mjs'
 
 const visible = ref(false)
 const panelRef = ref(null)
 const rowRefs = ref([])
 const effortIndex = ref(2)
+const cliVersion = ref('')
+const supportsMaxUltra = computed(() => supportsCodexMaxUltraReasoningEffort(cliVersion.value))
 
 // 模型列表由 open() 调用方传入（默认模型 + 备选模型 1/2/3）
 const modelOptions = ref([])
 
-const efforts = [
-  { key: 'minimal', label: 'Minimal' },
-  { key: 'low', label: 'Low' },
-  { key: 'medium', label: 'Medium' },
-  { key: 'high', label: 'High' },
-  { key: 'xhigh', label: 'XHigh' },
-]
+const effortLabels = {
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max',
+  ultra: 'Ultra',
+}
+const efforts = computed(() => getCodexReasoningEfforts(cliVersion.value)
+  .map(key => ({ key, label: effortLabels[key] })))
 
 const hoveredId = ref('')
 const initialModel = ref('')
@@ -83,10 +94,12 @@ function cancel() {
 }
 
 async function open(opts = {}) {
-  const [currentModel, currentEffort] = await Promise.all([
+  const [currentModel, currentEffort, environment] = await Promise.all([
     window.electronAPI?.codexGetModel?.() || Promise.resolve(''),
     window.electronAPI?.codexGetReasoningEffort?.() || Promise.resolve(''),
+    (window.electronAPI?.codexCheckEnvironment?.() || Promise.resolve(null)).catch(() => null),
   ])
+  cliVersion.value = environment?.codex?.version || ''
 
   // 使用调用方传入的模型列表，若无则回退到空列表
   const list = (opts.modelOptions && opts.modelOptions.length > 0)
@@ -100,8 +113,8 @@ async function open(opts = {}) {
   hoveredId.value = matched ? model : (list[0]?.id || '')
   initialModel.value = model || ''
 
-  const effortStr = normalizeCodexReasoningEffort(opts.reasoningEffort || currentEffort) || 'medium'
-  const idx = efforts.findIndex(e => e.key === effortStr)
+  const effortStr = normalizeCodexReasoningEffort(opts.reasoningEffort || currentEffort, { cliVersion: cliVersion.value }) || 'medium'
+  const idx = efforts.value.findIndex(e => e.key === effortStr)
   effortIndex.value = idx >= 0 ? idx : 2
 
   visible.value = true
@@ -120,10 +133,10 @@ function focusHoveredRow() {
 }
 
 async function confirmSelection(item) {
-  const effort = efforts[effortIndex.value].key
+  const effort = efforts.value[effortIndex.value].key
   await window.electronAPI?.codexSetModel?.(item.id)
   await window.electronAPI?.codexSetReasoningEffort?.(effort)
-  resolveOpen?.({ model: item.id, effort, label: `${item.label} (${efforts[effortIndex.value].label})` })
+  resolveOpen?.({ model: item.id, effort, label: `${item.label} (${efforts.value[effortIndex.value].label})` })
   resolveOpen = null
   close()
 }
@@ -233,4 +246,10 @@ defineExpose({ open, close })
 .effort-dot.active { background: var(--cc-primary); }
 .effort-dot:hover:not(.active) { background: var(--cc-text-dim); }
 .effort-dot-label { font-size: 11px; color: var(--cc-text-dim); margin-left: 6px; }
+.model-effort-version-hint {
+  padding: 0 14px 10px;
+  color: var(--cc-text-dim);
+  font-size: 10px;
+  text-align: center;
+}
 </style>

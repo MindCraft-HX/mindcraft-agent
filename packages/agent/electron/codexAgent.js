@@ -2507,7 +2507,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         to: model,
       })
     }
-    const reasoningEffort = String(reasoningEffortOverride?.trim() || runtime.reasoningEffort || '').trim()
+    let reasoningEffort = String(reasoningEffortOverride?.trim() || runtime.reasoningEffort || '').trim()
     const contextWindow = normalizeCodexContextWindow(runtime.contextWindow)
     const apiFormat = String(runtime.apiFormat || '').trim() || 'responses'
     const sandboxMode = frontendSandbox || readSandboxMode()
@@ -2705,6 +2705,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           if (!cliCapability.compatible) {
             throw new Error('Codex CLI must support `exec --json` and `exec resume`')
           }
+          reasoningEffort = normalizeCodexReasoningEffort(reasoningEffort, { cliVersion: cliCapability.version })
           const codexConfig = {
             ...(proxyCodexConfig || {}),
             ...(contextWindow ? { model_context_window: contextWindow } : {}),

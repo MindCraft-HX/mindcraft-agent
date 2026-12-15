@@ -7,16 +7,17 @@
         <span class="slash-model-title">Switch model...</span>
         <span class="slash-model-value">{{ modelName }}</span>
       </div>
-      <div class="slash-model-row">
-        <span class="slash-model-title">Effort <span class="slash-effort-badge">({{ effortLabels[effortLevel] || 'Medium' }})</span></span>
+      <div class="slash-model-row" :title="supportsMaxUltra ? '' : 'max / ultra require Codex CLI ≥ 0.162.0; older versions use xhigh.'">
+        <span class="slash-model-title">Effort <span class="slash-effort-badge">({{ effortLabels[displayEffortLevel] || 'Medium' }})</span></span>
         <div class="slash-effort-toggle">
           <button
             v-for="lv in effortLevels" :key="lv"
-            class="slash-effort-dot" :class="{ active: effortLevel === lv }"
+            class="slash-effort-dot" :class="{ active: displayEffortLevel === lv }"
             @mousedown.prevent="$emit('setEffortLevel', lv)"
           ></button>
         </div>
       </div>
+      <div v-if="!supportsMaxUltra" class="slash-effort-version-hint">max / ultra require CLI ≥ 0.162.0; older versions use xhigh.</div>
     </div>
     <!-- Commands 分组 -->
     <div class="slash-group">
@@ -32,16 +33,31 @@
 </template>
 
 <script setup>
-const effortLevels = ['minimal', 'low', 'medium', 'high', 'xhigh']
-const effortLabels = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh' }
+import { computed } from 'vue'
+import {
+  getCodexReasoningEfforts,
+  normalizeCodexReasoningEffort,
+  supportsCodexMaxUltraReasoningEffort,
+} from '../utils/normalizeReasoningEffort.mjs'
 
-defineProps({
+const props = defineProps({
   showModelGroup: { type: Boolean, default: false },
   modelName: { type: String, default: '' },
   effortLevel: { type: String, default: 'medium' },
+  cliVersion: { type: String, default: '' },
   suggestions: { type: Array, default: () => [] },
   activeIdx: { type: Number, default: -1 },
 })
+
+const effortLevels = computed(() => getCodexReasoningEfforts(props.cliVersion))
+const supportsMaxUltra = computed(() => supportsCodexMaxUltraReasoningEffort(props.cliVersion))
+const displayEffortLevel = computed(() => normalizeCodexReasoningEffort(
+  props.effortLevel,
+  { cliVersion: props.cliVersion },
+) || 'medium')
+const effortLabels = {
+  minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max', ultra: 'Ultra',
+}
 
 defineEmits(['openModelPicker', 'setEffortLevel', 'applySlash'])
 </script>
@@ -75,6 +91,11 @@ defineEmits(['openModelPicker', 'setEffortLevel', 'applySlash'])
 .slash-model-row:hover { background: var(--cc-border); }
 .slash-model-title { font-size: 12px; color: var(--cc-text); }
 .slash-effort-badge { color: var(--cc-text-muted); font-weight: 400; }
+.slash-effort-version-hint {
+  padding: 0 12px 6px;
+  color: var(--cc-text-dim);
+  font-size: 10px;
+}
 .slash-model-value { font-size: 11px; color: var(--cc-text-muted); font-family: Consolas, monospace; }
 .slash-effort-toggle {
   display: flex; align-items: center; gap: 0;

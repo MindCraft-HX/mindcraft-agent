@@ -152,6 +152,7 @@
             :showModelGroup="inputText === '/'"
             :modelName="slashModelName"
             :effortLevel="slashEffortLevel"
+            :cliVersion="codexCliVersion"
             :suggestions="slashSuggestions"
             :activeIdx="slashIdx"
             @openModelPicker="openModelPicker"
@@ -385,6 +386,16 @@ const { t } = useI18n()
 const codexSafeModeEnabled = ref(false)
 const codexDefaultModel = ref('')
 const codexDefaultReasoningEffort = ref('')
+const codexCliVersion = ref('')
+
+async function loadCodexCliVersion() {
+  try {
+    const environment = await window.electronAPI?.codexCheckEnvironment?.()
+    codexCliVersion.value = environment?.codex?.version || ''
+  } catch (_) {
+    codexCliVersion.value = ''
+  }
+}
 
 async function loadCodexModelDefaults() {
   try {
@@ -3466,6 +3477,7 @@ onMounted(async () => {
   codexConfigStore.loadSandboxMode()
   codexConfigStore.loadDefaultNetworkAccess()
   codexConfigStore.loadDefaultWebSearch()
+  void loadCodexCliVersion()
   await loadCodexModelDefaults()
   await loadGlobalCodexSafeMode()
   window.addEventListener('beforeunload', persistActiveInputDraft)

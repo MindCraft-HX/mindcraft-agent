@@ -110,7 +110,7 @@ function inferReasoningConfig(model, baseUrl) {
  * 映射 reasoning_effort 值到 provider 特定格式
  *
  * DeepSeek 模式: max→max, xhigh/high→high, medium/low→(不设置=关闭)
- * OpenRouter 模式: max→xhigh, xhigh→xhigh, high→high, medium→medium, low→low, minimal→minimal
+ * OpenRouter 模式: max/ultra/xhigh/high/medium/low/minimal 原样透传
  * 默认模式: passthrough
  */
 function mapReasoningEffort(effort, mode) {
@@ -130,7 +130,8 @@ function mapReasoningEffort(effort, mode) {
   if (mode === 'openrouter') {
     switch (e) {
       case 'max':
-      case 'xhigh': return 'xhigh'
+      case 'ultra':
+      case 'xhigh': return e
       case 'high': return 'high'
       case 'medium': return 'medium'
       case 'low': return 'low'
@@ -139,7 +140,7 @@ function mapReasoningEffort(effort, mode) {
     }
   }
 
-  // 默认: passthrough (minimal/low/medium/high/xhigh/max)
+  // 默认: passthrough (minimal/low/medium/high/xhigh/max/ultra)
   return e
 }
 

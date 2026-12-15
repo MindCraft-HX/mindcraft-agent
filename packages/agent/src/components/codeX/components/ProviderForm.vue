@@ -63,11 +63,9 @@
         <div class="setting-group">
           <label class="setting-label">Reasoning Effort</label>
           <select class="setting-input" v-model="reasoningEffort">
-            <option value="low">low</option>
-            <option value="medium">medium</option>
-            <option value="high">high</option>
-            <option value="xhigh">xhigh</option>
+            <option v-for="level in effortLevels" :key="level" :value="level">{{ level }}</option>
           </select>
+          <div v-if="!supportsMaxUltra" class="setting-tip">max / ultra require Codex CLI ≥ 0.162.0; older versions use xhigh.</div>
         </div>
 
         <div class="setting-group">
@@ -114,10 +112,16 @@ import {
   normalizeCodexReasoningEffort,
 } from '../utils/providerToml.mjs'
 
+import {
+  getCodexReasoningEfforts,
+  supportsCodexMaxUltraReasoningEffort,
+} from '../utils/normalizeReasoningEffort.mjs'
+
 const props = defineProps({
   visible: { type: Boolean, default: false },
   provider: { type: Object, default: null },
   isNew: { type: Boolean, default: false },
+  cliVersion: { type: String, default: '' },
 })
 
 const emit = defineEmits(['save', 'close'])
@@ -130,6 +134,8 @@ const apiFormat = ref('responses')
 const altModels = ref(['', '', ''])
 const authJsonText = ref('')
 const tomlText = ref('')
+const effortLevels = computed(() => getCodexReasoningEfforts(props.cliVersion).filter(level => level !== 'minimal'))
+const supportsMaxUltra = computed(() => supportsCodexMaxUltraReasoningEffort(props.cliVersion))
 
 const avatarLetter = computed(() => {
   const n = form.name.trim()
@@ -139,6 +145,12 @@ const avatarLetter = computed(() => {
 watch(() => props.visible, (visible) => {
   if (visible) initFromProps()
 }, { immediate: true })
+
+watch(() => props.cliVersion, (version) => {
+  if (!version) return
+  const normalized = normalizeCodexReasoningEffort(reasoningEffort.value, { cliVersion: version })
+  if (normalized !== reasoningEffort.value) reasoningEffort.value = normalized
+})
 
 watch(() => form.key, (key) => {
   try {
@@ -169,7 +181,10 @@ function initFromProps() {
   form.key = provider.key || draft.apiKey || ''
   form.url = provider.url || draft.url || ''
   form.model = provider.model || draft.model || ''
-  reasoningEffort.value = normalizeCodexReasoningEffort(provider.reasoningEffort || draft.reasoningEffort)
+  reasoningEffort.value = normalizeCodexReasoningEffort(
+    provider.reasoningEffort || draft.reasoningEffort,
+    props.cliVersion ? { cliVersion: props.cliVersion } : undefined,
+  )
   apiFormat.value = provider.apiFormat || draft.apiFormat || 'responses'
   const alt = provider.alternativeModels || []
   altModels.value = [

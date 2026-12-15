@@ -5,6 +5,7 @@
       :visible="showProviderForm"
       :provider="currentProvider"
       :is-new="editingNewProvider"
+      :cli-version="envStatus?.codex?.version || ''"
       @save="handleProviderFormSave"
       @close="handleProviderFormClose"
     />
