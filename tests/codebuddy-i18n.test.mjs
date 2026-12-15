@@ -137,7 +137,7 @@ test('D11: 错误气泡的兜底文案不再写死中文（走 i18n）', () => {
 
 test('D11: 复用的 codeX MessageList 品牌外观有默认值，codeBuddy 面板显式传入自己的', () => {
   const list = fs.readFileSync(
-    path.join(ROOT, 'packages/agent/src/components/codeX/components/messages/MessageList.vue'),
+    path.join(ROOT, 'packages/agent/src/components/agentCommon/components/messages/MessageList.vue'),
     'utf8',
   )
   // 默认值 = codeX 原样（不传时渲染结果不变）

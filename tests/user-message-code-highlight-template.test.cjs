@@ -5,7 +5,7 @@ const path = require('node:path')
 const repoRoot = path.resolve(__dirname, '..')
 const files = [
   'packages/agent/src/components/claudeCode/components/messages/UserMessageBubble.vue',
-  'packages/agent/src/components/codeX/components/messages/UserMessageBubble.vue',
+  'packages/agent/src/components/agentCommon/components/messages/UserMessageBubble.vue',
 ]
 
 for (const rel of files) {

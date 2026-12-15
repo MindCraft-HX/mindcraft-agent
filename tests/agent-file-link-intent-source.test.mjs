@@ -16,8 +16,8 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const AGENT_FILE_LINK_CALL_SITES = [
   'packages/agent/src/components/claudeCode/components/messages/ToolMessageCard.vue',
   'packages/agent/src/components/claudeCode/components/messages/tools/ToolRead.vue',
-  'packages/agent/src/components/codeX/components/messages/ToolMessageCard.vue',
-  'packages/agent/src/components/codeX/components/messages/tools/ToolRead.vue',
+  'packages/agent/src/components/agentCommon/components/messages/ToolMessageCard.vue',
+  'packages/agent/src/components/agentCommon/components/messages/tools/ToolRead.vue',
 ]
 
 for (const relPath of AGENT_FILE_LINK_CALL_SITES) {

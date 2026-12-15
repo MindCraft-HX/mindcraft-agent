@@ -7,7 +7,7 @@ const repoRoot = path.resolve(__dirname, '..')
 
 const toolCardFiles = [
   path.join(repoRoot, 'packages/agent/src/components/claudeCode/components/messages/ToolMessageCard.vue'),
-  path.join(repoRoot, 'packages/agent/src/components/codeX/components/messages/ToolMessageCard.vue'),
+  path.join(repoRoot, 'packages/agent/src/components/agentCommon/components/messages/ToolMessageCard.vue'),
 ]
 
 const themeFiles = [

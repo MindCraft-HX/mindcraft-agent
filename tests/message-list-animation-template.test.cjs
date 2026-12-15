@@ -10,7 +10,7 @@ const files = [
   ),
   path.resolve(
     __dirname,
-    '../packages/agent/src/components/codeX/components/messages/MessageList.vue',
+    '../packages/agent/src/components/agentCommon/components/messages/MessageList.vue',
   ),
 ]
 

@@ -117,7 +117,7 @@ test('Claude renderer provider refresh never aborts the newly activated runtime'
 // 上线前审查 S1/S2：codeBuddy 面板复用 codeX 的 HistorySidebar 与全局高亮样式
 // ---------------------------------------------------------------------------
 
-const CODEX_SIDEBAR_URL = new URL('../packages/agent/src/components/codeX/components/HistorySidebar.vue', import.meta.url)
+const CODEX_SIDEBAR_URL = new URL('../packages/agent/src/components/agentCommon/components/HistorySidebar.vue', import.meta.url)
 const CODEBUDDY_PANEL_URL = new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url)
 const HISTORY_ACTIONS = ['history.nextSession', 'history.prevSession', 'history.openSession']
 // 与 packages/agent/src/settings/defaultShortcuts.js 的 history.* 默认绑定一致
