@@ -431,6 +431,7 @@ import { useChatScrollState } from '../agentCommon/composables/useChatScrollStat
 import { useScheduledSessionRefresh } from '../agentCommon/composables/useScheduledSessionRefresh.js'
 import { useChunkedHistoryMount } from '../agentCommon/composables/useChunkedHistoryMount.js'
 import { shouldPlayNotificationSound } from '../agentCommon/runtime/agentNotificationGate.mjs'
+import { logSoundGate, soundDiagnostic } from '../agentCommon/utils/notifyDiagnostic.js'
 import { playAskSound } from '../agentCommon/utils/playAskSound.js'
 import { countVisibleClaudeUserMessages, isClaudeMetaUserEntry } from './utils/internalPromptFilter.mjs'
 import { shouldReloadClaudeChatFromDisk } from './utils/sessionRefreshGuard.mjs'
@@ -450,6 +451,7 @@ import {
   sanitizeClaudePersistedMetrics,
 } from './utils/claudeRuntimeState.mjs'
 import { shouldApplyClaudeProviderDefaultsToChat } from './utils/claudeProviderDefaults.mjs'
+import { resolveClaudeSessionModel } from '../../../shared/providerModelGuard.mjs'
 import { resolveToolMeta, resolveToolLabel, resolveToolIconKey } from '../agentCommon/tools/toolMeta.js'
 import {
   adoptScannedClaudeSession,
@@ -760,6 +762,53 @@ function persistClaudeTabMeta(tab, project = activeProject.value) {
       modelTier: normalizeClaudeModelTier(tab.modelTier) || null,
     },
   })
+}
+
+// beta.51：激活会话时把"属于切换前 provider 的模型"对齐到当前激活 provider 的默认档。
+// 切 provider 时刻意不改写历史会话（见 handleProviderActivated），历史会话记录的
+// 模型名因此可能不在当前 provider 的可用集合里。主进程发送链路用同一规则做权威
+// 校验（shared/providerModelGuard），这里只是把状态栏 / 模型面板的显示提前对齐并
+// 写回会话记录，避免"显示旧模型、实际用新模型"。无法判断时保持原值。
+// 静默对齐：不追加系统消息（与切 provider 时当前会话的直接改写一致）。
+async function alignChatModelToActiveProvider(chat) {
+  const api = window.electronAPI
+  if (!chat || !api?.claudeGetTierModels) return
+  // 从未发送过的草稿由 handleProviderActivated 统一应用新默认值
+  if (!chat.cliSessionId && !chat.filePath) return
+  const requestedModel = String(chat.model || '').trim()
+  if (!requestedModel) return
+
+  let tierModels
+  let selectedTier
+  let fallbackModel
+  try {
+    ;[tierModels, selectedTier, fallbackModel] = await Promise.all([
+      api.claudeGetTierModels(),
+      api.claudeGetSelectedTier?.() || Promise.resolve(''),
+      api.claudeGetModel?.() || Promise.resolve(''),
+    ])
+  } catch (_) {
+    return
+  }
+  const resolved = resolveClaudeSessionModel({
+    requestedModel,
+    requestedTier: normalizeClaudeModelTier(chat.modelTier),
+    activeTierModels: tierModels,
+    activeSelectedTier: selectedTier,
+    fallbackModel,
+  })
+  // 等待期间已切走 / 正在运行 / 已被别处改写：不动（下次激活再对齐，发送链路仍有权威校验）
+  if (!resolved.remapped) return
+  if (activeTab.value !== chat || chat.thinking) return
+  if (String(chat.model || '').trim() !== requestedModel) return
+
+  chat.model = resolved.model
+  chat.modelTier = normalizeClaudeModelTier(resolved.tier) || chat.modelTier || null
+  const project = projects.value.find(p => p.chats?.includes(chat)) || null
+  if (project) persistClaudeTabMeta(chat, project)
+  metricsData.value.model = resolved.model
+  slashModelName.value = resolved.model
+  saveHistory()
 }
 
 async function refreshMetricsForChat(chat, reason = 'unknown') {
@@ -1085,6 +1134,7 @@ watch(activeChatId, (id, oldId) => {
   requestAnimationFrame(() => {
     refreshMetricsForChat(chat, 'switch-chat')
     void refreshActiveSessionInstructionState()
+    if (chat) void alignChatModelToActiveProvider(chat)
   })
 }, { immediate: true })
 
@@ -2645,7 +2695,10 @@ async function refreshProjectSessionsInBackground(p) {
     }
     saveHistory()
     return { newCount, changedCount, totalCount: p.chats?.length || 0 }
-  } catch (_) {}
+  } catch (_) {} finally {
+    // 扫描会新建/替换 chat 对象；无论成功或失败都按主进程权威 run 状态重新点亮。
+    await reconcileClaudeActiveRuns()
+  }
   return null
 }
 
@@ -4067,8 +4120,10 @@ onMounted(() => {
   })
   window.electronAPI.onClaudeAgentMetrics?.(onMetricsUpdate)
   _unregAgentEvent = window.electronAPI.onAgentEvent((event) => {
-    const { shouldPlay } = shouldPlayNotificationSound(event)
-    if (shouldPlay) playDoneSound()
+    const { shouldPlay, reason } = shouldPlayNotificationSound(event)
+    // beta.51 取证：闸门放行 / 未放行都记一条（只记录，判定与播放不变）
+    if (shouldPlay) playDoneSound({ diagnostic: soundDiagnostic('claudeCode', event) })
+    else logSoundGate('claudeCode', event, reason)
   })
   loadClaudeModelDefaults()
   // 默认模型初始化（非阻塞）

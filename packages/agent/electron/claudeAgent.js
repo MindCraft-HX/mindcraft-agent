@@ -37,6 +37,7 @@ const { previewLocalCliConfig, annotateConflicts, commitImport } = require('./db
 const { getProviders, setProviders } = require('./db/providerStorage')
 const { normalizeClaudeTierData } = require('./db/providerStorage/claudeShape')
 const { CLAUDE_CHANNELS, CORE_CHANNELS } = require('../shared/ipcChannels')
+const { resolveClaudeSessionModel } = require('../shared/providerModelGuard.cjs')
 const {
   cloneWithFallback: cloneSkillRepoWithFallback,
   copySkillDirAtomic,
@@ -64,6 +65,7 @@ const {
   readJsonlPageLinesFromTail,
 } = require('./claude/historyReader')
 const { perfStartIpc, perfCount, setPerfEnabled } = require('./shared/mainPerfProbe')
+const { createOrchestratorSenderRouter } = require('./shared/orchestratorSenderRouter')
 const { deferSdkEndInput } = require('./claude/endInputControl')
 
 // ---- Shared Skills Marketplace (Batch 4) ----
@@ -85,6 +87,7 @@ const {
   resetSystemClaudeCache,
   resetClaudeSdkPromise,
   buildSystemClaudeEnv,
+  resolveClaudeModelContextEnv,
   setClaudeConfRef,
   isInstallingClaudeCode,
   setInstallingClaudeCode,
@@ -114,6 +117,7 @@ const {
   shutdownServerMcpHistoryProxies,
 } = require('./claude/serverMcpHistoryProxy')
 const { deleteClaudeRunIfOwned, ownsClaudeRun, resolveClaudeRunRouting } = require('./claude/runOwnership')
+const { lineRanges, parseRange, rangeHasAny, scanRangesBackwardSync } = require('./shared/jsonlScan')
 
 function getClaudeFreezeDiagEnabled() {
   return getDiagnosticsClaudeFreeze()
@@ -471,49 +475,74 @@ function finalizeClaudeDoneReason({
   return 'interrupted'
 }
 
-function analyzeClaudeJsonlFileIntegrity(filePath) {
+// 完整性检查只看转录尾部：run 没拿到 result 时要判断的是“刚才这一轮有没有工具调用没等到结果”，
+// 相关的行一定在末尾。整份读入几百 MB 的转录会瞬间占满主进程堆（2026-12 长会话退出事故的诱因之一）。
+const CLAUDE_INTEGRITY_TAIL_BYTES = 64 * 1024 * 1024
+
+/**
+ * 转录尾部有没有“发起了但没等到结果”的工具调用。
+ * 从文件末尾往前配对 tool_use / tool_result：块内按旧 → 新配对，块间用 openNewer / resultsNewer
+ * 把“更靠后的块里出现过、但对应的另一半在更早的块里”的调用对上；遇到 result 行就把之前的配对
+ * 清零并停止往更早的块读，最多回看 maxBytes（默认 64 MB）。
+ * 与整份解析的差别：更早的、从没等到结果的工具调用不再影响判断。
+ */
+function analyzeClaudeJsonlFileIntegrity(filePath, { maxBytes = CLAUDE_INTEGRITY_TAIL_BYTES, chunkBytes } = {}) {
   try {
     if (!filePath || !fs.existsSync(filePath)) return null
-    const text = fs.readFileSync(filePath, 'utf8')
-    const lines = text.split(/\r?\n/).filter(Boolean)
-    const openToolUses = new Set()
+    // 从后往前匹配：块内按旧→新配对；resultsNewer 记录“更靠后的块里出现过、但对应的 tool_use 还没看到”的结果
+    let openNewer = new Set()
+    let resultsNewer = new Set()
     let hasResultRow = false
-    for (const line of lines) {
-      try {
-        const entry = JSON.parse(line)
-        const type = entry?.type || entry?._source_type || ''
-        if (type === 'result') {
-          hasResultRow = true
-          openToolUses.clear()
-          continue
-        }
-        const isAssistantEntry = type === 'assistant' || (type === 'message' && entry?.message?.role === 'assistant')
-        const isUserEntry = type === 'user' || (type === 'message' && entry?.message?.role === 'user')
-        if (isAssistantEntry && Array.isArray(entry?.message?.content)) {
-          for (const block of entry.message.content) {
-            if (block?.type === 'tool_use') {
-              const toolUseId = String(block?.id || '').trim()
-              if (toolUseId) openToolUses.add(toolUseId)
+    scanRangesBackwardSync(filePath, (buf, from, to) => {
+      const openChunk = new Set()
+      const resultsChunk = new Set()
+      // 块内是旧 → 新处理的：遇到 result 行要清零，但同一块里更靠后的行还得照常处理
+      let sawResultRow = false
+      const addToolUse = (toolUseId) => {
+        if (!toolUseId) return
+        if (resultsNewer.has(toolUseId)) resultsNewer.delete(toolUseId)
+        else openChunk.add(toolUseId)
+      }
+      const addToolResult = (toolUseId) => {
+        if (!toolUseId) return
+        if (openChunk.has(toolUseId)) openChunk.delete(toolUseId)
+        else resultsChunk.add(toolUseId)
+      }
+      for (const [s, e] of lineRanges(buf, from, to)) {
+        if (rangeHasAny(buf, s, e, ['"tool_use"', '"tool_result"', '"result"'])) {
+          const entry = parseRange(buf, s, e)
+          const type = entry?.type || entry?._source_type || ''
+          if (type === 'result') {
+            // 只清掉这条 result 行之前的配对（本块里更早的行）；更靠后的块在文件里位于 result 行之后，不受影响
+            hasResultRow = true
+            sawResultRow = true
+            openChunk.clear()
+            resultsChunk.clear()
+            continue
+          }
+          const isAssistantEntry = type === 'assistant' || (type === 'message' && entry?.message?.role === 'assistant')
+          const isUserEntry = type === 'user' || (type === 'message' && entry?.message?.role === 'user')
+          if (isAssistantEntry && Array.isArray(entry?.message?.content)) {
+            for (const block of entry.message.content) {
+              if (block?.type === 'tool_use') addToolUse(String(block?.id || '').trim())
+              if (block?.type === 'tool_result') addToolResult(String(block?.tool_use_id || block?.toolUseId || '').trim())
             }
-            if (block?.type === 'tool_result') {
-              const toolUseId = String(block?.tool_use_id || block?.toolUseId || '').trim()
-              if (toolUseId) openToolUses.delete(toolUseId)
+          }
+          if (isUserEntry && Array.isArray(entry?.message?.content)) {
+            for (const block of entry.message.content) {
+              if (block?.type === 'tool_result') addToolResult(String(block?.tool_use_id || block?.toolUseId || '').trim())
             }
           }
         }
-        if (isUserEntry && Array.isArray(entry?.message?.content)) {
-          for (const block of entry.message.content) {
-            if (block?.type === 'tool_result') {
-              const toolUseId = String(block?.tool_use_id || block?.toolUseId || '').trim()
-              if (toolUseId) openToolUses.delete(toolUseId)
-            }
-          }
-        }
-      } catch (_) {}
-    }
+      }
+      for (const id of openChunk) openNewer.add(id)
+      for (const id of resultsChunk) resultsNewer.add(id)
+      // result 行把之前的配对全部清零：更早的块不需要再看
+      return !sawResultRow
+    }, { maxBytes, chunkBytes })
     return {
       hasResult: hasResultRow,
-      hasDanglingToolUse: openToolUses.size > 0,
+      hasDanglingToolUse: openNewer.size > 0,
     }
   } catch (_) {
     return null
@@ -937,6 +966,18 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     try {
       const p = getSettingsPath()
       if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8'))
+    } catch {}
+    return {}
+  }
+  /**
+   * 把"自动压缩窗口"设置声明为 Claude Code 的模型上下文窗口。
+   * Claude Code 对非 claude- 前缀的模型一律按 200K 窗口计算并据此封顶自动压缩窗口（设 500K 仍
+   * 在 ≈167K 压缩）；进程环境 CLAUDE_CODE_MAX_CONTEXT_TOKENS 是它读取这类模型窗口的入口。
+   * 设置 ≤ 200K 或未设置时返回空对象，不改变现有行为。须在 run 启动的回填之后调用。
+   */
+  function buildClaudeModelContextEnv() {
+    try {
+      return resolveClaudeModelContextEnv(readGlobalSettings()?.autoCompactWindow)
     } catch {}
     return {}
   }
@@ -2920,14 +2961,36 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const baseURL = runtime.baseURL
     const cliSessionIdForMeta = cliSessionIds.get(chatKey) || ''
     const sessionMeta = cliSessionIdForMeta ? await readClaudeSessionMeta(cwd, cliSessionIdForMeta) : {}
+    // beta.51 模型归属校验：会话记录的模型可能属于切换前的 provider（切 provider
+    // 时刻意不改写历史会话）——带着它请求新 provider 就是"模型不能调用"。换成当前
+    // 激活 provider 的默认档模型（与切 provider 时写给当前会话的默认值同源）；规则
+    // 与渲染端激活对齐共用 shared/providerModelGuard。UI 发送 / 编排派发 / 排队
+    // 重放 / 汇报推送都经此处。
+    const resolvedModel = resolveClaudeSessionModel({
+      requestedModel: modelOverride || sessionMeta.model || runtime.model,
+      requestedTier: modelTierOverride || sessionMeta.modelTier || '',
+      activeTierModels: runtime.tierModels,
+      activeSelectedTier: runtime.selectedTier,
+      fallbackModel: runtime.model,
+    })
     const requestedMeta = normalizeClaudeSessionMeta({
-      model: modelOverride || sessionMeta.model || runtime.model,
+      model: resolvedModel.model,
       effort: effortOverride || sessionMeta.effort || readEffortLevel(),
-      modelTier: modelTierOverride || sessionMeta.modelTier || '',
+      modelTier: resolvedModel.tier,
     })
     const model = requestedMeta.model || runtime.model
     const effort = requestedMeta.effort || readEffortLevel()
     pendingSessionMetaByChatKey.set(chatKey, { model, effort, modelTier: requestedMeta.modelTier })
+    if (resolvedModel.remapped) {
+      // 取证：只记模型名（不含任何凭据）；source 区分请求方是 UI 还是会话记录
+      logRunLifecycleEvent('claude:model-remapped', {
+        chatKey,
+        from: resolvedModel.previousModel,
+        to: model,
+        tier: requestedMeta.modelTier,
+        source: modelOverride ? 'ui' : 'session',
+      })
+    }
     const permissionPolicy = readPermissionPolicy()
     const mode = normalizeClaudeRunMode(runMode)
 
@@ -3221,6 +3284,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                   ? { ANTHROPIC_BASE_URL: serverMcpHistoryProxyBaseUrl || baseURL }
                   : {}),
                 ...runtime.tierEnv,
+                // 第三方模型：把压缩窗口设置声明为模型窗口，否则 Claude Code 按 200K 封顶
+                ...buildClaudeModelContextEnv(),
               }),
               // 会话编排（P0）：进程内 MCP server（createSdkMcpServer），
               // 零子进程/零网络/不写官方目录。每个 turn 新实例，闭包绑定
@@ -3886,17 +3951,26 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   // —— 会话编排（P0）接线 ——
   // 程序化发送入口：编排核心（MCP orchestrate_send 工具）不经过渲染进程输入框，
   // 复用 AGENT_QUERY 全链路。合成 event 仅含 sender——handler 内部对 event 的全部
-  // 使用都是 event.sender / 整体赋值给 sessionRun.event，BrowserWindow.webContents
+  // 使用都是 event.sender / 整体赋值给 sessionRun.event，目标项目窗口的 webContents
   // 完全满足；无存活窗口时 sender 为 undefined，safeSend 静默丢弃，transcript 仍落盘。
-  function getPreferredOrchestratorSender() {
-    try {
-      const { BrowserWindow } = require('electron')
-      const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
-      return win ? win.webContents : undefined
-    } catch (_) {
-      return undefined
-    }
+  const orchestratorSenderRouter = createOrchestratorSenderRouter({
+    getFallbackSender: () => {
+      try {
+        const { BrowserWindow } = require('electron')
+        const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
+        return win ? win.webContents : undefined
+      } catch (_) {
+        return undefined
+      }
+    },
+  })
+  function getPreferredOrchestratorSender(cwd) {
+    return orchestratorSenderRouter.getSender(cwd)
   }
+  // CodeHub 只在用户实际激活 agent 项目标签时登记；后台恢复/扫描不得抢路由。
+  ipcMain.handle(CLAUDE_CHANNELS.ORCHESTRATE_ACTIVE_PROJECT, (event, { cwd } = {}) => {
+    return orchestratorSenderRouter.noteProjectSender(cwd, event.sender)
+  })
 
   // 本地图片文件 → SDK dataUrl 形状（编排 image_paths 附件，beta.36）。
   // 扩展名推媒体类型；读失败返回 null 由调用方落日志跳过（不中断派发）。
@@ -3915,7 +3989,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   }
 
   async function runClaudeAgentQueryProgrammatic(payload) {
-    const sender = getPreferredOrchestratorSender()
+    const sender = getPreferredOrchestratorSender(payload?.cwd)
     // beta.36 图片附件：编排 send 的 image_paths（本地绝对路径）转 SDK 的
     // dataUrl 形状（与 UI 粘贴图片同链路，buildContent 直接消费）。
     // 存在性已在编排层校验，此处读失败（权限/竞态删除）跳过并落日志。
@@ -4252,6 +4326,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             ...(apiKey ? { ANTHROPIC_AUTH_TOKEN: apiKey } : {}),
             ...(baseURL ? { ANTHROPIC_BASE_URL: baseURL } : {}),
             ...tierEnv,
+            ...buildClaudeModelContextEnv(),
           }),
         },
       })

@@ -1,6 +1,10 @@
+import { logSoundPlayed } from './notifyDiagnostic.js'
+
 let audioContext = null
 let nextStartAt = 0
 let unlockInstalled = false
+// resume() 超过这个时长仍未返回 → 先记一条 resumeStuck 取证（只记录：不重建、不打断）
+const RESUME_STUCK_MS = 1500
 
 function getAudioContext() {
   if (typeof window === 'undefined') return null
@@ -46,13 +50,49 @@ function setGainEnvelope(gainNode, at, volume, duration) {
   gainNode.gain.exponentialRampToValueAtTime(0.0001, at + duration)
 }
 
-export async function playToneSequence(tones = []) {
+function safeErrorText(error) {
+  try {
+    return `${error?.name || 'Error'}: ${error?.message || error}`
+  } catch (_) {
+    return 'Error'
+  }
+}
+
+function reportSoundPlayed(facts, ctx) {
+  try {
+    facts.ctxAfter = ctx ? ctx.state : 'none'
+    logSoundPlayed(facts)
+  } catch (_) {
+    // Notification sounds are best-effort only.
+  }
+}
+
+/**
+ * @param {Array} tones
+ * @param {{ diagnostic?: object, resumeStuckMs?: number }} [options]
+ *   diagnostic：仅任务结束提示音传入（playDoneSound）；传入时把播放事实记进取证日志。
+ *   不传（如 playAskSound）时行为与之前完全一致、不记日志。
+ */
+export async function playToneSequence(tones = [], { diagnostic, resumeStuckMs = RESUME_STUCK_MS } = {}) {
+  // 取证事实：只记录，不参与任何播放决策
+  const facts = diagnostic
+    ? { ...diagnostic, gate: 'ok', tones: tones.length, ctxBefore: 'none', resumed: false }
+    : null
+  let ctx = null
+  let stuckTimer = null
   try {
     installNotificationAudioUnlock()
-    const ctx = getAudioContext()
+    ctx = getAudioContext()
     if (!ctx || !tones.length) return
+    if (facts) facts.ctxBefore = ctx.state
     if (ctx.state === 'suspended') {
+      if (facts) {
+        facts.resumed = true
+        stuckTimer = setTimeout(() => logSoundPlayed({ ...facts, resumeStuck: true }), resumeStuckMs)
+      }
+      const resumeStartedAt = Date.now()
       await ctx.resume()
+      if (facts) facts.resumeMs = Date.now() - resumeStartedAt
     }
 
     const now = ctx.currentTime
@@ -81,7 +121,11 @@ export async function playToneSequence(tones = []) {
     }
 
     nextStartAt = sequenceEnd + 0.04
-  } catch (_) {
+  } catch (error) {
+    if (facts) facts.err = safeErrorText(error)
     // Notification sounds are best-effort only.
+  } finally {
+    if (stuckTimer) clearTimeout(stuckTimer)
+    if (facts) reportSoundPlayed(facts, ctx)
   }
 }

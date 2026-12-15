@@ -2,6 +2,8 @@ const assert = require('assert')
 
 const {
   __test__,
+  getTodayStats,
+  getTokenTrend,
 } = require('../packages/agent/electron/homeMetrics.js')
 
 function line(value) {
@@ -324,7 +326,101 @@ function runParseCodebuddyLinesAcceptsIsoTimestampTest() {
   assert.ok(result.dateMap.size >= 1)
 }
 
-function run() {
+// ==================== CodeBuddy 首页统计的扫描路径 ====================
+//
+// 背景（合并 develop 时发现）：develop 把首页统计改成“尾部倒扫 + 新增字节”并删掉了整份读取的
+// readJsonlLinesCached，CodeBuddy 的扫描块当时仍在调用它——~/.codebuddy/projects 里有当天转录的
+// 机器上 getTodayStats / getTokenTrend 整体抛 ReferenceError，被 IPC 兜底成全 0，Claude / Codex
+// 的首页数字一起消失。上面的纯函数用例（parseCodebuddyLines）覆盖不到扫描路径，这里在隔离的
+// HOME 里走真实入口，数值全部写死、精确断言。
+
+async function runCodebuddyHomeStatsScanPathTest() {
+  const fs = require('fs')
+  const os = require('os')
+  const path = require('path')
+
+  // 距午夜太近时“今天”会在用例执行中翻转，跳过（概率极低；与 home-metrics-tail-scan 同一保护）
+  const dayStart = new Date()
+  dayStart.setHours(0, 0, 0, 0)
+  if (dayStart.getTime() + 24 * 3600000 - Date.now() < 3 * 60000) {
+    console.log('home metrics: codebuddy scan path test skipped (too close to midnight)')
+    return
+  }
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-home-codebuddy-'))
+  const realHomedir = os.homedir
+  os.homedir = () => home
+  try {
+    const at = (hours) => dayStart.getTime() + hours * 3600000
+    const usage = (input, output, cacheRead, cacheCreation) => ({
+      input_tokens: input,
+      output_tokens: output,
+      total_tokens: input + output + cacheRead,
+      cache_read_input_tokens: cacheRead,
+      cache_creation_input_tokens: cacheCreation,
+    })
+    const usageRow = (id, ts, u) => line({ id, type: 'message', role: 'assistant', timestamp: ts, message: { usage: u } })
+    const file = path.join(home, '.codebuddy', 'projects', 'proj', 'sess.jsonl')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, [
+      // 40 天前的一次请求：文件是刚写的（mtime 是今天），但用量不属于今天
+      usageRow('a0', at(0) - 40 * 86400000, usage(999999, 999999, 999999, 999999)),
+      line({ id: 'u1', type: 'message', role: 'user', timestamp: at(0.5), content: [{ type: 'input_text', text: 'q' }] }),
+      line({ id: 'r1', type: 'reasoning', timestamp: at(1) }),
+      // assistant 但不带 usage 的分块内容行：不是一次请求
+      line({ id: 'c1', type: 'message', role: 'assistant', timestamp: at(1), content: [{ type: 'output_text', text: 'chunk' }] }),
+      usageRow('a1', at(1), usage(1000, 100, 5000, 200)),
+      // 没有可用时间戳的请求行：归不进任何一天，今日用量里不能出现它
+      usageRow('a-none', undefined, usage(777, 777, 777, 777)),
+      usageRow('a-bad', 'not-a-date', usage(888, 888, 888, 888)),
+      usageRow('a2', at(1.25), usage(2000, 300, 7000, 0)),
+      // 末尾一长段工具结果
+      line({ id: 'f1', type: 'function_call_result', timestamp: at(1.5), output: 'x'.repeat(70000) }),
+    ].join('\n') + '\n')
+
+    const empty = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0, sessionCount: 0 }
+    const codebuddyTotals = (input, output, cacheRead, cacheCreation) => ({
+      inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheCreationTokens: cacheCreation, costUsd: 0, sessionCount: 1,
+    })
+
+    __test__.resetDateScanStateForTest()
+    const today = await getTodayStats()
+    assert.deepStrictEqual(today.codebuddy, codebuddyTotals(3000, 400, 12000, 200))
+    // 同一次调用里的 Claude / Codex 不受影响（隔离 HOME 下没有它们的转录）
+    assert.deepStrictEqual(today.claude, empty)
+    assert.deepStrictEqual(today.codex, empty)
+    assert.deepStrictEqual(today.combined, { inputTokens: 3000, outputTokens: 400, cacheReadTokens: 12000, cacheCreationTokens: 200, costUsd: 0 })
+
+    const trend = await getTokenTrend(7)
+    assert.equal(trend.length, 7)
+    const todayRow = trend[trend.length - 1]
+    assert.deepStrictEqual(
+      {
+        codebuddyInput: todayRow.codebuddyInput,
+        codebuddyOutput: todayRow.codebuddyOutput,
+        codebuddyCacheRead: todayRow.codebuddyCacheRead,
+        codebuddyCacheCreation: todayRow.codebuddyCacheCreation,
+        totalInput: todayRow.totalInput,
+        totalOutput: todayRow.totalOutput,
+        totalCache: todayRow.totalCache,
+      },
+      { codebuddyInput: 3000, codebuddyOutput: 400, codebuddyCacheRead: 12000, codebuddyCacheCreation: 200, totalInput: 3000, totalOutput: 400, totalCache: 12000 },
+    )
+    // 40 天前的那次不在 7 天窗口里：其余各天都是 0
+    assert.ok(trend.slice(0, -1).every((row) => row.codebuddyInput === 0 && row.totalInput === 0))
+
+    // 今天继续聊：只追加新行（新增字节路径），今日用量只增加这一条，不重复计入旧行
+    fs.appendFileSync(file, `${usageRow('a3', at(2), usage(10, 20, 30, 40))}\n`)
+    const grown = await getTodayStats()
+    assert.deepStrictEqual(grown.codebuddy, codebuddyTotals(3010, 420, 12030, 240))
+  } finally {
+    os.homedir = realHomedir
+    __test__.resetDateScanStateForTest()
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+}
+
+async function run() {
   runParseClaudeLinesNativeModelTest()
   runParseClaudeLinesThirdPartyModelTest()
   runParseClaudeLinesSumsHistoricalCacheReadTest()
@@ -336,7 +432,11 @@ function run() {
   runParseCodebuddyLinesSkipsNonUsageRowsTest()
   runParseCodebuddyLinesDateMapSplitsByDayTest()
   runParseCodebuddyLinesAcceptsIsoTimestampTest()
+  await runCodebuddyHomeStatsScanPathTest()
   console.log('home metrics tests passed')
 }
 
-run()
+run().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

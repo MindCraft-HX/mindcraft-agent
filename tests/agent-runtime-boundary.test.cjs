@@ -31,7 +31,6 @@ function runWindowEntrypointTest() {
 
 function runPackagingFilesTest() {
   assertFilesIncludeAgentPackage('package.json build', readJson('package.json').build.files)
-  assertFilesIncludeAgentPackage('build/builder.test.json', readJson('build/builder.test.json').files)
   assertFilesIncludeAgentPackage('build/builder.prod.json', readJson('build/builder.prod.json').files)
 }
 

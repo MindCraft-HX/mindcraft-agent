@@ -14,6 +14,7 @@ const { getGitInfo } = require('./claudeMetrics')
 const { getCodexPanelStatePaths, getCodexPanelStateReadCandidates } = require('./codexPanelStatePaths')
 const { augmentEnvWithBundledRg } = require('./localSearch')
 const { createFileDerivedCache, trackDedup } = require('./shared/localDerivedCache')
+const { iterateLines } = require('./shared/jsonlScan')
 const { createRuntimeConf } = require('./shared/createRuntimeConf')
 const { deleteSessionRecordsByProvider, detachSessionProviderBinding, findSessionRecordByProvider, restorePanelStateFromSessionRegistry } = require('./sessionRegistry')
 const { findByProviderScan, ensureFromProviderScan, mergeRegistryFields, claimScannedProviderBinding, getOwnedProviderBinding, isOwnedProviderBinding, upsertRuntimeByProvider, setSessionTitle, deleteSession, restorePanelState, backfillUserTitlesFromPanelState } = require('./sessionRepository')
@@ -42,11 +43,14 @@ const {
   safeTempDir,
 } = require('./skillsSecurity')
 const { perfStartIpc, perfCount } = require('./shared/mainPerfProbe')
+const { createOrchestratorSenderRouter } = require('./shared/orchestratorSenderRouter')
 const orchestrator = require('./claude/orchestrator')
 const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer')
 
 const { getAgentProtocol } = require('./agentProtocolBridge')
 const { CODEX_CHANNELS, CORE_CHANNELS } = require('../shared/ipcChannels')
+const { resolveCodexSessionModel } = require('../shared/providerModelGuard.cjs')
+const { logRunLifecycleEvent } = require('./agentRunLifecycleLog')
 const {
   CODEX_TERMINAL_CLOSE_GRACE_MS,
   armCodexTerminalCloseWatchdog,
@@ -497,18 +501,33 @@ function mergeCodexRequestRuntime(fallbackRuntime = {}, activeProviderRuntime = 
   }
 }
 
-async function readCodexRuntimeConfigForRequest() {
+// beta.51：除 runtime 外一并返回激活 provider 的可用模型槽位，供发送链路做模型
+// 归属校验（shared/providerModelGuard）。modelSlots 为 null = 无激活 provider /
+// DB 不可用，调用方视为"无从判断"保持原值。runtime 形状与旧 API 完全一致。
+async function readCodexRequestRuntimeWithModelSlots() {
   const fallbackRuntime = readRuntimeConfig()
   try {
     const db = await getDb({ userDataDir: getMindCraftUserDataDir() })
-    return mergeCodexRequestRuntime(
-      fallbackRuntime,
-      getActiveCodexProviderRuntimeFromRows(listProviders(db, 'codex')),
-    )
+    const rows = listProviders(db, 'codex')
+    const activeProviderRuntime = getActiveCodexProviderRuntimeFromRows(rows)
+    const activeProvider = Array.isArray(rows) ? rows.find(provider => provider?.isActive) : null
+    const modelSlots = activeProvider
+      ? {
+          model: String(activeProviderRuntime.model || '').trim(),
+          alternativeModels: Array.isArray(activeProvider.config?.alternativeModels)
+            ? activeProvider.config.alternativeModels
+            : [],
+        }
+      : null
+    return { runtime: mergeCodexRequestRuntime(fallbackRuntime, activeProviderRuntime), modelSlots }
   } catch (_) {
     // DB unavailability must not prevent existing legacy configurations from running.
-    return fallbackRuntime
+    return { runtime: fallbackRuntime, modelSlots: null }
   }
+}
+
+async function readCodexRuntimeConfigForRequest() {
+  return (await readCodexRequestRuntimeWithModelSlots()).runtime
 }
 
 function getCodexUploadsDir() {
@@ -1324,8 +1343,6 @@ async function getCodexSessionMetricsByFile(filePath, model = '', fallbackCwd = 
       }
     }
     perfCount('codex-metrics.aggregate-cache-miss')
-    const lines = await readJsonlLinesAsync(filePath, Infinity)
-    if (!lines.length) return null
 
     let inputTokens = 0
     let outputTokens = 0
@@ -1373,12 +1390,11 @@ async function getCodexSessionMetricsByFile(filePath, model = '', fallbackCwd = 
       hasPendingTurn = false
     }
 
-    let yieldCounter = 0
-    for (const line of lines) {
-      // T177: 每 5000 行 yield event loop，避免冷启动大文件时长时间阻塞
-      if (++yieldCounter % 5000 === 0) {
-        await new Promise(resolve => setImmediate(resolve))
-      }
+    let lineCount = 0
+    // 流式逐行读取：不把整份 rollout 放进行数组（最大的 rollout 有 250 MB 以上）。
+    // 每处理完一块让出一次事件循环（见 shared/jsonlScan.iterateLines），冷启动大文件时不会长时间阻塞。
+    for await (const line of iterateLines(filePath)) {
+      lineCount += 1
       const row = safeJsonParse(line)
       if (!row) continue
 
@@ -1459,6 +1475,8 @@ async function getCodexSessionMetricsByFile(filePath, model = '', fallbackCwd = 
 
     // 结算最后一轮
     settleCodexTurn()
+    // 空文件（或只有空行）没有可聚合的内容
+    if (!lineCount) return null
 
     const speedSec = totalSpeedDurationMs / 1000
 
@@ -2459,7 +2477,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       const stripped = String(prompt).replace(/^<mindcraft_session_name>[\s\S]*?<\/mindcraft_session_name>\s*/, '')
       prompt = sessionName ? (wrapMindcraftSessionName(sessionName) + stripped) : stripped
     }
-    const runtime = await readCodexRuntimeConfigForRequest()
+    const { runtime, modelSlots } = await readCodexRequestRuntimeWithModelSlots()
     if (CODEX_DEBUG) console.log('[codex-diag] readRuntimeConfig:', {
       hasApiKey: !!runtime.apiKey,
       baseURL: runtime.baseURL,
@@ -2470,7 +2488,25 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     })
     const apiKey = runtime.apiKey || ''
     const baseURL = runtime.baseURL || ''
-    const model = modelOverride?.trim() || runtime.model || ''
+    // beta.51 模型归属校验：会话记录的模型可能属于切换前的 provider（切 provider
+    // 时不改写历史会话）——带着它请求新 provider 就是"模型不能调用"。不在激活
+    // provider 候选集内则回落到激活 provider 的主模型；规则与渲染端激活对齐共用
+    // shared/providerModelGuard。无激活 provider 时无从判断，保持原值。
+    const resolvedModel = resolveCodexSessionModel({
+      requestedModel: modelOverride,
+      activeModel: modelSlots?.model || '',
+      alternativeModels: modelSlots?.alternativeModels || [],
+      runtimeModel: runtime.model || '',
+    })
+    const model = resolvedModel.model
+    if (resolvedModel.remapped) {
+      // 取证：只记模型名（不含任何凭据）
+      logRunLifecycleEvent('codex:model-remapped', {
+        sessionId,
+        from: resolvedModel.previousModel,
+        to: model,
+      })
+    }
     const reasoningEffort = String(reasoningEffortOverride?.trim() || runtime.reasoningEffort || '').trim()
     const contextWindow = normalizeCodexContextWindow(runtime.contextWindow)
     const apiFormat = String(runtime.apiFormat || '').trim() || 'responses'
@@ -3681,18 +3717,27 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     return true
   }
 
-  function getPreferredOrchestratorSender() {
-    try {
-      const { BrowserWindow } = require('electron')
-      const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
-      return win ? win.webContents : undefined
-    } catch (_) {
-      return undefined
-    }
+  const orchestratorSenderRouter = createOrchestratorSenderRouter({
+    getFallbackSender: () => {
+      try {
+        const { BrowserWindow } = require('electron')
+        const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
+        return win ? win.webContents : undefined
+      } catch (_) {
+        return undefined
+      }
+    },
+  })
+  function getPreferredOrchestratorSender(cwd) {
+    return orchestratorSenderRouter.getSender(cwd)
   }
+  // CodeHub 只在用户实际激活 agent 项目标签时登记；后台恢复/扫描不得抢路由。
+  ipcMain.handle(CODEX_CHANNELS.ORCHESTRATE_ACTIVE_PROJECT, (event, { cwd } = {}) => {
+    return orchestratorSenderRouter.noteProjectSender(cwd, event.sender)
+  })
 
   async function runCodexAgentQueryProgrammatic(payload) {
-    const sender = getPreferredOrchestratorSender()
+    const sender = getPreferredOrchestratorSender(payload?.cwd)
     // 预激活：目标会话若从未在本窗口打开过，渲染端没有对应 chat 对象，后续流式
     // 消息会被丢弃。先发 ORCHESTRATE_ENSURE_SESSION（webContents.send 保序，
     // 渲染端同步物化 chat 后，后面的 AGENT_MESSAGE 才会到达）。

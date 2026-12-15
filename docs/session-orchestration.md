@@ -49,8 +49,12 @@ UI      useClaudeAgentStream / useCodexAgentStream 的 onAgentMessage 按 chatKe
 - 编排核心不 require `claudeAgent.js` / `codexAgent.js`（避免环依赖）；运行时能力由
   各 agent 在 setup 时注入：`listProjectSessions / runProgrammaticQuery /
   getRuntimeState / claimSession / abortSession / log`。
-- 程序化入口与 IPC handler 共用同一 handler 实现；合成 event 只含 `sender`
-  （主窗口 webContents），handler 内对 event 的使用全部是 `event.sender` / 整体赋值。
+- 程序化入口与 IPC handler 共用同一 handler 实现；合成 event 只含 `sender`。
+  CodeHub 在用户实际激活 agent 项目标签时同步登记 `cwd → webContents`（在
+  `activateTab` 内执行；派生 key watcher 仅补充 cwd 水合时序），程序化 query
+  按目标 cwd 选择该项目所在窗口；后台恢复/扫描不登记，未登记时保留原来的首个
+  存活窗口兜底。不得改成向所有窗口广播（避免重复权限弹窗与会话状态写入）。
+  handler 内对 event 的使用全部是 `event.sender` / 整体赋值。
 - 触发面 ① 的 MCP server 每个 turn 新建实例，闭包绑定 `(cwd, commander)`；构建失败
   降级为无编排工具，不阻断会话。触发面 ② 的注入失败同样降级 warn。
 - 面板分派/停止**必须**经 `dispatchOrchestratorPanelSend/Stop` 复用

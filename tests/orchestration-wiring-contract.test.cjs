@@ -61,6 +61,64 @@ test('程序化入口：先发 ensure（保序），再发 _orchestrated 气泡�
   }
 })
 
+test('跨项目/跨窗口编排：活动项目登记目标 sender，后台扫描不得抢路由', () => {
+  for (const [file, channelConst, preloadApi] of [
+    ['packages/agent/electron/claudeAgent.js', 'CLAUDE_CHANNELS.ORCHESTRATE_ACTIVE_PROJECT', 'claudeOrchestratorNoteActiveProject'],
+    ['packages/agent/electron/codexAgent.js', 'CODEX_CHANNELS.ORCHESTRATE_ACTIVE_PROJECT', 'codexOrchestratorNoteActiveProject'],
+  ]) {
+    const src = read(file)
+    assert.match(src, /createOrchestratorSenderRouter/, `${file} 必须使用项目窗口路由器`)
+    assert.match(src, /getPreferredOrchestratorSender\(payload\?\.cwd\)/, `${file} 必须按目标 cwd 选 sender`)
+    assert.match(src, new RegExp(channelConst.replace(/\./g, '\\.')), `${file} 必须注册活动项目 IPC`)
+    assert.doesNotMatch(src, /SCANNER_PROJECTS_SESSIONS[\s\S]{0,250}noteProjectSender|LIST_SESSIONS_BY_CWD[\s\S]{0,250}noteProjectSender/, `${file} 后台扫描不得登记/抢路由`)
+    assert.ok(read('packages/agent/preload/index.js').includes(preloadApi), `preload 必须暴露 ${preloadApi}`)
+  }
+  const hub = read('packages/agent/src/components/codeHub/index.vue')
+  assert.match(hub, /activeOrchestratorProjectKey/, 'CodeHub 必须按活动 agent 项目登记目标窗口')
+  assert.match(hub, /activeTabId\.value = tab\.id[\s\S]{0,260}noteActiveOrchestratorProject\(tab\)/, '实际激活 Tab 时必须同步登记，不能只依赖派生 key watcher')
+  assert.match(hub, /claudeOrchestratorNoteActiveProject|codexOrchestratorNoteActiveProject/, 'CodeHub 必须调用活动项目登记 API')
+})
+
+test('活动项目登记只认 claude / codex：codeBuddy 标签不得登记成 Codex 的路由目标', () => {
+  // 登记按工作目录、最近激活优先。CodeHub 的标签不止 claude / codex 两种（还有 codeBuddy）：
+  // 若用「非 claudeCode 即 codex」的二分法，激活 codeBuddy 标签会把它的工作目录登记给 Codex，
+  // 多窗口下同目录的 codex 面板就收不到编排派发。把函数源码抠出来真跑，逐个 agent 类型验证。
+  const hub = read('packages/agent/src/components/codeHub/index.vue')
+  const start = hub.indexOf('function noteActiveOrchestratorProject(tab) {')
+  assert.ok(start >= 0, 'CodeHub 必须有 noteActiveOrchestratorProject')
+  const bodyEnd = hub.indexOf('\n}', start)
+  assert.ok(bodyEnd > start, 'noteActiveOrchestratorProject 函数体必须能定位到结束')
+  const fnSource = hub.slice(start, bodyEnd + 2)
+
+  const calls = []
+  const note = new Function('window', 'indexRestored', `${fnSource}\nreturn noteActiveOrchestratorProject;`)(
+    {
+      electronAPI: {
+        claudeOrchestratorNoteActiveProject: (cwd) => { calls.push(['claude', cwd]); return Promise.resolve(true) },
+        codexOrchestratorNoteActiveProject: (cwd) => { calls.push(['codex', cwd]); return Promise.resolve(true) },
+      },
+    },
+    { value: true },
+  )
+
+  // claude / codex 的既有行为不变：各登记到自己的通道
+  note({ agentType: 'claudeCode', cwd: 'D:/proj' })
+  note({ agentType: 'codex', cwd: 'D:/proj' })
+  assert.deepEqual(calls, [['claude', 'D:/proj'], ['codex', 'D:/proj']], 'claude / codex 标签照常登记各自的活动项目')
+
+  // codeBuddy 与未知 agent：不登记到任何 provider
+  calls.length = 0
+  note({ agentType: 'codeBuddy', cwd: 'D:/proj' })
+  note({ agentType: 'codeBuddy' })
+  note({ agentType: 'somethingElse', cwd: 'D:/proj' })
+  assert.deepEqual(calls, [], 'codeBuddy / 未知 agent 的标签不能登记成任何 provider 的活动项目')
+
+  // 没有 electronAPI（非 Electron 环境）时不抛错
+  const bare = new Function('window', 'indexRestored', `${fnSource}\nreturn noteActiveOrchestratorProject;`)({}, { value: true })
+  assert.doesNotThrow(() => bare({ agentType: 'codex', cwd: 'D:/proj' }))
+})
+
+
 test('preload：面板三件套 + ensure 监听 + off 清理', () => {
   const src = read('packages/agent/preload/index.js')
   for (const api of [
@@ -77,6 +135,8 @@ test('通道注册表：编排通道齐备（硬约束，防裸字符串）', ()
   const channels = require('../packages/agent/shared/ipcChannels')
   assert.equal(channels.CLAUDE_CHANNELS.ORCHESTRATE_ENSURE_SESSION, 'claude-orchestrate-ensure-session')
   assert.equal(channels.CODEX_CHANNELS.ORCHESTRATE_ENSURE_SESSION, 'codex-orchestrate-ensure-session')
+  assert.equal(channels.CLAUDE_CHANNELS.ORCHESTRATE_ACTIVE_PROJECT, 'claude-orchestrate-active-project')
+  assert.equal(channels.CODEX_CHANNELS.ORCHESTRATE_ACTIVE_PROJECT, 'codex-orchestrate-active-project')
   for (const ch of ['ORCHESTRATOR_PANEL_SNAPSHOT', 'ORCHESTRATOR_PANEL_SEND', 'ORCHESTRATOR_PANEL_STOP']) {
     assert.ok(channels.CORE_CHANNELS[ch], `CORE_CHANNELS.${ch} 必须注册`)
     assert.ok(channels.ALL_CHANNELS.has(channels.CORE_CHANNELS[ch]))

@@ -1,6 +1,6 @@
 <template>
   <div class="orch-panel">
-    <div v-if="!loading && visibleRows.length === 0" class="orch-panel__empty">
+    <div v-if="firstLoadDone && visibleRows.length === 0" class="orch-panel__empty">
       {{ $t('agent.orchPanelEmpty') }}
     </div>
     <div
@@ -128,7 +128,9 @@ const emit = defineEmits(['jump', 'running-count'])
 
 const POLL_INTERVAL_MS = 3000
 const rows = shallowRef([])
-const loading = ref(false)
+// 空态只在首个快照完成后出现。不能用"每次刷新都翻转的 loading"控制空态：
+// 3s 轮询会让空态节点随 loading 卸载/重挂，展开的空面板每 3s 抖一下（beta.51）。
+const firstLoadDone = ref(false)
 const drafts = ref({})   // rowKey -> 文本草稿（快照刷新不丢）
 const errors = ref({})   // rowKey -> 错误文本
 const sending = ref(new Set())
@@ -219,17 +221,18 @@ function showError(row, text) {
 async function refresh() {
   // beta.30：快照数据源=主进程编排活动登记表；beta.37：按 props.cwd 过滤
   // 发起项目——只显示当前项目指挥的会话（含指挥到其他项目的目标行）
-  if (!window.electronAPI?.orchestratorPanelSnapshot) return
-  loading.value = true
+  if (!window.electronAPI?.orchestratorPanelSnapshot) {
+    firstLoadDone.value = true
+    return
+  }
   try {
     const res = await window.electronAPI.orchestratorPanelSnapshot(props.cwd)
     rows.value = Array.isArray(res) ? res : []
   } catch (err) {
-    // 快照失败保持旧数据，不打断面板
-    rows.value = []
+    // 快照失败保持旧数据，不打断面板（后台轮询失败不能让卡片闪没）
     console.warn('[orchestrator-panel] snapshot failed:', err?.message || err)
   } finally {
-    loading.value = false
+    firstLoadDone.value = true
   }
 }
 

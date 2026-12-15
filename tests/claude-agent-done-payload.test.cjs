@@ -198,6 +198,133 @@ function runJsonlIntegrityMultipleToolUseTest() {
   fs.rmSync(dir, { recursive: true, force: true })
 }
 
+// 完整性检查只看转录尾部（长会话的转录有几百 MB，不能整份读入内存）：
+// 从末尾往前配对 tool_use / tool_result，遇到 result 行即停。这里用小分块覆盖跨块配对，
+// 并与改动前“整份顺序解析”的结论逐项对比。
+function runJsonlIntegrityTailScanTest() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-jsonl-integrity-tail-'))
+  const filePath = path.join(dir, 'session.jsonl')
+  const toolUse = (id) => JSON.stringify({
+    type: 'assistant',
+    message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'pwd' } }] },
+  })
+  const toolResult = (id, size = 2) => JSON.stringify({
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x'.repeat(size) }] },
+  })
+  const resultRow = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
+
+  // 改动前的整份顺序解析（git HEAD 的 analyzeClaudeJsonlFileIntegrity）
+  function wholeFileIntegrity(lines) {
+    const openToolUses = new Set()
+    let hasResultRow = false
+    for (const line of lines) {
+      const entry = JSON.parse(line)
+      const type = entry?.type || entry?._source_type || ''
+      if (type === 'result') {
+        hasResultRow = true
+        openToolUses.clear()
+        continue
+      }
+      const isAssistantEntry = type === 'assistant' || (type === 'message' && entry?.message?.role === 'assistant')
+      const isUserEntry = type === 'user' || (type === 'message' && entry?.message?.role === 'user')
+      if (isAssistantEntry && Array.isArray(entry?.message?.content)) {
+        for (const block of entry.message.content) {
+          if (block?.type === 'tool_use') openToolUses.add(String(block?.id || '').trim())
+          if (block?.type === 'tool_result') openToolUses.delete(String(block?.tool_use_id || block?.toolUseId || '').trim())
+        }
+      }
+      if (isUserEntry && Array.isArray(entry?.message?.content)) {
+        for (const block of entry.message.content) {
+          if (block?.type === 'tool_result') openToolUses.delete(String(block?.tool_use_id || block?.toolUseId || '').trim())
+        }
+      }
+    }
+    return { hasResult: hasResultRow, hasDanglingToolUse: openToolUses.size > 0 }
+  }
+
+  const cases = {
+    // result 行把之前的全部清零；之后有配对、有未配对
+    mixed: [
+      toolUse('cleared_by_result'),
+      toolResult('orphan_result'),
+      toolUse('big_1'), toolResult('big_1', 5000),
+      resultRow,
+      toolUse('done_1'), toolResult('done_1'),
+      toolUse('dangling_1'),
+      toolUse('done_2'), toolResult('done_2'), toolResult('done_2', 3000),
+    ],
+    // result 行之后全部配对
+    allPairedAfterResult: [
+      toolUse('before_result_1'), toolUse('before_result_2'),
+      resultRow,
+      toolUse('done_1'), toolResult('done_1'), toolUse('done_2'), toolResult('done_2', 2000),
+    ],
+    // 没有 result 行
+    noResult: [toolUse('a'), toolResult('a'), toolUse('b')],
+    // 结果先于调用（跨块时处理顺序相反）：整份解析认为是悬挂，尾部配对必须给出相同结论
+    reversedOrder: [toolResult('x', 1500), toolUse('x')],
+    // 同一条 assistant 行里发起了多个调用，只等到一个结果（已有的多调用用例的尾部版本）
+    multipleInOneRow: [
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 'toolu_done', name: 'Read', input: { file_path: 'a.txt' } },
+            { type: 'tool_use', id: 'toolu_open', name: 'Bash', input: { command: 'pytest' } },
+          ],
+        },
+      }),
+      toolResult('toolu_done', 800),
+    ],
+  }
+
+  for (const [name, lines] of Object.entries(cases)) {
+    fs.writeFileSync(filePath, `${lines.join('\n')}\n`, 'utf8')
+    const expected = wholeFileIntegrity(lines)
+    for (const chunkBytes of [undefined, 64, 17]) {
+      assert.deepEqual(
+        __test__.analyzeClaudeJsonlFileIntegrity(filePath, { chunkBytes }),
+        expected,
+        `${name} chunk=${chunkBytes}`
+      )
+    }
+  }
+  assert.deepEqual(wholeFileIntegrity(cases.mixed), { hasResult: true, hasDanglingToolUse: true })
+  assert.deepEqual(wholeFileIntegrity(cases.allPairedAfterResult), { hasResult: true, hasDanglingToolUse: false })
+  assert.deepEqual(wholeFileIntegrity(cases.noResult), { hasResult: false, hasDanglingToolUse: true })
+  assert.deepEqual(wholeFileIntegrity(cases.reversedOrder), { hasResult: false, hasDanglingToolUse: true })
+  assert.deepEqual(wholeFileIntegrity(cases.multipleInOneRow), { hasResult: false, hasDanglingToolUse: true })
+
+  // 更早的、从没等到结果的工具调用在回看范围之外时不再影响判断（与整份解析的唯一差别）
+  const staleLines = [
+    toolUse('stale_dangling'),
+    toolResult('filler_1', 4000), toolResult('filler_2', 4000), toolResult('filler_3', 4000),
+    toolUse('done_1'), toolResult('done_1'),
+  ]
+  fs.writeFileSync(filePath, `${staleLines.join('\n')}\n`, 'utf8')
+  assert.deepEqual(wholeFileIntegrity(staleLines), { hasResult: false, hasDanglingToolUse: true })
+  assert.deepEqual(
+    __test__.analyzeClaudeJsonlFileIntegrity(filePath, { maxBytes: 2000, chunkBytes: 500 }),
+    { hasResult: false, hasDanglingToolUse: false },
+    '回看范围之外的陈旧未配对调用被忽略'
+  )
+  assert.deepEqual(
+    __test__.analyzeClaudeJsonlFileIntegrity(filePath, { maxBytes: 64 * 1024 * 1024 }),
+    { hasResult: false, hasDanglingToolUse: true },
+    '回看范围覆盖整份文件时与整份解析相同'
+  )
+
+  // 空文件 / 文件不存在
+  fs.writeFileSync(filePath, '', 'utf8')
+  assert.deepEqual(__test__.analyzeClaudeJsonlFileIntegrity(filePath), { hasResult: false, hasDanglingToolUse: false })
+  fs.rmSync(filePath)
+  assert.equal(__test__.analyzeClaudeJsonlFileIntegrity(filePath), null)
+
+  fs.rmSync(dir, { recursive: true, force: true })
+}
+
 async function runDeleteSessionArtifactsDeletesMetaSidecarTest() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-session-artifacts-'))
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-claude-delete-userdata-'))
@@ -301,6 +428,7 @@ async function run() {
   runDoneReasonFinalizationTest()
   runJsonlIntegrityFileTest()
   runJsonlIntegrityMultipleToolUseTest()
+  runJsonlIntegrityTailScanTest()
   await runDeleteSessionArtifactsDeletesMetaSidecarTest()
   await runSessionMetaReadWriteTest()
   await runSessionMetaLegacySidecarFallbackTest()

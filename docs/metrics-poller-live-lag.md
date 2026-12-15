@@ -112,6 +112,8 @@ StatusBarMetrics 每秒重渲染 + token 数字 useAnimatedNumber rAF 动画
 
 ### 3.2 方案 A2：JSONL 尾部增量读取（根治，P3）
 
+> 2026-12-07 已实施（实施时主进程改为完全不整份读取转录，而不只是轮询器增量），记录见 §3.8。
+
 **做法**：对齐 CodeX `readJsonlTailLines(filePath, 120)` + `extractLatestCodexLiveTurnMetricsFromJsonl`（codexAgent.js:961-990）。维护内存态 `{ lastSize, lastOffset }`，只读新增 tail，增量累计 token；context/duration 采用「最后一条胜出」语义。
 
 **副作用评估**：
@@ -208,6 +210,48 @@ StatusBarMetrics 每秒重渲染 + token 数字 useAnimatedNumber rAF 动画
 ### 待实测（人工验收）
 
 见 §4.3 手工验收表。重点观察：主进程探针 `claude-metrics.readJsonlLines` 在「无新增内容」期间是否归零；响应中打字是否仍卡。
+
+---
+
+## 3.8 实施记录（A2 已合入，2026-12-07）
+
+> 起因升级：2026-12 排查「长会话用着用着所有会话同时断开」，根因是主进程把转录整份读入并常驻
+> （`claudeMetrics` 的 `jsonlLineCache`、`homeMetrics` 的 `_lineCache`）。481 MB 的会话把 V8 堆撑到
+> 4 GB 上限后主进程瞬间退出。A2 从「降低轮询负载」升级为「主进程永不整份读取转录」。
+> 长期契约见 `docs/token-metrics-contract.md` §8。
+
+### 做法
+
+- 新增 `shared/jsonlScan.js`：按字节范围分块读取、逐行回调（默认 4 MB 一块，异步版每块让出事件循环）。
+- `claudeMetrics.js`：删掉整份行缓存，每个文件只保留一个小状态（读到的位置 + 累加器，不存任何行）。
+  - 本轮指标：从末尾往前找到最后一条真实用户消息，从那里读到末尾；之后只喂新增字节。
+  - 运行中（`tokenSinceMs`）：往前找到最后一条早于本次运行的请求，只回放它之后的区域。
+  - 回看上一条上下文样本 / 上一条请求上限 64 MB；cwd 只读尾部 256 KB。
+- `homeMetrics.js`：删掉行缓存，只保留按日小计。Claude 从末尾往前读到时间窗之外；Codex 首次流式读一遍，之后增量。
+- `claudeAgent.js` 的完整性检查、`codexAgent.js` 的会话指标改为流式读取。
+
+### 验证
+
+- 差分测试把改动前的整份解析算法内嵌为基准，数字逐字段相同：
+  `tests/claude-transcript-tail-scan.test.cjs`、`tests/home-metrics-tail-scan.test.cjs`、
+  `tests/claude-agent-done-payload.test.cjs`（完整性）、`tests/agent-shared-jsonl-scan.test.cjs`（扫描原语）。
+  已知且可接受的几处差异见 `docs/token-metrics-contract.md` §8.5。
+- 真实 E2E（`tests/e2e/repro-claude-transcript-tail-scan.cjs`）：隔离 HOME 里造合成转录，真实应用 + 真实
+  Claude Code CLI `--resume` 续跑，API 指向本地假端点；主进程私有内存由独立 PowerShell 进程每秒采样。
+
+| 转录大小 | 构建 | 首页「今日 / 30 天」耗时 | 主进程私有内存（首页统计后 → 打开大会话 + 续跑期间峰值） | 驱动调用最大耗时 | 数字 |
+| --- | --- | --- | --- | --- | --- |
+| 100 MB | beta.52 打包版（改动前） | 257 ms / 238 ms | 651 MB → 867 MB | 501 ms | 与基准相同 |
+| 100 MB | 改动后 | 2 ms / 4 ms | 154 MB → 154 MB | 76 ms | 与基准相同 |
+| 200 MB | 改动后 | 3 ms / 2 ms | 164 MB → 164 MB | 58 ms | 与基准相同 |
+
+- 打开大会话取到本轮指标：改动前后都在 110 ms 内返回（改动前是因为首页统计已经把整份文件读进内存了）；
+  改动后 86–101 ms。续跑一轮约 10 秒，运行中的指标推送与结束后的本轮数字均与基准相同。
+
+### 探针变化
+
+`claude-metrics.readJsonlLines` 探针随整份读取一起删除；`claude-metrics.getTokenMetrics` /
+`getSpeedMetrics` / `pollMetrics` 仍然保留（`MCPF_PERF=1` 时输出）。
 
 ---
 

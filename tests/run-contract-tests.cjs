@@ -36,6 +36,8 @@ const CONTRACT_PATTERNS = [
   { dir: 'tests', match: f => f === 'ipc-handle-dedup.test.cjs' },
   // IPC channel parity + registry hard constraint (Batch 3)
   { dir: 'tests', match: f => f === 'ipc-channel-registry.test.cjs' },
+  // File association → single-instance handoff → renderer-ready handshake → in-app document viewer
+  { dir: 'tests', match: f => f === 'file-association.test.cjs' || f === 'main-single-instance.test.cjs' || f === 'main-renderer-ready-handshake.test.cjs' },
   // Workbench architecture contracts
   { dir: 'tests', match: f => /^workbench-.*\.test\.(cjs|mjs)$/.test(f) },
   { dir: 'tests', match: f => /^document-(identity|controller|workbench-adapter)\.test\.(cjs|mjs)$/.test(f) },

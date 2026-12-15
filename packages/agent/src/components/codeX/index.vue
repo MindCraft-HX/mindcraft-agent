@@ -369,11 +369,13 @@ import { useChatScrollState } from '../agentCommon/composables/useChatScrollStat
 import { useScheduledSessionRefresh } from '../agentCommon/composables/useScheduledSessionRefresh.js'
 import { useChunkedHistoryMount } from '../agentCommon/composables/useChunkedHistoryMount.js'
 import { shouldPlayNotificationSound } from '../agentCommon/runtime/agentNotificationGate.mjs'
+import { logSoundGate, soundDiagnostic } from '../agentCommon/utils/notifyDiagnostic.js'
 import { isValidSandboxMode, migrateSandboxValue } from '../agentCommon/utils/sandboxHelpers.js'
 import { canHydrateChatFromDisk, shouldResetMessagesForDiskReload } from '../agentCommon/utils/historyHydrationAuthority.mjs'
 import { normalizeCodexReasoningEffort } from './utils/providerToml.mjs'
 import { buildCodexModelSlots } from './utils/modelSlots.mjs'
 import { shouldApplyCodexProviderDefaultsToChat } from './utils/codexProviderDefaults.mjs'
+import { resolveCodexSessionModel } from '../../../shared/providerModelGuard.mjs'
 
 const themeStore = useClaudeThemeStore()
 const codexConfigStore = useCodexConfigStore()
@@ -1907,7 +1909,10 @@ async function refreshProjectSessionsInBackground(project) {
 
     saveHistory()
     return { newCount, changedCount, totalCount: project.chats?.length || 0 }
-  } catch (_) {}
+  } catch (_) {} finally {
+    // 扫描会新建/替换 chat 对象；按主进程权威 run 状态恢复侧栏运行指示。
+    await reconcileCodexActiveRuns()
+  }
   return null
 }
 
@@ -2404,6 +2409,51 @@ async function handleProviderActivated() {
 function onMindCraftProviderActivated(event) {
   if (event?.detail?.agentType !== 'codex') return
   void handleProviderActivated()
+}
+
+// beta.51：激活会话时把"属于切换前 provider 的模型"对齐到当前激活 provider（与 Claude 侧
+// 同规则，见 shared/providerModelGuard）。切 provider 时不改写历史会话，历史会话记录的
+// 模型名可能不在当前 provider 的候选集里；主进程发送链路做权威校验，这里把显示提前
+// 对齐并写回会话记录。无法判断（无激活 provider 模型）时保持原值。
+async function alignTabModelToActiveProvider(tab) {
+  const api = window.electronAPI
+  if (!tab || !api?.codexGetProviders) return
+  // 从未发送过的草稿由 handleProviderActivated 统一应用新默认值
+  if (!tab.cliSessionId && !tab.filePath) return
+  const requestedModel = String(tab.model || tab.metrics?.model || '').trim()
+  if (!requestedModel) return
+
+  let stored
+  let runtimeModel
+  try {
+    ;[stored, runtimeModel] = await Promise.all([
+      api.codexGetProviders(),
+      api.codexGetModel?.() || Promise.resolve(''),
+    ])
+  } catch (_) {
+    return
+  }
+  // 激活 provider 的取法与模型选择器（modelSlots.mjs）一致
+  const providers = Array.isArray(stored) ? stored : (Array.isArray(stored?.providers) ? stored.providers : [])
+  const activeIdx = Array.isArray(stored) ? 0 : (Number.isInteger(stored?.activeIdx) ? stored.activeIdx : 0)
+  const activeProvider = activeIdx >= 0 && activeIdx < providers.length ? providers[activeIdx] : providers[0]
+  const resolved = resolveCodexSessionModel({
+    requestedModel,
+    activeModel: String(activeProvider?.model || '').trim(),
+    alternativeModels: activeProvider?.alternativeModels,
+    runtimeModel,
+  })
+  // 等待期间已切走 / 正在运行 / 已被别处改写：不动（下次激活再对齐，发送链路仍有权威校验）
+  if (!resolved.remapped) return
+  if (activeTab.value !== tab || tab.thinking) return
+  if (String(tab.model || tab.metrics?.model || '').trim() !== requestedModel) return
+
+  tab.model = resolved.model
+  tab.metrics = { ...(tab.metrics || {}), model: resolved.model }
+  slashModelName.value = resolved.model
+  syncActiveMetricsFromTab(tab, { model: resolved.model, compacting: !!tab._compacting })
+  // 静默对齐：不追加系统消息（与 Claude 侧一致）
+  saveHistory()
 }
 
 function openSessionInstruction() {
@@ -3102,6 +3152,8 @@ watch(
       stopDraft({ activationId: getActivationId() })
     })
     resetHistory()
+    // beta.51：激活会话时对齐"属于切换前 provider 的模型"（见 alignTabModelToActiveProvider）
+    if (tab) requestAnimationFrame(() => { void alignTabModelToActiveProvider(tab) })
   },
   { immediate: true }
 )
@@ -3444,8 +3496,10 @@ onMounted(async () => {
   })
   window.electronAPI.onCodexAgentMetrics?.(onMetricsUpdate)
   _unregAgentEvent = window.electronAPI.onAgentEvent((event) => {
-    const { shouldPlay } = shouldPlayNotificationSound(event)
-    if (shouldPlay) playDoneSound()
+    const { shouldPlay, reason } = shouldPlayNotificationSound(event)
+    // beta.51 取证：闸门放行 / 未放行都记一条（只记录，判定与播放不变）
+    if (shouldPlay) playDoneSound({ diagnostic: soundDiagnostic('codex', event) })
+    else logSoundGate('codex', event, reason)
   })
 
   window.electronAPI.codexGetModel?.().then(m => {

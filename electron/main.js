@@ -62,7 +62,12 @@ const { registerAgentIPCs, resetCodexRuntime, resetClaudeRuntime, resetCodebuddy
 const { installExitForensics, installPowerForensics } = require("./mainModules/exitForensics");
 const { openClaudeWin } = require("./claudeWindow/index.js");
 const { openCodexWin } = require("./codexWindow/index.js");
-const { findAssociatedMarkdownPath } = require('./fileAssociation');
+const {
+  findAssociatedMarkdownPath,
+  resolveMarkdownFileUrl,
+  describeArgumentKind,
+} = require('./fileAssociation');
+const { logRunLifecycleEvent } = require('../packages/agent/electron/agentRunLifecycleLog');
 
 const { openMdInMain, setMainWindow, registerMdViewerHandlers } = require("./mdRouting.js");
 
@@ -138,10 +143,51 @@ let terminalViewManager = null
 let previewViewManager = null
 let terminalOpenPreviewSeq = 0
 
-function queueAssociatedMarkdown(commandLine) {
-  const filePath = findAssociatedMarkdownPath(commandLine, { existsSync: fs.existsSync })
-  if (!filePath || pendingAssociatedMarkdownPaths.includes(filePath)) return
-  pendingAssociatedMarkdownPaths.push(filePath)
+/**
+ * 系统转交的启动参数里若有 Markdown 文档，排队等主窗口就绪后打开。
+ * 返回识别到的文档路径（没有则 null）。
+ */
+function queueAssociatedMarkdown(commandLine, workingDirectory) {
+  const filePath = findAssociatedMarkdownPath(commandLine, {
+    existsSync: fs.existsSync,
+    cwd: workingDirectory,
+  })
+  if (!filePath) return null
+  if (!pendingAssociatedMarkdownPaths.includes(filePath)) pendingAssociatedMarkdownPaths.push(filePath)
+  return filePath
+}
+
+/** 转交取证：只记参数形态与识别结果，不落参数原文（可能带任意内容）。 */
+function describeForwardedLaunch(commandLine, recognizedPath) {
+  const args = Array.isArray(commandLine) ? commandLine : []
+  return {
+    pid: process.pid,
+    argc: args.length,
+    argKinds: args.map(describeArgumentKind).join(','),
+    doc: recognizedPath || '',
+  }
+}
+
+/** 日志用：只报 URL 的类别（协议 + file 类型带扩展名），不落 URL 原文。 */
+function describeUrlKind(url) {
+  const value = String(url || '')
+  const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(value)
+  if (!scheme) return 'relative'
+  if (/^file$/i.test(scheme[1])) return `file:${path.extname(value).toLowerCase() || '(none)'}`
+  return `${scheme[1].toLowerCase()}:`
+}
+
+/**
+ * 交给系统打开。系统没有对应处理器时 shell.openExternal 会 reject
+ * （"Failed to open: 系统找不到指定的文件。 (0x2)"），必须接住，否则主进程
+ * 落一条 main:unhandled-rejection 且看不出是谁触发的。
+ */
+function openExternalUrl(url) {
+  shell.openExternal(url).catch((error) => {
+    const message = String((error && error.message) || error).slice(0, 300)
+    console.error('[main] openExternal failed:', describeUrlKind(url), message)
+    logRunLifecycleEvent('main:open-external-failed', { kind: describeUrlKind(url), message })
+  })
 }
 
 function openQueuedAssociatedMarkdown() {
@@ -214,10 +260,21 @@ app.on('before-quit', (event) => {
 if (NODE_ENV !== 'development') {
   const gotTheLock = app.requestSingleInstanceLock();
   if (!gotTheLock) {
-    app.quit();
+    // 走到这里时 requestSingleInstanceLock() 已把本进程的命令行同步转交给
+    // 主实例（其 second-instance 处理器已执行完毕），本进程的任务已结束，
+    // 必须立即退出。不能用 app.quit()：它只是发起退出请求，本文件余下的
+    // 启动流程照样跑一遍——创建主窗口、向与主实例共享的 userData 写
+    // Chromium profile / 设置 / DB 导出，并在生命周期日志留下无 pid 的
+    // 退出事件。app.exit() 不发 before-quit/will-quit，ready 之前同样立即生效。
+    logRunLifecycleEvent('main:second-instance-forwarded', describeForwardedLaunch(
+      process.argv,
+      findAssociatedMarkdownPath(process.argv, { existsSync: fs.existsSync }),
+    ));
+    app.exit(0);
   } else {
-    app.on("second-instance", (_event, _commandLine, _workingDirectory) => {
-      queueAssociatedMarkdown(_commandLine)
+    app.on("second-instance", (_event, commandLine, workingDirectory) => {
+      const filePath = queueAssociatedMarkdown(commandLine, workingDirectory)
+      logRunLifecycleEvent('main:second-instance', describeForwardedLaunch(commandLine, filePath))
       if (win) {
         if (win.isMinimized()) win.restore();
         win.show();
@@ -275,6 +332,16 @@ function createWindow() {
       win._editorSearchEnabled = Boolean(enabled)
     }
   })
+  // 主窗口就绪握手：渲染端（Main.vue onMounted）注册完 OPEN_MD_VIEWER 监听后通知，
+  // 此后才投递排队的关联文档（冷启动参数 / 窗口就绪前转交的 second-instance）。
+  // ready-to-show 只负责显示窗口：它在首帧就触发，早于懒加载的 Main.vue 挂载
+  // 100~500 ms，那时推送无人接收、会被静默丢弃（应用未运行时双击 .md 有时打不开）。
+  // 只认主窗口自身的 webContents（预览视图等不算）。
+  ipcMain.on(CORE_CHANNELS.MAIN_RENDERER_READY, (event) => {
+    if (!win || win.isDestroyed() || event.sender !== win.webContents) return
+    mainRendererReady = true
+    openQueuedAssociatedMarkdown()
+  })
 
   // ── 窗口拖拽性能优化（extracted to dragPerformance.js）──
   const { clearDragState } = setupDragOptimization(win)
@@ -320,6 +387,8 @@ function createWindow() {
   const mainWindowTerminalId = `win-${win.webContents.id}`
   win.on('closed', () => {
     clearDragState()
+    // 新窗口（macOS activate 重建）必须重新握手才投递排队文档
+    mainRendererReady = false
     try { terminalViewManager?.destroyWindow(mainWindowTerminalId) } catch (_) {}
     try { previewViewManager?.destroyWindow(mainWindowTerminalId) } catch (_) {}
   })
@@ -668,10 +737,9 @@ app.whenReady().then(async () => {
   })
 
 
+  // 只显示窗口。关联文档不在这里投递：见上方 MAIN_RENDERER_READY 握手。
   win.once("ready-to-show", () => {
     win.show();
-    mainRendererReady = true
-    openQueuedAssociatedMarkdown()
   })
 
   app.on("activate", function () {
@@ -689,26 +757,27 @@ app.on("window-all-closed", function () {
 
 // 外部链接默认游览器打开
 app.on("web-contents-created", (event, contents) => {
-  contents.on("new-window", (event, url) => {
+  const handleMainWindowNavigation = (event, url) => {
     // 预览视图自带导航鉴权（previewViewManager），跳过全局外链处理
     if (previewWebContents.has(contents)) return
     const ownerWindow = contents.getOwnerBrowserWindow();
-    if (ownerWindow && ownerWindow.getTitle() === "MindCraft-Agent") {
-      // 如果是 createWindow 创建的窗口，打开外部浏览器
-      shell.openExternal(url);
-      event.preventDefault();
+    // 只接管 createWindow 创建的主窗口，其余窗口维持默认行为
+    if (!ownerWindow || ownerWindow.getTitle() !== "MindCraft-Agent") return
+    event.preventDefault();
+    // 主窗口里的本地 Markdown 导航（把 .md 拖进窗口非放置区、原生
+    // <a href="file:///…">）改走应用内文档查看器。交给系统默认处理器只会
+    // 再拉起一个 MindCraft 实例，由它把 file URL 当启动参数转交回这里。
+    const markdownPath = resolveMarkdownFileUrl(url);
+    if (markdownPath) {
+      logRunLifecycleEvent('main:navigate-local-markdown', { doc: markdownPath })
+      openMdInMain({ filePath: markdownPath, name: path.basename(markdownPath) })
+      return;
     }
-  });
-  contents.on("will-navigate", (event, url) => {
-    // 预览视图自带导航鉴权（previewViewManager），跳过全局外链处理
-    if (previewWebContents.has(contents)) return
-    const ownerWindow = contents.getOwnerBrowserWindow();
-    if (ownerWindow && ownerWindow.getTitle() === "MindCraft-Agent") {
-      // 如果是 createWindow 创建的窗口，打开外部浏览器
-      shell.openExternal(url);
-      event.preventDefault();
-    }
-  });
+    // 其余（http/https 及别的本地文件）打开外部浏览器/系统默认应用
+    openExternalUrl(url)
+  };
+  contents.on("new-window", handleMainWindowNavigation);
+  contents.on("will-navigate", handleMainWindowNavigation);
 });
 
 // 主题持久化（IPC 文件存储，不依赖 Chromium localStorage）— extracted to themeStore.js

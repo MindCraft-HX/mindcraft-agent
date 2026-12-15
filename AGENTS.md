@@ -79,5 +79,5 @@ docs/            versioned engineering knowledge base
 - Same-origin windows share localStorage; route persistence may write only `/main` routes.
 - Dev mode protects against zombie processes through predev port cleanup, a three-second server probe, and quit-on-window-close.
 - Run relevant checks before handoff: `npm test`, `npm run test:contract`, `npm run build`, and `npm run test:e2e` for Electron wiring.
-- Follow `docs/build-and-deploy.md` for packaging. Regular Windows beta uses `electron:build-beta-win`; `electron:build-beta` creates the isolated Test product. Verify that the packaged asar contains the intended working-tree changes.
+- Follow `docs/build-and-deploy.md` for packaging. Windows beta uses `electron:build-beta-win`; there is no separate Test product. Verify that the packaged asar contains the intended working-tree changes.
 - Keep `origin/develop` as the internal source of truth. Publish reviewed commits to GitHub only through the branch and remote workflow in `docs/github-publication.md`; never use `git push --mirror`.

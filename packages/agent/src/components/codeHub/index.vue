@@ -338,6 +338,9 @@ function activateTab(tab, preferredChat = null) {
 
   activeTabId.value = tab.id
   localStorage.setItem('codehub_active_tab', tab.id)
+  // 编排路由登记必须跟随实际激活动作同步发生；仅 watch 派生 key 时，
+  // Codex 目标窗口在恢复/切换时序下可能一直没有登记，程序化事件便落回旧兜底窗口。
+  noteActiveOrchestratorProject(tab)
 
   // 如果 Agent 尚未挂载，先挂载，下一帧再切换
   if (!mountedMap[tab.agentType]) {
@@ -481,6 +484,34 @@ function getPanel(agentType) {
 
 // ── 初始化：T184 SessionIndex — load index first, then wait for panels to patch runtime ──
 const indexRestored = ref(false)
+
+// 编排目标窗口只认用户实际激活的 agent 项目；后台恢复/扫描不登记，避免另一个
+// 窗口的同名项目抢走路由。watch 的 key 只含 agent+cwd，运行状态变化不会重复 IPC。
+const activeOrchestratorProjectKey = computed(() => {
+  if (!indexRestored.value) return ''
+  const tab = unifiedTabs.value.find(item => item.id === activeTabId.value)
+  return tab?.cwd ? `${tab.agentType}\n${tab.cwd}` : ''
+})
+function noteActiveOrchestratorProject(tab) {
+  if (!indexRestored.value || !tab?.cwd) return
+  const api = window.electronAPI
+  // 只有 claude / codex 有活动项目登记通道。codeBuddy 等其它 agent 的标签不能落到
+  // codex 分支——否则会把它的工作目录登记成 Codex 的路由目标，多窗口下同目录的
+  // codex 面板就收不到编排派发（登记按工作目录、最近激活优先）。
+  const notify = tab.agentType === 'claudeCode'
+    ? api?.claudeOrchestratorNoteActiveProject
+    : tab.agentType === 'codex'
+      ? api?.codexOrchestratorNoteActiveProject
+      : null
+  try {
+    const pending = notify?.(tab.cwd)
+    pending?.catch?.(() => {})
+  } catch (_) { /* 路由登记失败不影响项目切换 */ }
+}
+watch(activeOrchestratorProjectKey, () => {
+  const tab = unifiedTabs.value.find(item => item.id === activeTabId.value)
+  noteActiveOrchestratorProject(tab)
+})
 let _panelWatchCleanups = []
 let pendingSwitch = null
 let pendingCreateAgent = null

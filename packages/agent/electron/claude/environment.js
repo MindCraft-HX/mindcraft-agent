@@ -192,6 +192,34 @@ function buildSystemClaudeEnv(extraEnv = {}) {
   return augmentEnvWithBundledRg({ ...process.env, ...extraEnv });
 }
 
+/** Claude Code 对名字不以 "claude-" 开头的模型（经 Anthropic 协议接入的第三方模型）假定的模型窗口。 */
+const CLAUDE_CODE_FALLBACK_MODEL_CONTEXT_WINDOW = 200000;
+
+/**
+ * 把"自动压缩窗口"设置声明为 Claude Code 的模型上下文窗口（纯函数，不读盘）。
+ *
+ * 背景：Claude Code 对名字不以 "claude-" 开头的模型一律按 200K 模型窗口计算，并把自动压缩窗口
+ * 封顶在模型窗口内 —— settings.json 的 autoCompactWindow=500000 实际按 200K 档（阈值 ≈167K）压缩，
+ * 用户感知为"压缩窗口设置是假的"。进程环境 CLAUDE_CODE_MAX_CONTEXT_TOKENS 是 Claude Code 读取
+ * 这类模型窗口的入口（对 claude-* 模型名无效，那些按它自带的模型表计算）。
+ *
+ * 规则：
+ * - baseEnv 里已有 CLAUDE_CODE_MAX_CONTEXT_TOKENS（用户显式配置）→ 不覆盖，返回 {}
+ * - 压缩窗口未设置 / 非法 / ≤ 200000 → 不声明，保持现状（≤200K 时 Claude Code 本就按设置值生效）
+ * - 否则声明成压缩窗口设置值：设置多少生效多少
+ *
+ * @param {unknown} autoCompactWindow settings.json 的 autoCompactWindow
+ * @param {Record<string, string|undefined>} [baseEnv=process.env]
+ * @returns {Record<string, string>} 追加到 Claude Code 子进程环境里的变量
+ */
+function resolveClaudeModelContextEnv(autoCompactWindow, baseEnv = process.env) {
+  const explicit = baseEnv ? baseEnv.CLAUDE_CODE_MAX_CONTEXT_TOKENS : undefined;
+  if (typeof explicit === 'string' && explicit.trim() !== '') return {};
+  const tokens = Number(autoCompactWindow);
+  if (!Number.isFinite(tokens) || tokens <= CLAUDE_CODE_FALLBACK_MODEL_CONTEXT_WINDOW) return {};
+  return { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(Math.round(tokens)) };
+}
+
 /** 注入 conf 引用（由 setupClaudeHandlers 调用，供 findSystemClaude 使用） */
 function setClaudeConfRef(ref) {
   _claudeConfRef = ref;
@@ -214,6 +242,7 @@ module.exports = {
   resetSystemClaudeCache,
   resetClaudeSdkPromise,
   buildSystemClaudeEnv,
+  resolveClaudeModelContextEnv,
   setClaudeConfRef,
   isInstallingClaudeCode,
   setInstallingClaudeCode,
