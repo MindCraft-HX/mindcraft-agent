@@ -75,6 +75,7 @@ test('跨项目/跨窗口编排：活动项目登记目标 sender，后台扫描
   }
   const hub = read('packages/agent/src/components/codeHub/index.vue')
   assert.match(hub, /activeOrchestratorProjectKey/, 'CodeHub 必须按活动 agent 项目登记目标窗口')
+  assert.match(hub, /activeTabId\.value = tab\.id[\s\S]{0,260}noteActiveOrchestratorProject\(tab\)/, '实际激活 Tab 时必须同步登记，不能只依赖派生 key watcher')
   assert.match(hub, /claudeOrchestratorNoteActiveProject|codexOrchestratorNoteActiveProject/, 'CodeHub 必须调用活动项目登记 API')
 })
 

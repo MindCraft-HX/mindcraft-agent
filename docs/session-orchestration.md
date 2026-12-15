@@ -50,7 +50,8 @@ UI      useClaudeAgentStream / useCodexAgentStream 的 onAgentMessage 按 chatKe
   各 agent 在 setup 时注入：`listProjectSessions / runProgrammaticQuery /
   getRuntimeState / claimSession / abortSession / log`。
 - 程序化入口与 IPC handler 共用同一 handler 实现；合成 event 只含 `sender`。
-  CodeHub 在用户实际激活 agent 项目标签时登记 `cwd → webContents`，程序化 query
+  CodeHub 在用户实际激活 agent 项目标签时同步登记 `cwd → webContents`（在
+  `activateTab` 内执行；派生 key watcher 仅补充 cwd 水合时序），程序化 query
   按目标 cwd 选择该项目所在窗口；后台恢复/扫描不登记，未登记时保留原来的首个
   存活窗口兜底。不得改成向所有窗口广播（避免重复权限弹窗与会话状态写入）。
   handler 内对 event 的使用全部是 `event.sender` / 整体赋值。

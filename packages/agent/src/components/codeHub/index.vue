@@ -338,6 +338,9 @@ function activateTab(tab, preferredChat = null) {
 
   activeTabId.value = tab.id
   localStorage.setItem('codehub_active_tab', tab.id)
+  // 编排路由登记必须跟随实际激活动作同步发生；仅 watch 派生 key 时，
+  // Codex 目标窗口在恢复/切换时序下可能一直没有登记，程序化事件便落回旧兜底窗口。
+  noteActiveOrchestratorProject(tab)
 
   // 如果 Agent 尚未挂载，先挂载，下一帧再切换
   if (!mountedMap[tab.agentType]) {
@@ -489,10 +492,8 @@ const activeOrchestratorProjectKey = computed(() => {
   const tab = unifiedTabs.value.find(item => item.id === activeTabId.value)
   return tab?.cwd ? `${tab.agentType}\n${tab.cwd}` : ''
 })
-watch(activeOrchestratorProjectKey, key => {
-  if (!key) return
-  const tab = unifiedTabs.value.find(item => item.id === activeTabId.value)
-  if (!tab?.cwd) return
+function noteActiveOrchestratorProject(tab) {
+  if (!indexRestored.value || !tab?.cwd) return
   const api = window.electronAPI
   const notify = tab.agentType === 'claudeCode'
     ? api?.claudeOrchestratorNoteActiveProject
@@ -501,6 +502,10 @@ watch(activeOrchestratorProjectKey, key => {
     const pending = notify?.(tab.cwd)
     pending?.catch?.(() => {})
   } catch (_) { /* 路由登记失败不影响项目切换 */ }
+}
+watch(activeOrchestratorProjectKey, () => {
+  const tab = unifiedTabs.value.find(item => item.id === activeTabId.value)
+  noteActiveOrchestratorProject(tab)
 })
 let _panelWatchCleanups = []
 let pendingSwitch = null
