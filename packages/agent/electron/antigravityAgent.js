@@ -95,6 +95,7 @@ function createAntigravityAgent({
   const runs = new Map()
   const bindings = new Map()
   const pendingPermissions = new Map()
+  const replayFingerprints = new Map()
   const logs = new Map()
   let ephemeralSequence = 0
   let panelStore = null
@@ -257,6 +258,7 @@ function createAntigravityAgent({
       transport.on('sessionUpdate', run.onSessionUpdate)
       transport.on('resumeFallback', run.onResumeFallback)
 
+      if (run.cliSessionId) run.transformer.beginReplay()
       const started = await transport.start({
         cwd: run.cwd,
         cliSessionId: run.cliSessionId,
@@ -350,9 +352,11 @@ function createAntigravityAgent({
       transport: null,
     }
     run.transformer = createAcpSessionTransformer({
+      replaySeen: replayFingerprints.get(chatKey) || new Set(),
       onEvent: msg => emitMessage(run, msg),
       onMetrics: (sample, meta) => emitMetrics(run, sample, meta),
     })
+    replayFingerprints.set(chatKey, run.transformer.replaySeen)
     runs.set(chatKey, run)
 
     let prepared
@@ -528,6 +532,7 @@ function createAntigravityAgent({
     await settleWithin(manager.closeAll(), finalizeLimitMs)
     runs.clear()
     bindings.clear()
+    replayFingerprints.clear()
     panelStore = null
   }
 
@@ -538,7 +543,7 @@ function createAntigravityAgent({
     abortRun,
     listActiveRuns,
     prepareRuntime,
-    __state: { runs, bindings, pendingPermissions, logs, manager },
+    __state: { runs, bindings, pendingPermissions, replayFingerprints, logs, manager },
   }
 }
 

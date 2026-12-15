@@ -104,9 +104,9 @@ function withEventContext(message, event, replay) {
  * ACP session/update → 与现有 CLI 面板同构的消息事件。
  * 同一 transformer 只服务一个 turn；load 回放可在 turn 开始前写入。
  */
-function createAcpSessionTransformer({ onEvent = () => {}, onMetrics = () => {} } = {}) {
+function createAcpSessionTransformer({ onEvent = () => {}, onMetrics = () => {}, replaySeen = new Set() } = {}) {
   const toolCalls = new Map()
-  const replaySeen = new Set()
+  const replayOccurrences = new Map()
 
   function emit(message, event, replay) {
     onEvent(withEventContext(message, event, replay))
@@ -125,8 +125,11 @@ function createAcpSessionTransformer({ onEvent = () => {}, onMetrics = () => {} 
       if (!text) return false
       if (replay) {
         const fingerprint = replayFingerprint(event.sessionId || '', update, text)
-        if (replaySeen.has(fingerprint)) return false
-        replaySeen.add(fingerprint)
+        const occurrence = (replayOccurrences.get(fingerprint) || 0) + 1
+        replayOccurrences.set(fingerprint, occurrence)
+        const occurrenceKey = `${fingerprint}#${occurrence}`
+        if (replaySeen.has(occurrenceKey)) return false
+        replaySeen.add(occurrenceKey)
         // 防止长驻连接的反复 load 让去重表无限增长；实时通知从不进入此表。
         if (replaySeen.size > 5000) replaySeen.delete(replaySeen.values().next().value)
       }
@@ -199,12 +202,17 @@ function createAcpSessionTransformer({ onEvent = () => {}, onMetrics = () => {} 
     return message
   }
 
+  function beginReplay() {
+    // 每次 session/load 都是新批次：批内重复原文有不同序号，下一批则可与上一批对位去重。
+    replayOccurrences.clear()
+  }
+
   function reset() {
     toolCalls.clear()
     // replaySeen 故意跨 reset 保留：同一长驻会话再次 load 仍需去重。
   }
 
-  return { write, complete, reset, toolCalls, replaySeen }
+  return { write, complete, reset, beginReplay, toolCalls, replaySeen }
 }
 
 function permissionRequestToEvent(request = {}) {
