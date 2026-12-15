@@ -46,7 +46,7 @@ const {
   resolveSkillTargetDir,
   safeTempDir,
 } = require('./skillsSecurity')
-const orchestrator = require('./claude/orchestrator')
+const orchestrator = require('./shared/orchestrator')
 
 const CLAUDE_FREEZE_DIAG_MAX_BYTES = DEFAULT_MAX_BYTES
 const CLAUDE_METRICS_POLL_INTERVAL_MS = 1000

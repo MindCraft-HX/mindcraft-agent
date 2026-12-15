@@ -44,7 +44,7 @@ const {
 } = require('./skillsSecurity')
 const { perfStartIpc, perfCount } = require('./shared/mainPerfProbe')
 const { createOrchestratorSenderRouter } = require('./shared/orchestratorSenderRouter')
-const orchestrator = require('./claude/orchestrator')
+const orchestrator = require('./shared/orchestrator')
 const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer')
 
 const { getAgentProtocol } = require('./agentProtocolBridge')

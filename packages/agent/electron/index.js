@@ -111,7 +111,7 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
   // orchestrate_send / orchestrate_stop 全链路：busy 互斥、scan 认领、
   // 预激活、_orchestrated 气泡对面板分派同样生效）
   {
-    const orchestrator = require('./claude/orchestrator')
+    const orchestrator = require('./shared/orchestrator')
     const { getOrchestrationEnabled } = require('./settingsFacade')
     // beta.30 起快照数据源=编排活动登记表（跨项目）；beta.37 起按 cwd 过滤
     // 发起项目（只显示当前项目指挥的会话），cwd 缺省退化为全局视图

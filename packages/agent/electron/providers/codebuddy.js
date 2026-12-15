@@ -47,6 +47,20 @@ module.exports = registerProvider({
   },
   // 会话 chatKey 前缀（H14）。
   sessionKeyPrefix: 'codebuddy-session-',
+  // 编排（H7，指南 4.5）。运行时 dep 仍由 codebuddyAgent 在 setup 时经 registerOrchestratorProvider 注入。
+  orchestration: {
+    legacyFallback: false,
+    // 显式 provider:"codebuddy" 时才参与；其指挥会话的回退范围是全部 provider
+    fallbackScope: 'all',
+    createPrefix: 'session-orch-cbb-',
+    // 首次派发前有 CLI 能力探测（冷缓存单次上限 5s），窗口放宽到覆盖探测上限
+    startupWindowMs: 8000,
+    launchResult: 'accepted',    // AGENT_QUERY 立即 resolve({ accepted, runId, reason?, error? })
+    supportsInterrupt: false,
+    interruptUnsupportedReason: 'codebuddy CLI 无运行中注入通道，运行中的会话拒绝新输入（session_already_running）',
+    label: 'WorkBuddy 会话',
+    displayName: 'WorkBuddy',
+  },
   // 会话控制台统一索引（H12）：panel-state 路径取 codebuddy/panelState.js（存储权威）。
   sessionIndex: {
     panelStateFile: (userDataDir) => require('../codebuddy/panelState')

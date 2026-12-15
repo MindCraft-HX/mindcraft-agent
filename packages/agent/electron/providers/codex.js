@@ -54,6 +54,18 @@ module.exports = registerProvider({
   },
   // 会话 chatKey 前缀（H14）。
   sessionKeyPrefix: 'codex-session-',
+  // 编排（H7，指南 4.5）。运行时 dep 仍由 codexAgent 在 setup 时经 registerOrchestratorProvider 注入。
+  orchestration: {
+    legacyFallback: true,
+    fallbackScope: 'legacy',
+    createPrefix: 'session-orch-cdx-',
+    startupWindowMs: 3000,
+    launchResult: 'ok',          // handleCodexAgentQuery resolve({ ok, error })
+    supportsInterrupt: false,
+    interruptUnsupportedReason: 'exec 单轮串行，注入消息会被 CLI 丢弃',
+    label: 'CodeX 会话',
+    displayName: 'CodeX',
+  },
   // 会话库（sessionRegistry）差异：runtime 只记 model / reasoningEffort；空本地草稿不入库。
   sessionRegistry: {
     normalizeRuntime: (chat, { normalizeString }) => ({

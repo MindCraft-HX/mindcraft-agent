@@ -45,6 +45,25 @@ module.exports = registerProvider({
   },
   // 会话 chatKey 前缀（H14：sessionRegistry 建键；编排器按前缀推断 provider）。
   sessionKeyPrefix: 'session-',
+  // 编排（H7，指南 4.5）：编排核心只消费这些声明，不写 provider 分支。
+  // 运行时 dep 仍由 claudeAgent 在 setup 时经 registerOrchestratorProvider 注入。
+  orchestration: {
+    default: true,               // 未传 provider / chatKey 前缀无法识别时的回落
+    inProcessMcp: true,          // 承载编排的进程内 MCP 触发面（SDK 型）
+    legacyFallback: true,        // 属于 legacy 回退池：指挥会话只在池内 provider 之间回退
+    fallbackScope: 'legacy',
+    createPrefix: 'session-orch-',
+    startupWindowMs: 3000,
+    launchResult: 'exitCode',    // handleClaudeAgentQuery resolve(exitCode)
+    runMode: {
+      values: ['edit_automatically', 'ask_before_edits'],
+      default: 'edit_automatically',
+      descriptions: { edit_automatically: '默认自动执行', ask_before_edits: '则目标会话内逐步确认' },
+    },
+    supportsInterrupt: true,
+    label: '编程会话',
+    displayName: 'ClaudeCode',
+  },
   // 会话控制台统一索引（H12）：只声明 panel-state 文件位置，读取与 tab 提取是平台共享逻辑。
   sessionIndex: {
     panelStateFile: (userDataDir) => {

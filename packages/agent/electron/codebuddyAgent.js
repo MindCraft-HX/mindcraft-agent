@@ -73,7 +73,7 @@ const {
 // P3 会话编排：注册 codebuddy provider dep + AGENT_DONE 单点 observer。
 // 本模块不与 orchestrator 内部互相 require（orchestrator 通过 dep 契约回调），
 // 依赖方向单向，无环。
-const orchestrator = require('./claude/orchestrator');
+const orchestrator = require('./shared/orchestrator');
 
 // ---- 运行时配置（Conf，P2 换 SQLite providers 权威层） ----
 
