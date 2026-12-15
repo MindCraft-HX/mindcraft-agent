@@ -4,16 +4,120 @@
  * IPC Channel Registry — single source of truth for all IPC channel names.
  *
  * Every ipcMain.handle/on and ipcRenderer.invoke/send/on MUST reference a
- * value from one of the three channel groups below.  Raw strings are
- * forbidden for new code and should be replaced on touch for existing code.
+ * value from a group below. Raw strings are forbidden for new code and should
+ * be replaced on touch for existing code.
  *
- * Naming convention (not enforced yet — future migration):
- *   claude:<verb>-<noun>
- *   codex:<verb>-<noun>
- *   core:<verb>-<noun>
+ * Naming:
+ *   legacy (not renamed — preload fallback and existing contracts depend on them):
+ *     claude-<verb>-<noun>, codex-<verb>-<noun>
+ *   current convention (codebuddy, core and every new provider):
+ *     <provider>:<verb>-<noun>, core:<verb>-<noun>
+ *
+ * Channel group factory (provider onboarding guide §4.3, M10):
+ *   - createChannelGroup(table, { bridges })   freeze an existing KEY → name table
+ *   - defineChannelGroup(id, entries)          new providers: names are generated
+ *     from the keys as `<id>:<verb>-<noun>`; each entry declares its preload bridge
+ *   - registerChannelGroup(id, group)           make a group visible to ALL_CHANNELS,
+ *     the registry checks and the preload bridge generator
+ *
+ * Bridge declaration (per entry):
+ *   { api, kind?: 'invoke' | 'send' | 'sendSync' | 'on', name?, payload?, map? }
+ *   api      method name on window.electronAPI
+ *   name     channel name override, when `<verb>-<noun>` derived from the key is wrong
+ *   payload  (...args) => ipc argument list (default: the call arguments, passed through)
+ *   map      kind 'on': transform the event payload before it reaches the callback
+ * Every 'on' entry returns an unsubscribe function. A group with 'on' entries also
+ * gets `off<Provider>AgentListeners()`, removing every listener of those channels.
+ *
+ * 新 provider 的通道组定义须为纯数据模块（preload 在打包期静态可达，且不得依赖
+ * Electron），在下方「额外通道组登记」处登记一行。
  */
 
-const CLAUDE_CHANNELS = Object.freeze({
+const channelGroups = new Map();
+const channelBridges = new WeakMap();
+const ALL_CHANNELS = new Set();
+const BRIDGE_KINDS = new Set(['invoke', 'send', 'sendSync', 'on']);
+
+const toKebab = (key) => String(key).toLowerCase().replace(/_/g, '-');
+const toPascal = (id) => String(id).replace(/(^|[-_])([a-z0-9])/g, (_, __, c) => c.toUpperCase());
+
+function createChannelGroup(channels, { bridges = [] } = {}) {
+  if (!channels || typeof channels !== 'object') throw new TypeError('channels must be an object');
+  const group = Object.freeze({ ...channels });
+  const apis = new Set();
+  for (const bridge of bridges) {
+    const label = `bridge ${bridge.api || '(missing api)'}`;
+    if (typeof bridge.api !== 'string' || !/^[a-z][A-Za-z0-9]*$/.test(bridge.api)) {
+      throw new TypeError(`${label}: api must be a camelCase identifier`);
+    }
+    if (!BRIDGE_KINDS.has(bridge.kind)) throw new TypeError(`${label}: unsupported kind '${bridge.kind}'`);
+    if (typeof group[bridge.channel] !== 'string') throw new TypeError(`${label}: unknown channel key '${bridge.channel}'`);
+    if (bridge.kind === 'on' && bridge.payload) throw new TypeError(`${label}: 'on' bridges take a callback, not a payload`);
+    if (bridge.payload !== undefined && typeof bridge.payload !== 'function') throw new TypeError(`${label}: payload must be a function`);
+    if (bridge.map !== undefined && typeof bridge.map !== 'function') throw new TypeError(`${label}: map must be a function`);
+    if (apis.has(bridge.api)) throw new Error(`${label}: api is declared twice in this group`);
+    apis.add(bridge.api);
+  }
+  channelBridges.set(group, Object.freeze(bridges.map((bridge) => Object.freeze({ ...bridge }))));
+  return group;
+}
+
+/** New-provider factory: `<id>:<verb>-<noun>` names plus declarative preload bridges. */
+function defineChannelGroup(providerId, entries) {
+  if (!/^[a-z][a-z0-9_-]*$/.test(String(providerId))) throw new TypeError(`channel group id must be lowercase: ${providerId}`);
+  if (!entries || typeof entries !== 'object') throw new TypeError('channel entries must be an object');
+  const channels = {};
+  const bridges = [];
+  for (const [key, spec] of Object.entries(entries)) {
+    if (!/^[A-Z][A-Z0-9_]*$/.test(key)) throw new TypeError(`channel key must be UPPER_SNAKE_CASE: ${key}`);
+    const declaration = spec && typeof spec === 'object' && !Array.isArray(spec) ? spec : {};
+    const name = typeof spec === 'string' ? spec : (declaration.name || `${providerId}:${toKebab(key)}`);
+    if (!name.startsWith(`${providerId}:`) || !/^[a-z][a-z0-9]*:[a-z][a-z0-9-]*$/.test(name)) {
+      throw new Error(`channel ${key}: '${name}' is not <provider>:<verb>-<noun> with provider '${providerId}'`);
+    }
+    channels[key] = name;
+    if (!declaration.api) continue;
+    bridges.push({
+      api: declaration.api,
+      kind: declaration.kind || 'invoke',
+      channel: key,
+      ...(declaration.payload ? { payload: declaration.payload } : {}),
+      ...(declaration.map ? { map: declaration.map } : {}),
+    });
+  }
+  return createChannelGroup(channels, { bridges });
+}
+
+/** Register a group once. New values join ALL_CHANNELS in place. */
+function registerChannelGroup(id, channels) {
+  if (typeof id !== 'string' || !id) throw new TypeError('channel group id must be a non-empty string');
+  if (!channels || typeof channels !== 'object') throw new TypeError(`channel group ${id} must be an object`);
+  if (channelGroups.get(id) === channels) return channels;
+  if (channelGroups.has(id)) throw new Error(`channel group ${id} is already registered`);
+  const incoming = new Set(Object.values(channels));
+  for (const [owner, group] of channelGroups) {
+    for (const value of Object.values(group)) {
+      if (incoming.has(value)) throw new Error(`duplicate IPC channel ${value} in ${id} and ${owner}`);
+    }
+  }
+  channelGroups.set(id, channels);
+  for (const value of incoming) ALL_CHANNELS.add(value);
+  return channels;
+}
+
+function getChannelGroup(id) {
+  return channelGroups.get(id) || null;
+}
+
+function getChannelGroups() {
+  return Array.from(channelGroups, ([id, channels]) => {
+    const bridges = channelBridges.get(channels) || [];
+    const hasListeners = bridges.some((bridge) => bridge.kind === 'on');
+    return { id, channels, bridges, ...(hasListeners ? { offApi: `off${toPascal(id)}AgentListeners` } : {}) };
+  });
+}
+
+const CLAUDE_CHANNELS = createChannelGroup({
   GET_KEY: 'claude-get-key',
   SET_KEY: 'claude-set-key',
   GET_ENABLED: 'claude-get-enabled',
@@ -148,7 +252,7 @@ const CLAUDE_CHANNELS = Object.freeze({
   ORCHESTRATE_ACTIVE_PROJECT: 'claude-orchestrate-active-project',
 });
 
-const CODEX_CHANNELS = Object.freeze({
+const CODEX_CHANNELS = createChannelGroup({
   GET_KEY: 'codex-get-key',
   SET_KEY: 'codex-set-key',
   GET_ENABLED: 'codex-get-enabled',
@@ -278,7 +382,7 @@ const CODEX_CHANNELS = Object.freeze({
 // CodeBuddy（腾讯 CodeBuddy CLI）通道。
 // 命名约定：`codebuddy:<verb>-<noun>`（P1 最小闭环 + P2 预留），
 // 语义对齐 CODEX_CHANNELS 同名条目，便于前端按 provider 前缀泛化。
-const CODEBUDDY_CHANNELS = Object.freeze({
+const CODEBUDDY_CHANNELS = createChannelGroup({
   // Environment & CLI
   CHECK_ENVIRONMENT: 'codebuddy:check-environment',
   CHECK_LATEST_VERSION: 'codebuddy:check-latest-version',
@@ -607,17 +711,24 @@ const CORE_CHANNELS = Object.freeze({
   EDITOR_SEARCH_ENABLED: 'editor-search-enabled',
 });
 
-/**
- * All valid channel names (for validation / test assertions).
- */
-const ALL_CHANNELS = new Set([
-  ...Object.values(CLAUDE_CHANNELS),
-  ...Object.values(CODEX_CHANNELS),
-  ...Object.values(CODEBUDDY_CHANNELS),
-  ...Object.values(CORE_CHANNELS),
-]);
+registerChannelGroup('claude', CLAUDE_CHANNELS);
+registerChannelGroup('codex', CODEX_CHANNELS);
+registerChannelGroup('codebuddy', CODEBUDDY_CHANNELS);
+registerChannelGroup('core', CORE_CHANNELS);
+
+// ── 额外通道组登记 ──
+// 新 provider 在此登记一行（定义模块须为纯数据：不依赖 Electron、不在加载期产生副作用）：
+//   registerChannelGroup('<id>', require('./channels/<id>'));
+// 主进程注册项（electron/providers/<id>.js）用 getChannelGroup('<id>') 取同一张表，
+// preload 桥、ALL_CHANNELS 与通道注册表校验据此派生，preload/index.js 不再需要改。
+// 通道名查重覆盖全部已登记的组（含 core）。
 
 module.exports = {
+  createChannelGroup,
+  defineChannelGroup,
+  registerChannelGroup,
+  getChannelGroup,
+  getChannelGroups,
   CLAUDE_CHANNELS,
   CODEX_CHANNELS,
   CODEBUDDY_CHANNELS,

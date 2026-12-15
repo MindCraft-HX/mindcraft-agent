@@ -1,10 +1,12 @@
 let CORE_CHANNELS, CLAUDE_CHANNELS, CODEX_CHANNELS, CODEBUDDY_CHANNELS
+let getChannelGroups = () => []
 try {
   const ipcChannels = require('../shared/ipcChannels')
   CORE_CHANNELS = ipcChannels.CORE_CHANNELS
   CLAUDE_CHANNELS = ipcChannels.CLAUDE_CHANNELS
   CODEX_CHANNELS = ipcChannels.CODEX_CHANNELS
   CODEBUDDY_CHANNELS = ipcChannels.CODEBUDDY_CHANNELS
+  getChannelGroups = ipcChannels.getChannelGroups
 } catch (_) {
   // Fallback: ONLY covers streaming push events.
   // Push events MUST survive a failed require because ipcRenderer.on(undefined)
@@ -35,8 +37,37 @@ try {
   }
 }
 
+// 声明式桥：由通道组携带的桥接声明生成（新 provider 不再逐方法手写本文件）。
+// 既有三组的桥仍是下方手写的兼容实现；声明与手写同名时在创建期报错，不静默覆盖。
+function createDeclaredBridges(ipcRenderer) {
+  const declared = {}
+  for (const { channels, bridges, offApi } of getChannelGroups()) {
+    for (const declaration of bridges) {
+      const channel = channels[declaration.channel]
+      if (declaration.kind === 'on') {
+        declared[declaration.api] = (callback) => {
+          const handler = (_, data) => callback(declaration.map ? declaration.map(data) : data)
+          ipcRenderer.on(channel, handler)
+          return () => ipcRenderer.removeListener(channel, handler)
+        }
+      } else {
+        const method = declaration.kind
+        declared[declaration.api] = (...args) => ipcRenderer[method](
+          channel,
+          ...(declaration.payload ? declaration.payload(...args) : args),
+        )
+      }
+    }
+    if (offApi) {
+      const listenerChannels = bridges.filter((b) => b.kind === 'on').map((b) => channels[b.channel])
+      declared[offApi] = () => { for (const ch of listenerChannels) ipcRenderer.removeAllListeners(ch) }
+    }
+  }
+  return declared
+}
+
 function createAgentBridge(ipcRenderer) {
-  return {
+  const bridge = {
   claudeGetKey: () => ipcRenderer.invoke(CLAUDE_CHANNELS.GET_KEY),
   claudeSetKey: (key) => ipcRenderer.invoke(CLAUDE_CHANNELS.SET_KEY, key),
   claudeGetBaseURL: () => ipcRenderer.invoke(CLAUDE_CHANNELS.GET_BASE_URL),
@@ -400,6 +431,11 @@ function createAgentBridge(ipcRenderer) {
   // 任务结束提示取证（beta.51）：单向 send，不等回包，不抛错
   logNotifyDiagnostic: (payload) => ipcRenderer.send(CORE_CHANNELS.NOTIFY_DIAGNOSTIC_LOG, payload),
   }
+  const declared = createDeclaredBridges(ipcRenderer)
+  for (const name of Object.keys(declared)) {
+    if (name in bridge) throw new Error(`preload bridge ${name} is both handwritten and declared`)
+  }
+  return Object.assign(bridge, declared)
 }
 
 module.exports = { createAgentBridge }

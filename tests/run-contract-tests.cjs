@@ -49,8 +49,9 @@ const CONTRACT_PATTERNS = [
   { dir: 'tests', match: f => /^claude-.*\.test\.cjs$/.test(f) },
   // WorkBuddy（内部标识 codebuddy）全部单测（P0.5a 起纳入 contract 模式）
   { dir: 'tests', match: f => /^codebuddy-.*\.test\.(cjs|mjs)$/.test(f) },
-  // codeHub 底座平台化护航测试：T1 架构边界 + T2 同级能力覆盖矩阵
-  { dir: 'tests', match: f => /^provider-(architecture-boundary|capability-matrix)\.test\.mjs$/.test(f) },
+  // codeHub 底座平台化护航测试：T1 架构边界 + T2 同级能力覆盖矩阵 + 声明式注册
+  // （注册核心、通道组工厂与声明式 preload 桥、T3 桩 provider）
+  { dir: 'tests', match: f => /^provider-(architecture-boundary|capability-matrix|registry|channel-groups|stub-registration)\.test\.(mjs|cjs)$/.test(f) },
   // Shared module tests (Batch 5+)
   { dir: 'tests', match: f => /^cli-executor\.test\.cjs$/.test(f) },
   // Token metrics unit tests
