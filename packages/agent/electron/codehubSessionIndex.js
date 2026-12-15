@@ -11,76 +11,28 @@
  */
 
 const fs = require('fs')
-const path = require('path')
-const { app } = require('electron')
-const { getCodexPanelStatePaths } = require('./codexPanelStatePaths')
+const { getProviders, resolveProvider } = require('./providers')
 const { getMindCraftUserDataDir } = require('./userDataPath')
-const { getCodebuddyPanelStatePath } = require('./codebuddy/panelState')
 const { getDb } = require('./db')
 const { listSessions } = require('./sessionRepository')
 const { CORE_CHANNELS } = require('../shared/ipcChannels')
 
 // ---------------------------------------------------------------------------
-// Agent type mapping
+// Agent type mapping: provider id / alias → renderer registry key
 // ---------------------------------------------------------------------------
 
-const AGENT_TYPE_MAP = Object.freeze({
-  claude: 'claudeCode',
-  claudecode: 'claudeCode',
-  'claude-code': 'claudeCode',
-  codex: 'codex',
-  codexcode: 'codex',
-  'code-x': 'codex',
-  // 同级补全项 2：codebuddy 会话进入控制台统一索引（映射值与渲染端
-  // agentRegistry 注册 key 一致，getAgentMeta 才能取到图标元数据）
-  codebuddy: 'codeBuddy',
-})
-
 function toCodeHubAgentType(raw) {
-  if (!raw) return null
-  return AGENT_TYPE_MAP[raw.toLowerCase()] || null
+  return resolveProvider(raw)?.rendererKey || null
 }
 
 // ---------------------------------------------------------------------------
 // Panel-state reading (read-only, no side effects)
 // ---------------------------------------------------------------------------
 
+// 读取失败的异常上抛给 loadCodehubSessionIndex，按 provider 记为 warning。
 function readPanelState(filePath) {
-  try {
-    if (!fs.existsSync(filePath)) return null
-    const raw = fs.readFileSync(filePath, 'utf8')
-    return JSON.parse(raw)
-  } catch (_) {
-    return null
-  }
-}
-
-function readClaudePanelState() {
-  try {
-    const userData = app.getPath('userData')
-    return readPanelState(path.join(userData, 'claude-panel-state.json'))
-  } catch (_) {
-    return null
-  }
-}
-
-function readCodexPanelState() {
-  // CodeHub restoration is profile-scoped. The provider panel owns any
-  // one-time legacy migration; this hot path must never read ~/.codex.
-  const { primary } = getCodexPanelStatePaths()
-  return readPanelState(primary)
-}
-
-function readCodebuddyPanelState() {
-  // 同级补全项 2：路径取自 codebuddy/panelState.js（存储权威），与面板
-  // 读写共用同一路径；只读不触发扫描/写盘。projects 结构
-  // {id,name,cwd,cwdLocked,chats} 与 extractTabsFromPanelState 期望一致
-  try {
-    const userData = getMindCraftUserDataDir()
-    return readPanelState(getCodebuddyPanelStatePath(userData))
-  } catch (_) {
-    return null
-  }
+  if (!filePath || !fs.existsSync(filePath)) return null
+  return JSON.parse(fs.readFileSync(filePath, 'utf8'))
 }
 
 // ---------------------------------------------------------------------------
@@ -261,38 +213,19 @@ async function loadCodehubSessionIndex() {
     registryIndex = new Map()
   }
 
-  // Phase 2: Read Claude panel-state
-  try {
-    const claudeState = readClaudePanelState()
-    if (claudeState) {
-      const claudeTabs = extractTabsFromPanelState(claudeState, 'claudeCode', registryIndex, warnings)
-      tabs.push(...claudeTabs)
+  // Phase 2+: read each registered provider's panel state. The provider item
+  // only declares where its panel-state file lives; reading and tab extraction
+  // are shared. Registration order = tab order (unchanged for the built-ins).
+  for (const provider of getProviders()) {
+    if (typeof provider.sessionIndex?.panelStateFile !== 'function') continue
+    try {
+      const state = readPanelState(provider.sessionIndex.panelStateFile())
+      if (state) {
+        tabs.push(...extractTabsFromPanelState(state, provider.rendererKey, registryIndex, warnings))
+      }
+    } catch (err) {
+      warnings.push(`Failed to read ${provider.displayName} panel-state: ${err.message}`)
     }
-  } catch (err) {
-    warnings.push(`Failed to read Claude panel-state: ${err.message}`)
-  }
-
-  // Phase 3: Read Codex panel-state
-  try {
-    const codexState = readCodexPanelState()
-    if (codexState) {
-      const codexTabs = extractTabsFromPanelState(codexState, 'codex', registryIndex, warnings)
-      tabs.push(...codexTabs)
-    }
-  } catch (err) {
-    warnings.push(`Failed to read Codex panel-state: ${err.message}`)
-  }
-
-  // Phase 4: Read CodeBuddy panel-state（同级补全项 2：重启后统一 Tab 栏
-  // 直接出现 codebuddy 项目，不等面板挂载推送运行态补丁）
-  try {
-    const codebuddyState = readCodebuddyPanelState()
-    if (codebuddyState) {
-      const codebuddyTabs = extractTabsFromPanelState(codebuddyState, 'codeBuddy', registryIndex, warnings)
-      tabs.push(...codebuddyTabs)
-    }
-  } catch (err) {
-    warnings.push(`Failed to read WorkBuddy panel-state: ${err.message}`)
   }
 
   return {
@@ -325,8 +258,6 @@ module.exports = {
     toCodeHubAgentType,
     deriveProjectName,
     extractTabsFromPanelState,
-    readCodexPanelState,
-    readCodebuddyPanelState,
     buildRegistryProjectIndex,
     toSafeTab,
     TAB_WHITELIST,

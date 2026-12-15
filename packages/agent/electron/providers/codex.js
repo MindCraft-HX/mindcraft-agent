@@ -52,6 +52,55 @@ module.exports = registerProvider({
       },
     },
   },
+  // 会话 chatKey 前缀（H14）。
+  sessionKeyPrefix: 'codex-session-',
+  // 会话库（sessionRegistry）差异：runtime 只记 model / reasoningEffort；空本地草稿不入库。
+  sessionRegistry: {
+    normalizeRuntime: (chat, { normalizeString }) => ({
+      model: normalizeString(chat.model),
+      effort: null,
+      reasoningEffort: normalizeString(chat.reasoningEffort),
+    }),
+    shouldPersistPanelChat: (chat) => require('../../src/components/agentCommon/utils/codexEmptyDraft.cjs')
+      .isMeaningfulCodexLocalDraft(chat, chat.messages),
+  },
+  // 会话控制台统一索引（H12）：panel-state 文件位置取 codexPanelStatePaths（profile 作用域，不读 ~/.codex）。
+  sessionIndex: {
+    panelStateFile: (userDataDir) => require('../codexPanelStatePaths')
+      .getCodexPanelStatePaths(userDataDir ? { userDataDir } : undefined).primary,
+  },
+  // token 用量归一（H19）：cached_input_tokens 是 input_tokens 的子集（cache read）。
+  usage: {
+    normalize: (usage, { toSafeInt }) => {
+      if (!usage || typeof usage !== 'object') {
+        return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
+      }
+      const rawInput = toSafeInt(usage.input_tokens)
+      let cacheRead = toSafeInt(usage.cache_read_input_tokens)
+      if (!cacheRead) cacheRead = toSafeInt(usage.cached_input_tokens)
+      if (!cacheRead) cacheRead = toSafeInt(usage.input_tokens_details?.cached_tokens)
+      const cacheCreation = toSafeInt(usage.cache_creation_input_tokens)
+      return {
+        inputTokens: Math.max(0, rawInput - cacheRead) + cacheCreation,
+        outputTokens: toSafeInt(usage.output_tokens),
+        cacheReadTokens: cacheRead,
+        cacheCreationTokens: cacheCreation,
+      }
+    },
+  },
+  // 标题提取（H15）。
+  title: {
+    extractTextFromRow: (row) => {
+      if (row.type === 'event_msg' && row.payload?.type === 'agent_message') {
+        return String(row.payload.message || '')
+      }
+      if (row.type === 'response_item' && row.payload?.type === 'message' && row.payload.role === 'assistant') {
+        const content = Array.isArray(row.payload.content) ? row.payload.content : []
+        return content.map((item) => (item && typeof item.text === 'string') ? item.text : '').join('\n')
+      }
+      return ''
+    },
+  },
   setupHandlers: ({ onWorkspaceOpened }) => require('../codexAgent').setupCodexCliHandlers({ onWorkspaceOpened }),
   resetRuntime: (reason) => require('../codexAgent').resetCodexRuntime(reason),
 })

@@ -43,6 +43,32 @@ module.exports = registerProvider({
       },
     },
   },
+  // 会话 chatKey 前缀（H14：sessionRegistry 建键；编排器按前缀推断 provider）。
+  sessionKeyPrefix: 'session-',
+  // 会话控制台统一索引（H12）：只声明 panel-state 文件位置，读取与 tab 提取是平台共享逻辑。
+  sessionIndex: {
+    panelStateFile: (userDataDir) => {
+      const path = require('path')
+      const { app } = require('electron')
+      return path.join(userDataDir || app.getPath('userData'), 'claude-panel-state.json')
+    },
+  },
+  // token 用量归一（H19）：原始 usage → UI 语义，原始字段只在本注册项解释。
+  usage: {
+    normalize: (usage, { model }) => require('../../src/components/claudeCode/utils/normalizeClaudeUsage.cjs')
+      .normalizeClaudeUsage(usage, model),
+    isNativeModel: (model) => require('../../src/components/claudeCode/utils/normalizeClaudeUsage.cjs')
+      .isNativeClaudeModel(model),
+  },
+  // 标题提取（H15）：transcript 行 → assistant 文本，供编排完成推送取最后一条回复摘要。
+  title: {
+    extractTextFromRow: (row) => {
+      if (row.type !== 'assistant' || !row.message) return ''
+      const content = Array.isArray(row.message.content) ? row.message.content : []
+      return content.filter((item) => item && item.type === 'text' && typeof item.text === 'string')
+        .map((item) => item.text).join('\n')
+    },
+  },
   setupHandlers: ({ onWorkspaceOpened }) => require('../claudeAgent').setupClaudeHandlers({ onWorkspaceOpened }),
   resetRuntime: (reason) => require('../claudeAgent').resetClaudeRuntime(reason),
 })

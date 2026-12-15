@@ -1,5 +1,6 @@
 const fs = require('fs')
 const { StringDecoder } = require('string_decoder')
+const { getProvider } = require('./providers')
 
 // MindCraft 会话名标签：随用户消息落盘到官方 transcript（消息内容的一部分，
 // 不写官方目录之外的任何文件）。标题提取最优先读它——"我们自己的会话名"
@@ -343,31 +344,13 @@ function extractCodexSessionSummary(filePath, collectSessionTailRiskSummary) {
  * @returns {string} 摘要（找不到返回空串）
  */
 function extractLastAssistantSummary(filePath, provider) {
+  const extractText = getProvider(provider)?.title?.extractTextFromRow
+  if (!extractText) return ''
   const lines = readTailLines(filePath, 256 * 1024)
   for (let i = lines.length - 1; i >= 0; i--) {
     const row = safeParseJson(lines[i])
     if (!row) continue
-    let text = ''
-    if (provider === 'codex') {
-      if (row.type === 'event_msg' && row.payload?.type === 'agent_message') {
-        text = String(row.payload.message || '')
-      } else if (row.type === 'response_item' && row.payload?.type === 'message' && row.payload.role === 'assistant') {
-        const content = Array.isArray(row.payload.content) ? row.payload.content : []
-        text = content.map(c => (c && typeof c.text === 'string') ? c.text : '').join('\n')
-      }
-    } else if (provider === 'codebuddy') {
-      // Responses 风格（historyReader transcriptRowToEvent 同源）：message 行
-      // role=assistant，content[] 的 text 字段拼取（output_text/input_text 同构）
-      if (row.type === 'message' && row.role === 'assistant') {
-        const content = Array.isArray(row.content) ? row.content : []
-        text = content.map(c => (c && typeof c.text === 'string') ? c.text : '').join('\n')
-      }
-    } else {
-      if (row.type !== 'assistant' || !row.message) continue
-      const content = Array.isArray(row.message.content) ? row.message.content : []
-      text = content.filter(c => c && c.type === 'text' && typeof c.text === 'string').map(c => c.text).join('\n')
-    }
-    text = String(text || '').trim()
+    const text = String(extractText(row) || '').trim()
     if (text) return text.replace(/\s+/g, ' ').trim().slice(0, 500)
   }
   return ''

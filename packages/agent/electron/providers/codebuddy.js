@@ -45,6 +45,30 @@ module.exports = registerProvider({
       },
     },
   },
+  // 会话 chatKey 前缀（H14）。
+  sessionKeyPrefix: 'codebuddy-session-',
+  // 会话控制台统一索引（H12）：panel-state 路径取 codebuddy/panelState.js（存储权威）。
+  sessionIndex: {
+    panelStateFile: (userDataDir) => require('../codebuddy/panelState')
+      .getCodebuddyPanelStatePath(userDataDir || require('../userDataPath').getMindCraftUserDataDir()),
+  },
+  // token 用量归一（H19）：CLI 上报即 input/output/cached 四字段，原值透传。
+  usage: {
+    normalize: (usage, { toSafeInt }) => ({
+      inputTokens: toSafeInt(usage.input_tokens),
+      outputTokens: toSafeInt(usage.output_tokens),
+      cacheReadTokens: toSafeInt(usage.cache_read_input_tokens || usage.cached_input_tokens),
+      cacheCreationTokens: toSafeInt(usage.cache_creation_input_tokens),
+    }),
+  },
+  // 标题提取（H15）：Responses 风格 message 行（historyReader transcriptRowToEvent 同源）。
+  title: {
+    extractTextFromRow: (row) => {
+      if (row.type !== 'message' || row.role !== 'assistant') return ''
+      const content = Array.isArray(row.content) ? row.content : []
+      return content.map((item) => (item && typeof item.text === 'string') ? item.text : '').join('\n')
+    },
+  },
   setupHandlers: ({ getParentWindow }) => require('../codebuddyAgent').setupCodebuddyCliHandlers({ getParentWindow }),
   resetRuntime: (reason) => require('../codebuddyAgent').resetCodebuddyRuntime(reason),
 })

@@ -1,104 +1,74 @@
 /**
  * Token Metrics Normalizer (Phase 1)
  *
- * 所有 provider → UI 语义的唯一归一化入口。
+ * 所有 provider → UI 语义的唯一归一化入口。Provider 原始字段只在各自注册项
+ * 的 usage adapter 中解释；这里不再按 provider 名写分支。
  *
- * 统一语义：
- *   in = 常规输入 + cache creation
- *   cache = cache read
- *
- * Provider mapping rules are defined in docs/token-metrics-contract.md.
+ * 统一语义：in = 常规输入 + cache creation；cache = cache read。
  */
+
+const { getProvider } = require('../providers')
 
 /**
  * @typedef {Object} NormalizedUsage
- * @property {number} inputTokens   — UI in (常规输入 + cache creation)
- * @property {number} outputTokens  — UI out
- * @property {number} cacheReadTokens   — UI cache (cache read only)
- * @property {number} cacheCreationTokens — 保留给 debug/cost，不展示为 cache
- * @property {number} [contextUsage]  — context 占用，Claude 可见
+ * @property {number} inputTokens
+ * @property {number} outputTokens
+ * @property {number} cacheReadTokens
+ * @property {number} cacheCreationTokens
+ * @property {number} [contextUsage]
  */
 
-const { normalizeClaudeUsage, isNativeClaudeModel, toSafeInt } = require('../../src/components/claudeCode/utils/normalizeClaudeUsage.cjs')
+function toSafeInt(value) {
+  const number = Number(value)
+  return Number.isFinite(number) && number >= 0 ? number : 0
+}
 
-/**
- * 归一化 CodeX usage → 统一 UI 语义。
- *
- * CodeX 的 cached_input_tokens 是 input_tokens 的子集（cache read）。
- *
- * @param {Object} usage — CodeX token_count usage 或 turn.completed usage
- * @returns {NormalizedUsage}
- */
-function normalizeCodexUsage(usage) {
-  if (!usage || typeof usage !== 'object') {
-    return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
-  }
+function emptyUsage() {
+  return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
+}
 
-  const rawInput = toSafeInt(usage.input_tokens)
-
-  // cacheRead 优先级：cache_read_input_tokens > cached_input_tokens > input_tokens_details.cached_tokens
-  let cacheRead = toSafeInt(usage.cache_read_input_tokens)
-  if (!cacheRead) cacheRead = toSafeInt(usage.cached_input_tokens)
-  if (!cacheRead) cacheRead = toSafeInt(usage.input_tokens_details?.cached_tokens)
-
-  const cacheCreation = toSafeInt(usage.cache_creation_input_tokens)
-
-  const inputTokens = Math.max(0, rawInput - cacheRead) + cacheCreation
-
+function passthroughUsage(usage) {
   return {
-    inputTokens,
+    inputTokens: toSafeInt(usage.input_tokens),
     outputTokens: toSafeInt(usage.output_tokens),
-    cacheReadTokens: cacheRead,
-    cacheCreationTokens: cacheCreation,
+    cacheReadTokens: toSafeInt(usage.cache_read_input_tokens || usage.cached_input_tokens),
+    cacheCreationTokens: toSafeInt(usage.cache_creation_input_tokens),
   }
 }
 
-// ==================== Unified Normalizer ====================
+function normalizeRegisteredUsage(provider, usage, model) {
+  const normalize = getProvider(provider)?.usage?.normalize
+  return normalize ? normalize(usage, { model, toSafeInt }) : passthroughUsage(usage)
+}
 
-/**
- * 统一归一化入口。
- *
- * @param {Object} options
- * @param {'claude'|'codex'} options.provider
- * @param {Object} options.usage        — provider 原始 usage 对象
- * @param {string} [options.model]      — Claude 模型标识（仅 claude 需要）
- * @returns {NormalizedUsage}
- */
+/** @returns {NormalizedUsage} */
 function normalizeUsage({ provider, usage, model } = {}) {
-  if (!provider || !usage) {
-    return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
-  }
-
-  switch (provider) {
-    case 'claude':
-      return normalizeClaudeUsage(usage, model)
-    case 'codex':
-      return normalizeCodexUsage(usage)
-    default:
-      return {
-        inputTokens: toSafeInt(usage.input_tokens),
-        outputTokens: toSafeInt(usage.output_tokens),
-        cacheReadTokens: toSafeInt(usage.cache_read_input_tokens || usage.cached_input_tokens),
-        cacheCreationTokens: toSafeInt(usage.cache_creation_input_tokens),
-      }
-  }
+  if (!provider || !usage) return emptyUsage()
+  return normalizeRegisteredUsage(provider, usage, model)
 }
 
-// ==================== Backward-compat aliases ====================
+// Backward-compatible provider entry points now delegate to the same registry.
+function normalizeClaudeUsage(usage, model) {
+  return normalizeRegisteredUsage('claude', usage, model)
+}
 
-// 兼容 claudeMetrics.normalizeClaudeUsageForUi() 调用点
-const normalizeClaudeUsageForUi = normalizeClaudeUsage
+function normalizeCodexUsage(usage) {
+  return normalizeRegisteredUsage('codex', usage)
+}
+
+function normalizeClaudeUsageForUi(usage, model) {
+  return normalizeRegisteredUsage('claude', usage, model)
+}
+
+function isNativeClaudeModel(model) {
+  return getProvider('claude')?.usage?.isNativeModel?.(model) || false
+}
 
 module.exports = {
-  // 核心入口
   normalizeUsage,
   normalizeClaudeUsage,
   normalizeCodexUsage,
-
-  // 兼容别名（逐步迁移后可删除）
   normalizeClaudeUsageForUi,
-
-  // 工具
   isNativeClaudeModel,
   toSafeInt,
 }

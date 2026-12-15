@@ -15,7 +15,7 @@
 const fs = require('fs')
 const path = require('path')
 const { getMindCraftUserDataDir } = require('./userDataPath')
-const { isMeaningfulCodexLocalDraft } = require('../src/components/agentCommon/utils/codexEmptyDraft.cjs')
+const { resolveProvider } = require('./providers')
 const { perfStartIpc } = require('./shared/mainPerfProbe')
 
 const REGISTRY_DIR_NAME = 'session-registry'
@@ -101,10 +101,7 @@ function writeJsonAtomic(filePath, data) {
 
 function normalizeAgent(agent) {
   const raw = String(agent || '').trim().toLowerCase()
-  if (raw === 'claude' || raw === 'claudecode' || raw === 'claude-code') return 'claude'
-  if (raw === 'codex' || raw === 'codexcode' || raw === 'code-x') return 'codex'
-  if (raw === 'codebuddy' || raw === 'code-buddy' || raw === 'cbc') return 'codebuddy'
-  return raw || 'unknown'
+  return resolveProvider(raw)?.id || raw || 'unknown'
 }
 
 function normalizeString(value) {
@@ -131,8 +128,8 @@ function normalizeRuntimeFields(fields = {}) {
 }
 
 function createRegistryChatKey(agent) {
-  const normalized = normalizeAgent(agent)
-  const prefix = normalized === 'codex' ? 'codex-session' : (normalized === 'codebuddy' ? 'codebuddy-session' : 'session')
+  const declaredPrefix = resolveProvider(normalizeAgent(agent))?.sessionKeyPrefix
+  const prefix = declaredPrefix ? declaredPrefix.replace(/-$/, '') : 'session'
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
@@ -206,13 +203,9 @@ function hasMeaningfulRecordChange(current = {}, next = {}) {
 }
 
 function normalizeRuntime(agent, chat = {}) {
-  if (normalizeAgent(agent) === 'codex') {
-    return {
-      model: normalizeString(chat.model),
-      effort: null,
-      reasoningEffort: normalizeString(chat.reasoningEffort),
-    }
-  }
+  const normalize = resolveProvider(agent)?.sessionRegistry?.normalizeRuntime
+  if (normalize) return normalize(chat, { normalizeString })
+  // 未声明 normalizeRuntime 的 provider 沿用通用形状（effort / modelTier）。
   return {
     model: normalizeString(chat.model),
     effort: normalizeString(chat.effort),
@@ -230,10 +223,16 @@ function normalizeTimestamp(value) {
   return 0
 }
 
+/** 可选 hook：返回 false 表示该 chat 不入会话库（如 CodeX 的空本地草稿）。 */
+function shouldPersistPanelChat(agent, chat) {
+  const hook = resolveProvider(agent)?.sessionRegistry?.shouldPersistPanelChat
+  return hook ? hook(chat) !== false : true
+}
+
 function buildSessionRecordFromChat(agent, project = {}, chat = {}) {
   const chatKey = normalizeString(chat.sessionId) || normalizeString(chat.id)
   if (!chatKey) return null
-  if (normalizeAgent(agent) === 'codex' && !isMeaningfulCodexLocalDraft(chat, chat.messages)) return null
+  if (!shouldPersistPanelChat(agent, chat)) return null
   const createdAt = normalizeTimestamp(chat.createdAt)
   const updatedAt = normalizeTimestamp(chat.updatedAt) || createdAt || Date.now()
   const metadata = chat.metadata && typeof chat.metadata === 'object' ? { ...chat.metadata } : {}
@@ -1124,14 +1123,15 @@ function syncPanelStateSessions(agent, panelState = {}, options = {}) {
 }
 
 function buildPanelChatFromRecord(record = {}) {
-  if (normalizeAgent(record.agent) === 'codex' && !isMeaningfulCodexLocalDraft({
+  if (!shouldPersistPanelChat(record.agent, {
     name: record.title,
     title: record.title,
     description: record.description,
     cliSessionId: record.provider?.cliSessionId,
     filePath: record.provider?.filePath,
     instruction: record.instruction,
-  }, [])) {
+    messages: [],
+  })) {
     return null
   }
   const provider = record.provider || {}
