@@ -10,7 +10,7 @@ function normalizeAcpUsage(usage = {}, usageUpdate = null) {
   const inputTokens = safeInt(usage.inputTokens) + cacheCreationTokens
   const outputTokens = safeInt(usage.outputTokens)
   const cacheReadTokens = safeInt(usage.cachedReadTokens)
-  const calculatedTotalTokens = inputTokens + outputTokens + cacheReadTokens
+  const calculatedTotalTokens = safeInt(usage.inputTokens) + outputTokens + cacheReadTokens
   const normalized = {
     inputTokens,
     outputTokens,
@@ -40,7 +40,7 @@ function normalizeHeadlessStepUsage(usage = {}) {
     outputTokens,
     cacheReadTokens,
     cacheCreationTokens,
-    calculatedTotalTokens: inputTokens + outputTokens,
+    calculatedTotalTokens: safeInt(usage.input_tokens) + outputTokens,
   }
   if (usage.total_tokens !== undefined) {
     normalized.reportedTotalTokens = safeInt(usage.total_tokens)
