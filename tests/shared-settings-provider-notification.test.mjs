@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
-import { AGENT_DEFINITIONS } from '../packages/agent/src/registry/agentRegistry.js'
+import { AGENT_DEFINITIONS, getRegisteredProviders } from '../packages/agent/src/registry/agentRegistry.js'
 
 test('shared settings maps UI tab keys to runtime provider types', () => {
   const claude = AGENT_DEFINITIONS.find(agent => agent.key === 'claudeCode')
@@ -19,16 +19,33 @@ test('CodeBuddy tab providerType routes to the codebuddy runtime provider', () =
   assert.equal(codeBuddy?.runtime?.provider, 'codebuddy')
 })
 
-test('shared settings notifies codebuddy panel after provider activation', () => {
-  // 同级补全项 3：codeBuddy/index.vue 一直在等 agentType==='codebuddy' 的
-  // window 事件，但 notifyProviderActivated 门禁只放行 claude/codex——
-  // 共享设置弹窗 CodeBuddy 页签切渠道后面板永不刷新。锁放行分支与监听契约。
+test('shared settings notifies every registered provider after activation', () => {
+  // 契约升级：不再锁三家白名单表达式，直接执行组件通知函数并验证每个注册项。
   const source = fs.readFileSync(
     new URL('../packages/agent/src/components/codeHub/SharedSettings.vue', import.meta.url),
     'utf8',
   )
-  assert.match(source, /agentType !== 'claude' && agentType !== 'codex' && agentType !== 'codebuddy'/)
-  assert.match(source, /dispatchEvent\(new CustomEvent\('mindcraft-provider-activated'/)
+  const start = source.indexOf('function notifyProviderActivated(agentType) {')
+  const end = source.indexOf('\n}', start)
+  assert.ok(start >= 0 && end > start, 'notifyProviderActivated must remain inspectable')
+  const fnSource = source.slice(start, end + 2)
+  const events = []
+  const notify = new Function(
+    'window',
+    'getRegisteredProviders',
+    'CustomEvent',
+    `${fnSource}\nreturn notifyProviderActivated;`,
+  )(
+    { dispatchEvent: event => events.push(event) },
+    getRegisteredProviders,
+    class { constructor(type, options) { this.type = type; this.detail = options.detail } },
+  )
+
+  for (const provider of getRegisteredProviders()) notify(provider)
+  assert.deepEqual(
+    events.map(event => [event.type, event.detail.agentType]),
+    AGENT_DEFINITIONS.map(agent => ['mindcraft-provider-activated', agent.runtime.provider]),
+  )
 
   const panel = fs.readFileSync(
     new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url),
