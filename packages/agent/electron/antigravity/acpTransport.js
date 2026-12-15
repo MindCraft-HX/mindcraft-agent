@@ -1,0 +1,344 @@
+'use strict'
+
+const crypto = require('crypto')
+const { EventEmitter } = require('events')
+const { AcpClient, PERMISSION_POLICIES, JSON_RPC_ERROR_CODES } = require('../shared/acp')
+const { getFullEnv } = require('../shared/shellPathHelper')
+const { maskSecret } = require('../shared/secretMask')
+const { filterAcpSessionsByCwd } = require('./historyReader')
+
+const OAUTH_STDERR_PATTERN = /Authentication required|Please visit the URL/i
+
+function antigravityConfigFingerprint({ executablePath = '', runtime = {} } = {}) {
+  // 只用于内存中的配置身份；hash 不进入日志，也不携带 key 的可逆信息。
+  return crypto.createHash('sha256').update(JSON.stringify([
+    String(executablePath || ''), String(runtime.baseUrl || ''), String(runtime.apiKey || ''),
+  ])).digest('hex')
+}
+
+function buildAntigravityAcpEnv(runtime = {}, baseEnv = process.env) {
+  const env = { ...baseEnv }
+  if (runtime.apiKey) env.GEMINI_API_KEY = String(runtime.apiKey)
+  else delete env.GEMINI_API_KEY
+  if (runtime.baseUrl) env.GOOGLE_GEMINI_BASE_URL = String(runtime.baseUrl).replace(/\/+$/, '').replace(/\/v1beta$/i, '')
+  else delete env.GOOGLE_GEMINI_BASE_URL
+  if (runtime.noProxy !== false) {
+    const entries = new Set(String(env.NO_PROXY || '').split(',').map(value => value.trim()).filter(Boolean))
+    entries.add('127.0.0.1')
+    entries.add('localhost')
+    env.NO_PROXY = [...entries].join(',')
+  }
+  return env
+}
+
+function agyError(message, code, extra = {}) {
+  const error = new Error(message)
+  error.code = code
+  Object.assign(error, extra)
+  return error
+}
+
+function publicTransportError(error, { apiKey = '', oauthTriggered = false, idleTimedOut = false } = {}) {
+  if (oauthTriggered) return { code: 'AGY_OAUTH_REQUIRED', message: 'Antigravity requested OAuth authentication; the process tree was terminated and this configuration will not be retried.' }
+  if (idleTimedOut) return { code: 'AGY_TURN_IDLE_TIMEOUT', message: 'Antigravity produced no session output before the turn idle timeout; the process tree was terminated.' }
+  return {
+    code: error?.code || 'AGY_ACP_ERROR',
+    message: maskSecret(error?.message || String(error || 'Antigravity ACP error'), apiKey),
+    ...(Number.isInteger(error?.code) ? { jsonRpcCode: error.code } : {}),
+  }
+}
+
+class AntigravityAcpTransport extends EventEmitter {
+  constructor({
+    executablePath,
+    runtime = {},
+    env = getFullEnv(),
+    clientFactory = options => new AcpClient(options),
+    startupTimeoutMs = 10000,
+    requestTimeoutMs = 120000,
+    shutdownGraceMs = 500,
+    killWaitMs = 1500,
+    abortKillWaitMs = 1500,
+    turnIdleTimeoutMs = 120000,
+    permissionPolicy = PERMISSION_POLICIES.CALLBACK,
+    onPermissionRequest,
+  } = {}) {
+    super()
+    if (!executablePath) throw new TypeError('Antigravity executablePath is required')
+    this.executablePath = executablePath
+    this.runtime = { ...runtime }
+    this.env = buildAntigravityAcpEnv(runtime, env)
+    this.clientFactory = clientFactory
+    this.startupTimeoutMs = startupTimeoutMs
+    this.requestTimeoutMs = requestTimeoutMs
+    this.shutdownGraceMs = shutdownGraceMs
+    this.killWaitMs = killWaitMs
+    this.abortKillWaitMs = abortKillWaitMs
+    this.turnIdleTimeoutMs = turnIdleTimeoutMs
+    this.permissionPolicy = permissionPolicy
+    this.onPermissionRequest = onPermissionRequest
+    this.client = null
+    this.sessionId = ''
+    this.initialized = null
+    this.oauthTriggered = false
+    this.idleTimedOut = false
+    this.abortRequested = false
+    this.closed = false
+    this.fingerprint = antigravityConfigFingerprint({ executablePath, runtime })
+    this.oauthReject = null
+    this.abortFallbackTimer = null
+  }
+
+  async connect(readiness) {
+    if (this.closed) throw agyError('Antigravity transport is closed', 'AGY_TRANSPORT_CLOSED')
+    if (this.client) return this.initialized
+    if (this.oauthTriggered) throw agyError('OAuth-triggered configuration cannot be retried', 'AGY_OAUTH_REQUIRED')
+    // 硬门禁：不在构造器 spawn，也不允许调用方绕过 readiness 直接启动 ACP。
+    if (!readiness || readiness.ready !== true) {
+      throw agyError(`Antigravity runtime is not ready: ${readiness?.reason || 'readiness_required'}`, 'AGY_NOT_READY')
+    }
+
+    const oauthPromise = new Promise((_, reject) => { this.oauthReject = reject })
+    try {
+      this.client = this.clientFactory({
+        command: this.executablePath,
+        args: ['acp'],
+        env: this.env,
+        secrets: this.runtime.apiKey ? [this.runtime.apiKey] : [],
+        permissionPolicy: this.permissionPolicy,
+        onPermissionRequest: request => {
+          this.emit('permissionRequest', request)
+          return this.onPermissionRequest?.(request)
+        },
+        startupTimeoutMs: this.startupTimeoutMs,
+        requestTimeoutMs: this.requestTimeoutMs,
+        shutdownGraceMs: this.shutdownGraceMs,
+        killWaitMs: this.killWaitMs,
+      })
+      const stderr = this.client.connection?.child?.stderr
+      this.oauthListener = chunk => {
+        if (this.oauthTriggered || !OAUTH_STDERR_PATTERN.test(String(chunk || ''))) return
+        this.oauthTriggered = true
+        const error = agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
+        this.emit('oauthRequired', { fingerprint: this.fingerprint })
+        this.oauthReject?.(error)
+        try { this.client.permission?.cancelAll?.() } catch (_) {}
+        try { this.client.connection.terminate() } catch (_) {}
+      }
+      stderr?.on('data', this.oauthListener)
+      this.client.on('sessionUpdate', event => this.emit('sessionUpdate', event))
+      this.client.on('close', info => this.emit('transportClose', info))
+      this.initialized = await Promise.race([
+        this.client.initialize({
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+          clientInfo: { name: 'mindcraft-antigravity', version: '1' },
+        }),
+        oauthPromise,
+      ])
+      // initialize 与 OAuth 在同一轮事件循环就绪时，也必须让 OAuth 失败优先。
+      if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
+      return this.initialized
+    } catch (error) {
+      if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
+      throw error
+    }
+  }
+
+  async start({ cwd, cliSessionId = '', resumeFallback = 'error', signal, readiness } = {}) {
+    const initialized = await this.connect(readiness)
+    let result
+    let resumed = false
+    let fellBack = false
+    if (cliSessionId) {
+      try {
+        result = await this.client.loadSession({ sessionId: cliSessionId, cwd, mcpServers: [] }, { signal, timeoutMs: this.requestTimeoutMs })
+        resumed = true
+      } catch (error) {
+        if (error?.code !== JSON_RPC_ERROR_CODES.SESSION_NOT_FOUND || resumeFallback !== 'new') throw error
+        fellBack = true
+        this.emit('resumeFallback', { previousSessionId: cliSessionId, reason: 'session_not_found' })
+      }
+    }
+    if (!result) result = await this.client.newSession({ cwd, mcpServers: [] }, { signal, timeoutMs: this.requestTimeoutMs })
+    if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
+    this.sessionId = result.sessionId
+    this.abortRequested = false
+    this.idleTimedOut = false
+    return { initialized, ...result, resumed, fellBack }
+  }
+
+  getCapabilities() {
+    return {
+      protocolVersion: this.initialized?.protocolVersion ?? null,
+      agentInfo: this.initialized?.agentInfo || null,
+      agentCapabilities: this.initialized?.agentCapabilities || null,
+      authMethods: this.initialized?.authMethods || [],
+      sessionId: this.sessionId,
+      ...(this.client?.getSessionState(this.sessionId) || {}),
+    }
+  }
+
+  #requireSelection(options, value, label) {
+    if (!Array.isArray(options) || !options.some(option => (option.value ?? option.id ?? option.modelId) === value)) {
+      throw agyError(`${label} is not offered by the current ACP session: ${value}`, 'AGY_INVALID_SELECTION')
+    }
+  }
+
+  async applySelections({ model = '', thoughtLevel = '', runMode = '' } = {}) {
+    if (!this.sessionId) throw agyError('ACP session has not been created', 'AGY_SESSION_REQUIRED')
+    let state = this.client.getSessionState(this.sessionId) || {}
+    if (runMode) {
+      this.#requireSelection(state.modes?.availableModes, runMode, 'run mode')
+      await this.client.setMode({ sessionId: this.sessionId, modeId: runMode })
+    }
+    state = this.client.getSessionState(this.sessionId) || state
+    if (model) {
+      const availableModel = state.models?.availableModels?.find(item => item.modelId === model)
+      if (availableModel) {
+        await this.client.setModel({ sessionId: this.sessionId, modelId: model })
+      } else {
+        const modelOption = state.configOptions?.find(option => option.id === 'model')
+        this.#requireSelection(modelOption?.options, model, 'model')
+        await this.client.setConfigOption({ sessionId: this.sessionId, configId: 'model', value: model })
+      }
+    }
+    if (thoughtLevel) {
+      state = this.client.getSessionState(this.sessionId) || state
+      const thought = state.configOptions?.find(option => option.id === 'thought_level')
+      this.#requireSelection(thought?.options, thoughtLevel, 'thought level')
+      const result = await this.client.setConfigOption({ sessionId: this.sessionId, configId: 'thought_level', value: thoughtLevel })
+      if (Array.isArray(result?.configOptions)) state.configOptions = result.configOptions
+    }
+    return this.getCapabilities()
+  }
+
+  setMode(modeId) { return this.client.setMode({ sessionId: this.sessionId, modeId }) }
+  setModel(modelId) { return this.client.setModel({ sessionId: this.sessionId, modelId }) }
+  setConfigOption(configId, value) { return this.client.setConfigOption({ sessionId: this.sessionId, configId, value }) }
+
+  async prompt(contentBlocks, { signal, idleTimeoutMs = this.turnIdleTimeoutMs } = {}) {
+    if (!this.sessionId) throw agyError('ACP session has not been created', 'AGY_SESSION_REQUIRED')
+    const controller = new AbortController()
+    let idleTimer = null
+    this.idleTimedOut = false
+    const abort = () => controller.abort()
+    if (signal?.aborted) controller.abort()
+    signal?.addEventListener('abort', abort, { once: true })
+    const resetIdle = event => {
+      if (event.sessionId !== this.sessionId) return
+      if (idleTimer) clearTimeout(idleTimer)
+      if (idleTimeoutMs > 0) {
+        idleTimer = setTimeout(() => {
+          this.idleTimedOut = true
+          try { this.client.connection.terminate() } catch (_) {}
+          controller.abort()
+        }, idleTimeoutMs)
+        idleTimer.unref?.()
+      }
+    }
+    this.on('sessionUpdate', resetIdle)
+    resetIdle({ sessionId: this.sessionId })
+    try {
+      return await this.client.prompt({ sessionId: this.sessionId, prompt: contentBlocks }, {
+        signal: controller.signal,
+        timeoutMs: 0, // 有界性由 session 活动看门狗负责，长生成不被固定 request timeout 误杀。
+      })
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer)
+      this.removeListener('sessionUpdate', resetIdle)
+      signal?.removeEventListener('abort', abort)
+      if (this.abortFallbackTimer) {
+        clearTimeout(this.abortFallbackTimer)
+        this.abortFallbackTimer = null
+      }
+    }
+  }
+
+  async cancelSession() {
+    if (!this.sessionId || !this.client) return false
+    this.abortRequested = true
+    await this.client.cancelSession(this.sessionId)
+    // 正常路径等待 session/prompt 返回 cancelled；只有 CLI 不应答时才杀整棵进程树。
+    if (this.abortKillWaitMs > 0) {
+      this.abortFallbackTimer = setTimeout(() => {
+        try { this.client.connection.terminate() } catch (_) {}
+      }, this.abortKillWaitMs)
+      this.abortFallbackTimer.unref?.()
+    }
+    return true
+  }
+
+  async listSessions(cwd = '') {
+    const result = await this.client.listSessions({}, { timeoutMs: this.requestTimeoutMs })
+    return filterAcpSessionsByCwd(result?.sessions || [], cwd)
+  }
+
+  async close() {
+    if (this.closed) return
+    this.closed = true
+    if (this.abortFallbackTimer) clearTimeout(this.abortFallbackTimer)
+    if (this.oauthListener) this.client?.connection?.child?.stderr?.removeListener('data', this.oauthListener)
+    try { await this.client?.permission?.cancelAll?.() } catch (_) {}
+    if (this.client) await this.client.close({ graceMs: this.shutdownGraceMs, killWaitMs: this.killWaitMs })
+  }
+
+  terminate() {
+    return this.client?.connection?.terminate?.() || false
+  }
+}
+
+class AntigravityTransportManager {
+  constructor() {
+    this.transports = new Map()
+    this.blockedConfigurations = new Set()
+  }
+
+  get(chatKey) { return this.transports.get(chatKey) || null }
+
+  acquire(chatKey, options) {
+    const fingerprint = antigravityConfigFingerprint(options)
+    if (this.blockedConfigurations.has(fingerprint)) {
+      throw agyError('This Antigravity configuration is blocked after OAuth output; update configuration before retrying', 'AGY_OAUTH_REQUIRED')
+    }
+    const existing = this.transports.get(chatKey)
+    if (existing?.fingerprint === fingerprint && !existing.closed) return existing
+    if (existing) {
+      this.transports.delete(chatKey)
+      existing.close().catch(() => {})
+    }
+    const transport = new AntigravityAcpTransport(options)
+    transport.on('oauthRequired', () => this.blockedConfigurations.add(fingerprint))
+    transport.once('transportClose', () => {
+      if (this.transports.get(chatKey) === transport) this.transports.delete(chatKey)
+    })
+    this.transports.set(chatKey, transport)
+    return transport
+  }
+
+  unblockConfiguration(options) {
+    this.blockedConfigurations.delete(antigravityConfigFingerprint(options))
+  }
+
+  async close(chatKey) {
+    const transport = this.transports.get(chatKey)
+    if (!transport) return
+    this.transports.delete(chatKey)
+    await transport.close()
+  }
+
+  async closeAll() {
+    const transports = [...this.transports.values()]
+    this.transports.clear()
+    await Promise.allSettled(transports.map(transport => transport.close()))
+  }
+}
+
+module.exports = {
+  OAUTH_STDERR_PATTERN,
+  AntigravityAcpTransport,
+  AntigravityTransportManager,
+  antigravityConfigFingerprint,
+  buildAntigravityAcpEnv,
+  publicTransportError,
+  agyError,
+}
