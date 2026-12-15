@@ -58,7 +58,7 @@ const { setupIpcHandlers, setupHostIpcHandlers } = require("./mainModules/ipcHan
 const { setupAutoUpdater } = require("./mainModules/autoUpdate");
 const { loadRegistry, scanAndValidate, scanDevPlugins, registerIPCHandlers: registerPluginHandlers, getInstalledPlugins } = require("./mainModules/pluginManager");
 
-const { registerAgentIPCs, resetCodexRuntime, resetClaudeRuntime, resetCodebuddyRuntime } = require("../packages/agent/electron");
+const { registerAgentIPCs, resetAllProviderRuntimes } = require("../packages/agent/electron");
 const { installExitForensics, installPowerForensics } = require("./mainModules/exitForensics");
 const { openClaudeWin } = require("./claudeWindow/index.js");
 const { openCodexWin } = require("./codexWindow/index.js");
@@ -231,9 +231,7 @@ app.on('before-quit', (event) => {
   // 子进程（无 Job Object），带 turn 退出会把 codex/claude CLI 及其 shell
   // 孙进程（bash/gcc 等）留成孤儿常驻，长期累积拖慢系统。两者均为同步
   // fire-and-forget（内部 taskkill /t），不阻塞下方持久化退出流程。
-  try { resetCodexRuntime?.() } catch (_) {}
-  try { resetClaudeRuntime?.('app-quit') } catch (_) {}
-  try { resetCodebuddyRuntime?.('app-quit') } catch (_) {}
+  try { resetAllProviderRuntimes?.('app-quit') } catch (_) {}
   try { documentWatchManager?.dispose() } catch (_) {}
   // 终端宿主优雅退出（设计 6.2）：先发 shutdown 等 ack（短超时强杀），
   // 不阻塞 persistDb 的退出挂起流程。
@@ -458,9 +456,7 @@ function prepareForUpdateInstall() {
   isAppQuitting = true
   flushSettings()
   try { globalShortcut.unregisterAll() } catch (_) {}
-  try { resetCodexRuntime?.() } catch (e) { console.warn('[main] reset codex runtime before update failed:', e?.message || e) }
-  try { resetClaudeRuntime?.('update-install') } catch (e) { console.warn('[main] reset claude runtime before update failed:', e?.message || e) }
-  try { resetCodebuddyRuntime?.('update-install') } catch (e) { console.warn('[main] reset codebuddy runtime before update failed:', e?.message || e) }
+  try { resetAllProviderRuntimes?.('update-install') } catch (e) { console.warn('[main] reset provider runtimes before update failed:', e?.message || e) }
   try {
     if (tray && !tray.isDestroyed?.()) tray.destroy()
   } catch (_) {}

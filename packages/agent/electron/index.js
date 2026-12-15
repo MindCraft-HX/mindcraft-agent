@@ -1,7 +1,5 @@
 const { ipcMain } = require('electron')
-const { setupClaudeHandlers, resetClaudeRuntime } = require('./claudeAgent')
-const { setupCodexCliHandlers, resetCodexRuntime } = require('./codexAgent')
-const { setupCodebuddyCliHandlers, resetCodebuddyRuntime, readCodebuddyRequestRuntime, writeCodebuddyRequestRuntime } = require('./codebuddyAgent')
+const { getProviders, getProvider } = require('./providers')
 const { getDiagnosticsEnabled, setDiagnosticsEnabled } = require('./diagnosticsFileUtils')
 const { registerLocalSearchIpc } = require('./localSearch')
 const { setupHomeMetricsHandlers } = require('./homeMetrics')
@@ -16,12 +14,38 @@ const { getDb } = require('./db')
 const { getLocale: facadeGetLocale, setLocale: facadeSetLocale } = require('./settingsFacade')
 const { registerNotifyDiagnosticIpc } = require('./agentRunLifecycleLog')
 
+/**
+ * 生产入口挂载（指南 H6）：遍历注册项注册各自的 handler。
+ * ctx 原样交给每个注册项，由注册项挑自己需要的回调；setup 抛错不吞——启动期失败必须可见。
+ * 顺序即注册顺序（内建：claude → codex → codebuddy，与逐家手写时一致）。
+ */
+function mountProviderHandlers(ctx = {}, providers = getProviders()) {
+  for (const provider of providers) provider.setupHandlers?.(ctx)
+}
+
+/**
+ * 退出 / 升级前回收全部 provider 的运行态。逐家故障隔离：一家 reset 抛错不阻断其余各家。
+ * @returns {Array<{provider: string, error: unknown}>} 抛错的 provider
+ */
+function resetProviderRuntimes(providers, reason) {
+  const failures = []
+  for (const provider of providers) {
+    try {
+      provider.resetRuntime?.(reason)
+    } catch (error) {
+      failures.push({ provider: provider.id, error })
+      console.warn(`[provider:${provider.id}] reset runtime before exit failed:`, error?.message || error)
+    }
+  }
+  return failures
+}
+
+function resetAllProviderRuntimes(reason) {
+  return resetProviderRuntimes(getProviders(), reason)
+}
+
 function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorkspaceAuthorized, getParentWindow } = {}) {
-  setupClaudeHandlers({ onWorkspaceOpened })
-  setupCodexCliHandlers({ onWorkspaceOpened })
-  // P2 补线：codebuddy 主进程 IPC 装载（此前仅在 P1 冒烟脚本中直调，
-  // 生产入口遗漏——所有 codebuddy:* 通道在真实应用未注册）
-  setupCodebuddyCliHandlers({ getParentWindow })
+  mountProviderHandlers({ onWorkspaceOpened, isWorkspaceAuthorized, getParentWindow })
   registerLocalSearchIpc(targetIpcMain)
   setupHomeMetricsHandlers(targetIpcMain)
   registerSessionInstructionIpc(targetIpcMain)
@@ -34,6 +58,7 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
   {
     const { getClaudeProviderStorage } = require('./claudeAgent')
     const { getCodexProviderStorage } = require('./codexAgent')
+    const { readCodebuddyRequestRuntime, writeCodebuddyRequestRuntime } = require('./codebuddyAgent')
     const claudeStorage = getClaudeProviderStorage()
     const codexStorage = getCodexProviderStorage()
     if (claudeStorage && codexStorage) {
@@ -138,8 +163,16 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
   }
 }
 
+// 兼容导出：既有调用方与测试仍可按名字取单家 reset，内部走注册项。
+function resetClaudeRuntime(reason) { return getProvider('claude')?.resetRuntime?.(reason) }
+function resetCodexRuntime(reason) { return getProvider('codex')?.resetRuntime?.(reason) }
+function resetCodebuddyRuntime(reason) { return getProvider('codebuddy')?.resetRuntime?.(reason) }
+
 module.exports = {
   registerAgentIPCs,
+  mountProviderHandlers,
+  resetProviderRuntimes,
+  resetAllProviderRuntimes,
   resetCodexRuntime,
   resetClaudeRuntime,
   resetCodebuddyRuntime,
