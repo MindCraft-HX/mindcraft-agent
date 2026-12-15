@@ -83,6 +83,22 @@ module.exports = registerProvider({
       return content.map((item) => (item && typeof item.text === 'string') ? item.text : '').join('\n')
     },
   },
+  // 首页用量（H16）：assistant 行 message.usage 四字段直接读取，逐行累加；第三方渠道不估算成本。
+  homeMetrics: {
+    transcript: {
+      root: () => require('path').join(require('os').homedir(), '.codebuddy', 'projects'),
+      depth: 2,
+      scanMode: 'tail',
+      isUsageCandidate: (buf, s, e) => require('../codebuddy/transcriptRows').isCodebuddyAssistantRowCandidate(buf, s, e),
+      readUsageRow: (parsed) => require('../codebuddy/transcriptRows').readCodebuddyAssistantUsage(parsed),
+    },
+    trend: { includeCacheCreation: true },
+    estimateCost: () => 0,
+    legacyTestExports: {
+      parseLines: 'parseCodebuddyLines',
+      getDateMap: 'getCodebuddyDateMap',
+    },
+  },
   setupHandlers: ({ getParentWindow }) => require('../codebuddyAgent').setupCodebuddyCliHandlers({ getParentWindow }),
   resetRuntime: (reason) => require('../codebuddyAgent').resetCodebuddyRuntime(reason),
 })

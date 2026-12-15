@@ -88,6 +88,47 @@ module.exports = registerProvider({
         .map((item) => item.text).join('\n')
     },
   },
+  // 首页用量（H16）：扫描布局、独立请求行解析、成本与最近项目展示均在本注册项声明。
+  homeMetrics: {
+    transcript: {
+      root: () => require('path').join(require('os').homedir(), '.claude', 'projects'),
+      depth: 2,
+      scanMode: 'tail',
+      isUsageCandidate: (buf, s, e) => require('../claude/transcriptRows').isAssistantUsageCandidateRange(buf, s, e),
+      readUsageRow: (parsed) => {
+        if (parsed.type !== 'assistant' || !parsed.message?.usage) return null
+        const usage = parsed.message.usage
+        const model = parsed.model_name || parsed.model || parsed.message?.model || ''
+        const normalized = require('../claudeMetrics').normalizeClaudeUsageForUi(usage, model)
+        return {
+          ts: parsed.timestamp,
+          input: normalized.inputTokens || 0,
+          output: usage.output_tokens || 0,
+          cacheRead: normalized.cacheReadTokens || 0,
+          cacheCreation: normalized.cacheCreationTokens || 0,
+          stop: Boolean(parsed.message.stop_reason),
+        }
+      },
+      requestMetadata: true,
+    },
+    trend: { includeCacheCreation: false },
+    estimateCost: (input, output, cacheRead, cacheCreation) => {
+      const regularInput = Math.max(0, input - cacheCreation)
+      return (regularInput / 1e6) * 3.0 + (output / 1e6) * 15.0 + (cacheRead / 1e6) * 0.3 + (cacheCreation / 1e6) * 3.75
+    },
+    recentProject: {
+      stateFiles: () => [require('path').join(require('electron').app.getPath('userData'), 'claude-panel-state.json')],
+      agentType: 'claudeCode',
+      agentName: 'Claude Code',
+      agentColor: '#D97757',
+      projectName: (proj) => proj.cwd ? proj.cwd.split(/[\\/]/).pop() || '' : '',
+    },
+    legacyTestExports: {
+      parseLines: 'parseClaudeLines',
+      estimateCost: 'estimateClaudeCost',
+      getDateMap: 'getClaudeDateMap',
+    },
+  },
   setupHandlers: ({ onWorkspaceOpened }) => require('../claudeAgent').setupClaudeHandlers({ onWorkspaceOpened }),
   resetRuntime: (reason) => require('../claudeAgent').resetClaudeRuntime(reason),
 })

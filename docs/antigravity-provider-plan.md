@@ -302,12 +302,12 @@ P0 协议实测（并行，只读）
 
 **验证**。桩 provider 测试在测试里注册一个假 provider，断言 H4–H19 自动生效。
 
-**落地结果（P0.5c，2026-12-15）**。上表除「导入导出 / ccSwitch」与「首页用量」两类外均已落地：
+**落地结果（P0.5c + 主进程余项，2026-12-15）**。上表除「导入导出 / ccSwitch」外均已落地：
 
 - 主进程注册项落在 `packages/agent/electron/providers/<id>.js`，组合根 `providers/index.js`；通道组工厂 `defineChannelGroup` / `registerChannelGroup` 落在 `ipcChannels.js`，新 provider 的 preload 桥由通道组的桥接声明生成（既有三家的手写桥未迁移）。
 - 编排核心上提为 `packages/agent/electron/shared/orchestrator.js`，`claude/orchestrator.js` 保留为 re-export 垫片；T1 的 B1/B2（codex / codebuddy 反向引用 claude）随之清零。
 - 会话索引、会话库、标题提取的通用路径、用量归一、共享设置通知、编排面板、活动项目登记均按注册表派生。
-- T3（`tests/provider-stub-registration.test.cjs`）的结论：注册一个假 provider 后，25 项能力探测全绿；H16 首页用量、H10 导入导出、H11 ccSwitch 仍未由注册项派生并登记为基线。「run_mode 缺省值取目标 provider」已修复并转为硬断言。逐项见指南第 4、5、12.7 节。
+- T3（`tests/provider-stub-registration.test.cjs`）的结论：注册一个假 provider 后，26 项能力探测全绿；H10 导入导出、H11 ccSwitch 仍未由注册项派生并登记为基线。「run_mode 缺省值取目标 provider」与 H16 首页用量表驱动均已修复并转为硬断言。逐项见指南第 4、5、12.7 节。
 - 新增一个 CLI 型 provider 的实际步骤（通道组模块 + `ipcChannels.js` 一行登记 + 注册项 + 组合根一行 + 渲染端定义）见指南 4.1；通道组登记行的写法有一个加载环陷阱，见指南 4.3。
 
 ### 2.5 标准设施清单与落点
@@ -1063,3 +1063,4 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
   - **门禁**：npm test 1200 + 500 条（1199 + 500 通过，0 失败，1 跳过；较上一基线 +34，即 T3）；contract 179 文件 1475 条全过（+1 文件 +34）；build 通过。T3 变异验证 4 项：零基线文件加 codex 分支、已登记文件加 codex 分支、面板模板加 stubProbe 三元均被报出文件与行号；「纯数据通道模块 + 一行登记」全绿。
   - **提交**：c990932、f541efe、fd7714b、763b649、75e8a92、6f778dc、1cce541、f0f3a7c、a6300cf、7ad80f3、8a43505、0a5960e、a7e0ef7、cdebf96、c416dfd、9a39613、d8cd7e3、1d0288f、5643c19、e1948e3。
 - 2026-12-15 主进程余项 S4 完成：编排 `run_mode` 缺省值改取实际目标 provider 的 `runMode.default`（含跨 provider 命中后的目标；未声明时保持旧回退）。T3 桩 provider 的自有档位 / 缺省值探测由基线缺口升级为硬断言，Claude / CodeX 既有编排用例零改动通过。
+- 2026-12-15 主进程余项 S1 完成：注册项 `homeMetrics` 成为扫描根、转录解析、趋势字段与成本策略的唯一声明处，平台按 `tail` / `forward` 声明驱动有界扫描、按日派生缓存和今日 / 趋势汇总；最近项目展示也改走可选注册声明。三家既有 home-metrics 与尾部差分用例零改动通过，新增桩 provider 真实 JSONL 用量、成本、趋势及缓存命中零读盘测试。T3 的 H16 转为硬断言，未派生能力 4 → 2；`homeMetrics.js` 静态硬编码 247 → 0，零字面量平台文件 8 → 9，剩余硬编码总量 1448 → 1201。

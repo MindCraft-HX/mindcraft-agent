@@ -5,6 +5,98 @@
 const { CODEX_CHANNELS } = require('../../shared/ipcChannels')
 const { registerProvider } = require('./registry')
 
+// 首页的累计用量解析：full-session 合计取最后一个 total_token_usage；按日小计取相邻差分。
+// total 缺失时保持旧的 last_token_usage 累加回退，且一旦出现 total 就以 total 口径为准。
+function createHomeUsageAccumulator({ addToDate, formatDateLocal, hasUsageFields }) {
+  const normalizeUsage = require('../tokenMetrics/normalizer').normalizeCodexUsage
+  const state = {
+    hasTokens: false,
+    sawTotalUsage: false,
+    lastInp: 0,
+    lastOut: 0,
+    lastCr: 0,
+    lastCc: 0,
+    previousTotalNorm: null,
+    dateMap: new Map(),
+    fallbackInput: 0,
+    fallbackOutput: 0,
+    fallbackCacheRead: 0,
+    fallbackCacheCreation: 0,
+    fallbackDateMap: new Map(),
+  }
+
+  function pushParsed(parsed) {
+    if (parsed.type !== 'event_msg' || parsed.payload?.type !== 'token_count') return false
+    const ts = parsed.timestamp ? (typeof parsed.timestamp === 'number' ? parsed.timestamp : Date.parse(parsed.timestamp)) : null
+    const info = parsed.payload?.info || parsed.info || {}
+    const usage = info.total_token_usage || {}
+    const lastUsage = info.last_token_usage || {}
+    state.hasTokens = true
+    if (hasUsageFields(usage)) {
+      state.sawTotalUsage = true
+      const norm = normalizeUsage(usage)
+      const previous = state.previousTotalNorm
+      const delta = previous
+        ? {
+            inputTokens: Math.max(0, norm.inputTokens - previous.inputTokens),
+            outputTokens: Math.max(0, norm.outputTokens - previous.outputTokens),
+            cacheReadTokens: Math.max(0, norm.cacheReadTokens - previous.cacheReadTokens),
+            cacheCreationTokens: Math.max(0, norm.cacheCreationTokens - previous.cacheCreationTokens),
+          }
+        : norm
+      state.lastInp = norm.inputTokens
+      state.lastOut = norm.outputTokens
+      state.lastCr = norm.cacheReadTokens
+      state.lastCc = norm.cacheCreationTokens
+      addToDate(state.dateMap, ts, delta.inputTokens, delta.outputTokens, delta.cacheReadTokens, delta.cacheCreationTokens)
+      state.previousTotalNorm = norm
+    } else if (!state.sawTotalUsage && hasUsageFields(lastUsage)) {
+      const norm = normalizeUsage(lastUsage)
+      state.fallbackInput += norm.inputTokens
+      state.fallbackOutput += norm.outputTokens
+      state.fallbackCacheRead += norm.cacheReadTokens
+      state.fallbackCacheCreation += norm.cacheCreationTokens
+      if (ts) {
+        const d = formatDateLocal(ts)
+        const cur = state.fallbackDateMap.get(d) || { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }
+        cur.input += norm.inputTokens
+        cur.output += norm.outputTokens
+        cur.cacheRead += norm.cacheReadTokens
+        cur.cacheCreation += norm.cacheCreationTokens
+        state.fallbackDateMap.set(d, cur)
+      }
+    }
+    return true
+  }
+
+  function result() {
+    // result 只读：累加器会继续接收新增字节，不能把回退小计写回主 dateMap。
+    let input = 0
+    let output = 0
+    let cacheRead = 0
+    let cacheCreation = 0
+    let dateMap = state.dateMap
+    if (state.sawTotalUsage) {
+      input = state.lastInp
+      output = state.lastOut
+      cacheRead = state.lastCr
+      cacheCreation = state.lastCc
+    } else if (state.hasTokens) {
+      input = state.fallbackInput
+      output = state.fallbackOutput
+      cacheRead = state.fallbackCacheRead
+      cacheCreation = state.fallbackCacheCreation
+      if (state.fallbackDateMap.size) {
+        dateMap = new Map(state.dateMap)
+        for (const [date, vals] of state.fallbackDateMap) dateMap.set(date, vals)
+      }
+    }
+    return { input, output, cacheRead, cacheCreation, dateMap, hasTokens: state.hasTokens }
+  }
+
+  return { pushParsed, result }
+}
+
 module.exports = registerProvider({
   id: 'codex',
   rendererKey: 'codex',
@@ -111,6 +203,34 @@ module.exports = registerProvider({
         return content.map((item) => (item && typeof item.text === 'string') ? item.text : '').join('\n')
       }
       return ''
+    },
+  },
+  // 首页用量（H16）：rollout 累计 token_count 顺序差分；扫描深度覆盖 <年>/<月>/<日>。
+  homeMetrics: {
+    transcript: {
+      root: () => require('path').join(require('os').homedir(), '.codex', 'sessions'),
+      depth: 3,
+      scanMode: 'forward',
+      isUsageCandidate: (buf, s, e) => require('../shared/jsonlScan').rangeHas(buf, s, e, 'token_count'),
+      createAccumulator: (helpers) => createHomeUsageAccumulator(helpers),
+    },
+    trend: { includeCacheCreation: true },
+    estimateCost: (input, output, cacheRead) =>
+      (input / 1e6) * 1.25 + (output / 1e6) * 10.0 + (cacheRead / 1e6) * 0.125,
+    recentProject: {
+      stateFiles: () => {
+        const { primary, legacy } = require('../codexPanelStatePaths').getCodexPanelStatePaths()
+        return [...new Set([primary, legacy].filter(Boolean))]
+      },
+      agentType: 'codex',
+      agentName: 'GPT Codex',
+      agentColor: '#74AA9C',
+      projectName: (proj) => proj.cwd ? proj.cwd.replace(/\\/g, '/').split('/').filter(Boolean).pop() || '' : '',
+    },
+    legacyTestExports: {
+      parseLines: 'parseCodexLines',
+      estimateCost: 'estimateCodexCost',
+      getDateMap: 'getCodexDateMap',
     },
   },
   setupHandlers: ({ onWorkspaceOpened }) => require('../codexAgent').setupCodexCliHandlers({ onWorkspaceOpened }),

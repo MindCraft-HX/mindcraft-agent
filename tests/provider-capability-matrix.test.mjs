@@ -11,7 +11,7 @@
  * 把 Vue 组件里的函数源码取出真跑。只有确实没有可编程入口的才退到源码文本断言，并在该能力项
  * 注明原因：
  *   H2（agentRegistryComponents 依赖 vue 与 .vue，Node 下不可加载）；
- *   H7 的 dep 注册、H10、H16（编排器、导入导出、首页用量尚未表驱动化，随各自收敛步骤升级）；
+ *   H7 的 dep 注册、H10（编排器 dep 与导入导出仍是兼容 / 手写路径，随各自收敛步骤升级）；
  *   H6 里根 electron/main.js 与 registerAgentIPCs 的平台级调用（线性启动脚本，纯 Node 无法 require；
  *     断言的是平台级函数名，不含任何 provider 名）。
  *
@@ -407,15 +407,28 @@ before(() => {
     }
   }
 
-  // ══ H16 首页用量（行为：homeMetrics 可加载；文本断言：各 provider 的解析器与扫描块。
-  //    尚未表驱动化，随首页用量收敛步骤升级。）══
+  // ══ H16 首页用量（行为：模块可加载，各注册项声明完整扫描 / 解析 / 成本策略；
+  //    真实桩转录的端到端断言见 T3 与 home-metrics-provider-registry。）══
   {
-    const src = read('packages/agent/electron/homeMetrics.js')
+    const homeMetrics = req('packages/agent/electron/homeMetrics')
     for (const p of PROVIDERS) {
-      const Cap = p.id.charAt(0).toUpperCase() + p.id.slice(1)
-      if (!new RegExp(`function parse${Cap}Lines`).test(src)) gap(p.key, 'H16', `homeMetrics.js 缺 parse${Cap}Lines`)
-      if (!src.includes(`codebuddyDateMaps`) && p.id === 'codebuddy') gap(p.key, 'H16', 'homeMetrics.js 缺 codebuddy 扫描状态')
-      if (p.id !== 'codebuddy' && !new RegExp(`scan${Cap}|parse${Cap}`).test(src)) gap(p.key, 'H16', 'homeMetrics.js 缺该 provider 扫描/解析')
+      if (typeof homeMetrics.getTodayStats !== 'function' || typeof homeMetrics.getTokenTrend !== 'function') {
+        gap(p.key, 'H16', 'homeMetrics 未导出今日 / 趋势聚合入口')
+        continue
+      }
+      const declared = p.main?.homeMetrics
+      const transcript = declared?.transcript
+      if (!transcript) { gap(p.key, 'H16', '注册项未声明 homeMetrics.transcript'); continue }
+      if (typeof transcript.root !== 'function') gap(p.key, 'H16', 'homeMetrics.transcript.root 必须是扫描根回调')
+      if (!Number.isInteger(transcript.depth) || transcript.depth < 0) gap(p.key, 'H16', 'homeMetrics.transcript.depth 无效')
+      if (!['tail', 'forward'].includes(transcript.scanMode)) gap(p.key, 'H16', 'scanMode 必须是 tail / forward')
+      if (transcript.scanMode === 'forward' && typeof transcript.createAccumulator !== 'function') {
+        gap(p.key, 'H16', 'forward 扫描必须声明 createAccumulator')
+      }
+      if (transcript.scanMode === 'tail' && typeof transcript.readUsageRow !== 'function') {
+        gap(p.key, 'H16', 'tail 扫描必须声明 readUsageRow')
+      }
+      if (typeof declared.estimateCost !== 'function') gap(p.key, 'H16', '注册项未声明成本估算策略（不估算也应显式返回 0）')
     }
   }
 

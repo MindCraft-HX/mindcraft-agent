@@ -104,6 +104,7 @@ const P = Object.freeze({
   h14: 'H14 会话库：别名归一、chatKey 前缀、runtime 归一走桩的声明',
   h15: 'H15 标题提取：extractLastAssistantSummary 调到桩的 title 钩子',
   h19: 'H19 用量归一：normalizeUsage 调到桩的 usage 钩子',
+  h16: 'H16 首页用量：扫描与 usage 解析走桩的 homeMetrics 声明并纳入汇总',
   h1: 'H1 渲染端注册表：registerAgentDefinition 后全部定义仍通过校验',
   h3: 'H3 协议域校验：VALID_AGENTS 派生出桩',
   h13: 'H13 共享设置通知：notifyProviderActivated 对桩派发事件',
@@ -115,7 +116,6 @@ const P = Object.freeze({
 // 修掉一项 → 对应探测变为 automatic → 必须把它从这张清单移到 PROBE_GROUPS（改为硬断言）。
 // 同 T1/T2 的基线机制：只减不增。
 const G = Object.freeze({
-  h16: 'H16 首页用量：homeMetrics.js 未消费注册项钩子（仍按三家各写一套扫描与解析）',
   h10: 'H10 配置导入导出：导出 / 导入 IPC 与 providerSql 仍按三家手写，注册项 importExport 无消费方',
   h11: 'H11 ccSwitch 映射：mapCcSwitchRow 不认识新 provider（supportedTypes 写死三家）',
 })
@@ -125,14 +125,14 @@ const PROBE_GROUPS = Object.freeze({
   orchestrator: [P.h7table, P.h7prefix, P.h7schema, P.h7dispatch, P.h7launch, P.h7panel, P.h7interrupt, P.h7runMode],
   storage: [P.h8, P.h9, P.h12, P.h14, P.h15, P.h19],
   renderer: [P.h1, P.h3, P.h13, P.h17, P.h18],
-  notYetDerived: [],
+  notYetDerived: [P.h16],
 })
 const GAP_GROUPS = Object.freeze({
   ipc: [],
   orchestrator: [],
   storage: [],
   renderer: [],
-  notYetDerived: [G.h16, G.h10, G.h11],
+  notYetDerived: [G.h10, G.h11],
 })
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -146,6 +146,7 @@ const PLATFORM_FILES = Object.freeze([
   { file: 'packages/agent/electron/providers/index.js', baseline: null },
   { file: 'packages/agent/electron/claude/orchestrator.js', baseline: null },
   { file: 'packages/agent/electron/codehubSessionIndex.js', baseline: null },
+  { file: 'packages/agent/electron/homeMetrics.js', baseline: null },
   { file: 'packages/agent/electron/sessionRegistry.js', baseline: null },
   { file: 'packages/agent/electron/db/providerStorage/index.js', baseline: null },
   { file: 'packages/agent/src/components/agentCommon/OrchestratorPanel.vue', baseline: null },
@@ -182,12 +183,6 @@ const PLATFORM_FILES = Object.freeze([
     baseline: { count: 3, digest: '086fe3b443' },
     note: '两处兼容别名：initOrchestrator(dep)（P0 时代的 claude 单 provider 注入）与 CODEBUDDY_DISPATCH_STARTUP_WINDOW_MS（既有用例按此名取值）',
     stage: 'P0.5g（调用方与用例迁移后删除）',
-  },
-  {
-    file: 'packages/agent/electron/homeMetrics.js',
-    baseline: { count: 247, digest: 'b5835dcfbc' },
-    note: '首页用量：Claude / CodeBuddy / Codex 三套扫描根、解析器、成本估算与按 provider 命名的结果键；注册项的 homeMetrics 钩子尚无消费方',
-    stage: 'H16 表驱动化（P0.5c 余项）',
   },
   {
     file: 'packages/agent/electron/sessionTitleUtils.js',
@@ -858,8 +853,18 @@ function createStubProvider({ req, tmp }) {
       extractTextFromRow: (row) => { note('title.extractTextFromRow'); return row.kind === 'stub-answer' ? String(row.text || '') : '' },
     },
     homeMetrics: {
-      parseLines: () => { note('homeMetrics.parseLines'); return [] },
-      scan: () => { note('homeMetrics.scan'); return null },
+      transcript: {
+        root: () => path.join(tmp.home, 'stubprobe-metrics'),
+        depth: 2,
+        scanMode: 'tail',
+        readUsageRow: (row) => {
+          if (row.kind !== 'stub-usage') return null
+          note('homeMetrics.readUsageRow')
+          return { ts: row.timestamp, input: row.raw_in, output: row.raw_out, cacheRead: row.raw_read, cacheCreation: row.raw_create }
+        },
+      },
+      trend: { includeCacheCreation: true },
+      estimateCost: () => { note('homeMetrics.estimateCost'); return 0.5 },
     },
     importExport: {
       readRuntime: () => { note('importExport.readRuntime'); return {} },
@@ -1302,15 +1307,31 @@ const GROUP_RUNNERS = {
     const stub = createStubProvider({ req, tmp })
     const { hooks } = stub
 
-    {
-      // H16：首页用量。桩按指南 4.1 声明了 homeMetrics 钩子；看平台是否调用它、结果里是否出现桩。
+    await check(P.h16, async () => {
+      // H16：桩真实提供一份转录；平台必须调用注册项解析器并把结果并入今日 / 趋势。
       const homeMetrics = req('electron/homeMetrics.js')
+      const root = stub.definition.homeMetrics.transcript.root()
+      fs.mkdirSync(path.join(root, 'project'), { recursive: true })
+      fs.writeFileSync(path.join(root, 'project', 'session.jsonl'), `${JSON.stringify({
+        kind: 'stub-usage', timestamp: Date.now(), raw_in: 7, raw_out: 3, raw_read: 2, raw_create: 1,
+      })}\n`)
       const hitsBefore = hooks.hits.length
       const stats = await homeMetrics.getTodayStats()
-      const consulted = hooks.hits.slice(hitsBefore).some((hit) => hit.startsWith('homeMetrics.'))
-      const appears = Object.keys(stats).some((key) => key.toLowerCase().includes(STUB.id))
-      gap(G.h16, consulted || appears, `getTodayStats() 的键为 ${JSON.stringify(Object.keys(stats))}；注册项的 homeMetrics 钩子${consulted ? '被调用' : '未被调用'}`)
-    }
+      assert.deepEqual(stats[STUB.id], {
+        inputTokens: 7, outputTokens: 3, cacheReadTokens: 2, cacheCreationTokens: 1, costUsd: 0.5, sessionCount: 1,
+      })
+      assert.equal(stats.combined.inputTokens, 7)
+      assert.equal(stats.combined.costUsd, 0.5)
+      const hits = hooks.hits.slice(hitsBefore)
+      assert.ok(hits.includes('homeMetrics.readUsageRow'), '平台没有调用桩的 readUsageRow')
+      assert.ok(hits.includes('homeMetrics.estimateCost'), '平台没有调用桩的成本策略')
+      const [trend] = await homeMetrics.getTokenTrend(1)
+      assert.equal(trend[`${STUB.id}Input`], 7)
+      assert.equal(trend[`${STUB.id}Output`], 3)
+      assert.equal(trend[`${STUB.id}CacheRead`], 2)
+      assert.equal(trend[`${STUB.id}CacheCreation`], 1)
+      assert.equal(trend.totalInput, 7)
+    })
     {
       // H10：配置导出。导出 / 导入 IPC 的 deps 由平台入口按内建两家手写注入（需要两家的
       // provider storage）——这里给最小假实现让 IPC 完成注册，再真的调用导出预览。
