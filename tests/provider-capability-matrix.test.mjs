@@ -614,16 +614,8 @@ before(() => {
 // ── 已知缺口基线（只减不增；修复后必须同步缩小）──
 // 逐项见 docs/provider-onboarding-guide.md「现状缺口登记表」。
 // 形如 'provider|CAP|detail 前缀'——detail 用前缀匹配以容忍行号/文案微调，cap+provider 精确。
-const BASELINE = [
-  // codeX/HistorySidebar.vue 引用的两个 i18n key 与实际词条命名空间不符
-  // （'agent.refreshList'/'agent.rename' 实际是 chat.refreshList/chat.rename）。
-  // 缺口归属 codex（组件所在目录）；codeBuddy 跨目录借用同一组件，但其自身目录
-  // 不引用这两个 key，不产生独立缺口。清零阶段 P0.5d（组件上提时修 key）。
-  "codex|H21|zh-CN.json 缺面板引用的 key 'agent.refreshList'",
-  "codex|H21|en.json 缺面板引用的 key 'agent.refreshList'",
-  "codex|H21|zh-CN.json 缺面板引用的 key 'agent.rename'",
-  "codex|H21|en.json 缺面板引用的 key 'agent.rename'",
-]
+// C2–C5 已清零：HistorySidebar 使用已有的 chat.refreshList / chat.rename。
+const BASELINE = []
 
 describe('T2 同级能力覆盖矩阵（基线模式）', () => {
   it('H1–H22 每个已注册 provider 都有接入点（实际缺口 == 已知基线）', () => {
