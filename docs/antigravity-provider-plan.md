@@ -591,7 +591,7 @@ Antigravity 接入时 `orchestrator.js` **零改动**（由 3.1 派生）。注�
 
 | 子阶段 | 内容 | 门禁 |
 |---|---|---|
-| P0.5a 契约成文与护航骨架 | `provider-onboarding-guide.md`；T1、T2 落地 | 指南落盘；T1、T2 对现有三家跑出**现状缺口清单**并固化为待办（此步不要求全绿）；全量门禁不退化 |
+| P0.5a 契约成文与护航骨架 | `provider-onboarding-guide.md`；T1、T2 落地 | **已完成（2026-12-15）**：指南落盘；T1（`tests/provider-architecture-boundary.test.mjs`）与 T2（`tests/provider-capability-matrix.test.mjs`）以基线模式进门禁并全绿，对现有三家跑出现状缺口并固化为基线——T1 跨 provider 引用 18 条 + 命名缺口 7 个文件，T2 能力缺口 5 项；缺口登记表见指南第 12 节。变异验证通过（临时跨目录 import、删 i18n key、注释生产挂载均被准确报出）。既有缺口修补 4 项完成（contract 模式纳入 codebuddy、通道扫描覆盖全部组、codeBuddyDesc 核实无需修、orchestrator dep JSDoc 补全）。全量门禁不退化：npm test 1617 用例（+6）、contract 168 文件 1400 用例（+352）、build 通过 |
 | P0.5b 主进程标准设施 | 2.5 的第 1–8 项与 stream-json 骨架；WorkBuddy 切为消费方 | 每项设施独立提交；WorkBuddy 既有 27 个测试文件零改动通过；全量四道门禁 |
 | P0.5c 声明式注册与表驱动化 | 2.4 全部；T3 | 桩 provider 测试通过；claude / codex 指挥会话的既有编排用例零改动通过；通道注册表扫描覆盖全部通道组 |
 | P0.5d 渲染端标准设施 | 2.5 的第 11–13 项与 adapter 参数化工厂；WorkBuddy、Codex 面板切为消费方 | 每项带变异验证；WorkBuddy 对 codeX 目录的跨 provider 引用清零；全量四道门禁 |
@@ -934,3 +934,4 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
 - 2026-12-15 初版：ACP 主通道、`GEMINI_API_KEY` 鉴权、`feature/codehub-expansion` 同分支开发；P0 实测另行派发；渠道方案建议。
 - 2026-12-15 修订一（定位升级）：按用户要求把方案从「接一个 provider」改为「先把 codeHub 做成底座」。新增独立阶段 P0.5「codeHub 底座平台化」与「底座够扎实」的可验证定义；新增接入契约 `docs/provider-onboarding-guide.md`；新增 WorkBuddy 与 Codex 的收敛清单、平台化风险与取舍点；重排阶段并重算估算；鉴权改为双通道并重；网关 Gemini 入口降为 API key 通道的可选增强；P0 清单补订阅登录相关项。
 - 2026-12-15 已知未完成：Codex 与 WorkBuddy 的重复骨架相似度没有量化（盘点在会话结束时中止），`docs/local/antigravity-eval/inventory.md` 第 C 节与本文 1.12 标「待补」；Codex 的收敛深度在补齐之前只承诺档 1。
+- 2026-12-15 P0.5a 完成：T1/T2 以基线模式进门禁。实测修正两处盘点口径——① 跨 provider 引用比盘点多：除渲染端 codeBuddy→codeX（10 个目标文件 13 条 import）与 codeX→claudeCode（3 条）外，主进程还有 codexAgent.js 与 codebuddyAgent.js 各一条 require `./claude/orchestrator`，合计 18 条；② `agent.codeBuddyDesc` 双语词条已随更名提交补上，无需再修。T2 新发现真实 i18n 缺口：`codeX/HistorySidebar.vue` 引用 `agent.refreshList`/`agent.rename` 与实际词条 `chat.*` 错配（登记基线，P0.5d 清零）。T1 命名缺口新增登记 `ipcChannels.js` 的通道组常量（P0.5c 保留别名后再评估）。既有缺口修补：contract 模式纳入 25 个 codebuddy 测试文件（全绿）、通道扫描覆盖 CODEBUDDY 组（无新增硬错误）、orchestrator dep JSDoc 补 `deleteSessionArtifacts`/`peekRunRouting`。提交：631190c、df93541、9e6fb90、59ea9ee、a313900。
