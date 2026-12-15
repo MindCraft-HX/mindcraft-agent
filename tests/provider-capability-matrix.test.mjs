@@ -1,14 +1,19 @@
 /**
- * T2 同级能力覆盖矩阵契约测试（codeHub 底座平台化 P0.5a）
+ * T2 同级能力覆盖矩阵契约测试（codeHub 底座平台化 P0.5a 立，P0.5c 契约升级）
  *
  * 依据 docs/provider-onboarding-guide.md 第 5 节（横向能力 H1–H22 权威清单）、第 7 节 T2。
  * 对注册表 AGENT_DEFINITIONS 里的每个 provider（不写死三家）逐项检查是否有接入点。
- * 主进程侧目前没有 provider 注册表（M1 待建，P0.5c 交付），provider 清单以渲染端
- * agentRegistry 为准：mainDir = electron/<runtime.provider>，agentFile = electron/<runtime.provider>Agent.js。
+ * provider 清单以渲染端 agentRegistry 为准，并与主进程注册表（electron/providers）逐一对账：
+ * mainDir = electron/<runtime.provider>，agentFile = electron/<runtime.provider>Agent.js。
  *
- * 判定方式：优先可执行的行为断言（真 require/import 模块、调用导出函数、查映射表）；
- * 只有确实没有可编程入口的（Vue 组件分支、生产入口逐家手写挂载等）才退到源码文本断言，
- * 并在该能力项的注释里注明原因。
+ * 判定方式（P0.5c 契约升级后）：主进程能力一律经注册表做行为断言——真 require 模块、取注册项、
+ * 调用导出函数、mock ipcRenderer 执行 preload 桥、用探针替换 agent 的 setup/reset 后经注册项调用、
+ * 把 Vue 组件里的函数源码取出真跑。只有确实没有可编程入口的才退到源码文本断言，并在该能力项
+ * 注明原因：
+ *   H2（agentRegistryComponents 依赖 vue 与 .vue，Node 下不可加载）；
+ *   H7 的 dep 注册、H10、H16（编排器、导入导出、首页用量尚未表驱动化，随各自收敛步骤升级）；
+ *   H6 里根 electron/main.js 与 registerAgentIPCs 的平台级调用（线性启动脚本，纯 Node 无法 require；
+ *     断言的是平台级函数名，不含任何 provider 名）。
  *
  * 已知缺口基线（baseline 模式）：断言「实际缺口集合 == 基线集合」。新增缺口 → 失败并报出
  * provider/能力项；缺口修掉 → 失败并提示缩小基线。基线只减不增，逐项登记在
@@ -19,11 +24,13 @@
  * 变异验证（2026-12-15，已执行并撤销）：
  *   1. 临时删除 src/locales/zh-CN.json 的 agent.codexDesc → H21 报出 codex 缺 zh-CN key；
  *   2. 临时注释 packages/agent/electron/index.js 的 setupCodebuddyCliHandlers 调用 →
- *      H6 报出 codeBuddy 未在生产入口挂载 setup；
- *   撤销后恢复全绿。
+ *      H6 报出 codeBuddy 未在生产入口挂载 setup（P0.5a 版本）；
+ *   3. P0.5c：临时把注册项 codebuddy 的 setupHandlers 改成不调用 agent 的 setup →
+ *      H6 报出 codeBuddy 的注册项未调用 setupCodebuddyCliHandlers()；撤销后恢复全绿。
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -35,11 +42,14 @@ const req = (rel) => require(path.join(ROOT, rel))
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
 const GAP_REPORT = process.env.PROVIDER_GAP_REPORT === '1'
 
-const { AGENT_DEFINITIONS, validateAllAgentDefinitions } = await import(
+const { AGENT_DEFINITIONS, getRegisteredProviders, validateAllAgentDefinitions } = await import(
   pathToFileURL(path.join(ROOT, 'packages/agent/src/registry/agentRegistry.js')).href
 )
 const protocol = await import(
   pathToFileURL(path.join(ROOT, 'packages/agent/src/components/agentCommon/runtime/agentProtocol.mjs')).href
+)
+const capabilities = await import(
+  pathToFileURL(path.join(ROOT, 'packages/agent/src/components/agentCommon/runtime/providerCapabilities.mjs')).href
 )
 const { AGENT_COMPONENTS } = await import(
   pathToFileURL(path.join(ROOT, 'packages/agent/src/registry/agentRegistryComponents.js')).href
@@ -54,17 +64,21 @@ const PROVIDERS = AGENT_DEFINITIONS.map((d) => ({
   agentFile: `packages/agent/electron/${d.runtime.provider}Agent.js`,
   rendererDir: `packages/agent/src/components/${d.key}`,
 }))
-// 主进程通道组名：CLAUDE/CODEX/CODEBUDDY 均 = runtime.provider 大写。
-const channelGroupOf = (p) => `${p.id.toUpperCase()}_CHANNELS`
+// 既有两组的通道名是历史横线格式（claude-verb-noun / codex-verb-noun），按指南 4.3 不改名；
+// 其余 provider（含全部新增）的通道名必须是 <provider>:<verb>-<noun>。
+const LEGACY_HYPHEN_CHANNEL_GROUPS = new Set(['claude', 'codex'])
 
 // ── 可加载模块（全部在 before 里真加载，失败即测试环境错误而非缺口）──
 let M // modules
 let gaps // Array<{provider, cap, detail}>
 const gap = (p, cap, detail) => gaps.push({ provider: p, cap, detail })
+const firstLine = (e) => String(e?.message || e).split('\n')[0]
 
 before(() => {
   M = {
     channels: req('packages/agent/shared/ipcChannels'),
+    registry: req('packages/agent/electron/providers'),
+    agentEntry: req('packages/agent/electron/index.js'),
     schema: req('packages/agent/electron/db/schema'),
     sessionIndex: req('packages/agent/electron/codehubSessionIndex'),
     sessionRegistry: req('packages/agent/electron/sessionRegistry'),
@@ -74,6 +88,7 @@ before(() => {
     providerStorage: req('packages/agent/electron/db/providerStorage/index'),
     localeHelper: req('packages/agent/electron/localeHelper'),
   }
+  for (const p of PROVIDERS) p.main = M.registry.getProvider(p.id)
   gaps = []
   const locales = {
     'zh-CN': JSON.parse(read('src/locales/zh-CN.json')),
@@ -94,10 +109,16 @@ before(() => {
   const localeKeys = { 'zh-CN': flatKeys(locales['zh-CN']), en: flatKeys(locales.en) }
   const hasKey = (lang, key) => localeKeys[lang].has(key)
 
-  // ══ H1 注册表定义与校验（行为：validateAllAgentDefinitions）══
+  // ══ H1 注册表定义与校验（行为：validateAllAgentDefinitions + 两处注册表逐一对账）══
   const validation = validateAllAgentDefinitions()
   if (!validation.valid) {
     for (const e of validation.errors) gap(e.key, 'H1', `注册表校验失败: ${e.errors.join('; ')}`)
+  }
+  for (const p of PROVIDERS) {
+    if (!p.main) gap(p.key, 'H1', `主进程注册表（electron/providers）没有 '${p.id}' 的注册项`)
+  }
+  for (const id of M.registry.getProviderIds()) {
+    if (!PROVIDERS.some((p) => p.id === id)) gap(`(main) ${id}`, 'H1', '主进程注册表有该 provider，渲染端注册表没有对应定义')
   }
 
   // ══ H2 组件映射（文本断言：agentRegistryComponents.js 依赖 vue 与 .vue SFC，
@@ -128,17 +149,27 @@ before(() => {
     }
   }
 
-  // ══ H4 IPC 通道组（行为：加载 ipcChannels，检查组存在且非空）══
+  // ══ H4 IPC 通道组（行为：注册项的 channels 即 IPC 注册表里该 provider 的组；非空、冻结、
+  //    全部通道进了 ALL_CHANNELS；新 provider 的命名符合 <provider>:<verb>-<noun>）══
   for (const p of PROVIDERS) {
-    const group = M.channels[channelGroupOf(p)]
-    if (!group || Object.keys(group).length === 0) gap(p.key, 'H4', `ipcChannels.js 无 ${channelGroupOf(p)} 通道组或为空`)
+    const group = p.main?.channels
+    if (!group || Object.keys(group).length === 0) { gap(p.key, 'H4', `注册项 '${p.id}' 无 channels 通道组或为空`); continue }
+    if (!Object.isFrozen(group)) gap(p.key, 'H4', `注册项 '${p.id}' 的通道组未冻结`)
+    if (M.channels.getChannelGroup(p.id) !== group) gap(p.key, 'H4', `IPC 注册表里 '${p.id}' 的通道组与注册项不是同一张表`)
+    const unregistered = Object.values(group).filter((ch) => !M.channels.ALL_CHANNELS.has(ch))
+    if (unregistered.length) gap(p.key, 'H4', `通道未进 ALL_CHANNELS: ${unregistered[0]}`)
+    if (!LEGACY_HYPHEN_CHANNEL_GROUPS.has(p.id)) {
+      const misnamed = Object.values(group).filter((ch) => !String(ch).startsWith(`${p.id}:`))
+      if (misnamed.length) gap(p.key, 'H4', `通道名须为 <provider>:<verb>-<noun>: ${misnamed[0]}`)
+    }
   }
 
   // ══ H5 preload 桥（行为：mock ipcRenderer 执行 createAgentBridge，比对每个 provider
-  //    通道组被桥引用的通道值 ≥1；并确认桥方法确实调用了 ipcRenderer）══
+  //    通道组被桥引用的通道值 ≥1；声明式桥逐条核对确实调用到自己的通道）══
+  let preloadBridge = null
+  let usedChannels = new Set()
   {
     const { createAgentBridge } = req('packages/agent/preload/index.js')
-    const usedChannels = new Set()
     const mockIpc = {
       invoke: (ch) => { usedChannels.add(ch); return Promise.resolve(null) },
       send: (ch) => { usedChannels.add(ch) },
@@ -146,8 +177,8 @@ before(() => {
       on: (ch) => { usedChannels.add(ch); return () => {} },
       removeListener: () => {}, removeAllListeners: () => {},
     }
-    const bridge = createAgentBridge(mockIpc)
-    for (const fn of Object.values(bridge)) {
+    preloadBridge = createAgentBridge(mockIpc)
+    for (const fn of Object.values(preloadBridge)) {
       if (typeof fn !== 'function') continue
       try {
         // 事件订阅型桥方法需要回调；传一个 noop。返回值若是退订函数也执行一次以覆盖 remove 路径。
@@ -156,76 +187,108 @@ before(() => {
       } catch { /* 参数形状不符的方法不影响通道收集（invoke 已记录） */ }
     }
     for (const p of PROVIDERS) {
-      const group = M.channels[channelGroupOf(p)]
+      const group = p.main?.channels
       if (!group) continue // H4 已报
       const hit = Object.values(group).filter((ch) => usedChannels.has(ch))
       if (hit.length === 0) gap(p.key, 'H5', 'preload 桥未引用该 provider 通道组的任何通道')
+      const declared = M.channels.getChannelGroups().find((entry) => entry.id === p.id)?.bridges || []
+      for (const declaration of declared) {
+        const fn = preloadBridge[declaration.api]
+        if (typeof fn !== 'function') { gap(p.key, 'H5', `声明式桥 ${declaration.api} 未出现在 preload`); continue }
+        if (!usedChannels.has(group[declaration.channel])) gap(p.key, 'H5', `声明式桥 ${declaration.api} 未调用通道 ${group[declaration.channel]}`)
+      }
     }
   }
 
-  // ══ H6 生产入口挂载（文本断言：packages/agent/electron/index.js 的 registerAgentIPCs
-  //    与根 electron/main.js 是逐家手写挂载，没有可编程的「已挂载 provider 清单」可查。
-  //    这正是 P0.5c 要表驱动化的对象；文本断言锁定「setup 被调用 + reset 被导出且被
-  //    main.js 消费」，WorkBuddy 当年漏挂的就是 registerAgentIPCs 里那一行调用。）══
+  // ══ H6 生产入口挂载（行为：注册项经探针调用后必须命中 agent 模块自己的 setup*Handlers /
+  //    reset*Runtime；导出的平台挂载/回收函数存在。平台级调用点是文本断言，见文件头说明：
+  //    断言的是 mountProviderHandlers / resetAllProviderRuntimes 这些不含 provider 名的函数名。）══
   {
-    const entrySrc = read('packages/agent/electron/index.js')
     const mainSrc = read('electron/main.js')
-    // setup 函数名从各 *Agent.js 的真实导出推导（行为：加载导出表查到 setup* 函数名）
+    const entrySrc = read('packages/agent/electron/index.js')
+    const mountWired = typeof M.agentEntry.mountProviderHandlers === 'function'
+      && /mountProviderHandlers\(\{ onWorkspaceOpened, isWorkspaceAuthorized, getParentWindow \}\)/.test(entrySrc)
+    const resetWired = typeof M.agentEntry.resetAllProviderRuntimes === 'function'
+      && (mainSrc.match(/resetAllProviderRuntimes\?\.\('(?:app-quit|update-install)'\)/g) || []).length === 2
     for (const p of PROVIDERS) {
+      if (!mountWired) gap(p.key, 'H6', 'registerAgentIPCs 未经 mountProviderHandlers 遍历注册项挂载 handler')
+      if (!resetWired) gap(p.key, 'H6', '根 electron/main.js 未在退出与升级前各调用一次 resetAllProviderRuntimes')
+      const item = p.main
+      if (!item) continue // H1 已报
+      if (typeof item.setupHandlers !== 'function') { gap(p.key, 'H6', `注册项 '${p.id}' 缺 setupHandlers`); continue }
+      if (typeof item.resetRuntime !== 'function') { gap(p.key, 'H6', `注册项 '${p.id}' 缺 resetRuntime`); continue }
       let agentExports
       try { agentExports = req(p.agentFile) } catch (e) {
-        gap(p.key, 'H6', `${p.agentFile} 无法加载: ${e.message.split('\n')[0]}`); continue
+        gap(p.key, 'H6', `${p.agentFile} 无法加载: ${firstLine(e)}`); continue
       }
       const setupName = Object.keys(agentExports).find((k) => /^setup.*Handlers$/.test(k))
       const resetName = Object.keys(agentExports).find((k) => /^reset.*Runtime$/.test(k))
-      if (!setupName) gap(p.key, 'H6', `${p.agentFile} 没有 setup*Handlers 导出`)
-      if (!resetName) gap(p.key, 'H6', `${p.agentFile} 没有 reset*Runtime 导出`)
-      if (setupName) {
-        // 调用行必须存在（不是仅 import）：`setupXxx(` 出现在 registerAgentIPCs 函数体内
-        if (!new RegExp(`^\\s+${setupName}\\(`, 'm').test(entrySrc)) {
-          gap(p.key, 'H6', `packages/agent/electron/index.js 的 registerAgentIPCs 未调用 ${setupName}()`)
-        }
+      if (!setupName || !resetName) {
+        gap(p.key, 'H6', `${p.agentFile} 没有 setup*Handlers / reset*Runtime 导出`); continue
       }
-      if (resetName) {
-        if (!entrySrc.includes(resetName)) gap(p.key, 'H6', `electron/index.js 未导出 ${resetName}`)
-        if (!mainSrc.includes(resetName)) gap(p.key, 'H6', `根 electron/main.js 未消费 ${resetName}（退出/升级前 reset）`)
+      // 探针替换 agent 模块的 setup / reset，经注册项调用后必须各自命中探针（不真正启动 agent）
+      const hits = []
+      const originals = [agentExports[setupName], agentExports[resetName]]
+      agentExports[setupName] = (options) => { hits.push(['setup', options]) }
+      agentExports[resetName] = (reason) => { hits.push(['reset', reason]) }
+      let thrown = null
+      try {
+        item.setupHandlers({ onWorkspaceOpened: () => {} })
+        item.resetRuntime('t2-probe')
+      } catch (e) {
+        thrown = e
+      } finally {
+        agentExports[setupName] = originals[0]
+        agentExports[resetName] = originals[1]
+      }
+      if (thrown) { gap(p.key, 'H6', `注册项 '${p.id}' 的 setup/reset 调用抛错: ${firstLine(thrown)}`); continue }
+      if (!hits.some(([kind]) => kind === 'setup')) gap(p.key, 'H6', `注册项 '${p.id}'.setupHandlers 未调用 ${setupName}()`)
+      if (!hits.some(([kind, reason]) => kind === 'reset' && reason === 't2-probe')) {
+        gap(p.key, 'H6', `注册项 '${p.id}'.resetRuntime 未把 reason 传给 ${resetName}()`)
       }
     }
   }
 
-  // ══ H7 编排器（行为：orchestrator.PROVIDERS 真数组 + 各 agent 源码里注册调用）══
+  // ══ H7 编排器（行为：orchestrator.PROVIDERS 真数组；文本断言：dep 注册调用在 *Agent.js 内——
+  //    编排器尚未从注册项派生，P0.5c 该步骤落地后改为对注册项 orchestration.deps 的行为断言）══
   for (const p of PROVIDERS) {
     if (!M.orchestrator.PROVIDERS.includes(p.id)) {
       gap(p.key, 'H7', 'orchestrator.js PROVIDERS 不含该 provider')
     }
-    // dep 注册（文本断言：initOrchestrator/registerOrchestratorProvider 在 *Agent.js 内调用，
-    // dep 对象在模块加载期经 setup 才注入，无独立可编程查询入口）
     const src = read(p.agentFile)
     if (!/initOrchestrator\(|registerOrchestratorProvider\(/.test(src)) {
       gap(p.key, 'H7', `${p.agentFile} 未向编排器注册 dep`)
     }
   }
 
-  // ══ H8 providerStorage shape（行为：daoToLegacyProvider / legacyToDaoProvider
-  //    对每个 agentType 可执行且返回对象）══
+  // ══ H8 providerStorage shape（行为：注册项声明 storage.shape；daoToLegacyProvider /
+  //    legacyToDaoProvider 按该 agentType 真执行且返回形状正确）══
   for (const p of PROVIDERS) {
+    const shape = p.main?.storage?.shape
+    if (typeof shape?.daoToLegacy !== 'function' || typeof shape?.legacyToDao !== 'function') {
+      gap(p.key, 'H8', `注册项 '${p.id}' 缺 storage.shape（daoToLegacy / legacyToDao）`); continue
+    }
     try {
-      const legacy = M.providerStorage.daoToLegacyProvider({ agentType: p.id, config: '{}' })
-      if (!legacy || typeof legacy !== 'object') gap(p.key, 'H8', 'daoToLegacyProvider 未返回对象')
-      const dao = M.providerStorage.legacyToDaoProvider({ agentType: p.id, config: '{}' })
-      if (!dao || typeof dao !== 'object') gap(p.key, 'H8', 'legacyToDaoProvider 未返回对象')
+      const legacy = M.providerStorage.daoToLegacyProvider({ agentType: p.id, id: `t2-${p.id}`, name: 'T2', config: {}, metadata: {} })
+      if (!legacy || typeof legacy !== 'object' || legacy.id !== `t2-${p.id}`) gap(p.key, 'H8', 'daoToLegacyProvider 未返回带 id 的 legacy provider 对象')
+      const dao = M.providerStorage.legacyToDaoProvider({ id: `t2-${p.id}`, name: 'T2', key: 'k', url: 'https://t2.invalid' }, p.id)
+      if (!dao || typeof dao !== 'object' || !dao.config || typeof dao.config !== 'object') gap(p.key, 'H8', 'legacyToDaoProvider 未返回带 config 的 DAO 对象')
     } catch (e) {
-      gap(p.key, 'H8', `providerStorage 分派对 ${p.id} 抛错: ${e.message.split('\n')[0]}`)
+      gap(p.key, 'H8', `providerStorage 分派对 ${p.id} 抛错: ${firstLine(e)}`)
     }
   }
 
-  // ══ H9 db 枚举（行为：VALID_AGENT_TYPES）══
+  // ══ H9 db 枚举（行为：VALID_AGENT_TYPES 含该 provider，且与主进程注册表的 id 集合一致）══
   for (const p of PROVIDERS) {
     if (!M.schema.VALID_AGENT_TYPES.includes(p.id)) gap(p.key, 'H9', 'db/schema.js VALID_AGENT_TYPES 不含该 provider')
   }
+  for (const id of M.registry.getProviderIds()) {
+    if (!M.schema.VALID_AGENT_TYPES.includes(id)) gap(`(main) ${id}`, 'H9', 'db/schema.js VALID_AGENT_TYPES 不含主进程已注册的 provider')
+  }
 
   // ══ H10 配置导入导出（文本断言为主：systemExportIpc/systemImportIpc 的 provider 分支
-  //    依赖真实 Conf/db；可执行部分——providerSql 的导出函数按命名约定检查存在性）══
+  //    依赖真实 Conf/db；可执行部分——providerSql 的导出函数按命名约定检查存在性。
+  //    尚未表驱动化，随导入导出收敛步骤升级为对注册项 importExport 的行为断言。）══
   {
     const exportSrc = read('packages/agent/electron/db/export/systemExportIpc.js')
     const importSrc = read('packages/agent/electron/db/import/systemImportIpc.js')
@@ -250,27 +313,50 @@ before(() => {
     if (!row || row.__skipped) gap(p.key, 'H11', `ccSwitch mapCcSwitchRow 不支持 app_type='${p.id}'`)
   }
 
-  // ══ H12 会话控制台统一索引（行为：toCodeHubAgentType 映射 + panel state 读取函数）══
+  // ══ H12 会话控制台统一索引（行为：id/别名 → 渲染端 key 映射；注册项声明的 panelStateFile
+  //    对任意 userDataDir 给出该目录下的文件路径。读取循环本身由 T3 桩 provider 用例执行验证。）══
   for (const p of PROVIDERS) {
     const mapped = M.sessionIndex.__test__.toCodeHubAgentType(p.id)
-    if (mapped !== p.key) gap(p.key, 'H12', `codehubSessionIndex AGENT_TYPE_MAP 未把 '${p.id}' 映射到 '${p.key}'（实际: ${mapped}）`)
-  }
-  {
-    // loadCodehubSessionIndex 的三个 try 块逐家读取（文本断言：无按 provider 查询的可编程入口）
-    const src = read('packages/agent/electron/codehubSessionIndex.js')
-    for (const p of PROVIDERS) {
-      const Cap = p.id.charAt(0).toUpperCase() + p.id.slice(1)
-      if (!src.includes(`read${Cap}PanelState`)) gap(p.key, 'H12', `codehubSessionIndex 缺 read${Cap}PanelState 接入`)
+    if (mapped !== p.key) gap(p.key, 'H12', `codehubSessionIndex 未把 '${p.id}' 映射到 '${p.key}'（实际: ${mapped}）`)
+    const panelStateFile = p.main?.sessionIndex?.panelStateFile
+    if (typeof panelStateFile !== 'function') { gap(p.key, 'H12', `注册项 '${p.id}' 未声明 sessionIndex.panelStateFile`); continue }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't2-panel-state-'))
+    try {
+      const file = panelStateFile(dir)
+      if (typeof file !== 'string' || !file.startsWith(dir)) gap(p.key, 'H12', `panelStateFile(dir) 未返回该 userDataDir 下的路径: ${file}`)
+    } catch (e) {
+      gap(p.key, 'H12', `panelStateFile 抛错: ${firstLine(e)}`)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   }
 
-  // ══ H13 共享设置通知（文本断言：SharedSettings.vue 白名单逐家手写，无查询入口。
-  //    注意 tests/shared-settings-provider-notification.test.mjs 锁该表达式原文，
-  //    P0.5c 表驱动化时两个测试需同步改为行为断言。）══
+  // ══ H13 共享设置通知（行为：取出 SharedSettings.vue 的 notifyProviderActivated 真跑——
+  //    每个注册 provider 都收到 mindcraft-provider-activated，未注册的 provider 不派发）══
   {
     const src = read('packages/agent/src/components/codeHub/SharedSettings.vue')
-    for (const p of PROVIDERS) {
-      if (!src.includes(`'${p.id}'`)) gap(p.key, 'H13', 'SharedSettings.vue notifyProviderActivated 白名单不含该 provider')
+    const start = src.indexOf('function notifyProviderActivated(agentType) {')
+    const end = src.indexOf('\n}', start)
+    if (start < 0 || end < start) {
+      for (const p of PROVIDERS) gap(p.key, 'H13', 'SharedSettings.vue 的 notifyProviderActivated 无法定位')
+    } else {
+      const events = []
+      const notify = new Function('window', 'getRegisteredProviders', 'CustomEvent', `${src.slice(start, end + 2)}\nreturn notifyProviderActivated;`)(
+        { dispatchEvent: (event) => { events.push(event) } },
+        getRegisteredProviders,
+        class { constructor(type, options) { this.type = type; this.detail = options.detail } },
+      )
+      for (const p of PROVIDERS) {
+        events.length = 0
+        notify(p.id)
+        if (!events.some((e) => e.type === 'mindcraft-provider-activated' && e.detail?.agentType === p.id)) {
+          gap(p.key, 'H13', `notifyProviderActivated('${p.id}') 未派发 mindcraft-provider-activated`)
+        }
+      }
+      events.length = 0
+      notify('unregistered-provider')
+      notify('')
+      if (events.length) gap('(all)', 'H13', 'notifyProviderActivated 向未注册的 provider 派发了事件')
     }
   }
 
@@ -322,7 +408,7 @@ before(() => {
   }
 
   // ══ H16 首页用量（行为：homeMetrics 可加载；文本断言：各 provider 的解析器与扫描块。
-  //    parse 函数未导出，只能源码断言函数名 + 扫描目录注释）══
+  //    尚未表驱动化，随首页用量收敛步骤升级。）══
   {
     const src = read('packages/agent/electron/homeMetrics.js')
     for (const p of PROVIDERS) {
@@ -333,31 +419,72 @@ before(() => {
     }
   }
 
-  // ══ H17 编排面板标注与删除链路（文本断言：OrchestratorPanel.vue 的 provider 三元与删除分支）══
+  // ══ H17 编排面板标注与删除链路（行为：标注、跳转、runMode、删除参数全部经注册声明取值；
+  //    删除调用落在 preload 上真实存在的桥方法）══
   {
-    const src = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 't2-delete-'))
     for (const p of PROVIDERS) {
-      if (!src.includes(`'${p.id}'`)) gap(p.key, 'H17', 'OrchestratorPanel.vue 标注/删除链路不含该 provider')
+      const declared = p.def.orchestration
+      if (!declared || typeof declared.shortName !== 'string' || !declared.shortName.trim()) {
+        gap(p.key, 'H17', '注册项未声明 orchestration.shortName（面板 provider 标注）'); continue
+      }
+      if (capabilities.getProviderShortName(p.id) !== declared.shortName) gap(p.key, 'H17', '面板标注未取到注册项的 shortName')
+      if (typeof declared.canJump !== 'boolean') gap(p.key, 'H17', '注册项未声明 orchestration.canJump（是否显示跳转）')
+      if (!declared.deleteSession?.api || !['filePath', 'session'].includes(declared.deleteSession.argument)) {
+        gap(p.key, 'H17', '注册项未声明 orchestration.deleteSession（api + argument）'); continue
+      }
+      const call = capabilities.buildProviderSessionDeleteCall({
+        provider: p.id, chatKey: `${p.id}-session-t2`, filePath: path.join(tmpDir, 't2.jsonl'),
+      })
+      if (!call) { gap(p.key, 'H17', 'buildProviderSessionDeleteCall 对已落盘会话返回 null'); continue }
+      if (typeof preloadBridge?.[call.api] !== 'function') gap(p.key, 'H17', `删除链路指向的 preload 桥 ${call.api} 不存在`)
     }
+    fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 
-  // ══ H18 活动项目登记通道（文本断言：codeHub/index.vue 的 noteActiveOrchestratorProject
-  //    逐家三元；通道存在性为行为断言。codeBuddy 现状无登记通道——有意设计，注释说明
-  //    避免落到 codex 分支。登记为缺口，P0.5c 表驱动化时统一决策。）══
+  // ══ H18 活动项目登记通道（行为：注册项必须显式声明 orchestration.activeProject——
+  //    `{ api }` 表示登记到该 preload 桥，`false` 表示有意不登记；声明登记的 provider：
+  //    通道、preload 桥、CodeHub 实际调用逐项核对。取出 codeHub/index.vue 的
+  //    noteActiveOrchestratorProject 真跑，不锁三元表达式原文。）══
   {
-    const src = read('packages/agent/src/components/codeHub/index.vue')
+    const hub = read('packages/agent/src/components/codeHub/index.vue')
+    const start = hub.indexOf('function noteActiveOrchestratorProject(tab) {')
+    const end = hub.indexOf('\n}', start)
+    let note = null
+    const calls = []
+    if (start >= 0 && end > start) {
+      const electronAPI = new Proxy({}, {
+        get: (_target, api) => (cwd) => { calls.push([api, cwd]); return Promise.resolve(true) },
+      })
+      note = new Function('window', 'indexRestored', 'getActiveProjectApi', `${hub.slice(start, end + 2)}\nreturn noteActiveOrchestratorProject;`)(
+        { electronAPI }, { value: true }, capabilities.getActiveProjectApi,
+      )
+    }
     for (const p of PROVIDERS) {
-      const group = M.channels[channelGroupOf(p)]
-      const hasChannel = group && 'ORCHESTRATE_ACTIVE_PROJECT' in group
-      const Cap = p.id.charAt(0).toUpperCase() + p.id.slice(1)
-      const preloadName = `${p.id}OrchestratorNoteActiveProject`
-      const preloadSrc = read('packages/agent/preload/index.js')
-      const hasPreload = preloadSrc.includes(preloadName)
-      const wired = src.includes(`'${p.key}'`) && src.includes(preloadName)
-      if (!hasChannel || !hasPreload || !wired) {
-        gap(p.key, 'H18', `活动项目登记不完整（通道:${!!hasChannel} preload:${hasPreload} codeHub 接线:${wired}）`)
+      const declared = p.def.orchestration
+      if (!declared || !('activeProject' in declared)) {
+        gap(p.key, 'H18', '注册项未声明 orchestration.activeProject（显式 false 表示有意不登记，不得缺省）'); continue
       }
-      void Cap
+      if (declared.activeProject === false) continue // 显式不登记：决策已登记在注册项，不是缺口
+      const apiName = capabilities.getActiveProjectApi(p.key)
+      const group = p.main?.channels
+      if (!apiName) { gap(p.key, 'H18', 'activeProject 声明缺 api'); continue }
+      if (!group || !('ORCHESTRATE_ACTIVE_PROJECT' in group)) gap(p.key, 'H18', '通道组缺 ORCHESTRATE_ACTIVE_PROJECT')
+      if (typeof preloadBridge?.[apiName] !== 'function') gap(p.key, 'H18', `preload 缺 ${apiName} 桥方法`)
+      if (!note) { gap(p.key, 'H18', 'codeHub/index.vue 的 noteActiveOrchestratorProject 无法定位'); continue }
+      calls.length = 0
+      note({ agentType: p.key, cwd: 'D:/t2-probe' })
+      if (!calls.some(([api, cwd]) => api === apiName && cwd === 'D:/t2-probe')) {
+        gap(p.key, 'H18', `激活 ${p.key} 标签未向 ${apiName} 登记活动项目`)
+      }
+    }
+    // 显式不登记的 provider：激活其标签不得登记到任何 provider 的路由
+    if (note) {
+      for (const p of PROVIDERS.filter((x) => x.def.orchestration?.activeProject === false)) {
+        calls.length = 0
+        note({ agentType: p.key, cwd: 'D:/t2-probe' })
+        if (calls.length) gap(p.key, 'H18', `已声明不登记，却向 ${calls[0][0]} 登记了活动项目`)
+      }
     }
   }
 
@@ -369,27 +496,30 @@ before(() => {
     }
   }
 
-  // ══ H20 环境检测 / 安装 / 路径 / 更新（行为：通道组含环境检测键；主进程模块存在；
-  //    设置页引用检测方法）══
-  {
-    const preloadSrc = read('packages/agent/preload/index.js')
-    for (const p of PROVIDERS) {
-      const group = M.channels[channelGroupOf(p)]
-      if (!group || !('CHECK_ENVIRONMENT' in group)) gap(p.key, 'H20', `${channelGroupOf(p)} 缺 CHECK_ENVIRONMENT 通道`)
-      // 主进程环境 IPC 模块：codex/codebuddy 是 environmentIpc.js；claude 在 environment.js + claudeAgent.js
-      const envCandidates = [`${p.mainDir}/environmentIpc.js`, `${p.mainDir}/environment.js`]
-      if (!envCandidates.some((f) => fs.existsSync(path.join(ROOT, f)))) {
-        gap(p.key, 'H20', '主进程缺 environment/environmentIpc 模块')
+  // ══ H20 环境检测 / 安装 / 路径 / 更新（行为：通道组含环境检测键且 preload 桥确实调用到它；
+  //    CLI 型 provider 的注册项声明候选可执行名；主进程环境模块文件存在）══
+  for (const p of PROVIDERS) {
+    const group = p.main?.channels
+    if (!group || !('CHECK_ENVIRONMENT' in group)) gap(p.key, 'H20', `通道组缺 CHECK_ENVIRONMENT 通道`)
+    else if (!usedChannels.has(group.CHECK_ENVIRONMENT)) gap(p.key, 'H20', `preload 桥未调用环境检测通道 ${group.CHECK_ENVIRONMENT}`)
+    // 主进程环境模块：codex/codebuddy 是 environmentIpc.js；claude 在 environment.js + claudeAgent.js
+    const envCandidates = [`${p.mainDir}/environmentIpc.js`, `${p.mainDir}/environment.js`]
+    if (!envCandidates.some((f) => fs.existsSync(path.join(ROOT, f)))) {
+      gap(p.key, 'H20', '主进程缺 environment/environmentIpc 模块')
+    }
+    if (p.def.transport !== 'sdk') {
+      const names = p.main?.environment?.candidateNames
+      if (!Array.isArray(names?.win32) || !names?.win32.length || !Array.isArray(names?.posix) || !names?.posix.length) {
+        gap(p.key, 'H20', `注册项 '${p.id}' 未声明 environment.candidateNames（win32 / posix）`)
       }
-      // preload 环境检测桥方法（驼峰：claudeCheckEnvironment / codexCheckEnvironment / codebuddyCheckEnvironment）
-      if (!preloadSrc.includes(`${p.id}CheckEnvironment`)) gap(p.key, 'H20', `preload 缺 ${p.id}CheckEnvironment 桥方法`)
+      if (typeof p.main?.runtime?.executablePathKey !== 'string') gap(p.key, 'H20', `注册项 '${p.id}' 未声明 runtime.executablePathKey`)
     }
   }
 
   // ══ H21 i18n（行为：zh-CN/en 双 JSON 的 descriptionKey + 面板目录引用的全部 t() key；
   //    主进程 localeHelper.t() 对 <provider>.* 前缀 key 双语可取。
   //    已知现状：codeX/HistorySidebar.vue 引用 'agent.refreshList' / 'agent.rename'，
-  //    实际词条在 chat.* 下（重命名/刷新列表的悬浮提示，代码 Buddy 跨目录借用同一组件）。
+  //    实际词条在 chat.* 下（重命名/刷新列表的悬浮提示，codeBuddy 跨目录借用同一组件）。
   //    这是真实的 i18n key 错配缺口，登记基线，清零阶段 P0.5d（组件上提时改 key）。）══
   {
     // 面板目录 t('...') / $t('...') 字面量提取（正则只用于「提取 key 字面量」，
@@ -472,8 +602,6 @@ before(() => {
 // 逐项见 docs/provider-onboarding-guide.md「现状缺口登记表」。
 // 形如 'provider|CAP|detail 前缀'——detail 用前缀匹配以容忍行号/文案微调，cap+provider 精确。
 const BASELINE = [
-  // codeBuddy 活动项目登记：有意未接（注释说明避免落到 codex 分支），P0.5c 统一决策。
-  'codeBuddy|H18|活动项目登记不完整',
   // codeX/HistorySidebar.vue 引用的两个 i18n key 与实际词条命名空间不符
   // （'agent.refreshList'/'agent.rename' 实际是 chat.refreshList/chat.rename）。
   // 缺口归属 codex（组件所在目录）；codeBuddy 跨目录借用同一组件，但其自身目录
