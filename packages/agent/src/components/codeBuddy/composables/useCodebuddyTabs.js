@@ -1,5 +1,5 @@
 import { useAgentTabs } from '../../agentCommon/composables/useAgentTabs.js'
-import { createCodebuddyTabAdapter } from '../../agentCommon/composables/tabProviderAdapter.mjs'
+import { createTabAdapter } from '../../agentCommon/composables/tabProviderAdapter.mjs'
 
 /**
  * CodeBuddy tab 管理 — 薄壳包装共享 useAgentTabs。
@@ -17,7 +17,12 @@ export function useCodebuddyTabs({
   getLastProjectCwd,
   nextTabId,
 }) {
-  const adapter = createCodebuddyTabAdapter({ getLastProjectCwd })
+  const adapter = createTabAdapter({
+    sessionPrefix: 'codebuddy-session-',
+    defaults: { runMode: 'readonly' },
+    abort: sessionId => window.electronAPI?.codebuddyAgentAbort?.(sessionId),
+    getLastProjectCwd,
+  })
 
   const { sidebarOpen } = useAgentTabs({
     adapter,

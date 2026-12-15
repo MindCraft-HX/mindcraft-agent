@@ -1,19 +1,15 @@
 import { useAgentHistory } from '../../agentCommon/composables/useAgentHistory.js'
-import { createCodebuddyHistoryAdapter } from '../../agentCommon/composables/historyProviderAdapter.mjs'
+import {
+  createHistoryAdapter,
+  dedupeRestoredChats,
+  getChatSortTime,
+} from '../../agentCommon/composables/historyProviderAdapter.mjs'
+import { filterSubagentChats } from '../../agentCommon/utils/historyHelpers.mjs'
 import { buildPersistableCodebuddyChat } from '../utils/codebuddyRuntimeState.mjs'
 import { isMeaningfulLocalDraft } from '../../agentCommon/utils/localDraft.mjs'
 import { isVisibleUserMessage } from '../../agentCommon/utils/visibleUserMessages.mjs'
 
-/**
- * CodeBuddy history persistence — 薄壳包装共享 useAgentHistory。
- *
- * adapter 注入 CodeBuddy 特有的面板序列化（buildPersistableCodebuddyChat）、
- * 消息归一过滤、chat 去重/排序与 IPC（codebuddy*CodePanelState，主进程
- * 纯 JSON 存储）。消息过滤规则与 codeX 共用（归一事件流协议同构，
- * visibleUserMessages / localDraft 均为 agentCommon 级通用逻辑）。
- *
- * 签名与返回值对齐 useCodexHistory，供 codeBuddy/index.vue 消费。
- */
+/** WorkBuddy panel-state strategies over the parameterized shared history factory. */
 export function useCodebuddyHistory({
   projects,
   setProjects,
@@ -27,8 +23,6 @@ export function useCodebuddyHistory({
   filterMessage,
   onPersistFailed = null,
 }) {
-  // ── ghost chat 检测（与 codeX 同规则：slash 残留不落库） ─────────────
-
   function isSuspiciousSlashChat(rawChat, messages) {
     const name = String(rawChat?.name || '').trim()
     if (name !== '/') return false
@@ -41,15 +35,112 @@ export function useCodebuddyHistory({
     return userTexts.length === 0
   }
 
-  const adapter = createCodebuddyHistoryAdapter({
-    buildPersistableChat: buildPersistableCodebuddyChat,
-    isSuspiciousSlashChat,
-    // 与 codex 同一份判定（agentCommon/localDraft）：adapter 的参数名是
-    // isMeaningfulCodebuddyLocalDraft。独立验收 B.1：此前这里直接写了一个不存在的
-    // 标识符，面板 <script setup> 顶层一执行就 ReferenceError，整个 CodeBuddy 面板打不开
-    isMeaningfulCodebuddyLocalDraft: isMeaningfulLocalDraft,
-    filterMessage,
-    // 会话列表落盘失败（磁盘满 / 文件被占用）：面板据此提示用户（上线前审查 E2）
+  const adapter = createHistoryAdapter({
+    buildPanelState({ projects: currentProjects, lastCwd, skipStreaming }) {
+      const streamingIds = skipStreaming
+        ? new Set(currentProjects.flatMap(p => (p.chats || []).filter(t => t.thinking || t._awaitingDone).map(t => t.sessionId)))
+        : new Set()
+      return {
+        lastCwd,
+        projects: currentProjects.map(project => ({
+          id: project.id,
+          name: project.name,
+          cwd: project.cwd,
+          cwdLocked: Boolean(project.cwdLocked),
+          hasDoneNotification: Boolean(project.hasDoneNotification),
+          ...(project._lastViewedChatId ? { _lastViewedChatId: project._lastViewedChatId } : {}),
+          chats: (project.chats || []).map(chat => {
+            const persistable = buildPersistableCodebuddyChat(chat)
+            return {
+              id: persistable.id,
+              name: persistable.name,
+              sessionId: persistable.sessionId,
+              runMode: persistable.runMode || null,
+              messages: streamingIds.has(chat.sessionId) ? [] : (persistable.messages || []),
+              metrics: persistable.metrics || null,
+              model: persistable.model || null,
+              _thinkingStart: persistable._thinkingStart,
+              _awaitingDone: persistable._awaitingDone,
+              cliSessionId: persistable.cliSessionId,
+              filePath: persistable.filePath,
+              createdAt: persistable.createdAt ?? null,
+              updatedAt: persistable.updatedAt ?? null,
+              titleSource: persistable.titleSource || '',
+              _userRenamed: Boolean(persistable._userRenamed),
+              _resumeAllowed: persistable._resumeAllowed !== false,
+              ...(typeof persistable._messagesLoaded === 'boolean'
+                ? { _messagesLoaded: persistable._messagesLoaded }
+                : {}),
+              inputHistory: persistable.inputHistory || [],
+            }
+          }),
+        })),
+      }
+    },
+
+    normalizeMessages(messages, getCurrentMsgId, setCurrentMsgId) {
+      const arr = Array.isArray(messages) ? messages : []
+      const filtered = typeof filterMessage === 'function' ? filterMessage(arr) : arr
+      filtered.forEach(message => { if (message?.id > getCurrentMsgId()) setCurrentMsgId(message.id) })
+      filtered.forEach(message => {
+        if (message?.role === 'system' && message?.compactTitle && !message?._isCompact) {
+          message._isCompact = true
+        }
+      })
+      return filtered
+    },
+
+    applyProjects(remote, context) {
+      const data = Array.isArray(remote?.projects) ? remote.projects : []
+      if (!data.length) return false
+      const {
+        setProjects: applyProjectsValue,
+        getProjectCounter: getCurrentProjectCounter,
+        setProjectCounter: setCurrentProjectCounter,
+        getChatCounter: getCurrentChatCounter,
+        setChatCounter: setCurrentChatCounter,
+        makeRestoredChat: restoreChat,
+        getMsgId: getCurrentMsgId,
+        setMsgId: setCurrentMsgId,
+      } = context
+      const restored = data.map(project => {
+        const projectNumber = parseInt(String(project.id).replace('proj-', '')) || 0
+        if (projectNumber > getCurrentProjectCounter()) setCurrentProjectCounter(projectNumber)
+        const chats = dedupeRestoredChats(filterSubagentChats(Array.isArray(project.chats) ? project.chats : [])
+          .map(chat => {
+            const chatNumber = parseInt(String(chat.id).replace('chat-', '')) || 0
+            if (chatNumber > getCurrentChatCounter()) setCurrentChatCounter(chatNumber)
+            const messages = this.normalizeMessages(chat.messages, getCurrentMsgId, setCurrentMsgId)
+            if (isSuspiciousSlashChat(chat, messages)) return null
+            if (!isMeaningfulLocalDraft(chat, messages)) return null
+            const restoredChat = restoreChat(chat, messages)
+            restoredChat._restoredFromPanelState = true
+            restoredChat._resumeAllowed = chat._resumeAllowed !== false
+            return restoredChat
+          })
+          .filter(Boolean))
+          .sort((a, b) => getChatSortTime(b) - getChatSortTime(a))
+        return {
+          id: project.id,
+          name: project.name,
+          cwd: project.cwd || '',
+          cwdLocked: Boolean(project.cwdLocked),
+          hasDoneNotification: Boolean(project.hasDoneNotification),
+          ...(project._lastViewedChatId ? { _lastViewedChatId: project._lastViewedChatId } : {}),
+          chats,
+        }
+      })
+      applyProjectsValue(restored)
+      return { loaded: true }
+    },
+
+    saveState: payload => window.electronAPI?.codebuddySaveCodePanelState?.(payload),
+    saveStateSync: payload => window.electronAPI?.codebuddySaveCodePanelStateSync?.(payload),
+    loadState: () => window.electronAPI?.codebuddyLoadCodePanelState?.(),
+    flushSkipsStreaming: true,
+    onSaveResult: result => {
+      if (result?.ok === false) console.warn('[codebuddy] panel state save failed:', String(result.error || ''))
+    },
     onSaveFailed: onPersistFailed,
   })
 

@@ -34,9 +34,21 @@ export function createHistoryAdapter({
   loadState,
   flushSkipsStreaming,
   onSaveResult = null,
+  onSaveFailed = null,
 }) {
   const cooldownGuard = createSaveCooldownGuard(500)
   const saveError = error => ({ ok: false, error: error?.message || String(error) })
+  let saveFailureReported = false
+  function reportSaveResult(result) {
+    onSaveResult?.(result)
+    if (result?.ok === false) {
+      if (saveFailureReported) return
+      saveFailureReported = true
+      onSaveFailed?.(String(result.error || ''))
+      return
+    }
+    saveFailureReported = false
+  }
 
   return {
     buildPanelState,
@@ -46,17 +58,17 @@ export function createHistoryAdapter({
       if (!force && cooldownGuard()) return
       try {
         const result = await saveState?.(payload)
-        onSaveResult?.(result)
+        reportSaveResult(result)
       } catch (error) {
-        onSaveResult?.(saveError(error))
+        reportSaveResult(saveError(error))
       }
     },
     saveSync(payload) {
       try {
         const result = saveStateSync?.(payload)
-        onSaveResult?.(result)
+        reportSaveResult(result)
       } catch (error) {
-        onSaveResult?.(saveError(error))
+        reportSaveResult(saveError(error))
       }
     },
     async loadRemote() {
@@ -77,7 +89,7 @@ function scoreRestoredChat(chat) {
   return (messagesCount * 1000) + (hasFile * 100) + updatedAt
 }
 
-function dedupeRestoredChats(chats) {
+export function dedupeRestoredChats(chats) {
   const byId = new Map()
   for (const chat of chats) {
     const key = String(chat?.id || '')
@@ -88,7 +100,7 @@ function dedupeRestoredChats(chats) {
   return Array.from(byId.values())
 }
 
-function getChatSortTime(chat) {
+export function getChatSortTime(chat) {
   const value = chat?.updatedAt || chat?.createdAt
   if (!value) return 0
   const time = new Date(value).getTime()
