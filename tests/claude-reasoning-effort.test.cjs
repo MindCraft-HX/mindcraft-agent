@@ -61,7 +61,7 @@ test('Claude settings, selectors and runtime expose the five SDK effort levels',
   const main = read('packages/agent/electron/claudeAgent.js')
   assert.match(main, /new Set\(\['low', 'medium', 'high', 'xhigh', 'max'\]\)/)
   assert.match(main, /^\s+effort,$/m)
-  assert.doesNotMatch(main, /effortRaw === 'max'|next\.effortLevel = 'xhigh'|s\.effortLevel = 'xhigh'/)
+  assert.doesNotMatch(main, /effortRaw === 'max'|requestedEffort === 'max'|next\.effortLevel = 'xhigh'|s\.effortLevel = 'xhigh'/)
 
   const sdkTypes = read('node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts')
   assert.match(sdkTypes, /type EffortLevel = 'low' \| 'medium' \| 'high' \| 'xhigh' \| 'max'/)

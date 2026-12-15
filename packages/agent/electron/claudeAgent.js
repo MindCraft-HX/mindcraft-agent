@@ -2068,9 +2068,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       selectedTier,
       tierModels,
       model: tierModels[selectedTier] || String(confGet('claudeModel', '')).trim() || null,
-      effortLevel: requestedEffort === 'max'
-        ? 'xhigh'
-        : (['low', 'medium', 'high', 'xhigh', 'max'].includes(requestedEffort) ? requestedEffort : 'medium'),
+      effortLevel: ['low', 'medium', 'high', 'xhigh', 'max'].includes(requestedEffort) ? requestedEffort : 'medium',
     }
   }
 
