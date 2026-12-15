@@ -105,13 +105,29 @@ export default {
   sessionKeyPrefix: 'antigravity-session-',
   runtimeField: '_antigravityRuntimeState',
   ipc: { query: '…', abort: '…', done: '…', message: '…', metrics: '…', activeRuns: '…', ensureSession: '…' },
-  runModes: [{ id: 'auto', labelKey: '…' }, { id: 'plan', labelKey: '…' }, { id: 'readonly', labelKey: '…' }],
-  defaultRunMode: 'auto',
+  runModes: [{ id: 'default', labelKey: '…' }, { id: 'accept-edits', labelKey: '…' }, { id: 'plan', labelKey: '…' }],
+  defaultRunMode: 'default',
+  reasoning: {
+    source: 'acp-runtime',
+    configOption: 'thought_level',
+    modelsOption: 'availableModels',
+  },
   capabilities: { images: true, approvals: false, plan: true, thought: true },
   i18nNamespace: 'antigravity',
   logTag: 'antigravity-stream',
 }
 ```
+
+**模式与 effort 必须各读各的声明**。`CliAgentPanelShell` 只负责渲染 profile 给出的档位、当前值与更新事件，不得在内置模板里放一份三家共用的 run mode / effort 列表，也不得用其它 provider 的缺省值兜底：
+
+| provider | run mode / 权限档位声明 | thinking / effort 档位声明 |
+|---|---|---|
+| Claude Code | `edit_automatically` / `plan_mode` | 静态声明 `low` / `medium` / `high` / `xhigh` |
+| Codex | 不复用 Claude 的 run mode；独立声明 `sandboxModes: ['read-only', 'danger-full-access']` | 基础档位为 `minimal` / `low` / `medium` / `high` / `xhigh`；支持时按 Codex CLI 版本能力扩展 `max` / `ultra`，不得改由 Claude 的列表驱动 |
+| WorkBuddy | `readonly` / `auto` | 没有该能力：`effortOptions: []`，壳不渲染 effort 选择器 |
+| Antigravity | `default` / `accept-edits` / `plan`，不展示 `auto` | **不写死**：`source: 'acp-runtime'`，从 `session/new` / `session/load` 与 `config_option_update` 的 `configOptions.thought_level` 和 `availableModels` 读取；模型切换后按当前模型重新计算可选值 |
+
+静态列表只描述该 provider 当前已支持的能力，新增模型导致能力变化时应改对应 provider 的声明或运行时解析，而不是改共享壳。ACP 数据未就绪时选择器显示加载态或禁用；空列表不猜测、不回退到 Codex / Claude 档位。运行态、profile 与主进程注册项的 `runMode.default` 要有单一映射关系，T2/T3 应断言各 provider 的档位集合互不被覆盖。
 
 ### 3.4 设置页（R5）
 
@@ -122,11 +138,11 @@ export default {
 目标态是参数化工厂各一行：
 
 ```js
-createTabAdapter({ sessionPrefix: 'antigravity-session-', runtimeField: '_antigravityRuntimeState', abort: (id) => window.electronAPI.antigravityAgentAbort(id), defaults: { runMode: 'auto' } })
-createHistoryAdapter({ loadState, saveState, saveStateSync, runtimeField })
+createTabAdapter({ sessionPrefix: 'antigravity-session-', abort: (id) => window.electronAPI.antigravityAgentAbort(id), defaults: { runMode: 'default' } })
+createHistoryAdapter({ buildPanelState, normalizeMessages, applyProjects, loadState, saveState, saveStateSync, flushSkipsStreaming: true })
 ```
 
-现状是每家一个命名工厂（`createClaudeTabAdapter` / `createCodexTabAdapter` / `createCodebuddyTabAdapter`，history 同理），只差前缀和 IPC 名。
+现状已有 `createTabAdapter` / `createHistoryAdapter` 通用工厂；六个旧命名工厂仅作为 `@deprecated` 兼容配置别名保留，面板实际切换留给面板壳阶段。history 工厂收敛保存冷却、异常边界、加载回退与结果通知，序列化和恢复策略仍按 provider 注入。
 
 ### 3.6 i18n（R7）
 
@@ -332,19 +348,19 @@ dep 有两个来源：注册项的 `orchestration.deps: () => dep`（惰性，�
 | `jsonlHeadSummary`（头部摘要 + 缓存） | `electron/shared/` | `codebuddy/sessionScan.js` 的头读与 LRU | **已有**：WorkBuddy 已消费 |
 | ACP 客户端 | `electron/shared/acp/` | — | 待建（Antigravity 需要） |
 | stream-json transport 骨架 | `electron/shared/` | `codex/cliTransport.js`、`codebuddy/cliTransport.js` 的公共部分 | **已有**：WorkBuddy 已消费；Codex 待 P0.5f |
-| `createAgentStreamComposable` | `agentCommon/composables/` | `useCodexAgentStream`、`useCodebuddyAgentStream` | 待建 |
-| 历史水合对位 | `agentCommon/utils/` | `codebuddyHistoryHydration.mjs`、codeX 面板里的内联版 | 待建 |
-| `ProjectTabs`、`HistorySidebar`、`MessageList` | `agentCommon/components/` | 现在只在 codeX 目录，codeBuddy 跨目录借用 | 待建（上提） |
-| `CliAgentPanelShell` + profile | `agentCommon/components/` | `codeX/index.vue`、`codeBuddy/index.vue` 的公共部分 | 待建 |
-| 参数化的 tab / history adapter 工厂 | `agentCommon/composables/` | 六个命名工厂 | 待建 |
+| `createAgentStreamComposable` | `agentCommon/composables/` | `useCodexAgentStream`、`useCodebuddyAgentStream` | **已有**：WorkBuddy 已消费；Codex 因 compact / metrics / 文件预览 / proxy 耦合本期保持原样，理由见 12.6 |
+| 历史水合对位 | `agentCommon/utils/historyHydration.mjs` | `codebuddyHistoryHydration.mjs` | **已有**：按未接收标记与裁剪提示字段参数化，WorkBuddy 原路径保留兼容；Codex 分页挂载不同构，不强复用 |
+| `ProjectTabs`、`HistorySidebar`、`MessageList` | `agentCommon/components/` | 原来只在 codeX 目录，codeBuddy 跨目录借用 | **已有（上提）**：消息依赖闭包一并上提，codeX 原路径兼容，WorkBuddy 已切换 |
+| `CliAgentPanelShell` + profile | `agentCommon/components/` | `codeX/index.vue`、`codeBuddy/index.vue` 的公共部分 | 待建（后续面板壳阶段；profile 契约见 3.3） |
+| 参数化的 tab / history adapter 工厂 | `agentCommon/composables/` | 六个命名工厂 | **已有**：旧名仅为 `@deprecated` 配置别名，面板调用切换留面板壳阶段 |
 | provider 注册项与通道组工厂 | `electron/providers/` | 四组手写字面量、逐方法 preload、逐家入口挂载 | 待建 |
 
 ## 7. 护航测试
 
 | ID | 测试 | 断言什么 | 现状 |
 |---|---|---|---|
-| T1 | `provider-architecture-boundary` | `agentCommon/**`、`electron/shared/**`、`packages/agent/shared/**` 不 import 任何 provider 目录；provider 目录之间不互相 import；共享设施的文件名与导出名不含 provider 名；`electron/providers/` 的注册项只引用自己 provider 的实现 | **已有（基线模式）**：`tests/provider-architecture-boundary.test.mjs`。真 AST 解析（vue/compiler-sfc + @babel/parser），覆盖 .vue script 块与模板组件引用；断言「实际缺口 == 已知基线」，新缺口报错、缺口消除提示缩小基线。基线见第 12 节（16 条跨 provider 引用 + 7 个命名缺口文件；`electron/providers/` 按设计以 provider 命名，登记为命名规则的豁免） |
-| T2 | `provider-capability-matrix` | 对注册表里每个 provider，H1–H22 每项都有接入点；`descriptionKey` 与面板引用的 i18n key 两种语言都存在；图标类有定义 | **已有（基线模式）**：`tests/provider-capability-matrix.test.mjs`。优先行为断言（真加载模块、调用校验函数、mock ipcRenderer 执行 preload 桥、探针替换 agent 的 setup/reset 后经注册项调用）；基线 4 项，见第 12 节。H7 的 dep 注册与 H10 仍是文本断言，随各自表驱动化升级；H16 已升级为注册声明行为断言，端到端桩解析由 T3 覆盖 |
+| T1 | `provider-architecture-boundary` | `agentCommon/**`、`electron/shared/**`、`packages/agent/shared/**` 不 import 任何 provider 目录；provider 目录之间不互相 import；共享设施的文件名与导出名不含 provider 名；`electron/providers/` 的注册项只引用自己 provider 的实现 | **已有（基线模式）**：`tests/provider-architecture-boundary.test.mjs`。真 AST 解析（vue/compiler-sfc + @babel/parser），覆盖 .vue script 块与模板组件引用；断言「实际缺口 == 已知基线」，新缺口报错、缺口消除提示缩小基线。基线见第 12 节（3 条跨 provider 引用 + 5 个命名缺口文件；`electron/providers/` 按设计以 provider 命名，登记为命名规则的豁免；`@deprecated` 兼容别名不作为有效共享 API 计缺口） |
+| T2 | `provider-capability-matrix` | 对注册表里每个 provider，H1–H22 每项都有接入点；`descriptionKey` 与面板引用的 i18n key 两种语言都存在；图标类有定义 | **已有（基线模式）**：`tests/provider-capability-matrix.test.mjs`。优先行为断言（真加载模块、调用校验函数、mock ipcRenderer 执行 preload 桥、探针替换 agent 的 setup/reset 后经注册项调用）；基线 0 项，见第 12 节。H7 的 dep 注册与 H10 仍是文本断言，随各自表驱动化升级；H16 已升级为注册声明行为断言，端到端桩解析由 T3 覆盖 |
 | T3 | `provider-stub-registration` | 在测试里注册一个桩 provider（假的可执行文件），断言 H4–H19 自动生效、平台文件没有被改动 | **已有（基线模式）**：`tests/provider-stub-registration.test.cjs`。桩 provider（`stubprobe`，CLI 型，可执行文件不存在）只在独立子进程里注册，测试进程与其它测试文件读到的仍是内建三家。两部分：**A** 26 项行为探测，覆盖 H1 H3 H4 H5 H6 H7 H8 H9 H12 H13 H14 H15 H16 H17 H18 H19 H20（mock ipcMain/ipcRenderer、真调 `registerAgentIPCs`、真跑面板的 `sendRow` / `deleteRow`、真实桩转录纳入首页今日与趋势等）；**B** 对 25 个平台文件做 AST 级静态扫描（含 .vue 模板表达式），9 个文件保持零字面量，16 个文件的剩余硬编码按处数与指纹登记为基线。未派生的能力（H10、H11）登记为缺口，修掉后测试提示改为硬断言。变异验证 4 项通过。基线见第 12.7 节 |
 | T4 | `ipc-channel-registry`（扩展） | 全部通道组都参与 preload / main 对等与去重扫描 | **已有**：P0.5a 起 alternation 覆盖 `CLAUDE\|CODEX\|CODEBUDDY\|CORE` 四组 |
 | T5 | preload 桥 parity | 桥的方法与通道组一一对应，mock 与真实 preload 一致 | 部分已有：新 provider 的声明式桥由 T3 的 H5 覆盖（通道组工厂与声明式桥另有单测 `provider-channel-groups`）；内建三家的手写桥未迁移 |
@@ -355,6 +371,8 @@ dep 有两个来源：注册项的 `orchestration.deps: () => dep`（惰性，�
 「被收敛 provider 的既有测试文件零改动通过」是 P0.5 每一步的门禁。例外只有一种：断言里锁了手写分支**原文**的测试（例如 `shared-settings-provider-notification.test.mjs` 锁定白名单表达式、`agent-registry-contract` 断言恰好 3 个）。这类测试在表驱动化之后必然要改，改法是放宽为行为断言，逐个登记、单独提交，不算绕过。
 
 P0.5c 登记的契约升级（每个一处单独提交，提交信息注明「契约升级」）：`agent-registry-contract`（不再断言数量）、`shared-settings-provider-notification`（白名单表达式 → 真跑 `notifyProviderActivated`）、`orchestration-wiring-contract`（H17/H18、编排核心上提后的路径与 chatKey 前缀、插队报错文案 → 行为断言）、`provider-capability-matrix`（T2 矩阵改经注册表做行为断言）、`codehub-session-index-loader`、`workbench-workspace-access`，以及 `codebuddy-agent-resume`（按路径 stub 的编排器位置跟随模块上提，断言未动）。
+
+P0.5d 的契约升级为单独提交 `0bef36f`：8 个模板 / i18n / 文件链接测试文件只把实现读取路径从 codeX 改到 agentCommon，模板、CSS、品牌默认值与 `agentKey` 行为断言未改；其余既有测试文件零改动。
 
 T1/T2/T3 的基线机制：三道测试都内置「已知缺口基线」，断言实际缺口集合与基线完全一致。新增缺口立即失败并报出位置；缺口被修掉同样失败，提示把基线同步缩小——基线只减不增，不会被人遗忘。`PROVIDER_GAP_REPORT=1 node --test tests/provider-architecture-boundary.test.mjs tests/provider-capability-matrix.test.mjs tests/provider-stub-registration.test.cjs` 可打印当前缺口清单用于对账（T3 加 `=all` 时逐行列出全部硬编码）。
 
@@ -402,11 +420,11 @@ T1/T2/T3 的基线机制：三道测试都内置「已知缺口基线」，断�
 | 编排器 | **已有**：编排核心上提为 `electron/shared/orchestrator.js`，provider 表、回退池、前缀表、新建前缀、启动窗口、返回形状、run_mode、interrupt、zod enum、工具描述全部从注册项派生；dep 可由注册项惰性提供 | 从注册项派生 | P0.5c |
 | 横向能力 | **已派生**：生产入口、providerStorage、db 枚举、会话索引、会话库、标题提取通用路径、用量归一、共享设置通知、编排面板、活动项目登记、首页用量。**未派生**：导入导出、ccSwitch | 遍历注册项 | P0.5c；余项见 12.7 |
 | 环境探测、help 解析、panel state、secretMask | 各家一份 | 共享设施 | P0.5b |
-| 流式 composable、历史对位、面板壳、设置页环境检测块 | 各家一份；codeBuddy 跨目录借用 codeX | 共享设施 | P0.5d |
-| 架构契约测试 | **已有（基线模式）**：T1，16 条跨 provider 引用 + 7 个命名缺口文件登记在基线（P0.5c 清零 B1/B2）；`electron/providers/` 登记为命名豁免并守住「注册项只引用自己 provider 的实现」 | T1 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
-| 同级能力覆盖测试 | **已有（基线模式）**：T2，4 项能力缺口登记在基线（P0.5c 解决 C1）；H7 的 dep 注册与 H10 仍是文本断言，H16 已升级为行为断言 | T2 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
+| 流式 composable、历史对位、面板组件、adapter | **已有共享设施**：WorkBuddy 已消费；codeX 原路径保留兼容。`CliAgentPanelShell` 与设置页环境检测块待建，Codex 流式内核与 adapter 调用切换留后续 | 共享设施 + provider profile | P0.5d 第一部分已完成；壳见 P0.5e/f |
+| 架构契约测试 | **已有（基线模式）**：T1，3 条跨 provider 引用（B3–B5）+ 5 个命名缺口文件登记在基线；WorkBuddy → codeX 已清零，N1/N2 已清零，N3 旧兼容文件仍在；`electron/providers/` 登记为命名豁免并守住「注册项只引用自己 provider 的实现」 | T1 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
+| 同级能力覆盖测试 | **已有（基线模式）**：T2，能力缺口 0 项（P0.5c 解决 C1，P0.5d 解决 C2–C5）；H7 的 dep 注册与 H10 仍是文本断言，H16 已升级为行为断言 | T2 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
 | 桩 provider 测试 | **已有（基线模式）**：T3，26 项能力探测全绿；2 项未派生能力与 16 个平台文件的剩余硬编码登记在基线 | T3 基线清零 | P0.5c |
-| CodeBuddy | 自成一套，跨目录引用 codeX 10 个文件 | 消费标准设施 | P0.5e |
+| CodeBuddy | 对 codeX 的跨目录引用已清零；已消费共享 utils、流式内核、历史对位与三个面板组件 | 消费标准设施 | P0.5e（面板壳与真实冒烟） |
 | Codex | 与 CodeBuddy 重复的 CLI 型骨架 | 消费标准设施（深度见方案文档） | P0.5f |
 | Claude Code | SDK 型，自成一套 | 不动，纳入 T2 矩阵 | — |
 
@@ -420,7 +438,7 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线；P0.5c（20
 
 现状为零，基线为空，必须保持为零。
 
-### 12.2 T1-b：provider 目录互相 import（16 条 import 语句）
+### 12.2 T1-b：provider 目录互相 import（3 条 import 语句）
 
 | # | 方向 | 来源文件：行 | 引用目标 | 清零阶段 |
 |---|---|---|---|---|
@@ -428,33 +446,33 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线；P0.5c（20
 | B2 | codebuddy → claude | `packages/agent/electron/codebuddyAgent.js:76` | 同上 | **已清零（P0.5c）**，同上 |
 | B3 | codex → claude | `packages/agent/src/components/codex/index.vue:295` | `claudeCode/components/ManagePlugins.vue` | P5（随「Claude 面板是否纳入壳」决策，方案 5.3 第 1/8 项） |
 | B4 | codex → claude | `packages/agent/src/components/codex/index.vue:296` | `claudeCode/components/ManageSkills.vue` | P5 |
-| B5 | codex → claude | `packages/agent/src/components/codex/components/messages/ToolMessageCard.vue:65` | `claudeCode/components/messages/tools/ToolAgent.vue` | P5 |
-| B6–B13 | codebuddy → codex | `packages/agent/src/components/codeBuddy/index.vue:235,236,237,262,286,288,297,300` | codeX 的 `ProjectTabs.vue` / `HistorySidebar.vue` / `messages/MessageList.vue` / `queuedInputFlush.mjs` / `sessionRouting.mjs` / `toolNameMatchers.mjs` / `codexMetricsMerge.mjs` / `visibleUserMessages.mjs` | P0.5d（组件与 utils 上提 agentCommon） |
-| B14–B15 | codebuddy → codex | `codeBuddy/composables/useCodebuddyAgentStream.js:5,6` | `sessionRouting.mjs`、`functionCallToolPreview.mjs` | P0.5d |
-| B16 | codebuddy → codex | `codeBuddy/composables/useCodebuddyHistory.js:5` | `visibleUserMessages.mjs` | P0.5d |
-| B17 | codebuddy → codex | `codeBuddy/utils/codebuddyHistoryEvents.mjs:1` | `functionCallToolPreview.mjs` | P0.5d |
-| B18 | codebuddy → codex | `codeBuddy/utils/codebuddyHistoryHydration.mjs:1` | `visibleUserMessages.mjs` | P0.5d |
+| B5 | codex → claude | `packages/agent/src/components/codex/components/messages/ToolMessageCard.vue:7` | `claudeCode/components/messages/tools/ToolAgent.vue` | P5；P0.5d 共享 ToolMessageCard 改为 `toolAgentComponent` 注入，codeX 兼容层保留这条原有跨目录引用 |
+| B6–B13 | codebuddy → codex | `packages/agent/src/components/codeBuddy/index.vue:235,236,237,262,286,288,297,300` | codeX 的 `ProjectTabs.vue` / `HistorySidebar.vue` / `messages/MessageList.vue` / `queuedInputFlush.mjs` / `sessionRouting.mjs` / `toolNameMatchers.mjs` / `codexMetricsMerge.mjs` / `visibleUserMessages.mjs` | **已清零（P0.5d）**：组件、消息依赖闭包与 utils 上提 agentCommon，WorkBuddy 全部改引共享路径，codeX 原路径保留兼容 |
+| B14–B15 | codebuddy → codex | `codeBuddy/composables/useCodebuddyAgentStream.js:5,6` | `sessionRouting.mjs`、`functionCallToolPreview.mjs` | **已清零（P0.5d）**：先改引共享 utils，随后流式 composable 改消费 `createAgentStreamComposable` |
+| B16 | codebuddy → codex | `codeBuddy/composables/useCodebuddyHistory.js:5` | `visibleUserMessages.mjs` | **已清零（P0.5d）** |
+| B17 | codebuddy → codex | `codeBuddy/utils/codebuddyHistoryEvents.mjs:1` | `functionCallToolPreview.mjs` | **已清零（P0.5d）** |
+| B18 | codebuddy → codex | `codeBuddy/utils/codebuddyHistoryHydration.mjs:1` | `visibleUserMessages.mjs` | **已清零（P0.5d）**：历史水合整体上提为参数化工厂，原模块为 WorkBuddy 配置兼容层 |
 
-注：盘点记录（inventory.md）只列了渲染端 codeBuddy → codeX 的 10 个文件与 codeX → claudeCode 的 3 处；T1 实测新增发现主进程 B1/B2 两条（codexAgent / codebuddyAgent 反向 require claude 的编排器）。codeBuddy → codeX 涉及 10 个目标文件、13 条 import 语句（部分文件被多处引用）。P0.5c 清零 B1/B2 后基线为 B3–B18 共 16 条（18 条 / 16 个目标文件 → 16 条 / 14 个目标文件）。
+注：盘点记录（inventory.md）只列了渲染端 codeBuddy → codeX 的 10 个文件与 codeX → claudeCode 的 3 处；T1 实测新增发现主进程 B1/B2 两条（codexAgent / codebuddyAgent 反向 require claude 的编排器）。P0.5c 清零 B1/B2，P0.5d 清零 B6–B18；当前基线只剩 B3–B5 三条 codex → claude 引用，WorkBuddy → codeX 为零。
 
-### 12.3 T1-c：共享设施命名带 provider 名（7 个文件）
+### 12.3 T1-c：共享设施命名带 provider 名（5 个文件）
 
 | # | 文件 | 缺口 | 清零阶段 |
 |---|---|---|---|
-| N1 | `agentCommon/composables/tabProviderAdapter.mjs` | 导出名 `createClaudeTabAdapter` / `createCodexTabAdapter` / `createCodebuddyTabAdapter` | P0.5d（参数化工厂取代） |
-| N2 | `agentCommon/composables/historyProviderAdapter.mjs` | 导出名 `createClaudeHistoryAdapter` / `createCodexHistoryAdapter` / `createCodebuddyHistoryAdapter` | P0.5d |
-| N3 | `agentCommon/utils/codexEmptyDraft.cjs` / `.mjs` | 文件名带 codex；导出名 `isDefaultCodexDraftTitle` / `isMeaningfulCodexLocalDraft` / `isEmptyCodexLocalDraft` | P0.5d（随 codeX utils 上提一并改名） |
+| N1 | `agentCommon/composables/tabProviderAdapter.mjs` | 导出名 `createClaudeTabAdapter` / `createCodexTabAdapter` / `createCodebuddyTabAdapter` | **已清零（P0.5d）**：新增 `createTabAdapter`，旧名仅为 `@deprecated` 配置别名；T1 只对显式废弃别名豁免，新增有效 provider 导出仍报错 |
+| N2 | `agentCommon/composables/historyProviderAdapter.mjs` | 导出名 `createClaudeHistoryAdapter` / `createCodexHistoryAdapter` / `createCodebuddyHistoryAdapter` | **已清零（P0.5d）**：新增 `createHistoryAdapter`，策略与 IPC 参数化，旧名仅为 `@deprecated` 配置别名 |
+| N3 | `agentCommon/utils/codexEmptyDraft.cjs` / `.mjs` | 文件名带 codex；导出名 `isDefaultCodexDraftTitle` / `isMeaningfulCodexLocalDraft` / `isEmptyCodexLocalDraft` | **部分完成（P0.5d）**：通用 `localDraft.cjs/.mjs` 与通用导出名已落地，渲染端已切换，旧导出名标为 `@deprecated`；但主进程 `electron/providers/codex.js` 仍 require 旧 CJS 路径，本期禁止改主进程，因此两个旧文件保留，N3 文件名缺口未清零 |
 | N4 | `packages/agent/shared/providerModelGuard.cjs` / `.mjs` | 导出名 `CLAUDE_MODEL_TIERS` / `CODEX_MODEL_SLOT_FALLBACKS` / `buildCodexActiveModelSet` / `resolveClaudeSessionModel` / `resolveCodexSessionModel` | **未清零**：原计划 P0.5c 按注册项派生，本轮未做，待排期 |
 | N5 | `packages/agent/shared/ipcChannels.js` | 导出名 `CLAUDE_CHANNELS` / `CODEX_CHANNELS` / `CODEBUDDY_CHANNELS`（每组一个命名导出的手写结构） | P0.5c 通道组工厂落地后保留既有常量名作兼容别名（改名破坏 preload fallback 与既有契约），届时重新评估。**现状**：工厂已落地，三个常量名按本条保留；既有三组的通道名字面量另登记在 12.7 |
 
 豁免（P0.5c 登记）：`packages/agent/electron/providers/` 的注册项按设计以 provider 命名（文件名即 id，见 4.1）。T1 把这个目录登记为命名规则（c 项）的豁免，并作为交换守住一条真实边界——注册项之间不互相引用，注册项只引用自己 provider 的实现。豁免只对这个目录生效：共享设施目录里出现以 provider 命名的文件仍由 c 项报出。
 
-### 12.4 T2：能力覆盖缺口（4 项）
+### 12.4 T2：能力覆盖缺口（0 项）
 
 | # | provider | 能力项 | 缺口 | 清零阶段 |
 |---|---|---|---|---|
 | C1 | codeBuddy | H18 活动项目登记通道 | **已解决（P0.5c）**：`codeHub/index.vue` 的 `noteActiveOrchestratorProject` 改为按渲染端注册表的 `orchestration.activeProject` 声明决定是否登记、登记到哪个 API；codeBuddy 在注册表定义里显式声明 `activeProject: false`（保持既有行为：不登记，避免错登记到别家路由）。T2 把「显式 false」视为已登记的设计决策，不再计为缺口。原缺口：`CODEBUDDY_CHANNELS` 无 `ORCHESTRATE_ACTIVE_PROJECT`，preload 无 `codebuddyOrchestratorNoteActiveProject`，`noteActiveOrchestratorProject` 只认 claudeCode / codex | 已解决 |
-| C2–C5 | codex | H21 i18n | `codeX/components/HistorySidebar.vue:9,126` 引用 `agent.refreshList` / `agent.rename`，实际词条在 `chat.refreshList` / `chat.rename`（双语都错配，悬浮提示 fallback 显示 key 原文）。codeBuddy 跨目录借用同一组件，同样受影响，但缺口归属组件所在的 codex | P0.5d（组件上提时修 key） |
+| C2–C5 | codex | H21 i18n | **已清零（P0.5d）**：HistorySidebar 改用双语已有的 `chat.refreshList` / `chat.rename`，组件随后上提 agentCommon；`history-sidebar-i18n.test.mjs` 在共享路径继续防回归，T2 基线为空 | 已解决（提交 41432f9） |
 
 ### 12.5 P0.5a 顺带修补的既有缺口（已清零）
 
@@ -473,6 +491,16 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线；P0.5c（20
 | `conversationLog`、`jsonlHeadSummary`、stream-json transport 骨架 | **已清零**：设施与单测落地；WorkBuddy 已消费后两者，`conversationLog` 本阶段不接 provider |
 | T1/T2 测试基线 | **无需调整**：上述收敛不消除 12.2–12.4 已登记的跨 provider 引用、共享命名或横向能力缺口；对账未新增缺口 |
 | WorkBuddy 行为保持 | **通过**：既有 27 个测试文件零改动，381 个用例全绿；8 个共享设施新测试文件覆盖参数化行为并完成变异验证 |
+
+**P0.5d 渲染端设施对账（第一部分，不含 CliAgentPanelShell）**
+
+- 通用 utils、流式内核、历史水合、tab/history 工厂与面板组件均已落地；WorkBuddy 对 codeX 的 13 条 import 全部清零，codeX 原路径保留兼容。
+- 流式工厂参数化运行态、工具 handler、系统消息扩展、done 绑定、错误文案与日志标签。Codex 的 compact / metrics / fileStat / 文件预览 / Chat-Completions proxy 副作用与 WorkBuddy 不同，且部分分支缺 characterization 覆盖，本期不强抽，`useCodexAgentStream.js` 保持原样。
+- Codex 历史是分页窗口替换 + 分片挂载，没有 WorkBuddy 的用户轮次后缀对位、`disk_behind` 与流扣留回放；两者不同构，本期只上提 WorkBuddy 这份并按 UI 标记参数化。
+- 变异验证覆盖 utils 回退引用、流式工厂断开、历史对位失效、deprecated 别名失效、i18n key 回退与 WorkBuddy 组件回退，均被对应测试准确报出。
+- WorkBuddy + Codex 相关测试实跑 696 条，694 通过；剩余 2 条为重构前已复现的 `codex-apply-patch-preview.test.mjs` 失败（该文件不在常规两道测试门禁中），没有新增失败。组件模板聚焦套件 123/123。
+- 全量门禁：npm test 1218 + 500 条通过（合计 1718，0 失败，1 跳过）；contract 185 个文件 1492/1492；build 通过。
+- 提交：`cf94c8c`、`4d93c8a`、`bd897ab`、`d7f794b`、`41432f9`、`ff38d89`、`0bef36f`（8 个路径锁定型测试文件的契约升级）。
 
 ### 12.7 T3：未派生的能力与平台文件的剩余硬编码
 
