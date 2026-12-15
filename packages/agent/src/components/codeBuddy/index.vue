@@ -231,7 +231,7 @@ function focusChatInput() {
 }
 const isReady = ref(false)
 
-// 组件（复用 codeX 面板件与 agentCommon 共享件）
+// 组件（复用 agentCommon 共享件）
 import ProjectTabs from '../codeX/components/ProjectTabs.vue'
 import HistorySidebar from '../codeX/components/HistorySidebar.vue'
 import MessageList from '../codeX/components/messages/MessageList.vue'
@@ -259,7 +259,7 @@ import {
   hasAgentStatusBarSnapshot,
   useAgentMetricsController,
 } from '../agentCommon/composables/useAgentMetricsController.js'
-import { canFlushQueuedInputTarget, resolveQueuedInputFlushTarget, shouldQueueRejectedCodexInput } from '../codeX/utils/queuedInputFlush.mjs'
+import { canFlushQueuedInputTarget, resolveQueuedInputFlushTarget, shouldQueueRejectedInput as shouldQueueRejectedCodexInput } from '../agentCommon/utils/queuedInputFlush.mjs'
 import {
   applyCodebuddyMetrics,
   markCodebuddyAbortRequested,
@@ -283,21 +283,21 @@ import {
   isCodebuddyHistoryCropped,
   mergeOlderDiskHistory,
 } from './utils/codebuddyHistoryHydration.mjs'
-import { findChatBySessionId } from '../codeX/utils/sessionRouting.mjs'
+import { findChatBySessionId } from '../agentCommon/utils/sessionRouting.mjs'
 import { resolveCodebuddySendRejection } from './utils/sendRejectionModel.mjs'
 import {
-  isCodeXEditToolName,
-  isCodeXReadToolName,
-  isCodeXWriteToolName,
-} from '../codeX/utils/toolNameMatchers.mjs'
+  isEditToolName,
+  isReadToolName,
+  isWriteToolName,
+} from '../agentCommon/utils/toolNameMatchers.mjs'
 
 // Shared composables
 import { useScrollBottom } from '../agentCommon/composables/useScrollBottom.js'
 import { useImageAttachments } from '../agentCommon/composables/useImageAttachments.js'
-import { mergeCodexMetrics, areCodexMetricsEquivalent } from '../codeX/utils/codexMetricsMerge.mjs'
+import { mergeAgentMetrics, areAgentMetricsEquivalent } from '../agentCommon/utils/agentMetricsMerge.mjs'
 import { attachTurnTokensToLastRenderableMessage, hasMeaningfulTurnTokens } from '../agentCommon/utils/turnTokensAttachment.mjs'
 import { useClaudeThemeStore } from '../../stores/claudeTheme.js'
-import { countVisibleCodexUserMessages, isVisibleCodexUserMessage } from '../codeX/utils/visibleUserMessages.mjs'
+import { countVisibleUserMessages, isVisibleUserMessage } from '../agentCommon/utils/visibleUserMessages.mjs'
 import { resolveToolMeta, resolveToolLabel, resolveToolIconKey } from '../agentCommon/tools/toolMeta.js'
 import { safeIpcPayload, stripSystemContextTags as stripSystemContextTagsShared } from '../agentCommon/utils/helpers.js'
 import { playDoneSound } from '../agentCommon/utils/playDoneSound.js'
@@ -530,10 +530,10 @@ const projectTabSummaries = computed(() => {
 })
 
 // Tool helpers（共享 toolMeta + codeX 匹配器：归一协议同构）
-function isWriteTool(name) { return isCodeXWriteToolName(name) }
-function isEditTool(name) { return isCodeXEditToolName(name) }
+function isWriteTool(name) { return isWriteToolName(name) }
+function isEditTool(name) { return isEditToolName(name) }
 function isBashTool(name) { return ['shell', 'bash', 'execute', 'command_execution', 'powershell'].includes((name || '').toLowerCase()) }
-function isReadTool(name) { return isCodeXReadToolName(name) }
+function isReadTool(name) { return isReadToolName(name) }
 
 function toolIcon(name) {
   return resolveToolIconKey(name)
@@ -865,7 +865,7 @@ function updateScrollPrevFromScroll(el) {
 function updateScrollPrevBtn() {
   const tab = activeTab.value
   if (!tab) { showScrollPrevBtn.value = false; scrollPrevCurrentId = null; return }
-  const userCount = countVisibleCodexUserMessages(tab.messages)
+  const userCount = countVisibleUserMessages(tab.messages)
   if (userCount <= 1) { showScrollPrevBtn.value = false; scrollPrevCurrentId = null; return }
   showScrollPrevBtn.value = true
 }
@@ -1472,7 +1472,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
     }))
   const queuedInputMessageId = isQueuedFlush ? tab._queuedInputMessageId : null
   const existingQueuedUserMsg = queuedInputMessageId
-    ? tab.messages.find(m => m.id === queuedInputMessageId && isVisibleCodexUserMessage(m))
+    ? tab.messages.find(m => m.id === queuedInputMessageId && isVisibleUserMessage(m))
     : null
   const userMsg = existingQueuedUserMsg || {
     id: nextMsgId(),
@@ -1486,7 +1486,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
     trimMessages(tab, true)
     tab.messages.push(userMsg)
     // 首条消息自动命名（已命名会话——扫描标题/历史恢复/手动改名——不覆盖）
-    if (countVisibleCodexUserMessages(tab.messages) === 1 && !tab._userRenamed && (!tab.name || tab.name === t('chat.newChat'))) {
+    if (countVisibleUserMessages(tab.messages) === 1 && !tab._userRenamed && (!tab.name || tab.name === t('chat.newChat'))) {
       tab.name = text ? text.slice(0, 24) + (text.length > 24 ? '…' : '') : (fileAttachments.length ? fileAttachments.map(f => f.name).join(', ') : undefined)
     }
     touchChatUpdatedAt(tab)
@@ -1646,8 +1646,8 @@ const {
   stopMetricsTimer,
   startMetricsTimer,
 } = useAgentMetricsController({
-  mergeMetrics: mergeCodexMetrics,
-  areMetricsEquivalent: areCodexMetricsEquivalent,
+  mergeMetrics: mergeAgentMetrics,
+  areMetricsEquivalent: areAgentMetricsEquivalent,
 })
 
 function syncCodexFooterTurnTokens(tab, metrics, { replace = false } = {}) {
@@ -1778,7 +1778,7 @@ function filterCodebuddySystemMessages(messages) {
       const hasAttachment = Array.isArray(m?.content) && m.content.some(b =>
         (b?.type === 'image' && b.source) || (b?.type === 'file' && b.source))
       if (!text && !hasAttachment) return false
-      if (!isVisibleCodexUserMessage(m)) return false
+      if (!isVisibleUserMessage(m)) return false
     }
     return true
   })

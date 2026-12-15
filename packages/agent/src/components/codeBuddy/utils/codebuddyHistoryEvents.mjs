@@ -1,4 +1,4 @@
-import { buildFunctionCallToolState } from '../../codeX/utils/functionCallToolPreview.mjs'
+import { buildFunctionCallToolState } from '../../agentCommon/utils/functionCallToolPreview.mjs'
 
 /**
  * CodeBuddy 历史事件 → UI 消息映射（P2 批次 B）。

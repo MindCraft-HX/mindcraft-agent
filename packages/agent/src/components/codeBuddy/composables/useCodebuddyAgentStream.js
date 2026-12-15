@@ -2,8 +2,8 @@ import { nextTick } from 'vue'
 import { shouldNotifyOnTaskDone } from '../../agentCommon/utils/taskDoneNotification.mjs'
 import { applyToolResult } from '../../agentCommon/utils/helpers.js'
 import { sortChatsByRecencyInPlace } from '../../agentCommon/utils/chatRecency.mjs'
-import { findChatBySessionId } from '../../codeX/utils/sessionRouting.mjs'
-import { buildFunctionCallToolState } from '../../codeX/utils/functionCallToolPreview.mjs'
+import { findChatBySessionId } from '../../agentCommon/utils/sessionRouting.mjs'
+import { buildFunctionCallToolState } from '../../agentCommon/utils/functionCallToolPreview.mjs'
 import {
   markCodebuddyDone,
   markCodebuddyAbortRequested,

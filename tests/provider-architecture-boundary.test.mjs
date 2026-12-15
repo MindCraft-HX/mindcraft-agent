@@ -308,7 +308,7 @@ const gaps = (() => {
 const BASELINE = {
   // a. 共享目录 → provider 目录：现状为零，必须保持为零。
   sharedToProvider: [],
-  // b. provider 目录互相 import。共 16 条 import 语句、14 个被引用的目标文件。
+  // b. provider 目录互相 import。P0.5d utils 上提后剩 6 条 import 语句。
   //    （P0.5c 已清零 B1/B2：编排核心上提为 electron/shared/orchestrator.js，
   //    codex / codebuddy 不再反向引用 claude/。）
   crossProvider: [
@@ -317,21 +317,10 @@ const BASELINE = {
     "codex → claude: packages/agent/src/components/codex/index.vue:295 import '../claudeCode/components/ManagePlugins.vue'（packages/agent/src/components/claudeCode/components/ManagePlugins.vue）",
     "codex → claude: packages/agent/src/components/codex/index.vue:296 import '../claudeCode/components/ManageSkills.vue'（packages/agent/src/components/claudeCode/components/ManageSkills.vue）",
     "codex → claude: packages/agent/src/components/codex/components/messages/ToolMessageCard.vue:65 import '../../../claudeCode/components/messages/tools/ToolAgent.vue'（packages/agent/src/components/claudeCode/components/messages/tools/ToolAgent.vue）",
-    // ── codeBuddy → codeX：面板与 composable 借用 10 个文件。
-    //    清零阶段：P0.5d（ProjectTabs/HistorySidebar/MessageList 与 codeX utils 上提 agentCommon）。
+    // ── codeBuddy → codeX：剩余 3 个面板组件，待组件上提。
     "codebuddy → codex: packages/agent/src/components/codeBuddy/index.vue:235 import '../codeX/components/ProjectTabs.vue'（packages/agent/src/components/codeX/components/ProjectTabs.vue）",
     "codebuddy → codex: packages/agent/src/components/codeBuddy/index.vue:236 import '../codeX/components/HistorySidebar.vue'（packages/agent/src/components/codeX/components/HistorySidebar.vue）",
     "codebuddy → codex: packages/agent/src/components/codeBuddy/index.vue:237 import '../codeX/components/messages/MessageList.vue'（packages/agent/src/components/codeX/components/messages/MessageList.vue）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/index.vue:262 import '../codeX/utils/queuedInputFlush.mjs'（packages/agent/src/components/codeX/utils/queuedInputFlush.mjs）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/index.vue:286 import '../codeX/utils/sessionRouting.mjs'（packages/agent/src/components/codeX/utils/sessionRouting.mjs）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/index.vue:288 import '../codeX/utils/toolNameMatchers.mjs'（packages/agent/src/components/codeX/utils/toolNameMatchers.mjs）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/index.vue:297 import '../codeX/utils/codexMetricsMerge.mjs'（packages/agent/src/components/codeX/utils/codexMetricsMerge.mjs）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/index.vue:300 import '../codeX/utils/visibleUserMessages.mjs'（packages/agent/src/components/codeX/utils/visibleUserMessages.mjs）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/composables/useCodebuddyAgentStream.js:5 import '../../codeX/utils/sessionRouting.mjs'（packages/agent/src/components/codeX/utils/sessionRouting.mjs）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/composables/useCodebuddyAgentStream.js:6 import '../../codeX/utils/functionCallToolPreview.mjs'（packages/agent/src/components/codeX/utils/functionCallToolPreview.mjs）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/composables/useCodebuddyHistory.js:5 import '../../codeX/utils/visibleUserMessages.mjs'（packages/agent/src/components/codeX/utils/visibleUserMessages.mjs）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/utils/codebuddyHistoryEvents.mjs:1 import '../../codeX/utils/functionCallToolPreview.mjs'（packages/agent/src/components/codeX/utils/functionCallToolPreview.mjs）",
-    "codebuddy → codex: packages/agent/src/components/codeBuddy/utils/codebuddyHistoryHydration.mjs:1 import '../../codeX/utils/visibleUserMessages.mjs'（packages/agent/src/components/codeX/utils/visibleUserMessages.mjs）",
   ],
   // c. 共享设施命名带 provider 名。清零阶段：P0.5b/P0.5c（adapter 参数化工厂、模型守卫按注册项派生）。
   sharedNames: [

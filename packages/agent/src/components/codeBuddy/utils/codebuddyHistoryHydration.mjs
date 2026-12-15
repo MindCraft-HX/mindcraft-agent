@@ -1,4 +1,4 @@
-import { isVisibleCodexUserMessage } from '../../codeX/utils/visibleUserMessages.mjs'
+import { isVisibleUserMessage } from '../../agentCommon/utils/visibleUserMessages.mjs'
 import { stripSystemContextTags } from '../../agentCommon/utils/helpers.js'
 
 /**
@@ -26,7 +26,7 @@ function collectUserTurns(messages) {
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index]
     // 面板明确知道这条没有被 CLI 接收；它仍留在内存里展示，但不参与磁盘对位
-    if (message?._codebuddyNotAccepted || !isVisibleCodexUserMessage(message)) continue
+    if (message?._codebuddyNotAccepted || !isVisibleUserMessage(message)) continue
     const text = normalizeUserText(message)
     turns.push({ index, text, comparable: Boolean(text) })
   }

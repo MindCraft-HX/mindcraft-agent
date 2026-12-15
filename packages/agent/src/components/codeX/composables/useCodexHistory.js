@@ -2,7 +2,7 @@ import { useAgentHistory } from '../../agentCommon/composables/useAgentHistory.j
 import { createCodexHistoryAdapter } from '../../agentCommon/composables/historyProviderAdapter.mjs'
 import { buildPersistableCodexChat } from '../utils/codexRuntimeState.mjs'
 import { shouldPersistInlineMessages, shouldRestoreInlineMessages } from '../utils/historyLoadSafety.mjs'
-import { isMeaningfulCodexLocalDraft } from '../../agentCommon/utils/codexEmptyDraft.mjs'
+import { isMeaningfulLocalDraft } from '../../agentCommon/utils/localDraft.mjs'
 import { stripSystemContextTags } from '../../agentCommon/utils/helpers.js'
 import { isVisibleCodexUserMessage } from '../utils/visibleUserMessages.mjs'
 
@@ -10,7 +10,7 @@ import { isVisibleCodexUserMessage } from '../utils/visibleUserMessages.mjs'
  * CodeX history persistence — thin wrapper around shared useAgentHistory.
  * The adapter injects CodeX-specific serialization (buildPersistableCodexChat),
  * message normalization (filterMessage), chat deduplication/sorting,
- * ghost chat detection (isSuspiciousSlashChat), draft filtering (isMeaningfulCodexLocalDraft),
+ * ghost chat detection (isSuspiciousSlashChat), draft filtering (isMeaningfulLocalDraft),
  * and IPC (codexSaveCodePanelState / codexLoadCodePanelState).
  *
  * Signature and return value preserved for backward compatibility with codeX/index.vue.
@@ -51,7 +51,7 @@ export function useCodexHistory({
     shouldPersistInlineMessages,
     shouldRestoreInlineMessages,
     isSuspiciousSlashChat,
-    isMeaningfulCodexLocalDraft,
+    isMeaningfulLocalDraft,
     filterMessage,
   })
 
