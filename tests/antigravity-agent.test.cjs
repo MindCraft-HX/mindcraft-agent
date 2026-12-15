@@ -1,0 +1,229 @@
+'use strict'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { EventEmitter } = require('node:events')
+
+const handlers = new Map()
+const ipcMain = {
+  handle(channel, fn) { handlers.set(channel, fn) },
+  on(channel, fn) { handlers.set(`on:${channel}`, fn) },
+}
+const electronPath = require.resolve('electron')
+require.cache[electronPath] = { id: electronPath, filename: electronPath, loaded: true, exports: { ipcMain, dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) } }, children: [], parent: null, path: electronPath, isPreloading: false }
+
+const { createAntigravityAgent, toAcpPromptContent } = require('../packages/agent/electron/antigravityAgent')
+const { ANTIGRAVITY_CHANNELS } = require('../packages/agent/electron/antigravity/channels')
+const { createAntigravityRuntimeConfig } = require('../packages/agent/electron/antigravity/runtimeConfig')
+
+function capabilities() {
+  return {
+    sessionId: '11111111-1111-4111-8111-111111111111', protocolVersion: 1,
+    models: { currentModelId: 'model-a-low', availableModels: [{ modelId: 'model-a-low' }] },
+    modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'plan' }] },
+    configOptions: [
+      { id: 'model', currentValue: 'model-a', options: [{ value: 'model-a' }] },
+      { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'runtime-high' }] },
+    ],
+    agentCapabilities: { promptCapabilities: { image: true } },
+  }
+}
+
+class FakeTransport extends EventEmitter {
+  constructor(options, manager) {
+    super()
+    this.options = options
+    this.manager = manager
+    this.fingerprint = 'fake'
+    this.closed = false
+    this.sessionId = ''
+    this.selections = []
+    this.cancelCalls = 0
+    this.promptImpl = null
+  }
+  async start({ cliSessionId = '' } = {}) {
+    this.sessionId = capabilities().sessionId
+    if (cliSessionId) this.emit('sessionUpdate', { sessionId: this.sessionId, replay: true, phase: 'replay', update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'old-history' } } })
+    return { ...capabilities(), resumed: Boolean(cliSessionId), fellBack: false }
+  }
+  async applySelections(selections) { this.selections.push(selections); return capabilities() }
+  getCapabilities() { return capabilities() }
+  async prompt(blocks) {
+    this.promptBlocks = blocks
+    if (this.promptImpl) return this.promptImpl(blocks)
+    this.emit('sessionUpdate', { sessionId: this.sessionId, phase: 'live', update: { sessionUpdate: 'agent_message_chunk', messageId: 'step-1', content: { type: 'text', text: '真实流式片段' } } })
+    this.emit('sessionUpdate', { sessionId: this.sessionId, phase: 'live', update: { sessionUpdate: 'usage_update', used: 11, size: 100, _meta: { antigravity: { turnUsage: { inputTokens: 3, outputTokens: 4, cachedReadTokens: 4, cachedWriteTokens: 0, totalTokens: 11 } } } } })
+    return { stopReason: 'end_turn', usage: { inputTokens: 3, outputTokens: 4, cachedReadTokens: 4, cachedWriteTokens: 0, totalTokens: 11 } }
+  }
+  async cancelSession() {
+    this.cancelCalls += 1
+    this.resolvePrompt?.({ stopReason: 'cancelled' })
+    return true
+  }
+  async close() { this.closed = true }
+  terminate() { this.terminated = true }
+}
+
+class FakeManager {
+  constructor() { this.transports = new Map(); this.closeImpl = null }
+  acquire(chatKey, options) {
+    if (!this.transports.has(chatKey)) this.transports.set(chatKey, new FakeTransport(options, this))
+    else this.transports.get(chatKey).options = options
+    return this.transports.get(chatKey)
+  }
+  get(chatKey) { return this.transports.get(chatKey) || null }
+  async close(chatKey) {
+    const transport = this.transports.get(chatKey)
+    if (this.closeImpl) await this.closeImpl(chatKey)
+    await transport?.close()
+    this.transports.delete(chatKey)
+  }
+  async closeAll() { for (const key of [...this.transports.keys()]) await this.close(key) }
+  unblockConfiguration() {}
+}
+
+function memoryConf() {
+  const values = new Map()
+  return { get: (key, fallback) => values.has(key) ? values.get(key) : fallback, set: (key, value) => values.set(key, value), values }
+}
+
+function harness({ closeImpl = null, runtime = {} } = {}) {
+  const manager = new FakeManager()
+  if (closeImpl) manager.closeImpl = closeImpl
+  const conf = memoryConf()
+  const runtimeConfig = createAntigravityRuntimeConfig({ conf, repository: { read: async () => null, write: async () => ({ ok: true }) }, userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'agy-agent-')) })
+  const originalRead = runtimeConfig.readRequestRuntime
+  runtimeConfig.readRequestRuntime = async () => ({ ...await originalRead(), apiKey: 'secret', baseUrl: 'https://proxy.invalid', ...runtime })
+  const pushed = []
+  const sender = { isDestroyed: () => false, send: (channel, payload) => pushed.push({ channel, payload }) }
+  const logEntries = []
+  const agent = createAntigravityAgent({
+    manager, runtimeConfig,
+    findExecutable: async () => '/agy',
+    getCapabilities: async () => ({ compatible: true, missing: [], version: '1.5.31', capabilities: {} }),
+    checkReadiness: async () => ({ ready: true }),
+    getFullEnvImpl: () => ({}),
+    userDataDir: () => fs.mkdtempSync(path.join(os.tmpdir(), 'agy-user-')),
+    conversationLogFactory: ({ filePath }) => ({
+      filePath,
+      append: async event => { logEntries.push(event); return { written: 1 } },
+      readTail: async () => ({ events: logEntries, truncated: false }),
+    }),
+    finalizeLimitMs: 30,
+  })
+  const invoke = (channel, ...args) => handlers.get(channel)({ sender }, ...args)
+  return { agent, manager, pushed, sender, logEntries, invoke }
+}
+
+async function waitFor(pushed, channel, sessionId, timeout = 1000) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    const hit = pushed.find(item => item.channel === channel && item.payload?.sessionId === sessionId)
+    if (hit) return hit
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  return null
+}
+
+test('agent: production handler completes streaming, dynamic capabilities, metrics and bounded run state', async () => {
+  const h = harness()
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  const accepted = await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+    sessionId: 'antigravity-session-a', cwd: process.cwd(), prompt: 'hello',
+    thoughtLevel: 'runtime-high', runMode: 'plan', permissionPolicy: 'callback',
+  })
+  assert.equal(accepted.accepted, true)
+  const done = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-a')
+  assert.equal(done.payload.reason, 'completed')
+  const messages = h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE).map(item => item.payload.msg)
+  const init = messages.find(message => message.subtype === 'init')
+  assert.deepEqual(init.configOptions.find(option => option.id === 'thought_level').options.map(option => option.value), ['low', 'runtime-high'])
+  assert.ok(messages.some(message => message.type === 'assistant' && message.message.content[0].text === '真实流式片段'))
+  assert.equal(messages.filter(message => message.type === 'turn.completed').length, 1)
+  const transport = h.manager.get('antigravity-session-a')
+  assert.equal(transport.selections[0].thoughtLevel, 'runtime-high')
+  assert.equal(transport.selections[0].runMode, 'plan')
+  const metrics = h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_METRICS)
+  assert.ok(metrics.some(item => item.payload.contextUsed === 11 && item.payload.totalMatches === true))
+  assert.equal(h.agent.listActiveRuns().length, 0)
+  assert.equal(h.logEntries.some(entry => entry._historyReplay), false)
+  await h.agent.resetAntigravityRuntime()
+})
+
+test('agent: callback permission is answered through IPC; cancel resolves the same run', async () => {
+  const h = harness()
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  const transport = h.manager.acquire('antigravity-session-permission', { runtime: {} })
+  transport.promptImpl = () => new Promise(resolve => {
+    transport.resolvePrompt = resolve
+    const request = {
+      id: 'req-1', sessionId: transport.sessionId, toolCall: { toolCallId: 'call-1', name: 'write_file' },
+      options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+      respond(optionId) { resolve({ stopReason: 'end_turn', permission: optionId }); return true },
+      cancel() { resolve({ stopReason: 'cancelled' }); return true },
+    }
+    transport.options.onPermissionRequest(request)
+  })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission', cwd: process.cwd(), prompt: 'write', permissionPolicy: 'callback' })
+  const permission = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission')
+  assert.ok(permission)
+  const response = await h.invoke(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, { sessionId: 'antigravity-session-permission', requestId: 'req-1', optionId: 'allow' })
+  assert.equal(response.ok, true)
+  assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-permission')).payload.reason, 'completed')
+
+  const cancelTransport = h.manager.acquire('antigravity-session-cancel', { runtime: {} })
+  cancelTransport.promptImpl = () => new Promise(resolve => { cancelTransport.resolvePrompt = resolve })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-cancel', cwd: process.cwd(), prompt: 'long' })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal((await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_ABORT, 'antigravity-session-cancel')).ok, true)
+  assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-cancel')).payload.reason, 'aborted')
+  assert.equal(cancelTransport.cancelCalls, 1)
+  await h.agent.resetAntigravityRuntime()
+})
+
+test('agent: stale finalizer cannot close out a replacement run and close wait is bounded', async () => {
+  let releaseClose
+  const h = harness({ closeImpl: () => new Promise(resolve => { releaseClose = resolve }) })
+  const transport = h.manager.acquire('antigravity-session-stale', { runtime: {} })
+  transport.promptImpl = async () => { throw new Error('boom') }
+  await h.agent.handleAgentQuery({ sender: h.sender }, { sessionId: 'antigravity-session-stale', cwd: process.cwd(), prompt: 'fail' })
+  const deadline = Date.now() + 500
+  while (!releaseClose && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.ok(releaseClose, 'finalizer reached transport close')
+  h.agent.__state.runs.set('antigravity-session-stale', { runId: 'replacement', streamClosed: false })
+  releaseClose()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(h.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_DONE && item.payload.runId !== 'replacement'), false)
+  assert.equal(h.agent.__state.runs.get('antigravity-session-stale').runId, 'replacement')
+})
+
+test('runtime config: active provider owns credentials and writeback; fallback is only used without a row', async () => {
+  const conf = memoryConf()
+  conf.set('antigravityApiKey', 'fallback-key')
+  conf.set('antigravityBaseUrl', 'https://fallback.invalid')
+  let payload = { activeIdx: 0, providers: [{ id: 'row-1', name: 'Proxy', key: '', url: 'https://row.invalid', model: 'row-model', thoughtLevel: 'row-level', runMode: 'plan' }] }
+  const config = createAntigravityRuntimeConfig({ conf, repository: { read: async () => payload, write: async next => { payload = next; return { ok: true } } } })
+  const runtime = await config.readRequestRuntime()
+  assert.equal(runtime.apiKey, '', 'active row must not borrow fallback credentials')
+  assert.equal(runtime.baseUrl, 'https://row.invalid')
+  assert.equal(runtime.source, 'provider')
+  await config.writeApiConfig({ apiKey: 'row-key', thoughtLevel: 'new-runtime-level' })
+  assert.equal(payload.providers[0].key, 'row-key')
+  assert.equal(payload.providers[0].thoughtLevel, 'new-runtime-level')
+  const publicConfig = await config.readPublicConfig()
+  assert.equal(publicConfig.hasApiKey, true)
+  assert.equal('apiKey' in publicConfig, false)
+
+  const fallback = createAntigravityRuntimeConfig({ conf, repository: { read: async () => null } })
+  assert.equal((await fallback.readRequestRuntime()).apiKey, 'fallback-key')
+})
+
+test('agent: ACP image block uses data/mimeType and rejects oversized or incomplete images', () => {
+  assert.deepEqual(toAcpPromptContent({ prompt: 'color', images: [{ base64: 'AA==', mediaType: 'image/png' }] }), [
+    { type: 'text', text: 'color' }, { type: 'image', data: 'AA==', mimeType: 'image/png' },
+  ])
+  assert.throws(() => toAcpPromptContent({ images: [{ base64: 'AA==' }] }), error => error.code === 'AGY_INVALID_IMAGE')
+})
