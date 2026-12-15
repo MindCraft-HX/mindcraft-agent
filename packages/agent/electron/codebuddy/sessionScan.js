@@ -24,6 +24,12 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const {
+  readJsonlHeadText,
+  createJsonlHeadSummary,
+  DEFAULT_HEAD_MAX_BYTES,
+  DEFAULT_SUMMARY_CACHE_LIMIT,
+} = require('../shared/jsonlHeadSummary');
 
 function getCodebuddyProjectsDir(homeDir = os.homedir()) {
   return path.join(homeDir, '.codebuddy', 'projects');
@@ -31,29 +37,11 @@ function getCodebuddyProjectsDir(homeDir = os.homedir()) {
 
 // —— 头部读取（项 1a：只取标题/cwd 的读取不得整文件读）——
 
-const HEAD_MAX_BYTES = 64 * 1024;
+const HEAD_MAX_BYTES = DEFAULT_HEAD_MAX_BYTES;
 
-/** 只读文件头部固定字节（截断的最后一行 JSON 解析失败被跳过，无害） */
+/** 只读完整头部行；截断残行由 jsonlScan 留到后续扫描，不参与摘要解析。 */
 function readTranscriptHead(filePath, { maxBytes = HEAD_MAX_BYTES } = {}) {
-  try {
-    const fd = fs.openSync(filePath, 'r');
-    try {
-      const size = Math.min(maxBytes, 1024 * 1024);
-      if (size <= 0) return '';
-      const buffer = Buffer.alloc(size);
-      let bytesRead = 0;
-      while (bytesRead < size) {
-        const n = fs.readSync(fd, buffer, bytesRead, size - bytesRead, bytesRead);
-        if (n <= 0) break;
-        bytesRead += n;
-      }
-      return buffer.toString('utf8', 0, bytesRead);
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch (_) {
-    return '';
-  }
+  return readJsonlHeadText(filePath, { maxBytes });
 }
 
 function safeParseJson(line) {
@@ -94,43 +82,31 @@ function extractSummaryFromHeadText(headText) {
 
 // —— 摘要缓存（项 1b：稳态不重复读盘；上限淘汰防无限增长）——
 
-const SUMMARY_CACHE_LIMIT = 500;
-const summaryCache = new Map(); // filePath -> { mtimeMs, size, cwd, title }
+const SUMMARY_CACHE_LIMIT = DEFAULT_SUMMARY_CACHE_LIMIT;
+const headSummaries = createJsonlHeadSummary({
+  extractSummary: extractSummaryFromHeadText,
+  emptySummary: () => ({ cwd: '', title: '' }),
+  readHeadSync: readTranscriptHead,
+  maxBytes: HEAD_MAX_BYTES,
+  cacheLimit: SUMMARY_CACHE_LIMIT,
+});
+const summaryCache = headSummaries.summaryCache;
 
 function clearCodebuddySummaryCacheForTest() {
-  summaryCache.clear();
+  headSummaries.clearCache();
 }
 
 function cachedSummaryFor(filePath, mtimeMs, size) {
-  const hit = summaryCache.get(filePath);
-  if (!hit || hit.mtimeMs !== mtimeMs || hit.size !== size) return null;
-  // LRU 触碰（Map 保持插入序）
-  summaryCache.delete(filePath);
-  summaryCache.set(filePath, hit);
-  return hit;
+  return headSummaries.cachedSummaryFor(filePath, mtimeMs, size);
 }
 
 function rememberSummary(filePath, mtimeMs, size, value) {
-  summaryCache.delete(filePath);
-  summaryCache.set(filePath, { mtimeMs, size, cwd: value.cwd || '', title: value.title || '' });
-  while (summaryCache.size > SUMMARY_CACHE_LIMIT) {
-    const oldestKey = summaryCache.keys().next().value;
-    summaryCache.delete(oldestKey);
-  }
+  headSummaries.rememberSummary(filePath, mtimeMs, size, value);
 }
 
 /** 单文件头部摘要（缓存复用；GET_SESSION_TITLE 用） */
 function readCodebuddySessionHeadSummary(filePath, { maxBytes = HEAD_MAX_BYTES, readHeadSync = readTranscriptHead } = {}) {
-  try {
-    const stat = fs.statSync(filePath);
-    const cached = cachedSummaryFor(filePath, stat.mtimeMs, stat.size);
-    if (cached) return { cwd: cached.cwd, title: cached.title };
-    const extracted = extractSummaryFromHeadText(readHeadSync(filePath, { maxBytes }));
-    rememberSummary(filePath, stat.mtimeMs, stat.size, extracted);
-    return extracted;
-  } catch (_) {
-    return { cwd: '', title: '' };
-  }
+  return headSummaries.readHeadSummary(filePath, { maxBytes, readHeadSync });
 }
 
 // —— cwd → 项目目录名映射（项 1c：目录预筛粗筛 + 行内 cwd 精筛）——
