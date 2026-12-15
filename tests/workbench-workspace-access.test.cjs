@@ -94,9 +94,33 @@ test('workspace registration only happens through trusted main-side flows', () =
   assert.ok(mainSource.includes("source: 'select-directory'"), 'native directory dialog must register the picked directory')
 
   const agentIndex = fs.readFileSync(path.join(root, 'packages/agent/electron/index.js'), 'utf8')
-  assert.ok(agentIndex.includes('setupClaudeHandlers({ onWorkspaceOpened })'), 'claude handlers must receive the callback')
-  assert.ok(agentIndex.includes('setupCodexCliHandlers({ onWorkspaceOpened })'), 'codex handlers must receive the callback')
   assert.ok(agentIndex.includes('registerGitWorkspaceIpc(targetIpcMain, { isWorkspaceAuthorized })'), 'git channels must receive the predicate')
+
+  // 契约升级（P0.5c）：生产入口改为遍历注册项挂载，不再有逐家手写的 setupXxx 调用可锁。
+  // 行为断言：把 claude / codex agent 模块的 setup 换成探针，执行平台挂载函数后，
+  // 两家的 setup 必须按注册顺序各被调用一次，且收到同一个 onWorkspaceOpened。
+  const claudeAgent = require('../packages/agent/electron/claudeAgent')
+  const codexAgent = require('../packages/agent/electron/codexAgent')
+  const agentEntry = require('../packages/agent/electron')
+  const { getProvider } = require('../packages/agent/electron/providers')
+  const setups = []
+  const originals = [claudeAgent.setupClaudeHandlers, codexAgent.setupCodexCliHandlers]
+  claudeAgent.setupClaudeHandlers = (options) => { setups.push(['claude', options]) }
+  codexAgent.setupCodexCliHandlers = (options) => { setups.push(['codex', options]) }
+  const onWorkspaceOpened = () => {}
+  try {
+    agentEntry.mountProviderHandlers(
+      { onWorkspaceOpened },
+      [getProvider('claude'), getProvider('codex')],
+    )
+  } finally {
+    claudeAgent.setupClaudeHandlers = originals[0]
+    codexAgent.setupCodexCliHandlers = originals[1]
+  }
+  assert.deepEqual(setups.map(([id]) => id), ['claude', 'codex'], 'claude and codex handlers must be mounted, in registry order')
+  for (const [, options] of setups) {
+    assert.equal(options.onWorkspaceOpened, onWorkspaceOpened, 'agent handlers must receive the workspace callback')
+  }
 
   for (const [file, marker] of [
     ['packages/agent/electron/claudeAgent.js', "onWorkspaceOpened?.({ cwd, source: 'claude-project-scan' })"],
