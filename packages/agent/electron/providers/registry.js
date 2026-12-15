@@ -16,8 +16,8 @@ function createProviderRegistry() {
       throw new TypeError('provider definition must be an object')
     }
     const { id, displayName } = definition
-    if (typeof id !== 'string' || !/^[a-z][a-z0-9_-]*$/.test(id)) {
-      throw new TypeError('provider id must be a lowercase identifier')
+    if (typeof id !== 'string' || !/^[a-z][a-zA-Z0-9_-]*$/.test(id)) {
+      throw new TypeError('provider id must be an alphanumeric identifier')
     }
     if (typeof displayName !== 'string' || !displayName.trim()) {
       throw new TypeError(`provider ${id} requires a displayName`)

@@ -12,45 +12,17 @@
  * - 不得以本地绝对路径作为唯一身份。
  */
 
+import { getAgentKeys } from '../../../registry/agentRegistry.js'
+import { PROTOCOL_VERSION, AgentDomain, AgentCommand, TerminalKind } from './agentProtocolConstants.mjs'
+
+export { PROTOCOL_VERSION, AgentDomain, AgentCommand, TerminalKind } from './agentProtocolConstants.mjs'
+
 // ── 常量 ──
-
-export const PROTOCOL_VERSION = 1
-
-/** @enum {string} */
-export const AgentDomain = {
-  TURN_STARTED: 'agent.turn.started',
-  STREAM_ACTIVITY: 'agent.stream.activity',
-  TURN_TERMINAL: 'agent.turn.terminal',
-  RUN_DONE: 'agent.run.done',
-  METRICS_UPDATED: 'agent.metrics.updated',
-  BINDING_UPDATED: 'agent.binding.updated',
-  ERROR: 'agent.error',
-}
-
-/** @enum {string} */
-export const TerminalKind = {
-  COMPLETED: 'completed',
-  FAILED: 'failed',
-  ABORTED: 'aborted',
-  INTERRUPTED: 'interrupted',
-}
-
-/** @enum {string} */
-export const AgentCommand = {
-  RUN_START: 'agent.run.start',
-  RUN_ABORT: 'agent.run.abort',
-  PERMISSION_RESOLVE: 'agent.permission.resolve',
-  SESSION_LIST: 'agent.session.list',
-  SESSION_RESUME: 'agent.session.resume',
-  SESSION_RENAME: 'agent.session.rename',
-  SESSION_DELETE: 'agent.session.delete',
-  METRICS_QUERY: 'agent.metrics.query',
-}
 
 const VALID_DOMAINS = new Set(Object.values(AgentDomain))
 const VALID_TERMINAL_KINDS = new Set(Object.values(TerminalKind))
 const VALID_COMMANDS = new Set(Object.values(AgentCommand))
-const VALID_AGENTS = new Set(['claudeCode', 'codex', 'codeBuddy'])
+const VALID_AGENTS = { has: (agent) => getAgentKeys().includes(agent) }
 const VALID_TRANSPORTS = new Set(['ipc', 'websocket'])
 
 // ── ID 生成 ──
@@ -285,7 +257,7 @@ export function validateAgentEventEnvelope(envelope) {
     errors.push('timestamp must be a non-empty string')
   }
   if (!VALID_AGENTS.has(envelope.agent)) {
-    errors.push(`agent must be one of ${[...VALID_AGENTS].join(', ')}, got "${envelope.agent}"`)
+    errors.push(`agent must be one of ${getAgentKeys().join(', ')}, got "${envelope.agent}"`)
   }
   if (!VALID_DOMAINS.has(envelope.domain)) {
     errors.push(`domain must be a valid AgentDomain, got "${envelope.domain}"`)
@@ -345,7 +317,7 @@ export function validateAgentCommandEnvelope(envelope) {
     errors.push('timestamp must be a non-empty string')
   }
   if (!VALID_AGENTS.has(envelope.agent)) {
-    errors.push(`agent must be one of ${[...VALID_AGENTS].join(', ')}, got "${envelope.agent}"`)
+    errors.push(`agent must be one of ${getAgentKeys().join(', ')}, got "${envelope.agent}"`)
   }
   if (!VALID_COMMANDS.has(envelope.command)) {
     errors.push(`command must be a valid AgentCommand, got "${envelope.command}"`)

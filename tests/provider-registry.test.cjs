@@ -23,7 +23,7 @@ test('provider registry preserves declaration order and exposes the CLI alias', 
 test('provider registry rejects incomplete or duplicate declarations', () => {
   const registry = createProviderRegistry()
   assert.throws(() => registry.registerProvider(null), /must be an object/)
-  assert.throws(() => registry.registerProvider({ id: 'Bad ID', displayName: 'Bad' }), /lowercase identifier/)
+  assert.throws(() => registry.registerProvider({ id: 'Bad ID', displayName: 'Bad' }), /alphanumeric identifier/)
   assert.throws(() => registry.registerProvider({ id: 'valid' }), /displayName/)
   registry.registerProvider({ id: 'valid', displayName: 'Valid' })
   assert.throws(

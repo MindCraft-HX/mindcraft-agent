@@ -7,7 +7,7 @@
  * 2026-06-24：扩展为 Agent 接入契约，新增 kind / runtime / protocol / capabilities。
  */
 
-import { AgentDomain } from '../components/agentCommon/runtime/agentProtocol.mjs'
+import { AgentDomain } from '../components/agentCommon/runtime/agentProtocolConstants.mjs'
 
 export const AGENT_DEFINITIONS = [
   {
@@ -19,6 +19,16 @@ export const AGENT_DEFINITIONS = [
     description: 'Anthropic 出品的编程智能体，支持代码编写、调试和重构',
     descriptionKey: 'agent.claudeDesc',
     routeAlias: 'claudeCode',
+    transport: 'sdk',
+    sessionKeyPrefix: 'session-',
+    settings: { keyNamespace: 'claude', importExportOrder: 1 },
+    orchestration: {
+      shortName: 'Claude',
+      canJump: true,
+      defaultRunMode: 'edit_automatically',
+      activeProject: { api: 'claudeOrchestratorNoteActiveProject' },
+      deleteSession: { api: 'claudeDeleteSessionFile', argument: 'filePath', requiresFilePath: true },
+    },
 
     runtime: {
       location: 'local',
@@ -63,6 +73,16 @@ export const AGENT_DEFINITIONS = [
     description: 'OpenAI 编程智能体，支持多种语言代码生成和调试',
     descriptionKey: 'agent.codexDesc',
     routeAlias: 'codex',
+    transport: 'stream-json',
+    sessionKeyPrefix: 'codex-session-',
+    settings: { keyNamespace: 'codex', importExportOrder: 0 },
+    orchestration: {
+      shortName: 'CodeX',
+      canJump: false,
+      defaultRunMode: null,
+      activeProject: { api: 'codexOrchestratorNoteActiveProject' },
+      deleteSession: { api: 'codexDeleteSessionFile', argument: 'filePath', requiresFilePath: true },
+    },
 
     runtime: {
       location: 'local',
@@ -113,6 +133,17 @@ export const AGENT_DEFINITIONS = [
     description: '腾讯 WorkBuddy 编程智能体（原 CodeBuddy），官方云端模型含免费额度，支持自备渠道',
     descriptionKey: 'agent.codeBuddyDesc',
     routeAlias: 'codeBuddy',
+    transport: 'stream-json',
+    sessionKeyPrefix: 'codebuddy-session-',
+    settings: { keyNamespace: 'codebuddy', importExportOrder: 2, extendedImportSummary: true },
+    orchestration: {
+      shortName: 'WorkBuddy',
+      canJump: false,
+      defaultRunMode: null,
+      // H18：保持既有行为，WorkBuddy 不错误登记到 Claude/Codex 项目路由。
+      activeProject: false,
+      deleteSession: { api: 'codebuddyDeleteSession', argument: 'session', requiresFilePath: false },
+    },
 
     runtime: {
       location: 'local',
@@ -172,13 +203,35 @@ export function getAgentKeys() {
   return AGENT_DEFINITIONS.map((a) => a.key)
 }
 
+export function getRegisteredProviders() {
+  return AGENT_DEFINITIONS.map((definition) => definition.runtime.provider)
+}
+
+/**
+ * Register an additional renderer provider at runtime.
+ * Production built-ins remain one declarative entry above; T3 and embedders use
+ * this same path to prove that downstream capabilities need no platform edit.
+ */
+export function registerAgentDefinition(definition) {
+  if (definition && (agentRegistryMap.has(definition.key)
+    || AGENT_DEFINITIONS.some((item) => item.runtime?.provider === definition.runtime?.provider))) {
+    throw new Error(`agent ${definition.key || '(unknown)'} or its provider is already registered`)
+  }
+  const { valid, errors } = validateAgentDefinition(definition, { allowNewProvider: true })
+  if (!valid) throw new TypeError(`invalid agent definition: ${errors.join('; ')}`)
+  AGENT_DEFINITIONS.push(definition)
+  agentRegistryMap.set(definition.key, definition)
+  return definition
+}
+
 // ── 契约验证（2026-06-24 新增） ──
 
 const REQUIRED_TOP_FIELDS = ['key', 'name', 'kind', 'runtime', 'capabilities', 'protocol']
 const VALID_KINDS = new Set(['coding-agent', 'chat-agent', 'custom-agent'])
 const VALID_LOCATIONS = new Set(['local', 'remote'])
-const VALID_PROVIDERS = new Set(['claude', 'codex', 'codebuddy', 'openai', 'anthropic', 'custom'])
+const VALID_PROVIDERS = { has: (provider) => getRegisteredProviders().includes(provider) }
 const VALID_TRANSPORTS = new Set(['ipc', 'websocket', 'http'])
+const VALID_AGENT_TRANSPORTS = new Set(['sdk', 'stream-json', 'acp'])
 const REQUIRED_RUNTIME_FIELDS = ['location', 'provider', 'defaultTransport']
 const REQUIRED_CAPABILITY_KEYS = [
   'projectWorkspace', 'tools', 'fileRead', 'fileWrite',
@@ -191,7 +244,7 @@ const REQUIRED_CAPABILITY_KEYS = [
  * @param {object} def
  * @returns {{ valid: boolean, errors: string[] }}
  */
-export function validateAgentDefinition(def) {
+export function validateAgentDefinition(def, { allowNewProvider = false } = {}) {
   const errors = []
 
   if (!def || typeof def !== 'object') {
@@ -212,6 +265,10 @@ export function validateAgentDefinition(def) {
     errors.push(`kind must be one of ${[...VALID_KINDS].join(', ')}, got "${def.kind}"`)
   }
 
+  if (def.transport && !VALID_AGENT_TRANSPORTS.has(def.transport)) {
+    errors.push(`transport must be one of ${[...VALID_AGENT_TRANSPORTS].join(', ')}, got "${def.transport}"`)
+  }
+
   if (def.runtime) {
     for (const field of REQUIRED_RUNTIME_FIELDS) {
       if (!(field in def.runtime)) {
@@ -221,8 +278,9 @@ export function validateAgentDefinition(def) {
     if (def.runtime.location && !VALID_LOCATIONS.has(def.runtime.location)) {
       errors.push(`runtime.location must be one of ${[...VALID_LOCATIONS].join(', ')}, got "${def.runtime.location}"`)
     }
-    if (def.runtime.provider && !VALID_PROVIDERS.has(def.runtime.provider)) {
-      errors.push(`runtime.provider must be one of ${[...VALID_PROVIDERS].join(', ')}, got "${def.runtime.provider}"`)
+    if (def.runtime.provider && !VALID_PROVIDERS.has(def.runtime.provider)
+      && !(allowNewProvider && typeof def.runtime.provider === 'string')) {
+      errors.push(`runtime.provider must be a registered provider, got "${def.runtime.provider}"`)
     }
     if (def.runtime.defaultTransport && !VALID_TRANSPORTS.has(def.runtime.defaultTransport)) {
       errors.push(`runtime.defaultTransport must be one of ${[...VALID_TRANSPORTS].join(', ')}, got "${def.runtime.defaultTransport}"`)
