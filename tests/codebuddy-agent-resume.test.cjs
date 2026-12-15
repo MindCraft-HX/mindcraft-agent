@@ -56,7 +56,7 @@ try {
 const orchestratorCalls = []
 /** 各 provider 注册进编排器的 dep（D6：直接驱动 codebuddy 的 runProgrammaticQuery） */
 const orchestratorDeps = {}
-stubModule(path.join(ELECTRON_DIR, 'claude', 'orchestrator.js'), {
+stubModule(path.join(ELECTRON_DIR, 'shared', 'orchestrator.js'), {
   registerOrchestratorProvider(provider, dep) { orchestratorDeps[provider] = dep },
   notifyOrchestratorTurnDone(payload) { orchestratorCalls.push(payload) },
 })
