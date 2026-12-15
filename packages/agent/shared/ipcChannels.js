@@ -72,7 +72,7 @@ function defineChannelGroup(providerId, entries) {
     if (!/^[A-Z][A-Z0-9_]*$/.test(key)) throw new TypeError(`channel key must be UPPER_SNAKE_CASE: ${key}`);
     const declaration = spec && typeof spec === 'object' && !Array.isArray(spec) ? spec : {};
     const name = typeof spec === 'string' ? spec : (declaration.name || `${providerId}:${toKebab(key)}`);
-    if (!name.startsWith(`${providerId}:`) || !/^[a-z][a-z0-9]*:[a-z][a-z0-9-]*$/.test(name)) {
+    if (!name.startsWith(`${providerId}:`) || !/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/.test(name)) {
       throw new Error(`channel ${key}: '${name}' is not <provider>:<verb>-<noun> with provider '${providerId}'`);
     }
     channels[key] = name;
