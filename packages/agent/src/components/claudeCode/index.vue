@@ -652,7 +652,7 @@ async function loadClaudeModelDefaults() {
       window.electronAPI?.claudeGetSelectedTier?.() || Promise.resolve('sonnet'),
     ])
     claudeDefaultModel.value = String(model || '').trim()
-    claudeDefaultEffort.value = ['low', 'medium', 'high', 'xhigh'].includes(effort) ? effort : 'medium'
+    claudeDefaultEffort.value = ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? effort : 'medium'
     claudeDefaultTier.value = normalizeClaudeModelTier(tier) || 'sonnet'
   } catch (_) {
     claudeDefaultModel.value = ''
@@ -727,8 +727,7 @@ function resetMetrics() {
 
 function normalizeClaudeEffort(value) {
   const effort = String(value || '').trim().toLowerCase()
-  if (effort === 'max') return 'xhigh'
-  return ['low', 'medium', 'high', 'xhigh'].includes(effort) ? effort : ''
+  return ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? effort : ''
 }
 
 function normalizeClaudeModelTier(value) {

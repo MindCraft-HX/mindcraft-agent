@@ -36,7 +36,7 @@ export function useSlashCommands({ getActiveTab, getCwd, getInputText, setInputT
     const tab = getActiveTab?.() || null
     const tabEffort = String(tab?.effort || '').trim().toLowerCase()
     const tabModel = String(tab?.model || '').trim()
-    slashEffortLevel.value = ['low', 'medium', 'high', 'xhigh'].includes(tabEffort)
+    slashEffortLevel.value = ['low', 'medium', 'high', 'xhigh', 'max'].includes(tabEffort)
       ? tabEffort
       : defaults.effort
     slashModelName.value = tabModel || defaults.modelName
@@ -59,7 +59,7 @@ export function useSlashCommands({ getActiveTab, getCwd, getInputText, setInputT
       ])
       const tierLabel = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', reasoning: 'Reasoning' }
       modelPanelStateCache = {
-        effort: ['low', 'medium', 'high', 'xhigh'].includes(effort) ? effort : 'medium',
+        effort: ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? effort : 'medium',
         modelName: model || tierLabel[tier] || '未配置模型',
         thinking: thinking !== false,
       }
@@ -69,7 +69,7 @@ export function useSlashCommands({ getActiveTab, getCwd, getInputText, setInputT
   }
 
   async function setEffortLevel(level) {
-    const valid = ['low', 'medium', 'high', 'xhigh']
+    const valid = ['low', 'medium', 'high', 'xhigh', 'max']
     if (!valid.includes(level)) return
     slashEffortLevel.value = level
     await onEffortChange?.(level, getActiveTab?.() || null)

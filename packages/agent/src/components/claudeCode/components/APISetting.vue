@@ -400,7 +400,7 @@ async function openSettings() {
   currentModel = cm
   settingsPermissionPolicy.value = ['ask', 'allow_all', 'read_only'].includes(policy) ? policy : 'ask'
   settingsLanguage.value = ['zh-CN', 'en-US'].includes(language) ? language : 'zh-CN'
-  settingsEffortLevel.value = ['low', 'medium', 'high', 'xhigh'].includes(effort) ? effort : 'medium'
+  settingsEffortLevel.value = ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? effort : 'medium'
   settingsSkipWebFetchPreflight.value = skipPreflight ?? true
   settingsAutoCompactWindow.value = compactWindow ?? null
   compactWindowLocal.value = settingsAutoCompactWindow.value
@@ -617,7 +617,6 @@ function buildClaudeSettingsFromProvider(provider) {
   delete base.gitMirrorUrl
   delete base.theme
   if (['zh-CN', 'en-US'].includes(base.language)) delete base.language
-  if (base.effortLevel === 'max') base.effortLevel = 'xhigh'
   if (base.skipWebFetchPreflight !== false) base.skipWebFetchPreflight = true
   return base
 }
@@ -961,7 +960,7 @@ async function importFromFile(i) {
         settingsSelectedTierKey.value = tierFromConfig
       }
       const importedEffort = String(sj.effortLevel || '').trim().toLowerCase()
-      if (['low', 'medium', 'high', 'xhigh'].includes(importedEffort)) {
+      if (['low', 'medium', 'high', 'xhigh', 'max'].includes(importedEffort)) {
         p.effortLevel = importedEffort
         settingsEffortLevel.value = importedEffort
       }

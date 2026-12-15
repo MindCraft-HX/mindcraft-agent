@@ -733,15 +733,14 @@ async function scanCliSessionsForProject(cwd) {
 }
 
 function normalizeClaudeSessionMeta(data = {}) {
-  const validEfforts = new Set(['low', 'medium', 'high', 'xhigh'])
+  const validEfforts = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
   const validTiers = new Set(['haiku', 'sonnet', 'opus', 'reasoning'])
   const model = typeof data.model === 'string' ? data.model.trim() : ''
   const effortRaw = typeof data.effort === 'string' ? data.effort.trim().toLowerCase() : ''
-  const effort = effortRaw === 'max' ? 'xhigh' : effortRaw
   const modelTier = typeof data.modelTier === 'string' ? data.modelTier.trim().toLowerCase() : ''
   return {
     model,
-    effort: validEfforts.has(effort) ? effort : '',
+    effort: validEfforts.has(effortRaw) ? effortRaw : '',
     modelTier: validTiers.has(modelTier) ? modelTier : '',
   }
 }
@@ -1024,9 +1023,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     if (next.theme !== undefined) {
       delete next.theme
     }
-    if (next.effortLevel === 'max') {
-      next.effortLevel = 'xhigh'
-    }
+    // sdk.d.ts EffortLevel / Options.effort 允许 max；不支持的模型由 SDK 降级，
+    // 写入配置时不再由 MindCraft 强制改成 xhigh。
     return next
   }
   /** 写入全局 settings.json */
@@ -1051,7 +1049,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
 
   // ─── 一次性迁移：清理 settings.json 中 App 专属字段（T118）────────────────
   // 将 permissionPolicy/language/pathToClaudeCodeExecutable/gitMirrorUrl 从
-  // ~/.claude/settings.json 迁移到 claude-internal.json，修正 effortLevel:max→xhigh
+  // ~/.claude/settings.json 中的 App 专属字段迁移到 claude-internal.json
   try {
     const s = readGlobalSettings()
     let dirty = false
@@ -1077,11 +1075,6 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         internalConf.set('claudeExecutablePath', s.pathToClaudeCodeExecutable)
       }
       delete s.pathToClaudeCodeExecutable
-      dirty = true
-    }
-    // 修正 effortLevel: max → xhigh（SDK Settings interface 不含 max）
-    if (s.effortLevel === 'max') {
-      s.effortLevel = 'xhigh'
       dirty = true
     }
     // 迁移 gitMirrorUrl → internalConf
@@ -2055,9 +2048,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         selectedTier: tierData.selectedTier,
         tierModels: tierData.tierModels,
         model: tierData.tierModels[tierData.selectedTier] || null,
-        effortLevel: requestedEffort === 'max'
-          ? 'xhigh'
-          : (['low', 'medium', 'high', 'xhigh'].includes(requestedEffort) ? requestedEffort : 'medium'),
+        effortLevel: ['low', 'medium', 'high', 'xhigh', 'max'].includes(requestedEffort) ? requestedEffort : 'medium',
       }
     }
 
@@ -2079,7 +2070,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       model: tierModels[selectedTier] || String(confGet('claudeModel', '')).trim() || null,
       effortLevel: requestedEffort === 'max'
         ? 'xhigh'
-        : (['low', 'medium', 'high', 'xhigh'].includes(requestedEffort) ? requestedEffort : 'medium'),
+        : (['low', 'medium', 'high', 'xhigh', 'max'].includes(requestedEffort) ? requestedEffort : 'medium'),
     }
   }
 
@@ -2178,7 +2169,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     if (runtimeConfig?.tierModels?.reasoning) env.ANTHROPIC_REASONING_MODEL = runtimeConfig.tierModels.reasoning
     // 写入实际模型 ID 而非 tier 名（T198 解耦：SDK 直接使用实际模型，不依赖内部 tier 映射）
     const actualModel = runtimeConfig?.model || runtimeConfig?.tierModels?.[selectedTier] || selectedTier
-    const effortLevel = ['low', 'medium', 'high', 'xhigh'].includes(runtimeConfig?.effortLevel)
+    const effortLevel = ['low', 'medium', 'high', 'xhigh', 'max'].includes(runtimeConfig?.effortLevel)
       ? runtimeConfig.effortLevel
       : readEffortLevel()
     const patch = { model: actualModel, effortLevel }
@@ -2413,7 +2404,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const requestedModel = typeof data?.model === 'string' ? data.model.trim() : ''
     const model = requestedModel || (tierModels[selectedTier] || '').trim() || fallbackModel[selectedTier]
     const requestedEffort = String(data?.effortLevel || active?.effortLevel || active?.config?.effortLevel || '').trim().toLowerCase()
-    const effortLevel = ['low', 'medium', 'high', 'xhigh'].includes(requestedEffort) ? requestedEffort : 'medium'
+    const effortLevel = ['low', 'medium', 'high', 'xhigh', 'max'].includes(requestedEffort) ? requestedEffort : 'medium'
 
     if (active) {
       active.tierModels = tierModels

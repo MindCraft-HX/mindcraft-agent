@@ -114,6 +114,7 @@
               <option value="medium">{{ $t('settings.reasoningMid') }}</option>
               <option value="high">{{ $t('settings.reasoningHigh') }}</option>
               <option value="xhigh">{{ $t('settings.reasoningXHigh') }}</option>
+              <option value="max">{{ $t('settings.reasoningMax') }}</option>
             </select>
             <span class="setting-select-arrow">▾</span>
           </div>
@@ -366,7 +367,7 @@ function applyJsonToForm() {
     const la = (raw.language || '').toString()
     if (mindCraftAppLocales.includes(la)) lang.value = la
     const ef = (parsed.effortLevel || '').toString()
-    if (['low', 'medium', 'high', 'xhigh'].includes(ef)) effort.value = ef
+    if (['low', 'medium', 'high', 'xhigh', 'max'].includes(ef)) effort.value = ef
   } catch (e) { console.warn('[applyJsonToForm]', e) }
 }
 

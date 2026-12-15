@@ -1,5 +1,5 @@
 const CLAUDE_TIERS = ['haiku', 'sonnet', 'opus', 'reasoning']
-const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh']
+const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 
 function trim(value) {
   return typeof value === 'string' ? value.trim() : ''
@@ -12,7 +12,9 @@ function normalizeTier(value) {
 
 function normalizeEffort(value) {
   const effort = trim(value).toLowerCase()
-  if (effort === 'max') return 'xhigh'
+  // sdk.d.ts EffortLevel / Options.effort 包含 max。当前 renderer 拿不到
+  // supportedModels() 的 supportedEffortLevels，五档统一透传；SDK 会对
+  // 当前模型不支持的档位自行降级，不能在 MindCraft 先削成 xhigh。
   return CLAUDE_EFFORTS.includes(effort) ? effort : ''
 }
 

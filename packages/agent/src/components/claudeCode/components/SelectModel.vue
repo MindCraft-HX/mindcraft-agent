@@ -65,6 +65,7 @@ const efforts = [
   { key: 'medium', label: 'Medium' },
   { key: 'high', label: 'High' },
   { key: 'xhigh', label: 'X-High' },
+  { key: 'max', label: 'Max' },
 ]
 
 const pickerTierModels = ref({ haiku: '', sonnet: '', opus: '', reasoning: '' })
