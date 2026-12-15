@@ -258,16 +258,17 @@ dep 契约（`orchestrator.js` 的 JSDoc 现在漏了两项，这里补全）：
 | `sessionRuntimeState`（`createSessionLifecycle({runtimeField})`） | `agentCommon/utils/` | 三家的会话运行态状态机 | **已有** |
 | `jsonlScan`（有界内存 JSONL 行扫描） | `electron/shared/` | — | **已有**，新设施建在它上面 |
 | `cliExecutor`、`shellPathHelper`、`localDerivedCache`、`createRuntimeConf` | `electron/shared/` | — | **已有** |
-| `cliEnvironment`（路径探测 + 健康检查） | `electron/shared/` | `codex/environment.js`、`codebuddy/environment.js` | 待建 |
-| `cliHelpParser`（选项簇解析 + 版本归一） | `electron/shared/` | 两份 `cliCapabilities.js` 的公共部分 | 待建 |
-| `panelStateStore`（原子写 JSON） | `electron/shared/` | `codebuddy/panelState.js`、`sessionRegistry` 里未导出的 `writeJsonAtomic` | 待建 |
-| `secretMask` | `electron/shared/` | `codebuddy/secretMask.js` | 待建 |
-| `cliEnvironmentIpc` + `CliEnvironmentSetting` | `electron/shared/`、`agentCommon/components/` | 三份 `environmentIpc.js`、三份设置页环境检测块 | 待建 |
+| `cliEnvironment`（路径探测 + 健康检查） | `electron/shared/` | `codex/environment.js`、`codebuddy/environment.js` | **已有**：WorkBuddy 已消费；Codex 待 P0.5f |
+| `cliHelpParser`（选项簇解析 + 版本归一） | `electron/shared/` | 两份 `cliCapabilities.js` 的公共部分 | **已有**：WorkBuddy 已消费；Codex 待 P0.5f |
+| `panelStateStore`（原子写 JSON） | `electron/shared/` | `codebuddy/panelState.js`、`sessionRegistry` 里未导出的 `writeJsonAtomic` | **已有**：WorkBuddy 已消费 |
+| `secretMask` | `electron/shared/` | `codebuddy/secretMask.js` | **已有**：WorkBuddy 原路径保留兼容导出 |
+| `cliEnvironmentIpc` | `electron/shared/` | 各 CLI provider 的主进程 `environmentIpc.js` | **已有**：WorkBuddy 已消费 |
+| `CliEnvironmentSetting` | `agentCommon/components/` | 设置页环境检测块 | 待建（P0.5d） |
 | `cliOrchestrationDeps`（dep 样板 + 程序化派发前置） | `electron/shared/` | 三家 agent 里各一份的程序化入口 | 待建 |
-| `conversationLog`（MindCraft 自持会话日志） | `electron/shared/` | — | 待建（Antigravity 需要） |
-| `jsonlHeadSummary`（头部摘要 + 缓存） | `electron/shared/` | `codebuddy/sessionScan.js` 的头读与 LRU | 待建 |
+| `conversationLog`（MindCraft 自持会话日志） | `electron/shared/` | — | **已有**：追加、尾窗、截断及单测已交付，未接 provider |
+| `jsonlHeadSummary`（头部摘要 + 缓存） | `electron/shared/` | `codebuddy/sessionScan.js` 的头读与 LRU | **已有**：WorkBuddy 已消费 |
 | ACP 客户端 | `electron/shared/acp/` | — | 待建（Antigravity 需要） |
-| stream-json transport 骨架 | `electron/shared/` | `codex/cliTransport.js`、`codebuddy/cliTransport.js` 的公共部分 | 待建，收敛深度待定 |
+| stream-json transport 骨架 | `electron/shared/` | `codex/cliTransport.js`、`codebuddy/cliTransport.js` 的公共部分 | **已有**：WorkBuddy 已消费；Codex 待 P0.5f |
 | `createAgentStreamComposable` | `agentCommon/composables/` | `useCodexAgentStream`、`useCodebuddyAgentStream` | 待建 |
 | 历史水合对位 | `agentCommon/utils/` | `codebuddyHistoryHydration.mjs`、codeX 面板里的内联版 | 待建 |
 | `ProjectTabs`、`HistorySidebar`、`MessageList` | `agentCommon/components/` | 现在只在 codeX 目录，codeBuddy 跨目录借用 | 待建（上提） |
@@ -396,3 +397,12 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线。每项写�
 | `ipc-channel-registry` 扫描全部通道组 | alternation 补 CODEBUDDY；扩展后无未注册硬错误，新增软警告均为 `webContents.send` 推送型通道（与既有 claude/codex 流式通道同口径） | 已修（提交 59ea9ee） |
 | `agent.codeBuddyDesc` 双语词条 | 更名提交已补上，T2 实测双语都在 | 无需修 |
 | `orchestrator.js` dep 契约 JSDoc | 补 `deleteSessionArtifacts`（三家均注入）与 `peekRunRouting`（仅 claude 注入） | 已修（提交 a313900） |
+
+### 12.6 P0.5b 主进程设施缺口对账
+
+| 项 | 清零状态 |
+|---|---|
+| `cliEnvironment`、`cliHelpParser`、`panelStateStore`、`secretMask`、`cliEnvironmentIpc` | **已清零**：共享设施落地，WorkBuddy 对应叶子模块改为消费，公开导出名保持不变 |
+| `conversationLog`、`jsonlHeadSummary`、stream-json transport 骨架 | **已清零**：设施与单测落地；WorkBuddy 已消费后两者，`conversationLog` 本阶段不接 provider |
+| T1/T2 测试基线 | **无需调整**：上述收敛不消除 12.2–12.4 已登记的跨 provider 引用、共享命名或横向能力缺口；对账未新增缺口 |
+| WorkBuddy 行为保持 | **通过**：既有 27 个测试文件零改动，381 个用例全绿；8 个共享设施新测试文件覆盖参数化行为并完成变异验证 |
