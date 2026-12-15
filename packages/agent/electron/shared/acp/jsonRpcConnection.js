@@ -150,7 +150,7 @@ function terminateProcessTree(child, {
   execFileImpl = execFile,
   signal = 'SIGTERM',
 } = {}) {
-  if (!child || child.exitCode !== null || child.killed) return false;
+  if (!child || child.exitCode !== null || (child.killed && signal !== 'SIGKILL')) return false;
   if (platform === 'win32' && Number.isInteger(child.pid)) {
     execFileImpl('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true }, () => {});
     return true;
@@ -578,6 +578,14 @@ class JsonRpcConnection extends EventEmitter {
 
   #finalize(info) {
     if (this.closed) return;
+    if (info.forced) {
+      // taskkill/SIGTERM 未带来 exit 时也不能留下句柄拖住 Electron 主进程。
+      this.terminate('SIGKILL');
+      try { this.child.stdin.destroy(); } catch (_) {}
+      try { this.child.stdout.destroy(); } catch (_) {}
+      try { this.child.stderr.destroy(); } catch (_) {}
+      try { this.child.unref(); } catch (_) {}
+    }
     this.closed = true;
     this.closing = true;
     this.exitInfo = { ...info };

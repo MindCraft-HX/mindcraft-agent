@@ -218,6 +218,34 @@ test('close is bounded when child ignores stdin EOF and then needs termination',
   assert.ok(info);
 });
 
+test('forced close releases stdio and child handle even when no exit event arrives', async () => {
+  const child = new EventEmitter();
+  child.pid = 778;
+  child.exitCode = null;
+  child.killed = false;
+  child.stdin = new PassThrough();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  let unrefCalled = false;
+  child.unref = () => { unrefCalled = true; };
+  const connection = new JsonRpcConnection({
+    command: 'fake-agent',
+    env: {},
+    platform: 'win32',
+    spawnImpl() { return child; },
+    execFileImpl() {},
+    startupTimeoutMs: 0,
+    shutdownGraceMs: 10,
+    killWaitMs: 20,
+  });
+  const info = await connection.close();
+  assert.equal(info.forced, true);
+  assert.equal(unrefCalled, true);
+  assert.equal(child.stdin.destroyed, true);
+  assert.equal(child.stdout.destroyed, true);
+  assert.equal(child.stderr.destroyed, true);
+});
+
 test('Windows process-tree termination uses taskkill /t /f', () => {
   const child = new EventEmitter();
   child.pid = 777;
