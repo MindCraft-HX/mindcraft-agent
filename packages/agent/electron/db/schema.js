@@ -16,7 +16,12 @@ const TABLES = {
   session_runtime: 'session_runtime',
 };
 
-const VALID_AGENT_TYPES = ['claude', 'codex', 'codebuddy'];
+const { getProviderIds, subscribeProviders } = require('../providers');
+
+const VALID_AGENT_TYPES = getProviderIds();
+subscribeProviders(({ id }) => {
+  if (!VALID_AGENT_TYPES.includes(id)) VALID_AGENT_TYPES.push(id);
+});
 const VALID_PROVIDER_SOURCES = ['mindcraft', 'cc-switch', 'local-cli'];
 
 const PROJECTION_STATUS = {

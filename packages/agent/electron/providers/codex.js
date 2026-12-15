@@ -16,6 +16,42 @@ module.exports = registerProvider({
     candidateNames: { win32: ['codex.cmd', 'codex.exe', 'codex.bat'], posix: ['codex'] },
   },
   channels: CODEX_CHANNELS,
+  // providerStorage shape（M3）：DAO 行 ↔ legacy provider 对象。
+  storage: {
+    shape: {
+      daoToLegacy: (row, base) => {
+        const { normalizeCodexContextWindow } = require('../codex/configManager')
+        return {
+          ...base,
+          model: row.config?.model || '',
+          reasoningEffort: row.config?.reasoningEffort || '',
+          contextWindow: normalizeCodexContextWindow(row.config?.contextWindow),
+          apiFormat: row.config?.apiFormat || 'responses',
+          authJson: row.config?.authJson || { OPENAI_API_KEY: row.config?.key || '' },
+          tomlText: row.config?.tomlText || '',
+          alternativeModels: Array.isArray(row.config?.alternativeModels) ? row.config.alternativeModels : [],
+        }
+      },
+      legacyToDao: (legacyProvider) => {
+        const { normalizeCodexContextWindow } = require('../codex/configManager')
+        return {
+          name: legacyProvider.name,
+          config: {
+            key: legacyProvider.key || '',
+            url: legacyProvider.url || '',
+            model: legacyProvider.model || '',
+            reasoningEffort: legacyProvider.reasoningEffort || '',
+            contextWindow: normalizeCodexContextWindow(legacyProvider.contextWindow),
+            apiFormat: legacyProvider.apiFormat || 'responses',
+            authJson: legacyProvider.authJson || {},
+            tomlText: legacyProvider.tomlText || '',
+            alternativeModels: Array.isArray(legacyProvider.alternativeModels) ? legacyProvider.alternativeModels : [],
+          },
+          metadata: {},
+        }
+      },
+    },
+  },
   setupHandlers: ({ onWorkspaceOpened }) => require('../codexAgent').setupCodexCliHandlers({ onWorkspaceOpened }),
   resetRuntime: (reason) => require('../codexAgent').resetCodexRuntime(reason),
 })

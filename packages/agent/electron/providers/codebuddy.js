@@ -19,6 +19,32 @@ module.exports = registerProvider({
     },
   },
   channels: CODEBUDDY_CHANNELS,
+  // providerStorage shape（M3）：DAO 行 ↔ legacy provider 对象。
+  storage: {
+    shape: {
+      daoToLegacy: (row, base) => ({
+        ...base,
+        model: row.config?.model || '',
+        permissionMode: row.config?.permissionMode || 'readonly',
+        website: row.metadata?.website || '',
+        note: row.metadata?.note || '',
+      }),
+      legacyToDao: (legacyProvider) => {
+        const { normalizeCodebuddyProviderStorageShape } = require('../db/providerStorage/codebuddyShape')
+        const { config, metadata } = normalizeCodebuddyProviderStorageShape({
+          config: {
+            key: legacyProvider.key || '',
+            url: legacyProvider.url || '',
+            model: legacyProvider.model || '',
+            permissionMode: legacyProvider.permissionMode,
+          },
+          metadata: {},
+          provider: legacyProvider,
+        })
+        return { name: legacyProvider.name, config, metadata }
+      },
+    },
+  },
   setupHandlers: ({ getParentWindow }) => require('../codebuddyAgent').setupCodebuddyCliHandlers({ getParentWindow }),
   resetRuntime: (reason) => require('../codebuddyAgent').resetCodebuddyRuntime(reason),
 })

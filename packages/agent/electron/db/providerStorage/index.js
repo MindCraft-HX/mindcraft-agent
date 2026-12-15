@@ -15,16 +15,8 @@
  */
 
 const providerDao = require('../dao/providers');
-const { normalizeCodexContextWindow } = require('../../codex/configManager');
+const { getProvider } = require('../../providers');
 const { PROJECTION_STATUS } = require('../schema');
-const {
-  normalizeClaudeProviderStorageShape,
-  normalizeClaudeStoredConfig,
-  normalizeClaudeTierData,
-} = require('./claudeShape');
-const {
-  normalizeCodebuddyProviderStorageShape,
-} = require('./codebuddyShape');
 
 /**
  * Claude provider shape boundary:
@@ -46,106 +38,24 @@ const {
  * CodeX and Claude have different legacy shapes.
  */
 function daoToLegacyProvider(row) {
-  const env = row.agentType === 'claude' && row.config && typeof row.config.env === 'object'
-    ? row.config.env
-    : {};
+  const shape = getProvider(row.agentType)?.storage?.shape;
+  if (!shape?.daoToLegacy) throw new Error(`no provider storage shape registered for ${row.agentType}`);
   const base = {
     id: row.id,
     name: row.name,
-    key: row.config?.key || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || '',
-    url: row.config?.url || env.ANTHROPIC_BASE_URL || '',
+    key: row.config?.key || '',
+    url: row.config?.url || '',
   };
-
-  if (row.agentType === 'codex') {
-    return {
-      ...base,
-      model: row.config?.model || '',
-      reasoningEffort: row.config?.reasoningEffort || '',
-      contextWindow: normalizeCodexContextWindow(row.config?.contextWindow),
-      apiFormat: row.config?.apiFormat || 'responses',
-      authJson: row.config?.authJson || { OPENAI_API_KEY: row.config?.key || '' },
-      tomlText: row.config?.tomlText || '',
-      alternativeModels: Array.isArray(row.config?.alternativeModels)
-        ? row.config.alternativeModels
-        : [],
-    };
-  }
-
-  if (row.agentType === 'codebuddy') {
-    return {
-      ...base,
-      model: row.config?.model || '',
-      permissionMode: row.config?.permissionMode || 'readonly',
-      website: row.metadata?.website || '',
-      note: row.metadata?.note || '',
-    };
-  }
-
-  // Claude
-  const tierData = normalizeClaudeTierData(row.config || {}, row.metadata || {});
-  return {
-    ...base,
-    config: row.config || { env: {} },
-    website: row.metadata?.website || '',
-    note: row.metadata?.note || '',
-    language: row.metadata?.appLanguage || 'zh-CN',
-    permissionPolicy: row.metadata?.permissionPolicy || 'ask',
-    effortLevel: row.config?.effortLevel !== undefined ? row.config.effortLevel : 'medium',
-    tierModels: tierData.tierModels,
-    selectedTier: tierData.selectedTier,
-  };
+  return shape.daoToLegacy(row, base);
 }
 
 /**
  * Convert a legacy provider object to a DAO-compatible object.
  */
 function legacyToDaoProvider(legacyProvider, agentType) {
-  if (agentType === 'codex') {
-    return {
-      name: legacyProvider.name,
-      config: {
-        key: legacyProvider.key || '',
-        url: legacyProvider.url || '',
-        model: legacyProvider.model || '',
-        reasoningEffort: legacyProvider.reasoningEffort || '',
-        contextWindow: normalizeCodexContextWindow(legacyProvider.contextWindow),
-        apiFormat: legacyProvider.apiFormat || 'responses',
-        authJson: legacyProvider.authJson || {},
-        tomlText: legacyProvider.tomlText || '',
-        alternativeModels: Array.isArray(legacyProvider.alternativeModels)
-          ? legacyProvider.alternativeModels
-          : [],
-      },
-      metadata: {},
-    };
-  }
-
-  if (agentType === 'codebuddy') {
-    const { config: storedConfig, metadata } = normalizeCodebuddyProviderStorageShape({
-      config: {
-        key: legacyProvider.key || '',
-        url: legacyProvider.url || '',
-        model: legacyProvider.model || '',
-        permissionMode: legacyProvider.permissionMode,
-      },
-      metadata: {},
-      provider: legacyProvider,
-    });
-    return { name: legacyProvider.name, config: storedConfig, metadata };
-  }
-
-  // Claude
-  const { config: storedConfig, metadata } = normalizeClaudeProviderStorageShape({
-    config: legacyProvider.config || {},
-    metadata: {},
-    provider: legacyProvider,
-  });
-
-  return {
-    name: legacyProvider.name,
-    config: storedConfig,
-    metadata,
-  };
+  const shape = getProvider(agentType)?.storage?.shape;
+  if (!shape?.legacyToDao) throw new Error(`no provider storage shape registered for ${agentType}`);
+  return shape.legacyToDao(legacyProvider);
 }
 
 /**
