@@ -277,7 +277,7 @@ test('C3: rebuilding the sidebar from a scan inherits user renames by cliSession
 
 test('C3: the panel keeps user titles across refresh, restart and scan rebuild (source contract)', () => {
   const panel = fs.readFileSync(
-    new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url),
+    new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url),
     'utf8',
   )
   // 侧栏刷新：已有 chat 对象上的用户改名不被扫描标题覆盖
@@ -285,7 +285,7 @@ test('C3: the panel keeps user titles across refresh, restart and scan rebuild (
   // 重启：面板状态恢复时带回 name / titleSource / _userRenamed
   assert.match(panel, /titleSource: c\.titleSource \|\| \(c\._userRenamed \? 'user' : ''\),\s*_userRenamed: Boolean\(c\._userRenamed\),/)
   // 扫描重建（选目录 / 控制台跳转）：按 cliSessionId 继承
-  assert.match(panel, /inheritCodebuddyUserTitles\(\s*scoped\.map\(s => buildChatFromSessionSummary\(s\)\),\s*proj\.chats,?\s*\)/)
+  assert.match(panel, /runtime\.inheritUserTitles\(\s*scoped\.map\(s => buildChatFromSessionSummary\(s\)\),\s*proj\.chats,?\s*\)/)
   // 渲染端：IPC 成功才落面板状态（失败仍报错返回）
   assert.match(panel, /if \(!result\?\.success\) \{\s*ElMessage\.error\(result\?\.error \|\| t\('agent\.renameFailed'\)\)\s*return\s*\}\s*\} catch \(e\) \{\s*ElMessage\.error\(e\?\.message \|\| t\('agent\.renameFailed'\)\)\s*return/)
   assert.match(panel, /chat\.name = newName\s*chat\._userRenamed = true\s*chat\.titleSource = 'user'/)

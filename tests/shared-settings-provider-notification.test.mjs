@@ -48,10 +48,10 @@ test('shared settings notifies every registered provider after activation', () =
   )
 
   const panel = fs.readFileSync(
-    new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url),
+    new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url),
     'utf8',
   )
-  assert.match(panel, /event\?\.detail\?\.agentType !== 'codebuddy'/)
+  assert.match(panel, /event\?\.detail\?\.agentType !== profile\.provider/)
   assert.match(panel, /addEventListener\('mindcraft-provider-activated', onMindCraftProviderActivated\)/)
   assert.match(panel, /removeEventListener\('mindcraft-provider-activated', onMindCraftProviderActivated\)/)
 })
@@ -118,7 +118,7 @@ test('Claude renderer provider refresh never aborts the newly activated runtime'
 // ---------------------------------------------------------------------------
 
 const CODEX_SIDEBAR_URL = new URL('../packages/agent/src/components/agentCommon/components/HistorySidebar.vue', import.meta.url)
-const CODEBUDDY_PANEL_URL = new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url)
+const CODEBUDDY_PANEL_URL = new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url)
 const HISTORY_ACTIONS = ['history.nextSession', 'history.prevSession', 'history.openSession']
 // 与 packages/agent/src/settings/defaultShortcuts.js 的 history.* 默认绑定一致
 const HISTORY_KEY = {
@@ -147,7 +147,12 @@ test('HistorySidebar shortcut gate is keyed by the mounting panel agent, not a h
 
   // 复用方必须显式传自己的 key；codeX 自己不传（保持默认）
   const codebuddySource = fs.readFileSync(CODEBUDDY_PANEL_URL, 'utf8')
-  assert.match(codebuddySource, /<HistorySidebar[\s\S]*?agent-key="codeBuddy"/)
+  assert.match(codebuddySource, /<HistorySidebar[\s\S]*?:agent-key="profile\.agentKey"/)
+  const codebuddyProfile = fs.readFileSync(
+    new URL('../packages/agent/src/components/codeBuddy/panelProfile.mjs', import.meta.url),
+    'utf8',
+  )
+  assert.match(codebuddyProfile, /agentKey: 'codeBuddy'/)
   const codexSource = fs.readFileSync(
     new URL('../packages/agent/src/components/codeX/index.vue', import.meta.url),
     'utf8',

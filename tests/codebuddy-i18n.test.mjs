@@ -35,6 +35,11 @@ const files = walk(PANEL_DIR).map((file) => ({
   file: path.relative(ROOT, file).replace(/\\/g, '/'),
   source: fs.readFileSync(file, 'utf8'),
 }))
+const shellFile = path.join(ROOT, 'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+files.push({
+  file: path.relative(ROOT, shellFile).replace(/\\/g, '/'),
+  source: fs.readFileSync(shellFile, 'utf8'),
+})
 
 function lookup(dict, key) {
   return key.split('.').reduce((node, part) => (
@@ -46,7 +51,10 @@ function lookup(dict, key) {
 function extractKeys(source) {
   const keys = new Set()
   for (const m of source.matchAll(/(?<![\w$])\$?t\(\s*'([A-Za-z0-9_.]+)'\s*[,)}]/g)) keys.add(m[1])
-  for (const m of source.matchAll(/(?:compact-hint-key|compacting-key)="([A-Za-z0-9_.]+)"/g)) keys.add(m[1])
+  for (const m of source.matchAll(/(?:compact-hint-key|compacting-key)=":?([A-Za-z0-9_.]+)"/g)) {
+    // 动态 profile 引用不是 locale key；panelProfile.mjs 中的真实 agent.* 值仍会扫描。
+    if (!m[1].startsWith('profile.')) keys.add(m[1])
+  }
   for (const m of source.matchAll(/['"`]((?:agent|settings|common)\.[A-Za-z0-9_.]+)['"`]/g)) keys.add(m[1])
   return [...keys]
 }
@@ -128,11 +136,13 @@ test('D11: 面板不再借用其它 agent 的品牌文案', () => {
 
 test('D11: 错误气泡的兜底文案不再写死中文（走 i18n）', () => {
   const stream = files.find((f) => f.file.endsWith('composables/useCodebuddyAgentStream.js'))
-  const panel = files.find((f) => f.file.endsWith('codeBuddy/index.vue'))
+  const panel = files.find((f) => f.file.endsWith('CliAgentPanelShell.vue'))
   assert.ok(stream && panel)
   assert.doesNotMatch(stream.source, /'执行异常'/)
   assert.match(stream.source, /errorText/, 'composable 应接受面板传入的兜底文案')
-  assert.match(panel.source, /errorText: \(\) => t\('agent\.codebuddyExecError'\)/)
+  assert.match(panel.source, /errorText: \(\) => t\(profile\.i18n\.execError\)/)
+  const profile = files.find((f) => f.file.endsWith('codeBuddy/panelProfile.mjs')).source
+  assert.match(profile, /execError: 'agent\.codebuddyExecError'/)
 })
 
 test('D11: 复用的 codeX MessageList 品牌外观有默认值，codeBuddy 面板显式传入自己的', () => {
@@ -151,13 +161,16 @@ test('D11: 复用的 codeX MessageList 品牌外观有默认值，codeBuddy 面�
   assert.doesNotMatch(codex, /empty-icon-class|empty-title=|thinking-avatar-class/)
   // codeBuddy 面板传入自己的：WorkBuddy 官方 logo（图片型图标类，定义在 registry/agentIcons.css）
   // 与 WorkBuddy 标题；不再出现旧的 CodeBuddy 字体图标
-  const panel = files.find((f) => f.file.endsWith('codeBuddy/index.vue')).source
+  const panel = files.find((f) => f.file.endsWith('CliAgentPanelShell.vue')).source
   const start = panel.indexOf('<MessageList')
   const tag = panel.slice(start, panel.indexOf('/>', start))
-  assert.match(tag, /empty-icon-class="agent-icon-workbuddy"/)
-  assert.match(tag, /empty-title="WorkBuddy"/)
-  assert.match(tag, /thinking-avatar-class="agent-icon-workbuddy"/)
+  assert.match(tag, /:empty-icon-class="profile\.iconClass"/)
+  assert.match(tag, /:empty-title="profile\.title"/)
+  assert.match(tag, /:thinking-avatar-class="profile\.iconClass"/)
   assert.doesNotMatch(tag, /codex1|ChatGPT|icon-mindcraft-kaifazhepingtai/)
+  const profile = files.find((f) => f.file.endsWith('codeBuddy/panelProfile.mjs')).source
+  assert.match(profile, /title: 'WorkBuddy'/)
+  assert.match(profile, /iconClass: 'agent-icon-workbuddy'/)
 })
 
 // ---------------------------------------------------------------------------
@@ -239,9 +252,12 @@ test('更名: 设置页环境检测区写明品牌名与命令行工具的官方
 })
 
 test('更名: 面板空态 / 占位 / 思考头像用 WorkBuddy 名称与官方 logo，不再用旧的 CodeBuddy 字体图标', () => {
-  const panel = files.find((f) => f.file.endsWith('codeBuddy/index.vue')).source
-  assert.match(panel, /<div class="cc-ph-icon agent-icon-workbuddy"><\/div>/)
-  assert.match(panel, /<div class="cc-ph-title">WorkBuddy<\/div>/)
+  const panel = files.find((f) => f.file.endsWith('CliAgentPanelShell.vue')).source
+  assert.match(panel, /<div class="cc-ph-icon" :class="profile\.iconClass"><\/div>/)
+  assert.match(panel, /<div class="cc-ph-title">\{\{ profile\.title \}\}<\/div>/)
+  const profile = files.find((f) => f.file.endsWith('codeBuddy/panelProfile.mjs')).source
+  assert.match(profile, /title: 'WorkBuddy'/)
+  assert.match(profile, /iconClass: 'agent-icon-workbuddy'/)
   // 旧的 CodeBuddy 字体图标在整个面板目录里不再出现（空态与思考头像走 MessageList 的
   // empty-icon-class / thinking-avatar-class，见上一条用例）
   for (const { file, source } of files) {

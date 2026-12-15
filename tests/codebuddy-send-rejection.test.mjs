@@ -67,18 +67,19 @@ test('D6: the busy reasons are exactly the ones queued rather than warned', () =
 })
 
 test('D6: the panel wires the real reason into the warning and no longer swallows the catch', () => {
-  const src = read('packages/agent/src/components/codeBuddy/index.vue')
+  const src = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+    + read('packages/agent/src/components/codeBuddy/panelProfile.mjs')
   assert.match(src, /import \{ resolveCodebuddySendRejection \} from '\.\/utils\/sendRejectionModel\.mjs'/)
   // catch 不再是 catch (_)
-  assert.match(src, /queryResult = await window\.electronAPI\.codebuddyAgentQuery\?\.\(payload\)\s*\n\s*accepted = !queryResult \|\| queryResult\.accepted !== false\s*\n\s*\} catch \(e\) \{\s*\n\s*accepted = false\s*\n\s*queryError = String\(e\?\.message \|\| e \|\| ''\)/)
-  assert.match(src, /const rejection = resolveCodebuddySendRejection\(queryResult, queryError\)/)
-  assert.match(src, /rejection\.busy\s*\n?\s*\?\s*t\('agent\.codebuddyBusy'\)\s*\n?\s*:\s*t\('agent\.codebuddySendRejected', \{ reason: rejection\.detail \}\)/)
+  assert.match(src, /queryResult = await invoke\('agentQuery', payload\)\s*\n\s*accepted = !queryResult \|\| queryResult\.accepted !== false\s*\n\s*\} catch \(e\) \{\s*\n\s*accepted = false\s*\n\s*queryError = String\(e\?\.message \|\| e \|\| ''\)/)
+  assert.match(src, /const rejection = profile\.resolveSendRejection\(queryResult, queryError\)/)
+  assert.match(src, /rejection\.busy\s*\n?\s*\?\s*t\(profile\.i18n\.busy\)\s*\n?\s*:\s*t\(profile\.i18n\.sendRejected, \{ reason: rejection\.detail \}\)/)
   // 排队判定仍在提示之前（运行中互斥的行为不变）
-  const queueAt = src.indexOf('if (shouldQueueRejectedCodexInput(queryResult)) {')
-  const rejectAt = src.indexOf('const rejection = resolveCodebuddySendRejection(queryResult, queryError)')
+  const queueAt = src.indexOf('if (shouldQueueRejectedInput(queryResult)) {')
+  const rejectAt = src.indexOf('const rejection = profile.resolveSendRejection(queryResult, queryError)')
   assert.ok(queueAt > 0 && rejectAt > queueAt, 'queue 分支先于提示分支')
   // 「会话正在运行」只剩 busy 兜底这一处，不再是无条件的通用提示
-  assert.equal((src.match(/t\('agent\.codebuddyBusy'\)/g) || []).length, 1)
+  assert.equal((src.match(/t\(profile\.i18n\.busy\)/g) || []).length, 1)
 })
 
 test('D6: agent.codebuddySendRejected exists in both locales with a {reason} slot and no other brand', () => {

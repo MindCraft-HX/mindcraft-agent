@@ -18,7 +18,14 @@ import { createCodebuddyHistoryAdapter } from '../packages/agent/src/components/
 const PANEL_DIR = '../packages/agent/src/components/codeBuddy/'
 
 /** 读源码并统一成 LF（工作区里不少文件是 CRLF，片段的结束标记按 LF 写） */
-const read = (rel) => fs.readFileSync(new URL(PANEL_DIR + rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const read = (rel) => {
+  if (rel === 'index.vue') {
+    return ['../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', '../packages/agent/src/components/codeBuddy/panelProfile.mjs']
+      .map(file => fs.readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n'))
+      .join('\n')
+  }
+  return fs.readFileSync(new URL(PANEL_DIR + rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+}
 
 /** 面板之外的仓库源码（路径相对仓库根） */
 const readRepo = (rel) => fs.readFileSync(new URL('../' + rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
@@ -43,10 +50,12 @@ test('P3-1: embedded 下只有共享设置那一个设置页实例——登录�
   // 修复前：面板自己常驻一个永不显示的 APISetting；embedded 下共享设置弹层又挂一个，
   // 两个实例都订阅登录状态 → 一次登录成功触发两次 handleProviderActivated
   //（2 条「登录成功」toast + 当前会话里 2 条「已切换 API」系统消息）
-  const tag = slice(panel, '<APISetting', '</APISetting>')
+  const tag = slice(panel, '<component :is="settingsComponent"', '/>')
   assert.match(tag, /v-if="!embedded"/)
   assert.match(tag, /@providerActivated="handleProviderActivated"/)
-  assert.equal((panel.match(/<APISetting\b/g) || []).length, 1, '面板模板里只有一个设置页实例')
+  assert.equal((panel.match(/<component :is="settingsComponent"/g) || []).length, 1, '共享壳里只有一个设置页实例')
+  const wrapper = readRepo('packages/agent/src/components/codeBuddy/index.vue')
+  assert.match(wrapper, /:settings-component="APISetting"/)
 
   // 非嵌入形态：面板自己的实例负责，照旧直接 emit
   const open = slice(panel, 'function openSettings() {', FUNCTION_END)
@@ -54,7 +63,7 @@ test('P3-1: embedded 下只有共享设置那一个设置页实例——登录�
 
   // 嵌入形态的唯一路径：共享设置 → window 事件 → 同一个处理函数
   const via = slice(panel, 'function onMindCraftProviderActivated(event) {', FUNCTION_END)
-  assert.match(via, /event\?\.detail\?\.agentType !== 'codebuddy'\) return/)
+  assert.match(via, /event\?\.detail\?\.agentType !== profile\.provider\) return/)
   assert.match(via, /void handleProviderActivated\(\)/)
 })
 
@@ -93,19 +102,19 @@ test('P3-7: 设置页按主进程带回的登录进度恢复界面（already_run
 test('P3-8: 删除会话——主进程给了原因的失败如实提示并保留条目', () => {
   const panel = read('index.vue')
   const fn = slice(panel, 'async function requestDeleteChat(chat) {', FUNCTION_END)
-  const call = fn.indexOf('codebuddyDeleteSession?.(')
-  assert.ok(call >= 0, '应调用 codebuddyDeleteSession')
+  const call = fn.indexOf("invoke('deleteSession', {")
+  assert.ok(call >= 0, '应调用 profile 声明的 deleteSession IPC')
   // 从调用所在行的行首截起（返回值接在行首的 const 上）
   const after = fn.slice(fn.lastIndexOf('\n', call) + 1)
   // 修复前：返回值不检查、条目直接移除——磁盘记录还在，下次扫描又「复活」
-  assert.match(after, /^\s+const deleteResult = await window\.electronAPI\.codebuddyDeleteSession\?\.\(\{\n/)
+  assert.match(after, /^\s+const deleteResult = await invoke\('deleteSession', \{\n/)
   const guard = after.indexOf('if (deleteResult.ok === false && deleteResult.error) {')
   const removal = after.indexOf('p.chats.findIndex(c => c.id === chat.id)')
   assert.ok(guard >= 0, '应检查删除结果')
   assert.ok(removal > guard, '失败时先 return，再谈移除侧栏条目')
   // 守卫分支只做两件事：提示、return（移除条目的代码在它之后）
   const guardBody = slice(after, 'if (deleteResult.ok === false && deleteResult.error) {', 'const p = activeProject.value')
-  assert.match(guardBody, /ElMessage\.error\(t\('agent\.codebuddyDeleteFailed', \{ reason: String\(deleteResult\.error\) \}\)\)/)
+  assert.match(guardBody, /ElMessage\.error\(t\(profile\.i18n\.deleteFailed, \{ reason: String\(deleteResult\.error\) \}\)\)/)
   assert.match(guardBody, /\n +return\n/)
   assert.doesNotMatch(guardBody, /splice|switchChat|newChat/)
   // 不带原因的 ok:false = 本来就没有可删的记录（从未发过消息的新会话），照常移除
@@ -114,10 +123,10 @@ test('P3-8: 删除会话——主进程给了原因的失败如实提示并保�
   // 独立验收 R6：路径没定位到（CLI 另起会话后旧路径已作废）时主进程按 id 找 transcript，
   // 照样会删磁盘上的会话记录——确认文案不能只看 filePath；删除请求必须带上 id
   assert.match(fn, /confirmDialogRef\.value\?\.open\(chat\.filePath \|\| chat\.cliSessionId\n {4}\? \{/)
-  const callIndex = fn.indexOf('codebuddyDeleteSession?.(')
-  const payload = slice(fn.slice(callIndex), '({', '})')
+  const callIndex = fn.indexOf("invoke('deleteSession', {")
+  const payload = slice(fn.slice(callIndex), '{', '})')
   // slice 不含结束标记：截到收尾的 `})` 之前
-  assert.match(payload, /^\(\{\n {4}chatKey: chat\.sessionId,\n {4}filePath: chat\.filePath \|\| '',\n {4}cliSessionId: chat\.cliSessionId \|\| '',\n {2}$/)
+  assert.match(payload, /^\{\n {4}chatKey: chat\.sessionId,\n {4}filePath: chat\.filePath \|\| '',\n {4}cliSessionId: chat\.cliSessionId \|\| '',\n {2}$/)
 })
 
 // ---------------------------------------------------------------------------
@@ -253,10 +262,10 @@ test('E2: 落盘失败一路接到界面——主进程返回真实结果，面�
 
   // 面板：失败时提示用户，文案里带失败原因
   const panel = read('index.vue')
-  const call = slice(panel, 'useCodebuddyHistory({', '\n})')
+  const call = slice(panel, 'useHistory({', '\n})')
   const handler = slice(call, 'onPersistFailed: (error) => {', '\n  },')
   assert.match(handler, /ElMessage\.warning\(\{/)
-  assert.match(handler, /message: t\('agent\.codebuddyPersistFailed', \{ reason: String\(error \|\| 'unknown'\) \}\)/)
+  assert.match(handler, /message: t\(profile\.i18n\.persistFailed, \{ reason: String\(error \|\| 'unknown'\) \}\)/)
   // 失败提示不能是「静默 console」
   assert.doesNotMatch(handler, /console\./)
 })
@@ -268,7 +277,7 @@ test('E2: 落盘失败一路接到界面——主进程返回真实结果，面�
 
 test('P3-9: 历史懒加载——加载失败不再当成空会话；内存已有消息时只把更早的磁盘历史接到前面', () => {
   const panel = read('index.vue')
-  const load = slice(panel, 'async function ensureCodebuddySessionMessagesLoaded(chat) {', FUNCTION_END)
+  const load = slice(panel, 'async function ensureSessionMessagesLoaded(chat) {', FUNCTION_END)
 
   // 同一会话同时只加载一次
   assert.match(load, /^ {2}if \(chat\._loadingMessages\) return\n {2}chat\._loadingMessages = true\n/m)
@@ -277,46 +286,46 @@ test('P3-9: 历史懒加载——加载失败不再当成空会话；内存已�
   const catchBlock = slice(load, '} catch (e) {', '\n  } finally {')
   assert.doesNotMatch(catchBlock, /^\s*chat\._messagesLoaded = true/m)
   assert.match(catchBlock, /ElMessage\.warning\(\{/)
-  assert.match(catchBlock, /message: t\('agent\.codebuddyHistoryLoadFailed', \{ name: chat\.name \|\| '', reason: String\(e\?\.message \|\| e\) \}\)/)
+  assert.match(catchBlock, /message: t\(profile\.i18n\.historyLoadFailed, \{ name: chat\.name \|\| '', reason: String\(e\?\.message \|\| e\) \}\)/)
 
   // 整段采用磁盘只在内存里没有消息时
   // 修复前：运行中的会话也会先清空内存消息再整段替换——本轮刚产生的消息全丢
   const replaceBranch = slice(load, 'if (!memory.length) {', '\n    }')
-  assert.match(replaceBranch, /chat\.messages = composeCodebuddyHistoryTail\(\{/)
-  assert.match(replaceBranch, /notice: cropped \? buildCodebuddyHistoryCroppedNotice\(\) : null/)
+  assert.match(replaceBranch, /chat\.messages = history.composeTail\(\{/)
+  assert.match(replaceBranch, /notice: cropped \? buildHistoryCroppedNotice\(\) : null/)
   assert.doesNotMatch(panel, /shouldResetMessagesForDiskReload/)
   assert.doesNotMatch(panel, /\._messagesLoaded = true\s+chat\.messages = /)
 
   // 内存里已有消息：运行中以内存为准不加载；空闲后只把更早的轮次接到前面
   const hydrateGuard = load.indexOf('if (!canHydrateChatFromDisk(chat, { hasIncomingDiskMessages: true })) return')
-  const merge = load.indexOf('const merged = mergeOlderDiskHistory(memory, diskMessages)')
+  const merge = load.indexOf('const merged = history.mergeOlder(memory, diskMessages)')
   assert.ok(hydrateGuard >= 0 && merge > hydrateGuard, '先判断能否水合，再合并')
   // 磁盘还没记到内存里的轮次：保持未加载，稍后重试——不能标成已加载
   const behind = load.indexOf("if (merged.status === 'disk_behind') return")
   const markLoaded = load.indexOf('chat._messagesLoaded = true', merge)
   assert.ok(behind > merge && markLoaded > behind, '顺序：合并 → disk_behind 直接返回 → 才标记已加载')
-  assert.match(load, /prependCodebuddyHistory\(chat, merged\.prepend, isCodebuddyHistoryCropped\(\{/)
+  assert.match(load, /prependHistory\(chat, merged\.prepend, history.isCropped\(\{/)
   // 接上来的历史落在视口上方：用户正在看的那条消息不跳
-  const prepend = slice(panel, 'function prependCodebuddyHistory(chat, older, cropped) {', FUNCTION_END)
+  const prepend = slice(panel, 'function prependHistory(chat, older, cropped) {', FUNCTION_END)
   assert.match(prepend, /scrollEl\.scrollTop = oldScrollTop \+ \(scrollEl\.scrollHeight - oldScrollHeight\)/)
 })
 
 test('B3-1/2/3: 已显示条数包含内存消息；裁减保留专用提示且总数不超上限', () => {
   const panel = read('index.vue')
-  const load = slice(panel, 'async function ensureCodebuddySessionMessagesLoaded(chat) {', FUNCTION_END)
+  const load = slice(panel, 'async function ensureSessionMessagesLoaded(chat) {', FUNCTION_END)
   // B3-1：提示按真正保留下来的条数判断；接上后超出 MAX_MESSAGES 的部分同样算被裁掉
   assert.match(load, /shownCount: Math\.min\(merged\.prepend\.length \+ memory\.length, MAX_MESSAGES\)/)
 
   // B3-2：专用标记让 trimMessages 能识别并保留提示；普通 system 消息不参与
-  const notice = slice(panel, 'function buildCodebuddyHistoryCroppedNotice() {', FUNCTION_END)
-  assert.match(notice, /_codebuddyHistoryCroppedNotice: true/)
+  const notice = slice(panel, 'function buildHistoryCroppedNotice() {', FUNCTION_END)
+  assert.match(notice, /\[history\.croppedNoticeField\]: true/)
   const trim = slice(panel, 'function trimMessages(tab, skipScrollCompensation) {', FUNCTION_END)
-  assert.match(trim, /const trimmed = capCodebuddyHistoryMessages\(tab\.messages, MAX_MESSAGES\)/)
+  assert.match(trim, /const trimmed = history.capMessages\(tab\.messages, MAX_MESSAGES\)/)
   assert.match(trim, /tab\.messages\.splice\(0, tab\.messages\.length, \.\.\.trimmed\)/)
   assert.doesNotMatch(trim, /const overflow = tab\.messages\.length - MAX_MESSAGES/)
 
   // B3-3 的上限不变量由 compose/cap 纯函数行为测试锁定；这里锁面板确实传入 MAX_MESSAGES
-  const prepend = slice(panel, 'function prependCodebuddyHistory(chat, older, cropped) {', FUNCTION_END)
+  const prepend = slice(panel, 'function prependHistory(chat, older, cropped) {', FUNCTION_END)
   assert.match(prepend, /limit: MAX_MESSAGES/)
 })
 
@@ -340,12 +349,12 @@ test('B3-5: 真实 adapter 保存载荷保留 _messagesLoaded，旧 mock 缺字�
 
 test('B3-5/6: 空结果保持可重试；删除后不提示，连续失败只提示一次并持久化加载进度', () => {
   const panel = read('index.vue')
-  const load = slice(panel, 'async function ensureCodebuddySessionMessagesLoaded(chat) {', FUNCTION_END)
+  const load = slice(panel, 'async function ensureSessionMessagesLoaded(chat) {', FUNCTION_END)
   const empty = slice(load, 'if (!result?.exists || !Array.isArray(result.events) || !result.events.length) {', '\n    }')
   assert.doesNotMatch(empty, /_messagesLoaded = true/)
 
   const failed = slice(load, '  } catch (e) {', '\n  } finally {')
-  assert.match(failed, /if \(!findCodebuddyChatBySessionId\(chat\.sessionId\)\) return/)
+  assert.match(failed, /if \(!findChatBySessionKey\(chat\.sessionId\)\) return/)
   assert.match(failed, /if \(chat\._historyLoadFailureNotified\) return/)
   assert.match(failed, /chat\._historyLoadFailureNotified = true/)
   assert.equal((load.match(/chat\._historyLoadFailureNotified = false/g) || []).length, 2, '两条成功路径都复位连续失败提示')
@@ -358,44 +367,44 @@ test('B3-4: 非排队拒收气泡带未接收标记，不参与后续磁盘历�
   const panel = read('index.vue')
   const send = slice(panel, 'async function sendMessage(textOverride = null, targetTab = null) {', FUNCTION_END)
   const rejected = slice(send, '// 非 queueable 拒绝：', '\n    saveHistory()')
-  assert.match(rejected, /userMsg\._codebuddyNotAccepted = true/)
-  assert.match(rejected, /userMsg\._codebuddyNotAccepted = true\n {4}markCodebuddyIdle\(tab\)/)
+  assert.match(rejected, /userMsg\[history\.notAcceptedField\] = true/)
+  assert.match(rejected, /userMsg\[history\.notAcceptedField\] = true\n {4}runtime\.markIdle\(tab\)/)
 })
 
 test('P3-9: 懒加载期间扣住目标会话的消息流（AGENT_DONE 也扣）；接不上的会话在切回 / 编排物化 / 本轮结束时补做', () => {
   const panel = read('index.vue')
-  const load = slice(panel, 'async function ensureCodebuddySessionMessagesLoaded(chat) {', FUNCTION_END)
-  const done = slice(panel, 'function onCodebuddyAgentDone(payload) {', FUNCTION_END)
-  const message = slice(panel, 'function onCodebuddyAgentMessageOrdered(payload) {', FUNCTION_END)
+  const load = slice(panel, 'async function ensureSessionMessagesLoaded(chat) {', FUNCTION_END)
+  const done = slice(panel, 'function onOrderedAgentDone(payload) {', FUNCTION_END)
+  const message = slice(panel, 'function onAgentMessageOrdered(payload) {', FUNCTION_END)
 
   // 扣留规则在纯模块里（有行为测试）；面板只负责接线
-  const gate = slice(panel, 'const heldCodebuddyStream = createHeldCodebuddyStream({', '\n})')
-  assert.match(gate, /resolveChat: payload => findCodebuddyChatBySessionId\(payload\?\.sessionId\)/)
+  const gate = slice(panel, 'const heldStream = history.createHeldStream({', '\n})')
+  assert.match(gate, /resolveChat: payload => findChatBySessionKey\(payload\?\.sessionId\)/)
   assert.match(gate, /applyMessage: onAgentMessage/)
-  assert.match(gate, /applyDone: onCodebuddyAgentDone/)
+  assert.match(gate, /applyDone: onOrderedAgentDone/)
   // 加载结束（无论成功失败）后回放
-  assert.match(load, /\} finally \{\n {4}chat\._loadingMessages = false\n {4}heldCodebuddyStream\.replay\(chat\)/)
+  assert.match(load, /\} finally \{\n {4}chat\._loadingMessages = false\n {4}heldStream\.replay\(chat\)/)
   // 两个入口都先过扣留，没扣下才真正处理
-  assert.match(done, /^function onCodebuddyAgentDone\(payload\) \{\n {2}if \(heldCodebuddyStream\.done\(payload\)\) return\n {2}onAgentDone\(payload\)/)
-  assert.match(message, /^function onCodebuddyAgentMessageOrdered\(payload\) \{\n {2}if \(heldCodebuddyStream\.message\(payload\)\) return\n {2}onAgentMessage\(payload\)/)
+  assert.match(done, /^function onOrderedAgentDone\(payload\) \{\n {2}if \(heldStream\.done\(payload\)\) return\n {2}onAgentDone\(payload\)/)
+  assert.match(message, /^function onAgentMessageOrdered\(payload\) \{\n {2}if \(heldStream\.message\(payload\)\) return\n {2}onAgentMessage\(payload\)/)
   // 监听器注册的是带扣留的入口
-  assert.match(panel, /onCodebuddyAgentMessage\(onCodebuddyAgentMessageOrdered\)/)
-  assert.match(panel, /onCodebuddyAgentDone\(onCodebuddyAgentDone\)/)
+  assert.match(panel, /listen\('onAgentMessage', onAgentMessageOrdered\)/)
+  assert.match(panel, /listen\('onAgentDone', onOrderedAgentDone\)/)
 
   // 本轮结束：上次加载失败的、或懒加载结果回来前会话已经在运行的——现在空闲了，补做
-  assert.match(done, /const settledChat = payload\?\.sessionId \? findCodebuddyChatBySessionId\(payload\.sessionId\) : null\n {2}if \(settledChat && !settledChat\._messagesLoaded\) void ensureCodebuddySessionMessagesLoaded\(settledChat\)/)
+  assert.match(done, /const settledChat = payload\?\.sessionId \? findChatBySessionKey\(payload\.sessionId\) : null\n {2}if \(settledChat && !settledChat\._messagesLoaded\) void ensureSessionMessagesLoaded\(settledChat\)/)
 
   // 编排物化：目标会话已存在但历史没读过 → 趁指令气泡还没到先读历史
   const ensure = slice(panel, 'async function onOrchestrateEnsureSession(data) {', FUNCTION_END)
   const existingBranch = slice(ensure, 'if (existing) {', '\n  }')
-  assert.match(existingBranch, /void ensureCodebuddySessionMessagesLoaded\(existing\)/)
+  assert.match(existingBranch, /void ensureSessionMessagesLoaded\(existing\)/)
 
   // 切回会话：已有消息但历史还没接上的同样触发（修复前只有空会话才触发，接不上的永远不会再试）
   const switchChatFn = slice(panel, 'function switchChat(id) {', FUNCTION_END)
   assert.match(switchChatFn, /if \(chat\?\.cliSessionId && !chat\._messagesLoaded\) \{/)
   assert.doesNotMatch(switchChatFn, /_messagesLoaded && !\(chat\.messages \|\| \[\]\)\.length\)/)
   // 懒加载期间用户已经切走：不把容器 / 滚动 / 焦点抢回那个会话
-  const lazy = slice(switchChatFn, 'void ensureCodebuddySessionMessagesLoaded(chat).finally(() => {', '\n      })')
+  const lazy = slice(switchChatFn, 'void ensureSessionMessagesLoaded(chat).finally(() => {', '\n      })')
   assert.match(lazy, /if \(activeChatId\.value !== chatId\) return/)
   // 删掉的空操作：_messagesLoaded = Boolean(有消息) && _messagesLoaded 恒不变，注释却写着「允许下次切回时重读」
   assert.doesNotMatch(panel, /cached\._messagesLoaded = Boolean\(/)

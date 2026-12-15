@@ -122,11 +122,11 @@ test('R6 control: the same cliSessionId without a filePath keeps the known path 
 
 test('C1: renderer payload carries the tab binding; the stale "renderer never sends this field" comments are gone', () => {
   const panel = fs.readFileSync(
-    new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url),
+    new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url),
     'utf8',
   )
   const payloadStart = panel.indexOf('const rawPayload = {')
-  const payloadEnd = panel.indexOf('}', payloadStart)
+  const payloadEnd = panel.indexOf('const payload = safeIpcPayload', payloadStart)
   const payload = panel.slice(payloadStart, payloadEnd)
   assert.ok(payloadStart >= 0 && payloadEnd > payloadStart)
   assert.match(payload, /cliSessionId: tab\.cliSessionId \|\| ''/)
@@ -230,7 +230,7 @@ test('D12: a shell command that exits non-zero is marked as an error in the live
 
 test('E7: a default-model change applies to every idle chat, not only to the active one / only when empty', () => {
   const panel = fs.readFileSync(
-    new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url),
+    new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url),
     'utf8',
   )
   const start = panel.indexOf('async function handleProviderActivated()')
@@ -249,8 +249,8 @@ test('E7: a default-model change applies to every idle chat, not only to the act
   const sendEnd = panel.indexOf('const rawPayload = {', sendStart)
   assert.ok(sendStart >= 0 && sendEnd > sendStart)
   const beforeSend = panel.slice(sendStart, sendEnd)
-  assert.match(beforeSend, /if \(codebuddyDefaultModel\.value\) tab\.model = codebuddyDefaultModel\.value/)
-  assert.doesNotMatch(beforeSend, /if \(!tab\.model\) tab\.model = codebuddyDefaultModel\.value \|\| null/)
+  assert.match(beforeSend, /if \(defaultModel\.value\) tab\.model = defaultModel\.value/)
+  assert.doesNotMatch(beforeSend, /if \(!tab\.model\) tab\.model = defaultModel\.value \|\| null/)
 })
 
 // ---------------------------------------------------------------------------

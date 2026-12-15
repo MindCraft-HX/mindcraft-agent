@@ -13,14 +13,17 @@ const require = createRequire(import.meta.url)
 const { parse, compileScript } = require('vue/compiler-sfc')
 const read = relative => fs.readFileSync(path.join(ROOT, relative), 'utf8')
 
-test('WorkBuddy consumes all three shared panel components without codeX imports', () => {
-  const source = read('packages/agent/src/components/codeBuddy/index.vue')
+test('WorkBuddy consumes the shared shell and all three shared panel components without codeX imports', () => {
+  const wrapper = read('packages/agent/src/components/codeBuddy/index.vue')
+  assert.match(wrapper, /CliAgentPanelShell/)
+  assert.match(wrapper, /panelProfile\.mjs/)
+  const source = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
   for (const specifier of [
-    "../agentCommon/components/ProjectTabs.vue",
-    "../agentCommon/components/HistorySidebar.vue",
-    "../agentCommon/components/messages/MessageList.vue",
+    "../components/ProjectTabs.vue",
+    "../components/HistorySidebar.vue",
+    "../components/messages/MessageList.vue",
   ]) assert.ok(source.includes(specifier), specifier)
-  assert.doesNotMatch(source, /from ['"][^'"]*codeX\//)
+  assert.doesNotMatch(wrapper + source, /from ['"][^'"]*codeX\//)
 })
 
 test('codeX compatibility SFCs compile and preserve the ToolAgent injection chain', () => {

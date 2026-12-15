@@ -18,7 +18,7 @@ import {
  */
 
 const readPanel = () => fs.readFileSync(
-  new URL('../packages/agent/src/components/codeBuddy/index.vue', import.meta.url),
+  new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url),
   'utf8',
 ).replace(/\r\n/g, '\n')
 
@@ -59,7 +59,7 @@ function createFlushEnv({ composing = false, extraTabs = [] } = {}) {
   const compositionFlushWaiting = new Set()
   const fns = loadPanelFunctions(
     [
-      { decl: 'async function flushCodebuddyQueuedInput(payload) {', name: 'flushCodebuddyQueuedInput' },
+      { decl: 'async function flushQueuedInput(payload) {', name: 'flushQueuedInput' },
       { decl: 'function flushCompositionWaitingQueuedInput() {', name: 'flushCompositionWaitingQueuedInput' },
       { decl: 'function onCompositionEnd() {', name: 'onCompositionEnd' },
     ],
@@ -85,10 +85,9 @@ function createAbortEnv({ abort = async () => ({ ok: true }) } = {}) {
     [{ decl: 'async function abortSession() {', name: 'abortSession' }],
     {
       activeTab: { value: tab },
-      markCodebuddyAbortRequested,
+      runtime: { markAbortRequested: markCodebuddyAbortRequested, markIdle: markCodebuddyIdle },
       stopMetricsTimer: () => {},
-      window: { electronAPI: { codebuddyAgentAbort: abort } },
-      markCodebuddyIdle,
+      invoke: (name, ...args) => name === 'agentAbort' ? abort?.(...args) : undefined,
       saveHistory: () => saves.push(1),
     },
   )
@@ -103,7 +102,7 @@ test('本轮结束时排队消息自动发送：发给排队的那个会话，�
   const env = createFlushEnv()
   env.tab._queuedInput = '下一条'
   env.tab._queuedInputMessageId = 77
-  await env.flushCodebuddyQueuedInput({ sessionId: SID })
+  await env.flushQueuedInput({ sessionId: SID })
   assert.deepEqual(env.sent, [{ text: '下一条', tabId: 'chat-1' }])
   assert.equal(env.tab._queuedInput, '')
   assert.equal(env.tab._queuedInputMessageId, null, '发送之后排队的气泡标记清掉')
@@ -112,12 +111,12 @@ test('本轮结束时排队消息自动发送：发给排队的那个会话，�
 
 test('没有排队消息 / 找不到会话：什么都不做', async () => {
   const env = createFlushEnv()
-  await env.flushCodebuddyQueuedInput({ sessionId: SID })
+  await env.flushQueuedInput({ sessionId: SID })
   env.tab._queuedInput = '   '
-  await env.flushCodebuddyQueuedInput({ sessionId: SID })
+  await env.flushQueuedInput({ sessionId: SID })
   env.tab._queuedInput = 'x'
-  await env.flushCodebuddyQueuedInput({ sessionId: 'no-such-session' })
-  await env.flushCodebuddyQueuedInput(undefined)
+  await env.flushQueuedInput({ sessionId: 'no-such-session' })
+  await env.flushQueuedInput(undefined)
   assert.deepEqual(env.sent, [])
   assert.equal(env.tab._queuedInput, 'x')
 })
@@ -133,7 +132,7 @@ test('输入法正在组字时到期的排队消息不丢：先不取走，compo
   env.tab._queuedInput = '下一条'
   env.tab._queuedInputMessageId = 77
 
-  await env.flushCodebuddyQueuedInput({ sessionId: SID })
+  await env.flushQueuedInput({ sessionId: SID })
   assert.deepEqual(env.sent, [])
   assert.equal(env.tab._queuedInput, '下一条', '组字期间排队内容原样留着')
   assert.equal(env.tab._queuedInputMessageId, 77)
@@ -155,7 +154,7 @@ test('输入法正在组字时到期的排队消息不丢：先不取走，compo
 test('等待组字结束期间点了「停止」：排队已清空，组字结束后不再发', async () => {
   const env = createFlushEnv({ composing: true })
   env.tab._queuedInput = '下一条'
-  await env.flushCodebuddyQueuedInput({ sessionId: SID })
+  await env.flushQueuedInput({ sessionId: SID })
   env.tab._queuedInput = '' // abortSession 里做的
   env.isComposing.value = false
   env.onCompositionEnd()
@@ -166,7 +165,7 @@ test('等待组字结束期间点了「停止」：排队已清空，组字结�
 test('等待组字结束期间会话被删除：组字结束后找不到会话，不发也不抛错', async () => {
   const env = createFlushEnv({ composing: true })
   env.tab._queuedInput = '下一条'
-  await env.flushCodebuddyQueuedInput({ sessionId: SID })
+  await env.flushQueuedInput({ sessionId: SID })
   env.project.chats.splice(0, 1) // requestDeleteChat
   env.isComposing.value = false
   await assert.doesNotReject(async () => env.onCompositionEnd())
@@ -179,8 +178,8 @@ test('几个会话同时在等：组字结束后各自发各自的', async () =>
   const env = createFlushEnv({ composing: true, extraTabs: [other] })
   env.tab._queuedInput = '给甲'
   other._queuedInput = '给乙'
-  await env.flushCodebuddyQueuedInput({ sessionId: SID })
-  await env.flushCodebuddyQueuedInput({ sessionId: other.sessionId })
+  await env.flushQueuedInput({ sessionId: SID })
+  await env.flushQueuedInput({ sessionId: other.sessionId })
   assert.equal(env.compositionFlushWaiting.size, 2)
 
   env.isComposing.value = false
@@ -244,29 +243,29 @@ test('停止：排队中的消息一并清掉', async () => {
 test('运行中发送带图片 / 文件的消息：不排队、不清输入框，提示等本轮结束再发', () => {
   const panel = readPanel()
   const send = slice(panel, 'async function sendMessage(textOverride = null, targetTab = null) {', FUNCTION_END)
-  const locked = slice(send, 'if (isCodebuddyTurnLocked(tab)) {', '\n  }')
+  const locked = slice(send, 'if (runtime.isTurnLocked(tab)) {', '\n  }')
   const guardAt = locked.indexOf('if (composerAttachments.length) {')
   assert.ok(guardAt >= 0, '运行中的分支里先判断有没有附件')
   assert.ok(guardAt < locked.indexOf('tab._queuedInput = text'), '在排队之前判断')
   assert.ok(guardAt < locked.indexOf("inputText.value = ''"), '在清空输入框之前判断')
   const guard = slice(locked, 'if (composerAttachments.length) {', '\n    }')
-  assert.match(guard, /ElMessage\.info\(\{ message: t\('agent\.codebuddyQueuedWithAttachments'\)/)
+  assert.match(guard, /ElMessage\.info\(\{ message: t\(profile\.i18n\.queuedWithAttachments\)/)
   assert.match(guard, /return/)
   // 修复前：只把文字排进队列、清空输入框，图片留在输入框——本轮结束发出去的是一条没有附件的消息
   assert.doesNotMatch(guard, /_queuedInput|inputText/)
 })
 
-test('接线：本轮结束走 flushCodebuddyQueuedInput；compositionend 触发补发；卸载时清掉节流落盘', () => {
+test('接线：本轮结束走 flushQueuedInput；compositionend 触发补发；卸载时清掉节流落盘', () => {
   const panel = readPanel()
-  const done = slice(panel, 'function onCodebuddyAgentDone(payload) {', FUNCTION_END)
-  assert.match(done, /void flushCodebuddyQueuedInput\(payload\)/)
+  const done = slice(panel, 'function onOrderedAgentDone(payload) {', FUNCTION_END)
+  assert.match(done, /void flushQueuedInput\(payload\)/)
   // 修复前：取排队消息、清标记、nextTick 里发送这一整段直接写在 done 里
   assert.doesNotMatch(done, /_queuedInput = ''/)
 
   const composeEnd = slice(panel, 'function onCompositionEnd() {', FUNCTION_END)
   assert.match(composeEnd, /isComposing\.value = false\n {2}flushCompositionWaitingQueuedInput\(\)/)
 
-  assert.match(panel, /dispose: disposeAgentStream \} = useCodebuddyAgentStream\(/)
+  assert.match(panel, /dispose: disposeAgentStream \} = useAgentStream\(/)
   const unmount = slice(panel, 'onUnmounted(() => {', '\n})')
   assert.match(unmount, /disposeAgentStream\(\)/)
 })

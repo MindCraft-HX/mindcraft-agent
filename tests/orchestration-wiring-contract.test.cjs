@@ -774,10 +774,10 @@ test('codebuddy 编排接入（P3）：dep 注册 + AGENT_DONE observer + 物化
 
   // 渲染端物化：主进程 ORCHESTRATE_ENSURE_SESSION → chat 物化（chat.sessionId
   // 显式覆盖防二次前缀）+ 启动运行态对账
-  const vue = read('packages/agent/src/components/codeBuddy/index.vue')
+  const vue = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
   assert.match(vue, /async function onOrchestrateEnsureSession\(data\)/, '物化入口函数')
-  assert.match(vue, /onCodebuddyOrchestrateEnsureSession\?\.\(onOrchestrateEnsureSession\)/, 'onMounted 订阅物化事件')
-  assert.match(vue, /async function reconcileCodebuddyActiveRuns\(\)/, '运行态对账抽函数（启动恢复/物化后共用）')
+  assert.match(vue, /listen\('onOrchestrateEnsureSession', onOrchestrateEnsureSession\)/, 'onMounted 订阅物化事件')
+  assert.match(vue, /async function reconcileActiveRuns\(\)/, '运行态对账抽函数（启动恢复/物化后共用）')
 })
 
 test('codebuddy preload：登录状态订阅返回解绑函数，解绑只摘自己这个监听器（上线前审查 D9）', () => {

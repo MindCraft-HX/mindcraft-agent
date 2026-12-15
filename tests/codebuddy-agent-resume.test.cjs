@@ -1087,11 +1087,13 @@ test('O2: orchestration session pooling treats slash direction, trailing separat
 })
 
 test('D4: the panel asks the main process for a cwd-scoped scan (source contract)', () => {
-  const panel = fs.readFileSync(path.join(__dirname, '..', 'packages', 'agent', 'src', 'components', 'codeBuddy', 'index.vue'), 'utf8')
-  assert.match(panel, /codebuddyScanSessions\?\.\(\{ cwd: cwd \|\| '' \}\)/)
-  assert.match(panel, /async function loadProjectChatsFromScan\(proj, cwd\) \{\s*const summaries = await fetchCodebuddyScanSummaries\(cwd\)/)
-  assert.match(panel, /const summaries = await fetchCodebuddyScanSummaries\(project\.cwd\)/)
-  assert.doesNotMatch(panel, /fetchCodebuddyScanSummaries\(\)/, '没有不带 cwd 的调用点')
+  const panel = fs.readFileSync(path.join(__dirname, '..', 'packages', 'agent', 'src', 'components', 'agentCommon', 'components', 'CliAgentPanelShell.vue'), 'utf8')
+    + fs.readFileSync(path.join(__dirname, '..', 'packages', 'agent', 'src', 'components', 'codeBuddy', 'panelProfile.mjs'), 'utf8')
+  assert.match(panel, /invoke\('scanSessions', \{ cwd: cwd \|\| '' \}\)/)
+  assert.match(panel, /scanSessions: 'codebuddyScanSessions'/)
+  assert.match(panel, /async function loadProjectChatsFromScan\(proj, cwd\) \{\s*const summaries = await fetchScanSummaries\(cwd\)/)
+  assert.match(panel, /const summaries = await fetchScanSummaries\(project\.cwd\)/)
+  assert.doesNotMatch(panel, /fetchScanSummaries\(\)/, '没有不带 cwd 的调用点')
 })
 
 test('D5: DELETE_SESSION refuses a transcript path outside ~/.codebuddy/projects and leaves everything in place', async () => {
