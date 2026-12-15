@@ -121,19 +121,20 @@ const HOST_MAIN_SCAN = [
 ];
 
 // Constant-reference patterns (post-migration: CLAUDE_CHANNELS.XXX etc.)
-// Group 1 = prefix (CLAUDE|CODEX|CORE), Group 2 = key name (GET_KEY etc.)
+// Group 1 = prefix (CLAUDE|CODEX|CODEBUDDY|CORE), Group 2 = key name (GET_KEY etc.)
+// P0.5a 起覆盖全部通道组（此前漏 CODEBUDDY_CHANNELS，codebuddy:* 通道不参与对等与去重扫描）。
 const CONSTANT_PRELOAD_SCAN = [
-  { regex: `ipcRenderer\\.invoke\\s*\\(\\s*(CLAUDE|CODEX|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'invoke' },
-  { regex: `ipcRenderer\\.send\\s*\\(\\s*(CLAUDE|CODEX|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'send' },
-  { regex: `ipcRenderer\\.sendSync\\s*\\(\\s*(CLAUDE|CODEX|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'sendSync' },
-  { regex: `ipcRenderer\\.on\\s*\\(\\s*(CLAUDE|CODEX|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'on' },
-  { regex: `ipcRenderer\\.removeAllListeners\\s*\\(\\s*(CLAUDE|CODEX|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'removeAllListeners' },
-  { regex: `ipcRenderer\\.removeListener\\s*\\(\\s*(CLAUDE|CODEX|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'removeListener' },
+  { regex: `ipcRenderer\\.invoke\\s*\\(\\s*(CLAUDE|CODEX|CODEBUDDY|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'invoke' },
+  { regex: `ipcRenderer\\.send\\s*\\(\\s*(CLAUDE|CODEX|CODEBUDDY|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'send' },
+  { regex: `ipcRenderer\\.sendSync\\s*\\(\\s*(CLAUDE|CODEX|CODEBUDDY|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'sendSync' },
+  { regex: `ipcRenderer\\.on\\s*\\(\\s*(CLAUDE|CODEX|CODEBUDDY|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'on' },
+  { regex: `ipcRenderer\\.removeAllListeners\\s*\\(\\s*(CLAUDE|CODEX|CODEBUDDY|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'removeAllListeners' },
+  { regex: `ipcRenderer\\.removeListener\\s*\\(\\s*(CLAUDE|CODEX|CODEBUDDY|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'removeListener' },
 ];
 
 const CONSTANT_MAIN_SCAN = [
-  { regex: `ipcMain\\.handle\\s*\\(\\s*(CLAUDE|CODEX|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'handle' },
-  { regex: `ipcMain\\.on\\s*\\(\\s*(CLAUDE|CODEX|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'on' },
+  { regex: `ipcMain\\.handle\\s*\\(\\s*(CLAUDE|CODEX|CODEBUDDY|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'handle' },
+  { regex: `ipcMain\\.on\\s*\\(\\s*(CLAUDE|CODEX|CODEBUDDY|CORE)_CHANNELS\\.([A-Z0-9_]+)`, kind: 'on' },
 ];
 
 const CONSTANT_HOST_MAIN_SCAN = CONSTANT_MAIN_SCAN;  // same patterns
