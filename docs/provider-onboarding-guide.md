@@ -1,9 +1,9 @@
 # Provider 接入指南（codeHub Agent 接入契约）
 
 > Created: 2026-12-15
-> Status: **Draft – 目标态**。对应 `docs/antigravity-provider-plan.md` 的阶段「P0.5 codeHub 底座平台化」。
+> Status: **Draft – 现状与目标态混排**。对应 `docs/antigravity-provider-plan.md` 的阶段「P0.5 codeHub 底座平台化」。
 > 每一项都标注现状：**已有**（今天就能这样用）或 **待建**（P0.5 交付）。P0.5 每落地一项，把对应状态改过来。
-> 文中的工厂名与字段名是**建议命名**，以 P0.5 落地时的代码为准。
+> 第 4 节（主进程声明）与第 5 节（横向能力）已按 P0.5c 的落地结果对齐并写明现状，字段名以 `packages/agent/electron/providers/*.js` 的代码为准；其余部分的工厂名与字段名仍是**建议命名**，以落地时的代码为准。
 
 ## 0. 这份指南回答什么
 
@@ -140,37 +140,56 @@ createHistoryAdapter({ loadState, saveState, saveStateSync, runtimeField })
 
 ### 4.1 provider 注册项（M1）
 
-参照 `packages/agent/electron/claude/orchestrator.js` 的 `registerOrchestratorProvider(provider, dep)` 模式，扩成覆盖整个平台的注册项。建议形态：
+**现状（P0.5c 已落地）**：每个 provider 一个注册项文件 `packages/agent/electron/providers/<id>.js`，参照其中的 `claude.js` / `codex.js` / `codebuddy.js`。注册项是纯数据加惰性 loader，加载期不触碰 Electron 与 agent 模块（组合根加载时可能跑在纯 Node 进程里）。已实现的字段：
 
 ```js
+const { getChannelGroup } = require('../../shared/ipcChannels')
+const { registerCliProvider } = require('./registry')      // registerProvider 的别名
+
 registerCliProvider({
-  id: 'antigravity',
+  id: 'antigravity',                       // 小写；文件名即 id
+  rendererKey: 'antigravity',              // 渲染端注册表的 key（R1），会话索引据此映射
   displayName: 'Antigravity',
+  aliases: ['agy'],                        // 可选；别名按小写归一解析
   runtime: { confName: 'mindcraft-antigravity', executablePathKey: 'antigravityExecutablePath' },
-  environment: {
-    candidateNames: { win32: ['agy.exe', 'agy.cmd'], posix: ['agy'] },
-    versionArgs: ['--version'],
-  },
-  capabilities: { probe: 'acpHelp', required: ['acp'] },
-  channels: ANTIGRAVITY_CHANNELS,            // 通道组定义，preload 桥由它生成
-  setupHandlers: (ctx) => { /* 注册 ipcMain.handle */ },
-  resetRuntime: () => { /* 中止全部 run、清运行态 */ },
-  orchestration: {
+  environment: { candidateNames: { win32: ['agy.exe', 'agy.cmd'], posix: ['agy'] } },
+  channels: getChannelGroup('antigravity'),            // 通道组在 ipcChannels.js 登记一行后取同一张表（4.3）
+  sessionKeyPrefix: 'antigravity-session-',            // 顶层字段：会话库建键（H14）与编排前缀表（H7）同源
+  orchestration: {                         // 见 4.5；编排核心只消费这些声明，不写 provider 分支
     legacyFallback: false,
-    sessionKeyPrefix: 'antigravity-session-',
-    createInfix: 'session-orch-ag-',
+    fallbackScope: 'all',                  // 缺省 'legacy'：指挥会话只在 legacy 回退池内回退
+    createPrefix: 'session-orch-ag-',      // 编排新建会话的 chatKey 前缀
     startupWindowMs: 8000,
-    deps: { listProjectSessions, runProgrammaticQuery, getRuntimeState, claimSession, abortSession, deleteSessionArtifacts, log },
+    launchResult: 'accepted',              // 'exitCode'（缺省）| 'ok' | 'accepted'：runProgrammaticQuery 的返回形状
+    runMode: { values: ['default', 'accept-edits', 'plan'], default: 'default', descriptions: { /* 取值 → 说明 */ } },
+    supportsInterrupt: false,
+    interruptUnsupportedReason: '…',
+    label: 'Antigravity 会话',             // 工具目录文案里的名称
+    deps: () => dep,                       // 运行时 dep 的惰性来源，首次取用时校验契约（4.5）
   },
-  storage: { shape: antigravityShape },
-  importExport: { readRuntime, writeRuntime, toProviderSql, fromProviderRow, ccSwitchType: null },
-  sessionIndex: { readPanelState },
-  homeMetrics: { parseLines, scan },
-  title: { extractSummary },
+  storage: { shape: { daoToLegacy, legacyToDao } },                 // 见 4.4
+  sessionRegistry: { normalizeRuntime, shouldPersistPanelChat },    // 可选
+  sessionIndex: { panelStateFile },        // (userDataDir) => 路径；读取循环以无参调用，userDataDir 自己取（4.7）
+  usage: { normalize, isNativeModel },     // normalize(usage, { model, toSafeInt }) => 归一四字段（H19）
+  title: { extractTextFromRow },           // transcript 行 => assistant 文本（H15）
+  setupHandlers: (ctx) => { /* 注册 ipcMain.handle；ctx = { onWorkspaceOpened, isWorkspaceAuthorized, getParentWindow } */ },
+  resetRuntime: (reason) => { /* 中止全部 run、清运行态 */ },
 })
 ```
 
-平台启动时遍历全部注册项：挂载 handler、生成 preload 桥、登记编排 dep、派生 db 枚举与 zod enum、汇总导入导出钩子。
+写了还不生效的字段（平台尚未消费，余项见第 12.7 节）：`importExport`（4.6）、`homeMetrics`（4.7）。
+
+平台启动时遍历全部注册项（`electron/index.js` 的 `mountProviderHandlers`、`resetAllProviderRuntimes`）：挂载 handler、退出前回收运行态、派生 db 枚举（4.4）与编排的 provider 表 / 回退池 / 前缀表 / zod enum / 工具文案（4.5），并从注册项取会话索引、标题提取、用量归一的回调（4.7）。
+
+**新增一个 CLI 型 provider 要写的全部东西**（T3 桩 provider 测试就是按这条流程验证的，见 `tests/provider-stub-registration.test.cjs`）：
+
+1. 通道组：纯数据模块 `packages/agent/shared/channels/<id>.js`，导出条目对象；
+2. `packages/agent/shared/ipcChannels.js`「额外通道组登记」处加一行（4.3）；
+3. 注册项 `packages/agent/electron/providers/<id>.js`；
+4. 组合根 `packages/agent/electron/providers/index.js` 加一行 `require('./<id>')`；
+5. 渲染端注册表定义（第 3 节）与 provider 自己的差异模块（4.2）。
+
+除第 2、4 步各一行登记外，平台文件零改动。
 
 ### 4.2 差异模块（M2）
 
@@ -187,11 +206,28 @@ registerCliProvider({
 
 新 provider 的通道名用 `<provider>:<verb>-<noun>`（codebuddy 的约定）。既有两组（`claude-verb-noun`、`codex-verb-noun`）不改名——改名会破坏既有契约测试与 preload 的 fallback 字面量。通道组定义里带每个通道的桥接方式（`invoke` / `on` / `sendSync`），preload 桥据此生成。
 
+**现状（P0.5c 已落地）**：`defineChannelGroup(id, entries)` 生成通道名并携带桥接声明；`registerChannelGroup(id, group)` 登记后，`getChannelGroups()` 的条目带 `bridges` 与 `offApi`，preload 的 `createDeclaredBridges` 据此生成方法（`on` 桥返回退订函数，带 `on` 的组自动生成 `off<Provider>AgentListeners`）。新 provider 在 `ipcChannels.js` 末尾「额外通道组登记」处加一行：
+
+```js
+registerChannelGroup('antigravity', defineChannelGroup('antigravity', require('./channels/antigravity')))
+```
+
+两点注意：
+
+- preload 与主进程是两个进程，各持一份 `ipcChannels` 实例。preload 桥只能看到 `ipcChannels.js` 里静态登记的组，所以这一行不能省；主进程注册项用 `getChannelGroup('<id>')` 取同一张表（对同一对象再次 `registerChannelGroup` 是幂等的）。
+- 通道组模块须导出纯数据对象。登记行在 `ipcChannels.js` 初始化期间执行，模块若反过来从 `ipcChannels.js` 导入 `defineChannelGroup`，会形成加载环，应用启动即崩（T3 变异验证中实测）。`ipcChannels.js` 里现有的示例注释写的是旧写法，以本节为准。
+
+既有三家的桥仍是 `preload/index.js` 里的手写兼容实现，尚未迁移到声明式（第 12.7 节）。
+
 ### 4.4 providerStorage shape 与 db 枚举（M3、M4）
 
 shape 文件导出 `normalize<Provider>…` 与 `to<Provider>Runtime`，`db/providerStorage/index.js` 的 `daoToLegacyProvider` / `legacyToDaoProvider` 按 agentType 分派。目标态由注册项的 `storage.shape` 登记，不再在 `index.js` 里手写分支；`VALID_AGENT_TYPES` 同理。
 
+**现状（P0.5c 已落地）**：`daoToLegacyProvider` / `legacyToDaoProvider` 按 agentType 取注册项的 `storage.shape`，没有登记 shape 时抛错；`VALID_AGENT_TYPES` 就是注册项 id 的集合，随后续登记增长。shape 文件（`db/providerStorage/<provider>Shape.js`）本身由各家注册项惰性引用。
+
 ### 4.5 编排（M5）
+
+**现状（P0.5c 已落地）**：编排核心是 `packages/agent/electron/shared/orchestrator.js`（平台设施；`claude/orchestrator.js` 保留为 re-export 垫片）。provider 列表、legacy 回退池、chatKey 前缀表、新建前缀、启动窗口、返回形状、run_mode、interrupt 能力、工具目录文案与 zod enum 全部从注册项的 `orchestration` 声明派生（字段见 4.1），随后续登记实时增长。`docs/session-orchestration.md` 是完整契约。
 
 dep 契约（`orchestrator.js` 的 JSDoc 现在漏了两项，这里补全）：
 
@@ -206,42 +242,52 @@ dep 契约（`orchestrator.js` 的 JSDoc 现在漏了两项，这里补全）：
 | `deleteSessionArtifacts(filePath)` | 否 | 删除会话产物 |
 | `peekRunRouting` | 否 | 仅 claude 使用 |
 
-程序化派发的前置步骤（cwd 校验、ensure-session 物化、指令气泡、图片读取与超限提示、启动失败补发 `AGENT_DONE`）由共享样板完成，provider 只实现发起一轮的入口。
+dep 有两个来源：注册项的 `orchestration.deps: () => dep`（惰性，编排核心首次取用时校验上表的必需项——新 provider 用这个）；`registerOrchestratorProvider(provider, dep)`（内建三家仍由各 agent 在 setup 时调用，兼容路径）。
+
+程序化派发的前置步骤（cwd 校验、ensure-session 物化、指令气泡、图片读取与超限提示、启动失败补发 `AGENT_DONE`）目标由共享样板完成，provider 只实现发起一轮的入口。**现状**：样板（`cliOrchestrationDeps`）尚未建，三家各有一份。
+
+已知缺口（T3 登记，第 12.7 节）：不传 `run_mode` 时，缺省值取自缺省 provider（声明 `default: true` 的那家）的 `runMode.default`，而不是目标 provider 自己的声明。内建三家只有 claude 支持 run_mode 且它就是缺省 provider，现网无影响；新 provider 声明自有 run_mode 取值时会收到不合法的缺省值，接入前要先修。
 
 ### 4.6 导入导出与 ccSwitch（M6）
 
 注册项的 `importExport` 钩子提供：读运行时配置、写运行时配置、provider 行 ↔ SQL 的转换、ccSwitch 类型映射。`providerSql.js`、`systemExportIpc.js`、`systemImportIpc.js`、`ccSwitch.js`、`ImportConfig.vue`、`ExportConfirmDialog.vue` 改为遍历注册项。
 
+**现状**：未表驱动化（P0.5c 余项，第 12.7 节）。上述六个文件仍按三家各写一段；`electron/index.js` 里导入导出 IPC 的 deps 也仍按内建两家手写注入。注册项的 `importExport` 钩子目前没有消费方。
+
 ### 4.7 会话索引、首页用量、标题提取（M7–M9）
 
 `codehubSessionIndex.js`、`homeMetrics.js`、`sessionTitleUtils.js` 各自从注册项取回调，不再按 provider 名写分支。
+
+**现状**：会话索引与标题提取的通用路径已完成——`codehubSessionIndex.js` 遍历注册项，调用 `sessionIndex.panelStateFile()` 取 panel-state 文件位置（以无参调用，userDataDir 由注册项自己取），读取与 tab 提取是平台共享逻辑；`sessionTitleUtils.js` 的 `extractLastAssistantSummary` 调用注册项的 `title.extractTextFromRow`。`homeMetrics.js` 尚未表驱动化（P0.5c 余项，第 12.7 节），注册项的 `homeMetrics` 钩子目前没有消费方；provider 专属的头部标题 / 会话元数据提取函数也还留在 `sessionTitleUtils.js` 里。
 
 ## 5. 横向能力与接入点一览
 
 这是「同级能力覆盖测试」的权威清单。新 provider 一注册，缺哪项测试直接报出来。
 
-| # | 能力 | 接入点 | 声明方式（目标态） | 护航测试 |
+「声明方式」一列写的是**现状**（P0.5c 之后），不再是目标态；还没做到的用**粗体**标出并指向第 12.7 节。「护航测试」里的 T3 表示 T3 对该项有探测：已由注册项派生的做硬断言，未派生的登记为缺口。
+
+| # | 能力 | 接入点 | 声明方式（现状） | 护航测试 |
 |---|---|---|---|---|
-| H1 | 注册表定义与校验 | `agentRegistry.js` | R1 | T2、T6 |
-| H2 | 组件映射 | `agentRegistryComponents.js` | R2 | T2 |
-| H3 | 协议域校验 | `agentProtocol.mjs` `VALID_AGENTS` | 从 R1 派生 | T2 |
-| H4 | IPC 通道组 | `shared/ipcChannels.js` | M1 的 `channels` | T2、T4 |
-| H5 | preload 桥 | `preload/index.js` | 由 `channels` 生成 | T2、T5 |
-| H6 | 生产入口挂载（setup、reset、导出） | `electron/index.js`、根 `electron/main.js` | 自动 | T2、T3 |
-| H7 | 编排器（provider 列表、回退、前缀表、新建中缀、zod enum、工具描述、dep） | `claude/orchestrator.js` | M1 的 `orchestration` | T2、T3 |
-| H8 | providerStorage shape | `db/providerStorage/` | M1 的 `storage.shape` | T2 |
-| H9 | db 枚举 | `db/schema.js` | 从 M1 派生 | T2 |
-| H10 | 配置导入导出 | `ImportConfig.vue`、`ExportConfirmDialog.vue`、`systemExportIpc.js`、`systemImportIpc.js`、`providerSql.js` | M1 的 `importExport` | T2 |
-| H11 | ccSwitch 映射 | `db/import/ccSwitch.js` | M1 的 `importExport.ccSwitchType` | T2 |
-| H12 | 会话控制台统一索引 | `codehubSessionIndex.js` | M1 的 `sessionIndex` | T2 |
-| H13 | 共享设置通知 | `codeHub/SharedSettings.vue` | 从 R1 派生（白名单取消） | T2 |
-| H14 | 会话注册表的 provider 枚举与 chatKey 前缀 | `sessionRegistry.js` | 从 R1 的 `sessionKeyPrefix` 派生 | T2 |
-| H15 | 标题提取 | `sessionTitleUtils.js` | M1 的 `title` | T2 |
-| H16 | 首页用量 | `homeMetrics.js` | M1 的 `homeMetrics` | T2 |
-| H17 | 编排面板标注与删除链路 | `agentCommon/OrchestratorPanel.vue` | 从 R1 派生 | T2 |
-| H18 | 活动项目登记通道 | `codeHub/index.vue` | 从 R1 派生 | T2 |
-| H19 | tokenMetrics normalizer | `electron/tokenMetrics/normalizer.js` | M1 的 usage 归一 | T2 |
-| H20 | 环境检测、安装、路径、检查更新 | 设置页环境检测块 + `environmentIpc` | M1 的 `environment` | T2 |
+| H1 | 注册表定义与校验 | `agentRegistry.js` | R1；`registerAgentDefinition()` 可在运行时追加 | T2、T3、T6 |
+| H2 | 组件映射 | `agentRegistryComponents.js` | R2（每个 provider 自己的面板与设置页，不由注册项派生） | T2 |
+| H3 | 协议域校验 | `agentProtocol.mjs` `VALID_AGENTS` | 从 R1 派生（`getAgentKeys()`，实时） | T2、T3 |
+| H4 | IPC 通道组 | `shared/ipcChannels.js` | M1 的 `channels` + `ipcChannels.js` 一行登记（4.3） | T2、T3、T4 |
+| H5 | preload 桥 | `preload/index.js` | 新 provider：由 `channels` 的桥接声明生成；既有三家：手写兼容桥，未迁移（12.7） | T2、T3、T5 |
+| H6 | 生产入口挂载（setup、reset） | `electron/index.js`、根 `electron/main.js` | 自动（`mountProviderHandlers` / `resetAllProviderRuntimes`） | T2、T3 |
+| H7 | 编排器（provider 列表、回退、前缀表、新建前缀、启动窗口、返回形状、run_mode、interrupt、zod enum、工具描述、dep） | `electron/shared/orchestrator.js` | 从 M1 的 `orchestration` 派生；dep 用 `orchestration.deps` 惰性提供。缺口：run_mode 缺省值取自缺省 provider（12.7） | T2、T3 |
+| H8 | providerStorage shape | `db/providerStorage/` | M1 的 `storage.shape` | T2、T3 |
+| H9 | db 枚举 | `db/schema.js` | 从 M1 派生 | T2、T3 |
+| H10 | 配置导入导出 | `ImportConfig.vue`、`ExportConfirmDialog.vue`、`systemExportIpc.js`、`systemImportIpc.js`、`providerSql.js` | **仍按三家手写**，注册项的 `importExport` 无消费方（12.7） | T2、T3 |
+| H11 | ccSwitch 映射 | `db/import/ccSwitch.js` | **仍按三家手写**（12.7） | T2、T3 |
+| H12 | 会话控制台统一索引 | `codehubSessionIndex.js` | M1 的 `sessionIndex.panelStateFile` | T2、T3 |
+| H13 | 共享设置通知 | `codeHub/SharedSettings.vue` | 从 R1 派生（白名单已取消）；残留一处 codex 图标字号特判（12.7） | T2、T3 |
+| H14 | 会话注册表的 provider 枚举与 chatKey 前缀 | `sessionRegistry.js` | M1 的 `sessionKeyPrefix` 与别名；渲染端定义的同名字段供删除链路剥 `cliSessionId` | T2、T3 |
+| H15 | 标题提取 | `sessionTitleUtils.js` | M1 的 `title.extractTextFromRow`（通用路径）；provider 专属的头部 / 元数据提取仍在平台文件（12.7） | T2、T3 |
+| H16 | 首页用量 | `homeMetrics.js` | **未表驱动化**，注册项的 `homeMetrics` 无消费方（12.7） | T2、T3 |
+| H17 | 编排面板标注与删除链路 | `agentCommon/OrchestratorPanel.vue` | 从 R1 派生 | T2、T3 |
+| H18 | 活动项目登记通道 | `codeHub/index.vue` | 从 R1 派生；残留无激活标签时缺省 agent 写死（12.7） | T2、T3 |
+| H19 | tokenMetrics normalizer | `electron/tokenMetrics/normalizer.js` | M1 的 `usage.normalize` | T2、T3 |
+| H20 | 环境检测、安装、路径、检查更新 | 设置页环境检测块 + `environmentIpc` | 通道与桥来自 M1 的 `channels`，候选名来自 `environment`；handler 是 provider 差异模块，消费共享 `cliEnvironment` / `cliEnvironmentIpc` | T2、T3 |
 | H21 | i18n（两种语言 + 主进程） | `src/locales/*.json`、`electron/localeHelper.js` | R7 | T2 |
 | H22 | 图标资源 | `src/assets*/iconfont*/iconfont.css` | R8 | T2 |
 | H23 | 测试登记 | `package.json` 的 `test` / `test:undef`、`tests/run-contract-tests.cjs` | 约定：测试文件名匹配 contract 模式 | 人工 |
@@ -280,18 +326,20 @@ dep 契约（`orchestrator.js` 的 JSDoc 现在漏了两项，这里补全）：
 
 | ID | 测试 | 断言什么 | 现状 |
 |---|---|---|---|
-| T1 | `provider-architecture-boundary` | `agentCommon/**`、`electron/shared/**`、`packages/agent/shared/**` 不 import 任何 provider 目录；provider 目录之间不互相 import；共享设施的文件名与导出名不含 provider 名 | **已有（基线模式）**：`tests/provider-architecture-boundary.test.mjs`。真 AST 解析（vue/compiler-sfc + @babel/parser），覆盖 .vue script 块与模板组件引用；断言「实际缺口 == 已知基线」，新缺口报错、缺口消除提示缩小基线。基线见第 12 节 |
-| T2 | `provider-capability-matrix` | 对注册表里每个 provider，H1–H22 每项都有接入点；`descriptionKey` 与面板引用的 i18n key 两种语言都存在；图标类有定义 | **已有（基线模式）**：`tests/provider-capability-matrix.test.mjs`。优先行为断言（真加载模块、调用校验函数、mock ipcRenderer 执行 preload 桥）；生产入口挂载 H6 在覆盖内。基线见第 12 节 |
-| T3 | `provider-stub-registration` | 在测试里注册一个桩 provider（假的可执行文件），断言 H4–H19 自动生效、平台文件没有被改动 | **不存在** |
+| T1 | `provider-architecture-boundary` | `agentCommon/**`、`electron/shared/**`、`packages/agent/shared/**` 不 import 任何 provider 目录；provider 目录之间不互相 import；共享设施的文件名与导出名不含 provider 名；`electron/providers/` 的注册项只引用自己 provider 的实现 | **已有（基线模式）**：`tests/provider-architecture-boundary.test.mjs`。真 AST 解析（vue/compiler-sfc + @babel/parser），覆盖 .vue script 块与模板组件引用；断言「实际缺口 == 已知基线」，新缺口报错、缺口消除提示缩小基线。基线见第 12 节（16 条跨 provider 引用 + 7 个命名缺口文件；`electron/providers/` 按设计以 provider 命名，登记为命名规则的豁免） |
+| T2 | `provider-capability-matrix` | 对注册表里每个 provider，H1–H22 每项都有接入点；`descriptionKey` 与面板引用的 i18n key 两种语言都存在；图标类有定义 | **已有（基线模式）**：`tests/provider-capability-matrix.test.mjs`。优先行为断言（真加载模块、调用校验函数、mock ipcRenderer 执行 preload 桥、探针替换 agent 的 setup/reset 后经注册项调用）；基线 4 项，见第 12 节。H7 的 dep 注册、H10、H16 仍是文本断言，随各自表驱动化升级 |
+| T3 | `provider-stub-registration` | 在测试里注册一个桩 provider（假的可执行文件），断言 H4–H19 自动生效、平台文件没有被改动 | **已有（基线模式）**：`tests/provider-stub-registration.test.cjs`。桩 provider（`stubprobe`，CLI 型，可执行文件不存在）只在独立子进程里注册，测试进程与其它测试文件读到的仍是内建三家。两部分：**A** 24 项行为探测，覆盖 H1 H3 H4 H5 H6 H7 H8 H9 H12 H13 H14 H15 H17 H18 H19 H20（mock ipcMain/ipcRenderer、真调 `registerAgentIPCs`、真跑面板的 `sendRow` / `deleteRow` 等）；**B** 对 25 个平台文件做 AST 级静态扫描（含 .vue 模板表达式），8 个文件保持零字面量，17 个文件的剩余硬编码按处数与指纹登记为基线。未派生的能力（H16、H10、H11、H7 的 run_mode 缺省值）登记为缺口，修掉后测试提示改为硬断言。变异验证 4 项通过。基线见第 12.7 节 |
 | T4 | `ipc-channel-registry`（扩展） | 全部通道组都参与 preload / main 对等与去重扫描 | **已有**：P0.5a 起 alternation 覆盖 `CLAUDE\|CODEX\|CODEBUDDY\|CORE` 四组 |
-| T5 | preload 桥 parity | 桥的方法与通道组一一对应，mock 与真实 preload 一致 | 部分已有 |
-| T6 | `agent-registry-contract`（改写） | 从「恰好 3 个 agent」改为行为断言：每个注册项完整、可加载 | 已有，写死了数量 |
+| T5 | preload 桥 parity | 桥的方法与通道组一一对应，mock 与真实 preload 一致 | 部分已有：新 provider 的声明式桥由 T3 的 H5 覆盖（通道组工厂与声明式桥另有单测 `provider-channel-groups`）；内建三家的手写桥未迁移 |
+| T6 | `agent-registry-contract`（改写） | 从「恰好 3 个 agent」改为行为断言：每个注册项完整、可加载 | **已改写（P0.5c）**：断言注册表非空、key 唯一、`agentRegistryMap` 与定义同步，不再写死数量 |
 | T7 | fixture 契约 | 每个 provider 的事件转换用真实录制的 fixture 锁 schema | 已有（codebuddy 做法），保持 |
 | — | `no-undef` 门禁 | 渲染端与主进程没有未定义引用 | 已有，路径要随新目录登记 |
 
 「被收敛 provider 的既有测试文件零改动通过」是 P0.5 每一步的门禁。例外只有一种：断言里锁了手写分支**原文**的测试（例如 `shared-settings-provider-notification.test.mjs` 锁定白名单表达式、`agent-registry-contract` 断言恰好 3 个）。这类测试在表驱动化之后必然要改，改法是放宽为行为断言，逐个登记、单独提交，不算绕过。
 
-T1/T2 的基线机制：两道测试都内置「已知缺口基线」，断言实际缺口集合与基线完全一致。新增缺口立即失败并报出位置；缺口被修掉同样失败，提示把基线同步缩小——基线只减不增，不会被人遗忘。`PROVIDER_GAP_REPORT=1 node --test tests/provider-architecture-boundary.test.mjs`（或 T2 文件名）可打印当前缺口清单用于对账。
+P0.5c 登记的契约升级（每个一处单独提交，提交信息注明「契约升级」）：`agent-registry-contract`（不再断言数量）、`shared-settings-provider-notification`（白名单表达式 → 真跑 `notifyProviderActivated`）、`orchestration-wiring-contract`（H17/H18、编排核心上提后的路径与 chatKey 前缀、插队报错文案 → 行为断言）、`provider-capability-matrix`（T2 矩阵改经注册表做行为断言）、`codehub-session-index-loader`、`workbench-workspace-access`，以及 `codebuddy-agent-resume`（按路径 stub 的编排器位置跟随模块上提，断言未动）。
+
+T1/T2/T3 的基线机制：三道测试都内置「已知缺口基线」，断言实际缺口集合与基线完全一致。新增缺口立即失败并报出位置；缺口被修掉同样失败，提示把基线同步缩小——基线只减不增，不会被人遗忘。`PROVIDER_GAP_REPORT=1 node --test tests/provider-architecture-boundary.test.mjs tests/provider-capability-matrix.test.mjs tests/provider-stub-registration.test.cjs` 可打印当前缺口清单用于对账（T3 加 `=all` 时逐行列出全部硬编码）。
 
 ## 8. 边界
 
@@ -315,13 +363,13 @@ T1/T2 的基线机制：两道测试都内置「已知缺口基线」，断言�
 ## 10. 接入步骤
 
 1. 确认是 SDK 型还是 CLI 型；CLI 型再确认 transport。
-2. 写 M1 注册项与 M2 差异模块，用录制的 fixture 锁事件 schema（D1）。
+2. 写 M1 注册项（通道组模块、`ipcChannels.js` 一行登记、注册项、组合根一行，见 4.1）与 M2 差异模块，用录制的 fixture 锁事件 schema（D1）。
 3. 写 M3 shape；db 枚举由平台派生。
 4. 写 R1 注册表定义、R2 组件映射、R3 面板 profile。
 5. 写 R5 设置页差异块、R4 面板薄壳、R6 两个 adapter。
 6. 补 R7 词条（两种语言 + 主进程）与 R8 图标。
 7. 跑 T2，按报出的缺项补齐。
-8. 跑 T3 确认平台文件没有改动。
+8. 跑 T3：桩 provider 的各项能力探测应全绿。如果你为此改了平台文件，T3 的静态扫描会报出按 provider id 写死的分支（4.1 的两行登记除外）。
 9. 全量门禁 + 真实应用冒烟。
 10. 更新第 11 节与本指南状态、政策文档决策行、架构文档数据归属。
 
@@ -330,37 +378,37 @@ T1/T2 的基线机制：两道测试都内置「已知缺口基线」，断言�
 | 项 | 今天 | 目标态 | 交付阶段 |
 |---|---|---|---|
 | 接入契约 | 没有成文；接入点散落在 34 个源码文件里 | 本指南 | P0.5a |
-| 主进程注册 | 逐家手写挂载、reset、导入导出注入 | 一处注册项 | P0.5c |
+| 主进程注册 | **已有**：每个 provider 一个注册项（`electron/providers/<id>.js`），生产入口循环挂载、退出统一回收。导入导出 IPC 的 deps 仍按内建三家手写注入 | 一处注册项 | P0.5c（余项见 12.7） |
 | 渲染端注册 | 注册表条目 + 组件映射，各一条 | 不变（已是表驱动） | — |
-| IPC 通道 | 四组手写字面量，命名不一致 | 通道组工厂 | P0.5c |
-| preload 桥 | 405 行逐方法手写 | 由通道组生成 | P0.5c |
-| 编排器 | `PROVIDERS`、回退、前缀表、zod enum 硬编码 | 从注册项派生 | P0.5c |
-| 横向能力 | 每项每家手写分支 | 遍历注册项 | P0.5c |
+| IPC 通道 | **已有**：通道组工厂 `defineChannelGroup` / `registerChannelGroup`，新 provider 一行登记；内建两组的历史命名保留（N5） | 通道组工厂 | P0.5c |
+| preload 桥 | **新 provider 已由通道组生成**（声明式桥）；内建三家的手写兼容桥未迁移 | 由通道组生成 | P0.5c；余项待排期（12.7） |
+| 编排器 | **已有**：编排核心上提为 `electron/shared/orchestrator.js`，provider 表、回退池、前缀表、新建前缀、启动窗口、返回形状、run_mode、interrupt、zod enum、工具描述全部从注册项派生；dep 可由注册项惰性提供 | 从注册项派生 | P0.5c |
+| 横向能力 | **已派生**：生产入口、providerStorage、db 枚举、会话索引、会话库、标题提取通用路径、用量归一、共享设置通知、编排面板、活动项目登记。**未派生**：导入导出、ccSwitch、首页用量 | 遍历注册项 | P0.5c；余项见 12.7 |
 | 环境探测、help 解析、panel state、secretMask | 各家一份 | 共享设施 | P0.5b |
 | 流式 composable、历史对位、面板壳、设置页环境检测块 | 各家一份；codeBuddy 跨目录借用 codeX | 共享设施 | P0.5d |
-| 架构契约测试 | **已有（基线模式）**：T1，18 条跨 provider 引用 + 7 个命名缺口文件登记在基线 | T1 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
-| 同级能力覆盖测试 | **已有（基线模式）**：T2，5 项能力缺口登记在基线 | T2 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
-| 桩 provider 测试 | 不存在 | T3 | P0.5c |
+| 架构契约测试 | **已有（基线模式）**：T1，16 条跨 provider 引用 + 7 个命名缺口文件登记在基线（P0.5c 清零 B1/B2）；`electron/providers/` 登记为命名豁免并守住「注册项只引用自己 provider 的实现」 | T1 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
+| 同级能力覆盖测试 | **已有（基线模式）**：T2，4 项能力缺口登记在基线（P0.5c 解决 C1）；H7 的 dep 注册、H10、H16 仍是文本断言 | T2 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
+| 桩 provider 测试 | **已有（基线模式）**：T3，24 项能力探测全绿；4 项未派生能力与 17 个平台文件的剩余硬编码登记在基线 | T3 基线清零 | P0.5c |
 | CodeBuddy | 自成一套，跨目录引用 codeX 10 个文件 | 消费标准设施 | P0.5e |
 | Codex | 与 CodeBuddy 重复的 CLI 型骨架 | 消费标准设施（深度见方案文档） | P0.5f |
 | Claude Code | SDK 型，自成一套 | 不动，纳入 T2 矩阵 | — |
 
 ## 12. 现状缺口登记表
 
-P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线。每项写明缺口内容、来源文件、计划清零阶段。
+P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线；P0.5c（2026-12-15）按 T1/T2/T3 的实测结果对账。每项写明缺口内容、来源文件、计划清零阶段。
 **基线只减不增**：修复任何一项后，对应测试会失败并提示同步缩小基线；新增缺口会立即报出。
-对账命令：`PROVIDER_GAP_REPORT=1 node --test tests/provider-architecture-boundary.test.mjs tests/provider-capability-matrix.test.mjs`。
+对账命令：`PROVIDER_GAP_REPORT=1 node --test tests/provider-architecture-boundary.test.mjs tests/provider-capability-matrix.test.mjs tests/provider-stub-registration.test.cjs`。
 
 ### 12.1 T1-a：共享目录 → provider 目录引用
 
 现状为零，基线为空，必须保持为零。
 
-### 12.2 T1-b：provider 目录互相 import（18 条 import 语句）
+### 12.2 T1-b：provider 目录互相 import（16 条 import 语句）
 
 | # | 方向 | 来源文件：行 | 引用目标 | 清零阶段 |
 |---|---|---|---|---|
-| B1 | codex → claude | `packages/agent/electron/codexAgent.js:47` | `./claude/orchestrator`（编排核心目前住在 electron/claude/） | P0.5c（编排器上提为平台设施） |
-| B2 | codebuddy → claude | `packages/agent/electron/codebuddyAgent.js:76` | 同上 | P0.5c |
+| B1 | codex → claude | `packages/agent/electron/codexAgent.js:47` | `./claude/orchestrator` | **已清零（P0.5c）**：编排核心上提为 `electron/shared/orchestrator.js`，codexAgent / codebuddyAgent 改引 shared 路径；`claude/orchestrator.js` 保留为 re-export 垫片 |
+| B2 | codebuddy → claude | `packages/agent/electron/codebuddyAgent.js:76` | 同上 | **已清零（P0.5c）**，同上 |
 | B3 | codex → claude | `packages/agent/src/components/codex/index.vue:295` | `claudeCode/components/ManagePlugins.vue` | P5（随「Claude 面板是否纳入壳」决策，方案 5.3 第 1/8 项） |
 | B4 | codex → claude | `packages/agent/src/components/codex/index.vue:296` | `claudeCode/components/ManageSkills.vue` | P5 |
 | B5 | codex → claude | `packages/agent/src/components/codex/components/messages/ToolMessageCard.vue:65` | `claudeCode/components/messages/tools/ToolAgent.vue` | P5 |
@@ -370,7 +418,7 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线。每项写�
 | B17 | codebuddy → codex | `codeBuddy/utils/codebuddyHistoryEvents.mjs:1` | `functionCallToolPreview.mjs` | P0.5d |
 | B18 | codebuddy → codex | `codeBuddy/utils/codebuddyHistoryHydration.mjs:1` | `visibleUserMessages.mjs` | P0.5d |
 
-注：盘点记录（inventory.md）只列了渲染端 codeBuddy → codeX 的 10 个文件与 codeX → claudeCode 的 3 处；T1 实测新增发现主进程 B1/B2 两条（codexAgent / codebuddyAgent 反向 require claude 的编排器）。codeBuddy → codeX 涉及 10 个目标文件、13 条 import 语句（部分文件被多处引用）。
+注：盘点记录（inventory.md）只列了渲染端 codeBuddy → codeX 的 10 个文件与 codeX → claudeCode 的 3 处；T1 实测新增发现主进程 B1/B2 两条（codexAgent / codebuddyAgent 反向 require claude 的编排器）。codeBuddy → codeX 涉及 10 个目标文件、13 条 import 语句（部分文件被多处引用）。P0.5c 清零 B1/B2 后基线为 B3–B18 共 16 条（18 条 / 16 个目标文件 → 16 条 / 14 个目标文件）。
 
 ### 12.3 T1-c：共享设施命名带 provider 名（7 个文件）
 
@@ -379,14 +427,16 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线。每项写�
 | N1 | `agentCommon/composables/tabProviderAdapter.mjs` | 导出名 `createClaudeTabAdapter` / `createCodexTabAdapter` / `createCodebuddyTabAdapter` | P0.5d（参数化工厂取代） |
 | N2 | `agentCommon/composables/historyProviderAdapter.mjs` | 导出名 `createClaudeHistoryAdapter` / `createCodexHistoryAdapter` / `createCodebuddyHistoryAdapter` | P0.5d |
 | N3 | `agentCommon/utils/codexEmptyDraft.cjs` / `.mjs` | 文件名带 codex；导出名 `isDefaultCodexDraftTitle` / `isMeaningfulCodexLocalDraft` / `isEmptyCodexLocalDraft` | P0.5d（随 codeX utils 上提一并改名） |
-| N4 | `packages/agent/shared/providerModelGuard.cjs` / `.mjs` | 导出名 `CLAUDE_MODEL_TIERS` / `CODEX_MODEL_SLOT_FALLBACKS` / `buildCodexActiveModelSet` / `resolveClaudeSessionModel` / `resolveCodexSessionModel` | P0.5c（按注册项派生） |
-| N5 | `packages/agent/shared/ipcChannels.js` | 导出名 `CLAUDE_CHANNELS` / `CODEX_CHANNELS` / `CODEBUDDY_CHANNELS`（每组一个命名导出的手写结构） | P0.5c 通道组工厂落地后保留既有常量名作兼容别名（改名破坏 preload fallback 与既有契约），届时重新评估 |
+| N4 | `packages/agent/shared/providerModelGuard.cjs` / `.mjs` | 导出名 `CLAUDE_MODEL_TIERS` / `CODEX_MODEL_SLOT_FALLBACKS` / `buildCodexActiveModelSet` / `resolveClaudeSessionModel` / `resolveCodexSessionModel` | **未清零**：原计划 P0.5c 按注册项派生，本轮未做，待排期 |
+| N5 | `packages/agent/shared/ipcChannels.js` | 导出名 `CLAUDE_CHANNELS` / `CODEX_CHANNELS` / `CODEBUDDY_CHANNELS`（每组一个命名导出的手写结构） | P0.5c 通道组工厂落地后保留既有常量名作兼容别名（改名破坏 preload fallback 与既有契约），届时重新评估。**现状**：工厂已落地，三个常量名按本条保留；既有三组的通道名字面量另登记在 12.7 |
 
-### 12.4 T2：能力覆盖缺口（5 项）
+豁免（P0.5c 登记）：`packages/agent/electron/providers/` 的注册项按设计以 provider 命名（文件名即 id，见 4.1）。T1 把这个目录登记为命名规则（c 项）的豁免，并作为交换守住一条真实边界——注册项之间不互相引用，注册项只引用自己 provider 的实现。豁免只对这个目录生效：共享设施目录里出现以 provider 命名的文件仍由 c 项报出。
+
+### 12.4 T2：能力覆盖缺口（4 项）
 
 | # | provider | 能力项 | 缺口 | 清零阶段 |
 |---|---|---|---|---|
-| C1 | codeBuddy | H18 活动项目登记通道 | `CODEBUDDY_CHANNELS` 无 `ORCHESTRATE_ACTIVE_PROJECT`，preload 无 `codebuddyOrchestratorNoteActiveProject`，`codeHub/index.vue` 的 `noteActiveOrchestratorProject` 只认 claudeCode / codex。现状为有意设计（注释说明避免落到 codex 分支导致路由错登记） | P0.5c（表驱动化时统一决策是否给 codeBuddy 补登记通道） |
+| C1 | codeBuddy | H18 活动项目登记通道 | **已解决（P0.5c）**：`codeHub/index.vue` 的 `noteActiveOrchestratorProject` 改为按渲染端注册表的 `orchestration.activeProject` 声明决定是否登记、登记到哪个 API；codeBuddy 在注册表定义里显式声明 `activeProject: false`（保持既有行为：不登记，避免错登记到别家路由）。T2 把「显式 false」视为已登记的设计决策，不再计为缺口。原缺口：`CODEBUDDY_CHANNELS` 无 `ORCHESTRATE_ACTIVE_PROJECT`，preload 无 `codebuddyOrchestratorNoteActiveProject`，`noteActiveOrchestratorProject` 只认 claudeCode / codex | 已解决 |
 | C2–C5 | codex | H21 i18n | `codeX/components/HistorySidebar.vue:9,126` 引用 `agent.refreshList` / `agent.rename`，实际词条在 `chat.refreshList` / `chat.rename`（双语都错配，悬浮提示 fallback 显示 key 原文）。codeBuddy 跨目录借用同一组件，同样受影响，但缺口归属组件所在的 codex | P0.5d（组件上提时修 key） |
 
 ### 12.5 P0.5a 顺带修补的既有缺口（已清零）
@@ -406,3 +456,44 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线。每项写�
 | `conversationLog`、`jsonlHeadSummary`、stream-json transport 骨架 | **已清零**：设施与单测落地；WorkBuddy 已消费后两者，`conversationLog` 本阶段不接 provider |
 | T1/T2 测试基线 | **无需调整**：上述收敛不消除 12.2–12.4 已登记的跨 provider 引用、共享命名或横向能力缺口；对账未新增缺口 |
 | WorkBuddy 行为保持 | **通过**：既有 27 个测试文件零改动，381 个用例全绿；8 个共享设施新测试文件覆盖参数化行为并完成变异验证 |
+
+### 12.7 T3：未派生的能力与平台文件的剩余硬编码
+
+由 T3（`tests/provider-stub-registration.test.cjs`，P0.5c 落地）注册桩 provider 后实测得出，2026-12-15 固化为基线。两类基线都只减不增：能力修掉后 T3 失败并提示把对应探测改成硬断言；平台文件的硬编码减少后 T3 失败并提示回填处数与指纹。
+
+**尚未由注册项派生的能力（4 项）**
+
+| # | 能力项 | 现状 | 清零阶段 |
+|---|---|---|---|
+| S1 | H16 首页用量 | `homeMetrics.js` 仍按 Claude / CodeBuddy / Codex 各写一套扫描根、解析器与成本估算；注册项的 `homeMetrics` 钩子没有消费方 | H16 表驱动化（P0.5c 余项，待排期） |
+| S2 | H10 配置导入导出 | `providerSql.js`、`systemExportIpc.js`、`systemImportIpc.js`、`ImportConfig.vue`、`ExportConfirmDialog.vue` 仍按三家各写一段；`electron/index.js` 里导入导出 IPC 的 deps 按内建两家手写注入；注册项的 `importExport` 钩子没有消费方 | H10 表驱动化（P0.5c 余项，待排期） |
+| S3 | H11 ccSwitch 映射 | `mapCcSwitchRow` 的 supportedTypes 与分支写死三家 | H11 表驱动化（P0.5c 余项，待排期） |
+| S4 | H7 run_mode 缺省值 | 不传 `run_mode` 时取缺省 provider 的 `runMode.default`，不是目标 provider 自己的声明。内建三家无影响（只有 claude 支持 run_mode，且它就是缺省 provider）；新 provider 声明自有取值时会收到不合法的缺省值 | 新 provider 接入编排之前（P3 前）修 |
+
+不在上表、但接入新 provider 时仍要自己写的（设计如此，不是缺口）：面板与设置页组件（H2）、环境检测 handler（H20 的 provider 侧，消费共享 `cliEnvironment` / `cliEnvironmentIpc`）、i18n 词条与图标（H21、H22）、程序化派发前置样板（`cliOrchestrationDeps` 待建，见 4.5）。
+
+**平台文件里按 provider id 写死的代码（17 个文件）**
+
+静态扫描对象是方案 2.4 / 3.1 列出的 25 个平台文件。8 个保持零字面量：`electron/providers/index.js`、`claude/orchestrator.js`、`codehubSessionIndex.js`、`sessionRegistry.js`、`db/providerStorage/index.js`、`OrchestratorPanel.vue`、`providerCapabilities.mjs`、`agentProtocol.mjs`。其余 17 个的剩余硬编码登记如下（处数为 2026-12-15 实测，合计 1448 处；实时数字以对账命令为准）：
+
+| 文件 | 处数 | 剩余内容 | 清零阶段 |
+|---|---|---|---|
+| `packages/agent/preload/index.js` | 464 | 内建三家的手写兼容桥（逐方法）与 ipcChannels 加载失败时的 fallback 字面量；声明式桥已可用，既有三家尚未迁移 | 待排期（建议 P0.5g） |
+| `packages/agent/shared/ipcChannels.js` | 274 | 内建三组通道的既有字面量与常量名（N5：不改名）。新 provider 走 `defineChannelGroup` + 一行登记，不受影响 | N5：保留，统一验收后再评估 |
+| `packages/agent/electron/homeMetrics.js` | 247 | 见 S1 | H16 表驱动化 |
+| `packages/agent/electron/db/import/systemImportIpc.js` | 152 | 导入按三家各写一段（运行时配置读写、provider 行落库） | H10 表驱动化 |
+| `packages/agent/electron/db/export/systemExportIpc.js` | 102 | 导出预览 / 保存按三家各写一段（`read<Provider>FromRepo`、`<provider>Count`） | H10 表驱动化 |
+| `packages/agent/src/components/agentCommon/components/ImportConfig.vue` | 55 | 导入 / 导出的分组、计数与汇总文案按三家手写 | H10 表驱动化 |
+| `packages/agent/electron/db/export/providerSql.js` | 38 | `build<Provider>ProviderInsert` 等按 provider 命名的导出，没有 provider 无关入口 | H10 表驱动化 |
+| `packages/agent/electron/index.js` | 35 | 导入导出 IPC 的 deps 按内建三家手写注入（`if (claudeStorage && codexStorage)`）；单家 reset 的兼容导出（新 provider 不需要加） | 前者随 H10；后者随调用方迁移后删除（P0.5g） |
+| `packages/agent/electron/db/import/ccSwitch.js` | 21 | 见 S3 | H11 表驱动化 |
+| `packages/agent/electron/sessionTitleUtils.js` | 20 | provider 专属的头部标题 / 会话元数据提取（`extractClaudeSessionTitle`、`extractCodexSessionSummary`、codex subagent 线程判定）；通用路径已表驱动 | P0.5f（Codex 收敛）/ P5（Claude） |
+| `packages/agent/electron/tokenMetrics/normalizer.js` | 12 | 按 provider 命名的兼容导出（`normalizeClaudeUsage` / `normalizeCodexUsage` / `normalizeClaudeUsageForUi` / `isNativeClaudeModel`） | P0.5g（消费方迁移后删除） |
+| `packages/agent/src/components/agentCommon/components/ExportConfirmDialog.vue` | 12 | 导出确认的计数 prop 与文案按三家手写 | H10 表驱动化 |
+| `electron/main.js` | 6 | Claude / Codex 独立窗口的打开入口。WorkBuddy 接入时没有同类入口，不是新 provider 的必改项；退出回收已改走 `resetAllProviderRuntimes` | P5（随「Claude 面板是否纳入壳」决策） |
+| `packages/agent/src/components/codeHub/index.vue` | 5 | 无激活标签时缺省 agent 写死 `'claudeCode'`（渲染端注册表没有缺省 provider 声明）；主题 store 以 Claude 命名（不是 provider 分支） | 缺省 agent：P0.5d；主题 store 命名：P5 |
+| `packages/agent/electron/shared/orchestrator.js` | 3 | 兼容别名 `initOrchestrator(dep)`（P0 时代的 claude 单 provider 注入）与 `CODEBUDDY_DISPATCH_STARTUP_WINDOW_MS`（既有用例按此名取值） | P0.5g（调用方与用例迁移后删除） |
+| `packages/agent/src/components/codeHub/SharedSettings.vue` | 1 | 设置页 tab 图标字号对 codex 的特判；注册表定义里已有 `iconStyle.fontSize`，属冗余 | P0.5d（随设置页收敛删除特判） |
+| `packages/agent/electron/db/schema.js` | 1 | `chat_threads.provider` 建表缺省值 `DEFAULT 'claude'`（历史表 DDL；`VALID_AGENT_TYPES` 已由注册项派生） | 不单独处理；随 db 侧下次 schema 变更评估 |
+
+豁免三类（扫描不报，理由写在测试文件头）：模块路径字符串（import / require / export-from）、注释、通道组登记行里的 provider id（`registerChannelGroup` / `defineChannelGroup` 的第一个参数，即新 provider 在 `ipcChannels.js` 里加的那一行）。

@@ -302,6 +302,14 @@ P0 协议实测（并行，只读）
 
 **验证**。桩 provider 测试在测试里注册一个假 provider，断言 H4–H19 自动生效。
 
+**落地结果（P0.5c，2026-12-15）**。上表除「导入导出 / ccSwitch」与「首页用量」两类外均已落地：
+
+- 主进程注册项落在 `packages/agent/electron/providers/<id>.js`，组合根 `providers/index.js`；通道组工厂 `defineChannelGroup` / `registerChannelGroup` 落在 `ipcChannels.js`，新 provider 的 preload 桥由通道组的桥接声明生成（既有三家的手写桥未迁移）。
+- 编排核心上提为 `packages/agent/electron/shared/orchestrator.js`，`claude/orchestrator.js` 保留为 re-export 垫片；T1 的 B1/B2（codex / codebuddy 反向引用 claude）随之清零。
+- 会话索引、会话库、标题提取的通用路径、用量归一、共享设置通知、编排面板、活动项目登记均按注册表派生。
+- T3（`tests/provider-stub-registration.test.cjs`）的结论：注册一个假 provider 后，24 项能力探测全绿；H16 首页用量、H10 导入导出、H11 ccSwitch 仍未由注册项派生，连同「run_mode 缺省值取自缺省 provider」一起登记为基线。逐项见指南第 4、5、12.7 节。
+- 新增一个 CLI 型 provider 的实际步骤（通道组模块 + `ipcChannels.js` 一行登记 + 注册项 + 组合根一行 + 渲染端定义）见指南 4.1；通道组登记行的写法有一个加载环陷阱，见指南 4.3。
+
 ### 2.5 标准设施清单与落点
 
 | # | 设施 | 落点 | 替代的重复 | 消费方 |
@@ -629,6 +637,8 @@ IPC 通道 `antigravity:<verb>-<noun>`，以 WorkBuddy 的 36 个为基线：去
 
 Antigravity 接入时 `orchestrator.js` **零改动**（由 3.1 派生）。注册项里声明：`legacyFallback: false`、`sessionKeyPrefix: 'antigravity-session-'`、`createInfix: 'session-orch-ag-'`、`startupWindowMs: 8000`。
 
+落地后的字段名（P0.5c）：`sessionKeyPrefix` 是注册项的顶层字段（不放在 `orchestration` 里），上文的 `createInfix` 在代码里叫 `createPrefix`；完整形状见指南 4.1。接入前还有一处要先修：编排核心在调用方不传 `run_mode` 时，缺省值取自缺省 provider 而不是目标 provider 的声明（指南 12.7 的 S4）。Antigravity 的 run_mode 取值（default / accept-edits / plan）与缺省 provider 不同，会直接撞上。
+
 ### 3.9 文档
 
 `docs/provider-onboarding-guide.md`（已落盘，目标态）；`docs/provider-runtime-dependency-policy.md` 增加 Antigravity 决策行与 ACP transport 的说明；`docs/agent-architecture.md` §2 目录边界补充 `electron/shared/` 与 `electron/providers/`，§4.1 / §4.2 增加 Antigravity 的数据归属；`docs/index.md` 与 `CLAUDE.md` 的路由表登记接入指南。
@@ -649,7 +659,7 @@ Antigravity 接入时 `orchestrator.js` **零改动**（由 3.1 派生）。注�
 |---|---|---|
 | P0.5a 契约成文与护航骨架 | `provider-onboarding-guide.md`；T1、T2 落地 | **已完成（2026-12-15）**：指南落盘；T1（`tests/provider-architecture-boundary.test.mjs`）与 T2（`tests/provider-capability-matrix.test.mjs`）以基线模式进门禁并全绿，对现有三家跑出现状缺口并固化为基线——T1 跨 provider 引用 18 条 + 命名缺口 7 个文件，T2 能力缺口 5 项；缺口登记表见指南第 12 节。变异验证通过（临时跨目录 import、删 i18n key、注释生产挂载均被准确报出）。既有缺口修补 4 项完成（contract 模式纳入 codebuddy、通道扫描覆盖全部组、codeBuddyDesc 核实无需修、orchestrator dep JSDoc 补全）。全量门禁不退化：npm test 1617 用例（+6）、contract 168 文件 1400 用例（+352）、build 通过 |
 | P0.5b 主进程标准设施 | 2.5 的第 1–8 项与 stream-json 骨架；WorkBuddy 切为消费方 | 每项设施独立提交；WorkBuddy 既有 27 个测试文件零改动通过；全量四道门禁 |
-| P0.5c 声明式注册与表驱动化 | 2.4 全部；T3 | 桩 provider 测试通过；claude / codex 指挥会话的既有编排用例零改动通过；通道注册表扫描覆盖全部通道组 |
+| P0.5c 声明式注册与表驱动化 | 2.4 全部；T3 | **已完成（2026-12-15，按范围封顶判据：T3 通过 + 全量门禁绿），未竟项登记为基线**。已落地：主进程 provider 注册项与组合根（`electron/providers/`）、通道组工厂与声明式 preload 桥、生产入口循环挂载与统一回收、编排核心上提为 `electron/shared/orchestrator.js` 并从注册项派生、providerStorage shape / db 枚举 / 会话索引 / 会话库 / 标题提取通用路径 / 用量归一 / 共享设置通知 / 编排面板 / 活动项目登记按注册表派生。门禁：T3 落地并全绿（`tests/provider-stub-registration.test.cjs`，34 条 = 24 项能力探测 + 静态扫描基线，变异验证 4 项）；claude / codex 指挥会话的既有编排用例零改动通过（`orchestrator.core` / `orchestrator.panel` / `orchestrator-codebuddy`，117/117）；通道注册表扫描覆盖全部通道组。清零的缺口：T1 B1/B2（跨 provider 引用 18 → 16 条）、T2 C1（5 → 4 项）。新登记的基线：T3 的 4 项未派生能力（H16 首页用量、H10 导入导出、H11 ccSwitch、run_mode 缺省值）与 17 个平台文件的剩余硬编码；T1-c 的 N4（`providerModelGuard` 按注册项派生）原计划在本阶段，未做。契约升级涉及 7 个既有测试文件（锁原文 → 行为断言），逐个单独提交。全量门禁：npm test 1699 用例通过（+34）、contract 179 文件 1475 用例（+34）、build 通过。余项清单见指南 12.3、12.7 |
 | P0.5d 渲染端标准设施 | 2.5 的第 11–13 项与 adapter 参数化工厂；WorkBuddy、Codex 面板切为消费方 | 每项带变异验证；WorkBuddy 对 codeX 目录的跨 provider 引用清零；全量四道门禁 |
 | P0.5e WorkBuddy 收尾与真实冒烟 | 面板、设置页、编排 dep 全部消费标准设施 | `docs/codebuddy-provider-plan.md` A.9 冒烟清单在真实应用回归无行为差异 |
 | P0.5f Codex 收敛与全量回归 | 2.6 的 Codex 三档 | codex 既有测试零改动通过；全量四道门禁；codex 真实冒烟（新建、续聊、中止、删除、导入导出） |
@@ -1044,3 +1054,11 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
 - 2026-12-15 已知未完成：Codex 与 WorkBuddy 的重复骨架相似度没有量化（盘点在会话结束时中止），`docs/local/antigravity-eval/inventory.md` 第 C 节与本文 1.12 标「待补」；Codex 的收敛深度在补齐之前只承诺档 1。
 - 2026-12-15 P0.5a 完成：T1/T2 以基线模式进门禁。实测修正两处盘点口径——① 跨 provider 引用比盘点多：除渲染端 codeBuddy→codeX（10 个目标文件 13 条 import）与 codeX→claudeCode（3 条）外，主进程还有 codexAgent.js 与 codebuddyAgent.js 各一条 require `./claude/orchestrator`，合计 18 条；② `agent.codeBuddyDesc` 双语词条已随更名提交补上，无需再修。T2 新发现真实 i18n 缺口：`codeX/HistorySidebar.vue` 引用 `agent.refreshList`/`agent.rename` 与实际词条 `chat.*` 错配（登记基线，P0.5d 清零）。T1 命名缺口新增登记 `ipcChannels.js` 的通道组常量（P0.5c 保留别名后再评估）。既有缺口修补：contract 模式纳入 25 个 codebuddy 测试文件（全绿）、通道扫描覆盖 CODEBUDDY 组（无新增硬错误）、orchestrator dep JSDoc 补 `deleteSessionArtifacts`/`peekRunRouting`。提交：631190c、df93541、9e6fb90、59ea9ee、a313900。
 - 2026-12-15 P0 两阶段实测回写：Status 改为「P0 实测完成（两阶段），待开发」。依据 `plan-deltas.md`、第一阶段 `report.md`、真实模型第二阶段 `report-phase2.md` 与反代报告，定案：① ACP 主通道经真实模型验证，headless 仅作探测/只读辅助；② 历史主路径改为官方 `transcript_full.jsonl` + `session/load` 回放 + `session/list`，自持日志降备选；③ 鉴权主路径改为服务器集中部署的账号反代（内部按人/机器发 key），AI Studio key 可选、订阅登录仅检测兼容；④ ACP/headless 用量位置与等式定稿；⑤ run_mode 仅 default/accept-edits/plan，权限只有 allow/deny；⑥ 补入 OAuth 守护、启动看门狗、反代探活、进程树与 15 分钟更新 TTL 等 transport 必备约束；⑦ 附录 A 改逐项实测结果，附录 B 按真实 ACP 事件校正，4.3 增加 P0 后校准但不重算总估算。
+- 2026-12-15 P0.5c 完成（范围封顶判据：T3 通过 + 全量门禁绿）：
+  - **落地**：主进程 provider 注册项与组合根（`packages/agent/electron/providers/`，注册项 = 纯数据 + 惰性 loader）；通道组工厂 `defineChannelGroup` / `registerChannelGroup` 与声明式 preload 桥；生产入口循环挂载（`mountProviderHandlers`）与统一回收（`resetAllProviderRuntimes`）；编排核心由 `claude/orchestrator.js` 上提为 `electron/shared/orchestrator.js`（原路径 re-export），provider 表、legacy 回退池、chatKey 前缀表、新建前缀、启动窗口、返回形状、run_mode、interrupt、zod enum、工具文案全部从注册项派生；providerStorage shape、db 枚举、会话索引、会话库、标题提取通用路径、用量归一、共享设置通知、编排面板、活动项目登记按注册表派生。渲染端注册表定义新增 `transport` / `sessionKeyPrefix` / `settings` / `orchestration` 声明，`VALID_AGENTS` 从定义派生。
+  - **缺口变化**：清零 T1 B1/B2（跨 provider 引用 18 → 16 条）、T2 C1（5 → 4 项；codeBuddy 在渲染端注册表显式声明 `activeProject: false`）；T1 把 `electron/providers/` 登记为命名规则的豁免，并守住「注册项只引用自己 provider 的实现」。新登记 T3 基线：4 项未派生能力（H16 首页用量、H10 导入导出、H11 ccSwitch、run_mode 缺省值）与 17 个平台文件的剩余硬编码（合计 1448 处，逐文件见指南 12.7）；8 个平台文件保持零字面量。
+  - **契约升级**（锁源码原文 → 行为断言，逐个单独提交）：`agent-registry-contract`（fd7714b）、`shared-settings-provider-notification`（75e8a92）、`orchestration-wiring-contract` 的 H17/H18（6f778dc）与编排核心上提后的路径 / chatKey 前缀 / 插队文案（d8cd7e3）、`codehub-session-index-loader`（0a5960e）、`workbench-workspace-access`（cdebf96）、`provider-capability-matrix`（c416dfd）、`codebuddy-agent-resume`（5643c19，仅把按路径 stub 的编排器位置改到新路径，断言未动）。除此之外三家既有测试文件零改动。
+  - **T3 发现的两个平台问题**（产品代码未改，已登记）：① 通道组登记行有加载环陷阱——通道组模块若从 `ipcChannels.js` 导入 `defineChannelGroup`，登记行在该模块初始化期间执行会得到 undefined，应用启动即崩；正确写法是模块导出纯数据、登记行写成 `registerChannelGroup('<id>', defineChannelGroup('<id>', require('./channels/<id>')))`。`ipcChannels.js` 里的示例注释仍是旧写法，待修正（指南 4.3 已写明）。② 编排核心在调用方不传 `run_mode` 时，缺省值取自缺省 provider 而不是目标 provider 的声明；内建三家无影响，新 provider 声明自有取值时会收到不合法的缺省值（指南 12.7 的 S4）。
+  - **未竟项**（原在 2.4 / 2.5 / 3.1 清单内，转后续）：导入导出与 ccSwitch 表驱动化、`homeMetrics` 表驱动化、`cliOrchestrationDeps` 设施、`providerModelGuard` 按注册项派生（T1-c N4）、既有三家 preload 手写桥迁移到声明式。
+  - **门禁**：npm test 1200 + 500 条（1199 + 500 通过，0 失败，1 跳过；较上一基线 +34，即 T3）；contract 179 文件 1475 条全过（+1 文件 +34）；build 通过。T3 变异验证 4 项：零基线文件加 codex 分支、已登记文件加 codex 分支、面板模板加 stubProbe 三元均被报出文件与行号；「纯数据通道模块 + 一行登记」全绿。
+  - **提交**：c990932、f541efe、fd7714b、763b649、75e8a92、6f778dc、1cce541、f0f3a7c、a6300cf、7ad80f3、8a43505、0a5960e、a7e0ef7、cdebf96、c416dfd、9a39613、d8cd7e3、1d0288f、5643c19、e1948e3。
