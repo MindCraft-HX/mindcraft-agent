@@ -1,27 +1,42 @@
-# CodeBuddy Provider 集成开发方案
+# WorkBuddy（原 CodeBuddy）Provider 集成开发方案
 
 > Created: 2026-11-19
-> Status: Approved for implementation（按阶段推进，每阶段过测试门禁）
+> Status: Approved for implementation（按阶段推进，每阶段过测试门禁；与 Antigravity 一起作为「codehub 扩展」统一验收后合回 develop）
 > 参照政策: `docs/provider-runtime-dependency-policy.md`
+> 分支: `feature/codehub-expansion`（2026-12-15 由 `feature/codebuddy-provider` 改名；承载「codehub 扩展」任务——WorkBuddy provider + Antigravity provider）
+> 品牌名: **WorkBuddy（原 CodeBuddy）**，2026-12-15 更名，见下一节。官方 CLI 没有改名，文件名与内部标识保留 codebuddy。
+
+## 品牌更名记录（2026-12-15）：CodeBuddy → WorkBuddy
+
+- **用户可见名称**：腾讯把 CodeBuddy 的产品品牌升级为 WorkBuddy——桌面版 WorkBuddy v5.11.x，官网 workbuddy.ai / workbuddy.cn，配置根 `~/.workbuddy`（启动时迁移 `~/.codebuddy` 的 legacy local_storage）。MindCraft 里一切用户可见的品牌展示由 CodeBuddy 改为 **WorkBuddy**：agent 名称与描述、Agent 选择器、共享设置页签、WorkBuddy 面板、编排面板徽章、会话提示、渠道移植、导入 / 导出、应用内登录窗口。
+- **图标**：换成 WorkBuddy 官方 logo（绿色渐变圆角方块 + 白色猫形吉祥物）。用的是矢量版，原样取自桌面版安装目录 `resources/app.asar` 内的 `renderer/assets/workbuddy-app-icon-*.svg`；接入方式与消费方核对见 A.5 更名条目。
+- **官方 CLI 没有改名**：npm 包仍是 `@tencent-ai/codebuddy-code`（latest 2.191.1，2026-12-15 仍在发版），命令仍是 `codebuddy` / `cbc`，环境变量仍是 `CODEBUDDY_*`，默认配置目录仍是 `~/.codebuddy`；npm 上不存在任何 `@tencent-ai/workbuddy*` 包；WorkBuddy 桌面版内置的 CLI 也叫 `resources\app.asar.unpacked\cli\bin\codebuddy`。本 provider 是通过官方 CLI 集成的（见政策文档），由此定下两条规则：
+  - **文案规则**：指代 MindCraft 的 agent / 面板 / 会话 / 渠道 / 腾讯账号登录时写 **WorkBuddy**；指代 CLI 可执行程序本体（安装 / 更新 / 探测 / 启动失败 / 版本不兼容）时保留 **CodeBuddy CLI**。设置页环境检测区有一句说明：WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 `codebuddy` / `cbc`）。
+  - **内部标识保留不变**（改了就对不上 CLI，或需要做数据迁移）：provider 标识 `codebuddy`、agent key `codeBuddy`、routeAlias、IPC 通道 `codebuddy:*`、i18n 的 key 名、文件与目录名（`codebuddy/`、`codeBuddy/`、`codebuddyAgent.js`、`tests/codebuddy-*`、本文档文件名）、SQLite 的 provider 枚举值、`userData/codebuddy/`、`MC_CB_*` 环境变量、chatKey 前缀 `session-orch-cbb-*`、编排完成推送的 `[codebuddy]` 标注（与 `provider` 参数的枚举值同源）。
+- **兼容**：导出文件新写显示名 `WorkBuddy`；更名前的导出文件里写的是 `CodeBuddy`，导入侧按 agentType 识别渠道、不按名称匹配，旧文件照常可用（`tests/codebuddy-config-export-import.test.cjs` 有回归用例）。
 
 ## 0. 结论摘要
 
-新增第三个编程 agent provider：腾讯 CodeBuddy CLI（`@tencent-ai/codebuddy-code`，命令 `codebuddy` / `cbc`）。
+新增第三个编程 agent provider：腾讯 CodeBuddy CLI（`@tencent-ai/codebuddy-code`，命令 `codebuddy` / `cbc`；界面品牌名为 WorkBuddy，原 CodeBuddy）。
 
 - **集成形态**：仿照 Codex 的**直接外部 CLI transport** 模式（spawn 子进程 + JSONL 流解析），不捆绑其闭源 SDK。
 - **核心依据**：CodeBuddy CLI headless 协议官方声明"对齐 Anthropic Claude Code 的命名与协议"（`-p`、`--output-format stream-json`、init/result 消息、`--resume/-r`、`--continue/-c`、`--allowedTools`、`--permission-mode`、`--mcp-config`），事件解析可大量复用 claude 侧既有管线。
-- **不集成 WorkBuddy**：WorkBuddy 是闭源桌面办公工作台，无 CLI、无公开 API，不可编排；腾讯系插件能力走 MCP/Skill 开放标准，不依赖 WorkBuddy。
+- **与 WorkBuddy 的关系（2026-12-15 修订）**：WorkBuddy 是 CodeBuddy 的品牌继任者——桌面工作台 + 与 CLI 共用的运行时；本 provider 在界面上以 WorkBuddy 命名。集成对象仍是官方 CLI（`@tencent-ai/codebuddy-code`），不是桌面应用：桌面版是闭源应用、没有公开的可编排 API，本方案不直接驱动它，与桌面版的会话互通列为后续增强（见 A.10）。腾讯系插件能力走 MCP/Skill 开放标准，不依赖桌面版。
 - **腾讯生态为正交路线**（P4，独立于 provider 接入）：企微 MCP（Bot ID+Secret）、腾讯文档开放平台 MCP（OAuth 个人身份）、WecomTeam 技能包进现有技能市场。接入后所有 provider 会话均可调用，不限 codebuddy。
 
 ## 1. 背景调研事实
 
-### 1.1 产品区分
+### 1.1 产品区分（2026-12-15 修订）
 
 | | CodeBuddy | WorkBuddy |
 |---|---|---|
-| 定位 | 编程智能体（IDE 插件 / IDE / CLI 三形态） | 办公智能体桌面工作台 |
-| 可编排性 | CLI headless + Python/TS SDK + HTTP API + ACP | 无 CLI、无公开 API（不集成） |
+| 关系 | 原品牌名；官方 CLI 沿用此名（`@tencent-ai/codebuddy-code`，命令 `codebuddy` / `cbc`） | CodeBuddy 的品牌继任者（2026-12 桌面版 v5.11.x；官网 workbuddy.ai / workbuddy.cn） |
+| 定位 | 编程智能体命令行工具（原 IDE 插件 / IDE / CLI 三形态） | 桌面工作台 + 与 CLI 共用的运行时；配置根 `~/.workbuddy`，启动时迁移 `~/.codebuddy` 的 legacy local_storage |
+| 可编排性 | CLI headless + Python/TS SDK + HTTP API + ACP | 桌面应用本身无公开 API；内置的 CLI 仍叫 `codebuddy`，独立调用需要单独认证（见 A.10） |
+| 本方案的集成对象 | **是**（MindCraft `CodebuddyCliTransport` → 外部 `codebuddy`） | 否（不直接驱动桌面应用）；界面品牌名使用 WorkBuddy |
 | 开源 | 闭源，npm 分发 | 闭源桌面应用 |
+
+> 初版（2026-11-19）这张表写的是「WorkBuddy：办公智能体桌面工作台，无 CLI、无公开 API（不集成）」，第 0 节与 2.4 节据此写了「不集成 WorkBuddy」。品牌更名后的事实是：WorkBuddy 是 CodeBuddy 的品牌继任者，桌面版内置的 CLI 仍叫 `codebuddy`，npm 包与命令名都没有变。结论改为「集成官方 CLI，界面品牌名用 WorkBuddy」。
 
 ### 1.2 CodeBuddy CLI headless 协议关键事实（来自官方文档 codebuddy.cn/docs/cli/headless）
 
@@ -89,14 +104,14 @@
 
 ### 2.3 Git 约定
 
-- 开发分支：`feature/codebuddy-provider`，在主工作目录检出开发（自 `develop` 切出，方案文档已随分支提交）。
-- 按阶段分批提交，提交信息遵循项目现有风格（`feat(codebuddy): ...` / `fix(codebuddy): ...`）。
-- 不 push。`develop` 是主线：develop 有新提交就合并进本分支；用户验收后才合回 develop。
+- 开发分支：`feature/codehub-expansion`（2026-12-15 由 `feature/codebuddy-provider` 改名）。该分支承载「codehub 扩展」任务：WorkBuddy provider（原 CodeBuddy，即本方案）+ Antigravity provider（`docs/antigravity-provider-plan.md`）。在主工作目录检出开发（自 `develop` 切出，方案文档已随分支提交）。
+- 按阶段分批提交，提交信息遵循项目现有风格（`feat(codebuddy): ...` / `fix(codebuddy): ...`；品牌更名之后的改动用 `feat(workbuddy): ...` / `fix(workbuddy): ...` / `docs(workbuddy): ...` 前缀）。
+- 不 push。`develop` 是主线：develop 有新提交就合并进本分支。WorkBuddy 不再单独验收，与 Antigravity 一起作为「codehub 扩展」统一验收后合回 develop。
 
 ### 2.4 明确不做
 
 - 不捆绑/热更新 CodeBuddy 运行时（用户自装，含引导安装 UI 可后置）。
-- 不集成 WorkBuddy。
+- 不直接驱动 WorkBuddy 桌面应用（闭源，没有公开的可编排 API）。集成对象是官方 CLI，界面品牌名使用 WorkBuddy；与桌面版的会话互通是后续增强（见 A.10），不在本方案范围。
 - P1-P3 不动腾讯系 MCP（正交，P4 单独做）。
 - 不实现 cbc 特有 rewind 扩展的 UI（协议字段透传保留即可）。
 
@@ -182,6 +197,8 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 | R6 | cbc 与 CC 的事件细微差异（usage_update、fileRewindError、后台任务事件） | 解析层脏数据 | transform 单测用 P0 真实 fixtures 锁行为；未知事件类型容忍透传 |
 
 ## 6. 验收标准（整体）
+
+> 2026-12-15 起 WorkBuddy 不再单独验收：以下标准与 Antigravity 一起作为「codehub 扩展」统一验收时核对，通过后合回 develop。
 
 1. 设置页可探测/配置 CodeBuddy CLI 路径，健康检查含版本展示。
 2. 新建 codebuddy 会话：流式输出、工具调用渲染、图片输入、abort、resume 全链路可用。
@@ -389,48 +406,69 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 
   **已知局限（记录在案）**：① 用户在应用之外（自己的终端里用 CodeBuddy CLI）产生的对话，应用运行期间不会重新读取，重启后才出现；② 界面是最近 60 条消息的滚动窗口，不是完整历史，窗口起点可能落在轮次中间，顶部会给出提示；③ 最新内存轮次只有附件、没有可比较文本时，历史对位保守保持未加载，等后续可比较轮次再试，不猜测接点；④ 登录额度 / 配额展示（CLI 未暴露查询接口）、登录二维码在应用内另行渲染、Skills / MCP 同步属于 P4（未开始，等明确指示）；⑤ LOGIN_STATE 没有做多窗口广播（单窗口不受影响）；⑥ 编排派发到运行中会话仍按 claude/codex 既有 busy 回执处理，不伪造 AGENT_DONE，运行中指令的额外可见性提示本轮未单独增强；codex 面板旧问题按约定不因 CodeBuddy 改动。
 
-### A.9 合并后待冒烟清单（P2 门禁「手动冒烟」项，须在真实应用验证）
+- 2026-12-15 合并 develop + 分支改名 + 品牌更名（合并提交 `c8d1b4e`）：
+  - **合并 develop**（1.4.9-beta.2，`533e9cd`）：内容冲突只有 package.json——test 脚本取并集（按 `&&` 分段，develop 在前、本分支新增的追加，test 153 项 / test:undef 12 项，两边都无缺失）；版本号参照 media 分支的做法用独立后缀 `1.4.9-wb.1`（package.json 与 src/utils/config.json 同步）。三处语义冲突（git 自动合并通过，但两边改动相互影响）：
+    1. `homeMetrics`：develop 把首页统计改成「尾部倒扫 + 新增字节」并删除了整份读取的 `readJsonlLinesCached`，CodeBuddy 的扫描块仍在调用它——`~/.codebuddy/projects` 有当天转录的机器上 `getTodayStats` / `getTokenTrend` 整体抛 ReferenceError，被 IPC 兜底成全 0，Claude / Codex 的首页数字一起消失（原有测试只覆盖纯函数，`npm test` 全绿但抓不到）。把 Claude 的尾部扫描抽成 provider 工厂 `createTailScannedDateMaps`（Claude 循环体逐字保留），CodeBuddy 接入同一机制；行识别与用量取数放 `codebuddy/transcriptRows.js`（与 `claude/transcriptRows.js` 对称，取数口径与改动前逐项一致）。
+    2. `tests/home-metrics-tail-scan.test.cjs`：develop 的差分测试用 deepEqual 对比「改动前的整份解析」，基准没有 CodeBuddy，合并后 contract 门禁 1 项失败。基准与夹具补齐 CodeBuddy，新增 CodeBuddy 的窗口 / 增量 / 半行 / 截断 / 同大小替换 / 旧文件差分；`tests/home-metrics.test.cjs` 补一条扫描路径回归（隔离 HOME，走真实入口）。7 个变异（含合并缺陷原型）全部被抓住。
+    3. CodeHub 活动项目登记：develop 新增的 `noteActiveOrchestratorProject` 是「非 claudeCode 即 codex」的二分法，合并后多了 codeBuddy 标签——激活它会把工作目录登记成 Codex 的路由目标，多窗口下同目录的 codex 面板收不到编排派发。改为只认 claudeCode / codex，`orchestration-wiring-contract` 增加行为契约（抠出函数真跑）。
+  - **分支改名**：`feature/codebuddy-provider` → `feature/codehub-expansion`，承载「codehub 扩展」任务（WorkBuddy provider + Antigravity provider）。
+  - **验收策略**：WorkBuddy 不再单独验收，与 Antigravity 一起作为「codehub 扩展」统一验收后合回 develop。A.9 冒烟清单保留（界面文案按更名后的写法更新，并追加 #57–#59），统一验收时一并执行。
+  - **品牌更名**（用户可见名称 CodeBuddy → WorkBuddy，规则与依据见文首「品牌更名记录」）：
+    - 注册表 `agentRegistry.js`：name、description。
+    - `src/locales/zh-CN.json` 26 处 value、`en.json` 27 处（key 名不变），另各新增 2 个词条（`agent.codeBuddyDesc`、`agent.cbCliNameNote`）。
+    - 主进程：`localeHelper.js`（zh / en 各 3 条）、授权窗口标题、导出合成行的显示名与导入提示、环境更新提示、编排器 provider 参数描述、流兜底错误、会话索引告警、渠道移植写进 models.json 的默认名。
+    - 渲染端：编排面板显示名、面板空态 / 占位标题、设置页环境栏（该栏检测的是命令行工具，所以写「CodeBuddy CLI」，并在下方加一句说明）。
+    - 保留 "CodeBuddy CLI" 的：安装 / 更新 / 探测类提示、CLI 启动失败 / 不兼容 / 登录进程类提示、`cliTransport` 等错误文本。
+    - 合计 15 个文件 78 处「CodeBuddy」被改写（65 处 → WorkBuddy，13 处 → CodeBuddy CLI）。
+  - **图标**：换成 WorkBuddy 官方 logo 的矢量版；资源与样式都放在 agent 包内，宿主层零改动。候选来自桌面版 `resources/app.asar`：`logo-workbuddy-*.svg`（64px）没有 viewBox，缩到 16–30px 会被裁切；选用带 `viewBox` 的 `workbuddy-app-icon-*.svg`（48 × 48，与安装目录 `Assets/Square44x44Logo.targetsize-256.png` 是同一图形；纯矢量，不含脚本 / 位图 / 外链），原样拷贝为 `packages/agent/src/registry/assets/workbuddy-logo.svg`。样式在 `packages/agent/src/registry/agentIcons.css`：`.agent-icon-workbuddy` 是 1em × 1em 的盒子，品牌图由 `::before` 绘制（宿主自带底色 / 边框时也不会被盖掉）。引入点是渲染端的注册表 `agentRegistryComponents.js`——`agentRegistry.js` 是纯数据，Node 下的测试直接 import 它，不能引 CSS；`agentRegistryComponents.js` 在包的公共入口 `packages/agent/src/index.js` 的静态依赖里，而宿主 `src/router.js` 启动时静态引入公共入口，所以图标样式进启动 chunk、随应用启动全局生效（产物里类定义在 `dist/index.html` 引用的入口样式表，图片单独发成 `assets/workbuddy-logo-*.svg`）。注册表只把 `iconClass` 换成 `agent-icon-workbuddy`、`iconStyle` 去掉 color 保留 `fontSize: '18px'`；六个消费方（含宿主的 `WorkbenchTabs.vue`）零改动——字体图标和图片图标走同一个约定 `<div :class="agent.iconClass" :style="agent.iconStyle">`，尺寸只由 `iconStyle.fontSize` 决定。面板里三处写死的旧 CodeBuddy 字体图标（空态 / 思考头像 / 占位）一并换成新类。核对方式：用构建产物里的真实 CSS（含 scoped 属性）搭出各消费方的 DOM，以应用同款 Chromium 离屏渲染——两种主题下图标盒子与 codex 完全同尺寸、与相邻文字的垂直居中偏差 ≤ 0.01px（CodeHub 标签栏 18px、共享设置页签 16px、工作台标签 18px、空态 30px、占位 28px、思考头像 chip 24px），并在每个图标位置数到品牌绿像素；`agent-registry-contract` 的「品牌图标契约」把资源、类定义、引入链路、宿主零改动、消费方成对透传固化为断言（17 个变异全部被抓）。截图与数据在 `docs/tmp/`，不进仓库。
+  - **顺带修复**：注册表 `descriptionKey: 'agent.codeBuddyDesc'` 此前在两份 locale 里都不存在（AgentPicker 与 CodeHub 的「新增 agent」选择器显示的是原始 key），补齐 zh / en 词条并加契约。
+  - **测试**：同步 `codebuddy-i18n`（措辞规则拆成 agent / CLI 两组、全量「CodeBuddy 只以 CodeBuddy CLI 出现」规则、descriptionKey、环境检测说明、面板占位与图标）、`agent-registry-contract`（名称 / 图标字段、样式类与资源、引入链路、宿主零改动、消费方成对透传、claude / codex 图标不变）、`codebuddy-config-export-import`（显示名 + 更名前导出文件的兼容用例）、`codebuddy-auth-window`、`codebuddy-agent-resume`、`codebuddy-send-rejection`、`codebuddy-agent-stream`。
+  - **门禁**（更名与图标之后）：`npm test` 两段 1110 + 500 = 1610 通过、1 跳过、0 失败（跳过的是 `copySkillDirAtomic rejects symlinks…`，本机不允许创建符号链接；合并前基线 1086 + 440 = 1526 通过、1 跳过）；`npm run test:contract` 1048 / 1048（含 eslint no-undef；合并前 948）；`npm run build` 退出码 0（Vue、Electron main、preload），产物含 `workbuddy-logo-*.svg`。构建检查不等于安装包打包，也不替代真实应用冒烟。
+  - **门禁抖动修复（develop 带来的用例，与更名 / 图标无关）**：`tests/browser-preview-session-restore.test.mjs` 第 1 条用例在全量契约门禁里间歇失败（4 次里 3 次，单跑稳定通过），断言读到的是初始存储值（`title: 'B'`）而不是恢复终笔（`title: ''`）。原因是用例用固定 `settle(12ms)` 等待终笔落盘，而终笔走 `setTimeout(persistDelayMs)`、恢复链路靠微任务推进：事件循环在「排定 settle 定时器」与「微任务排空」之间被换出十几毫秒时（契约门禁并发跑 141 个测试进程，本机另有两个会话在跑），settle 会先于终笔醒来。用同步忙等模拟被换出，稳定复现同一失败；44 个忙循环压满 22 核各跑 40 次，修复前 8/40 失败、修复后 0/40。修法是让落盘类断言等到 `openPreviewTabs` 真正 `setSetting` 之后再断言（`waitForTabsPersist`），断言内容不变。
+  - **已知未做**：WorkBuddy 面板里每条助手消息的头像是共享 codeX 组件的默认字形（`MessageItem` 不传 `type`，codex 面板同样如此），不由注册表图标驱动，本次未动——要改需要给 `MessageList` / `MessageItem` / `AssistantMessageBubble` 加可选 prop。WorkBuddy 桌面版会话互通见 A.10。
 
-以下每条含操作步骤与预期结果。P2 代码级门禁（npm test / test:contract / build）已全绿，本清单为合并 develop 前的最后一道人工验证。
+### A.9 冒烟清单（须在真实应用验证；统一验收时一并执行）
+
+以下每条含操作步骤与预期结果。P2 代码级门禁（npm test / test:contract / build）已全绿。WorkBuddy 不再单独验收：本清单保留，与 Antigravity 一起作为「codehub 扩展」统一验收时一并执行，通过后合回 develop。清单里界面上的名称、徽章、提示文案按 2026-12-15 品牌更名后的文案写（WorkBuddy）；指代命令行工具本体的仍是 CodeBuddy CLI。
 
 | # | 项 | 步骤 | 预期 |
 |---|---|---|---|
-| 1 | 新建会话与流式输出 | 切到 CodeBuddy 页签 → 选工作区 → 新建会话 → 发送一句话 | assistant 文本流式渲染；thinking 卡出现并收起；turn 完成后状态栏出现 token 统计（inputTokens/outputTokens/cache） |
+| 1 | 新建会话与流式输出 | 切到 WorkBuddy 页签 → 选工作区 → 新建会话 → 发送一句话 | assistant 文本流式渲染；thinking 卡出现并收起；turn 完成后状态栏出现 token 统计（inputTokens/outputTokens/cache） |
 | 2 | run_mode 两档 | 面板右上内联切换器 readonly ↔ auto 各发一轮带文件写入意图的指令 | readonly：CLI 拒绝改动工作区文件且有权限提示文案；auto：直接执行；重启面板后默认档沿用设置页「默认权限档」 |
 | 3 | resume/会话恢复 | 发送数轮 → 新建会话 → 侧栏点回旧会话继续发问 | 回答延续旧上下文（主进程 prevCliId resumeThread）；重启应用后侧栏扫描出历史会话（按 cwd 过滤），点击懒加载历史消息且卡片形态与实时流一致 |
 | 4 | abort 中断恢复 | 运行中点停止，锁释放后再次发送 | 流停止、输入解锁可立即再发送；再次发送仍绑定原 CLI 会话上下文 |
 | 5 | 删除/重命名/标题 | 侧栏对 codebuddy 会话删除、重命名 | 删除：transcript 文件 + SQLite 记录同步清除（DELETE_SESSION 单 IPC）；重命名：改名持久化，重启后仍生效 |
 | 6 | 图片输入 | 会话输入区粘贴/添加图片并发送 | CLI 收到 base64 blocks，回答正确识别图片内容 |
-| 7 | In-App Login 全链路（**需用户协助扫码**） | 设置页登录卡 → 「应用内登录」→ 授权页完成扫码 | 授权 URL 在应用内窗口打开（copilot.tencent.com，白名单域）；复制链接与系统浏览器回退可用；扫码后 toast「CodeBuddy 登录成功」、徽章变「已登录（官方账号）」并显示探活 model；CLI 长驻轮询无需终端操作 |
+| 7 | In-App Login 全链路（**需用户协助扫码**） | 设置页登录卡 → 「应用内登录」→ 授权页完成扫码 | 授权 URL 在应用内窗口打开（copilot.tencent.com，白名单域）；复制链接与系统浏览器回退可用；扫码后 toast「WorkBuddy 登录成功」、徽章变「已登录（官方账号）」并显示探活 model；CLI 长驻轮询无需终端操作 |
 | 8 | 过期重授权提示 | 官方登录态过期（或手动清 local_storage）后打开设置页 | 徽章转「未登录/环境变量渠道」；出现「登录已过期，请重新登录」提示 |
 | 9 | 环境变量渠道配置 | 设置页填 CODEBUDDY_API_KEY + CODEBUDDY_BASE_URL 保存 → 新开会话对话 | 会话走该端点；重开设置页 API Key 输入框为空（只回 hasApiKey 存在性，不回明文） |
 | 10 | 渠道一键移植 | 设置页「渠道一键移植」选 MindCraft 渠道 → 预览转换 → 确认移植 | 预览显示协议/baseUrl/envVarName（`${MC_CB_PORT_*}` 形态）/model/warnings；确认后 models.json 条目生成且 apiKey 为 `${VAR}` 引用不落明文；豆包类无 OpenAI 端点的 anthropic 渠道给出候选列表（火山方舟等），不猜 URL，用户确认后才提交 |
-| 11 | 编排面板接入 | TopDock 打开编排面板观察 codebuddy 会话行 | 显示蓝色 CodeBuddy 徽章；跳转/停止/删除三分支均可操作 |
-| 12 | 设置页环境检测 | 打开 CodeBuddy 设置页 | node/npm/CodeBuddy 版本探测；未装时一键安装可用；检查更新与手动路径（浏览/保存）可用 |
+| 11 | 编排面板接入 | TopDock 打开编排面板观察 codebuddy 会话行 | 显示蓝色 WorkBuddy 徽章；跳转/停止/删除三分支均可操作 |
+| 12 | 设置页环境检测 | 打开 WorkBuddy 设置页 | node/npm/CodeBuddy CLI 版本探测；环境栏下方有一句说明（WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI，命令 codebuddy / cbc）；未装时一键安装可用；检查更新与手动路径（浏览/保存）可用 |
 | 13 | token 统计展示 | 跑一轮带工具调用的会话 | 状态栏 token 数随 usage_update 实时更新（turn-live），turn 结束落定（turn-final）；重启面板后历史 tab 的 token 统计不残留本轮值（sanitize 持久化） |
 | 14 | 编排器：指挥会话 → codebuddy 派发（P3，**合并后真实应用验证**） | 在 claude 指挥会话里用 orchestrate_send 派发到 codebuddy 会话（指定 provider:'codebuddy'），orchestrate_status/wait 观察轮次，orchestrate_stop 中断，orchestrate_rename_session 改名，orchestrate_delete_session 清理 | 派发后 codebuddy 会话 UI 实时渲染执行过程（_orchestrated 气泡）；wait 收到 done；stop 即断；rename/delete 生效；完成推送回到指挥会话且行首带 `[codebuddy]` 标注 |
 | 15 | 编排器：跨 provider 回退范围与歧义报错（**2026-11-23 补充项后预期已修正**） | ①claude 指挥会话、claude 池无该名而 codebuddy 池有同名会话 → send 不传 provider；②同①但显式传 `provider:'codebuddy'`；③claude+codex 池各放一个同名会话、codebuddy 池也放一个同名会话 → claude 指挥会话 send 不传 provider；④codebuddy 指挥会话、codebuddy 池无该名而 claude/codex 池各放一个同名会话 → send 不传 provider | ①**不路由到 codebuddy**：按名称自动新建 claude 会话并派发（返回 autoCreated，与 develop 一致）；②按 codebuddy 执行器派发成功；③照常跨到 codex（返回 crossProvider 标注），不报"多个 provider 均命中"；④报错列出 claude/codex 全部命中并要求显式传 provider，不自动跨不新建 |
 | 16 | 编排器：create 新建与排队 | orchestrate_send {create:true, provider:'codebuddy'}；目标运行中再发一条 when_busy:'queue' | 新会话 chatKey 为 `session-orch-cbb-*` 且登记表 provider=codebuddy（重启后前缀推断仍正确路由）；排队指令在 turn done 后自动出队派发；create 无工作区目录时报「编排目标缺少工作区目录（cwd）」不静默落目录 |
-| 17 | 会话控制台统一索引：重启后 Tab 栏含 codebuddy（同级补全项 2） | 在 codebuddy 面板建过项目 → 完全重启应用 → 打开会话控制台统一 Tab 栏 | 无需先挂载 codebuddy 面板，统一 Tab 栏直接出现 codebuddy 项目 Tab（来自 panel-state.json 索引，图标与其他 agent 一致）；点击可切到 codebuddy 面板并恢复对应会话 |
-| 18 | 共享设置切渠道后面板刷新（同级补全项 3） | 共享设置弹窗 → CodeBuddy 页签 → 激活/切换一个渠道 → 关闭弹窗回 codebuddy 面板 | 面板收到 `mindcraft-provider-activated`（agentType='codebuddy'）事件后自动刷新渠道状态与模型默认值，无需重开面板或重启应用；claude/codex 页签的原有刷新行为不变 |
-| 19 | 配置导出导入含 codebuddy 渠道（同级补全项 4） | 设置页「导出配置」→ 确认弹窗观察计数 → 导出 .sql → 再走「导入」选同一 .sql 观察预览 → 提交 | 确认弹窗出现「CodeBuddy 提供商：N 项」（N>0 时）；导入预览出现 CodeBuddy 分组、可逐项 add/rename/skip；提交后 codebuddy 渠道还原（名称/URL/模型/权限档/官网/备注），「隐藏密钥后导出」时还原的 key 为空且无明文密钥落盘新路径 |
+| 17 | 会话控制台统一索引：重启后 Tab 栏含 codebuddy（同级补全项 2） | 在 codebuddy 面板建过项目 → 完全重启应用 → 打开会话控制台统一 Tab 栏 | 无需先挂载 codebuddy 面板，统一 Tab 栏直接出现 codebuddy 项目 Tab（来自 panel-state.json 索引，图标为 WorkBuddy logo，尺寸与其他 agent 图标一致）；点击可切到 codebuddy 面板并恢复对应会话 |
+| 18 | 共享设置切渠道后面板刷新（同级补全项 3） | 共享设置弹窗 → WorkBuddy 页签 → 激活/切换一个渠道 → 关闭弹窗回 codebuddy 面板 | 面板收到 `mindcraft-provider-activated`（agentType='codebuddy'）事件后自动刷新渠道状态与模型默认值，无需重开面板或重启应用；claude/codex 页签的原有刷新行为不变 |
+| 19 | 配置导出导入含 codebuddy 渠道（同级补全项 4） | 设置页「导出配置」→ 确认弹窗观察计数 → 导出 .sql → 再走「导入」选同一 .sql 观察预览 → 提交 | 确认弹窗出现「WorkBuddy 提供商：N 项」（N>0 时）；导入预览出现 WorkBuddy 分组、可逐项 add/rename/skip；提交后 codebuddy 渠道还原（名称/URL/模型/权限档/官网/备注），「隐藏密钥后导出」时还原的 key 为空且无明文密钥落盘新路径 |
 | 20 | 重启后续聊不分叉（C1，`0674445`） | 发两轮 → 完全退出应用 → 重开 → 侧栏点回该会话再发一句 | 懒加载出之前的两轮；新回答延续旧上下文（resume 原 CLI 会话，不是新开会话）；没有「CLI 未按原会话续聊」之类的提示 |
 | 21 | 首轮进行中退出应用（C1） | 新会话发出第一条后等几秒（让面板状态落盘）→ 轮次还在跑时完全退出 → 重开 | 该会话仍在侧栏；点回去再发消息，续的是同一个 CLI 会话 |
 | 22 | 工作目录被删 / 移走（C2，`da55ac7`） | 会话跑过一轮后，在资源管理器里把该会话的工作区目录改名或移走 → 回到该会话再发一条 | 给出写明可执行文件路径与工作目录的错误提示（不是裸 ENOENT）；会话解锁、不会一直转圈；错误文本里不出现任何密钥 |
-| 23 | 发送前检查失败的原因可见（D6 / D7，`b968485` / `b68b952`） | 设置页把 CLI 路径改成一个不存在的路径后发消息；再改回正确路径 | 提示「CodeBuddy 未能接收这条消息：…」并写明原因（找不到 CLI / 版本不兼容及缺失的参数），输入内容保留、会话不会卡在运行中；改回后可正常发送（找不到 CLI 不缓存，版本不兼容的结果最多缓存 30 秒） |
+| 23 | 发送前检查失败的原因可见（D6 / D7，`b968485` / `b68b952`） | 设置页把 CLI 路径改成一个不存在的路径后发消息；再改回正确路径 | 提示「WorkBuddy 未能接收这条消息：…」并写明原因（找不到 CLI / 版本不兼容及缺失的参数），输入内容保留、会话不会卡在运行中；改回后可正常发送（找不到 CLI 不缓存，版本不兼容的结果最多缓存 30 秒） |
 | 24 | 冷启动后立刻停止（C5，`7d0f552`） | 应用启动后的第一个 codebuddy 会话直接发一条要跑一会儿的指令，发出后 1 秒内点停止 | 即使能力探测还在进行（冷缓存要几秒），停止也生效：CLI 不会被启动起来一路跑完，输入框解锁 |
 | 25 | 工具卡完成后不空白（C4，`a550a4f`） | 让模型写一个文件 / 改一段代码 | 工具卡从运行中到完成，文件路径、改动内容 / diff 预览一直在，不会一完成就变空白 |
 | 26 | 失败命令实时标红（D12，`c57c536`） | 让模型执行一条会失败的命令（例如列一个不存在的目录） | 这张命令卡实时标红并显示失败，与重启后历史里的显示一致（修复前实时绿标、重启后红标） |
 | 27 | 历史里的工具卡不串轮、不永久转圈（D13，`9079775`） | 同一会话连续两轮各调用同名工具；再来一轮中途中止 | 历史里第二轮的工具在第二轮自己的卡片上（位置、命令、输出不串）；被中止那轮未完成的工具卡显示为已结束 |
 | 28 | 改名持久化（C3，`d26f867`） | 侧栏给 codebuddy 会话改名 → 切到别的工作区再切回 → 完全重启应用 | 改名一直保留，改名不报错 |
-| 29 | 对已结束的会话点停止 / 删除（E6 / P3-8，`84cc7a6` / `d9b553b`） | ①在一个已回答完的会话上点停止；②删除一个已结束的会话；③用 PowerShell 独占打开该会话的 transcript（`[IO.File]::Open('<路径>','Open','ReadWrite','None')`）后再点删除 | ①标签页不会卡在「收尾中」，输入框立即可用；②删除成功；③提示「删除 CodeBuddy 会话失败：…」且侧栏条目保留，不会下次扫描又冒出来 |
+| 29 | 对已结束的会话点停止 / 删除（E6 / P3-8，`84cc7a6` / `d9b553b`） | ①在一个已回答完的会话上点停止；②删除一个已结束的会话；③用 PowerShell 独占打开该会话的 transcript（`[IO.File]::Open('<路径>','Open','ReadWrite','None')`）后再点删除 | ①标签页不会卡在「收尾中」，输入框立即可用；②删除成功；③提示「删除 WorkBuddy 会话失败：…」且侧栏条目保留，不会下次扫描又冒出来 |
 | 30 | 界面卡在运行中时点停止（`750d32b`） | 标签页显示运行中、但主进程里已经没有这个 run（例如窗口重载后没收到完成信号）时点停止 | 直接回到空闲、可以继续发消息（修复前要等一个不会再来的完成信号） |
 | 31 | 输入法组字时排队消息不丢（`750d32b`） | 会话运行中，在排队框里输入一句话 → 本轮即将结束时用输入法在输入框打字、停在组字状态（拼音不上屏）→ 等本轮结束 → 上屏 | 排队的那句话不会消失：组字结束后自动发出，且只发一次 |
-| 32 | 运行中带附件不排队（`750d32b`） | 会话运行中，在输入框输入一句话并粘贴一张图片 → 发送 | 提示「CodeBuddy 正在运行：带图片 / 文件的消息不排队…」；文字和图片都还在输入框；本轮结束后不会自动发出一条没有附件的消息 |
-| 33 | 会话列表没存上会提示（E2，`0fa4cfe`） | 用另一个程序独占打开应用数据目录下的 `codebuddy/panel-state.json` → 新建一个会话或改一个会话名 → 释放文件后再操作一次 | 提示「CodeBuddy 会话列表保存失败（…），重启后可能丢失最近的会话」，连续失败只提示一次；释放后下一次保存成功、不再提示 |
+| 32 | 运行中带附件不排队（`750d32b`） | 会话运行中，在输入框输入一句话并粘贴一张图片 → 发送 | 提示「WorkBuddy 正在运行：带图片 / 文件的消息不排队…」；文字和图片都还在输入框；本轮结束后不会自动发出一条没有附件的消息 |
+| 33 | 会话列表没存上会提示（E2，`0fa4cfe`） | 用另一个程序独占打开应用数据目录下的 `codebuddy/panel-state.json` → 新建一个会话或改一个会话名 → 释放文件后再操作一次 | 提示「WorkBuddy 会话列表保存失败（…），重启后可能丢失最近的会话」，连续失败只提示一次；释放后下一次保存成功、不再提示 |
 | 34 | 长会话显示最新的一段（E1，`dfa52f4`） | 打开一个聊得很久的会话（transcript 超过 2 万行） | 显示的是最近聊到的内容（不是会话开头），首条是完整的一轮；顶部有「更早的对话没有显示」提示 |
 | 35 | 旧历史接在新一轮前面（P3-9，`75fb601`） | 侧栏点一个从没打开过的历史会话，在它加载出来之前立刻发一条消息；另由指挥会话 orchestrate_send 派发到一个没打开过的历史会话 | 旧历史在新一轮的上方，不重复、不丢消息，视图停在原来在看的位置；本轮结束后正常解锁 |
-| 36 | 历史加载失败可重试（P3-9） | 独占打开某个历史会话的 transcript → 切到该会话 → 释放文件 → 切走再切回 | 出现「CodeBuddy 会话「…」的本地记录加载失败：…（切回这个会话会重试）」的警告，会话不被当成空白会话；切回后历史正常加载 |
+| 36 | 历史加载失败可重试（P3-9） | 独占打开某个历史会话的 transcript → 切到该会话 → 释放文件 → 切走再切回 | 出现「WorkBuddy 会话「…」的本地记录加载失败：…（切回这个会话会重试）」的警告，会话不被当成空白会话；切回后历史正常加载 |
 | 37 | 会话扫描按项目过滤（D4，`d7ad671`） | 在两个不同工作区各建若干会话，其中一个工作区会话很多 → 切到另一个工作区 | 该工作区自己的会话都列出来（不被别的项目的新会话挤掉） |
 | 38 | 登录失败原因可见（D2，`e892c32`） | 触发一次登录失败（断网后点「应用内登录」，或在授权页取消） | 卡片上留下失败原因（不是回到空白的空闲态），下次操作时才清掉；随后能立刻重新发起登录（不会一直提示已在登录中） |
 | 39 | 登录中重开设置页不丢授权卡片（P3-7 / P3-1，`d9b553b`；D1，`c4d2e8d`） | 点「应用内登录」→ 授权卡片出现后切到别的设置页签再切回；关掉共享设置弹窗重新打开；登录进行中再点一次「应用内登录」；最后分别完成一次扫码成功、取消 / 超时 | 授权卡片每次都还在（授权链接或「协商中」），不是空白；扫码成功后授权窗口自动关闭，取消 / 失败 / 超时也会关窗；「登录成功」toast 与「已切换 API」系统消息各只出现一条 |
@@ -440,10 +478,10 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 | 43 | 渠道移植预览与写入配对（D8，`c004f3e`） | 设置页「渠道一键移植」选渠道 A → 预览 → 不点写入，改选渠道 B → 重新预览 B → 写入 | 改选后 A 的预览卡片连同「写入」按钮一起消失；写入后生成的 models.json 条目对应的是 B，envVarName / model 与预览一致 |
 | 44 | 改默认模型 / 移植渠道后旧会话可用（P2-1 / E7，`760d459`） | 已有若干会话 → 设置页把默认模型换成另一个（或移植到一个新渠道并切换）→ 回到一个旧的空闲会话发消息；对一个运行中的会话同样操作 | 空闲会话用新模型 / 新渠道回答（不会因为旧模型 ID 在新渠道上不存在而报错）；运行中的那一轮仍是旧模型，下一轮用新模型 |
 | 45 | 导入的渠道可用于聊天（C6，`575229f`） | 设置页配好环境变量渠道并聊一轮 → 导出配置 → 在设置页把渠道换成另一条 → 导入刚才的文件；再用「隐藏密钥」导出的文件做一次 | 导出文件里有正在用的这条 codebuddy 渠道；导入提交后新开的会话走导入的渠道；「隐藏密钥」导入时正在使用的 key 不被清空且有提示 |
-| 46 | 文案不再指向 Codex / Claude（D11，`ed90769`） | 切英文界面走一遍设置页的安装 / 检查更新 / 路径输入，触发一次压缩提示与一次报错 | 全部是 CodeBuddy 文案，没有「Codex 安装成功」「CodeX 正在自动压缩上下文」；英文界面没有冒出中文 |
+| 46 | 文案不再指向 Codex / Claude（D11，`ed90769`） | 切英文界面走一遍设置页的安装 / 检查更新 / 路径输入，触发一次压缩提示与一次报错 | 全部是 WorkBuddy 文案（安装 / 更新 / 探测类提示写 CodeBuddy CLI），没有「Codex 安装成功」「CodeX 正在自动压缩上下文」；英文界面没有冒出中文 |
 | 47 | 编排附件单图超限（E4，`0fa4cfe`） | 从指挥会话 orchestrate_send 一张超过 20MB 的本地图片给 codebuddy 会话 | 目标会话里出现带文件名与原因的系统提示（图片未附上），指令本身照常执行 |
 | 48 | 终端 dock 附着输入区（D10，`7301304`） | 在 codeBuddy 面板里把终端面板停靠到输入区（与其他 agent 面板同样的操作） | 能正常附着、激活（修复前锚点 id 写成 `codebuddy`，与注册表的 `codeBuddy` 对不上，找不到锚点） |
-| 49 | claude / codex 不受影响（S1–S3，`0ffaa80`） | 先打开过 CodeBuddy 标签 → 回到 codex 面板按「下一个 / 上一个会话」快捷键；看 claude / codex 会话里代码块的内置函数高亮；各做一次导入 / 导出 | codex 侧栏切换的是 codex 自己的会话；高亮正常；导入导出提示里没有「CodeBuddy 0 项」 |
+| 49 | claude / codex 不受影响（S1–S3，`0ffaa80`） | 先打开过 WorkBuddy 标签 → 回到 codex 面板按「下一个 / 上一个会话」快捷键；看 claude / codex 会话里代码块的内置函数高亮；各做一次导入 / 导出 | codex 侧栏切换的是 codex 自己的会话；高亮正常；导入导出提示里没有「WorkBuddy 0 项」 |
 | 50 | 空闲超时与有界收尾（TR3 / TR4 / M6，`b0127fa`） | 让一轮 CLI 请求断网 / 卡住，分别观察空闲超时与停止后的收尾 | 到点后按失败结束并释放会话，错误原因可见，不无限等待 stdout EOF 或进程退出；输入解锁，可以重试；错误文本不含密钥 |
 | 51 | 同项目 cwd 归一（R5 / O2，`352f7c4` / `39d8519`） | 用带首尾空白、尾分隔符、不同斜杠或 Windows 大小写差异的同一 cwd 调用编排 ensure-session / 查询会话 | 识别为同一项目，不重复建会话、不误过滤；不同目录仍严格隔离 |
 | 52 | resume 换绑后删除不碰旧文件（R6，`352f7c4`） | 对已有会话继续发送，让 CLI 返回不同 session_id 且没有新 filePath，再删除当前会话 | 旧 transcript 路径已作废，不沿用旧路径加载或误删旧会话文件；当前会话的删除结果与提示一致 |
@@ -451,11 +489,24 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 | 54 | 历史按内容安全接续（B3-4，`b30602b`） | 构造磁盘比内存少一轮、同轮数不同文本、重复「继续」、发送被拒但气泡保留、只有附件等情况，再切回会话 | 可唯一对位时旧历史完整接在前面；磁盘落后、内容不一致或附件无法对位时不猜接点、不复制消息；拒收气泡不参与磁盘对位，后续有可比较轮次时仍可补接 |
 | 55 | 空历史与加载失败可恢复（B3-5/6，`559951f` / `47937ff`） | 首次读取返回文件不存在或空事件，随后写入历史再切回；另让加载连续失败两次、恢复成功后再失败一次；加载过程中删除会话 | 空结果不误标为已加载，后续完成轮次或切回能补接；连续失败只提示首次，成功复位后下次故障可再提示；会话已删除时不再弹无关错误 |
 | 56 | 未接历史状态穿透重启（观察项，`47937ff`） | 让旧历史尚未接上就退出应用，重开后切回该会话 | 保存与恢复保留 `_messagesLoaded:false`，不会把已有内存消息误当成完整历史；切回后重新读取并补齐旧历史 |
+| 57 | 品牌更名（2026-12-15）：界面显示 WorkBuddy | 浅色、深色主题各走一遍：CodeHub 标签栏与「新增 agent」选择器、共享设置页签、WorkBuddy 设置页、编排面板、渠道移植、导入 / 导出确认弹窗与完成提示；再切英文界面重复一遍 | agent 名称、页签、徽章、会话类提示全部显示 WorkBuddy，不出现裸的「CodeBuddy」；安装 / 更新 / 检测 / 启动失败类提示写 CodeBuddy CLI；设置页环境栏显示「CodeBuddy CLI v…」且下方有一句说明；选择器里 WorkBuddy 卡片的描述是正常文案（不是原始 key `agent.codeBuddyDesc`）；英文界面没有中文 |
+| 58 | 图标换成 WorkBuddy 官方 logo（2026-12-15） | 在 #57 经过的每一处看图标：标签栏（18px）、共享设置页签（16px）、选择卡、面板空态与占位、思考行头像、工作台标签；浅色 / 深色各看一遍 | 都是 WorkBuddy 官方 logo（绿色渐变圆角方块 + 白色猫形），随所在位置缩放、不变形、不模糊，与相邻文字垂直居中；claude / codex 的字体图标外观不变 |
+| 59 | 更名前的导出文件仍可导入（2026-12-15） | 用更名前版本导出的配置文件（codebuddy 行显示名为「CodeBuddy」）走「导入」→ 预览 → 提交；再导出一次 | 导入预览里它出现在 WorkBuddy 分组，提交后渠道落库且生效（新开会话走该渠道）；显示名原样保留，不被改写；新导出的合成行显示名为「WorkBuddy」 |
 
-> **P3 冒烟项说明（#14-16）**：这三项只能在 feature 分支合并 develop 后的**真实应用**里验证——当前运行中的应用是 develop 构建（不带 P3 代码），且指挥会话的 MCP 工具定义（mindcraft-orchestrator server）尚不含 codebuddy provider 分支的 schema/文案；代码级门禁已由 npm test 两段 846+440=1286 绿（orchestrator-codebuddy 36 用例在第一段，mock dep 注入）+ wiring contract 源码文本断言覆盖。合并后建议按 #14 → #15 → #16 顺序冒烟。
+> **P3 冒烟项说明（#14-16）**：这三项只能在**真实应用**里验证——develop 构建不带 P3 代码，指挥会话的 MCP 工具定义（mindcraft-orchestrator server）在 develop 构建下也不含 codebuddy provider 分支的 schema/文案；代码级门禁已由 npm test 两段 846+440=1286 绿（orchestrator-codebuddy 36 用例在第一段，mock dep 注入）+ wiring contract 源码文本断言覆盖。统一验收时（从 `feature/codehub-expansion` 打包）建议按 #14 → #15 → #16 顺序冒烟。
 
 > **同级补全冒烟项说明（#17-19）**：同级补全项 5（首页用量统计）为**数据层交付**——当前 src/views/Home.vue 无用量卡片消费 HOME_GET_TODAY_STATS / HOME_GET_TOKEN_TREND，无 UI 可冒烟，暂不列入表格；数据层已由 tests/home-metrics.test.cjs 覆盖，解析假设经本机真实 transcript 验证（assistant 行 `message.usage` 四字段、数字毫秒 timestamp），待首页卡片接入后自然进入冒烟范围。#17-19 依赖 41f489b 生产入口修复后的真实应用构建。
 
-> **上线前审查修复冒烟项说明（#20-56）**：对应 A.5 中 `0ffaa80` … `47937ff` 的修复。代码级都有行为测试覆盖，但同样只能在真实应用里做最终确认。D5（删除只认会话目录内的 transcript）与 E5（run 收尾后释放 CLI 客户端）没有可手工操作的界面路径，由 `tests/codebuddy-session-scan.test.mjs`、`tests/codebuddy-agent-resume.test.cjs` 覆盖。当前运行中的应用仍是 develop 构建：要从本分支验证，需要先从 `feature/codebuddy-provider` 打包，或合并 develop 后再打包。建议顺序：#20 → #29 → #35 → #39（续聊、停止、历史接续、登录是本轮改动最集中的几处），#50-56 作为收尾修复的专项回归，其余按表格顺序。
+> **上线前审查修复冒烟项说明（#20-56）**：对应 A.5 中 `0ffaa80` … `47937ff` 的修复。代码级都有行为测试覆盖，但同样只能在真实应用里做最终确认。D5（删除只认会话目录内的 transcript）与 E5（run 收尾后释放 CLI 客户端）没有可手工操作的界面路径，由 `tests/codebuddy-session-scan.test.mjs`、`tests/codebuddy-agent-resume.test.cjs` 覆盖。develop 构建不含这些改动：统一验收时从 `feature/codehub-expansion` 打包后验证，WorkBuddy 与 Antigravity 一起统一验收后合回 develop。建议顺序：#20 → #29 → #35 → #39（续聊、停止、历史接续、登录是本轮改动最集中的几处），#50-56 作为收尾修复的专项回归，其余按表格顺序。
 
 **已知能力缺口（不阻塞 P2 关门）**：登录额度/配额展示（CLI 未暴露查询接口，见 P2 实现形态标注）；官方登录 token 刷新全程由 CLI 内部处理，MindCraft 不读 token 本体。
+
+### A.10 待办增强（不在本次范围）：WorkBuddy 桌面版会话互通
+
+WorkBuddy 桌面版把会话写在 `~/.workbuddy/projects`（与 `~/.codebuddy/projects` 同结构）。MindCraft 当前的扫描根只有 `~/.codebuddy/projects`：桌面版里产生的对话不会出现在 WorkBuddy 面板的会话列表里，MindCraft 经官方 CLI 写在 `~/.codebuddy/projects` 的会话也不会出现在桌面版里。调研记录见本机私有笔记 `.claude/notes/codebuddy-review/qa-tmp/workbuddy-p0/report.md`（不进仓库）：
+
+- **第 3 节**：WorkBuddy → MindCraft → WorkBuddy 双向会话闭环尚未开始。MindCraft 现有的 `historyReader` 已能读取真实的 WorkBuddy JSONL（提取 session id、归一化用户 / 助手消息并跳过 `file-history-snapshot`），但这只证明文件格式可读，不证明对话成功、CLI 已认证或双方 UI 自动发现。
+- **第 6 节**：直接调用桌面版内置的官方 CLI 返回了认证要求——桌面端的登录态不会自动共享给独立调用的 CLI，原生 resume 仍受官方 CLI 认证阻塞。
+- **第 7.2 节**：兼容性判定条件——文件可读（已满足）；原生 resume 需要匹配原生 session id、cwd / 项目映射和可用的官方认证（尚未实测通过）；MindCraft UI 自动发现需要把扫描根扩展到 `~/.workbuddy/projects`；无文件夹聊天（没有 cwd 映射）需要另取原生样本验证，现有扫描 / resume 路径不能直接兼容。
+
+立项前要先回答：① 扫描根扩成多根（`~/.codebuddy/projects` + `~/.workbuddy/projects`）后，同一会话会不会在两个根下重复出现、如何去重；② 用官方 CLI resume 桌面版创建的 session 是否可行、需要什么认证；③ 桌面版与 CLI 的登录态 / 模型 / MCP / Skills 是否共享（均尚无实测结论）。
