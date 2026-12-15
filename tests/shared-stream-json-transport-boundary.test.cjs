@@ -53,6 +53,21 @@ test('terminal detection and protocol-versus-exit validation are provider parame
   assert.equal(validation.sawTerminal, true);
 });
 
+test('terminal-close exit suppression is configurable instead of shared provider semantics', async () => {
+  const child = makeFakeChild();
+  const client = makeClient(child, {
+    isTerminalEvent: event => event.type === 'done',
+    terminalCloseSuppressesExitError: false,
+  });
+  const thread = client.startThread();
+  const consume = collect((await thread.runStreamed('hello')).events);
+  child.stdout.write('{"type":"done","error":false}\n');
+  await new Promise(resolve => setImmediate(resolve));
+  thread.terminalCloseForced = true;
+  child.emit('exit', 7, null);
+  await assert.rejects(consume, /Example CLI exited with code 7/);
+});
+
 test('EOF-driven providers can disable terminal stop and use their own session binder', async () => {
   const child = makeFakeChild();
   const client = makeClient(child, {

@@ -157,7 +157,7 @@ class StreamJsonCliThread {
       const exitGraceMs = positiveMillis(client.resultExitGraceMs, RESULT_EXIT_GRACE_MS);
       const exitedOnItsOwn = { code: 0, signal: null };
       let settled;
-      let forcedFinish = abortKilled || this.terminalCloseForced;
+      let forcedFinish = abortKilled || (client.terminalCloseSuppressesExitError && this.terminalCloseForced);
       if (sawTerminal) {
         stopReading();
         settled = await settleWithin(exit, exitGraceMs);
@@ -271,6 +271,7 @@ class StreamJsonCliClient {
     isTerminalEvent = () => false,
     stopOnTerminal = true,
     abortAfterTerminal = false,
+    terminalCloseSuppressesExitError = true,
     exitAfterEof = 'bounded',
     validateExit = null,
     maskError = maskSecret,
@@ -295,6 +296,7 @@ class StreamJsonCliClient {
     this.isTerminalEvent = isTerminalEvent;
     this.stopOnTerminal = stopOnTerminal;
     this.abortAfterTerminal = abortAfterTerminal;
+    this.terminalCloseSuppressesExitError = terminalCloseSuppressesExitError;
     this.exitAfterEof = exitAfterEof;
     this.validateExit = validateExit;
     this.maskError = maskError;

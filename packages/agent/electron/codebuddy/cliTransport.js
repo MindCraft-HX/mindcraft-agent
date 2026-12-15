@@ -119,6 +119,7 @@ class CodebuddyCliClient extends StreamJsonCliClient {
       isTerminalEvent: event => event?.type === 'result',
       stopOnTerminal: true,
       abortAfterTerminal: false,
+      terminalCloseSuppressesExitError: false,
       exitAfterEof: 'bounded',
     });
     this.apiKey = apiKey;
