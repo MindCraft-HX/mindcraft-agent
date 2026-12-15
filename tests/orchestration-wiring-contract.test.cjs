@@ -166,7 +166,7 @@ test('会话控制台行管理（beta.39）：重命名/删除全链路 + 删除
   assert.match(mainSrc, /ORCHESTRATOR_PANEL_RENAME[\s\S]*renameOrchestratorPanelSession/, '重命名 IPC 必须落到编排核心')
   assert.match(mainSrc, /ORCHESTRATOR_PANEL_DELETE[\s\S]*unregisterOrchestratorPanelSession/, '删除 IPC 必须注销登记表')
   assert.match(mainSrc, /ORCHESTRATOR_SESSION_DELETED/, '删除后必须广播事件')
-  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
   assert.match(orch, /title_source='user'/, '重命名必须以用户标题落 SQLite（扫描合并时 registry 优先）')
   assert.match(orch, /running && !state\.resultReceived[\s\S]*?会话运行中，请先停止再删除/, '主进程必须兜底拒绝删除运行中目标')
   const preloadSrc = read('packages/agent/preload/index.js')
@@ -211,7 +211,7 @@ test('侧栏改名同步编排登记表（beta.40）：recent 列表/跨项目�
     /refreshOrchestratedTargetTitle\(payload\.chatKey, payload\.title\)/,
     '改名写库成功后必须刷新编排登记表（recent 列表/控制台/跨项目匹配数据源）'
   )
-  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
   assert.match(orch, /function refreshOrchestratedTargetTitle/, '编排核心必须提供登记表标题刷新写点')
   // renameOrchestratorPanelSession 不得再各自为政（共用写点防漂移）
   const renameIdx = orch.indexOf('async function renameOrchestratorPanelSession')
@@ -315,14 +315,14 @@ test('上次查看会话跨重启持久化（beta.38）：保存白名单 + 主�
     'writeClaudeCodePanelState 必须持久化 activeChatId')
 })
 
-test('编排按需建会话（beta.29/30）：send 支持 create 模式且双 provider 同构、sessionName 透传', () => {
+test('编排按需建会话（beta.29/30）：send 支持 create 模式且双 provider 同构、sessionName 透传', async () => {
   // 背景（beta.28 用户反馈）：gaotongfont-web 项目 AI 派活时目标会话不存在，
   // orchestrate_send 报"未找到会话"后 AI 只能落盘任务书等用户手动建会话。
   // 契约：send 带 create:true 时按 session 名新建会话（全新 chatKey +
   // sessionName 透传保证扫描标题可读）；claude/codex 双 provider 同构
   // （codex 走 startThread + thread.started 绑定，链路既有）；未传 create
   // 的错误必须带 hint 引导 AI 重试，而不是静默失败。
-  const src = read('packages/agent/electron/claude/orchestrator.js')
+  const src = read('packages/agent/electron/shared/orchestrator.js')
   assert.match(src, /args\?\.create === true/, 'toolSend 必须有 create 分支')
   // beta.31 自动兜底：beta.30 实测模型拿到 hint 也不传 create（七连败取证），
   // 完全无匹配时服务端必须自动走 create 路径（返回 autoCreated 标注），
@@ -330,14 +330,38 @@ test('编排按需建会话（beta.29/30）：send 支持 create 模式且双 pr
   assert.match(src, /Array\.isArray\(matched\.candidates\) && matched\.candidates\.length > 0/, '必须有歧义判定（candidates 非空 = 多命中，不自动新建）')
   assert.match(src, /autoCreated: true/, '自动兜底必须在返回体标注 autoCreated（模型可感知可纠正）')
   assert.match(src, /createChatKeyForOrchestration/, 'create 分支必须生成全新 chatKey')
-  assert.match(src, /session-orch-/, '编排新建会话的 chatKey 必须有专属前缀（区别于 UI 建的 session-）')
-  assert.match(src, /session-orch-cdx-/, 'codex 新建会话 chatKey 必须有 cdx 区分前缀（日志/取证）')
-  // runMode 是 claude 专属语义，codex 分支不得透传（exec 单向模式无 run_mode）
-  assert.match(src, /provider === 'claude' \? \{ runMode \} : \{\}/, 'runMode 仅 claude 透传')
-  assert.match(src, /sessionName: name/, 'create 分支必须透传 sessionName（transcript 会话名标签，扫描标题可读）')
+  // 契约升级（P0.5c）：新建前缀与 run_mode 透传改由注册项声明派生，核心里不再有逐家手写分支可锁。
+  // 行为断言：经编排核心真调用 createChatKeyForOrchestration 与 create 派发链路核对。
+  const orchestrator = require('../packages/agent/electron/shared/orchestrator')
+  const core = orchestrator._internal
+  assert.match(core.createChatKeyForOrchestration('claude'), /^session-orch-[0-9a-z]{12,}$/, '编排新建会话的 chatKey 必须有专属前缀（区别于 UI 建的 session-）')
+  assert.match(core.createChatKeyForOrchestration('codex'), /^session-orch-cdx-[0-9a-z]{12,}$/, 'codex 新建会话 chatKey 必须有 cdx 区分前缀（日志/取证）')
+  const launched = []
+  const probeDep = {
+    listProjectSessions: async () => [],
+    runProgrammaticQuery: async (payload) => { launched.push(payload); return 0 },
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    log: () => {},
+  }
+  for (const provider of ['claude', 'codex']) {
+    orchestrator.registerOrchestratorProvider(provider, probeDep)
+    const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send',
+      { session: 'runmode 探针', prompt: 'x', create: true },
+      { cwd: 'D:/wiring-probe', provider, commander: { provider, chatKey: 'cmd', cwd: 'D:/wiring-probe' } })
+    assert.ok(!res.isError, `${provider} create 派发应成功: ${res.content?.[0]?.text}`)
+  }
+  const claudePayload = launched.find((p) => p.sessionId.startsWith('session-orch-') && !p.sessionId.startsWith('session-orch-cdx-'))
+  const codexPayload = launched.find((p) => p.sessionId.startsWith('session-orch-cdx-'))
+  assert.ok(claudePayload && codexPayload, '两家各派发一次')
+  // runMode 只透传给声明了 runMode 的 provider（claude）；codex 的派发 payload 不得带 runMode
+  assert.equal(claudePayload.runMode, 'edit_automatically', 'claude 派发 payload 带 runMode（默认 edit_automatically）')
+  assert.equal('runMode' in codexPayload, false, 'runMode 仅 claude 透传（codex exec 无 run_mode）')
+  assert.equal(claudePayload.sessionName, 'runmode 探针', 'create 分支必须透传 sessionName（transcript 会话名标签，扫描标题可读）')
+  assert.equal(codexPayload.sessionName, 'runmode 探针', 'create 分支必须透传 sessionName（transcript 会话名标签，扫描标题可读）')
   assert.match(src, /"create":\s*true/, '未传 create 的错误提示必须引导 AI 带 create 重试')
   // send 工具 schema 必须声明 create 参数（MCP 侧 LLM 可见）
-  const specs = require('../packages/agent/electron/claude/orchestrator')._internal.buildToolSpecs()
+  const specs = require('../packages/agent/electron/shared/orchestrator')._internal.buildToolSpecs()
   const send = specs.find(t => t.name === 'orchestrate_send')
   assert.ok(send, 'orchestrate_send 工具必须存在')
   assert.ok(send.inputSchema.create, 'send 的 inputSchema 必须含 create 参数')
@@ -349,7 +373,7 @@ test('跨项目编排（beta.30）：登记表数据源 + 解析池 + 面板跳�
   // 编排目标（跨项目、跨 provider）；跨项目目标在 codeHub 已打开时正常显示
   // 运行状态，未打开时不自动渲染（transcript 落盘），点击跳转才打开项目。
   // 契约分四层：编排核心登记表、工具解析池、面板数据源/派活 cwd、双视图跳转。
-  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
   assert.match(orch, /const orchestratedTargets = new Map\(\)/, '必须有编排活动登记表（面板"最近激活"数据源）')
   assert.match(orch, /ORCHESTRATED_TARGETS_LIMIT/, '登记表必须有 LRU 上限（内存态防无限增长）')
   assert.match(orch, /function resolveSessionPool\(/, '必须有统一解析池（本项目扫描 ∪ 登记表）')
@@ -411,7 +435,7 @@ test('编排总开关 + 空活动隐藏控制台 + 派发启动窗口（beta.31�
   assert.match(sharedEntry, /会话编排已在设置中关闭/, '面板 send/stop 必须受开关拒绝')
 
   // 派发启动窗口：wait:false 不等目标整轮（3s 窗口，后台失败落日志）
-  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
   assert.match(orch, /ORCH_DISPATCH_STARTUP_WINDOW_MS = 3000/, '启动窗口常量必须存在')
   assert.match(orch, /orchestrate-send-async-error/, '窗口后失败必须落 async-error 日志')
   assert.match(orch, /launchQueryWithStartupWindow\(rt, provider/, 'send/create 派发必须走启动窗口')
@@ -429,7 +453,7 @@ test('完成推送（beta.33）：攒批合并注入指挥会话 + report 断环
   // 完成事件（AGENT_DONE）已单点汇聚 notifyOrchestratorTurnDone——在此挂
   // 推送器：攒批窗口内多个完成合并成一条注入（子会话结果可能有顺序关联，
   // 逐条唤醒会漏用兄弟结论），指挥会话 busy 续攒，失败重试 ≤3 次。
-  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
   assert.match(orch, /ORCH_REPORT_COALESCE_MS = 5000/, '攒批窗口常量')
   assert.match(orch, /ORCH_REPORT_MAX_ATTEMPTS = 3/, '推送重试上限')
   assert.match(orch, /function queueOrchDoneReport/, '入批函数')
@@ -453,7 +477,7 @@ test('会话排队（beta.33）：when_busy:"queue" FIFO + turn done 自动消�
   // 背景：busy 默认 reject（不静默排队——拿到 sent:true 实际排在半小时后
   // 会扰乱模型时间线认知）；排队是指挥官的显式选择。队列在主进程（双 provider
   // 均支持，不受 codex CLI 单轮串行限制），内存态不持久化。
-  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
   assert.match(orch, /ORCH_DISPATCH_QUEUE_LIMIT = 5/, '队列上限常量')
   assert.match(orch, /const dispatchQueues = new Map\(\)/, '队列存储')
   assert.match(orch, /function drainDispatchQueue/, 'turn done 消费函数')
@@ -473,17 +497,33 @@ test('会话排队（beta.33）：when_busy:"queue" FIFO + turn done 自动消�
   }
 })
 
-test('运行中插队（beta.35）：claude 专属 when_busy:"interrupt" 复用 streamInput 通路', () => {
+test('运行中插队（beta.35）：claude 专属 when_busy:"interrupt" 复用 streamInput 通路', async () => {
   // 背景：UI 在运行中会话发消息本就走 handleClaudeAgentQuery 的 existing
   // 分支 query.streamInput（并入当前轮，不打断）。编排版插队=预检路由可安全
   // 注入（resolveClaudeRunRouting action==='stream-input'）后走同一派发路径。
   // 限制复述：SDK 已见过任意 result 的查询禁 streamInput（写入后立即关 stdin
   // 断权限问答通道）——预检不可注入时如实报错，回落 queue/wait 由指挥官选择。
-  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
   assert.match(orch, /whenBusy === 'interrupt'/, 'busy 分支必须处理 interrupt')
   assert.match(orch, /rt\.peekRunRouting/, '必须经 provider 预检（peekRunRouting）')
   assert.match(orch, /peek\?\.action !== 'stream-input' && peek\?\.action !== 'idle'/, '仅 stream-input/idle 放行，其余报错回落')
-  assert.match(orch, /codex 不支持运行中插队/, 'codex 必须明确报不支持（exec 单轮串行）')
+  // 契约升级（P0.5c）：不支持插队的准确原因改由注册项声明，核心不再写 provider 分支。
+  // 行为断言：对运行中的 codex 目标发 when_busy:"interrupt"，必须拿到与原文逐字一致的报错。
+  const orchestrator = require('../packages/agent/electron/shared/orchestrator')
+  orchestrator.registerOrchestratorProvider('codex', {
+    listProjectSessions: async () => [{ chatKey: 'codex-session-busy-1', title: 'Busy 探针', resumeAllowed: true }],
+    runProgrammaticQuery: async () => ({ ok: true }),
+    getRuntimeState: () => ({ running: true, runId: 'r1', resultReceived: false }),
+    claimSession: async () => ({ ok: true }),
+    log: () => {},
+  })
+  const interrupted = await orchestrator.dispatchOrchestratorTool('orchestrate_send',
+    { session: 'Busy 探针', prompt: 'x', when_busy: 'interrupt' },
+    { cwd: 'D:/wiring-probe', provider: 'codex', commander: { provider: 'codex', chatKey: 'cmd', cwd: 'D:/wiring-probe' } })
+  assert.equal(interrupted.isError, true)
+  assert.equal(JSON.parse(interrupted.content[0].text).error,
+    'codex 不支持运行中插队（exec 单轮串行，注入消息会被 CLI 丢弃）',
+    'codex 必须明确报不支持（exec 单轮串行）')
   assert.match(orch, /orchestrate-send\$\{interruptMode === 'stream-input' \? '-interrupt' : ''\}/, "插队派发落独立取证日志（orchestrate-send-interrupt）")
   assert.match(orch, /interrupted: true/, '成功返回必须带 interrupted 标注')
   assert.match(orch, /interruptMode \? \{ interrupt: interruptMode \}/, '派发 _orchestration 带插队取证标记')
@@ -497,7 +537,7 @@ test('图片附件（beta.36）：image_paths 存在性校验 + 双 provider 入
   // 背景：指挥官常需要把设计稿/截图直接给目标会话看。claude=转 dataUrl（与
   // UI 粘贴同链路 buildContent）；codex={path} 直传（resolveImageInputPath
   // 对存在的系统路径不落临时文件）。存在性在编排层校验（静默丢图会骗指挥官）。
-  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
   assert.match(orch, /ORCH_IMAGE_ATTACH_LIMIT = 4/, '图片上限常量')
   assert.match(orch, /image_paths: zz\.array\(zz\.string\(\)\)\.optional\(\)/, 'send schema 必须有 image_paths')
   assert.match(orch, /图片路径不存在/, '不存在路径必须如实报错')
@@ -516,7 +556,7 @@ test('重命名 MCP 工具（beta.42）：orchestrate_rename_session 与侧栏�
   // send/status/stop/wait"——改名能力此前只接 UI（侧栏 IPC / 控制台面板），
   // agent 无从调用。beta.42 把改名暴露为 MCP 工具：写 SQLite
   // title_source='user'（与侧栏手动改名等价）+ 登记表刷新。
-  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
   // 工具目录：注册为写工具（allowWrite=false / 编排驱动 turn 断环拒绝）
   assert.match(orch, /name: 'orchestrate_rename_session'/, '工具目录必须注册 rename 工具')
   assert.match(orch, /const TOOL_WRITERS = new Set\(\['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'\]\)/, 'TOOL_WRITERS 必须含 rename/delete（写权限管控）')
@@ -631,7 +671,7 @@ test('删除 MCP 工具（beta.44）：orchestrate_delete_session 与面板删�
   // 用户要求 agent 可直接清理误建/临时 worker。beta.44 把删除暴露为 MCP 工具，
   // 与控制台面板 deleteRow 完全同链路；agent 无 UI 两步确认 → confirm:true
   // 强制门 + 运行中拒绝（防孤儿进程）。
-  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
   assert.match(orch, /name: 'orchestrate_delete_session'/, '工具目录必须注册 delete 工具')
   assert.match(orch, /const TOOL_WRITERS = new Set\(\['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'\]\)/, 'TOOL_WRITERS 必须含 delete（写权限管控 + 断环）')
   assert.match(orch, /handler: toolDeleteSession,\s*\n\s*write: true/, 'delete 必须标记 write:true')
@@ -672,9 +712,18 @@ test('codex 指挥官致盲三连修（beta.45）：汇报推送 provider 前缀
   // 秒败如实上报（治假成功）。教训一并锁死：panel 测试的 chatKey 假格式
   // （codex::）恰与笔误互相吻合，逃过全部既有测试——beta.45 用例全部改用
   // 真实格式（codex-session-* / session-*）。
-  const orch = read('packages/agent/electron/claude/orchestrator.js')
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
   // 修复 1：汇报推送按真实 chatKey 前缀路由（codex-session- → codex）
-  assert.match(orch, /startsWith\('codex-session-'\) \? 'codex' : 'claude'/, 'commanderProviderOf 必须按真实前缀 codex-session- 判定')
+  // 契约升级（P0.5c）：前缀表改由注册项派生，核心里不再有 startsWith 三元可锁。
+  // 行为断言：经编排核心真调用 inferProviderFromChatKey，真实前缀逐项核对。
+  const core = require('../packages/agent/electron/shared/orchestrator')._internal
+  assert.equal(core.inferProviderFromChatKey('codex-session-chat-34-1794304236225'), 'codex', 'commanderProviderOf 必须按真实前缀 codex-session- 判定')
+  assert.equal(core.inferProviderFromChatKey('codex-session-1783abcdef'), 'codex')
+  assert.equal(core.inferProviderFromChatKey('session-1783abcdef'), 'claude', 'session- 前缀判为 claude')
+  assert.equal(core.inferProviderFromChatKey('session-orch-cdx-m5x2abc1ef12'), 'codex', '编排新建的 codex 前缀先于通用前缀命中')
+  assert.equal(core.inferProviderFromChatKey('session-orch-m5x2abc1ef12'), 'claude')
+  assert.equal(core.inferProviderFromChatKey(''), 'claude', '空前缀回落缺省 provider')
+  assert.equal(core.inferProviderFromChatKey('6f1c2a3e-aaaa-bbbb-cccc-000000000000'), 'claude', '裸 cliSessionId 回落缺省 provider')
   assert.ok(!/startsWith\('codex::'\)/.test(orch), '幽灵前缀 codex:: 不得残留')
   // 修复 2：解析池按 provider 隔离（登记表补池不得混入异 provider 条目）
   assert.match(orch, /if \(entry\.provider !== provider\) continue/, 'resolveSessionPool 补池必须过滤异 provider 条目')
