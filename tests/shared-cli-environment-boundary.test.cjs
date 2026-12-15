@@ -66,10 +66,16 @@ test('configured key wins, discovery result is cached, and clear resets Conf and
 });
 
 test('async PATH probing uses the same candidate order and install state is boolean', async () => {
-  const environment = makeEnvironment();
-  const original = environment.isExecutableHealthyAsync;
-  void original;
-  assert.equal(await environment.findCommandInPathAsync({ PATH: '' }), null);
+  const calls = [];
+  const environment = makeEnvironment({
+    execFileImpl(command, _args, _options, callback) {
+      calls.push(command);
+      setImmediate(() => callback(command.includes('missing') ? new Error('unhealthy') : null));
+    },
+  });
+  const found = await environment.findCommandInPathAsync({ PATH: ['/missing', '/healthy'].join(path.delimiter) });
+  assert.equal(found, path.join('/healthy', 'tool'));
+  assert.deepEqual(calls, [path.join('/missing', 'tool'), path.join('/healthy', 'tool')]);
   environment.setInstalling(1);
   assert.equal(environment.isInstalling(), true);
   environment.setInstalling(false);
