@@ -444,8 +444,8 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线；P0.5c（20
 |---|---|---|---|---|
 | B1 | codex → claude | `packages/agent/electron/codexAgent.js:47` | `./claude/orchestrator` | **已清零（P0.5c）**：编排核心上提为 `electron/shared/orchestrator.js`，codexAgent / codebuddyAgent 改引 shared 路径；`claude/orchestrator.js` 保留为 re-export 垫片 |
 | B2 | codebuddy → claude | `packages/agent/electron/codebuddyAgent.js:76` | 同上 | **已清零（P0.5c）**，同上 |
-| B3 | codex → claude | `packages/agent/src/components/codex/index.vue:295` | `claudeCode/components/ManagePlugins.vue` | P5（随「Claude 面板是否纳入壳」决策，方案 5.3 第 1/8 项） |
-| B4 | codex → claude | `packages/agent/src/components/codex/index.vue:296` | `claudeCode/components/ManageSkills.vue` | P5 |
+| B3 | codex → claude | `packages/agent/src/components/codex/index.vue:296` | `claudeCode/components/ManagePlugins.vue` | P5（随「Claude 面板是否纳入壳」决策，方案 5.3 第 1/8 项） |
+| B4 | codex → claude | `packages/agent/src/components/codex/index.vue:297` | `claudeCode/components/ManageSkills.vue` | P5 |
 | B5 | codex → claude | `packages/agent/src/components/codex/components/messages/ToolMessageCard.vue:7` | `claudeCode/components/messages/tools/ToolAgent.vue` | P5；P0.5d 共享 ToolMessageCard 改为 `toolAgentComponent` 注入，codeX 兼容层保留这条原有跨目录引用 |
 | B6–B13 | codebuddy → codex | `packages/agent/src/components/codeBuddy/index.vue:235,236,237,262,286,288,297,300` | codeX 的 `ProjectTabs.vue` / `HistorySidebar.vue` / `messages/MessageList.vue` / `queuedInputFlush.mjs` / `sessionRouting.mjs` / `toolNameMatchers.mjs` / `codexMetricsMerge.mjs` / `visibleUserMessages.mjs` | **已清零（P0.5d）**：组件、消息依赖闭包与 utils 上提 agentCommon，WorkBuddy 全部改引共享路径，codeX 原路径保留兼容 |
 | B14–B15 | codebuddy → codex | `codeBuddy/composables/useCodebuddyAgentStream.js:5,6` | `sessionRouting.mjs`、`functionCallToolPreview.mjs` | **已清零（P0.5d）**：先改引共享 utils，随后流式 composable 改消费 `createAgentStreamComposable` |

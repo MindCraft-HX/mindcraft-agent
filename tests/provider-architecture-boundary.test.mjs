@@ -322,8 +322,8 @@ const BASELINE = {
   crossProvider: [
     // ── codeX → claudeCode：ManagePlugins / ManageSkills / ToolAgent。
     //    清零阶段：P5（随「Claude 面板是否纳入壳」决策，方案 5.3 第 1/8 项）。
-    "codex → claude: packages/agent/src/components/codex/index.vue:295 import '../claudeCode/components/ManagePlugins.vue'（packages/agent/src/components/claudeCode/components/ManagePlugins.vue）",
-    "codex → claude: packages/agent/src/components/codex/index.vue:296 import '../claudeCode/components/ManageSkills.vue'（packages/agent/src/components/claudeCode/components/ManageSkills.vue）",
+    "codex → claude: packages/agent/src/components/codex/index.vue:296 import '../claudeCode/components/ManagePlugins.vue'（packages/agent/src/components/claudeCode/components/ManagePlugins.vue）",
+    "codex → claude: packages/agent/src/components/codex/index.vue:297 import '../claudeCode/components/ManageSkills.vue'（packages/agent/src/components/claudeCode/components/ManageSkills.vue）",
     "codex → claude: packages/agent/src/components/codex/components/messages/ToolMessageCard.vue:7 import '../../../claudeCode/components/messages/tools/ToolAgent.vue'（packages/agent/src/components/claudeCode/components/messages/tools/ToolAgent.vue）",
   ],
   // c. 共享设施命名带 provider 名。清零阶段：P0.5b/P0.5c（adapter 参数化工厂、模型守卫按注册项派生）。
