@@ -218,13 +218,21 @@ function templateComponentRefs(script) {
 // 导出名提取：ESM export 声明 + CJS module.exports / exports.xxx
 function extractExportNames(script) {
   const names = []
-  const push = (node, name) => { if (name) names.push({ name, line: node.loc.start.line + script.lineOffset }) }
+  const isDeprecated = (node) => (node?.leadingComments || [])
+    .some(comment => String(comment.value || '').includes('@deprecated'))
+  // Deprecated compatibility aliases are not active shared-facility API. A new
+  // provider-named export without an explicit @deprecated marker is still a gap.
+  const push = (node, name, owner = node) => {
+    if (name && !isDeprecated(node) && !isDeprecated(owner)) {
+      names.push({ name, line: node.loc.start.line + script.lineOffset })
+    }
+  }
   for (const st of script.ast.program.body) {
     if (st.type === 'ExportNamedDeclaration') {
       const d = st.declaration
-      if (d?.type === 'VariableDeclaration') for (const dec of d.declarations) push(dec, dec.id.name)
-      else if (d?.id) push(d, d.id.name)
-      for (const sp of st.specifiers || []) push(sp, sp.exported.name ?? sp.exported.value)
+      if (d?.type === 'VariableDeclaration') for (const dec of d.declarations) push(dec, dec.id.name, st)
+      else if (d?.id) push(d, d.id.name, st)
+      for (const sp of st.specifiers || []) push(sp, sp.exported.name ?? sp.exported.value, st)
     } else if (st.type === 'ExportDefaultDeclaration' && st.declaration?.id) {
       push(st, st.declaration.id.name)
     } else if (st.type === 'ExpressionStatement' && st.expression.type === 'AssignmentExpression') {
@@ -324,9 +332,7 @@ const BASELINE = {
   ],
   // c. 共享设施命名带 provider 名。清零阶段：P0.5b/P0.5c（adapter 参数化工厂、模型守卫按注册项派生）。
   sharedNames: [
-    // ── 渲染端 adapter 命名工厂：P0.5d 参数化工厂取代后清零。
-    'packages/agent/src/components/agentCommon/composables/tabProviderAdapter.mjs 导出名含 provider 名（createClaudeTabAdapter / createCodexTabAdapter / createCodebuddyTabAdapter）',
-    'packages/agent/src/components/agentCommon/composables/historyProviderAdapter.mjs 导出名含 provider 名（createClaudeHistoryAdapter / createCodexHistoryAdapter / createCodebuddyHistoryAdapter）',
+    // ── 渲染端 adapter：通用工厂已落地，旧 provider 名仅为 @deprecated 兼容别名。
     // ── codex 专属草稿工具放在共享目录（文件+导出双命名）：P0.5d 随 codeX utils 上提一并改名。
     'packages/agent/src/components/agentCommon/utils/codexEmptyDraft.cjs 文件名含 provider 名',
     'packages/agent/src/components/agentCommon/utils/codexEmptyDraft.mjs 文件名含 provider 名',
@@ -361,8 +367,6 @@ describe('T1 架构边界（基线模式）', () => {
   it('c. 共享设施的文件名与导出名不含 provider 名（缺口文件集合 == 基线文件集合）', () => {
     // 按文件聚合：同一文件的多个导出名归为一个缺口文件；基线里的 {cjs,mjs} 展开为两个文件。
     const expectedFiles = [
-      'packages/agent/src/components/agentCommon/composables/tabProviderAdapter.mjs',
-      'packages/agent/src/components/agentCommon/composables/historyProviderAdapter.mjs',
       'packages/agent/src/components/agentCommon/utils/codexEmptyDraft.cjs',
       'packages/agent/src/components/agentCommon/utils/codexEmptyDraft.mjs',
       'packages/agent/shared/providerModelGuard.cjs',

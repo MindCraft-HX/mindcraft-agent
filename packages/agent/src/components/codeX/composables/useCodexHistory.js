@@ -51,7 +51,7 @@ export function useCodexHistory({
     shouldPersistInlineMessages,
     shouldRestoreInlineMessages,
     isSuspiciousSlashChat,
-    isMeaningfulLocalDraft,
+    isMeaningfulCodexLocalDraft: isMeaningfulLocalDraft,
     filterMessage,
   })
 

@@ -21,6 +21,80 @@
 
 import { createSaveCooldownGuard, filterSubagentChats } from '../utils/historyHelpers.mjs'
 
+/**
+ * Create a history adapter from provider serialization strategies and IPC hooks.
+ * The shared lifecycle owns save cooldown, error boundaries and load fallback.
+ */
+export function createHistoryAdapter({
+  buildPanelState,
+  normalizeMessages,
+  applyProjects,
+  saveState,
+  saveStateSync,
+  loadState,
+  flushSkipsStreaming,
+  onSaveResult = null,
+}) {
+  const cooldownGuard = createSaveCooldownGuard(500)
+  const saveError = error => ({ ok: false, error: error?.message || String(error) })
+
+  return {
+    buildPanelState,
+    normalizeMessages,
+    applyProjects,
+    async saveAsync(payload, { force = false } = {}) {
+      if (!force && cooldownGuard()) return
+      try {
+        const result = await saveState?.(payload)
+        onSaveResult?.(result)
+      } catch (error) {
+        onSaveResult?.(saveError(error))
+      }
+    },
+    saveSync(payload) {
+      try {
+        const result = saveStateSync?.(payload)
+        onSaveResult?.(result)
+      } catch (error) {
+        onSaveResult?.(saveError(error))
+      }
+    },
+    async loadRemote() {
+      try {
+        return await loadState?.()
+      } catch (_) {
+        return null
+      }
+    },
+    flushSkipsStreaming,
+  }
+}
+
+function scoreRestoredChat(chat) {
+  const messagesCount = Array.isArray(chat?.messages) ? chat.messages.length : 0
+  const hasFile = chat?.filePath ? 1 : 0
+  const updatedAt = new Date(chat?.updatedAt || chat?.createdAt || 0).getTime() || 0
+  return (messagesCount * 1000) + (hasFile * 100) + updatedAt
+}
+
+function dedupeRestoredChats(chats) {
+  const byId = new Map()
+  for (const chat of chats) {
+    const key = String(chat?.id || '')
+    if (!key) continue
+    const prev = byId.get(key)
+    if (!prev || scoreRestoredChat(chat) >= scoreRestoredChat(prev)) byId.set(key, chat)
+  }
+  return Array.from(byId.values())
+}
+
+function getChatSortTime(chat) {
+  const value = chat?.updatedAt || chat?.createdAt
+  if (!value) return 0
+  const time = new Date(value).getTime()
+  return Number.isFinite(time) ? time : 0
+}
+
 // ── ClaudeCode adapter ────────────────────────────────────────────
 
 /**
@@ -34,6 +108,7 @@ import { createSaveCooldownGuard, filterSubagentChats } from '../utils/historyHe
  * @param {Function} deps.buildPersistableClaudeChat - from claudeRuntimeState
  * @param {Function} deps.stripSystemContextTags - from helpers
  * @param {Function} deps.isClaudeMetaUserPromptMessage - from internalPromptFilter
+ * @deprecated Use createHistoryAdapter with explicit provider strategies.
  * @returns {object} adapter for useAgentHistory
  */
 export function createClaudeHistoryAdapter({
@@ -42,7 +117,6 @@ export function createClaudeHistoryAdapter({
   stripSystemContextTags,
   isClaudeMetaUserPromptMessage,
 }) {
-  const cooldownGuard = createSaveCooldownGuard(500)
 
   function isPureSystemContextMessage(message) {
     if (!message) return false
@@ -66,7 +140,7 @@ export function createClaudeHistoryAdapter({
     return false
   }
 
-  return {
+  return createHistoryAdapter({
     // Build panel state payload for IPC save
     buildPanelState({ projects, lastCwd, skipStreaming, activeProjectId, activeChatId }) {
       const streamingIds = skipStreaming
@@ -174,33 +248,12 @@ export function createClaudeHistoryAdapter({
       setProjects(restored)
       return { loaded: true, activeProjectId: sanitized.activeProjectId || null, activeChatId: sanitized.activeChatId || null }
     },
-    // Phase 4: 删除内部 JSON clone（useAgentHistory.persistNow 已做 clone）
-    async saveAsync(payload, { force = false } = {}) {
-      if (!force && cooldownGuard()) return
-      try {
-        await window.electronAPI?.claudeSaveCodePanelState?.(payload)
-      } catch (_) {}
-    },
-
-    // IPC save (sync, on unload)
-    saveSync(payload) {
-      try {
-        window.electronAPI?.claudeSaveCodePanelStateSync?.(payload)
-      } catch (_) {}
-    },
-
-    // IPC load
-    async loadRemote() {
-      try {
-        return await window.electronAPI?.claudeLoadCodePanelState?.()
-      } catch (_) {
-        return null
-      }
-    },
-
+    saveState: payload => window.electronAPI?.claudeSaveCodePanelState?.(payload),
+    saveStateSync: payload => window.electronAPI?.claudeSaveCodePanelStateSync?.(payload),
+    loadState: () => window.electronAPI?.claudeLoadCodePanelState?.(),
     // ClaudeCode flushOnUnload does NOT skip streaming messages
     flushSkipsStreaming: false,
-  }
+  })
 }
 
 // ── CodeX adapter ─────────────────────────────────────────────────
@@ -213,8 +266,9 @@ export function createClaudeHistoryAdapter({
  * @param {Function} deps.shouldPersistInlineMessages - from historyLoadSafety
  * @param {Function} deps.shouldRestoreInlineMessages - from historyLoadSafety
  * @param {Function} deps.isSuspiciousSlashChat - internal ghost-detection
- * @param {Function} deps.isMeaningfulCodexLocalDraft - from codexEmptyDraft
+ * @param {Function} deps.isMeaningfulCodexLocalDraft - from localDraft
  * @param {Function} deps.filterMessage - provider-specific message filter
+ * @deprecated Use createHistoryAdapter with explicit provider strategies.
  * @returns {object} adapter for useAgentHistory
  */
 export function createCodexHistoryAdapter({
@@ -225,36 +279,8 @@ export function createCodexHistoryAdapter({
   isMeaningfulCodexLocalDraft,
   filterMessage,
 }) {
-  const cooldownGuard = createSaveCooldownGuard(500)
 
-  function scoreRestoredChat(chat) {
-    const messagesCount = Array.isArray(chat?.messages) ? chat.messages.length : 0
-    const hasFile = chat?.filePath ? 1 : 0
-    const updatedAt = new Date(chat?.updatedAt || chat?.createdAt || 0).getTime() || 0
-    return (messagesCount * 1000) + (hasFile * 100) + updatedAt
-  }
-
-  function dedupeRestoredChats(chats) {
-    const byId = new Map()
-    for (const chat of chats) {
-      const key = String(chat?.id || '')
-      if (!key) continue
-      const prev = byId.get(key)
-      if (!prev || scoreRestoredChat(chat) >= scoreRestoredChat(prev)) {
-        byId.set(key, chat)
-      }
-    }
-    return Array.from(byId.values())
-  }
-
-  function getChatSortTime(chat) {
-    const value = chat?.updatedAt || chat?.createdAt
-    if (!value) return 0
-    const time = new Date(value).getTime()
-    return Number.isFinite(time) ? time : 0
-  }
-
-  return {
+  return createHistoryAdapter({
     buildPanelState({ projects, lastCwd, skipStreaming }) {
       const streamingIds = skipStreaming
         ? new Set(projects.flatMap(p => (p.chats || []).filter(t => t.thinking || t._awaitingDone).map(t => t.sessionId)))
@@ -340,31 +366,12 @@ export function createCodexHistoryAdapter({
       return { loaded: true }
     },
 
-    // Phase 4: 删除内部 JSON clone（useAgentHistory.persistNow 已做 clone）
-    async saveAsync(payload, { force = false } = {}) {
-      if (!force && cooldownGuard()) return
-      try {
-        await window.electronAPI?.codexSaveCodePanelState?.(payload)
-      } catch (_) {}
-    },
-
-    saveSync(payload) {
-      try {
-        window.electronAPI?.codexSaveCodePanelStateSync?.(payload)
-      } catch (_) {}
-    },
-
-    async loadRemote() {
-      try {
-        return await window.electronAPI?.codexLoadCodePanelState?.()
-      } catch (_) {
-        return null
-      }
-    },
-
+    saveState: payload => window.electronAPI?.codexSaveCodePanelState?.(payload),
+    saveStateSync: payload => window.electronAPI?.codexSaveCodePanelStateSync?.(payload),
+    loadState: () => window.electronAPI?.codexLoadCodePanelState?.(),
     // CodeX flushOnUnload DOES skip streaming messages
     flushSkipsStreaming: true,
-  }
+  })
 }
 
 // ── CodeBuddy adapter ─────────────────────────────────────────────
@@ -381,10 +388,11 @@ export function createCodexHistoryAdapter({
  * @param {object} deps
  * @param {Function} deps.buildPersistableChat - from codebuddyRuntimeState
  * @param {Function} deps.isSuspiciousSlashChat - ghost slash-chat detection
- * @param {Function} deps.isMeaningfulCodebuddyLocalDraft - from codexEmptyDraft (agentCommon)
+ * @param {Function} deps.isMeaningfulCodebuddyLocalDraft - from localDraft (agentCommon)
  * @param {Function} deps.filterMessage - provider-specific message filter
  * @param {Function} [deps.onSaveFailed] - (error: string) => void，会话列表落盘失败时回调
  *        （上线前审查 E2：连续失败只报第一次，成功后复位）
+ * @deprecated Use createHistoryAdapter with explicit provider strategies.
  * @returns {object} adapter for useAgentHistory
  */
 export function createCodebuddyHistoryAdapter({
@@ -394,7 +402,6 @@ export function createCodebuddyHistoryAdapter({
   filterMessage,
   onSaveFailed = null,
 }) {
-  const cooldownGuard = createSaveCooldownGuard(500)
 
   // 落盘失败提示去抖：保存按 500ms 冷却连续触发，失败期间只报第一次，成功后复位。
   // 此前主进程写失败恒回 true，界面无从得知会话列表没存上（重启后最近的会话就没了）
@@ -411,34 +418,7 @@ export function createCodebuddyHistoryAdapter({
     saveFailureReported = false
   }
 
-  function scoreRestoredChat(chat) {
-    const messagesCount = Array.isArray(chat?.messages) ? chat.messages.length : 0
-    const hasFile = chat?.filePath ? 1 : 0
-    const updatedAt = new Date(chat?.updatedAt || chat?.createdAt || 0).getTime() || 0
-    return (messagesCount * 1000) + (hasFile * 100) + updatedAt
-  }
-
-  function dedupeRestoredChats(chats) {
-    const byId = new Map()
-    for (const chat of chats) {
-      const key = String(chat?.id || '')
-      if (!key) continue
-      const prev = byId.get(key)
-      if (!prev || scoreRestoredChat(chat) >= scoreRestoredChat(prev)) {
-        byId.set(key, chat)
-      }
-    }
-    return Array.from(byId.values())
-  }
-
-  function getChatSortTime(chat) {
-    const value = chat?.updatedAt || chat?.createdAt
-    if (!value) return 0
-    const time = new Date(value).getTime()
-    return Number.isFinite(time) ? time : 0
-  }
-
-  return {
+  return createHistoryAdapter({
     buildPanelState({ projects, lastCwd, skipStreaming }) {
       const streamingIds = skipStreaming
         ? new Set(projects.flatMap(p => (p.chats || []).filter(t => t.thinking || t._awaitingDone).map(t => t.sessionId)))
@@ -522,32 +502,10 @@ export function createCodebuddyHistoryAdapter({
       return { loaded: true }
     },
 
-    async saveAsync(payload, { force = false } = {}) {
-      if (!force && cooldownGuard()) return
-      try {
-        reportSaveResult(await window.electronAPI?.codebuddySaveCodePanelState?.(payload))
-      } catch (e) {
-        reportSaveResult({ ok: false, error: e?.message || String(e) })
-      }
-    },
-
-    saveSync(payload) {
-      try {
-        reportSaveResult(window.electronAPI?.codebuddySaveCodePanelStateSync?.(payload))
-      } catch (e) {
-        reportSaveResult({ ok: false, error: e?.message || String(e) })
-      }
-    },
-
-    async loadRemote() {
-      try {
-        return await window.electronAPI?.codebuddyLoadCodePanelState?.()
-      } catch (_) {
-        return null
-      }
-    },
-
-    // CodeBuddy flushOnUnload skips streaming messages（与 codex 一致）
+    saveState: payload => window.electronAPI?.codebuddySaveCodePanelState?.(payload),
+    saveStateSync: payload => window.electronAPI?.codebuddySaveCodePanelStateSync?.(payload),
+    loadState: () => window.electronAPI?.codebuddyLoadCodePanelState?.(),
     flushSkipsStreaming: true,
-  }
+    onSaveResult: reportSaveResult,
+  })
 }
