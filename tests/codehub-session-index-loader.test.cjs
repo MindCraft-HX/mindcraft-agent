@@ -323,11 +323,24 @@ test('integration: Codex panel-state shape yields correct tabs', () => {
 })
 
 test('CodeHub loader is profile-scoped and does not use Codex legacy candidates', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../packages/agent/electron/codehubSessionIndex.js'), 'utf8')
-
-  assert.match(source, /getCodexPanelStatePaths/)
-  assert.doesNotMatch(source, /getCodexPanelStateReadCandidates/)
-  assert.match(source, /readPanelState\(primary\)/)
+  // 契约升级（P0.5c）：索引模块不再逐家写读取函数，面板状态位置改由 codex 注册项声明。
+  // 行为断言：注册项给出的路径即 profile 作用域的 primary（不是 ~/.codex 的 legacy 候选）。
+  const { getProvider } = require('../packages/agent/electron/providers')
+  const { getCodexPanelStatePaths, getCodexPanelStateReadCandidates } = require('../packages/agent/electron/codexPanelStatePaths')
+  const dir = tmpDir()
+  const declared = getProvider('codex').sessionIndex.panelStateFile(dir)
+  assert.equal(declared, getCodexPanelStatePaths({ userDataDir: dir }).primary)
+  const legacy = getCodexPanelStateReadCandidates({ userDataDir: dir, homeDir: dir })
+    .find((candidate) => candidate !== getCodexPanelStatePaths({ userDataDir: dir }).primary)
+  assert.ok(legacy && declared !== legacy, '不得落到 legacy 候选路径')
+  // 负向约束保留在源码层：索引模块与注册项都不得引用 legacy 候选函数
+  for (const file of [
+    '../packages/agent/electron/codehubSessionIndex.js',
+    '../packages/agent/electron/providers/codex.js',
+  ]) {
+    const source = fs.readFileSync(path.join(__dirname, file), 'utf8')
+    assert.doesNotMatch(source, /getCodexPanelStateReadCandidates/, `${file} 不得使用 Codex legacy 候选`)
+  }
 })
 
 test('extractTabsFromPanelState reads hasDoneNotification from project', () => {
@@ -401,12 +414,16 @@ test('codebuddy panel-state 无 chats 时 updatedAt 回落 createdAt', () => {
 })
 
 test('codebuddy 面板状态路径取自 panelState.js 权威导出（不再写路径常量）', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../packages/agent/electron/codehubSessionIndex.js'), 'utf8')
-  assert.match(source, /require\('\.\/codebuddy\/panelState'\)/, '路径必须从 panelState.js 导入')
-  assert.match(source, /getCodebuddyPanelStatePath\(/, '使用权威路径函数')
-  assert.doesNotMatch(source, /codebuddy[\/'"]+,?\s*['"]panel-state\.json/, '不得内联路径常量')
-  // 路径函数本身与存储工厂一致
+  // 契约升级（P0.5c）：路径不再写在索引模块里，改由 codebuddy 注册项声明。行为断言：
+  // 注册项对任意 userDataDir 给出的路径 == panelState.js 的权威导出。
+  const { getProvider } = require('../packages/agent/electron/providers')
   const dir = tmpDir()
+  assert.equal(getProvider('codebuddy').sessionIndex.panelStateFile(dir), getCodebuddyPanelStatePath(dir),
+    '注册项声明的路径必须取自 panelState.js 的权威导出')
+  const itemSource = fs.readFileSync(path.join(__dirname, '../packages/agent/electron/providers/codebuddy.js'), 'utf8')
+  assert.match(itemSource, /require\('\.\.\/codebuddy\/panelState'\)/, '路径必须从 panelState.js 导入')
+  assert.doesNotMatch(itemSource, /codebuddy[\/'"]+,?\s*['"]panel-state\.json/, '不得内联路径常量')
+  // 路径函数本身与存储工厂一致
   const p = getCodebuddyPanelStatePath(dir)
   assert.equal(p.replaceAll('\\', '/').includes('/codebuddy/panel-state.json'), true, '路径形态 <userData>/codebuddy/panel-state.json')
   assert.equal(path.basename(path.dirname(p)), 'codebuddy')
