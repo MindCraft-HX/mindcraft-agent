@@ -294,18 +294,18 @@ describe('validateAllAgentDefinitions', () => {
   })
 })
 
-// ── 品牌图标契约（2026-12-15 品牌更名：WorkBuddy 官方 logo）──
+// ── 品牌图标契约（WorkBuddy / Antigravity 官方 logo）──
 //
 // 注册表的 iconClass 有两种取值：
 //   - 字体图标（claudeCode / codex）：iconfont 字形类，样式由宿主的 iconfont.css 提供；
-//   - 图片型品牌图标（codeBuddy）：.agent-icon-* 类，样式与图片都在 agent 包内
+//   - 图片型品牌图标（codeBuddy / antigravity）：.agent-icon-* 类，样式与图片都在 agent 包内
 //     （packages/agent/src/registry/agentIcons.css + assets/）。
 // 消费方不区分两者：<div :class="agent.iconClass" :style="agent.iconStyle">，盒子 1em × 1em，
 // 尺寸只由 iconStyle.fontSize 决定——所以消费方（含宿主的工作台标签栏）零改动。
 // 这里核对：资源存在且安全、注册表引用的类有定义、样式表挂在包的公共入口连通的渲染端模块上、
 // 宿主层没有为它改任何东西、每个消费方都成对透传 iconClass / iconStyle、claude / codex 的图标不变。
 
-describe('品牌图标契约（WorkBuddy logo）', () => {
+describe('品牌图标契约（WorkBuddy / Antigravity logo）', () => {
   const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
   const registryDir = path.join(ROOT, 'packages/agent/src/registry')
   const iconCss = read('packages/agent/src/registry/agentIcons.css')
@@ -328,8 +328,8 @@ describe('品牌图标契约（WorkBuddy logo）', () => {
     assert.deepEqual(getAgent('codex').iconStyle, { fontSize: '18px', color: '#74AA9C' })
   })
 
-  it('只有 codeBuddy 用图片型图标，且尺寸仍由 fontSize 决定', () => {
-    assert.deepEqual(imageAgents().map((a) => a.key), ['codeBuddy'])
+  it('codeBuddy / antigravity 用图片型图标，且尺寸仍由 fontSize 决定', () => {
+    assert.deepEqual(imageAgents().map((a) => a.key), ['codeBuddy', 'antigravity'])
     for (const a of imageAgents()) {
       // 图片自带颜色：给 color 没有意义；没有 fontSize 的话盒子会退回消费方的基准字号
       assert.ok(a.iconStyle.fontSize, `${a.key} 图片型图标必须在 iconStyle 里给 fontSize`)
@@ -341,26 +341,38 @@ describe('品牌图标契约（WorkBuddy logo）', () => {
     for (const a of imageAgents()) {
       for (const cls of a.iconClass.split(/\s+/)) {
         assert.match(iconCss, new RegExp(`\\.${cls}\\s*\\{`), `${cls} 应在 agentIcons.css 里定义`)
+        // 盒子 1em × 1em：尺寸只跟 fontSize 走，品牌图铺满盒子
+        assert.match(iconCss, new RegExp(`\\.${cls}\\s*\\{[^}]*width:\\s*1em;[^}]*height:\\s*1em;`, 's'))
+        assert.match(iconCss, new RegExp(`\\.${cls}::before\\s*\\{[^}]*inset:\\s*0;`, 's'))
       }
     }
-    // 盒子 1em × 1em：尺寸只跟 fontSize 走，品牌图铺满盒子
-    assert.match(iconCss, /\.agent-icon-workbuddy\s*\{[^}]*width:\s*1em;[^}]*height:\s*1em;/s)
-    assert.match(iconCss, /\.agent-icon-workbuddy::before\s*\{[^}]*inset:\s*0;/s)
   })
 
   it('样式表引用的图片都在包内、存在，且是不带脚本 / 外链的纯矢量', () => {
     const refs = [...iconCss.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)].map((m) => m[1])
-    assert.ok(refs.length >= 1, '样式表应引用品牌图片')
+    const brandSignatures = {
+      'workbuddy-logo.svg': [
+        /^<svg[^>]*viewBox="0 0 48 48"/,
+        /stop-color="#0EC7A8"/,
+        /stop-color="#00C885"/,
+        /rx="10\.3579"/,
+      ],
+      'antigravity-logo.svg': [
+        /^<svg[^>]*viewBox="0 0 136 136"/,
+        /class="fav-bg"/,
+        /fill="#3186FF"/,
+      ],
+    }
+    assert.deepEqual(refs.map((ref) => path.basename(ref)).sort(), Object.keys(brandSignatures).sort(), '两个品牌图片都应被样式表引用')
     for (const ref of refs) {
       assert.doesNotMatch(ref, /^(https?:|data:|\/\/)/, `品牌图片必须是包内文件：${ref}`)
       const file = path.resolve(registryDir, ref)
       assert.ok(file.startsWith(registryDir + path.sep), `品牌图片应放在 registry 目录内：${ref}`)
       assert.ok(fs.existsSync(file), `品牌图片不存在：${ref}`)
       const svg = fs.readFileSync(file, 'utf8')
-      assert.match(svg, /^<svg[^>]*viewBox="0 0 48 48"/, `${ref} 应是带 viewBox 的矢量图（缩放不变形）`)
-      assert.match(svg, /stop-color="#0EC7A8"/)
-      assert.match(svg, /stop-color="#00C885"/)
-      assert.match(svg, /rx="10\.3579"/, '圆角方块')
+      for (const signature of brandSignatures[path.basename(ref)]) {
+        assert.match(svg, signature, `${ref} 应保留对应官方图标的矢量特征`)
+      }
       assert.doesNotMatch(svg, /<script|<image|\son[a-z]+=/i, `${ref} 不得带脚本、事件或位图`)
       assert.doesNotMatch(svg, /(href|src)="(?!#)/, `${ref} 不得有外部引用`)
     }
@@ -379,12 +391,16 @@ describe('品牌图标契约（WorkBuddy logo）', () => {
     assert.match(read('src/router.js'), /^import \{[^}]*\} from ['"]@mindcraft\/agent['"];?$/m)
   })
 
-  it('宿主层（src/）没有为这个图标改任何东西：不定义类、不引样式表、不引图片', () => {
+  it('宿主层（src/）没有为这些图标改任何东西：不定义类、不引样式表、不引图片', () => {
     for (const file of walk(path.join(ROOT, 'src'))) {
       const source = fs.readFileSync(file, 'utf8')
       const rel = path.relative(ROOT, file).replace(/\\/g, '/')
-      assert.doesNotMatch(source, /\.agent-icon-workbuddy\s*\{/, `${rel} 不应定义 agent 包的图标类`)
-      assert.doesNotMatch(source, /agentIcons\.css|workbuddy-logo/, `${rel} 不应引用 agent 包内部的图标资源`)
+      for (const a of imageAgents()) {
+        for (const cls of a.iconClass.split(/\s+/)) {
+          assert.doesNotMatch(source, new RegExp(`\\.${cls}\\s*\\{`), `${rel} 不应定义 agent 包的图标类`)
+        }
+      }
+      assert.doesNotMatch(source, /agentIcons\.css|workbuddy-logo|antigravity-logo/, `${rel} 不应引用 agent 包内部的图标资源`)
     }
   })
 

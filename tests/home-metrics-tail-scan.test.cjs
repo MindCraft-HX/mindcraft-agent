@@ -329,16 +329,20 @@ function refTodayStats() {
       }
     })
   }
+  // Antigravity 是表驱动化后新增的第四个 provider；本用例的隔离 HOME 没有它的日志，
+  // 因此显式期望一个全零分块，同时继续逐项对比原有三家与旧实现。
+  const antigravity = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0, sessionCount: 0 }
   return {
     claude,
     codex,
     codebuddy,
+    antigravity,
     combined: {
-      inputTokens: claude.inputTokens + codex.inputTokens + codebuddy.inputTokens,
-      outputTokens: claude.outputTokens + codex.outputTokens + codebuddy.outputTokens,
-      cacheReadTokens: claude.cacheReadTokens + codex.cacheReadTokens + codebuddy.cacheReadTokens,
-      cacheCreationTokens: claude.cacheCreationTokens + codex.cacheCreationTokens + codebuddy.cacheCreationTokens,
-      costUsd: claude.costUsd + codex.costUsd + codebuddy.costUsd,
+      inputTokens: claude.inputTokens + codex.inputTokens + codebuddy.inputTokens + antigravity.inputTokens,
+      outputTokens: claude.outputTokens + codex.outputTokens + codebuddy.outputTokens + antigravity.outputTokens,
+      cacheReadTokens: claude.cacheReadTokens + codex.cacheReadTokens + codebuddy.cacheReadTokens + antigravity.cacheReadTokens,
+      cacheCreationTokens: claude.cacheCreationTokens + codex.cacheCreationTokens + codebuddy.cacheCreationTokens + antigravity.cacheCreationTokens,
+      costUsd: claude.costUsd + codex.costUsd + codebuddy.costUsd + antigravity.costUsd,
     },
   }
 }
@@ -350,7 +354,7 @@ function refTokenTrend(days) {
   const codebuddyProjectsDir = path.join(ISO_HOME, '.codebuddy', 'projects')
   const cutoffTs = refStartOfLocalDay(Math.max(days - 1, 0))
   const dateAgg = new Map()
-  const emptyAgg = () => ({ claudeInput: 0, claudeOutput: 0, claudeCacheRead: 0, codexInput: 0, codexOutput: 0, codexCacheRead: 0, codexCacheCreation: 0, codebuddyInput: 0, codebuddyOutput: 0, codebuddyCacheRead: 0, codebuddyCacheCreation: 0 })
+  const emptyAgg = () => ({ claudeInput: 0, claudeOutput: 0, claudeCacheRead: 0, codexInput: 0, codexOutput: 0, codexCacheRead: 0, codexCacheCreation: 0, codebuddyInput: 0, codebuddyOutput: 0, codebuddyCacheRead: 0, codebuddyCacheCreation: 0, antigravityInput: 0, antigravityOutput: 0, antigravityCacheRead: 0, antigravityCacheCreation: 0 })
   if (fs.existsSync(claudeProjectsDir)) {
     refWalkDir(claudeProjectsDir, 2, (filePath) => {
       let stat
@@ -424,9 +428,13 @@ function refTokenTrend(days) {
         codebuddyOutput: agg.codebuddyOutput || 0,
         codebuddyCacheRead: agg.codebuddyCacheRead || 0,
         codebuddyCacheCreation: agg.codebuddyCacheCreation || 0,
-        totalInput: agg.claudeInput + agg.codexInput + (agg.codebuddyInput || 0),
-        totalOutput: agg.claudeOutput + agg.codexOutput + (agg.codebuddyOutput || 0),
-        totalCache: agg.claudeCacheRead + agg.codexCacheRead + (agg.codebuddyCacheRead || 0),
+        antigravityInput: agg.antigravityInput,
+        antigravityOutput: agg.antigravityOutput,
+        antigravityCacheRead: agg.antigravityCacheRead,
+        antigravityCacheCreation: agg.antigravityCacheCreation,
+        totalInput: agg.claudeInput + agg.codexInput + (agg.codebuddyInput || 0) + agg.antigravityInput,
+        totalOutput: agg.claudeOutput + agg.codexOutput + (agg.codebuddyOutput || 0) + agg.antigravityOutput,
+        totalCache: agg.claudeCacheRead + agg.codexCacheRead + (agg.codebuddyCacheRead || 0) + agg.antigravityCacheRead,
       })
     } else {
       result.push({
@@ -435,6 +443,7 @@ function refTokenTrend(days) {
         claudeInput: 0, claudeOutput: 0, claudeCacheRead: 0,
         codexInput: 0, codexOutput: 0, codexCacheRead: 0, codexCacheCreation: 0,
         codebuddyInput: 0, codebuddyOutput: 0, codebuddyCacheRead: 0, codebuddyCacheCreation: 0,
+        antigravityInput: 0, antigravityOutput: 0, antigravityCacheRead: 0, antigravityCacheCreation: 0,
         totalInput: 0, totalOutput: 0, totalCache: 0,
       })
     }
