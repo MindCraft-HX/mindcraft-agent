@@ -135,6 +135,7 @@ MindCraft 自有数据包括：
 - CodeHub tab existence comes only from the current profile's SessionIndex. Provider panels may patch runtime fields after mount; localStorage may select/order known IDs but must not switch tab implementations or read provider legacy directories such as `~/.codex`.
 - panel cache 只能补缺 UI 状态或 runtime 空洞；不能把旧的 model/effort/reasoningEffort 写回覆盖 provider authoritative state。
 - Claude active-provider defaults are `selectedTier + tierModels + effortLevel` from the active SQLite provider row. Main writes one official runtime projection before SDK reset, then notifies renderer surfaces. `/model` changes only the current session; new chats and unsent drafts copy provider defaults, while unrelated historical sessions retain their own runtime metadata. Legacy app/official values are read-only fallback when no provider exists.
+- Claude 首次配置检查使用 `GET_API_CONFIG` 返回的脱敏运行时鉴权状态（只有 `hasApiKey/source`），与发送链共用 active provider 解析；active provider 不完整时不得借用旧 settings 或环境中的其他渠道凭据。无 active provider 时才允许 legacy settings / 继承环境兜底。不得根据“已有成功对话”隐藏配置告警。
 - Codex request transport (`key`, `baseURL`, `model`, `reasoningEffort`, `apiFormat`) resolves from the active SQLite provider row at send time. `~/.codex/providers.json`, `config.toml`, and electron-conf are recovery fallbacks only; a stale fallback must never override an active provider's `apiFormat` or bypass the Chat-Completions proxy.
 - draft 文本可以走 renderer 两级内存缓存，但最终仍应落到 session-registry；不要恢复到每次切 tab 都读写磁盘，也不要用 panel state 做逐键持久化。
 
@@ -183,6 +184,8 @@ MindCraft 自有数据包括：
 | 官方 JSONL | 历史恢复 / 刷新 | 持久，但可能滞后 |
 
 panel state 不应保存有官方 JSONL 的完整 messages。已有 `filePath` 时，历史内容应以官方 transcript 为事实来源；panel state 只保留 UI 所需状态和映射。
+
+共享 CLI 面板的成功扫描（包括空数组）必须与 panel-state 对账：扫描已不存在且可 resume 的旧绑定会话应淘汰，运行中会话、未绑定草稿和 `_resumeAllowed=false` 的 metadata-only 历史保留；非活跃项目也执行数据对账，但不得改变当前选中项。扫描响应异常不是权威空扫描，不得清空正常历史。官方 transcript 删除成功后，渲染端移除 chat，并以 `{ immediate:true, force:true }` 等待 panel-state 保存完成，防止重启后幽灵会话复活。
 
 系统上下文、AGENTS/CLAUDE 指令泄漏的剥离统一走 `stripSystemContextTags()`，不要新增局部白名单。
 

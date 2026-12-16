@@ -7,6 +7,7 @@ const repoRoot = path.resolve(__dirname, '..')
 const claudeAgentPath = path.join(repoRoot, 'packages/agent/electron/claudeAgent.js')
 const claudeProviderFormPath = path.join(repoRoot, 'packages/agent/src/components/claudeCode/components/ProviderForm.vue')
 const claudeApiSettingPath = path.join(repoRoot, 'packages/agent/src/components/claudeCode/components/APISetting.vue')
+const claudeIndexPath = path.join(repoRoot, 'packages/agent/src/components/claudeCode/index.vue')
 
 test('claude settings writes strip MindCraft-owned fields before writing official settings.json', () => {
   const source = fs.readFileSync(claudeAgentPath, 'utf8')
@@ -284,4 +285,65 @@ test('claude provider UI persists and restores provider-specific model defaults'
     /claudePatchSettingsJson/,
     'provider activation must leave official runtime settings writes to main process',
   )
+})
+
+test('claude runtime auth status accepts active-provider credentials without exposing secrets', () => {
+  const { resolveClaudeRuntimeAuthStatus } = require('../packages/agent/electron/claude/runtimeAuthStatus')
+  const status = resolveClaudeRuntimeAuthStatus({
+    runtimeConfig: { activeProvider: { id: 'provider-a' }, apiKey: 'runtime-secret' },
+    settingsJson: null,
+    env: {},
+  })
+  assert.deepEqual(status, { hasApiKey: true, source: 'active-provider' })
+  assert.equal(JSON.stringify(status).includes('runtime-secret'), false)
+})
+
+test('claude runtime auth status recognizes official settings and inherited environment auth', () => {
+  const { resolveClaudeRuntimeAuthStatus } = require('../packages/agent/electron/claude/runtimeAuthStatus')
+  assert.deepEqual(resolveClaudeRuntimeAuthStatus({
+    runtimeConfig: { activeProvider: null, apiKey: '' },
+    settingsJson: { env: { ANTHROPIC_API_KEY: 'settings-secret' } },
+    env: {},
+  }), { hasApiKey: true, source: 'settings' })
+  assert.deepEqual(resolveClaudeRuntimeAuthStatus({
+    runtimeConfig: { activeProvider: null, apiKey: '' },
+    settingsJson: null,
+    env: { ANTHROPIC_AUTH_TOKEN: 'environment-secret' },
+  }), { hasApiKey: true, source: 'environment' })
+})
+
+test('claude runtime auth status still warns when credentials are genuinely missing', () => {
+  const { resolveClaudeRuntimeAuthStatus } = require('../packages/agent/electron/claude/runtimeAuthStatus')
+  assert.deepEqual(resolveClaudeRuntimeAuthStatus({
+    runtimeConfig: { activeProvider: null, apiKey: '  ' },
+    settingsJson: { env: {} },
+    env: {},
+  }), { hasApiKey: false, source: 'none' })
+  assert.deepEqual(resolveClaudeRuntimeAuthStatus({
+    runtimeConfig: { activeProvider: { id: 'incomplete' }, apiKey: '' },
+    settingsJson: { env: { ANTHROPIC_AUTH_TOKEN: 'stale-settings-secret' } },
+    env: { ANTHROPIC_API_KEY: 'stale-environment-secret' },
+  }), { hasApiKey: false, source: 'none' },
+  '不完整的 active provider 不得借用旧 settings 或环境里的其他渠道凭据')
+})
+
+test('claude first-time setup consumes public runtime auth state instead of legacy key reads', () => {
+  const agentSource = fs.readFileSync(claudeAgentPath, 'utf8')
+  const indexSource = fs.readFileSync(claudeIndexPath, 'utf8')
+  assert.match(agentSource, /ipcMain\.handle\(CLAUDE_CHANNELS\.GET_API_CONFIG, async \(\) => \{/)
+  assert.match(agentSource, /resolveClaudeRuntimeAuthStatus\(\{/)
+  const { createAgentBridge } = require('../packages/agent/preload')
+  const invocations = []
+  const bridge = createAgentBridge({
+    invoke: (...args) => { invocations.push(args); return Promise.resolve({}) },
+  })
+  bridge.claudeGetApiConfig()
+  assert.deepEqual(invocations, [['claude-get-api-config']])
+  const setupStart = indexSource.indexOf('async function checkFirstTimeSetup()')
+  const setupEnd = indexSource.indexOf('\n}', setupStart)
+  const setupBody = indexSource.slice(setupStart, setupEnd)
+  assert.match(setupBody, /claudeGetApiConfig/)
+  assert.match(setupBody, /if \(!apiConfig\?\.hasApiKey\) missing\.push/)
+  assert.doesNotMatch(setupBody, /claudeGetKey|claudeReadSettingsJson|messages|onAgentDone/,
+    '告警不得回退 legacy 检查，也不得以历史对话成功为由全局隐藏')
 })

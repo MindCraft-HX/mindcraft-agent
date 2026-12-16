@@ -89,7 +89,7 @@ function defineChannelGroup(providerId, entries) {
 }
 
 /** Register a group once. New values join ALL_CHANNELS in place. */
-function registerChannelGroup(id, channels) {
+function registerChannelGroup(id, channels, { apiConfigBridge = false } = {}) {
   if (typeof id !== 'string' || !id) throw new TypeError('channel group id must be a non-empty string');
   if (!channels || typeof channels !== 'object') throw new TypeError(`channel group ${id} must be an object`);
   if (channelGroups.get(id) === channels) return channels;
@@ -101,6 +101,14 @@ function registerChannelGroup(id, channels) {
     }
   }
   channelGroups.set(id, channels);
+  if (apiConfigBridge) {
+    if (typeof channels.GET_API_CONFIG !== 'string') throw new TypeError(`channel group ${id} has no GET_API_CONFIG`);
+    const bridges = channelBridges.get(channels) || [];
+    channelBridges.set(channels, Object.freeze([
+      ...bridges,
+      Object.freeze({ channel: 'GET_API_CONFIG', api: `${id}GetApiConfig`, kind: 'invoke' }),
+    ]));
+  }
   for (const value of incoming) ALL_CHANNELS.add(value);
   return channels;
 }
@@ -713,7 +721,7 @@ const CORE_CHANNELS = Object.freeze({
 
 const ANTIGRAVITY_CHANNELS = defineChannelGroup('antigravity', require('./channels/antigravity'));
 
-registerChannelGroup('claude', CLAUDE_CHANNELS);
+registerChannelGroup('claude', CLAUDE_CHANNELS, { apiConfigBridge: true });
 registerChannelGroup('codex', CODEX_CHANNELS);
 registerChannelGroup('codebuddy', CODEBUDDY_CHANNELS);
 registerChannelGroup('core', CORE_CHANNELS);

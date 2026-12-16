@@ -274,6 +274,7 @@ registerChannelGroup('antigravity', defineChannelGroup('antigravity', require('.
 
 - preload 与主进程是两个进程，各持一份 `ipcChannels` 实例。preload 桥只能看到 `ipcChannels.js` 里静态登记的组，所以这一行不能省；主进程注册项用 `getChannelGroup('<id>')` 取同一张表（对同一对象再次 `registerChannelGroup` 是幂等的）。
 - 通道组模块须导出纯数据对象。登记行在 `ipcChannels.js` 初始化期间执行，模块若反过来从 `ipcChannels.js` 导入 `defineChannelGroup`，会形成加载环，应用启动即崩（T3 变异验证中实测）。`ipcChannels.js` 里现有的示例注释写的是旧写法，以本节为准。
+- legacy 组需要补公开运行时配置桥时，可在登记时传 `{ apiConfigBridge: true }`。注册器按组 id 派生 `<id>GetApiConfig`，避免在 `preload/index.js` 或通道表新增一份 provider 硬编码；新 provider 仍应在条目里直接声明 `GET_API_CONFIG` 的 `api`。
 
 既有三家的桥仍是 `preload/index.js` 里的手写兼容实现，尚未迁移到声明式（第 12.7 节）。
 

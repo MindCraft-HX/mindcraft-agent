@@ -265,9 +265,11 @@ UI 在运行中的会话发消息，本就走 `handleClaudeAgentQuery` 的 exist
   `targetCwd` 取证；
 - **发现入口**：`orchestrate_list_sessions { recent: true }` 列登记表会话
   （跨 provider，带 `project`/`cwd`/完整 `chatKey` 标注，title 跨项目可能撞名）；
-- **预激活边界**：`ORCHESTRATE_ENSURE_SESSION` 渲染端按 cwd 找项目物化——目标
-  项目未在 codeHub 打开时无处物化（不自动打开项目），transcript 照常落盘，
-  打开目标项目时从官方 JSONL 恢复。这与 §4.6 的懒挂载边界一致；
+- **预激活边界**：`ORCHESTRATE_ENSURE_SESSION` 渲染端按 cwd 找项目物化。WorkBuddy /
+  Antigravity 的共享 CLI 壳在目标项目未打开时会同步创建锁定 cwd 的项目并激活目标
+  chat；已有项目只后台接收，不抢切当前项目。项目与 chat 必须先于任何扫描等待完成
+  物化，避免后续指令气泡和流事件无处接收。Claude / Codex 未打开项目时仍保留原有
+  懒恢复边界；
 - **运行状态**：面板与 `status` 经 provider runtime 全局查询，与目标项目是否
   在 UI 打开无关。
 
@@ -337,7 +339,9 @@ done 事件订阅（两侧 safeSend 的 AGENT_DONE observer 调
 
 claude 侧物化在 `claudeCode/index.vue` 的 `onOrchestrateEnsureSession`（新建 chat
 含完整 runMode/taskState 形态）；codex 侧在 `codeX/index.vue`（复用
-`buildChatFromSessionSummary`）。项目不在侧栏时无处物化，transcript 仍完整落盘。
+`buildChatFromSessionSummary`），这两家项目未打开时仍按原路径等待官方 JSONL 恢复。
+WorkBuddy / Antigravity 共享 `CliAgentPanelShell`：已有 cwd 项目保持原选中状态；缺项目时
+同步创建并激活项目，随后同步物化 chat、选中和强制保存，不能在 chat 创建前等待扫描。
 
 已知边界：codeHub 按 agentType 懒挂载视图组件（`mountedMap` + `v-show` 常驻）。
 跨 provider 编排（如 claude 指挥驱动 codex 目标）要求目标 provider 视图至少打开过

@@ -152,6 +152,20 @@ describe('useCodebuddyHistory（真实 import）', () => {
     assert.equal(JSON.stringify(payload).includes('_codebuddyRuntimeState'), false)
   })
 
+  it('删除后的强制立即保存返回真实 IPC Promise，调用方可等待落盘', async () => {
+    const { history } = createHistoryHarness()
+    let finishSave
+    globalThis.window.electronAPI.codebuddySaveCodePanelState = payload => new Promise(resolve => {
+      finishSave = () => { calls.async.push(payload); resolve({ ok: true }) }
+    })
+    const saving = history.saveHistory({ immediate: true, force: true })
+    assert.equal(typeof saving?.then, 'function', 'immediate save 必须可等待')
+    assert.equal(calls.async.length, 0, 'IPC 未完成前删除流程不能结束')
+    finishSave()
+    await saving
+    assert.equal(calls.async.length, 1)
+  })
+
   it('flushOnUnload 走同步 IPC', () => {
     const { history } = createHistoryHarness()
     history.flushOnUnload()

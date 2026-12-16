@@ -80,7 +80,10 @@ export function useAgentHistory({
   }
 
   function persistNow(skipStreaming, { force = false } = {}) {
-    if (!force && cooldownGuard()) { perfCount('saveHistory.cooldownSkip'); return }
+    if (!force && cooldownGuard()) {
+      perfCount('saveHistory.cooldownSkip')
+      return Promise.resolve()
+    }
     const stopBuild = perfStart('saveHistory.build')
     const payload = buildPanelStatePayload({ skipStreaming })
     stopBuild()
@@ -88,8 +91,10 @@ export function useAgentHistory({
       const stopClone = perfStart('saveHistory.clone')
       const clean = JSON.parse(JSON.stringify(payload))
       stopClone()
-      adapter.saveAsync(clean, { force })?.catch(() => {})
-    } catch (_) {}
+      return Promise.resolve(adapter.saveAsync(clean, { force })).catch(() => {})
+    } catch (_) {
+      return Promise.resolve()
+    }
   }
 
   function saveHistory({ immediate = false, force = false } = {}) {
@@ -98,8 +103,7 @@ export function useAgentHistory({
         clearTimeout(historySaveTimer)
         historySaveTimer = null
       }
-      persistNow(true, { force })
-      return
+      return persistNow(true, { force })
     }
     if (historySaveTimer) clearTimeout(historySaveTimer)
     historySaveTimer = setTimeout(() => {

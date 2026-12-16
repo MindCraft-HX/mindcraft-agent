@@ -4031,19 +4031,13 @@ function onKeydown(e) {
 
 async function checkFirstTimeSetup() {
   try {
-    const [env, key, settingsJson] = await Promise.all([
+    const [env, apiConfig] = await Promise.all([
       window.electronAPI?.claudeCheckEnvironment?.(),
-      window.electronAPI?.claudeGetKey?.(),
-      window.electronAPI?.claudeReadSettingsJson?.(),
+      window.electronAPI?.claudeGetApiConfig?.(),
     ])
     const missing = []
     if (!env?.claude?.installed) missing.push(t('agent.claudeNotInstalled'))
-    // key 可能存在于 app 存储或 settings.json
-    const hasKey = (key?.trim()) ||
-      settingsJson?.env?.ANTHROPIC_AUTH_TOKEN ||
-      settingsJson?.primaryApiKey ||
-      settingsJson?.apiKey
-    if (!hasKey) missing.push(t('agent.apiKeyNotConfigured'))
+    if (!apiConfig?.hasApiKey) missing.push(t('agent.apiKeyNotConfigured'))
     if (!missing.length) return
     const ok = await confirmDialogRef.value?.open({
       message: t('agent.missingItemsDialog', { items: missing.map(m => '• ' + m).join('\n') }),

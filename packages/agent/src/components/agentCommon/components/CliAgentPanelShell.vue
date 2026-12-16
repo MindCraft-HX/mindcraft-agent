@@ -316,6 +316,7 @@ import { useChatScrollState } from '../composables/useChatScrollState.js'
 import { useScheduledSessionRefresh } from '../composables/useScheduledSessionRefresh.js'
 import { shouldPlayNotificationSound } from '../runtime/agentNotificationGate.mjs'
 import { canHydrateChatFromDisk } from '../utils/historyHydrationAuthority.mjs'
+import { ensureCliAgentProjectForOrchestration } from '../utils/orchestrationMaterialization.mjs'
 
 const themeStore = useClaudeThemeStore()
 const themeClass = computed(() => `cc-theme-${themeStore.theme}`)
@@ -1105,7 +1106,7 @@ async function requestDeleteChat(chat) {
       newChat()
     }
   }
-  saveHistory({ immediate: true })
+  await saveHistory({ immediate: true, force: true })
 }
 
 async function handleRenameChat(session, newName) {
@@ -1205,16 +1206,34 @@ function findProjectByCwd(cwd) {
   return projects.value.find(p => p.cwd && _normCwd(p.cwd) === _normCwd(cwd)) || null
 }
 
+function createOrchestratedProject(cwd) {
+  const project = {
+    id: nextProjectId(),
+    name: getCwdBasename(cwd) || t('agent.newProject'),
+    cwd,
+    cwdLocked: true,
+    chats: [],
+  }
+  projects.value.push(project)
+  activeProjectId.value = project.id
+  activeChatId.value = null
+  inputText.value = ''
+  pendingImages.value = []
+  setLastProjectCwd(cwd)
+  return project
+}
+
 async function fetchScanSummaries(cwd = '') {
   // 带 cwd：主进程先按映射目录预筛再截断。不带 cwd 是全局限量（上线前审查 D4）——
   // 别的项目里较新的会话会把本项目的会话挤出前 N 条，下面再按 cwd 过滤就少了
   const result = await invoke('scanSessions', { cwd: cwd || '' }) || {}
-  return Array.isArray(result?.sessions) ? result.sessions : []
+  return Array.isArray(result?.sessions) ? result.sessions : null
 }
 
 /** 初次打开项目：扫描 + 合并 + 选中（跳转意图 > 运行中 > 上次查看 > 首个） */
 async function loadProjectChatsFromScan(proj, cwd) {
   const summaries = await fetchScanSummaries(cwd)
+  if (!Array.isArray(summaries)) return
   const scoped = summaries.filter(s => _normCwd(s.cwd) === _normCwd(cwd))
   // 用户改名只落在面板状态（C3）：扫描重建 chat 对象时按 cliSessionId 继承
   const nextChats = runtime.inheritUserTitles(
@@ -1242,18 +1261,7 @@ async function refreshProjectSessionsInBackground(project) {
   try {
     const summaries = await fetchScanSummaries(project.cwd)
     if (!Array.isArray(summaries)) return null
-    if (project.id !== activeProjectId.value) return null
     const scoped = summaries.filter(s => _normCwd(s.cwd) === _normCwd(project.cwd))
-
-    if (!scoped.length) {
-      if (!project.chats?.length) {
-        const chat = createNewChat()
-        chat.cwd = project.cwd
-        project.chats = [chat]
-        switchChat(chat.id)
-      }
-      return { newCount: 0, changedCount: 0, totalCount: project.chats?.length || 0 }
-    }
 
     // cache 匹配：保留 _userRenamed / runtime 等前端状态
     const cacheBySid = {}
@@ -1274,7 +1282,6 @@ async function refreshProjectSessionsInBackground(project) {
 
     const nextChats = []
     for (const summary of scoped) {
-      if (project.id !== activeProjectId.value) return null
       const sid = summary.cliSessionId || summary.chatKey || ''
       const cached = cacheBySid[sid] || null
 
@@ -1297,12 +1304,20 @@ async function refreshProjectSessionsInBackground(project) {
       nextChats.push(buildChatFromSessionSummary(summary))
     }
 
+    // 成功的空扫描同样是权威结果：已删除的绑定会话不能由 panel-state 复活；
+    // 运行中会话、未绑定草稿和 metadata-only 历史仍由共享合并规则保留。
     const mergedChats = runtime.mergeScannedChatsPreservingRuntime(project.chats, nextChats, {
       activeChatId: activeChatId.value,
     })
-    project.chats = mergedChats.length ? sortChatsByRecency(mergedChats) : project.chats
+    project.chats = sortChatsByRecency(mergedChats)
 
-    if (!project.chats.find(c => c.id === activeChatId.value)) {
+    if (!project.chats.length) {
+      const chat = createNewChat()
+      chat.cwd = project.cwd
+      project.chats = [chat]
+    }
+
+    if (project.id === activeProjectId.value && !project.chats.find(c => c.id === activeChatId.value)) {
       const fallbackChatId = project.chats[0]?.id || null
       if (fallbackChatId) switchChat(fallbackChatId)
       else activeChatId.value = null
@@ -1854,8 +1869,12 @@ async function onOrchestrateEnsureSession(data) {
   const cwd = String(data?.cwd || '').trim()
   // 与 findProjectByCwd 同一归一（斜杠方向 / 尾斜杠 / 大小写）：裸 toLowerCase 比对在
   // 编排传来的 cwd 与侧栏里的写法不一致时找不到项目，物化失败、后续流消息全被丢弃
-  const project = cwd ? findProjectByCwd(cwd) : null
-  if (!project) return // 项目不在侧栏：无处物化，transcript 仍完整落盘
+  const { project, created } = ensureCliAgentProjectForOrchestration({
+    cwd,
+    findExisting: findProjectByCwd,
+    createAndActivate: createOrchestratedProject,
+  })
+  if (!project) return
   const existing = (project.chats || []).find(c => c.sessionId === chatKey || (data.cliSessionId && c.cliSessionId === data.cliSessionId))
   if (existing) {
     if (!existing.cliSessionId && data.cliSessionId) existing.cliSessionId = String(data.cliSessionId)
@@ -1880,6 +1899,8 @@ async function onOrchestrateEnsureSession(data) {
   chat.sessionId = chatKey
   if (data.cliSessionId && !chat.cliSessionId) chat.cliSessionId = String(data.cliSessionId)
   project.chats.unshift(chat)
+  if (created) switchChat(chat.id)
+  saveHistory({ immediate: true, force: true })
   debugLog('sessionRefresh', 'orchestrate ensure-session materialized', { chatKey, project: project.id })
   void reconcileActiveRuns()
 }

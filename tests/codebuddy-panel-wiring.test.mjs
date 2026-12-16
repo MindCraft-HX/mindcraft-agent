@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createCodebuddyHistoryAdapter } from '../packages/agent/src/components/agentCommon/composables/historyProviderAdapter.mjs'
+import { mergeScannedChatsPreservingRuntime } from '../packages/agent/src/components/codeBuddy/utils/codebuddyRuntimeState.mjs'
 
 /**
  * CodeBuddy 面板接线核对（上线前审查 P3-1 / P3-7 / P3-8 / P3-9 / P3-11 / E2 的回归测试）。
@@ -127,20 +128,31 @@ test('P3-8: 删除会话——主进程给了原因的失败如实提示并保�
   const payload = slice(fn.slice(callIndex), '{', '})')
   // slice 不含结束标记：截到收尾的 `})` 之前
   assert.match(payload, /^\{\n {4}chatKey: chat\.sessionId,\n {4}filePath: chat\.filePath \|\| '',\n {4}cliSessionId: chat\.cliSessionId \|\| '',\n {2}$/)
+  assert.match(fn, /await saveHistory\(\{ immediate: true, force: true \}\)/,
+    '官方删除成功后必须等待强制 panel-state 保存，不能受冷却影响')
 })
 
 // ---------------------------------------------------------------------------
 // P3-11：编排 ensure-session 按归一化后的 cwd 找项目
 // ---------------------------------------------------------------------------
 
-test('P3-11: 编排 ensure-session 用 findProjectByCwd（斜杠方向 / 尾斜杠 / 大小写写法不同也能命中）', () => {
+test('P3-11: 编排 ensure-session 复用 cwd 项目；项目缺失时同步创建后再物化 chat', () => {
   const panel = read('index.vue')
   const fn = slice(panel, 'async function onOrchestrateEnsureSession(data) {', FUNCTION_END)
-  assert.match(fn, /const project = cwd \? findProjectByCwd\(cwd\) : null/)
-  // 修复前：裸 toLowerCase 比对，编排传来的 cwd 与侧栏写法不一致时找不到项目 →
-  // 物化失败 → 后续流消息全被丢弃
+  assert.match(fn, /ensureCliAgentProjectForOrchestration\(\{/)
+  assert.match(fn, /findExisting: findProjectByCwd/)
+  assert.match(fn, /createAndActivate: createOrchestratedProject/)
+  // 修复前：裸 toLowerCase 比对，或找不到项目立即 return，后续流消息全被丢弃。
   assert.doesNotMatch(fn, /p\.cwd\.toLowerCase\(\) === cwd\.toLowerCase\(\)/)
+  assert.match(fn, /const \{ project, created \} =/)
   assert.match(fn, /if \(!project\) return/)
+  const materialize = fn.indexOf('project.chats.unshift(chat)')
+  assert.ok(materialize > 0)
+  assert.doesNotMatch(fn.slice(0, materialize), /\bawait\b/,
+    '项目与 chat 必须同步物化，不能先等扫描而错过紧随其后的编排消息')
+  assert.match(fn, /if \(created\) switchChat\(chat\.id\)/,
+    '新建项目要打开目标会话；已有项目保持后台接收，不抢切当前项目')
+  assert.match(fn, /saveHistory\(\{ immediate: true, force: true \}\)/)
   // 独立验收 R5：cwd 先去掉首尾空白——否则物化出来的会话带着带空格的 cwd
   assert.match(fn, /const cwd = String\(data\?\.cwd \|\| ''\)\.trim\(\)/)
 
@@ -163,6 +175,70 @@ test('P3-11: 编排 ensure-session 用 findProjectByCwd（斜杠方向 / 尾斜�
   assert.equal(normalize('   '), '')
   // 路径中间的空格是路径的一部分，不能动
   assert.equal(normalize('D:/my work/demo'), 'd:/my work/demo')
+})
+
+test('编排项目物化：已有项目不抢切，缺失项目只创建并激活一次', async () => {
+  const { ensureCliAgentProjectForOrchestration } = await import(
+    '../packages/agent/src/components/agentCommon/utils/orchestrationMaterialization.mjs'
+  )
+  const existing = { id: 'proj-existing', cwd: 'D:/Work/Demo', chats: [] }
+  const existingResult = ensureCliAgentProjectForOrchestration({
+    cwd: existing.cwd,
+    findExisting: () => existing,
+    createAndActivate: () => assert.fail('已有项目不得重复创建或抢切'),
+  })
+  assert.deepEqual(existingResult, { project: existing, created: false })
+
+  const created = { id: 'proj-created', cwd: 'D:/Work/New', chats: [] }
+  const calls = []
+  const createdResult = ensureCliAgentProjectForOrchestration({
+    cwd: created.cwd,
+    findExisting: () => null,
+    createAndActivate: cwd => { calls.push(cwd); return created },
+  })
+  assert.deepEqual(createdResult, { project: created, created: true })
+  assert.deepEqual(calls, [created.cwd])
+
+  const emptyResult = ensureCliAgentProjectForOrchestration({
+    cwd: '',
+    findExisting: () => null,
+    createAndActivate: () => assert.fail('空 cwd 不得创建项目'),
+  })
+  assert.deepEqual(emptyResult, { project: null, created: false })
+})
+
+test('重启回归：官方空扫描淘汰已删除绑定，但保留正常历史与本地草稿', () => {
+  const deleted = {
+    id: 'chat-deleted', sessionId: 'codebuddy-session-deleted', cliSessionId: 'deleted-cli',
+    filePath: 'D:/cb/deleted.jsonl', _restoredFromPanelState: true, _resumeAllowed: true,
+    thinking: false,
+  }
+  const normal = {
+    id: 'chat-normal', sessionId: 'codebuddy-session-normal', cliSessionId: 'normal-cli',
+    filePath: 'D:/cb/normal.jsonl', _restoredFromPanelState: true, _resumeAllowed: true,
+  }
+  const localDraft = {
+    id: 'chat-local', sessionId: 'codebuddy-session-local', cliSessionId: '', filePath: '',
+    _restoredFromPanelState: true,
+  }
+  const merged = mergeScannedChatsPreservingRuntime(
+    [deleted, normal, localDraft],
+    [normal],
+    { activeChatId: deleted.id },
+  )
+  assert.deepEqual(merged.map(chat => chat.id), [normal.id, localDraft.id])
+
+  const panel = read('index.vue')
+  const refresh = slice(panel, 'async function refreshProjectSessionsInBackground(project) {', FUNCTION_END)
+  assert.doesNotMatch(refresh, /if \(!scoped\.length\)/,
+    '成功的空扫描也必须进入共享合并，不能提前保留旧 panel-state')
+  assert.match(refresh, /project\.chats = sortChatsByRecency\(mergedChats\)/,
+    '合并结果为空时也不能回退到旧绑定列表')
+  assert.doesNotMatch(refresh, /if \(project\.id !== activeProjectId\.value\) return null/,
+    '启动时非活跃项目也要完成删除对账')
+  const fetch = slice(panel, 'async function fetchScanSummaries(cwd', FUNCTION_END)
+  assert.match(fetch, /Array\.isArray\(result\?\.sessions\) \? result\.sessions : null/,
+    '扫描响应异常必须区别于权威空扫描，避免误删正常历史')
 })
 
 // ---------------------------------------------------------------------------

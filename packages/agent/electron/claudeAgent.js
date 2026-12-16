@@ -67,6 +67,7 @@ const {
 const { perfStartIpc, perfCount, setPerfEnabled } = require('./shared/mainPerfProbe')
 const { createOrchestratorSenderRouter } = require('./shared/orchestratorSenderRouter')
 const { deferSdkEndInput } = require('./claude/endInputControl')
+const { resolveClaudeRuntimeAuthStatus } = require('./claude/runtimeAuthStatus')
 
 // ---- Shared Skills Marketplace (Batch 4) ----
 const {
@@ -1644,6 +1645,14 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       }
     }
     return key
+  })
+  ipcMain.handle(CLAUDE_CHANNELS.GET_API_CONFIG, async () => {
+    if (!claudeProvidersStateShadow) await readClaudeProviders().catch(() => null)
+    return resolveClaudeRuntimeAuthStatus({
+      runtimeConfig: resolveEffectiveRuntimeConfig(),
+      settingsJson: readSystemSettingsJson(),
+      env: process.env,
+    })
   })
   ipcMain.handle(CLAUDE_CHANNELS.GET_BASE_URL, () => {
     let url = confGet('claudeBaseURL', '')
