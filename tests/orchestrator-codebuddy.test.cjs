@@ -62,8 +62,9 @@ beforeEach(() => {
 // A. chatKey 前缀推断（P3 不歧义方案：dep 层规范前缀 + 编排中缀 + 表驱动）
 // ---------------------------------------------------------------------------
 
-test('PROVIDERS 含 codebuddy（三 provider）', () => {
-  assert.deepEqual(PROVIDERS, ['claude', 'codex', 'codebuddy'])
+test('PROVIDERS 含 codebuddy（注册项派生，新增 provider 不改变旧三家顺序）', () => {
+  assert.deepEqual(PROVIDERS.slice(0, 3), ['claude', 'codex', 'codebuddy'])
+  assert.ok(PROVIDERS.includes('codebuddy'))
 })
 
 test('inferProviderFromChatKey: 各 provider 形态表驱动判定', () => {

@@ -385,7 +385,7 @@ dep 有两个来源：注册项的 `orchestration.deps: () => dep`（惰性，�
 | ID | 测试 | 断言什么 | 现状 |
 |---|---|---|---|
 | T1 | `provider-architecture-boundary` | `agentCommon/**`、`electron/shared/**`、`packages/agent/shared/**` 不 import 任何 provider 目录；provider 目录之间不互相 import；共享设施的文件名与导出名不含 provider 名；`electron/providers/` 的注册项只引用自己 provider 的实现 | **已有（基线模式）**：`tests/provider-architecture-boundary.test.mjs`。真 AST 解析（vue/compiler-sfc + @babel/parser），覆盖 .vue script 块与模板组件引用；断言「实际缺口 == 已知基线」，新缺口报错、缺口消除提示缩小基线。基线见第 12 节（3 条跨 provider 引用 + 5 个命名缺口文件；`electron/providers/` 按设计以 provider 命名，登记为命名规则的豁免；`@deprecated` 兼容别名不作为有效共享 API 计缺口） |
-| T2 | `provider-capability-matrix` | 对注册表里每个 provider，H1–H22 每项都有接入点；`descriptionKey` 与面板引用的 i18n key 两种语言都存在；图标类有定义 | **已有（基线模式）**：`tests/provider-capability-matrix.test.mjs`。优先行为断言（真加载模块、调用校验函数、mock ipcRenderer 执行 preload 桥、探针替换 agent 的 setup/reset 后经注册项调用）；基线 0 项，见第 12 节。H7 的 dep 注册与 H10 仍是文本断言，随各自表驱动化升级；H16 已升级为注册声明行为断言，端到端桩解析由 T3 覆盖 |
+| T2 | `provider-capability-matrix` | 对注册表里每个 provider，H1–H22 每项都有接入点；`descriptionKey` 与面板引用的 i18n key 两种语言都存在；图标类有定义 | **已有（基线模式）**：`tests/provider-capability-matrix.test.mjs`。优先行为断言（真加载模块、调用校验函数、mock ipcRenderer 执行 preload 桥、探针替换 agent 的 setup/reset 后经注册项调用）；Antigravity 的 H7 注册项 dep / H12 / H15 / H16 已清零，渲染端 R1 暂留 1 项 P2 阶段基线，见第 12.4 节。H10 仍是文本断言，H16 已升级为注册声明行为断言，端到端桩解析由 T3 覆盖 |
 | T3 | `provider-stub-registration` | 在测试里注册一个桩 provider（假的可执行文件），断言 H4–H19 自动生效、平台文件没有被改动 | **已有（基线模式）**：`tests/provider-stub-registration.test.cjs`。桩 provider（`stubprobe`，CLI 型，可执行文件不存在）只在独立子进程里注册，测试进程与其它测试文件读到的仍是内建三家。两部分：**A** 26 项行为探测，覆盖 H1 H3 H4 H5 H6 H7 H8 H9 H12 H13 H14 H15 H16 H17 H18 H19 H20（mock ipcMain/ipcRenderer、真调 `registerAgentIPCs`、真跑面板的 `sendRow` / `deleteRow`、真实桩转录纳入首页今日与趋势等）；**B** 对 25 个平台文件做 AST 级静态扫描（含 .vue 模板表达式），9 个文件保持零字面量，16 个文件的剩余硬编码按处数与指纹登记为基线。未派生的能力（H10、H11）登记为缺口，修掉后测试提示改为硬断言。变异验证 4 项通过。基线见第 12.7 节 |
 | T4 | `ipc-channel-registry`（扩展） | 全部通道组都参与 preload / main 对等与去重扫描 | **已有**：P0.5a 起 alternation 覆盖 `CLAUDE\|CODEX\|CODEBUDDY\|CORE` 四组 |
 | T5 | preload 桥 parity | 桥的方法与通道组一一对应，mock 与真实 preload 一致 | 部分已有：新 provider 的声明式桥由 T3 的 H5 覆盖（通道组工厂与声明式桥另有单测 `provider-channel-groups`）；内建三家的手写桥未迁移 |
@@ -447,7 +447,7 @@ T1/T2/T3 的基线机制：三道测试都内置「已知缺口基线」，断�
 | 环境探测、help 解析、panel state、secretMask | 各家一份 | 共享设施 | P0.5b |
 | 流式 composable、历史对位、面板组件、adapter、面板壳与设置环境块 | **已有共享设施**：WorkBuddy 已全部消费；codeX 原路径保留兼容。Codex 流式内核与面板壳切换留 P0.5f | 共享设施 + provider profile | P0.5d 已完成；Codex 见 P0.5f |
 | 架构契约测试 | **已有（基线模式）**：T1，3 条跨 provider 引用（B3–B5）+ 5 个命名缺口文件登记在基线；WorkBuddy → codeX 已清零，N1/N2 已清零，N3 旧兼容文件仍在；`electron/providers/` 登记为命名豁免并守住「注册项只引用自己 provider 的实现」 | T1 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
-| 同级能力覆盖测试 | **已有（基线模式）**：T2，能力缺口 0 项（P0.5c 解决 C1，P0.5d 解决 C2–C5）；H7 的 dep 注册与 H10 仍是文本断言，H16 已升级为行为断言 | T2 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
+| 同级能力覆盖测试 | **已有（基线模式）**：T2，Antigravity 的 H7 / H12 / H15 / H16 已清零；渲染端 R1 暂留 1 项 P2 阶段基线。H10 仍是文本断言，H16 已升级为行为断言 | P2 清零渲染端基线；其余既有缺口保持为零 | P0.5a 立测试，P0.5c/d 逐步清零；Antigravity P2/P3 收尾 |
 | 桩 provider 测试 | **已有（基线模式）**：T3，26 项能力探测全绿；2 项未派生能力与 16 个平台文件的剩余硬编码登记在基线 | T3 基线清零 | P0.5c |
 | CodeBuddy | 对 codeX 的跨目录引用已清零；`index.vue` 已为 32 行薄壳，panelProfile、参数化 adapters、共享环境设置块均已消费 | 消费标准设施；真实应用冒烟与主进程编排 dep 收尾 | P0.5e（部分完成） |
 | Codex | 与 CodeBuddy 重复的 CLI 型骨架 | 消费标准设施（深度见方案文档） | P0.5f |
@@ -492,12 +492,13 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线；P0.5c（20
 
 豁免（P0.5c 登记）：`packages/agent/electron/providers/` 的注册项按设计以 provider 命名（文件名即 id，见 4.1）。T1 把这个目录登记为命名规则（c 项）的豁免，并作为交换守住一条真实边界——注册项之间不互相引用，注册项只引用自己 provider 的实现。豁免只对这个目录生效：共享设施目录里出现以 provider 命名的文件仍由 c 项报出。
 
-### 12.4 T2：能力覆盖缺口（0 项）
+### 12.4 T2：能力覆盖缺口（1 项，P2 阶段基线）
 
 | # | provider | 能力项 | 缺口 | 清零阶段 |
 |---|---|---|---|---|
 | C1 | codeBuddy | H18 活动项目登记通道 | **已解决（P0.5c）**：`codeHub/index.vue` 的 `noteActiveOrchestratorProject` 改为按渲染端注册表的 `orchestration.activeProject` 声明决定是否登记、登记到哪个 API；codeBuddy 在注册表定义里显式声明 `activeProject: false`（保持既有行为：不登记，避免错登记到别家路由）。T2 把「显式 false」视为已登记的设计决策，不再计为缺口。原缺口：`CODEBUDDY_CHANNELS` 无 `ORCHESTRATE_ACTIVE_PROJECT`，preload 无 `codebuddyOrchestratorNoteActiveProject`，`noteActiveOrchestratorProject` 只认 claudeCode / codex | 已解决 |
-| C2–C5 | codex | H21 i18n | **已清零（P0.5d）**：HistorySidebar 改用双语已有的 `chat.refreshList` / `chat.rename`，组件随后上提 agentCommon；`history-sidebar-i18n.test.mjs` 在共享路径继续防回归，T2 基线为空 | 已解决（提交 41432f9） |
+| C2–C5 | codex | H21 i18n | **已清零（P0.5d）**：HistorySidebar 改用双语已有的 `chat.refreshList` / `chat.rename`，组件随后上提 agentCommon；`history-sidebar-i18n.test.mjs` 在共享路径继续防回归，T2 既有基线为空 | 已解决（提交 41432f9） |
+| C6 | antigravity | H1 渲染端注册 | 主进程 P1/P3 注册已生效，渲染端 R1/R2 与设置页尚未接入；T2 只登记 `(main) antigravity H1` 一项，T3 的渲染桩对账也只豁免这一已知阶段差。P3 负责的 H7（含注册项 dep）、H12、H15、H16 均已补齐并有行为覆盖，不计缺口 | **P2 清零**；接入渲染注册后必须删除该基线 |
 
 ### 12.5 P0.5a 顺带修补的既有缺口（已清零）
 
@@ -554,12 +555,12 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线；P0.5c（20
 
 **平台文件里按 provider id 写死的代码（16 个文件）**
 
-静态扫描对象是方案 2.4 / 3.1 列出的 25 个平台文件。9 个保持零字面量：`electron/providers/index.js`、`claude/orchestrator.js`、`codehubSessionIndex.js`、`homeMetrics.js`、`sessionRegistry.js`、`db/providerStorage/index.js`、`OrchestratorPanel.vue`、`providerCapabilities.mjs`、`agentProtocol.mjs`。其余 16 个的剩余硬编码登记如下（处数为 2026-12-15 实测，合计 1201 处；实时数字以对账命令为准）：
+静态扫描对象是方案 2.4 / 3.1 列出的 25 个平台文件。9 个保持零字面量：`electron/providers/index.js`、`claude/orchestrator.js`、`codehubSessionIndex.js`、`homeMetrics.js`、`sessionRegistry.js`、`db/providerStorage/index.js`、`OrchestratorPanel.vue`、`providerCapabilities.mjs`、`agentProtocol.mjs`。其余 16 个的剩余硬编码登记如下（处数为 2026-12-16 Antigravity P3 契约升级后实测，合计 1204 处；实时数字以对账命令为准）：
 
 | 文件 | 处数 | 剩余内容 | 清零阶段 |
 |---|---|---|---|
 | `packages/agent/preload/index.js` | 464 | 内建三家的手写兼容桥（逐方法）与 ipcChannels 加载失败时的 fallback 字面量；声明式桥已可用，既有三家尚未迁移 | 待排期（建议 P0.5g） |
-| `packages/agent/shared/ipcChannels.js` | 274 | 内建三组通道的既有字面量与常量名（N5：不改名）。新 provider 走 `defineChannelGroup` + 一行登记，不受影响 | N5：保留，统一验收后再评估 |
+| `packages/agent/shared/ipcChannels.js` | 277 | 内建三组通道的既有字面量与常量名（N5：不改名）。Antigravity 标准声明新增 3 处派生符号（P3 契约升级，不是放宽扫描）；新 provider 走 `defineChannelGroup` + 一行登记，不受影响 | N5：保留，统一验收后再评估 |
 | `packages/agent/electron/db/import/systemImportIpc.js` | 152 | 导入按三家各写一段（运行时配置读写、provider 行落库） | H10 表驱动化 |
 | `packages/agent/electron/db/export/systemExportIpc.js` | 102 | 导出预览 / 保存按三家各写一段（`read<Provider>FromRepo`、`<provider>Count`） | H10 表驱动化 |
 | `packages/agent/src/components/agentCommon/components/ImportConfig.vue` | 55 | 导入 / 导出的分组、计数与汇总文案按三家手写 | H10 表驱动化 |

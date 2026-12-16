@@ -249,15 +249,15 @@ before(() => {
     }
   }
 
-  // ══ H7 编排器（行为：orchestrator.PROVIDERS 真数组；文本断言：dep 注册调用在 *Agent.js 内——
-  //    编排器尚未从注册项派生，P0.5c 该步骤落地后改为对注册项 orchestration.deps 的行为断言）══
+  // ══ H7 编排器（行为：PROVIDERS 与注册项 deps 惰性声明；旧三家兼容注入保留文本断言）══
   for (const p of PROVIDERS) {
     if (!M.orchestrator.PROVIDERS.includes(p.id)) {
       gap(p.key, 'H7', 'orchestrator.js PROVIDERS 不含该 provider')
     }
+    if (typeof p.main?.orchestration?.deps === 'function') continue
     const src = read(p.agentFile)
     if (!/initOrchestrator\(|registerOrchestratorProvider\(/.test(src)) {
-      gap(p.key, 'H7', `${p.agentFile} 未向编排器注册 dep`)
+      gap(p.key, 'H7', `${p.agentFile} 未向编排器注册 dep，注册项也未声明 orchestration.deps`)
     }
   }
 
@@ -392,6 +392,10 @@ before(() => {
         codebuddy: [
           { type: 'message', role: 'user', content: [{ type: 'text', text: '问题' }] },
           { type: 'message', role: 'assistant', content: [{ type: 'text', text: '标题探针' }] },
+        ],
+        antigravity: [
+          { type: 'USER_INPUT', content: '问题' },
+          { type: 'PLANNER_RESPONSE', content: '标题探针' },
         ],
       }
       const tmpDir = fs.mkdtempSync(path.join(ROOT, 'logs', 'p05a', 't2-title-'))
@@ -615,7 +619,10 @@ before(() => {
 // 逐项见 docs/provider-onboarding-guide.md「现状缺口登记表」。
 // 形如 'provider|CAP|detail 前缀'——detail 用前缀匹配以容忍行号/文案微调，cap+provider 精确。
 // C2–C5 已清零：HistorySidebar 使用已有的 chat.refreshList / chat.rename。
-const BASELINE = []
+// C6：Antigravity 主进程已按 P1/P3 接入，渲染端 R1/R2 与设置页由 P2 清零。
+const BASELINE = [
+  '(main) antigravity|H1|主进程注册表有该 provider，渲染端注册表没有对应定义',
+]
 
 describe('T2 同级能力覆盖矩阵（基线模式）', () => {
   it('H1–H22 每个已注册 provider 都有接入点（实际缺口 == 已知基线）', () => {

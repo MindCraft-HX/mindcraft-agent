@@ -168,8 +168,8 @@ const PLATFORM_FILES = Object.freeze([
   },
   {
     file: 'packages/agent/shared/ipcChannels.js',
-    baseline: { count: 274, digest: '28d469d7da' },
-    note: '内建三组通道的既有字面量与常量名（claude-verb-noun / codex-verb-noun 历史命名，T1-c N5：不改名、保留兼容别名）。新 provider 走 defineChannelGroup + 一行登记，不受影响',
+    baseline: { count: 277, digest: 'ad41a1f267' },
+    note: '内建三组通道的既有字面量与常量名（claude-verb-noun / codex-verb-noun 历史命名，T1-c N5：不改名、保留兼容别名）。Antigravity 标准声明新增 3 处派生符号（P3 契约升级）；新 provider 走 defineChannelGroup + 一行登记，不受影响',
     stage: 'N5：保留；统一验收后再评估',
   },
   {
@@ -1211,12 +1211,15 @@ const GROUP_RUNNERS = {
     const capabilities = await imp('src/components/agentCommon/runtime/providerCapabilities.mjs')
     const { AgentDomain } = await imp('src/components/agentCommon/runtime/agentProtocolConstants.mjs')
     const definition = createStubRendererDefinition(AgentDomain)
-    assert.deepEqual(registry.getRegisteredProviders(), builtinIds, '注册前渲染端与主进程的 provider 集合应一致')
+    // P2 阶段基线：antigravity 主进程已注册，渲染端 R1/R2 尚未接入。只豁免这一已知
+    // 阶段差；桩与既有三家仍逐项严格对账，P2 接上后本过滤不影响全集合断言。
+    const withoutPendingP2 = ids => ids.filter(id => id !== 'antigravity')
+    assert.deepEqual(withoutPendingP2(registry.getRegisteredProviders()), withoutPendingP2(builtinIds), '注册前渲染端与主进程的 provider 集合应一致（antigravity P2 阶段基线除外）')
 
     await check(P.h1, async () => {
       registry.registerAgentDefinition(definition)
       assert.equal(registry.getAgent(STUB.rendererKey), definition, 'getAgent 未取到桩的定义')
-      assert.deepEqual(registry.getRegisteredProviders(), req('electron/providers/index.js').getProviderIds(), '注册后渲染端与主进程的 provider 集合应一致')
+      assert.deepEqual(withoutPendingP2(registry.getRegisteredProviders()), withoutPendingP2(req('electron/providers/index.js').getProviderIds()), '注册后渲染端与主进程的 provider 集合应一致（antigravity P2 阶段基线除外）')
       assert.deepEqual(registry.validateAllAgentDefinitions(), { valid: true, errors: [] }, '注册桩之后注册表校验失败')
     })
 
