@@ -619,10 +619,8 @@ before(() => {
 // 逐项见 docs/provider-onboarding-guide.md「现状缺口登记表」。
 // 形如 'provider|CAP|detail 前缀'——detail 用前缀匹配以容忍行号/文案微调，cap+provider 精确。
 // C2–C5 已清零：HistorySidebar 使用已有的 chat.refreshList / chat.rename。
-// C6：Antigravity 主进程已按 P1/P3 接入，渲染端 R1/R2 与设置页由 P2 清零。
-const BASELINE = [
-  '(main) antigravity|H1|主进程注册表有该 provider，渲染端注册表没有对应定义',
-]
+// C6 已清零：Antigravity 渲染端 R1/R2、设置页、删除链路与 H10/H11 均已接入。
+const BASELINE = []
 
 describe('T2 同级能力覆盖矩阵（基线模式）', () => {
   it('H1–H22 每个已注册 provider 都有接入点（实际缺口 == 已知基线）', () => {

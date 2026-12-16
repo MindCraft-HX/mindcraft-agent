@@ -297,7 +297,10 @@ const gaps = (() => {
         gaps.untraceable.push(`${rel(file)}:${t.line} 模板组件 <${t.tag}> 未归属到任何 import 绑定`)
       }
     }
-    if (zone.zone === 'shared' && hasProviderName(path.basename(file))) {
+    // shared/channels/<provider>.js 是指南 4.1 的纯数据声明文件，按设计以 provider 命名；
+    // 与 electron/providers/<provider>.js 一样不属于“共享设施意外带品牌”的缺口。
+    const isChannelDeclaration = rel(file).startsWith('packages/agent/shared/channels/')
+    if (zone.zone === 'shared' && !isChannelDeclaration && hasProviderName(path.basename(file))) {
       gaps.sharedNames.push(`${rel(file)} 文件名含 provider 名`)
     }
   }

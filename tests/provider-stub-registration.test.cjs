@@ -156,8 +156,8 @@ const PLATFORM_FILES = Object.freeze([
   // ── 已登记的剩余硬编码 ──
   {
     file: 'packages/agent/electron/index.js',
-    baseline: { count: 35, digest: 'a9f2e78376' },
-    note: '导入导出 IPC 的 deps 仍按内建三家手写注入（if (claudeStorage && codexStorage) 块）；单家 reset 的兼容导出（新 provider 不需要加）',
+    baseline: { count: 41, digest: 'ee67dbbf11' },
+    note: '导入导出 IPC 的 deps 仍按内建 provider 手写注入（含 Antigravity 运行时桥）；单家 reset 的兼容导出（新 provider 不需要加）',
     stage: '导入导出随 H10 收敛；兼容导出随调用方迁移后删除（P0.5g）',
   },
   {
@@ -204,26 +204,26 @@ const PLATFORM_FILES = Object.freeze([
   },
   {
     file: 'packages/agent/electron/db/export/providerSql.js',
-    baseline: { count: 38, digest: '8fa54086ca' },
-    note: 'build<Claude|Codex|Codebuddy>ProviderInsert 等按 provider 命名的导出，没有 provider 无关入口',
+    baseline: { count: 47, digest: 'e0b3ae01f6' },
+    note: 'build<Provider>ProviderInsert 等按内建 provider 命名的导出，没有 provider 无关入口',
     stage: 'H10 表驱动化（P0.5c 余项）',
   },
   {
     file: 'packages/agent/electron/db/export/systemExportIpc.js',
-    baseline: { count: 102, digest: 'fdcadb756f' },
-    note: '导出预览 / 保存按三家各写一段（read<Codex|Claude|Codebuddy>FromRepo、<provider>Count 字段）',
+    baseline: { count: 136, digest: 'b3294b0fce' },
+    note: '导出预览 / 保存按内建 provider 各写一段（read<Provider>FromRepo、<provider>Count 字段）',
     stage: 'H10 表驱动化（P0.5c 余项）',
   },
   {
     file: 'packages/agent/electron/db/import/systemImportIpc.js',
-    baseline: { count: 152, digest: '8b39fd4868' },
-    note: '导入按三家各写一段（运行时配置读写、provider 行落库）',
+    baseline: { count: 209, digest: 'c7e45524c6' },
+    note: '导入按内建 provider 各写一段（运行时配置读写、provider 行落库）',
     stage: 'H10 表驱动化（P0.5c 余项）',
   },
   {
     file: 'packages/agent/electron/db/import/ccSwitch.js',
-    baseline: { count: 21, digest: '37bb05d2a5' },
-    note: 'mapCcSwitchRow 的 supportedTypes 与分支写死 claude / codex / codebuddy',
+    baseline: { count: 25, digest: '8ee981687f' },
+    note: 'mapCcSwitchRow 的 supportedTypes 与分支写死内建 provider（含 antigravity）',
     stage: 'H11 表驱动化（P0.5c 余项）',
   },
   {
@@ -240,14 +240,14 @@ const PLATFORM_FILES = Object.freeze([
   },
   {
     file: 'packages/agent/src/components/agentCommon/components/ImportConfig.vue',
-    baseline: { count: 55, digest: '77ebfe0d11' },
-    note: '导入 / 导出的分组、计数与汇总文案按三家手写',
+    baseline: { count: 78, digest: '5a22147ba0' },
+    note: '导入 / 导出的分组、计数与汇总文案按内建 provider 手写',
     stage: 'H10 表驱动化（P0.5c 余项）',
   },
   {
     file: 'packages/agent/src/components/agentCommon/components/ExportConfirmDialog.vue',
-    baseline: { count: 12, digest: '0043d03014' },
-    note: '导出确认的计数 prop 与文案按三家手写',
+    baseline: { count: 16, digest: '9a60e86e5a' },
+    note: '导出确认的计数 prop 与文案按内建 provider 手写',
     stage: 'H10 表驱动化（P0.5c 余项）',
   },
 ])

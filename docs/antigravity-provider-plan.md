@@ -1,7 +1,7 @@
 # Antigravity Provider 集成开发方案（开发前评估）
 
 > Created: 2026-12-15
-> Status: **P1 与 P3 主进程完成；P2 渲染端接入中，待统一验收**
+> Status: **P1、P2 与 P3 实现完成；自动化门禁与构建通过，待真实应用统一冒烟**
 > 参照政策: `docs/provider-runtime-dependency-policy.md`
 > 接入契约: `docs/provider-onboarding-guide.md`（目标态，随 P0.5 落地）
 > 估算基准: `docs/codebuddy-provider-plan.md`（P0 → 独立验收，77 提交 / 20,861 行 / 6 个日历日）
@@ -682,6 +682,12 @@ Antigravity 接入时 `orchestrator.js` **零改动**（由 3.1 派生）。注�
 会话历史（官方 `transcript_full.jsonl` 读取、四类 step 映射、包装剥离、media 还原、尾窗截断与懒加载对位）；`session/list` 会话索引；续聊（`session/load` 回放去重，`-32002` 时明确失败或经确认新建）；删除 / 重命名；`session/cancel` + 进程树兜底的有界收尾；长驻进程崩溃后的重连与会话恢复；tokenMetrics 分通道接入；反代端点/key 设置页 + AI Studio 可选 + 订阅登录检测；最小 allow/deny 权限链路；i18n；图标。
 **门禁**：`npm test` + `npm run build` + 手动冒烟（新建 / 恢复 / 中止 / 删除会话、图片输入、权限允许与拒绝、load 回放不重复、重启后续聊不分叉、反代主路径跑通、反代不可达时立即报错、订阅登录状态如实展示、CLI 路径错误时原因可见）。
 
+**P2 实现状态（2026-12-16）**：渲染端、设置页与横向缺口已接入。`antigravity/index.vue` 为 `CliAgentPanelShell + panelProfile.mjs` 薄壳，输入、图片、排队、状态栏与 metrics 全部复用共享基座；`sessionPrefix` 为 `antigravity-session-`，能力声明为 images/resumable=true、approvals=false，运行时只展示 default / accept-edits / plan。模型、模式与 effort 由 ACP `availableModels` / `availableModes` / `configOptions` 派生，effort 同时受当前模型基名对应的运行时档位约束，不写死档位；setter 分别走 `session/set_config_option` 与 `session/set_mode`。`session/load` 回放不重复生成可见消息，官方 `transcript_full.jsonl` 继续负责历史水合。
+
+设置页复用 `CliEnvironmentSetting`，提供 agy 路径/版本/更新、默认反代端点 `https://api.mindcraft.com.cn/antigravity`、AI Studio 可选通道、key 存在性回显、只读订阅登录状态、代理与模型/effort/run mode 默认值；反代与 AI Studio 的计费差异有双语说明。官方图标取自 `https://antigravity.google/favicon.svg`，原始 SVG 入库。目录选择、删除、Windows x64/arm64 官方 release 安装已接线，下载二进制必须通过 manifest SHA-512 校验才写入目标。H10/H11 的 SQL 导入导出、ccSwitch 与脱敏往返已覆盖 Antigravity；T2 实际缺口清零。
+
+自动化验收：Antigravity 64/64；WorkBuddy、共享面板及 wiring 受影响回归 459/459（既有 WorkBuddy 测试文件零改动）；T1/T2/T3 43/43；`codebuddy-i18n` 9/9；`npm run build` 通过（Vite 2803 modules，renderer/main/preload 均成功）。真实应用 UI 尚未以本分支构建执行，不能把脚本级 P1/P3 冒烟冒充 P2 面板验收；统一冒烟仍按本段门禁与 P3 清单执行。
+
 **P3 — Antigravity 编排接入**
 
 注册项的 `orchestration` 字段；wiring 契约测试增加 antigravity 断言块。
@@ -1097,3 +1103,4 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
   - **验证**：受影响测试 731/731 通过（WorkBuddy、CodeX、共享面板与 T1；排除既有 `codex-apply-patch-preview` 两失败及 P2 尚未接入造成的 Antigravity T2 H1）。扩大口径曾实跑 734 条为 731 通过、上述 3 条失败。两项行为变异验证（撤掉排队发送、撤掉路径保存 IPC）均按预期失败并恢复。T1 保持 3 条跨 provider 引用 + 5 个命名缺口文件，未新增；T2 不扩大基线。
   - **阶段边界**：P0.5d 完成；P0.5e 仅完成渲染端收尾，A.9 真实应用冒烟与主进程 `cliOrchestrationDeps` 仍未完成。
   - **提交**：`d9a813f`、`92e22d1`、`7feea7c`。
+- 2026-12-16 P2 完成（实现与自动化验收，真实应用 UI 待统一冒烟）：Antigravity 面板以薄壳复用共享输入、图片、排队、历史、状态栏与 metrics；ACP 运行时驱动模型、模式和按模型基名过滤的 effort，禁止静态档位与 auto。设置页接入反代/AI Studio、key 保密、订阅登录只读状态、代理和默认值；agy 目录/删除/更新 IPC 与 SHA-512 校验安装落盘。官方 favicon SVG 入库，双语渲染端与主进程词条齐全。SQL 导入导出、ccSwitch、脱敏与 providerStorage 往返补齐，T2 清零；T1 仅按指南 4.1 豁免纯数据通道声明的 provider 文件名，T3 对新增内建分支更新精确指纹，未放宽扫描。新增 renderer/runtime selectors/config transfer/release 测试并登记 npm test。最终 Antigravity 64/64、WorkBuddy 与共享回归 459/459、T1/T2/T3 43/43、codebuddy-i18n 9/9，build 2803 modules 通过；未执行真实 P2 应用冒烟，后续按 4.1 清单验收。
