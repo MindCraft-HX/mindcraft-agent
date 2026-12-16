@@ -1,7 +1,7 @@
 # Antigravity Provider 集成开发方案（开发前评估）
 
 > Created: 2026-12-15
-> Status: **P0 实测完成（两阶段），待开发**
+> Status: **P1 与 P3 主进程完成；P2 渲染端接入中，待统一验收**
 > 参照政策: `docs/provider-runtime-dependency-policy.md`
 > 接入契约: `docs/provider-onboarding-guide.md`（目标态，随 P0.5 落地）
 > 估算基准: `docs/codebuddy-provider-plan.md`（P0 → 独立验收，77 提交 / 20,861 行 / 6 个日历日）
@@ -687,6 +687,20 @@ Antigravity 接入时 `orchestrator.js` **零改动**（由 3.1 派生）。注�
 注册项的 `orchestration` 字段；wiring 契约测试增加 antigravity 断言块。
 **门禁**：`npm run test:contract`；claude / codex / WorkBuddy 既有编排用例零改动通过；从指挥会话向 antigravity 会话 send / wait / stop / rename / delete。
 
+**P3 实现状态（2026-12-16）**：主进程与脚本级真实编排已完成，真实应用 UI 验收留统一验收。注册项已声明 `antigravity-session-` / `session-orch-ag-`、8 秒启动窗口、`accepted` 返回形状、default / accept-edits / plan 三档与全集回退；dep 包含 listProjectSessions / runProgrammaticQuery / getRuntimeState / claimSession / abortSession / deleteSessionArtifacts / log，复用 P1 readiness、ACP transport 与 image block，编排单图上限 20 MiB。编排核心产品代码零改动；legacy claude/codex 仍只在两家间回退，Antigravity 与 WorkBuddy 使用全集。H12 panel-state、H15 官方 transcript 标题与 H16 官方 PLANNER_RESPONSE 用量已接入，首页今日 / 趋势有真实文件扫描测试。删除先走官方 `agy conversations clean --yes <id>`，再清除其校验过的 `brain/<id>`（agy clean 实测不清文本 transcript 与上传媒体），并清理 MindCraft 会话库与运行态。
+
+测试：Antigravity 编排行为 17 项；wiring 契约 32 项（含 Antigravity 断言块）；claude / codex / WorkBuddy 既有编排 117 项通过，其中仅“三家精确数量”断言按指南第 7 节做单独契约升级，其余旧断言未改。T1/T2/T3 合计 43 项通过；T2 只保留 `(main) antigravity H1` 渲染注册这一项 P2 阶段基线，T3 的 `ipcChannels` 指纹随标准声明由 274 / `28d469d7da` 升级为 277 / `ad41a1f267`，未放宽静态扫描。真实反代脚本 `tests/e2e/smoke-antigravity-p3.cjs` 经生产入口与注册项 dep 跑通 21/21 检查：create/send/wait/stop/rename/delete、真实图片识别、ensure 与编排气泡回执、同一 chatKey 新名解析、官方 session/list 与 transcript 删除，OAuth 未触发，未调用 login/logout。
+
+真实应用统一验收清单（当前运行应用为 develop 构建，不含本分支，不能用其冒充本分支验收）：
+1. 用含本分支与 P2 面板的构建，从 Claude 指挥会话向 Antigravity create/send；目标项目与会话自动物化，用户指令、流式回复、工具 / 权限和运行状态可见，`wait` 回执与 UI 一致。
+2. 长回复经 `orchestrate_stop` 中止，UI 停止态与 `wait` 的 aborted 回执一致；随后发送可继续使用同一 ACP 会话，不分裂 chatKey。
+3. `orchestrate_rename_session` 后侧栏、控制台、recent 列表均显示新名，重启后仍可新名 / 尾号寻址；`orchestrate_delete_session(confirm:true)` 后 UI 行、官方 session/list、transcript 与上传媒体均清除。
+4. `image_paths` 发送截图，目标 UI 显示附件且模型能识别；default / accept-edits / plan 分别按声明透传，不展示 auto；运行中 interrupt 给 ACP 不支持原因，queue 在 done 后自动出队。
+5. 子会话完成推送带 `[antigravity]`，Claude / CodeX 指挥回退不查询 Antigravity，Antigravity / WorkBuddy 指挥使用全集；首页今日与趋势显示官方 transcript 用量，统一 Tab 重启后保留 Antigravity 项目。
+6. 全程禁止 login/logout，确认 OAuth 未触发、反代不可达时错误可见、停止 / 删除后无 agy 孤儿进程。
+
+提交：`b533cd2`、`f35cc6f`、`84f4380`、`26b1348`、`009853b`、`80c5002`，以及 P3 文档回写提交。
+
 **审查与统一验收**
 
 范围比 WorkBuddy 单独验收大：底座重构波及三个既有 provider，再加一个新 provider。
@@ -1075,6 +1089,7 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
   - **提交**：`cf94c8c`、`4d93c8a`、`bd897ab`、`d7f794b`、`41432f9`、`ff38d89`、`0bef36f`。
 - 2026-12-15 P1 主进程骨架落地：新增 `electron/antigravity/` 与 `antigravityAgent.js`、provider 注册项、storage shape、声明式通道/preload 和组合根登记。ACP 在 readiness 通过前不构造进程；stderr 命中 OAuth 即杀进程树并封锁同配置重试；共享启动看门狗 + turn 空闲看门狗 + cancel/杀树兜底 + 有界 finalizer；旧 finalizer 不碰替换 run。`session/load` 回放按批次出现序号跨 run 去重，保留历史中真实重复原文。官方 `transcript_full.jsonl` 四类行与媒体恢复、session/list cwd 本地过滤、ACP/headless 分通道 usage、provider row → env 注入均已实现。模型/模式/thinking 档位的接口是 `system/init` 与 `GET_SESSION_CAPABILITIES` 返回的 `models/modes/configOptions`，setter 为 `SET_MODE/SET_MODEL/SET_CONFIG_OPTION`；`thought_level` 可选值不写死。
 - 2026-12-15 P1 验证回写：33 项 Antigravity 单测通过；真实冒烟脚本 `tests/e2e/smoke-antigravity-p1.cjs` 使用 `https://api.mindcraft.com.cn/antigravity`、本机 key_user（不打印）和 agy v1.5.31，经 `registerAgentIPCs` 与声明式 preload 跑通 11/11 检查，包含流式、工具卡、权限允许、用量、cancel、图片、官方历史媒体与列表，OAuth=未触发；禁止 login/logout，未启动 headless 对话。build 通过。T1 通过；全量 T2/T3 暂受 P2 渲染注册未接入、P3 横向声明按范围未做，以及 T3 `ipcChannels` 既有指纹基线需契约升级影响，不能记为全量全绿。提交：7380a58、42d9d9f、84a309c、1d99896、c966220、561ede0、8e4b669、223a508、a454cfe、5692c05、711186f、66c323f、6a36efd、957e3c3。
+- 2026-12-16 P3 完成（主进程 + 脚本级真实编排）：注册项派生第四 provider、全集 / legacy 回退、run_mode、8 秒启动窗口与惰性 dep；H12 / H15 / H16 横向能力补齐。17 项 Antigravity 编排测试、32 项 wiring、117 项旧编排、43 项 T1/T2/T3 全过；T2 只留 P2 渲染注册基线。`tests/e2e/smoke-antigravity-p3.cjs` 真实反代 21/21 通过，含 create/send/wait/stop/rename/delete、图片、UI 回执及官方删除，OAuth=未触发。真实应用 UI 验收清单见 4.1 P3，待含 P2 的本分支构建统一验收。提交：b533cd2、f35cc6f、84f4380、26b1348、009853b、80c5002。
 - 2026-12-16 P0.5d 第二部分（面板壳、profile 与设置环境块）完成：
   - **落地**：新增 `CliAgentPanelShell` / `createCliAgentPanelProfile` 与 `CliEnvironmentSetting` / `useCliEnvironmentSetting`。WorkBuddy `index.vue` 2210 → 32 行，项目/会话、滚动、输入与图片、排队、历史水合、编排、运行态由壳持有；sessionPrefix、preload IPC、run mode、effort、能力、文案、runtime/history/composable 钩子由 profile 声明。tab/history 实际调用切到参数化工厂，旧别名保留。设置环境检测、路径、安装与更新消费共享组件，登录、渠道、模型、默认模式、渠道移植保留差异。
   - **effort / ACP 接口**：支持 `none / static / cli-version / acp-runtime`，分别覆盖无能力、模型门控、CLI 版本门控与 ACP 运行时；WorkBuddy 只声明 `readonly / auto` 且无 effort。`getEffortRuntime` 提供当前运行时档位，`onRunModeChange` / `onEffortChange` 接 provider setter；无数据不回退其它 provider。P2 按指南 3.3 填 `thought_level + availableModels` 派生逻辑与 `SET_MODE` / `SET_CONFIG_OPTION`。
