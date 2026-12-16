@@ -1,7 +1,7 @@
 # WorkBuddy（原 CodeBuddy）Provider 集成开发方案
 
 > Created: 2026-11-19
-> Status: Approved for implementation（按阶段推进，每阶段过测试门禁；与 Antigravity 一起作为「codehub 扩展」统一验收后合回 develop）
+> Status: **已完成统一验收并合回 develop（2026-12-16）**；与 Antigravity 同作为「codehub 扩展」交付
 > 参照政策: `docs/provider-runtime-dependency-policy.md`
 > 分支: `feature/codehub-expansion`（2026-12-15 由 `feature/codebuddy-provider` 改名；承载「codehub 扩展」任务——WorkBuddy provider + Antigravity provider）
 > 品牌名: **WorkBuddy（原 CodeBuddy）**，2026-12-15 更名，见下一节。官方 CLI 没有改名，文件名与内部标识保留 codebuddy。

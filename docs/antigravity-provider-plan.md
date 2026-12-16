@@ -1,7 +1,7 @@
 # Antigravity Provider 集成开发方案（开发前评估）
 
 > Created: 2026-12-15
-> Status: **P1、P2 与 P3 实现完成；自动化门禁与构建通过，待真实应用统一冒烟**
+> Status: **P1、P2、P3 与统一验收完成，已合回 develop（2026-12-16）**
 > 参照政策: `docs/provider-runtime-dependency-policy.md`
 > 接入契约: `docs/provider-onboarding-guide.md`（目标态，随 P0.5 落地）
 > 估算基准: `docs/codebuddy-provider-plan.md`（P0 → 独立验收，77 提交 / 20,861 行 / 6 个日历日）
