@@ -34,3 +34,24 @@
   inset: 0;
   background: url('./assets/workbuddy-logo.svg') center / contain no-repeat;
 }
+
+/*
+ * antigravity-logo.svg：Antigravity 官方 favicon 矢量原图，2026-12-16 取自
+ * https://antigravity.google/favicon.svg（首页 <link rel="icon"> 指向的同一资源）。
+ * 官方图形自带颜色与明暗主题底色，不在消费方额外着色。
+ */
+.agent-icon-antigravity {
+  display: inline-block;
+  position: relative;
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.agent-icon-antigravity::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url('./assets/antigravity-logo.svg') center / contain no-repeat;
+}
