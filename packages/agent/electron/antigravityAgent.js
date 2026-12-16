@@ -412,18 +412,30 @@ function createAntigravityAgent({
 
   async function scanProjectSessions(cwd) {
     const sessions = await withEphemeralTransport(path.resolve(cwd || process.cwd()), '', transport => transport.listSessions(cwd))
+    const records = new Map()
+    try {
+      const { getDb } = require('./db')
+      const { listSessions } = require('./sessionRepository')
+      const db = await getDb({ userDataDir: userDataDir() })
+      for (const record of db ? listSessions(db, { agent: 'antigravity', registryFallback: false }) : []) {
+        if (record?.provider?.cliSessionId) records.set(String(record.provider.cliSessionId), record)
+      }
+    } catch (_) { /* SQLite 暂不可用时仍保留 ACP 官方摘要 */ }
     return sessions.map(session => {
       const cliSessionId = String(session.sessionId || session.cliSessionId || '')
+      const record = records.get(cliSessionId)
       const filePath = getAntigravityTranscriptPath(cliSessionId)
       let fileSize = 0
       try { fileSize = filePath ? fs.statSync(filePath).size : 0 } catch (_) {}
       return {
         ...session,
+        title: record?.title || session.title || '',
+        cwd: session.cwd || record?.cwd || cwd,
         cliSessionId,
-        chatKey: `antigravity-session-${cliSessionId}`,
+        chatKey: record?.chatKey || `antigravity-session-${cliSessionId}`,
         filePath,
         fileSize,
-        resumeAllowed: true,
+        resumeAllowed: record?.provider?.resumeAllowed !== false,
       }
     })
   }
