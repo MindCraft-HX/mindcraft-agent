@@ -79,6 +79,68 @@ module.exports = registerProvider({
   // 配置导入导出（H10/H11）：P2 声明的 Gemini 原生端点 + ACP 运行时选择。
   importExport: {
     ccSwitchType: 'antigravity',
+    order: 3,
+    sqlOrder: 3,
+    createDeps: () => {
+      const { readAntigravityRequestRuntime, writeAntigravityRequestRuntime } = require('../antigravity/runtimeConfig')
+      return { readRuntime: readAntigravityRequestRuntime, writeRuntime: writeAntigravityRequestRuntime }
+    },
+    adaptLegacyDeps: (deps) => ({
+      readRuntime: deps.readAntigravityRuntime,
+      writeRuntime: deps.writeAntigravityRuntime,
+    }),
+    buildRuntimeProvider: async (readRuntime) => {
+      if (typeof readRuntime !== 'function') return null
+      let runtime = null
+      try { runtime = await readRuntime() } catch (_) { return null }
+      const key = String(runtime?.apiKey || '').trim()
+      const url = String(runtime?.baseUrl || '').trim()
+      if (!key && !url) return null
+      return {
+        name: 'Antigravity',
+        key,
+        url,
+        model: String(runtime?.model || '').trim(),
+        thoughtLevel: String(runtime?.thoughtLevel || '').trim(),
+        runMode: String(runtime?.runMode || 'default'),
+        noProxy: runtime?.noProxy !== false,
+        website: '',
+        note: '',
+      }
+    },
+    isIncomplete: (provider) => !provider.key && !provider.url,
+    toExistingConfig: (provider) => ({
+      key: provider.key || '',
+      url: provider.url || '',
+      model: provider.model || '',
+      thoughtLevel: provider.thoughtLevel || '',
+      runMode: provider.runMode || 'default',
+      noProxy: provider.noProxy !== false,
+    }),
+    toRuntime: (config) => require('../db/providerStorage/antigravityShape').toAntigravityRuntime(config),
+    toProviderSql: (provider, sortIndex, { includeSecrets = true, isActive = false } = {}) => {
+      const { buildProviderInsertRow } = require('../db/export/providerSql')
+      return buildProviderInsertRow({
+        appType: 'antigravity',
+        name: provider.name || '',
+        settingsConfig: {
+          key: includeSecrets ? (provider.key || '') : '',
+          url: provider.url || '',
+          model: provider.model || '',
+          thoughtLevel: provider.thoughtLevel || '',
+          runMode: ['default', 'accept-edits', 'plan'].includes(provider.runMode) ? provider.runMode : 'default',
+          noProxy: provider.noProxy !== false,
+        },
+        meta: {
+          apiFormat: 'gemini',
+          source: 'mindcraft',
+          website: provider.website || '',
+          note: provider.note || '',
+        },
+        sortIndex,
+        isActive,
+      })
+    },
     fromProviderRow: ({ row, settings, meta }) => {
       const website = String(meta.website || row.website_url || '').trim()
       const note = String(meta.note || row.notes || '').trim()

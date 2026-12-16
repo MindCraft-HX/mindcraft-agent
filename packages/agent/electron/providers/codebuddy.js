@@ -102,6 +102,62 @@ module.exports = registerProvider({
   // 配置导入导出（H10/H11）：settings_config 平铺，website/note 放 meta。
   importExport: {
     ccSwitchType: 'codebuddy',
+    order: 2,
+    sqlOrder: 2,
+    createDeps: () => {
+      const { readCodebuddyRequestRuntime, writeCodebuddyRequestRuntime } = require('../codebuddyAgent')
+      return { readRuntime: readCodebuddyRequestRuntime, writeRuntime: writeCodebuddyRequestRuntime }
+    },
+    adaptLegacyDeps: (deps) => ({
+      readRuntime: deps.readCodebuddyRuntime,
+      writeRuntime: deps.writeCodebuddyRuntime,
+    }),
+    buildRuntimeProvider: (readRuntime) => {
+      if (typeof readRuntime !== 'function') return null
+      let runtime = null
+      try { runtime = readRuntime() } catch (_) { return null }
+      const key = String(runtime?.apiKey || '').trim()
+      const url = String(runtime?.baseUrl || '').trim()
+      if (!key && !url) return null
+      return {
+        name: 'WorkBuddy',
+        key,
+        url,
+        model: String(runtime?.model || '').trim(),
+        permissionMode: runtime?.permissionMode === 'auto' ? 'auto' : 'readonly',
+        website: '',
+        note: '',
+      }
+    },
+    isIncomplete: (provider) => !provider.key && !provider.url,
+    toExistingConfig: (provider) => ({
+      key: provider.key || '',
+      url: provider.url || '',
+      model: provider.model || '',
+      permissionMode: provider.permissionMode === 'auto' ? 'auto' : 'readonly',
+    }),
+    toRuntime: (config) => require('../db/providerStorage/codebuddyShape').toCodebuddyRuntime(config),
+    toProviderSql: (provider, sortIndex, { includeSecrets = true, isActive = false } = {}) => {
+      const { buildProviderInsertRow } = require('../db/export/providerSql')
+      return buildProviderInsertRow({
+        appType: 'codebuddy',
+        name: provider.name || '',
+        settingsConfig: {
+          key: includeSecrets ? (provider.key || '') : '',
+          url: provider.url || '',
+          model: provider.model || '',
+          permissionMode: provider.permissionMode === 'auto' ? 'auto' : 'readonly',
+        },
+        meta: {
+          apiFormat: 'openai',
+          source: 'mindcraft',
+          website: provider.website || '',
+          note: provider.note || '',
+        },
+        sortIndex,
+        isActive,
+      })
+    },
     fromProviderRow: ({ row, settings, meta }) => {
       const website = String(meta.website || row.website_url || '').trim()
       const note = String(meta.note || row.notes || '').trim()

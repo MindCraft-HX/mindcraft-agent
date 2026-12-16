@@ -97,6 +97,35 @@ function createHomeUsageAccumulator({ addToDate, formatDateLocal, hasUsageFields
   return { pushParsed, result }
 }
 
+function buildCodexToml({ name, url, model, reasoningEffort, contextWindow = 0, apiFormat }) {
+  const { escapeTomlValue } = require('../db/export/providerSql')
+  const wireApi = apiFormat === 'chat' ? 'chat' : 'responses'
+  const lines = []
+  lines.push('model_provider = "custom"')
+  if (model) lines.push(`model = "${escapeTomlValue(model)}"`)
+  if (reasoningEffort) lines.push(`model_reasoning_effort = "${escapeTomlValue(reasoningEffort)}"`)
+  if (contextWindow > 0) lines.push(`model_context_window = ${contextWindow}`)
+  lines.push('')
+  lines.push('[model_providers.custom]')
+  lines.push(`name = "${escapeTomlValue(name)}"`)
+  lines.push(`base_url = "${escapeTomlValue(url)}"`)
+  lines.push(`wire_api = "${wireApi}"`)
+  lines.push('requires_openai_auth = true')
+  lines.push('')
+  return lines.join('\n')
+}
+
+function buildCodexMeta({ apiFormat, reasoningEffort }) {
+  const meta = {
+    apiFormat: apiFormat === 'chat' ? 'openai_chat' : 'openai_responses',
+    source: 'mindcraft',
+  }
+  if (reasoningEffort) {
+    meta.codexChatReasoning = { effort: reasoningEffort, summary: reasoningEffort }
+  }
+  return meta
+}
+
 module.exports = registerProvider({
   id: 'codex',
   rendererKey: 'codex',
@@ -236,6 +265,77 @@ module.exports = registerProvider({
   // 配置导入导出（H10/H11）：CC Switch 的 auth + TOML 形态只在本注册项解释。
   importExport: {
     ccSwitchType: 'codex',
+    order: 0,
+    sqlOrder: 1,
+    sqlHelpers: { buildCodexToml },
+    createDeps: () => {
+      const storage = require('../codexAgent').getCodexProviderStorage()
+      if (!storage) return null
+      return {
+        readProviders: storage.readProviders,
+        readLocalCliConfig: () => {
+          const raw = storage.readCodexConfigTomlRaw?.() || ''
+          if (!raw) return {}
+          try {
+            return require('../codex/configManager').parseSimpleTomlContent(raw)
+          } catch (_) {
+            return {}
+          }
+        },
+      }
+    },
+    adaptLegacyDeps: (deps) => ({
+      readProviders: deps.readCodexProviders,
+      readLocalCliConfig: () => {
+        const raw = deps.readCodexConfigTomlRaw?.() || ''
+        if (!raw) return {}
+        try {
+          return require('../codex/configManager').parseSimpleTomlContent(raw)
+        } catch (_) {
+          return {}
+        }
+      },
+    }),
+    isIncomplete: (provider) => !provider.key,
+    toExistingConfig: (provider) => ({
+      key: provider.key || '',
+      url: provider.url || '',
+      model: provider.model || '',
+      reasoningEffort: provider.reasoningEffort || '',
+      contextWindow: provider.contextWindow || 0,
+      apiFormat: provider.apiFormat || '',
+      authJson: provider.authJson || {},
+      alternativeModels: Array.isArray(provider.alternativeModels) ? provider.alternativeModels : [],
+      tomlText: provider.tomlText || '',
+    }),
+    toProviderSql: (provider, sortIndex, { includeSecrets = true, isActive = false } = {}) => {
+      const { buildProviderInsertRow } = require('../db/export/providerSql')
+      const name = provider.name || ''
+      const model = provider.model || ''
+      const reasoningEffort = provider.reasoningEffort || ''
+      const rawContextWindow = Number(provider.contextWindow)
+      const contextWindow = Number.isSafeInteger(rawContextWindow) && rawContextWindow > 0 ? rawContextWindow : 0
+      const apiFormat = provider.apiFormat || 'responses'
+      const settingsConfig = {
+        auth: { OPENAI_API_KEY: includeSecrets ? (provider.key || '') : '' },
+        config: buildCodexToml({
+          name,
+          url: provider.url || '',
+          model,
+          reasoningEffort,
+          contextWindow,
+          apiFormat,
+        }),
+      }
+      return buildProviderInsertRow({
+        appType: 'codex',
+        name,
+        settingsConfig,
+        meta: buildCodexMeta({ apiFormat, reasoningEffort }),
+        sortIndex,
+        isActive,
+      })
+    },
     fromProviderRow: ({ settings, meta }) => {
       const auth = settings.auth || {}
       const apiKey = auth.OPENAI_API_KEY || Object.values(auth).find((v) => typeof v === 'string' && v.length > 0) || ''

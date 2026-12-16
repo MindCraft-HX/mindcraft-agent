@@ -1,139 +1,66 @@
 'use strict';
 
-/**
- * System-level config import IPC handlers.
- *
- * Unlike the per-agent import handlers (codex-config-import-* / claude-config-import-*),
- * these operate at the system level and handle CC Switch .sql files which may contain
- * BOTH CodeX and Claude providers mixed together.
- *
- * Handlers:
- *  - config-import-pick-file     → file picker dialog for .sql files
- *  - config-import-preview       → parse .sql, group by agent type, detect conflicts
- *  - config-import-commit        → write to both CodeX and Claude storages
- */
+/** System-level provider import IPC, driven by importExport registrations. */
 
-const fs = require('fs');
 const { dialog } = require('electron');
 const { CORE_CHANNELS } = require('../../../shared/ipcChannels');
 const { previewCcSwitchFile, previewLocalCliConfig, annotateConflicts, commitImport } = require('./index');
 const { getDb, persistDb } = require('../index');
-const { getProviders } = require('../providerStorage');
-const { toCodebuddyRuntime } = require('../providerStorage/codebuddyShape');
-const { toAntigravityRuntime } = require('../providerStorage/antigravityShape');
+const { getProviders: readRepository } = require('../providerStorage');
+const { getProviders } = require('../../providers');
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Read CodeX providers from repository (SQLite-authoritative, T174).
- * Falls back to legacy deps.readCodexProviders if DB unavailable.
- */
-async function readCodexFromRepo(deps) {
-  try {
-    if (deps.getDb) {
-      const db = await deps.getDb({ userDataDir: deps.userDataDir });
-      return getProviders(db, 'codex', deps.readCodexProviders);
-    }
-  } catch (_) { /* fall through to legacy */ }
-  return deps.readCodexProviders ? deps.readCodexProviders() : null;
+function getImportDefinitions() {
+  return getProviders()
+    .filter((provider) => provider.importExport)
+    .slice()
+    .sort((left, right) => (left.importExport.order ?? 0) - (right.importExport.order ?? 0));
 }
 
-/**
- * Read Claude providers from repository (SQLite-authoritative, T174).
- * Falls back to legacy deps.claudeGetConfig if DB unavailable.
- */
-async function readClaudeFromRepo(deps) {
-  try {
-    if (deps.getDb) {
-      const db = await deps.getDb({ userDataDir: deps.userDataDir });
-      return getProviders(db, 'claude', () => {
-        return deps.claudeGetConfig
-          ? deps.claudeGetConfig('claudeProviders', { providers: [], activeIdx: -1 })
-          : null;
-      });
-    }
-  } catch (_) { /* fall through to legacy */ }
-  return deps.claudeGetConfig
-    ? deps.claudeGetConfig('claudeProviders', { providers: [], activeIdx: -1 })
-    : null;
+function resolveProviderDeps(definition, deps) {
+  return deps.providers?.[definition.id]
+    || definition.importExport.adaptLegacyDeps?.(deps)
+    || {};
 }
 
-/**
- * Read CodeBuddy providers from repository（同级补全项 4）。
- * codebuddy 无 legacy 存储（P1 起即 SQLite），无 legacy fallback。
- */
-async function readCodebuddyFromRepo(deps) {
+async function readProviderPayload(definition, providerDeps, deps) {
   try {
     if (deps.getDb) {
       const db = await deps.getDb({ userDataDir: deps.userDataDir });
-      return getProviders(db, 'codebuddy');
+      return readRepository(db, definition.id, providerDeps.readProviders);
     }
-  } catch (_) { /* fall through */ }
+  } catch (_) { /* fall through to the legacy declaration */ }
+  if (typeof providerDeps.readProviders === 'function') {
+    return await providerDeps.readProviders() || { providers: [], activeIdx: -1 };
+  }
   return { providers: [], activeIdx: -1 };
 }
 
-async function readAntigravityFromRepo(deps) {
-  try {
-    if (deps.getDb) {
-      const db = await deps.getDb({ userDataDir: deps.userDataDir });
-      return getProviders(db, 'antigravity');
-    }
-  } catch (_) { /* fall through */ }
-  return { providers: [], activeIdx: -1 };
-}
-
-function pickImportedAntigravityChannel(decisions, previewMap) {
-  const imported = [];
-  for (const d of (decisions || [])) {
-    const preview = previewMap.get(d?.tempId);
-    if (preview?.agentType === 'antigravity') imported.push(preview);
+async function readStoredProviders(definitions, deps) {
+  const stored = {};
+  for (const definition of definitions) {
+    const payload = await readProviderPayload(definition, resolveProviderDeps(definition, deps), deps);
+    stored[definition.id] = payload?.providers || [];
   }
-  return imported.find((p) => p.isActive === true) || imported[0] || null;
+  return stored;
 }
 
-/**
- * Pick the imported CodeBuddy channel to project into the runtime conf（C6）。
- * 决策顺序（UI 按预览顺序提交）里第一条被标记为当前渠道的优先，否则第一条。
- * 只在本次真正导入（add / overwrite / rename）的行里选。
- */
-function pickImportedCodebuddyChannel(decisions, previewMap) {
+function pickImportedRuntimeChannel(decisions, previewMap, agentType) {
   const imported = [];
-  for (const d of (decisions || [])) {
-    const preview = previewMap.get(d?.tempId);
-    if (preview?.agentType === 'codebuddy') imported.push(preview);
+  for (const decision of decisions || []) {
+    const preview = previewMap.get(decision?.tempId);
+    if (preview?.agentType === agentType) imported.push(preview);
   }
-  return imported.find((p) => p.isActive === true) || imported[0] || null;
+  return imported.find((provider) => provider.isActive === true) || imported[0] || null;
 }
 
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
+function emptyResult() {
+  return { ok: true, imported: 0, skipped: 0, providers: [], warnings: [], backupPath: '' };
+}
 
-/**
- * Register system-level import IPC handlers.
- *
- * @param {import('electron').IpcMain} ipcMain
- * @param {object} deps
- * @param {function(): object|null} deps.readCodexProviders — returns { providers: [...], activeIdx } (read-only legacy fallback; writes go through SQLite)
- * @param {function(string, any): any} deps.claudeGetConfig — confGet from electron-conf (claude internalConf)
- * @param {function(string, any): void} deps.claudeSetConfig — confSet from electron-conf
- * @param {string} deps.userDataDir
- * @param {function(): string} [deps.readCodexConfigTomlRaw] — for local-cli CodeX import
- * @param {function(): object} [deps.readClaudeRuntimeConfig] — for local-cli Claude import
- * @param {function(): {apiKey:string,baseUrl:string,model:string,permissionMode:string}} [deps.readCodebuddyRuntime] — codebuddy 运行时渠道（C6）
- * @param {function({apiKey:string,baseUrl:string,model:string,permissionMode:string}): void} [deps.writeCodebuddyRuntime] — 导入成功后写 codebuddy 运行时渠道（C6）
- */
 function registerSystemImportIpc(ipcMain, deps) {
-  const {
-    claudeSetConfig,
-    userDataDir,
-    readCodexConfigTomlRaw,
-    readClaudeRuntimeConfig,
-  } = deps;
+  const definitions = getImportDefinitions();
+  const { userDataDir } = deps;
 
-  // ---- File picker ----
   ipcMain.handle(CORE_CHANNELS.CONFIG_IMPORT_PICK_FILE, async () => {
     try {
       const result = await dialog.showOpenDialog({
@@ -144,369 +71,177 @@ function registerSystemImportIpc(ipcMain, deps) {
         ],
         properties: ['openFile'],
       });
-      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
-        return { ok: false, canceled: true };
-      }
+      if (result.canceled || !result.filePaths?.length) return { ok: false, canceled: true };
       return { ok: true, filePath: result.filePaths[0] };
-    } catch (e) {
-      return { ok: false, error: e.message };
+    } catch (error) {
+      return { ok: false, error: error.message };
     }
   });
 
-  // ---- Preview ----
   ipcMain.handle(CORE_CHANNELS.CONFIG_IMPORT_PREVIEW, async (_, payload) => {
     const { source, filePath } = payload || {};
-
     try {
       if (source === 'cc-switch' && filePath) {
         const preview = previewCcSwitchFile(filePath);
         if (!preview.ok) return preview;
-
-        // Annotate conflicts against BOTH storages
-        const codexPayload = await readCodexFromRepo(deps);
-        const codexStored = codexPayload?.providers || [];
-        const claudePayload = await readClaudeFromRepo(deps);
-        const claudeStored = claudePayload?.providers || [];
-        const codebuddyPayload = await readCodebuddyFromRepo(deps);
-        const codebuddyStored = codebuddyPayload?.providers || [];
-        const antigravityPayload = await readAntigravityFromRepo(deps);
-        const antigravityStored = antigravityPayload?.providers || [];
-
-        // Annotate per agent type
-        const annotated = preview.providers.map((p) => {
-          const existing = p.agentType === 'codex'
-            ? codexStored
-            : p.agentType === 'codebuddy' ? codebuddyStored
-              : p.agentType === 'antigravity' ? antigravityStored : claudeStored;
+        const stored = await readStoredProviders(definitions, deps);
+        const annotated = preview.providers.map((provider) => {
           const existingNames = new Set(
-            existing.map((ep) => (ep.name || '').toLowerCase()).filter(Boolean),
+            (stored[provider.agentType] || []).map((item) => (item.name || '').toLowerCase()).filter(Boolean),
           );
-          const nameKey = (p.name || '').toLowerCase();
-          return { ...p, conflict: existingNames.has(nameKey) ? 'name' : null };
+          return {
+            ...provider,
+            conflict: existingNames.has((provider.name || '').toLowerCase()) ? 'name' : null,
+          };
         });
-
+        const summary = { skipped: 0 };
+        for (const definition of definitions) {
+          summary[definition.id] = annotated.filter((provider) => provider.agentType === definition.id).length;
+        }
+        summary.skipped = (preview.warnings || []).filter((warning) => warning.includes('unsupported app_type')).length;
         return {
           ok: true,
           source: 'cc-switch',
-          summary: {
-            codex: annotated.filter((p) => p.agentType === 'codex').length,
-            claude: annotated.filter((p) => p.agentType === 'claude').length,
-            codebuddy: annotated.filter((p) => p.agentType === 'codebuddy').length,
-            antigravity: annotated.filter((p) => p.agentType === 'antigravity').length,
-            skipped: preview.warnings ? preview.warnings.filter((w) => w.includes('unsupported app_type')).length : 0,
-          },
+          summary,
           providers: annotated,
           skippedRows: (preview.warnings || [])
-            .filter((w) => w.includes('unsupported app_type'))
-            .map((w) => ({ reason: w, appType: '', name: '' })),
-          warnings: (preview.warnings || []).filter((w) => !w.includes('unsupported app_type')),
+            .filter((warning) => warning.includes('unsupported app_type'))
+            .map((warning) => ({ reason: warning, appType: '', name: '' })),
+          warnings: (preview.warnings || []).filter((warning) => !warning.includes('unsupported app_type')),
         };
       }
 
       if (source === 'local-cli') {
-        // Local CLI import — per agent type
         const { agentType } = payload || {};
-        if (!agentType) {
-          return { ok: false, providers: [], warnings: ['agentType required for local-cli import'] };
+        if (!agentType) return { ok: false, providers: [], warnings: ['agentType required for local-cli import'] };
+        const definition = definitions.find((provider) => provider.id === agentType);
+        const providerDeps = definition ? resolveProviderDeps(definition, deps) : {};
+        if (!definition || typeof providerDeps.readLocalCliConfig !== 'function') {
+          return { ok: false, providers: [], warnings: [`Unknown agentType for local-cli: ${agentType}`] };
         }
-
-        if (agentType === 'codex') {
-          const tomlRaw = readCodexConfigTomlRaw ? readCodexConfigTomlRaw() : '';
-          let tomlConfig = {};
-          if (tomlRaw) {
-            try {
-              const { parseSimpleTomlContent } = require('../../codex/configManager');
-              tomlConfig = parseSimpleTomlContent(tomlRaw);
-            } catch (_) { /* keep empty */ }
-          }
-          const preview = previewLocalCliConfig({ agentType: 'codex', cliConfig: tomlConfig });
-          if (!preview.ok) return preview;
-
-          const codexPayload = await readCodexFromRepo(deps);
-          const existing = codexPayload?.providers || [];
-          preview.providers = annotateConflicts(preview.providers, existing);
-          return preview;
-        }
-
-        if (agentType === 'claude') {
-          const fromFile = readClaudeRuntimeConfig ? readClaudeRuntimeConfig() : {};
-          const cliConfig = {
-            ANTHROPIC_AUTH_TOKEN: fromFile.apiKey || '',
-            ANTHROPIC_BASE_URL: fromFile.baseURL || '',
-          };
-          const preview = previewLocalCliConfig({ agentType: 'claude', cliConfig });
-          if (!preview.ok) return preview;
-
-          const stored = await readClaudeFromRepo(deps) || { providers: [], activeIdx: -1 };
-          preview.providers = annotateConflicts(preview.providers, stored.providers || []);
-          return preview;
-        }
-
-        return { ok: false, providers: [], warnings: [`Unknown agentType for local-cli: ${agentType}`] };
+        const cliConfig = await providerDeps.readLocalCliConfig();
+        const preview = previewLocalCliConfig({ agentType, cliConfig });
+        if (!preview.ok) return preview;
+        const stored = await readProviderPayload(definition, providerDeps, deps);
+        preview.providers = annotateConflicts(preview.providers, stored.providers || []);
+        return preview;
       }
-
       return { ok: false, providers: [], warnings: [`Unknown source: ${source}`] };
-    } catch (e) {
-      return { ok: false, providers: [], warnings: [e.message] };
+    } catch (error) {
+      return { ok: false, providers: [], warnings: [error.message] };
     }
   });
 
-  // ---- Commit (global CC Switch) ----
   ipcMain.handle(CORE_CHANNELS.CONFIG_IMPORT_COMMIT, async (_, payload) => {
-    const {
-      source,
-      providers: decisions,
-      filePath,
-    } = payload || {};
-
+    const { source, providers: decisions, filePath } = payload || {};
     try {
-      // ---- Re-parse preview ----
-      let previewProviders = [];
-
-      if (source === 'cc-switch' && filePath) {
-        const preview = previewCcSwitchFile(filePath);
-        if (!preview.ok) return preview;
-        previewProviders = preview.providers;
-      } else {
+      if (source !== 'cc-switch' || !filePath) {
         return { ok: false, imported: 0, skipped: 0, backupPath: '', warnings: ['Unsupported source for system import'] };
       }
-
-      // ---- Split decisions by agent type ----
-      const previewMap = new Map();
-      for (const pp of previewProviders) {
-        previewMap.set(pp.tempId, pp);
-      }
-
-      const codexDecisions = [];
-      const claudeDecisions = [];
-      const codebuddyDecisions = [];
-      const antigravityDecisions = [];
+      const preview = previewCcSwitchFile(filePath);
+      if (!preview.ok) return preview;
+      const previewProviders = preview.providers;
+      const previewMap = new Map(previewProviders.map((provider) => [provider.tempId, provider]));
+      const decisionsByType = Object.fromEntries(definitions.map((definition) => [definition.id, []]));
       let skipped = 0;
 
-      for (const d of (decisions || [])) {
-        if (d.action === 'skip') {
+      for (const decision of decisions || []) {
+        if (decision.action === 'skip') {
           skipped += 1;
           continue;
         }
-        const preview = previewMap.get(d.tempId);
-        if (!preview) {
+        const previewProvider = previewMap.get(decision.tempId);
+        if (!previewProvider || !decisionsByType[previewProvider.agentType]) {
           skipped += 1;
           continue;
         }
-        if (preview.agentType === 'codex') {
-          codexDecisions.push(d);
-        } else if (preview.agentType === 'claude') {
-          claudeDecisions.push(d);
-        } else if (preview.agentType === 'codebuddy') {
-          codebuddyDecisions.push(d);
-        } else if (preview.agentType === 'antigravity') {
-          antigravityDecisions.push(d);
-        } else {
-          skipped += 1;
-        }
+        decisionsByType[previewProvider.agentType].push(decision);
       }
 
-      // ---- Commit CodeX providers ----
       const db = await getDb({ userDataDir });
-      const codexPayload = await readCodexFromRepo(deps);
-      const codexExisting = codexPayload?.providers || [];
-      const codexActiveIdx = codexPayload?.activeIdx ?? -1;
-
-      let codexResult = { ok: true, imported: 0, skipped: 0, providers: [], warnings: [], backupPath: '' };
-      if (codexDecisions.length > 0) {
-        // Always clear CC Switch active flag — MindCraft manages its own active state
-        const codexPreviewForCommit = previewProviders
-          .filter((p) => p.agentType === 'codex')
-          .map((p) => ({ ...p, isActive: false }));
-
-        codexResult = commitImport(db, {
-          providers: codexDecisions,
-          previewProviders: codexPreviewForCommit,
-          existingProviders: codexExisting.map((p, i) => ({
-            id: p.id,  // real UUID from repository
-            name: p.name,
-            config: {
-              key: p.key || '',
-              url: p.url || '',
-              model: p.model || '',
-              reasoningEffort: p.reasoningEffort || '',
-              contextWindow: p.contextWindow || 0,
-              apiFormat: p.apiFormat || '',
-              authJson: p.authJson || {},
-              alternativeModels: Array.isArray(p.alternativeModels) ? p.alternativeModels : [],
-              tomlText: p.tomlText || '',
-            },
-            isActive: i === codexActiveIdx,
+      const results = Object.fromEntries(definitions.map((definition) => [definition.id, emptyResult()]));
+      for (const definition of definitions) {
+        const providerDecisions = decisionsByType[definition.id];
+        if (!providerDecisions.length) continue;
+        const providerDeps = resolveProviderDeps(definition, deps);
+        const payloadFromRepository = await readProviderPayload(definition, providerDeps, deps);
+        const existing = payloadFromRepository?.providers || [];
+        const activeIdx = payloadFromRepository?.activeIdx ?? -1;
+        const toExistingConfig = definition.importExport.toExistingConfig
+          || ((provider) => ({ key: provider.key || '', url: provider.url || '' }));
+        results[definition.id] = commitImport(db, {
+          providers: providerDecisions,
+          previewProviders: previewProviders
+            .filter((provider) => provider.agentType === definition.id)
+            .map((provider) => ({ ...provider, isActive: false })),
+          existingProviders: existing.map((provider, index) => ({
+            id: provider.id,
+            name: provider.name,
+            config: toExistingConfig(provider),
+            isActive: index === activeIdx,
           })),
-          agentType: 'codex',
+          agentType: definition.id,
           source,
           sourcePath: filePath || null,
           userDataDir,
         });
       }
 
-      // ---- Commit Claude providers ----
-      let claudeResult = { ok: true, imported: 0, skipped: 0, providers: [], warnings: [], backupPath: '' };
-      if (claudeDecisions.length > 0) {
-        const claudePayload = await readClaudeFromRepo(deps);
-        const claudeExisting = claudePayload?.providers || [];
-        const claudeOrigActiveIdx = claudePayload?.activeIdx ?? -1;
-
-        // Always clear CC Switch active flag — MindCraft manages its own active state
-        const claudePreviewForCommit = previewProviders
-          .filter((p) => p.agentType === 'claude')
-          .map((p) => ({ ...p, isActive: false }));
-
-        claudeResult = commitImport(db, {
-          providers: claudeDecisions,
-          previewProviders: claudePreviewForCommit,
-          existingProviders: claudeExisting.map((p, i) => ({
-            id: p.id,  // real UUID from repository
-            name: p.name,
-            config: { key: p.key || '', url: p.url || '', model: '', reasoningEffort: '', apiFormat: '' },
-            isActive: i === claudeOrigActiveIdx,
-          })),
-          agentType: 'claude',
-          source,
-          sourcePath: filePath || null,
-          userDataDir,
-        });
-
-        }
-
-      // ---- Commit CodeBuddy providers（同级补全项 4）----
-      let codebuddyResult = { ok: true, imported: 0, skipped: 0, providers: [], warnings: [], backupPath: '' };
-      if (codebuddyDecisions.length > 0) {
-        const codebuddyPayload = await readCodebuddyFromRepo(deps);
-        const codebuddyExisting = codebuddyPayload?.providers || [];
-        const codebuddyActiveIdx = codebuddyPayload?.activeIdx ?? -1;
-
-        // Always clear CC Switch active flag — MindCraft manages its own active state
-        const codebuddyPreviewForCommit = previewProviders
-          .filter((p) => p.agentType === 'codebuddy')
-          .map((p) => ({ ...p, isActive: false }));
-
-        codebuddyResult = commitImport(db, {
-          providers: codebuddyDecisions,
-          previewProviders: codebuddyPreviewForCommit,
-          existingProviders: codebuddyExisting.map((p, i) => ({
-            id: p.id,  // real UUID from repository
-            name: p.name,
-            config: {
-              key: p.key || '',
-              url: p.url || '',
-              model: p.model || '',
-              permissionMode: p.permissionMode === 'auto' ? 'auto' : 'readonly',
-            },
-            isActive: i === codebuddyActiveIdx,
-          })),
-          agentType: 'codebuddy',
-          source,
-          sourcePath: filePath || null,
-          userDataDir,
-        });
-      }
-
-      // ---- Commit Antigravity providers ----
-      let antigravityResult = { ok: true, imported: 0, skipped: 0, providers: [], warnings: [], backupPath: '' };
-      if (antigravityDecisions.length > 0) {
-        const antigravityPayload = await readAntigravityFromRepo(deps);
-        const antigravityExisting = antigravityPayload?.providers || [];
-        const antigravityActiveIdx = antigravityPayload?.activeIdx ?? -1;
-        const antigravityPreviewForCommit = previewProviders
-          .filter((p) => p.agentType === 'antigravity')
-          .map((p) => ({ ...p, isActive: false }));
-        antigravityResult = commitImport(db, {
-          providers: antigravityDecisions,
-          previewProviders: antigravityPreviewForCommit,
-          existingProviders: antigravityExisting.map((p, i) => ({
-            id: p.id,
-            name: p.name,
-            config: {
-              key: p.key || '', url: p.url || '', model: p.model || '',
-              thoughtLevel: p.thoughtLevel || '', runMode: p.runMode || 'default', noProxy: p.noProxy !== false,
-            },
-            isActive: i === antigravityActiveIdx,
-          })),
-          agentType: 'antigravity',
-          source,
-          sourcePath: filePath || null,
-          userDataDir,
-        });
-      }
-
-      // ---- Persist DB ----
       await persistDb();
 
-      // ---- Project the imported CodeBuddy channel into the runtime conf（C6）----
-      // codebuddy 聊天只读运行时 conf（SQLite 行对运行时不可见）：导入提交成功后把
-      // 本次导入的激活渠道写进去，导入的配置才真正生效。CC Switch 文件标记的
-      // 当前渠道优先，否则取本次导入的第一条。只动 codebuddy，claude/codex 不变。
-      let codebuddyRuntimeApplied = false;
-      if (codebuddyResult.ok && codebuddyResult.imported > 0 && typeof deps.writeCodebuddyRuntime === 'function') {
+      const runtimeApplied = {};
+      for (const definition of definitions) {
+        const hook = definition.importExport;
+        const result = results[definition.id];
+        if (typeof hook.toRuntime !== 'function') continue;
+        runtimeApplied[definition.id] = false;
+        const providerDeps = resolveProviderDeps(definition, deps);
+        if (!result.ok || result.imported <= 0 || typeof providerDeps.writeRuntime !== 'function') continue;
         try {
-          const channel = pickImportedCodebuddyChannel(codebuddyDecisions, previewMap);
-          const runtime = channel ? toCodebuddyRuntime(channel.config || {}) : null;
-          const current = typeof deps.readCodebuddyRuntime === 'function' ? deps.readCodebuddyRuntime() : null;
+          const channel = pickImportedRuntimeChannel(decisionsByType[definition.id], previewMap, definition.id);
+          const runtime = channel ? hook.toRuntime(channel.config || {}) : null;
+          const current = typeof providerDeps.readRuntime === 'function' ? await providerDeps.readRuntime() : null;
           if (runtime && !runtime.apiKey && String(current?.apiKey || '').trim()) {
-            // 脱敏导出（key 为空）不得清掉正在使用的 key：SQLite 照常落库，运行时不改
-            codebuddyResult.warnings.push('Imported WorkBuddy channel has no API Key (redacted export); the runtime channel was left unchanged');
+            result.warnings.push(`Imported ${definition.displayName} channel has no API Key (redacted export); the runtime channel was left unchanged`);
           } else if (runtime) {
-            deps.writeCodebuddyRuntime(runtime);
-            codebuddyRuntimeApplied = true;
+            await providerDeps.writeRuntime(runtime);
+            runtimeApplied[definition.id] = true;
           }
-        } catch (e) {
-          codebuddyResult.warnings.push('WorkBuddy runtime channel was not applied: ' + (e?.message || 'unknown error'));
+        } catch (error) {
+          result.warnings.push(`${definition.displayName} runtime channel was not applied: ` + (error?.message || 'unknown error'));
         }
       }
 
-      let antigravityRuntimeApplied = false;
-      if (antigravityResult.ok && antigravityResult.imported > 0 && typeof deps.writeAntigravityRuntime === 'function') {
-        try {
-          const channel = pickImportedAntigravityChannel(antigravityDecisions, previewMap);
-          const runtime = channel ? toAntigravityRuntime(channel.config || {}) : null;
-          const current = typeof deps.readAntigravityRuntime === 'function' ? await deps.readAntigravityRuntime() : null;
-          if (runtime && !runtime.apiKey && String(current?.apiKey || '').trim()) {
-            antigravityResult.warnings.push('Imported Antigravity channel has no API Key (redacted export); the runtime channel was left unchanged');
-          } else if (runtime) {
-            await deps.writeAntigravityRuntime(runtime);
-            antigravityRuntimeApplied = true;
-          }
-        } catch (e) {
-          antigravityResult.warnings.push('Antigravity runtime channel was not applied: ' + (e?.message || 'unknown error'));
-        }
+      const details = {};
+      for (const definition of definitions) {
+        const result = results[definition.id];
+        details[definition.id] = {
+          imported: result.imported || 0,
+          skipped: result.skipped || 0,
+          ...(Object.hasOwn(runtimeApplied, definition.id) ? { runtimeApplied: runtimeApplied[definition.id] } : {}),
+        };
       }
-
+      const allResults = definitions.map((definition) => results[definition.id]);
       return {
-        ok: codexResult.ok && claudeResult.ok && codebuddyResult.ok && antigravityResult.ok,
-        imported: (codexResult.imported || 0) + (claudeResult.imported || 0) + (codebuddyResult.imported || 0) + (antigravityResult.imported || 0),
-        skipped: skipped + (codexResult.skipped || 0) + (claudeResult.skipped || 0) + (codebuddyResult.skipped || 0) + (antigravityResult.skipped || 0),
-        backupPath: codexResult.backupPath || claudeResult.backupPath || codebuddyResult.backupPath || antigravityResult.backupPath || '',
-        details: {
-          codex: { imported: codexResult.imported || 0, skipped: codexResult.skipped || 0 },
-          claude: { imported: claudeResult.imported || 0, skipped: claudeResult.skipped || 0 },
-          codebuddy: {
-            imported: codebuddyResult.imported || 0,
-            skipped: codebuddyResult.skipped || 0,
-            runtimeApplied: codebuddyRuntimeApplied,
-          },
-          antigravity: {
-            imported: antigravityResult.imported || 0,
-            skipped: antigravityResult.skipped || 0,
-            runtimeApplied: antigravityRuntimeApplied,
-          },
-        },
-        warnings: [
-          ...(codexResult.warnings || []),
-          ...(claudeResult.warnings || []),
-          ...(codebuddyResult.warnings || []),
-          ...(antigravityResult.warnings || []),
-        ],
+        ok: allResults.every((result) => result.ok),
+        imported: allResults.reduce((total, result) => total + (result.imported || 0), 0),
+        skipped: skipped + allResults.reduce((total, result) => total + (result.skipped || 0), 0),
+        backupPath: allResults.find((result) => result.backupPath)?.backupPath || '',
+        details,
+        warnings: allResults.flatMap((result) => result.warnings || []),
       };
-    } catch (e) {
-      return { ok: false, imported: 0, skipped: 0, backupPath: '', warnings: [e.message] };
+    } catch (error) {
+      return { ok: false, imported: 0, skipped: 0, backupPath: '', warnings: [error.message] };
     }
   });
 }
 
-module.exports = { registerSystemImportIpc, pickImportedCodebuddyChannel, pickImportedAntigravityChannel };
+const api = { registerSystemImportIpc, pickImportedRuntimeChannel };
+for (const definition of getImportDefinitions()) {
+  if (typeof definition.importExport.toRuntime !== 'function') continue;
+  const suffix = definition.id.charAt(0).toUpperCase() + definition.id.slice(1);
+  api[`pickImported${suffix}Channel`] = (decisions, previewMap) =>
+    pickImportedRuntimeChannel(decisions, previewMap, definition.id);
+}
+
+module.exports = api;

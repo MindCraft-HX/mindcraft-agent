@@ -5,6 +5,64 @@
 const { CLAUDE_CHANNELS } = require('../../shared/ipcChannels')
 const { registerProvider } = require('./registry')
 
+function buildClaudeSettingsConfig(provider, { includeSecrets }) {
+  const { MINDCRAFT_APP_LOCALES } = require('../db/providerStorage/claudeShape')
+  const existingConfig = provider.config || {}
+  const existingEnv = existingConfig.env || {}
+  const apiKey = includeSecrets ? (provider.key || '') : ''
+  const baseUrl = provider.url || ''
+  const selectedTier = provider.selectedTier || 'sonnet'
+  const effortLevel = provider.effortLevel || ''
+  const tierModels = provider.tierModels || {}
+  const env = { ...existingEnv }
+  const hasApiKey = typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY.length > 0
+  if (hasApiKey || (apiKey && !env.ANTHROPIC_AUTH_TOKEN)) {
+    env.ANTHROPIC_API_KEY = apiKey || env.ANTHROPIC_API_KEY || ''
+  }
+  if (!hasApiKey) env.ANTHROPIC_AUTH_TOKEN = apiKey || env.ANTHROPIC_AUTH_TOKEN || ''
+  if (baseUrl) env.ANTHROPIC_BASE_URL = baseUrl
+  if (!includeSecrets) {
+    for (const key of Object.keys(env)) env[key] = ''
+  }
+  const tierToEnvKey = {
+    sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL',
+    opus: 'ANTHROPIC_DEFAULT_OPUS_MODEL',
+    haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  }
+  for (const [tier, envKey] of Object.entries(tierToEnvKey)) {
+    const modelId = tierModels[tier]
+    if (modelId && typeof modelId === 'string' && modelId.trim()) env[envKey] = modelId.trim()
+  }
+  const primaryModel = tierModels[selectedTier]
+  if (primaryModel && typeof primaryModel === 'string' && primaryModel.trim()) {
+    env.ANTHROPIC_MODEL = primaryModel.trim()
+  }
+  const config = {}
+  for (const [key, value] of Object.entries(existingConfig || {})) {
+    if (key === 'env') continue
+    if (key === 'key' || key === 'url' || key === 'apiKey' || key === 'primaryApiKey') continue
+    if (key === 'baseURL' || key === 'apiBaseUrl') continue
+    if (key === 'permissionPolicy') continue
+    if (key === 'language' && MINDCRAFT_APP_LOCALES.includes(value)) continue
+    if (key === 'reasoningEffort' || key === 'apiFormat') continue
+    config[key] = value
+  }
+  config.env = env
+  if (selectedTier) config.model = selectedTier
+  if (effortLevel) config.effortLevel = effortLevel
+  return config
+}
+
+function buildClaudeMeta(provider) {
+  const existingEnv = provider.config?.env || {}
+  const hasApiKey = typeof existingEnv.ANTHROPIC_API_KEY === 'string' && existingEnv.ANTHROPIC_API_KEY.length > 0
+  return {
+    apiFormat: 'anthropic',
+    apiKeyField: hasApiKey ? 'ANTHROPIC_API_KEY' : 'ANTHROPIC_AUTH_TOKEN',
+    source: 'mindcraft',
+  }
+}
+
 module.exports = registerProvider({
   id: 'claude',
   rendererKey: 'claudeCode',
@@ -132,6 +190,55 @@ module.exports = registerProvider({
   // 配置导入导出（H10/H11）：CC Switch 的 Claude 差异只在本注册项解释。
   importExport: {
     ccSwitchType: 'claude',
+    order: 1,
+    sqlOrder: 0,
+    sqlHelpers: { buildClaudeSettingsConfig },
+    createDeps: () => {
+      const storage = require('../claudeAgent').getClaudeProviderStorage()
+      if (!storage) return null
+      return {
+        userDataDir: storage.getMindCraftUserDataDir(),
+        readProviders: () => storage.confGet('claudeProviders', { providers: [], activeIdx: -1 }),
+        readLocalCliConfig: () => {
+          const fromFile = storage.readRuntimeConfigFromUserSettingsFile?.() || {}
+          return {
+            ANTHROPIC_AUTH_TOKEN: fromFile.apiKey || '',
+            ANTHROPIC_BASE_URL: fromFile.baseURL || '',
+          }
+        },
+      }
+    },
+    adaptLegacyDeps: (deps) => ({
+      readProviders: () => deps.claudeGetConfig?.('claudeProviders', { providers: [], activeIdx: -1 }),
+      readLocalCliConfig: () => {
+        const fromFile = deps.readClaudeRuntimeConfig?.() || {}
+        return {
+          ANTHROPIC_AUTH_TOKEN: fromFile.apiKey || '',
+          ANTHROPIC_BASE_URL: fromFile.baseURL || '',
+        }
+      },
+    }),
+    providerHasSecrets: (provider) => {
+      if (provider.key) return true
+      const env = provider.config?.env || {}
+      return (typeof env.ANTHROPIC_AUTH_TOKEN === 'string' && env.ANTHROPIC_AUTH_TOKEN.length > 0)
+        || (typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY.length > 0)
+    },
+    isIncomplete: (provider) => !provider.key && (!provider.config || !provider.config.env),
+    toExistingConfig: (provider) => ({ key: provider.key || '', url: provider.url || '', model: '', reasoningEffort: '', apiFormat: '' }),
+    toProviderSql: (provider, sortIndex, { includeSecrets = true, isActive = false } = {}) => {
+      const { buildProviderInsertRow } = require('../db/export/providerSql')
+      return buildProviderInsertRow({
+        appType: 'claude',
+        name: provider.name || '',
+        settingsConfig: buildClaudeSettingsConfig(provider, { includeSecrets }),
+        website: provider.website || null,
+        note: provider.note || null,
+        meta: buildClaudeMeta(provider),
+        sortIndex,
+        isActive,
+      })
+    },
     fromProviderRow: ({ row, settings }) => {
       const { MINDCRAFT_APP_LOCALES } = require('../db/providerStorage/claudeShape')
       const env = settings.env || {}

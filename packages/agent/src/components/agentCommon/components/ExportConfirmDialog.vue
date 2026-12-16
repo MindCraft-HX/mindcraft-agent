@@ -10,17 +10,8 @@
         <p class="export-desc">{{ $t('settings.exportSecurityWarning') }}</p>
 
         <div class="export-counts">
-          <div v-if="codexCount > 0" class="export-count">
-            {{ $t('settings.exportCodexCount', { n: codexCount }) }}
-          </div>
-          <div v-if="claudeCount > 0" class="export-count">
-            {{ $t('settings.exportClaudeCount', { n: claudeCount }) }}
-          </div>
-          <div v-if="codebuddyCount > 0" class="export-count">
-            {{ $t('settings.exportCodebuddyCount', { n: codebuddyCount }) }}
-          </div>
-          <div v-if="antigravityCount > 0" class="export-count">
-            {{ $t('settings.exportAntigravityCount', { n: antigravityCount }) }}
+          <div v-for="row in countRows" :key="row.id" class="export-count">
+            {{ $t(row.labelKey, { n: row.count }) }}
           </div>
         </div>
 
@@ -68,19 +59,31 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
+import { getImportExportDefinitions } from '../runtime/providerCapabilities.mjs'
 
-defineProps({
-  claudeCount: { type: Number, default: 0 },
-  codexCount: { type: Number, default: 0 },
-  codebuddyCount: { type: Number, default: 0 },
-  antigravityCount: { type: Number, default: 0 },
+const props = defineProps({
+  ...Object.fromEntries(getImportExportDefinitions().map((definition) => [
+    `${definition.settings.keyNamespace}Count`,
+    { type: Number, default: 0 },
+  ])),
+  counts: { type: Object, default: () => ({}) },
   hasSecrets: { type: Boolean, default: false },
   incompleteNames: { type: Array, default: () => [] },
 })
 
-const emit = defineEmits(['confirm', 'close'])
+const definitions = getImportExportDefinitions()
 
+const countRows = computed(() => definitions.map((definition) => {
+  const namespace = definition.settings.keyNamespace
+  return {
+    id: namespace,
+    count: props.counts?.[namespace] ?? props[`${namespace}Count`] ?? 0,
+    labelKey: `settings.export${namespace.charAt(0).toUpperCase() + namespace.slice(1)}Count`,
+  }
+}).filter((row) => row.count > 0))
+
+const emit = defineEmits(['confirm', 'close'])
 const mode = ref('full')
 const includeActive = ref(false)
 

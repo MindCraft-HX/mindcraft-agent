@@ -28,20 +28,15 @@
 
     <ExportConfirmDialog
       v-if="showExportDialog"
-      :claude-count="exportPreview.claudeCount"
-      :codex-count="exportPreview.codexCount"
-      :codebuddy-count="exportPreview.codebuddyCount"
-      :antigravity-count="exportPreview.antigravityCount"
+      :counts="exportPreview.counts"
       :has-secrets="exportPreview.hasSecrets"
       :incomplete-names="exportPreview.incompleteNames"
       @confirm="doExport"
       @close="showExportDialog = false"
     />
-
   </div>
 
   <Teleport to="body">
-    <!-- Import Preview Dialog -->
     <div v-if="showImportPreview" class="settings-overlay" :class="themeClass" @click.self="cancelImportPreview">
       <div class="import-preview-dialog">
         <div class="import-dialog-header">
@@ -52,83 +47,26 @@
           <div v-for="(w, i) in importWarnings" :key="i" class="import-warning-item">⚠ {{ w }}</div>
         </div>
         <div class="import-preview-scroll">
-          <!-- CodeX group -->
-          <template v-if="codexProviders.length">
-            <div class="import-group-header">{{ $t('settings.importAgentTypeCodex') }} ({{ codexProviders.length }})</div>
-            <div v-for="p in codexProviders" :key="p.tempId" class="import-preview-item" :class="{ conflict: p.conflict }">
-              <div class="import-preview-avatar">{{ (p.name || '?')[0].toUpperCase() }}</div>
-              <div class="import-preview-info">
-                <div class="import-preview-name">{{ p.name || '?' }}</div>
-                <div class="import-preview-detail">{{ p.config?.model || '' }} <span v-if="p.config?.url" class="import-preview-url">— {{ p.config.url }}</span></div>
-                <div v-if="p.conflict" class="import-conflict-badge">{{ $t('settings.importConflictName') }}</div>
+          <template v-for="group in importGroups" :key="group.id">
+            <template v-if="group.providers.length">
+              <div class="import-group-header">{{ $t(group.labelKey) }} ({{ group.providers.length }})</div>
+              <div v-for="p in group.providers" :key="p.tempId" class="import-preview-item" :class="{ conflict: p.conflict }">
+                <div class="import-preview-avatar">{{ (p.name || '?')[0].toUpperCase() }}</div>
+                <div class="import-preview-info">
+                  <div class="import-preview-name">{{ p.name || '?' }}</div>
+                  <div class="import-preview-detail">{{ p.config?.model || '' }} <span v-if="p.config?.url" class="import-preview-url">— {{ p.config.url }}</span></div>
+                  <div v-if="p.conflict" class="import-conflict-badge">{{ $t('settings.importConflictName') }}</div>
+                </div>
+                <select v-model="p._action" class="import-action-select">
+                  <option value="add">{{ $t('settings.importActionAdd') }}</option>
+                  <option v-if="p.conflict" value="overwrite">{{ $t('settings.importActionOverwrite') }}</option>
+                  <option v-if="p.conflict" value="rename">{{ $t('settings.importRename') }}</option>
+                  <option value="skip">{{ $t('settings.importActionSkip') }}</option>
+                </select>
+                <input v-if="p._action === 'rename'" v-model="p._finalName" class="import-rename-input" :placeholder="p.name" />
               </div>
-              <select v-model="p._action" class="import-action-select">
-                <option value="add">{{ $t('settings.importActionAdd') }}</option>
-                <option v-if="p.conflict" value="overwrite">{{ $t('settings.importActionOverwrite') }}</option>
-                <option v-if="p.conflict" value="rename">{{ $t('settings.importRename') }}</option>
-                <option value="skip">{{ $t('settings.importActionSkip') }}</option>
-              </select>
-              <input v-if="p._action === 'rename'" v-model="p._finalName" class="import-rename-input" :placeholder="p.name" />
-            </div>
+            </template>
           </template>
-          <!-- ClaudeCode group -->
-          <template v-if="claudeProviders.length">
-            <div class="import-group-header">{{ $t('settings.importAgentTypeClaude') }} ({{ claudeProviders.length }})</div>
-            <div v-for="p in claudeProviders" :key="p.tempId" class="import-preview-item" :class="{ conflict: p.conflict }">
-              <div class="import-preview-avatar">{{ (p.name || '?')[0].toUpperCase() }}</div>
-              <div class="import-preview-info">
-                <div class="import-preview-name">{{ p.name || '?' }}</div>
-                <div class="import-preview-detail">{{ p.config?.model || '' }} <span v-if="p.config?.url" class="import-preview-url">— {{ p.config.url }}</span></div>
-                <div v-if="p.conflict" class="import-conflict-badge">{{ $t('settings.importConflictName') }}</div>
-              </div>
-              <select v-model="p._action" class="import-action-select">
-                <option value="add">{{ $t('settings.importActionAdd') }}</option>
-                <option v-if="p.conflict" value="overwrite">{{ $t('settings.importActionOverwrite') }}</option>
-                <option v-if="p.conflict" value="rename">{{ $t('settings.importRename') }}</option>
-                <option value="skip">{{ $t('settings.importActionSkip') }}</option>
-              </select>
-              <input v-if="p._action === 'rename'" v-model="p._finalName" class="import-rename-input" :placeholder="p.name" />
-            </div>
-          </template>
-          <!-- CodeBuddy group（同级补全项 4： MindCraft 导出回环含 codebuddy 渠道） -->
-          <template v-if="codebuddyProviders.length">
-            <div class="import-group-header">{{ $t('settings.importAgentTypeCodebuddy') }} ({{ codebuddyProviders.length }})</div>
-            <div v-for="p in codebuddyProviders" :key="p.tempId" class="import-preview-item" :class="{ conflict: p.conflict }">
-              <div class="import-preview-avatar">{{ (p.name || '?')[0].toUpperCase() }}</div>
-              <div class="import-preview-info">
-                <div class="import-preview-name">{{ p.name || '?' }}</div>
-                <div class="import-preview-detail">{{ p.config?.model || '' }} <span v-if="p.config?.url" class="import-preview-url">— {{ p.config.url }}</span></div>
-                <div v-if="p.conflict" class="import-conflict-badge">{{ $t('settings.importConflictName') }}</div>
-              </div>
-              <select v-model="p._action" class="import-action-select">
-                <option value="add">{{ $t('settings.importActionAdd') }}</option>
-                <option v-if="p.conflict" value="overwrite">{{ $t('settings.importActionOverwrite') }}</option>
-                <option v-if="p.conflict" value="rename">{{ $t('settings.importRename') }}</option>
-                <option value="skip">{{ $t('settings.importActionSkip') }}</option>
-              </select>
-              <input v-if="p._action === 'rename'" v-model="p._finalName" class="import-rename-input" :placeholder="p.name" />
-            </div>
-          </template>
-          <!-- Antigravity group -->
-          <template v-if="antigravityProviders.length">
-            <div class="import-group-header">{{ $t('settings.importAgentTypeAntigravity') }} ({{ antigravityProviders.length }})</div>
-            <div v-for="p in antigravityProviders" :key="p.tempId" class="import-preview-item" :class="{ conflict: p.conflict }">
-              <div class="import-preview-avatar">{{ (p.name || '?')[0].toUpperCase() }}</div>
-              <div class="import-preview-info">
-                <div class="import-preview-name">{{ p.name || '?' }}</div>
-                <div class="import-preview-detail">{{ p.config?.model || '' }} <span v-if="p.config?.url" class="import-preview-url">— {{ p.config.url }}</span></div>
-                <div v-if="p.conflict" class="import-conflict-badge">{{ $t('settings.importConflictName') }}</div>
-              </div>
-              <select v-model="p._action" class="import-action-select">
-                <option value="add">{{ $t('settings.importActionAdd') }}</option>
-                <option v-if="p.conflict" value="overwrite">{{ $t('settings.importActionOverwrite') }}</option>
-                <option v-if="p.conflict" value="rename">{{ $t('settings.importRename') }}</option>
-                <option value="skip">{{ $t('settings.importActionSkip') }}</option>
-              </select>
-              <input v-if="p._action === 'rename'" v-model="p._finalName" class="import-rename-input" :placeholder="p.name" />
-            </div>
-          </template>
-          <!-- Skipped group -->
           <template v-if="importSkippedRows.length">
             <div class="import-group-header import-group-header--skip">{{ $t('settings.importAgentTypeSkipped') }} ({{ importSkippedRows.length }})</div>
             <div v-for="(s, i) in importSkippedRows" :key="'sk-' + i" class="import-preview-item skipped">
@@ -155,43 +93,69 @@
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useClaudeThemeStore } from '../../../stores/claudeTheme.js'
+import { getImportExportDefinitions } from '../runtime/providerCapabilities.mjs'
 import ExportConfirmDialog from './ExportConfirmDialog.vue'
 
 const { t } = useI18n()
 const themeStore = useClaudeThemeStore()
 const themeClass = computed(() => `cc-theme-${themeStore.theme}`)
+const importExportDefinitions = getImportExportDefinitions()
 
 defineProps({
   embedded: { type: Boolean, default: false },
 })
 
-// ---- Import state (T163: CC Switch system-level import) ----
+function namespaceOf(definition) {
+  return definition.settings.keyNamespace
+}
+
+function suffixOf(definition) {
+  const namespace = namespaceOf(definition)
+  return namespace.charAt(0).toUpperCase() + namespace.slice(1)
+}
+
+function extractCounts(result) {
+  return Object.fromEntries(importExportDefinitions.map((definition) => {
+    const namespace = namespaceOf(definition)
+    return [namespace, result?.counts?.[namespace] ?? result?.[`${namespace}Count`] ?? 0]
+  }))
+}
+
+function getSummaryKey(baseKey, counts) {
+  // 前两项是基础文案；后续注册项沿用既有的 With<Provider> 扩展文案。
+  // 只在本轮对应数量 > 0 时升级，因此基础两家的提示保持原文。
+  const extended = importExportDefinitions.filter((definition) =>
+    (definition.settings.importExportOrder ?? 0) > 1 && (counts[namespaceOf(definition)] || 0) > 0,
+  ).at(-1)
+  return extended ? `${baseKey}With${suffixOf(extended)}` : baseKey
+}
+
+// ---- Import state ----
 const showImportPreview = ref(false)
 const importAllProviders = ref([])
 const importWarnings = ref([])
 const importSkippedRows = ref([])
 const importFilePath = ref('')
 
-const codexProviders = computed(() => importAllProviders.value.filter((p) => p.agentType === 'codex'))
-const claudeProviders = computed(() => importAllProviders.value.filter((p) => p.agentType === 'claude'))
-const codebuddyProviders = computed(() => importAllProviders.value.filter((p) => p.agentType === 'codebuddy'))
-const antigravityProviders = computed(() => importAllProviders.value.filter((p) => p.agentType === 'antigravity'))
-const hasImportActions = computed(() =>
-  importAllProviders.value.some((p) => p._action !== 'skip'),
-)
+const importGroups = computed(() => importExportDefinitions.map((definition) => {
+  const namespace = namespaceOf(definition)
+  return {
+    id: namespace,
+    labelKey: `settings.importAgentType${suffixOf(definition)}`,
+    providers: importAllProviders.value.filter((provider) => provider.agentType === namespace),
+  }
+}))
+const hasImportActions = computed(() => importAllProviders.value.some((provider) => provider._action !== 'skip'))
 
 async function pickCcSwitchFile() {
   try {
     const result = await window.electronAPI?.configImportPickFile?.()
     if (!result?.ok || !result.filePath) return
-
     importFilePath.value = result.filePath
-
     const preview = await window.electronAPI?.configImportPreview?.({
       source: 'cc-switch',
       filePath: result.filePath,
     })
-
     if (!preview?.ok) {
       importWarnings.value = preview?.warnings || ['Preview failed']
       importAllProviders.value = []
@@ -199,17 +163,16 @@ async function pickCcSwitchFile() {
       showImportPreview.value = true
       return
     }
-
-    importAllProviders.value = (preview.providers || []).map((p) => ({
-      ...p,
-      _action: p.conflict ? 'skip' : 'add',
+    importAllProviders.value = (preview.providers || []).map((provider) => ({
+      ...provider,
+      _action: provider.conflict ? 'skip' : 'add',
       _finalName: '',
     }))
     importWarnings.value = preview.warnings || []
     importSkippedRows.value = preview.skippedRows || []
     showImportPreview.value = true
-  } catch (e) {
-    importWarnings.value = [e.message || String(e)]
+  } catch (error) {
+    importWarnings.value = [error.message || String(error)]
     importAllProviders.value = []
     importSkippedRows.value = []
     showImportPreview.value = true
@@ -225,51 +188,39 @@ function cancelImportPreview() {
 }
 
 async function commitImport() {
-  const decisions = importAllProviders.value
-    .map((p) => ({
-      tempId: p.tempId,
-      action: p._action,
-      finalName: p._action === 'rename' ? (p._finalName || p.name) : undefined,
-    }))
-
+  const decisions = importAllProviders.value.map((provider) => ({
+    tempId: provider.tempId,
+    action: provider._action,
+    finalName: provider._action === 'rename' ? (provider._finalName || provider.name) : undefined,
+  }))
   try {
     const result = await window.electronAPI?.configImportCommit?.({
       source: 'cc-switch',
       filePath: importFilePath.value,
       providers: decisions,
     })
-
     if (!result?.ok) {
       importWarnings.value = [...(importWarnings.value || []), ...(result?.warnings || []), 'Import failed']
       return
     }
-
     const { ElMessage } = await import('element-plus')
-    // 既有 key（importSuccessSummary / exportDone）原文不含 CodeBuddy 段：仅当本轮真的
-    // 导入/导出了 codebuddy 渠道时才用带 CodeBuddy 的版本，claude/codex 的提示文案保持原样
-    const codebuddyImported = result.details?.codebuddy?.imported || 0
-    const antigravityImported = result.details?.antigravity?.imported || 0
-    ElMessage.success(
-      t(antigravityImported > 0
-        ? 'settings.importSuccessSummaryWithAntigravity'
-        : (codebuddyImported > 0 ? 'settings.importSuccessSummaryWithCodebuddy' : 'settings.importSuccessSummary'), {
-        codex: result.details?.codex?.imported || 0,
-        claude: result.details?.claude?.imported || 0,
-        codebuddy: result.details?.codebuddy?.imported || 0,
-        antigravity: antigravityImported,
-        skipped: result.skipped || 0,
-      }),
-    )
-
+    const counts = Object.fromEntries(importExportDefinitions.map((definition) => {
+      const namespace = namespaceOf(definition)
+      return [namespace, result.details?.[namespace]?.imported || 0]
+    }))
+    ElMessage.success(t(getSummaryKey('settings.importSuccessSummary', counts), {
+      ...counts,
+      skipped: result.skipped || 0,
+    }))
     cancelImportPreview()
-  } catch (e) {
-    importWarnings.value = [...(importWarnings.value || []), e.message || String(e)]
+  } catch (error) {
+    importWarnings.value = [...(importWarnings.value || []), error.message || String(error)]
   }
 }
 
 // ---- Export ----
 const showExportDialog = ref(false)
-const exportPreview = ref({ claudeCount: 0, codexCount: 0, codebuddyCount: 0, antigravityCount: 0, hasSecrets: false, incompleteNames: [] })
+const exportPreview = ref({ counts: extractCounts({}), hasSecrets: false, incompleteNames: [] })
 
 async function handleExportConfig() {
   try {
@@ -278,21 +229,19 @@ async function handleExportConfig() {
       alert(t('settings.exportFailed') + ': ' + (result?.error || ''))
       return
     }
-    if (result.codexCount === 0 && result.claudeCount === 0 && result.codebuddyCount === 0 && result.antigravityCount === 0) {
+    const counts = extractCounts(result)
+    if (Object.values(counts).every((count) => count === 0)) {
       alert(t('settings.exportNoProviders'))
       return
     }
     exportPreview.value = {
-      claudeCount: result.claudeCount || 0,
-      codexCount: result.codexCount || 0,
-      codebuddyCount: result.codebuddyCount || 0,
-      antigravityCount: result.antigravityCount || 0,
+      counts,
       hasSecrets: result.hasSecrets || false,
       incompleteNames: result.incompleteNames || [],
     }
     showExportDialog.value = true
-  } catch (e) {
-    alert(t('settings.exportFailed') + ': ' + (e.message || ''))
+  } catch (error) {
+    alert(t('settings.exportFailed') + ': ' + (error.message || ''))
   }
 }
 
@@ -305,19 +254,13 @@ async function doExport({ includeSecrets, includeActive }) {
       alert(t('settings.exportFailed') + ': ' + (result?.error || ''))
       return
     }
-    const codebuddyExported = result.codebuddyCount || 0
-    const antigravityExported = result.antigravityCount || 0
-    alert(t(antigravityExported > 0
-      ? 'settings.exportDoneWithAntigravity'
-      : (codebuddyExported > 0 ? 'settings.exportDoneWithCodebuddy' : 'settings.exportDone'), {
-      codex: result.codexCount || 0,
-      claude: result.claudeCount || 0,
-      codebuddy: result.codebuddyCount || 0,
-      antigravity: antigravityExported,
+    const counts = extractCounts(result)
+    alert(t(getSummaryKey('settings.exportDone', counts), {
+      ...counts,
       total: result.exported || 0,
     }))
-  } catch (e) {
-    alert(t('settings.exportFailed') + ': ' + (e.message || ''))
+  } catch (error) {
+    alert(t('settings.exportFailed') + ': ' + (error.message || ''))
   }
 }
 </script>

@@ -54,30 +54,25 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
   // 任务结束提示取证（beta.51）：渲染端单向上报 → logs/agent-run-lifecycle.log
   registerNotifyDiagnosticIpc(targetIpcMain)
 
-  // System-level import IPC (T163): CC Switch SQL may contain both CodeX and Claude providers
+  // System-level import/export IPC：deps 由各注册项声明，平台只负责遍历与共享 DB 注入。
   {
-    const { getClaudeProviderStorage } = require('./claudeAgent')
-    const { getCodexProviderStorage } = require('./codexAgent')
-    const { readCodebuddyRequestRuntime, writeCodebuddyRequestRuntime } = require('./codebuddyAgent')
-    const { readAntigravityRequestRuntime, writeAntigravityRequestRuntime } = require('./antigravity/runtimeConfig')
-    const claudeStorage = getClaudeProviderStorage()
-    const codexStorage = getCodexProviderStorage()
-    if (claudeStorage && codexStorage) {
-      const deps = {
-        readCodexProviders: codexStorage.readProviders,
-        claudeGetConfig: claudeStorage.confGet,
-        claudeSetConfig: claudeStorage.confSet,
-        userDataDir: claudeStorage.getMindCraftUserDataDir(),
-        readCodexConfigTomlRaw: codexStorage.readCodexConfigTomlRaw,
-        readClaudeRuntimeConfig: claudeStorage.readRuntimeConfigFromUserSettingsFile,
-        getDb,  // T174: DB singleton for repository-backed reads
-        // C6：codebuddy 运行时渠道（Conf）与系统导入/导出桥接——导出时 SQLite 无
-        // codebuddy 行则据此合成；导入成功后把激活渠道写回运行时。只影响 codebuddy
-        readCodebuddyRuntime: readCodebuddyRequestRuntime,
-        writeCodebuddyRuntime: writeCodebuddyRequestRuntime,
-        readAntigravityRuntime: readAntigravityRequestRuntime,
-        writeAntigravityRuntime: writeAntigravityRequestRuntime,
-      }
+    const providerDeps = {}
+    let userDataDir = ''
+    for (const provider of getProviders()) {
+      if (!provider.importExport) continue
+      const created = provider.importExport.createDeps
+        ? provider.importExport.createDeps()
+        : {
+            readRuntime: provider.importExport.readRuntime,
+            writeRuntime: provider.importExport.writeRuntime,
+          }
+      if (!created) continue
+      providerDeps[provider.id] = created
+      if (!userDataDir && created.userDataDir) userDataDir = created.userDataDir
+    }
+    if (Object.keys(providerDeps).length > 0) {
+      if (!userDataDir) userDataDir = require('./userDataPath').getMindCraftUserDataDir()
+      const deps = { getDb, userDataDir, providers: providerDeps }
       registerSystemImportIpc(targetIpcMain, deps)
       registerSystemExportIpc(targetIpcMain, deps)
     }
