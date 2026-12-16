@@ -105,6 +105,7 @@ const P = Object.freeze({
   h15: 'H15 标题提取：extractLastAssistantSummary 调到桩的 title 钩子',
   h19: 'H19 用量归一：normalizeUsage 调到桩的 usage 钩子',
   h16: 'H16 首页用量：扫描与 usage 解析走桩的 homeMetrics 声明并纳入汇总',
+  h10: 'H10 配置导入导出：桩 SQL / IPC 预览 / 提交 / 运行时写回均由注册声明驱动',
   h11: 'H11 ccSwitch 映射：mapCcSwitchRow 走桩的 fromProviderRow 声明',
   h1: 'H1 渲染端注册表：registerAgentDefinition 后全部定义仍通过校验',
   h3: 'H3 协议域校验：VALID_AGENTS 派生出桩',
@@ -116,23 +117,21 @@ const P = Object.freeze({
 // 尚未由注册项派生的能力：子进程如实报告 automatic 与否，测试进程与这张清单对账。
 // 修掉一项 → 对应探测变为 automatic → 必须把它从这张清单移到 PROBE_GROUPS（改为硬断言）。
 // 同 T1/T2 的基线机制：只减不增。
-const G = Object.freeze({
-  h10: 'H10 配置导入导出：导出 / 导入 IPC 与 providerSql 仍按三家手写，注册项 importExport 无消费方',
-})
+const G = Object.freeze({})
 
 const PROBE_GROUPS = Object.freeze({
   ipc: [P.h4, P.h5, P.h6, P.h6reset, P.h20],
   orchestrator: [P.h7table, P.h7prefix, P.h7schema, P.h7dispatch, P.h7launch, P.h7panel, P.h7interrupt, P.h7runMode],
   storage: [P.h8, P.h9, P.h12, P.h14, P.h15, P.h19],
   renderer: [P.h1, P.h3, P.h13, P.h17, P.h18],
-  notYetDerived: [P.h16, P.h11],
+  notYetDerived: [P.h16, P.h10, P.h11],
 })
 const GAP_GROUPS = Object.freeze({
   ipc: [],
   orchestrator: [],
   storage: [],
   renderer: [],
-  notYetDerived: [G.h10],
+  notYetDerived: [],
 })
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -156,9 +155,9 @@ const PLATFORM_FILES = Object.freeze([
   // ── 已登记的剩余硬编码 ──
   {
     file: 'packages/agent/electron/index.js',
-    baseline: { count: 41, digest: 'ee67dbbf11' },
-    note: '导入导出 IPC 的 deps 仍按内建 provider 手写注入（含 Antigravity 运行时桥）；单家 reset 的兼容导出（新 provider 不需要加）',
-    stage: '导入导出随 H10 收敛；兼容导出随调用方迁移后删除（P0.5g）',
+    baseline: { count: 9, digest: '55777b23c0' },
+    note: '单家 reset 的兼容导出（新 provider 不需要加）；导入导出 deps 已由注册项遍历注入',
+    stage: '兼容导出随调用方迁移后删除（P0.5g）',
   },
   {
     file: 'electron/main.js',
@@ -204,21 +203,15 @@ const PLATFORM_FILES = Object.freeze([
   },
   {
     file: 'packages/agent/electron/db/export/providerSql.js',
-    baseline: { count: 47, digest: 'e0b3ae01f6' },
-    note: 'build<Provider>ProviderInsert 等按内建 provider 命名的导出，没有 provider 无关入口',
-    stage: 'H10 表驱动化（P0.5c 余项）',
+    baseline: null,
   },
   {
     file: 'packages/agent/electron/db/export/systemExportIpc.js',
-    baseline: { count: 136, digest: 'b3294b0fce' },
-    note: '导出预览 / 保存按内建 provider 各写一段（read<Provider>FromRepo、<provider>Count 字段）',
-    stage: 'H10 表驱动化（P0.5c 余项）',
+    baseline: null,
   },
   {
     file: 'packages/agent/electron/db/import/systemImportIpc.js',
-    baseline: { count: 209, digest: 'c7e45524c6' },
-    note: '导入按内建 provider 各写一段（运行时配置读写、provider 行落库）',
-    stage: 'H10 表驱动化（P0.5c 余项）',
+    baseline: null,
   },
   {
     file: 'packages/agent/electron/db/import/ccSwitch.js',
@@ -238,15 +231,13 @@ const PLATFORM_FILES = Object.freeze([
   },
   {
     file: 'packages/agent/src/components/agentCommon/components/ImportConfig.vue',
-    baseline: { count: 78, digest: '5a22147ba0' },
-    note: '导入 / 导出的分组、计数与汇总文案按内建 provider 手写',
-    stage: 'H10 表驱动化（P0.5c 余项）',
+    baseline: { count: 2, digest: '961c61a354' },
+    note: '仅保留既有主题 store 的 Claude 命名；导入导出分组、计数与汇总已由渲染端注册表派生',
+    stage: '主题 store 命名随 P5 统一评估',
   },
   {
     file: 'packages/agent/src/components/agentCommon/components/ExportConfirmDialog.vue',
-    baseline: { count: 16, digest: '9a60e86e5a' },
-    note: '导出确认的计数 prop 与文案按内建 provider 手写',
-    stage: 'H10 表驱动化（P0.5c 余项）',
+    baseline: null,
   },
 ])
 
@@ -865,13 +856,37 @@ function createStubProvider({ req, tmp }) {
       estimateCost: () => { note('homeMetrics.estimateCost'); return 0.5 },
     },
     importExport: {
-      readRuntime: () => { note('importExport.readRuntime'); return {} },
+      readRuntime: () => {
+        note('importExport.readRuntime')
+        return { apiKey: 'stub-runtime-key', baseUrl: 'https://stub.invalid', model: 'stub-runtime-model' }
+      },
       writeRuntime: () => { note('importExport.writeRuntime') },
-      toProviderSql: () => { note('importExport.toProviderSql'); return '' },
+      buildRuntimeProvider: (readRuntime) => {
+        note('importExport.buildRuntimeProvider')
+        const runtime = readRuntime()
+        return { name: 'StubProbe', key: runtime.apiKey, url: runtime.baseUrl, model: runtime.model }
+      },
+      toProviderSql: (provider, sortIndex, { includeSecrets = true, isActive = false } = {}) => {
+        note('importExport.toProviderSql')
+        return req('electron/db/export/providerSql.js').buildProviderInsertRow({
+          appType: STUB.id,
+          name: provider.name || 'StubProbe',
+          settingsConfig: {
+            key: includeSecrets ? provider.key || '' : '',
+            url: provider.url || '',
+            model: provider.model || '',
+          },
+          meta: { source: 'mindcraft' },
+          sortIndex,
+          isActive,
+        })
+      },
       fromProviderRow: ({ settings }) => {
         note('importExport.fromProviderRow')
-        return { config: { key: String(settings.key || ''), model: String(settings.model || '') } }
+        return { config: { key: String(settings.key || ''), url: String(settings.url || ''), model: String(settings.model || '') } }
       },
+      toExistingConfig: provider => ({ key: provider.key || '', url: provider.url || '', model: provider.model || '' }),
+      toRuntime: config => ({ apiKey: config.key || '', baseUrl: config.url || '', model: config.model || '' }),
       ccSwitchType: STUB.id,
     },
     setupHandlers: (ctx) => {
@@ -1336,23 +1351,48 @@ const GROUP_RUNNERS = {
       assert.equal(trend[`${STUB.id}CacheCreation`], 1)
       assert.equal(trend.totalInput, 7)
     })
-    {
-      // H10：配置导出。导出 / 导入 IPC 的 deps 由平台入口按内建两家手写注入（需要两家的
-      // provider storage）——这里给最小假实现让 IPC 完成注册，再真的调用导出预览。
+    await check(P.h10, async () => {
+      // H10：生产入口只遍历注册声明；真跑导出预览、SQL、导入预览、DB 提交与运行时写回。
       req('electron/claudeAgent.js').getClaudeProviderStorage = () => ({
-        confGet: async () => null, confSet: async () => {}, getMindCraftUserDataDir: () => tmp.userData,
+        confGet: () => null,
+        confSet: () => {},
+        getMindCraftUserDataDir: () => tmp.userData,
         readRuntimeConfigFromUserSettingsFile: () => ({}),
       })
-      req('electron/codexAgent.js').getCodexProviderStorage = () => ({ readProviders: async () => [], readCodexConfigTomlRaw: () => '' })
-      const hitsBefore = hooks.hits.length
+      req('electron/codexAgent.js').getCodexProviderStorage = () => ({
+        readProviders: () => ({ providers: [], activeIdx: -1 }),
+        readCodexConfigTomlRaw: () => '',
+      })
       req('electron/index.js').registerAgentIPCs(transport.ipcMain, {})
-      const preview = await transport.invokeHandler(stub.ipcChannels.CORE_CHANNELS.CONFIG_EXPORT_PREVIEW)
-      const keys = preview && typeof preview === 'object' ? Object.keys(preview).sort() : [String(preview)]
-      const consulted = hooks.hits.slice(hitsBefore).filter((hit) => hit.startsWith('importExport.')).length
-      const appears = keys.some((key) => key.toLowerCase().includes(STUB.id))
-      gap(G.h10, consulted > 0 || appears,
-        `导出预览返回键 ${JSON.stringify(keys)}；注册项的 importExport 钩子被调用 ${consulted} 次`)
-    }
+      const channels = stub.ipcChannels.CORE_CHANNELS
+      const preview = await transport.invokeHandler(channels.CONFIG_EXPORT_PREVIEW)
+      assert.equal(preview.ok, true, preview.error)
+      assert.equal(preview.counts[STUB.id], 1, '导出预览没有合成桩的运行时渠道')
+      assert.ok(hooks.hits.includes('importExport.buildRuntimeProvider'), '导出预览没有走桩的运行时合成声明')
+
+      const provider = { name: '桩渠道', key: 'stub-secret', url: 'https://stub.invalid/imported', model: 'stub-model' }
+      const sql = req('electron/db/export/providerSql.js').buildProviderSqlExport({
+        providerPayloads: { [STUB.id]: { providers: [provider], activeIdx: -1 } },
+      })
+      assert.ok(hooks.hits.includes('importExport.toProviderSql'), 'SQL 导出没有调用桩的 toProviderSql')
+      const filePath = path.join(tmp.userData, 'stub-import.sql')
+      fs.writeFileSync(filePath, sql)
+      const importPreview = await transport.invokeHandler(channels.CONFIG_IMPORT_PREVIEW, { source: 'cc-switch', filePath })
+      assert.equal(importPreview.ok, true, importPreview.warnings?.join('\n'))
+      assert.equal(importPreview.summary[STUB.id], 1)
+      const imported = importPreview.providers.find(item => item.agentType === STUB.id)
+      assert.ok(imported, '导入预览没有按桩类型分组')
+      const committed = await transport.invokeHandler(channels.CONFIG_IMPORT_COMMIT, {
+        source: 'cc-switch', filePath, providers: [{ tempId: imported.tempId, action: 'add' }],
+      })
+      assert.equal(committed.ok, true, committed.warnings?.join('\n'))
+      assert.equal(committed.details[STUB.id].imported, 1)
+      assert.equal(committed.details[STUB.id].runtimeApplied, true)
+      assert.ok(hooks.hits.includes('importExport.writeRuntime'), '导入提交没有调用桩的运行时写回声明')
+      const db = await req('electron/db/index.js').getDb({ userDataDir: tmp.userData })
+      const stored = req('electron/db/providerStorage/index.js').getProviders(db, STUB.id)
+      assert.equal(stored.providers.length, 1, 'commitImport 后桩 provider 未落 SQLite')
+    })
     await check(P.h11, async () => {
       // H11：ccSwitch 类型与字段映射均来自桩的注册声明。
       const { mapCcSwitchRow } = req('electron/db/import/ccSwitch.js')
@@ -1363,7 +1403,7 @@ const GROUP_RUNNERS = {
       })
       assert.equal(mapped.__skipped, undefined, mapped.reason)
       assert.equal(mapped.agentType, STUB.id)
-      assert.deepEqual(mapped.config, { key: 'stub-key', model: 'stub-model' })
+      assert.deepEqual(mapped.config, { key: 'stub-key', url: '', model: 'stub-model' })
       assert.ok(hooks.hits.includes('importExport.fromProviderRow'), 'ccSwitch 没有调用桩的 fromProviderRow')
     })
   },

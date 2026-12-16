@@ -11,7 +11,7 @@
  * 把 Vue 组件里的函数源码取出真跑。只有确实没有可编程入口的才退到源码文本断言，并在该能力项
  * 注明原因：
  *   H2（agentRegistryComponents 依赖 vue 与 .vue，Node 下不可加载）；
- *   H7 的 dep 注册、H10（编排器 dep 与导入导出仍是兼容 / 手写路径，随各自收敛步骤升级）；
+ *   H7 的编排器 dep 注册（兼容注入路径，随编排收敛步骤升级）；
  *   H6 里根 electron/main.js 与 registerAgentIPCs 的平台级调用（线性启动脚本，纯 Node 无法 require；
  *     断言的是平台级函数名，不含任何 provider 名）。
  *
@@ -286,24 +286,28 @@ before(() => {
     if (!M.schema.VALID_AGENT_TYPES.includes(id)) gap(`(main) ${id}`, 'H9', 'db/schema.js VALID_AGENT_TYPES 不含主进程已注册的 provider')
   }
 
-  // ══ H10 配置导入导出（文本断言为主：systemExportIpc/systemImportIpc 的 provider 分支
-  //    依赖真实 Conf/db；可执行部分——providerSql 的导出函数按命名约定检查存在性。
-  //    尚未表驱动化，随导入导出收敛步骤升级为对注册项 importExport 的行为断言。）══
+  // ══ H10 配置导入导出（行为：注册项 SQL 钩子生成可回读行；渲染端注册声明进入统一清单）══
   {
-    const exportSrc = read('packages/agent/electron/db/export/systemExportIpc.js')
-    const importSrc = read('packages/agent/electron/db/import/systemImportIpc.js')
-    const importVueSrc = read('packages/agent/src/components/agentCommon/components/ImportConfig.vue')
-    const exportDialogSrc = read('packages/agent/src/components/agentCommon/components/ExportConfirmDialog.vue')
     const sql = req('packages/agent/electron/db/export/providerSql')
+    const rendererDefinitions = capabilities.getImportExportDefinitions()
     for (const p of PROVIDERS) {
-      // 大写首字母（codebuddy → Codebuddy，与 buildCodebuddyProviderInsert 一致）
-      const Cap = p.id.charAt(0).toUpperCase() + p.id.slice(1)
-      const fnName = `build${Cap}ProviderInsert`
-      if (typeof sql[fnName] !== 'function') gap(p.key, 'H10', `providerSql.js 缺 ${fnName} 导出`)
-      if (!exportSrc.toLowerCase().includes(p.id)) gap(p.key, 'H10', 'systemExportIpc.js 无该 provider 分支')
-      if (!importSrc.toLowerCase().includes(p.id)) gap(p.key, 'H10', 'systemImportIpc.js 无该 provider 分支')
-      if (!importVueSrc.toLowerCase().includes(p.id)) gap(p.key, 'H10', 'ImportConfig.vue 无该 provider 分组')
-      if (!exportDialogSrc.toLowerCase().includes(p.id)) gap(p.key, 'H10', 'ExportConfirmDialog.vue 无该 provider 计数')
+      const hook = p.main?.importExport
+      if (typeof hook?.toProviderSql !== 'function' || typeof hook?.fromProviderRow !== 'function') {
+        gap(p.key, 'H10', `注册项 '${p.id}' 缺少 importExport SQL / ccSwitch 钩子`)
+        continue
+      }
+      if (!rendererDefinitions.some((definition) => definition.settings?.keyNamespace === p.id)) {
+        gap(p.key, 'H10', `渲染端 importExport 清单不含 '${p.id}'`)
+      }
+      const insert = hook.toProviderSql({ name: 'matrix-provider' }, 0, { includeSecrets: false })
+      const parsed = M.ccSwitch.parseCcSwitchExport(insert)
+      if (parsed.providers.length !== 1 || parsed.providers[0].agentType !== p.id) {
+        gap(p.key, 'H10', `注册项 SQL 不能经 ccSwitch 回读为 '${p.id}'`)
+      }
+      const suffix = p.id.charAt(0).toUpperCase() + p.id.slice(1)
+      if (typeof sql[`build${suffix}ProviderInsert`] !== 'function') {
+        gap(p.key, 'H10', `providerSql 未派生旧兼容入口 build${suffix}ProviderInsert`)
+      }
     }
   }
 

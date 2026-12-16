@@ -286,36 +286,43 @@ function readRepo(rel) {
 
 test('export IPC passes codebuddy providers into the SQL builder', () => {
   const src = readRepo('packages/agent/electron/db/export/systemExportIpc.js');
-  assert.match(src, /async function readCodebuddyFromRepo/);
-  assert.match(src, /getProviders\(db, 'codebuddy'\)/);
-  assert.match(src, /codebuddyCount: codebuddyStored\.length/);
-  assert.match(src, /codebuddyProviders: codebuddyStored/);
-  assert.match(src, /codebuddyActiveIdx/);
-  // 密钥存在性计入 hasSecrets，不返回密钥本身
-  assert.match(src, /codebuddyStored\.some\(\(p\) => p\.key\)/);
+  assert.match(src, /function getExportDefinitions\(\)/);
+  assert.match(src, /readProviderPayload\(definition, providerDeps, deps, \{ runtimeFallback: true \}\)/);
+  assert.match(src, /providerPayloads/);
+  assert.match(src, /appendCounts/);
+  const hook = require('../packages/agent/electron/providers').getProvider('codebuddy').importExport;
+  assert.equal(typeof hook.toProviderSql, 'function');
+  assert.equal(typeof hook.buildRuntimeProvider, 'function');
+  assert.equal(hook.isIncomplete({ key: '', url: '' }), true);
+  assert.equal(hook.isIncomplete({ key: '', url: 'https://example.invalid' }), false);
 });
 
 test('import IPC dispatches codebuddy decisions and reports them in details', () => {
   const src = readRepo('packages/agent/electron/db/import/systemImportIpc.js');
-  assert.match(src, /const codebuddyDecisions = \[\]/);
-  assert.match(src, /preview\.agentType === 'codebuddy'/);
-  assert.match(src, /agentType: 'codebuddy'/);
-  assert.match(src, /codebuddy: \{\s*imported: codebuddyResult\.imported \|\| 0,\s*skipped: codebuddyResult\.skipped \|\| 0,\s*runtimeApplied: codebuddyRuntimeApplied,\s*\}/);
-  // conflict 注解按 agentType 选择对应存储
-  assert.match(src, /p\.agentType === 'codebuddy' \? codebuddyStored/);
+  assert.match(src, /decisionsByType\[previewProvider\.agentType\]\.push\(decision\)/);
+  assert.match(src, /agentType: definition\.id/);
+  assert.match(src, /details\[definition\.id\] = \{/);
+  assert.match(src, /stored\[provider\.agentType\]/);
+  const hook = require('../packages/agent/electron/providers').getProvider('codebuddy').importExport;
+  assert.equal(typeof hook.toExistingConfig, 'function');
+  assert.equal(typeof hook.toRuntime, 'function');
+  assert.deepEqual(hook.toRuntime({ key: 'k', url: 'u', model: 'm', permissionMode: 'auto' }), {
+    apiKey: 'k', baseUrl: 'u', model: 'm', permissionMode: 'auto',
+  });
 });
 
 test('import UI renders a codebuddy group and dialog exposes the count', () => {
   const importSrc = readRepo('packages/agent/src/components/agentCommon/components/ImportConfig.vue');
-  assert.match(importSrc, /importAllProviders\.value\.filter\(\(p\) => p\.agentType === 'codebuddy'\)/);
-  assert.match(importSrc, /settings\.importAgentTypeCodebuddy/);
-  assert.match(importSrc, /:codebuddy-count="exportPreview\.codebuddyCount"/);
-  assert.match(importSrc, /result\.codebuddyCount === 0/);
-  assert.match(importSrc, /codebuddy: result\.details\?\.codebuddy\?\.imported \|\| 0/);
+  assert.match(importSrc, /getImportExportDefinitions/);
+  assert.match(importSrc, /const importGroups = computed/);
+  assert.match(importSrc, /provider\.agentType === namespace/);
+  assert.match(importSrc, /:counts="exportPreview\.counts"/);
+  assert.match(importSrc, /result\.details\?\.\[namespace\]\?\.imported/);
 
   const dialogSrc = readRepo('packages/agent/src/components/agentCommon/components/ExportConfirmDialog.vue');
-  assert.match(dialogSrc, /codebuddyCount: \{ type: Number, default: 0 \}/);
-  assert.match(dialogSrc, /settings\.exportCodebuddyCount/);
+  assert.match(dialogSrc, /getImportExportDefinitions/);
+  assert.match(dialogSrc, /const countRows = computed/);
+  assert.match(dialogSrc, /props\.counts\?\.\[namespace\]/);
 });
 
 // 上线前审查 S3：claude/codex 既有的导入/导出完成提示 key 不得改值。
@@ -351,14 +358,12 @@ test('i18n locales carry the codebuddy import/export strings', () => {
 
 test('import/export completion messages only mention CodeBuddy when a codebuddy channel was involved', () => {
   const importSrc = readRepo('packages/agent/src/components/agentCommon/components/ImportConfig.vue');
-  assert.match(
-    importSrc,
-    /codebuddyImported > 0 \? 'settings\.importSuccessSummaryWithCodebuddy' : 'settings\.importSuccessSummary'/,
-  );
-  assert.match(
-    importSrc,
-    /codebuddyExported > 0 \? 'settings\.exportDoneWithCodebuddy' : 'settings\.exportDone'/,
-  );
+  assert.match(importSrc, /function getSummaryKey\(baseKey, counts\)/);
+  assert.match(importSrc, /\(definition\.settings\.importExportOrder \?\? 0\) > 1/);
+  assert.match(importSrc, /\(counts\[namespaceOf\(definition\)\] \|\| 0\) > 0/);
+  assert.match(importSrc, /getSummaryKey\('settings\.importSuccessSummary', counts\)/);
+  assert.match(importSrc, /getSummaryKey\('settings\.exportDone', counts\)/);
+  // 具体基础 / WorkBuddy / Antigravity 文案选择由 provider-import-export-registry 真跑该函数锁定。
 });
 
 // ---------------------------------------------------------------------------
@@ -696,10 +701,13 @@ test('C6: an import without codebuddy rows leaves the runtime conf untouched', a
 });
 
 test('C6: the production entry wires the codebuddy runtime conf into the system import/export deps', () => {
-  // electron/index.js：deps 带上运行时读写（可选依赖，claude/codex 路径不读它们）
+  // 生产入口只遍历 createDeps；CodeBuddy 注册项负责绑定同一套运行时读写函数。
   const entrySrc = readRepo('packages/agent/electron/index.js');
-  assert.match(entrySrc, /readCodebuddyRuntime: readCodebuddyRequestRuntime,/);
-  assert.match(entrySrc, /writeCodebuddyRuntime: writeCodebuddyRequestRuntime,/);
+  assert.match(entrySrc, /provider\.importExport\.createDeps/);
+  assert.match(entrySrc, /providers: providerDeps/);
+  const registrationSrc = readRepo('packages/agent/electron/providers/codebuddy.js');
+  assert.match(registrationSrc, /readCodebuddyRequestRuntime, writeCodebuddyRequestRuntime/);
+  assert.match(registrationSrc, /readRuntime: readCodebuddyRequestRuntime, writeRuntime: writeCodebuddyRequestRuntime/);
 
   // codebuddyAgent：SET_API_CONFIG 与系统导入共用同一个写入函数（只写传入字段）
   const agentSrc = readRepo('packages/agent/electron/codebuddyAgent.js');

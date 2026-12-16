@@ -93,9 +93,12 @@ test('Antigravity import/export UI and locale strings are registered', () => {
   const fs = require('fs')
   const importVue = fs.readFileSync('packages/agent/src/components/agentCommon/components/ImportConfig.vue', 'utf8')
   const exportVue = fs.readFileSync('packages/agent/src/components/agentCommon/components/ExportConfirmDialog.vue', 'utf8')
-  assert.match(importVue, /antigravityProviders/)
-  assert.match(importVue, /antigravityCount/)
-  assert.match(exportVue, /antigravityCount/)
+  assert.match(importVue, /getImportExportDefinitions/)
+  assert.match(importVue, /const importGroups = computed/)
+  assert.match(exportVue, /const countRows = computed/)
+  const definition = require('../packages/agent/electron/providers').getProvider('antigravity')
+  assert.equal(typeof definition.importExport.toProviderSql, 'function')
+  assert.equal(typeof definition.importExport.fromProviderRow, 'function')
   for (const locale of ['zh-CN', 'en']) {
     const messages = JSON.parse(fs.readFileSync(path.join('src/locales', `${locale}.json`), 'utf8'))
     for (const key of [
