@@ -102,3 +102,39 @@ test('WorkBuddy adapters call parameterized factories while deprecated aliases r
   assert.equal(typeof adapters.createCodebuddyTabAdapter, 'function')
   assert.equal(typeof historyAdapters.createCodebuddyHistoryAdapter, 'function')
 })
+
+test('runtime mode and effort hooks receive the selected tab and profile IPC invoker', () => {
+  const source = fs.readFileSync('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', 'utf8')
+  const extract = name => {
+    const start = source.indexOf(`function ${name}(`)
+    const end = source.indexOf('\n}', start)
+    assert.ok(start >= 0 && end > start)
+    return source.slice(start, end + 2)
+  }
+  const calls = []
+  const profile = {
+    runModes: [{ id: 'default' }, { id: 'plan' }],
+    defaultRunMode: 'default',
+    onRunModeChange: event => calls.push(['mode', event]),
+    onEffortChange: event => calls.push(['effort', event]),
+  }
+  const activeTab = { value: { runMode: 'default', effort: null } }
+  const availableEffortOptions = { value: [{ id: 'high' }] }
+  const invoke = (...args) => args
+  const saveHistory = () => calls.push(['save'])
+  const { setRunMode, setEffort } = new Function(
+    'profile', 'activeTab', 'availableEffortOptions', 'saveHistory', 'resolveRunMode', 'invoke',
+    `${extract('setRunMode')}\n${extract('setEffort')}\nreturn { setRunMode, setEffort }`,
+  )(profile, activeTab, availableEffortOptions, saveHistory, resolveRunMode, invoke)
+
+  setRunMode('plan')
+  setEffort('high')
+  assert.equal(activeTab.value.runMode, 'plan')
+  assert.equal(activeTab.value.effort, 'high')
+  assert.deepEqual(calls.map(call => call[0]), ['mode', 'save', 'effort', 'save'])
+  assert.equal(calls[0][1].mode, 'plan')
+  assert.equal(calls[0][1].tab, activeTab.value)
+  assert.equal(calls[0][1].invoke, invoke)
+  assert.equal(calls[2][1].effort, 'high')
+  assert.equal(calls[2][1].tab, activeTab.value)
+})

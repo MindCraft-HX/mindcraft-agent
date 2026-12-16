@@ -1401,6 +1401,7 @@ function setRunMode(mode) {
   const next = resolveRunMode(profile, mode).id
   if (tab.runMode === next) return
   tab.runMode = next
+  profile.onRunModeChange?.({ tab, mode: next, invoke })
   saveHistory()
 }
 function setEffort(effort) {
@@ -1408,6 +1409,7 @@ function setEffort(effort) {
   if (!tab || !availableEffortOptions.value.some(option => option.id === effort)) return
   if (tab.effort === effort) return
   tab.effort = effort
+  profile.onEffortChange?.({ tab, effort, invoke })
   saveHistory()
 }
 

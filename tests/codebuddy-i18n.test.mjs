@@ -236,12 +236,15 @@ test('更名: 注册表 codeBuddy 的 descriptionKey 在两份文案里都存在
 })
 
 test('更名: 设置页环境检测区写明品牌名与命令行工具的官方名称', () => {
-  const setting = files.find((f) => f.file.endsWith('codeBuddy/components/APISetting.vue')).source
-  // 环境栏里检测 / 安装 / 更新的是官方命令行工具：这一项写 CodeBuddy CLI（版本号也是 CLI 的）
-  assert.match(setting, /CodeBuddy CLI \{\{ envStatus\.codebuddy\?\.installed/)
-  assert.doesNotMatch(setting, /\n\s*CodeBuddy \{\{ envStatus/)
+  const setting = fs.readFileSync(path.join(ROOT, 'packages/agent/src/components/agentCommon/components/CliEnvironmentSetting.vue'), 'utf8')
+  const environmentProfile = files.find((f) => f.file.endsWith('codeBuddy/panelProfile.mjs')).source
+  // 共享模板按 profile 展示官方 CLI；WorkBuddy profile 仍必须声明 CodeBuddy CLI 与品牌说明。
+  assert.match(setting, /\{\{ profile\.cliName \}\} \{\{ cli\?\.installed/)
+  assert.match(environmentProfile, /cliName: 'CodeBuddy CLI'/)
+  assert.doesNotMatch(setting, /\n\s*CodeBuddy \{\{/)
   // 环境检测区有一句说明：品牌名是 WorkBuddy，命令行工具官方名称仍为 CodeBuddy CLI
-  assert.match(setting, /\$t\('agent\.cbCliNameNote'\)/)
+  assert.match(setting, /\$t\(profile\.i18n\.note\)/)
+  assert.match(environmentProfile, /note: 'agent\.cbCliNameNote'/)
   for (const [lang, dict] of Object.entries(locales)) {
     const value = lookup(dict, 'agent.cbCliNameNote')
     assert.equal(typeof value, 'string', `${lang} 缺少 agent.cbCliNameNote`)

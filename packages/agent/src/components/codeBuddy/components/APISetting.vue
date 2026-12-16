@@ -8,70 +8,11 @@
           <button class="settings-close" @click="closeSettings">×</button>
         </div>
 
-        <!-- 环境状态栏 -->
-        <div class="env-status-bar">
-          <template v-if="envChecking">
-            <div class="env-row env-row-loading">
-              <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.nodeCheck') }}</span>
-              <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.npmCheck') }}</span>
-              <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.codebuddyCheck') }}</span>
-            </div>
-          </template>
-          <template v-else-if="envStatus">
-            <div class="env-row">
-              <span class="env-item" :class="envStatus.node?.compatible ? 'ok' : (envStatus.node?.installed ? 'warn' : 'err')">
-                <span class="env-dot"></span>
-                Node {{ envStatus.node?.installed ? envStatus.node.version : $t('settings.notInstalled') }}
-                <span v-if="envStatus.node?.installed && !envStatus.node?.compatible" class="env-tip">{{ $t('settings.needNode') }}</span>
-              </span>
-              <span v-if="!envStatus.node?.installed || !envStatus.node?.compatible" class="env-divider">|</span>
-              <a v-if="!envStatus.node?.installed || !envStatus.node?.compatible"
-                class="env-node-link" @click="openNodeJsDownload">{{ $t('settings.downloadNode') }}</a>
-              <span class="env-item" :class="envStatus.npm?.installed ? 'ok' : 'warn'">
-                <span class="env-dot"></span>
-                npm {{ envStatus.npm?.installed ? envStatus.npm.version : $t('settings.notInstalled') }}
-              </span>
-              <span class="env-item" :class="envStatus.codebuddy?.installed ? 'ok' : 'err'">
-                <span class="env-dot"></span>
-                CodeBuddy CLI {{ envStatus.codebuddy?.installed ? (envStatus.codebuddy.version ? `v${extractVersion(envStatus.codebuddy.version)}` : $t('settings.installed')) : $t('settings.notInstalled') }}
-              </span>
-              <button v-if="envStatus.codebuddy?.installed"
-                class="env-update-btn" :class="{ updating: envCheckingUpdate }"
-                :disabled="envInstalling || envCheckingUpdate"
-                @click="checkForUpdate"
-                :title="$t('settings.checkUpdate')">{{ envInstalling ? $t('settings.installing') : envCheckingUpdate ? $t('settings.checking') : envUpdateAvailable ? `${$t('settings.updateTo')} v${envLatestVersion}` : $t('settings.checkUpdate') }}</button>
-              <span v-if="envUpdateAvailable" class="env-update-badge">{{ $t('settings.newVersion') }}</span>
-              <button v-if="!envStatus.codebuddy?.installed"
-                class="env-install-btn"
-                :disabled="envInstalling || !envStatus.npm?.installed || !envStatus.node?.compatible"
-                @click="installCodebuddy"
-                :title="!envStatus.node?.compatible ? $t('settings.needNodeHint') : !envStatus.npm?.installed ? $t('settings.needNpmHint') : ''"
-              >{{ envInstalling ? $t('settings.installing') : $t('settings.oneClickInstall') }}</button>
-              <span v-if="!envStatus.codebuddy?.installed && !envStatus.node?.compatible" class="env-hint-inline">{{ $t('settings.needNodeHint') }}</span>
-              <span v-else-if="!envStatus.codebuddy?.installed && !envStatus.npm?.installed" class="env-hint-inline">{{ $t('settings.needNpmHint') }}</span>
-              <button class="env-refresh-btn" @click="checkEnvironment(true)" :title="$t('settings.redetect')">↻</button>
-            </div>
-            <!-- 品牌名是 WorkBuddy；这里检测 / 安装 / 更新的是官方命令行工具，它的名称仍是 CodeBuddy CLI -->
-            <div class="env-path-hint cb-cli-note">{{ $t('agent.cbCliNameNote') }}</div>
-            <div v-if="envStatus.codebuddy?.path" class="env-path-hint">
-              {{ $t('agent.path') }}{{ envStatus.codebuddy.path }}
-            </div>
-            <div class="env-path-row">
-              <input
-                class="env-path-input"
-                v-model="customExePath"
-                :placeholder="envStatus?.codebuddy?.path || $t('settings.codebuddyManualPath')"
-                @keyup.enter="saveExecutablePath"
-              />
-              <button class="env-path-btn" @click="browseExecutable" :title="$t('settings.browse')">{{ $t('settings.browse') }}</button>
-              <button class="env-path-btn save" @click="saveExecutablePath" :title="$t('common.save')">{{ $t('common.save') }}</button>
-            </div>
-          </template>
-          <template v-else>
-            <span class="env-item err">{{ $t('settings.detectFailed') }}</span>
-            <button class="env-refresh-btn" @click="checkEnvironment" :title="$t('settings.redetect')">↻</button>
-          </template>
-        </div>
+        <CliEnvironmentSetting
+          ref="environmentSettingRef"
+          :profile="environmentProfile"
+          :confirm="confirmEnvironmentAction"
+        />
 
         <!-- 登录状态（In-App Login 一等特性） -->
         <div class="theme-row cb-login-row">
@@ -226,6 +167,8 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import ConfirmDialog from '../../agentCommon/components/ConfirmDialog.vue'
+import CliEnvironmentSetting from '../../agentCommon/components/CliEnvironmentSetting.vue'
+import { codeBuddyPanelProfile } from '../panelProfile.mjs'
 import {
   isPortPreviewCurrent,
   resolvePortCommitSource,
@@ -242,145 +185,18 @@ import {
 
 const { t } = useI18n()
 const confirmDialogRef = ref(null)
+const environmentSettingRef = ref(null)
+const environmentProfile = codeBuddyPanelProfile.settings.environment
+const confirmEnvironmentAction = options => confirmDialogRef.value?.open(options)
 
 defineProps({ embedded: { type: Boolean, default: false } })
 const emit = defineEmits(['providerActivated'])
 
-/** e.g. "codebuddy 2.185.0" → "2.185.0" */
-function extractVersion(raw) {
-  if (!raw) return ''
-  const parts = String(raw).trim().split(/\s+/)
-  const verToken = parts.find(p => /^v?\d/.test(p)) || parts[0] || ''
-  return verToken.replace(/^v/, '').trim()
-}
-
 const showSettings = ref(false)
-const envStatus = ref(null)
-const envChecking = ref(false)
-const envInstalling = ref(false)
-const envCheckingUpdate = ref(false)
-const envUpdateAvailable = ref(false)
-const envLatestVersion = ref('')
-const customExePath = ref('')
-const envInitialized = ref(false)
-
-async function checkEnvironment(force = false) {
-  envInitialized.value = true
-  envChecking.value = true
-  try {
-    const res = await window.electronAPI?.codebuddyCheckEnvironment?.(force === true)
-    envStatus.value = res || null
-    customExePath.value = envStatus.value?.codebuddy?.path || await window.electronAPI?.codebuddyGetExecutablePath?.() || ''
-  } catch (_) {
-    envStatus.value = { node: { installed: false, version: null, compatible: false }, npm: { installed: false, version: null }, codebuddy: { installed: false, path: null } }
-  } finally { envChecking.value = false }
-}
-
-async function browseExecutable() {
-  const p = await window.electronAPI?.codebuddyBrowseExecutable?.()
-  if (p) {
-    customExePath.value = p
-    await window.electronAPI?.codebuddySetExecutablePath?.(p)
-    await checkEnvironment(true)
-  }
-}
-
-async function saveExecutablePath() {
-  await window.electronAPI?.codebuddySetExecutablePath?.(customExePath.value)
-  await checkEnvironment(true)
-}
-
-async function installCodebuddy() {
-  envInstalling.value = true
-  try {
-    const result = await window.electronAPI?.codebuddyInstallCli?.()
-    if (result?.success) {
-      await checkEnvironment(true)
-      if (result.version && envStatus.value?.codebuddy) {
-        envStatus.value.codebuddy.version = result.version
-      }
-      const ver = envStatus.value?.codebuddy?.version
-      const installedPath = result?.path || envStatus.value?.codebuddy?.path || ''
-      if (ver && installedPath) {
-        ElMessage.success(`${t('settings.codebuddyInstallSuccess', { version: extractVersion(ver) })}\n${t('agent.path')}${installedPath}`)
-      } else if (ver) {
-        ElMessage.success(t('settings.codebuddyInstallSuccess', { version: extractVersion(ver) }))
-      } else {
-        ElMessage.success(t('settings.codebuddyInstallSuccessRefresh'))
-      }
-    } else {
-      ElMessage.error(result?.message || t('system.installFail'))
-    }
-  } catch (e) {
-    ElMessage.error(t('settings.installFailed') + (e?.message || e))
-  } finally { envInstalling.value = false }
-}
-
-async function checkForUpdate() {
-  envCheckingUpdate.value = true
-  try {
-    const env = await window.electronAPI?.codebuddyCheckEnvironment?.(true)
-    if (!env?.codebuddy?.installed || !env?.codebuddy?.version) {
-      ElMessage.warning(t('agent.cbInstallFirst'))
-      return
-    }
-    const res = await window.electronAPI?.codebuddyCheckLatestVersion?.()
-    if (!res?.ok || !res.version) {
-      ElMessage.error(t('system.versionCheckFail') + ': ' + (res?.error || ''))
-      return
-    }
-    const localVer = extractVersion(env.codebuddy.version)
-    const latestVer = res.version
-    if (localVer === latestVer) {
-      ElMessage.success(t('system.alreadyLatest', { version: latestVer }))
-      envUpdateAvailable.value = false
-    } else {
-      envUpdateAvailable.value = true
-      envLatestVersion.value = latestVer
-      const ok = await confirmDialogRef.value?.open({
-        message: t('settings.codebuddyNewVersionMsg', { latest: latestVer, local: localVer }),
-        okText: t('settings.updateNow'),
-        cancelText: t('settings.later'),
-      })
-      if (ok) {
-        envInstalling.value = true
-        try {
-          const result = await window.electronAPI?.codebuddyInstallCli?.()
-          if (result?.success) {
-            await checkEnvironment(true)
-            if (result.version && envStatus.value?.codebuddy) {
-              envStatus.value.codebuddy.version = result.version
-            }
-            envUpdateAvailable.value = false
-            envLatestVersion.value = ''
-            const newVer = envStatus.value?.codebuddy?.version
-            ElMessage.success(newVer
-              ? t('settings.codebuddyUpdatedTo', { version: extractVersion(newVer) })
-              : t('settings.codebuddyUpdateCompleteRefresh'))
-          } else {
-            ElMessage.error(t('settings.updateFailed') + (result?.message || t('system.unknownError')))
-          }
-        } finally {
-          envInstalling.value = false
-        }
-      }
-    }
-  } catch (e) {
-    ElMessage.error(t('settings.checkUpdateFailed') + (e?.message || e))
-  } finally {
-    envCheckingUpdate.value = false
-  }
-}
-
-function openNodeJsDownload() {
-  window.electronAPI?.openExternalWindow?.('https://nodejs.org')
-}
 
 function openSettings() {
   showSettings.value = true
-  if (!envInitialized.value) {
-    checkEnvironment()
-  }
+  environmentSettingRef.value?.open()
   void loadApiConfig()
   void loadModels()
   void refreshLoginStatus()
