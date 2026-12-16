@@ -333,6 +333,35 @@ test('官方 transcript 标题与首页 usage 复用 P1 归一', () => {
   }
 })
 
+test('homeMetrics 真扫描官方 brain 并纳入今日与趋势汇总', async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-home-metrics-'))
+  const { getAntigravityTranscriptPath } = require('../packages/agent/electron/antigravity/historyReader')
+  const homeMetrics = require('../packages/agent/electron/homeMetrics')
+  t.mock.method(os, 'homedir', () => home)
+  homeMetrics.__test__.resetDateScanStateForTest()
+  try {
+    const transcript = getAntigravityTranscriptPath('metrics-session')
+    fs.mkdirSync(path.dirname(transcript), { recursive: true })
+    fs.writeFileSync(transcript, `${JSON.stringify({
+      type: 'PLANNER_RESPONSE', created_at: new Date().toISOString(),
+      input_tokens: 10, cache_creation_tokens: 3, cache_read_tokens: 8, output_tokens: 2,
+    })}\n`)
+    const stats = await homeMetrics.getTodayStats()
+    assert.deepEqual(stats.antigravity, {
+      inputTokens: 13, outputTokens: 2, cacheReadTokens: 8, cacheCreationTokens: 3,
+      costUsd: 0, sessionCount: 1,
+    })
+    const [today] = await homeMetrics.getTokenTrend(1)
+    assert.equal(today.antigravityInput, 13)
+    assert.equal(today.antigravityOutput, 2)
+    assert.equal(today.antigravityCacheRead, 8)
+    assert.equal(today.antigravityCacheCreation, 3)
+  } finally {
+    homeMetrics.__test__.resetDateScanStateForTest()
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('sessionIndex 与 homeMetrics 声明覆盖统一 Tab 和官方 transcript 布局', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-panel-'))
   try {
