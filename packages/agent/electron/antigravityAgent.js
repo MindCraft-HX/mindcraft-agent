@@ -34,6 +34,7 @@ const { createAntigravityPanelStateStore } = require('./antigravity/panelState')
 const { ANTIGRAVITY_CHANNELS } = require('./antigravity/channels')
 const { defaultAntigravityRuntimeConfig } = require('./antigravity/runtimeConfig')
 const { maskSecret } = require('./antigravity/secretMask')
+const { fetchAntigravityLatestVersion, installAntigravityCli } = require('./antigravity/release')
 
 const RUN_FINALIZE_LIMIT_MS = 2500
 const PERMISSION_TIMEOUT_MS = 30000
@@ -645,6 +646,8 @@ function createAntigravityAgent({
       channels: {
         checkEnvironment: ANTIGRAVITY_CHANNELS.CHECK_ENVIRONMENT,
         browseExecutable: ANTIGRAVITY_CHANNELS.BROWSE_EXECUTABLE,
+        selectDirectory: ANTIGRAVITY_CHANNELS.SELECT_DIRECTORY,
+        checkLatestVersion: ANTIGRAVITY_CHANNELS.CHECK_LATEST_VERSION,
       },
       resultKey: 'antigravity',
       findGlobalPath: findGlobalAntigravityPath,
@@ -657,6 +660,10 @@ function createAntigravityAgent({
       setInstalling: setInstallingAntigravity,
       hasActiveRuns: () => listActiveRuns().length > 0,
       getCapabilities,
+      fetchLatestVersion: fetchAntigravityLatestVersion,
+      mapLatestVersionError(result, translate) {
+        return result.reason === 'timeout' ? translate('antigravity.versionCheckTimeout') : result.error
+      },
       lt,
       getFullEnv: getFullEnvImpl,
     })
@@ -665,6 +672,32 @@ function createAntigravityAgent({
       runtimeConfig.conf.set('antigravityExecutablePath', String(executable || '').trim())
       clearGlobalAntigravityPathCache()
       return { ok: true }
+    })
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.INSTALL_CLI, async () => {
+      if (isInstallingAntigravity()) return { success: false, message: lt('install.inProgress') }
+      if (listActiveRuns().length) return { success: false, message: lt('antigravity.activeRunsInstall') }
+      setInstallingAntigravity(true)
+      try {
+        await settleWithin(manager.closeAll(), finalizeLimitMs)
+        const result = await installAntigravityCli({
+          stagingDir: path.join(userDataDir(), 'antigravity', 'staging'),
+        })
+        clearGlobalAntigravityPathCache()
+        return result
+      } catch (error) {
+        return { success: false, message: maskSecret(error?.message || String(error), '') }
+      } finally {
+        setInstallingAntigravity(false)
+      }
+    })
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.DELETE_SESSION, async (_, payload = {}) => {
+      const cliSessionId = String(payload.cliSessionId || '').trim()
+      const filePath = String(payload.filePath || '') || getAntigravityTranscriptPath(cliSessionId)
+      if (!cliSessionId && !filePath) return { ok: true }
+      const deleted = await deleteSessionArtifacts(filePath)
+      return deleted
+        ? { ok: true }
+        : { ok: false, error: lt('antigravity.deleteFailed') }
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.GET_API_CONFIG, () => runtimeConfig.readPublicConfig())
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SET_API_CONFIG, async (_, patch = {}) => {

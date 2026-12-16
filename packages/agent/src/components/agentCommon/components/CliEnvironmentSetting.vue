@@ -33,12 +33,12 @@
         <span v-if="envUpdateAvailable" class="env-update-badge">{{ $t('settings.newVersion') }}</span>
         <button v-if="profile.supportsInstall && !cli?.installed"
           class="env-install-btn"
-          :disabled="envInstalling || !envStatus.npm?.installed || !envStatus.node?.compatible"
+          :disabled="envInstalling || (profile.requiresNode !== false && (!envStatus.npm?.installed || !envStatus.node?.compatible))"
           @click="installCli"
-          :title="!envStatus.node?.compatible ? $t('settings.needNodeHint') : !envStatus.npm?.installed ? $t('settings.needNpmHint') : ''"
+          :title="profile.requiresNode !== false && !envStatus.node?.compatible ? $t('settings.needNodeHint') : (profile.requiresNode !== false && !envStatus.npm?.installed ? $t('settings.needNpmHint') : '')"
         >{{ envInstalling ? $t('settings.installing') : $t('settings.oneClickInstall') }}</button>
-        <span v-if="profile.supportsInstall && !cli?.installed && !envStatus.node?.compatible" class="env-hint-inline">{{ $t('settings.needNodeHint') }}</span>
-        <span v-else-if="profile.supportsInstall && !cli?.installed && !envStatus.npm?.installed" class="env-hint-inline">{{ $t('settings.needNpmHint') }}</span>
+        <span v-if="profile.requiresNode !== false && profile.supportsInstall && !cli?.installed && !envStatus.node?.compatible" class="env-hint-inline">{{ $t('settings.needNodeHint') }}</span>
+        <span v-else-if="profile.requiresNode !== false && profile.supportsInstall && !cli?.installed && !envStatus.npm?.installed" class="env-hint-inline">{{ $t('settings.needNpmHint') }}</span>
         <button class="env-refresh-btn" @click="checkEnvironment(true)" :title="$t('settings.redetect')">↻</button>
       </div>
       <div v-if="profile.i18n.note" class="env-path-hint cli-note">{{ $t(profile.i18n.note) }}</div>
