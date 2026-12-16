@@ -127,6 +127,9 @@ export function createAgentStreamComposable({
             ...previewState,
           }),
           ...(isNew ? {} : previewState),
+          ...(item.aggregated_output !== undefined ? {
+            toolResultContent: item.aggregated_output || '',
+          } : {}),
           status: normalizeToolStatus(item.status, isFinal),
           text: JSON.stringify(args, null, 2),
         }

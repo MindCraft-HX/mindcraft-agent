@@ -150,15 +150,26 @@
             <button v-if="profile.capabilities.images" class="cb-toolbar-btn" :disabled="!activeProject?.cwdLocked || !activeTab" :title="$t('agent.addImage')" @click="addImageClick">
               <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M14.002 13a2 2 0 01-2 2h-10a2 2 0 01-2-2V5A2 2 0 012 3h10a2 2 0 012 2v8zm-1.5-8.5h-9a.5.5 0 00-.5.5v6.4l1.8-1.8a.5.5 0 01.7 0l2 2 2.7-3.6a.5.5 0 01.8 0l2.5 3.3V5a.5.5 0 00-.5-.5zM5.5 7a1.5 1.5 0 113 0 1.5 1.5 0 01-3 0z"/></svg>
             </button>
+            <select
+              v-if="availableModelOptions.length"
+              class="cb-model-select"
+              :value="runtimeModelValue"
+              :aria-label="$t('agent.model')"
+              @change="setModel($event.target.value)"
+            >
+              <option v-for="option in availableModelOptions" :key="option.id" :value="option.id">
+                {{ option.name || option.id }}
+              </option>
+            </select>
             <div class="cb-runmode" :title="$t('agent.runModeHint')">
               <button
-                v-for="mode in profile.runModes"
+                v-for="mode in availableRunModes"
                 :key="mode.id"
                 type="button"
                 class="cb-runmode-btn"
                 :class="{ active: resolveRunMode(profile, activeTab?.runMode).id === mode.id }"
                 @click="setRunMode(mode.id)"
-              >{{ mode.labelKey ? $t(mode.labelKey) : mode.id }}</button>
+              >{{ mode.labelKey ? $t(mode.labelKey) : (mode.name || mode.id) }}</button>
             </div>
             <div v-if="availableEffortOptions.length" class="cb-runmode">
               <button
@@ -168,7 +179,7 @@
                 class="cb-runmode-btn"
                 :class="{ active: activeTab?.effort === option.id }"
                 @click="setEffort(option.id)"
-              >{{ option.labelKey ? $t(option.labelKey) : option.id }}</button>
+              >{{ option.labelKey ? $t(option.labelKey) : (option.name || option.id) }}</button>
             </div>
           </div>
           <input ref="fileInputRef" type="file" multiple style="display:none" @change="onFileSelect" />
@@ -305,13 +316,18 @@ const themeClass = computed(() => `cc-theme-${themeStore.theme}`)
 const router = useRouter()
 const { t } = useI18n()
 
-// 默认模型（运行时 conf；AGENT_QUERY 主进程亦会兜底）
+// 默认模型/模式/effort（运行时 conf；AGENT_QUERY 主进程亦会兜底）
 const defaultModel = ref('')
+const providerDefaults = ref({})
 async function loadModelDefaults() {
   try {
-    const model = await invoke('getModel') || ''
-    defaultModel.value = String(model || '').trim()
+    const defaults = profile.loadDefaults
+      ? await profile.loadDefaults({ invoke })
+      : { model: await invoke('getModel') || '' }
+    providerDefaults.value = defaults && typeof defaults === 'object' ? defaults : {}
+    defaultModel.value = String(providerDefaults.value.model || '').trim()
   } catch (_) {
+    providerDefaults.value = {}
     defaultModel.value = ''
   }
 }
@@ -551,8 +567,8 @@ function createNewChat() {
     thinking: false, messages: [], currentAssistantId: null,
     metrics: null,
     model: defaultModel.value || null,
-    runMode: profile.defaultRunMode,
-    effort: profile.effort.default || null,
+    runMode: providerDefaults.value.runMode || profile.defaultRunMode,
+    effort: providerDefaults.value.thoughtLevel || providerDefaults.value.effort || profile.effort.default || null,
     _thinkingStart: null,
     _awaitingDone: false,
     cliSessionId: '', filePath: '',
@@ -573,8 +589,8 @@ function makeRestoredChat(c, messages) {
     thinking: false, messages: msgs, currentAssistantId: null,
     metrics: runtime.sanitizePersistedMetrics(c.metrics),
     model: c.model || c.metrics?.model || null,
-    runMode: resolveRunMode(profile, c.runMode).id,
-    effort: c.effort || profile.effort.default || null,
+    runMode: resolveRunMode(profile, c.runMode || providerDefaults.value.runMode).id,
+    effort: c.effort || providerDefaults.value.thoughtLevel || providerDefaults.value.effort || profile.effort.default || null,
     _thinkingStart: c._thinkingStart || null,
     // 冷启动恢复不延续 turn lock（异常退出防死锁，与 codex 同规则）
     _awaitingDone: false,
@@ -1110,7 +1126,7 @@ function selectDir(project) {
   const p = project || activeProject.value
   if (!p) return
   const id = p.id
-  Promise.resolve(invoke('selectDirectory')).then(async dir => {
+  Promise.resolve(invoke('selectDirectory', profile.selectDirectoryArgs)).then(async dir => {
     if (!dir) return
     const proj = projects.value.find(pp => pp.id === id)
     if (!proj) return
@@ -1138,15 +1154,18 @@ function openSettings() {
 async function handleProviderActivated() {
   await loadModelDefaults()
   const nextModel = String(defaultModel.value || '').trim()
-  // 面板没有按会话选模型的入口：tab.model 只是「当前默认模型」的缓存，设置变更后
-  // 所有会话跟着走。之前只在为空时填充——改了默认模型（或移植渠道后模型 ID 变了），
+  // 未开启 sessionModel 的面板只有默认模型：设置变更后同步到现有会话。
+  // 之前只在为空时填充——改了默认模型（或移植渠道后模型 ID 变了），
   // 已有会话仍把旧模型 ID 当 modelOverride 发给主进程（上线前审查 P2-1 / E7）
-  for (const project of projects.value) {
-    for (const chat of project?.chats || []) {
-      // 运行中的会话不动：本轮用的还是旧模型，结束后由下一次发送按默认模型对齐
-      if (!chat || chat.thinking || chat._awaitingDone) continue
-      chat.model = nextModel || null
-      if (nextModel && chat.metrics) chat.metrics = { ...(chat.metrics || {}), model: nextModel }
+  // sessionModel 提供者允许每个会话独立选模型；设置默认模型只影响之后的新会话。
+  if (!profile.capabilities.sessionModel) {
+    for (const project of projects.value) {
+      for (const chat of project?.chats || []) {
+        // 运行中的会话不动：本轮用的还是旧模型，结束后由下一次发送按默认模型对齐
+        if (!chat || chat.thinking || chat._awaitingDone) continue
+        chat.model = nextModel || null
+        if (nextModel && chat.metrics) chat.metrics = { ...(chat.metrics || {}), model: nextModel }
+      }
     }
   }
   const tab = activeTab.value
@@ -1390,11 +1409,29 @@ async function onOrchestratorPanelJump(row) {
   }
 }
 
-// ── run mode / effort：档位集合只来自当前 profile ──
+// ── run mode / model / effort：静态声明与 ACP 运行时声明互不兜底 ──
 const availableEffortOptions = computed(() => resolveEffortOptions(
   profile,
   profile.getEffortRuntime?.({ tab: activeTab.value }) || {},
 ))
+const modelRuntime = computed(() => profile.getModelRuntime?.({ tab: activeTab.value }) || {})
+const availableModelOptions = computed(() => (modelRuntime.value.options || []).map(option => (
+  typeof option === 'string' ? { id: option } : option
+)))
+const runtimeModelValue = computed(() => modelRuntime.value.currentValue || activeTab.value?.model || '')
+const availableRunModes = computed(() => {
+  if (!profile.getRunModeRuntime) return profile.runModes
+  const runtime = profile.getRunModeRuntime({ tab: activeTab.value }) || {}
+  return (runtime.options || []).map(option => typeof option === 'string' ? { id: option } : option)
+})
+function setModel(model) {
+  const tab = activeTab.value
+  if (!tab || !availableModelOptions.value.some(option => option.id === model)) return
+  if (tab.model === model) return
+  tab.model = model
+  profile.onModelChange?.({ tab, model, invoke })
+  saveHistory()
+}
 function setRunMode(mode) {
   const tab = activeTab.value
   if (!tab) return
@@ -1432,8 +1469,11 @@ async function sendMessage(textOverride = null, targetTab = null) {
   // 兼容旧数据：缺字段发送前补齐
   if (!tab.runMode) tab.runMode = profile.defaultRunMode
   // 发送前与当前默认模型对齐（设置页改过默认模型 / 移植过渠道时正处于运行中的会话，
-  // 没赶上 handleProviderActivated 的批量更新，在这里补上）；默认模型为空时不动
-  if (defaultModel.value) tab.model = defaultModel.value
+  // 没赶上 handleProviderActivated 的批量更新，在这里补上）；默认模型为空时不动。
+  // sessionModel 提供者保留用户在当前会话里显式选择的运行时模型。
+  if (!profile.capabilities.sessionModel) {
+    if (defaultModel.value) tab.model = defaultModel.value
+  }
 
   // resume 绑定由 provider 主进程维护，渲染端无额外 claim。
   if (runtime.isTurnLocked(tab)) {
@@ -1899,7 +1939,8 @@ onMounted(async () => {
     if (shouldPlay) playDoneSound()
   })
 
-  Promise.resolve(invoke('getModel')).then(m => {
+  Promise.resolve(loadModelDefaults()).then(() => {
+    const m = defaultModel.value
     if (!m) return
     defaultModel.value = String(m || '').trim()
     const tab = activeTab.value
@@ -2128,9 +2169,9 @@ onUnmounted(() => {
 .abort-btn:hover { background: var(--cc-primary-hover); }
 .abort-btn:active { transform: scale(0.96); }
 
-/* CLI 工具栏：图片 + run mode / effort（按 profile 能力渲染） */
+/* CLI 工具栏：图片 + model / run mode / effort（按 profile 能力渲染） */
 .cb-toolbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   padding: 0 2px 2px;
 }
 .cb-toolbar-btn {
@@ -2149,6 +2190,11 @@ onUnmounted(() => {
   border: none; background: transparent; color: var(--cc-text-muted);
   font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 6px; cursor: pointer;
   transition: background 0.12s, color 0.12s;
+}
+.cb-model-select {
+  min-width: 0; max-width: 230px; padding: 4px 8px; border-radius: 7px;
+  border: 1px solid var(--cc-border); background: var(--cc-bg-secondary);
+  color: var(--cc-text-muted); font-size: 11px; font-weight: 600; outline: none;
 }
 .cb-runmode-btn:hover { color: var(--cc-text); }
 .cb-runmode-btn.active {
