@@ -14,7 +14,7 @@ function fakeSession() {
   return {
     sessionId: '11111111-1111-4111-8111-111111111111',
     models: { currentModelId: 'model-a-low', availableModels: [{ modelId: 'model-a-low', name: 'A low' }, { modelId: 'model-b-high', name: 'B high' }] },
-    modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'plan' }] },
+    modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] },
     configOptions: [
       { id: 'model', currentValue: 'model-a', options: [{ value: 'model-a' }, { value: 'model-b' }] },
       { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'future-ultra' }] },
@@ -141,6 +141,21 @@ test('transport: load replay subscription is active and models/effort are runtim
   assert.ok(client.calls.some(call => call[0] === 'mode' && call[1].modeId === 'plan'))
   assert.ok(client.calls.some(call => call[0] === 'config' && call[1].configId === 'thought_level' && call[1].value === 'future-ultra'))
   await assert.rejects(transport.applySelections({ thoughtLevel: 'hardcoded-max' }), error => error.code === 'AGY_INVALID_SELECTION')
+})
+
+test('transport: default, accept-edits and plan pass through verbatim without auto or write-policy fabrication', async () => {
+  const client = createFakeClient()
+  const transport = transportWith(client)
+  await transport.start({ cwd: '/workspace', readiness: { ready: true } })
+  for (const modeId of ['default', 'accept-edits', 'plan']) {
+    await transport.applySelections({ runMode: modeId })
+  }
+  assert.deepEqual(
+    client.calls.filter(call => call[0] === 'mode').map(call => call[1].modeId),
+    ['default', 'accept-edits', 'plan'],
+  )
+  await assert.rejects(transport.applySelections({ runMode: 'auto' }), error => error.code === 'AGY_INVALID_SELECTION')
+  assert.equal(client.calls.some(call => call[0] === 'mode' && call[1].modeId === 'auto'), false)
 })
 
 test('transport: startup watchdog settings reach the shared client and turn idle watchdog kills the tree', async () => {

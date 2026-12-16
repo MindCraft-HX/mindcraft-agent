@@ -520,9 +520,11 @@ UI 语义固定：`in = regular input + cache creation`，`out`，`cache`，`con
 
 | MindCraft run_mode | agy 行为 | UI 说明 |
 |---|---|---|
-| `default` | 文件写入、命令执行等按权限规则请求确认 | 权限请求允许后执行；拒绝后工具 `failed`，回合仍可 `end_turn` |
-| `accept-edits` | 自动批准工作区文件编辑，命令仍按策略处理 | 模式存在已由 ACP 返回确认；完整行为仍列未验证项 |
-| `plan` | 先规划；实测可含需要批准的只读侦察工具 | 计划输出就是普通 `agent_message_chunk` 文本，没有专门 `plan` 通知 |
+| `default` | 模式描述为按权限设置询问；2026-12-16 的 ACP workspace `write_file` 实测未发请求便直接落盘 | 只在 agy 实际发出 `request_permission` 时显示权限卡；直接落盘不记为“用户确认通过” |
+| `accept-edits` | 自动批准工作区文件编辑，命令仍按策略处理 | 本次实测 workspace 写入同样直接完成；命令请求仍须交给用户 |
+| `plan` | 先规划；ACP `current_mode_update=plan` 已透传，但本次上游仍允许 `write_file` 直接完成 | 不把 plan 当成只读强制执行边界，也不把 plan 伪装成 default |
+
+**2026-12-16 写权限语义复核**：在不经过 MindCraft 的真实 ACP 探针中，initial default、重复 `set_mode(default)`、`accept-edits` 的 workspace `write_file` 均为 `in_progress → completed`，没有 pending / `session/request_permission` 且文件真实创建；`plan` 有真实 `current_mode_update=plan`，但在该上游环境中也直接写入。官方 `permissions.md` 同时说明 active project 内读写可免提示、`write_file` 为 “Ask (Auto-allowed in workspace)”；CLI settings 又描述 default 的 interactive diff review，因此不能仅凭模式文案推断 ACP 一定请求写确认。P0 原始录制 `raw/phase2/b1-tools-permissions/acp.io.jsonl` 也证明另一工作区/权限上下文里 default `write_file` 可以真实发出请求。结论是 MindCraft 必须原样透传模式并处理**实际到达**的请求，不能在工具执行后伪造权限卡，也不能把 workspace 自动编辑或 plan 直接写入夸大为写权限确认通过；非工作区、ask/deny 规则等场景仍由上游权限规则决定。
 
 **权限请求只有两项**：`allow (allow_once)` 与 `deny (reject_once)`，没有 `allow_always` / `reject_always`。客户端应答形态为 `result:{outcome:{outcome:'selected',optionId:'allow'|'deny'}}`。未决时 turn 挂起，但其它 ACP 方法仍可应答；transport 必须保证无 UI 时也能默认拒绝，不能让会话永久等待。
 

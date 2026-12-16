@@ -173,6 +173,8 @@ test('agent: default callback permission is answered through IPC; cancel resolve
   await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission', cwd: process.cwd(), prompt: 'write' })
   const permission = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission')
   assert.ok(permission)
+  assert.equal(permission.payload.request.toolCall.name, 'write_file', 'an upstream write request still reaches the UI callback in default mode')
+  assert.equal(h.manager.get('antigravity-session-permission').selections[0].runMode, 'default')
   assert.equal(h.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_DONE && item.payload.sessionId === 'antigravity-session-permission'), false, 'default write remains pending until the user chooses')
   const response = await h.invoke(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, { sessionId: 'antigravity-session-permission', requestId: 'req-1', optionId: 'allow' })
   assert.equal(response.ok, true)
