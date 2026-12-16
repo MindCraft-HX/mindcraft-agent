@@ -15,6 +15,7 @@ module.exports = {
   AGENT_MESSAGE: { api: 'onAntigravityAgentMessage', kind: 'on' },
   AGENT_METRICS: { api: 'onAntigravityAgentMetrics', kind: 'on' },
   AGENT_DONE: { api: 'onAntigravityAgentDone', kind: 'on' },
+  ORCHESTRATE_ENSURE_SESSION: { api: 'onAntigravityOrchestrateEnsureSession', kind: 'on' },
   PERMISSION_REQUEST: { api: 'onAntigravityPermissionRequest', kind: 'on' },
   RESPOND_PERMISSION: { api: 'antigravityRespondPermission' },
   GET_SESSION_CAPABILITIES: { api: 'antigravityGetSessionCapabilities' },

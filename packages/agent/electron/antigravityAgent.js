@@ -22,9 +22,11 @@ const {
 } = require('./antigravity/environment')
 const { getAntigravityCapabilities, probeAntigravityLoginStatus } = require('./antigravity/cliCapabilities')
 const { checkAntigravityReadiness } = require('./antigravity/readiness')
-const { AntigravityTransportManager, publicTransportError } = require('./antigravity/acpTransport')
+const { AntigravityTransportManager, publicTransportError, buildAntigravityAcpEnv } = require('./antigravity/acpTransport')
+const { createCliExecutor } = require('./shared/cliExecutor')
 const { createAcpSessionTransformer, permissionRequestToEvent } = require('./antigravity/acpSessionTransform')
 const {
+  getAntigravityBrainRoot,
   getAntigravityTranscriptPath,
   readAntigravityHistory,
 } = require('./antigravity/historyReader')
@@ -91,6 +93,7 @@ function createAntigravityAgent({
   nextRunId = nextRunIdFactory(),
   permissionTimeoutMs = PERMISSION_TIMEOUT_MS,
   finalizeLimitMs = RUN_FINALIZE_LIMIT_MS,
+  execFileImpl,
 } = {}) {
   const runs = new Map()
   const bindings = new Map()
@@ -229,13 +232,16 @@ function createAntigravityAgent({
     run.doneSent = true
     const cliSessionId = bindings.get(run.chatKey) || run.cliSessionId || ''
     const candidate = cliSessionId ? getAntigravityTranscriptPath(cliSessionId) : ''
-    safeSend(run.event?.sender, ANTIGRAVITY_CHANNELS.AGENT_DONE, {
+    const donePayload = {
       sessionId: run.chatKey,
       cliSessionId,
       filePath: candidate && fs.existsSync(candidate) ? candidate : '',
       reason,
       runId: run.runId,
-    })
+    }
+    safeSend(run.event?.sender, ANTIGRAVITY_CHANNELS.AGENT_DONE, donePayload)
+    // 编排等待、队列出队与完成推送共用这一 done 观察点；IPC 推送失败也不能断编排。
+    try { require('./shared/orchestrator').notifyOrchestratorTurnDone(donePayload) } catch (_) {}
   }
 
   async function executeRun(run, prepared) {
@@ -402,6 +408,220 @@ function createAntigravityAgent({
     }
   }
 
+  // —— P3 编排 dep：复用同一份 ACP 就绪判定、transport 与 run 生命周期 ——
+
+  async function scanProjectSessions(cwd) {
+    const sessions = await withEphemeralTransport(path.resolve(cwd || process.cwd()), '', transport => transport.listSessions(cwd))
+    return sessions.map(session => {
+      const cliSessionId = String(session.sessionId || session.cliSessionId || '')
+      const filePath = getAntigravityTranscriptPath(cliSessionId)
+      let fileSize = 0
+      try { fileSize = filePath ? fs.statSync(filePath).size : 0 } catch (_) {}
+      return {
+        ...session,
+        cliSessionId,
+        chatKey: `antigravity-session-${cliSessionId}`,
+        filePath,
+        fileSize,
+        resumeAllowed: true,
+      }
+    })
+  }
+
+  function getOrchestrationRuntimeState(chatKey) {
+    const run = runs.get(String(chatKey || ''))
+    if (!run) return null
+    return {
+      running: !run.streamClosed,
+      runId: run.runId,
+      resultReceived: run.doneSent === true,
+      aborted: Boolean(run.abortRequested),
+      model: run.model || '',
+    }
+  }
+
+  function getPreferredOrchestratorSender() {
+    try {
+      const { BrowserWindow } = require('electron')
+      const win = BrowserWindow.getAllWindows().find(item => !item.isDestroyed())
+      return win ? win.webContents : undefined
+    } catch (_) {
+      return undefined
+    }
+  }
+
+  const ORCHESTRATION_IMAGE_MAX_BYTES = 20 * 1024 * 1024
+
+  function loadOrchestrationImage(filePath) {
+    try {
+      const source = String(filePath || '')
+      if (!source) return { image: null, reason: 'unreadable' }
+      if (fs.statSync(source).size > ORCHESTRATION_IMAGE_MAX_BYTES) {
+        return { image: null, reason: 'too_large' }
+      }
+      const buffer = fs.readFileSync(source)
+      if (!buffer.length) return { image: null, reason: 'unreadable' }
+      const mediaType = {
+        '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+        '.gif': 'image/gif', '.webp': 'image/webp',
+      }[path.extname(source).toLowerCase()] || 'image/png'
+      return { image: { base64: buffer.toString('base64'), mediaType }, reason: '' }
+    } catch (_) {
+      return { image: null, reason: 'unreadable' }
+    }
+  }
+
+  function notifyOrchestratedLaunchFailure(sender, payload, outcome) {
+    if (!payload?.sessionId) return
+    const errorText = String(outcome?.error || outcome?.reason || 'Antigravity launch failed')
+    safeSend(sender, ANTIGRAVITY_CHANNELS.AGENT_MESSAGE, {
+      sessionId: payload.sessionId,
+      msg: { type: 'system', subtype: 'error', message: { content: [{ type: 'text', text: errorText }] } },
+    })
+    const done = {
+      sessionId: payload.sessionId,
+      cliSessionId: String(payload?._orchestration?.target?.cliSessionId || ''),
+      filePath: String(payload?._orchestration?.target?.filePath || ''),
+      reason: 'failed',
+      runId: '',
+    }
+    safeSend(sender, ANTIGRAVITY_CHANNELS.AGENT_DONE, done)
+    try { require('./shared/orchestrator').notifyOrchestratorTurnDone(done) } catch (_) {}
+  }
+
+  async function runProgrammaticQuery(payload) {
+    if (!String(payload?.cwd || '').trim()) {
+      throw new Error('编排目标缺少工作区目录（cwd）：无法确定 Antigravity 会话落盘位置，请在指挥会话所在项目内派发或显式指定目标 cwd')
+    }
+    const sender = getPreferredOrchestratorSender()
+    const target = payload?._orchestration?.target || {}
+    if (sender && payload?.sessionId) {
+      safeSend(sender, ANTIGRAVITY_CHANNELS.ORCHESTRATE_ENSURE_SESSION, {
+        cwd: payload.cwd,
+        chatKey: payload.sessionId,
+        cliSessionId: target.cliSessionId || '',
+        filePath: target.filePath || '',
+        title: target.title || '',
+      })
+      if (payload.prompt) {
+        safeSend(sender, ANTIGRAVITY_CHANNELS.AGENT_MESSAGE, {
+          sessionId: payload.sessionId,
+          msg: {
+            type: 'user',
+            _orchestrated: { by: payload?._orchestration?.by || '' },
+            message: { role: 'user', content: [{ type: 'text', text: String(payload.prompt) }] },
+          },
+        })
+      }
+    }
+    const images = Array.isArray(payload?.images) ? [...payload.images] : []
+    for (const imagePath of Array.isArray(payload?.imagePaths) ? payload.imagePaths : []) {
+      const loaded = loadOrchestrationImage(imagePath)
+      if (loaded.image) {
+        images.push(loaded.image)
+        continue
+      }
+      console.log('[antigravity-orchestrator] orchestrate-image-load-failed', {
+        path: String(imagePath).slice(0, 260), reason: loaded.reason,
+      })
+      safeSend(sender, ANTIGRAVITY_CHANNELS.AGENT_MESSAGE, {
+        sessionId: payload.sessionId,
+        msg: {
+          type: 'system', subtype: 'notice',
+          message: { content: [{ type: 'text', text: `Image attachment skipped (${loaded.reason}): ${path.basename(String(imagePath))}` }] },
+        },
+      })
+    }
+    const outcome = await handleAgentQuery({ sender }, {
+      ...payload,
+      images,
+      imagePaths: undefined,
+      cliSessionId: String(target.cliSessionId || '').trim(),
+    })
+    // 物化与 synthetic user 已发出时，preflight 拒绝必须补齐可见错误和 done，解锁目标 UI。
+    if (outcome?.accepted === false && outcome.reason !== 'session_already_running') {
+      notifyOrchestratedLaunchFailure(sender, payload, outcome)
+    }
+    return outcome
+  }
+
+  async function claimSession(chatKey, cliSessionId) {
+    const key = String(chatKey || '').trim()
+    const id = String(cliSessionId || '').trim()
+    if (!key || !id || !getAntigravityTranscriptPath(id)) return { ok: false, error: 'invalid_session_identity' }
+    bindings.set(key, id)
+    return { ok: true }
+  }
+
+  function abortSession(chatKey) {
+    const run = runs.get(String(chatKey || ''))
+    if (!run || run.streamClosed || run.finalizing || run.abortRequested) return false
+    void abortRun(run.chatKey)
+    return true
+  }
+
+  function sessionIdFromTranscriptPath(filePath) {
+    const resolved = path.resolve(String(filePath || ''))
+    const relative = path.relative(getAntigravityBrainRoot(), resolved)
+    const parts = relative.split(path.sep)
+    if (parts.length !== 4 || parts[1] !== '.system_generated' || parts[2] !== 'logs' || parts[3] !== 'transcript_full.jsonl') return ''
+    const id = parts[0]
+    return getAntigravityTranscriptPath(id) && path.normalize(getAntigravityTranscriptPath(id)) === path.normalize(resolved) ? id : ''
+  }
+
+  async function deleteSessionArtifacts(filePath) {
+    const cliSessionId = sessionIdFromTranscriptPath(filePath)
+    if (!cliSessionId) return false
+    const keys = new Set([`antigravity-session-${cliSessionId}`])
+    for (const [chatKey, boundId] of bindings) if (boundId === cliSessionId) keys.add(chatKey)
+    let db = null
+    try {
+      const { getDb } = require('./db')
+      const { findByProviderScan } = require('./sessionRepository')
+      db = await getDb({ userDataDir: userDataDir() })
+      const record = db ? findByProviderScan(db, 'antigravity', { filePath: String(filePath || ''), cliSessionId }) : null
+      if (record?.chatKey) keys.add(String(record.chatKey))
+    } catch (_) {}
+    // Windows 下先关掉长驻 ACP，再让官方 CLI 删除会话库、brain 与上传媒体。
+    for (const key of keys) {
+      const run = runs.get(key)
+      if (run && !run.streamClosed) return false
+      await settleWithin(manager.close(key), finalizeLimitMs)
+      runs.delete(key)
+      bindings.delete(key)
+      replayFingerprints.delete(key)
+      logs.delete(key)
+    }
+    const executablePath = await findExecutable()
+    if (!executablePath) return false
+    const runtime = await runtimeConfig.readRequestRuntime()
+    const execute = createCliExecutor({ findBinary: async () => executablePath, agentName: 'antigravity', execFile: execFileImpl })
+    await execute(['conversations', 'clean', cliSessionId, '--yes'], {
+      env: buildAntigravityAcpEnv(runtime, getFullEnvImpl()), timeout: 60000,
+    })
+    const { deleteSessionRecordsByProvider } = require('./sessionRegistry')
+    deleteSessionRecordsByProvider({ agent: 'antigravity', filePath: String(filePath || ''), cliSessionId }, { userDataDir: userDataDir() })
+    if (db) {
+      try {
+        const { deleteSession } = require('./sessionRepository')
+        const { persistDb } = require('./db')
+        for (const key of keys) deleteSession(db, key)
+        await persistDb()
+      } catch (_) {}
+    }
+    return true
+  }
+
+  const orchestrationDeps = {
+    listProjectSessions: scanProjectSessions,
+    runProgrammaticQuery,
+    getRuntimeState: getOrchestrationRuntimeState,
+    claimSession,
+    abortSession,
+    deleteSessionArtifacts,
+    log: (event, data) => console.log(`[antigravity-orchestrator] ${event}`, data || ''),
+  }
+
   function setupAntigravityHandlers({ ipcMain: targetIpcMain = ipcMain } = {}) {
     setAntigravityConfRef(runtimeConfig.conf)
     registerCliEnvironmentIpc(targetIpcMain, {
@@ -486,16 +706,7 @@ function createAntigravityAgent({
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SCAN_SESSIONS, async (_, { cwd = '' } = {}) => {
       try {
-        const sessions = await withEphemeralTransport(path.resolve(cwd || process.cwd()), '', transport => transport.listSessions(cwd))
-        return {
-          sessions: sessions.map(session => ({
-            ...session,
-            cliSessionId: session.sessionId,
-            chatKey: `antigravity-session-${session.sessionId}`,
-            filePath: getAntigravityTranscriptPath(session.sessionId),
-            resumeAllowed: true,
-          })),
-        }
+        return { sessions: await scanProjectSessions(cwd) }
       } catch (error) { return { sessions: [], error: maskSecret(error.message, '') } }
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.GET_SESSION, async (_, payload = {}) => {
@@ -543,6 +754,7 @@ function createAntigravityAgent({
     abortRun,
     listActiveRuns,
     prepareRuntime,
+    orchestrationDeps,
     __state: { runs, bindings, pendingPermissions, replayFingerprints, logs, manager },
   }
 }
@@ -557,5 +769,6 @@ module.exports = {
   handleAntigravityAgentQuery: defaultAgent.handleAgentQuery,
   abortAntigravityRun: defaultAgent.abortRun,
   listActiveAntigravityRuns: defaultAgent.listActiveRuns,
+  getAntigravityOrchestrationDeps: () => defaultAgent.orchestrationDeps,
   __test__: defaultAgent.__state,
 }

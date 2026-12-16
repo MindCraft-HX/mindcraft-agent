@@ -40,7 +40,42 @@ module.exports = registerProvider({
   title: {
     extractTextFromRow: row => row?.type === 'PLANNER_RESPONSE' && typeof row.content === 'string' ? row.content : '',
   },
-  // P3 才声明 orchestration/sessionIndex/homeMetrics，避免提前把 P1 会话暴露给横向链路。
+  orchestration: {
+    legacyFallback: false,
+    fallbackScope: 'all',
+    createPrefix: 'session-orch-ag-',
+    startupWindowMs: 8000,
+    launchResult: 'accepted',
+    runMode: {
+      values: ['default', 'accept-edits', 'plan'],
+      default: 'default',
+      descriptions: {
+        default: '按会话权限策略确认写入与命令',
+        'accept-edits': '自动接受工作区文件修改',
+        plan: '先规划，不直接执行修改',
+      },
+    },
+    supportsInterrupt: false,
+    interruptUnsupportedReason: 'ACP session/prompt 单轮串行，运行中的会话拒绝新输入（session_already_running）',
+    label: 'Antigravity 会话',
+    displayName: 'Antigravity',
+    deps: () => require('../antigravityAgent').getAntigravityOrchestrationDeps(),
+  },
+  sessionIndex: {
+    panelStateFile: userDataDir => require('../antigravity/panelState')
+      .getAntigravityPanelStatePath(userDataDir || require('../userDataPath').getMindCraftUserDataDir()),
+  },
+  homeMetrics: {
+    transcript: {
+      root: () => require('../antigravity/historyReader').getAntigravityBrainRoot(),
+      depth: 3,
+      scanMode: 'tail',
+      isUsageCandidate: (buf, s, e) => buf.includes('"PLANNER_RESPONSE"', s) && buf.includes('"input_tokens"', s),
+      readUsageRow: row => require('../antigravity/usageNormalizer').readAntigravityTranscriptUsage(row),
+    },
+    trend: { includeCacheCreation: true },
+    estimateCost: () => 0,
+  },
   setupHandlers: () => require('../antigravityAgent').setupAntigravityHandlers(),
   resetRuntime: reason => require('../antigravityAgent').resetAntigravityRuntime(reason),
 })
