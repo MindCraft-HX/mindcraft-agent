@@ -134,7 +134,7 @@ import { useRoute } from 'vue-router'
 import { useClaudeThemeStore } from '../../stores/claudeTheme.js'
 import SharedSettings from './SharedSettings.vue'
 import { normalizeRequestedAgent, pickInitialCodeHubTab } from './agentRoutePreference.mjs'
-import { resolveCodeHubSyncedTabId } from './activeTabSync.mjs'
+import { readCodeHubPanelActiveProjectId, resolveCodeHubSyncedTabId } from './activeTabSync.mjs'
 import { orderCodeHubTabs, reconcileCodeHubTabOrder } from './tabOrder.mjs'
 import { useSessionIndex } from './useSessionIndex.mjs'
 import { shouldAutoShowAgentPicker } from './agentPickerPrompt.mjs'
@@ -181,7 +181,7 @@ function tabDebugSnapshot(extra = {}) {
     return [key, {
       hasPanel: Boolean(panel),
       ready: isPanelReady(panel),
-      activeProjectId: panel?.activeProjectId?.value || null,
+      activeProjectId: readCodeHubPanelActiveProjectId(panel),
       projectTabs: Array.isArray(panel?.projectTabData) ? panel.projectTabData.length : null,
     }]
   }))
@@ -672,7 +672,7 @@ watchEffect(() => {
 
   const agentType = activeAgent.value
   const panel = getPanel(agentType)
-  const activeProjectId = panel?.activeProjectId?.value || null
+  const activeProjectId = readCodeHubPanelActiveProjectId(panel)
   const syncedTabId = resolveCodeHubSyncedTabId({
     tabs: unifiedTabs.value,
     agentType,

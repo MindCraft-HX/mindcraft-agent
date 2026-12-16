@@ -113,6 +113,19 @@ test('Claude renderer provider refresh never aborts the newly activated runtime'
   )
 })
 
+test('Claude activation rechecks runtime auth so missing and valid providers update promptly', () => {
+  const source = fs.readFileSync(
+    new URL('../packages/agent/src/components/claudeCode/index.vue', import.meta.url),
+    'utf8',
+  )
+  const start = source.indexOf('async function handleProviderActivated()')
+  const end = source.indexOf('\nfunction onMindCraftProviderActivated', start)
+  const body = source.slice(start, end)
+  assert.ok(start >= 0 && end > start, 'handleProviderActivated must remain inspectable')
+  assert.match(body, /await checkFirstTimeSetup\(\)/,
+    'shared settings and direct activation both reach this handler; it must refresh runtimeAuthStatus warnings')
+})
+
 // ---------------------------------------------------------------------------
 // 上线前审查 S1/S2：codeBuddy 面板复用 codeX 的 HistorySidebar 与全局高亮样式
 // ---------------------------------------------------------------------------

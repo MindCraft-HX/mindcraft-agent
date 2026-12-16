@@ -3383,6 +3383,7 @@ async function handleProviderActivated() {
     pushTabMessage(tab,{ id: nextMsgId(), role: 'system', text: t('agent.switchedApi') })
   }
   saveHistory()
+  await checkFirstTimeSetup()
 }
 
 function onMindCraftProviderActivated(event) {

@@ -1,3 +1,8 @@
+export function readCodeHubPanelActiveProjectId(panel) {
+  const exposed = panel?.activeProjectId
+  return exposed?.value ?? exposed ?? null
+}
+
 export function resolveCodeHubSyncedTabId({
   tabs,
   agentType,
