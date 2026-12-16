@@ -233,6 +233,65 @@ module.exports = registerProvider({
       getDateMap: 'getCodexDateMap',
     },
   },
+  // 配置导入导出（H10/H11）：CC Switch 的 auth + TOML 形态只在本注册项解释。
+  importExport: {
+    ccSwitchType: 'codex',
+    fromProviderRow: ({ settings, meta }) => {
+      const auth = settings.auth || {}
+      const apiKey = auth.OPENAI_API_KEY || Object.values(auth).find((v) => typeof v === 'string' && v.length > 0) || ''
+      let baseUrl = ''
+      let model = ''
+      let reasoningEffort = ''
+      let contextWindow = 0
+      let apiFormat = ''
+      const configStr = settings.config || ''
+      if (configStr) {
+        let modelProvider = ''
+        for (const rawLine of configStr.split('\n')) {
+          const line = rawLine.trim()
+          if (!line || line.startsWith('#')) continue
+          const sectionMatch = line.match(/^\[model_providers\.(\w+)\]/i)
+          if (sectionMatch) {
+            modelProvider = sectionMatch[1]
+            continue
+          }
+          if (line.startsWith('[') && line.endsWith(']')) {
+            modelProvider = ''
+            continue
+          }
+          const kv = line.match(/^(\w+)\s*=\s*"([^"]*)"$/)
+          if (!kv) {
+            const kv2 = line.match(/^(\w+)\s*=\s*(.+)$/)
+            if (!kv2) continue
+            if (modelProvider) continue
+            const k = kv2[1].trim()
+            const v = kv2[2].trim().replace(/^"|"$/g, '')
+            if (k === 'model') model = v || model
+            if (k === 'model_reasoning_effort') reasoningEffort = v || reasoningEffort
+            if (k === 'model_context_window') contextWindow = Number(v) || contextWindow
+            if (k === 'wire_api') apiFormat = v || apiFormat
+            continue
+          }
+          const k = kv[1]
+          const v = kv[2]
+          if (modelProvider) {
+            if (k === 'base_url') baseUrl = v || baseUrl
+            if (k === 'wire_api') apiFormat = v || apiFormat
+          } else {
+            if (k === 'model') model = v || model
+            if (k === 'model_reasoning_effort') reasoningEffort = v || reasoningEffort
+            if (k === 'base_url') baseUrl = v || baseUrl
+            if (k === 'wire_api') apiFormat = v || apiFormat
+          }
+        }
+      }
+      if (!model) model = settings.model || ''
+      if (!apiFormat) apiFormat = meta.apiFormat || settings.api_format || settings.apiFormat || 'openai'
+      return {
+        config: { key: apiKey, url: baseUrl, model, reasoningEffort, contextWindow, apiFormat },
+      }
+    },
+  },
   setupHandlers: ({ onWorkspaceOpened }) => require('../codexAgent').setupCodexCliHandlers({ onWorkspaceOpened }),
   resetRuntime: (reason) => require('../codexAgent').resetCodexRuntime(reason),
 })

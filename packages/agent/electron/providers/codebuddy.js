@@ -99,6 +99,23 @@ module.exports = registerProvider({
       getDateMap: 'getCodebuddyDateMap',
     },
   },
+  // 配置导入导出（H10/H11）：settings_config 平铺，website/note 放 meta。
+  importExport: {
+    ccSwitchType: 'codebuddy',
+    fromProviderRow: ({ row, settings, meta }) => {
+      const website = String(meta.website || row.website_url || '').trim()
+      const note = String(meta.note || row.notes || '').trim()
+      return {
+        config: {
+          key: String(settings.key || ''),
+          url: String(settings.url || ''),
+          model: String(settings.model || ''),
+          permissionMode: String(settings.permissionMode || 'readonly'),
+        },
+        metadata: { website, note },
+      }
+    },
+  },
   setupHandlers: ({ getParentWindow }) => require('../codebuddyAgent').setupCodebuddyCliHandlers({ getParentWindow }),
   resetRuntime: (reason) => require('../codebuddyAgent').resetCodebuddyRuntime(reason),
 })

@@ -129,6 +129,64 @@ module.exports = registerProvider({
       getDateMap: 'getClaudeDateMap',
     },
   },
+  // 配置导入导出（H10/H11）：CC Switch 的 Claude 差异只在本注册项解释。
+  importExport: {
+    ccSwitchType: 'claude',
+    fromProviderRow: ({ row, settings }) => {
+      const { MINDCRAFT_APP_LOCALES } = require('../db/providerStorage/claudeShape')
+      const env = settings.env || {}
+      const apiKey = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || ''
+      const baseUrl = env.ANTHROPIC_BASE_URL || ''
+      const tierModels = {
+        haiku: env.ANTHROPIC_DEFAULT_HAIKU_MODEL || '',
+        sonnet: env.ANTHROPIC_DEFAULT_SONNET_MODEL || '',
+        opus: env.ANTHROPIC_DEFAULT_OPUS_MODEL || '',
+        reasoning: env.ANTHROPIC_REASONING_MODEL || '',
+      }
+      const rawModel = String(settings.model || env.ANTHROPIC_MODEL || '').trim()
+      const tier = rawModel.toLowerCase()
+      const tiers = ['haiku', 'sonnet', 'opus', 'reasoning']
+      let selectedTier = tiers.includes(tier) ? tier : ''
+      if (!selectedTier && rawModel) selectedTier = 'sonnet'
+      if (selectedTier && rawModel && !tiers.includes(tier) && !tierModels[selectedTier]) {
+        tierModels[selectedTier] = rawModel
+      }
+      const language = MINDCRAFT_APP_LOCALES.includes(settings.language) ? settings.language : ''
+      const permissionPolicy = settings.permissionPolicy || ''
+      const effortLevel = settings.effortLevel || ''
+      const website = String(row.website_url || '').trim()
+      const note = String(row.notes || '').trim()
+      const runtimeConfig = {
+        ...settings,
+        env: {
+          ...env,
+          ANTHROPIC_AUTH_TOKEN: apiKey,
+          ANTHROPIC_BASE_URL: baseUrl,
+        },
+      }
+      if (selectedTier) runtimeConfig.model = selectedTier
+      delete runtimeConfig.permissionPolicy
+      if (MINDCRAFT_APP_LOCALES.includes(runtimeConfig.language)) delete runtimeConfig.language
+      if (effortLevel) runtimeConfig.effortLevel = effortLevel
+      if (tierModels.haiku) runtimeConfig.env.ANTHROPIC_DEFAULT_HAIKU_MODEL = tierModels.haiku
+      if (tierModels.sonnet) runtimeConfig.env.ANTHROPIC_DEFAULT_SONNET_MODEL = tierModels.sonnet
+      if (tierModels.opus) runtimeConfig.env.ANTHROPIC_DEFAULT_OPUS_MODEL = tierModels.opus
+      if (tierModels.reasoning) runtimeConfig.env.ANTHROPIC_REASONING_MODEL = tierModels.reasoning
+      const primaryModel = (selectedTier && tierModels[selectedTier]) || env.ANTHROPIC_MODEL || ''
+      if (primaryModel) runtimeConfig.env.ANTHROPIC_MODEL = primaryModel
+      return {
+        config: { ...runtimeConfig, key: apiKey, url: baseUrl },
+        tierModels,
+        selectedTier,
+        language,
+        permissionPolicy,
+        effortLevel,
+        website,
+        note,
+        runtimeConfig,
+      }
+    },
+  },
   setupHandlers: ({ onWorkspaceOpened }) => require('../claudeAgent').setupClaudeHandlers({ onWorkspaceOpened }),
   resetRuntime: (reason) => require('../claudeAgent').resetClaudeRuntime(reason),
 })

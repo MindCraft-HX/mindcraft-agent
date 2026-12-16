@@ -76,6 +76,25 @@ module.exports = registerProvider({
     trend: { includeCacheCreation: true },
     estimateCost: () => 0,
   },
+  // 配置导入导出（H10/H11）：P2 声明的 Gemini 原生端点 + ACP 运行时选择。
+  importExport: {
+    ccSwitchType: 'antigravity',
+    fromProviderRow: ({ row, settings, meta }) => {
+      const website = String(meta.website || row.website_url || '').trim()
+      const note = String(meta.note || row.notes || '').trim()
+      return {
+        config: {
+          key: String(settings.key || ''),
+          url: String(settings.url || ''),
+          model: String(settings.model || ''),
+          thoughtLevel: String(settings.thoughtLevel || ''),
+          runMode: String(settings.runMode || 'default'),
+          noProxy: settings.noProxy !== false,
+        },
+        metadata: { website, note },
+      }
+    },
+  },
   setupHandlers: () => require('../antigravityAgent').setupAntigravityHandlers(),
   resetRuntime: reason => require('../antigravityAgent').resetAntigravityRuntime(reason),
 })
