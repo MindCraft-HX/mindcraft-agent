@@ -13,6 +13,7 @@ import { defineAsyncComponent } from 'vue'
 import ClaudeAPISetting from '../components/claudeCode/components/APISetting.vue'
 import CodexAPISetting from '../components/codeX/components/APISetting.vue'
 import CodeBuddyAPISetting from '../components/codeBuddy/components/APISetting.vue'
+import AntigravityAPISetting from '../components/antigravity/components/APISetting.vue'
 // 图片型品牌图标的样式（agentRegistry.js 里 iconClass 指向的 .agent-icon-* 类）。放在这里而不是
 // agentRegistry.js：那个文件是纯数据，Node 下的测试会直接 import。本文件在包的公共入口
 //（packages/agent/src/index.js）的静态依赖里，所以图标样式随应用启动全局生效，消费方不用各自引入。
@@ -30,5 +31,9 @@ export const AGENT_COMPONENTS = {
   codeBuddy: {
     panel: defineAsyncComponent(() => import('../components/codeBuddy/index.vue')),
     settings: CodeBuddyAPISetting,
+  },
+  antigravity: {
+    panel: defineAsyncComponent(() => import('../components/antigravity/index.vue')),
+    settings: AntigravityAPISetting,
   },
 }

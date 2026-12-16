@@ -179,6 +179,60 @@ export const AGENT_DEFINITIONS = [
       ],
     },
   },
+  {
+    key: 'antigravity',
+    name: 'Antigravity',
+    kind: 'coding-agent',
+    iconClass: 'agent-icon-antigravity',
+    iconStyle: { fontSize: '18px' },
+    description: 'Google Antigravity 编程智能体，通过 ACP 支持流式对话、工具、图片与会话续聊',
+    descriptionKey: 'agent.antigravityDesc',
+    routeAlias: 'antigravity',
+    transport: 'acp',
+    sessionKeyPrefix: 'antigravity-session-',
+    settings: { keyNamespace: 'antigravity', importExportOrder: 3 },
+    orchestration: {
+      shortName: 'Antigravity',
+      canJump: true,
+      defaultRunMode: 'default',
+      activeProject: false,
+      deleteSession: { api: 'antigravityDeleteSession', argument: 'filePath', requiresFilePath: true },
+    },
+
+    runtime: {
+      location: 'local',
+      provider: 'antigravity',
+      defaultTransport: 'ipc',
+    },
+
+    capabilities: {
+      projectWorkspace: true,
+      tools: true,
+      fileRead: true,
+      fileWrite: true,
+      shell: true,
+      images: true,
+      webSearch: false,
+      approvals: false,
+      remote: false,
+      resumable: true,
+      longRunning: false,
+    },
+
+    protocol: {
+      commandVersion: 1,
+      eventVersion: 1,
+      domains: [
+        AgentDomain.TURN_STARTED,
+        AgentDomain.STREAM_ACTIVITY,
+        AgentDomain.TURN_TERMINAL,
+        AgentDomain.RUN_DONE,
+        AgentDomain.METRICS_UPDATED,
+        AgentDomain.BINDING_UPDATED,
+        AgentDomain.ERROR,
+      ],
+    },
+  },
 ]
 
 /** Map<agentKey, definition> — O(1) 查找 */
