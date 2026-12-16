@@ -1,0 +1,349 @@
+'use strict'
+
+// Antigravity P3：orchestrator 层只注入 mock dep，不触真实 agy / Electron / SQLite。
+// 真实 ACP 与生产入口由 tests/e2e/smoke-antigravity-p3.cjs 验证。
+
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { test, beforeEach, after } = require('node:test')
+
+const orchestrator = require('../packages/agent/electron/shared/orchestrator')
+const {
+  PROVIDERS,
+  _internal: core,
+} = orchestrator
+const { extractLastAssistantSummary } = require('../packages/agent/electron/sessionTitleUtils')
+const provider = require('../packages/agent/electron/providers/antigravity')
+const { readAntigravityTranscriptUsage } = require('../packages/agent/electron/antigravity/usageNormalizer')
+
+const DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-orch-db-'))
+core.setDbUserDataDirForTest(DB_DIR)
+
+beforeEach(() => {
+  core.clearOrchestratedTargetsForTest()
+  core.clearPendingReportsForTest()
+  core.clearDispatchQueuesForTest()
+})
+
+after(() => {
+  core.clearPendingReportsForTest()
+  core.clearDispatchQueuesForTest()
+  fs.rmSync(DB_DIR, { recursive: true, force: true })
+})
+
+const AG_SESSION = {
+  chatKey: 'antigravity-session-11111111-1111-4111-8111-111111111111',
+  title: 'Antigravity Worker',
+  cliSessionId: '11111111-1111-4111-8111-111111111111',
+  filePath: 'ag-worker.jsonl',
+  cwd: 'D:/proj-ag',
+  updatedAt: 500,
+}
+
+function registerAntigravityDep({ sessions = [], runtime = null, launched = [], aborted = [], deleted = [] } = {}) {
+  orchestrator.registerOrchestratorProvider('antigravity', {
+    listProjectSessions: async () => sessions.map(item => ({ resumeAllowed: true, ...item })),
+    runProgrammaticQuery: async payload => {
+      launched.push(payload)
+      return { accepted: true, runId: 'ag-mock-1' }
+    },
+    getRuntimeState: chatKey => (typeof runtime === 'function' ? runtime(chatKey) : runtime),
+    claimSession: async () => ({ ok: true }),
+    abortSession: chatKey => { aborted.push(chatKey); return true },
+    deleteSessionArtifacts: async filePath => { deleted.push(filePath); return true },
+    log: () => {},
+  })
+  return { launched, aborted, deleted }
+}
+
+function registerFallbackDeps({ claude = [], codex = [], codebuddy = [], antigravity = [] } = {}) {
+  const calls = { claude: [], codex: [], codebuddy: [], antigravity: [] }
+  const listed = { claude: 0, codex: 0, codebuddy: 0, antigravity: 0 }
+  const sessions = { claude, codex, codebuddy, antigravity }
+  for (const id of PROVIDERS) {
+    orchestrator.registerOrchestratorProvider(id, {
+      listProjectSessions: async () => {
+        listed[id] += 1
+        return (sessions[id] || []).map(item => ({ resumeAllowed: true, ...item }))
+      },
+      runProgrammaticQuery: async payload => { calls[id].push(payload); return { accepted: true } },
+      getRuntimeState: () => null,
+      claimSession: async () => ({ ok: true }),
+      log: () => {},
+    })
+  }
+  return { calls, listed }
+}
+
+const ctx = (providerId = 'antigravity') => ({
+  cwd: 'D:/proj-ag', provider: providerId,
+  commander: { provider: 'claude', chatKey: 'session-ag-commander', cwd: 'D:/proj-ag' },
+})
+const body = result => JSON.parse(result.content[0].text)
+
+test('注册项派生 PROVIDERS、zod enum、工具目录与 dep loader', () => {
+  assert.deepEqual(PROVIDERS, ['claude', 'codex', 'codebuddy', 'antigravity'])
+  assert.equal(provider.orchestration.legacyFallback, false)
+  assert.equal(provider.orchestration.fallbackScope, 'all')
+  assert.equal(provider.orchestration.startupWindowMs, 8000)
+  assert.equal(typeof provider.orchestration.deps, 'function')
+  const specs = core.buildToolSpecs()
+  const send = specs.find(item => item.name === 'orchestrate_send')
+  assert.equal(send.inputSchema.provider.safeParse('antigravity').success, true)
+  assert.equal(send.inputSchema.provider.safeParse('unknown-provider').success, false)
+  for (const mode of ['default', 'accept-edits', 'plan']) {
+    assert.equal(send.inputSchema.run_mode.safeParse(mode).success, true)
+  }
+  assert.equal(send.inputSchema.run_mode.safeParse('auto').success, false)
+  assert.match(send.description, /claude\/codex\/codebuddy\/antigravity/)
+  assert.match(send.description, /accept-edits/)
+  assert.match(specs[0].inputSchema.provider.description, /antigravity=Antigravity 会话/)
+})
+
+test('chatKey 前缀与编排新建中缀闭环', () => {
+  const key = core.createChatKeyForOrchestration('antigravity')
+  assert.match(key, /^session-orch-ag-[0-9a-z]{12,}$/)
+  assert.equal(core.inferProviderFromChatKey(key), 'antigravity')
+  assert.equal(core.inferProviderFromChatKey(AG_SESSION.chatKey), 'antigravity')
+  assert.equal(core.inferProviderFromChatKey('session-orch-cbb-abc123'), 'codebuddy', '旧前缀不混淆')
+  assert.equal(core.commanderProviderOf(key), 'antigravity')
+})
+
+test('accepted 返回形状与 8 秒启动窗口沿用 WorkBuddy 档位', async t => {
+  assert.equal(core.programmaticLaunchFailed('antigravity', { accepted: true }), null)
+  assert.match(core.programmaticLaunchFailed('antigravity', {
+    accepted: false, reason: 'AGY_NOT_READY', error: 'proxy unavailable',
+  }), /AGY_NOT_READY — proxy unavailable/)
+  assert.match(core.programmaticLaunchFailed('antigravity', {
+    accepted: false, reason: 'session_already_running',
+  }), /会话已在运行中/)
+  assert.equal(core.startupWindowMsOf('antigravity'), 8000)
+  assert.equal(core.startupWindowMsOf('claude'), 3000)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pending = core.launchQueryWithStartupWindow({
+    log() {},
+    runProgrammaticQuery: () => new Promise(resolve => setTimeout(
+      () => resolve({ accepted: false, reason: 'AGY_NOT_READY', error: 'not ready' }), 4000)),
+  }, 'antigravity', { sessionId: AG_SESSION.chatKey })
+  t.mock.timers.tick(4100)
+  assert.equal(await pending, '目标会话拒绝接收指令：AGY_NOT_READY — not ready')
+})
+
+test('toolSend 缺省 run_mode 取 antigravity.default 并登记目标', async () => {
+  const { launched } = registerAntigravityDep({ sessions: [AG_SESSION] })
+  const result = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: AG_SESSION.title, prompt: '实现 P3', provider: 'antigravity',
+  }, ctx())
+  assert.equal(result.isError, false, result.content[0].text)
+  assert.equal(body(result).provider, 'antigravity')
+  assert.equal(launched.length, 1)
+  assert.equal(launched[0].runMode, 'default')
+  assert.equal(launched[0].cliSessionId, undefined, '身份只经 _orchestration.target 传递')
+  assert.equal(launched[0]._orchestration.target.cliSessionId, AG_SESSION.cliSessionId)
+  assert.equal(core.getOrchestratedTargetsForTest().get(AG_SESSION.chatKey).provider, 'antigravity')
+})
+
+test('toolSend 显式 plan 与 create 均走 antigravity 档位', async () => {
+  const { launched } = registerAntigravityDep({ sessions: [AG_SESSION] })
+  await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: AG_SESSION.title, prompt: '先规划', run_mode: 'plan', provider: 'antigravity',
+  }, ctx())
+  const created = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: '新 AG Worker', prompt: '开工', create: true, run_mode: 'accept-edits', provider: 'antigravity',
+  }, ctx())
+  assert.equal(created.isError, false, created.content[0].text)
+  assert.equal(launched[0].runMode, 'plan')
+  assert.equal(launched[1].runMode, 'accept-edits')
+  assert.match(launched[1].sessionId, /^session-orch-ag-/)
+  assert.equal(launched[1].sessionName, '新 AG Worker')
+})
+
+test('image_paths 经 orchestrator 透传，由 dep 转 ACP image block', async () => {
+  const image = path.join(os.tmpdir(), `ag-orch-${Date.now()}.png`)
+  fs.writeFileSync(image, 'png')
+  try {
+    const { launched } = registerAntigravityDep({ sessions: [AG_SESSION] })
+    const result = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+      session: AG_SESSION.title, prompt: '看图', image_paths: [image], provider: 'antigravity',
+    }, ctx())
+    assert.equal(result.isError, false, result.content[0].text)
+    assert.deepEqual(launched[0].imagePaths, [image])
+  } finally {
+    fs.rmSync(image, { force: true })
+  }
+})
+
+test('legacy claude/codex 回退不查询 antigravity 池', async () => {
+  for (const id of ['claude', 'codex']) {
+    core.clearOrchestratedTargetsForTest()
+    const { calls, listed } = registerFallbackDeps({ antigravity: [AG_SESSION] })
+    const result = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+      session: AG_SESSION.title, prompt: 'legacy', provider: id,
+    }, ctx(id))
+    assert.equal(result.isError, false, result.content[0].text)
+    assert.equal(body(result).provider, id, '仍按 legacy 语义自动新建，不跨到 antigravity')
+    assert.equal(listed.antigravity, 0)
+    assert.equal(calls.antigravity.length, 0)
+    assert.equal(listed.codebuddy, 0)
+  }
+})
+
+test('非 legacy antigravity 回退使用全集并可路由到 codebuddy', async () => {
+  const target = {
+    chatKey: 'codebuddy-session-legacy-worker', title: 'WorkBuddy Legacy',
+    cliSessionId: 'legacy-worker', filePath: 'legacy.jsonl', cwd: 'D:/proj-ag',
+  }
+  const { calls, listed } = registerFallbackDeps({ codebuddy: [target] })
+  const result = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: target.title, prompt: 'x', provider: 'antigravity',
+  }, ctx())
+  assert.equal(result.isError, false, result.content[0].text)
+  assert.equal(body(result).provider, 'codebuddy')
+  assert.equal(calls.codebuddy[0].sessionId, target.chatKey)
+  assert.equal('runMode' in calls.codebuddy[0], false)
+  assert.equal(listed.claude, 1)
+  assert.equal(listed.codex, 1)
+  assert.equal(listed.codebuddy, 1)
+})
+
+test('codebuddy 回退也能唯一命中 antigravity，且缺省档不串 provider', async () => {
+  const { calls } = registerFallbackDeps({ antigravity: [AG_SESSION] })
+  const result = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: AG_SESSION.title, prompt: 'x', provider: 'codebuddy',
+  }, ctx('codebuddy'))
+  assert.equal(result.isError, false, result.content[0].text)
+  assert.equal(body(result).provider, 'antigravity')
+  assert.equal(calls.antigravity[0].runMode, 'default')
+})
+
+test('全集回退多个精确命中仍报歧义，不自动新建', async () => {
+  const duplicate = { chatKey: 'session-duplicate', title: AG_SESSION.title, resumeAllowed: true }
+  const { calls } = registerFallbackDeps({ claude: [duplicate], antigravity: [AG_SESSION] })
+  const result = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: AG_SESSION.title, prompt: 'x', provider: 'codebuddy',
+  }, ctx('codebuddy'))
+  assert.equal(result.isError, true)
+  assert.match(body(result).crossProviderHint, /多个 provider 均命中/)
+  assert.equal(calls.claude.length + calls.antigravity.length + calls.codebuddy.length, 0)
+})
+
+test('status / wait / stop 使用 antigravity runtime 与 abort dep', async () => {
+  let running = true
+  const runtime = () => (running ? { running: true, runId: 'ag-1', resultReceived: false, model: 'gemini' } : null)
+  const { aborted } = registerAntigravityDep({ sessions: [AG_SESSION], runtime })
+  const status = await orchestrator.dispatchOrchestratorTool('orchestrate_status', {
+    session: AG_SESSION.title, provider: 'antigravity',
+  }, ctx())
+  assert.equal(body(status).sessions[0].running, true)
+  assert.equal(body(status).sessions[0].state.model, 'gemini')
+  const waiting = core.waitForChatKeys([AG_SESSION.chatKey], 5000, 'antigravity')
+  setTimeout(() => orchestrator.notifyOrchestratorTurnDone({ sessionId: AG_SESSION.chatKey, reason: 'completed' }), 20)
+  assert.equal((await waiting)[0].reason, 'completed')
+  const stopped = await orchestrator.dispatchOrchestratorTool('orchestrate_stop', {
+    session: AG_SESSION.title, provider: 'antigravity',
+  }, ctx())
+  assert.equal(body(stopped).stopped, true)
+  assert.deepEqual(aborted, [AG_SESSION.chatKey])
+  running = false
+  const idle = await orchestrator.dispatchOrchestratorTool('orchestrate_wait', {
+    sessions: [AG_SESSION.title], provider: 'antigravity',
+  }, ctx())
+  assert.equal(body(idle).results[0].reason, 'already-idle')
+})
+
+test('busy queue 在 done 后出队；interrupt 如实报 ACP 不支持', async () => {
+  let running = true
+  const { launched } = registerAntigravityDep({
+    sessions: [AG_SESSION],
+    runtime: () => (running ? { running: true, runId: 'ag-q', resultReceived: false } : null),
+  })
+  const rejected = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: AG_SESSION.title, prompt: '插队', when_busy: 'interrupt', provider: 'antigravity',
+  }, ctx())
+  assert.equal(rejected.isError, true)
+  assert.match(body(rejected).error, /ACP session\/prompt 单轮串行/)
+  const queued = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: AG_SESSION.title, prompt: '排队', when_busy: 'queue', provider: 'antigravity',
+  }, ctx())
+  assert.equal(body(queued).queued, true)
+  running = false
+  orchestrator.notifyOrchestratorTurnDone({ sessionId: AG_SESSION.chatKey, reason: 'completed' })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(launched.length, 1)
+  assert.equal(launched[0].runMode, 'default')
+})
+
+test('rename 与 delete 复用统一编排工具', async () => {
+  const { deleted } = registerAntigravityDep({ sessions: [AG_SESSION] })
+  core.recordOrchestratedTarget({
+    provider: 'antigravity', chatKey: AG_SESSION.chatKey, title: AG_SESSION.title,
+    cwd: AG_SESSION.cwd, by: 'cmd', byCwd: AG_SESSION.cwd,
+  })
+  const renamed = await orchestrator.dispatchOrchestratorTool('orchestrate_rename_session', {
+    session: AG_SESSION.title, title: 'AG Worker Renamed', provider: 'antigravity',
+  }, ctx())
+  assert.equal(renamed.isError, false, renamed.content[0].text)
+  assert.equal(core.getOrchestratedTargetsForTest().get(AG_SESSION.chatKey).title, 'AG Worker Renamed')
+  const removed = await orchestrator.dispatchOrchestratorTool('orchestrate_delete_session', {
+    session: AG_SESSION.chatKey.slice(-8), confirm: true, provider: 'antigravity',
+  }, ctx())
+  assert.equal(removed.isError, false, removed.content[0].text)
+  assert.deepEqual(deleted, [AG_SESSION.filePath])
+  assert.equal(core.getOrchestratedTargetsForTest().has(AG_SESSION.chatKey), false)
+})
+
+test('完成推送带 [antigravity]，antigravity 指挥官按前缀与 default 档路由', async () => {
+  const reports = []
+  registerAntigravityDep({ launched: reports })
+  const commander = 'antigravity-session-commander-123456'
+  core.recordOrchestratedTarget({
+    provider: 'antigravity', chatKey: AG_SESSION.chatKey, title: AG_SESSION.title,
+    cwd: AG_SESSION.cwd, by: commander, byCwd: AG_SESSION.cwd, notifyDone: true,
+  })
+  core.queueOrchDoneReport({ sessionId: AG_SESSION.chatKey, reason: 'completed' })
+  await core.flushOrchReports(commander)
+  assert.equal(reports.length, 1)
+  assert.match(reports[0].prompt, /\[antigravity\] Antigravity Worker/)
+  assert.equal(reports[0].sessionId, commander)
+  assert.equal(reports[0].runMode, 'default')
+  assert.equal(reports[0]._orchestration.report, true)
+})
+
+test('官方 transcript 标题与首页 usage 复用 P1 归一', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-summary-'))
+  const file = path.join(dir, 'transcript_full.jsonl')
+  try {
+    fs.writeFileSync(file, [
+      JSON.stringify({ type: 'PLANNER_RESPONSE', content: '第一版', input_tokens: 4, output_tokens: 1 }),
+      JSON.stringify({ type: 'PLANNER_RESPONSE', content: '最终回复\n第二行', input_tokens: 10, cache_creation_tokens: 3, cache_read_tokens: 8, output_tokens: 2, created_at: '2026-12-16T00:00:00Z' }),
+    ].join('\n'))
+    assert.equal(extractLastAssistantSummary(file, 'antigravity'), '最终回复 第二行')
+    const row = readAntigravityTranscriptUsage({
+      type: 'PLANNER_RESPONSE', input_tokens: 10, cache_creation_tokens: 3,
+      cache_read_tokens: 8, output_tokens: 2, created_at: '2026-12-16T00:00:00Z',
+    })
+    assert.deepEqual(row, {
+      ts: '2026-12-16T00:00:00Z', input: 13, output: 2, cacheRead: 8, cacheCreation: 3,
+    })
+    assert.equal(readAntigravityTranscriptUsage({ type: 'USER_INPUT', input_tokens: 99 }), null)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sessionIndex 与 homeMetrics 声明覆盖统一 Tab 和官方 transcript 布局', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-panel-'))
+  try {
+    assert.equal(provider.sessionIndex.panelStateFile(dir), path.join(dir, 'antigravity', 'panel-state.json'))
+    assert.match(provider.homeMetrics.transcript.root(), /antigravity-cli[\\/]brain$/)
+    assert.equal(provider.homeMetrics.transcript.depth, 3)
+    assert.equal(provider.homeMetrics.transcript.scanMode, 'tail')
+    assert.equal(provider.homeMetrics.estimateCost(1, 2, 3, 4), 0)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+console.log('orchestrator-antigravity tests loaded')

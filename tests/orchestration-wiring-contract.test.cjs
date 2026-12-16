@@ -780,6 +780,49 @@ test('codebuddy 编排接入（P3）：dep 注册 + AGENT_DONE observer + 物化
   assert.match(vue, /async function reconcileActiveRuns\(\)/, '运行态对账抽函数（启动恢复/物化后共用）')
 })
 
+test('antigravity 编排接入（P3）：声明式 dep + ACP 图片 + done observer + 官方删除链路', () => {
+  const registration = require('../packages/agent/electron/providers/antigravity')
+  const declared = registration.orchestration
+  assert.equal(registration.sessionKeyPrefix, 'antigravity-session-')
+  assert.equal(declared.createPrefix, 'session-orch-ag-')
+  assert.equal(declared.startupWindowMs, 8000)
+  assert.equal(declared.launchResult, 'accepted')
+  assert.equal(declared.fallbackScope, 'all')
+  assert.equal(declared.legacyFallback, false)
+  assert.deepEqual(declared.runMode.values, ['default', 'accept-edits', 'plan'])
+  assert.equal(declared.runMode.default, 'default')
+  assert.equal(typeof declared.deps, 'function', 'dep 必须由注册项惰性提供')
+
+  const agent = read('packages/agent/electron/antigravityAgent.js')
+  assert.match(agent, /listProjectSessions: scanProjectSessions/, '编排列表复用 ACP session/list 扫描')
+  assert.match(agent, /runProgrammaticQuery,/, '程序化入口注入 dep')
+  assert.match(agent, /getRuntimeState: getOrchestrationRuntimeState/, '运行态注入 dep')
+  assert.match(agent, /claimSession,/, '会话认领注入 dep')
+  assert.match(agent, /abortSession,/, '停止注入 dep')
+  assert.match(agent, /deleteSessionArtifacts,/, '删除注入 dep')
+  assert.match(agent, /ORCHESTRATE_ENSURE_SESSION/, '必须先物化目标 chat')
+  assert.match(agent, /_orchestrated: \{ by: payload\?\._orchestration\?\.by/, '必须生成编排用户气泡')
+  assert.match(agent, /notifyOrchestratorTurnDone\(donePayload\)/, '正常 done 必须通知编排核心')
+  assert.match(agent, /notifyOrchestratorTurnDone\(done\)/, 'preflight 失败补发 done 也必须通知')
+  assert.match(agent, /ORCHESTRATION_IMAGE_MAX_BYTES = 20 \* 1024 \* 1024/, '编排单图 20MiB 上限')
+  assert.match(agent, /base64: buffer\.toString\('base64'\), mediaType/, 'image_paths 转 ACP 可消费的 base64/mediaType')
+  assert.match(agent, /toAcpPromptContent\(run\)/, '实际发送仍走 P1 ACP image block 主链路')
+  assert.match(agent, /'conversations', 'clean', '--yes', cliSessionId/, '删除必须走 agy 官方会话清理，不手改官方 SQLite')
+
+  const channels = require('../packages/agent/shared/ipcChannels')
+  assert.equal(channels.ANTIGRAVITY_CHANNELS.ORCHESTRATE_ENSURE_SESSION, 'antigravity:orchestrate-ensure-session')
+  const preload = read('packages/agent/preload/index.js')
+  assert.match(preload, /createAgentBridge/, '声明式 preload 工厂存在')
+  const channelDef = read('packages/agent/shared/channels/antigravity.js')
+  assert.match(channelDef, /ORCHESTRATE_ENSURE_SESSION: \{ api: 'onAntigravityOrchestrateEnsureSession', kind: 'on' \}/)
+
+  assert.equal(typeof registration.sessionIndex.panelStateFile, 'function')
+  assert.equal(registration.homeMetrics.transcript.depth, 3)
+  assert.equal(registration.homeMetrics.transcript.scanMode, 'tail')
+  assert.equal(typeof registration.homeMetrics.transcript.readUsageRow, 'function')
+  assert.equal(typeof registration.title.extractTextFromRow, 'function')
+})
+
 test('codebuddy preload：登录状态订阅返回解绑函数，解绑只摘自己这个监听器（上线前审查 D9）', () => {
   // preload 是纯工厂（createAgentBridge(ipcRenderer)），ipcRenderer 用最小 mock
   const { createAgentBridge } = require('../packages/agent/preload/index.js')
