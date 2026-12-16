@@ -90,7 +90,7 @@ function memoryConf() {
   return { get: (key, fallback) => values.has(key) ? values.get(key) : fallback, set: (key, value) => values.set(key, value), values }
 }
 
-function harness({ closeImpl = null, runtime = {} } = {}) {
+function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs } = {}) {
   const manager = new FakeManager()
   if (closeImpl) manager.closeImpl = closeImpl
   const conf = memoryConf()
@@ -113,6 +113,7 @@ function harness({ closeImpl = null, runtime = {} } = {}) {
       readTail: async () => ({ events: logEntries, truncated: false }),
     }),
     finalizeLimitMs: 30,
+    ...(permissionTimeoutMs !== undefined ? { permissionTimeoutMs } : {}),
   })
   const invoke = (channel, ...args) => handlers.get(channel)({ sender }, ...args)
   return { agent, manager, pushed, sender, logEntries, invoke }
@@ -141,6 +142,7 @@ test('agent: production handler completes streaming, dynamic capabilities, metri
   const messages = h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE).map(item => item.payload.msg)
   const init = messages.find(message => message.subtype === 'init')
   assert.deepEqual(init.configOptions.find(option => option.id === 'thought_level').options.map(option => option.value), ['low', 'runtime-high'])
+  assert.equal(init.model, 'model-a', 'configOptions currentValue outranks the stale legacy models snapshot')
   assert.ok(messages.some(message => message.type === 'assistant' && message.message.content[0].text === '真实流式片段'))
   assert.equal(messages.filter(message => message.type === 'turn.completed').length, 1)
   const transport = h.manager.get('antigravity-session-a')
@@ -148,12 +150,13 @@ test('agent: production handler completes streaming, dynamic capabilities, metri
   assert.equal(transport.selections[0].runMode, 'plan')
   const metrics = h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_METRICS)
   assert.ok(metrics.some(item => item.payload.contextUsed === 11 && item.payload.totalMatches === true))
+  assert.ok(metrics.every(item => item.payload.model === 'model-a'), 'metrics never re-emit the stale legacy model id')
   assert.equal(h.agent.listActiveRuns().length, 0)
   assert.equal(h.logEntries.some(entry => entry._historyReplay), false)
   await h.agent.resetAntigravityRuntime()
 })
 
-test('agent: callback permission is answered through IPC; cancel resolves the same run', async () => {
+test('agent: default callback permission is answered through IPC; cancel resolves the same run', async () => {
   const h = harness()
   h.agent.setupAntigravityHandlers({ ipcMain })
   const transport = h.manager.acquire('antigravity-session-permission', { runtime: {} })
@@ -167,9 +170,10 @@ test('agent: callback permission is answered through IPC; cancel resolves the sa
     }
     transport.options.onPermissionRequest(request)
   })
-  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission', cwd: process.cwd(), prompt: 'write', permissionPolicy: 'callback' })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission', cwd: process.cwd(), prompt: 'write' })
   const permission = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission')
   assert.ok(permission)
+  assert.equal(h.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_DONE && item.payload.sessionId === 'antigravity-session-permission'), false, 'default write remains pending until the user chooses')
   const response = await h.invoke(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, { sessionId: 'antigravity-session-permission', requestId: 'req-1', optionId: 'allow' })
   assert.equal(response.ok, true)
   assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-permission')).payload.reason, 'completed')
@@ -181,6 +185,55 @@ test('agent: callback permission is answered through IPC; cancel resolves the sa
   assert.equal((await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_ABORT, 'antigravity-session-cancel')).ok, true)
   assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-cancel')).payload.reason, 'aborted')
   assert.equal(cancelTransport.cancelCalls, 1)
+  await h.agent.resetAntigravityRuntime()
+})
+
+test('agent: permission timeout denies once and a late response cannot reopen it', async () => {
+  const h = harness({ permissionTimeoutMs: 20 })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  const transport = h.manager.acquire('antigravity-session-permission-timeout', { runtime: {} })
+  const decisions = []
+  transport.promptImpl = () => new Promise(resolve => {
+    transport.options.onPermissionRequest({
+      id: 'req-timeout', sessionId: transport.sessionId,
+      toolCall: { toolCallId: 'call-timeout', name: 'run_command' },
+      options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+      respond(optionId) { decisions.push(optionId); resolve({ stopReason: 'end_turn' }); return true },
+      cancel() { decisions.push('cancelled'); resolve({ stopReason: 'cancelled' }); return true },
+    })
+  })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission-timeout', cwd: process.cwd(), prompt: 'run' })
+  assert.ok(await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission-timeout'))
+  assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-permission-timeout')).payload.reason, 'completed')
+  assert.deepEqual(decisions, ['deny'])
+  const late = await h.invoke(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, { sessionId: 'antigravity-session-permission-timeout', requestId: 'req-timeout', optionId: 'allow' })
+  assert.deepEqual(late, { ok: false, reason: 'not_pending' })
+  assert.deepEqual(decisions, ['deny'])
+  assert.equal(h.agent.__state.pendingPermissions.size, 0)
+  await h.agent.resetAntigravityRuntime()
+})
+
+test('agent: abort cancels a pending permission before waiting for prompt completion', async () => {
+  const h = harness()
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  const transport = h.manager.acquire('antigravity-session-permission-abort', { runtime: {} })
+  let cancelled = false
+  transport.promptImpl = () => new Promise(resolve => {
+    transport.options.onPermissionRequest({
+      id: 'req-abort', sessionId: transport.sessionId,
+      toolCall: { toolCallId: 'call-abort', name: 'write_file' },
+      options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+      respond() { return false },
+      cancel() { cancelled = true; resolve({ stopReason: 'cancelled' }); return true },
+    })
+  })
+  transport.cancelSession = async () => { transport.cancelCalls += 1; return true }
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission-abort', cwd: process.cwd(), prompt: 'write' })
+  assert.ok(await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission-abort'))
+  assert.equal((await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_ABORT, 'antigravity-session-permission-abort')).ok, true)
+  assert.equal(cancelled, true)
+  assert.equal(h.agent.__state.pendingPermissions.size, 0)
+  assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-permission-abort')).payload.reason, 'aborted')
   await h.agent.resetAntigravityRuntime()
 })
 

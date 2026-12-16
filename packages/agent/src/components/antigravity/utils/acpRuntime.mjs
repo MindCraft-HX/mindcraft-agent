@@ -113,7 +113,10 @@ export function deriveAcpRunModes(capabilities) {
 
 export function getAcpRuntimeSelectors(capabilities, selectedModel = '') {
   const cap = normalizeAcpCapabilities(capabilities)
-  const currentModel = resolveAcpBaseModel(cap, selectedModel)
+  const currentModel = resolveAcpBaseModel(
+    cap,
+    getAcpConfigOption(cap, 'model')?.currentValue || selectedModel,
+  )
   const mode = getAcpConfigOption(cap, 'mode')
   return {
     model: {
@@ -129,4 +132,20 @@ export function getAcpRuntimeSelectors(capabilities, selectedModel = '') {
       currentValue: String(mode?.currentValue || cap.modes?.currentModeId || ''),
     },
   }
+}
+
+export function applyAcpRuntimeCapabilities(tab, source = {}) {
+  if (!tab) return null
+  tab._sessionCapabilities = normalizeAcpCapabilities(source)
+  const selectors = getAcpRuntimeSelectors(tab._sessionCapabilities)
+  if (selectors.model.currentValue) tab.model = selectors.model.currentValue
+  if (selectors.runMode.currentValue && selectors.runMode.options.some(option => option.id === selectors.runMode.currentValue)) {
+    tab.runMode = selectors.runMode.currentValue
+  }
+  if (selectors.effort.options.some(option => option.id === selectors.effort.currentValue)) {
+    tab.effort = selectors.effort.currentValue
+  } else if (selectors.effort.options.length && !selectors.effort.options.some(option => option.id === tab.effort)) {
+    tab.effort = selectors.effort.currentValue || null
+  }
+  return selectors
 }

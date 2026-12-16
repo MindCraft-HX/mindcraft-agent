@@ -253,6 +253,47 @@ test('status / wait / stop 使用 antigravity runtime 与 abort dep', async () =
   assert.equal(body(idle).results[0].reason, 'already-idle')
 })
 
+test('panel stop 在 ACP 扫描期间不得丢失入口仍 running 的 abort', async () => {
+  let live = true
+  let scans = 0
+  const aborted = []
+  orchestrator.registerOrchestratorProvider('antigravity', {
+    listProjectSessions: async () => { scans += 1; live = false; return [AG_SESSION] },
+    runProgrammaticQuery: async () => ({ accepted: true }),
+    getRuntimeState: () => (live ? { running: true, runId: 'agy-race', resultReceived: false } : null),
+    claimSession: async () => ({ ok: true }),
+    abortSession: chatKey => { aborted.push(chatKey); live = false; return true },
+    log() {},
+  })
+  core.recordOrchestratedTarget({ ...AG_SESSION, provider: 'antigravity', by: 'console', byCwd: AG_SESSION.cwd })
+  assert.equal((await orchestrator.getOrchestratorPanelSnapshot(AG_SESSION.cwd))[0].running, true)
+  const result = await orchestrator.dispatchOrchestratorPanelStop({
+    cwd: AG_SESSION.cwd, session: AG_SESSION.chatKey.slice(-8), provider: 'antigravity',
+  })
+  assert.equal(body(result).stopped, true)
+  assert.deepEqual(aborted, [AG_SESSION.chatKey])
+  assert.equal(scans, 0)
+})
+
+test('stop 不把 provider 拒绝 abort 误报为成功', async () => {
+  const aborted = []
+  orchestrator.registerOrchestratorProvider('antigravity', {
+    listProjectSessions: async () => [AG_SESSION],
+    runProgrammaticQuery: async () => ({ accepted: true }),
+    getRuntimeState: () => ({ running: true, runId: 'agy-finalizing', resultReceived: false }),
+    claimSession: async () => ({ ok: true }),
+    abortSession: chatKey => { aborted.push(chatKey); return false },
+    log() {},
+  })
+  core.recordOrchestratedTarget({ ...AG_SESSION, provider: 'antigravity', by: 'console', byCwd: AG_SESSION.cwd })
+  const result = await orchestrator.dispatchOrchestratorPanelStop({
+    cwd: AG_SESSION.cwd, session: AG_SESSION.chatKey, provider: 'antigravity',
+  })
+  assert.equal(body(result).stopped, false)
+  assert.equal(body(result).reason, 'abort-rejected')
+  assert.deepEqual(aborted, [AG_SESSION.chatKey])
+})
+
 test('busy queue 在 done 后出队；interrupt 如实报 ACP 不支持', async () => {
   let running = true
   const { launched } = registerAntigravityDep({

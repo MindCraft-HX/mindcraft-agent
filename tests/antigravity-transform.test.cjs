@@ -51,6 +51,8 @@ test('transform: real read/edit/execute cards correlate by toolCallId and retain
   }
   const items = events.filter(event => event.type.startsWith('item.')).map(event => event.item)
   const read = items.find(item => item.name === 'read_file' && item.status === 'completed')
+  assert.equal(read.type, 'read', 'ACP kind=read must reach the provider read-card handler')
+  assert.equal(read.rawInput.Path, 'D:\\workspace\\note.txt')
   assert.ok(read.aggregated_output.includes('first line: antigravity tool demo'))
   const write = items.find(item => item.name === 'write_file' && item.status === 'completed')
   assert.equal(write.type, 'file_change')

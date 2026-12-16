@@ -26,11 +26,11 @@ function createFakeClient({ loadError = null } = {}) {
   class FakeClient extends EventEmitter {
     constructor() {
       super()
-      this.connection = {
+      this.connection = Object.assign(new EventEmitter(), {
         child: { stderr: new EventEmitter() },
         terminateCalls: 0,
         terminate() { this.terminateCalls += 1; return true },
-      }
+      })
       this.permission = { cancelAll: () => 0 }
       this.state = fakeSession()
       this.calls = []
@@ -60,7 +60,7 @@ function createFakeClient({ loadError = null } = {}) {
       this.promptResolve?.({ stopReason: 'cancelled' })
     }
     async listSessions() { return { sessions: [{ sessionId: 'a', cwd: '/D:/workspace/a' }, { sessionId: 'b', cwd: '/D:/workspace/b' }] } }
-    async close() { this.calls.push(['close']); this.emit('close', {}) }
+    async close() { this.calls.push(['close']); this.connection.emit('close', {}) }
   }
   return new FakeClient()
 }
@@ -129,8 +129,15 @@ test('transport: load replay subscription is active and models/effort are runtim
   transport.on('sessionUpdate', event => replayEvents.push(event))
   await transport.start({ cwd: '/workspace', cliSessionId: 'existing', readiness: { ready: true } })
   assert.equal(replayEvents[0].replay, true)
-  await transport.applySelections({ model: 'model-b-high', runMode: 'plan', thoughtLevel: 'future-ultra' })
-  assert.ok(client.calls.some(call => call[0] === 'model' && call[1].modelId === 'model-b-high'))
+  await transport.applySelections({ model: 'model-b', runMode: 'plan', thoughtLevel: 'future-ultra' })
+  assert.ok(client.calls.some(call => call[0] === 'config' && call[1].configId === 'model' && call[1].value === 'model-b'))
+  assert.equal(client.calls.some(call => call[0] === 'model'), false, 'configOptions.model owns selection even when legacy availableModels exists')
+  await assert.rejects(
+    transport.applySelections({ model: 'model-b-high' }),
+    error => error.code === 'AGY_INVALID_SELECTION',
+    'a stale full legacy id must not bypass the config-option model contract',
+  )
+  assert.equal(client.calls.some(call => call[0] === 'model'), false)
   assert.ok(client.calls.some(call => call[0] === 'mode' && call[1].modeId === 'plan'))
   assert.ok(client.calls.some(call => call[0] === 'config' && call[1].configId === 'thought_level' && call[1].value === 'future-ultra'))
   await assert.rejects(transport.applySelections({ thoughtLevel: 'hardcoded-max' }), error => error.code === 'AGY_INVALID_SELECTION')
@@ -153,6 +160,20 @@ test('transport: startup watchdog settings reach the shared client and turn idle
   assert.equal(transport.idleTimedOut, true)
   assert.equal(client.connection.terminateCalls, 1)
   assert.equal(publicTransportError(new Error('aborted'), { idleTimedOut: true }).code, 'AGY_TURN_IDLE_TIMEOUT')
+})
+
+test('transport: connection close emits transportClose and evicts the manager entry', async () => {
+  const client = createFakeClient()
+  const manager = new AntigravityTransportManager()
+  const transport = manager.acquire('chat-close', {
+    executablePath: '/agy', runtime: {}, clientFactory: () => client,
+  })
+  await transport.start({ cwd: '/workspace', readiness: { ready: true } })
+  let closeEvent = null
+  transport.once('transportClose', event => { closeEvent = event })
+  client.connection.emit('close', { code: 1 })
+  assert.deepEqual(closeEvent, { code: 1 })
+  assert.equal(manager.get('chat-close'), null)
 })
 
 test('transport: cancel returns cancelled and close/list paths are bounded by shared client', async () => {

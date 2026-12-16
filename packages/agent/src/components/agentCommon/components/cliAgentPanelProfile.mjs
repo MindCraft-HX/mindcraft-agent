@@ -57,6 +57,26 @@ export function createCliAgentPanelProfile(profile = {}) {
   }
 }
 
+export function applyCliAgentDefaultSelections(chat, defaults = {}, {
+  sessionModel = false,
+  locked = false,
+  clearModelWhenEmpty = false,
+} = {}) {
+  if (!chat || locked) return false
+  const model = String(defaults.model || '').trim()
+  if (!sessionModel || !chat._modelExplicit) {
+    if (model || (!sessionModel && clearModelWhenEmpty)) {
+      chat.model = model || null
+      if (model && chat.metrics) chat.metrics = { ...chat.metrics, model }
+    }
+  }
+  if (sessionModel && !chat._effortExplicit) {
+    const effort = String(defaults.thoughtLevel || defaults.effort || '').trim()
+    if (effort) chat.effort = effort
+  }
+  return true
+}
+
 export function resolveRunMode(profile, value) {
   return profile.runModes.find(mode => mode.id === value)
     || profile.runModes.find(mode => mode.id === profile.defaultRunMode)

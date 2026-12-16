@@ -265,7 +265,7 @@ test('接线：本轮结束走 flushQueuedInput；compositionend 触发补发；
   const composeEnd = slice(panel, 'function onCompositionEnd() {', FUNCTION_END)
   assert.match(composeEnd, /isComposing\.value = false\n {2}flushCompositionWaitingQueuedInput\(\)/)
 
-  assert.match(panel, /dispose: disposeAgentStream \} = useAgentStream\(/)
+  assert.match(panel, /dispose: disposeAgentStream,\s*\} = useAgentStream\(/)
   const unmount = slice(panel, 'onUnmounted(() => {', '\n})')
   assert.match(unmount, /disposeAgentStream\(\)/)
 })

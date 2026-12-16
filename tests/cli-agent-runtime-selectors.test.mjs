@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
 import { createAgentStreamComposable } from '../packages/agent/src/components/agentCommon/composables/createAgentStreamComposable.mjs'
+import { applyCliAgentDefaultSelections } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
 
 const SHELL = 'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue'
 
@@ -18,8 +19,32 @@ test('shared runtime selector hooks are optional and static providers keep their
   const source = fs.readFileSync(SHELL, 'utf8')
   assert.match(source, /if \(!profile\.getRunModeRuntime\) return profile\.runModes/)
   assert.match(source, /profile\.getModelRuntime\?\./)
-  assert.match(source, /if \(!profile\.capabilities\.sessionModel\) \{\s*if \(defaultModel\.value\) tab\.model = defaultModel\.value/)
+  assert.match(source, /applyCliAgentDefaultSelections/)
+  assert.match(source, /if \(data\.model && !profile\.getModelRuntime\) tab\.model = data\.model/)
   assert.match(source, /resolveEffortOptions/)
+})
+
+test('session-model defaults follow only idle fields without an explicit user selection', () => {
+  const defaults = { model: 'model-default', thoughtLevel: 'high' }
+  const chat = { model: 'model-old', effort: 'low', metrics: { model: 'model-old' } }
+  assert.equal(applyCliAgentDefaultSelections(chat, defaults, { sessionModel: true, locked: false }), true)
+  assert.equal(chat.model, 'model-default')
+  assert.equal(chat.effort, 'high')
+  assert.equal(chat.metrics.model, 'model-default')
+
+  const explicit = { model: 'model-custom', effort: 'low', _modelExplicit: true }
+  applyCliAgentDefaultSelections(explicit, defaults, { sessionModel: true, locked: false })
+  assert.equal(explicit.model, 'model-custom', 'explicit model remains owned by the session')
+  assert.equal(explicit.effort, 'high', 'effort follows independently when it was not explicitly selected')
+
+  const explicitEffort = { model: 'model-old', effort: 'medium', _effortExplicit: true }
+  applyCliAgentDefaultSelections(explicitEffort, defaults, { sessionModel: true, locked: false })
+  assert.equal(explicitEffort.model, 'model-default')
+  assert.equal(explicitEffort.effort, 'medium')
+
+  const running = { model: 'model-old', effort: 'low' }
+  assert.equal(applyCliAgentDefaultSelections(running, defaults, { sessionModel: true, locked: true }), false)
+  assert.deepEqual(running, { model: 'model-old', effort: 'low' })
 })
 
 test('shared model setter only accepts options supplied by the active provider runtime', () => {
@@ -41,6 +66,41 @@ test('shared model setter only accepts options supplied by the active provider r
   assert.equal(activeTab.value.model, 'model-b')
   assert.equal(calls[0].model, 'model-b')
   assert.equal(calls[0].tab, activeTab.value)
+  assert.equal(activeTab.value._modelExplicit, true)
+  setModel('model-b')
+  assert.equal(calls.length, 2, 'selecting the same value again does not repeat IPC/save')
+  assert.equal(activeTab.value._modelExplicit, true)
+})
+
+test('shared permission responder sends outer chatKey and never marks allow as completed', async () => {
+  const source = fs.readFileSync(SHELL, 'utf8')
+  const calls = []
+  const invoke = async (name, payload) => {
+    calls.push({ name, payload })
+    return { ok: true }
+  }
+  const respondPermission = new Function(
+    'invoke', 'saveHistory', 't',
+    `${extract(source, 'respondPermission')}\nreturn respondPermission`,
+  )(invoke, () => {}, key => key)
+  const message = {
+    status: 'pending', requestId: 'req-1', chatKey: 'antigravity-session-chat', permissionRunId: 'run-1',
+    permissionOptions: [{ optionId: 'allow' }, { optionId: 'deny' }],
+  }
+  await respondPermission(message, true)
+  assert.equal(message.status, 'running', 'allow only permits execution; the tool terminal update owns completion')
+  assert.deepEqual(calls[0], {
+    name: 'respondPermission',
+    payload: { sessionId: 'antigravity-session-chat', runId: 'run-1', requestId: 'req-1', optionId: 'allow' },
+  })
+  await respondPermission(message, true)
+  assert.equal(calls.length, 1, 'resolved requests cannot be sent twice')
+
+  const denied = { ...message, status: 'pending', requestId: 'req-2', permissionOptions: [{ optionId: 'allow' }, { optionId: 'deny' }] }
+  await respondPermission(denied, false)
+  assert.equal(denied.status, 'error')
+  assert.equal(denied.toolError, 'system.permissionDenied')
+  assert.equal(calls[1].payload.optionId, 'deny')
 })
 
 test('shared default loader supports a full provider config without changing legacy string defaults', async () => {

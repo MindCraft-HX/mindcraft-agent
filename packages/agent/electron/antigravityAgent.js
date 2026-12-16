@@ -281,8 +281,8 @@ function createAntigravityAgent({
         thoughtLevel: run.thoughtLevel,
         runMode: run.runMode,
       })
-      run.model = capabilities.models?.currentModelId
-        || capabilities.configOptions?.find(option => option.id === 'model')?.currentValue
+      run.model = capabilities.configOptions?.find(option => option.id === 'model')?.currentValue
+        || capabilities.models?.currentModelId
         || run.model
       emitMessage(run, {
         type: 'system', subtype: 'init', session_id: started.sessionId,
@@ -347,7 +347,7 @@ function createAntigravityAgent({
       model: String(payload.model || '').trim(),
       thoughtLevel: String(payload.thoughtLevel ?? payload.effort ?? '').trim(),
       runMode: String(payload.runMode || '').trim(),
-      permissionPolicy: payload.permissionPolicy || (payload.autoApprove === true ? 'allow' : 'deny'),
+      permissionPolicy: payload.permissionPolicy || (payload.autoApprove === true ? 'allow' : 'callback'),
       turnIdleTimeoutMs: payload.turnIdleTimeoutMs,
       abortController: new AbortController(),
       abortRequested: false,
@@ -391,6 +391,7 @@ function createAntigravityAgent({
     if (run.abortRequested) return { ok: false, reason: 'already_aborting' }
     run.abortRequested = true
     run.abortController.abort()
+    cancelRunPermissions(run)
     emitMessage(run, { type: 'system', subtype: 'abort', message: { content: [{ type: 'text', text: 'Aborted' }] } })
     try { await run.transport?.cancelSession() } catch (_) { run.closeTransport = true; run.transport?.terminate() }
     return { ok: true }
@@ -715,11 +716,12 @@ function createAntigravityAgent({
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.AGENT_QUERY, handleAgentQuery)
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.AGENT_ABORT, (_, chatKey) => abortRun(String(chatKey || '')))
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.AGENT_ACTIVE_RUNS, () => listActiveRuns())
-    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, (_, { sessionId, requestId, optionId } = {}) => {
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, (_, { sessionId, runId, requestId, optionId } = {}) => {
       const key = `${sessionId}:string:${String(requestId)}`
       const numericKey = `${sessionId}:number:${String(requestId)}`
       const pending = pendingPermissions.get(key) || pendingPermissions.get(numericKey)
       if (!pending) return { ok: false, reason: 'not_pending' }
+      if (runId && pending.run.runId !== runId) return { ok: false, reason: 'not_pending' }
       const actualKey = pendingPermissions.has(key) ? key : numericKey
       if (!['allow', 'deny'].includes(optionId) || !pending.request.options?.some(option => option.optionId === optionId)) {
         return { ok: false, reason: 'invalid_option' }

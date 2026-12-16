@@ -240,8 +240,9 @@ test('E7: a default-model change applies to every idle chat, not only to the act
   // 遍历所有项目的所有会话（与 codeX 的 handleProviderActivated 同形）
   assert.match(body, /for \(const project of projects\.value\)/)
   assert.match(body, /for \(const chat of project\?\.chats \|\| \[\]\)/)
-  // 直接赋值：旧的「只为空时填充」写法会让已有会话一直带着旧模型 ID
-  assert.match(body, /chat\.model = nextModel \|\| null/)
+  // 共享 helper 对每个空闲会话直接应用新默认值；具体字段语义由行为测试覆盖。
+  assert.match(body, /applyCliAgentDefaultSelections\(chat, \{[\s\S]*?model: nextModel/)
+  assert.match(body, /clearModelWhenEmpty: true/)
   assert.doesNotMatch(body, /tab\.model = tab\.model \|\|/)
 
   // 发送前与当前默认模型对齐（错过批量更新的运行中会话在这里补上）
@@ -249,7 +250,8 @@ test('E7: a default-model change applies to every idle chat, not only to the act
   const sendEnd = panel.indexOf('const rawPayload = {', sendStart)
   assert.ok(sendStart >= 0 && sendEnd > sendStart)
   const beforeSend = panel.slice(sendStart, sendEnd)
-  assert.match(beforeSend, /if \(defaultModel\.value\) tab\.model = defaultModel\.value/)
+  assert.match(beforeSend, /applyCliAgentDefaultSelections\(tab, providerDefaults\.value/)
+  assert.ok(beforeSend.indexOf('if (runtime.isTurnLocked(tab))') < beforeSend.indexOf('applyCliAgentDefaultSelections(tab, providerDefaults.value'), '运行中先排队，实际发送前才对齐默认值')
   assert.doesNotMatch(beforeSend, /if \(!tab\.model\) tab\.model = defaultModel\.value \|\| null/)
 })
 

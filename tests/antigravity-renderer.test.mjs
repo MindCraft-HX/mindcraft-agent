@@ -12,6 +12,11 @@ import {
 } from '../packages/agent/src/components/antigravity/utils/acpRuntime.mjs'
 import { antigravityPanelProfile } from '../packages/agent/src/components/antigravity/panelProfile.mjs'
 import { antigravityEventsToMessages } from '../packages/agent/src/components/antigravity/utils/historyEvents.mjs'
+import { ANTIGRAVITY_ITEM_TOOL_HANDLERS } from '../packages/agent/src/components/antigravity/utils/toolItemHandlers.mjs'
+import {
+  applyAntigravityPermissionRequest,
+  settleAntigravityPermissionRequests,
+} from '../packages/agent/src/components/antigravity/utils/permissionState.mjs'
 import {
   antigravityLoginBadge,
   buildAntigravityConfigPatch,
@@ -25,6 +30,7 @@ const require = createRequire(import.meta.url)
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
 const fixture = JSON.parse(fs.readFileSync('tests/fixtures/antigravity/multiturn.json', 'utf8'))
 const modeFixture = JSON.parse(fs.readFileSync('tests/fixtures/antigravity/modes-models.json', 'utf8'))
+const toolsFixture = JSON.parse(fs.readFileSync('tests/fixtures/antigravity/tools-permissions.json', 'utf8'))
 
 function runtimeWithAllThoughtLevels() {
   const capabilities = structuredClone(fixture.sessionNewResult)
@@ -47,6 +53,16 @@ test('P0 configOptions fixture drives model, run mode, and per-model thought lev
     'thought_level declarations without availableModels are not a sufficient runtime source')
 })
 
+test('runtime config currentValue outranks stale tab and legacy models snapshots', () => {
+  const capabilities = runtimeWithAllThoughtLevels()
+  const model = capabilities.configOptions.find(option => option.id === 'model')
+  model.currentValue = 'gemini-3.8-flash'
+  capabilities.models.currentModelId = 'gemini-3.1-pro-low'
+  const selectors = getAcpRuntimeSelectors(capabilities, 'gemini-3.1-pro')
+  assert.equal(selectors.model.currentValue, 'gemini-3.8-flash')
+  assert.deepEqual(selectors.effort.options.map(option => option.id), ['low', 'medium', 'high'])
+})
+
 test('panel profile consumes ACP runtime selectors and writes base model through config option', async () => {
   const capabilities = runtimeWithAllThoughtLevels()
   const tab = { sessionId: 'antigravity-session-test', model: 'gemini-4-neon', _sessionCapabilities: capabilities }
@@ -56,8 +72,10 @@ test('panel profile consumes ACP runtime selectors and writes base model through
     ['default', 'accept-edits', 'plan'])
   assert.equal(antigravityPanelProfile.getModelRuntime({ tab }).currentValue, 'gemini-4-neon')
   assert.equal(antigravityPanelProfile.capabilities.images, true)
-  assert.equal(antigravityPanelProfile.capabilities.approvals, false)
+  assert.equal(antigravityPanelProfile.capabilities.approvals, true)
   assert.equal(antigravityPanelProfile.sessionPrefix, 'antigravity-session-')
+  assert.equal(antigravityPanelProfile.ipc.onPermissionRequest, 'onAntigravityPermissionRequest')
+  assert.equal(antigravityPanelProfile.ipc.respondPermission, 'antigravityRespondPermission')
 
   const calls = []
   const invoke = (name, payload) => {
@@ -94,8 +112,88 @@ test('official transcript events reuse renderer cards and restore text, reasonin
   assert.ok(messages.some(message => message.role === 'user' && message.text.includes('请读取文件')))
   assert.ok(messages.some(message => message.role === 'assistant' && message.text === 'first line: antigravity tool demo'))
   assert.ok(messages.some(message => message.toolName === 'thinking'))
-  assert.ok(messages.some(message => message.toolName === 'read_file' && message.toolResultContent.includes('Showing lines')))
+  const read = messages.find(message => message.toolName === 'read_file')
+  assert.equal(read.activityLabel, 'Read')
+  assert.ok(read.filePath.endsWith('note.txt'))
+  assert.ok(read.readContent.includes('Showing lines'))
+  assert.ok(read.toolResultContent.includes('Showing lines'))
   assert.ok(messages.every(message => message.status !== 'running'))
+})
+
+test('live ACP read handler maps Path, input, output and terminal status to the shared read card', () => {
+  const handler = ANTIGRAVITY_ITEM_TOOL_HANDLERS.read
+  const started = {
+    type: 'read', name: 'read_file', call_id: 'read-1', status: 'in_progress',
+    rawInput: { Path: 'D:/workspace/note.txt', StartLine: 1, EndLine: 5 },
+    aggregated_output: '',
+  }
+  const base = handler.baseProps(started, { cwd: 'D:/workspace' })
+  assert.equal(base.filePath, 'D:/workspace/note.txt')
+  assert.equal(handler.toolName(started), 'read_file')
+  assert.equal(handler.status(started, false), 'running')
+  const completed = {
+    ...started, status: 'completed', aggregated_output: 'Showing lines 1-1 of 1\n1: hello',
+  }
+  const merged = handler.mergeProps(completed, base)
+  assert.equal(merged.filePath, 'D:/workspace/note.txt')
+  assert.equal(merged.readContent, completed.aggregated_output)
+  assert.equal(merged.toolResultContent, completed.aggregated_output)
+  assert.ok(merged.text.includes('"Path": "D:/workspace/note.txt"'))
+  assert.equal(handler.status(completed, true), 'done')
+})
+
+test('ACP edit and execute handlers preserve path, command, input, output and diff state', () => {
+  const edit = ANTIGRAVITY_ITEM_TOOL_HANDLERS.file_change
+  const editStarted = {
+    name: 'write_file', status: 'in_progress', rawInput: { Path: 'D:/workspace/new.txt', Content: 'hello\n' },
+    changes: [], aggregated_output: '',
+  }
+  const editBase = edit.baseProps(editStarted, {})
+  assert.equal(editBase.filePath, 'D:/workspace/new.txt')
+  const editCompleted = {
+    ...editStarted, status: 'completed', changes: [{ path: 'D:/workspace/new.txt', newText: 'hello\n' }],
+  }
+  const editMerged = edit.mergeProps(editCompleted, editBase)
+  assert.equal(editMerged.filePath, 'D:/workspace/new.txt')
+  assert.ok(editMerged.text.includes('"Content": "hello\\n"'))
+  assert.ok(editMerged._fileChanges[0].unified_diff.includes('+hello'))
+  assert.equal(edit.status(editCompleted, true), 'done')
+
+  const execute = ANTIGRAVITY_ITEM_TOOL_HANDLERS.command_execution
+  const command = {
+    name: 'run_command', status: 'failed', command: 'Get-ChildItem -Name',
+    rawInput: { CommandLine: 'Get-ChildItem -Name' }, aggregated_output: 'permission denied',
+  }
+  const commandBase = execute.baseProps(command, { cwd: 'D:/workspace' })
+  const commandMerged = execute.mergeProps(command, commandBase)
+  assert.equal(commandMerged.bashCmd, 'Get-ChildItem -Name')
+  assert.equal(commandMerged.bashOutput, 'permission denied')
+  assert.ok(commandMerged.text.includes('Get-ChildItem -Name'))
+  assert.equal(execute.status(command, true), 'error')
+})
+
+test('ACP permission request reuses its tool card and terminal cleanup disables stale actions', () => {
+  const permission = toolsFixture.results.writeFileAllow.permissionRequests[0]
+  const toolCallId = permission.params.toolCall.toolCallId
+  const tab = {
+    messages: [{ role: 'tool', toolUseId: `run-1:${toolCallId}`, toolName: 'file_change', status: 'running', expanded: true }],
+  }
+  const applied = applyAntigravityPermissionRequest(tab, {
+    sessionId: 'antigravity-session-ui', runId: 'run-1',
+    request: { requestId: permission.id, ...permission.params },
+  })
+  assert.equal(applied, true)
+  assert.equal(tab.messages.length, 1, 'permission must not duplicate the tool card')
+  const card = tab.messages[0]
+  assert.equal(card.status, 'pending')
+  assert.equal(card.requestId, permission.id)
+  assert.equal(card.chatKey, 'antigravity-session-ui', 'IPC uses the outer chatKey, not the CLI UUID')
+  assert.deepEqual(card.permissionOptions.map(option => option.optionId), ['allow', 'deny'])
+  assert.ok(card.permDesc)
+
+  settleAntigravityPermissionRequests(tab)
+  assert.equal(card.status, 'error')
+  assert.equal(card.requestId, '', 'terminal sessions cannot leave a clickable stale request')
 })
 
 test('Antigravity registration is valid and mapped to the ACP provider', () => {
@@ -107,7 +205,7 @@ test('Antigravity registration is valid and mapped to the ACP provider', () => {
   assert.equal(definition.runtime.provider, 'antigravity')
   assert.equal(definition.capabilities.images, true)
   assert.equal(definition.capabilities.resumable, true)
-  assert.equal(definition.capabilities.approvals, false)
+  assert.equal(definition.capabilities.approvals, true)
   assert.equal(definition.iconClass, 'agent-icon-antigravity')
   assert.equal(validateAllAgentDefinitions().valid, true)
   const components = fs.readFileSync('packages/agent/src/registry/agentRegistryComponents.js', 'utf8')
@@ -119,6 +217,8 @@ test('panel and settings SFCs compile; runtime selectors extend the shared shell
     'packages/agent/src/components/antigravity/index.vue',
     'packages/agent/src/components/antigravity/components/APISetting.vue',
     'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue',
+    'packages/agent/src/components/agentCommon/components/messages/MessageList.vue',
+    'packages/agent/src/components/agentCommon/components/messages/MessageItem.vue',
   ]) {
     const source = fs.readFileSync(filename, 'utf8')
     const { descriptor, errors } = parse(source, { filename })
@@ -136,6 +236,13 @@ test('panel and settings SFCs compile; runtime selectors extend the shared shell
   assert.match(shell, /availableModelOptions/)
   assert.match(shell, /getRunModeRuntime/)
   assert.match(shell, /profile\.onModelChange/)
+  assert.match(shell, /@respondPermission="respondPermission"/)
+  assert.match(shell, /listen\('onPermissionRequest', onAgentPermission\)/)
+  assert.match(shell, /invoke\('respondPermission'/)
+  const messageList = fs.readFileSync('packages/agent/src/components/agentCommon/components/messages/MessageList.vue', 'utf8')
+  const messageItem = fs.readFileSync('packages/agent/src/components/agentCommon/components/messages/MessageItem.vue', 'utf8')
+  assert.match(messageList, /@respondPermission=/)
+  assert.match(messageItem, /@respondPermission=/)
   const settings = fs.readFileSync('packages/agent/src/components/antigravity/components/APISetting.vue', 'utf8')
   assert.match(settings, /CliEnvironmentSetting/)
   assert.match(settings, /antigravityGetSessionCapabilities/)

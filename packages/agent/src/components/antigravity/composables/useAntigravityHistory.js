@@ -32,6 +32,8 @@ export function useAntigravityHistory({
               id: persisted.id, name: persisted.name, sessionId: persisted.sessionId,
               runMode: persisted.runMode || 'default', model: persisted.model || null,
               effort: persisted.effort || null,
+              _modelExplicit: Boolean(chat._modelExplicit),
+              _effortExplicit: Boolean(chat._effortExplicit),
               messages: streamingIds.has(chat.sessionId) ? [] : (persisted.messages || []),
               metrics: persisted.metrics || null,
               _thinkingStart: persisted._thinkingStart,
@@ -53,6 +55,11 @@ export function useAntigravityHistory({
       const filtered = typeof filterMessage === 'function' ? filterMessage(messages || []) : (messages || [])
       for (const message of filtered) {
         if (message?.id > getCurrentMsgId()) setCurrentMsgId(message.id)
+        if (message?.role === 'tool' && message.status === 'pending') {
+          message.status = 'error'
+          message.requestId = ''
+          message.permissionOptions = []
+        }
         if (message?.role === 'tool' && String(message?.toolName || '').toLowerCase() === 'thinking') {
           message.expanded = false
         }

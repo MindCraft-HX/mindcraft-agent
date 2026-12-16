@@ -62,6 +62,14 @@ function acpToolUpdateToItem(update = {}, previous = {}) {
       aggregated_output: output,
     }
   }
+  if (merged.kind === 'read') {
+    return {
+      ...common,
+      type: 'read',
+      arguments: stringifyArguments(merged.args ?? merged.rawInput ?? previous.arguments ?? {}),
+      aggregated_output: output,
+    }
+  }
   if (merged.kind === 'edit') {
     const changes = toolDiffs(merged)
     return {

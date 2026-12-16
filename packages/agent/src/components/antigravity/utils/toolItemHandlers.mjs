@@ -2,6 +2,7 @@ import { normalizeToolStatus } from '../../agentCommon/composables/createAgentSt
 
 export function antigravityActivityLabel(toolName) {
   const name = String(toolName || '').toLowerCase()
+  if (['read', 'read_file'].includes(name)) return 'Read'
   if (['shell', 'bash', 'execute', 'command_execution', 'run_command'].includes(name)) return 'Ran'
   if (['file_change', 'write_file', 'edit', 'str_replace'].includes(name)) return 'Edited'
   if (['thinking', 'reasoning'].includes(name)) return 'Thinking'
@@ -21,7 +22,40 @@ export function antigravityFileChanges(item = {}) {
   })
 }
 
+function antigravityToolInput(item = {}) {
+  if (item.rawInput && typeof item.rawInput === 'object') return item.rawInput
+  try { return JSON.parse(item.arguments || '{}') } catch (_) { return {} }
+}
+
+function antigravityToolPath(item = {}) {
+  const input = antigravityToolInput(item)
+  return String(
+    item.changes?.[0]?.path
+    || item.locations?.[0]?.path
+    || input.Path || input.path || input.file_path || input.filename
+    || '',
+  )
+}
+
+function antigravityToolInputText(item = {}, extra = {}) {
+  return JSON.stringify({ input: antigravityToolInput(item), ...extra }, null, 2)
+}
+
 export const ANTIGRAVITY_ITEM_TOOL_HANDLERS = {
+  read: {
+    toolName: item => item.name || 'read_file',
+    baseProps: item => ({
+      filePath: antigravityToolPath(item), expanded: true,
+      readContent: item.aggregated_output || '', newContent: '', diffLines: [],
+    }),
+    mergeProps: (item, existing) => ({
+      filePath: antigravityToolPath(item) || existing?.filePath || '',
+      readContent: item.aggregated_output || existing?.readContent || '',
+      toolResultContent: item.aggregated_output || existing?.toolResultContent || '',
+      text: antigravityToolInputText(item),
+    }),
+    status: (item, isFinal) => normalizeToolStatus(item.status, isFinal),
+  },
   reasoning: {
     toolName: 'thinking',
     baseProps: () => ({ expanded: false, newContent: '', diffLines: [] }),
@@ -45,14 +79,15 @@ export const ANTIGRAVITY_ITEM_TOOL_HANDLERS = {
   file_change: {
     toolName: 'file_change',
     baseProps: item => ({
-      filePath: item.changes?.[0]?.path || item.locations?.[0]?.path || '',
+      filePath: antigravityToolPath(item),
       expanded: true, newContent: item.aggregated_output || '', diffLines: [],
     }),
-    mergeProps: item => ({
+    mergeProps: (item, existing) => ({
+      filePath: antigravityToolPath(item) || existing?.filePath || '',
       _fileChanges: antigravityFileChanges(item),
       toolResultContent: item.aggregated_output || '',
       newContent: item.aggregated_output || '',
-      text: JSON.stringify({ changes: antigravityFileChanges(item) }, null, 2),
+      text: antigravityToolInputText(item, { changes: antigravityFileChanges(item) }),
     }),
     status: (item, isFinal) => normalizeToolStatus(item.status, isFinal),
   },

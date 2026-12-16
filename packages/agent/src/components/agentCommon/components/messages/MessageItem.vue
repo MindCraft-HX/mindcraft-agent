@@ -20,6 +20,7 @@
       :isEditTool="isEditTool"
       :isBashTool="isBashTool"
       :isReadTool="isReadTool"
+      @respondPermission="(message, allow) => emit('respondPermission', message, allow)"
     />
   </template>
 
@@ -45,7 +46,7 @@ defineProps({
   toolMessageComponent: { type: [Object, Function], default: ToolMessageCard },
 })
 
-const emit = defineEmits(['openImage'])
+const emit = defineEmits(['openImage', 'respondPermission'])
 
 function hasUserContent(msg) {
   if (!msg) return false

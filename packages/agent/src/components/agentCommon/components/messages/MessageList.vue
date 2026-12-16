@@ -37,6 +37,7 @@
         :isBashTool="isBashTool"
         :isReadTool="isReadTool"
         @openImage="(src) => emit('openImage', src)"
+        @respondPermission="(message, allow) => emit('respondPermission', message, allow)"
       />
     </div>
 
@@ -80,7 +81,7 @@ defineProps({
   thinkingAvatarClass: { type: String, default: 'gpt-avatar icon iconfont icon-ChatGPT' },
 })
 
-const emit = defineEmits(['openImage', 'jumpToMessage', 'dismissPlanOverview'])
+const emit = defineEmits(['openImage', 'jumpToMessage', 'dismissPlanOverview', 'respondPermission'])
 
 const listRef = ref(null)
 const { showBtn, btnStyle, copied, copySelection } = useSelectionCopy(listRef)

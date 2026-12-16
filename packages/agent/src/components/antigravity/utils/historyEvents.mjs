@@ -1,5 +1,9 @@
 import { buildFunctionCallToolState } from '../../agentCommon/utils/functionCallToolPreview.mjs'
-import { antigravityActivityLabel, antigravityFileChanges } from './toolItemHandlers.mjs'
+import {
+  ANTIGRAVITY_ITEM_TOOL_HANDLERS,
+  antigravityActivityLabel,
+  antigravityFileChanges,
+} from './toolItemHandlers.mjs'
 
 function eventText(event) {
   return (Array.isArray(event?.message?.content) ? event.message.content : [])
@@ -51,6 +55,14 @@ export function antigravityEventsToMessages(events, { nextMsgId, toolMatchers = 
         toolResultContent: item.aggregated_output || base.toolResultContent || '',
         text: JSON.stringify({ changes }, null, 2),
       })
+    } else if (item.type === 'read') {
+      const handler = ANTIGRAVITY_ITEM_TOOL_HANDLERS.read
+      Object.assign(
+        base,
+        existing ? {} : handler.baseProps(item, { cwd }),
+        handler.mergeProps(item, base),
+        { toolName: handler.toolName(item) },
+      )
     } else if (item.type === 'function_call') {
       const args = parseArguments(item.arguments)
       const preview = buildFunctionCallToolState({

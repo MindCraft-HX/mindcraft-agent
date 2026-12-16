@@ -127,7 +127,7 @@ class AntigravityAcpTransport extends EventEmitter {
       }
       stderr?.on('data', this.oauthListener)
       this.client.on('sessionUpdate', event => this.emit('sessionUpdate', event))
-      this.client.on('close', info => this.emit('transportClose', info))
+      this.client.connection?.on?.('close', info => this.emit('transportClose', info))
       this.initialized = await Promise.race([
         this.client.initialize({
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
@@ -193,13 +193,14 @@ class AntigravityAcpTransport extends EventEmitter {
     }
     state = this.client.getSessionState(this.sessionId) || state
     if (model) {
-      const availableModel = state.models?.availableModels?.find(item => item.modelId === model)
-      if (availableModel) {
-        await this.client.setModel({ sessionId: this.sessionId, modelId: model })
-      } else {
-        const modelOption = state.configOptions?.find(option => option.id === 'model')
-        this.#requireSelection(modelOption?.options, model, 'model')
+      const modelOption = state.configOptions?.find(option => option.id === 'model')
+      if (modelOption) {
+        this.#requireSelection(modelOption.options, model, 'model')
         await this.client.setConfigOption({ sessionId: this.sessionId, configId: 'model', value: model })
+      } else {
+        const availableModel = state.models?.availableModels?.find(item => item.modelId === model)
+        this.#requireSelection(availableModel ? [availableModel] : [], model, 'model')
+        await this.client.setModel({ sessionId: this.sessionId, modelId: model })
       }
     }
     if (thoughtLevel) {

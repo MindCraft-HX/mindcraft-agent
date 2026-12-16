@@ -1341,14 +1341,24 @@ async function toolStop(args) {
   let provider = rp.provider
   const { session } = args || {}
   if (!session) return textResult('参数缺失：需要 session', true)
-  // beta.41：跨 provider 兜底（指挥官传错 provider 时停到正确会话——按旧
-  // 名/新名都能唯一命中才跨，歧义仍报候选）
-  const resolved = await matchSessionWithFallback(this.cwd, rp.provider, session)
-  const matched = resolved.matched
+  // 已登记且仍在运行的 chatKey/尾号直接停止，避免 ACP session/list 扫描窗口吞掉用户点击时的 abort。
+  // 未命中或已空闲时保留原扫描与跨 provider 回退，不改变标题寻址和歧义语义。
+  const hint = normalizeHint(session)
+  const direct = [...orchestratedTargets.values()].find(entry => (
+    entry.provider === rp.provider && chatKeyTailMatches(hint, entry.chatKey)
+  ))
+  let resolved = null
+  let matched
+  if (direct && rt.getRuntimeState(direct.chatKey)?.running) {
+    matched = { session: orchestratedTargetToSummary(direct) }
+  } else {
+    resolved = await matchSessionWithFallback(this.cwd, rp.provider, session)
+    matched = resolved.matched
+  }
   if (matched.error) {
     return textResult(matched.altHint ? `${matched.error}；${matched.altHint}` : matched.error, true)
   }
-  if (resolved.crossProvider) {
+  if (resolved?.crossProvider) {
     provider = resolved.provider
     rt = resolveDeps(provider)
     try { rt.log('orchestrate-stop-cross-provider', { ...resolved.crossProvider, hint: String(session) }) } catch (_) {}
@@ -1367,7 +1377,10 @@ async function toolStop(args) {
   if (!state?.running) {
     return textResult(JSON.stringify({ stopped: false, reason: 'not-running', ...(clearedQueue ? { clearedQueue } : {}) }))
   }
-  rt.abortSession(matched.session.chatKey)
+  const abortAccepted = rt.abortSession(matched.session.chatKey)
+  if (abortAccepted === false) {
+    return textResult(JSON.stringify({ stopped: false, reason: 'abort-rejected', ...(clearedQueue ? { clearedQueue } : {}) }))
+  }
   return textResult(JSON.stringify({
     stopped: true,
     target: { title: matched.session.title, chatKeyTail: String(matched.session.chatKey).slice(-8) },

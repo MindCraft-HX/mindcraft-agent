@@ -5,7 +5,7 @@ import { useAntigravityAgentStream } from './composables/useAntigravityAgentStre
 import { useAntigravityTabs } from './composables/useAntigravityTabs.js'
 import { useAntigravityHistory } from './composables/useAntigravityHistory.js'
 import { antigravityEventsToMessages } from './utils/historyEvents.mjs'
-import { getAcpRuntimeSelectors } from './utils/acpRuntime.mjs'
+import { applyAcpRuntimeCapabilities, getAcpRuntimeSelectors } from './utils/acpRuntime.mjs'
 import { resolveAntigravitySendRejection } from './utils/sendRejectionModel.mjs'
 import {
   applyAntigravityMetrics,
@@ -53,12 +53,15 @@ function filterMessages(messages) {
 }
 
 function runtimeSelectors(tab) {
-  return getAcpRuntimeSelectors(tab?._sessionCapabilities, tab?.model)
+  return getAcpRuntimeSelectors(tab?._sessionCapabilities)
 }
 
-async function updateRuntimeSelection(request) {
+async function updateRuntimeSelection(request, tab) {
   try {
     const result = await request
+    if (Array.isArray(result?.configOptions)) {
+      applyAcpRuntimeCapabilities(tab, { ...tab?._sessionCapabilities, configOptions: result.configOptions })
+    }
     if (result?.ok === false) console.warn('[antigravity] runtime selection rejected:', result.reason || 'unknown')
     return result
   } catch (error) {
@@ -91,6 +94,8 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     onAgentMessage: 'onAntigravityAgentMessage',
     onAgentDone: 'onAntigravityAgentDone',
     onAgentMetrics: 'onAntigravityAgentMetrics',
+    onPermissionRequest: 'onAntigravityPermissionRequest',
+    respondPermission: 'antigravityRespondPermission',
     onOrchestrateEnsureSession: 'onAntigravityOrchestrateEnsureSession',
     offAgentListeners: 'offAntigravityAgentListeners',
   },
@@ -116,25 +121,25 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     return runtimeSelectors(tab).runMode
   },
   onRunModeChange({ tab, mode, invoke }) {
-    return updateRuntimeSelection(invoke('setMode', { sessionId: tab.sessionId, modeId: mode }))
+    return updateRuntimeSelection(invoke('setMode', { sessionId: tab.sessionId, modeId: mode }), tab)
   },
   onModelChange({ tab, model, invoke }) {
     // configOptions.model 使用基名；availableModels 的「基名-档位」只用于推导可用 effort。
     return updateRuntimeSelection(invoke('setConfigOption', {
       sessionId: tab.sessionId, configId: 'model', value: model,
-    }))
+    }), tab)
   },
   onEffortChange({ tab, effort, invoke }) {
     return updateRuntimeSelection(invoke('setConfigOption', {
       sessionId: tab.sessionId, configId: 'thought_level', value: effort,
-    }))
+    }), tab)
   },
   async loadDefaults({ invoke }) {
     return await invoke('getApiConfig') || {}
   },
   capabilities: {
     images: true,
-    approvals: false,
+    approvals: true,
     plan: true,
     thought: true,
     orchestration: true,

@@ -88,6 +88,7 @@
                 :isReadTool="isReadTool"
                 @openImage="openImageLightbox"
                 @jumpToMessage="jumpToMessage"
+                @respondPermission="respondPermission"
               />
             </div>
           </template>
@@ -219,7 +220,12 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { inputDockAnchorId } from '../../../workbench/inputDockShell.mjs'
-import { resolveEffortOptions, resolveRunMode, runModeQueryValue } from './cliAgentPanelProfile.mjs'
+import {
+  applyCliAgentDefaultSelections,
+  resolveEffortOptions,
+  resolveRunMode,
+  runModeQueryValue,
+} from './cliAgentPanelProfile.mjs'
 
 defineOptions({ name: 'CliAgentPanelShell' })
 const props = defineProps({
@@ -591,6 +597,8 @@ function makeRestoredChat(c, messages) {
     model: c.model || c.metrics?.model || null,
     runMode: resolveRunMode(profile, c.runMode || providerDefaults.value.runMode).id,
     effort: c.effort || providerDefaults.value.thoughtLevel || providerDefaults.value.effort || profile.effort.default || null,
+    _modelExplicit: Boolean(c._modelExplicit),
+    _effortExplicit: Boolean(c._effortExplicit),
     _thinkingStart: c._thinkingStart || null,
     // 冷启动恢复不延续 turn lock（异常退出防死锁，与 codex 同规则）
     _awaitingDone: false,
@@ -816,7 +824,12 @@ watch(
   { immediate: true }
 )
 
-const { onAgentMessage, onAgentDone, dispose: disposeAgentStream } = useAgentStream({
+const {
+  onAgentMessage,
+  onAgentDone,
+  onAgentPermission = () => false,
+  dispose: disposeAgentStream,
+} = useAgentStream({
   tabs: computed(() => {
     const p = activeProject.value
     return p ? (p.chats || []) : []
@@ -1154,18 +1167,17 @@ function openSettings() {
 async function handleProviderActivated() {
   await loadModelDefaults()
   const nextModel = String(defaultModel.value || '').trim()
-  // 未开启 sessionModel 的面板只有默认模型：设置变更后同步到现有会话。
-  // 之前只在为空时填充——改了默认模型（或移植渠道后模型 ID 变了），
-  // 已有会话仍把旧模型 ID 当 modelOverride 发给主进程（上线前审查 P2-1 / E7）
-  // sessionModel 提供者允许每个会话独立选模型；设置默认模型只影响之后的新会话。
-  if (!profile.capabilities.sessionModel) {
-    for (const project of projects.value) {
-      for (const chat of project?.chats || []) {
-        // 运行中的会话不动：本轮用的还是旧模型，结束后由下一次发送按默认模型对齐
-        if (!chat || chat.thinking || chat._awaitingDone) continue
-        chat.model = nextModel || null
-        if (nextModel && chat.metrics) chat.metrics = { ...(chat.metrics || {}), model: nextModel }
-      }
+  // 默认选择只传播到空闲且未由用户显式固定的字段；ACP 运行时通知仍会如实更新会话镜像。
+  for (const project of projects.value) {
+    for (const chat of project?.chats || []) {
+      applyCliAgentDefaultSelections(chat, {
+        ...providerDefaults.value,
+        model: nextModel,
+      }, {
+        sessionModel: Boolean(profile.capabilities.sessionModel),
+        locked: runtime.isTurnLocked(chat),
+        clearModelWhenEmpty: true,
+      })
     }
   }
   const tab = activeTab.value
@@ -1427,6 +1439,7 @@ const availableRunModes = computed(() => {
 function setModel(model) {
   const tab = activeTab.value
   if (!tab || !availableModelOptions.value.some(option => option.id === model)) return
+  tab._modelExplicit = true
   if (tab.model === model) return
   tab.model = model
   profile.onModelChange?.({ tab, model, invoke })
@@ -1444,6 +1457,7 @@ function setRunMode(mode) {
 function setEffort(effort) {
   const tab = activeTab.value
   if (!tab || !availableEffortOptions.value.some(option => option.id === effort)) return
+  tab._effortExplicit = true
   if (tab.effort === effort) return
   tab.effort = effort
   profile.onEffortChange?.({ tab, effort, invoke })
@@ -1468,13 +1482,6 @@ async function sendMessage(textOverride = null, targetTab = null) {
   if (!ownerProject?.cwdLocked) return
   // 兼容旧数据：缺字段发送前补齐
   if (!tab.runMode) tab.runMode = profile.defaultRunMode
-  // 发送前与当前默认模型对齐（设置页改过默认模型 / 移植过渠道时正处于运行中的会话，
-  // 没赶上 handleProviderActivated 的批量更新，在这里补上）；默认模型为空时不动。
-  // sessionModel 提供者保留用户在当前会话里显式选择的运行时模型。
-  if (!profile.capabilities.sessionModel) {
-    if (defaultModel.value) tab.model = defaultModel.value
-  }
-
   // resume 绑定由 provider 主进程维护，渲染端无额外 claim。
   if (runtime.isTurnLocked(tab)) {
     // 带图片 / 文件的消息不排队：排队只存文字，本轮结束发出去时附件不在（附件还留在输入框里）。
@@ -1494,6 +1501,12 @@ async function sendMessage(textOverride = null, targetTab = null) {
     }
     return
   }
+
+  // 设置变更时仍在运行的会话，到实际发送（含 queued flush）前才跟随未固定的默认字段。
+  applyCliAgentDefaultSelections(tab, providerDefaults.value, {
+    sessionModel: Boolean(profile.capabilities.sessionModel),
+    locked: false,
+  })
 
   const imageAttachments = composerAttachments
     .filter(img => img?.isImage)
@@ -1644,6 +1657,33 @@ function sendFromStatusBar(text) {
   sendMessage(inputText.value)
 }
 
+async function respondPermission(message, allow) {
+  if (!message || message.status !== 'pending' || !message.requestId || !message.chatKey) return
+  const optionId = allow ? 'allow' : 'deny'
+  if (message.permissionOptions?.length
+    && !message.permissionOptions.some(option => option.optionId === optionId)) return
+  const requestId = message.requestId
+  message.status = allow ? 'running' : 'error'
+  message.requestId = ''
+  message.permissionOptions = []
+  if (!allow) message.toolError = t('system.permissionDenied')
+  let result = null
+  try {
+    result = await invoke('respondPermission', {
+      sessionId: message.chatKey,
+      runId: message.permissionRunId || '',
+      requestId,
+      optionId,
+    })
+  } catch (_) {}
+  if (!result?.ok) {
+    message.status = 'error'
+    message.requestId = ''
+    message.permissionOptions = []
+  }
+  saveHistory()
+}
+
 async function abortSession() {
   const tab = activeTab.value
   if (!tab) return
@@ -1724,7 +1764,7 @@ function onMetricsUpdate(data) {
   if (!tab) return
   const { thinking: metricsThinking, ...metricsPayload } = data
   const mergedMetrics = applyMetricsToTab(tab, metricsPayload)
-  if (data.model) tab.model = data.model
+  if (data.model && !profile.getModelRuntime) tab.model = data.model
   if (typeof metricsThinking === 'boolean') {
     runtime.applyMetrics(tab, { ...data, thinking: metricsThinking })
   }
@@ -1934,6 +1974,7 @@ onMounted(async () => {
   listen('onOrchestrateEnsureSession', onOrchestrateEnsureSession)
   listen('onAgentDone', onOrderedAgentDone)
   listen('onAgentMetrics', onMetricsUpdate)
+  listen('onPermissionRequest', onAgentPermission)
   _unregAgentEvent = window.electronAPI.onAgentEvent((event) => {
     const { shouldPlay } = shouldPlayNotificationSound(event)
     if (shouldPlay) playDoneSound()

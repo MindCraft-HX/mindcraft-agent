@@ -1,8 +1,12 @@
 import { useI18n } from 'vue-i18n'
 import { createAgentStreamComposable } from '../../agentCommon/composables/createAgentStreamComposable.mjs'
+import { findChatBySessionId } from '../../agentCommon/utils/sessionRouting.mjs'
 import {
-  getAcpRuntimeSelectors,
-  normalizeAcpCapabilities,
+  applyAntigravityPermissionRequest,
+  settleAntigravityPermissionRequests,
+} from '../utils/permissionState.mjs'
+import {
+  applyAcpRuntimeCapabilities,
 } from '../utils/acpRuntime.mjs'
 import {
   ANTIGRAVITY_ITEM_TOOL_HANDLERS,
@@ -16,27 +20,13 @@ import {
   markAntigravityTerminalSeen,
 } from '../utils/runtimeState.mjs'
 
-function applyRuntimeSelections(tab) {
-  const selectors = getAcpRuntimeSelectors(tab?._sessionCapabilities, tab?.model)
-  if (selectors.model.currentValue) tab.model = selectors.model.currentValue
-  if (selectors.runMode.currentValue && selectors.runMode.options.some(option => option.id === selectors.runMode.currentValue)) {
-    tab.runMode = selectors.runMode.currentValue
-  }
-  if (selectors.effort.options.some(option => option.id === selectors.effort.currentValue)) {
-    tab.effort = selectors.effort.currentValue
-  } else if (selectors.effort.options.length && !selectors.effort.options.some(option => option.id === tab.effort)) {
-    tab.effort = selectors.effort.currentValue || null
-  }
-}
-
 export function useAntigravityAgentStream(options) {
   const { t, te } = useI18n()
   const { onNewMessage, errorText } = options
 
   function handleSystemMessage({ tab, msg, nextMsgId: nextId, throttledScroll, throttledSave }) {
     if (msg.subtype === 'init') {
-      tab._sessionCapabilities = normalizeAcpCapabilities(msg)
-      applyRuntimeSelections(tab)
+      applyAcpRuntimeCapabilities(tab, msg)
       if (msg.session_id) {
         tab.cliSessionId = String(msg.session_id)
         throttledSave()
@@ -44,11 +34,10 @@ export function useAntigravityAgentStream(options) {
       return true
     }
     if (msg.subtype === 'config_options') {
-      tab._sessionCapabilities = normalizeAcpCapabilities({
+      applyAcpRuntimeCapabilities(tab, {
         ...tab._sessionCapabilities,
         configOptions: msg.configOptions,
       })
-      applyRuntimeSelections(tab)
       throttledSave()
       return true
     }
@@ -106,12 +95,39 @@ export function useAntigravityAgentStream(options) {
     messageLogLabel: 'antigravity',
   })
 
+  function permissionTab(sessionId) {
+    return findChatBySessionId({
+      sessionId,
+      projects: options.projects?.value,
+      tabs: options.tabs?.value,
+    })?.tab || null
+  }
+
+  function onAgentPermission(payload = {}) {
+    const tab = permissionTab(payload.sessionId)
+    return tab ? applyAntigravityPermissionRequest(tab, payload) : false
+  }
+
+  function settlePermissions(sessionId) {
+    const tab = permissionTab(sessionId)
+    if (tab) settleAntigravityPermissionRequests(tab)
+  }
+
   return {
     ...stream,
+    onAgentPermission,
     onAgentMessage(payload = {}) {
       // session/load 回放只负责恢复 ACP 上下文；可见历史由官方 transcript 水合，避免重复追加。
       if (payload.msg?._historyReplay || payload.msg?._eventPhase === 'replay') return
+      if (payload.msg?.type === 'turn.completed'
+        || (payload.msg?.type === 'system' && ['abort', 'error'].includes(payload.msg?.subtype))) {
+        settlePermissions(payload.sessionId)
+      }
       return stream.onAgentMessage(payload)
+    },
+    onAgentDone(payload = {}) {
+      settlePermissions(payload.sessionId)
+      return stream.onAgentDone(payload)
     },
   }
 }

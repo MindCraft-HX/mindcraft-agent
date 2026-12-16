@@ -213,7 +213,7 @@ export const AGENT_DEFINITIONS = [
       shell: true,
       images: true,
       webSearch: false,
-      approvals: false,
+      approvals: true,
       remote: false,
       resumable: true,
       longRunning: false,
