@@ -105,6 +105,7 @@ const P = Object.freeze({
   h15: 'H15 标题提取：extractLastAssistantSummary 调到桩的 title 钩子',
   h19: 'H19 用量归一：normalizeUsage 调到桩的 usage 钩子',
   h16: 'H16 首页用量：扫描与 usage 解析走桩的 homeMetrics 声明并纳入汇总',
+  h11: 'H11 ccSwitch 映射：mapCcSwitchRow 走桩的 fromProviderRow 声明',
   h1: 'H1 渲染端注册表：registerAgentDefinition 后全部定义仍通过校验',
   h3: 'H3 协议域校验：VALID_AGENTS 派生出桩',
   h13: 'H13 共享设置通知：notifyProviderActivated 对桩派发事件',
@@ -117,7 +118,6 @@ const P = Object.freeze({
 // 同 T1/T2 的基线机制：只减不增。
 const G = Object.freeze({
   h10: 'H10 配置导入导出：导出 / 导入 IPC 与 providerSql 仍按三家手写，注册项 importExport 无消费方',
-  h11: 'H11 ccSwitch 映射：mapCcSwitchRow 不认识新 provider（supportedTypes 写死三家）',
 })
 
 const PROBE_GROUPS = Object.freeze({
@@ -125,14 +125,14 @@ const PROBE_GROUPS = Object.freeze({
   orchestrator: [P.h7table, P.h7prefix, P.h7schema, P.h7dispatch, P.h7launch, P.h7panel, P.h7interrupt, P.h7runMode],
   storage: [P.h8, P.h9, P.h12, P.h14, P.h15, P.h19],
   renderer: [P.h1, P.h3, P.h13, P.h17, P.h18],
-  notYetDerived: [P.h16],
+  notYetDerived: [P.h16, P.h11],
 })
 const GAP_GROUPS = Object.freeze({
   ipc: [],
   orchestrator: [],
   storage: [],
   renderer: [],
-  notYetDerived: [G.h10, G.h11],
+  notYetDerived: [G.h10],
 })
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -222,9 +222,7 @@ const PLATFORM_FILES = Object.freeze([
   },
   {
     file: 'packages/agent/electron/db/import/ccSwitch.js',
-    baseline: { count: 25, digest: '8ee981687f' },
-    note: 'mapCcSwitchRow 的 supportedTypes 与分支写死内建 provider（含 antigravity）',
-    stage: 'H11 表驱动化（P0.5c 余项）',
+    baseline: null,
   },
   {
     file: 'packages/agent/src/components/codeHub/SharedSettings.vue',
@@ -870,8 +868,11 @@ function createStubProvider({ req, tmp }) {
       readRuntime: () => { note('importExport.readRuntime'); return {} },
       writeRuntime: () => { note('importExport.writeRuntime') },
       toProviderSql: () => { note('importExport.toProviderSql'); return '' },
-      fromProviderRow: () => { note('importExport.fromProviderRow'); return null },
-      ccSwitchType: null,
+      fromProviderRow: ({ settings }) => {
+        note('importExport.fromProviderRow')
+        return { config: { key: String(settings.key || ''), model: String(settings.model || '') } }
+      },
+      ccSwitchType: STUB.id,
     },
     setupHandlers: (ctx) => {
       hooks.setup.push(ctx)
@@ -1352,12 +1353,19 @@ const GROUP_RUNNERS = {
       gap(G.h10, consulted > 0 || appears,
         `导出预览返回键 ${JSON.stringify(keys)}；注册项的 importExport 钩子被调用 ${consulted} 次`)
     }
-    {
-      // H11：ccSwitch 映射。
+    await check(P.h11, async () => {
+      // H11：ccSwitch 类型与字段映射均来自桩的注册声明。
       const { mapCcSwitchRow } = req('electron/db/import/ccSwitch.js')
-      const mapped = mapCcSwitchRow({ app_type: STUB.id, name: '桩渠道', providers: '[]' })
-      gap(G.h11, Boolean(mapped) && !mapped.__skipped, mapped && mapped.__skipped ? `mapCcSwitchRow 返回 __skipped：${mapped.reason}` : '已映射')
-    }
+      const mapped = mapCcSwitchRow({
+        app_type: STUB.id,
+        name: '桩渠道',
+        settings_config: JSON.stringify({ key: 'stub-key', model: 'stub-model' }),
+      })
+      assert.equal(mapped.__skipped, undefined, mapped.reason)
+      assert.equal(mapped.agentType, STUB.id)
+      assert.deepEqual(mapped.config, { key: 'stub-key', model: 'stub-model' })
+      assert.ok(hooks.hits.includes('importExport.fromProviderRow'), 'ccSwitch 没有调用桩的 fromProviderRow')
+    })
   },
 }
 
