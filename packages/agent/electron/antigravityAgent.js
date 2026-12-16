@@ -424,15 +424,16 @@ function createAntigravityAgent({
     return sessions.map(session => {
       const cliSessionId = String(session.sessionId || session.cliSessionId || '')
       const record = records.get(cliSessionId)
+      const boundChatKey = [...bindings.entries()].find(([, boundId]) => boundId === cliSessionId)?.[0] || ''
       const filePath = getAntigravityTranscriptPath(cliSessionId)
       let fileSize = 0
       try { fileSize = filePath ? fs.statSync(filePath).size : 0 } catch (_) {}
       return {
         ...session,
         title: record?.title || session.title || '',
-        cwd: session.cwd || record?.cwd || cwd,
+        cwd: cwd || session.cwd || record?.cwd || '',
         cliSessionId,
-        chatKey: record?.chatKey || `antigravity-session-${cliSessionId}`,
+        chatKey: record?.chatKey || boundChatKey || `antigravity-session-${cliSessionId}`,
         filePath,
         fileSize,
         resumeAllowed: record?.provider?.resumeAllowed !== false,
@@ -608,9 +609,13 @@ function createAntigravityAgent({
     if (!executablePath) return false
     const runtime = await runtimeConfig.readRequestRuntime()
     const execute = createCliExecutor({ findBinary: async () => executablePath, agentName: 'antigravity', execFile: execFileImpl })
-    await execute(['conversations', 'clean', cliSessionId, '--yes'], {
+    await execute(['conversations', 'clean', '--yes', cliSessionId], {
       env: buildAntigravityAcpEnv(runtime, getFullEnvImpl()), timeout: 60000,
     })
+    // agy clean 删除 conversation SQLite，但实测保留 brain/<id> 文本与上传媒体；
+    // 路径上方已严格限定为 brain/<id>/.system_generated/logs/transcript_full.jsonl，
+    // 因此只补删这一已验证的官方会话目录，不触其它会话或全局摘要库。
+    fs.rmSync(path.join(getAntigravityBrainRoot(), cliSessionId), { recursive: true, force: true })
     const { deleteSessionRecordsByProvider } = require('./sessionRegistry')
     deleteSessionRecordsByProvider({ agent: 'antigravity', filePath: String(filePath || ''), cliSessionId }, { userDataDir: userDataDir() })
     if (db) {
