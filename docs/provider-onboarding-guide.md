@@ -97,41 +97,66 @@ CLI 型的两种标准 transport：
 
 ### 3.3 面板 profile（R3，CLI 型）
 
-纯数据文件，建议形态：
+纯数据/薄逻辑声明文件，经 `createCliAgentPanelProfile()` 归一。完整可运行范例是 `codeBuddy/panelProfile.mjs`；Antigravity 的核心形状如下（`ipc` 填 **preload 方法名**，不是裸 channel 字符串）：
 
 ```js
-export default {
+export default createCliAgentPanelProfile({
   provider: 'antigravity',
-  sessionKeyPrefix: 'antigravity-session-',
+  agentKey: 'antigravity',
+  title: 'Antigravity',
+  sessionPrefix: 'antigravity-session-',
   runtimeField: '_antigravityRuntimeState',
-  ipc: { query: '…', abort: '…', done: '…', message: '…', metrics: '…', activeRuns: '…', ensureSession: '…' },
-  runModes: [{ id: 'default', labelKey: '…' }, { id: 'accept-edits', labelKey: '…' }, { id: 'plan', labelKey: '…' }],
-  defaultRunMode: 'default',
-  reasoning: {
-    source: 'acp-runtime',
-    configOption: 'thought_level',
-    modelsOption: 'availableModels',
+  logTag: 'antigravity',
+  iconClass: 'agent-icon-antigravity',
+  ipc: {
+    agentQuery: 'antigravityAgentQuery', agentAbort: 'antigravityAgentAbort',
+    onAgentMessage: 'onAntigravityAgentMessage', onAgentDone: 'onAntigravityAgentDone',
+    onAgentMetrics: 'onAntigravityAgentMetrics', getActiveRuns: 'antigravityAgentActiveRuns',
+    getSessionCapabilities: 'antigravityGetSessionCapabilities',
+    setMode: 'antigravitySetMode', setModel: 'antigravitySetModel',
+    setConfigOption: 'antigravitySetConfigOption',
+    scanSessions: 'antigravityScanSessions', getSession: 'antigravityGetSession',
   },
-  capabilities: { images: true, approvals: false, plan: true, thought: true },
-  i18nNamespace: 'antigravity',
-  logTag: 'antigravity-stream',
-}
+  query: { runModeField: 'runMode', payloadLabel: 'antigravityAgentQuery' },
+  runModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }],
+  defaultRunMode: 'default',
+  effort: { source: 'acp-runtime', configOption: 'thought_level', modelsOption: 'availableModels' },
+  getEffortRuntime({ tab }) {
+    // 薄逻辑：只从 tab 上的 ACP models/configOptions 计算，不提供静态兜底。
+    return { options: deriveRuntimeThoughtLevels(tab?._sessionCapabilities, tab?.model) }
+  },
+  onRunModeChange({ tab, mode, invoke }) {
+    return invoke('setMode', { sessionId: tab.sessionId, modeId: mode })
+  },
+  onEffortChange({ tab, effort, invoke }) {
+    return invoke('setConfigOption', { sessionId: tab.sessionId, configId: 'thought_level', value: effort })
+  },
+  capabilities: { images: true, approvals: true, plan: true, thought: true },
+  composables: { stream: useAgentStream, tabs: useTabs, history: useHistory },
+  runtime: { /* createSessionLifecycle 的运行态钩子 */ },
+  history: { /* 官方 transcript 转换、水合与持久化策略 */ },
+  navigation: { jumpTargets: { claude: 'claudeCode', codex: 'codex' } },
+})
 ```
+
+设置页组件作为 `settingsComponent` 单独传给 `CliAgentPanelShell`，避免面板 profile 与设置页互相 import。`runModes` 可给每项声明 `labelKey/queryValue`；`onRunModeChange` / `onEffortChange` 是可选的 provider 运行时钩子，异步错误由钩子处理。`getEffortRuntime` 未返回档位时选择器为空，不猜测默认值。
 
 **模式与 effort 必须各读各的声明**。`CliAgentPanelShell` 只负责渲染 profile 给出的档位、当前值与更新事件，不得在内置模板里放一份三家共用的 run mode / effort 列表，也不得用其它 provider 的缺省值兜底：
 
 | provider | run mode / 权限档位声明 | thinking / effort 档位声明 |
 |---|---|---|
-| Claude Code | `edit_automatically` / `plan_mode` | 静态声明 `low` / `medium` / `high` / `xhigh` |
-| Codex | 不复用 Claude 的 run mode；独立声明 `sandboxModes: ['read-only', 'danger-full-access']` | 基础档位为 `minimal` / `low` / `medium` / `high` / `xhigh`；支持时按 Codex CLI 版本能力扩展 `max` / `ultra`，不得改由 Claude 的列表驱动 |
-| WorkBuddy | `readonly` / `auto` | 没有该能力：`effortOptions: []`，壳不渲染 effort 选择器 |
+| Claude Code | `edit_automatically` / `plan_mode` | 静态声明 `low` / `medium` / `high` / `xhigh` / `max`；`max` 用选项的 `models` 限制到实际支持的模型 |
+| Codex | 不复用 Claude 的 run mode；独立声明 `sandboxModes: ['read-only', 'danger-full-access']` | `source: 'cli-version'`：基础档位为 `minimal` / `low` / `medium` / `high` / `xhigh`；`gatedOptions` 声明 `max` / `ultra` 与最低 CLI 版本，由该 provider 的能力证据放行，不得改由 Claude 的列表驱动 |
+| WorkBuddy | `readonly` / `auto` | 已核实当前 CLI 无该能力：`effort: { source: 'none', options: [] }`，壳不渲染 effort 选择器 |
 | Antigravity | `default` / `accept-edits` / `plan`，不展示 `auto` | **不写死**：`source: 'acp-runtime'`，从 `session/new` / `session/load` 与 `config_option_update` 的 `configOptions.thought_level` 和 `availableModels` 读取；模型切换后按当前模型重新计算可选值 |
+
+`effort.source` 支持 `none / static / cli-version / acp-runtime`。`static` 的选项可用 `models` 做模型门控；`cli-version` 由 provider 注入 `supportsOption` 或 `supportedOptions`；`acp-runtime` 只消费 `getEffortRuntime()` 从 `session/new` / `session/load` 与 `config_option_update` 的 `configOptions.thought_level`、`availableModels` 派生的当前模型档位。
 
 静态列表只描述该 provider 当前已支持的能力，新增模型导致能力变化时应改对应 provider 的声明或运行时解析，而不是改共享壳。ACP 数据未就绪时选择器显示加载态或禁用；空列表不猜测、不回退到 Codex / Claude 档位。运行态、profile 与主进程注册项的 `runMode.default` 要有单一映射关系，T2/T3 应断言各 provider 的档位集合互不被覆盖。
 
 ### 3.4 设置页（R5）
 
-环境检测 / 安装指引 / 路径 / 检查更新这一块用共享组件 `CliEnvironmentSetting`（待建），只传 IPC 名、安装命令、文案 key。其余块（鉴权、渠道、模型、默认模式）是 provider 差异，手写。
+环境检测 / 安装指引 / 路径 / 检查更新这一块用共享组件 `CliEnvironmentSetting`（已有，WorkBuddy 已消费），传 `profile.settings.environment`（`resultKey`、CLI 显示名、preload IPC、双语 key、安装/更新开关）与确认对话框钩子；行为在 `useCliEnvironmentSetting`。其余块（鉴权、渠道、模型、默认模式）是 provider 差异，手写。Antigravity 保留反代端点 + key 主卡片、AI Studio key 可选卡片、订阅登录检测，以及模型 / `thought_level` / 三档模式；不引入 WorkBuddy 的应用内 OAuth 或渠道移植块。
 
 ### 3.5 tab adapter 与 history adapter（R6）
 
@@ -142,7 +167,7 @@ createTabAdapter({ sessionPrefix: 'antigravity-session-', abort: (id) => window.
 createHistoryAdapter({ buildPanelState, normalizeMessages, applyProjects, loadState, saveState, saveStateSync, flushSkipsStreaming: true })
 ```
 
-现状已有 `createTabAdapter` / `createHistoryAdapter` 通用工厂；六个旧命名工厂仅作为 `@deprecated` 兼容配置别名保留，面板实际切换留给面板壳阶段。history 工厂收敛保存冷却、异常边界、加载回退与结果通知，序列化和恢复策略仍按 provider 注入。
+现状已有 `createTabAdapter` / `createHistoryAdapter` 通用工厂；六个旧命名工厂仅作为 `@deprecated` 兼容配置别名保留，WorkBuddy 两个 composable 已直接消费参数化工厂。history 工厂收敛保存冷却、异常边界、加载回退与结果通知，序列化和恢复策略仍按 provider 注入。
 
 ### 3.6 i18n（R7）
 
@@ -342,7 +367,7 @@ dep 有两个来源：注册项的 `orchestration.deps: () => dep`（惰性，�
 | `panelStateStore`（原子写 JSON） | `electron/shared/` | `codebuddy/panelState.js`、`sessionRegistry` 里未导出的 `writeJsonAtomic` | **已有**：WorkBuddy 已消费 |
 | `secretMask` | `electron/shared/` | `codebuddy/secretMask.js` | **已有**：WorkBuddy 原路径保留兼容导出 |
 | `cliEnvironmentIpc` | `electron/shared/` | 各 CLI provider 的主进程 `environmentIpc.js` | **已有**：WorkBuddy 已消费 |
-| `CliEnvironmentSetting` | `agentCommon/components/` | 设置页环境检测块 | 待建（P0.5d） |
+| `CliEnvironmentSetting` + `useCliEnvironmentSetting` | `agentCommon/components/`、`agentCommon/composables/` | 设置页环境检测块 | **已有**：消费共享 `cliEnvironmentIpc` 对应的 preload 桥；WorkBuddy 已切换，含行为测试 |
 | `cliOrchestrationDeps`（dep 样板 + 程序化派发前置） | `electron/shared/` | 三家 agent 里各一份的程序化入口 | 待建 |
 | `conversationLog`（MindCraft 自持会话日志） | `electron/shared/` | — | **已有**：追加、尾窗、截断及单测已交付，未接 provider |
 | `jsonlHeadSummary`（头部摘要 + 缓存） | `electron/shared/` | `codebuddy/sessionScan.js` 的头读与 LRU | **已有**：WorkBuddy 已消费 |
@@ -351,8 +376,8 @@ dep 有两个来源：注册项的 `orchestration.deps: () => dep`（惰性，�
 | `createAgentStreamComposable` | `agentCommon/composables/` | `useCodexAgentStream`、`useCodebuddyAgentStream` | **已有**：WorkBuddy 已消费；Codex 因 compact / metrics / 文件预览 / proxy 耦合本期保持原样，理由见 12.6 |
 | 历史水合对位 | `agentCommon/utils/historyHydration.mjs` | `codebuddyHistoryHydration.mjs` | **已有**：按未接收标记与裁剪提示字段参数化，WorkBuddy 原路径保留兼容；Codex 分页挂载不同构，不强复用 |
 | `ProjectTabs`、`HistorySidebar`、`MessageList` | `agentCommon/components/` | 原来只在 codeX 目录，codeBuddy 跨目录借用 | **已有（上提）**：消息依赖闭包一并上提，codeX 原路径兼容，WorkBuddy 已切换 |
-| `CliAgentPanelShell` + profile | `agentCommon/components/` | `codeX/index.vue`、`codeBuddy/index.vue` 的公共部分 | 待建（后续面板壳阶段；profile 契约见 3.3） |
-| 参数化的 tab / history adapter 工厂 | `agentCommon/composables/` | 六个命名工厂 | **已有**：旧名仅为 `@deprecated` 配置别名，面板调用切换留面板壳阶段 |
+| `CliAgentPanelShell` + `createCliAgentPanelProfile` | `agentCommon/components/` | `codeX/index.vue`、`codeBuddy/index.vue` 的公共部分 | **已有**：WorkBuddy 已切换为 32 行薄壳 + `panelProfile.mjs`；Codex 待 P0.5f，Antigravity 按 3.3 接入 |
+| 参数化的 tab / history adapter 工厂 | `agentCommon/composables/` | 六个命名工厂 | **已有**：WorkBuddy 已直接消费参数化工厂；旧名仅为 `@deprecated` 配置别名 |
 | provider 注册项与通道组工厂 | `electron/providers/` | 四组手写字面量、逐方法 preload、逐家入口挂载 | 待建 |
 
 ## 7. 护航测试
@@ -420,11 +445,11 @@ T1/T2/T3 的基线机制：三道测试都内置「已知缺口基线」，断�
 | 编排器 | **已有**：编排核心上提为 `electron/shared/orchestrator.js`，provider 表、回退池、前缀表、新建前缀、启动窗口、返回形状、run_mode、interrupt、zod enum、工具描述全部从注册项派生；dep 可由注册项惰性提供 | 从注册项派生 | P0.5c |
 | 横向能力 | **已派生**：生产入口、providerStorage、db 枚举、会话索引、会话库、标题提取通用路径、用量归一、共享设置通知、编排面板、活动项目登记、首页用量。**未派生**：导入导出、ccSwitch | 遍历注册项 | P0.5c；余项见 12.7 |
 | 环境探测、help 解析、panel state、secretMask | 各家一份 | 共享设施 | P0.5b |
-| 流式 composable、历史对位、面板组件、adapter | **已有共享设施**：WorkBuddy 已消费；codeX 原路径保留兼容。`CliAgentPanelShell` 与设置页环境检测块待建，Codex 流式内核与 adapter 调用切换留后续 | 共享设施 + provider profile | P0.5d 第一部分已完成；壳见 P0.5e/f |
+| 流式 composable、历史对位、面板组件、adapter、面板壳与设置环境块 | **已有共享设施**：WorkBuddy 已全部消费；codeX 原路径保留兼容。Codex 流式内核与面板壳切换留 P0.5f | 共享设施 + provider profile | P0.5d 已完成；Codex 见 P0.5f |
 | 架构契约测试 | **已有（基线模式）**：T1，3 条跨 provider 引用（B3–B5）+ 5 个命名缺口文件登记在基线；WorkBuddy → codeX 已清零，N1/N2 已清零，N3 旧兼容文件仍在；`electron/providers/` 登记为命名豁免并守住「注册项只引用自己 provider 的实现」 | T1 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
 | 同级能力覆盖测试 | **已有（基线模式）**：T2，能力缺口 0 项（P0.5c 解决 C1，P0.5d 解决 C2–C5）；H7 的 dep 注册与 H10 仍是文本断言，H16 已升级为行为断言 | T2 基线清零 | P0.5a 立测试，P0.5c/d 逐步清零 |
 | 桩 provider 测试 | **已有（基线模式）**：T3，26 项能力探测全绿；2 项未派生能力与 16 个平台文件的剩余硬编码登记在基线 | T3 基线清零 | P0.5c |
-| CodeBuddy | 对 codeX 的跨目录引用已清零；已消费共享 utils、流式内核、历史对位与三个面板组件 | 消费标准设施 | P0.5e（面板壳与真实冒烟） |
+| CodeBuddy | 对 codeX 的跨目录引用已清零；`index.vue` 已为 32 行薄壳，panelProfile、参数化 adapters、共享环境设置块均已消费 | 消费标准设施；真实应用冒烟与主进程编排 dep 收尾 | P0.5e（部分完成） |
 | Codex | 与 CodeBuddy 重复的 CLI 型骨架 | 消费标准设施（深度见方案文档） | P0.5f |
 | Claude Code | SDK 型，自成一套 | 不动，纳入 T2 矩阵 | — |
 
@@ -501,6 +526,16 @@ P0.5a（2026-12-15）由 T1/T2 实测跑出并固化为测试基线；P0.5c（20
 - WorkBuddy + Codex 相关测试实跑 696 条，694 通过；剩余 2 条为重构前已复现的 `codex-apply-patch-preview.test.mjs` 失败（该文件不在常规两道测试门禁中），没有新增失败。组件模板聚焦套件 123/123。
 - 全量门禁：npm test 1218 + 500 条通过（合计 1718，0 失败，1 跳过）；contract 185 个文件 1492/1492；build 通过。
 - 提交：`cf94c8c`、`4d93c8a`、`bd897ab`、`d7f794b`、`41432f9`、`ff38d89`、`0bef36f`（8 个路径锁定型测试文件的契约升级）。
+
+**P0.5d 渲染端设施对账（第二部分：面板壳、profile 与设置环境块，2026-12-16）**
+
+- `CliAgentPanelShell` 持有项目/会话、滚动与消息列表、图片输入、排队发送、历史懒加载、编排跳转、运行态与 metrics；`createCliAgentPanelProfile` 声明身份、preload IPC、run mode、effort、能力、文案与差异钩子。WorkBuddy `index.vue` 从 2210 行降为 32 行，差异集中在 `panelProfile.mjs`；tab/history 实际调用已切到参数化工厂，旧命名别名不变。
+- effort 支持 `none / static / cli-version / acp-runtime`，静态模型门控、CLI 版本门控与 ACP 运行时档位互不兜底。WorkBuddy 已核实只声明 `readonly / auto` 且无 effort；Antigravity 通过 `getEffortRuntime` 与 `onEffortChange` 接 ACP 运行时。
+- `CliEnvironmentSetting` + `useCliEnvironmentSetting` 已落地并被 WorkBuddy `APISetting.vue` 消费；检测、路径、安装与更新走环境 profile 的 preload 桥，登录、渠道、模型、默认模式与渠道移植差异块保留。`cbCliNameNote` 仍在共享组件中按 profile 渲染，品牌护栏已同步升级并实跑通过。
+- 既有测试仅做实现位置/接口契约升级：`92e22d1` 涉及 10 个文件，提交信息逐项登记；没有删除用例、skip 或降低行为预期。环境块品牌契约在同一 i18n 文件中继续按共享模板 + profile 实际值断言。
+- 变异验证：移除排队实际发送后 `codebuddy-composer-runtime` 对应用例如期失败；移除路径保存 IPC 后 `cli-environment-setting` 对应用例如期失败，均自动恢复并复测通过。
+- 受影响测试 731/731 通过（含 WorkBuddy、CodeX、共享面板与 T1；不含下述两个非本次范围项）。扩大口径 734 条为 731 通过、3 失败：2 条为重构前已有的 `codex-apply-patch-preview` 失败，1 条为 Antigravity P2 尚未注册渲染端的 T2 H1。T1 既有基线保持 3 条跨 provider 引用 + 5 个命名缺口文件，未新增；T2 不扩大基线，Antigravity H1 由 P2 清零。
+- 提交：`d9a813f`（壳与 profile）、`92e22d1`（WorkBuddy 薄壳与契约升级）、`7feea7c`（设置环境块与运行时钩子）。
 
 ### 12.7 T3：未派生的能力与平台文件的剩余硬编码
 
