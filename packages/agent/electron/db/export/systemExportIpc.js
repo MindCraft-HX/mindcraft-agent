@@ -79,6 +79,40 @@ async function readCodebuddyFromRepo(deps) {
   return runtimeProvider ? { providers: [runtimeProvider], activeIdx: 0 } : { providers: [], activeIdx: -1 };
 }
 
+async function readAntigravityFromRepo(deps) {
+  let payload = { providers: [], activeIdx: -1 };
+  try {
+    const { getProviders } = require('../providerStorage');
+    if (deps.getDb) {
+      const db = await deps.getDb({ userDataDir: deps.userDataDir });
+      payload = getProviders(db, 'antigravity');
+    }
+  } catch (_) { payload = { providers: [], activeIdx: -1 }; }
+  if (payload?.providers?.length) return payload;
+  const runtimeProvider = await buildRuntimeAntigravityProvider(deps.readAntigravityRuntime);
+  return runtimeProvider ? { providers: [runtimeProvider], activeIdx: 0 } : { providers: [], activeIdx: -1 };
+}
+
+async function buildRuntimeAntigravityProvider(readRuntime) {
+  if (typeof readRuntime !== 'function') return null;
+  let runtime = null;
+  try { runtime = await readRuntime(); } catch (_) { return null; }
+  const key = String(runtime?.apiKey || '').trim();
+  const url = String(runtime?.baseUrl || '').trim();
+  if (!key && !url) return null;
+  return {
+    name: 'Antigravity',
+    key,
+    url,
+    model: String(runtime?.model || '').trim(),
+    thoughtLevel: String(runtime?.thoughtLevel || '').trim(),
+    runMode: String(runtime?.runMode || 'default'),
+    noProxy: runtime?.noProxy !== false,
+    website: '',
+    note: '',
+  };
+}
+
 /**
  * 导出侧合成渠道的固定名称（运行时 conf 不带名称）。
  * 品牌更名后新写 'WorkBuddy'；更名前导出的文件里写的是 'CodeBuddy'，导入侧按
@@ -132,38 +166,45 @@ function registerSystemExportIpc(ipcMain, deps) {
       const codexPayload = await readCodexFromRepo(deps);
       const claudePayload = await readClaudeFromRepo(deps);
       const codebuddyPayload = await readCodebuddyFromRepo(deps);
+      const antigravityPayload = await readAntigravityFromRepo(deps);
       const codexStored = codexPayload?.providers || [];
       const claudeStored = claudePayload?.providers || [];
       const codebuddyStored = codebuddyPayload?.providers || [];
+      const antigravityStored = antigravityPayload?.providers || [];
 
       const codexActiveIdx = codexPayload?.activeIdx ?? -1;
       const claudeActiveIdx = claudePayload?.activeIdx ?? -1;
       const codebuddyActiveIdx = codebuddyPayload?.activeIdx ?? -1;
+      const antigravityActiveIdx = antigravityPayload?.activeIdx ?? -1;
 
       // Check for providers missing critical fields
       const incompleteClaude = claudeStored.filter((p) => !p.key && (!p.config || !p.config.env));
       const incompleteCodex = codexStored.filter((p) => !p.key);
       const incompleteCodebuddy = codebuddyStored.filter((p) => !p.key && !p.url);
+      const incompleteAntigravity = antigravityStored.filter((p) => !p.key && !p.url);
 
       return {
         ok: true,
         codexCount: codexStored.length,
         claudeCount: claudeStored.length,
         codebuddyCount: codebuddyStored.length,
+        antigravityCount: antigravityStored.length,
         codexActiveIdx,
         claudeActiveIdx,
         codebuddyActiveIdx,
+        antigravityActiveIdx,
         hasSecrets: claudeStored.some((p) => {
           if (p.key) return true;
           const env = p.config?.env || {};
           return (typeof env.ANTHROPIC_AUTH_TOKEN === 'string' && env.ANTHROPIC_AUTH_TOKEN.length > 0)
               || (typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY.length > 0);
-        }) || codexStored.some((p) => p.key) || codebuddyStored.some((p) => p.key),
-        incompleteCount: incompleteClaude.length + incompleteCodex.length + incompleteCodebuddy.length,
+        }) || codexStored.some((p) => p.key) || codebuddyStored.some((p) => p.key) || antigravityStored.some((p) => p.key),
+        incompleteCount: incompleteClaude.length + incompleteCodex.length + incompleteCodebuddy.length + incompleteAntigravity.length,
         incompleteNames: [
           ...incompleteClaude.map((p) => p.name || '(unnamed)'),
           ...incompleteCodex.map((p) => p.name || '(unnamed)'),
           ...incompleteCodebuddy.map((p) => p.name || '(unnamed)'),
+          ...incompleteAntigravity.map((p) => p.name || '(unnamed)'),
         ],
       };
     } catch (e) {
@@ -180,14 +221,17 @@ function registerSystemExportIpc(ipcMain, deps) {
       const codexPayload = await readCodexFromRepo(deps);
       const claudePayload = await readClaudeFromRepo(deps);
       const codebuddyPayload = await readCodebuddyFromRepo(deps);
+      const antigravityPayload = await readAntigravityFromRepo(deps);
       const codexStored = codexPayload?.providers || [];
       const claudeStored = claudePayload?.providers || [];
       const codebuddyStored = codebuddyPayload?.providers || [];
+      const antigravityStored = antigravityPayload?.providers || [];
       const codexActiveIdx = codexPayload?.activeIdx ?? -1;
       const claudeActiveIdx = claudePayload?.activeIdx ?? -1;
       const codebuddyActiveIdx = codebuddyPayload?.activeIdx ?? -1;
+      const antigravityActiveIdx = antigravityPayload?.activeIdx ?? -1;
 
-      if (claudeStored.length === 0 && codexStored.length === 0 && codebuddyStored.length === 0) {
+      if (claudeStored.length === 0 && codexStored.length === 0 && codebuddyStored.length === 0 && antigravityStored.length === 0) {
         return { ok: false, error: 'No providers to export' };
       }
 
@@ -220,6 +264,8 @@ function registerSystemExportIpc(ipcMain, deps) {
         codexActiveIdx,
         codebuddyProviders: codebuddyStored,
         codebuddyActiveIdx,
+        antigravityProviders: antigravityStored,
+        antigravityActiveIdx,
         includeSecrets,
         includeActive,
       });
@@ -228,7 +274,7 @@ function registerSystemExportIpc(ipcMain, deps) {
       fs.writeFileSync(result.filePath, sql, 'utf8');
 
       // Build summary (without sensitive data)
-      const exported = claudeStored.length + codexStored.length + codebuddyStored.length;
+      const exported = claudeStored.length + codexStored.length + codebuddyStored.length + antigravityStored.length;
       const warnings = [];
       if (!includeSecrets) {
         warnings.push('Keys were redacted (hidden-key export)');
@@ -241,6 +287,7 @@ function registerSystemExportIpc(ipcMain, deps) {
         codexCount: codexStored.length,
         claudeCount: claudeStored.length,
         codebuddyCount: codebuddyStored.length,
+        antigravityCount: antigravityStored.length,
         includeSecrets,
         warnings,
       };
@@ -251,4 +298,4 @@ function registerSystemExportIpc(ipcMain, deps) {
   });
 }
 
-module.exports = { registerSystemExportIpc, buildRuntimeCodebuddyProvider };
+module.exports = { registerSystemExportIpc, buildRuntimeCodebuddyProvider, buildRuntimeAntigravityProvider };

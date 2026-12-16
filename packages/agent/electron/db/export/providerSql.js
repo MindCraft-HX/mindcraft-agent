@@ -36,6 +36,8 @@ function buildProviderSqlExport({
   codexActiveIdx = -1,
   codebuddyProviders = [],
   codebuddyActiveIdx = -1,
+  antigravityProviders = [],
+  antigravityActiveIdx = -1,
   includeSecrets = true,
   includeActive = false,
 } = {}) {
@@ -74,6 +76,15 @@ function buildProviderSqlExport({
   for (let i = 0; i < codebuddyProviders.length; i++) {
     const isActive = includeActive && (i === codebuddyActiveIdx);
     const insert = buildCodebuddyProviderInsert(codebuddyProviders[i], sort, { includeSecrets, isActive });
+    lines.push(insert);
+    lines.push('');
+    sort += 1;
+  }
+
+  // Antigravity providers（ACP 运行时配置；模型与思考档位按用户选择导出）
+  for (let i = 0; i < antigravityProviders.length; i++) {
+    const isActive = includeActive && (i === antigravityActiveIdx);
+    const insert = buildAntigravityProviderInsert(antigravityProviders[i], sort, { includeSecrets, isActive });
     lines.push(insert);
     lines.push('');
     sort += 1;
@@ -240,6 +251,47 @@ function buildCodebuddyProviderInsert(provider, sortIndex, { includeSecrets = tr
     website_url: null,
     category: null,
     created_at: nowSec,
+    sort_index: sortIndex,
+    notes: null,
+    icon: null,
+    icon_color: null,
+    meta: JSON.stringify(meta),
+    is_current: isActive ? 1 : 0,
+    in_failover_queue: 0,
+    cost_multiplier: '1.0',
+    limit_daily_usd: null,
+    limit_monthly_usd: null,
+    provider_type: null,
+  });
+}
+
+/**
+ * Build a single INSERT for an Antigravity provider.
+ * settings_config 与 providerStorage/antigravityShape.js 一致；可选档位不在导出时伪造。
+ */
+function buildAntigravityProviderInsert(provider, sortIndex, { includeSecrets = true, isActive = false } = {}) {
+  const settingsConfig = {
+    key: includeSecrets ? (provider.key || '') : '',
+    url: provider.url || '',
+    model: provider.model || '',
+    thoughtLevel: provider.thoughtLevel || '',
+    runMode: ['default', 'accept-edits', 'plan'].includes(provider.runMode) ? provider.runMode : 'default',
+    noProxy: provider.noProxy !== false,
+  };
+  const meta = {
+    apiFormat: 'gemini',
+    source: 'mindcraft',
+    website: provider.website || '',
+    note: provider.note || '',
+  };
+  return buildInsertRow({
+    id: uuid(),
+    app_type: 'antigravity',
+    name: provider.name || '',
+    settings_config: JSON.stringify(settingsConfig),
+    website_url: null,
+    category: null,
+    created_at: Math.floor(Date.now() / 1000),
     sort_index: sortIndex,
     notes: null,
     icon: null,
@@ -531,6 +583,7 @@ module.exports = {
   buildClaudeProviderInsert,
   buildCodexProviderInsert,
   buildCodebuddyProviderInsert,
+  buildAntigravityProviderInsert,
   buildCodexToml,
   buildClaudeSettingsConfig,
   escapeSqlLiteral,

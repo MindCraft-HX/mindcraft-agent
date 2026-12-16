@@ -59,6 +59,7 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
     const { getClaudeProviderStorage } = require('./claudeAgent')
     const { getCodexProviderStorage } = require('./codexAgent')
     const { readCodebuddyRequestRuntime, writeCodebuddyRequestRuntime } = require('./codebuddyAgent')
+    const { readAntigravityRequestRuntime, writeAntigravityRequestRuntime } = require('./antigravity/runtimeConfig')
     const claudeStorage = getClaudeProviderStorage()
     const codexStorage = getCodexProviderStorage()
     if (claudeStorage && codexStorage) {
@@ -74,6 +75,8 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
         // codebuddy 行则据此合成；导入成功后把激活渠道写回运行时。只影响 codebuddy
         readCodebuddyRuntime: readCodebuddyRequestRuntime,
         writeCodebuddyRuntime: writeCodebuddyRequestRuntime,
+        readAntigravityRuntime: readAntigravityRequestRuntime,
+        writeAntigravityRuntime: writeAntigravityRequestRuntime,
       }
       registerSystemImportIpc(targetIpcMain, deps)
       registerSystemExportIpc(targetIpcMain, deps)

@@ -20,6 +20,7 @@ const { previewCcSwitchFile, previewLocalCliConfig, annotateConflicts, commitImp
 const { getDb, persistDb } = require('../index');
 const { getProviders } = require('../providerStorage');
 const { toCodebuddyRuntime } = require('../providerStorage/codebuddyShape');
+const { toAntigravityRuntime } = require('../providerStorage/antigravityShape');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -71,6 +72,25 @@ async function readCodebuddyFromRepo(deps) {
     }
   } catch (_) { /* fall through */ }
   return { providers: [], activeIdx: -1 };
+}
+
+async function readAntigravityFromRepo(deps) {
+  try {
+    if (deps.getDb) {
+      const db = await deps.getDb({ userDataDir: deps.userDataDir });
+      return getProviders(db, 'antigravity');
+    }
+  } catch (_) { /* fall through */ }
+  return { providers: [], activeIdx: -1 };
+}
+
+function pickImportedAntigravityChannel(decisions, previewMap) {
+  const imported = [];
+  for (const d of (decisions || [])) {
+    const preview = previewMap.get(d?.tempId);
+    if (preview?.agentType === 'antigravity') imported.push(preview);
+  }
+  return imported.find((p) => p.isActive === true) || imported[0] || null;
 }
 
 /**
@@ -149,12 +169,15 @@ function registerSystemImportIpc(ipcMain, deps) {
         const claudeStored = claudePayload?.providers || [];
         const codebuddyPayload = await readCodebuddyFromRepo(deps);
         const codebuddyStored = codebuddyPayload?.providers || [];
+        const antigravityPayload = await readAntigravityFromRepo(deps);
+        const antigravityStored = antigravityPayload?.providers || [];
 
         // Annotate per agent type
         const annotated = preview.providers.map((p) => {
           const existing = p.agentType === 'codex'
             ? codexStored
-            : p.agentType === 'codebuddy' ? codebuddyStored : claudeStored;
+            : p.agentType === 'codebuddy' ? codebuddyStored
+              : p.agentType === 'antigravity' ? antigravityStored : claudeStored;
           const existingNames = new Set(
             existing.map((ep) => (ep.name || '').toLowerCase()).filter(Boolean),
           );
@@ -169,6 +192,7 @@ function registerSystemImportIpc(ipcMain, deps) {
             codex: annotated.filter((p) => p.agentType === 'codex').length,
             claude: annotated.filter((p) => p.agentType === 'claude').length,
             codebuddy: annotated.filter((p) => p.agentType === 'codebuddy').length,
+            antigravity: annotated.filter((p) => p.agentType === 'antigravity').length,
             skipped: preview.warnings ? preview.warnings.filter((w) => w.includes('unsupported app_type')).length : 0,
           },
           providers: annotated,
@@ -256,6 +280,7 @@ function registerSystemImportIpc(ipcMain, deps) {
       const codexDecisions = [];
       const claudeDecisions = [];
       const codebuddyDecisions = [];
+      const antigravityDecisions = [];
       let skipped = 0;
 
       for (const d of (decisions || [])) {
@@ -274,6 +299,8 @@ function registerSystemImportIpc(ipcMain, deps) {
           claudeDecisions.push(d);
         } else if (preview.agentType === 'codebuddy') {
           codebuddyDecisions.push(d);
+        } else if (preview.agentType === 'antigravity') {
+          antigravityDecisions.push(d);
         } else {
           skipped += 1;
         }
@@ -380,6 +407,34 @@ function registerSystemImportIpc(ipcMain, deps) {
         });
       }
 
+      // ---- Commit Antigravity providers ----
+      let antigravityResult = { ok: true, imported: 0, skipped: 0, providers: [], warnings: [], backupPath: '' };
+      if (antigravityDecisions.length > 0) {
+        const antigravityPayload = await readAntigravityFromRepo(deps);
+        const antigravityExisting = antigravityPayload?.providers || [];
+        const antigravityActiveIdx = antigravityPayload?.activeIdx ?? -1;
+        const antigravityPreviewForCommit = previewProviders
+          .filter((p) => p.agentType === 'antigravity')
+          .map((p) => ({ ...p, isActive: false }));
+        antigravityResult = commitImport(db, {
+          providers: antigravityDecisions,
+          previewProviders: antigravityPreviewForCommit,
+          existingProviders: antigravityExisting.map((p, i) => ({
+            id: p.id,
+            name: p.name,
+            config: {
+              key: p.key || '', url: p.url || '', model: p.model || '',
+              thoughtLevel: p.thoughtLevel || '', runMode: p.runMode || 'default', noProxy: p.noProxy !== false,
+            },
+            isActive: i === antigravityActiveIdx,
+          })),
+          agentType: 'antigravity',
+          source,
+          sourcePath: filePath || null,
+          userDataDir,
+        });
+      }
+
       // ---- Persist DB ----
       await persistDb();
 
@@ -405,11 +460,28 @@ function registerSystemImportIpc(ipcMain, deps) {
         }
       }
 
+      let antigravityRuntimeApplied = false;
+      if (antigravityResult.ok && antigravityResult.imported > 0 && typeof deps.writeAntigravityRuntime === 'function') {
+        try {
+          const channel = pickImportedAntigravityChannel(antigravityDecisions, previewMap);
+          const runtime = channel ? toAntigravityRuntime(channel.config || {}) : null;
+          const current = typeof deps.readAntigravityRuntime === 'function' ? await deps.readAntigravityRuntime() : null;
+          if (runtime && !runtime.apiKey && String(current?.apiKey || '').trim()) {
+            antigravityResult.warnings.push('Imported Antigravity channel has no API Key (redacted export); the runtime channel was left unchanged');
+          } else if (runtime) {
+            await deps.writeAntigravityRuntime(runtime);
+            antigravityRuntimeApplied = true;
+          }
+        } catch (e) {
+          antigravityResult.warnings.push('Antigravity runtime channel was not applied: ' + (e?.message || 'unknown error'));
+        }
+      }
+
       return {
-        ok: codexResult.ok && claudeResult.ok && codebuddyResult.ok,
-        imported: (codexResult.imported || 0) + (claudeResult.imported || 0) + (codebuddyResult.imported || 0),
-        skipped: skipped + (codexResult.skipped || 0) + (claudeResult.skipped || 0) + (codebuddyResult.skipped || 0),
-        backupPath: codexResult.backupPath || claudeResult.backupPath || codebuddyResult.backupPath || '',
+        ok: codexResult.ok && claudeResult.ok && codebuddyResult.ok && antigravityResult.ok,
+        imported: (codexResult.imported || 0) + (claudeResult.imported || 0) + (codebuddyResult.imported || 0) + (antigravityResult.imported || 0),
+        skipped: skipped + (codexResult.skipped || 0) + (claudeResult.skipped || 0) + (codebuddyResult.skipped || 0) + (antigravityResult.skipped || 0),
+        backupPath: codexResult.backupPath || claudeResult.backupPath || codebuddyResult.backupPath || antigravityResult.backupPath || '',
         details: {
           codex: { imported: codexResult.imported || 0, skipped: codexResult.skipped || 0 },
           claude: { imported: claudeResult.imported || 0, skipped: claudeResult.skipped || 0 },
@@ -418,11 +490,17 @@ function registerSystemImportIpc(ipcMain, deps) {
             skipped: codebuddyResult.skipped || 0,
             runtimeApplied: codebuddyRuntimeApplied,
           },
+          antigravity: {
+            imported: antigravityResult.imported || 0,
+            skipped: antigravityResult.skipped || 0,
+            runtimeApplied: antigravityRuntimeApplied,
+          },
         },
         warnings: [
           ...(codexResult.warnings || []),
           ...(claudeResult.warnings || []),
           ...(codebuddyResult.warnings || []),
+          ...(antigravityResult.warnings || []),
         ],
       };
     } catch (e) {
@@ -431,4 +509,4 @@ function registerSystemImportIpc(ipcMain, deps) {
   });
 }
 
-module.exports = { registerSystemImportIpc, pickImportedCodebuddyChannel };
+module.exports = { registerSystemImportIpc, pickImportedCodebuddyChannel, pickImportedAntigravityChannel };

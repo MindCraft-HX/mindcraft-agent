@@ -176,7 +176,7 @@ function mapCcSwitchRow(row, source) {
   const appType = String(row.app_type || '').trim().toLowerCase();
 
   // Filter: only support known agent types（同级补全项 4：+codebuddy）
-  const supportedTypes = ['codex', 'claude', 'codebuddy'];
+  const supportedTypes = ['codex', 'claude', 'codebuddy', 'antigravity'];
   if (!supportedTypes.includes(appType)) {
     return { __skipped: true, reason: `unsupported app_type: "${row.app_type}"`, raw: row };
   }
@@ -366,6 +366,14 @@ function mapCcSwitchRow(row, source) {
 
     website = String(meta.website || row.website_url || '').trim();
     note = String(meta.note || row.notes || '').trim();
+  } else if (appType === 'antigravity') {
+    // MindCraft Antigravity 导出形态：Gemini 原生端点 + ACP 运行时选择。
+    apiKey = String(settings.key || '');
+    baseUrl = String(settings.url || '');
+    model = String(settings.model || '');
+    apiFormat = 'gemini';
+    website = String(meta.website || row.website_url || '').trim();
+    note = String(meta.note || row.notes || '').trim();
   }
 
   // Preserve unknown CC Switch fields in metadata
@@ -380,7 +388,7 @@ function mapCcSwitchRow(row, source) {
   };
   // codebuddy：website/note 从导出 meta 还原（daoToLegacyProvider 读
   // metadata.website/note），commitImport 原样落 metadata_json
-  if (appType === 'codebuddy') {
+  if (appType === 'codebuddy' || appType === 'antigravity') {
     metadata.website = website;
     metadata.note = note;
   }
@@ -400,6 +408,15 @@ function mapCcSwitchRow(row, source) {
       url: baseUrl,
       model,
       permissionMode: String(settings.permissionMode || 'readonly'),
+    };
+  } else if (appType === 'antigravity') {
+    config = {
+      key: apiKey,
+      url: baseUrl,
+      model,
+      thoughtLevel: String(settings.thoughtLevel || ''),
+      runMode: String(settings.runMode || 'default'),
+      noProxy: settings.noProxy !== false,
     };
   } else {
     config = {

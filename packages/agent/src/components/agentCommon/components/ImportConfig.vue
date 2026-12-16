@@ -31,6 +31,7 @@
       :claude-count="exportPreview.claudeCount"
       :codex-count="exportPreview.codexCount"
       :codebuddy-count="exportPreview.codebuddyCount"
+      :antigravity-count="exportPreview.antigravityCount"
       :has-secrets="exportPreview.hasSecrets"
       :incomplete-names="exportPreview.incompleteNames"
       @confirm="doExport"
@@ -108,6 +109,25 @@
               <input v-if="p._action === 'rename'" v-model="p._finalName" class="import-rename-input" :placeholder="p.name" />
             </div>
           </template>
+          <!-- Antigravity group -->
+          <template v-if="antigravityProviders.length">
+            <div class="import-group-header">{{ $t('settings.importAgentTypeAntigravity') }} ({{ antigravityProviders.length }})</div>
+            <div v-for="p in antigravityProviders" :key="p.tempId" class="import-preview-item" :class="{ conflict: p.conflict }">
+              <div class="import-preview-avatar">{{ (p.name || '?')[0].toUpperCase() }}</div>
+              <div class="import-preview-info">
+                <div class="import-preview-name">{{ p.name || '?' }}</div>
+                <div class="import-preview-detail">{{ p.config?.model || '' }} <span v-if="p.config?.url" class="import-preview-url">— {{ p.config.url }}</span></div>
+                <div v-if="p.conflict" class="import-conflict-badge">{{ $t('settings.importConflictName') }}</div>
+              </div>
+              <select v-model="p._action" class="import-action-select">
+                <option value="add">{{ $t('settings.importActionAdd') }}</option>
+                <option v-if="p.conflict" value="overwrite">{{ $t('settings.importActionOverwrite') }}</option>
+                <option v-if="p.conflict" value="rename">{{ $t('settings.importRename') }}</option>
+                <option value="skip">{{ $t('settings.importActionSkip') }}</option>
+              </select>
+              <input v-if="p._action === 'rename'" v-model="p._finalName" class="import-rename-input" :placeholder="p.name" />
+            </div>
+          </template>
           <!-- Skipped group -->
           <template v-if="importSkippedRows.length">
             <div class="import-group-header import-group-header--skip">{{ $t('settings.importAgentTypeSkipped') }} ({{ importSkippedRows.length }})</div>
@@ -155,6 +175,7 @@ const importFilePath = ref('')
 const codexProviders = computed(() => importAllProviders.value.filter((p) => p.agentType === 'codex'))
 const claudeProviders = computed(() => importAllProviders.value.filter((p) => p.agentType === 'claude'))
 const codebuddyProviders = computed(() => importAllProviders.value.filter((p) => p.agentType === 'codebuddy'))
+const antigravityProviders = computed(() => importAllProviders.value.filter((p) => p.agentType === 'antigravity'))
 const hasImportActions = computed(() =>
   importAllProviders.value.some((p) => p._action !== 'skip'),
 )
@@ -227,11 +248,15 @@ async function commitImport() {
     // 既有 key（importSuccessSummary / exportDone）原文不含 CodeBuddy 段：仅当本轮真的
     // 导入/导出了 codebuddy 渠道时才用带 CodeBuddy 的版本，claude/codex 的提示文案保持原样
     const codebuddyImported = result.details?.codebuddy?.imported || 0
+    const antigravityImported = result.details?.antigravity?.imported || 0
     ElMessage.success(
-      t(codebuddyImported > 0 ? 'settings.importSuccessSummaryWithCodebuddy' : 'settings.importSuccessSummary', {
+      t(antigravityImported > 0
+        ? 'settings.importSuccessSummaryWithAntigravity'
+        : (codebuddyImported > 0 ? 'settings.importSuccessSummaryWithCodebuddy' : 'settings.importSuccessSummary'), {
         codex: result.details?.codex?.imported || 0,
         claude: result.details?.claude?.imported || 0,
         codebuddy: result.details?.codebuddy?.imported || 0,
+        antigravity: antigravityImported,
         skipped: result.skipped || 0,
       }),
     )
@@ -244,7 +269,7 @@ async function commitImport() {
 
 // ---- Export ----
 const showExportDialog = ref(false)
-const exportPreview = ref({ claudeCount: 0, codexCount: 0, codebuddyCount: 0, hasSecrets: false, incompleteNames: [] })
+const exportPreview = ref({ claudeCount: 0, codexCount: 0, codebuddyCount: 0, antigravityCount: 0, hasSecrets: false, incompleteNames: [] })
 
 async function handleExportConfig() {
   try {
@@ -253,7 +278,7 @@ async function handleExportConfig() {
       alert(t('settings.exportFailed') + ': ' + (result?.error || ''))
       return
     }
-    if (result.codexCount === 0 && result.claudeCount === 0 && result.codebuddyCount === 0) {
+    if (result.codexCount === 0 && result.claudeCount === 0 && result.codebuddyCount === 0 && result.antigravityCount === 0) {
       alert(t('settings.exportNoProviders'))
       return
     }
@@ -261,6 +286,7 @@ async function handleExportConfig() {
       claudeCount: result.claudeCount || 0,
       codexCount: result.codexCount || 0,
       codebuddyCount: result.codebuddyCount || 0,
+      antigravityCount: result.antigravityCount || 0,
       hasSecrets: result.hasSecrets || false,
       incompleteNames: result.incompleteNames || [],
     }
@@ -280,10 +306,14 @@ async function doExport({ includeSecrets, includeActive }) {
       return
     }
     const codebuddyExported = result.codebuddyCount || 0
-    alert(t(codebuddyExported > 0 ? 'settings.exportDoneWithCodebuddy' : 'settings.exportDone', {
+    const antigravityExported = result.antigravityCount || 0
+    alert(t(antigravityExported > 0
+      ? 'settings.exportDoneWithAntigravity'
+      : (codebuddyExported > 0 ? 'settings.exportDoneWithCodebuddy' : 'settings.exportDone'), {
       codex: result.codexCount || 0,
       claude: result.claudeCount || 0,
       codebuddy: result.codebuddyCount || 0,
+      antigravity: antigravityExported,
       total: result.exported || 0,
     }))
   } catch (e) {
