@@ -1,4 +1,6 @@
-# codeHub 扩展统一验收记录
+# codeHub 首轮扩展验收记录（历史）
+
+> **历史记录，不是当前验收结论（2026-12-17 修订）**：下文只保留首轮自动化与聚焦实测。首轮 Beta 已被否决，后续 `wb.3` 的 Composer、设置排版和渠道交互也已被否决。任何“通过”只代表当时对应测试范围，不代表产品最终验收。当前架构见 `docs/codehub/architecture.md`，现行迁移与验收门禁见 `docs/codehub/migration-plan.md`，后续问题记录见 `docs/archive/codehub-auth-provider-remediation.md`。
 
 - 验收日期：2026-12-16
 - 功能分支：`feature/codehub-expansion`
@@ -33,7 +35,7 @@ Codex 渠道本轮仍为 `model_not_found` 阻断，未将其伪记为通过；C
 
 `default` 模式下，当前 agy 工作区的 `write_file` 实测可由上游直接自动编辑：没有 `session/request_permission`，文件直接落盘。独立 ACP 探针在 initial default、重复 `set_mode(default)`、`accept-edits` 下得到一致结果；`run_command` 的权限请求、用户拒绝和中止清理均已真实通过。
 
-因此本记录**不声称“写文件用户确认通过”**。MindCraft 的行为是原样透传 run mode，并处理上游实际到达的权限请求；不会在工具已经执行后伪造权限卡。工作区自动编辑、非工作区路径及 ask/deny 规则的最终边界由 agy 上游权限策略决定，详见 `docs/antigravity-provider-plan.md` 的权限语义复核。
+因此本记录**不声称“写文件用户确认通过”**。MindCraft 的行为是原样透传 run mode，并处理上游实际到达的权限请求；不会在工具已经执行后伪造权限卡。工作区自动编辑、非工作区路径及 ask/deny 规则的最终边界由 agy 上游权限策略决定，详见 `docs/archive/antigravity-provider-plan.md` 的权限语义复核。
 
 ## 4. 底座与配置能力
 

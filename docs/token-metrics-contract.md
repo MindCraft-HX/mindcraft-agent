@@ -1,31 +1,34 @@
 ﻿# Token Metrics Contract
 
-> Last updated: 2026-12-07
-> Purpose: replace ad-hoc token metric fixes with a strict data contract for ClaudeCode and CodeX.
+> Last updated: 2026-12-17
+> Purpose: 以严格的数据契约保护各 Provider 已稳定的 token 计算方式，同时统一表示层。覆盖 Claude Code、Codex、WorkBuddy、Antigravity 及后续 Provider。
+> 多 Agent 架构与迁移门禁：`docs/codehub/architecture.md`、`docs/codehub/migration-plan.md`。
 
 ## 1. Decision
 
-Token metrics must be contract-driven. UI code must not interpret provider raw usage directly.
+Token metrics must be contract-driven. UI code must not interpret provider raw usage directly.**统一表示层不等于统一各家的计算公式。**
 
 Canonical pipeline:
 
 ```text
 provider raw event/jsonl
-  -> provider adapter
-  -> normalized MetricSample
-  -> TurnStore
-  -> snapshot
-  -> UI consumers
+  -> provider metrics translator（Provider 专属翻译层）
+  -> canonical MetricSample
+  -> turn/session/home state owner
+  -> presentation snapshot（公共表示层快照）
+  -> StatusBar / TokenMetaRow / History / Home
 ```
 
 Allowed responsibilities:
 
 | Layer | Responsibility | Forbidden |
 | --- | --- | --- |
-| Provider adapter | Understand ClaudeCode/CodeX raw fields | Emit ambiguous totals as current-turn tokens |
-| Normalizer | Convert to UI `in/out/cache/context` semantics | Know UI component state |
-| TurnStore | Own current/final/session-context boundaries | Let final/live/session values overwrite each other accidentally |
-| UI | Render snapshots only | Re-parse provider usage or derive token formulas |
+| Provider translator | 理解本 Provider 原始字段、单轮/累计、delta/snapshot、final、context 与时间语义 | 把其他 Provider 的公式套过来；把 session 累计冒充当前 turn |
+| Canonical normalizer | 将翻译结果约束为标准 `MetricSample` 的字段、scope、ownership 和可用性 | 知道 Vue 组件状态；重新解释 Provider 原始字段 |
+| State owner（TurnStore 或已登记等价路径） | 维护 current/final/session-context、去重、恢复与路由 | 让 final/live/session 值互相覆盖；让旧请求写入新 turn |
+| Presentation | 消费标准快照，负责格式化、状态和真实样本间动画 | 解析 provider usage 或新增各家的 token 公式 |
+
+现有 Claude Code / Codex 的翻译和状态语义是兼容基线。WorkBuddy / Antigravity 只新增各自翻译 adapter，不改变前两家的计算结果。公共化先发生在标准样本和表示层，不重写稳定 transport 或公式。
 
 ## 2. Public UI Semantics
 
@@ -100,7 +103,46 @@ Rules:
 - `turn.completed.usage` must not be treated as per-turn final when it looks session-cumulative and no current-turn live authority exists. In that case, degrade conservatively instead of fabricating precise turn tokens.
 - Running StatusBar queries must not fall back to historical JSONL final turns. During `thinking=true`, CodeX token fields may come only from a fresh current-turn TurnStore snapshot; JSONL/session aggregate may supplement context only.
 
-## 4. Phase Plan
+### WorkBuddy
+
+| Source | Semantics | Presentation use |
+| --- | --- | --- |
+| `system/usage_update` 的 `_meta['codebuddy.ai/turnUsage']` | CLI 的 turn usage 更新，包含 `kind` 与 `total.usage`；由 CodeBuddy stream transformer 读取 | 翻译成当前 turn 样本，保留 live/final 边界 |
+| `result.usage` | 当前 result 的最终 usage；`kind:'final'` 由主进程补充 | final 样本，不由 renderer 重算 |
+| transcript assistant usage / Home reader | 历史和首页聚合来源 | 不得直接冒充正在运行的当前 turn |
+
+Rules:
+- 原始字段只在 `codebuddy/streamTransform.js` 等主进程翻译模块解释：`input_tokens`、`output_tokens`、`cache_read_input_tokens`、`cache_creation_input_tokens`。
+- `usage_update` 与 `result` 是不同来源，必须按当前实现的样本边界去重和收尾；不能把每次更新都累加为新的 turn。
+- WorkBuddy 的进程退出码不能表达 metrics final；final 以真实 `result` 事件为准。
+- 首页/历史聚合与当前 turn 表示分开，具体实现对齐 `tests/codebuddy-*` 和 Home fixtures。
+
+### Antigravity
+
+| Source | Semantics | Presentation use |
+| --- | --- | --- |
+| ACP `session/prompt.result.usage` | 当前 prompt 的最终 ACP usage | `prompt_result` / `turn-final` |
+| `usage_update._meta.antigravity.turnUsage` | ACP turn usage 快照 | `usage_update` / `turn-final`，与 prompt result 按既有 merge 规则处理 |
+| `usage_update.used/size` | 当前上下文占用和窗口 | context 样本；没有 turnUsage 时可为 live context |
+| headless step / `PLANNER_RESPONSE` usage | 与 ACP 字段不同的 headless/transcript 请求口径 | 只能走 headless/transcript 翻译路径和 Home 聚合 |
+
+Rules:
+- ACP：`inputTokens = 原始 inputTokens + cachedWriteTokens`，`outputTokens` 为输出，`cachedReadTokens` 为 cache read；`calculatedTotalTokens` 按现有 ACP 公式保留。
+- Headless/transcript 使用另一套原始字段和 total 公式，不能与 ACP `totalTokens` 混算。
+- `usage_update` 的历史 replay 不得覆盖当前 turn；只有当前会话、当前所有权的样本能进入表示层。
+- `used/size` 表达 context，不等同于当前 turn 的 `in/out/cache`。
+- 实现依据为 `antigravity/usageNormalizer.js`、`acpSessionTransform.js` 与对应 fixtures，后续修改必须保持这些 golden cases。
+
+### 所有 Provider 的公共可用性规则
+
+- 字段缺失表示 unknown，不自动等于真实 0；现有公式中合法的显式 0 必须保留。
+- cost、context、cache 等不支持或不可用时可以隐藏/显示未知，不能编造精确值。
+- `MetricSample` 至少携带 `provider/source/scope/sessionId`，有 turn 时必须带 turn ownership；需要时间或累计差分时还要带 Provider 时间戳/序列依据。
+- 表示层只能看到归一字段和可用性，不得读取 `_meta`、原始 snake_case token 或 Provider 专属 total 字段。
+
+## 4. 实施与迁移记录
+
+以下 Phase 0–3 是最初治理 Metrics 的历史顺序，不是当前多 Agent 迁移排期；当前实施顺序以 `docs/codehub/migration-plan.md` 为准。已稳定的公式和 fixtures 继续作为兼容基线。
 
 ### Phase 0: Stop The Bleeding
 

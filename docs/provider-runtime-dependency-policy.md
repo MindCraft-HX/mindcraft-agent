@@ -1,12 +1,10 @@
 # Provider Runtime Dependency Policy
 
-> Assessed: 2026-07-18 (CodeBuddy row added 2026-11-19)
-> Baseline: Codex CLI 0.144.5, Claude Code CLI 2.1.214, Claude Agent SDK 0.3.214, CodeBuddy CLI 2.185.0.
-> Registry latest at assessment time: 0.144.5, 2.1.214, and 0.3.214 respectively.
+> Assessed: 2026-07-18; updated for open multi-agent integration on 2026-12-17.
+> Tested baselines include Codex CLI 0.144.5, Claude Code CLI 2.1.214, Claude Agent SDK 0.3.214, CodeBuddy CLI 2.185.0, and Antigravity CLI 1.5.31.
+> Current provider expansion contract: `docs/provider-onboarding-guide.md`.
 
-This document records how MindCraft integrates and upgrades its programming
-agents. Runtime executables and application protocol adapters have different
-owners and must not be treated as one update unit.
+This document records how MindCraft integrates and upgrades programming agents. Runtime executables and application protocol adapters have different owners and must not be treated as one update unit. Provider count is open-ended; the rows below are current built-ins, not a closed registry.
 
 ## Decision
 
@@ -14,22 +12,16 @@ owners and must not be treated as one update unit.
 | --- | --- | --- |
 | Codex | MindCraft `CodexCliTransport` -> configured external `codex exec --json` | Keep the direct external CLI transport |
 | Claude Code | Bundled `@anthropic-ai/claude-agent-sdk` -> configured external `claude` executable | Keep the official Agent SDK and external CLI |
-| CodeBuddy | MindCraft `CodebuddyCliTransport` -> configured external `codebuddy -p --output-format stream-json` | Direct external CLI transport; no SDK (closed-source, none published); baseline v2.185.0 |
+| WorkBuddy / CodeBuddy CLI | MindCraft `CodebuddyCliTransport` -> configured external `codebuddy -p --output-format stream-json` | Direct external CLI transport; baseline v2.185.0 |
+| Antigravity | MindCraft ACP transport -> configured external `agy acp` | Keep ACP as the primary bidirectional transport; headless is an auxiliary path with different event and metrics semantics |
 
-Both providers use user-installed external executables. Claude additionally
-keeps an application SDK because MindCraft consumes its typed bidirectional
-control surface: `query()`, `streamInput()`, `canUseTool`, hooks, permissions,
-and `supportedCommands()`.
+All CLI providers use user-installed external executables. Claude additionally keeps an application SDK because MindCraft consumes its typed bidirectional control surface: `query()`, `streamInput()`, `canUseTool`, hooks, permissions, and `supportedCommands()`. UI and manifest migration must not silently replace these stable transports.
 
-## CodeBuddy: Direct CLI Transport (added 2026-11-19, P1)
+## WorkBuddy / CodeBuddy: Direct CLI Transport (added 2026-11-19, P1)
 
-CodeBuddy CLI (`@tencent-ai/codebuddy-code`, commands `codebuddy`/`cbc`) is a
-user-installed external executable; MindCraft never bundles a runtime. There is
-no published SDK, and the CLI's `-p --output-format stream-json` surface is a
-Claude-Code-homologous JSONL protocol, which MindCraft already knows how to
-own (spawn + line parsing + lifecycle reconciliation).
+CodeBuddy CLI (`@tencent-ai/codebuddy-code`, commands `codebuddy`/`cbc`) is a user-installed external executable; MindCraft does not bundle its runtime. The product brand is WorkBuddy, while the executable, protocol id and compatibility files retain CodeBuddy naming. The direct CLI path keeps run ownership, transcript recovery and lifecycle reconciliation in MindCraft instead of coupling them to a closed SDK release. Its `-p --output-format stream-json` surface is Claude-Code-homologous JSONL, with provider-specific differences locked by fixtures.
 
-P0 protocol assessment (v2.185.0, `docs/codebuddy-provider-plan.md` appendix A)
+P0 protocol assessment (v2.185.0, `docs/archive/codebuddy-provider-plan.md` appendix A)
 locked the contract with recorded fixtures:
 
 - Auth: environment-variable injection (`CODEBUDDY_API_KEY` /

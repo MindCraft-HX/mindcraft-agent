@@ -1,0 +1,505 @@
+# codeHub 架构迁移、兼容与验收方案
+
+> 更新：2026-12-17  
+> 状态：当前迁移方案。  
+> 前提：`1.4.9-wb.3` 的 Antigravity / WorkBuddy UI 已被用户否决，不把此前的结构测试记录视为 UI 验收通过。
+
+## 1. 迁移目标
+
+- 建立可无限扩展的 Provider manifest、adapter 和扩展槽体系；
+- 统一 Composer、Provider Settings、Metrics Presentation 和 Task Surface；
+- 保留所有 Provider 的真实特色、协议和计算方式；
+- 让 Claude Code / Codex 在整个迁移期间继续可用；
+- 让后续新增 Agent 不再复制整套面板、设置和 Metrics 展示。
+
+## 2. 不可破坏的兼容基线
+
+### 2.1 对外契约
+
+除非有独立迁移方案，以下保持兼容：
+
+- Provider id、renderer key、route alias 和现有 IPC / preload 方法；
+- `chatKey`、`cliSessionId/thread id`、`filePath` 的身份语义；
+- SQLite schema、已有 Provider 行、activeIdx 和秘密保留；
+- 既有配置导入导出与旧 CC Switch 数据；
+- 官方目录、transcript、登录态和用户配置的所有权；
+- 独立 Claude Code / Codex 窗口和 codeHub 路由。
+
+内部品牌 WorkBuddy 继续使用既有 `codebuddy` id、IPC 和文件兼容层，不在架构整改中改名迁移。
+
+### 2.2 Claude Code / Codex 行为基线
+
+每家至少锁定：
+
+- 已有会话打开、连续多轮、中断和续聊；
+- 新建会话、图片、工具卡、权限和运行模式；
+- 模型与 reasoning 显式选择、默认值和重开恢复；
+- 多渠道添加、编辑、复制、启用和秘密保留；
+- Metrics live/final、历史恢复、context 和 Home 汇总；
+- 官方 transcript、session binding 和删除后不复活；
+- 真实打包应用中的启动和发送。
+
+当前稳定的 transport、权限、session ownership 和 Metrics 公式不得因 UI 底座化而重写。
+
+## 3. 风险判断
+
+| 改动 | 对 Claude Code / Codex 的风险 | 处理 |
+| --- | --- | --- |
+| 文档、manifest 字段补充 | 低 | 保留旧字段适配和默认值 |
+| 公共 UI 视觉抽取 | 中 | 先建立兼容组件，不同时切换两家生产面板 |
+| Composer 状态统一 | 高 | 保留 provider adapter，逐家迁移并做真实发送 |
+| Provider CRUD 改语义命令 | 高 | 保留旧 IPC 适配；秘密和 active 事务单独验收 |
+| Metrics 表示层收敛 | 高 | 公式不动，先做 snapshot 等价测试 |
+| Transport / session runtime 重写 | 极高 | 不在本轮进行；另立专项 |
+
+“公共化”不能作为一次修改四家运行时的理由。
+
+## 4. 分阶段迁移（Strangler）
+
+### 阶段 0：冻结基线与补齐契约
+
+- 保存四家当前真实窗口截图和核心行为基线；
+- 为 Claude Code / Codex 补齐缺失的 characterization 测试；
+- 将稳定 Metrics fixture 和预期快照列为不可变基线；
+- 新 manifest 字段只增加声明，不改变运行时；
+- 明确当前实现与目标能力，不修改历史验收结果。
+
+**退出条件**：基线可重复执行；任何后续失败能与迁移前对照。
+
+### 阶段 1：建立公共 UI 契约和兼容组件
+
+- 从现有 Claude Code / Codex 的成熟交互提取设计 token、控件和骨架；
+- 建立公共 Composer、Provider List/Form Dialog、Metrics Presentation 和 Task Surface 接口；
+- 原 Claude Code / Codex 页面暂不切换，避免两家核心 Agent 同时成为首批迁移对象；
+- 用独立组件测试验证公共件的所有状态。
+
+**退出条件**：公共件独立测试通过，原两家生产路径未发生变化。
+
+### 阶段 2：迁移 Antigravity / WorkBuddy 的被否决 UI
+
+- 用公共 Provider Settings 替换当前 `channel-*` 交互；
+- 用公共 Composer 骨架替换当前分散工具栏；
+- 修复首次发送前 capabilities 加载和模型/reasoning 选择；
+- 复制操作下沉主进程，保留秘密和未知字段；
+- 账号/API 继续严格互斥；
+- 不重写 ACP、CodeBuddy CLI transport 或 Metrics 公式。
+
+**退出条件**：两家真实 Electron 交互和真实 CLI 通过，用户完成视觉对照验收。
+
+### 阶段 3：Metrics 表示层接入公共契约
+
+- 先定义 `MetricSample -> Presentation Snapshot` 等价关系；
+- Claude Code / Codex 翻译公式和状态归属保持不变；
+- 每次只接一个表示消费者，例如先 StatusBar，再 TokenMetaRow，再 Home；
+- WorkBuddy / Antigravity 只增加各自翻译 adapter，不套用 Claude/Codex 公式；
+- unknown 不得变成 0，session total 不得变成当前 turn。
+
+**退出条件**：四家 golden fixtures、实时一轮、历史恢复和 Home 对账达到基线。
+
+### 阶段 4：逐家迁移 Claude Code / Codex 公共 UI
+
+- 每次只选择一家；
+- 通过兼容 adapter 接入公共 UI，旧实现保留一个可回退边界；
+- 一家完成全量与真实回归后，才开始下一家；
+- 若任何既有核心流程退化，停止扩展并回退该家的 UI 接线，不影响其他 Provider。
+
+**退出条件**：一家全部基线通过且无需用户用新版本承担基础功能排查。
+
+### 阶段 5：统一开放扩展与文档生成
+
+- 收敛 renderer manifest、组件映射和 panel profile 的重复声明；
+- 桩 Provider 增加 Composer、Settings、Metrics、Task Surface 的挂载契约；
+- 能力矩阵从 manifest 生成或由测试强校验；
+- 旧实现和兼容层按调用方清零情况逐步删除。
+
+**退出条件**：未内置桩 Provider 能按声明得到完整公共 UI 和真实生命周期，不需要添加 Provider 名称分支。
+
+## 5. 每阶段门禁
+
+### 自动化
+
+- `npm test`
+- `npm run test:contract`
+- `npm run build`
+- `npm run test:e2e`
+- 相关 Provider 的 golden fixtures 与行为测试
+
+全绿只代表对应覆盖范围，不代表视觉和真实渠道已通过。
+
+### 真实 Electron
+
+- 隔离 userData 的首次配置；
+- 已有用户配置的只读迁移副本；
+- 四家同主题、同窗口的 UI 对照；
+- 添加、编辑、复制、删除、启用和重开；
+- 未配置、加载失败和正常状态；
+- 首次发送前模型/reasoning 可选；
+- 已有会话恢复和连续发送。
+
+### 真实 CLI / 渠道
+
+- 每个被迁移 Provider 至少完成一轮真实回复；
+- 验证 active Provider、模型和 reasoning 的实际请求；
+- 权限、图片和中断按该 Provider 的支持矩阵验收；
+- 账号/API 不互借凭据；
+- 不自动触发账号登录，不输出秘密。
+
+## 6. 回退策略
+
+- 公共 UI 与 Provider 接线分离，回退接线不需要回退整个平台；
+- 每家迁移独立提交，不与另一家核心 Agent 捆绑；
+- 保留旧 IPC、旧配置适配和官方目录行为；
+- Metrics 表示层回退不得修改翻译层公式；
+- 任何 Claude Code / Codex 基线失败都阻断新 Beta，而不是交给用户先测。
+
+## 7. 完成定义
+
+架构整改完成必须同时满足：
+
+1. 共性 UI 只有一个公共实现，Provider 差异通过 adapter/slot 注入。
+2. 未内置桩 Provider 能验证公共 UI、Metrics 和生命周期接入。
+3. Claude Code / Codex 的核心行为没有退化。
+4. Antigravity / WorkBuddy 的 UI 经用户真实对照验收。
+5. 四家 Metrics 在各自口径下与基线一致。
+6. 当前文档、能力矩阵和代码一致，历史文档不再冒充现行规范。
+7. 新 Beta 使用新的版本号，不覆盖已被否决的安装包。
+
+## 附录 A：阶段 2 实施细则与工作区现状（2026-12-17）
+
+本附录记录 2026-12-17 对齐后的结论，供阶段 1、阶段 2 执行时使用；不改变上文各阶段的顺序和门禁。
+
+### A.1 阶段 2 的现状与目标
+
+| 位置 | 现状（`wb.3`，已被否决） | 目标 |
+| --- | --- | --- |
+| Composer 工具区 | 独立工具栏，图片、模型、运行模式、档位平均撑开；常驻“运行时选项待加载”提示 | 左侧真实操作，右侧模型 / 运行模式 / 思考强度三个统一控件；状态提示仅在需要时出现 |
+| 模型来源 | 静态单项兜底 | 运行时返回的真实列表；拿不到时禁用并说明原因 |
+| 设置页 | 环境区固定四行；标题与“使用方式”重复；大空状态框；内联表单 | 环境栏、使用方式、账号登录或渠道列表；添加/编辑走统一弹窗 |
+| 复制 | 打开表单并清空 Key | 立即生成相邻副本，主进程按来源 id 复制秘密 |
+
+### A.2 模型与思考强度能力的读取规则
+
+**状态：已确认（2026-12-17）。** 用户决定：账号登录后主动获取一次；列表以官方当前返回的为准，随官方模型更新而更新。不自动触发登录，账号与 API Key 二选一使用。
+
+模型列表不得写死在代码里。两家的运行时协议不同，读取方式各自适配，但闸门、缓存和状态语义一致。
+
+#### 闸门、时机与缓存（两家共用）
+
+| 场景 | 规则 |
+| --- | --- |
+| API Key 模式，active 渠道有 Key | 允许读取 |
+| 账号模式，已登录 | 允许读取；登录成功后、打开面板时主动读取一次 |
+| 账号模式，未登录 | 不读取；显示“登录后可选模型”和登录入口；不发起登录 |
+| 会话已有数据 | 以会话自己的返回为准，面板级结果不覆盖 |
+| 读取失败 | 显示失败与重试入口；发送前仍由主进程校验，不回退到账号或其他渠道 |
+
+- 账号模式以只读的登录状态检查作为闸门，不启动模型请求，也不触发登录。Antigravity 用 `agy login --status`（退出码 0 表示已登录）；WorkBuddy 用登录标志条目是否存在（见下文）。
+- 传输层一旦检测到登录输出必须立即终止进程并标记该配置，重新登录成功后解除标记。
+- 面板不直接发起读取，由主进程统一执行和缓存，结果只放在主进程内存，不落盘。每次启动应用后第一次使用时重新读取，所以列表始终是官方本次启动时的列表。
+- 缓存键为 CLI 标识（路径与版本）、鉴权方式与凭据版本、项目目录；同一项目打开多个标签页只读取一次。切换使用方式、切换 active 渠道、登录成功或 CLI 升级后失效。
+- 发送时主进程判定所选项不在列表里（`AGY_INVALID_SELECTION`，说明官方列表已变）时丢弃缓存并提示重新读取。
+- 旧请求的结果作废：切换使用方式、渠道或项目后，不得用旧结果覆盖新状态；失败后 30 秒内不自动重试。
+
+#### Antigravity：ACP 会话返回（实测，CLI 1.5.31）
+
+模型与思考强度只能在建立会话时拿到：`session/new` 返回 `models.availableModels`、`configOptions`（`model`、`thought_level`）和 `modes.availableModes`。面板级读取用一个临时会话完成，账号模式与 API Key 模式是同一机制。
+
+2026-12-17 在隔离 HOME、API Key 模式下实测，全程不发送对话内容：
+
+| 观察项 | 结果 |
+| --- | --- |
+| 单次读取 | 约 1.4 秒；25 个模型；`model` / `thought_level` / `mode` 三个配置项；`default` / `accept-edits` / `plan` 三种模式 |
+| 历史列表 | 空的临时会话不出现在 `session/list`，读取前后数量不变，不污染历史侧栏 |
+| 磁盘残留 | 每次读取留下一个约 416 KB 的 `conversations/<id>.db` 和空的 `brain/<id>/` 目录 |
+| 清理 | `agy conversations clean --yes <id>` 约 0.3 秒，删除该会话并回收 416 KB，只留下空目录。它在未登录、无 Key 的环境里成功，是不依赖登录态的本地操作。参数必须放在会话 id 之前，否则 `--yes` 被当成 id，报 `conversation "--yes" not found` |
+| 隔离 | agy 按 HOME / USERPROFILE 定位数据目录，隔离环境下真实用户目录没有被写入 |
+
+规则：
+
+- 读取成功后，主进程在后台对本次临时会话执行清理，失败忽略；仅在 CLI 的 `conversations` 帮助文本含 `clean` 时执行。不直接删除官方目录里的文件。
+- 真实对话建立时，主进程已经把该会话自己的 `models` / `configOptions` / `modes` 随 `init` 消息发给面板，面板用它覆盖面板级结果。
+
+#### WorkBuddy：读取 CLI 自己保存的官方目录（实测，CLI 2.185.0）
+
+WorkBuddy 没有在建立会话时返回模型列表的协议。它的 CLI 在登录后把官方返回的账号能力目录保存到 `~/.codebuddy/local_storage/` 的登录标志条目（不小于 2048 字节且含 `userId` 的 `entry_*.info`，值是 JSON）。
+
+2026-12-17 在已登录的开发机上只读检查该条目的结构（只输出字段名与模型 id，未输出 userId 等字段）：
+
+| 字段 | 内容 |
+| --- | --- |
+| `data.agents[0].models` | CLI 可选的模型 id，18 个，与 `codebuddy --help` 声明的列表完全一致 |
+| `data.models[]` | 35 个模型的元数据：显示名、是否支持思考、各模型支持的档位与默认档位、是否支持图片与工具、输入输出上限、积分系数 |
+| `data.ts` | 最近一次同步时间。本机为当天，且同目录的另外三个条目也在同一秒被重写，说明 CLI 运行时会刷新它，不只是登录时写一次；具体刷新时机未测（见附录 C） |
+| 其他 | 模型促销、功能开关、按模型的限流配置 |
+
+规则：
+
+- 账号模式直接读这个条目：只读文件，不启动进程、不联网、不触发登录。每次打开面板都重新读。
+- 列表的新鲜度等于 CLI 最近一次同步的官方目录。不为刷新列表而启动 CLI，新目录随下一次真实对话到达。
+- API Key 模式只用 active 渠道声明的模型，不读这个条目。
+- 条目是 CLI 的内部存储格式，没有文档承诺。解析必须防御：读不到或结构不符时显示“模型列表不可用”和重试，不回退到代码里的静态列表。
+- 登录是否过期只能由真实对话判断。现有设置页的探活会启动一次真实的 CLI 运行，面板不得调用它。条目在但登录已过期时，列表照常显示，发送失败后给出重新登录入口。
+- 代码里写死的 `OFFICIAL_MODELS`（16 个，2026-11-19 的快照）已经过时：缺 `minimax-m4`、`minimax-m4-highspeed`、`glm-5.4`、`step-5`，多出已不在目录里的 `minimax-m2.7`、`step-5-preview`。阶段 2 按 A.2 改读目录并删除它。
+
+账号模式下仍需真实账号配合的验证项见附录 C。
+
+### A.3 已写代码与契约的差距
+
+2026-12-17 在阅读本方案之前已有一部分实现，均未运行测试、未编译验证。须在阶段 1 按契约重做，再进入阶段 2：
+
+| 文件 | 状态 | 与契约的差距 |
+| --- | --- | --- |
+| `packages/agent/electron/shared/providerChannelHandlers.js` | 已改 | 无；复制时由主进程按来源 id 恢复秘密，符合 UI 契约 4.2 |
+| `packages/agent/electron/codebuddyAgent.js` | 已改 | 公开配置增加当前渠道声明的模型列表；但 `LIST_AVAILABLE_MODELS` 仍返回写死的 16 个旧清单，`codeBuddy/panelProfile.mjs` 仍声明单项 `fallbackModelOptions`，两者按 A.2 在阶段 2 替换 |
+| `packages/agent/src/components/agentCommon/components/ProviderChannelForm.vue` | 新增 | 约 5 处按 agent 类型分支，违反“公共组件不按 Provider 名称增加分支”；应改由 adapter 或 slot 提供字段 |
+| `packages/agent/src/components/agentCommon/components/ProviderChannelsSettings.vue` | 重写 | 2 处按 agent 类型分支（字段归一化、空地址显示）；应由调用方传入 |
+| `packages/agent/src/components/agentCommon/components/CliEnvironmentSetting.vue` | 重写 | 无；由各 Provider 的 profile 声明驱动 |
+| `packages/agent/src/components/antigravity/components/APISetting.vue`、`packages/agent/src/components/codeBuddy/components/APISetting.vue` | 重写 | 未按契约独立测试 |
+| `packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue` | 半完成 | 工具区模板已换，控件样式未写、占位文字未定义、读取时机未接入；当前不可用于查看或验收 |
+
+未配置渠道时，除禁用占位外还必须提供“去配置”入口（见 `ui-contract.md` 3.2）。
+
+**约束：阶段 1 的公共件独立测试通过之前，此工作区不得打包。**
+
+2026-12-17 晚的例外：应用户要求，在阶段 1 开始之前从这个工作区打了 `1.4.9-wb.4`，记录见 E.11。上表里“半完成”的 `CliAgentPanelShell.vue` 此时已经补上控件样式和占位文字（E.8），读取时机仍未接入；其余条目的状态没有变。
+
+### A.4 Antigravity 账号模式的两个前提（2026-12-17 实测）
+
+**登录资格按 Google 账号的归属国家判定，与网络出口无关。** [官方 FAQ](https://antigravity.google/docs/faq) 写明：“Your account must be associated with a country or territory where Antigravity is available.” 新加坡、日本、韩国、美国、台湾、香港、澳门在支持名单内，中国大陆不在。同一 FAQ 还列出另外两项条件：年满 18 岁；个人账号可以直接使用，工作或学校账号由管理员控制。
+
+开发机当前的 Google 账号登录时，浏览器完成授权后 CLI 报错退出，不保存登录态：
+
+```text
+Error: Your current account is not eligible for Antigravity, because it is not currently available in your location.
+```
+
+因此 Antigravity 账号模式的真实验证需要归属在支持名单内的个人账号。
+
+**agy 只认环境变量里的代理。** agy 是 Go 程序，程序文件里有 Go 的环境变量代理解析组件，没有读取 Windows 系统代理设置的组件。代理软件处于系统代理模式时，浏览器能访问 Google，但应用启动的 agy 不带代理环境变量，连不上。这一条是对程序文件的检查加间接证据，运行时的对照实验还没有做（见附录 C）。
+
+对阶段 2 的要求：
+
+- 登录失败时把 CLI 的真实原因显示给用户，例如账号归属地区不受支持、网络不可达、被管理员关闭；不能只显示“未登录”。
+- 账号模式启动 CLI 时要让它能连上 Google。具体方式待定：自动沿用系统代理，还是在设置里由用户填写代理。
+- `agy login --status` 是本地快速检查（实测约 0.36 秒），不联网。它只说明有没有保存登录态，不说明网络是否可达。
+
+## 附录 B：后续事项
+
+下列事项已与用户对齐，不在阶段 1、2 内实现，按触发时机推进。
+
+| 事项 | 现状 | 计划 | 触发时机 |
+| --- | --- | --- | --- |
+| Claude Code 单次任务步数上限 | 已移除写死的 `maxTurns: 200`，用户已确认。它是修复“长任务达到边界后无提示停止、反而通知完成”时一并移除的（见 `session-pitfalls.md` 2026-12-16 条目）。四家均无应用层步数上限；触达上限时如实显示“已达到最大执行步数”，不再当作完成 | 做成设置项：默认不限制，可设数值；放在 Claude Code 设置页，与“自动压缩窗口”同一行式样；主进程读取后传给 SDK | 阶段 4 迁移 Claude Code 设置页时一并做；如需提前，作为独立小改动，只涉及设置页与 `claudeAgent.js` |
+| 用量上限 | 无 | 优先按 token 用量而不是美元：四家通用，且与第三方渠道单价无关。SDK 的 `maxBudgetUsd` 仅 Claude 可用，其计价口径未验证 | 步数上限之后 |
+| 账号额度展示 | Claude Code 已实现：订阅账号下读取 5 小时与 7 天窗口的已用百分比和重置时间，状态栏显示 5 小时窗口百分比，超过 80% 变警告色。Antigravity 有 `agy usage --json`（CLI 1.5.22 起）但未接入。WorkBuddy（CLI 2.185.0）与 Codex（CLI 0.162.0）当前命令列表没有额度命令；WorkBuddy 的账号目录里有每个模型的积分系数和限流配置，但没有剩余额度 | 作为 Metrics Presentation 公共表示层的一部分：公共展示加各家 adapter。额度只在账号模式下存在；API Key 渠道没有套餐额度，不展示，也不把请求计数当作剩余额度 | 阶段 3 |
+| WorkBuddy 思考强度按模型门控 | 现为固定的六档（`minimal` 到 `max`），不随模型变化。账号目录的 `data.models[].reasoning.supportedEfforts` 因模型而异：例如 `hy4std` 只有 `high`，`minimax-m4` 是 `low` 到 `max` 五档，部分模型为空 | 是否按目录收窄可选项需要用户决定；决定前保持六档不变。若做，账号模式按目录、API Key 模式保持静态，来源记为 `model-config` | 账号模式真实验证之后 |
+
+账号额度的既有证据在历史方案 `docs/archive/antigravity-provider-plan.md`：R9、B5 记录 API Key 模式下 `agy usage` 与登录态耦合、不可假定可查；B3 记录已登录与过期状态未验证；B10 记录订阅账号下的真实输出未测。
+
+## 附录 C：待验证事项
+
+以下各项在历史调研或本轮均已标记为未验证，不要当作已知结论引用。
+
+- `agy usage` 在已登录账号下的真实输出，以及未登录时的退出码和是否会触发登录流程（需要在已登录账号的机器上验证）。
+- `agy login --status` 在登录态过期时的表现。过期时发起读取会触发登录输出，传输层会终止进程并标记该配置，直到重新登录成功。
+- Antigravity 账号模式下的临时会话读取：模型数量与内容是否与 API Key 模式一致，登录态过期时读取的表现，以及清理命令在真实账号下的行为（已证明不依赖登录态，未在真实账号下运行）。当前受阻：需要归属在支持名单内的个人账号（见 A.4）。
+- agy 每次被强制结束进程树后，`crashes/` 下是否都会留下一个 0 字节日志。隔离实测的每次运行都留下一个，来源未查。
+- agy 不带代理环境变量时能否连通 Google。对程序文件的检查指向不能（见 A.4）；需要用可登录的账号，在带与不带代理环境变量的情况下各读一次做对照。
+- `maxTurns` 不传时的实际表现（未用真实长任务验证；SDK 类型定义中它是可选项，未写默认值）。
+- SDK `maxBudgetUsd` 的计价口径，以及它与第三方渠道实际价格的关系。
+- Codex 是否能通过其他接口读取订阅额度。
+- WorkBuddy 账号目录的刷新时机（CLI 启动时刷新，还是按时间间隔），以及登录过期后条目是否保留。
+- WorkBuddy 账号目录里的 18 个模型对当前账号是否全部可用。目录里有限流配置和促销信息，尚未逐一实测。
+- Codex CLI 版本基线不一致：本机是 `codex-cli 0.162.0`，`docs/provider-runtime-dependency-policy.md` 的测试基线写的是 0.144.5。尚未处理，需要确认按哪个版本验收，再更新依赖政策。
+- 针对已被否决的 `1.4.9-wb.3` 安装包，通用冒烟 `tests/e2e/smoke-boot` 有 4 项未通过（终端提示符就绪与回显、预览截图、剪贴板），与 Provider UI 无关，尚未闭环。证据见 `docs/archive/codehub-auth-provider-remediation.md`。
+
+## 附录 D：服务条款提示（2026-12-17 查阅）
+
+[Antigravity 官方 FAQ](https://antigravity.google/docs/faq) 对第三方软件的说法，要点如下：
+
+- 不允许把 Antigravity 的额度或凭据直接用于官方运行时之外的第三方软件；不允许修改或绕过运行时，或把它当作裸模型代理供外部的代理循环、推理后端使用；不允许在多个用户之间共享、汇集或转售额度。违规可能被暂停 Antigravity 访问权限。
+- 通过官方支持的接口运行未经修改的 Antigravity 是允许的，包括用第三方 UI 包装它（FAQ 举例 Agent Client Protocol），以及以 headless 方式调用 CLI。
+
+对本项目的含义：
+
+- 账号模式通过 ACP 驱动官方 CLI，属于允许的方式。
+- 按历史调研的描述，现用的内部账号反代是把订阅账号包装成模型端点，供多个渠道使用，与上面列出的不允许形态一致。是否继续用于开发和测试，需要用户决定。
+
+## 附录 E：阶段 0 记录（2026-12-17）
+
+> 执行会话：codehub扩展开发2。范围见第 4 节“阶段 0”。E.1–E.7、E.9 是阶段 0 的交付记录；E.8 是用户在阶段 0 执行中途追加的界面改造，不在原定“不动产品代码”的范围内，单独列出；E.10、E.11 是收尾：需要用户知悉的事项与打包记录。
+
+### E.1 门禁起点
+
+| 门禁 | 工作区（阶段 0 起点） | HEAD `d1622d4`（干净 worktree） |
+| --- | --- | --- |
+| `npm test` 第 1 段 | 1379 项：1374 通过 / 4 失败 / 1 跳过 | 1319 项：1317 通过 / 1 失败 / 1 跳过 |
+| `npm test` 第 2 段 | 500 / 500（`&&` 在第 1 段失败处短路，单独运行所得） | 500 / 500 |
+| `npm run test:contract` | 1534 / 1534 | 1510 / 1510 |
+| `npm run build` | 通过 | — |
+| `npm run test:e2e` | 36 / 36（开发态） | — |
+
+工作区 4 项失败的来源。都是未提交的半成品，属于附录 A.3 清单；阶段 0 不修这些文件，也不改测试：
+
+- `tests/cli-agent-composer-fallback.test.mjs` 395 / 397 / 401：`panelCapabilities is not defined`。来源文件：`packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue`。
+- `tests/provider-channel-settings-ui.test.mjs` 1211：测试要求 `ProviderChannelsSettings.vue` 含 `function openNew(`、`draft.hasApiKey`、`type="password"`；当前源码已改为 `addProvider()`、`draftHadApiKey`，密码输入移到了 `ProviderChannelForm.vue`。来源文件：`ProviderChannelsSettings.vue`、`ProviderChannelForm.vue`、`antigravity/components/APISetting.vue`、`codeBuddy/components/APISetting.vue`。
+
+提交前的处理（2026-12-17 晚）：这 4 项已清零，`npm test` 整条链路恢复通过。没有为了测试改产品代码——`panelCapabilities` 在组件里本来就有定义，失败的是两份测试还在按 wb.3 的契约断言：`cli-agent-composer-fallback.test.mjs` 期望写死的静态兜底模型和单项的 `configured: [providerDefaults.value.model`，求值壳代码片段时也没有提供后来新增的 `panelCapabilities`；`provider-channel-settings-ui.test.mjs` 期望已被重写掉的 `openNew`、`draft.hasApiKey` 和列表里的 `type="password"`。两份测试现在按现行契约（A.1、ui-contract 3.2）断言：拿不到模型时保留控件并说明原因，不伪造静态模型；配置的模型既是显示值也是请求值；渠道列表只知道“这一行是否已存有 Key”，密码输入在公共表单里默认掩码。
+
+HEAD 上的 1 项失败是 `tests/acp-connection.test.cjs:183`（期望 `ACP_CONNECTION_CLOSED`，得到 `ACP_REQUEST_TIMEOUT`），3 次 worktree 运行失败 2 次；在主工作区连续 12 次通过。按偶发记录，未处理。
+
+HEAD 是 wb.1 时期的代码（`package.json` 版本 `1.4.9-wb.1`）；`1.4.9-wb.3` 安装包构建自当时未提交的工作区。Claude Code / Codex 的源码文件都早于 wb.3 的构建时间，所以这两家在源码层面 wb.3 ≡ 工作区；Antigravity / WorkBuddy 的面板源码在打包之后又改过（见 E.4 的跨产物对照）。门禁日志在 `test-results/phase0-baseline/`（已被 gitignore）。
+
+### E.2 新增的行为基线测试
+
+`package.json` 未改。`tests/metrics-baseline.test.cjs` 的文件名匹配契约集的 `metrics.*\.test\.(mjs|cjs)$` 模式，所以已经被 `npm run test:contract` 选中（起点 1534 项，之后 1541 项，多出的正是它的 7 项——对照两次运行的用例名确认过）。`tests/provider-handlers-characterization.test.cjs` 不在任何门禁的选择范围里，需要单独运行：`node --test tests/provider-handlers-characterization.test.cjs`。两个文件的内容：
+
+- `tests/metrics-baseline.test.cjs`（7 项，见 E.3）。
+- `node --test tests/provider-handlers-characterization.test.cjs`（10 项）。通过桩替换 `electron` 与 `electron-conf`，从生产入口 `registerAgentIPCs` 挂上真实的 handler，把 Claude Code / Codex 的 `GET_PROVIDERS` / `SET_PROVIDERS` / `ACTIVATE_PROVIDER` 现在的行为固定下来，包括与 4.2 目标不一致的地方：
+  - 没有渠道时两家 `GET_PROVIDERS` 都返回 `null`；有渠道时 key 以明文回传渲染端（Antigravity / WorkBuddy 走 `publicPayload` 脱敏，两家核心 Agent 没有）。
+  - Claude：`SET_PROVIDERS` 不能改变使用中的渠道（必须走 `ACTIVATE`，否则返回 `Active provider changes require activation`）；编辑时 key 留空保留原秘密；激活会把 `model`、`effortLevel` 与 `env` 写进官方 `~/.claude/settings.json`。
+  - Codex：`SET_PROVIDERS` 是整表直写，可以直接改变使用中的渠道；key 留空会被存成空串；不会生成 `~/.codex/config.toml`。
+
+  这两点差异（谁能改变使用中的渠道、留空的 key 是否保留秘密）是第 3 节“Provider CRUD 改语义命令”这一高风险项的直接输入。
+
+### E.3 Metrics 不可变基线
+
+- 样本：`tests/fixtures/{claude,codex,antigravity,codebuddy}/`。Claude Code 与 Codex 此前没有任何外部样本文件，数值内联在契约测试里；现已落成文件（`usage-samples.json`、`transcript-baseline.jsonl`、`token-count-samples.json`、`rollout-baseline.jsonl`，各目录有 README 说明来源）。
+- 内容锁：`tests/baseline/metrics/fixtures-lock.json`，37 个样本文件的 sha256 与来源分类（31 个真实录制、4 个内联数值样本、2 个合成会话）。
+- 预期快照：`tests/baseline/metrics/expected/{claude,codex,workbuddy,antigravity}.json`，是各家翻译层对全部样本的输出。
+- 有意更新：`UPDATE_METRICS_BASELINE=1 node --test tests/metrics-baseline.test.cjs`，并在提交说明里写明原因。
+
+快照固定的是现在的行为，包括看起来不对的地方：
+
+- WorkBuddy：`resume-stream` 样本的阶段 / 快照值（23467 / 71 / 23296）与终态值（46858 / 111 / 46592）来自 `result.usage` 的会话累计量，恰好是前者的 2 倍。
+- Antigravity：每一轮会发出两条相同的 `turn-final`（`usage_update` 与 `prompt_result` 各一条）；`session/load` 回放不产生任何 Metrics 样本。
+- Codex：基线 rollout 的 live 指标为输入 300 / 输出 90 / 缓存 800，上下文 1190 / 272000。
+- Claude：基线终态为 1772 / 124 / 2724 / 1500；两条合成会话的 Home 当日汇总之和为输入 2172 / 输出 274 / 缓存 3524，与真实首页显示的 2.2K / 274 / 3.5K 对账一致。
+
+基线在加载翻译层之前把主目录指向空目录：Claude 的上下文窗口分母会读取真实 `~/.claude/settings.json` 的 `autoCompactWindow`，否则结果依赖开发机的个人设置。已验证在 UTC、America/New_York、Asia/Tokyo 三个时区下输出一致。
+
+另有 5 个已有的 Metrics 测试不在任何门禁的选择范围里：`persisted-metrics`、`turn-tokens-attachment`、`statusbar-dirty-panel-state`、`claude-runtime-state`、`codex-runtime-state`。未处理，记录在此。
+
+### E.4 界面基线
+
+工具 `tests/e2e/capture-ui-baseline.cjs`（`capture` / `compare`），资产在 `tests/baseline/codehub-ui/`（清单与对照报告）和 `docs/local/baseline/phase0-ui/`（截图，本地证据目录）；采集条件、状态清单与读法见该目录的 README。要点：
+
+- 每个主题 47 张（共享 3、Claude Code 13、Codex 13、Antigravity 9、WorkBuddy 9），暗色 + 亮色共 94 张。Electron 36.9.2，视口 1220×916，DPR 2，zh-CN。
+- 每个主题独立启动，用户数据目录与 HOME 都在每次重建的沙箱里，渠道凭据全部是占位字符串。
+- 可重复性靠四项只影响显示的处理（隐藏光标、固定侧栏时间文本、把指针移出界面、删除钩子写入的 settings.json）和“画面新鲜”的正向证明。被遮挡窗口的 `capturePage()` 会返回旧画面——实测 DOM 已切换 700ms 后连拍两次仍是上一张图——所以不能只靠“连拍到稳定”。
+- 可重复性结果（最终版工具）：开发态两次独立采集 94 张里 92 张逐字节相同；打包 wb.3 暗色 47 张逐字节相同。两处不同都是异步状态的时机：设置弹层首次打开时拍到了“检测中…”（已加等待，之后与 wb.3 一致），以及 WorkBuddy 登录状态里的一个内部值到得晚（见 E.7）。
+- 跨产物对照：开发态对打包 wb.3，Claude Code 26 张、Codex 26 张、共享 6 张全部一致；Antigravity 18 张、WorkBuddy 18 张全部不同。差异全部对应 A.3 清单里的文件。
+- 界面改造（E.8）之后，同一工作区的对照基准改为 `wt-after`（暗色 + 亮色 94 张）；`compare-wt-before-vs-after.json` 是改造前后的逐张对照。
+- 打包 `1.4.9-wb.4` 对 `wt-after`：94 张里 92 张逐字节一致，Antigravity、WorkBuddy 也是；不同的是两种主题的首页，只差版本号（见 E.11）。
+
+### E.5 §2.2 行为基线：Claude Code / Codex 的覆盖
+
+| §2.2 行 | Claude Code | Codex | 阶段 0 补充 | 仍缺（按优先级） |
+| --- | --- | --- | --- | --- |
+| 已有会话打开、连续多轮、中断、续聊 | 部分 | 部分 | 界面基线：历史会话打开（含 E.7 的状态栏竞态） | 真实 CLI 的多轮 / 中断 / 续聊 |
+| 新建会话、图片、工具卡、权限、运行模式 | 部分 | 部分 | 界面基线：新建、工具卡、运行模式控件 | 图片链路；Codex 运行模式链路；权限往返（handler 级） |
+| 模型与 reasoning 显式选择、默认值、重开恢复 | 部分 | 部分 | 界面基线：模型面板（配置前 / 配置后） | 重开恢复 |
+| 多渠道添加、编辑、复制、启用、秘密保留 | 部分 | 部分 | handler 行为基线（E.2） | 渲染端增删改启用的完整往返 |
+| Metrics live / final、历史恢复、context、Home | 充分 | 充分 | 不可变基线（E.3） | 5 个测试不在门禁内 |
+| 官方 transcript、session binding、删除后不复活 | 部分 | 充分 | — | 删除后不复活 |
+| 真实打包应用中的启动和发送 | 部分 | 部分 | 打包 wb.3 的界面基线 | 真实发送（待附录 D 的渠道决定） |
+
+### E.6 manifest 现状与目标差距
+
+- 没有任何一家的 manifest 有严格 schema；`effort.source` 的实际枚举是 `{ none, static, cli-version, acp-runtime }`，与 `architecture.md` 第 5 节的写法不一致。
+- `orchestration.*` 键仍在使用；`homeMetrics`、`importExport`、`sessionRegistry` 的钩子按“是否存在”激活。
+- Claude Code / Codex 没有面板 profile；T2 脚本按 `components/codex` 推导目录，实际目录是 `codeX`，依赖文件系统不区分大小写。
+- “新 manifest 字段只增加声明，不改变运行时”一条**未执行**：阶段 0 不动产品代码，字段留到阶段 1 随公共组件一起声明。
+
+### E.7 阶段 0 发现的产品问题
+
+记录的是发现时的状态。第 3、4、5、6 项和第 2 项的文案部分已在 E.8 的界面改造里修复，其余未动。
+
+1. **Claude 打开历史会话时状态栏指标可能一直不出现。** `refreshMetricsForChat`（`claudeCode/index.vue`）对 `switch-chat` 发起一次不等待的查询；主进程聚合缓存未命中时立即回 `null`，后台聚合完再经 `AGENT_METRICS` 推送。实测推送在点击后约 30ms 就带着正确数值到达渲染端，但状态栏没有显示，20 秒内也不再出现；再点一次会话约 130ms 后恢复。成功的那些次约 130–175ms 出现且期间没有推送（查询直接命中缓存）。出现比例随时机变化（单面板采集 7 次里 2 次，双面板采集 3 次里 3 次）。延迟 3 秒再点开仍会出现，“扫描替换了会话对象”的推测已被否定，确切原因未定位。界面基线把“首次打开是否出现”和“再点一次后的耗时”记为观察项，迁移前后可以量化对比。
+2. **斜杠弹层的内容不是封闭的。** 命令说明异步取自本机 Claude CLI，首次渲染后还会变一次；沙箱里出现了开发机真实的自定义命令（`/deep-research`）。弹层里还有未走 i18n 的英文（Model / Switch model… / Effort / Thinking / Commands）。
+3. **Codex 的“文件访问权限”下拉框对新建对话显示空白。** 值可以是 `workspace-write`（旧配置的 `ask` 迁移而来），选项里没有这一项。
+4. **Antigravity / WorkBuddy 输入框工具栏没有样式。** 面板壳模板用的是 Claude Code / Codex 工具栏的类名，壳的样式表里只有上一代的 `.cb-*` 规则；模板还引用了两个未定义的变量（`modelSelectorPlaceholder`、`effortSelectorPlaceholder`）。
+5. **WorkBuddy 账号区在未登录时显示内部值 `default-model`**（`loginStatus.model` 原样以等宽字体显示）。
+6. **Claude 编辑配置弹窗的标签重复**：“官网链接 (可选)(可选)”。
+7. 恢复的项目标签切回来时侧栏是空的，需要手动点“会话扫描”（Claude 每次如此，Codex 不会）。
+8. Claude Code / Codex 的“选择目录” IPC 没有 E2E 桩，会弹真实的系统对话框；界面基线因此改为直接写面板状态文件。
+9. 现有 e2e 脚本只用一次 `capturePage()`，在窗口被遮挡时可能拿到旧画面。
+
+### E.8 追加的界面改造（设置页与输入框）
+
+用户在阶段 0 执行中途要求把设置页和输入框的界面调好。改造前的基线即 E.4 的 `wt-before`。方向以 `ui-contract.md` 第 3、4 节为准，以 Claude Code / Codex 已有的版式为基准：四家设置页统一为同一张居中卡片、渠道行统一为按钮式操作、添加 / 编辑统一弹窗；输入框统一为“左侧真实操作、右侧模型 / 运行模式 / 思考强度”，状态行只在需要时出现。同时修掉 E.7 的第 3、4、5、6 项。
+
+改动都在渲染层（Vue 组件与语言包），主进程、preload、IPC 没有动，`package.json` 没有改。按区域：
+
+- **面板壳（Antigravity / WorkBuddy 的输入框）** `agentCommon/components/CliAgentPanelShell.vue`：样式表补上模板已经在用的 `.cli-toolbar` 一组规则——左侧附件按钮、右侧模型 / 运行模式 / 思考强度三个下拉，尺寸与配色取自 Claude Code 的输入框；删掉已无引用的 `.cb-*` 旧规则；补上模板引用但未定义的 `modelSelectorPlaceholder` / `effortSelectorPlaceholder`（E.7 第 4 项）。
+- **Codex 输入框** `codeX/components/InputToolbar.vue`：“文件访问”下拉在值为 `workspace-write` 时显示“工作区可写”（E.7 第 3 项）；右侧三个控件的尺寸与 Claude Code 一致；8 处写死的中文提示改走 i18n。
+- **侧栏** `agentCommon/components/HistorySidebar.vue`、`claudeCode/components/HistorySidebar.vue`：没有用户消息的新对话显示“草稿”，不再显示创建时刻。
+- **斜杠弹层** `claudeCode/components/SlashPopup.vue`、`codeX/components/SlashPopup.vue`：分组名与档位名改走 i18n（E.7 第 2 项的文案部分）。
+- **设置页（Antigravity / WorkBuddy）** `antigravity/components/APISetting.vue`、`codeBuddy/components/APISetting.vue`：嵌入设置卡片时不再通栏，改为与 Claude Code / Codex 相同的居中 650px 卡片；“使用方式”行与账号区收成紧凑的设置行；未登录时不再显示 `loginStatus.model`（E.7 第 5 项）。
+- **环境区** `agentCommon/components/CliEnvironmentSetting.vue`：与 Claude Code 相同的结构——版本徽标 + “检查更新”、一行安装提示、始终可见的路径行（浏览 / 保存），“保存”用主题色。
+- **渠道行** `claudeCode/components/APISetting.vue`、`codeX/components/APISetting.vue`、`agentCommon/components/ProviderChannelsSettings.vue`：行内“启用 / 编辑 / 复制 / 删除”由 10px 文字链接改为 24px 高的按钮（纯 CSS，三处是同一段规则）；Codex 的操作组允许换行。
+- **添加 / 编辑弹窗** `claudeCode/components/ProviderForm.vue`、`codeX/components/ProviderForm.vue`、`agentCommon/components/ProviderChannelForm.vue`：统一为 640px 宽、12px 标签、13px 输入、30px 按钮（纯 CSS）；Codex 的原生下拉补上箭头；Claude 的“官网链接”去掉重复的“(可选)”（E.7 第 6 项）。
+- **Codex 设置页** `codeX/components/APISetting.vue`：路径行与上下文窗口的“保存”由蓝色改为主题色，与另外三家一致。
+- **语言包** `src/locales/zh-CN.json`、`src/locales/en.json`：新增上述用到的键。
+
+验证：
+
+- `npm run build` 通过；改造后的采集与门禁都基于这次构建。
+- 界面基线重采为 `wt-after`（暗色 + 亮色 94 张，0 张出错、0 张可疑陈旧帧），与 `wt-before` 逐张对照（`tests/baseline/codehub-ui/compare-wt-before-vs-after.json`）：86 张不同、8 张逐字节一致、0 张缺失。每一张都能对应到上面的改动：
+  - 一致的 8 张：两种主题下的首页，以及 Claude Code 的项目占位页、历史会话页、未配置设置页。Claude Code 自己的输入框没有改，这几张画面里没有任何被改动的部分。
+  - Claude Code 其余 10 张：侧栏里草稿的元信息由时间改为“草稿”（5 张，各约 0.01% 像素）、斜杠弹层文案（1 张）、设置页渠道行按钮（2 张）、添加 / 编辑弹窗（2 张）。
+  - Codex 13 张全部不同：输入框“文件访问”由空白变为“工作区可写”并统一了控件尺寸（8 张含输入框的画面）；设置页 5 张是渠道行按钮、保存按钮配色、弹窗尺寸。
+  - Antigravity、WorkBuddy 各 9 张全部不同：输入框工具栏有了样式与占位文案，设置页换成居中卡片。
+  - 共享的 Agent 选择页与设置总览在两种主题下都不同：画面里带着 Codex 的输入框 / 设置页。
+  - 像素变化占比最大的是 Codex 的添加 / 编辑弹窗（亮色主题 12.5%，宽度 720 → 640）。
+- 门禁，与 E.1 的起点对照：
+
+| 门禁 | 起点（E.1） | 改造后 |
+| --- | --- | --- |
+| `npm test` 第 1 段 | 1374 通过 / 4 失败 / 1 跳过 | 1374 通过 / 4 失败 / 1 跳过（同样的 4 项：395 / 397 / 401 / 1211） |
+| `npm test` 第 2 段 | 500 / 500 | 500 / 500 |
+| `npm run test:contract` | 1534 / 1534 | 1541 / 1541（多出的 7 项是 `tests/metrics-baseline.test.cjs`，见 E.2） |
+| `npm run test:e2e` | 36 / 36 | 第 1 次 33 / 36；紧接着重跑两次都是 36 / 36 |
+
+e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phase 7 的预览页截图，都不经过被改动的界面。按偶发记录，未处理。日志在 `test-results/phase0-baseline/after-*.log`。
+
+这次没有做的：
+
+- E.7 第 1 项（Claude 打开历史会话时状态栏指标不出现）、第 7、8、9 项，以及第 2 项的另一半（斜杠弹层的命令说明取自本机 Claude CLI）。
+- Claude 模型面板（`SelectModel.vue`）的思考强度档位仍是 Low / Medium / High / X-High / Max，没有判断它算不算产品术语，未动。
+- `refreshPanelCapabilities()` 已定义但没有调用点（A.3 说的“读取时机未接入”）：运行时模型列表目前只在建立会话之后才有，之前显示的是渠道里配置的模型。
+- `tests/e2e/provider-auth-ux.cjs`（`npm run test:e2e:provider-ux`，不在门禁内）是按被否决的 wb.3 输入框写的——`.cb-toolbar > .cb-runmode` 按钮组、`.cb-model-select`、`.cb-toolbar-btn` 都已不存在——需要在阶段 2 按新输入框重写。本次没有运行。
+
+提交前顺手做的（不改行为）：Codex 斜杠弹层、模型面板和渠道表单里的版本门槛提示改走 i18n（`agent.maxUltraVersionHint`）；两份 `HistorySidebar.vue` 的“昨天”改走 `time.yesterday`；`tests/claude-agent-done-payload.test.cjs` 的期望路径改为按当前用户目录计算；界面基线清单里的沙箱路径、Claude 编码后的项目目录名和二进制路径改为占位符或相对仓库的路径，清单里不再出现本机用户名；E.1 的 4 项失败已清零（见 E.1）。
+
+资产：`tests/baseline/codehub-ui/wt-after/`（清单与采集摘要）与 `compare-wt-before-vs-after.json`（逐张对照）；截图在 `docs/local/baseline/phase0-ui/wt-after/`。之后同一工作区的界面对照以 `wt-after` 为准。
+
+### E.9 未覆盖项与退出条件
+
+未覆盖：真实发送与真实 CLI 基线（待附录 D 的渠道决定）；Antigravity / WorkBuddy 的历史会话状态；打包流程本身；blue / brown 主题；窄宽度、键盘与焦点路径。
+
+退出条件对照：
+
+- “基线可重复执行”——门禁起点（E.1）、Metrics 内容锁与快照（E.3）、handler 行为（E.2）、界面采集与对照（E.4）都有确定的命令和可重复的结果。
+- “任何后续失败能与迁移前对照”——门禁数字、Metrics 快照、94 张截图清单与对照报告都保存在仓库或本地证据目录，并记录了来源文件与已知失败。
+- 未达成的部分：E.5 “仍缺”一列的行为没有基线，迁移到这些路径时失败无法与迁移前对照。
+
+### E.10 需要用户知悉或决定
+
+- 截图（约 70MB，`wt-before`、`wb3`、`wt-after`、`wb4` 四组）在 `docs/local/baseline/phase0-ui/`，不进 git；打包 wb.3 已被否决，这一组截图无法再生。
+- `tests/provider-handlers-characterization.test.cjs`（E.2，10 项）没有加入任何门禁（`package.json` 未改）；`tests/metrics-baseline.test.cjs` 已随契约集运行。是否把前者加入门禁，请在阶段 1 决定。
+- 阶段 0 与界面改造的产物已提交到 `fix/codehub-provider-auth-ux`（连同此前几个会话留在工作区的改动，见 E.11）。界面方向如果要调整，文件清单在 E.8。
+- `npm run test:e2e` 里 Phase 5 的两项真实 PTY 回显在本机偶发失败：每次构建后的第一次运行失败（33 / 36 或 34 / 36），紧接着重跑两次都是 36 / 36。与界面改动无关，未处理。
+
+### E.11 打包记录：`1.4.9-wb.4`（2026-12-17）
+
+用户要求在阶段 1 开始之前提交、清理工作区并打包。A.3 的约束这一次没有执行，已在原处注明。
+
+- 提交：`f3499fa`（此前几个会话留在工作区的改动 + 阶段 0 的产物 + 界面改造）和 `3fac0cf`（版本号改为 `1.4.9-wb.4`）。打包源就是这两个提交之后的工作区，当时只剩文档没有提交。
+- 命令：`npm run electron:build-beta-win`。产物是 `dist_electron/MindCraft-Agent Setup 1.4.9-wb.4.exe`（168554215 字节，sha256 `63b87eab8997adbf9f4c14dca9bb2bfa0b9b2d9b9de36e1d96297c54ccbbbb34`）和更新清单 `dist_electron/wb.yml`（通道 `wb`）。没有上传到 COS。
+- 提交前的门禁：`npm test` 第 1 段 1379 项 1378 通过 / 0 失败 / 1 跳过，第 2 段 500 / 500；`test:contract` 1541 / 1541；`npm run build` 通过；`test:e2e` 第一次 34 / 36（Phase 5 的 PTY 回显两项），重跑两次都是 36 / 36。
+- 构建源与产物核验（`docs/build-and-deploy.md` §2）：
+  - `win-unpacked/resources/app.asar` 里 `dist/`、`electron/`、`packages/agent/` 共 654 个文件与工作区逐字节一致，没有多也没有少；asar 内 `package.json` 的版本是 `1.4.9-wb.4`。
+  - 用打包后的应用重新采集界面基线（`wb4`，94 张，0 张出错、0 张可疑陈旧帧），与 `wt-after` 对照：92 张逐字节一致，包括 Antigravity、WorkBuddy；不同的是两种主题的首页，只差版本号。资产在 `tests/baseline/codehub-ui/wb4/` 和 `compare-wt-after-vs-wb4.json`。
+- 没有做的验收：真实发送、账号登录、安装后首次启动（只运行了 `win-unpacked` 里的程序，没有实际安装）。
+- 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续（之前的本地 beta 构建也是这样）；A.3 表里的差距原样存在，`refreshPanelCapabilities()` 仍没有调用点。

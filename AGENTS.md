@@ -1,6 +1,6 @@
 # mindcraft-agent
 
-轻量级多 Agent 桌面开发平台，核心是 ClaudeCode 与 CodeX 双编程 Agent，另有文档浏览与轻量 Chat。
+轻量级开放式多 Agent 桌面开发平台。codeHub 以公共能力底座和 Provider 适配器接入 Claude Code、Codex、Antigravity、WorkBuddy，并支持继续扩展；另有文档浏览与轻量 Chat。
 
 `AGENTS.md` 与 `CLAUDE.md` 是同一份项目协作规范，必须保持字节一致。这里只放项目背景、硬边界和排障路由；长期细节进入 `docs/`，行为保障进入 `tests/`。
 
@@ -14,7 +14,7 @@ tests/           regression, contract, and Electron smoke tests
 docs/            versioned engineering knowledge base
 ```
 
-- Shared ClaudeCode/CodeX/codeHub behavior belongs in `packages/agent/**`.
+- Shared multi-agent and codeHub behavior belongs in `packages/agent/**`; provider directories contain only their own manifest, adapters, and genuine extensions.
 - Host shell, routing, navigation, and desktop-window wiring belong in `src/**` or root `electron/**`.
 - Shared provider logic exists once only, normally under `packages/agent/src/components/agentCommon/**` or `packages/agent/electron/**`.
 - Do not place host-only behavior in `packages/agent` or copy shared logic between providers.
@@ -25,6 +25,10 @@ docs/            versioned engineering knowledge base
 | --- | --- |
 | Documentation entry point | `docs/index.md` |
 | Architecture, ownership, data boundary | `docs/agent-architecture.md` |
+| Multi-agent architecture and provider expansion | `docs/codehub/README.md`, then `docs/codehub/architecture.md` |
+| Provider onboarding, auth, reasoning, UI, and metrics adapters | `docs/provider-onboarding-guide.md` |
+| Multi-agent migration and Claude Code / Codex compatibility | `docs/codehub/migration-plan.md` |
+| Historical plans and acceptance records | `docs/archive/` (listed in section 4 of `docs/index.md`); traceability only, never current guidance |
 | Duplicate, interrupted, missing, or stuck sessions | `docs/session-pitfalls.md` |
 | Codex lifecycle, transcript consistency, CLI runtime | `docs/codex-runtime-lifecycle.md` |
 | Token metrics, StatusBar, footer, context, cache | `docs/token-metrics-contract.md`, then `docs/token-metrics.md` |
@@ -72,6 +76,8 @@ docs/            versioned engineering knowledge base
 - Never log API keys, including prefixes or lengths.
 - Update stable documentation and tests when changing a contract. Keep private or temporary material under ignored `docs/local/`, `docs/private/`, or `docs/tmp/`.
 - Preserve unrelated working-tree changes. Never use destructive Git commands without explicit approval.
+- Before changing provider UI, Composer, Settings, or any documented contract, read the current documents in Documentation Routing and follow them. If they do not cover the case or conflict, update the contract and confirm before implementing.
+- Do not create a parallel plan or design document while a current one exists; extend the current document. Superseded material must be labeled as history, moved to `docs/archive/`, and listed in the history section of `docs/index.md`.
 
 ## Development And Release
 

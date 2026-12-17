@@ -1,17 +1,19 @@
 # MindCraft Agent 架构契约
 
-> 最后更新：2026-07-05
-> 目的：给后续开发和排障提供稳定的项目架构入口。历史任务、SDK 字段表、Token 细节不再堆在本文，按文档路由进入专题文档。
+> 最后更新：2026-12-17
+> 目的：给后续开发和排障提供稳定的项目架构入口。历史任务、SDK 字段表、Token 细节不再堆在本文，按文档路由进入专题文档。多 Agent 扩展与 UI/迁移目标见 `docs/codehub/README.md`。
 
 ## 1. 项目定位
 
-`mindcraft-agent` 是轻量级多 Agent 集成平台，不是 `mindcraft-electron` 的裁剪版。当前核心能力：
+`mindcraft-agent` 是开放式多 Agent 桌面平台，不是 `mindcraft-electron` 的裁剪版。当前核心能力：
 
-- ClaudeCode 编程 Agent
-- CodeX 编程 Agent
-- codeHub 双 Agent 容器与项目/会话管理
+- 通过 codeHub 接入 Claude Code、Codex、Antigravity、WorkBuddy
+- 以 manifest、adapter 和命名扩展槽继续接入其他 Agent，不设固定 Provider 数量上限
+- 统一项目/会话、Composer、Provider Settings、Metrics Presentation 与任务扩展的公共边界
 - 文档浏览与轻量 Chat
 - 桌面端 Electron 打包与本地文件系统能力
+
+内建 Provider 的当前实现范围不等于官方能力上限。账号登录、API Key、模型和思考强度均按开放式 Provider 契约设计，详见 `docs/codehub/architecture.md`。
 
 ## 2. 目录边界
 
@@ -38,8 +40,9 @@ docs/
 
 - Agent 功能优先改 `packages/agent/**`。
 - host 壳层、主路由、窗口接线才改 `src/**` 或根 `electron/**`。
-- 共享逻辑只能有一份。ClaudeCode / CodeX 重复逻辑应收敛到 `agentCommon/**` 或 `packages/agent/electron/**` 的明确领域模块。
+- 共享逻辑只能有一份。各 Provider 的重复逻辑应收敛到 `agentCommon/**` 或 `packages/agent/electron/**` 的明确领域模块；Provider 目录只保留自己的 manifest、adapter 和真实扩展。
 - `packages/agent` 禁止依赖 host-only 业务。
+- Composer、Provider Settings、Metrics Presentation、Task Surface 的共性和个性边界见 `docs/codehub/ui-contract.md`；迁移不得同时破坏 Claude Code / Codex 核心路径，见 `docs/codehub/migration-plan.md`。
 
 ## 3. 运行时分层
 
@@ -88,6 +91,10 @@ const { createAgentBridge } = require("../packages/agent/preload")
 |----------|----------|----------|
 | ClaudeCode | `~/.claude/` | transcript JSONL、settings、skills、plugins、MCP、认证和官方运行状态 |
 | CodeX | `~/.codex/` | transcript JSONL、config/auth、skills/plugins、官方运行状态 |
+| WorkBuddy / CodeBuddy CLI | `~/.codebuddy/`，以及官方自行使用的 `~/.workbuddy/` | 官方 models/config、登录态、transcript 和运行状态；MindCraft 不新增 sidecar |
+| Antigravity | `~/.gemini/` 及官方 ACP/CLI 使用的目录 | 官方 settings、认证、conversation/transcript、上传媒体和运行状态；MindCraft 不新增 sidecar |
+
+新 Provider 的官方目录和所有权必须在其接入证据中登记，不得根据名称猜测。
 
 MindCraft 自有数据禁止写入官方目录，也禁止写到官方 transcript 旁边作为 sidecar。
 
@@ -197,12 +204,14 @@ Token metrics 已进入独立领域层，不再允许 UI 或历史恢复各自�
 
 ```text
 provider raw event/jsonl
-  -> provider adapter
-  -> normalizer
-  -> TurnStore
-  -> snapshot
+  -> provider metrics translator（各家真实口径）
+  -> canonical MetricSample
+  -> turn/session/home state owner
+  -> presentation snapshot
   -> StatusBar / TokenMetaRow / history / home aggregate
 ```
+
+翻译层和表示层必须分开：每家累计、单轮、delta/snapshot 与 context 的计算方式可以不同；UI 语义和展示方式保持一致。Claude Code / Codex 已稳定的公式是兼容基线，不能为了公共表示层而重写。
 
 UI 统一语义：
 
@@ -216,7 +225,7 @@ UI 统一语义：
 硬规则：
 
 - 前端禁止直接解释 `input_tokens`、`cached_input_tokens`、`cache_read_input_tokens` 等 provider 原始字段。
-- `StatusBarMetrics` 当前回合 token 只能来自 TurnStore live/final snapshot。
+- `StatusBarMetrics` 当前回合 token 只能来自该 Provider 已登记状态 owner 的 normalized live/final snapshot；现有 TurnStore 路径保持兼容。
 - 消息 footer 只能来自 final/history snapshot。
 - JSONL/session aggregate 可以用于历史、首页、context 对账，但不得作为 StatusBar 当前回合 `in/out/cache`。
 - Panel state 不得持久化当前回合 token 字段，否则刷新后会把脏数据重新喂给 UI。
@@ -286,6 +295,9 @@ App 专属字段必须写入 MindCraft 自有配置，例如 `claude-internal.js
 
 | 领域 | 文档 | 测试 |
 |------|------|------|
+| 多 Agent 开放架构 | `docs/codehub/architecture.md` | `tests/provider-*.test.*`, `tests/agent-registry-contract.test.mjs` |
+| Provider 接入与 UI 契约 | `docs/provider-onboarding-guide.md`, `docs/codehub/ui-contract.md` | 桩 Provider、公共 UI、真实 Electron 验收 |
+| 迁移与核心 Agent 兼容 | `docs/codehub/migration-plan.md` | Claude Code / Codex 基线与真实 CLI |
 | 会话陷阱 | `docs/session-pitfalls.md` | `tests/*session*`, `tests/*runtime*` |
 | 会话编排 | `docs/session-orchestration.md` | `tests/orchestrator.core.test.js`、`tests/orchestrator.panel.test.js`、`tests/orchestration-wiring-contract.test.cjs` |
 | Token metrics | `docs/token-metrics-contract.md`, `docs/token-metrics.md` | `tests/*token*`, `tests/*metrics*` |

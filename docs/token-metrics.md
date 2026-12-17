@@ -9,10 +9,15 @@ usage. New work must start from `docs/token-metrics-contract.md`.
 
 Current decisions:
 
+- Metrics are split into a provider translation layer, canonical samples/state owners, and a shared presentation layer. UI parity does not imply formula parity.
 - Turn metrics (`in/out/cache/duration/cost`) come from normalized provider usage.
 - ClaudeCode assistant/message `usage` has two consumers: per-turn
   `in/out/cache` accumulates request samples within one user turn; context uses
   only the latest single usage sample as an estimate.
+- CodeX context and turn deltas follow its own token-count/context-window contract; do not copy ClaudeCode rules into CodeX.
+- WorkBuddy `usage_update` and `result.usage`, and Antigravity ACP/headless usage, have separate source semantics. Their translators must not reuse ClaudeCode or CodeX totals blindly.
+- ACP and headless Antigravity totals are intentionally different; replayed context updates must not overwrite a live turn.
+- Unknown is not zero. Cost/context/cache fields that a provider cannot supply must remain unavailable rather than fabricated.
 - ClaudeCode explicit context sources still win by order when newer:
   `compact_boundary` is confirmed; `system context_usage` is defensive if a
   provider emits it. SDK `query.getContextUsage()` exists but must not be used
@@ -20,8 +25,6 @@ Current decisions:
 - New-turn context may carry forward only the same session's last confirmed
   `contextUsage/contextWindow`. Do not carry forward previous-turn
   `in/out/cache/duration`.
-- CodeX context follows its own token-count/context-window contract; do not copy
-  ClaudeCode context rules into CodeX.
 - Dynamic token animation may only interpolate between real samples. Missing
   provider samples must not be replaced with fake growth.
 

@@ -262,7 +262,7 @@ external CLI transport.
 | --- | --- | --- |
 | Codex external CLI | 本机 `@openai/codex 0.162.0` 二进制枚举为 `minimal / low / medium / high / xhigh / max / ultra`；`codex --version` 与 `codex exec --help` 已实跑确认运行链路 | `normalizeReasoningEffort.{cjs,mjs}` 接受七档，`extra_high` 仅作为旧值迁移到 `xhigh`，`max` 不再映射为 `xhigh`。复用 `getCodexCliCapabilities()` 的版本探测：CLI **≥ 0.162.0** 才在 SelectModel、SlashPopup、ProviderForm 展示并向 CLI 透传 `max/ultra`；老版本或版本未知时隐藏并在 UI 说明，运行时回退 `xhigh`。Chat 代理的默认/OpenRouter 映射透传 `max/ultra`，DeepSeek 等 provider 专用映射不视为 CLI 档位枚举 |
 | Claude Code Agent SDK | `sdk.d.ts` 的 `EffortLevel` / `Options.effort` 为 `low / medium / high / xhigh / max`，`max` 仅部分模型支持；`ModelInfo` 另有 `supportsEffort` 与 `supportedEffortLevels`。SDK 对不支持的档位会自行降级 | 设置页、Slash、模型选择、provider defaults、session metadata 与 `query({ options: { effort } })` 均允许五档，不再由 MindCraft 强制 `max→xhigh`。当前 renderer 尚未接入 `Query.supportedModels()`，所以先透传全部五档；后续若接 IPC，可按模型过滤。注意持久化 `Settings.effortLevel` 的 d.ts 仍只声明前四档，这一 schema 差异记录在 `docs/settings-json-pollution.md`，不再以静默削顶处理 |
-| Antigravity | effort 档位编码在模型 ID（`gemini-*-low/medium/high/xhigh`），另有独立 `thought_level` 配置 | 由 Antigravity provider 接入按运行时返回处理；本次未修改其注册、实现或 `docs/antigravity-provider-plan.md` |
+| Antigravity | effort 档位编码在模型 ID（`gemini-*-low/medium/high/xhigh`），另有独立 `thought_level` 配置 | 由 Antigravity provider 接入按运行时返回处理；本次未修改其注册、实现或 `docs/archive/antigravity-provider-plan.md` |
 
 回归覆盖：`tests/codex-reasoning-effort.test.cjs`（七档、旧值迁移、0.162.0 版本门控、CLI/Chat 透传与设置页接线）及 `tests/claude-reasoning-effort.test.cjs`（五档、Slash、设置与 SDK 类型表面）。既有锁定 `max→xhigh` 的 Claude 测试已在 `59fd1d0` 单独按新契约升级。
 

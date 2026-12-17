@@ -1,10 +1,10 @@
-# WorkBuddy（原 CodeBuddy）Provider 集成开发方案
+# WorkBuddy（原 CodeBuddy）Provider 历史方案与实测记录
 
-> Created: 2026-11-19
-> Status: **已完成统一验收并合回 develop（2026-12-16）**；与 Antigravity 同作为「codehub 扩展」交付
-> 参照政策: `docs/provider-runtime-dependency-policy.md`
-> 分支: `feature/codehub-expansion`（2026-12-15 由 `feature/codebuddy-provider` 改名；承载「codehub 扩展」任务——WorkBuddy provider + Antigravity provider）
-> 品牌名: **WorkBuddy（原 CodeBuddy）**，2026-12-15 更名，见下一节。官方 CLI 没有改名，文件名与内部标识保留 codebuddy。
+> Created: 2026-11-19  
+> Status: **历史资料，不是现行架构或最新验收结论**。保留协议调研、接入过程与 fixtures 证据；现行架构见 `docs/codehub/architecture.md`，接入契约见 `docs/provider-onboarding-guide.md`，迁移门禁见 `docs/codehub/migration-plan.md`。  
+> 2026-12-17 修订：删除“Claude/Codex 无账号登录概念”的错误概括；明确 WorkBuddy 支持六档 effort。文中的“独有”“主路径”“已完成”“待建”均只代表当时阶段。  
+> 运行时依赖政策：`docs/provider-runtime-dependency-policy.md`  
+> 品牌名：**WorkBuddy（原 CodeBuddy）**。官方 CLI 与内部稳定 id 仍为 codebuddy。
 
 ## 品牌更名记录（2026-12-15）：CodeBuddy → WorkBuddy
 
@@ -23,6 +23,16 @@
 - **核心依据**：CodeBuddy CLI headless 协议官方声明"对齐 Anthropic Claude Code 的命名与协议"（`-p`、`--output-format stream-json`、init/result 消息、`--resume/-r`、`--continue/-c`、`--allowedTools`、`--permission-mode`、`--mcp-config`），事件解析可大量复用 claude 侧既有管线。
 - **与 WorkBuddy 的关系（2026-12-15 修订）**：WorkBuddy 是 CodeBuddy 的品牌继任者——桌面工作台 + 与 CLI 共用的运行时；本 provider 在界面上以 WorkBuddy 命名。集成对象仍是官方 CLI（`@tencent-ai/codebuddy-code`），不是桌面应用：桌面版是闭源应用、没有公开的可编排 API，本方案不直接驱动它，与桌面版的会话互通列为后续增强（见 A.10）。腾讯系插件能力走 MCP/Skill 开放标准，不依赖桌面版。
 - **腾讯生态为正交路线**（P4，独立于 provider 接入）：企微 MCP（Bot ID+Secret）、腾讯文档开放平台 MCP（OAuth 个人身份）、WecomTeam 技能包进现有技能市场。接入后所有 provider 会话均可调用，不限 codebuddy。
+
+## 思考强度现行事实（2026-12-17）
+
+WorkBuddy 并非没有 effort。CodeBuddy CLI 2.185.0 的 help 和真实请求链路已确认 `--effort` 支持：
+
+```text
+minimal / low / medium / high / xhigh / max
+```
+
+`minimal` 表示极低思考强度，不是无思考强度。设置中的 active provider、会话显式选择、`AGENT_QUERY` 与 CLI 参数必须保持同一映射；不同模型仍有自己的 supported/default efforts，不能用其他 Agent 的列表覆盖。现行契约见 `docs/provider-onboarding-guide.md` 第 5 节。
 
 ## 1. 背景调研事实
 
@@ -71,7 +81,7 @@
 - 注意：官方未明示配置自定义模型后能否完全跳过平台登录——P0 必须实测
 
 **双通道并重，均为一等特性：**
-- **账号登录通道（差异化特性）**：官方云端模型免费额度（混元/DeepSeek），用户体验入口是**应用内登录（In-App Login）**——登录全程在 MindCraft UI 内完成（授权 URL/二维码渲染在应用内弹窗/面板），绝不引导用户打开终端 CLI。此能力为 codebuddy provider 独有（claude/codex 无账号登录概念），是产品差异化亮点。登录态落盘后所有会话复用，设置页展示登录账号状态与过期提示。
+- **账号登录通道（当时实现）**：官方云端模型免费额度，用户体验入口是应用内登录。账号/API 两类鉴权在现行底座中对所有 Provider 对称建模；Claude Code / Codex 当前未产品化账号登录只是实现范围，不是“无账号概念”，详见 `docs/codehub/architecture.md`。登录态由 CLI 管理，设置页只展示脱敏状态。
 - **自备 key 通道（models.json 渠道移植）**：对齐 claude/codex 的设置页配置模式，面向内网/企业客户与已有渠道用户，不依赖腾讯账号。
 
 需实测：
@@ -104,7 +114,7 @@
 
 ### 2.3 Git 约定
 
-- 开发分支：`feature/codehub-expansion`（2026-12-15 由 `feature/codebuddy-provider` 改名）。该分支承载「codehub 扩展」任务：WorkBuddy provider（原 CodeBuddy，即本方案）+ Antigravity provider（`docs/antigravity-provider-plan.md`）。在主工作目录检出开发（自 `develop` 切出，方案文档已随分支提交）。
+- 开发分支：`feature/codehub-expansion`（2026-12-15 由 `feature/codebuddy-provider` 改名）。该分支承载「codehub 扩展」任务：WorkBuddy provider（原 CodeBuddy，即本方案）+ Antigravity provider（`docs/archive/antigravity-provider-plan.md`）。在主工作目录检出开发（自 `develop` 切出，方案文档已随分支提交）。
 - 按阶段分批提交，提交信息遵循项目现有风格（`feat(codebuddy): ...` / `fix(codebuddy): ...`；品牌更名之后的改动用 `feat(workbuddy): ...` / `fix(workbuddy): ...` / `docs(workbuddy): ...` 前缀）。
 - 不 push。`develop` 是主线：develop 有新提交就合并进本分支。WorkBuddy 不再单独验收，与 Antigravity 一起作为「codehub 扩展」统一验收后合回 develop。
 

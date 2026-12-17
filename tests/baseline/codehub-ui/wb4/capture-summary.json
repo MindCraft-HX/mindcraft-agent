@@ -1,0 +1,31 @@
+{
+  "label": "wb4",
+  "outDir": "test-results/ui-baseline/wb4",
+  "binary": "dist_electron/win-unpacked/MindCraft-Agent.exe",
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "providers": [
+    "claude-code",
+    "codex",
+    "antigravity",
+    "workbuddy"
+  ],
+  "runs": [
+    {
+      "theme": "dark",
+      "shots": 47,
+      "errors": 0
+    },
+    {
+      "theme": "light",
+      "shots": 47,
+      "errors": 0
+    }
+  ],
+  "staleSuspect": 0,
+  "durationMs": 337942,
+  "totalShots": 94,
+  "totalErrors": 0
+}

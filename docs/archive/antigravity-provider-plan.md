@@ -1,13 +1,10 @@
-# Antigravity Provider 集成开发方案（开发前评估）
+# Antigravity Provider 历史方案与 ACP 实测记录
 
-> Created: 2026-12-15
-> Status: **P1、P2、P3 与统一验收完成，已合回 develop（2026-12-16）**
-> 参照政策: `docs/provider-runtime-dependency-policy.md`
-> 接入契约: `docs/provider-onboarding-guide.md`（目标态，随 P0.5 落地）
-> 估算基准: `docs/codebuddy-provider-plan.md`（P0 → 独立验收，77 提交 / 20,861 行 / 6 个日历日）
-> P0 实测: **已完成（agy v1.5.31，两阶段）**。第一阶段 `docs/local/antigravity-p0/report.md`，真实模型第二阶段 `docs/local/antigravity-p0/report-phase2.md`，逐项修订依据 `docs/local/antigravity-p0/plan-deltas.md`；脱敏录制在 `docs/local/antigravity-p0/raw/`（含 `raw/phase2/`），后续按报告归档建议迁入 `tests/fixtures/antigravity/`。反代对接报告：`docs/local/antigravity-proxy/report.md`
-> 盘点原始记录: `docs/local/antigravity-eval/inventory.md`（不入库）
-> 分支: `feature/codehub-expansion`。WorkBuddy（原 CodeBuddy）更名与 Antigravity 在同一分支开发，统一验收后合回 `develop`
+> Created: 2026-12-15  
+> Status: **历史资料，不是现行架构或最新验收结论**。ACP 协议与 fixtures 仍有证据价值；现行架构见 `docs/codehub/architecture.md`，Provider 契约见 `docs/provider-onboarding-guide.md`，迁移门禁见 `docs/codehub/migration-plan.md`。  
+> 2026-12-17 修订：产品鉴权只分为“账号登录”和“API Key 渠道”。服务器账号反代、Google 官方端点、自定义 Gemini 端点和内部部署端点不再是并列产品类别；本文相关章节仅作为内部部署调研保留。  
+> 运行时依赖政策：`docs/provider-runtime-dependency-policy.md`  
+> P0 实测：agy v1.5.31。第一阶段 `docs/local/antigravity-p0/report.md`，真实模型第二阶段 `docs/local/antigravity-p0/report-phase2.md`，逐项修订依据 `docs/local/antigravity-p0/plan-deltas.md`。
 
 ## 标注约定
 
@@ -56,14 +53,14 @@
 ### 0.5 Antigravity 的集成形态与鉴权
 
 - **集成形态：ACP（`agy acp`）为主通道，已经真实模型验证**。agy v1.5.31 经账号反代验证了多轮上下文、长回复分片、工具调用与 diff、权限双向确认、取消、图片输入、思考块、运行时切换模型/模式、`session/load` 历史回放与 `session/list` 全量会话列表。headless stream-json 定位为辅助通道（环境/能力探测、只读一次性任务）；图片输入与权限批准只能走 ACP【实测：P0 第二阶段】。
-- **鉴权主路径：账号反代（服务器集中部署、内部使用）+ AI Studio API key（可选）+ 订阅登录检测（兼容）**。CLIProxyAPI v8.1.27 已完成 15 次 agy 运行、0 次 OAuth；客户端注入 `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL`，headless 另加 `--settings` 与 `--print-timeout 30s`，不写用户 settings.json【实测：反代报告 §6、P0 `plan-deltas.md` §2/§7】。
+- **现行鉴权模型：账号登录 + API Key 多渠道，二者互斥**。Google 官方 Gemini Key、自定义 Gemini 端点与内部部署端点都属于 API Key 路径。服务器账号反代仅是内部部署方式，不是产品鉴权类别。2026-12-16 已在隔离 HOME、未登录账号的条件下，通过 active API provider 完成显式 ACP `gemini-api-key` 鉴权、25 个模型的能力协商和真实模型回复。
 - **会话历史主路径：官方 `transcript_full.jsonl` + `session/load` 回放 + `session/list`**。P0 证实 `session/load` 实际会回放用户、回复与思考，`session/list` 可列全量会话；文本 transcript 可读，无需解析 SQLite protobuf。MindCraft 自持会话日志降为备选【实测：P0 第二阶段 §6、§8】。
 
 ### 0.6 当前主要不确定性
 
 1. **ACP 用量问题已解决**：每轮用量位于 `session/prompt.result.usage`，回合末 `usage_update._meta.antigravity.turnUsage` 与其一致，`usage_update.used/size` 可驱动上下文占用；headless 与 ACP 的 total 口径不同，必须分别归一【实测：P0 第二阶段 §10】。
-2. **国内网络的模型流量阻塞已由账号反代解除**：agy 经反代时无需直连 Google，反代不可达会重试到超时，所以发送前必须探活；真实官方 Gemini 端点（非反代）行为仍未验证【实测：反代报告 §6.6/§6.8】。
-3. **仍未验证**：真实 `agy login/logout` 及登录态落盘位置、官方端点、`session/fork`、elicitation、子代理、`accept-edits`、`--dangerously-skip-permissions`、`--json-schema`、多 agy 并发、无控制台未认证 headless、间歇性启动挂起成因（完整清单见附录 A）。
+2. **网络与鉴权证据按渠道分别记录**：内部 Gemini 协议端点已跑通，不代表 Google 官方端点或账号登录也已实测。账号模式与 API 模式不得互相借用凭据，任一渠道的结论不能替代另一渠道验收。
+3. **仍需单独验证**：真实账号登录/登出及过期状态、Google 官方 Gemini 端点、`session/fork`、elicitation、子代理和其他尚未覆盖的 ACP 能力。不得把这些未知项写成默认支持或默认不支持。
 4. **Codex 与 WorkBuddy 的重复度仍待量化**，Codex 的收敛深度要等这组数字。
 
 ## 1. 背景调研事实
@@ -135,7 +132,7 @@ P0 已用 `agy --help` 核实：`-r/--resume` 存在；`--mode` 的帮助只列 
 
 **API key 通道**【文档】settings / plans
 
-- `settings.json` 里 `"modelProvider":"gemini"` + `GEMINI_API_KEY`；自定义端点用 `GOOGLE_GEMINI_BASE_URL`；`customModels` 的 `modelName` 形如 `gemini-api://<base_url>/models/<model>`。P0 已证实：headless 用 `--settings '{"modelProvider":"gemini"}'` 即可，ACP 只需环境变量（`authenticate` 可省），**都不写 settings.json**。
+- `settings.json` 里 `"modelProvider":"gemini"` + `GEMINI_API_KEY`；自定义端点用 `GOOGLE_GEMINI_BASE_URL`；`customModels` 的 `modelName` 形如 `gemini-api://<base_url>/models/<model>`。headless 的会话级 `--settings` 与 ACP 是两条不同路径。2026-12-16 的隔离 HOME 实测证明：ACP 仅注入环境 Key 不足，首次配置必须在提供 `gemini-api-key` authMethod 时显式调用 `authenticate({methodId:'gemini-api-key'})`；账号模式不得走这条 API 鉴权路径。
 - 边界：仅个人账号；「applies to local conversations and commit message generation only」；App 不支持 BYO endpoint（CLI 支持）。
 - 计费：走 Gemini API 的按量计费，不走套餐配额；与订阅套餐配额的具体关系以官方计费页为准，真实官方端点行为未实测。
 
@@ -274,7 +271,7 @@ P0 协议实测（并行，只读）
 | c | **标准设施 provider 无关**。落点 `agentCommon/**` 与 `electron/shared/**`，命名不带 provider；先盘点既有设施，能直接消费的不重造 | 静态扫描（T1） | P0.5a 立测试，P0.5d 清零 |
 | d | **既有实现收敛**。WorkBuddy 必须收敛；Codex 的 CLI 型骨架一并收敛，特有逻辑不强行动；Claude 本期不动内部逻辑，只要求不破坏。顺序：先建标准设施并让 WorkBuddy 消费 → Codex 消费 → 全量回归 | 既有测试文件零改动通过 | P0.5e、P0.5f |
 | e | **契约测试护航**。架构契约、同级能力覆盖、fixture 锁 schema | T1–T7（2.7） | P0.5a 起 |
-| f | **门禁**。每个收敛步骤独立提交；全量 `npm test` / `test:contract` / `build` / `test:e2e`；WorkBuddy 面板收敛后在真实应用按 `docs/codebuddy-provider-plan.md` A.9 冒烟回归；行为保持的重构做变异验证 | — | 全程 |
+| f | **门禁**。每个收敛步骤独立提交；全量 `npm test` / `test:contract` / `build` / `test:e2e`；WorkBuddy 面板收敛后在真实应用按 `docs/archive/codebuddy-provider-plan.md` A.9 冒烟回归；行为保持的重构做变异验证 | — | 全程 |
 
 ### 2.3 接入契约
 
@@ -444,9 +441,11 @@ claudeCode 面板 16,752 行、`index.vue` 4,537 行、`claudeAgent.js` 4,803 �
 
 **数据归属**：官方 transcript、会话库与上传媒体仍由 agy 持有，MindCraft 只读，不往 `~/.gemini` 写 sidecar；会话标题、映射与 UI 状态仍写 MindCraft `userData`。`docs/agent-architecture.md` §4.1 / §4.2 按此补 Antigravity 一行。
 
-### 2.11 鉴权与就绪判定：账号反代主路径
+### 2.11 历史调研：服务器账号反代的部署与就绪判定
 
-**主路径 = 账号反代（服务器集中部署，内部使用）+ AI Studio API key（可选）+ 订阅登录检测（兼容）**。不再把「在每台机器上完成 Google OAuth」作为产品主路径。
+> 本节是内部署调研，不是现行产品鉴权分类。现行 UI 只展示账号登录与 API Key 渠道；反代返回的 Key 按 API Key 渠道管理。
+
+**当时的内部主路径 = 服务器账号反代 + 内部分发 Key**。它解决的是订阅账号集中部署和多机分发问题，不应被描述为与 AI Studio Key、官方账号登录并列的第三种使用方式。
 
 | 路径 | 定位与实测状态 | 就绪判定 | 计费与凭据边界 |
 |---|---|---|---|
@@ -463,7 +462,7 @@ agy acp
 agy -p … --settings '{"modelProvider":"gemini"}' --print-timeout 30s
 ```
 
-- ACP 有环境 key 时 `authenticate{gemini-api-key}` 可省；headless 必须带会话级 `--settings`。**不写用户的 `~/.gemini/antigravity-cli/settings.json`**【实测：`plan-deltas.md` §2】。
+- ACP 在隔离首次配置中必须显式选择 `gemini-api-key` authMethod；headless 必须带会话级 `--settings`。**不写用户的 `~/.gemini/antigravity-cli/settings.json`**。早期“ACP 只需环境变量、authenticate 可省”的判断已被 2026-12-16 真实首次配置否决。
 - **transport 必须内置就绪判定与 OAuth 守护**：未就绪时绝不 spawn headless 对话进程。未登录且非 API Key 模式的 10 种 `-p` 组合都打印 OAuth 链接并挂起、stdout 为零，与官方「快速失败」文档相反；守护需监视 stderr 的 `Authentication required` / `Please visit the URL`，命中即杀整棵进程树、标记该配置且不重试。守护只是兜底，不能阻止 agy 同时自行打开浏览器。
 - **反代探活前置**：反代不可达时 agy 会重试到 `--print-timeout`（exit 3），不退回登录；发送前探活失败应立即给出明确错误，不让用户等到超时。真实模型 5–20 秒，headless 默认 `--print-timeout 30s`，长输出/旗舰模型再放宽。
 - **启动看门狗**：曾观察到间歇性启动挂起（连 `--version` 也无输出，成因未定），transport 对「启动后 N 秒无输出」要有超时、杀进程树与可读错误。
@@ -471,7 +470,7 @@ agy -p … --settings '{"modelProvider":"gemini"}' --print-timeout 30s
 - `GOOGLE_GEMINI_BASE_URL` **不带 `/v1beta`**；agy 自拼 `/v1beta/models/<基名>:streamGenerateContent?alt=sse`。反代必须认识 agy 默认模型基名 `gemini-3.1-pro-preview`（配置 `fork:true` 别名）或显式选择受支持模型；agy 请求 URL 只带基名，不带思考档位。
 - agy 经反代时模型流量无需直连 Google；遥测/更新检查可走系统代理，可选 `NO_PROXY=127.0.0.1,localhost` 保持回环直连。反代自身到 Google 的上游代理由服务端配置，不由 MindCraft 客户端猜测。
 
-### 2.12 渠道方案：服务器集中部署账号反代
+### 2.12 历史部署方案：服务器集中账号反代（内部实现，不是产品分类）
 
 按用户最新决定，形态定为：**在服务器集中部署 CLIProxyAPI，订阅账号登录一次，按人 / 按机器分发 key，供用户自己的多台机器与员工内部使用，不对外公开**。多账号轮询由服务端用于额度扩容。它不是「把请求转换给别的模型」的本地协议转换代理，而是把订阅账号包装成 Gemini 原生端点，agy 仍运行自己的 agent 循环。
 
@@ -663,7 +662,7 @@ Antigravity 接入时 `orchestrator.js` **零改动**（由 3.1 派生）。注�
 | P0.5b 主进程标准设施 | 2.5 的第 1–8 项与 stream-json 骨架；WorkBuddy 切为消费方 | 每项设施独立提交；WorkBuddy 既有 27 个测试文件零改动通过；全量四道门禁 |
 | P0.5c 声明式注册与表驱动化 | 2.4 全部；T3 | **已完成（2026-12-15，按范围封顶判据：T3 通过 + 全量门禁绿），未竟项登记为基线**。已落地：主进程 provider 注册项与组合根（`electron/providers/`）、通道组工厂与声明式 preload 桥、生产入口循环挂载与统一回收、编排核心上提为 `electron/shared/orchestrator.js` 并从注册项派生、providerStorage shape / db 枚举 / 会话索引 / 会话库 / 标题提取通用路径 / 用量归一 / 共享设置通知 / 编排面板 / 活动项目登记按注册表派生。门禁：T3 落地并全绿（`tests/provider-stub-registration.test.cjs`，34 条 = 24 项能力探测 + 静态扫描基线，变异验证 4 项）；claude / codex 指挥会话的既有编排用例零改动通过（`orchestrator.core` / `orchestrator.panel` / `orchestrator-codebuddy`，117/117）；通道注册表扫描覆盖全部通道组。清零的缺口：T1 B1/B2（跨 provider 引用 18 → 16 条）、T2 C1（5 → 4 项）。新登记的基线：T3 的 4 项未派生能力（H16 首页用量、H10 导入导出、H11 ccSwitch、run_mode 缺省值）与 17 个平台文件的剩余硬编码；T1-c 的 N4（`providerModelGuard` 按注册项派生）原计划在本阶段，未做。契约升级涉及 7 个既有测试文件（锁原文 → 行为断言），逐个单独提交。全量门禁：npm test 1699 用例通过（+34）、contract 179 文件 1475 用例（+34）、build 通过。余项清单见指南 12.3、12.7 |
 | P0.5d 渲染端标准设施 | 2.5 的第 11–13 项、`CliEnvironmentSetting` 与 adapter 参数化工厂；WorkBuddy 切为消费方 | **已完成（2026-12-16）**：第一部分完成通用 utils、`createAgentStreamComposable`、参数化历史水合、tab/history 工厂与共享消息组件；第二部分落地 `CliAgentPanelShell` + `createCliAgentPanelProfile`、`CliEnvironmentSetting` + `useCliEnvironmentSetting`。WorkBuddy 已切换为 32 行薄壳 + profile，参数化 adapters 与环境设置块均消费共享设施；run mode 与 `none / static / cli-version / acp-runtime` effort 声明分离，ACP 运行时档位不写死。T1 保持 3 条跨 provider 引用 + 5 个命名缺口文件，未新增；T2 不扩大基线，Antigravity H1 留 P2。受影响测试 731/731 通过，两项行为变异验证均按预期失败并恢复。既有源码契约升级逐项登记，未删除或 skip 用例。详见指南 3.3、6、12.6 |
-| P0.5e WorkBuddy 收尾与真实冒烟 | 面板、设置页、编排 dep 全部消费标准设施 | **部分完成（2026-12-16）**：面板薄壳 + profile、参数化 adapters、设置环境块已切换并通过受影响测试。仍待 `docs/codebuddy-provider-plan.md` A.9 真实应用冒烟，以及主进程 `cliOrchestrationDeps` 收尾；未把这两项记为完成 |
+| P0.5e WorkBuddy 收尾与真实冒烟 | 面板、设置页、编排 dep 全部消费标准设施 | **部分完成（2026-12-16）**：面板薄壳 + profile、参数化 adapters、设置环境块已切换并通过受影响测试。仍待 `docs/archive/codebuddy-provider-plan.md` A.9 真实应用冒烟，以及主进程 `cliOrchestrationDeps` 收尾；未把这两项记为完成 |
 | P0.5f Codex 收敛与全量回归 | 2.6 的 Codex 三档 | codex 既有测试零改动通过；全量四道门禁；codex 真实冒烟（新建、续聊、中止、删除、导入导出） |
 | P0.5g 契约文档定稿 | 指南与实现对齐 | 指南每一项的状态与代码一致 |
 
@@ -876,7 +875,7 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
 2. T1 全绿：`agentCommon/**`、`electron/shared/**`、`packages/agent/shared/**` 不 import 任何 provider 目录；provider 目录之间不互相 import；共享设施的文件名与导出名不含 provider 名。
 3. T2 全绿：每个已注册 provider（Claude Code、Codex、WorkBuddy、Antigravity）在 H1–H22 每项都有接入点；i18n key 两种语言都存在；图标类有定义。
 4. WorkBuddy 与 Codex 的既有测试文件零改动通过（契约升级清单内的除外，逐个登记）。
-5. WorkBuddy 面板收敛后，`docs/codebuddy-provider-plan.md` A.9 冒烟清单在真实应用回归无行为差异；Codex 真实冒烟（新建、续聊、中止、删除、导入导出）通过。
+5. WorkBuddy 面板收敛后，`docs/archive/codebuddy-provider-plan.md` A.9 冒烟清单在真实应用回归无行为差异；Codex 真实冒烟（新建、续聊、中止、删除、导入导出）通过。
 6. Claude Code 行为不变：既有测试与全量门禁通过。
 7. 全量 `npm test`、`npm run test:contract`、`npm run build`、`npm run test:e2e` 通过。
 8. 接入指南登记到 `docs/index.md` 与 `CLAUDE.md` 的路由表；`docs/agent-architecture.md` 更新目录边界。
@@ -1066,7 +1065,7 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
 
 **仓库与实测**
 
-- `docs/codebuddy-provider-plan.md` 及 WorkBuddy（原 CodeBuddy）源码、共享层、`orchestrator.js`、生产入口
+- `docs/archive/codebuddy-provider-plan.md` 及 WorkBuddy（原 CodeBuddy）源码、共享层、`orchestrator.js`、生产入口
 - 2026-12-15 的只读盘点，原始记录在 `docs/local/antigravity-eval/inventory.md`：全仓接线点（34 个源码文件 + 34 个测试文件）、既有共享设施、13 项公共骨架现状、横向能力矩阵、测试基础设施
 - 用户提供的本机网络与网关实测（2026-12-15）
 - 本机环境：Node v22.11.0、Python 3.12.7、Electron 36.9.2；P0 前未安装 agy，现已安装并完成 v1.5.31 两阶段实测。
