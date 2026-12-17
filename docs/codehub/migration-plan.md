@@ -495,7 +495,7 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 
 用户要求在阶段 1 开始之前提交、清理工作区并打包。A.3 的约束这一次没有执行，已在原处注明。
 
-- 提交：`f3499fa`（此前几个会话留在工作区的改动 + 阶段 0 的产物 + 界面改造）和 `3fac0cf`（版本号改为 `1.4.9-wb.4`）。打包源就是这两个提交之后的工作区，当时只剩文档没有提交。
+- 提交：`f3499fa`（此前几个会话留在工作区的改动 + 阶段 0 的产物 + 界面改造）和 `3fac0cf`（版本号改为 `1.4.9-wb.4`）。打包源就是这两个提交之后的工作区，当时只剩文档没有提交。之后的文档提交（`ddc4b7c` 起）收录了本附录和打包后的核验资产；分支 `fix/codehub-provider-auth-ux` 已整体推送到 Gitee（`origin`），按 `docs/github-publication.md` 没有推送 GitHub。
 - 命令：`npm run electron:build-beta-win`。产物是 `dist_electron/MindCraft-Agent Setup 1.4.9-wb.4.exe`（168554215 字节，sha256 `63b87eab8997adbf9f4c14dca9bb2bfa0b9b2d9b9de36e1d96297c54ccbbbb34`）和更新清单 `dist_electron/wb.yml`（通道 `wb`）。没有上传到 COS。
 - 提交前的门禁：`npm test` 第 1 段 1379 项 1378 通过 / 0 失败 / 1 跳过，第 2 段 500 / 500；`test:contract` 1541 / 1541；`npm run build` 通过；`test:e2e` 第一次 34 / 36（Phase 5 的 PTY 回显两项），重跑两次都是 36 / 36。
 - 构建源与产物核验（`docs/build-and-deploy.md` §2）：
