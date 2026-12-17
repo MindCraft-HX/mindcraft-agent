@@ -1,0 +1,31 @@
+{
+  "label": "wb3-final-3",
+  "outDir": "D:\\公司资料\\智匠MindCraft\\RD开发资料\\mindcraft-agent\\test-results\\ui-baseline\\wb3-final-3",
+  "binary": "dist_electron/win-unpacked/MindCraft-Agent.exe",
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "providers": [
+    "claude-code",
+    "codex",
+    "antigravity",
+    "workbuddy"
+  ],
+  "runs": [
+    {
+      "theme": "dark",
+      "shots": 47,
+      "errors": 0
+    },
+    {
+      "theme": "light",
+      "shots": 47,
+      "errors": 0
+    }
+  ],
+  "staleSuspect": 0,
+  "durationMs": 315656,
+  "totalShots": 94,
+  "totalErrors": 0
+}

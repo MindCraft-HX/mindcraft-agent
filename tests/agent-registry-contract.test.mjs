@@ -108,6 +108,10 @@ describe('AGENT_DEFINITIONS', () => {
     }
   })
 
+  it('orders built-in providers as Claude Code, Codex, Antigravity, then WorkBuddy', () => {
+    assert.deepEqual(getAgentKeys().slice(0, 4), ['claudeCode', 'codex', 'antigravity', 'codeBuddy'])
+  })
+
   it('getAgentKeys returns all keys', () => {
     const keys = getAgentKeys()
     assert.ok(keys.includes('claudeCode'))
@@ -329,7 +333,7 @@ describe('品牌图标契约（WorkBuddy / Antigravity logo）', () => {
   })
 
   it('codeBuddy / antigravity 用图片型图标，且尺寸仍由 fontSize 决定', () => {
-    assert.deepEqual(imageAgents().map((a) => a.key), ['codeBuddy', 'antigravity'])
+    assert.deepEqual(imageAgents().map((a) => a.key), ['antigravity', 'codeBuddy'])
     for (const a of imageAgents()) {
       // 图片自带颜色：给 color 没有意义；没有 fontSize 的话盒子会退回消费方的基准字号
       assert.ok(a.iconStyle.fontSize, `${a.key} 图片型图标必须在 iconStyle 里给 fontSize`)

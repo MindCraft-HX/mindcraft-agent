@@ -1,0 +1,5058 @@
+{
+  "a": {
+    "dir": "test-results/ui-baseline/wt-before-4",
+    "label": "wt-before-4",
+    "environment": {
+      "mode": "dev",
+      "packedSha256": null,
+      "git": {
+        "head": "d1622d4004f5d733b955f9e6bc6866ac5c318a19",
+        "branch": "fix/codehub-provider-auth-ux",
+        "trackedModified": 73,
+        "untracked": 24
+      },
+      "appVersion": "1.4.9-wb.3",
+      "electronUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) mindcraft-agent/1.4.9-wb.3 Chrome/136.0.7103.177 Electron/36.9.2 Safari/537.36",
+      "viewport": {
+        "innerWidth": 1220,
+        "innerHeight": 916,
+        "devicePixelRatio": 2
+      }
+    }
+  },
+  "b": {
+    "dir": "test-results/ui-baseline/wt-after-final",
+    "label": "wt-after-final",
+    "environment": {
+      "mode": "dev",
+      "packedSha256": null,
+      "git": {
+        "head": "d1622d4004f5d733b955f9e6bc6866ac5c318a19",
+        "branch": "fix/codehub-provider-auth-ux",
+        "trackedModified": 82,
+        "untracked": 24
+      },
+      "appVersion": "1.4.9-wb.3",
+      "electronUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) mindcraft-agent/1.4.9-wb.3 Chrome/136.0.7103.177 Electron/36.9.2 Safari/537.36",
+      "viewport": {
+        "innerWidth": 1220,
+        "innerHeight": 916,
+        "devicePixelRatio": 2
+      }
+    }
+  },
+  "statuses": {
+    "identical": "文件逐字节相同",
+    "same-pixels": "字节不同，但解码后没有像素超出容差（栅格化噪音）",
+    "clock-noise": "只有墙上时钟类文本不同，像素变化不超过 0.02%",
+    "differs": "事实有结构性差异，或像素有超出噪音范围的变化"
+  },
+  "totals": {
+    "shots": 94,
+    "identical": 8,
+    "samePixels": 0,
+    "clockNoise": 0,
+    "differs": 86,
+    "missing": 0
+  },
+  "rows": [
+    {
+      "id": "dark/antigravity/01-project-placeholder",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 50848,
+        "totalPixels": 4470080,
+        "ratio": 0.011375,
+        "bbox": {
+          "x": 586,
+          "y": 638,
+          "width": 1817,
+          "height": 1099
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/antigravity/02-composer-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 66027,
+        "totalPixels": 4470080,
+        "ratio": 0.014771,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 2264,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/antigravity/03-composer-draft",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 75564,
+        "totalPixels": 4470080,
+        "ratio": 0.016904,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 2264,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/antigravity/04-settings-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 76495,
+        "totalPixels": 4470080,
+        "ratio": 0.017113,
+        "bbox": {
+          "x": 172,
+          "y": 249,
+          "width": 2248,
+          "height": 1489
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/5/cls",
+          "a": "theme-row agy-login-row",
+          "b": "theme-row account-row"
+        },
+        {
+          "path": "blocks/6",
+          "b": {
+            "cls": "account-hint",
+            "text": "使用 agy 的单账号官方登录；只有点击登录按钮才会启动授权流程。"
+          }
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/5/cls",
+          "a": "theme-row agy-login-row",
+          "b": "theme-row account-row"
+        },
+        {
+          "path": "blocks/6",
+          "b": {
+            "cls": "account-hint",
+            "text": "使用 agy 的单账号官方登录；只有点击登录按钮才会启动授权流程。"
+          }
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/antigravity/05-settings-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 93693,
+        "totalPixels": 4470080,
+        "ratio": 0.02096,
+        "bbox": {
+          "x": 165,
+          "y": 249,
+          "width": 2255,
+          "height": 1489
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/antigravity/06-settings-edit-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 117233,
+        "totalPixels": 4470080,
+        "ratio": 0.026226,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1487
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/antigravity/07-settings-add-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 113364,
+        "totalPixels": 4470080,
+        "ratio": 0.025361,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1487
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/antigravity/08-settings-delete-confirm",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 87211,
+        "totalPixels": 4470080,
+        "ratio": 0.01951,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1487
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/antigravity/09-composer-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 81103,
+        "totalPixels": 4470080,
+        "ratio": 0.018144,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 2264,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/claude-code/01-project-placeholder",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/02-history-session",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/03-composer-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 507,
+        "totalPixels": 4470080,
+        "ratio": 0.000113,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 40,
+          "height": 19
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/claude-code/04-slash-popup",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 46394,
+        "totalPixels": 4470080,
+        "ratio": 0.010379,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 2214,
+          "height": 1132
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "popups/slash/rows/0",
+          "a": "Switch model...Sonnet",
+          "b": "切换模型…Sonnet"
+        },
+        {
+          "path": "popups/slash/rows/1",
+          "a": "Effort (Medium)",
+          "b": "思考强度 （中）"
+        },
+        {
+          "path": "popups/slash/rows/2",
+          "a": "Thinking",
+          "b": "思考"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "popups/slash/rows/0",
+          "a": "Switch model...Sonnet",
+          "b": "切换模型…Sonnet"
+        },
+        {
+          "path": "popups/slash/rows/1",
+          "a": "Effort (Medium)",
+          "b": "思考强度 （中）"
+        },
+        {
+          "path": "popups/slash/rows/2",
+          "a": "Thinking",
+          "b": "思考"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/claude-code/05-model-picker",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 412,
+        "totalPixels": 4470080,
+        "ratio": 0.000092,
+        "bbox": {
+          "x": 161,
+          "y": 432,
+          "width": 39,
+          "height": 19
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/claude-code/06-composer-draft",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 507,
+        "totalPixels": 4470080,
+        "ratio": 0.000113,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 40,
+          "height": 19
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/claude-code/07-settings-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/08-settings-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 22003,
+        "totalPixels": 4470080,
+        "ratio": 0.004922,
+        "bbox": {
+          "x": 1049,
+          "y": 635,
+          "width": 781,
+          "height": 139
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "dark/claude-code/09-settings-edit-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 141531,
+        "totalPixels": 4470080,
+        "ratio": 0.031662,
+        "bbox": {
+          "x": 578,
+          "y": 135,
+          "width": 1284,
+          "height": 1562
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "dialog/groups/3/label",
+          "a": "官网链接 (可选)(可选)",
+          "b": "官网链接 (可选)"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "dialog/groups/3/label",
+          "a": "官网链接 (可选)(可选)",
+          "b": "官网链接 (可选)"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/claude-code/10-settings-add-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 137020,
+        "totalPixels": 4470080,
+        "ratio": 0.030653,
+        "bbox": {
+          "x": 578,
+          "y": 135,
+          "width": 1284,
+          "height": 1562
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "dialog/groups/3/label",
+          "a": "官网链接 (可选)(可选)",
+          "b": "官网链接 (可选)"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "dialog/groups/3/label",
+          "a": "官网链接 (可选)(可选)",
+          "b": "官网链接 (可选)"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/claude-code/11-settings-delete-confirm",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 13080,
+        "totalPixels": 4470080,
+        "ratio": 0.002926,
+        "bbox": {
+          "x": 1049,
+          "y": 636,
+          "width": 780,
+          "height": 127
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "dark/claude-code/12-composer-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 700,
+        "totalPixels": 4470080,
+        "ratio": 0.000157,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 72,
+          "height": 19
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/claude-code/13-model-picker-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 595,
+        "totalPixels": 4470080,
+        "ratio": 0.000133,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 71,
+          "height": 19
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/01-project-placeholder",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 6275,
+        "totalPixels": 4470080,
+        "ratio": 0.001404,
+        "bbox": {
+          "x": 1861,
+          "y": 1696,
+          "width": 548,
+          "height": 32
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/02-history-session",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 8443,
+        "totalPixels": 4470080,
+        "ratio": 0.001889,
+        "bbox": {
+          "x": 1861,
+          "y": 1688,
+          "width": 557,
+          "height": 48
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/03-composer-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 8950,
+        "totalPixels": 4470080,
+        "ratio": 0.002002,
+        "bbox": {
+          "x": 160,
+          "y": 497,
+          "width": 2258,
+          "height": 1239
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/04-slash-popup",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 45498,
+        "totalPixels": 4470080,
+        "ratio": 0.010178,
+        "bbox": {
+          "x": 160,
+          "y": 497,
+          "width": 2258,
+          "height": 1239
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "popups/slash/rows/0",
+          "a": "Switch model...",
+          "b": "切换模型…"
+        },
+        {
+          "path": "popups/slash/rows/1",
+          "a": "Effort (Medium)",
+          "b": "思考强度 （中）"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "popups/slash/rows/0",
+          "a": "Switch model...",
+          "b": "切换模型…"
+        },
+        {
+          "path": "popups/slash/rows/1",
+          "a": "Effort (Medium)",
+          "b": "思考强度 （中）"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/05-model-picker",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 6886,
+        "totalPixels": 4470080,
+        "ratio": 0.00154,
+        "bbox": {
+          "x": 161,
+          "y": 497,
+          "width": 2248,
+          "height": 1231
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/06-composer-draft",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 8950,
+        "totalPixels": 4470080,
+        "ratio": 0.002002,
+        "bbox": {
+          "x": 160,
+          "y": 497,
+          "width": 2258,
+          "height": 1239
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/07-settings-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 31204,
+        "totalPixels": 4470080,
+        "ratio": 0.006981,
+        "bbox": {
+          "x": 1050,
+          "y": 509,
+          "width": 1359,
+          "height": 1219
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/08-settings-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 39574,
+        "totalPixels": 4470080,
+        "ratio": 0.008853,
+        "bbox": {
+          "x": 1049,
+          "y": 509,
+          "width": 1360,
+          "height": 1219
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/09-settings-edit-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 234885,
+        "totalPixels": 4470080,
+        "ratio": 0.052546,
+        "bbox": {
+          "x": 497,
+          "y": 90,
+          "width": 1872,
+          "height": 1652
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/10-settings-add-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 228488,
+        "totalPixels": 4470080,
+        "ratio": 0.051115,
+        "bbox": {
+          "x": 497,
+          "y": 90,
+          "width": 1872,
+          "height": 1652
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/11-settings-delete-confirm",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 21404,
+        "totalPixels": 4470080,
+        "ratio": 0.004788,
+        "bbox": {
+          "x": 1065,
+          "y": 509,
+          "width": 1304,
+          "height": 1215
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/12-composer-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 9143,
+        "totalPixels": 4470080,
+        "ratio": 0.002045,
+        "bbox": {
+          "x": 160,
+          "y": 497,
+          "width": 2258,
+          "height": 1239
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/codex/13-model-picker-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 7069,
+        "totalPixels": 4470080,
+        "ratio": 0.001581,
+        "bbox": {
+          "x": 160,
+          "y": 497,
+          "width": 2249,
+          "height": 1231
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/shared/01-home",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/shared/02-agent-picker",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 6656,
+        "totalPixels": 4470080,
+        "ratio": 0.001489,
+        "bbox": {
+          "x": 1861,
+          "y": 1696,
+          "width": 548,
+          "height": 32
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/shared/03-settings-layout",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 6133,
+        "totalPixels": 4470080,
+        "ratio": 0.001372,
+        "bbox": {
+          "x": 1861,
+          "y": 1697,
+          "width": 548,
+          "height": 31
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "dark/workbuddy/01-project-placeholder",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 53468,
+        "totalPixels": 4470080,
+        "ratio": 0.011961,
+        "bbox": {
+          "x": 586,
+          "y": 637,
+          "width": 1834,
+          "height": 1101
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/workbuddy/02-composer-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 68247,
+        "totalPixels": 4470080,
+        "ratio": 0.015268,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 2264,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/workbuddy/03-composer-draft",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 77695,
+        "totalPixels": 4470080,
+        "ratio": 0.017381,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 2264,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/workbuddy/04-settings-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 79644,
+        "totalPixels": 4470080,
+        "ratio": 0.017817,
+        "bbox": {
+          "x": 172,
+          "y": 249,
+          "width": 2248,
+          "height": 1489
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/5/cls",
+          "a": "theme-row cb-login-row",
+          "b": "theme-row account-row cb-login-row"
+        },
+        {
+          "path": "blocks/5/text",
+          "a": "登录状态未登录default-model应用内登录↻",
+          "b": "登录状态未登录应用内登录↻"
+        },
+        {
+          "path": "blocks/6",
+          "b": {
+            "cls": "account-hint",
+            "text": "使用 WorkBuddy 官方账号登录；点击「应用内登录」后按提示完成授权，登录结果会自动同步到本页。"
+          }
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/5/cls",
+          "a": "theme-row cb-login-row",
+          "b": "theme-row account-row cb-login-row"
+        },
+        {
+          "path": "blocks/5/text",
+          "a": "登录状态未登录default-model应用内登录↻",
+          "b": "登录状态未登录应用内登录↻"
+        },
+        {
+          "path": "blocks/6",
+          "b": {
+            "cls": "account-hint",
+            "text": "使用 WorkBuddy 官方账号登录；点击「应用内登录」后按提示完成授权，登录结果会自动同步到本页。"
+          }
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/workbuddy/05-settings-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 102187,
+        "totalPixels": 4470080,
+        "ratio": 0.02286,
+        "bbox": {
+          "x": 165,
+          "y": 249,
+          "width": 2255,
+          "height": 1489
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/workbuddy/06-settings-edit-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 102179,
+        "totalPixels": 4470080,
+        "ratio": 0.022858,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1487
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/workbuddy/07-settings-add-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 96833,
+        "totalPixels": 4470080,
+        "ratio": 0.021662,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1487
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/workbuddy/08-settings-delete-confirm",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 90828,
+        "totalPixels": 4470080,
+        "ratio": 0.020319,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1487
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "dark/workbuddy/09-composer-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 72643,
+        "totalPixels": 4470080,
+        "ratio": 0.016251,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 2264,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/antigravity/01-project-placeholder",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 66383,
+        "totalPixels": 4470080,
+        "ratio": 0.014851,
+        "bbox": {
+          "x": 570,
+          "y": 649,
+          "width": 1870,
+          "height": 1089
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/antigravity/02-composer-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 65776,
+        "totalPixels": 4470080,
+        "ratio": 0.014715,
+        "bbox": {
+          "x": 161,
+          "y": 432,
+          "width": 2279,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/antigravity/03-composer-draft",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 72403,
+        "totalPixels": 4470080,
+        "ratio": 0.016197,
+        "bbox": {
+          "x": 161,
+          "y": 432,
+          "width": 2279,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "composer/selects/2/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/2/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/antigravity/04-settings-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 104456,
+        "totalPixels": 4470080,
+        "ratio": 0.023368,
+        "bbox": {
+          "x": 140,
+          "y": 229,
+          "width": 2284,
+          "height": 1509
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/5/cls",
+          "a": "theme-row agy-login-row",
+          "b": "theme-row account-row"
+        },
+        {
+          "path": "blocks/6",
+          "b": {
+            "cls": "account-hint",
+            "text": "使用 agy 的单账号官方登录；只有点击登录按钮才会启动授权流程。"
+          }
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道Antigr",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/5/cls",
+          "a": "theme-row agy-login-row",
+          "b": "theme-row account-row"
+        },
+        {
+          "path": "blocks/6",
+          "b": {
+            "cls": "account-hint",
+            "text": "使用 agy 的单账号官方登录；只有点击登录按钮才会启动授权流程。"
+          }
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/antigravity/05-settings-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 115345,
+        "totalPixels": 4470080,
+        "ratio": 0.025804,
+        "bbox": {
+          "x": 140,
+          "y": 229,
+          "width": 2284,
+          "height": 1509
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/antigravity/06-settings-edit-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 353530,
+        "totalPixels": 4470080,
+        "ratio": 0.079088,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1489
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/antigravity/07-settings-add-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 356010,
+        "totalPixels": 4470080,
+        "ratio": 0.079643,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1489
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/antigravity/08-settings-delete-confirm",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 95907,
+        "totalPixels": 4470080,
+        "ratio": 0.021455,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1489
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1使用方式账号登录API Key 渠道配置列表BB",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新配置路径↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1",
+          "b": "Node v22.11.0 npm 10.9.0 Antigravity CLI v1.5.31检查更新↻Windows 安装命令：irm https://antigravity.google/cli/install.ps1打开安装与更新指南路径：<HOME>\\A"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/antigravity/09-composer-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 69965,
+        "totalPixels": 4470080,
+        "ratio": 0.015652,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 2280,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/claude-code/01-project-placeholder",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/02-history-session",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/03-composer-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 434,
+        "totalPixels": 4470080,
+        "ratio": 0.000097,
+        "bbox": {
+          "x": 161,
+          "y": 432,
+          "width": 39,
+          "height": 19
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/claude-code/04-slash-popup",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 80623,
+        "totalPixels": 4470080,
+        "ratio": 0.018036,
+        "bbox": {
+          "x": 161,
+          "y": 432,
+          "width": 2237,
+          "height": 1132
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "popups/slash/rows/0",
+          "a": "Switch model...Sonnet",
+          "b": "切换模型…Sonnet"
+        },
+        {
+          "path": "popups/slash/rows/1",
+          "a": "Effort (Medium)",
+          "b": "思考强度 （中）"
+        },
+        {
+          "path": "popups/slash/rows/2",
+          "a": "Thinking",
+          "b": "思考"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "popups/slash/rows/0",
+          "a": "Switch model...Sonnet",
+          "b": "切换模型…Sonnet"
+        },
+        {
+          "path": "popups/slash/rows/1",
+          "a": "Effort (Medium)",
+          "b": "思考强度 （中）"
+        },
+        {
+          "path": "popups/slash/rows/2",
+          "a": "Thinking",
+          "b": "思考"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/claude-code/05-model-picker",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 411,
+        "totalPixels": 4470080,
+        "ratio": 0.000092,
+        "bbox": {
+          "x": 161,
+          "y": 432,
+          "width": 39,
+          "height": 19
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/claude-code/06-composer-draft",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 434,
+        "totalPixels": 4470080,
+        "ratio": 0.000097,
+        "bbox": {
+          "x": 161,
+          "y": 432,
+          "width": 39,
+          "height": 19
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/claude-code/07-settings-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/08-settings-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 16041,
+        "totalPixels": 4470080,
+        "ratio": 0.003589,
+        "bbox": {
+          "x": 1049,
+          "y": 636,
+          "width": 781,
+          "height": 138
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "light/claude-code/09-settings-edit-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 333126,
+        "totalPixels": 4470080,
+        "ratio": 0.074523,
+        "bbox": {
+          "x": 578,
+          "y": 135,
+          "width": 1284,
+          "height": 1562
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "dialog/groups/3/label",
+          "a": "官网链接 (可选)(可选)",
+          "b": "官网链接 (可选)"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "dialog/groups/3/label",
+          "a": "官网链接 (可选)(可选)",
+          "b": "官网链接 (可选)"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/claude-code/10-settings-add-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 333846,
+        "totalPixels": 4470080,
+        "ratio": 0.074685,
+        "bbox": {
+          "x": 578,
+          "y": 135,
+          "width": 1284,
+          "height": 1562
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "dialog/groups/3/label",
+          "a": "官网链接 (可选)(可选)",
+          "b": "官网链接 (可选)"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "dialog/groups/3/label",
+          "a": "官网链接 (可选)(可选)",
+          "b": "官网链接 (可选)"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/claude-code/11-settings-delete-confirm",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 15350,
+        "totalPixels": 4470080,
+        "ratio": 0.003434,
+        "bbox": {
+          "x": 1049,
+          "y": 636,
+          "width": 780,
+          "height": 138
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "light/claude-code/12-composer-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 649,
+        "totalPixels": 4470080,
+        "ratio": 0.000145,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 72,
+          "height": 19
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/claude-code/13-model-picker-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 618,
+        "totalPixels": 4470080,
+        "ratio": 0.000138,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 71,
+          "height": 19
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/01-project-placeholder",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 7270,
+        "totalPixels": 4470080,
+        "ratio": 0.001626,
+        "bbox": {
+          "x": 1861,
+          "y": 1688,
+          "width": 557,
+          "height": 48
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/02-history-session",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 9203,
+        "totalPixels": 4470080,
+        "ratio": 0.002059,
+        "bbox": {
+          "x": 1861,
+          "y": 1688,
+          "width": 559,
+          "height": 48
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/03-composer-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 9637,
+        "totalPixels": 4470080,
+        "ratio": 0.002156,
+        "bbox": {
+          "x": 161,
+          "y": 497,
+          "width": 2259,
+          "height": 1239
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/04-slash-popup",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 81062,
+        "totalPixels": 4470080,
+        "ratio": 0.018134,
+        "bbox": {
+          "x": 161,
+          "y": 497,
+          "width": 2259,
+          "height": 1239
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "popups/slash/rows/0",
+          "a": "Switch model...",
+          "b": "切换模型…"
+        },
+        {
+          "path": "popups/slash/rows/1",
+          "a": "Effort (Medium)",
+          "b": "思考强度 （中）"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "popups/slash/rows/0",
+          "a": "Switch model...",
+          "b": "切换模型…"
+        },
+        {
+          "path": "popups/slash/rows/1",
+          "a": "Effort (Medium)",
+          "b": "思考强度 （中）"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/05-model-picker",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 9394,
+        "totalPixels": 4470080,
+        "ratio": 0.002102,
+        "bbox": {
+          "x": 161,
+          "y": 497,
+          "width": 2259,
+          "height": 1239
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/06-composer-draft",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 9637,
+        "totalPixels": 4470080,
+        "ratio": 0.002156,
+        "bbox": {
+          "x": 161,
+          "y": 497,
+          "width": 2259,
+          "height": 1239
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/07-settings-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 27210,
+        "totalPixels": 4470080,
+        "ratio": 0.006087,
+        "bbox": {
+          "x": 1050,
+          "y": 509,
+          "width": 1370,
+          "height": 1227
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/08-settings-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 34950,
+        "totalPixels": 4470080,
+        "ratio": 0.007819,
+        "bbox": {
+          "x": 1049,
+          "y": 509,
+          "width": 1371,
+          "height": 1227
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/09-settings-edit-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 559651,
+        "totalPixels": 4470080,
+        "ratio": 0.125199,
+        "bbox": {
+          "x": 498,
+          "y": 90,
+          "width": 1921,
+          "height": 1652
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/10-settings-add-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 557304,
+        "totalPixels": 4470080,
+        "ratio": 0.124674,
+        "bbox": {
+          "x": 498,
+          "y": 90,
+          "width": 1921,
+          "height": 1652
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/11-settings-delete-confirm",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 28908,
+        "totalPixels": 4470080,
+        "ratio": 0.006467,
+        "bbox": {
+          "x": 1050,
+          "y": 509,
+          "width": 1369,
+          "height": 1227
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/12-composer-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 9852,
+        "totalPixels": 4470080,
+        "ratio": 0.002204,
+        "bbox": {
+          "x": 160,
+          "y": 497,
+          "width": 2260,
+          "height": 1239
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/codex/13-model-picker-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 9601,
+        "totalPixels": 4470080,
+        "ratio": 0.002148,
+        "bbox": {
+          "x": 160,
+          "y": 497,
+          "width": 2260,
+          "height": 1239
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/shared/01-home",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/shared/02-agent-picker",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 8755,
+        "totalPixels": 4470080,
+        "ratio": 0.001959,
+        "bbox": {
+          "x": 1861,
+          "y": 1688,
+          "width": 558,
+          "height": 48
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/1",
+          "a": "完全访问",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/options/2",
+          "b": "完全访问"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "工作区可写"
+        },
+        {
+          "path": "composer/selects/0/value",
+          "a": "",
+          "b": "workspace-write"
+        },
+        {
+          "path": "composer/toolbarButtons/0/title",
+          "a": "添加本地文件或图片",
+          "b": "选择或拖入本地文件"
+        },
+        {
+          "path": "composer/toolbarButtons/1/title",
+          "a": "引用文件 @",
+          "b": "引用文件"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/shared/03-settings-layout",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 8042,
+        "totalPixels": 4470080,
+        "ratio": 0.001799,
+        "bbox": {
+          "x": 1861,
+          "y": 1688,
+          "width": 559,
+          "height": 48
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "light/workbuddy/01-project-placeholder",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 67797,
+        "totalPixels": 4470080,
+        "ratio": 0.015167,
+        "bbox": {
+          "x": 570,
+          "y": 637,
+          "width": 1870,
+          "height": 1101
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/workbuddy/02-composer-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 66597,
+        "totalPixels": 4470080,
+        "ratio": 0.014898,
+        "bbox": {
+          "x": 161,
+          "y": 432,
+          "width": 2279,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/workbuddy/03-composer-draft",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 72953,
+        "totalPixels": 4470080,
+        "ratio": 0.01632,
+        "bbox": {
+          "x": 161,
+          "y": 432,
+          "width": 2279,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/0/options/0",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/selectedText",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/0/title",
+          "a": "",
+          "b": "登录后可选"
+        },
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "· ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/workbuddy/04-settings-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 107358,
+        "totalPixels": 4470080,
+        "ratio": 0.024017,
+        "bbox": {
+          "x": 140,
+          "y": 229,
+          "width": 2284,
+          "height": 1509
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/5/cls",
+          "a": "theme-row cb-login-row",
+          "b": "theme-row account-row cb-login-row"
+        },
+        {
+          "path": "blocks/5/text",
+          "a": "登录状态未登录default-model应用内登录↻",
+          "b": "登录状态未登录应用内登录↻"
+        },
+        {
+          "path": "blocks/6",
+          "b": {
+            "cls": "account-hint",
+            "text": "使用 WorkBuddy 官方账号登录；点击「应用内登录」后按提示完成授权，登录结果会自动同步到本页。"
+          }
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道登录状态未登录de",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/5/cls",
+          "a": "theme-row cb-login-row",
+          "b": "theme-row account-row cb-login-row"
+        },
+        {
+          "path": "blocks/5/text",
+          "a": "登录状态未登录default-model应用内登录↻",
+          "b": "登录状态未登录应用内登录↻"
+        },
+        {
+          "path": "blocks/6",
+          "b": {
+            "cls": "account-hint",
+            "text": "使用 WorkBuddy 官方账号登录；点击「应用内登录」后按提示完成授权，登录结果会自动同步到本页。"
+          }
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/workbuddy/05-settings-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 140051,
+        "totalPixels": 4470080,
+        "ratio": 0.031331,
+        "bbox": {
+          "x": 140,
+          "y": 229,
+          "width": 2284,
+          "height": 1509
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/workbuddy/06-settings-edit-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 328932,
+        "totalPixels": 4470080,
+        "ratio": 0.073585,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1489
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/workbuddy/07-settings-add-dialog",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 328410,
+        "totalPixels": 4470080,
+        "ratio": 0.073468,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1489
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/workbuddy/08-settings-delete-confirm",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 107998,
+        "totalPixels": 4470080,
+        "ratio": 0.02416,
+        "bbox": {
+          "x": 152,
+          "y": 249,
+          "width": 2268,
+          "height": 1489
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "blocks/0/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/1/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/2/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。使用方式账号登录API Key 渠道配置列表BBase",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        },
+        {
+          "path": "blocks/3/text",
+          "a": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新配置路径↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。",
+          "b": "Node v22.11.0 npm 10.9.0 CodeBuddy CLI v2.185.0检查更新↻WorkBuddy 的命令行工具官方名称仍为 CodeBuddy CLI（命令 codebuddy / cbc）。路径：<HOME>\\AppData\\Roami"
+        }
+      ],
+      "status": "differs"
+    },
+    {
+      "id": "light/workbuddy/09-composer-configured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 67038,
+        "totalPixels": 4470080,
+        "ratio": 0.014997,
+        "bbox": {
+          "x": 160,
+          "y": 432,
+          "width": 2280,
+          "height": 1306
+        }
+      },
+      "factDiffs": [
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "structuralDiffs": [
+        {
+          "path": "composer/selects/1/title",
+          "a": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
+          "b": "执行模式"
+        },
+        {
+          "path": "sidebar/items/0/meta",
+          "a": "00:00 · ?",
+          "b": "草稿"
+        }
+      ],
+      "status": "differs"
+    }
+  ]
+}

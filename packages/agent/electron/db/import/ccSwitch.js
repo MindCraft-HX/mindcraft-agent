@@ -84,7 +84,16 @@ const LEGACY_COLUMN_ORDER = [
 ];
 
 function findCcSwitchDefinition(appType) {
-  return getProviders().find((provider) => provider.importExport?.ccSwitchType === appType) || null;
+  const normalized = String(appType || '').trim().toLowerCase();
+  return getProviders().find((provider) => {
+    const hook = provider.importExport;
+    if (!hook) return false;
+    const aliases = [hook.ccSwitchType, hook.ccSwitchAliases]
+      .flat()
+      .filter(Boolean)
+      .map((value) => String(value).trim().toLowerCase());
+    return aliases.includes(normalized);
+  }) || null;
 }
 
 /**
@@ -97,6 +106,13 @@ function mapCcSwitchRow(row, source) {
   const definition = findCcSwitchDefinition(appType);
   if (!definition) {
     return { __skipped: true, reason: `unsupported app_type: "${row.app_type}"`, raw: row };
+  }
+  if (String(row.category || '').trim().toLowerCase() === 'official') {
+    return {
+      __skipped: true,
+      reason: `official account provider "${row.name || 'Unnamed'}" (${appType}) was skipped: managed account login cannot be imported as an API Key provider`,
+      raw: row,
+    };
   }
 
   let settings = {};

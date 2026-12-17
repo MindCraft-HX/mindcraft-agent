@@ -691,10 +691,15 @@ export function useClaudeAgentStream({
    * 在渲染端留下明确痕迹 —— 此前唯一表现是输入框解锁，用户只看到 agent
    * "莫名停了"，无法区分静默故障与正常完成。
    */
-  function notifyUnexpectedRunEnd(tab, reason) {
-    const text = reason === 'failed'
+  function notifyUnexpectedRunEnd(tab, reason, errorInfo = null) {
+    const fallbackText = reason === 'failed'
       ? '本轮执行失败，对话已中断。直接发送新消息即可重试，本会话上下文不会丢失。'
       : '本轮对话流意外中断（未收到完成结果）。直接发送新消息即可恢复本会话继续。'
+    const text = errorInfo?.message
+      ? (errorInfo.kind === 'max-turns'
+          ? errorInfo.message
+          : `${errorInfo.message}\n直接发送新消息即可继续，本会话上下文不会丢失。`)
+      : fallbackText
     pushMessage(tab, onNewMessage, {
       id: nextMsgId(),
       role: 'assistant',
@@ -707,7 +712,7 @@ export function useClaudeAgentStream({
     scrollBottom(tab.id)
   }
 
-  function onAgentDone({ sessionId: chatKey, cliSessionId, filePath, reason = 'completed' }) {
+  function onAgentDone({ sessionId: chatKey, cliSessionId, filePath, reason = 'completed', errorInfo = null }) {
     const tab = tabs.value.find(t => t.sessionId === chatKey)
     if (!tab) {
       // beta.51 取证：结束事件找不到对应会话 → 完成提醒必然不置，记一条（只记录）
@@ -755,7 +760,7 @@ export function useClaudeAgentStream({
       tab._hasDanglingToolRecovery = true
       // aborted = 用户主动中止，无需提示；interrupted/failed = 意外结束，必须可见
       if (reason === 'interrupted' || reason === 'failed') {
-        notifyUnexpectedRunEnd(tab, reason)
+        notifyUnexpectedRunEnd(tab, reason, errorInfo)
       }
     }
 

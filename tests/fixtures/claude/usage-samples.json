@@ -1,0 +1,62 @@
+{
+  "_comment": [
+    "Claude Code 原始 usage 样本（阶段 0 冻结）。",
+    "每条样本都来自仓库里已有的内联断言，source 指向原测试与用例名；本文件只是把这些数字落成不可变的外部文件。",
+    "这些不是真实 CLI 输出的录制，而是测试中共用的数值样本。预期的翻译结果见 tests/baseline/metrics/expected/claude.json。",
+    "修改任何数字都必须同步更新预期快照，并在提交说明里写明原因。"
+  ],
+  "samples": [
+    {
+      "id": "native-sonnet",
+      "model": "claude-sonnet-4-20250514",
+      "usage": { "input_tokens": 1200, "cache_read_input_tokens": 800, "cache_creation_input_tokens": 100, "output_tokens": 50 },
+      "source": "tests/claude-context-usage.test.cjs runNativeClaudeUiNormalizationTest; tests/home-metrics.test.cjs runParseClaudeLinesNativeModelTest"
+    },
+    {
+      "id": "third-party-high-cache",
+      "model": "deepseek-v4-pro",
+      "usage": { "input_tokens": 139, "cache_read_input_tokens": 41344, "cache_creation_input_tokens": 256, "output_tokens": 812 },
+      "source": "tests/claude-context-usage.test.cjs runThirdPartyClaudeSdkModelTest 与 runHistoryTurnTokensAggregateOneUserTurnTest"
+    },
+    {
+      "id": "sdk-live-context",
+      "model": "deepseek-v4-pro",
+      "usage": { "input_tokens": 7900, "cache_read_input_tokens": 619600, "cache_creation_input_tokens": 0, "output_tokens": 2600 },
+      "source": "tests/claude-context-usage.test.cjs runClaudeAgentLiveUsageEmitsContextEstimateTest"
+    },
+    {
+      "id": "final-result",
+      "model": "deepseek-v4-pro",
+      "usage": { "input_tokens": 43900, "cache_read_input_tokens": 1422500, "cache_creation_input_tokens": 0, "output_tokens": 15200 },
+      "source": "tests/claude-context-usage.test.cjs runClaudeAgentFinalResultUsageDoesNotEmitContextEstimateTest"
+    },
+    {
+      "id": "unknown-model",
+      "model": "",
+      "usage": { "input_tokens": 500, "cache_read_input_tokens": 2000, "cache_creation_input_tokens": 0, "output_tokens": 0 },
+      "source": "tests/claude-context-usage.test.cjs runUnknownModelFallsBackToConservativeSumTest"
+    },
+    {
+      "id": "baseline-result",
+      "model": "claude-sonnet-4-5",
+      "usage": { "input_tokens": 272, "cache_read_input_tokens": 2724, "cache_creation_input_tokens": 1500, "output_tokens": 124 },
+      "source": "tests/fixtures/claude/transcript-baseline.jsonl 的 result 行"
+    },
+    {
+      "id": "missing-fields",
+      "model": "claude-sonnet-4-5",
+      "usage": { "input_tokens": 10 },
+      "source": "合成：其余字段缺失，用于固定“缺失字段如何处理”的现状"
+    }
+  ],
+  "compactBoundary": {
+    "model": "kimi-k3",
+    "sdkMessage": {
+      "type": "system",
+      "subtype": "compact_boundary",
+      "timestamp": "2026-07-19T06:39:19.332Z",
+      "compactMetadata": { "preTokens": 167027, "postTokens": 22539 }
+    },
+    "source": "tests/claude-context-usage.test.cjs runClaudeAgentCompactBoundaryEmitsConfirmedContextTest"
+  }
+}

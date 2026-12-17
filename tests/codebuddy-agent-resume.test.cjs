@@ -12,6 +12,7 @@
  */
 
 const test = require('node:test')
+const { beforeEach } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -62,7 +63,14 @@ stubModule(path.join(ELECTRON_DIR, 'shared', 'orchestrator.js'), {
 })
 stubModule(path.join(ELECTRON_DIR, 'userDataPath.js'), { getMindCraftUserDataDir: () => tmpHome })
 stubModule(path.join(ELECTRON_DIR, 'db', 'index.js'), { getDb: async () => null, persistDb: async () => {} })
-stubModule(path.join(ELECTRON_DIR, 'shared', 'shellPathHelper.js'), { getFullEnv: () => ({}) })
+let providerPayload = { providers: [], activeIdx: -1 }
+stubModule(path.join(ELECTRON_DIR, 'db', 'providerStorage', 'index.js'), {
+  getProviders: () => providerPayload,
+  setProviders: (_db, _provider, payload) => { providerPayload = JSON.parse(JSON.stringify(payload)); return { ok: true } },
+})
+stubModule(path.join(ELECTRON_DIR, 'shared', 'shellPathHelper.js'), { getFullEnv: () => ({
+  CODEBUDDY_API_KEY: 'inherited-fixture-key', CODEBUDDY_BASE_URL: 'https://inherited.invalid', PATH: 'fixture',
+}) })
 stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'environmentIpc.js'), { registerCodebuddyEnvironmentIpc() {} })
 /** 面板状态写入结果覆写（E2：IPC 必须把失败如实带回渲染端） */
 let panelWriteOutcome = { ok: true, error: '' }
@@ -88,6 +96,7 @@ const realLoginHost = require(path.join(ELECTRON_DIR, 'codebuddy', 'loginHost.js
 const { LOGIN_HOST_STATES } = realLoginHost
 const loginHostCalls = []
 let loginHostOnStart = null
+let loginProbeCalls = 0
 stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'loginHost.js'), {
   LOGIN_HOST_STATES,
   createCodebuddyLoginHost(options) {
@@ -106,7 +115,7 @@ stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'loginHost.js'), {
     loginHostCalls.push(host)
     return host
   },
-  probeCodebuddyLoginChannel: async () => ({ ok: false }),
+  probeCodebuddyLoginChannel: async () => { loginProbeCalls += 1; return { ok: false } },
 })
 /** CLI 路径覆写（'' = 未安装，上线前审查 D6）；默认按已安装处理 */
 let cliPath = 'C:/fake/codebuddy.cmd'
@@ -137,6 +146,7 @@ stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'cliCapabilities.js'), {
 /** 下一轮 thread 要回放的事件；函数项用于"CLI 在本轮内落盘 / 阻塞"等副作用，Error 项即抛出 */
 let script = []
 const cliCalls = []
+const clientConfigs = []
 function makeThread(threadId, options) {
   const thread = {
     id: threadId || null,
@@ -164,6 +174,7 @@ function makeThread(threadId, options) {
   return thread
 }
 class FakeCliClient {
+  constructor(options) { clientConfigs.push(options) }
   startThread(options) { cliCalls.push({ kind: 'start', options }); return makeThread(null, options) }
   resumeThread(id, options) { cliCalls.push({ kind: 'resume', id, options }); return makeThread(id, options) }
 }
@@ -181,6 +192,10 @@ const openAuthWindow = handlers[CODEBUDDY_CHANNELS.OPEN_AUTH_WINDOW]
 assert.ok(loginStart && loginCancel && openAuthWindow, 'LOGIN_START / LOGIN_CANCEL / OPEN_AUTH_WINDOW handlers must be registered')
 const savePanelState = handlers[CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE]
 assert.ok(savePanelState, 'SAVE_CODE_PANEL_STATE handler must be registered')
+
+beforeEach(async () => {
+  await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'account' })
+})
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -677,6 +692,19 @@ test('D6: a missing CLI reports cli_not_found instead of a reject', async () => 
   }
 })
 
+test('D6: API mode without an active key fails closed instead of borrowing the CLI account', async () => {
+  capabilityGate = Promise.resolve()
+  await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'apiKey' })
+  providerPayload = { providers: [{ id: 'empty', name: 'Empty', key: '', url: 'https://empty.invalid' }], activeIdx: -1 }
+  cliCalls.length = 0
+  const res = await agentQuery({ sender: makeSender() }, { prompt: 'hi', cwd: tmpHome, sessionId: 'codebuddy-session-no-api-key' })
+  assert.equal(res.accepted, false)
+  assert.equal(res.reason, 'api_key_missing')
+  assert.equal(activeRuns().length, 0)
+  assert.equal(cliCalls.length, 0, 'the CLI must not start and inherit its official account')
+  providerPayload = { providers: [], activeIdx: -1 }
+})
+
 test('D6: a probe that throws reports cli_probe_failed with its message', async () => {
   capabilityGate = Promise.resolve()
   capabilityOutcome = new Error('spawn cmd.exe ENOENT')
@@ -696,10 +724,80 @@ test('D6: a launch-failure error never carries the API key in clear text', () =>
   assert.equal(mask(null, 'sk-x'), '')
 })
 
+test('provider port: a list without active gains a visible active provider instead of a hidden legacy write', async () => {
+  providerPayload = { providers: [{ id: 'inactive', name: 'Inactive', key: 'old', url: 'https://old.invalid', model: 'old' }], activeIdx: -1 }
+  const result = await handlers[CODEBUDDY_CHANNELS.PORT_CHANNEL_COMMIT](null, {
+    provider: { name: 'Ported', config: { key: 'ported-key', url: 'https://ported.invalid/v1', model: 'ported-model', apiFormat: 'chat' } },
+  })
+  assert.equal(result.ok, true)
+  assert.equal(providerPayload.activeIdx, 1)
+  assert.equal(providerPayload.providers[1].key, 'ported-key')
+  assert.equal(providerPayload.providers[1].model, 'ported-model')
+  assert.equal(providerPayload.providers[1].url, 'https://ported.invalid/v1/chat/completions')
+  providerPayload = { providers: [], activeIdx: -1 }
+})
+
+test('provider runtime: only the active API channel supplies credentials and effort', async () => {
+  providerPayload = {
+    providers: [
+      { id: 'a', key: 'key-a', url: 'https://a.invalid', model: 'model-a', effort: 'low' },
+      { id: 'b', key: 'key-b', url: 'https://b.invalid', model: 'model-b', effort: 'xhigh' },
+    ],
+    activeIdx: 1,
+  }
+  await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'apiKey' })
+  const before = clientConfigs.length
+  const { call } = await runTurn({ model: '', cliSessionId: '' }, [init('cli-active-provider'), result()])
+  const config = clientConfigs[before]
+  assert.equal(config.apiKey, 'key-b')
+  assert.equal(config.baseUrl, 'https://b.invalid')
+  assert.equal(call.options.model, 'model-b')
+  assert.equal(call.options.effort, 'xhigh')
+
+  await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'account' })
+  const accountBefore = clientConfigs.length
+  await runTurn({ model: '', effort: '', cliSessionId: '' }, [init('cli-account-mode'), result()])
+  const accountConfig = clientConfigs[accountBefore]
+  assert.equal(accountConfig.apiKey, '')
+  assert.equal(accountConfig.baseUrl, undefined)
+})
+
+test('login IPC: API mode cannot probe/start account login; account PTY gets a clean environment', async () => {
+  await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'apiKey' })
+  const hostCount = loginHostCalls.length
+  const probeCount = loginProbeCalls
+  const rejected = await loginStart({ sender: makeSender() })
+  assert.equal(rejected.ok, false)
+  assert.equal(rejected.reason, 'account_mode_required')
+  const status = await handlers[CODEBUDDY_CHANNELS.LOGIN_GET_STATUS]()
+  assert.equal(status.status, 'not_applicable')
+  assert.equal(loginHostCalls.length, hostCount)
+  assert.equal(loginProbeCalls, probeCount)
+
+  await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'account' })
+  loginHostOnStart = async host => {
+    host.emit(LOGIN_HOST_STATES.CANCELLED)
+    host.emit(LOGIN_HOST_STATES.EXITED)
+  }
+  try {
+    await loginStart({ sender: makeSender() })
+    const host = loginHostCalls.at(-1)
+    assert.equal(host.options.env.CODEBUDDY_API_KEY, undefined)
+    assert.equal(host.options.env.CODEBUDDY_BASE_URL, undefined)
+    assert.equal(host.options.env.PATH, 'fixture')
+  } finally {
+    loginHostOnStart = null
+    providerPayload = { providers: [], activeIdx: -1 }
+    await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'apiKey' })
+    await handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG](null, { apiKey: '', baseUrl: '', model: '', effort: '' })
+    await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'account' })
+  }
+})
+
 test('TR8: a crash whose error text carries the channel API key never reaches the renderer in clear text', async () => {
   const KEY = 'cb-live-key-7f3a9c2e5b81'
   const setApiConfig = handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG]
-  setApiConfig(null, { apiKey: KEY })
+  await setApiConfig(null, { apiKey: KEY, authMode: 'apiKey' })
   try {
     const { done, sender } = await runTurn({ cliSessionId: '' }, [
       new Error(`CodeBuddy CLI exited with code 1: Error: Invalid API key ${KEY}\nAuthorization: Bearer abcdefghijklmnop.qrstuvwxyz`),
@@ -711,14 +809,14 @@ test('TR8: a crash whose error text carries the channel API key never reaches th
     assert.doesNotMatch(text, /cb-live-key-7f3a9c2e5b81|abcdefghijklmnop/, 'Key 与凭据不得明文进入 IPC 载荷')
     assert.match(text, /^CodeBuddy CLI exited with code 1: Error: Invalid API key \*\*\*\nAuthorization: \*\*\*/)
   } finally {
-    setApiConfig(null, { apiKey: '' })
+    await setApiConfig(null, { apiKey: '' })
   }
 })
 
 test('TR8: gateway error text echoed by the CLI (result.errors[]) is masked in the error item and turn.completed', async () => {
   const KEY = 'cb-live-key-7f3a9c2e5b81'
   const setApiConfig = handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG]
-  setApiConfig(null, { apiKey: KEY })
+  await setApiConfig(null, { apiKey: KEY, authMode: 'apiKey' })
   try {
     const { done, sender } = await runTurn({ cliSessionId: '' }, [
       init('cli-auth-fail'),
@@ -732,7 +830,7 @@ test('TR8: gateway error text echoed by the CLI (result.errors[]) is masked in t
     assert.deepEqual(turnCompleted.errors, ['Incorrect API key provided: ***'])
     assert.equal(JSON.stringify(sender.sent).includes(KEY), false, '整条 IPC 流里都不出现 Key')
   } finally {
-    setApiConfig(null, { apiKey: '' })
+    await setApiConfig(null, { apiKey: '' })
   }
 })
 

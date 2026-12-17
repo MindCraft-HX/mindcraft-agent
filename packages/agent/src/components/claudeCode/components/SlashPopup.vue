@@ -2,13 +2,13 @@
   <div class="slash-popup">
     <!-- Model 分组 -->
     <div v-if="showModelGroup" class="slash-group">
-      <div class="slash-group-label">Model</div>
+      <div class="slash-group-label">{{ $t('agent.model') }}</div>
       <div class="slash-model-row" @mousedown.prevent="$emit('openModelPicker')">
-        <span class="slash-model-title">Switch model...</span>
+        <span class="slash-model-title">{{ $t('slashCmd.switchModel') }}</span>
         <span class="slash-model-value">{{ modelName }}</span>
       </div>
       <div class="slash-model-row">
-        <span class="slash-model-title">Effort <span class="slash-effort-badge">({{ effortLabels[effortLevel] || 'Medium' }})</span></span>
+        <span class="slash-model-title">{{ $t('slashCmd.effort') }} <span class="slash-effort-badge">{{ $t('slashCmd.effortBadge', { level: effortLabel(effortLevel) }) }}</span></span>
         <div class="slash-effort-toggle">
           <button
             v-for="lv in effortLevels" :key="lv"
@@ -18,7 +18,7 @@
         </div>
       </div>
       <div class="slash-model-row" @mousedown.prevent="$emit('toggleThinking')">
-        <span class="slash-model-title">Thinking</span>
+        <span class="slash-model-title">{{ $t('slashCmd.thinking') }}</span>
         <div class="slash-toggle" :class="{ on: thinkingEnabled }">
           <div class="slash-toggle-knob"></div>
         </div>
@@ -26,7 +26,7 @@
     </div>
     <!-- Commands 分组 -->
     <div class="slash-group">
-      <div v-if="showModelGroup" class="slash-group-label">Commands</div>
+      <div v-if="showModelGroup" class="slash-group-label">{{ $t('slashCmd.groupCommands') }}</div>
       <div v-for="(s, i) in suggestions" :key="s.cmd"
         class="slash-item" :class="{ active: i === activeIdx }"
         @mousedown.prevent="$emit('applySlash', s)">
@@ -42,8 +42,19 @@
 </template>
 
 <script setup>
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+
 const effortLevels = ['low', 'medium', 'high', 'xhigh', 'max']
-const effortLabels = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' }
+// 档位文案走 i18n；未知档位回落到 medium（与原先的 || 'Medium' 一致）
+const effortLabelKeys = {
+  low: 'slashCmd.effortLow', medium: 'slashCmd.effortMedium', high: 'slashCmd.effortHigh',
+  xhigh: 'slashCmd.effortXHigh', max: 'slashCmd.effortMax',
+}
+function effortLabel(level) {
+  return t(effortLabelKeys[level] || effortLabelKeys.medium)
+}
 
 defineProps({
   showModelGroup: { type: Boolean, default: false },

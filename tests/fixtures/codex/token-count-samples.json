@@ -1,0 +1,114 @@
+{
+  "_comment": [
+    "Codex 原始用量样本（阶段 0 冻结）：usage 归一化、token_count 的 live 指标、终态 usage 的 final 指标。",
+    "每条样本都来自 tests/codex-turn-tokens.test.cjs 里已有的内联断言，source 指向原用例名。",
+    "这些不是真实 CLI 输出的录制，而是测试中共用的数值样本。预期结果见 tests/baseline/metrics/expected/codex.json。",
+    "修改任何数字都必须同步更新预期快照，并在提交说明里写明原因。"
+  ],
+  "samples": [
+    {
+      "id": "normalize-basic",
+      "usage": { "input_tokens": 12, "output_tokens": 5, "total_tokens": 17, "input_tokens_details": { "cached_tokens": 3 } },
+      "source": "runNormalizeCodexUsageTest"
+    },
+    {
+      "id": "live-last-usage",
+      "payload": {
+        "info": {
+          "last_token_usage": { "input_tokens": 12091, "cached_input_tokens": 7552, "output_tokens": 401, "total_tokens": 12492 },
+          "model_context_window": 258400
+        }
+      },
+      "options": { "model": "gpt-5", "durationMs": 2000 },
+      "source": "runBuildLiveMetricsFromTokenCountPayloadTest"
+    },
+    {
+      "id": "live-big-total-zero-last-cache",
+      "payload": {
+        "info": {
+          "total_token_usage": { "input_tokens": 116782647, "cached_input_tokens": 98299392, "output_tokens": 449623, "total_tokens": 117232270 },
+          "last_token_usage": { "input_tokens": 134112, "cached_input_tokens": 0, "output_tokens": 767, "total_tokens": 134879 },
+          "model_context_window": 258400
+        }
+      },
+      "options": { "model": "gpt-5-codex" },
+      "source": "runBuildLiveMetricsKeepsZeroCacheFromLastUsageTest"
+    },
+    {
+      "id": "live-totals-fallback",
+      "payload": {
+        "info": {
+          "total_token_usage": { "input_tokens": 1500, "output_tokens": 120, "cached_input_tokens": 900, "cache_creation_input_tokens": 40 },
+          "last_token_usage": {},
+          "context_usage": 1620,
+          "model_context_window": 258400
+        }
+      },
+      "options": {
+        "model": "gpt-5",
+        "durationMs": 3000,
+        "turnStartTotals": { "input_tokens": 1000, "output_tokens": 20, "cached_input_tokens": 700, "cache_creation_input_tokens": 10 }
+      },
+      "source": "runBuildLiveMetricsFromTokenCountTotalsFallbackTest"
+    },
+    {
+      "id": "live-prefers-turn-total-delta",
+      "payload": {
+        "info": {
+          "total_token_usage": { "input_tokens": 276379598, "cached_input_tokens": 241523712, "output_tokens": 1005341, "total_tokens": 277384939 },
+          "last_token_usage": { "input_tokens": 132459, "cached_input_tokens": 131968, "output_tokens": 83, "total_tokens": 132542 },
+          "model_context_window": 258400
+        }
+      },
+      "options": {
+        "model": "gpt-5-codex",
+        "turnStartTotals": { "input_tokens": 275851819, "cached_input_tokens": 240999424, "output_tokens": 1004835 }
+      },
+      "source": "runBuildLiveMetricsPrefersTurnTotalDeltaOverLastUsageTest"
+    },
+    {
+      "id": "per-turn-prefers-parsed-metrics",
+      "liveSnapshot": { "inputTokens": 600, "outputTokens": 80, "cacheReadTokens": 300, "cacheCreationTokens": 0, "durationMs": 7000 },
+      "usage": { "input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 1 },
+      "source": "runBuildPerTurnTokensPrefersParsedMetricsTest"
+    },
+    {
+      "id": "per-turn-falls-back-to-usage",
+      "liveSnapshot": null,
+      "usage": { "input_tokens": 42, "output_tokens": 9, "cache_read_input_tokens": 7, "cache_creation_input_tokens": 2 },
+      "source": "runBuildPerTurnTokensFallsBackToUsageTest"
+    },
+    {
+      "id": "final-falls-back-to-live-snapshot",
+      "terminal": { "input_tokens": 144925215, "cached_input_tokens": 120227200, "output_tokens": 530325, "total_tokens": 145455540 },
+      "options": {
+        "liveSnapshot": { "inputTokens": 420, "outputTokens": 88, "cacheReadTokens": 120, "cacheCreationTokens": 0 },
+        "turnStartTotals": { "input_tokens": 1000, "cached_input_tokens": 800, "output_tokens": 20, "cache_creation_input_tokens": 0 },
+        "tokenCountSeen": false
+      },
+      "source": "runBuildCodexFinalTurnMetricsFallsBackToLiveSnapshotTest"
+    },
+    {
+      "id": "final-rejects-ambiguous-session-totals",
+      "terminal": { "input_tokens": 144925215, "cached_input_tokens": 120227200, "output_tokens": 530325, "total_tokens": 145455540 },
+      "options": {
+        "liveSnapshot": null,
+        "turnStartTotals": { "input_tokens": 144700000, "cached_input_tokens": 120000000, "output_tokens": 529000, "cache_creation_input_tokens": 0 },
+        "tokenCountSeen": false
+      },
+      "source": "runBuildCodexFinalTurnMetricsRejectsAmbiguousSessionTotalsTest"
+    },
+    {
+      "id": "baseline-token-count",
+      "payload": {
+        "info": {
+          "total_token_usage": { "input_tokens": 1200, "cached_input_tokens": 800, "output_tokens": 150, "reasoning_output_tokens": 60, "total_tokens": 1350 },
+          "last_token_usage": { "input_tokens": 1100, "cached_input_tokens": 800, "output_tokens": 90, "reasoning_output_tokens": 30, "total_tokens": 1190 },
+          "model_context_window": 272000
+        }
+      },
+      "options": { "model": "gpt-5.2" },
+      "source": "tests/fixtures/codex/rollout-baseline.jsonl 的 token_count 行"
+    }
+  ]
+}

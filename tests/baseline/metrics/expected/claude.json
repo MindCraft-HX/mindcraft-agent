@@ -1,0 +1,247 @@
+{
+  "samples": [
+    {
+      "id": "native-sonnet",
+      "normalized": {
+        "inputTokens": 1300,
+        "outputTokens": 50,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 100
+      },
+      "systemContext": 2100,
+      "contextEstimate": 2150,
+      "contextWindow": 200000,
+      "sdkLive": {
+        "inputTokens": 1300,
+        "outputTokens": 50,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 100,
+        "contextUsage": 2150,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate"
+      },
+      "finalResult": {
+        "hasResultUsage": true,
+        "inputTokens": 1300,
+        "outputTokens": 50,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 100
+      }
+    },
+    {
+      "id": "third-party-high-cache",
+      "normalized": {
+        "inputTokens": 395,
+        "outputTokens": 812,
+        "cacheReadTokens": 41344,
+        "cacheCreationTokens": 256
+      },
+      "systemContext": 41739,
+      "contextEstimate": 42551,
+      "contextWindow": 200000,
+      "sdkLive": {
+        "inputTokens": 395,
+        "outputTokens": 812,
+        "cacheReadTokens": 41344,
+        "cacheCreationTokens": 256,
+        "contextUsage": 42551,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate"
+      },
+      "finalResult": {
+        "hasResultUsage": true,
+        "inputTokens": 395,
+        "outputTokens": 812,
+        "cacheReadTokens": 41344,
+        "cacheCreationTokens": 256
+      }
+    },
+    {
+      "id": "sdk-live-context",
+      "normalized": {
+        "inputTokens": 7900,
+        "outputTokens": 2600,
+        "cacheReadTokens": 619600,
+        "cacheCreationTokens": 0
+      },
+      "systemContext": 627500,
+      "contextEstimate": 630100,
+      "contextWindow": 200000,
+      "sdkLive": {
+        "inputTokens": 7900,
+        "outputTokens": 2600,
+        "cacheReadTokens": 619600,
+        "cacheCreationTokens": 0,
+        "contextUsage": 630100,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate"
+      },
+      "finalResult": {
+        "hasResultUsage": true,
+        "inputTokens": 7900,
+        "outputTokens": 2600,
+        "cacheReadTokens": 619600,
+        "cacheCreationTokens": 0
+      }
+    },
+    {
+      "id": "final-result",
+      "normalized": {
+        "inputTokens": 43900,
+        "outputTokens": 15200,
+        "cacheReadTokens": 1422500,
+        "cacheCreationTokens": 0
+      },
+      "systemContext": 1466400,
+      "contextEstimate": 1481600,
+      "contextWindow": 200000,
+      "sdkLive": {
+        "inputTokens": 43900,
+        "outputTokens": 15200,
+        "cacheReadTokens": 1422500,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1481600,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate"
+      },
+      "finalResult": {
+        "hasResultUsage": true,
+        "inputTokens": 43900,
+        "outputTokens": 15200,
+        "cacheReadTokens": 1422500,
+        "cacheCreationTokens": 0
+      }
+    },
+    {
+      "id": "unknown-model",
+      "normalized": {
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "cacheReadTokens": 2000,
+        "cacheCreationTokens": 0
+      },
+      "systemContext": 2500,
+      "contextEstimate": 2500,
+      "contextWindow": 200000,
+      "sdkLive": {
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "cacheReadTokens": 2000,
+        "cacheCreationTokens": 0,
+        "contextUsage": 2500,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate"
+      },
+      "finalResult": {
+        "hasResultUsage": true,
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "cacheReadTokens": 2000,
+        "cacheCreationTokens": 0
+      }
+    },
+    {
+      "id": "baseline-result",
+      "normalized": {
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500
+      },
+      "systemContext": 4496,
+      "contextEstimate": 4620,
+      "contextWindow": 200000,
+      "sdkLive": {
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500,
+        "contextUsage": 4620,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate"
+      },
+      "finalResult": {
+        "hasResultUsage": true,
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500
+      }
+    },
+    {
+      "id": "missing-fields",
+      "normalized": {
+        "inputTokens": 10,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      },
+      "systemContext": 10,
+      "contextEstimate": 10,
+      "contextWindow": 200000,
+      "sdkLive": {
+        "inputTokens": 10,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 10,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate"
+      },
+      "finalResult": {
+        "hasResultUsage": true,
+        "inputTokens": 10,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      }
+    }
+  ],
+  "compactBoundary": {
+    "contextUsage": 22539,
+    "contextWindow": 200000,
+    "contextSource": "compact-boundary"
+  },
+  "transcript": {
+    "home": {
+      "input": 1772,
+      "output": 124,
+      "cacheRead": 2724,
+      "cacheCreation": 1500,
+      "dateMap": {},
+      "hasStop": false,
+      "hasUsage": true
+    },
+    "homeCost": "NaN",
+    "session": {
+      "inputTokens": 1772,
+      "outputTokens": 124,
+      "cacheReadTokens": 2724,
+      "cacheCreationTokens": 1500,
+      "contextUsage": 1840,
+      "contextWindow": 200000,
+      "contextSource": "usage-estimate",
+      "compactBoundaryContextUsage": 0,
+      "compactBoundaryContextWindow": 0,
+      "compactBoundarySampleAt": 0,
+      "costUsd": 0.0091182,
+      "durationMs": 6000
+    },
+    "turnTokensPerMessage": [
+      null,
+      null,
+      null,
+      null,
+      {
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500,
+        "durationMs": 6000,
+        "costUsd": 0
+      },
+      null
+    ],
+    "resultTurnTokens": null
+  }
+}

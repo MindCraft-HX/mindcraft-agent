@@ -111,7 +111,7 @@ test('renderer summary keys stay compatible while being selected from registrati
   }
 })
 
-test('Antigravity system import writes the declared runtime and protects the current key on redacted imports', async (t) => {
+test('Antigravity system import activates the first usable channel and preserves it on later imports', async (t) => {
   const importIpcPath = path.join(ROOT, 'packages/agent/electron/db/import/systemImportIpc.js')
   const current = {
     apiKey: 'antigravity-current-fixture',
@@ -120,6 +120,8 @@ test('Antigravity system import writes the declared runtime and protects the cur
   }
   const writes = []
   let previewProviders = []
+  let storedProviders = []
+  let storedActiveIdx = -1
   const originalLoad = Module._load
   Module._load = function (request, parent, isMain) {
     if (parent?.filename === importIpcPath) {
@@ -129,11 +131,19 @@ test('Antigravity system import writes the declared runtime and protects the cur
           previewCcSwitchFile: () => ({ ok: true, providers: previewProviders }),
           previewLocalCliConfig: () => ({ ok: false }),
           annotateConflicts: (providers) => providers,
-          commitImport: () => ({ ok: true, imported: 1, skipped: 0, providers: [], warnings: [], backupPath: '' }),
+          commitImport: (_db, { previewProviders: incoming }) => {
+            try {
+              storedProviders.push(...incoming.map(provider => ({ ...provider.config, name: provider.name, meta: provider.metadata })))
+              if (storedActiveIdx < 0) storedActiveIdx = incoming.findIndex(provider => provider.isActive)
+              return { ok: true, imported: incoming.length, skipped: 0, providers: [], warnings: [], backupPath: '' }
+            } catch (error) {
+              return { ok: false, imported: 0, skipped: 0, providers: [], warnings: [error.stack], backupPath: '' }
+            }
+          },
         }
       }
       if (request === '../index') return { getDb: async () => ({}), persistDb: async () => {} }
-      if (request === '../providerStorage') return { getProviders: () => ({ providers: [], activeIdx: -1 }) }
+      if (request === '../providerStorage') return { getProviders: () => ({ providers: storedProviders, activeIdx: storedActiveIdx }) }
     }
     return originalLoad.call(this, request, parent, isMain)
   }
@@ -146,6 +156,7 @@ test('Antigravity system import writes the declared runtime and protects the cur
   const handlers = new Map()
   registerSystemImportIpc({ handle: (channel, handler) => handlers.set(channel, handler) }, {
     userDataDir: ROOT,
+    getDb: async () => ({}),
     readAntigravityRuntime: async () => current,
     writeAntigravityRuntime: async (runtime) => { writes.push(runtime) },
   })
@@ -165,8 +176,8 @@ test('Antigravity system import writes the declared runtime and protects the cur
     filePath: 'fixture.sql',
     providers: [{ tempId: 'agy-full', action: 'add' }],
   })
-  assert.equal(fullResult.ok, true)
-  assert.equal(fullResult.details.antigravity.runtimeApplied, true)
+  assert.equal(fullResult.ok, true, (fullResult.warnings || []).join('; '))
+  assert.equal(fullResult.details.antigravity.runtimeApplied, true, `active=${storedActiveIdx}; stored=${storedProviders.length}; writes=${writes.length}; details=${JSON.stringify(fullResult.details.antigravity)}; ${(fullResult.warnings || []).join('; ')}`)
   assert.equal(writes.length, 1)
   assert.deepEqual(writes[0], {
     apiKey: 'antigravity-imported-fixture',
@@ -175,6 +186,7 @@ test('Antigravity system import writes the declared runtime and protects the cur
     thoughtLevel: 'high',
     runMode: 'plan',
     noProxy: false,
+    authMode: 'apiKey',
   })
 
   previewProviders = [{ ...imported, tempId: 'agy-redacted', config: { ...imported.config, key: '' } }]
@@ -184,7 +196,7 @@ test('Antigravity system import writes the declared runtime and protects the cur
     providers: [{ tempId: 'agy-redacted', action: 'add' }],
   })
   assert.equal(redactedResult.ok, true)
-  assert.equal(redactedResult.details.antigravity.runtimeApplied, false)
-  assert.equal(writes.length, 1, 'redacted import must not overwrite the active runtime key')
-  assert.match(redactedResult.warnings.join('\n'), /Imported Antigravity channel has no API Key \(redacted export\); the runtime channel was left unchanged/)
+  assert.equal(redactedResult.details.antigravity.runtimeApplied, true)
+  assert.equal(writes.length, 2, 'the existing active full-key channel remains authoritative')
+  assert.equal(writes[1].apiKey, 'antigravity-imported-fixture')
 })

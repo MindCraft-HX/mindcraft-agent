@@ -81,6 +81,23 @@ test('onAgentDone reason=failed pushes failure notice + toast', () => {
   assert.equal(toastEvents.length, 1)
 })
 
+test('onAgentDone reason=failed 使用 SDK result 的具体错误并提示保留上下文', () => {
+  toastEvents.length = 0
+  const { tab, stream } = createHarness()
+
+  stream.onAgentDone({
+    sessionId: 'sess-1', reason: 'failed',
+    errorInfo: { kind: 'max-turns', subtype: 'error_max_turns', numTurns: 200, message: '达到单轮执行上限（200 轮），上下文将自动延续。' },
+  })
+
+  const notice = tab.messages.find(m => m._interruptedNotice)
+  assert.ok(notice)
+  assert.ok(notice.text.includes('达到单轮执行上限（200 轮）'))
+  assert.ok(notice.text.includes('上下文将自动延续'))
+  assert.equal(toastEvents.length, 1)
+  assert.ok(toastEvents[0].message.includes('达到单轮执行上限'))
+})
+
 test('onAgentDone reason=aborted (user-initiated) stays silent — no notice, no toast', () => {
   toastEvents.length = 0
   const { tab, stream } = createHarness()

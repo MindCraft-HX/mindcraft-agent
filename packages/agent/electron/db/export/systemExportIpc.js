@@ -109,7 +109,12 @@ function registerSystemExportIpc(ipcMain, deps) {
       const now = new Date();
       const pad = (value) => String(value).padStart(2, '0');
       const defaultName = `mindcraft-providers-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.sql`;
-      const result = await dialog.showSaveDialog({
+      const e2eExportFile = process.env.MINDCRAFT_E2E_TEST
+        ? String(process.env.MINDCRAFT_E2E_EXPORT_FILE || '').trim()
+        : '';
+      const result = e2eExportFile
+        ? { canceled: false, filePath: e2eExportFile }
+        : await dialog.showSaveDialog({
         title: 'Export Provider Config',
         defaultPath: defaultName,
         filters: [

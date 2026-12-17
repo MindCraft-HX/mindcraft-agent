@@ -4,6 +4,42 @@ function normalizeOptions(options = []) {
   return options.map(option => typeof option === 'string' ? { id: option } : option)
 }
 
+/**
+ * Resolve composer choices without presenting configured/static fallbacks as runtime data.
+ * A non-empty runtime list is authoritative. Only an empty runtime list uses the active
+ * provider configuration followed by the panel's declared fallback options.
+ */
+export function resolveComposerOptions({ runtime = [], configured = [], fallback = [] } = {}) {
+  const append = (target, ids, options, allowEmpty) => {
+    for (const raw of options || []) {
+      const option = typeof raw === 'string' ? { id: raw } : raw
+      if (!option || (typeof option.id !== 'string' && typeof option.id !== 'number')) continue
+      const id = String(option.id).trim()
+      if ((!id && !allowEmpty) || ids.has(id)) continue
+      ids.add(id)
+      target.push({ ...option, id })
+    }
+  }
+
+  const runtimeOptions = []
+  append(runtimeOptions, new Set(), runtime, false)
+  if (runtimeOptions.length) return runtimeOptions
+
+  const fallbackOptions = []
+  const ids = new Set()
+  append(fallbackOptions, ids, configured, false)
+  append(fallbackOptions, ids, fallback, true)
+  return fallbackOptions
+}
+
+const CONFIGURATION_REJECTION_RE = /not[_ ]ready|preflight|cli[_ ](?:not[_ ]found|incompatible|probe[_ ]failed)|api[_ -]?key|auth|login|logged[_ ]in|oauth|endpoint|config/i
+
+/** Show setup guidance for launch/readiness failures, not for arbitrary turn errors. */
+export function isConfigurationSendRejection(rejection = {}) {
+  if (rejection.busy) return false
+  return CONFIGURATION_REJECTION_RE.test(`${rejection.reason || ''}\n${rejection.detail || ''}`)
+}
+
 function normalizeEffort(effort = {}) {
   const source = effort.source || (effort.options?.length ? 'static' : 'none')
   if (!EFFORT_SOURCES.has(source)) throw new Error(`Unknown effort source: ${source}`)
@@ -70,7 +106,7 @@ export function applyCliAgentDefaultSelections(chat, defaults = {}, {
       if (model && chat.metrics) chat.metrics = { ...chat.metrics, model }
     }
   }
-  if (sessionModel && !chat._effortExplicit) {
+  if (!chat._effortExplicit) {
     const effort = String(defaults.thoughtLevel || defaults.effort || '').trim()
     if (effort) chat.effort = effort
   }

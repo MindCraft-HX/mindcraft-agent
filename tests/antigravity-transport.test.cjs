@@ -22,7 +22,7 @@ function fakeSession() {
   }
 }
 
-function createFakeClient({ loadError = null } = {}) {
+function createFakeClient({ loadError = null, authMethods = [] } = {}) {
   class FakeClient extends EventEmitter {
     constructor() {
       super()
@@ -36,7 +36,8 @@ function createFakeClient({ loadError = null } = {}) {
       this.calls = []
       this.loadError = loadError
     }
-    async initialize() { this.calls.push(['initialize']); return { protocolVersion: 1, agentInfo: { version: '1.5.31' }, agentCapabilities: { promptCapabilities: { image: true } }, authMethods: [] } }
+    async initialize() { this.calls.push(['initialize']); return { protocolVersion: 1, agentInfo: { version: '1.5.31' }, agentCapabilities: { promptCapabilities: { image: true } }, authMethods } }
+    async authenticate(params) { this.calls.push(['authenticate', params]); return {} }
     async newSession(params) { this.calls.push(['new', params]); return this.state }
     async loadSession(params) {
       this.calls.push(['load', params])
@@ -85,6 +86,42 @@ test('transport: no ACP process is constructed before readiness; env is injected
   assert.equal(env.GEMINI_API_KEY, 'never-print')
   assert.equal(env.GOOGLE_GEMINI_BASE_URL, 'https://proxy/antigravity')
   assert.equal(env.NO_PROXY, '127.0.0.1,localhost')
+})
+
+test('transport: account env removes inherited Gemini credentials case-insensitively', () => {
+  const env = buildAntigravityAcpEnv({ authMode: 'account', apiKey: '', baseUrl: '' }, {
+    gemini_api_key: 'lowercase-secret', Google_Gemini_Base_Url: 'https://inherited.invalid', PATH: '/bin',
+  })
+  for (const key of Object.keys(env)) assert.doesNotMatch(key, /^(gemini_api_key|google_gemini_base_url)$/i)
+  assert.equal(env.PATH, '/bin')
+})
+
+test('transport: proxy environment changes invalidate the cached transport fingerprint', () => {
+  const base = { authMode: 'apiKey', apiKey: 'secret', baseUrl: 'https://proxy.invalid' }
+  const direct = new AntigravityAcpTransport({ executablePath: '/agy', runtime: { ...base, noProxy: true }, clientFactory: () => createFakeClient() })
+  const proxied = new AntigravityAcpTransport({ executablePath: '/agy', runtime: { ...base, noProxy: false }, clientFactory: () => createFakeClient() })
+  assert.notEqual(direct.fingerprint, proxied.fingerprint)
+})
+
+test('transport: fresh API-key sessions explicitly authenticate without borrowing account OAuth', async () => {
+  const authMethods = [
+    { id: 'oauth-personal', name: 'Continue with Google' },
+    { id: 'gemini-api-key', name: 'Gemini API key' },
+  ]
+  const apiClient = createFakeClient({ authMethods })
+  const apiTransport = transportWith(apiClient, {
+    runtime: { authMode: 'apiKey', apiKey: 'secret', baseUrl: 'https://proxy.invalid/antigravity' },
+  })
+  await apiTransport.start({ cwd: '/workspace', readiness: { ready: true } })
+  assert.deepEqual(apiClient.calls.slice(0, 3).map(call => call[0]), ['initialize', 'authenticate', 'new'])
+  assert.deepEqual(apiClient.calls[1][1], { methodId: 'gemini-api-key' })
+
+  const accountClient = createFakeClient({ authMethods })
+  const accountTransport = transportWith(accountClient, {
+    runtime: { authMode: 'account', apiKey: '', baseUrl: '' },
+  })
+  await accountTransport.start({ cwd: '/workspace', readiness: { ready: true } })
+  assert.equal(accountClient.calls.some(call => call[0] === 'authenticate'), false)
 })
 
 test('transport: OAuth stderr immediately terminates the process tree and blocks retry', async () => {

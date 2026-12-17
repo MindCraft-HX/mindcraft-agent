@@ -190,6 +190,11 @@ function registerCliEnvironmentIpc(ipcMain, {
 
   if (channels.selectDirectory) {
     ipcMain.handle(channels.selectDirectory, async () => {
+      // Deterministic native-picker substitution is limited to the isolated E2E mode.
+      const e2eDirectory = process.env.MINDCRAFT_E2E_TEST
+        ? String(process.env.MINDCRAFT_E2E_SELECT_DIRECTORY || '').trim()
+        : '';
+      if (e2eDirectory) return e2eDirectory;
       const result = await dialogImpl.showOpenDialog({ properties: ['openDirectory'] });
       if (result.canceled || !result.filePaths.length) return null;
       return result.filePaths[0];

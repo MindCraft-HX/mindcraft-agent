@@ -1,0 +1,438 @@
+{
+  "abort-sigint-stream.jsonl": {
+    "samples": 0,
+    "metrics": []
+  },
+  "abort-taskkill-stream.jsonl": {
+    "samples": 0,
+    "metrics": []
+  },
+  "basic-stream.jsonl": {
+    "samples": 3,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 23391,
+        "outputTokens": 40,
+        "cacheReadTokens": 23296,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 23391,
+        "outputTokens": 40,
+        "cacheReadTokens": 23296,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 23391,
+        "outputTokens": 40,
+        "cacheReadTokens": 23296,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "image-stream.jsonl": {
+    "samples": 3,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 23507,
+        "outputTokens": 97,
+        "cacheReadTokens": 23296,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 23507,
+        "outputTokens": 97,
+        "cacheReadTokens": 23296,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 23507,
+        "outputTokens": 97,
+        "cacheReadTokens": 23296,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "multiturn-difrid-stream.jsonl": {
+    "samples": 7,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 23393,
+        "outputTokens": 1546,
+        "cacheReadTokens": 23393,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 48427,
+        "outputTokens": 1676,
+        "cacheReadTokens": 46689,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 73650,
+        "outputTokens": 1757,
+        "cacheReadTokens": 71521,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 73650,
+        "outputTokens": 1757,
+        "cacheReadTokens": 71521,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 73650,
+        "outputTokens": 1757,
+        "cacheReadTokens": 71521,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 24838,
+        "outputTokens": 49,
+        "cacheReadTokens": 15616,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 24838,
+        "outputTokens": 49,
+        "cacheReadTokens": 15616,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "multiturn-samerid-stream.jsonl": {
+    "samples": 8,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 23461,
+        "outputTokens": 383,
+        "cacheReadTokens": 23296,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 47377,
+        "outputTokens": 516,
+        "cacheReadTokens": 46592,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 71668,
+        "outputTokens": 738,
+        "cacheReadTokens": 70400,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 96240,
+        "outputTokens": 814,
+        "cacheReadTokens": 94464,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 96240,
+        "outputTokens": 814,
+        "cacheReadTokens": 94464,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 96240,
+        "outputTokens": 814,
+        "cacheReadTokens": 94464,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 24182,
+        "outputTokens": 42,
+        "cacheReadTokens": 22784,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 24182,
+        "outputTokens": 42,
+        "cacheReadTokens": 22784,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "official-basic-stream.jsonl": {
+    "samples": 3,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 24745,
+        "outputTokens": 291,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 24745,
+        "outputTokens": 291,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 24745,
+        "outputTokens": 291,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "official-noy-stream.jsonl": {
+    "samples": 6,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 24731,
+        "outputTokens": 324,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 50003,
+        "outputTokens": 381,
+        "cacheReadTokens": 24576,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 76234,
+        "outputTokens": 858,
+        "cacheReadTokens": 49152,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 103137,
+        "outputTokens": 1310,
+        "cacheReadTokens": 74752,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 103137,
+        "outputTokens": 1310,
+        "cacheReadTokens": 74752,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 103137,
+        "outputTokens": 1310,
+        "cacheReadTokens": 74752,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "official-resume-stream.jsonl": {
+    "samples": 3,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 25057,
+        "outputTokens": 124,
+        "cacheReadTokens": 24576,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 25057,
+        "outputTokens": 124,
+        "cacheReadTokens": 24576,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 49802,
+        "outputTokens": 415,
+        "cacheReadTokens": 24576,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "official-toolcall-stream.jsonl": {
+    "samples": 5,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 24739,
+        "outputTokens": 150,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 49661,
+        "outputTokens": 177,
+        "cacheReadTokens": 24576,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 74658,
+        "outputTokens": 197,
+        "cacheReadTokens": 49152,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 74658,
+        "outputTokens": 197,
+        "cacheReadTokens": 49152,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 74658,
+        "outputTokens": 197,
+        "cacheReadTokens": 49152,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "resume-stream.jsonl": {
+    "samples": 3,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 23467,
+        "outputTokens": 71,
+        "cacheReadTokens": 23296,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 23467,
+        "outputTokens": 71,
+        "cacheReadTokens": 23296,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 46858,
+        "outputTokens": 111,
+        "cacheReadTokens": 46592,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "stdin-multi.jsonl": {
+    "samples": 0,
+    "metrics": []
+  },
+  "toolcall-noy-stream.jsonl": {
+    "samples": 4,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 23399,
+        "outputTokens": 93,
+        "cacheReadTokens": 23296,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 47100,
+        "outputTokens": 280,
+        "cacheReadTokens": 46592,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 47100,
+        "outputTokens": 280,
+        "cacheReadTokens": 46592,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 47100,
+        "outputTokens": 280,
+        "cacheReadTokens": 46592,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "toolcall-y-stream.jsonl": {
+    "samples": 5,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 23402,
+        "outputTokens": 148,
+        "cacheReadTokens": 23296,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 46999,
+        "outputTokens": 211,
+        "cacheReadTokens": 46592,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "stage",
+        "inputTokens": 70721,
+        "outputTokens": 257,
+        "cacheReadTokens": 70144,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 70721,
+        "outputTokens": 257,
+        "cacheReadTokens": 70144,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 70721,
+        "outputTokens": 257,
+        "cacheReadTokens": 70144,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "unauth-stream-json.jsonl": {
+    "samples": 2,
+    "metrics": [
+      {
+        "kind": "snapshot",
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      }
+    ]
+  }
+}

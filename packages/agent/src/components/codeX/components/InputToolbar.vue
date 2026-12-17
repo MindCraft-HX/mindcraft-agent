@@ -5,7 +5,7 @@
         type="button"
         class="toolbar-btn"
         :disabled="disabled"
-        title="添加本地文件或图片"
+        :title="$t('agent.selectFile')"
         @click="$emit('addFile')"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -16,7 +16,7 @@
         type="button"
         class="toolbar-btn"
         :disabled="disabled"
-        title="引用文件 @"
+        :title="$t('agent.refFile')"
         @click="$emit('triggerMention')"
       >
         <span class="toolbar-char">@</span>
@@ -25,7 +25,7 @@
         type="button"
         class="toolbar-btn"
         :disabled="disabled"
-        title="命令 /"
+        :title="$t('agent.command')"
         @click="$emit('triggerSlash')"
       >
         <span class="toolbar-char">/</span>
@@ -34,7 +34,7 @@
         type="button"
         class="toolbar-btn plugins-btn"
         :disabled="disabled"
-        title="插件管理"
+        :title="$t('agent.plugins')"
         @click="$emit('openPlugins')"
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -48,7 +48,7 @@
         type="button"
         class="toolbar-btn skills-btn"
         :disabled="disabled"
-        title="技能管理"
+        :title="$t('agent.skills')"
         @click="$emit('openSkills')"
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -81,7 +81,7 @@
     </div>
     <div class="toolbar-right">
       <!-- 网络访问开关 -->
-      <label class="toggle-row" title="允许 Codex 访问网络">
+      <label class="toggle-row" :title="$t('settings.allowNetwork')">
         <span class="toggle-label">🌐</span>
         <span class="toggle-text">{{ $t('agent.networkAccess') }}</span>
         <button
@@ -94,22 +94,26 @@
           <span class="mini-toggle-knob"></span>
         </button>
       </label>
-      <!-- sandbox 文件权限 -->
+      <!-- sandbox 文件权限：设置里只开放两档；workspace-write 仍可能来自旧值迁移（ask）或主进程兜底，
+           此时如实显示当前生效的真实档位，切到其它档后不再出现在可选项里 -->
       <select
         :value="sandboxMode"
         class="mode-select"
-        title="文件访问权限"
+        :title="$t('agent.fileAccess')"
+        :aria-label="$t('agent.fileAccess')"
         :disabled="disabled"
         @change="$emit('update:sandboxMode', $event.target.value)"
       >
         <option value="read-only">{{ $t('settings.sandbox.readOnlyShort') }}</option>
+        <option v-if="sandboxMode === 'workspace-write'" value="workspace-write">{{ $t('settings.sandbox.workspaceWriteShort') }}</option>
         <option value="danger-full-access">{{ $t('settings.sandbox.fullAccessShort') }}</option>
       </select>
       <!-- 网页搜索模式 -->
       <select
         :value="webSearch"
         class="mode-select"
-        title="网页搜索模式"
+        :title="$t('agent.webSearchMode')"
+        :aria-label="$t('agent.webSearchMode')"
         :disabled="disabled"
         @change="$emit('update:webSearch', $event.target.value)"
       >
@@ -151,7 +155,10 @@ defineEmits(['addFile', 'triggerMention', 'triggerSlash', 'update:networkAccess'
 .toolbar-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .toolbar-btn {
@@ -258,21 +265,29 @@ defineEmits(['addFile', 'triggerMention', 'triggerSlash', 'update:networkAccess'
   cursor: not-allowed;
 }
 
+/* 网络开关：图标、文字、开关在同一条 24px 高的中线上 */
 .toggle-row {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
+  height: 24px;
   cursor: pointer;
   user-select: none;
+  flex-shrink: 0;
 }
 .toggle-label {
+  display: inline-flex;
+  align-items: center;
   font-size: 11px;
   line-height: 1;
 }
 .toggle-text {
-  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
   color: var(--cc-text-secondary);
   line-height: 1;
+  white-space: nowrap;
 }
 
 .mini-toggle {
@@ -310,23 +325,28 @@ defineEmits(['addFile', 'triggerMention', 'triggerSlash', 'update:networkAccess'
   transform: translateX(12px);
 }
 
-/* sandbox / 搜索模式下拉 */
+/* sandbox / 搜索模式下拉：与 Claude Code 工具栏同规格（高 24、圆角 5、11px、自绘箭头） */
 .mode-select {
-  height: 22px;
-  min-width: 72px;
+  height: 24px;
+  min-width: 96px;
+  max-width: 220px;
   border-radius: 5px;
   border: 1px solid var(--cc-border-strong);
   background: var(--cc-bg-secondary);
   color: var(--cc-text-secondary);
-  font-size: 10px;
-  padding: 0 18px 0 6px;
+  font-size: 11px;
+  font-family: inherit;
+  padding: 0 24px 0 8px;
   outline: none;
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   background-image: linear-gradient(45deg, transparent 50%, var(--cc-text-dim) 50%), linear-gradient(135deg, var(--cc-text-dim) 50%, transparent 50%);
-  background-position: calc(100% - 8px) calc(50% - 1px), calc(100% - 4px) calc(50% - 1px);
+  background-position: calc(100% - 11px) calc(50% - 1px), calc(100% - 7px) calc(50% - 1px);
   background-size: 4px 4px, 4px 4px;
   background-repeat: no-repeat;
   flex-shrink: 0;

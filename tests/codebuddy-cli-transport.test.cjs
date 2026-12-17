@@ -60,6 +60,13 @@ test('readonly mode omits -y (A.4 decision: two-tier run_mode)', () => {
   assert.ok(!args.includes('-y'))
 })
 
+test('CLI effort is passed only for supported levels and CLI capability', () => {
+  const args = buildCodebuddyCliArgs({ effort: 'max', capabilities: { effort: true } })
+  assert.equal(args[args.indexOf('--effort') + 1], 'max')
+  assert.equal(buildCodebuddyCliArgs({ effort: 'invalid', capabilities: { effort: true } }).includes('--effort'), false)
+  assert.equal(buildCodebuddyCliArgs({ effort: 'high', capabilities: { effort: false } }).includes('--effort'), false)
+})
+
 test('prompt is never a positional argument (stdin transport, avoids argv length limits)', () => {
   const args = buildCodebuddyCliArgs({ model: 'm1' })
   // 无位置参数：prompt 走 stdin（P0 实测 -p 无参数时从 stdin 读取）
@@ -99,6 +106,29 @@ test('transport spawns via cmd.exe shim on win32 and injects env-var auth (A.7)'
   await waitFor(() => seen.length === 2)
   // session 绑定从 system/init 回读（resume 续轮的 key）
   assert.equal(thread.id, 'cb-1')
+  child.emit('exit', 0, null)
+  await consume
+})
+
+test('account transport removes inherited API credentials case-insensitively', async () => {
+  let spawned = null
+  const child = makeFakeChild()
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy', apiKey: '', baseUrl: '',
+    env: {
+      codebuddy_api_key: 'lowercase-secret', CodeBuddy_Base_Url: 'https://inherited.invalid',
+      PATH: 'preserved',
+    },
+    spawnImpl(command, args, options) { spawned = { command, args, options }; return child },
+    platform: 'linux',
+  })
+  const { events } = await client.startThread().runStreamed('hello')
+  const consume = (async () => { for await (const _event of events) {} })()
+  for (const key of Object.keys(spawned.options.env)) {
+    assert.doesNotMatch(key, /^codebuddy_(api_key|base_url)$/i)
+  }
+  assert.equal(spawned.options.env.PATH, 'preserved')
+  child.stdout.end('{"type":"result","subtype":"success","is_error":false}\n')
   child.emit('exit', 0, null)
   await consume
 })

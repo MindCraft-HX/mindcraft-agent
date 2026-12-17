@@ -26,11 +26,13 @@ function profileWith(effort) {
   })
 }
 
-test('WorkBuddy declares its real two run modes and no effort selector', () => {
+test('WorkBuddy declares its real two run modes and static effort selector', () => {
   assert.deepEqual(codeBuddyPanelProfile.runModes.map(mode => mode.id), ['readonly', 'auto'])
   assert.equal(codeBuddyPanelProfile.defaultRunMode, 'readonly')
-  assert.equal(codeBuddyPanelProfile.effort.source, 'none')
-  assert.deepEqual(resolveEffortOptions(codeBuddyPanelProfile), [])
+  assert.equal(codeBuddyPanelProfile.effort.source, 'static')
+  assert.equal(codeBuddyPanelProfile.effort.default, 'medium')
+  assert.deepEqual(resolveEffortOptions(codeBuddyPanelProfile).map(option => option.id),
+    ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
   assert.equal(resolveRunMode(codeBuddyPanelProfile, 'invalid').id, 'readonly')
   assert.equal(runModeQueryValue(codeBuddyPanelProfile, 'auto'), 'auto')
   assert.equal(codeBuddyPanelProfile.runtimeField, '_codebuddyRuntimeState')

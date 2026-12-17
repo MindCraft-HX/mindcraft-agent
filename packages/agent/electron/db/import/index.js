@@ -16,6 +16,7 @@ const { parseCcSwitchExport, mapCcSwitchRow } = require('./ccSwitch');
 const providerDao = require('../dao/providers');
 const importRunsDao = require('../dao/importRuns');
 const { backupDb } = require('../backup');
+const { restoreSecrets } = require('../../shared/providerChannelHandlers');
 
 // ---------------------------------------------------------------------------
 // Preview
@@ -346,7 +347,9 @@ function commitImport(db, {
           d.action === 'overwrite' && existingForOverwrite ? existingForOverwrite.config || {} : {},
           preview.config || {},
         )
-      : preview.config || {};
+      : (d.action === 'overwrite' && existingForOverwrite
+          ? restoreSecrets(preview.config || {}, existingForOverwrite.config || {})
+          : preview.config || {});
 
     toUpsert.push({
       id: providerId,
@@ -408,7 +411,8 @@ function commitImport(db, {
     });
   }
 
-  // Ensure at most one active provider per agent_type after batch import
+  // Ensure at most one active provider per agent_type after batch import.
+  // Overwriting the active row must not silently clear its active marker.
   if (db && activeFound) {
     const activeProvider = toUpsert.find((p) => p.isActive);
     if (activeProvider) {
@@ -417,6 +421,9 @@ function commitImport(db, {
         providerDao.setActiveProvider(db, activeProvider.agentType || agentType, activeId);
       }
     }
+  } else if (db) {
+    const existingActive = (existingProviders || []).find(provider => provider?.isActive && provider.id);
+    if (existingActive) providerDao.setActiveProvider(db, agentType, existingActive.id);
   }
 
   // Build the new merged provider list for legacy projection

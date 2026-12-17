@@ -896,7 +896,11 @@ function closeSettings() {
   cursor: pointer;
 }
 .env-path-btn:hover { color: var(--cc-text); border-color: var(--cc-text-dim); }
-.env-path-btn.save { color: var(--cc-info); border-color: var(--cc-info); }
+/* 保存：与 Antigravity / WorkBuddy 的同名按钮、以及 Claude Code 的“自动压缩窗口 · 保存”一致，用主题色实心 */
+.env-path-btn.save { border-color: var(--cc-primary); background: var(--cc-primary); color: var(--cc-btn-primary-text); }
+.env-path-btn.save:hover:not(:disabled) { border-color: var(--cc-primary-hover); background: var(--cc-primary-hover); color: var(--cc-btn-primary-text); }
+.env-path-btn.cw-save { border-color: var(--cc-primary); background: var(--cc-primary); color: var(--cc-btn-primary-text); }
+.env-path-btn.cw-save:hover:not(:disabled) { border-color: var(--cc-primary-hover); background: var(--cc-primary-hover); color: var(--cc-btn-primary-text); }
 .env-item {
   display: flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 4px;
   &.ok { color: var(--cc-success); background: var(--cc-success-bg); }
@@ -1007,13 +1011,16 @@ function closeSettings() {
   border-radius: 3px; background: var(--cc-primary-bg); border: 1px solid var(--cc-primary-border);
   display: flex; align-items: center;
 }
-.sp-item-actions { display: flex; gap: 2px; flex-shrink: 0; }
+/* 与 Claude Code 一致：操作多时在卡片内自动换行 */
+.sp-item-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; flex-shrink: 0; }
+/* 渠道行操作：四家统一的“芯片”按钮（与 Claude Code / Antigravity / WorkBuddy 的同名规则保持一致） */
 .sp-item-btn {
-  height: 20px; border-radius: 3px; border: none; background: transparent;
-  color: var(--cc-text-dim); cursor: pointer; display: flex; align-items: center; gap: 2px;
-  padding: 0 4px; font-size: 10px;
+  height: 24px; border-radius: 5px; border: 1px solid transparent; background: transparent;
+  color: var(--cc-text-secondary); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  padding: 0 8px; font-size: 12px; line-height: 1; white-space: nowrap;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
-.sp-item-btn:hover:not(:disabled) { background: var(--cc-bg-hover); color: var(--cc-text-secondary); }
+.sp-item-btn:hover:not(:disabled) { background: var(--cc-bg-hover); border-color: var(--cc-border); color: var(--cc-text); }
 .sp-item-btn.edit:hover:not(:disabled) { color: var(--cc-primary); }
 .sp-item-btn.use:hover:not(:disabled) { color: var(--cc-info); }
 .sp-item-btn.del:hover:not(:disabled) { color: var(--cc-error); }

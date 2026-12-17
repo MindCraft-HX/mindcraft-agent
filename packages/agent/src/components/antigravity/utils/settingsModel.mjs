@@ -1,11 +1,4 @@
-export const DEFAULT_ANTIGRAVITY_PROXY_URL = 'https://api.mindcraft.com.cn/antigravity'
-export const DEFAULT_AI_STUDIO_URL = 'https://generativelanguage.googleapis.com'
-
-export function detectAntigravityAuthMethod(config = {}) {
-  return String(config.baseUrl || '').replace(/\/+$/, '') === DEFAULT_AI_STUDIO_URL
-    ? 'aistudio'
-    : 'proxy'
-}
+export const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com'
 
 export function buildAntigravityConfigPatch(form = {}) {
   const patch = {

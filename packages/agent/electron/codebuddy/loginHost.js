@@ -276,15 +276,13 @@ async function probeCodebuddyLoginChannel({
   const { spawn } = require('child_process');
   const readline = require('readline');
   const { isWindowsCommandShim } = require('./cliTransport');
+  const { setEnvironmentKey } = require('../shared/envCredentials');
   const spawnFn = spawnImpl || spawn;
   const useShim = isWindowsCommandShim(executablePath, platform);
   const command = useShim ? 'cmd.exe' : executablePath;
   const args = useShim ? ['/c', executablePath, '-p', '--output-format', 'stream-json'] : ['-p', '--output-format', 'stream-json'];
-  const probeEnv = { ...env };
-  if (apiKey) probeEnv.CODEBUDDY_API_KEY = apiKey;
-  else delete probeEnv.CODEBUDDY_API_KEY;
-  if (baseUrl) probeEnv.CODEBUDDY_BASE_URL = baseUrl;
-  else delete probeEnv.CODEBUDDY_BASE_URL;
+  let probeEnv = setEnvironmentKey({ ...env }, 'CODEBUDDY_API_KEY', apiKey);
+  probeEnv = setEnvironmentKey(probeEnv, 'CODEBUDDY_BASE_URL', baseUrl);
 
   return new Promise(resolve => {
     let settled = false;

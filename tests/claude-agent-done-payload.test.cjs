@@ -78,7 +78,13 @@ function runDonePayloadFallbackPathTest() {
 
   assert.equal(payload.sessionId, 'sess-2')
   assert.equal(payload.cliSessionId, '11111111-1111-1111-1111-111111111111')
-  assert.equal(payload.filePath, 'C:\\Users\\hanso\\.claude\\projects\\D--repo-demo\\11111111-1111-1111-1111-111111111111.jsonl')
+  // 回退路径 = 当前用户目录下的官方 projects 目录，不依赖某一台机器的用户名。
+  const fileName = '11111111-1111-1111-1111-111111111111.jsonl'
+  assert.equal(payload.filePath, path.join(__test__.getClaudeProjectsRootDir('D:/repo/demo'), fileName))
+  assert.equal(path.dirname(payload.filePath), path.join(os.homedir(), '.claude', 'projects', path.basename(path.dirname(payload.filePath))))
+  if (process.platform === 'win32') {
+    assert.equal(payload.filePath, path.join(os.homedir(), '.claude', 'projects', 'D--repo-demo', fileName))
+  }
   assert.equal(payload.reason, 'completed')
 }
 
@@ -93,6 +99,21 @@ function runDonePayloadExplicitReasonTest() {
     cliSessionId: '',
     filePath: '',
     reason: 'aborted',
+  })
+}
+
+function runDonePayloadErrorInfoTest() {
+  const errorInfo = {
+    kind: 'max-turns',
+    subtype: 'error_max_turns',
+    numTurns: 200,
+    message: '达到单轮执行上限',
+  }
+  const payload = __test__.buildClaudeAgentDonePayload({
+    sessionId: 'sess-error', reason: 'failed', errorInfo,
+  })
+  assert.deepEqual(payload, {
+    sessionId: 'sess-error', cliSessionId: '', filePath: '', reason: 'failed', errorInfo,
   })
 }
 
@@ -424,6 +445,7 @@ async function run() {
   runScanSummaryKeepsOnlyActiveClaudeHeadTest()
   runDonePayloadFallbackPathTest()
   runDonePayloadExplicitReasonTest()
+  runDonePayloadErrorInfoTest()
   runDoneReasonResolutionTest()
   runDoneReasonFinalizationTest()
   runJsonlIntegrityFileTest()

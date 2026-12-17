@@ -23,7 +23,7 @@ const {
   buildProviderSqlExport,
   buildCodebuddyProviderInsert,
 } = require('../packages/agent/electron/db/export/providerSql');
-const { parseCcSwitchExport, mapCcSwitchRow } = require('../packages/agent/electron/db/import/ccSwitch');
+const { parseCcSwitchExport, mapCcSwitchRow, parseInsertLine, unescapeSqlValue } = require('../packages/agent/electron/db/import/ccSwitch');
 const { commitImport } = require('../packages/agent/electron/db/import/index');
 const { getProviders } = require('../packages/agent/electron/db/providerStorage');
 
@@ -40,6 +40,45 @@ const LEGACY_PROVIDER = {
   permissionMode: 'auto',
   website: 'https://bigmodel.example',
   note: "it's a note with a quote",
+};
+const MODEL_SECRET = 'sk-model-fixture-not-a-real-secret';
+const LATEST_WORKBUDDY_SETTINGS = {
+  vendor: 'Fixture Vendor',
+  url: 'https://workbuddy.example/v1/chat/completions',
+  apiKey: FAKE_KEY,
+  api: 'openai-completions',
+  models: [
+    {
+      id: 'fixture-reasoner', name: 'Fixture Reasoner', maxInputTokens: 200000, maxOutputTokens: 16384,
+      supportsToolCall: true, supportsImages: true, supportsReasoning: true,
+      reasoning: {
+        supportedEfforts: ['low', 'high', 'xhigh'], defaultEffort: 'high', canDisableThinking: false,
+        futureReasoningField: 'keep',
+      },
+      thinkingLevelMap: { off: null, low: 'low', high: 'high', xhigh: 'max' },
+      futureModelField: { keep: true },
+    },
+    { id: 'fixture-secondary', apiKey: MODEL_SECRET, vendor: 'Override Vendor', futureOverride: 42 },
+  ],
+  futureRootField: { keep: 'root' },
+};
+const LATEST_WORKBUDDY_PROVIDER = {
+  name: 'Latest WorkBuddy',
+  key: FAKE_KEY,
+  url: LATEST_WORKBUDDY_SETTINGS.url,
+  model: 'fixture-reasoner',
+  permissionMode: 'auto',
+  effort: 'xhigh',
+  authMode: 'apiKey',
+  settingsConfig: LATEST_WORKBUDDY_SETTINGS,
+  models: LATEST_WORKBUDDY_SETTINGS.models,
+  website: 'https://workbuddy.example',
+  note: 'latest fixture',
+  meta: {
+    authBinding: { source: 'managed_account', authProvider: 'future_auth', accountId: 'fixture-account' },
+    futureMetaField: { keep: true },
+    mindcraft: { permissionMode: 'auto', effort: 'xhigh', authMode: 'apiKey', futurePreference: 'keep' },
+  },
 };
 
 let SQL = null;
@@ -66,11 +105,16 @@ function parseWithTempIds(sqlText) {
   return parsed.providers.map((p, i) => ({ ...p, tempId: `t-${i}` }));
 }
 
+function readInsertRow(sql) {
+  const parsed = parseInsertLine(sql);
+  return Object.fromEntries(parsed.columns.map((column, index) => [column, unescapeSqlValue(parsed.rawValues[index])]));
+}
+
 // ---------------------------------------------------------------------------
 // A. 纯函数层
 // ---------------------------------------------------------------------------
 
-test('mapCcSwitchRow accepts app_type=codebuddy (no longer unsupported)', () => {
+test('mapCcSwitchRow accepts legacy app_type=codebuddy through the WorkBuddy alias', () => {
   const row = {
     id: 'row-1',
     app_type: 'codebuddy',
@@ -84,6 +128,11 @@ test('mapCcSwitchRow accepts app_type=codebuddy (no longer unsupported)', () => 
   assert.equal(mapped.agentType, 'codebuddy');
   assert.equal(mapped.config.key, FAKE_KEY);
   assert.equal(mapped.config.permissionMode, 'auto');
+  assert.equal(mapped.config.ccSwitchAppType, 'codebuddy');
+  assert.equal(mapped.config.settingsConfig.apiKey, FAKE_KEY);
+  assert.equal(mapped.config.settingsConfig.url, 'https://x/api/chat/completions');
+  assert.equal(Object.hasOwn(mapped.config.settingsConfig, 'permissionMode'), false);
+  assert.equal(mapped.metadata.mindcraft.permissionMode, 'auto');
   assert.equal(mapped.metadata.website, 'https://w');
   assert.equal(mapped.metadata.note, 'n');
 });
@@ -97,12 +146,15 @@ test('codebuddy INSERT round-trips through the CC Switch SQL parser', () => {
   const p = parsed.providers[0];
   assert.equal(p.agentType, 'codebuddy');
   assert.equal(p.name, 'GLM Coding');
-  assert.deepEqual(p.config, {
-    key: FAKE_KEY,
-    url: 'https://open.bigmodel.example/api/v1',
-    model: 'GLM-5.3',
-    permissionMode: 'auto',
-  });
+  assert.equal(p.config.key, FAKE_KEY);
+  assert.equal(p.config.url, 'https://open.bigmodel.example/api/v1/chat/completions');
+  assert.equal(p.config.model, 'GLM-5.3');
+  assert.equal(p.config.permissionMode, 'auto');
+  assert.equal(p.config.ccSwitchAppType, 'workbuddy');
+  assert.equal(p.config.settingsConfig.vendor, '');
+  assert.equal(p.config.settingsConfig.apiKey, FAKE_KEY);
+  assert.equal(p.config.settingsConfig.api, 'openai-completions');
+  assert.deepEqual(p.config.settingsConfig.models, [{ id: 'GLM-5.3' }]);
   assert.equal(p.metadata.website, 'https://bigmodel.example');
   assert.equal(p.metadata.note, "it's a note with a quote");
   assert.equal(p.isActive, false);
@@ -144,9 +196,11 @@ test('redacted export (includeSecrets=false) leaves codebuddy key empty', () => 
   const parsed = parseCcSwitchExport(sql);
   assert.equal(parsed.providers.length, 1);
   assert.equal(parsed.providers[0].config.key, '');
+  assert.equal(parsed.providers[0].config.settingsConfig.apiKey, '');
   // 其余字段不受脱敏影响
-  assert.equal(parsed.providers[0].config.url, 'https://open.bigmodel.example/api/v1');
+  assert.equal(parsed.providers[0].config.url, 'https://open.bigmodel.example/api/v1/chat/completions');
   assert.equal(parsed.providers[0].config.model, 'GLM-5.3');
+  assert.deepEqual(parsed.providers[0].config.models, [{ id: 'GLM-5.3' }]);
 });
 
 test('secret value appears exactly once in the export SQL (no new plaintext path)', () => {
@@ -173,6 +227,81 @@ test('unknown permissionMode falls back to readonly on export', () => {
   );
   const parsed = parseCcSwitchExport(insert);
   assert.equal(parsed.providers[0].config.permissionMode, 'readonly');
+});
+
+test('latest WorkBuddy fixture round-trips every model/meta field and redacts nested API keys', () => {
+  const insert = buildCodebuddyProviderInsert(LATEST_WORKBUDDY_PROVIDER, 0);
+  const rawRow = readInsertRow(insert);
+  assert.equal(rawRow.app_type, 'workbuddy');
+  assert.deepEqual(JSON.parse(rawRow.settings_config), LATEST_WORKBUDDY_SETTINGS);
+  assert.equal(JSON.parse(rawRow.meta).mindcraft.effort, 'xhigh');
+  assert.match(insert, /'workbuddy'/);
+  const parsed = parseCcSwitchExport(insert);
+  assert.equal(parsed.warnings.length, 0);
+  const provider = parsed.providers[0];
+  assert.equal(provider.agentType, 'codebuddy');
+  assert.equal(provider.config.ccSwitchAppType, 'workbuddy');
+  assert.equal(provider.config.key, FAKE_KEY);
+  assert.equal(provider.config.model, 'fixture-reasoner');
+  assert.equal(provider.config.effort, 'xhigh');
+  assert.equal(provider.config.authMode, 'apiKey');
+  assert.deepEqual(provider.config.settingsConfig, LATEST_WORKBUDDY_SETTINGS);
+  assert.deepEqual(provider.config.models, LATEST_WORKBUDDY_SETTINGS.models);
+  assert.deepEqual(provider.metadata.authBinding, LATEST_WORKBUDDY_PROVIDER.meta.authBinding);
+  assert.deepEqual(provider.metadata.futureMetaField, { keep: true });
+  assert.equal(provider.metadata.mindcraft.effort, 'xhigh');
+  assert.equal(provider.metadata.mindcraft.futurePreference, 'keep');
+  assert.equal(Object.hasOwn(provider.config.settingsConfig, 'permissionMode'), false);
+  assert.equal(Object.hasOwn(provider.config.settingsConfig, 'effort'), false);
+
+  const redactedSql = buildCodebuddyProviderInsert(LATEST_WORKBUDDY_PROVIDER, 0, { includeSecrets: false });
+  assert.equal(redactedSql.includes(FAKE_KEY), false);
+  assert.equal(redactedSql.includes(MODEL_SECRET), false);
+  const redacted = parseCcSwitchExport(redactedSql).providers[0];
+  assert.equal(redacted.config.settingsConfig.apiKey, '');
+  assert.equal(redacted.config.settingsConfig.models[1].apiKey, '');
+  assert.equal(redacted.config.settingsConfig.models[1].futureOverride, 42);
+  assert.deepEqual(redacted.config.settingsConfig.futureRootField, { keep: 'root' });
+  assert.equal(redacted.config.effort, 'xhigh');
+  assert.equal(redacted.config.permissionMode, 'auto');
+});
+
+test('direct CodeBuddy settings retain their model id, appType and unknown fields on re-export', () => {
+  const directSettings = {
+    name: 'DeepSeek Chat', vendor: 'DeepSeek', url: 'https://api.deepseek.example/v1/chat/completions',
+    apiKey: FAKE_KEY, api: 'openai-completions', maxInputTokens: 128000, maxOutputTokens: 8192,
+    supportsToolCall: true, supportsImages: false, supportsReasoning: true,
+    reasoning: { supportedEfforts: ['high'], defaultEffort: 'high', canDisableThinking: true },
+    thinkingLevelMap: { off: null, high: 'high' }, futureDirectField: { keep: true },
+  };
+  const mapped = mapCcSwitchRow({
+    id: 'deepseek-chat', app_type: 'codebuddy', name: 'Direct CodeBuddy',
+    settings_config: directSettings, meta: { futureMeta: 'keep' }, is_current: 0,
+  });
+  assert.equal(mapped.config.model, 'deepseek-chat');
+  assert.equal(mapped.config.ccSwitchAppType, 'codebuddy');
+  assert.equal(mapped.config.models[0].futureDirectField.keep, true);
+  const sql = buildCodebuddyProviderInsert({ ...mapped.config, name: mapped.name, meta: mapped.metadata }, 0);
+  assert.match(sql, /VALUES \('deepseek-chat', 'codebuddy'/);
+  const roundTrip = parseCcSwitchExport(sql).providers[0];
+  assert.equal(roundTrip.config.ccSwitchAppType, 'codebuddy');
+  assert.equal(roundTrip.config.model, 'deepseek-chat');
+  assert.equal(roundTrip.config.settingsConfig.maxInputTokens, 128000);
+  assert.deepEqual(roundTrip.config.settingsConfig.futureDirectField, { keep: true });
+  assert.equal(Object.hasOwn(roundTrip.config.settingsConfig, 'models'), false);
+  assert.equal(roundTrip.metadata.futureMeta, 'keep');
+});
+
+test('official agy/workbuddy account cards are skipped with a warning instead of fabricated API providers', () => {
+  for (const appType of ['agy', 'workbuddy']) {
+    const mapped = mapCcSwitchRow({
+      id: `${appType}-official`, app_type: appType, name: 'Official Account', category: 'official',
+      settings_config: {}, meta: { authBinding: { accountId: 'must-not-be-faked' } }, is_current: 1,
+    });
+    assert.equal(mapped.__skipped, true);
+    assert.match(mapped.reason, /official account provider/);
+    assert.match(mapped.reason, /managed account login/);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -208,9 +337,13 @@ test('full DB roundtrip: export SQL → parse → commitImport → getProviders'
     const p = stored.providers[0];
     assert.equal(p.name, 'GLM Coding');
     assert.equal(p.key, FAKE_KEY);
-    assert.equal(p.url, 'https://open.bigmodel.example/api/v1');
+    assert.equal(p.url, 'https://open.bigmodel.example/api/v1/chat/completions');
     assert.equal(p.model, 'GLM-5.3');
     assert.equal(p.permissionMode, 'auto');
+    assert.equal(p.ccSwitchAppType, 'workbuddy');
+    assert.deepEqual(p.models, [{ id: 'GLM-5.3' }]);
+    assert.equal(p.settingsConfig.apiKey, FAKE_KEY);
+    assert.equal(p.settingsConfig.api, 'openai-completions');
     assert.equal(p.website, 'https://bigmodel.example');
     assert.equal(p.note, "it's a note with a quote");
     assert.equal(stored.activeIdx, -1, 'imported providers never auto-activate');
@@ -307,7 +440,7 @@ test('import IPC dispatches codebuddy decisions and reports them in details', ()
   assert.equal(typeof hook.toExistingConfig, 'function');
   assert.equal(typeof hook.toRuntime, 'function');
   assert.deepEqual(hook.toRuntime({ key: 'k', url: 'u', model: 'm', permissionMode: 'auto' }), {
-    apiKey: 'k', baseUrl: 'u', model: 'm', permissionMode: 'auto',
+    apiKey: 'k', baseUrl: 'u', model: 'm', permissionMode: 'auto', effort: '', authMode: 'apiKey',
   });
 });
 
@@ -470,18 +603,24 @@ test('C6 runtime → export: no SQLite row + a runtime channel exports one synth
     assert.equal(cb.length, 1);
     // 品牌更名后新导出写 WorkBuddy（更名前的文件写的是 CodeBuddy，见下方兼容用例）
     assert.equal(cb[0].name, 'WorkBuddy');
-    assert.deepEqual(cb[0].config, {
-      key: FAKE_KEY, url: 'https://runtime.example/v1', model: 'GLM-5.3', permissionMode: 'auto',
-    });
+    assert.equal(cb[0].config.key, FAKE_KEY);
+    assert.equal(cb[0].config.url, 'https://runtime.example/v1/chat/completions');
+    assert.equal(cb[0].config.model, 'GLM-5.3');
+    assert.equal(cb[0].config.permissionMode, 'auto');
+    assert.equal(cb[0].config.settingsConfig.apiKey, FAKE_KEY);
+    assert.deepEqual(cb[0].config.settingsConfig.models, [{ id: 'GLM-5.3' }]);
 
     // 脱敏导出：key 清空，其余字段保留，密钥不出现在文件里
     const redacted = await handlers[CORE_CHANNELS.CONFIG_EXPORT_SAVE]({}, { includeSecrets: false });
     assert.equal(redacted.ok, true, redacted.error);
     const sql = fs.readFileSync(target, 'utf8');
     assert.equal(sql.includes(FAKE_KEY), false, '脱敏导出不得带出密钥');
-    assert.deepEqual(parseCcSwitchExport(sql).providers[0].config, {
-      key: '', url: 'https://runtime.example/v1', model: 'GLM-5.3', permissionMode: 'auto',
-    });
+    const redactedProvider = parseCcSwitchExport(sql).providers[0];
+    assert.equal(redactedProvider.config.key, '');
+    assert.equal(redactedProvider.config.url, 'https://runtime.example/v1/chat/completions');
+    assert.equal(redactedProvider.config.model, 'GLM-5.3');
+    assert.equal(redactedProvider.config.permissionMode, 'auto');
+    assert.equal(redactedProvider.config.settingsConfig.apiKey, '');
   } finally {
     db.close();
   }
@@ -587,10 +726,82 @@ test('品牌更名兼容：更名前导出的文件（codebuddy 行显示名为 
       assert.equal(result.details.codebuddy.runtimeApplied, true);
       // 显示名原样保留（不改写用户数据里的标签）
       assert.ok(getProviders(db, 'codebuddy').providers.some((p) => p.name === legacyName));
-      // 该渠道写入运行时并生效
-      assert.equal(writes[writes.length - 1].baseUrl, `https://${legacyName.toLowerCase()}.example/v1`);
+      // 第一次导入激活 CodeBuddy；后续导入不再抢占已有 active。
+      assert.equal(writes[writes.length - 1].baseUrl, 'https://codebuddy.example/v1');
     }
     assert.equal(getProviders(db, 'codebuddy').providers.map((p) => p.name).sort().join(','), 'CodeBuddy,WorkBuddy');
+  } finally {
+    db.close();
+  }
+});
+
+test('C6 import preserves an existing active provider instead of overwriting it with the file current row', async () => {
+  const db = await createFreshDb();
+  try {
+    const seedSql = buildProviderSqlExport({
+      codebuddyProviders: [{ ...LEGACY_PROVIDER, name: 'Existing Active', url: 'https://existing.example/v1', model: 'existing-model', effort: 'low' }],
+      includeSecrets: true,
+    });
+    const seedPreview = parseWithTempIds(seedSql);
+    assert.equal(commitImport(db, {
+      providers: [{ tempId: seedPreview[0].tempId, action: 'add' }],
+      previewProviders: seedPreview.map(provider => ({ ...provider, isActive: true })),
+      existingProviders: [], agentType: 'codebuddy', source: 'cc-switch', sourcePath: null,
+    }).ok, true);
+
+    const runtime = { apiKey: FAKE_KEY, baseUrl: 'https://existing.example/v1', model: 'existing-model', effort: 'low', permissionMode: 'readonly' };
+    const { handlers, writes } = createSystemIpc({ db, runtime });
+    const { filePath, providers } = await importFile(handlers, 'import-preserve-active.sql', {
+      codebuddyProviders: [{ ...LEGACY_PROVIDER, name: 'Imported Current', url: 'https://imported.example/v1', model: 'imported-model', effort: 'max' }],
+      includeActive: true,
+      codebuddyActiveIdx: 0,
+    });
+    const result = await handlers[CORE_CHANNELS.CONFIG_IMPORT_COMMIT]({}, {
+      source: 'cc-switch', filePath, providers: addAll(providers),
+    });
+    assert.equal(result.ok, true, (result.warnings || []).join('; '));
+    const stored = getProviders(db, 'codebuddy');
+    assert.equal(stored.providers[stored.activeIdx].name, 'Existing Active');
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].baseUrl, 'https://existing.example/v1');
+    assert.equal(writes[0].model, 'existing-model');
+    assert.equal(writes[0].effort, 'low');
+  } finally {
+    db.close();
+  }
+});
+
+test('C6 redacted overwrite retains the existing key while accepting non-secret edits', async () => {
+  const db = await createFreshDb();
+  try {
+    const seedPreview = parseWithTempIds(buildProviderSqlExport({
+      codebuddyProviders: [{ ...LEGACY_PROVIDER, name: 'Secret Keeper', url: 'https://old.example/v1', model: 'old-model' }],
+      includeSecrets: true,
+    }));
+    assert.equal(commitImport(db, {
+      providers: [{ tempId: seedPreview[0].tempId, action: 'add' }],
+      previewProviders: seedPreview.map(provider => ({ ...provider, isActive: true })),
+      existingProviders: [], agentType: 'codebuddy', source: 'cc-switch', sourcePath: null,
+    }).ok, true);
+    const { handlers, writes } = createSystemIpc({
+      db,
+      runtime: { apiKey: FAKE_KEY, baseUrl: 'https://old.example/v1', model: 'old-model', effort: 'low', permissionMode: 'readonly' },
+    });
+    const { filePath, providers } = await importFile(handlers, 'redacted-overwrite.sql', {
+      codebuddyProviders: [{ ...LEGACY_PROVIDER, name: 'Secret Keeper', url: 'https://new.example/v1', model: 'new-model', effort: 'max' }],
+      includeSecrets: false,
+    });
+    const result = await handlers[CORE_CHANNELS.CONFIG_IMPORT_COMMIT]({}, {
+      source: 'cc-switch', filePath,
+      providers: [{ tempId: providers[0].tempId, action: 'overwrite' }],
+    });
+    assert.equal(result.ok, true, (result.warnings || []).join('; '));
+    const active = getProviders(db, 'codebuddy').providers[0];
+    assert.equal(active.key, FAKE_KEY, 'blank redacted credentials must not erase the stored key');
+    assert.equal(active.model, 'new-model');
+    assert.equal(active.url, 'https://new.example/v1/chat/completions');
+    assert.equal(writes[0].apiKey, FAKE_KEY);
+    assert.equal(writes[0].model, 'new-model');
   } finally {
     db.close();
   }
@@ -623,13 +834,14 @@ test('C6 import → runtime: the active imported codebuddy channel is written in
     assert.equal(writes.length, 1);
     assert.deepEqual(writes[0], {
       apiKey: FAKE_KEY, baseUrl: 'https://b.example/v1', model: 'GLM-5.3', permissionMode: 'readonly',
+      effort: '', authMode: 'apiKey',
     });
     assert.deepEqual(runtime, writes[0]);
 
-    // SQLite：两条都落库，且保持既有语义（导入不自动激活）
+    // SQLite：两条都落库；此前没有 active，文件标记的 B 成为 active。
     const stored = getProviders(db, 'codebuddy');
     assert.deepEqual(stored.providers.map((p) => p.name), ['GLM Backup A', 'GLM Backup B']);
-    assert.equal(stored.activeIdx, -1);
+    assert.equal(stored.activeIdx, 1);
     // codex 不受影响
     assert.equal(getProviders(db, 'codex').providers.length, 1);
     assert.equal((await handlers[CORE_CHANNELS.CONFIG_EXPORT_PREVIEW]()).codexCount, 1);
@@ -671,11 +883,36 @@ test('C6 import → runtime: without an active mark the first imported channel i
     });
     assert.equal(resB.ok, true);
     assert.equal(resB.details.codebuddy.imported, 1);
-    assert.equal(resB.details.codebuddy.runtimeApplied, false);
-    assert.equal(redacted.writes.length, 0, '运行时未被写入');
+    assert.equal(resB.details.codebuddy.runtimeApplied, true);
+    assert.equal(redacted.writes.length, 1, '保留并重新投影已有 active，而不是使用脱敏新行');
+    assert.equal(redacted.writes[0].baseUrl, 'https://a.example/v1');
     assert.equal(getProviders(db, 'codebuddy').providers.length, 3, 'SQLite 照常落库');
-    assert.equal(resB.warnings.some((w) => /no API Key/.test(w)), true, '给出提示');
+    assert.equal(resB.warnings.some((w) => /no API Key/.test(w)), false, '已有 active 有 Key，无需警告');
     assert.equal(JSON.stringify(resB).includes('sk-keep-me-fixture'), false, '返回值不得带出密钥');
+  } finally {
+    db.close();
+  }
+});
+
+test('C6 redacted first import is visible but cannot switch an account runtime to an empty API path', async () => {
+  const db = await createFreshDb();
+  try {
+    const runtime = { apiKey: '', baseUrl: '', model: 'account-model', authMode: 'account', permissionMode: 'readonly' };
+    const { handlers, writes } = createSystemIpc({ db, runtime });
+    const { filePath, providers } = await importFile(handlers, 'redacted-first-account.sql', {
+      codebuddyProviders: [{ ...LEGACY_PROVIDER, name: 'Needs Key' }], includeSecrets: false,
+    });
+    const result = await handlers[CORE_CHANNELS.CONFIG_IMPORT_COMMIT]({}, {
+      source: 'cc-switch', filePath, providers: addAll(providers),
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.details.codebuddy.runtimeApplied, false);
+    assert.equal(writes.length, 0);
+    assert.equal(runtime.authMode, 'account');
+    assert.match(result.warnings.join('\n'), /enter a key before sending/);
+    const stored = getProviders(db, 'codebuddy');
+    assert.equal(stored.activeIdx, 0);
+    assert.equal(stored.providers[0].key, '');
   } finally {
     db.close();
   }
@@ -711,7 +948,7 @@ test('C6: the production entry wires the codebuddy runtime conf into the system 
 
   // codebuddyAgent：SET_API_CONFIG 与系统导入共用同一个写入函数（只写传入字段）
   const agentSrc = readRepo('packages/agent/electron/codebuddyAgent.js');
-  assert.match(agentSrc, /function writeCodebuddyRequestRuntime\(/);
-  assert.match(agentSrc, /SET_API_CONFIG, \(_, payload = \{\}\) => \{\s*writeCodebuddyRequestRuntime\(payload\);\s*return \{ ok: true \};\s*\}\)/);
+  assert.match(agentSrc, /async function writeCodebuddyRequestRuntime\(/);
+  assert.match(agentSrc, /SET_API_CONFIG, async \(_, payload = \{\}\) => \{\s*return writeCodebuddyRequestRuntime\(payload\);\s*\}\)/);
   assert.match(agentSrc, /\n\s+writeCodebuddyRequestRuntime,\s*\n\s+buildCodebuddyAgentDonePayload,/);
 });

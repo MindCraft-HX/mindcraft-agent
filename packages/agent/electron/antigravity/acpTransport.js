@@ -6,22 +6,21 @@ const { AcpClient, PERMISSION_POLICIES, JSON_RPC_ERROR_CODES } = require('../sha
 const { getFullEnv } = require('../shared/shellPathHelper')
 const { maskSecret } = require('../shared/secretMask')
 const { filterAcpSessionsByCwd } = require('./historyReader')
+const { setEnvironmentKey } = require('../shared/envCredentials')
 
 const OAUTH_STDERR_PATTERN = /Authentication required|Please visit the URL/i
 
 function antigravityConfigFingerprint({ executablePath = '', runtime = {} } = {}) {
   // 只用于内存中的配置身份；hash 不进入日志，也不携带 key 的可逆信息。
   return crypto.createHash('sha256').update(JSON.stringify([
-    String(executablePath || ''), String(runtime.baseUrl || ''), String(runtime.apiKey || ''),
+    String(executablePath || ''), String(runtime.authMode || ''), String(runtime.baseUrl || ''), String(runtime.apiKey || ''),
+    runtime.noProxy !== false,
   ])).digest('hex')
 }
 
 function buildAntigravityAcpEnv(runtime = {}, baseEnv = process.env) {
-  const env = { ...baseEnv }
-  if (runtime.apiKey) env.GEMINI_API_KEY = String(runtime.apiKey)
-  else delete env.GEMINI_API_KEY
-  if (runtime.baseUrl) env.GOOGLE_GEMINI_BASE_URL = String(runtime.baseUrl).replace(/\/+$/, '').replace(/\/v1beta$/i, '')
-  else delete env.GOOGLE_GEMINI_BASE_URL
+  let env = setEnvironmentKey({ ...baseEnv }, 'GEMINI_API_KEY', runtime.apiKey)
+  env = setEnvironmentKey(env, 'GOOGLE_GEMINI_BASE_URL', runtime.baseUrl ? String(runtime.baseUrl).replace(/\/+$/, '').replace(/\/v1beta$/i, '') : '')
   if (runtime.noProxy !== false) {
     const entries = new Set(String(env.NO_PROXY || '').split(',').map(value => value.trim()).filter(Boolean))
     entries.add('127.0.0.1')
@@ -135,6 +134,17 @@ class AntigravityAcpTransport extends EventEmitter {
         }),
         oauthPromise,
       ])
+      // A fresh HOME has no persisted selected auth method. API-key mode must
+      // explicitly select Gemini's non-OAuth method before session/new; account
+      // mode never borrows this path and remains owned by the CLI login.
+      const offersGeminiKey = (this.initialized?.authMethods || [])
+        .some(method => method?.id === 'gemini-api-key')
+      if (this.runtime.authMode === 'apiKey' && this.runtime.apiKey && offersGeminiKey) {
+        await Promise.race([
+          this.client.authenticate({ methodId: 'gemini-api-key' }),
+          oauthPromise,
+        ])
+      }
       // initialize 与 OAuth 在同一轮事件循环就绪时，也必须让 OAuth 失败优先。
       if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
       return this.initialized

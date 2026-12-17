@@ -1,0 +1,192 @@
+{
+  "samples": [
+    {
+      "id": "normalize-basic",
+      "normalized": {
+        "input_tokens": 9,
+        "output_tokens": 5,
+        "total_tokens": 17,
+        "cache_read_input_tokens": 3,
+        "cache_creation_input_tokens": 0,
+        "raw_input_tokens": 12
+      },
+      "live": null,
+      "perTurn": null,
+      "final": null
+    },
+    {
+      "id": "live-last-usage",
+      "normalized": null,
+      "live": {
+        "model": "gpt-5",
+        "costUsd": 0.01062775,
+        "inputTokens": 4539,
+        "outputTokens": 401,
+        "cacheReadTokens": 7552,
+        "cacheCreationTokens": 0,
+        "contextUsage": 12492,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "durationMs": 2000,
+        "speedOutputPerSec": 0,
+        "gitBranch": "",
+        "gitChanges": 0
+      },
+      "perTurn": null,
+      "final": null
+    },
+    {
+      "id": "live-big-total-zero-last-cache",
+      "normalized": null,
+      "live": {
+        "model": "gpt-5-codex",
+        "costUsd": 0.17531000000000002,
+        "inputTokens": 134112,
+        "outputTokens": 767,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 134879,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "durationMs": 0,
+        "speedOutputPerSec": 0,
+        "gitBranch": "",
+        "gitChanges": 0
+      },
+      "perTurn": null,
+      "final": null
+    },
+    {
+      "id": "live-totals-fallback",
+      "normalized": null,
+      "live": {
+        "model": "gpt-5",
+        "costUsd": 0.0014375000000000002,
+        "inputTokens": 330,
+        "outputTokens": 100,
+        "cacheReadTokens": 200,
+        "cacheCreationTokens": 30,
+        "contextUsage": 1620,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "durationMs": 3000,
+        "speedOutputPerSec": 0,
+        "gitBranch": "",
+        "gitChanges": 0
+      },
+      "perTurn": null,
+      "final": null
+    },
+    {
+      "id": "live-prefers-turn-total-delta",
+      "normalized": null,
+      "live": {
+        "model": "gpt-5-codex",
+        "costUsd": 0.07495974999999999,
+        "inputTokens": 3491,
+        "outputTokens": 506,
+        "cacheReadTokens": 524288,
+        "cacheCreationTokens": 0,
+        "contextUsage": 132542,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "durationMs": 0,
+        "speedOutputPerSec": 0,
+        "gitBranch": "",
+        "gitChanges": 0
+      },
+      "perTurn": null,
+      "final": null
+    },
+    {
+      "id": "per-turn-prefers-parsed-metrics",
+      "normalized": {
+        "input_tokens": 91,
+        "output_tokens": 20,
+        "total_tokens": 0,
+        "cache_read_input_tokens": 10,
+        "cache_creation_input_tokens": 1,
+        "raw_input_tokens": 100
+      },
+      "live": null,
+      "perTurn": {
+        "inputTokens": 600,
+        "outputTokens": 80,
+        "cacheReadTokens": 300,
+        "cacheCreationTokens": 0,
+        "durationMs": 7000
+      },
+      "final": null
+    },
+    {
+      "id": "per-turn-falls-back-to-usage",
+      "normalized": {
+        "input_tokens": 37,
+        "output_tokens": 9,
+        "total_tokens": 0,
+        "cache_read_input_tokens": 7,
+        "cache_creation_input_tokens": 2,
+        "raw_input_tokens": 42
+      },
+      "live": null,
+      "perTurn": {
+        "inputTokens": 37,
+        "outputTokens": 9,
+        "cacheReadTokens": 7,
+        "cacheCreationTokens": 2,
+        "durationMs": 0
+      },
+      "final": null
+    },
+    {
+      "id": "final-falls-back-to-live-snapshot",
+      "normalized": null,
+      "live": null,
+      "perTurn": null,
+      "final": {
+        "authority": "live-snapshot"
+      }
+    },
+    {
+      "id": "final-rejects-ambiguous-session-totals",
+      "normalized": null,
+      "live": null,
+      "perTurn": null,
+      "final": {
+        "authority": "ambiguous-session-total"
+      }
+    },
+    {
+      "id": "baseline-token-count",
+      "normalized": null,
+      "live": {
+        "model": "gpt-5.2",
+        "costUsd": 0.0013750000000000001,
+        "inputTokens": 300,
+        "outputTokens": 90,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1190,
+        "contextWindow": 272000,
+        "contextSource": "usage-estimate",
+        "durationMs": 0,
+        "speedOutputPerSec": 0,
+        "gitBranch": "",
+        "gitChanges": 0
+      },
+      "perTurn": null,
+      "final": null
+    }
+  ],
+  "rollout": {
+    "home": {
+      "input": 400,
+      "output": 150,
+      "cacheRead": 800,
+      "cacheCreation": 0,
+      "dateMap": {},
+      "hasTokens": true
+    },
+    "homeCost": "NaN"
+  }
+}

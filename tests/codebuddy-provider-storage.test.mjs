@@ -6,8 +6,10 @@ const require = createRequire(import.meta.url)
 
 const {
   normalizeCodebuddyPermissionMode,
+  buildCodebuddySettingsConfig,
   normalizeCodebuddyProviderStorageShape,
   normalizeCodebuddyUrl,
+  readCodebuddyConnection,
   toCodebuddyRuntime,
 } = require('../packages/agent/electron/db/providerStorage/codebuddyShape')
 const { daoToLegacyProvider, legacyToDaoProvider } = require('../packages/agent/electron/db/providerStorage/index')
@@ -87,7 +89,19 @@ test('stored config maps to transport runtime (env-var injection contract, A.7)'
     baseUrl: 'https://api.kimi.com/coding/v1',
     model: 'kimi-k3.1-pro',
     permissionMode: 'auto',
+    effort: '',
+    authMode: 'apiKey',
   })
+})
+
+test('editing the default model adds it to CC Switch models and runtime import selects API mode', () => {
+  const settings = buildCodebuddySettingsConfig({
+    key: 'fixture', url: 'https://api.example/v1', model: 'new-model',
+    settingsConfig: { vendor: 'Fixture', url: 'https://api.example/v1/chat/completions', apiKey: 'fixture', models: [{ id: 'old-model', custom: true }] },
+  })
+  assert.deepEqual(settings.models.map(model => model.id), ['new-model', 'old-model'])
+  assert.equal(settings.models[1].custom, true)
+  assert.equal(toCodebuddyRuntime({ key: 'fixture', authMode: 'account' }).authMode, 'apiKey')
 })
 
 test('empty row config degrades to readonly empty runtime', () => {
@@ -96,5 +110,129 @@ test('empty row config degrades to readonly empty runtime', () => {
     baseUrl: '',
     model: '',
     permissionMode: 'readonly',
+    effort: '',
+    authMode: 'apiKey',
   })
+})
+
+test('latest WorkBuddy settings/meta/models survive daoToLegacy/legacyToDao without losing unknown fields', () => {
+  const settingsConfig = {
+    vendor: 'Fixture Vendor',
+    url: 'https://workbuddy.example/v1/chat/completions',
+    apiKey: 'sk-workbuddy-fixture',
+    api: 'openai-completions',
+    models: [{
+      id: 'fixture-reasoner',
+      name: 'Fixture Reasoner',
+      maxInputTokens: 200000,
+      maxOutputTokens: 16384,
+      supportsToolCall: true,
+      supportsImages: true,
+      supportsReasoning: true,
+      reasoning: {
+        supportedEfforts: ['low', 'high', 'xhigh'],
+        defaultEffort: 'high',
+        canDisableThinking: false,
+        futureReasoning: 'keep',
+      },
+      thinkingLevelMap: { off: null, low: 'low', high: 'high', xhigh: 'max' },
+      futureModelField: { keep: true },
+    }],
+    futureRootField: { keep: 'root' },
+  }
+  const legacy = {
+    name: 'Latest WorkBuddy',
+    settingsConfig,
+    ccSwitchAppType: 'workbuddy',
+    models: settingsConfig.models,
+    effort: 'xhigh',
+    authMode: 'apiKey',
+    permissionMode: 'auto',
+    meta: {
+      authBinding: { source: 'managed_account', authProvider: 'future', accountId: 'fixture' },
+      futureMetaField: [1, 2, 3],
+      mindcraft: { effort: 'xhigh', authMode: 'apiKey', permissionMode: 'auto', futurePreference: true },
+    },
+  }
+  const dao = legacyToDaoProvider(legacy, 'codebuddy')
+  assert.equal(dao.config.key, 'sk-workbuddy-fixture')
+  assert.equal(dao.config.url, settingsConfig.url)
+  assert.equal(dao.config.model, 'fixture-reasoner')
+  assert.equal(dao.config.effort, 'xhigh')
+  assert.equal(dao.config.authMode, 'apiKey')
+  assert.deepEqual(dao.config.settingsConfig, settingsConfig)
+  assert.deepEqual(dao.metadata.authBinding, legacy.meta.authBinding)
+  assert.deepEqual(dao.metadata.futureMetaField, [1, 2, 3])
+
+  const back = daoToLegacyProvider({
+    id: 'row-latest', agentType: 'codebuddy', name: dao.name,
+    config: dao.config, metadata: dao.metadata, isActive: true,
+  })
+  assert.deepEqual(back.settingsConfig, settingsConfig)
+  assert.deepEqual(back.models, settingsConfig.models)
+  assert.deepEqual(back.meta.authBinding, legacy.meta.authBinding)
+  assert.deepEqual(back.meta.futureMetaField, [1, 2, 3])
+  assert.equal(back.meta.mindcraft.futurePreference, true)
+  assert.equal(back.effort, 'xhigh')
+  assert.equal(back.authMode, 'apiKey')
+  assert.deepEqual(toCodebuddyRuntime(back), {
+    apiKey: 'sk-workbuddy-fixture',
+    baseUrl: 'https://workbuddy.example/v1',
+    model: 'fixture-reasoner',
+    permissionMode: 'auto',
+    effort: 'xhigh',
+    authMode: 'apiKey',
+  })
+
+  const editedModels = back.settingsConfig.models.map((model, index) => index === 0
+    ? { ...model, futureModelField: { keep: 'edited-in-json-editor' } }
+    : model)
+  const edited = legacyToDaoProvider({
+    ...back,
+    settingsConfig: { ...back.settingsConfig, models: editedModels },
+  }, 'codebuddy')
+  assert.deepEqual(edited.config.models[0].futureModelField, { keep: 'edited-in-json-editor' })
+  assert.deepEqual(edited.config.settingsConfig.models[0].futureModelField, { keep: 'edited-in-json-editor' })
+})
+
+test('settingsConfig alone derives runtime fields and direct CodeBuddy model data remains readable', () => {
+  const runtime = toCodebuddyRuntime({
+    settingsConfig: {
+      vendor: 'Direct', url: 'https://direct.example/openai/v1/chat/completions', apiKey: 'sk-direct-fixture',
+      name: 'Direct Model', supportsReasoning: true, futureField: 'keep',
+    },
+    ccSwitchAppType: 'codebuddy',
+    ccSwitchId: 'direct-model-id',
+  })
+  assert.equal(runtime.apiKey, 'sk-direct-fixture')
+  assert.equal(runtime.baseUrl, 'https://direct.example/openai/v1')
+  assert.equal(runtime.model, 'direct-model-id')
+  assert.equal(readCodebuddyConnection({ settingsConfig: { models: [{ id: 'm', custom: 1 }], url: 'u', apiKey: 'k' } }).models[0].custom, 1)
+})
+
+test('selected model credentials override shared values without affecting fallback models', () => {
+  const settingsConfig = {
+    url: 'https://shared.example/v1/chat/completions', apiKey: 'shared-key', api: 'openai-completions',
+    models: [
+      { id: 'shared-model' },
+      { id: 'override-model', url: 'https://override.example/v1/chat/completions', apiKey: 'override-key' },
+    ],
+  }
+  const overridden = toCodebuddyRuntime({ settingsConfig, model: 'override-model' })
+  assert.equal(overridden.apiKey, 'override-key')
+  assert.equal(overridden.baseUrl, 'https://override.example/v1')
+  const fallback = toCodebuddyRuntime({ settingsConfig, model: 'shared-model' })
+  assert.equal(fallback.apiKey, 'shared-key')
+  assert.equal(fallback.baseUrl, 'https://shared.example/v1')
+})
+
+test('Responses endpoints stay unchanged while chat endpoints gain their required suffix', () => {
+  const responses = buildCodebuddySettingsConfig({
+    url: 'https://responses.example/v1', apiKey: 'k', model: 'm', api: 'openai-responses',
+    settingsConfig: { url: 'https://responses.example/v1', apiKey: 'k', api: 'openai-responses', models: [{ id: 'm' }] },
+  })
+  assert.equal(responses.api, 'openai-responses')
+  assert.equal(responses.url, 'https://responses.example/v1')
+  const chat = buildCodebuddySettingsConfig({ url: 'https://chat.example/v1', apiKey: 'k', model: 'm', api: 'openai-completions' })
+  assert.equal(chat.url, 'https://chat.example/v1/chat/completions')
 })

@@ -94,6 +94,29 @@ test('readiness: API key mode probes the endpoint; subscription mode only checks
   assert.equal(loginCalls, 1)
 })
 
+test('readiness: explicit account/API modes never fall back to each other', async () => {
+  let endpointCalls = 0
+  let loginCalls = 0
+  const missing = await checkAntigravityReadiness({
+    authMode: 'apiKey', executablePath: '/agy',
+    probeEndpoint: async () => { endpointCalls += 1; return { ok: true } },
+    probeLoginStatus: async () => { loginCalls += 1; return { loggedIn: true } },
+  })
+  assert.equal(missing.reason, 'api_key_missing')
+  assert.equal(endpointCalls, 0)
+  assert.equal(loginCalls, 0)
+
+  const account = await checkAntigravityReadiness({
+    authMode: 'account', executablePath: '/agy', apiKey: 'must-not-be-used', baseUrl: 'https://must-not-be-probed.invalid',
+    probeEndpoint: async () => { endpointCalls += 1; return { ok: true } },
+    probeLoginStatus: async () => { loginCalls += 1; return { loggedIn: true, status: 'logged_in' } },
+  })
+  assert.equal(account.ready, true)
+  assert.equal(account.mode, 'account')
+  assert.equal(endpointCalls, 0)
+  assert.equal(loginCalls, 1)
+})
+
 test('readiness: unavailable endpoint and missing key fail before any ACP spawn', async () => {
   const unavailable = await checkAntigravityReadiness({ apiKey: 'secret', baseUrl: 'https://proxy.invalid', probeEndpoint: async () => ({ ok: false, reachable: false }) })
   assert.equal(unavailable.ready, false)

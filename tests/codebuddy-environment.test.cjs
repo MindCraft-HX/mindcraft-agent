@@ -63,6 +63,7 @@ Options:
   -y, --dangerously-skip-permissions               Bypass permission prompts (HIGH/CRITICAL still ask).
   -r, --resume [sessionId]                         Resume a conversation - provide a session ID
   --model <model>                                  Model for the current session.
+  --effort <level>                                 Reasoning effort level (minimal, low, medium, high, xhigh, max)
   --add-dir <directories...>                       Extra directories that tools may access
 `
 
@@ -74,6 +75,7 @@ test('capabilities parse from real v2.185.0 help text', () => {
     resume: true,
     skipPermissions: true,
     model: true,
+    effort: true,
     additionalDirectories: true,
   })
 })

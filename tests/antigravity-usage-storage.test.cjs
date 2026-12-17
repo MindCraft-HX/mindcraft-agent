@@ -58,6 +58,6 @@ test('storage: provider row maps to runtime env settings without fixing effort o
   assert.equal(metadata.note, 'n')
   assert.deepEqual(toAntigravityRuntime(config), {
     apiKey: 'k', baseUrl: 'https://proxy/antigravity', model: 'runtime-model',
-    thoughtLevel: 'future-level', runMode: 'plan', noProxy: true,
+    thoughtLevel: 'future-level', runMode: 'plan', noProxy: true, authMode: 'apiKey',
   })
 })

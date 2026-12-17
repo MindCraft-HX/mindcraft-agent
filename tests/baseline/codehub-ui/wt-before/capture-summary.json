@@ -1,0 +1,31 @@
+{
+  "label": "wt-before-4",
+  "outDir": "D:\\公司资料\\智匠MindCraft\\RD开发资料\\mindcraft-agent\\test-results\\ui-baseline\\wt-before-4",
+  "binary": "",
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "providers": [
+    "claude-code",
+    "codex",
+    "antigravity",
+    "workbuddy"
+  ],
+  "runs": [
+    {
+      "theme": "dark",
+      "shots": 47,
+      "errors": 0
+    },
+    {
+      "theme": "light",
+      "shots": 47,
+      "errors": 0
+    }
+  ],
+  "staleSuspect": 0,
+  "durationMs": 299309,
+  "totalShots": 94,
+  "totalErrors": 0
+}

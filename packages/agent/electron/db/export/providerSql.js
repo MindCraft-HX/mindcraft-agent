@@ -92,22 +92,24 @@ function buildProvidersTableDDL() {
 
 /** Build a provider INSERT with the common CC Switch column defaults. */
 function buildProviderInsertRow({
+  id = crypto.randomUUID(),
   appType,
   name,
   settingsConfig,
   meta,
   website = null,
   note = null,
+  category = null,
   sortIndex,
   isActive = false,
 }) {
   return buildInsertRow({
-    id: crypto.randomUUID(),
+    id,
     app_type: appType,
     name,
     settings_config: JSON.stringify(settingsConfig),
     website_url: website,
-    category: null,
+    category,
     created_at: Math.floor(Date.now() / 1000),
     sort_index: sortIndex,
     notes: note,

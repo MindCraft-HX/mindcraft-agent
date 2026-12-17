@@ -40,13 +40,14 @@ function probeAntigravityEndpoint(baseUrl, { timeoutMs = 3000, requestImpl = nul
 }
 
 /**
- * API key/反代模式只要求 key + 端点可达；agy 的订阅登录态是另一套状态。
+ * API Key 模式只要求 key + 端点可达；账号登录态是另一套互斥的使用路径。
  * 未走 API key 时只执行 login --status，绝不触发 login/logout 或对话进程。
  */
 async function checkAntigravityReadiness({
   executablePath,
   apiKey = '',
   baseUrl = '',
+  authMode = '',
   probeEndpoint = probeAntigravityEndpoint,
   probeLoginStatus = probeAntigravityLoginStatus,
   env = process.env,
@@ -54,7 +55,9 @@ async function checkAntigravityReadiness({
 } = {}) {
   const key = String(apiKey || '').trim()
   const customBaseUrl = normalizeAntigravityBaseUrl(baseUrl)
-  if (key) {
+  const explicitApiMode = authMode === 'apiKey'
+  if (explicitApiMode || (!authMode && key)) {
+    if (!key) return { ready: false, mode: 'api_key_official', baseUrl: customBaseUrl || OFFICIAL_GEMINI_BASE_URL, reason: 'api_key_missing' }
     const endpoint = customBaseUrl || OFFICIAL_GEMINI_BASE_URL
     const probe = await probeEndpoint(endpoint)
     return {
@@ -65,16 +68,16 @@ async function checkAntigravityReadiness({
       reason: probe.ok ? '' : 'endpoint_unavailable',
     }
   }
-  if (customBaseUrl) {
+  if (!authMode && customBaseUrl) {
     return { ready: false, mode: 'api_key_endpoint', baseUrl: customBaseUrl, reason: 'api_key_missing' }
   }
-  if (!executablePath) return { ready: false, mode: 'subscription', reason: 'cli_not_found' }
+  if (!executablePath) return { ready: false, mode: authMode === 'account' ? 'account' : 'subscription', reason: 'cli_not_found' }
   const login = await probeLoginStatus(executablePath, { env, ...(execFileImpl ? { execFileImpl } : {}) })
   return {
     ready: login.loggedIn === true,
-    mode: 'subscription',
+    mode: authMode === 'account' ? 'account' : 'subscription',
     login,
-    reason: login.loggedIn ? '' : (login.status === 'error' ? 'login_status_failed' : 'subscription_not_logged_in'),
+    reason: login.loggedIn ? '' : (login.status === 'error' ? 'login_status_failed' : (authMode === 'account' ? 'account_not_logged_in' : 'subscription_not_logged_in')),
   }
 }
 

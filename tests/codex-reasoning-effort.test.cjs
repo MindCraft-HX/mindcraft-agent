@@ -84,7 +84,12 @@ test('Codex effort selectors and runtime use the shared version gate', () => {
   ]) {
     const source = read(relative)
     assert.match(source, /getCodexReasoningEfforts/)
-    assert.match(source, /0\.162\.0/)
+    // 版本门槛提示走 i18n；三处引用同一个文案键。
+    assert.match(source, /\$t\('agent\.maxUltraVersionHint'\)/)
+  }
+  for (const locale of ['zh-CN', 'en']) {
+    const hint = JSON.parse(read(`src/locales/${locale}.json`)).agent.maxUltraVersionHint
+    assert.match(hint, /0\.162\.0/, `${locale}: the hint must name the minimum CLI version`)
   }
   assert.match(read('packages/agent/src/components/codeX/components/APISetting.vue'), /:cli-version="envStatus\?\.codex\?\.version \|\| ''"/)
   assert.match(

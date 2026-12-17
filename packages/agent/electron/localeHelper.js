@@ -14,6 +14,7 @@ const MSG = {
     'codebuddy.resumeMismatchNotice': 'WorkBuddy 没有按原会话 …{old} 续聊，而是返回了新会话 …{new}：本轮回答可能不包含之前的上下文。若原会话已不在 WorkBuddy 侧，之后的消息将继续在这个新会话中进行。',
     // 发送前检查失败的原因（上线前审查 D6：随 AGENT_QUERY 的 accepted:false 回执带给渲染端 / 编排器）
     'codebuddy.cliNotFound': '未找到 CodeBuddy CLI，请先安装 CodeBuddy CLI，或在设置中手动指定可执行文件路径。',
+    'codebuddy.apiKeyMissing': 'API Key 使用方式下，当前 WorkBuddy 渠道没有 API Key，请先填写后再发送。',
     'codebuddy.cliIncompatible': 'CodeBuddy CLI v{version} 与本应用不兼容：缺少参数 {missing}。请更新 CodeBuddy CLI 后重试。',
     'codebuddy.cliIncompatibleNoVersion': 'CodeBuddy CLI 与本应用不兼容（未能识别版本号）：缺少参数 {missing}。请更新 CodeBuddy CLI 后重试。',
     // 编排派发被发送前检查拦下时，补在目标会话里的可见提示
@@ -25,8 +26,8 @@ const MSG = {
     // 设置页「检查更新」请求超时（上线前审查 E3）
     'codebuddy.versionCheckTimeout': '请求超时，请检查网络后重试',
     'antigravity.cliNotFound': '未找到 Antigravity CLI（agy），请先安装或在设置中指定可执行文件路径。',
-    'antigravity.endpointUnavailable': 'Antigravity 服务端点不可达，请检查反代地址、网络或代理配置。',
-    'antigravity.apiKeyMissing': '未配置 Antigravity 反代密钥或 Gemini API Key。',
+    'antigravity.endpointUnavailable': 'Antigravity 服务端点不可达，请检查端点地址、网络或系统代理配置。',
+    'antigravity.apiKeyMissing': '未配置 Antigravity Gemini 协议 API Key。',
     'antigravity.oauthRequired': 'Antigravity 请求账号授权，已终止进程并暂停该配置的重试。',
     'antigravity.invalidSelection': '当前 ACP 会话不支持所选模型、思考档位或运行模式。',
     'antigravity.sessionNotFound': '未找到要恢复的 Antigravity 会话，未自动创建替代会话。',
@@ -87,6 +88,7 @@ const MSG = {
     'codebuddy.resumeMismatchNotice': 'WorkBuddy did not resume session …{old} and answered in a new session …{new} instead: this reply may not include the earlier context. If the original session is gone from the WorkBuddy side, later messages will continue in the new session.',
     // Pre-launch check failures (review D6: carried by the AGENT_QUERY accepted:false reply to the renderer / orchestrator)
     'codebuddy.cliNotFound': 'CodeBuddy CLI was not found. Install the CodeBuddy CLI, or set the executable path manually in Settings.',
+    'codebuddy.apiKeyMissing': 'The active WorkBuddy channel has no API Key in API Key mode. Enter a key before sending.',
     'codebuddy.cliIncompatible': 'CodeBuddy CLI v{version} is not compatible with this app: missing option(s) {missing}. Please update the CodeBuddy CLI and retry.',
     'codebuddy.cliIncompatibleNoVersion': 'CodeBuddy CLI is not compatible with this app (version not recognized): missing option(s) {missing}. Please update the CodeBuddy CLI and retry.',
     // Visible note left in the target chat when a dispatched instruction is stopped by a pre-launch check
@@ -98,8 +100,8 @@ const MSG = {
     // Settings "check for updates" request timed out (review E3)
     'codebuddy.versionCheckTimeout': 'The request timed out. Check your network connection and retry',
     'antigravity.cliNotFound': 'Antigravity CLI (agy) was not found. Install it or set the executable path in Settings.',
-    'antigravity.endpointUnavailable': 'The Antigravity service endpoint is unreachable. Check the proxy URL, network, or proxy settings.',
-    'antigravity.apiKeyMissing': 'No Antigravity proxy key or Gemini API key is configured.',
+    'antigravity.endpointUnavailable': 'The Antigravity service endpoint is unreachable. Check the endpoint URL, network, or system proxy settings.',
+    'antigravity.apiKeyMissing': 'No Antigravity Gemini-protocol API key is configured.',
     'antigravity.oauthRequired': 'Antigravity requested account authorization. The process was stopped and this configuration will not be retried.',
     'antigravity.invalidSelection': 'The current ACP session does not offer the selected model, thinking level, or run mode.',
     'antigravity.sessionNotFound': 'The Antigravity session to resume was not found. No replacement session was created automatically.',

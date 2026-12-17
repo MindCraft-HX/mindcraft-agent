@@ -1,0 +1,228 @@
+{
+  "schema": 1,
+  "note": "Metrics 样本文件的内容锁。任何改动都意味着样本变了：需要同步更新 expected/*.json 并说明原因。",
+  "files": {
+    "tests/fixtures/antigravity/cancel.json": {
+      "provider": "antigravity",
+      "kind": "real-recording",
+      "bytes": 29087,
+      "sha256": "5205d2aa0f132832671eb501c1e596228109e1954ab457484136b55430400d53"
+    },
+    "tests/fixtures/antigravity/initialize-and-errors.json": {
+      "provider": "antigravity",
+      "kind": "real-recording",
+      "bytes": 2399,
+      "sha256": "48f5d472798e5765428efc012ddda9a156104bd17278c0c189fc6ad71e3dc319"
+    },
+    "tests/fixtures/antigravity/load-list.json": {
+      "provider": "antigravity",
+      "kind": "real-recording",
+      "bytes": 35105,
+      "sha256": "9395cc40644f23972d3aae78eca4c469608b8e5acd79bdb217e28440c9df3479"
+    },
+    "tests/fixtures/antigravity/modes-models.json": {
+      "provider": "antigravity",
+      "kind": "real-recording",
+      "bytes": 31877,
+      "sha256": "995eda5d3dd32ed81b2e141e2263a067035405beb9e80e29408a798ea09c59e2"
+    },
+    "tests/fixtures/antigravity/multiturn.json": {
+      "provider": "antigravity",
+      "kind": "real-recording",
+      "bytes": 21240,
+      "sha256": "10788b4c69e752e076863bcbda849b92c825e71761172506490b8e74562e68bf"
+    },
+    "tests/fixtures/antigravity/README.md": {
+      "provider": "antigravity",
+      "kind": "real-recording",
+      "bytes": 3080,
+      "sha256": "82522c2faed38fde1922a4fcb45d72b1c3fb39510e8ff35e700a37878f253158"
+    },
+    "tests/fixtures/antigravity/tools-permissions.json": {
+      "provider": "antigravity",
+      "kind": "real-recording",
+      "bytes": 37493,
+      "sha256": "db69016f2d4f0bcd65e2800c9eae585122257b90108d8496cecae9ad30952dce"
+    },
+    "tests/fixtures/antigravity/transcript-full.jsonl": {
+      "provider": "antigravity",
+      "kind": "real-recording",
+      "bytes": 1801,
+      "sha256": "438d65b0f2cd33c2bd8ed0c082654876ff4416de10221c8f8ec70742a2eb3e78"
+    },
+    "tests/fixtures/codebuddy/abort-sigint-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 2578,
+      "sha256": "4a36fb2c5e0f8a4a3f810b24809ddd58b1858532d7b753f5f47c3f22661dfee2"
+    },
+    "tests/fixtures/codebuddy/abort-taskkill-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 2,
+      "sha256": "7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6"
+    },
+    "tests/fixtures/codebuddy/basic-json.json": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 15262,
+      "sha256": "02fb32d0f7cd6bb2df0594dd4a5fa09f2d34dc2b8e909035ca58febab5e4db7c"
+    },
+    "tests/fixtures/codebuddy/basic-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 8698,
+      "sha256": "1f94330d86047d7be7723e51e332f14592f67edbf62b21b2c52afb939c28c4cf"
+    },
+    "tests/fixtures/codebuddy/basic-text.txt": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 85,
+      "sha256": "a81fecf5699856507ae66002acb0bff3963f958b362010f28e4ef04285330d1f"
+    },
+    "tests/fixtures/codebuddy/image-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 9024,
+      "sha256": "ac46dd4474994b42c27534c8d64d5272c8a412685f4d317c58a940fc21b278f2"
+    },
+    "tests/fixtures/codebuddy/login-tty-clean.txt": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 28807,
+      "sha256": "5b7ecdb47ee6a857f344a96adfa0f76976b991b03a3cd18cab67487acbdd3add"
+    },
+    "tests/fixtures/codebuddy/login-tty-raw.bin": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 49910,
+      "sha256": "86236f93e28fe9a5c69b707aa7adba6609ad194b08e6399a4bc66ea69f7df465"
+    },
+    "tests/fixtures/codebuddy/multiturn-difrid-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 40914,
+      "sha256": "4d2e8317fee23451573abd1b1c2991a06d621d0fe2b739fc31a461092b9912d2"
+    },
+    "tests/fixtures/codebuddy/multiturn-samerid-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 38274,
+      "sha256": "da67abbeb0c449bd7838068127ac75d317f69c3c7683e004e179a322054cd2e5"
+    },
+    "tests/fixtures/codebuddy/official-basic-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 10175,
+      "sha256": "e8739d7ad7a67315c75c115d2c800693bed82d2491eac3058c2a01f023acc5d3"
+    },
+    "tests/fixtures/codebuddy/official-noy-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 39294,
+      "sha256": "19a39f636877fb304c73d179ec1fcf594b50b65853c2ececb8c27649a30a7430"
+    },
+    "tests/fixtures/codebuddy/official-resume-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 9468,
+      "sha256": "5f78617e26ba105fc594392e6d7295a1b1230ee7869e7c7b6bc2a9f6265bff0e"
+    },
+    "tests/fixtures/codebuddy/official-toolcall-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 18670,
+      "sha256": "ffa361776011308685aa8f58098e4294e7c867005047145a63fa2871c0e127f2"
+    },
+    "tests/fixtures/codebuddy/README.md": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 4133,
+      "sha256": "bb82b17770f3ab05e56d9aed44ce455226bba4ff29711ae7b37eaf7624f0a2eb"
+    },
+    "tests/fixtures/codebuddy/red16.png": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 79,
+      "sha256": "f4555c6dc13ccd3872aac9c37ba45b800ea13cd569877829b2178a528cebabb1"
+    },
+    "tests/fixtures/codebuddy/resume-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 8829,
+      "sha256": "079f01655167ce41091248245336bc6c25f7c2572d84413946ca91adcfcd9775"
+    },
+    "tests/fixtures/codebuddy/stdin-multi.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 340,
+      "sha256": "2644dfbc790d12e7c2bdfcbfe1ce06a904af3f8d4226c5292129cd4acaaddd6c"
+    },
+    "tests/fixtures/codebuddy/toolcall-noy-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 15465,
+      "sha256": "25fdeefa9f3a75e442713fe1920f14791f08e75101a7b1b089497841b4bd48a1"
+    },
+    "tests/fixtures/codebuddy/toolcall-y-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 17727,
+      "sha256": "37d7ab21dba60e2d240e470837207f6ff6710c2c190a04fef89c174ba997ae0a"
+    },
+    "tests/fixtures/codebuddy/unauth-json.txt": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 79,
+      "sha256": "3b112086546574ab05e11348dd63bf02e9fbf47d8c988b4c8f629a490c4087c8"
+    },
+    "tests/fixtures/codebuddy/unauth-stream-json.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 5485,
+      "sha256": "e8e2c45cb01fd29e6a3c55cea45aed1ba0b9ab803fb2e7d4bd94c687dd9c1eab"
+    },
+    "tests/fixtures/codebuddy/version.txt": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 9,
+      "sha256": "c09bbfee2d50237aabb7031c06a6a693be8952b2b5146d6c901d16da43e16924"
+    },
+    "tests/fixtures/claude/README.md": {
+      "provider": "claude",
+      "kind": "shared-inline-sample",
+      "bytes": 1910,
+      "sha256": "ed3e52c4f7308099fde9ccc09cb7fe9ba43ca019f4f4a370bbc5afa10e65f615"
+    },
+    "tests/fixtures/claude/transcript-baseline.jsonl": {
+      "provider": "claude",
+      "kind": "synthetic",
+      "bytes": 3244,
+      "sha256": "e08a95f89b23f25ae66a4e906bde35541a773951c1ef935872ef9af30b6162d4"
+    },
+    "tests/fixtures/claude/usage-samples.json": {
+      "provider": "claude",
+      "kind": "shared-inline-sample",
+      "bytes": 3047,
+      "sha256": "3e680d4c845eff73da3a8ab8216387f1aa691f03888f941daaba7e20560851f7"
+    },
+    "tests/fixtures/codex/README.md": {
+      "provider": "codex",
+      "kind": "shared-inline-sample",
+      "bytes": 1971,
+      "sha256": "918564ca122aee2be6d2f5db9c664585a877319242a6e669a6f5dffa7b725e89"
+    },
+    "tests/fixtures/codex/rollout-baseline.jsonl": {
+      "provider": "codex",
+      "kind": "synthetic",
+      "bytes": 3086,
+      "sha256": "0a7896c53473e1c0ff177aa5a6e00f859b22b6393119646a43a94a91f33c5e2a"
+    },
+    "tests/fixtures/codex/token-count-samples.json": {
+      "provider": "codex",
+      "kind": "shared-inline-sample",
+      "bytes": 5385,
+      "sha256": "69ba03e8c5e8abcc459f99b35a0b616c092575fa4e3847bebdd95e288ee1ecb8"
+    }
+  }
+}

@@ -1,0 +1,834 @@
+{
+  "a": {
+    "dir": "test-results/ui-baseline/wt-before-4",
+    "label": "wt-before-4",
+    "environment": {
+      "mode": "dev",
+      "packedSha256": null,
+      "git": {
+        "head": "d1622d4004f5d733b955f9e6bc6866ac5c318a19",
+        "branch": "fix/codehub-provider-auth-ux",
+        "trackedModified": 73,
+        "untracked": 24
+      },
+      "appVersion": "1.4.9-wb.3",
+      "electronUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) mindcraft-agent/1.4.9-wb.3 Chrome/136.0.7103.177 Electron/36.9.2 Safari/537.36",
+      "viewport": {
+        "innerWidth": 1220,
+        "innerHeight": 916,
+        "devicePixelRatio": 2
+      }
+    }
+  },
+  "b": {
+    "dir": "test-results/ui-baseline/wt-before-3",
+    "label": "wt-before-3",
+    "environment": {
+      "mode": "dev",
+      "packedSha256": null,
+      "git": {
+        "head": "d1622d4004f5d733b955f9e6bc6866ac5c318a19",
+        "branch": "fix/codehub-provider-auth-ux",
+        "trackedModified": 73,
+        "untracked": 24
+      },
+      "appVersion": "1.4.9-wb.3",
+      "electronUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) mindcraft-agent/1.4.9-wb.3 Chrome/136.0.7103.177 Electron/36.9.2 Safari/537.36",
+      "viewport": {
+        "innerWidth": 1220,
+        "innerHeight": 916,
+        "devicePixelRatio": 2
+      }
+    }
+  },
+  "statuses": {
+    "identical": "文件逐字节相同",
+    "same-pixels": "字节不同，但解码后没有像素超出容差（栅格化噪音）",
+    "clock-noise": "只有墙上时钟类文本不同，像素变化不超过 0.02%",
+    "differs": "事实有结构性差异，或像素有超出噪音范围的变化"
+  },
+  "totals": {
+    "shots": 94,
+    "identical": 92,
+    "samePixels": 0,
+    "clockNoise": 0,
+    "differs": 2,
+    "missing": 0
+  },
+  "rows": [
+    {
+      "id": "dark/antigravity/01-project-placeholder",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/antigravity/02-composer-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/antigravity/03-composer-draft",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/antigravity/04-settings-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/antigravity/05-settings-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/antigravity/06-settings-edit-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/antigravity/07-settings-add-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/antigravity/08-settings-delete-confirm",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/antigravity/09-composer-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/01-project-placeholder",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/02-history-session",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/03-composer-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/04-slash-popup",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/05-model-picker",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/06-composer-draft",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/07-settings-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/08-settings-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/09-settings-edit-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/10-settings-add-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/11-settings-delete-confirm",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/12-composer-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/claude-code/13-model-picker-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/01-project-placeholder",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/02-history-session",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/03-composer-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/04-slash-popup",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/05-model-picker",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/06-composer-draft",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/07-settings-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/08-settings-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/09-settings-edit-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/10-settings-add-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/11-settings-delete-confirm",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/12-composer-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/codex/13-model-picker-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/shared/01-home",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/shared/02-agent-picker",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/shared/03-settings-layout",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/workbuddy/01-project-placeholder",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/workbuddy/02-composer-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/workbuddy/03-composer-draft",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/workbuddy/04-settings-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/workbuddy/05-settings-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/workbuddy/06-settings-edit-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/workbuddy/07-settings-add-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/workbuddy/08-settings-delete-confirm",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "dark/workbuddy/09-composer-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/antigravity/01-project-placeholder",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/antigravity/02-composer-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/antigravity/03-composer-draft",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/antigravity/04-settings-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/antigravity/05-settings-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/antigravity/06-settings-edit-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/antigravity/07-settings-add-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/antigravity/08-settings-delete-confirm",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/antigravity/09-composer-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/01-project-placeholder",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/02-history-session",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/03-composer-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/04-slash-popup",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/05-model-picker",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/06-composer-draft",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/07-settings-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/08-settings-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/09-settings-edit-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/10-settings-add-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/11-settings-delete-confirm",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/12-composer-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/claude-code/13-model-picker-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/01-project-placeholder",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/02-history-session",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/03-composer-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/04-slash-popup",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/05-model-picker",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/06-composer-draft",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/07-settings-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/08-settings-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/09-settings-edit-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/10-settings-add-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/11-settings-delete-confirm",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/12-composer-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/codex/13-model-picker-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/shared/01-home",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/shared/02-agent-picker",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/shared/03-settings-layout",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 16293,
+        "totalPixels": 4470080,
+        "ratio": 0.003645,
+        "bbox": {
+          "x": 572,
+          "y": 435,
+          "width": 1296,
+          "height": 260
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "light/workbuddy/01-project-placeholder",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/workbuddy/02-composer-unconfigured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/workbuddy/03-composer-draft",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/workbuddy/04-settings-unconfigured",
+      "byteIdentical": false,
+      "pixels": {
+        "comparable": true,
+        "changedPixels": 4406,
+        "totalPixels": 4470080,
+        "ratio": 0.000986,
+        "bbox": {
+          "x": 458,
+          "y": 489,
+          "width": 311,
+          "height": 47
+        }
+      },
+      "factDiffs": [],
+      "structuralDiffs": [],
+      "status": "differs"
+    },
+    {
+      "id": "light/workbuddy/05-settings-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/workbuddy/06-settings-edit-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/workbuddy/07-settings-add-dialog",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/workbuddy/08-settings-delete-confirm",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    },
+    {
+      "id": "light/workbuddy/09-composer-configured",
+      "status": "identical",
+      "byteIdentical": true,
+      "pixels": null,
+      "factDiffs": [],
+      "structuralDiffs": []
+    }
+  ]
+}

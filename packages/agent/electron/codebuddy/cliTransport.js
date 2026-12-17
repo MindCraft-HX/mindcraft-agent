@@ -2,6 +2,8 @@
 
 /** WorkBuddy stream-json differences; process lifecycle lives in shared/. */
 
+const { setEnvironmentKey } = require('../shared/envCredentials');
+
 const {
   StreamJsonCliClient,
   StreamJsonCliThread,
@@ -18,6 +20,7 @@ const PERMISSION_MODES = Object.freeze({
 function buildCodebuddyCliArgs({
   threadId = '',
   model = '',
+  effort = '',
   permissionMode = PERMISSION_MODES.READONLY,
   additionalDirectories = [],
   capabilities = null,
@@ -25,6 +28,9 @@ function buildCodebuddyCliArgs({
 } = {}) {
   const args = ['-p', '--output-format', 'stream-json'];
   if (model) args.push('--model', model);
+  if (effort && capabilities?.effort !== false && ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) {
+    args.push('--effort', effort);
+  }
   if (threadId) args.push('-r', threadId);
   if (permissionMode === PERMISSION_MODES.AUTO) args.push('-y');
   const dirs = capabilities?.additionalDirectories !== false && Array.isArray(additionalDirectories)
@@ -99,14 +105,15 @@ class CodebuddyCliClient extends StreamJsonCliClient {
           capabilities: client.capabilities,
           inputFormat: hasImages ? 'stream-json' : '',
         });
-        const childEnv = {
+        // Both usage paths are explicit: account mode must not inherit an API
+        // credential from the parent shell, and API mode always uses the active row.
+        let childEnv = setEnvironmentKey({
           ...client.env,
           ...(threadOptions.extraEnv && typeof threadOptions.extraEnv === 'object'
             ? threadOptions.extraEnv
             : null),
-        };
-        if (client.apiKey) childEnv.CODEBUDDY_API_KEY = client.apiKey;
-        if (client.baseUrl) childEnv.CODEBUDDY_BASE_URL = client.baseUrl;
+        }, 'CODEBUDDY_API_KEY', client.apiKey);
+        childEnv = setEnvironmentKey(childEnv, 'CODEBUDDY_BASE_URL', client.baseUrl);
         return { args, stdinPayload, env: childEnv, secret: client.apiKey };
       },
       onEvent(event, thread) {

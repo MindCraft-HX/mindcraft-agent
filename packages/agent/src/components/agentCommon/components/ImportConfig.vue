@@ -203,6 +203,20 @@ async function commitImport() {
       importWarnings.value = [...(importWarnings.value || []), ...(result?.warnings || []), 'Import failed']
       return
     }
+    const runtimeWarnings = importExportDefinitions.flatMap((definition) => {
+      const namespace = namespaceOf(definition)
+      const detail = result.details?.[namespace]
+      return detail?.imported > 0 && detail.runtimeApplied === false
+        ? [`${definition.name}: runtime channel was not applied; review the imported channel before sending`]
+        : []
+    })
+    const warnings = [...(result.warnings || []), ...runtimeWarnings]
+    if (warnings.length) {
+      importWarnings.value = warnings
+      // Keep the result visible and disable a second commit; closing is explicit.
+      for (const provider of importAllProviders.value) provider._action = 'skip'
+      return
+    }
     const { ElMessage } = await import('element-plus')
     const counts = Object.fromEntries(importExportDefinitions.map((definition) => {
       const namespace = namespaceOf(definition)

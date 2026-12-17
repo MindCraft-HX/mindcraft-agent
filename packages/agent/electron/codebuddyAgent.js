@@ -3,7 +3,7 @@
 /**
  * CodeBuddy Agent — P1 最小闭环（参照 codexAgent.js 模式精简）。
  *
- * 范围（docs/codebuddy-provider-plan.md §2.2）：
+ * 范围（docs/archive/codebuddy-provider-plan.md §2.2）：
  * - check-env：CLI 探测 + 版本 + 能力（environment.js / cliCapabilities.js）
  * - chat-send（AGENT_QUERY）：CodebuddyCliClient 单发 turn，stream-json 事件
  *   经 streamTransform 归一后推 AGENT_MESSAGE / AGENT_METRICS / AGENT_DONE
@@ -27,6 +27,10 @@ const { t: lt } = require('./localeHelper');
 const { CODEBUDDY_CHANNELS } = require('../shared/ipcChannels');
 const { getMindCraftUserDataDir } = require('./userDataPath');
 const { getDb, persistDb } = require('./db');
+const { getProviders, setProviders } = require('./db/providerStorage');
+const { toCodebuddyRuntime } = require('./db/providerStorage/codebuddyShape');
+const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers');
+const { omitEnvironmentKeys } = require('./shared/envCredentials');
 const {
   findSessionRecordByProvider,
   deleteSessionRecordsByProvider,
@@ -79,6 +83,7 @@ const orchestrator = require('./shared/orchestrator');
 
 const codebuddyRuntimeConf = createRuntimeConf(Conf, { name: 'mindcraft-codebuddy' });
 setCodebuddyConfRef(codebuddyRuntimeConf);
+let resolvedCodebuddyAuthMode = '';
 
 /** run_mode 两档读取（A.4 决策②；非法值回落 readonly） */
 function readCodebuddyPermissionMode() {
@@ -86,13 +91,97 @@ function readCodebuddyPermissionMode() {
   return raw === PERMISSION_MODES.AUTO ? PERMISSION_MODES.AUTO : PERMISSION_MODES.READONLY;
 }
 
-function readCodebuddyRequestRuntime() {
+function readCodebuddyLegacyRuntime() {
   return {
     apiKey: String(codebuddyRuntimeConf.get('codebuddyApiKey', '') || '').trim(),
     baseUrl: String(codebuddyRuntimeConf.get('codebuddyBaseUrl', '') || '').trim(),
     model: String(codebuddyRuntimeConf.get('codebuddyModel', '') || '').trim(),
+    effort: String(codebuddyRuntimeConf.get('codebuddyEffort', '') || '').trim(),
     permissionMode: readCodebuddyPermissionMode(),
   };
+}
+
+function readCodebuddyAuthMode() {
+  const stored = String(codebuddyRuntimeConf.get('codebuddyAuthMode', '') || '').trim();
+  if (stored === 'account' || stored === 'apiKey') return stored;
+  if (resolvedCodebuddyAuthMode) return resolvedCodebuddyAuthMode;
+  const legacy = readCodebuddyLegacyRuntime();
+  return legacy.apiKey || legacy.baseUrl ? 'apiKey' : 'account';
+}
+
+async function ensureCodebuddyAuthMode() {
+  const stored = String(codebuddyRuntimeConf.get('codebuddyAuthMode', '') || '').trim();
+  if (stored === 'account' || stored === 'apiKey') return stored;
+  if (resolvedCodebuddyAuthMode) return resolvedCodebuddyAuthMode;
+  const legacy = readCodebuddyLegacyRuntime();
+  const payload = await readCodebuddyProviders().catch(() => null);
+  const hasApiProvider = payload?.providers?.some(provider => provider?.key || provider?.url);
+  return writeCodebuddyAuthMode(hasApiProvider || legacy.apiKey || legacy.baseUrl ? 'apiKey' : 'account');
+}
+
+function writeCodebuddyAuthMode(mode) {
+  const authMode = mode === 'account' ? 'account' : 'apiKey';
+  codebuddyRuntimeConf.set('codebuddyAuthMode', authMode);
+  resolvedCodebuddyAuthMode = authMode;
+  return authMode;
+}
+
+function readLegacyCodebuddyProviders() {
+  const legacy = readCodebuddyLegacyRuntime();
+  if (!legacy.apiKey && !legacy.baseUrl) return null;
+  return {
+    providers: [{
+      name: 'WorkBuddy', key: legacy.apiKey, url: legacy.baseUrl,
+      model: legacy.model, effort: legacy.effort, permissionMode: legacy.permissionMode,
+    }],
+    activeIdx: 0,
+  };
+}
+
+async function readCodebuddyProviders() {
+  const db = await getDb({ userDataDir: getMindCraftUserDataDir() });
+  return getProviders(db, 'codebuddy', readLegacyCodebuddyProviders);
+}
+
+async function writeCodebuddyProviders(payload) {
+  const db = await getDb({ userDataDir: getMindCraftUserDataDir() });
+  const result = setProviders(db, 'codebuddy', payload);
+  if (!result.ok) return result;
+  await persistDb();
+  return result;
+}
+
+async function readCodebuddyRequestRuntime() {
+  const authMode = await ensureCodebuddyAuthMode();
+  const legacy = readCodebuddyLegacyRuntime();
+  if (authMode === 'account') {
+    return {
+      apiKey: '', baseUrl: '',
+      model: String(codebuddyRuntimeConf.get('codebuddyAccountModel', legacy.model) || '').trim(),
+      effort: String(codebuddyRuntimeConf.get('codebuddyAccountEffort', legacy.effort) || '').trim(),
+      permissionMode: legacy.permissionMode,
+      authMode, source: 'account', providerId: '',
+    };
+  }
+
+  let payload = null;
+  try { payload = await readCodebuddyProviders(); } catch (_) { /* legacy fallback below */ }
+  const active = payload?.providers?.[payload.activeIdx];
+  if (active) {
+    return {
+      ...toCodebuddyRuntime(active), authMode,
+      source: 'provider', providerId: active.id || '',
+    };
+  }
+  if (payload?.providers?.length) {
+    // A list without an active row is deliberately unusable. Never borrow the
+    // legacy key or another channel after the active row was removed.
+    return {
+      apiKey: '', baseUrl: '', model: '', effort: '', permissionMode: legacy.permissionMode,
+      authMode, source: 'provider', providerId: '',
+    };
+  }
+  return { ...legacy, authMode, source: 'runtime', providerId: '' };
 }
 
 // 错误文本进入 IPC 载荷 / 日志前打码：codebuddy/secretMask.js（当前 API Key 精确替换 +
@@ -100,19 +189,43 @@ function readCodebuddyRequestRuntime() {
 // 带着凭据的 stderr 会原样进 system/error 消息并落到面板状态文件
 
 /**
- * 写运行时渠道配置：只写传入（!== undefined）的字段。
- * SET_API_CONFIG（设置页）与系统级导入（C6：导入成功后把激活渠道落到运行时）共用。
+ * Update only the selected usage path. Account preferences never overwrite an
+ * API channel, and an API patch never writes account credentials.
  */
-function writeCodebuddyRequestRuntime({ apiKey, baseUrl, model, permissionMode } = {}) {
-  if (apiKey !== undefined) codebuddyRuntimeConf.set('codebuddyApiKey', String(apiKey || '').trim());
-  if (baseUrl !== undefined) codebuddyRuntimeConf.set('codebuddyBaseUrl', String(baseUrl || '').trim());
-  if (model !== undefined) codebuddyRuntimeConf.set('codebuddyModel', String(model || '').trim());
+async function writeCodebuddyRequestRuntime({ apiKey, baseUrl, model, effort, permissionMode, authMode } = {}) {
+  if (authMode !== undefined) writeCodebuddyAuthMode(authMode);
   if (permissionMode !== undefined) {
     const normalized = String(permissionMode).trim() === PERMISSION_MODES.AUTO
       ? PERMISSION_MODES.AUTO
       : PERMISSION_MODES.READONLY;
     codebuddyRuntimeConf.set('codebuddyPermissionMode', normalized);
   }
+  if (await ensureCodebuddyAuthMode() === 'account') {
+    if (model !== undefined) codebuddyRuntimeConf.set('codebuddyAccountModel', String(model || '').trim());
+    if (effort !== undefined) codebuddyRuntimeConf.set('codebuddyAccountEffort', String(effort || '').trim());
+    return { ok: true, source: 'account' };
+  }
+
+  const payload = await readCodebuddyProviders().catch(() => null);
+  const activeIndex = payload?.activeIdx ?? -1;
+  if (payload?.providers?.[activeIndex]) {
+    const providers = payload.providers.map(provider => ({ ...provider }));
+    const active = { ...providers[activeIndex] };
+    if (apiKey !== undefined) active.key = String(apiKey || '').trim();
+    if (baseUrl !== undefined) active.url = String(baseUrl || '').trim();
+    if (model !== undefined) active.model = String(model || '').trim();
+    if (effort !== undefined) active.effort = String(effort || '').trim();
+    if (permissionMode !== undefined) active.permissionMode = String(permissionMode).trim() === PERMISSION_MODES.AUTO ? 'auto' : 'readonly';
+    providers[activeIndex] = active;
+    const result = await writeCodebuddyProviders({ providers, activeIdx: activeIndex });
+    return { ...result, source: 'provider', providerId: active.id || '' };
+  }
+
+  if (apiKey !== undefined) codebuddyRuntimeConf.set('codebuddyApiKey', String(apiKey || '').trim());
+  if (baseUrl !== undefined) codebuddyRuntimeConf.set('codebuddyBaseUrl', String(baseUrl || '').trim());
+  if (model !== undefined) codebuddyRuntimeConf.set('codebuddyModel', String(model || '').trim());
+  if (effort !== undefined) codebuddyRuntimeConf.set('codebuddyEffort', String(effort || '').trim());
+  return { ok: true, source: 'runtime' };
 }
 
 // ---- 会话状态（与 codexAgent 同构的轻量版） ----
@@ -122,7 +235,7 @@ const codebuddySessions = new Map();
 /** @type {Map<string, string>} sessionId → CBC cliSessionId（resume 绑定） */
 const cliSessionIds = new Map();
 /** AGENT_QUERY 拒绝接收的原因里属于「发送前检查失败」的几种（run 从未启动） */
-const LAUNCH_FAILURE_REASONS = new Set(['cli_not_found', 'cli_incompatible', 'cli_probe_failed']);
+const LAUNCH_FAILURE_REASONS = new Set(['cli_not_found', 'cli_incompatible', 'cli_probe_failed', 'api_key_missing']);
 /** 能力探测结果未带 missing 明细时的兜底（cliTransport 实际下发的参数） */
 const INCOMPATIBLE_FLAGS_FALLBACK = ['-p/--print', '--output-format', '-r/--resume'];
 /** In-App Login 托管进程单例（LOGIN_START/LOGIN_CANCEL 管理） */
@@ -208,24 +321,44 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
   });
 
   // 免登录环境变量渠道配置（P1 冒烟主路径；P2 由 SQLite providers 合并）
-  ipcMain.handle(CODEBUDDY_CHANNELS.GET_API_CONFIG, () => {
-    const rt = readCodebuddyRequestRuntime();
+  ipcMain.handle(CODEBUDDY_CHANNELS.GET_API_CONFIG, async () => {
+    const rt = await readCodebuddyRequestRuntime();
     // 不回传 key 本体，只回传存在性标记，避免渲染端泄漏
+    const stored = rt.source === 'provider' ? await readCodebuddyProviders().catch(() => null) : null;
+    const active = stored?.providers?.[stored.activeIdx];
+    // The composer offers the models the active channel declares, not a static list.
+    const modelOptions = [];
+    for (const model of [rt.model, ...(Array.isArray(active?.models) ? active.models : [])]) {
+      const id = String(typeof model === 'string' ? model : model?.id || '').trim();
+      if (id && !modelOptions.includes(id)) modelOptions.push(id);
+    }
     return {
       hasApiKey: Boolean(rt.apiKey),
       baseUrl: rt.baseUrl,
       model: rt.model,
+      modelOptions,
+      effort: rt.effort || '',
       permissionMode: rt.permissionMode,
+      authMode: rt.authMode,
+      source: rt.source,
+      providerId: rt.providerId || '',
     };
   });
-  ipcMain.handle(CODEBUDDY_CHANNELS.SET_API_CONFIG, (_, payload = {}) => {
-    writeCodebuddyRequestRuntime(payload);
-    return { ok: true };
+  ipcMain.handle(CODEBUDDY_CHANNELS.SET_API_CONFIG, async (_, payload = {}) => {
+    return writeCodebuddyRequestRuntime(payload);
+  });
+  registerProviderChannelHandlers({
+    ipcMain,
+    channels: CODEBUDDY_CHANNELS,
+    readPayload: readCodebuddyProviders,
+    writePayload: writeCodebuddyProviders,
+    getAuthMode: ensureCodebuddyAuthMode,
+    setAuthMode: writeCodebuddyAuthMode,
   });
 
-  ipcMain.handle(CODEBUDDY_CHANNELS.GET_MODEL, () => String(codebuddyRuntimeConf.get('codebuddyModel', '') || ''));
-  ipcMain.handle(CODEBUDDY_CHANNELS.SET_MODEL, (_, model) => {
-    codebuddyRuntimeConf.set('codebuddyModel', String(model || '').trim());
+  ipcMain.handle(CODEBUDDY_CHANNELS.GET_MODEL, async () => (await readCodebuddyRequestRuntime()).model || '');
+  ipcMain.handle(CODEBUDDY_CHANNELS.SET_MODEL, async (_, model) => {
+    await writeCodebuddyRequestRuntime({ model: String(model || '').trim() });
     return { ok: true };
   });
 
@@ -477,6 +610,8 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     }
     const executablePath = findGlobalCodebuddyPath();
     if (!executablePath) return { ok: false, reason: 'cli_not_found' };
+    if (readCodebuddyAuthMode() !== 'account') return { ok: false, reason: 'account_mode_required' };
+    const loginEnv = omitEnvironmentKeys(getFullEnv(), ['CODEBUDDY_API_KEY', 'CODEBUDDY_BASE_URL']);
     const sender = event.sender;
     let lastState = LOGIN_HOST_STATES.STARTING;
     // start() 返回前就到达的终态。loginHost.finish 固定在终态之后立刻推 exited（pty 回收完毕
@@ -485,7 +620,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     loginHostInstance = createCodebuddyLoginHost({
       executablePath,
       cwd: os.homedir(),
-      env: getFullEnv(),
+      env: loginEnv,
       spawnPty: (file, args, opts) => require('node-pty').spawn(file, args, opts),
       // ② 信号：loginHost 在拉起 pty 之前取指纹基线，只在 local_storage 相对基线变化时判成功
       readLoginStorageFingerprint: () => readCodebuddyLoginStorageFingerprint(),
@@ -542,11 +677,14 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
   // ③ 权威信号：探活 init.apiKeySource（copilot.tencent.com=官方登录）
   ipcMain.handle(CODEBUDDY_CHANNELS.LOGIN_GET_STATUS, async () => {
     const hasStorage = checkCodebuddyLoginStorage();
+    if (readCodebuddyAuthMode() !== 'account') {
+      return { hasStorage, cliFound: true, official: false, apiKeySource: '', model: '', status: 'not_applicable', authMode: 'apiKey', loginProgress: null };
+    }
     const executablePath = findGlobalCodebuddyPath();
     if (!executablePath) {
       return { hasStorage, cliFound: false, official: false, apiKeySource: '', model: '', error: 'cli_not_found', loginProgress: describeCodebuddyLoginProgress() };
     }
-    const rt = readCodebuddyRequestRuntime();
+    const rt = await readCodebuddyRequestRuntime();
     const probe = await probeCodebuddyLoginChannel({
       executablePath,
       ...(rt.apiKey ? { apiKey: rt.apiKey } : {}),
@@ -597,12 +735,31 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     };
   });
 
-  ipcMain.handle(CODEBUDDY_CHANNELS.PORT_CHANNEL_COMMIT, (_, { provider } = {}) => {
+  ipcMain.handle(CODEBUDDY_CHANNELS.PORT_CHANNEL_COMMIT, async (_, { provider } = {}) => {
     const result = portProviderToCodebuddy(provider || {});
     if (!result.ok) return { ok: false, reason: result.reason, warnings: result.warnings };
-    codebuddyRuntimeConf.set('codebuddyApiKey', result.apiKey);
-    codebuddyRuntimeConf.set('codebuddyBaseUrl', result.baseUrl);
-    if (result.model) codebuddyRuntimeConf.set('codebuddyModel', result.model);
+    const payload = await readCodebuddyProviders().catch(() => null);
+    if (payload?.providers?.[payload.activeIdx]) {
+      await writeCodebuddyRequestRuntime({
+        apiKey: result.apiKey,
+        baseUrl: result.baseUrl,
+        ...(result.model ? { model: result.model } : {}),
+        authMode: 'apiKey',
+      });
+    } else {
+      const providers = [...(payload?.providers || []), {
+        name: String(provider?.name || 'WorkBuddy Ported Channel'),
+        key: result.apiKey,
+        url: result.baseUrl,
+        model: result.model || '',
+        api: result.protocol === 'responses' ? 'openai-responses' : 'openai-completions',
+        effort: '',
+        permissionMode: readCodebuddyPermissionMode(),
+      }];
+      const written = await writeCodebuddyProviders({ providers, activeIdx: providers.length - 1 });
+      if (written?.ok === false) return { ok: false, reason: written.error || 'provider_write_failed', warnings: result.warnings };
+      writeCodebuddyAuthMode('apiKey');
+    }
     return { ok: true, warnings: result.warnings };
   });
 
@@ -637,6 +794,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     sessionId,
     model: modelOverride,
     permissionMode: permissionModeOverride,
+    effort: effortOverride,
     // resume 绑定的渲染端来源：每轮带 tab.cliSessionId（上线前审查 C1）。
     // 绑定只在主进程内存（cliSessionIds），重启后 Map 为空——渲染端不告知的话，
     // 旧会话重启后的第一条消息会 startThread 新开 CLI 会话、丢掉全部上下文。
@@ -648,8 +806,9 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       return { accepted: false, reason: 'session_already_running' };
     }
 
-    const runtime = readCodebuddyRequestRuntime();
+    const runtime = await readCodebuddyRequestRuntime();
     const model = String(modelOverride || '').trim() || runtime.model;
+    const effort = String(effortOverride || '').trim() || runtime.effort || '';
     const permissionMode = permissionModeOverride === PERMISSION_MODES.AUTO || permissionModeOverride === PERMISSION_MODES.READONLY
       ? permissionModeOverride
       : runtime.permissionMode;
@@ -685,6 +844,9 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     let cliCapability = null;
     let launchFailure = null;
     try {
+      if (runtime.authMode === 'apiKey' && !runtime.apiKey) {
+        launchFailure = { reason: 'api_key_missing', error: lt('codebuddy.apiKeyMissing') };
+      } else {
       executablePath = findGlobalCodebuddyPath();
       if (!executablePath) {
         launchFailure = { reason: 'cli_not_found', error: lt('codebuddy.cliNotFound') };
@@ -702,6 +864,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
               : lt('codebuddy.cliIncompatibleNoVersion', { missing }),
           };
         }
+      }
       }
     } catch (err) {
       // 探测本身失败（CLI 起不来 / 超时）：不等于不兼容，原因单独标注
@@ -755,6 +918,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
         const threadOptions = {
           workingDirectory: resolvedCwd,
           ...(model ? { model } : {}),
+          ...(effort ? { effort } : {}),
           permissionMode,
         };
         const thread = prevCliId ? client.resumeThread(prevCliId, threadOptions) : client.startThread(threadOptions);

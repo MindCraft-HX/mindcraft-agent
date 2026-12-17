@@ -1,0 +1,231 @@
+{
+  "multiturn": [
+    {
+      "sample": {
+        "contextUsed": 0,
+        "contextSize": 1048576
+      },
+      "source": "usage_update",
+      "scope": "turn-live",
+      "replay": false
+    },
+    {
+      "sample": {
+        "inputTokens": 11344,
+        "outputTokens": 125,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "calculatedTotalTokens": 11469,
+        "reportedTotalTokens": 11469,
+        "totalMatches": true,
+        "contextUsed": 11469,
+        "contextSize": 1048576,
+        "contextMatchesTotal": true
+      },
+      "source": "usage_update",
+      "scope": "turn-final",
+      "replay": false
+    },
+    {
+      "sample": {
+        "inputTokens": 11344,
+        "outputTokens": 125,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "calculatedTotalTokens": 11469,
+        "reportedTotalTokens": 11469,
+        "totalMatches": true
+      },
+      "source": "prompt_result",
+      "scope": "turn-final",
+      "replay": false
+    },
+    {
+      "sample": {
+        "inputTokens": 2284,
+        "outputTokens": 1691,
+        "cacheReadTokens": 9278,
+        "cacheCreationTokens": 0,
+        "calculatedTotalTokens": 13253,
+        "reportedTotalTokens": 13253,
+        "totalMatches": true,
+        "contextUsed": 13253,
+        "contextSize": 1048576,
+        "contextMatchesTotal": true
+      },
+      "source": "usage_update",
+      "scope": "turn-final",
+      "replay": false
+    },
+    {
+      "sample": {
+        "inputTokens": 2284,
+        "outputTokens": 1691,
+        "cacheReadTokens": 9278,
+        "cacheCreationTokens": 0,
+        "calculatedTotalTokens": 13253,
+        "reportedTotalTokens": 13253,
+        "totalMatches": true
+      },
+      "source": "prompt_result",
+      "scope": "turn-final",
+      "replay": false
+    },
+    {
+      "sample": {
+        "inputTokens": 3884,
+        "outputTokens": 134,
+        "cacheReadTokens": 9649,
+        "cacheCreationTokens": 0,
+        "calculatedTotalTokens": 13667,
+        "reportedTotalTokens": 13667,
+        "totalMatches": true,
+        "contextUsed": 13667,
+        "contextSize": 1048576,
+        "contextMatchesTotal": true
+      },
+      "source": "usage_update",
+      "scope": "turn-final",
+      "replay": false
+    },
+    {
+      "sample": {
+        "inputTokens": 3884,
+        "outputTokens": 134,
+        "cacheReadTokens": 9649,
+        "cacheCreationTokens": 0,
+        "calculatedTotalTokens": 13667,
+        "reportedTotalTokens": 13667,
+        "totalMatches": true
+      },
+      "source": "prompt_result",
+      "scope": "turn-final",
+      "replay": false
+    }
+  ],
+  "tools-permissions": [
+    {
+      "sample": {
+        "contextUsed": 0,
+        "contextSize": 1048576
+      },
+      "source": "usage_update",
+      "scope": "turn-live",
+      "replay": false
+    },
+    {
+      "sample": {
+        "contextUsed": 0,
+        "contextSize": 1048576
+      },
+      "source": "usage_update",
+      "scope": "turn-live",
+      "replay": false
+    },
+    {
+      "sample": {
+        "inputTokens": 11393,
+        "outputTokens": 382,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "calculatedTotalTokens": 11775,
+        "reportedTotalTokens": 11775,
+        "totalMatches": true,
+        "contextUsed": 11775,
+        "contextSize": 1048576,
+        "contextMatchesTotal": true
+      },
+      "source": "usage_update",
+      "scope": "turn-final",
+      "replay": false
+    },
+    {
+      "sample": {
+        "inputTokens": 13876,
+        "outputTokens": 1150,
+        "cacheReadTokens": 9329,
+        "cacheCreationTokens": 0,
+        "calculatedTotalTokens": 24355,
+        "reportedTotalTokens": 24355,
+        "totalMatches": true,
+        "contextUsed": 12580,
+        "contextSize": 1048576,
+        "contextMatchesTotal": false
+      },
+      "source": "usage_update",
+      "scope": "turn-final",
+      "replay": false
+    },
+    {
+      "sample": {
+        "contextUsed": 0,
+        "contextSize": 1048576
+      },
+      "source": "usage_update",
+      "scope": "turn-live",
+      "replay": false
+    },
+    {
+      "sample": {
+        "inputTokens": 11364,
+        "outputTokens": 539,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "calculatedTotalTokens": 11903,
+        "reportedTotalTokens": 11903,
+        "totalMatches": true,
+        "contextUsed": 11903,
+        "contextSize": 1048576,
+        "contextMatchesTotal": true
+      },
+      "source": "usage_update",
+      "scope": "turn-final",
+      "replay": false
+    },
+    {
+      "sample": {
+        "inputTokens": 13983,
+        "outputTokens": 648,
+        "cacheReadTokens": 9300,
+        "cacheCreationTokens": 0,
+        "calculatedTotalTokens": 23931,
+        "reportedTotalTokens": 23931,
+        "totalMatches": true,
+        "contextUsed": 12028,
+        "contextSize": 1048576,
+        "contextMatchesTotal": false
+      },
+      "source": "usage_update",
+      "scope": "turn-final",
+      "replay": false
+    },
+    {
+      "sample": {
+        "contextUsed": 0,
+        "contextSize": 1048576
+      },
+      "source": "usage_update",
+      "scope": "turn-live",
+      "replay": false
+    },
+    {
+      "sample": {
+        "inputTokens": 11350,
+        "outputTokens": 366,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "calculatedTotalTokens": 11716,
+        "reportedTotalTokens": 11716,
+        "totalMatches": true,
+        "contextUsed": 11716,
+        "contextSize": 1048576,
+        "contextMatchesTotal": true
+      },
+      "source": "usage_update",
+      "scope": "turn-final",
+      "replay": false
+    }
+  ],
+  "modes-models": [],
+  "load-list": []
+}

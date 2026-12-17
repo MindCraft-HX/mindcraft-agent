@@ -61,6 +61,7 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
   iconClass: 'agent-icon-workbuddy',
   ipc: {
     getModel: 'codebuddyGetModel',
+    getApiConfig: 'codebuddyGetApiConfig',
     agentQuery: 'codebuddyAgentQuery',
     agentAbort: 'codebuddyAgentAbort',
     selectDirectory: 'codebuddySelectDirectory',
@@ -77,6 +78,7 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
   },
   query: {
     runModeField: 'permissionMode',
+    effortField: 'effort',
     payloadLabel: 'codebuddyAgentQuery',
   },
   runModes: [
@@ -84,9 +86,22 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
     { id: 'auto', labelKey: 'agent.runModeAuto', queryValue: 'auto' },
   ],
   defaultRunMode: 'readonly',
-  // Verified against the current CLI transport: it exposes permission modes,
-  // but no renderer-selectable reasoning/effort option.
-  effort: { source: 'none', options: [] },
+  async loadDefaults({ invoke }) {
+    const config = await invoke('getApiConfig') || {}
+    return {
+      ...config,
+      runMode: config.permissionMode === 'auto' ? 'auto' : 'readonly',
+      effort: config.effort || '',
+    }
+  },
+  // 未登录或配置读取失败时仍显示模型控件；空模型沿用 CLI 的真实默认选择。
+  fallbackModelOptions: [{ id: '', labelKey: 'agent.cbModelDefault' }],
+  // codebuddy CLI 2.185.0 exposes --effort with these six levels.
+  effort: {
+    source: 'static',
+    default: 'medium',
+    options: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(id => ({ id, name: id })),
+  },
   capabilities: {
     images: true,
     approvals: false,

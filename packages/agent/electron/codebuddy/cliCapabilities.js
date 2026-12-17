@@ -24,6 +24,7 @@ function capabilitiesFromHelp(helpText = '') {
     resume: clusterDefines(clusters, { long: '--resume', short: '-r' }),
     skipPermissions: clusters.some(tokens => tokens.includes('--dangerously-skip-permissions')),
     model: clusters.some(tokens => tokens.includes('--model')),
+    effort: clusters.some(tokens => tokens.includes('--effort')),
     additionalDirectories: clusters.some(tokens => tokens.includes('--add-dir')),
   };
 }

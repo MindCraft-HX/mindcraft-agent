@@ -33,7 +33,7 @@
           </div>
         </div>
       </div>
-      <div class="model-cmd-effort" :title="supportsMaxUltra ? '' : 'max / ultra require Codex CLI ≥ 0.162.0; older versions use xhigh.'">
+      <div class="model-cmd-effort" :title="supportsMaxUltra ? '' : $t('agent.maxUltraVersionHint')">
         <span class="model-effort-label">{{ $t('agent.thinkingEffort') }}</span>
         <div class="effort-dots">
           <button
@@ -47,7 +47,7 @@
           <span class="effort-dot-label">{{ efforts[effortIndex]?.label || '' }}</span>
         </div>
       </div>
-      <div v-if="!supportsMaxUltra" class="model-effort-version-hint">max / ultra require Codex CLI ≥ 0.162.0; older versions use xhigh.</div>
+      <div v-if="!supportsMaxUltra" class="model-effort-version-hint">{{ $t('agent.maxUltraVersionHint') }}</div>
     </div>
   </div>
 </template>

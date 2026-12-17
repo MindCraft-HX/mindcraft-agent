@@ -382,7 +382,7 @@ test('probeCodebuddyLoginChannel: init.apiKeySource decides official login', asy
   const promise = probeCodebuddyLoginChannel({
     executablePath: 'C:/fake/codebuddy.cmd',
     apiKey: 'TEST-KEY',
-    env: { PATH: 'x' },
+    env: { PATH: 'x', codebuddy_api_key: 'old-lower', CodeBuddy_Base_Url: 'https://old.invalid' },
     spawnImpl,
     timeoutMs: 1000,
   });
@@ -390,6 +390,10 @@ test('probeCodebuddyLoginChannel: init.apiKeySource decides official login', asy
   assert.equal(spawnCalls[0].command, 'cmd.exe');
   assert.deepEqual(spawnCalls[0].args, ['/c', 'C:/fake/codebuddy.cmd', '-p', '--output-format', 'stream-json']);
   assert.equal(spawnCalls[0].env.CODEBUDDY_API_KEY, 'TEST-KEY');
+  for (const key of Object.keys(spawnCalls[0].env)) {
+    if (key !== 'CODEBUDDY_API_KEY') assert.doesNotMatch(key, /^codebuddy_api_key$/i);
+    assert.doesNotMatch(key, /^codebuddy_base_url$/i);
+  }
   assert.equal(child.writtenStdin, 'ping');
   child.stdout.write(`${JSON.stringify({ type: 'system', subtype: 'init', session_id: 's', apiKeySource: 'copilot.tencent.com', model: 'hy4flash-free' })}\n`);
   const result = await promise;

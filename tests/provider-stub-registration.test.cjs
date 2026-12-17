@@ -4,7 +4,7 @@
  * T3 桩 provider 注册测试（codeHub 底座平台化 P0.5c 门禁）
  *
  * 依据 docs/provider-onboarding-guide.md 第 5 节（H 列表）、第 7 节 T3；
- * docs/antigravity-provider-plan.md 0.2「底座够扎实」第 2 条：
+ * docs/archive/antigravity-provider-plan.md 0.2「底座够扎实」第 2 条：
  *   声明式注册——新增一个 CLI 型 provider 时，平台文件零改动，或只加一行注册。
  *
  * 怎么验证（两部分）

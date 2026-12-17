@@ -65,7 +65,7 @@
           <select class="setting-input" v-model="reasoningEffort">
             <option v-for="level in effortLevels" :key="level" :value="level">{{ level }}</option>
           </select>
-          <div v-if="!supportsMaxUltra" class="setting-tip">max / ultra require Codex CLI ≥ 0.162.0; older versions use xhigh.</div>
+          <div v-if="!supportsMaxUltra" class="setting-tip">{{ $t('agent.maxUltraVersionHint') }}</div>
         </div>
 
         <div class="setting-group">
@@ -365,16 +365,16 @@ function openKeyApply() {
   z-index: 250; display: flex; align-items: center; justify-content: center;
 }
 .pf-panel {
-  width: 720px; max-height: 90vh; background: var(--cc-bg-secondary);
-  border: 1px solid var(--cc-border); border-radius: 12px;
-  box-shadow: 0 8px 32px var(--cc-shadow);
+  width: 640px; max-height: 85vh; background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border); border-radius: 10px;
+  box-shadow: 0 20px 60px var(--cc-shadow);
   display: flex; flex-direction: column; overflow: hidden;
 }
 .pf-header {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 16px 20px 14px; border-bottom: 1px solid var(--cc-border); flex-shrink: 0;
+  padding: 13px 16px 11px; border-bottom: 1px solid var(--cc-border); flex-shrink: 0;
 }
-.pf-title { font-size: 15px; font-weight: 600; color: var(--cc-text); }
+.pf-title { font-size: 13px; font-weight: 600; color: var(--cc-text); }
 .pf-close {
   width: 28px; height: 28px; border-radius: 50%; background: none;
   border: none; color: var(--cc-text-dim); font-size: 18px; cursor: pointer;
@@ -382,12 +382,12 @@ function openKeyApply() {
 }
 .pf-close:hover { background: var(--cc-bg-hover); color: var(--cc-text); }
 .pf-body {
-  flex: 1; padding: 16px 20px; display: flex; flex-direction: column;
+  flex: 1; padding: 14px 16px; display: flex; flex-direction: column;
   gap: 14px; overflow-y: auto;
 }
 .pf-footer {
-  display: flex; gap: 10px; justify-content: flex-end;
-  padding: 12px 20px; border-top: 1px solid var(--cc-border); flex-shrink: 0;
+  display: flex; gap: 8px; justify-content: flex-end;
+  padding: 10px 16px; border-top: 1px solid var(--cc-border); flex-shrink: 0;
 }
 .avatar-row { display: flex; justify-content: center; margin-bottom: 4px; }
 .pf-avatar {
@@ -396,22 +396,31 @@ function openKeyApply() {
   display: flex; align-items: center; justify-content: center;
 }
 .setting-group { display: flex; flex-direction: column; gap: 5px; }
-.setting-label { font-size: 13px; color: var(--cc-text); font-weight: 500; }
-.setting-tip { font-size: 11px; color: var(--cc-text-dim); line-height: 1.4; }
-.setting-link { color: var(--cc-primary); cursor: pointer; text-decoration: none; font-size: 11px; white-space: nowrap; }
+.setting-label { font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
+.setting-tip { font-size: 12px; color: var(--cc-text-dim); line-height: 1.4; }
+.setting-link { color: var(--cc-primary); cursor: pointer; text-decoration: none; font-size: 12px; white-space: nowrap; }
 .setting-link:hover { text-decoration: underline; }
 .required { color: var(--cc-error); }
 .setting-row { display: flex; gap: 6px; }
 .setting-input {
-  background: var(--cc-bg-input); border: 1px solid var(--cc-border-strong); border-radius: 6px;
-  padding: 8px 12px; color: var(--cc-text); font-size: 13px; outline: none;
+  background: var(--cc-bg-tertiary); border: 1px solid var(--cc-border); border-radius: 6px;
+  padding: 7px 10px; color: var(--cc-text); font-size: 13px; outline: none;
+  font-family: 'Cascadia Code', Consolas, monospace;
   transition: border-color 0.15s; width: 100%; box-sizing: border-box;
 }
 .setting-input:focus { border-color: var(--cc-primary); background: var(--cc-bg-elevated); }
 .setting-input::placeholder { color: var(--cc-text-faint); }
+/* 原生下拉：与 Claude Code 表单一致的外观（自绘箭头、界面字体），不需要改模板 */
+select.setting-input {
+  appearance: none; -webkit-appearance: none; -moz-appearance: none;
+  padding-right: 30px; cursor: pointer; font-family: inherit;
+  background-image: linear-gradient(45deg, transparent 50%, var(--cc-text-muted) 50%), linear-gradient(135deg, var(--cc-text-muted) 50%, transparent 50%);
+  background-position: calc(100% - 15px) calc(50% - 2px), calc(100% - 10px) calc(50% - 2px);
+  background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
+}
 .setting-eye {
-  min-width: 52px; border-radius: 6px; background: var(--cc-bg-input); border: 1px solid var(--cc-border-strong);
-  color: var(--cc-text-dim); cursor: pointer; font-size: 12px; flex-shrink: 0; padding: 0 8px;
+  min-width: 44px; border-radius: 6px; background: var(--cc-bg-input); border: 1px solid var(--cc-border-strong);
+  color: var(--cc-text-dim); cursor: pointer; font-size: 13px; flex-shrink: 0; padding: 0 8px;
 }
 .setting-eye:hover { background: var(--cc-bg-hover); }
 .json-editor {
@@ -431,7 +440,7 @@ function openKeyApply() {
 }
 .fmt-btn:hover { color: var(--cc-primary); }
 .settings-btn {
-  height: 32px; padding: 0 20px; border-radius: 6px;
+  height: 30px; padding: 0 16px; border-radius: 6px;
   font-size: 13px; cursor: pointer; border: none;
   transition: background 0.15s;
 }

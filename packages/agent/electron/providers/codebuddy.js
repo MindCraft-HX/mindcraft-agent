@@ -22,23 +22,33 @@ module.exports = registerProvider({
   // providerStorage shape（M3）：DAO 行 ↔ legacy provider 对象。
   storage: {
     shape: {
-      daoToLegacy: (row, base) => ({
-        ...base,
-        model: row.config?.model || '',
-        permissionMode: row.config?.permissionMode || 'readonly',
-        website: row.metadata?.website || '',
-        note: row.metadata?.note || '',
-      }),
+      daoToLegacy: (row, base) => {
+        const { normalizeCodebuddyProviderStorageShape } = require('../db/providerStorage/codebuddyShape')
+        const { toLegacyCcSwitchMeta } = require('../db/providerStorage/ccSwitchCodec')
+        const { config, metadata } = normalizeCodebuddyProviderStorageShape({
+          config: row.config || {}, metadata: row.metadata || {},
+        })
+        return {
+          ...base,
+          key: config.key,
+          url: config.url,
+          model: config.model,
+          permissionMode: config.permissionMode,
+          effort: config.effort,
+          authMode: config.authMode,
+          settingsConfig: config.settingsConfig,
+          ccSwitchAppType: config.ccSwitchAppType,
+          ccSwitchId: config.ccSwitchId || '',
+          models: config.models,
+          meta: toLegacyCcSwitchMeta(metadata),
+          website: metadata.website || '',
+          note: metadata.note || '',
+        }
+      },
       legacyToDao: (legacyProvider) => {
         const { normalizeCodebuddyProviderStorageShape } = require('../db/providerStorage/codebuddyShape')
         const { config, metadata } = normalizeCodebuddyProviderStorageShape({
-          config: {
-            key: legacyProvider.key || '',
-            url: legacyProvider.url || '',
-            model: legacyProvider.model || '',
-            permissionMode: legacyProvider.permissionMode,
-          },
-          metadata: {},
+          metadata: legacyProvider.meta || {},
           provider: legacyProvider,
         })
         return { name: legacyProvider.name, config, metadata }
@@ -101,7 +111,8 @@ module.exports = registerProvider({
   },
   // 配置导入导出（H10/H11）：settings_config 平铺，website/note 放 meta。
   importExport: {
-    ccSwitchType: 'codebuddy',
+    ccSwitchType: 'workbuddy',
+    ccSwitchAliases: ['codebuddy', 'work-buddy', 'work_buddy'],
     order: 2,
     sqlOrder: 2,
     createDeps: () => {
@@ -112,10 +123,10 @@ module.exports = registerProvider({
       readRuntime: deps.readCodebuddyRuntime,
       writeRuntime: deps.writeCodebuddyRuntime,
     }),
-    buildRuntimeProvider: (readRuntime) => {
+    buildRuntimeProvider: async (readRuntime) => {
       if (typeof readRuntime !== 'function') return null
       let runtime = null
-      try { runtime = readRuntime() } catch (_) { return null }
+      try { runtime = await readRuntime() } catch (_) { return null }
       const key = String(runtime?.apiKey || '').trim()
       const url = String(runtime?.baseUrl || '').trim()
       if (!key && !url) return null
@@ -125,51 +136,59 @@ module.exports = registerProvider({
         url,
         model: String(runtime?.model || '').trim(),
         permissionMode: runtime?.permissionMode === 'auto' ? 'auto' : 'readonly',
+        effort: String(runtime?.effort || '').trim(),
+        authMode: String(runtime?.authMode || '').trim(),
+        models: Array.isArray(runtime?.models) ? runtime.models : [],
         website: '',
         note: '',
       }
     },
     isIncomplete: (provider) => !provider.key && !provider.url,
-    toExistingConfig: (provider) => ({
-      key: provider.key || '',
-      url: provider.url || '',
-      model: provider.model || '',
-      permissionMode: provider.permissionMode === 'auto' ? 'auto' : 'readonly',
-    }),
+    providerHasSecrets: (provider) => Boolean(
+      require('../db/providerStorage/codebuddyShape').readCodebuddyConnection(provider).key,
+    ),
+    toExistingConfig: (provider) => require('../db/providerStorage/codebuddyShape')
+      .normalizeCodebuddyProviderStorageShape({ provider, metadata: provider.meta || {} }).config,
     toRuntime: (config) => require('../db/providerStorage/codebuddyShape').toCodebuddyRuntime(config),
     toProviderSql: (provider, sortIndex, { includeSecrets = true, isActive = false } = {}) => {
       const { buildProviderInsertRow } = require('../db/export/providerSql')
+      const { buildCodebuddySettingsConfig, readCodebuddyConnection } = require('../db/providerStorage/codebuddyShape')
+      const { buildCcSwitchMeta } = require('../db/providerStorage/ccSwitchCodec')
+      const connection = readCodebuddyConnection(provider)
+      const appType = String(provider.ccSwitchAppType || '').trim().toLowerCase() === 'codebuddy'
+        ? 'codebuddy'
+        : 'workbuddy'
       return buildProviderInsertRow({
-        appType: 'codebuddy',
+        ...(appType === 'codebuddy' ? { id: provider.ccSwitchId || provider.model || undefined } : {}),
+        appType,
         name: provider.name || '',
-        settingsConfig: {
-          key: includeSecrets ? (provider.key || '') : '',
-          url: provider.url || '',
-          model: provider.model || '',
-          permissionMode: provider.permissionMode === 'auto' ? 'auto' : 'readonly',
-        },
-        meta: {
-          apiFormat: 'openai',
-          source: 'mindcraft',
-          website: provider.website || '',
-          note: provider.note || '',
-        },
+        settingsConfig: buildCodebuddySettingsConfig(provider, { includeSecrets, appType }),
+        website: provider.website || null,
+        note: provider.note || null,
+        meta: buildCcSwitchMeta(provider, {
+          permissionMode: connection.permissionMode,
+          effort: connection.effort,
+          authMode: connection.authMode,
+        }, { apiFormat: 'openai', source: 'mindcraft' }, { includeSecrets }),
         sortIndex,
         isActive,
       })
     },
     fromProviderRow: ({ row, settings, meta }) => {
-      const website = String(meta.website || row.website_url || '').trim()
-      const note = String(meta.note || row.notes || '').trim()
-      return {
+      const { normalizeCodebuddyProviderStorageShape } = require('../db/providerStorage/codebuddyShape')
+      return normalizeCodebuddyProviderStorageShape({
         config: {
-          key: String(settings.key || ''),
-          url: String(settings.url || ''),
-          model: String(settings.model || ''),
-          permissionMode: String(settings.permissionMode || 'readonly'),
+          ...settings,
+          settingsConfig: settings,
+          ccSwitchAppType: String(row.app_type || 'workbuddy').trim().toLowerCase(),
+          ccSwitchId: String(row.id || ''),
         },
-        metadata: { website, note },
-      }
+        metadata: {
+          ...meta,
+          website: String(meta.website || row.website_url || '').trim(),
+          note: String(meta.note || row.notes || '').trim(),
+        },
+      })
     },
   },
   setupHandlers: ({ getParentWindow }) => require('../codebuddyAgent').setupCodebuddyCliHandlers({ getParentWindow }),

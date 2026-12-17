@@ -1,0 +1,245 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import { computed, ref } from 'vue'
+
+import {
+  isConfigurationSendRejection,
+  resolveComposerOptions,
+  resolveEffortOptions,
+} from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
+import { antigravityPanelProfile } from '../packages/agent/src/components/antigravity/panelProfile.mjs'
+import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
+import { resolveAntigravitySendRejection } from '../packages/agent/src/components/antigravity/utils/sendRejectionModel.mjs'
+
+const require = createRequire(import.meta.url)
+const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+const SHELL = 'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue'
+
+function resolveShellComposer(profile, { defaults = {}, loadFailed = false, tab = {} } = {}) {
+  const source = fs.readFileSync(SHELL, 'utf8')
+  // 面板级能力状态 → 模型 / 档位 / 运行模式的可选项 → 占位文案：输入框这一段的全部派生状态。
+  const start = source.indexOf('const panelCapabilities = ref(null)')
+  const end = source.indexOf('async function sendMessage(', start)
+  assert.ok(start >= 0 && end > start, 'composer option declarations must remain inspectable')
+  const activeTab = ref(tab)
+  const providerDefaults = ref(defaults)
+  const defaultModel = ref(defaults.model || '')
+  const modelDefaultsLoadFailed = ref(loadFailed)
+  return new Function(
+    'profile', 'activeTab', 'providerDefaults', 'defaultModel', 'modelDefaultsLoadFailed',
+    'computed', 'ref', 'resolveEffortOptions', 'resolveComposerOptions', 't',
+    `${source.slice(start, end)}\nreturn {
+      panelCapabilities, availableModelOptions, availableEffortOptions, availableRunModes,
+      runtimeModelValue, composerUsesFallbackOptions, composerPlaceholderKey,
+      modelSelectorPlaceholder, effortSelectorPlaceholder,
+    };`,
+  )(
+    profile, activeTab, providerDefaults, defaultModel, modelDefaultsLoadFailed,
+    computed, ref, resolveEffortOptions, resolveComposerOptions, key => key,
+  )
+}
+
+test('runtime options stay authoritative; configured and static choices are fallback-only', () => {
+  assert.deepEqual(resolveComposerOptions({
+    runtime: [{ id: 'runtime-model', name: 'Runtime' }],
+    configured: ['configured-model'],
+    fallback: ['static-model'],
+  }), [{ id: 'runtime-model', name: 'Runtime' }])
+
+  const fallback = resolveComposerOptions({
+    runtime: [],
+    configured: ['configured-model', 'configured-model', ''],
+    fallback: [{ id: 'configured-model' }, { id: 'static-model' }, { id: '', labelKey: 'agent.cbModelDefault' }],
+  })
+  assert.deepEqual(fallback.map(option => option.id), ['configured-model', 'static-model', ''])
+  assert.equal(fallback[2].labelKey, 'agent.cbModelDefault', 'an explicit empty CLI-default option remains visible')
+})
+
+test('the request model matches runtime, then session, then configured, and never a fabricated static model', () => {
+  const source = fs.readFileSync(SHELL, 'utf8')
+  const start = source.indexOf('function modelForTab(tab) {')
+  const end = source.indexOf('\n}', start)
+  assert.ok(start >= 0 && end > start)
+  const defaultModel = { value: '' }
+  const profile = {
+    // Declared on purpose: the shell must not reach for a hard-coded choice when nothing is configured.
+    fallbackModelOptions: [{ id: 'static-model' }],
+    getModelRuntime: () => ({ currentValue: '' }),
+  }
+  const modelForTab = new Function(
+    'profile', 'defaultModel', 'panelCapabilities',
+    `${source.slice(start, end + 2)}\nreturn modelForTab;`,
+  )(profile, defaultModel, ref(null))
+  assert.equal(modelForTab({ model: '' }), '')
+  defaultModel.value = 'configured-model'
+  assert.equal(modelForTab({ model: '' }), 'configured-model')
+  assert.equal(modelForTab({ model: 'session-model' }), 'session-model')
+  profile.getModelRuntime = () => ({ currentValue: 'runtime-model' })
+  assert.equal(modelForTab({ model: 'session-model' }), 'runtime-model')
+})
+
+test('Antigravity exposes configured/static model, effort, and run-mode choices without fabricating runtime capabilities', () => {
+  const tab = { model: '', _sessionCapabilities: null }
+  const modelRuntime = antigravityPanelProfile.getModelRuntime({ tab })
+  const effortRuntime = antigravityPanelProfile.getEffortRuntime({ tab })
+  const runModeRuntime = antigravityPanelProfile.getRunModeRuntime({ tab })
+
+  const models = resolveComposerOptions({
+    runtime: modelRuntime.options,
+    configured: ['gemini-configured'],
+    fallback: antigravityPanelProfile.fallbackModelOptions,
+  })
+  assert.deepEqual(models.map(option => option.id), ['gemini-configured', 'gemini-3.1-pro'])
+
+  const staticModels = resolveComposerOptions({ runtime: [], fallback: antigravityPanelProfile.fallbackModelOptions })
+  assert.deepEqual(staticModels.map(option => option.id), ['gemini-3.1-pro'])
+  const efforts = resolveComposerOptions({
+    runtime: effortRuntime.options,
+    configured: ['high'],
+    fallback: antigravityPanelProfile.fallbackEffortOptions,
+  })
+  assert.deepEqual(efforts.map(option => option.id), ['high', 'low'])
+  const modes = resolveComposerOptions({ runtime: runModeRuntime.options, fallback: antigravityPanelProfile.runModes })
+  assert.deepEqual(modes.map(option => option.id), ['default', 'accept-edits', 'plan'])
+
+  assert.equal(tab._sessionCapabilities, null, 'fallback resolution never marks ACP capabilities as loaded')
+  assert.deepEqual(modelRuntime.options, [])
+  assert.deepEqual(effortRuntime.options, [])
+  assert.deepEqual(runModeRuntime.options, [])
+})
+
+test('the real shell composer never fabricates model choices and explains an empty one instead of hiding the control', () => {
+  // Antigravity before any ACP capability data and without configuration. wb.3 offered a hard-coded
+  // model here; the contract (migration-plan A.1, ui-contract 3.2) keeps the control and states the reason.
+  const antigravity = resolveShellComposer(antigravityPanelProfile, {
+    tab: { model: '', effort: null, runMode: 'default', _sessionCapabilities: null },
+  })
+  assert.deepEqual(antigravity.availableModelOptions.value, [])
+  assert.deepEqual(antigravity.availableEffortOptions.value, [])
+  assert.deepEqual(antigravity.availableRunModes.value.map(option => option.id), ['default', 'accept-edits', 'plan'])
+  assert.equal(antigravity.runtimeModelValue.value, '')
+  assert.equal(antigravity.modelSelectorPlaceholder.value, 'agent.composerSelect')
+  assert.equal(antigravity.composerUsesFallbackOptions.value, true)
+
+  // A configured channel is offered as configured, and the displayed choice is also the request model.
+  const configured = resolveShellComposer(antigravityPanelProfile, {
+    defaults: { model: 'gemini-configured', thoughtLevel: 'high' },
+    tab: { model: '' },
+  })
+  assert.deepEqual(configured.availableModelOptions.value.map(option => option.id), ['gemini-configured'])
+  assert.deepEqual(configured.availableEffortOptions.value.map(option => option.id), ['high'])
+  assert.equal(configured.runtimeModelValue.value, 'gemini-configured')
+
+  // The reason follows the cause: account mode, a missing key, a failed configuration load.
+  const account = resolveShellComposer(antigravityPanelProfile, { defaults: { authMode: 'account' } })
+  assert.equal(account.modelSelectorPlaceholder.value, 'agent.composerLoginToSelect')
+  assert.equal(account.effortSelectorPlaceholder.value, 'agent.composerLoginToSelect')
+  const missingKey = resolveShellComposer(antigravityPanelProfile, { defaults: { hasApiKey: false } })
+  assert.equal(missingKey.modelSelectorPlaceholder.value, 'agent.composerNotConfigured')
+
+  // WorkBuddy keeps its declared static effort levels and run modes when the configuration fails to load.
+  const workBuddy = resolveShellComposer(codeBuddyPanelProfile, { loadFailed: true, tab: { model: null } })
+  assert.deepEqual(workBuddy.availableModelOptions.value, [])
+  assert.equal(workBuddy.modelSelectorPlaceholder.value, 'agent.composerLoadFailed')
+  assert.ok(workBuddy.availableEffortOptions.value.length > 0)
+  assert.deepEqual(workBuddy.availableRunModes.value.map(option => option.id), ['readonly', 'auto'])
+  assert.equal(workBuddy.composerUsesFallbackOptions.value, true)
+})
+
+test('WorkBuddy keeps model and declared static controls even before login/configuration loads', () => {
+  const models = resolveComposerOptions({
+    runtime: [],
+    configured: [''],
+    fallback: codeBuddyPanelProfile.fallbackModelOptions,
+  })
+  assert.deepEqual(models.map(option => option.id), [''])
+  assert.equal(models[0].labelKey, 'agent.cbModelDefault')
+  assert.ok(codeBuddyPanelProfile.runModes.length >= 2)
+  assert.ok(codeBuddyPanelProfile.effort.options.length > 0)
+  const shell = fs.readFileSync(SHELL, 'utf8')
+  assert.match(shell, /option\.labelKey \? \$t\(option\.labelKey\) : \(option\.name \|\| option\.id\)/,
+    'the empty CLI-default model option must render its localized label, not a blank row')
+})
+
+test('Antigravity channel editor loads runtime capabilities and retains declared fallbacks', () => {
+  const source = fs.readFileSync('packages/agent/src/components/antigravity/components/APISetting.vue', 'utf8')
+  assert.match(source, /selectors\.value\.model\.options\.length[\s\S]*?: antigravityPanelProfile\.fallbackModelOptions/)
+  assert.match(source, /selectors\.value\.effort\.options\.length[\s\S]*?: antigravityPanelProfile\.fallbackEffortOptions/)
+  assert.match(source, /void loadAuthMode\(\)\.then\(\(\) => \{[\s\S]*?return loadRuntimeCapabilities\(\)/)
+  assert.match(source, /async function handleProviderChanged\(\) \{[\s\S]*?await loadRuntimeCapabilities\(\)/)
+})
+
+test('configuration guidance is limited to auth, CLI, and readiness send rejections', () => {
+  for (const rejection of [
+    { reason: 'AGY_NOT_READY', detail: 'api_key_missing' },
+    { reason: 'cli_not_found', detail: '' },
+    { reason: '', detail: 'subscription_not_logged_in' },
+    { reason: 'AGY_CLI_INCOMPATIBLE', detail: '' },
+  ]) {
+    assert.equal(isConfigurationSendRejection(rejection), true)
+  }
+  for (const rejection of [
+    { busy: true, reason: 'session_already_running' },
+    { busy: false, reason: 'invalid_prompt', detail: 'The prompt was rejected' },
+    { busy: false, reason: '', detail: 'unknown failure' },
+  ]) {
+    assert.equal(isConfigurationSendRejection(rejection), false)
+  }
+})
+
+test('shared composer compiles with declared fallbacks and shows settings help after a readiness rejection', () => {
+  const source = fs.readFileSync(SHELL, 'utf8')
+  const { descriptor, errors } = parse(source, { filename: SHELL })
+  assert.deepEqual(errors, [])
+  const script = compileScript(descriptor, { id: 'cli-composer-fallback' })
+  const template = compileTemplate({
+    source: descriptor.template.content,
+    filename: SHELL,
+    id: 'cli-composer-fallback',
+    compilerOptions: { bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(template.errors, [])
+
+  // 模型与档位没有写死的静态兜底（migration-plan A.1）；拿不到选项时控件保留并说明原因（ui-contract 3.2）。
+  assert.match(source, /configured:\s*\[\s*providerDefaults\.value\.model/)
+  assert.match(source, /configured:\s*\[providerDefaults\.value\.thoughtLevel \|\| providerDefaults\.value\.effort \|\| ''\]/)
+  assert.match(source, /fallback:\s*profile\.runModes/)
+  assert.doesNotMatch(source, /fallback:\s*profile\.fallback(Model|Effort)Options/, 'the rejected static single-item fallback must not return')
+  assert.match(source, /<option v-if="!availableModelOptions\.length" value="">\{\{ modelSelectorPlaceholder \}\}<\/option>/)
+  assert.match(source, /<option v-if="!availableEffortOptions\.length" value="">\{\{ effortSelectorPlaceholder \}\}<\/option>/)
+  assert.match(source, /:disabled="!availableModelOptions\.length"/)
+  assert.match(source, /:disabled="!availableEffortOptions\.length"/)
+  assert.match(source, /composerUsesFallbackOptions/)
+  assert.match(source, /model:\s*modelForTab\(tab\)/, 'the displayed configured/static model is also the actual request selection')
+  assert.match(source, /modelDefaultsLoadFailed\.value = true/)
+  assert.match(source, /showSendConfigurationHint\.value = tab\.id === activeChatId\.value && isConfigurationSendRejection\(rejection\)/)
+  assert.match(source, /showSendConfigurationHint\.value = false/)
+  assert.match(descriptor.template.content, /@click="openSettings"/)
+
+  const rejection = resolveAntigravitySendRejection({
+    accepted: false,
+    reason: 'AGY_NOT_READY',
+    error: 'Antigravity is not ready: api_key_missing',
+  })
+  assert.equal(rejection.busy, false)
+  assert.match(rejection.detail, /api_key_missing/)
+  assert.equal(isConfigurationSendRejection(rejection), true)
+
+  const agent = fs.readFileSync('packages/agent/electron/antigravityAgent.js', 'utf8')
+  assert.match(agent, /prepared = await prepareRuntime\(\)/)
+  assert.match(agent, /return \{ accepted: false, reason: error\.code \|\| 'preflight_failed'/, 'main-process readiness remains the send gate')
+})
+
+test('composer fallback and configuration guidance is localized', () => {
+  for (const locale of ['zh-CN', 'en']) {
+    const dict = JSON.parse(fs.readFileSync(`src/locales/${locale}.json`, 'utf8'))
+    for (const key of [
+      'composerRuntimeFallback', 'composerConfigureBeforeSend', 'composerOpenSettings',
+      'composerNotConfigured', 'composerLoginToSelect', 'composerLoadFailed', 'composerSelect',
+    ]) {
+      assert.ok(dict.agent[key], `${locale}: agent.${key}`)
+    }
+  }
+})

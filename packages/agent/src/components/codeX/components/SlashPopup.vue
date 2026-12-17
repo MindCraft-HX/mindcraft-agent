@@ -2,13 +2,13 @@
   <div class="slash-popup">
     <!-- Model 分组 -->
     <div v-if="showModelGroup" class="slash-group">
-      <div class="slash-group-label">Model</div>
+      <div class="slash-group-label">{{ $t('agent.model') }}</div>
       <div class="slash-model-row" @mousedown.prevent="$emit('openModelPicker')">
-        <span class="slash-model-title">Switch model...</span>
+        <span class="slash-model-title">{{ $t('slashCmd.switchModel') }}</span>
         <span class="slash-model-value">{{ modelName }}</span>
       </div>
-      <div class="slash-model-row" :title="supportsMaxUltra ? '' : 'max / ultra require Codex CLI ≥ 0.162.0; older versions use xhigh.'">
-        <span class="slash-model-title">Effort <span class="slash-effort-badge">({{ effortLabels[displayEffortLevel] || 'Medium' }})</span></span>
+      <div class="slash-model-row" :title="supportsMaxUltra ? '' : $t('agent.maxUltraVersionHint')">
+        <span class="slash-model-title">{{ $t('slashCmd.effort') }} <span class="slash-effort-badge">{{ $t('slashCmd.effortBadge', { level: effortLabel(displayEffortLevel) }) }}</span></span>
         <div class="slash-effort-toggle">
           <button
             v-for="lv in effortLevels" :key="lv"
@@ -17,11 +17,11 @@
           ></button>
         </div>
       </div>
-      <div v-if="!supportsMaxUltra" class="slash-effort-version-hint">max / ultra require CLI ≥ 0.162.0; older versions use xhigh.</div>
+      <div v-if="!supportsMaxUltra" class="slash-effort-version-hint">{{ $t('agent.maxUltraVersionHint') }}</div>
     </div>
     <!-- Commands 分组 -->
     <div class="slash-group">
-      <div v-if="showModelGroup" class="slash-group-label">Commands</div>
+      <div v-if="showModelGroup" class="slash-group-label">{{ $t('slashCmd.groupCommands') }}</div>
       <div v-for="(s, i) in suggestions" :key="s.cmd"
         class="slash-item" :class="{ active: i === activeIdx }"
         @mousedown.prevent="$emit('applySlash', s)">
@@ -34,11 +34,14 @@
 
 <script setup>
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import {
   getCodexReasoningEfforts,
   normalizeCodexReasoningEffort,
   supportsCodexMaxUltraReasoningEffort,
 } from '../utils/normalizeReasoningEffort.mjs'
+
+const { t } = useI18n()
 
 const props = defineProps({
   showModelGroup: { type: Boolean, default: false },
@@ -55,8 +58,13 @@ const displayEffortLevel = computed(() => normalizeCodexReasoningEffort(
   props.effortLevel,
   { cliVersion: props.cliVersion },
 ) || 'medium')
-const effortLabels = {
-  minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max', ultra: 'Ultra',
+// 档位文案走 i18n；未知档位回落到 medium（与原先的 || 'Medium' 一致）
+const effortLabelKeys = {
+  minimal: 'slashCmd.effortMinimal', low: 'slashCmd.effortLow', medium: 'slashCmd.effortMedium',
+  high: 'slashCmd.effortHigh', xhigh: 'slashCmd.effortXHigh', max: 'slashCmd.effortMax', ultra: 'slashCmd.effortUltra',
+}
+function effortLabel(level) {
+  return t(effortLabelKeys[level] || effortLabelKeys.medium)
 }
 
 defineEmits(['openModelPicker', 'setEffortLevel', 'applySlash'])

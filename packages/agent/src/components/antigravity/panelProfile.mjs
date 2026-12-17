@@ -110,6 +110,13 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     { id: 'plan', labelKey: 'agent.antigravityRunModePlan' },
   ],
   defaultRunMode: 'default',
+  fallbackModelOptions: [
+    { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro' },
+  ],
+  fallbackEffortOptions: [
+    { id: 'low', labelKey: 'settings.reasoningLow' },
+    { id: 'high', labelKey: 'settings.reasoningHigh' },
+  ],
   effort: { source: 'acp-runtime', configOption: 'thought_level', modelsOption: 'availableModels' },
   getEffortRuntime({ tab }) {
     return runtimeSelectors(tab).effort

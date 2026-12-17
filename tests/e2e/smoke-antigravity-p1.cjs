@@ -163,7 +163,10 @@ async function main() {
     const cli = environment.antigravity || {}
     check('CLI discovery/version/ACP capabilities', cli.installed && cli.compatible && cli.version === '1.5.31', `v${cli.version || 'unknown'}`)
 
-    await bridge.antigravitySetApiConfig({ apiKey, baseUrl: BASE_URL, runMode: 'default' })
+    await bridge.antigravityActivateProvider({
+      providers: [{ name: 'P1 Live', key: apiKey, url: BASE_URL, model: '', thoughtLevel: '', runMode: 'default', noProxy: true }],
+      activeIdx: 0,
+    })
     const publicConfig = await bridge.antigravityGetApiConfig()
     check('proxy config roundtrip without key disclosure', publicConfig.hasApiKey === true
       && publicConfig.baseUrl === BASE_URL && !('apiKey' in publicConfig))
@@ -173,6 +176,7 @@ async function main() {
     check('runtime models/modes/thought_level are available', capability.ok === true
       && capability.models?.availableModels?.length > 0 && thought?.options?.length > 0,
     `${capability.models?.availableModels?.length || 0} models / ${thought?.options?.length || 0} thought levels`)
+    if (process.env.ANTIGRAVITY_P1_CAPABILITIES_ONLY === '1') return
 
     // 1) 流式文本 + 只读工具卡 + 用量。
     const first = await bridge.antigravityAgentQuery({

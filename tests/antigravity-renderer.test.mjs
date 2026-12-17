@@ -216,6 +216,7 @@ test('panel and settings SFCs compile; runtime selectors extend the shared shell
   for (const filename of [
     'packages/agent/src/components/antigravity/index.vue',
     'packages/agent/src/components/antigravity/components/APISetting.vue',
+    'packages/agent/src/components/agentCommon/components/ProviderChannelsSettings.vue',
     'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue',
     'packages/agent/src/components/agentCommon/components/messages/MessageList.vue',
     'packages/agent/src/components/agentCommon/components/messages/MessageItem.vue',
@@ -246,7 +247,10 @@ test('panel and settings SFCs compile; runtime selectors extend the shared shell
   const settings = fs.readFileSync('packages/agent/src/components/antigravity/components/APISetting.vue', 'utf8')
   assert.match(settings, /CliEnvironmentSetting/)
   assert.match(settings, /antigravityGetSessionCapabilities/)
-  assert.doesNotMatch(settings, /antigravityLoginStart|OAuth.*button/)
+  assert.match(settings, /antigravityLoginStart/)
+  assert.match(settings, /antigravityGetProviders/)
+  assert.match(settings, /authMode === 'account'/)
+  assert.doesNotMatch(settings, /antigravityProxy|账号反代|Account proxy/)
 })
 
 test('renderer and main-process antigravity strings exist in Chinese and English; official icon is present', () => {
@@ -254,7 +258,7 @@ test('renderer and main-process antigravity strings exist in Chinese and English
   const en = JSON.parse(fs.readFileSync('src/locales/en.json', 'utf8'))
   const required = [
     'antigravityDesc', 'antigravitySendPlaceholder', 'antigravityHistoryTailOnly',
-    'antigravityProxyBilling', 'antigravityAiStudioBilling', 'antigravitySubscriptionHint',
+    'usageMethodHint', 'geminiEndpointHint', 'antigravitySubscriptionHint',
     'antigravityRuntimeLoadFailed', 'antigravityCliNote',
   ]
   for (const key of required) {

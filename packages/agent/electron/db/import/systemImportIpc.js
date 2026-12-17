@@ -63,6 +63,10 @@ function registerSystemImportIpc(ipcMain, deps) {
 
   ipcMain.handle(CORE_CHANNELS.CONFIG_IMPORT_PICK_FILE, async () => {
     try {
+      const e2eImportFile = process.env.MINDCRAFT_E2E_TEST
+        ? String(process.env.MINDCRAFT_E2E_IMPORT_FILE || '').trim()
+        : '';
+      if (e2eImportFile) return { ok: true, filePath: e2eImportFile };
       const result = await dialog.showOpenDialog({
         title: 'Import CC Switch Config',
         filters: [
@@ -169,11 +173,17 @@ function registerSystemImportIpc(ipcMain, deps) {
         const activeIdx = payloadFromRepository?.activeIdx ?? -1;
         const toExistingConfig = definition.importExport.toExistingConfig
           || ((provider) => ({ key: provider.key || '', url: provider.url || '' }));
+        const importedToActivate = activeIdx < 0
+          ? pickImportedRuntimeChannel(providerDecisions, previewMap, definition.id)
+          : null;
         results[definition.id] = commitImport(db, {
           providers: providerDecisions,
           previewProviders: previewProviders
             .filter((provider) => provider.agentType === definition.id)
-            .map((provider) => ({ ...provider, isActive: false })),
+            .map((provider) => ({
+              ...provider,
+              isActive: importedToActivate?.tempId === provider.tempId,
+            })),
           existingProviders: existing.map((provider, index) => ({
             id: provider.id,
             name: provider.name,
@@ -198,11 +208,13 @@ function registerSystemImportIpc(ipcMain, deps) {
         const providerDeps = resolveProviderDeps(definition, deps);
         if (!result.ok || result.imported <= 0 || typeof providerDeps.writeRuntime !== 'function') continue;
         try {
-          const channel = pickImportedRuntimeChannel(decisionsByType[definition.id], previewMap, definition.id);
-          const runtime = channel ? hook.toRuntime(channel.config || {}) : null;
-          const current = typeof providerDeps.readRuntime === 'function' ? await providerDeps.readRuntime() : null;
-          if (runtime && !runtime.apiKey && String(current?.apiKey || '').trim()) {
-            result.warnings.push(`Imported ${definition.displayName} channel has no API Key (redacted export); the runtime channel was left unchanged`);
+          // Repository active state is authoritative after the import. Applying the
+          // file's is_current row directly could overwrite a different active channel.
+          const stored = await readProviderPayload(definition, providerDeps, deps);
+          const active = stored?.providers?.[stored.activeIdx];
+          const runtime = active ? hook.toRuntime(active) : null;
+          if (runtime && !runtime.apiKey) {
+            result.warnings.push(`Imported ${definition.displayName} channel has no API Key; enter a key before sending. The current runtime was left unchanged`);
           } else if (runtime) {
             await providerDeps.writeRuntime(runtime);
             runtimeApplied[definition.id] = true;

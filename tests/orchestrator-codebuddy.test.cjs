@@ -15,7 +15,7 @@
 // - extractLastAssistantSummary codebuddy transcript 形态
 // - listActiveCodebuddyRuns 字段对齐（chatKey/cliSessionId）
 //
-// 契约见 docs/codebuddy-provider-plan.md（P3）与 docs/session-orchestration.md。
+// 契约见 docs/archive/codebuddy-provider-plan.md（P3）与 docs/session-orchestration.md。
 
 const assert = require('node:assert/strict')
 const fs = require('node:fs')

@@ -47,6 +47,23 @@ test('session-model defaults follow only idle fields without an explicit user se
   assert.deepEqual(running, { model: 'model-old', effort: 'low' })
 })
 
+test('provider-level effort defaults also propagate when a CLI has no per-session model API', () => {
+  const chat = { model: 'model-old', effort: 'low' }
+  applyCliAgentDefaultSelections(chat, { model: 'model-new', effort: 'xhigh' }, {
+    sessionModel: false,
+    locked: false,
+  })
+  assert.equal(chat.model, 'model-new')
+  assert.equal(chat.effort, 'xhigh', 'switching the active WorkBuddy channel must replace inherited effort')
+
+  const explicit = { model: 'model-old', effort: 'low', _effortExplicit: true }
+  applyCliAgentDefaultSelections(explicit, { model: 'model-new', effort: 'max' }, {
+    sessionModel: false,
+    locked: false,
+  })
+  assert.equal(explicit.effort, 'low', 'an explicit session effort remains user-owned')
+})
+
 test('shared model setter only accepts options supplied by the active provider runtime', () => {
   const source = fs.readFileSync(SHELL, 'utf8')
   const activeTab = { value: { model: 'model-a' } }
@@ -107,16 +124,17 @@ test('shared default loader supports a full provider config without changing leg
   const source = fs.readFileSync(SHELL, 'utf8')
   const defaultModel = { value: '' }
   const providerDefaults = { value: null }
+  const modelDefaultsLoadFailed = { value: false }
   async function run(profile, invoke) {
     const load = new Function(
-      'profile', 'invoke', 'defaultModel', 'providerDefaults',
+      'profile', 'invoke', 'defaultModel', 'providerDefaults', 'modelDefaultsLoadFailed',
       `${extract(source, 'loadModelDefaults')}\nreturn loadModelDefaults`,
-    )(profile, invoke, defaultModel, providerDefaults)
+    )(profile, invoke, defaultModel, providerDefaults, modelDefaultsLoadFailed)
     await load()
-    return { model: defaultModel.value, defaults: providerDefaults.value }
+    return { model: defaultModel.value, defaults: providerDefaults.value, loadFailed: modelDefaultsLoadFailed.value }
   }
   const legacy = await run({}, async () => 'legacy-model')
-  assert.deepEqual(legacy, { model: 'legacy-model', defaults: { model: 'legacy-model' } })
+  assert.deepEqual(legacy, { model: 'legacy-model', defaults: { model: 'legacy-model' }, loadFailed: false })
   const acp = await run(
     { loadDefaults: ({ invoke: call }) => call('getApiConfig') },
     async () => ({ model: 'base-model', thoughtLevel: 'runtime-level', runMode: 'plan' }),
@@ -124,7 +142,10 @@ test('shared default loader supports a full provider config without changing leg
   assert.deepEqual(acp, {
     model: 'base-model',
     defaults: { model: 'base-model', thoughtLevel: 'runtime-level', runMode: 'plan' },
+    loadFailed: false,
   })
+  const failed = await run({}, async () => { throw new Error('config unavailable') })
+  assert.deepEqual(failed, { model: '', defaults: {}, loadFailed: true })
 })
 
 test('generic function-call cards retain provider tool output for live and restored parity', () => {

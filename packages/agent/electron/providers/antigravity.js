@@ -14,18 +14,33 @@ module.exports = registerProvider({
   sessionKeyPrefix: 'antigravity-session-',
   storage: {
     shape: {
-      daoToLegacy: (row, base) => ({
-        ...base,
-        model: row.config?.model || '',
-        thoughtLevel: row.config?.thoughtLevel || '',
-        runMode: row.config?.runMode || 'default',
-        noProxy: row.config?.noProxy !== false,
-        website: row.metadata?.website || '',
-        note: row.metadata?.note || '',
-      }),
+      daoToLegacy: (row, base) => {
+        const { normalizeAntigravityProviderStorageShape } = require('../db/providerStorage/antigravityShape')
+        const { toLegacyCcSwitchMeta } = require('../db/providerStorage/ccSwitchCodec')
+        const { config, metadata } = normalizeAntigravityProviderStorageShape({
+          config: row.config || {}, metadata: row.metadata || {},
+        })
+        return {
+          ...base,
+          key: config.key,
+          url: config.url,
+          model: config.model,
+          thoughtLevel: config.thoughtLevel,
+          runMode: config.runMode,
+          noProxy: config.noProxy,
+          settingsConfig: config.settingsConfig,
+          ccSwitchAppType: config.ccSwitchAppType,
+          models: config.models,
+          meta: toLegacyCcSwitchMeta(metadata),
+          website: metadata.website || '',
+          note: metadata.note || '',
+        }
+      },
       legacyToDao: legacyProvider => {
         const { normalizeAntigravityProviderStorageShape } = require('../db/providerStorage/antigravityShape')
-        const { config, metadata } = normalizeAntigravityProviderStorageShape({ provider: legacyProvider, metadata: {} })
+        const { config, metadata } = normalizeAntigravityProviderStorageShape({
+          provider: legacyProvider, metadata: legacyProvider.meta || {},
+        })
         return { name: legacyProvider.name, config, metadata }
       },
     },
@@ -78,7 +93,8 @@ module.exports = registerProvider({
   },
   // 配置导入导出（H10/H11）：P2 声明的 Gemini 原生端点 + ACP 运行时选择。
   importExport: {
-    ccSwitchType: 'antigravity',
+    ccSwitchType: 'agy',
+    ccSwitchAliases: ['antigravity', 'antigravity-cli'],
     order: 3,
     sqlOrder: 3,
     createDeps: () => {
@@ -109,52 +125,46 @@ module.exports = registerProvider({
       }
     },
     isIncomplete: (provider) => !provider.key && !provider.url,
-    toExistingConfig: (provider) => ({
-      key: provider.key || '',
-      url: provider.url || '',
-      model: provider.model || '',
-      thoughtLevel: provider.thoughtLevel || '',
-      runMode: provider.runMode || 'default',
-      noProxy: provider.noProxy !== false,
-    }),
+    providerHasSecrets: (provider) => Boolean(
+      require('../db/providerStorage/antigravityShape').readAntigravityConnection(provider).key,
+    ),
+    toExistingConfig: (provider) => require('../db/providerStorage/antigravityShape')
+      .normalizeAntigravityProviderStorageShape({ provider, metadata: provider.meta || {} }).config,
     toRuntime: (config) => require('../db/providerStorage/antigravityShape').toAntigravityRuntime(config),
     toProviderSql: (provider, sortIndex, { includeSecrets = true, isActive = false } = {}) => {
       const { buildProviderInsertRow } = require('../db/export/providerSql')
+      const { buildAntigravitySettingsConfig, readAntigravityConnection } = require('../db/providerStorage/antigravityShape')
+      const { buildCcSwitchMeta } = require('../db/providerStorage/ccSwitchCodec')
+      const connection = readAntigravityConnection(provider)
       return buildProviderInsertRow({
-        appType: 'antigravity',
+        appType: 'agy',
         name: provider.name || '',
-        settingsConfig: {
-          key: includeSecrets ? (provider.key || '') : '',
-          url: provider.url || '',
-          model: provider.model || '',
-          thoughtLevel: provider.thoughtLevel || '',
-          runMode: ['default', 'accept-edits', 'plan'].includes(provider.runMode) ? provider.runMode : 'default',
-          noProxy: provider.noProxy !== false,
-        },
-        meta: {
-          apiFormat: 'gemini',
-          source: 'mindcraft',
-          website: provider.website || '',
-          note: provider.note || '',
-        },
+        settingsConfig: buildAntigravitySettingsConfig(provider, { includeSecrets }),
+        website: provider.website || null,
+        note: provider.note || null,
+        meta: buildCcSwitchMeta(provider, {
+          thoughtLevel: connection.thoughtLevel,
+          runMode: connection.runMode,
+          noProxy: connection.noProxy,
+        }, { apiFormat: 'gemini', source: 'mindcraft' }, { includeSecrets }),
         sortIndex,
         isActive,
       })
     },
     fromProviderRow: ({ row, settings, meta }) => {
-      const website = String(meta.website || row.website_url || '').trim()
-      const note = String(meta.note || row.notes || '').trim()
-      return {
+      const { normalizeAntigravityProviderStorageShape } = require('../db/providerStorage/antigravityShape')
+      return normalizeAntigravityProviderStorageShape({
         config: {
-          key: String(settings.key || ''),
-          url: String(settings.url || ''),
-          model: String(settings.model || ''),
-          thoughtLevel: String(settings.thoughtLevel || ''),
-          runMode: String(settings.runMode || 'default'),
-          noProxy: settings.noProxy !== false,
+          ...settings,
+          settingsConfig: settings,
+          ccSwitchAppType: String(row.app_type || 'agy').trim().toLowerCase(),
         },
-        metadata: { website, note },
-      }
+        metadata: {
+          ...meta,
+          website: String(meta.website || row.website_url || '').trim(),
+          note: String(meta.note || row.notes || '').trim(),
+        },
+      })
     },
   },
   setupHandlers: () => require('../antigravityAgent').setupAntigravityHandlers(),

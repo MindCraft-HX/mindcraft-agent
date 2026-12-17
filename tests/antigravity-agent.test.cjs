@@ -68,7 +68,7 @@ class FakeTransport extends EventEmitter {
 }
 
 class FakeManager {
-  constructor() { this.transports = new Map(); this.closeImpl = null }
+  constructor() { this.transports = new Map(); this.closeImpl = null; this.unblocked = [] }
   acquire(chatKey, options) {
     if (!this.transports.has(chatKey)) this.transports.set(chatKey, new FakeTransport(options, this))
     else this.transports.get(chatKey).options = options
@@ -82,7 +82,7 @@ class FakeManager {
     this.transports.delete(chatKey)
   }
   async closeAll() { for (const key of [...this.transports.keys()]) await this.close(key) }
-  unblockConfiguration() {}
+  unblockConfiguration(options) { this.unblocked.push(options) }
 }
 
 function memoryConf() {
@@ -90,10 +90,11 @@ function memoryConf() {
   return { get: (key, fallback) => values.has(key) ? values.get(key) : fallback, set: (key, value) => values.set(key, value), values }
 }
 
-function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs } = {}) {
+function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode = '', loginHostFactory, getFullEnvImpl, probeLoginStatusImpl } = {}) {
   const manager = new FakeManager()
   if (closeImpl) manager.closeImpl = closeImpl
   const conf = memoryConf()
+  if (authMode) conf.set('antigravityAuthMode', authMode)
   const runtimeConfig = createAntigravityRuntimeConfig({ conf, repository: { read: async () => null, write: async () => ({ ok: true }) }, userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'agy-agent-')) })
   const originalRead = runtimeConfig.readRequestRuntime
   runtimeConfig.readRequestRuntime = async () => ({ ...await originalRead(), apiKey: 'secret', baseUrl: 'https://proxy.invalid', ...runtime })
@@ -105,7 +106,7 @@ function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs } = {}) {
     findExecutable: async () => '/agy',
     getCapabilities: async () => ({ compatible: true, missing: [], version: '1.5.31', capabilities: {} }),
     checkReadiness: async () => ({ ready: true }),
-    getFullEnvImpl: () => ({}),
+    getFullEnvImpl: getFullEnvImpl || (() => ({})),
     userDataDir: () => fs.mkdtempSync(path.join(os.tmpdir(), 'agy-user-')),
     conversationLogFactory: ({ filePath }) => ({
       filePath,
@@ -113,10 +114,12 @@ function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs } = {}) {
       readTail: async () => ({ events: logEntries, truncated: false }),
     }),
     finalizeLimitMs: 30,
+    ...(loginHostFactory ? { loginHostFactory } : {}),
+    ...(probeLoginStatusImpl ? { probeLoginStatusImpl } : {}),
     ...(permissionTimeoutMs !== undefined ? { permissionTimeoutMs } : {}),
   })
   const invoke = (channel, ...args) => handlers.get(channel)({ sender }, ...args)
-  return { agent, manager, pushed, sender, logEntries, invoke }
+  return { agent, manager, pushed, sender, logEntries, invoke, conf, runtimeConfig }
 }
 
 async function waitFor(pushed, channel, sessionId, timeout = 1000) {
@@ -288,6 +291,67 @@ test('agent: finalizer emits done within its configured close-time bound', async
   assert.equal(h.agent.listActiveRuns().length, 0)
 })
 
+test('agent: login IPC is account-only and starts solely from the explicit login handler', async () => {
+  const apiHarness = harness({ authMode: 'apiKey', loginHostFactory: () => { throw new Error('must not spawn in API mode') } })
+  apiHarness.agent.setupAntigravityHandlers({ ipcMain })
+  const rejected = await apiHarness.invoke(ANTIGRAVITY_CHANNELS.LOGIN_START)
+  assert.equal(rejected.ok, false)
+  assert.equal(rejected.reason, 'account_mode_required')
+  const apiStatus = await apiHarness.invoke(ANTIGRAVITY_CHANNELS.GET_LOGIN_STATUS)
+  assert.equal(apiStatus.status, 'not_applicable')
+
+  const calls = []
+  const host = {
+    snapshot: () => ({ state: 'url-ready', authorizationUrl: 'https://accounts.google.com/fixture' }),
+    start: () => { calls.push('start'); return { ok: true, state: 'starting' } },
+    submit: value => { calls.push(['submit', value]); return { ok: true } },
+    cancel: () => { calls.push('cancel'); return { ok: true } },
+  }
+  const accountHarness = harness({ authMode: 'account', loginHostFactory: options => {
+    calls.push(['factory', options.executablePath])
+    return host
+  } })
+  accountHarness.agent.setupAntigravityHandlers({ ipcMain })
+  const started = await accountHarness.invoke(ANTIGRAVITY_CHANNELS.LOGIN_START)
+  assert.equal(started.ok, true)
+  assert.deepEqual(calls[0], ['factory', '/agy'])
+  assert.deepEqual(calls[1], 'start')
+  const submitted = await accountHarness.invoke(ANTIGRAVITY_CHANNELS.LOGIN_SUBMIT, { value: 'fixture-code' })
+  assert.equal(submitted.ok, true)
+  assert.deepEqual(calls[2], ['submit', 'fixture-code'])
+  await accountHarness.invoke(ANTIGRAVITY_CHANNELS.LOGIN_CANCEL)
+  assert.deepEqual(calls[3], 'cancel')
+})
+
+test('agent: successful account login uses a clean environment and unblocks only after status confirmation', async () => {
+  const probeEnvs = []
+  let hostOptions
+  const host = {
+    snapshot: () => ({ state: 'starting' }), start: () => ({ ok: true }),
+    submit: () => ({ ok: true }), cancel: () => ({ ok: true }),
+  }
+  const h = harness({
+    authMode: 'account',
+    getFullEnvImpl: () => ({
+      gemini_api_key: 'lower-secret', Google_Gemini_Base_Url: 'https://inherited.invalid', PATH: 'fixture',
+    }),
+    probeLoginStatusImpl: async (_path, { env }) => { probeEnvs.push(env); return { loggedIn: true, status: 'logged_in' } },
+    loginHostFactory: options => { hostOptions = options; return host },
+  })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  await h.invoke(ANTIGRAVITY_CHANNELS.LOGIN_START)
+  for (const key of Object.keys(hostOptions.env)) assert.doesNotMatch(key, /^(gemini_api_key|google_gemini_base_url)$/i)
+  assert.equal(hostOptions.env.PATH, 'fixture')
+  hostOptions.onState('logged-in', {})
+  const deadline = Date.now() + 500
+  while (!h.manager.unblocked.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(h.manager.unblocked.length, 1)
+  assert.ok(probeEnvs.length >= 1)
+  for (const env of probeEnvs) {
+    for (const key of Object.keys(env)) assert.doesNotMatch(key, /^(gemini_api_key|google_gemini_base_url)$/i)
+  }
+})
+
 test('runtime config: active provider owns credentials and writeback; fallback is only used without a row', async () => {
   const conf = memoryConf()
   conf.set('antigravityApiKey', 'fallback-key')
@@ -307,6 +371,48 @@ test('runtime config: active provider owns credentials and writeback; fallback i
 
   const fallback = createAntigravityRuntimeConfig({ conf, repository: { read: async () => null } })
   assert.equal((await fallback.readRequestRuntime()).apiKey, 'fallback-key')
+})
+
+test('runtime config: account mode cannot borrow provider credentials; inactive API list cannot use fallback', async () => {
+  const conf = memoryConf()
+  conf.set('antigravityAuthMode', 'account')
+  conf.set('antigravityApiKey', 'legacy-key')
+  let stored = { providers: [{ id: 'a', key: 'provider-key', url: 'https://provider.invalid', model: 'provider-model' }], activeIdx: 0 }
+  const runtime = createAntigravityRuntimeConfig({ conf, repository: { read: async () => stored, write: async payload => { stored = payload; return { ok: true } } } })
+  const account = await runtime.readRequestRuntime()
+  assert.equal(account.apiKey, '')
+  assert.equal(account.baseUrl, '')
+  assert.equal(account.source, 'account')
+
+  runtime.writeAuthMode('apiKey')
+  stored = { ...stored, activeIdx: -1 }
+  const inactive = await runtime.readRequestRuntime()
+  assert.equal(inactive.apiKey, '')
+  assert.equal(inactive.baseUrl, '')
+  assert.equal(inactive.source, 'provider')
+})
+
+test('runtime config: first migration detects SQLite providers and preserves legacy account preferences', async () => {
+  const apiConf = memoryConf()
+  const api = createAntigravityRuntimeConfig({
+    conf: apiConf,
+    repository: { read: async () => ({ providers: [{ id: 'a', key: 'stored-key', url: '', model: 'stored-model' }], activeIdx: 0 }), write: async () => ({ ok: true }) },
+  })
+  const apiRuntime = await api.readRequestRuntime()
+  assert.equal(apiRuntime.authMode, 'apiKey')
+  assert.equal(apiRuntime.apiKey, 'stored-key')
+  assert.equal(apiRuntime.source, 'provider')
+
+  const accountConf = memoryConf()
+  accountConf.set('antigravityModel', 'legacy-account-model')
+  accountConf.set('antigravityThoughtLevel', 'legacy-account-effort')
+  accountConf.set('antigravityRunMode', 'plan')
+  const account = createAntigravityRuntimeConfig({ conf: accountConf, repository: { read: async () => null } })
+  const accountRuntime = await account.readRequestRuntime()
+  assert.equal(accountRuntime.authMode, 'account')
+  assert.equal(accountRuntime.model, 'legacy-account-model')
+  assert.equal(accountRuntime.thoughtLevel, 'legacy-account-effort')
+  assert.equal(accountRuntime.runMode, 'plan')
 })
 
 test('agent: ACP image block uses data/mimeType and rejects oversized or incomplete images', () => {

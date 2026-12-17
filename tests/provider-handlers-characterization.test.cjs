@@ -1,0 +1,257 @@
+'use strict'
+
+/**
+ * Claude Code / Codex 的 Provider 设置 IPC handler：行为基线（迁移阶段 0）。
+ *
+ * 迁移方案第 3 节把“Provider CRUD 改语义命令”列为对两家核心 Agent 的高风险改动。
+ * 在此之前，两家的 GET_PROVIDERS / SET_PROVIDERS / ACTIVATE_PROVIDER 没有任何行为测试，
+ * 只有源码正则。这里通过生产入口 registerAgentIPCs 挂上真实 handler，把**现在的行为**
+ * 逐条固定下来，包括与 ui-contract 4.2 目标不一致的地方。阶段 4 迁移某一家时，
+ * 这些用例失败就说明行为变了；有意改变时应当同步修改这里并写明原因。
+ *
+ * 被固定的现状（2026-12-17，工作区）：
+ *   - 两家 GET_PROVIDERS 在没有渠道时返回 null；有渠道时 key 以明文返回渲染端
+ *     （Antigravity / WorkBuddy 走 publicPayload 脱敏，两家核心 Agent 没有）。
+ *   - Claude：SET_PROVIDERS 不能改变“使用中”的渠道（必须走 ACTIVATE）；列表里没有
+ *     使用中的渠道时可以任意增删；编辑时 key 留空则保留原秘密。
+ *   - Codex：SET_PROVIDERS 是整表直写，可以直接改变使用中的渠道；key 留空会被存成空串。
+ *   - Claude 激活渠道会把 model、effortLevel 与 env 写进官方 ~/.claude/settings.json；
+ *     Codex 的 SET_PROVIDERS 不会生成 ~/.codex/config.toml。
+ *
+ * 隔离：userData 与 HOME 都在临时目录；凭据全部是占位字符串，不会发出任何请求。
+ * 做法与 tests/e2e/smoke-provider-live.cjs 相同——用桩替换 electron 与 electron-conf。
+ */
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+
+// ── 隔离环境：必须先于任何主进程模块加载 ──────────────────────────────
+const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-provider-handlers-'))
+const USER_DATA = path.join(SANDBOX, 'userData')
+fs.mkdirSync(USER_DATA, { recursive: true })
+process.env.HOME = SANDBOX
+process.env.USERPROFILE = SANDBOX
+process.on('exit', () => {
+  try { fs.rmSync(SANDBOX, { recursive: true, force: true }) } catch { /* best-effort */ }
+})
+
+const handlers = new Map()
+const listeners = new Map()
+const emit = (channel, payload) => {
+  for (const listener of listeners.get(channel) || []) listener({}, payload)
+}
+const ipcMain = {
+  handle(channel, handler) {
+    if (handlers.has(channel)) throw new Error(`duplicate handler: ${channel}`)
+    handlers.set(channel, handler)
+  },
+  on(channel, handler) {
+    if (!listeners.has(channel)) listeners.set(channel, new Set())
+    listeners.get(channel).add(handler)
+  },
+  once() {},
+  removeHandler(channel) { handlers.delete(channel) },
+}
+// 真实的 handler 会检查 sender.isDestroyed()，桩必须带上有响应的方法。
+const sender = { send: emit, isDestroyed: () => false }
+const invoke = (channel, ...args) => Promise.resolve().then(() => {
+  const handler = handlers.get(channel)
+  if (!handler) throw new Error(`no handler for ${channel}`)
+  return handler({ sender }, ...args)
+})
+
+const electronStub = {
+  app: {
+    getPath: () => USER_DATA,
+    getName: () => 'mindcraft-provider-handlers-test',
+    getVersion: () => '0.0.0',
+    isReady: () => true,
+    on() {},
+    whenReady: () => Promise.resolve(),
+  },
+  ipcMain,
+  BrowserWindow: { getAllWindows: () => [] },
+  webContents: { getAllWebContents: () => [] },
+  dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+  shell: {},
+  nativeTheme: {},
+}
+const electronResolved = require.resolve('electron')
+require.cache[electronResolved] = {
+  id: electronResolved, filename: electronResolved, loaded: true, exports: electronStub, children: [], parent: null, path: electronResolved, isPreloading: false,
+}
+class MemoryConf {
+  constructor() { this.values = new Map() }
+  get(key, fallback) { return this.values.has(key) ? this.values.get(key) : fallback }
+  set(key, value) { this.values.set(key, value) }
+  delete(key) { this.values.delete(key) }
+}
+const confResolved = require.resolve('electron-conf')
+require.cache[confResolved] = {
+  id: confResolved, filename: confResolved, loaded: true, exports: { Conf: MemoryConf }, children: [], parent: null, path: confResolved, isPreloading: false,
+}
+
+const { CLAUDE_CHANNELS, CODEX_CHANNELS } = require('../packages/agent/shared/ipcChannels')
+const productionEntry = require('../packages/agent/electron/index')
+
+test.before(() => {
+  productionEntry.registerAgentIPCs(ipcMain, {
+    onWorkspaceOpened() {},
+    isWorkspaceAuthorized: () => true,
+    getParentWindow: () => null,
+  })
+})
+
+test.after(() => {
+  productionEntry.resetAllProviderRuntimes('provider-handlers-characterization')
+})
+
+// 占位渠道：全部是假凭据。
+const tierModels = { haiku: 'claude-haiku-4-5', sonnet: 'claude-sonnet-4-5', opus: 'claude-opus-4-1', reasoning: '' }
+const claudeA = { name: 'Baseline A', key: 'baseline-claude-a', url: 'https://claude-a.invalid', selectedTier: 'sonnet', effortLevel: 'medium', tierModels }
+const claudeB = { name: 'Baseline B', key: 'baseline-claude-b', url: 'https://claude-b.invalid', note: 'phase-0', selectedTier: 'opus', effortLevel: 'high', tierModels }
+const codexA = { name: 'Baseline Codex A', key: 'baseline-codex-a', url: 'https://codex-a.invalid/v1', model: 'gpt-a', reasoningEffort: 'medium', contextWindow: 0, apiFormat: 'responses', authJson: {}, tomlText: '' }
+const codexB = { name: 'Baseline Codex B', key: 'baseline-codex-b', url: 'https://codex-b.invalid/v1', model: 'gpt-b', reasoningEffort: 'high', contextWindow: 0, apiFormat: 'responses', authJson: {}, tomlText: '' }
+
+const claudeGet = () => invoke(CLAUDE_CHANNELS.GET_PROVIDERS)
+const codexGet = () => invoke(CODEX_CHANNELS.GET_PROVIDERS)
+const officialClaudeSettings = () => JSON.parse(fs.readFileSync(path.join(SANDBOX, '.claude', 'settings.json'), 'utf8'))
+
+// ── Claude Code ──────────────────────────────────────────────────────
+
+test('Claude：没有渠道时 GET_PROVIDERS 返回 null', async () => {
+  assert.equal(await claudeGet(), null)
+})
+
+test('Claude：SET_PROVIDERS 写入渠道但不激活，key 以明文回传', async () => {
+  const result = await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: [claudeA, claudeB], activeIdx: 0 })
+  assert.deepEqual(result, { ok: true })
+
+  const state = await claudeGet()
+  assert.equal(state.providers.length, 2)
+  assert.equal(state.activeIdx, -1, '传入的 activeIdx 不生效：SET 从不改变使用中的渠道')
+  assert.deepEqual(state.providers.map(provider => provider.key), ['baseline-claude-a', 'baseline-claude-b'])
+  for (const provider of state.providers) {
+    assert.match(provider.id, /^[0-9a-f-]{36}$/, '每条渠道得到一个 UUID id')
+    assert.equal(provider.language, 'zh-CN')
+    assert.equal(provider.permissionPolicy, 'ask')
+    assert.equal(provider.website, '')
+  }
+  assert.deepEqual(state.providers[1].config, {
+    key: 'baseline-claude-b',
+    url: 'https://claude-b.invalid',
+    effortLevel: 'high',
+    env: { ANTHROPIC_AUTH_TOKEN: 'baseline-claude-b', ANTHROPIC_BASE_URL: 'https://claude-b.invalid' },
+    model: 'sonnet',
+  })
+  assert.equal(state.providers[1].note, 'phase-0')
+  assert.equal(state.providers[1].selectedTier, 'opus')
+  assert.deepEqual(state.providers[1].tierModels, tierModels)
+})
+
+test('Claude：没有使用中的渠道时，SET_PROVIDERS 可以任意增删', async () => {
+  assert.deepEqual(await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: [claudeA], activeIdx: -1 }), { ok: true })
+  assert.deepEqual((await claudeGet()).providers.map(provider => provider.name), ['Baseline A'])
+  assert.deepEqual(await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: [claudeA, claudeB], activeIdx: -1 }), { ok: true })
+  assert.equal((await claudeGet()).providers.length, 2)
+})
+
+test('Claude：ACTIVATE_PROVIDER 切换使用中的渠道，并把 model / effortLevel / env 写进官方 settings.json', async () => {
+  const providers = (await claudeGet()).providers
+  const result = await invoke(CLAUDE_CHANNELS.ACTIVATE_PROVIDER, {
+    providers,
+    activeIdx: 1,
+    selectedTier: 'opus',
+    tierModels,
+    model: 'claude-opus-4-1',
+    effortLevel: 'high',
+  })
+  assert.deepEqual(result, { ok: true, model: 'claude-opus-4-1', effortLevel: 'high' })
+
+  const state = await claudeGet()
+  assert.equal(state.activeIdx, 1)
+  assert.equal(state.providers[1].selectedTier, 'opus')
+  assert.equal(state.providers[1].effortLevel, 'high')
+
+  assert.deepEqual(officialClaudeSettings(), {
+    skipWebFetchPreflight: true,
+    model: 'claude-opus-4-1',
+    effortLevel: 'high',
+    env: {
+      ANTHROPIC_AUTH_TOKEN: 'baseline-claude-b',
+      ANTHROPIC_BASE_URL: 'https://claude-b.invalid/',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-5',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-4-1',
+    },
+  })
+})
+
+test('Claude：SET_PROVIDERS 不能移除使用中的渠道，列表保持不变', async () => {
+  const before = await claudeGet()
+  const result = await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: [before.providers[0]], activeIdx: -1 })
+  assert.deepEqual(result, { ok: false, error: 'Active provider changes require activation' })
+  const after = await claudeGet()
+  assert.deepEqual(after, before)
+})
+
+test('Claude：编辑渠道时 key 留空，保留原有秘密', async () => {
+  const before = await claudeGet()
+  const edited = JSON.parse(JSON.stringify(before.providers))
+  edited[1].name = 'Baseline B edited'
+  edited[1].key = ''
+  assert.deepEqual(await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: edited, activeIdx: before.activeIdx }), { ok: true })
+
+  const after = await claudeGet()
+  assert.equal(after.providers[1].name, 'Baseline B edited')
+  assert.equal(after.providers[1].key, 'baseline-claude-b', '留空的 key 没有覆盖已保存的秘密')
+  assert.equal(after.activeIdx, 1)
+})
+
+// ── Codex ────────────────────────────────────────────────────────────
+
+test('Codex：没有渠道时 GET_PROVIDERS 返回 null', async () => {
+  assert.equal(await codexGet(), null)
+})
+
+test('Codex：SET_PROVIDERS 整表直写并直接决定使用中的渠道，key 以明文回传', async () => {
+  const result = await invoke(CODEX_CHANNELS.SET_PROVIDERS, { providers: [codexA, codexB], activeIdx: 1 })
+  assert.deepEqual(result, { ok: true, error: null })
+
+  const state = await codexGet()
+  assert.equal(state.activeIdx, 1, '与 Claude 不同：SET 可以直接改变使用中的渠道')
+  assert.deepEqual(state.providers.map(provider => provider.key), ['baseline-codex-a', 'baseline-codex-b'])
+  for (const provider of state.providers) assert.match(provider.id, /^[0-9a-f-]{36}$/)
+  assert.deepEqual(state.providers[1], {
+    id: state.providers[1].id,
+    name: 'Baseline Codex B',
+    key: 'baseline-codex-b',
+    url: 'https://codex-b.invalid/v1',
+    model: 'gpt-b',
+    reasoningEffort: 'high',
+    contextWindow: 0,
+    apiFormat: 'responses',
+    authJson: {},
+    tomlText: '',
+    alternativeModels: [],
+  })
+})
+
+test('Codex：编辑渠道时 key 留空，会被存成空串（不保留原秘密）', async () => {
+  const before = await codexGet()
+  const edited = JSON.parse(JSON.stringify(before.providers))
+  edited[1].name = 'Baseline Codex B edited'
+  edited[1].key = ''
+  assert.deepEqual(await invoke(CODEX_CHANNELS.SET_PROVIDERS, { providers: edited, activeIdx: before.activeIdx }), { ok: true, error: null })
+
+  const after = await codexGet()
+  assert.equal(after.providers[1].name, 'Baseline Codex B edited')
+  assert.equal(after.providers[1].key, '', '与 Claude 不同：留空的 key 覆盖了已保存的秘密')
+})
+
+test('Codex：SET_PROVIDERS 不生成官方 config.toml', async () => {
+  assert.equal(fs.existsSync(path.join(SANDBOX, '.codex', 'config.toml')), false)
+})

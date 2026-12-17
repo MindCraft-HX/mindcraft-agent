@@ -390,7 +390,28 @@ const CODEX_CHANNELS = createChannelGroup({
 // CodeBuddy（腾讯 CodeBuddy CLI）通道。
 // 命名约定：`codebuddy:<verb>-<noun>`（P1 最小闭环 + P2 预留），
 // 语义对齐 CODEX_CHANNELS 同名条目，便于前端按 provider 前缀泛化。
-const CODEBUDDY_CHANNELS = createChannelGroup({
+function withDerivedChannelKeys(channels, keys) {
+  const providerId = String(channels.GET_PROVIDERS || '').split(':')[0];
+  if (!providerId) throw new TypeError('GET_PROVIDERS is required to derive provider channels');
+  return {
+    ...channels,
+    ...Object.fromEntries(keys.map(key => [key, `${providerId}:${toKebab(key)}`])),
+  };
+}
+
+function createLegacyProviderChannelGroup(channels, { derivedKeys = [], invokeKeys = [] } = {}) {
+  const extended = withDerivedChannelKeys(channels, derivedKeys);
+  const providerId = String(channels.GET_PROVIDERS || '').split(':')[0];
+  return createChannelGroup(extended, {
+    bridges: invokeKeys.map(key => ({
+      channel: key,
+      api: `${providerId}${toPascal(toKebab(key))}`,
+      kind: 'invoke',
+    })),
+  });
+}
+
+const CODEBUDDY_CHANNELS = createLegacyProviderChannelGroup({
   // Environment & CLI
   CHECK_ENVIRONMENT: 'codebuddy:check-environment',
   CHECK_LATEST_VERSION: 'codebuddy:check-latest-version',
@@ -444,6 +465,9 @@ const CODEBUDDY_CHANNELS = createChannelGroup({
 
   // 工作区
   SELECT_DIRECTORY: 'codebuddy:select-directory',
+}, {
+  derivedKeys: ['ACTIVATE_PROVIDER', 'GET_AUTH_MODE', 'SET_AUTH_MODE'],
+  invokeKeys: ['GET_PROVIDERS', 'SET_PROVIDERS', 'ACTIVATE_PROVIDER', 'GET_AUTH_MODE', 'SET_AUTH_MODE'],
 });
 
 const CORE_CHANNELS = Object.freeze({

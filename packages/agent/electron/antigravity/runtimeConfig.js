@@ -14,11 +14,21 @@ function createAntigravityRuntimeConfig({
   userDataDir = getMindCraftUserDataDir(),
 } = {}) {
   const runtimeConf = conf || createRuntimeConf(Conf, { name: 'mindcraft-antigravity' })
+  let initialProviderRead = true
+  let resolvedAuthMode = ''
   const repo = repository || {
     async read() {
       const db = await getDb({ userDataDir })
-      const payload = getProviders(db, 'antigravity')
-      return payload.providers.length ? payload : null
+      const payload = getProviders(db, 'antigravity', readLegacyProviders)
+      if (payload.providers.length) {
+        // Persist a one-shot legacy backfill as well as opening an existing DB.
+        // Subsequent message reads must not rewrite the database every turn.
+        if (initialProviderRead) await persistDb()
+        initialProviderRead = false
+        return payload
+      }
+      initialProviderRead = false
+      return null
     },
     async write(payload) {
       const db = await getDb({ userDataDir })
@@ -40,18 +50,73 @@ function createAntigravityRuntimeConfig({
     }
   }
 
+  function readLegacyProviders() {
+    const legacy = readFallback()
+    if (!legacy.apiKey && !legacy.baseUrl && !legacy.model) return null
+    return {
+      providers: [{
+        name: 'Antigravity', key: legacy.apiKey, url: legacy.baseUrl,
+        model: legacy.model, thoughtLevel: legacy.thoughtLevel,
+        runMode: legacy.runMode, noProxy: legacy.noProxy,
+      }],
+      activeIdx: 0,
+    }
+  }
+
   async function readPayload() {
     try { return await repo.read() } catch (_) { return null }
   }
 
+  function readAuthMode() {
+    const stored = String(runtimeConf.get('antigravityAuthMode', '') || '').trim()
+    if (stored === 'account' || stored === 'apiKey') return stored
+    if (resolvedAuthMode) return resolvedAuthMode
+    const fallback = readFallback()
+    return fallback.apiKey || fallback.baseUrl ? 'apiKey' : 'account'
+  }
+
+  async function ensureAuthMode() {
+    const stored = String(runtimeConf.get('antigravityAuthMode', '') || '').trim()
+    if (stored === 'account' || stored === 'apiKey') return stored
+    if (resolvedAuthMode) return resolvedAuthMode
+    const fallback = readFallback()
+    const payload = await readPayload()
+    const hasApiProvider = payload?.providers?.some(provider => provider?.key || provider?.url)
+    return writeAuthMode(hasApiProvider || fallback.apiKey || fallback.baseUrl ? 'apiKey' : 'account')
+  }
+
+  function writeAuthMode(mode) {
+    const authMode = mode === 'account' ? 'account' : 'apiKey'
+    runtimeConf.set('antigravityAuthMode', authMode)
+    resolvedAuthMode = authMode
+    return authMode
+  }
+
   async function readRequestRuntime() {
+    const authMode = await ensureAuthMode()
+    const fallback = readFallback()
+    if (authMode === 'account') {
+      return {
+        apiKey: '', baseUrl: '',
+        model: String(runtimeConf.get('antigravityAccountModel', fallback.model) || '').trim(),
+        thoughtLevel: String(runtimeConf.get('antigravityAccountThoughtLevel', fallback.thoughtLevel) || '').trim(),
+        runMode: String(runtimeConf.get('antigravityAccountRunMode', fallback.runMode) || 'default'),
+        noProxy: true, authMode, source: 'account', providerId: '',
+      }
+    }
     const payload = await readPayload()
     const active = payload?.providers?.[payload.activeIdx]
     if (active) {
       // 激活 provider 是传输凭据权威：缺 key/url 时不能向回退渠道借，避免跨渠道发送。
-      return { ...toAntigravityRuntime(active), source: 'provider', providerId: active.id || '' }
+      return { ...toAntigravityRuntime(active), authMode, source: 'provider', providerId: active.id || '' }
     }
-    return { ...readFallback(), source: 'runtime', providerId: '' }
+    if (payload?.providers?.length) {
+      return {
+        ...readFallback(), apiKey: '', baseUrl: '', model: '', thoughtLevel: '',
+        authMode, source: 'provider', providerId: '',
+      }
+    }
+    return { ...readFallback(), authMode, source: 'runtime', providerId: '' }
   }
 
   async function readPublicConfig() {
@@ -63,12 +128,20 @@ function createAntigravityRuntimeConfig({
       thoughtLevel: runtime.thoughtLevel,
       runMode: runtime.runMode,
       noProxy: runtime.noProxy,
+      authMode: runtime.authMode,
       source: runtime.source,
       providerId: runtime.providerId,
     }
   }
 
   async function writeApiConfig(patch = {}) {
+    if (patch.authMode !== undefined) writeAuthMode(patch.authMode)
+    if (await ensureAuthMode() === 'account') {
+      if (patch.model !== undefined) runtimeConf.set('antigravityAccountModel', String(patch.model || '').trim())
+      if (patch.thoughtLevel !== undefined || patch.effort !== undefined) runtimeConf.set('antigravityAccountThoughtLevel', String(patch.thoughtLevel ?? patch.effort ?? '').trim())
+      if (patch.runMode !== undefined) runtimeConf.set('antigravityAccountRunMode', String(patch.runMode || 'default'))
+      return { ok: true, source: 'account', providerId: '' }
+    }
     const payload = await readPayload()
     const activeIndex = payload?.activeIdx ?? -1
     if (payload?.providers?.[activeIndex]) {
@@ -94,7 +167,21 @@ function createAntigravityRuntimeConfig({
     return { ok: true, source: 'runtime', providerId: '' }
   }
 
-  return { conf: runtimeConf, readRequestRuntime, readPublicConfig, writeApiConfig, readPayload }
+  async function writeProviders(payload) {
+    return repo.write(payload)
+  }
+
+  return {
+    conf: runtimeConf,
+    readRequestRuntime,
+    readPublicConfig,
+    writeApiConfig,
+    readPayload,
+    writeProviders,
+    readAuthMode,
+    ensureAuthMode,
+    writeAuthMode,
+  }
 }
 
 const defaultAntigravityRuntimeConfig = createAntigravityRuntimeConfig()

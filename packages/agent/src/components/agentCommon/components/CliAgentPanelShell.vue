@@ -146,42 +146,68 @@
               </button>
             </div>
           </div>
-          <!-- 图片入口与 run mode / effort 均由 profile 声明；无 effort 能力时不渲染选择器。 -->
-          <div class="cb-toolbar">
-            <button v-if="profile.capabilities.images" class="cb-toolbar-btn" :disabled="!activeProject?.cwdLocked || !activeTab" :title="$t('agent.addImage')" @click="addImageClick">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M14.002 13a2 2 0 01-2 2h-10a2 2 0 01-2-2V5A2 2 0 012 3h10a2 2 0 012 2v8zm-1.5-8.5h-9a.5.5 0 00-.5.5v6.4l1.8-1.8a.5.5 0 01.7 0l2 2 2.7-3.6a.5.5 0 01.8 0l2.5 3.3V5a.5.5 0 00-.5-.5zM5.5 7a1.5 1.5 0 113 0 1.5 1.5 0 01-3 0z"/></svg>
+          <!-- 工具栏与 Claude Code / Codex 输入区同一语言：左侧操作按钮，右侧紧凑下拉。
+             图片 / 模型 / run mode / effort 均由 profile 声明；无选项时保留控件并说明原因，
+             不用静态兜底值冒充可用模型。 -->
+          <div class="cli-toolbar">
+            <div class="toolbar-left">
+              <button v-if="profile.capabilities.images" type="button" class="toolbar-btn" :disabled="!activeProject?.cwdLocked || !activeTab" :title="$t('agent.addImage')" @click="addImageClick">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M14.002 13a2 2 0 01-2 2h-10a2 2 0 01-2-2V5A2 2 0 012 3h10a2 2 0 012 2v8zm-1.5-8.5h-9a.5.5 0 00-.5.5v6.4l1.8-1.8a.5.5 0 01.7 0l2 2 2.7-3.6a.5.5 0 01.8 0l2.5 3.3V5a.5.5 0 00-.5-.5zM5.5 7a1.5 1.5 0 113 0 1.5 1.5 0 01-3 0z"/></svg>
+              </button>
+            </div>
+            <div class="toolbar-right">
+              <select
+                class="mode-select cli-model-select"
+                :class="{ placeholder: !availableModelOptions.length }"
+                :value="runtimeModelValue"
+                :disabled="!availableModelOptions.length"
+                :title="availableModelOptions.length ? $t('agent.model') : modelSelectorPlaceholder"
+                :aria-label="$t('agent.model')"
+                @change="setModel($event.target.value)"
+              >
+                <option v-if="!availableModelOptions.length" value="">{{ modelSelectorPlaceholder }}</option>
+                <option v-for="option in availableModelOptions" :key="option.id" :value="option.id">
+                  {{ option.labelKey ? $t(option.labelKey) : (option.name || option.id) }}
+                </option>
+              </select>
+              <select
+                class="mode-select"
+                :value="resolveRunMode(profile, activeTab?.runMode).id"
+                :title="$t('agent.execMode')"
+                :aria-label="$t('agent.execMode')"
+                :disabled="!activeTab"
+                @change="setRunMode($event.target.value)"
+              >
+                <option v-for="mode in availableRunModes" :key="mode.id" :value="mode.id">
+                  {{ mode.labelKey ? $t(mode.labelKey) : (mode.name || mode.id) }}
+                </option>
+              </select>
+              <select
+                v-if="profile.effort.source !== 'none'"
+                class="mode-select"
+                :class="{ placeholder: !availableEffortOptions.length }"
+                :value="activeTab?.effort || ''"
+                :disabled="!availableEffortOptions.length"
+                :title="availableEffortOptions.length ? $t('agent.thinkingEffort') : effortSelectorPlaceholder"
+                :aria-label="$t('agent.thinkingEffort')"
+                @change="setEffort($event.target.value)"
+              >
+                <option v-if="!availableEffortOptions.length" value="">{{ effortSelectorPlaceholder }}</option>
+                <option v-for="option in availableEffortOptions" :key="option.id" :value="option.id">
+                  {{ option.labelKey ? $t(option.labelKey) : (option.name || option.id) }}
+                </option>
+              </select>
+            </div>
+          </div>
+          <div
+            v-if="activeTab && showSendConfigurationHint"
+            class="cli-composer-status"
+            role="status"
+          >
+            <span>{{ $t('agent.composerConfigureBeforeSend') }}</span>
+            <button type="button" class="cli-composer-settings" @click="openSettings">
+              {{ $t('agent.composerOpenSettings') }}
             </button>
-            <select
-              v-if="availableModelOptions.length"
-              class="cb-model-select"
-              :value="runtimeModelValue"
-              :aria-label="$t('agent.model')"
-              @change="setModel($event.target.value)"
-            >
-              <option v-for="option in availableModelOptions" :key="option.id" :value="option.id">
-                {{ option.name || option.id }}
-              </option>
-            </select>
-            <div class="cb-runmode" :title="$t('agent.runModeHint')">
-              <button
-                v-for="mode in availableRunModes"
-                :key="mode.id"
-                type="button"
-                class="cb-runmode-btn"
-                :class="{ active: resolveRunMode(profile, activeTab?.runMode).id === mode.id }"
-                @click="setRunMode(mode.id)"
-              >{{ mode.labelKey ? $t(mode.labelKey) : (mode.name || mode.id) }}</button>
-            </div>
-            <div v-if="availableEffortOptions.length" class="cb-runmode">
-              <button
-                v-for="option in availableEffortOptions"
-                :key="option.id"
-                type="button"
-                class="cb-runmode-btn"
-                :class="{ active: activeTab?.effort === option.id }"
-                @click="setEffort(option.id)"
-              >{{ option.labelKey ? $t(option.labelKey) : (option.name || option.id) }}</button>
-            </div>
           </div>
           <input ref="fileInputRef" type="file" multiple style="display:none" @change="onFileSelect" />
         </div>
@@ -222,6 +248,8 @@ import { ElMessage } from 'element-plus'
 import { inputDockAnchorId } from '../../../workbench/inputDockShell.mjs'
 import {
   applyCliAgentDefaultSelections,
+  isConfigurationSendRejection,
+  resolveComposerOptions,
   resolveEffortOptions,
   resolveRunMode,
   runModeQueryValue,
@@ -326,7 +354,9 @@ const { t } = useI18n()
 // 默认模型/模式/effort（运行时 conf；AGENT_QUERY 主进程亦会兜底）
 const defaultModel = ref('')
 const providerDefaults = ref({})
+const modelDefaultsLoadFailed = ref(false)
 async function loadModelDefaults() {
+  modelDefaultsLoadFailed.value = false
   try {
     const defaults = profile.loadDefaults
       ? await profile.loadDefaults({ invoke })
@@ -336,6 +366,7 @@ async function loadModelDefaults() {
   } catch (_) {
     providerDefaults.value = {}
     defaultModel.value = ''
+    modelDefaultsLoadFailed.value = true
   }
 }
 
@@ -928,7 +959,25 @@ function doScrollPrev(el, fallbackIndex = -1) {
 }
 
 // Project management
+function reusableEmptyActiveProject() {
+  const project = activeProject.value
+  if (!project || project.cwd || project.cwdLocked || (project.chats || []).length) return null
+  return project
+}
+
 function newProject() {
+  // 面板初始化已建空项目时，CodeHub pendingCreate 就绪回调会再请求一次创建。
+  // 复用同一个完全空的占位，避免真实项目选定目录后留下另一张「未选择文件夹」tab。
+  const reusable = reusableEmptyActiveProject()
+  if (reusable) {
+    activeProjectId.value = reusable.id
+    activeChatId.value = null
+    inputText.value = ''
+    pendingImages.value = []
+    saveHistory()
+    nextTick(() => focusChatInput())
+    return
+  }
   const id = nextProjectId()
   projects.value.push({ id, name: t('agent.newProject'), cwd: '', cwdLocked: false, chats: [] })
   activeProjectId.value = id
@@ -1167,6 +1216,7 @@ function openSettings() {
 
 async function handleProviderActivated() {
   await loadModelDefaults()
+  showSendConfigurationHint.value = false
   const nextModel = String(defaultModel.value || '').trim()
   // 默认选择只传播到空闲且未由用户显式固定的字段；ACP 运行时通知仍会如实更新会话镜像。
   for (const project of projects.value) {
@@ -1207,14 +1257,19 @@ function findProjectByCwd(cwd) {
 }
 
 function createOrchestratedProject(cwd) {
-  const project = {
+  // 编排物化也优先把当前空占位原位升级为真实项目，保持 unified tab ID 稳定。
+  const reusable = reusableEmptyActiveProject()
+  const project = reusable || {
     id: nextProjectId(),
     name: getCwdBasename(cwd) || t('agent.newProject'),
-    cwd,
-    cwdLocked: true,
+    cwd: '',
+    cwdLocked: false,
     chats: [],
   }
-  projects.value.push(project)
+  project.name = getCwdBasename(cwd) || t('agent.newProject')
+  project.cwd = cwd
+  project.cwdLocked = true
+  if (!reusable) projects.value.push(project)
   activeProjectId.value = project.id
   activeChatId.value = null
   inputText.value = ''
@@ -1436,21 +1491,113 @@ async function onOrchestratorPanelJump(row) {
   }
 }
 
-// ── run mode / model / effort：静态声明与 ACP 运行时声明互不兜底 ──
-const availableEffortOptions = computed(() => resolveEffortOptions(
-  profile,
-  profile.getEffortRuntime?.({ tab: activeTab.value }) || {},
+// ── run mode / model / effort：运行时为权威；缺失时仅显示配置/静态回退，不回写运行时能力 ──
+// 模型与档位必须在第一条消息之前就能选。profile 可声明面板级加载器（只读 ACP 能力协商）：
+// 结果用于尚无会话数据的当前 tab；已有数据的会话始终以自己的 ACP 数据为准。
+const panelCapabilities = ref(null)
+const capabilitiesLoading = ref(false)
+let capabilitiesRequest = 0
+let capabilitiesInFlightKey = ''
+let capabilitiesFailedKey = ''
+let capabilitiesFailedAt = 0
+const CAPABILITIES_RETRY_COOLDOWN_MS = 30000
+
+/** An API channel is usable for a read-only capability probe; account mode is never probed here. */
+const channelConfigured = computed(() => {
+  const defaults = providerDefaults.value
+  if (defaults.hasApiKey === undefined) return true
+  return defaults.hasApiKey === true
+})
+const canProbeCapabilities = computed(() => (
+  channelConfigured.value && providerDefaults.value.authMode === 'apiKey'
 ))
-const modelRuntime = computed(() => profile.getModelRuntime?.({ tab: activeTab.value }) || {})
-const availableModelOptions = computed(() => (modelRuntime.value.options || []).map(option => (
-  typeof option === 'string' ? { id: option } : option
-)))
-const runtimeModelValue = computed(() => modelRuntime.value.currentValue || activeTab.value?.model || '')
+function panelCapabilitiesKey(project) {
+  return [project?.cwd || '', providerDefaults.value.providerId || '', providerDefaults.value.authMode || ''].join('\u0000')
+}
+function seedTabCapabilities(tab) {
+  if (!tab || tab._sessionCapabilities || !panelCapabilities.value) return
+  profile.applyRuntimeCapabilities?.(tab, panelCapabilities.value, { preserveSelection: true })
+}
+async function refreshPanelCapabilities() {
+  if (!profile.loadRuntimeCapabilities) return
+  const project = activeProject.value
+  if (!project?.cwdLocked || !project.cwd) return
+  const tab = activeTab.value
+  if (!canProbeCapabilities.value) return
+  const key = panelCapabilitiesKey(project)
+  if (panelCapabilities.value && panelCapabilities.value.key === key) {
+    seedTabCapabilities(tab)
+    return
+  }
+  if (capabilitiesInFlightKey === key) return
+  if (capabilitiesFailedKey === key && Date.now() - capabilitiesFailedAt < CAPABILITIES_RETRY_COOLDOWN_MS) return
+  const token = ++capabilitiesRequest
+  capabilitiesInFlightKey = key
+  capabilitiesLoading.value = true
+  try {
+    const result = await profile.loadRuntimeCapabilities({ cwd: project.cwd, tab, invoke })
+    if (token !== capabilitiesRequest) return
+    panelCapabilities.value = result?.ok === false ? null : { ...result, key }
+    if (!panelCapabilities.value) {
+      capabilitiesFailedKey = key
+      capabilitiesFailedAt = Date.now()
+    } else {
+      capabilitiesFailedKey = ''
+      seedTabCapabilities(tab)
+    }
+  } catch (_) {
+    if (token !== capabilitiesRequest) return
+    panelCapabilities.value = null
+    capabilitiesFailedKey = key
+    capabilitiesFailedAt = Date.now()
+  } finally {
+    if (token === capabilitiesRequest) {
+      capabilitiesInFlightKey = ''
+      capabilitiesLoading.value = false
+    }
+  }
+}
+
+const effortRuntime = computed(() => profile.getEffortRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
+const runtimeEffortOptions = computed(() => resolveEffortOptions(profile, effortRuntime.value))
+const availableEffortOptions = computed(() => resolveComposerOptions({
+  runtime: runtimeEffortOptions.value,
+  configured: [providerDefaults.value.thoughtLevel || providerDefaults.value.effort || ''],
+}))
+const modelRuntime = computed(() => profile.getModelRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
+const availableModelOptions = computed(() => resolveComposerOptions({
+  runtime: modelRuntime.value.options,
+  configured: [
+    providerDefaults.value.model || '',
+    ...(Array.isArray(providerDefaults.value.models) ? providerDefaults.value.models : []),
+    ...(Array.isArray(providerDefaults.value.modelOptions) ? providerDefaults.value.modelOptions : []),
+    activeTab.value?.model || '',
+    ...(channelConfigured.value && profile.defaultModelOption ? [profile.defaultModelOption] : []),
+  ],
+}))
+function modelForTab(tab) {
+  const runtime = profile.getModelRuntime?.({ tab, capabilities: panelCapabilities.value }) || {}
+  return runtime.currentValue
+    || tab?.model
+    || defaultModel.value
+    || ''
+}
+const runtimeModelValue = computed(() => modelForTab(activeTab.value))
+const runModeRuntime = computed(() => profile.getRunModeRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
 const availableRunModes = computed(() => {
   if (!profile.getRunModeRuntime) return profile.runModes
-  const runtime = profile.getRunModeRuntime({ tab: activeTab.value }) || {}
-  return (runtime.options || []).map(option => typeof option === 'string' ? { id: option } : option)
+  return resolveComposerOptions({
+    runtime: runModeRuntime.value.options,
+    fallback: profile.runModes,
+  })
 })
+const composerUsesFallbackOptions = computed(() => Boolean(
+  modelDefaultsLoadFailed.value
+  || (profile.getModelRuntime && !(modelRuntime.value.options || []).length && availableModelOptions.value.length)
+  || (profile.getRunModeRuntime && !(runModeRuntime.value.options || []).length && availableRunModes.value.length)
+  || (profile.effort.source === 'acp-runtime' && !runtimeEffortOptions.value.length && availableEffortOptions.value.length)
+))
+const showSendConfigurationHint = ref(false)
 function setModel(model) {
   const tab = activeTab.value
   if (!tab || !availableModelOptions.value.some(option => option.id === model)) return
@@ -1478,6 +1625,20 @@ function setEffort(effort) {
   profile.onEffortChange?.({ tab, effort, invoke })
   saveHistory()
 }
+
+// 模型 / 思考强度下拉没有可选项时的占位文案（ui-contract §3.2）。账号模式下面板拿不到登录态
+// （登录入口在设置页），一律按「登录后可选」；API 渠道缺 Key →「未配置」；配置读取失败 →
+// 「加载失败」；能力读取中沿用「加载中…」；其余情况为通用「请选择」。
+const composerPlaceholderKey = computed(() => {
+  const defaults = providerDefaults.value
+  if (defaults.authMode === 'account') return 'agent.composerLoginToSelect'
+  if (defaults.hasApiKey === false) return 'agent.composerNotConfigured'
+  if (modelDefaultsLoadFailed.value) return 'agent.composerLoadFailed'
+  if (capabilitiesLoading.value) return 'chat.loading'
+  return 'agent.composerSelect'
+})
+const modelSelectorPlaceholder = computed(() => t(composerPlaceholderKey.value))
+const effortSelectorPlaceholder = computed(() => t(composerPlaceholderKey.value))
 
 // ── 发送 ──
 async function sendMessage(textOverride = null, targetTab = null) {
@@ -1589,7 +1750,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
     images,
     cwd: ownerProject?.cwd || '',
     sessionId: tab.sessionId,
-    model: tab.model || '',
+    model: modelForTab(tab),
     [profile.query.runModeField]: runModeQueryValue(profile, tab.runMode),
     ...(tab.effort && profile.query.effortField ? { [profile.query.effortField]: tab.effort } : {}),
     // resume 绑定（C1）：主进程内存 Map 重启后为空，每轮带上 tab.cliSessionId
@@ -1634,6 +1795,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
     // D6：主进程对 CLI 缺失 / 版本不兼容回 { accepted:false, reason, error }，
     // 如实显示原因；没有可读原因时才沿用「会话正在运行」
     const rejection = profile.resolveSendRejection(queryResult, queryError)
+    showSendConfigurationHint.value = tab.id === activeChatId.value && isConfigurationSendRejection(rejection)
     ElMessage.warning({
       message: rejection.busy
         ? t(profile.i18n.busy)
@@ -1645,6 +1807,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
     return
   }
   // IPC 确认接受（AGENT_QUERY 立即返回 accepted）
+  if (tab.id === activeChatId.value) showSendConfigurationHint.value = false
   if (queuedInputMessageId && tab._queuedInputMessageId === queuedInputMessageId) {
     tab._queuedInputMessageId = null
   }
@@ -1801,6 +1964,7 @@ const apiSettingRef = ref(null)
 watch(
   () => activeTab.value?.id || '',
   (id, oldId) => {
+    showSendConfigurationHint.value = false
     void sessionDraft.persistDraftForChat(findChatById(oldId), inputText.value)
     const tab = activeTab.value
     void sessionDraft.loadDraftForChat(tab).finally(() => {
@@ -2231,37 +2395,99 @@ onUnmounted(() => {
 .abort-btn:hover { background: var(--cc-primary-hover); }
 .abort-btn:active { transform: scale(0.96); }
 
-/* CLI 工具栏：图片 + model / run mode / effort（按 profile 能力渲染） */
-.cb-toolbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-  padding: 0 2px 2px;
+/* CLI 工具栏：图片 + model / run mode / effort（按 profile 能力渲染）。
+   与 Claude Code 输入区同一视觉语言：左侧图标按钮（28×24，圆角 5），右侧紧凑下拉（高 24，圆角 5，
+   自绘箭头）。只用 --cc-* 主题 token，深浅主题共用一套规则；全部限定在 .cli-toolbar 下，
+   这层样式不是 scoped，不能波及其它面板的同名类。 */
+.cli-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
 }
-.cb-toolbar-btn {
-  width: 26px; height: 24px; border-radius: 6px; border: none; background: transparent;
-  color: var(--cc-text-muted); cursor: pointer; display: flex; align-items: center; justify-content: center;
-  transition: background 0.12s, color 0.12s;
+.cli-toolbar .toolbar-left,
+.cli-toolbar .toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
-.cb-toolbar-btn:hover:not(:disabled) { background: var(--cc-menu-hover); color: var(--cc-text); }
-.cb-toolbar-btn:disabled { opacity: 0.4; cursor: default; }
-.cb-runmode {
-  display: flex; align-items: center; gap: 2px;
-  background: var(--cc-bg-secondary); border: 1px solid var(--cc-border);
-  border-radius: 8px; padding: 2px;
+.cli-toolbar .toolbar-left { flex-shrink: 0; }
+/* 窄宽度：右侧下拉换行并右对齐，不挤压、不溢出 */
+.cli-toolbar .toolbar-right {
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
-.cb-runmode-btn {
-  border: none; background: transparent; color: var(--cc-text-muted);
-  font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 6px; cursor: pointer;
-  transition: background 0.12s, color 0.12s;
+.cli-toolbar .toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  width: 28px;
+  height: 24px;
+  border: 1px solid var(--cc-border-strong);
+  background: var(--cc-bg-tertiary);
+  color: var(--cc-text-muted);
+  border-radius: 5px;
+  cursor: pointer;
+  padding: 0;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
 }
-.cb-model-select {
-  min-width: 0; max-width: 230px; padding: 4px 8px; border-radius: 7px;
-  border: 1px solid var(--cc-border); background: var(--cc-bg-secondary);
-  color: var(--cc-text-muted); font-size: 11px; font-weight: 600; outline: none;
+.cli-toolbar .toolbar-btn:hover:not(:disabled) {
+  color: var(--cc-primary);
+  background: var(--cc-border);
+  border-color: var(--cc-primary);
 }
-.cb-runmode-btn:hover { color: var(--cc-text); }
-.cb-runmode-btn.active {
-  background: var(--cc-primary); color: var(--cc-btn-primary-text);
+.cli-toolbar .toolbar-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
+.cli-toolbar .toolbar-btn svg { display: block; flex-shrink: 0; }
+.cli-toolbar .mode-select {
+  height: 24px;
+  min-width: 96px;
+  max-width: 240px;
+  border-radius: 5px;
+  border: 1px solid var(--cc-border-strong);
+  background: var(--cc-bg-secondary);
+  color: var(--cc-text-secondary);
+  font-size: 11px;
+  font-family: inherit;
+  padding: 0 24px 0 8px;
+  outline: none;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, var(--cc-text-dim) 50%), linear-gradient(135deg, var(--cc-text-dim) 50%, transparent 50%);
+  background-position: calc(100% - 11px) calc(50% - 1px), calc(100% - 7px) calc(50% - 1px);
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  flex-shrink: 0;
+}
+.cli-toolbar .mode-select:hover:not(:disabled) { border-color: var(--cc-border-strong); }
+.cli-toolbar .mode-select:focus { border-color: var(--cc-border-focus); }
+.cli-toolbar .mode-select:disabled { opacity: 0.45; cursor: not-allowed; }
+/* 模型 ID 可能很长：给足最小宽度，超长用省略号收住，不撑破工具栏 */
+.cli-toolbar .cli-model-select { min-width: 180px; max-width: 260px; }
+/* 占位态（未配置 / 登录后可选 / 加载中… / 加载失败 / 请选择）：文字弱化但保持可读 */
+.cli-toolbar .mode-select.placeholder { color: var(--cc-text-dim); }
+.cli-toolbar .mode-select.placeholder:disabled { opacity: 0.75; }
+/* 配置提示行（状态区）：仅在发送被配置 / 就绪检查拦截后出现 */
+.cc-wrap .cli-composer-status {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 2px 0; color: var(--cc-text-muted); font-size: 11px; line-height: 1.4;
+}
+.cc-wrap .cli-composer-settings {
+  flex: 0 0 auto; border: none; background: transparent; color: var(--cc-primary);
+  padding: 2px 4px; cursor: pointer; font-size: 11px; font-family: inherit;
+}
+.cc-wrap .cli-composer-settings:hover { color: var(--cc-text); background: var(--cc-menu-hover); border-radius: 4px; }
 
 .drop-mask {
   position: fixed; inset: 0; background: var(--cc-drop-mask-bg);

@@ -96,9 +96,7 @@
                 <span v-if="session.thinking" class="thinking-dot"></span>
                 {{ formatSessionTitle(session) }}
               </span>
-              <span class="sidebar-item-meta">
-                {{ formatSessionTime(session.updatedAt) }} · {{ formatFileSize(session.fileSize) }}
-              </span>
+              <span class="sidebar-item-meta">{{ formatSessionMeta(session) }}</span>
               <div class="sidebar-item-actions">
                 <button class="sib-btn edit" type="button" @click.stop="startRename(session)" :title="$t('chat.rename')">✎</button>
                 <button class="sib-btn del" type="button" @click.stop="emit('requestDelete', session)" :title="$t('settings.delete')">×</button>
@@ -464,6 +462,20 @@ function formatSessionName(session) {
   return formatSessionTitle(session)
 }
 
+/** 侧栏副标题：有会话文件的显示「时间 · 大小」；还没有会话文件的新会话只显示「草稿」，
+ *  不再出现「时间 · ?」这种缺一半的元信息 */
+function formatSessionMeta(session) {
+  const size = Number(session.fileSize)
+  if (size > 0) {
+    const time = formatSessionTime(session.updatedAt)
+    return time ? `${time} · ${formatFileSize(size)}` : formatFileSize(size)
+  }
+  // 没有文件大小：尚未发送的新会话是草稿；已经发过消息但大小未知的只显示时间。
+  // 只看用户消息——切换 API 配置时产品会往新对话里插一条 role 为 system 的提示，那不算发送过。
+  const sent = Array.isArray(session.messages) && session.messages.some(message => message && message.role === 'user')
+  return sent ? formatSessionTime(session.updatedAt) : t('chat.draft')
+}
+
 function formatSessionTime(timestamp) {
   if (!timestamp) return ''
   const date = new Date(timestamp)
@@ -480,7 +492,7 @@ function formatSessionTime(timestamp) {
   if (sessionDate.getTime() === yesterday.getTime()) {
     const hours = date.getHours().toString().padStart(2, '0')
     const minutes = date.getMinutes().toString().padStart(2, '0')
-    return `昨天 ${hours}:${minutes}`
+    return `${t('time.yesterday')} ${hours}:${minutes}`
   }
   const year = date.getFullYear()
   const month = (date.getMonth() + 1).toString().padStart(2, '0')

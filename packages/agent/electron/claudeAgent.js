@@ -68,6 +68,8 @@ const { perfStartIpc, perfCount, setPerfEnabled } = require('./shared/mainPerfPr
 const { createOrchestratorSenderRouter } = require('./shared/orchestratorSenderRouter')
 const { deferSdkEndInput } = require('./claude/endInputControl')
 const { resolveClaudeRuntimeAuthStatus } = require('./claude/runtimeAuthStatus')
+const { getClaudeResultError } = require('./claude/resultStatus')
+const { maskSecret } = require('./shared/secretMask')
 
 // ---- Shared Skills Marketplace (Batch 4) ----
 const {
@@ -573,6 +575,7 @@ function buildClaudeAgentDonePayload({
   filePath = '',
   cwd = '',
   reason = 'completed',
+  errorInfo = null,
 } = {}) {
   const resolvedCliSessionId = String(cliSessionId || '').trim()
   const resolvedFilePath = filePath
@@ -586,6 +589,7 @@ function buildClaudeAgentDonePayload({
     cliSessionId: resolvedCliSessionId,
     filePath: resolvedFilePath,
     reason,
+    ...(errorInfo ? { errorInfo } : {}),
   }
 }
 
@@ -3109,6 +3113,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       const abortController = new AbortController()
       let gotAnyMessage = false
       let resultReceived = false
+      let resultErrorInfo = null
       let doneSent = false
       // 延迟 SDK transport.endInput()（见 claude/endInputControl.js）：
       // resume 时 CLI 可能先发"零轮后台清理 result"，SDK 会把它当成首个
@@ -3244,7 +3249,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               cwd: resolvedCwd,
               ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}),
               model,
-              maxTurns: 200,
+              // 不设置应用层 maxTurns：长任务由 SDK/CLI 默认机制管理。
+              // 若上游仍返回执行边界错误，由 resultStatus 明确展示，不能静默完成。
               permissionMode: resolveClaudePermissionMode(mode),
               resume: rid,
               ...(rid && resumeRecovery?.resumeSessionAt ? { resumeSessionAt: resumeRecovery.resumeSessionAt } : {}),
@@ -3591,7 +3597,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 chatKey: sessionId,
                 cliSessionId: finalPayload.cliSessionId || '',
                 filePath: finalPayload.filePath,
-                terminalKind: TerminalKind.COMPLETED,
+                terminalKind: TerminalKind[String(finalPayload.reason || 'completed').toUpperCase()] || TerminalKind.FAILED,
                 hasAssistantOutput: true,
               }))
             } catch (_) { /* 新通道发送失败不影响旧通道 */ }
@@ -3694,6 +3700,29 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             }
             // Phase 4：对 result 消息，先 finalize TurnStore 再发送，确保前端收到 TurnStore snapshot
             if (msg.type === 'result') {
+              const resultError = getClaudeResultError(msg)
+              resultErrorInfo = null
+              if (resultError) {
+                const publicError = resultError.kind === 'max-turns'
+                  ? ''
+                  : (maskSecret(resultError.errors.join('; '), apiKey).slice(0, 1200) || resultError.subtype)
+                resultErrorInfo = {
+                  kind: resultError.kind,
+                  subtype: resultError.subtype,
+                  numTurns: resultError.numTurns,
+                  message: resultError.kind === 'max-turns'
+                    ? lt('maxSteps')
+                    : lt('send.failed', { error: publicError }),
+                }
+                // 不记录 errors 原文：上游可能回显鉴权信息；状态字段足以事后定位。
+                logRunLifecycleEvent('claude:result-error', {
+                  chatKey, runId,
+                  subtype: resultError.subtype,
+                  kind: resultError.kind,
+                  numTurns: resultError.numTurns,
+                  errorCount: resultError.errors.length,
+                })
+              }
               resultReceived = true
               sessionRun.resultReceived = true
               // 与 SDK 的 firstResultReceived 对齐：见过任何 result 后本查询不再
@@ -3776,7 +3805,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 sessionId,
                 cliSessionId: incomingCliSessionId || cliSessionIds.get(chatKey) || '',
                 cwd: sessionCwd,
-                reason: 'completed',
+                reason: resultErrorInfo ? 'failed' : 'completed',
+                errorInfo: resultErrorInfo,
               })
               // SDK 的后台 Agent 会在主 turn result 之后继续发 task_notification。
               // 还有后台 task 时不能立刻 done，否则 renderer 会解锁输入且后续通知无人消费。
@@ -3836,7 +3866,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           try { endInputDeferral?.flush?.() } catch (_) {}
           // 取证：run-end 汇总（reason/exitCode/悬挂工具调用/时长）——
           // "无声断流"事后判断的唯一权威记录。
-          let endReason = resultReceived ? 'completed' : 'unknown'
+          let endReason = resultErrorInfo ? 'failed' : (resultReceived ? 'completed' : 'unknown')
           let endDanglingToolUse = false
           // 消息循环已结束（子进程退出/被回收）：同步移除 parked 登记，避免重复 close
           parkedQueries.untrack(chatKey, runId)

@@ -14,160 +14,116 @@
           :confirm="confirmEnvironmentAction"
         />
 
-        <!-- 登录状态（In-App Login 一等特性） -->
-        <div class="theme-row cb-login-row">
-          <span class="theme-label">{{ $t('agent.cbLoginTitle') }}</span>
-          <div class="cb-login-area">
-            <span class="cb-login-badge" :class="loginBadgeClass">
-              <span class="env-dot"></span>{{ loginBadgeText }}
-            </span>
-            <span v-if="loginStatus.model" class="cb-login-model">{{ loginStatus.model }}</span>
-            <button
-              v-if="!isBusyLoginState(loginState)"
-              class="env-path-btn save"
-              :disabled="loginStarting"
-              @click="startLogin"
-            >{{ loginStarting ? $t('agent.cbLoginStarting') : $t('agent.cbLoginStart') }}</button>
-            <button
-              v-else
-              class="env-path-btn"
-              @click="cancelLogin"
-            >{{ $t('agent.cbLoginCancel') }}</button>
-            <button class="env-refresh-btn" @click="refreshLoginStatus" :title="$t('settings.redetect')">↻</button>
-          </div>
-        </div>
-        <div v-if="loginState === 'url-ready' && authorizationUrl" class="cb-login-url-card">
-          <div class="cb-login-url-hint">{{ $t('agent.cbLoginUrlHint') }}</div>
-          <div class="cb-login-url" :title="authorizationUrl" @click="copyAuthUrl">{{ authorizationUrl }}</div>
-          <div class="cb-login-url-actions">
-            <button class="env-path-btn" @click="copyAuthUrl">{{ $t('agent.cbLoginCopyUrl') }}</button>
-            <button class="env-path-btn save" @click="openAuthUrl">{{ $t('agent.cbLoginOpenUrl') }}</button>
-            <button class="env-path-btn" @click="openAuthUrlInSystemBrowser">{{ $t('agent.cbLoginOpenSystem') }}</button>
-          </div>
-        </div>
-        <div v-else-if="loginState === 'starting' || loginState === 'negotiating'" class="cb-login-hint">
-          <span class="env-spinner"></span>{{ $t('agent.cbLoginWaitingCli') }}
-        </div>
-        <div v-else-if="loginState === 'failed'" class="cb-login-hint cb-login-hint-err">
-          {{ loginError || $t('agent.cbLoginFailed') }}
-        </div>
-        <div v-else-if="loginNeedsReauth" class="cb-login-hint cb-login-hint-warn">
-          {{ $t('agent.cbLoginExpired') }}
-        </div>
-
-        <!-- 环境变量渠道配置 -->
         <div class="theme-row">
-          <span class="theme-label">{{ $t('agent.cbApiKey') }}</span>
-          <div class="theme-options cb-form-row">
-            <input
-              class="mode-select cb-form-input"
-              type="password"
-              v-model="apiForm.apiKey"
-              :placeholder="apiForm.hasApiKey ? $t('agent.cbApiKeyConfigured') : 'CODEBUDDY_API_KEY'"
-              autocomplete="new-password"
-            />
-          </div>
-        </div>
-        <div class="theme-row">
-          <span class="theme-label">{{ $t('agent.cbBaseUrl') }}</span>
-          <div class="theme-options cb-form-row">
-            <input
-              class="mode-select cb-form-input"
-              v-model="apiForm.baseUrl"
-              :placeholder="$t('agent.cbBaseUrlPlaceholder')"
-            />
-          </div>
-        </div>
-        <div class="theme-row">
-          <span class="theme-label">{{ $t('agent.model') }}</span>
-          <div class="theme-options cb-form-row">
-            <select v-if="availableModels.length" class="mode-select" v-model="apiForm.model">
-              <option value="">{{ $t('agent.cbModelDefault') }}</option>
-              <option v-for="m in availableModels" :key="m" :value="m">{{ m }}</option>
-            </select>
-            <input
-              v-if="isCustomModel"
-              class="mode-select cb-form-input cb-form-input-short"
-              v-model="apiForm.model"
-              :placeholder="$t('agent.cbModelCustom')"
-            />
-            <button v-if="availableModels.length" class="env-path-btn" @click="isCustomModel = !isCustomModel">
-              {{ isCustomModel ? $t('agent.cbModelPickFromList') : $t('agent.cbModelCustomBtn') }}
-            </button>
-          </div>
-        </div>
-        <div class="theme-row">
-          <span class="theme-label">{{ $t('agent.cbDefaultRunMode') }}</span>
+          <span class="theme-label">{{ $t('agent.usageMethod') }}</span>
           <div class="theme-options">
-            <button
-              class="theme-option"
-              :class="{ active: apiForm.permissionMode === 'readonly' }"
-              @click="apiForm.permissionMode = 'readonly'"
-            >{{ $t('agent.runModeReadonly') }}</button>
-            <button
-              class="theme-option"
-              :class="{ active: apiForm.permissionMode === 'auto' }"
-              @click="apiForm.permissionMode = 'auto'"
-            >{{ $t('agent.runModeAuto') }}</button>
+            <button type="button" class="theme-option" :class="{ active: authMode === 'account' }" @click="switchAuthMode('account')">{{ $t('agent.accountLogin') }}</button>
+            <button type="button" class="theme-option" :class="{ active: authMode === 'apiKey' }" @click="switchAuthMode('apiKey')">{{ $t('agent.apiKeyChannels') }}</button>
           </div>
-        </div>
-        <div class="theme-row cb-save-row">
-          <button class="env-path-btn save" :disabled="savingApiConfig" @click="saveApiConfig">{{ savingApiConfig ? $t('settings.saving') : $t('common.save') }}</button>
-          <span class="cb-save-hint">{{ $t('agent.cbApiKeyHint') }}</span>
         </div>
 
-        <!-- 一键移植（MindCraft 渠道 → CodeBuddy 环境变量渠道） -->
-        <div class="theme-row">
-          <span class="theme-label">{{ $t('agent.cbPortTitle') }}</span>
-          <div class="theme-options cb-form-row">
-            <select class="mode-select" v-model="portSourceIdx">
-              <option value="-1">{{ $t('agent.cbPortPick') }}</option>
-              <option v-for="(p, i) in portSources" :key="p.id || i" :value="i">
-                {{ p.name || `${$t('agent.cbPortProvider')} ${i + 1}` }}
-              </option>
-            </select>
-            <button class="env-path-btn" :disabled="portSourceIdx < 0 || portPreviewing" @click="previewPort">
-              {{ portPreviewing ? $t('settings.checking') : $t('agent.cbPortPreview') }}
-            </button>
+        <template v-if="authMode === 'account'">
+          <div class="theme-row account-row cb-login-row">
+            <span class="theme-label account-title">{{ $t('agent.cbLoginTitle') }}</span>
+            <div class="account-area cb-login-area">
+              <span class="env-item" :class="loginBadgeClass"><span class="env-dot"></span>{{ loginBadgeText }}</span>
+              <!-- Same gate as the "signed in" badge (computeLoginBadge: official): the CLI reports an
+                   internal default model even when signed out, so never print it as a bare token. -->
+              <span v-if="loginStatus.official && loginStatus.model" class="cb-login-model">{{ $t('agent.cbLoginModel', { model: loginStatus.model }) }}</span>
+              <button v-if="!isBusyLoginState(loginState)" type="button" class="account-btn" :disabled="loginStarting" @click="startLogin">{{ loginStarting ? $t('agent.cbLoginStarting') : $t('agent.cbLoginStart') }}</button>
+              <button v-else type="button" class="account-btn secondary" @click="cancelLogin">{{ $t('agent.cbLoginCancel') }}</button>
+              <button type="button" class="env-refresh-btn" @click="refreshLoginStatus" :title="$t('settings.redetect')">↻</button>
+            </div>
           </div>
-        </div>
-        <div v-if="portPreview" class="cb-port-card" :class="{ 'cb-port-card-err': !portPreview.ok }">
-          <template v-if="portPreview.ok">
-            <div class="cb-port-line"><span class="cb-port-k">{{ $t('agent.cbPortProtocol') }}</span><span>{{ portPreview.protocol }}</span></div>
-            <div class="cb-port-line"><span class="cb-port-k">Base URL</span><span>{{ portPreview.baseUrl || '—' }}</span></div>
-            <div class="cb-port-line"><span class="cb-port-k">API Key</span><span>{{ portPreview.hasApiKey ? $t('agent.cbPortKeyReady') : '—' }}</span></div>
-            <div v-if="portPreview.model" class="cb-port-line"><span class="cb-port-k">{{ $t('agent.model') }}</span><span>{{ portPreview.model }}</span></div>
-            <div v-if="portPreview.envVarName" class="cb-port-line">
-              <span class="cb-port-k">{{ $t('agent.cbPortEnvVar') }}</span>
-              <span class="cb-port-envvar">${{ '{' }}{{ portPreview.envVarName }}{{ '}' }}</span>
+          <div class="account-hint">{{ $t('agent.cbLoginHint') }}</div>
+          <div v-if="loginState === 'url-ready' && authorizationUrl" class="cb-login-url-card">
+            <div class="cb-login-url-hint">{{ $t('agent.cbLoginUrlHint') }}</div>
+            <div class="cb-login-url" :title="authorizationUrl" @click="copyAuthUrl">{{ authorizationUrl }}</div>
+            <div class="cb-login-actions">
+              <button type="button" class="env-path-btn save" @click="openAuthUrl">{{ $t('agent.cbLoginOpenUrl') }}</button>
+              <button type="button" class="env-path-btn" @click="copyAuthUrl">{{ $t('agent.cbLoginCopyUrl') }}</button>
+              <button type="button" class="env-path-btn" @click="openAuthUrlInSystemBrowser">{{ $t('agent.cbLoginOpenSystem') }}</button>
             </div>
-            <div v-if="(portPreview.warnings || []).length" class="cb-port-warn">
-              <div v-for="(w, i) in portPreview.warnings" :key="i">⚠ {{ w }}</div>
-            </div>
-            <div class="cb-port-actions">
-              <button class="env-path-btn save" :disabled="portCommitting" @click="commitPort">
-                {{ portCommitting ? $t('settings.saving') : $t('agent.cbPortCommit') }}
+          </div>
+          <div v-else-if="loginState === 'starting' || loginState === 'negotiating'" class="cb-login-hint">
+            <span class="env-spinner"></span>{{ $t('agent.cbLoginWaitingCli') }}
+          </div>
+          <div v-else-if="loginState === 'failed'" class="cb-login-hint cb-login-hint-err">
+            {{ loginError || $t('agent.cbLoginFailed') }}
+          </div>
+          <div v-else-if="loginNeedsReauth" class="cb-login-hint cb-login-hint-warn">
+            {{ $t('agent.cbLoginExpired') }}
+          </div>
+        </template>
+
+        <ProviderChannelsSettings
+          v-else
+          ref="channelManagerRef"
+          kind="codebuddy"
+          :api="channelApi"
+          :model-options="availableModels"
+          :effort-options="codeBuddyPanelProfile.effort.options"
+          @changed="handleProviderChanged"
+        />
+
+        <template v-if="authMode === 'apiKey'">
+          <!-- 一键移植（MindCraft 渠道 → WorkBuddy 激活渠道） -->
+          <div class="theme-row">
+            <span class="theme-label">{{ $t('agent.cbPortTitle') }}</span>
+            <div class="theme-options cb-port-row">
+              <div class="setting-select-wrap cb-port-select">
+                <select class="setting-select" v-model="portSourceIdx">
+                  <option :value="-1">{{ $t('agent.cbPortPick') }}</option>
+                  <option v-for="(p, i) in portSources" :key="p.id || i" :value="i">
+                    {{ p.name || `${$t('settings.defaultProvider')} ${i + 1}` }}
+                  </option>
+                </select>
+                <span class="setting-select-arrow">▾</span>
+              </div>
+              <button type="button" class="env-path-btn" :disabled="portSourceIdx < 0 || portPreviewing" @click="previewPort">
+                {{ portPreviewing ? $t('settings.checking') : $t('agent.cbPortPreview') }}
               </button>
             </div>
-          </template>
-          <template v-else>
-            <div class="cb-port-warn">{{ $t('agent.cbPortFailReason', { reason: portPreview.reason || '' }) }}</div>
-            <div v-if="(portPreview.candidates || []).length" class="cb-port-candidates">
-              <div v-for="(c, i) in portPreview.candidates" :key="i">· {{ c.vendor }}：{{ c.note }}</div>
-            </div>
-          </template>
-        </div>
+          </div>
+          <div v-if="portPreview" class="cb-port-card" :class="{ 'cb-port-card-err': !portPreview.ok }">
+            <template v-if="portPreview.ok">
+              <div class="cb-port-line"><span class="cb-port-k">{{ $t('agent.cbPortProtocol') }}</span><span>{{ portPreview.protocol }}</span></div>
+              <div class="cb-port-line"><span class="cb-port-k">Base URL</span><span>{{ portPreview.baseUrl || '—' }}</span></div>
+              <div class="cb-port-line"><span class="cb-port-k">API Key</span><span>{{ portPreview.hasApiKey ? $t('agent.cbPortKeyReady') : '—' }}</span></div>
+              <div v-if="portPreview.model" class="cb-port-line"><span class="cb-port-k">{{ $t('agent.model') }}</span><span>{{ portPreview.model }}</span></div>
+              <div v-if="portPreview.envVarName" class="cb-port-line">
+                <span class="cb-port-k">{{ $t('agent.cbPortEnvVar') }}</span>
+                <span class="cb-port-envvar">${{ '{' }}{{ portPreview.envVarName }}{{ '}' }}</span>
+              </div>
+              <div v-if="(portPreview.warnings || []).length" class="cb-port-warn">
+                <div v-for="(w, i) in portPreview.warnings" :key="i">⚠ {{ w }}</div>
+              </div>
+              <div class="cb-port-actions">
+                <button type="button" class="env-path-btn save" :disabled="portCommitting" @click="commitPort">
+                  {{ portCommitting ? $t('settings.saving') : $t('agent.cbPortCommit') }}
+                </button>
+              </div>
+            </template>
+            <template v-else>
+              <div class="cb-port-warn">{{ $t('agent.cbPortFailReason', { reason: portPreview.reason || '' }) }}</div>
+              <div v-if="(portPreview.candidates || []).length" class="cb-port-candidates">
+                <div v-for="(c, i) in portPreview.candidates" :key="i">· {{ c.vendor }}：{{ c.note }}</div>
+              </div>
+            </template>
+          </div>
+        </template>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import ConfirmDialog from '../../agentCommon/components/ConfirmDialog.vue'
 import CliEnvironmentSetting from '../../agentCommon/components/CliEnvironmentSetting.vue'
+import ProviderChannelsSettings from '../../agentCommon/components/ProviderChannelsSettings.vue'
 import { codeBuddyPanelProfile } from '../panelProfile.mjs'
 import {
   isPortPreviewCurrent,
@@ -193,13 +149,53 @@ defineProps({ embedded: { type: Boolean, default: false } })
 const emit = defineEmits(['providerActivated'])
 
 const showSettings = ref(false)
+const authMode = ref('account')
+const channelManagerRef = ref(null)
+const channelApi = {
+  get: () => window.electronAPI?.codebuddyGetProviders?.(),
+  set: payload => window.electronAPI?.codebuddySetProviders?.(payload),
+  activate: payload => window.electronAPI?.codebuddyActivateProvider?.(payload),
+}
+/** Model names the CLI reports; offered as input suggestions for a channel's default model. */
+const availableModels = ref([])
+
+async function loadAuthMode() {
+  try {
+    const result = await window.electronAPI?.codebuddyGetAuthMode?.()
+    authMode.value = result?.authMode === 'apiKey' ? 'apiKey' : 'account'
+  } catch (_) { authMode.value = 'account' }
+  if (authMode.value === 'apiKey') {
+    await nextTick()
+    await channelManagerRef.value?.loadProviders?.()
+  } else await refreshLoginStatus()
+}
+
+async function switchAuthMode(mode) {
+  const next = mode === 'apiKey' ? 'apiKey' : 'account'
+  if (next === authMode.value) return
+  const result = await window.electronAPI?.codebuddySetAuthMode?.({ authMode: next })
+  if (result?.ok === false) {
+    ElMessage.error(result.error || t('settings.saveFailed'))
+    return
+  }
+  authMode.value = next
+  if (next === 'apiKey') {
+    await nextTick()
+    await channelManagerRef.value?.loadProviders?.()
+  } else await refreshLoginStatus()
+  emit('providerActivated')
+}
+
+function handleProviderChanged() {
+  authMode.value = 'apiKey'
+  emit('providerActivated')
+}
 
 function openSettings() {
   showSettings.value = true
   environmentSettingRef.value?.open()
-  void loadApiConfig()
+  void loadAuthMode()
   void loadModels()
-  void refreshLoginStatus()
   void loadPortSources()
 }
 
@@ -220,15 +216,15 @@ const lastTerminalState = ref('')
 const loginNeedsReauth = computed(() => computeLoginNeedsReauth({
   lastTerminalState: lastTerminalState.value,
   official: loginStatus.value.official,
-  hasApiKey: Boolean(apiForm.value.hasApiKey),
+  hasApiKey: Boolean(loginStatus.value.hasApiKey),
 }))
 const loginBadgeClass = computed(() => computeLoginBadge({
   official: loginStatus.value.official,
-  hasApiKey: Boolean(apiForm.value.hasApiKey),
+  hasApiKey: Boolean(loginStatus.value.hasApiKey),
 }).cls)
 const loginBadgeText = computed(() => t(computeLoginBadge({
   official: loginStatus.value.official,
-  hasApiKey: Boolean(apiForm.value.hasApiKey),
+  hasApiKey: Boolean(loginStatus.value.hasApiKey),
 }).textKey))
 
 let _offLoginState = null
@@ -367,66 +363,12 @@ function openAuthUrlInSystemBrowser() {
   }
 }
 
-// ── 环境变量渠道表单（key 不回传明文，只回传存在性） ──
-
-const apiForm = ref({
-  hasApiKey: false,
-  apiKey: '',
-  baseUrl: '',
-  model: '',
-  permissionMode: 'readonly',
-})
-const savingApiConfig = ref(false)
-const availableModels = ref([])
-const isCustomModel = ref(false)
-
-async function loadApiConfig() {
-  try {
-    const cfg = await window.electronAPI?.codebuddyGetApiConfig?.()
-    if (cfg) {
-      apiForm.value.hasApiKey = Boolean(cfg.hasApiKey)
-      apiForm.value.baseUrl = cfg.baseUrl || ''
-      apiForm.value.model = cfg.model || ''
-      apiForm.value.permissionMode = cfg.permissionMode === 'auto' ? 'auto' : 'readonly'
-      if (cfg.model && availableModels.value.length && !availableModels.value.includes(cfg.model)) {
-        isCustomModel.value = true
-      }
-    }
-  } catch (_) {}
-}
-
 async function loadModels() {
   try {
     const res = await window.electronAPI?.codebuddyListAvailableModels?.()
     availableModels.value = Array.isArray(res?.models) ? res.models : []
   } catch (_) {
     availableModels.value = []
-  }
-}
-
-async function saveApiConfig() {
-  savingApiConfig.value = true
-  try {
-    const payload = {
-      baseUrl: apiForm.value.baseUrl || '',
-      model: apiForm.value.model || '',
-      permissionMode: apiForm.value.permissionMode,
-    }
-    // 仅在用户输入了新 key 时覆盖（空输入 = 保留已配置 key，避免误清）
-    const newKey = String(apiForm.value.apiKey || '').trim()
-    if (newKey) payload.apiKey = newKey
-    await window.electronAPI?.codebuddySetApiConfig?.(payload)
-    if (payload.model) {
-      await window.electronAPI?.codebuddySetModel?.(payload.model)
-    }
-    apiForm.value.apiKey = ''
-    await loadApiConfig()
-    ElMessage.success(t('settings.saved'))
-    emit('providerActivated')
-  } catch (e) {
-    ElMessage.error(t('settings.saveFailed') + (e?.message || ''))
-  } finally {
-    savingApiConfig.value = false
   }
 }
 
@@ -440,11 +382,13 @@ const portPreviewSource = ref(null)
 const portPreviewing = ref(false)
 const portCommitting = ref(false)
 
-// 下拉改选 / 渠道列表重载：旧预览卡片不再对应当前选中项，连同卡片里的「写入」按钮一起清掉
-watch(portSourceIdx, () => {
+function clearPortPreview() {
   portPreview.value = null
   portPreviewSource.value = null
-})
+}
+
+// 下拉改选 / 渠道列表重载：旧预览卡片不再对应当前选中项，连同卡片里的「写入」按钮一起清掉
+watch(portSourceIdx, clearPortPreview)
 
 async function loadPortSources() {
   try {
@@ -523,9 +467,9 @@ async function commitPort() {
       ElMessage.warning({ message: w, duration: 5000, showClose: true })
     }
     ElMessage.success(t('agent.cbPortCommitDone'))
-    portPreview.value = null
-    portPreviewSource.value = null
-    await loadApiConfig()
+    clearPortPreview()
+    authMode.value = 'apiKey'
+    await channelManagerRef.value?.loadProviders?.()
     emit('providerActivated')
   } catch (e) {
     ElMessage.error(t('agent.cbPortCommitFailed') + (e?.message || ''))
@@ -542,110 +486,21 @@ defineExpose({ openSettings })
   position: fixed; inset: 0; background: var(--cc-overlay-bg);
   z-index: 200; display: flex; align-items: center; justify-content: center;
 }
-.settings-overlay--embedded {
-  position: relative; background: transparent; z-index: auto;
-}
+.settings-overlay--embedded { position: relative; background: transparent; z-index: auto; }
+/* Same centered card as Claude Code / Codex (650px, radius 10, scrolls internally). */
 .settings-panel {
   width: 650px; background: var(--cc-bg-secondary);
-  border: 1px solid var(--cc-border);
-  border-radius: 12px; display: flex; flex-direction: column;
+  border: 1px solid var(--cc-border); border-radius: 10px; display: flex; flex-direction: column;
   box-shadow: 0 20px 60px var(--cc-shadow); overflow: hidden; max-height: 80vh;
-  overflow-y: auto;
 }
 .settings-header {
   display: flex; align-items: center; justify-content: space-between;
   padding: 13px 16px 11px; border-bottom: 1px solid var(--cc-border);
   font-size: 13px; font-weight: 600; color: var(--cc-text); flex-shrink: 0;
 }
-.env-status-bar {
-  display: flex; flex-direction: column; gap: 6px;
-  padding: 10px 16px; background: var(--cc-bg-tertiary); border-bottom: 1px solid var(--cc-border);
-  font-size: 12px; flex-shrink: 0;
-}
-.env-row-loading .env-item.checking {
-  opacity: 0.7; color: var(--cc-text-dim);
-  animation: env-pulse 1.2s ease-in-out infinite;
-}
-.env-row-loading .env-item.checking:nth-child(2) { animation-delay: 0.15s; }
-.env-row-loading .env-item.checking:nth-child(3) { animation-delay: 0.3s; }
-@keyframes env-pulse {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 0.85; }
-}
-.env-spinner {
-  display: inline-block; width: 10px; height: 10px; border-radius: 50%;
-  border: 1.5px solid currentColor;
-  border-top-color: transparent;
-  animation: env-spin 0.7s linear infinite;
-  flex-shrink: 0; margin-right: 2px;
-}
-@keyframes env-spin { to { transform: rotate(360deg); } }
-.env-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.env-path-hint { font-size: 11px; color: var(--cc-text-dim); }
-.env-path-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.env-path-input {
-  flex: 1;
-  min-width: 240px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--cc-border-strong);
-  background: var(--cc-bg-elevated);
-  color: var(--cc-text);
-  font-size: 12px;
-}
-.env-path-btn {
-  padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--cc-border-strong);
-  background: var(--cc-bg-elevated);
-  color: var(--cc-text-muted);
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.env-path-btn:hover { color: var(--cc-text); border-color: var(--cc-text-dim); }
-.env-path-btn.save { color: var(--cc-info); border-color: var(--cc-info); }
-.env-path-btn:disabled { opacity: .45; cursor: not-allowed; }
-.env-item {
-  display: flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 4px;
-  &.ok { color: var(--cc-success); background: var(--cc-success-bg); }
-  &.warn { color: var(--cc-warning); background: var(--cc-warning-bg); }
-  &.err { color: var(--cc-error); background: var(--cc-error-bg); }
-}
-.env-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
-.env-install-btn {
-  padding: 2px 8px; border-radius: 4px; border: 1px solid var(--cc-info);
-  background: transparent; color: var(--cc-info); font-size: 11px; cursor: pointer;
-  &:disabled { opacity: .45; cursor: not-allowed; }
-  &:not(:disabled):hover { background: var(--cc-info-bg); }
-}
-.env-node-link {
-  color: var(--cc-info); font-size: 11px; cursor: pointer; text-decoration: underline;
-  white-space: nowrap;
-}
-.env-tip { color: var(--cc-warning); font-size: 10px; }
-.env-hint-inline {
-  color: var(--cc-warning); font-size: 11px; white-space: nowrap;
-}
-.env-divider { color: var(--cc-border-strong); }
-.env-update-btn {
-  padding: 2px 8px; border-radius: 4px; border: 1px solid var(--cc-success-border);
-  background: transparent; color: var(--cc-success); font-size: 11px; cursor: pointer;
-  &:hover { background: var(--cc-success-bg); }
-  &.updating { opacity: .5; cursor: not-allowed; }
-}
-.env-update-badge {
-  padding: 1px 6px; border-radius: 3px; background: var(--cc-warning-bg);
-  color: var(--cc-warning); font-size: 10px; font-weight: 600;
-}
-.env-refresh-btn {
-  margin-left: auto; background: none; border: none; color: var(--cc-text-dim);
-  font-size: 14px; cursor: pointer; padding: 0 4px;
-  &:hover { color: var(--cc-text-muted); }
-}
 .settings-close {
-  width: 24px; height: 24px; border-radius: 50%; background: none;
-  border: none; color: var(--cc-text-dim); font-size: 18px; cursor: pointer;
+  width: 24px; height: 24px; border-radius: 5px; background: none;
+  border: none; color: var(--cc-text-dim); font-size: 16px; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
 }
 .settings-close:hover { background: var(--cc-bg-hover); color: var(--cc-text); }
@@ -653,7 +508,7 @@ defineExpose({ openSettings })
   display: flex; align-items: center; gap: 12px;
   padding: 10px 16px; border-bottom: 1px solid var(--cc-border); flex-shrink: 0;
 }
-.theme-label { font-size: 12px; color: var(--cc-text-dim); font-weight: 500; white-space: nowrap; }
+.theme-label { font-size: 12px; color: var(--cc-text-dim); font-weight: 500; white-space: nowrap; flex-shrink: 0; }
 .theme-options { display: flex; gap: 6px; align-items: center; }
 .theme-option {
   display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 6px;
@@ -668,76 +523,109 @@ defineExpose({ openSettings })
     background: var(--cc-primary-bg); box-shadow: 0 0 0 1px var(--cc-primary-border);
   }
 }
-.mode-select {
-  padding: 5px 8px; border-radius: 6px; border: 1px solid var(--cc-border-strong);
-  background: var(--cc-bg-elevated); color: var(--cc-text); font-size: 12px;
-  outline: none;
-}
 
-/* CodeBuddy 专属：登录卡 / 表单 / 移植卡 */
-.cb-login-row { justify-content: flex-start; }
-.cb-login-area {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: 1;
+/* 账号登录：一行设置（标题 + 状态徽标 + 登录 + 刷新），下面一行 12px 弱说明 */
+.account-row { border-bottom: none; }
+.account-title { font-size: 13px; font-weight: 600; color: var(--cc-text); }
+.account-area { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.account-btn {
+  flex-shrink: 0; height: 28px; padding: 0 12px; border-radius: 6px;
+  border: 1px solid var(--cc-primary); background: transparent; color: var(--cc-primary);
+  font-size: 12px; cursor: pointer; white-space: nowrap;
+  &:hover:not(:disabled) { background: var(--cc-primary-bg); }
+  &:disabled { opacity: .45; cursor: not-allowed; }
+  &.secondary {
+    border-color: var(--cc-border-strong); background: var(--cc-bg-elevated); color: var(--cc-text-dim);
+  }
+  &.secondary:hover:not(:disabled) {
+    border-color: var(--cc-border-focus); background: var(--cc-bg-hover); color: var(--cc-text);
+  }
 }
-.cb-login-badge {
-  display: flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 12px;
-  font-size: 12px; font-weight: 600;
+.account-hint {
+  padding: 0 16px 10px; font-size: 12px; line-height: 1.5; color: var(--cc-text-dim);
+  border-bottom: 1px solid var(--cc-border); flex-shrink: 0;
+}
+.env-item {
+  display: flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 4px;
   &.ok { color: var(--cc-success); background: var(--cc-success-bg); }
   &.warn { color: var(--cc-warning); background: var(--cc-warning-bg); }
   &.err { color: var(--cc-error); background: var(--cc-error-bg); }
 }
+.env-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .cb-login-model {
-  font-size: 11px; color: var(--cc-text-dim); font-family: ui-monospace, monospace;
+  min-width: 0; font-size: 12px; color: var(--cc-text-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.env-path-btn {
+  flex-shrink: 0; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--cc-border-strong);
+  background: var(--cc-bg-elevated); color: var(--cc-text-dim); font-size: 12px; cursor: pointer; white-space: nowrap;
+  &:hover:not(:disabled) { border-color: var(--cc-border-focus); color: var(--cc-text); }
+  &.save { border-color: var(--cc-primary); background: var(--cc-primary); color: var(--cc-btn-primary-text); }
+  &.save:hover:not(:disabled) {
+    border-color: var(--cc-primary-hover); background: var(--cc-primary-hover); color: var(--cc-btn-primary-text);
+  }
+  &:disabled { opacity: .45; cursor: not-allowed; }
+}
+.env-refresh-btn {
+  background: none; border: none; color: var(--cc-text-dim);
+  font-size: 13px; cursor: pointer; padding: 0 2px;
+  &:hover:not(:disabled) { color: var(--cc-text-muted); }
+  &:disabled { opacity: .45; cursor: not-allowed; }
+}
+.env-spinner {
+  display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+  border: 1.5px solid currentColor; border-top-color: transparent;
+  animation: cb-login-spin 0.7s linear infinite; flex-shrink: 0;
+}
+@keyframes cb-login-spin { to { transform: rotate(360deg); } }
 .cb-login-url-card {
-  padding: 10px 16px; border-bottom: 1px solid var(--cc-border);
-  display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
-  background: var(--cc-bg-tertiary);
+  padding: 10px 16px; border-bottom: 1px solid var(--cc-border); flex-shrink: 0;
+  display: flex; flex-direction: column; gap: 8px; background: var(--cc-bg-tertiary);
 }
-.cb-login-url-hint { font-size: 12px; color: var(--cc-text-dim); }
+.cb-login-url-hint { font-size: 12px; color: var(--cc-text-dim); line-height: 1.5; }
 .cb-login-url {
-  font-size: 11px; font-family: ui-monospace, monospace; color: var(--cc-info);
-  word-break: break-all; cursor: pointer; line-height: 1.5;
-  max-height: 62px; overflow-y: auto;
+  font-size: 12px; font-family: 'Cascadia Code', Consolas, monospace; color: var(--cc-primary);
+  cursor: pointer; text-decoration: underline;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.cb-login-url-actions { display: flex; gap: 8px; }
+.cb-login-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .cb-login-hint {
-  padding: 8px 16px; border-bottom: 1px solid var(--cc-border);
-  font-size: 12px; color: var(--cc-text-dim); display: flex; align-items: center; gap: 6px;
-  flex-shrink: 0;
+  padding: 10px 16px; border-bottom: 1px solid var(--cc-border);
+  font-size: 12px; line-height: 1.5; color: var(--cc-text-dim);
+  display: flex; align-items: center; gap: 6px; flex-shrink: 0;
   &.cb-login-hint-err { color: var(--cc-error); }
   &.cb-login-hint-warn { color: var(--cc-warning); }
 }
-.cb-form-row { flex: 1; flex-wrap: wrap; }
-.cb-form-input {
-  flex: 1; min-width: 220px;
-}
-.cb-form-input-short { min-width: 160px; max-width: 240px; }
-.cb-save-row { gap: 10px; }
-.cb-save-hint { font-size: 11px; color: var(--cc-text-dim); }
 
+/* 渠道一键移植：与其余设置行同一节奏（10px 16px、发丝分隔线、28px 控件） */
+.cb-port-row { flex: 1; flex-wrap: wrap; min-width: 0; }
+.cb-port-select { position: relative; width: 280px; max-width: 100%; }
+.setting-select {
+  width: 100%; display: block; appearance: none; -webkit-appearance: none; -moz-appearance: none;
+  height: 28px; box-sizing: border-box; padding: 0 30px 0 10px; cursor: pointer; outline: none;
+  background: var(--cc-bg-elevated); color: var(--cc-text); font-size: 12px;
+  border: 1px solid var(--cc-border-strong); border-radius: 6px; font-family: inherit;
+}
+.setting-select:hover { border-color: var(--cc-border-focus); }
+.setting-select:focus { border-color: var(--cc-primary); }
+.setting-select option { background: var(--cc-bg-secondary); color: var(--cc-text); }
+.setting-select-arrow {
+  position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+  color: var(--cc-text-muted); font-size: 12px; line-height: 1; font-weight: 700; pointer-events: none;
+}
 .cb-port-card {
-  margin: 0 16px 12px; padding: 10px 12px; border-radius: 8px;
-  border: 1px solid var(--cc-border-strong); background: var(--cc-bg-elevated);
-  display: flex; flex-direction: column; gap: 6px; font-size: 12px;
-  &.cb-port-card-err { border-color: var(--cc-error-border); }
+  padding: 10px 16px; border-bottom: 1px solid var(--cc-border); background: var(--cc-bg-tertiary);
+  display: flex; flex-direction: column; gap: 6px; font-size: 12px; flex-shrink: 0;
+  &.cb-port-card-err { box-shadow: inset 2px 0 0 var(--cc-error); }
 }
-.cb-port-line {
-  display: flex; align-items: baseline; gap: 10px;
+.cb-port-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.cb-port-k { color: var(--cc-text-dim); min-width: 72px; flex-shrink: 0; font-size: 12px; }
+.cb-port-line > span:last-child { color: var(--cc-text-secondary); overflow-wrap: anywhere; }
+.cb-port-line > span.cb-port-envvar {
+  font-family: 'Cascadia Code', Consolas, monospace; color: var(--cc-primary);
+  background: var(--cc-bg-elevated); padding: 1px 6px; border-radius: 4px;
 }
-.cb-port-k {
-  color: var(--cc-text-dim); min-width: 72px; flex-shrink: 0; font-size: 11px;
-}
-.cb-port-envvar {
-  font-family: ui-monospace, monospace; color: var(--cc-info);
-  background: var(--cc-bg-tertiary); padding: 1px 6px; border-radius: 4px;
-}
-.cb-port-warn {
-  color: var(--cc-warning); font-size: 11px; line-height: 1.5;
-  white-space: pre-wrap;
-}
-.cb-port-candidates {
-  color: var(--cc-text-dim); font-size: 11px; line-height: 1.6;
-}
+.cb-port-warn { color: var(--cc-warning); font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+.cb-port-candidates { color: var(--cc-text-dim); font-size: 12px; line-height: 1.6; }
 .cb-port-actions { display: flex; gap: 8px; margin-top: 4px; }
 </style>

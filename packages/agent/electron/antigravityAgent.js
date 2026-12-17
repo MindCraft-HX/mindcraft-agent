@@ -35,6 +35,9 @@ const { ANTIGRAVITY_CHANNELS } = require('./antigravity/channels')
 const { defaultAntigravityRuntimeConfig } = require('./antigravity/runtimeConfig')
 const { maskSecret } = require('./antigravity/secretMask')
 const { fetchAntigravityLatestVersion, installAntigravityCli } = require('./antigravity/release')
+const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers')
+const { createAntigravityLoginHost } = require('./antigravity/loginHost')
+const { omitEnvironmentKeys } = require('./shared/envCredentials')
 
 const RUN_FINALIZE_LIMIT_MS = 2500
 const PERMISSION_TIMEOUT_MS = 30000
@@ -94,6 +97,8 @@ function createAntigravityAgent({
   nextRunId = nextRunIdFactory(),
   permissionTimeoutMs = PERMISSION_TIMEOUT_MS,
   finalizeLimitMs = RUN_FINALIZE_LIMIT_MS,
+  loginHostFactory = createAntigravityLoginHost,
+  probeLoginStatusImpl = probeAntigravityLoginStatus,
   execFileImpl,
 } = {}) {
   const runs = new Map()
@@ -103,6 +108,7 @@ function createAntigravityAgent({
   const logs = new Map()
   let ephemeralSequence = 0
   let panelStore = null
+  let loginHostInstance = null
 
   function getPanelStore() {
     if (!panelStore) panelStore = createAntigravityPanelStateStore({ userDataDir: userDataDir() })
@@ -199,6 +205,10 @@ function createAntigravityAgent({
     return undefined
   }
 
+  function accountEnvironment() {
+    return omitEnvironmentKeys(getFullEnvImpl(), ['GEMINI_API_KEY', 'GOOGLE_GEMINI_BASE_URL'])
+  }
+
   async function prepareRuntime() {
     const executablePath = await findExecutable()
     if (!executablePath) throw Object.assign(new Error('Antigravity CLI (agy) was not found'), { code: 'AGY_CLI_NOT_FOUND' })
@@ -207,7 +217,7 @@ function createAntigravityAgent({
       throw Object.assign(new Error(`Antigravity CLI is incompatible; missing: ${(capability.missing || []).join(', ')}`), { code: 'AGY_CLI_INCOMPATIBLE' })
     }
     const runtime = await runtimeConfig.readRequestRuntime()
-    const readiness = await checkReadiness({ executablePath, ...runtime, env: getFullEnvImpl() })
+    const readiness = await checkReadiness({ executablePath, ...runtime, env: runtime.authMode === 'account' ? accountEnvironment() : getFullEnvImpl() })
     if (!readiness.ready) {
       throw Object.assign(new Error(`Antigravity is not ready: ${readiness.reason}`), { code: 'AGY_NOT_READY', readiness })
     }
@@ -700,18 +710,70 @@ function createAntigravityAgent({
         ? { ok: true }
         : { ok: false, error: lt('antigravity.deleteFailed') }
     })
-    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.GET_API_CONFIG, () => runtimeConfig.readPublicConfig())
-    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SET_API_CONFIG, async (_, patch = {}) => {
-      const result = await runtimeConfig.writeApiConfig(patch)
+    async function refreshRuntimeConfiguration() {
       const runtime = await runtimeConfig.readRequestRuntime()
       const executablePath = await findExecutable()
       manager.unblockConfiguration({ executablePath, runtime })
+    }
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.GET_API_CONFIG, () => runtimeConfig.readPublicConfig())
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SET_API_CONFIG, async (_, patch = {}) => {
+      const result = await runtimeConfig.writeApiConfig(patch)
+      await refreshRuntimeConfiguration()
       return result
     })
+    if (typeof runtimeConfig.readPayload === 'function' && typeof runtimeConfig.writeProviders === 'function') {
+      registerProviderChannelHandlers({
+        ipcMain: targetIpcMain,
+        channels: ANTIGRAVITY_CHANNELS,
+        readPayload: runtimeConfig.readPayload,
+        writePayload: runtimeConfig.writeProviders,
+        onChanged: refreshRuntimeConfiguration,
+        getAuthMode: () => runtimeConfig.ensureAuthMode?.() || runtimeConfig.readAuthMode?.() || 'apiKey',
+        setAuthMode: mode => runtimeConfig.writeAuthMode(mode),
+      })
+    }
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.GET_LOGIN_STATUS, async () => {
+      const authMode = (runtimeConfig.ensureAuthMode ? await runtimeConfig.ensureAuthMode() : runtimeConfig.readAuthMode?.() || (await runtimeConfig.readRequestRuntime()).authMode || 'apiKey')
+      if (authMode !== 'account') return { loggedIn: false, status: 'not_applicable', authMode: 'apiKey' }
       const executablePath = await findExecutable()
-      if (!executablePath) return { loggedIn: false, status: 'cli_not_found' }
-      return probeAntigravityLoginStatus(executablePath, { env: getFullEnvImpl() })
+      if (!executablePath) return { loggedIn: false, status: 'cli_not_found', authMode }
+      const status = await probeLoginStatusImpl(executablePath, { env: accountEnvironment() })
+      return { ...status, authMode, loginProgress: loginHostInstance?.snapshot?.() || null }
+    })
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.LOGIN_START, async event => {
+      const authMode = (runtimeConfig.ensureAuthMode ? await runtimeConfig.ensureAuthMode() : runtimeConfig.readAuthMode?.() || (await runtimeConfig.readRequestRuntime()).authMode || 'apiKey')
+      if (authMode !== 'account') return { ok: false, reason: 'account_mode_required' }
+      if (loginHostInstance) return { ok: false, reason: 'already_running', ...loginHostInstance.snapshot() }
+      const executablePath = await findExecutable()
+      if (!executablePath) return { ok: false, reason: 'cli_not_found' }
+      const host = loginHostFactory({
+        executablePath,
+        env: accountEnvironment(),
+        onState: (state, payload) => {
+          safeSend(event.sender, ANTIGRAVITY_CHANNELS.LOGIN_STATE, { state, ...payload })
+          if (state === 'logged-in') {
+            void (async () => {
+              const status = await probeLoginStatusImpl(executablePath, { env: accountEnvironment() })
+              if (status.loggedIn === true) await refreshRuntimeConfiguration()
+            })().catch(() => {})
+          }
+          if (['logged-in', 'failed', 'cancelled'].includes(state) && loginHostInstance === host) loginHostInstance = null
+        },
+      })
+      loginHostInstance = host
+      const result = host.start()
+      if (!result.ok && loginHostInstance === host) loginHostInstance = null
+      return result
+    })
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.LOGIN_SUBMIT, (_, payload = {}) => {
+      if (!loginHostInstance) return { ok: false, reason: 'not_running' }
+      return loginHostInstance.submit(typeof payload === 'string' ? payload : payload.value)
+    })
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.LOGIN_CANCEL, () => {
+      if (!loginHostInstance) return { ok: false, reason: 'not_running' }
+      const result = loginHostInstance.cancel()
+      loginHostInstance = null
+      return result
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.AGENT_QUERY, handleAgentQuery)
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.AGENT_ABORT, (_, chatKey) => abortRun(String(chatKey || '')))
@@ -785,6 +847,8 @@ function createAntigravityAgent({
   }
 
   async function resetAntigravityRuntime() {
+    try { loginHostInstance?.cancel?.() } catch (_) {}
+    loginHostInstance = null
     const active = [...runs.values()]
     for (const run of active) {
       run.abortRequested = true

@@ -40,7 +40,7 @@
           <div class="setting-tip">{{ $t('settings.baseUrlHintExtended') }}</div>
         </div>
         <div class="setting-group">
-          <label class="setting-label">{{ $t('settings.websiteUrl') }}<span class="setting-hint">{{ $t('settings.optional') }}</span></label>
+          <label class="setting-label">{{ $t('settings.websiteUrl') }}</label>
           <input class="setting-input" v-model="form.website" placeholder="https://example.com" />
         </div>
         <div class="setting-group">
@@ -533,7 +533,7 @@ function onClose() {
   z-index: 250; display: flex; align-items: center; justify-content: center;
 }
 .pf-panel {
-  width: 600px; max-height: 85vh; background: var(--cc-bg-secondary);
+  width: 640px; max-height: 85vh; background: var(--cc-bg-secondary);
   border: 1px solid var(--cc-border); border-radius: 10px;
   box-shadow: 0 20px 60px var(--cc-shadow);
   display: flex; flex-direction: column; overflow: hidden;
@@ -552,7 +552,7 @@ function onClose() {
 .pf-close:hover { background: var(--cc-bg-hover); color: var(--cc-text); }
 .pf-body {
   flex: 1; padding: 14px 16px; display: flex; flex-direction: column;
-  gap: 12px; overflow-y: auto;
+  gap: 14px; overflow-y: auto;
 }
 .pf-footer {
   display: flex; gap: 8px; justify-content: flex-end;
@@ -560,10 +560,10 @@ function onClose() {
 }
 
 .setting-group { display: flex; flex-direction: column; gap: 5px; }
-.setting-label { font-size: 11px; color: var(--cc-text-dim); font-weight: 500; }
+.setting-label { font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
 .setting-hint { color: var(--cc-text-dim); font-weight: 400; }
-.setting-tip { font-size: 11px; color: var(--cc-text-dim); line-height: 1.4; }
-.setting-link { color: var(--cc-primary); cursor: pointer; text-decoration: none; font-size: 11px; white-space: nowrap; }
+.setting-tip { font-size: 12px; color: var(--cc-text-dim); line-height: 1.4; }
+.setting-link { color: var(--cc-primary); cursor: pointer; text-decoration: none; font-size: 12px; white-space: nowrap; }
 .setting-link:hover { text-decoration: underline; }
 .tier-model-header { margin-bottom: 0; }
 .tier-model-grid {
@@ -573,7 +573,7 @@ function onClose() {
 .tier-model-card-label { font-size: 12px; color: var(--cc-text-muted); font-weight: 500; }
 .tier-model-card-input {
   background: var(--cc-bg-tertiary); border: 1px solid var(--cc-border); border-radius: 6px;
-  padding: 6px 10px; color: var(--cc-text); font-size: 12px; outline: none; width: 100%;
+  padding: 6px 10px; color: var(--cc-text); font-size: 13px; outline: none; width: 100%;
   box-sizing: border-box;
 }
 .tier-model-card-input:focus { border-color: var(--cc-info); }
@@ -583,7 +583,7 @@ function onClose() {
 .provider-name-field { display: flex; flex-direction: column; gap: 4px; }
 .setting-input {
   flex: 1; background: var(--cc-bg-tertiary); border: 1px solid var(--cc-border); border-radius: 6px;
-  padding: 7px 10px; color: var(--cc-text); font-size: 12px; outline: none;
+  padding: 7px 10px; color: var(--cc-text); font-size: 13px; outline: none;
   font-family: 'Cascadia Code', Consolas, monospace; transition: border-color 0.15s;
 }
 .setting-input:focus { border-color: var(--cc-primary); }
@@ -605,13 +605,13 @@ function onClose() {
 .setting-select:focus + .setting-select-arrow { color: var(--cc-primary); }
 .setting-select option { background: var(--cc-bg-tertiary); color: var(--cc-text); }
 .setting-eye {
-  width: 32px; border-radius: 6px; background: var(--cc-bg-elevated); border: 1px solid var(--cc-border);
+  width: 44px; border-radius: 6px; background: var(--cc-bg-elevated); border: 1px solid var(--cc-border);
   color: var(--cc-text-dim); cursor: pointer; font-size: 13px; flex-shrink: 0;
 }
 .setting-eye:hover { background: var(--cc-bg-hover); }
 .settings-btn {
-  height: 28px; padding: 0 14px; border-radius: 6px;
-  font-size: 12px; cursor: pointer; border: 1px solid transparent;
+  height: 30px; padding: 0 16px; border-radius: 6px;
+  font-size: 13px; cursor: pointer; border: 1px solid transparent;
   transition: background 0.15s;
 }
 .settings-btn.primary { background: var(--cc-primary); color: var(--cc-btn-primary-text); }
