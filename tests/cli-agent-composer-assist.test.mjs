@@ -23,6 +23,7 @@ import { antigravityPanelProfile } from '../packages/agent/src/components/antigr
 import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
 import { normalizeAcpCapabilities } from '../packages/agent/src/components/antigravity/utils/acpRuntime.mjs'
 import { buildPersistableCodebuddyChat } from '../packages/agent/src/components/codeBuddy/utils/codebuddyRuntimeState.mjs'
+import { buildPersistableAntigravityChat } from '../packages/agent/src/components/antigravity/utils/runtimeState.mjs'
 import { findTurnAuthFailure, isAuthFailureText } from '../packages/agent/src/components/agentCommon/utils/turnFailureModel.mjs'
 import { useCodebuddyAgentStream } from '../packages/agent/src/components/codeBuddy/composables/useCodebuddyAgentStream.js'
 
@@ -1164,6 +1165,71 @@ test('shared shell: a 401 / 403 in a turn adds one plain explanation with a conf
   const done = shell.slice(start, end)
   assert.match(done, /^function onOrderedAgentDone\(payload\) \{\r?\n {2}if \(heldStream\.done\(payload\)\) return\r?\n {2}onAgentDone\(payload\)/)
   assert.match(done, /if \(payload\?\.reason !== 'aborted'\) \{[\s\S]{0,160}noteTurnAuthFailure\(failedChat\)/)
+})
+
+/** 取出共用壳的 noteTurnAborted，在最小的替身上执行。 */
+function shellNoteTurnAborted() {
+  const source = read(SHELL)
+  const start = source.indexOf('function noteTurnAborted(payload) {')
+  const end = source.indexOf('\n}', start) + 2
+  assert.ok(start >= 0 && end > start, 'noteTurnAborted must remain inspectable')
+  const chats = new Map()
+  const pushed = []
+  const calls = { scrolled: [], saved: 0 }
+  const note = new Function(
+    'findChatBySessionKey', 'pushTabMessage', 'nextMsgId', 't', 'smartScrollToBottom', 'saveHistory',
+    `${source.slice(start, end)}\nreturn noteTurnAborted;`,
+  )(
+    sessionId => chats.get(sessionId) || null,
+    (tab, message) => { tab.messages.push(message); pushed.push(message) },
+    () => 'm-stop',
+    key => key,
+    id => calls.scrolled.push(id),
+    () => { calls.saved += 1 },
+  )
+  return { note, chats, pushed, calls }
+}
+
+test('shared shell: a turn the user stopped leaves an "aborted" line after the partial reply, once, and it is saved with the conversation', () => {
+  // 真机回归（regression-report 第 6 节第 3 条）：停止后 Antigravity 留着半截回复、没有标记；WorkBuddy 那一轮
+  // 还没收到完整的文字块就被停掉了，看起来什么都不剩。两种情况都在对话里留一条“已中断”。
+  for (const partial of ['146\n147\n', '']) {
+    const shell = shellNoteTurnAborted()
+    const tab = { id: 't1', messages: [{ id: 'u1', role: 'user', text: '数到 1000' }, { id: 'a1', role: 'assistant', text: partial }] }
+    shell.chats.set('s1', tab)
+    assert.equal(shell.note({ sessionId: 's1', reason: 'aborted' }), true)
+    assert.deepEqual(shell.pushed, [{ id: 'm-stop', role: 'system', text: 'agent.aborted' }])
+    assert.equal(tab.messages[1].text, partial, 'the reply received so far is neither rewritten nor removed')
+    assert.equal(tab.messages.length, 3)
+    assert.deepEqual(shell.calls, { scrolled: ['t1'], saved: 1 }, 'the line is saved with the rest of the conversation')
+    // 同一个回合的 done 重复到达：不重复记
+    assert.equal(shell.note({ sessionId: 's1', reason: 'aborted' }), false)
+    assert.equal(shell.pushed.length, 1)
+    // 下一轮再被停止：照常再记一条
+    tab.messages.push({ id: 'u2', role: 'user', text: '再数一次' })
+    assert.equal(shell.note({ sessionId: 's1', reason: 'aborted' }), true)
+    assert.equal(shell.pushed.length, 2)
+  }
+  // 找不到对应的会话：不记
+  assert.equal(shellNoteTurnAborted().note({ sessionId: 'missing', reason: 'aborted' }), false)
+  assert.equal(shellNoteTurnAborted().note({ reason: 'aborted' }), false)
+
+  // 入口在回合结束时：只有以“被停止”收尾才记（出错的回合另有鉴权失败的检查）。
+  const shell = read(SHELL)
+  const start = shell.indexOf('function onOrderedAgentDone(payload) {')
+  const done = shell.slice(start, shell.indexOf('\nfunction ', start + 1))
+  assert.match(done, /if \(payload\?\.reason === 'aborted'\) noteTurnAborted\(payload\)/)
+  assert.equal((done.match(/noteTurnAborted\(/g) || []).length, 1, 'a completed or failed turn leaves no such line')
+  // 标记就是一条普通系统消息：不带新字段，照常存盘、恢复——不涉及历史格式。
+  const noteSource = shell.slice(shell.indexOf('function noteTurnAborted(payload) {'), shell.indexOf('\n}', shell.indexOf('function noteTurnAborted(payload) {')) + 2)
+  assert.doesNotMatch(noteSource, /_[a-zA-Z]+\s*:/, 'no new persisted field on the marker')
+  const chat = { id: 'c1', sessionId: 's1', messages: [{ id: 'u1', role: 'user', text: 'x' }, { id: 'm-stop', role: 'system', text: '已中断' }] }
+  for (const build of [buildPersistableAntigravityChat, buildPersistableCodebuddyChat]) {
+    assert.deepEqual(build(chat).messages, chat.messages, `${build.name}: the marker persists with the messages`)
+  }
+  for (const locale of ['zh-CN', 'en']) {
+    assert.equal(typeof JSON.parse(read(`src/locales/${locale}.json`)).agent.aborted, 'string', `${locale}: agent.aborted (already used by Claude Code)`)
+  }
 })
 
 test('WorkBuddy: an error card whose text is an auth failure is titled as such instead of "Tool"', () => {

@@ -2370,6 +2370,22 @@ function noteTurnAuthFailure(tab) {
   return true
 }
 
+/**
+ * 被用户停止的那一轮在对话里留一条“已中断”系统标记：已经收到的半截回复留在上面，看得出这一轮没有正常结束。
+ * 系统消息和其它消息一样存盘、恢复，不带新字段，不涉及历史格式。同一个回合只记一次。
+ */
+function noteTurnAborted(payload) {
+  const tab = payload?.sessionId ? findChatBySessionKey(payload.sessionId) : null
+  if (!tab) return false
+  const text = t('agent.aborted')
+  const last = tab.messages[tab.messages.length - 1]
+  if (last?.role === 'system' && last.text === text) return false
+  pushTabMessage(tab, { id: nextMsgId(), role: 'system', text })
+  smartScrollToBottom(tab.id)
+  saveHistory()
+  return true
+}
+
 function onOrderedAgentDone(payload) {
   if (heldStream.done(payload)) return
   onAgentDone(payload)
@@ -2378,6 +2394,8 @@ function onOrderedAgentDone(payload) {
     const failedChat = payload?.sessionId ? findChatBySessionKey(payload.sessionId) : null
     if (failedChat) noteTurnAuthFailure(failedChat)
   }
+  // 以“被停止”收尾的那一轮：留一条“已中断”标记（其它收尾原因不留）。
+  if (payload?.reason === 'aborted') noteTurnAborted(payload)
   // 历史还没接上的会话（上次加载失败，或懒加载结果回来前会话已经在运行）：现在空闲了，补做
   const settledChat = payload?.sessionId ? findChatBySessionKey(payload.sessionId) : null
   if (settledChat && !settledChat._messagesLoaded) void ensureSessionMessagesLoaded(settledChat)
