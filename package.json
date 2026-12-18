@@ -206,5 +206,5 @@
   "overrides": {
     "canvas": "npm:browser-canvas@1.0.0"
   },
-  "version": "1.4.9-wb.5"
+  "version": "1.4.9-wb.6"
 }
