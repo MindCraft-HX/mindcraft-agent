@@ -830,6 +830,8 @@
 		"composerRuntimeFallback": "运行时选项待加载，当前显示配置/默认选项；发送前仍会检查登录与配置。",
 		"composerConfigureBeforeSend": "发送被配置或运行环境检查拦截，请完成配置后重试。",
 		"composerNotConfiguredHint": "尚未配置可用的 API Key 渠道，模型与推理强度暂不可选。",
+		"composerLoginHint": "登录账号后可选模型与推理强度。",
+		"composerOpenLogin": "去登录",
 		"composerOpenSettings": "去配置",
 		"composerNotConfigured": "未配置",
 		"composerLoginToSelect": "登录后可选",

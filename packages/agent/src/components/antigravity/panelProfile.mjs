@@ -84,6 +84,7 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     agentAbort: 'antigravityAgentAbort',
     selectDirectory: 'antigravitySelectDirectory',
     getApiConfig: 'antigravityGetApiConfig',
+    getLoginState: 'antigravityGetLoginStatus',
     scanSessions: 'antigravityScanSessions',
     getSession: 'antigravityGetSession',
     deleteSession: 'antigravityDeleteSession',
@@ -144,6 +145,12 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   },
   async loadDefaults({ invoke }) {
     return await invoke('getApiConfig') || {}
+  },
+  // 账号模式的只读登录态（ui-contract §3.2）：主进程用 `agy login --status` 读取，不发起登录。
+  // 只有明确返回已登录才算登录；CLI 未安装、读取失败都按未登录。
+  async loadLoginState({ invoke }) {
+    const status = await invoke('getLoginState')
+    return { loggedIn: status?.loggedIn === true }
   },
   // `/` 命令清单只来自 CLI 的报告（available_commands_update，保存在本会话的能力数据里）。
   getSessionSlashCommands({ tab }) {

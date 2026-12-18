@@ -1120,6 +1120,36 @@ test('鉴权方式未设置时默认 API Key 模式；点过“账号登录”�
   }
 })
 
+test('账号模式的只读登录态：GET_API_CONFIG 只看 local_storage 的登录标志条目，不启动 CLI、不发起登录', async () => {
+  // 共用壳输入框用（ui-contract 3.2）。LOGIN_GET_STATUS 的探活会真实启动一次 CLI，只给设置页用。
+  const storageDir = path.join(tmpHome, '.codebuddy', 'local_storage')
+  fs.rmSync(storageDir, { recursive: true, force: true })
+  const getApiConfig = handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]
+  assert.ok(getApiConfig, 'GET_API_CONFIG handler must be registered')
+  const realCli = cliPath
+  const hostsBefore = loginHostCalls.length
+  const probesBefore = loginProbeCalls
+  cliPath = '' // 未安装 CLI 也必须能读：这个字段不依赖 CLI
+  try {
+    assert.equal((await getApiConfig()).loggedIn, false)
+    fs.mkdirSync(storageDir, { recursive: true })
+    // 小 entry / 不含 userId 的 entry 不是登录标志
+    fs.writeFileSync(path.join(storageDir, 'entry_internal.info'), JSON.stringify({ userId: 'u', v: 1 }))
+    assert.equal((await getApiConfig()).loggedIn, false)
+    fs.writeFileSync(path.join(storageDir, 'entry_account.info'), JSON.stringify({ userId: 'u-1', token: 't' }).padEnd(4096, ' '))
+    assert.equal((await getApiConfig()).loggedIn, true)
+    assert.equal(loginHostCalls.length, hostsBefore, '没有发起登录')
+    assert.equal(loginProbeCalls, probesBefore, '没有探活（不启动 CLI）')
+    // 只在账号模式带这个字段；API Key 渠道模式下登录存储与面板无关
+    await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'apiKey' })
+    assert.equal('loggedIn' in (await getApiConfig()), false)
+    await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'account' })
+  } finally {
+    cliPath = realCli
+    fs.rmSync(storageDir, { recursive: true, force: true })
+  }
+})
+
 // ---------------------------------------------------------------------------
 // D3：② 信号的指纹读取器（LOGIN_START 注入 loginHost）
 // ---------------------------------------------------------------------------

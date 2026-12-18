@@ -830,6 +830,8 @@
 		"composerRuntimeFallback": "Runtime options are pending. Configured/default choices are shown; sign-in and configuration are still checked before sending.",
 		"composerConfigureBeforeSend": "Sending was blocked by the configuration or runtime check. Finish setup and try again.",
 		"composerNotConfiguredHint": "No usable API Key channel is configured yet, so model and reasoning effort cannot be selected.",
+		"composerLoginHint": "Sign in to choose a model and reasoning effort.",
+		"composerOpenLogin": "Sign in",
 		"composerOpenSettings": "Configure",
 		"composerNotConfigured": "Not configured",
 		"composerLoginToSelect": "Sign in to select",

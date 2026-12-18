@@ -540,24 +540,34 @@ test('shared `@` insertion is identical to Claude Code and Codex: a file referen
 })
 
 /** 共用壳输入区这一段的派生状态（与 cli-agent-composer-fallback.test.mjs 取同一段源码，这里多取几个状态量）。 */
-function shellComposerState(profile, { defaults = {}, loadFailed = false, tab = {}, rejected = false } = {}) {
+function shellComposerState(profile, { defaults = {}, loadFailed = false, tab = {}, rejected = false, loginState } = {}) {
   const source = read(SHELL)
   const start = source.indexOf('const panelCapabilities = ref(null)')
   const end = source.indexOf('async function sendMessage(', start)
   assert.ok(start >= 0 && end > start, 'composer option declarations must remain inspectable')
+  // 替身最里层的 invoke（profile 的逻辑名在这里直接收到）；loginState 是主进程只读接口的回答。
+  // Antigravity 走登录状态接口；WorkBuddy 的登录态随公开配置（getApiConfig）回来，替身按同一个形状回答。
+  const loginCalls = []
+  const invoke = async name => {
+    loginCalls.push(name)
+    if (loginState === undefined) throw new Error(`unexpected invoke(${name})`)
+    const answer = typeof loginState === 'function' ? loginState() : loginState
+    return name === 'getApiConfig' ? { authMode: defaults.authMode, ...answer } : answer
+  }
   const state = new Function(
     'profile', 'activeTab', 'providerDefaults', 'defaultModel', 'modelDefaultsLoadFailed',
-    'computed', 'ref', 'resolveEffortOptions', 'resolveComposerOptions', 't',
+    'computed', 'ref', 'resolveEffortOptions', 'resolveComposerOptions', 't', 'invoke',
     `${source.slice(start, end)}\nreturn {
       composerAuthState, availableModelOptions, availableEffortOptions,
       modelSelectorPlaceholder, effortSelectorPlaceholder, modelSelectValue, effortSelectValue,
-      showConfigureEntry, composerStatusKey, showSendConfigurationHint,
+      composerStatus, showSendConfigurationHint, providerDefaults, accountLoginState, loadAccountLoginState,
     };`,
   )(
     profile, ref(tab), ref(defaults), ref(defaults.model || ''), ref(loadFailed),
-    computed, ref, resolveEffortOptions, resolveComposerOptions, key => key,
+    computed, ref, resolveEffortOptions, resolveComposerOptions, key => key, invoke,
   )
   state.showSendConfigurationHint.value = rejected
+  state.loginCalls = loginCalls
   return state
 }
 
@@ -575,22 +585,46 @@ test('shared shell: without a usable API Key channel, model and reasoning effort
     assert.equal(state.effortSelectorPlaceholder.value, 'agent.composerNotConfigured')
     assert.equal(state.modelSelectValue.value, '', 'the placeholder option is the selected one')
     assert.equal(state.effortSelectValue.value, '', 'a stale tab value must not leave the select blank')
-    assert.equal(state.showConfigureEntry.value, true, 'the entry is there before any send is rejected')
-    assert.equal(state.composerStatusKey.value, 'agent.composerNotConfiguredHint')
+    assert.deepEqual(state.composerStatus.value, { key: 'agent.composerNotConfiguredHint', action: 'settings' }, 'the entry is there before any send is rejected')
   }
   // 发送被拦截后换成拦截说明，入口不变。
   const rejected = shellComposerState(codeBuddyPanelProfile, { defaults: { authMode: 'apiKey', hasApiKey: false }, rejected: true })
-  assert.equal(rejected.showConfigureEntry.value, true)
-  assert.equal(rejected.composerStatusKey.value, 'agent.composerConfigureBeforeSend')
+  assert.deepEqual(rejected.composerStatus.value, { key: 'agent.composerConfigureBeforeSend', action: 'settings' })
 })
 
-test('shared shell: account mode keeps model and reasoning effort at "sign in to select"; WorkBuddy no longer lists its static levels', () => {
+/** 仿 session/new 的返回：当前值、可选项与「基名-档位」清单（与 applyAcpRuntimeCapabilities 存进会话的结构一致）。 */
+const LIVE_SESSION_CAPABILITIES = {
+  models: {
+    currentModelId: 'gemini-live-low',
+    availableModels: [{ modelId: 'gemini-live-low' }, { modelId: 'gemini-live-high' }],
+  },
+  configOptions: [
+    { id: 'model', currentValue: 'gemini-live', options: [{ value: 'gemini-live' }] },
+    { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] },
+  ],
+}
+
+test('shared shell: a signed-out account keeps model and reasoning effort at "sign in to select" and offers a sign-in entry', async () => {
   for (const profile of [antigravityPanelProfile, codeBuddyPanelProfile]) {
     // ui-contract §3.2 第二行：模型与思考强度显示“登录后可选”，禁止用静态列表冒充。
     const state = shellComposerState(profile, {
       defaults: { authMode: 'account', hasApiKey: false, model: 'account-pref', thoughtLevel: 'high', effort: 'high' },
       tab: { model: '', effort: 'high' },
+      loginState: { loggedIn: false },
     })
+    assert.equal(state.composerAuthState.value, 'account', 'until main answers, account mode counts as not signed in')
+    assert.equal(state.modelSelectorPlaceholder.value, 'agent.composerLoginToSelect')
+    assert.deepEqual(state.composerStatus.value, null, 'no sign-in entry before the login state is known')
+    const pending = state.loadAccountLoginState()
+    assert.equal(state.accountLoginState.value, 'pending')
+    assert.equal(state.modelSelectorPlaceholder.value, 'chat.loading', 'the read-only check is on its way')
+    await pending
+    assert.deepEqual(
+      state.loginCalls,
+      [profile === antigravityPanelProfile ? 'getLoginState' : 'getApiConfig'],
+      'main is asked through the profile, once; the panel never starts a login or a probing CLI',
+    )
+    assert.equal(state.accountLoginState.value, 'loggedOut')
     assert.equal(state.composerAuthState.value, 'account')
     assert.deepEqual(state.availableModelOptions.value, [])
     assert.deepEqual(state.availableEffortOptions.value, [], `${profile.title}: a static list must not pose as runtime levels`)
@@ -598,28 +632,114 @@ test('shared shell: account mode keeps model and reasoning effort at "sign in to
     assert.equal(state.effortSelectorPlaceholder.value, 'agent.composerLoginToSelect')
     assert.equal(state.modelSelectValue.value, '')
     assert.equal(state.effortSelectValue.value, '')
+    assert.deepEqual(state.composerStatus.value, { key: 'agent.composerLoginHint', action: 'login' })
+  }
+  // 主进程没给出明确答案（CLI 未安装、读取失败、没有读取器）：一律按未登录，不猜测。
+  for (const loginState of [{ loggedIn: false, status: 'cli_not_found' }, null, new Error('probe failed')]) {
+    const state = shellComposerState(codeBuddyPanelProfile, {
+      defaults: { authMode: 'account', hasApiKey: false },
+      loginState: () => { if (loginState instanceof Error) throw loginState; return loginState },
+    })
+    await state.loadAccountLoginState()
+    assert.equal(state.accountLoginState.value, 'loggedOut')
+    assert.equal(state.modelSelectorPlaceholder.value, 'agent.composerLoginToSelect')
+    assert.deepEqual(state.composerStatus.value, { key: 'agent.composerLoginHint', action: 'login' })
+  }
+  const noReader = shellComposerState({ ...codeBuddyPanelProfile, loadLoginState: undefined }, { defaults: { authMode: 'account', hasApiKey: false } })
+  await noReader.loadAccountLoginState()
+  assert.deepEqual(noReader.loginCalls, [], 'nothing is asked without a reader')
+  assert.equal(noReader.accountLoginState.value, '')
+  assert.equal(noReader.modelSelectorPlaceholder.value, 'agent.composerLoginToSelect')
+})
+
+test('shared shell: a signed-in account drops "sign in to select"; choices come from real sources only', async () => {
+  for (const profile of [antigravityPanelProfile, codeBuddyPanelProfile]) {
+    const state = shellComposerState(profile, {
+      defaults: { authMode: 'account', hasApiKey: false, model: 'account-pref', thoughtLevel: 'high', effort: 'high' },
+      tab: { model: '', effort: 'high' },
+      loginState: { loggedIn: true },
+    })
+    await state.loadAccountLoginState()
+    assert.equal(state.accountLoginState.value, 'loggedIn')
+    assert.equal(state.composerAuthState.value, 'account-ready')
+    assert.equal(state.modelSelectorPlaceholder.value, 'agent.composerNotConfigured', 'no real source yet: not configured, never "sign in to select"')
+    assert.equal(state.effortSelectorPlaceholder.value, 'agent.composerNotConfigured')
+    assert.deepEqual(state.availableModelOptions.value, [], 'a configured value does not pose as a choice')
+    assert.deepEqual(state.availableEffortOptions.value, [], `${profile.title}: no static levels without a real source`)
+    assert.equal(state.modelSelectValue.value, '')
+    assert.equal(state.composerStatus.value, null, 'neither the configure entry nor the sign-in entry')
   }
   // 会话自己报告过的运行时数据仍然可选：账号模式下已经发过一轮的会话带着 ACP 能力。
   const session = shellComposerState(antigravityPanelProfile, {
     defaults: { authMode: 'account' },
-    tab: {
-      model: 'gemini-live',
-      _sessionCapabilities: {
-        // 仿 session/new 的返回：当前值、可选项与「基名-档位」清单（与 applyAcpRuntimeCapabilities 存进会话的结构一致）。
-        models: {
-          currentModelId: 'gemini-live-low',
-          availableModels: [{ modelId: 'gemini-live-low' }, { modelId: 'gemini-live-high' }],
-        },
-        configOptions: [
-          { id: 'model', currentValue: 'gemini-live', options: [{ value: 'gemini-live' }] },
-          { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] },
-        ],
-      },
-    },
+    tab: { model: 'gemini-live', _sessionCapabilities: LIVE_SESSION_CAPABILITIES },
+    loginState: { loggedIn: true },
   })
-  assert.equal(session.composerAuthState.value, 'account')
+  await session.loadAccountLoginState()
+  assert.equal(session.composerAuthState.value, 'account-ready')
   assert.deepEqual(session.availableModelOptions.value.map(option => option.id), ['gemini-live'])
   assert.deepEqual(session.availableEffortOptions.value.map(option => option.id), ['low', 'high'])
+
+  // 刚读到的结果短时间内复用，不重复询问；切到 API Key 渠道模式后登录态清空，旧状态不再生效。
+  const state = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'account', hasApiKey: false },
+    loginState: { loggedIn: true },
+  })
+  await state.loadAccountLoginState()
+  await state.loadAccountLoginState()
+  assert.deepEqual(state.loginCalls, ['getApiConfig'], 'a fresh answer is reused instead of asking again')
+  state.providerDefaults.value = { authMode: 'apiKey', hasApiKey: false }
+  await state.loadAccountLoginState()
+  assert.equal(state.accountLoginState.value, '')
+  assert.equal(state.composerAuthState.value, 'unconfigured')
+})
+
+test('shared shell: a late login-state answer is discarded after the mode changed or a newer read started', async () => {
+  // 读取期间切到 API Key 渠道模式：旧回答到达后不得把登录态写成已登录。
+  const resolvers = []
+  let firstResolver = null
+  const switched = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'account', hasApiKey: false },
+    loginState: () => new Promise(resolve => { firstResolver = resolve }),
+  })
+  const first = switched.loadAccountLoginState()
+  assert.equal(switched.accountLoginState.value, 'pending')
+  switched.providerDefaults.value = { authMode: 'apiKey', hasApiKey: false }
+  await switched.loadAccountLoginState()
+  firstResolver({ loggedIn: true })
+  await first
+  assert.equal(switched.accountLoginState.value, '')
+  assert.equal(switched.composerAuthState.value, 'unconfigured')
+
+  // 强制重读（设置页刚登录成功）时另起一次读取，前一次的回答晚到：只认最后一次。
+  const forced = shellComposerState(antigravityPanelProfile, {
+    defaults: { authMode: 'account', hasApiKey: false },
+    loginState: () => new Promise(resolve => resolvers.push(resolve)),
+  })
+  const older = forced.loadAccountLoginState()
+  const newer = forced.loadAccountLoginState({ force: true })
+  assert.equal(resolvers.length, 2, 'a forced read starts a new request instead of joining the older one')
+  assert.equal(forced.accountLoginState.value, 'pending')
+  assert.equal(forced.composerStatus.value, null, 'no sign-in entry while the answer is pending')
+  resolvers[1]({ loggedIn: true })
+  await newer
+  assert.equal(forced.accountLoginState.value, 'loggedIn')
+  resolvers[0]({ loggedIn: false })
+  await older
+  assert.equal(forced.accountLoginState.value, 'loggedIn', 'the older answer is discarded')
+
+  // 不带 force 的重复调用并到进行中的那一次，不再多问主进程。
+  const joined = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'account', hasApiKey: false },
+    loginState: () => new Promise(resolve => resolvers.push(resolve)),
+  })
+  const one = joined.loadAccountLoginState()
+  const two = joined.loadAccountLoginState()
+  assert.equal(joined.loginCalls.length, 1, 'the pair shares one request to main')
+  assert.equal(resolvers.length, 3)
+  resolvers[2]({ loggedIn: false })
+  await Promise.all([one, two])
+  assert.equal(joined.accountLoginState.value, 'loggedOut')
 })
 
 test('shared shell: a configured channel and a failed configuration load keep what they offered before', () => {
@@ -629,13 +749,13 @@ test('shared shell: a configured channel and a failed configuration load keep wh
   assert.equal(configured.composerAuthState.value, '')
   assert.deepEqual(configured.availableModelOptions.value.map(option => option.id), ['gemini-configured'])
   assert.deepEqual(configured.availableEffortOptions.value.map(option => option.id), ['high'])
-  assert.equal(configured.showConfigureEntry.value, false)
+  assert.equal(configured.composerStatus.value, null)
 
   // WorkBuddy 配置读取失败：静态档位与运行模式照常可选（既有行为）。
   const failed = shellComposerState(codeBuddyPanelProfile, { loadFailed: true })
   assert.equal(failed.modelSelectorPlaceholder.value, 'agent.composerLoadFailed')
   assert.ok(failed.availableEffortOptions.value.length > 0)
-  assert.equal(failed.showConfigureEntry.value, false)
+  assert.equal(failed.composerStatus.value, null)
 })
 
 test('resolveComposerOptions: an unavailable composer offers session data only', () => {
@@ -646,20 +766,60 @@ test('resolveComposerOptions: an unavailable composer offers session data only',
   )
 })
 
-test('shared shell template: the configure entry, its copy and the select values follow the composer state', () => {
+test('shared shell template: the status row, its copy and the select values follow the composer state', () => {
   const shell = read(SHELL)
-  assert.match(shell, /v-if="activeTab && showConfigureEntry"/)
-  assert.match(shell, /\{\{ \$t\(composerStatusKey\) \}\}/)
+  assert.match(shell, /v-if="activeTab && composerStatus"/)
+  assert.match(shell, /\{\{ \$t\(composerStatus\.key\) \}\}/)
+  // 两个入口都只打开设置页（登录入口在那里），不发起登录。
+  assert.match(shell, /composerStatus\.action === 'login' \? \$t\('agent\.composerOpenLogin'\) : \$t\('agent\.composerOpenSettings'\)/)
   assert.match(shell, /<button type="button" class="cli-composer-settings" @click="openSettings">/)
   assert.match(shell, /:value="modelSelectValue"/)
   assert.match(shell, /:value="effortSelectValue"/)
+  // 登录态在默认值读完读一次（挂载时只有这一处）；设置页变更（可能刚登录成功）后强制重读。
+  assert.match(shell, /onMounted\(async \(\) => \{\r?\n  await loadModelDefaults\(\)\r?\n  void loadAccountLoginState\(\)\r?\n/)
+  assert.doesNotMatch(shell, /\.then\(\(\) => \{\r?\n\s*void loadAccountLoginState\(\)/, 'no second read on mount')
+  assert.match(shell, /void loadAccountLoginState\(\{ force: true \}\)/)
   for (const locale of ['zh-CN', 'en']) {
     const dict = JSON.parse(read(`src/locales/${locale}.json`))
     for (const key of [
-      'composerNotConfiguredHint', 'composerConfigureBeforeSend', 'composerOpenSettings',
-      'composerNotConfigured', 'composerLoginToSelect',
+      'composerNotConfiguredHint', 'composerLoginHint', 'composerOpenLogin', 'composerConfigureBeforeSend',
+      'composerOpenSettings', 'composerNotConfigured', 'composerLoginToSelect',
     ]) {
       assert.ok(dict.agent[key], `${locale}: agent.${key}`)
     }
   }
+})
+
+test('account login state comes from the existing read-only checks: Antigravity `agy login --status`, WorkBuddy local_storage', async () => {
+  // Antigravity 用现成的只读登录状态接口；profile 把回答归一成 { loggedIn }，只有明确的 true 才算已登录。
+  const normalize = (profile, answer) => profile.loadLoginState({ invoke: async () => answer })
+  assert.deepEqual(await normalize(antigravityPanelProfile, { loggedIn: true }), { loggedIn: true }, 'an explicit true is signed in')
+  for (const answer of [{ loggedIn: false }, { loggedIn: false, status: 'cli_not_found' }, { loggedIn: 'yes' }, undefined, null]) {
+    assert.deepEqual(await normalize(antigravityPanelProfile, answer), { loggedIn: false }, `anything else counts as signed out (${JSON.stringify(answer)})`)
+  }
+  assert.equal(antigravityPanelProfile.ipc.getLoginState, 'antigravityGetLoginStatus')
+  assert.match(read('packages/agent/shared/channels/antigravity.js'), /GET_LOGIN_STATUS: \{ api: 'antigravityGetLoginStatus' \}/)
+
+  // WorkBuddy 不新增 IPC，面板也不调用会真实启动一次 CLI 的 LOGIN_GET_STATUS：登录态由公开配置（getApiConfig）只读带回。
+  for (const [config, expected] of [
+    [{ authMode: 'account', loggedIn: true }, true],
+    [{ authMode: 'account', loggedIn: false }, false],
+    [{ authMode: 'account' }, false],
+    [{ authMode: 'apiKey', loggedIn: true }, false],
+    [undefined, false],
+    [null, false],
+  ]) {
+    const calls = []
+    assert.deepEqual(
+      await codeBuddyPanelProfile.loadLoginState({ invoke: async name => { calls.push(name); return config } }),
+      { loggedIn: expected },
+      `${JSON.stringify(config)}`,
+    )
+    assert.deepEqual(calls, ['getApiConfig'])
+  }
+  assert.equal(codeBuddyPanelProfile.ipc.getLoginState, undefined, 'no new bridge: the login state rides on the public config')
+  assert.doesNotMatch(read('packages/agent/shared/ipcChannels.js'), /login-get-state/i)
+  assert.doesNotMatch(read('packages/agent/src/components/codeBuddy/panelProfile.mjs'), /codebuddyLoginGetStatus/, 'the probing channel starts a real CLI process')
+  // 主进程只在账号模式附带这个字段，并且只看 local_storage 的登录标志条目（不启动 CLI、不发起登录）。
+  assert.match(read('packages/agent/electron/codebuddyAgent.js'), /\.\.\.\(rt\.authMode === 'account' \? \{ loggedIn: checkCodebuddyLoginStorage\(\) \} : \{\}\)/)
 })

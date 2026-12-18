@@ -228,16 +228,17 @@
               </select>
             </div>
           </div>
-          <!-- 状态区（ui-contract §3.1 / §3.2）：未配置渠道时常驻“未配置 + 去配置”，
-               发送被配置 / 就绪检查拦截后再换成拦截说明。 -->
+          <!-- 状态区（ui-contract §3.1 / §3.2）：未配置渠道时常驻“未配置 + 去配置”；账号模式确实
+               未登录时常驻“登录后可选 + 去登录”；发送被配置 / 就绪检查拦截后再换成拦截说明。 -->
           <div
-            v-if="activeTab && showConfigureEntry"
+            v-if="activeTab && composerStatus"
             class="cli-composer-status"
             role="status"
+            :data-action="composerStatus.action"
           >
-            <span>{{ $t(composerStatusKey) }}</span>
+            <span>{{ $t(composerStatus.key) }}</span>
             <button type="button" class="cli-composer-settings" @click="openSettings">
-              {{ $t('agent.composerOpenSettings') }}
+              {{ composerStatus.action === 'login' ? $t('agent.composerOpenLogin') : $t('agent.composerOpenSettings') }}
             </button>
           </div>
           <input ref="fileInputRef" type="file" multiple style="display:none" @change="onFileSelect" />
@@ -1250,6 +1251,8 @@ function openSettings() {
 
 async function handleProviderActivated() {
   await loadModelDefaults()
+  // 设置页可能刚登录成功：登录态重新读一次（不在账号模式时这一步只把状态清空）
+  void loadAccountLoginState({ force: true })
   showSendConfigurationHint.value = false
   const nextModel = String(defaultModel.value || '').trim()
   // 默认选择只传播到空闲且未由用户显式固定的字段；ACP 运行时通知仍会如实更新会话镜像。
@@ -1546,12 +1549,57 @@ const canProbeCapabilities = computed(() => (
   channelConfigured.value && providerDefaults.value.authMode === 'apiKey'
 ))
 /**
- * 模型与思考强度的不可选状态（ui-contract §3.2）。共用壳只凭主进程公开的鉴权方式与 Key 存在性判断：
- * 账号模式一律按未登录（面板拿不到登录态，登录入口在设置页）；API Key 模式没有可用渠道即未配置。
+ * 账号模式的只读登录态（ui-contract §3.2）：由主进程用现成的只读检查给出（profile.loadLoginState：
+ * CLI 的 login --status，或登录标志条目在不在），面板不发起登录。
+ * '' = 不在账号模式，或 profile 没有读取器；'pending' = 读取中；其余为主进程给出的结果。
+ */
+const accountLoginState = ref('')
+const ACCOUNT_LOGIN_STATE_TTL_MS = 5000
+let accountLoginStateRequest = 0
+let accountLoginStateLoadedAt = 0
+let accountLoginStateInFlight = null
+async function loadAccountLoginState({ force = false } = {}) {
+  if (providerDefaults.value.authMode !== 'account' || !profile.loadLoginState) {
+    accountLoginStateRequest += 1 // 之前发出的读取作废
+    accountLoginState.value = ''
+    accountLoginStateInFlight = null
+    return
+  }
+  // 进行中的读取不重复发起；刚读到的结果短时间内复用（挂载时默认值会读两次）。设置页可能刚登录
+  // 成功，那条通知用 force 重新读。
+  if (!force && accountLoginStateInFlight) return accountLoginStateInFlight
+  const settled = accountLoginState.value === 'loggedIn' || accountLoginState.value === 'loggedOut'
+  if (!force && settled && Date.now() - accountLoginStateLoadedAt < ACCOUNT_LOGIN_STATE_TTL_MS) return
+  const token = ++accountLoginStateRequest
+  accountLoginState.value = 'pending'
+  const request = (async () => {
+    try {
+      const result = await profile.loadLoginState({ invoke })
+      // 读取期间切走了账号模式，或又发起了新的读取：旧结果作废
+      if (token !== accountLoginStateRequest) return
+      accountLoginState.value = result?.loggedIn === true ? 'loggedIn' : 'loggedOut'
+      accountLoginStateLoadedAt = Date.now()
+    } catch (_) {
+      if (token !== accountLoginStateRequest) return
+      accountLoginState.value = 'loggedOut'
+    } finally {
+      if (accountLoginStateInFlight === request) accountLoginStateInFlight = null
+    }
+  })()
+  accountLoginStateInFlight = request
+  return request
+}
+/**
+ * 模型与思考强度的不可选状态（ui-contract §3.2）：
+ *   'unconfigured'   API Key 渠道模式（含默认）下没有带 Key 的可用渠道；
+ *   'account'        账号模式且未确认登录（登录态读取中，或确实未登录）；
+ *   'account-ready'  账号模式且已登录；
+ *   ''               API Key 渠道可用。
+ * 账号模式下已配置值与静态档位一律不冒充可选项，只有会话自己报告过的运行时数据可选。
  */
 const composerAuthState = computed(() => {
   const defaults = providerDefaults.value
-  if (defaults.authMode === 'account') return 'account'
+  if (defaults.authMode === 'account') return accountLoginState.value === 'loggedIn' ? 'account-ready' : 'account'
   if (defaults.hasApiKey === false) return 'unconfigured'
   return ''
 })
@@ -1676,24 +1724,31 @@ function setEffort(effort) {
   saveHistory()
 }
 
-// 模型 / 思考强度下拉没有可选项时的占位文案（ui-contract §3.2）：账号模式 →「登录后可选」；
-// API Key 模式没有可用渠道 →「未配置」；配置读取失败 →「加载失败」；能力读取中沿用「加载中…」；
-// 其余情况为通用「请选择」。
+// 模型 / 思考强度下拉没有可选项时的占位文案（ui-contract §3.2）：账号模式未登录 →「登录后可选」
+// （登录态读取中沿用「加载中…」）；API Key 模式没有可用渠道、或账号模式已登录但没有真实来源 →「未配置」；
+// 配置读取失败 →「加载失败」；能力读取中沿用「加载中…」；其余情况为通用「请选择」。
 const composerPlaceholderKey = computed(() => {
-  if (composerAuthState.value === 'account') return 'agent.composerLoginToSelect'
-  if (composerAuthState.value === 'unconfigured') return 'agent.composerNotConfigured'
+  const state = composerAuthState.value
+  if (state === 'account') return accountLoginState.value === 'pending' ? 'chat.loading' : 'agent.composerLoginToSelect'
+  if (state === 'unconfigured' || state === 'account-ready') return 'agent.composerNotConfigured'
   if (modelDefaultsLoadFailed.value) return 'agent.composerLoadFailed'
   if (capabilitiesLoading.value) return 'chat.loading'
   return 'agent.composerSelect'
 })
 const modelSelectorPlaceholder = computed(() => t(composerPlaceholderKey.value))
 const effortSelectorPlaceholder = computed(() => t(composerPlaceholderKey.value))
-// 状态区的“去配置”入口（ui-contract §3.2「显示去配置入口和未配置状态」）：未配置渠道时常驻，
-// 不必先发送一次被拦截；发送被配置 / 就绪检查拦截后换成拦截说明。
-const showConfigureEntry = computed(() => composerAuthState.value === 'unconfigured' || showSendConfigurationHint.value)
-const composerStatusKey = computed(() => (
-  showSendConfigurationHint.value ? 'agent.composerConfigureBeforeSend' : 'agent.composerNotConfiguredHint'
-))
+/**
+ * 状态区的一行（ui-contract §3.1 / §3.2）：未配置渠道 →「未配置 + 去配置」；账号模式确实未登录 →
+ * 「登录后可选 + 去登录」。两者都常驻，不必先发送一次被拦截；发送被配置 / 就绪检查拦截后换成拦截说明。
+ * 「去登录」只打开设置页（登录入口在那里），不发起登录。没有要显示的内容时为 null。
+ */
+const composerStatus = computed(() => {
+  const state = composerAuthState.value
+  if (showSendConfigurationHint.value) return { key: 'agent.composerConfigureBeforeSend', action: 'settings' }
+  if (state === 'unconfigured') return { key: 'agent.composerNotConfiguredHint', action: 'settings' }
+  if (state === 'account' && accountLoginState.value === 'loggedOut') return { key: 'agent.composerLoginHint', action: 'login' }
+  return null
+})
 
 // ── 发送 ──
 async function sendMessage(textOverride = null, targetTab = null) {
@@ -2317,6 +2372,7 @@ function flushCompositionWaitingQueuedInput() {
 
 onMounted(async () => {
   await loadModelDefaults()
+  void loadAccountLoginState()
   window.addEventListener('beforeunload', persistActiveInputDraft)
   window.addEventListener('beforeunload', flushOnUnload)
   window.addEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)

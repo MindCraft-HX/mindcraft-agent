@@ -342,6 +342,9 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       authMode: rt.authMode,
       source: rt.source,
       providerId: rt.providerId || '',
+      // 账号模式的只读登录态（共用壳输入框用，ui-contract 3.2）：只看 local_storage 的登录标志条目
+      // 在不在，不启动 CLI、不发起登录；LOGIN_GET_STATUS 的探活会真实启动一次 CLI，仍只给设置页用。
+      ...(rt.authMode === 'account' ? { loggedIn: checkCodebuddyLoginStorage() } : {}),
     };
   });
   ipcMain.handle(CODEBUDDY_CHANNELS.SET_API_CONFIG, async (_, payload = {}) => {

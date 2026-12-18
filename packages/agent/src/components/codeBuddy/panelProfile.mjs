@@ -95,6 +95,12 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
       effort: config.effort || '',
     }
   },
+  // 账号模式的只读登录态（ui-contract §3.2）：主进程在公开配置里只看 local_storage 的登录标志条目
+  // 在不在，不启动 CLI、不发起登录。只有明确返回已登录才算登录。
+  async loadLoginState({ invoke }) {
+    const config = await invoke('getApiConfig')
+    return { loggedIn: config?.authMode === 'account' && config?.loggedIn === true }
+  },
   // `/` 命令清单只来自 CLI 的报告：每一轮启动消息里的 slash_commands，保存在会话的内存字段里。
   // CLI 每轮才启动一次进程，所以新会话在第一条消息之前沿用本面板里其它会话已报告过的清单
   // （由共用壳子缓存）；一次都没报告过时不显示命令按钮。
