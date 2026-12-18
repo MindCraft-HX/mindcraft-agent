@@ -88,13 +88,20 @@
           </div>
           <div v-if="probe" class="probe-result" :class="probe.kind" data-testid="channel-probe-result">{{ probe.text }}</div>
           <!-- 可勾选的型号按来源分组：真实来源（CLI 会话实际提供的型号，只有调用方给了才出现）在前，
-               端点返回的清单只作参考并标明来源；两份都没有时什么都不显示（与原来一样）。 -->
+               端点返回的清单在后。调用方声明端点的名字 CLI 不认时（Antigravity），端点这一组只读
+               （只列名字、不可勾选），会话清单拿不到时也一样；两份都没有时什么都不显示（与原来一样）。 -->
           <template v-if="showPicker">
             <div v-for="group in pickerGroups" :key="group.source" class="model-picker-group">
               <div class="setting-tip model-picker-source">{{ $t(pickerHintKey(group.source)) }}</div>
-              <div class="model-picker" data-testid="channel-model-picker" :data-source="group.source">
-                <label v-for="item in group.items" :key="item.id" class="model-picker-item">
-                  <input type="checkbox" :checked="selectedIds.includes(item.id)" @change="toggleModel(item.id)" />
+              <div
+                class="model-picker"
+                :class="{ 'is-read-only': isReadOnlyPickerGroup(group.source) }"
+                data-testid="channel-model-picker"
+                :data-source="group.source"
+                :data-read-only="isReadOnlyPickerGroup(group.source) ? 'true' : null"
+              >
+                <label v-for="item in group.items" :key="item.id" class="model-picker-item" :class="{ 'is-read-only': isReadOnlyPickerGroup(group.source) }">
+                  <input v-if="!isReadOnlyPickerGroup(group.source)" type="checkbox" :checked="selectedIds.includes(item.id)" @change="toggleModel(item.id)" />
                   <span class="model-picker-name">{{ item.name || item.id }}</span>
                   <span v-if="item.name && item.name !== item.id" class="model-picker-id">{{ item.id }}</span>
                 </label>
@@ -214,9 +221,14 @@ const props = defineProps({
   modelOptions: { type: Array, default: () => [] },
   /**
    * 型号清单的真实来源（可选）：`[{ id, name }]`。目前只有 Antigravity 传——CLI 会话实际提供的型号。
-   * 有的话勾选清单优先列它，端点返回的清单只作参考并标明来源；不传时行为与原来完全一样。
+   * 有的话勾选清单优先列它，端点返回的清单排在后面并标明来源；不传时行为与原来完全一样。
    */
   sessionModels: { type: Array, default: () => [] },
+  /**
+   * 端点返回的清单只读展示（只列名字、不可勾选），会话清单拿不到时也一样，不退回到可勾选。
+   * 这一家端点侧的名字不是 CLI 认的那一套时传 true（Antigravity）；不传时行为与原来完全一样（WorkBuddy）。
+   */
+  endpointModelsReadOnly: { type: Boolean, default: false },
   effortOptions: { type: Array, default: () => [] },
   /**
    * 非空时用它代替档位下拉（已翻译的说明）：这一家的档位在 API Key 渠道下到不了请求，由模型服务端决定，
@@ -308,15 +320,21 @@ const sessionModelItems = computed(() => toModelItems(props.sessionModels))
 const pickerGroups = computed(() => groupModelChoices({ sessionModels: sessionModelItems.value, fetched: fetched.value }))
 // 点过“获取模型列表”，或者调用方本来就给了真实来源的清单：有东西可列就显示。
 const showPicker = computed(() => (pickerVisible.value || sessionModelItems.value.length > 0) && pickerGroups.value.length > 0)
+/** 端点返回的那一组是否只读：调用方声明了（这一家端点侧的名字 CLI 不认），且这一组正是端点返回的。 */
+function isReadOnlyPickerGroup(source) {
+  return props.endpointModelsReadOnly && source === 'endpoint'
+}
 function pickerHintKey(source) {
   if (source === 'session') return 'agent.sessionModelsHint'
-  return sessionModelItems.value.length ? 'agent.fetchedModelsReferenceHint' : 'agent.fetchedModelsHint'
+  if (props.endpointModelsReadOnly) return 'agent.fetchedModelsReadOnlyHint'
+  return 'agent.fetchedModelsHint'
 }
 const suggestions = computed(() => {
   const ids = [
     ...selectedIds.value,
     ...sessionModelItems.value.map(item => item.id),
-    ...fetched.value.map(item => item.id),
+    // 只读的端点清单不能在这里选：默认模型的候选里也不列它的名字
+    ...(props.endpointModelsReadOnly ? [] : fetched.value.map(item => item.id)),
     ...toModelIds(props.modelOptions),
   ]
   return [...new Set(ids.filter(Boolean))]
@@ -585,6 +603,8 @@ function onSave() {
   padding: 4px 6px; border-radius: 4px; font-size: 12px; cursor: pointer;
   &:hover { background: var(--cc-bg-hover); }
   input { margin: 0; flex-shrink: 0; accent-color: var(--cc-primary); }
+  /* 只读的端点清单：只列名字，没有复选框，也不响应点击 */
+  &.is-read-only { cursor: default; &:hover { background: none; } }
 }
 .model-picker-name {
   color: var(--cc-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

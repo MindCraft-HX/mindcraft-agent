@@ -69,6 +69,7 @@
           :model-options="modelOptions"
           :session-models="sessionModels"
           :channel-defaults="antigravityPanelProfile.channel.defaults"
+          :endpoint-models-read-only="true"
           :effort-options="effortOptions"
           @changed="handleProviderChanged"
         />
@@ -117,8 +118,9 @@ const modelOptions = computed(() => selectors.value.model.options.length
 const effortOptions = computed(() => selectors.value.effort.options.length
   ? selectors.value.effort.options
   : antigravityPanelProfile.fallbackEffortOptions)
-// 渠道表单里可勾选的型号优先用 CLI 会话实际提供的那份（名称就是 CLI 认的）；拿不到时是空数组，
-// 表单回到原来的样子（只列端点返回的清单），不拿 fallback 冒充。
+// 渠道表单里可勾选的型号只来自 CLI 会话实际提供的那份（名称就是 CLI 认的）；拿不到时是空数组，不拿 fallback 冒充。
+// 端点返回的清单在表单里只读展示：端点侧的名字（gemini-3.1-pro-preview、带档位后缀的变体名等）在应用的 ACP
+// 链路上一个都选不上，CLI 一律回 Unknown model ID（AGY 默认型号查证报告 §2.2），做成可勾选只会让用户踩降级提示。
 const sessionModels = computed(() => selectors.value.model.options)
 
 const loginChecking = ref(false)

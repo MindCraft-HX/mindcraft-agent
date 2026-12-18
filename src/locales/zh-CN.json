@@ -895,7 +895,7 @@
 		"addModelPlaceholder": "输入模型 ID，回车添加",
 		"fetchedModelsHint": "端点返回的模型，勾选后加入本渠道",
 		"sessionModelsHint": "CLI 会话认的型号（推荐从这里选）",
-		"fetchedModelsReferenceHint": "端点返回的型号（仅供参考，名称可能与 CLI 会话认的不一致，选了可能出现降级提示）",
+		"fetchedModelsReadOnlyHint": "端点返回的型号：仅供核对，CLI 不认这些名字，不能在这里选",
 		"modelCount": "共 {count} 个模型",
 		"connectionOk": "连接成功：{count} 个模型（{ms} 毫秒）",
 		"connectionNoModels": "连接成功，但端点没有返回模型",

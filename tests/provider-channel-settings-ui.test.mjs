@@ -182,22 +182,30 @@ const FORM = 'packages/agent/src/components/agentCommon/components/ProviderChann
  * 表单里决定“可勾选清单”的几段纯计算（`sessionModelItems` … `suggestions`）：从源码切片，
  * 用最简的 computed 求值，不依赖 Vue 运行时。
  */
-function loadPickerModel(formSource, { sessionModels = [], modelOptions = [], fetched = [], pickerVisible = false, selectedIds = [] } = {}) {
+function loadPickerModel(formSource, { sessionModels = [], modelOptions = [], fetched = [], pickerVisible = false, selectedIds = [], endpointModelsReadOnly = false } = {}) {
   const start = formSource.indexOf('const sessionModelItems = computed(')
   const end = formSource.indexOf('\nwatch(() => props.visible', start)
   assert.ok(start >= 0 && end > start, 'picker model slice not found in the channel form')
   const computed = getter => ({ get value() { return getter() } })
   return new Function('computed', 'props', 'fetched', 'pickerVisible', 'selectedIds', 'groupModelChoices', 'toModelItems', 'toModelIds',
-    `${formSource.slice(start, end)}\nreturn { pickerGroups: pickerGroups.value, showPicker: showPicker.value, pickerHintKey, suggestions: suggestions.value }`)(
-    computed, { sessionModels, modelOptions }, { value: fetched }, { value: pickerVisible }, { value: selectedIds },
+    `${formSource.slice(start, end)}\nreturn { pickerGroups: pickerGroups.value, showPicker: showPicker.value, pickerHintKey, isReadOnlyPickerGroup, suggestions: suggestions.value }`)(
+    computed, { sessionModels, modelOptions, endpointModelsReadOnly }, { value: fetched }, { value: pickerVisible }, { value: selectedIds },
     groupModelChoices, toModelItems, toModelIds)
 }
 
-test('the channel form lists what the CLI session offers first and labels the endpoint list as a reference', () => {
-  // 回归第 6 节第 7 条：Antigravity 的端点清单（gemini-3.1-pro-preview）和 CLI 会话认的名字（gemini-3.1-pro）不是一套，
-  // 从端点清单里选默认型号会每轮出现降级提示。所以调用方给了 CLI 会话的清单时，它排在前面，端点的只作参考。
+const SESSION_MODELS = [
+  { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' }, { id: 'gemini-4-neon', name: 'Gemini 4 Neon' }, { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro' },
+]
+const ENDPOINT_MODELS = [
+  { id: 'gemini-3.1-pro-preview', name: 'gemini-3.1-pro-preview' }, { id: 'gemini-4-carbon-low', name: 'gemini-4-carbon-low' }, { id: 'gemini-3.1-pro', name: '' },
+]
+
+test('the channel form lists what the CLI session offers first; a caller may make the endpoint list read-only', () => {
+  // 回归第 6 节第 7 条：Antigravity 的端点清单（gemini-3.1-pro-preview）和 CLI 会话认的名字（gemini-3.1-pro）不是一套。
+  // 查证报告（test-results/agy-models/report.md §2.2）证实端点清单里的名字在应用的 ACP 链路上一个都选不上，
+  // CLI 一律回 Unknown model ID——所以 Antigravity 把端点那一组做成只读：只列名字、不可勾选（endpointModelsReadOnly）。
   const form = fs.readFileSync(FORM, 'utf8')
-  const SESSION = [{ id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro' }, { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite' }]
+  const SESSION = SESSION_MODELS
   const ENDPOINT = [{ id: 'gemini-3.1-pro-preview', name: 'gemini-3.1-pro-preview' }, { id: 'gemini-3.1-pro', name: '' }]
 
   // 调用方没给清单、也没点“获取模型列表”：什么都不显示（与修复前一样）
@@ -208,11 +216,12 @@ test('the channel form lists what the CLI session offers first and labels the en
   // 点过“获取模型列表”但端点没给模型：也不摆一个空清单
   assert.equal(loadPickerModel(form, { pickerVisible: true }).showPicker, false)
 
-  // 只点了“获取模型列表”（WorkBuddy 就是这样，Antigravity 拿不到 CLI 清单时也是）：只有端点这一组，提示句与原来相同
+  // 没声明只读的调用方（WorkBuddy）：只点了“获取模型列表”就只有端点这一组，照常可勾选，提示句与原来相同
   const fetchedOnly = loadPickerModel(form, { fetched: ENDPOINT, pickerVisible: true, selectedIds: ['glm-x'] })
   assert.equal(fetchedOnly.showPicker, true)
   assert.deepEqual(fetchedOnly.pickerGroups, [{ source: 'endpoint', items: ENDPOINT }])
   assert.equal(fetchedOnly.pickerHintKey('endpoint'), 'agent.fetchedModelsHint')
+  assert.equal(fetchedOnly.isReadOnlyPickerGroup('endpoint'), false)
   assert.deepEqual(fetchedOnly.suggestions, ['glm-x', 'gemini-3.1-pro-preview', 'gemini-3.1-pro'])
 
   // 调用方给了 CLI 会话的清单、还没去获取端点：不用先获取就能勾选
@@ -220,37 +229,56 @@ test('the channel form lists what the CLI session offers first and labels the en
   assert.equal(sessionOnly.showPicker, true)
   assert.deepEqual(sessionOnly.pickerGroups, [{ source: 'session', items: SESSION }])
   assert.equal(sessionOnly.pickerHintKey('session'), 'agent.sessionModelsHint')
-  assert.deepEqual(sessionOnly.suggestions, ['gemini-3.1-pro', 'gemini-3.1-flash-lite'])
+  assert.deepEqual(sessionOnly.suggestions, ['gemini-4-carbon', 'gemini-4-neon', 'gemini-3.1-pro'])
 
-  // 两份都有：CLI 会话的在前，端点的在后并说明只是参考；重名的不再列第二遍；两份都进默认型号的候选
-  const both = loadPickerModel(form, { sessionModels: SESSION, fetched: ENDPOINT, pickerVisible: true })
-  assert.deepEqual(both.pickerGroups, [
+  // 只读（Antigravity）：两份都有时 CLI 会话的在前、可勾选；端点的在后，只列名字；重名的不再列第二遍
+  const readOnly = loadPickerModel(form, { sessionModels: SESSION, fetched: ENDPOINT_MODELS, pickerVisible: true, endpointModelsReadOnly: true })
+  assert.deepEqual(readOnly.pickerGroups, [
     { source: 'session', items: SESSION },
-    { source: 'endpoint', items: [{ id: 'gemini-3.1-pro-preview', name: 'gemini-3.1-pro-preview' }] },
+    { source: 'endpoint', items: [{ id: 'gemini-3.1-pro-preview', name: 'gemini-3.1-pro-preview' }, { id: 'gemini-4-carbon-low', name: 'gemini-4-carbon-low' }] },
   ])
-  assert.equal(both.pickerHintKey('session'), 'agent.sessionModelsHint')
-  assert.equal(both.pickerHintKey('endpoint'), 'agent.fetchedModelsReferenceHint')
-  assert.deepEqual(both.suggestions, ['gemini-3.1-pro', 'gemini-3.1-flash-lite', 'gemini-3.1-pro-preview'])
+  assert.equal(readOnly.pickerHintKey('session'), 'agent.sessionModelsHint')
+  assert.equal(readOnly.pickerHintKey('endpoint'), 'agent.fetchedModelsReadOnlyHint')
+  assert.equal(readOnly.isReadOnlyPickerGroup('endpoint'), true)
+  assert.equal(readOnly.isReadOnlyPickerGroup('session'), false, 'the CLI session list stays selectable')
+  // 端点独有的名字不进默认模型的候选（只读的清单不能在这里选）；会话的和已选的照旧
+  assert.deepEqual(readOnly.suggestions, ['gemini-4-carbon', 'gemini-4-neon', 'gemini-3.1-pro'])
+  // 会话清单拿不到（还没起过会话）：端点这一组同样只读，不退回到可勾选
+  const readOnlyNoSession = loadPickerModel(form, { fetched: ENDPOINT_MODELS, pickerVisible: true, selectedIds: ['gemini-4-carbon'], endpointModelsReadOnly: true })
+  assert.equal(readOnlyNoSession.showPicker, true)
+  assert.deepEqual(readOnlyNoSession.pickerGroups, [{ source: 'endpoint', items: ENDPOINT_MODELS }])
+  assert.equal(readOnlyNoSession.pickerHintKey('endpoint'), 'agent.fetchedModelsReadOnlyHint')
+  assert.equal(readOnlyNoSession.isReadOnlyPickerGroup('endpoint'), true)
+  assert.deepEqual(readOnlyNoSession.suggestions, ['gemini-4-carbon'])
 
-  // 模板：按来源分组，每组先一句来源说明，组内才是可勾选的条目
-  assert.match(form, /<template v-if="showPicker">\s*<div v-for="group in pickerGroups"[^\n]*>\s*<div class="setting-tip model-picker-source">\{\{ \$t\(pickerHintKey\(group\.source\)\) \}\}<\/div>\s*<div class="model-picker" data-testid="channel-model-picker" :data-source="group\.source">[\s\S]*?v-for="item in group\.items"[\s\S]*?toggleModel\(item\.id\)/)
+  // 没声明只读、却同时有两份清单：端点的照常可勾选（调用方的行为只由它自己的声明决定）
+  const bothWritable = loadPickerModel(form, { sessionModels: SESSION, fetched: ENDPOINT, pickerVisible: true })
+  assert.equal(bothWritable.pickerHintKey('endpoint'), 'agent.fetchedModelsHint')
+  assert.equal(bothWritable.isReadOnlyPickerGroup('endpoint'), false)
+
+  // 模板：按来源分组，每组先一句来源说明；组内的复选框只在不是只读组时渲染
+  assert.match(form, /<template v-if="showPicker">\s*<div v-for="group in pickerGroups"[^\n]*>\s*<div class="setting-tip model-picker-source">\{\{ \$t\(pickerHintKey\(group\.source\)\) \}\}<\/div>\s*<div\s+class="model-picker"\s+:class="\{ 'is-read-only': isReadOnlyPickerGroup\(group\.source\) \}"\s+data-testid="channel-model-picker"\s+:data-source="group\.source"\s+:data-read-only="isReadOnlyPickerGroup\(group\.source\) \? 'true' : null"\s*>\s*<label v-for="item in group\.items"[^\n]*:class="\{ 'is-read-only': isReadOnlyPickerGroup\(group\.source\) \}">\s*<input v-if="!isReadOnlyPickerGroup\(group\.source\)" type="checkbox" :checked="selectedIds\.includes\(item\.id\)" @change="toggleModel\(item\.id\)" \/>/)
 })
 
-test('only Antigravity passes the list its CLI session offers to the channel form; WorkBuddy is unchanged', () => {
+test('only Antigravity passes the list its CLI session offers to the channel form, read-only for the endpoint list; WorkBuddy is unchanged', () => {
   const manager = fs.readFileSync(FILES[0], 'utf8')
   assert.match(manager, /sessionModels: \{ type: Array, default: \(\) => \[\] \}/)
-  assert.match(manager, /:model-options="normalizedModelOptions"\s+:session-models="sessionModels"/)
+  assert.match(manager, /endpointModelsReadOnly: \{ type: Boolean, default: false \}/)
+  assert.match(manager, /:model-options="normalizedModelOptions"\s+:session-models="sessionModels"\s+:endpoint-models-read-only="endpointModelsReadOnly"\s+:channel-defaults="channelDefaults"/)
   const antigravity = fs.readFileSync(FILES[2], 'utf8')
   // 只传 CLI 会话真实给出的那份；拿不到时是空数组（表单回到原样），不拿 fallback 冒充
   assert.match(antigravity, /:model-options="modelOptions"\s+:session-models="sessionModels"/)
+  assert.match(antigravity, /:endpoint-models-read-only="true"/)
   assert.match(antigravity, /const sessionModels = computed\(\(\) => selectors\.value\.model\.options\)/)
   assert.doesNotMatch(antigravity, /sessionModels = computed\([\s\S]{0,120}fallbackModelOptions/)
-  assert.doesNotMatch(fs.readFileSync(FILES[1], 'utf8'), /session-models|sessionModels/)
+  const workBuddy = fs.readFileSync(FILES[1], 'utf8')
+  assert.doesNotMatch(workBuddy, /session-models|sessionModels|endpoint-models-read-only/)
   // 两个来源说明是函数返回的键名，上面的“逐个 $t 键”检查扫不到，这里单独核对两份语言文件
   for (const locale of ['zh-CN', 'en']) {
     const messages = JSON.parse(fs.readFileSync(`src/locales/${locale}.json`, 'utf8')).agent
     assert.match(messages.sessionModelsHint, /CLI/)
-    assert.match(messages.fetchedModelsReferenceHint, /参考|reference/i)
+    assert.match(messages.fetchedModelsReadOnlyHint, /仅供核对|reference only/i)
+    assert.equal('fetchedModelsReferenceHint' in messages, false, 'the old "reference" wording is gone: the endpoint list is read-only, not a pickable reference')
     assert.match(messages.fetchedModelsHint, /端点|endpoint/)
   }
 })

@@ -29,8 +29,10 @@ export function toModelItems(models) {
 }
 
 /**
- * 表单里可勾选的型号按来源分组：真实来源（CLI 会话实际提供的型号）在前，端点返回的清单只作参考，
- * 与真实来源重名的不再重复列。两份都没有时返回空数组，界面保持原样。
+ * 表单里的型号按来源分组：真实来源（CLI 会话实际提供的型号）在前，端点返回的清单在后，
+ * 与真实来源重名的不再重复列。端点那一组能不能勾选由表单按调用方的声明决定
+ * （Antigravity 只读、WorkBuddy 可勾选，见 ProviderChannelForm 的 endpointModelsReadOnly）。
+ * 两份都没有时返回空数组，界面保持原样。
  */
 export function groupModelChoices({ sessionModels = [], fetched = [] } = {}) {
   const session = toModelItems(sessionModels)

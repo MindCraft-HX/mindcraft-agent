@@ -49,6 +49,7 @@
       :api="api"
       :model-options="normalizedModelOptions"
       :session-models="sessionModels"
+      :endpoint-models-read-only="endpointModelsReadOnly"
       :channel-defaults="channelDefaults"
       :api-formats="apiFormats"
       :effort-options="normalizedEffortOptions"
@@ -80,6 +81,11 @@ const props = defineProps({
    * 目前只有 Antigravity 传（CLI 会话实际提供的型号）；不传的调用方行为与原来完全一样。
    */
   sessionModels: { type: Array, default: () => [] },
+  /**
+   * 端点返回的型号清单在表单里只读展示（只列名字、不可勾选），直接透传给表单。
+   * 这一家会话清单里的名字与端点侧的不是一套时传 true（目前只有 Antigravity）；不传时行为与原来完全一样。
+   */
+  endpointModelsReadOnly: { type: Boolean, default: false },
   /**
    * 新渠道的初始值 `{ model, models }`，可选：默认模型与其他模型一开始就填好，用户仍可改。
    * 不传时新渠道是空白的（与原来一样）。
