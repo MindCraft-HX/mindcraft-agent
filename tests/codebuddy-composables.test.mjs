@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import { ref } from 'vue'
+import { resolveRunMode } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
+import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
 import { useCodebuddyHistory } from '../packages/agent/src/components/codeBuddy/composables/useCodebuddyHistory.js'
 import { useCodebuddyTabs } from '../packages/agent/src/components/codeBuddy/composables/useCodebuddyTabs.js'
 
@@ -164,6 +167,39 @@ describe('useCodebuddyHistory（真实 import）', () => {
     finishSave()
     await saving
     assert.equal(calls.async.length, 1)
+  })
+
+  it('会话在输入框里选过型号：标记随面板状态落盘，共用壳恢复出来仍是“选过”', async () => {
+    const { projects, history } = createHistoryHarness()
+    projects.value = [{
+      id: 'proj-1', name: 'Demo', cwd: 'D:/Work/Demo',
+      chats: [
+        makeChat('chat-1', { messages: [userMsg(1, '你好')], model: 'glm-4.6', _modelExplicit: true }),
+        makeChat('chat-2', { messages: [userMsg(2, '你好')], model: 'glm-5.4' }),
+      ],
+    }]
+    await history.saveHistory({ immediate: true })
+    const [picked, plain] = calls.async[0].projects[0].chats
+    assert.equal(picked.model, 'glm-4.6')
+    assert.equal(picked._modelExplicit, true)
+    assert.equal(plain.model, 'glm-5.4')
+    assert.equal(plain._modelExplicit, false)
+
+    // 共用壳的 makeRestoredChat 读这个标记：重开后选过的会话仍带着它，下一次发送照旧用它选的型号。
+    const source = fs.readFileSync(new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url), 'utf8')
+    const start = source.indexOf('function makeRestoredChat(')
+    const end = source.indexOf('\n}', start)
+    assert.ok(start >= 0 && end > start)
+    const makeRestoredChat = new Function(
+      'MAX_MESSAGES', 'runtime', 'resolveRunMode', 'profile', 'providerDefaults', 'history',
+      `${source.slice(start, end + 2)}\nreturn makeRestoredChat`,
+    )(60, codeBuddyPanelProfile.runtime, resolveRunMode, codeBuddyPanelProfile, { value: {} }, codeBuddyPanelProfile.history)
+    const restoredPicked = makeRestoredChat(picked, picked.messages)
+    assert.equal(restoredPicked.model, 'glm-4.6')
+    assert.equal(restoredPicked._modelExplicit, true)
+    const restoredPlain = makeRestoredChat(plain, plain.messages)
+    assert.equal(restoredPlain.model, 'glm-5.4')
+    assert.equal(restoredPlain._modelExplicit, false)
   })
 
   it('flushOnUnload 走同步 IPC', () => {

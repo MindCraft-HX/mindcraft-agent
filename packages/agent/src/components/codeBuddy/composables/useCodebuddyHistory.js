@@ -59,6 +59,9 @@ export function useCodebuddyHistory({
               messages: streamingIds.has(chat.sessionId) ? [] : (persistable.messages || []),
               metrics: persistable.metrics || null,
               model: persistable.model || null,
+              // 会话在输入框里选过型号：标记和型号一起落盘，重开后这个会话仍用它选的型号（共用壳恢复时读它；
+              // 与 Antigravity 的面板状态一致）
+              _modelExplicit: Boolean(chat._modelExplicit),
               _thinkingStart: persistable._thinkingStart,
               _awaitingDone: persistable._awaitingDone,
               cliSessionId: persistable.cliSessionId,
