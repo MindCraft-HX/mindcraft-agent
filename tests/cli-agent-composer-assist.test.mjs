@@ -488,6 +488,62 @@ test('shared `/` popup: a long command name is cut with an ellipsis in its own c
   assert.match(desc, /white-space:\s*nowrap/)
 })
 
+const { renderToString } = require('vue/server-renderer')
+const { createSSRApp } = require('vue')
+
+/** 把弹层模板真正编译并渲染一次（服务端渲染），拿到 Vue 实际生成的 HTML；去掉 SSR 的占位注释。 */
+async function renderSlashPopup(props) {
+  const { descriptor } = parse(read(SLASH_POPUP), { filename: SLASH_POPUP })
+  const script = compileScript(descriptor, { id: 'composer-slash-popup' })
+  const { code, errors } = compileTemplate({
+    source: descriptor.template.content,
+    filename: SLASH_POPUP,
+    id: 'composer-slash-popup',
+    compilerOptions: { bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(errors, [])
+  // 编译产物是 ES 模块（`import { openBlock as _openBlock } from "vue"`）：改写成可直接求值的 CommonJS。
+  const body = code
+    .replace(/^import \{([^}]*)\} from ["']vue["'];?/m, (_, names) => `const { ${names.replace(/(\w+) as (\w+)/g, '$1: $2')} } = require("vue");`)
+    .replace('export function render', 'function render')
+  const render = new Function('require', `${body}\nreturn render;`)(require)
+  const app = createSSRApp({ render, props: ['suggestions', 'activeIdx'], emits: ['apply'] }, props)
+  return (await renderToString(app)).replace(/<!--.*?-->/gs, '')
+}
+
+test('shared `/` popup: the parameter hint is its own dim, spaced element after the command; the inserted text is unchanged', async () => {
+  // 此前模板写成「空格 + 参数」：编译器会去掉元素开头的空白，等宽字体里读成 /goalobjective（wb.5 截图）。
+  const html = await renderSlashPopup({
+    suggestions: normalizeSlashCommands([
+      { name: 'goal', description: 'Set a goal', input: 'objective' },
+      { name: 'compact', description: 'Summarize' },
+      { name: 'review', description: 'Review', input: '<file>' },
+    ]),
+    activeIdx: 0,
+  })
+  assert.match(html, /title="\/goal">\/goal<span class="composer-slash-input">objective<\/span><\/span>/)
+  assert.match(html, /title="\/compact">\/compact<\/span>/, 'a command without a hint has no hint element')
+  assert.match(html, /title="\/review">\/review<span class="composer-slash-input">&lt;file&gt;<\/span>/, 'the hint is text, never markup')
+  assert.doesNotMatch(html, /\/goal\s+<span|>\s+objective</, 'the gap is not made of template whitespace: it would not survive the compiler')
+
+  const { source, template } = compileVue(SLASH_POPUP, 'composer-slash-popup')
+  assert.doesNotMatch(template, /composer-slash-input">\s/, 'no whitespace-only text inside the hint element: the compiler drops it')
+  const hint = cssBlock(source, '.composer-slash-input')
+  assert.match(hint, /color:\s*var\(--cc-text-dim\)/, 'dim colour')
+  assert.match(hint, /margin-left:\s*[1-9]\d*px/, 'a clear gap from the command name')
+
+  // 选中后插入输入框的内容不变：/命令名 加一个空格，不带参数提示。
+  const { assist, state, type, restore } = setupAssist({ commands: normalizeSlashCommands([{ name: 'goal', description: 'Set a goal', input: 'objective' }]) })
+  try {
+    type('/go')
+    assert.equal(assist.onKeydown(keyEvent('Enter')), true)
+    assert.equal(state.text, '/goal ')
+    assert.equal(state.caret, '/goal '.length)
+  } finally {
+    restore()
+  }
+})
+
 /** 取出某家面板自己的 applyMention，在最小的输入框替身上执行，返回插入后的文本与光标。 */
 function panelApplyMention(file) {
   const source = read(file)

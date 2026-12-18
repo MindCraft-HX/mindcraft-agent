@@ -79,7 +79,7 @@ Provider adapter 负责：
 | --- | --- | --- |
 | 附件 | 左侧回形针（`agent.selectFile`），与 Claude Code / Codex 同一图标、同一句提示；选择、拖入、粘贴都可以 | 面板 profile 的 `capabilities.images` |
 | `@` 文件引用 | 左侧 `@` 按钮，或直接输入 `@`；弹层列项目目录的相对路径（逐级 / 平铺），选中后插入 `@相对路径` | 公共 `localSearchFiles`；两家 CLI 都按路径读取引用的文件（2026-12-18 用真实 CLI 实测） |
-| `/` 命令 | 左侧 `/` 按钮，或以 `/` 开头输入；弹层只列 CLI 报告过的命令，选中后插入 `/命令名 `，照常发送 | Antigravity：会话能力数据里的 `availableCommands`（ACP `available_commands_update`），新会话在第一条消息之前由只读能力探测取得；WorkBuddy：每一轮启动消息里的 `slash_commands`。一次都没报告过时不显示按钮 |
+| `/` 命令 | 左侧 `/` 按钮，或以 `/` 开头输入；弹层只列 CLI 报告过的命令，选中后插入 `/命令名 `，照常发送。命令的参数提示（如 `objective`）用弱化颜色跟在命令名后面，并与命令名留出清楚的间隔，不与命令名读成一个词（2026-12-18 用户决定） | Antigravity：会话能力数据里的 `availableCommands`（ACP `available_commands_update`），新会话在第一条消息之前由只读能力探测取得；WorkBuddy：每一轮启动消息里的 `slash_commands`。一次都没报告过时不显示按钮 |
 | 插件、技能、指令 | 不提供 | Claude Code 自己的生态与会话机制；Antigravity 的技能以命令形式出现在 `/` 清单里 |
 
 规则：命令清单不写死在代码里；默认不列入菜单的命令是一份纯数据（`agentCommon/utils/composerAssist.mjs` 的 `HIDDEN_SLASH_COMMANDS`：`clear`、`exit`、`quit`，未经实测）。清单里的命令在应用的非交互模式下哪些真正生效，以真实 CLI 的实测为准；清单本身不代表“一定可用”。WorkBuddy 的 CLI 每一轮才启动一次进程，所以应用启动后、任何一轮发送之前，新会话没有 `/` 按钮。

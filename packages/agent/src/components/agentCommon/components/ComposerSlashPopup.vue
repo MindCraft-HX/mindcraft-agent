@@ -11,8 +11,9 @@
       :title="item.desc || item.cmd"
       @mousedown.prevent="$emit('apply', item)"
     >
-      <!-- 命令名与说明各占一列，超长都用省略号收住、完整文字放在 title 里；两列不会叠在一起。 -->
-      <span class="composer-slash-cmd" :title="item.cmd">{{ item.cmd }}<span v-if="item.input" class="composer-slash-input"> {{ item.input }}</span></span>
+      <!-- 命令名与说明各占一列，超长都用省略号收住、完整文字放在 title 里；两列不会叠在一起。
+           参数提示跟在命令名后面，用弱化颜色；间隔由样式给出（模板里元素开头的空白会被编译器去掉）。 -->
+      <span class="composer-slash-cmd" :title="item.cmd">{{ item.cmd }}<span v-if="item.input" class="composer-slash-input">{{ item.input }}</span></span>
       <span class="composer-slash-desc" :title="item.desc">{{ item.desc }}</span>
     </div>
   </div>
@@ -47,7 +48,9 @@ defineEmits(['apply'])
   flex: 0 1 auto; min-width: 80px; max-width: 60%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.composer-slash-input { color: var(--cc-text-dim); }
+/* 参数提示：弱化颜色，并与命令名留出清楚的间隔。间隔只能用样式给——模板里元素开头的空白会被编译器
+   去掉，写成「空格 + 参数」在等宽字体里会读成与命令名连在一起的一个词（/goalobjective）。 */
+.composer-slash-input { color: var(--cc-text-dim); margin-left: 8px; }
 /* 说明列：占满剩余宽度，可以收缩到小于文字宽度，省略号才会生效（flex 项默认的 min-width:auto 不会）。 */
 .composer-slash-desc {
   font-size: 11px; color: var(--cc-text-dim);
