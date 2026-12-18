@@ -699,9 +699,19 @@ test('D6: API mode without an active key fails closed instead of borrowing the C
   cliCalls.length = 0
   const res = await agentQuery({ sender: makeSender() }, { prompt: 'hi', cwd: tmpHome, sessionId: 'codebuddy-session-no-api-key' })
   assert.equal(res.accepted, false)
-  assert.equal(res.reason, 'api_key_missing')
+  // 契约升级（2026-12-18 真机回归第 6 节第 6 条）：列表里有渠道但没有一条被启用时，原因不再是
+  // api_key_missing——那句提示说“当前渠道没有 API Key”，而真实原因是没有任何渠道被启用。
+  assert.equal(res.reason, 'no_active_channel')
+  assert.match(res.error, /启用中的 WorkBuddy 渠道/)
   assert.equal(activeRuns().length, 0)
   assert.equal(cliCalls.length, 0, 'the CLI must not start and inherit its official account')
+  // 启用中的渠道没填 Key：仍然是 api_key_missing，提示里说的是 Key。
+  providerPayload = { providers: [{ id: 'empty', name: 'Empty', key: '', url: 'https://empty.invalid' }], activeIdx: 0 }
+  const missing = await agentQuery({ sender: makeSender() }, { prompt: 'hi', cwd: tmpHome, sessionId: 'codebuddy-session-empty-key' })
+  assert.equal(missing.accepted, false)
+  assert.equal(missing.reason, 'api_key_missing')
+  assert.match(missing.error, /没有 API Key/)
+  assert.equal(cliCalls.length, 0, 'an empty key never reaches the CLI either')
   providerPayload = { providers: [], activeIdx: -1 }
 })
 

@@ -808,7 +808,10 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     let launchFailure = null;
     try {
       if (runtime.authMode === 'apiKey' && !runtime.apiKey) {
-        launchFailure = { reason: 'api_key_missing', error: lt('codebuddy.apiKeyMissing') };
+        // 没有任何渠道被启用（列表为空，或使用中的那条被删了）与“启用中的渠道没填 Key”是两回事，按真实原因分开说。
+        launchFailure = runtime.providerId
+          ? { reason: 'api_key_missing', error: lt('codebuddy.apiKeyMissing') }
+          : { reason: 'no_active_channel', error: lt('codebuddy.noActiveChannel') };
       } else {
       executablePath = findGlobalCodebuddyPath();
       if (!executablePath) {

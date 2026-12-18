@@ -17,6 +17,7 @@ import {
   toRelativeFilePaths,
 } from '../packages/agent/src/components/agentCommon/utils/composerAssist.mjs'
 import { resolveComposerOptions, resolveEffortOptions } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
+import { isConfigurationSendRejection } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
 import { useComposerAssist } from '../packages/agent/src/components/agentCommon/composables/useComposerAssist.js'
 import { antigravityPanelProfile } from '../packages/agent/src/components/antigravity/panelProfile.mjs'
 import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
@@ -1171,4 +1172,48 @@ test('the explanation carries a configure entry: the card asks the mounting shel
       assert.ok(dict.agent[key], `${locale}: agent.${key}`)
     }
   }
+})
+
+// ── 发送被拦截的消息不伪装成已发送；拦截原因按真实原因说（2026-12-18 真机回归第 6 节第 6 条）──
+
+test('shared shell: a blocked send keeps the bubble but marks it "not sent", and the marker really re-renders', () => {
+  const shell = read(SHELL)
+  const start = shell.indexOf('// 非 queueable 拒绝：')
+  const end = shell.indexOf('runtime.markIdle(tab)', start)
+  const rejected = shell.slice(start, end)
+  assert.match(rejected, /userMsg\.notSent = true\r?\n {4}(?:\/\/[^\n]*\r?\n {4})*userMsg\[history\.notAcceptedField\] = true/, 'marked before the bubble is left in place')
+  // 排队的那种拒绝（之后还会自动发出）不标记：标记只出现在非排队的分支里。
+  assert.equal((shell.match(/userMsg\.notSent = true/g) || []).length, 1)
+
+  // 气泡上的标记：v-memo 的依赖里有 notSent，否则拦截回来时这一行不会重新渲染。
+  assert.match(read(`${AGENT_COMMON}/components/messages/MessageList.vue`), /v-memo="\[msg\.text, msg\.status, msg\.toolError, msg\.expanded, msg\._turnTokens, msg\.notSent\]"/)
+  const bubble = read(`${AGENT_COMMON}/components/messages/UserMessageBubble.vue`)
+  assert.match(bubble, /<div v-if="msg\.notSent" class="not-sent-tag">\{\{ \$t\('agent\.messageNotSent'\) \}\}<\/div>/)
+  assert.match(bubble, /class="user-bubble" :class="\{ 'not-sent': msg\.notSent \}"/)
+  for (const locale of ['zh-CN', 'en']) {
+    assert.ok(JSON.parse(read(`src/locales/${locale}.json`)).agent.messageNotSent, `${locale}: agent.messageNotSent`)
+  }
+})
+
+test('the reason for a blocked send is the real one: no channel in use is no longer reported as a missing API Key', () => {
+  // 没有任何渠道被启用 → no_active_channel（两家的主进程都给出可以照着做的说明）；启用中的渠道没填 Key → api_key_missing。
+  const workbuddy = read('packages/agent/electron/codebuddyAgent.js')
+  assert.match(workbuddy, /launchFailure = runtime\.providerId\s*\r?\n\s*\? \{ reason: 'api_key_missing', error: lt\('codebuddy\.apiKeyMissing'\) \}\s*\r?\n\s*: \{ reason: 'no_active_channel', error: lt\('codebuddy\.noActiveChannel'\) \}/)
+  const antigravity = read('packages/agent/electron/antigravityAgent.js')
+  assert.match(antigravity, /readiness\.reason === 'no_active_channel'\s*\r?\n\s*\? lt\('antigravity\.noActiveChannel'\)/)
+  const readiness = read('packages/agent/electron/antigravity/readiness.js')
+  assert.match(readiness, /source === 'provider' && !String\(providerId \|\| ''\)\.trim\(\)/)
+  assert.match(readiness, /reason: noChannel \? 'no_active_channel' : 'api_key_missing'/)
+  // 主进程两份语言里都有这句说明。
+  const mainLocale = read('packages/agent/electron/localeHelper.js')
+  assert.match(mainLocale, /'codebuddy\.noActiveChannel': '[^']*WorkBuddy[^']*'/)
+  assert.match(mainLocale, /'antigravity\.noActiveChannel': '[^']*Antigravity[^']*'/)
+  assert.equal((mainLocale.match(/codebuddy\.noActiveChannel/g) || []).length, 2, 'zh-CN and en')
+  assert.equal((mainLocale.match(/antigravity\.noActiveChannel/g) || []).length, 2, 'zh-CN and en')
+
+  // “没有渠道被启用”属于配置问题：输入框下方照旧给出“去配置”。
+  assert.equal(isConfigurationSendRejection({ reason: 'no_active_channel', detail: '没有启用中的 WorkBuddy 渠道，请先在设置里启用或添加一条渠道。' }), true)
+  assert.equal(isConfigurationSendRejection({ reason: 'AGY_NOT_READY', detail: '没有启用中的 Antigravity 渠道，请先在设置里启用或添加一条渠道。' }), true)
+  assert.equal(isConfigurationSendRejection({ reason: 'session_already_running', detail: '' , busy: true }), false)
+  assert.equal(isConfigurationSendRejection({ reason: 'missing_session_id', detail: 'missing_session_id' }), false, 'unrelated reasons keep their classification')
 })

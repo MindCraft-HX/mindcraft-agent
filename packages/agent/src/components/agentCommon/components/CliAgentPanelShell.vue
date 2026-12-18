@@ -1919,7 +1919,9 @@ async function sendMessage(textOverride = null, targetTab = null) {
       saveHistory()
       return
     }
-    // 非 queueable 拒绝：保留用户消息，仅清理 thinking（避免消息消失体验）
+    // 非 queueable 拒绝：保留用户消息，仅清理 thinking（避免消息消失体验）；
+    // 但要在气泡上标明“未发送”——它看起来像一条已经发出去的消息，其实没有。
+    userMsg.notSent = true
     // 专用标记供历史水合排除这条本地气泡；它从未进入 CLI transcript，不能参与对位
     userMsg[history.notAcceptedField] = true
     runtime.markIdle(tab)

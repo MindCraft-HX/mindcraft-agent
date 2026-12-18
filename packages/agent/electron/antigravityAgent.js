@@ -220,7 +220,11 @@ function createAntigravityAgent({
     const runtime = await runtimeConfig.readRequestRuntime()
     const readiness = await checkReadiness({ executablePath, ...runtime, env: runtime.authMode === 'account' ? accountEnvironment() : getFullEnvImpl() })
     if (!readiness.ready) {
-      throw Object.assign(new Error(`Antigravity is not ready: ${readiness.reason}`), { code: 'AGY_NOT_READY', readiness })
+      // 没有启用中的渠道：真实原因不是“Key 没填”，直接给出可以照着做的说明。
+      const message = readiness.reason === 'no_active_channel'
+        ? lt('antigravity.noActiveChannel')
+        : `Antigravity is not ready: ${readiness.reason}`
+      throw Object.assign(new Error(message), { code: 'AGY_NOT_READY', readiness })
     }
     return { executablePath, capability, runtime, readiness }
   }

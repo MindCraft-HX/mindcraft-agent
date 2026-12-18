@@ -834,6 +834,7 @@
 		"composerOpenLogin": "去登录",
 		"authFailureHint": "API Key 无效或没有权限，请检查当前渠道。",
 		"authFailureCardLabel": "鉴权失败",
+		"messageNotSent": "未发送",
 		"composerOpenSettings": "去配置",
 		"composerNotConfigured": "未配置",
 		"composerLoginToSelect": "登录后可选",

@@ -834,6 +834,7 @@
 		"composerOpenLogin": "Sign in",
 		"authFailureHint": "The API Key is invalid or has no permission. Check the current channel.",
 		"authFailureCardLabel": "Auth failed",
+		"messageNotSent": "Not sent",
 		"composerOpenSettings": "Configure",
 		"composerNotConfigured": "Not configured",
 		"composerLoginToSelect": "Sign in to select",

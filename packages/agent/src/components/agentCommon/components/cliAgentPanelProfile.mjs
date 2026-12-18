@@ -37,7 +37,8 @@ export function resolveComposerOptions({ runtime = [], configured = [], fallback
   return fallbackOptions
 }
 
-const CONFIGURATION_REJECTION_RE = /not[_ ]ready|preflight|cli[_ ](?:not[_ ]found|incompatible|probe[_ ]failed)|api[_ -]?key|auth|login|logged[_ ]in|oauth|endpoint|config/i
+// no_active_channel（没有任何渠道被启用）也算配置问题：输入框下方要给出“去配置”入口。
+const CONFIGURATION_REJECTION_RE = /not[_ ]ready|preflight|cli[_ ](?:not[_ ]found|incompatible|probe[_ ]failed)|api[_ -]?key|auth|login|logged[_ ]in|oauth|endpoint|config|channel/i
 
 /** Show setup guidance for launch/readiness failures, not for arbitrary turn errors. */
 export function isConfigurationSendRejection(rejection = {}) {

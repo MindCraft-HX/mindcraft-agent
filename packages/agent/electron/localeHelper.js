@@ -15,6 +15,7 @@ const MSG = {
     // 发送前检查失败的原因（上线前审查 D6：随 AGENT_QUERY 的 accepted:false 回执带给渲染端 / 编排器）
     'codebuddy.cliNotFound': '未找到 CodeBuddy CLI，请先安装 CodeBuddy CLI，或在设置中手动指定可执行文件路径。',
     'codebuddy.apiKeyMissing': 'API Key 使用方式下，当前 WorkBuddy 渠道没有 API Key，请先填写后再发送。',
+    'codebuddy.noActiveChannel': '没有启用中的 WorkBuddy 渠道，请先在设置里启用或添加一条渠道。',
     'codebuddy.cliIncompatible': 'CodeBuddy CLI v{version} 与本应用不兼容：缺少参数 {missing}。请更新 CodeBuddy CLI 后重试。',
     'codebuddy.cliIncompatibleNoVersion': 'CodeBuddy CLI 与本应用不兼容（未能识别版本号）：缺少参数 {missing}。请更新 CodeBuddy CLI 后重试。',
     // 编排派发被发送前检查拦下时，补在目标会话里的可见提示
@@ -28,6 +29,7 @@ const MSG = {
     'antigravity.cliNotFound': '未找到 Antigravity CLI（agy），请先安装或在设置中指定可执行文件路径。',
     'antigravity.endpointUnavailable': 'Antigravity 服务端点不可达，请检查端点地址、网络或系统代理配置。',
     'antigravity.apiKeyMissing': '未配置 Antigravity Gemini 协议 API Key。',
+    'antigravity.noActiveChannel': '没有启用中的 Antigravity 渠道，请先在设置里启用或添加一条渠道。',
     'antigravity.oauthRequired': 'Antigravity 请求账号授权，已终止进程并暂停该配置的重试。',
     'antigravity.invalidSelection': '当前 ACP 会话不支持所选模型、思考档位或运行模式。',
     'antigravity.sessionNotFound': '未找到要恢复的 Antigravity 会话，未自动创建替代会话。',
@@ -89,6 +91,7 @@ const MSG = {
     // Pre-launch check failures (review D6: carried by the AGENT_QUERY accepted:false reply to the renderer / orchestrator)
     'codebuddy.cliNotFound': 'CodeBuddy CLI was not found. Install the CodeBuddy CLI, or set the executable path manually in Settings.',
     'codebuddy.apiKeyMissing': 'The active WorkBuddy channel has no API Key in API Key mode. Enter a key before sending.',
+    'codebuddy.noActiveChannel': 'No WorkBuddy channel is in use. Enable or add a channel in Settings first.',
     'codebuddy.cliIncompatible': 'CodeBuddy CLI v{version} is not compatible with this app: missing option(s) {missing}. Please update the CodeBuddy CLI and retry.',
     'codebuddy.cliIncompatibleNoVersion': 'CodeBuddy CLI is not compatible with this app (version not recognized): missing option(s) {missing}. Please update the CodeBuddy CLI and retry.',
     // Visible note left in the target chat when a dispatched instruction is stopped by a pre-launch check
@@ -102,6 +105,7 @@ const MSG = {
     'antigravity.cliNotFound': 'Antigravity CLI (agy) was not found. Install it or set the executable path in Settings.',
     'antigravity.endpointUnavailable': 'The Antigravity service endpoint is unreachable. Check the endpoint URL, network, or system proxy settings.',
     'antigravity.apiKeyMissing': 'No Antigravity Gemini-protocol API key is configured.',
+    'antigravity.noActiveChannel': 'No Antigravity channel is in use. Enable or add a channel in Settings first.',
     'antigravity.oauthRequired': 'Antigravity requested account authorization. The process was stopped and this configuration will not be retried.',
     'antigravity.invalidSelection': 'The current ACP session does not offer the selected model, thinking level, or run mode.',
     'antigravity.sessionNotFound': 'The Antigravity session to resume was not found. No replacement session was created automatically.',

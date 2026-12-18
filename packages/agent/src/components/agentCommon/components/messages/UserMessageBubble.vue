@@ -5,6 +5,9 @@
       <span class="orchestrated-dot"></span>{{ orchestratedLabel }}
     </div>
 
+    <!-- 发送被拦截的消息：气泡保留，但标明“未发送” -->
+    <div v-if="msg.notSent" class="not-sent-tag">{{ $t('agent.messageNotSent') }}</div>
+
     <div v-if="hasExtras" class="user-extras">
       <div v-for="(code, i) in codeBlocks" :key="'code-'+i" class="extra-card code-card" v-html="renderContent(code, 'CodeX:UserBubble:code')"></div>
 
@@ -28,7 +31,7 @@
       </div>
     </div>
 
-    <div v-if="plainText && plainText.trim()" class="user-bubble">
+    <div v-if="plainText && plainText.trim()" class="user-bubble" :class="{ 'not-sent': msg.notSent }">
       <div class="msg-text" v-html="renderContent(plainText, 'CodeX:UserBubble:text')"></div>
     </div>
   </div>
@@ -135,6 +138,14 @@ function getImageSrc(block) {
   width: 6px; height: 6px; border-radius: 50%;
   background: var(--cc-accent, #e8a23d); flex: none;
 }
+/* “未发送”标记：发送被拦截时这条消息从没到过 CLI */
+.not-sent-tag {
+  align-self: flex-end;
+  font-size: 11px; color: var(--cc-error-text);
+  background: var(--cc-error-bg); border: 1px dashed var(--cc-error-border);
+  border-radius: 10px; padding: 2px 8px; user-select: none;
+}
+.user-bubble.not-sent { opacity: 0.78; }
 .user-bubble {
   background: var(--cc-user-bg); color: var(--cc-user-text);
   padding: 8px 12px; border-radius: 12px 12px 3px 12px;

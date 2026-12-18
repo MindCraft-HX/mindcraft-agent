@@ -125,3 +125,22 @@ test('readiness: unavailable endpoint and missing key fail before any ACP spawn'
   assert.equal(missing.reason, 'api_key_missing')
   assert.deepEqual(capabilitiesFromAcpHelp('').stdio, false)
 })
+
+test('readiness: no channel in use reports no_active_channel; a channel without a key stays api_key_missing', async () => {
+  // 真机回归第 6 节第 6 条：没有任何渠道被启用时，提示说“没有 API Key”，与真实原因不符。
+  let probes = 0
+  const none = await checkAntigravityReadiness({
+    authMode: 'apiKey', source: 'provider', providerId: '', executablePath: '/agy',
+    probeEndpoint: async () => { probes += 1; return { ok: true } },
+  })
+  assert.equal(none.ready, false)
+  assert.equal(none.reason, 'no_active_channel')
+  assert.equal(probes, 0, 'nothing is probed without a channel')
+  // 启用中的渠道没填 Key：原因不变。
+  const active = await checkAntigravityReadiness({ authMode: 'apiKey', source: 'provider', providerId: 'ch-1' })
+  assert.equal(active.ready, false)
+  assert.equal(active.reason, 'api_key_missing')
+  // 完全没有渠道列表（旧的运行时配置）：维持原样。
+  const legacy = await checkAntigravityReadiness({ authMode: 'apiKey', executablePath: '/agy' })
+  assert.equal(legacy.reason, 'api_key_missing')
+})
