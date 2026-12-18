@@ -444,8 +444,10 @@ test('B3-4: 非排队拒收气泡带未接收标记，不参与后续磁盘历�
   const panel = read('index.vue')
   const send = slice(panel, 'async function sendMessage(textOverride = null, targetTab = null) {', FUNCTION_END)
   const rejected = slice(send, '// 非 queueable 拒绝：', '\n    saveHistory()')
-  assert.match(rejected, /userMsg\[history\.notAcceptedField\] = true/)
-  assert.match(rejected, /userMsg\[history\.notAcceptedField\] = true\n {4}runtime\.markIdle\(tab\)/)
+  // 2026-12-18 真机验证后的更正：标记写在会话数组里取出来的那一份（storedMsg）上。原来写的是入栈前的原始对象，
+  // 它不经过响应式代理，改了之后气泡不会重新渲染；行为测试在 tests/cli-agent-composer-assist.test.mjs。
+  assert.match(rejected, /storedMsg\[history\.notAcceptedField\] = true/)
+  assert.match(rejected, /storedMsg\[history\.notAcceptedField\] = true\n {4}runtime\.markIdle\(tab\)/)
 })
 
 test('P3-9: 懒加载期间扣住目标会话的消息流（AGENT_DONE 也扣）；接不上的会话在切回 / 编排物化 / 本轮结束时补做', () => {

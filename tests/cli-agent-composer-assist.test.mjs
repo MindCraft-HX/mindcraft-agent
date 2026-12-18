@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import { EventEmitter } from 'node:events'
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 
 import {
   HIDDEN_SLASH_COMMANDS,
@@ -1287,9 +1287,30 @@ test('shared shell: a blocked send keeps the bubble but marks it "not sent", and
   const start = shell.indexOf('// 非 queueable 拒绝：')
   const end = shell.indexOf('runtime.markIdle(tab)', start)
   const rejected = shell.slice(start, end)
-  assert.match(rejected, /userMsg\.notSent = true\r?\n {4}(?:\/\/[^\n]*\r?\n {4})*userMsg\[history\.notAcceptedField\] = true/, 'marked before the bubble is left in place')
+  // 标记写在会话数组里取出来的那一份上（storedMsg），不是入栈前的原始对象：原始对象不经过响应式代理。
+  assert.match(rejected, /const storedMsg = tab\.messages\[tab\.messages\.indexOf\(userMsg\)\] \|\| userMsg\r?\n {4}storedMsg\.notSent = true\r?\n {4}(?:\/\/[^\n]*\r?\n {4})*storedMsg\[history\.notAcceptedField\] = true/, 'marked before the bubble is left in place')
+  assert.doesNotMatch(shell, /userMsg\.notSent = true|userMsg\[history\.notAcceptedField\] = true/, 'the raw object pushed earlier is not the one the list renders')
   // 排队的那种拒绝（之后还会自动发出）不标记：标记只出现在非排队的分支里。
-  assert.equal((shell.match(/userMsg\.notSent = true/g) || []).length, 1)
+  assert.equal((shell.match(/storedMsg\.notSent = true/g) || []).length, 1)
+
+  // 真的会重新渲染：真机验证时发现改原始对象不触发更新，气泡上一直不出现“未发送”。
+  // 这里的会话是响应式的，与面板里一样；从数组里取出来再改，依赖它的渲染就会重跑。
+  const tab = reactive({ id: 't1', messages: [] })
+  const userMsg = { id: 'u1', role: 'user', text: '只回复 OK' }
+  tab.messages.push(userMsg)
+  let renders = 0
+  const shown = computed(() => { renders += 1; return tab.messages.map(message => message.notSent === true) })
+  assert.deepEqual(shown.value, [false])
+  const markStart = shell.indexOf('const storedMsg = tab.messages[tab.messages.indexOf(userMsg)] || userMsg')
+  const mark = new Function('tab', 'userMsg', 'history', `${shell.slice(markStart, end)}\nreturn true`)
+  mark(tab, userMsg, { notAcceptedField: '_stubRejected' })
+  assert.deepEqual(shown.value, [true], 'the row the list renders shows the marker')
+  assert.equal(renders, 2, 'and the row is rendered again')
+  assert.equal(userMsg.notSent, true, 'the same message object is what gets saved')
+  assert.equal(userMsg._stubRejected, true)
+  // 不在数组里了（比如已被裁掉）：退回原始对象，不报错。
+  const trimmed = reactive({ id: 't2', messages: [] })
+  assert.doesNotThrow(() => mark(trimmed, { id: 'gone' }, { notAcceptedField: '_stubRejected' }))
 
   // 气泡上的标记：v-memo 的依赖里有 notSent，否则拦截回来时这一行不会重新渲染。
   assert.match(read(`${AGENT_COMMON}/components/messages/MessageList.vue`), /v-memo="\[msg\.text, msg\.status, msg\.toolError, msg\.expanded, msg\._turnTokens, msg\.notSent\]"/)
