@@ -225,7 +225,9 @@ test('D12: a shell command that exits non-zero is marked as an error in the live
 })
 
 // ---------------------------------------------------------------------------
-// E7：设置里改默认模型，已有会话跟着走（面板没有按会话选模型的入口）
+// E7：设置里改默认模型，已有会话跟着走。
+// 输入框里选过型号的会话例外：它保留自己选的型号，只要当前配置仍提供（规则与用例见
+// cli-agent-runtime-selectors.test.mjs）；这里只钉“批量对齐照常对每个空闲会话做”。
 // ---------------------------------------------------------------------------
 
 test('E7: a default-model change applies to every idle chat, not only to the active one / only when empty', () => {

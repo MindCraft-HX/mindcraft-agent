@@ -104,6 +104,40 @@ export function createCliAgentPanelProfile(profile = {}) {
   }
 }
 
+/**
+ * Resolve the model ids the active configuration offers right now: the default model, the
+ * channel's other models (`models`) and the list the main process reports (`modelOptions`).
+ * Items are ids or `{ id }` objects; blanks are skipped.
+ */
+export function resolveOfferedModels(defaults = {}) {
+  const ids = new Set()
+  const add = raw => {
+    const id = String(typeof raw === 'string' || typeof raw === 'number' ? raw : raw?.id ?? '').trim()
+    if (id) ids.add(id)
+  }
+  add(defaults.model)
+  for (const list of [defaults.models, defaults.modelOptions]) {
+    for (const raw of Array.isArray(list) ? list : []) add(raw)
+  }
+  return ids
+}
+
+/**
+ * Bring a conversation's selections in line with the active configuration (ui-contract 3.2).
+ *
+ * `sessionModel` — the CLI keeps the model inside its session (ACP): a model picked for this
+ * conversation stays, an unpicked one follows the default.
+ *
+ * Without `sessionModel` the model travels with every run (`--model`), so what matters is what the
+ * configuration offers now. A model picked in the composer is kept — and used from the next send on —
+ * while the active channel, or the account model list, still offers it. Once it is no longer offered
+ * the conversation goes back to the default model and forgets the pick. A conversation that never
+ * picked follows the default, as before.
+ *
+ * `clearModelWhenEmpty` (settings-change pass) lets an empty default clear the model. Before a send
+ * it is false, and a picked model is then dropped only when the configuration is known to offer other
+ * models: an empty list can also mean the configuration could not be read, which must not cost the pick.
+ */
 export function applyCliAgentDefaultSelections(chat, defaults = {}, {
   sessionModel = false,
   locked = false,
@@ -111,11 +145,15 @@ export function applyCliAgentDefaultSelections(chat, defaults = {}, {
 } = {}) {
   if (!chat || locked) return false
   const model = String(defaults.model || '').trim()
-  if (!sessionModel || !chat._modelExplicit) {
-    if (model || (!sessionModel && clearModelWhenEmpty)) {
-      chat.model = model || null
-      if (model && chat.metrics) chat.metrics = { ...chat.metrics, model }
-    }
+  const picked = !sessionModel && chat._modelExplicit ? String(chat.model || '').trim() : ''
+  const offered = picked ? resolveOfferedModels(defaults) : null
+  const followsDefault = sessionModel ? !chat._modelExplicit : !(picked && offered.has(picked))
+  // A picked model that is gone from the list yields to the default even when the default is empty.
+  const mayClear = clearModelWhenEmpty || Boolean(picked && offered.size)
+  if (followsDefault && (model || (!sessionModel && mayClear))) {
+    chat.model = model || null
+    if (model && chat.metrics) chat.metrics = { ...chat.metrics, model }
+    if (chat._modelExplicit) chat._modelExplicit = false
   }
   if (!chat._effortExplicit) {
     const effort = String(defaults.thoughtLevel || defaults.effort || '').trim()
