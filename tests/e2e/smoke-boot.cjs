@@ -87,6 +87,29 @@ function createTempUserData() {
 }
 
 /**
+ * Chromium 开关：让被遮挡的 e2e 窗口继续出帧。
+ *
+ * e2e 跑在用户的日常桌面上，窗口经常被其他窗口完全遮挡。Windows 上 Chromium 检测到窗口被
+ * 完全遮挡后按“不可见”处理并停止为它出帧：DOM 与 PTY 字节流都正常，但子视图的渲染产出
+ * 为空——终端视图（terminal-renderer webContents）的 xterm 屏幕采样读到空白、预览视图
+ * （preview BrowserView）的截图 capture-empty / 超时。取证见
+ * test-results/ui-baseline/e2e-investigation.md：白天窗口被遮挡时稳定 33/36（T19、T21、T28），
+ * 夜间机器空闲时同一套 36/36，PTY 回显与 DOM 均正常。
+ *
+ * 前三项关掉后台节流，第四项关掉 Windows 的原生遮挡检测（前三项管不到遮挡这一条）。它们只是
+ * 本进程的命令行开关，不改应用代码；与 capture-ui-baseline.cjs 的 CHROMIUM_SWITCHES 同源。
+ * dev 模式与打包 exe（MINDCRAFT_E2E_BIN）两条启动路径都带：开关放在应用路径参数之前。
+ * 应用启动时的关联文档解析（electron/fileAssociation.js）跳过以 “-” 开头的参数，开关不会被
+ * 当成要打开的文档。
+ */
+const CHROMIUM_SWITCHES = [
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+  '--disable-background-timer-throttling',
+  '--disable-features=CalculateNativeWinOcclusion',
+];
+
+/**
  * Spawn Electron with isolated userData, wait for readiness signal.
  * Returns { process, readyData }.
  */
@@ -96,7 +119,7 @@ function spawnElectron({ tempUserData, homeDir, seedCwd, seedCodexCwd, electronB
   return new Promise((resolve, reject) => {
     // 打包 exe 不传项目路径参数，且 cwd 落在 exe 所在目录（dev 模式才用 ROOT + ['.']）
     const isPacked = !!process.env.MINDCRAFT_E2E_BIN;
-    const proc = spawn(electronBin, isPacked ? [] : ['.'], {
+    const proc = spawn(electronBin, [...CHROMIUM_SWITCHES, ...(isPacked ? [] : ['.'])], {
       cwd: isPacked ? path.dirname(electronBin) : ROOT,
       env: {
         ...process.env,
