@@ -48,7 +48,6 @@ async function checkAntigravityReadiness({
   apiKey = '',
   baseUrl = '',
   authMode = '',
-  source = '',
   providerId = '',
   probeEndpoint = probeAntigravityEndpoint,
   probeLoginStatus = probeAntigravityLoginStatus,
@@ -60,9 +59,11 @@ async function checkAntigravityReadiness({
   const explicitApiMode = authMode === 'apiKey'
   if (explicitApiMode || (!authMode && key)) {
     if (!key) {
-      // 渠道列表里没有启用中的渠道（列表为空，或使用中的那条被删了）：真实原因不是“Key 没填”，分开报。
-      const noChannel = source === 'provider' && !String(providerId || '').trim()
-      return { ready: false, mode: 'api_key_official', baseUrl: customBaseUrl || OFFICIAL_GEMINI_BASE_URL, reason: noChannel ? 'no_active_channel' : 'api_key_missing' }
+      // 没有启用中的渠道：真实原因不是“Key 没填”，分开报。只看有没有使用中的渠道——全新环境连渠道列表都还没有
+      // （source 是 runtime），同样是“没有启用中的渠道”，不说成“没有 API Key”（2026-12-18 真机验证后更正：
+      // 之前只认 source=provider，全新环境仍然报 api_key_missing）。
+      const hasChannel = Boolean(String(providerId || '').trim())
+      return { ready: false, mode: 'api_key_official', baseUrl: customBaseUrl || OFFICIAL_GEMINI_BASE_URL, reason: hasChannel ? 'api_key_missing' : 'no_active_channel' }
     }
     const endpoint = customBaseUrl || OFFICIAL_GEMINI_BASE_URL
     const probe = await probeEndpoint(endpoint)

@@ -102,7 +102,8 @@ test('readiness: explicit account/API modes never fall back to each other', asyn
     probeEndpoint: async () => { endpointCalls += 1; return { ok: true } },
     probeLoginStatus: async () => { loginCalls += 1; return { loggedIn: true } },
   })
-  assert.equal(missing.reason, 'api_key_missing')
+  // 2026-12-18 真机验证后更正：API Key 模式下没有 Key 也没有使用中的渠道，说的是“没有启用中的渠道”，不是“没有 API Key”。
+  assert.equal(missing.reason, 'no_active_channel')
   assert.equal(endpointCalls, 0)
   assert.equal(loginCalls, 0)
 
@@ -140,7 +141,9 @@ test('readiness: no channel in use reports no_active_channel; a channel without 
   const active = await checkAntigravityReadiness({ authMode: 'apiKey', source: 'provider', providerId: 'ch-1' })
   assert.equal(active.ready, false)
   assert.equal(active.reason, 'api_key_missing')
-  // 完全没有渠道列表（旧的运行时配置）：维持原样。
-  const legacy = await checkAntigravityReadiness({ authMode: 'apiKey', executablePath: '/agy' })
-  assert.equal(legacy.reason, 'api_key_missing')
+  // 全新环境：连渠道列表都还没有（source 是 runtime，没有 Key）。2026-12-18 真机验证后更正：同样说“没有启用中的渠道”
+  // （原来只认 source=provider，全新环境仍然报 api_key_missing，提示说成“没有 API Key”）。
+  const fresh = await checkAntigravityReadiness({ authMode: 'apiKey', source: 'runtime', providerId: '', executablePath: '/agy', probeEndpoint: async () => { probes += 1; return { ok: true } } })
+  assert.equal(fresh.reason, 'no_active_channel')
+  assert.equal(probes, 0, 'nothing is probed in a fresh environment either')
 })

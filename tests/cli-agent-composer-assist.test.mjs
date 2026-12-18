@@ -1329,8 +1329,11 @@ test('the reason for a blocked send is the real one: no channel in use is no lon
   const antigravity = read('packages/agent/electron/antigravityAgent.js')
   assert.match(antigravity, /readiness\.reason === 'no_active_channel'\s*\r?\n\s*\? lt\('antigravity\.noActiveChannel'\)/)
   const readiness = read('packages/agent/electron/antigravity/readiness.js')
-  assert.match(readiness, /source === 'provider' && !String\(providerId \|\| ''\)\.trim\(\)/)
-  assert.match(readiness, /reason: noChannel \? 'no_active_channel' : 'api_key_missing'/)
+  // 只看有没有使用中的渠道：全新环境连渠道列表都还没有（source 是 runtime），同样说“没有启用中的渠道”
+  // （真机验证：只认 source=provider 时全新环境仍然报 api_key_missing）。
+  assert.match(readiness, /const hasChannel = Boolean\(String\(providerId \|\| ''\)\.trim\(\)\)/)
+  assert.match(readiness, /reason: hasChannel \? 'api_key_missing' : 'no_active_channel'/)
+  assert.doesNotMatch(readiness, /source === 'provider'/)
   // 主进程两份语言里都有这句说明。
   const mainLocale = read('packages/agent/electron/localeHelper.js')
   assert.match(mainLocale, /'codebuddy\.noActiveChannel': '[^']*WorkBuddy[^']*'/)
