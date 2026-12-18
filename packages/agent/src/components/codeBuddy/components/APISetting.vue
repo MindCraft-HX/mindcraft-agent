@@ -67,6 +67,8 @@
           kind="codebuddy"
           :api="channelApi"
           :model-options="availableModels"
+          :api-formats="codeBuddyPanelProfile.channel.apiFormats"
+          :effort-options="codeBuddyPanelProfile.effort.options"
           :effort-note="$t(codeBuddyPanelProfile.effort.apiKeyModeNote)"
           @changed="handleProviderChanged"
         />

@@ -49,6 +49,7 @@
       :api="api"
       :model-options="normalizedModelOptions"
       :session-models="sessionModels"
+      :api-formats="apiFormats"
       :effort-options="normalizedEffortOptions"
       :effort-note="effortNote"
       :avatar-fallback="avatarFallback"
@@ -78,6 +79,11 @@ const props = defineProps({
    * 目前只有 Antigravity 传（CLI 会话实际提供的型号）；不传的调用方行为与原来完全一样。
    */
   sessionModels: { type: Array, default: () => [] },
+  /**
+   * 这一家可选的 API 格式（渠道存的 api 取值），直接透传给表单：非空时表单出现“API 格式”选择、
+   * 地址下拉按格式筛选、保存时带上 api。目前只有 WorkBuddy 传；不传时行为与原来完全一样。
+   */
+  apiFormats: { type: Array, default: () => [] },
   effortOptions: { type: Array, default: () => [] },
   /** 非空时表单用它代替档位下拉（已翻译的说明），不传时行为与原来完全一样。 */
   effortNote: { type: String, default: '' },

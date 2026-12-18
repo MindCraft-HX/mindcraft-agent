@@ -37,21 +37,40 @@
           </div>
         </div>
 
-        <!-- 地址：预设下拉 + 自定义。两家都存基址，协议路径由 CLI 自己拼 -->
+        <!-- 地址：预设下拉 + 自定义。两家都存基址，协议路径由 CLI 自己拼。WorkBuddy 的下拉按 API 格式筛选 -->
         <div class="setting-group">
-          <label class="setting-label">
-            {{ kind === 'antigravity' ? $t('agent.antigravityBaseUrl') : $t('agent.cbBaseUrl') }}
-            <span v-if="kind === 'antigravity'" class="setting-hint">{{ $t('settings.optional') }}</span>
-          </label>
+          <div class="setting-label-row">
+            <label class="setting-label">
+              {{ kind === 'antigravity' ? $t('agent.antigravityBaseUrl') : $t('agent.cbBaseUrl') }}
+              <span v-if="kind === 'antigravity'" class="setting-hint">{{ $t('settings.optional') }}</span>
+            </label>
+            <!-- API 格式：只在调用方给了可选项的那一家出现（WorkBuddy）。选预设时跟着预设的协议走 -->
+            <div v-if="apiFormatOptions.length" class="setting-label-actions api-format">
+              <label class="api-format-label" for="channel-api-format">{{ $t('agent.apiFormat') }}</label>
+              <div class="setting-select-wrap api-format-select">
+                <select
+                  id="channel-api-format"
+                  class="setting-input setting-select"
+                  :value="form.api"
+                  data-testid="channel-api-format"
+                  @change="setApiFormat($event.target.value)"
+                >
+                  <option v-for="option in apiFormatOptions" :key="option.id" :value="option.id">{{ option.name }}</option>
+                </select>
+              </div>
+            </div>
+          </div>
           <ApiBaseInput
             class="setting-base"
             :model-value="form.url"
             :agent-type="kind"
+            :api-format="presetApiFormat"
             input-class="setting-input"
             :placeholder="urlPlaceholder"
             @update:model-value="form.url = String($event || '')"
+            @preset-selected="applyApiBasePreset"
           />
-          <div class="setting-tip">{{ kind === 'antigravity' ? $t('agent.geminiEndpointHint') : $t('agent.cbEndpointHint') }}</div>
+          <div class="setting-tip">{{ $t(endpointHintKey) }}</div>
         </div>
 
         <!-- 模型：默认模型 + 其他模型；可以从端点拉取列表后勾选 -->
@@ -110,8 +129,9 @@
 
         <div class="setting-group">
           <label class="setting-label">{{ $t('agent.thinkingEffort') }}</label>
-          <!-- 调用方给了说明（这一家的档位在 API Key 渠道下到不了请求）：只说明，不列档位、不可选 -->
-          <div v-if="effortNote" class="setting-tip" data-testid="channel-effort-note">{{ effortNote }}</div>
+          <!-- 调用方给了说明（这一家的档位在 API Key 渠道下到不了请求）：只说明，不列档位、不可选。
+               渠道选了声明档位的 API 格式（WorkBuddy 的 OpenAI Responses）时例外：档位到得了请求，照常可选 -->
+          <div v-if="showEffortNote" class="setting-tip" data-testid="channel-effort-note">{{ effortNote }}</div>
           <div v-else class="setting-select-wrap">
             <select class="setting-input setting-select" v-model="form.effort">
               <option value="">{{ $t('agent.followSessionDefault') }}</option>
@@ -157,9 +177,24 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import ApiBaseInput from './ApiBaseInput.vue'
+import { getApiBasePresets } from '../utils/apiBaseCatalog.mjs'
 import { buildChannelModels, describeProbe, groupModelChoices, splitChannelModels, toModelIds, toModelItems } from '../utils/channelFormModel.mjs'
 
 const { t } = useI18n()
+
+/**
+ * 渠道存的 API 格式（api 字段的取值）。只有 openai-responses 走 OpenAI Responses，其余取值（含没写的）
+ * 一律按 Chat Completions——与主进程运行时的判断一致（codebuddy/cliTransport.js 的 isResponsesApi）。
+ */
+const CHAT_API = 'openai-completions'
+const RESPONSES_API = 'openai-responses'
+/** 渠道的 API 格式 → 地址预设的协议字段（apiBaseCatalog.mjs 的 apiFormat）；预设的协议 → 渠道的 API 格式。 */
+const PRESET_FORMAT_BY_API = { [RESPONSES_API]: 'responses' }
+const API_BY_PRESET_FORMAT = { chat: CHAT_API, responses: RESPONSES_API }
+const API_FORMAT_LABEL_KEYS = {
+  [CHAT_API]: 'agent.apiFormatChatCompletions',
+  [RESPONSES_API]: 'agent.apiFormatOpenaiResponses',
+}
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -168,6 +203,11 @@ const props = defineProps({
   /** Renderer-facing flag: the stored row already has a key, so a blank input keeps it. */
   hadApiKey: { type: Boolean, default: false },
   kind: { type: String, default: 'antigravity' },
+  /**
+   * 这一家可选的 API 格式（渠道存的 api 取值），如 ['openai-completions', 'openai-responses']。
+   * 非空时表单出现“API 格式”选择、地址下拉按它筛选、保存时带上 api；不传时行为与原来完全一样。
+   */
+  apiFormats: { type: Array, default: () => [] },
   /** 头像在名称为空时显示的文字（调用方给这一行的序号）。 */
   avatarFallback: { type: String, default: '' },
   /** Suggested model IDs (runtime selectors or the CLI's own list); never treated as the channel's models. */
@@ -196,7 +236,7 @@ const urlPlaceholder = computed(() => (props.kind === 'antigravity'
   : 'https://api.example.com/v1'))
 
 const showKey = ref(false)
-const form = reactive({ name: '', note: '', key: '', url: '', model: '', effort: '', runMode: 'default', noProxy: true, permissionMode: 'readonly' })
+const form = reactive({ name: '', note: '', key: '', url: '', model: '', effort: '', runMode: 'default', noProxy: true, permissionMode: 'readonly', api: CHAT_API })
 /** Models besides the default one; saved together with `form.model` as the channel's `models`. */
 const extraModels = ref([])
 const newModel = ref('')
@@ -209,6 +249,53 @@ const normalizedEffortOptions = computed(() => (Array.isArray(props.effortOption
   ? { id: option, name: option }
   : { id: option.id ?? option.value, name: option.name || option.label || option.id || option.value }
 ).filter(option => option.id))
+
+const offeredApiFormats = computed(() => (Array.isArray(props.apiFormats) ? props.apiFormats : []).filter(id => API_FORMAT_LABEL_KEYS[id]))
+const apiFormatOptions = computed(() => offeredApiFormats.value.map(id => ({ id, name: t(API_FORMAT_LABEL_KEYS[id]) })))
+const isResponsesFormat = computed(() => offeredApiFormats.value.includes(RESPONSES_API) && form.api === RESPONSES_API)
+/** 地址下拉只列当前格式的那一组预设；不提供格式选择的那一家（Antigravity）不筛，与原来一样。 */
+const presetApiFormat = computed(() => (offeredApiFormats.value.length ? (PRESET_FORMAT_BY_API[form.api] || 'chat') : ''))
+const endpointHintKey = computed(() => {
+  if (props.kind === 'antigravity') return 'agent.geminiEndpointHint'
+  return isResponsesFormat.value ? 'agent.cbEndpointHintResponses' : 'agent.cbEndpointHint'
+})
+// 调用方给了说明（这一家的档位在 API Key 渠道下到不了请求）就只说明；但渠道选了声明档位的格式时档位到得了请求，照常可选。
+const showEffortNote = computed(() => Boolean(props.effortNote) && !isResponsesFormat.value)
+
+/** 把存着的 api 归到表单提供的格式里：不是 Responses 的一律按 Chat；不提供格式选择时也没有这个字段。 */
+function apiFormatFor(value) {
+  const offered = offeredApiFormats.value
+  if (!offered.length) return CHAT_API
+  const wanted = value === RESPONSES_API ? RESPONSES_API : CHAT_API
+  return offered.includes(wanted) ? wanted : offered[0]
+}
+
+/** 换了格式，之前那个端点的探测结果和模型清单不再对应：清掉（进行中的探测照常跑完，不发第二个）。 */
+function resetProbe() {
+  probe.value = null
+  fetched.value = []
+  pickerVisible.value = false
+}
+
+/** 用户改 API 格式：地址是原格式的预设时清掉（两种格式的基址往往不同，例如智谱 Chat 是 /api/paas/v4、Responses 是 /api/v1）；自己填的地址不动。 */
+function setApiFormat(value) {
+  const next = apiFormatFor(value)
+  if (next === form.api) return
+  const currentFormat = PRESET_FORMAT_BY_API[form.api] || 'chat'
+  const url = String(form.url || '').trim()
+  if (getApiBasePresets(props.kind, currentFormat).some(preset => preset.url === url)) form.url = ''
+  resetProbe()
+  form.api = next
+}
+
+/** 选中一条预设：地址填进去，API 格式跟着预设的协议走（下拉按当前格式筛选，这里写明一次）。 */
+function applyApiBasePreset(preset) {
+  if (!offeredApiFormats.value.length) return
+  const next = API_BY_PRESET_FORMAT[preset?.apiFormat]
+  if (!next || next === form.api) return
+  resetProbe()
+  form.api = next
+}
 
 const avatarLetter = computed(() => {
   const name = String(form.name || '').trim()
@@ -255,6 +342,7 @@ function initFromProps() {
   form.runMode = ['default', 'accept-edits', 'plan'].includes(provider.runMode) ? provider.runMode : 'default'
   form.noProxy = provider.noProxy !== false
   form.permissionMode = provider.permissionMode === 'auto' ? 'auto' : 'readonly'
+  form.api = apiFormatFor(provider.api)
   const split = splitChannelModels({ model: provider.model, models: provider.models })
   form.model = split.model
   extraModels.value = split.extras
@@ -357,6 +445,8 @@ function onSave() {
     model,
     models,
     effort: form.effort,
+    // 渠道的 API 格式：只在表单提供了格式选择时带上（其它调用方不写这个字段，行为与原来一样）
+    ...(offeredApiFormats.value.length ? { api: form.api } : {}),
     ...(props.kind === 'codebuddy'
       ? { permissionMode: form.permissionMode }
       : { thoughtLevel: form.effort, runMode: form.runMode, noProxy: form.noProxy }),
@@ -419,6 +509,11 @@ function onSave() {
   font-size: 12px; color: var(--cc-text-secondary); font-weight: 400;
 }
 .setting-hint { color: var(--cc-text-dim); font-weight: 400; }
+/* “API 格式”：地址标题行右侧的紧凑下拉，只在这一家提供格式选择时出现 */
+.api-format { align-items: center; gap: 8px; }
+.api-format-label { font-size: 12px; color: var(--cc-text-dim); font-weight: 400; white-space: nowrap; }
+.api-format-select { width: 220px; }
+.api-format-select .setting-select { padding-top: 3px; padding-bottom: 3px; font-size: 12px; }
 .setting-tip { font-size: 12px; color: var(--cc-text-dim); line-height: 1.4; }
 .setting-link {
   padding: 0; border: none; background: none; cursor: pointer;

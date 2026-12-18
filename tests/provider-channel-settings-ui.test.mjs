@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
-import { toModelIds, keepModelEntries, groupModelChoices, toModelItems } from '../packages/agent/src/components/agentCommon/utils/channelFormModel.mjs'
+import { toModelIds, keepModelEntries, groupModelChoices, toModelItems, buildChannelModels, splitChannelModels } from '../packages/agent/src/components/agentCommon/utils/channelFormModel.mjs'
+import { getApiBasePresets } from '../packages/agent/src/components/agentCommon/utils/apiBaseCatalog.mjs'
+import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
 
 const require = createRequire(import.meta.url)
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
@@ -253,21 +255,208 @@ test('only Antigravity passes the list its CLI session offers to the channel for
 })
 
 test('the channel form shows an explanation instead of effort levels when the caller gives one; only WorkBuddy does', () => {
-  // 回归 / migration-plan 附录 I.4：WorkBuddy 的六档在 API Key 渠道下到不了请求。渠道表单只在 API Key 模式下出现，
-  // 所以 WorkBuddy 的表单里不再列档位，改为一句说明；已经存着的 effort 值随保存原样带回，不改存储。
+  // 回归 / migration-plan 附录 I.4：WorkBuddy 的六档在 Chat Completions 渠道下到不了请求。渠道表单只在 API Key 模式下
+  // 出现，所以 WorkBuddy 的表单里不再列档位，改为一句说明；已经存着的 effort 值随保存原样带回，不改存储。
+  // 例外：渠道选了 OpenAI Responses（型号配置里声明了档位，--effort 到得了请求）时列出调用方给的档位，见下一个用例。
   const form = fs.readFileSync(FORM, 'utf8')
   assert.match(form, /effortNote: \{ type: String, default: '' \}/)
-  assert.match(form, /<label class="setting-label">\{\{ \$t\('agent\.thinkingEffort'\) \}\}<\/label>\s*(?:<!--[^\n]*-->\s*)?<div v-if="effortNote" class="setting-tip" data-testid="channel-effort-note">\{\{ effortNote \}\}<\/div>\s*<div v-else class="setting-select-wrap">\s*<select class="setting-input setting-select" v-model="form\.effort">/)
+  assert.match(form, /<label class="setting-label">\{\{ \$t\('agent\.thinkingEffort'\) \}\}<\/label>\s*(?:<!--[\s\S]*?-->\s*)*<div v-if="showEffortNote" class="setting-tip" data-testid="channel-effort-note">\{\{ effortNote \}\}<\/div>\s*<div v-else class="setting-select-wrap">\s*<select class="setting-input setting-select" v-model="form\.effort">/)
+  // 没有提供格式选择的调用方（Antigravity）：说明与原来一样，只看调用方给没给
+  assert.match(form, /const showEffortNote = computed\(\(\) => Boolean\(props\.effortNote\) && !isResponsesFormat\.value\)/)
   assert.match(form, /\n\s+effort: form\.effort,/)
   const manager = fs.readFileSync(FILES[0], 'utf8')
   assert.match(manager, /effortNote: \{ type: String, default: '' \}/)
-  assert.match(manager, /:effort-options="normalizedEffortOptions"\s+:effort-note="effortNote"/)
+  assert.match(manager, /:api-formats="apiFormats"\s+:effort-options="normalizedEffortOptions"\s+:effort-note="effortNote"/)
   const workBuddy = fs.readFileSync(FILES[1], 'utf8')
   assert.match(workBuddy, /:effort-note="\$t\(codeBuddyPanelProfile\.effort\.apiKeyModeNote\)"/)
-  assert.doesNotMatch(workBuddy, /:effort-options=/)
-  // Antigravity 不传说明：档位下拉照旧（运行时清单）
-  assert.doesNotMatch(fs.readFileSync(FILES[2], 'utf8'), /effort-note|effortNote/)
+  // 档位清单也给，但只在 Responses 格式的渠道下列出（上面的 showEffortNote）
+  assert.match(workBuddy, /:api-formats="codeBuddyPanelProfile\.channel\.apiFormats"\s+:effort-options="codeBuddyPanelProfile\.effort\.options"/)
+  // Antigravity 不传说明、不提供格式选择：档位下拉照旧（运行时清单）
+  const antigravity = fs.readFileSync(FILES[2], 'utf8')
+  assert.doesNotMatch(antigravity, /effort-note|effortNote|api-formats|apiFormats/)
   for (const locale of ['zh-CN', 'en']) {
     assert.match(JSON.parse(fs.readFileSync(`src/locales/${locale}.json`, 'utf8')).agent.effortDecidedByServer, /模型服务端|model service/)
+  }
+})
+
+const WB_API_FORMATS = ['openai-completions', 'openai-responses']
+const CHAT_PRESET_URL = 'https://open.bigmodel.cn/api/paas/v4'
+const RESPONSES_PRESET_URL = 'https://open.bigmodel.cn/api/v1'
+
+/**
+ * 表单里决定 API 格式的几段（常量、派生状态、setApiFormat / applyApiBasePreset、initFromProps、onSave）：
+ * 从源码切片求值，computed / reactive 用最简替身，不依赖 Vue 运行时。
+ */
+function loadApiFormatModel(formSource, { kind = 'codebuddy', apiFormats = WB_API_FORMATS, effortNote = '', provider = {}, saving = false } = {}) {
+  const constantsStart = formSource.indexOf('const CHAT_API = ')
+  const constantsEnd = formSource.indexOf('const props = defineProps(', constantsStart)
+  const start = formSource.indexOf('const offeredApiFormats = computed(')
+  const end = formSource.indexOf('const avatarLetter = computed(', start)
+  const initStart = formSource.indexOf('function initFromProps() {')
+  const initEnd = formSource.indexOf('function onClose() {', initStart)
+  const saveStart = formSource.indexOf('function onSave() {')
+  const saveEnd = formSource.indexOf('\n</script>', saveStart)
+  for (const [name, index] of Object.entries({ constantsStart, start, initStart, saveStart })) assert.ok(index >= 0, `${name} not found in the channel form`)
+  assert.ok(constantsEnd > constantsStart && end > start && initEnd > initStart && saveEnd > saveStart, 'api format slices out of order')
+  const computed = getter => ({ get value() { return getter() } })
+  const props = { kind, apiFormats, effortNote, provider, saving, isNew: false }
+  const form = {}
+  const emitted = []
+  const errors = []
+  // initFromProps / resetProbe / onSave 用到的几个 ref：最简的 { value } 替身
+  const refs = { showKey: { value: false }, probing: { value: false }, probe: { value: null }, fetched: { value: [] }, pickerVisible: { value: false }, newModel: { value: '' }, extraModels: { value: [] } }
+  const state = new Function('computed', 'reactive', 'props', 'form', 'getApiBasePresets', 'buildChannelModels', 'splitChannelModels',
+    'ElMessage', 't', 'emit', 'errors', ...Object.keys(refs),
+    `${formSource.slice(constantsStart, constantsEnd)}
+     ${formSource.slice(start, end)}
+     ${formSource.slice(initStart, initEnd)}
+     ${formSource.slice(saveStart, saveEnd)}
+     return { apiFormatOptions, isResponsesFormat, presetApiFormat, endpointHintKey, showEffortNote, offeredApiFormats,
+       setApiFormat, applyApiBasePreset, initFromProps, onSave };`)(
+    computed, value => value, props, form, getApiBasePresets, buildChannelModels, splitChannelModels,
+    { error: message => errors.push(message) }, key => key, (...args) => emitted.push(args), errors, ...Object.values(refs),
+  )
+  return Object.assign(state, { form, emitted, errors, props, refs })
+}
+
+test('WorkBuddy channel form: the API format is offered, stored with the channel and decides which presets and effort levels appear', () => {
+  const form = fs.readFileSync(FORM, 'utf8')
+  const { normalizeCodebuddyProviderStorageShape, toCodebuddyRuntime } = require('../packages/agent/electron/db/providerStorage/codebuddyShape')
+
+  // 新渠道：默认 Chat Completions（现状不变），下拉列 Chat 的 20 条
+  const fresh = loadApiFormatModel(form)
+  fresh.initFromProps()
+  assert.equal(fresh.form.api, 'openai-completions')
+  assert.deepEqual(fresh.apiFormatOptions.value.map(option => option.id), WB_API_FORMATS)
+  assert.equal(fresh.isResponsesFormat.value, false)
+  assert.equal(fresh.presetApiFormat.value, 'chat')
+  assert.equal(fresh.endpointHintKey.value, 'agent.cbEndpointHint')
+  assert.equal(fresh.showEffortNote.value, false, '调用方没给说明时仍是下拉（与原来一样）')
+
+  // 调用方给了“由模型服务端决定”的说明：Chat 渠道只说明；Responses 渠道列出调用方给的档位
+  const withNote = loadApiFormatModel(form, { effortNote: '当前渠道的推理强度由模型服务端决定' })
+  withNote.initFromProps()
+  assert.equal(withNote.showEffortNote.value, true)
+  withNote.setApiFormat('openai-responses')
+  assert.equal(withNote.showEffortNote.value, false, 'Responses 渠道的档位到得了请求')
+
+  // 编辑一条存成 openai-responses 的渠道：表单显示 Responses，下拉只列 Responses 的 15 条，说明句也换
+  const responses = loadApiFormatModel(form, { provider: { name: 'GLM Responses', url: RESPONSES_PRESET_URL, api: 'openai-responses', effort: 'high' }, effortNote: '说明' })
+  responses.initFromProps()
+  assert.equal(responses.form.api, 'openai-responses')
+  assert.equal(responses.form.url, RESPONSES_PRESET_URL)
+  assert.equal(responses.form.effort, 'high')
+  assert.equal(responses.isResponsesFormat.value, true)
+  assert.equal(responses.presetApiFormat.value, 'responses')
+  assert.equal(responses.endpointHintKey.value, 'agent.cbEndpointHintResponses')
+  assert.equal(responses.showEffortNote.value, false)
+  // 存着的其它取值（例如导入行带来的）按 Chat 显示——与主进程运行时的判断一致
+  for (const api of [undefined, '', 'openai-completions', 'anthropic-messages', 'openai-codex-responses']) {
+    const odd = loadApiFormatModel(form, { provider: { name: 'odd', api } })
+    odd.initFromProps()
+    assert.equal(odd.form.api, 'openai-completions', `api=${JSON.stringify(api)}`)
+  }
+
+  // 换格式：地址是原格式的预设时清掉；自己填的地址、或本来就是新格式的预设地址，不动
+  const switched = loadApiFormatModel(form, { provider: { name: 'GLM', url: CHAT_PRESET_URL } })
+  switched.initFromProps()
+  switched.setApiFormat('openai-responses')
+  assert.equal(switched.form.api, 'openai-responses')
+  assert.equal(switched.form.url, '', 'Chat 的预设地址不带到 Responses 去')
+  switched.setApiFormat('openai-completions')
+  assert.equal(switched.form.api, 'openai-completions')
+  switched.form.url = 'http://127.0.0.1:9000/v1'
+  switched.setApiFormat('openai-responses')
+  assert.equal(switched.form.url, 'http://127.0.0.1:9000/v1', '自己填的地址不动')
+  const typed = loadApiFormatModel(form, { provider: { name: 'GLM', url: RESPONSES_PRESET_URL } })
+  typed.initFromProps()
+  typed.setApiFormat('openai-responses')
+  assert.equal(typed.form.url, RESPONSES_PRESET_URL, '已经是新格式的预设地址：不动')
+  // 选预设时格式跟着预设的协议走
+  typed.setApiFormat('openai-completions')
+  typed.applyApiBasePreset({ apiFormat: 'responses', url: RESPONSES_PRESET_URL })
+  assert.equal(typed.form.api, 'openai-responses')
+  typed.applyApiBasePreset({ apiFormat: 'chat', url: CHAT_PRESET_URL })
+  assert.equal(typed.form.api, 'openai-completions')
+  // 传进来的值不在可选项里：归到 Chat（不会被写成别的值）
+  const stray = loadApiFormatModel(form)
+  stray.initFromProps()
+  stray.setApiFormat('anthropic-messages')
+  assert.equal(stray.form.api, 'openai-completions')
+
+  // 模板：标题行右侧的格式下拉、按格式筛选的地址下拉、选预设时应用格式
+  assert.match(form, /<select\s+id="channel-api-format"\s+class="setting-input setting-select"\s+:value="form\.api"\s+data-testid="channel-api-format"\s+@change="setApiFormat\(\$event\.target\.value\)"/)
+  assert.match(form, /<ApiBaseInput\s+class="setting-base"\s+:model-value="form\.url"\s+:agent-type="kind"\s+:api-format="presetApiFormat"[\s\S]*?@preset-selected="applyApiBasePreset"/)
+  assert.match(form, /\$t\(endpointHintKey\)/)
+
+  // 保存：WorkBuddy 的渠道带上 api；主进程照它存，运行时照它分流
+  const saved = loadApiFormatModel(form, { provider: { name: 'GLM Responses', url: RESPONSES_PRESET_URL, api: 'openai-responses' }, effortNote: '说明' })
+  saved.initFromProps()
+  saved.form.key = 'placeholder-key'
+  saved.form.model = 'GLM-5.4'
+  saved.form.effort = 'high'
+  saved.onSave()
+  assert.equal(saved.emitted.length, 1)
+  const [event, payload] = saved.emitted[0]
+  assert.equal(event, 'save')
+  assert.equal(payload.api, 'openai-responses')
+  assert.equal(payload.permissionMode, 'readonly')
+  const stored = normalizeCodebuddyProviderStorageShape({ provider: payload }).config
+  assert.equal(stored.api, 'openai-responses')
+  assert.equal(stored.settingsConfig.api, 'openai-responses')
+  assert.equal(stored.url, RESPONSES_PRESET_URL, 'Responses 的基址不加 /chat/completions')
+  assert.equal(toCodebuddyRuntime(stored).api, 'openai-responses')
+  // 切回 Chat 再保存：存成 Chat（Chat 的基址照旧补全 /chat/completions）
+  saved.setApiFormat('openai-completions')
+  saved.form.url = CHAT_PRESET_URL
+  saved.onSave()
+  const backToChat = normalizeCodebuddyProviderStorageShape({ provider: saved.emitted.at(-1)[1] }).config
+  assert.equal(backToChat.api, 'openai-completions')
+  assert.equal(backToChat.settingsConfig.url, `${CHAT_PRESET_URL}/chat/completions`)
+
+  // 老渠道（存的时候没有 api 字段）：保存时写上 Chat，含义不变
+  const legacy = loadApiFormatModel(form, { provider: { name: 'Old', url: CHAT_PRESET_URL, key: '', model: 'm' } })
+  legacy.initFromProps()
+  legacy.form.key = 'placeholder-key'
+  legacy.onSave()
+  assert.equal(legacy.emitted.at(-1)[1].api, 'openai-completions')
+})
+
+test('a caller that offers no API format (Antigravity) sees no format control and saves no api field', () => {
+  const form = fs.readFileSync(FORM, 'utf8')
+  const state = loadApiFormatModel(form, { kind: 'antigravity', apiFormats: [], provider: { name: 'Agy', url: 'https://generativelanguage.googleapis.com', thoughtLevel: 'high' }, effortNote: '' })
+  state.initFromProps()
+  assert.deepEqual(state.apiFormatOptions.value, [])
+  assert.equal(state.presetApiFormat.value, '', '地址下拉不筛，与原来一样')
+  assert.equal(state.endpointHintKey.value, 'agent.geminiEndpointHint')
+  state.form.key = 'placeholder-key'
+  state.onSave()
+  const [event, payload] = state.emitted.at(-1)
+  assert.equal(event, 'save')
+  assert.equal('api' in payload, false, '不写这个字段')
+  assert.equal(payload.thoughtLevel, 'high')
+  // 不提供格式选择时，带协议的预设也不会改表单
+  state.form.api = 'openai-completions'
+  state.applyApiBasePreset({ apiFormat: 'responses', url: RESPONSES_PRESET_URL })
+  assert.equal(state.form.api, 'openai-completions')
+  // 调用方给了说明就只说明（isResponsesFormat 永远是 false）
+  const noted = loadApiFormatModel(form, { kind: 'antigravity', apiFormats: [], effortNote: '说明' })
+  assert.equal(noted.showEffortNote.value, true)
+  // 模板：格式下拉只在有可选项时渲染
+  assert.match(form, /<div v-if="apiFormatOptions\.length" class="setting-label-actions api-format">/)
+})
+
+test('WorkBuddy\'s effort levels in the renderer are exactly the levels the main process declares for a Responses channel', () => {
+  // 型号配置里声明的档位（codebuddy/cliTransport.js RESPONSES_SUPPORTED_EFFORTS）决定 --effort 能不能到请求；
+  // 渲染端列出的档位必须与它一致，否则会出现“选了但没生效”的档位。
+  const { RESPONSES_SUPPORTED_EFFORTS, RESPONSES_API } = require('../packages/agent/electron/codebuddy/cliTransport')
+  assert.deepEqual(codeBuddyPanelProfile.effort.options.map(option => option.id), [...RESPONSES_SUPPORTED_EFFORTS])
+  assert.deepEqual(codeBuddyPanelProfile.channel.apiFormats, ['openai-completions', RESPONSES_API])
+  for (const locale of ['zh-CN', 'en']) {
+    const messages = JSON.parse(fs.readFileSync(`src/locales/${locale}.json`, 'utf8')).agent
+    for (const key of ['apiFormat', 'apiFormatChatCompletions', 'apiFormatOpenaiResponses', 'cbEndpointHintResponses']) {
+      assert.match(messages[key] || '', /\S/, `${locale}.agent.${key}`)
+    }
+    assert.match(messages.cbEndpointHintResponses, /responses/i)
   }
 })

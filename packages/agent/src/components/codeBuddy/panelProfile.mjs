@@ -109,15 +109,23 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
   },
   // 未登录或配置读取失败时仍显示模型控件；空模型沿用 CLI 的真实默认选择。
   fallbackModelOptions: [{ id: '', labelKey: 'agent.cbModelDefault' }],
-  // codebuddy CLI 2.185.0 accepts --effort with these six levels, but on an API Key channel they never reach
-  // the request: the channel's model is in none of the CLI's catalogs, so the CLI drops the thinking settings
-  // altogether (migration-plan appendix I.4). Until per-model configuration lands, the composer and the channel
-  // form offer none of them in API Key mode and say the model service decides (the value is an i18n key).
+  // codebuddy CLI 2.185.0 accepts --effort with these six levels, but on a Chat Completions channel they never
+  // reach the request: the channel's model is in none of the CLI's catalogs, so the CLI drops the thinking settings
+  // altogether (migration-plan appendix I.4). On such a channel the composer and the channel form offer none of
+  // them in API Key mode and say the model service decides (the value is an i18n key).
+  // The six ids must stay identical to the levels the main process declares in the Responses model configuration
+  // (codebuddy/cliTransport.js RESPONSES_SUPPORTED_EFFORTS); a contract test pins it.
   effort: {
     source: 'static',
     default: 'medium',
     options: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(id => ({ id, name: id })),
     apiKeyModeNote: 'agent.effortDecidedByServer',
+  },
+  // Channel form (settings): the API formats a channel may use. A channel set to OpenAI Responses gets a model
+  // configuration that declares the levels above (the main process injects it; GET_API_CONFIG returns them as
+  // effortOptions), so --effort reaches the request: the form and the composer offer the levels on that channel.
+  channel: {
+    apiFormats: ['openai-completions', 'openai-responses'],
   },
   capabilities: {
     images: true,
