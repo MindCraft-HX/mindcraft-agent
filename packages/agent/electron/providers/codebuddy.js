@@ -33,6 +33,8 @@ module.exports = registerProvider({
           key: config.key,
           url: config.url,
           model: config.model,
+          // 渠道的 API 格式（openai-completions / openai-responses）：设置页表单按它显示和保存
+          api: config.api,
           permissionMode: config.permissionMode,
           effort: config.effort,
           authMode: config.authMode,

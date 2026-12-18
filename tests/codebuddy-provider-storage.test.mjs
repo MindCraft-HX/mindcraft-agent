@@ -90,6 +90,8 @@ test('stored config maps to transport runtime (env-var injection contract, A.7)'
     model: 'kimi-k3.1-pro',
     permissionMode: 'auto',
     effort: '',
+    // 没写 api 的旧行按 Chat Completions 带给运行时（含义与原来一样：默认值）
+    api: 'openai-completions',
     authMode: 'apiKey',
   })
 })
@@ -111,6 +113,7 @@ test('empty row config degrades to readonly empty runtime', () => {
     model: '',
     permissionMode: 'readonly',
     effort: '',
+    api: 'openai-completions',
     authMode: 'apiKey',
   })
 })
@@ -175,12 +178,14 @@ test('latest WorkBuddy settings/meta/models survive daoToLegacy/legacyToDao with
   assert.equal(back.meta.mindcraft.futurePreference, true)
   assert.equal(back.effort, 'xhigh')
   assert.equal(back.authMode, 'apiKey')
+  assert.equal(back.api, 'openai-completions', '渠道的 API 格式随 daoToLegacy 回到渲染端')
   assert.deepEqual(toCodebuddyRuntime(back), {
     apiKey: 'sk-workbuddy-fixture',
     baseUrl: 'https://workbuddy.example/v1',
     model: 'fixture-reasoner',
     permissionMode: 'auto',
     effort: 'xhigh',
+    api: 'openai-completions',
     authMode: 'apiKey',
   })
 
@@ -235,4 +240,31 @@ test('Responses endpoints stay unchanged while chat endpoints gain their require
   assert.equal(responses.url, 'https://responses.example/v1')
   const chat = buildCodebuddySettingsConfig({ url: 'https://chat.example/v1', apiKey: 'k', model: 'm', api: 'openai-completions' })
   assert.equal(chat.url, 'https://chat.example/v1/chat/completions')
+})
+
+test('runtime carries the stored API format; a Responses channel reaches the CLI as Responses (appendix I.5 item 1)', () => {
+  // 此前 toCodebuddyRuntime 不带 api：存成 openai-responses 的渠道（例如导入的行）照样被当成 Chat 跑，智谱回 403。
+  const row = {
+    key: 'fixture', model: 'fixture-reasoner', permissionMode: 'auto', effort: 'high',
+    settingsConfig: {
+      url: 'https://open.example/api/v1', apiKey: 'fixture', api: 'openai-responses', models: [{ id: 'fixture-reasoner' }],
+    },
+  }
+  const dao = legacyToDaoProvider({ name: 'Responses', ...row, models: row.settingsConfig.models, settingsConfig: row.settingsConfig }, 'codebuddy')
+  assert.equal(dao.config.api, 'openai-responses')
+  const back = daoToLegacyProvider({ id: 'row-responses', agentType: 'codebuddy', name: dao.name, config: dao.config, metadata: dao.metadata, isActive: true })
+  assert.equal(back.api, 'openai-responses', '设置页表单据此显示“OpenAI Responses”')
+  assert.deepEqual(toCodebuddyRuntime(dao.config), {
+    apiKey: 'fixture',
+    baseUrl: 'https://open.example/api/v1',
+    model: 'fixture-reasoner',
+    permissionMode: 'auto',
+    effort: 'high',
+    api: 'openai-responses',
+    authMode: 'apiKey',
+  })
+  // 基址里带了完整的 /responses 后缀：运行时去掉，CLI 自己拼
+  assert.equal(toCodebuddyRuntime({ ...dao.config, url: 'https://open.example/api/v1/responses/' }).baseUrl, 'https://open.example/api/v1')
+  // 其它取值原样带给运行时（含义不变：传输层只把 openai-responses 当 Responses，其余都按 Chat）
+  assert.equal(toCodebuddyRuntime({ key: 'k', url: 'https://a.example/v1', api: 'anthropic-messages' }).api, 'anthropic-messages')
 })

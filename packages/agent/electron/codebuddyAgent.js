@@ -55,7 +55,12 @@ const {
   isInstallingCodebuddy,
   setInstallingCodebuddy,
 } = require('./codebuddy/environment');
-const { CodebuddyCliClient, PERMISSION_MODES } = require('./codebuddy/cliTransport');
+const {
+  CodebuddyCliClient,
+  PERMISSION_MODES,
+  isResponsesApi,
+  RESPONSES_SUPPORTED_EFFORTS,
+} = require('./codebuddy/cliTransport');
 const { getCodebuddyCliCapabilities } = require('./codebuddy/cliCapabilities');
 const { createCodebuddyStreamTransformer } = require('./codebuddy/streamTransform');
 const { maskCodebuddySecret } = require('./codebuddy/secretMask');
@@ -332,12 +337,17 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       const id = String(typeof model === 'string' ? model : model?.id || '').trim();
       if (id && !modelOptions.includes(id)) modelOptions.push(id);
     }
+    // Responses 格式的渠道：型号配置里声明了档位，--effort 才到得了请求（附录 I.4），共用壳输入框据此列出档位；
+    // Chat 格式的档位到不了请求，给空清单，输入框按“由模型服务端决定”处理。
+    const responsesChannel = isResponsesApi(rt.api);
     return {
       hasApiKey: Boolean(rt.apiKey),
       baseUrl: rt.baseUrl,
       model: rt.model,
       modelOptions,
       effort: rt.effort || '',
+      api: responsesChannel ? 'openai-responses' : 'openai-completions',
+      effortOptions: responsesChannel ? [...RESPONSES_SUPPORTED_EFFORTS] : [],
       permissionMode: rt.permissionMode,
       authMode: rt.authMode,
       source: rt.source,
@@ -878,6 +888,8 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
           executablePath,
           apiKey: runtime.apiKey,
           ...(runtime.baseUrl ? { baseUrl: runtime.baseUrl } : {}),
+          // 渠道存的 API 格式：Responses 渠道靠传输层注入的型号配置才会真的走 /responses
+          ...(runtime.api ? { api: runtime.api } : {}),
           capabilities: cliCapability.capabilities,
           env: getFullEnv(),
         });

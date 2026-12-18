@@ -441,6 +441,7 @@ test('import IPC dispatches codebuddy decisions and reports them in details', ()
   assert.equal(typeof hook.toRuntime, 'function');
   assert.deepEqual(hook.toRuntime({ key: 'k', url: 'u', model: 'm', permissionMode: 'auto' }), {
     apiKey: 'k', baseUrl: 'u', model: 'm', permissionMode: 'auto', effort: '', authMode: 'apiKey',
+    api: 'openai-completions', // 没写 api 的行按 Chat Completions 带给运行时（默认值，含义不变）
   });
 });
 
@@ -830,11 +831,11 @@ test('C6 import → runtime: the active imported codebuddy channel is written in
     assert.equal(result.details.codebuddy.imported, 2);
     assert.equal(result.details.codebuddy.runtimeApplied, true);
 
-    // 运行时：只写激活渠道那一条（B），四个字段齐全
+    // 运行时：只写激活渠道那一条（B），字段齐全
     assert.equal(writes.length, 1);
     assert.deepEqual(writes[0], {
       apiKey: FAKE_KEY, baseUrl: 'https://b.example/v1', model: 'GLM-5.3', permissionMode: 'readonly',
-      effort: '', authMode: 'apiKey',
+      effort: '', api: 'openai-completions', authMode: 'apiKey',
     });
     assert.deepEqual(runtime, writes[0]);
 
@@ -845,6 +846,46 @@ test('C6 import → runtime: the active imported codebuddy channel is written in
     // codex 不受影响
     assert.equal(getProviders(db, 'codex').providers.length, 1);
     assert.equal((await handlers[CORE_CHANNELS.CONFIG_EXPORT_PREVIEW]()).codexCount, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test('C6 import → runtime: an imported Responses channel keeps its API format, and its base URL is written without a suffix', async () => {
+  // 附录 I.5 第 1 条：此前运行时不带 api，导入的 Responses 渠道照样被当成 Chat 跑
+  const db = await createFreshDb();
+  try {
+    const runtime = { apiKey: '', baseUrl: '', model: '', permissionMode: 'readonly' };
+    const { handlers, writes } = createSystemIpc({ db, runtime });
+    const { filePath, providers } = await importFile(handlers, 'import-responses.sql', {
+      codebuddyProviders: [{
+        ...LEGACY_PROVIDER, name: 'GLM Responses', url: 'https://open.bigmodel.example/api/paas/v4',
+        api: 'openai-responses', effort: 'high',
+      }],
+      includeActive: true,
+      codebuddyActiveIdx: 0,
+    });
+    const result = await handlers[CORE_CHANNELS.CONFIG_IMPORT_COMMIT]({}, {
+      source: 'cc-switch', filePath, providers: addAll(providers),
+    });
+    assert.equal(result.ok, true, (result.warnings || []).join('; '));
+    assert.equal(result.details.codebuddy.runtimeApplied, true);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].api, 'openai-responses', '运行时带上渠道的 API 格式')
+    assert.equal(writes[0].baseUrl, 'https://open.bigmodel.example/api/paas/v4', '基址，不带 /chat/completions 也不带 /responses')
+    assert.equal(writes[0].effort, 'high');
+    // 落库的行和再导出的文件都保留格式
+    const stored = getProviders(db, 'codebuddy').providers
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].api, 'openai-responses');
+    const target = path.join(C6_TMP, 'responses-roundtrip.sql');
+    const again = createSystemIpc({ db, runtime: { ...runtime }, saveTarget: target });
+    const saved = await again.handlers[CORE_CHANNELS.CONFIG_EXPORT_SAVE]({}, { includeSecrets: true });
+    assert.equal(saved.ok, true, saved.error);
+    const row = parseCcSwitchExport(fs.readFileSync(target, 'utf8')).providers.find((p) => p.agentType === 'codebuddy');
+    assert.equal(row.config.api, 'openai-responses');
+    assert.equal(row.config.settingsConfig.api, 'openai-responses');
+    assert.equal(row.config.url, 'https://open.bigmodel.example/api/paas/v4');
   } finally {
     db.close();
   }

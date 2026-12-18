@@ -172,15 +172,23 @@ function normalizeCodebuddyProviderStorageShape({ config = {}, metadata = {}, pr
   };
 }
 
-/** DAO row config → 运行时注入参数；CLI baseUrl 始终去掉完整 Chat Completions 后缀。 */
+/**
+ * DAO row config → 运行时注入参数；CLI baseUrl 始终是基址：Chat Completions 去掉完整的 /chat/completions 后缀，
+ * OpenAI Responses 去掉完整的 /responses 后缀。存下来的 api（渠道的 API 格式）原样带给运行时，由传输层决定
+ * 怎么分流——此前运行时不看它，openai-responses 的渠道也被当成 Chat 跑（附录 I.5 第 1 条）。
+ */
 function toCodebuddyRuntime(config = {}) {
   const connection = readCodebuddyConnection(config);
+  const baseUrl = toOpenAiRuntimeBaseUrl(connection.url);
   return {
     apiKey: connection.key,
-    baseUrl: toOpenAiRuntimeBaseUrl(connection.url),
+    baseUrl: connection.api === 'openai-responses'
+      ? baseUrl.replace(/\/responses$/i, '')
+      : baseUrl,
     model: connection.model,
     permissionMode: connection.permissionMode,
     effort: connection.effort,
+    api: connection.api,
     // The global mode lives in runtime Conf; applying an imported API channel selects it explicitly.
     authMode: 'apiKey',
   };

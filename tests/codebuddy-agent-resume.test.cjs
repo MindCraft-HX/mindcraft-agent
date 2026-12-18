@@ -20,7 +20,9 @@ const path = require('node:path')
 
 const ELECTRON_DIR = path.join(__dirname, '..', 'packages', 'agent', 'electron')
 const { CODEBUDDY_CHANNELS } = require('../packages/agent/shared/ipcChannels')
-const { PERMISSION_MODES } = require('../packages/agent/electron/codebuddy/cliTransport')
+const {
+  PERMISSION_MODES, isResponsesApi, RESPONSES_API, RESPONSES_SUPPORTED_EFFORTS,
+} = require('../packages/agent/electron/codebuddy/cliTransport')
 const { getCodebuddyProjectsDir, _internal: { mappedProjectDirName } } = require('../packages/agent/electron/codebuddy/sessionScan')
 
 // 转写扫描只看临时 home（os.homedir 在调用时取值）
@@ -178,7 +180,10 @@ class FakeCliClient {
   startThread(options) { cliCalls.push({ kind: 'start', options }); return makeThread(null, options) }
   resumeThread(id, options) { cliCalls.push({ kind: 'resume', id, options }); return makeThread(id, options) }
 }
-stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'cliTransport.js'), { CodebuddyCliClient: FakeCliClient, PERMISSION_MODES })
+// 只换掉客户端类；格式判断和档位清单用真实模块的（GET_API_CONFIG 据此告诉输入框渠道的 API 格式）
+stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'cliTransport.js'), {
+  CodebuddyCliClient: FakeCliClient, PERMISSION_MODES, isResponsesApi, RESPONSES_API, RESPONSES_SUPPORTED_EFFORTS,
+})
 
 const codebuddyAgent = require(path.join(ELECTRON_DIR, 'codebuddyAgent.js'))
 codebuddyAgent.setupCodebuddyCliHandlers({ getParentWindow: () => null })
@@ -783,6 +788,41 @@ test('provider runtime: only the active API channel supplies credentials and eff
   const accountConfig = clientConfigs[accountBefore]
   assert.equal(accountConfig.apiKey, '')
   assert.equal(accountConfig.baseUrl, undefined)
+})
+
+test('provider runtime: the active channel\'s API format reaches the CLI client; GET_API_CONFIG names the format and its effort levels', async () => {
+  // 附录 I.5 第 1 条：此前运行时不带 api，存成 openai-responses 的渠道照样被当成 Chat 跑。
+  providerPayload = {
+    providers: [
+      { id: 'chat', key: 'key-chat', url: 'https://chat.invalid/v1', model: 'model-chat', api: 'openai-completions' },
+      { id: 'responses', key: 'key-responses', url: 'https://responses.invalid/api/v1', model: 'glm-5.4', api: RESPONSES_API, effort: 'low' },
+    ],
+    activeIdx: 1,
+  }
+  await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'apiKey' })
+  const responsesConfig = await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()
+  assert.equal(responsesConfig.api, RESPONSES_API, '输入框据此列出档位')
+  assert.deepEqual(responsesConfig.effortOptions, [...RESPONSES_SUPPORTED_EFFORTS])
+  assert.equal(responsesConfig.effort, 'low')
+  assert.equal(responsesConfig.model, 'glm-5.4')
+  assert.equal('key' in responsesConfig && responsesConfig.key, false, '不回传 Key 本体')
+  const before = clientConfigs.length
+  const { call } = await runTurn({ model: '', cliSessionId: '' }, [init('cli-responses'), result()])
+  assert.equal(clientConfigs[before].api, RESPONSES_API, '传输层据此注入型号配置')
+  assert.equal(clientConfigs[before].baseUrl, 'https://responses.invalid/api/v1')
+  assert.equal(clientConfigs[before].apiKey, 'key-responses')
+  assert.equal(call.options.model, 'glm-5.4')
+  assert.equal(call.options.effort, 'low')
+
+  providerPayload = { ...providerPayload, activeIdx: 0 }
+  const chatConfig = await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()
+  assert.equal(chatConfig.api, 'openai-completions')
+  assert.deepEqual(chatConfig.effortOptions, [], 'Chat 格式的档位到不了请求：输入框按“由模型服务端决定”处理')
+  const chatBefore = clientConfigs.length
+  await runTurn({ model: '', cliSessionId: '' }, [init('cli-chat'), result()])
+  assert.equal(clientConfigs[chatBefore].api, 'openai-completions')
+
+  await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'account' })
 })
 
 test('login IPC: API mode cannot probe/start account login; account PTY gets a clean environment', async () => {

@@ -13,6 +13,12 @@ const {
   terminateOwnedChild,
   isUsableApiBaseUrl,
   apiConnectionLaunchError,
+  ACC_PRODUCT_CONFIG_ENV,
+  RESPONSES_API,
+  RESPONSES_DEFAULT_EFFORT,
+  RESPONSES_SUPPORTED_EFFORTS,
+  buildResponsesProductConfig,
+  isResponsesApi,
   PERMISSION_MODES,
 } = require('../packages/agent/electron/codebuddy/cliTransport')
 
@@ -812,4 +818,160 @@ test('apiConnectionLaunchError：没有 Key 时不拦；错误对象不带 Key�
   assert.equal(error.reason, 'base_url_invalid')
   assert.equal(`${error.message} ${error.code} ${error.reason}`.includes(GATE_KEY), false)
   assert.equal(error.message.includes('not a url'), false, '不回显基址')
+})
+
+// ---------------------------------------------------------------------------
+// API 格式分流（docs/codehub/migration-plan.md 附录 I.1、I.4、I.5 第 1 条）：渠道存成 openai-responses 时，
+// 传输层用 ACC_PRODUCT_CONFIG_V3 内联一条型号配置，CLI 才会往 {基址}/responses 发 OpenAI Responses 请求；
+// 其余格式照旧只靠两个环境变量。全部用占位凭据和 spawn 桩，不启动真实进程。
+// ---------------------------------------------------------------------------
+
+const RESPONSES_BASE = 'https://responses.example/api/v1'
+const STRAY_PRODUCT_CONFIG = '{"models":[{"id":"stray-model","api":"openai-responses","url":"https://stray.example/v1"}],"availableModels":["stray-model"]}'
+
+/**
+ * 与启动闸用例同一个桩，区别是子进程一旦真被启动就会自己跑完一轮：被放行的启动会以“流没有报错”
+ * 暴露出来（断言直接失败），而不是挂到事件循环空掉、被记成 cancelled。
+ */
+function gatedCompletingClient(overrides = {}) {
+  const spawned = []
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    apiKey: GATE_KEY,
+    env: { PATH: 'preserved' },
+    spawnImpl(command, args, options) {
+      spawned.push({ command, args, options })
+      const child = makeFakeChild()
+      setImmediate(() => {
+        child.stdout.end('{"type":"result","subtype":"success","is_error":false}\n')
+        child.emit('exit', 0, null)
+      })
+      return child
+    },
+    platform: 'linux',
+    ...overrides,
+  })
+  return { client, spawned }
+}
+
+test('Responses 渠道：环境里带一条型号配置，型号就是 --model 的值，基址就是渠道的基址（新会话和续聊都一样）', async () => {
+  // 新会话和续聊走的是同一个 prepareInput，两条都要带上
+  for (const resumeId of ['', 'sess-existing']) {
+    const child = makeFakeChild()
+    let spawned = null
+    const client = new CodebuddyCliClient({
+      executablePath: 'codebuddy', apiKey: GATE_KEY, baseUrl: RESPONSES_BASE, api: 'openai-responses',
+      env: { PATH: 'preserved' },
+      spawnImpl(command, args, options) {
+        spawned = { command, args, options }
+        return child
+      },
+      platform: 'linux',
+    })
+    const threadOptions = { workingDirectory: process.cwd(), model: 'GLM-5.4', effort: 'high' }
+    const consume = (async () => {
+      const thread = resumeId ? client.resumeThread(resumeId, threadOptions) : client.startThread(threadOptions)
+      for await (const _event of (await thread.runStreamed('hello')).events) { /* 跑到结束 */ }
+    })()
+    await waitFor(() => spawned !== null)
+    assert.deepEqual(spawned.args.slice(0, 5), ['-p', '--output-format', 'stream-json', '--model', 'GLM-5.4'])
+    assert.equal(spawned.args[spawned.args.indexOf('--effort') + 1], 'high', '--effort 照旧传给 CLI')
+    if (resumeId) assert.equal(spawned.args[spawned.args.indexOf('-r') + 1], resumeId)
+    assert.equal(spawned.options.env.CODEBUDDY_API_KEY, GATE_KEY, 'Key 仍由环境变量给')
+    assert.equal(spawned.options.env.CODEBUDDY_BASE_URL, RESPONSES_BASE)
+    const config = JSON.parse(spawned.options.env[ACC_PRODUCT_CONFIG_ENV])
+    assert.equal(config.models.length, 1, '这个进程只带自己这一条型号')
+    assert.equal(config.models[0].id, 'GLM-5.4', '型号 id 就是发出去的 model')
+    assert.equal(config.models[0].api, RESPONSES_API, '只有这一个值让 CLI 走 Responses')
+    assert.equal(config.models[0].url, RESPONSES_BASE, '请求发往 {url}/responses')
+    assert.deepEqual(config.availableModels, ['GLM-5.4'])
+    child.stdout.end('{"type":"result","subtype":"success","is_error":false}\n')
+    child.emit('exit', 0, null)
+    await consume
+  }
+})
+
+test('Responses 渠道：型号配置里声明 supportsReasoning 和六个档位——--effort 到得了请求；里面不出现 Key', () => {
+  // 不声明时 CLI 把思考设置整体删掉（附录 I.4），输入框里的档位是摆设
+  const text = buildResponsesProductConfig({ baseUrl: RESPONSES_BASE, model: 'GLM-5.4' })
+  const config = JSON.parse(text)
+  assert.equal(config.models[0].supportsReasoning, true)
+  assert.deepEqual(config.models[0].reasoning, {
+    defaultEffort: RESPONSES_DEFAULT_EFFORT,
+    supportedEfforts: [...RESPONSES_SUPPORTED_EFFORTS],
+  })
+  assert.deepEqual([...RESPONSES_SUPPORTED_EFFORTS], ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], 'CLI 认的六个值')
+  // ACC 里的 apiKey 不展开 ${VAR}：这里不能写 apiKey，Key 只走 CODEBUDDY_API_KEY
+  assert.equal('apiKey' in config.models[0], false)
+  assert.equal(text.includes('apiKey'), false)
+  assert.equal(text.includes('${'), false)
+  assert.equal(text.includes(GATE_KEY), false)
+})
+
+test('Chat 渠道：不带型号配置；父进程环境里残留的 ACC_PRODUCT_CONFIG_V3 也清掉，格式不会被打乱', async () => {
+  for (const api of [undefined, '', 'openai-completions', 'anthropic-messages', 'openai-codex-responses']) {
+    const child = makeFakeChild()
+    let spawned = null
+    const client = new CodebuddyCliClient({
+      executablePath: 'codebuddy', apiKey: GATE_KEY, baseUrl: 'https://chat.example/v1',
+      ...(api === undefined ? {} : { api }),
+      env: { PATH: 'preserved', [ACC_PRODUCT_CONFIG_ENV]: STRAY_PRODUCT_CONFIG },
+      spawnImpl(command, args, options) {
+        spawned = { command, args, options }
+        return child
+      },
+      platform: 'linux',
+    })
+    const consume = (async () => {
+      for await (const _event of (await client.startThread({ workingDirectory: process.cwd(), model: 'GLM-5.4' }).runStreamed('hello')).events) { /* 跑到结束 */ }
+    })()
+    await waitFor(() => spawned !== null)
+    assert.equal(spawned.options.env.CODEBUDDY_API_KEY, GATE_KEY)
+    assert.equal(spawned.options.env.CODEBUDDY_BASE_URL, 'https://chat.example/v1')
+    assert.equal(ACC_PRODUCT_CONFIG_ENV in spawned.options.env, false, `${JSON.stringify(api)} 不带型号配置`)
+    assert.equal(isResponsesApi(api), false)
+    child.stdout.end('{"type":"result","subtype":"success","is_error":false}\n')
+    child.emit('exit', 0, null)
+    await consume
+  }
+  assert.equal(isResponsesApi('openai-responses'), true)
+  assert.equal(isResponsesApi(' openai-responses '), true, '首尾空白不算问题')
+})
+
+test('Responses 渠道没有型号时拒绝启动：建不出型号配置，不 spawn、不注入 Key', async () => {
+  for (const threadOptions of [{ workingDirectory: process.cwd() }, { workingDirectory: process.cwd(), model: '   ' }]) {
+    const { client, spawned } = gatedCompletingClient({ api: 'openai-responses', baseUrl: RESPONSES_BASE })
+    const thread = client.startThread(threadOptions)
+    const error = await drain((await thread.runStreamed('hello')).events)
+    assert.ok(error, '流必须拒绝')
+    assert.equal(error.code, 'CODEBUDDY_RESPONSES_MODEL_REQUIRED')
+    assert.equal(error.reason, 'model_missing')
+    assert.match(error.message, /OpenAI Responses format/)
+    assert.match(error.message, /default model in Settings\.$/, '告诉用户怎么办')
+    assert.equal(`${error.message}${error.stack}`.includes(GATE_KEY), false)
+    assert.equal(thread.child, null)
+    assert.deepEqual(spawned, [], '没有启动 CLI')
+  }
+  // 有型号就放行（型号是不是端点认识的，由端点回答）
+  const { client, spawned } = gatedCompletingClient({ api: 'openai-responses', baseUrl: RESPONSES_BASE })
+  const error = await drain((await client.startThread({ workingDirectory: process.cwd(), model: 'any-model' }).runStreamed('hello')).events)
+  assert.equal(error, null)
+  assert.equal(spawned.length, 1)
+})
+
+test('Responses 渠道：Key 在、基址空（或不合法）的启动闸照旧有效，先于型号那一道', async () => {
+  for (const [baseUrl, model] of [
+    ['', 'GLM-5.4'], ['', ''], ['placeholder-base-url-marker.invalid/v1', 'GLM-5.4'],
+  ]) {
+    const { client, spawned } = gatedCompletingClient({ api: 'openai-responses', baseUrl })
+    const error = await drain((await client.startThread({ workingDirectory: process.cwd(), model }).runStreamed('hello')).events)
+    assert.ok(error, `should reject ${JSON.stringify(baseUrl)}`)
+    assert.equal(error.code, 'CODEBUDDY_BASE_URL_REQUIRED', '基址和型号都缺时先说基址')
+    assert.equal(error.reason, baseUrl ? 'base_url_invalid' : 'base_url_missing')
+    assert.equal(error.message.includes('placeholder-base-url-marker'), false, '不回显基址')
+    assert.equal(`${error.message}${error.stack}`.includes(GATE_KEY), false, '错误信息不带 Key')
+    assert.deepEqual(spawned, [], '没有启动 CLI：Key 没有交给任何子进程')
+  }
+  // 账号模式（空 Key）从来不是 Responses 渠道，不受这两道闸影响
+  assert.equal(apiConnectionLaunchError({ apiKey: '', api: 'openai-responses', model: '' }), null)
 })
