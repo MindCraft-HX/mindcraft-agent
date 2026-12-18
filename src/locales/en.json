@@ -919,6 +919,8 @@
 		"antigravitySendRejected": "Antigravity could not accept this message: {reason}",
 		"antigravityExecError": "Antigravity execution error",
 		"antigravityResumeFallback": "The original Antigravity session was not found. A new session was created with your explicit authorization.",
+		"antigravitySelectionFallback": "The configured {field} \"{requested}\" is not offered by the current Antigravity session; this turn used \"{used}\". Pick another option next to the input to change it.",
+		"antigravitySelectionFallbackDefault": "The configured {field} \"{requested}\" is not offered by the current Antigravity session; this turn kept the session default. Pick another option next to the input to change it.",
 		"antigravityError": {
 			"AGY_OAUTH_REQUIRED": "Antigravity requested account authorization. The process was stopped and this configuration will not be retried. Sign in to your account in Settings or switch to a configured API Key channel.",
 			"AGY_TURN_IDLE_TIMEOUT": "Antigravity produced no session output before the idle timeout and was stopped. Check your network and retry.",

@@ -287,11 +287,13 @@ function createAntigravityAgent({
       if (runs.get(run.chatKey) !== run) return
       run.cliSessionId = started.sessionId
       bindings.set(run.chatKey, started.sessionId)
+      // 聊天回合用容忍模式：渠道或会话里记着的模型 / 思考档位 / 模式不在这次会话的可选清单里时
+      //（例如 CLI 升级后清单变了），不再整轮拒绝，而是沿用会话当前值继续，并在下面给出可见提示。
       const capabilities = await transport.applySelections({
         model: run.model,
         thoughtLevel: run.thoughtLevel,
         runMode: run.runMode,
-      })
+      }, { tolerant: true })
       run.model = capabilities.configOptions?.find(option => option.id === 'model')?.currentValue
         || capabilities.models?.currentModelId
         || run.model
@@ -309,6 +311,18 @@ function createAntigravityAgent({
         resumed: started.resumed,
         fellBack: started.fellBack,
       })
+      if (Array.isArray(capabilities.ignored) && capabilities.ignored.length) {
+        // 放在 init 之后：渲染端先拿到会话的真实选项，再显示“要的是哪个、实际用了哪个”。
+        const ignored = capabilities.ignored.map(item => ({
+          field: String(item.field || ''),
+          requested: String(item.requested || ''),
+          used: String(item.used || ''),
+        }))
+        emitMessage(run, {
+          type: 'system', subtype: 'notice', reason: 'selection_not_offered', ignored,
+          message: { content: [{ type: 'text', text: ignored.map(item => `The current Antigravity session does not offer ${item.field} "${item.requested}"; this turn used "${item.used}".`).join(' ') }] },
+        })
+      }
       if (run.abortRequested || run.abortController.signal.aborted) {
         run.closeTransport = true
         reason = 'aborted'

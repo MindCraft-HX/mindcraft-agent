@@ -24,6 +24,22 @@ export function useAntigravityAgentStream(options) {
   const { t, te } = useI18n()
   const { onNewMessage, errorText } = options
 
+  // 渠道或会话里记着的模型 / 思考档位 / 模式不在这次 CLI 会话的可选清单里时，主进程沿用会话当前值；
+  // 这里按界面语言说明“设置的哪一项、要的是哪个、实际用了哪个”。
+  function selectionFallbackText(ignored) {
+    const fieldKeys = { model: 'agent.model', thoughtLevel: 'agent.thinkingEffort', runMode: 'agent.execMode' }
+    return (Array.isArray(ignored) ? ignored : []).map(item => {
+      const params = {
+        field: t(fieldKeys[item?.field] || 'agent.model'),
+        requested: String(item?.requested || ''),
+        used: String(item?.used || ''),
+      }
+      return params.used
+        ? t('agent.antigravitySelectionFallback', params)
+        : t('agent.antigravitySelectionFallbackDefault', params)
+    }).filter(Boolean).join('\n')
+  }
+
   function handleSystemMessage({ tab, msg, nextMsgId: nextId, throttledScroll, throttledSave }) {
     if (msg.subtype === 'init') {
       applyAcpRuntimeCapabilities(tab, msg)
@@ -63,7 +79,9 @@ export function useAntigravityAgentStream(options) {
       tab.currentAssistantId = null
       const content = msg.message?.content
       const raw = Array.isArray(content) ? content.filter(block => block.type === 'text').map(block => block.text).join('\n') : ''
-      const text = msg.reason === 'session_not_found' ? t('agent.antigravityResumeFallback') : raw
+      let text = raw
+      if (msg.reason === 'session_not_found') text = t('agent.antigravityResumeFallback')
+      else if (msg.reason === 'selection_not_offered') text = selectionFallbackText(msg.ignored)
       if (text) {
         tab.messages.push({ id: nextId(), role: 'system', text: `⚠️ ${text}` })
         onNewMessage?.()

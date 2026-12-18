@@ -224,39 +224,58 @@ class AntigravityAcpTransport extends EventEmitter {
     }
   }
 
+  #offered(options, value) {
+    return Array.isArray(options) && options.some(option => (option.value ?? option.id ?? option.modelId) === value)
+  }
+
   #requireSelection(options, value, label) {
-    if (!Array.isArray(options) || !options.some(option => (option.value ?? option.id ?? option.modelId) === value)) {
+    if (!this.#offered(options, value)) {
       throw agyError(`${label} is not offered by the current ACP session: ${value}`, 'AGY_INVALID_SELECTION')
     }
   }
 
-  async applySelections({ model = '', thoughtLevel = '', runMode = '' } = {}) {
+  /**
+   * 默认严格：会话不提供的项抛 AGY_INVALID_SELECTION。
+   * `{ tolerant: true }`（聊天回合）：会话不提供的项跳过并沿用会话当前值，返回值的 `ignored` 里列出
+   * `{ field, requested, used }`，由调用方给出可见提示；会话提供的项照常下发。
+   * 两种模式都只认会话自己报告的清单，不补充、不改写任何值。
+   */
+  async applySelections({ model = '', thoughtLevel = '', runMode = '' } = {}, { tolerant = false } = {}) {
     if (!this.sessionId) throw agyError('ACP session has not been created', 'AGY_SESSION_REQUIRED')
+    const ignored = []
+    const accept = (field, label, options, value, current) => {
+      if (this.#offered(options, value)) return true
+      if (!tolerant) this.#requireSelection(options, value, label)
+      ignored.push({ field, requested: value, used: current || '' })
+      return false
+    }
     let state = this.client.getSessionState(this.sessionId) || {}
-    if (runMode) {
-      this.#requireSelection(state.modes?.availableModes, runMode, 'run mode')
+    if (runMode && accept('runMode', 'run mode', state.modes?.availableModes, runMode, state.modes?.currentModeId)) {
       await this.client.setMode({ sessionId: this.sessionId, modeId: runMode })
     }
     state = this.client.getSessionState(this.sessionId) || state
     if (model) {
       const modelOption = state.configOptions?.find(option => option.id === 'model')
       if (modelOption) {
-        this.#requireSelection(modelOption.options, model, 'model')
-        await this.client.setConfigOption({ sessionId: this.sessionId, configId: 'model', value: model })
+        if (accept('model', 'model', modelOption.options, model, modelOption.currentValue)) {
+          await this.client.setConfigOption({ sessionId: this.sessionId, configId: 'model', value: model })
+        }
       } else {
         const availableModel = state.models?.availableModels?.find(item => item.modelId === model)
-        this.#requireSelection(availableModel ? [availableModel] : [], model, 'model')
-        await this.client.setModel({ sessionId: this.sessionId, modelId: model })
+        if (accept('model', 'model', availableModel ? [availableModel] : [], model, state.models?.currentModelId)) {
+          await this.client.setModel({ sessionId: this.sessionId, modelId: model })
+        }
       }
     }
     if (thoughtLevel) {
       state = this.client.getSessionState(this.sessionId) || state
       const thought = state.configOptions?.find(option => option.id === 'thought_level')
-      this.#requireSelection(thought?.options, thoughtLevel, 'thought level')
-      const result = await this.client.setConfigOption({ sessionId: this.sessionId, configId: 'thought_level', value: thoughtLevel })
-      if (Array.isArray(result?.configOptions)) state.configOptions = result.configOptions
+      if (accept('thoughtLevel', 'thought level', thought?.options, thoughtLevel, thought?.currentValue)) {
+        const result = await this.client.setConfigOption({ sessionId: this.sessionId, configId: 'thought_level', value: thoughtLevel })
+        if (Array.isArray(result?.configOptions)) state.configOptions = result.configOptions
+      }
     }
-    return this.getCapabilities()
+    return { ...this.getCapabilities(), ignored }
   }
 
   setMode(modeId) { return this.client.setMode({ sessionId: this.sessionId, modeId }) }

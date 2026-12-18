@@ -180,6 +180,28 @@ test('transport: load replay subscription is active and models/effort are runtim
   await assert.rejects(transport.applySelections({ thoughtLevel: 'hardcoded-max' }), error => error.code === 'AGY_INVALID_SELECTION')
 })
 
+test('transport: a chat turn tolerates selections the session does not offer and reports what was kept', async () => {
+  const client = createFakeClient()
+  const transport = transportWith(client)
+  await transport.start({ cwd: '/workspace', readiness: { ready: true } })
+  const result = await transport.applySelections(
+    { model: 'gemini-removed', thoughtLevel: 'future-ultra', runMode: 'auto' },
+    { tolerant: true },
+  )
+  assert.deepEqual(result.ignored, [
+    { field: 'runMode', requested: 'auto', used: 'default' },
+    { field: 'model', requested: 'gemini-removed', used: 'model-a' },
+  ])
+  assert.ok(client.calls.some(call => call[0] === 'config' && call[1].configId === 'thought_level' && call[1].value === 'future-ultra'), 'offered items are still applied')
+  assert.equal(client.calls.some(call => call[0] === 'mode'), false, 'an unoffered mode is not sent')
+  assert.equal(client.calls.some(call => call[0] === 'config' && call[1].configId === 'model'), false, 'an unoffered model is not sent')
+  assert.equal(client.calls.some(call => call[0] === 'model'), false, 'the legacy setModel path is not used as a workaround')
+  assert.equal(result.configOptions.find(option => option.id === 'model').currentValue, 'model-a', 'the session keeps its own current value')
+  await assert.rejects(transport.applySelections({ model: 'gemini-removed' }), error => error.code === 'AGY_INVALID_SELECTION', 'the default stays strict')
+  const applied = await transport.applySelections({ model: 'model-b' })
+  assert.deepEqual(applied.ignored, [])
+})
+
 test('transport: default, accept-edits and plan pass through verbatim without auto or write-policy fabrication', async () => {
   const client = createFakeClient()
   const transport = transportWith(client)

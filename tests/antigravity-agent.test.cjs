@@ -41,6 +41,8 @@ class FakeTransport extends EventEmitter {
     this.closed = false
     this.sessionId = ''
     this.selections = []
+    this.selectionOptions = []
+    this.ignoredSelections = manager.ignoredSelections || []
     this.cancelCalls = 0
     this.promptImpl = null
   }
@@ -49,7 +51,14 @@ class FakeTransport extends EventEmitter {
     if (cliSessionId) this.emit('sessionUpdate', { sessionId: this.sessionId, replay: true, phase: 'replay', update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'old-history' } } })
     return { ...capabilities(), resumed: Boolean(cliSessionId), fellBack: false }
   }
-  async applySelections(selections) { this.selections.push(selections); return capabilities() }
+  async applySelections(selections, options = {}) {
+    this.selections.push(selections)
+    this.selectionOptions.push(options)
+    // tolerant：会话不提供的项不抛错，只在 ignored 里报告（与真实 transport 的返回结构一致）。
+    const ignored = options.tolerant ? this.ignoredSelections : []
+    if (!options.tolerant && this.ignoredSelections.length) throw Object.assign(new Error('not offered'), { code: 'AGY_INVALID_SELECTION' })
+    return { ...capabilities(), ignored }
+  }
   getCapabilities() { return capabilities() }
   async prompt(blocks) {
     this.promptBlocks = blocks
@@ -68,7 +77,7 @@ class FakeTransport extends EventEmitter {
 }
 
 class FakeManager {
-  constructor() { this.transports = new Map(); this.closeImpl = null; this.unblocked = [] }
+  constructor() { this.transports = new Map(); this.closeImpl = null; this.unblocked = []; this.ignoredSelections = [] }
   acquire(chatKey, options) {
     if (!this.transports.has(chatKey)) this.transports.set(chatKey, new FakeTransport(options, this))
     else this.transports.get(chatKey).options = options
@@ -90,9 +99,10 @@ function memoryConf() {
   return { get: (key, fallback) => values.has(key) ? values.get(key) : fallback, set: (key, value) => values.set(key, value), values }
 }
 
-function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode = '', loginHostFactory, getFullEnvImpl, probeLoginStatusImpl } = {}) {
+function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode = '', loginHostFactory, getFullEnvImpl, probeLoginStatusImpl, ignoredSelections = [] } = {}) {
   const manager = new FakeManager()
   if (closeImpl) manager.closeImpl = closeImpl
+  manager.ignoredSelections = ignoredSelections
   const conf = memoryConf()
   if (authMode) conf.set('antigravityAuthMode', authMode)
   const runtimeConfig = createAntigravityRuntimeConfig({ conf, repository: { read: async () => null, write: async () => ({ ok: true }) }, userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'agy-agent-')) })
@@ -156,6 +166,29 @@ test('agent: production handler completes streaming, dynamic capabilities, metri
   assert.ok(metrics.every(item => item.payload.model === 'model-a'), 'metrics never re-emit the stale legacy model id')
   assert.equal(h.agent.listActiveRuns().length, 0)
   assert.equal(h.logEntries.some(entry => entry._historyReplay), false)
+  await h.agent.resetAntigravityRuntime()
+})
+
+test('agent: a selection the session does not offer no longer blocks the turn; a notice names requested and used values', async () => {
+  const h = harness({ ignoredSelections: [{ field: 'model', requested: 'gemini-removed', used: 'model-a' }] })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  const accepted = await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+    sessionId: 'antigravity-session-ignored', cwd: process.cwd(), prompt: 'hello', model: 'gemini-removed',
+    permissionPolicy: 'callback',
+  })
+  assert.equal(accepted.accepted, true)
+  const done = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-ignored')
+  assert.equal(done.payload.reason, 'completed')
+  const messages = h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE).map(item => item.payload.msg)
+  const init = messages.find(message => message.subtype === 'init')
+  assert.equal(init.model, 'model-a', 'init reports the value the session actually uses')
+  const notice = messages.find(message => message.subtype === 'notice' && message.reason === 'selection_not_offered')
+  assert.deepEqual(notice.ignored, [{ field: 'model', requested: 'gemini-removed', used: 'model-a' }])
+  assert.ok(messages.indexOf(init) < messages.indexOf(notice), 'the notice follows init so the composer already holds the real options')
+  assert.ok(messages.some(message => message.type === 'assistant'), 'the turn still runs')
+  assert.equal(messages.some(message => message.subtype === 'error'), false, 'no AGY_INVALID_SELECTION error is shown')
+  assert.equal(h.manager.get('antigravity-session-ignored').selectionOptions[0].tolerant, true, 'chat turns must not hard-fail on a stale channel default')
+  assert.equal(h.logEntries.filter(entry => entry.subtype === 'notice' && entry.reason === 'selection_not_offered').length, 1, 'the notice is part of the conversation log')
   await h.agent.resetAntigravityRuntime()
 })
 
