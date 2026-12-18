@@ -790,6 +790,78 @@ test('shared shell template: the status row, its copy and the select values foll
   }
 })
 
+/** 取出共用壳的 channelConfigured 与 handleProviderActivated，在最小的替身上执行（设置页变更通知之后做的事）。 */
+function shellProviderActivated({ profile, defaults, model = 'model-a', chats = [{ id: 'c1' }, { id: 'c2' }], tab = { id: 'tab-1' } } = {}) {
+  const source = read(SHELL)
+  const pick = (from, to) => {
+    const start = source.indexOf(from)
+    const end = source.indexOf(to, start)
+    assert.ok(start >= 0 && end > start, `${from} must remain inspectable`)
+    return source.slice(start, end)
+  }
+  const pushed = []
+  const applied = []
+  const calls = { saved: 0, scrolled: [] }
+  const showSendConfigurationHint = ref(true)
+  const activeTab = ref(tab)
+  const handle = new Function(
+    'computed', 'ref', 'providerDefaults', 'defaultModel', 'showSendConfigurationHint', 'activeTab', 'projects', 'profile',
+    'loadModelDefaults', 'loadAccountLoginState', 'applyCliAgentDefaultSelections', 'runtime', 'nextMsgId', 'pushTabMessage',
+    'smartScrollToBottom', 'saveHistory', 't',
+    `${pick('const channelConfigured = computed(', '\nconst canProbeCapabilities')}\n`
+      + `${pick('async function handleProviderActivated(', 'function onMindCraftProviderActivated(')}\nreturn handleProviderActivated;`,
+  )(
+    computed, ref, ref({ ...defaults }), ref(model), showSendConfigurationHint, activeTab,
+    ref([{ chats }]), profile,
+    async () => {}, async () => {},
+    (chat, values, options) => applied.push({ chat, model: values.model, options }),
+    { isTurnLocked: () => false }, () => 'm1',
+    (target, message) => pushed.push({ target, text: message.text }),
+    id => calls.scrolled.push(id),
+    () => { calls.saved += 1 },
+    key => key,
+  )
+  return { handle, pushed, applied, calls, showSendConfigurationHint, activeTab }
+}
+
+test('shared shell: "API config switched" is announced only with a usable API Key channel; without one the status row keeps one consistent line', async () => {
+  for (const profile of [antigravityPanelProfile, codeBuddyPanelProfile]) {
+    const title = profile.title
+    // API Key 渠道模式、有带 Key 的渠道：照常提示，默认选择照常传给各个会话。
+    const configured = shellProviderActivated({ profile, defaults: { authMode: 'apiKey', hasApiKey: true } })
+    await configured.handle()
+    assert.deepEqual(configured.pushed.map(item => item.text), ['agent.switchedApi'], `${title}`)
+    assert.equal(configured.pushed[0].target, configured.activeTab.value, `${title}: announced in the active conversation`)
+    assert.deepEqual(configured.applied.map(item => [item.chat.id, item.model]), [['c1', 'model-a'], ['c2', 'model-a']], `${title}`)
+    assert.equal(configured.applied[0].options.sessionModel, Boolean(profile.capabilities.sessionModel), `${title}`)
+    assert.deepEqual(configured.calls, { saved: 1, scrolled: ['tab-1'] }, `${title}`)
+    assert.equal(configured.showSendConfigurationHint.value, false, `${title}`)
+
+    // 没有带 Key 的可用渠道（全新环境，或删光了渠道）：不提“已切换 API 配置…继续使用新模型”，
+    // 状态区只留“尚未配置可用的 API Key 渠道…+ 去配置”这一行（ui-contract §3.2）。
+    for (const defaults of [{ authMode: 'apiKey', hasApiKey: false }, { authMode: 'account', hasApiKey: false }]) {
+      const bare = shellProviderActivated({ profile, defaults })
+      await bare.handle()
+      assert.deepEqual(bare.pushed, [], `${title} ${JSON.stringify(defaults)}: no contradictory line`)
+      assert.equal(bare.applied.length, 2, `${title}: default selections still propagate`)
+      assert.equal(bare.calls.saved, 1, `${title}: history is still saved`)
+    }
+
+    // 账号模式但另有带 Key 的渠道：配置确实变了，照常提示。旧主进程不带存在性标记时按既有判断当作已配置。
+    for (const defaults of [{ authMode: 'account', hasApiKey: true }, { authMode: 'apiKey' }]) {
+      const withChannel = shellProviderActivated({ profile, defaults })
+      await withChannel.handle()
+      assert.deepEqual(withChannel.pushed.map(item => item.text), ['agent.switchedApi'], `${title} ${JSON.stringify(defaults)}`)
+    }
+
+    // 没有活动会话：不提示，也不报错。
+    const idle = shellProviderActivated({ profile, defaults: { authMode: 'apiKey', hasApiKey: true }, tab: null })
+    await idle.handle()
+    assert.deepEqual(idle.pushed, [], `${title}`)
+    assert.deepEqual(idle.calls.scrolled, [], `${title}`)
+  }
+})
+
 test('account login state comes from the existing read-only checks: Antigravity `agy login --status`, WorkBuddy local_storage', async () => {
   // Antigravity 用现成的只读登录状态接口；profile 把回答归一成 { loggedIn }，只有明确的 true 才算已登录。
   const normalize = (profile, answer) => profile.loadLoginState({ invoke: async () => answer })

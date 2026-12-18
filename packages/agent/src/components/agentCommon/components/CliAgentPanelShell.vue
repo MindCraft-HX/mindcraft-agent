@@ -1269,7 +1269,9 @@ async function handleProviderActivated() {
     }
   }
   const tab = activeTab.value
-  if (tab) {
+  // 没有带 Key 的可用渠道时不提“已切换 API 配置…继续使用新模型”：状态区已常驻“尚未配置可用的
+  // API Key 渠道”，两行会互相矛盾。
+  if (tab && channelConfigured.value) {
     pushTabMessage(tab, { id: nextMsgId(), role: 'system', text: t('agent.switchedApi') })
     smartScrollToBottom(tab.id)
   }
