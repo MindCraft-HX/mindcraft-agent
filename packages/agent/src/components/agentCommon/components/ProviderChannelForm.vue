@@ -68,14 +68,18 @@
             </div>
           </div>
           <div v-if="probe" class="probe-result" :class="probe.kind" data-testid="channel-probe-result">{{ probe.text }}</div>
-          <template v-if="pickerVisible && fetched.length">
-            <div class="setting-tip">{{ $t('agent.fetchedModelsHint') }}</div>
-            <div class="model-picker" data-testid="channel-model-picker">
-              <label v-for="item in fetched" :key="item.id" class="model-picker-item">
-                <input type="checkbox" :checked="selectedIds.includes(item.id)" @change="toggleModel(item.id)" />
-                <span class="model-picker-name">{{ item.name || item.id }}</span>
-                <span v-if="item.name && item.name !== item.id" class="model-picker-id">{{ item.id }}</span>
-              </label>
+          <!-- 可勾选的型号按来源分组：真实来源（CLI 会话实际提供的型号，只有调用方给了才出现）在前，
+               端点返回的清单只作参考并标明来源；两份都没有时什么都不显示（与原来一样）。 -->
+          <template v-if="showPicker">
+            <div v-for="group in pickerGroups" :key="group.source" class="model-picker-group">
+              <div class="setting-tip model-picker-source">{{ $t(pickerHintKey(group.source)) }}</div>
+              <div class="model-picker" data-testid="channel-model-picker" :data-source="group.source">
+                <label v-for="item in group.items" :key="item.id" class="model-picker-item">
+                  <input type="checkbox" :checked="selectedIds.includes(item.id)" @change="toggleModel(item.id)" />
+                  <span class="model-picker-name">{{ item.name || item.id }}</span>
+                  <span v-if="item.name && item.name !== item.id" class="model-picker-id">{{ item.id }}</span>
+                </label>
+              </div>
             </div>
           </template>
           <div class="setting-sublabel">{{ $t('agent.defaultModel') }}</div>
@@ -151,7 +155,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import ApiBaseInput from './ApiBaseInput.vue'
-import { buildChannelModels, describeProbe, splitChannelModels, toModelIds } from '../utils/channelFormModel.mjs'
+import { buildChannelModels, describeProbe, groupModelChoices, splitChannelModels, toModelIds, toModelItems } from '../utils/channelFormModel.mjs'
 
 const { t } = useI18n()
 
@@ -166,6 +170,11 @@ const props = defineProps({
   avatarFallback: { type: String, default: '' },
   /** Suggested model IDs (runtime selectors or the CLI's own list); never treated as the channel's models. */
   modelOptions: { type: Array, default: () => [] },
+  /**
+   * 型号清单的真实来源（可选）：`[{ id, name }]`。目前只有 Antigravity 传——CLI 会话实际提供的型号。
+   * 有的话勾选清单优先列它，端点返回的清单只作参考并标明来源；不传时行为与原来完全一样。
+   */
+  sessionModels: { type: Array, default: () => [] },
   effortOptions: { type: Array, default: () => [] },
   saving: { type: Boolean, default: false },
   /** Channel to the main process: `probe({ providerId, url, key })` → `{ ok, elapsed, models, error }`. */
@@ -201,8 +210,21 @@ const avatarLetter = computed(() => {
 
 /** Every model this channel declares, the default one first. */
 const selectedIds = computed(() => buildChannelModels({ model: form.model, extras: extraModels.value }).models)
+const sessionModelItems = computed(() => toModelItems(props.sessionModels))
+const pickerGroups = computed(() => groupModelChoices({ sessionModels: sessionModelItems.value, fetched: fetched.value }))
+// 点过“获取模型列表”，或者调用方本来就给了真实来源的清单：有东西可列就显示。
+const showPicker = computed(() => (pickerVisible.value || sessionModelItems.value.length > 0) && pickerGroups.value.length > 0)
+function pickerHintKey(source) {
+  if (source === 'session') return 'agent.sessionModelsHint'
+  return sessionModelItems.value.length ? 'agent.fetchedModelsReferenceHint' : 'agent.fetchedModelsHint'
+}
 const suggestions = computed(() => {
-  const ids = [...selectedIds.value, ...fetched.value.map(item => item.id), ...toModelIds(props.modelOptions)]
+  const ids = [
+    ...selectedIds.value,
+    ...sessionModelItems.value.map(item => item.id),
+    ...fetched.value.map(item => item.id),
+    ...toModelIds(props.modelOptions),
+  ]
   return [...new Set(ids.filter(Boolean))]
 })
 
@@ -449,7 +471,9 @@ function onSave() {
   &.error { color: var(--cc-error); }
 }
 
-/* 端点返回的模型：勾选加入本渠道 */
+/* 可勾选的模型：按来源分组（CLI 会话提供的在前），勾选加入本渠道；组与组之间留出清楚的间隔 */
+.model-picker-group + .model-picker-group { margin-top: 10px; }
+.model-picker-group .setting-tip.model-picker-source { margin-bottom: 4px; }
 .model-picker {
   max-height: 150px; overflow-y: auto; padding: 4px;
   border: 1px solid var(--cc-border); border-radius: 6px; background: var(--cc-bg-tertiary);

@@ -893,6 +893,8 @@
 		"otherModels": "Other models",
 		"addModelPlaceholder": "Type a model ID and press Enter",
 		"fetchedModelsHint": "Models returned by the endpoint; tick the ones to add to this channel",
+		"sessionModelsHint": "Models the CLI session offers (recommended)",
+		"fetchedModelsReferenceHint": "Models returned by the endpoint (reference only: names may differ from the ones the CLI session offers, and picking one may cause a downgrade notice)",
 		"modelCount": "{count} models",
 		"connectionOk": "Connected: {count} models ({ms} ms)",
 		"connectionNoModels": "Connected, but the endpoint returned no models",

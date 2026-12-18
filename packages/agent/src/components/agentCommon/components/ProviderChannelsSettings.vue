@@ -48,6 +48,7 @@
       :kind="kind"
       :api="api"
       :model-options="normalizedModelOptions"
+      :session-models="sessionModels"
       :effort-options="normalizedEffortOptions"
       :avatar-fallback="avatarFallback"
       :saving="saving"
@@ -71,6 +72,11 @@ const props = defineProps({
   /** `get / set / activate` 读写渠道列表；`probe({ providerId, url, key })` 是真实验证（可选）。 */
   api: { type: Object, required: true },
   modelOptions: { type: Array, default: () => [] },
+  /**
+   * 型号清单的真实来源（可选，`[{ id, name }]`），直接透传给表单：有的话表单的勾选清单优先列它。
+   * 目前只有 Antigravity 传（CLI 会话实际提供的型号）；不传的调用方行为与原来完全一样。
+   */
+  sessionModels: { type: Array, default: () => [] },
   effortOptions: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['changed'])

@@ -4,10 +4,12 @@ import { createRequire } from 'node:module'
 import {
   buildChannelModels,
   describeProbe,
+  groupModelChoices,
   keepModelEntries,
   probeErrorReason,
   splitChannelModels,
   toModelIds,
+  toModelItems,
 } from '../packages/agent/src/components/agentCommon/utils/channelFormModel.mjs'
 
 const require = createRequire(import.meta.url)
@@ -51,6 +53,36 @@ test('WorkBuddy model entries keep their other fields when the model is still se
   ])
   assert.deepEqual(keepModelEntries(undefined, ['a']), [{ id: 'a' }])
   assert.deepEqual(keepModelEntries(previous, undefined), [])
+})
+
+test('selectable models list what the CLI session offers first and keep the endpoint list as a reference', () => {
+  // 真实来源（CLI 会话提供的型号）在前并保留显示名；端点清单只补它没有的，重名的不重复列
+  const sessionModels = [
+    { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro' },
+    { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite' },
+  ]
+  const fetched = [
+    { id: 'gemini-3.1-pro-preview', name: 'gemini-3.1-pro-preview' },
+    { id: 'gemini-3.1-pro' },
+    { id: 'gemini-3.1-flash', name: '' },
+  ]
+  assert.deepEqual(groupModelChoices({ sessionModels, fetched }), [
+    { source: 'session', items: sessionModels },
+    { source: 'endpoint', items: [{ id: 'gemini-3.1-pro-preview', name: 'gemini-3.1-pro-preview' }, { id: 'gemini-3.1-flash', name: '' }] },
+  ])
+  // 只有端点清单（WorkBuddy，或 Antigravity 的 CLI 清单拿不到时）：与原来一样
+  assert.deepEqual(groupModelChoices({ fetched: [{ id: 'glm-x' }] }), [{ source: 'endpoint', items: [{ id: 'glm-x', name: '' }] }])
+  // 只有 CLI 会话的清单：只列它，不凭空造一份端点清单
+  assert.deepEqual(groupModelChoices({ sessionModels: ['a'] }), [{ source: 'session', items: [{ id: 'a', name: '' }] }])
+  // 两份都没有（或传进来的不是数组）：什么都不列，界面保持原样
+  assert.deepEqual(groupModelChoices({}), [])
+  assert.deepEqual(groupModelChoices({ sessionModels: null, fetched: 'oops' }), [])
+  assert.deepEqual(groupModelChoices(), [])
+  // 字符串、`{ value, label }` 这类条目也认；空的和重复的丢掉，顺序跟随输入
+  assert.deepEqual(toModelItems(['a', { value: 'b', label: 'B' }, { id: 'a' }, { id: ' ' }, null, 7]), [
+    { id: 'a', name: '' },
+    { id: 'b', name: 'B' },
+  ])
 })
 
 test('probe results become short, localised text with the key already removed upstream', () => {

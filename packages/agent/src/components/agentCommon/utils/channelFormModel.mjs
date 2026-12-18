@@ -14,6 +14,34 @@ export function toModelIds(models, defaultModel = '') {
   return ids
 }
 
+/** 字符串 / `{ id }` / `{ id, name }` 条目 → 去重后的 `{ id, name }`，顺序跟随输入。 */
+export function toModelItems(models) {
+  const items = []
+  const seen = new Set()
+  for (const value of Array.isArray(models) ? models : []) {
+    const entry = typeof value === 'string' ? { id: value } : (value && typeof value === 'object' ? value : {})
+    const id = String(entry.id ?? entry.value ?? '').trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    items.push({ id, name: String(entry.name || entry.label || '').trim() })
+  }
+  return items
+}
+
+/**
+ * 表单里可勾选的型号按来源分组：真实来源（CLI 会话实际提供的型号）在前，端点返回的清单只作参考，
+ * 与真实来源重名的不再重复列。两份都没有时返回空数组，界面保持原样。
+ */
+export function groupModelChoices({ sessionModels = [], fetched = [] } = {}) {
+  const session = toModelItems(sessionModels)
+  const seen = new Set(session.map(item => item.id))
+  const endpoint = toModelItems(fetched).filter(item => !seen.has(item.id))
+  return [
+    ...(session.length ? [{ source: 'session', items: session }] : []),
+    ...(endpoint.length ? [{ source: 'endpoint', items: endpoint }] : []),
+  ]
+}
+
 /** 表单草稿 → 保存载荷的 `model` / `models`：没填默认模型时，用第一个其他模型当默认。 */
 export function buildChannelModels({ model = '', extras = [] } = {}) {
   const ids = toModelIds(extras, String(model || '').trim())

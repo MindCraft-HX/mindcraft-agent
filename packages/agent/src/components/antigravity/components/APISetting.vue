@@ -67,6 +67,7 @@
           kind="antigravity"
           :api="channelApi"
           :model-options="modelOptions"
+          :session-models="sessionModels"
           :effort-options="effortOptions"
           @changed="handleProviderChanged"
         />
@@ -115,6 +116,9 @@ const modelOptions = computed(() => selectors.value.model.options.length
 const effortOptions = computed(() => selectors.value.effort.options.length
   ? selectors.value.effort.options
   : antigravityPanelProfile.fallbackEffortOptions)
+// 渠道表单里可勾选的型号优先用 CLI 会话实际提供的那份（名称就是 CLI 认的）；拿不到时是空数组，
+// 表单回到原来的样子（只列端点返回的清单），不拿 fallback 冒充。
+const sessionModels = computed(() => selectors.value.model.options)
 
 const loginChecking = ref(false)
 const loginStarting = ref(false)
