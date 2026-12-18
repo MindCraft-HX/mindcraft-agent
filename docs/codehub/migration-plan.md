@@ -522,3 +522,51 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
   - 用打包后的应用重新采集界面基线（`wb4`，94 张，0 张出错、0 张可疑陈旧帧），与 `wt-after` 对照：92 张逐字节一致，包括 Antigravity、WorkBuddy；不同的是两种主题的首页，只差版本号。资产在 `tests/baseline/codehub-ui/wb4/` 和 `compare-wt-after-vs-wb4.json`。
 - 没有做的验收：真实发送、账号登录、安装后首次启动（只运行了 `win-unpacked` 里的程序，没有实际安装）。
 - 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续（之前的本地 beta 构建也是这样）；A.3 表里的差距原样存在，`refreshPanelCapabilities()` 仍没有调用点。
+
+## 附录 F：复盘（2026-12-18）
+
+用户在验收 wb.4 后指出这一轮没有按本方案推进，要求停下复盘。以下是对照本方案、`architecture.md`、`ui-contract.md` 和代码得出的事实；F.4 的纠正办法待用户确认后执行。
+
+### F.1 偏离方案的地方
+
+| # | 方案要求 | 实际做法 | 后果 |
+| --- | --- | --- | --- |
+| 1 | §5 真实 CLI / 渠道：每个被迁移 Provider 至少完成一轮真实回复；ui-contract §1 第 5 条：截图和门禁全绿不等于验收通过 | wb.4 只做了截图和自动化门禁，Antigravity / WorkBuddy 没有发过一条真实消息就交给了用户 | 到用户验收时才发现渠道连通性从未被验证 |
+| 2 | 阶段 1：公共件从 Claude Code / Codex 的成熟交互提取；§7 第 1 条、architecture §6：共性 UI 只有一个公共实现 | 给 Antigravity / WorkBuddy 另写了 `ComposerSlashPopup`（52 行）和一份新的 `ProviderChannelForm`，没有以 Claude Code / Codex 的现有实现为底本提取，也没有为切换两家做准备 | 斜杠 / `@` 弹层和渠道表单现在各有三份（Claude Code、Codex、agentCommon） |
+| 3 | 阶段 4：每次只选一家，旧实现保留可回退边界，一家真实回归通过后再做下一家；§3：不同时切换两家生产面板 | 被指出后，又安排两个会话按“部件”同时切换 Claude Code 和 Codex 并立即删除旧实现 | 两个会话在动手前已停下，工作区无改动 |
+| 4 | 先有计划条目再实施 | 这一轮的界面改动都是做完以后补记在 E.8 | 做什么、做到哪算完，事前没有边界 |
+
+### F.2 方案文档本身的问题
+
+核心部分（§1–§7、architecture §6 / §9、ui-contract §1）清楚且仍然成立，不需要重写。缺的是三样：
+
+1. 没有部件归属表：哪些 UI 必须只有 `agentCommon` 一份、哪些允许各 Provider 自带，没有清单，“有没有基于底座”只能靠人读代码判断。
+2. 阶段 4 没有拆解：没有列出切换一家之前公共件必须具备的状态，也没有逐家的验收清单。
+3. 没有自动化约束：在 `claudeCode` / `codeX` / `antigravity` / `codeBuddy` 目录下再写一份公共件的副本，测试不会报。
+
+另外 E.8 已经变成按日期追加的工作日志，和前面的“当前方案”混在一个文件里。
+
+### F.3 现状盘点（2026-12-18，按代码统计）
+
+已在底座上的：Antigravity（14 个文件 / 1544 行）和 WorkBuddy（11 个文件 / 1605 行）只剩 profile、adapter 和设置页；四家共用的还有历史、标签页、Metrics、图片附件、滚动、提示音等 composable，以及 `StatusBarMetrics`、`GitChangesDrawer`、`OrchestratorPanel`、`TopDock` 和设置页样式骨架。
+
+还没在底座上的：
+
+| 部件 | Claude Code | Codex | 公共件现状 |
+| --- | --- | --- | --- |
+| 面板 / Composer | `index.vue` 4532 行 | `index.vue` 3828 行 | `CliAgentPanelShell` 只有 Antigravity / WorkBuddy 在用 |
+| 工具栏、`/`、`@` | `InputToolbar` `SlashPopup` `MentionPopup` `useSlashCommands` | 同名一套，另有 `SelectModel` | `ComposerSlashPopup` `ComposerMentionPopup` 只覆盖 Antigravity / WorkBuddy |
+| 渠道列表与表单 | `APISetting` 1076 行 + `ProviderForm` 648 行 | 861 行 + 452 行 | `ProviderChannelsSettings` `ProviderChannelForm` 只有 Antigravity / WorkBuddy 在用 |
+| 历史侧栏 | 私有 `HistorySidebar` 860 行 | 已用公共的 | 公共 `HistorySidebar` |
+| 技能 / 插件 / 任务条 | `ManageSkills` 1037 行、`ManagePlugins` 550 行、`ClaudeTaskBar` 369 行 | 无 | 没有公共件 |
+
+四家 `APISetting.vue` 的模板仍各写各的，这一轮只统一了样式骨架。主进程各家的 runtime 各自独立，§3 已明确不在本轮重写。
+
+### F.4 纠正办法（待用户确认）
+
+1. 先补文档再写代码：在本文件增加部件归属表和阶段 4 的逐家清单；之后的实施记录不再往本文件追加日志，改为引用提交号。
+2. 增加一条守卫测试：四家目录下出现与公共件同名的组件即失败。
+3. 补完阶段 1：以 Claude Code 的现有实现为底本，把 Composer 辅助（`/`、`@`）和渠道列表 / 表单提取进 `agentCommon`，公共件的独立测试覆盖 Claude Code / Codex 的全部状态；此时不切换任何一家。
+4. 收口阶段 2：Antigravity 在应用内完成一次真实回复（WorkBuddy 当天已通过），然后打 `1.4.9-wb.5` 交用户做视觉验收，作为对 wb.4 反馈的验收版。
+5. 阶段 4 逐家做：先 Codex（体量小，已用公共历史侧栏），后 Claude Code；每家保留旧实现作为回退边界，真实回归通过后再删。
+6. 开发方式：不使用子代理，按任务开独立会话；真实 Key 的实测只在收尾会话里做。
