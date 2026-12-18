@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { toModelIds, keepModelEntries, groupModelChoices, toModelItems, buildChannelModels, splitChannelModels } from '../packages/agent/src/components/agentCommon/utils/channelFormModel.mjs'
 import { getApiBasePresets } from '../packages/agent/src/components/agentCommon/utils/apiBaseCatalog.mjs'
 import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
+import { antigravityPanelProfile } from '../packages/agent/src/components/antigravity/panelProfile.mjs'
 
 const require = createRequire(import.meta.url)
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
@@ -252,6 +253,56 @@ test('only Antigravity passes the list its CLI session offers to the channel for
     assert.match(messages.fetchedModelsReferenceHint, /参考|reference/i)
     assert.match(messages.fetchedModelsHint, /端点|endpoint/)
   }
+})
+
+/** 渠道管理器里“新建渠道”的初始草稿（cleanProvider 一组 + addProvider）：从源码切片求值，ref 用最简 { value } 替身。 */
+function loadNewChannelDraft(managerSource, { kind = 'antigravity', channelDefaults = {} } = {}) {
+  const start = managerSource.indexOf('function addProvider() {')
+  const end = managerSource.indexOf('function openEdit(', start)
+  assert.ok(start >= 0 && end > start, 'addProvider slice not found in the channel manager')
+  const state = { isNew: { value: false }, editingIndex: { value: -1 }, draft: { value: null }, draftHadApiKey: { value: false }, formVisible: { value: false } }
+  new Function('props', 'cleanProvider', ...Object.keys(state), `${managerSource.slice(start, end)}\naddProvider()`)(
+    { kind, channelDefaults }, loadCleanProvider(managerSource, kind), ...Object.values(state))
+  return state
+}
+
+test('a new Antigravity channel opens with Gemini 4 Carbon as the model and Neon / Hydrogen / 3.8 Flash ticked; WorkBuddy opens blank', () => {
+  // 主会话 2026-12-19 决定（AGY 默认型号查证报告 §4.1）：新渠道一开始就填好默认型号与其他型号，用户仍可改；
+  // gemini-3.1-pro 只是兼容项，不勾选。WorkBuddy 不给初始值，新渠道与原来一样是空白的。
+  const manager = fs.readFileSync(FILES[0], 'utf8')
+  assert.match(manager, /channelDefaults: \{ type: Object, default: \(\) => \(\{\}\) \}/)
+  assert.match(manager, /const defaults = props\.channelDefaults && typeof props\.channelDefaults === 'object' \? props\.channelDefaults : \{\}/)
+  assert.match(manager, /model: String\(defaults\.model \|\| ''\),\s*models: Array\.isArray\(defaults\.models\) \? \[\.\.\.defaults\.models\] : \[\],/)
+
+  const antigravity = loadNewChannelDraft(manager, { kind: 'antigravity', channelDefaults: antigravityPanelProfile.channel.defaults })
+  assert.equal(antigravity.isNew.value, true)
+  assert.equal(antigravity.formVisible.value, true)
+  assert.equal(antigravity.draftHadApiKey.value, false)
+  const draft = antigravity.draft.value
+  assert.equal(draft.model, 'gemini-4-carbon')
+  // 默认模型在前、其他型号在后：原样保存后，渠道的 models 与 settingsConfig.gateway.models 都是这一份
+  const expectedModels = ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash']
+  assert.deepEqual(draft.models, expectedModels)
+  const stored = require('../packages/agent/electron/db/providerStorage/antigravityShape').normalizeAntigravityProviderStorageShape({ provider: draft }).config
+  assert.deepEqual(stored.models, expectedModels)
+  assert.deepEqual(stored.settingsConfig.gateway.models, expectedModels)
+  assert.equal(stored.model, 'gemini-4-carbon')
+  assert.equal(draft.models.includes('gemini-3.1-pro'), false, 'the compatibility model is not ticked')
+  assert.equal(draft.thoughtLevel, '', 'no thought level yet: the main process sends high until the user picks one')
+  assert.equal(draft.url, '', 'the base URL is left to the user (blank means the official endpoint)')
+  for (const field of ['name', 'note', 'key', 'effort']) assert.equal(draft[field], '', `${field} starts empty`)
+  assert.equal(draft.runMode, 'default')
+  assert.equal(draft.noProxy, true)
+  // 给的初始值不被改写：两处用的是同一份清单的内容，不是同一个数组
+  assert.notEqual(draft.models, antigravityPanelProfile.channel.defaults.models)
+
+  // WorkBuddy：不给初始值，新渠道是空白的（与原来一样）
+  const workBuddy = loadNewChannelDraft(manager, { kind: 'codebuddy' })
+  assert.equal(workBuddy.draft.value.model, '')
+  assert.deepEqual(workBuddy.draft.value.models, [])
+  assert.equal(workBuddy.draft.value.permissionMode, 'readonly')
+  assert.doesNotMatch(fs.readFileSync(FILES[1], 'utf8'), /channel-defaults|channelDefaults/)
+  assert.match(fs.readFileSync(FILES[2], 'utf8'), /:channel-defaults="antigravityPanelProfile\.channel\.defaults"/)
 })
 
 test('the channel form shows an explanation instead of effort levels when the caller gives one; only WorkBuddy does', () => {

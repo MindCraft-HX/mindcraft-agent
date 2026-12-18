@@ -91,16 +91,18 @@ test('Antigravity exposes configured/static model, effort, and run-mode choices 
     configured: ['gemini-configured'],
     fallback: antigravityPanelProfile.fallbackModelOptions,
   })
-  assert.deepEqual(models.map(option => option.id), ['gemini-configured', 'gemini-3.1-pro'])
+  assert.deepEqual(models.map(option => option.id), [
+    'gemini-configured', 'gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-pro',
+  ])
 
   const staticModels = resolveComposerOptions({ runtime: [], fallback: antigravityPanelProfile.fallbackModelOptions })
-  assert.deepEqual(staticModels.map(option => option.id), ['gemini-3.1-pro'])
+  assert.deepEqual(staticModels.map(option => option.id), ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-pro'])
   const efforts = resolveComposerOptions({
     runtime: effortRuntime.options,
     configured: ['high'],
     fallback: antigravityPanelProfile.fallbackEffortOptions,
   })
-  assert.deepEqual(efforts.map(option => option.id), ['high', 'low'])
+  assert.deepEqual(efforts.map(option => option.id), ['high', 'low', 'medium'])
   const modes = resolveComposerOptions({ runtime: runModeRuntime.options, fallback: antigravityPanelProfile.runModes })
   assert.deepEqual(modes.map(option => option.id), ['default', 'accept-edits', 'plan'])
 
@@ -108,6 +110,41 @@ test('Antigravity exposes configured/static model, effort, and run-mode choices 
   assert.deepEqual(modelRuntime.options, [])
   assert.deepEqual(effortRuntime.options, [])
   assert.deepEqual(runModeRuntime.options, [])
+})
+
+test('Antigravity defaults to Gemini 4 Carbon with Gemini 4 Neon / Hydrogen and 3.8 Flash beside it, by the base names the CLI session offers', () => {
+  // 主会话 2026-12-19 决定（AGY 默认型号查证报告 §4.1，test-results/agy-models/report.md）：默认型号 gemini-4-carbon；
+  // 其他型号 gemini-4-neon、gemini-4-hydrogen、gemini-3.8-flash；gemini-3.1-pro 只保留为兼容项——不当默认、默认不勾选。
+  // 型号名一律用会话清单里的基名（configOptions.model 认的就是它）。
+  const { hiddenSessionModels, antigravityBaseModelName, ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL } = require('../packages/agent/electron/antigravity/sessionModels')
+  const options = antigravityPanelProfile.fallbackModelOptions
+  const ids = options.map(option => option.id)
+  assert.deepEqual(ids, ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-pro'])
+  assert.deepEqual(options.map(option => option.name), ['Gemini 4 Carbon', 'Gemini 4 Neon', 'Gemini 4 Hydrogen', 'Gemini 3.8 Flash', 'Gemini 3.1 Pro'])
+  assert.deepEqual(options.map(option => option.labelKey), [undefined, undefined, undefined, undefined, undefined], 'the display names are literal, not i18n keys')
+
+  const defaults = antigravityPanelProfile.channel.defaults
+  assert.equal(defaults.model, 'gemini-4-carbon', 'the default model is Gemini 4 Carbon')
+  assert.deepEqual(defaults.models, ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'])
+  assert.equal(defaults.models.includes(defaults.model), false, 'the default model is not listed a second time')
+  assert.equal(defaults.models.includes('gemini-3.1-pro'), false, 'the compatibility model is not ticked by default')
+  assert.deepEqual([defaults.model, ...defaults.models], ids.slice(0, -1), 'a new channel is exactly the static list minus the compatibility model')
+  assert.equal('thoughtLevel' in defaults, false, 'no thought level is stored for a new channel: the main process sends high until the user picks one')
+
+  // 基名：不带档位后缀，主进程“基名-档位”还原后还是它自己
+  for (const id of ids) assert.equal(antigravityBaseModelName(id), id)
+  // 两个已知端点的会话清单里都不隐藏它们（反代隐藏 argon / 3.7-flash / 3.6-flash，官方只隐藏 argon）
+  for (const baseUrl of ['https://api.mindcraft.com.cn/antigravity', '', 'https://generativelanguage.googleapis.com/v1beta']) {
+    const hidden = hiddenSessionModels(baseUrl)
+    for (const id of ids) assert.equal(hidden.includes(id), false, `${id} must stay selectable at ${baseUrl || 'the official endpoint'}`)
+  }
+  assert.deepEqual(hiddenSessionModels('https://api.mindcraft.com.cn/antigravity').filter(id => ids.includes(id)), [])
+
+  // 档位：low / medium / high 五个型号都有（neon、hydrogen 另有 xhigh，按会话清单出）；新会话没存档位时主进程下发的 high 在其中
+  const levels = antigravityPanelProfile.fallbackEffortOptions.map(option => option.id)
+  assert.deepEqual(levels, ['low', 'medium', 'high'])
+  assert.equal(ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL, 'high')
+  assert.equal(levels.includes(ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL), true)
 })
 
 test('the real shell composer never fabricates model choices and explains an empty one instead of hiding the control', () => {

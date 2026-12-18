@@ -68,6 +68,7 @@
           :api="channelApi"
           :model-options="modelOptions"
           :session-models="sessionModels"
+          :channel-defaults="antigravityPanelProfile.channel.defaults"
           :effort-options="effortOptions"
           @changed="handleProviderChanged"
         />

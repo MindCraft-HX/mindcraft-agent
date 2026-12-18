@@ -49,6 +49,7 @@
       :api="api"
       :model-options="normalizedModelOptions"
       :session-models="sessionModels"
+      :channel-defaults="channelDefaults"
       :api-formats="apiFormats"
       :effort-options="normalizedEffortOptions"
       :effort-note="effortNote"
@@ -79,6 +80,11 @@ const props = defineProps({
    * 目前只有 Antigravity 传（CLI 会话实际提供的型号）；不传的调用方行为与原来完全一样。
    */
   sessionModels: { type: Array, default: () => [] },
+  /**
+   * 新渠道的初始值 `{ model, models }`，可选：默认模型与其他模型一开始就填好，用户仍可改。
+   * 不传时新渠道是空白的（与原来一样）。
+   */
+  channelDefaults: { type: Object, default: () => ({}) },
   /**
    * 这一家可选的 API 格式（渠道存的 api 取值），直接透传给表单：非空时表单出现“API 格式”选择、
    * 地址下拉按格式筛选、保存时带上 api。目前只有 WorkBuddy 传；不传时行为与原来完全一样。
@@ -199,8 +205,12 @@ async function persist(providers, { activateIndex = -1 } = {}) {
 function addProvider() {
   isNew.value = true
   editingIndex.value = -1
+  // 调用方给了新渠道的初始值就用它（Antigravity：默认型号与其他型号一开始就填好）
+  const defaults = props.channelDefaults && typeof props.channelDefaults === 'object' ? props.channelDefaults : {}
   draft.value = cleanProvider({
-    name: '', note: '', url: '', key: '', model: '', models: [], effort: '',
+    name: '', note: '', url: '', key: '', effort: '',
+    model: String(defaults.model || ''),
+    models: Array.isArray(defaults.models) ? [...defaults.models] : [],
     ...(props.kind === 'antigravity' ? { runMode: 'default', noProxy: true } : { permissionMode: 'readonly' }),
   })
   draftHadApiKey.value = false

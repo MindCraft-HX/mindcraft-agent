@@ -112,13 +112,28 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     { id: 'plan', labelKey: 'agent.antigravityRunModePlan' },
   ],
   defaultRunMode: 'default',
+  // Suggestions for when the session capabilities are unavailable, and the starting values of a new channel
+  // (AGY default-model verification report §4.1, test-results/agy-models/report.md). Model ids are the base names
+  // the CLI session offers. Default gemini-4-carbon; others gemini-4-neon, gemini-4-hydrogen, gemini-3.8-flash;
+  // gemini-3.1-pro is kept for compatibility only (it is what a fresh session falls back to, at level `low`).
   fallbackModelOptions: [
+    { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+    { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+    { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
     { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro' },
   ],
+  // low / medium / high are offered by all five usable models (neon and hydrogen also have xhigh).
   fallbackEffortOptions: [
     { id: 'low', labelKey: 'settings.reasoningLow' },
+    { id: 'medium', labelKey: 'settings.reasoningMid' },
     { id: 'high', labelKey: 'settings.reasoningHigh' },
   ],
+  // Channel form (settings): what a new channel starts with. The thought level is left empty on purpose — the main
+  // process sends `high` when neither the channel nor the session stores one.
+  channel: {
+    defaults: { model: 'gemini-4-carbon', models: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'] },
+  },
   effort: { source: 'acp-runtime', configOption: 'thought_level', modelsOption: 'availableModels' },
   getEffortRuntime({ tab }) {
     return runtimeSelectors(tab).effort
