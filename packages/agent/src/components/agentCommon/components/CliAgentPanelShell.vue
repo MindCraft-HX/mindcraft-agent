@@ -188,7 +188,7 @@
               <select
                 class="mode-select cli-model-select"
                 :class="{ placeholder: !availableModelOptions.length }"
-                :value="runtimeModelValue"
+                :value="modelSelectValue"
                 :disabled="!availableModelOptions.length"
                 :title="availableModelOptions.length ? $t('agent.model') : modelSelectorPlaceholder"
                 :aria-label="$t('agent.model')"
@@ -215,7 +215,7 @@
                 v-if="profile.effort.source !== 'none'"
                 class="mode-select"
                 :class="{ placeholder: !availableEffortOptions.length }"
-                :value="activeTab?.effort || ''"
+                :value="effortSelectValue"
                 :disabled="!availableEffortOptions.length"
                 :title="availableEffortOptions.length ? $t('agent.thinkingEffort') : effortSelectorPlaceholder"
                 :aria-label="$t('agent.thinkingEffort')"
@@ -228,12 +228,14 @@
               </select>
             </div>
           </div>
+          <!-- 状态区（ui-contract §3.1 / §3.2）：未配置渠道时常驻“未配置 + 去配置”，
+               发送被配置 / 就绪检查拦截后再换成拦截说明。 -->
           <div
-            v-if="activeTab && showSendConfigurationHint"
+            v-if="activeTab && showConfigureEntry"
             class="cli-composer-status"
             role="status"
           >
-            <span>{{ $t('agent.composerConfigureBeforeSend') }}</span>
+            <span>{{ $t(composerStatusKey) }}</span>
             <button type="button" class="cli-composer-settings" @click="openSettings">
               {{ $t('agent.composerOpenSettings') }}
             </button>
@@ -1543,6 +1545,16 @@ const channelConfigured = computed(() => {
 const canProbeCapabilities = computed(() => (
   channelConfigured.value && providerDefaults.value.authMode === 'apiKey'
 ))
+/**
+ * 模型与思考强度的不可选状态（ui-contract §3.2）。共用壳只凭主进程公开的鉴权方式与 Key 存在性判断：
+ * 账号模式一律按未登录（面板拿不到登录态，登录入口在设置页）；API Key 模式没有可用渠道即未配置。
+ */
+const composerAuthState = computed(() => {
+  const defaults = providerDefaults.value
+  if (defaults.authMode === 'account') return 'account'
+  if (defaults.hasApiKey === false) return 'unconfigured'
+  return ''
+})
 function panelCapabilitiesKey(project) {
   return [project?.cwd || '', providerDefaults.value.providerId || '', providerDefaults.value.authMode || ''].join('\u0000')
 }
@@ -1593,8 +1605,10 @@ async function refreshPanelCapabilities() {
 const effortRuntime = computed(() => profile.getEffortRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
 const runtimeEffortOptions = computed(() => resolveEffortOptions(profile, effortRuntime.value))
 const availableEffortOptions = computed(() => resolveComposerOptions({
-  runtime: runtimeEffortOptions.value,
+  // 静态档位不是会话数据：不可选状态下同样不列出（禁止用静态列表冒充）。
+  runtime: composerAuthState.value && profile.effort.source === 'static' ? [] : runtimeEffortOptions.value,
   configured: [providerDefaults.value.thoughtLevel || providerDefaults.value.effort || ''],
+  unavailable: Boolean(composerAuthState.value),
 }))
 const modelRuntime = computed(() => profile.getModelRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
 const availableModelOptions = computed(() => resolveComposerOptions({
@@ -1606,6 +1620,7 @@ const availableModelOptions = computed(() => resolveComposerOptions({
     activeTab.value?.model || '',
     ...(channelConfigured.value && profile.defaultModelOption ? [profile.defaultModelOption] : []),
   ],
+  unavailable: Boolean(composerAuthState.value),
 }))
 function modelForTab(tab) {
   const runtime = profile.getModelRuntime?.({ tab, capabilities: panelCapabilities.value }) || {}
@@ -1615,6 +1630,9 @@ function modelForTab(tab) {
     || ''
 }
 const runtimeModelValue = computed(() => modelForTab(activeTab.value))
+// 没有可选项时选中占位项（value=""）：会话里残留的已选值不在选项里时，下拉不至于显示成空白。
+const modelSelectValue = computed(() => (availableModelOptions.value.length ? runtimeModelValue.value : ''))
+const effortSelectValue = computed(() => (availableEffortOptions.value.length ? (activeTab.value?.effort || '') : ''))
 const runModeRuntime = computed(() => profile.getRunModeRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
 const availableRunModes = computed(() => {
   if (!profile.getRunModeRuntime) return profile.runModes
@@ -1658,19 +1676,24 @@ function setEffort(effort) {
   saveHistory()
 }
 
-// 模型 / 思考强度下拉没有可选项时的占位文案（ui-contract §3.2）。账号模式下面板拿不到登录态
-// （登录入口在设置页），一律按「登录后可选」；API 渠道缺 Key →「未配置」；配置读取失败 →
-// 「加载失败」；能力读取中沿用「加载中…」；其余情况为通用「请选择」。
+// 模型 / 思考强度下拉没有可选项时的占位文案（ui-contract §3.2）：账号模式 →「登录后可选」；
+// API Key 模式没有可用渠道 →「未配置」；配置读取失败 →「加载失败」；能力读取中沿用「加载中…」；
+// 其余情况为通用「请选择」。
 const composerPlaceholderKey = computed(() => {
-  const defaults = providerDefaults.value
-  if (defaults.authMode === 'account') return 'agent.composerLoginToSelect'
-  if (defaults.hasApiKey === false) return 'agent.composerNotConfigured'
+  if (composerAuthState.value === 'account') return 'agent.composerLoginToSelect'
+  if (composerAuthState.value === 'unconfigured') return 'agent.composerNotConfigured'
   if (modelDefaultsLoadFailed.value) return 'agent.composerLoadFailed'
   if (capabilitiesLoading.value) return 'chat.loading'
   return 'agent.composerSelect'
 })
 const modelSelectorPlaceholder = computed(() => t(composerPlaceholderKey.value))
 const effortSelectorPlaceholder = computed(() => t(composerPlaceholderKey.value))
+// 状态区的“去配置”入口（ui-contract §3.2「显示去配置入口和未配置状态」）：未配置渠道时常驻，
+// 不必先发送一次被拦截；发送被配置 / 就绪检查拦截后换成拦截说明。
+const showConfigureEntry = computed(() => composerAuthState.value === 'unconfigured' || showSendConfigurationHint.value)
+const composerStatusKey = computed(() => (
+  showSendConfigurationHint.value ? 'agent.composerConfigureBeforeSend' : 'agent.composerNotConfiguredHint'
+))
 
 // ── 发送 ──
 async function sendMessage(textOverride = null, targetTab = null) {
@@ -2630,7 +2653,7 @@ onUnmounted(() => {
 /* 占位态（未配置 / 登录后可选 / 加载中… / 加载失败 / 请选择）：文字弱化但保持可读 */
 .cli-toolbar .mode-select.placeholder { color: var(--cc-text-dim); }
 .cli-toolbar .mode-select.placeholder:disabled { opacity: 0.75; }
-/* 配置提示行（状态区）：仅在发送被配置 / 就绪检查拦截后出现 */
+/* 配置提示行（状态区）：未配置渠道时常驻；发送被配置 / 就绪检查拦截后也出现 */
 .cc-wrap .cli-composer-status {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 5px 2px 0; color: var(--cc-text-muted); font-size: 11px; line-height: 1.4;

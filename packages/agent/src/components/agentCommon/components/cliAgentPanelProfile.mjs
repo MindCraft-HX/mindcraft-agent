@@ -8,8 +8,12 @@ function normalizeOptions(options = []) {
  * Resolve composer choices without presenting configured/static fallbacks as runtime data.
  * A non-empty runtime list is authoritative. Only an empty runtime list uses the active
  * provider configuration followed by the panel's declared fallback options.
+ *
+ * `unavailable` marks the composer states in which nothing can be chosen yet (no channel
+ * configured, account mode before sign-in): what a session reported itself is still offered,
+ * but configured values and fallbacks never pose as choices (ui-contract 3.2).
  */
-export function resolveComposerOptions({ runtime = [], configured = [], fallback = [] } = {}) {
+export function resolveComposerOptions({ runtime = [], configured = [], fallback = [], unavailable = false } = {}) {
   const append = (target, ids, options, allowEmpty) => {
     for (const raw of options || []) {
       const option = typeof raw === 'string' ? { id: raw } : raw
@@ -24,6 +28,7 @@ export function resolveComposerOptions({ runtime = [], configured = [], fallback
   const runtimeOptions = []
   append(runtimeOptions, new Set(), runtime, false)
   if (runtimeOptions.length) return runtimeOptions
+  if (unavailable) return []
 
   const fallbackOptions = []
   const ids = new Set()

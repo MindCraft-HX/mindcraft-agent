@@ -11,8 +11,9 @@
       :title="item.desc || item.cmd"
       @mousedown.prevent="$emit('apply', item)"
     >
-      <span class="composer-slash-cmd">{{ item.cmd }}<span v-if="item.input" class="composer-slash-input"> {{ item.input }}</span></span>
-      <span class="composer-slash-desc">{{ item.desc }}</span>
+      <!-- 命令名与说明各占一列，超长都用省略号收住、完整文字放在 title 里；两列不会叠在一起。 -->
+      <span class="composer-slash-cmd" :title="item.cmd">{{ item.cmd }}<span v-if="item.input" class="composer-slash-input"> {{ item.input }}</span></span>
+      <span class="composer-slash-desc" :title="item.desc">{{ item.desc }}</span>
     </div>
   </div>
 </template>
@@ -40,13 +41,17 @@ defineEmits(['apply'])
   cursor: pointer; transition: background 0.1s;
 }
 .composer-slash-item:hover, .composer-slash-item.active { background: var(--cc-border); }
+/* 命令列：短命令对齐在同一宽度；长命令最多占行宽的六成，超出用省略号（不换行、不压到说明列上）。 */
 .composer-slash-cmd {
   font-size: 12px; color: var(--cc-primary); font-family: Consolas, monospace;
-  min-width: 80px; white-space: nowrap;
+  flex: 0 1 auto; min-width: 80px; max-width: 60%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .composer-slash-input { color: var(--cc-text-dim); }
+/* 说明列：占满剩余宽度，可以收缩到小于文字宽度，省略号才会生效（flex 项默认的 min-width:auto 不会）。 */
 .composer-slash-desc {
   font-size: 11px; color: var(--cc-text-dim);
+  flex: 1 1 0; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 </style>

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import { EventEmitter } from 'node:events'
+import { computed, ref } from 'vue'
 
 import {
   HIDDEN_SLASH_COMMANDS,
@@ -15,6 +16,7 @@ import {
   slashQuery,
   toRelativeFilePaths,
 } from '../packages/agent/src/components/agentCommon/utils/composerAssist.mjs'
+import { resolveComposerOptions, resolveEffortOptions } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
 import { useComposerAssist } from '../packages/agent/src/components/agentCommon/composables/useComposerAssist.js'
 import { antigravityPanelProfile } from '../packages/agent/src/components/antigravity/panelProfile.mjs'
 import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
@@ -427,5 +429,237 @@ test('shared shell: @ and / match the Claude Code / Codex toolbar; the / button 
     `${AGENT_COMMON}/composables/useComposerAssist.js`,
   ]) {
     assert.doesNotMatch(read(file), /['"`]\/(?:compact|clear|model|help|goal|plan|review)['"`]/, file)
+  }
+})
+
+// ── 输入框辅助的三个缺陷（2026-12-18，wb.5 实测截图）──
+
+const SLASH_POPUP = `${AGENT_COMMON}/components/ComposerSlashPopup.vue`
+const PANEL_SOURCES = [
+  'packages/agent/src/components/claudeCode/index.vue',
+  'packages/agent/src/components/codeX/index.vue',
+]
+const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+
+function compileVue(file, id) {
+  const source = read(file)
+  const { descriptor, errors } = parse(source, { filename: file })
+  assert.deepEqual(errors, [])
+  const script = compileScript(descriptor, { id })
+  const template = compileTemplate({
+    source: descriptor.template.content,
+    filename: file,
+    id,
+    compilerOptions: { bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(template.errors, [])
+  return { source, template: descriptor.template.content }
+}
+
+/** 某个选择器自己的 CSS 声明块（`.x {` 到第一个 `}`）。 */
+function cssBlock(source, selector) {
+  const start = source.indexOf(`\n${selector} {`)
+  assert.ok(start >= 0, `${selector} keeps its own CSS block`)
+  return source.slice(start, source.indexOf('}', start))
+}
+
+test('shared `/` popup: a long command name is cut with an ellipsis in its own column and keeps its full name in title', () => {
+  const { source, template } = compileVue(SLASH_POPUP, 'composer-slash-popup')
+  // 两个列各有自己的 title：被省略的命令名与说明都能看全；行上的 title（说明或命令名）不变。
+  assert.match(template, /<span class="composer-slash-cmd" :title="item\.cmd">/)
+  assert.match(template, /<span class="composer-slash-desc" :title="item\.desc">/)
+  assert.match(template, /:title="item\.desc \|\| item\.cmd"/)
+
+  const cmd = cssBlock(source, '.composer-slash-cmd')
+  const desc = cssBlock(source, '.composer-slash-desc')
+  // 命令列：有最大宽度，占不满整行；不换行，超出用省略号。此前是 min-width:80px 加 nowrap：flex 项
+  // 被压到 80px，文字却溢出到说明列上。短命令仍共用同一个说明列起点。
+  assert.match(cmd, /max-width:\s*\d+%/)
+  assert.match(cmd, /flex:\s*0 1 auto/)
+  assert.match(cmd, /min-width:\s*80px/)
+  assert.match(cmd, /overflow:\s*hidden/)
+  assert.match(cmd, /text-overflow:\s*ellipsis/)
+  assert.match(cmd, /white-space:\s*nowrap/)
+  // 说明列：占满剩余宽度，并允许收缩到小于自身文字（flex 项默认的 min-width:auto 会让省略号失效）。
+  assert.match(desc, /flex:\s*1 1 0/)
+  assert.match(desc, /min-width:\s*0/)
+  assert.match(desc, /overflow:\s*hidden/)
+  assert.match(desc, /text-overflow:\s*ellipsis/)
+  assert.match(desc, /white-space:\s*nowrap/)
+})
+
+/** 取出某家面板自己的 applyMention，在最小的输入框替身上执行，返回插入后的文本与光标。 */
+function panelApplyMention(file) {
+  const source = read(file)
+  const start = source.indexOf('function applyMention(item) {')
+  const end = source.indexOf('\nfunction ', start + 1)
+  assert.ok(start >= 0 && end > start, `${file} keeps applyMention inspectable`)
+  const inputEl = {
+    value: {
+      _pos: 0,
+      get selectionStart() { return this._pos },
+      setSelectionRange(from) { this._pos = from },
+    },
+  }
+  const inputText = { value: '' }
+  const applyMention = new Function(
+    'inputText', 'inputEl', 'nextTick', 'focusChatInput', 'textareaAutosize',
+    'refreshMentionSuggestions', 'clearMentionSuggestions',
+    `${source.slice(start, end)}\nreturn applyMention;`,
+  )(inputText, inputEl, fn => fn(), () => {}, { resizeNow() {} }, () => {}, () => {})
+  return (text, caret, item) => {
+    inputText.value = text
+    inputEl.value._pos = caret
+    applyMention(item)
+    return { text: inputText.value, caret: inputEl.value.selectionStart }
+  }
+}
+
+test('shared `@` insertion is identical to Claude Code and Codex: a file reference gets no trailing space, a folder drills in', () => {
+  // wb.5 实测看到“@notes/probe-word.txt这个文件…”。Claude Code / Codex 的 applyMention 同样不补空格，
+  // ui-contract §3.3 写的也是“选中后插入 @相对路径”（`/` 命令那一行才带尾随空格）。
+  // 三家插入结果必须一致（§1.1）；要给文件引用补空格，应三家一起改并同步契约。
+  const panels = PANEL_SOURCES.map(file => [file, panelApplyMention(file)])
+  const cases = [
+    ['@not', 4, 'notes/probe-word.txt'],
+    ['看 @not 这个文件', 6, 'notes/probe-word.txt'],
+    ['@sr', 3, 'src/'],
+  ]
+  for (const [text, caret, item] of cases) {
+    const shared = applyMentionAtCaret(text, caret, item)
+    for (const [file, applyMention] of panels) {
+      const own = applyMention(text, caret, item)
+      assert.equal(own.text, shared.text, `${file} must insert the same text as the shared shell`)
+      assert.equal(own.caret, shared.caret, `${file} must leave the caret at the same place`)
+    }
+  }
+  const file = applyMentionAtCaret('@not', 4, 'notes/probe-word.txt')
+  assert.equal(file.text, '@notes/probe-word.txt')
+  assert.equal(file.text.slice(0, file.caret), file.text, 'the caret sits right after the path; nothing is appended')
+  assert.equal(applyMentionAtCaret('看 @not 这个文件', 6, 'notes/probe-word.txt').text, '看 @notes/probe-word.txt 这个文件')
+})
+
+/** 共用壳输入区这一段的派生状态（与 cli-agent-composer-fallback.test.mjs 取同一段源码，这里多取几个状态量）。 */
+function shellComposerState(profile, { defaults = {}, loadFailed = false, tab = {}, rejected = false } = {}) {
+  const source = read(SHELL)
+  const start = source.indexOf('const panelCapabilities = ref(null)')
+  const end = source.indexOf('async function sendMessage(', start)
+  assert.ok(start >= 0 && end > start, 'composer option declarations must remain inspectable')
+  const state = new Function(
+    'profile', 'activeTab', 'providerDefaults', 'defaultModel', 'modelDefaultsLoadFailed',
+    'computed', 'ref', 'resolveEffortOptions', 'resolveComposerOptions', 't',
+    `${source.slice(start, end)}\nreturn {
+      composerAuthState, availableModelOptions, availableEffortOptions,
+      modelSelectorPlaceholder, effortSelectorPlaceholder, modelSelectValue, effortSelectValue,
+      showConfigureEntry, composerStatusKey, showSendConfigurationHint,
+    };`,
+  )(
+    profile, ref(tab), ref(defaults), ref(defaults.model || ''), ref(loadFailed),
+    computed, ref, resolveEffortOptions, resolveComposerOptions, key => key,
+  )
+  state.showSendConfigurationHint.value = rejected
+  return state
+}
+
+test('shared shell: without a usable API Key channel, model and reasoning effort say "not configured" and the configure entry is always there', () => {
+  for (const profile of [antigravityPanelProfile, codeBuddyPanelProfile]) {
+    // 渠道删掉之后会话里还留着以前的默认值：它们不再冒充可选项，静态档位也一样（ui-contract §3.2 第一行）。
+    const state = shellComposerState(profile, {
+      defaults: { authMode: 'apiKey', hasApiKey: false, model: 'old-model', modelOptions: ['old-model'], thoughtLevel: 'high', effort: 'high' },
+      tab: { model: 'old-model', effort: 'high' },
+    })
+    assert.equal(state.composerAuthState.value, 'unconfigured')
+    assert.deepEqual(state.availableModelOptions.value, [])
+    assert.deepEqual(state.availableEffortOptions.value, [])
+    assert.equal(state.modelSelectorPlaceholder.value, 'agent.composerNotConfigured')
+    assert.equal(state.effortSelectorPlaceholder.value, 'agent.composerNotConfigured')
+    assert.equal(state.modelSelectValue.value, '', 'the placeholder option is the selected one')
+    assert.equal(state.effortSelectValue.value, '', 'a stale tab value must not leave the select blank')
+    assert.equal(state.showConfigureEntry.value, true, 'the entry is there before any send is rejected')
+    assert.equal(state.composerStatusKey.value, 'agent.composerNotConfiguredHint')
+  }
+  // 发送被拦截后换成拦截说明，入口不变。
+  const rejected = shellComposerState(codeBuddyPanelProfile, { defaults: { authMode: 'apiKey', hasApiKey: false }, rejected: true })
+  assert.equal(rejected.showConfigureEntry.value, true)
+  assert.equal(rejected.composerStatusKey.value, 'agent.composerConfigureBeforeSend')
+})
+
+test('shared shell: account mode keeps model and reasoning effort at "sign in to select"; WorkBuddy no longer lists its static levels', () => {
+  for (const profile of [antigravityPanelProfile, codeBuddyPanelProfile]) {
+    // ui-contract §3.2 第二行：模型与思考强度显示“登录后可选”，禁止用静态列表冒充。
+    const state = shellComposerState(profile, {
+      defaults: { authMode: 'account', hasApiKey: false, model: 'account-pref', thoughtLevel: 'high', effort: 'high' },
+      tab: { model: '', effort: 'high' },
+    })
+    assert.equal(state.composerAuthState.value, 'account')
+    assert.deepEqual(state.availableModelOptions.value, [])
+    assert.deepEqual(state.availableEffortOptions.value, [], `${profile.title}: a static list must not pose as runtime levels`)
+    assert.equal(state.modelSelectorPlaceholder.value, 'agent.composerLoginToSelect')
+    assert.equal(state.effortSelectorPlaceholder.value, 'agent.composerLoginToSelect')
+    assert.equal(state.modelSelectValue.value, '')
+    assert.equal(state.effortSelectValue.value, '')
+  }
+  // 会话自己报告过的运行时数据仍然可选：账号模式下已经发过一轮的会话带着 ACP 能力。
+  const session = shellComposerState(antigravityPanelProfile, {
+    defaults: { authMode: 'account' },
+    tab: {
+      model: 'gemini-live',
+      _sessionCapabilities: {
+        // 仿 session/new 的返回：当前值、可选项与「基名-档位」清单（与 applyAcpRuntimeCapabilities 存进会话的结构一致）。
+        models: {
+          currentModelId: 'gemini-live-low',
+          availableModels: [{ modelId: 'gemini-live-low' }, { modelId: 'gemini-live-high' }],
+        },
+        configOptions: [
+          { id: 'model', currentValue: 'gemini-live', options: [{ value: 'gemini-live' }] },
+          { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] },
+        ],
+      },
+    },
+  })
+  assert.equal(session.composerAuthState.value, 'account')
+  assert.deepEqual(session.availableModelOptions.value.map(option => option.id), ['gemini-live'])
+  assert.deepEqual(session.availableEffortOptions.value.map(option => option.id), ['low', 'high'])
+})
+
+test('shared shell: a configured channel and a failed configuration load keep what they offered before', () => {
+  const configured = shellComposerState(antigravityPanelProfile, {
+    defaults: { authMode: 'apiKey', hasApiKey: true, model: 'gemini-configured', thoughtLevel: 'high' },
+  })
+  assert.equal(configured.composerAuthState.value, '')
+  assert.deepEqual(configured.availableModelOptions.value.map(option => option.id), ['gemini-configured'])
+  assert.deepEqual(configured.availableEffortOptions.value.map(option => option.id), ['high'])
+  assert.equal(configured.showConfigureEntry.value, false)
+
+  // WorkBuddy 配置读取失败：静态档位与运行模式照常可选（既有行为）。
+  const failed = shellComposerState(codeBuddyPanelProfile, { loadFailed: true })
+  assert.equal(failed.modelSelectorPlaceholder.value, 'agent.composerLoadFailed')
+  assert.ok(failed.availableEffortOptions.value.length > 0)
+  assert.equal(failed.showConfigureEntry.value, false)
+})
+
+test('resolveComposerOptions: an unavailable composer offers session data only', () => {
+  assert.deepEqual(resolveComposerOptions({ configured: ['configured-model'], fallback: [{ id: '' }], unavailable: true }), [])
+  assert.deepEqual(
+    resolveComposerOptions({ runtime: ['session-model'], configured: ['configured-model'], unavailable: true }).map(option => option.id),
+    ['session-model'],
+  )
+})
+
+test('shared shell template: the configure entry, its copy and the select values follow the composer state', () => {
+  const shell = read(SHELL)
+  assert.match(shell, /v-if="activeTab && showConfigureEntry"/)
+  assert.match(shell, /\{\{ \$t\(composerStatusKey\) \}\}/)
+  assert.match(shell, /<button type="button" class="cli-composer-settings" @click="openSettings">/)
+  assert.match(shell, /:value="modelSelectValue"/)
+  assert.match(shell, /:value="effortSelectValue"/)
+  for (const locale of ['zh-CN', 'en']) {
+    const dict = JSON.parse(read(`src/locales/${locale}.json`))
+    for (const key of [
+      'composerNotConfiguredHint', 'composerConfigureBeforeSend', 'composerOpenSettings',
+      'composerNotConfigured', 'composerLoginToSelect',
+    ]) {
+      assert.ok(dict.agent[key], `${locale}: agent.${key}`)
+    }
   }
 })
