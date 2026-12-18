@@ -952,3 +952,80 @@ test('C6: the production entry wires the codebuddy runtime conf into the system 
   assert.match(agentSrc, /SET_API_CONFIG, async \(_, payload = \{\}\) => \{\s*return writeCodebuddyRequestRuntime\(payload\);\s*\}\)/);
   assert.match(agentSrc, /\n\s+writeCodebuddyRequestRuntime,\s*\n\s+buildCodebuddyAgentDonePayload,/);
 });
+
+// ---------------------------------------------------------------------------
+// 主进程加闸的完整性口径（docs/codehub/migration-plan.md 附录 I.5 第 2 条、附录 B）：
+// 有 Key 而基址不可用的渠道，主进程拒绝启动（codebuddy/cliTransport.js 的启动闸），
+// 所以在导出预览里也算不完整。判据与启动闸是同一个函数。
+// ---------------------------------------------------------------------------
+
+function codebuddyImportExportHook() {
+  return require('../packages/agent/electron/providers').getProvider('codebuddy').importExport;
+}
+
+test('isIncomplete: a channel with a key but no usable base URL is incomplete', () => {
+  const hook = codebuddyImportExportHook();
+  assert.equal(hook.isIncomplete({ key: FAKE_KEY, url: '' }), true, '有 Key 没地址');
+  assert.equal(hook.isIncomplete({ key: FAKE_KEY }), true, '没有 url 字段');
+  assert.equal(hook.isIncomplete({ key: FAKE_KEY, url: '   ' }), true, '只有空白');
+  assert.equal(hook.isIncomplete({ key: FAKE_KEY, url: 'gateway.example/v1' }), true, '缺协议，不是合法的 http / https 地址');
+  assert.equal(hook.isIncomplete({ key: FAKE_KEY, url: 'ftp://gateway.example/v1' }), true);
+  assert.equal(hook.isIncomplete({ key: FAKE_KEY, url: 'https://gateway.example/v1' }), false);
+  assert.equal(hook.isIncomplete({ key: FAKE_KEY, url: 'http://127.0.0.1:8080/v1' }), false);
+});
+
+test('isIncomplete: the previous rule is unchanged — nothing at all is incomplete, a URL without a key is not', () => {
+  const hook = codebuddyImportExportHook();
+  assert.equal(hook.isIncomplete({ key: '', url: '' }), true);
+  assert.equal(hook.isIncomplete({}), true);
+  assert.equal(hook.isIncomplete({ key: '', url: 'https://example.invalid' }), false);
+});
+
+test('isIncomplete: same predicate as the launch gate, and it reads the address out of CC Switch shapes', () => {
+  const { isUsableApiBaseUrl } = require('../packages/agent/electron/codebuddy/cliTransport');
+  const hook = codebuddyImportExportHook();
+  // 地址直接挂在 settingsConfig 上（导入的行落库前可以是这种形态）
+  assert.equal(hook.isIncomplete({ key: FAKE_KEY, settingsConfig: { url: 'https://direct.example/v1' } }), false);
+  assert.equal(hook.isIncomplete({ key: FAKE_KEY, settingsConfig: { apiKey: FAKE_KEY } }), true);
+  // 逐模型带地址的 CodeBuddy 形态：以选中模型的地址为准
+  const perModel = { model: 'm2', models: [{ id: 'm1', url: 'https://m1.example/v1' }, { id: 'm2', url: '' }] };
+  assert.equal(hook.isIncomplete(perModel), true);
+  assert.equal(hook.isIncomplete({ ...perModel, model: 'm1' }), false);
+  for (const provider of [{ key: 'k', url: '' }, { key: 'k', url: 'https://gateway.example/v1' }, { key: '', url: '' }]) {
+    assert.equal(hook.isIncomplete(provider), !isUsableApiBaseUrl(provider.url));
+  }
+});
+
+test('export preview lists the key-without-URL runtime channel as incomplete', async () => {
+  const db = await createFreshDb();
+  try {
+    // 库里没有行、运行时有 Key 没地址：预览用它合成一行（readProviderPayload 的 runtime 回落）
+    const runtime = { apiKey: FAKE_KEY, baseUrl: '', model: 'GLM-5.3', permissionMode: 'auto' };
+    const { handlers } = createSystemIpc({ db, runtime });
+    const preview = await handlers[CORE_CHANNELS.CONFIG_EXPORT_PREVIEW]();
+    assert.equal(preview.ok, true);
+    assert.equal(preview.codebuddyCount, 1);
+    assert.equal(preview.incompleteCount, 1);
+    assert.deepEqual(preview.incompleteNames, ['WorkBuddy']);
+    assert.equal(JSON.stringify(preview).includes(FAKE_KEY), false, '预览不带回密钥');
+  } finally {
+    db.close();
+  }
+});
+
+test('export preview does not list a complete channel or a keyless runtime as incomplete', async () => {
+  for (const runtime of [
+    { apiKey: FAKE_KEY, baseUrl: 'https://gateway.example/v1', model: 'm', permissionMode: 'readonly' },
+    { apiKey: '', baseUrl: '', model: 'account-model', permissionMode: 'readonly' },
+  ]) {
+    const db = await createFreshDb();
+    try {
+      const { handlers } = createSystemIpc({ db, runtime });
+      const preview = await handlers[CORE_CHANNELS.CONFIG_EXPORT_PREVIEW]();
+      assert.equal(preview.ok, true);
+      assert.equal(preview.incompleteCount, 0, `baseUrl=${JSON.stringify(runtime.baseUrl)}`);
+    } finally {
+      db.close();
+    }
+  }
+});

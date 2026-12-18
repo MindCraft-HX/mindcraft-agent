@@ -17,6 +17,42 @@ const PERMISSION_MODES = Object.freeze({
   READONLY: 'readonly',
 });
 
+/**
+ * API Key 模式下可以放心使用的基址：带主机名的 http / https 地址。
+ *
+ * CLI 没有 CODEBUDDY_BASE_URL 时会把请求发到 CodeBuddy 官方网关（https://www.codebuddy.ai/v2），
+ * 所以对启动来说“基址为空”和“基址不是合法地址”是一回事：Key 都不能交给 CLI
+ * （docs/codehub/migration-plan.md 附录 I.5 第 2 条、附录 B“主进程加闸”）。
+ */
+function isUsableApiBaseUrl(baseUrl) {
+  const text = String(baseUrl ?? '').trim();
+  if (!text) return false;
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch (_) {
+    return false;
+  }
+  return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+}
+
+const API_BASE_URL_REQUIRED_MESSAGE = 'CodeBuddy CLI not started: the channel has an API key but no valid http(s) API base URL, '
+  + 'so the key was not passed to the CLI. Without a base URL the CLI sends requests to the CodeBuddy official gateway '
+  + '(https://www.codebuddy.ai/v2). Fill in the channel\'s API base URL in Settings, or switch to account mode.';
+
+/**
+ * 启动闸：Key 非空而基址不可用时，返回一个带 code / reason 的错误；其余情况返回 null。
+ *
+ * 账号模式下 agent 传进来的 Key 是空串，不会落到这里。错误文本是固定字面量——不带 Key，也不回显基址。
+ */
+function apiConnectionLaunchError({ apiKey, baseUrl } = {}) {
+  if (!String(apiKey ?? '').trim() || isUsableApiBaseUrl(baseUrl)) return null;
+  const error = new Error(API_BASE_URL_REQUIRED_MESSAGE);
+  error.code = 'CODEBUDDY_BASE_URL_REQUIRED';
+  error.reason = String(baseUrl ?? '').trim() ? 'base_url_invalid' : 'base_url_missing';
+  return error;
+}
+
 function buildCodebuddyCliArgs({
   threadId = '',
   model = '',
@@ -91,6 +127,9 @@ class CodebuddyCliClient extends StreamJsonCliClient {
       abortExitGraceMs,
       threadFactory: (client, id, options) => new CodebuddyCliThread(client, id, options),
       prepareInput({ input, threadId, threadOptions, client }) {
+        // 启动闸放在构造环境变量之前：拒绝的时候还没有 spawn，Key 不出主进程。
+        const blocked = apiConnectionLaunchError({ apiKey: client.apiKey, baseUrl: client.baseUrl });
+        if (blocked) throw blocked;
         const blocks = toContentBlocks(input);
         const hasImages = blocks.some(block => block.type === 'image');
         const stdinPayload = hasImages
@@ -149,5 +188,7 @@ module.exports = {
   isWindowsCommandShim,
   terminateOwnedChild,
   describeSpawnFailure,
+  isUsableApiBaseUrl,
+  apiConnectionLaunchError,
   PERMISSION_MODES,
 };

@@ -11,6 +11,8 @@ const {
   buildCodebuddyCliArgs,
   toContentBlocks,
   terminateOwnedChild,
+  isUsableApiBaseUrl,
+  apiConnectionLaunchError,
   PERMISSION_MODES,
 } = require('../packages/agent/electron/codebuddy/cliTransport')
 
@@ -175,6 +177,7 @@ test('TR8: crash error text never carries the channel API key / credential shape
   const client = new CodebuddyCliClient({
     executablePath: 'codebuddy',
     apiKey: KEY,
+    baseUrl: 'https://api.example.com/v1', // 启动闸要求 Key 与基址成对出现（附录 I.5）
     env: {},
     spawnImpl() { return child },
     platform: 'linux',
@@ -207,6 +210,7 @@ test('TR8: a non-JSON stdout line never carries the API key', async () => {
   const client = new CodebuddyCliClient({
     executablePath: 'codebuddy',
     apiKey: KEY,
+    baseUrl: 'https://api.example.com/v1', // 启动闸要求 Key 与基址成对出现（附录 I.5）
     env: {},
     spawnImpl() { return child },
     platform: 'linux',
@@ -668,4 +672,144 @@ test('stdin EPIPE after the CLI exits early is absorbed (no uncaught exception)'
   } finally {
     process.removeListener('uncaughtException', onUncaught)
   }
+})
+
+// ---------------------------------------------------------------------------
+// 主进程加闸（docs/codehub/migration-plan.md 附录 I.5 第 2 条、附录 B）：Key 在、地址空时，
+// CLI 没有 CODEBUDDY_BASE_URL 会把请求发到 CodeBuddy 官方网关 https://www.codebuddy.ai/v2，
+// Key 就跟着出去。transport 在构造环境变量之前拒绝：不 spawn、不注入 Key。
+// 凭据全部是占位字符串；spawn 全部是桩，不启动任何真实进程。
+// ---------------------------------------------------------------------------
+
+const GATE_KEY = 'placeholder-gate-key-5d3c9a7e1b'
+
+function gatedClient(overrides = {}) {
+  const spawned = []
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy',
+    apiKey: GATE_KEY,
+    env: { PATH: 'preserved' },
+    spawnImpl(command, args, options) {
+      spawned.push({ command, args, options })
+      return makeFakeChild()
+    },
+    platform: 'linux',
+    ...overrides,
+  })
+  return { client, spawned }
+}
+
+/** 把流消费到结束：流拒绝时拿到错误，正常结束拿到 null。 */
+async function drain(events) {
+  try {
+    for await (const _event of events) { /* 只关心流怎么结束 */ }
+    return null
+  } catch (error) {
+    return error
+  }
+}
+
+test('启动闸：Key 非空而基址为空时拒绝启动——不 spawn、不注入 Key、错误信息里不含 Key', async () => {
+  const { client, spawned } = gatedClient()
+  // 新会话和续聊走的是同一个 prepareInput，两条都要挡住
+  for (const thread of [client.startThread(), client.resumeThread('sess-existing')]) {
+    const error = await drain((await thread.runStreamed('hello')).events)
+    assert.ok(error, '流必须拒绝')
+    assert.equal(error.code, 'CODEBUDDY_BASE_URL_REQUIRED')
+    assert.equal(error.reason, 'base_url_missing')
+    assert.match(error.message, /API key but no valid http\(s\) API base URL/)
+    assert.match(error.message, /Fill in the channel's API base URL in Settings, or switch to account mode\.$/, '告诉用户怎么办')
+    assert.doesNotMatch(error.message, /placeholder-gate-key/, '错误信息不带 Key')
+    assert.doesNotMatch(`${error.stack}${JSON.stringify(error)}`, /placeholder-gate-key/, '堆栈和可枚举属性里也没有')
+    assert.equal(thread.child, null)
+  }
+  assert.deepEqual(spawned, [], '没有启动 CLI：Key 没有交给任何子进程')
+})
+
+test('启动闸：基址不是合法的 http / https 地址时同样拒绝，不 spawn', async () => {
+  // 专属标记：错误文本里出现它，就说明回显了用户填的基址
+  const URL_MARKER = 'placeholder-base-url-marker'
+  const invalid = [
+    `${URL_MARKER}.invalid/v1`, // 缺协议
+    `${URL_MARKER}:443/v1`, // 被解析成 scheme，不是 http / https
+    `ftp://${URL_MARKER}.invalid/v1`,
+    'http://[::1',
+    'not a url',
+    '   ',
+  ]
+  for (const baseUrl of invalid) {
+    const { client, spawned } = gatedClient({ baseUrl })
+    const error = await drain((await client.startThread().runStreamed('hello')).events)
+    assert.ok(error, `should reject ${JSON.stringify(baseUrl)}`)
+    assert.equal(error.code, 'CODEBUDDY_BASE_URL_REQUIRED')
+    assert.equal(error.reason, baseUrl.trim() ? 'base_url_invalid' : 'base_url_missing')
+    assert.doesNotMatch(error.message, /placeholder-gate-key/)
+    assert.equal(error.message.includes(URL_MARKER), false, '不回显基址')
+    assert.deepEqual(spawned, [], `not spawned for ${JSON.stringify(baseUrl)}`)
+  }
+})
+
+test('启动闸：Key 与合法基址都在时照常启动，两个环境变量照旧注入', async () => {
+  const child = makeFakeChild()
+  let spawned = null
+  const { client } = gatedClient({
+    baseUrl: 'https://gateway.example/v1',
+    spawnImpl(command, args, options) {
+      spawned = { command, args, options }
+      return child
+    },
+  })
+  const seen = []
+  const consume = (async () => {
+    for await (const event of (await client.startThread().runStreamed('hello')).events) seen.push(event)
+  })()
+  await waitFor(() => spawned !== null)
+  assert.equal(spawned.options.env.CODEBUDDY_API_KEY, GATE_KEY)
+  assert.equal(spawned.options.env.CODEBUDDY_BASE_URL, 'https://gateway.example/v1')
+  child.stdout.end('{"type":"result","subtype":"success","is_error":false}\n')
+  child.emit('exit', 0, null)
+  await consume
+  assert.deepEqual(seen.map(event => event.type), ['result'])
+})
+
+test('启动闸：账号模式（agent 传空 Key）不受影响，空基址也照常启动', async () => {
+  const child = makeFakeChild()
+  let spawned = null
+  const client = new CodebuddyCliClient({
+    executablePath: 'codebuddy', apiKey: '', baseUrl: '',
+    env: {},
+    spawnImpl(command, args, options) {
+      spawned = { command, args, options }
+      return child
+    },
+    platform: 'linux',
+  })
+  const consume = (async () => {
+    for await (const _event of (await client.startThread().runStreamed('hello')).events) { /* 跑到结束 */ }
+  })()
+  await waitFor(() => spawned !== null)
+  assert.equal('CODEBUDDY_API_KEY' in spawned.options.env, false, '账号模式不注入 Key')
+  child.stdout.end('{"type":"result","subtype":"success","is_error":false}\n')
+  child.emit('exit', 0, null)
+  await consume
+})
+
+test('isUsableApiBaseUrl：只认带主机名的 http / https 地址', () => {
+  assert.equal(isUsableApiBaseUrl('https://gateway.example/v1'), true)
+  assert.equal(isUsableApiBaseUrl('http://127.0.0.1:8080/v1'), true)
+  assert.equal(isUsableApiBaseUrl('https://[::1]:8443/v1'), true)
+  assert.equal(isUsableApiBaseUrl('  https://gateway.example/v1  '), true, '首尾空白不算问题')
+  for (const bad of ['', '   ', null, undefined, 42, {}, 'placeholder-base-url-marker.invalid/v1', 'placeholder-base-url-marker:443/v1', 'ftp://gateway.example/v1', 'not a url']) {
+    assert.equal(isUsableApiBaseUrl(bad), false, `should reject ${JSON.stringify(bad) ?? String(bad)}`)
+  }
+})
+
+test('apiConnectionLaunchError：没有 Key 时不拦；错误对象不带 Key，也不回显基址', () => {
+  assert.equal(apiConnectionLaunchError(), null)
+  assert.equal(apiConnectionLaunchError({ apiKey: '', baseUrl: '' }), null)
+  assert.equal(apiConnectionLaunchError({ apiKey: '   ', baseUrl: '' }), null, '只有空白的 Key 等同没有')
+  const error = apiConnectionLaunchError({ apiKey: GATE_KEY, baseUrl: 'not a url' })
+  assert.equal(error.reason, 'base_url_invalid')
+  assert.equal(`${error.message} ${error.code} ${error.reason}`.includes(GATE_KEY), false)
+  assert.equal(error.message.includes('not a url'), false, '不回显基址')
 })

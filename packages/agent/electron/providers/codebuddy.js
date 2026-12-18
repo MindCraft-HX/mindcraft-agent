@@ -143,7 +143,15 @@ module.exports = registerProvider({
         note: '',
       }
     },
-    isIncomplete: (provider) => !provider.key && !provider.url,
+    // 与启动闸同一判据（codebuddy/cliTransport.js 的 isUsableApiBaseUrl）：有 Key 而基址为空、或基址
+    // 不是合法的 http / https 地址的渠道不能用——主进程会拒绝启动，所以算不完整
+    // （docs/codehub/migration-plan.md 附录 I.5 第 2 条、附录 B“主进程加闸”）。
+    isIncomplete: (provider) => {
+      const { readCodebuddyConnection } = require('../db/providerStorage/codebuddyShape')
+      const { isUsableApiBaseUrl } = require('../codebuddy/cliTransport')
+      const url = readCodebuddyConnection(provider).url || String(provider.url || '').trim()
+      return !isUsableApiBaseUrl(url)
+    },
     providerHasSecrets: (provider) => Boolean(
       require('../db/providerStorage/codebuddyShape').readCodebuddyConnection(provider).key,
     ),
