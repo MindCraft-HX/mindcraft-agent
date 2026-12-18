@@ -7,6 +7,7 @@ const { getFullEnv } = require('../shared/shellPathHelper')
 const { maskSecret } = require('../shared/secretMask')
 const { filterAcpSessionsByCwd } = require('./historyReader')
 const { setEnvironmentKey } = require('../shared/envCredentials')
+const { filterSessionCapabilities, filterSessionUpdate } = require('./sessionModels')
 
 const OAUTH_STDERR_PATTERN = /Authentication required|Please visit the URL/i
 
@@ -134,7 +135,8 @@ class AntigravityAcpTransport extends EventEmitter {
           this.availableCommands = Array.isArray(update.availableCommands) ? update.availableCommands : []
           this.emit('availableCommands', this.availableCommands)
         }
-        this.emit('sessionUpdate', event)
+        // 会话推上来的配置选项先按渠道的端点过滤再往外交付（见 sessionModels.js）：渲染端只认这一份清单。
+        this.emit('sessionUpdate', filterSessionUpdate(event, this.runtime.baseUrl))
       })
       this.client.connection?.on?.('close', info => this.emit('transportClose', info))
       this.initialized = await Promise.race([
@@ -212,8 +214,9 @@ class AntigravityAcpTransport extends EventEmitter {
     })
   }
 
+  /** 交给调用方（渲染端）的会话能力：型号清单已按这个渠道的端点过滤，存着的值不动。 */
   getCapabilities() {
-    return {
+    return filterSessionCapabilities({
       protocolVersion: this.initialized?.protocolVersion ?? null,
       agentInfo: this.initialized?.agentInfo || null,
       agentCapabilities: this.initialized?.agentCapabilities || null,
@@ -221,7 +224,7 @@ class AntigravityAcpTransport extends EventEmitter {
       availableCommands: this.availableCommands || [],
       sessionId: this.sessionId,
       ...(this.client?.getSessionState(this.sessionId) || {}),
-    }
+    }, this.runtime.baseUrl)
   }
 
   #offered(options, value) {
@@ -239,8 +242,12 @@ class AntigravityAcpTransport extends EventEmitter {
    * `{ tolerant: true }`（聊天回合）：会话不提供的项跳过并沿用会话当前值，返回值的 `ignored` 里列出
    * `{ field, requested, used }`，由调用方给出可见提示；会话提供的项照常下发。
    * 两种模式都只认会话自己报告的清单，不补充、不改写任何值。
+   *
+   * `defaultThoughtLevel`：没有指定档位（渠道和会话都没存）时显式下发的默认值。新会话 CLI 默认
+   * gemini-3.1-pro · low，只换型号会停在 low（AGY 默认型号查证报告 §4.2）。它只在新型号提供这个档位时下发；
+   * 不提供就沿用会话当前值，也不进 `ignored`——它不是用户的选择，不需要“未生效”的提示。
    */
-  async applySelections({ model = '', thoughtLevel = '', runMode = '' } = {}, { tolerant = false } = {}) {
+  async applySelections({ model = '', thoughtLevel = '', runMode = '', defaultThoughtLevel = '' } = {}, { tolerant = false } = {}) {
     if (!this.sessionId) throw agyError('ACP session has not been created', 'AGY_SESSION_REQUIRED')
     const ignored = []
     const accept = (field, label, options, value, current) => {
@@ -272,6 +279,14 @@ class AntigravityAcpTransport extends EventEmitter {
       const thought = state.configOptions?.find(option => option.id === 'thought_level')
       if (accept('thoughtLevel', 'thought level', thought?.options, thoughtLevel, thought?.currentValue)) {
         const result = await this.client.setConfigOption({ sessionId: this.sessionId, configId: 'thought_level', value: thoughtLevel })
+        if (Array.isArray(result?.configOptions)) state.configOptions = result.configOptions
+      }
+    } else if (defaultThoughtLevel) {
+      // 上面换过型号后，这里的档位清单已经是新型号的
+      state = this.client.getSessionState(this.sessionId) || state
+      const thought = state.configOptions?.find(option => option.id === 'thought_level')
+      if (this.#offered(thought?.options, defaultThoughtLevel)) {
+        const result = await this.client.setConfigOption({ sessionId: this.sessionId, configId: 'thought_level', value: defaultThoughtLevel })
         if (Array.isArray(result?.configOptions)) state.configOptions = result.configOptions
       }
     }

@@ -33,6 +33,7 @@ const {
 const { createAntigravityPanelStateStore } = require('./antigravity/panelState')
 const { ANTIGRAVITY_CHANNELS } = require('./antigravity/channels')
 const { defaultAntigravityRuntimeConfig } = require('./antigravity/runtimeConfig')
+const { ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL } = require('./antigravity/sessionModels')
 const { maskSecret } = require('./antigravity/secretMask')
 const { fetchAntigravityLatestVersion, installAntigravityCli } = require('./antigravity/release')
 const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers')
@@ -297,6 +298,10 @@ function createAntigravityAgent({
         model: run.model,
         thoughtLevel: run.thoughtLevel,
         runMode: run.runMode,
+        // 渠道和会话都没存档位时显式下发 high：新会话 CLI 默认 gemini-3.1-pro · low，只换型号会停在 low
+        // （AGY 默认型号查证报告 §4.2）。用户自己选过的档位在上面已经填进 run.thoughtLevel，优先于它。
+        // 只对 API Key 渠道：账号登录的目录由 CLI 和账号决定，不在这里给默认值。
+        defaultThoughtLevel: prepared.runtime.source === 'account' ? '' : ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL,
       }, { tolerant: true })
       run.model = capabilities.configOptions?.find(option => option.id === 'model')?.currentValue
         || capabilities.models?.currentModelId

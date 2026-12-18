@@ -192,6 +192,53 @@ test('agent: a selection the session does not offer no longer blocks the turn; a
   await h.agent.resetAntigravityRuntime()
 })
 
+test('agent: an API Key channel without a stored thought level gets an explicit default (high); a chosen level wins; account mode gets none', async () => {
+  // 新会话 CLI 默认 gemini-3.1-pro · low，只换型号会停在 low（AGY 默认型号查证报告 §4.2 第 2 条）。
+  const { ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL } = require('../packages/agent/electron/antigravity/sessionModels')
+  assert.equal(ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL, 'high')
+  const run = async (h, sessionId, payload) => {
+    const accepted = await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId, cwd: process.cwd(), prompt: 'hello', model: 'gemini-4-carbon', permissionPolicy: 'callback', ...payload,
+    })
+    assert.equal(accepted.accepted, true)
+    const done = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, sessionId)
+    assert.equal(done.payload.reason, 'completed')
+    return h.manager.get(sessionId).selections[0]
+  }
+
+  // 渠道、会话都没存档位：只换型号，档位显式下发 high
+  const implicit = harness()
+  implicit.agent.setupAntigravityHandlers({ ipcMain })
+  const first = await run(implicit, 'antigravity-session-default-level')
+  assert.equal(first.model, 'gemini-4-carbon')
+  assert.equal(first.thoughtLevel, '')
+  assert.equal(first.defaultThoughtLevel, 'high')
+  await implicit.agent.resetAntigravityRuntime()
+
+  // 会话里用户自己选过：用用户的
+  const chosen = harness()
+  chosen.agent.setupAntigravityHandlers({ ipcMain })
+  const second = await run(chosen, 'antigravity-session-chosen-level', { thoughtLevel: 'low' })
+  assert.equal(second.thoughtLevel, 'low')
+  await chosen.agent.resetAntigravityRuntime()
+
+  // 渠道里存了档位：用渠道的
+  const stored = harness({ runtime: { thoughtLevel: 'low' } })
+  stored.agent.setupAntigravityHandlers({ ipcMain })
+  const third = await run(stored, 'antigravity-session-stored-level')
+  assert.equal(third.thoughtLevel, 'low')
+  assert.equal(third.defaultThoughtLevel, 'high', 'the default is passed along but only applies when no level is set')
+  await stored.agent.resetAntigravityRuntime()
+
+  // 账号登录：目录由 CLI 和账号决定，不给默认值
+  const account = harness({ authMode: 'account' })
+  account.agent.setupAntigravityHandlers({ ipcMain })
+  const fourth = await run(account, 'antigravity-session-account')
+  assert.equal(fourth.thoughtLevel, '')
+  assert.equal(fourth.defaultThoughtLevel, '')
+  await account.agent.resetAntigravityRuntime()
+})
+
 test('agent: default callback permission is answered through IPC; cancel resolves the same run', async () => {
   const h = harness()
   h.agent.setupAntigravityHandlers({ ipcMain })

@@ -9,6 +9,14 @@ const {
   buildAntigravityAcpEnv,
   publicTransportError,
 } = require('../packages/agent/electron/antigravity/acpTransport')
+const {
+  ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL,
+  antigravityBaseModelName,
+  antigravityEndpointKind,
+  filterSessionCapabilities,
+  filterSessionUpdate,
+  hiddenSessionModels,
+} = require('../packages/agent/electron/antigravity/sessionModels')
 
 function fakeSession() {
   return {
@@ -202,6 +210,111 @@ test('transport: a chat turn tolerates selections the session does not offer and
   assert.deepEqual(applied.ignored, [])
 })
 
+/** CLI 1.5.31 API Key 模式下 session/new 的型号部分（AGY 默认型号查证报告 §1.1）：8 个基名、25 个“基名-档位”。 */
+function geminiSession() {
+  const entries = (base, levels) => levels.map(level => ({ modelId: `${base}-${level}` }))
+  const models = ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.1-pro']
+  return {
+    sessionId: '33333333-3333-4333-8333-333333333333',
+    models: {
+      currentModelId: 'gemini-3.1-pro-low',
+      availableModels: [
+        ...entries('gemini-4-neon', ['high', 'xhigh', 'medium', 'low']), ...entries('gemini-4-carbon', ['high', 'medium', 'low']),
+        ...entries('gemini-4-hydrogen', ['high', 'xhigh', 'medium', 'low']), ...entries('gemini-4-argon', ['high', 'medium', 'low']),
+        ...entries('gemini-3.8-flash', ['high', 'medium', 'low']), ...entries('gemini-3.7-flash', ['high', 'medium', 'low']),
+        ...entries('gemini-3.6-flash', ['high', 'medium', 'low']), ...entries('gemini-3.1-pro', ['high', 'low']),
+      ],
+    },
+    modes: { currentModeId: 'default', availableModes: [{ id: 'default' }] },
+    configOptions: [
+      { id: 'model', currentValue: 'gemini-3.1-pro', options: models.map(value => ({ value, name: value })) },
+      { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] },
+    ],
+  }
+}
+
+const offeredModels = capabilities => capabilities.configOptions.find(option => option.id === 'model').options.map(option => option.value)
+
+test('transport: without a chosen thought level a default is sent only when the new model offers it; a chosen level always wins', async () => {
+  const callsOf = (client, configId) => client.calls.filter(call => call[0] === 'config' && call[1].configId === configId).map(call => call[1].value)
+  // 没给默认值：行为与原来一样，不动档位
+  const plain = createFakeClient()
+  const plainTransport = transportWith(plain)
+  await plainTransport.start({ cwd: '/workspace', readiness: { ready: true } })
+  assert.deepEqual((await plainTransport.applySelections({ model: 'model-b' }, { tolerant: true })).ignored, [])
+  assert.deepEqual(callsOf(plain, 'thought_level'), [])
+
+  // 给了默认值、会话提供：换型号之后下发（新会话 CLI 默认 gemini-3.1-pro · low，只换型号会停在 low）
+  const defaulted = createFakeClient()
+  const defaultedTransport = transportWith(defaulted)
+  await defaultedTransport.start({ cwd: '/workspace', readiness: { ready: true } })
+  const result = await defaultedTransport.applySelections({ model: 'model-b', defaultThoughtLevel: 'low' }, { tolerant: true })
+  assert.deepEqual(callsOf(defaulted, 'model'), ['model-b'])
+  assert.deepEqual(callsOf(defaulted, 'thought_level'), ['low'])
+  assert.deepEqual(result.ignored, [])
+  assert.deepEqual(defaulted.calls.filter(call => call[0] === 'config').map(call => call[1].configId), ['model', 'thought_level'], 'the model is set first, the level is validated against the new model')
+
+  // 给了默认值、新型号不提供：不下发，也不进 ignored（不是用户的选择，不出“未生效”提示）
+  const unoffered = createFakeClient()
+  const unofferedTransport = transportWith(unoffered)
+  await unofferedTransport.start({ cwd: '/workspace', readiness: { ready: true } })
+  const skipped = await unofferedTransport.applySelections({ model: 'model-a', defaultThoughtLevel: 'hardcoded-max' }, { tolerant: true })
+  assert.deepEqual(callsOf(unoffered, 'thought_level'), [])
+  assert.deepEqual(skipped.ignored, [])
+  // 严格模式也不会因为这个默认值而失败
+  const strict = await unofferedTransport.applySelections({ model: 'model-a', defaultThoughtLevel: 'hardcoded-max' })
+  assert.deepEqual(callsOf(unoffered, 'thought_level'), [])
+  assert.deepEqual(strict.ignored, [])
+
+  // 用户自己选过：用用户的，默认值不参与
+  const chosen = createFakeClient()
+  const chosenTransport = transportWith(chosen)
+  await chosenTransport.start({ cwd: '/workspace', readiness: { ready: true } })
+  await chosenTransport.applySelections({ model: 'model-b', thoughtLevel: 'future-ultra', defaultThoughtLevel: 'low' }, { tolerant: true })
+  assert.deepEqual(callsOf(chosen, 'thought_level'), ['future-ultra'])
+})
+
+test('transport: the model list handed to the renderer is filtered by the channel endpoint; stored values are still applied', async () => {
+  // MindCraft 反代：argon / 3.7-flash / 3.6-flash 请求 400，CLI 却当成普通助手消息返回——只从清单里隐藏
+  const relay = createFakeClient()
+  relay.state = geminiSession()
+  const relayTransport = transportWith(relay, { runtime: { authMode: 'apiKey', apiKey: 'secret', baseUrl: 'https://api.mindcraft.com.cn/antigravity' } })
+  const updates = []
+  relayTransport.on('sessionUpdate', event => updates.push(event))
+  await relayTransport.start({ cwd: '/workspace', readiness: { ready: true } })
+  assert.deepEqual(offeredModels(relayTransport.getCapabilities()), ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-pro'])
+  assert.equal(relayTransport.getCapabilities().models.availableModels.length, 16)
+  // 会话推上来的配置选项同样过滤后才离开 transport
+  relay.emit('sessionUpdate', { sessionId: relay.state.sessionId, update: { sessionUpdate: 'config_options_update', configOptions: geminiSession().configOptions } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(offeredModels({ configOptions: updates.at(-1).update.configOptions }), ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-pro'])
+  // 已经在用被隐藏型号的旧渠道：存的值照旧下发（CLI 认这些名字），只是清单里不列
+  const kept = await relayTransport.applySelections({ model: 'gemini-4-argon' })
+  assert.ok(relay.calls.some(call => call[0] === 'config' && call[1].configId === 'model' && call[1].value === 'gemini-4-argon'))
+  assert.deepEqual(offeredModels(kept).includes('gemini-4-argon'), false)
+  // 会话报告的当前值（哪怕是清单里不列的型号）原样带出去，不被过滤改写
+  relay.state.configOptions[0].currentValue = 'gemini-4-argon'
+  assert.equal(relayTransport.getCapabilities().configOptions.find(option => option.id === 'model').currentValue, 'gemini-4-argon')
+
+  // Gemini 官方（含基址留空）：只不列 argon
+  for (const baseUrl of ['', 'https://generativelanguage.googleapis.com']) {
+    const official = createFakeClient()
+    official.state = geminiSession()
+    const officialTransport = transportWith(official, { runtime: { authMode: 'apiKey', apiKey: 'secret', baseUrl } })
+    await officialTransport.start({ cwd: '/workspace', readiness: { ready: true } })
+    assert.deepEqual(offeredModels(officialTransport.getCapabilities()), ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.1-pro'], String(baseUrl))
+    assert.equal(officialTransport.getCapabilities().models.availableModels.length, 22)
+  }
+
+  // 其他自定义端点：不过滤
+  const custom = createFakeClient()
+  custom.state = geminiSession()
+  const customTransport = transportWith(custom, { runtime: { authMode: 'apiKey', apiKey: 'secret', baseUrl: 'http://127.0.0.1:9000/antigravity' } })
+  await customTransport.start({ cwd: '/workspace', readiness: { ready: true } })
+  assert.equal(offeredModels(customTransport.getCapabilities()).length, 8)
+  assert.equal(customTransport.getCapabilities().models.availableModels.length, 25)
+})
+
 test('transport: default, accept-edits and plan pass through verbatim without auto or write-policy fabrication', async () => {
   const client = createFakeClient()
   const transport = transportWith(client)
@@ -262,4 +375,124 @@ test('transport: cancel returns cancelled and close/list paths are bounded by sh
   assert.deepEqual(listed.map(row => row.sessionId), ['a'])
   await transport.close()
   assert.ok(client.calls.some(call => call[0] === 'close'))
+})
+
+// ---------------------------------------------------------------------------
+// 会话型号清单按端点过滤、默认档位（antigravity/sessionModels.js）
+// ---------------------------------------------------------------------------
+
+const GEMINI4 = ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.1-pro']
+
+/** CLI 1.5.31 在 API Key 模式下 session/new 的形状（AGY 默认型号查证报告 §1.1）。 */
+function sessionCapabilities() {
+  const entries = (base, levels) => levels.map(level => ({ modelId: `${base}-${level}` }))
+  return {
+    sessionId: 'session-1',
+    models: {
+      currentModelId: 'gemini-3.1-pro-low',
+      availableModels: [
+        ...entries('gemini-4-neon', ['high', 'xhigh', 'medium', 'low']),
+        ...entries('gemini-4-carbon', ['high', 'medium', 'low']),
+        ...entries('gemini-4-hydrogen', ['high', 'xhigh', 'medium', 'low']),
+        ...entries('gemini-4-argon', ['high', 'medium', 'low']),
+        ...entries('gemini-3.8-flash', ['high', 'medium', 'low']),
+        ...entries('gemini-3.7-flash', ['high', 'medium', 'low']),
+        ...entries('gemini-3.6-flash', ['high', 'medium', 'low']),
+        ...entries('gemini-3.1-pro', ['high', 'low']),
+      ],
+    },
+    modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'plan' }] },
+    configOptions: [
+      { id: 'model', currentValue: 'gemini-3.1-pro', options: GEMINI4.map(value => ({ value, name: value })) },
+      { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] },
+      { id: 'mode', currentValue: 'default', options: [{ id: 'default' }, { id: 'plan' }] },
+    ],
+  }
+}
+
+const modelValues = capabilities => capabilities.configOptions.find(option => option.id === 'model').options.map(option => option.value)
+const availableIds = capabilities => capabilities.models.availableModels.map(item => item.modelId)
+
+test('session models: the endpoint kind follows the channel base URL (relay / official / custom)', () => {
+  for (const url of ['https://api.mindcraft.com.cn/antigravity', 'https://api.mindcraft.com.cn/antigravity/', 'https://api.mindcraft.com.cn/antigravity/v1beta', ' https://API.MINDCRAFT.COM.CN/antigravity ']) {
+    assert.equal(antigravityEndpointKind(url), 'relay', url)
+  }
+  // 基址留空 = Google 官方端点（表单说明：“只填 Google API Key 时可留空”）
+  for (const url of ['', '   ', null, undefined, 'https://generativelanguage.googleapis.com', 'https://generativelanguage.googleapis.com/v1beta']) {
+    assert.equal(antigravityEndpointKind(url), 'official', String(url))
+  }
+  // 其他自定义端点不过滤：本机转发层、别的网关、同一个域名下的别的路径、解析不了的文本
+  for (const url of ['http://127.0.0.1:9000/antigravity', 'https://gateway.example/antigravity', 'https://api.mindcraft.com.cn/other', 'https://api.mindcraft.com.cn', 'ftp://api.mindcraft.com.cn/antigravity', 'not a url']) {
+    assert.equal(antigravityEndpointKind(url), 'custom', url)
+  }
+})
+
+test('session models: the relay hides argon / 3.7-flash / 3.6-flash, the official endpoint hides argon only, custom endpoints hide nothing', () => {
+  assert.deepEqual(hiddenSessionModels('https://api.mindcraft.com.cn/antigravity'), ['gemini-4-argon', 'gemini-3.7-flash', 'gemini-3.6-flash'])
+  assert.deepEqual(hiddenSessionModels(''), ['gemini-4-argon'])
+  assert.deepEqual(hiddenSessionModels('https://generativelanguage.googleapis.com'), ['gemini-4-argon'])
+  assert.deepEqual(hiddenSessionModels('http://127.0.0.1:9000/antigravity'), [])
+  // 默认档位：五个可用型号都有 high
+  assert.equal(ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL, 'high')
+})
+
+test('session models: filtering removes the models from both lists of the capabilities and leaves every stored value alone', () => {
+  const relay = filterSessionCapabilities(sessionCapabilities(), 'https://api.mindcraft.com.cn/antigravity')
+  assert.deepEqual(modelValues(relay), ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-pro'])
+  assert.equal(availableIds(relay).some(id => /argon|3\.7-flash|3\.6-flash/.test(id)), false)
+  assert.equal(availableIds(relay).length, 16, '25 个“基名-档位”去掉三族的 9 个')
+  // 存着的值不动：当前型号、当前档位、其它选项原样
+  assert.equal(relay.configOptions.find(option => option.id === 'model').currentValue, 'gemini-3.1-pro')
+  assert.equal(relay.models.currentModelId, 'gemini-3.1-pro-low')
+  assert.deepEqual(relay.configOptions.find(option => option.id === 'thought_level'), { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] })
+  assert.deepEqual(relay.configOptions.find(option => option.id === 'mode').options.map(option => option.id), ['default', 'plan'])
+
+  const official = filterSessionCapabilities(sessionCapabilities(), '')
+  assert.deepEqual(modelValues(official), GEMINI4.filter(id => id !== 'gemini-4-argon'))
+  assert.equal(availableIds(official).length, 22)
+
+  const custom = filterSessionCapabilities(sessionCapabilities(), 'http://127.0.0.1:9000/antigravity')
+  assert.deepEqual(modelValues(custom), GEMINI4)
+  assert.equal(availableIds(custom).length, 25)
+
+  // 会话当前正用着被隐藏的型号：清单里不列，当前值照旧带出去（旧渠道存的值不动）
+  const usingArgon = sessionCapabilities()
+  usingArgon.configOptions[0].currentValue = 'gemini-4-argon'
+  usingArgon.models.currentModelId = 'gemini-4-argon-high'
+  const relayCurrent = filterSessionCapabilities(usingArgon, 'https://api.mindcraft.com.cn/antigravity')
+  assert.equal(modelValues(relayCurrent).includes('gemini-4-argon'), false)
+  assert.equal(relayCurrent.configOptions[0].currentValue, 'gemini-4-argon')
+  assert.equal(relayCurrent.models.currentModelId, 'gemini-4-argon-high')
+})
+
+test('session models: filtering tolerates other capability shapes and returns the same object when there is nothing to hide', () => {
+  const original = sessionCapabilities()
+  assert.equal(filterSessionCapabilities(original, 'http://127.0.0.1:9000/antigravity'), original, 'nothing hidden: the same object')
+  assert.equal(filterSessionCapabilities(null, ''), null)
+  assert.deepEqual(filterSessionCapabilities({}, ''), {})
+  // 只返回 availableModels 的旧形态运行时：也按基名过滤
+  const legacy = { models: { currentModelId: 'gemini-4-argon-high', availableModels: [{ modelId: 'gemini-4-argon-high' }, { modelId: 'gemini-4-carbon-low' }] } }
+  assert.deepEqual(filterSessionCapabilities(legacy, '').models.availableModels, [{ modelId: 'gemini-4-carbon-low' }])
+  // 清单里的条目是基名：带后缀的 id 不在隐藏之列
+  assert.deepEqual(filterSessionCapabilities({ configOptions: [{ id: 'model', options: [{ value: 'gemini-4-argon-high' }] }] }, '').configOptions[0].options, [{ value: 'gemini-4-argon-high' }])
+})
+
+test('session models: base name strips an effort suffix, preferring the levels the session itself reports', () => {
+  assert.equal(antigravityBaseModelName('gemini-4-carbon-high', ['low', 'high']), 'gemini-4-carbon')
+  assert.equal(antigravityBaseModelName('gemini-4-carbon-xhigh', ['low', 'high']), 'gemini-4-carbon', 'falls back to the built-in level words')
+  assert.equal(antigravityBaseModelName('gemini-4-carbon', ['low', 'high']), 'gemini-4-carbon')
+  assert.equal(antigravityBaseModelName('gemini-3.1-pro-preview', ['low', 'high']), 'gemini-3.1-pro-preview')
+  assert.equal(antigravityBaseModelName('', []), '')
+})
+
+test('session models: config_options updates pushed by the session are filtered before they leave the transport', () => {
+  const configOptions = sessionCapabilities().configOptions
+  const update = { sessionId: 'session-1', update: { sessionUpdate: 'config_options_update', configOptions } }
+  const relay = filterSessionUpdate(update, 'https://api.mindcraft.com.cn/antigravity')
+  assert.deepEqual(modelValues({ configOptions: relay.update.configOptions }), ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-pro'])
+  assert.equal(update.update.configOptions[0].options.length, 8, 'the original event is not mutated')
+  assert.equal(filterSessionUpdate(update, 'http://127.0.0.1:9000/antigravity'), update, 'nothing hidden: the same event')
+  const chunk = { sessionId: 'session-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' } } }
+  assert.equal(filterSessionUpdate(chunk, ''), chunk)
+  assert.equal(filterSessionUpdate(null, ''), null)
 })
