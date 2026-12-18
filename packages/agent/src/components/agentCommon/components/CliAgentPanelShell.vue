@@ -1243,7 +1243,8 @@ function selectDir(project) {
 
 function openSettings() {
   if (embedded) {
-    openSharedSettings?.()
+    // 从哪一家的输入框点进来，就打开哪一家的设置页（设置页的标签键与 profile.agentKey 相同）。
+    openSharedSettings?.(profile.agentKey)
   } else {
     apiSettingRef.value?.openSettings?.()
   }

@@ -56,6 +56,82 @@ test('shared settings notifies every registered provider after activation', () =
   assert.match(panel, /removeEventListener\('mindcraft-provider-activated', onMindCraftProviderActivated\)/)
 })
 
+test('shared settings opens on the requested provider tab; without an argument the current tab is kept', () => {
+  // 回归（2026-12-18 真机，regression-report 第 6 节第 1 条）：从 Antigravity / WorkBuddy 输入框点
+  // 「去配置」，设置框落在 Claude Code 标签页。现在 open() 接受可选的标签页键；不传时行为不变。
+  const source = fs.readFileSync(
+    new URL('../packages/agent/src/components/codeHub/SharedSettings.vue', import.meta.url),
+    'utf8',
+  )
+  const start = source.indexOf('function open(tabKey')
+  const end = source.indexOf('\n}', start)
+  assert.ok(start >= 0 && end > start, 'open must remain inspectable')
+  const fnSource = source.slice(start, end + 2)
+  const TABS = ['claudeCode', 'codex', 'antigravity', 'codeBuddy', 'shortcuts', 'system', 'import']
+  const build = new Function(
+    'tabs', 'active', 'visible', 'nextTick', 'loadCurrentTab',
+    `${fnSource}\nreturn open;`,
+  )
+  for (const [initial, requested, expected] of [
+    ['claudeCode', 'antigravity', 'antigravity'],
+    ['claudeCode', 'codeBuddy', 'codeBuddy'],
+    ['codex', 'codex', 'codex'],
+    ['codeBuddy', 'claudeCode', 'claudeCode'],
+    ['codex', undefined, 'codex'],
+    ['codex', '', 'codex'],
+    ['codex', 'no-such-tab', 'codex'],
+  ]) {
+    const active = { value: initial }
+    const visible = { value: false }
+    const loaded = []
+    const open = build(
+      { value: TABS.map(key => ({ key })) }, active, visible,
+      fn => fn(),
+      () => loaded.push(active.value),
+    )
+    open(requested)
+    assert.equal(active.value, expected, `from ${initial} with ${JSON.stringify(requested)}`)
+    assert.equal(visible.value, true)
+    assert.deepEqual(loaded, [expected], 'the requested tab is loaded once the overlay is visible')
+  }
+
+  // codeHub 透传参数；共用壳传 profile.agentKey（与设置页的标签键相同）。
+  const codeHub = fs.readFileSync(
+    new URL('../packages/agent/src/components/codeHub/index.vue', import.meta.url),
+    'utf8',
+  )
+  assert.match(codeHub, /function openSharedSettings\(tabKey\) \{\r?\n(?:[^\n]*\r?\n){0,2}  sharedSettingsRef\.value\?\.open\(tabKey\)\r?\n\}/)
+
+  const shell = fs.readFileSync(CODEBUDDY_PANEL_URL, 'utf8')
+  const shellStart = shell.indexOf('function openSettings() {')
+  const shellEnd = shell.indexOf('\n}', shellStart)
+  assert.ok(shellStart >= 0 && shellEnd > shellStart, 'openSettings must remain inspectable')
+  const body = shell.slice(shellStart, shellEnd + 2)
+  assert.match(body, /openSharedSettings\?\.\(profile\.agentKey\)/)
+  assert.doesNotMatch(body, /'claudeCode'|'codex'/, 'the tab comes from the profile, never a literal')
+  assert.match(body, /apiSettingRef\.value\?\.openSettings\?\.\(\)/, 'the non-embedded panel keeps its own entry')
+  for (const [file, agentKey] of [
+    ['antigravity/panelProfile.mjs', 'antigravity'],
+    ['codeBuddy/panelProfile.mjs', 'codeBuddy'],
+  ]) {
+    const profile = fs.readFileSync(
+      new URL(`../packages/agent/src/components/${file}`, import.meta.url),
+      'utf8',
+    )
+    assert.match(profile, new RegExp(`agentKey: '${agentKey}'`))
+    assert.ok(AGENT_DEFINITIONS.some(agent => agent.key === agentKey), `${agentKey} is a settings tab`)
+  }
+
+  // Claude Code / Codex 的现有调用不传参数：保持原来的当前页。
+  for (const file of ['claudeCode/index.vue', 'codeX/index.vue']) {
+    const panel = fs.readFileSync(
+      new URL(`../packages/agent/src/components/${file}`, import.meta.url),
+      'utf8',
+    )
+    assert.match(panel, /openSharedSettings\?\.\(\)/, file)
+  }
+})
+
 test('embedded Claude panel consumes shared provider activation notifications', () => {
   const source = fs.readFileSync(
     new URL('../packages/agent/src/components/claudeCode/index.vue', import.meta.url),

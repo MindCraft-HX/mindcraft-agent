@@ -770,8 +770,9 @@ function ctxCloseAll() {
   }
 }
 
-function openSharedSettings() {
-  sharedSettingsRef.value?.open()
+function openSharedSettings(tabKey) {
+  // tabKey 可选：透传给设置框，直接落到某一页（例如从某家输入框的“去配置”进来）；不传时与原来完全一样。
+  sharedSettingsRef.value?.open(tabKey)
 }
 
 provide('codehubEmbedded', true)

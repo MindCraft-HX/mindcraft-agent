@@ -84,7 +84,10 @@ const tabs = computed(() => {
 
 const activeTab = computed(() => tabs.value.find(t => t.key === active.value) || null)
 
-function open() {
+function open(tabKey = '') {
+  // 可选的标签页：从某一家输入框的“去配置”进来时直接落到那一页。不传、或没有这一页时，
+  // 保持原来的当前页（Claude Code / Codex 现有的调用不传参数）。
+  if (tabKey && tabs.value.some(t => t.key === tabKey)) active.value = tabKey
   visible.value = true
   nextTick(() => loadCurrentTab())
 }

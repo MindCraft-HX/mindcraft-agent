@@ -58,9 +58,10 @@ test('P3-1: embedded 下只有共享设置那一个设置页实例——登录�
   const wrapper = readRepo('packages/agent/src/components/codeBuddy/index.vue')
   assert.match(wrapper, /:settings-component="APISetting"/)
 
-  // 非嵌入形态：面板自己的实例负责，照旧直接 emit
+  // 非嵌入形态：面板自己的实例负责，照旧直接 emit。嵌入形态仍只走共享设置这一个实例，
+  // 只是多传一个标签页键——从哪一家的输入框点进来就落到哪一家的设置页（2026-12-18 回归第 6 节第 1 条）。
   const open = slice(panel, 'function openSettings() {', FUNCTION_END)
-  assert.match(open, /if \(embedded\) \{\s+openSharedSettings\?\.\(\)\s+\} else \{\s+apiSettingRef\.value\?\.openSettings\?\.\(\)/)
+  assert.match(open, /if \(embedded\) \{\s+(?:\/\/[^\n]*\n\s+)?openSharedSettings\?\.\([^)\n]*\)\s+\} else \{\s+apiSettingRef\.value\?\.openSettings\?\.\(\)/)
 
   // 嵌入形态的唯一路径：共享设置 → window 事件 → 同一个处理函数
   const via = slice(panel, 'function onMindCraftProviderActivated(event) {', FUNCTION_END)
