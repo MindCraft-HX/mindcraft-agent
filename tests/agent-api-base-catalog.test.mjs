@@ -51,12 +51,12 @@ test('API Base catalog: every preset carries complete, well-formed fields', () =
 
 test('API Base catalog: a url stops where the CLI takes over', () => {
   // 各家 CLI 自己拼的协议路径不能出现在预设里：claude 拼 /v1/messages，codex 拼 /responses 或 /chat/completions，
-  // antigravity 拼 /v1beta/…，codebuddy 拼 /chat/completions。
+  // antigravity 拼 /v1beta/…，codebuddy 拼 /chat/completions 或 /responses。
   const cliOwnsTheTail = {
     claude: /\/(v1|messages)$/,
     codex: /\/(responses|chat\/completions)$/,
     antigravity: /\/(v1beta|models)$/,
-    codebuddy: /\/(chat\/completions|models)$/,
+    codebuddy: /\/(chat\/completions|responses|models)$/,
   }
   for (const agentType of AGENT_TYPES) {
     for (const item of getApiBasePresets(agentType)) assert.doesNotMatch(item.url, cliOwnsTheTail[agentType], item.id)
@@ -75,8 +75,8 @@ test('API Base catalog: the protocol is explicit wherever the CLI has a choice',
   for (const item of getApiBasePresets('codex')) {
     assert.equal(item.apiFormat, responses.includes(item.id) ? 'responses' : 'chat', item.id)
   }
-  // WorkBuddy 目前只确认 OpenAI Chat Completions；协议查证有了结果再按这个字段筛选、增补。
-  for (const item of getApiBasePresets('codebuddy')) assert.equal(item.apiFormat, 'chat', item.id)
+  // WorkBuddy 两种格式都有：chat（OpenAI Chat Completions）和 responses（OpenAI Responses），每条显式写。
+  for (const item of getApiBasePresets('codebuddy')) assert.ok(API_FORMATS.includes(item.apiFormat), `${item.id} 必须显式写 apiFormat`)
   // Claude Code 只说 Anthropic Messages，Antigravity 只说 Gemini 原生，不写协议字段。
   for (const agentType of ['claude', 'antigravity']) {
     for (const item of getApiBasePresets(agentType)) assert.ok(!('apiFormat' in item), `${agentType}/${item.id} 只有一种协议`)
@@ -142,7 +142,7 @@ test('API Base catalog: Codex presets are base_urls, MindCraft first', () => {
 })
 
 test('API Base catalog: Antigravity and WorkBuddy presets are bases the CLI completes itself', () => {
-  // 两家的地址都是基址：Antigravity 由 CLI 拼 /v1beta，WorkBuddy 由 CLI 拼 /chat/completions。
+  // 两家的地址都是基址：Antigravity 由 CLI 拼 /v1beta，WorkBuddy 由 CLI 拼 /chat/completions 或 /responses。
   const antigravity = getApiBasePresets('antigravity')
   assert.deepEqual(antigravity.map(item => item.id), ['mindcraft-antigravity', 'gemini'])
   assert.equal(antigravity[0].url, 'https://api.mindcraft.com.cn/antigravity')
@@ -155,6 +155,11 @@ test('API Base catalog: Antigravity and WorkBuddy presets are bases the CLI comp
     'bailian-token-plan-codebuddy', 'volcengine-codebuddy', 'volcengine-coding-plan-codebuddy',
     'volcengine-agent-plan-codebuddy', 'qianfan-codebuddy', 'tencent-coding-plan-codebuddy', 'stepfun-step-plan-codebuddy',
     'openai-codebuddy', 'openrouter-codebuddy', 'therouter-codebuddy', 'mindcraft-api-codebuddy',
+    'glm-responses-codebuddy', 'deepseek-responses-codebuddy', 'kimi-responses-codebuddy',
+    'kimi-coding-plan-responses-codebuddy', 'minimax-responses-codebuddy', 'bailian-responses-codebuddy',
+    'bailian-token-plan-responses-codebuddy', 'volcengine-responses-codebuddy', 'volcengine-coding-plan-responses-codebuddy',
+    'volcengine-agent-plan-responses-codebuddy', 'qianfan-responses-codebuddy', 'stepfun-step-plan-responses-codebuddy',
+    'openai-responses-codebuddy', 'openrouter-responses-codebuddy', 'therouter-responses-codebuddy',
   ])
   assert.deepEqual(codebuddy[0], {
     id: 'glm-coding-plan-codebuddy', agentType: 'codebuddy', label: 'GLM CodingPlan',
@@ -163,15 +168,76 @@ test('API Base catalog: Antigravity and WorkBuddy presets are bases the CLI comp
   })
   // 智谱通用 API 的 Chat 端点，与 Coding Plan 的编程端点是两个地址。
   assert.equal(pick('codebuddy', 'glm-codebuddy').url, 'https://open.bigmodel.cn/api/paas/v4')
+  // 前 20 条是 Chat（原有清单，顺序不变），后 15 条是 Responses。
+  assert.deepEqual(codebuddy.slice(0, 20).map(item => item.apiFormat), Array(20).fill('chat'))
+  assert.deepEqual(codebuddy.slice(20).map(item => item.apiFormat), Array(15).fill('responses'))
+  assert.equal(codebuddy.length, 35)
+})
+
+test('API Base catalog: WorkBuddy Responses presets are the bases whose official docs state Responses support', () => {
+  // 依据与 Codex 的 responses 条目相同：每一条 WorkBuddy Responses 预设，都能在 Codex 的 responses 条目里找到同一地址。
+  const codexResponsesUrls = new Set(getApiBasePresets('codex', 'responses').map(item => item.url))
+  const responses = getApiBasePresets('codebuddy', 'responses')
+  assert.equal(responses.length, 15)
+  for (const item of responses) {
+    assert.ok(codexResponsesUrls.has(item.url), `${item.id}: ${item.url} 在 Codex 的 responses 条目里应有同一地址`)
+    // 核实等级沿用同一地址的 Codex 条目
+    const codex = getApiBasePresets('codex').find(preset => preset.url === item.url && preset.apiFormat === 'responses')
+    assert.equal(item.verified, codex.verified, item.id)
+  }
+  // 智谱的 Responses 专用端点是 /api/v1（与 Chat 的 /api/paas/v4 不同），是唯一实测过的。
+  assert.deepEqual(pick('codebuddy', 'glm-responses-codebuddy'), {
+    id: 'glm-responses-codebuddy', agentType: 'codebuddy', label: '智谱 GLM',
+    url: 'https://open.bigmodel.cn/api/v1', apiFormat: 'responses', verified: 'live',
+    keywords: ['zhipu', 'glm', 'bigmodel', '智谱', 'responses'],
+  })
+  // 只支持 Chat Completions 的四家不进 Responses 清单；MindCraft 网关不做成 WorkBuddy 预设（migration-plan 附录 I.3）。
+  const labels = responses.map(item => item.label)
+  for (const label of ['硅基流动', '阿里云百炼 Coding', '腾讯云 CodingPlan', 'GLM CodingPlan', 'MindCraft API']) {
+    assert.equal(labels.includes(label), false, `${label} 不应出现在 Responses 预设里`)
+  }
+  // 地址不重复：两种格式各自的清单里，同一地址只出现一次
+  for (const apiFormat of ['chat', 'responses']) {
+    const urls = getApiBasePresets('codebuddy', apiFormat).map(item => item.url)
+    assert.equal(new Set(urls).size, urls.length, `${apiFormat} 清单里的地址不应重复`)
+  }
+})
+
+test('API Base catalog: the apiFormat filter narrows a list to one protocol; omitted, it changes nothing', () => {
+  assert.equal(getApiBasePresets('codebuddy').length, 35)
+  assert.equal(getApiBasePresets('codebuddy', 'chat').length, 20)
+  assert.equal(getApiBasePresets('codebuddy', 'responses').length, 15)
+  // Codex 同样可以按协议筛（16 条 responses、3 条 chat）；未知协议返回空
+  assert.equal(getApiBasePresets('codex', 'responses').length, 16)
+  assert.equal(getApiBasePresets('codex', 'chat').length, 3)
+  assert.deepEqual(getApiBasePresets('codebuddy', 'grpc'), [])
+  // 不带协议字段的两家：不传 apiFormat 时与原来一样；传了就是空清单（它们没有这个字段）
+  assert.equal(getApiBasePresets('claude').length, 19)
+  assert.equal(getApiBasePresets('antigravity').length, 2)
+  assert.deepEqual(getApiBasePresets('claude', 'chat'), [])
+  // 搜索同样按协议筛
+  assert.deepEqual(searchApiBasePresets('codebuddy', '智谱').map(item => item.id), [
+    'glm-coding-plan-codebuddy', 'glm-codebuddy', 'glm-responses-codebuddy',
+  ])
+  assert.deepEqual(searchApiBasePresets('codebuddy', '智谱', 'responses').map(item => item.id), ['glm-responses-codebuddy'])
+  assert.deepEqual(searchApiBasePresets('codebuddy', '智谱', 'chat').map(item => item.id), ['glm-coding-plan-codebuddy', 'glm-codebuddy'])
+  assert.deepEqual(searchApiBasePresets('codebuddy', 'kimi', 'responses').map(item => item.id), ['kimi-responses-codebuddy', 'kimi-coding-plan-responses-codebuddy'])
+  // 空串等同不筛；首尾空白不算问题
+  assert.equal(getApiBasePresets('codebuddy', '').length, 35)
+  assert.equal(getApiBasePresets('codebuddy', ' responses ').length, 15)
+  // 这个函数常被直接当作数组回调用（如本文件的 all()）：数组方法多传进来的下标不能被当成协议
+  assert.equal(AGENT_TYPES.flatMap(getApiBasePresets).length, 19 + 19 + 2 + 35)
+  assert.deepEqual(['codebuddy', 'codex'].map(getApiBasePresets).map(list => list.length), [35, 19])
 })
 
 test('API Base catalog: the verified level records what was actually checked', () => {
   const live = all().filter(item => item.verified === 'live').map(item => item.id).sort()
   const docs = all().filter(item => item.verified === 'docs').map(item => item.id).sort()
   // live：2026-12-18 用真实 Key 请求模型列表通过的端点（智谱 GLM 的四个端点、MindCraft 反代）。
-  assert.deepEqual(live, ['glm-codebuddy', 'glm-coding-plan-codebuddy', 'mindcraft-antigravity', 'zhipu', 'zhipu-anthropic'])
+  // WorkBuddy 的智谱 Responses 预设与 Codex 的 zhipu 是同一地址（/api/v1），等级沿用。
+  assert.deepEqual(live, ['glm-codebuddy', 'glm-coding-plan-codebuddy', 'glm-responses-codebuddy', 'mindcraft-antigravity', 'zhipu', 'zhipu-anthropic'])
   // docs：只有官方文档，本机网络连不上（OpenAI、Google）。
-  assert.deepEqual(docs, ['gemini', 'openai', 'openai-codebuddy'])
+  assert.deepEqual(docs, ['gemini', 'openai', 'openai-codebuddy', 'openai-responses-codebuddy'])
 })
 
 test('API Base catalog supports case-insensitive fuzzy lookup by name, URL, and aliases', () => {
@@ -186,7 +252,10 @@ test('API Base catalog supports case-insensitive fuzzy lookup by name, URL, and 
   assert.deepEqual(searchApiBasePresets('codex', 'mindcraft').map(item => item.id), ['mindcraft-api'])
   assert.deepEqual(searchApiBasePresets('codebuddy', 'mindcraft').map(item => item.id), ['mindcraft-api-codebuddy'])
   assert.deepEqual(searchApiBasePresets('antigravity', '反代').map(item => item.id), ['mindcraft-antigravity'])
-  assert.deepEqual(searchApiBasePresets('codebuddy', '智谱').map(item => item.id), ['glm-coding-plan-codebuddy', 'glm-codebuddy'])
+  assert.deepEqual(searchApiBasePresets('codebuddy', '智谱').map(item => item.id), [
+    'glm-coding-plan-codebuddy', 'glm-codebuddy', 'glm-responses-codebuddy',
+  ])
+  assert.deepEqual(searchApiBasePresets('codebuddy', 'responses').map(item => item.id), getApiBasePresets('codebuddy', 'responses').map(item => item.id))
   assert.deepEqual(searchApiBasePresets('claude', 'minimax').map(item => item.id), ['minimax-anthropic'])
   assert.deepEqual(searchApiBasePresets('codex', '火山').map(item => item.id), ['volcengine-coding-plan-codex', 'volcengine-agent-plan-codex'])
 })
@@ -205,4 +274,8 @@ test('API Base input shows label, protocol and url only; the verified level stay
   assert.match(source, /preset\.apiFormat/)
   assert.match(source, /preset\.url/)
   assert.doesNotMatch(source, /verified/)
+  // 可选的 apiFormat 属性把下拉收窄到一种协议（WorkBuddy 的表单按渠道的 API 格式筛）；不传时与原来一样。
+  assert.match(source, /apiFormat:\s*\{\s*type:\s*String,\s*default:\s*''\s*\}/)
+  assert.match(source, /getApiBasePresets\(props\.agentType, props\.apiFormat\)/)
+  assert.match(source, /searchApiBasePresets\(props\.agentType, props\.modelValue, props\.apiFormat\)/)
 })

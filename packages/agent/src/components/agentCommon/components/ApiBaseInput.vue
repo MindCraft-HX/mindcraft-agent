@@ -49,6 +49,8 @@ const props = defineProps({
   agentType: { type: String, required: true },
   placeholder: { type: String, default: '' },
   inputClass: { type: String, default: '' },
+  /** 只列这一种协议的预设（'chat' | 'responses'）；不传时列全部（只有 WorkBuddy 的表单按渠道的 API 格式筛选）。 */
+  apiFormat: { type: String, default: '' },
 })
 
 const emit = defineEmits(['update:modelValue', 'preset-selected'])
@@ -58,8 +60,8 @@ const open = ref(false)
 const showAll = ref(false)
 const activeIndex = ref(-1)
 const suggestions = computed(() => showAll.value
-  ? getApiBasePresets(props.agentType)
-  : searchApiBasePresets(props.agentType, props.modelValue))
+  ? getApiBasePresets(props.agentType, props.apiFormat)
+  : searchApiBasePresets(props.agentType, props.modelValue, props.apiFormat))
 
 watch(suggestions, () => { activeIndex.value = -1 })
 
