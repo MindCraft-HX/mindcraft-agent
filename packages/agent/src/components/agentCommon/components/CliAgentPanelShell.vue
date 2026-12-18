@@ -1673,13 +1673,29 @@ async function refreshPanelCapabilities() {
 
 const effortRuntime = computed(() => profile.getEffortRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
 const runtimeEffortOptions = computed(() => resolveEffortOptions(profile, effortRuntime.value))
+// 渠道自己声明的档位（公开配置里的 effortOptions）：有的渠道配置声明了档位，档位确实到得了请求，主进程把它们随配置
+// 回传。这是渠道的数据，可以选；与 profile 的档位清单取交集（名字仍来自 profile），清单里没有的只给 id。
+const channelEffortOptions = computed(() => {
+  if (profile.effort.source !== 'static') return []
+  const declared = (Array.isArray(providerDefaults.value.effortOptions) ? providerDefaults.value.effortOptions : [])
+    .map(id => String(id ?? '').trim())
+    .filter(Boolean)
+  if (!declared.length) return []
+  const byId = new Map(runtimeEffortOptions.value.map(option => [String(option.id), option]))
+  return declared.map(id => byId.get(id) || { id })
+})
+const selectableEffortOptions = computed(() => (channelEffortOptions.value.length
+  ? channelEffortOptions.value
+  : runtimeEffortOptions.value))
 // 静态档位在 API Key 渠道下到不了请求的 profile（自己声明 effort.apiKeyModeNote）：由模型服务端决定，
 // 不列出、不可选，占位处直接说明（ui-contract §3.2）。账号模式仍按“登录后可选 / 未配置”处理。
+// 渠道声明了档位时（见上）不适用：那一种渠道的档位到得了请求。
 const effortDecidedByServer = computed(() => Boolean(profile.effort.apiKeyModeNote)
-  && profile.effort.source === 'static' && !composerAuthState.value)
+  && profile.effort.source === 'static' && !composerAuthState.value
+  && !channelEffortOptions.value.length)
 const availableEffortOptions = computed(() => resolveComposerOptions({
   // 静态档位不是会话数据：不可选状态下同样不列出（禁止用静态列表冒充）。
-  runtime: (composerAuthState.value || effortDecidedByServer.value) && profile.effort.source === 'static' ? [] : runtimeEffortOptions.value,
+  runtime: (composerAuthState.value || effortDecidedByServer.value) && profile.effort.source === 'static' ? [] : selectableEffortOptions.value,
   configured: [providerDefaults.value.thoughtLevel || providerDefaults.value.effort || ''],
   unavailable: Boolean(composerAuthState.value) || effortDecidedByServer.value,
 }))

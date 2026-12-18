@@ -848,14 +848,56 @@ test('shared shell: on an API Key channel a profile whose static levels never re
   // 规则写在 profile 里，共用壳不认识任何一家：模板仍是同一个控件，禁用并显示说明。
   const shell = read(SHELL)
   assert.doesNotMatch(shell, /codebuddy-session-|agent\.codebuddy|CodeBuddy|WorkBuddy|agent\.effortDecidedByServer/)
-  assert.match(shell, /const effortDecidedByServer = computed\(\(\) => Boolean\(profile\.effort\.apiKeyModeNote\)\r?\n\s*&& profile\.effort\.source === 'static' && !composerAuthState\.value\)/)
-  assert.match(shell, /runtime: \(composerAuthState\.value \|\| effortDecidedByServer\.value\) && profile\.effort\.source === 'static' \? \[\] : runtimeEffortOptions\.value/)
+  assert.match(shell, /const effortDecidedByServer = computed\(\(\) => Boolean\(profile\.effort\.apiKeyModeNote\)\r?\n\s*&& profile\.effort\.source === 'static' && !composerAuthState\.value\r?\n\s*&& !channelEffortOptions\.value\.length\)/)
+  assert.match(shell, /runtime: \(composerAuthState\.value \|\| effortDecidedByServer\.value\) && profile\.effort\.source === 'static' \? \[\] : selectableEffortOptions\.value/)
   assert.match(shell, /unavailable: Boolean\(composerAuthState\.value\) \|\| effortDecidedByServer\.value/)
   assert.match(shell, /const effortSelectorPlaceholder = computed\(\(\) => \(effortDecidedByServer\.value && !modelDefaultsLoadFailed\.value\r?\n\s*\? t\(profile\.effort\.apiKeyModeNote\)/)
   for (const locale of ['zh-CN', 'en']) {
     const message = JSON.parse(read(`src/locales/${locale}.json`)).agent.effortDecidedByServer
     assert.match(message, /\S/, `${locale}: agent.effortDecidedByServer`)
   }
+})
+
+test('shared shell: a channel that declares its effort levels offers them even on a profile whose static levels otherwise do not reach the request', () => {
+  // WorkBuddy 的渠道选了 OpenAI Responses：主进程在渠道的型号配置里声明了档位，--effort 到得了请求（附录 I.4），
+  // GET_API_CONFIG 把它们作为 effortOptions 回传。这是渠道的数据，输入框照常列出、可选；
+  // 列出的名字仍来自 profile 的清单，顺序按渠道声明的来。
+  const LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  const responses = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'apiKey', hasApiKey: true, model: 'glm-x', effort: 'high', effortOptions: LEVELS, api: 'openai-responses' },
+    tab: { model: 'glm-x', effort: 'high' },
+  })
+  assert.equal(responses.composerAuthState.value, '')
+  assert.deepEqual(responses.availableEffortOptions.value.map(option => option.id), LEVELS)
+  assert.equal(responses.availableEffortOptions.value[0].name, 'minimal', 'name comes from the profile list')
+  assert.equal(responses.effortSelectorPlaceholder.value, 'agent.composerSelect', 'the "decided by the model service" note does not apply')
+  assert.equal(responses.effortSelectValue.value, 'high')
+
+  // 渠道只声明了一部分：只列那一部分；清单里没有的档位只给 id，不凭空造名字
+  const partial = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'apiKey', hasApiKey: true, effortOptions: ['low', 'ultra', ' high '] },
+  })
+  assert.deepEqual(partial.availableEffortOptions.value, [{ id: 'low', name: 'low' }, { id: 'ultra' }, { id: 'high', name: 'high' }])
+
+  // 同一个 profile、渠道没有声明档位（Chat Completions）：仍是“由模型服务端决定”（上一个用例的行为不变）
+  const chat = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'apiKey', hasApiKey: true, effortOptions: [], api: 'openai-completions' },
+    tab: { effort: 'max' },
+  })
+  assert.deepEqual(chat.availableEffortOptions.value, [])
+  assert.equal(chat.effortSelectorPlaceholder.value, 'agent.effortDecidedByServer')
+
+  // 声明了档位也不能越过“不可选”的状态：没有可用渠道、账号模式未登录
+  // （配置读取失败时主进程的配置根本到不了这里：providerDefaults 是空的，见上一个用例）
+  assert.equal(shellComposerState(codeBuddyPanelProfile, { defaults: { authMode: 'apiKey', hasApiKey: false, effortOptions: LEVELS } }).effortSelectorPlaceholder.value, 'agent.composerNotConfigured')
+  assert.equal(shellComposerState(codeBuddyPanelProfile, { defaults: { authMode: 'account', hasApiKey: false, effortOptions: LEVELS } }).effortSelectorPlaceholder.value, 'agent.composerLoginToSelect')
+
+  // 运行时档位的 profile（Antigravity）不看渠道声明：档位只来自会话
+  const acp = shellComposerState(antigravityPanelProfile, {
+    defaults: { authMode: 'apiKey', hasApiKey: true, effortOptions: LEVELS },
+    tab: { model: 'gemini-live', _sessionCapabilities: LIVE_SESSION_CAPABILITIES },
+  })
+  assert.deepEqual(acp.availableEffortOptions.value.map(option => option.id), ['low', 'high'])
 })
 
 test('resolveComposerOptions: an unavailable composer offers session data only', () => {
