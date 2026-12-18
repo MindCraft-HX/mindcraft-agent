@@ -119,6 +119,14 @@ test('channel probe sends a bearer token for WorkBuddy and reads the OpenAI mode
   // Ollama 形态的 { models: [{ name }] } 也认
   assert.deepEqual(normalizeOpenAiModels({ models: [{ name: 'local-model' }] }), [{ id: 'local-model', name: '' }])
   assert.deepEqual(normalizeOpenAiModels({ data: [{ id: 'a' }, null, { id: ' ' }] }), [{ id: 'a', name: '' }])
+  // Codex 形态（智谱 Responses 端点 /api/v1/models 的实际返回，2026-12-19 实测）：型号在 slug、显示名在 display_name。
+  // 此前只认 id / name，这种返回被当成“端点没有返回模型”。
+  assert.deepEqual(normalizeOpenAiModels({ models: [
+    { slug: 'glm-5.4', display_name: 'GLM 5.4', default_reasoning_level: 'max', supported_reasoning_levels: ['low', 'high', 'max'] },
+    { slug: 'glm-5.3', display_name: 'glm-5.3' },
+    { slug: ' ' },
+    null,
+  ] }), [{ id: 'glm-5.4', name: 'GLM 5.4' }, { id: 'glm-5.3', name: '' }])
 })
 
 test('channel probe reports missing input without sending anything', async () => {

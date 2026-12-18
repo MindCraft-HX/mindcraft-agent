@@ -6,8 +6,8 @@
  * 一次请求同时回答两件事：地址 + Key 是否可用，以及端点上有哪些模型。
  *   Antigravity —— Gemini 原生协议：`GET {base}/v1beta/models`，请求头 `x-goog-api-key`
  *   WorkBuddy   —— OpenAI 兼容协议（Chat Completions 或 Responses）：`GET {base}/models`，`Authorization: Bearer`
- *                 两种格式的模型列表是同一个地址；返回 `{data:[{id}]}`（OpenAI 形态）或 `{models:[{id|name}]}`
- *                 （智谱的 /api/v1/models、Ollama）都认。
+ *                 两种格式的模型列表是同一个地址；返回 `{data:[{id}]}`（OpenAI 形态）、`{models:[{name}]}`
+ *                 （Ollama）或 `{models:[{slug, display_name}]}`（Codex 形态，智谱的 /api/v1/models）都认。
  *
  * 本模块不依赖 Electron，也不写日志；返回值与错误文本里不会出现 Key（端点回显的 Key 会被替换掉）。
  * `base` 一律是基址：不带 `/v1beta`、不带 `/chat/completions`、不带 `/responses`。
@@ -75,13 +75,22 @@ function normalizeGeminiModels(body) {
     .map(item => ({ id: item.id, name: item.name && item.name !== item.id ? item.name : '' }))
 }
 
-/** OpenAI `GET /models` 响应（`{data:[{id}]}`，Ollama 为 `{models:[{name}]}`）→ `[{ id, name }]`。 */
+/**
+ * OpenAI `GET /models` 响应 → `[{ id, name }]`。三种形态都认：
+ *   `{data:[{id}]}`                       OpenAI
+ *   `{models:[{name}]}`                   Ollama
+ *   `{models:[{slug, display_name}]}`     Codex 形态（智谱 Responses 端点的 /api/v1/models 就是这种，2026-12-19 实测）
+ */
 function normalizeOpenAiModels(body) {
   const list = Array.isArray(body?.data) ? body.data
     : (Array.isArray(body?.models) ? body.models : [])
   return list
     .filter(item => item && typeof item === 'object')
-    .map(item => ({ id: String(item.id || item.name || '').trim(), name: '' }))
+    .map((item) => {
+      const id = String(item.id || item.name || item.slug || '').trim()
+      const name = String(item.display_name || item.displayName || '').trim()
+      return { id, name: name && name !== id ? name : '' }
+    })
     .filter(item => item.id)
 }
 
