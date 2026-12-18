@@ -152,3 +152,23 @@ test('product settings do not expose the retired internal deployment category', 
     assert.doesNotMatch(JSON.stringify(dict.agent), /账号反代|Account proxy/)
   }
 })
+
+test('every message key used by the shared channel manager and its form exists in both locales', () => {
+  // A key the renderer cannot resolve is shown as the raw key name: deleting the channel in use
+  // used to raise the toast "agent.activeChannelDeleted" (seen in the real app, 2026-12-18).
+  const lookup = (messages, key) => key.split('.').reduce((node, part) => (node == null ? undefined : node[part]), messages)
+  const locales = Object.fromEntries(['zh-CN', 'en'].map(locale => [locale, JSON.parse(fs.readFileSync(`src/locales/${locale}.json`, 'utf8'))]))
+  for (const filename of [FILES[0], 'packages/agent/src/components/agentCommon/components/ProviderChannelForm.vue']) {
+    // `$t('…')` in templates and `t('…')` in script; `emit('…')` / `inject('…')` are not translations.
+    const keys = [...new Set([...fs.readFileSync(filename, 'utf8').matchAll(/(?<![\w$])\$?t\(\s*'([^']+)'/g)].map(match => match[1]))]
+    assert.ok(keys.length > 10, filename)
+    for (const key of keys) {
+      for (const [locale, messages] of Object.entries(locales)) {
+        assert.equal(typeof lookup(messages, key), 'string', `${locale} is missing "${key}" (used in ${filename})`)
+      }
+    }
+  }
+  for (const [locale, messages] of Object.entries(locales)) {
+    assert.match(messages.agent.activeChannelDeleted, /\S/, `${locale}.agent.activeChannelDeleted`)
+  }
+})

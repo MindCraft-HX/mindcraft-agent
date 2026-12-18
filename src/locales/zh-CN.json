@@ -950,6 +950,7 @@
 		"channelNameRequired": "请填写渠道名称",
 		"editChannel": "编辑渠道",
 		"deleteChannelConfirm": "确定删除渠道“{name}”吗？",
+		"activeChannelDeleted": "已删除使用中的渠道，请启用或添加一条渠道后再发送。",
 		"noModelSelected": "未指定默认模型",
 		"modelIdPlaceholder": "输入模型 ID，留空则跟随会话默认",
 		"followSessionDefault": "跟随会话默认",

@@ -950,6 +950,7 @@
 		"channelNameRequired": "Enter a channel name",
 		"editChannel": "Edit channel",
 		"deleteChannelConfirm": "Delete channel “{name}”?",
+		"activeChannelDeleted": "Deleted the channel in use. Enable or add a channel before sending.",
 		"noModelSelected": "No default model selected",
 		"modelIdPlaceholder": "Enter a model ID, or leave empty to follow the session default",
 		"followSessionDefault": "Follow session default",
