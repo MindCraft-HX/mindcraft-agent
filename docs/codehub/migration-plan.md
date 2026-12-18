@@ -662,6 +662,8 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 
   这是 §3 的“Provider CRUD 改语义命令”：保留旧 IPC 适配，秘密和 active 事务单独验收。handler 的改动放在单独的提交里，先于换设置页；那个测试不在任何门禁里，改 handler 前后各单独运行一次。
 
+  Codex handler 已对齐（提交号见 `git log -1 --format=%h -- packages/agent/electron/codex/providerChannels.js`）：留空保留原秘密、按来源 id 复制都复用 `shared/providerChannelHandlers.js` 的 `mergeProviderSecrets`（`codex/providerChannels.js`）；`SET_PROVIDERS` 按 id 跟踪使用中的渠道，旧设置页经显式 `activeIdx` 启用是保留的旧 IPC 适配（Codex 无 ACTIVATE 通道）；GET 仍明文回传，换设置页时切 `publicPayload`（注意 `tomlText` 内嵌的 token）。用例在 `tests/codex-provider-channel-handlers.test.cjs`（`npm test` 与 contract 都跑）。
+
 ### H.2 Codex（先做）
 
 **切换面板之前公共件必须覆盖的状态。** 每一条都是 Codex 现有实现里有、公共件在 `3189909` 上还没有的；缺任何一条就不切换。

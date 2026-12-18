@@ -4397,6 +4397,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
   const PROVIDERS_FILE = path.join(CODEX_CONFIG_DIR, 'providers.json')
   const { getDb, persistDb } = require('./db')
   const { getProviders, setProviders, migrateFromLegacy } = require('./db/providerStorage')
+  const { createCodexProviderChannelHandlers } = require('./codex/providerChannels')
 
   async function readProviders() {
     try {
@@ -4446,11 +4447,10 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     }
   }
 
-  ipcMain.handle(CODEX_CHANNELS.GET_PROVIDERS, async () => readProviders())
-  ipcMain.handle(CODEX_CHANNELS.SET_PROVIDERS, async (_, data) => {
-    const ok = await writeProviders(data)
-    return { ok, error: ok ? null : 'DB write failed' }
-  })
+  // 渠道读写语义（留空保留秘密、按来源 id 复制、SET 不改变使用中的渠道）在 codex/providerChannels.js。
+  const codexProviderChannels = createCodexProviderChannelHandlers({ readProviders, writeProviders })
+  ipcMain.handle(CODEX_CHANNELS.GET_PROVIDERS, codexProviderChannels.getProviders)
+  ipcMain.handle(CODEX_CHANNELS.SET_PROVIDERS, codexProviderChannels.setProviders)
 
   ipcMain.handle(CODEX_CHANNELS.WRITE_AUTH_JSON, (_, obj) => {
     try {

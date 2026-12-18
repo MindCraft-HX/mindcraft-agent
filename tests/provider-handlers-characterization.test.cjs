@@ -9,12 +9,15 @@
  * 逐条固定下来，包括与 ui-contract 4.2 目标不一致的地方。阶段 4 迁移某一家时，
  * 这些用例失败就说明行为变了；有意改变时应当同步修改这里并写明原因。
  *
- * 被固定的现状（2026-12-17，工作区）：
+ * 被固定的现状（2026-12-17，工作区；Codex 的两条于 2026-12-18 按附录 H.1 改写）：
  *   - 两家 GET_PROVIDERS 在没有渠道时返回 null；有渠道时 key 以明文返回渲染端
  *     （Antigravity / WorkBuddy 走 publicPayload 脱敏，两家核心 Agent 没有）。
  *   - Claude：SET_PROVIDERS 不能改变“使用中”的渠道（必须走 ACTIVATE）；列表里没有
  *     使用中的渠道时可以任意增删；编辑时 key 留空则保留原秘密。
- *   - Codex：SET_PROVIDERS 是整表直写，可以直接改变使用中的渠道；key 留空会被存成空串。
+ *   - Codex（附录 H.1，与 shared/providerChannelHandlers.js 对齐）：SET_PROVIDERS 不改变
+ *     使用中的渠道，那一行按 id 跟踪；旧设置页没有 ACTIVATE 通道，载荷里显式、落在范围内
+ *     的 activeIdx 就是启用（保留的旧 IPC 适配）；编辑时 key 留空保留原秘密。GET_PROVIDERS
+ *     仍以明文回传 key，等换设置页时再切到 publicPayload。
  *   - Claude 激活渠道会把 model、effortLevel 与 env 写进官方 ~/.claude/settings.json；
  *     Codex 的 SET_PROVIDERS 不会生成 ~/.codex/config.toml。
  *
@@ -217,12 +220,12 @@ test('Codex：没有渠道时 GET_PROVIDERS 返回 null', async () => {
   assert.equal(await codexGet(), null)
 })
 
-test('Codex：SET_PROVIDERS 整表直写并直接决定使用中的渠道，key 以明文回传', async () => {
+test('Codex：SET_PROVIDERS 写入渠道；显式 activeIdx 即启用（旧 IPC 适配，附录 H.1），key 以明文回传', async () => {
   const result = await invoke(CODEX_CHANNELS.SET_PROVIDERS, { providers: [codexA, codexB], activeIdx: 1 })
   assert.deepEqual(result, { ok: true, error: null })
 
   const state = await codexGet()
-  assert.equal(state.activeIdx, 1, '与 Claude 不同：SET 可以直接改变使用中的渠道')
+  assert.equal(state.activeIdx, 1, '附录 H.1 适配：Codex 没有 ACTIVATE 通道，旧设置页经显式 activeIdx 启用')
   assert.deepEqual(state.providers.map(provider => provider.key), ['baseline-codex-a', 'baseline-codex-b'])
   for (const provider of state.providers) assert.match(provider.id, /^[0-9a-f-]{36}$/)
   assert.deepEqual(state.providers[1], {
@@ -240,7 +243,7 @@ test('Codex：SET_PROVIDERS 整表直写并直接决定使用中的渠道，key 
   })
 })
 
-test('Codex：编辑渠道时 key 留空，会被存成空串（不保留原秘密）', async () => {
+test('Codex：编辑渠道时 key 留空，保留原有秘密（附录 H.1）', async () => {
   const before = await codexGet()
   const edited = JSON.parse(JSON.stringify(before.providers))
   edited[1].name = 'Baseline Codex B edited'
@@ -249,7 +252,7 @@ test('Codex：编辑渠道时 key 留空，会被存成空串（不保留原秘�
 
   const after = await codexGet()
   assert.equal(after.providers[1].name, 'Baseline Codex B edited')
-  assert.equal(after.providers[1].key, '', '与 Claude 不同：留空的 key 覆盖了已保存的秘密')
+  assert.equal(after.providers[1].key, 'baseline-codex-b', '附录 H.1：留空的 key 不覆盖已保存的秘密，与 Claude 相同')
 })
 
 test('Codex：SET_PROVIDERS 不生成官方 config.toml', async () => {
