@@ -28,7 +28,7 @@ test('shared runtime selector hooks are optional and static providers keep their
   assert.match(source, /if \(!profile\.getRunModeRuntime\) return profile\.runModes/)
   assert.match(source, /profile\.getModelRuntime\?\./)
   assert.match(source, /applyCliAgentDefaultSelections/)
-  assert.match(source, /if \(data\.model && !profile\.getModelRuntime\) tab\.model = data\.model/)
+  assert.match(source, /if \(data\.model && !profile\.getModelRuntime && !tab\._modelExplicit\) tab\.model = data\.model/)
   assert.match(source, /resolveEffortOptions/)
 })
 
@@ -333,6 +333,51 @@ test('shared shell send path: the request carries the model picked in the compos
   assert.equal(lastQuery().model, 'kimi-k3')
   assert.equal(tab.model, 'kimi-k3')
   assert.equal(tab._modelExplicit, false)
+})
+
+test('shared shell: the model a running turn reports is recorded on that turn and does not overwrite the model picked for the conversation', () => {
+  const source = fs.readFileSync(SHELL, 'utf8')
+  const metricsUpdate = (profile, tab) => {
+    const shown = []
+    const onMetricsUpdate = new Function(
+      'projects', 'applyMetricsToTab', 'profile', 'runtime', 'syncFooterTurnTokens', 'activeChatId',
+      'syncMetricsTimerForActiveTabRecord', 'syncActiveMetricsFromTab',
+      `${extract(source, 'onMetricsUpdate')}\nreturn onMetricsUpdate`,
+    )(
+      { value: [{ chats: [tab] }] },
+      (target, data) => { target.metrics = { ...(target.metrics || {}), ...data }; return target.metrics },
+      profile,
+      { applyMetrics() {} },
+      () => false,
+      { value: tab.id },
+      () => {},
+      (_target, options) => shown.push(options.model),
+    )
+    return { onMetricsUpdate, shown }
+  }
+
+  // WorkBuddy：运行中的这一轮用的是 glm-5.4，用户在回合进行中把输入框切到 glm-4.6 —— 选择保留，留给下一次发送。
+  const picked = { id: 'chat-1', sessionId: 'codebuddy-session-chat-1', model: 'glm-4.6', _modelExplicit: true }
+  const workBuddy = metricsUpdate(codeBuddyPanelProfile, picked)
+  workBuddy.onMetricsUpdate({ sessionId: picked.sessionId, model: 'glm-5.4', inputTokens: 12, thinking: true })
+  assert.equal(picked.model, 'glm-4.6')
+  assert.equal(picked._modelExplicit, true)
+  assert.equal(picked.metrics.model, 'glm-5.4', 'the turn keeps the model it really used')
+  assert.deepEqual(workBuddy.shown, ['glm-4.6'], 'the status bar shows the conversation\'s own selection')
+
+  // 没选过的会话：照旧跟随报上来的型号。
+  const unpicked = { id: 'chat-2', sessionId: 'codebuddy-session-chat-2', model: 'glm-5.4' }
+  const following = metricsUpdate(codeBuddyPanelProfile, unpicked)
+  following.onMetricsUpdate({ sessionId: unpicked.sessionId, model: 'glm-4.6', thinking: false })
+  assert.equal(unpicked.model, 'glm-4.6')
+  assert.deepEqual(following.shown, ['glm-4.6'])
+
+  // Antigravity：型号来自会话能力数据，这一行从不改写它的会话型号（原行为）。
+  const acp = { id: 'chat-3', sessionId: 'antigravity-session-chat-3', model: 'gemini-4-neon' }
+  const antigravity = metricsUpdate(antigravityPanelProfile, acp)
+  antigravity.onMetricsUpdate({ sessionId: acp.sessionId, model: 'gemini-3.1-pro', thinking: false })
+  assert.equal(acp.model, 'gemini-4-neon')
+  assert.deepEqual(antigravity.shown, ['gemini-4-neon'])
 })
 
 test('shared model setter only accepts options supplied by the active provider runtime', () => {

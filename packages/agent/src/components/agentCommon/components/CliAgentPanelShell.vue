@@ -2211,7 +2211,9 @@ function onMetricsUpdate(data) {
   if (!tab) return
   const { thinking: metricsThinking, ...metricsPayload } = data
   const mergedMetrics = applyMetricsToTab(tab, metricsPayload)
-  if (data.model && !profile.getModelRuntime) tab.model = data.model
+  // 这一轮实际用的型号记在 metrics 里。会话在输入框里选了型号时（_modelExplicit），选的那个留给下一次发送：
+  // 运行中这一轮报上来的型号不能把它盖掉（ui-contract §3.2：会话运行中不重置显式模型选择）。
+  if (data.model && !profile.getModelRuntime && !tab._modelExplicit) tab.model = data.model
   if (typeof metricsThinking === 'boolean') {
     runtime.applyMetrics(tab, { ...data, thinking: metricsThinking })
   }
