@@ -24,6 +24,7 @@ const messages = {
   'agent.probeInvalidUrl': '地址格式不对',
   'agent.probeTimeout': '连接超时',
   'agent.probeNetwork': '无法连接：{reason}',
+  'agent.probeAuthFailed': 'Key 无效或没有权限（HTTP {status}）',
   'settings.apiKeyInvalidShort': 'Key 无效',
 }
 const t = (key, params = {}) => String(messages[key] || key).replace(/\{(\w+)\}/g, (_, name) => params[name])
@@ -58,10 +59,16 @@ test('probe results become short, localised text with the key already removed up
     text: '连接成功：2 个模型（123 毫秒）',
   })
   assert.deepEqual(describeProbe({ ok: true, elapsed: 5, models: [] }, t), { kind: 'empty', text: '连接成功，但端点没有返回模型' })
-  assert.deepEqual(describeProbe({ ok: false, error: 'HTTP 401: {"error":"invalid api key"}' }, t), {
+  // 契约升级（2026-12-18 真机回归第 6 节第 2 条）：鉴权失败不再把端点返回的原始 JSON 甩给用户。
+  // 此前这里断言的是原样透传：“连接失败：HTTP 401: {"error":"invalid api key"}”。
+  assert.deepEqual(describeProbe({ ok: false, status: 401, error: 'HTTP 401: {"error":"invalid api key"}' }, t), {
     kind: 'error',
-    text: '连接失败：HTTP 401: {"error":"invalid api key"}',
+    text: '连接失败：Key 无效或没有权限（HTTP 401）',
   })
+  // 只带错误文字（没有 status 字段）时从 HTTP 状态码认；其它状态码保持原样。
+  assert.equal(probeErrorReason({ error: 'HTTP 403: {"error":"forbidden"}' }, t), 'Key 无效或没有权限（HTTP 403）')
+  assert.equal(probeErrorReason({ status: 401, error: '' }, t), 'Key 无效或没有权限（HTTP 401）')
+  assert.equal(probeErrorReason({ status: 404, error: 'HTTP 404: {"error":"not found"}' }, t), 'HTTP 404: {"error":"not found"}')
   assert.equal(describeProbe(null, t), null)
   for (const [error, text] of [
     ['missing_key', '没有可用的 Key'],

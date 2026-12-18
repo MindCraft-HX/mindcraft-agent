@@ -22,6 +22,8 @@ import { antigravityPanelProfile } from '../packages/agent/src/components/antigr
 import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
 import { normalizeAcpCapabilities } from '../packages/agent/src/components/antigravity/utils/acpRuntime.mjs'
 import { buildPersistableCodebuddyChat } from '../packages/agent/src/components/codeBuddy/utils/codebuddyRuntimeState.mjs'
+import { findTurnAuthFailure, isAuthFailureText } from '../packages/agent/src/components/agentCommon/utils/turnFailureModel.mjs'
+import { useCodebuddyAgentStream } from '../packages/agent/src/components/codeBuddy/composables/useCodebuddyAgentStream.js'
 
 const require = createRequire(import.meta.url)
 const { AntigravityAcpTransport } = require('../packages/agent/electron/antigravity/acpTransport')
@@ -950,4 +952,162 @@ test('account login state comes from the existing read-only checks: Antigravity 
   assert.doesNotMatch(read('packages/agent/src/components/codeBuddy/panelProfile.mjs'), /codebuddyLoginGetStatus/, 'the probing channel starts a real CLI process')
   // 主进程只在账号模式附带这个字段，并且只看 local_storage 的登录标志条目（不启动 CLI、不发起登录）。
   assert.match(read('packages/agent/electron/codebuddyAgent.js'), /\.\.\.\(rt\.authMode === 'account' \? \{ loggedIn: checkCodebuddyLoginStorage\(\) \} : \{\}\)/)
+})
+
+// ── 鉴权失败（401 / 403）说人话（2026-12-18 真机回归第 6 节第 2 条）──
+
+const AGY_RAW_401 = '⚠ agent executor error: generating and executing: Error 401, Message: {"error":"Invalid API key"}, Status: 401 Unauthorized, Details: []'
+
+test('auth failures are recognised on error text only: 401 / 403 with an auth hint, or explicit invalid-key / unauthorized wording', () => {
+  for (const text of [
+    AGY_RAW_401,
+    '401 Unauthorized',
+    'HTTP 403: {"error":"Forbidden"}',
+    '{"error":{"code":"1000","message":"身份验证失败。"}}',
+    'API key not valid. Please pass a valid API key.',
+    'invalid_api_key',
+    // 靠状态码加提示词认出来的两种（Anthropic 风格、国产端点的中文 403）
+    'Error 401: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+    'HTTP 403: {"error":{"code":"1002","message":"没有权限访问该资源"}}',
+  ]) {
+    assert.equal(isAuthFailureText(text), true, text)
+  }
+  for (const text of [
+    'Error 500, Message: Internal Server Error',
+    '429 Too Many Requests',
+    'ECONNREFUSED 127.0.0.1:47988',
+    'context window exceeded',
+    'HTTP 404: {"error":"not found"}',
+    '⚠ request cancelled after 401 ms',
+    '',
+    null,
+    undefined,
+  ]) {
+    assert.equal(isAuthFailureText(text), false, String(text))
+  }
+})
+
+/** 取出共用壳的 noteTurnAuthFailure，在最小的替身上执行。 */
+function shellNoteAuthFailure() {
+  const source = read(SHELL)
+  const start = source.indexOf('function noteTurnAuthFailure(tab) {')
+  const end = source.indexOf('\n}', start) + 2
+  assert.ok(start >= 0 && end > start, 'noteTurnAuthFailure must remain inspectable')
+  const pushed = []
+  const calls = { scrolled: [], saved: 0 }
+  const note = new Function(
+    'findTurnAuthFailure', 'pushTabMessage', 'nextMsgId', 't', 'smartScrollToBottom', 'saveHistory',
+    `${source.slice(start, end)}\nreturn noteTurnAuthFailure;`,
+  )(
+    findTurnAuthFailure,
+    (tab, message) => { tab.messages.push(message); pushed.push(message) },
+    () => 'm-auth',
+    key => key,
+    id => calls.scrolled.push(id),
+    () => { calls.saved += 1 },
+  )
+  return { note, pushed, calls }
+}
+
+test('shared shell: a 401 / 403 in a turn adds one plain explanation with a configure entry; the raw error stays as it was', () => {
+  // Antigravity：CLI 把执行错误当成助手文字吐出来，原文保留，后面补一句说明。
+  const agy = {
+    id: 't1',
+    messages: [{ id: 'u1', role: 'user', text: '只回复 OK' }, { id: 'a1', role: 'assistant', text: AGY_RAW_401 }],
+  }
+  const agyShell = shellNoteAuthFailure()
+  assert.equal(agyShell.note(agy), true)
+  assert.deepEqual(agyShell.pushed, [{ id: 'm-auth', role: 'system', text: 'agent.authFailureHint', _action: 'settings', _authFailure: true }])
+  assert.equal(agy.messages[1].text, AGY_RAW_401, 'the raw error is not rewritten')
+  assert.deepEqual(agyShell.calls, { scrolled: ['t1'], saved: 1 })
+  assert.equal(agyShell.note(agy), false, 'once per turn')
+  assert.equal(agy.messages.length, 3)
+
+  // WorkBuddy：助手文字加一张出错的工具卡片。
+  const wb = {
+    id: 't2',
+    messages: [
+      { id: 'u1', role: 'user', text: '只回复 OK' },
+      { id: 'a1', role: 'assistant', text: '401 Unauthorized' },
+      { id: 'c1', role: 'tool', toolName: 'error', status: 'error', text: '401 Unauthorized' },
+    ],
+  }
+  const wbShell = shellNoteAuthFailure()
+  assert.equal(wbShell.note(wb), true)
+  assert.deepEqual(wbShell.pushed.map(message => [message.role, message.text, message._action]), [['system', 'agent.authFailureHint', 'settings']])
+
+  // 系统报错（⚠️ 开头）里的鉴权失败同样认。
+  const system = { id: 't3', messages: [{ id: 'u1', role: 'user', text: 'x' }, { id: 's1', role: 'system', text: '⚠️ request failed: 403 Forbidden' }] }
+  assert.equal(shellNoteAuthFailure().note(system), true)
+
+  // 只认报错性质的消息：正常回复里提到 401、别的错误、别的工具出错、之前那一轮的鉴权失败，都不触发。
+  for (const messages of [
+    [{ id: 'u1', role: 'user', text: '401 是什么意思？' }, { id: 'a1', role: 'assistant', text: 'HTTP 401 Unauthorized 表示没有提供有效的身份凭证。' }],
+    [{ id: 'u1', role: 'user', text: 'x' }, { id: 'a1', role: 'assistant', text: '⚠ agent executor error: Error 500, Status: 500 Internal Server Error' }],
+    [{ id: 'u1', role: 'user', text: 'x' }, { id: 'a1', role: 'assistant', text: AGY_RAW_401 }, { id: 'u2', role: 'user', text: '再试' }, { id: 'a2', role: 'assistant', text: 'OK' }],
+    [{ id: 'u1', role: 'user', text: 'x' }, { id: 'c1', role: 'tool', toolName: 'shell', status: 'error', text: 'command not found' }],
+    [{ id: 'u1', role: 'user', text: 'x' }, { id: 'c1', role: 'tool', toolName: 'error', status: 'done', text: '401 Unauthorized' }],
+    [],
+  ]) {
+    const tab = { id: 't', messages }
+    const shell = shellNoteAuthFailure()
+    assert.equal(shell.note(tab), false, JSON.stringify(messages.map(message => message.text)))
+    assert.deepEqual(shell.pushed, [])
+  }
+
+  // 入口在回合结束时检查；用户主动停止的那一轮不看。
+  const shell = read(SHELL)
+  const start = shell.indexOf('function onOrderedAgentDone(payload) {')
+  const end = shell.indexOf('\nfunction ', start + 1)
+  const done = shell.slice(start, end)
+  assert.match(done, /^function onOrderedAgentDone\(payload\) \{\r?\n {2}if \(heldStream\.done\(payload\)\) return\r?\n {2}onAgentDone\(payload\)/)
+  assert.match(done, /if \(payload\?\.reason !== 'aborted'\) \{[\s\S]{0,160}noteTurnAuthFailure\(failedChat\)/)
+})
+
+test('WorkBuddy: an error card whose text is an auth failure is titled as such instead of "Tool"', () => {
+  let n = 0
+  const errorCard = (itemText, options = {}) => {
+    const tab = {
+      id: 'c1', sessionId: 's1', cwd: '', messages: [], thinking: true, _awaitingDone: true,
+      currentAssistantId: null, metrics: null, model: null, cliSessionId: '', filePath: '',
+    }
+    const stream = useCodebuddyAgentStream({
+      tabs: { value: [tab] }, projects: { value: [{ id: 'p1', chats: [tab] }] }, getActiveProjectId: () => 'p1',
+      isPanelActive: { value: true }, onBackgroundTaskDone() {}, scrollBottom() {}, saveHistory() {},
+      nextMsgId: () => `m${++n}`,
+      isWriteTool: () => false, isEditTool: () => false, isBashTool: () => false, isReadTool: () => false,
+      inferToolFailureFromText: () => false,
+      createToolMessage: item => ({ id: `m${++n}`, role: 'tool', ...item }),
+      onNewMessage() {}, trimMessages() {},
+      ...options,
+    })
+    stream.onAgentMessage({ sessionId: 's1', msg: { _runId: 'r1', type: 'item.completed', item: { type: 'error', call_id: 'cb-error-1', text: itemText } } })
+    return tab.messages[tab.messages.length - 1]
+  }
+  const labelled = { authFailureLabel: () => 'AUTH_FAILED_LABEL' }
+  assert.equal(errorCard('401 Unauthorized', labelled).activityLabel, 'AUTH_FAILED_LABEL')
+  assert.equal(errorCard('{"error":{"code":"1000","message":"身份验证失败。"}}', labelled).activityLabel, 'AUTH_FAILED_LABEL')
+  assert.equal(errorCard('tool execution failed', labelled).activityLabel, 'Tool', 'other failures keep the generic title')
+  assert.equal(errorCard('401 Unauthorized').activityLabel, 'Tool', 'without the label the card is exactly what it was')
+  assert.equal(errorCard('401 Unauthorized', labelled).status, 'error')
+})
+
+test('the explanation carries a configure entry: the card asks the mounting shell; without one it is the plain system line', () => {
+  const card = read(`${AGENT_COMMON}/components/messages/SystemMessageCard.vue`)
+  assert.match(card, /v-else-if="msg\._action && runAction" class="msg-system msg-system--action"/)
+  assert.match(card, /@click="runAction\(msg\._action\)"/)
+  assert.match(card, /\{\{ \$t\(ACTION_LABELS\[msg\._action\] \|\| 'agent\.composerOpenSettings'\) \}\}/)
+  assert.match(card, /inject\('agentMessageAction', null\)/)
+  assert.match(card, /v-else class="msg-system">\{\{ msg\.text \}\}<\/div>/, 'a system line without an action is unchanged')
+
+  const shell = read(SHELL)
+  assert.match(shell, /provide\('agentMessageAction', action => \{\r?\n {2}if \(action === 'settings'\) openSettings\(\)\r?\n\}\)/)
+  assert.match(shell, /authFailureLabel: \(\) => t\('agent\.authFailureCardLabel'\)/)
+  assert.match(read(`${AGENT_COMMON}/composables/createAgentStreamComposable.mjs`), /activityLabel: handler\.activityLabel\?\.\(item\) \|\| getActivityLabel\(toolName\)/)
+  for (const locale of ['zh-CN', 'en']) {
+    const dict = JSON.parse(read(`src/locales/${locale}.json`))
+    for (const key of ['authFailureHint', 'authFailureCardLabel', 'probeAuthFailed', 'composerOpenSettings']) {
+      assert.ok(dict.agent[key], `${locale}: agent.${key}`)
+    }
+  }
 })

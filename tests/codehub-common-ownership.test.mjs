@@ -68,7 +68,7 @@ const PUBLIC_MANIFEST = {
     'toolNameMatchers.mjs', 'functionCallToolPreview.mjs', 'bashOutputPreview.mjs', 'unifiedDiff.js', 'visibleUserMessages.mjs',
   ],
   '会话运行与调试基础': [
-    'createAgentStreamComposable.mjs', 'sessionRuntimeState.mjs', 'sessionRouting.mjs',
+    'createAgentStreamComposable.mjs', 'sessionRuntimeState.mjs', 'sessionRouting.mjs', 'turnFailureModel.mjs',
     'agentClient.mjs', 'agentNotificationGate.mjs', 'agentProtocol.mjs', 'agentProtocolConstants.mjs', 'providerCapabilities.mjs',
     'activationContext.js', 'helpers.js', 'sandboxHelpers.js',
     'notificationAudio.js', 'playAskSound.js', 'playDoneSound.js', 'taskDoneNotification.mjs',

@@ -41,6 +41,9 @@ export function keepModelEntries(previousEntries, ids) {
 /** 主进程返回的短错误码 → 可展示的原因；其它情况原因已经是可以直接展示的短文本。 */
 export function probeErrorReason(result, t) {
   const error = String((result && result.error) || '')
+  // 鉴权失败（401 / 403）说人话，不把端点返回的原始 JSON 甩给用户。
+  const status = Number(result && result.status) || Number(/^HTTP (\d{3})\b/.exec(error)?.[1]) || 0
+  if (status === 401 || status === 403) return t('agent.probeAuthFailed', { status })
   if (error === 'missing_key') return t('agent.probeMissingKey')
   if (error === 'missing_url') return t('agent.probeMissingUrl')
   if (error === 'invalid_url') return t('agent.probeInvalidUrl')

@@ -27,15 +27,28 @@
     </template>
   </div>
   <div v-else-if="msg._isDiffBlock" class="msg-system msg-system--diff">{{ msg.text }}</div>
+  <!-- 带入口的系统消息（msg._action）：处理函数由挂载它的面板通过 agentMessageAction 提供；
+       没有人提供时（或消息没有入口）按普通系统消息显示，不多出按钮。 -->
+  <div v-else-if="msg._action && runAction" class="msg-system msg-system--action">
+    <span class="msg-system-text">{{ msg.text }}</span>
+    <button type="button" class="msg-system-action" @click="runAction(msg._action)">
+      {{ $t(ACTION_LABELS[msg._action] || 'agent.composerOpenSettings') }}
+    </button>
+  </div>
   <div v-else class="msg-system">{{ msg.text }}</div>
 </template>
 
 <script setup>
+import { inject } from 'vue'
 import { renderContent } from '../../render.js'
 
 defineProps({
   msg: { type: Object, required: true },
 })
+
+// 入口种类 → 按钮文案键。目前只有“去配置”一种。
+const ACTION_LABELS = { settings: 'agent.composerOpenSettings' }
+const runAction = inject('agentMessageAction', null)
 </script>
 
 <style scoped>
@@ -60,6 +73,15 @@ defineProps({
 .listing-cmd { color: var(--cc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .listing-meta { color: var(--cc-text-dim); font-size: 11px; white-space: nowrap; }
 .listing-desc { color: var(--cc-text-secondary); min-width: 0; word-break: break-word; white-space: normal; }
+.msg-system--action {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px;
+  color: var(--cc-text-secondary);
+}
+.msg-system-action {
+  flex: 0 0 auto; padding: 1px 8px; border: 1px solid var(--cc-border); border-radius: 5px;
+  background: transparent; color: var(--cc-primary); font-size: 11px; cursor: pointer;
+}
+.msg-system-action:hover { background: var(--cc-menu-hover); }
 .compact-card { margin: 4px 0; }
 .compact-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; cursor: pointer; user-select: none; }
 .compact-title { color: var(--cc-text-muted); font-size: 12px; font-style: italic; }

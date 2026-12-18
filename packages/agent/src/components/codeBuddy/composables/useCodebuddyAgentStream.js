@@ -1,4 +1,5 @@
 import { applyToolResult } from '../../agentCommon/utils/helpers.js'
+import { isAuthFailureText } from '../../agentCommon/utils/turnFailureModel.mjs'
 import {
   createAgentStreamComposable,
   normalizeToolStatus,
@@ -68,6 +69,10 @@ const ITEM_TOOL_HANDLERS = {
     toolName: 'error',
     baseProps: () => ({ expanded: true, newContent: '', diffLines: [] }),
     mergeProps: (item) => ({ text: item.text || item.message || '' }),
+    // 鉴权失败（401 / 403）的出错卡片：标题直接写明原因，不再只写「Tool」（文案由 useCodebuddyAgentStream 注入）。
+    activityLabel: (item, authFailureLabel) => (
+      isAuthFailureText(item.text || item.message || '') && authFailureLabel ? authFailureLabel() : ''
+    ),
     status: () => 'error',
   },
 }
@@ -80,6 +85,8 @@ export function useCodebuddyAgentStream({
   inferToolFailureFromText, createToolMessage, onNewMessage, trimMessages,
   // system/error 没带可读文本时的本地化兜底文案。
   errorText = null,
+  // 出错卡片是鉴权失败时用的标题（本地化文案，由面板提供）。
+  authFailureLabel = null,
 }) {
   function handleSystemMessage({ tab, msg, nextMsgId: nextId, throttledScroll, throttledSave }) {
     if (msg.subtype === 'init') {
@@ -119,6 +126,11 @@ export function useCodebuddyAgentStream({
     }
   }
 
+  const itemHandlers = { ...ITEM_TOOL_HANDLERS }
+  if (authFailureLabel) {
+    itemHandlers.error = { ...ITEM_TOOL_HANDLERS.error, activityLabel: item => ITEM_TOOL_HANDLERS.error.activityLabel(item, authFailureLabel) }
+  }
+
   return createAgentStreamComposable({
     tabs, projects, getActiveProjectId, isPanelActive, onBackgroundTaskDone,
     scrollBottom, saveHistory, nextMsgId,
@@ -131,7 +143,7 @@ export function useCodebuddyAgentStream({
       markStreamActivity: markCodebuddyStreamActivity,
       markTerminalSeen: markCodebuddyTerminalSeen,
     },
-    itemHandlers: ITEM_TOOL_HANDLERS,
+    itemHandlers,
     getActivityLabel,
     handleSystemMessage,
     resolveDoneBinding,

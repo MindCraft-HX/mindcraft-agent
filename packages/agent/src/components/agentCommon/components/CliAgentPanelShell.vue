@@ -273,7 +273,7 @@
 
 <script setup>
 
-import { ref, computed, onMounted, onUnmounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, watch, inject } from 'vue'
+import { ref, computed, onMounted, onUnmounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, watch, inject, provide } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -367,6 +367,7 @@ import { mergeAgentMetrics, areAgentMetricsEquivalent } from '../utils/agentMetr
 import { attachTurnTokensToLastRenderableMessage, hasMeaningfulTurnTokens } from '../utils/turnTokensAttachment.mjs'
 import { useClaudeThemeStore } from '../../../stores/claudeTheme.js'
 import { countVisibleUserMessages, isVisibleUserMessage } from '../utils/visibleUserMessages.mjs'
+import { findTurnAuthFailure } from '../utils/turnFailureModel.mjs'
 import { resolveToolMeta, resolveToolLabel, resolveToolIconKey } from '../tools/toolMeta.js'
 import { safeIpcPayload } from '../utils/helpers.js'
 import { playDoneSound } from '../utils/playDoneSound.js'
@@ -908,6 +909,8 @@ const {
   scrollBottom: smartScrollToBottom, saveHistory, nextMsgId,
   // 错误气泡的兜底文案跟随界面语言（D11）
   errorText: () => t(profile.i18n.execError),
+  // 出错卡片是鉴权失败时的标题（只有带出错卡片的协议会用到）
+  authFailureLabel: () => t('agent.authFailureCardLabel'),
   isWriteTool, isEditTool, isBashTool, isReadTool, inferToolFailureFromText, createToolMessage,
   onNewMessage: () => {},
   trimMessages,
@@ -1249,6 +1252,10 @@ function openSettings() {
     apiSettingRef.value?.openSettings?.()
   }
 }
+// 对话里的系统消息可以带一个入口（msg._action）；处理函数由共用壳提供，消息卡片按需注入。
+provide('agentMessageAction', action => {
+  if (action === 'settings') openSettings()
+})
 
 async function handleProviderActivated() {
   await loadModelDefaults()
@@ -2325,9 +2332,32 @@ function onAgentMessageOrdered(payload) {
   onAgentMessage(payload)
 }
 
+/**
+ * 本轮的报错是鉴权失败（401 / 403）时，在对话里补一句人话和「去配置」入口；原始报错原样保留。
+ * 一轮只补一次：补过的那一轮里已有带标记的系统消息。
+ */
+function noteTurnAuthFailure(tab) {
+  if (!findTurnAuthFailure(tab?.messages)) return false
+  pushTabMessage(tab, {
+    id: nextMsgId(),
+    role: 'system',
+    text: t('agent.authFailureHint'),
+    _action: 'settings',
+    _authFailure: true,
+  })
+  smartScrollToBottom(tab.id)
+  saveHistory()
+  return true
+}
+
 function onOrderedAgentDone(payload) {
   if (heldStream.done(payload)) return
   onAgentDone(payload)
+  // 用户主动停止的那一轮不看；其余情况检查本轮的报错是不是鉴权失败。
+  if (payload?.reason !== 'aborted') {
+    const failedChat = payload?.sessionId ? findChatBySessionKey(payload.sessionId) : null
+    if (failedChat) noteTurnAuthFailure(failedChat)
+  }
   // 历史还没接上的会话（上次加载失败，或懒加载结果回来前会话已经在运行）：现在空闲了，补做
   const settledChat = payload?.sessionId ? findChatBySessionKey(payload.sessionId) : null
   if (settledChat && !settledChat._messagesLoaded) void ensureSessionMessagesLoaded(settledChat)

@@ -153,8 +153,8 @@ export function createAgentStreamComposable({
         ...baseProps,
         ...mergeProps,
         ...(isNew
-          ? { toolName, rawType: item.type || toolName, activityLabel: getActivityLabel(toolName), toolUseId }
-          : { rawType: item.type || existing?.rawType || toolName, activityLabel: getActivityLabel(toolName) }),
+          ? { toolName, rawType: item.type || toolName, activityLabel: handler.activityLabel?.(item) || getActivityLabel(toolName), toolUseId }
+          : { rawType: item.type || existing?.rawType || toolName, activityLabel: handler.activityLabel?.(item) || getActivityLabel(toolName) }),
         status,
       }
     })
