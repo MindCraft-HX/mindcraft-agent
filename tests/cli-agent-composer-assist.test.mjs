@@ -848,8 +848,13 @@ test('shared shell template: the status row, its copy and the select values foll
   }
 })
 
-/** 取出共用壳的 channelConfigured 与 handleProviderActivated，在最小的替身上执行（设置页变更通知之后做的事）。 */
-function shellProviderActivated({ profile, defaults, model = 'model-a', chats = [{ id: 'c1' }, { id: 'c2' }], tab = { id: 'tab-1' } } = {}) {
+/**
+ * 取出共用壳的 channelConfigured、providerRuntimeKey 与 handleProviderActivated，在最小的替身上执行
+ * （设置页变更通知之后做的事）。before 是通知前面板手里的配置，defaults 是重新读回来的配置。
+ */
+function shellProviderActivated({
+  profile, before = {}, defaults = {}, chats = [{ id: 'c1' }, { id: 'c2' }], tab = { id: 'tab-1' },
+} = {}) {
   const source = read(SHELL)
   const pick = (from, to) => {
     const start = source.indexOf(from)
@@ -862,16 +867,23 @@ function shellProviderActivated({ profile, defaults, model = 'model-a', chats = 
   const calls = { saved: 0, scrolled: [] }
   const showSendConfigurationHint = ref(true)
   const activeTab = ref(tab)
+  const providerDefaults = ref({ ...before })
+  const defaultModel = ref(String(before.model || 'model-a'))
   const handle = new Function(
     'computed', 'ref', 'providerDefaults', 'defaultModel', 'showSendConfigurationHint', 'activeTab', 'projects', 'profile',
     'loadModelDefaults', 'loadAccountLoginState', 'applyCliAgentDefaultSelections', 'runtime', 'nextMsgId', 'pushTabMessage',
     'smartScrollToBottom', 'saveHistory', 't',
     `${pick('const channelConfigured = computed(', '\nconst canProbeCapabilities')}\n`
-      + `${pick('async function handleProviderActivated(', 'function onMindCraftProviderActivated(')}\nreturn handleProviderActivated;`,
+      + `${pick('function providerRuntimeKey(defaults, tab) {', 'function onMindCraftProviderActivated(')}\nreturn handleProviderActivated;`,
   )(
-    computed, ref, ref({ ...defaults }), ref(model), showSendConfigurationHint, activeTab,
+    computed, ref, providerDefaults, defaultModel, showSendConfigurationHint, activeTab,
     ref([{ chats }]), profile,
-    async () => {}, async () => {},
+    // 重新读默认值：面板手里的配置被主进程的新结果替换
+    async () => {
+      providerDefaults.value = { ...defaults }
+      defaultModel.value = String(defaults.model || '')
+    },
+    async () => {},
     (chat, values, options) => applied.push({ chat, model: values.model, options }),
     { isTurnLocked: () => false }, () => 'm1',
     (target, message) => pushed.push({ target, text: message.text }),
@@ -885,8 +897,10 @@ function shellProviderActivated({ profile, defaults, model = 'model-a', chats = 
 test('shared shell: "API config switched" is announced only with a usable API Key channel; without one the status row keeps one consistent line', async () => {
   for (const profile of [antigravityPanelProfile, codeBuddyPanelProfile]) {
     const title = profile.title
-    // API Key 渠道模式、有带 Key 的渠道：照常提示，默认选择照常传给各个会话。
-    const configured = shellProviderActivated({ profile, defaults: { authMode: 'apiKey', hasApiKey: true } })
+    const channel = { authMode: 'apiKey', hasApiKey: true, providerId: 'ch-a', baseUrl: 'https://a.invalid', model: 'model-a' }
+
+    // API Key 渠道模式、有带 Key 的渠道、渠道或型号变了：照常提示，默认选择照常传给各个会话。
+    const configured = shellProviderActivated({ profile, before: {}, defaults: channel })
     await configured.handle()
     assert.deepEqual(configured.pushed.map(item => item.text), ['agent.switchedApi'], `${title}`)
     assert.equal(configured.pushed[0].target, configured.activeTab.value, `${title}: announced in the active conversation`)
@@ -898,7 +912,7 @@ test('shared shell: "API config switched" is announced only with a usable API Ke
     // 没有带 Key 的可用渠道（全新环境，或删光了渠道）：不提“已切换 API 配置…继续使用新模型”，
     // 状态区只留“尚未配置可用的 API Key 渠道…+ 去配置”这一行（ui-contract §3.2）。
     for (const defaults of [{ authMode: 'apiKey', hasApiKey: false }, { authMode: 'account', hasApiKey: false }]) {
-      const bare = shellProviderActivated({ profile, defaults })
+      const bare = shellProviderActivated({ profile, before: channel, defaults })
       await bare.handle()
       assert.deepEqual(bare.pushed, [], `${title} ${JSON.stringify(defaults)}: no contradictory line`)
       assert.equal(bare.applied.length, 2, `${title}: default selections still propagate`)
@@ -906,17 +920,64 @@ test('shared shell: "API config switched" is announced only with a usable API Ke
     }
 
     // 账号模式但另有带 Key 的渠道：配置确实变了，照常提示。旧主进程不带存在性标记时按既有判断当作已配置。
-    for (const defaults of [{ authMode: 'account', hasApiKey: true }, { authMode: 'apiKey' }]) {
-      const withChannel = shellProviderActivated({ profile, defaults })
+    for (const defaults of [
+      { ...channel, providerId: 'ch-b', authMode: 'account' },
+      { providerId: 'ch-b', baseUrl: 'https://b.invalid', model: 'model-b' },
+    ]) {
+      const withChannel = shellProviderActivated({ profile, before: channel, defaults })
       await withChannel.handle()
       assert.deepEqual(withChannel.pushed.map(item => item.text), ['agent.switchedApi'], `${title} ${JSON.stringify(defaults)}`)
     }
 
     // 没有活动会话：不提示，也不报错。
-    const idle = shellProviderActivated({ profile, defaults: { authMode: 'apiKey', hasApiKey: true }, tab: null })
+    const idle = shellProviderActivated({ profile, before: {}, defaults: channel, tab: null })
     await idle.handle()
     assert.deepEqual(idle.pushed, [], `${title}`)
     assert.deepEqual(idle.calls.scrolled, [], `${title}`)
+  }
+})
+
+test('shared shell: the "API config switched" line appears only when the channel or model the conversation uses actually changed', async () => {
+  // 真机回归第 6 节第 5 条：添加、复制、删除、启用任何渠道都会在当前对话里插一句；恢复出来的会话末尾连着两句。
+  const channel = { authMode: 'apiKey', hasApiKey: true, providerId: 'ch-a', baseUrl: 'https://a.invalid', model: 'model-a', name: '一号' }
+  for (const profile of [antigravityPanelProfile, codeBuddyPanelProfile]) {
+    const title = profile.title
+    const run = async (before, defaults, tab) => {
+      const state = shellProviderActivated({ profile, before, defaults, tab })
+      await state.handle()
+      return state
+    }
+
+    // 添加、复制、删除无关的渠道；只改名字、备注、档位、候选型号：会话在用的渠道和型号都没变，不提示。
+    for (const defaults of [
+      { ...channel },
+      { ...channel, name: '一号-已改名', effort: 'high', thoughtLevel: 'high', modelOptions: ['model-a', 'model-x'], hasApiKey: true },
+      { ...channel, providerId: ` ${channel.providerId} `, baseUrl: `${channel.baseUrl} `, model: ` ${channel.model} ` },
+    ]) {
+      const state = await run(channel, defaults, { id: 'tab-1' })
+      assert.deepEqual(state.pushed, [], `${title} ${JSON.stringify(defaults)}: nothing in use changed`)
+      assert.equal(state.applied.length, 2, `${title}: defaults still propagate to the conversations`)
+      assert.equal(state.calls.saved, 1, `${title}: history is still saved`)
+    }
+
+    // 恢复出来的会话重读配置：前后相同，不再多出一句。
+    const restored = await run(channel, { ...channel }, { id: 'tab-1' })
+    assert.deepEqual(restored.pushed, [], `${title}: a restored conversation is not told it switched`)
+
+    // 启用另一条渠道、改当前渠道的地址或默认型号：提示。
+    for (const defaults of [
+      { ...channel, providerId: 'ch-b' },
+      { ...channel, baseUrl: 'https://a2.invalid' },
+      { ...channel, model: 'model-b' },
+    ]) {
+      const state = await run(channel, defaults, { id: 'tab-1' })
+      assert.deepEqual(state.pushed.map(item => item.text), ['agent.switchedApi'], `${title} ${JSON.stringify(defaults)}`)
+    }
+
+    // 会话自己固定了型号：渠道没变、只换了默认型号时，这个会话仍用它固定的型号，不提示；换了渠道才提示。
+    const pinned = { id: 'tab-1', _modelExplicit: true, model: 'model-pinned' }
+    assert.deepEqual((await run(channel, { ...channel, model: 'model-b' }, pinned)).pushed, [], `${title}: pinned model keeps its own`)
+    assert.deepEqual((await run(channel, { ...channel, providerId: 'ch-b' }, pinned)).pushed.map(item => item.text), ['agent.switchedApi'], `${title}`)
   }
 })
 

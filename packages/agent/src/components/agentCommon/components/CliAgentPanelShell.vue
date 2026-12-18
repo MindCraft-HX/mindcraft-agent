@@ -1257,7 +1257,18 @@ provide('agentMessageAction', action => {
   if (action === 'settings') openSettings()
 })
 
+/** 当前会话实际在用的渠道与型号：渠道、地址取自当前配置；会话自己固定了型号时，型号以会话为准。 */
+function providerRuntimeKey(defaults, tab) {
+  const value = defaults || {}
+  const model = tab && tab._modelExplicit ? tab.model : value.model
+  return [value.providerId, value.baseUrl, model].map(item => String(item ?? '').trim()).join('\u0001')
+}
+
 async function handleProviderActivated() {
+  // 设置页的每次保存都会走到这里（添加、复制、删除、启用、编辑）。只有当前会话实际使用的
+  // 渠道或型号变了才提示；无关渠道的增删、只改名字备注、重读后配置没变，都不提示。
+  const tab = activeTab.value
+  const before = providerRuntimeKey(providerDefaults.value, tab)
   await loadModelDefaults()
   // 设置页可能刚登录成功：登录态重新读一次（不在账号模式时这一步只把状态清空）
   void loadAccountLoginState({ force: true })
@@ -1276,10 +1287,10 @@ async function handleProviderActivated() {
       })
     }
   }
-  const tab = activeTab.value
   // 没有带 Key 的可用渠道时不提“已切换 API 配置…继续使用新模型”：状态区已常驻“尚未配置可用的
   // API Key 渠道”，两行会互相矛盾。
-  if (tab && channelConfigured.value) {
+  const changed = providerRuntimeKey(providerDefaults.value, tab) !== before
+  if (tab && channelConfigured.value && changed) {
     pushTabMessage(tab, { id: nextMsgId(), role: 'system', text: t('agent.switchedApi') })
     smartScrollToBottom(tab.id)
   }
