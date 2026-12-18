@@ -1,6 +1,6 @@
 # codeHub 架构迁移、兼容与验收方案
 
-> 更新：2026-12-18  
+> 更新：2026-12-19  
 > 状态：当前迁移方案。  
 > 前提：`1.4.9-wb.3` 的 Antigravity / WorkBuddy UI 已被用户否决，不把此前的结构测试记录视为 UI 验收通过。
 
@@ -287,7 +287,7 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 
 ## 附录 B：后续事项
 
-下列事项已与用户对齐，不在阶段 1、2 内实现，按触发时机推进。最后六行来自 2026-12-18 的查证与回归（见附录 I），是否做、何时做以主会话与用户的对齐为准。其中“WorkBuddy 的 effort 控件”一行补充上面“WorkBuddy 思考强度按模型门控”一行：那一行写的“API Key 模式保持静态”，实测是六档到不了请求（附录 I.4）。
+下列事项已与用户对齐，不在阶段 1、2 内实现，按触发时机推进。第 5 到 10 行来自 2026-12-18 的查证与回归（见附录 I），最后六行来自 2026-12-19 的真实验证、型号查证与打包（见附录 I、附录 J、E.13）；是否做、何时做以主会话与用户的对齐为准，还没对齐过的，“计划”一栏写“待定”。其中“WorkBuddy 的 effort 控件”一行补充上面“WorkBuddy 思考强度按模型门控”一行：那一行写的“API Key 模式保持静态”，实测是六档到不了请求（附录 I.4）。
 
 | 事项 | 现状 | 计划 | 触发时机 |
 | --- | --- | --- | --- |
@@ -296,11 +296,17 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 | 账号额度展示 | Claude Code 已实现：订阅账号下读取 5 小时与 7 天窗口的已用百分比和重置时间，状态栏显示 5 小时窗口百分比，超过 80% 变警告色。Antigravity 有 `agy usage --json`（CLI 1.5.22 起）但未接入。WorkBuddy（CLI 2.185.0）与 Codex（CLI 0.162.0）当前命令列表没有额度命令；WorkBuddy 的账号目录里有每个模型的积分系数和限流配置，但没有剩余额度 | 作为 Metrics Presentation 公共表示层的一部分：公共展示加各家 adapter。额度只在账号模式下存在；API Key 渠道没有套餐额度，不展示，也不把请求计数当作剩余额度 | 阶段 3 |
 | WorkBuddy 思考强度按模型门控 | 现为固定的六档（`minimal` 到 `max`），不随模型变化。账号目录的 `data.models[].reasoning.supportedEfforts` 因模型而异：例如 `hy4std` 只有 `high`，`minimax-m4` 是 `low` 到 `max` 五档，部分模型为空 | 是否按目录收窄可选项需要用户决定；决定前保持六档不变。若做，账号模式按目录、API Key 模式保持静态，来源记为 `model-config` | 账号模式真实验证之后 |
 | WorkBuddy 主进程加闸：Key 在、地址空 | Key 非空而基址为空时主进程照常启动会话：`setEnvironmentKey` 对空地址是删掉 `CODEBUDDY_BASE_URL`，CLI 的基址落到 `https://www.codebuddy.ai/v2`，Key 被发给 CodeBuddy 官方网关。表单要求填地址，但 `providers/codebuddy.js` 的 `isIncomplete` 只在 Key 和地址都没有时为真，导入出来的“有 Key 没地址”的行算完整（附录 I.5） | 主进程加一道闸：Key 非空而基址为空时拒绝启动 WorkBuddy 会话，不把 Key 交给 CLI 自己决定发去哪 | 未排期 |
-| WorkBuddy 渠道的“API 格式”选项 | 已实现：渠道表单可选 Chat Completions（默认，存量渠道不变）或 OpenAI Responses，随渠道存 `api`，运行时按它分流——Chat 仍只注入两个环境变量，Responses 另经 `ACC_PRODUCT_CONFIG_V3` 下发型号配置（声明 `supportsReasoning` 与六档 `supportedEfforts`），请求发 `{基址}/responses`；地址预设按格式筛选；用真实 Key 经智谱 Responses 端点实测通过（a14a1c0、866b078、6c60382、e4c5b61、5f5756e、bc5a091） | 无（Anthropic Messages 不提供） | 已完成（2026-12-19） |
+| WorkBuddy 渠道的“API 格式”选项 | 已实现：渠道表单可选 Chat Completions（默认，存量渠道不变）或 OpenAI Responses，随渠道存 `api`。六个提交：`a14a1c0` 运行时按渠道的 `api` 分流，Responses 用环境变量 `ACC_PRODUCT_CONFIG_V3` 内联型号配置，不写用户目录，Key 不进型号配置；`866b078` 地址预设按格式筛选，Responses 新增 15 条；`6c60382` 渠道表单的“API 格式”下拉；`e4c5b61` 模型列表探测认 Responses 渠道的地址；`5f5756e` Responses 渠道下输入框的推理强度可选；`bc5a091` 智谱 Responses 端点的模型列表形态。用真实 Key 经智谱 Responses 端点在应用里实测通过（附录 I.2） | 无（Anthropic Messages 不提供） | 已完成（2026-12-19） |
 | WorkBuddy 的 effort 控件（API Key 模式） | 已按格式分开：Responses 渠道走型号配置并声明六档，输入框与渠道表单可选推理强度且到得了请求（5f5756e）；Chat 渠道保持控件禁用并说明“当前渠道的推理强度由模型服务端决定”（88eb705） | 无 | 已完成（2026-12-19） |
 | MindCraft 反代对 CodeBuddy 系统提示词回 429 | CLI 经反代的 Chat 与 Responses 请求都能到达正确入口、鉴权通过，但反代上游对 CodeBuddy 自带系统提示词里的一段文字回 429；换掉那一段之后是 504 或流不结束。至今没有拿到经 CLI 加反代的真实回复（附录 I.3） | 反代侧处理那一段文字触发的 429 和之后的超时；处理之前不把 OpenAI 兼容基址 `https://api.mindcraft.com.cn/antigravity/v1` 上预设 | 反代侧处理之后 |
 | Codex 表单：选预设后协议不回切 | Codex 的添加 / 编辑表单里，先手动选了 chat，再选一条不带 `apiFormat` 的预设，不会切回 responses。现在 Codex 预设全部显式带协议，走预设不会再碰到；手动改过协议的仍要注意（附录 I.6） | 公共表单接入 Codex 时，选预设要同时写入协议，不沿用这个行为 | 阶段 4 换 Codex 设置页时（H.2 第 6 步） |
 | WorkBuddy 账号模式已登录时的模型列表 | 账号模式已登录时模型显示“未配置”，没有列出官方型号目录（2026-12-18 回归的发现） | 按 A.2：账号模式已登录时读取 CLI 保存的官方目录并列出型号 | 账号模式的真实回归（阶段 2 退出条件） |
+| Antigravity：反代给三个不可用的型号加别名 | 会话清单里的 `gemini-4-argon`、`gemini-3.7-flash`、`gemini-3.6-flash` 在 MindCraft 反代上是 400 `model_not_found`，CLI 把它当成一条普通助手消息返回，应用拦不住；现在靠应用侧按渠道端点过滤（`67cb680`，附录 J.3、J.6） | 反代侧加别名：`gemini-4-argon → gemini-4-carbon`、`gemini-3.7-flash → gemini-3.8-flash`、`gemini-3.6-flash → gemini-3.8-flash`；加完后撤掉应用侧的过滤。反代上 `gemini-3.1-pro-preview` 由 Flash 档（`gemini-3.8-flash-tiered`）应答，这个别名要不要改由产品层面决定 | 待定（反代侧，未做） |
+| `tests/acp-connection.test.cjs` 在整套运行里偶发 cancelledByParent；`npm test` 两段用 `&&` 串联 | 2026-12-19 02:03、02:20、02:26 三轮第一段各有这两项 cancelled（forced close、taskkill），第一段 exit 1，第二段的 500 项被 `&&` 跳过、没有跑；12-18 20:50–22:24 的九轮整套都是 0 cancelled；单独跑该文件均 10 / 10（E.13） | 待定 | 未排期 |
+| `test:e2e` 的剪贴板子测试在锁屏时必然失败 | Phase 10「右键路径锚点弹出三项菜单，复制路径写入剪贴板」要读系统剪贴板，锁屏状态下读不到；`1.4.9-wb.6` 打包时两遍都是 35 / 36，唯一失败就是它（E.13） | 给 `test:e2e` 加锁屏前置判定，锁屏时跳过这个子测试并说明原因 | 未排期 |
+| Antigravity 输入框的推理强度在第一轮对话之前是禁用的 | 档位来自会话：新会话第一轮对话之前，推理强度控件是“请选择”、禁用（模型已有 4 项可选）；第一轮之后推理强度才可选（附录 J.7） | 待定 | 未排期 |
+| Antigravity 渠道表单的“本地回环地址不使用系统代理”在地址不是回环地址时也显示 | 这个复选框默认勾选，地址为空、选了预设的真实地址 `https://api.mindcraft.com.cn/antigravity` 时都照常显示（附录 J.7） | 待定 | 未排期 |
+| `ACC_PRODUCT_CONFIG_V3` 是没有正式文档的内部接口 | WorkBuddy 的 Responses 渠道靠它内联型号配置（`a14a1c0`）；只在 CodeBuddy CLI 2.185.0 上实测过，CLI 升级后可能变化（附录 C） | CLI 升级后复测 Responses 渠道：型号配置是否仍被读入、`--effort` 是否仍到得了请求 | CLI 升级后 |
 
 账号额度的既有证据在历史方案 `docs/archive/antigravity-provider-plan.md`：R9、B5 记录 API Key 模式下 `agy usage` 与登录态耦合、不可假定可查；B3 记录已登录与过期状态未验证；B10 记录订阅账号下的真实输出未测。
 
@@ -569,6 +575,13 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 - 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（本版功能未重测，沿用 E.12 引用的验收事实）。
 - 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
 
+**主会话复核（2026-12-19）。** 上面 `npm test` 一条有两处不准确，以这里为准：
+
+- `npm test` 脚本是“第一段 && 第二段”。打包时的两轮（02:20、02:26，`test-results/wb6/npm-test-run{1,2}.log`）和此前的 02:03 一轮（`test-results/agy-defaults/out/gate-npm-test.log`）都只跑了第一段：各有 2 项 cancelled（`tests/acp-connection.test.cjs` 的 forced close、taskkill 两项，`cancelledByParent`），第一段 exit 1，第二段的 500 项被 `&&` 跳过、没有跑。所以“两轮整套”实际只是第一段。日志在本机，不入库。
+- “已知的偶发”不准确：12-18 20:50 到 22:24 的九轮整套（`test-results/provider-seed/fix7/` 下的 `npm-test-{1,2,3,4,5,6,7,4b,4c}.log`）两段都是 0 cancelled（第一段 1439 到 1464 项，第二段各 500 项）；连续出现三次是从 12-19 02:03 起的。
+- 02:50 起在 `89e90ea` 上重跑（与 `4dcdd61` 只差本文件）：第一段 1488 项 1487 通过 / 0 失败 / 0 cancelled / 1 跳过（exit 0）；第二段单独跑，500 / 500。两段都通过。这一轮的数字由主会话提供，本机 `test-results/` 下没有它的日志。
+- `test:e2e` 的 35 / 36：未完成。仍待解锁后在同一提交上重跑两遍，结果出来后在这里补一行。
+
 ## 附录 F：复盘（2026-12-18）
 
 用户在验收 wb.4 后指出这一轮没有按本方案推进，要求停下复盘。以下是对照本方案、`architecture.md`、`ui-contract.md` 和代码得出的事实；F.4 的纠正顺序已于 2026-12-18 经用户确认，第 1、2 条的落地见附录 G、附录 H。
@@ -831,6 +844,8 @@ Chat Completions 加智谱 coding 端点、OpenAI Responses 加智谱 `/api/v1`�
 
 Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级 `models.json`（X3）、`CODEBUDDY_CONFIG_DIR` 加 `models.json`（X2）、`ACC_PRODUCT_CONFIG_V3`（X1b）。`CODEBUDDY_CONFIG_DIR` 会把整个 CLI 配置目录挪走，设置、会话、日志都跟着走。`ACC_PRODUCT_CONFIG_V3` 不落盘，但里面的 `apiKey` 不展开 `${VAR}`，去掉它、靠 `CODEBUDDY_API_KEY` 给 Key 才行（X1 的反例）。型号配置里可以完全不写 Key（X4，Chat 格式）。用户级 `models.json` 是官方写法，限制是多个渠道用同一个型号名时只能留一条，而且要往用户的 Provider 目录里写文件。
 
+**在应用里实测（2026-12-19，经本机转发层到智谱，记录在 `test-results/wb-responses/out/live-blue-mxt8aho8.json`，不入库）。** Responses 预设“智谱 GLM”（`https://open.bigmodel.cn/api/v1`）：“获取模型列表”请求 `GET https://open.bigmodel.cn/api/v1/models`，返回 `{ models: [{ slug, display_name, … }] }`（glm-5.4、glm-5.3、glm-5.3-flash、glm-5-turbo），不是 OpenAI 的 `{ data: [{ id }] }`，应用此前认不出，`bc5a091` 补上。GLM CodingPlan 的 Key 在 `https://open.bigmodel.cn/api/v1/responses` 上可用：三次 `POST` 都是 HTTP 200、回复 “OK”，请求体 `reasoning.effort` 随输入框的档位变化——渠道里没存档位时是 `medium`，选 low、high 时分别是 `low`、`high`。同一个 Key 填进 Chat 预设“GLM CodingPlan”（`POST /api/coding/paas/v4/chat/completions`）同样是 200、回复 “OK”，输入框的推理强度控件禁用并说明“当前渠道的推理强度由模型服务端决定”。
+
 ### I.3 MindCraft 反代（`https://api.mindcraft.com.cn/antigravity`）
 
 不经 CLI 直接探测（2026-12-18）：
@@ -882,6 +897,8 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 - 规则细节：不声明 `reasoning.supportedEfforts` 时 `max`、`xhigh` 被压成 `high`（`deriveReasoningCapabilities` 5372:1030114）；不带 `--effort` 时落到 `reasoning.defaultEffort`。取值顺序是会话覆盖、设置 `reasoningEffort`（`--effort` 在这里）、`reasoning.defaultEffort`、`reasoning.effort`（1395:12127）。`compat.thinkingFormat: "zai"` 是 CLI 内置的转换规则（`CompatibilityRequestProcessor` 1956:16956 → `adaptChatCompletionsBody` 5372:1031994 → `ThinkingFormatTranslatorRule` 5372:1044639，`zai` 分支 5372:1045487）；CLI 内置目录的 `zai-coding-cn` 只有 glm-4.6v 到 glm-5.3 的 10 个型号（5372:1023552），没有 GLM-5.4，所以要自己写 `compat`。
 
 ### I.5 应用侧发现
+
+2026-12-19 更新：第 1 条由 `a14a1c0` 改掉（Responses 渠道另注入 `ACC_PRODUCT_CONFIG_V3`）；第 2 条由 `e630ed7` 加了启动闸；第 3 条在 Responses 渠道上由 `5f5756e` 解决，Chat 渠道由 `88eb705` 改为禁用并说明。下面的内容是 12-18 在 `cd83526` 上读到的事实，行号不变。
 
 1. **存储里的 `api` 字段，运行时不看。** `packages/agent/electron/db/providerStorage/codebuddyShape.js:65` 读 `api`（默认 `openai-completions`），第 89 行在导出配置时对 `openai-responses` 做了区分；但 `toCodebuddyRuntime`（第 176–187 行）只返回 `apiKey`、`baseUrl`、`model`、`permissionMode`、`effort` 和固定的 `authMode`，`codebuddy/cliTransport.js:115-116` 只注入两个环境变量。一个 `api: openai-responses` 的渠道（例如导入的 Codex 渠道，基址 `…/api/v1`）会被当成 Chat 跑，必然 403。
 2. **Key 在、地址空时，Key 会被发给 CodeBuddy 官方网关。** `setEnvironmentKey`（`packages/agent/electron/shared/envCredentials.js:9-13`）对空值是“删掉这个变量”；CLI 没有 `CODEBUDDY_BASE_URL` 时基址落到 `https://www.codebuddy.ai/v2`。设置页表单要求填地址（`ProviderChannelForm.vue:317-320`），但主进程发送前不再检查；`providers/codebuddy.js:146` 的 `isIncomplete` 只在 Key 和地址都没有时为真，导入出来的“有 Key 没地址”的行算完整。有一次把 GLM 的 Key 发到了 CodeBuddy 官方网关，已请用户决定是否轮换。
@@ -938,3 +955,94 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 | 百度千帆 | https://cloud.baidu.com/doc/qianfan-docs 侧栏的 78 页 | Anthropic 兼容 `/anthropic`；OpenAI `/v2`（`chat/completions`、`responses`）。没有 Gemini |
 | OpenRouter | 索引 https://openrouter.ai/docs/llms.txt | gemini 的 3 处都是 Gemini 模型的教程和迁移指南，没有 Gemini CLI 或 Gemini 原生端点的页面 |
 | TheRouter | https://therouter.ai/docs/guides/guides/coding-tools 、claude-code-integration、cc-switch-integration | 写了“Gemini-native clients follow the Gemini base URL rules documented in the dedicated guide”，但没有找到那一页，也没有写出基址；不收录 |
+
+## 附录 J：Antigravity 型号事实与默认值（CLI 1.5.31，2026-12-18 查证）
+
+本附录记录 Antigravity CLI 1.5.31 在 API Key 模式下会话型号与档位的事实、在 MindCraft 反代上的可用性、官方文档核对，以及应用据此做的决定和实现。只写结论、证据位置和提交号，不写过程。查证对象是本机 `%LOCALAPPDATA%\agy\bin\agy.exe`（1.5.31）；实测经 MindCraft 反代 `https://api.mindcraft.com.cn/antigravity`、真实反代 Key（只在内存里，产出里 0 命中）；官方端点没有带 Key 实测。完整报告、脚本和脱敏输出在 `test-results/agy-models/report.md` 及其同目录（git 忽略目录，不入库）；下表“证据”一栏的“§”指那份报告的小节。A.2 里“25 个模型”是 `models.availableModels` 的“基名-档位”条目数，可选的型号基名是 8 个（J.1）。
+
+### J.1 会话型号与默认值
+
+| 事实 | 证据 |
+| --- | --- |
+| 会话可选的型号有 8 个，按顺序是 `gemini-4-neon`、`gemini-4-carbon`、`gemini-4-hydrogen`、`gemini-4-argon`、`gemini-3.8-flash`、`gemini-3.7-flash`、`gemini-3.6-flash`、`gemini-3.1-pro`，即 `session/new` 返回的 `configOptions[model].options`；同一份返回里的 `models.availableModels` 是 25 个“基名-档位” | §1.1 |
+| 这 8 个来自 CLI 内置目录（程序里的 `jetski/models/geminimodels.Catalog`，开放给 `gemini-api-key` 鉴权的那几族），与端点清单无关：建会话期间发出的端点请求是 0 个，拦住外网和放开外网两种情况下清单逐字节相同 | §1.1、§1.2 |
+| CLI 自己的默认是 `gemini-3.1-pro`、档位 `low`（`models.currentModelId = gemini-3.1-pro-low`） | §1.1 |
+| 目录随 CLI 版本变：官方 2026-12-18 发布的 `gemini-helium` 不在 1.5.31 里。应用以会话返回的清单为准；`configOptions[model].currentValue` 随选择变，`models.currentModelId` 不随选择更新 | §1.2、§2.3.2 |
+| 应用能下发的只有基名：`session/set_config_option {configId:"model", value:<基名>}`。带档位后缀的 id（`gemini-4-carbon-high`）CLI 认、但不在 `options` 里，应用判为无效选择（`AGY_INVALID_SELECTION`）；端点清单里独有的名字（`gemini-3.1-pro-preview`）CLI 回 `-32602 Unknown model ID` | §2.2、§4.1 |
+| `agy acp` 不接受 `--model`、`--effort`、`--settings`：进程直接退出（`flags provided but not defined`）。HOME 里 `settings.json` 的 `model` 键改不了 ACP 会话的默认型号；没有能选型号的环境变量；`customModelsConfig` 里的自定义型号不进 ACP 会话的选项 | §2.3.2–§2.3.4、§4.3 |
+| headless（`agy -p`）认 `--model <基名>` 和 `--effort`；应用走的是 `agy acp`，这条路用不上 | §2.3.1 |
+
+### J.2 档位
+
+| 事实 | 证据 |
+| --- | --- |
+| 档位不进型号名：`-low`、`-medium`、`-high`、`-xhigh` 对应请求体 `generationConfig.thinkingConfig.thinkingLevel` 的 `LOW`、`MEDIUM`、`HIGH`、`XHIGH`，请求路径始终是 `/v1beta/models/<基名>:streamGenerateContent` | §2.1、§2.4 |
+| carbon、argon、3.8-flash、3.7-flash、3.6-flash 各三档（low / medium / high）；neon、hydrogen 四档（多 xhigh）；`gemini-3.1-pro` 只有 low / high，用的是数值预算（`thinkingBudget: 1024` / `-1`） | §1.1、§2.4 |
+| 只换型号、不动档位时当前档位被保留：新会话默认是 low，切到 carbon、neon、hydrogen、3.8-flash 仍是 low。当前档位新型号不提供时落到 high（`medium` → `gemini-3.1-pro` 得 high，neon 的 xhigh → carbon 得 high） | §2.3.2、§4.3 |
+| 给型号设它不提供的档位，CLI 回 `-32602 Thinking level "…" is not offered for model "…"` | §2.3.2、§4.3 |
+| 官方文档的档位表与 CLI 会话逐项一致（3.1-pro 除外：官方是 low / medium / high）。官方默认档位：carbon、3.8-flash 是 medium，neon、hydrogen 是 high | §7.2 |
+| 三个 Gemini 4 型号的全部 11 个“型号 × 档位”组合各真实回复一次：全部 HTTP 200、回复 “OK”，耗时 3.4–12.1 秒 | §2.1 |
+
+### J.3 MindCraft 反代上的可用性
+
+| 事实 | 证据 |
+| --- | --- |
+| 会话 8 个里在反代上能用的只有 5 个：`gemini-4-neon`、`gemini-4-carbon`、`gemini-4-hydrogen`、`gemini-3.8-flash`、`gemini-3.1-pro` | §2.1、§2.5、§6 |
+| `gemini-4-argon`、`gemini-3.7-flash`、`gemini-3.6-flash` 是 400 `model_not_found`（`unknown provider for model …`）。CLI 接受选择，第一句就回一条以“⚠ agent executor error”开头的助手文字，`stopReason` 仍是 `end_turn`，不重试、没有 usage；应用从 `stopReason` 上看不出异常，拦不住。出错后会话没有坏，切回 carbon 照常回复 | §2.5 |
+| `gemini-3.1-pro` 在反代上名不副实：CLI 发出去的是 `gemini-3.1-pro-preview`，反代用 `gemini-3.8-flash-tiered` 应答（反代清单里它的 displayName 就是 “Gemini 3.8 Flash”），这是反代自己配的别名。不带 `-preview` 的 `gemini-3.1-pro` 在反代和官方都不存在 | §3、§6 |
+| `gemini-3.8-flash` 在反代上的响应 `modelVersion` 也是 `gemini-3.8-flash-tiered`；`gemini-4-neon` 的 medium 档有三次响应的 `modelVersion` 是 `gemini-4-neon-control`（应是上游的灰度分组，请求路径没变） | §2.1、§2.5、§8 |
+| 反代清单（`GET /v1beta/models`）：2026-12-18 直接探测是 39 个，2026-12-19 在应用里“获取模型列表”是 46 个，其中 7 个是 `gemini-helium*`。清单里没有 `gemini-4-argon`、`gemini-3.7-flash`、`gemini-3.6-flash`，也没有不带 `-preview` 的 `gemini-3.1-pro`。带档位后缀的名字在清单里是独立型号，直接请求能 200，但 CLI 只发基名加 `thinkingLevel`，从不发这些名字 | §6；`test-results/agy-defaults/out/live-blue-mxt9-rescued.json` |
+| 每轮请求约 50 KB（系统提示约 2.35 万字符、15 个工具）。上游延迟波动大：多数 3–12 秒，偶尔 80 多秒（neon 一次 82.9 秒，默认的 3.1-pro 一次 84.3 秒） | §2.1、§8 |
+| 新会话的第一轮另有一次 `gemini-3.1-flash-lite` 的标题生成请求，之后各轮没有 | §8 |
+
+### J.4 官方文档核对（官方端点未带 Key 实测）
+
+| 事实 | 证据 |
+| --- | --- |
+| `gemini-4-carbon`、`gemini-4-neon`、`gemini-4-hydrogen` 就是官方 Gemini API 的型号 ID，分别于 2026-11-10、2026-11-18、2026-11-12 发布，都没有下线日期 | §7.2 |
+| `gemini-4-argon` 已于 2026-12-15 弃用：旧项目的请求自动改路由到 `gemini-4-carbon`，新项目不能调用 | §7.2 |
+| `gemini-3.1-pro-preview`（2026-02-19 发布）列在现行的 Preview models 表里，没有下线、没有弃用，也没有改路由的说明；官方没有不带 `-preview` 的 `gemini-3.1-pro` | §7.2 |
+| `gemini-3.7-flash` 的官方端点不关停，请求自动改路由到 `gemini-3.8-flash`；`gemini-3.6-flash` 现行，没有下线日期 | §7.2 |
+| `gemini-helium` 于 2026-12-18 发布，没有下线日期；CLI 1.5.31 的目录里没有它 | §1.2、§7.2 |
+| 官方端点没有带 Key 实测：本机没有 Google 官方 Key，系统代理没有运行，不带 Key 的探测也没拿到状态码。按文档推算，官方渠道上 `gemini-3.1-pro` 拿到的应是真正的 3.1 Pro，与反代上拿到 Flash 档不同；这一点待带 Key 实测确认 | §7.1、§4.4 |
+
+出处是 `ai.google.dev/gemini-api/docs` 的 models、deprecations、thinking 三页，摘录在 `test-results/agy-models/out/official-docs.md`。
+
+### J.5 思考摘要
+
+| 事实 | 证据 |
+| --- | --- |
+| 经这个反代，Gemini 4 三个型号的响应流里没有 `thought: true` 的 part，ACP 也没有发出 `agent_thought_chunk`：`usage.thoughtTokens` 有计数（“只回复 OK”下 0–39，推理题下 33–95），但界面上不会有思考文字 | §2.4、§4.3 |
+| 不是解析问题：同一链路上 CLI 发给 `gemini-3.1-flash-lite` 的标题生成请求回了思考 part（报告里 14–18 个，J.7 的验证记录里 13–17 个） | §2.4、§8 |
+
+### J.6 应用的决定与实现
+
+| 决定 | 实现 |
+| --- | --- |
+| 渠道表单可勾选的型号优先列 CLI 会话实际提供的清单，端点清单排在后面并标明来源 | `135db76`（2026-12-18，`agentCommon/utils/channelFormModel.mjs` 的分组，`sessionModels` prop） |
+| 渠道和会话都没存档位时，换完型号显式下发 `high`（5 个可用型号都提供）；用户自己选过的档位优先；只对 API Key 渠道生效，账号模式的目录由 CLI 和账号决定 | `67cb680`（`antigravity/acpTransport.js` 的 `applySelections`） |
+| 会话型号清单按渠道端点过滤：MindCraft 反代不列 `gemini-4-argon`、`gemini-3.7-flash`、`gemini-3.6-flash`；Gemini 官方（含基址留空）只不列 `gemini-4-argon`；其他自定义端点不过滤。只隐藏清单，不改任何存着的值，已经在用这三个型号的旧渠道照旧下发 | `67cb680`（`antigravity/sessionModels.js`） |
+| 新渠道的默认型号是 `gemini-4-carbon`，其他型号 `gemini-4-neon`、`gemini-4-hydrogen`、`gemini-3.8-flash`；`gemini-3.1-pro` 保留为兼容项，不再当默认、默认不勾选。拿不到会话能力时的建议值（`fallbackModelOptions`、`fallbackEffortOptions`）同步改为这五个型号和 low / medium / high；不改存储格式，已有渠道存着的型号与档位不动 | `bb78f28`（`antigravity/panelProfile.mjs`；`ProviderChannelsSettings` 的 `channelDefaults`） |
+| 渠道表单里端点返回的型号只读：只列名字、不可勾选，说明为“仅供核对，CLI 不认这些名字，不能在这里选”；会话清单拿不到时同样只读；端点独有的名字不进默认模型的候选。“获取模型列表”与“测试连接”照旧 | `a782132`（`agentCommon/components/ProviderChannelForm.vue` 的 `endpointModelsReadOnly`） |
+
+### J.7 真实验证（2026-12-19，经反代，在应用里）
+
+记录在 `test-results/agy-defaults/out/live-blue-mxt9-rescued.json`（不入库）；下表的“状态”指记录 `facts` 里的状态号。真实 CLI 1.5.31、真实反代 Key、真实请求；`errors` 为空；隔离的 CLI 目录与 userData 里 Key 命中都是 0；沙箱已删除。
+
+| 事实 | 证据 |
+| --- | --- |
+| 新渠道表单的初始值：默认型号 `gemini-4-carbon`，其他型号 `gemini-4-neon`、`gemini-4-hydrogen`、`gemini-3.8-flash`；候选清单另有 `gemini-3.1-pro` | 状态 1 |
+| 预设“MindCraft 反代”上“获取模型列表”和“测试连接”都是“连接成功：46 个模型”；端点返回的那一组只读、没有复选框，CLI 会话认的那一组 5 个可勾选 | 状态 2、4 |
+| 新会话第一轮对话之前，输入框的模型有 4 项（carbon、neon、hydrogen、3.8-flash），推理强度是“请选择”、禁用；第一轮之后模型 5 项（多 `gemini-3.1-pro`），推理强度是 High | 状态 5 |
+| 预设的真实地址上，`gemini-4-carbon` 收到真实回复 “OK” | 状态 5 |
+| 本机转发层渠道（自定义端点，上游仍是反代）：carbon、neon、hydrogen、3.8-flash 各一轮只换型号，请求 `POST /antigravity/v1beta/models/<基名>:streamGenerateContent?alt=sse` 都是 200，`thinkingLevel` 是 `HIGH`，`maxOutputTokens` 65536，回复都是 “OK”；响应 `modelVersion` 依次是 `gemini-4-carbon`、`gemini-4-neon`、`gemini-4-hydrogen`、`gemini-3.8-flash-tiered`；`thoughtParts` 都是 0，思考 token 依次 24、13、24、30 | 状态 7、9、10、12 |
+| hydrogen 上用户选 Low：请求 `thinkingLevel` 是 `LOW`，回复 “OK” | 状态 11 |
+| 自定义端点不过滤：转发层渠道的输入框模型下拉列出全部 8 个，含 argon、3.7-flash、3.6-flash | 状态 8 |
+| 渠道表单的“本地回环地址不使用系统代理”复选框默认勾选，地址为空、选了预设的真实地址、填了回环地址三种情况下都显示 | 状态 1、2、6 |
+| 官方端点没有带 Key 实测（本机没有 Google 官方 Key） | 记录顶层 `officialEndpoint` |
+
+### J.8 反代侧建议（未做，待定）
+
+- 给 `gemini-4-argon → gemini-4-carbon`、`gemini-3.7-flash → gemini-3.8-flash`、`gemini-3.6-flash → gemini-3.8-flash` 加别名（官方对前两个就是这样处理的：旧项目的请求自动改路由）。加完之后会话的 8 个在反代上全部可用，应用侧的过滤（`67cb680`）可以撤掉。
+- `gemini-3.1-pro-preview` 在反代上指向 Flash 档（`gemini-3.8-flash-tiered`），这个别名要不要改需要产品层面决定。
+- 以上两条都还没有做，记在附录 B。
