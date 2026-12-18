@@ -4,6 +4,7 @@ import { describe, it, beforeEach, afterEach } from 'node:test'
 import { ref } from 'vue'
 import { resolveRunMode } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
 import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
+import { useAntigravityHistory } from '../packages/agent/src/components/antigravity/composables/useAntigravityHistory.js'
 import { useCodebuddyHistory } from '../packages/agent/src/components/codeBuddy/composables/useCodebuddyHistory.js'
 import { useCodebuddyTabs } from '../packages/agent/src/components/codeBuddy/composables/useCodebuddyTabs.js'
 
@@ -60,6 +61,18 @@ function makeChat(id, overrides = {}) {
 
 function userMsg(id, text) {
   return { id, role: 'user', text }
+}
+
+/** 共用壳恢复会话的那段源码（CliAgentPanelShell.vue 的 makeRestoredChat），用真实的 WorkBuddy profile 执行。 */
+function shellMakeRestoredChat(providerDefaults = {}) {
+  const source = fs.readFileSync(new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url), 'utf8')
+  const start = source.indexOf('function makeRestoredChat(')
+  const end = source.indexOf('\n}', start)
+  assert.ok(start >= 0 && end > start)
+  return new Function(
+    'MAX_MESSAGES', 'runtime', 'resolveRunMode', 'profile', 'providerDefaults', 'history',
+    `${source.slice(start, end + 2)}\nreturn makeRestoredChat`,
+  )(60, codeBuddyPanelProfile.runtime, resolveRunMode, codeBuddyPanelProfile, { value: providerDefaults }, codeBuddyPanelProfile.history)
 }
 
 function createHistoryHarness({ stored = null } = {}) {
@@ -186,20 +199,96 @@ describe('useCodebuddyHistory（真实 import）', () => {
     assert.equal(plain._modelExplicit, false)
 
     // 共用壳的 makeRestoredChat 读这个标记：重开后选过的会话仍带着它，下一次发送照旧用它选的型号。
-    const source = fs.readFileSync(new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url), 'utf8')
-    const start = source.indexOf('function makeRestoredChat(')
-    const end = source.indexOf('\n}', start)
-    assert.ok(start >= 0 && end > start)
-    const makeRestoredChat = new Function(
-      'MAX_MESSAGES', 'runtime', 'resolveRunMode', 'profile', 'providerDefaults', 'history',
-      `${source.slice(start, end + 2)}\nreturn makeRestoredChat`,
-    )(60, codeBuddyPanelProfile.runtime, resolveRunMode, codeBuddyPanelProfile, { value: {} }, codeBuddyPanelProfile.history)
+    const makeRestoredChat = shellMakeRestoredChat()
     const restoredPicked = makeRestoredChat(picked, picked.messages)
     assert.equal(restoredPicked.model, 'glm-4.6')
     assert.equal(restoredPicked._modelExplicit, true)
     const restoredPlain = makeRestoredChat(plain, plain.messages)
     assert.equal(restoredPlain.model, 'glm-5.4')
     assert.equal(restoredPlain._modelExplicit, false)
+  })
+
+  it('会话在输入框里选过推理强度：档位和标记一起落盘，共用壳恢复出来仍是它选的档位', async () => {
+    const { projects, history } = createHistoryHarness()
+    projects.value = [{
+      id: 'proj-1', name: 'Demo', cwd: 'D:/Work/Demo',
+      chats: [makeChat('chat-1', { messages: [userMsg(1, '你好')], effort: 'high', _effortExplicit: true })],
+    }]
+    await history.saveHistory({ immediate: true })
+    const picked = calls.async[0].projects[0].chats[0]
+    assert.equal(picked.effort, 'high')
+    assert.equal(picked._effortExplicit, true)
+
+    // 重开：渠道里存的默认档位是 low，恢复出来的会话仍是它选的 high（选过就不再跟着渠道默认值走）。
+    const restored = shellMakeRestoredChat({ effort: 'low' })(picked, picked.messages)
+    assert.equal(restored.effort, 'high')
+    assert.equal(restored._effortExplicit, true)
+  })
+
+  it('没选过推理强度的会话（Chat 渠道上的会话就是这一种）：不写档位，恢复后照旧跟随渠道的默认值', async () => {
+    const { projects, history } = createHistoryHarness()
+    projects.value = [{
+      id: 'proj-1', name: 'Demo', cwd: 'D:/Work/Demo',
+      chats: [makeChat('chat-1', { messages: [userMsg(1, '你好')], effort: 'medium' })],
+    }]
+    await history.saveHistory({ immediate: true })
+    const plain = calls.async[0].projects[0].chats[0]
+    assert.equal(plain.effort, null, '会话里的档位是跟随出来的，不是选的：不落盘')
+    assert.equal(plain._effortExplicit, false)
+
+    assert.equal(shellMakeRestoredChat({ effort: 'low' })(plain, plain.messages).effort, 'low', '渠道存了档位：跟随渠道')
+    assert.equal(shellMakeRestoredChat({})(plain, plain.messages).effort, 'medium', '渠道没存：profile 的默认档位（与改动前相同）')
+    assert.equal(shellMakeRestoredChat({})(plain, plain.messages)._effortExplicit, false)
+  })
+
+  it('旧的面板状态文件没有 effort / _effortExplicit 字段：按“没显式选过”处理', async () => {
+    const stored = {
+      lastCwd: 'D:/Work/Demo',
+      projects: [{
+        id: 'proj-2', name: 'Demo', cwd: 'D:/Work/Demo',
+        // 这次改动之前落盘的形状：有 model，没有 effort、_effortExplicit、_modelExplicit
+        chats: [makeChat('chat-9', { messages: [userMsg(5, '你好')], runMode: 'readonly' })],
+      }],
+    }
+    const { projects, history } = createHistoryHarness({ stored })
+    assert.equal(await history.loadHistory(), true)
+    const loaded = projects.value[0].chats[0]
+    assert.equal(Object.hasOwn(loaded, '_effortExplicit'), false)
+    const restored = shellMakeRestoredChat({ effort: 'low' })(loaded, loaded.messages)
+    assert.equal(restored._effortExplicit, false)
+    assert.equal(restored.effort, 'low', '没选过：跟随渠道的默认档位')
+  })
+
+  it('Antigravity 的面板状态不变：型号、档位和两个显式标记照旧落盘；WorkBuddy 这四个字段与它一致', async () => {
+    const pick = chat => Object.fromEntries(['model', 'effort', '_modelExplicit', '_effortExplicit'].map(key => [key, chat[key]]))
+    const chat = {
+      id: 'chat-1', sessionId: 'antigravity-session-chat-1', name: '新对话', runMode: 'default', cwd: 'D:/Work/Demo',
+      thinking: false, messages: [{ id: 1, role: 'user', text: '你好' }], metrics: null,
+      model: 'gemini-4-neon', _modelExplicit: true, effort: 'high', _effortExplicit: true,
+    }
+    const saved = []
+    globalThis.window.electronAPI.antigravitySaveCodePanelState = async payload => { saved.push(payload); return { ok: true } }
+    globalThis.window.electronAPI.antigravitySaveCodePanelStateSync = () => ({ ok: true })
+    globalThis.window.electronAPI.antigravityLoadCodePanelState = async () => null
+    const projects = ref([{ id: 'proj-1', name: 'Demo', cwd: 'D:/Work/Demo', chats: [{ ...chat }] }])
+    let pc = 0
+    let cc = 0
+    let mi = 0
+    const antigravity = useAntigravityHistory({
+      projects, setProjects: value => { projects.value = value },
+      getProjectCounter: () => pc, setProjectCounter: value => { pc = value },
+      getChatCounter: () => cc, setChatCounter: value => { cc = value },
+      getMsgId: () => mi, setMsgId: value => { mi = value },
+      makeRestoredChat: (c, messages) => ({ ...c, messages }),
+      filterMessage: messages => messages,
+    })
+    await antigravity.saveHistory({ immediate: true })
+    assert.deepEqual(pick(saved[0].projects[0].chats[0]), { model: 'gemini-4-neon', effort: 'high', _modelExplicit: true, _effortExplicit: true })
+
+    const { projects: wbProjects, history } = createHistoryHarness()
+    wbProjects.value = [{ id: 'proj-1', name: 'Demo', cwd: 'D:/Work/Demo', chats: [{ ...chat, sessionId: 'codebuddy-session-chat-1', runMode: 'readonly' }] }]
+    await history.saveHistory({ immediate: true })
+    assert.deepEqual(pick(calls.async[0].projects[0].chats[0]), { model: 'gemini-4-neon', effort: 'high', _modelExplicit: true, _effortExplicit: true })
   })
 
   it('flushOnUnload 走同步 IPC', () => {

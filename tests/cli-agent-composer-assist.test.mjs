@@ -900,6 +900,50 @@ test('shared shell: a channel that declares its effort levels offers them even o
   assert.deepEqual(acp.availableEffortOptions.value.map(option => option.id), ['low', 'high'])
 })
 
+test('shared shell: a reasoning level a conversation picked is offered again only where the channel declares levels; a Chat channel keeps the control off', () => {
+  const LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  // Responses 渠道上选过 high 的会话（面板状态里带着 effort / _effortExplicit，重开后这样恢复出来）：控件可选，显示 high。
+  const picked = { model: 'glm-x', effort: 'high', _effortExplicit: true }
+  const responses = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'apiKey', hasApiKey: true, model: 'glm-x', api: 'openai-responses', effortOptions: LEVELS },
+    tab: picked,
+  })
+  assert.deepEqual(responses.availableEffortOptions.value.map(option => option.id), LEVELS)
+  assert.equal(responses.effortSelectValue.value, 'high')
+
+  // 同一个会话换到 Chat 渠道，或者本来就是 Chat 渠道上的会话：控件照旧没有可选项、显示“由模型服务端决定”，
+  // 不显示会话里存着的档位。模板里这个下拉的 disabled 只看可选项（见上一个用例对模板的断言）。
+  const chatChannel = { authMode: 'apiKey', hasApiKey: true, model: 'glm-x', api: 'openai-completions', effortOptions: [] }
+  for (const tab of [picked, { model: 'glm-x', effort: 'medium' }, { model: 'glm-x', effort: null, _effortExplicit: false }]) {
+    const chat = shellComposerState(codeBuddyPanelProfile, { defaults: chatChannel, tab })
+    assert.deepEqual(chat.availableEffortOptions.value, [])
+    assert.equal(chat.effortSelectorPlaceholder.value, 'agent.effortDecidedByServer')
+    assert.equal(chat.effortSelectValue.value, '')
+  }
+
+  // Chat 渠道上没有可选项：在控件上“选”不会把会话标成“选过”，也就不会有档位落盘。
+  const source = read(SHELL)
+  const start = source.indexOf('function setEffort(')
+  const end = source.indexOf('\n}', start)
+  assert.ok(start >= 0 && end > start)
+  const setEffortWith = (options) => {
+    const tab = { model: 'glm-x', effort: 'medium' }
+    const setEffort = new Function(
+      'activeTab', 'availableEffortOptions', 'profile', 'saveHistory', 'invoke',
+      `${source.slice(start, end + 2)}\nreturn setEffort`,
+    )({ value: tab }, { value: options }, codeBuddyPanelProfile, () => {}, () => {})
+    return { tab, setEffort }
+  }
+  const onChat = setEffortWith([])
+  onChat.setEffort('high')
+  assert.equal(onChat.tab.effort, 'medium')
+  assert.equal(onChat.tab._effortExplicit, undefined)
+  const onResponses = setEffortWith(LEVELS.map(id => ({ id })))
+  onResponses.setEffort('high')
+  assert.equal(onResponses.tab.effort, 'high')
+  assert.equal(onResponses.tab._effortExplicit, true)
+})
+
 test('resolveComposerOptions: an unavailable composer offers session data only', () => {
   assert.deepEqual(resolveComposerOptions({ configured: ['configured-model'], fallback: [{ id: '' }], unavailable: true }), [])
   assert.deepEqual(

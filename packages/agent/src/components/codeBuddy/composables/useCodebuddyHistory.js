@@ -62,6 +62,12 @@ export function useCodebuddyHistory({
               // 会话在输入框里选过型号：标记和型号一起落盘，重开后这个会话仍用它选的型号（共用壳恢复时读它；
               // 与 Antigravity 的面板状态一致）
               _modelExplicit: Boolean(chat._modelExplicit),
+              // 会话在输入框里选过推理强度（只有声明了档位的渠道能选，例如 OpenAI Responses 格式的渠道）：
+              // 档位和标记一起落盘，重开后这个会话仍按它选的档位发。没选过的会话不写档位——恢复时照旧跟随
+              // 渠道的默认值，Chat 渠道的会话在这里不落任何档位。旧的状态文件没有这两个字段，按“没选过”处理。
+              // 字段与 Antigravity 的面板状态相同；那边档位总能到请求，所以无条件落盘。
+              effort: chat._effortExplicit ? (persistable.effort || null) : null,
+              _effortExplicit: Boolean(chat._effortExplicit),
               _thinkingStart: persistable._thinkingStart,
               _awaitingDone: persistable._awaitingDone,
               cliSessionId: persistable.cliSessionId,
