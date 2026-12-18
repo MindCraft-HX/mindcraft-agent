@@ -32,6 +32,7 @@ const { toCodebuddyRuntime } = require('./db/providerStorage/codebuddyShape');
 const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers');
 const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe');
 const { omitEnvironmentKeys } = require('./shared/envCredentials');
+const { DEFAULT_AUTH_MODE } = require('./shared/authMode');
 const {
   findSessionRecordByProvider,
   deleteSessionRecordsByProvider,
@@ -105,18 +106,17 @@ function readCodebuddyAuthMode() {
   const stored = String(codebuddyRuntimeConf.get('codebuddyAuthMode', '') || '').trim();
   if (stored === 'account' || stored === 'apiKey') return stored;
   if (resolvedCodebuddyAuthMode) return resolvedCodebuddyAuthMode;
-  const legacy = readCodebuddyLegacyRuntime();
-  return legacy.apiKey || legacy.baseUrl ? 'apiKey' : 'account';
+  // 未设置过：默认 API Key 渠道模式（shared/authMode.js）；account 只在用户点过“账号登录”后写入。
+  return DEFAULT_AUTH_MODE;
 }
 
 async function ensureCodebuddyAuthMode() {
   const stored = String(codebuddyRuntimeConf.get('codebuddyAuthMode', '') || '').trim();
   if (stored === 'account' || stored === 'apiKey') return stored;
   if (resolvedCodebuddyAuthMode) return resolvedCodebuddyAuthMode;
-  const legacy = readCodebuddyLegacyRuntime();
-  const payload = await readCodebuddyProviders().catch(() => null);
-  const hasApiProvider = payload?.providers?.some(provider => provider?.key || provider?.url);
-  return writeCodebuddyAuthMode(hasApiProvider || legacy.apiKey || legacy.baseUrl ? 'apiKey' : 'account');
+  // 默认值只在内存里解析、不落盘：落盘的只会是用户的选择（writeCodebuddyAuthMode）。
+  resolvedCodebuddyAuthMode = DEFAULT_AUTH_MODE;
+  return resolvedCodebuddyAuthMode;
 }
 
 function writeCodebuddyAuthMode(mode) {
@@ -1285,6 +1285,10 @@ module.exports = {
     nextCodebuddySessionRunId,
     readCodebuddyPermissionMode,
     maskCodebuddySecret,
+    readCodebuddyAuthMode,
+    ensureCodebuddyAuthMode,
+    /** 回到“用户还没选过鉴权方式”的初始状态（仅测试用）。 */
+    resetCodebuddyAuthModeForTest() { resolvedCodebuddyAuthMode = ''; codebuddyRuntimeConf.delete('codebuddyAuthMode'); },
     setTurnIdleTimeoutMs(ms) { turnIdleTimeoutMs = Number.isFinite(ms) && ms > 0 ? ms : TURN_IDLE_TIMEOUT_MS },
   },
 };

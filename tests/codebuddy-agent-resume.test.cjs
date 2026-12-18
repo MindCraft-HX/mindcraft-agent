@@ -1094,6 +1094,32 @@ test('P3-7: LOGIN_GET_STATUS reports the in-flight login progress and clears it 
   await loginCancel()
 })
 
+test('鉴权方式未设置时默认 API Key 模式；点过“账号登录”才写入并记住 account（2026-12-18 用户决定）', async () => {
+  // 此前“什么都没配”会被自动写成 account，全新环境的输入框于是显示“登录后可选”（ui-contract 3.2）。
+  // 用户决定：第一次默认 API Key 模式，后面记住上次的。
+  const { readCodebuddyAuthMode, ensureCodebuddyAuthMode, resetCodebuddyAuthModeForTest } = codebuddyAgent.__test__
+  resetCodebuddyAuthModeForTest()
+  try {
+    assert.equal(readCodebuddyAuthMode(), 'apiKey')
+    assert.equal(await ensureCodebuddyAuthMode(), 'apiKey')
+    assert.deepEqual(await handlers[CODEBUDDY_CHANNELS.GET_AUTH_MODE](), { authMode: 'apiKey' })
+    assert.equal((await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()).authMode, 'apiKey')
+    // 全新环境不能发起登录：登录入口只在用户选了“账号登录”之后才可用
+    const hostsBefore = loginHostCalls.length
+    assert.deepEqual(await loginStart({ sender: makeSender() }), { ok: false, reason: 'account_mode_required' })
+    assert.equal(loginHostCalls.length, hostsBefore, 'no login host is created under the default mode')
+
+    // 用户点“账号登录”才写入并记住
+    assert.deepEqual(await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'account' }), { ok: true, authMode: 'account' })
+    assert.equal(readCodebuddyAuthMode(), 'account')
+    assert.equal(await ensureCodebuddyAuthMode(), 'account')
+    assert.deepEqual(await handlers[CODEBUDDY_CHANNELS.GET_AUTH_MODE](), { authMode: 'account' })
+  } finally {
+    // 其余用例的 beforeEach 会各自设置 account；这里只保证本用例的“未设置”状态不外溢。
+    resetCodebuddyAuthModeForTest()
+  }
+})
+
 // ---------------------------------------------------------------------------
 // D3：② 信号的指纹读取器（LOGIN_START 注入 loginHost）
 // ---------------------------------------------------------------------------

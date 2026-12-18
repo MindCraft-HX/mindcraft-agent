@@ -437,6 +437,9 @@ test('runtime config: first migration detects SQLite providers and preserves leg
   assert.equal(apiRuntime.source, 'provider')
 
   const accountConf = memoryConf()
+  // 2026-12-18 用户决定：鉴权方式未设置时默认 API Key 模式（见下一条用例），不再自动写成 account。
+  // 这里验证的是“用户选过账号登录的环境，旧的账号偏好仍被沿用”，所以显式写入 account。
+  accountConf.set('antigravityAuthMode', 'account')
   accountConf.set('antigravityModel', 'legacy-account-model')
   accountConf.set('antigravityThoughtLevel', 'legacy-account-effort')
   accountConf.set('antigravityRunMode', 'plan')
@@ -446,6 +449,26 @@ test('runtime config: first migration detects SQLite providers and preserves leg
   assert.equal(accountRuntime.model, 'legacy-account-model')
   assert.equal(accountRuntime.thoughtLevel, 'legacy-account-effort')
   assert.equal(accountRuntime.runMode, 'plan')
+})
+
+test('runtime config: an unset auth mode resolves to API Key mode in memory; account is written and remembered only after the user picks it', async () => {
+  // 2026-12-18 用户决定：第一次默认 API Key 模式，后面记住上次的。此前“什么都没配”会被自动写成
+  // account，全新环境的输入框于是显示“登录后可选”（ui-contract 3.2）。
+  const conf = memoryConf()
+  const config = createAntigravityRuntimeConfig({ conf, repository: { read: async () => null } })
+  assert.equal(config.readAuthMode(), 'apiKey')
+  assert.equal(await config.ensureAuthMode(), 'apiKey')
+  assert.equal(conf.get('antigravityAuthMode', ''), '', 'the default is resolved in memory and never written as a choice')
+  const fresh = await config.readRequestRuntime()
+  assert.equal(fresh.authMode, 'apiKey')
+  assert.equal(fresh.source, 'runtime')
+  assert.equal((await config.readPublicConfig()).authMode, 'apiKey')
+
+  config.writeAuthMode('account')
+  assert.equal(conf.get('antigravityAuthMode', ''), 'account', 'picking account login is what writes and remembers it')
+  assert.equal(config.readAuthMode(), 'account')
+  assert.equal(await config.ensureAuthMode(), 'account')
+  assert.equal((await config.readRequestRuntime()).source, 'account')
 })
 
 test('agent: ACP image block uses data/mimeType and rejects oversized or incomplete images', () => {

@@ -8,6 +8,7 @@ const { getMindCraftUserDataDir } = require('../userDataPath')
 const { toAntigravityRuntime } = require('../db/providerStorage/antigravityShape')
 const { channelModelOptions } = require('../shared/channelProbe')
 const { normalizeAntigravityBaseUrl } = require('./readiness')
+const { DEFAULT_AUTH_MODE } = require('../shared/authMode')
 
 function createAntigravityRuntimeConfig({
   conf,
@@ -72,18 +73,17 @@ function createAntigravityRuntimeConfig({
     const stored = String(runtimeConf.get('antigravityAuthMode', '') || '').trim()
     if (stored === 'account' || stored === 'apiKey') return stored
     if (resolvedAuthMode) return resolvedAuthMode
-    const fallback = readFallback()
-    return fallback.apiKey || fallback.baseUrl ? 'apiKey' : 'account'
+    // 未设置过：默认 API Key 渠道模式（shared/authMode.js）；account 只在用户点过“账号登录”后写入。
+    return DEFAULT_AUTH_MODE
   }
 
   async function ensureAuthMode() {
     const stored = String(runtimeConf.get('antigravityAuthMode', '') || '').trim()
     if (stored === 'account' || stored === 'apiKey') return stored
     if (resolvedAuthMode) return resolvedAuthMode
-    const fallback = readFallback()
-    const payload = await readPayload()
-    const hasApiProvider = payload?.providers?.some(provider => provider?.key || provider?.url)
-    return writeAuthMode(hasApiProvider || fallback.apiKey || fallback.baseUrl ? 'apiKey' : 'account')
+    // 默认值只在内存里解析、不落盘：落盘的只会是用户的选择（writeAuthMode）。
+    resolvedAuthMode = DEFAULT_AUTH_MODE
+    return resolvedAuthMode
   }
 
   function writeAuthMode(mode) {
