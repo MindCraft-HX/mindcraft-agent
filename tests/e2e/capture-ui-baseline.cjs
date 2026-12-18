@@ -176,13 +176,14 @@ function providerSeeds() {
     { name: 'Baseline Codex A', key: 'baseline-codex-a', url: 'https://codex-a.invalid/v1', model: 'gpt-5.2', reasoningEffort: 'medium', contextWindow: 0, apiFormat: 'responses', authJson: {}, tomlText: '' },
     { name: 'Baseline Codex B', key: 'baseline-codex-b', url: 'https://codex-b.invalid/v1', model: 'gpt-5.2-codex', reasoningEffort: 'high', contextWindow: 0, apiFormat: 'responses', authJson: {}, tomlText: '' },
   ]
+  // 第二条渠道多带几个模型：编辑弹窗里的“其他模型”与输入框的模型下拉都是多模型状态。
   const antigravity = [
     { name: 'Baseline AG A', key: 'baseline-ag-a', url: 'https://ag-a.invalid', model: 'gemini-3.1-pro', thoughtLevel: 'low', runMode: 'default', noProxy: true },
-    { name: 'Baseline AG B', key: 'baseline-ag-b', url: 'https://ag-b.invalid', model: 'gemini-3.1-pro-preview', thoughtLevel: 'high', runMode: 'plan', noProxy: true },
+    { name: 'Baseline AG B', key: 'baseline-ag-b', url: 'https://ag-b.invalid', model: 'gemini-3.1-pro-preview', models: ['gemini-3.1-pro-preview', 'gemini-3.1-pro', 'gemini-3.1-flash-preview', 'gemini-3-flash'], thoughtLevel: 'high', runMode: 'plan', noProxy: true },
   ]
   const workbuddy = [
     { name: 'Baseline WB A', key: 'baseline-wb-a', url: 'https://wb-a.invalid/v1/chat/completions', model: 'gpt-5.2', api: 'openai-completions', effort: 'low', permissionMode: 'readonly' },
-    { name: 'Baseline WB B', key: 'baseline-wb-b', url: 'https://wb-b.invalid/v1/chat/completions', model: 'gpt-5.2', api: 'openai-completions', effort: 'xhigh', permissionMode: 'auto' },
+    { name: 'Baseline WB B', key: 'baseline-wb-b', url: 'https://wb-b.invalid/v1/chat/completions', model: 'gpt-5.2', models: ['gpt-5.2', 'gpt-5.2-codex', 'glm-5.4', 'minimax-m4'], api: 'openai-completions', effort: 'xhigh', permissionMode: 'auto' },
   ]
   return {
     // 种子只让第一条渠道处于使用中；“使用中”的第二条随后由设置页上的“启用”按钮产生，
@@ -326,6 +327,9 @@ function PANEL_FACTS() {
         effortLabel: txt(q('.effort-dot-label')),
       } : null,
       mention: vis(q('.mention-popup')),
+      // 共用壳（Antigravity / WorkBuddy）的命令与文件提示
+      cliSlash: vis(q('.composer-slash-popup')) ? { items: qa('.composer-slash-popup .composer-slash-item').map(el => cut(el.textContent, 80)) } : null,
+      cliMention: vis(q('.composer-mention-popup')) ? { header: txt(q('.composer-mention-popup .composer-mention-header')), items: qa('.composer-mention-popup .composer-mention-item').map(el => cut(el.textContent, 80)) } : null,
       overlays: [...document.querySelectorAll('.pf-overlay, .cc-confirm-overlay, .model-cmd-overlay, .settings-overlay:not(.settings-overlay--embedded)')].filter(vis).map(el => cut(el.className, 60)),
     },
   }
@@ -367,7 +371,19 @@ function SETTINGS_FACTS() {
     addButtons: qa('.sp-add-btn, .channel-heading .channel-btn.primary').map(b => ({ cls: cut(b.className, 60), text: norm(b.textContent) })),
     dialog: dialog ? {
       title: txt(dialog.querySelector('.pf-title')),
+      avatar: txt(dialog.querySelector('.pf-avatar')),
+      // 名称 | 备注 两列一行时，两个组在弹窗里上下位置相同
+      pairRows: [...dialog.querySelectorAll('.setting-pair')].filter(vis).map(pair => [...pair.querySelectorAll('.setting-group .setting-label')].map(el => {
+        const rect = el.getBoundingClientRect()
+        return { label: norm(el.textContent), top: Math.round(rect.top), left: Math.round(rect.left), width: Math.round(rect.width) }
+      })),
       groups: [...dialog.querySelectorAll('.setting-group')].filter(vis).map(g => ({ label: cut(g.querySelector('.setting-label')?.textContent, 60), inputs: [...g.querySelectorAll('input, select, textarea')].map(describeInput) })),
+      // 多模型表单：组标题下的从属标签、右侧的文字动作、“其他模型”的标签
+      sublabels: [...dialog.querySelectorAll('.setting-sublabel')].filter(vis).map(el => cut(el.textContent, 60)),
+      labelActions: [...dialog.querySelectorAll('.setting-label-actions button')].filter(vis).map(b => ({ text: norm(b.textContent), disabled: b.disabled })),
+      chips: [...dialog.querySelectorAll('.model-chip')].filter(vis).map(el => cut(el.textContent, 60)),
+      // 弹窗正文是否需要滚动：内容高度超过可视高度
+      scrolls: (() => { const body = dialog.querySelector('.pf-body'); return body ? body.scrollHeight > body.clientHeight + 1 : null })(),
       footer: [...dialog.querySelectorAll('.pf-footer button')].map(b => ({ cls: cut(b.className, 60), text: norm(b.textContent) })),
     } : null,
     channelEditor: channelEditor ? {
@@ -1217,6 +1233,17 @@ async function captureProvider(ctx, id) {
       await openModelPalette(ctx)
       await shot(ctx, { provider: id, state: 'model-picker-configured', describe: '激活渠道后的模型分级与思考强度面板' })
       await closeModelPalette(ctx)
+    })
+  } else {
+    // 共用壳（Antigravity / WorkBuddy）的 `@` 文件引用：点工具栏的 `@`，弹层列出项目目录里的相对路径。
+    // 放在最后，前面各状态的序号与改造前的清单保持一致。`/` 命令清单来自真实 CLI，离线基线不采集。
+    await step('composer-mention-popup', async () => {
+      await evaluate(ctx.page, `(() => { ${WRAP}.querySelector('[data-testid="composer-mention"]')?.click(); return true })()`)
+      await waitFor(ctx.page, `!!${WRAP}?.querySelector('.composer-mention-popup .composer-mention-item')`, `${id} mention popup`, 15000)
+      await sleep(500)
+      await shot(ctx, { provider: id, state: 'composer-mention-popup', describe: '点工具栏的“@”后的文件引用弹层（项目目录，逐级）' })
+      await setTextarea(ctx, '')
+      await driver.waitFor(async () => !(await evaluate(ctx.page, `!!${WRAP}?.querySelector('.composer-mention-popup')`)), { timeout: 5000, message: `${id} mention popup closes` })
     })
   }
 }
