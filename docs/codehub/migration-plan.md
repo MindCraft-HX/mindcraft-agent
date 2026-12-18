@@ -1,6 +1,6 @@
 # codeHub 架构迁移、兼容与验收方案
 
-> 更新：2026-12-17  
+> 更新：2026-12-18  
 > 状态：当前迁移方案。  
 > 前提：`1.4.9-wb.3` 的 Antigravity / WorkBuddy UI 已被用户否决，不把此前的结构测试记录视为 UI 验收通过。
 
@@ -102,6 +102,8 @@
 - 通过兼容 adapter 接入公共 UI，旧实现保留一个可回退边界；
 - 一家完成全量与真实回归后，才开始下一家；
 - 若任何既有核心流程退化，停止扩展并回退该家的 UI 接线，不影响其他 Provider。
+
+部件归属见附录 G。每一家切换之前公共件必须覆盖的状态、切换步骤、回退边界、真实回归清单和旧实现的删除条件见附录 H：先 Codex，后 Claude Code。
 
 **退出条件**：一家全部基线通过且无需用户用新版本承担基础功能排查。
 
@@ -427,6 +429,8 @@ HEAD 是 wb.1 时期的代码（`package.json` 版本 `1.4.9-wb.1`）；`1.4.9-w
 
 ### E.8 追加的界面改造（设置页与输入框）
 
+> 历史记录：本节按当时的做法原样保留，包括 2026-12-18 的两段“追加”；不改写，也不作为现行规则引用。现行规则见附录 G.3。
+
 用户在阶段 0 执行中途要求把设置页和输入框的界面调好。改造前的基线即 E.4 的 `wt-before`。方向以 `ui-contract.md` 第 3、4 节为准，以 Claude Code / Codex 已有的版式为基准：四家设置页统一为同一张居中卡片、渠道行统一为按钮式操作、添加 / 编辑统一弹窗；输入框统一为“左侧真实操作、右侧模型 / 运行模式 / 思考强度”，状态行只在需要时出现。同时修掉 E.7 的第 3、4、5、6 项。
 
 改动都在渲染层（Vue 组件与语言包），主进程、preload、IPC 没有动，`package.json` 没有改。按区域：
@@ -525,7 +529,7 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 
 ## 附录 F：复盘（2026-12-18）
 
-用户在验收 wb.4 后指出这一轮没有按本方案推进，要求停下复盘。以下是对照本方案、`architecture.md`、`ui-contract.md` 和代码得出的事实；F.4 的纠正办法待用户确认后执行。
+用户在验收 wb.4 后指出这一轮没有按本方案推进，要求停下复盘。以下是对照本方案、`architecture.md`、`ui-contract.md` 和代码得出的事实；F.4 的纠正顺序已于 2026-12-18 经用户确认，第 1、2 条的落地见附录 G、附录 H。
 
 ### F.1 偏离方案的地方
 
@@ -562,7 +566,7 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 
 四家 `APISetting.vue` 的模板仍各写各的，这一轮只统一了样式骨架。主进程各家的 runtime 各自独立，§3 已明确不在本轮重写。
 
-### F.4 纠正办法（待用户确认）
+### F.4 纠正办法（2026-12-18 用户已确认顺序）
 
 1. 先补文档再写代码：在本文件增加部件归属表和阶段 4 的逐家清单；之后的实施记录不再往本文件追加日志，改为引用提交号。
 2. 增加一条守卫测试：四家目录下出现与公共件同名的组件即失败。
@@ -570,3 +574,165 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 4. 收口阶段 2：Antigravity 在应用内完成一次真实回复（WorkBuddy 当天已通过），然后打 `1.4.9-wb.5` 交用户做视觉验收，作为对 wb.4 反馈的验收版。
 5. 阶段 4 逐家做：先 Codex（体量小，已用公共历史侧栏），后 Claude Code；每家保留旧实现作为回退边界，真实回归通过后再删。
 6. 开发方式：不使用子代理，按任务开独立会话；真实 Key 的实测只在收尾会话里做。
+
+## 附录 G：部件归属表与公共件规则（2026-12-18）
+
+本附录是 F.2 第 1、3 项和 F.4 第 1、2 条的落地：哪些部件必须只有 `agentCommon` 一份、各 Provider 可以自带什么、现在还欠着什么，以及守住这条线的测试和记录规则。统计对象是提交 `3189909` 的代码。行数按文件换行符个数计（`wc -l`），F.3 的数字每个文件比这里大 1：Antigravity 14 个文件 / 1530 行、WorkBuddy 11 个文件 / 1594 行，即 F.3 的 1544 / 1605。路径省略前缀 `packages/agent/src/components/`。
+
+### G.1 部件归属表
+
+“公共实现”一列是唯一路径，都在 `agentCommon/` 下；写“无”的部件还没有公共实现。“允许自带”一列是 adapter、panel profile 和各家的设置页外壳。“欠着的私有副本”一列写出文件、行数和它与公共件的差别。
+
+| 能力域 / 部件 | 公共实现 | 允许各 Provider 自带 | 欠着的私有副本 |
+| --- | --- | --- | --- |
+| Composer：面板壳 | `components/CliAgentPanelShell.vue`（2673 行；整块面板：项目标签页、历史侧栏、消息区、输入区、状态栏，经 `profile` 和 `settingsComponent` 两个 prop 接入）；声明的校验 `components/cliAgentPanelProfile.mjs`（150 行） | `<provider>/index.vue` 入口；`<provider>/panelProfile.mjs`（由 `createCliAgentPanelProfile()` 生成，声明 composables、runtime、history、IPC 方法名、capabilities、effort、runModes、i18n） | `claudeCode/index.vue`（4531 行）、`codeX/index.vue`（3827 行）：各自是一整块面板。只有 Antigravity / WorkBuddy 在用公共壳。公共壳没有 `<slot>`。面板顶栏（当前目录、切换到另一家）没有公共件：`claudeCode/components/ClaudeToolbar.vue`（109 行）、`codeX/components/CodexToolbar.vue`（112 行） |
+| Composer：项目标签页 | `components/ProjectTabs.vue`（322 行）；`composables/useAgentTabs.js`、`tabProviderAdapter.mjs`；`utils/projectTabSummary.mjs`、`tabHelpers.mjs` | `<provider>/composables/use<Provider>Tabs.js`（调公共的 `createTabAdapter()` 与 `useAgentTabs()`） | `claudeCode/components/ProjectTabs.vue`（321 行，与公共版相差 3 行）；`codeX/components/ProjectTabs.vue` 是转发壳 |
+| Composer：输入区、附件 | `composables/useTextareaAutosize.js`、`useInputHistory.js`、`useSessionDraft.js`、`useStreamingText.js`、`useScrollBottom.js`、`useChatScrollState.js`、`useImageAttachments.js`；`components/ImageAttachmentBar.vue`（109 行）、`ImageLightbox.vue`（79 行）、`ScrollToBottom.vue`、`ScrollToPrevMsg.vue`；`utils/localDraft.mjs`、`queuedInputFlush.mjs` | 无，直接引用 | `claudeCode/components/ImageAttachmentBar.vue`（107 行，相差 4 行）、`ImageLightbox.vue`（78 行，相差 3 行）；转发壳 `claudeCode/composables/useImageAttachments.js`、`useScrollBottom.js`、`codeX/utils/queuedInputFlush.mjs` |
+| Composer：工具栏 | 在 `components/CliAgentPanelShell.vue` 的模板里（第 166–230 行）：左侧附件、`@`、`/`，右侧模型 / 运行模式 / 思考强度三个下拉；第 231–240 行是“发送前先配置”的状态行 | profile 的 `capabilities`（如 `images`）、`runModes`、`effort.source` | `claudeCode/components/InputToolbar.vue`（239 行）、`codeX/components/InputToolbar.vue`（357 行）。两份私有工具栏里有而公共壳没有的入口：插件、技能、“指令”按钮与启用开关；Claude 的运行模式下拉；Codex 的网络访问开关、文件访问权限下拉、网页搜索模式下拉 |
+| Composer：`/` 与 `@` 辅助 | `components/ComposerSlashPopup.vue`（52 行）、`ComposerMentionPopup.vue`（123 行）；`composables/useComposerAssist.js`（221 行）；`utils/composerAssist.mjs`（110 行） | profile 的 `getSessionSlashCommands`、`loadSlashCommands` 两个钩子；把 CLI 报告的清单带进会话数据的 `<provider>/composables/use<Provider>AgentStream.js` | `claudeCode/components/SlashPopup.vue`（145 行）、`MentionPopup.vue`（120 行）、`composables/useSlashCommands.js`（220 行）；`codeX/components/SlashPopup.vue`（119 行）、`MentionPopup.vue`（125 行）。它们与公共件不同名，守卫测试查不到，由本表登记。私有实现里公共件没有的状态见附录 H.2、H.3 |
+| Composer：模型与档位弹窗 | 无 | — | `claudeCode/components/SelectModel.vue`（294 行）、`codeX/components/SelectModel.vue`（255 行） |
+| Provider Settings：渠道列表 | `components/ProviderChannelsSettings.vue`（283 行）。读、写、启用、验证都经 `api` prop（`get` / `set` / `activate` / `probe`） | 传给 `api` 的主进程 IPC 适配 | Claude Code 与 Codex 的渠道列表写在各自的 `components/APISetting.vue` 里（1075 / 860 行），没有拆成文件；比公共列表多“从本地配置覆盖” |
+| Provider Settings：渠道表单 | `components/ProviderChannelForm.vue`（484 行）、`ApiBaseInput.vue`（149 行）；`utils/apiBaseCatalog.mjs`（59 行，四家的地址预设）、`channelFormModel.mjs`（63 行） | 表单的 `kind`、`modelOptions`、`effortOptions`、`api` | `claudeCode/components/ProviderForm.vue`（647 行）、`codeX/components/ProviderForm.vue`（451 行）。与公共件不同名。公共表单在本提交里仍按 `kind` 分支 10 处，`ProviderChannelsSettings.vue` 4 处（A.3 记为约 5 处和 2 处） |
+| Provider Settings：环境区 | `components/CliEnvironmentSetting.vue`（88 行）；`composables/useCliEnvironmentSetting.js`（165 行） | profile 的 `cliName`、`supportsUpdates`、`supportsInstall`、`requiresNode`、`i18n` | Claude Code 与 Codex 的环境区写在各自的 `components/APISetting.vue` 里（Node、npm、CLI 的检测，检查更新，一键安装，路径） |
+| Provider Settings：设置页骨架 | 样式 `styles/settings-page.scss`（404 行）、`styles/settings-env.scss`（179 行），四家设置页都已引用；`components/ConfirmDialog.vue`（106 行） | 各家的 `components/APISetting.vue` 作为设置页外壳（公共壳的 `settingsComponent`，注册表的 `settings`），以及本家专属的选项行与修复操作：Claude 的 WebFetch 预检、自动压缩窗口，Codex 的默认文件权限、默认网络访问、默认网页搜索、上下文窗口 | 四家 `APISetting.vue` 的模板各写各的（E.8）；只有 Antigravity / WorkBuddy 嵌入了公共的渠道列表与环境区。`claudeCode/components/ConfirmDialog.vue`（107 行）与公共版只差确认按钮的文案键 |
+| 历史侧栏 | `components/HistorySidebar.vue`（1015 行）；数据侧 `composables/useAgentHistory.js`、`historyProviderAdapter.mjs`、`useChunkedHistoryMount.js`、`useScheduledSessionRefresh.js`、`useSessionRefresh.js`；`utils/historyHelpers.mjs`、`historyHydration.mjs`、`historyHydrationAuthority.mjs`、`chatRecency.mjs` | `<provider>/composables/use<Provider>History.js`（调公共的 `createHistoryAdapter()` 与 `useAgentHistory()`）；`<provider>/utils/` 下的历史事件与 hydration 适配器，如 `antigravity/utils/historyEvents.mjs`、`codeBuddy/utils/codebuddyHistoryEvents.mjs`，以及调公共 `createHistoryHydration()` 的 `antigravity/utils/historyHydration.mjs`、`codeBuddy/utils/codebuddyHistoryHydration.mjs` | `claudeCode/components/HistorySidebar.vue`（859 行）。公共版多“项目设置（额外目录）”一块，“刷新”的文案键不同，脚本相差 174 行。Codex 的同名文件是转发壳；Antigravity 的 `utils/historyHydration.mjs` 是适配器，只是与公共件同名 |
+| Task Surface：任务条 | 无 | — | `claudeCode/components/taskBar/ClaudeTaskBar.vue`（368 行）、`claudeCode/composables/useClaudeTaskState.mjs`（715 行）。只挂在 Claude Code 的 TopDock 里，与编排面板是同一排的两个页签；其余三家没有任务条 |
+| Task Surface：技能与插件 | 无 | — | `claudeCode/components/ManageSkills.vue`（1036 行）、`ManagePlugins.vue`（549 行）。Codex 没有自己的实现，经 `../claudeCode/components/` 引用这两份（T1 基线里的跨 Provider 引用）。入口按钮只在两份私有的 `InputToolbar.vue` 里 |
+| Task Surface：会话指令 | `components/SessionInstructionDialog.vue`（329 行），Claude Code 与 Codex 在用 | — | 入口（“指令”按钮与启用开关）只在两份私有的 `InputToolbar.vue` 里。公共壳既没有入口，也没有挂这个对话框 |
+| Task Surface：编排与顶部信息坞 | `TopDock.vue`（192 行）、`OrchestratorPanel.vue`（578 行）；`utils/orchestrationMaterialization.mjs` | — | 无。四家都在用公共的 `TopDock` 与 `OrchestratorPanel`；Claude Code 把任务条与编排面板做成同一排的两个页签，其余三家只挂编排面板 |
+| Metrics 展示 | `components/StatusBarMetrics.vue`（402 行）、`TokenMetaRow.vue`（70 行）；`composables/useAgentMetricsController.js`、`useAnimatedNumber.js`；`utils/agentMetricsMerge.mjs`（39 行）、`metricsDedupHelper.js`、`turnTokensAttachment.mjs`、`persistedMetrics.mjs` | 主进程的各家翻译层（§3：公式不在本轮重写） | 四家都直接用公共的 `StatusBarMetrics`，没有同名副本。一处不同名的私有实现：`claudeCode/utils/claudeMetricsMerge.mjs`（41 行）的等效键比公共的 `agentMetricsMerge.mjs` 多 4 个账号额度字段。`codeX/utils/codexMetricsMerge.mjs` 是转发壳 |
+
+不在五个能力域里、同样只有一份的公共件：
+
+| 部件 | 公共实现 | 欠着的私有副本 |
+| --- | --- | --- |
+| 消息列表与工具卡 | `components/messages/` 下 18 个文件：`MessageList.vue`（209 行）、`MessageItem.vue`、`AssistantMessageBubble.vue`、`UserMessageBubble.vue`、`SystemMessageCard.vue`、`ToolMessageCard.vue`、`CurrentPlanOverview.vue`，`tools/` 下 8 个工具卡和 3 个 `.mjs`；`components/ToolIcon.vue`、`ToolStatusBadge.vue`、`DiffModal.vue`、`DiffSplitView.vue`、`SelectionCopyBtn.vue`；`tools/toolMeta.js`、`toolIcons.js`；`render.js` | Claude Code 有 12 个同名私有副本，都已分叉（按行比较相差 2 到 364 行）：`messages/MessageList.vue`（229 行）、`MessageItem.vue`（62 行）、`AssistantMessageBubble.vue`（105 行）、`UserMessageBubble.vue`（315 行）、`SystemMessageCard.vue`（174 行）、`ToolMessageCard.vue`（251 行），`messages/tools/` 下 `ToolBash.vue`（73 行）、`ToolGeneric.vue`（104 行）、`ToolRead.vue`（51 行）、`ToolThinking.vue`（37 行）、`ToolTodo.vue`（96 行）、`ToolWrite.vue`（65 行）。另有 7 个没有公共对应物的 Claude 专属文件：`messages/AskQuestionDialog.vue`（249 行）、`PlanReviewDialog.vue`（122 行）、`SpecialContentCard.vue`（319 行），`messages/tools/` 下 `ToolAgent.vue`（61 行）、`ToolAskQuestion.vue`（48 行）、`ToolPlan.vue`（77 行）、`ToolPowerShell.vue`（82 行）。Codex 的 20 个同名文件是转发壳，自有的只有 `messages/tools/ToolAskQuestion.vue`（43 行）、`updatePlanOverview.mjs`（37 行） |
+
+`agentCommon/AgentPicker.vue`（107 行）在渲染端没有有效的引用方（`claudeCode/index.vue` 里的 import 已注释，`tests/agent-registry-contract.test.mjs` 仍读取它的源码）。`claudeCode/components/ClaudeSidebar.vue`（227 行）在全仓没有引用方；`claudeCode/components/BusyBanner.vue`（55 行）仍被 `claudeCode/index.vue` import，模板里的引用已注释掉。后两个文件不在归属表里。
+
+### G.2 守卫测试的已知欠账基线
+
+提交 `3189909` 上，四家目录下与公共件同名的文件共 45 个，全部登记在守卫测试的基线里：
+
+- 私有副本 17 个，都在 `claudeCode/`：`components/ConfirmDialog.vue`、`HistorySidebar.vue`、`ImageAttachmentBar.vue`、`ImageLightbox.vue`、`ProjectTabs.vue`，以及 `components/messages/` 下的 12 个（见 G.1）。
+- 转发壳 27 个，只把公共件转出去、不含实现：`codeX/` 下 25 个（`components/HistorySidebar.vue`、`ProjectTabs.vue`、`components/messages/` 下 18 个、`utils/` 下 5 个），`claudeCode/composables/useImageAttachments.js`、`useScrollBottom.js`。Codex 的 `MessageList.vue`、`MessageItem.vue`、`ToolMessageCard.vue` 三个各包一层公共组件，其中 `ToolMessageCard.vue` 注入的是 Claude Code 的 `ToolAgent.vue`。
+- 适配器 1 个：`antigravity/utils/historyHydration.mjs`。
+
+### G.3 规则
+
+1. **新的界面能力先落到 `agentCommon`。** 先在公共件里实现并补独立测试，再由各家的 adapter、panel profile 或命名 slot 接入。四家目录里不新增公共件的副本，也不从另一家目录引用组件来获得“公共风格”（architecture §3.3、ui-contract §2）。新增公共件时同步改两处：G.1 的归属表和守卫测试里的清单。
+2. **守卫测试。** `tests/codehub-common-ownership.test.mjs`，登记在 `npm test` 第 1 段，纯文件扫描，不加载项目模块。四条规则：
+   - 清单与目录一一对应。清单是 `agentCommon` 下全部 `.vue` / `.js` / `.mjs` 的文件名（提交 `3189909` 上 116 个），按能力域分组。目录里出现未登记的公共件、清单里的文件名已不存在、两个公共件重名，都失败。
+   - 四家目录下出现与清单同名的 `.vue` / `.js` / `.mjs` 文件即失败，报出文件和对应的公共件。
+   - 已知欠账基线必须与实际命中完全一致：多出来的文件失败，基线里已不存在的条目也失败。欠账只能减不能漏。
+   - 标为转发壳的条目必须不含 `<style>` 且不超过 10 行，防止在已登记的同名文件里写实现。
+
+   守卫只查文件名。与公共件不同名的私有实现（`InputToolbar.vue`、`SlashPopup.vue`、`MentionPopup.vue`、`ProviderForm.vue`、`claudeMetricsMerge.mjs` 等）由 G.1 登记，不在守卫里；样式文件和 `.cjs` 也不查。import 关系由 `tests/provider-architecture-boundary.test.mjs` 管。
+3. **记录方式。** 实施过程不再往本方案追加按日期的日志；做了什么、做到哪，以提交号为准。阶段记录只在退出条件达成时写一段：对照该阶段的退出条件逐条给出证据（提交号、门禁数字、真实回归结果）；没达成的不写。
+4. **E.8 的处理。** E.8 里 2026-12-18 的两段“追加”和此前的做法记录保留为历史，原样不改写。它们说明当时改了什么，不作为现行规则引用；现行规则是本节和 §3–§6。
+
+## 附录 H：阶段 4 逐家清单（2026-12-18）
+
+本附录把 §4 的阶段 4 拆到每一家，依据是 §3、§4、§6 和对提交 `3189909` 的代码统计；顺序按 F.4 第 5 条，先 Codex，后 Claude Code。F.4 第 3 条的阶段 1 没有补完之前不开始。清单里的状态都来自两家现有的实现；做没做到以提交号和真实回归结果为证，不往本方案追加过程日志（G.3）。
+
+### H.1 两家共同的做法
+
+- **一次只切一家。** Codex 的两步都切换完、真实回归通过之后，才开始 Claude Code（§4：一家完成全量与真实回归后才开始下一家）。两家的改动不放进同一个提交。
+- **接入处只有一处。** 四家的面板和设置页只在 `packages/agent/src/registry/agentRegistryComponents.js` 里登记：`panel` 一行指向 `<provider>/index.vue`，`settings` 一行指向 `<provider>/components/APISetting.vue`。面板对宿主暴露的方法是 `projectTabData`、`activeProjectId`、`createProject`、`switchProject`、`deleteProject`、`refreshSessions`、`cancelScheduledRefresh`、`ready`，公共壳与两家私有面板相同。
+- **每家分两步，各自一个提交。** 第一步换面板入口，第二步换设置页。公共壳对设置页只用 `openSettings()` 和 `providerActivated` 事件，两家现有的 `APISetting.vue` 都有，所以第一步原样带着旧的设置页。
+- **回退边界。** 切换提交只改接入处那一行：旧实现的文件一个都不动，新实现以新增文件进入该家目录。回退就是把那一行改回去，或者还原那一个提交，不涉及公共件、主进程和另一家。旧文件保留到各家的删除条件满足。
+- **切换前先补基线。** E.5“仍缺”一列里被这次切换触及的行为，先在旧实现上记下操作步骤和预期结果，否则切换后的失败无法与切换前对照（阶段 0 的退出条件）。E.7 里这一家仍未处理的问题也一并记下现状。
+- **按源码断言的测试随这家一起迁移。** 这些测试读取旧面板的源码，切换后要改为对公共件或 adapter 的断言，不能直接删掉。读 `codeX/index.vue` 的有 8 个，读 `codeX/components/` 的有 10 个；读 `claudeCode/index.vue` 的有 11 个，读 `claudeCode/components/` 的有 11 个。
+- **换设置页之前先改 handler。** 公共渠道列表和表单依赖主进程的语义，两家现在的 handler 与它不一致（E.2；`tests/provider-handlers-characterization.test.cjs` 固定了现状）：
+  - 编辑时 Key 留空保留原秘密。Claude 已满足；Codex 现在把留空的 Key 存成空串。
+  - 复制由主进程按来源 id 复制秘密。两家现在都是渲染端拿着明文 Key 复制整行再写回；按 `copyFromId` 复制的处理只在 `shared/providerChannelHandlers.js`，只有 Antigravity / WorkBuddy 的 handler 在用。
+  - `SET` 不改变使用中的渠道，只有 `ACTIVATE` 改变。Claude 已满足；Codex 的 `SET_PROVIDERS` 是整表直写。
+
+  这是 §3 的“Provider CRUD 改语义命令”：保留旧 IPC 适配，秘密和 active 事务单独验收。handler 的改动放在单独的提交里，先于换设置页；那个测试不在任何门禁里，改 handler 前后各单独运行一次。
+
+### H.2 Codex（先做）
+
+**切换面板之前公共件必须覆盖的状态。** 每一条都是 Codex 现有实现里有、公共件在 `3189909` 上还没有的；缺任何一条就不切换。
+
+| # | Codex 现有实现里的状态 | 现有实现 | 公共件现状 |
+| --- | --- | --- | --- |
+| 1 | 工具栏右侧：网络访问开关；文件访问权限下拉（`read-only`、`danger-full-access`，当前值是旧配置迁移来的 `workspace-write` 时如实多出这一项）；网页搜索模式下拉（`disabled`、`cached`、`live`） | `codeX/components/InputToolbar.vue` | 公共壳工具栏固定是模型 / 运行模式 / 思考强度三个下拉，profile 必须声明 `runModes`；Codex 没有运行模式 |
+| 2 | 工具栏左侧：插件、技能按钮，“指令”按钮与启用开关 | 同上 | 公共壳只有附件、`@`、`/` |
+| 3 | 面板顶栏：点当前目录在文件管理器里打开；切换到 Claude Code | `codeX/components/CodexToolbar.vue` | 公共壳没有顶栏 |
+| 4 | 输入恰为 `/` 时弹层显示模型分组：切换模型、Reasoning 档位（随 CLI 版本变化，不支持 `max` / `ultra` 时显示版本提示） | `codeX/components/SlashPopup.vue` | `ComposerSlashPopup.vue` 只有命令列表 |
+| 5 | 模型与 Reasoning 的选择弹窗 | `codeX/components/SelectModel.vue` | 无 |
+| 6 | 应用内命令：`/new`、`/model`、`/plugins`、`/skills`、`/compact` 在应用内处理，`/plan` 切换计划模式，`/init`、`/review` 注入指令，`/clear` 提示已停用 | `codeX/index.vue` 的 `dispatchLocalSlashCommand` | `useComposerAssist.js` 的命令清单只来自 CLI 的报告，没有应用内命令 |
+| 7 | 大历史的“安全模式”：先不加载，显示“安全模式”和“加载历史”“新建对话”按钮，期间输入框禁用 | `codeX/index.vue` 的 `isActiveTabHistoryDeferred`、`loadDeferredHistory`；`codeX/utils/historyLoadSafety.mjs` | 公共壳没有这个状态 |
+| 8 | 消息列表上方的当前计划总览，可跳转、可关闭 | `codeX/index.vue` 的 `currentPlanOverview`、`dismissPlanOverview`、`jumpToMessage`；`codeX/components/messages/tools/updatePlanOverview.mjs` | 公共壳给消息列表固定传 `:currentPlanOverview="null"` |
+| 9 | 历史侧栏里项目额外目录的添加与移除 | `codeX/index.vue` 的 `addProjectDirectory`、`removeProjectDirectory` | 公共 `HistorySidebar.vue` 已有 `projectAdditionalDirs` 和 `addDirectory`，公共壳没有接 |
+
+**换设置页之前要定下来的。** Codex 的渠道表单（`codeX/components/ProviderForm.vue`）里有、公共 `ProviderChannelForm.vue` 里没有的：备用模型三项，API 格式（`responses`、`chat`），`auth.json` 与 `config.toml` 编辑区和格式化按钮，Key 旁边的“申请 Key”链接。两边都有的是名称、Key（显隐）、地址预设、模型、Reasoning。渠道列表的“从本地配置覆盖”、设置页的“修复 CLI 配置”是进公共件还是留作 Codex 专有，也要在切换前定下来。
+
+**切换步骤（Codex）：**
+
+1. 上表 9 条在公共件里补齐，各有独立测试（F.4 第 3 条的阶段 1）；`npm test`、`npm run test:contract` 通过。
+2. 按 H.1 补基线。E.5 里 Codex 仍缺基线的几项这次都要走到：真实 CLI 的多轮 / 中断 / 续聊，图片链路，运行模式链路，权限往返，重开恢复，渲染端增删改启用的完整往返，删除后不复活。
+3. 按 Antigravity / WorkBuddy 的接法，在 `codeX/` 下新增 panel profile 和面板入口：`createCliAgentPanelProfile()` 的 composables 接现有的 `useCodexAgentStream.js`、`useCodexTabs.js`、`useCodexHistory.js`，`effort.source` 用公共 profile 已支持的 `cli-version`；设置页先传现有的 `codeX/components/APISetting.vue`。
+4. 切换提交只改 `agentRegistryComponents.js` 里 `codex.panel` 的一行。Claude Code 的文件不动。
+5. 跑下面的回归清单。
+6. 换设置页（H.1 的 handler 条件满足之后）：新的设置页以新增文件进入 `codeX/components/`，嵌入公共的 `ProviderChannelsSettings`、`ProviderChannelForm`、`CliEnvironmentSetting`。Codex 专有、可以留在这一页的：默认文件权限、默认网络访问、默认网页搜索、上下文窗口，“修复 CLI 配置”。切换提交只改 `codex.settings` 一行，以及新入口传给公共壳的 `settingsComponent`。
+
+**回退（Codex）。** 面板这一步把 `codex.panel` 改回 `../components/codeX/index.vue`；设置页这一步把 `codex.settings` 和 `settingsComponent` 改回 `codeX/components/APISetting.vue`。handler 的提交单独回退。
+
+**真实回归清单（Codex）。** 自动化门禁（§5）之外，全部通过并记下提交号才算这一家走完：
+
+- 真实 Electron（§5）：隔离 userData 的首次配置；已有用户配置的只读迁移副本；与 Claude Code 同主题、同窗口的 UI 对照；添加、编辑、复制、删除、启用和重开；未配置、加载失败和正常状态；首次发送前模型 / reasoning 可选；已有会话恢复和连续发送。
+- 真实 CLI / 渠道（§5）：至少一轮真实回复；验证 active Provider、模型和 reasoning 的实际请求；权限、图片和中断按 Codex 的支持矩阵；账号 / API 不互借凭据；不自动触发账号登录，不输出秘密。
+- §2.2 逐行：已有会话打开、连续多轮、中断和续聊；新建会话、图片、工具卡、权限和运行模式；模型与 reasoning 显式选择、默认值和重开恢复；多渠道添加、编辑、复制、启用和秘密保留；Metrics live / final、历史恢复、context 和 Home 汇总；官方 transcript、session binding 和删除后不复活；真实打包应用中的启动和发送。
+- 上表的状态在真实界面里各走一遍：三个开关在真实会话里生效；`/plan` 与计划总览；大历史的安全模式；项目额外目录。
+
+**旧实现什么时候才能删（Codex）。**
+
+- 对象：`codeX/index.vue`；`codeX/components/` 下的 `InputToolbar.vue`、`SlashPopup.vue`、`MentionPopup.vue`、`SelectModel.vue`、`CodexToolbar.vue`、`ProviderForm.vue`、`APISetting.vue`；切换后不再被引用的 `codeX/utils/`、`codeX/composables/` 文件。
+- 条件：两步都已切换；上面的回归清单全部通过并记下了提交号，其中包含真实打包应用里的启动和发送；除了这些旧文件之外，没有别的源码或测试再引用它们。
+- 删除是单独的提交，只含这一家的旧文件、守卫基线的缩小（删掉转发壳条目）和 G.1 的更新。
+- Codex 现在经 `../claudeCode/components/` 引用 Claude Code 的 `ManagePlugins.vue`、`ManageSkills.vue`、`ToolAgent.vue`。切换后这三处引用在哪里，在切换提交的说明里写明。T1 基线登记的是 `codeX/index.vue` 的行号，引用处换了文件就同步改那条基线的文本，不算新增缺口。
+
+### H.3 Claude Code（后做）
+
+**切换面板之前公共件必须覆盖的状态。** 每一条都是 Claude Code 现有实现里有、公共件在 `3189909` 上还没有的；缺任何一条就不切换。
+
+| # | Claude Code 现有实现里的状态 | 现有实现 | 公共件现状 |
+| --- | --- | --- | --- |
+| 1 | 工具栏：运行模式下拉（`ask_before_edits`、`edit_automatically`、`plan_mode`）；插件、技能按钮；“指令”按钮与启用开关 | `claudeCode/components/InputToolbar.vue` | 公共壳的运行模式下拉按 profile 的 `runModes` 生成；没有插件、技能、指令入口 |
+| 2 | 面板顶栏：当前目录；切换到 Codex | `claudeCode/components/ClaudeToolbar.vue` | 公共壳没有顶栏 |
+| 3 | `/` 弹层的模型分组：切换模型、五档档位（`low` 到 `max`）、Thinking 开关；远程命令加载中的提示 | `claudeCode/components/SlashPopup.vue`、`claudeCode/composables/useSlashCommands.js` | `ComposerSlashPopup.vue` 只有命令列表 |
+| 4 | 命令清单：应用内 5 条（`/model`、`/memory`、`/plugins`、`/skills`、`/commands`）与本机 Claude CLI 的命令、本地技能合并，`/clear` 过滤掉 | `claudeCode/composables/useSlashCommands.js` | `useComposerAssist.js` 的命令清单只来自 CLI 的报告 |
+| 5 | 等级选择弹窗（Haiku、Sonnet、Opus、Reasoning；只选等级，不改模型） | `claudeCode/components/SelectModel.vue` | 无 |
+| 6 | 任务条：后台任务、计划项、执行项，与编排面板同排两个页签 | `claudeCode/components/taskBar/ClaudeTaskBar.vue`、`claudeCode/composables/useClaudeTaskState.mjs` | 任务条没有公共件；公共壳只挂编排面板 |
+| 7 | 消息区：Claude 专属的工具卡与对话框（提问、计划评审、子 Agent、PowerShell）、专有内容卡；压缩摘要的处理；历史里应用内命令回显的过滤 | `claudeCode/components/messages/` 下 19 个文件；`claudeCode/index.vue` 的 `extractCompactSummary`、`isLocalCommandWrapper`、`stripLocalCommandTags` | 公共 `MessageList.vue` 没有这些内容的挂载点，公共壳没有 `<slot>` |
+| 8 | 历史侧栏 | `claudeCode/components/HistorySidebar.vue` | 公共版的模板比它多“项目设置（额外目录）”一块，“刷新”的文案键不同，脚本相差 174 行；公共壳传 `:show-project-settings="false"` |
+| 9 | Metrics 的等效判定含 4 个账号额度字段 | `claudeCode/utils/claudeMetricsMerge.mjs` | 公共 `agentMetricsMerge.mjs` 的等效键不含这 4 个字段，公共壳用的是公共版 |
+| 10 | 状态栏：后台任务数、短格式的模型名 | `claudeCode/index.vue` 传给 `StatusBarMetrics` 的 `background-task-count`、`model-display` | 公共 `StatusBarMetrics.vue` 已有这两个 prop，公共壳没有传 |
+
+**换设置页之前要定下来的。** Claude 的渠道表单（`claudeCode/components/ProviderForm.vue`）里有、公共 `ProviderChannelForm.vue` 里没有的：官网链接，分级模型四项（Haiku、Sonnet、Opus、Reasoning），主档位，权限策略（`ask`、`allow_all`、`read_only`），默认语言，config.json 编辑区（格式化按钮和 `hideAttribution`、`teammates`、`toolSearch`、`disableAutoUpgrade` 四个开关），Key 旁边的“申请 Key”链接。两边都有的是名称、备注、Key（显隐）、地址预设、Reasoning。设置页的 WebFetch 预检、自动压缩窗口、“修复 ClaudeCode 配置”和渠道列表的“从本地配置覆盖”，是进公共件还是留作 Claude 专有，也要在切换前定下来。附录 B 的“单次任务步数上限”设置项排在这一步一并做，或者提前作为独立小改动；动手前二选一。
+
+**切换步骤（Claude Code）：**
+
+1. Codex 的两步都已切换，H.2 的回归清单全部通过并记下了提交号。
+2. 上表 10 条在公共件里补齐，各有独立测试；`npm test`、`npm run test:contract` 通过。
+3. 按 H.1 补基线。E.5 里 Claude 仍缺基线的几项这次都要走到：真实 CLI 的多轮 / 中断 / 续聊，图片链路，权限往返，重开恢复，渲染端增删改启用的完整往返，删除后不复活。E.7 第 1 项（打开历史会话时状态栏指标可能不出现）、第 7 项（恢复的项目标签切回来时侧栏为空）记下现状。
+4. 按 Antigravity / WorkBuddy 的接法，在 `claudeCode/` 下新增 panel profile 和面板入口；设置页先传现有的 `claudeCode/components/APISetting.vue`。
+5. 切换提交只改 `agentRegistryComponents.js` 里 `claudeCode.panel` 的一行。
+6. 跑下面的回归清单。
+7. 换设置页（H.1 的 handler 条件满足之后）：新的设置页以新增文件进入 `claudeCode/components/`，嵌入公共的渠道列表、渠道表单与环境区，Claude 专有的选项行与修复操作留在这一页。切换提交只改 `claudeCode.settings` 一行，以及新入口传给公共壳的 `settingsComponent`。
+
+**回退（Claude Code）。** 面板这一步把 `claudeCode.panel` 改回 `../components/claudeCode/index.vue`；设置页这一步把 `claudeCode.settings` 和 `settingsComponent` 改回 `claudeCode/components/APISetting.vue`。handler 的提交单独回退。
+
+**真实回归清单（Claude Code）。** 与 H.2 相同的三组（真实 Electron、真实 CLI / 渠道、§2.2 逐行，UI 对照的另一方换成 Codex），另加在真实界面里各走一遍：
+
+- 三种运行模式与权限策略在真实会话里生效；Thinking 开关。
+- `/` 弹层里的模型分组；本机 CLI 的命令与本地技能出现在清单里。
+- 任务条；提问与计划评审对话框；自动压缩窗口。
+- 订阅账号下状态栏的账号额度显示（额度只在账号模式下有，见附录 B）。
+
+**旧实现什么时候才能删（Claude Code）。**
+
+- 对象：`claudeCode/index.vue`；G.1 里列出的私有副本与 Claude 专属文件；`claudeCode/utils/claudeMetricsMerge.mjs`；切换后不再被引用的 `claudeCode/utils/`、`claudeCode/composables/` 文件。
+- 条件与 Codex 相同：两步都已切换；回归清单全部通过并记下了提交号，其中包含真实打包应用里的启动和发送；没有别的引用。删除是单独的提交，并更新守卫基线和 G.1。
+- `ManagePlugins.vue`、`ManageSkills.vue`、`messages/tools/ToolAgent.vue` 在 Codex 还引用它们的时候不算“这一家的旧实现”。Codex 切换后如果还在引用，这三个文件上提为公共件（G.3 第 1 条），或者保留到阶段 5 随 T1 基线的三条跨 Provider 引用一起处理。

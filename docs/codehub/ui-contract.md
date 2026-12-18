@@ -1,6 +1,6 @@
 # codeHub UI 与交互契约
 
-> 更新：2026-12-17  
+> 更新：2026-12-18  
 > 状态：目标设计；用于整改和后续公共实现，不代表现有页面已经符合。  
 > 基准：Claude Code / Codex 已成熟的使用思路，加上各 Provider 的真实能力差异。
 
@@ -23,7 +23,7 @@
 - 浅色、深色及其他主题的对比度；
 - 窗口缩放、窄宽度、溢出和键盘操作。
 
-公共组件放在 `agentCommon`，Provider 不得直接依赖 Claude Code / Codex 目录来获得“公共风格”。
+公共组件放在 `agentCommon`，Provider 不得直接依赖 Claude Code / Codex 目录来获得“公共风格”。逐部件的公共实现路径、允许 Provider 自带的部分和守卫规则见 [migration-plan.md](./migration-plan.md) 附录 G。
 
 ## 3. Composer
 

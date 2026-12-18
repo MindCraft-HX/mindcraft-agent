@@ -1,6 +1,6 @@
 # codeHub 多 Agent 总体架构
 
-> 更新：2026-12-17  
+> 更新：2026-12-18  
 > 状态：现行边界与目标设计分开标注。目标设计不代表已经实现。  
 > 核心目标：支持不设固定数量上限的多 Agent 扩展，同时保留每家协议、交互和计算方式的特色。
 
@@ -200,6 +200,7 @@ Provider raw event / transcript
 ### 尚未完成
 
 - Renderer 组件映射、panel profile、Composer 和 Settings 仍有独立手工接入；
+- Claude Code / Codex 的面板、工具栏、`/` 与 `@` 弹层、渠道表单仍是各自的私有实现，任务条、技能、插件还没有公共件；逐部件的公共实现路径、允许 Provider 自带的部分、欠着的私有副本和守卫规则见 [migration-plan.md](./migration-plan.md) 附录 G；
 - 现有桩 Provider 测试主要覆盖主进程和数据面，不等于 UI 自动接入；
 - Composer 的运行时模型首次加载、Provider CRUD 交互和视觉一致性未形成统一契约；
 - Task Surface / Taskbar 需要统一术语和扩展边界；
