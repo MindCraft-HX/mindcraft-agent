@@ -86,6 +86,9 @@ class AntigravityAcpTransport extends EventEmitter {
     this.fingerprint = antigravityConfigFingerprint({ executablePath, runtime })
     this.oauthReject = null
     this.abortFallbackTimer = null
+    // CLI 在会话开始时用 available_commands_update 报告的 `/` 命令清单（ACP）。
+    // 只保存 CLI 报告的内容；没报告过就是 null，渲染端据此不显示命令按钮。
+    this.availableCommands = null
   }
 
   async connect(readiness) {
@@ -125,7 +128,14 @@ class AntigravityAcpTransport extends EventEmitter {
         try { this.client.connection.terminate() } catch (_) {}
       }
       stderr?.on('data', this.oauthListener)
-      this.client.on('sessionUpdate', event => this.emit('sessionUpdate', event))
+      this.client.on('sessionUpdate', event => {
+        const update = event?.update
+        if (update?.sessionUpdate === 'available_commands_update') {
+          this.availableCommands = Array.isArray(update.availableCommands) ? update.availableCommands : []
+          this.emit('availableCommands', this.availableCommands)
+        }
+        this.emit('sessionUpdate', event)
+      })
       this.client.connection?.on?.('close', info => this.emit('transportClose', info))
       this.initialized = await Promise.race([
         this.client.initialize({
@@ -174,7 +184,32 @@ class AntigravityAcpTransport extends EventEmitter {
     this.sessionId = result.sessionId
     this.abortRequested = false
     this.idleTimedOut = false
+    this.availableCommands = null
     return { initialized, ...result, resumed, fellBack }
+  }
+
+  /**
+   * 等到 CLI 第一次报告 `/` 命令清单（available_commands_update 紧跟在 session/new 之后到达）。
+   * 只读能力探测用：会话刚建好、还没有任何一轮对话时也要能拿到清单。
+   * 超时或传输已关闭时返回当前已知的清单（可能为空数组），不抛错。
+   */
+  waitForAvailableCommands(timeoutMs = 1500) {
+    if (this.availableCommands) return Promise.resolve(this.availableCommands)
+    if (this.closed || !this.client) return Promise.resolve([])
+    return new Promise(resolve => {
+      let timer = null
+      const finish = value => {
+        clearTimeout(timer)
+        this.off('availableCommands', onCommands)
+        this.off('transportClose', onClose)
+        resolve(value)
+      }
+      const onCommands = value => finish(value)
+      const onClose = () => finish(this.availableCommands || [])
+      this.once('availableCommands', onCommands)
+      this.once('transportClose', onClose)
+      timer = setTimeout(() => finish(this.availableCommands || []), timeoutMs)
+    })
   }
 
   getCapabilities() {
@@ -183,6 +218,7 @@ class AntigravityAcpTransport extends EventEmitter {
       agentInfo: this.initialized?.agentInfo || null,
       agentCapabilities: this.initialized?.agentCapabilities || null,
       authMethods: this.initialized?.authMethods || [],
+      availableCommands: this.availableCommands || [],
       sessionId: this.sessionId,
       ...(this.client?.getSessionState(this.sessionId) || {}),
     }

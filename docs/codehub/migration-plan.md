@@ -474,6 +474,25 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 
 资产：`tests/baseline/codehub-ui/wt-after/`（清单与采集摘要）与 `compare-wt-before-vs-after.json`（逐张对照）；截图在 `docs/local/baseline/phase0-ui/wt-after/`。之后同一工作区的界面对照以 `wt-after` 为准。
 
+**追加（2026-12-18）：共用壳的 `/` 命令与 `@` 文件引用。** 用户验收 wb.4 后要求 Antigravity / WorkBuddy 的输入框与 Claude Code / Codex 对齐：“有支持的最好支持一下”。事实依据（真实 CLI 实测，只读）：提示词里的 `@相对路径`，两家 CLI 都会读取引用的文件；`/` 命令清单两家都有真实来源——Antigravity 的 ACP `available_commands_update`，WorkBuddy 启动消息里的 `slash_commands`（本机 79～80 条）。据此：
+
+- 新增公共件：`agentCommon/utils/composerAssist.mjs`（纯函数）、`agentCommon/composables/useComposerAssist.js`（输入框状态）、`agentCommon/components/ComposerSlashPopup.vue` 与 `ComposerMentionPopup.vue`（观感与 Claude Code 的弹层一致）。
+- `CliAgentPanelShell.vue`：左侧工具栏在附件按钮之后加 `@`、`/` 两个按钮；附件按钮统一为 Claude Code / Codex 的回形针与提示语。`/` 只在拿到清单时出现，清单有三个来源：当前会话自己拿到的、本面板同一项目下其它会话报告过的（缓存）、profile 声明的只读探测。按键顺序为“命令 / 文件提示 → 输入历史 → 发送”。
+- Antigravity：`antigravity/acpTransport.js` 记录 `available_commands_update` 并经 `getCapabilities()` 暴露；`antigravityAgent.js` 的 init 消息带上 `availableCommands`，能力探测（`GET_SESSION_CAPABILITIES`）等清单到达后再返回（只在 API 渠道模式下探测，账号模式不探测）；渲染端把 `capabilities` 系统消息并入会话能力数据。
+- WorkBuddy：`codebuddy/streamTransform.js` 把启动消息里的 `slash_commands` 原样转成 init 消息的 `slashCommands`；渲染端保存在会话的内存字段里，不落盘。
+- 默认不列入菜单的命令是纯数据 `HIDDEN_SLASH_COMMANDS`（`clear` / `exit` / `quit`），未经实测；主进程不过滤。
+- 没有加“指令”按钮：Claude Code 的会话指令经 SDK 的 system prompt 注入，Antigravity（ACP）与 WorkBuddy（每轮一个进程）没有对应的注入口，改成拼进用户提示词属于另一种语义，需要单独决定。插件 / 技能按钮不加（Claude Code 自己的生态）。
+- 测试：新增 `tests/cli-agent-composer-assist.test.mjs`（已登记进 `npm test` 第 1 段）。
+- 未经真实 CLI 验证、待确认：清单里的命令在应用的非交互模式下哪些真正生效；WorkBuddy 在应用启动后、任何一轮发送之前新会话没有 `/` 按钮（CLI 每轮才启动一次进程）。
+
+**追加（2026-12-18）：WorkBuddy 渠道移植移除，AGY / WB 渠道表单改为多模型。** 按用户要求：“渠道一键移植肯定删掉，跟 codex/claudecode 对齐即可”。
+
+- 移除：WorkBuddy 设置页的“渠道一键移植”区块、`codebuddy/channelPort.js`、`PORT_CHANNEL_COMMIT` 等 IPC、preload 桥、`codeBuddy/utils/channelPortModel.mjs`、`agent.cbPort*` 文案与两个专项测试。
+- 渠道表单（`ProviderChannelForm.vue` / `ProviderChannelsSettings.vue` / `ApiBaseInput.vue`）：字段顺序与 Codex 一致（名称、备注、Key、地址预设、默认模型 + 其他模型、默认档位）；新增“获取模型列表”“测试连接”与列表行内“验证”。探测在主进程 `shared/channelProbe.js`，Key 留空时用已保存的 Key，任何返回与日志都不含 Key。
+- 地址预设按真实 Key 实测（2026-12-18，命令行直接调用 CLI 与端点）：WorkBuddy 的 `CODEBUDDY_BASE_URL` 是 OpenAI Chat Completions 基址，GLM CodingPlan 为 `https://open.bigmodel.cn/api/coding/paas/v4`（Anthropic 兼容地址在它这里不通）；AGY 为 Gemini 原生协议，“MindCraft 反代” `https://api.mindcraft.com.cn/antigravity`。
+- 渲染端模型下拉包含渠道声明的全部模型（AGY 的公开运行配置新增 `modelOptions`）。
+- 现状仍是多套：Claude Code / Codex 各自的 `ProviderForm.vue`、`InputToolbar.vue`、`SlashPopup.vue`、`MentionPopup.vue` 尚未并入公共件（待办）。
+
 ### E.9 未覆盖项与退出条件
 
 未覆盖：真实发送与真实 CLI 基线（待附录 D 的渠道决定）；Antigravity / WorkBuddy 的历史会话状态；打包流程本身；blue / brown 主题；窄宽度、键盘与焦点路径。

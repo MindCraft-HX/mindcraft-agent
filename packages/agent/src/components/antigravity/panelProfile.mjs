@@ -1,6 +1,7 @@
 import { createCliAgentPanelProfile } from '../agentCommon/components/cliAgentPanelProfile.mjs'
 import { isVisibleUserMessage } from '../agentCommon/utils/visibleUserMessages.mjs'
 import { stripSystemContextTags } from '../agentCommon/utils/helpers.js'
+import { normalizeSlashCommands } from '../agentCommon/utils/composerAssist.mjs'
 import { useAntigravityAgentStream } from './composables/useAntigravityAgentStream.js'
 import { useAntigravityTabs } from './composables/useAntigravityTabs.js'
 import { useAntigravityHistory } from './composables/useAntigravityHistory.js'
@@ -143,6 +144,20 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   },
   async loadDefaults({ invoke }) {
     return await invoke('getApiConfig') || {}
+  },
+  // `/` 命令清单只来自 CLI 的报告（available_commands_update，保存在本会话的能力数据里）。
+  getSessionSlashCommands({ tab }) {
+    return normalizeSlashCommands(tab?._sessionCapabilities?.availableCommands)
+  },
+  // 新会话在第一条消息之前还没有能力数据：做一次只读探测（临时 ACP 会话，不发提示词）。
+  // 是否允许探测（API 渠道模式才探测，账号模式不探测）由共用壳子决定。
+  async loadSlashCommands({ cwd, tab, invoke }) {
+    const result = await invoke('getSessionCapabilities', {
+      cwd,
+      sessionId: tab?.sessionId || '',
+      cliSessionId: tab?.cliSessionId || '',
+    })
+    return result?.ok === false ? [] : normalizeSlashCommands(result?.availableCommands)
   },
   capabilities: {
     images: true,

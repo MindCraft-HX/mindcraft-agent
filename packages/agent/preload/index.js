@@ -409,8 +409,6 @@ function createAgentBridge(ipcRenderer) {
     ipcRenderer.on(CODEBUDDY_CHANNELS.LOGIN_STATE, handler)
     return () => ipcRenderer.removeListener(CODEBUDDY_CHANNELS.LOGIN_STATE, handler)
   },
-  codebuddyPortChannelPreview: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.PORT_CHANNEL_PREVIEW, payload),
-  codebuddyPortChannelCommit: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.PORT_CHANNEL_COMMIT, payload),
   // 面板持久化（P2 批次 B：纯 JSON panel state）
   codebuddyLoadCodePanelState: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOAD_CODE_PANEL_STATE),
   codebuddySaveCodePanelState: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE, payload),

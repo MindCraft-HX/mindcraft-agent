@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createRequire } from 'node:module'
+import {
+  buildChannelModels,
+  describeProbe,
+  keepModelEntries,
+  probeErrorReason,
+  splitChannelModels,
+  toModelIds,
+} from '../packages/agent/src/components/agentCommon/utils/channelFormModel.mjs'
+
+const require = createRequire(import.meta.url)
+const { normalizeAntigravityProviderStorageShape } = require('../packages/agent/electron/db/providerStorage/antigravityShape')
+const { normalizeCodebuddyProviderStorageShape, toCodebuddyRuntime } = require('../packages/agent/electron/db/providerStorage/codebuddyShape')
+
+// 与 vue-i18n 的 t(key, params) 同形：按键取名，参数原样代入
+const messages = {
+  'agent.connectionOk': '连接成功：{count} 个模型（{ms} 毫秒）',
+  'agent.connectionNoModels': '连接成功，但端点没有返回模型',
+  'agent.connectionFailed': '连接失败：{reason}',
+  'agent.probeMissingKey': '没有可用的 Key',
+  'agent.probeMissingUrl': '请填写地址',
+  'agent.probeInvalidUrl': '地址格式不对',
+  'agent.probeTimeout': '连接超时',
+  'agent.probeNetwork': '无法连接：{reason}',
+  'settings.apiKeyInvalidShort': 'Key 无效',
+}
+const t = (key, params = {}) => String(messages[key] || key).replace(/\{(\w+)\}/g, (_, name) => params[name])
+
+test('a channel keeps several models: the default one first, ids only, no duplicates', () => {
+  assert.deepEqual(toModelIds(['b', { id: 'a' }, 'b', '', null, { id: ' ' }], 'c'), ['c', 'b', 'a'])
+  assert.deepEqual(buildChannelModels({ model: 'GLM-default', extras: ['GLM-other', 'GLM-default'] }), {
+    model: 'GLM-default',
+    models: ['GLM-default', 'GLM-other'],
+  })
+  // 没填默认模型时，第一个其他模型顶上，列表不为空
+  assert.deepEqual(buildChannelModels({ model: ' ', extras: ['x', 'y'] }), { model: 'x', models: ['x', 'y'] })
+  assert.deepEqual(buildChannelModels({}), { model: '', models: [] })
+  assert.deepEqual(splitChannelModels({ model: 'b', models: [{ id: 'a' }, 'b', 'c'] }), { model: 'b', extras: ['a', 'c'] })
+  assert.deepEqual(splitChannelModels({ model: '', models: ['only'] }), { model: 'only', extras: [] })
+})
+
+test('WorkBuddy model entries keep their other fields when the model is still selected', () => {
+  const previous = [{ id: 'a', vendor: 'example', maxInputTokens: 1000 }, { id: 'b' }, 'c']
+  assert.deepEqual(keepModelEntries(previous, ['b', 'a', 'new']), [
+    { id: 'b' },
+    { id: 'a', vendor: 'example', maxInputTokens: 1000 },
+    { id: 'new' },
+  ])
+  assert.deepEqual(keepModelEntries(undefined, ['a']), [{ id: 'a' }])
+  assert.deepEqual(keepModelEntries(previous, undefined), [])
+})
+
+test('probe results become short, localised text with the key already removed upstream', () => {
+  assert.deepEqual(describeProbe({ ok: true, elapsed: 123, models: [{ id: 'a' }, { id: 'b' }] }, t), {
+    kind: 'ok',
+    text: '连接成功：2 个模型（123 毫秒）',
+  })
+  assert.deepEqual(describeProbe({ ok: true, elapsed: 5, models: [] }, t), { kind: 'empty', text: '连接成功，但端点没有返回模型' })
+  assert.deepEqual(describeProbe({ ok: false, error: 'HTTP 401: {"error":"invalid api key"}' }, t), {
+    kind: 'error',
+    text: '连接失败：HTTP 401: {"error":"invalid api key"}',
+  })
+  assert.equal(describeProbe(null, t), null)
+  for (const [error, text] of [
+    ['missing_key', '没有可用的 Key'],
+    ['missing_url', '请填写地址'],
+    ['invalid_url', '地址格式不对'],
+    ['timeout', '连接超时'],
+    ['network: ECONNREFUSED', '无法连接：ECONNREFUSED'],
+    ['', 'Key 无效'],
+  ]) {
+    assert.equal(probeErrorReason({ error }, t), text)
+  }
+})
+
+test('what the form saves round-trips through both storage shapes with every model kept', () => {
+  // Antigravity：models 是字符串数组，地址存基址
+  const antigravitySaved = normalizeAntigravityProviderStorageShape({
+    provider: {
+      id: 'agy-1', name: 'Example', key: 'test-key-placeholder', url: 'https://api.example.invalid/antigravity',
+      model: 'gemini-example-pro', models: ['gemini-example-pro', 'gemini-example-flash'],
+      thoughtLevel: 'high', runMode: 'plan', noProxy: false,
+      settingsConfig: { gateway: { models: ['gemini-example-pro', 'gemini-example-flash'] } },
+    },
+  })
+  assert.equal(antigravitySaved.config.url, 'https://api.example.invalid/antigravity')
+  assert.equal(antigravitySaved.config.model, 'gemini-example-pro')
+  assert.deepEqual(antigravitySaved.config.models, ['gemini-example-pro', 'gemini-example-flash'])
+
+  // WorkBuddy：models 是 models.json 条目，条目上的其它字段保留；运行时基址不带 /chat/completions
+  const codebuddySaved = normalizeCodebuddyProviderStorageShape({
+    provider: {
+      id: 'wb-1', name: 'Example', key: 'test-key-placeholder', url: 'https://api.example.invalid/v1',
+      model: 'model-a', models: ['model-a', 'model-b'],
+      effort: '', permissionMode: 'readonly',
+      settingsConfig: {
+        url: 'https://api.example.invalid/v1/chat/completions',
+        models: keepModelEntries([{ id: 'model-b', vendor: 'example' }, { id: 'model-a' }], ['model-a', 'model-b']),
+      },
+    },
+  })
+  assert.equal(codebuddySaved.config.model, 'model-a')
+  assert.deepEqual(codebuddySaved.config.models, [{ id: 'model-a' }, { id: 'model-b', vendor: 'example' }])
+  assert.equal(toCodebuddyRuntime(codebuddySaved.config).baseUrl, 'https://api.example.invalid/v1')
+})

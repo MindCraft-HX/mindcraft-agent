@@ -6,6 +6,7 @@ const { getDb, persistDb } = require('../db')
 const { getProviders, setProviders } = require('../db/providerStorage')
 const { getMindCraftUserDataDir } = require('../userDataPath')
 const { toAntigravityRuntime } = require('../db/providerStorage/antigravityShape')
+const { channelModelOptions } = require('../shared/channelProbe')
 const { normalizeAntigravityBaseUrl } = require('./readiness')
 
 function createAntigravityRuntimeConfig({
@@ -121,10 +122,14 @@ function createAntigravityRuntimeConfig({
 
   async function readPublicConfig() {
     const runtime = await readRequestRuntime()
+    // The composer offers every model the channel in use declares (default first), not a static list.
+    const payload = runtime.source === 'provider' ? await readPayload() : null
+    const active = payload?.providers?.[payload.activeIdx]
     return {
       hasApiKey: Boolean(runtime.apiKey),
       baseUrl: runtime.baseUrl,
       model: runtime.model,
+      modelOptions: channelModelOptions({ model: runtime.model, models: active?.models }),
       thoughtLevel: runtime.thoughtLevel,
       runMode: runtime.runMode,
       noProxy: runtime.noProxy,

@@ -454,9 +454,8 @@ const CODEBUDDY_CHANNELS = createLegacyProviderChannelGroup({
   LOGIN_GET_STATUS: 'codebuddy:login-get-status',
   OPEN_AUTH_WINDOW: 'codebuddy:open-auth-window',
 
-  // 渠道移植（P2 设置页消费；转换规则见 codebuddy/channelPort.js）
-  PORT_CHANNEL_PREVIEW: 'codebuddy:port-channel-preview',
-  PORT_CHANNEL_COMMIT: 'codebuddy:port-channel-commit',
+  // 渠道连通性探测 + 模型列表（设置页“测试连接 / 获取模型列表”共用；见 shared/channelProbe.js）
+  PROBE_CHANNEL: 'codebuddy:probe-channel',
 
   // Panel state（前端会话面板持久化；纯 JSON 存储，语义对齐 codex 同名条目）
   LOAD_CODE_PANEL_STATE: 'codebuddy:get-panel-state',
@@ -467,7 +466,7 @@ const CODEBUDDY_CHANNELS = createLegacyProviderChannelGroup({
   SELECT_DIRECTORY: 'codebuddy:select-directory',
 }, {
   derivedKeys: ['ACTIVATE_PROVIDER', 'GET_AUTH_MODE', 'SET_AUTH_MODE'],
-  invokeKeys: ['GET_PROVIDERS', 'SET_PROVIDERS', 'ACTIVATE_PROVIDER', 'GET_AUTH_MODE', 'SET_AUTH_MODE'],
+  invokeKeys: ['GET_PROVIDERS', 'SET_PROVIDERS', 'ACTIVATE_PROVIDER', 'GET_AUTH_MODE', 'SET_AUTH_MODE', 'PROBE_CHANNEL'],
 });
 
 const CORE_CHANNELS = Object.freeze({

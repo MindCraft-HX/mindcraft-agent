@@ -123,6 +123,22 @@
         <ImageAttachmentBar v-if="profile.capabilities.images" v-show="dockMode !== 'terminal'" :images="pendingImages" @preview="openImageLightbox" @remove="(idx) => removeAt(idx)" />
 
         <div class="cc-input-area" v-show="dockMode !== 'terminal'">
+          <!-- `/` 命令提示：只列 CLI 报告过的命令 -->
+          <ComposerSlashPopup
+            v-if="slashSuggestions.length"
+            :suggestions="slashSuggestions"
+            :activeIdx="slashIdx"
+            @apply="applySlash"
+          />
+          <!-- `@` 文件提示：项目目录里的相对路径 -->
+          <ComposerMentionPopup
+            v-if="mentionSuggestions.length"
+            :suggestions="mentionSuggestions"
+            :activeIdx="mentionIdx"
+            :flatMode="mentionFlatMode"
+            @apply="applyMention"
+            @toggleFlatMode="toggleMentionFlatMode"
+          />
           <div class="input-box">
             <textarea
               ref="inputEl"
@@ -131,8 +147,9 @@
               :placeholder="!activeProject?.cwdLocked ? $t('agent.selectFolderFirst') : (!activeTab ? $t('agent.selectOrNewChat') : (runtime.isTurnLocked(activeTab) ? $t('agent.queueMsg') : $t(profile.i18n.sendPlaceholder)))"
               :disabled="!activeProject?.cwdLocked || !activeTab"
               @keydown="onKeydown"
+              @input="onComposerInput"
               @compositionstart="onCompositionStart"
-              @compositionend="onCompositionEnd"
+              @compositionend="onComposerCompositionEnd"
               @blur="persistActiveInputDraft"
               @paste="onPaste($event)"
               rows="1"
@@ -151,8 +168,20 @@
              不用静态兜底值冒充可用模型。 -->
           <div class="cli-toolbar">
             <div class="toolbar-left">
-              <button v-if="profile.capabilities.images" type="button" class="toolbar-btn" :disabled="!activeProject?.cwdLocked || !activeTab" :title="$t('agent.addImage')" @click="addImageClick">
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M14.002 13a2 2 0 01-2 2h-10a2 2 0 01-2-2V5A2 2 0 012 3h10a2 2 0 012 2v8zm-1.5-8.5h-9a.5.5 0 00-.5.5v6.4l1.8-1.8a.5.5 0 01.7 0l2 2 2.7-3.6a.5.5 0 01.8 0l2.5 3.3V5a.5.5 0 00-.5-.5zM5.5 7a1.5 1.5 0 113 0 1.5 1.5 0 01-3 0z"/></svg>
+              <!-- 与 Claude Code / Codex 同一个入口：同一个图标、同一句提示（选择、拖入、粘贴都可以）。 -->
+              <button v-if="profile.capabilities.images" type="button" class="toolbar-btn" data-testid="composer-attach" :disabled="!activeProject?.cwdLocked || !activeTab" :title="$t('agent.selectFile')" @click="addImageClick">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
+                </svg>
+              </button>
+              <!-- 与 Claude Code / Codex 同一组入口：`@` 引用项目文件、`/` 选命令。
+                   `@`：两家 CLI 都按路径读取引用的文件；`/`：菜单里只有 CLI 自己报告过的命令，
+                   一条都没报告过时不显示按钮（ui-contract §3.3）。 -->
+              <button type="button" class="toolbar-btn" data-testid="composer-mention" :disabled="!composerAssistEnabled" :title="$t('agent.refFile')" @click="triggerMention">
+                <span class="toolbar-char">@</span>
+              </button>
+              <button v-if="slashCommands.length" type="button" class="toolbar-btn" data-testid="composer-slash" :disabled="!composerAssistEnabled" :title="$t('agent.command')" @click="triggerSlash">
+                <span class="toolbar-char">/</span>
               </button>
             </div>
             <div class="toolbar-right">
@@ -304,6 +333,9 @@ import GitChangesDrawer from '../components/GitChangesDrawer.vue'
 import { useGitWorkspaceChanges } from '../composables/useGitWorkspaceChanges.js'
 import ScrollToBottom from '../components/ScrollToBottom.vue'
 import ScrollToPrevMsg from '../components/ScrollToPrevMsg.vue'
+import ComposerSlashPopup from './ComposerSlashPopup.vue'
+import ComposerMentionPopup from './ComposerMentionPopup.vue'
+import { useComposerAssist } from '../composables/useComposerAssist.js'
 
 // Composables and provider behavior arrive through the panel profile.
 const { stream: useAgentStream, tabs: useTabs, history: useHistory } = profile.composables
@@ -1882,14 +1914,125 @@ async function abortSession() {
   saveHistory()
 }
 
+// ── `/` 命令与 `@` 文件引用（ui-contract §3.3：命令菜单只列 CLI 报告过的命令）──
+// 命令清单的两个来源，都由 profile 说明：
+//   1. 当前会话自己拿到的清单（AGY：会话能力数据里的 availableCommands；WB：每轮启动消息里的 slash_commands）；
+//   2. 本面板同一项目下其它会话已报告过的清单（缓存），让尚未开始的新会话也有菜单；
+//   3. profile.loadSlashCommands：新会话在第一条消息之前的只读探测（AGY 临时 ACP 会话，不发提示词）。
+// 三个来源都没有内容时不显示 `/` 按钮；这里不内置任何命令。
+const panelSlashCommands = ref({ key: '', signature: '', list: [] })
+const slashProbedKeys = new Set()
+function slashCommandsKey(project = activeProject.value) {
+  return `${profile.agentKey}\u0000${project?.cwd || ''}`
+}
+function slashCommandsSignature(list) {
+  return list.map(item => `${item.cmd}\u0001${item.desc}\u0001${item.input}`).join('\u0002')
+}
+const slashCommands = computed(() => {
+  const own = profile.getSessionSlashCommands?.({ tab: activeTab.value }) || []
+  if (own.length) return own
+  const cached = panelSlashCommands.value
+  return cached.key === slashCommandsKey() ? cached.list : []
+})
+watch(slashCommands, list => {
+  if (!list.length) return
+  const key = slashCommandsKey()
+  const signature = slashCommandsSignature(list)
+  const cached = panelSlashCommands.value
+  if (cached.key === key && cached.signature === signature) return
+  panelSlashCommands.value = { key, signature, list }
+})
+async function loadPanelSlashCommands() {
+  if (!profile.loadSlashCommands) return
+  const project = activeProject.value
+  const tab = activeTab.value
+  if (!project?.cwdLocked || !project.cwd || !tab) return
+  if (slashCommands.value.length) return
+  // 与模型 / 档位的面板级探测同一规则：只在 API 渠道模式下探测，账号模式不探测。
+  if (!canProbeCapabilities.value) return
+  const key = slashCommandsKey(project)
+  if (slashProbedKeys.has(key)) return
+  slashProbedKeys.add(key)
+  try {
+    const list = await profile.loadSlashCommands({ cwd: project.cwd, tab, invoke })
+    if (!Array.isArray(list) || !list.length) return
+    panelSlashCommands.value = { key, signature: slashCommandsSignature(list), list }
+  } catch (_) {
+    // 探测失败：没有清单就不显示命令按钮，不弹提示。
+  }
+}
+watch(
+  [() => activeProject.value?.cwd, () => activeProject.value?.cwdLocked, activeChatId, canProbeCapabilities],
+  () => { void loadPanelSlashCommands() },
+  { immediate: true },
+)
+
+const composerAssistEnabled = computed(() => Boolean(
+  activeProject.value?.cwdLocked && activeTab.value && !runtime.isTurnLocked(activeTab.value)
+))
+function setComposerText(text, caret) {
+  inputText.value = text
+  nextTick(() => {
+    const el = inputEl.value
+    if (!el) return
+    el.focus()
+    const position = Number.isInteger(caret) ? caret : text.length
+    el.setSelectionRange(position, position)
+    textareaAutosize.resizeNow()
+  })
+}
+const {
+  slashSuggestions,
+  slashIdx,
+  mentionSuggestions,
+  mentionIdx,
+  mentionFlatMode,
+  onInput: onComposerAssistInput,
+  onKeydown: onComposerAssistKeydown,
+  applySlash,
+  triggerSlash: openSlashMenu,
+  applyMention,
+  triggerMention: insertMention,
+  toggleMentionFlatMode,
+  clear: clearComposerAssist,
+} = useComposerAssist({
+  commands: slashCommands,
+  getText: () => inputText.value || '',
+  setText: setComposerText,
+  getCaret: () => inputEl.value?.selectionStart,
+  getCwd: () => activeProject.value?.cwd || '',
+  canAssist: () => composerAssistEnabled.value,
+})
+function onComposerInput(event) {
+  if (isComposing.value) return
+  onComposerAssistInput(event)
+}
+function triggerMention() {
+  if (!composerAssistEnabled.value) return
+  insertMention()
+}
+function triggerSlash() {
+  if (!composerAssistEnabled.value || !slashCommands.value.length) return
+  openSlashMenu()
+}
+// 切换会话 / 项目、清空输入框时关闭两个弹层。
+watch([activeChatId, () => activeProject.value?.cwd], () => clearComposerAssist())
+watch(inputText, value => { if (!value) clearComposerAssist() })
+
 // IME
 function onCompositionStart() { isComposing.value = true }
 function onCompositionEnd() {
   isComposing.value = false
   flushCompositionWaitingQueuedInput()
 }
+function onComposerCompositionEnd(event) {
+  onCompositionEnd()
+  onComposerAssistInput(event)
+}
 function onKeydown(e) {
   if (e?.isComposing || isComposing.value) return
+  // 命令 / 文件提示先于输入历史接管 ↑↓、Tab / Enter、Esc。
+  if (onComposerAssistKeydown(e)) return
   const tab = activeTab.value
   if (tab && !Array.isArray(tab.inputHistory)) tab.inputHistory = []
   if (tab && handleHistoryKeydown(e, inputEl.value, tab.inputHistory, (val) => { inputText.value = val })) return
@@ -2445,6 +2588,14 @@ onUnmounted(() => {
   cursor: not-allowed;
 }
 .cli-toolbar .toolbar-btn svg { display: block; flex-shrink: 0; }
+/* `@` / `/` 两个字符按钮与 Claude Code / Codex 输入工具栏同一字形 */
+.cli-toolbar .toolbar-char {
+  font-size: 14px;
+  font-weight: 700;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', monospace;
+  line-height: 1;
+  display: block;
+}
 .cli-toolbar .mode-select {
   height: 24px;
   min-width: 96px;

@@ -107,9 +107,12 @@ export function inheritCodebuddyUserTitles(scannedChats = [], existingChats = []
 export const sanitizeCodebuddyPersistedMetrics = sanitizeSessionPersistedMetrics
 
 export function buildPersistableCodebuddyChat(chat = {}) {
-  return {
+  const persisted = {
     ...lifecycle.buildPersistableChat(chat),
     // CodeBuddy 懒加载进度：未接上的旧历史不能因重启就被误标为已加载
     _messagesLoaded: Boolean(chat._messagesLoaded),
   }
+  // `/` 命令清单每次都从 CLI 启动消息重新读取，不落盘。
+  delete persisted._slashCommands
+  return persisted
 }

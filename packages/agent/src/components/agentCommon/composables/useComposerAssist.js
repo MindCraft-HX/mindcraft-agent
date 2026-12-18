@@ -1,0 +1,221 @@
+import { ref } from 'vue'
+import {
+  applyMentionAtCaret,
+  extractMentionQuery,
+  filterFilePaths,
+  filterSlashSuggestions,
+  insertAtCaret,
+  toRelativeFilePaths,
+} from '../utils/composerAssist.mjs'
+
+const MENTION_REFRESH_DEBOUNCE_MS = 150
+const MENTION_LEVEL_LIMIT = 10
+const MENTION_FLAT_LIMIT = 20
+const MENTION_FILE_ENUM_LIMIT = 5000
+
+/**
+ * 输入框里的 `/` 命令提示与 `@` 文件引用（Antigravity / WorkBuddy 共用壳子）。
+ * 命令清单只来自 CLI 的报告（deps.commands），这里不内置任何命令；
+ * 文件清单来自公共的 localSearchFiles IPC，只产出相对项目目录的路径。
+ *
+ * deps:
+ *   commands  ref / computed / getter：`[{ cmd, desc, input }]`
+ *   getText   () => string            当前输入内容
+ *   setText   (text, caret) => void   写回输入内容并把光标放到 caret
+ *   getCaret  () => number            当前光标位置
+ *   getCwd    () => string            已锁定的项目目录
+ *   canAssist () => boolean           会话可输入时为 true
+ */
+export function useComposerAssist({ commands, getText, setText, getCaret, getCwd, canAssist }) {
+  const slashSuggestions = ref([])
+  const slashIdx = ref(0)
+  const mentionSuggestions = ref([])
+  const mentionIdx = ref(0)
+  const mentionFlatMode = ref(false)
+  let mentionReqSeq = 0
+  let mentionRefreshTimer = null
+  let allFilesCache = { cwd: '', files: [] }
+
+  const resolveCommands = () => {
+    const source = typeof commands === 'function' ? commands() : commands?.value
+    return Array.isArray(source) ? source : []
+  }
+
+  // ── `/` 命令 ──
+  function syncSlashSuggestions() {
+    slashSuggestions.value = filterSlashSuggestions(resolveCommands(), getText())
+    slashIdx.value = 0
+  }
+  function applySlash(item) {
+    if (!item?.cmd) return
+    slashSuggestions.value = []
+    setText(`${item.cmd} `, item.cmd.length + 1)
+  }
+  function triggerSlash() {
+    setText('/', 1)
+    slashSuggestions.value = resolveCommands().filter(item => String(item.cmd || '').startsWith('/'))
+    slashIdx.value = 0
+  }
+
+  // ── `@` 文件引用 ──
+  async function refreshMention(rawQuery) {
+    const cwd = getCwd() || ''
+    if (!canAssist() || !cwd) {
+      clearMention()
+      return
+    }
+    const query = typeof rawQuery === 'string' ? rawQuery : ''
+    const seq = ++mentionReqSeq
+    try {
+      const search = window.electronAPI?.localSearchFiles
+      if (typeof search !== 'function') {
+        clearMention()
+        return
+      }
+      if (mentionFlatMode.value) {
+        if (allFilesCache.cwd !== cwd) {
+          const result = await search({ cwd, query: '', fileEnumLimit: MENTION_FILE_ENUM_LIMIT })
+          if (seq !== mentionReqSeq) return
+          allFilesCache = {
+            cwd,
+            files: result?.ok && Array.isArray(result?.files) ? toRelativeFilePaths(result.files, cwd) : [],
+          }
+        }
+        mentionSuggestions.value = filterFilePaths(allFilesCache.files, query, MENTION_FLAT_LIMIT)
+      } else {
+        const result = await search({ cwd, query, maxResults: MENTION_LEVEL_LIMIT })
+        if (seq !== mentionReqSeq) return
+        mentionSuggestions.value = result?.ok && Array.isArray(result?.suggestions)
+          ? toRelativeFilePaths(result.suggestions, cwd).slice(0, MENTION_LEVEL_LIMIT)
+          : []
+      }
+      mentionIdx.value = 0
+    } catch (_) {
+      if (seq !== mentionReqSeq) return
+      mentionSuggestions.value = []
+      mentionIdx.value = 0
+    }
+  }
+  function refreshMentionDebounced(rawQuery) {
+    if (mentionRefreshTimer) clearTimeout(mentionRefreshTimer)
+    mentionRefreshTimer = setTimeout(() => {
+      mentionRefreshTimer = null
+      void refreshMention(rawQuery)
+    }, MENTION_REFRESH_DEBOUNCE_MS)
+  }
+  function clearMention() {
+    if (mentionRefreshTimer) {
+      clearTimeout(mentionRefreshTimer)
+      mentionRefreshTimer = null
+    }
+    mentionReqSeq += 1
+    mentionSuggestions.value = []
+    mentionIdx.value = 0
+  }
+  function toggleMentionFlatMode() {
+    mentionFlatMode.value = !mentionFlatMode.value
+    allFilesCache = { cwd: '', files: [] }
+    const query = extractMentionQuery(getText(), getCaret())
+    if (query != null) void refreshMention(query)
+  }
+  function applyMention(item) {
+    const next = applyMentionAtCaret(getText(), getCaret(), item)
+    if (!next) return
+    setText(next.text, next.caret)
+    if (next.dir) {
+      mentionSuggestions.value = []
+      void refreshMention(next.dirQuery)
+      return
+    }
+    clearMention()
+  }
+  function triggerMention() {
+    const caret = getCaret()
+    const text = getText()
+    const charBefore = caret > 0 ? text[caret - 1] : ''
+    const needsSpace = charBefore !== '' && charBefore !== ' ' && charBefore !== '\n'
+    const next = insertAtCaret(text, caret, caret, needsSpace ? ' @' : '@')
+    setText(next.text, next.caret)
+    slashSuggestions.value = []
+    void refreshMention('')
+  }
+
+  // ── 输入框事件 ──
+  function onInput(event) {
+    const text = getText()
+    syncSlashSuggestions()
+    const query = extractMentionQuery(text, event?.target?.selectionStart)
+    if (query == null) {
+      clearMention()
+      return
+    }
+    refreshMentionDebounced(query)
+  }
+  /** 与 Claude Code / Codex 相同的按键：↑↓ 选择，Tab / Enter 应用，Esc 关闭；文件引用优先于命令。 */
+  function onKeydown(event) {
+    if (mentionSuggestions.value.length) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        mentionIdx.value = (mentionIdx.value + 1) % mentionSuggestions.value.length
+        return true
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        mentionIdx.value = (mentionIdx.value - 1 + mentionSuggestions.value.length) % mentionSuggestions.value.length
+        return true
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+        event.preventDefault()
+        applyMention(mentionSuggestions.value[mentionIdx.value])
+        return true
+      }
+      if (event.key === 'Escape') {
+        clearMention()
+        return true
+      }
+    }
+    if (slashSuggestions.value.length) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        slashIdx.value = (slashIdx.value + 1) % slashSuggestions.value.length
+        return true
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        slashIdx.value = (slashIdx.value - 1 + slashSuggestions.value.length) % slashSuggestions.value.length
+        return true
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+        event.preventDefault()
+        applySlash(slashSuggestions.value[slashIdx.value])
+        return true
+      }
+      if (event.key === 'Escape') {
+        slashSuggestions.value = []
+        return true
+      }
+    }
+    return false
+  }
+  function clear() {
+    slashSuggestions.value = []
+    slashIdx.value = 0
+    clearMention()
+  }
+
+  return {
+    slashSuggestions,
+    slashIdx,
+    mentionSuggestions,
+    mentionIdx,
+    mentionFlatMode,
+    onInput,
+    onKeydown,
+    applySlash,
+    triggerSlash,
+    applyMention,
+    triggerMention,
+    toggleMentionFlatMode,
+    clear,
+  }
+}

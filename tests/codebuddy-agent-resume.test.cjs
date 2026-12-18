@@ -724,17 +724,30 @@ test('D6: a launch-failure error never carries the API key in clear text', () =>
   assert.equal(mask(null, 'sk-x'), '')
 })
 
-test('provider port: a list without active gains a visible active provider instead of a hidden legacy write', async () => {
-  providerPayload = { providers: [{ id: 'inactive', name: 'Inactive', key: 'old', url: 'https://old.invalid', model: 'old' }], activeIdx: -1 }
-  const result = await handlers[CODEBUDDY_CHANNELS.PORT_CHANNEL_COMMIT](null, {
-    provider: { name: 'Ported', config: { key: 'ported-key', url: 'https://ported.invalid/v1', model: 'ported-model', apiFormat: 'chat' } },
-  })
-  assert.equal(result.ok, true)
-  assert.equal(providerPayload.activeIdx, 1)
-  assert.equal(providerPayload.providers[1].key, 'ported-key')
-  assert.equal(providerPayload.providers[1].model, 'ported-model')
-  assert.equal(providerPayload.providers[1].url, 'https://ported.invalid/v1/chat/completions')
-  providerPayload = { providers: [], activeIdx: -1 }
+test('channel probe: an edited channel is tested with its stored key, which never comes back', async () => {
+  providerPayload = { providers: [{ id: 'row-a', name: 'A', key: 'stored-key-placeholder', url: 'https://a.invalid/v1', model: 'model-a' }], activeIdx: 0 }
+  const seen = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (url, options) => {
+    seen.push({ url, auth: options.headers.Authorization })
+    return { ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'model-a' }, { id: 'model-b' }] }) }
+  }
+  try {
+    const result = await handlers[CODEBUDDY_CHANNELS.PROBE_CHANNEL](null, { providerId: 'row-a', key: '', url: '' })
+    assert.deepEqual(seen, [{ url: 'https://a.invalid/v1/models', auth: 'Bearer stored-key-placeholder' }])
+    assert.equal(result.ok, true)
+    assert.deepEqual(result.models, [{ id: 'model-a', name: '' }, { id: 'model-b', name: '' }])
+    assert.ok(!JSON.stringify(result).includes('stored-key-placeholder'))
+    // 新建渠道且没填 Key：不借用任何别的 Key，也不发请求
+    seen.length = 0
+    const missing = await handlers[CODEBUDDY_CHANNELS.PROBE_CHANNEL](null, { providerId: '', key: '', url: 'https://a.invalid/v1' })
+    assert.equal(missing.ok, false)
+    assert.equal(missing.error, 'missing_key')
+    assert.equal(seen.length, 0)
+  } finally {
+    globalThis.fetch = realFetch
+    providerPayload = { providers: [], activeIdx: -1 }
+  }
 })
 
 test('provider runtime: only the active API channel supplies credentials and effort', async () => {

@@ -33,6 +33,14 @@ export function useAntigravityAgentStream(options) {
       }
       return true
     }
+    if (msg.subtype === 'capabilities') {
+      // CLI 更新了 `/` 命令清单（available_commands_update）：并入本会话的能力数据，
+      // 输入框的命令菜单只读这份清单。
+      if (Array.isArray(msg.availableCommands)) {
+        applyAcpRuntimeCapabilities(tab, { ...tab._sessionCapabilities, availableCommands: msg.availableCommands })
+      }
+      return true
+    }
     if (msg.subtype === 'config_options') {
       applyAcpRuntimeCapabilities(tab, {
         ...tab._sessionCapabilities,

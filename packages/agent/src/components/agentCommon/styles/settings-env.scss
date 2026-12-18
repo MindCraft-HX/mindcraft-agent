@@ -1,0 +1,179 @@
+/* 设置页“运行环境”区块：版本徽标、安装 / 更新 / 重新检测按钮、路径行。
+   Claude Code / Codex 的 APISetting.vue 与公共的 CliEnvironmentSetting.vue 共用这一份，
+   只使用 --cc-* 主题变量。被各组件以 @use 引入，规则落在各自的作用域里。 */
+
+.env-status-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+.env-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 24px;
+}
+.env-row-loading .env-item.checking {
+  opacity: 0.7;
+  color: var(--cc-text-dim);
+  animation: settings-env-pulse 1.2s ease-in-out infinite;
+}
+.env-row-loading .env-item.checking:nth-child(2) { animation-delay: 0.15s; }
+.env-row-loading .env-item.checking:nth-child(3) { animation-delay: 0.3s; }
+@keyframes settings-env-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.85; }
+}
+.env-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  animation: settings-env-spin 0.7s linear infinite;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+@keyframes settings-env-spin { to { transform: rotate(360deg); } }
+
+.env-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  &.ok { color: var(--cc-success); background: var(--cc-success-bg); }
+  &.warn { color: var(--cc-warning); background: var(--cc-warning-bg); }
+  &.err { color: var(--cc-error); background: var(--cc-error-bg); }
+}
+.env-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.env-tip,
+.env-hint-inline { color: var(--cc-warning); font-size: 11px; white-space: nowrap; }
+.env-divider { color: var(--cc-border-strong); }
+.env-node-link {
+  color: var(--cc-primary);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+.env-update-btn,
+.env-install-btn,
+.env-config-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--cc-border-strong);
+  background: transparent;
+  color: var(--cc-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  &:disabled { opacity: 0.45; cursor: not-allowed; }
+}
+.env-update-btn {
+  color: var(--cc-success);
+  border-color: var(--cc-success-border);
+  &:hover:not(:disabled) { background: var(--cc-success-bg); }
+  &.updating { opacity: 0.5; cursor: not-allowed; }
+}
+.env-install-btn {
+  color: var(--cc-primary);
+  border-color: var(--cc-primary);
+  &:not(:disabled):hover { background: var(--cc-primary-bg); }
+}
+.env-config-btn:hover:not(:disabled) { border-color: var(--cc-border-focus); color: var(--cc-text); }
+.env-update-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--cc-warning-bg);
+  color: var(--cc-warning);
+  font-size: 10px;
+  font-weight: 600;
+}
+.env-refresh-btn {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: none;
+  color: var(--cc-text-dim);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  &:hover:not(:disabled) { background: var(--cc-bg-hover); color: var(--cc-text); }
+  &:disabled { opacity: 0.45; cursor: not-allowed; }
+}
+.env-path-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--cc-text-dim);
+  overflow-wrap: anywhere;
+}
+.env-path-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.env-path-input {
+  flex: 1;
+  min-width: 0;
+  // 页面铺满总设置框后一行很宽，路径框限长，让“浏览 / 保存”紧跟在它右边。
+  max-width: 720px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--cc-border-strong);
+  border-radius: 6px;
+  background: var(--cc-bg-elevated);
+  color: var(--cc-text);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+  &:focus { border-color: var(--cc-primary); }
+  &::placeholder { color: var(--cc-text-dim); }
+}
+.env-path-btn {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--cc-border-strong);
+  border-radius: 6px;
+  background: var(--cc-bg-elevated);
+  color: var(--cc-text-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  &:hover:not(:disabled) { border-color: var(--cc-border-focus); color: var(--cc-text); background: var(--cc-bg-hover); }
+  &.save {
+    border-color: var(--cc-primary);
+    background: var(--cc-primary);
+    color: var(--cc-btn-primary-text);
+    &:hover:not(:disabled) {
+      border-color: var(--cc-primary-hover);
+      background: var(--cc-primary-hover);
+      color: var(--cc-btn-primary-text);
+    }
+  }
+  &:disabled { opacity: 0.45; cursor: not-allowed; }
+}

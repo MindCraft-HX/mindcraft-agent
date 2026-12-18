@@ -17,6 +17,7 @@ module.exports = {
   ACTIVATE_PROVIDER: { api: 'antigravityActivateProvider' },
   GET_AUTH_MODE: { api: 'antigravityGetAuthMode' },
   SET_AUTH_MODE: { api: 'antigravitySetAuthMode' },
+  PROBE_CHANNEL: { api: 'antigravityProbeChannel' },
   GET_LOGIN_STATUS: { api: 'antigravityGetLoginStatus' },
   LOGIN_START: { api: 'antigravityLoginStart' },
   LOGIN_CANCEL: { api: 'antigravityLoginCancel' },

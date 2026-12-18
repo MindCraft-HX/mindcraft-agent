@@ -84,6 +84,8 @@ export function useCodebuddyAgentStream({
   function handleSystemMessage({ tab, msg, nextMsgId: nextId, throttledScroll, throttledSave }) {
     if (msg.subtype === 'init') {
       if (msg.model && !tab.model) tab.model = msg.model
+      // CLI 在启动消息里报告的 `/` 命令清单：只保存在内存里，输入框的命令菜单只读这份清单。
+      if (Array.isArray(msg.slashCommands)) tab._slashCommands = msg.slashCommands
       // 新会话首轮立即学习 CLI id；已有 resume 绑定不被覆盖。
       if (msg.session_id && !tab.cliSessionId) {
         tab.cliSessionId = String(msg.session_id)

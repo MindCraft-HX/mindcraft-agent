@@ -14,6 +14,8 @@ export function normalizeAcpCapabilities(source = {}) {
     models: value?.models || null,
     modes: value?.modes || null,
     configOptions: Array.isArray(value?.configOptions) ? value.configOptions : [],
+    // CLI 报告的 `/` 命令清单（available_commands_update）；没有报告过就是空数组。
+    availableCommands: Array.isArray(value?.availableCommands) ? value.availableCommands : [],
     agentCapabilities: value?.agentCapabilities || null,
     protocolVersion: value?.protocolVersion,
   }

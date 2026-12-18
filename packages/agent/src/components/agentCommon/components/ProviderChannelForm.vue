@@ -1,8 +1,8 @@
 <template>
   <div v-if="visible" class="pf-overlay" data-testid="channel-form">
-    <div class="pf-panel">
+    <div class="pf-panel" @click.stop>
       <div class="pf-header">
-        <span class="pf-title">{{ isNew ? $t('settings.addConfig') : $t('settings.editConfig') }}</span>
+        <span class="pf-title">{{ isNew ? $t('settings.addProvider') : $t('settings.editProvider') }}</span>
         <button class="pf-close" @click="onClose">×</button>
       </div>
       <div class="pf-body">
@@ -10,17 +10,14 @@
           <div class="pf-avatar">{{ avatarLetter }}</div>
         </div>
 
+        <!-- 字段顺序、间距与 Codex / Claude Code 的添加供应商弹窗一致 -->
         <div class="setting-group">
-          <div class="provider-name-row">
-            <div class="provider-name-field">
-              <label class="setting-label">{{ $t('settings.name') }}</label>
-              <input class="setting-input" v-model="form.name" :placeholder="$t('settings.namePlaceholder')" />
-            </div>
-            <div class="provider-name-field">
-              <label class="setting-label">{{ $t('settings.remark') }}</label>
-              <input class="setting-input" v-model="form.note" :placeholder="$t('settings.remarkOptional')" />
-            </div>
-          </div>
+          <label class="setting-label">{{ $t('settings.providerName') }}</label>
+          <input class="setting-input" v-model="form.name" :placeholder="$t('settings.namePlaceholder')" data-testid="channel-name" />
+        </div>
+        <div class="setting-group">
+          <label class="setting-label">{{ $t('settings.remark') }}</label>
+          <input class="setting-input" v-model="form.note" :placeholder="$t('settings.remarkOptional')" />
         </div>
 
         <div class="setting-group">
@@ -33,21 +30,51 @@
               autocomplete="new-password"
               :placeholder="hadApiKey ? $t('agent.keepExistingApiKey') : $t('agent.enterApiKey')"
             />
-            <button class="setting-eye" @click="showKey = !showKey">{{ showKey ? $t('common.hide') : $t('common.show') }}</button>
+            <button class="setting-eye" type="button" @click="showKey = !showKey">{{ showKey ? $t('common.hide') : $t('common.show') }}</button>
           </div>
         </div>
 
+        <!-- 地址：预设下拉 + 自定义。两家都存基址，协议路径由 CLI 自己拼 -->
         <div class="setting-group">
           <label class="setting-label">
             {{ kind === 'antigravity' ? $t('agent.antigravityBaseUrl') : $t('agent.cbBaseUrl') }}
             <span v-if="kind === 'antigravity'" class="setting-hint">{{ $t('settings.optional') }}</span>
           </label>
-          <input class="setting-input" v-model="form.url" :placeholder="urlPlaceholder" />
-          <div v-if="kind === 'antigravity'" class="setting-tip">{{ $t('agent.geminiEndpointHint') }}</div>
+          <ApiBaseInput
+            :model-value="form.url"
+            :agent-type="kind"
+            input-class="setting-input"
+            :placeholder="urlPlaceholder"
+            @update:model-value="form.url = String($event || '')"
+          />
+          <div class="setting-tip">{{ kind === 'antigravity' ? $t('agent.geminiEndpointHint') : $t('agent.cbEndpointHint') }}</div>
         </div>
 
+        <!-- 模型：默认模型 + 其他模型；可以从端点拉取列表后勾选 -->
         <div class="setting-group">
-          <label class="setting-label">{{ $t('settings.modelName') }}</label>
+          <div class="setting-label-row">
+            <label class="setting-label">{{ $t('settings.modelName') }}</label>
+            <div class="setting-label-actions">
+              <button type="button" class="setting-link" :disabled="probing" data-testid="channel-fetch-models" @click="fetchModels">
+                {{ probing ? $t('settings.checking') : $t('agent.fetchModels') }}
+              </button>
+              <button type="button" class="setting-link" :disabled="probing" data-testid="channel-test-connection" @click="testConnection">
+                {{ $t('agent.testConnection') }}
+              </button>
+            </div>
+          </div>
+          <div v-if="probe" class="probe-result" :class="probe.kind" data-testid="channel-probe-result">{{ probe.text }}</div>
+          <template v-if="pickerVisible && fetched.length">
+            <div class="setting-tip">{{ $t('agent.fetchedModelsHint') }}</div>
+            <div class="model-picker" data-testid="channel-model-picker">
+              <label v-for="item in fetched" :key="item.id" class="model-picker-item">
+                <input type="checkbox" :checked="selectedIds.includes(item.id)" @change="toggleModel(item.id)" />
+                <span class="model-picker-name">{{ item.name || item.id }}</span>
+                <span v-if="item.name && item.name !== item.id" class="model-picker-id">{{ item.id }}</span>
+              </label>
+            </div>
+          </template>
+          <div class="setting-sublabel">{{ $t('agent.defaultModel') }}</div>
           <input
             class="setting-input"
             v-model="form.model"
@@ -55,8 +82,22 @@
             :placeholder="kind === 'antigravity' ? $t('agent.modelIdPlaceholder') : $t('settings.modelNamePlaceholder')"
           />
           <datalist :id="modelListId">
-            <option v-for="option in modelOptions" :key="option.id" :value="option.id">{{ option.name }}</option>
+            <option v-for="id in suggestions" :key="id" :value="id" />
           </datalist>
+          <div class="setting-sublabel">{{ $t('agent.otherModels') }}</div>
+          <div class="model-chips">
+            <span v-for="id in extraModels" :key="id" class="model-chip" data-testid="channel-extra-model">
+              <span class="model-chip-id">{{ id }}</span>
+              <button type="button" class="model-chip-remove" :title="$t('settings.delete')" @click="removeExtra(id)">×</button>
+            </span>
+            <input
+              v-model="newModel"
+              class="model-add"
+              :placeholder="$t('agent.addModelPlaceholder')"
+              data-testid="channel-add-model"
+              @keydown.enter.prevent="addExtra"
+            />
+          </div>
         </div>
 
         <div class="setting-group">
@@ -64,7 +105,7 @@
           <div class="setting-select-wrap">
             <select class="setting-input setting-select" v-model="form.effort">
               <option value="">{{ $t('agent.followSessionDefault') }}</option>
-              <option v-for="option in effortOptions" :key="option.id" :value="option.id">{{ option.name }}</option>
+              <option v-for="option in normalizedEffortOptions" :key="option.id" :value="option.id">{{ option.name }}</option>
             </select>
             <span class="setting-select-arrow">▾</span>
           </div>
@@ -105,6 +146,8 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
+import ApiBaseInput from './ApiBaseInput.vue'
+import { buildChannelModels, describeProbe, splitChannelModels, toModelIds } from '../utils/channelFormModel.mjs'
 
 const { t } = useI18n()
 
@@ -115,9 +158,12 @@ const props = defineProps({
   /** Renderer-facing flag: the stored row already has a key, so a blank input keeps it. */
   hadApiKey: { type: Boolean, default: false },
   kind: { type: String, default: 'antigravity' },
+  /** Suggested model IDs (runtime selectors or the CLI's own list); never treated as the channel's models. */
   modelOptions: { type: Array, default: () => [] },
   effortOptions: { type: Array, default: () => [] },
   saving: { type: Boolean, default: false },
+  /** Channel to the main process: `probe({ providerId, url, key })` → `{ ok, elapsed, models, error }`. */
+  api: { type: Object, default: () => ({}) },
 })
 const emit = defineEmits(['save', 'close'])
 
@@ -125,14 +171,33 @@ const GOOGLE_BASE_URL = 'https://generativelanguage.googleapis.com'
 const modelListId = computed(() => `channel-model-options-${props.kind}`)
 const urlPlaceholder = computed(() => (props.kind === 'antigravity'
   ? GOOGLE_BASE_URL
-  : 'https://api.example.com/v1/chat/completions'))
+  : 'https://api.example.com/v1'))
 
 const showKey = ref(false)
 const form = reactive({ name: '', note: '', key: '', url: '', model: '', effort: '', runMode: 'default', noProxy: true, permissionMode: 'readonly' })
+/** Models besides the default one; saved together with `form.model` as the channel's `models`. */
+const extraModels = ref([])
+const newModel = ref('')
+const probing = ref(false)
+const probe = ref(null)
+const fetched = ref([])
+const pickerVisible = ref(false)
+
+const normalizedEffortOptions = computed(() => (Array.isArray(props.effortOptions) ? props.effortOptions : []).map(option => typeof option === 'string'
+  ? { id: option, name: option }
+  : { id: option.id ?? option.value, name: option.name || option.label || option.id || option.value }
+).filter(option => option.id))
 
 const avatarLetter = computed(() => {
   const name = String(form.name || '').trim()
   return name ? name[0].toUpperCase() : 'D'
+})
+
+/** Every model this channel declares, the default one first. */
+const selectedIds = computed(() => buildChannelModels({ model: form.model, extras: extraModels.value }).models)
+const suggestions = computed(() => {
+  const ids = [...selectedIds.value, ...fetched.value.map(item => item.id), ...toModelIds(props.modelOptions)]
+  return [...new Set(ids.filter(Boolean))]
 })
 
 watch(() => props.visible, (visible) => {
@@ -141,20 +206,96 @@ watch(() => props.visible, (visible) => {
 
 function initFromProps() {
   showKey.value = false
+  probing.value = false
+  probe.value = null
+  fetched.value = []
+  pickerVisible.value = false
+  newModel.value = ''
   const provider = props.provider || {}
   form.name = provider.name || ''
   form.note = provider.note || ''
   form.key = provider.key || ''
   form.url = provider.url || ''
-  form.model = provider.model || ''
   form.effort = provider.effort || provider.thoughtLevel || ''
   form.runMode = ['default', 'accept-edits', 'plan'].includes(provider.runMode) ? provider.runMode : 'default'
   form.noProxy = provider.noProxy !== false
   form.permissionMode = provider.permissionMode === 'auto' ? 'auto' : 'readonly'
+  const split = splitChannelModels({ model: provider.model, models: provider.models })
+  form.model = split.model
+  extraModels.value = split.extras
 }
 
 function onClose() {
   emit('close')
+}
+
+function toggleModel(id) {
+  if (selectedIds.value.includes(id)) {
+    extraModels.value = extraModels.value.filter(item => item !== id)
+    if (form.model === id) form.model = extraModels.value[0] || ''
+    if (form.model) extraModels.value = extraModels.value.filter(item => item !== form.model)
+  } else {
+    extraModels.value = [...extraModels.value, id]
+  }
+}
+
+function addExtra() {
+  const id = String(newModel.value || '').trim()
+  newModel.value = ''
+  if (!id || selectedIds.value.includes(id)) return
+  extraModels.value = [...extraModels.value, id]
+}
+
+function removeExtra(id) {
+  extraModels.value = extraModels.value.filter(item => item !== id)
+}
+
+/**
+ * One real request with what the form currently holds. A blank key on an edited
+ * channel means "use the stored key"; the main process resolves it and never
+ * returns the key, and the error text it builds is already scrubbed.
+ */
+async function runProbe() {
+  if (probing.value) return null
+  if (!String(form.key || '').trim() && !props.hadApiKey) {
+    probe.value = { kind: 'error', text: t('agent.probeNeedInput') }
+    return null
+  }
+  probing.value = true
+  probe.value = null
+  try {
+    const result = await props.api.probe?.({
+      providerId: props.isNew ? '' : String(props.provider?.id || ''),
+      url: String(form.url || '').trim(),
+      key: String(form.key || '').trim(),
+    }) || null
+    if (!result) {
+      probe.value = { kind: 'error', text: t('agent.probeUnavailable') }
+      return null
+    }
+    if (result.ok) {
+      fetched.value = (Array.isArray(result.models) ? result.models : [])
+        .map(item => ({ id: String(item.id || '').trim(), name: String(item.name || '').trim() }))
+        .filter(item => item.id)
+    }
+    probe.value = describeProbe(result, t)
+    return result
+  } catch (error) {
+    probe.value = { kind: 'error', text: t('agent.connectionFailed', { reason: error?.message || String(error) }) }
+    return null
+  } finally {
+    probing.value = false
+  }
+}
+
+function fetchModels() {
+  pickerVisible.value = true
+  void runProbe()
+}
+
+function testConnection() {
+  pickerVisible.value = false
+  void runProbe()
 }
 
 function onSave() {
@@ -171,13 +312,15 @@ function onSave() {
     ElMessage.error(t('settings.pleaseSetBaseUrl'))
     return
   }
+  const { model, models } = buildChannelModels({ model: form.model, extras: extraModels.value })
   emit('save', {
     ...(props.provider || {}),
     name: form.name.trim(),
     note: form.note,
     key: form.key,
     url: String(form.url || '').trim(),
-    model: String(form.model || '').trim(),
+    model,
+    models,
     effort: form.effort,
     ...(props.kind === 'codebuddy'
       ? { permissionMode: form.permissionMode }
@@ -187,6 +330,9 @@ function onSave() {
 </script>
 
 <style lang="scss" scoped>
+@use '../styles/settings-page' as sp;
+
+/* 弹窗骨架、输入框、按钮的尺寸与 Codex / Claude Code 的 ProviderForm 相同；颜色只用 --cc-* 主题变量。 */
 .pf-overlay {
   position: fixed; inset: 0; background: var(--cc-overlay-bg);
   z-index: 250; display: flex; align-items: center; justify-content: center;
@@ -204,8 +350,8 @@ function onSave() {
 }
 .pf-title { font-size: 13px; font-weight: 600; color: var(--cc-text); }
 .pf-close {
-  width: 24px; height: 24px; border-radius: 5px; background: none;
-  border: none; color: var(--cc-text-dim); font-size: 16px; cursor: pointer;
+  width: 28px; height: 28px; border-radius: 50%; background: none;
+  border: none; color: var(--cc-text-dim); font-size: 18px; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
 }
 .pf-close:hover { background: var(--cc-bg-hover); color: var(--cc-text); }
@@ -217,63 +363,122 @@ function onSave() {
   display: flex; gap: 8px; justify-content: flex-end;
   padding: 10px 16px; border-top: 1px solid var(--cc-border); flex-shrink: 0;
 }
-.avatar-row { display: flex; justify-content: center; }
+.avatar-row { display: flex; justify-content: center; margin-bottom: 4px; }
 .pf-avatar {
-  width: 48px; height: 48px; border-radius: 12px;
-  background: var(--cc-primary-bg); color: var(--cc-primary);
-  font-size: 20px; font-weight: 700;
+  width: 56px; height: 56px; border-radius: 12px; background: var(--cc-bg-hover);
+  color: var(--cc-text-muted); font-size: 22px; font-weight: 600;
   display: flex; align-items: center; justify-content: center;
 }
 .setting-group { display: flex; flex-direction: column; gap: 5px; }
 .setting-label { font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
+.setting-label-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.setting-label-actions { display: flex; gap: 12px; }
+.setting-sublabel {
+  margin-top: 4px;
+  font-size: 12px; color: var(--cc-text-secondary); font-weight: 500;
+}
 .setting-hint { color: var(--cc-text-dim); font-weight: 400; }
 .setting-tip { font-size: 12px; color: var(--cc-text-dim); line-height: 1.4; }
+.setting-link {
+  padding: 0; border: none; background: none; cursor: pointer;
+  font-size: 12px; color: var(--cc-primary); white-space: nowrap;
+  &:hover:not(:disabled) { text-decoration: underline; }
+  &:disabled { color: var(--cc-text-dim); cursor: default; }
+}
 .setting-row { display: flex; gap: 6px; }
-.provider-name-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.provider-name-field { display: flex; flex-direction: column; gap: 4px; }
 .setting-input {
-  flex: 1; width: 100%; box-sizing: border-box;
   background: var(--cc-bg-tertiary); border: 1px solid var(--cc-border); border-radius: 6px;
   padding: 7px 10px; color: var(--cc-text); font-size: 13px; outline: none;
-  font-family: 'Cascadia Code', Consolas, monospace; transition: border-color 0.15s;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  transition: border-color 0.15s; width: 100%; box-sizing: border-box;
 }
-.setting-input:focus { border-color: var(--cc-primary); }
-.setting-input::placeholder { color: var(--cc-border-strong); }
+.setting-input:focus { border-color: var(--cc-primary); background: var(--cc-bg-elevated); }
+.setting-input::placeholder { color: var(--cc-text-faint); }
 .setting-select-wrap { position: relative; width: 100%; }
 .setting-select {
-  width: 100%; display: block; appearance: none;
-  -webkit-appearance: none; -moz-appearance: none;
-  padding-right: 36px; cursor: pointer;
-  background: var(--cc-bg-tertiary); font-family: inherit;
+  @include sp.control-select;
+  width: 100%; display: block;
+  background-color: var(--cc-bg-tertiary);
+  font-family: inherit;
+  & option { background: var(--cc-bg-secondary); color: var(--cc-text); }
 }
-.setting-select:hover { border-color: var(--cc-border-strong); }
-.setting-select-arrow {
-  position: absolute; right: 12px; top: 50%;
-  transform: translateY(-50%);
-  color: var(--cc-text-muted); font-size: 14px; line-height: 1;
-  font-weight: 700; pointer-events: none;
-}
-.setting-select:focus + .setting-select-arrow { color: var(--cc-primary); }
-.setting-select option { background: var(--cc-bg-tertiary); color: var(--cc-text); }
+.setting-select:focus { background-color: var(--cc-bg-elevated); }
+.setting-select-arrow { display: none; }
 .setting-eye {
-  width: 44px; border-radius: 6px; background: var(--cc-bg-elevated); border: 1px solid var(--cc-border);
-  color: var(--cc-text-dim); cursor: pointer; font-size: 12px; flex-shrink: 0;
+  min-width: 44px; border-radius: 6px; background: var(--cc-bg-input); border: 1px solid var(--cc-border-strong);
+  color: var(--cc-text-dim); cursor: pointer; font-size: 13px; flex-shrink: 0; padding: 0 8px;
 }
 .setting-eye:hover { background: var(--cc-bg-hover); }
 .setting-checkbox {
   display: flex; align-items: center; gap: 7px;
   font-size: 12px; color: var(--cc-text-muted); cursor: pointer; user-select: none;
 }
+
+/* 探测结果：成功绿、失败红；文案由主进程去掉 Key 之后才到这里 */
+.probe-result {
+  font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
+  &.ok { color: var(--cc-success); }
+  &.empty { color: var(--cc-warning); }
+  &.error { color: var(--cc-error); }
+}
+
+/* 端点返回的模型：勾选加入本渠道 */
+.model-picker {
+  max-height: 150px; overflow-y: auto; padding: 4px;
+  border: 1px solid var(--cc-border); border-radius: 6px; background: var(--cc-bg-tertiary);
+}
+.model-picker-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 6px; border-radius: 4px; font-size: 12px; cursor: pointer;
+  &:hover { background: var(--cc-bg-hover); }
+  input { margin: 0; flex-shrink: 0; accent-color: var(--cc-primary); }
+}
+.model-picker-name {
+  color: var(--cc-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.model-picker-id {
+  margin-left: auto; color: var(--cc-text-dim); font-size: 11px;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 其他模型：标签 + 行内输入 */
+.model-chips {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  min-height: 28px; padding: 4px 6px; box-sizing: border-box;
+  border: 1px solid var(--cc-border); border-radius: 6px; background: var(--cc-bg-tertiary);
+}
+.model-chip {
+  display: inline-flex; align-items: center; gap: 2px; max-width: 100%;
+  padding: 0 2px 0 8px; border-radius: 4px; background: var(--cc-bg-hover);
+  font-size: 12px; color: var(--cc-text);
+}
+.model-chip-id {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px;
+}
+.model-chip-remove {
+  width: 18px; height: 18px; border: none; border-radius: 4px; background: none;
+  color: var(--cc-text-dim); font-size: 13px; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  &:hover { background: var(--cc-bg-elevated); color: var(--cc-error); }
+}
+.model-add {
+  flex: 1; min-width: 160px; height: 22px; border: none; background: none; outline: none;
+  color: var(--cc-text); font-size: 12px; font-family: 'Cascadia Code', Consolas, monospace;
+  &::placeholder { color: var(--cc-text-faint); font-family: inherit; }
+}
+
 .settings-btn {
   height: 30px; padding: 0 16px; border-radius: 6px;
-  font-size: 13px; cursor: pointer; border: 1px solid transparent;
+  font-size: 13px; cursor: pointer; border: none;
   transition: background 0.15s;
 }
 .settings-btn.primary { background: var(--cc-primary); color: var(--cc-btn-primary-text); }
 .settings-btn.primary:hover:not(:disabled) { background: var(--cc-primary-hover); }
 .settings-btn.primary:disabled { opacity: .55; cursor: not-allowed; }
-.settings-btn.cancel {
-  background: var(--cc-bg-hover); border-color: var(--cc-border-strong); color: var(--cc-text-muted);
-}
-.settings-btn.cancel:hover { background: var(--cc-border-strong); color: var(--cc-text); }
+.settings-btn.cancel { background: var(--cc-bg-elevated); border: 1px solid var(--cc-border-strong); color: var(--cc-text-muted); }
+.settings-btn.cancel:hover { background: var(--cc-bg-hover); }
 </style>

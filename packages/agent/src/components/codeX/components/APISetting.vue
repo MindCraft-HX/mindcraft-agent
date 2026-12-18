@@ -16,180 +16,187 @@
           <button class="settings-close" @click="closeSettings">×</button>
         </div>
 
-        <!-- 默认文件权限 -->
-        <div class="theme-row">
-          <span class="theme-label">{{ $t('settings.defaultFileAccess') }}</span>
-          <div class="theme-options">
-            <button
-              v-for="s in codexConfigStore.sandboxLevels"
-              :key="s.value"
-              class="theme-option permission-option"
-              :class="{ active: codexConfigStore.sandboxMode === s.value }"
-              :title="$t(s.descKey)"
-              @click="codexConfigStore.setSandboxMode(s.value); showSandboxToast(s)"
-            >
-              <span class="theme-text">{{ $t(s.labelKey) }}</span>
-            </button>
+        <!-- 运行环境 -->
+        <section class="settings-section">
+          <div class="settings-section-title">{{ $t('settings.sectionEnvironment') }}</div>
+          <div class="env-status-bar">
+            <template v-if="envChecking">
+              <div class="env-row env-row-loading">
+                <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.nodeCheck') }}</span>
+                <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.npmCheck') }}</span>
+                <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.codexCheck') }}</span>
+              </div>
+            </template>
+            <template v-else-if="envStatus">
+              <div class="env-row">
+                <span class="env-item" :class="envStatus.node?.compatible ? 'ok' : (envStatus.node?.installed ? 'warn' : 'err')">
+                  <span class="env-dot"></span>
+                  Node {{ envStatus.node?.installed ? envStatus.node.version : $t('settings.notInstalled') }}
+                  <span v-if="envStatus.node?.installed && !envStatus.node?.compatible" class="env-tip">{{ $t('settings.needNode') }}</span>
+                </span>
+                <span v-if="!envStatus.node?.installed || !envStatus.node?.compatible" class="env-divider">|</span>
+                <a v-if="!envStatus.node?.installed || !envStatus.node?.compatible"
+                  class="env-node-link" @click="openNodeJsDownload">{{ $t('settings.downloadNode') }}</a>
+                <span class="env-item" :class="envStatus.npm?.installed ? 'ok' : 'warn'">
+                  <span class="env-dot"></span>
+                  npm {{ envStatus.npm?.installed ? envStatus.npm.version : $t('settings.notInstalled') }}
+                </span>
+                <span class="env-item" :class="envStatus.codex?.installed ? 'ok' : 'err'">
+                  <span class="env-dot"></span>
+                  Codex {{ envStatus.codex?.installed ? (envStatus.codex.version ? `v${extractVersion(envStatus.codex.version)}` : $t('settings.installed')) : $t('settings.notInstalled') }}
+                </span>
+                <button v-if="envStatus.codex?.installed"
+                  class="env-update-btn" :class="{ updating: envCheckingUpdate }"
+                  :disabled="envInstalling || envCheckingUpdate"
+                  @click="checkForUpdate"
+                  :title="$t('settings.checkUpdate')">{{ envInstalling ? $t('settings.installing') : envCheckingUpdate ? $t('settings.checking') : envUpdateAvailable ? `${$t('settings.updateTo')} v${envLatestVersion}` : $t('settings.checkUpdate') }}</button>
+                <span v-if="envUpdateAvailable" class="env-update-badge">{{ $t('settings.newVersion') }}</span>
+                <button v-if="!envStatus.codex?.installed"
+                  class="env-install-btn"
+                  :disabled="envInstalling || !envStatus.npm?.installed || !envStatus.node?.compatible"
+                  @click="installCodex"
+                  :title="!envStatus.node?.compatible ? $t('settings.needNodeHint') : !envStatus.npm?.installed ? $t('settings.needNpmHint') : ''"
+                >{{ envInstalling ? $t('settings.installing') : $t('settings.oneClickInstall') }}</button>
+                <span v-if="!envStatus.codex?.installed && !envStatus.node?.compatible" class="env-hint-inline">{{ $t('settings.needNodeHint') }}</span>
+                <span v-else-if="!envStatus.codex?.installed && !envStatus.npm?.installed" class="env-hint-inline">{{ $t('settings.needNpmHint') }}</span>
+                <button class="env-refresh-btn" @click="checkEnvironment(true)" :title="$t('settings.redetect')">↻</button>
+              </div>
+              <div v-if="envStatus.codex?.path" class="env-path-hint" :title="envStatus.codex.path">
+                {{ $t('agent.path') }}{{ envStatus.codex.path }}
+              </div>
+              <div class="env-path-row">
+                <input
+                  class="env-path-input"
+                  v-model="customExePath"
+                  :placeholder="envStatus?.codex?.path || $t('settings.manualPath')"
+                  @keyup.enter="saveExecutablePath"
+                />
+                <button class="env-path-btn" @click="browseExecutable" :title="$t('settings.browse')">{{ $t('settings.browse') }}</button>
+                <button class="env-path-btn save" @click="saveExecutablePath" :title="$t('common.save')">{{ $t('common.save') }}</button>
+              </div>
+            </template>
+            <template v-else>
+              <span class="env-item err">{{ $t('settings.detectFailed') }}</span>
+              <button class="env-refresh-btn" @click="checkEnvironment" :title="$t('settings.redetect')">↻</button>
+            </template>
           </div>
-        </div>
+        </section>
 
-        <!-- 默认网络访问 -->
-        <div class="theme-row">
-          <span class="theme-label">{{ $t('settings.network') }}</span>
-          <div class="theme-options">
-            <button
-              type="button"
-              class="mini-toggle"
-              :class="{ active: codexConfigStore.defaultNetworkAccess }"
-              @click="codexConfigStore.setDefaultNetworkAccess(!codexConfigStore.defaultNetworkAccess)"
-              :title="$t('settings.networkAccessHint')"
-            >
-              <span class="mini-toggle-knob"></span>
-            </button>
-            <span class="toggle-hint">{{ codexConfigStore.defaultNetworkAccess ? $t('settings.allowNetwork') : $t('settings.denyNetwork') }}</span>
+        <!-- 选项 -->
+        <section class="settings-section">
+          <div class="settings-section-title">{{ $t('settings.sectionOptions') }}</div>
+
+          <!-- 默认文件权限 -->
+          <div class="theme-row">
+            <span class="theme-label">{{ $t('settings.defaultFileAccess') }}</span>
+            <div class="theme-options">
+              <button
+                v-for="s in codexConfigStore.sandboxLevels"
+                :key="s.value"
+                class="theme-option permission-option"
+                :class="{ active: codexConfigStore.sandboxMode === s.value }"
+                :title="$t(s.descKey)"
+                @click="codexConfigStore.setSandboxMode(s.value); showSandboxToast(s)"
+              >
+                <span class="theme-text">{{ $t(s.labelKey) }}</span>
+              </button>
+            </div>
           </div>
-        </div>
 
-        <!-- 默认网页搜索 -->
-        <div class="theme-row">
-          <span class="theme-label">{{ $t('settings.defaultSearch') }}</span>
-          <div class="theme-options">
-            <select
-              :value="codexConfigStore.defaultWebSearch"
-              class="mode-select"
-              @change="codexConfigStore.setDefaultWebSearch($event.target.value)"
-            >
-              <option v-for="o in codexConfigStore.webSearchOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
-            </select>
+          <!-- 默认网络访问 -->
+          <div class="theme-row">
+            <span class="theme-label">{{ $t('settings.network') }}</span>
+            <div class="theme-options">
+              <button
+                type="button"
+                class="mini-toggle"
+                :class="{ active: codexConfigStore.defaultNetworkAccess }"
+                @click="codexConfigStore.setDefaultNetworkAccess(!codexConfigStore.defaultNetworkAccess)"
+                :title="$t('settings.networkAccessHint')"
+              >
+                <span class="mini-toggle-knob"></span>
+              </button>
+              <span class="toggle-hint">{{ codexConfigStore.defaultNetworkAccess ? $t('settings.allowNetwork') : $t('settings.denyNetwork') }}</span>
+            </div>
           </div>
-        </div>
 
-        <!-- 上下文窗口（全局，所有 Codex 渠道生效；输入框直接显示当前生效值） -->
-        <div class="theme-row">
-          <span class="theme-label">{{ $t('agent.contextWindow') }}</span>
-          <div class="theme-options context-window-row">
-            <input
-              class="mode-select context-window-input"
-              type="number"
-              :min="contextWindowMin"
-              :max="contextWindowMax"
-              step="1000"
-              v-model="globalContextWindow"
-              :placeholder="$t('agent.contextWindowPlaceholder')"
-              @input="markContextWindowDirty"
-              @keyup.enter="saveGlobalContextWindow"
-              @blur="saveGlobalContextWindow"
-            />
-            <button class="env-path-btn cw-save" @click="saveGlobalContextWindow" :title="$t('common.save')">{{ $t('common.save') }}</button>
+          <!-- 默认网页搜索 -->
+          <div class="theme-row">
+            <span class="theme-label">{{ $t('settings.defaultSearch') }}</span>
+            <div class="theme-options">
+              <select
+                :value="codexConfigStore.defaultWebSearch"
+                class="settings-select"
+                @change="codexConfigStore.setDefaultWebSearch($event.target.value)"
+              >
+                <option v-for="o in codexConfigStore.webSearchOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+              </select>
+            </div>
           </div>
-        </div>
 
-        <!-- 环境状态栏 -->
-        <div class="env-status-bar">
-          <template v-if="envChecking">
-            <div class="env-row env-row-loading">
-              <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.nodeCheck') }}</span>
-              <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.npmCheck') }}</span>
-              <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.codexCheck') }}</span>
-            </div>
-          </template>
-          <template v-else-if="envStatus">
-            <div class="env-row">
-              <span class="env-item" :class="envStatus.node?.compatible ? 'ok' : (envStatus.node?.installed ? 'warn' : 'err')">
-                <span class="env-dot"></span>
-                Node {{ envStatus.node?.installed ? envStatus.node.version : $t('settings.notInstalled') }}
-                <span v-if="envStatus.node?.installed && !envStatus.node?.compatible" class="env-tip">{{ $t('settings.needNode') }}</span>
-              </span>
-              <span v-if="!envStatus.node?.installed || !envStatus.node?.compatible" class="env-divider">|</span>
-              <a v-if="!envStatus.node?.installed || !envStatus.node?.compatible"
-                class="env-node-link" @click="openNodeJsDownload">{{ $t('settings.downloadNode') }}</a>
-              <span class="env-item" :class="envStatus.npm?.installed ? 'ok' : 'warn'">
-                <span class="env-dot"></span>
-                npm {{ envStatus.npm?.installed ? envStatus.npm.version : $t('settings.notInstalled') }}
-              </span>
-              <span class="env-item" :class="envStatus.codex?.installed ? 'ok' : 'err'">
-                <span class="env-dot"></span>
-                Codex {{ envStatus.codex?.installed ? (envStatus.codex.version ? `v${extractVersion(envStatus.codex.version)}` : $t('settings.installed')) : $t('settings.notInstalled') }}
-              </span>
-              <button v-if="envStatus.codex?.installed"
-                class="env-update-btn" :class="{ updating: envCheckingUpdate }"
-                :disabled="envInstalling || envCheckingUpdate"
-                @click="checkForUpdate"
-                :title="$t('settings.checkUpdate')">{{ envInstalling ? $t('settings.installing') : envCheckingUpdate ? $t('settings.checking') : envUpdateAvailable ? `${$t('settings.updateTo')} v${envLatestVersion}` : $t('settings.checkUpdate') }}</button>
-              <span v-if="envUpdateAvailable" class="env-update-badge">{{ $t('settings.newVersion') }}</span>
-              <button v-if="!envStatus.codex?.installed"
-                class="env-install-btn"
-                :disabled="envInstalling || !envStatus.npm?.installed || !envStatus.node?.compatible"
-                @click="installCodex"
-                :title="!envStatus.node?.compatible ? $t('settings.needNodeHint') : !envStatus.npm?.installed ? $t('settings.needNpmHint') : ''"
-              >{{ envInstalling ? $t('settings.installing') : $t('settings.oneClickInstall') }}</button>
-              <span v-if="!envStatus.codex?.installed && !envStatus.node?.compatible" class="env-hint-inline">{{ $t('settings.needNodeHint') }}</span>
-              <span v-else-if="!envStatus.codex?.installed && !envStatus.npm?.installed" class="env-hint-inline">{{ $t('settings.needNpmHint') }}</span>
-              <button class="env-refresh-btn" @click="checkEnvironment(true)" :title="$t('settings.redetect')">↻</button>
-            </div>
-            <div v-if="envStatus.codex?.installed && envStatus.codex.path" class="env-path-hint">
-              {{ $t('agent.path') }}{{ envStatus.codex.path }}
-            </div>
-            <div v-else-if="envStatus.codex?.path" class="env-path-hint">
-              {{ $t('agent.path') }}{{ envStatus.codex.path }}
-            </div>
-            <div class="env-path-row">
+          <!-- 上下文窗口（全局，所有 Codex 渠道生效；输入框直接显示当前生效值） -->
+          <div class="theme-row">
+            <span class="theme-label">{{ $t('agent.contextWindow') }}</span>
+            <div class="theme-options">
               <input
-                class="env-path-input"
-                v-model="customExePath"
-                :placeholder="envStatus?.codex?.path || $t('settings.manualPath')"
-                @keyup.enter="saveExecutablePath"
+                class="settings-input context-window-input"
+                type="number"
+                :min="contextWindowMin"
+                :max="contextWindowMax"
+                step="1000"
+                v-model="globalContextWindow"
+                :placeholder="$t('agent.contextWindowPlaceholder')"
+                @input="markContextWindowDirty"
+                @keyup.enter="saveGlobalContextWindow"
+                @blur="saveGlobalContextWindow"
               />
-              <button class="env-path-btn" @click="browseExecutable" :title="$t('settings.browse')">{{ $t('settings.browse') }}</button>
-              <button class="env-path-btn save" @click="saveExecutablePath" :title="$t('common.save')">{{ $t('common.save') }}</button>
+              <button class="env-path-btn save cw-save" @click="saveGlobalContextWindow" :title="$t('common.save')">{{ $t('common.save') }}</button>
             </div>
-          </template>
-          <template v-else>
-            <span class="env-item err">{{ $t('settings.detectFailed') }}</span>
-            <button class="env-refresh-btn" @click="checkEnvironment" :title="$t('settings.redetect')">↻</button>
-          </template>
-        </div>
-
-        <!-- 主题 -->
-        <!-- 配置列表 -->
-        <div class="settings-main">
-          <div class="sp-left">
-            <div class="sp-list-header">{{ $t('settings.configList') }}
-                  <button class="import-legacy-btn repair" @click="repairCodexCliConfig" :title="$t('settings.codexRepairConfigHint')">
-                    <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 7 A4 4 0 1 0 4 2" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M4 2 H1 V5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 7 L5.5 8.5 L8.5 5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ $t('settings.codexRepairConfig') }}</button>
-              </div>
-            <div class="sp-list">
-              <div v-for="(p, i) in settingsForm.providers" :key="i"
-                class="sp-item" :class="{ active: settingsForm.selectedIdx === i, inuse: settingsForm.activeIdx === i }"
-                @click="selectProvider(i)">
-                <div class="sp-item-avatar">{{ providerAvatar(p) }}</div>
-                <div class="sp-item-info">
-                  <div class="sp-item-name">{{ p.name || 'default' }}</div>
-                  <div class="sp-item-url">{{ p.model || '' }}</div>
-                </div>
-                <div class="sp-item-actions">
-                  <span v-if="settingsForm.activeIdx === i" class="sp-inuse-badge">{{ $t('settings.inUse') }}</span>
-                  <button v-else class="sp-item-btn use" @click.stop="activateProviderByIdx(i)" :title="$t('settings.useThisConfig')">
-                    <svg width="10" height="10" viewBox="0 0 12 12"><polygon points="3,2 10,6 3,10" fill="currentColor"/></svg>{{ $t('settings.enable') }}</button>
-                  <button class="sp-item-btn edit" @click.stop="editProviderByIdx(i)" :title="$t('settings.edit')">
-                    <svg width="10" height="10" viewBox="0 0 12 12"><path d="M2 10 L2 8 L8 2 L10 4 L4 10 Z" stroke="currentColor" stroke-width="1" fill="none"/></svg>{{ $t('settings.edit') }}</button>
-                  <button class="sp-item-btn copy" @click.stop="copyProvider(i)" :title="$t('settings.copy')">
-                    <svg width="10" height="10" viewBox="0 0 12 12"><rect x="4" y="4" width="6" height="6" stroke="currentColor" stroke-width="1" fill="none" rx="1"/><path d="M2 8 L2 2 L8 2" stroke="currentColor" stroke-width="1" fill="none"/></svg>{{ $t('settings.copy') }}</button>
-                  <button class="sp-item-btn import" @click.stop="importFromFile(i)" :title="$t('settings.overwriteFromLocalConfigHint')">
-                    <svg width="10" height="10" viewBox="0 0 12 12"><path d="M6 1 L6 9 M3 6 L6 9 L9 6" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1 9 L1 11 L11 11 L11 9" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>{{ $t('settings.overwriteFromLocalConfig') }}</button>
-                  <button class="sp-item-btn validate" @click.stop="validateProviderByIdx(i)" :disabled="validatingIdx === i" :title="$t('settings.validateKey')">
-                    <svg v-if="validatingIdx !== i" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                    <span v-else class="sp-validating-dot"></span>
-                    {{ validatingIdx === i ? $t('settings.validating') : $t('settings.validate') }}
-                  </button>
-                  <button class="sp-item-btn del" @click.stop="removeProvider(i)" :title="$t('settings.delete')">
-                    <svg width="10" height="10" viewBox="0 0 12 12"><path d="M3 3 L9 9 M9 3 L3 9" stroke="currentColor" stroke-width="1.5"/></svg>{{ $t('settings.delete') }}</button>
-                </div>
-              </div>
-            </div>
-            <button class="sp-add-btn" @click="addProvider">{{ $t('agent.addProvider') }}</button>
           </div>
-        </div>
+        </section>
+
+        <!-- API 渠道 -->
+        <section class="settings-section">
+          <div class="settings-section-title">{{ $t('settings.sectionChannels') }}
+            <button class="import-legacy-btn repair settings-section-action" @click="repairCodexCliConfig" :title="$t('settings.codexRepairConfigHint')">
+              <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 7 A4 4 0 1 0 4 2" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M4 2 H1 V5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 7 L5.5 8.5 L8.5 5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ $t('settings.codexRepairConfig') }}</button>
+          </div>
+          <div class="sp-list">
+            <div v-if="!(settingsForm.providers || []).length" class="sp-empty">{{ $t('settings.channelsEmpty') }}</div>
+            <div v-for="(p, i) in settingsForm.providers" :key="i"
+              class="sp-item" :class="{ active: settingsForm.selectedIdx === i, inuse: settingsForm.activeIdx === i }"
+              @click="selectProvider(i)">
+              <div class="sp-item-avatar">{{ providerAvatar(p) }}</div>
+              <div class="sp-item-info">
+                <div class="sp-item-name">{{ p.name || 'default' }}</div>
+                <div class="sp-item-url" :title="p.model || ''">{{ p.model || '' }}</div>
+              </div>
+              <div class="sp-item-actions">
+                <span v-if="settingsForm.activeIdx === i" class="sp-inuse-badge" :title="$t('settings.currentInUse')">{{ $t('settings.inUse') }}</span>
+                <button v-else class="sp-item-btn use" @click.stop="activateProviderByIdx(i)" :title="$t('settings.useThisConfig')">
+                  <svg viewBox="0 0 12 12"><polygon points="3,2 10,6 3,10" fill="currentColor"/></svg>{{ $t('settings.enable') }}</button>
+                <button class="sp-item-btn icon edit" @click.stop="editProviderByIdx(i)" :title="$t('settings.edit')">
+                  <svg viewBox="0 0 12 12"><path d="M2 10 L2 8 L8 2 L10 4 L4 10 Z" stroke="currentColor" stroke-width="1" fill="none"/></svg>
+                </button>
+                <button class="sp-item-btn icon copy" @click.stop="copyProvider(i)" :title="$t('settings.copy')">
+                  <svg viewBox="0 0 12 12"><rect x="4" y="4" width="6" height="6" stroke="currentColor" stroke-width="1" fill="none" rx="1"/><path d="M2 8 L2 2 L8 2" stroke="currentColor" stroke-width="1" fill="none"/></svg>
+                </button>
+                <button class="sp-item-btn icon import" @click.stop="importFromFile(i)" :title="$t('settings.overwriteFromLocalConfig')">
+                  <svg viewBox="0 0 12 12"><path d="M6 1 L6 9 M3 6 L6 9 L9 6" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1 9 L1 11 L11 11 L11 9" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>
+                </button>
+                <button class="sp-item-btn validate" :class="{ icon: validatingIdx !== i }" @click.stop="validateProviderByIdx(i)" :disabled="validatingIdx === i" :title="$t('settings.validateKey')">
+                  <svg v-if="validatingIdx !== i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  <span v-else class="sp-validating-dot"></span>
+                  <template v-if="validatingIdx === i">{{ $t('settings.validating') }}</template>
+                </button>
+                <button class="sp-item-btn icon del" @click.stop="removeProvider(i)" :title="$t('settings.delete')">
+                  <svg viewBox="0 0 12 12"><path d="M3 3 L9 9 M9 3 L3 9" stroke="currentColor" stroke-width="1.5"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <button class="sp-add-btn" @click="addProvider">{{ $t('agent.addProvider') }}</button>
+        </section>
       </div>
     </div>
   </div>
@@ -832,276 +839,22 @@ function closeSettings() {
 </script>
 
 <style lang="scss" scoped>
-.settings-overlay {
-  position: fixed; inset: 0; background: var(--cc-overlay-bg);
-  z-index: 200; display: flex; align-items: center; justify-content: center;
-}
-.settings-overlay--embedded {
-  position: relative; background: transparent; z-index: auto;
-}
-.settings-panel {
-  width: 650px; background: var(--cc-bg-secondary);
-  border: 1px solid var(--cc-border);
-  border-radius: 12px; display: flex; flex-direction: column;
-  box-shadow: 0 20px 60px var(--cc-shadow); overflow: hidden; max-height: 80vh;
-}
-.settings-header {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 13px 16px 11px; border-bottom: 1px solid var(--cc-border);
-  font-size: 13px; font-weight: 600; color: var(--cc-text); flex-shrink: 0;
-}
-.env-status-bar {
-  display: flex; flex-direction: column; gap: 6px;
-  padding: 10px 16px; background: var(--cc-bg-tertiary); border-bottom: 1px solid var(--cc-border);
-  font-size: 12px; flex-shrink: 0;
-}
-.env-row-loading .env-item.checking {
-  opacity: 0.7; color: var(--cc-text-dim);
-  animation: env-pulse 1.2s ease-in-out infinite;
-}
-.env-row-loading .env-item.checking:nth-child(2) { animation-delay: 0.15s; }
-.env-row-loading .env-item.checking:nth-child(3) { animation-delay: 0.3s; }
-@keyframes env-pulse {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 0.85; }
-}
-.env-spinner {
-  display: inline-block; width: 10px; height: 10px; border-radius: 50%;
-  border: 1.5px solid currentColor;
-  border-top-color: transparent;
-  animation: env-spin 0.7s linear infinite;
-  flex-shrink: 0; margin-right: 2px;
-}
-@keyframes env-spin { to { transform: rotate(360deg); } }
-.env-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.env-path-hint { font-size: 11px; color: var(--cc-text-dim); }
-.env-path-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.env-path-input {
-  flex: 1;
-  min-width: 240px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--cc-border-strong);
-  background: var(--cc-bg-elevated);
-  color: var(--cc-text);
-  font-size: 12px;
-}
-.env-path-btn {
-  padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--cc-border-strong);
-  background: var(--cc-bg-elevated);
-  color: var(--cc-text-muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-.env-path-btn:hover { color: var(--cc-text); border-color: var(--cc-text-dim); }
-/* 保存：与 Antigravity / WorkBuddy 的同名按钮、以及 Claude Code 的“自动压缩窗口 · 保存”一致，用主题色实心 */
-.env-path-btn.save { border-color: var(--cc-primary); background: var(--cc-primary); color: var(--cc-btn-primary-text); }
-.env-path-btn.save:hover:not(:disabled) { border-color: var(--cc-primary-hover); background: var(--cc-primary-hover); color: var(--cc-btn-primary-text); }
-.env-path-btn.cw-save { border-color: var(--cc-primary); background: var(--cc-primary); color: var(--cc-btn-primary-text); }
-.env-path-btn.cw-save:hover:not(:disabled) { border-color: var(--cc-primary-hover); background: var(--cc-primary-hover); color: var(--cc-btn-primary-text); }
-.env-item {
-  display: flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 4px;
-  &.ok { color: var(--cc-success); background: var(--cc-success-bg); }
-  &.warn { color: var(--cc-warning); background: var(--cc-warning-bg); }
-  &.err { color: var(--cc-error); background: var(--cc-error-bg); }
-}
-.env-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
-.env-install-btn {
-  padding: 2px 8px; border-radius: 4px; border: 1px solid var(--cc-info);
-  background: transparent; color: var(--cc-info); font-size: 11px; cursor: pointer;
-  &:disabled { opacity: .45; cursor: not-allowed; }
-  &:not(:disabled):hover { background: var(--cc-info-bg); }
-}
-.env-node-link {
-  color: var(--cc-info); font-size: 11px; cursor: pointer; text-decoration: underline;
-  white-space: nowrap;
-}
-.env-tip { color: var(--cc-warning); font-size: 10px; }
-.env-hint-inline {
-  color: var(--cc-warning); font-size: 11px; white-space: nowrap;
-}
-.env-divider { color: var(--cc-border-strong); }
-.env-update-btn {
-  padding: 2px 8px; border-radius: 4px; border: 1px solid var(--cc-success-border);
-  background: transparent; color: var(--cc-success); font-size: 11px; cursor: pointer;
-  &:hover { background: var(--cc-success-bg); }
-  &.updating { opacity: .5; cursor: not-allowed; }
-}
-.env-update-badge {
-  padding: 1px 6px; border-radius: 3px; background: var(--cc-warning-bg);
-  color: var(--cc-warning); font-size: 10px; font-weight: 600;
-}
-.env-refresh-btn {
-  margin-left: auto; background: none; border: none; color: var(--cc-text-dim);
-  font-size: 14px; cursor: pointer; padding: 0 4px;
-  &:hover { color: var(--cc-text-muted); }
-}
-.settings-close {
-  width: 24px; height: 24px; border-radius: 50%; background: none;
-  border: none; color: var(--cc-text-dim); font-size: 18px; cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-}
-.settings-close:hover { background: var(--cc-bg-hover); color: var(--cc-text); }
-.theme-row {
-  display: flex; align-items: center; gap: 12px;
-  padding: 10px 16px; border-bottom: 1px solid var(--cc-border); flex-shrink: 0;
-}
-.theme-label { font-size: 12px; color: var(--cc-text-dim); font-weight: 500; white-space: nowrap; }
-.theme-options { display: flex; gap: 6px; }
-.theme-option {
-  display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 6px;
-  border: 1px solid var(--cc-border-strong); background: var(--cc-bg-elevated);
-  color: var(--cc-text-muted); font-size: 12px; cursor: pointer; transition: all 0.15s;
-  &:hover {
-    border-color: var(--cc-border-hover); color: var(--cc-text-secondary);
-    background: var(--cc-bg-hover);
-  }
-  &.active {
-    border-color: var(--cc-primary); color: var(--cc-text);
-    background: var(--cc-primary-bg); box-shadow: 0 0 0 1px var(--cc-primary-border);
-  }
-}
-.theme-icon { flex-shrink: 0; opacity: 0.7; }
-.theme-option.active .theme-icon { opacity: 1; }
-.theme-text { line-height: 1; }
-.settings-main {
-  display: flex; flex: 1; overflow: hidden; min-height: 0;
-}
-.sp-left {
-  width: 100%; display: flex; flex-direction: column; overflow: hidden;
-}
-.sp-list-header {
-  padding: 12px 12px 6px; font-size: 12px; color: var(--cc-text-dim); font-weight: 600;
-  flex-shrink: 0; display: flex; align-items: center; gap: 6px;
-  border-top: 1px solid var(--cc-border-light);
-}
-.import-legacy-btn {
-  margin-left: auto; font-size: 11px; padding: 3px 10px;
-  border: 1px solid var(--cc-warning, #e6a23c); border-radius: 4px;
-  color: var(--cc-warning, #e6a23c); background: transparent; cursor: pointer;
-  display: inline-flex; align-items: center; gap: 4px;
-  transition: background .2s, color .2s;
-  &:hover { background: var(--cc-warning, #e6a23c); color: #fff; }
-  &.repair { margin-left: 0; border-color: var(--cc-primary); color: var(--cc-primary); }
-  &.repair:hover { background: var(--cc-primary); color: #fff; }
-}
-.sp-list {
-  flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 3px;
-}
-.sp-item {
-  display: flex; align-items: center; gap: 8px; padding: 7px 8px;
-  border-radius: 6px; cursor: pointer; border: 1px solid transparent;
-  transition: background 0.12s;
-}
-.sp-item:hover { background: var(--cc-bg-elevated); }
-.sp-item.active { background: var(--cc-bg-elevated); border-color: var(--cc-primary); }
-.sp-item-avatar {
-  width: 26px; height: 26px; border-radius: 6px; background: var(--cc-bg-hover);
-  color: var(--cc-text-muted); font-size: 12px; font-weight: 600; flex-shrink: 0;
-  display: flex; align-items: center; justify-content: center;
-}
-.sp-item.inuse .sp-item-avatar { background: var(--cc-primary-bg); color: var(--cc-primary); }
-.sp-item-info { flex: 1; min-width: 0; }
-.sp-item-name { font-size: 12px; color: var(--cc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-item-url { font-size: 10px; color: var(--cc-text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
-.sp-inuse-badge {
-  font-size: 10px; color: var(--cc-primary); flex-shrink: 0; height: 20px; padding: 0 6px;
-  border-radius: 3px; background: var(--cc-primary-bg); border: 1px solid var(--cc-primary-border);
-  display: flex; align-items: center;
-}
-/* 与 Claude Code 一致：操作多时在卡片内自动换行 */
-.sp-item-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; flex-shrink: 0; }
-/* 渠道行操作：四家统一的“芯片”按钮（与 Claude Code / Antigravity / WorkBuddy 的同名规则保持一致） */
-.sp-item-btn {
-  height: 24px; border-radius: 5px; border: 1px solid transparent; background: transparent;
-  color: var(--cc-text-secondary); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
-  padding: 0 8px; font-size: 12px; line-height: 1; white-space: nowrap;
-  transition: background 0.12s, color 0.12s, border-color 0.12s;
-}
-.sp-item-btn:hover:not(:disabled) { background: var(--cc-bg-hover); border-color: var(--cc-border); color: var(--cc-text); }
-.sp-item-btn.edit:hover:not(:disabled) { color: var(--cc-primary); }
-.sp-item-btn.use:hover:not(:disabled) { color: var(--cc-info); }
-.sp-item-btn.del:hover:not(:disabled) { color: var(--cc-error); }
-.sp-item-btn.validate:hover:not(:disabled) { color: var(--cc-success); }
-.sp-item-btn.validate:disabled { opacity: .5; cursor: not-allowed; }
-.sp-validating-dot {
-  width: 8px; height: 8px; border-radius: 50%;
-  border: 1.5px solid currentColor;
-  border-top-color: transparent;
-  animation: spin 0.8s linear infinite;
-  display: inline-block;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-.sp-add-btn {
-  margin: 6px; padding: 6px; border-radius: 6px; background: none;
-  border: 1px dashed var(--cc-border); color: var(--cc-text-dim); cursor: pointer; font-size: 11px;
-  transition: border-color 0.12s, color 0.12s;
-}
-.sp-add-btn:hover { border-color: var(--cc-primary); color: var(--cc-primary); }
+@use '../../agentCommon/styles/settings-page' as sp;
+@use '../../agentCommon/styles/settings-env';
+
+/* 卡片、分区块、选项行、渠道列表来自公共骨架（agentCommon/styles/settings-page.scss），
+   运行环境区块来自 settings-env.scss。这里只放 Codex 专有的部分。 */
+
+/* 默认文件权限：分段按钮 */
 .permission-option.active {
-  border-color: var(--cc-primary); background: var(--cc-primary-bg);
   box-shadow: 0 0 0 1px var(--cc-primary-border);
 }
 
-/* 默认网络/搜索行 */
-.mini-toggle {
-  width: 32px; height: 18px; border-radius: 9px;
-  border: 1px solid var(--cc-border-strong);
-  background: var(--cc-bg-tertiary);
-  cursor: pointer; padding: 0; position: relative;
-  transition: background 0.15s, border-color 0.15s; flex-shrink: 0;
+/* 默认网页搜索、上下文窗口 */
+.settings-select {
+  @include sp.control-select;
+  min-width: 130px;
 }
-.mini-toggle.active {
-  background: var(--cc-primary); border-color: var(--cc-primary);
-}
-.mini-toggle-knob {
-  position: absolute; top: 1px; left: 1px;
-  width: 14px; height: 14px; border-radius: 50%;
-  background: #fff; transition: transform 0.15s;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.15);
-}
-.mini-toggle.active .mini-toggle-knob { transform: translateX(14px); }
-.toggle-hint {
-  font-size: 11px; color: var(--cc-text-dim); line-height: 1;
-}
-.mode-select {
-  height: 24px; min-width: 80px; border-radius: 5px;
-  border: 1px solid var(--cc-border-strong); background: var(--cc-bg-secondary);
-  color: var(--cc-text-secondary); font-size: 11px;
-  padding: 0 18px 0 6px; outline: none; cursor: pointer;
-  appearance: none; -webkit-appearance: none; -moz-appearance: none;
-  background-image: linear-gradient(45deg, transparent 50%, var(--cc-text-dim) 50%), linear-gradient(135deg, var(--cc-text-dim) 50%, transparent 50%);
-  background-position: calc(100% - 8px) calc(50% - 1px), calc(100% - 4px) calc(50% - 1px);
-  background-size: 4px 4px, 4px 4px; background-repeat: no-repeat; flex-shrink: 0;
-}
-.mode-select:hover { border-color: var(--cc-border-hover); }
-.mode-select:focus { border-color: var(--cc-border-focus); }
-
-/* 自动压缩窗口 */
-.compact-window-input {
-  width: 120px; padding: 4px 8px; background: var(--cc-input-bg); color: var(--cc-text-primary);
-  border: 1px solid var(--cc-border-light); border-radius: 4px; font-size: 12px; margin-right: 6px;
-}
-.compact-window-input:focus { border-color: var(--cc-primary); }
-.compact-window-input::placeholder { color: var(--cc-text-dim); font-size: 11px; }
-.compact-save-btn {
-  padding: 4px 10px; background: var(--cc-primary); color: #fff; border: none;
-  border-radius: 4px; cursor: pointer; font-size: 11px; margin-right: 4px;
-}
-.compact-save-btn:hover { background: var(--cc-primary-hover); }
-.compact-reset-btn {
-  padding: 4px 10px; background: transparent; color: var(--cc-text-dim);
-  border: 1px solid var(--cc-border-light); border-radius: 4px; cursor: pointer; font-size: 11px;
-}
-.compact-reset-btn:hover { border-color: var(--cc-border-focus); color: var(--cc-text); }
-
-/* Import Dialog */
-</style>
-
-<style lang="scss" scoped>
-.context-window-row { display: flex; align-items: center; gap: 8px; }
-.context-window-input { width: 180px; }
-.cw-save { flex-shrink: 0; }
+.settings-input { @include sp.control-input; }
+.context-window-input { width: 150px; }
 </style>

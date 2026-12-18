@@ -1,0 +1,63 @@
+// Antigravity / WorkBuddy 渠道表单的纯逻辑（不依赖 Vue）：模型列表的归一与拆分、
+// 渠道“测试连接 / 获取模型列表”结果的文案。保存时 `model` 是默认模型，`models` 是全部模型（默认模型排第一）。
+
+function pushId(ids, value) {
+  const id = String(typeof value === 'string' ? value : (value && value.id) || '').trim()
+  if (id && !ids.includes(id)) ids.push(id)
+}
+
+/** 已保存的 `models`（字符串或 `{ id }` 条目）→ 去重后的模型 ID，默认模型排第一。 */
+export function toModelIds(models, defaultModel = '') {
+  const ids = []
+  pushId(ids, defaultModel)
+  for (const value of Array.isArray(models) ? models : []) pushId(ids, value)
+  return ids
+}
+
+/** 表单草稿 → 保存载荷的 `model` / `models`：没填默认模型时，用第一个其他模型当默认。 */
+export function buildChannelModels({ model = '', extras = [] } = {}) {
+  const ids = toModelIds(extras, String(model || '').trim())
+  return { model: ids[0] || '', models: ids }
+}
+
+/** 已保存的 `model` / `models` → 表单里的 默认模型 + 其他模型。 */
+export function splitChannelModels({ model = '', models = [] } = {}) {
+  const ids = toModelIds(models, model)
+  return { model: ids[0] || '', extras: ids.slice(1) }
+}
+
+/**
+ * WorkBuddy 的 models.json 条目：仍被选中的模型保留它原有的其它字段（vendor、图标等），
+ * 新加入的模型只有 `id`。顺序与传入的 `ids` 一致。
+ */
+export function keepModelEntries(previousEntries, ids) {
+  const entries = Array.isArray(previousEntries) ? previousEntries : []
+  return (Array.isArray(ids) ? ids : []).map(id => {
+    const found = entries.find(entry => entry && typeof entry === 'object' && entry.id === id)
+    return found ? { ...found } : { id }
+  })
+}
+
+/** 主进程返回的短错误码 → 可展示的原因；其它情况原因已经是可以直接展示的短文本。 */
+export function probeErrorReason(result, t) {
+  const error = String((result && result.error) || '')
+  if (error === 'missing_key') return t('agent.probeMissingKey')
+  if (error === 'missing_url') return t('agent.probeMissingUrl')
+  if (error === 'invalid_url') return t('agent.probeInvalidUrl')
+  if (error === 'timeout') return t('agent.probeTimeout')
+  const network = /^network:\s*(.*)$/.exec(error)
+  if (network) return t('agent.probeNetwork', { reason: network[1] })
+  return error || t('settings.apiKeyInvalidShort')
+}
+
+/** 探测结果 `{ ok, elapsed, models, error }` → `{ kind: 'ok' | 'empty' | 'error', text }`。 */
+export function describeProbe(result, t) {
+  if (!result) return null
+  if (result.ok) {
+    const count = Array.isArray(result.models) ? result.models.length : 0
+    return count
+      ? { kind: 'ok', text: t('agent.connectionOk', { count, ms: result.elapsed }) }
+      : { kind: 'empty', text: t('agent.connectionNoModels') }
+  }
+  return { kind: 'error', text: t('agent.connectionFailed', { reason: probeErrorReason(result, t) }) }
+}

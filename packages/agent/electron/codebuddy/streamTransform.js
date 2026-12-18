@@ -26,6 +26,25 @@ function isShellToolName(name) {
   return SHELL_TOOL_NAMES.has(String(name || '').toLowerCase());
 }
 
+/**
+ * 启动消息里的 slash_commands → `[{ name, description }]`。
+ * 清单可能是 ["/compact"] 这样的字符串数组，也可能是带说明的对象数组，两种都原样保留；
+ * 哪些命令不进菜单由渲染端的一份纯数据决定（composerAssist.mjs 的 HIDDEN_SLASH_COMMANDS）。
+ * CLI 没有报告时返回空数组。
+ */
+function normalizeSlashCommands(raw) {
+  const seen = new Set();
+  const out = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const isObject = item !== null && typeof item === 'object';
+    const name = String(isObject ? (item.name || item.command || item.cmd) : item || '').trim().replace(/^\/+/, '');
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name, description: String(isObject ? (item.description || item.desc || '') : '') });
+  }
+  return out;
+}
+
 function toolResultToText(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -130,6 +149,8 @@ function createCodebuddyStreamTransformer({ onEvent = () => {}, onMetrics = () =
           model: event.model || '',
           apiKeySource: event.apiKeySource || '',
           permissionMode: event.permissionMode || '',
+          // CLI 在启动消息里报告的 `/` 命令清单；面板只显示这份清单里的命令。
+          slashCommands: normalizeSlashCommands(event.slash_commands),
         });
         return;
       }

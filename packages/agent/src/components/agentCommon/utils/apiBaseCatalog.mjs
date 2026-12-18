@@ -30,6 +30,14 @@ const API_BASE_PRESETS = Object.freeze([
   { id: 'siliconflow', agentType: 'codex', label: '硅基流动', url: 'https://api.siliconflow.cn/v1', apiFormat: 'chat', keywords: ['siliconflow', '硅基'] },
   { id: 'openrouter', agentType: 'codex', label: 'OpenRouter', url: 'https://openrouter.ai/api/v1', apiFormat: 'responses', keywords: ['openrouter', 'router'] },
   { id: 'therouter', agentType: 'codex', label: 'TheRouter', url: 'https://api.therouter.ai/v1', apiFormat: 'responses', keywords: ['therouter', 'router'] },
+
+  // Antigravity：Gemini 原生协议。地址存基址，CLI 自己拼 /v1beta（2026-12-18 用真实 Key 实测）。
+  { id: 'mindcraft-antigravity', agentType: 'antigravity', label: 'MindCraft 反代', url: 'https://api.mindcraft.com.cn/antigravity', keywords: ['mindcraft', 'mc', '反代'] },
+  { id: 'gemini', agentType: 'antigravity', label: 'Gemini 官方', url: 'https://generativelanguage.googleapis.com', keywords: ['google', 'gemini', 'official', '官方'] },
+
+  // WorkBuddy：OpenAI Chat Completions 协议。地址存基址，CLI 自己拼 /chat/completions。
+  // 只收录实测可用（真实回复）的端点：GLM CodingPlan 的 coding 端点。
+  { id: 'glm-coding-plan-codebuddy', agentType: 'codebuddy', label: 'GLM CodingPlan', url: 'https://open.bigmodel.cn/api/coding/paas/v4', keywords: ['zhipu', 'glm', 'bigmodel', '智谱', 'coding', 'plan'] },
 ])
 
 function normalizedSearchText(value) {

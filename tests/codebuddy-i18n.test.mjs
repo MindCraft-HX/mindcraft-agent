@@ -73,7 +73,8 @@ test('D11: 面板用到的每个 i18n key 在 zh-CN / en 里都存在且非空',
       }
     }
   }
-  assert.ok(checked > 100, `应核对到足够多的 key（实际 ${checked}），提取规则失效时这里先报`)
+  // 2026-12-18：WorkBuddy 设置页的“渠道移植”区块按用户要求移除，面板用到的 key 少了十来个；下限相应下调。
+  assert.ok(checked > 90, `应核对到足够多的 key（实际 ${checked}），提取规则失效时这里先报`)
   assert.deepEqual(problems, [])
 })
 

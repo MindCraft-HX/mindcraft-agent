@@ -1,6 +1,7 @@
 import { createCliAgentPanelProfile } from '../agentCommon/components/cliAgentPanelProfile.mjs'
 import { isVisibleUserMessage } from '../agentCommon/utils/visibleUserMessages.mjs'
 import { stripSystemContextTags } from '../agentCommon/utils/helpers.js'
+import { normalizeSlashCommands } from '../agentCommon/utils/composerAssist.mjs'
 import { useCodebuddyAgentStream } from './composables/useCodebuddyAgentStream.js'
 import { useCodebuddyTabs } from './composables/useCodebuddyTabs.js'
 import { useCodebuddyHistory } from './composables/useCodebuddyHistory.js'
@@ -93,6 +94,12 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
       runMode: config.permissionMode === 'auto' ? 'auto' : 'readonly',
       effort: config.effort || '',
     }
+  },
+  // `/` 命令清单只来自 CLI 的报告：每一轮启动消息里的 slash_commands，保存在会话的内存字段里。
+  // CLI 每轮才启动一次进程，所以新会话在第一条消息之前沿用本面板里其它会话已报告过的清单
+  // （由共用壳子缓存）；一次都没报告过时不显示命令按钮。
+  getSessionSlashCommands({ tab }) {
+    return normalizeSlashCommands(tab?._slashCommands)
   },
   // 未登录或配置读取失败时仍显示模型控件；空模型沿用 CLI 的真实默认选择。
   fallbackModelOptions: [{ id: '', labelKey: 'agent.cbModelDefault' }],

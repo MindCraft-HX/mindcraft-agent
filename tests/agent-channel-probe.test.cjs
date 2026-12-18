@@ -1,0 +1,208 @@
+'use strict'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+
+const ROOT = path.resolve(__dirname, '..')
+const {
+  channelModelOptions,
+  geminiModelsUrl,
+  normalizeGeminiModels,
+  normalizeOpenAiModels,
+  openAiModelsUrl,
+  probeChannel,
+  publicErrorText,
+  resolveProbeTarget,
+  toProbeBaseUrl,
+} = require('../packages/agent/electron/shared/channelProbe')
+
+const KEY = 'test-key-placeholder'
+const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), 'utf8')
+
+function response(status, body) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+  }
+}
+
+test('channel probe builds the model-list request from a base URL for both protocols', () => {
+  assert.equal(toProbeBaseUrl('https://api.example.invalid/antigravity/v1beta/'), 'https://api.example.invalid/antigravity')
+  assert.equal(toProbeBaseUrl('https://api.example.invalid/v1/chat/completions/'), 'https://api.example.invalid/v1')
+  assert.equal(geminiModelsUrl('https://api.example.invalid/antigravity'), 'https://api.example.invalid/antigravity/v1beta/models')
+  assert.equal(openAiModelsUrl('https://api.example.invalid/v1/chat/completions'), 'https://api.example.invalid/v1/models')
+  assert.equal(geminiModelsUrl('https://generativelanguage.googleapis.com/v1beta'), 'https://generativelanguage.googleapis.com/v1beta/models')
+})
+
+test('channel probe sends the Gemini key as x-goog-api-key and strips the models/ prefix', async () => {
+  const calls = []
+  const result = await probeChannel({
+    kind: 'antigravity',
+    url: 'https://api.example.invalid',
+    key: KEY,
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options })
+      return response(200, {
+        models: [
+          { name: 'models/gemini-example-pro', displayName: 'Gemini Example Pro', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-example-embed', supportedGenerationMethods: ['embedContent'] },
+        ],
+      })
+    },
+  })
+  assert.deepEqual(calls, [{
+    url: 'https://api.example.invalid/v1beta/models',
+    options: { method: 'GET', headers: { 'x-goog-api-key': KEY, Accept: 'application/json' }, signal: calls[0].options.signal },
+  }])
+  assert.equal(result.ok, true)
+  assert.equal(result.status, 200)
+  assert.deepEqual(result.models, [{ id: 'gemini-example-pro', name: 'Gemini Example Pro' }])
+  assert.equal(result.error, '')
+})
+
+test('channel probe uses the official Gemini endpoint when the Antigravity address is empty', async () => {
+  let seen = ''
+  const result = await probeChannel({
+    kind: 'antigravity',
+    url: '',
+    key: KEY,
+    fetchImpl: async (url) => { seen = url; return response(200, { models: [{ name: 'models/gemini-example' }] }) },
+  })
+  assert.equal(seen, 'https://generativelanguage.googleapis.com/v1beta/models')
+  assert.deepEqual(result.models, [{ id: 'gemini-example', name: '' }])
+})
+
+test('channel probe sends a bearer token for WorkBuddy and reads the OpenAI model list', async () => {
+  let seen = null
+  const result = await probeChannel({
+    kind: 'codebuddy',
+    url: 'https://api.example.invalid/v1/chat/completions',
+    key: KEY,
+    fetchImpl: async (url, options) => {
+      seen = { url, authorization: options.headers.Authorization }
+      return response(200, { data: [{ id: 'GLM-example', owned_by: 'example' }] })
+    },
+  })
+  assert.deepEqual(seen, { url: 'https://api.example.invalid/v1/models', authorization: `Bearer ${KEY}` })
+  assert.deepEqual(result.models, [{ id: 'GLM-example', name: '' }])
+  // Ollama 形态的 { models: [{ name }] } 也认
+  assert.deepEqual(normalizeOpenAiModels({ models: [{ name: 'local-model' }] }), [{ id: 'local-model', name: '' }])
+  assert.deepEqual(normalizeOpenAiModels({ data: [{ id: 'a' }, null, { id: ' ' }] }), [{ id: 'a', name: '' }])
+})
+
+test('channel probe reports missing input without sending anything', async () => {
+  let calls = 0
+  const fetchImpl = async () => { calls += 1; return response(200, {}) }
+  const missingKey = await probeChannel({ kind: 'antigravity', url: '', key: '', fetchImpl })
+  assert.equal(missingKey.ok, false)
+  assert.equal(missingKey.error, 'missing_key')
+  assert.deepEqual(missingKey.models, [])
+  const missingUrl = await probeChannel({ kind: 'codebuddy', url: '', key: KEY, fetchImpl })
+  assert.equal(missingUrl.ok, false)
+  assert.equal(missingUrl.error, 'missing_url')
+  assert.equal((await probeChannel({ kind: 'codebuddy', url: 'ftp://api.example.invalid', key: KEY, fetchImpl })).error, 'invalid_url')
+  assert.equal(calls, 0)
+})
+
+test('channel probe never returns the key, even when the endpoint echoes it', async () => {
+  const rejected = await probeChannel({
+    kind: 'codebuddy',
+    url: 'https://api.example.invalid/v1',
+    key: KEY,
+    fetchImpl: async () => response(401, `{"error":"bad key ${KEY}"}`),
+  })
+  assert.equal(rejected.ok, false)
+  assert.equal(rejected.status, 401)
+  assert.match(rejected.error, /^HTTP 401/)
+  assert.ok(!JSON.stringify(rejected).includes(KEY))
+
+  const broken = await probeChannel({
+    kind: 'antigravity',
+    url: 'https://api.example.invalid',
+    key: KEY,
+    fetchImpl: async () => { throw new Error(`connect failed for ${KEY}`) },
+  })
+  assert.equal(broken.ok, false)
+  assert.match(broken.error, /^network: /)
+  assert.ok(!JSON.stringify(broken).includes(KEY))
+
+  const timeout = await probeChannel({
+    kind: 'antigravity',
+    url: 'https://api.example.invalid',
+    key: KEY,
+    fetchImpl: async () => { const error = new Error('too slow'); error.name = 'TimeoutError'; throw error },
+  })
+  assert.equal(timeout.error, 'timeout')
+  assert.equal(publicErrorText(`x ${KEY} y`.repeat(40), [KEY]).length <= 200, true)
+  assert.ok(!publicErrorText(`x ${KEY} y`, [KEY]).includes(KEY))
+})
+
+test('a blank key or address on an edited channel falls back to the stored row', () => {
+  const providers = [{ id: 'row-1', key: 'stored-key-placeholder', url: 'https://stored.example.invalid/v1' }]
+  assert.deepEqual(
+    resolveProbeTarget({ key: KEY, url: 'https://typed.example.invalid/v1' }, providers),
+    { key: KEY, url: 'https://typed.example.invalid/v1' },
+  )
+  assert.deepEqual(
+    resolveProbeTarget({ providerId: 'row-1', key: '', url: '' }, providers),
+    { key: 'stored-key-placeholder', url: 'https://stored.example.invalid/v1' },
+  )
+  assert.deepEqual(
+    resolveProbeTarget({ providerId: 'row-1', key: '', url: 'https://typed.example.invalid/v1' }, providers),
+    { key: 'stored-key-placeholder', url: 'https://typed.example.invalid/v1' },
+  )
+  // 找不到这一行（或新建渠道）：不借用任何别的 Key
+  assert.deepEqual(resolveProbeTarget({ providerId: 'missing', key: '', url: '' }, providers), { key: '', url: '' })
+  assert.deepEqual(resolveProbeTarget({}, undefined), { key: '', url: '' })
+})
+
+test('the composer model list is the channel declaration with the default model first', () => {
+  assert.deepEqual(channelModelOptions({ model: 'b', models: ['a', { id: 'b' }, 'c', '', null] }), ['b', 'a', 'c'])
+  assert.deepEqual(channelModelOptions({ model: '', models: [{ id: 'x' }] }), ['x'])
+  assert.deepEqual(channelModelOptions({}), [])
+  assert.deepEqual(normalizeGeminiModels({ models: [{ name: 'models/m', displayName: 'm' }, { name: 'models/n' }] }), [
+    { id: 'm', name: '' },
+    { id: 'n', name: '' },
+  ])
+})
+
+test('both providers register the probe IPC and the renderer reaches it through the channel api', () => {
+  assert.match(read('packages/agent/shared/channels/antigravity.js'), /PROBE_CHANNEL: \{ api: 'antigravityProbeChannel' \}/)
+  const channels = read('packages/agent/shared/ipcChannels.js')
+  assert.match(channels, /PROBE_CHANNEL: 'codebuddy:probe-channel'/)
+  assert.match(channels, /invokeKeys: \[[^\]]*'PROBE_CHANNEL'/)
+  const antigravity = read('packages/agent/electron/antigravityAgent.js')
+  assert.match(antigravity, /targetIpcMain\.handle\(ANTIGRAVITY_CHANNELS\.PROBE_CHANNEL/)
+  assert.match(antigravity, /probeChannel\(\{ kind: 'antigravity', url: target\.url, key: target\.key \}\)/)
+  const codebuddy = read('packages/agent/electron/codebuddyAgent.js')
+  assert.match(codebuddy, /ipcMain\.handle\(CODEBUDDY_CHANNELS\.PROBE_CHANNEL/)
+  assert.match(codebuddy, /probeChannel\(\{ kind: 'codebuddy', url: target\.url, key: target\.key \}\)/)
+  assert.match(read('packages/agent/src/components/antigravity/components/APISetting.vue'), /probe: payload => window\.electronAPI\?\.antigravityProbeChannel\?\.\(payload\)/)
+  assert.match(read('packages/agent/src/components/codeBuddy/components/APISetting.vue'), /probe: payload => window\.electronAPI\?\.codebuddyProbeChannel\?\.\(payload\)/)
+  // Antigravity 的公开配置也要带上渠道声明的模型（之前只发布运行时模型）
+  assert.match(read('packages/agent/electron/antigravity/runtimeConfig.js'), /modelOptions: channelModelOptions\(\{ model: runtime\.model, models: active\?\.models \}\)/)
+})
+
+test('the WorkBuddy channel port feature is gone from the product', () => {
+  const files = [
+    'packages/agent/electron/codebuddyAgent.js',
+    'packages/agent/electron/codebuddy/index.js',
+    'packages/agent/shared/ipcChannels.js',
+    'packages/agent/preload/index.js',
+    'packages/agent/src/components/codeBuddy/components/APISetting.vue',
+    'package.json',
+  ]
+  for (const file of files) assert.doesNotMatch(read(...file.split('/')), /channelPort|portProviderToCodebuddy|PORT_CHANNEL|PortChannel|cbPort|channel-port/, file)
+  assert.equal(fs.existsSync(path.join(ROOT, 'packages/agent/electron/codebuddy/channelPort.js')), false)
+  assert.equal(fs.existsSync(path.join(ROOT, 'packages/agent/src/components/codeBuddy/utils/channelPortModel.mjs')), false)
+  for (const locale of ['zh-CN', 'en']) {
+    const dict = JSON.parse(read('src/locales', `${locale}.json`))
+    assert.deepEqual(Object.keys(dict.agent).filter(key => /^cbPort/.test(key)), [])
+    for (const key of ['fetchModels', 'testConnection', 'otherModels', 'connectionOk', 'connectionFailed', 'cbEndpointHint']) {
+      assert.ok(dict.agent[key], `${locale}.agent.${key}`)
+    }
+  }
+})

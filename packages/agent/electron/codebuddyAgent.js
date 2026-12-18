@@ -30,6 +30,7 @@ const { getDb, persistDb } = require('./db');
 const { getProviders, setProviders } = require('./db/providerStorage');
 const { toCodebuddyRuntime } = require('./db/providerStorage/codebuddyShape');
 const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers');
+const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe');
 const { omitEnvironmentKeys } = require('./shared/envCredentials');
 const {
   findSessionRecordByProvider,
@@ -68,7 +69,6 @@ const {
 const { readCodebuddyHistorySync } = require('./codebuddy/historyReader');
 const { createCodebuddyPanelStateStore } = require('./codebuddy/panelState');
 const { createCodebuddyAuthWindowOpener } = require('./codebuddy/authWindow');
-const { portProviderToCodebuddy } = require('./codebuddy/channelPort');
 const {
   createCodebuddyLoginHost,
   probeCodebuddyLoginChannel,
@@ -355,6 +355,13 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     getAuthMode: ensureCodebuddyAuthMode,
     setAuthMode: writeCodebuddyAuthMode,
   });
+  // 设置页“测试连接 / 获取模型列表”：用表单里的地址和 Key 探测一次；Key 留空时用这一行已保存的
+  // Key（明文只在主进程里取，不回传渲染端）。
+  ipcMain.handle(CODEBUDDY_CHANNELS.PROBE_CHANNEL, async (_, payload = {}) => {
+    const stored = await readCodebuddyProviders().catch(() => null)
+    const target = resolveProbeTarget(payload, stored?.providers || [])
+    return probeChannel({ kind: 'codebuddy', url: target.url, key: target.key })
+  })
 
   ipcMain.handle(CODEBUDDY_CHANNELS.GET_MODEL, async () => (await readCodebuddyRequestRuntime()).model || '');
   ipcMain.handle(CODEBUDDY_CHANNELS.SET_MODEL, async (_, model) => {
@@ -714,53 +721,6 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
   ipcMain.handle(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE, (_, payload) => writeCodebuddyPanelState(payload));
   ipcMain.on(CODEBUDDY_CHANNELS.SAVE_CODE_PANEL_STATE_SYNC, (event, payload) => {
     event.returnValue = writeCodebuddyPanelState(payload);
-  });
-
-  // ---- P2 批次 A：渠道移植（channelPort 接线，A.8 三类转换） ----
-
-  ipcMain.handle(CODEBUDDY_CHANNELS.PORT_CHANNEL_PREVIEW, (_, { provider } = {}) => {
-    const result = portProviderToCodebuddy(provider || {}, { modelsMode: true });
-    // key 本体不回传渲染端，只回传存在性（与 GET_API_CONFIG 同策略）
-    return {
-      ok: result.ok,
-      reason: result.reason || '',
-      warnings: result.warnings || [],
-      protocol: result.protocol,
-      baseUrl: result.baseUrl,
-      hasApiKey: Boolean(result.apiKey),
-      model: result.model,
-      envVarName: result.envVarName || '',
-      modelsEntry: result.modelsEntry || null,
-      candidates: result.candidates || [],
-    };
-  });
-
-  ipcMain.handle(CODEBUDDY_CHANNELS.PORT_CHANNEL_COMMIT, async (_, { provider } = {}) => {
-    const result = portProviderToCodebuddy(provider || {});
-    if (!result.ok) return { ok: false, reason: result.reason, warnings: result.warnings };
-    const payload = await readCodebuddyProviders().catch(() => null);
-    if (payload?.providers?.[payload.activeIdx]) {
-      await writeCodebuddyRequestRuntime({
-        apiKey: result.apiKey,
-        baseUrl: result.baseUrl,
-        ...(result.model ? { model: result.model } : {}),
-        authMode: 'apiKey',
-      });
-    } else {
-      const providers = [...(payload?.providers || []), {
-        name: String(provider?.name || 'WorkBuddy Ported Channel'),
-        key: result.apiKey,
-        url: result.baseUrl,
-        model: result.model || '',
-        api: result.protocol === 'responses' ? 'openai-responses' : 'openai-completions',
-        effort: '',
-        permissionMode: readCodebuddyPermissionMode(),
-      }];
-      const written = await writeCodebuddyProviders({ providers, activeIdx: providers.length - 1 });
-      if (written?.ok === false) return { ok: false, reason: written.error || 'provider_write_failed', warnings: result.warnings };
-      writeCodebuddyAuthMode('apiKey');
-    }
-    return { ok: true, warnings: result.warnings };
   });
 
   ipcMain.handle(CODEBUDDY_CHANNELS.AGENT_ACTIVE_RUNS, () => listActiveCodebuddyRuns());

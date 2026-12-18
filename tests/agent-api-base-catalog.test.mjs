@@ -53,6 +53,23 @@ test('API Base catalog supports case-insensitive fuzzy lookup by name, URL, and 
   assert.deepEqual(searchApiBasePresets('codex', 'mindcraft').map(item => item.id), ['mindcraft-api'])
 })
 
+test('API Base catalog carries the verified Antigravity and WorkBuddy channel presets', () => {
+  // 两家的地址都是基址：Antigravity 由 CLI 拼 /v1beta，WorkBuddy 由 CLI 拼 /chat/completions。
+  const antigravity = getApiBasePresets('antigravity')
+  const codebuddy = getApiBasePresets('codebuddy')
+  assert.deepEqual(antigravity.map(item => item.id), ['mindcraft-antigravity', 'gemini'])
+  assert.equal(antigravity[0].url, 'https://api.mindcraft.com.cn/antigravity')
+  assert.equal(antigravity[1].url, 'https://generativelanguage.googleapis.com')
+  assert.deepEqual(codebuddy.map(item => item.id), ['glm-coding-plan-codebuddy'])
+  assert.equal(codebuddy[0].url, 'https://open.bigmodel.cn/api/coding/paas/v4')
+  for (const item of [...antigravity, ...codebuddy]) {
+    assert.doesNotMatch(item.url, /\/v1beta$|\/chat\/completions$/, item.id)
+    assert.ok(!('apiFormat' in item), `${item.id}: the CLI picks the protocol`)
+  }
+  assert.deepEqual(searchApiBasePresets('antigravity', '反代').map(item => item.id), ['mindcraft-antigravity'])
+  assert.deepEqual(searchApiBasePresets('codebuddy', '智谱').map(item => item.id), ['glm-coding-plan-codebuddy'])
+})
+
 test('API Base catalog does not advertise unsupported agent types', () => {
   assert.deepEqual(getApiBasePresets('gemini'), [])
   assert.deepEqual(searchApiBasePresets('gemini', 'openai'), [])

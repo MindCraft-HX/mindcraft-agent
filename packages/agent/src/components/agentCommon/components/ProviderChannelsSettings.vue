@@ -1,43 +1,44 @@
 <template>
-  <section class="channel-manager">
-    <div class="settings-main">
-      <div class="sp-left">
-        <div class="sp-list-header">{{ $t('settings.configList') }}</div>
-        <div v-if="error" class="channel-error">{{ error }}</div>
-        <div class="sp-list">
-          <div
-            v-for="(provider, index) in rows"
-            :key="provider.id || index"
-            class="sp-item"
-            :class="{ active: selectedIdx === index, inuse: activeIdx === index }"
-            data-testid="channel-row"
-            @click="selectProvider(index)"
-          >
-            <div class="sp-item-avatar">{{ providerAvatar(provider, index) }}</div>
-            <div class="sp-item-info">
-              <div class="sp-item-name">{{ provider.name || $t('settings.defaultProvider') }}</div>
-              <div class="sp-item-url" :title="rowDetail(provider)">{{ rowDetail(provider) }}</div>
-            </div>
-            <div class="sp-item-actions">
-              <span v-if="activeIdx === index" class="sp-inuse-badge">{{ $t('settings.inUse') }}</span>
-              <button v-else class="sp-item-btn use" :disabled="saving" @click.stop="activate(index)">
-                <svg width="10" height="10" viewBox="0 0 12 12"><polygon points="3,2 10,6 3,10" fill="currentColor"/></svg>{{ $t('settings.enable') }}
-              </button>
-              <button class="sp-item-btn edit" :disabled="saving" @click.stop="openEdit(index)">
-                <svg width="10" height="10" viewBox="0 0 12 12"><path d="M2 10 L2 8 L8 2 L10 4 L4 10 Z" stroke="currentColor" stroke-width="1" fill="none"/></svg>{{ $t('settings.edit') }}
-              </button>
-              <button class="sp-item-btn copy" :disabled="saving" @click.stop="copyProvider(index)">
-                <svg width="10" height="10" viewBox="0 0 12 12"><rect x="4" y="4" width="6" height="6" stroke="currentColor" stroke-width="1" fill="none" rx="1"/><path d="M2 8 L2 2 L8 2" stroke="currentColor" stroke-width="1" fill="none"/></svg>{{ $t('settings.copy') }}
-              </button>
-              <button class="sp-item-btn del" :disabled="saving" @click.stop="removeProvider(index)">
-                <svg width="10" height="10" viewBox="0 0 12 12"><path d="M3 3 L9 9 M9 3 L3 9" stroke="currentColor" stroke-width="1.5"/></svg>{{ $t('settings.delete') }}
-              </button>
-            </div>
-          </div>
+  <section class="settings-section">
+    <div class="settings-section-title">{{ $t('settings.sectionChannels') }}</div>
+    <div v-if="error" class="channel-error">{{ error }}</div>
+    <div class="sp-list">
+      <div v-if="!rows.length" class="sp-empty">{{ $t('settings.channelsEmpty') }}</div>
+      <div
+        v-for="(provider, index) in rows"
+        :key="provider.id || index"
+        class="sp-item"
+        :class="{ active: selectedIdx === index, inuse: activeIdx === index }"
+        data-testid="channel-row"
+        @click="selectProvider(index)"
+      >
+        <div class="sp-item-avatar">{{ providerAvatar(provider, index) }}</div>
+        <div class="sp-item-info">
+          <div class="sp-item-name">{{ provider.name || $t('settings.defaultProvider') }}</div>
+          <div class="sp-item-url" :title="rowDetail(provider)">{{ rowDetail(provider) }}</div>
         </div>
-        <button class="sp-add-btn" :disabled="saving" @click="addProvider">{{ $t('agent.addProvider') }}</button>
+        <div class="sp-item-actions">
+          <span v-if="activeIdx === index" class="sp-inuse-badge">{{ $t('settings.inUse') }}</span>
+          <button v-else class="sp-item-btn use" :disabled="saving" @click.stop="activate(index)">
+            <svg width="14" height="14" viewBox="0 0 12 12"><polygon points="3,2 10,6 3,10" fill="currentColor"/></svg>{{ $t('settings.enable') }}
+          </button>
+          <button class="sp-item-btn icon edit" :disabled="saving" @click.stop="openEdit(index)" :title="$t('settings.edit')">
+            <svg width="14" height="14" viewBox="0 0 12 12"><path d="M2 10 L2 8 L8 2 L10 4 L4 10 Z" stroke="currentColor" stroke-width="1" fill="none"/></svg>
+          </button>
+          <button class="sp-item-btn icon copy" :disabled="saving" @click.stop="copyProvider(index)" :title="$t('settings.copy')">
+            <svg width="14" height="14" viewBox="0 0 12 12"><rect x="4" y="4" width="6" height="6" stroke="currentColor" stroke-width="1" fill="none" rx="1"/><path d="M2 8 L2 2 L8 2" stroke="currentColor" stroke-width="1" fill="none"/></svg>
+          </button>
+          <button v-if="canValidate" class="sp-item-btn validate" :class="{ icon: validatingIdx !== index }" :disabled="validatingIdx >= 0" @click.stop="validateProvider(index)" :title="$t('settings.validateKey')">
+            <svg v-if="validatingIdx !== index" width="14" height="14" viewBox="0 0 12 12"><path d="M2 6 L5 9 L10 3" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
+            <span v-else class="sp-validating-dot"></span>
+          </button>
+          <button class="sp-item-btn icon del" :disabled="saving" @click.stop="removeProvider(index)" :title="$t('settings.delete')">
+            <svg width="14" height="14" viewBox="0 0 12 12"><path d="M3 3 L9 9 M9 3 L3 9" stroke="currentColor" stroke-width="1.5"/></svg>
+          </button>
+        </div>
       </div>
     </div>
+    <button class="sp-add-btn" :disabled="saving" @click="addProvider">{{ $t('agent.addProvider') }}</button>
 
     <ProviderChannelForm
       :visible="formVisible"
@@ -45,6 +46,7 @@
       :is-new="isNew"
       :had-api-key="draftHadApiKey"
       :kind="kind"
+      :api="api"
       :model-options="normalizedModelOptions"
       :effort-options="normalizedEffortOptions"
       :saving="saving"
@@ -61,9 +63,11 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import ConfirmDialog from './ConfirmDialog.vue'
 import ProviderChannelForm from './ProviderChannelForm.vue'
+import { describeProbe, keepModelEntries, toModelIds } from '../utils/channelFormModel.mjs'
 
 const props = defineProps({
   kind: { type: String, required: true },
+  /** `get / set / activate` 读写渠道列表；`probe({ providerId, url, key })` 是真实验证（可选）。 */
   api: { type: Object, required: true },
   modelOptions: { type: Array, default: () => [] },
   effortOptions: { type: Array, default: () => [] },
@@ -77,6 +81,8 @@ const selectedIdx = ref(-1)
 const saving = ref(false)
 const error = ref('')
 const confirmRef = ref(null)
+const validatingIdx = ref(-1)
+const canValidate = computed(() => typeof props.api?.probe === 'function')
 
 const formVisible = ref(false)
 const isNew = ref(false)
@@ -96,6 +102,9 @@ const normalizedEffortOptions = computed(() => normalizeOptions(props.effortOpti
 function cleanProvider(provider) {
   const clone = JSON.parse(JSON.stringify(provider || {}))
   delete clone.clearApiKey
+  // 渠道声明的全部模型：默认模型在前，字符串或 { id } 条目都归一成 ID。
+  clone.models = toModelIds(clone.models, clone.model)
+  mirrorDeclaredModels(clone)
   if (props.kind === 'antigravity') {
     clone.thoughtLevel = clone.effort !== undefined ? clone.effort : (clone.thoughtLevel || '')
     clone.runMode = ['default', 'accept-edits', 'plan'].includes(clone.runMode) ? clone.runMode : 'default'
@@ -104,6 +113,18 @@ function cleanProvider(provider) {
     clone.permissionMode = clone.permissionMode === 'auto' ? 'auto' : 'readonly'
   }
   return clone
+}
+
+/**
+ * 两家的存储都以 settingsConfig 里的模型清单为准（Antigravity 的 gateway.models、
+ * WorkBuddy 的 models），所以表单改了 `models` 时同步进去；WorkBuddy 保留条目上的其它字段。
+ */
+function mirrorDeclaredModels(provider) {
+  const settings = provider.settingsConfig
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return
+  provider.settingsConfig = props.kind === 'antigravity'
+    ? { ...settings, gateway: { ...(settings.gateway || {}), models: [...provider.models] } }
+    : { ...settings, models: keepModelEntries(settings.models, provider.models) }
 }
 
 async function loadProviders() {
@@ -161,7 +182,7 @@ function addProvider() {
   isNew.value = true
   editingIndex.value = -1
   draft.value = cleanProvider({
-    name: '', note: '', url: '', key: '', model: '', effort: '',
+    name: '', note: '', url: '', key: '', model: '', models: [], effort: '',
     ...(props.kind === 'antigravity' ? { runMode: 'default', noProxy: true } : { permissionMode: 'readonly' }),
   })
   draftHadApiKey.value = false
@@ -210,6 +231,27 @@ async function activate(index) {
   await persist(rows.value.map(cleanProvider), { activateIndex: index })
 }
 
+/** 真实验证：主进程用这一行已保存的 Key 向端点请求一次模型列表；Key 不回传渲染端。 */
+async function validateProvider(index) {
+  const provider = rows.value[index]
+  if (!provider || validatingIdx.value >= 0) return
+  validatingIdx.value = index
+  const name = provider.name || t('settings.unnamed')
+  try {
+    const result = await props.api.probe({ providerId: provider.id || '', url: provider.url || '' })
+    if (result?.ok) {
+      const count = Array.isArray(result.models) ? result.models.length : 0
+      ElMessage.success(t('settings.validOk', { name, elapsed: result.elapsed }) + (count ? ` · ${t('agent.modelCount', { count })}` : ''))
+    } else {
+      ElMessage.error(describeProbe(result, t)?.text || t('settings.apiKeyInvalidShort'))
+    }
+  } catch (err) {
+    ElMessage.error(t('settings.validFailedSimple', { error: err?.message || String(err) }))
+  } finally {
+    validatingIdx.value = -1
+  }
+}
+
 async function removeProvider(index) {
   const provider = rows.value[index]
   if (!provider) return
@@ -230,72 +272,12 @@ defineExpose({ loadProviders })
 </script>
 
 <style lang="scss" scoped>
-.channel-manager { display: flex; flex-direction: column; min-width: 0; }
-.settings-main { display: flex; flex: 1; overflow: hidden; min-height: 0; }
-.settings-main .sp-left {
-  width: 100%; flex-shrink: 0;
-  display: flex; flex-direction: column; overflow: hidden;
-}
-.sp-list-header {
-  padding: 12px 12px 6px; font-size: 12px; color: var(--cc-text-dim); font-weight: 600;
-  flex-shrink: 0; display: flex; align-items: center; gap: 6px;
-  border-top: 1px solid var(--cc-border-light);
-}
-.sp-list {
-  flex: 1; overflow-y: auto; padding: 6px;
-  display: flex; flex-direction: column; gap: 3px;
-}
-.sp-item {
-  display: flex; align-items: center; gap: 8px; padding: 7px 8px;
-  border-radius: 6px; cursor: pointer; border: 1px solid transparent;
-  transition: background 0.12s;
-}
-.sp-item:hover { background: var(--cc-bg-elevated); }
-.sp-item.active { background: var(--cc-bg-elevated); border-color: var(--cc-primary); }
-.sp-item.inuse:not(.active) { border-color: transparent; }
-.sp-item-avatar {
-  width: 26px; height: 26px; border-radius: 6px; background: var(--cc-bg-hover);
-  color: var(--cc-text-muted); font-size: 12px; font-weight: 600; flex-shrink: 0;
-  display: flex; align-items: center; justify-content: center;
-}
-.sp-item.inuse .sp-item-avatar { background: var(--cc-primary-bg); color: var(--cc-primary); }
-.sp-item-info { flex: 1; min-width: 0; }
-.sp-item-name { font-size: 12px; color: var(--cc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-item-url { font-size: 10px; color: var(--cc-text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
-.sp-inuse-badge {
-  font-size: 10px; color: var(--cc-primary); flex-shrink: 0;
-  display: flex; align-items: center; gap: 2px;
-  height: 20px; padding: 0 4px; border-radius: 3px;
-  background: var(--cc-primary-bg); border: 1px solid var(--cc-primary-border);
-}
-.sp-item-actions {
-  display: flex; flex-wrap: wrap; justify-content: flex-end;
-  gap: 2px; flex-shrink: 0;
-}
-/* 渠道行操作：四家统一的“芯片”按钮（与 Claude Code / Codex 的同名规则保持一致） */
-.sp-item-btn {
-  height: 24px; border-radius: 5px; border: 1px solid transparent;
-  background: transparent; color: var(--cc-text-secondary); cursor: pointer;
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 0 8px; font-size: 12px; line-height: 1; white-space: nowrap;
-  transition: background 0.12s, color 0.12s, border-color 0.12s;
-}
-.sp-item-btn:hover:not(:disabled) { background: var(--cc-bg-hover); border-color: var(--cc-border); color: var(--cc-text); }
-.sp-item-btn.edit:hover:not(:disabled) { color: var(--cc-primary); }
-.sp-item-btn.use:hover:not(:disabled) { color: var(--cc-info); }
-.sp-item-btn.copy:hover:not(:disabled) { color: var(--cc-hljs-keyword); }
-.sp-item-btn.del:hover:not(:disabled) { color: var(--cc-error); }
-.sp-item-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.sp-add-btn {
-  margin: 6px; padding: 6px; border-radius: 6px; background: none;
-  border: 1px dashed var(--cc-border); color: var(--cc-text-dim); cursor: pointer; font-size: 11px;
-  transition: border-color 0.12s, color 0.12s;
-}
-.sp-add-btn:hover:not(:disabled) { border-color: var(--cc-primary); color: var(--cc-primary); }
-.sp-add-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+/* 卡片内的区块、渠道行、图标按钮、添加按钮都来自公共骨架（agentCommon/styles/settings-page.scss）。 */
+@use '../styles/settings-page';
+
 .channel-error {
-  margin: 6px 12px 0; padding: 6px 8px; border-radius: 6px;
-  color: var(--cc-error); background: var(--cc-error-bg); font-size: 11px; line-height: 1.5;
+  margin-bottom: 8px; padding: 8px 10px; border-radius: 6px;
+  color: var(--cc-error); background: var(--cc-error-bg); font-size: 12px; line-height: 1.5;
   overflow-wrap: anywhere;
 }
 </style>

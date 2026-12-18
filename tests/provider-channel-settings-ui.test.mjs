@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
+import { toModelIds, keepModelEntries } from '../packages/agent/src/components/agentCommon/utils/channelFormModel.mjs'
 
 const require = createRequire(import.meta.url)
 const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
@@ -47,13 +48,90 @@ test('both settings expose mutually exclusive account/API paths and shared multi
 
 test('clearing Antigravity effort does not resurrect the previous thoughtLevel', () => {
   const source = fs.readFileSync(FILES[0], 'utf8')
-  const start = source.indexOf('function cleanProvider(')
-  const end = source.indexOf('\nasync function loadProviders', start)
-  assert.ok(start >= 0 && end > start)
-  const cleanProvider = new Function('props', `${source.slice(start, end)}\nreturn cleanProvider`)({ kind: 'antigravity' })
+  const cleanProvider = loadCleanProvider(source)
   assert.equal(cleanProvider({ effort: '', thoughtLevel: 'high' }).thoughtLevel, '')
   assert.equal(cleanProvider({ thoughtLevel: 'low' }).thoughtLevel, 'low')
 })
+
+/** cleanProvider 及其紧随其后的辅助函数（在 loadProviders 之前），带着它们用到的纯函数一起求值。 */
+function loadCleanProvider(source, kind = 'antigravity') {
+  const start = source.indexOf('function cleanProvider(')
+  const end = source.indexOf('\nasync function loadProviders', start)
+  assert.ok(start >= 0 && end > start)
+  return new Function('props', 'toModelIds', 'keepModelEntries', `${source.slice(start, end)}\nreturn cleanProvider`)(
+    { kind }, toModelIds, keepModelEntries)
+}
+
+test('the channel dialog mirrors Codex / Claude Code: presets, several models, a real connection test', () => {
+  const form = fs.readFileSync('packages/agent/src/components/agentCommon/components/ProviderChannelForm.vue', 'utf8')
+  // 与 Codex ProviderForm 相同的弹窗骨架与字段：名称、Key（掩码）、预设地址、模型
+  assert.match(form, /\$t\('settings\.addProvider'\) : \$t\('settings\.editProvider'\)/)
+  assert.match(form, /\$t\('settings\.providerName'\)/)
+  assert.match(form, /<ApiBaseInput[\s\S]*?:agent-type="kind"/)
+  assert.match(form, /:type="showKey \? 'text' : 'password'"/)
+  // 多模型：默认模型 + 其他模型；保存时 model 是默认模型，models 是全部模型
+  assert.match(form, /\$t\('agent\.defaultModel'\)/)
+  assert.match(form, /\$t\('agent\.otherModels'\)/)
+  assert.match(form, /buildChannelModels\(\{ model: form\.model, extras: extraModels\.value \}\)/)
+  assert.match(form, /const \{ model, models \} = buildChannelModels\(/)
+  assert.match(form, /emit\('save', \{[\s\S]*?\bmodel,\s*\n\s*models,/)
+  // 获取模型列表 / 测试连接：一次真实请求，Key 留空时由主进程取这一行已保存的 Key
+  assert.match(form, /data-testid="channel-fetch-models"/)
+  assert.match(form, /data-testid="channel-test-connection"/)
+  assert.match(form, /props\.api\.probe\?\.\(\{[\s\S]*?providerId: props\.isNew \? '' : String\(props\.provider\?\.id \|\| ''\),/)
+  assert.match(form, /:disabled="probing"/)
+  assert.doesNotMatch(form, /console\./)
+
+  const manager = fs.readFileSync(FILES[0], 'utf8')
+  assert.match(manager, /:api="api"/)
+  assert.match(manager, /function validateProvider\(/)
+  assert.match(manager, /props\.api\.probe\(\{ providerId: provider\.id \|\| '', url: provider\.url \|\| '' \}\)/)
+  assert.match(manager, /clone\.models = toModelIds\(clone\.models, clone\.model\)/)
+  assert.match(manager, /function mirrorDeclaredModels\(/)
+})
+
+test('every model saved by the dialog reaches the stored channel and the composer list', () => {
+  const cleanProvider = loadCleanProvider(fs.readFileSync(FILES[0], 'utf8'))
+  const { normalizeAntigravityProviderStorageShape } = require('../packages/agent/electron/db/providerStorage/antigravityShape')
+  const { normalizeCodebuddyProviderStorageShape } = require('../packages/agent/electron/db/providerStorage/codebuddyShape')
+
+  // 编辑一条已有两个模型的 Antigravity 渠道，去掉一个、再加一个
+  const antigravity = cleanProvider({
+    id: 'agy-1', name: 'Example', key: '', url: 'https://api.example.invalid/antigravity',
+    model: 'gemini-example-pro', models: ['gemini-example-pro', 'gemini-example-flash', 'gemini-example-new'],
+    thoughtLevel: 'high', runMode: 'default', noProxy: true,
+    settingsConfig: { env: { GOOGLE_GEMINI_BASE_URL: 'https://api.example.invalid/antigravity' }, gateway: { models: ['gemini-example-pro', 'gemini-example-flash'] } },
+  })
+  assert.deepEqual(antigravity.models, ['gemini-example-pro', 'gemini-example-flash', 'gemini-example-new'])
+  assert.deepEqual(antigravity.settingsConfig.gateway.models, antigravity.models)
+  const storedAgy = normalizeAntigravityProviderStorageShape({ provider: antigravity }).config
+  assert.deepEqual(storedAgy.models, antigravity.models)
+  assert.equal(storedAgy.model, 'gemini-example-pro')
+  assert.equal(storedAgy.url, 'https://api.example.invalid/antigravity')
+
+  // WorkBuddy：条目上的其它字段保留，新模型只有 id；未改动的行再次清理结果不变
+  const codebuddy = loadCleanProvider(fs.readFileSync(FILES[0], 'utf8'), 'codebuddy')
+  const wb = codebuddy({
+    id: 'wb-1', name: 'Example', key: '', url: 'https://api.example.invalid/v1',
+    model: 'model-a', models: [{ id: 'model-b', vendor: 'example' }, { id: 'model-a' }],
+    permissionMode: 'readonly', effort: '',
+    settingsConfig: { url: 'https://api.example.invalid/v1/chat/completions', apiKey: '', models: [{ id: 'model-b', vendor: 'example' }, { id: 'model-a' }] },
+  })
+  assert.deepEqual(wb.models, ['model-a', 'model-b'])
+  assert.deepEqual(wb.settingsConfig.models, [{ id: 'model-a' }, { id: 'model-b', vendor: 'example' }])
+  assert.deepEqual(codebuddy(wb), wb)
+  const storedWb = normalizeCodebuddyProviderStorageShape({ provider: wb }).config
+  assert.deepEqual(storedWb.models.map(item => item.id), ['model-a', 'model-b'])
+  assert.equal(storedWb.model, 'model-a')
+})
+
+test('WorkBuddy settings no longer carry the "port a channel" section', () => {
+  const source = fs.readFileSync(FILES[1], 'utf8')
+  assert.doesNotMatch(source, /cbPort|PortChannel|channelPort|previewPort|commitPort|portSources/)
+  assert.doesNotMatch(source, /codexGetProviders/)
+})
+
+const require2 = createRequire(import.meta.url)
 
 test('import partial failures stay visible and Antigravity login progress is restorable', () => {
   const importSource = fs.readFileSync('packages/agent/src/components/agentCommon/components/ImportConfig.vue', 'utf8')

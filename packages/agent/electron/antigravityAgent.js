@@ -36,6 +36,7 @@ const { defaultAntigravityRuntimeConfig } = require('./antigravity/runtimeConfig
 const { maskSecret } = require('./antigravity/secretMask')
 const { fetchAntigravityLatestVersion, installAntigravityCli } = require('./antigravity/release')
 const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers')
+const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe')
 const { createAntigravityLoginHost } = require('./antigravity/loginHost')
 const { omitEnvironmentKeys } = require('./shared/envCredentials')
 
@@ -301,6 +302,8 @@ function createAntigravityAgent({
         modes: capabilities.modes || null,
         configOptions: capabilities.configOptions || [],
         agentCapabilities: capabilities.agentCapabilities || null,
+        // CLI 报告的 `/` 命令清单；之后若有更新，仍经 capabilities 系统消息送达。
+        availableCommands: capabilities.availableCommands || [],
         protocolVersion: capabilities.protocolVersion,
         apiKeySource: prepared.runtime.source,
         resumed: started.resumed,
@@ -721,6 +724,15 @@ function createAntigravityAgent({
       await refreshRuntimeConfiguration()
       return result
     })
+    // 设置页“测试连接 / 获取模型列表”：用表单里的地址和 Key 探测一次；Key 留空时用这一行已保存的
+    // Key（明文只在主进程里取，不回传渲染端）。
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.PROBE_CHANNEL, async (_, payload = {}) => {
+      const stored = typeof runtimeConfig.readPayload === 'function'
+        ? await runtimeConfig.readPayload().catch(() => null)
+        : null
+      const target = resolveProbeTarget(payload, stored?.providers || [])
+      return probeChannel({ kind: 'antigravity', url: target.url, key: target.key })
+    })
     if (typeof runtimeConfig.readPayload === 'function' && typeof runtimeConfig.writeProviders === 'function') {
       registerProviderChannelHandlers({
         ipcMain: targetIpcMain,
@@ -795,7 +807,9 @@ function createAntigravityAgent({
       const chatKey = String(payload.sessionId || payload.chatKey || '')
       const existing = manager.get(chatKey)
       if (existing?.sessionId) return { ok: true, ...existing.getCapabilities() }
-      const capabilities = await withEphemeralTransport(path.resolve(payload.cwd || process.cwd()), String(payload.cliSessionId || ''), transport => {
+      // 探测会话只读能力：等 CLI 报告完 `/` 命令清单再返回，新会话在第一条消息之前也有命令可选。
+      const capabilities = await withEphemeralTransport(path.resolve(payload.cwd || process.cwd()), String(payload.cliSessionId || ''), async transport => {
+        if (typeof transport.waitForAvailableCommands === 'function') await transport.waitForAvailableCommands()
         return transport.getCapabilities()
       }, true)
       return { ok: true, ...capabilities }
