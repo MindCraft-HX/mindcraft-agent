@@ -527,6 +527,18 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 - 没有做的验收：真实发送、账号登录、安装后首次启动（只运行了 `win-unpacked` 里的程序，没有实际安装）。
 - 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续（之前的本地 beta 构建也是这样）；A.3 表里的差距原样存在，`refreshPanelCapabilities()` 仍没有调用点。
 
+### E.12 打包记录：`1.4.9-wb.5`（2026-12-18）
+
+- 打包所用提交是 `8d2796a`（`test(e2e): keep the e2e window producing frames when it is occluded`），版本号提交是 `cdeb460`（`chore(release): bump version to 1.4.9-wb.5`，三处版本一致）。`8d2796a` 只改 `tests/e2e/smoke-boot.cjs` 的启动开关，不进安装包。
+- 命令：`npm run electron:build-beta-win`。产物是 `dist_electron/MindCraft-Agent Setup 1.4.9-wb.5.exe`（168535240 字节，sha256 `8eb3a14a4b26fb06df83c438aa1dec2800a1ff5505eb8aad3e52af2c3d6f653b`）和更新清单 `dist_electron/wb.yml`。没有上传 COS。构建脚本去掉了 `package.json` / `package-lock.json` 的末尾换行，已按原样补回。
+- 门禁（在 `8d2796a` 上）：`npm test` 第 1 段 1404 项 1403 通过 / 0 失败 / 1 跳过，第 2 段 500 / 500；`test:contract` 189 文件 1540 / 1540；`npm run build` 通过；`test:e2e` 完整两遍均 36 / 36。
+- `test:e2e` 的过程数字：在 `cdeb460` 上首跑与重跑都是 33 / 36，失败为 T19 / T21 / T28（Phase 5 PTY 回显两项、Phase 7 预览截图）；单独重跑 3 轮结果相同。取证结论：PTY 字节流里 marker 完整回显、DOM dump 正常，只有子视图渲染产出为空——用户白天使用机器时 e2e 窗口被完全遮挡，Chromium 对完全遮挡窗口停止出帧；`smoke-boot.cjs` 随后补上与截图基线工具相同的遮挡开关（提交 `8d2796a`），在用户仍在使用机器的情况下连过两遍。取证记录在本机 `test-results/ui-baseline/e2e-investigation.md`（不入库）。
+- 构建源与产物核验（`docs/build-and-deploy.md` §2，`node test-results/ui-baseline/verify-asar.cjs`）：`win-unpacked/resources/app.asar` 里 `dist/`、`electron/`、`packages/agent/` 共 660 个文件与工作区逐字节一致，没有多也没有少；asar 内 `package.json` 的版本是 `1.4.9-wb.5`。
+- 打包产物截图对照（blue 主题 49 张，`compare-wb5-vs-pass5.json`）：43 张逐字节一致，5 张像素零差异（Claude Code 的 5 张，PNG 字节编码差异），1 张不同——`shared/01-home`，差异只有 footer 版本号 `v1.4.9-wb.4` → `v1.4.9-wb.5`（108 / 4470080 像素，bbox 11×15）。采集 0 step errors、0 stale-frame。资产在本机 `test-results/ui-baseline/wb5-blue/`（不入库）。
+- 真实 Key 实测（验收会话已完成，`test-results/provider-seed/acceptance-report.md`）：Antigravity（“MindCraft 反代”）与 WorkBuddy（“GLM CodingPlan”）两家各完成真实回复、`@文件`、获取模型列表与测试连接，均走配置的端点（AGY `POST {端点}/v1beta/models/<型号>:streamGenerateContent`，WB `POST {端点}/chat/completions`），返回 200。
+- 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收。
+- 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
+
 ## 附录 F：复盘（2026-12-18）
 
 用户在验收 wb.4 后指出这一轮没有按本方案推进，要求停下复盘。以下是对照本方案、`architecture.md`、`ui-contract.md` 和代码得出的事实；F.4 的纠正顺序已于 2026-12-18 经用户确认，第 1、2 条的落地见附录 G、附录 H。
