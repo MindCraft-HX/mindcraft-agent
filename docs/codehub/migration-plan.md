@@ -555,6 +555,20 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 - 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收。
 - 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
 
+### E.13 打包记录：`1.4.9-wb.6`（2026-12-19）
+
+- 版本号提交是 `4dcdd61`（`chore(release): bump version to 1.4.9-wb.6`，三处版本一致），打包所用提交即 `4dcdd61`（基于 `4ab6f33`）。本版内容：七项体验修补、WorkBuddy 渠道支持 OpenAI Responses 格式（API 格式下拉、预设按格式筛选、Responses 下推理强度生效）、Antigravity 默认型号改为 Gemini 4（carbon / neon / hydrogen）。
+- 命令：`npm run electron:build-beta-win`。产物是 `dist_electron/MindCraft-Agent Setup 1.4.9-wb.6.exe`（168550992 字节，sha256 `6d247f538c2176f9be4b32257d75a238d232a1c55461d5034015bc4c80379273`）和更新清单 `dist_electron/wb.yml`。没有上传 COS。构建脚本去掉了 `package.json` / `package-lock.json` 的末尾换行，已按原样补回。
+- 门禁（在 `4dcdd61` 上，日志在本机 `test-results/wb6/`，不入库）：
+  - `npm test` 两轮整套均为 1488 项 1485 通过 / 0 失败 / 1 跳过 / 2 cancelled（exit 1）——cancelled 的只有已知的 `tests/acp-connection.test.cjs` 两项（forced close、taskkill，cancelledByParent 偶发）；单独重跑该文件三次均 10 / 10。
+  - `test:contract` 190 文件 1590 / 1590。
+  - `npm run build` 通过。
+  - `test:e2e` 完整两遍均 35 / 36：唯一失败是 Phase 10「右键路径锚点弹出三项菜单，复制路径写入剪贴板」。打包时机器处于锁屏状态（LogonUI），系统剪贴板不可用——两轮运行前后用 PowerShell `Get-Clipboard -Raw` 检测均读取失败（只记录可读性，未读取内容）。按环境阻塞记录，其余 35 项（含 PTY 回显、Phase 7 截图）两遍全过。
+- 构建源与产物核验（`node test-results/ui-baseline/verify-asar.cjs`）：`win-unpacked/resources/app.asar` 里 `dist/`、`electron/`、`packages/agent/` 共 664 个文件与工作区逐字节一致，没有多也没有少；asar 内 `package.json` 的版本是 `1.4.9-wb.6`。
+- 打包产物截图对照（blue 主题 49 张，与同一提交的源码构建基线对照，`test-results/wb6/compare-wb6-vs-pass6.json`）：**49 张全部逐字节一致**，0 差异、0 缺失。源码与打包两次采集均 0 step errors、0 stale-frame。资产在本机 `test-results/wb6/pass6-blue/`、`wb6-blue/`（不入库）。
+- 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（本版功能未重测，沿用 E.12 引用的验收事实）。
+- 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
+
 ## 附录 F：复盘（2026-12-18）
 
 用户在验收 wb.4 后指出这一轮没有按本方案推进，要求停下复盘。以下是对照本方案、`architecture.md`、`ui-contract.md` 和代码得出的事实；F.4 的纠正顺序已于 2026-12-18 经用户确认，第 1、2 条的落地见附录 G、附录 H。
