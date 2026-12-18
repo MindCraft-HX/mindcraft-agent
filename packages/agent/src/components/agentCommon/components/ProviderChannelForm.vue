@@ -11,13 +11,16 @@
         </div>
 
         <!-- 字段顺序、间距与 Codex / Claude Code 的添加供应商弹窗一致 -->
-        <div class="setting-group">
-          <label class="setting-label">{{ $t('settings.providerName') }}</label>
-          <input class="setting-input" v-model="form.name" :placeholder="$t('settings.namePlaceholder')" data-testid="channel-name" />
-        </div>
-        <div class="setting-group">
-          <label class="setting-label">{{ $t('settings.remark') }}</label>
-          <input class="setting-input" v-model="form.note" :placeholder="$t('settings.remarkOptional')" />
+        <!-- 名称 | 备注 同一行两列（同 Claude Code），弹窗在默认窗口高度下不出滚动条 -->
+        <div class="setting-pair">
+          <div class="setting-group">
+            <label class="setting-label">{{ $t('settings.providerName') }}</label>
+            <input class="setting-input" v-model="form.name" :placeholder="$t('settings.namePlaceholder')" data-testid="channel-name" />
+          </div>
+          <div class="setting-group">
+            <label class="setting-label">{{ $t('settings.remark') }}</label>
+            <input class="setting-input" v-model="form.note" :placeholder="$t('settings.remarkOptional')" />
+          </div>
         </div>
 
         <div class="setting-group">
@@ -41,6 +44,7 @@
             <span v-if="kind === 'antigravity'" class="setting-hint">{{ $t('settings.optional') }}</span>
           </label>
           <ApiBaseInput
+            class="setting-base"
             :model-value="form.url"
             :agent-type="kind"
             input-class="setting-input"
@@ -158,6 +162,8 @@ const props = defineProps({
   /** Renderer-facing flag: the stored row already has a key, so a blank input keeps it. */
   hadApiKey: { type: Boolean, default: false },
   kind: { type: String, default: 'antigravity' },
+  /** 头像在名称为空时显示的文字（调用方给这一行的序号）。 */
+  avatarFallback: { type: String, default: '' },
   /** Suggested model IDs (runtime selectors or the CLI's own list); never treated as the channel's models. */
   modelOptions: { type: Array, default: () => [] },
   effortOptions: { type: Array, default: () => [] },
@@ -190,7 +196,7 @@ const normalizedEffortOptions = computed(() => (Array.isArray(props.effortOption
 
 const avatarLetter = computed(() => {
   const name = String(form.name || '').trim()
-  return name ? name[0].toUpperCase() : 'D'
+  return name ? name[0].toUpperCase() : (props.avatarFallback || '?')
 })
 
 /** Every model this channel declares, the default one first. */
@@ -370,14 +376,18 @@ function onSave() {
   display: flex; align-items: center; justify-content: center;
 }
 .setting-group { display: flex; flex-direction: column; gap: 5px; }
+/* 名称 | 备注：同一行两列（同 Claude Code 的弹窗） */
+.setting-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .setting-label { font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
 .setting-label-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
+/* “模型名称”是一组字段的标题，下面的“默认模型 / 其他模型”是它的从属标签 */
+.setting-label-row .setting-label { font-weight: 600; color: var(--cc-text); }
 .setting-label-actions { display: flex; gap: 12px; }
 .setting-sublabel {
   margin-top: 4px;
-  font-size: 12px; color: var(--cc-text-secondary); font-weight: 500;
+  font-size: 12px; color: var(--cc-text-secondary); font-weight: 400;
 }
 .setting-hint { color: var(--cc-text-dim); font-weight: 400; }
 .setting-tip { font-size: 12px; color: var(--cc-text-dim); line-height: 1.4; }
@@ -396,6 +406,17 @@ function onSave() {
 }
 .setting-input:focus { border-color: var(--cc-primary); background: var(--cc-bg-elevated); }
 .setting-input::placeholder { color: var(--cc-text-faint); }
+/* 端点输入框：与同一弹窗里其他输入框同一高度、字体和描边。
+   ApiBaseInput 自带的内边距比表单的输入框高 2px、字体也不同；只在这张表单里对齐，不改其他家的用法。 */
+.setting-base :deep(.api-base-input__field) {
+  padding: 7px 36px 7px 10px;
+  border-color: var(--cc-border);
+  background-color: var(--cc-bg-tertiary);
+  font-family: 'Cascadia Code', Consolas, monospace;
+}
+.setting-base :deep(.api-base-input__field:focus) { border-color: var(--cc-primary); background-color: var(--cc-bg-elevated); }
+.setting-base :deep(.api-base-input__toggle) { border-left-color: var(--cc-border); background: var(--cc-bg-tertiary); }
+.setting-base :deep(.api-base-input__toggle:hover) { background: var(--cc-bg-hover); }
 .setting-select-wrap { position: relative; width: 100%; }
 .setting-select {
   @include sp.control-select;
@@ -412,8 +433,12 @@ function onSave() {
 }
 .setting-eye:hover { background: var(--cc-bg-hover); }
 .setting-checkbox {
-  display: flex; align-items: center; gap: 7px;
-  font-size: 12px; color: var(--cc-text-muted); cursor: pointer; user-select: none;
+  display: inline-flex; align-items: center; gap: 8px; min-height: 20px;
+  font-size: 12px; color: var(--cc-text-secondary); cursor: pointer; user-select: none;
+  input {
+    width: 14px; height: 14px; margin: 0; flex-shrink: 0;
+    accent-color: var(--cc-primary); cursor: pointer;
+  }
 }
 
 /* 探测结果：成功绿、失败红；文案由主进程去掉 Key 之后才到这里 */
@@ -444,10 +469,11 @@ function onSave() {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-/* 其他模型：标签 + 行内输入 */
+/* 其他模型：标签 + 行内输入；模型很多时框内滚动，最多约四行，不把弹窗撑长 */
 .model-chips {
-  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-  min-height: 28px; padding: 4px 6px; box-sizing: border-box;
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; align-content: flex-start;
+  min-height: 28px; max-height: 118px; overflow-y: auto;
+  padding: 4px 6px; box-sizing: border-box;
   border: 1px solid var(--cc-border); border-radius: 6px; background: var(--cc-bg-tertiary);
 }
 .model-chip {

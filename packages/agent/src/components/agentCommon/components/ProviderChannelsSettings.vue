@@ -49,6 +49,7 @@
       :api="api"
       :model-options="normalizedModelOptions"
       :effort-options="normalizedEffortOptions"
+      :avatar-fallback="avatarFallback"
       :saving="saving"
       @save="handleFormSave"
       @close="formVisible = false"
@@ -135,6 +136,8 @@ async function loadProviders() {
     rows.value = Array.isArray(result?.providers) ? result.providers : []
     activeIdx.value = Number.isInteger(result?.activeIdx) ? result.activeIdx : -1
     if (selectedIdx.value >= rows.value.length) selectedIdx.value = rows.value.length - 1
+    // 与 Claude Code / Codex 相同：刚打开时“使用中”的渠道就是带底色的选中行。
+    if (selectedIdx.value < 0) selectedIdx.value = activeIdx.value
   } catch (err) {
     error.value = String(err?.message || err)
   }
@@ -228,8 +231,13 @@ async function copyProvider(index) {
 }
 
 async function activate(index) {
+  // 与 Claude Code / Codex 相同：点“启用”的这一行同时成为带底色的选中行。
+  selectedIdx.value = index
   await persist(rows.value.map(cleanProvider), { activateIndex: index })
 }
+
+/** 弹窗头像在名称为空时显示这一行在列表里的序号（与列表行的头像同一规则）。 */
+const avatarFallback = computed(() => String((isNew.value ? rows.value.length : editingIndex.value) + 1))
 
 /** 真实验证：主进程用这一行已保存的 Key 向端点请求一次模型列表；Key 不回传渲染端。 */
 async function validateProvider(index) {

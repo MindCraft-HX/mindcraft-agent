@@ -2549,19 +2549,20 @@ onUnmounted(() => {
   gap: 8px;
   margin-top: 6px;
 }
+/* 左侧按钮间距 4px、右侧下拉间距 8px，与 Claude Code / Codex 输入工具栏相同 */
 .cli-toolbar .toolbar-left,
 .cli-toolbar .toolbar-right {
   display: flex;
   align-items: center;
-  gap: 6px;
   min-width: 0;
 }
-.cli-toolbar .toolbar-left { flex-shrink: 0; }
+.cli-toolbar .toolbar-left { flex-shrink: 0; gap: 4px; }
 /* 窄宽度：右侧下拉换行并右对齐，不挤压、不溢出 */
 .cli-toolbar .toolbar-right {
   flex-shrink: 1;
   flex-wrap: wrap;
   justify-content: flex-end;
+  gap: 8px;
 }
 .cli-toolbar .toolbar-btn {
   display: inline-flex;
