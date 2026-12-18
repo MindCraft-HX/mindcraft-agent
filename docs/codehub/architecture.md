@@ -142,7 +142,7 @@ visibility: 仅由实现状态与产品开关派生
 | Antigravity | ACP `thought_level` / `configOptions` 与 `availableModels` | 运行时返回为权威，模型变化后重新计算 |
 | WorkBuddy | CLI `--effort` | CLI 2.185.0 已实测支持 `minimal/low/medium/high/xhigh/max`。账号目录里各模型支持的档位不同，是否按模型门控待用户决定（见 migration-plan.md 附录 B） |
 
-`minimal` 是极低思考强度，不是“没有 effort”。WorkBuddy 的六档必须保留。
+`minimal` 是极低思考强度，不是“没有 effort”。WorkBuddy 的六档必须保留。实测（2026-12-18）：CLI 收下这六个值，但应用的 API Key 渠道只注入两个环境变量，`--effort` 到不了请求；要让档位生效先得有型号配置，见 [migration-plan.md](./migration-plan.md) 附录 I.4。
 
 公共 `reasoning.source` 可包括：
 

@@ -287,7 +287,7 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 
 ## 附录 B：后续事项
 
-下列事项已与用户对齐，不在阶段 1、2 内实现，按触发时机推进。
+下列事项已与用户对齐，不在阶段 1、2 内实现，按触发时机推进。最后六行来自 2026-12-18 的查证与回归（见附录 I），是否做、何时做以主会话与用户的对齐为准。其中“WorkBuddy 的 effort 控件”一行补充上面“WorkBuddy 思考强度按模型门控”一行：那一行写的“API Key 模式保持静态”，实测是六档到不了请求（附录 I.4）。
 
 | 事项 | 现状 | 计划 | 触发时机 |
 | --- | --- | --- | --- |
@@ -295,6 +295,12 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 | 用量上限 | 无 | 优先按 token 用量而不是美元：四家通用，且与第三方渠道单价无关。SDK 的 `maxBudgetUsd` 仅 Claude 可用，其计价口径未验证 | 步数上限之后 |
 | 账号额度展示 | Claude Code 已实现：订阅账号下读取 5 小时与 7 天窗口的已用百分比和重置时间，状态栏显示 5 小时窗口百分比，超过 80% 变警告色。Antigravity 有 `agy usage --json`（CLI 1.5.22 起）但未接入。WorkBuddy（CLI 2.185.0）与 Codex（CLI 0.162.0）当前命令列表没有额度命令；WorkBuddy 的账号目录里有每个模型的积分系数和限流配置，但没有剩余额度 | 作为 Metrics Presentation 公共表示层的一部分：公共展示加各家 adapter。额度只在账号模式下存在；API Key 渠道没有套餐额度，不展示，也不把请求计数当作剩余额度 | 阶段 3 |
 | WorkBuddy 思考强度按模型门控 | 现为固定的六档（`minimal` 到 `max`），不随模型变化。账号目录的 `data.models[].reasoning.supportedEfforts` 因模型而异：例如 `hy4std` 只有 `high`，`minimax-m4` 是 `low` 到 `max` 五档，部分模型为空 | 是否按目录收窄可选项需要用户决定；决定前保持六档不变。若做，账号模式按目录、API Key 模式保持静态，来源记为 `model-config` | 账号模式真实验证之后 |
+| WorkBuddy 主进程加闸：Key 在、地址空 | Key 非空而基址为空时主进程照常启动会话：`setEnvironmentKey` 对空地址是删掉 `CODEBUDDY_BASE_URL`，CLI 的基址落到 `https://www.codebuddy.ai/v2`，Key 被发给 CodeBuddy 官方网关。表单要求填地址，但 `providers/codebuddy.js` 的 `isIncomplete` 只在 Key 和地址都没有时为真，导入出来的“有 Key 没地址”的行算完整（附录 I.5） | 主进程加一道闸：Key 非空而基址为空时拒绝启动 WorkBuddy 会话，不把 Key 交给 CLI 自己决定发去哪 | 未排期 |
+| WorkBuddy 渠道的“API 格式”选项 | 存储里有 `api` 字段（默认 `openai-completions`），运行时不看；应用只注入两个环境变量，永远走 Chat Completions。`api: openai-responses` 的渠道（例如导入的 Codex 渠道，基址 `…/api/v1`）会被当成 Chat 跑，智谱回 403（附录 I.1、I.5） | 渠道增加“API 格式”选项，只有 Chat Completions 与 OpenAI Responses 两项，不提供 Anthropic Messages；按格式决定注入方式。Chat 保持纯环境变量。Responses 需要型号配置，候选是 `ACC_PRODUCT_CONFIG_V3`（纯环境变量、不落盘，但没有正式文档）或 `CODEBUDDY_CONFIG_DIR` 加 `models.json`（官方写法，但整个配置目录被挪走），做之前定。预设里不出现 Anthropic 地址；Responses 用的智谱地址 `https://open.bigmodel.cn/api/v1` 等格式切换做了再加 | 未排期；先定 Responses 的注入方式 |
+| WorkBuddy 的 effort 控件（API Key 模式） | 六档照常可选，`--effort` 也传给了 CLI，但应用现在的注入方式下到不了请求：型号不在 CLI 的任何清单里，CLI 把思考设置整体删掉。GLM-5.4 在 coding 端点默认就带推理输出。只有 Responses 格式加型号配置声明 `supportedEfforts` 时档位才真的变化，Chat 格式只有开 / 关（附录 I.4） | 二选一待定：(a) API Key 渠道也走型号配置并声明 `supportsReasoning`、`reasoning.supportedEfforts`，让六档进请求；(b) 做 (a) 之前，API Key 模式下把 effort 控件禁用，并说明当前渠道的思考强度由模型服务端决定 | 未排期；(a) 依赖上一行里 Responses 的注入方式 |
+| MindCraft 反代对 CodeBuddy 系统提示词回 429 | CLI 经反代的 Chat 与 Responses 请求都能到达正确入口、鉴权通过，但反代上游对 CodeBuddy 自带系统提示词里的一段文字回 429；换掉那一段之后是 504 或流不结束。至今没有拿到经 CLI 加反代的真实回复（附录 I.3） | 反代侧处理那一段文字触发的 429 和之后的超时；处理之前不把 OpenAI 兼容基址 `https://api.mindcraft.com.cn/antigravity/v1` 上预设 | 反代侧处理之后 |
+| Codex 表单：选预设后协议不回切 | Codex 的添加 / 编辑表单里，先手动选了 chat，再选一条不带 `apiFormat` 的预设，不会切回 responses。现在 Codex 预设全部显式带协议，走预设不会再碰到；手动改过协议的仍要注意（附录 I.6） | 公共表单接入 Codex 时，选预设要同时写入协议，不沿用这个行为 | 阶段 4 换 Codex 设置页时（H.2 第 6 步） |
+| WorkBuddy 账号模式已登录时的模型列表 | 账号模式已登录时模型显示“未配置”，没有列出官方型号目录（2026-12-18 回归的发现） | 按 A.2：账号模式已登录时读取 CLI 保存的官方目录并列出型号 | 账号模式的真实回归（阶段 2 退出条件） |
 
 账号额度的既有证据在历史方案 `docs/archive/antigravity-provider-plan.md`：R9、B5 记录 API Key 模式下 `agy usage` 与登录态耦合、不可假定可查；B3 记录已登录与过期状态未验证；B10 记录订阅账号下的真实输出未测。
 
@@ -314,6 +320,16 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 - WorkBuddy 账号目录里的 18 个模型对当前账号是否全部可用。目录里有限流配置和促销信息，尚未逐一实测。
 - Codex CLI 版本基线不一致：本机是 `codex-cli 0.162.0`，`docs/provider-runtime-dependency-policy.md` 的测试基线写的是 0.144.5。尚未处理，需要确认按哪个版本验收，再更新依赖政策。
 - 针对已被否决的 `1.4.9-wb.3` 安装包，通用冒烟 `tests/e2e/smoke-boot` 有 4 项未通过（终端提示符就绪与回显、预览截图、剪贴板），与 Provider UI 无关，尚未闭环。证据见 `docs/archive/codehub-auth-provider-remediation.md`。
+- MindCraft 反代为什么对 CodeBuddy 自带系统提示词里的那一段文字回 429（上游的安全策略，还是反代自己的规则），以及绕开之后的 504 和流不结束。本机只能定位到“哪一段文字触发”；经 CLI 加反代的真实回复至今没有拿到（附录 I.3）。
+- GLM 的 Chat 接口是否理会 `reasoning_effort`：带了 `reasoning_effort: "high"` 回复正常且有推理，没有对比不同取值的输出差异（附录 I.4）。
+- Chat 格式下的思考开关声明（`supportsReasoning`、`compat.thinkingFormat`）只对 `models.json` 条目做过；`ACC_PRODUCT_CONFIG_V3` 注入的 Chat 型号没有测（附录 I.4）。
+- `ACC_PRODUCT_CONFIG_V3` 的稳定性：只在 2.185.0 上实测过，没有正式文档（CHANGELOG 2.105.0 提到过“`ACC_PRODUCT_CONFIG_V3` 注入的模型”）；2.191.3 的包里对 V1、V2 带型号的情况加了报错，V3 没有运行验证。
+- CodeBuddy CLI 2.191.3 没有运行，只做了静态核对（附录 I.1）。
+- WorkBuddy 桌面版用的 `codebuddy-lite-wb.mjs` 没有动态测；应用走的是 `codebuddy -p`，即 headless 包。静态上它同样只有两种格式。
+- `models.json` 条目里的 `maxInputTokens`、`supportsImages`、`relatedModels` 等字段没有逐一验证。
+- “导入会产生有 Key 没地址的 WorkBuddy 渠道”是读代码得出的（附录 I.5 第 2 条），没有实际构造导入来验证。
+- MiniMax 的旧域名 `api.minimaxi.com` 目前仍在线、行为与新域名相同，以后会不会停用没有官方说法（附录 I.6）。
+- Codex 的 chat 格式预设依赖应用内的协议转换代理（本机 Codex CLI 0.162.0 只认 Responses），没有逐条实测代理（附录 I.6）。
 
 ## 附录 D：服务条款提示（2026-12-17 查阅）
 
@@ -750,3 +766,161 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 - 对象：`claudeCode/index.vue`；G.1 里列出的私有副本与 Claude 专属文件；`claudeCode/utils/claudeMetricsMerge.mjs`；切换后不再被引用的 `claudeCode/utils/`、`claudeCode/composables/` 文件。
 - 条件与 Codex 相同：两步都已切换；回归清单全部通过并记下了提交号，其中包含真实打包应用里的启动和发送；没有别的引用。删除是单独的提交，并更新守卫基线和 G.1。
 - `ManagePlugins.vue`、`ManageSkills.vue`、`messages/tools/ToolAgent.vue` 在 Codex 还引用它们的时候不算“这一家的旧实现”。Codex 切换后如果还在引用，这三个文件上提为公共件（G.3 第 1 条），或者保留到阶段 5 随 T1 基线的三条跨 Provider 引用一起处理。
+
+## 附录 I：WorkBuddy 协议与端点事实（2026-12-18）
+
+本附录记录 2026-12-18 两项查证的结论：WorkBuddy（CodeBuddy CLI）支持哪些请求格式、`--effort` 的去向、经 MindCraft 反代的结果，以及四家 API 地址预设的核对。只写结论、证据位置和出处。查证对象是本机 npm 全局的 `@tencent-ai/codebuddy-code` 2.185.0；下文的“行 : 列”都指它的 `dist/codebuddy-headless.js`，应用侧的行号按提交 `cd83526`。端到端结果来自隔离 HOME 下的真实 Key 实测。脚本和脱敏输出在 `test-results/wb-protocol/report.md`、`test-results/api-presets/report.md` 及其同目录（git 忽略目录，不含 Key）；括号里的用例编号指那里的用例。
+
+### I.1 三种格式的结论
+
+应用现在的调用方式是 `codebuddy -p --output-format stream-json --verbose --model <型号>`，只注入 `CODEBUDDY_API_KEY`、`CODEBUDDY_BASE_URL` 两个环境变量（`packages/agent/electron/codebuddy/cliTransport.js:115-116`）。
+
+| 格式 | 结论 | 怎么选 | 证据 |
+| --- | --- | --- | --- |
+| OpenAI Chat Completions | 支持，是默认。应用现在的注入方式永远走它 | 不用选。请求是 `POST {CODEBUDDY_BASE_URL}/chat/completions` | 格式只看型号配置的 `api` 字段，认的值是 `openai-responses`、`openai-codex-responses`、`azure-openai-responses`（5372:391122）；别的值或没有型号配置都按 Chat 处理（`createModelChain` 1932:96248 起；`isOpenAIResponsesApi` 5372:391202）。只给两个环境变量时发出的请求都是 OpenAI Chat 请求体（接收池用例 S1–S5、S8–S13） |
+| OpenAI Responses | 支持，有条件：必须有一条型号配置把 `api` 写成上面三个值之一。只给环境变量选不了 | `models.json` 条目，或环境变量 `ACC_PRODUCT_CONFIG_V3` 内联同样的条目；请求发往 `{url}/responses` | 模型实现只有 `OpenAIChatCompletionsModel` 和 `OpenAIResponsesModel` 两个类（9356:518372），Responses 的请求路径在 `responses.create`（9356:303474）；型号配置由 `CustomModelsProductProvider`（7163:79831）和 ACC 提供者（7163:89098）读入。端到端 R1、X1b、X2、X3 回复 “OK”；只给环境变量的 E3 发的是 `/api/v1/chat/completions`，403 |
+| Anthropic Messages | 不支持：没有开关、环境变量或参数，安装包里没有 Anthropic 客户端 | 无。把地址改到 `/v1/messages` 也只会发出 OpenAI Chat 的请求体 | `dist/` 下 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`/v1/messages`、`anthropic-version` 都是 0 处；`ANTHROPIC_API_KEY` 只有 1 处，在日志打码的敏感变量名单里（1524:10324）。`anthropic-messages` 出现 333 次，全部是内置型号目录的元数据（5372 行），没有代码拿它做比较。端到端 A1–A4 都拿不到回复 |
+
+**取基址、取 Key、放鉴权头**（`createModelChain` 1932:95972 起）：型号配置里有 `url` 就用 `url`；否则有 `CODEBUDDY_BASE_URL` 就原样用它，不拼 `/v2`，带子路径就接在子路径后，已经带 `/chat/completions` 时不重复；都没有才落到产品端点加 `/v2`（`resolveModelBaseURL` 1932:92098）。Key 的取值顺序是型号配置的 `apiKey`、登录态、`settings.env.CODEBUDDY_API_KEY`、进程环境 `CODEBUDDY_API_KEY`（`resolveConfiguredApiKey` 1932:39364）。请求同时带 `Authorization: Bearer` 和 `X-API-Key` 两个头，值相同（1932:41903；常量 `API_KEY_HEADER` 7120:54011）。
+
+**出处：**
+
+- 包内自带文档 `dist/web-ui/docs/en%2Fcli%2Fmodels.md` 第 100 行：“Currently only supports OpenAI interface format API”。同文件第 92、353–387 行是 `models.json` 和 `"api": "openai-responses"` 的写法。
+- 包内 `CHANGELOG.md` 2.163.0（2026-10-09）：自定义模型支持 OpenAI Responses API，`models.json` 中的模型可设置 `"api": "openai-responses"`，请求改发 `{url}/responses`。
+- 包内 `env-vars.md` 第 412 行的 DeepSeek 例子写着“兼容 Anthropic 协议”，但例子给的基址实测发的是 `{基址}/chat/completions`（S10）；2.191.3 的文档里这句已经没有了。以代码为准。
+- 历史方案 `docs/archive/codebuddy-provider-plan.md` 的 A.7（纯环境变量路径）、A.8（`models.json` 的 `api:"openai-responses"`）与本次结论一致。
+
+**其它注入入口，逐项查过：**
+
+- 只给 `ANTHROPIC_*` 或 `OPENAI_*` 环境变量：CLI 不读，一个请求都没发出，基址落到自家网关 `https://www.codebuddy.ai/v2`，结果 “Authentication required”（S6、S7）。
+- `--settings '{"env":{…}}'` 和 `~/.codebuddy/settings.json` 的 `env`：等价于设那两个环境变量，同样只会 Chat（S8、S13）。`settings.json` 的全部合法键（3390:100652）里没有协议相关的键。
+- 命令行：没有选协议的参数，相关的只有 `-H/--header`、`--settings`、`--system-prompt`、`--model`、`--effort`（`codebuddy --help`）。
+- 型号配置里 `useCustomProtocol: true`：只让 `url` 原样使用，请求体仍是 Chat（A2）。
+- 内置产品配置（`product.json` 的 `models`）：22 个内置型号都没有 `api` 字段，走自家网关 `{endpoint}/v2/chat/completions`。
+- `ACC_PRODUCT_CONFIG` 和 `_V2` 会把 `models` 删掉（7163:90491），只有 `_V3` 能带型号。
+
+最新版核对：npm 最新 2.191.3（2026-12-15 发布）只做了静态核对，结论相同：`ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`/v1/messages`、`anthropic-version` 仍是 0 处，`anthropic-messages` 仍只出现在型号目录里，自带文档仍写同一句。2.191.3 没有运行。
+
+### I.2 端到端结果（真实 Key）
+
+端到端结果如下。其中的三个失败都是 CLI 在基址后拼了 `/chat/completions`：
+
+| 配置 | 实际请求 | 结果 |
+| --- | --- | --- |
+| 仅两个环境变量，基址 `https://open.bigmodel.cn/api/coding/paas/v4`，GLM-5.4 | `POST …/api/coding/paas/v4/chat/completions` | 回复 “OK”（E1） |
+| 仅两个环境变量，基址 `https://open.bigmodel.cn/api/anthropic` | `POST …/api/anthropic/chat/completions`，Chat 请求体 | 智谱回 HTTP 200 加错误体 `{"code":500,"msg":"404 NOT_FOUND"}`，CLI 报 “No response received from model”（E2） |
+| 仅两个环境变量，基址 `https://open.bigmodel.cn/api/v1` | `POST …/api/v1/chat/completions` | 403 “No permission to access model”（E3） |
+| 仅两个环境变量，基址 `https://api.mindcraft.com.cn/antigravity` | `POST …/antigravity/chat/completions` | 404，少了 `/v1`（P3，见 I.3） |
+| 型号配置 `"api":"openai-responses"`，`url` 为 `https://open.bigmodel.cn/api/v1`，GLM-5.4 | `POST …/api/v1/responses` | 回复 “OK”（R1） |
+
+Chat Completions 加智谱 coding 端点、OpenAI Responses 加智谱 `/api/v1`，GLM-5.4 都回复了 “OK”，两种格式都抓到了请求并拿到真实回复。Anthropic 地址在两种格式下都拿不到回复：`api` 写成 `anthropic-messages` 按 Chat 处理（A1）；`useCustomProtocol` 把地址透传到 `/v1/messages` 之后，请求体仍是 OpenAI Chat，端点回 400（A2、A3）。
+
+Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级 `models.json`（X3）、`CODEBUDDY_CONFIG_DIR` 加 `models.json`（X2）、`ACC_PRODUCT_CONFIG_V3`（X1b）。`CODEBUDDY_CONFIG_DIR` 会把整个 CLI 配置目录挪走，设置、会话、日志都跟着走。`ACC_PRODUCT_CONFIG_V3` 不落盘，但里面的 `apiKey` 不展开 `${VAR}`，去掉它、靠 `CODEBUDDY_API_KEY` 给 Key 才行（X1 的反例）。型号配置里可以完全不写 Key（X4，Chat 格式）。用户级 `models.json` 是官方写法，限制是多个渠道用同一个型号名时只能留一条，而且要往用户的 Provider 目录里写文件。
+
+### I.3 MindCraft 反代（`https://api.mindcraft.com.cn/antigravity`）
+
+不经 CLI 直接探测（2026-12-18）：
+
+| 路径 | 结果 |
+| --- | --- |
+| `GET /antigravity/v1/models` | 200，39 个模型 id |
+| `GET /antigravity/v1beta/models` | 200，39 个。Antigravity 渠道在用的 Gemini 原生入口 |
+| `POST /antigravity/v1/chat/completions` | 200，回复 “OK”。响应里的 `model` 是 `gemini-3.8-flash-tiered`，请求写的是 `gemini-3.1-pro-preview`，反代做了改写 |
+| `POST /antigravity/v1/responses` | 200，`status: completed` |
+| `POST /antigravity/v1/messages` | 200 |
+| `POST /antigravity/{messages,responses,chat/completions}` | 404 |
+| `/v1/*`（根路径，另一条产品线） | 401，反代的 Key 不通用 |
+
+三个入口都存在。WorkBuddy 的 OpenAI 兼容基址要带 `/v1`：`https://api.mindcraft.com.cn/antigravity/v1`。
+
+**CLI 经反代。** 只给环境变量、基址带 `/v1` 时发 `POST /antigravity/v1/chat/completions`；`models.json` 或 `ACC_PRODUCT_CONFIG_V3` 的 Responses 条目发 `POST /antigravity/v1/responses`。两种格式都到达了正确入口，鉴权通过（不通过是 401），但全部 429，换 5 个模型名也一样（P1、Q1–Q3、Z1、Z2、44 号）。型号 `id` 写成自造的名字时反代回 400 `unknown provider for model`（P2），型号名必须是端点认识的真实型号名。拿不到回复的原因在反代上游，不在格式。
+
+**429 的定因。** 把 CLI 发出的那条真实请求直连反代重放，每次只改一个维度：
+
+| 改动 | 结果 |
+| --- | --- |
+| 去掉 `tools` | 429 |
+| `tools` 换成 24 个极简工具 | 429 |
+| `system` 截到 300 字 | 200 |
+| `system` 换成同长度的中性文本 | 200 |
+| `system` 只留真实内容的前一半 | 429 |
+| `system` 只留真实内容的后一半 | 200 |
+| 对前一半再二分 | 触发段在 `system` 的第 1129–2259 个字符（1130 字符）：只留前 1129 个字符是 200，带上这一段是 429 |
+
+触发段是 CodeBuddy 自带系统提示词里的安全规则条文，是 CLI 产品的文字，不是用户数据。反代上游（`provider antigravity`）看到这一段就回 429，与请求大小、工具无关；Responses 格式带同一段同样 429。为什么回 429 在反代侧，本机查不到（附录 C）。
+
+**绕开之后。** 用 `--system-prompt` 把系统提示词换成一句中性话，再让 CLI 经反代跑：Chat 回 504 Gateway Time-out（38 秒），Responses 是 HTTP 200、流开始，但 150 秒内没有结束。本轮没有拿到经 CLI 加反代的真实回复。
+
+### I.4 `--effort` 的去向
+
+- 应用把六档原样传给 CLI：`cliTransport.js:31-33` 在取值合法时加 `--effort`。CLI 收下它（`buildCliSettings` 3390:64050，日志 `CLI --effort option set: high`），合法值是 `minimal, low, medium, high, xhigh, max`（1395:8766）。
+- 应用现在的注入方式下它到不了请求。`--model GLM-5.4` 不在 CLI 的任何清单里，CLI 用只有 `id`、`name` 的空型号配置继续（`computeModel` 1482:87268，日志 “trusting user selection” 1482:88382）；配置思考的第一句是“型号配置没有 `supportsReasoning` 就删掉思考设置并返回”（`configureThinkingSettings` 1395:10988、1395:11030），日志 `[ModelConfig] thinking=off`。带不带 `--effort`，请求体逐字段相同（S2、S11、S12）。
+- `thinking=off` 只说明 CLI 没发思考参数，不说明模型没在想：GLM-5.4 在 coding 端点默认就带推理输出（E1、C1 的响应流里有 `reasoning_content` 增量）。
+- 要让档位生效，型号配置里要声明 `supportsReasoning`。GLM-5.4 的实测：
+
+| 格式 | 型号配置里的声明 | 请求体 | GLM-5.4 的表现 |
+| --- | --- | --- | --- |
+| Chat | `supportsReasoning: true`，`compat: {thinkingFormat: "zai"}` | `thinking: {type:"enabled"}`，不带 `reasoning_effort`；`--effort low` 与 `max` 的请求体一模一样 | 有推理。Chat 接口只有开 / 关，没有档位 |
+| Chat | 同上，另设 `alwaysThinkingEnabled: false` | `thinking: {type:"disabled"}` | 推理增量 0 条 |
+| Chat | 只写 `supportsReasoning: true`，不写 `compat` | `reasoning_effort: "high"` | 200，有推理；是否按这个值调档没有对比（附录 C） |
+| Responses | `supportsReasoning: true`，`reasoning: {defaultEffort, supportedEfforts}` | `reasoning: {summary:"auto", effort:<值>}` | 推理增量 low 0 条、medium 4 条、high 11 条 |
+
+- 规则细节：不声明 `reasoning.supportedEfforts` 时 `max`、`xhigh` 被压成 `high`（`deriveReasoningCapabilities` 5372:1030114）；不带 `--effort` 时落到 `reasoning.defaultEffort`。取值顺序是会话覆盖、设置 `reasoningEffort`（`--effort` 在这里）、`reasoning.defaultEffort`、`reasoning.effort`（1395:12127）。`compat.thinkingFormat: "zai"` 是 CLI 内置的转换规则（`CompatibilityRequestProcessor` 1956:16956 → `adaptChatCompletionsBody` 5372:1031994 → `ThinkingFormatTranslatorRule` 5372:1044639，`zai` 分支 5372:1045487）；CLI 内置目录的 `zai-coding-cn` 只有 glm-4.6v 到 glm-5.3 的 10 个型号（5372:1023552），没有 GLM-5.4，所以要自己写 `compat`。
+
+### I.5 应用侧发现
+
+1. **存储里的 `api` 字段，运行时不看。** `packages/agent/electron/db/providerStorage/codebuddyShape.js:65` 读 `api`（默认 `openai-completions`），第 89 行在导出配置时对 `openai-responses` 做了区分；但 `toCodebuddyRuntime`（第 176–187 行）只返回 `apiKey`、`baseUrl`、`model`、`permissionMode`、`effort` 和固定的 `authMode`，`codebuddy/cliTransport.js:115-116` 只注入两个环境变量。一个 `api: openai-responses` 的渠道（例如导入的 Codex 渠道，基址 `…/api/v1`）会被当成 Chat 跑，必然 403。
+2. **Key 在、地址空时，Key 会被发给 CodeBuddy 官方网关。** `setEnvironmentKey`（`packages/agent/electron/shared/envCredentials.js:9-13`）对空值是“删掉这个变量”；CLI 没有 `CODEBUDDY_BASE_URL` 时基址落到 `https://www.codebuddy.ai/v2`。设置页表单要求填地址（`ProviderChannelForm.vue:317-320`），但主进程发送前不再检查；`providers/codebuddy.js:146` 的 `isIncomplete` 只在 Key 和地址都没有时为真，导入出来的“有 Key 没地址”的行算完整。有一次把 GLM 的 Key 发到了 CodeBuddy 官方网关，已请用户决定是否轮换。
+3. **API Key 模式下 effort 控件无效**（I.4）。
+4. **CLI 发往第三方端点的请求带两份 Key 和自家网关的头。** Key 同时放在 `Authorization: Bearer` 和 `X-API-Key` 里；另有 `X-Agent-*`、`X-IDE-*`、`X-Conversation-*`、`X-Request-Id`、`X-User-Id`、`X-Product`、`X-Private-Data`、`X-CodeBuddy-Request`、`traceparent`、`b3`，以及 OpenAI SDK 的 `x-stainless-*`。非自定义型号的请求体还带 `extra_vars`、`cache_retention`。GLM 不在意，对接严格的网关时要知道。
+5. **环境变量名没有注错。** `CODEBUDDY_API_KEY`、`CODEBUDDY_BASE_URL` 就是 CLI 读的那两个（1932:39364、1932:92098）。
+
+### I.6 四家 API 地址预设的核对
+
+预设目录从 29 条扩到 60 条（提交 `cd83526`）。原有 29 条逐条对照现行官方文档：21 条地址、协议不变，更正 8 条；新增 31 条。Claude Code 19 条（原 13）、Codex 19 条（原 13）、Antigravity 2 条、WorkBuddy 20 条（原 1）。数据在 `packages/agent/src/components/agentCommon/utils/apiBaseCatalog.mjs`（193 行），每条的来源页面链接写在它的注释里；用例是 `tests/agent-api-base-catalog.test.mjs`（契约集）。
+
+更正的 8 条：
+
+| 原条目 | 更正 | 依据（官方文档） |
+| --- | --- | --- |
+| MiniMax（Claude Code）`https://api.minimaxi.com/anthropic` | 域名改为 `https://api.minimax.cn/anthropic` | https://platform.minimaxi.com/docs/guides/quickstart-preparation ；https://platform.minimaxi.com/docs/m-plan/claude-code ；https://platform.minimaxi.com/docs/api-reference/text-chat-anthropic |
+| MiniMax（Codex）`https://api.minimaxi.com/v1`，chat | 域名改为 `https://api.minimax.cn/v1`；协议改为 responses | https://platform.minimaxi.com/docs/m-plan/codex （`wire_api = "responses"`）；https://platform.minimaxi.com/docs/api-reference/responses-create |
+| 火山 AgentPlan（Claude Code）`…/api/coding` | `/api/coding` 是 Coding Plan 的地址，Agent Plan 在 `/api/plan`，两个套餐的地址和 Key 各自专属。改名“火山 CodingPlan”，id 改为 `volcengine-coding-plan`；另加“火山 AgentPlan” | https://docs.volcengine.com/docs/zh/ark/coding-plan-personal-ai-claude-code ；https://docs.volcengine.com/docs/zh/ark/agent-plan-personal-faq |
+| 火山 AgentPlan（Codex）`…/api/coding/v3`，chat | 同上改名、改 id；协议改为 responses；另加 AgentPlan（`/api/plan/v3`，responses） | https://docs.volcengine.com/docs/zh/ark/coding-plan-personal-ai-codex |
+| 豆包 Seed（Codex）`…/api/v3`，chat | 协议改为 responses | https://docs.volcengine.com/docs/zh/ark/ai-tools-codex ：“按量计费模型服务支持 Responses API” |
+| 阿里云百炼（Codex）`…/compatible-mode/v1`，chat | 协议改为 responses | https://help.aliyun.com/zh/model-studio/codex ：按量计费的配置是 `wire_api = "responses"` |
+| Kimi API（Codex）`https://api.moonshot.cn/v1`，chat | 协议改为 responses | https://platform.kimi.com/docs/guide/codex-kimi ：“Kimi 开放平台原生支持 Codex 使用的 Responses API” |
+| Kimi Coding Plan（Codex）`https://api.kimi.com/coding/v1`，chat | 协议改为 responses | https://www.kimi.com/code/docs/third-party-tools/codex ：`wire_api` 必须是 `"responses"` |
+
+- Codex 里仍是 chat 的 3 条：硅基流动（API 手册只有 Chat Completions，没有 Responses 接口）、阿里云百炼 Coding（https://help.aliyun.com/zh/model-studio/codex ：“Coding Plan 使用 Chat Completions API”）、腾讯云 CodingPlan（https://cloud.tencent.com/document/product/1823/130098 ：“新版本 Codex 采用 Responses API 接口，暂不支持 Chat/Completions API”）。`mindcraft-api`、`deepseek`、`zhipu` 三条原来不写 `apiFormat`，现在显式写成 `responses`。
+- MiniMax 域名复核：现行官方文档写的都是 `api.minimax.cn`；文档索引 https://platform.minimaxi.com/docs/llms.txt 和已下载的 8 个页面（Claude Code、Codex、Cursor、OpenCode、other-tools、quickstart-preparation、m-plan/faq、faq/about-apis）里 `api.minimaxi.com` 出现 0 次，没有找到域名迁移或停用公告。不带 Key 的请求对两个域名的返回一致，旧域名仍在线，已保存的旧地址渠道不受影响。
+- WorkBuddy 的 20 条都带 `apiFormat: 'chat'`，与 I.1 一致。厂家的 WorkBuddy 接入文档：
+  - 阿里云 https://help.aliyun.com/zh/model-studio/workbuddy ：“接口地址填写 Base URL 即可，结尾无需包含 /chat/completions。自定义模型仅支持 OpenAI 兼容的 Chat Completions 协议，不支持 Responses API 与 Anthropic 协议。”
+  - 火山 https://docs.volcengine.com/docs/zh/ark/ai-tools-workbuddy ：“自定义协议”开关关闭（默认）时“使用标准 /chat/completions 路径”。
+  - 阶跃 https://platform.stepfun.com/docs/zh/guides/developer/integrations/workbuddy ：“当前版本会在接口地址后自动拼接 /chat/completions，填写 Base URL 即可。”
+  - 智谱 https://docs.bigmodel.cn/cn/coding-plan/tool/workbuddy ：WorkBuddy 内置“Coding Plan → 智谱 Coding Plan”预设，端点是 `https://open.bigmodel.cn/api/coding/paas/v4`。
+- WorkBuddy 的“获取模型列表”走 `GET {基址}/models`：不带 Key 时 17 条返回 401 / 403；阿里云百炼 Coding 和 OpenRouter 的模型列表是公开的（200）；OpenAI 本机连不上。
+- 没有收录的：海外站点（Z.ai、api.moonshot.ai、api.minimax.io、dashscope-intl）、Google 的 OpenAI 兼容端点、xAI、Mistral，原因是没查到对应协议的官方说明，或文档在本机网络打不开。阿里云按量计费的 WorkBuddy 地址，文档给的是带业务空间 ID 的域名，做不成预设，收的是旧域名。
+
+核实等级只用于数据和测试，界面不显示：
+
+| 等级 | 条数 | 含义 | 条目 |
+| --- | --- | --- | --- |
+| live | 5 | 2026-12-18 用真实 Key 请求模型列表通过 | Claude Code 的智谱 GLM；Codex 的智谱 GLM；Antigravity 的 MindCraft 反代；WorkBuddy 的 GLM CodingPlan、智谱 GLM |
+| reachable | 52 | 2026-12-18 不带 Key 请求，拿到 401 / 403，不是域名解析或连接失败 | 其余条目 |
+| docs | 3 | 只有官方文档，本机网络连不上 | Codex 的 OpenAI；Antigravity 的 Gemini 官方；WorkBuddy 的 OpenAI |
+
+**Antigravity 的 Coding Plan。** 逐家查了官方文档，没有一家提供 Gemini 原生（`/v1beta/…:generateContent`）端点，Antigravity 维持 2 条（Gemini 官方，docs；MindCraft 反代，live）。
+
+| 厂家 | 查的页面 | 结果 |
+| --- | --- | --- |
+| 智谱 GLM Coding Plan | https://docs.bigmodel.cn/cn/coding-plan/tool/others （编程端点表、接入工具清单），以及同目录的 claude、codex、workbuddy 三页；索引 https://docs.bigmodel.cn/llms.txt | 端点只有三种：Anthropic Messages `/api/anthropic`、OpenAI Chat Completions `/api/coding/paas/v4`、OpenAI Responses `/api/v1`。索引和已下载各页里 gemini、antigravity 出现 0 次 |
+| Kimi Code | https://www.kimi.com/code/docs/kimi-code/models.html （协议与 Base URL 表）；third-party-tools 下只有 claude-code、opencode、codex、hermes；索引 https://platform.moonshot.cn/docs/llms.txt | “Kimi Code API 支持 OpenAI（Responses / Chat Completions）和 Anthropic 协议”。gemini、antigravity 0 次 |
+| MiniMax M Plan | https://platform.minimaxi.com/docs/m-plan/intro 、m-plan/other-tools；索引 https://platform.minimaxi.com/docs/llms.txt | 两种兼容协议：OpenAI 兼容、Anthropic 兼容。gemini、antigravity 0 次 |
+| 火山方舟 Coding Plan、Agent Plan | https://docs.volcengine.com/docs/zh/ark/coding-plan-personal-ai-other-tools 、agent-plan-personal-other-tools；索引 https://docs.volcengine.com/docs/zh/ark/llms.txt | “支持 OpenAI 和 Anthropic 接口协议”。索引全文 gemini、antigravity 0 次 |
+| 阿里云百炼 | https://help.aliyun.com/zh/model-studio/more-tools 、qwen-code；“接入AI工具”导航的全部链接；`/gemini-cli` 返回 404 | OpenAI 协议用 `compatible-mode/v1` 或 `/v1`，Anthropic 协议用 `/apps/anthropic`。Qwen Code 走 OpenAI 协议。没有 Gemini CLI 页 |
+| 阶跃星辰 | 索引 https://platform.stepfun.com/docs/llms.txt 的 integrations 清单 | 有 Claude Code、Codex CLI、WorkBuddy、Cline、Cursor 等，没有 Gemini CLI、Antigravity |
+| 腾讯云 Coding Plan | https://cloud.tencent.com/document/product/1823/130092 | OpenAI 兼容协议 `https://api.lkeap.cloud.tencent.com/coding/v3`，Anthropic 兼容协议 `…/coding/anthropic` |
+| 百度千帆 | https://cloud.baidu.com/doc/qianfan-docs 侧栏的 78 页 | Anthropic 兼容 `/anthropic`；OpenAI `/v2`（`chat/completions`、`responses`）。没有 Gemini |
+| OpenRouter | 索引 https://openrouter.ai/docs/llms.txt | gemini 的 3 处都是 Gemini 模型的教程和迁移指南，没有 Gemini CLI 或 Gemini 原生端点的页面 |
+| TheRouter | https://therouter.ai/docs/guides/guides/coding-tools 、claude-code-integration、cc-switch-integration | 写了“Gemini-native clients follow the Gemini base URL rules documented in the dedicated guide”，但没有找到那一页，也没有写出基址；不收录 |
