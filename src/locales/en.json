@@ -838,6 +838,7 @@
 		"composerOpenSettings": "Configure",
 		"composerNotConfigured": "Not configured",
 		"composerLoginToSelect": "Sign in to select",
+		"effortDecidedByServer": "Effort is decided by the model service",
 		"composerLoadFailed": "Failed to load",
 		"composerSelect": "Select",
 		"fileAccess": "File access",

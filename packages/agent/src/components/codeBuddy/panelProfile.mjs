@@ -109,11 +109,15 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
   },
   // 未登录或配置读取失败时仍显示模型控件；空模型沿用 CLI 的真实默认选择。
   fallbackModelOptions: [{ id: '', labelKey: 'agent.cbModelDefault' }],
-  // codebuddy CLI 2.185.0 exposes --effort with these six levels.
+  // codebuddy CLI 2.185.0 accepts --effort with these six levels, but on an API Key channel they never reach
+  // the request: the channel's model is in none of the CLI's catalogs, so the CLI drops the thinking settings
+  // altogether (migration-plan appendix I.4). Until per-model configuration lands, the composer and the channel
+  // form offer none of them in API Key mode and say the model service decides (the value is an i18n key).
   effort: {
     source: 'static',
     default: 'medium',
     options: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(id => ({ id, name: id })),
+    apiKeyModeNote: 'agent.effortDecidedByServer',
   },
   capabilities: {
     images: true,

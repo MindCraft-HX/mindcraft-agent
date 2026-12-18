@@ -1673,11 +1673,15 @@ async function refreshPanelCapabilities() {
 
 const effortRuntime = computed(() => profile.getEffortRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
 const runtimeEffortOptions = computed(() => resolveEffortOptions(profile, effortRuntime.value))
+// 静态档位在 API Key 渠道下到不了请求的 profile（自己声明 effort.apiKeyModeNote）：由模型服务端决定，
+// 不列出、不可选，占位处直接说明（ui-contract §3.2）。账号模式仍按“登录后可选 / 未配置”处理。
+const effortDecidedByServer = computed(() => Boolean(profile.effort.apiKeyModeNote)
+  && profile.effort.source === 'static' && !composerAuthState.value)
 const availableEffortOptions = computed(() => resolveComposerOptions({
   // 静态档位不是会话数据：不可选状态下同样不列出（禁止用静态列表冒充）。
-  runtime: composerAuthState.value && profile.effort.source === 'static' ? [] : runtimeEffortOptions.value,
+  runtime: (composerAuthState.value || effortDecidedByServer.value) && profile.effort.source === 'static' ? [] : runtimeEffortOptions.value,
   configured: [providerDefaults.value.thoughtLevel || providerDefaults.value.effort || ''],
-  unavailable: Boolean(composerAuthState.value),
+  unavailable: Boolean(composerAuthState.value) || effortDecidedByServer.value,
 }))
 const modelRuntime = computed(() => profile.getModelRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
 const availableModelOptions = computed(() => resolveComposerOptions({
@@ -1757,7 +1761,10 @@ const composerPlaceholderKey = computed(() => {
   return 'agent.composerSelect'
 })
 const modelSelectorPlaceholder = computed(() => t(composerPlaceholderKey.value))
-const effortSelectorPlaceholder = computed(() => t(composerPlaceholderKey.value))
+// API Key 渠道下档位到不了请求的 profile（见 effortDecidedByServer）：说明由模型服务端决定；配置读取失败时仍说“加载失败”。
+const effortSelectorPlaceholder = computed(() => (effortDecidedByServer.value && !modelDefaultsLoadFailed.value
+  ? t(profile.effort.apiKeyModeNote)
+  : t(composerPlaceholderKey.value)))
 /**
  * 状态区的一行（ui-contract §3.1 / §3.2）：未配置渠道 →「未配置 + 去配置」；账号模式确实未登录 →
  * 「登录后可选 + 去登录」。两者都常驻，不必先发送一次被拦截；发送被配置 / 就绪检查拦截后换成拦截说明。

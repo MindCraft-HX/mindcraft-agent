@@ -139,11 +139,13 @@ test('the real shell composer never fabricates model choices and explains an emp
   const missingKey = resolveShellComposer(antigravityPanelProfile, { defaults: { hasApiKey: false } })
   assert.equal(missingKey.modelSelectorPlaceholder.value, 'agent.composerNotConfigured')
 
-  // WorkBuddy keeps its declared static effort levels and run modes when the configuration fails to load.
+  // WorkBuddy 配置读取失败：档位说“加载失败”、不列出（2026-12-18 用户决定：API Key 渠道下静态六档到不了请求，
+  // 按型号配置落地前不再列出，migration-plan 附录 I.4；原来断言的是静态档位照常可选）；运行模式照常可选。
   const workBuddy = resolveShellComposer(codeBuddyPanelProfile, { loadFailed: true, tab: { model: null } })
   assert.deepEqual(workBuddy.availableModelOptions.value, [])
   assert.equal(workBuddy.modelSelectorPlaceholder.value, 'agent.composerLoadFailed')
-  assert.ok(workBuddy.availableEffortOptions.value.length > 0)
+  assert.deepEqual(workBuddy.availableEffortOptions.value, [])
+  assert.equal(workBuddy.effortSelectorPlaceholder.value, 'agent.composerLoadFailed')
   assert.deepEqual(workBuddy.availableRunModes.value.map(option => option.id), ['readonly', 'auto'])
   assert.equal(workBuddy.composerUsesFallbackOptions.value, true)
 })

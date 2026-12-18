@@ -251,3 +251,23 @@ test('only Antigravity passes the list its CLI session offers to the channel for
     assert.match(messages.fetchedModelsHint, /端点|endpoint/)
   }
 })
+
+test('the channel form shows an explanation instead of effort levels when the caller gives one; only WorkBuddy does', () => {
+  // 回归 / migration-plan 附录 I.4：WorkBuddy 的六档在 API Key 渠道下到不了请求。渠道表单只在 API Key 模式下出现，
+  // 所以 WorkBuddy 的表单里不再列档位，改为一句说明；已经存着的 effort 值随保存原样带回，不改存储。
+  const form = fs.readFileSync(FORM, 'utf8')
+  assert.match(form, /effortNote: \{ type: String, default: '' \}/)
+  assert.match(form, /<label class="setting-label">\{\{ \$t\('agent\.thinkingEffort'\) \}\}<\/label>\s*(?:<!--[^\n]*-->\s*)?<div v-if="effortNote" class="setting-tip" data-testid="channel-effort-note">\{\{ effortNote \}\}<\/div>\s*<div v-else class="setting-select-wrap">\s*<select class="setting-input setting-select" v-model="form\.effort">/)
+  assert.match(form, /\n\s+effort: form\.effort,/)
+  const manager = fs.readFileSync(FILES[0], 'utf8')
+  assert.match(manager, /effortNote: \{ type: String, default: '' \}/)
+  assert.match(manager, /:effort-options="normalizedEffortOptions"\s+:effort-note="effortNote"/)
+  const workBuddy = fs.readFileSync(FILES[1], 'utf8')
+  assert.match(workBuddy, /:effort-note="\$t\(codeBuddyPanelProfile\.effort\.apiKeyModeNote\)"/)
+  assert.doesNotMatch(workBuddy, /:effort-options=/)
+  // Antigravity 不传说明：档位下拉照旧（运行时清单）
+  assert.doesNotMatch(fs.readFileSync(FILES[2], 'utf8'), /effort-note|effortNote/)
+  for (const locale of ['zh-CN', 'en']) {
+    assert.match(JSON.parse(fs.readFileSync(`src/locales/${locale}.json`, 'utf8')).agent.effortDecidedByServer, /模型服务端|model service/)
+  }
+})

@@ -838,6 +838,7 @@
 		"composerOpenSettings": "去配置",
 		"composerNotConfigured": "未配置",
 		"composerLoginToSelect": "登录后可选",
+		"effortDecidedByServer": "当前渠道的推理强度由模型服务端决定",
 		"composerLoadFailed": "加载失败",
 		"composerSelect": "请选择",
 		"fileAccess": "文件访问权限",

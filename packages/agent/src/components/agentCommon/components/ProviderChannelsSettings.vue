@@ -50,6 +50,7 @@
       :model-options="normalizedModelOptions"
       :session-models="sessionModels"
       :effort-options="normalizedEffortOptions"
+      :effort-note="effortNote"
       :avatar-fallback="avatarFallback"
       :saving="saving"
       @save="handleFormSave"
@@ -78,6 +79,8 @@ const props = defineProps({
    */
   sessionModels: { type: Array, default: () => [] },
   effortOptions: { type: Array, default: () => [] },
+  /** 非空时表单用它代替档位下拉（已翻译的说明），不传时行为与原来完全一样。 */
+  effortNote: { type: String, default: '' },
 })
 const emit = defineEmits(['changed'])
 const { t } = useI18n()

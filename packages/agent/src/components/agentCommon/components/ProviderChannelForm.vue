@@ -110,7 +110,9 @@
 
         <div class="setting-group">
           <label class="setting-label">{{ $t('agent.thinkingEffort') }}</label>
-          <div class="setting-select-wrap">
+          <!-- 调用方给了说明（这一家的档位在 API Key 渠道下到不了请求）：只说明，不列档位、不可选 -->
+          <div v-if="effortNote" class="setting-tip" data-testid="channel-effort-note">{{ effortNote }}</div>
+          <div v-else class="setting-select-wrap">
             <select class="setting-input setting-select" v-model="form.effort">
               <option value="">{{ $t('agent.followSessionDefault') }}</option>
               <option v-for="option in normalizedEffortOptions" :key="option.id" :value="option.id">{{ option.name }}</option>
@@ -176,6 +178,11 @@ const props = defineProps({
    */
   sessionModels: { type: Array, default: () => [] },
   effortOptions: { type: Array, default: () => [] },
+  /**
+   * 非空时用它代替档位下拉（已翻译的说明）：这一家的档位在 API Key 渠道下到不了请求，由模型服务端决定，
+   * 所以不列档位。不传时行为与原来完全一样。
+   */
+  effortNote: { type: String, default: '' },
   saving: { type: Boolean, default: false },
   /** Channel to the main process: `probe({ providerId, url, key })` → `{ ok, elapsed, models, error }`. */
   api: { type: Object, default: () => ({}) },

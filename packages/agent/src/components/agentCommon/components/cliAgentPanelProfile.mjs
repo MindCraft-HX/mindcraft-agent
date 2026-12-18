@@ -64,6 +64,11 @@ function normalizeEffort(effort = {}) {
   if (source === 'acp-runtime' && (!normalized.configOption || !normalized.modelsOption)) {
     throw new Error('ACP runtime effort requires configOption and modelsOption')
   }
+  // apiKeyModeNote: the static levels do not reach the request on an API Key channel, so the composer must not
+  // offer them there. It only makes sense for static levels (runtime levels are real; source=none renders nothing).
+  if (effort.apiKeyModeNote != null && (source !== 'static' || typeof effort.apiKeyModeNote !== 'string' || !effort.apiKeyModeNote.trim())) {
+    throw new Error('effort.apiKeyModeNote requires source=static and a non-empty message key')
+  }
   return normalized
 }
 

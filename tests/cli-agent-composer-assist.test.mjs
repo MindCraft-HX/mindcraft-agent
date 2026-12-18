@@ -810,11 +810,51 @@ test('shared shell: a configured channel and a failed configuration load keep wh
   assert.deepEqual(configured.availableEffortOptions.value.map(option => option.id), ['high'])
   assert.equal(configured.composerStatus.value, null)
 
-  // WorkBuddy 配置读取失败：静态档位与运行模式照常可选（既有行为）。
+  // WorkBuddy 配置读取失败：模型和推理强度都说“加载失败”、不列档位（2026-12-18 用户决定：API Key 渠道下六档到不了请求，
+  // 按型号配置落地前不再列出，migration-plan 附录 I.4）；原来断言的是静态档位照常可选。
   const failed = shellComposerState(codeBuddyPanelProfile, { loadFailed: true })
   assert.equal(failed.modelSelectorPlaceholder.value, 'agent.composerLoadFailed')
-  assert.ok(failed.availableEffortOptions.value.length > 0)
+  assert.equal(failed.effortSelectorPlaceholder.value, 'agent.composerLoadFailed')
+  assert.deepEqual(failed.availableEffortOptions.value, [])
   assert.equal(failed.composerStatus.value, null)
+})
+
+test('shared shell: on an API Key channel a profile whose static levels never reach the request offers none and says the model service decides', () => {
+  // WorkBuddy：配好的渠道里存着 effort，会话里也留着以前 explicitly 选过的档位——都不冒充可选项（ui-contract §3.2）。
+  const workBuddy = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'apiKey', hasApiKey: true, model: 'glm-x', effort: 'high', thoughtLevel: 'high' },
+    tab: { model: 'glm-x', effort: 'max', _effortExplicit: true },
+  })
+  assert.equal(workBuddy.composerAuthState.value, '')
+  assert.deepEqual(workBuddy.availableModelOptions.value.map(option => option.id), ['glm-x'], 'the model control is not affected')
+  assert.deepEqual(workBuddy.availableEffortOptions.value, [], 'no hard-coded levels')
+  assert.equal(workBuddy.effortSelectorPlaceholder.value, 'agent.effortDecidedByServer')
+  assert.equal(workBuddy.effortSelectValue.value, '', 'the stale session level is not shown')
+  assert.equal(workBuddy.composerStatus.value, null, 'a configured channel needs no configure entry')
+
+  // 未配置渠道 / 账号模式未登录 / 账号模式已登录：仍是各自原来的说明，不被这句话盖掉。
+  assert.equal(shellComposerState(codeBuddyPanelProfile, { defaults: { authMode: 'apiKey', hasApiKey: false } }).effortSelectorPlaceholder.value, 'agent.composerNotConfigured')
+
+  // Antigravity 没有声明：运行时档位照旧（低 / 中 / 高来自会话能力），配置里的档位在没有会话数据时照旧可选。
+  assert.equal(antigravityPanelProfile.effort.apiKeyModeNote, undefined)
+  const live = shellComposerState(antigravityPanelProfile, {
+    defaults: { authMode: 'apiKey', hasApiKey: true },
+    tab: { model: 'gemini-live', _sessionCapabilities: LIVE_SESSION_CAPABILITIES },
+  })
+  assert.deepEqual(live.availableEffortOptions.value.map(option => option.id), ['low', 'high'])
+  assert.equal(live.effortSelectorPlaceholder.value, 'agent.composerSelect')
+
+  // 规则写在 profile 里，共用壳不认识任何一家：模板仍是同一个控件，禁用并显示说明。
+  const shell = read(SHELL)
+  assert.doesNotMatch(shell, /codebuddy-session-|agent\.codebuddy|CodeBuddy|WorkBuddy|agent\.effortDecidedByServer/)
+  assert.match(shell, /const effortDecidedByServer = computed\(\(\) => Boolean\(profile\.effort\.apiKeyModeNote\)\r?\n\s*&& profile\.effort\.source === 'static' && !composerAuthState\.value\)/)
+  assert.match(shell, /runtime: \(composerAuthState\.value \|\| effortDecidedByServer\.value\) && profile\.effort\.source === 'static' \? \[\] : runtimeEffortOptions\.value/)
+  assert.match(shell, /unavailable: Boolean\(composerAuthState\.value\) \|\| effortDecidedByServer\.value/)
+  assert.match(shell, /const effortSelectorPlaceholder = computed\(\(\) => \(effortDecidedByServer\.value && !modelDefaultsLoadFailed\.value\r?\n\s*\? t\(profile\.effort\.apiKeyModeNote\)/)
+  for (const locale of ['zh-CN', 'en']) {
+    const message = JSON.parse(read(`src/locales/${locale}.json`)).agent.effortDecidedByServer
+    assert.match(message, /\S/, `${locale}: agent.effortDecidedByServer`)
+  }
 })
 
 test('resolveComposerOptions: an unavailable composer offers session data only', () => {

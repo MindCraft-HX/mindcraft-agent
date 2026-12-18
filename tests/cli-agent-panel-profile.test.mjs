@@ -33,6 +33,9 @@ test('WorkBuddy declares its real two run modes and static effort selector', () 
   assert.equal(codeBuddyPanelProfile.effort.default, 'medium')
   assert.deepEqual(resolveEffortOptions(codeBuddyPanelProfile).map(option => option.id),
     ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+  // CLI 认这六档，但 API Key 渠道下到不了请求（migration-plan 附录 I.4）：声明一句说明的文案键，
+  // 共用壳据此不列档位、禁用并说明；按型号配置落地后删掉这一行即可恢复。
+  assert.equal(codeBuddyPanelProfile.effort.apiKeyModeNote, 'agent.effortDecidedByServer')
   assert.equal(resolveRunMode(codeBuddyPanelProfile, 'invalid').id, 'readonly')
   assert.equal(runModeQueryValue(codeBuddyPanelProfile, 'auto'), 'auto')
   assert.equal(codeBuddyPanelProfile.runtimeField, '_codebuddyRuntimeState')
@@ -78,6 +81,12 @@ test('ACP runtime effort consumes runtime options and never guesses a fallback',
 test('invalid effort declarations fail instead of silently inheriting defaults', () => {
   assert.throws(() => profileWith({ source: 'none', options: ['high'] }), /must not declare options/)
   assert.throws(() => profileWith({ source: 'acp-runtime' }), /configOption and modelsOption/)
+  // apiKeyModeNote 只对静态档位有意义：运行时档位是真的，source=none 根本不渲染控件。
+  assert.throws(() => profileWith({ source: 'none', apiKeyModeNote: 'agent.x' }), /apiKeyModeNote requires source=static/)
+  assert.throws(() => profileWith({ source: 'static', options: ['low'], apiKeyModeNote: ' ' }), /apiKeyModeNote requires source=static/)
+  assert.throws(() => profileWith({
+    source: 'acp-runtime', configOption: 'thought_level', modelsOption: 'availableModels', apiKeyModeNote: 'agent.x',
+  }), /apiKeyModeNote requires source=static/)
 })
 
 test('shared shell compiles and contains no provider IPC, brand or session-prefix literal', () => {
