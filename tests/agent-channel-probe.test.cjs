@@ -32,9 +32,37 @@ function response(status, body) {
 test('channel probe builds the model-list request from a base URL for both protocols', () => {
   assert.equal(toProbeBaseUrl('https://api.example.invalid/antigravity/v1beta/'), 'https://api.example.invalid/antigravity')
   assert.equal(toProbeBaseUrl('https://api.example.invalid/v1/chat/completions/'), 'https://api.example.invalid/v1')
+  // 用户把完整的 Responses 端点粘进来：去掉 /responses，与运行时给 CLI 的基址一致
+  assert.equal(toProbeBaseUrl('https://api.example.invalid/api/v1/responses/'), 'https://api.example.invalid/api/v1')
   assert.equal(geminiModelsUrl('https://api.example.invalid/antigravity'), 'https://api.example.invalid/antigravity/v1beta/models')
   assert.equal(openAiModelsUrl('https://api.example.invalid/v1/chat/completions'), 'https://api.example.invalid/v1/models')
+  assert.equal(openAiModelsUrl('https://api.example.invalid/api/v1/responses'), 'https://api.example.invalid/api/v1/models')
   assert.equal(geminiModelsUrl('https://generativelanguage.googleapis.com/v1beta'), 'https://generativelanguage.googleapis.com/v1beta/models')
+})
+
+test('channel probe: a Responses channel asks the same {base}/models and reads the { models: [{ id }] } shape', async () => {
+  // WorkBuddy 渠道选了 OpenAI Responses 时，“获取模型列表 / 测试连接”仍然请求 {基址}/models；
+  // 智谱的 /api/v1/models 返回的是 { models: [...] }，不是 OpenAI 的 { data: [...] }。
+  const calls = []
+  const result = await probeChannel({
+    kind: 'codebuddy',
+    url: 'https://open.bigmodel.example/api/v1',
+    key: KEY,
+    fetchImpl: async (url, options) => {
+      calls.push({ url, authorization: options.headers.Authorization })
+      return response(200, { models: [{ id: 'GLM-example', object: 'model', owned_by: 'zhipu' }, { id: ' ' }, null, { id: 'glm-other' }] })
+    },
+  })
+  assert.deepEqual(calls, [{ url: 'https://open.bigmodel.example/api/v1/models', authorization: `Bearer ${KEY}` }])
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.models, [{ id: 'GLM-example', name: '' }, { id: 'glm-other', name: '' }])
+  // 地址带了完整的 /responses 后缀也一样
+  let seen = ''
+  await probeChannel({
+    kind: 'codebuddy', url: 'https://open.bigmodel.example/api/v1/responses', key: KEY,
+    fetchImpl: async (url) => { seen = url; return response(200, { data: [{ id: 'a' }] }) },
+  })
+  assert.equal(seen, 'https://open.bigmodel.example/api/v1/models')
 })
 
 test('channel probe sends the Gemini key as x-goog-api-key and strips the models/ prefix', async () => {

@@ -5,10 +5,12 @@
  *
  * 一次请求同时回答两件事：地址 + Key 是否可用，以及端点上有哪些模型。
  *   Antigravity —— Gemini 原生协议：`GET {base}/v1beta/models`，请求头 `x-goog-api-key`
- *   WorkBuddy   —— OpenAI Chat Completions 协议：`GET {base}/models`，`Authorization: Bearer`
+ *   WorkBuddy   —— OpenAI 兼容协议（Chat Completions 或 Responses）：`GET {base}/models`，`Authorization: Bearer`
+ *                 两种格式的模型列表是同一个地址；返回 `{data:[{id}]}`（OpenAI 形态）或 `{models:[{id|name}]}`
+ *                 （智谱的 /api/v1/models、Ollama）都认。
  *
  * 本模块不依赖 Electron，也不写日志；返回值与错误文本里不会出现 Key（端点回显的 Key 会被替换掉）。
- * `base` 一律是基址：不带 `/v1beta`、不带 `/chat/completions`。
+ * `base` 一律是基址：不带 `/v1beta`、不带 `/chat/completions`、不带 `/responses`。
  */
 
 const GEMINI_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com'
@@ -24,11 +26,12 @@ function isHttpUrl(value) {
   }
 }
 
-/** 去掉协议路径后缀和末尾斜杠，得到基址。 */
+/** 去掉协议路径后缀（/v1beta、/chat/completions、/responses）和末尾斜杠，得到基址。 */
 function toProbeBaseUrl(value) {
   return String(value || '').trim().replace(/\s+/g, '').replace(/\/+$/, '')
     .replace(/\/v1beta$/i, '').replace(/\/+$/, '')
     .replace(/\/chat\/completions$/i, '').replace(/\/+$/, '')
+    .replace(/\/responses$/i, '').replace(/\/+$/, '')
 }
 
 function geminiModelsUrl(baseUrl) {
