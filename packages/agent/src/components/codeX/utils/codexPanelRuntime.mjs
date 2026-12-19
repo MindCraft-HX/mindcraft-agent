@@ -325,6 +325,8 @@ export async function refreshMetricsForChat(chat, reason = 'unknown') {
       ...result,
       sessionId: tab.sessionId,
       thinking: Boolean(tab.thinking),
+      // 旧实现只在查询结果且回合不在 thinking 时挂页脚（并顶替旧页脚）；标记来源供 adapter 判定。
+      _codexMetricOrigin: tab.thinking ? 'live' : 'query',
     })
   } catch (_) {
   } finally {

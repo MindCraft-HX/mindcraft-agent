@@ -148,7 +148,7 @@ export function useCodexShellStream(opts = {}) {
       const tab = getActiveTab()
       if (!tab) return
       tab.metrics = { ...(tab.metrics || {}), contextUsage: postTokens }
-      codexRuntime.metricsCallback?.({ sessionId: tab.sessionId, contextUsage: postTokens })
+      codexRuntime.metricsCallback?.({ sessionId: tab.sessionId, contextUsage: postTokens, _codexMetricOrigin: 'push' })
     },
   })
   const onAgentDone = (payload) => {
@@ -500,7 +500,11 @@ export function installCodexShellBridges() {
     codexShellOnAgentMetrics: (callback) => {
       codexRuntime.metricsCallback = typeof callback === 'function' ? callback : null
       try {
-        return api.onCodexAgentMetrics?.((data) => { codexRuntime.metricsCallback?.(data) })
+        return api.onCodexAgentMetrics?.((data) => {
+          // 推送载荷统一标注来源；壳/adapter 据此不在推送时挂页脚。
+          const payload = data && typeof data === 'object' ? { ...data, _codexMetricOrigin: 'push' } : data
+          codexRuntime.metricsCallback?.(payload)
+        })
       } catch (_) {
         return undefined
       }
@@ -510,22 +514,24 @@ export function installCodexShellBridges() {
     const fn = bridges[name]
     try {
       if (Object.prototype.hasOwnProperty.call(api, name) && typeof api[name] === 'function') continue
-      if (Object.isExtensible(api)) {
-        Object.defineProperty(api, name, { value: fn, configurable: true, writable: true, enumerable: false })
-        installedBridges.push({ target: api, name })
-      } else {
-        // contextBridge 暴露的 electronAPI 是 frozen/non-extensible 对象，但原型链是 Object.prototype：
-        // 以非枚举属性挂桥，绕开「不能给 electronAPI 加属性」的限制（仅 codeX 目录内部使用）。
-        Object.defineProperty(Object.prototype, name, { value: fn, configurable: true, writable: true, enumerable: false })
-        installedBridges.push({ target: Object.prototype, name })
-      }
+      // 公共壳没有可注入的 invoke/listen 钩子（profile.ipc 只放桥名，壳直接查 window.electronAPI），
+      // contextBridge 暴露的 electronAPI 又是 frozen/non-extensible：这是绕开限制的临时桥，
+      // Wave 3/D 阶段应在公共壳/profile 提供桥工厂或原生 Codex IPC 声明后移除。
+      const target = Object.isExtensible(api) ? api : Object.getPrototypeOf(api)
+      if (!target || !Object.isExtensible(target)) continue
+      if (Object.prototype.hasOwnProperty.call(target, name)) continue
+      if (target !== api && typeof api[name] === 'function') continue
+      Object.defineProperty(target, name, { value: fn, configurable: true, writable: true, enumerable: false })
+      installedBridges.push({ target, name, value: fn })
     } catch (_) {}
   }
 }
 
 export function uninstallCodexShellBridges() {
-  for (const { target, name } of installedBridges) {
-    try { delete target[name] } catch (_) {}
+  for (const { target, name, value } of installedBridges) {
+    try {
+      if (target[name] === value) delete target[name]
+    } catch (_) {}
   }
   installedBridges = []
   codexRuntime.metricsCallback = null
