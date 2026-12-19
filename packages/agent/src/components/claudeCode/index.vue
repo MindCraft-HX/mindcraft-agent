@@ -417,6 +417,7 @@ import { useSessionRefresh } from '../agentCommon/composables/useSessionRefresh'
 import { useSessionDraft } from '../agentCommon/composables/useSessionDraft.js'
 import { useAgentMetricsController } from '../agentCommon/composables/useAgentMetricsController.js'
 import { areClaudeMetricsEquivalent } from './utils/claudeMetricsMerge.mjs'
+import { claudeMetricsAdapter } from './utils/claudeMetricsAdapter.mjs'
 import { useClaudeThemeStore } from '../../stores/claudeTheme.js'
 import { useScrollBottom } from './composables/useScrollBottom.js'
 import { applyToolResult, safeIpcPayload, stripSystemContextTags as stripSystemContextTagsShared } from '../agentCommon/utils/helpers.js'
@@ -697,7 +698,10 @@ function onMetricsUpdate(data) {
   const targetTab = data.sessionId ? findClaudeTabBySessionId(data.sessionId) : activeTab.value
   if (!targetTab) return
 
-  const mergedMetrics = applyMetricsToTab(targetTab, data)
+  // 一份载荷 → 并进 tab.metrics 的增量（阶段 3，K.3.1；公共件 metricsSnapshot）。进快照的字段与
+  // Claude 的附加键在 claudeMetricsAdapter 里声明；载荷里声明之外的键（sdk-result 附带的 numTurns）不进快照。
+  const { increment, thinking } = claudeMetricsAdapter.project(data)
+  const mergedMetrics = applyMetricsToTab(targetTab, increment)
   if (mergedMetrics && !mergedMetrics.sessionId) {
     targetTab.metrics = {
       ...mergedMetrics,
@@ -705,7 +709,7 @@ function onMetricsUpdate(data) {
     }
   }
 
-  if (typeof data.thinking === 'boolean') applyClaudeMetrics(targetTab, data)
+  if (typeof thinking === 'boolean') applyClaudeMetrics(targetTab, data)
 
   const active = activeTab.value
   if (active && active.id === targetTab.id) {
@@ -860,7 +864,8 @@ async function refreshMetricsForChat(chat, reason = 'unknown') {
       if (!tab) return
       if (!result.model) result.model = getClaudeTabModel(tab)
       result.thinking = Boolean(tab.thinking)
-      tab.metrics = { ...tab.metrics, ...result }
+      // 查询结果也只并进声明过的字段（与推送同一份投影）。
+      tab.metrics = { ...tab.metrics, ...claudeMetricsAdapter.project(result).increment }
       if (activeChatId.value === tab.id) {
         syncActiveMetricsFromTab(tab, {
           model: getClaudeTabModel(tab),
@@ -878,8 +883,8 @@ async function refreshMetricsForChat(chat, reason = 'unknown') {
     if (result) {
       if (!result.model) result.model = getClaudeTabModel(chat)
       result.thinking = Boolean(chat.thinking)
-      // 回写 chat.metrics 作为缓存（总是写，这是 session 级别数据）
-      chat.metrics = { ...chat.metrics, ...result }
+      // 回写 chat.metrics 作为缓存（总是写，这是 session 级别数据）；同样只并进声明过的字段。
+      chat.metrics = { ...chat.metrics, ...claudeMetricsAdapter.project(result).increment }
       // 竞态 guard：只有仍是当前 active tab 才更新状态栏
       if (activeChatId.value === chat.id) {
         syncActiveMetricsFromTab(chat, {
