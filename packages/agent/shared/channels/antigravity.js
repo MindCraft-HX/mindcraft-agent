@@ -9,6 +9,9 @@ module.exports = {
   SELECT_DIRECTORY: { api: 'antigravitySelectDirectory' },
   CHECK_LATEST_VERSION: { api: 'antigravityCheckLatestVersion' },
   INSTALL_CLI: { api: 'antigravityInstallCli' },
+  // 安装进度（主进程 → 渲染端，所有窗口）与取消进行中的安装；见 antigravityAgent.js 的 INSTALL_CLI。
+  INSTALL_PROGRESS: { api: 'onAntigravityInstallProgress', kind: 'on' },
+  CANCEL_INSTALL: { api: 'antigravityCancelInstall' },
   DELETE_SESSION: { api: 'antigravityDeleteSession' },
   GET_API_CONFIG: { api: 'antigravityGetApiConfig' },
   SET_API_CONFIG: { api: 'antigravitySetApiConfig' },

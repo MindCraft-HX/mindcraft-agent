@@ -87,3 +87,16 @@ test('browse executable and select directory handlers share the dialog result co
   assert.equal(await ipcMain.invoke('test:browse-executable'), '/chosen');
   assert.equal(await ipcMain.invoke('test:select-directory'), '/chosen');
 });
+
+test('environment check reports whether an install is in progress, including one started elsewhere', async () => {
+  let installing = false;
+  const ipcMain = makeIpcMain();
+  registerCliEnvironmentIpc(ipcMain, makeOptions({ isInstalling: () => installing }));
+  assert.equal((await ipcMain.invoke('test:check-environment', true)).installing, false);
+  installing = true;
+  assert.equal((await ipcMain.invoke('test:check-environment', true)).installing, true);
+  // 没有注入 isInstalling 的调用方：恒为 false，不会是 undefined。
+  const plain = makeIpcMain();
+  registerCliEnvironmentIpc(plain, makeOptions({ isInstalling: undefined }));
+  assert.equal((await plain.invoke('test:check-environment')).installing, false);
+});

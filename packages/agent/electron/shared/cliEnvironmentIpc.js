@@ -127,7 +127,8 @@ function registerCliEnvironmentIpc(ipcMain, {
       }
     };
     const [node, npm, cli] = await Promise.all([checkNode(), checkNpm(), checkCli()]);
-    return { node, npm, [resultKey]: cli };
+    // installing：此刻是否有一次安装正在进行（别处发起的也算）。环境区靠它在重新打开时对上状态。
+    return { node, npm, [resultKey]: cli, installing: isInstalling() === true };
   });
 
   if (channels.checkLatestVersion && typeof fetchLatestVersion === 'function') {

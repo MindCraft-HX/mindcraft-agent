@@ -3,7 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
-const { ipcMain } = require('electron')
+const { ipcMain, BrowserWindow } = require('electron')
 const { t: lt } = require('./localeHelper')
 const { getFullEnv } = require('./shared/shellPathHelper')
 const { registerCliEnvironmentIpc } = require('./shared/cliEnvironmentIpc')
@@ -35,7 +35,7 @@ const { ANTIGRAVITY_CHANNELS } = require('./antigravity/channels')
 const { defaultAntigravityRuntimeConfig } = require('./antigravity/runtimeConfig')
 const { ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL } = require('./antigravity/sessionModels')
 const { maskSecret } = require('./antigravity/secretMask')
-const { fetchAntigravityLatestVersion, installAntigravityCli } = require('./antigravity/release')
+const { fetchAntigravityLatestVersion, installAntigravityCli, installFailureReason } = require('./antigravity/release')
 const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers')
 const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe')
 const { createAntigravityLoginHost } = require('./antigravity/loginHost')
@@ -47,6 +47,18 @@ const PERMISSION_TIMEOUT_MS = 30000
 function safeSend(sender, channel, payload) {
   try {
     if (sender && !sender.isDestroyed?.()) sender.send(channel, payload)
+  } catch (_) {}
+}
+
+/**
+ * 安装进度与结束事件发给所有窗口：发起安装的设置页关掉之后，共享设置页或面板里的另一个
+ * 设置实例仍然要能看到进度并取消，不能只回给发起的那一个 webContents。
+ */
+function broadcastToAllWindows(channel, payload) {
+  try {
+    for (const window of BrowserWindow?.getAllWindows() || []) {
+      if (!window.isDestroyed?.()) safeSend(window.webContents, channel, payload)
+    }
   } catch (_) {}
 }
 
@@ -102,6 +114,10 @@ function createAntigravityAgent({
   loginHostFactory = createAntigravityLoginHost,
   probeLoginStatusImpl = probeAntigravityLoginStatus,
   execFileImpl,
+  // 测试注入：假的 https 与更短的超时 / 进度间隔。生产环境不传，用的是 installAntigravityCli 的默认值。
+  installCliOptions = {},
+  // 安装进度事件的广播目标。生产环境是所有窗口；测试里换成收集器。
+  broadcast = broadcastToAllWindows,
 } = {}) {
   const runs = new Map()
   const bindings = new Map()
@@ -111,6 +127,8 @@ function createAntigravityAgent({
   let ephemeralSequence = 0
   let panelStore = null
   let loginHostInstance = null
+  // 进行中的 CLI 安装；CANCEL_INSTALL 靠它中止下载，安装结束时清空。
+  let installController = null
 
   function getPanelStore() {
     if (!panelStore) panelStore = createAntigravityPanelStateStore({ userDataDir: userDataDir() })
@@ -710,22 +728,60 @@ function createAntigravityAgent({
       clearGlobalAntigravityPathCache()
       return { ok: true }
     })
+    /**
+     * 安装 / 更新 CLI。返回三种结果，界面按 reason 挑文案：
+     *   { success: true, path, version }
+     *   { success: false, cancelled: true, reason: 'cancelled' }         用户点了取消
+     *   { success: false, reason, code, message }                        失败；reason 是 installFailureReason 的分类，
+     *                                                                  message 保留原始文字便于排障
+     * 另有两条前置拦截（不变）：正在安装（带 inProgress: true，界面据此留在“安装中”）、有运行中的会话。
+     * 安装期间经 INSTALL_PROGRESS 广播 { phase: 'download', received, total }（节流 400 ms），
+     * 结束时广播 { phase: 'end', outcome, reason?, code?, message? }：失败时带上与返回值相同的归类，
+     * 没有发起这次安装、只是旁观的设置实例据此显示失败原因。
+     */
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.INSTALL_CLI, async () => {
-      if (isInstallingAntigravity()) return { success: false, message: lt('install.inProgress') }
+      if (isInstallingAntigravity()) return { success: false, inProgress: true, message: lt('install.inProgress') }
       if (listActiveRuns().length) return { success: false, message: lt('antigravity.activeRunsInstall') }
+      const controller = new AbortController()
+      installController = controller
       setInstallingAntigravity(true)
+      let outcome = 'failed'
+      let failure = null
       try {
         await settleWithin(manager.closeAll(), finalizeLimitMs)
         const result = await installAntigravityCli({
+          ...installCliOptions,
+          // 注意：不传 executablePath。installAntigravityCli 写的是官方默认位置
+          //（%LOCALAPPDATA%\agy\bin\agy.exe），与设置里手动指定的路径无关。
           stagingDir: path.join(userDataDir(), 'antigravity', 'staging'),
+          signal: controller.signal,
+          onProgress: progress => broadcast(ANTIGRAVITY_CHANNELS.INSTALL_PROGRESS, { phase: 'download', ...progress }),
         })
+        outcome = 'success'
         clearGlobalAntigravityPathCache()
         return result
       } catch (error) {
-        return { success: false, message: maskSecret(error?.message || String(error), '') }
+        const reason = installFailureReason(error)
+        if (reason === 'cancelled') {
+          outcome = 'cancelled'
+          return { success: false, cancelled: true, reason }
+        }
+        failure = {
+          reason, code: String(error?.code || ''),
+          message: maskSecret(error?.message || String(error), ''),
+        }
+        return { success: false, ...failure }
       } finally {
+        installController = null
         setInstallingAntigravity(false)
+        broadcast(ANTIGRAVITY_CHANNELS.INSTALL_PROGRESS, { phase: 'end', outcome, ...failure })
       }
+    })
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.CANCEL_INSTALL, () => {
+      const controller = installController
+      if (!controller) return { ok: false }
+      controller.abort()
+      return { ok: true }
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.DELETE_SESSION, async (_, payload = {}) => {
       const cliSessionId = String(payload.cliSessionId || '').trim()

@@ -639,3 +639,359 @@ test('release: a server that drops the connection mid-download leaves nothing be
     state.cleanup()
   }
 })
+
+// ── 下载进度（onProgress）与取消（signal）────────────────────────────────────────────
+// 上面 20 条是 ebd531b 留下的，保持原样；下面是进度与取消的用例。
+
+const { PROGRESS_INTERVAL_MS, installFailureReason } = require('../packages/agent/electron/antigravity/release')
+
+async function waitForCondition(predicate, timeout = 2000) {
+  const deadline = Date.now() + timeout
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error('condition not met in time')
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
+test('release: the default progress interval is 400 ms and installFailureReason classifies every failure', () => {
+  assert.equal(PROGRESS_INTERVAL_MS, 400)
+  const cancelled = Object.assign(new Error('cancelled'), { code: 'AGY_INSTALL_CANCELLED' })
+  const cases = [
+    [cancelled, 'cancelled'],
+    [Object.assign(new Error('Request timed out after 30000ms'), { code: 'ETIMEDOUT', phase: 'first-byte' }), 'firstByteTimeout'],
+    [Object.assign(new Error('Request timed out after 15000ms'), { code: 'ETIMEDOUT' }), 'firstByteTimeout'],
+    [Object.assign(new Error('Request timed out after 60000ms'), { code: 'ETIMEDOUT', phase: 'idle' }), 'idleTimeout'],
+    [Object.assign(new Error('Response exceeds the allowed size'), { code: 'ERR_BODY_TOO_LARGE' }), 'tooLarge'],
+    [Object.assign(new Error('HTTP 404'), { code: 'ERR_HTTP_STATUS' }), 'httpStatus'],
+    [Object.assign(new Error('Antigravity CLI checksum verification failed'), { code: 'AGY_CHECKSUM_MISMATCH' }), 'checksumMismatch'],
+    [abortError(), 'connectionReset'],
+    [Object.assign(new Error('aborted'), { name: 'AbortError' }), 'connectionReset'],
+    [Object.assign(new Error('aborted'), {}), 'connectionReset'],
+    [Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }), 'connectionReset'],
+    [Object.assign(new Error('premature close'), { code: 'ERR_STREAM_PREMATURE_CLOSE' }), 'connectionReset'],
+    [Object.assign(new Error('getaddrinfo ENOTFOUND download.example'), { code: 'ENOTFOUND' }), 'connectionReset'],
+    [Object.assign(new Error('disk full'), { code: 'ENOSPC' }), 'unknown'],
+    [Object.assign(new Error('Antigravity release manifest is incomplete'), { code: 'ERR_PARSE' }), 'unknown'],
+    [new Error('anything else'), 'unknown'],
+  ]
+  for (const [error, reason] of cases) assert.equal(installFailureReason(error), reason, error.message)
+  assert.equal(installFailureReason(cancelled), 'cancelled')
+  assert.equal(installFailureReason(null), 'unknown')
+})
+
+test('release: progress reports are monotonic, throttled and end with the exact byte count', { timeout: 15000 }, async t => {
+  const count = 40
+  const bytes = 64 * 1024
+  const total = count * bytes
+  const reports = []
+  const https = httpsFixture({
+    [MANIFEST_URL]: manifestResponse(sequenceSha512({ count, bytes })),
+    [DOWNLOAD_URL]: {
+      headers: { 'content-length': String(total) },
+      script: chunkSequence({ count, bytes, gapMs: 15 }),
+    },
+  })
+  const state = tempInstall(t)
+  try {
+    const startedAt = Date.now()
+    const result = await state.install(https, {
+      onProgress: progress => reports.push({ at: Date.now(), ...progress }),
+    })
+    const elapsed = Date.now() - startedAt
+    assert.equal(result.success, true)
+    // 首块立即报一次，之后每 400 ms 至多一次，结束补报一次。
+    assert.ok(reports.length >= 2, `at least the first and the final report (got ${reports.length})`)
+    assert.ok(reports.length <= Math.floor(elapsed / 400) + 2, `no more than one report per interval (got ${reports.length} in ${elapsed} ms)`)
+    const received = reports.map(report => report.received)
+    assert.deepEqual(received, [...received].sort((a, b) => a - b), 'received only grows')
+    for (const report of reports) assert.equal(report.total, total, 'total is the declared Content-Length')
+    assert.equal(reports[0].received, bytes, 'the first report comes with the first chunk')
+    assert.equal(reports.at(-1).received, total, 'the final report carries the exact byte count')
+    for (let index = 1; index < reports.length - 1; index += 1) {
+      assert.ok(reports[index].at - reports[index - 1].at >= 400, 'throttled reports are at least one interval apart')
+    }
+  } finally {
+    state.cleanup()
+  }
+})
+
+test('release: the final report is not throttled', { timeout: 15000 }, async t => {
+  // 间隔设成 60 秒：流中间不会再有第二次上报。结束时的那一次若也受节流，就只会有第一报。
+  const count = 20
+  const bytes = 64 * 1024
+  const reports = []
+  const https = httpsFixture({
+    [MANIFEST_URL]: manifestResponse(sequenceSha512({ count, bytes })),
+    [DOWNLOAD_URL]: { script: chunkSequence({ count, bytes, gapMs: 2 }) },
+  })
+  const state = tempInstall(t)
+  try {
+    await state.install(https, { progressIntervalMs: 60000, onProgress: progress => reports.push(progress) })
+    assert.deepEqual(reports.map(report => report.received), [bytes, count * bytes], 'exactly the first and the final report')
+  } finally {
+    state.cleanup()
+  }
+})
+
+test('release: total is null without Content-Length; a throwing progress callback does not affect the download', { timeout: 15000 }, async t => {
+  // 注入 20 ms 的间隔：150 ms 的流里只有个位数的上报。
+  const count = 30
+  const bytes = 64 * 1024
+  const reports = []
+  const https = httpsFixture({
+    [MANIFEST_URL]: manifestResponse(sequenceSha512({ count, bytes })),
+    [DOWNLOAD_URL]: { script: chunkSequence({ count, bytes, gapMs: 5 }) },
+  })
+  const state = tempInstall(t)
+  try {
+    const startedAt = Date.now()
+    await state.install(https, {
+      progressIntervalMs: 20,
+      onProgress: progress => {
+        reports.push(progress)
+        if (progress.received === 5 * bytes) throw new Error('the listener went away')
+      },
+    })
+    const elapsed = Date.now() - startedAt
+    assert.ok(reports.length >= 2, `at least the first and the final report (got ${reports.length})`)
+    assert.ok(reports.length <= Math.floor(elapsed / 20) + 2, `no more than one report per interval (got ${reports.length} in ${elapsed} ms)`)
+    assert.equal(reports.at(-1).received, count * bytes)
+    assert.equal(reports.at(-1).total, null, 'total is null when the server declares no Content-Length')
+    assert.equal(await fileSha512(state.executablePath), sequenceSha512({ count, bytes }), 'the download itself is untouched')
+  } finally {
+    state.cleanup()
+  }
+})
+
+test('release: cancelling mid-download leaves no staging file, keeps the old executable and reports no further progress', { timeout: 15000 }, async t => {
+  const controller = new AbortController()
+  const reports = []
+  const count = 200
+  const bytes = 64 * 1024
+  const https = httpsFixture({
+    [MANIFEST_URL]: manifestResponse(sequenceSha512({ count, bytes })),
+    [DOWNLOAD_URL]: {
+      headers: { 'content-length': String(count * bytes) },
+      script: chunkSequence({
+        count, bytes, gapMs: 5,
+        before: index => { if (index === 4) controller.abort() },
+      }),
+    },
+  })
+  const state = tempInstall(t)
+  try {
+    state.seedPrevious()
+    await assert.rejects(state.install(https, { signal: controller.signal, onProgress: progress => reports.push(progress) }), error => {
+      assert.equal(error.code, 'AGY_INSTALL_CANCELLED')
+      assert.equal(installFailureReason(error), 'cancelled')
+      return true
+    })
+    assertNothingLeftBehind(state, { expectPrevious: true })
+    // 取消之后流已经被销毁：再等一会儿也不该有新的进度回调，之前的每一报也都没到过总量。
+    const settled = reports.length
+    await new Promise(resolve => setTimeout(resolve, 120))
+    assert.equal(reports.length, settled)
+    assert.ok(reports.length >= 1, 'progress was reported before the cancel')
+    for (const report of reports) assert.ok(report.received < count * bytes, `no report may claim the whole file (${report.received})`)
+  } finally {
+    state.cleanup()
+  }
+})
+
+test('release: cancelling from inside the progress callback stops the download immediately', { timeout: 15000 }, async t => {
+  const controller = new AbortController()
+  const reports = []
+  const count = 100
+  const bytes = 256 * 1024
+  const https = httpsFixture({
+    [MANIFEST_URL]: manifestResponse(sequenceSha512({ count, bytes })),
+    [DOWNLOAD_URL]: { script: chunkSequence({ count, bytes, gapMs: 5 }) },
+  })
+  const state = tempInstall(t)
+  try {
+    await assert.rejects(state.install(https, {
+      signal: controller.signal,
+      progressIntervalMs: 1,
+      onProgress: progress => {
+        reports.push(progress)
+        controller.abort()
+      },
+    }), error => error.code === 'AGY_INSTALL_CANCELLED')
+    assert.equal(reports.length, 1, 'the callback that cancelled is the last one')
+    const download = https.requests.find(entry => entry.url === DOWNLOAD_URL)
+    assert.equal(download.response.pushed, 1, 'the stream is destroyed right after the cancelling chunk')
+    assert.equal(fs.existsSync(state.executablePath), false)
+    assert.deepEqual(fs.readdirSync(state.stagingDir), [])
+  } finally {
+    state.cleanup()
+  }
+})
+
+test('release: a cancel that arrives with the final progress report still does not install', { timeout: 15000 }, async t => {
+  const controller = new AbortController()
+  const count = 6
+  const bytes = 64 * 1024
+  const https = httpsFixture({
+    [MANIFEST_URL]: manifestResponse(sequenceSha512({ count, bytes })),
+    [DOWNLOAD_URL]: { script: chunkSequence({ count, bytes }) },
+  })
+  const state = tempInstall(t)
+  try {
+    state.seedPrevious()
+    await assert.rejects(state.install(https, {
+      signal: controller.signal,
+      onProgress: progress => { if (progress.received === count * bytes) controller.abort() },
+    }), error => error.code === 'AGY_INSTALL_CANCELLED')
+    assertNothingLeftBehind(state, { expectPrevious: true })
+  } finally {
+    state.cleanup()
+  }
+})
+
+test('release: an already-cancelled signal fails before any request is made', { timeout: 15000 }, async t => {
+  const controller = new AbortController()
+  controller.abort()
+  const https = httpsFixture({ [MANIFEST_URL]: manifestResponse('a'.repeat(128)) })
+  const state = tempInstall(t)
+  try {
+    await assert.rejects(state.install(https, { signal: controller.signal }), error => error.code === 'AGY_INSTALL_CANCELLED')
+    assert.equal(https.requests.length, 0, 'neither the manifest nor the binary is requested')
+    assert.equal(fs.existsSync(state.stagingDir), false, 'the staging directory is not even created')
+  } finally {
+    state.cleanup()
+  }
+})
+
+test('release: cancelling while the manifest is still being fetched never requests the binary', { timeout: 15000 }, async t => {
+  const controller = new AbortController()
+  const https = httpsFixture({
+    [MANIFEST_URL]: { neverRespond: true },
+    [DOWNLOAD_URL]: Buffer.from('never-reached'),
+  })
+  const state = tempInstall(t)
+  try {
+    const install = state.install(https, { signal: controller.signal })
+    await waitForCondition(() => https.requests.length === 1)
+    controller.abort()
+    await assert.rejects(install, error => error.code === 'AGY_INSTALL_CANCELLED')
+    assert.equal(https.requests.some(entry => entry.url === DOWNLOAD_URL), false)
+    assert.equal(https.requests[0].request.destroyed, true, 'the pending manifest request is destroyed')
+    assert.equal(fs.existsSync(state.stagingDir), false)
+  } finally {
+    state.cleanup()
+  }
+})
+
+test('release: cancelling while waiting for the response headers ends as cancelled, not as a timeout', { timeout: 15000 }, async t => {
+  const controller = new AbortController()
+  const https = httpsFixture({
+    [MANIFEST_URL]: manifestResponse('a'.repeat(128)),
+    [DOWNLOAD_URL]: { neverRespond: true },
+  })
+  const state = tempInstall(t)
+  try {
+    const install = state.install(https, { signal: controller.signal, firstByteTimeoutMs: 5000 })
+    await waitForCondition(() => https.requests.some(entry => entry.url === DOWNLOAD_URL))
+    controller.abort()
+    await assert.rejects(install, error => {
+      assert.equal(error.code, 'AGY_INSTALL_CANCELLED')
+      return true
+    })
+    assertNothingLeftBehind(state)
+  } finally {
+    state.cleanup()
+  }
+})
+
+test('release: cancelling a download from a real HTTP server leaves nothing behind', { timeout: 15000 }, async t => {
+  const controller = new AbortController()
+  const reports = []
+  const count = 60
+  const bytes = 64 * 1024
+  const server = await localServer('a'.repeat(128), response => {
+    response.writeHead(200, { 'content-length': String(count * bytes) })
+    let index = 0
+    const timer = setInterval(() => {
+      if (index >= count) {
+        clearInterval(timer)
+        response.end()
+        return
+      }
+      response.write(Buffer.alloc(bytes, index))
+      index += 1
+    }, 10)
+    response.on('close', () => clearInterval(timer))
+  })
+  const state = tempInstall(t)
+  try {
+    state.seedPrevious()
+    await assert.rejects(state.install(server.https, {
+      signal: controller.signal,
+      onProgress: progress => { reports.push(progress); if (reports.length === 2) controller.abort() },
+    }), error => error.code === 'AGY_INSTALL_CANCELLED')
+    assertNothingLeftBehind(state, { expectPrevious: true })
+    // 服务端每 10 ms 一块、进度每 400 ms 一报：取消发生在流的中途，不是开头也不是结尾。
+    assert.ok(reports.at(-1).received > bytes && reports.at(-1).received < count * bytes, `cancelled mid-stream (received ${reports.at(-1).received})`)
+  } finally {
+    // 先关服务：连接随之销毁，即使安装卡着也会落地，之后才删临时目录。
+    await server.close()
+    state.cleanup()
+  }
+})
+
+test('release: cancelling a stalled stream ends right away instead of waiting for the idle timeout', { timeout: 15000 }, async t => {
+  // 流停住之后不会再有数据块：取消只能靠 abort 监听器去断开请求，而不是等到下一块才被发现。
+  const controller = new AbortController()
+  const https = httpsFixture({
+    [MANIFEST_URL]: manifestResponse('a'.repeat(128)),
+    [DOWNLOAD_URL]: {
+      script: (function* stalled() {
+        yield { chunk: Buffer.alloc(1024, 1) }
+        yield { hold: true }
+      })(),
+    },
+  })
+  const state = tempInstall(t)
+  try {
+    state.seedPrevious()
+    const startedAt = Date.now()
+    const install = state.install(https, { signal: controller.signal, firstByteTimeoutMs: 5000, idleTimeoutMs: 5000 })
+    await waitForCondition(() => https.requests.find(entry => entry.url === DOWNLOAD_URL)?.response?.pushed === 1)
+    controller.abort()
+    await assert.rejects(install, error => {
+      assert.equal(error.code, 'AGY_INSTALL_CANCELLED')
+      return true
+    })
+    assert.ok(Date.now() - startedAt < 3000, `ended right away, long before the 5 s idle timeout (${Date.now() - startedAt} ms)`)
+    assert.equal(https.requests.find(entry => entry.url === DOWNLOAD_URL).request.destroyed, true, 'the stalled request is destroyed')
+    assertNothingLeftBehind(state, { expectPrevious: true })
+  } finally {
+    state.cleanup()
+  }
+})
+
+test('release: a cancel that lands after the last byte but before the stream is torn down cancels without a final progress report', { timeout: 15000 }, async t => {
+  const controller = new AbortController()
+  const reports = []
+  const count = 6
+  const bytes = 64 * 1024
+  const https = httpsFixture({
+    [MANIFEST_URL]: manifestResponse(sequenceSha512({ count, bytes })),
+    [DOWNLOAD_URL]: { script: chunkSequence({ count, bytes, gapMs: 30 }) },
+  })
+  const state = tempInstall(t)
+  try {
+    state.seedPrevious()
+    const install = state.install(https, { signal: controller.signal, onProgress: progress => reports.push(progress) })
+    await waitForCondition(() => https.requests.find(entry => entry.url === DOWNLOAD_URL)?.response)
+    const response = https.requests.find(entry => entry.url === DOWNLOAD_URL).response
+    // 响应体收完、流被销毁的那一刻才取消：文件已经完整，但用户要的是取消，不落地也不再报进度。
+    response.once('close', () => controller.abort())
+    await assert.rejects(install, error => error.code === 'AGY_INSTALL_CANCELLED')
+    assert.ok(reports.length >= 1)
+    for (const report of reports) assert.ok(report.received < count * bytes, `no progress report after the cancel (received ${report.received})`)
+    assertNothingLeftBehind(state, { expectPrevious: true })
+  } finally {
+    state.cleanup()
+  }
+})
