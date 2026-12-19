@@ -155,8 +155,8 @@
     "tests/fixtures/codebuddy/README.md": {
       "provider": "codebuddy",
       "kind": "real-recording",
-      "bytes": 5350,
-      "sha256": "0f443291973373a31097447faa1655d2cf63a6f5110a6e4430dba7239a5ea678"
+      "bytes": 6721,
+      "sha256": "5b26dfb1cdb8171ef249536f8d6bd113324b16226a48eea926515c458740ff4a"
     },
     "tests/fixtures/codebuddy/red16.png": {
       "provider": "codebuddy",
@@ -187,6 +187,12 @@
       "kind": "real-recording",
       "bytes": 17727,
       "sha256": "37d7ab21dba60e2d240e470837207f6ff6710c2c190a04fef89c174ba997ae0a"
+    },
+    "tests/fixtures/codebuddy/transcript-workbuddy-home.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 10569,
+      "sha256": "be567e6b7f21e828a5868972c25d9b9991cfabd00d7ef84fd1e434141192b94c"
     },
     "tests/fixtures/codebuddy/unauth-json.txt": {
       "provider": "codebuddy",

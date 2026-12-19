@@ -18,6 +18,11 @@
  *   - real-payload-recording：主进程推给渲染端的真实 AGENT_METRICS 载荷序列（阶段 3，K.3.1；
  *     tests/baseline/metrics/payloads/，由 tests/metrics-status-bar-golden.test.mjs 回放）。
  *
+ * 阶段 3 第 5 步（K.3.3）起还有第五类快照：expected/home/<provider>.json——每家一份官方样本
+ * 装进隔离 HOME、把“今天”固定在样本覆盖的那一天（Asia/Shanghai），走真实的
+ * homeMetrics.getTodayStats() / getTokenTrend(7) 入口得到的整份输出（WorkBuddy 用的是阶段 3
+ * 补录的真实 transcript：tests/fixtures/codebuddy/transcript-workbuddy-home.jsonl）。
+ *
  * 有意更新基线：UPDATE_METRICS_BASELINE=1 node --test tests/metrics-baseline.test.cjs
  */
 
@@ -239,6 +244,96 @@ const TRANSLATORS = {
 }
 
 // ---------------------------------------------------------------------------
+// 阶段 3 第 5 步（K.3.3）：Home 首页口径的基线快照
+// ---------------------------------------------------------------------------
+// 每家把官方样本装进隔离 HOME 的官方目录布局，把“今天”固定在样本覆盖的那一天（Asia/Shanghai），
+// 走真实的 homeMetrics.getTodayStats() / getTokenTrend(7) 入口，结果整份落进
+// expected/home/<provider>.json。样本文件的 mtime 也设成该日中午：getTodayStats 按文件 mtime 的
+// 本地日期筛“今天”，这样结果与机器时区、运行时刻无关。
+const HOME_SNAPSHOTS = [
+  {
+    provider: 'claude',
+    fixture: 'tests/fixtures/claude/transcript-baseline.jsonl',
+    installedAs: '.claude/projects/C--mindcraft-baseline-project/transcript-baseline.jsonl',
+    today: '2026-12-17',
+    nowIso: '2026-12-17T12:00:00+08:00',
+    nowMs: Date.UTC(2026, 11, 17, 4, 0, 0),
+  },
+  {
+    provider: 'codex',
+    fixture: 'tests/fixtures/codex/rollout-baseline.jsonl',
+    installedAs: '.codex/sessions/2026/12/17/rollout-baseline.jsonl',
+    today: '2026-12-17',
+    nowIso: '2026-12-17T12:00:00+08:00',
+    nowMs: Date.UTC(2026, 11, 17, 4, 0, 0),
+  },
+  {
+    provider: 'workbuddy',
+    fixture: 'tests/fixtures/codebuddy/transcript-workbuddy-home.jsonl',
+    installedAs: '.codebuddy/projects/C--mindcraft-baseline-project/transcript-workbuddy-home.jsonl',
+    today: '2026-12-19',
+    nowIso: '2026-12-19T12:00:00+08:00',
+    nowMs: Date.UTC(2026, 11, 19, 4, 0, 0),
+  },
+  {
+    provider: 'antigravity',
+    fixture: 'tests/fixtures/antigravity/transcript-full.jsonl',
+    installedAs: '.gemini/antigravity-cli/brain/baseline-session-0001/.system_generated/logs/transcript_full.jsonl',
+    today: '2026-12-15',
+    nowIso: '2026-12-15T12:00:00+08:00',
+    nowMs: Date.UTC(2026, 11, 15, 4, 0, 0),
+  },
+]
+
+async function buildHomeSnapshot(spec) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), `mindcraft-home-snapshot-${spec.provider}-`))
+  const realHomedir = os.homedir
+  const RealDate = global.Date
+  const envBefore = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, TZ: process.env.TZ }
+  const homeMetricsPath = require.resolve(path.join(ROOT, 'packages/agent/electron/homeMetrics.js'))
+  try {
+    process.env.HOME = home
+    process.env.USERPROFILE = home
+    process.env.TZ = 'Asia/Shanghai'
+    os.homedir = () => home
+    const target = path.join(home, spec.installedAs)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.copyFileSync(path.join(ROOT, spec.fixture), target)
+    const seconds = spec.nowMs / 1000
+    fs.utimesSync(target, seconds, seconds)
+    const fixedNow = spec.nowMs
+    class FixedDate extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [fixedNow])) }
+      static now() { return fixedNow }
+    }
+    global.Date = FixedDate
+    delete require.cache[homeMetricsPath]
+    const homeMetrics = require(homeMetricsPath)
+    homeMetrics.__test__.resetDateScanStateForTest()
+    const todayStats = await homeMetrics.getTodayStats()
+    const trend = await homeMetrics.getTokenTrend(7)
+    return {
+      provider: spec.provider,
+      fixture: spec.fixture,
+      installedAs: spec.installedAs,
+      today: spec.today,
+      now: spec.nowIso,
+      todayStats,
+      trend,
+    }
+  } finally {
+    global.Date = RealDate
+    os.homedir = realHomedir
+    for (const key of ['HOME', 'USERPROFILE', 'TZ']) {
+      if (envBefore[key] === undefined) delete process.env[key]
+      else process.env[key] = envBefore[key]
+    }
+    delete require.cache[homeMetricsPath]
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 基线文件的读写
 // ---------------------------------------------------------------------------
 
@@ -315,6 +410,21 @@ for (const [provider, translate] of Object.entries(TRANSLATORS)) {
     const expectedFile = path.join(BASELINE, 'expected', `${provider}.json`)
     assert.ok(fs.existsSync(expectedFile), `缺少 ${provider} 的预期快照；先用 UPDATE_METRICS_BASELINE=1 生成`)
     sameText(`${text}\n`, fs.readFileSync(expectedFile, 'utf8'), `${provider} 预期快照`)
+  })
+}
+
+for (const spec of HOME_SNAPSHOTS) {
+  test(`Home 首页快照（${spec.provider}）：隔离 HOME 下 getTodayStats / getTokenTrend(7) 与预期一致`, async () => {
+    const actual = await buildHomeSnapshot(spec)
+    assert.equal(actual.trend[actual.trend.length - 1].dateFull, spec.today, '固定“今天”或 Asia/Shanghai 时区没有生效')
+    const text = JSON.stringify(actual, null, 2)
+    if (UPDATE) {
+      writeBaseline(`expected/home/${spec.provider}.json`, actual)
+      return
+    }
+    const expectedFile = path.join(BASELINE, 'expected', 'home', `${spec.provider}.json`)
+    assert.ok(fs.existsSync(expectedFile), `缺少 ${spec.provider} 的 Home 快照；先用 UPDATE_METRICS_BASELINE=1 生成`)
+    sameText(`${text}\n`, fs.readFileSync(expectedFile, 'utf8'), `${spec.provider} Home 快照`)
   })
 }
 

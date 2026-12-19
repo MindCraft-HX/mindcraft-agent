@@ -494,6 +494,10 @@
       }
     ]
   },
+  "transcript-workbuddy-home.jsonl": {
+    "samples": 0,
+    "metrics": []
+  },
   "unauth-stream-json.jsonl": {
     "samples": 2,
     "metrics": [

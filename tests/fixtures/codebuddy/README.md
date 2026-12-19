@@ -31,5 +31,8 @@
 | `phase3-turn1-new-session-stream.jsonl` | 2026-12-19，CLI 2.185.0，API Key 模式（环境变量 `CODEBUDDY_API_KEY` + `CODEBUDDY_BASE_URL`，隔离 HOME，未登录），`-p --output-format stream-json --verbose --model glm-5.4`，“只回复 OK” | 同一会话三轮的第 1 轮（新会话）。`usage_update` 的 `total.usage` 是本轮值；`result.usage` 此时等于本轮值 |
 | `phase3-turn2-resume-stream.jsonl` | 同上，`-r <第 1 轮的 session_id>` 续聊，“从 1 数到 40” | 三轮的第 2 轮。**`result.usage` 是会话累计**（= 第 1 轮 + 本轮：51776 / 129 / 25856 / 0），本轮值在最后一条 `usage_update`（snapshot：25907 / 125 / 25856 / 0） |
 | `phase3-turn3-resume-stream.jsonl` | 同上，`-r` 续聊，“一句话说明 2 + 2” | 三轮的第 3 轮。`result.usage` = 三轮之和（77793 / 297 / 51712 / 0）；本轮值 26017 / 168 / 25856 / 0。与 E.3 的四份多轮录制（2026-11-19）结论相同 |
+| `transcript-workbuddy-home.jsonl` | 2026-12-19，阶段 3 第 5 步（K.3.3）真实回合的**官方会话 transcript**（`~/.codebuddy/projects/<项目>/<sessionId>.jsonl`，隔离 HOME；渠道为 DeepSeek 官方 OpenAI 兼容 `deepseek-flash`）。**不是 CLI stream 事件**，是 WorkBuddy 写进 `~/.codebuddy/projects` 的历史行：user 消息 → file-history-snapshot → session-meta → reasoning → 两次 Read 工具调用与结果 → 末尾一条带 `message.usage` 的 assistant 消息（24857 / 57 / 24576 / 0）。路径脱敏为 `C:\mindcraft-baseline\project`，UUID 与 hex id 按出现顺序替换为确定性占位 id，时间戳与用量原样 | Home 首页当日汇总的读取对象（`tests/baseline/metrics/expected/home/workbuddy.json`）：按 `type === 'message' && role === 'assistant'` 的 `message.usage` 四字段逐行累加。`decode` 外的 stream 事件采样不适用本文件（`translateWorkbuddy` 走它只得到 0 条 metrics，快照里保留这一事实） |
 
 `phase3-*` 三份是阶段 3 为 WorkBuddy 的终值口径录的（`docs/codehub/migration-plan.md` 附录 K.5 第 2 条）：同一会话连续三轮，每轮一个 CLI 进程，`session_id` 不变。录制经密钥泄漏检查，不含 Key。
+
+`transcript-workbuddy-home.jsonl` 是阶段 3 第 5 步（K.3.3）补的真实 transcript 样本：此前 WorkBuddy 的 Home 汇总只有 `tests/home-metrics.test.cjs` 里的内联合成行，没有真实录制。生成脚本与原始录制见 `test-results/phase3/`（不入库）；脱敏只替换路径、UUID、hex id，不改变用量与行结构。
