@@ -4,7 +4,7 @@ import fs from 'node:fs'
 
 import { claudePanelProfile } from '../packages/agent/src/components/claudeCode/panelProfile.mjs'
 import { buildClaudeShellProfile, installClaudeShellBridges, uninstallClaudeShellBridges } from '../packages/agent/src/components/claudeCode/shellAdapters.mjs'
-import { bindClaudeRuntime, claudeRuntime } from '../packages/agent/src/components/claudeCode/utils/claudePanelRuntime.mjs'
+import { bindClaudeRuntime, claudeRuntime, loadClaudeSupportedModels } from '../packages/agent/src/components/claudeCode/utils/claudePanelRuntime.mjs'
 import {
   claudeChannelAdapter,
   readClaudeChannelProvider,
@@ -361,4 +361,71 @@ test('Claude shell bridges install non-enumerable bridges and convert query payl
     claudeRuntime.history = null
   }
   assert.equal('claudeShellAgentQuery' in api, false, 'bridges removed on uninstall')
+})
+
+test('Claude model options only expose channel models (no SDK slots) and stay empty when unconfigured', async () => {
+  const prevDefaults = claudeRuntime.lastDefaults
+  const prevSupported = claudeRuntime.supportedModels
+  const prevWindow = globalThis.window
+  const sdkTiers = [
+    { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: '$3 / $15', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { value: 'fable', resolvedModel: 'claude-fable-5-1', displayName: 'Fable', description: 'Fable', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet', description: 'Sonnet', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku', description: 'Haiku', supportedEffortLevels: ['low', 'medium'] },
+  ]
+  globalThis.window = {
+    electronAPI: {
+      claudeGetSupportedModels: async () => ({ tiers: sdkTiers }),
+    },
+  }
+  try {
+    // SDK 槽位数据仍加载并保留给分档映射 / effort（不会混进模型候选）。
+    const sdk = await loadClaudeSupportedModels({ force: true })
+    assert.equal(sdk.tiers.length, 4)
+    assert.equal(claudeRuntime.supportedModels.tiers[0].resolvedModel, 'claude-opus-5-5')
+
+    const configuredInvoke = async key => ({
+      getApiConfig: { hasApiKey: true, source: 'active-provider' },
+      getModel: 'claude-sonnet-4-5',
+      getEffortLevel: 'high',
+      getSelectedTier: 'sonnet',
+      getTierModels: { haiku: 'claude-haiku-4-5', sonnet: 'claude-sonnet-4-5', opus: 'claude-opus-4-1', fable: '' },
+      getPermissionPolicy: 'ask',
+      getThinkingEnabled: true,
+      getPublicProviders: {
+        providers: [{ model: 'claude-sonnet-4-5', models: ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5'] }],
+        activeIdx: 0,
+      },
+    }[key])
+    const defaults = await claudePanelProfile.loadDefaults({ invoke: configuredInvoke })
+    assert.equal(defaults.hasApiKey, true)
+    assert.deepEqual(defaults.models, ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5'])
+    const runtime = claudePanelProfile.getModelRuntime({ tab: { model: 'claude-opus-4-1' } })
+    assert.deepEqual(runtime.options.map(option => option.id), ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5'])
+    assert.equal(runtime.options.some(option => /^claude-(opus|sonnet|haiku|fable)-5-5$/.test(option.id)), false, 'SDK resolvedModel must not enter ModelPalette')
+    assert.equal(runtime.options.every(option => !option.name && !option.desc), true, 'channel models carry no SDK English description')
+    assert.equal(runtime.currentValue, 'claude-opus-4-1')
+
+    // 未配置渠道：即使旧 getModel 仍有值，runtime options 也必须为空，让壳显示“未配置”并禁用。
+    const unconfiguredInvoke = async key => ({
+      getApiConfig: { hasApiKey: false, source: 'none' },
+      getModel: 'claude-sonnet-4-5',
+      getEffortLevel: 'medium',
+      getSelectedTier: 'sonnet',
+      getTierModels: { haiku: 'claude-haiku-4-5', sonnet: 'claude-sonnet-4-5', opus: 'claude-opus-4-1', fable: '' },
+      getPermissionPolicy: 'ask',
+      getThinkingEnabled: true,
+      getPublicProviders: { providers: [], activeIdx: -1 },
+    }[key])
+    await claudePanelProfile.loadDefaults({ invoke: unconfiguredInvoke })
+    assert.deepEqual(claudePanelProfile.getModelRuntime({ tab: {} }).options, [])
+    assert.deepEqual(claudePanelProfile.getModelRuntime({ tab: { model: 'claude-sonnet-4-5' } }).options, [])
+
+    // 思考强度仍按 profile 声明（SDK 数据加载与否不影响）。
+    assert.deepEqual(claudePanelProfile.effort.options.map(option => option.id), ['low', 'medium', 'high', 'xhigh', 'max'])
+  } finally {
+    claudeRuntime.lastDefaults = prevDefaults
+    claudeRuntime.supportedModels = prevSupported
+    globalThis.window = prevWindow
+  }
 })

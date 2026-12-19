@@ -218,7 +218,7 @@ export async function loadClaudeModelDefaults(invoke = null, api = (typeof windo
   const safe = async (fn, fallback) => {
     try { const v = await fn(); return v ?? fallback } catch (_) { return fallback }
   }
-  const [apiConfig, model, effort, tier, tierModels, permissionPolicy, thinkingEnabled] = await Promise.all([
+  const [apiConfig, model, effort, tier, tierModels, permissionPolicy, thinkingEnabled, publicProviders] = await Promise.all([
     safe(() => call('getApiConfig', 'claudeGetApiConfig'), null),
     safe(() => call('getModel', 'claudeGetModel'), ''),
     safe(() => call('getEffortLevel', 'claudeGetEffortLevel'), 'medium'),
@@ -226,6 +226,7 @@ export async function loadClaudeModelDefaults(invoke = null, api = (typeof windo
     safe(() => call('getTierModels', 'claudeGetTierModels'), {}),
     safe(() => call('getPermissionPolicy', 'claudeGetPermissionPolicy'), null),
     safe(() => call('getThinkingEnabled', 'claudeGetThinkingEnabled'), true),
+    safe(() => call('getPublicProviders', 'claudeGetPublicProviders'), null),
   ])
   const normalizedEffort = normalizeClaudeEffort(effort) || 'medium'
   const normalizedTier = normalizeClaudeModelTier(tier) || 'sonnet'
@@ -233,13 +234,25 @@ export async function loadClaudeModelDefaults(invoke = null, api = (typeof windo
   claudeModelState.model = normalizedModel
   claudeModelState.effort = normalizedEffort
   claudeModelState.tier = normalizedTier
+  // 模型选择统一为渠道的「默认模型 + 其他模型」（附录 M.2）：只收集当前激活渠道公开行里的模型；
+  // SDK supportedModels 的槽位只供分档映射与 effort，不作为可选模型。
+  const providerRows = Array.isArray(publicProviders?.providers) ? publicProviders.providers : []
+  const activeIdx = Number.isInteger(publicProviders?.activeIdx) ? publicProviders.activeIdx : -1
+  const activeProvider = activeIdx >= 0 && activeIdx < providerRows.length ? providerRows[activeIdx] : null
   const models = []
   const pushModel = (value) => {
-    const id = String(value || '').trim()
+    const raw = value && typeof value === 'object' ? (value.id ?? value.model ?? value.value ?? '') : value
+    const id = String(raw || '').trim()
     if (id && !models.includes(id)) models.push(id)
   }
-  pushModel(normalizedModel)
-  for (const value of Object.values(tierModels && typeof tierModels === 'object' ? tierModels : {})) pushModel(value)
+  if (activeProvider) {
+    pushModel(activeProvider.model)
+    for (const value of Array.isArray(activeProvider.models) ? activeProvider.models : []) pushModel(value)
+    if (!models.length) pushModel(normalizedModel)
+  } else {
+    // 旧系统设置 / 环境变量兼容路径（无渠道行）：只有当前生效的主模型可作为候选，不混入 SDK 槽位。
+    pushModel(normalizedModel)
+  }
   const defaults = {
     model: normalizedModel,
     models,
@@ -289,19 +302,11 @@ export function getClaudeModelOptionsRuntime({ tab } = {}) {
     if (!value || ids.some(item => item.id === value)) return
     ids.push({ id: value, ...extra })
   }
-  pushModel(defaults.model)
-  for (const value of Array.isArray(defaults.models) ? defaults.models : []) pushModel(value)
-  const tierModels = defaults.tierModels && typeof defaults.tierModels === 'object' ? defaults.tierModels : {}
-  for (const tier of TIERS) {
-    const value = String(tierModels[tier] || '').trim()
-    if (value) pushModel(value, { desc: tier })
-  }
-  const supported = claudeRuntime.supportedModels
-  if (supported && Array.isArray(supported.tiers)) {
-    for (const item of supported.tiers) {
-      const value = String(item?.resolvedModel || '').trim()
-      if (value) pushModel(value, { name: item.displayName || '', desc: item.description || item.value || '' })
-    }
+  // 未配置渠道（无 Key）时不提供任何候选：壳的 resolveComposerOptions 以非空 runtime 为准，
+  // 这里若返回旧配置/静态值会绕过 unavailable 判定并让模型按钮保持可选。
+  if (defaults.hasApiKey !== false) {
+    pushModel(defaults.model)
+    for (const value of Array.isArray(defaults.models) ? defaults.models : []) pushModel(value)
   }
   void claudeModelCatalogVersion.value
   return {
