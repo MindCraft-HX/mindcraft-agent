@@ -189,7 +189,7 @@ visibility: 仅由实现状态与产品开关派生
 
 模型列表不写死在代码里：账号登录后主动读取一次，以运行时返回的真实来源为准。Antigravity 读取 ACP 会话返回；WorkBuddy 在账号模式读取 CLI 保存的官方目录，在 API Key 模式使用渠道声明。读取规则与实测证据见 [migration-plan.md](./migration-plan.md) 附录 A.2。Antigravity 的会话清单在交给界面前按渠道端点隐藏在 MindCraft 模型服务上不可用的型号（`67cb680`）；型号、档位、默认值的事实和理由见同一文件的附录 J。
 
-模型与档位的录入四家统一为「默认模型 + 其他模型」，选择入口统一为输入框右侧的模型按钮与 `/model` 打开的「模型与思考强度」弹窗（2026-12-19 与用户讨论后定，见 [migration-plan.md](./migration-plan.md) 附录 M）。Claude Code 的模型槽位改由 Agent SDK 的 `supportedModels()` 返回的数据驱动（主会话在 SDK 0.3.214 的包里核对的，未实测：别名含 `fable`，另有 `ANTHROPIC_DEFAULT_FABLE_MODEL`；应用现有 `reasoning` 槽位用的 `ANTHROPIC_REASONING_MODEL` 在 SDK 里没有出现；待调研），Codex 的备用模型并入“其他模型”，内置的三条兜底不再显示。
+模型与档位的录入四家统一为「默认模型 + 其他模型」，选择入口统一为输入框右侧的模型按钮与 `/model` 打开的「模型与思考强度」弹窗（2026-12-19 与用户讨论后定，见 [migration-plan.md](./migration-plan.md) 附录 M）。Claude Code 的模型槽位改由 Agent SDK 的 `supportedModels()` 返回的数据驱动（2026-12-19 调研，`test-results/model-research/report.md` 第 1 节：主进程用短生命周期 `query()` 加 `pathToClaudeCodeExecutable` 指向系统 CLI 即可拿到，不联网、不要 Key；返回 `default / opus / fable / sonnet / haiku`，反映 `ANTHROPIC_DEFAULT_*_MODEL` 映射；新增 `fable` 槽位，去掉应用里的 `reasoning` 槽位与 `ANTHROPIC_REASONING_MODEL`，旧数据兼容迁移），Codex 的备用模型并入“其他模型”，内置的三条兜底不再显示。
 
 ## 6. 共性 UI 与个性扩展
 

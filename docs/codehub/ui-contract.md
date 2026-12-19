@@ -103,9 +103,9 @@ Provider adapter 负责：
 - 右侧固定：模型按钮（显示当前模型名，点开统一的「模型与思考强度」弹窗）+ 运行模式（有该能力的家）+ …；Codex 的网络 / 工作区可写 / 缓存搜索、Claude Code 的权限策略等收进统一的「会话选项」弹层。运行模式、会话选项都是声明了才出现，不声明不渲染、不灰显。
 - 不再用原生下拉做模型 / 档位选择。
 - 档位的中文名四家共用（低 / 中 / 高 / 超高 / 最大），发给 CLI 的值仍是英文；界面文案全部走 i18n。
-- `/model`：四家都作为本地命令打开同一个弹窗。专用模型按钮是主入口，`/model` 是同一弹窗的别名。Claude Code、Codex 现状已是本地 `/model`；Antigravity 由应用新增本地 `/model`（CLI 报告的 12 个命令里没有 `model`）；WorkBuddy 的 `model`、`model:lite`、`model:reasoning` 由应用拦下改为打开弹窗（`-p` 下的语义待研究）。
+- `/model`：四家都作为本地命令打开同一个弹窗。专用模型按钮是主入口，`/model` 是同一弹窗的别名。Claude Code、Codex 现状已是本地 `/model`；Antigravity 由应用新增本地 `/model`（CLI 报告的 12 个命令里没有 `model`）；WorkBuddy 的 `model`、`model:lite`、`model:reasoning` 只在 CLI 的交互终端有效，`codebuddy -p` 下会被当普通提示词发给模型，所以由应用拦下 `/model` 打开弹窗，`model:lite`、`model:reasoning` 从菜单隐藏或在本地提示“暂不支持”，不得透传（`test-results/model-research/report.md` 第 2 节，2026-12-19，不入库）。
 
-**渠道表单的模型区。** 四家统一为「默认模型 + 其他模型（chips，可删）」；渠道表单录入的模型清单就是运行时可选清单（Antigravity 另与会话目录取并集，现状不变）。Codex 的「备选模型 1–3」并入「其他模型」，内置的三条兜底不再显示；Claude Code 的主选择同此，它的 SDK 档位映射折叠为「分档映射（高级）」，槽位改为按 SDK 返回的数据驱动（待调研结论，见附录 M.2）。「获取模型列表 / 测试连接」升为公共能力，四家都有，位置在模型区右上：Claude Code 走 SDK 模型列表或 `/v1/models`，Codex 走 `/v1/models`，Antigravity / WorkBuddy 现状。
+**渠道表单的模型区。** 四家统一为「默认模型 + 其他模型（chips，可删）」；渠道表单录入的模型清单就是运行时可选清单（Antigravity 另与会话目录取并集，现状不变）。Codex 的「备选模型 1–3」并入「其他模型」，内置的三条兜底不再显示；Claude Code 的主选择同此，它的 SDK 档位映射折叠为「分档映射（高级）」，槽位改为按 SDK 的 `supportedModels()` 返回的数据驱动（2026-12-19 调研，见附录 M.2；去掉 `reasoning` 槽位，旧数据兼容迁移）。「获取模型列表 / 测试连接」升为公共能力，四家都有，位置在模型区右上：Claude Code 走 SDK 模型列表或 `/v1/models`，Codex 走 `/v1/models`，Antigravity / WorkBuddy 现状。
 
 ## 4. Provider Settings
 
