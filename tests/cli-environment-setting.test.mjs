@@ -84,3 +84,48 @@ test('environment behavior probes once, renders CLI identity and saves paths thr
   assert.equal(calls.some(call => call[0] === 'install'), false, '用户取消更新则不安装')
   assert.deepEqual(messages.error, [])
 })
+
+test('environment flags: npm row, path row and forced manual refresh default on and can be opted out', async (t) => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const calls = []
+  globalThis.window = {
+    electronAPI: {
+      codebuddyCheckEnvironment: async force => { calls.push(['check', force]); return environmentResult() },
+      codebuddyGetExecutablePath: async () => 'D:/cli/codebuddy.cmd',
+      codebuddySetExecutablePath: async () => ({ ok: true }),
+      codebuddyBrowseExecutable: async () => null,
+      codebuddyCheckLatestVersion: async () => ({ ok: true, version: '2.186.0' }),
+      codebuddyInstallCli: async () => ({ success: true }),
+    },
+  }
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow)
+    else delete globalThis.window
+  })
+  const tFn = (key, values = {}) => `${key} ${JSON.stringify(values)}`
+  const message = { success() {}, error() {}, warning() {}, info() {} }
+
+  // 未声明时等同现状：npm/路径行都显示、手动 ↻ 强制重测。
+  const defaults = useCliEnvironmentSetting({ profile, confirm: null, t: tFn, message })
+  assert.equal(defaults.showNpm.value, true)
+  assert.equal(defaults.showPathRow.value, true)
+  defaults.refreshEnvironment()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls.at(-1), ['check', true])
+
+  // 显式关闭：不显示 npm/路径行，手动 ↻ 不强制。
+  const optedOut = useCliEnvironmentSetting({
+    profile: { ...profile, showNpm: false, showPathRow: false, forceRefreshOnManual: false },
+    confirm: null, t: tFn, message,
+  })
+  assert.equal(optedOut.showNpm.value, false)
+  assert.equal(optedOut.showPathRow.value, false)
+  optedOut.refreshEnvironment()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls.at(-1), ['check', false])
+
+  const source = fs.readFileSync('packages/agent/src/components/agentCommon/components/CliEnvironmentSetting.vue', 'utf8')
+  assert.match(source, /v-if="showNpm"/)
+  assert.match(source, /v-if="showPathRow"/)
+  assert.match(source, /@click="refreshEnvironment"/)
+})

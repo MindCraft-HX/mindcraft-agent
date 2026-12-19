@@ -3,7 +3,7 @@
     <template v-if="envChecking">
       <div class="env-row env-row-loading">
         <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.nodeCheck') }}</span>
-        <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.npmCheck') }}</span>
+        <span v-if="showNpm" class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.npmCheck') }}</span>
         <span class="env-item checking"><span class="env-spinner"></span>{{ $t(profile.i18n.cliCheck) }}</span>
       </div>
     </template>
@@ -17,7 +17,7 @@
         <span v-if="!envStatus.node?.installed || !envStatus.node?.compatible" class="env-divider">|</span>
         <a v-if="!envStatus.node?.installed || !envStatus.node?.compatible"
           class="env-node-link" @click="openNodeJsDownload">{{ $t('settings.downloadNode') }}</a>
-        <span class="env-item" :class="envStatus.npm?.installed ? 'ok' : 'warn'">
+        <span v-if="showNpm" class="env-item" :class="envStatus.npm?.installed ? 'ok' : 'warn'">
           <span class="env-dot"></span>
           npm {{ envStatus.npm?.installed ? envStatus.npm.version : $t('settings.notInstalled') }}
         </span>
@@ -45,7 +45,7 @@
           :title="$t('settings.cancelInstall')">{{ $t('settings.cancel') }}</button>
         <span v-if="profile.requiresNode !== false && profile.supportsInstall && !cli?.installed && !envStatus.node?.compatible" class="env-hint-inline">{{ $t('settings.needNodeHint') }}</span>
         <span v-else-if="profile.requiresNode !== false && profile.supportsInstall && !cli?.installed && !envStatus.npm?.installed" class="env-hint-inline">{{ $t('settings.needNpmHint') }}</span>
-        <button class="env-refresh-btn" @click="checkEnvironment(true)" :title="$t('settings.redetect')">↻</button>
+        <button class="env-refresh-btn" @click="refreshEnvironment" :title="$t('settings.redetect')">↻</button>
       </div>
       <!-- 下载型安装的进度：一行小字（已下载 x / y MiB）加一条细进度条；没有字节数可报的安装不显示这一行。 -->
       <div v-if="installProgressLabel" class="env-install-progress" data-testid="cli-install-progress">
@@ -56,6 +56,7 @@
       <div v-if="installError" class="env-install-error" data-testid="cli-install-error">{{ installError }}</div>
       <!-- Provider-specific install hint: one dim 12px line; providers may append a guide link via slot. -->
       <div v-if="profile.i18n.note" class="env-path-hint cli-note">{{ $t(profile.i18n.note) }}<slot name="note-append"></slot></div>
+      <template v-if="showPathRow">
       <div v-if="cli?.path" class="env-path-hint" :title="cli.path">{{ $t('agent.path') }}{{ cli.path }}</div>
       <div class="env-path-row">
         <input
@@ -67,10 +68,11 @@
         <button type="button" class="env-path-btn" @click="browseExecutable" :title="$t('settings.browse')">{{ $t('settings.browse') }}</button>
         <button type="button" class="env-path-btn save" @click="saveExecutablePath" :title="$t('common.save')">{{ $t('common.save') }}</button>
       </div>
+      </template>
     </template>
     <template v-else>
       <span class="env-item err">{{ $t('settings.detectFailed') }}</span>
-      <button class="env-refresh-btn" @click="checkEnvironment" :title="$t('settings.redetect')">↻</button>
+      <button class="env-refresh-btn" @click="refreshEnvironment" :title="$t('settings.redetect')">↻</button>
     </template>
   </div>
 </template>
@@ -90,7 +92,7 @@ const {
   envLatestVersion, envStatus, envUpdateAvailable, browseExecutable,
   installPercent, installProgressLabel, installingLabel, installError, canCancelInstall, cancelRequested, cancelInstall,
   checkEnvironment, checkForUpdate, extractVersion, installCli, open,
-  openNodeJsDownload, saveExecutablePath,
+  openNodeJsDownload, refreshEnvironment, saveExecutablePath, showNpm, showPathRow,
 } = useCliEnvironmentSetting({ profile: props.profile, confirm: props.confirm, t, message: ElMessage })
 
 defineExpose({ open, checkEnvironment })

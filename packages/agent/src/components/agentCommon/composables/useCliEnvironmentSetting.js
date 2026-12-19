@@ -30,6 +30,10 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
   const cancelRequested = ref(false)
   const reportsInstallProgress = Boolean(profile.ipc.installProgress)
   const canCancelInstall = Boolean(profile.ipc.cancelInstall)
+  // 新增声明缺省等于现状：不写就显示 npm 行/路径行，手动刷新强制重测。
+  const showNpm = computed(() => profile.showNpm !== false)
+  const showPathRow = computed(() => profile.showPathRow !== false)
+  const forceRefreshOnManual = computed(() => profile.forceRefreshOnManual !== false)
   // 本实例发起、IPC 还没返回的那一次安装。它的“安装中”由本实例自己收尾，进度事件只负责更新数字。
   let localInstall = false
   let stopInstallProgress = null
@@ -103,6 +107,11 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
 
   function open() {
     if (!envInitialized.value) void checkEnvironment()
+  }
+
+  /** 手动点 ↻：默认强制刷新（forceRefreshOnManual 缺省 true）。 */
+  function refreshEnvironment() {
+    return checkEnvironment(forceRefreshOnManual.value)
   }
 
   async function browseExecutable() {
@@ -311,6 +320,9 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
     installCli,
     open,
     openNodeJsDownload,
+    refreshEnvironment,
     saveExecutablePath,
+    showNpm,
+    showPathRow,
   }
 }
