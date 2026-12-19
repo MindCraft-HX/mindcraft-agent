@@ -1,79 +1,96 @@
 <template>
   <div>
     <ConfirmDialog ref="confirmDialogRef" />
-    <div v-if="embedded || showSettings" class="settings-overlay" :class="{ 'settings-overlay--embedded': embedded }">
-      <div class="settings-panel">
-        <div v-if="!embedded" class="settings-header">
-          <span>{{ $t('nav.settings') }}</span>
-          <button class="settings-close" @click="closeSettings">×</button>
-        </div>
-
-        <!-- 运行环境 -->
-        <section class="settings-section">
-          <div class="settings-section-title">{{ $t('settings.sectionEnvironment') }}</div>
-          <CliEnvironmentSetting
-            ref="environmentSettingRef"
-            :profile="environmentProfile"
-            :confirm="confirmEnvironmentAction"
-          />
-        </section>
-
-        <!-- 使用方式：账号登录或 API Key 渠道 -->
-        <section class="settings-section">
-          <div class="settings-section-title">{{ $t('agent.usageMethod') }}</div>
-          <div class="theme-options theme-options--lead">
-            <button type="button" class="theme-option" :class="{ active: authMode === 'account' }" @click="switchAuthMode('account')">{{ $t('agent.accountLogin') }}</button>
-            <button type="button" class="theme-option" :class="{ active: authMode === 'apiKey' }" @click="switchAuthMode('apiKey')">{{ $t('agent.apiKeyChannels') }}</button>
-          </div>
-
-          <template v-if="authMode === 'account'">
-            <div class="theme-row account-row cb-login-row">
-              <span class="theme-label account-title">{{ $t('agent.cbLoginTitle') }}</span>
-              <div class="account-area cb-login-area">
-                <span class="env-item" :class="loginBadgeClass"><span class="env-dot"></span>{{ loginBadgeText }}</span>
-                <!-- Same gate as the "signed in" badge (computeLoginBadge: official): the CLI reports an
-                     internal default model even when signed out, so never print it as a bare token. -->
-                <span v-if="loginStatus.official && loginStatus.model" class="cb-login-model">{{ $t('agent.cbLoginModel', { model: loginStatus.model }) }}</span>
-                <button v-if="!isBusyLoginState(loginState)" type="button" class="account-btn" :disabled="loginStarting" @click="startLogin">{{ loginStarting ? $t('agent.cbLoginStarting') : $t('agent.cbLoginStart') }}</button>
-                <button v-else type="button" class="account-btn secondary" @click="cancelLogin">{{ $t('agent.cbLoginCancel') }}</button>
-                <button type="button" class="env-refresh-btn" @click="refreshLoginStatus" :title="$t('settings.redetect')">↻</button>
-              </div>
-            </div>
-            <div class="account-hint">{{ $t('agent.cbLoginHint') }}</div>
-            <div v-if="loginState === 'url-ready' && authorizationUrl" class="cb-login-url-card">
-              <div class="cb-login-url-hint">{{ $t('agent.cbLoginUrlHint') }}</div>
-              <div class="cb-login-url" :title="authorizationUrl" @click="copyAuthUrl">{{ authorizationUrl }}</div>
-              <div class="cb-login-actions">
-                <button type="button" class="env-path-btn save" @click="openAuthUrl">{{ $t('agent.cbLoginOpenUrl') }}</button>
-                <button type="button" class="env-path-btn" @click="copyAuthUrl">{{ $t('agent.cbLoginCopyUrl') }}</button>
-                <button type="button" class="env-path-btn" @click="openAuthUrlInSystemBrowser">{{ $t('agent.cbLoginOpenSystem') }}</button>
-              </div>
-            </div>
-            <div v-else-if="loginState === 'starting' || loginState === 'negotiating'" class="cb-login-hint">
-              <span class="env-spinner"></span>{{ $t('agent.cbLoginWaitingCli') }}
-            </div>
-            <div v-else-if="loginState === 'failed'" class="cb-login-hint cb-login-hint-err">
-              {{ loginError || $t('agent.cbLoginFailed') }}
-            </div>
-            <div v-else-if="loginNeedsReauth" class="cb-login-hint cb-login-hint-warn">
-              {{ $t('agent.cbLoginExpired') }}
-            </div>
-          </template>
-        </section>
-
-        <ProviderChannelsSettings
-          v-if="authMode !== 'account'"
-          ref="channelManagerRef"
-          kind="codebuddy"
-          :api="channelApi"
-          :model-options="availableModels"
-          :api-formats="codeBuddyPanelProfile.channel.apiFormats"
-          :effort-options="codeBuddyPanelProfile.effort.options"
-          :effort-note="$t(codeBuddyPanelProfile.effort.apiKeyModeNote)"
-          @changed="handleProviderChanged"
+    <SettingsPageShell
+      v-if="embedded || showSettings"
+      :embedded="embedded"
+      @close="closeSettings"
+    >
+      <!-- 运行环境 -->
+      <section class="settings-section">
+        <div class="settings-section-title">{{ $t('settings.sectionEnvironment') }}</div>
+        <CliEnvironmentSetting
+          ref="environmentSettingRef"
+          :profile="environmentProfile"
+          :confirm="confirmEnvironmentAction"
         />
-      </div>
-    </div>
+      </section>
+
+      <!-- 使用方式：账号登录或 API Key 渠道 -->
+      <UsageMethodSection
+        :enabled="usageMethodEnabled"
+        :model-value="authMode"
+        @change="switchAuthMode"
+      >
+        <template #account>
+          <AccountLoginSection
+            :title="$t(accountLoginText.titleKey)"
+            :badge-class="loginBadgeClass"
+            :badge-text="loginBadgeText"
+            :model-text="loginModelText"
+            :hint="$t(accountLoginText.hintKey)"
+            :busy="loginBusy"
+            :starting="loginStarting"
+            :error="loginErrorText"
+            :warning="loginWarningText"
+            :url="loginUrl"
+            :url-hint="$t(accountLoginText.urlHintKey)"
+            :labels="accountLoginLabels"
+            @start="startLogin"
+            @cancel="cancelLogin"
+            @refresh="refreshLoginStatus"
+            @copy="copyAuthUrl"
+            @open="openAuthUrl"
+            @open-system="openAuthUrlInSystemBrowser"
+          >
+            <template #footer>
+              <div v-if="loginWaiting" class="cb-login-hint">
+                <span class="env-spinner"></span>{{ $t('agent.cbLoginWaitingCli') }}
+              </div>
+            </template>
+          </AccountLoginSection>
+        </template>
+      </UsageMethodSection>
+
+      <ProviderChannelsSettings
+        v-if="authMode !== 'account'"
+        ref="channelManagerRef"
+        api-base-type="codebuddy"
+        :api="channelApi"
+        :adapter="codebuddyChannelAdapter"
+        :list-policy="codeBuddyPanelProfile.listPolicy"
+        :channel-defaults="codeBuddyPanelProfile.channelDefaults"
+        :model-options="availableModels"
+        :api-formats="codeBuddyPanelProfile.channel.apiFormats"
+        :key-apply-url="codeBuddyPanelProfile.keyApplyUrl"
+        :copy="channelCopy"
+        @changed="handleProviderChanged"
+      >
+        <template #fields-extra="{ draft }">
+          <div class="setting-group">
+            <label class="setting-label">{{ $t('agent.thinkingEffort') }}</label>
+            <div
+              v-if="showsEffortNote(draft.api)"
+              class="setting-tip"
+              data-testid="channel-effort-note"
+            >{{ $t(codeBuddyPanelProfile.effort.apiKeyModeNote) }}</div>
+            <ChannelFieldSelect
+              v-else
+              :model-value="draft.effort"
+              :options="effortOptions"
+              :placeholder="$t('agent.followSessionDefault')"
+              @update:model-value="draft.effort = $event"
+            />
+          </div>
+          <ChannelFieldSelect
+            :label="$t('agent.cbDefaultRunMode')"
+            :model-value="draft.permissionMode"
+            :options="permissionOptions"
+            @update:model-value="draft.permissionMode = $event"
+          />
+        </template>
+      </ProviderChannelsSettings>
+    </SettingsPageShell>
   </div>
 </template>
 
@@ -82,9 +99,15 @@ import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import ConfirmDialog from '../../agentCommon/components/ConfirmDialog.vue'
+import SettingsPageShell from '../../agentCommon/components/SettingsPageShell.vue'
+import UsageMethodSection from '../../agentCommon/components/UsageMethodSection.vue'
+import AccountLoginSection from '../../agentCommon/components/AccountLoginSection.vue'
 import CliEnvironmentSetting from '../../agentCommon/components/CliEnvironmentSetting.vue'
 import ProviderChannelsSettings from '../../agentCommon/components/ProviderChannelsSettings.vue'
+import ChannelFieldSelect from '../../agentCommon/components/channelFields/ChannelFieldSelect.vue'
+import { effortLabelKey } from '../../agentCommon/utils/modelDisplay.mjs'
 import { codeBuddyPanelProfile } from '../panelProfile.mjs'
+import { codebuddyChannelAdapter } from '../utils/channelAdapter.mjs'
 import {
   computeLoginBadge,
   computeLoginFailureText,
@@ -101,11 +124,52 @@ const environmentSettingRef = ref(null)
 const environmentProfile = codeBuddyPanelProfile.settings.environment
 const confirmEnvironmentAction = options => confirmDialogRef.value?.open(options)
 
+const usageMethodSetting = codeBuddyPanelProfile.settings.usageMethod || {}
+const usageMethodEnabled = usageMethodSetting.enabled === true
+const defaultAuthMode = codeBuddyPanelProfile.channelDefaults?.defaultAuthMode === 'apiKey' ? 'apiKey' : 'account'
+const accountLoginSetting = codeBuddyPanelProfile.settings.accountLogin || {}
+const accountLoginText = {
+  titleKey: accountLoginSetting.i18n?.titleKey || 'agent.cbLoginTitle',
+  hintKey: accountLoginSetting.i18n?.hintKey || 'agent.cbLoginHint',
+  urlHintKey: accountLoginSetting.i18n?.urlHintKey || 'agent.cbLoginUrlHint',
+  successKey: accountLoginSetting.i18n?.successKey || 'agent.cbLoginSuccess',
+}
+const accountLoginLabels = {
+  start: 'agent.cbLoginStart',
+  starting: 'agent.cbLoginStarting',
+  cancel: 'agent.cbLoginCancel',
+  submit: 'agent.submitAuthorization',
+  openSystem: 'agent.cbLoginOpenSystem',
+  copy: 'agent.cbLoginCopyUrl',
+  open: 'agent.cbLoginOpenUrl',
+  copyOk: 'agent.cbLoginUrlCopied',
+  copyFail: 'agent.cbLoginUrlCopyFailed',
+  ...(accountLoginSetting.i18n?.labels || {}),
+}
+const channelCopy = {
+  urlLabelKey: 'agent.cbBaseUrl',
+  requireUrl: true,
+}
+const effortOptions = codeBuddyPanelProfile.effort.options.map(option => ({
+  ...option,
+  labelKey: option.labelKey || effortLabelKey(option.id),
+}))
+const permissionOptions = [
+  { id: 'readonly', labelKey: 'agent.runModeReadonly' },
+  { id: 'auto', labelKey: 'agent.runModeAuto' },
+]
+
+function showsEffortNote(api) {
+  if (!codeBuddyPanelProfile.effort.apiKeyModeNote) return false
+  const value = String(api || '').trim()
+  return value !== 'openai-responses' && value !== 'responses'
+}
+
 defineProps({ embedded: { type: Boolean, default: false } })
 const emit = defineEmits(['providerActivated'])
 
 const showSettings = ref(false)
-const authMode = ref('account')
+const authMode = ref(defaultAuthMode)
 const channelManagerRef = ref(null)
 const channelApi = {
   get: () => window.electronAPI?.codebuddyGetProviders?.(),
@@ -119,8 +183,10 @@ const availableModels = ref([])
 async function loadAuthMode() {
   try {
     const result = await window.electronAPI?.codebuddyGetAuthMode?.()
-    authMode.value = result?.authMode === 'apiKey' ? 'apiKey' : 'account'
-  } catch (_) { authMode.value = 'account' }
+    authMode.value = result?.authMode === 'apiKey'
+      ? 'apiKey'
+      : (result?.authMode === 'account' ? 'account' : defaultAuthMode)
+  } catch (_) { authMode.value = defaultAuthMode }
   if (authMode.value === 'apiKey') {
     await nextTick()
     await channelManagerRef.value?.loadProviders?.()
@@ -182,6 +248,20 @@ const loginBadgeText = computed(() => t(computeLoginBadge({
   official: loginStatus.value.official,
   hasApiKey: Boolean(loginStatus.value.hasApiKey),
 }).textKey))
+const loginModelText = computed(() => (
+  loginStatus.value.official && loginStatus.value.model
+    ? t('agent.cbLoginModel', { model: loginStatus.value.model })
+    : ''
+))
+const loginBusy = computed(() => isBusyLoginState(loginState.value))
+const loginWaiting = computed(() => loginState.value === 'starting' || loginState.value === 'negotiating')
+const loginUrl = computed(() => (loginState.value === 'url-ready' ? authorizationUrl.value : ''))
+const loginErrorText = computed(() => (
+  loginState.value === 'failed' ? (loginError.value || t('agent.cbLoginFailed')) : ''
+))
+const loginWarningText = computed(() => (
+  loginNeedsReauth.value && loginState.value !== 'failed' ? t('agent.cbLoginExpired') : ''
+))
 
 let _offLoginState = null
 
@@ -206,7 +286,7 @@ function applyLoginStateEvent(data = {}) {
     authorizationUrl.value = ''
     loginError.value = ''
     loginStarting.value = false
-    ElMessage.success(t('agent.cbLoginSuccess'))
+    ElMessage.success(t(accountLoginText.successKey))
     void refreshLoginStatus()
     emit('providerActivated')
   } else if (state === 'failed') {
@@ -336,104 +416,26 @@ defineExpose({ openSettings })
 @use '../../agentCommon/styles/settings-env';
 
 /* 卡片、分区块、选项行来自公共骨架（agentCommon/styles/settings-page.scss），
-   运行环境区块来自 settings-env.scss。这里只放账号登录相关的专有部分。 */
+   运行环境区块来自 settings-env.scss；账号登录区在公共 AccountLoginSection 里。 */
+:deep(.usage-method-section .theme-options--lead) { margin-left: 0; }
 
-/* “使用方式”的分段按钮紧跟在区块标题下面，靠左。 */
-.theme-options--lead { margin-left: 0; }
-
-/* 账号登录：一行设置（标题 + 状态徽标 + 登录 + 刷新），下面一行弱说明。 */
-.account-row { margin-top: 12px; }
-.account-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--cc-text);
-}
-.account-area {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
-  .env-refresh-btn { margin-left: 0; }
-}
-.account-btn {
-  @include sp.control-button;
-  border-color: var(--cc-primary);
-  color: var(--cc-primary);
-  &:hover:not(:disabled) {
-    border-color: var(--cc-primary);
-    background: var(--cc-primary-bg);
-    color: var(--cc-primary);
-  }
-  &.secondary {
-    border-color: var(--cc-border-strong);
-    color: var(--cc-text-secondary);
-    &:hover:not(:disabled) {
-      border-color: var(--cc-border-focus);
-      background: var(--cc-bg-hover);
-      color: var(--cc-text);
-    }
-  }
-}
-.account-hint {
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--cc-text-dim);
-}
-
-/* 登录进行中的内嵌面板：授权链接、粘贴授权码、等待 / 失败提示。 */
-.agy-login-url-card,
-.agy-login-paste,
-.cb-login-url-card {
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid var(--cc-border);
-  border-radius: 8px;
-  background: var(--cc-bg-tertiary);
+.setting-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
 }
-.agy-login-url-card p,
-.cb-login-url-hint {
-  margin: 0;
+.setting-label {
   font-size: 12px;
-  line-height: 1.5;
+  color: var(--cc-text-secondary);
+  font-weight: 500;
+}
+.setting-tip {
+  font-size: 12px;
   color: var(--cc-text-dim);
+  line-height: 1.4;
 }
-.agy-login-url,
-.cb-login-url {
-  font-size: 12px;
-  font-family: 'Cascadia Code', Consolas, monospace;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.agy-login-url { color: var(--cc-text-secondary); }
-.cb-login-url {
-  color: var(--cc-primary);
-  cursor: pointer;
-  text-decoration: underline;
-}
-.agy-login-actions,
-.cb-login-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.agy-login-paste {
-  gap: 6px;
-  label {
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1.4;
-    color: var(--cc-text-secondary);
-  }
-  > div { display: flex; gap: 6px; }
-}
-.agy-runtime-error,
+
+/* 登录进行中等待提示（AccountLoginSection #footer）：与旧版 .cb-login-hint 一致。 */
 .cb-login-hint {
   margin-top: 8px;
   font-size: 12px;
@@ -443,28 +445,5 @@ defineExpose({ openSettings })
   align-items: center;
   gap: 6px;
   overflow-wrap: anywhere;
-}
-.agy-runtime-error,
-.cb-login-hint.cb-login-hint-err { color: var(--cc-error); }
-.cb-login-hint.cb-login-hint-warn { color: var(--cc-warning); }
-
-.cb-login-model {
-  min-width: 0;
-  font-size: 12px;
-  color: var(--cc-text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Guide link appended to the install hint (slot content of CliEnvironmentSetting). */
-.env-guide-link {
-  margin-left: 8px;
-  color: var(--cc-primary);
-  font-size: 12px;
-  cursor: pointer;
-  text-decoration: none;
-  white-space: nowrap;
-  &:hover { text-decoration: underline; }
 }
 </style>

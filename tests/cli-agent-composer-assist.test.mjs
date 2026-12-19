@@ -1147,9 +1147,12 @@ test('account login state comes from the existing read-only checks: Antigravity 
     )
     assert.deepEqual(calls, ['getApiConfig'])
   }
-  assert.equal(codeBuddyPanelProfile.ipc.getLoginState, undefined, 'no new bridge: the login state rides on the public config')
+  assert.equal(codeBuddyPanelProfile.ipc.getLoginState, undefined, 'no composer login-state bridge: the read-only login state rides on the public config')
   assert.doesNotMatch(read('packages/agent/shared/ipcChannels.js'), /login-get-state/i)
-  assert.doesNotMatch(read('packages/agent/src/components/codeBuddy/panelProfile.mjs'), /codebuddyLoginGetStatus/, 'the probing channel starts a real CLI process')
+  // 设置页账号区按契约 §2.7 声明自己的登录桥（LOGIN_GET_STATUS 只在设置页由用户触发的刷新/登录时调用）；
+  // 共用壳输入的只读登录态仍只读 getApiConfig，绝不调用会启动 CLI 的 LOGIN_GET_STATUS。
+  assert.equal(codeBuddyPanelProfile.settings.accountLogin.ipc.getStatus, 'codebuddyLoginGetStatus')
+  assert.equal(codeBuddyPanelProfile.settings.accountLogin.ipc.onState, 'onCodebuddyLoginState')
   // 主进程只在账号模式附带这个字段，并且只看 local_storage 的登录标志条目（不启动 CLI、不发起登录）。
   assert.match(read('packages/agent/electron/codebuddyAgent.js'), /\.\.\.\(rt\.authMode === 'account' \? \{ loggedIn: checkCodebuddyLoginStorage\(\) \} : \{\}\)/)
 })

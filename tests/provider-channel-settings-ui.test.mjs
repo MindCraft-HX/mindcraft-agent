@@ -415,18 +415,19 @@ test('a new Antigravity channel opens with Gemini 4 Carbon as the model and Neon
   // 给的初始值不被改写：两处用的是同一份清单的内容，不是同一个数组
   assert.notEqual(draft.models, antigravityPanelProfile.channelDefaults.models)
 
-  // WorkBuddy：不给初始值，新渠道是空白的（与原来一样）
-  const workBuddy = loadNewChannelDraft(manager, { kind: 'codebuddy' })
+  // WorkBuddy：不给初始值，新渠道是空白的（与原来一样）；profile 声明默认鉴权方式 account
+  const workBuddy = loadNewChannelDraft(manager, { kind: 'codebuddy', channelDefaults: codeBuddyPanelProfile.channelDefaults })
   assert.equal(workBuddy.draft.value.model, '')
   assert.deepEqual(workBuddy.draft.value.models, [])
   assert.equal(workBuddy.draft.value.permissionMode, 'readonly')
-  assert.doesNotMatch(fs.readFileSync(FILES[1], 'utf8'), /channel-defaults|channelDefaults/)
+  assert.equal(codeBuddyPanelProfile.channelDefaults.defaultAuthMode, 'account')
+  assert.match(fs.readFileSync(FILES[1], 'utf8'), /:channel-defaults="codeBuddyPanelProfile\.channelDefaults"/)
   assert.match(fs.readFileSync(FILES[2], 'utf8'), /:channel-defaults="antigravityPanelProfile\.channelDefaults"/)
 })
 
 test('the channel form shows an explanation instead of effort levels when the caller gives one; only WorkBuddy does', () => {
   // 回归 / migration-plan 附录 I.4：WorkBuddy 的六档在 Chat Completions 渠道下到不了请求。
-  // 新契约下专属字段由调用方用 ChannelField* 在表单插槽里拼装；旧 WorkBuddy 调用方由列表的兼容层渲染同一句说明。
+  // 新契约下专属字段由调用方用 ChannelField* 在表单插槽里拼装；旧调用方由列表的兼容层渲染同一句说明。
   const manager = fs.readFileSync(FILES[0], 'utf8')
   assert.match(manager, /effortNote: \{ type: String, default: '' \}/)
   assert.match(manager, /:effort-note="effortNote"/)
@@ -435,8 +436,14 @@ test('the channel form shows an explanation instead of effort levels when the ca
   const form = fs.readFileSync(FORM, 'utf8')
   assert.match(form, /effortNote: \{ type: String, default: '' \}/)
   const workBuddy = fs.readFileSync(FILES[1], 'utf8')
-  assert.match(workBuddy, /:effort-note="\$t\(codeBuddyPanelProfile\.effort\.apiKeyModeNote\)"/)
-  assert.match(workBuddy, /:api-formats="codeBuddyPanelProfile\.channel\.apiFormats"\s+:effort-options="codeBuddyPanelProfile\.effort\.options"/)
+  // WorkBuddy 的设置页把“推理强度 / 说明”放进表单的 #fields-extra 插槽：Chat Completions 显示由服务端决定，
+  // Responses 渠道才列出档位（同一套 ChannelFieldSelect + profile 档位清单）。
+  assert.match(workBuddy, /:api-formats="codeBuddyPanelProfile\.channel\.apiFormats"/)
+  assert.match(workBuddy, /<template #fields-extra="\{ draft \}">/)
+  assert.match(workBuddy, /v-if="showsEffortNote\(draft\.api\)"/)
+  assert.match(workBuddy, /data-testid="channel-effort-note"/)
+  assert.match(workBuddy, /\$t\(codeBuddyPanelProfile\.effort\.apiKeyModeNote\)/)
+  assert.match(workBuddy, /<ChannelFieldSelect[\s\S]{0,200}:options="effortOptions"[\s\S]{0,200}@update:model-value="draft\.effort = \$event"/)
   const antigravity = fs.readFileSync(FILES[2], 'utf8')
   assert.doesNotMatch(antigravity, /effort-note|effortNote|api-formats|apiFormats/)
   for (const locale of ['zh-CN', 'en']) {

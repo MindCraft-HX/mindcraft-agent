@@ -8,6 +8,7 @@ import { useCodebuddyHistory } from './composables/useCodebuddyHistory.js'
 import { codebuddyEventsToMessages } from './utils/codebuddyHistoryEvents.mjs'
 import { resolveCodebuddySendRejection } from './utils/sendRejectionModel.mjs'
 import { codebuddyMetricsAdapter } from './utils/codebuddyMetricsAdapter.mjs'
+import { codebuddyChannelAdapter } from './utils/channelAdapter.mjs'
 import {
   applyCodebuddyMetrics,
   inheritCodebuddyUserTitles,
@@ -77,6 +78,17 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
     onAgentMetrics: 'onCodebuddyAgentMetrics',
     onOrchestrateEnsureSession: 'onCodebuddyOrchestrateEnsureSession',
     offAgentListeners: 'offCodebuddyAgentListeners',
+    getProviders: 'codebuddyGetProviders',
+    setProviders: 'codebuddySetProviders',
+    activateProvider: 'codebuddyActivateProvider',
+    probeChannel: 'codebuddyProbeChannel',
+    getAuthMode: 'codebuddyGetAuthMode',
+    setAuthMode: 'codebuddySetAuthMode',
+    getLoginStatus: 'codebuddyLoginGetStatus',
+    startLogin: 'codebuddyLoginStart',
+    cancelLogin: 'codebuddyLoginCancel',
+    onLoginState: 'onCodebuddyLoginState',
+    openAuthWindow: 'codebuddyOpenAuthWindow',
   },
   query: {
     runModeField: 'permissionMode',
@@ -92,6 +104,38 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
     { id: 'auto', labelKey: 'agent.runModeAuto', queryValue: 'auto' },
   ],
   defaultRunMode: 'readonly',
+  toolbar: {
+    runMode: true,
+    effort: true,
+    sessionOptions: false,
+  },
+  slashPopup: {
+    visible: 'always',
+    loading: false,
+  },
+  // WB 的 CLI 报告里有 model / model:lite / model:reasoning 三条内置交互终端命令：
+  // 菜单全部隐藏；/model 由公共本地命令接管开 ModelPalette；:lite / :reasoning 手输时本地提示暂不支持、绝不透传。
+  commands: {
+    local: [],
+    hidden: ['model', 'model:lite', 'model:reasoning'],
+    unsupported: [
+      { cmd: '/model:lite', messageKey: 'agent.commandUnsupported' },
+      { cmd: '/model:reasoning', messageKey: 'agent.commandUnsupported' },
+    ],
+  },
+  statusBar: {
+    modelDisplay: 'short',
+    showDuration: true,
+  },
+  listPolicy: {
+    onDeleteActive: 'none',
+  },
+  channelDefaults: {
+    defaultAuthMode: 'account',
+    model: '',
+    models: [],
+  },
+  channelAdapter: codebuddyChannelAdapter,
   async loadDefaults({ invoke }) {
     const config = await invoke('getApiConfig') || {}
     return {
@@ -134,13 +178,17 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
   },
   capabilities: {
     images: true,
+    topBar: true,
+    sessionInstruction: false,
+    thinking: false,
+    compact: false,
+    sessionModel: false,
     approvals: false,
     plan: false,
     thought: true,
     orchestration: true,
     defaultModel: true,
     git: true,
-    compact: false,
   },
   i18n: {
     sendPlaceholder: 'agent.sendMsgCodebuddy',
@@ -195,11 +243,39 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
   },
   resolveSendRejection: resolveCodebuddySendRejection,
   settings: {
+    usageMethod: {
+      enabled: true,
+      defaultAuthMode: 'account',
+    },
+    accountLogin: {
+      enabled: true,
+      ipc: {
+        getStatus: 'codebuddyLoginGetStatus',
+        start: 'codebuddyLoginStart',
+        cancel: 'codebuddyLoginCancel',
+        openAuthWindow: 'codebuddyOpenAuthWindow',
+        onState: 'onCodebuddyLoginState',
+      },
+      i18n: {
+        titleKey: 'agent.cbLoginTitle',
+        hintKey: 'agent.cbLoginHint',
+        urlHintKey: 'agent.cbLoginUrlHint',
+        successKey: 'agent.cbLoginSuccess',
+        labels: {
+          start: 'agent.cbLoginStart',
+          starting: 'agent.cbLoginStarting',
+          cancel: 'agent.cbLoginCancel',
+        },
+      },
+    },
     environment: {
       resultKey: 'codebuddy',
       cliName: 'CodeBuddy CLI',
       supportsInstall: true,
       supportsUpdates: true,
+      showPathRow: true,
+      showNpm: true,
+      forceRefreshOnManual: true,
       ipc: {
         checkEnvironment: 'codebuddyCheckEnvironment',
         getExecutablePath: 'codebuddyGetExecutablePath',

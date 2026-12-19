@@ -1,0 +1,334 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+
+import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
+import { resolveEffortOptions } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
+import {
+  codebuddyChannelAdapter,
+  readCodebuddyChannelProvider,
+  writeCodebuddyChannelProvider,
+  validateCodebuddyChannelDraft,
+  cleanCodebuddyChannelProvider,
+} from '../packages/agent/src/components/codeBuddy/utils/channelAdapter.mjs'
+import { mergeSlashCommands } from '../packages/agent/src/components/agentCommon/utils/slashCommandSources.mjs'
+import { useComposerCommands } from '../packages/agent/src/components/agentCommon/composables/useComposerCommands.js'
+
+const require = createRequire(import.meta.url)
+const { parse, compileScript, compileTemplate } = require('vue/compiler-sfc')
+const read = relative => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
+
+const WB_API_SETTING = 'packages/agent/src/components/codeBuddy/components/APISetting.vue'
+const WB_WRAPPER = 'packages/agent/src/components/codeBuddy/index.vue'
+
+test('WorkBuddy panel profile declares the shared-shell contract fields', () => {
+  const p = codeBuddyPanelProfile
+  assert.equal(p.provider, 'codebuddy')
+  assert.equal(p.agentKey, 'codeBuddy')
+  assert.equal(p.title, 'WorkBuddy')
+  assert.equal(p.placeholderName, 'WorkBuddy')
+  assert.equal(p.iconClass, 'agent-icon-workbuddy')
+  assert.equal(p.sessionPrefix, 'codebuddy-session-')
+  assert.equal(p.runtimeField, '_codebuddyRuntimeState')
+
+  assert.deepEqual(p.runModes.map(mode => mode.id), ['readonly', 'auto'])
+  assert.equal(p.defaultRunMode, 'readonly')
+  assert.deepEqual(p.toolbar, { runMode: true, effort: true, sessionOptions: false })
+  assert.equal(p.capabilities.images, true)
+  assert.equal(p.capabilities.topBar, true)
+  assert.equal(p.capabilities.sessionInstruction, false)
+  assert.equal(p.capabilities.thinking, false)
+  assert.equal(p.capabilities.compact, false)
+  assert.equal(p.capabilities.sessionModel, false)
+  assert.equal(p.capabilities.approvals, false)
+  assert.equal(p.capabilities.plan, false)
+  assert.equal(p.capabilities.orchestration, true)
+  assert.equal(p.capabilities.defaultModel, true)
+  assert.equal(p.capabilities.git, true)
+
+  // 没有加号菜单、没有会话选项弹层、没有任务条 / 计划总览 / 延迟历史 / 首次检查。
+  assert.deepEqual(p.entries, {})
+  assert.equal(p.sessionControls.controls.length, 0)
+  assert.equal(p.taskSurface, null)
+  assert.equal(p.planOverview.enabled, false)
+  assert.equal(p.history.deferred, undefined)
+  assert.equal(p.firstUseCheck, null)
+  assert.equal(p.thinking, null)
+  assert.equal(p.projectSettings, false)
+
+  assert.deepEqual(p.slashPopup, { visible: 'always', loading: false })
+  assert.equal(p.commands.local.length, 0)
+  assert.deepEqual(p.commands.hidden, ['model', 'model:lite', 'model:reasoning'])
+  assert.deepEqual(p.commands.unsupported, [
+    { cmd: 'model:lite', messageKey: 'agent.commandUnsupported' },
+    { cmd: 'model:reasoning', messageKey: 'agent.commandUnsupported' },
+  ])
+  assert.equal(p.commands.dispatch, undefined)
+
+  assert.deepEqual(p.statusBar, { modelDisplay: 'short', showDuration: true })
+  assert.deepEqual(p.listPolicy, { onDeleteActive: 'none' })
+  assert.deepEqual(p.channelDefaults, { defaultAuthMode: 'account', model: '', models: [] })
+  assert.deepEqual(p.channel.apiFormats, ['openai-completions', 'openai-responses'])
+  assert.equal(p.keyApplyUrl, 'https://www.mindcraft.com.cn/#/apiKeys')
+  assert.equal(p.avatarLetter, undefined)
+
+  assert.equal(p.effort.source, 'static')
+  assert.equal(p.effort.default, 'medium')
+  assert.deepEqual(resolveEffortOptions(p).map(option => option.id),
+    ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+  assert.equal(p.effort.apiKeyModeNote, 'agent.effortDecidedByServer')
+
+  assert.deepEqual(p.settings.usageMethod, { enabled: true, defaultAuthMode: 'account' })
+  assert.equal(p.settings.accountLogin.enabled, true)
+  assert.equal(p.settings.accountLogin.ipc.getStatus, 'codebuddyLoginGetStatus')
+  assert.equal(p.settings.accountLogin.ipc.start, 'codebuddyLoginStart')
+  assert.equal(p.settings.accountLogin.ipc.cancel, 'codebuddyLoginCancel')
+  assert.equal(p.settings.accountLogin.ipc.onState, 'onCodebuddyLoginState')
+  assert.equal(p.settings.options.enabled, false)
+  assert.equal(p.settings.channelRepair, null)
+  assert.equal(p.settings.environment.resultKey, 'codebuddy')
+  assert.equal(p.settings.environment.cliName, 'CodeBuddy CLI')
+  assert.equal(p.settings.environment.showPathRow, true)
+  assert.equal(p.settings.environment.showNpm, true)
+  assert.equal(p.settings.environment.forceRefreshOnManual, true)
+  assert.equal(p.settings.environment.requiresNode, undefined)
+  // WorkBuddy 安装走 npm：不声明安装进度/取消/失败原因。
+  assert.equal(p.settings.environment.ipc.installProgress, undefined)
+  assert.equal(p.settings.environment.ipc.cancelInstall, undefined)
+  assert.equal(p.settings.environment.i18n.installErrors, undefined)
+  assert.equal(p.settings.environment.i18n.note, 'agent.cbCliNameNote')
+
+  assert.equal(p.ipc.getProviders, 'codebuddyGetProviders')
+  assert.equal(p.ipc.setProviders, 'codebuddySetProviders')
+  assert.equal(p.ipc.activateProvider, 'codebuddyActivateProvider')
+  assert.equal(p.ipc.probeChannel, 'codebuddyProbeChannel')
+  assert.equal(p.ipc.getAuthMode, 'codebuddyGetAuthMode')
+  assert.equal(p.ipc.setAuthMode, 'codebuddySetAuthMode')
+  assert.equal(p.ipc.getLoginState, undefined)
+  assert.equal(p.channelAdapter.read, codebuddyChannelAdapter.read)
+  assert.equal(p.channelAdapter.write, codebuddyChannelAdapter.write)
+  assert.equal(p.channelAdapter.validate, codebuddyChannelAdapter.validate)
+  assert.equal(p.channelAdapter.cleanProvider, codebuddyChannelAdapter.cleanProvider)
+})
+
+test('WorkBuddy loadDefaults keeps the channel model source and permission mode', async () => {
+  const config = {
+    hasApiKey: true,
+    model: 'glm-5.4',
+    modelOptions: ['glm-5.4', 'glm-5.3'],
+    effort: 'high',
+    api: 'openai-responses',
+    effortOptions: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    permissionMode: 'auto',
+    authMode: 'apiKey',
+    source: 'provider',
+    providerId: 'p1',
+  }
+  const defaults = await codeBuddyPanelProfile.loadDefaults({ invoke: async name => (name === 'getApiConfig' ? config : undefined) })
+  assert.equal(defaults.model, 'glm-5.4')
+  assert.deepEqual(defaults.modelOptions, ['glm-5.4', 'glm-5.3'])
+  assert.equal(defaults.runMode, 'auto')
+  assert.equal(defaults.effort, 'high')
+  assert.equal(defaults.authMode, 'apiKey')
+  assert.equal(defaults.permissionMode, 'auto')
+
+  const login = await codeBuddyPanelProfile.loadLoginState({
+    invoke: async name => (name === 'getApiConfig' ? { authMode: 'account', loggedIn: true } : undefined),
+  })
+  assert.deepEqual(login, { loggedIn: true })
+})
+
+test('WorkBuddy /model opens the palette; CLI model commands stay hidden; :lite / :reasoning are blocked locally', async () => {
+  const cliCommands = [
+    { name: 'model', description: 'switch model' },
+    { name: 'model:lite', description: 'lite model' },
+    { name: 'model:reasoning', description: 'reasoning model' },
+    { name: 'compact', description: 'compact context' },
+    { name: 'goal', description: 'set goal' },
+    { name: 'clear', description: 'clear' },
+    { name: 'exit', description: 'exit' },
+  ]
+  const merged = mergeSlashCommands({
+    common: [{ cmd: '/model', desc: 'model' }],
+    local: codeBuddyPanelProfile.commands.local,
+    cli: cliCommands,
+    hidden: codeBuddyPanelProfile.commands.hidden,
+    unsupported: codeBuddyPanelProfile.commands.unsupported,
+  })
+  assert.deepEqual(merged.map(item => item.cmd), ['/model', '/compact', '/goal'])
+  assert.equal(merged[0].source, 'common')
+
+  let paletteOpened = 0
+  const commands = useComposerCommands({
+    profile: codeBuddyPanelProfile,
+    getCliCommands: () => cliCommands,
+    getActiveTab: () => ({ id: 'chat-1' }),
+    getActiveProject: () => ({ cwd: 'D:/work/demo' }),
+    openModelPalette: async () => { paletteOpened += 1 },
+    invoke: async () => {},
+    message: () => {},
+    t: key => key,
+    saveHistory: () => {},
+    getCtx: () => ({}),
+  })
+  assert.deepEqual(await commands.execute('/model'), { outcome: 'done' })
+  assert.deepEqual(await commands.execute('/model deepseek-flash'), { outcome: 'done' })
+  assert.equal(paletteOpened, 2, '/model (with or without arguments) opens the same palette')
+
+  assert.deepEqual(await commands.execute('/model:lite'), {
+    outcome: 'done',
+    toastKey: 'agent.commandUnsupported',
+    toastParams: { cmd: '/model:lite' },
+  })
+  assert.deepEqual(await commands.execute('/model:reasoning'), {
+    outcome: 'done',
+    toastKey: 'agent.commandUnsupported',
+    toastParams: { cmd: '/model:reasoning' },
+  })
+  assert.equal(paletteOpened, 2, '/model:lite and /model:reasoning never open the palette')
+
+  // 其余 CLI 命令照旧透传（公共默认隐藏的 clear/exit/quit 除外）。
+  assert.deepEqual(await commands.execute('/compact'), { outcome: 'passthrough' })
+  assert.deepEqual(await commands.execute('/goal ship it'), { outcome: 'passthrough' })
+})
+
+test('WorkBuddy channel adapter reads, writes, validates and cleans provider rows', () => {
+  const stored = {
+    id: 'wb-1',
+    name: 'GLM',
+    url: 'https://open.bigmodel.cn/api/v1',
+    key: '',
+    hasApiKey: true,
+    model: 'GLM-5.4',
+    models: [{ id: 'GLM-5.4', custom: 1 }, { id: 'GLM-5.3', custom: 2 }],
+    effort: 'high',
+    permissionMode: 'auto',
+    api: 'openai-responses',
+    note: 'note',
+    settingsConfig: {
+      vendor: 'WorkBuddy',
+      extra: 'keep',
+      models: [{ id: 'GLM-5.4', custom: 1 }, { id: 'GLM-5.3', custom: 2 }],
+    },
+  }
+  const draft = readCodebuddyChannelProvider(stored)
+  assert.equal(draft.model, 'GLM-5.4')
+  assert.deepEqual(draft.otherModels, ['GLM-5.3'])
+  assert.equal(draft.effort, 'high')
+  assert.equal(draft.permissionMode, 'auto')
+  assert.equal(draft.api, 'openai-responses')
+  assert.equal(draft.settingsConfig.extra, 'keep')
+
+  // 非法的 permissionMode 一律归一为 readonly。
+  assert.equal(readCodebuddyChannelProvider({ permissionMode: 'yolo' }).permissionMode, 'readonly')
+
+  const written = writeCodebuddyChannelProvider({
+    ...draft,
+    model: 'GLM-5.3',
+    otherModels: ['GLM-5.4', 'GLM-5.5'],
+    permissionMode: 'bogus',
+    effort: 'low',
+    api: 'openai-completions',
+  }, { provider: stored })
+  assert.equal(written.model, 'GLM-5.3')
+  assert.deepEqual(written.models, ['GLM-5.3', 'GLM-5.4', 'GLM-5.5'])
+  assert.equal(written.permissionMode, 'readonly')
+  assert.equal(written.effort, 'low')
+  assert.equal(written.api, 'openai-completions')
+  assert.equal('otherModels' in written, false)
+  assert.equal('extras' in written, false)
+  // settingsConfig 的未知字段保留，models 条目保留原有其它字段，新模型只有 id。
+  assert.equal(written.settingsConfig.vendor, 'WorkBuddy')
+  assert.equal(written.settingsConfig.extra, 'keep')
+  assert.deepEqual(written.settingsConfig.models, [
+    { id: 'GLM-5.3', custom: 2 },
+    { id: 'GLM-5.4', custom: 1 },
+    { id: 'GLM-5.5' },
+  ])
+  // 主进程存储形状照这份行保存：api 与 models 都带过去。
+  const shape = require('../packages/agent/electron/db/providerStorage/codebuddyShape')
+  const normalized = shape.normalizeCodebuddyProviderStorageShape({ provider: written }).config
+  assert.equal(normalized.api, 'openai-completions')
+  assert.equal(shape.toCodebuddyRuntime(normalized).api, 'openai-completions')
+  assert.equal(normalized.model, 'GLM-5.3')
+
+  // 校验：名称 / Key（已有 Key 时可留空）/ 地址（WB 必填）。
+  assert.deepEqual(validateCodebuddyChannelDraft({ name: '', key: '', url: '' }, { hadApiKey: false }),
+    { key: 'agent.channelNameRequired', params: {} })
+  assert.deepEqual(validateCodebuddyChannelDraft({ name: 'x', key: '', url: 'https://a' }, { hadApiKey: false }),
+    { key: 'agent.apiKeyRequired', params: {} })
+  assert.deepEqual(validateCodebuddyChannelDraft({ name: 'x', key: '', url: '' }, { hadApiKey: true }),
+    { key: 'settings.pleaseSetBaseUrl', params: {} })
+  assert.equal(validateCodebuddyChannelDraft({ name: 'x', key: 'k', url: 'https://a' }, {}), null)
+
+  const cleaned = cleanCodebuddyChannelProvider({ ...stored, clearApiKey: true, otherModels: ['x'], extras: ['y'], permissionMode: 'weird' })
+  assert.equal('clearApiKey' in cleaned, false)
+  assert.equal('otherModels' in cleaned, false)
+  assert.equal('extras' in cleaned, false)
+  assert.equal(cleaned.permissionMode, 'readonly')
+  assert.deepEqual(cleaned.models, ['GLM-5.4', 'GLM-5.3'])
+  assert.equal(cleaned.settingsConfig.extra, 'keep')
+  assert.deepEqual(cleaned.settingsConfig.models.map(model => model.id), ['GLM-5.4', 'GLM-5.3'])
+
+  // 新渠道（channelDefaults 为空模型）：草稿从渠道默认值开始，权限档默认 readonly。
+  const newDraft = readCodebuddyChannelProvider({ model: '', models: [], permissionMode: 'readonly' })
+  assert.equal(newDraft.model, '')
+  assert.deepEqual(newDraft.otherModels, [])
+  assert.equal(newDraft.permissionMode, 'readonly')
+})
+
+test('WorkBuddy settings page uses the shared settings components and channel slots', () => {
+  const wrapper = read(WB_WRAPPER)
+  assert.match(wrapper, /<CliAgentPanelShell/)
+  assert.match(wrapper, /:profile="profile"/)
+  assert.match(wrapper, /:settings-component="APISetting"/)
+  assert.doesNotMatch(wrapper, /switchToClaude|InputToolbar|SelectModel|SlashPopup|MentionPopup/)
+
+  const source = read(WB_API_SETTING)
+  for (const shared of [
+    'SettingsPageShell',
+    'UsageMethodSection',
+    'AccountLoginSection',
+    'CliEnvironmentSetting',
+    'ProviderChannelsSettings',
+    'ChannelFieldSelect',
+    'codebuddyChannelAdapter',
+  ]) {
+    assert.ok(source.includes(shared), `APISetting should use ${shared}`)
+  }
+  assert.doesNotMatch(source, /SettingsOptionsSection/, 'WorkBuddy declares no options section')
+  assert.match(source, /:list-policy="codeBuddyPanelProfile\.listPolicy"/)
+  assert.match(source, /:channel-defaults="codeBuddyPanelProfile\.channelDefaults"/)
+  assert.match(source, /:adapter="codebuddyChannelAdapter"/)
+  assert.match(source, /:copy="channelCopy"/)
+  assert.match(source, /api-base-type="codebuddy"/)
+  assert.doesNotMatch(source, /kind="codebuddy"/, 'legacy kind prop is no longer used')
+  assert.match(source, /<UsageMethodSection[\s\S]*?@change="switchAuthMode"/)
+  assert.match(source, /<template #account>/)
+  assert.match(source, /<AccountLoginSection/)
+  assert.doesNotMatch(source, /session-models|sessionModels|endpoint-models-read-only/)
+  assert.match(source, /#fields-extra="\{ draft \}"/)
+  assert.match(source, /agent\.cbDefaultRunMode/)
+  assert.match(source, /permissionOptions/)
+  assert.match(source, /const defaultAuthMode = codeBuddyPanelProfile\.channelDefaults\?\.defaultAuthMode === 'apiKey' \? 'apiKey' : 'account'/)
+  assert.match(source, /const authMode = ref\(defaultAuthMode\)/)
+  // 账号登录逻辑仍在本家（loginStatusModel 保留）。
+  assert.match(source, /resolveAlreadyRunningLoginState\(result\)/)
+  assert.match(source, /restoreInProgressLogin\(status\?\.loginProgress\)/)
+  assert.match(source, /computeLoginFailureText/)
+  assert.doesNotMatch(source, /ProviderForm/)
+
+  // 表单模板可以编译（公共件组合后的真实模板语法无误）。
+  const filename = WB_API_SETTING
+  const { descriptor, errors } = parse(source, { filename })
+  assert.deepEqual(errors, [])
+  const script = compileScript(descriptor, { id: 'wb-api-setting-test' })
+  const template = compileTemplate({
+    source: descriptor.template.content,
+    filename,
+    id: 'wb-api-setting-test',
+    compilerOptions: { bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(template.errors, [])
+})
