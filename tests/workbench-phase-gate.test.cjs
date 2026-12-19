@@ -116,11 +116,19 @@ test('openDocTabs stays owned by the embedded mdViewer module (P3-6b superseded 
 test('shortcut/focus governance keeps hidden surfaces passive (P3-6c)', () => {
   // 程序化输入聚焦必须经 isPanelActive 闸门（设计 3.3：非 active surface
   // 不抢焦点）；helper 定义外不得残留直接 inputEl focus 调用
+  const shellPanel = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', 'agentCommon', 'components', 'CliAgentPanelShell.vue'), 'utf8')
   for (const rel of [
     ['packages', 'agent', 'src', 'components', 'claudeCode', 'index.vue'],
     ['packages', 'agent', 'src', 'components', 'codeX', 'index.vue'],
   ]) {
-    const source = fs.readFileSync(path.join(root, ...rel), 'utf8')
+    const indexSource = fs.readFileSync(path.join(root, ...rel), 'utf8')
+    // 已切到公共壳的 provider：闸门与唯一直接 focus 在公共壳里，wrapper 只渲染壳、自身不得直接聚焦输入框
+    const isShellWrapper = /<CliAgentPanelShell\b/.test(indexSource)
+    if (isShellWrapper) {
+      assert.match(indexSource, /<CliAgentPanelShell\b/, `${rel.join('/')}: wrapper 必须渲染公共壳 CliAgentPanelShell`)
+      assert.doesNotMatch(indexSource, /inputEl\.value\??\.focus\(\)/, `${rel.join('/')}: 壳 wrapper 自身不得直接调用 inputEl focus`)
+    }
+    const source = isShellWrapper ? shellPanel : indexSource
     assert.match(source, /function focusChatInput\(\) \{\s*if \(!isPanelActive\.value\) return/)
     const directCalls = source.match(/inputEl\.value\??\.focus\(\)/g) || []
     assert.equal(directCalls.length, 1, `${rel.join('/')}: 直接 inputEl focus 只能存在于 focusChatInput helper 内`)
@@ -822,11 +830,22 @@ test('T4: input dock Teleport wiring + control-plane-only lock + panel anchor/v-
   assert.match(codeHub, /setInputDockMode: mode => inputDock\.setMode\(mode\)/)
   assert.match(codeHub, /getPickerOpen: \(\) => showAgentPicker\.value/)
   // ⑤ 两个 provider panel：anchor 注册/注销 + 对话输入区 v-show 互斥（草稿不丢）
+  const shellPanel = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', 'agentCommon', 'components', 'CliAgentPanelShell.vue'), 'utf8')
   for (const [file, agentKey] of [['claudeCode', 'claudeCode'], ['codeX', 'codex']]) {
-    const panel = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', file, 'index.vue'), 'utf8')
+    const indexSource = fs.readFileSync(path.join(root, 'packages', 'agent', 'src', 'components', file, 'index.vue'), 'utf8')
+    const isShellWrapper = /<CliAgentPanelShell\b/.test(indexSource)
+    if (isShellWrapper) {
+      assert.match(indexSource, /<CliAgentPanelShell\b/, `${file} wrapper must render the shared shell`)
+    }
+    const panel = isShellWrapper ? shellPanel : indexSource
     assert.match(panel, new RegExp(`inject\\('codehubInputDock', null\\)`), `${file} must inject the dock`)
-    assert.match(panel, new RegExp(`inputDockAnchorId\\('${agentKey}'\\)`), `${file} must register its anchor`)
-    assert.match(panel, /registerAnchor\?\.\(dockAnchorId/, `${file} must register on mount`)
+    // 壳内 anchor id 由 profile.agentKey 派生（各 provider profile.agentKey 即对应 agentKey）；未切壳的 panel 直接写死自身 key
+    assert.match(panel, isShellWrapper
+      ? /inputDockAnchorId\(profile\.agentKey\)/
+      : new RegExp(`inputDockAnchorId\\('${agentKey}'\\)`), `${file} must register its anchor`)
+    assert.match(panel, isShellWrapper
+      ? /registerAnchor\?\.\(dockAnchorId, profile\.agentKey\)/
+      : /registerAnchor\?\.\(dockAnchorId/, `${file} must register on mount`)
     assert.match(panel, /unregisterAnchor\?\.\(dockAnchorId\)/, `${file} must unregister on unmount`)
     assert.match(panel, /<div class="cc-dock-anchor" :id="dockAnchorId"><\/div>/, `${file} must render the anchor div`)
     assert.match(panel, /v-show="dockMode !== 'terminal'"/, `${file} composer must v-show (not v-if) against terminal mode`)
