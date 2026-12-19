@@ -2184,12 +2184,14 @@ const {
 
 // 页脚（阶段 3，K.3.2）：终值来源由这一家的 adapter 声明（profile.metrics.adapter），共用壳自己不知道是哪一家。
 // 一份终值载荷 → pickTurnTokens 按来源判定取六个字段（不是终值来源时 null）。
+// 只挂到这一轮已有的最后一条助手消息上，不新建空消息：回合进行中第一条 usage_update 终值到达时助手消息可能还没出现
+// （Antigravity 实测第 1 轮），新建的空消息会留下一个只有页脚的空气泡。没有助手消息时不挂，等后续终值（prompt_result）
+// 在助手消息出现后再挂。
 function syncFooterTurnTokens(tab, payload, { replace = false } = {}) {
   if (!tab) return false
   const turnTokens = profile.metrics.adapter.pickTurnTokens(payload)
   if (!hasMeaningfulTurnTokens(turnTokens)) return false
   return attachTurnTokensToLastRenderableMessage(tab.messages || [], turnTokens, {
-    nextMsgId,
     replace,
   })
 }
