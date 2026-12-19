@@ -22,7 +22,7 @@ import {
   useAgentMetricsController,
 } from '../../../packages/agent/src/components/agentCommon/composables/useAgentMetricsController.js'
 import { mergeAgentMetrics, areAgentMetricsEquivalent } from '../../../packages/agent/src/components/agentCommon/utils/agentMetricsMerge.mjs'
-import { createMetricsAdapter, COMMON_METRICS_KEYS } from '../../../packages/agent/src/components/agentCommon/utils/metricsSnapshot.mjs'
+import { COMMON_METRICS_KEYS } from '../../../packages/agent/src/components/agentCommon/utils/metricsSnapshot.mjs'
 import { sanitizePersistedMetrics } from '../../../packages/agent/src/components/agentCommon/utils/persistedMetrics.mjs'
 import { areClaudeMetricsEquivalent } from '../../../packages/agent/src/components/claudeCode/utils/claudeMetricsMerge.mjs'
 import { claudeMetricsAdapter } from '../../../packages/agent/src/components/claudeCode/utils/claudeMetricsAdapter.mjs'
@@ -296,12 +296,8 @@ function createShellPanel(provider, rev) {
   const source = readPanelSource(spec.panel, rev)
   const profile = spec.profile
   const tab = { id: 'chat-1', sessionId: '', model: '', thinking: false, metrics: undefined }
-  // 面板声明 adapter 的那一行（阶段 3 的接线）；改动前的源码没有这一行。
-  const adapterLine = source.match(/^const metricsAdapter = (.+)$/m)
-  const metricsAdapter = adapterLine
-    ? compile(['profile', 'defaultShellMetricsAdapter'], '', { result: `(${adapterLine[1]})` })({ profile, defaultShellMetricsAdapter: createMetricsAdapter({ id: 'shell', snapshotThinking: false }) })()
-    : undefined
-  const controller = sliceController(source, { mergeAgentMetrics, areAgentMetricsEquivalent, metricsAdapter })
+  // 改动前的源码用的是公共版的等效判定；接线之后用 profile.metrics.adapter（各家 panelProfile 里声明的那一个）。
+  const controller = sliceController(source, { mergeAgentMetrics, areAgentMetricsEquivalent, profile })
   const onMetricsUpdate = sliceOnMetricsUpdate(source)({
     projects: { value: [{ chats: [tab] }] },
     applyMetricsToTab: controller.applyMetricsToTab,
@@ -311,7 +307,6 @@ function createShellPanel(provider, rev) {
     activeChatId: { value: tab.id },
     syncMetricsTimerForActiveTabRecord: noop,
     syncActiveMetricsFromTab: noop,
-    metricsAdapter,
   })()
   const turnAccepted = compile(
     ['runtime', 'buildNewTurnMetrics', 'defaultModel'],

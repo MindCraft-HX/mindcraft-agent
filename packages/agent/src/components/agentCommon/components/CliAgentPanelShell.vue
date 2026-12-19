@@ -363,7 +363,7 @@ import {
 // Shared composables
 import { useScrollBottom } from '../composables/useScrollBottom.js'
 import { useImageAttachments } from '../composables/useImageAttachments.js'
-import { mergeAgentMetrics, areAgentMetricsEquivalent } from '../utils/agentMetricsMerge.mjs'
+import { mergeAgentMetrics } from '../utils/agentMetricsMerge.mjs'
 import { attachTurnTokensToLastRenderableMessage, hasMeaningfulTurnTokens } from '../utils/turnTokensAttachment.mjs'
 import { useClaudeThemeStore } from '../../../stores/claudeTheme.js'
 import { countVisibleUserMessages, isVisibleUserMessage } from '../utils/visibleUserMessages.mjs'
@@ -2166,6 +2166,9 @@ function onKeydown(e) {
 }
 
 // ── metrics（仅推送：AGENT_METRICS；无查询 IPC） ──
+// 一份载荷 → 并进 tab.metrics 的增量，走公共件 metricsSnapshot（阶段 3，K.3.1）：进快照的附加键与派生规则
+// 由各家的 panelProfile 在 profile.metrics.adapter 里声明，共用壳自己不知道是哪一家。
+// 等效判定与 adapter 同源：公共 15 键加有读者的附加键（两家现在都没有）。
 const {
   metricsLiveDurationMs,
   buildNewTurnMetrics,
@@ -2176,7 +2179,7 @@ const {
   startMetricsTimer,
 } = useAgentMetricsController({
   mergeMetrics: mergeAgentMetrics,
-  areMetricsEquivalent: areAgentMetricsEquivalent,
+  areMetricsEquivalent: profile.metrics.adapter.areEquivalent,
 })
 
 function syncFooterTurnTokens(tab, metrics, { replace = false } = {}) {
@@ -2209,7 +2212,8 @@ function onMetricsUpdate(data) {
   if (!data?.sessionId) return
   const tab = projects.value.flatMap(p => p.chats || []).find(c => c.sessionId === data.sessionId)
   if (!tab) return
-  const { thinking: metricsThinking, ...metricsPayload } = data
+  // 载荷里没有的字段（thinking、上下文、时长……）不出现在增量里，保持 tab.metrics 的原值，不写成 0。
+  const { increment: metricsPayload, thinking: metricsThinking } = profile.metrics.adapter.project(data)
   const mergedMetrics = applyMetricsToTab(tab, metricsPayload)
   // 这一轮实际用的型号记在 metrics 里。会话在输入框里选了型号时（_modelExplicit），选的那个留给下一次发送：
   // 运行中这一轮报上来的型号不能把它盖掉（ui-contract §3.2：会话运行中不重置显式模型选择）。

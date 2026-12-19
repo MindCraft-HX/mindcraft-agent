@@ -143,6 +143,8 @@ test('渲染端读取 tab.metrics 时只读声明过的字段（投影丢掉的�
     'agentCommon/runtime/agentProtocolConstants.mjs:updated',
     'agentCommon/runtime/agentProtocol.mjs:updated',
     'codeX/index.vue:reason',
+    // 共用壳取的是 panelProfile 里的声明（profile.metrics.adapter），不是 tab.metrics 的字段。
+    'agentCommon/components/CliAgentPanelShell.vue:adapter',
   ])
   const reads = scanMetricReads(path.join(ROOT, 'packages/agent/src/components'))
   const offenders = [...reads]

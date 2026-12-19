@@ -8,6 +8,7 @@ import { useAntigravityHistory } from './composables/useAntigravityHistory.js'
 import { antigravityEventsToMessages } from './utils/historyEvents.mjs'
 import { applyAcpRuntimeCapabilities, getAcpRuntimeSelectors } from './utils/acpRuntime.mjs'
 import { resolveAntigravitySendRejection } from './utils/sendRejectionModel.mjs'
+import { antigravityMetricsAdapter } from './utils/antigravityMetricsAdapter.mjs'
 import {
   applyAntigravityMetrics,
   inheritAntigravityUserTitles,
@@ -105,6 +106,10 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     runModeField: 'runMode',
     effortField: 'thoughtLevel',
     payloadLabel: 'antigravityAgentQuery',
+  },
+  // AGENT_METRICS 载荷并进 tab.metrics 时进快照的附加键与派生规则（阶段 3，K.3.1）：共用壳按这份声明做投影与等效判定。
+  metrics: {
+    adapter: antigravityMetricsAdapter,
   },
   runModes: [
     { id: 'default', labelKey: 'agent.antigravityRunModeDefault' },
