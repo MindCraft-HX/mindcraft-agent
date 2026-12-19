@@ -659,3 +659,219 @@ describe('T2 同级能力覆盖矩阵（基线模式）', () => {
     assert.ok(PROVIDERS.length >= 1, '注册表为空时本测试应失败而不是空转')
   })
 })
+
+// ══ T2b 四家 UI 声明 ↔ migration-plan 附录 M 能力矩阵（2026-12-19，E.16 收口）══
+// 真读四家 panelProfile.mjs 的声明，逐项对照附录 M.5 的目标表（列顺序与注册表一致：
+// claude / codex / antigravity / codebuddy）。底座公共件的「声明才渲染」由源码门控 + 桩契约测试兜底。
+{
+  const TABLE_ORDER = ['claude', 'codex', 'antigravity', 'codebuddy']
+  const panelProfiles = {}
+  for (const id of TABLE_ORDER) {
+    const p = PROVIDERS.find((item) => item.id === id)
+    assert.ok(p, `注册表缺 provider ${id}`)
+    const file = path.join(ROOT, p.rendererDir, 'panelProfile.mjs')
+    const mod = await import(pathToFileURL(file).href)
+    panelProfiles[id] = mod.default
+  }
+
+  const T = (claude, codex, antigravity, codebuddy) => ({ claude, codex, antigravity, codebuddy })
+  const profileRows = [
+    ['capabilities.images', T(true, true, true, true), (p) => p.capabilities.images],
+    ['capabilities.topBar', T(true, true, true, true), (p) => p.capabilities.topBar],
+    ['capabilities.sessionInstruction', T(true, true, false, false), (p) => p.capabilities.sessionInstruction],
+    ['capabilities.thinking', T(true, false, false, false), (p) => p.capabilities.thinking],
+    ['capabilities.compact', T(true, false, false, false), (p) => p.capabilities.compact],
+    ['capabilities.sessionModel', T(false, false, true, false), (p) => p.capabilities.sessionModel],
+    ['runModes', T(
+      ['ask_before_edits', 'edit_automatically', 'plan_mode'],
+      [],
+      ['default', 'accept-edits', 'plan'],
+      ['readonly', 'auto'],
+    ), (p) => p.runModes.map((m) => m.id)],
+    ['defaultRunMode', T('edit_automatically', '', 'default', 'readonly'), (p) => p.defaultRunMode],
+    ['entries.plugins', T(true, true, false, false), (p) => Boolean(p.entries.plugins?.apiPrefix)],
+    ['entries.skills', T(true, true, false, false), (p) => Boolean(p.entries.skills?.apiPrefix)],
+    ['entries.sessionInstruction', T(true, true, false, false), (p) => Boolean(p.entries.sessionInstruction)],
+    ['toolbar.runMode', T(true, false, true, true), (p) => p.toolbar.runMode],
+    ['toolbar.effort', T(true, true, true, true), (p) => p.toolbar.effort],
+    ['toolbar.sessionOptions', T(true, true, false, false), (p) => p.toolbar.sessionOptions],
+    ['sessionControls', T(
+      ['permissionPolicy:readonly'],
+      ['networkAccess:toggle', 'sandboxMode:select', 'webSearchMode:select'],
+      [],
+      [],
+    ), (p) => p.sessionControls.controls.map((c) => `${c.id}:${c.kind}`)],
+    ['commands.local', T(
+      ['/memory', '/plugins', '/skills', '/commands'],
+      ['/new', '/model', '/plan', '/init', '/review', '/diff', '/status', '/goal', '/rename', '/memories', '/permissions', '/plugins', '/skills'],
+      [],
+      [],
+    ), (p) => p.commands.local.map((c) => c.cmd)],
+    ['commands.hidden', T(['clear'], ['clear'], [], ['model', 'model:lite', 'model:reasoning']), (p) => p.commands.hidden],
+    ['commands.unsupported', T(
+      [],
+      [],
+      [],
+      ['model:lite', 'model:reasoning'],
+    ), (p) => p.commands.unsupported.map((c) => c.cmd)],
+    ['slashPopup.visible', T('always', 'always', 'always', 'always'), (p) => p.slashPopup.visible],
+    ['slashPopup.loading', T(true, true, false, false), (p) => p.slashPopup.loading],
+    ['modelPalette.showThinking', T(true, false, false, false), (p) => p.modelPalette.showThinking],
+    ['effort.source', T('static', 'cli-version', 'acp-runtime', 'static'), (p) => p.effort.source],
+    ['effort.options', T(
+      ['low', 'medium', 'high', 'xhigh', 'max'],
+      ['minimal', 'low', 'medium', 'high', 'xhigh'],
+      [],
+      ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    ), (p) => (p.effort.options || []).map((o) => o.id)],
+    ['effort.gatedOptions', T([], ['max', 'ultra'], [], []), (p) => (p.effort.gatedOptions || []).map((o) => o.id)],
+    ['taskSurface', T(true, false, false, false), (p) => Boolean(p.taskSurface)],
+    ['history.formatTitle', T(true, false, false, false), (p) => typeof p.history?.formatTitle === 'function'],
+    ['history.deferred', T(false, true, false, false), (p) => Boolean(p.history?.deferred)],
+    ['projectSettings', T(false, true, false, false), (p) => p.projectSettings],
+    ['projectSettingsHooks', T(false, true, false, false), (p) => Boolean(p.projectSettingsHooks)],
+    ['planOverview.enabled', T(false, true, false, false), (p) => p.planOverview.enabled],
+    ['firstUseCheck', T(true, false, false, false), (p) => Boolean(p.firstUseCheck)],
+    ['statusBar.modelDisplay', T('short', 'short', 'short', 'short'), (p) => p.statusBar.modelDisplay],
+    ['statusBar.showDuration', T(true, true, true, true), (p) => p.statusBar.showDuration],
+    ['statusBar.backgroundTaskCount', T(true, false, false, false), (p) => typeof p.statusBar.backgroundTaskCount === 'function'],
+    ['listPolicy.onDeleteActive', T('activate-adjacent', 'activate-adjacent', 'none', 'none'), (p) => p.listPolicy.onDeleteActive],
+    ['channelDefaults.defaultAuthMode', T('apiKey', 'apiKey', 'apiKey', 'account'), (p) => p.channelDefaults.defaultAuthMode],
+    ['channelDefaults.model', T('', '', 'gemini-4-carbon', ''), (p) => p.channelDefaults.model],
+    ['channelDefaults.models', T(
+      [],
+      [],
+      ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+      [],
+    ), (p) => p.channelDefaults.models],
+    ['channel.apiFormats', T([], ['responses', 'chat'], [], ['openai-completions', 'openai-responses']), (p) => p.channel?.apiFormats || []],
+    ['keyApplyUrl', T(
+      'https://www.mindcraft.com.cn/#/apiKeys',
+      'https://www.mindcraft.com.cn/#/apiKeys',
+      'https://www.mindcraft.com.cn/#/apiKeys',
+      'https://www.mindcraft.com.cn/#/apiKeys',
+    ), (p) => p.keyApplyUrl],
+    ['avatarLetter', T(undefined, undefined, undefined, undefined), (p) => p.avatarLetter],
+    ['settings.usageMethod.enabled', T(false, false, true, true), (p) => p.settings.usageMethod.enabled],
+    ['settings.usageMethod.defaultAuthMode', T('apiKey', 'apiKey', 'apiKey', 'account'), (p) => p.settings.usageMethod.defaultAuthMode],
+    ['settings.accountLogin.enabled', T(false, false, true, true), (p) => p.settings.accountLogin.enabled],
+    ['settings.options.enabled', T(true, true, false, false), (p) => p.settings.options.enabled],
+    ['settings.channelRepair.enabled', T(true, true, false, false), (p) => Boolean(p.settings.channelRepair?.enabled)],
+    ['settings.environment.showPathRow', T(true, true, true, true), (p) => p.settings.environment.showPathRow],
+    ['settings.environment.showNpm', T(true, true, true, true), (p) => p.settings.environment.showNpm],
+    ['settings.environment.forceRefreshOnManual', T(true, true, true, true), (p) => p.settings.environment.forceRefreshOnManual],
+    ['settings.environment.installProgress', T(false, false, true, false), (p) => Boolean(
+      p.settings.environment.ipc?.installProgress && p.settings.environment.ipc?.cancelInstall && p.settings.environment.i18n?.installErrors,
+    )],
+    ['settings.environment.note', T(false, false, true, true), (p) => Boolean(p.settings.environment.i18n?.note)],
+    ['channelAdapter', T(true, true, true, true), (p) => ['read', 'write', 'validate', 'clean'].every((k) => typeof p.channelAdapter?.[k] === 'function')],
+  ]
+
+  describe('T2b 四家 UI 声明 ↔ 附录 M 能力矩阵', () => {
+    it('四家 panelProfile 的每一项声明与附录 M.5 目标表一致', () => {
+      const mismatches = []
+      for (const [field, expected, pick] of profileRows) {
+        for (const id of TABLE_ORDER) {
+          const actual = pick(panelProfiles[id])
+          const want = expected[id]
+          if (JSON.stringify(actual) !== JSON.stringify(want)) {
+            mismatches.push(`${id} ${field}: 实际 ${JSON.stringify(actual)} ≠ 目标 ${JSON.stringify(want)}`)
+          }
+        }
+      }
+      assert.deepEqual(mismatches, [])
+    })
+
+    it('附录 M.5 能力矩阵表与四家 profile 声明的关键行一致', () => {
+      const doc = read('docs/codehub/migration-plan.md')
+      const section = doc.slice(doc.indexOf('### M.5'), doc.indexOf('### M.6'))
+      const rows = new Map()
+      for (const line of section.split('\n')) {
+        if (!line.startsWith('|')) continue
+        const cells = line.split('|').slice(1, -1).map((cell) => cell.trim())
+        if (cells.length !== 5) continue
+        rows.set(cells[0], cells.slice(1))
+      }
+      const cellDeclared = (cell) => {
+        const text = String(cell || '').trim()
+        if (text.startsWith('不声明')) return false
+        if (text.startsWith('已取消') || text.startsWith('无')) return false
+        return text.includes('声明')
+      }
+      const docChecks = [
+        ['输入框：附件（图片）', (p) => p.capabilities.images],
+        ['输入框：`/` 按钮与菜单', (p) => p.slashPopup.visible === 'always'],
+        ['输入框：公共本地命令 `/model`', () => true],
+        ['输入框：模型按钮与「模型与思考强度」弹窗', () => true],
+        ['输入框：运行模式', (p) => p.toolbar.runMode],
+        ['输入框：会话选项弹层', (p) => p.toolbar.sessionOptions],
+        ['输入框：思考强度（档位）', (p) => p.toolbar.effort],
+        ['输入框：Thinking 开关', (p) => p.capabilities.thinking],
+        ['输入框：插件 / 技能 / 指令入口（加号菜单）', (p) => Boolean(p.entries.plugins?.apiPrefix || p.entries.skills?.apiPrefix || p.entries.sessionInstruction)],
+        ['输入框：会话指令开关', (p) => p.capabilities.sessionInstruction && Boolean(p.entries.sessionInstruction)],
+        ['输入框：登录失效提示', (p) => p.settings.accountLogin.enabled],
+        ['顶栏：目录条（`PanelTopBar`）', (p) => p.capabilities.topBar],
+        ['顶栏：跨 Agent 切换（已取消）', () => false],
+        ['侧栏：项目设置（额外目录）', (p) => p.projectSettings],
+        ['任务条（Task Surface）', (p) => Boolean(p.taskSurface)],
+        ['计划总览（planOverview）', (p) => p.planOverview.enabled],
+        ['安全模式 / 延迟历史', (p) => Boolean(p.history?.deferred)],
+        ['状态栏：模型 pill 短名', (p) => p.statusBar.modelDisplay === 'short'],
+        ['状态栏：后台任务计数', (p) => typeof p.statusBar.backgroundTaskCount === 'function'],
+        ['状态栏：手动压缩（compact）', (p) => p.capabilities.compact],
+        ['状态栏：用时', (p) => p.statusBar.showDuration],
+        ['设置：环境区路径行', (p) => p.settings.environment.showPathRow],
+        ['设置：环境区 npm 检测', (p) => p.settings.environment.showNpm],
+        ['设置：环境区 note（说明文字：Antigravity 的含安装命令提示与指南链接，WorkBuddy 的是 CLI 名称说明）', (p) => Boolean(p.settings.environment.i18n?.note)],
+        ['设置：环境区安装进度与取消', (p) => Boolean(p.settings.environment.ipc?.installProgress && p.settings.environment.ipc?.cancelInstall && p.settings.environment.i18n?.installErrors)],
+        ['设置：恢复本地配置（修复…配置，渠道区标题右侧 `#title-actions` 插槽）', (p) => Boolean(p.settings.channelRepair?.enabled)],
+        ['设置：选项区容器 + 本家专属行', (p) => p.settings.options.enabled],
+        ['设置：使用方式（账号登录 / API Key 渠道）', (p) => p.settings.usageMethod.enabled],
+        ['设置：账号登录区（登录态 / URL / 粘贴 / 错误）', (p) => p.settings.accountLogin.enabled],
+        ['设置：获取模型列表 / 测试连接', () => true],
+        ['设置：首次使用检查（`checkFirstTimeSetup`）', (p) => Boolean(p.firstUseCheck)],
+      ]
+      const problems = []
+      for (const [label, pick] of docChecks) {
+        const cells = rows.get(label)
+        if (!cells) { problems.push(`附录 M.5 缺行：${label}`); continue }
+        TABLE_ORDER.forEach((id, index) => {
+          const want = Boolean(pick(panelProfiles[id]))
+          const got = cellDeclared(cells[index])
+          if (want !== got) problems.push(`M.5「${label}」${id}: 文档 ${got ? '声明' : '不声明'} ≠ profile ${want ? '声明' : '不声明'}`)
+        })
+      }
+      const authCells = rows.get('设置：默认使用方式（默认 `authMode`）')
+      if (!authCells) problems.push('附录 M.5 缺行：设置：默认使用方式（默认 `authMode`）')
+      else {
+        if (!authCells[2].includes('apiKey')) problems.push('M.5 默认 authMode 行 Antigravity 应写 apiKey')
+        if (!authCells[3].includes('account')) problems.push('M.5 默认 authMode 行 WorkBuddy 应写 account')
+      }
+      assert.deepEqual(problems, [])
+    })
+
+    it('不声明不渲染、不灰显占位：公共壳与设置公共件按声明门控', () => {
+      const shell = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+      assert.match(shell, /<PanelTopBar\s+v-if="profile\.capabilities\.topBar"/)
+      assert.match(shell, /v-if="profile\.capabilities\.images"/)
+      assert.match(shell, /<ComposerPlusMenu\s+v-if="plusMenuEntries\.length"/)
+      assert.match(shell, /<div v-if="showRunModeControl"/)
+      assert.match(shell, /<div v-if="availableSessionControls\.length"/)
+      assert.match(shell, /v-if="profile\.entries\?\.plugins\?\.apiPrefix"/)
+      assert.match(shell, /v-if="profile\.entries\?\.skills\?\.apiPrefix"/)
+      assert.match(shell, /v-if="profile\.capabilities\.sessionInstruction"/)
+      assert.match(shell, /:show-project-settings="Boolean\(profile\.projectSettings\)"/)
+      const plusMenu = read('packages/agent/src/components/agentCommon/components/ComposerPlusMenu.vue')
+      assert.match(plusMenu, /v-if="entries && entries\.length"/)
+      const usage = read('packages/agent/src/components/agentCommon/components/UsageMethodSection.vue')
+      assert.match(usage, /<section v-if="enabled"/)
+      const options = read('packages/agent/src/components/agentCommon/components/SettingsOptionsSection.vue')
+      assert.match(options, /v-if="enabled && \$slots\.default"/)
+      const env = read('packages/agent/src/components/agentCommon/components/CliEnvironmentSetting.vue')
+      assert.match(env, /<span v-if="showNpm"/)
+      assert.match(env, /<template v-if="showPathRow">/)
+      assert.match(env, /v-if="profile\.i18n\.note"/)
+      assert.match(env, /v-if="envInstalling && canCancelInstall"/)
+    })
+  })
+}
