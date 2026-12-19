@@ -14,19 +14,29 @@ const MENTION_FLAT_LIMIT = 20
 const MENTION_FILE_ENUM_LIMIT = 5000
 
 /**
- * 输入框里的 `/` 命令提示与 `@` 文件引用（Antigravity / WorkBuddy 共用壳子）。
- * 命令清单只来自 CLI 的报告（deps.commands），这里不内置任何命令；
+ * 输入框里的 `/` 命令提示与 `@` 文件引用（四家共用）。
+ * 命令清单来自 `useComposerCommands` 的合并清单（deps.commands）；这里不内置任何命令。
  * 文件清单来自公共的 localSearchFiles IPC，只产出相对项目目录的路径。
  *
  * deps:
- *   commands  ref / computed / getter：`[{ cmd, desc, input }]`
+ *   commands  ref / computed / getter / 数组：`[{ cmd, desc, input, immediate? }]`
  *   getText   () => string            当前输入内容
  *   setText   (text, caret) => void   写回输入内容并把光标放到 caret
  *   getCaret  () => number            当前光标位置
  *   getCwd    () => string            已锁定的项目目录
  *   canAssist () => boolean           会话可输入时为 true
+ *   onImmediateCommand (item) => void 可选：选中标记 `immediate` 的命令（如公共 /model）时回调，
+ *                                     由壳打开对应界面；不插入文本。未提供时退化为插入 `/cmd `。
  */
-export function useComposerAssist({ commands, getText, setText, getCaret, getCwd, canAssist }) {
+export function useComposerAssist({
+  commands,
+  getText,
+  setText,
+  getCaret,
+  getCwd,
+  canAssist,
+  onImmediateCommand,
+}) {
   const slashSuggestions = ref([])
   const slashIdx = ref(0)
   const mentionSuggestions = ref([])
@@ -37,7 +47,11 @@ export function useComposerAssist({ commands, getText, setText, getCaret, getCwd
   let allFilesCache = { cwd: '', files: [] }
 
   const resolveCommands = () => {
-    const source = typeof commands === 'function' ? commands() : commands?.value
+    let source = typeof commands === 'function' ? commands() : commands
+    for (let depth = 0; depth < 2; depth += 1) {
+      if (source && typeof source === 'object' && !Array.isArray(source) && 'value' in source) source = source.value
+      else break
+    }
     return Array.isArray(source) ? source : []
   }
 
@@ -49,6 +63,11 @@ export function useComposerAssist({ commands, getText, setText, getCaret, getCwd
   function applySlash(item) {
     if (!item?.cmd) return
     slashSuggestions.value = []
+    slashIdx.value = 0
+    if (item.immediate === true && typeof onImmediateCommand === 'function') {
+      onImmediateCommand(item)
+      return
+    }
     setText(`${item.cmd} `, item.cmd.length + 1)
   }
   function triggerSlash() {

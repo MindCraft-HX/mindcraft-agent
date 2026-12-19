@@ -511,7 +511,9 @@ async function renderSlashPopup(props) {
     .replace(/^import \{([^}]*)\} from ["']vue["'];?/m, (_, names) => `const { ${names.replace(/(\w+) as (\w+)/g, '$1: $2')} } = require("vue");`)
     .replace('export function render', 'function render')
   const render = new Function('require', `${body}\nreturn render;`)(require)
-  const app = createSSRApp({ render, props: ['suggestions', 'activeIdx'], emits: ['apply'] }, props)
+  const app = createSSRApp({ render, props: ['suggestions', 'activeIdx', 'loading'], emits: ['apply'] }, props)
+  // 弹窗文案走 $t；这里只验证 DOM 结构，直接用键名替身。
+  app.config.globalProperties.$t = key => key
   return (await renderToString(app)).replace(/<!--.*?-->/gs, '')
 }
 
