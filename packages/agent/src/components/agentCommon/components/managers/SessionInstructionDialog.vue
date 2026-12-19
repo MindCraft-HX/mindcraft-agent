@@ -70,7 +70,7 @@
 
 <script setup>
 import { reactive, ref, toRaw } from 'vue'
-import { log as debugLog } from '../utils/rendererDebug.mjs'
+import { log as debugLog } from '../../utils/rendererDebug.mjs'
 
 defineProps({
   themeClass: { type: String, default: '' },

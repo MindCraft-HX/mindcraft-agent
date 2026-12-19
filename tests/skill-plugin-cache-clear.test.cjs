@@ -99,7 +99,7 @@ describe('CodeX codexSlashCommandsCache', () => {
 
 describe('渲染层事件绑定', () => {
   test('ManagePlugins.vue 三条路径都 emit plugin-toggled', () => {
-    const file = path.join(ROOT, 'packages/agent/src/components/claudeCode/components/ManagePlugins.vue')
+    const file = path.join(ROOT, 'packages/agent/src/components/agentCommon/components/managers/ManagePlugins.vue')
     const content = fs.readFileSync(file, 'utf8')
 
     // installPlugin → emit('plugin-toggled') (line 262)
@@ -114,7 +114,7 @@ describe('渲染层事件绑定', () => {
   })
 
   test('ManageSkills.vue 三条路径都 emit skills-changed', () => {
-    const file = path.join(ROOT, 'packages/agent/src/components/claudeCode/components/ManageSkills.vue')
+    const file = path.join(ROOT, 'packages/agent/src/components/agentCommon/components/managers/ManageSkills.vue')
     const content = fs.readFileSync(file, 'utf8')
 
     assertCacheClearInHandler(file, 'async function installSkill', `emit('skills-changed')`, 'installSkill emit', 20)
