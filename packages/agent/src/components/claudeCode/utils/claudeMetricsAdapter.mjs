@@ -24,3 +24,14 @@ export const claudeMetricsAdapter = createMetricsAdapter({
   // 渲染端只取六个字段；历史恢复用 claude/historyReader.js 的标注，不经这里。
   finalSource: FINAL_SOURCE_GIVEN,
 })
+
+/**
+ * 共用壳使用的 adapter：壳在每次 onMetricsUpdate 都会按 finalRank 尝试挂页脚，但 Claude 的页脚
+ * 只由流里 sdk-result 的 msg._turnTokens（stream 里仍用上面的 claudeMetricsAdapter 取六字段）挂载。
+ * 壳侧不挂页脚/不顶替，投影与等效判定保持不变。
+ */
+export const claudeShellMetricsAdapter = Object.freeze({
+  ...claudeMetricsAdapter,
+  finalRank: () => null,
+  pickTurnTokens: () => null,
+})

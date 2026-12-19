@@ -1,4 +1,5 @@
 import { sanitizePersistedMetrics } from '../../agentCommon/utils/persistedMetrics.mjs'
+import { createSessionLifecycle } from '../../agentCommon/utils/sessionRuntimeState.mjs'
 
 export const CLAUDE_RUNTIME_STATES = Object.freeze({
   IDLE: 'idle',
@@ -180,3 +181,54 @@ export function buildPersistableClaudeChat(chat = {}) {
 }
 
 export const sanitizeClaudePersistedMetrics = sanitizePersistedMetrics
+
+
+// ── 共用壳 runtime 接口补齐（合并/继承/接受/排队）─────────────────────────────
+const sharedLifecycle = createSessionLifecycle({ runtimeField: RUNTIME_FIELD })
+
+export const mergeClaudeUpdatedAt = sharedLifecycle.mergeUpdatedAt
+export const mergeScannedChatsPreservingRuntime = sharedLifecycle.mergeScannedChatsPreservingRuntime
+
+/** 扫描重建 chat 时继承用户在面板里改过的标题（与其余三家同一规则）。 */
+export function inheritClaudeUserTitles(scannedChats = [], existingChats = []) {
+  const userTitles = new Map()
+  for (const chat of Array.isArray(existingChats) ? existingChats : []) {
+    const cliSessionId = String(chat?.cliSessionId || '').trim()
+    if (!cliSessionId) continue
+    if (chat._userRenamed || chat.titleSource === 'user') {
+      if (chat.name) userTitles.set(cliSessionId, chat.name)
+    }
+  }
+  if (!userTitles.size) return scannedChats
+  return (Array.isArray(scannedChats) ? scannedChats : []).map(chat => {
+    if (chat?._userRenamed || chat?.titleSource === 'user') return chat
+    const userName = userTitles.get(String(chat?.cliSessionId || '').trim())
+    if (!userName) return chat
+    return { ...chat, name: userName, _userRenamed: true, titleSource: 'user' }
+  })
+}
+
+export function markClaudeTurnAccepted(tab, metricsDefaults = {}) {
+  if (!tab) return tab
+  const state = getRuntimeState(tab)
+  if ([
+    CLAUDE_RUNTIME_STATES.DONE,
+    CLAUDE_RUNTIME_STATES.FAILED,
+    CLAUDE_RUNTIME_STATES.ABORT_REQUESTED,
+    CLAUDE_RUNTIME_STATES.ABORTED,
+  ].includes(state)) {
+    return tab
+  }
+  if (metricsDefaults && Object.keys(metricsDefaults).length) {
+    tab.metrics = { ...(tab.metrics || {}), ...metricsDefaults, thinking: Boolean(tab.thinking) }
+  }
+  return tab
+}
+
+export function markClaudeQueued(tab, { messageId = null, text = null } = {}) {
+  if (!tab) return tab
+  if (typeof text === 'string') tab._queuedInput = text
+  if (messageId != null) tab._queuedInputMessageId = messageId
+  markClaudeIdle(tab)
+  return tab
+}

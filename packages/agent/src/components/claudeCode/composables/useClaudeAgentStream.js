@@ -666,6 +666,8 @@ export function useClaudeAgentStream({
   function onAgentPermission({ sessionId: chatKey, msg }) {
     const tab = tabs.value.find(t => t.sessionId === chatKey)
     if (!tab) return
+    // beta.43 同款 IDLE 唤醒：权限请求本身证明 run 仍在跑（扫描恢复的 tab 可能错过 turn 启动标记）。
+    if (!tab.thinking) markClaudeTurnStarting(tab)
     markClaudeStreamActivity(tab, msg)
     const toolName = msg.tool_name || msg.tool || 'permission'
     const requestId = msg.id || msg.request_id || msg.requestId || msg._requestId || null

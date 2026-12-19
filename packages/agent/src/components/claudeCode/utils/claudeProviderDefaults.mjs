@@ -1,4 +1,4 @@
-const CLAUDE_TIERS = ['haiku', 'sonnet', 'opus', 'reasoning']
+const CLAUDE_TIERS = ['haiku', 'sonnet', 'opus', 'fable']
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 
 function trim(value) {
@@ -28,9 +28,10 @@ export function resolveClaudeProviderDefaults(provider = {}, fallback = {}) {
     haiku: trim(storedModels.haiku || env.ANTHROPIC_DEFAULT_HAIKU_MODEL),
     sonnet: trim(storedModels.sonnet || env.ANTHROPIC_DEFAULT_SONNET_MODEL),
     opus: trim(storedModels.opus || env.ANTHROPIC_DEFAULT_OPUS_MODEL),
-    reasoning: trim(storedModels.reasoning || env.ANTHROPIC_REASONING_MODEL),
+    fable: trim(storedModels.fable || env.ANTHROPIC_DEFAULT_FABLE_MODEL || env.ANTHROPIC_REASONING_MODEL),
   }
 
+  const legacyReasoning = trim(storedModels.reasoning || env.ANTHROPIC_REASONING_MODEL)
   let selectedTier = normalizeTier(provider?.selectedTier) || normalizeTier(config?.model)
   const concreteModel = !normalizeTier(config?.model)
     ? trim(config?.model || env.ANTHROPIC_MODEL)
