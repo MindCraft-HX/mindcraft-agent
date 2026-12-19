@@ -15,7 +15,7 @@
 //               下拉按当前格式筛选（getApiBasePresets / searchApiBasePresets 的 apiFormat 参数）。
 //               claude 只有 Anthropic Messages、antigravity 只有 Gemini 原生，不写。
 //   verified    核实等级，只用于数据和测试，界面不显示：
-//                 live       2026-12-18 用真实 Key 请求模型列表通过（智谱 GLM、MindCraft 反代）
+//                 live       2026-12-18 用真实 Key 请求模型列表通过（智谱 GLM、MindCraft API 的 Antigravity 预设）
 //                 reachable  2026-12-18 不带 Key 请求，拿到正常的 HTTP 状态（401 / 403），不是域名解析或连接失败
 //                 docs       只有官方文档，本机网络连不上（OpenAI、Google）
 //   keywords    搜索别名。
@@ -125,8 +125,9 @@ const API_BASE_PRESETS = Object.freeze([
   { id: 'stepfun-step-plan', agentType: 'codex', label: '阶跃星辰 Step Plan', url: 'https://api.stepfun.com/step_plan/v1', apiFormat: 'responses', verified: 'reachable', keywords: ['stepfun', 'step', '阶跃', '星辰', 'plan'] },
 
   // ───── Antigravity：Gemini 原生协议。地址存基址，CLI 自己拼 /v1beta（2026-12-18 用真实 Key 实测）─────
-  // MindCraft 反代：自有服务；/v1beta/models 用真实 Key 返回模型列表。
-  { id: 'mindcraft-antigravity', agentType: 'antigravity', label: 'MindCraft 反代', url: 'https://api.mindcraft.com.cn/antigravity', verified: 'live', keywords: ['mindcraft', 'mc', '反代'] },
+  // MindCraft 网关：自有服务（Gemini 原生协议，路径 /antigravity）；/v1beta/models 用真实 Key 返回模型列表。
+  // 显示名与另外三家一致（MindCraft API）；对用户统一叫“MindCraft API”，不出现内部部署的叫法。
+  { id: 'mindcraft-antigravity', agentType: 'antigravity', label: 'MindCraft API', url: 'https://api.mindcraft.com.cn/antigravity', verified: 'live', keywords: ['mindcraft', 'mc'] },
   // Google  install（CLI 的自定义端点 GOOGLE_GEMINI_BASE_URL）、models（App 直连公共 Gemini Developer API）；
   // 主机取自官方 SDK 的默认值（github.com/googleapis/python-genai，google/genai/_api_client.py）。本机连不上 googleapis.com。
   { id: 'gemini', agentType: 'antigravity', label: 'Gemini 官方', url: 'https://generativelanguage.googleapis.com', verified: 'docs', keywords: ['google', 'gemini', 'official', '官方'] },

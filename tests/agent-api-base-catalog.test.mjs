@@ -145,7 +145,11 @@ test('API Base catalog: Antigravity and WorkBuddy presets are bases the CLI comp
   // 两家的地址都是基址：Antigravity 由 CLI 拼 /v1beta，WorkBuddy 由 CLI 拼 /chat/completions 或 /responses。
   const antigravity = getApiBasePresets('antigravity')
   assert.deepEqual(antigravity.map(item => item.id), ['mindcraft-antigravity', 'gemini'])
-  assert.equal(antigravity[0].url, 'https://api.mindcraft.com.cn/antigravity')
+  // 显示名与另外三家的 MindCraft 预设一致（2026-12-19 用户决定）；id 与地址不变，关键词里不再有内部部署的叫法。
+  assert.deepEqual(antigravity[0], {
+    id: 'mindcraft-antigravity', agentType: 'antigravity', label: 'MindCraft API', url: 'https://api.mindcraft.com.cn/antigravity',
+    verified: 'live', keywords: ['mindcraft', 'mc'],
+  })
   assert.equal(antigravity[1].url, 'https://generativelanguage.googleapis.com')
 
   const codebuddy = getApiBasePresets('codebuddy')
@@ -233,11 +237,27 @@ test('API Base catalog: the apiFormat filter narrows a list to one protocol; omi
 test('API Base catalog: the verified level records what was actually checked', () => {
   const live = all().filter(item => item.verified === 'live').map(item => item.id).sort()
   const docs = all().filter(item => item.verified === 'docs').map(item => item.id).sort()
-  // live：2026-12-18 用真实 Key 请求模型列表通过的端点（智谱 GLM 的四个端点、MindCraft 反代）。
+  // live：2026-12-18 用真实 Key 请求模型列表通过的端点（智谱 GLM 的四个端点、MindCraft API 的 Antigravity 预设）。
   // WorkBuddy 的智谱 Responses 预设与 Codex 的 zhipu 是同一地址（/api/v1），等级沿用。
   assert.deepEqual(live, ['glm-codebuddy', 'glm-coding-plan-codebuddy', 'glm-responses-codebuddy', 'mindcraft-antigravity', 'zhipu', 'zhipu-anthropic'])
   // docs：只有官方文档，本机网络连不上（OpenAI、Google）。
   assert.deepEqual(docs, ['gemini', 'openai', 'openai-codebuddy', 'openai-responses-codebuddy'])
+})
+
+test('API Base catalog: the four MindCraft presets share one user-facing name, and no preset shows the old relay wording', () => {
+  // 2026-12-19 用户决定：Antigravity 的预设从“MindCraft 反代”改叫“MindCraft API”，与 WorkBuddy、Codex 一致；
+  // 用户能看到的任何文字里不出现“反代”两个字（预设的显示名、地址、关键词，以及两份语言文件）。
+  const mindcraft = all().filter(item => /mindcraft/i.test(item.id))
+  assert.deepEqual(mindcraft.map(item => item.id), ['mindcraft-api-anthropic', 'mindcraft-api', 'mindcraft-antigravity', 'mindcraft-api-codebuddy'])
+  for (const item of mindcraft) {
+    assert.equal(item.label, 'MindCraft API', item.id)
+    assert.deepEqual(item.keywords, ['mindcraft', 'mc'], item.id)
+  }
+  assert.doesNotMatch(JSON.stringify(all()), /反代/, '预设里不出现“反代”')
+  for (const locale of ['zh-CN', 'en']) {
+    const dict = fs.readFileSync(new URL(`../src/locales/${locale}.json`, import.meta.url), 'utf8')
+    assert.doesNotMatch(dict, /反代/, `${locale}: 语言文件里不出现“反代”`)
+  }
 })
 
 test('API Base catalog supports case-insensitive fuzzy lookup by name, URL, and aliases', () => {
@@ -251,7 +271,9 @@ test('API Base catalog supports case-insensitive fuzzy lookup by name, URL, and 
   assert.deepEqual(searchApiBasePresets('claude', 'mindcraft').map(item => item.id), ['mindcraft-api-anthropic'])
   assert.deepEqual(searchApiBasePresets('codex', 'mindcraft').map(item => item.id), ['mindcraft-api'])
   assert.deepEqual(searchApiBasePresets('codebuddy', 'mindcraft').map(item => item.id), ['mindcraft-api-codebuddy'])
-  assert.deepEqual(searchApiBasePresets('antigravity', '反代').map(item => item.id), ['mindcraft-antigravity'])
+  assert.deepEqual(searchApiBasePresets('antigravity', 'mindcraft').map(item => item.id), ['mindcraft-antigravity'])
+  // 预设改名后旧叫法搜不到（Antigravity 只剩 “MindCraft API” 这一个名字）
+  assert.deepEqual(searchApiBasePresets('antigravity', '反代'), [])
   assert.deepEqual(searchApiBasePresets('codebuddy', '智谱').map(item => item.id), [
     'glm-coding-plan-codebuddy', 'glm-codebuddy', 'glm-responses-codebuddy',
   ])
