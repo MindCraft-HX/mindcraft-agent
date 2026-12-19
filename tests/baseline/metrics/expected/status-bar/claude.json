@@ -1,7 +1,7 @@
 {
   "provider": "claude",
   "payloads": "tests/baseline/metrics/payloads/claude.jsonl",
-  "panel": "packages/agent/src/components/claudeCode/index.vue",
+  "panel": "packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue",
   "comparedKeys": [
     "sessionId",
     "model",

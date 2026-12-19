@@ -30,12 +30,14 @@ test('StatusBarMetrics has a single shared implementation', () => {
 })
 
 test('ClaudeCode and CodeX renderers import the shared StatusBarMetrics component', () => {
-  const expectedImport = "import StatusBarMetrics from '../agentCommon/components/StatusBarMetrics.vue'"
-  const claudeSource = readFileSync(join(componentsDir, 'claudeCode', 'index.vue'), 'utf8')
-  assert.match(claudeSource, /<StatusBarMetrics[\s>]/)
-  assert.ok(claudeSource.includes(expectedImport), 'claudeCode/index.vue must import the shared status bar')
-
-  // CodeX 面板经共用壳渲染状态栏：wrapper 经 profile 声明，壳持共享 StatusBarMetrics。
+  // Claude Code 面板经共用壳渲染状态栏：wrapper 经 profile 声明，壳持共享 StatusBarMetrics。
+  const claudeWrapper = readFileSync(join(componentsDir, 'claudeCode', 'index.vue'), 'utf8')
+  assert.match(claudeWrapper, /<CliAgentPanelShell/)
+  assert.match(claudeWrapper, /panelProfile\.mjs/)
+  const claudeProfile = readFileSync(join(componentsDir, 'claudeCode', 'panelProfile.mjs'), 'utf8')
+  assert.match(claudeProfile, /statusBar:\s*\{/)
+  assert.match(claudeProfile, /modelDisplay:\s*'short'/)
+  assert.doesNotMatch(claudeWrapper, /<StatusBarMetrics[\s>]/)
   const codexWrapper = readFileSync(codexIndexPath, 'utf8')
   assert.match(codexWrapper, /<CliAgentPanelShell/)
   assert.match(codexWrapper, /panelProfile\.mjs/)

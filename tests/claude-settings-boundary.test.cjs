@@ -276,12 +276,11 @@ test('claude provider UI persists and restores provider-specific model defaults'
 
   assert.match(formSource, /selectedTier:\s*tierKey\.value/)
   assert.match(formSource, /effortLevel:\s*effort\.value/)
+  assert.match(settingSource, /<ProviderChannelsSettings/)
+  assert.match(settingSource, /claudeChannelAdapter/)
   assert.match(settingSource, /resolveClaudeProviderDefaults\(provider/)
-  assert.match(settingSource, /effortLevel:\s*settingsEffortLevel\.value/)
-  const activationStart = settingSource.indexOf('async function applyAndActivate(activeIdx)')
-  const activationEnd = settingSource.indexOf('\nfunction buildClaudeSettingsFromProvider', activationStart)
   assert.doesNotMatch(
-    settingSource.slice(activationStart, activationEnd),
+    settingSource,
     /claudePatchSettingsJson/,
     'provider activation must leave official runtime settings writes to main process',
   )
@@ -339,11 +338,16 @@ test('claude first-time setup consumes public runtime auth state instead of lega
   })
   bridge.claudeGetApiConfig()
   assert.deepEqual(invocations, [['claude-get-api-config']])
-  const setupStart = indexSource.indexOf('async function checkFirstTimeSetup()')
-  const setupEnd = indexSource.indexOf('\n}', setupStart)
-  const setupBody = indexSource.slice(setupStart, setupEnd)
-  assert.match(setupBody, /claudeGetApiConfig/)
+  const profileSource = fs.readFileSync(
+    path.join(repoRoot, 'packages/agent/src/components/claudeCode/panelProfile.mjs'),
+    'utf8',
+  )
+  const setupStart = profileSource.indexOf('async function runClaudeFirstUseCheck(')
+  const setupEnd = profileSource.indexOf('\n}', setupStart)
+  const setupBody = profileSource.slice(setupStart, setupEnd)
+  assert.match(setupBody, /invoke\?\.\('getApiConfig'\)/)
   assert.match(setupBody, /if \(!apiConfig\?\.hasApiKey\) missing\.push/)
+  assert.match(indexSource, /<CliAgentPanelShell/)
   assert.doesNotMatch(setupBody, /claudeGetKey|claudeReadSettingsJson|messages|onAgentDone/,
     '告警不得回退 legacy 检查，也不得以历史对话成功为由全局隐藏')
 })

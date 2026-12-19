@@ -122,12 +122,18 @@ test('shared settings opens on the requested provider tab; without an argument t
     assert.ok(AGENT_DEFINITIONS.some(agent => agent.key === agentKey), `${agentKey} is a settings tab`)
   }
 
-  // Claude Code 的现有调用不传参数：保持原来的当前页；Codex 经共用壳传 profile.agentKey。
-  const claudePanel = fs.readFileSync(
+  // Claude Code 也经共用壳传 profile.agentKey（profile.agentKey === 设置页标签键）。
+  const claudeWrapper = fs.readFileSync(
     new URL('../packages/agent/src/components/claudeCode/index.vue', import.meta.url),
     'utf8',
   )
-  assert.match(claudePanel, /openSharedSettings\?\.\(\)/)
+  assert.match(claudeWrapper, /<CliAgentPanelShell/)
+  const claudeProfile = fs.readFileSync(
+    new URL('../packages/agent/src/components/claudeCode/panelProfile.mjs', import.meta.url),
+    'utf8',
+  )
+  assert.match(claudeProfile, /agentKey: 'claudeCode'/)
+  assert.ok(AGENT_DEFINITIONS.some(agent => agent.key === 'claudeCode'))
   const codexWrapper = fs.readFileSync(
     new URL('../packages/agent/src/components/codeX/index.vue', import.meta.url),
     'utf8',
@@ -137,14 +143,23 @@ test('shared settings opens on the requested provider tab; without an argument t
 })
 
 test('embedded Claude panel consumes shared provider activation notifications', () => {
-  const source = fs.readFileSync(
+  const shell = fs.readFileSync(
+    new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url),
+    'utf8',
+  )
+  const wrapper = fs.readFileSync(
     new URL('../packages/agent/src/components/claudeCode/index.vue', import.meta.url),
     'utf8',
   )
-
-  assert.match(source, /event\?\.detail\?\.agentType !== 'claude'/)
-  assert.match(source, /addEventListener\('mindcraft-provider-activated', onMindCraftProviderActivated\)/)
-  assert.match(source, /removeEventListener\('mindcraft-provider-activated', onMindCraftProviderActivated\)/)
+  const profile = fs.readFileSync(
+    new URL('../packages/agent/src/components/claudeCode/panelProfile.mjs', import.meta.url),
+    'utf8',
+  )
+  assert.match(wrapper, /<CliAgentPanelShell/)
+  assert.match(profile, /provider: 'claude'/)
+  assert.match(shell, /event\?\.detail\?\.agentType !== profile\.provider/)
+  assert.match(shell, /addEventListener\('mindcraft-provider-activated', onMindCraftProviderActivated\)/)
+  assert.match(shell, /removeEventListener\('mindcraft-provider-activated', onMindCraftProviderActivated\)/)
 })
 
 test('embedded CodeX panel consumes shared provider activation notifications', () => {
@@ -186,34 +201,39 @@ test('CodeX renderer updates eligible chats after provider activation through th
 })
 
 test('Claude renderer provider refresh never aborts the newly activated runtime', () => {
-  const source = fs.readFileSync(
-    new URL('../packages/agent/src/components/claudeCode/index.vue', import.meta.url),
+  const shell = fs.readFileSync(
+    new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url),
     'utf8',
   )
-  const start = source.indexOf('async function handleProviderActivated()')
-  const end = source.indexOf('\nfunction onMindCraftProviderActivated', start)
-  const body = source.slice(start, end)
+  const start = shell.indexOf('async function handleProviderActivated()')
+  const end = shell.indexOf('\nfunction onMindCraftProviderActivated', start)
+  const body = shell.slice(start, end)
 
   assert.ok(start >= 0 && end > start, 'handleProviderActivated must remain inspectable')
-  assert.match(body, /await loadClaudeModelDefaults\(\)/)
+  assert.match(body, /await loadModelDefaults\(\)/)
   assert.doesNotMatch(
     body,
-    /claudeAgentAbort/,
+    /claudeAgentAbort|agentAbort/,
     'main-process resetAgentRuntime already stops old queries; a late renderer abort can kill the first new-provider turn',
   )
 })
 
 test('Claude activation rechecks runtime auth so missing and valid providers update promptly', () => {
-  const source = fs.readFileSync(
-    new URL('../packages/agent/src/components/claudeCode/index.vue', import.meta.url),
+  const shell = fs.readFileSync(
+    new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url),
     'utf8',
   )
-  const start = source.indexOf('async function handleProviderActivated()')
-  const end = source.indexOf('\nfunction onMindCraftProviderActivated', start)
-  const body = source.slice(start, end)
+  const start = shell.indexOf('async function handleProviderActivated()')
+  const end = shell.indexOf('\nfunction onMindCraftProviderActivated', start)
+  const body = shell.slice(start, end)
   assert.ok(start >= 0 && end > start, 'handleProviderActivated must remain inspectable')
-  assert.match(body, /await checkFirstTimeSetup\(\)/,
-    'shared settings and direct activation both reach this handler; it must refresh runtimeAuthStatus warnings')
+  assert.match(body, /void runFirstUseCheck\(\)/,
+    'shared settings and direct activation both reach this handler; it must refresh runtime auth warnings')
+  const profile = fs.readFileSync(
+    new URL('../packages/agent/src/components/claudeCode/panelProfile.mjs', import.meta.url),
+    'utf8',
+  )
+  assert.match(profile, /firstUseCheck:\s*\{/)
 })
 
 // ---------------------------------------------------------------------------

@@ -11,7 +11,7 @@ function readRenameHandler(relativePath, nextFunctionName) {
 }
 
 for (const [name, relativePath, nextFunctionName] of [
-  ['Claude', '../packages/agent/src/components/claudeCode/index.vue', 'async function requestDeleteProject'],
+  ['Claude', '../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', 'function selectDir'],
   ['Codex', '../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', 'function selectDir'],
 ]) {
   test(`${name} drafts can be renamed before a provider transcript exists`, () => {
@@ -21,7 +21,12 @@ for (const [name, relativePath, nextFunctionName] of [
     assert.ok(start >= 0 && end > start)
     const handler = source.slice(start, end)
     if (name === 'Claude') {
-      assert.match(handler, /setSessionTitle/)
+      // Claude 经共用壳：profile.ipc.renameSession 走 claudeShellRenameSession 桥（补 cwd）。
+      const wrapper = fs.readFileSync(new URL('../packages/agent/src/components/claudeCode/index.vue', import.meta.url), 'utf8')
+      assert.match(wrapper, /<CliAgentPanelShell/)
+      const profile = fs.readFileSync(new URL('../packages/agent/src/components/claudeCode/panelProfile.mjs', import.meta.url), 'utf8')
+      assert.match(profile, /renameSession:\s*'claudeShellRenameSession'/)
+      assert.match(handler, /invoke\('renameSession'/)
     } else {
       // CodeX 经共用壳：已绑定会话走 profile.ipc.renameSession（codexRenameSession），草稿直接改名落盘。
       assert.match(handler, /invoke\('renameSession'/)

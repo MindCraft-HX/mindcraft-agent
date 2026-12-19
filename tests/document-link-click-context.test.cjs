@@ -42,7 +42,6 @@ assert.ok(
 )
 
 for (const relativePath of [
-  'packages/agent/src/components/claudeCode/index.vue',
   'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue',
 ]) {
   const source = read(relativePath)
@@ -51,7 +50,9 @@ for (const relativePath of [
     `${relativePath} should pass active project cwd into MessageList`
   )
 }
-// CodeX 面板经共用壳渲染 MessageList
+// Claude / CodeX 面板经共用壳渲染 MessageList
+const claudeWrapper = read('packages/agent/src/components/claudeCode/index.vue')
+assert.ok(claudeWrapper.includes('<CliAgentPanelShell'), 'claudeCode should use the shared shell')
 const codexWrapper = read('packages/agent/src/components/codeX/index.vue')
 assert.ok(codexWrapper.includes('<CliAgentPanelShell'), 'codeX should use the shared shell')
 

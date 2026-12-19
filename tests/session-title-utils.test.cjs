@@ -251,7 +251,7 @@ function runSessionNameWiringContractTest() {
   // CodeX 经 shellAdapters 的 codexShellAgentQuery 桥补齐 payload。
   for (const file of [
     'packages/agent/src/components/codeX/shellAdapters.mjs',
-    'packages/agent/src/components/claudeCode/index.vue',
+    'packages/agent/src/components/claudeCode/shellAdapters.mjs',
   ]) {
     const src = read(file)
     assert.match(src, /sessionName:\s*typeof tab\.name === 'string' \? tab\.name : ''/, file + ' payload must carry sessionName')

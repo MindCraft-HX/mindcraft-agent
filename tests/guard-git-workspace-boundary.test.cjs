@@ -184,11 +184,15 @@ describe('Git workspace architecture boundaries', () => {
 
   // ── claudeCode and codeX integration ──
 
-  it('claudeCode/index.vue integrates GitChangesDrawer', () => {
-    const src = readModule('packages/agent/src/components/claudeCode/index.vue');
-    assert.ok(src.includes('GitChangesDrawer'), 'claudeCode must use GitChangesDrawer');
-    assert.ok(src.includes('useGitWorkspaceChanges'), 'claudeCode must use composable');
-    assert.ok(src.includes(':gitInteractive="true"'), 'claudeCode must enable git interactive');
+  it('claudeCode/index.vue integrates GitChangesDrawer via shared shell', () => {
+    const wrapper = readModule('packages/agent/src/components/claudeCode/index.vue');
+    const src = readModule('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue');
+    assert.ok(wrapper.includes('<CliAgentPanelShell'), 'claudeCode must use the shared shell');
+    assert.ok(src.includes('GitChangesDrawer'), 'shared shell must use GitChangesDrawer');
+    assert.ok(src.includes('useGitWorkspaceChanges'), 'shared shell must use composable');
+    assert.ok(src.includes(':gitInteractive="profile.capabilities.git"'), 'shared shell must pass git interactive from profile');
+    const profile = readModule('packages/agent/src/components/claudeCode/panelProfile.mjs');
+    assert.match(profile, /git:\s*true/, 'claudeCode profile must enable git capability');
   });
 
   it('codeX/index.vue integrates GitChangesDrawer', () => {

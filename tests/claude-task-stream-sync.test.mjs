@@ -260,6 +260,7 @@ test('result turn tokens attach to current turn instead of previous assistant', 
     cacheReadTokens: 20,
     cacheCreationTokens: 0,
     durationMs: 1234,
+    costUsd: 0,
   })
 })
 

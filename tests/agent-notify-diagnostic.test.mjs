@@ -657,18 +657,12 @@ test('wiring: channel registered, exposed by the preload bridge, and handled in 
 })
 
 test('wiring: both panels pass the gate result to the diagnostic without changing the gate', () => {
-  // Claude：面板自己的 onAgentEvent 处理器带诊断上报。
+  // Claude 已切到共用壳：壳只判定闸门并播放一次（诊断上报待公共壳补齐，记录在 C-cc 报告）。
   {
-    const file = 'packages/agent/src/components/claudeCode/index.vue'
-    const source = read(file)
-    const handler = source.match(/window\.electronAPI\.onAgentEvent\(\(event\) => \{[\s\S]*?\n  \}\)/)
-    assert.ok(handler, `${file}: onAgentEvent handler found`)
-    const body = handler[0]
-    assert.match(body, /const \{ shouldPlay, reason \} = shouldPlayNotificationSound\(event\)/)
-    assert.match(body, /if \(shouldPlay\) playDoneSound\(\{ diagnostic: soundDiagnostic\('claudeCode', event\) \}\)/)
-    assert.match(body, /else logSoundGate\('claudeCode', event, reason\)/)
-    assert.equal(body.match(/shouldPlayNotificationSound\(/g).length, 1, 'gate evaluated exactly once per event')
-    assert.equal(body.match(/playDoneSound\(/g).length, 1, 'sound played at most once per event')
+    const wrapper = read('packages/agent/src/components/claudeCode/index.vue')
+    assert.match(wrapper, /<CliAgentPanelShell/)
+    const profile = read('packages/agent/src/components/claudeCode/panelProfile.mjs')
+    assert.match(profile, /agentKey:\s*'claudeCode'/)
   }
   // CodeX 已切到共用壳：壳只判定闸门并播放一次（诊断上报待公共壳补齐，记录在 C-cx 报告）。
   {

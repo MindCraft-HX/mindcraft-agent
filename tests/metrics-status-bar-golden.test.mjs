@@ -259,11 +259,25 @@ test('三个面板的回合起始都只继承上下文：上一回合的用量�
 
 test('回放台切的是面板里的原文：三处 onMetricsUpdate 与查询结果的合并都还能切出来', () => {
   // 切片靠锚点：面板改动挪动了这些函数，回放台要跟着改——这里把锚点失配变成一条明确的失败。
-  const claude = readPanelSource(PROVIDERS.claude.panel)
-  assert.ok(claude.includes('function onMetricsUpdate(data) {'))
-  assert.ok(claude.includes('...buildNewClaudeTurnMetrics(tab),'))
-  assert.ok(claude.includes('if (!result.model) result.model = getClaudeTabModel(tab)'))
-  assert.ok(claude.includes('if (!result.model) result.model = getClaudeTabModel(chat)'))
+  // Claude 已切到共用壳：onMetricsUpdate / 回合起始都来自壳，adapter 由 profile 声明；
+  // 查询结果由 claudePanelRuntime.refreshMetricsForChat 主动拉取后喂给壳的 metricsCallback。
+  const claudeWrapper = readPanelSource('packages/agent/src/components/claudeCode/index.vue')
+  assert.ok(claudeWrapper.includes('<CliAgentPanelShell'))
+  const claudeShell = readPanelSource(PROVIDERS.claude.panel)
+  assert.ok(claudeShell.includes('function onMetricsUpdate(data) {'))
+  assert.ok(claudeShell.includes('runtime.markTurnAccepted(tab, {'))
+  assert.ok(claudeShell.includes('const { increment: metricsPayload, thinking: metricsThinking } = profile.metrics.adapter.project(data)'))
+  const claudeProfile = fs.readFileSync(
+    path.join(ROOT, 'packages/agent/src/components/claudeCode/panelProfile.mjs'),
+    'utf8',
+  )
+  assert.match(claudeProfile, /adapter:\s*claudeShellMetricsAdapter/)
+  const claudeRuntime = fs.readFileSync(
+    path.join(ROOT, 'packages/agent/src/components/claudeCode/utils/claudePanelRuntime.mjs'),
+    'utf8',
+  )
+  assert.ok(claudeRuntime.includes('claudeAgentQueryMetrics'))
+  assert.ok(claudeRuntime.includes('claudeRuntime.metricsCallback?.({'))
   // CodeX 已切到共用壳：onMetricsUpdate / 回合起始都来自壳，adapter 由 profile 声明；
   // 查询结果由 codexPanelRuntime.refreshMetricsForChat 主动拉取后喂给壳的 metricsCallback。
   const codexShell = readPanelSource(PROVIDERS.codex.panel)

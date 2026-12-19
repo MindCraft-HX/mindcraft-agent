@@ -2,7 +2,7 @@ const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
 
-const sourcePath = path.join(__dirname, '..', 'packages', 'agent', 'src', 'components', 'claudeCode', 'index.vue')
+const sourcePath = path.join(__dirname, '..', 'packages', 'agent', 'src', 'components', 'claudeCode', 'utils', 'claudeHistoryMessages.mjs')
 const source = fs.readFileSync(sourcePath, 'utf8')
 
 assert.match(

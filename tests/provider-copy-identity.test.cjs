@@ -7,18 +7,25 @@ const path = require('node:path')
 
 const repoRoot = path.resolve(__dirname, '..')
 
-test('Claude APISetting copies providers as new repository rows', () => {
+test('Claude APISetting uses the shared channel list whose copy rows are new repository rows', () => {
   const source = fs.readFileSync(
     path.join(repoRoot, 'packages/agent/src/components/claudeCode/components/APISetting.vue'),
     'utf8',
   )
-  const start = source.indexOf('async function copyProvider(i)')
-  const end = source.indexOf('\n}', start)
-  const body = source.slice(start, end)
-
-  assert.match(body, /const copy = JSON\.parse\(JSON\.stringify\(src\)\)/)
-  assert.match(body, /delete copy\.id/)
-  assert.ok(body.indexOf('delete copy.id') < body.indexOf('persistProviders()'))
+  assert.match(source, /<ProviderChannelsSettings/)
+  assert.match(source, /:adapter="claudeChannelAdapter"/)
+  const shared = fs.readFileSync(
+    path.join(repoRoot, 'packages/agent/src/components/agentCommon/components/ProviderChannelsSettings.vue'),
+    'utf8',
+  )
+  const listModel = fs.readFileSync(
+    path.join(repoRoot, 'packages/agent/src/components/agentCommon/utils/channelListModel.mjs'),
+    'utf8',
+  )
+  assert.match(shared, /buildCopyRow\(cleanProvider\(source\), index/)
+  assert.match(listModel, /const copy = JSON\.parse\(JSON\.stringify\(source \|\| \{\}\)\)/)
+  assert.match(listModel, /delete copy\.id/)
+  assert.ok(listModel.indexOf('delete copy.id') < listModel.indexOf('copy.copyFromId = source.id'))
 })
 
 test('CodeX APISetting uses the shared channel list whose copy rows are new repository rows', () => {

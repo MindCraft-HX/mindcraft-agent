@@ -48,11 +48,11 @@ test('Claude slash effort changes accept max without writing provider defaults',
 
 test('Claude settings, selectors and runtime expose the five SDK effort levels', () => {
   for (const relative of [
-    'packages/agent/src/components/claudeCode/components/APISetting.vue',
+    'packages/agent/src/components/claudeCode/panelProfile.mjs',
     'packages/agent/src/components/claudeCode/components/ProviderForm.vue',
     'packages/agent/src/components/claudeCode/components/SelectModel.vue',
     'packages/agent/src/components/claudeCode/components/SlashPopup.vue',
-    'packages/agent/src/components/claudeCode/index.vue',
+    'packages/agent/src/components/claudeCode/components/ClaudeChannelFields.vue',
     'packages/agent/electron/claudeAgent.js',
   ]) {
     assert.match(read(relative), /'max'|value="max"/, relative)

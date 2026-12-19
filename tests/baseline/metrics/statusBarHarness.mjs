@@ -28,6 +28,7 @@ import { sanitizePersistedMetrics } from '../../../packages/agent/src/components
 import { attachTurnTokensToLastRenderableMessage, hasMeaningfulTurnTokens } from '../../../packages/agent/src/components/agentCommon/utils/turnTokensAttachment.mjs'
 import { areClaudeMetricsEquivalent } from '../../../packages/agent/src/components/claudeCode/utils/claudeMetricsMerge.mjs'
 import { claudeMetricsAdapter } from '../../../packages/agent/src/components/claudeCode/utils/claudeMetricsAdapter.mjs'
+import { claudePanelProfile } from '../../../packages/agent/src/components/claudeCode/panelProfile.mjs'
 import { applyClaudeMetrics, markClaudeDone, markClaudeStreamActivity, markClaudeTurnStarting } from '../../../packages/agent/src/components/claudeCode/utils/claudeRuntimeState.mjs'
 import { areCodexMetricsEquivalent, mergeCodexMetrics } from '../../../packages/agent/src/components/codeX/utils/codexMetricsMerge.mjs'
 import { codexMetricsAdapter } from '../../../packages/agent/src/components/codeX/utils/codexMetricsAdapter.mjs'
@@ -50,10 +51,11 @@ export const USAGE_API_KEYS = Object.freeze(['usageApiSessionPct', 'usageApiWeek
 export const PROVIDERS = Object.freeze({
   claude: {
     id: 'claude',
-    panel: `${COMPONENTS}/claudeCode/index.vue`,
+    panel: `${COMPONENTS}/agentCommon/components/CliAgentPanelShell.vue`,
     // 流组合层：sdk-result 定稿的快照（主进程写进 msg._turnTokens）在这里挂上页脚。
     stream: `${COMPONENTS}/claudeCode/composables/useClaudeAgentStream.js`,
     adapter: claudeMetricsAdapter,
+    profile: claudePanelProfile,
   },
   codex: {
     id: 'codex',
@@ -253,49 +255,37 @@ function withMessages(panel) {
 }
 
 function createClaudePanel(rev) {
+  // Claude 已切到共用壳：onMetricsUpdate / 回合起始来自壳，adapter 由 profile 声明（投影/等效判定同原 cluster）。
+  // 查询结果由 claudePanelRuntime.refreshMetricsForChat 经 metricsCallback 喂给壳的 onMetricsUpdate（带 sessionId）。
   const source = readPanelSource(PROVIDERS.claude.panel, rev)
+  const profile = PROVIDERS.claude.profile
   const tab = { id: 'chat-1', sessionId: '', model: '', thinking: false, metrics: undefined }
-  const controller = sliceController(source, { areClaudeMetricsEquivalent, markClaudeStreamActivity })
+  const controller = sliceController(source, { mergeAgentMetrics, areAgentMetricsEquivalent, profile })
+  const syncFooter = compileDefinition(
+    ['hasMeaningfulTurnTokens', 'attachTurnTokensToLastRenderableMessage', 'nextMsgId', 'profile'],
+    sliceFunctionDef(source, 'function syncFooterTurnTokens('),
+    'syncFooterTurnTokens',
+  )
+  const syncFooterDeps = { hasMeaningfulTurnTokens, attachTurnTokensToLastRenderableMessage, nextMsgId, profile }
   const onMetricsUpdate = sliceOnMetricsUpdate(source)({
-    _refreshingMetrics: false,
-    activeTab: { value: tab },
-    findClaudeTabBySessionId: sessionId => (sessionId && sessionId === tab.sessionId ? tab : null),
+    projects: { value: [{ chats: [tab] }] },
     applyMetricsToTab: controller.applyMetricsToTab,
-    applyClaudeMetrics,
+    profile,
+    runtime: profile.runtime,
+    syncFooterTurnTokens: (target, metrics, options) => syncFooter(syncFooterDeps)(target, metrics, options),
     activeChatId: { value: tab.id },
+    syncMetricsTimerForActiveTabRecord: noop,
     syncActiveMetricsFromTab: noop,
-    getClaudeTabModel,
-    syncMetricsTimerForClaudeTab: noop,
-    claudeMetricsAdapter,
   })()
-
-  // 回合起始（sendMessage）：tab.metrics 换成清零后的新对象，随后 markClaudeTurnStarting。
-  const resetAnchor = source.indexOf('...buildNewClaudeTurnMetrics(tab),')
-  assert.ok(resetAnchor >= 0, '源码切片：找不到 ...buildNewClaudeTurnMetrics(tab),')
-  const resetStart = source.lastIndexOf('tab.metrics = {', resetAnchor)
-  const turnStartReset = compile(
-    ['buildNewClaudeTurnMetrics', 'getClaudeTabModel'],
-    source.slice(resetStart, matchBlock(source, source.indexOf('{', resetStart)) + 1),
+  const turnAccepted = compile(
+    ['runtime', 'buildNewTurnMetrics', 'defaultModel'],
+    sliceCall(source, 'runtime.markTurnAccepted('),
     { params: ['tab'] },
   )
-
-  // 查询结果的合并有两处（互动路径用 tab，await 路径用 chat）：原文各切一份。
-  const queryMerge = variable => {
-    const head = `if (!result.model) result.model = getClaudeTabModel(${variable})`
-    const start = source.indexOf(head)
-    assert.ok(start >= 0, `源码切片：找不到 ${head}`)
-    const tailIndex = source.indexOf(`${variable}.metrics = `, start)
-    assert.ok(tailIndex >= 0, `源码切片：找不到 ${variable}.metrics = `)
-    const end = matchBlock(source, source.indexOf('{', tailIndex))
-    return compile(['getClaudeTabModel', 'claudeMetricsAdapter'], source.slice(start, end + 1), { params: ['result', variable] })
-  }
-  const queryMergeTab = queryMerge('tab')
-  const queryMergeChat = queryMerge('chat')
-  const queryDeps = { getClaudeTabModel, claudeMetricsAdapter }
+  const turnAcceptedDeps = { runtime: profile.runtime, buildNewTurnMetrics, defaultModel: { value: '' } }
 
   // 流的 result 分支里那一次挂载（useClaudeAgentStream.js）：主进程已把 sdk-result 定稿的快照写进 msg._turnTokens；
   // 终值来源（adapter 的 'given'）与六字段的取法在流源码里，这里按同样的两步调用它。
-  // 第三个参数 msg 给改动前的原文用（那版是 `{ ...msg._turnTokens }`）；接线后的原文取 turnTokens 参数。
   const attachResult = compile(
     ['attachTurnTokensToLastRenderableMessage', 'nextMsgId', 'onNewMessage'],
     sliceCall(readPanelSource(PROVIDERS.claude.stream, rev), 'attachTurnTokensToLastRenderableMessage('),
@@ -303,22 +293,21 @@ function createClaudePanel(rev) {
   )
   const attachResultDeps = { attachTurnTokensToLastRenderableMessage, nextMsgId, onNewMessage: noop }
 
-  const view = () => buildStatusBarMetricsView(tab, { model: getClaudeTabModel(tab), compacting: Boolean(tab._compacting) })
+  const view = () => buildStatusBarMetricsView(tab, { model: tab.model || tab.metrics?.model || '' })
   return {
     tab,
     bind(sessionId) { if (!tab.sessionId) tab.sessionId = sessionId },
     restore(metrics, model) { tab.metrics = metrics ? { ...metrics } : undefined; tab.model = model || ''; tab.thinking = false },
     turnStart() {
-      turnStartReset({ buildNewClaudeTurnMetrics: buildNewTurnMetrics, getClaudeTabModel })(tab)
-      markClaudeTurnStarting(tab, 0)
+      profile.runtime.markTurnStarting(tab, 0)
+      turnAccepted(turnAcceptedDeps)(tab)
       return view()
     },
     push: data => onMetricsUpdate(data),
     done() { markClaudeDone(tab, {}) },
-    // 回合结束后的重试用 await 路径（chat），重开后的切会话用互动路径（tab）。
-    query(result, { path = 'await' }) {
-      const merge = path === 'interaction' ? queryMergeTab : queryMergeChat
-      merge(queryDeps)(result, tab)
+    // 查询结果：runtime 把结果补上 sessionId/thinking 后交给壳的 onMetricsUpdate。
+    query(result) {
+      onMetricsUpdate({ ...result, sessionId: tab.sessionId, thinking: Boolean(tab.thinking) })
     },
     // 流的 result 消息：主进程写进 msg._turnTokens 的定稿快照经 Claude 的 adapter 取六字段，再走流的原文挂上。
     resultMessage(turnTokens) {

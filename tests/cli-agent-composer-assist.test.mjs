@@ -587,7 +587,11 @@ test('shared `@` insertion is identical to Claude Code and Codex: a file referen
   assert.match(sharedAssistSource, /function applyMention\(item\) \{[\s\S]*?applyMentionAtCaret\(/)
   const codexWrapper = read('packages/agent/src/components/codeX/index.vue')
   assert.match(codexWrapper, /<CliAgentPanelShell/)
-  const panels = [['packages/agent/src/components/claudeCode/index.vue', panelApplyMention('packages/agent/src/components/claudeCode/index.vue')]]
+  // Claude Code 也已切到共用壳：wrapper 只渲染 CliAgentPanelShell，@ 插入由壳统一走 applyMentionAtCaret。
+  const claudeWrapper = read('packages/agent/src/components/claudeCode/index.vue')
+  assert.match(claudeWrapper, /<CliAgentPanelShell/)
+  assert.doesNotMatch(claudeWrapper, /function applyMention\(/)
+  const panels = []
   const cases = [
     ['@not', 4, 'notes/probe-word.txt'],
     ['看 @not 这个文件', 6, 'notes/probe-word.txt'],

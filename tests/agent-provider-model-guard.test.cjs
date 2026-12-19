@@ -260,9 +260,9 @@ test('codexAgent: handleCodexAgentQuery resolves the model through the guard wit
 
 test('provider activation keeps only the active chat and unsent drafts in sync (stale history is left for the guard)', () => {
   // 既有设计（4a0e21c / 634bc76）不变：切 provider 不改写历史会话，由上面的校验兜底。
-  const claudeSource = read('packages', 'agent', 'src', 'components', 'claudeCode', 'index.vue')
-  assert.match(claudeSource, /if \(!shouldApplyClaudeProviderDefaultsToChat\(chat, activeId\)\) continue/)
-  // CodeX 已切到共用壳：激活后对未锁定的会话按 applyCliAgentDefaultSelections 同步默认模型/档位
+  // Claude Code 也已切到共用壳：激活后由壳对未锁定的会话按 applyCliAgentDefaultSelections 同步默认模型/档位。
+  const claudeWrapper = read('packages', 'agent', 'src', 'components', 'claudeCode', 'index.vue')
+  assert.match(claudeWrapper, /<CliAgentPanelShell/)
   const shellSource = read('packages', 'agent', 'src', 'components', 'agentCommon', 'components', 'CliAgentPanelShell.vue')
   const handlerStart = shellSource.indexOf('async function handleProviderActivated()')
   const handlerEnd = shellSource.indexOf('\nfunction onMindCraftProviderActivated', handlerStart)
@@ -277,7 +277,7 @@ test('the model remap notice is gone: silent alignment on both panels, no locale
     assert.equal(JSON.parse(read('src', 'locales', `${locale}.json`)).agent.modelRemappedToProvider, undefined)
   }
   for (const [source, name] of [
-    [read('packages', 'agent', 'src', 'components', 'claudeCode', 'index.vue'), 'alignChatModelToActiveProvider'],
+    [read('packages', 'agent', 'src', 'components', 'claudeCode', 'utils', 'claudePanelRuntime.mjs'), 'alignChatModelToActiveProvider'],
     [read('packages', 'agent', 'src', 'components', 'codeX', 'utils', 'codexPanelRuntime.mjs'), 'alignCodexTabModelToActiveProvider'],
   ]) {
     const body = extractAsyncFunction(source, name)
@@ -331,10 +331,13 @@ const normalizeClaudeModelTier = value => {
   return ['haiku', 'sonnet', 'opus', 'fable'].includes(tier) ? tier : ''
 }
 
-const claudeSource = read('packages', 'agent', 'src', 'components', 'claudeCode', 'index.vue')
+const claudeSource = read('packages', 'agent', 'src', 'components', 'claudeCode', 'utils', 'claudePanelRuntime.mjs')
+const claudeAdaptersSource = read('packages', 'agent', 'src', 'components', 'claudeCode', 'shellAdapters.mjs')
 
 function createClaudeHarness(chat, apiImpls) {
   const hub = createHub()
+  const activeTab = { value: chat }
+  const projects = { value: [{ id: 'p1', cwd: 'D:/proj', chats: [chat] }] }
   const deps = {
     window: { electronAPI: recordedApi(hub, {
       claudeGetTierModels: async () => GLM.tierModels,
@@ -344,12 +347,14 @@ function createClaudeHarness(chat, apiImpls) {
     }) },
     resolveClaudeSessionModel: guard.resolveClaudeSessionModel,
     normalizeClaudeModelTier,
-    activeTab: { value: chat },
-    metricsData: { value: { model: 'stale-display' } },
-    slashModelName: { value: '' },
-    projects: { value: [{ id: 'p1', cwd: 'D:/proj', chats: [chat] }] },
+    getActiveTab: () => activeTab.value,
+    findProjectForChat: target => projects.value.find(p => p.chats.includes(target)) || null,
+    activeTab,
+    projects,
     persistClaudeTabMeta: hub.spy('persistClaudeTabMeta'),
-    saveHistory: hub.spy('saveHistory'),
+    claudeModelState: { model: 'stale-display', effort: 'medium', tier: 'sonnet' },
+    claudeRuntime: { lastAlignedModel: '' },
+    saveHistoryNow: hub.spy('saveHistory'),
   }
   const align = loadExtracted(extractAsyncFunction(claudeSource, 'alignChatModelToActiveProvider'), deps)
   return { align, hub, deps }
@@ -367,12 +372,9 @@ const claudeChat = (overrides = {}) => ({
 })
 
 test('claudeCode: activating a chat is wired to the alignment (same activation hook as metrics refresh)', () => {
-  assert.match(claudeSource, /import \{ resolveClaudeSessionModel \} from '\.\.\/\.\.\/\.\.\/shared\/providerModelGuard\.mjs'/)
-  const watchStart = claudeSource.indexOf('watch(activeChatId, (id, oldId) => {')
-  assert.ok(watchStart >= 0, 'activeChatId watch not found')
-  const watchBlock = claudeSource.slice(watchStart, claudeSource.indexOf('}, { immediate: true })', watchStart))
-  assert.match(watchBlock, /refreshMetricsForChat\(chat, 'switch-chat'\)/)
-  assert.match(watchBlock, /if \(chat\) void alignChatModelToActiveProvider\(chat\)/)
+  assert.match(claudeSource, /import \{ resolveClaudeSessionModel \} from '\.\.\/\.\.\/\.\.\/\.\.\/shared\/providerModelGuard\.mjs'/)
+  assert.match(claudeAdaptersSource, /refreshMetricsForChat\(tab, 'switch-chat'\)/)
+  assert.match(claudeAdaptersSource, /void alignChatModelToActiveProvider\(tab\)/)
 })
 
 test('claudeCode: a stale model is silently aligned to the provider default tier and persisted once', async () => {
@@ -385,8 +387,8 @@ test('claudeCode: a stale model is silently aligned to the provider default tier
   assert.equal(chat.modelTier, 'sonnet')
   assert.deepEqual(hub.names(), ['claudeGetTierModels', 'claudeGetSelectedTier', 'claudeGetModel', 'persistClaudeTabMeta', 'saveHistory'])
   assert.equal(hub.calls.find(c => c[0] === 'persistClaudeTabMeta')[1], chat, 'meta is written back for the chat')
-  assert.equal(deps.metricsData.value.model, 'GLM-5.3')
-  assert.equal(deps.slashModelName.value, 'GLM-5.3')
+  assert.equal(deps.claudeModelState.model, 'GLM-5.3')
+  assert.equal(deps.claudeRuntime.lastAlignedModel, 'GLM-5.3')
   assert.deepEqual(chat.messages, [], 'alignment is silent: no system message is appended')
 
   // 再次激活：模型已属于当前 provider，不再改写
@@ -427,7 +429,7 @@ test('claudeCode: drafts, empty models and models already owned by the provider 
   assert.equal(fresh.modelTier, 'sonnet', 'a model still owned by the provider keeps its session tier')
   assert.deepEqual(fresh.messages, [])
   assert.deepEqual(freshRun.hub.names(), ['claudeGetTierModels', 'claudeGetSelectedTier', 'claudeGetModel'])
-  assert.equal(freshRun.deps.metricsData.value.model, 'stale-display')
+  assert.equal(freshRun.deps.claudeModelState.model, 'stale-display')
 })
 
 test('claudeCode: nothing is touched while the chat is running', async () => {

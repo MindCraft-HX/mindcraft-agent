@@ -1,9 +1,9 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('fs')
-const path = require('path')
+const fs = require('node:fs')
+const path = require('node:path')
 
-const filePath = path.join(__dirname, '..', 'packages', 'agent', 'src', 'components', 'claudeCode', 'index.vue')
+const filePath = path.join(__dirname, '..', 'packages', 'agent', 'src', 'components', 'claudeCode', 'shellAdapters.mjs')
 const source = fs.readFileSync(filePath, 'utf8')
 
 test('claude history restore imports ensureTaskState when makeRestoredChat uses it', () => {
