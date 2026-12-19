@@ -255,6 +255,9 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
         setExecutablePath: 'antigravitySetExecutablePath',
         browseExecutable: 'antigravityBrowseExecutable',
         installCli: 'antigravityInstallCli',
+        // 安装是下载一个 310 MiB 的文件：主进程报进度（已下载 / 总字节），可以中途取消。
+        installProgress: 'onAntigravityInstallProgress',
+        cancelInstall: 'antigravityCancelInstall',
         checkLatestVersion: 'antigravityCheckLatestVersion',
         openExternal: 'openExternalWindow',
       },
@@ -268,6 +271,16 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
         updatedTo: 'settings.antigravityUpdatedTo',
         updateCompleteRefresh: 'settings.antigravityUpdateCompleteRefresh',
         installFirst: 'agent.antigravityInstallFirst',
+        // 安装失败的 reason（主进程 installFailureReason 的分类）→ 一句话文案。
+        // 没登记的 reason 界面保留原始 message。
+        installErrors: {
+          firstByteTimeout: 'settings.antigravityInstallFirstByteTimeout',
+          idleTimeout: 'settings.antigravityInstallIdleTimeout',
+          tooLarge: 'settings.antigravityInstallTooLarge',
+          httpStatus: 'settings.antigravityInstallHttpStatus',
+          checksumMismatch: 'settings.antigravityInstallChecksumMismatch',
+          connectionReset: 'settings.antigravityInstallConnectionReset',
+        },
       },
     },
   },

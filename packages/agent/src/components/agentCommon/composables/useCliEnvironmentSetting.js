@@ -1,4 +1,12 @@
-import { computed, ref } from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, ref } from 'vue'
+
+const MiB = 1024 * 1024
+
+/** 字节数写成 MiB：10 MiB 以内保留一位小数，其余取整（“已下载 0.5 MiB”“已下载 140 / 310 MiB”）。 */
+function formatMiB(bytes) {
+  const value = Math.max(0, Number(bytes) || 0) / MiB
+  return value < 10 ? value.toFixed(1) : String(Math.round(value))
+}
 
 /** Shared behavior for CliEnvironmentSetting; IPC and copy stay declarative. */
 export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
@@ -12,12 +20,60 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
   const customExePath = ref('')
   const envInitialized = ref(false)
   const cli = computed(() => envStatus.value?.[profile.resultKey] || null)
+  // 安装进度（字节），total 在服务端没有声明 Content-Length 时是 null。
+  // 只有 profile 声明了 ipc.installProgress 的 Provider 才有：它的安装是下载一个文件，主进程报得出字节数。
+  // 走 npm 的安装在主进程里没有字节数可报，不声明，按钮照旧只显示“安装中…”。
+  const installProgress = ref(null)
+  // 最近一次安装失败的一句话（带“安装失败：”/“更新失败：”前缀），留在环境区直到下一次安装。
+  // 提示气泡几秒就没了，而一次下载可能等了十几分钟：回到设置页时还要看得到它失败过、为什么失败。
+  const installError = ref('')
+  const cancelRequested = ref(false)
+  const reportsInstallProgress = Boolean(profile.ipc.installProgress)
+  const canCancelInstall = Boolean(profile.ipc.cancelInstall)
+  // 本实例发起、IPC 还没返回的那一次安装。它的“安装中”由本实例自己收尾，进度事件只负责更新数字。
+  let localInstall = false
+  let stopInstallProgress = null
 
   function extractVersion(raw) {
     if (!raw) return ''
     const parts = String(raw).trim().split(/\s+/)
     const token = parts.find(part => /^v?\d/.test(part)) || parts[0] || ''
     return token.replace(/^v/, '').trim()
+  }
+
+  /**
+   * 进度事件在所有窗口广播，所以有两种来源：本实例发起的安装，以及别处（另一个设置实例）正在进行的安装。
+   * 后者靠这里的 download 事件和环境检测里的 installing 字段得知——关掉设置页再打开、或者换个标签页回来，
+   * 仍然能看到进度并取消，而不是只看到“正在安装中，请稍后重试”。
+   */
+  function onInstallProgress(event) {
+    if (event?.phase === 'end') {
+      installProgress.value = null
+      cancelRequested.value = false
+      if (event.outcome !== 'failed') installError.value = ''
+      if (!localInstall) {
+        envInstalling.value = false
+        // 旁观的那一个实例拿不到 IPC 的返回值，失败原因随结束事件一起带来。
+        if (event.outcome === 'failed') {
+          installError.value = t('settings.installFailed') + installFailureText(event, 'system.installFail')
+        }
+        // 装成功后 CLI 的版本变了：自己重测一次，把版本徽标换掉。
+        if (event.outcome === 'success' && envInitialized.value) void checkEnvironment(true)
+      }
+      return
+    }
+    if (event?.phase !== 'download') return
+    installProgress.value = {
+      received: Math.max(0, Number(event.received) || 0),
+      total: Number(event.total) > 0 ? Number(event.total) : null,
+    }
+    envInstalling.value = true
+    installError.value = ''
+  }
+
+  /** 订阅进度；profile 没声明（或桥不存在）时返回 null。返回值是解绑函数。 */
+  function listenInstallProgress() {
+    return invoke('installProgress', onInstallProgress) || null
   }
 
   async function checkEnvironment(force = false) {
@@ -27,6 +83,13 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
       const result = await invoke('checkEnvironment', force === true)
       envStatus.value = result || null
       customExePath.value = cli.value?.path || await invoke('getExecutablePath') || ''
+      if (reportsInstallProgress) {
+        // 与主进程对一次“是否有安装正在进行”，并重新订阅进度：
+        // 面板卸载时会整频道清空监听器，这一步把它补回来。
+        envInstalling.value = localInstall || result?.installing === true
+        stopInstallProgress?.()
+        stopInstallProgress = listenInstallProgress()
+      }
     } catch (_) {
       envStatus.value = {
         node: { installed: false, version: null, compatible: false },
@@ -63,10 +126,62 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
     }
   }
 
-  async function installCli() {
+  /** 发起安装并维持“安装中”状态；成功、失败、取消、IPC 本身抛错都在这里收尾。 */
+  async function runInstall() {
+    let observing = false
+    localInstall = true
     envInstalling.value = true
+    installProgress.value = null
+    installError.value = ''
     try {
       const result = await invoke('installCli')
+      // 别处已经在安装、这个实例还不知道：留在“安装中”，等进度事件把数字补上。
+      observing = Boolean(reportsInstallProgress && result?.inProgress)
+      return result
+    } finally {
+      localInstall = false
+      if (!observing) {
+        envInstalling.value = false
+        installProgress.value = null
+        cancelRequested.value = false
+      }
+    }
+  }
+
+  /** 失败提示的文字：认得的原因（profile.i18n.installErrors 里登记过）给一句话文案；
+   *  其余保留主进程的原始 message，便于排障。 */
+  function installFailureText(result, fallback) {
+    const key = result?.reason ? profile.i18n.installErrors?.[result.reason] : ''
+    if (key) return t(key, { message: result.message || '' })
+    return result?.message || t(fallback)
+  }
+
+  /** 弹提示，并把同一句话留在环境区（installError），直到下一次安装。 */
+  function reportInstallFailure(prefixKey, detail, fallback) {
+    installError.value = t(prefixKey) + installFailureText(detail, fallback)
+    message.error(installError.value)
+  }
+
+  async function cancelInstall() {
+    if (!canCancelInstall || !envInstalling.value || cancelRequested.value) return
+    cancelRequested.value = true
+    try {
+      const result = await invoke('cancelInstall')
+      // 主进程说没有进行中的安装：这里看到的“安装中”已经过期，直接收起。
+      if (result && result.ok === false && !localInstall) {
+        envInstalling.value = false
+        installProgress.value = null
+      }
+    } catch (_) {
+      // 取消本身发不出去时不动界面：安装结果回来（或结束事件到达）时自然会收起。
+    } finally {
+      cancelRequested.value = false
+    }
+  }
+
+  async function installCli() {
+    try {
+      const result = await runInstall()
       if (result?.success) {
         await checkEnvironment(true)
         const installed = applyInstallResult(result)
@@ -77,13 +192,15 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
         } else {
           message.success(t(profile.i18n.installSuccessRefresh))
         }
+      } else if (result?.cancelled) {
+        message.info(t('settings.installCancelled'))
+      } else if (result?.inProgress && reportsInstallProgress) {
+        // 别处正在安装：界面已经切到“安装中”，这里不再提示失败。
       } else {
-        message.error(result?.message || t('system.installFail'))
+        reportInstallFailure('settings.installFailed', result, 'system.installFail')
       }
     } catch (error) {
-      message.error(t('settings.installFailed') + (error?.message || error))
-    } finally {
-      envInstalling.value = false
+      reportInstallFailure('settings.installFailed', { message: error?.message || String(error) }, 'system.installFail')
     }
   }
 
@@ -116,23 +233,23 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
         cancelText: t('settings.later'),
       })
       if (!confirmed) return
-      envInstalling.value = true
-      try {
-        const installResult = await invoke('installCli')
-        if (!installResult?.success) {
-          message.error(t('settings.updateFailed') + (installResult?.message || t('system.unknownError')))
-          return
-        }
-        await checkEnvironment(true)
-        const installed = applyInstallResult(installResult)
-        envUpdateAvailable.value = false
-        envLatestVersion.value = ''
-        message.success(installed.version
-          ? t(profile.i18n.updatedTo, { version: extractVersion(installed.version) })
-          : t(profile.i18n.updateCompleteRefresh))
-      } finally {
-        envInstalling.value = false
+      const installResult = await runInstall()
+      if (installResult?.cancelled) {
+        message.info(t('settings.installCancelled'))
+        return
       }
+      if (installResult?.inProgress && reportsInstallProgress) return
+      if (!installResult?.success) {
+        reportInstallFailure('settings.updateFailed', installResult, 'system.unknownError')
+        return
+      }
+      await checkEnvironment(true)
+      const installed = applyInstallResult(installResult)
+      envUpdateAvailable.value = false
+      envLatestVersion.value = ''
+      message.success(installed.version
+        ? t(profile.i18n.updatedTo, { version: extractVersion(installed.version) })
+        : t(profile.i18n.updateCompleteRefresh))
     } catch (error) {
       message.error(t('settings.checkUpdateFailed') + (error?.message || error))
     } finally {
@@ -144,6 +261,32 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
     invoke('openExternal', 'https://nodejs.org')
   }
 
+  // 安装可能在这个实例挂载之前就开始了（别处发起），所以一创建就订阅，而不是等到点“安装”。
+  if (reportsInstallProgress) {
+    stopInstallProgress = listenInstallProgress()
+    if (getCurrentInstance()) onBeforeUnmount(() => stopInstallProgress?.())
+  }
+
+  const installPercent = computed(() => {
+    const progress = installProgress.value
+    if (!progress || !(progress.total > 0)) return null
+    return Math.min(100, Math.floor((progress.received / progress.total) * 100))
+  })
+  const installingLabel = computed(() => {
+    if (!envInstalling.value) return ''
+    return installPercent.value === null
+      ? t('settings.installing')
+      : t('settings.installingPercent', { percent: installPercent.value })
+  })
+  const installProgressLabel = computed(() => {
+    const progress = installProgress.value
+    if (!envInstalling.value || !progress) return ''
+    const received = formatMiB(progress.received)
+    return progress.total
+      ? t('settings.installProgress', { received, total: formatMiB(progress.total) })
+      : t('settings.installProgressUnknownTotal', { received })
+  })
+
   return {
     cli,
     customExePath,
@@ -153,7 +296,15 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
     envLatestVersion,
     envStatus,
     envUpdateAvailable,
+    installError,
+    installPercent,
+    installProgress,
+    installProgressLabel,
+    installingLabel,
+    canCancelInstall,
+    cancelRequested,
     browseExecutable,
+    cancelInstall,
     checkEnvironment,
     checkForUpdate,
     extractVersion,
