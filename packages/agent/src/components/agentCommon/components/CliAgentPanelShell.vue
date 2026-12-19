@@ -2182,16 +2182,13 @@ const {
   areMetricsEquivalent: profile.metrics.adapter.areEquivalent,
 })
 
-function syncFooterTurnTokens(tab, metrics, { replace = false } = {}) {
-  if (!tab || !hasMeaningfulTurnTokens(metrics)) return false
-  return attachTurnTokensToLastRenderableMessage(tab.messages || [], {
-    inputTokens: metrics.inputTokens,
-    outputTokens: metrics.outputTokens,
-    cacheReadTokens: metrics.cacheReadTokens,
-    cacheCreationTokens: metrics.cacheCreationTokens,
-    durationMs: metrics.durationMs,
-    costUsd: metrics.costUsd || 0,
-  }, {
+// 页脚（阶段 3，K.3.2）：终值来源由这一家的 adapter 声明（profile.metrics.adapter），共用壳自己不知道是哪一家。
+// 一份终值载荷 → pickTurnTokens 按来源判定取六个字段（不是终值来源时 null）。
+function syncFooterTurnTokens(tab, payload, { replace = false } = {}) {
+  if (!tab) return false
+  const turnTokens = profile.metrics.adapter.pickTurnTokens(payload)
+  if (!hasMeaningfulTurnTokens(turnTokens)) return false
+  return attachTurnTokensToLastRenderableMessage(tab.messages || [], turnTokens, {
     nextMsgId,
     replace,
   })
@@ -2214,15 +2211,20 @@ function onMetricsUpdate(data) {
   if (!tab) return
   // 载荷里没有的字段（thinking、上下文、时长……）不出现在增量里，保持 tab.metrics 的原值，不写成 0。
   const { increment: metricsPayload, thinking: metricsThinking } = profile.metrics.adapter.project(data)
-  const mergedMetrics = applyMetricsToTab(tab, metricsPayload)
+  applyMetricsToTab(tab, metricsPayload)
   // 这一轮实际用的型号记在 metrics 里。会话在输入框里选了型号时（_modelExplicit），选的那个留给下一次发送：
   // 运行中这一轮报上来的型号不能把它盖掉（ui-contract §3.2：会话运行中不重置显式模型选择）。
   if (data.model && !profile.getModelRuntime && !tab._modelExplicit) tab.model = data.model
   if (typeof metricsThinking === 'boolean') {
     runtime.applyMetrics(tab, { ...data, thinking: metricsThinking })
   }
-  if (!tab.thinking) {
-    syncFooterTurnTokens(tab, mergedMetrics, { replace: false })
+  // 页脚（阶段 3，K.3.2）：终值来源由这一家的 adapter 声明。终值 push 先于 turn.completed 到达，那时会话还在运行
+  // （tab.thinking 仍为 true），所以终值一到就挂到这一轮最后一条助手消息上，不再等回合结束——现状里 WorkBuddy、
+  // Antigravity 的页脚因此在真实应用里一直是空的（K.3.2 第 4 步修）。prompt_result 顶替已经挂上的页脚
+  // （K.7 第 4 条，final-override）；其余终值只在还没有页脚时挂，重复的终值样本不覆盖。
+  const footerRank = profile.metrics.adapter.finalRank(data)
+  if (footerRank) {
+    syncFooterTurnTokens(tab, data, { replace: footerRank === 'final-override' })
   }
   if (tab.id === activeChatId.value) {
     syncMetricsTimerForActiveTabRecord(tab)

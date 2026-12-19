@@ -209,17 +209,31 @@
         "phase": "turn-1",
         "lastSeq": 5,
         "lastEvent": "done",
-        "firstAttachedSeq": null,
-        "firstAttachedEvent": null,
-        "footer": null
+        "firstAttachedSeq": 2,
+        "firstAttachedEvent": "push",
+        "footer": {
+          "inputTokens": 14425,
+          "outputTokens": 1002,
+          "cacheReadTokens": 9460,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
       },
       {
         "phase": "turn-2",
         "lastSeq": 9,
         "lastEvent": "done",
-        "firstAttachedSeq": null,
-        "firstAttachedEvent": null,
-        "footer": null
+        "firstAttachedSeq": 7,
+        "firstAttachedEvent": "push",
+        "footer": {
+          "inputTokens": 12888,
+          "outputTokens": 38,
+          "cacheReadTokens": 0,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
       }
     ]
   }
