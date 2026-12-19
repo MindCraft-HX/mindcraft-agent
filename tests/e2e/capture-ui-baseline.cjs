@@ -219,23 +219,42 @@ const CHROMIUM_SWITCHES = [
   '--disable-features=CalculateNativeWinOcclusion',
 ]
 
+/**
+ * 从宿主环境里去掉凭据类变量再启动沙箱：开发机 / CI 可能带着 ANTHROPIC_AUTH_TOKEN、
+ * MINDCRAFT_API_KEY 等环境变量，主进程的鉴权状态读取会把这些当成“已配置”，
+ * 于是“未配置渠道”的基线状态被宿主环境污染（实测 Claude 的未配置提示与模型按钮因此对不上）。
+ * 只删凭据类键；值不会写进日志或清单，清单只记被删的键名。
+ */
+const CREDENTIAL_ENV = /(?:API_KEY|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN|SECRET_KEY|CLIENT_SECRET|PASSWORD)$|^(?:ANTHROPIC|OPENAI|GEMINI|GOOGLE|CLAUDE|CODEBUDDY|MINDCRAFT|DEEPSEEK|AZURE|MISTRAL|GROQ|XAI|OPENROUTER)_/i
+
+function sandboxEnv(extra) {
+  const env = { ...process.env }
+  const strippedEnv = []
+  for (const key of Object.keys(env)) {
+    if (!CREDENTIAL_ENV.test(key)) continue
+    delete env[key]
+    strippedEnv.push(key)
+  }
+  return { env: { ...env, ...extra }, strippedEnv: strippedEnv.sort() }
+}
+
 async function launch({ sandbox, binary }) {
   const packedBinary = binary ? path.resolve(binary) : ''
   const electron = packedBinary || path.join(ROOT, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron')
   if (!fs.existsSync(electron)) throw new Error(`Electron binary not found: ${electron}`)
   let stderr = ''
+  const { env, strippedEnv } = sandboxEnv({
+    MINDCRAFT_USER_DATA_DIR: sandbox.userData,
+    MINDCRAFT_E2E_TEST: 'ui-baseline',
+    MINDCRAFT_E2E_READY_FILE: sandbox.readyFile,
+    MINDCRAFT_E2E_NO_TRAY: '1',
+    MINDCRAFT_E2E_SELECT_DIRECTORY: sandbox.project,
+    HOME: sandbox.home,
+    USERPROFILE: sandbox.home,
+  })
   const child = spawn(electron, [...CHROMIUM_SWITCHES, ...(packedBinary ? [] : ['.'])], {
     cwd: packedBinary ? path.dirname(electron) : ROOT,
-    env: {
-      ...process.env,
-      MINDCRAFT_USER_DATA_DIR: sandbox.userData,
-      MINDCRAFT_E2E_TEST: 'ui-baseline',
-      MINDCRAFT_E2E_READY_FILE: sandbox.readyFile,
-      MINDCRAFT_E2E_NO_TRAY: '1',
-      MINDCRAFT_E2E_SELECT_DIRECTORY: sandbox.project,
-      HOME: sandbox.home,
-      USERPROFILE: sandbox.home,
-    },
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   child.stdout.on('data', () => {})
@@ -247,6 +266,7 @@ async function launch({ sandbox, binary }) {
   return {
     child,
     ready,
+    strippedEnv,
     page: createWebContentsProxy(ready.driverPort, 'win'),
     stderrTail: () => stderr.slice(-2000),
     async stop() {
@@ -300,14 +320,36 @@ function PANEL_FACTS() {
         active: el.classList.contains('active'),
       })),
     },
-    toolbar: { cwd: txt(q('.cc-toolbar .cwd-text')), buttons: qa('.cc-toolbar button').map(b => b.title) },
+    toolbar: { cwd: txt(q('.cc-toolbar .cwd-text')), placeholder: !!q('.cc-toolbar .cwd-text.placeholder'), buttons: qa('.cc-toolbar button').map(b => b.title) },
     composer: {
       textarea: ta ? { placeholder: ta.placeholder, disabled: ta.disabled, value: ta.value } : null,
       send: q('.send-btn') ? { disabled: q('.send-btn').disabled, title: q('.send-btn').title } : null,
       abortVisible: vis(q('.abort-btn')),
-      toolbarButtons: qa('.cc-input-area .toolbar-left .toolbar-btn, .cc-input-area .cb-toolbar-btn').map(b => ({ title: b.title, disabled: b.disabled })),
+      toolbarButtons: qa('.cc-input-area .toolbar-left .toolbar-btn, .cc-input-area .composer-plus-trigger').map(b => ({ title: b.title, testid: b.getAttribute('data-testid'), disabled: b.disabled })),
+      modelButton: q('.cli-model-btn') ? { text: cut(q('.cli-model-btn').textContent, 40) || null, title: q('.cli-model-btn').title, disabled: q('.cli-model-btn').disabled, placeholder: q('.cli-model-btn').classList.contains('placeholder') } : null,
+      runModeButton: q('[data-testid="composer-run-mode"]') ? { text: cut(q('[data-testid="composer-run-mode"]').textContent, 40), title: q('[data-testid="composer-run-mode"]').title, disabled: q('[data-testid="composer-run-mode"]').disabled } : null,
+      sessionOptionsButton: q('[data-testid="composer-session-options"]') ? { text: cut(q('[data-testid="composer-session-options"]').textContent, 40), title: q('[data-testid="composer-session-options"]').title, disabled: q('[data-testid="composer-session-options"]').disabled } : null,
       selects: qa('.cc-input-area select, .cb-model-select').map(s => ({ title: s.title, cls: cut(s.className, 60), value: s.value, selectedText: s.selectedOptions[0] ? norm(s.selectedOptions[0].textContent) : '', disabled: s.disabled, options: options(s) })),
-      runModeGroups: qa('.cb-runmode').map(g => [...g.querySelectorAll('button')].map(b => ({ text: norm(b.textContent), cls: cut(b.className, 60), disabled: b.disabled }))),
+      runModeGroups: qa('.run-mode-control, .cb-runmode').map(g => [...g.querySelectorAll('button')].filter(vis).map(b => ({ text: norm(b.textContent), cls: cut(b.className, 60), disabled: b.disabled }))),
+      statusHint: q('.cli-composer-status') ? { text: cut(q('.cli-composer-status').textContent, 160), action: q('.cli-composer-status').getAttribute('data-action'), button: cut(q('.cli-composer-status button')?.textContent, 40) } : null,
+      plusMenu: {
+        trigger: q('[data-testid="composer-plus"]') ? { disabled: q('[data-testid="composer-plus"]').disabled, title: q('[data-testid="composer-plus"]').title } : null,
+        open: vis(q('.composer-plus-popup')) ? {
+          items: qa('.composer-plus-item-action').map(el => ({ id: el.getAttribute('data-entry'), text: cut(el.textContent, 40) })),
+          toggles: qa('.composer-plus-switch').map(el => ({ id: el.getAttribute('data-toggle'), checked: el.getAttribute('aria-checked') === 'true', title: el.title })),
+        } : null,
+      },
+      sessionOptions: vis(q('.session-options-popover')) ? {
+        title: txt(q('.session-options-popover .sop-title')),
+        rows: qa('.session-options-popover .sop-row').map(row => ({
+          id: row.getAttribute('data-control-id'),
+          kind: [...row.classList].find(c => c.startsWith('sop-row--')) || '',
+          label: cut(row.querySelector('.sop-label')?.textContent, 60),
+          hint: cut(row.querySelector('.sop-hint')?.textContent, 100),
+          value: norm(row.querySelector('.sop-value')?.textContent) || norm(row.querySelector('select')?.selectedOptions?.[0]?.textContent || '') || (row.querySelector('.mini-toggle') ? (row.querySelector('.mini-toggle').classList.contains('active') ? 'on' : 'off') : ''),
+          options: row.querySelector('select') ? [...row.querySelector('select').options].map(o => norm(o.textContent)) : undefined,
+        })),
+      } : null,
     },
     messages: {
       user: qa('.cc-messages-body .user-msg').length,
@@ -320,17 +362,24 @@ function PANEL_FACTS() {
       right: qa('.status-bar-metrics .sb-right .sb-group').map(txt),
     },
     popups: {
-      slash: vis(q('.slash-popup')) ? { rows: qa('.slash-popup .slash-model-row').map(el => cut(el.textContent, 80)), items: qa('.slash-popup .slash-item').length } : null,
-      modelPalette: vis(q('.model-cmd-overlay')) ? {
-        rows: qa('.model-cmd-row').map(r => ({ name: norm(r.querySelector('.model-cmd-name')?.textContent), model: norm(r.querySelector('.model-cmd-model')?.textContent), active: r.classList.contains('active'), checked: !!r.querySelector('.model-cmd-check') })),
-        efforts: qa('.effort-dot').map(d => ({ active: d.classList.contains('active'), title: d.title })),
-        effortLabel: txt(q('.effort-dot-label')),
+      slash: vis(q('.composer-slash-popup')) ? {
+        items: qa('.composer-slash-popup .composer-slash-item').map(el => cut(el.textContent, 100)),
+        hasModelGroup: !!(q('.composer-slash-popup .slash-model-row') || q('.composer-slash-popup .slash-model-group')),
+        loading: vis(q('.composer-slash-loading-bar')),
+      } : null,
+      modelPalette: vis(q('.model-palette-overlay')) ? {
+        title: txt(q('.model-palette-title')),
+        rows: qa('.model-palette-row').map(r => ({ name: norm(r.querySelector('.model-palette-name')?.textContent), model: norm(r.querySelector('.model-palette-model')?.textContent), active: r.classList.contains('active'), checked: !!r.querySelector('.model-palette-check') })),
+        efforts: qa('.model-palette-dot').map(d => ({ active: d.classList.contains('active'), title: d.title, disabled: d.disabled })),
+        effortLabel: txt(q('.model-palette-effort-value')),
+        effortNote: txt(q('.model-palette-effort-note')),
+        thinking: q('.model-palette-thinking-toggle') ? { checked: q('.model-palette-thinking-toggle').classList.contains('active') } : null,
+        empty: txt(q('.model-palette-empty')),
+        versionHint: txt(q('.model-palette-version-hint')),
       } : null,
       mention: vis(q('.mention-popup')),
-      // 共用壳（Antigravity / WorkBuddy）的命令与文件提示
-      cliSlash: vis(q('.composer-slash-popup')) ? { items: qa('.composer-slash-popup .composer-slash-item').map(el => cut(el.textContent, 80)) } : null,
       cliMention: vis(q('.composer-mention-popup')) ? { header: txt(q('.composer-mention-popup .composer-mention-header')), items: qa('.composer-mention-popup .composer-mention-item').map(el => cut(el.textContent, 80)) } : null,
-      overlays: [...document.querySelectorAll('.pf-overlay, .cc-confirm-overlay, .model-cmd-overlay, .settings-overlay:not(.settings-overlay--embedded)')].filter(vis).map(el => cut(el.className, 60)),
+      overlays: [...document.querySelectorAll('.pf-overlay, .cc-confirm-overlay, .model-palette-overlay, .settings-overlay:not(.settings-overlay--embedded)')].filter(vis).map(el => cut(el.className, 60)),
     },
   }
 }
@@ -350,41 +399,110 @@ function SETTINGS_FACTS() {
   const dialog = [...document.querySelectorAll('.pf-overlay')].find(vis) || null
   const channelEditor = [...document.querySelectorAll('[data-testid="channel-editor"]')].find(vis) || null
   const confirm = [...document.querySelectorAll('.cc-confirm-overlay')].find(vis) || null
+  const dialogGroups = dialog ? [...dialog.querySelectorAll('.setting-group, .cf-group')].filter(vis) : []
+  const usageSection = qa('.usage-method-section')[0] || null
+  const accountSection = qa('.account-login-section')[0] || null
+  const optionsSection = qa('.settings-options-section')[0] || null
+  const envBar = qa('.env-status-bar')[0] || null
   return {
     tabs: [...overlay.querySelectorAll('.shared-settings-tab')].map(el => ({ label: norm(el.textContent), active: el.classList.contains('active') })),
     card: card ? { width: Math.round(card.width), height: Math.round(card.height) } : null,
     blocks: panel ? [panel, ...panel.children].flatMap(top => [top, ...top.children]).filter(vis)
       .map(el => ({ cls: cut(el.className, 60), text: cut(el.textContent, 140) })) : [],
+    sectionTitles: qa('.settings-section-title').map(el => cut(el.querySelector(':scope > span')?.textContent ?? el.textContent, 80)),
+    environment: envBar ? {
+      items: [...envBar.querySelectorAll('.env-item')].filter(vis).map(el => ({ text: txt(el), cls: cut(el.className, 60) })).filter(x => x.text),
+      note: txt(envBar.querySelector('.cli-note')),
+      pathText: txt(envBar.querySelector('.env-path-hint:not(.cli-note)')),
+      pathInput: envBar.querySelector('.env-path-input') ? String(envBar.querySelector('.env-path-input').value).slice(0, 160) : null,
+      pathRow: vis(envBar.querySelector('.env-path-row')),
+      buttons: [...envBar.querySelectorAll('button')].filter(vis).map(b => ({ text: norm(b.textContent), title: b.title, disabled: b.disabled })),
+    } : null,
+    usageMethod: usageSection ? {
+      title: cut(usageSection.querySelector('.settings-section-title')?.textContent, 40),
+      options: [...usageSection.querySelectorAll('.usage-method-option')].filter(vis).map(b => ({ text: norm(b.textContent), mode: b.getAttribute('data-mode'), active: b.classList.contains('active') })),
+    } : null,
+    accountLogin: accountSection ? {
+      title: txt(accountSection.querySelector('.account-title')),
+      badge: txt(accountSection.querySelector('.account-badge')),
+      badgeCls: cut(accountSection.querySelector('.account-badge')?.className, 60),
+      modelText: txt(accountSection.querySelector('.account-model')),
+      hint: txt(accountSection.querySelector('.account-hint')),
+      buttons: [...accountSection.querySelectorAll('button')].filter(vis).map(b => ({ text: norm(b.textContent), title: b.title, testid: b.getAttribute('data-testid') })),
+      urlCard: vis(accountSection.querySelector('.account-url-card')),
+      urlHint: txt(accountSection.querySelector('.account-url-hint')),
+      paste: vis(accountSection.querySelector('.account-paste')),
+      error: txt(accountSection.querySelector('.account-error')),
+      warning: txt(accountSection.querySelector('.account-warning')),
+    } : null,
+    optionsSection: optionsSection ? {
+      title: cut(optionsSection.querySelector('.settings-section-title')?.textContent, 40),
+      rows: [...optionsSection.querySelectorAll('.theme-row')].filter(vis).map(row => ({
+        label: norm(row.querySelector('.theme-label')?.textContent),
+        options: [...row.querySelectorAll('.theme-option, .mini-toggle, .toggle-hint, input, select')].filter(vis)
+          .map(el => ({ tag: el.tagName.toLowerCase(), cls: cut(el.className, 50), text: cut(el.textContent, 40), active: el.classList.contains('active'), value: 'value' in el && el.tagName !== 'BUTTON' ? String(el.value).slice(0, 40) : undefined })),
+      })),
+    } : null,
     themeRows: qa('.theme-row').map(row => ({
       label: norm(row.querySelector('.theme-label')?.textContent),
       options: [...row.querySelectorAll('.theme-option, .mini-toggle, .toggle-hint, input, select, .mode-select')].filter(vis)
         .map(el => ({ tag: el.tagName.toLowerCase(), cls: cut(el.className, 50), text: cut(el.textContent, 40), active: el.classList.contains('active'), value: 'value' in el && el.tagName !== 'BUTTON' ? String(el.value).slice(0, 40) : undefined })),
     })),
-    envItems: qa('.env-item, [class*="cli-env"] .ok, [class*="cli-env"] .warn, [class*="cli-env"] .err, [class*="env-badge"]').map(el => ({ text: txt(el), cls: cut(el.className, 60) })).filter(x => x.text),
+    envItems: envBar ? [...envBar.querySelectorAll('.env-item')].filter(vis).map(el => ({ text: txt(el), cls: cut(el.className, 60) })).filter(x => x.text) : [],
     rows: qa('.sp-item, .channel-row').map(row => ({
       cls: cut(row.className, 80),
+      avatar: cut(row.querySelector('.sp-item-avatar')?.textContent, 8),
       name: cut(row.querySelector('.sp-item-name, .channel-name')?.textContent ?? row.querySelector('.channel-summary')?.textContent, 60),
       detail: cut(row.querySelector('.sp-item-url, .channel-meta, .channel-summary')?.textContent, 120),
       badges: [...row.querySelectorAll('.sp-inuse-badge, [class*="badge"], [class*="inuse"], [class*="using"]')].map(b => norm(b.textContent)).filter(Boolean),
       buttons: [...row.querySelectorAll('button')].filter(vis).map(b => ({ cls: cut(b.className, 60), text: norm(b.textContent), title: b.title, disabled: b.disabled })),
     })),
+    channelsTitleActions: qa('.settings-section .settings-section-action button').map(b => ({ cls: cut(b.className, 60), text: norm(b.textContent), title: b.title })),
+    channelsEmpty: txt(q('.sp-empty')),
     addButtons: qa('.sp-add-btn, .channel-heading .channel-btn.primary').map(b => ({ cls: cut(b.className, 60), text: norm(b.textContent) })),
     dialog: dialog ? {
       title: txt(dialog.querySelector('.pf-title')),
       avatar: txt(dialog.querySelector('.pf-avatar')),
       // 名称 | 备注 两列一行时，两个组在弹窗里上下位置相同
-      pairRows: [...dialog.querySelectorAll('.setting-pair')].filter(vis).map(pair => [...pair.querySelectorAll('.setting-group .setting-label')].map(el => {
+      pairRows: [...dialog.querySelectorAll('.setting-pair')].filter(vis).map(pair => [...pair.querySelectorAll('.setting-group .setting-label, .cf-group .cf-label')].map(el => {
         const rect = el.getBoundingClientRect()
         return { label: norm(el.textContent), top: Math.round(rect.top), left: Math.round(rect.left), width: Math.round(rect.width) }
       })),
-      groups: [...dialog.querySelectorAll('.setting-group')].filter(vis).map(g => ({ label: cut(g.querySelector('.setting-label')?.textContent, 60), inputs: [...g.querySelectorAll('input, select, textarea')].map(describeInput) })),
+      // 只取最外层字段组（嵌套的 ChannelFieldSelect 等由外层组一起带出输入）
+      groups: dialogGroups.filter(g => !dialogGroups.some(other => other !== g && other.contains(g)))
+        .map(g => ({
+          label: cut(g.querySelector('.setting-label, .cf-label')?.textContent, 80),
+          inputs: [...g.querySelectorAll('input, select, textarea')].map(describeInput),
+          hint: cut(g.querySelector('.setting-tip')?.textContent, 120),
+          buttons: [...g.querySelectorAll('button')].filter(vis).map(b => ({ text: norm(b.textContent), title: b.title, disabled: b.disabled })),
+        })),
+      // 字段顺序（按 DOM 顺序的所有可见标签，包含地址行右侧的 API 格式等内联字段）
+      fieldOrder: [...dialog.querySelectorAll('.setting-label, .cf-label')].filter(vis).map(el => cut(el.textContent, 60)).filter(Boolean),
       // 多模型表单：组标题下的从属标签、右侧的文字动作、“其他模型”的标签
       sublabels: [...dialog.querySelectorAll('.setting-sublabel')].filter(vis).map(el => cut(el.textContent, 60)),
       labelActions: [...dialog.querySelectorAll('.setting-label-actions button')].filter(vis).map(b => ({ text: norm(b.textContent), disabled: b.disabled })),
       chips: [...dialog.querySelectorAll('.model-chip')].filter(vis).map(el => cut(el.textContent, 60)),
+      modelGroup: dialog.querySelector('.model-group') ? {
+        defaultModel: dialog.querySelector('[data-testid="channel-default-model"]') ? String(dialog.querySelector('[data-testid="channel-default-model"]').value).slice(0, 100) : null,
+        otherModels: [...dialog.querySelectorAll('[data-testid="channel-extra-model"]')].map(el => cut(el.querySelector('.model-chip-id')?.textContent, 60)),
+        fetchModels: vis(dialog.querySelector('[data-testid="channel-fetch-models"]')),
+        testConnection: vis(dialog.querySelector('[data-testid="channel-test-connection"]')),
+        apiFormat: dialog.querySelector('[data-testid="channel-api-format"]') ? String(dialog.querySelector('[data-testid="channel-api-format"]').value) : null,
+      } : null,
+      tierMapping: dialog.querySelector('details.tier-mapping') ? {
+        summary: txt(dialog.querySelector('details.tier-mapping summary')),
+        open: dialog.querySelector('details.tier-mapping').open,
+        rows: [...dialog.querySelectorAll('details.tier-mapping .tier-row')].filter(vis).map(row => ({
+          label: cut(row.querySelector('.tier-row-label')?.textContent, 40),
+          input: row.querySelector('.tier-row-input') ? String(row.querySelector('.tier-row-input').value).slice(0, 60) : null,
+          placeholder: row.querySelector('.tier-row-input')?.placeholder || '',
+          resolved: cut(row.querySelector('.tier-row-resolved')?.textContent, 80),
+        })),
+        mainTierOptions: dialog.querySelector('[data-testid="tier-main-select"]') ? [...dialog.querySelector('[data-testid="tier-main-select"]').options].map(o => norm(o.textContent)) : [],
+      } : null,
       // 弹窗正文是否需要滚动：内容高度超过可视高度
       scrolls: (() => { const body = dialog.querySelector('.pf-body'); return body ? body.scrollHeight > body.clientHeight + 1 : null })(),
-      footer: [...dialog.querySelectorAll('.pf-footer button')].map(b => ({ cls: cut(b.className, 60), text: norm(b.textContent) })),
+      footer: [...dialog.querySelectorAll('.pf-footer button')].map(b => ({ cls: cut(b.className, 60), text: norm(b.textContent), disabled: b.disabled })),
     } : null,
     channelEditor: channelEditor ? {
       labels: [...channelEditor.querySelectorAll('label, .setting-label, .channel-label')].map(el => cut(el.textContent, 60)),
@@ -491,6 +609,26 @@ async function clickText(page, selector, text) {
 
 async function dismissToasts(page) {
   await evaluate(page, `(() => { document.querySelectorAll('.el-message').forEach(el => el.remove()); return true })()`)
+}
+
+/**
+ * 首次使用检查（仅 Claude Code 声明）在“没有 API Key”的全新环境里会弹确认框
+ * “检测到以下问题：… 是否前往设置？”，挡住面板。沙箱把宿主凭据环境变量去掉后，
+ * 这个弹框是预期出现的真实状态；基线要拍它后面的界面，所以像用户点“稍后 / Later”关掉，
+ * 并把关闭过的事实记进 observations（不把它偷偷抹掉）。
+ */
+async function dismissFirstUseDialog(ctx) {
+  const message = await evaluate(ctx.page, `(() => {
+    const overlay = [...document.querySelectorAll('.cc-confirm-overlay')].find(el => el.getBoundingClientRect().width > 0)
+    if (!overlay) return ''
+    const msg = overlay.querySelector('.cc-confirm-message')?.textContent || ''
+    const btn = [...overlay.querySelectorAll('.cc-confirm-btn')].find(b => /^(稍后|Later)$/.test((b.textContent || '').trim()))
+    if (!btn) return ''
+    btn.click()
+    return msg.replace(/\\s+/g, ' ').trim().slice(0, 160)
+  })()`)
+  if (message) await sleep(350)
+  return message
 }
 
 /** 关闭 E2E 钩子在就绪前制造的噪音（浏览器预览标签、终端视图等）。 */
@@ -766,24 +904,72 @@ async function setTextarea(ctx, value) {
   await sleep(350)
 }
 
+/**
+ * 打开「模型与思考强度」弹窗：点工具栏右侧的模型按钮（data-testid=composer-model）。
+ * 旧版是输入 `/` 后点私有 SlashPopup 里的模型组；统一后 `/` 只列命令，模型按钮是唯一主入口。
+ * 未配置渠道时按钮是 disabled 的，调用方在已配置状态再打开。
+ */
 async function openModelPalette(ctx) {
   const { page } = ctx
-  await setTextarea(ctx, '/')
-  await waitFor(page, `!!${WRAP}?.querySelector('.slash-popup .slash-model-row')`, 'slash popup with model group')
-  await evaluate(page, `(() => { ${WRAP}.querySelector('.slash-popup .slash-model-row').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); return true })()`)
-  await waitFor(page, `!!${WRAP}?.querySelector('.model-cmd-overlay')`, 'model palette opens')
-  await sleep(300)
+  const clicked = await evaluate(page, `(() => {
+    const btn = ${WRAP}?.querySelector('[data-testid="composer-model"]')
+    if (!btn || btn.disabled) return false
+    btn.click()
+    return true
+  })()`)
+  if (!clicked) throw new Error('model button missing or disabled')
+  await waitFor(page, `!!${WRAP}?.querySelector('.model-palette-overlay .model-palette')`, 'model palette opens')
+  await sleep(350)
 }
 
 async function closeModelPalette(ctx) {
   const { page } = ctx
-  await evaluate(page, `(() => { const panel = ${WRAP}.querySelector('.model-cmd-palette'); panel?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); const overlay = ${WRAP}.querySelector('.model-cmd-overlay'); if (overlay) { const evt = new MouseEvent('click', { bubbles: true, cancelable: true }); overlay.dispatchEvent(evt) } return true })()`)
-  await sleep(300)
-  if (await evaluate(page, `!!${WRAP}?.querySelector('.model-cmd-overlay')`)) {
-    await evaluate(page, `(() => { document.querySelector('.model-cmd-close')?.click(); return true })()`)
+  await evaluate(page, `(() => {
+    const overlay = ${WRAP}?.querySelector('.model-palette-overlay')
+    if (overlay) overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    const panel = ${WRAP}?.querySelector('.model-palette')
+    if (panel) panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    return true
+  })()`)
+  await sleep(200)
+  if (await evaluate(page, `!!${WRAP}?.querySelector('.model-palette-overlay')`)) {
+    await evaluate(page, `(() => {
+      const panel = ${WRAP}?.querySelector('.model-palette')
+      panel?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      return true
+    })()`)
   }
-  await driver.waitFor(async () => !(await evaluate(page, `!!${WRAP}?.querySelector('.model-cmd-overlay')`)), { timeout: 5000, message: 'model palette closes' })
+  await driver.waitFor(async () => !(await evaluate(page, `!!${WRAP}?.querySelector('.model-palette-overlay')`)), { timeout: 5000, message: 'model palette closes' })
   await setTextarea(ctx, '')
+}
+
+/**
+ * 设置页默认鉴权方式由 profile 声明：Antigravity 默认 API Key 渠道（直接显示渠道列表），
+ * WorkBuddy 默认账号登录（先显示账号登录区，渠道列表不渲染）。
+ * 采集渠道列表 / 表单 / 弹窗前，像用户一样点「使用方式」里的「API Key 渠道」切过去；
+ * 返回是否发生了切换（记进 observations）。
+ */
+async function ensureApiKeyChannelsView(ctx) {
+  const { page } = ctx
+  const hasChannels = await evaluate(page, `(() => {
+    const o = document.querySelector('.shared-settings-overlay')
+    if (!o) return false
+    return !!o.querySelector('.sp-list') || !!o.querySelector('.sp-add-btn')
+  })()`)
+  if (hasChannels) return false
+  const clicked = await evaluate(page, `(() => {
+    const btn = document.querySelector('.shared-settings-overlay .usage-method-option[data-mode="apiKey"]')
+    if (!btn || btn.disabled || btn.getBoundingClientRect().width <= 0) return false
+    btn.click()
+    return true
+  })()`)
+  if (!clicked) return false
+  await waitFor(page, `(() => {
+    const o = document.querySelector('.shared-settings-overlay')
+    return !!o && (!!o.querySelector('.sp-list') || !!o.querySelector('.sp-add-btn'))
+  })()`, 'api key channel view shown')
+  await sleep(700)
+  return true
 }
 
 // ---------------------------------------------------------------------------
@@ -900,6 +1086,8 @@ async function installCaptureNormalizations(ctx) {
 async function shot(ctx, { provider, state, describe, factsKind = 'panel' }) {
   const { page } = ctx
   await dismissToasts(page)
+  const firstUse = await dismissFirstUseDialog(ctx)
+  if (firstUse) ctx.observations.push({ theme: ctx.theme, provider, state, name: 'first-use-dialog-dismissed', value: firstUse })
   const volatileTextMasked = await stabilizeForCapture(page)
   await sleep(450)
   const index = (ctx.counters[provider] = (ctx.counters[provider] || 0) + 1)
@@ -969,6 +1157,7 @@ async function collectEnvironment(ctx, binary) {
     // 沙箱位置只记占位符（与 facts 同一套替换规则），清单里不出现本机用户名。
     sandbox: ctx.normalize({ root: sandbox.root, project: sandbox.project }),
     hookReady: { route: ctx.app.ready.route, phasesErrored: ctx.app.ready.phasesErrored || [] },
+    strippedEnv: ctx.app.strippedEnv || [],
     seed: { claudeSessionId: CLAUDE_SESSION_ID, codexThreadId: CODEX_THREAD_ID },
   }
 }
@@ -1087,6 +1276,7 @@ async function captureProvider(ctx, id) {
   const def = PROVIDERS[id]
   const step = async (name, fn) => {
     try {
+      await dismissFirstUseDialog(ctx)
       return await fn()
     } catch (error) {
       ctx.errors.push({ theme: ctx.theme, provider: id, step: name, error: String(error.message || error).split('\n')[0] })
@@ -1145,25 +1335,8 @@ async function captureProvider(ctx, id) {
   await step('composer-unconfigured', async () => {
     await startNewChat(ctx, { force: def.core })
     await sleep(400)
-    await shot(ctx, { provider: id, state: 'composer-unconfigured', describe: '新建对话后的 Composer（未配置渠道）' })
+    await shot(ctx, { provider: id, state: 'composer-unconfigured', describe: '新建对话后的 Composer（未配置渠道；默认鉴权方式按声明）' })
   })
-
-  if (def.core) {
-    await step('slash-popup', async () => {
-      await setTextarea(ctx, '/')
-      await waitFor(ctx.page, `!!${WRAP}?.querySelector('.slash-popup')`, 'slash popup')
-      const settled = await settle(ctx.page, `${WRAP}?.querySelector('.slash-popup')?.textContent.replace(/\\s+/g, ' ')`)
-      ctx.observations.push({ theme: ctx.theme, provider: id, name: 'slash-popup-text-settled', value: settled })
-      await sleep(400)
-      await shot(ctx, { provider: id, state: 'slash-popup', describe: '输入 “/” 后的命令与模型弹层' })
-      await setTextarea(ctx, '')
-    })
-    await step('model-picker', async () => {
-      await openModelPalette(ctx)
-      await shot(ctx, { provider: id, state: 'model-picker', describe: '模型分级与思考强度面板（未配置渠道）' })
-      await closeModelPalette(ctx)
-    })
-  }
 
   await step('composer-draft', async () => {
     await setTextarea(ctx, DRAFT_TEXT)
@@ -1173,7 +1346,19 @@ async function captureProvider(ctx, id) {
 
   await step('settings-unconfigured', async () => {
     await openSettingsTab(ctx, def.settingsTab)
-    await shot(ctx, { provider: id, state: 'settings-unconfigured', describe: 'Provider 设置页（未配置渠道）', factsKind: 'settings' })
+    await shot(ctx, { provider: id, state: 'settings-unconfigured', describe: 'Provider 设置页（未配置渠道；打开时的默认鉴权方式按声明）', factsKind: 'settings' })
+  })
+
+  // 统一后的未配置提示要求处于 API Key 渠道模式：WorkBuddy 打开设置默认账号登录，这里像用户一样切到 API Key 渠道，
+  // 再回输入框补一张“未配置渠道 + 去配置”的对照（CC/CX/AGY 默认已是 API Key，只是原样再拍一张）。
+  await step('composer-unconfigured-apikey', async () => {
+    const switched = await ensureApiKeyChannelsView(ctx)
+    ctx.observations.push({ theme: ctx.theme, provider: id, name: 'settings-switched-to-api-key', value: switched })
+    await closeSettings(ctx)
+    await activateProviderTab(ctx, id)
+    await focusDraftOrNewChat(ctx)
+    await sleep(300)
+    await shot(ctx, { provider: id, state: 'composer-unconfigured-apikey', describe: 'API Key 渠道模式下未配置渠道的 Composer（统一提示 + 去配置）' })
   })
 
   await step('seed-providers', async () => {
@@ -1184,6 +1369,7 @@ async function captureProvider(ctx, id) {
 
   await step('settings-configured', async () => {
     await openSettingsTab(ctx, def.settingsTab)
+    await ensureApiKeyChannelsView(ctx)
     await waitFor(ctx.page, `document.querySelectorAll('.shared-settings-overlay .sp-item, .shared-settings-overlay .channel-row').length >= 2`, `${id} seeded channels listed`, 15000)
     // 与用户操作一致：在设置页上点第二条渠道的“启用”。
     await clickRowAction(ctx, 1, { cls: '.sp-item-btn.use', text: '启用' })
@@ -1213,13 +1399,43 @@ async function captureProvider(ctx, id) {
     await closeEditor(ctx, id)
   })
 
+  await step('settings-model-section', async () => {
+    await clickRowAction(ctx, 1, { cls: '.sp-item-btn.edit', text: '编辑', summary: true })
+    await waitFor(ctx.page, EDITOR_OPEN, `${id} edit dialog opens`)
+    await sleep(400)
+    await evaluate(ctx.page, `(() => {
+      const dialog = [...document.querySelectorAll('.pf-overlay')].find(el => el.getBoundingClientRect().width > 0)
+      const group = dialog?.querySelector('.model-group')
+      if (group) group.scrollIntoView({ block: 'center' })
+      const details = dialog?.querySelector('details.tier-mapping')
+      if (details && !details.open) details.querySelector('summary')?.click()
+      return true
+    })()`)
+    await sleep(600)
+    await shot(ctx, { provider: id, state: 'settings-model-section', describe: '渠道表单模型区：默认模型 + 其他模型、获取模型列表 / 测试连接；Claude Code 展开分档映射（高级）', factsKind: 'settings' })
+    await closeEditor(ctx, id)
+  })
+
   await step('settings-delete-confirm', async () => {
+    await dismissFirstUseDialog(ctx)
     await clickRowAction(ctx, 1, { cls: '.sp-item-btn.del, .channel-btn.danger', text: '删除' })
-    await waitFor(ctx.page, `!![...document.querySelectorAll('.cc-confirm-overlay')].find(el => el.getBoundingClientRect().width > 0)`, `${id} delete confirmation opens`)
+    const DELETE_CONFIRM = `(() => {
+      const o = [...document.querySelectorAll('.cc-confirm-overlay')].find(el => el.getBoundingClientRect().width > 0)
+      if (!o) return null
+      const msg = o.querySelector('.cc-confirm-message')?.textContent || ''
+      return /删除|Delete/.test(msg) ? o : null
+    })()`
+    await waitFor(ctx.page, `!!${DELETE_CONFIRM}`, `${id} delete confirmation opens`)
     await sleep(500)
     await shot(ctx, { provider: id, state: 'settings-delete-confirm', describe: '删除渠道的确认弹窗', factsKind: 'settings' })
-    await evaluate(ctx.page, `(() => { const cancel = [...document.querySelectorAll('.cc-confirm-overlay .cc-confirm-btn')].find(b => !b.classList.contains('ok')); cancel?.click(); return !!cancel })()`)
-    await driver.waitFor(async () => !(await evaluate(ctx.page, `!!document.querySelector('.cc-confirm-overlay')`)), { timeout: 8000, message: `${id} delete confirmation closes` })
+    await evaluate(ctx.page, `(() => {
+      const o = ${DELETE_CONFIRM}
+      if (!o) return false
+      const cancel = o.querySelector('.cc-confirm-btn.cancel') || [...o.querySelectorAll('.cc-confirm-btn')].find(b => !b.classList.contains('ok'))
+      cancel?.click()
+      return !!cancel
+    })()`)
+    await driver.waitFor(async () => !(await evaluate(ctx.page, `!!${DELETE_CONFIRM}`)), { timeout: 8000, message: `${id} delete confirmation closes` })
   })
 
   await step('composer-configured', async () => {
@@ -1228,24 +1444,68 @@ async function captureProvider(ctx, id) {
     await shot(ctx, { provider: id, state: 'composer-configured', describe: '在设置页启用渠道后，未发送草稿的 Composer（已配置）' })
   })
 
-  if (def.core) {
-    await step('model-picker-configured', async () => {
-      await openModelPalette(ctx)
-      await shot(ctx, { provider: id, state: 'model-picker-configured', describe: '激活渠道后的模型分级与思考强度面板' })
-      await closeModelPalette(ctx)
-    })
-  } else {
-    // 共用壳（Antigravity / WorkBuddy）的 `@` 文件引用：点工具栏的 `@`，弹层列出项目目录里的相对路径。
-    // 放在最后，前面各状态的序号与改造前的清单保持一致。`/` 命令清单来自真实 CLI，离线基线不采集。
-    await step('composer-mention-popup', async () => {
-      await evaluate(ctx.page, `(() => { ${WRAP}.querySelector('[data-testid="composer-mention"]')?.click(); return true })()`)
-      await waitFor(ctx.page, `!!${WRAP}?.querySelector('.composer-mention-popup .composer-mention-item')`, `${id} mention popup`, 15000)
-      await sleep(500)
-      await shot(ctx, { provider: id, state: 'composer-mention-popup', describe: '点工具栏的“@”后的文件引用弹层（项目目录，逐级）' })
-      await setTextarea(ctx, '')
-      await driver.waitFor(async () => !(await evaluate(ctx.page, `!!${WRAP}?.querySelector('.composer-mention-popup')`)), { timeout: 5000, message: `${id} mention popup closes` })
-    })
-  }
+  await step('composer-plus-menu', async () => {
+    const opened = await evaluate(ctx.page, `(() => {
+      const btn = ${WRAP}?.querySelector('[data-testid="composer-plus"]')
+      if (!btn || btn.disabled) return false
+      btn.click()
+      return true
+    })()`)
+    if (opened) {
+      await waitFor(ctx.page, `!!${WRAP}?.querySelector('.composer-plus-popup')`, `${id} plus menu opens`)
+      await sleep(300)
+    }
+    await shot(ctx, { provider: id, state: 'composer-plus-menu', describe: opened ? '点工具栏“+”后的加号菜单（插件 / 技能 / 会话指令）' : '工具栏无“+”按钮（未声明 entries，按声明不渲染）' })
+    if (opened) {
+      await evaluate(ctx.page, `(() => { ${WRAP}?.querySelector('[data-testid="composer-plus"]')?.click(); return true })()`)
+      await sleep(200)
+    }
+  })
+
+  await step('slash-popup', async () => {
+    await setTextarea(ctx, '/')
+    await waitFor(ctx.page, `!!${WRAP}?.querySelector('.composer-slash-popup')`, `${id} slash popup`)
+    const settled = await settle(ctx.page, `${WRAP}?.querySelector('.composer-slash-popup')?.textContent.replace(/\\s+/g, ' ')`)
+    ctx.observations.push({ theme: ctx.theme, provider: id, name: 'slash-popup-text-settled', value: settled })
+    await sleep(400)
+    await shot(ctx, { provider: id, state: 'slash-popup', describe: '输入 “/” 后的命令弹层（只列命令，无内嵌模型组）' })
+    await setTextarea(ctx, '')
+    await sleep(300)
+  })
+
+  await step('model-picker-configured', async () => {
+    await openModelPalette(ctx)
+    await shot(ctx, { provider: id, state: 'model-picker-configured', describe: '点模型按钮打开「模型与思考强度」弹窗（已配置渠道）' })
+    await closeModelPalette(ctx)
+  })
+
+  await step('session-options-popover', async () => {
+    const opened = await evaluate(ctx.page, `(() => {
+      const btn = ${WRAP}?.querySelector('[data-testid="composer-session-options"]')
+      if (!btn || btn.disabled) return false
+      btn.click()
+      return true
+    })()`)
+    if (opened) {
+      await waitFor(ctx.page, `!!${WRAP}?.querySelector('.session-options-popover')`, `${id} session options opens`)
+      await sleep(300)
+    }
+    await shot(ctx, { provider: id, state: 'session-options-popover', describe: opened ? '点工具栏“会话选项…”打开的弹层' : '工具栏无会话选项按钮（未声明 sessionControls，按声明不渲染）' })
+    if (opened) {
+      await evaluate(ctx.page, `(() => { ${WRAP}?.querySelector('.session-options-popover .sop-close')?.click(); return true })()`)
+      await sleep(200)
+      await driver.waitFor(async () => !(await evaluate(ctx.page, `!!${WRAP}?.querySelector('.session-options-popover')`)), { timeout: 5000, message: `${id} session options closes` })
+    }
+  })
+
+  await step('composer-mention-popup', async () => {
+    await evaluate(ctx.page, `(() => { ${WRAP}.querySelector('[data-testid="composer-mention"]')?.click(); return true })()`)
+    await waitFor(ctx.page, `!!${WRAP}?.querySelector('.composer-mention-popup .composer-mention-item')`, `${id} mention popup`, 15000)
+    await sleep(500)
+    await shot(ctx, { provider: id, state: 'composer-mention-popup', describe: '点工具栏的“@”后的文件引用弹层（项目目录，逐级）' })
+    await setTextarea(ctx, '')
+    await driver.waitFor(async () => !(await evaluate(ctx.page, `!!${WRAP}?.querySelector('.composer-mention-popup')`)), { timeout: 5000, message: `${id} mention popup closes` })
+  })
 }
 
 async function captureTheme({ theme, outDir, binary, providerIds, label }) {
