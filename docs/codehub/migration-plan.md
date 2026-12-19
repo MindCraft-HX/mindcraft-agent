@@ -96,6 +96,8 @@
 
 **退出条件**：四家 golden fixtures、实时一轮、历史恢复和 Home 对账达到基线。
 
+实施清单见附录 K：先 StatusBar，再 TokenMetaRow，再 Home；现状、等价关系、每一步的回退边界和证据清单都在那里，K.5 列的事定下来之前不开始。
+
 ### 阶段 4：逐家迁移 Claude Code / Codex 公共 UI
 
 - 每次只选择一家；
@@ -1069,3 +1071,228 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 - 给 `gemini-4-argon → gemini-4-carbon`、`gemini-3.7-flash → gemini-3.8-flash`、`gemini-3.6-flash → gemini-3.8-flash` 加别名（官方对前两个就是这样处理的：旧项目的请求自动改路由）。加完之后会话的 8 个在反代上全部可用，应用侧的过滤（`67cb680`）可以撤掉。
 - `gemini-3.1-pro-preview` 在反代上指向 Flash 档（`gemini-3.8-flash-tiered`），这个别名要不要改需要产品层面决定。
 - 以上两条都还没有做，记在附录 B。
+
+## 附录 K：阶段 3 实施清单（2026-12-19）
+
+本附录把 §4 的阶段 3（Metrics 表示层接入公共契约）拆成先有、后做的条目，做法同附录 H 之于阶段 4。依据是 §3、§4、§6、`docs/token-metrics-contract.md`、E.3 和对提交 `29e38c5` 的代码阅读，行号都按这个提交。K.1、K.2 是读代码得出的事实；K.3 起是计划，K.5 的事定下来之前不开始。做没做到以提交号和真实回归结果为证，不往本方案追加过程日志（G.3 第 3 条）。本附录不授权改任何一家的翻译公式。
+
+### K.1 现状
+
+**K.1.1 渲染端公共件。** 都在 `packages/agent/src/components/agentCommon/` 下，四家直接共用，没有同名副本（状态栏只有一个实现，由 `tests/renderer-convergence-contract.test.mjs` 固定）。
+
+| 文件 | 行数 | 现在做什么 | 谁在用 |
+| --- | --- | --- | --- |
+| `components/StatusBarMetrics.vue` | 402 | 状态栏。读 `metrics` 的 `model`、`in / out / cache`、`contextUsage / contextWindow`、`thinking`、`durationMs`、`speedOutputPerSec`、`gitBranch / gitChanges`、`usageApiSessionPct`（模板 1–110 行），不读 `cacheCreationTokens`、`costUsd`。各项都是大于 0 才显示（151–174 行）；上下文环只在 `contextWindow > 0` 时出现（19 行） | 四家：`claudeCode/index.vue:244`、`codeX/index.vue:217`、共用壳 `agentCommon/components/CliAgentPanelShell.vue:249`（Antigravity、WorkBuddy） |
+| `components/TokenMetaRow.vue` | 70 | 消息下方的页脚。六个 props：`inputTokens`、`outputTokens`、`cacheReadTokens`、`cacheCreationTokens`、`durationMs`、`costUsd`（13–20 行），取自消息上的 `_turnTokens` | 公共 `messages/AssistantMessageBubble.vue:6`（Antigravity、WorkBuddy 走共用壳；Codex 的同名文件是转发壳）、`claudeCode/components/messages/AssistantMessageBubble.vue:6`、`chat/MessageBubble.vue:90`（`ChatView`，直连 API 的对话，不是四家之一） |
+| `composables/useAgentMetricsController.js` | 201 | 状态栏对象的默认形状 `createDefaultAgentMetrics()`（3–22 行，15 个字段）；新回合清零（24–36 行）；合并（56–73 行）；由 `tab.metrics` 生成状态栏对象 `buildStatusBarMetricsView`（75–93 行）；每秒计时（95–127 行） | 三个面板：`claudeCode/index.vue:665-680`、`codeX/index.vue:2923-2934`、`CliAgentPanelShell.vue:2169-2180` |
+| `composables/useAnimatedNumber.js` | 105 | 只在两次真实样本之间动画；值回退、切会话、非运行态都直接跳到新值（39–88 行） | 只有 `StatusBarMetrics.vue` |
+| `utils/agentMetricsMerge.mjs` | 39 | 合并（后值覆盖前值）与等效判定，等效键 15 个（15–39 行） | 共用壳；`codeX/utils/codexMetricsMerge.mjs`（6 行，原样重导出） |
+| `utils/metricsDedupHelper.js` | 29 | 同一会话的 Metrics 查询在飞时去重 | `claudeCode/index.vue:685`、`codeX/index.vue:701`、`CliAgentPanelShell.vue:508` |
+| `utils/turnTokensAttachment.mjs` | 55 | 把回合用量规范成 `_turnTokens` 的六个字段（1–11 行），挂到当前用户回合最后一条可渲染的助手消息上（25–55 行） | `CliAgentPanelShell.vue:367`、`claudeCode/composables/useClaudeAgentStream.js:350`、`codeX/composables/useCodexAgentStream.js:62`、`codeX/index.vue:356` |
+| `utils/persistedMetrics.mjs` | 20 | 落盘前删掉当前回合的六个字段、`thinking` 置为 false（`token-metrics-contract.md` 第 7 节） | `agentCommon/utils/sessionRuntimeState.mjs:325`（共用壳；Codex 经 `codeX/utils/sessionLifecycle.mjs:80`）、`claudeCode/utils/claudeRuntimeState.mjs:178` |
+
+**K.1.2 主进程：四家各自的翻译层与状态归属。**
+
+| 家 | 翻译层（公式所在） | 输入 | 状态归属 | 推给渲染端的载荷（`AGENT_METRICS`） |
+| --- | --- | --- | --- | --- |
+| Claude Code | `tokenMetrics/normalizer.js:39-53` 按登记项分发，登记项在 `providers/claude.js:134-139`，公式在 `src/components/claudeCode/utils/normalizeClaudeUsage.cjs:15-30`（`in = input_tokens + cache_creation_input_tokens`）。回合内累加在 `claudeAgent.js:316-338`，请求样本与 compact 边界的提取在 259–304 行，transcript 的解释在 `claudeMetrics.js`（1310 行） | SDK 的 `assistant.message.usage`（`sdk-live`：同一用户回合内累加，上下文取最新一条的 `in + cache + out`）；JSONL 轮询（`jsonl-poll`，按 `tokenSinceMs` 隔离到当前回合）；SDK 的 `result.usage`（`sdk-result`）；`compact_boundary`（`context-snapshot`） | `tokenMetrics/turnStore.js`（522 行）：每个会话键一份 store，`beginTurn` 开始回合、`turn-final` 定稿，定稿后 live 不能再覆盖（400–417 行）；`session-context` 样本不带回合用量（390–398 行）；上下文接不接受看来源权威和 `contextSampleAt`（117–189 行） | `emitClaudeMetricsViaStore`（`claudeAgent.js:374-426`）：`{sessionId, model, thinking, 四个用量字段, contextUsage, contextWindow, durationMs, costUsd, 附加}`。`jsonl-poll` 附 `speedOutputPerSec / gitBranch / gitChanges`，`sdk-result` 附 `numTurns`。不带 `source`、`scope`、`turnId` |
+| Codex | `providers/codex.js:206-221`（缓存读依次认 `cache_read_input_tokens`、`cached_input_tokens`、`input_tokens_details.cached_tokens`；`in = max(0, input − cacheRead) + cacheCreation`）。回合公式在 `codexAgent.js:1092-1324` | `token_count`（累计量减回合起点；起点取首个 `total − last`，1231–1253、1271–1281 行；没有起点才用 `last_token_usage`，1258–1266 行）；终态 `turn.completed.usage`（已有 live 快照就不采用；形似会话累计又没有起点时丢弃，1174–1223 行）；JSONL 轮询 | 同一个 `turnStore.js`（`codexAgent.js:2599`） | `emitCodexMetricsViaStore`（`codexAgent.js:374-423`），与 Claude 同形 |
+| WorkBuddy | `codebuddy/streamTransform.js:58-69`（`system/usage_update` 里的 `_meta['codebuddy.ai/turnUsage']`）与 189–203 行（`result.usage`，`kind: 'final'`）；登记项 `providers/codebuddy.js:82-89` 是四个字段的直通 | 只有用量：每个样本是 `{kind, 四个用量字段}`，没有上下文、时长、费用 | 没有状态归属层：不经 TurnStore，主进程直接推，渲染端按先后覆盖合并进 `tab.metrics`（`codebuddyAgent.js:916-930`，共用壳 2208–2229 行） | `{sessionId, model, source: 'usage_update', scope, 四个用量字段, _runId}`；`scope` 是 `turn-final`（`kind` 为 `final`）或 `turn-live`。没有 `thinking` |
+| Antigravity | `antigravity/usageNormalizer.js:8-31`（ACP：`in = inputTokens + cachedWriteTokens`，`calculatedTotalTokens = input + output + cacheRead`）与 33–50 行（headless 和 transcript 口径，总量不含缓存读）。样本产生在 `antigravity/acpSessionTransform.js:159-166`（`usage_update`）和 196 行（`session/prompt` 的结果） | ACP 口径的样本：四个用量字段加 `calculatedTotalTokens`；带 `totalTokens` 时多 `reportedTotalTokens`、`totalMatches`；带 `used / size` 时多 `contextUsed`、`contextSize`、`contextMatchesTotal`。回放不产生样本（160 行） | 没有状态归属层：`emitMetrics` 直接推（`antigravityAgent.js:150-163`）；每轮有两条相同的 `turn-final`（E.3） | `{sessionId, model, source, scope, 样本的全部字段, _runId}`。上下文的字段名是 `contextUsed / contextSize`，不是 `contextUsage / contextWindow` |
+
+三处要留意：
+
+- Codex 的 `jsonl-poll` 样本在调用处标的是 `scope: 'turn-live'`（`codexAgent.js:2906-2918`），但 `emitCodexMetricsViaStore` 不转交 `scope` 和 `allowTurnTokens`（375–389 行），TurnStore 按 `source` 把它推断成 `session-context`（`turnStore.js:100-101`），用量字段被清零，只更新上下文、时长、费用。Codex 运行中的 `in / out / cache` 只来自 `token-count`（`codexAgent.js:3159`）。这与 `token-metrics-contract.md` 第 3 节“JSONL 只补上下文”一致，写等价测试时按 TurnStore 实际认定的 scope 来。
+- Claude 的归一化公式有三处文本：主进程经登记项用的 `normalizeClaudeUsage.cjs`，同目录下没有任何引用方的 `normalizeClaudeUsage.mjs`（32 行），以及 `tokenMetrics/normalizer.js:30-37` 给没有登记项时用的直通分支。数值相同；阶段 3 不合并它们（合并属于动翻译层）。
+- WorkBuddy、Antigravity 现在没有“状态层”（`architecture.md` 第 7 节的 Turn / Session / Home state owner），这一层的工作现在由渲染端的 `tab.metrics` 和运行态承担。
+
+**K.1.3 Claude 的等效判定比公共版多的 4 个字段。** `claudeCode/utils/claudeMetricsMerge.mjs`（41 行）的等效键是 19 个：公共版的 15 个之外多 `usageApiSessionPct`、`usageApiWeeklyPct`、`usageApiSessionReset`、`usageApiWeeklyReset`（28–31 行）。它们是订阅账号的额度，来自 `claudeMetrics.js:1035` 的 `fetchUsageApiData`（180 秒缓存），只有 Claude 的面板把它们放进状态栏对象（`StatusBarMetrics.vue:104-107` 只显示 `usageApiSessionPct`）。公共壳用的是公共版，等效判定里没有这四个字段（H.3 第 9 条）。
+
+**K.1.4 四家怎么走到三个消费者。**
+
+| | Claude Code | Codex | WorkBuddy | Antigravity |
+| --- | --- | --- | --- | --- |
+| 状态栏：实时一轮 | 推送 `onClaudeAgentMetrics` 进 `onMetricsUpdate`（`claudeCode/index.vue:695-718`）：按 `sessionId` 找到会话，写 `tab.metrics`，是当前会话才同步到状态栏 | 同左（`codeX/index.vue:3111-3140`，`onCodexAgentMetrics`） | 共用壳的 `onMetricsUpdate`（`CliAgentPanelShell.vue:2208-2229`） | 同 WorkBuddy。`contextUsed / contextSize` 没有映射成 `contextUsage / contextWindow`，渲染端没有任何地方读它们，所以状态栏不出上下文环 |
+| 状态栏：切会话与历史恢复 | 查询 `claudeAgentQueryMetrics`（`claudeCode/index.vue:813-903`）到主进程 `claudeAgent.js:4165-4222`：聚合缓存命中就返回 transcript 最后一个用户回合的聚合值（`claudeMetrics.js:140`、864–952 行），不经 TurnStore；未命中回 `null`，后台聚合完再推送一次 | 查询 `codexAgentQueryMetrics`（`codeX/index.vue:2963-3084`）到 `queryCodexStatusBarMetrics`（`codexAgent.js:295-369`）：运行中只认本轮的新鲜 TurnStore 快照；空闲时 TurnStore 快照优先，没有再取 rollout 里最后一个 `task_complete` 回合（192–285 行），上下文等取自整份 rollout | 没有查询 IPC（`CliAgentPanelShell.vue:2168` 的注释：仅推送），重开后状态栏是空的 | 同 WorkBuddy |
+| 页脚：实时一轮 | `sdk-result` 定稿的快照写进 `msg._turnTokens`（`claudeAgent.js:3751-3760`），`useClaudeAgentStream.js:350` 挂到消息上 | 查询结果里的回合用量以 `replace: true` 挂到最后一条助手消息（`codeX/index.vue:3040`、3073 行）；主进程扫描历史时也挂（`codexAgent.js:1702`、1844、2042 行） | 载荷到达且会话不在运行时，把合并后的 `tab.metrics` 挂上（`CliAgentPanelShell.vue:2220-2222`） | 同 WorkBuddy |
+| 页脚：历史恢复 | 主进程 `claude/historyReader.js:112-190` 按用户回合聚合 transcript 并标注到消息；渲染端只读 `entry._turnTokens`（`claudeCode/index.vue:1358-1367`） | 与“切会话”同一路 | 无 | 无 |
+
+**K.1.5 Home 读的是哪份数据。** 首页不读 TurnStore，也不读面板状态，和状态栏、页脚是两套口径。主进程 `homeMetrics.js`（628 行）的 `getTodayStats`（377–417 行）和 `getTokenTrend`（423–496 行）直接扫四家的官方 transcript：每个文件按家调用登记项里的 `homeMetrics.transcript` 钩子逐行解释、按日累加，当日汇总只取修改时间是今天的文件。
+
+| 家 | 扫哪里 | 一行怎么算 | 登记处 |
+| --- | --- | --- | --- |
+| Claude Code | `~/.claude/projects`，深度 2，倒着扫 | 每条带 usage 的 assistant 行：`in = input + cache creation`，逐行相加。是逐请求行，不是逐回合的终值 | `providers/claude.js:150-189` |
+| Codex | `~/.codex/sessions`，深度 3，顺着扫 | `token_count` 的累计量做顺序差分 | `providers/codex.js:238-248` |
+| WorkBuddy | `~/.codebuddy/projects`，深度 2，倒着扫 | assistant 行（`{ type: 'message', role: 'assistant', message: { usage } }`）的四个字段逐行相加；成本记 0 | `providers/codebuddy.js:99-108`、`codebuddy/transcriptRows.js`（56 行） |
+| Antigravity | `antigravity/historyReader.getAntigravityBrainRoot()`，深度 3，倒着扫 | `PLANNER_RESPONSE` 行按 headless 口径（总量不含缓存读）；成本记 0 | `providers/antigravity.js:83-93`、`usageNormalizer.js:61-73` |
+
+渲染端不在 `packages/agent` 里，在仓库根的 `src/`：`src/views/Home.vue` 用 `src/components/Home/useHomeData.js`（185 行），当日汇总只取 `combined` 的 `inputTokens / outputTokens / cacheReadTokens`（91–97 行）；趋势图 `src/components/Home/TokenChart.vue` 只画 `totalInput / totalOutput / totalCache`（103–129 行）。Home 与历史恢复、重开后的对账无关：它每次重扫文件，重开应用前后数值不变。
+
+**K.1.6 E.3 的基线现在覆盖了什么。** `tests/metrics-baseline.test.cjs`（333 行，7 项，在契约集里）：
+
+| 家 | 样本 | 快照固定的函数 | 没覆盖的 |
+| --- | --- | --- | --- |
+| Claude Code | `usage-samples.json` 7 个数值样本，`transcript-baseline.jsonl` 一条合成会话；没有真实录制 | `normalizeClaudeUsageForUi`、`extractClaudeLiveUsageMetricsFromSdkMessage`、`buildClaudeFinalTurnMetricsFromResultUsage`、`extractClaudeCompactBoundaryMetricsFromSdkMessage`、`annotateClaudeHistoryMessagesWithTurnTokens`、`collectClaudeTokenMetricsFromLines`、首页的 `parseClaudeLines` 与成本 | 按 `tokenSinceMs` 隔离的 `pollMetrics`；查询 IPC 的返回值 |
+| Codex | `token-count-samples.json` 10 个，`rollout-baseline.jsonl` 一条合成会话；没有真实录制 | `normalizeCodexUsage`、`buildCodexMetricsFromTokenCountPayload`、`buildCodexPerTurnTokens`、`buildCodexFinalTurnMetricsFromTerminalUsage`、首页的 `parseCodexLines` 与成本 | `getCodexSessionMetricsByFile`、`queryCodexStatusBarMetrics` |
+| WorkBuddy | 样本目录 23 个文件（含 README 等非样本文件）进内容锁，其中 15 份 `.jsonl` 录制回放进快照 | `createCodebuddyStreamTransformer` 对每份录制的样本序列 | 首页口径没有 golden（`tests/home-metrics.test.cjs` 里有 4 个内联断言） |
+| Antigravity | 样本目录 8 个文件（含 README）进内容锁，4 份进快照：`multiturn`、`tools-permissions`、`modes-models`、`load-list`（回放的样本数固定为 0） | `createAcpSessionTransformer` 的样本序列 | `transcript-full.jsonl` 没进 Metrics 快照；首页口径只在 `tests/orchestrator-antigravity.test.cjs` 里有一条断言 |
+
+四家都没覆盖的：`turnStore.js` 有自己的用例（`tokenMetrics/turnStore.test.cjs`，22 项，在契约集里），但“同一串样本经 TurnStore 得到的快照”没有 golden；从主进程载荷到渲染端 `tab.metrics`、状态栏对象、`_turnTokens` 的整条链路没有任何 golden；Home 的四家汇总只有一个锚点（两条合成会话之和 2172 / 274 / 3524 对首页 2.2K / 274 / 3.5K，`metrics-baseline.test.cjs:318-333`）。E.3 列的 5 个门禁外的测试仍在门禁外：`persisted-metrics`、`turn-tokens-attachment`、`statusbar-dirty-panel-state`、`claude-runtime-state`、`codex-runtime-state`。
+
+### K.2 等价关系
+
+**K.2.1 样本：主进程里一份用量的归一结果。** 没有一个四家通用的样本类型，各家的形状如下。这里只归纳现有形状，不新增字段。
+
+| 字段 | Claude Code、Codex（进 TurnStore 的样本，`claudeAgent.js:375-392`） | WorkBuddy（`streamTransform.js:58-69`、197–203 行） | Antigravity（`acpSessionTransform.js:159-166`、196 行） |
+| --- | --- | --- | --- |
+| 归属 | `provider`、`chatKey`（应用的会话键）、`providerSessionId`（CLI 的会话 id） | 样本本身不带；主进程推送时补上 `sessionId`（会话键）和 `_runId` | 同 WorkBuddy |
+| 来源与范围 | Claude 的 `source`：`sdk-live`、`jsonl-poll`、`sdk-result`、`context-snapshot`；Codex：`token-count`、`jsonl-poll`、`sdk-result`。`scope` 是 `turn-live`、`turn-final`、`session-context` 之一，缺省时按 `source` 推断（`turnStore.js:92-105`） | 样本带 `kind`（基线里出现过 `stage`、`snapshot`、`final`）；推送时换成 `source: 'usage_update'` 和 `scope`（`final` 是 `turn-final`，其余是 `turn-live`） | 样本不带，由 `onMetrics(sample, meta)` 的第二个参数给：`source`（`usage_update` 或 `prompt_result`）、`scope`（`turn-final` 或 `turn-live`）、`replay` |
+| `inputTokens`、`outputTokens`、`cacheReadTokens`、`cacheCreationTokens` | 有 | 有，样本只有这四个 | 有 |
+| `contextUsage`、`contextWindow` | 有，另带 `contextSource`、`contextSampleAt` | 没有 | 字段名是 `contextUsed`、`contextSize`，只在 `usage_update` 带 `used / size` 时有 |
+| `durationMs`、`costUsd` | 有 | 没有 | 没有 |
+| 本家专有 | Claude 的 `allowTurnTokens`（`jsonl-poll` 是否已隔离到当前回合） | 无 | `calculatedTotalTokens`、`reportedTotalTokens`、`totalMatches`、`contextMatchesTotal` |
+
+**K.2.2 表示快照：三个消费者各自消费的对象。**
+
+| 字段 | 状态栏（`tab.metrics` 经 `buildStatusBarMetricsView`，`useAgentMetricsController.js:3-22`、75–93 行） | 页脚（`_turnTokens`，`turnTokensAttachment.mjs:1-11`） | Home（`homeMetrics.js:377-496`） |
+| --- | --- | --- | --- |
+| 归属 | `sessionId`（会话键）、`model` | 无（挂在消息上，随会话） | 无（按日聚合，不分会话；当日汇总另有每家的 `sessionCount`） |
+| 用量 | `inputTokens`、`outputTokens`、`cacheReadTokens`、`cacheCreationTokens` | 同左 | 当日汇总是同样四个字段；趋势是前三个，登记项声明了才加第四个（Claude 不加）。都是逐请求行的累加，不是回合值 |
+| 上下文 | `contextUsage`、`contextWindow` | 无 | 无 |
+| 时间与费用 | `durationMs`、`costUsd`（状态栏不显示费用；运行中的时长由每秒计时器给） | `durationMs`、`costUsd` | `costUsd`（Claude、Codex 是估算，另两家记 0；首页不显示） |
+| 运行态 | `thinking`、`compacting` | 无 | 无 |
+| 其它 | `speedOutputPerSec`、`gitBranch`、`gitChanges`；Claude 另有 K.1.3 的 4 个额度字段 | 无 | 趋势的每行：每家一组 `<provider>Input / Output / CacheRead`（声明了才加 `CacheCreation`），另有 `totalInput / totalOutput / totalCache` |
+| 各家多带进 `tab.metrics` 的 | WorkBuddy、Antigravity：`source`、`scope`、`_runId`；Antigravity 还有 K.2.1 最后一行的字段 | 无 | 无 |
+
+**K.2.3 逐字段不变量。**
+
+| 字段 | 不变量 | 现在的出处 |
+| --- | --- | --- |
+| `inputTokens` | 恒等于常规输入加 cache creation，不含 cache read。Claude、WorkBuddy、Antigravity 是 `input + cache_creation`；Codex 的 `input_tokens` 本身含缓存读，所以是 `max(0, input − cacheRead) + cacheCreation` | `providers/claude.js:134-139`；`providers/codebuddy.js:82-89`；`usageNormalizer.js:10`；`providers/codex.js:206-221` |
+| 回合值与会话累计 | 回合内的四个用量只能来自 `turn-live`、`turn-final` 样本；`session-context`、`session-total` 样本即使带了用量也在进快照前清零。Codex 的回合值是累计量减回合起点，`total_token_usage` 不直接显示；Claude 在同一用户回合内累加请求样本，transcript 恢复只取最后一个用户回合 | `turnStore.js:388-398`；`codexAgent.js:1225-1253`、1174–1223 行；`claudeAgent.js:316-338`；`claudeMetrics.js:952` |
+| `contextUsage`、`contextWindow` | 与回合用量无关：回合用量清零时上下文可以照旧。只来自上下文样本或 live 样本的上下文部分，`result.usage` 不当上下文用。新回合只继承同一会话上一回合的上下文。接不接受看来源的权威等级（`compact-boundary` 4、`system-context` 3、`usage-estimate` 2、`carry-forward` 1）和 `contextSampleAt` 不倒退；同为估算时值不能变小 | `turnStore.js:117-232`、337–363 行；`token-metrics-contract.md` 第 3 节 |
+| `durationMs` | 是这一回合的耗时。运行中状态栏显示的是渲染端的计时器，不写回快照 | `useAgentMetricsController.js:95-127`；`StatusBarMetrics.vue:168-172` |
+| `costUsd` | 各家自己的数：Claude 取 SDK 的 `total_cost_usd`，Codex 是 `estimateCodexCostUsd`，WorkBuddy、Antigravity 不提供 | `claudeAgent.js:3746`；`codexAgent.js:1311` |
+| `thinking` | Claude、Codex 的推送里它表示 TurnStore 快照是否还是 live；WorkBuddy、Antigravity 的推送不带，运行态只由消息事件决定 | `claudeAgent.js:413`；`codebuddyAgent.js:919-929`；`agentCommon/utils/sessionRuntimeState.mjs:270-294` |
+| `sessionId` | 是应用的会话键，不是 CLI 的会话 id。合并、路由、TurnStore 分 store 都按它 | `claudeAgent.js:374-377`；`CliAgentPanelShell.vue:2210` |
+| 定稿之后 | `turn-final` 之后这一回合的用量不再变；重复的终值样本不覆盖已经挂上的页脚 | `turnStore.js:400-417`；`CliAgentPanelShell.vue:2220-2222` |
+| 落盘 | 当前回合的六个字段不进面板状态；恢复时先清洗再赋值 | `persistedMetrics.mjs:1-18`；`sessionRuntimeState.mjs:325` |
+| 未知 | 现有形状里没有“未知”：缺字段在每一层都变成 0，界面用“0 不显示”表达。见 K.5 第 1 条 | `tokenMetrics/normalizer.js:21-24`；`turnStore.js:234-250`；`StatusBarMetrics.vue:151` |
+
+**K.2.4 “等价”指什么。** 四条，每一条都是“同一串输入，新接线与现状得到的表示快照逐字段相同”：
+
+1. 实时一轮（状态栏）：同一串按时间到达的样本，并进 `tab.metrics` 再经 `buildStatusBarMetricsView` 的结果。Claude、Codex 的现状路径是 TurnStore 快照的投影（`claudeAgent.js:410-423`、`codexAgent.js:407-420`）；WorkBuddy、Antigravity 是按先后覆盖的合并。
+2. 历史恢复（状态栏）：同一份 transcript，查询返回的对象。Claude 是最后一个用户回合的聚合值（`claudeMetrics.js:864-952`）；Codex 是 K.1.4 第二行的三级来源（`codexAgent.js:295-369`）；WorkBuddy、Antigravity 没有这条路径。
+3. 页脚：同一份终值，`_turnTokens` 的六个字段。四个来源见 K.1.4 第三、四行。
+4. Home：同一批 transcript 文件，`getTodayStats` 与 `getTokenTrend` 的返回对象（`homeMetrics.js:377-496`）。
+
+### K.3 逐消费者的步骤
+
+**三步共同的做法。**
+
+- 先固定现状，再动接线。每一步的第一件事是用 E.3 的样本和真实一轮录下的载荷生成 golden，锁住现在的输出；接线改完 golden 不变，才算等价。
+- 只动接线。改动只在“载荷或查询结果到表示对象”的接线上：三个面板的 `onMetricsUpdate`、查询结果的合并、页脚的挂载。K.1.2 第二列的翻译层文件、`turnStore.js`、`StatusBarMetrics.vue`、`TokenMetaRow.vue` 都不改。
+- 一步之内每家一个提交。哪一家的 golden 或真实回归不过，只回退那一家的接线提交（§6：回退不改翻译层公式）。
+- 新增的公共件按 G.3 第 1 条办：先有独立测试，同步登记 G.1 的归属表和 `tests/codehub-common-ownership.test.mjs` 的清单；四家目录里不新增副本。
+
+**K.3.1 第一步：StatusBar。**
+
+缺口（K.1.4 第一、二行）：状态栏组件四家已经共用，缺的是上游。载荷到 `tab.metrics` 的合并在三个面板里各写一遍，等效判定有两份（K.1.3），Antigravity 的上下文字段名对不上、状态栏不出上下文环。
+
+| 改哪些文件 | 新增的 golden 与等价测试 | 回退边界 |
+| --- | --- | --- |
+| 新增 `agentCommon/utils/metricsSnapshot.mjs`（名称实施时可定）：把一份载荷投影成“并进 `tab.metrics` 的增量”的纯函数，进快照的字段在一处声明；按这份字段清单生成等效判定。公共版的 15 个键做底，各家的附加键由各家声明 | `tests/baseline/metrics/payloads/<provider>.jsonl`：每家一段按时间排序的真实 `AGENT_METRICS` 载荷，进内容锁。Claude、Codex 用界面基线工具已有的 `instrumentMetricsPushes` 录（`capture-ui-baseline.cjs:1041-1058`），WorkBuddy、Antigravity 的两个通道补上同样的监听 | 投影函数是新增文件；接线每家一个提交 |
+| 三个面板的 `onMetricsUpdate` 与查询结果合并处改调它：`claudeCode/index.vue:695-718`、856–891 行；`codeX/index.vue:3111-3140`、3022–3080 行；`CliAgentPanelShell.vue:2208-2229` | `tests/baseline/metrics/expected/status-bar/<provider>.json`：逐份载荷并进 `tab.metrics` 之后 `buildStatusBarMetricsView` 的输出，由改动前的代码生成 | 回退只还原那一家的接线提交；公共件、翻译层、TurnStore、另一家都不动 |
+| `claudeCode/utils/claudeMetricsMerge.mjs` 改成“公共键加本家键” | `tests/agent-metrics-controller.test.mjs`（现有 6 项）加四家表驱动的“载荷序列到状态栏对象”；`tests/claude-metrics-merge.test.mjs`、`tests/codex-metrics-merge.test.mjs` 加“公共键是本家键的子集”和“附加键变了会触发替换” | 同上 |
+
+四家各自要加的 adapter（只声明进快照的附加键，其余照旧）：
+
+| 家 | 附加键 | 保持不变的现状 |
+| --- | --- | --- |
+| Claude Code | 4 个额度字段 | 查询期间丢弃推送（`_refreshingMetrics`）；`model-display="claude-short"`；后台任务数 |
+| Codex | 无（`codexMetricsMerge.mjs` 继续重导出公共版） | 查询结果先挂页脚再并状态栏；`sameThinkingCycle` 不同就不写 |
+| WorkBuddy | `source`、`scope`、`_runId` | 载荷没有 `thinking`、上下文、时长：缺的字段保持原值，不写成 0 |
+| Antigravity | `source`、`scope`、`_runId` 和 K.2.1 最后一行的字段 | `contextUsed / contextSize` 映不映射成 `contextUsage / contextWindow` 由 K.5 第 3 条定，定了才写进 adapter |
+
+Claude、Codex 另加一条 TurnStore 的 golden：同一串样本经 `applySample` 后的 `getCurrentSnapshot`，与同一串样本推出的载荷逐字段对应。载荷就是快照去掉 `provider`、`chatKey`、`providerSessionId`、`turnId`、`contextSource`、`contextAuthority`、`contextSampleAt`、`sources`、`updatedAt`、`finalizedAt`，`phase` 换名 `thinking`。
+
+真实验证：
+
+- 实时一轮：每家用真实 CLI 或渠道发一轮会产生多次 live 样本的请求。运行中至少看到一次 live 值；结束后记下状态栏的 `in / out / cache`、上下文百分比、时长，与主进程同一轮的 `turn-sample-summary` 日志对照（`tokenMetrics/diagnostics.js`；打开方式见 `token-metrics-contract.md` 第 5 节）。
+- 历史恢复：重开应用，打开这一轮的会话。Claude、Codex 的状态栏应显示该会话最后一个用户回合的值；界面基线工具已有 `history-statusbar-metrics-first-open` 观察项和 `history-session` 截图（`capture-ui-baseline.cjs:1020-1141`）。Antigravity、WorkBuddy 的现状是空（K.5 第 5 条）。
+- 截图对照：阶段 0 的界面基线里带状态栏的截图逐字节不变。
+
+**K.3.2 第二步：TokenMetaRow。**
+
+缺口（K.1.4 第三、四行）：页脚组件四家共用，挂载函数是公共的，但“哪一份样本是这个回合的终值”各家各定，挂载处有四处；Antigravity 每轮有两条相同的终值。
+
+| 改哪些文件 | 新增的 golden 与等价测试 | 回退边界 |
+| --- | --- | --- |
+| 在 K.3.1 的新文件里加一个纯函数：按各家声明的终值来源，从载荷里取六个字段（`normalizeTurnTokens` 已做规范化，这里只补来源判定） | `tests/baseline/metrics/expected/turn-tokens/<provider>.json`：每家“终值样本到 `_turnTokens`”。Claude、Codex 直接取 E.3 快照里已有的 `finalResult`、`final`；WorkBuddy、Antigravity 从各自快照的样本序列里取终值那一条 | 页脚的接线与状态栏的接线是两个提交，页脚回退不影响状态栏 |
+| 四个挂载处改调它：`CliAgentPanelShell.vue:2182-2222`、`codeX/index.vue:2936-2949`、`codeX/composables/useCodexAgentStream.js:62`、`claudeCode/composables/useClaudeAgentStream.js:350` | `tests/turn-tokens-attachment.test.mjs`（现有 3 项）加四家的来源判定。它在门禁外，纳入门禁见 K.5 第 8 条 | 同上 |
+
+四家的 adapter（声明终值来源）：
+
+| 家 | 终值来源 | 备注 |
+| --- | --- | --- |
+| Claude Code | `sdk-result` 定稿的快照（主进程已写进 `msg._turnTokens`）；恢复时用 `claude/historyReader.js` 的标注 | 不变 |
+| Codex | 查询结果里的回合用量；主进程扫描历史时挂的同样保留 | 不变 |
+| WorkBuddy | `scope === 'turn-final'` 的载荷 | 它来自 `result.usage`，E.3 记着是会话累计量（K.5 第 2 条） |
+| Antigravity | `source === 'prompt_result'` 的那一条 | `usage_update` 的那一条数值相同；golden 里写明取哪一条 |
+
+真实验证：实时一轮结束后，该轮最后一条助手消息下方的页脚与同一时刻状态栏的 `in / out / cache` 逐项相等（四家）；重开应用后 Claude、Codex 的历史消息页脚仍在且数值不变，Antigravity、WorkBuddy 现状没有页脚。
+
+**K.3.3 第三步：Home。**
+
+缺口（K.1.5、K.1.6）：Home 自成一路。四家里只有 Claude、Codex 有对账锚点，WorkBuddy 只有内联断言，Antigravity 没有 golden；渲染端在仓库根的 `src/`，不在 `packages/agent` 里。
+
+| 做什么 | 新增的 golden | 回退边界 |
+| --- | --- | --- |
+| 不改产品代码。`homeMetrics.js`、四家的 `homeMetrics` 钩子、`useHomeData.js`、`TokenChart.vue` 保持原样。四家的 adapter 已经有了，就是 `providers/*.js` 里的 `homeMetrics`（根目录、扫描方式、逐行解释、成本、趋势） | `tests/baseline/metrics/expected/home/<provider>.json`：每家 transcript 样本的当日汇总与 7 日趋势，由 `getTodayStats`、`getTokenTrend` 的现行代码生成；样本不够的先补（下表） | 只加测试与样本，没有接线可回退 |
+| `tests/metrics-baseline.test.cjs` 加四家 Home 的快照，进同一个内容锁；`tests/home-metrics.test.cjs` 里 WorkBuddy 的内联断言原样保留 | 同上 | K.5 第 1 条若定了“0 不显示成数字”要落到首页，另起一个只改 `useHomeData.js` 展示的提交 |
+
+| 家 | 现有样本 | 要补的 |
+| --- | --- | --- |
+| Claude Code | `transcript-baseline.jsonl`；锚点 1772 / 124 / 2724 / 1500 | 趋势的期望 |
+| Codex | `rollout-baseline.jsonl`；锚点 400 / 150 / 800 / 0 | 趋势的期望 |
+| WorkBuddy | 无。首页读的是 `~/.codebuddy/projects` 下的行，样本目录里只有 stream-json 录制，现有的 4 个断言用内联构造的行 | 一份真实 transcript 的录制，以及它的当日汇总与趋势的期望 |
+| Antigravity | `transcript-full.jsonl` 已在样本目录，没进 Metrics 快照 | 当日汇总与趋势的期望 |
+
+真实验证（Home 对账）：
+
+- 静态：隔离 HOME 下种入已知 transcript（界面基线工具已有 `seedClaudeSession`、`seedCodexSession`，`capture-ui-baseline.cjs:125-166`），首页“今日”的三个数与主进程 `getTodayStats().combined` 逐项相等，并等于按 Home 口径手算的值。
+- 动态：四家各真实一轮，运行前后各取一次 `getTodayStats`。当日汇总的增量等于这一轮在官方 transcript 里新增的行按 Home 口径的累加。Home 是逐请求行累加，不等于状态栏的回合值，期望值按 Home 口径算。
+- 重开：Home 不读面板状态也不读 TurnStore，重开应用前后数值不变；对账时顺带确认。
+
+### K.4 退出条件的证据清单
+
+§4 的退出条件是“四家 golden fixtures、实时一轮、历史恢复和 Home 对账达到基线”。达成时按 G.3 第 3 条在附录 E 写一段阶段记录，逐条给出证据：
+
+| # | 条件 | 证据 |
+| --- | --- | --- |
+| 1 | 四家 golden fixtures | `tests/metrics-baseline.test.cjs` 的 7 项通过；`expected/*.json` 与 `fixtures-lock.json` 在阶段 3 的提交里没有未说明的变化，有变化的在提交说明里写明原因；K.3 新增的载荷、状态栏、页脚、Home 四类 golden 四家齐全，全部在 `npm test` 或契约集里 |
+| 2 | 实时一轮 | 四家各至少一轮真实回复：状态栏的 live 值与终值、页脚，与主进程同一轮的诊断日志一致。记下提交号与记录路径 |
+| 3 | 历史恢复 | 四家重开应用后打开该会话：Claude、Codex 的状态栏与页脚等于基线（界面基线的 `history-session` 截图与 `history-statusbar-metrics-*` 观察项）；Antigravity、WorkBuddy 按 K.5 第 5 条定的基线 |
+| 4 | Home 对账 | K.3.3 的静态、动态、重开三项各有记录；两条合成会话之和 2172 / 274 / 3524 对首页 2.2K / 274 / 3.5K 的锚点仍成立 |
+| 5 | 门禁 | `npm test`、`npm run test:contract`、`npm run build`、`npm run test:e2e` 全绿（§5）；E.3 列的 5 个门禁外测试在这一阶段单独跑过并记下结果 |
+
+### K.5 做之前要用户知道或决定的事
+
+1. **“unknown 不得变成 0”和现有形状对不上。** 现在的数据里没有“未知”这个表示：缺字段在归一化（`tokenMetrics/normalizer.js:21-24`）、快照（`turnStore.js:234-250`）、状态栏默认值（`useAgentMetricsController.js:3-22`）里都变成 0；唯一的显式空值是 Claude 的 `usageApiSessionPct: null`；界面靠“0 不显示”表达未知。要定：阶段 3 只守住“0 不显示成数字、缺字段的样本不用 0 覆盖已知值”（不改形状；Codex 的终值样本已经这样处理，`turnStore.js:262-265`），还是引入显式的未知值（四家的形状和落盘都要动）。
+2. **WorkBuddy 的终值是会话累计量。** `result.usage` 以 `turn-final` 推送，E.3 记着 `resume-stream` 样本的终态值恰好是阶段值的 2 倍，也就是回合结束后状态栏和页脚显示的是会话累计。这与 §4“session total 不得变成当前 turn”直接冲突。公式不在本阶段改，所以要定：当作基线固定下来（golden 里注明），还是另立修复（改 `streamTransform.js` 的终值口径，属于翻译层）。
+3. **Antigravity 的状态栏现在不显示上下文。** 载荷里是 `contextUsed / contextSize`，公共组件读的是 `contextUsage / contextWindow`，渲染端没有任何映射。要定：做映射（Antigravity 的状态栏会多出上下文环，是可见的变化，要进真实回归），还是保持不显示。
+4. **Antigravity 每轮两条相同的终值**（`usage_update`、`prompt_result` 各一条，E.3）。等价测试取哪一条为准要写明；两条数值不一致时以哪条为准，现在没有规则。
+5. **Antigravity、WorkBuddy 重开后状态栏与页脚是空的。** 两家没有查询 IPC，历史读取不读用量，`session/load` 回放不产生样本（E.3）。要定：以“空”为这一阶段的基线，还是补恢复路径。补恢复是新功能（读官方 transcript，或读 Antigravity 主进程已经记在 `antigravity/conversations/*.jsonl` 里的 `metrics` 事件，`antigravityAgent.js:163`），不在这份清单里。
+6. **Claude 的 4 个额度字段什么时候收进公共判定。** H.3 第 9 条把它列在阶段 4 切 Claude 面板之前，K.3.1 也可以先收。额度只在账号模式下有，附录 B“账号额度展示”另有安排。二选一。
+7. **第五个消费者不在“四家”里。** `chat/MessageBubble.vue`（`ChatView`，直连 API 的对话）也用 `TokenMetaRow`，`_turnTokens` 由 `src/composables/useChatStream.js:512` 写。阶段 3 不碰它；`TokenMetaRow` 的 props 一变它就受影响，所以 K.3 不改这个组件。
+8. **5 个门禁外的 Metrics 测试要不要先纳入门禁。** E.3 列的 `persisted-metrics`、`turn-tokens-attachment`、`statusbar-dirty-panel-state`、`claude-runtime-state`、`codex-runtime-state` 正好覆盖这一阶段要动的页脚与落盘清洗。建议在 K.3.1 之前纳入 `npm test`。
+9. **Claude 查询冷路径的推送到不了面板（读代码得出，没有实测）。** 聚合缓存未命中时，后台聚合完的那次推送把 `sessionId` 填成了 `cliSessionId`（`claudeAgent.js:4204`），而渲染端按会话键找会话（`claudeCode/index.vue:690-697`）；会话键是应用生成的，扫描出来的会话也另生成一个（`claudeCode/index.vue:2575`），不等于 `cliSessionId`。这与 E.7 第 1 项（打开历史会话时状态栏指标可能一直不出现，推送带着正确数值到达却不显示）对得上。Codex 的同一路径不受影响：冷路径先回 TurnStore 的轻结果，推送带会话键（`codexAgent.js:4017-4038`）。历史恢复的等价测试会碰到它，先核对；修不修由主会话定，修的话属于主进程的接线，不属于翻译公式。
+10. **附录 C 里与 Metrics 相关的待验证项**，原文不改，在这里引用：`agy usage` 在已登录账号下的真实输出，以及未登录时的退出码和是否会触发登录流程；SDK `maxBudgetUsd` 的计价口径，以及它与第三方渠道实际价格的关系；Codex 是否能通过其他接口读取订阅额度。
+
+### K.6 明确不做的
+
+- 不重写主进程翻译公式：K.1.2 第二列的文件这一阶段不提交改动。要改公式的问题（K.5 第 2 条）另立条目进附录 B。
+- 不做账号额度展示的新功能：附录 B“账号额度展示”一行另有安排。这一阶段只保证 Claude 已有的 4 个额度字段在等效判定里不丢。
+- 不切 Claude Code、Codex 的页面：那是阶段 4（附录 H）。阶段 3 只动三个面板里 Metrics 的接线处，面板入口 `agentRegistryComponents.js` 不动。
+- 不改对外的 IPC 与落盘格式：`AGENT_METRICS`、`AGENT_QUERY_METRICS`、`HOME_GET_TODAY_STATS`、`HOME_GET_TOKEN_TREND` 的载荷字段和面板状态文件保持原样（§2.1），除非 K.5 第 1 条定了要引入显式的未知值。
+- 不碰 `ChatView` 的 Metrics（`useChatStream.js`）：它不是四家之一。
