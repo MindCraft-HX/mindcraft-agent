@@ -22,6 +22,8 @@
  * 装进隔离 HOME、把“今天”固定在样本覆盖的那一天（Asia/Shanghai），走真实的
  * homeMetrics.getTodayStats() / getTokenTrend(7) 入口得到的整份输出（WorkBuddy 用的是阶段 3
  * 补录的真实 transcript：tests/fixtures/codebuddy/transcript-workbuddy-home.jsonl）。
+ * 这四份快照也在 fixtures-lock.json 里（kind: home-snapshot）；快照用例写在内容锁用例之前，
+ * UPDATE 时先写快照再写锁。
  *
  * 有意更新基线：UPDATE_METRICS_BASELINE=1 node --test tests/metrics-baseline.test.cjs
  */
@@ -358,6 +360,11 @@ function buildLock() {
     const relative = path.relative(ROOT, file).split(path.sep).join('/')
     files[relative] = { provider: path.basename(file, '.jsonl'), kind: 'real-payload-recording', bytes: fs.statSync(file).size, sha256: sha256(file) }
   }
+  // 阶段 3 第 5 步（K.3.3）：四家 Home 首页快照（expected/home/<provider>.json）也进内容锁。
+  for (const file of listFiles(path.join(BASELINE, 'expected', 'home')).filter(name => name.endsWith('.json'))) {
+    const relative = path.relative(ROOT, file).split(path.sep).join('/')
+    files[relative] = { provider: path.basename(file, '.json'), kind: 'home-snapshot', bytes: fs.statSync(file).size, sha256: sha256(file) }
+  }
   return { schema: 1, note: 'Metrics 样本文件的内容锁。任何改动都意味着样本变了：需要同步更新 expected/*.json 并说明原因。', files }
 }
 
@@ -382,22 +389,6 @@ function sameText(actualText, expectedText, label) {
 // ---------------------------------------------------------------------------
 // 用例
 // ---------------------------------------------------------------------------
-
-test('Metrics 样本文件的内容锁与磁盘一致', () => {
-  const lockFile = path.join(BASELINE, 'fixtures-lock.json')
-  const actual = buildLock()
-  if (UPDATE) {
-    writeBaseline('fixtures-lock.json', actual)
-    return
-  }
-  assert.ok(fs.existsSync(lockFile), '缺少 tests/baseline/metrics/fixtures-lock.json；先用 UPDATE_METRICS_BASELINE=1 生成')
-  const locked = JSON.parse(fs.readFileSync(lockFile, 'utf8'))
-  assert.deepEqual(Object.keys(actual.files).sort(), Object.keys(locked.files).sort(), '样本文件集合变了（新增或删除了文件）')
-  for (const [relative, entry] of Object.entries(locked.files)) {
-    assert.equal(actual.files[relative].sha256, entry.sha256, `${relative} 的内容变了`)
-    assert.equal(actual.files[relative].kind, entry.kind, `${relative} 的来源分类变了`)
-  }
-})
 
 for (const [provider, translate] of Object.entries(TRANSLATORS)) {
   test(`${provider}：翻译层对全部样本的输出与预期快照一致`, () => {
@@ -427,6 +418,22 @@ for (const spec of HOME_SNAPSHOTS) {
     sameText(`${text}\n`, fs.readFileSync(expectedFile, 'utf8'), `${spec.provider} Home 快照`)
   })
 }
+
+test('Metrics 样本文件的内容锁与磁盘一致', () => {
+  const lockFile = path.join(BASELINE, 'fixtures-lock.json')
+  const actual = buildLock()
+  if (UPDATE) {
+    writeBaseline('fixtures-lock.json', actual)
+    return
+  }
+  assert.ok(fs.existsSync(lockFile), '缺少 tests/baseline/metrics/fixtures-lock.json；先用 UPDATE_METRICS_BASELINE=1 生成')
+  const locked = JSON.parse(fs.readFileSync(lockFile, 'utf8'))
+  assert.deepEqual(Object.keys(actual.files).sort(), Object.keys(locked.files).sort(), '样本文件集合变了（新增或删除了文件）')
+  for (const [relative, entry] of Object.entries(locked.files)) {
+    assert.equal(actual.files[relative].sha256, entry.sha256, `${relative} 的内容变了`)
+    assert.equal(actual.files[relative].kind, entry.kind, `${relative} 的来源分类变了`)
+  }
+})
 
 test('Claude / Codex 的基线 transcript 与 UI 基线种子出自同一构造函数', () => {
   const claude = buildClaudeTranscriptLines({ cwd: FIXTURE_CWD, t0: CLAUDE_T0 }).map(line => JSON.stringify(line)).join('\n') + '\n'

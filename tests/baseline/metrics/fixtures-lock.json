@@ -271,6 +271,30 @@
       "kind": "real-payload-recording",
       "bytes": 2203,
       "sha256": "444313f747f470974490a72cc503e85fe9fbdf04e33eac7445f6302e62783e95"
+    },
+    "tests/baseline/metrics/expected/home/antigravity.json": {
+      "provider": "antigravity",
+      "kind": "home-snapshot",
+      "bytes": 5203,
+      "sha256": "cb6ebd9a40d0ce1c74ebc0f8861ed30bd7173d113c0b610afa76d7df7a132927"
+    },
+    "tests/baseline/metrics/expected/home/claude.json": {
+      "provider": "claude",
+      "kind": "home-snapshot",
+      "bytes": 5187,
+      "sha256": "29f063d2f873cb106f9c53691f0759954a127cd4792c7a429b8dec210d67fa8c"
+    },
+    "tests/baseline/metrics/expected/home/codex.json": {
+      "provider": "codex",
+      "kind": "home-snapshot",
+      "bytes": 5139,
+      "sha256": "fcb2c6985b24c305241cce6eba35a0e0df81c0938d9c10ad52aca595422865c6"
+    },
+    "tests/baseline/metrics/expected/home/workbuddy.json": {
+      "provider": "workbuddy",
+      "kind": "home-snapshot",
+      "bytes": 5190,
+      "sha256": "cd18a372434e2e8ec3aec14aecfa17faa4f9a18b4a33d6be24b58aae9810b4a2"
     }
   }
 }
