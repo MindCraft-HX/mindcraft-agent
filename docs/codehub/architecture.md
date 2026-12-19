@@ -189,6 +189,8 @@ visibility: 仅由实现状态与产品开关派生
 
 模型列表不写死在代码里：账号登录后主动读取一次，以运行时返回的真实来源为准。Antigravity 读取 ACP 会话返回；WorkBuddy 在账号模式读取 CLI 保存的官方目录，在 API Key 模式使用渠道声明。读取规则与实测证据见 [migration-plan.md](./migration-plan.md) 附录 A.2。Antigravity 的会话清单在交给界面前按渠道端点隐藏在 MindCraft 模型服务上不可用的型号（`67cb680`）；型号、档位、默认值的事实和理由见同一文件的附录 J。
 
+模型与档位的录入四家统一为「默认模型 + 其他模型」，选择入口统一为输入框右侧的模型按钮与 `/model` 打开的「模型与思考强度」弹窗（2026-12-19 与用户讨论后定，见 [migration-plan.md](./migration-plan.md) 附录 M）。Claude Code 的模型槽位改由 Agent SDK 的 `supportedModels()` 返回的数据驱动（主会话在 SDK 0.3.214 的包里核对的，未实测：别名含 `fable`，另有 `ANTHROPIC_DEFAULT_FABLE_MODEL`；应用现有 `reasoning` 槽位用的 `ANTHROPIC_REASONING_MODEL` 在 SDK 里没有出现；待调研），Codex 的备用模型并入“其他模型”，内置的三条兜底不再显示。
+
 ## 6. 共性 UI 与个性扩展
 
 Composer、Provider Settings、Metrics Presentation 和 Task Surface 都是平台能力域。每个能力域拥有：
@@ -201,6 +203,8 @@ Composer、Provider Settings、Metrics Presentation 和 Task Surface 都是平�
 具体交互见 [ui-contract.md](./ui-contract.md)。
 
 不得创建一个包含所有 Provider 分支的超大设置组件或 Composer。Provider 的特色通过 adapter 和 slot 接入，不通过复制页面或公共组件内的名称判断接入。
+
+底座可以多做一些功能，对用不到的家按声明不显示（不渲染，也不灰显占位）；同一种能力在任何一家的位置与样式相同（2026-12-19 用户补充）。只有一家用的语义留在那家目录，底座只给钩子或挂载点，不写“如果是某一家”。底座的每个能力在四家的声明情况记在 [migration-plan.md](./migration-plan.md) 附录 M 的能力矩阵里，新增能力必须填这一行。
 
 ## 7. Metrics：翻译层与表示层分离
 
