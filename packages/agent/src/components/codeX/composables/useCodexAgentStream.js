@@ -6,6 +6,7 @@ import { shouldNotifyOnTaskDone } from '../../agentCommon/utils/taskDoneNotifica
 import { logTaskDone } from '../../agentCommon/utils/notifyDiagnostic.js'
 import { applyToolResult } from '../../agentCommon/utils/helpers.js'
 import { attachTurnTokensToLastRenderableMessage } from '../../agentCommon/utils/turnTokensAttachment.mjs'
+import { codexMetricsAdapter } from '../utils/codexMetricsAdapter.mjs'
 import { sortChatsByRecencyInPlace } from '../../agentCommon/utils/chatRecency.mjs'
 import { findChatBySessionId } from '../utils/sessionRouting.mjs'
 import { buildFunctionCallToolState } from '../utils/functionCallToolPreview.mjs'
@@ -59,7 +60,10 @@ function appendAssistantText(tab, nextMsgId, onNewMessage, text) {
 
 function attachPerTurnTokens(tab, perTurnTokens, options = {}) {
   if (!Array.isArray(tab?.messages)) return false
-  return attachTurnTokensToLastRenderableMessage(tab.messages, perTurnTokens, {
+  // 主进程扫描历史时挂的每回合用量就是终值（阶段 3，K.3.2）：六字段由 Codex 的 adapter 取。
+  const turnTokens = codexMetricsAdapter.pickTurnTokens(perTurnTokens)
+  if (!turnTokens) return false
+  return attachTurnTokensToLastRenderableMessage(tab.messages, turnTokens, {
     replace: Boolean(options.replace),
   })
 }

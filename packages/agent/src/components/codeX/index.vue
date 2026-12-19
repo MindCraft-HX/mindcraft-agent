@@ -2934,16 +2934,12 @@ const {
   areMetricsEquivalent: areCodexMetricsEquivalent,
 })
 
-function syncCodexFooterTurnTokens(tab, metrics, { replace = false } = {}) {
-  if (!tab || !hasMeaningfulTurnTokens(metrics)) return false
-  return attachTurnTokensToLastRenderableMessage(tab.messages || [], {
-    inputTokens: metrics.inputTokens,
-    outputTokens: metrics.outputTokens,
-    cacheReadTokens: metrics.cacheReadTokens,
-    cacheCreationTokens: metrics.cacheCreationTokens,
-    durationMs: metrics.durationMs,
-    costUsd: metrics.costUsd || 0,
-  }, {
+function syncCodexFooterTurnTokens(tab, result, { replace = false } = {}) {
+  if (!tab) return false
+  // 查询结果里的回合用量（或主进程扫描历史时挂的每回合用量）就是终值：六字段由 Codex 的 adapter 取（阶段 3，K.3.2）。
+  const turnTokens = codexMetricsAdapter.pickTurnTokens(result)
+  if (!hasMeaningfulTurnTokens(turnTokens)) return false
+  return attachTurnTokensToLastRenderableMessage(tab.messages || [], turnTokens, {
     nextMsgId,
     replace,
   })
