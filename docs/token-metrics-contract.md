@@ -108,13 +108,13 @@ Rules:
 | Source | Semantics | Presentation use |
 | --- | --- | --- |
 | `system/usage_update` 的 `_meta['codebuddy.ai/turnUsage']` | CLI 的 turn usage 更新，包含 `kind` 与 `total.usage`；由 CodeBuddy stream transformer 读取 | 翻译成当前 turn 样本，保留 live/final 边界 |
-| `result.usage` | 当前 result 的最终 usage；`kind:'final'` 由主进程补充 | final 样本，不由 renderer 重算 |
+| `result.usage` | 会话累计量：续聊（`-r`）轮次里是之前各轮加本轮，不是本轮值（E.3；阶段 3 三轮实测 `phase3-turn2/3`：51776 / 77793 = 各轮之和）；`kind:'final'` 由主进程补充 | final 样本在 `result` 事件到达时产出，但四个用量字段取本轮最后一条 `usage_update`（本轮值），不取 `result.usage` 的累计量（提交 `3c8a065`）；本轮一次 `usage_update` 都没出现过时才沿用 `result.usage` |
 | transcript assistant usage / Home reader | 历史和首页聚合来源 | 不得直接冒充正在运行的当前 turn |
 
 Rules:
 - 原始字段只在 `codebuddy/streamTransform.js` 等主进程翻译模块解释：`input_tokens`、`output_tokens`、`cache_read_input_tokens`、`cache_creation_input_tokens`。
 - `usage_update` 与 `result` 是不同来源，必须按当前实现的样本边界去重和收尾；不能把每次更新都累加为新的 turn。
-- WorkBuddy 的进程退出码不能表达 metrics final；final 以真实 `result` 事件为准。
+- WorkBuddy 的进程退出码不能表达 metrics final；final 以真实 `result` 事件为准，但它的值是本轮最后一条 `usage_update` 的 `total.usage`，不是 `result.usage`（后者是会话累计量，提交 `3c8a065`）。
 - 首页/历史聚合与当前 turn 表示分开，具体实现对齐 `tests/codebuddy-*` 和 Home fixtures。
 
 ### Antigravity

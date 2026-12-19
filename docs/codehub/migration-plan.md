@@ -291,7 +291,7 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 
 ## 附录 B：后续事项
 
-下列事项已与用户对齐，不在阶段 1、2 内实现，按触发时机推进。第 5 到 10 行来自 2026-12-18 的查证与回归（见附录 I），第 11 行起来自 2026-12-19 的真实验证、型号查证、打包与独立回归（见附录 I、附录 J、E.13、E.14），最后 17 行来自同日主会话的核对、阶段 3 与阶段 1 补完的盘点（见附录 J.9、附录 K、附录 L）和应用内安装修复后的复盘（`test-results/agy-release-limit/report.md`、`test-results/agy-install-ux/report.md`，不入库）；是否做、何时做以主会话与用户的对齐为准，还没对齐过的，“计划”一栏写“待定”。其中“WorkBuddy 的 effort 控件”一行补充上面“WorkBuddy 思考强度按模型门控”一行：那一行写的“API Key 模式保持静态”，实测是六档到不了请求（附录 I.4）。
+下列事项已与用户对齐，不在阶段 1、2 内实现，按触发时机推进。第 5 到 10 行来自 2026-12-18 的查证与回归（见附录 I），第 11 行起来自 2026-12-19 的真实验证、型号查证、打包与独立回归（见附录 I、附录 J、E.13、E.14），最后 25 行来自同日主会话的核对、阶段 3 与阶段 1 补完的盘点（见附录 J.9、附录 K、附录 L）、应用内安装修复后的复盘（`test-results/agy-release-limit/report.md`、`test-results/agy-install-ux/report.md`，不入库）与阶段 3 执行中确认的跟进项（见 E.15，`test-results/phase3/report.md`，不入库）；是否做、何时做以主会话与用户的对齐为准，还没对齐过的，“计划”一栏写“待定”。其中“WorkBuddy 的 effort 控件”一行补充上面“WorkBuddy 思考强度按模型门控”一行：那一行写的“API Key 模式保持静态”，实测是六档到不了请求（附录 I.4）。
 
 | 事项 | 现状 | 计划 | 触发时机 |
 | --- | --- | --- | --- |
@@ -334,6 +334,14 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 | 安装中的按钮与进度条的两处视觉问题 | 安装中的按钮沿用既有的禁用态（不透明度 0.45）：浅色主题下“安装中 59%”对比度偏低；进度条的轨道在默认深色主题下几乎看不见，1% 时像一段孤立的短线（主会话看 `test-results/agy-install-ux/shots/` 的截图得出，不入库） | 属视觉打磨，下一个包之前处理 | 下一个包之前 |
 | 应用内安装的整包真实链路验证没有做 | “整包 325,098,784 字节、SHA-512 与清单一致”目前只由假流用例证明（`tests/antigravity-release.test.cjs` 的 264 MiB 用例）。两次真实验证都没有走完：`ebd531b` 之后用真实 `https` 对官方地址跑修复后的安装函数，17 分钟下到 154.8 MiB、中途掉到约 68 KB/s，主动中止；`3cac7ed` 之后实测约 0.1 MiB/s，15 分钟预算内不可能（`test-results/agy-release-limit/report.md` 第 9 节、`test-results/agy-install-ux/report.md` 第 6 节，不入库） | 网络好的时候跑 `node test-results/agy-release-limit/real-download.cjs`（可执行文件路径与 staging 都在临时目录，跑完删除，不碰真实的 `%LOCALAPPDATA%\agy`） | 网络好的时候 |
 | 临时目录里留着一份应用数据库的副本 | `%LOCALAPPDATA%\Temp\mindcraft-db-live-c0A6Ct`（2026-12-19 13:52:04 创建）是读渠道 Key 时复制出来的数据库副本，含真实 Key；推测是某个会话在复制与删除之间被中途结束留下的（`test-results/agy-install-ux/report.md` 第 6 节，不入库）。这里只作记录，没有动它 | 归属由主会话确认后清理 | 待主会话确认 |
+| Claude 状态栏与页脚口径不同 | 状态栏是 transcript 聚合（查询路径），页脚是 `sdk-result` 定稿的快照（主进程写进 result 消息的 `msg._turnTokens`，不带 `costUsd`）；同一轮两者数值不同（第 1 步修好查询冷路径的推送 `d5a8188` 后，回合结束后状态栏被 transcript 聚合覆盖，差异仍在）。重开后两者都变成 transcript 聚合。根因在翻译层/渠道，不在阶段 3 的表示层接线（E.15；`test-results/phase3/report.md` 第 3、4 步，不入库） | 本阶段不修，作为基线记入页脚 golden（第 4 步）；后续再对齐两处口径 | 待定 |
+| Claude 回合结束后状态栏型号消失、重开后又出现 | 回合结束后状态栏的型号一段消失，重开应用打开历史会话后又出现（现状，E.15） | 本阶段保持现状、作为基线进 golden；后续处理 | 待定 |
+| WorkBuddy 刚激活后前三次发送被拒 | 新激活 WorkBuddy 渠道后前几次发送被拒（`codebuddy.cmd --help` 能力探测失败的既有问题，与上面“发送前的 CLI 能力探测偶发失败”同一现象）：前三次被拦下，第 4 次变成“未发送”行，0 条载荷；`step4` 录制遇到，换 DeepSeek Flash 渠道后的 `step4b` 与第 5 步 `home5` 都没再出现（E.15） | 既有问题，本阶段不修；连同提示不带内部命令行、探测失败不丢消息一起处理 | 未排期 |
+| WorkBuddy、Antigravity 的 `source` / `scope` 停在第一条数值相同的载荷上 | 等效判定不比较 `source` / `scope` 时，状态栏保留的这两个字段停在第一条数值相同的载荷上（例如同一轮 `usage_update` 与 `prompt_result` 数值相同，先到的留下）；`_runId` 不进等效判定 | 保持现状（不进等效判定），后续处理 | 待定 |
+| 行尾换行隐患（`core.autocrlf=true`、仓库没有 `.gitattributes`） | 仓库没有 `.gitattributes`，开发机的 Git 配置 `core.autocrlf=true`：文本文件提交/检出时行尾会被转换，容易产生整文件差异或混合行尾（阶段 3 的 `fixtures-lock.json`、`expected/*.json` 等每次写文件都提示 LF 将变 CRLF；E.15） | 本阶段不新增 `.gitattributes`；后续统一行尾策略 | 待定 |
+| Codex 回合结束后时长先归零再恢复 | 回合结束后状态栏的时长先闪成 0 再恢复成该轮时长；显式的 0 按 K.7 第 1 条原样写入（E.15） | 保持现状（K.7 第 1 条）；后续处理 | 待定 |
+| Claude、Codex 第 2 轮运行中先显示上一轮数值 | 同一会话第 2 轮运行中，面板自己的查询把上一轮聚合并进新回合，状态栏先显示上一轮的数值再被本轮 live 值替换；根因在查询路径，不在阶段 3 的表示层接线（E.15） | 本阶段不修；后续在查询路径处理 | 待定 |
+| Antigravity Home 同日 transcript 被重复累加 | 一轮会话在 `~/.gemini/antigravity-cli/brain/<会话>/.system_generated/logs/` 下同时写内容相同的 `transcript.jsonl` 与 `transcript_full.jsonl`，另有 `logs/chunks/**` 副本；`homeMetrics.js` 的 `walkDir(root, depth 3)` 把 `logs` 下两份各扫一遍，Home 当日汇总与 `sessionCount` 都是两倍（`ag-home5`：单份 14493 / 1249 / 9473，`getTodayStats().antigravity` 是 28986 / 2498 / 18946、`sessionCount 2`；E.15）。既有行为，不是阶段 3 引入 | 修它要改 `homeMetrics.js` 的扫描或 Antigravity 目录约定，超出 K.3.3“不改产品代码”；待定 | 待定 |
 
 账号额度的既有证据在历史方案 `docs/archive/antigravity-provider-plan.md`：R9、B5 记录 API Key 模式下 `agy usage` 与登录态耦合、不可假定可查；B3 记录已登录与过期状态未验证；B10 记录订阅账号下的真实输出未测。
 
@@ -626,6 +634,22 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 
 **补记（2026-12-19 09:45）。** 机器解锁后（09:44 检查时 `LogonUI.exe` 已不在运行），`npm run test:e2e` 跑了一遍：36 通过 / 0 失败 / 0 跳过，退出码 0，31 秒；锁屏期间被跳过的 Phase 10 剪贴板子测试这次实跑并通过。跑的是仓库根的 `dist/`（08:43 的构建，即 wb.7 打包所用的渲染层）加仓库里的开发版 Electron（代码是 `d3442ea` 的工作区，产品代码与 `673e36f` 相同），隔离的临时 userData，不需要真实 Key；日志 `test-results/provider-seed/e2e-r5.log`（不入库）。至此锁屏时 35 通过 / 1 跳过、解锁后 36 / 36 两种情况都有实机结果，上面“解锁后的 36/36 尚未在任何提交上重跑”一句以这里为准。安装包本身没有装、没有跑。同一轮独立复验（r5）在 `d3442ea` 的源码构建上用真实 Key 重跑了本版功能，结论记在附录 B“WorkBuddy 输入框里换型号不生效”一行（`test-results/provider-seed/regression-report-r5.md`、`acceptance-index-wb7.md`，不入库）。
 
+### E.15 阶段 3 记录（2026-12-19）
+
+阶段 3（Metrics 表示层接入公共契约，附录 K）的退出条件按 K.4 逐条给出证据。执行明细、每步的现状与事故记录在 `test-results/phase3/report.md`（不入库）。真实录制所用渠道：Claude = DeepSeek 官方 `https://api.deepseek.com/anthropic`、`deepseek-flash`；Codex = 应用里激活的 `deepseek` 行（`https://api.mindcraft.com.cn/v1`、`deepseek-flash`）；WorkBuddy = DeepSeek 官方 `https://api.deepseek.com`、`deepseek-flash`（智谱 CodingPlan 额度用完，本轮未使用、未重试）；Antigravity = MindCraft、`gemini-4-carbon`。
+
+**提交（均已推送）**：K.7 第 8 条 `d0355f0`；K.7 第 9 条 `d5a8188`；K.7 第 2 条 `3c8a065`；K.3.1 `4f2ac63`、`8ab83a7`、`d81751c`、`02144bc`、`6b9691a`（公共件 `metricsSnapshot.mjs` 与四家 adapter、四家状态栏接线、Claude 4 个额度字段进等效判定、Antigravity 上下文映射）；K.3.2 `2028407`、`ee889d5`、`fc6a347`、`f76df21`、`ba65879`、`e24c5f8`（终值来源 `finalSource`、四个页脚挂载处、WorkBuddy / Antigravity 共用壳页脚挂载与不新建空助手消息）；K.3.3 `22259d4`、`bcc36bb`、`ab92160`（WorkBuddy 真实 transcript 样本、四家 Home 快照与内容锁、页脚 golden 重录）。同期另一个会话提交 `0609b41`（`npm test` 入口核对每个文件都真的跑了）。
+
+| # | 条件 | 证据 |
+| --- | --- | --- |
+| 1 | 四家 golden fixtures | `tests/metrics-baseline.test.cjs` 11 项（原 7 项 + K.3.3 四家 Home 快照）；四类 golden 四家齐全：① 翻译层 `expected/{claude,codex,workbuddy,antigravity}.json`；② 状态栏 `expected/status-bar/<provider>.json` 与 `payloads/<provider>.jsonl`（真实载荷录制，`tests/metrics-status-bar-golden.test.mjs`；等价 `tests/metrics-snapshot.test.mjs`）；③ 页脚 `expected/turn-tokens/<provider>.json`（`tests/metrics-turn-tokens-golden.test.mjs` 8 项、`tests/metrics-turn-tokens-mounts.test.mjs` 3 项、`tests/turn-tokens-attachment.test.mjs` 的四家来源判定）；④ Home `expected/home/<provider>.json`（已进 `fixtures-lock.json`，`kind: home-snapshot`）。有意变化都在提交说明里写明原因：`expected/turn-tokens/{workbuddy,antigravity}.json`（`f76df21` 前页脚为空，修复后出现终值）、`expected/workbuddy.json` 新增 `transcript-workbuddy-home.jsonl` 条目（0 条 metrics，`22259d4`）、`expected/turn-tokens/workbuddy.json` 新增同一 fixture 条目（`bcc36bb`）、`fixtures-lock.json`（新样本、README、home-snapshot 锁）。其余快照无未说明变化。 |
+| 2 | 实时一轮 | 四家各真实回复（记录 `test-results/phase3/payloads/`：`payloads/*.json`、`*.payloads.jsonl`、日志、`shots/<记录>/` 截图）。页脚与同一时刻状态栏：Codex、WorkBuddy 逐项相等；Claude 是附录 B 第一行的既定口径差（第 1、2 轮都不同，重开后两者都变成 transcript 聚合）；Antigravity 页脚 = `prompt_result` 终值（如 14465 / 1154 / 9480），状态栏上下文环来自 `contextUsed/contextSize → contextUsage/contextWindow`（K.7 第 3 条，预期变化），页面 in/out 读数是数字动画中间值、对照以载荷与回放台为准（决定第 6 条）。四家五轮页脚文本与回放台逐字相等（`step4-verify.txt`）。Antigravity 首轮曾出现“只有页脚的空气泡”，`ba65879` 让共用壳不再新建空助手消息后消失。WorkBuddy 在旧 GLM 渠道的 `step4` 因 `codebuddy.cmd --help` 探测失败三次被拒（第 4 次成“未发送”行、0 条载荷，附录 B 跟进项），换 DeepSeek Flash 后 `step4b`、`home5` 正常。真实 `~/.codex` 没有新增 rollout（`real-codex-*.txt`）。 |
+| 3 | 历史恢复 | 界面基线对照（`test-results/phase3/ui-before` 对 `ui-after5`，HEAD `e24c5f8`）：dark / light 的 `claude-code/02-history-session` 与 `codex/02-history-session` 事实逐项一致——Claude 状态栏 `📊 in 1.8k / out 124 / cache 2.7k`、上下文 1%、用时 6s；Codex `🤖gpt-5.2`、`📊 in 300 / out 90 / cache 800`、上下文 0%（1.2k / 272.0k）、用时 1s；`history-statusbar-metrics-first-open` 两次都是 true。真实重开录制：Claude、Codex 状态栏与历史一致；Antigravity、WorkBuddy 的状态栏用量以空为基线（K.7 第 5 条）——Antigravity 重开后只有型号与上下文环 1%（13.0k / 1048.6k tokens）、用量为空；WorkBuddy 重开后状态栏只有型号、用量为空。98 张静态界面截图没有 Metrics 变化（差异都查清为采集抖动/动画帧/后台扫描，见 `report.md` 第 4 步末）。 |
+| 4 | Home 对账 | 静态（`home-static-reconcile.txt`）：隔离 HOME 种入两条合成 transcript，`getTodayStats().combined` = 手算 2172 / 274 / 3524 = 真实应用首页 `ui-after5` 读数 2.2K / 274 / 3.5K。动态（`home-reconcile.txt`，四家各一轮 `home5`）：运行前全 0；运行后 Claude 44147 / 596 / 29440 / 0、Codex 2691 / 5455 / 160128 / 0、WorkBuddy 24857 / 57 / 24576 / 0、Antigravity 28986 / 2498 / 18946 / 0（sessionCount 2）；增量 = 官方 transcript 今日新增行按 Home 口径的手算值（Antigravity 按 Home 实际扫描深度只取 `logs` 下两份，见附录 B 最后一行），`combined` 与 7 日趋势最后一行都等于该家。重开（`home.afterReopen`）：四家逐项等于重开前。 |
+| 5 | 门禁 | 最终提交 `ab92160`（2026-12-19 17:18–17:20，日志 `test-results/phase3/gate/step5-*.log`，不入库）：`npm test` 第一段 156 个文件 1647 项（1646 通过 / 1 跳过，跳过的是环境不允许建符号链接的 `copySkillDirAtomic` 用例）、第二段 50 个文件 528 / 528，`PASS - 2/2 segments ran to completion`；`npm run test:contract` 1667 / 1667；`npm run build` 通过；`npm run test:e2e` 36 / 36（锁屏时该子测试按原因跳过，35 通过 / 1 跳过）。K.7 第 8 条的 5 个测试已随 `d0355f0` 在 `test:segment1` 里。 |
+
+**实际与原文的两处出入（照实记，不自行改原文，待主会话定）**：1）K.3.2 真实验证末句的“Antigravity、WorkBuddy 现状没有页脚”是修复前的情况；`f76df21` / `ba65879` 之后两家重开后页脚仍在且数值不变（WorkBuddy `50.5k / 250 / 25.2k`，Antigravity `14.5k / 1.2k / 9.5k`），状态栏用量仍为空（Antigravity 只有型号与上下文环）。是否清掉或改 K.3.2 原句未定。2）Codex 重开后页脚只剩最后一轮那条（改动前的 `base` 录制也如此，不是阶段 3 引入）。另：Antigravity Home 同日两份 transcript 重复累加是既有行为，列入附录 B 最后一行。
+
 ## 附录 F：复盘（2026-12-18）
 
 用户在验收 wb.4 后指出这一轮没有按本方案推进，要求停下复盘。以下是对照本方案、`architecture.md`、`ui-contract.md` 和代码得出的事实；F.4 的纠正顺序已于 2026-12-18 经用户确认，第 1、2 条的落地见附录 G、附录 H。
@@ -699,7 +723,7 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 | Task Surface：技能与插件 | 无 | — | `claudeCode/components/ManageSkills.vue`（1036 行）、`ManagePlugins.vue`（549 行）。Codex 没有自己的实现，经 `../claudeCode/components/` 引用这两份（T1 基线里的跨 Provider 引用）。入口按钮只在两份私有的 `InputToolbar.vue` 里 |
 | Task Surface：会话指令 | `components/SessionInstructionDialog.vue`（329 行），Claude Code 与 Codex 在用 | — | 入口（“指令”按钮与启用开关）只在两份私有的 `InputToolbar.vue` 里。公共壳既没有入口，也没有挂这个对话框 |
 | Task Surface：编排与顶部信息坞 | `TopDock.vue`（192 行）、`OrchestratorPanel.vue`（578 行）；`utils/orchestrationMaterialization.mjs` | — | 无。四家都在用公共的 `TopDock` 与 `OrchestratorPanel`；Claude Code 把任务条与编排面板做成同一排的两个页签，其余三家只挂编排面板 |
-| Metrics 展示 | `components/StatusBarMetrics.vue`（402 行）、`TokenMetaRow.vue`（70 行）；`composables/useAgentMetricsController.js`、`useAnimatedNumber.js`；`utils/agentMetricsMerge.mjs`（39 行）、`metricsDedupHelper.js`、`turnTokensAttachment.mjs`、`persistedMetrics.mjs` | 主进程的各家翻译层（§3：公式不在本轮重写） | 四家都直接用公共的 `StatusBarMetrics`，没有同名副本。一处不同名的私有实现：`claudeCode/utils/claudeMetricsMerge.mjs`（41 行）的等效键比公共的 `agentMetricsMerge.mjs` 多 4 个账号额度字段。`codeX/utils/codexMetricsMerge.mjs` 是转发壳 |
+| Metrics 展示 | `components/StatusBarMetrics.vue`（402 行）、`TokenMetaRow.vue`（70 行）；`composables/useAgentMetricsController.js`、`useAnimatedNumber.js`；`utils/agentMetricsMerge.mjs`（39 行）、`metricsDedupHelper.js`、`turnTokensAttachment.mjs`、`persistedMetrics.mjs`、`utils/metricsSnapshot.mjs`（183 行；阶段 3 新增：公共键 15 个与各家附加键的声明、`createMetricsAdapter()`（额外键、显示键、载荷映射、终值来源 `finalSource`）、`projectMetricsPayload`、`pickTurnTokenFields` / `pickTurnTokens`、等效判定；测试 `tests/metrics-snapshot.test.mjs`，已登记 `PUBLIC_MANIFEST`） | 主进程的各家翻译层（§3：公式不在本轮重写）；四家的指标 adapter（阶段 3 新增，名字不同、由本表登记）：`claudeCode/utils/claudeMetricsAdapter.mjs`（26 行，4 个额度附加键，`finalSource: 'given'`）、`codeX/utils/codexMetricsAdapter.mjs`（17 行，`finalSource: 'given'`）、`codeBuddy/utils/codebuddyMetricsAdapter.mjs`（19 行，`source`/`scope`/`_runId`，终值 `scope === 'turn-final'`）、`antigravity/utils/antigravityMetricsAdapter.mjs`（47 行，`contextUsed/contextSize → contextUsage/contextWindow` 映射，`source`/`scope`/`_runId` 等附加键，终值 `prompt_result` 优先、否则 `usage_update` 的 `turn-final`） | 四家都直接用公共的 `StatusBarMetrics`，没有同名副本。一处不同名的私有实现：`claudeCode/utils/claudeMetricsMerge.mjs`（41 行）的等效键比公共的 `agentMetricsMerge.mjs` 多 4 个账号额度字段。`codeX/utils/codexMetricsMerge.mjs` 是转发壳 |
 
 不在五个能力域里、同样只有一份的公共件：
 
@@ -1353,9 +1377,9 @@ Claude、Codex 另加一条 TurnStore 的 golden：同一串样本经 `applySamp
 
 | # | 条件 | 证据 |
 | --- | --- | --- |
-| 1 | 四家 golden fixtures | `tests/metrics-baseline.test.cjs` 的 7 项通过；`expected/*.json` 与 `fixtures-lock.json` 在阶段 3 的提交里没有未说明的变化，有变化的在提交说明里写明原因；K.3 新增的载荷、状态栏、页脚、Home 四类 golden 四家齐全，全部在 `npm test` 或契约集里 |
+| 1 | 四家 golden fixtures | `tests/metrics-baseline.test.cjs` 的 11 项通过（原 7 项 + K.3.3 的四家 Home 快照）；`expected/*.json` 与 `fixtures-lock.json` 在阶段 3 的提交里没有未说明的变化，有变化的在提交说明里写明原因；K.3 新增的载荷、状态栏、页脚、Home 四类 golden 四家齐全，全部在 `npm test` 或契约集里 |
 | 2 | 实时一轮 | 四家各至少一轮真实回复：状态栏的 live 值与终值、页脚，与主进程同一轮的诊断日志一致。记下提交号与记录路径 |
-| 3 | 历史恢复 | 四家重开应用后打开该会话：Claude、Codex 的状态栏与页脚等于基线（界面基线的 `history-session` 截图与 `history-statusbar-metrics-*` 观察项）；Antigravity、WorkBuddy 以空为基线（K.7 第 5 条） |
+| 3 | 历史恢复 | 四家重开应用后打开该会话：Claude、Codex 的状态栏与页脚等于基线（界面基线的 `history-session` 截图与 `history-statusbar-metrics-*` 观察项）；Antigravity、WorkBuddy 的状态栏用量以空为基线（K.7 第 5 条）：Antigravity 重开后只有型号与上下文环，用量为空；WorkBuddy 重开后状态栏只有型号，用量为空 |
 | 4 | Home 对账 | K.3.3 的静态、动态、重开三项各有记录；两条合成会话之和 2172 / 274 / 3524 对首页 2.2K / 274 / 3.5K 的锚点仍成立 |
 | 5 | 门禁 | `npm test`、`npm run test:contract`、`npm run build`、`npm run test:e2e` 全绿（§5）；E.3 列的 5 个测试已由 `d0355f0` 登记进 `test:segment1`，随 `npm test` 一起跑 |
 
@@ -1392,7 +1416,7 @@ K.5 的十条由主会话代定如下，用户可以改；改了就同步改 K.3
 | 2 | WorkBuddy 的终值是会话累计量：不当作基线。另立提交修口径（翻译层，只动这一处）：本轮已有 live 用量样本时不采用 `result.usage` 的累计值，或按回合起点差分，以实测为准；修完再录 WorkBuddy 的 golden | 附录 B“WorkBuddy 的终值是会话累计量”一行；K.3.1、K.3.2 的 WorkBuddy 行；K.6 第 1 条的例外 |
 | 3 | Antigravity 上下文：做映射 `contextUsed / contextSize → contextUsage / contextWindow`，放在 adapter 里。状态栏会多出上下文环，是预期的可见变化：进真实回归；界面基线里 Antigravity 的相关截图只允许这一处差异，重采并写明 | K.3.1 的 Antigravity 行与真实验证第三条 |
 | 4 | Antigravity 每轮两条终值：以 `prompt_result` 那条为准；没有 `prompt_result` 时才用 `usage_update` 那条；两条不一致时以 `prompt_result` 为准。规则写进 golden、测试与 adapter | K.3.2 的 Antigravity 行 |
-| 5 | 重开为空：本阶段以空为基线；恢复路径另立条目（附录 B），不在阶段 3 | K.3.1 真实验证第二条、K.4 第 3 条；附录 B“Antigravity、WorkBuddy 重开后状态栏与页脚是空的”一行 |
+| 5 | 重开后的状态栏用量以空为基线：Antigravity 重开后只有型号与上下文环，用量为空；WorkBuddy 重开后状态栏只有型号，用量为空。恢复路径另立条目（附录 B），不在阶段 3 | K.3.1 真实验证第二条、K.4 第 3 条；附录 B“Antigravity、WorkBuddy 重开后状态栏与页脚是空的”一行；实际记录见 E.15 |
 | 6 | Claude 的 4 个额度字段：在 K.3.1 收进等效判定（公共键加本家键），不等阶段 4 | K.3.1 第三行 |
 | 7 | ChatView 不碰；`TokenMetaRow` 的 props 不变 | K.6 最后一条 |
 | 8 | 5 个门禁外测试在 K.3.1 之前纳入 `npm test`：已做。`d0355f0` 把五个登记进 `test:segment1`（第一段 148 个文件 1526 项，1525 通过 / 1 跳过；第二段 517 / 517） | K.1.6 末句、K.4 第 5 条 |
