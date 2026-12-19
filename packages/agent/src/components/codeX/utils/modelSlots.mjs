@@ -1,7 +1,7 @@
-// Defaults used only when the active provider has not configured a model slot.
-// Stored provider models and existing sessions always take precedence.
-// beta.51：常量来源改为 shared/providerModelGuard——主进程发送链路的模型归属校验
-// 必须与本选择器的候选集一致（tests/provider-model-guard.test.cjs 锁定 parity）。
+// Codex 模型选择器的候选（统一为「默认模型 + 其他模型」）。
+// beta.51：内置兜底常量仍由 shared/providerModelGuard 单源导出（主进程模型归属校验
+// 使用同一常量），但按 UI 对称统一契约 M.2：兜底模型不再显示在选择器里，备用模型
+// 并入「其他模型」chips。
 import { CODEX_MODEL_SLOT_FALLBACKS as SHARED_CODEX_MODEL_SLOT_FALLBACKS } from '../../../../shared/providerModelGuard.mjs'
 
 export const CODEX_MODEL_SLOT_FALLBACKS = SHARED_CODEX_MODEL_SLOT_FALLBACKS
@@ -17,44 +17,40 @@ function normalizeProvidersState(stored) {
   return { providers, activeIdx, activeProvider }
 }
 
-function firstDistinctModel(candidates, seen) {
-  for (const candidate of candidates) {
-    const value = String(candidate || '').trim()
-    if (value && !seen.has(value)) return value
-  }
-  return ''
+function pushModel(list, seen, value) {
+  const id = String(value || '').trim()
+  if (!id || seen.has(id)) return
+  seen.add(id)
+  list.push(id)
 }
 
+/**
+ * 解析激活 provider 的模型候选：默认模型 + 其他模型（models 与旧 alternativeModels 合并，
+ * 去重保序）。不显示内置兜底模型。
+ */
 export function buildCodexModelSlots({
   storedProviders,
   sessionModel = '',
   runtimeModel = '',
   defaultModel = '',
-  fallbackModels = CODEX_MODEL_SLOT_FALLBACKS,
 } = {}) {
   const { providers, activeProvider } = normalizeProvidersState(storedProviders)
   const currentModel = String(sessionModel || runtimeModel || defaultModel || '').trim()
   const primaryProvider = activeProvider || providers[0] || null
   const primaryDefault = String(primaryProvider?.model || runtimeModel || currentModel || '').trim()
-  const primaryAlts = Array.isArray(primaryProvider?.alternativeModels) ? primaryProvider.alternativeModels : []
-  const items = []
-  const seenModels = new Set()
-
-  if (primaryDefault) {
-    items.push({ id: primaryDefault, slot: 'default' })
-    seenModels.add(primaryDefault)
-  }
-
-  for (let i = 0; i < 3; i++) {
-    const slotModel = firstDistinctModel([primaryAlts[i], fallbackModels[i]], seenModels)
-    if (!slotModel) continue
-    items.push({ id: slotModel, slot: `alt${i + 1}` })
-    seenModels.add(slotModel)
-  }
+  const seen = new Set()
+  const ids = []
+  pushModel(ids, seen, primaryDefault)
+  const declared = [
+    ...(Array.isArray(primaryProvider?.models) ? primaryProvider.models : []),
+    ...(Array.isArray(primaryProvider?.alternativeModels) ? primaryProvider.alternativeModels : []),
+  ]
+  for (const value of declared) pushModel(ids, seen, typeof value === 'string' ? value : value?.id)
+  if (!ids.length) pushModel(ids, seen, primaryDefault || currentModel)
 
   return {
     currentModel,
-    items,
+    items: ids.map((id, index) => ({ id, slot: index === 0 ? 'default' : 'other' })),
     activeProvider: primaryProvider,
   }
 }
