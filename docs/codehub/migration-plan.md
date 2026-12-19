@@ -287,7 +287,7 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 
 ## 附录 B：后续事项
 
-下列事项已与用户对齐，不在阶段 1、2 内实现，按触发时机推进。第 5 到 10 行来自 2026-12-18 的查证与回归（见附录 I），最后七行来自 2026-12-19 的真实验证、型号查证、打包与独立回归（见附录 I、附录 J、E.13）；是否做、何时做以主会话与用户的对齐为准，还没对齐过的，“计划”一栏写“待定”。其中“WorkBuddy 的 effort 控件”一行补充上面“WorkBuddy 思考强度按模型门控”一行：那一行写的“API Key 模式保持静态”，实测是六档到不了请求（附录 I.4）。
+下列事项已与用户对齐，不在阶段 1、2 内实现，按触发时机推进。第 5 到 10 行来自 2026-12-18 的查证与回归（见附录 I），第 11 行起来自 2026-12-19 的真实验证、型号查证、打包与独立回归（见附录 I、附录 J、E.13、E.14）；是否做、何时做以主会话与用户的对齐为准，还没对齐过的，“计划”一栏写“待定”。其中“WorkBuddy 的 effort 控件”一行补充上面“WorkBuddy 思考强度按模型门控”一行：那一行写的“API Key 模式保持静态”，实测是六档到不了请求（附录 I.4）。
 
 | 事项 | 现状 | 计划 | 触发时机 |
 | --- | --- | --- | --- |
@@ -304,11 +304,15 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 | Antigravity：反代给三个不可用的型号加别名 | 会话清单里的 `gemini-4-argon`、`gemini-3.7-flash`、`gemini-3.6-flash` 在 MindCraft 反代上是 400 `model_not_found`，CLI 把它当成一条普通助手消息返回，应用拦不住；现在靠应用侧按渠道端点过滤（`67cb680`，附录 J.3、J.6） | 反代侧加别名：`gemini-4-argon → gemini-4-carbon`、`gemini-3.7-flash → gemini-3.8-flash`、`gemini-3.6-flash → gemini-3.8-flash`；加完后撤掉应用侧的过滤。反代上 `gemini-3.1-pro-preview` 由 Flash 档（`gemini-3.8-flash-tiered`）应答，这个别名要不要改由产品层面决定 | 待定（反代侧，未做） |
 | `tests/acp-connection.test.cjs` 在整套运行里偶发 cancelledByParent | 已修复（2026-12-19，提交 `0beecf4`）：问题在测试自身——forced close 一条用的是不发 exit 的假 child，`close()` 只靠 unref 的定时器等待，整套运行到这一条时前面留下的 taskkill 进程已经退出、事件循环为空，node:test 在第一次 await 后就把它和后面没轮到的 taskkill 一条记为 cancelled（单独跑该文件 10 / 10，是因为那时残留进程还活着）；现在给这一条挂一个 ref 的保活句柄，修复前整套第一段 10 轮里 8 轮复现，修复后 15 轮整套 0 轮，产品模块未改 | 无 | 已完成（2026-12-19） |
 | `npm test` 两段用 `&&` 串联，第一段失败时第二段不跑 | 已修复（2026-12-19，提交 `caebf71`）：`npm test` 改经 `tests/run-npm-test.cjs` 运行，两段无论各自结果都跑完，任何一段退出非 0 或没跑出汇总则整体退出非 0，末尾分别打印两段的数字；文件清单仍是 package.json 的单一来源（`test:segment1` / `test:segment2`，可单独重跑），行为由 `tests/run-npm-test.test.cjs` 守卫 | 无 | 已完成（2026-12-19） |
-| `test:e2e` 的剪贴板子测试在锁屏时必然失败 | 已修复（2026-12-19，提交 `1eabc6e`）：Phase 10「右键路径锚点弹出三项菜单，复制路径写入剪贴板」开头先探测系统剪贴板能不能读（只判断可读性，内容不输出），读不到时把这一条标成 skip 并写明原因，计入 skipped、不算通过，其余 35 条照常；机器锁着时实测两遍均为 35 通过 / 1 跳过 | 无 | 已完成（2026-12-19） |
+| `test:e2e` 的剪贴板子测试在锁屏时必然失败 | 已修复（2026-12-19，提交 `1eabc6e`）：Phase 10「右键路径锚点弹出三项菜单，复制路径写入剪贴板」开头先探测系统剪贴板能不能读（只判断可读性，内容不输出），读不到时把这一条标成 skip 并写明原因，计入 skipped、不算通过，其余 35 条照常；机器锁着时实测两遍均为 35 通过 / 1 跳过，解锁后这一条实跑通过（E.14 补记） | 无 | 已完成（2026-12-19） |
 | Antigravity 输入框的推理强度在第一轮对话之前是禁用的 | 档位来自会话：新会话第一轮对话之前，推理强度控件是“请选择”、禁用（模型已有 4 项可选）；第一轮之后推理强度才可选（附录 J.7） | 待定 | 未排期 |
 | Antigravity 渠道表单的“本地回环地址不使用系统代理”在地址不是回环地址时也显示 | 这个复选框默认勾选，地址为空、选了预设的真实地址 `https://api.mindcraft.com.cn/antigravity` 时都照常显示（附录 J.7） | 待定 | 未排期 |
 | `ACC_PRODUCT_CONFIG_V3` 是没有正式文档的内部接口 | WorkBuddy 的 Responses 渠道靠它内联型号配置（`a14a1c0`）；只在 CodeBuddy CLI 2.185.0 上实测过，CLI 升级后可能变化（附录 C） | CLI 升级后复测 Responses 渠道：型号配置是否仍被读入、`--effort` 是否仍到得了请求 | CLI 升级后 |
-| WorkBuddy 输入框里换型号不生效 | 已修复（2026-12-19）。原因有三处：共用壳在每次发送前和设置变更后把会话的型号一律对齐到渠道默认值，不看“用户显式选过”（`836cfa9`）；运行中的一轮报上来的型号会写回会话，盖掉刚选的值（`26df8a0`）；WorkBuddy 的面板状态没有存“显式选过”的标记，重开后选择丢失（`4143517`）。规则见 ui-contract §3.2：选的型号从下一次发送起生效并一直保留；新会话从渠道默认型号开始；换了渠道或换成账号模式后，新配置仍提供就保留，不提供就回到它的默认型号并清掉标记 | 无 | 已完成（2026-12-19） |
+| WorkBuddy 输入框里换型号不生效 | 已修复（2026-12-19）。原因有三处：共用壳在每次发送前和设置变更后把会话的型号一律对齐到渠道默认值，不看“用户显式选过”（`836cfa9`）；运行中的一轮报上来的型号会写回会话，盖掉刚选的值（`26df8a0`）；WorkBuddy 的面板状态没有存“显式选过”的标记，重开后选择丢失（`4143517`）。规则见 ui-contract §3.2：选的型号从下一次发送起生效并一直保留；新会话从渠道默认型号开始；换了渠道或换成账号模式后，新配置仍提供就保留，不提供就回到它的默认型号并清掉标记。独立复验（r5，2026-12-19，`test-results/provider-seed/regression-report-r5.md` 第 4–6 节，不入库）：在 `d3442ea` 上（与打包所用 `673e36f` 产品代码相同）按新规则的七条逐条通过，第 13 项检查项 11 / 11；八轮都是真实回复，三处来源逐轮一致——转发层记到的请求型号、CLI 命令行上的 `--model`、回合后的输入框下拉与状态栏（型号是脚本改下拉的值并触发 `change`，走的处理函数与界面选择相同）。同一次复验里，Responses 渠道显式选的推理强度在退出重开后仍在，请求体里的 `reasoning.effort` 仍是 `high`（第 14 项 4 / 4）。Antigravity 只换型号、不选档位的路径没有变：五轮与 r4 逐轮相同（`thinkingLevel` 依次是 HIGH、HIGH、HIGH、HIGH，手动选 Low 后是 LOW），r5 跑过的六项在转发层的请求汇总与 r4 逐项相同。安装包本身没有装、没有跑，复验用的是同一产品代码的源码构建 | 无 | 已完成（2026-12-19） |
+| WorkBuddy 发送前的 CLI 能力探测偶发失败，会把那一条消息拦下 | 发送前应用并行跑一次 `codebuddy --version` 和 `--help`，各 5 秒超时（`packages/agent/electron/shared/cliHelpParser.js`）；探测抛错时缓存条目被删掉，下次发送重新探测。r5 补跑的那一遍（`wb-r5e`）第 2 项里出现过一次 `--help` 没成功：那条消息被拦下，气泡带“未发送”，提示条是“WorkBuddy 未能接收这条消息：Command failed: … codebuddy.cmd --help”，内部命令行直接带了出来，转发层没有请求；随后的发送正常。r4 的 4 遍和 r5 其余各次发送都没有出现，没有复现，原因按现象判断是进程启动慢或超时（r5 第 8 节） | 两点可改：提示条不带内部命令行；探测失败不丢那条消息 | 未排期 |
+| 点“新对话”后不发送，历史里会留下“新对话 / 草稿”条目 | 两家都是：新建会话不发消息，左侧历史里就多一条草稿；r5 在 WorkBuddy 第 13 项多次新建会话后左侧有 5 条；重开后这些草稿不再出现（r4 起有记录，r5 第 8 节） | 待定 | 未排期 |
+| WorkBuddy 的 Chat 渠道下，CLI 命令行每轮都带一个不生效的 `--effort medium` | 界面上推理强度控件禁用、写着“由模型服务端决定”，CLI 命令行上仍是 `--model <型号> --effort medium`；`medium` 是面板 profile 的默认值（`codeBuddy/panelProfile.mjs` 的 `effort.default`），这些会话从没选过档位。请求体里没有 `reasoning.effort`、`reasoning_effort`、`thinking.type`（r5 补跑的 6 次 Chat 请求，只看了这三个字段名；附录 I.4），不影响请求，只是多一个参数（r5 第 8 节） | 待定 | 未排期 |
+| `terminateProcessTree` 起的 `taskkill.exe` 没有 `unref` | `packages/agent/electron/shared/acp/jsonRpcConnection.js` 的 `terminateProcessTree` 在 Windows 上用 `execFile` 起 `taskkill.exe`，返回的子进程没有 `unref`：`taskkill.exe` 卡住时，裸 Node 进程会陪它不退出；Electron 主进程不受影响。产品代码没有改。相关但没有查明的一次：CPU 压力实验里 `tests/acp-connection.test.cjs` 的测试进程存活 12 分钟不结束，没有留下进程树，之后带看门狗再压 4 轮没有复现，“`taskkill.exe` 没退出”只是未验证的猜测。Codex 传输层的 `terminateOwnedChild`（`codex/cliTransport.js`）是同一写法。来源 `test-results/gate-honesty/report.md` 第 2 节（不入库） | 待定 | 未排期 |
 
 账号额度的既有证据在历史方案 `docs/archive/antigravity-provider-plan.md`：R9、B5 记录 API Key 模式下 `agy usage` 与登录态耦合、不可假定可查；B3 记录已登录与过期状态未验证；B10 记录订阅账号下的真实输出未测。
 
@@ -582,7 +586,7 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 - `npm test` 脚本是“第一段 && 第二段”。打包时的两轮（02:20、02:26，`test-results/wb6/npm-test-run{1,2}.log`）和此前的 02:03 一轮（`test-results/agy-defaults/out/gate-npm-test.log`）都只跑了第一段：各有 2 项 cancelled（`tests/acp-connection.test.cjs` 的 forced close、taskkill 两项，`cancelledByParent`），第一段 exit 1，第二段的 500 项被 `&&` 跳过、没有跑。所以“两轮整套”实际只是第一段。日志在本机，不入库。
 - “已知的偶发”不准确：12-18 20:50 到 22:24 的九轮整套（`test-results/provider-seed/fix7/` 下的 `npm-test-{1,2,3,4,5,6,7,4b,4c}.log`）两段都是 0 cancelled（第一段 1439 到 1464 项，第二段各 500 项）；连续出现三次是从 12-19 02:03 起的。
 - 02:50 起在 `89e90ea` 上重跑（与 `4dcdd61` 只差本文件）：第一段 1488 项 1487 通过 / 0 失败 / 0 cancelled / 1 跳过（exit 0）；第二段单独跑，500 / 500。两段都通过。这一轮的数字由主会话提供，本机 `test-results/` 下没有它的日志。
-- `test:e2e` 的 35 / 36：未完成。仍待解锁后在同一提交上重跑两遍，结果出来后在这里补一行。
+- `test:e2e` 的 35 / 36：锁屏下的结果。解锁后的实机结果见 E.14 补记——在 wb.7 打包所用的构建上跑了一遍，36 通过 / 0 失败 / 0 跳过；wb.6 所用的构建没有在解锁后单独重跑的记录。
 
 ### E.14 打包记录：`1.4.9-wb.7`（2026-12-19）
 
@@ -598,6 +602,8 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 - 打包产物截图对照（blue 主题 49 张，与同一提交的源码构建基线对照，`test-results/wb7/compare-wb7-vs-pass7.json`）：**49 张全部逐字节一致**，0 差异、0 缺失。源码与打包两次采集均 0 step errors、0 stale-frame。资产在本机 `test-results/wb7/pass7-blue/`、`wb7-blue/`（不入库）。
 - 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（本版功能未重测，沿用 E.12 引用的验收事实）。
 - 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
+
+**补记（2026-12-19 09:45）。** 机器解锁后（09:44 检查时 `LogonUI.exe` 已不在运行），`npm run test:e2e` 跑了一遍：36 通过 / 0 失败 / 0 跳过，退出码 0，31 秒；锁屏期间被跳过的 Phase 10 剪贴板子测试这次实跑并通过。跑的是仓库根的 `dist/`（08:43 的构建，即 wb.7 打包所用的渲染层）加仓库里的开发版 Electron（代码是 `d3442ea` 的工作区，产品代码与 `673e36f` 相同），隔离的临时 userData，不需要真实 Key；日志 `test-results/provider-seed/e2e-r5.log`（不入库）。至此锁屏时 35 通过 / 1 跳过、解锁后 36 / 36 两种情况都有实机结果，上面“解锁后的 36/36 尚未在任何提交上重跑”一句以这里为准。安装包本身没有装、没有跑。同一轮独立复验（r5）在 `d3442ea` 的源码构建上用真实 Key 重跑了本版功能，结论记在附录 B“WorkBuddy 输入框里换型号不生效”一行（`test-results/provider-seed/regression-report-r5.md`、`acceptance-index-wb7.md`，不入库）。
 
 ## 附录 F：复盘（2026-12-18）
 
