@@ -264,9 +264,23 @@ test('回放台切的是面板里的原文：三处 onMetricsUpdate 与查询结
   assert.ok(claude.includes('...buildNewClaudeTurnMetrics(tab),'))
   assert.ok(claude.includes('if (!result.model) result.model = getClaudeTabModel(tab)'))
   assert.ok(claude.includes('if (!result.model) result.model = getClaudeTabModel(chat)'))
-  const codex = readPanelSource(PROVIDERS.codex.panel)
-  assert.ok(codex.includes('function onMetricsUpdate(data) {'))
-  assert.ok(codex.includes('markCodexTurnAccepted(tab, {'))
+  // CodeX 已切到共用壳：onMetricsUpdate / 回合起始都来自壳，adapter 由 profile 声明；
+  // 查询结果由 codexPanelRuntime.refreshMetricsForChat 主动拉取后喂给壳的 metricsCallback。
+  const codexShell = readPanelSource(PROVIDERS.codex.panel)
+  assert.ok(codexShell.includes('function onMetricsUpdate(data) {'))
+  assert.ok(codexShell.includes('runtime.markTurnAccepted(tab, {'))
+  assert.ok(codexShell.includes('const { increment: metricsPayload, thinking: metricsThinking } = profile.metrics.adapter.project(data)'))
+  const codexProfile = fs.readFileSync(
+    path.join(ROOT, 'packages/agent/src/components/codeX/panelProfile.mjs'),
+    'utf8',
+  )
+  assert.match(codexProfile, /adapter:\s*codexMetricsAdapter/)
+  const codexRuntime = fs.readFileSync(
+    path.join(ROOT, 'packages/agent/src/components/codeX/utils/codexPanelRuntime.mjs'),
+    'utf8',
+  )
+  assert.ok(codexRuntime.includes('codexAgentQueryMetrics'))
+  assert.ok(codexRuntime.includes('codexRuntime.metricsCallback?.({'))
   const shell = readPanelSource(PROVIDERS.workbuddy.panel)
   assert.ok(shell.includes('function onMetricsUpdate(data) {'))
   assert.ok(shell.includes('runtime.markTurnAccepted(tab, {'))

@@ -15,7 +15,6 @@ const read = relative => fs.readFileSync(path.join(ROOT, relative), 'utf8').repl
 
 const MOUNTS = [
   'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue',
-  'packages/agent/src/components/codeX/index.vue',
   'packages/agent/src/components/codeX/composables/useCodexAgentStream.js',
   'packages/agent/src/components/claudeCode/composables/useClaudeAgentStream.js',
 ]
@@ -28,18 +27,20 @@ test('四个挂载处都经 adapter 取终值（六字段的取法只在公共�
   // 共用壳的页脚在终值 push 到达时就挂（那时会话还在运行，不能等 tab.thinking 变 false）。
   assert.equal(/if \(!tab\.thinking\) \{\s*syncFooterTurnTokens/.test(shell), false)
 
-  const codexIndex = read(MOUNTS[1])
-  assert.ok(codexIndex.includes('const turnTokens = codexMetricsAdapter.pickTurnTokens(result)'))
-  // 一处定义加两处调用（refreshMetricsForChat 的互动路径与 await 路径）。
-  assert.equal(codexIndex.split('syncCodexFooterTurnTokens(').length - 1, 3)
+  // CodeX 面板已切到共用壳：终值取法由 profile.metrics.adapter 声明，查询结果也喂回壳的 onMetricsUpdate。
+  const codexProfile = read('packages/agent/src/components/codeX/panelProfile.mjs')
+  assert.match(codexProfile, /metrics:\s*\{\s*\n\s*adapter:\s*codexMetricsAdapter/)
+  const codexRuntime = read('packages/agent/src/components/codeX/utils/codexPanelRuntime.mjs')
+  assert.ok(codexRuntime.includes('codexAgentQueryMetrics'))
+  assert.ok(codexRuntime.includes('codexRuntime.metricsCallback?.({'))
 
-  const codexStream = read(MOUNTS[2])
+  const codexStream = read(MOUNTS[1])
   assert.ok(codexStream.includes('const turnTokens = codexMetricsAdapter.pickTurnTokens(perTurnTokens)'))
 
-  const claudeStream = read(MOUNTS[3])
+  const claudeStream = read(MOUNTS[2])
   assert.ok(claudeStream.includes('const turnTokens = claudeMetricsAdapter.pickTurnTokens(msg._turnTokens)'))
 
-  // 反过来：四个挂载处不再各自手写六个字段名（六字段的取法只有公共件一处）。
+  // 反过来：各挂载处不再各自手写六个字段名（六字段的取法只有公共件一处）。
   for (const relative of MOUNTS) {
     const source = read(relative)
     const fieldWrites = source.match(/inputTokens:\s*[A-Za-z_$][\w$]*\.inputTokens/g) || []

@@ -138,20 +138,36 @@ test('codex: active model set mirrors the model picker slots including dedupe or
   const configs = [
     { providers: [{ model: 'A', alternativeModels: [] }], activeIdx: 0 },
     { providers: [{ model: 'A', alternativeModels: ['B', 'C'] }], activeIdx: 0 },
-    // 备选 i 与主模型重复：选择器用兜底槽位 i 补位
+    // 备选 i 与主模型重复：选择器去重（不再用兜底槽位补位）
     { providers: [{ model: 'A', alternativeModels: ['A', 'X'] }], activeIdx: 0 },
-    { providers: [{ model: 'A', alternativeModels: ['B', 'B', 'B', 'E'] }], activeIdx: 0 },
+    { providers: [{ model: 'A', alternativeModels: ['B', 'B', 'C'] }], activeIdx: 0 },
     { providers: [{ model: ' ', alternativeModels: ['B'] }, { model: 'Z' }], activeIdx: 0 },
     { providers: [{ model: 'Z' }, { model: 'A', alternativeModels: ['gpt-5.6-terra', ''] }], activeIdx: 1 },
   ]
   for (const storedProviders of configs) {
     const { items } = buildCodexModelSlots({ storedProviders, runtimeModel: '', sessionModel: '' })
     const active = storedProviders.providers[storedProviders.activeIdx]
+    // 主进程 guard 仍把内置兜底视为已知候选（兼容旧会话）；选择器只列 provider 声明的模型。
+    const guardKnown = guard.buildCodexActiveModelSet({
+      activeModel: active?.model || '',
+      alternativeModels: active?.alternativeModels || [],
+    })
+    for (const item of items) {
+      assert.ok(guardKnown.includes(item.id), `picker candidate ${item.id} must stay known to the guard`)
+    }
+    const declared = [active?.model, ...(active?.alternativeModels || [])]
+      .map(v => String(v || '').trim())
+      .filter(Boolean)
+    const uniqueDeclared = [...new Set(declared)]
     assert.deepEqual(
-      guard.buildCodexActiveModelSet({ activeModel: active?.model || '', alternativeModels: active?.alternativeModels || [] }),
       items.map(item => item.id),
-      `picker parity failed for ${JSON.stringify(storedProviders)}`,
+      uniqueDeclared.filter(id => items.some(item => item.id === id)).slice(0, uniqueDeclared.length),
+      `picker items failed for ${JSON.stringify(storedProviders)}`,
     )
+    if (!uniqueDeclared.some(id => guard.CODEX_MODEL_SLOT_FALLBACKS.includes(id))) {
+      assert.ok(items.every(item => !guard.CODEX_MODEL_SLOT_FALLBACKS.includes(item.id)),
+        'picker must not pad with built-in fallback models')
+    }
   }
 })
 
@@ -245,9 +261,15 @@ test('codexAgent: handleCodexAgentQuery resolves the model through the guard wit
 test('provider activation keeps only the active chat and unsent drafts in sync (stale history is left for the guard)', () => {
   // 既有设计（4a0e21c / 634bc76）不变：切 provider 不改写历史会话，由上面的校验兜底。
   const claudeSource = read('packages', 'agent', 'src', 'components', 'claudeCode', 'index.vue')
-  const codexSource = read('packages', 'agent', 'src', 'components', 'codeX', 'index.vue')
   assert.match(claudeSource, /if \(!shouldApplyClaudeProviderDefaultsToChat\(chat, activeId\)\) continue/)
-  assert.match(codexSource, /if \(!shouldApplyCodexProviderDefaultsToChat\(chat, activeId\)\) continue/)
+  // CodeX 已切到共用壳：激活后对未锁定的会话按 applyCliAgentDefaultSelections 同步默认模型/档位
+  const shellSource = read('packages', 'agent', 'src', 'components', 'agentCommon', 'components', 'CliAgentPanelShell.vue')
+  const handlerStart = shellSource.indexOf('async function handleProviderActivated()')
+  const handlerEnd = shellSource.indexOf('\nfunction onMindCraftProviderActivated', handlerStart)
+  const handler = shellSource.slice(handlerStart, handlerEnd)
+  assert.match(handler, /applyCliAgentDefaultSelections\(chat, \{/)
+  assert.match(handler, /locked: runtime\.isTurnLocked\(chat\)/)
+  assert.match(handler, /sessionModel: Boolean\(profile\.capabilities\.sessionModel\)/)
 })
 
 test('the model remap notice is gone: silent alignment on both panels, no locale key left', () => {
@@ -256,7 +278,7 @@ test('the model remap notice is gone: silent alignment on both panels, no locale
   }
   for (const [source, name] of [
     [read('packages', 'agent', 'src', 'components', 'claudeCode', 'index.vue'), 'alignChatModelToActiveProvider'],
-    [read('packages', 'agent', 'src', 'components', 'codeX', 'index.vue'), 'alignTabModelToActiveProvider'],
+    [read('packages', 'agent', 'src', 'components', 'codeX', 'utils', 'codexPanelRuntime.mjs'), 'alignCodexTabModelToActiveProvider'],
   ]) {
     const body = extractAsyncFunction(source, name)
     assert.doesNotMatch(body, /messages\.push|pushTabMessage|modelRemappedToProvider/, `${name} must stay silent`)
@@ -449,7 +471,7 @@ test('claudeCode: an IPC failure never rejects the activation hook or rewrites t
   assert.deepEqual(chat.messages, [])
 })
 
-const codexSource = read('packages', 'agent', 'src', 'components', 'codeX', 'index.vue')
+const codexSource = read('packages', 'agent', 'src', 'components', 'codeX', 'utils', 'codexPanelRuntime.mjs')
 const CODEX_PROVIDER = { model: 'gpt-5.6-terra', alternativeModels: ['gpt-5.6-sol'] }
 
 function createCodexHarness(tab, apiImpls) {
@@ -462,11 +484,10 @@ function createCodexHarness(tab, apiImpls) {
     }) },
     resolveCodexSessionModel: guard.resolveCodexSessionModel,
     activeTab: { value: tab },
-    slashModelName: { value: '' },
-    syncActiveMetricsFromTab: hub.spy('syncActiveMetricsFromTab'),
-    saveHistory: hub.spy('saveHistory'),
+    getActiveTab: () => deps.activeTab.value,
+    saveHistoryNow: hub.spy('saveHistory'),
   }
-  const align = loadExtracted(extractAsyncFunction(codexSource, 'alignTabModelToActiveProvider'), deps)
+  const align = loadExtracted(extractAsyncFunction(codexSource, 'alignCodexTabModelToActiveProvider'), deps)
   return { align, hub, deps }
 }
 
@@ -482,11 +503,13 @@ const codexTab = (overrides = {}) => ({
 })
 
 test('codeX: activating a tab is wired to the alignment', () => {
-  assert.match(codexSource, /import \{ resolveCodexSessionModel \} from '\.\.\/\.\.\/\.\.\/shared\/providerModelGuard\.mjs'/)
-  const watchStart = codexSource.indexOf("watch(\n  () => activeTab.value?.id || '',")
-  assert.ok(watchStart >= 0, 'activeTab id watch not found')
-  const watchBlock = codexSource.slice(watchStart, codexSource.indexOf('{ immediate: true }', watchStart))
-  assert.match(watchBlock, /if \(tab\) requestAnimationFrame\(\(\) => \{ void alignTabModelToActiveProvider\(tab\) \}\)/)
+  assert.match(codexSource, /import \{ resolveCodexSessionModel \} from '\.\.\/\.\.\/\.\.\/\.\.\/shared\/providerModelGuard\.mjs'/)
+  const adapters = read('packages', 'agent', 'src', 'components', 'codeX', 'shellAdapters.mjs')
+  assert.match(adapters, /import \{[\s\S]*?alignCodexTabModelToActiveProvider[\s\S]*?\} from '\.\/utils\/codexPanelRuntime\.mjs'/)
+  const watchStart = adapters.indexOf("watch(\n      () => activeId.value || '',")
+  assert.ok(watchStart >= 0, 'shell tabs activeId watch not found')
+  const watchBlock = adapters.slice(watchStart, adapters.indexOf('{ immediate: true }', watchStart))
+  assert.match(watchBlock, /void alignCodexTabModelToActiveProvider\(tab\)/)
 })
 
 test('codeX: a stale model is silently aligned to the active provider main model and persisted once', async () => {
@@ -496,8 +519,6 @@ test('codeX: a stale model is silently aligned to the active provider main model
 
   assert.equal(tab.model, 'gpt-5.6-terra')
   assert.deepEqual(tab.metrics, { model: 'gpt-5.6-terra' })
-  assert.equal(deps.slashModelName.value, 'gpt-5.6-terra')
-  assert.deepEqual(hub.calls.find(c => c[0] === 'syncActiveMetricsFromTab').slice(1), [tab, { model: 'gpt-5.6-terra', compacting: false }])
   assert.deepEqual(tab.messages, [], 'alignment is silent: no system message is appended')
   assert.equal(hub.names().filter(n => n === 'saveHistory').length, 1)
 
@@ -506,10 +527,15 @@ test('codeX: a stale model is silently aligned to the active provider main model
   assert.ok(!hub.names().includes('saveHistory'))
 })
 
-test('codeX: picker candidates (alternative / fallback slots) are kept', async () => {
+test('codeX: picker candidates (declared models and alternative slots) are kept', async () => {
   for (const model of ['gpt-5.6-sol', 'gpt-5.6-luna']) {
     const tab = codexTab({ model })
-    const { align } = createCodexHarness(tab)
+    const { align } = createCodexHarness(tab, {
+      codexGetPublicProviders: async () => ({
+        providers: [{ model: 'gpt-5.6-terra', models: ['gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-5.6-luna'], alternativeModels: ['gpt-5.6-sol', 'gpt-5.6-luna'] }],
+        activeIdx: 0,
+      }),
+    })
     await align(tab)
     assert.equal(tab.model, model)
     assert.deepEqual(tab.messages, [])

@@ -1,7 +1,7 @@
 {
   "provider": "codex",
   "payloads": "tests/baseline/metrics/payloads/codex.jsonl",
-  "panel": "packages/agent/src/components/codeX/index.vue",
+  "panel": "packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue",
   "comparedKeys": [
     "sessionId",
     "model",

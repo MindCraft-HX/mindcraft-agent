@@ -30,17 +30,23 @@ test('claude 渲染端：_orchestrated user 消息有渲染分支', () => {
 })
 
 test('双 provider 渲染端：注册 ORCHESTRATE_ENSURE_SESSION 预激活监听并物化 chat', () => {
-  for (const [file, register, boundMarker] of [
-    ['packages/agent/src/components/claudeCode/index.vue', 'onClaudeOrchestrateEnsureSession', /_pendingSessionBinding:\s*false/],
-    // codex 侧无 _pendingSessionBinding 概念，物化经 buildChatFromSessionSummary
-    // 携带 resumeAllowed: true（已绑定、可恢复）
-    ['packages/agent/src/components/codeX/index.vue', 'onCodexOrchestrateEnsureSession', /resumeAllowed:\s*true/],
-  ]) {
+  {
+    const file = 'packages/agent/src/components/claudeCode/index.vue'
     const src = read(file)
-    assert.match(src, new RegExp(register), `${file} 必须注册 ${register}`)
+    assert.match(src, /onClaudeOrchestrateEnsureSession/, `${file} 必须注册 onClaudeOrchestrateEnsureSession`)
     assert.match(src, /onOrchestrateEnsureSession/, `${file} 必须有物化 chat 的 handler`)
-    assert.match(src, boundMarker, `${file} 物化的 chat 必须是已绑定态`)
+    assert.match(src, /_pendingSessionBinding:\s*false/, `${file} 物化的 chat 必须是已绑定态`)
   }
+  // CodeX 经共用壳：profile.ipc.onOrchestrateEnsureSession 走 preload 桥，壳物化 chat 后由
+  // shellAdapters 的 makeRestoredChat 包装补齐 Codex 字段（编排 summary 无 resumeAllowed=false → 可恢复）。
+  const shell = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+  assert.match(shell, /listen\('onOrchestrateEnsureSession', onOrchestrateEnsureSession\)/)
+  assert.match(shell, /async function onOrchestrateEnsureSession\(data\)/)
+  const codexProfile = read('packages/agent/src/components/codeX/panelProfile.mjs')
+  assert.match(codexProfile, /onOrchestrateEnsureSession:\s*'onCodexOrchestrateEnsureSession'/)
+  const adapters = read('packages/agent/src/components/codeX/shellAdapters.mjs')
+  assert.match(adapters, /summary\s*\?\s*summary\.resumeAllowed !== false/)
+  assert.match(adapters, /c\._resumeAllowed !== false/)
 })
 
 test('程序化入口：先发 ensure（保序），再发 _orchestrated 气泡，再执行 query', () => {
@@ -190,11 +196,14 @@ test('会话控制台行管理（beta.39）：重命名/删除全链路 + 删除
     { api: 'codebuddyDeleteSession', args: [{ chatKey: 'codebuddy-session-c', cliSessionId: 'c', filePath: undefined }] },
   )
   assert.equal(buildProviderSessionDeleteCall({ provider: 'claude', chatKey: 'session-unwritten' }), null)
-  for (const view of ['packages/agent/src/components/claudeCode/index.vue', 'packages/agent/src/components/codeX/index.vue']) {
+  for (const view of ['packages/agent/src/components/claudeCode/index.vue', 'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue']) {
     const src = read(view)
     assert.match(src, /onOrchestratorSessionDeleted/, `${view} 必须监听删除广播`)
     assert.match(src, /saveHistory\(\{ immediate: true \}\)/, `${view} 删除清理后必须立即落盘（防死引用写回）`)
   }
+  // CodeX 面板经共用壳消费删除广播（provider 过滤由 profile.provider 决定）
+  const codexProfile = read('packages/agent/src/components/codeX/panelProfile.mjs')
+  assert.match(codexProfile, /provider:\s*'codex'/)
 })
 
 test('侧栏改名同步编排登记表（beta.40）：recent 列表/跨项目匹配不再显示旧标题', () => {
@@ -261,10 +270,15 @@ test('编排 turn 运行时状态：被编排会话的 thinking 生命周期（�
   assert.match(dockSrc, /<header[^>]*@click="toggleCollapsed"/, 'TopDock header 整行可点击伸缩')
   assert.match(dockSrc, /top-dock__actions" @click\.stop/, '动作按钮区域必须阻止冒泡')
   assert.match(dockSrc, /update:activeKey/, 'TopDock 必须支持 tab 切换（v-model:active-key）')
-  for (const view of ['claudeCode', 'codeX']) {
+  for (const view of ['claudeCode']) {
     const src = read(`packages/agent/src/components/${view}/index.vue`)
     assert.match(src, /<TopDock/, `${view} 视图必须经 TopDock 承载顶部信息坞`)
   }
+  // CodeX 经共用壳的 TopDock（orchestration 能力由 profile 声明）
+  const sharedShell = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+  assert.match(sharedShell, /<TopDock/, '共用壳必须经 TopDock 承载顶部信息坞')
+  const codexProfile = read('packages/agent/src/components/codeX/panelProfile.mjs')
+  assert.match(codexProfile, /orchestration:\s*true/)
   const panelSrc = read('packages/agent/src/components/agentCommon/OrchestratorPanel.vue')
   assert.match(panelSrc, /dispatchKey === rowKey\(row\)/, '派活输入必须收进卡片操作（点击展开，非常驻）')
   assert.doesNotMatch(panelSrc, /<header/, '面板不得再持有自己的 header（由 TopDock 统一）')
@@ -277,8 +291,8 @@ test('切回项目恢复"上次查看的会话"+ 收起信息坞（编排期指�
   // 契约：switchChat 记录 project._lastViewedChatId；项目加载/切换的选中
   // 优先级含 lastViewed；切换项目时 TopDock 收起（展开态是视图级，跨项目残留）。
   for (const [file, restoreMarker] of [
-    // codex：loadProjectChatsFromCodexSessions 结尾 running > lastViewed > chats[0]
-    ['packages/agent/src/components/codeX/index.vue', /running\?\.id \|\| lastViewed\?\.id \|\| proj\.chats\[0\]/],
+    // codex：共用壳 loadProjectChatsFromScan 结尾 running > lastViewed > chats[0]
+    ['packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', /running\?\.id \|\| lastViewed\?\.id \|\| proj\.chats\[0\]/],
     // claude：switchProject 缓存渲染路径 lastViewed > chats[0]
     //（preferred/运行中会话优先级在其上方，保持既有行为）
     ['packages/agent/src/components/claudeCode/index.vue', /lastViewed\?\.id \|\| p\.chats\[0\]/],
@@ -291,7 +305,7 @@ test('切回项目恢复"上次查看的会话"+ 收起信息坞（编排期指�
   }
   // beta.38：codex switchProject 快速路径（有缓存不扫描）此前漏配恢复链——
   // getLatestChatId（最近活跃）兜底把用户带离上次查看的会话；与扫描路径双锁定
-  const codexSrc2 = read('packages/agent/src/components/codeX/index.vue')
+  const codexSrc2 = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
   assert.match(codexSrc2, /running\?\.id \|\| lastViewed\?\.id \|\| getLatestChatId/,
     'codex switchProject 快速路径选中优先级必须含 lastViewed（扫描路径之外不得回退到纯最近活跃）')
 })
@@ -396,15 +410,22 @@ test('跨项目编排（beta.30）：登记表数据源 + 解析池 + 面板跳�
   assert.match(panel, /originCwd: props\.cwd/, '面板派发必须带 originCwd（发起项目，byCwd 登记依据）')
   assert.match(panel, /orchestratorPanelSnapshot\(props\.cwd\)/, '快照请求必须带面板项目 cwd（视野过滤依据）')
 
-  // 双视图：跳转支持跨项目（按 cwd 找/建项目 + 选中目标会话）
-  for (const view of ['claudeCode', 'codeX']) {
-    const src = read(`packages/agent/src/components/${view}/index.vue`)
-    assert.match(src, /findProjectByCwd/, `${view} 跳转必须支持按 cwd 定位项目`)
-    assert.match(src, /onOrchestratorPanelJump[\s\S]{0,600}switchProject/, `${view} 跨项目跳转必须先切项目再选会话`)
+  // 双视图：跳转支持跨项目（按 cwd 找/建项目 + 选中目标会话）；CodeX 经共用壳实现。
+  for (const file of [
+    'packages/agent/src/components/claudeCode/index.vue',
+    'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue',
+  ]) {
+    const src = read(file)
+    assert.match(src, /findProjectByCwd/, `${file} 跳转必须支持按 cwd 定位项目`)
+    assert.match(src, /onOrchestratorPanelJump[\s\S]{0,900}switchProject/, `${file} 跨项目跳转必须先切项目再选会话`)
   }
-  // codex 选中链：跳转意图 > 运行中 > 上次查看 > 首个（跳转不被 worker 顶走）
-  const codexSrc = read('packages/agent/src/components/codeX/index.vue')
-  assert.match(codexSrc, /pendingJump\?\.id \|\| running\?\.id \|\| lastViewed\?\.id/, 'codex 项目加载选中优先级：跳转意图最前')
+  const codexProfile = read('packages/agent/src/components/codeX/panelProfile.mjs')
+  assert.match(codexProfile, /jumpTargets:\s*\{/)
+  // codex 选中链：跳转意图在扫描后消费并优先 switchChat（不被 worker 顶走）。
+  const codexShell = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+  assert.match(codexShell, /_pendingJumpSessionId\.value = row\.chatKey/)
+  assert.match(codexShell, /c\.sessionId === _pendingJumpSessionId\.value \|\| c\.cliSessionId === _pendingJumpSessionId\.value/)
+  assert.match(codexShell, /if \(target\) switchChat\(target\.id\)/)
 })
 
 test('编排总开关 + 空活动隐藏控制台 + 派发启动窗口（beta.31）', () => {
@@ -489,11 +510,14 @@ test('会话排队（beta.33）：when_busy:"queue" FIFO + turn done 自动消�
   assert.match(orch, /queuedDispatches/, 'status 行必须带队列长度')
   assert.match(orch, /clearedQueue/, 'stop 必须连带清空队列并在返回中标注')
 
-  // 控制台 tab：空活动隐藏（双视图），独立 5s 探测（面板卸载后轮询停转的补偿）
-  for (const view of ['claudeCode', 'codeX']) {
-    const src = read(`packages/agent/src/components/${view}/index.vue`)
-    assert.match(src, /probeOrchActivity/, `${view} 必须有活动探测`)
-    assert.match(src, /orchActivityCount\.value (=== 0|> 0)/, `${view} tab 显隐必须依赖活动数`)
+  // 控制台 tab：空活动隐藏（双视图），独立 5s 探测（面板卸载后轮询停转的补偿）；CodeX 经共用壳。
+  for (const file of [
+    'packages/agent/src/components/claudeCode/index.vue',
+    'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue',
+  ]) {
+    const src = read(file)
+    assert.match(src, /probeOrchActivity/, `${file} 必须有活动探测`)
+    assert.match(src, /orchActivityCount\.value (=== 0|> 0)/, `${file} tab 显隐必须依赖活动数`)
   }
 })
 
@@ -589,8 +613,8 @@ test('会话命名保护（beta.46）：首条消息自动命名不得覆盖已�
   const claude = read('packages/agent/src/components/claudeCode/index.vue')
   const claudeGuards = claude.match(/countVisibleClaudeUserMessages\(tab\.messages\) === 1 && !tab\._userRenamed && \(!tab\.name \|\| tab\.name === t\('chat\.newChat'\)\)/g) || []
   assert.equal(claudeGuards.length, 2, 'claude 两条发送路径都必须带"默认名才自动命名"闸门')
-  const codex = read('packages/agent/src/components/codeX/index.vue')
-  assert.match(codex, /countVisibleCodexUserMessages\(tab\.messages\) === 1 && !tab\._userRenamed && \(!tab\.name \|\| tab\.name === t\('chat\.newChat'\)\)/, 'codex 发送路径必须带同一闸门')
+  const codexShell = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+  assert.match(codexShell, /countVisibleUserMessages\(tab\.messages\) === 1 && !tab\._userRenamed && \(!tab\.name \|\| tab\.name === t\('chat\.newChat'\)\)/, 'codex 发送路径（共用壳）必须带同一闸门')
 })
 
 test('script setup TDZ 红线：watch 首参必须先声明后使用（beta.24/25 ClaudeCode 白屏事故）', () => {
@@ -660,10 +684,15 @@ test('运行态对账（beta.43）：主进程权威 active-runs 三件套 + 双
   const cxStream = read('packages/agent/src/components/codeX/composables/useCodexAgentStream.js')
   assert.match(cxStream, /if \(!tab\.thinking && !tab\._awaitingDone\) tab\._awaitingDone = true\s*\n\s*markCodexStreamActivity\(tab, msg\)/, 'codex isWorking 分支对称唤醒（置 _awaitingDone 放行守卫）')
 
-  const cxIndex = read('packages/agent/src/components/codeX/index.vue')
-  assert.match(cxIndex, /async function reconcileCodexActiveRuns\(\)/, 'codex 渲染端对账函数（复用既有 restoreCodexActiveRuns）')
-  const cxEnsureCalls = cxIndex.match(/void reconcileCodexActiveRuns\(\)/g) || []
-  assert.ok(cxEnsureCalls.length >= 2, `codex ensure 两分支必须对账（got ${cxEnsureCalls.length}）`)
+  const cxRuntime = read('packages/agent/src/components/codeX/utils/codexPanelRuntime.mjs')
+  assert.match(cxRuntime, /export async function reconcileCodexActiveRuns\(\)/, 'codex 渲染端对账函数（复用既有 restoreCodexActiveRuns）')
+  assert.match(cxRuntime, /restoreCodexActiveRuns\(/)
+  const cxAdapters = read('packages/agent/src/components/codeX/shellAdapters.mjs')
+  assert.match(cxAdapters, /await reconcileCodexActiveRuns\(\)/, '扫描后必须对账')
+  const cxProfile = read('packages/agent/src/components/codeX/panelProfile.mjs')
+  assert.match(cxProfile, /restoreActiveRuns:\s*restoreCodexActiveRuns/)
+  const shellEnsureCalls = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue').match(/void reconcileActiveRuns\(\)/g) || []
+  assert.ok(shellEnsureCalls.length >= 2, `共用壳 ensure 两分支必须对账（got ${shellEnsureCalls.length}）`)
 })
 
 test('删除 MCP 工具（beta.44）：orchestrate_delete_session 与面板删除同链路 + confirm 门 + 运行中拒绝', () => {

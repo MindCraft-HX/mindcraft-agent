@@ -122,14 +122,18 @@ test('shared settings opens on the requested provider tab; without an argument t
     assert.ok(AGENT_DEFINITIONS.some(agent => agent.key === agentKey), `${agentKey} is a settings tab`)
   }
 
-  // Claude Code / Codex 的现有调用不传参数：保持原来的当前页。
-  for (const file of ['claudeCode/index.vue', 'codeX/index.vue']) {
-    const panel = fs.readFileSync(
-      new URL(`../packages/agent/src/components/${file}`, import.meta.url),
-      'utf8',
-    )
-    assert.match(panel, /openSharedSettings\?\.\(\)/, file)
-  }
+  // Claude Code 的现有调用不传参数：保持原来的当前页；Codex 经共用壳传 profile.agentKey。
+  const claudePanel = fs.readFileSync(
+    new URL('../packages/agent/src/components/claudeCode/index.vue', import.meta.url),
+    'utf8',
+  )
+  assert.match(claudePanel, /openSharedSettings\?\.\(\)/)
+  const codexWrapper = fs.readFileSync(
+    new URL('../packages/agent/src/components/codeX/index.vue', import.meta.url),
+    'utf8',
+  )
+  assert.match(codexWrapper, /<CliAgentPanelShell/)
+  assert.match(shell, /openSharedSettings\?\.\(profile\.agentKey\)/)
 })
 
 test('embedded Claude panel consumes shared provider activation notifications', () => {
@@ -144,31 +148,41 @@ test('embedded Claude panel consumes shared provider activation notifications', 
 })
 
 test('embedded CodeX panel consumes shared provider activation notifications', () => {
-  const source = fs.readFileSync(
+  const shell = fs.readFileSync(
+    new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url),
+    'utf8',
+  )
+  const wrapper = fs.readFileSync(
     new URL('../packages/agent/src/components/codeX/index.vue', import.meta.url),
     'utf8',
   )
 
-  assert.match(source, /event\?\.detail\?\.agentType !== 'codex'/)
-  assert.match(source, /addEventListener\('mindcraft-provider-activated', onMindCraftProviderActivated\)/)
-  assert.match(source, /removeEventListener\('mindcraft-provider-activated', onMindCraftProviderActivated\)/)
+  assert.match(wrapper, /<CliAgentPanelShell/)
+  assert.match(shell, /event\?\.detail\?\.agentType !== profile\.provider/)
+  assert.match(shell, /addEventListener\('mindcraft-provider-activated', onMindCraftProviderActivated\)/)
+  assert.match(shell, /removeEventListener\('mindcraft-provider-activated', onMindCraftProviderActivated\)/)
 })
 
-test('CodeX renderer updates only eligible chats after provider activation', () => {
-  const source = fs.readFileSync(
-    new URL('../packages/agent/src/components/codeX/index.vue', import.meta.url),
+test('CodeX renderer updates eligible chats after provider activation through the shared shell', async () => {
+  const shell = fs.readFileSync(
+    new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url),
     'utf8',
   )
-  const start = source.indexOf('async function handleProviderActivated()')
-  const end = source.indexOf('\nfunction onMindCraftProviderActivated', start)
-  const body = source.slice(start, end)
+  const start = shell.indexOf('async function handleProviderActivated()')
+  const end = shell.indexOf('\nfunction onMindCraftProviderActivated', start)
+  const body = shell.slice(start, end)
 
   assert.ok(start >= 0 && end > start, 'handleProviderActivated must remain inspectable')
-  assert.match(body, /await loadCodexModelDefaults\(\)/)
-  assert.match(body, /shouldApplyCodexProviderDefaultsToChat\(chat, activeId\)/)
-  assert.match(body, /chat\.model = nextModel \|\| null/)
-  assert.match(body, /chat\.reasoningEffort = nextEffort \|\| null/)
-  assert.doesNotMatch(body, /codexAgentAbort/)
+  assert.match(body, /await loadModelDefaults\(\)/)
+  assert.match(body, /applyCliAgentDefaultSelections\(chat, \{/)
+  assert.match(body, /locked: runtime\.isTurnLocked\(chat\)/)
+  assert.match(body, /clearModelWhenEmpty: true/)
+  assert.match(body, /sessionModel: Boolean\(profile\.capabilities\.sessionModel\)/)
+  assert.doesNotMatch(body, /agentAbort/)
+
+  const { codexPanelProfile } = await import('../packages/agent/src/components/codeX/panelProfile.mjs')
+  assert.equal(codexPanelProfile.provider, 'codex')
+  assert.equal(codexPanelProfile.capabilities.sessionModel, false)
 })
 
 test('Claude renderer provider refresh never aborts the newly activated runtime', () => {

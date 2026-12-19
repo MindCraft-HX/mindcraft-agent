@@ -33,6 +33,7 @@ import { areCodexMetricsEquivalent, mergeCodexMetrics } from '../../../packages/
 import { codexMetricsAdapter } from '../../../packages/agent/src/components/codeX/utils/codexMetricsAdapter.mjs'
 import { applyCodexMetrics, markCodexDone, markCodexTurnAccepted, markCodexTurnStarting } from '../../../packages/agent/src/components/codeX/utils/sessionLifecycle.mjs'
 import { codeBuddyPanelProfile } from '../../../packages/agent/src/components/codeBuddy/panelProfile.mjs'
+import { codexPanelProfile } from '../../../packages/agent/src/components/codeX/panelProfile.mjs'
 import { codebuddyMetricsAdapter } from '../../../packages/agent/src/components/codeBuddy/utils/codebuddyMetricsAdapter.mjs'
 import { markCodebuddyDone } from '../../../packages/agent/src/components/codeBuddy/utils/codebuddyRuntimeState.mjs'
 import { antigravityPanelProfile } from '../../../packages/agent/src/components/antigravity/panelProfile.mjs'
@@ -56,10 +57,11 @@ export const PROVIDERS = Object.freeze({
   },
   codex: {
     id: 'codex',
-    panel: `${COMPONENTS}/codeX/index.vue`,
+    panel: `${COMPONENTS}/agentCommon/components/CliAgentPanelShell.vue`,
     // 流组合层：主进程扫描历史时挂的每回合用量（msg._perTurnTokens）在这里挂上页脚。
     stream: `${COMPONENTS}/codeX/composables/useCodexAgentStream.js`,
     adapter: codexMetricsAdapter,
+    profile: codexPanelProfile,
   },
   workbuddy: {
     id: 'workbuddy',
@@ -425,16 +427,23 @@ function createShellPanel(provider, rev) {
     },
     push: data => onMetricsUpdate(data),
     // 回合结束：各家的流组合层把自己的 done 交给共用壳（useCodebuddyAgentStream / useAntigravityAgentStream）。
-    done() { (provider === 'workbuddy' ? markCodebuddyDone : markAntigravityDone)(tab, {}) },
-    // 共用壳没有查询 IPC：重开后状态栏是空的（K.7 第 5 条）。
-    query: null,
+    done() {
+      if (provider === 'workbuddy') markCodebuddyDone(tab, {})
+      else if (provider === 'codex') markCodexDone(tab, {})
+      else markAntigravityDone(tab, {})
+    },
+    // CodeX 的查询结果由 codexPanelRuntime.refreshMetricsForChat 经壳的 onMetricsUpdate 喂入；
+    // 共用壳本身没有查询 IPC，其余家重开后状态栏是空的。
+    query: provider === 'codex'
+      ? (result) => onMetricsUpdate({ ...result, sessionId: tab.sessionId, thinking: Boolean(tab.thinking) })
+      : null,
     view,
   }
 }
 
 export function createPanel(provider, rev = '') {
   if (provider === 'claude') return createClaudePanel(rev)
-  if (provider === 'codex') return createCodexPanel(rev)
+  if (provider === 'codex') return createShellPanel('codex', rev)
   return createShellPanel(provider, rev)
 }
 

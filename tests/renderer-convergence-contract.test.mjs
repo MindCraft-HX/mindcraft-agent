@@ -31,14 +31,20 @@ test('StatusBarMetrics has a single shared implementation', () => {
 
 test('ClaudeCode and CodeX renderers import the shared StatusBarMetrics component', () => {
   const expectedImport = "import StatusBarMetrics from '../agentCommon/components/StatusBarMetrics.vue'"
-  for (const file of [
-    join(componentsDir, 'claudeCode', 'index.vue'),
-    join(componentsDir, 'codeX', 'index.vue'),
-  ]) {
-    const source = readFileSync(file, 'utf8')
-    assert.match(source, /<StatusBarMetrics[\s>]/)
-    assert.ok(source.includes(expectedImport), `${relative(rootDir, file)} must import the shared status bar`)
-  }
+  const claudeSource = readFileSync(join(componentsDir, 'claudeCode', 'index.vue'), 'utf8')
+  assert.match(claudeSource, /<StatusBarMetrics[\s>]/)
+  assert.ok(claudeSource.includes(expectedImport), 'claudeCode/index.vue must import the shared status bar')
+
+  // CodeX 面板经共用壳渲染状态栏：wrapper 经 profile 声明，壳持共享 StatusBarMetrics。
+  const codexWrapper = readFileSync(codexIndexPath, 'utf8')
+  assert.match(codexWrapper, /<CliAgentPanelShell/)
+  assert.match(codexWrapper, /panelProfile\.mjs/)
+  const shell = readFileSync(join(componentsDir, 'agentCommon', 'components', 'CliAgentPanelShell.vue'), 'utf8')
+  assert.match(shell, /<StatusBarMetrics[\s>]/)
+  assert.ok(shell.includes("import StatusBarMetrics from '../components/StatusBarMetrics.vue'"))
+  const profile = readFileSync(join(componentsDir, 'codeX', 'panelProfile.mjs'), 'utf8')
+  assert.match(profile, /statusBar:\s*\{/)
+  assert.match(profile, /modelDisplay:\s*'short'/)
 })
 
 test('shared StatusBarMetrics keeps provider differences as props', () => {
@@ -71,17 +77,23 @@ test('shared shell passes the unified model display, background task count and f
 })
 
 test('CodeX shows finalizing only while awaiting authoritative done after thinking stops', () => {
-  const source = readFileSync(codexIndexPath, 'utf8')
+  const wrapper = readFileSync(codexIndexPath, 'utf8')
+  const shell = readFileSync(join(componentsDir, 'agentCommon', 'components', 'CliAgentPanelShell.vue'), 'utf8')
+  const profile = readFileSync(join(componentsDir, 'codeX', 'panelProfile.mjs'), 'utf8')
 
-  assert.match(source, /:finalizing="Boolean\(activeTab\?\._awaitingDone && !activeTab\?\.thinking\)"/)
-  assert.match(source, /isCodexTurnLocked\(activeTab\) \? \$t\('agent\.queueMsg'\)/)
+  assert.match(shell, /:finalizing="Boolean\(activeTab\?\._awaitingDone && !activeTab\?\.thinking\)"/)
+  assert.match(shell, /runtime\.isTurnLocked\(activeTab\) \? \$t\('agent\.queueMsg'\)/)
+  assert.match(wrapper, /<CliAgentPanelShell/)
+  assert.match(profile, /isTurnLocked:\s*isCodexTurnLocked/)
 })
 
 test('CodeX acknowledges the first queued message without starting a second run', () => {
-  const source = readFileSync(codexIndexPath, 'utf8')
+  const shell = readFileSync(join(componentsDir, 'agentCommon', 'components', 'CliAgentPanelShell.vue'), 'utf8')
+  const profile = readFileSync(join(componentsDir, 'codeX', 'panelProfile.mjs'), 'utf8')
 
-  assert.match(source, /const hadQueuedInput = Boolean\(tab\._queuedInput\)/)
-  assert.match(source, /ElMessage\.info\(\{ message: t\('agent\.codexQueued'\), duration: 1600 \}\)/)
+  assert.match(shell, /const hadQueuedInput = Boolean\(tab\._queuedInput\)/)
+  assert.match(shell, /ElMessage\.info\(\{ message: t\(profile\.i18n\.queued\), duration: 1600 \}\)/)
+  assert.match(profile, /queued:\s*'agent\.codexQueued'/)
 })
 
 console.log('renderer convergence contract test passed')

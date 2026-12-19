@@ -32,13 +32,37 @@ test('buildCodexModelSlots groups by active provider and keeps session model as 
   assert.equal(result.activeProvider?.name, 'deepseek')
   assert.deepEqual(result.items, [
     { id: 'deepseek-v4-pro', slot: 'default' },
-    { id: 'deepseek-v4-flash', slot: 'alt1' },
-    { id: 'qwen3.7-plus', slot: 'alt2' },
-    { id: 'GLM-5.2', slot: 'alt3' },
+    { id: 'deepseek-v4-flash', slot: 'other' },
+    { id: 'qwen3.7-plus', slot: 'other' },
+    { id: 'GLM-5.2', slot: 'other' },
   ])
 })
 
-test('buildCodexModelSlots fills empty alternative slots from stable fallback list', () => {
+test('buildCodexModelSlots merges models and legacy alternativeModels without duplicates', () => {
+  const result = buildCodexModelSlots({
+    storedProviders: {
+      activeIdx: 0,
+      providers: [
+        {
+          name: 'MindCraft',
+          model: 'gpt-5.4',
+          models: ['gpt-5.4', 'gpt-5.5', 'gpt-5.5-alt'],
+          alternativeModels: ['gpt-5.5', 'gpt-5.6'],
+        },
+      ],
+    },
+    runtimeModel: 'gpt-5.4',
+  })
+
+  assert.deepEqual(result.items, [
+    { id: 'gpt-5.4', slot: 'default' },
+    { id: 'gpt-5.5', slot: 'other' },
+    { id: 'gpt-5.5-alt', slot: 'other' },
+    { id: 'gpt-5.6', slot: 'other' },
+  ])
+})
+
+test('buildCodexModelSlots no longer fills empty slots from the built-in fallback list', () => {
   const result = buildCodexModelSlots({
     storedProviders: {
       activeIdx: 1,
@@ -52,28 +76,7 @@ test('buildCodexModelSlots fills empty alternative slots from stable fallback li
 
   assert.deepEqual(result.items, [
     { id: 'gpt-5.4', slot: 'default' },
-    { id: 'gpt-5.5', slot: 'alt1' },
-    { id: CODEX_MODEL_SLOT_FALLBACKS[1], slot: 'alt2' },
-    { id: CODEX_MODEL_SLOT_FALLBACKS[2], slot: 'alt3' },
-  ])
-})
-
-test('buildCodexModelSlots de-duplicates fallback models against the primary default', () => {
-  const result = buildCodexModelSlots({
-    storedProviders: {
-      activeIdx: 0,
-      providers: [
-        { name: 'default', model: 'gpt-5.5', alternativeModels: ['', '', ''] },
-      ],
-    },
-    runtimeModel: 'gpt-5.5',
-  })
-
-  assert.deepEqual(result.items, [
-    { id: 'gpt-5.5', slot: 'default' },
-    { id: 'gpt-5.6-terra', slot: 'alt1' },
-    { id: 'gpt-5.6-sol', slot: 'alt2' },
-    { id: 'gpt-5.6-luna', slot: 'alt3' },
+    { id: 'gpt-5.5', slot: 'other' },
   ])
 })
 

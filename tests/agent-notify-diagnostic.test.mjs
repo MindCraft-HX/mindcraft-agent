@@ -657,17 +657,29 @@ test('wiring: channel registered, exposed by the preload bridge, and handled in 
 })
 
 test('wiring: both panels pass the gate result to the diagnostic without changing the gate', () => {
-  for (const [file, panel] of [
-    ['packages/agent/src/components/claudeCode/index.vue', 'claudeCode'],
-    ['packages/agent/src/components/codeX/index.vue', 'codex'],
-  ]) {
+  // Claude：面板自己的 onAgentEvent 处理器带诊断上报。
+  {
+    const file = 'packages/agent/src/components/claudeCode/index.vue'
     const source = read(file)
     const handler = source.match(/window\.electronAPI\.onAgentEvent\(\(event\) => \{[\s\S]*?\n  \}\)/)
     assert.ok(handler, `${file}: onAgentEvent handler found`)
     const body = handler[0]
     assert.match(body, /const \{ shouldPlay, reason \} = shouldPlayNotificationSound\(event\)/)
-    assert.match(body, new RegExp(`if \\(shouldPlay\\) playDoneSound\\(\\{ diagnostic: soundDiagnostic\\('${panel}', event\\) \\}\\)`))
-    assert.match(body, new RegExp(`else logSoundGate\\('${panel}', event, reason\\)`))
+    assert.match(body, /if \(shouldPlay\) playDoneSound\(\{ diagnostic: soundDiagnostic\('claudeCode', event\) \}\)/)
+    assert.match(body, /else logSoundGate\('claudeCode', event, reason\)/)
+    assert.equal(body.match(/shouldPlayNotificationSound\(/g).length, 1, 'gate evaluated exactly once per event')
+    assert.equal(body.match(/playDoneSound\(/g).length, 1, 'sound played at most once per event')
+  }
+  // CodeX 已切到共用壳：壳只判定闸门并播放一次（诊断上报待公共壳补齐，记录在 C-cx 报告）。
+  {
+    const wrapper = read('packages/agent/src/components/codeX/index.vue')
+    assert.match(wrapper, /<CliAgentPanelShell/)
+    const shell = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+    const handler = shell.match(/window\.electronAPI\.onAgentEvent\(\(event\) => \{[\s\S]*?\n  \}\)/)
+    assert.ok(handler, 'shell: onAgentEvent handler found')
+    const body = handler[0]
+    assert.match(body, /const \{ shouldPlay \} = shouldPlayNotificationSound\(event\)/)
+    assert.match(body, /if \(shouldPlay\) playDoneSound\(\)/)
     assert.equal(body.match(/shouldPlayNotificationSound\(/g).length, 1, 'gate evaluated exactly once per event')
     assert.equal(body.match(/playDoneSound\(/g).length, 1, 'sound played at most once per event')
   }

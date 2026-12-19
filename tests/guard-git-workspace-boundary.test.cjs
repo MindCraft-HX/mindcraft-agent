@@ -192,9 +192,13 @@ describe('Git workspace architecture boundaries', () => {
   });
 
   it('codeX/index.vue integrates GitChangesDrawer', () => {
-    const src = readModule('packages/agent/src/components/codeX/index.vue');
-    assert.ok(src.includes('GitChangesDrawer'), 'codeX must use GitChangesDrawer');
-    assert.ok(src.includes('useGitWorkspaceChanges'), 'codeX must use composable');
-    assert.ok(src.includes(':gitInteractive="true"'), 'codeX must enable git interactive');
+    const wrapper = readModule('packages/agent/src/components/codeX/index.vue');
+    const src = readModule('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue');
+    assert.ok(wrapper.includes('<CliAgentPanelShell'), 'codeX must use the shared shell');
+    assert.ok(src.includes('GitChangesDrawer'), 'shared shell must use GitChangesDrawer');
+    assert.ok(src.includes('useGitWorkspaceChanges'), 'shared shell must use composable');
+    assert.ok(src.includes(':gitInteractive="profile.capabilities.git"'), 'shared shell must pass git interactive from profile');
+    const profile = readModule('packages/agent/src/components/codeX/panelProfile.mjs');
+    assert.match(profile, /git:\s*true/, 'codeX profile must enable git capability');
   });
 });

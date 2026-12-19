@@ -248,8 +248,9 @@ function runSessionNameWiringContractTest() {
   }
 
   // 渲染端：双 provider 发送 payload 携带 sessionName（UI 显示名）
+  // CodeX 经 shellAdapters 的 codexShellAgentQuery 桥补齐 payload。
   for (const file of [
-    'packages/agent/src/components/codeX/index.vue',
+    'packages/agent/src/components/codeX/shellAdapters.mjs',
     'packages/agent/src/components/claudeCode/index.vue',
   ]) {
     const src = read(file)

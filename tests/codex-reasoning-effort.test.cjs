@@ -81,19 +81,34 @@ test('Codex effort selectors and runtime use the shared version gate', () => {
     'packages/agent/src/components/codeX/components/SelectModel.vue',
     'packages/agent/src/components/codeX/components/SlashPopup.vue',
     'packages/agent/src/components/codeX/components/ProviderForm.vue',
+    'packages/agent/src/components/codeX/components/CodexChannelFields.vue',
   ]) {
     const source = read(relative)
     assert.match(source, /getCodexReasoningEfforts/)
-    // 版本门槛提示走 i18n；三处引用同一个文案键。
-    assert.match(source, /\$t\('agent\.maxUltraVersionHint'\)/)
+    // 版本门槛提示走 i18n；各处引用同一个文案键。
+    assert.match(source, /maxUltraVersionHint/)
   }
   for (const locale of ['zh-CN', 'en']) {
     const hint = JSON.parse(read(`src/locales/${locale}.json`)).agent.maxUltraVersionHint
     assert.match(hint, /0\.162\.0/, `${locale}: the hint must name the minimum CLI version`)
   }
-  assert.match(read('packages/agent/src/components/codeX/components/APISetting.vue'), /:cli-version="envStatus\?\.codex\?\.version \|\| ''"/)
+  const apiSetting = read('packages/agent/src/components/codeX/components/APISetting.vue')
+  assert.match(apiSetting, /<CodexChannelFields[^>]*:cli-version="cliVersion"/)
+  assert.match(apiSetting, /codexGetApiConfig/)
   assert.match(
     read('packages/agent/electron/codexAgent.js'),
     /normalizeCodexReasoningEffort\(reasoningEffort, \{ cliVersion: cliCapability\.version \}\)/,
   )
+})
+
+test('Codex panel profile declares CLI-version gated effort options', async () => {
+  const { codexPanelProfile } = await import('../packages/agent/src/components/codeX/panelProfile.mjs')
+  const { resolveEffortOptions } = await import('../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs')
+  assert.equal(codexPanelProfile.effort.source, 'cli-version')
+  assert.deepEqual(codexPanelProfile.effort.options.map(o => o.id), LEGACY_EFFORTS)
+  assert.deepEqual(codexPanelProfile.effort.gatedOptions.map(o => o.id), ['max', 'ultra'])
+  assert.deepEqual(resolveEffortOptions(codexPanelProfile, codexPanelProfile.getEffortRuntime({ defaults: { cliVersion: '0.161.9' } })).map(o => o.id), LEGACY_EFFORTS)
+  assert.deepEqual(resolveEffortOptions(codexPanelProfile, codexPanelProfile.getEffortRuntime({ defaults: { cliVersion: '0.162.0' } })).map(o => o.id), ALL_EFFORTS)
+  assert.equal(codexPanelProfile.effort.versionHintKey, 'agent.maxUltraVersionHint')
+  assert.equal(codexPanelProfile.getEffortRuntime({ defaults: { cliVersion: '0.162.0' } }).cliVersion, '0.162.0')
 })

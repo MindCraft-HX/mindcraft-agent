@@ -581,8 +581,13 @@ function panelApplyMention(file) {
 test('shared `@` insertion is identical to Claude Code and Codex: a file reference gets no trailing space, a folder drills in', () => {
   // wb.5 实测看到“@notes/probe-word.txt这个文件…”。Claude Code / Codex 的 applyMention 同样不补空格，
   // ui-contract §3.3 写的也是“选中后插入 @相对路径”（`/` 命令那一行才带尾随空格）。
-  // 三家插入结果必须一致（§1.1）；要给文件引用补空格，应三家一起改并同步契约。
-  const panels = PANEL_SOURCES.map(file => [file, panelApplyMention(file)])
+  // CodeX 已切到共用壳：壳的 useComposerAssist.applyMention 直接走 applyMentionAtCaret；
+  // Claude Code 面板仍有自己的 applyMention，插入结果必须与公共实现一致。
+  const sharedAssistSource = read('packages/agent/src/components/agentCommon/composables/useComposerAssist.js')
+  assert.match(sharedAssistSource, /function applyMention\(item\) \{[\s\S]*?applyMentionAtCaret\(/)
+  const codexWrapper = read('packages/agent/src/components/codeX/index.vue')
+  assert.match(codexWrapper, /<CliAgentPanelShell/)
+  const panels = [['packages/agent/src/components/claudeCode/index.vue', panelApplyMention('packages/agent/src/components/claudeCode/index.vue')]]
   const cases = [
     ['@not', 4, 'notes/probe-word.txt'],
     ['看 @not 这个文件', 6, 'notes/probe-word.txt'],
