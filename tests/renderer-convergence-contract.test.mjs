@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 const rootDir = process.cwd()
@@ -96,6 +96,39 @@ test('CodeX acknowledges the first queued message without starting a second run'
   assert.match(shell, /const hadQueuedInput = Boolean\(tab\._queuedInput\)/)
   assert.match(shell, /ElMessage\.info\(\{ message: t\(profile\.i18n\.queued\), duration: 1600 \}\)/)
   assert.match(profile, /queued:\s*'agent\.codexQueued'/)
+})
+
+test('all four panels converge on the shared shell and shared settings components', () => {
+  const panels = ['claudeCode', 'codeX', 'antigravity', 'codeBuddy']
+  for (const panel of panels) {
+    const wrapper = readFileSync(join(componentsDir, panel, 'index.vue'), 'utf8')
+    const profile = readFileSync(join(componentsDir, panel, 'panelProfile.mjs'), 'utf8')
+    const settings = readFileSync(join(componentsDir, panel, 'components', 'APISetting.vue'), 'utf8')
+    assert.match(wrapper, /<CliAgentPanelShell/, panel)
+    assert.match(wrapper, /panelProfile\.mjs/, panel)
+    assert.match(profile, /createCliAgentPanelProfile\(/, panel)
+    assert.doesNotMatch(wrapper, /switchToCodex|switchToClaude|switchAgent/, panel)
+    assert.match(settings, /<SettingsPageShell/, panel)
+    assert.match(settings, /<ProviderChannelsSettings/, panel)
+    assert.match(settings, /<CliEnvironmentSetting/, panel)
+  }
+})
+
+test('Legacy private toolbar and popup files removed in Wave 3 D1 stay gone', () => {
+  const removed = [
+    'claudeCode/components/InputToolbar.vue',
+    'claudeCode/components/MentionPopup.vue',
+    'claudeCode/components/ClaudeToolbar.vue',
+    'claudeCode/components/HistorySidebar.vue',
+    'claudeCode/components/ProjectTabs.vue',
+    'claudeCode/components/ConfirmDialog.vue',
+    'codeX/components/InputToolbar.vue',
+    'codeX/components/MentionPopup.vue',
+    'codeX/components/CodexToolbar.vue',
+  ]
+  for (const file of removed) {
+    assert.equal(existsSync(join(componentsDir, file)), false, `${file} should be deleted`)
+  }
 })
 
 console.log('renderer convergence contract test passed')

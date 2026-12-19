@@ -89,11 +89,9 @@ const PUBLIC_MANIFEST = {
 // adapter   Provider 自己的适配器，只是与公共件同名（不是副本）。
 const KNOWN_DEBT = {
   copy: [
-    'claudeCode/components/ConfirmDialog.vue',
-    'claudeCode/components/HistorySidebar.vue',
+    // ConfirmDialog / HistorySidebar / ProjectTabs 的旧私有副本已在 Wave 3 D1 删除（E.16）。
     'claudeCode/components/ImageAttachmentBar.vue',
     'claudeCode/components/ImageLightbox.vue',
-    'claudeCode/components/ProjectTabs.vue',
     'claudeCode/components/messages/AssistantMessageBubble.vue',
     'claudeCode/components/messages/MessageItem.vue',
     'claudeCode/components/messages/MessageList.vue',
