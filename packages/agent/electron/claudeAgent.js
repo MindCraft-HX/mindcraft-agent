@@ -4161,6 +4161,24 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     return { ok: true, active: true }
   })
 
+  /**
+   * CLI 会话 UUID → 应用生成的会话键（chatKey）。渲染端按会话键找会话（claudeCode/index.vue 的
+   * findClaudeTabBySessionId 用 `c.sessionId === data.sessionId` 严格匹配），而查询 Metrics 的 IPC 入参
+   * 只有 cliSessionId。映射取自渲染端登记的 chatKey → cliSessionId（REGISTER_CLI_SESSIONS：启动恢复、
+   * 扫描出新会话、切换渠道时都会登记）。没有登记过的返回空串，调用方沿用 cliSessionId。
+   * 同一个 CLI 会话被多个会话键登记时，正在运行的那个是当前所有者，否则取先登记的。
+   */
+  function findClaudeChatKeyByCliSessionId(cliSessionId) {
+    if (!cliSessionId) return ''
+    let first = ''
+    for (const [chatKey, cliId] of cliSessionIds.entries()) {
+      if (cliId !== cliSessionId) continue
+      if (agentSessions.has(chatKey)) return chatKey
+      if (!first) first = chatKey
+    }
+    return first
+  }
+
   // 主动查询会话 metrics（用于切换 tab 时恢复历史数据）
   ipcMain.handle(CLAUDE_CHANNELS.AGENT_QUERY_METRICS, async (event, { cliSessionId, model, forceGitRefresh = false }) => {
     const stop = perfStartIpc(CLAUDE_CHANNELS.AGENT_QUERY_METRICS)
@@ -4200,8 +4218,10 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       const sender = event.sender
       promise.then((aggResult) => {
         if (!aggResult || !sender || sender.isDestroyed()) return
+        // 渲染端按应用生成的会话键找会话，这里不能填 CLI 会话 UUID（附录 K.5 第 9 条；E.7 第 1 项）。
+        // 数值与热路径返回的字段相同，只是送达时用的键不同。
         safeSend(sender, CLAUDE_CHANNELS.AGENT_METRICS, {
-          sessionId: cliSessionId,
+          sessionId: findClaudeChatKeyByCliSessionId(cliSessionId) || cliSessionId,
           model: model || '',
           thinking: false,
           costUsd: aggResult.costUsd || 0,
