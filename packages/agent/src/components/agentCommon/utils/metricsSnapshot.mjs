@@ -1,0 +1,122 @@
+/**
+ * Metrics 表示层的公共件（阶段 3，K.3.1 / K.3.2；docs/codehub/migration-plan.md 附录 K.2）。
+ *
+ * 管的是“一份主进程载荷（AGENT_METRICS）→ 并进 tab.metrics 的增量”这一步，以及按同一份字段清单
+ * 生成的等效判定。纯函数：不知道 Vue，不解释任何一家的原始用量（翻译在主进程的翻译层）。
+ *
+ * 三条规矩：
+ *   1. 进快照的字段在一处声明：公共 15 键做底，各家的附加键由各家 adapter 声明。没有声明的键不进快照。
+ *   2. 载荷里没有的字段不出现在增量里——缺字段的样本不用 0 覆盖已知值（附录 K.5 第 1 条、K.7）。
+ *      载荷里显式给的 0 是翻译层的合法值，原样保留；界面靠“0 不显示”表达。
+ *   3. 等效判定与字段清单同源：公共键加本家声明“有读者”的附加键。附加键里只有被界面读取的那些才进
+ *      等效判定（Claude 的 4 个额度字段，K.7 第 6 条）；没有读者的附加键只进快照，不改变各家现有的等效判定。
+ */
+
+/** 状态栏对象（useAgentMetricsController.createDefaultAgentMetrics）与 buildStatusBarMetricsView 读的字段。 */
+export const COMMON_METRICS_KEYS = Object.freeze([
+  'sessionId',
+  'model',
+  'inputTokens',
+  'outputTokens',
+  'cacheReadTokens',
+  'cacheCreationTokens',
+  'contextUsage',
+  'contextWindow',
+  'durationMs',
+  'costUsd',
+  'speedOutputPerSec',
+  'gitBranch',
+  'gitChanges',
+  'thinking',
+  'compacting',
+])
+
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
+
+/**
+ * 按 keys 逐键比较。规则与 agentMetricsMerge.areAgentMetricsEquivalent 一直用的相同：
+ * 任一侧是数字就按数字比（缺失按 0），否则按 nullish 归一后严格相等。
+ */
+export function areMetricsEquivalentByKeys(a = {}, b = {}, keys = COMMON_METRICS_KEYS) {
+  return keys.every((key) => {
+    const left = a?.[key]
+    const right = b?.[key]
+    if (typeof left === 'number' || typeof right === 'number') return Number(left || 0) === Number(right || 0)
+    return (left ?? null) === (right ?? null)
+  })
+}
+
+/** 公共 15 键的等效判定（Codex 与没有附加键的调用方用）。 */
+export function areCommonMetricsEquivalent(a = {}, b = {}) {
+  return areMetricsEquivalentByKeys(a, b, COMMON_METRICS_KEYS)
+}
+
+/** 公共键加本家键。附加键与公共键重复时只算一次。 */
+export function createMetricsEquivalence(extraKeys = []) {
+  const keys = [...new Set([...COMMON_METRICS_KEYS, ...extraKeys])]
+  return (a = {}, b = {}) => areMetricsEquivalentByKeys(a, b, keys)
+}
+
+/**
+ * 声明一家进快照的字段与派生规则。
+ *
+ * @param {object} options
+ * @param {string} options.id                    家的标识（诊断与测试用）
+ * @param {string[]} [options.extraKeys]         本家附加键：载荷里带着、要进 tab.metrics 的键
+ * @param {string[]} [options.displayedExtraKeys] 附加键里被界面读取的那些。只有它们进等效判定——
+ *                                                等效判定若漏掉一个会显示的字段，它变化时 tab.metrics 不替换，界面不刷新
+ * @param {(payload: object) => object} [options.mapPayload]  派生字段：从载荷里算出公共键的值
+ *                                                        （例如把本家的上下文字段名映射成 contextUsage / contextWindow）
+ * @param {boolean} [options.snapshotThinking]   载荷的 thinking 是否进快照。默认 true；
+ *                                                载荷的 thinking 只走运行态、不进 tab.metrics 的家设为 false
+ */
+export function createMetricsAdapter({
+  id = '',
+  extraKeys = [],
+  displayedExtraKeys = [],
+  mapPayload = null,
+  snapshotThinking = true,
+} = {}) {
+  const extra = [...new Set(extraKeys)].filter((key) => !COMMON_METRICS_KEYS.includes(key))
+  const displayed = [...new Set(displayedExtraKeys)].filter((key) => extra.includes(key))
+  const adapter = Object.freeze({
+    id,
+    /** 进快照的字段：公共 15 键加本家附加键。 */
+    keys: Object.freeze([...COMMON_METRICS_KEYS, ...extra]),
+    extraKeys: Object.freeze(extra),
+    /** 等效判定比的字段：公共 15 键加有读者的附加键。 */
+    equivalenceKeys: Object.freeze([...COMMON_METRICS_KEYS, ...displayed]),
+    displayedExtraKeys: Object.freeze(displayed),
+    snapshotThinking: snapshotThinking !== false,
+    mapPayload: typeof mapPayload === 'function' ? mapPayload : null,
+    areEquivalent: (a = {}, b = {}) => areMetricsEquivalentByKeys(a, b, adapter.equivalenceKeys),
+    /** 一份载荷 → { increment, thinking }。increment 只含声明过且载荷里确实有的键。 */
+    project(payload = {}) {
+      return projectMetricsPayload(payload, adapter)
+    },
+  })
+  return adapter
+}
+
+/**
+ * 一份载荷 → 并进 tab.metrics 的增量。
+ *
+ * 返回 { increment, thinking }：
+ *   - increment：声明过、且载荷里确实有的键值（原样）；再加 adapter.mapPayload 算出的派生键
+ *               （载荷自己带了同名键时以载荷为准）。
+ *   - thinking：载荷里的 thinking（布尔时），给运行态用；adapter.snapshotThinking 为 false 时不放进 increment。
+ * 不修改载荷，返回的都是新对象。
+ */
+export function projectMetricsPayload(payload = {}, adapter = null) {
+  const source = payload && typeof payload === 'object' ? payload : {}
+  const keys = adapter?.keys || COMMON_METRICS_KEYS
+  const derived = typeof adapter?.mapPayload === 'function' ? (adapter.mapPayload(source) || {}) : {}
+  const increment = {}
+  for (const key of keys) {
+    if (has(source, key)) increment[key] = source[key]
+    else if (has(derived, key) && derived[key] !== undefined) increment[key] = derived[key]
+  }
+  const thinking = typeof source.thinking === 'boolean' ? source.thinking : null
+  if (adapter && adapter.snapshotThinking === false) delete increment.thinking
+  return { increment, thinking }
+}

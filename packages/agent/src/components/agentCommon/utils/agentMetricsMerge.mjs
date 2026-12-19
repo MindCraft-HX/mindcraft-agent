@@ -1,3 +1,11 @@
+/**
+ * 四家共用的 Metrics 合并与等效判定。
+ *
+ * 等效判定的键与进快照的字段同源：公共 15 键在 metricsSnapshot.mjs 里声明（阶段 3，K.3.1）。
+ * 有附加键的家（Claude 的 4 个额度字段）用 createMetricsEquivalence(附加键) 生成自己的判定。
+ */
+import { areCommonMetricsEquivalent } from './metricsSnapshot.mjs'
+
 export function mergeAgentMetrics(base = {}, result = {}, overrides = {}) {
   return {
     ...base,
@@ -12,28 +20,7 @@ export function mergeAgentMetrics(base = {}, result = {}, overrides = {}) {
   }
 }
 
+/** 公共 15 键的等效判定（与 metricsSnapshot.areCommonMetricsEquivalent 是同一个）。 */
 export function areAgentMetricsEquivalent(a = {}, b = {}) {
-  const KEYS = [
-    'sessionId',
-    'model',
-    'inputTokens',
-    'outputTokens',
-    'cacheReadTokens',
-    'cacheCreationTokens',
-    'contextUsage',
-    'contextWindow',
-    'durationMs',
-    'costUsd',
-    'speedOutputPerSec',
-    'gitBranch',
-    'gitChanges',
-    'thinking',
-    'compacting',
-  ]
-  return KEYS.every((key) => {
-    const left = a?.[key]
-    const right = b?.[key]
-    if (typeof left === 'number' || typeof right === 'number') return Number(left || 0) === Number(right || 0)
-    return (left ?? null) === (right ?? null)
-  })
+  return areCommonMetricsEquivalent(a, b)
 }

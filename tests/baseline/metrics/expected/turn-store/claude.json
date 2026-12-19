@@ -1,0 +1,1172 @@
+{
+  "provider": "claude",
+  "note": "快照去掉了 turnId、updatedAt、finalizedAt；载荷与同一步的快照对应。",
+  "steps": [
+    {
+      "event": "sdk-live",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 1300,
+        "outputTokens": 50,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 100,
+        "contextUsage": 2150,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 1000,
+        "costUsd": 0,
+        "sources": [
+          "sdk-live"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-20250514",
+        "thinking": true,
+        "inputTokens": 1300,
+        "outputTokens": 50,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 100,
+        "contextUsage": 2150,
+        "contextWindow": 200000,
+        "durationMs": 1000,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 1300,
+        "outputTokens": 50,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 100,
+        "contextUsage": 2150,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 2000,
+        "costUsd": 0.01,
+        "sources": [
+          "sdk-live",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-20250514",
+        "thinking": true,
+        "inputTokens": 1300,
+        "outputTokens": 50,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 100,
+        "contextUsage": 2150,
+        "contextWindow": 200000,
+        "durationMs": 2000,
+        "costUsd": 0.01
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 1300,
+        "outputTokens": 50,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 100,
+        "contextUsage": 2150,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3000,
+        "costUsd": 0.02,
+        "sources": [
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-20250514",
+        "thinking": false,
+        "inputTokens": 1300,
+        "outputTokens": 50,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 100,
+        "contextUsage": 2150,
+        "contextWindow": 200000,
+        "durationMs": 3000,
+        "costUsd": 0.02
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": false,
+      "phase": "unknown",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 1300,
+        "outputTokens": 50,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 100,
+        "contextUsage": 2150,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3000,
+        "costUsd": 0.02,
+        "sources": [
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-20250514",
+        "thinking": false,
+        "inputTokens": 1300,
+        "outputTokens": 50,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 100,
+        "contextUsage": 2150,
+        "contextWindow": 200000,
+        "durationMs": 3000,
+        "costUsd": 0.02
+      }
+    },
+    {
+      "event": "context-snapshot",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 2150,
+        "contextWindow": 200000,
+        "contextSource": "carry-forward",
+        "contextAuthority": 1,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 0,
+        "costUsd": 0,
+        "sources": [
+          "carry-forward",
+          "context-snapshot"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": true,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 2150,
+        "contextWindow": 200000,
+        "durationMs": 0,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "sdk-live",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 395,
+        "outputTokens": 812,
+        "cacheReadTokens": 41344,
+        "cacheCreationTokens": 256,
+        "contextUsage": 42551,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 1001,
+        "costUsd": 0,
+        "sources": [
+          "carry-forward",
+          "context-snapshot",
+          "sdk-live"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": true,
+        "inputTokens": 395,
+        "outputTokens": 812,
+        "cacheReadTokens": 41344,
+        "cacheCreationTokens": 256,
+        "contextUsage": 42551,
+        "contextWindow": 200000,
+        "durationMs": 1001,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 395,
+        "outputTokens": 812,
+        "cacheReadTokens": 41344,
+        "cacheCreationTokens": 256,
+        "contextUsage": 42551,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 2001,
+        "costUsd": 0.02,
+        "sources": [
+          "carry-forward",
+          "context-snapshot",
+          "sdk-live",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": true,
+        "inputTokens": 395,
+        "outputTokens": 812,
+        "cacheReadTokens": 41344,
+        "cacheCreationTokens": 256,
+        "contextUsage": 42551,
+        "contextWindow": 200000,
+        "durationMs": 2001,
+        "costUsd": 0.02
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 395,
+        "outputTokens": 812,
+        "cacheReadTokens": 41344,
+        "cacheCreationTokens": 256,
+        "contextUsage": 42551,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3001,
+        "costUsd": 0.04,
+        "sources": [
+          "carry-forward",
+          "context-snapshot",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": false,
+        "inputTokens": 395,
+        "outputTokens": 812,
+        "cacheReadTokens": 41344,
+        "cacheCreationTokens": 256,
+        "contextUsage": 42551,
+        "contextWindow": 200000,
+        "durationMs": 3001,
+        "costUsd": 0.04
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": false,
+      "phase": "unknown",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 395,
+        "outputTokens": 812,
+        "cacheReadTokens": 41344,
+        "cacheCreationTokens": 256,
+        "contextUsage": 42551,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3001,
+        "costUsd": 0.04,
+        "sources": [
+          "carry-forward",
+          "context-snapshot",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": false,
+        "inputTokens": 395,
+        "outputTokens": 812,
+        "cacheReadTokens": 41344,
+        "cacheCreationTokens": 256,
+        "contextUsage": 42551,
+        "contextWindow": 200000,
+        "durationMs": 3001,
+        "costUsd": 0.04
+      }
+    },
+    {
+      "event": "sdk-live",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 7900,
+        "outputTokens": 2600,
+        "cacheReadTokens": 619600,
+        "cacheCreationTokens": 0,
+        "contextUsage": 630100,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 1002,
+        "costUsd": 0,
+        "sources": [
+          "carry-forward",
+          "sdk-live"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": true,
+        "inputTokens": 7900,
+        "outputTokens": 2600,
+        "cacheReadTokens": 619600,
+        "cacheCreationTokens": 0,
+        "contextUsage": 630100,
+        "contextWindow": 200000,
+        "durationMs": 1002,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 7900,
+        "outputTokens": 2600,
+        "cacheReadTokens": 619600,
+        "cacheCreationTokens": 0,
+        "contextUsage": 630100,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 2002,
+        "costUsd": 0.03,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": true,
+        "inputTokens": 7900,
+        "outputTokens": 2600,
+        "cacheReadTokens": 619600,
+        "cacheCreationTokens": 0,
+        "contextUsage": 630100,
+        "contextWindow": 200000,
+        "durationMs": 2002,
+        "costUsd": 0.03
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 7900,
+        "outputTokens": 2600,
+        "cacheReadTokens": 619600,
+        "cacheCreationTokens": 0,
+        "contextUsage": 630100,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3002,
+        "costUsd": 0.06,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": false,
+        "inputTokens": 7900,
+        "outputTokens": 2600,
+        "cacheReadTokens": 619600,
+        "cacheCreationTokens": 0,
+        "contextUsage": 630100,
+        "contextWindow": 200000,
+        "durationMs": 3002,
+        "costUsd": 0.06
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": false,
+      "phase": "unknown",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 7900,
+        "outputTokens": 2600,
+        "cacheReadTokens": 619600,
+        "cacheCreationTokens": 0,
+        "contextUsage": 630100,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3002,
+        "costUsd": 0.06,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": false,
+        "inputTokens": 7900,
+        "outputTokens": 2600,
+        "cacheReadTokens": 619600,
+        "cacheCreationTokens": 0,
+        "contextUsage": 630100,
+        "contextWindow": 200000,
+        "durationMs": 3002,
+        "costUsd": 0.06
+      }
+    },
+    {
+      "event": "sdk-live",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 43900,
+        "outputTokens": 15200,
+        "cacheReadTokens": 1422500,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1481600,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 1003,
+        "costUsd": 0,
+        "sources": [
+          "carry-forward",
+          "sdk-live"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": true,
+        "inputTokens": 43900,
+        "outputTokens": 15200,
+        "cacheReadTokens": 1422500,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1481600,
+        "contextWindow": 200000,
+        "durationMs": 1003,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 43900,
+        "outputTokens": 15200,
+        "cacheReadTokens": 1422500,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1481600,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 2003,
+        "costUsd": 0.04,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": true,
+        "inputTokens": 43900,
+        "outputTokens": 15200,
+        "cacheReadTokens": 1422500,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1481600,
+        "contextWindow": 200000,
+        "durationMs": 2003,
+        "costUsd": 0.04
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 43900,
+        "outputTokens": 15200,
+        "cacheReadTokens": 1422500,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1481600,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3003,
+        "costUsd": 0.08,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": false,
+        "inputTokens": 43900,
+        "outputTokens": 15200,
+        "cacheReadTokens": 1422500,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1481600,
+        "contextWindow": 200000,
+        "durationMs": 3003,
+        "costUsd": 0.08
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": false,
+      "phase": "unknown",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 43900,
+        "outputTokens": 15200,
+        "cacheReadTokens": 1422500,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1481600,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3003,
+        "costUsd": 0.08,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "deepseek-v4-pro",
+        "thinking": false,
+        "inputTokens": 43900,
+        "outputTokens": 15200,
+        "cacheReadTokens": 1422500,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1481600,
+        "contextWindow": 200000,
+        "durationMs": 3003,
+        "costUsd": 0.08
+      }
+    },
+    {
+      "event": "sdk-live",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "cacheReadTokens": 2000,
+        "cacheCreationTokens": 0,
+        "contextUsage": 2500,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 1004,
+        "costUsd": 0,
+        "sources": [
+          "carry-forward",
+          "sdk-live"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "",
+        "thinking": true,
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "cacheReadTokens": 2000,
+        "cacheCreationTokens": 0,
+        "contextUsage": 2500,
+        "contextWindow": 200000,
+        "durationMs": 1004,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "cacheReadTokens": 2000,
+        "cacheCreationTokens": 0,
+        "contextUsage": 2500,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 2004,
+        "costUsd": 0.05,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "",
+        "thinking": true,
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "cacheReadTokens": 2000,
+        "cacheCreationTokens": 0,
+        "contextUsage": 2500,
+        "contextWindow": 200000,
+        "durationMs": 2004,
+        "costUsd": 0.05
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "cacheReadTokens": 2000,
+        "cacheCreationTokens": 0,
+        "contextUsage": 2500,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3004,
+        "costUsd": 0.1,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "",
+        "thinking": false,
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "cacheReadTokens": 2000,
+        "cacheCreationTokens": 0,
+        "contextUsage": 2500,
+        "contextWindow": 200000,
+        "durationMs": 3004,
+        "costUsd": 0.1
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": false,
+      "phase": "unknown",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "cacheReadTokens": 2000,
+        "cacheCreationTokens": 0,
+        "contextUsage": 2500,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3004,
+        "costUsd": 0.1,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "",
+        "thinking": false,
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "cacheReadTokens": 2000,
+        "cacheCreationTokens": 0,
+        "contextUsage": 2500,
+        "contextWindow": 200000,
+        "durationMs": 3004,
+        "costUsd": 0.1
+      }
+    },
+    {
+      "event": "sdk-live",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500,
+        "contextUsage": 4620,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 1005,
+        "costUsd": 0,
+        "sources": [
+          "carry-forward",
+          "sdk-live"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-5",
+        "thinking": true,
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500,
+        "contextUsage": 4620,
+        "contextWindow": 200000,
+        "durationMs": 1005,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500,
+        "contextUsage": 4620,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 2005,
+        "costUsd": 0.06,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-5",
+        "thinking": true,
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500,
+        "contextUsage": 4620,
+        "contextWindow": 200000,
+        "durationMs": 2005,
+        "costUsd": 0.06
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500,
+        "contextUsage": 4620,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3005,
+        "costUsd": 0.12,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-5",
+        "thinking": false,
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500,
+        "contextUsage": 4620,
+        "contextWindow": 200000,
+        "durationMs": 3005,
+        "costUsd": 0.12
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": false,
+      "phase": "unknown",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500,
+        "contextUsage": 4620,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3005,
+        "costUsd": 0.12,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-5",
+        "thinking": false,
+        "inputTokens": 1772,
+        "outputTokens": 124,
+        "cacheReadTokens": 2724,
+        "cacheCreationTokens": 1500,
+        "contextUsage": 4620,
+        "contextWindow": 200000,
+        "durationMs": 3005,
+        "costUsd": 0.12
+      }
+    },
+    {
+      "event": "sdk-live",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 10,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 10,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 1006,
+        "costUsd": 0,
+        "sources": [
+          "carry-forward",
+          "sdk-live"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-5",
+        "thinking": true,
+        "inputTokens": 10,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 10,
+        "contextWindow": 200000,
+        "durationMs": 1006,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "live",
+        "inputTokens": 10,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 10,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 2006,
+        "costUsd": 0.07,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-5",
+        "thinking": true,
+        "inputTokens": 10,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 10,
+        "contextWindow": 200000,
+        "durationMs": 2006,
+        "costUsd": 0.07
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 10,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 10,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3006,
+        "costUsd": 0.14,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-5",
+        "thinking": false,
+        "inputTokens": 10,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 10,
+        "contextWindow": 200000,
+        "durationMs": 3006,
+        "costUsd": 0.14
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": false,
+      "phase": "unknown",
+      "snapshot": {
+        "provider": "claude",
+        "chatKey": "golden-claude",
+        "providerSessionId": "cli-golden",
+        "phase": "final",
+        "inputTokens": 10,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 10,
+        "contextWindow": 200000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 1797465902000,
+        "durationMs": 3006,
+        "costUsd": 0.14,
+        "sources": [
+          "carry-forward",
+          "sdk-live",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-claude",
+        "model": "claude-sonnet-4-5",
+        "thinking": false,
+        "inputTokens": 10,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 10,
+        "contextWindow": 200000,
+        "durationMs": 3006,
+        "costUsd": 0.14
+      }
+    }
+  ]
+}

@@ -105,4 +105,44 @@ test('buildStatusBarMetricsView derives active session view from tab metrics', (
   assert.equal(view.compacting, true)
 })
 
+// 阶段 3（K.3.1）：四家表驱动——真实载荷经公共投影并进 tab.metrics，再到状态栏对象。
+// 回放台 tests/baseline/metrics/statusBarHarness.mjs 执行的是三个面板里原文切出来的 onMetricsUpdate 与
+// buildStatusBarMetricsView；这里核对的是这条链路的不变量：一份载荷投影出来的每个公共字段，都能在
+// 那一步的状态栏对象里看到同一个值（没有字段被合并弄丢，也没有被改写）。
+const { PROVIDERS, readPayloads, replayStatusBar } = await import('./baseline/metrics/statusBarHarness.mjs')
+const { COMMON_METRICS_KEYS } = await import('../packages/agent/src/components/agentCommon/utils/metricsSnapshot.mjs')
+
+test('四家：每份载荷经公共投影并进 tab.metrics 的公共字段，逐个出现在那一步的状态栏对象里', async (t) => {
+  for (const [provider, spec] of Object.entries(PROVIDERS)) {
+    await t.test(provider, () => {
+      const events = readPayloads(provider)
+      const { steps } = replayStatusBar(provider, events)
+      const pushSteps = steps.filter(step => step.event === 'push')
+      assert.ok(pushSteps.length >= 2, '推送步骤太少')
+      let checked = 0
+      for (const step of pushSteps) {
+        const event = events.find(item => item.seq === step.seq && item.phase === step.phase)
+        const { increment } = spec.adapter.project(event.payload)
+        for (const key of COMMON_METRICS_KEYS) {
+          // 只看公共字段里载荷确实带了的。thinking 由各家的运行态函数在合并之后改写，不随载荷；
+          // sessionId / model 在状态栏对象里以会话为准（view = tab.sessionId || tab.metrics.sessionId）。
+          if (key === 'thinking' || key === 'sessionId' || key === 'model') continue
+          if (!Object.prototype.hasOwnProperty.call(increment, key)) continue
+          assert.equal(step.view[key], increment[key], `${provider} seq ${step.seq}：载荷的 ${key} 经投影、合并之后没有原样出现在状态栏对象里`)
+          checked += 1
+        }
+      }
+      assert.ok(checked >= pushSteps.length, '没有核对到任何字段')
+    })
+  }
+})
+
+test('状态栏对象整体展开 tab.metrics（所以没声明的键要在投影处挡住）', () => {
+  // 回放台之外的佐证：状态栏对象是默认形状铺底、tab.metrics 整体展开——投影把没声明的键挡在外面，
+  // 进不了 tab.metrics，自然也进不了状态栏对象。
+  const view = buildStatusBarMetricsView({ metrics: { inputTokens: 9, numTurns: 3 } })
+  assert.equal(view.inputTokens, 9)
+  assert.equal(view.numTurns, 3)
+})
+
 console.log('agent metrics controller test passed')

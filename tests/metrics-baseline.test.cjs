@@ -11,10 +11,12 @@
  * 阶段 3 收敛 Metrics 表示层时，任何一家翻译结果与快照不一致，这里就会失败。
  * 快照记录的是“现在的行为”，包括看起来奇怪的地方；它不是对契约的认可。
  *
- * 样本来源分三类，都写在 fixtures-lock.json 的 kind 字段里：
+ * 样本来源分四类，都写在 fixtures-lock.json 的 kind 字段里：
  *   - real-recording：真实 CLI 输出的录制（只有 Antigravity 与 WorkBuddy 有）；
  *   - shared-inline-sample：原本内联在契约测试里的数值样本（Claude Code、Codex）；
- *   - synthetic：合成的 transcript / rollout，结构仿照真实 CLI 输出。
+ *   - synthetic：合成的 transcript / rollout，结构仿照真实 CLI 输出；
+ *   - real-payload-recording：主进程推给渲染端的真实 AGENT_METRICS 载荷序列（阶段 3，K.3.1；
+ *     tests/baseline/metrics/payloads/，由 tests/metrics-status-bar-golden.test.mjs 回放）。
  *
  * 有意更新基线：UPDATE_METRICS_BASELINE=1 node --test tests/metrics-baseline.test.cjs
  */
@@ -44,6 +46,8 @@ const {
 const ROOT = path.resolve(__dirname, '..')
 const FIXTURES = path.join(ROOT, 'tests', 'fixtures')
 const BASELINE = path.join(ROOT, 'tests', 'baseline', 'metrics')
+// 阶段 3（K.3.1）新增加的一类样本：主进程推给渲染端的真实载荷序列，每行一条事件。
+const PAYLOAD_DIR = path.join(BASELINE, 'payloads')
 const UPDATE = process.env.UPDATE_METRICS_BASELINE === '1'
 
 const FIXTURE_DIRS = {
@@ -252,6 +256,12 @@ function buildLock() {
       const relative = path.relative(ROOT, file).split(path.sep).join('/')
       files[relative] = { provider, kind: classify(provider, relative), bytes: fs.statSync(file).size, sha256: sha256(file) }
     }
+  }
+  // 阶段 3（K.3.1）：主进程推给渲染端的真实 AGENT_METRICS 载荷序列（tests/baseline/metrics/payloads/），
+  // 与翻译层的样本一样进内容锁。provider 取文件名。
+  for (const file of listFiles(PAYLOAD_DIR).filter(name => name.endsWith('.jsonl'))) {
+    const relative = path.relative(ROOT, file).split(path.sep).join('/')
+    files[relative] = { provider: path.basename(file, '.jsonl'), kind: 'real-payload-recording', bytes: fs.statSync(file).size, sha256: sha256(file) }
   }
   return { schema: 1, note: 'Metrics 样本文件的内容锁。任何改动都意味着样本变了：需要同步更新 expected/*.json 并说明原因。', files }
 }

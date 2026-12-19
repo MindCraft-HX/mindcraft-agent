@@ -241,6 +241,30 @@
       "kind": "shared-inline-sample",
       "bytes": 5385,
       "sha256": "69ba03e8c5e8abcc459f99b35a0b616c092575fa4e3847bebdd95e288ee1ecb8"
+    },
+    "tests/baseline/metrics/payloads/antigravity.jsonl": {
+      "provider": "antigravity",
+      "kind": "real-payload-recording",
+      "bytes": 2778,
+      "sha256": "2ed91181f02bf4bf9674851bda79060c03ac74c6b27c5c3834dfa2b71e83a421"
+    },
+    "tests/baseline/metrics/payloads/claude.jsonl": {
+      "provider": "claude",
+      "kind": "real-payload-recording",
+      "bytes": 6141,
+      "sha256": "7083694bf8fe6fb8874f0301c94b722c5ddaf9f1203264751d5a1b7fdac9f70c"
+    },
+    "tests/baseline/metrics/payloads/codex.jsonl": {
+      "provider": "codex",
+      "kind": "real-payload-recording",
+      "bytes": 19493,
+      "sha256": "04c3c8f12942966d5539f44b99e3e64b8930cc5eafffbdf115eb0b2e7dfb5f35"
+    },
+    "tests/baseline/metrics/payloads/workbuddy.jsonl": {
+      "provider": "workbuddy",
+      "kind": "real-payload-recording",
+      "bytes": 2203,
+      "sha256": "444313f747f470974490a72cc503e85fe9fbdf04e33eac7445f6302e62783e95"
     }
   }
 }

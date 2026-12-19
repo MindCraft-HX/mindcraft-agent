@@ -1,0 +1,889 @@
+{
+  "provider": "codex",
+  "note": "快照去掉了 turnId、updatedAt、finalizedAt；载荷与同一步的快照对应。",
+  "steps": [
+    {
+      "event": "token-count",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 4539,
+        "outputTokens": 401,
+        "cacheReadTokens": 7552,
+        "cacheCreationTokens": 0,
+        "contextUsage": 12492,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 2000,
+        "costUsd": 0.01062775,
+        "sources": [
+          "token-count"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5",
+        "thinking": true,
+        "inputTokens": 4539,
+        "outputTokens": 401,
+        "cacheReadTokens": 7552,
+        "cacheCreationTokens": 0,
+        "contextUsage": 12492,
+        "contextWindow": 258400,
+        "durationMs": 2000,
+        "costUsd": 0.01062775
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 4539,
+        "outputTokens": 401,
+        "cacheReadTokens": 7552,
+        "cacheCreationTokens": 0,
+        "contextUsage": 12592,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 2500,
+        "costUsd": 0.01062775,
+        "sources": [
+          "token-count",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5",
+        "thinking": true,
+        "inputTokens": 4539,
+        "outputTokens": 401,
+        "cacheReadTokens": 7552,
+        "cacheCreationTokens": 0,
+        "contextUsage": 12592,
+        "contextWindow": 258400,
+        "durationMs": 2500,
+        "costUsd": 0.01062775
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 4539,
+        "outputTokens": 401,
+        "cacheReadTokens": 7552,
+        "cacheCreationTokens": 0,
+        "contextUsage": 12692,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 2900,
+        "costUsd": 0.01062775,
+        "sources": [
+          "token-count",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5",
+        "thinking": true,
+        "inputTokens": 4539,
+        "outputTokens": 401,
+        "cacheReadTokens": 7552,
+        "cacheCreationTokens": 0,
+        "contextUsage": 12692,
+        "contextWindow": 258400,
+        "durationMs": 2900,
+        "costUsd": 0.01062775
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "final",
+        "inputTokens": 4539,
+        "outputTokens": 401,
+        "cacheReadTokens": 7552,
+        "cacheCreationTokens": 0,
+        "contextUsage": 12692,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 3200,
+        "costUsd": 0,
+        "sources": [
+          "token-count",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5",
+        "thinking": false,
+        "inputTokens": 4539,
+        "outputTokens": 401,
+        "cacheReadTokens": 7552,
+        "cacheCreationTokens": 0,
+        "contextUsage": 12692,
+        "contextWindow": 258400,
+        "durationMs": 3200,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "token-count",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 134112,
+        "outputTokens": 767,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 134879,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 0,
+        "costUsd": 0.17531000000000002,
+        "sources": [
+          "carry-forward",
+          "token-count"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5-codex",
+        "thinking": true,
+        "inputTokens": 134112,
+        "outputTokens": 767,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 134879,
+        "contextWindow": 258400,
+        "durationMs": 0,
+        "costUsd": 0.17531000000000002
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 134112,
+        "outputTokens": 767,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 134979,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 500,
+        "costUsd": 0.17531000000000002,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5-codex",
+        "thinking": true,
+        "inputTokens": 134112,
+        "outputTokens": 767,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 134979,
+        "contextWindow": 258400,
+        "durationMs": 500,
+        "costUsd": 0.17531000000000002
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 134112,
+        "outputTokens": 767,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 135079,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 900,
+        "costUsd": 0.17531000000000002,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5-codex",
+        "thinking": true,
+        "inputTokens": 134112,
+        "outputTokens": 767,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 135079,
+        "contextWindow": 258400,
+        "durationMs": 900,
+        "costUsd": 0.17531000000000002
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "final",
+        "inputTokens": 134112,
+        "outputTokens": 767,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 135079,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 1200,
+        "costUsd": 0,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5-codex",
+        "thinking": false,
+        "inputTokens": 134112,
+        "outputTokens": 767,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0,
+        "contextUsage": 135079,
+        "contextWindow": 258400,
+        "durationMs": 1200,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "token-count",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 330,
+        "outputTokens": 100,
+        "cacheReadTokens": 200,
+        "cacheCreationTokens": 30,
+        "contextUsage": 1620,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 3000,
+        "costUsd": 0.0014375000000000002,
+        "sources": [
+          "carry-forward",
+          "token-count"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5",
+        "thinking": true,
+        "inputTokens": 330,
+        "outputTokens": 100,
+        "cacheReadTokens": 200,
+        "cacheCreationTokens": 30,
+        "contextUsage": 1620,
+        "contextWindow": 258400,
+        "durationMs": 3000,
+        "costUsd": 0.0014375000000000002
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 330,
+        "outputTokens": 100,
+        "cacheReadTokens": 200,
+        "cacheCreationTokens": 30,
+        "contextUsage": 1720,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 3500,
+        "costUsd": 0.0014375000000000002,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5",
+        "thinking": true,
+        "inputTokens": 330,
+        "outputTokens": 100,
+        "cacheReadTokens": 200,
+        "cacheCreationTokens": 30,
+        "contextUsage": 1720,
+        "contextWindow": 258400,
+        "durationMs": 3500,
+        "costUsd": 0.0014375000000000002
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 330,
+        "outputTokens": 100,
+        "cacheReadTokens": 200,
+        "cacheCreationTokens": 30,
+        "contextUsage": 1820,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 3900,
+        "costUsd": 0.0014375000000000002,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5",
+        "thinking": true,
+        "inputTokens": 330,
+        "outputTokens": 100,
+        "cacheReadTokens": 200,
+        "cacheCreationTokens": 30,
+        "contextUsage": 1820,
+        "contextWindow": 258400,
+        "durationMs": 3900,
+        "costUsd": 0.0014375000000000002
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "final",
+        "inputTokens": 330,
+        "outputTokens": 100,
+        "cacheReadTokens": 200,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1820,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 4200,
+        "costUsd": 0,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5",
+        "thinking": false,
+        "inputTokens": 330,
+        "outputTokens": 100,
+        "cacheReadTokens": 200,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1820,
+        "contextWindow": 258400,
+        "durationMs": 4200,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "token-count",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 3491,
+        "outputTokens": 506,
+        "cacheReadTokens": 524288,
+        "cacheCreationTokens": 0,
+        "contextUsage": 132542,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 0,
+        "costUsd": 0.07495974999999999,
+        "sources": [
+          "carry-forward",
+          "token-count"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5-codex",
+        "thinking": true,
+        "inputTokens": 3491,
+        "outputTokens": 506,
+        "cacheReadTokens": 524288,
+        "cacheCreationTokens": 0,
+        "contextUsage": 132542,
+        "contextWindow": 258400,
+        "durationMs": 0,
+        "costUsd": 0.07495974999999999
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 3491,
+        "outputTokens": 506,
+        "cacheReadTokens": 524288,
+        "cacheCreationTokens": 0,
+        "contextUsage": 132642,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 500,
+        "costUsd": 0.07495974999999999,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5-codex",
+        "thinking": true,
+        "inputTokens": 3491,
+        "outputTokens": 506,
+        "cacheReadTokens": 524288,
+        "cacheCreationTokens": 0,
+        "contextUsage": 132642,
+        "contextWindow": 258400,
+        "durationMs": 500,
+        "costUsd": 0.07495974999999999
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 3491,
+        "outputTokens": 506,
+        "cacheReadTokens": 524288,
+        "cacheCreationTokens": 0,
+        "contextUsage": 132742,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 900,
+        "costUsd": 0.07495974999999999,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5-codex",
+        "thinking": true,
+        "inputTokens": 3491,
+        "outputTokens": 506,
+        "cacheReadTokens": 524288,
+        "cacheCreationTokens": 0,
+        "contextUsage": 132742,
+        "contextWindow": 258400,
+        "durationMs": 900,
+        "costUsd": 0.07495974999999999
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "final",
+        "inputTokens": 3491,
+        "outputTokens": 506,
+        "cacheReadTokens": 524288,
+        "cacheCreationTokens": 0,
+        "contextUsage": 132742,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 1200,
+        "costUsd": 0,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5-codex",
+        "thinking": false,
+        "inputTokens": 3491,
+        "outputTokens": 506,
+        "cacheReadTokens": 524288,
+        "cacheCreationTokens": 0,
+        "contextUsage": 132742,
+        "contextWindow": 258400,
+        "durationMs": 1200,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "token-count",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 300,
+        "outputTokens": 90,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1190,
+        "contextWindow": 272000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 0,
+        "costUsd": 0.0013750000000000001,
+        "sources": [
+          "carry-forward",
+          "token-count"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5.2",
+        "thinking": true,
+        "inputTokens": 300,
+        "outputTokens": 90,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1190,
+        "contextWindow": 272000,
+        "durationMs": 0,
+        "costUsd": 0.0013750000000000001
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 300,
+        "outputTokens": 90,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1290,
+        "contextWindow": 272000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 500,
+        "costUsd": 0.0013750000000000001,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5.2",
+        "thinking": true,
+        "inputTokens": 300,
+        "outputTokens": 90,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1290,
+        "contextWindow": 272000,
+        "durationMs": 500,
+        "costUsd": 0.0013750000000000001
+      }
+    },
+    {
+      "event": "jsonl-poll",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 300,
+        "outputTokens": 90,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1390,
+        "contextWindow": 272000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 900,
+        "costUsd": 0.0013750000000000001,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5.2",
+        "thinking": true,
+        "inputTokens": 300,
+        "outputTokens": 90,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1390,
+        "contextWindow": 272000,
+        "durationMs": 900,
+        "costUsd": 0.0013750000000000001
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": true,
+      "phase": "final",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "final",
+        "inputTokens": 300,
+        "outputTokens": 90,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1390,
+        "contextWindow": 272000,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 1200,
+        "costUsd": 0,
+        "sources": [
+          "carry-forward",
+          "token-count",
+          "jsonl-poll",
+          "sdk-result"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5.2",
+        "thinking": false,
+        "inputTokens": 300,
+        "outputTokens": 90,
+        "cacheReadTokens": 800,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1390,
+        "contextWindow": 272000,
+        "durationMs": 1200,
+        "costUsd": 0
+      }
+    },
+    {
+      "event": "token-count",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 600,
+        "outputTokens": 80,
+        "cacheReadTokens": 300,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1000,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 7000,
+        "costUsd": 0.001,
+        "sources": [
+          "carry-forward",
+          "token-count"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5",
+        "thinking": true,
+        "inputTokens": 600,
+        "outputTokens": 80,
+        "cacheReadTokens": 300,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1000,
+        "contextWindow": 258400,
+        "durationMs": 7000,
+        "costUsd": 0.001
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": false,
+      "droppedByMain": "live-snapshot"
+    },
+    {
+      "event": "token-count",
+      "accepted": true,
+      "phase": "live",
+      "snapshot": {
+        "provider": "codex",
+        "chatKey": "golden-codex",
+        "providerSessionId": "thread-golden",
+        "phase": "live",
+        "inputTokens": 600,
+        "outputTokens": 80,
+        "cacheReadTokens": 300,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1000,
+        "contextWindow": 258400,
+        "contextSource": "usage-estimate",
+        "contextAuthority": 2,
+        "contextSampleAt": 0,
+        "durationMs": 7000,
+        "costUsd": 0.001,
+        "sources": [
+          "token-count"
+        ]
+      },
+      "payload": {
+        "sessionId": "golden-codex",
+        "model": "gpt-5",
+        "thinking": true,
+        "inputTokens": 600,
+        "outputTokens": 80,
+        "cacheReadTokens": 300,
+        "cacheCreationTokens": 0,
+        "contextUsage": 1000,
+        "contextWindow": 258400,
+        "durationMs": 7000,
+        "costUsd": 0.001
+      }
+    },
+    {
+      "event": "sdk-result",
+      "accepted": false,
+      "droppedByMain": "live-snapshot"
+    }
+  ]
+}

@@ -55,6 +55,7 @@ const PUBLIC_MANIFEST = {
   'Metrics 展示': [
     'StatusBarMetrics.vue', 'TokenMetaRow.vue', 'useAgentMetricsController.js', 'useAnimatedNumber.js',
     'agentMetricsMerge.mjs', 'metricsDedupHelper.js', 'turnTokensAttachment.mjs', 'persistedMetrics.mjs',
+    'metricsSnapshot.mjs',
   ],
   '消息列表与工具卡': [
     'MessageList.vue', 'MessageItem.vue', 'AssistantMessageBubble.vue', 'UserMessageBubble.vue',

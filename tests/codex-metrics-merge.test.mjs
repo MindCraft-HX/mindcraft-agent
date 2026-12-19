@@ -61,3 +61,17 @@ test('areCodexMetricsEquivalent ignores identical repeated payloads', () => {
 })
 
 console.log('codex metrics merge test passed')
+
+// 阶段 3（K.3.1）：Codex 没有附加键，等效判定仍是公共 15 键。
+test('areCodexMetricsEquivalent: 与公共版是同一个判定，公共键之外的字段变了仍等效', async () => {
+  const { areAgentMetricsEquivalent } = await import('../packages/agent/src/components/agentCommon/utils/agentMetricsMerge.mjs')
+  const { COMMON_METRICS_KEYS } = await import('../packages/agent/src/components/agentCommon/utils/metricsSnapshot.mjs')
+  const { codexMetricsAdapter } = await import('../packages/agent/src/components/codeX/utils/codexMetricsAdapter.mjs')
+  assert.equal(areCodexMetricsEquivalent, areAgentMetricsEquivalent)
+  assert.deepEqual(codexMetricsAdapter.extraKeys, [])
+  assert.deepEqual(codexMetricsAdapter.equivalenceKeys, [...COMMON_METRICS_KEYS])
+  for (const key of COMMON_METRICS_KEYS) {
+    assert.equal(areCodexMetricsEquivalent({ [key]: 1 }, { [key]: 2 }), false, `${key} 变了却判为等效`)
+  }
+  assert.equal(areCodexMetricsEquivalent({ inputTokens: 1 }, { inputTokens: 1, usageApiSessionPct: null, numTurns: 3 }), true)
+})
