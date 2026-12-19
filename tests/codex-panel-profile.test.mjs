@@ -14,6 +14,7 @@ import {
   validateCodexChannelDraft,
 } from '../packages/agent/src/components/codeX/utils/channelAdapter.mjs'
 import { INIT_PROMPT, REVIEW_PROMPT_UNCOMMITTED } from '../packages/agent/src/components/codeX/utils/codexPrompts.mjs'
+import { effortLabelKey } from '../packages/agent/src/components/agentCommon/utils/modelDisplay.mjs'
 
 const read = relative => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
 
@@ -327,6 +328,28 @@ test('Codex channel adapter reads/writes Codex provider rows and validates draft
   assert.equal('otherModels' in cleaned, false)
   assert.equal('api' in cleaned, false)
   assert.equal('authJsonText' in cleaned, false)
+})
+
+test('Codex channel effort options keep English ids and use the shared localized labels', () => {
+  const fields = read('packages/agent/src/components/codeX/components/CodexChannelFields.vue')
+  assert.match(fields, /import \{ effortLabelKey \} from '\.\.\/\.\.\/agentCommon\/utils\/modelDisplay\.mjs'/)
+  assert.match(fields, /getCodexReasoningEfforts\(props\.cliVersion\)/)
+  assert.match(fields, /\.filter\(level => level !== 'minimal'\)/)
+  assert.match(fields, /\.map\(level => \(\{ value: level, label: t\(effortLabelKey\(level, level\)\) \}\)\)/)
+  assert.match(fields, /:options="effortLevels"/)
+  assert.match(fields, /maxUltraVersionHint/)
+  const zh = JSON.parse(read('src/locales/zh-CN.json'))
+  const resolveKey = (messages, key) => key.split('.').reduce((value, part) => value?.[part], messages)
+  for (const [effort, label] of Object.entries({
+    low: '低',
+    medium: '中',
+    high: '高',
+    xhigh: '超高',
+    max: '最大',
+    ultra: '极高',
+  })) {
+    assert.equal(resolveKey(zh, effortLabelKey(effort)), label, `${effort} label must come from the shared effort i18n key`)
+  }
 })
 
 test('Codex wrapper and settings page use the shared shell and shared settings components', () => {

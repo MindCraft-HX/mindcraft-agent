@@ -47,6 +47,7 @@ import {
   getCodexReasoningEfforts,
   supportsCodexMaxUltraReasoningEffort,
 } from '../utils/normalizeReasoningEffort.mjs'
+import { effortLabelKey } from '../../agentCommon/utils/modelDisplay.mjs'
 
 const props = defineProps({
   draft: { type: Object, required: true },
@@ -55,7 +56,10 @@ const props = defineProps({
 
 const { t } = useI18n()
 
-const effortLevels = computed(() => getCodexReasoningEfforts(props.cliVersion).filter(level => level !== 'minimal'))
+// 值保持英文档位（保存/回填/TOML 用英文值），文案复用 ModelPalette 的同一批 i18n 键。
+const effortLevels = computed(() => getCodexReasoningEfforts(props.cliVersion)
+  .filter(level => level !== 'minimal')
+  .map(level => ({ value: level, label: t(effortLabelKey(level, level)) })))
 const supportsMaxUltra = computed(() => supportsCodexMaxUltraReasoningEffort(props.cliVersion))
 
 function syncManagedTomlFromForm() {
