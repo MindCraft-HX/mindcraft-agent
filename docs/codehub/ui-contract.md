@@ -126,6 +126,21 @@ Provider adapter 负责：
 - Antigravity / WorkBuddy 的账号流程可以有不同授权 UI，但状态、错误和切换原则一致。
 - CC Switch 是导入导出兼容格式，不是产品文案或另一套页面交互。
 
+### 4.4 环境区：CLI 的安装 / 更新
+
+环境区的界面现在只有 Antigravity / WorkBuddy 用公共骨架（`agentCommon/components/CliEnvironmentSetting.vue` 与 `useCliEnvironmentSetting.js`）；Claude Code、Codex 的环境区仍写在各自的 `APISetting.vue` 里（[migration-plan.md](./migration-plan.md) 附录 G.1）。公共骨架上安装 / 更新这一段的契约（2026-12-19 现状，`ebd531b`、`6c8f803`、`3cac7ed`）：
+
+- **按声明出现。** 下载进度、“取消”按钮、按原因给出的失败文案，只在 panel profile 的 `settings.environment` 声明了 `ipc.installProgress`、`ipc.cancelInstall`、`i18n.installErrors` 时才有；三项都是可选的，缺省等于原行为。Antigravity 声明了（安装是下载一个约 310 MiB 的文件，主进程报得出字节数）；WorkBuddy 没有声明（安装走 npm，没有字节数可报），仍是“安装中…”，没有进度行和“取消”。公共文件里不出现任何 Provider 专属的通道名，也不与四家 id 比较（守卫用例）。
+- **安装中，总量已知**：按钮文字“安装中 {percent}%”，下面一行“已下载 {received} / {total} MiB”加一条细进度条，旁边是“取消”。更新进行中，进度与“取消”显示在更新按钮旁。
+- **安装中，总量未知**（服务端没有声明 Content-Length）：按钮仍是“安装中…”，下面只有“已下载 {received} MiB”，没有进度条。
+- **取消**：主进程销毁请求、删除 staging 文件，不读取也不改写已存在的可执行文件；气泡提示“已取消安装”，按钮恢复。下载结束到复制开始之间仍可取消；复制一旦开始就不再响应，复制完成即安装成功（复制进行中的取消没有用例，真实应用里没有验证）。
+- **失败**：原因分七类（`firstByteTimeout`、`idleTimeout`、`tooLarge`、`httpStatus`、`checksumMismatch`、`connectionReset`、`unknown`），前六类各一句中英文文案，认不得的 `unknown` 保留原始 message。一键安装失败的气泡与环境区各一行“安装失败：…”，与“更新失败：…”的前缀一致；这句话留在环境区，直到下一次安装。
+- **别处发起的安装**：进度事件广播到所有窗口。点安装时别处已在装，界面切到“安装中”，不弹提示；关掉设置页再打开、或换个标签页回来，仍能看到进度并取消——公共环境区每次环境检测（打开、↻、保存路径）时重新订阅进度，并与主进程对一次“是否有安装在进行”。失败原因不跨实例持久：关掉设置页再打开就看不到了。
+
+文案键共 11 个，两份语言包（`src/locales/zh-CN.json`、`en.json`）各一份。公共的五个：`settings.installingPercent`、`settings.installProgress`、`settings.installProgressUnknownTotal`、`settings.installCancelled`、`settings.cancelInstall`（“取消”按钮的 title，按钮文字沿用 `settings.cancel`）。Antigravity 安装失败的六个：`settings.antigravityInstallFirstByteTimeout`、`settings.antigravityInstallIdleTimeout`、`settings.antigravityInstallTooLarge`、`settings.antigravityInstallHttpStatus`、`settings.antigravityInstallChecksumMismatch`、`settings.antigravityInstallConnectionReset`。主进程只归类原因，不持有文案键。
+
+通道、事件与返回值的形状见 [architecture.md](./architecture.md) §3.4。实机截图在 `test-results/agy-install-ux/shots/`（不入库）：隔离 userData 的真实应用，进度 / 取消 / 失败三种状态，深浅两套主题。整包真实链路验证没有做、安装的落地位置与设置里手动指定的路径无关、两处视觉打磨等待办见 [migration-plan.md](./migration-plan.md) 附录 B。
+
 ## 5. Metrics Presentation
 
 公共表示层负责：

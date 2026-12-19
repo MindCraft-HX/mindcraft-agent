@@ -81,6 +81,37 @@ Manifest 是能力索引，不应重新长成一个包含全部业务代码的�
 
 Provider 不得 import 另一个 Provider 作为“公共底座”。共性代码只能上提到平台层。
 
+### 3.4 IPC：通道组、preload 桥与公共组件怎么取用
+
+通道名只在通道组里登记一次，规则写在 `packages/agent/shared/ipcChannels.js` 的文件头：新 Provider 的通道组是纯数据模块（`packages/agent/shared/channels/<provider>.js`），经 `defineChannelGroup` 生成 `<provider>:<verb>-<noun>` 形式的通道名，每一条同时声明它在 preload 上的桥（`{ api, kind }`，`kind` 缺省是 `invoke`）。两条与公共组件有关的既有事实：
+
+- `kind: 'on'` 的桥返回解绑函数。四家另各有一份 `off<Provider>AgentListeners()`（Antigravity 的由 `defineChannelGroup` 生成，另三家是 `preload/index.js` 里手写的），它对这个组里每个推送通道执行 `removeAllListeners`，清掉的是本窗口渲染进程里的全部监听，别的组件挂的也在内。共用壳在面板卸载时调它（`CliAgentPanelShell.vue` 经 `profile.ipc.offAgentListeners`），同一窗口里共享设置页挂的监听会一起没了；需要长期监听的公共组件要自己在合适的时机重新订阅。
+- 公共渲染端文件里不写 Provider 专属的通道名，也不与四家 id 比较；桥的名字由 panel profile 以字符串声明，公共组件经 profile 取用（守卫用例在 `tests/cli-environment-install-progress.test.mjs`）。
+
+以“CLI 安装 / 更新”为例（2026-12-19 现状，Antigravity；`ebd531b`、`6c8f803`、`3cac7ed`）：
+
+| 键 | 通道 | preload 桥（`window.electronAPI.*`） | 方向与形状 |
+| --- | --- | --- | --- |
+| `INSTALL_CLI` | `antigravity:install-cli` | `antigravityInstallCli` | 渲染端 → 主进程。五种返回值见下 |
+| `INSTALL_PROGRESS` | `antigravity:install-progress` | `onAntigravityInstallProgress`，返回解绑函数 | 主进程 → 渲染端，广播到所有窗口 |
+| `CANCEL_INSTALL` | `antigravity:cancel-install` | `antigravityCancelInstall` | 渲染端 → 主进程，返回 `{ ok: true }`，没有进行中的安装时 `{ ok: false }` |
+
+`INSTALL_PROGRESS` 的事件有两种。下载进度 `{ phase: 'download', received, total }`：`received` 是字节、只增不减，相邻两次至少隔 400 毫秒，响应体收完时补报一次最终值；`total` 取响应头的 Content-Length，服务端没有声明时是 `null`。结束 `{ phase: 'end', outcome, reason?, code?, message? }`：`outcome` 是 `success`、`cancelled`、`failed` 之一，失败时带的 `reason`、`code`、`message` 与 `INSTALL_CLI` 的返回值相同——没有发起这次安装、只是旁观的设置实例靠它显示失败原因。顺序是先广播 `end`，再返回 `INSTALL_CLI` 的结果。广播而不是只回给发起的那个窗口，是因为共享设置页关掉时实例就被销毁，下载却还在主进程里继续，重新打开的设置页要能看到进度并取消。
+
+`INSTALL_CLI` 的五种返回值：
+
+| 结果 | 形状 |
+| --- | --- |
+| 成功 | `{ success: true, path, version }` |
+| 取消 | `{ success: false, cancelled: true, reason: 'cancelled' }` |
+| 失败 | `{ success: false, reason, code, message }`。`reason` 是稳定标识，由 `release.js` 的 `installFailureReason` 给出：`firstByteTimeout`（等到响应头之前到点）、`idleTimeout`（相邻两块数据之间到点）、`tooLarge`、`httpStatus`、`checksumMismatch`、`connectionReset`（连接类错误码、`AbortError`、`aborted`）、`unknown`（其余，保留原始 message） |
+| 已在安装 | `{ success: false, inProgress: true, message }` |
+| 有运行中的会话 | `{ success: false, message }` |
+
+配套的两处：公共环境检测骨架 `registerCliEnvironmentIpc`（`packages/agent/electron/shared/cliEnvironmentIpc.js`）的返回值多一个 `installing: boolean`，表示此刻是否有安装在进行，别处发起的也算；现在走这个骨架的是 Antigravity 与 WorkBuddy，Claude Code、Codex 的环境检测各自实现（`claudeAgent.js`、`codex/environmentIpc.js`），返回值里没有这个字段；目前只有声明了进度能力的公共环境区读它。下载的上限与超时在 `packages/agent/electron/antigravity/release.js`：上限 1 GiB（响应头的 Content-Length 超限先拒绝，再按累计字节截断），等到响应头 30 秒、之后相邻两块数据之间空闲 60 秒，没有总时限；清单那一次请求仍是 15 秒总时限、64 KiB 上限。
+
+一条既有行为（没有改）：应用内安装固定写官方默认位置 `%LOCALAPPDATA%\agy\bin\agy.exe`（主进程环境变量下的路径，是 `installAntigravityCli` 的 `executablePath` 缺省值，handler 调用时不传），与设置里手动指定的可执行文件路径无关；装完之后应用继续用手动指定的那一个。要不要改见 [migration-plan.md](./migration-plan.md) 附录 B。界面一侧的状态与文案见 [ui-contract.md](./ui-contract.md) §4.4。
+
 ## 4. 鉴权：所有 Provider 的对称抽象
 
 ### 4.1 产品模型
