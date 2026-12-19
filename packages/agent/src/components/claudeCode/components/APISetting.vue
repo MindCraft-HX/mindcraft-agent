@@ -1,623 +1,405 @@
 <template>
   <div>
-    <ProviderForm
-      :visible="showProviderForm"
-      :provider="currentProvider"
-      :is-new="editingNewProvider"
-      :selected-tier="settingsSelectedTierKey"
-      :tier-models="settingsTierModels"
-      :permission-policy="settingsPermissionPolicy"
-      :language="settingsLanguage"
-      :effort-level="editingNewProvider ? settingsEffortLevel : (currentProvider?.effortLevel ?? settingsEffortLevel)"
-      :config-json="formInitialConfigJson"
-      @save="handleProviderFormSave"
-      @close="handleProviderFormClose"
-    />
     <ConfirmDialog ref="confirmDialogRef" />
-    <div v-if="embedded || showSettings" class="settings-overlay" :class="{ 'settings-overlay--embedded': embedded }">
-      <div class="settings-panel">
-        <div v-if="!embedded" class="settings-header">
-          <span>{{ $t('nav.settings') }}</span>
-          <button class="settings-close" @click="closeSettings">×</button>
+    <SettingsPageShell
+      v-if="embedded || showSettings"
+      :embedded="embedded"
+      @close="closeSettings"
+    >
+      <!-- 运行环境 -->
+      <section class="settings-section">
+        <div class="settings-section-title">{{ $t('settings.sectionEnvironment') }}</div>
+        <CliEnvironmentSetting
+          ref="environmentSettingRef"
+          :profile="environmentProfile"
+          :confirm="confirmEnvironmentAction"
+        />
+      </section>
+
+      <!-- 选项 -->
+      <SettingsOptionsSection :enabled="optionsEnabled">
+        <div class="theme-row">
+          <span class="theme-label">{{ $t('settings.webFetch') }}</span>
+          <div class="theme-options">
+            <button
+              type="button"
+              class="mini-toggle"
+              :class="{ active: skipWebFetchPreflight }"
+              :title="skipWebFetchPreflight ? $t('settings.skipVerifyHint') : $t('settings.execVerifyHint')"
+              @click="toggleSkipWebFetchPreflight"
+            >
+              <span class="mini-toggle-knob"></span>
+            </button>
+            <span class="toggle-hint">{{ skipWebFetchPreflight ? $t('settings.skipVerify') : $t('settings.execVerify') }}</span>
+          </div>
         </div>
 
-        <!-- 运行环境 -->
-        <section class="settings-section">
-          <div class="settings-section-title">{{ $t('settings.sectionEnvironment') }}</div>
-          <div class="env-status-bar">
-            <template v-if="envChecking">
-              <div class="env-row env-row-loading">
-                <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.nodeCheck') }}</span>
-                <span class="env-item checking"><span class="env-spinner"></span>{{ $t('settings.claudeCheck') }}</span>
-              </div>
-            </template>
-            <template v-else-if="envStatus">
-              <div class="env-row">
-                <span class="env-item" :class="envStatus.node?.compatible ? 'ok' : 'warn'">
-                  <span class="env-dot"></span>
-                  Node {{ envStatus.node?.installed ? envStatus.node.version : $t('settings.notInstalled') }}
-                  <span v-if="envStatus.node?.installed && !envStatus.node?.compatible" class="env-tip">{{ $t('settings.needNode') }}</span>
-                </span>
-                <span v-if="!envStatus.node?.installed || !envStatus.node?.compatible" class="env-divider">|</span>
-                <a v-if="!envStatus.node?.installed || !envStatus.node?.compatible"
-                  class="env-node-link" @click="openNodeJsDownload">{{ $t('settings.downloadNode') }}</a>
-                <span class="env-item" :class="envStatus.claude?.installed ? 'ok' : 'err'">
-                  <span class="env-dot"></span>
-                  Claude Code {{ envStatus.claude?.installed ? (envStatus.claude.version ? `v${extractVersion(envStatus.claude.version)}` : $t('settings.installed')) : $t('settings.notInstalled') }}
-                </span>
-                <button v-if="envStatus.claude?.installed"
-                  class="env-update-btn" :class="{ updating: envCheckingUpdate }"
-                  :disabled="envInstalling || envCheckingUpdate"
-                  @click="checkForUpdate"
-                  :title="$t('settings.checkUpdate')">{{ envInstalling ? $t('settings.installing') : envCheckingUpdate ? $t('settings.checking') : envUpdateAvailable ? `${$t('settings.updateTo')} v${envLatestVersion}` : $t('settings.checkUpdate') }}</button>
-                <span v-if="envUpdateAvailable" class="env-update-badge">{{ $t('settings.newVersion') }}</span>
-                <button v-if="!envStatus.claude?.installed"
-                  class="env-install-btn"
-                  :disabled="envInstalling || !envStatus.npm?.installed || !envStatus.node?.compatible"
-                  @click="installClaudeCode"
-                  :title="!envStatus.node?.compatible ? $t('settings.needNodeHint') : !envStatus.npm?.installed ? $t('settings.needNpmHint') : ''"
-                >{{ envInstalling ? $t('settings.installing') : $t('settings.oneClickInstall') }}</button>
-                <span v-if="!envStatus.claude?.installed && !envStatus.node?.compatible" class="env-hint-inline">{{ $t('settings.needNodeHint') }}</span>
-                <span v-else-if="!envStatus.claude?.installed && !envStatus.npm?.installed" class="env-hint-inline">{{ $t('settings.needNpmHint') }}</span>
-                <button v-if="envStatus.claude?.installed && !envStatus.claude?.path"
-                  class="env-config-btn" @click="showExePath = !showExePath"
-                  :title="$t('settings.configClaudePath')">{{ $t('settings.configPath') }}</button>
-                <button class="env-refresh-btn" @click="checkEnvironment" :title="$t('settings.redetect')">↻</button>
-              </div>
-
-              <div v-if="!envStatus.claude?.installed" class="env-path-row">
-                <input class="env-path-input" v-model="customExePath"
-                  :placeholder="$t('settings.manualPath')"
-                  @keyup.enter="saveExecutablePath" />
-                <button class="env-path-btn" @click="browseExecutable" :title="$t('settings.browse')">{{ $t('settings.browse') }}</button>
-                <button class="env-path-btn save" @click="saveExecutablePath" :title="$t('common.save')">{{ $t('common.save') }}</button>
-              </div>
-            </template>
-            <template v-else>
-              <span class="env-item err">{{ $t('settings.detectFailed') }}</span>
-              <button class="env-refresh-btn" @click="checkEnvironment" :title="$t('settings.redetect')">↻</button>
-            </template>
+        <div class="theme-row">
+          <span class="theme-label">{{ $t('settings.autoCompact') }}</span>
+          <div class="theme-options">
+            <input
+              type="number"
+              class="settings-input compact-window-input"
+              v-model="compactWindowLocal"
+              :placeholder="$t('settings.defaultSdk')"
+              :min="compactWindowMin"
+              :max="compactWindowMax"
+              step="1000"
+              :title="$t('settings.compactThresholdHint')"
+            />
+            <button type="button" class="env-path-btn save" :title="$t('settings.saveThreshold')" @click="saveCompactWindow">
+              {{ $t('common.save') }}
+            </button>
+            <button type="button" class="env-path-btn" :title="$t('settings.restoreDefault')" @click="resetCompactWindow">
+              {{ $t('settings.reset') }}
+            </button>
           </div>
+        </div>
+      </SettingsOptionsSection>
 
-          <div class="exe-path-bar" v-if="showExePath">
-            <span class="exe-path-label">{{ $t('settings.claudePath') }}</span>
-            <input class="exe-path-input" v-model="customExePath"
-              :placeholder="envStatus?.claude?.path || $t('settings.manualPath')"
-              :title="envStatus?.claude?.path || ''"
-              @keyup.enter="saveExecutablePath" />
-            <button class="exe-path-btn" @click="browseExecutable" :title="$t('settings.browse')">{{ $t('settings.browse') }}</button>
-            <button class="exe-path-btn save" @click="saveExecutablePath" :title="$t('common.save')">{{ $t('common.save') }}</button>
-          </div>
-        </section>
+      <!-- API 渠道 -->
+      <ProviderChannelsSettings
+        ref="channelManagerRef"
+        api-base-type="claude"
+        :api="channelApi"
+        :adapter="claudeChannelAdapter"
+        :list-policy="claudePanelProfile.listPolicy"
+        :channel-defaults="claudePanelProfile.channelDefaults"
+        :api-formats="claudePanelProfile.channel.apiFormats"
+        :key-apply-url="claudePanelProfile.keyApplyUrl"
+        :copy="channelCopy"
+        @changed="handleProviderChanged"
+      >
+        <template #title-actions>
+          <button
+            v-if="repairEnabled"
+            type="button"
+            class="import-legacy-btn repair settings-section-action"
+            :title="$t(repairHintKey)"
+            @click="repairClaudeSettingsJson"
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 7 A4 4 0 1 0 4 2" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M4 2 H1 V5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 7 L5.5 8.5 L8.5 5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ $t(repairLabelKey) }}
+          </button>
+        </template>
 
-        <!-- 选项 -->
-        <section class="settings-section">
-          <div class="settings-section-title">{{ $t('settings.sectionOptions') }}</div>
+        <template #row-actions="{ provider, index }">
+          <button
+            type="button"
+            class="sp-item-btn icon import"
+            :title="$t('settings.overwriteFromLocalConfig')"
+            @click.stop="importFromFile(index, provider)"
+          >
+            <svg viewBox="0 0 12 12"><path d="M6 1 L6 9 M3 6 L6 9 L9 6" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1 9 L1 11 L11 11 L11 9" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>
+          </button>
+        </template>
 
-          <!-- WebFetch 预检 -->
-          <div class="theme-row">
-            <span class="theme-label">{{ $t('settings.webFetch') }}</span>
-            <div class="theme-options">
-              <button type="button" class="mini-toggle"
-                :class="{ active: settingsSkipWebFetchPreflight }"
-                @click="toggleSkipWebFetchPreflight()"
-                :title="settingsSkipWebFetchPreflight ? $t('settings.skipVerifyHint') : $t('settings.execVerifyHint')">
-                <span class="mini-toggle-knob"></span>
-              </button>
-              <span class="toggle-hint">{{ settingsSkipWebFetchPreflight ? $t('settings.skipVerify') : $t('settings.execVerify') }}</span>
-            </div>
-          </div>
+        <template #model-advanced="{ draft }">
+          <ChannelTierMapping
+            :modelValue="tierMappingModel(draft)"
+            :supported-tiers="supportedTiers"
+            :loading="supportedLoading"
+            @update:modelValue="onTierMappingUpdate(draft, $event)"
+          />
+        </template>
 
-          <!-- 自动压缩窗口（仅 Claude Code，全局设置） -->
-          <div class="theme-row">
-            <span class="theme-label">{{ $t('settings.autoCompact') }}</span>
-            <div class="theme-options">
-              <input type="number"
-                class="compact-window-input"
-                v-model="compactWindowLocal"
-                :placeholder="$t('settings.defaultSdk')"
-                :min="compactWindowMin" :max="compactWindowMax" step="1000"
-                :title="$t('settings.compactThresholdHint')" />
-              <button type="button" class="compact-save-btn"
-                @click="saveCompactWindow" :title="$t('settings.saveThreshold')">{{ $t('common.save') }}</button>
-              <button type="button" class="compact-reset-btn"
-                @click="resetCompactWindow" :title="$t('settings.restoreDefault')">{{ $t('settings.reset') }}</button>
-            </div>
-          </div>
-        </section>
+        <template #fields-extra="{ draft }">
+          <ClaudeChannelFields :draft="draft" />
+        </template>
 
-        <!-- API 渠道 -->
-        <section class="settings-section">
-          <div class="settings-section-title">{{ $t('settings.sectionChannels') }}
-            <button class="import-legacy-btn repair settings-section-action" @click="repairClaudeSettingsJson" :title="tr('settings.claudeRepairConfigHint', '备份并用当前 Provider 修复 ~/.claude/settings.json', 'Back up and repair ~/.claude/settings.json from the current provider')">
-              <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 7 A4 4 0 1 0 4 2" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M4 2 H1 V5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 7 L5.5 8.5 L8.5 5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ tr('settings.claudeRepairConfig', '修复 ClaudeCode 配置', 'Repair ClaudeCode Config') }}</button>
-          </div>
-          <div class="sp-list">
-            <div v-if="!(settingsForm.providers || []).length" class="sp-empty">{{ $t('settings.channelsEmpty') }}</div>
-            <div v-for="(p, i) in settingsForm.providers" :key="i"
-              class="sp-item" :class="{ active: settingsForm.selectedIdx === i, inuse: settingsForm.activeIdx === i }"
-              @click="selectProvider(i)">
-              <div class="sp-item-avatar">{{ providerAvatar(p) }}</div>
-              <div class="sp-item-info">
-                <div class="sp-item-name">{{ p.name || providerDefaultName(p) }}</div>
-                <div class="sp-item-url" :title="p.url || ''">{{ p.url || $t('settings.defaultAddress') }}</div>
-              </div>
-              <div class="sp-item-actions">
-                <span v-if="settingsForm.activeIdx === i" class="sp-inuse-badge" :title="$t('settings.currentInUse')">{{ $t('settings.inUse') }}</span>
-                <button v-else class="sp-item-btn use" @click.stop="activateProviderByIdx(i)" :title="$t('settings.useThisConfig')">
-                  <svg viewBox="0 0 12 12"><polygon points="3,2 10,6 3,10" fill="currentColor"/></svg>{{ $t('settings.enable') }}</button>
-                <button class="sp-item-btn icon edit" @click.stop="editProviderByIdx(i)" :title="$t('settings.edit')">
-                  <svg viewBox="0 0 12 12"><path d="M2 10 L2 8 L8 2 L10 4 L4 10 Z" stroke="currentColor" stroke-width="1" fill="none"/></svg>
-                </button>
-                <button class="sp-item-btn icon copy" @click.stop="copyProvider(i)" :title="$t('settings.copy')">
-                  <svg viewBox="0 0 12 12"><rect x="4" y="4" width="6" height="6" stroke="currentColor" stroke-width="1" fill="none" rx="1"/><path d="M2 8 L2 2 L8 2" stroke="currentColor" stroke-width="1" fill="none"/></svg>
-                </button>
-                <button class="sp-item-btn icon import" @click.stop="importFromFile(i)" :title="$t('settings.overwriteFromLocalConfig')">
-                  <svg viewBox="0 0 12 12"><path d="M6 1 L6 9 M3 6 L6 9 L9 6" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1 9 L1 11 L11 11 L11 9" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>
-                </button>
-                <button class="sp-item-btn validate" :class="{ icon: validatingIdx !== i }" @click.stop="validateProviderByIdx(i)" :disabled="validatingIdx === i" :title="$t('settings.validateKey')">
-                  <svg v-if="validatingIdx !== i" viewBox="0 0 12 12"><path d="M2 6 L5 9 L10 3" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
-                  <span v-else class="sp-validating-dot"></span>
-                  <template v-if="validatingIdx === i">{{ $t('settings.validating') }}</template>
-                </button>
-                <button class="sp-item-btn icon del" @click.stop="removeProvider(i)" :title="$t('settings.delete')">
-                  <svg viewBox="0 0 12 12"><path d="M3 3 L9 9 M9 3 L3 9" stroke="currentColor" stroke-width="1.5"/></svg>
-                </button>
-              </div>
-            </div>
-          </div>
-          <button class="sp-add-btn" @click="addProvider">{{ $t('agent.addProvider') }}</button>
-        </section>
-      </div>
-    </div>
+        <template #permissions="{ draft }">
+          <ChannelFieldSelect
+            :label="$t('settings.permissionPolicy')"
+            :model-value="draft.permissionPolicy || 'ask'"
+            :options="permissionPolicyOptions"
+            :hint="$t('settings.permissionHint')"
+            test-id="claude-permission-policy"
+            @update:model-value="draft.permissionPolicy = $event"
+          />
+        </template>
+      </ProviderChannelsSettings>
+    </SettingsPageShell>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import ProviderForm from './ProviderForm.vue'
-import ConfirmDialog from './ConfirmDialog.vue'
+import ConfirmDialog from '../../agentCommon/components/ConfirmDialog.vue'
+import SettingsPageShell from '../../agentCommon/components/SettingsPageShell.vue'
+import SettingsOptionsSection from '../../agentCommon/components/SettingsOptionsSection.vue'
+import CliEnvironmentSetting from '../../agentCommon/components/CliEnvironmentSetting.vue'
+import ProviderChannelsSettings from '../../agentCommon/components/ProviderChannelsSettings.vue'
+import ChannelFieldSelect from '../../agentCommon/components/channelFields/ChannelFieldSelect.vue'
+import ClaudeChannelFields from './ClaudeChannelFields.vue'
+import ChannelTierMapping from './ChannelTierMapping.vue'
+import { claudePanelProfile } from '../panelProfile.mjs'
+import {
+  claudeChannelAdapter,
+  cleanClaudeChannelProvider,
+} from '../utils/channelAdapter.mjs'
 import { resolveClaudeProviderDefaults } from '../utils/claudeProviderDefaults.mjs'
 
-const { t, te, locale } = useI18n()
-
-/**
- * Extract a version number from raw CLI output.
- * e.g. "claude-code 1.0.3" → "1.0.3", "v1.2.3" → "1.2.3"
- */
-function extractVersion(raw) {
-  if (!raw) return ''
-  const parts = String(raw).trim().split(/\s+/)
-  // Prefer the first token that looks like a version number (starts with digit or v+digit)
-  const verToken = parts.find(p => /^v?\d/.test(p)) || parts[0] || ''
-  return verToken.replace(/^v/, '').trim()
-}
+const { t } = useI18n()
+const emit = defineEmits(['providerActivated'])
+defineProps({ embedded: { type: Boolean, default: false } })
 
 const confirmDialogRef = ref(null)
+const environmentSettingRef = ref(null)
+const channelManagerRef = ref(null)
 
-defineProps({ embedded: { type: Boolean, default: false } })
-const emit = defineEmits(['providerActivated'])
+const environmentProfile = claudePanelProfile.settings.environment
+const repairSetting = claudePanelProfile.settings.channelRepair || {}
+const repairEnabled = repairSetting.enabled === true
+const repairLabelKey = repairSetting.labelKey || 'settings.claudeRepairConfig'
+const repairHintKey = repairSetting.hintKey || 'settings.claudeRepairConfigHint'
+const optionsEnabled = claudePanelProfile.settings.options?.enabled === true
 
-// 自动压缩阈值上限：不对模型窗口做硬编码假设（第三方模型窗口无法穷举，
-// 硬编码表会漂移失真）。autoCompactWindow 是用户自定义全局阈值，SDK 直接使用，
-// 这里只做基本的合理性钳制。
+const channelCopy = {
+  urlPlaceholder: 'https://api.mindcraft.com.cn',
+  requireUrl: false,
+  defaultModelPlaceholder: 'settings.modelNamePlaceholder',
+}
+
+const permissionPolicyOptions = [
+  { id: 'ask', labelKey: 'settings.permAsk' },
+  { id: 'allow_all', labelKey: 'settings.permAllow' },
+  { id: 'read_only', labelKey: 'settings.permReadonly' },
+]
+
 const compactWindowMin = 10000
 const compactWindowMax = 1000000
 
 const showSettings = ref(false)
-const showExePath = ref(false)
-const showProviderForm = ref(false)
-const editingNewProvider = ref(false)
-const validatingIdx = ref(-1)
-
-const envStatus = ref(null)
-const envChecking = ref(false)
-const envInstalling = ref(false)
-const customExePath = ref('')
-const envCheckingUpdate = ref(false)
-const envUpdateAvailable = ref(false)
-const envLatestVersion = ref('')
-
-const settingsForm = ref({ providers: [], selectedIdx: -1, activeIdx: -1 })
-const currentProvider = ref(null)
-const settingsTierModels = ref({ haiku: '', sonnet: '', opus: '', reasoning: '' })
-const settingsSelectedTierKey = ref('sonnet')
-const settingsPermissionPolicy = ref('ask')
-const settingsSkipWebFetchPreflight = ref(true)
-const settingsAutoCompactWindow = ref(null)
+const skipWebFetchPreflight = ref(true)
 const compactWindowLocal = ref(null)
-const settingsLanguage = ref('zh-CN')
-const settingsEffortLevel = ref('medium')
-const currentGlobalModel = ref('')
+const supportedTiers = ref([])
+const supportedLoading = ref(false)
 const fullSettingsJson = ref(null)
-const formInitialConfigJson = ref(null)
-const envInitialized = ref(false)
+let lastActiveSignature = ''
+let activationStamp = 0
 
-// Import dialog state
-// Import dialog state (local CLI only — CC Switch moved to SystemSettings)
-
-const tierItems = [
-  { key: 'haiku', label: 'Haiku', defaultModel: '' },
-  { key: 'sonnet', label: 'Sonnet', defaultModel: '' },
-  { key: 'opus', label: 'Opus', defaultModel: '' },
-  { key: 'reasoning', label: 'Reasoning', defaultModel: '' },
-]
-
-function tr(key, zh, en) {
-  if (te(key)) return t(key)
-  return String(locale.value || '').toLowerCase().startsWith('zh') ? zh : en
+function confirmEnvironmentAction(options) {
+  return confirmDialogRef.value?.open(options)
 }
 
-function ensureProviderConfig(provider) {
-  if (!provider || typeof provider !== 'object') return
-  if (provider.config && typeof provider.config === 'object') return
-  const tiers = provider.tierModels || {}
-  const env = {}
-  if ((provider.key || '').trim()) env.ANTHROPIC_AUTH_TOKEN = provider.key.trim()
-  if ((provider.url || '').trim()) env.ANTHROPIC_BASE_URL = provider.url.trim()
-  if ((tiers.haiku || '').trim()) env.ANTHROPIC_DEFAULT_HAIKU_MODEL = tiers.haiku.trim()
-  if ((tiers.sonnet || '').trim()) env.ANTHROPIC_DEFAULT_SONNET_MODEL = tiers.sonnet.trim()
-  if ((tiers.opus || '').trim()) env.ANTHROPIC_DEFAULT_OPUS_MODEL = tiers.opus.trim()
-  if ((tiers.reasoning || '').trim()) env.ANTHROPIC_REASONING_MODEL = tiers.reasoning.trim()
-  const obj = {}
-  if (Object.keys(env).length) obj.env = env
-  provider.config = obj
+function emitActivated() {
+  emit('providerActivated')
 }
 
-async function checkEnvironment(forceRefresh = false) {
-  envInitialized.value = true
-  envChecking.value = true
-  try {
-    const res = await window.electronAPI?.claudeCheckEnvironment?.(forceRefresh === true)
-    envStatus.value = res || null
-    customExePath.value = envStatus.value?.claude?.customPath || ''
-  } catch (e) {
-    console.error('[APISetting] checkEnvironment failed:', e?.message || e, e)
-    envStatus.value = {
-      node: { installed: false, version: null, compatible: false },
-      npm: { installed: false, version: null },
-      claude: { installed: false, path: null, customPath: '' }
-    }
-  } finally {
-    envChecking.value = false
-  }
-}
-
-async function browseExecutable() {
-  const p = await window.electronAPI?.claudeBrowseExecutable?.()
-  if (p) {
-    customExePath.value = p
-    await window.electronAPI?.claudeSetExecutablePath?.(p)
-    await checkEnvironment()
-  }
-}
-
-async function saveExecutablePath() {
-  await window.electronAPI?.claudeSetExecutablePath?.(customExePath.value)
-  await checkEnvironment()
-}
-
-async function installClaudeCode() {
-  envInstalling.value = true
-  try {
-    const result = await window.electronAPI?.claudeInstallClaudeCode?.()
-    if (result?.success) {
-      ElMessage.success(t('system.installSuccess'))
-      await checkEnvironment()
-      // 优先使用安装接口返回的确切版本
-      if (result.version && envStatus.value?.claude) {
-        envStatus.value.claude.version = result.version
-      }
-    } else {
-      ElMessage.error(result?.message || t('settings.installFailedManual'))
-    }
-  } catch (e) {
-    ElMessage.error(t('settings.installFailed') + (e?.message || e))
-  } finally {
-    envInstalling.value = false
-  }
-}
-
-function openNodeJsDownload() {
-  window.electronAPI?.openExternalWindow?.('https://nodejs.org')
-}
-
-async function checkForUpdate() {
-  envCheckingUpdate.value = true
-  try {
-    const env = await window.electronAPI?.claudeCheckEnvironment?.()
-    if (!env?.claude?.installed || !env?.claude?.version) {
-      ElMessage.warning(t('system.installClaudeFirst'))
-      return
-    }
-    const res = await window.electronAPI?.claudeCheckLatestVersion?.()
-    if (!res?.ok || !res.version) {
-      ElMessage.error(t('system.versionCheckFail') + ': ' + (res?.error || ''))
-      return
-    }
-    const localVer = extractVersion(env.claude.version)
-    const latestVer = res.version
-    if (localVer === latestVer) {
-      ElMessage.success(t('system.alreadyLatest', { version: latestVer }))
-      envUpdateAvailable.value = false
-    } else {
-      envUpdateAvailable.value = true
-      envLatestVersion.value = latestVer
-      const ok = await confirmDialogRef.value?.open({
-        message: t('settings.newVersionMsg', { latest: latestVer, local: localVer }),
-        okText: t('settings.updateNow'),
-        cancelText: t('settings.later'),
-      })
-      if (ok) {
-        envInstalling.value = true
-        try {
-          const result = await window.electronAPI?.claudeInstallClaudeCode?.()
-          if (result?.success) {
-            ElMessage.success(t('settings.updateSuccessRedetect'))
-            await checkEnvironment()
-            // 优先使用安装接口返回的确切版本（兜底 checkEnvironment 可能仍读到旧版本）
-            if (result.version && envStatus.value?.claude) {
-              envStatus.value.claude.version = result.version
-            }
-            envUpdateAvailable.value = false
-            envLatestVersion.value = ''
-          } else {
-            ElMessage.error(t('settings.updateFailed') + (result?.message || t('system.unknownError')))
-          }
-        } finally {
-          envInstalling.value = false
-        }
-      }
-    }
-  } catch (e) {
-    ElMessage.error(t('settings.checkUpdateFailed') + (e?.message || e))
-  } finally {
-    envCheckingUpdate.value = false
-  }
-}
-
-async function openSettings() {
-  editingNewProvider.value = false
-  if (!envInitialized.value) {
-    checkEnvironment()
-  }
-
-  let key = ''
-  let url = ''
-  let tierModels = {}
-  let currentModel = ''
-
-  // 所有读取相互独立，并行发起，避免逐个 await 串行放大 IPC 延迟
-  const safe = async (fn, fallback) => {
-    try { return (await fn?.()) ?? fallback } catch (e) { return fallback }
-  }
-  const [k, u, tm, cm, policy, language, effort, skipPreflight, compactWindow, storedTierR, storedR] = await Promise.all([
-    safe(window.electronAPI?.claudeGetKey, ''),
-    safe(window.electronAPI?.claudeGetBaseURL, ''),
-    safe(window.electronAPI?.claudeGetTierModels, {}),
-    safe(window.electronAPI?.claudeGetModel, ''),
-    safe(window.electronAPI?.claudeGetPermissionPolicy, null),
-    safe(window.electronAPI?.claudeGetLanguage, null),
-    safe(window.electronAPI?.claudeGetEffortLevel, null),
-    safe(window.electronAPI?.claudeGetSkipWebFetchPreflight, true),
-    safe(window.electronAPI?.claudeGetAutoCompactWindow, null),
-    safe(window.electronAPI?.claudeGetSelectedTier, ''),
-    safe(window.electronAPI?.claudeGetProviders, null),
-  ])
-  key = k
-  url = u
-  tierModels = tm
-  currentModel = cm
-  settingsPermissionPolicy.value = ['ask', 'allow_all', 'read_only'].includes(policy) ? policy : 'ask'
-  settingsLanguage.value = ['zh-CN', 'en-US'].includes(language) ? language : 'zh-CN'
-  settingsEffortLevel.value = ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? effort : 'medium'
-  settingsSkipWebFetchPreflight.value = skipPreflight ?? true
-  settingsAutoCompactWindow.value = compactWindow ?? null
-  compactWindowLocal.value = settingsAutoCompactWindow.value
-
-  currentGlobalModel.value = currentModel.trim()
-  settingsTierModels.value = {
-    haiku: (tierModels.haiku || '').trim(),
-    sonnet: (tierModels.sonnet || '').trim(),
-    opus: (tierModels.opus || '').trim(),
-    reasoning: (tierModels.reasoning || '').trim(),
-  }
-
-  const storedTier = storedTierR || ''
-  let inferred = ['haiku', 'sonnet', 'opus', 'reasoning'].includes(storedTier) ? storedTier : ''
-  if (!inferred) {
-    inferred = 'sonnet'
-    const model = currentModel.trim()
-    if (model) {
-      for (const item of tierItems) {
-        const tierModel = (settingsTierModels.value[item.key] || item.defaultModel).trim()
-        if (tierModel === model) {
-          inferred = item.key
-          break
-        }
-      }
-    }
-  }
-  settingsSelectedTierKey.value = inferred
-
-  const stored = storedR || null
-  if (stored && stored.providers?.length) {
-    settingsForm.value.providers = stored.providers.map(p => ({
-      ...p,
-      config: (p && typeof p === 'object' && p.config && typeof p.config === 'object') ? p.config : null,
-      tierModels: p.tierModels || { haiku: '', sonnet: '', opus: '', reasoning: '' }
-    }))
-    for (const p of settingsForm.value.providers) ensureProviderConfig(p)
-    const active = Number.isInteger(stored.activeIdx) ? stored.activeIdx : 0
-    settingsForm.value.activeIdx = active >= 0 && active < stored.providers.length ? active : 0
-    settingsForm.value.selectedIdx = settingsForm.value.activeIdx
-    const activeP = settingsForm.value.providers[settingsForm.value.activeIdx]
-    applyProviderDefaults(activeP)
-  } else {
-    settingsForm.value.providers = []
-    settingsForm.value.activeIdx = -1
-    settingsForm.value.selectedIdx = -1
-
-    try {
-      const sj = await window.electronAPI?.claudeReadSettingsJson?.()
-      if (sj) {
-        let sKey = sj.env?.ANTHROPIC_AUTH_TOKEN || ''
-        let sUrl = sj.env?.ANTHROPIC_BASE_URL || ''
-        let sHaiku = sj.env?.ANTHROPIC_DEFAULT_HAIKU_MODEL || ''
-        let sSonnet = sj.env?.ANTHROPIC_DEFAULT_SONNET_MODEL || ''
-        let sOpus = sj.env?.ANTHROPIC_DEFAULT_OPUS_MODEL || ''
-        let sReasoning = sj.env?.ANTHROPIC_REASONING_MODEL || ''
-
-        if (!sKey && sj.primaryApiKey) sKey = sj.primaryApiKey
-        if (!sKey && sj.apiKey) sKey = sj.apiKey
-        if (!sUrl && sj.baseURL) sUrl = sj.baseURL
-        if (!sUrl && sj.apiBaseUrl) sUrl = sj.apiBaseUrl
-
-        let sModel = sj.model || sj.defaultModel || ''
-        // T198: sj.model 可能是实际模型 ID（新格式）或 tier 名（旧格式）
-        if (sModel && !['haiku', 'sonnet', 'opus', 'reasoning'].includes(sModel)) {
-          // 新格式：实际模型 ID — 与 env 分级模型比较以确定所属 tier
-          const envHaiku = sj.env?.ANTHROPIC_DEFAULT_HAIKU_MODEL || ''
-          const envSonnet = sj.env?.ANTHROPIC_DEFAULT_SONNET_MODEL || ''
-          const envOpus = sj.env?.ANTHROPIC_DEFAULT_OPUS_MODEL || ''
-          if (sModel === envSonnet && !sSonnet) sSonnet = sModel
-          else if (sModel === envOpus && !sOpus) sOpus = sModel
-          else if (sModel === envHaiku && !sHaiku) sHaiku = sModel
-        } else {
-          // 旧格式：tier 名 — 使用子串匹配
-          if (sModel && !sSonnet && sModel.includes('sonnet')) sSonnet = sModel
-          if (sModel && !sOpus && sModel.includes('opus')) sOpus = sModel
-          if (sModel && !sHaiku && sModel.includes('haiku')) sHaiku = sModel
-        }
-
-          if (sKey || sUrl) {
-            settingsForm.value.providers = [{
-              id: crypto.randomUUID(),
-              name: t('settings.defaultProvider'),
-              key: sKey,
-              url: sUrl,
-              config: sj,
-              tierModels: {
-                haiku: sHaiku,
-                sonnet: sSonnet,
-                opus: sOpus,
-                reasoning: sReasoning,
-              },
-            }]
-            for (const p of settingsForm.value.providers) ensureProviderConfig(p)
-            settingsForm.value.activeIdx = 0
-            settingsForm.value.selectedIdx = 0
-            settingsTierModels.value = { haiku: sHaiku, sonnet: sSonnet, opus: sOpus, reasoning: sReasoning }
-          }
-      }
-    } catch (e) {
-      console.warn('[APISetting] read settings.json failed:', e?.message || e)
-    }
-  }
-
-  try {
-    fullSettingsJson.value = await window.electronAPI?.claudeReadSettingsJson?.() || null
-  } catch (e) {
-    fullSettingsJson.value = null
-  }
-
-  showSettings.value = true
-}
-
-defineExpose({ openSettings })
-
-async function persistProviders() {
-  try {
-    const res = await window.electronAPI?.claudeSetProviders?.({
-      providers: JSON.parse(JSON.stringify(settingsForm.value.providers)),
-      activeIdx: settingsForm.value.activeIdx,
+// ── 渠道 API（公开形状）──────────────────────────────────────────────────
+const channelApi = {
+  get: () => window.electronAPI?.claudeGetPublicProviders?.(),
+  set: payload => window.electronAPI?.claudeSetProviders?.(payload),
+  activate: (payload) => {
+    const promise = window.electronAPI?.claudeActivateProvider?.(payload)
+    return Promise.resolve(promise).finally(() => {
+      activationStamp = Date.now()
     })
-    if (res && res.ok === false) {
-      throw new Error(res.error || 'DB write failed')
-    }
-  } catch (e) {
-    console.warn('[APISetting] claudeSetProviders failed:', e?.message || e)
-    throw e
-  }
+  },
+  probe: payload => window.electronAPI?.claudeProbeChannel?.(payload),
 }
 
-function applyProviderDefaults(provider) {
-  const defaults = resolveClaudeProviderDefaults(provider, {
-    selectedTier: settingsSelectedTierKey.value,
-    effortLevel: settingsEffortLevel.value,
+async function reloadChannels() {
+  try { await channelManagerRef.value?.loadProviders?.() } catch (_) {}
+}
+
+function activeSignature(provider) {
+  if (!provider || typeof provider !== 'object') return ''
+  return JSON.stringify({
+    id: provider.id || '',
+    key: !!provider.hasApiKey,
+    url: provider.url || '',
+    model: provider.model || '',
+    models: provider.models || [],
+    tierModels: provider.tierModels || {},
+    selectedTier: provider.selectedTier || '',
+    effortLevel: provider.effortLevel || '',
+    permissionPolicy: provider.permissionPolicy || '',
+    language: provider.language || '',
+    config: provider.config || {},
   })
-  settingsTierModels.value = { ...defaults.tierModels }
-  settingsSelectedTierKey.value = defaults.selectedTier
-  settingsEffortLevel.value = defaults.effortLevel
-  return defaults
 }
 
-async function applyAndActivate(activeIdx) {
-  const activeP = settingsForm.value.providers[activeIdx]
-  const defaults = applyProviderDefaults(activeP)
-  const tierModels = defaults.tierModels
-  const targetModel = defaults.model
-    || tierItems.find(t => t.key === settingsSelectedTierKey.value)?.defaultModel
-    || ''
-  if (activeP) {
-    activeP.tierModels = { ...tierModels }
-    activeP.selectedTier = defaults.selectedTier
-    activeP.effortLevel = defaults.effortLevel
+async function loadPublicProviders() {
+  try {
+    const pub = await window.electronAPI?.claudeGetPublicProviders?.()
+    const rows = Array.isArray(pub?.providers) ? pub.providers : []
+    const idx = Number.isInteger(pub?.activeIdx) ? pub.activeIdx : -1
+    return { rows, idx, active: idx >= 0 ? rows[idx] || null : null }
+  } catch (_) {
+    return { rows: [], idx: -1, active: null }
+  }
+}
+
+async function syncActivePrefs({ applyRuntime = true, force = false } = {}) {
+  const api = window.electronAPI
+  const { rows, idx, active } = await loadPublicProviders()
+  if (!active) return
+  const sig = activeSignature(active)
+  const changedSinceSeen = Boolean(lastActiveSignature) && sig !== lastActiveSignature
+  const recentlyActivated = Date.now() - activationStamp < 800
+  if (active.permissionPolicy && ['ask', 'allow_all', 'read_only'].includes(active.permissionPolicy)) {
+    try { await api?.claudeSetPermissionPolicy?.(active.permissionPolicy) } catch (_) {}
+  }
+  if (active.language && ['zh-CN', 'en-US'].includes(active.language)) {
+    try { await api?.claudeSetLanguage?.(active.language) } catch (_) {}
+  }
+  if (applyRuntime && idx >= 0 && (force || (changedSinceSeen && !recentlyActivated))) {
+    try {
+      const cleaned = rows.map(row => cleanClaudeChannelProvider(row))
+      await api?.claudeActivateProvider?.({ providers: cleaned, activeIdx: idx })
+    } catch (_) {}
+  }
+  lastActiveSignature = sig
+}
+
+async function handleProviderChanged() {
+  await syncActivePrefs()
+  emitActivated()
+}
+
+// ── 选项区 ──────────────────────────────────────────────────────────────
+async function loadOptions() {
+  const api = window.electronAPI
+  try {
+    const skip = await api?.claudeGetSkipWebFetchPreflight?.()
+    skipWebFetchPreflight.value = skip ?? true
+  } catch (_) {
+    skipWebFetchPreflight.value = true
   }
   try {
-    const res = await window.electronAPI?.claudeActivateProvider?.({
-      providers: JSON.parse(JSON.stringify(settingsForm.value.providers)),
-      activeIdx,
-      selectedTier: settingsSelectedTierKey.value,
-      tierModels,
-      model: targetModel,
-      effortLevel: settingsEffortLevel.value,
-    })
-    if (res && res.ok === false) {
-      throw new Error(res.error || 'DB write failed')
-    }
-    currentGlobalModel.value = res?.model || targetModel
-    await window.electronAPI?.claudeSetPermissionPolicy?.(settingsPermissionPolicy.value)
-    await window.electronAPI?.claudeSetLanguage?.(settingsLanguage.value)
-    return true
-  } catch (e) {
-    console.warn('[APISetting] applyAndActivate failed:', e?.message || e)
-    ElMessage.error(t('settings.saveFailed') + (e?.message || t('system.unknownError')))
-    return false
+    const windowValue = await api?.claudeGetAutoCompactWindow?.()
+    compactWindowLocal.value = windowValue ?? null
+  } catch (_) {
+    compactWindowLocal.value = null
   }
+}
+
+async function toggleSkipWebFetchPreflight() {
+  skipWebFetchPreflight.value = !skipWebFetchPreflight.value
+  try {
+    await window.electronAPI?.claudeSetSkipWebFetchPreflight?.(skipWebFetchPreflight.value)
+    ElMessage.success(skipWebFetchPreflight.value ? t('system.skipWebFetch') : t('settings.webFetchDisabled'))
+  } catch (_) {
+    ElMessage.error(t('common.saveFailed'))
+    skipWebFetchPreflight.value = !skipWebFetchPreflight.value
+  }
+}
+
+async function saveCompactWindow() {
+  const raw = compactWindowLocal.value
+  if (raw === '' || raw === null || raw === undefined) {
+    await resetCompactWindow()
+    return
+  }
+  const num = parseInt(raw, 10)
+  if (!Number.isFinite(num) || num <= 0) {
+    ElMessage.warning(t('settings.invalidThresholdRange', { min: compactWindowMin, max: compactWindowMax }))
+    return
+  }
+  const clamped = Math.min(compactWindowMax, Math.max(compactWindowMin, num))
+  compactWindowLocal.value = clamped
+  try {
+    const res = await window.electronAPI?.claudeSetAutoCompactWindow?.(clamped)
+    if (res?.ok) ElMessage.success(t('settings.compactThresholdSet', { n: clamped }))
+    else ElMessage.error(t('settings.saveFailed') + (res?.message || t('system.unknownError')))
+  } catch (e) {
+    ElMessage.error(t('settings.saveFailed') + (e?.message || e))
+  }
+}
+
+async function resetCompactWindow() {
+  compactWindowLocal.value = null
+  try {
+    const res = await window.electronAPI?.claudeSetAutoCompactWindow?.(null)
+    if (res?.ok) ElMessage.success(t('system.restoredSdk'))
+    else ElMessage.error(t('settings.resetFailed') + (res?.message || t('system.unknownError')))
+  } catch (e) {
+    ElMessage.error(t('settings.resetFailed') + (e?.message || e))
+  }
+}
+
+// ── 分档映射 ────────────────────────────────────────────────────────────
+function tierMappingModel(draft) {
+  const tiers = draft?.tierModels && typeof draft.tierModels === 'object' ? draft.tierModels : {}
+  return {
+    haiku: tiers.haiku || '',
+    sonnet: tiers.sonnet || '',
+    opus: tiers.opus || '',
+    fable: tiers.fable || '',
+    selectedTier: draft?.selectedTier || 'sonnet',
+  }
+}
+
+function onTierMappingUpdate(draft, value = {}) {
+  draft.tierModels = {
+    haiku: String(value.haiku || ''),
+    sonnet: String(value.sonnet || ''),
+    opus: String(value.opus || ''),
+    fable: String(value.fable || ''),
+  }
+  if (['haiku', 'sonnet', 'opus', 'fable'].includes(value.selectedTier)) {
+    draft.selectedTier = value.selectedTier
+  }
+}
+
+async function loadSupported() {
+  const api = window.electronAPI
+  if (typeof api?.claudeGetSupportedModels !== 'function') return
+  supportedLoading.value = true
+  try {
+    const res = await api.claudeGetSupportedModels()
+    if (Array.isArray(res?.tiers)) supportedTiers.value = res.tiers
+  } catch (_) {
+    supportedTiers.value = []
+  } finally {
+    supportedLoading.value = false
+  }
+}
+
+// ── Claude 配置修复 / 本地覆盖 ──────────────────────────────────────────
+const TIER_ENV_MAP = {
+  haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  opus: 'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  fable: 'ANTHROPIC_DEFAULT_FABLE_MODEL',
+}
+
+function trim(value) {
+  return typeof value === 'string' ? value.trim() : ''
 }
 
 function buildClaudeSettingsFromProvider(provider) {
   const base = (fullSettingsJson.value && typeof fullSettingsJson.value === 'object')
     ? JSON.parse(JSON.stringify(fullSettingsJson.value))
     : {}
+  const defaults = resolveClaudeProviderDefaults(provider, {
+    selectedTier: provider?.selectedTier,
+    effortLevel: provider?.effortLevel,
+  })
   const env = {
     ...(base.env && typeof base.env === 'object' ? base.env : {}),
     ...(provider?.config?.env && typeof provider.config.env === 'object' ? provider.config.env : {}),
   }
-  const key = String(provider?.key || env.ANTHROPIC_AUTH_TOKEN || base.primaryApiKey || base.apiKey || '').trim()
-  const url = String(provider?.url || env.ANTHROPIC_BASE_URL || base.baseURL || base.apiBaseUrl || '').trim()
-  const tiers = provider?.tierModels || {}
-
+  const key = trim(provider?.key || env.ANTHROPIC_AUTH_TOKEN || base.primaryApiKey || base.apiKey)
+  const url = trim(provider?.url || env.ANTHROPIC_BASE_URL || base.baseURL || base.apiBaseUrl)
   if (key) env.ANTHROPIC_AUTH_TOKEN = key
   if (url) env.ANTHROPIC_BASE_URL = url
-  for (const [tier, envKey] of Object.entries({
-    haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-    sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL',
-    opus: 'ANTHROPIC_DEFAULT_OPUS_MODEL',
-    reasoning: 'ANTHROPIC_REASONING_MODEL',
-  })) {
-    const value = String(tiers[tier] || env[envKey] || '').trim()
+  const tiers = defaults.tierModels || {}
+  for (const [tier, envKey] of Object.entries(TIER_ENV_MAP)) {
+    const value = trim(tiers[tier])
     if (value) env[envKey] = value
     else delete env[envKey]
   }
+  delete env.ANTHROPIC_REASONING_MODEL
+  const unifiedModel = trim(provider?.model) || trim(tiers[defaults.selectedTier]) || ''
+  if (unifiedModel) env.ANTHROPIC_MODEL = unifiedModel
+  else delete env.ANTHROPIC_MODEL
 
   base.env = env
-  base.model = ['haiku', 'sonnet', 'opus', 'reasoning'].includes(settingsSelectedTierKey.value)
-    ? settingsSelectedTierKey.value
-    : 'sonnet'
+  base.model = defaults.selectedTier
+  if (defaults.effortLevel) base.effortLevel = defaults.effortLevel
   delete base.key
   delete base.url
   delete base.primaryApiKey
@@ -633,443 +415,182 @@ function buildClaudeSettingsFromProvider(provider) {
   return base
 }
 
-async function repairClaudeSettingsJson() {
-  const idx = settingsForm.value.activeIdx >= 0 ? settingsForm.value.activeIdx : settingsForm.value.selectedIdx
-  if (idx < 0 || idx >= settingsForm.value.providers.length) {
-    ElMessage.warning(tr('settings.claudeRepairNoKey', '当前 Provider 没有可写入的 API Key，无法修复 ClaudeCode 配置', 'The current provider has no API key to write, so ClaudeCode config cannot be repaired'))
-    return
+function extractClaudeSettingsFields(sj) {
+  const env = sj && typeof sj.env === 'object' && sj.env ? sj.env : {}
+  let key = env.ANTHROPIC_AUTH_TOKEN || ''
+  let url = env.ANTHROPIC_BASE_URL || ''
+  if (!key && sj?.primaryApiKey) key = sj.primaryApiKey
+  if (!key && sj?.apiKey) key = sj.apiKey
+  if (!url && sj?.baseURL) url = sj.baseURL
+  if (!url && sj?.apiBaseUrl) url = sj.apiBaseUrl
+  const tierModels = {
+    haiku: trim(env.ANTHROPIC_DEFAULT_HAIKU_MODEL),
+    sonnet: trim(env.ANTHROPIC_DEFAULT_SONNET_MODEL),
+    opus: trim(env.ANTHROPIC_DEFAULT_OPUS_MODEL),
+    fable: trim(env.ANTHROPIC_DEFAULT_FABLE_MODEL),
   }
-  const p = settingsForm.value.providers[idx]
-  if (!String(p?.key || '').trim()) {
-    ElMessage.warning(tr('settings.claudeRepairNoKey', '当前 Provider 没有可写入的 API Key，无法修复 ClaudeCode 配置', 'The current provider has no API key to write, so ClaudeCode config cannot be repaired'))
-    return
+  const legacyReasoning = trim(env.ANTHROPIC_REASONING_MODEL)
+  const rawModel = trim(sj?.model || sj?.defaultModel || '')
+  let selectedTier = ''
+  let concreteModel = ''
+  if (['haiku', 'sonnet', 'opus', 'fable'].includes(rawModel)) {
+    selectedTier = rawModel
+  } else if (rawModel) {
+    concreteModel = rawModel
+    for (const tier of ['haiku', 'sonnet', 'opus', 'fable']) {
+      if (tierModels[tier] && tierModels[tier] === rawModel) {
+        selectedTier = tier
+        if (!tierModels[tier]) tierModels[tier] = rawModel
+        break
+      }
+    }
   }
+  if (!selectedTier) {
+    selectedTier = 'sonnet'
+    for (const tier of ['haiku', 'sonnet', 'opus', 'fable']) {
+      if (tierModels[tier] && tierModels[tier] === concreteModel) {
+        selectedTier = tier
+        break
+      }
+    }
+  }
+  if (legacyReasoning && !concreteModel && !tierModels[selectedTier]) concreteModel = legacyReasoning
+  const effortRaw = trim(sj?.effortLevel).toLowerCase()
+  const effortLevel = ['low', 'medium', 'high', 'xhigh', 'max'].includes(effortRaw) ? effortRaw : ''
+  const model = tierModels[selectedTier] || concreteModel || tierModels.sonnet || legacyReasoning || ''
+  return { key: trim(key), url: trim(url), tierModels, selectedTier, model, effortLevel }
+}
 
+async function repairClaudeSettingsJson() {
+  const api = window.electronAPI
+  let raw = null
+  try { raw = await api?.claudeGetProviders?.() } catch (_) {}
+  const rawRows = Array.isArray(raw?.providers) ? raw.providers : []
+  const rawActiveIdx = Number.isInteger(raw?.activeIdx) ? raw.activeIdx : (rawRows.length ? 0 : -1)
+  const targetProvider = rawActiveIdx >= 0 ? rawRows[rawActiveIdx] || null : null
+  if (!targetProvider || !trim(targetProvider.key)) {
+    ElMessage.warning(t('settings.claudeRepairNoKey'))
+    return
+  }
   const ok = await confirmDialogRef.value?.open({
-    message: tr(
-      'settings.claudeRepairConfigMsg',
-      '将用当前启用的 Provider 修复 ~/.claude/settings.json，并在写入前自动备份。\n\n此操作会写入 API Key、Base URL、模型分级和 WebFetch 预检设置，并清理 MindCraft 旧字段；MCP、插件和未知自定义配置会保留。继续？',
-      'This will repair ~/.claude/settings.json from the currently enabled provider and create a backup before writing.\n\nIt writes API key, Base URL, tier models, and WebFetch preflight settings, and removes old MindCraft-owned fields. MCP, plugins, and unknown custom settings are preserved. Continue?',
-    ),
-    okText: tr('settings.claudeRepairConfig', '修复 ClaudeCode 配置', 'Repair ClaudeCode Config'),
+    message: t('settings.claudeRepairConfigMsg'),
+    okText: t('settings.claudeRepairConfig'),
     cancelText: t('common.cancel'),
   })
   if (!ok) return
-
   try {
-    const latest = await window.electronAPI?.claudeReadSettingsJson?.()
+    const latest = await api?.claudeReadSettingsJson?.()
     fullSettingsJson.value = (latest && typeof latest === 'object') ? latest : {}
-    const repaired = buildClaudeSettingsFromProvider(p)
-    const res = await window.electronAPI?.claudeRepairSettingsJson?.(repaired)
+    const repaired = buildClaudeSettingsFromProvider(targetProvider)
+    const res = await api?.claudeRepairSettingsJson?.(repaired)
     if (!res?.ok) {
-      ElMessage.error(tr('settings.claudeRepairFailed', '修复 ClaudeCode 配置失败：', 'Failed to repair ClaudeCode config: ') + (res?.message || t('system.unknownError')))
+      ElMessage.error(t('settings.claudeRepairFailed') + (res?.message || t('system.unknownError')))
       return
     }
-    p.config = repaired
-    ensureProviderConfig(p)
-    settingsForm.value.providers.splice(idx, 1, p)
-    await persistProviders()
-    fullSettingsJson.value = repaired
-    ElMessage.success(res.changed
-      ? tr('settings.claudeRepairDone', 'ClaudeCode 配置已修复', 'ClaudeCode config repaired')
-      : tr('settings.claudeRepairNoChange', 'ClaudeCode 配置无需修复', 'ClaudeCode config does not need repair'))
-  } catch (e) {
-    ElMessage.error(tr('settings.claudeRepairFailed', '修复 ClaudeCode 配置失败：', 'Failed to repair ClaudeCode config: ') + (e?.message || e || t('system.unknownError')))
-  }
-}
-
-async function handleProviderFormSave(payload) {
-  const p = payload.provider
-  const idx = settingsForm.value.selectedIdx
-  const wasNew = editingNewProvider.value
-
-  if (wasNew) {
-    if (idx >= 0 && idx < settingsForm.value.providers.length) {
-      settingsForm.value.providers.splice(idx, 1, p)
-    } else {
-      settingsForm.value.providers.push(p)
-      settingsForm.value.selectedIdx = settingsForm.value.providers.length - 1
-    }
-    if (settingsForm.value.activeIdx < 0) {
-      settingsForm.value.activeIdx = settingsForm.value.selectedIdx
-    }
-    editingNewProvider.value = false
-  } else if (idx >= 0 && idx < settingsForm.value.providers.length) {
-    settingsForm.value.providers.splice(idx, 1, p)
-  }
-
-  const isEditingActive = settingsForm.value.selectedIdx === settingsForm.value.activeIdx
-
-  if (isEditingActive) {
-    settingsSelectedTierKey.value = payload.selectedTier
-    settingsTierModels.value = { ...payload.tierModels }
-    settingsPermissionPolicy.value = payload.permissionPolicy
-    settingsLanguage.value = payload.language
-    settingsEffortLevel.value = payload.effortLevel
-    const ok = await applyAndActivate(settingsForm.value.activeIdx)
-    if (!ok) return
-    emit('providerActivated')
-  } else {
-    await persistProviders()
-  }
-
-  showProviderForm.value = false
-  currentProvider.value = null
-  formInitialConfigJson.value = null
-  ElMessage.success(t('settings.saved'))
-}
-
-function handleProviderFormClose() {
-  if (editingNewProvider.value) {
-    const idx = settingsForm.value.selectedIdx
-    if (idx >= 0 && idx < settingsForm.value.providers.length) {
-      const target = settingsForm.value.providers[idx]
-      const empty = !target?.key && !target?.url && !target?.name
-      if (empty) {
-        settingsForm.value.providers.splice(idx, 1)
-        const last = settingsForm.value.providers.length - 1
-        settingsForm.value.selectedIdx = Math.min(idx, last)
-        if (settingsForm.value.activeIdx > last) settingsForm.value.activeIdx = last
-      }
-    }
-    editingNewProvider.value = false
-  }
-  showProviderForm.value = false
-  currentProvider.value = null
-  formInitialConfigJson.value = null
-}
-
-async function toggleSkipWebFetchPreflight() {
-  settingsSkipWebFetchPreflight.value = !settingsSkipWebFetchPreflight.value
-  try {
-    await window.electronAPI?.claudeSetSkipWebFetchPreflight?.(settingsSkipWebFetchPreflight.value)
-    ElMessage.success(settingsSkipWebFetchPreflight.value ? t('system.skipWebFetch') : t('settings.webFetchDisabled'))
-  } catch (e) {
-    ElMessage.error(t('common.saveFailed'))
-    settingsSkipWebFetchPreflight.value = !settingsSkipWebFetchPreflight.value
-  }
-}
-
-async function saveCompactWindow() {
-  const raw = compactWindowLocal.value
-  if (raw === '' || raw === null || raw === undefined) {
-    await resetCompactWindow()
-    return
-  }
-  const num = parseInt(raw, 10)
-  const max = compactWindowMax
-  if (!Number.isFinite(num) || num <= 0) {
-    ElMessage.warning(t('settings.invalidThresholdRange', { min: compactWindowMin, max }))
-    return
-  }
-  const clamped = Math.min(max, Math.max(compactWindowMin, num))
-  compactWindowLocal.value = clamped
-  settingsAutoCompactWindow.value = clamped
-  try {
-    const res = await window.electronAPI?.claudeSetAutoCompactWindow?.(clamped)
-    if (res?.ok) {
-      ElMessage.success(t('settings.compactThresholdSet', { n: clamped }))
-    } else {
-      ElMessage.error(t('settings.saveFailed') + (res?.message || t('system.unknownError')))
-    }
-  } catch (e) {
-    ElMessage.error(t('settings.saveFailed') + (e?.message || e))
-  }
-}
-
-async function resetCompactWindow() {
-  compactWindowLocal.value = null
-  settingsAutoCompactWindow.value = null
-  try {
-    const res = await window.electronAPI?.claudeSetAutoCompactWindow?.(null)
-    if (res?.ok) {
-      ElMessage.success(t('system.restoredSdk'))
-    } else {
-      ElMessage.error(t('settings.resetFailed') + (res?.message || t('system.unknownError')))
-    }
-  } catch (e) {
-    ElMessage.error(t('settings.resetFailed') + (e?.message || e))
-  }
-}
-
-async function closeSettings() {
-  editingNewProvider.value = false
-  currentProvider.value = null
-  showProviderForm.value = false
-  showSettings.value = false
-}
-
-async function validateProviderByIdx(i) {
-  selectProvider(i)
-  const p = settingsForm.value.providers[i] ?? null
-  if (!p) return
-  validatingIdx.value = i
-  const start = Date.now()
-  try {
-    const selectedTier = settingsSelectedTierKey.value || 'sonnet'
-    const model = (p.tierModels?.[selectedTier] || '').trim()
-      || tierItems.find(t => t.key === selectedTier)?.defaultModel
-      || ''
-    const res = await window.electronAPI.claudeValidateKey(p.key, p.url, model)
-    const elapsed = Date.now() - start
-    if (res.valid) {
-      ElMessage.success(t('settings.validOk', { name: p.name || t('settings.unnamed'), elapsed }))
-    } else {
-      ElMessage.error(res.error || t('settings.apiKeyInvalidShort'))
-    }
-  } catch (e) {
-    const elapsed = Date.now() - start
-    ElMessage.error(t('settings.validFailed', { name: p.name || t('settings.unnamed'), elapsed, error: e.message }))
-  } finally {
-    validatingIdx.value = -1
-  }
-}
-
-function selectProvider(i) {
-  if (settingsForm.value.selectedIdx === i) return
-  settingsForm.value.selectedIdx = i
-  editingNewProvider.value = false
-}
-
-function providerAvatar(p) {
-  if (p?.name) return p.name[0].toUpperCase()
-  const url = p?.url || ''
-  if (url) return url[0].toUpperCase()
-  return 'A'
-}
-
-function providerDefaultName(p) {
-  if (!p?.name && !p?.url) return t('settings.defaultProvider')
-  if (!p?.name && p?.url) {
     try {
-      const host = new URL(p.url).hostname.replace(/^api\./, '')
-      return host.replace(/\.[a-z]+$/, '')
-    } catch {
-      return 'Provider'
-    }
-  }
-  return p.name
-}
-
-function editProviderByIdx(i) {
-  selectProvider(i)
-  editingNewProvider.value = false
-  currentProvider.value = settingsForm.value.providers[i] ?? null
-  formInitialConfigJson.value = currentProvider.value?.config || fullSettingsJson.value || null
-  showProviderForm.value = true
-}
-
-async function activateProviderByIdx(i) {
-  selectProvider(i)
-  settingsForm.value.activeIdx = i
-  const activeP = settingsForm.value.providers[i]
-  applyProviderDefaults(activeP)
-  const ok = await applyAndActivate(i)
-  if (ok) emit('providerActivated')
-}
-
-function addProvider() {
-  const p = { name: '', note: '', website: '', key: '', url: '', tierModels: { haiku: '', sonnet: '', opus: '', reasoning: '' } }
-  settingsForm.value.providers.push(p)
-  settingsForm.value.selectedIdx = settingsForm.value.providers.length - 1
-  editingNewProvider.value = true
-  currentProvider.value = p
-  formInitialConfigJson.value = null
-  showProviderForm.value = true
-}
-
-async function copyProvider(i) {
-  const src = settingsForm.value.providers[i]
-  const copy = JSON.parse(JSON.stringify(src))
-  delete copy.id
-  copy.name = (copy.name || t('settings.unnamed')) + t('settings.copySuffix')
-  if (src?.config && typeof src.config === 'object') {
-    copy.config = JSON.parse(JSON.stringify(src.config))
-  }
-  settingsForm.value.providers.splice(i + 1, 0, copy)
-  await persistProviders()
-}
-
-async function importFromLegacy() {
-  try {
-    const result = await window.electronAPI?.claudeImportLegacyConfig?.()
-    if (!result) { ElMessage.error(t('settings.importFailedNoConn')); return }
-    if (result.notFound) {
-      ElMessage.warning(t('settings.importNoDataDir'))
-      return
-    }
-    if (!result.success) { ElMessage.error(t('settings.importFailedGeneric') + (result.error || t('system.unknownError'))); return }
-    const { imported } = result
-    const parts = []
-    if (imported.providers > 0) parts.push(t('settings.importedProviders', { n: imported.providers }))
-    if (imported.tierModels) parts.push('Tier Models')
-    await openSettings()
-    if (parts.length) {
-      ElMessage.success(t('settings.importedResult', { items: parts.join('、') }))
-    } else {
-      ElMessage.warning(t('settings.importNoConfig'))
-    }
+      const pub = await api?.claudeGetPublicProviders?.()
+      const pubRows = Array.isArray(pub?.providers) ? [...pub.providers] : []
+      const byId = targetProvider.id ? pubRows.findIndex(row => row?.id === targetProvider.id) : -1
+      const targetIdx = byId >= 0 ? byId : (Number.isInteger(pub?.activeIdx) ? pub.activeIdx : rawActiveIdx)
+      if (targetIdx >= 0 && pubRows[targetIdx]) {
+        pubRows[targetIdx] = { ...pubRows[targetIdx], config: repaired }
+        await api?.claudeSetProviders?.({ providers: pubRows, activeIdx: Number.isInteger(pub?.activeIdx) ? pub.activeIdx : -1 })
+      }
+    } catch (_) {}
+    fullSettingsJson.value = repaired
+    await reloadChannels()
+    emitActivated()
+    ElMessage.success(res.changed ? t('settings.claudeRepairDone') : t('settings.claudeRepairNoChange'))
   } catch (e) {
-    ElMessage.error(t('settings.importFailedGeneric') + (e?.message || e))
+    ElMessage.error(t('settings.claudeRepairFailed') + (e?.message || e || t('system.unknownError')))
   }
 }
 
-async function importFromFile(i) {
-  const name = settingsForm.value.providers[i]?.name || t('settings.unnamed')
+async function importFromFile(index, provider) {
+  const api = window.electronAPI
+  const name = provider?.name || t('settings.unnamed')
   const ok = await confirmDialogRef.value?.open({
     message: t('settings.importOverwriteMsg', { name }),
   })
   if (!ok) return
   try {
-    const sj = await window.electronAPI?.claudeReadSettingsJson?.()
+    const sj = await api?.claudeReadSettingsJson?.()
     if (!sj) { ElMessage.warning(t('settings.importNoSettingsJson')); return }
-    let sKey = sj.env?.ANTHROPIC_AUTH_TOKEN || ''
-    let sUrl = sj.env?.ANTHROPIC_BASE_URL || ''
-    if (!sKey && sj.primaryApiKey) sKey = sj.primaryApiKey
-    if (!sKey && sj.apiKey) sKey = sj.apiKey
-    if (!sUrl && sj.baseURL) sUrl = sj.baseURL
-    if (!sUrl && sj.apiBaseUrl) sUrl = sj.apiBaseUrl
-    let sHaiku = sj.env?.ANTHROPIC_DEFAULT_HAIKU_MODEL || ''
-    let sSonnet = sj.env?.ANTHROPIC_DEFAULT_SONNET_MODEL || ''
-    let sOpus = sj.env?.ANTHROPIC_DEFAULT_OPUS_MODEL || ''
-    const sReasoning = sj.env?.ANTHROPIC_REASONING_MODEL || ''
-    let sModel = sj.model || sj.defaultModel || ''
-    // T198: sj.model 可能是实际模型 ID（新格式）或 tier 名（旧格式）
-    if (sModel && !['haiku', 'sonnet', 'opus', 'reasoning'].includes(sModel)) {
-      // 新格式：实际模型 ID — 与 env 分级模型比较以确定所属 tier
-      const envHaiku = sj.env?.ANTHROPIC_DEFAULT_HAIKU_MODEL || ''
-      const envSonnet = sj.env?.ANTHROPIC_DEFAULT_SONNET_MODEL || ''
-      const envOpus = sj.env?.ANTHROPIC_DEFAULT_OPUS_MODEL || ''
-      if (sModel === envSonnet && !sSonnet) sSonnet = sModel
-      else if (sModel === envOpus && !sOpus) sOpus = sModel
-      else if (sModel === envHaiku && !sHaiku) sHaiku = sModel
-    } else {
-      // 旧格式：tier 名 — 使用子串匹配
-      if (sModel && !sSonnet && sModel.includes('sonnet')) sSonnet = sModel
-      if (sModel && !sOpus && sModel.includes('opus')) sOpus = sModel
-      if (sModel && !sHaiku && sModel.includes('haiku')) sHaiku = sModel
+    const fields = extractClaudeSettingsFields(sj)
+    if (!fields.key && !fields.url) { ElMessage.warning(t('settings.importNoApiKey')); return }
+    const stored = await api?.claudeGetPublicProviders?.()
+    const rows = Array.isArray(stored?.providers) ? [...stored.providers] : []
+    const byId = provider?.id ? rows.findIndex(row => row?.id === provider.id) : -1
+    const targetIdx = byId >= 0 ? byId : index
+    if (targetIdx < 0 || !rows[targetIdx]) {
+      ElMessage.error(t('settings.importFailedGeneric'))
+      return
     }
-    if (!sKey && !sUrl) { ElMessage.warning(t('settings.importNoApiKey')); return }
-    const p = settingsForm.value.providers[i]
-    p.key = sKey
-    p.url = sUrl
-    p.config = sj
-    p.tierModels = { haiku: sHaiku, sonnet: sSonnet, opus: sOpus, reasoning: sReasoning }
-    const isActive = i === settingsForm.value.activeIdx
-    if (isActive) {
-      // T198: sj.model 现为实际模型 ID，反向匹配 env 分级模型以确定 tier
-      let tierFromConfig = typeof sj.model === 'string' && ['haiku', 'sonnet', 'opus', 'reasoning'].includes(sj.model)
-        ? sj.model
-        : ''
-      if (!tierFromConfig && typeof sj.model === 'string' && sj.model.trim()) {
-        const env = sj.env || {}
-        if (env.ANTHROPIC_DEFAULT_SONNET_MODEL === sj.model) tierFromConfig = 'sonnet'
-        else if (env.ANTHROPIC_DEFAULT_OPUS_MODEL === sj.model) tierFromConfig = 'opus'
-        else if (env.ANTHROPIC_DEFAULT_HAIKU_MODEL === sj.model) tierFromConfig = 'haiku'
-      }
-      if (tierFromConfig) {
-        p.selectedTier = tierFromConfig
-        settingsSelectedTierKey.value = tierFromConfig
-      }
-      const importedEffort = String(sj.effortLevel || '').trim().toLowerCase()
-      if (['low', 'medium', 'high', 'xhigh', 'max'].includes(importedEffort)) {
-        p.effortLevel = importedEffort
-        settingsEffortLevel.value = importedEffort
-      }
-      settingsTierModels.value = {
-        haiku: sHaiku.trim(),
-        sonnet: sSonnet.trim(),
-        opus: sOpus.trim(),
-        reasoning: sReasoning.trim(),
-      }
-      const ok = await applyAndActivate(i)
-      if (!ok) return
-      emit('providerActivated')
-    } else {
-      await persistProviders()
+    const activeIdx = Number.isInteger(stored?.activeIdx) ? stored.activeIdx : -1
+    const target = rows[targetIdx]
+    const updated = {
+      ...target,
+      key: fields.key,
+      url: fields.url,
+      tierModels: fields.tierModels,
+      selectedTier: fields.selectedTier,
+      model: fields.model,
+      config: sj,
     }
-    ElMessage.success(t('settings.importOverwritten', { name: p.name || t('settings.unnamed') }))
+    if (fields.effortLevel) updated.effortLevel = fields.effortLevel
+    rows[targetIdx] = updated
+    let res
+    if (targetIdx === activeIdx) {
+      res = await api?.claudeActivateProvider?.({
+        providers: rows.map(row => cleanClaudeChannelProvider(row)),
+        activeIdx,
+      })
+    } else {
+      res = await api?.claudeSetProviders?.({
+        providers: rows.map(row => cleanClaudeChannelProvider(row)),
+      })
+    }
+    if (res?.ok === false) {
+      ElMessage.error(t('settings.importFailedGeneric') + (res?.error || t('system.unknownError')))
+      return
+    }
+    await reloadChannels()
+    if (targetIdx === activeIdx) emitActivated()
+    ElMessage.success(t('settings.importOverwritten', { name: provider?.name || t('settings.unnamed') }))
   } catch (e) {
     ElMessage.error(t('settings.importFailedGeneric') + (e?.message || e))
   }
 }
 
-async function removeProvider(i) {
-  if (i < 0 || i >= settingsForm.value.providers.length) return
-  const name = settingsForm.value.providers[i]?.name || t('settings.unnamed')
-  const ok = await confirmDialogRef.value?.open({
-    message: tr(
-      'settings.confirmDeleteProvider',
-      `确定删除配置 "${name}" 吗？`,
-      `Delete provider "${name}"?`,
-    ),
-    okText: t('common.delete'),
-    cancelText: t('common.cancel'),
+// ── 生命周期 / expose ───────────────────────────────────────────────────
+function openSettings() {
+  showSettings.value = true
+  void loadOptions()
+  void loadSupported()
+  void reloadChannels()
+  void syncActivePrefs({ applyRuntime: false })
+  void nextTick(() => {
+    environmentSettingRef.value?.open?.()
+    void channelManagerRef.value?.loadProviders?.()
   })
-  if (!ok) return
-  const removedWasActive = settingsForm.value.activeIdx === i
-  settingsForm.value.providers.splice(i, 1)
-  const last = settingsForm.value.providers.length - 1
-  if (!settingsForm.value.providers.length) {
-    settingsForm.value.activeIdx = -1
-    settingsForm.value.selectedIdx = -1
-  } else {
-    if (settingsForm.value.activeIdx === i) {
-      settingsForm.value.activeIdx = Math.min(i, last)
-    } else if (settingsForm.value.activeIdx > i) {
-      settingsForm.value.activeIdx -= 1
-    }
-    settingsForm.value.selectedIdx = Math.min(i, last)
-  }
-  if (!removedWasActive) {
-    await persistProviders()
-    return
-  }
-  if (settingsForm.value.activeIdx >= 0) {
-    const ok = await applyAndActivate(settingsForm.value.activeIdx)
-    if (ok) emit('providerActivated')
-  } else {
-    await persistProviders()
-  }
 }
 
+function closeSettings() {
+  showSettings.value = false
+}
 
+onMounted(() => {
+  void loadOptions()
+  void loadSupported()
+})
+
+defineExpose({ openSettings })
 </script>
 
 <style lang="scss" scoped>
 @use '../../agentCommon/styles/settings-page' as sp;
 @use '../../agentCommon/styles/settings-env';
 
-/* 卡片、分区块、选项行、渠道列表来自公共骨架（agentCommon/styles/settings-page.scss），
-   运行环境区块来自 settings-env.scss。这里只放 Claude Code 专有的部分。 */
-
-/* 可展开的路径条（“配置路径”按钮之后出现） */
-.exe-path-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-}
-.exe-path-label {
-  font-size: 12px;
-  color: var(--cc-text-dim);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.exe-path-input {
-  @include sp.control-input;
-  flex: 1;
-  min-width: 0;
-  max-width: 720px; /* 页面铺满总设置框后限长，按钮紧跟在输入框右边 */
-}
-.exe-path-btn { @include sp.control-button; }
-.exe-path-btn.save { @include sp.control-button($primary: true); }
-
-/* 自动压缩窗口 */
-.compact-window-input {
-  @include sp.control-input;
-  width: 150px;
-}
-.compact-save-btn { @include sp.control-button($primary: true); }
-.compact-reset-btn { @include sp.control-button; }
+.settings-input { @include sp.control-input; }
+.compact-window-input { width: 150px; }
 </style>
