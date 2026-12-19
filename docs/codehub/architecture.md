@@ -156,7 +156,7 @@ visibility: 仅由实现状态与产品开关派生
 
 模型和 reasoning 的运行时能力必须在首次发送前可加载；用户显式选择要进入真实请求，未显式选择的会话才跟随 Provider 新默认值。账号模式未登录时无法读取，此时显示“登录后可选”；这是实现边界，不是回退到静态列表。
 
-模型列表不写死在代码里：账号登录后主动读取一次，以运行时返回的真实来源为准。Antigravity 读取 ACP 会话返回；WorkBuddy 在账号模式读取 CLI 保存的官方目录，在 API Key 模式使用渠道声明。读取规则与实测证据见 [migration-plan.md](./migration-plan.md) 附录 A.2。Antigravity 的会话清单在交给界面前按渠道端点隐藏在 MindCraft 反代上不可用的型号（`67cb680`）；型号、档位、默认值的事实和理由见同一文件的附录 J。
+模型列表不写死在代码里：账号登录后主动读取一次，以运行时返回的真实来源为准。Antigravity 读取 ACP 会话返回；WorkBuddy 在账号模式读取 CLI 保存的官方目录，在 API Key 模式使用渠道声明。读取规则与实测证据见 [migration-plan.md](./migration-plan.md) 附录 A.2。Antigravity 的会话清单在交给界面前按渠道端点隐藏在 MindCraft 模型服务上不可用的型号（`67cb680`）；型号、档位、默认值的事实和理由见同一文件的附录 J。
 
 ## 6. 共性 UI 与个性扩展
 

@@ -75,6 +75,8 @@
 
 **退出条件**：公共件独立测试通过，原两家生产路径未发生变化。
 
+补完阶段 1 的实施清单见附录 L：范围、测试手段、公共件的目标形态、里程碑 M0–M10 和各自的证明都在那里。
+
 ### 阶段 2：迁移 Antigravity / WorkBuddy 的被否决 UI
 
 - 用公共 Provider Settings 替换当前 `channel-*` 交互；
@@ -96,7 +98,7 @@
 
 **退出条件**：四家 golden fixtures、实时一轮、历史恢复和 Home 对账达到基线。
 
-实施清单见附录 K：先 StatusBar，再 TokenMetaRow，再 Home；现状、等价关系、每一步的回退边界和证据清单都在那里，K.5 列的事定下来之前不开始。
+实施清单见附录 K：先 StatusBar，再 TokenMetaRow，再 Home；现状、等价关系、每一步的回退边界和证据清单都在那里；K.5 列的事已在 K.7 逐条代定（2026-12-19 主会话代定，用户可改）。阶段 3 先于阶段 1 补完的冻结面基线采集，顺序见 K.7。
 
 ### 阶段 4：逐家迁移 Claude Code / Codex 公共 UI
 
@@ -289,7 +291,7 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 
 ## 附录 B：后续事项
 
-下列事项已与用户对齐，不在阶段 1、2 内实现，按触发时机推进。第 5 到 10 行来自 2026-12-18 的查证与回归（见附录 I），第 11 行起来自 2026-12-19 的真实验证、型号查证、打包与独立回归（见附录 I、附录 J、E.13、E.14）；是否做、何时做以主会话与用户的对齐为准，还没对齐过的，“计划”一栏写“待定”。其中“WorkBuddy 的 effort 控件”一行补充上面“WorkBuddy 思考强度按模型门控”一行：那一行写的“API Key 模式保持静态”，实测是六档到不了请求（附录 I.4）。
+下列事项已与用户对齐，不在阶段 1、2 内实现，按触发时机推进。第 5 到 10 行来自 2026-12-18 的查证与回归（见附录 I），第 11 行起来自 2026-12-19 的真实验证、型号查证、打包与独立回归（见附录 I、附录 J、E.13、E.14），最后 10 行来自同日主会话的核对与阶段 3、阶段 1 补完的盘点（见附录 J.9、附录 K、附录 L）；是否做、何时做以主会话与用户的对齐为准，还没对齐过的，“计划”一栏写“待定”。其中“WorkBuddy 的 effort 控件”一行补充上面“WorkBuddy 思考强度按模型门控”一行：那一行写的“API Key 模式保持静态”，实测是六档到不了请求（附录 I.4）。
 
 | 事项 | 现状 | 计划 | 触发时机 |
 | --- | --- | --- | --- |
@@ -300,10 +302,10 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 | WorkBuddy 主进程加闸：Key 在、地址空 | Key 非空而基址为空时主进程照常启动会话：`setEnvironmentKey` 对空地址是删掉 `CODEBUDDY_BASE_URL`，CLI 的基址落到 `https://www.codebuddy.ai/v2`，Key 被发给 CodeBuddy 官方网关。表单要求填地址，但 `providers/codebuddy.js` 的 `isIncomplete` 只在 Key 和地址都没有时为真，导入出来的“有 Key 没地址”的行算完整（附录 I.5） | 主进程加一道闸：Key 非空而基址为空时拒绝启动 WorkBuddy 会话，不把 Key 交给 CLI 自己决定发去哪 | 未排期 |
 | WorkBuddy 渠道的“API 格式”选项 | 已实现：渠道表单可选 Chat Completions（默认，存量渠道不变）或 OpenAI Responses，随渠道存 `api`。六个提交：`a14a1c0` 运行时按渠道的 `api` 分流，Responses 用环境变量 `ACC_PRODUCT_CONFIG_V3` 内联型号配置，不写用户目录，Key 不进型号配置；`866b078` 地址预设按格式筛选，Responses 新增 15 条；`6c60382` 渠道表单的“API 格式”下拉；`e4c5b61` 模型列表探测认 Responses 渠道的地址；`5f5756e` Responses 渠道下输入框的推理强度可选；`bc5a091` 智谱 Responses 端点的模型列表形态。用真实 Key 经智谱 Responses 端点在应用里实测通过（附录 I.2） | 无（Anthropic Messages 不提供） | 已完成（2026-12-19） |
 | WorkBuddy 的 effort 控件（API Key 模式） | 已按格式分开：Responses 渠道走型号配置并声明六档，输入框与渠道表单可选推理强度且到得了请求（5f5756e）；Chat 渠道保持控件禁用并说明“当前渠道的推理强度由模型服务端决定”（88eb705） | 无 | 已完成（2026-12-19） |
-| MindCraft 反代对 CodeBuddy 系统提示词回 429 | CLI 经反代的 Chat 与 Responses 请求都能到达正确入口、鉴权通过，但反代上游对 CodeBuddy 自带系统提示词里的一段文字回 429；换掉那一段之后是 504 或流不结束。至今没有拿到经 CLI 加反代的真实回复（附录 I.3） | 反代侧处理那一段文字触发的 429 和之后的超时；处理之前不把 OpenAI 兼容基址 `https://api.mindcraft.com.cn/antigravity/v1` 上预设 | 反代侧处理之后 |
+| MindCraft 模型服务对 CodeBuddy 系统提示词回 429 | CLI 经模型服务的 Chat 与 Responses 请求都能到达正确入口、鉴权通过，但模型服务的上游对 CodeBuddy 自带系统提示词里的一段文字回 429；换掉那一段之后是 504 或流不结束。至今没有拿到经 CLI 加模型服务的真实回复（附录 I.3） | 服务侧处理那一段文字触发的 429 和之后的超时；处理之前不把 OpenAI 兼容基址 `https://api.mindcraft.com.cn/antigravity/v1` 上预设 | 服务侧处理之后 |
 | Codex 表单：选预设后协议不回切 | Codex 的添加 / 编辑表单里，先手动选了 chat，再选一条不带 `apiFormat` 的预设，不会切回 responses。现在 Codex 预设全部显式带协议，走预设不会再碰到；手动改过协议的仍要注意（附录 I.6） | 公共表单接入 Codex 时，选预设要同时写入协议，不沿用这个行为 | 阶段 4 换 Codex 设置页时（H.2 第 6 步） |
 | WorkBuddy 账号模式已登录时的模型列表 | 账号模式已登录时模型显示“未配置”，没有列出官方型号目录（2026-12-18 回归的发现） | 按 A.2：账号模式已登录时读取 CLI 保存的官方目录并列出型号 | 账号模式的真实回归（阶段 2 退出条件） |
-| Antigravity：反代给三个不可用的型号加别名 | 会话清单里的 `gemini-4-argon`、`gemini-3.7-flash`、`gemini-3.6-flash` 在 MindCraft 反代上是 400 `model_not_found`，CLI 把它当成一条普通助手消息返回，应用拦不住；现在靠应用侧按渠道端点过滤（`67cb680`，附录 J.3、J.6） | 反代侧加别名：`gemini-4-argon → gemini-4-carbon`、`gemini-3.7-flash → gemini-3.8-flash`、`gemini-3.6-flash → gemini-3.8-flash`；加完后撤掉应用侧的过滤。反代上 `gemini-3.1-pro-preview` 由 Flash 档（`gemini-3.8-flash-tiered`）应答，这个别名要不要改由产品层面决定 | 待定（反代侧，未做） |
+| Antigravity：三个不可用的型号在 MindCraft 模型服务侧加别名（型号别名） | 会话清单里的 `gemini-4-argon`、`gemini-3.7-flash`、`gemini-3.6-flash` 请求 MindCraft 模型服务时是 400 `model_not_found`，CLI 把它当成一条普通助手消息返回，应用拦不住；现在靠应用侧按渠道端点过滤（`67cb680`，附录 J.3、J.6） | MindCraft 模型服务侧给这三个型号加别名：`gemini-4-argon → gemini-4-carbon`、`gemini-3.7-flash → gemini-3.8-flash`、`gemini-3.6-flash → gemini-3.8-flash`；加完后撤掉应用侧的过滤。`gemini-3.1-pro-preview` 在这个服务上由 Flash 档（`gemini-3.8-flash-tiered`）应答，这个别名要不要改由用户定 | 待定（服务端的决定，未做） |
 | `tests/acp-connection.test.cjs` 在整套运行里偶发 cancelledByParent | 已修复（2026-12-19，提交 `0beecf4`）：问题在测试自身——forced close 一条用的是不发 exit 的假 child，`close()` 只靠 unref 的定时器等待，整套运行到这一条时前面留下的 taskkill 进程已经退出、事件循环为空，node:test 在第一次 await 后就把它和后面没轮到的 taskkill 一条记为 cancelled（单独跑该文件 10 / 10，是因为那时残留进程还活着）；现在给这一条挂一个 ref 的保活句柄，修复前整套第一段 10 轮里 8 轮复现，修复后 15 轮整套 0 轮，产品模块未改 | 无 | 已完成（2026-12-19） |
 | `npm test` 两段用 `&&` 串联，第一段失败时第二段不跑 | 已修复（2026-12-19，提交 `caebf71`）：`npm test` 改经 `tests/run-npm-test.cjs` 运行，两段无论各自结果都跑完，任何一段退出非 0 或没跑出汇总则整体退出非 0，末尾分别打印两段的数字；文件清单仍是 package.json 的单一来源（`test:segment1` / `test:segment2`，可单独重跑），行为由 `tests/run-npm-test.test.cjs` 守卫 | 无 | 已完成（2026-12-19） |
 | `test:e2e` 的剪贴板子测试在锁屏时必然失败 | 已修复（2026-12-19，提交 `1eabc6e`）：Phase 10「右键路径锚点弹出三项菜单，复制路径写入剪贴板」开头先探测系统剪贴板能不能读（只判断可读性，内容不输出），读不到时把这一条标成 skip 并写明原因，计入 skipped、不算通过，其余 35 条照常；机器锁着时实测两遍均为 35 通过 / 1 跳过，解锁后这一条实跑通过（E.14 补记） | 无 | 已完成（2026-12-19） |
@@ -315,6 +317,16 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 | 点“新对话”后不发送，历史里会留下“新对话 / 草稿”条目 | 两家都是：新建会话不发消息，左侧历史里就多一条草稿；r5 在 WorkBuddy 第 13 项多次新建会话后左侧有 5 条；重开后这些草稿不再出现（r4 起有记录，r5 第 8 节） | 待定 | 未排期 |
 | WorkBuddy 的 Chat 渠道下，CLI 命令行每轮都带一个不生效的 `--effort medium` | 界面上推理强度控件禁用、写着“由模型服务端决定”，CLI 命令行上仍是 `--model <型号> --effort medium`；`medium` 是面板 profile 的默认值（`codeBuddy/panelProfile.mjs` 的 `effort.default`），这些会话从没选过档位。请求体里没有 `reasoning.effort`、`reasoning_effort`、`thinking.type`（r5 补跑的 6 次 Chat 请求，只看了这三个字段名；附录 I.4），不影响请求，只是多一个参数（r5 第 8 节） | 待定 | 未排期 |
 | `terminateProcessTree` 起的 `taskkill.exe` 没有 `unref` | `packages/agent/electron/shared/acp/jsonRpcConnection.js` 的 `terminateProcessTree` 在 Windows 上用 `execFile` 起 `taskkill.exe`，返回的子进程没有 `unref`：`taskkill.exe` 卡住时，裸 Node 进程会陪它不退出；Electron 主进程不受影响。产品代码没有改。相关但没有查明的一次：CPU 压力实验里 `tests/acp-connection.test.cjs` 的测试进程存活 12 分钟不结束，没有留下进程树，之后带看门狗再压 4 轮没有复现，“`taskkill.exe` 没退出”只是未验证的猜测。Codex 传输层的 `terminateOwnedChild`（`codex/cliTransport.js`）是同一写法。来源 `test-results/gate-honesty/report.md` 第 2 节（不入库） | 待定 | 未排期 |
+| 应用内“安装 / 更新 Antigravity CLI”的下载上限小于官方二进制 | 读代码得出，没有实际触发（出处 `test-results/agy-helium/report.md` 第 7 节，不入库；行号按 `d0355f0`）。`packages/agent/electron/antigravity/release.js` 的 `MAX_BINARY_BYTES = 256 * 1024 * 1024`（第 11 行，268,435,456 字节）在第 98 行用来限制官方二进制的下载，超过就报 `Response exceeds the allowed size`（`ERR_BODY_TOO_LARGE`，第 45–47 行）；官方二进制 1.5.31 是 308,200,680 字节，1.6.1 是 325,098,784 字节，都超过上限。`REQUEST_TIMEOUT_MS = 15000`（第 9 行）是整个请求的总计时（第 32–36 行，定时器只在请求开始时设一次，收到数据不续期），不是空闲超时 | 核实中：另一个会话在核实并修复，结果以它的提交为准（主会话之后在这里补提交号） | 核实中 |
+| 四家设置页的用词不一致 | 2026-12-19 主会话看 wb.7 截图得出（`test-results/wb7/wb7-blue/blue/` 下四家的设置页，不入库），与代码一致。分区标题四家都是“API 渠道”（`settings.sectionChannels`）。弹窗标题：Claude Code 是“新增配置 / 编辑配置”（`settings.addConfig` / `editConfig`，`claudeCode/components/ProviderForm.vue`），Codex、Antigravity、WorkBuddy 是“新增供应商 / 编辑供应商”（`settings.addProvider` / `editProvider`，`codeX/components/ProviderForm.vue`、`agentCommon/components/ProviderChannelForm.vue`）。删除确认：Claude Code、Codex 是“确定删除配置”，两份语言文件里都没有 `settings.confirmDeleteProvider` 这个键，用的是写死的中文（`claudeCode/components/APISetting.vue`、`codeX/components/APISetting.vue`）；Antigravity、WorkBuddy 是“确定删除渠道”（`agent.deleteChannelConfirm`，`ProviderChannelsSettings.vue`） | 待用户定用哪个词。定了之后 Antigravity / WorkBuddy 在公共表单里改（阶段 1 补完，附录 L），Claude Code / Codex 在阶段 4 切换时改 | 待定 |
+| 四家渠道行的操作按钮与副文案不一致 | 按钮有两套实现：Claude Code 与 Codex 各自的渠道行是启用、编辑、复制、从本地配置覆盖、验证、删除（`claudeCode/components/APISetting.vue` 第 147–163 行、`codeX/components/APISetting.vue` 第 176–192 行）；Antigravity / WorkBuddy 走公共列表 `agentCommon/components/ProviderChannelsSettings.vue`（第 20–36 行），没有“从本地配置覆盖”，其余相同。副文案：Claude Code 显示地址（没有地址时显示“默认地址”），Codex 显示型号，公共列表显示地址——地址为空时 Antigravity 显示 Gemini 官方地址、WorkBuddy 显示型号（`rowDetail`，第 178–181 行）；界面基线给 WorkBuddy 种的地址本身带 `/chat/completions`，所以看起来是“完整地址” | 能力差异的部分保持；其余在阶段 1 补完的 M5b（`#row-actions`、`#title-actions` 插槽与 `listPolicy.rowDetail`）与阶段 4 统一（附录 L） | 待定 |
+| 新建渠道时地址的占位符不一致 | 四家新建渠道的地址都是空的（草稿里 `url: ''`），没有一家预填；差别只在占位符：Claude Code 是 `https://api.mindcraft.com.cn`（`claudeCode/components/ProviderForm.vue` 第 37 行），Codex 是 `https://api.mindcraft.com.cn/v1`（`codeX/components/ProviderForm.vue` 第 39 行），Antigravity 是 `https://generativelanguage.googleapis.com`（地址留空按 Gemini 官方端点处理，`ProviderChannelForm.vue` 第 244–248 行），WorkBuddy 是 `https://api.example.com/v1`（同处） | 待定 | 待定 |
+| 中文界面里的英文与写死文案 | Claude Code 输入框的运行模式下拉在中文界面显示 “Edit automatically”：三个选项写死英文（`claudeCode/components/InputToolbar.vue` 第 88–90 行）。Claude Code、Codex 模型弹窗里的档位文字写死英文（`X-High`、`XHigh`：`claudeCode/components/SelectModel.vue` 第 66–67 行、`codeX/components/SelectModel.vue` 第 78 行），`/` 弹层里同一个档位走 i18n，中文界面是“超高”。Claude 的本地命令说明写死中文（`claudeCode/composables/useSlashCommands.js` 第 5–11 行；Codex 的走 i18n），`/clear` 的提示“`/clear` 已停用。请使用新建会话或删除会话。”两家都写死中文（`claudeCode/index.vue` 第 3507 行、`codeX/index.vue` 第 910 行） | 阶段 1 补完的公共件一律走 i18n（附录 L）；阶段 4 切换时这两家跟着变，写进那次的切换说明 | 阶段 1 补完、阶段 4 |
+| `ProviderChannelForm` 没有声明 `channel-defaults` prop | `ProviderChannelsSettings.vue` 第 53 行给表单传了 `:channel-defaults="channelDefaults"`，`ProviderChannelForm.vue` 的 props（第 205–240 行）里没有这一项，它落成表单根元素上的一个属性，没有代码读它。默认值本身是生效的：列表的 `addProvider()` 在打开弹窗前就把默认型号与“其他模型”写进了草稿（第 211–224 行），真实验证里新渠道弹窗的初始值就是它（附录 J.7、J.9） | 阶段 1 补完的 M5b 处理（表单与列表在这一步接 adapter，附录 L） | 阶段 1 补完的 M5b |
+| 共用壳的 `@` 平铺缓存作废时机与输入框聚焦 | `agentCommon/composables/useComposerAssist.js` 的 `allFilesCache`（第 37 行）只在换项目目录（第 76–84 行）或切换平铺模式（第 115–117 行）时作废，`clearMention()`（第 106–114 行）不清它：一次会话里 Agent 新建的文件要重开项目才出现在引用列表里；Claude Code、Codex 都是弹层关闭即清缓存。另外共用壳的 `setComposerText` 直接 `el.focus()`（`CliAgentPanelShell.vue` 第 2099–2104 行），没有两家核心面板都有的“面板激活才聚焦”闸门（`codeX/index.vue` 第 275–281 行的注释写明了这条规则） | 阶段 1 补完的 M2 之后单独修（缓存的入口是 M2 给 `useComposerAssist` 加的 `mentionCachePolicy` 依赖项）：会改变 Antigravity / WorkBuddy 的行为，不改变像素（附录 L） | 阶段 1 补完的 M2 之后 |
+| Claude 查询冷路径的推送把 `sessionId` 填成了 `cliSessionId` | 读代码得出，没有实测（K.5 第 9 条）：聚合缓存未命中时，后台聚合完的那次推送带的是 CLI 会话 id（`claudeAgent.js` 第 4204 行），渲染端按应用的会话键找会话，找不到，带着正确数值也不显示。与 E.7 第 1 项（打开历史会话时状态栏指标可能一直不出现）对得上 | 阶段 3 先写测试核对，属实就修：主进程接线，单独提交，真实验证（K.7 第 9 条） | 阶段 3 |
+| WorkBuddy 的终值是会话累计量 | `result.usage` 以 `turn-final` 推送，是会话累计而不是本回合的量（E.3、K.5 第 2 条）：回合结束后状态栏与页脚显示的是会话累计，与 §4 的“session total 不得变成当前 turn”冲突 | 不当作基线。阶段 3 内另立提交修口径，只动翻译层的这一处：本轮已有 live 用量样本时不采用 `result.usage` 的累计值，或按回合起点差分，以实测为准；修完再录 WorkBuddy 的 golden（K.7 第 2 条） | 阶段 3 |
+| Antigravity、WorkBuddy 重开后状态栏与页脚是空的 | 两家没有查询 IPC，历史读取不读用量，`session/load` 回放不产生样本（E.3、K.5 第 5 条） | 阶段 3 以空为基线（K.7 第 5 条）。恢复路径另做，是新功能：读官方 transcript，或读 Antigravity 主进程已经记下的 metrics 事件（`antigravityAgent.js` 第 163 行） | 恢复路径未排期 |
 
 账号额度的既有证据在历史方案 `docs/archive/antigravity-provider-plan.md`：R9、B5 记录 API Key 模式下 `agy usage` 与登录态耦合、不可假定可查；B3 记录已登录与过期状态未验证；B10 记录订阅账号下的真实输出未测。
 
@@ -334,7 +346,7 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 - WorkBuddy 账号目录里的 18 个模型对当前账号是否全部可用。目录里有限流配置和促销信息，尚未逐一实测。
 - Codex CLI 版本基线不一致：本机是 `codex-cli 0.162.0`，`docs/provider-runtime-dependency-policy.md` 的测试基线写的是 0.144.5。尚未处理，需要确认按哪个版本验收，再更新依赖政策。
 - 针对已被否决的 `1.4.9-wb.3` 安装包，通用冒烟 `tests/e2e/smoke-boot` 有 4 项未通过（终端提示符就绪与回显、预览截图、剪贴板），与 Provider UI 无关，尚未闭环。证据见 `docs/archive/codehub-auth-provider-remediation.md`。
-- MindCraft 反代为什么对 CodeBuddy 自带系统提示词里的那一段文字回 429（上游的安全策略，还是反代自己的规则），以及绕开之后的 504 和流不结束。本机只能定位到“哪一段文字触发”；经 CLI 加反代的真实回复至今没有拿到（附录 I.3）。
+- MindCraft 模型服务为什么对 CodeBuddy 自带系统提示词里的那一段文字回 429（上游的安全策略，还是服务自己的规则），以及绕开之后的 504 和流不结束。本机只能定位到“哪一段文字触发”；经 CLI 加模型服务的真实回复至今没有拿到（附录 I.3）。
 - GLM 的 Chat 接口是否理会 `reasoning_effort`：带了 `reasoning_effort: "high"` 回复正常且有推理，没有对比不同取值的输出差异（附录 I.4）。
 - Chat 格式下的思考开关声明（`supportsReasoning`、`compat.thinkingFormat`）只对 `models.json` 条目做过；`ACC_PRODUCT_CONFIG_V3` 注入的 Chat 型号没有测（附录 I.4）。
 - `ACC_PRODUCT_CONFIG_V3` 的稳定性：只在 2.185.0 上实测过，没有正式文档（CHANGELOG 2.105.0 提到过“`ACC_PRODUCT_CONFIG_V3` 注入的模型”）；2.191.3 的包里对 V1、V2 带型号的情况加了报错，V3 没有运行验证。
@@ -523,7 +535,7 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 
 - 移除：WorkBuddy 设置页的“渠道一键移植”区块、`codebuddy/channelPort.js`、`PORT_CHANNEL_COMMIT` 等 IPC、preload 桥、`codeBuddy/utils/channelPortModel.mjs`、`agent.cbPort*` 文案与两个专项测试。
 - 渠道表单（`ProviderChannelForm.vue` / `ProviderChannelsSettings.vue` / `ApiBaseInput.vue`）：字段顺序与 Codex 一致（名称、备注、Key、地址预设、默认模型 + 其他模型、默认档位）；新增“获取模型列表”“测试连接”与列表行内“验证”。探测在主进程 `shared/channelProbe.js`，Key 留空时用已保存的 Key，任何返回与日志都不含 Key。
-- 地址预设按真实 Key 实测（2026-12-18，命令行直接调用 CLI 与端点）：WorkBuddy 的 `CODEBUDDY_BASE_URL` 是 OpenAI Chat Completions 基址，GLM CodingPlan 为 `https://open.bigmodel.cn/api/coding/paas/v4`（Anthropic 兼容地址在它这里不通）；AGY 为 Gemini 原生协议，“MindCraft 反代” `https://api.mindcraft.com.cn/antigravity`。
+- 地址预设按真实 Key 实测（2026-12-18，命令行直接调用 CLI 与端点）：WorkBuddy 的 `CODEBUDDY_BASE_URL` 是 OpenAI Chat Completions 基址，GLM CodingPlan 为 `https://open.bigmodel.cn/api/coding/paas/v4`（Anthropic 兼容地址在它这里不通）；AGY 为 Gemini 原生协议，“MindCraft API” `https://api.mindcraft.com.cn/antigravity`（预设显示名在 `52b32a8` 统一成“MindCraft API”，地址不变）。
 - 渲染端模型下拉包含渠道声明的全部模型（AGY 的公开运行配置新增 `modelOptions`）。
 - 现状仍是多套：Claude Code / Codex 各自的 `ProviderForm.vue`、`InputToolbar.vue`、`SlashPopup.vue`、`MentionPopup.vue` 尚未并入公共件（待办）。
 
@@ -565,7 +577,7 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 - `test:e2e` 的过程数字：在 `cdeb460` 上首跑与重跑都是 33 / 36，失败为 T19 / T21 / T28（Phase 5 PTY 回显两项、Phase 7 预览截图）；单独重跑 3 轮结果相同。取证结论：PTY 字节流里 marker 完整回显、DOM dump 正常，只有子视图渲染产出为空——用户白天使用机器时 e2e 窗口被完全遮挡，Chromium 对完全遮挡窗口停止出帧；`smoke-boot.cjs` 随后补上与截图基线工具相同的遮挡开关（提交 `8d2796a`），在用户仍在使用机器的情况下连过两遍。取证记录在本机 `test-results/ui-baseline/e2e-investigation.md`（不入库）。
 - 构建源与产物核验（`docs/build-and-deploy.md` §2，`node test-results/ui-baseline/verify-asar.cjs`）：`win-unpacked/resources/app.asar` 里 `dist/`、`electron/`、`packages/agent/` 共 660 个文件与工作区逐字节一致，没有多也没有少；asar 内 `package.json` 的版本是 `1.4.9-wb.5`。
 - 打包产物截图对照（blue 主题 49 张，`compare-wb5-vs-pass5.json`）：43 张逐字节一致，5 张像素零差异（Claude Code 的 5 张，PNG 字节编码差异），1 张不同——`shared/01-home`，差异只有 footer 版本号 `v1.4.9-wb.4` → `v1.4.9-wb.5`（108 / 4470080 像素，bbox 11×15）。采集 0 step errors、0 stale-frame。资产在本机 `test-results/ui-baseline/wb5-blue/`（不入库）。
-- 真实 Key 实测（验收会话已完成，`test-results/provider-seed/acceptance-report.md`）：Antigravity（“MindCraft 反代”）与 WorkBuddy（“GLM CodingPlan”）两家各完成真实回复、`@文件`、获取模型列表与测试连接，均走配置的端点（AGY `POST {端点}/v1beta/models/<型号>:streamGenerateContent`，WB `POST {端点}/chat/completions`），返回 200。
+- 真实 Key 实测（验收会话已完成，`test-results/provider-seed/acceptance-report.md`）：Antigravity（“MindCraft API”）与 WorkBuddy（“GLM CodingPlan”）两家各完成真实回复、`@文件`、获取模型列表与测试连接，均走配置的端点（AGY `POST {端点}/v1beta/models/<型号>:streamGenerateContent`，WB `POST {端点}/chat/completions`），返回 200。
 - 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收。
 - 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
 
@@ -650,7 +662,7 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 
 1. 先补文档再写代码：在本文件增加部件归属表和阶段 4 的逐家清单；之后的实施记录不再往本文件追加日志，改为引用提交号。
 2. 增加一条守卫测试：四家目录下出现与公共件同名的组件即失败。
-3. 补完阶段 1：以 Claude Code 的现有实现为底本，把 Composer 辅助（`/`、`@`）和渠道列表 / 表单提取进 `agentCommon`，公共件的独立测试覆盖 Claude Code / Codex 的全部状态；此时不切换任何一家。
+3. 补完阶段 1：以 Claude Code 的现有实现为底本，把 Composer 辅助（`/`、`@`）和渠道列表 / 表单提取进 `agentCommon`，公共件的独立测试覆盖 Claude Code / Codex 的全部状态；此时不切换任何一家。实施清单见附录 L。
 4. 收口阶段 2：Antigravity 在应用内完成一次真实回复（WorkBuddy 当天已通过），然后打 `1.4.9-wb.5` 交用户做视觉验收，作为对 wb.4 反馈的验收版。
 5. 阶段 4 逐家做：先 Codex（体量小，已用公共历史侧栏），后 Claude Code；每家保留旧实现作为回退边界，真实回归通过后再删。
 6. 开发方式：不使用子代理，按任务开独立会话；真实 Key 的实测只在收尾会话里做。
@@ -821,7 +833,7 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 
 ## 附录 I：WorkBuddy 协议与端点事实（2026-12-18）
 
-本附录记录 2026-12-18 两项查证的结论：WorkBuddy（CodeBuddy CLI）支持哪些请求格式、`--effort` 的去向、经 MindCraft 反代的结果，以及四家 API 地址预设的核对。只写结论、证据位置和出处。查证对象是本机 npm 全局的 `@tencent-ai/codebuddy-code` 2.185.0；下文的“行 : 列”都指它的 `dist/codebuddy-headless.js`，应用侧的行号按提交 `cd83526`。端到端结果来自隔离 HOME 下的真实 Key 实测。脚本和脱敏输出在 `test-results/wb-protocol/report.md`、`test-results/api-presets/report.md` 及其同目录（git 忽略目录，不含 Key）；括号里的用例编号指那里的用例。
+本附录记录 2026-12-18 两项查证的结论：WorkBuddy（CodeBuddy CLI）支持哪些请求格式、`--effort` 的去向、经 MindCraft 模型服务的结果，以及四家 API 地址预设的核对。只写结论、证据位置和出处。查证对象是本机 npm 全局的 `@tencent-ai/codebuddy-code` 2.185.0；下文的“行 : 列”都指它的 `dist/codebuddy-headless.js`，应用侧的行号按提交 `cd83526`。端到端结果来自隔离 HOME 下的真实 Key 实测。脚本和脱敏输出在 `test-results/wb-protocol/report.md`、`test-results/api-presets/report.md` 及其同目录（git 忽略目录，不含 Key）；括号里的用例编号指那里的用例。
 
 ### I.1 三种格式的结论
 
@@ -871,7 +883,7 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 
 **在应用里实测（2026-12-19，经本机转发层到智谱，记录在 `test-results/wb-responses/out/live-blue-mxt8aho8.json`，不入库）。** Responses 预设“智谱 GLM”（`https://open.bigmodel.cn/api/v1`）：“获取模型列表”请求 `GET https://open.bigmodel.cn/api/v1/models`，返回 `{ models: [{ slug, display_name, … }] }`（glm-5.4、glm-5.3、glm-5.3-flash、glm-5-turbo），不是 OpenAI 的 `{ data: [{ id }] }`，应用此前认不出，`bc5a091` 补上。GLM CodingPlan 的 Key 在 `https://open.bigmodel.cn/api/v1/responses` 上可用：三次 `POST` 都是 HTTP 200、回复 “OK”，请求体 `reasoning.effort` 随输入框的档位变化——渠道里没存档位时是 `medium`，选 low、high 时分别是 `low`、`high`。同一个 Key 填进 Chat 预设“GLM CodingPlan”（`POST /api/coding/paas/v4/chat/completions`）同样是 200、回复 “OK”，输入框的推理强度控件禁用并说明“当前渠道的推理强度由模型服务端决定”。
 
-### I.3 MindCraft 反代（`https://api.mindcraft.com.cn/antigravity`）
+### I.3 MindCraft 模型服务（`https://api.mindcraft.com.cn/antigravity`）
 
 不经 CLI 直接探测（2026-12-18）：
 
@@ -962,11 +974,11 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 
 | 等级 | 条数 | 含义 | 条目 |
 | --- | --- | --- | --- |
-| live | 5 | 2026-12-18 用真实 Key 请求模型列表通过 | Claude Code 的智谱 GLM；Codex 的智谱 GLM；Antigravity 的 MindCraft 反代；WorkBuddy 的 GLM CodingPlan、智谱 GLM |
+| live | 5 | 2026-12-18 用真实 Key 请求模型列表通过 | Claude Code 的智谱 GLM；Codex 的智谱 GLM；Antigravity 的 MindCraft API；WorkBuddy 的 GLM CodingPlan、智谱 GLM |
 | reachable | 52 | 2026-12-18 不带 Key 请求，拿到 401 / 403，不是域名解析或连接失败 | 其余条目 |
 | docs | 3 | 只有官方文档，本机网络连不上 | Codex 的 OpenAI；Antigravity 的 Gemini 官方；WorkBuddy 的 OpenAI |
 
-**Antigravity 的 Coding Plan。** 逐家查了官方文档，没有一家提供 Gemini 原生（`/v1beta/…:generateContent`）端点，Antigravity 维持 2 条（Gemini 官方，docs；MindCraft 反代，live）。
+**Antigravity 的 Coding Plan。** 逐家查了官方文档，没有一家提供 Gemini 原生（`/v1beta/…:generateContent`）端点，Antigravity 维持 2 条（Gemini 官方，docs；MindCraft API，live）。
 
 | 厂家 | 查的页面 | 结果 |
 | --- | --- | --- |
@@ -983,7 +995,7 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 
 ## 附录 J：Antigravity 型号事实与默认值（CLI 1.5.31，2026-12-18 查证）
 
-本附录记录 Antigravity CLI 1.5.31 在 API Key 模式下会话型号与档位的事实、在 MindCraft 反代上的可用性、官方文档核对，以及应用据此做的决定和实现。只写结论、证据位置和提交号，不写过程。查证对象是本机 `%LOCALAPPDATA%\agy\bin\agy.exe`（1.5.31）；实测经 MindCraft 反代 `https://api.mindcraft.com.cn/antigravity`、真实反代 Key（只在内存里，产出里 0 命中）；官方端点没有带 Key 实测。完整报告、脚本和脱敏输出在 `test-results/agy-models/report.md` 及其同目录（git 忽略目录，不入库）；下表“证据”一栏的“§”指那份报告的小节。A.2 里“25 个模型”是 `models.availableModels` 的“基名-档位”条目数，可选的型号基名是 8 个（J.1）。
+本附录记录 Antigravity CLI 1.5.31 在 API Key 模式下会话型号与档位的事实、在 MindCraft 模型服务上的可用性、官方文档核对，以及应用据此做的决定和实现。只写结论、证据位置和提交号，不写过程。查证对象是本机 `%LOCALAPPDATA%\agy\bin\agy.exe`（1.5.31）；实测经 MindCraft 模型服务 `https://api.mindcraft.com.cn/antigravity`、这个服务的 Key（只在内存里，产出里 0 命中）；官方端点没有带 Key 实测。完整报告、脚本和脱敏输出在 `test-results/agy-models/report.md` 及其同目录（git 忽略目录，不入库）；下表“证据”一栏的“§”指那份报告的小节。A.2 里“25 个模型”是 `models.availableModels` 的“基名-档位”条目数，可选的型号基名是 8 个（J.1）。J.1–J.8 是 1.5.31 与 2026-12-18 的查证；2026-12-19 对 CLI 1.6.1 与 Gemini Helium 的补记在 J.9。
 
 ### J.1 会话型号与默认值
 
@@ -992,7 +1004,7 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 | 会话可选的型号有 8 个，按顺序是 `gemini-4-neon`、`gemini-4-carbon`、`gemini-4-hydrogen`、`gemini-4-argon`、`gemini-3.8-flash`、`gemini-3.7-flash`、`gemini-3.6-flash`、`gemini-3.1-pro`，即 `session/new` 返回的 `configOptions[model].options`；同一份返回里的 `models.availableModels` 是 25 个“基名-档位” | §1.1 |
 | 这 8 个来自 CLI 内置目录（程序里的 `jetski/models/geminimodels.Catalog`，开放给 `gemini-api-key` 鉴权的那几族），与端点清单无关：建会话期间发出的端点请求是 0 个，拦住外网和放开外网两种情况下清单逐字节相同 | §1.1、§1.2 |
 | CLI 自己的默认是 `gemini-3.1-pro`、档位 `low`（`models.currentModelId = gemini-3.1-pro-low`） | §1.1 |
-| 目录随 CLI 版本变：官方 2026-12-18 发布的 `gemini-helium` 不在 1.5.31 里。应用以会话返回的清单为准；`configOptions[model].currentValue` 随选择变，`models.currentModelId` 不随选择更新 | §1.2、§2.3.2 |
+| 目录随 CLI 版本变：官方 2026-12-18 发布的 `gemini-helium` 不在 1.5.31 里，最新的 1.6.1 里也没有（J.9）。应用以会话返回的清单为准；`configOptions[model].currentValue` 随选择变，`models.currentModelId` 不随选择更新 | §1.2、§2.3.2 |
 | 应用能下发的只有基名：`session/set_config_option {configId:"model", value:<基名>}`。带档位后缀的 id（`gemini-4-carbon-high`）CLI 认、但不在 `options` 里，应用判为无效选择（`AGY_INVALID_SELECTION`）；端点清单里独有的名字（`gemini-3.1-pro-preview`）CLI 回 `-32602 Unknown model ID` | §2.2、§4.1 |
 | `agy acp` 不接受 `--model`、`--effort`、`--settings`：进程直接退出（`flags provided but not defined`）。HOME 里 `settings.json` 的 `model` 键改不了 ACP 会话的默认型号；没有能选型号的环境变量；`customModelsConfig` 里的自定义型号不进 ACP 会话的选项 | §2.3.2–§2.3.4、§4.3 |
 | headless（`agy -p`）认 `--model <基名>` 和 `--effort`；应用走的是 `agy acp`，这条路用不上 | §2.3.1 |
@@ -1008,7 +1020,7 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 | 官方文档的档位表与 CLI 会话逐项一致（3.1-pro 除外：官方是 low / medium / high）。官方默认档位：carbon、3.8-flash 是 medium，neon、hydrogen 是 high | §7.2 |
 | 三个 Gemini 4 型号的全部 11 个“型号 × 档位”组合各真实回复一次：全部 HTTP 200、回复 “OK”，耗时 3.4–12.1 秒 | §2.1 |
 
-### J.3 MindCraft 反代上的可用性
+### J.3 MindCraft 模型服务上的可用性
 
 | 事实 | 证据 |
 | --- | --- |
@@ -1028,8 +1040,8 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 | `gemini-4-argon` 已于 2026-12-15 弃用：旧项目的请求自动改路由到 `gemini-4-carbon`，新项目不能调用 | §7.2 |
 | `gemini-3.1-pro-preview`（2026-02-19 发布）列在现行的 Preview models 表里，没有下线、没有弃用，也没有改路由的说明；官方没有不带 `-preview` 的 `gemini-3.1-pro` | §7.2 |
 | `gemini-3.7-flash` 的官方端点不关停，请求自动改路由到 `gemini-3.8-flash`；`gemini-3.6-flash` 现行，没有下线日期 | §7.2 |
-| `gemini-helium` 于 2026-12-18 发布，没有下线日期；CLI 1.5.31 的目录里没有它 | §1.2、§7.2 |
-| 官方端点没有带 Key 实测：本机没有 Google 官方 Key，系统代理没有运行，不带 Key 的探测也没拿到状态码。按文档推算，官方渠道上 `gemini-3.1-pro` 拿到的应是真正的 3.1 Pro，与反代上拿到 Flash 档不同；这一点待带 Key 实测确认 | §7.1、§4.4 |
+| `gemini-helium` 于 2026-12-18 发布，没有下线日期；CLI 1.5.31 的目录里没有它，1.6.1 里也没有（J.9） | §1.2、§7.2；J.9 |
+| 官方端点没有带 Key 实测：系统代理没有运行，不带 Key 的探测也没拿到状态码（2026-12-19 仍不通，J.9）。按文档推算，官方渠道上 `gemini-3.1-pro` 拿到的应是真正的 3.1 Pro，与模型服务上拿到 Flash 档不同；这一点待带 Key 实测确认 | §7.1、§4.4；J.9 |
 
 出处是 `ai.google.dev/gemini-api/docs` 的 models、deprecations、thinking 三页，摘录在 `test-results/agy-models/out/official-docs.md`。
 
@@ -1046,7 +1058,7 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 | --- | --- |
 | 渠道表单可勾选的型号优先列 CLI 会话实际提供的清单，端点清单排在后面并标明来源 | `135db76`（2026-12-18，`agentCommon/utils/channelFormModel.mjs` 的分组，`sessionModels` prop） |
 | 渠道和会话都没存档位时，换完型号显式下发 `high`（5 个可用型号都提供）；用户自己选过的档位优先；只对 API Key 渠道生效，账号模式的目录由 CLI 和账号决定 | `67cb680`（`antigravity/acpTransport.js` 的 `applySelections`） |
-| 会话型号清单按渠道端点过滤：MindCraft 反代不列 `gemini-4-argon`、`gemini-3.7-flash`、`gemini-3.6-flash`；Gemini 官方（含基址留空）只不列 `gemini-4-argon`；其他自定义端点不过滤。只隐藏清单，不改任何存着的值，已经在用这三个型号的旧渠道照旧下发 | `67cb680`（`antigravity/sessionModels.js`） |
+| 会话型号清单按渠道端点过滤：MindCraft 模型服务不列 `gemini-4-argon`、`gemini-3.7-flash`、`gemini-3.6-flash`；Gemini 官方（含基址留空）只不列 `gemini-4-argon`；其他自定义端点不过滤。只隐藏清单，不改任何存着的值，已经在用这三个型号的旧渠道照旧下发 | `67cb680`（`antigravity/sessionModels.js`） |
 | 新渠道的默认型号是 `gemini-4-carbon`，其他型号 `gemini-4-neon`、`gemini-4-hydrogen`、`gemini-3.8-flash`；`gemini-3.1-pro` 保留为兼容项，不再当默认、默认不勾选。拿不到会话能力时的建议值（`fallbackModelOptions`、`fallbackEffortOptions`）同步改为这五个型号和 low / medium / high；不改存储格式，已有渠道存着的型号与档位不动 | `bb78f28`（`antigravity/panelProfile.mjs`；`ProviderChannelsSettings` 的 `channelDefaults`） |
 | 渠道表单里端点返回的型号只读：只列名字、不可勾选，说明为“仅供核对，CLI 不认这些名字，不能在这里选”；会话清单拿不到时同样只读；端点独有的名字不进默认模型的候选。“获取模型列表”与“测试连接”照旧 | `a782132`（`agentCommon/components/ProviderChannelForm.vue` 的 `endpointModelsReadOnly`） |
 
@@ -1057,7 +1069,7 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 | 事实 | 证据 |
 | --- | --- |
 | 新渠道表单的初始值：默认型号 `gemini-4-carbon`，其他型号 `gemini-4-neon`、`gemini-4-hydrogen`、`gemini-3.8-flash`；候选清单另有 `gemini-3.1-pro` | 状态 1 |
-| 预设“MindCraft 反代”上“获取模型列表”和“测试连接”都是“连接成功：46 个模型”；端点返回的那一组只读、没有复选框，CLI 会话认的那一组 5 个可勾选 | 状态 2、4 |
+| 预设“MindCraft API”上“获取模型列表”和“测试连接”都是“连接成功：46 个模型”；端点返回的那一组只读、没有复选框，CLI 会话认的那一组 5 个可勾选 | 状态 2、4 |
 | 新会话第一轮对话之前，输入框的模型有 4 项（carbon、neon、hydrogen、3.8-flash），推理强度是“请选择”、禁用；第一轮之后模型 5 项（多 `gemini-3.1-pro`），推理强度是 High | 状态 5 |
 | 预设的真实地址上，`gemini-4-carbon` 收到真实回复 “OK” | 状态 5 |
 | 本机转发层渠道（自定义端点，上游仍是反代）：carbon、neon、hydrogen、3.8-flash 各一轮只换型号，请求 `POST /antigravity/v1beta/models/<基名>:streamGenerateContent?alt=sse` 都是 200，`thinkingLevel` 是 `HIGH`，`maxOutputTokens` 65536，回复都是 “OK”；响应 `modelVersion` 依次是 `gemini-4-carbon`、`gemini-4-neon`、`gemini-4-hydrogen`、`gemini-3.8-flash-tiered`；`thoughtParts` 都是 0，思考 token 依次 24、13、24、30 | 状态 7、9、10、12 |
@@ -1072,9 +1084,73 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 - `gemini-3.1-pro-preview` 在反代上指向 Flash 档（`gemini-3.8-flash-tiered`），这个别名要不要改需要产品层面决定。
 - 以上两条都还没有做，记在附录 B。
 
+### J.9 补记：Gemini Helium 与 CLI 1.6.1（2026-12-19）
+
+来源是 `test-results/agy-helium/report.md` 及其同目录的脚本与输出（git 忽略目录，不入库；下表“证据”一栏的“§”指那份报告的小节）。对象有三样：官方文档的六个页面（不缓存重取）；CLI 1.6.1（官方清单 `…/manifests/windows_amd64.json` 的最新版本，325,098,784 字节，下载后 sha512 与清单一致，只在隔离 HOME 下运行——HOME、APPDATA、LOCALAPPDATA、TEMP 都指到沙箱，鉴权用占位串，端点指向本机黑洞代理；本机的 1.5.31 没有动）；MindCraft 模型服务 `https://api.mindcraft.com.cn/antigravity`（真实 Key 只在内存里）。
+
+**官方事实（§2）。**
+
+| 事实 | 出处 |
+| --- | --- |
+| 型号 ID 是 `gemini-helium`，稳定版别名相同；显示名 “Gemini Helium”，不带“4” | 型号页 `ai.google.dev/gemini-api/docs/models/gemini-helium` |
+| 2026-12-18 发布，没有公布下线日期 | deprecations 页 “Gemini 4 models” 表；model card |
+| 档位 `minimal`、`low`、`medium`、`high`（默认）、`xhigh`；`minimal` 只有 Helium 和 3.5 Flash-Lite 支持 | 型号页、choosing-a-model 页、whats-new 页 |
+| 列入 Gemini 4 一族：models 页的 “Gemini 4” 区块是 carbon、neon、helium，“All Gemini 4 models” 表里 Helium 排在 Neon 之后、Hydrogen 之前。官方说它 “adapted from Gemini 4 Hydrogen”、“succeeds Gemini Hydrogen”，从 Gemini 4 其他型号迁移只需改型号 ID | models 页、choosing-a-model 页、model card、whats-new 页 |
+| 免费层和付费层都可用；付费 $1.50 / $7.50 每 1M token（输入 / 输出）；1M 窗口（1,048,576），每次请求默认输出上限 65,536 | 型号页、choosing-a-model 页、whats-new 页 |
+| 两处要留意：输出上限 model card 写 128K、其余三页写 64K，以 API 文档为准；choosing-a-model 页的 “the Antigravity agent runs on `gemini-4-hydrogen` by default” 说的是 API 里的托管 agent，不是 CLI | §2 |
+
+取官方页面要关缓存：读取工具会返回旧快照，deprecations 页的 `.md` 变体即使不缓存也是旧版（§2）。
+
+**CLI 1.6.1，API Key 模式（§3）。**
+
+| 事实 | 证据 |
+| --- | --- |
+| `session/new` 的 `configOptions[model].options` 还是 J.1 那 8 个，顺序不变，没有 `gemini-helium`；默认型号 `gemini-3.1-pro`、档位 `low`；`models.availableModels` 25 个，没有 helium。1.5.31 的目录同样没有它（J.1）；两份二进制里 `gemini-helium`、`gemini-4-helium` 的字符串都是 0 命中（旁证） | §3 |
+| 点名 `gemini-helium`、`gemini-helium-high`、`gemini-4-helium`（`session/set_config_option`、`session/set_model`）一律回 `-32602 Unknown model ID` | §3 |
+| `initialize` 的 `authMethods` 是 `oauth-personal`、`gemini-api-key`、`agent-platform`；`session/new` 的 `configOptions` 是 `model`、`thought_level`、`mode` 三个 | §3 |
+| `agy acp --help` 26 个选项，比 1.5.31 多了 `--agent`、`--app-data-dir`、`--cloud_code_endpoint`、`--disable-telemetry`、`--worker` 等 | §3 |
+| `agy changelog` 1919 行、117 个版本标题，最新条目是 1.6.0；提到 helium 的行 0；1.5.32、1.6.0 两条里没有 API Key 模式型号目录的新增 | §3 |
+| 账号登录（OAuth）模式的会话目录没有测（不能触发登录）。“没有已发布版本提供”只对 API Key 模式成立 | §3 |
+
+**模型服务（§5）。**
+
+| 事实 | 证据 |
+| --- | --- |
+| `GET /v1beta/models` 是 200（1657 毫秒），46 个型号，一页取完；名字里带 helium 的 7 个：`gemini-helium`、`-low`、`-medium`、`-high`、`-xhigh`、`-tiered-high`、`-tiered-xhigh` | §5 |
+| `gemini-helium` 及 `-low`、`-medium`、`-high`、`-xhigh` 的最小生成都是 200（1.8–7.2 秒），响应的 `modelVersion` 是 `gemini-4-helium`；`-tiered-high` 也是 200，`modelVersion` 是 `gemini-helium-tiered-high`；`-tiered-xhigh` 没有测 | §5 |
+
+模型服务这一侧已经就绪，卡点只在 CLI 的内置目录。
+
+**决定：默认清单不加 Helium（§4）。** `52b32a8` 只改了地址预设的显示名（Antigravity 的预设改叫 “MindCraft API”，`id` `mindcraft-antigravity` 与地址不变），`antigravity/panelProfile.mjs` 的默认型号清单没有动。理由：加了就是“选得上、用不了”，CLI 不认这个名字。到时怎么加——先确认所用 CLI 版本的会话目录里出现了 `gemini-helium`（`antigravity/sessionModels.js` 的会话能力探测会给出来），然后：
+
+- `channel.defaults.models` 里把 `gemini-helium` 加在 `gemini-4-carbon` 之后，`fallbackModelOptions` 同步加 `{ id: 'gemini-helium', name: 'Gemini Helium' }`；
+- 同时加 CLI 版本门槛（`antigravity/cliCapabilities.js` 已能取到 CLI 版本）：`fallbackModelOptions` 是拿不到会话能力时的建议清单，旧版 CLI 上也会显示，不加门槛又回到“选得上、用不了”；
+- 改 `tests/cli-agent-composer-fallback.test.mjs`、`tests/provider-channel-settings-ui.test.mjs` 的清单断言；
+- Helium 多一个 `minimal` 档，`fallbackEffortOptions`（现在 low / medium / high）要不要跟着加，到时定。
+
+现在不动也不影响使用：渠道编辑弹窗与输入框下拉以 CLI 会话实际返回的目录为准，CLI 开放后会自动多出这一项。
+
+**Gemini 官方端点：2026-12-19 仍不通（§6）。** 系统代理 127.0.0.1:7897 没有在监听（注册表 `ProxyEnable=0`），直连 `GET /v1beta/models` 20 秒超时；没有带 Key 发任何请求。Key 的读取已就绪：`test-results/provider-seed/lib.cjs` 的 `loadGeminiOfficialKey()` 只读 `mindcraft-api/env/config.py` 里 `MODEL_API_KEY` 字典 “Gemini” 项的一个值，不打印、不落盘。代理开了以后重跑 `node test-results/agy-helium/02-official-endpoint.cjs`（先不带 Key 探直连和代理，通了才带 Key 发请求）。应用内 Gemini 官方渠道的整段验证因此没有做，仍待验证（J.4）。
+
+**应用内验证（模型服务这一路，§9）。** 真实应用、真实 Key（只在内存里）、蓝色主题；沙箱 userData 与隔离 HOME 用完已删，产出里 Key 命中 0。脚本 `30-app-verify.cjs`，九张截图在 `test-results/agy-helium/shots/`。
+
+| 步骤 | 看到的 | 截图 |
+| --- | --- | --- |
+| 设置页 Antigravity 标签 | 初始状态，没有任何渠道 | `01-settings-antigravity.png` |
+| 新建渠道 | 使用方式是 API Key；默认型号 `gemini-4-carbon`，“其他模型”预勾 `gemini-4-neon`、`gemini-4-hydrogen`、`gemini-3.8-flash` | `02-add-dialog-defaults.png` |
+| 地址预设菜单 | 两项：`MindCraft API`（`https://api.mindcraft.com.cn/antigravity`）、`Gemini 官方`（`https://generativelanguage.googleapis.com`）；选中后地址自动填入 | `03-preset-menu.png` |
+| 获取模型列表 | “连接成功：46 个模型（1506 毫秒）”；端点返回的一组只读，含 7 个 helium 名字 | `04-fetch-models.png` |
+| 测试连接 | “连接成功：46 个模型（1035 毫秒）” | `05-test-connection.png` |
+| 保存 | 渠道行是 “MindCraft API 验证”，地址 `https://api.mindcraft.com.cn/antigravity`，标记“使用中” | `06-settings-saved.png` |
+| 再打开编辑弹窗 | 会话清单 5 个：`gemini-4-neon`、`gemini-4-carbon`、`gemini-4-hydrogen`、`gemini-3.8-flash`、`gemini-3.1-pro`（argon、3.7、3.6 已隐藏，没有 helium） | `07-edit-session-models.png` |
+| 输入框下拉 | 模型：carbon、neon、hydrogen、3.8-flash，值 `gemini-4-carbon`；思考强度在会话起来前是禁用的 | `08-composer-ready.png` |
+| 真实回合 | 发“只回复 OK”，35 秒，回复 `OK`；此时思考强度下拉是 High；状态栏 `gemini-4-carbon in 11.7k / out 26` | `09-chat-reply.png` |
+
+每一步的界面文字里都没有“反代”。`52b32a8` 上的门禁（§10）：`npm test` 第一段 1503 项（1502 通过、1 跳过）、第二段 517 / 517，契约集 1596 / 1596，构建通过；构建产物里含“反代”的文件 0 个。没有做的两段：Gemini 官方端点那一路（端点不通），Helium 经 CLI 发一轮（CLI 不支持）。
+
 ## 附录 K：阶段 3 实施清单（2026-12-19）
 
-本附录把 §4 的阶段 3（Metrics 表示层接入公共契约）拆成先有、后做的条目，做法同附录 H 之于阶段 4。依据是 §3、§4、§6、`docs/token-metrics-contract.md`、E.3 和对提交 `29e38c5` 的代码阅读，行号都按这个提交。K.1、K.2 是读代码得出的事实；K.3 起是计划，K.5 的事定下来之前不开始。做没做到以提交号和真实回归结果为证，不往本方案追加过程日志（G.3 第 3 条）。本附录不授权改任何一家的翻译公式。
+本附录把 §4 的阶段 3（Metrics 表示层接入公共契约）拆成先有、后做的条目，做法同附录 H 之于阶段 4。依据是 §3、§4、§6、`docs/token-metrics-contract.md`、E.3 和对提交 `29e38c5` 的代码阅读，行号都按这个提交。K.1、K.2 是读代码得出的事实；K.3 起是计划；K.5 列的事已在 K.7 逐条代定（2026-12-19 主会话代定，用户可改）。做没做到以提交号和真实回归结果为证，不往本方案追加过程日志（G.3 第 3 条）。本附录不授权改任何一家的翻译公式。
 
 ### K.1 现状
 
@@ -1137,7 +1213,7 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 | WorkBuddy | 样本目录 23 个文件（含 README 等非样本文件）进内容锁，其中 15 份 `.jsonl` 录制回放进快照 | `createCodebuddyStreamTransformer` 对每份录制的样本序列 | 首页口径没有 golden（`tests/home-metrics.test.cjs` 里有 4 个内联断言） |
 | Antigravity | 样本目录 8 个文件（含 README）进内容锁，4 份进快照：`multiturn`、`tools-permissions`、`modes-models`、`load-list`（回放的样本数固定为 0） | `createAcpSessionTransformer` 的样本序列 | `transcript-full.jsonl` 没进 Metrics 快照；首页口径只在 `tests/orchestrator-antigravity.test.cjs` 里有一条断言 |
 
-四家都没覆盖的：`turnStore.js` 有自己的用例（`tokenMetrics/turnStore.test.cjs`，22 项，在契约集里），但“同一串样本经 TurnStore 得到的快照”没有 golden；从主进程载荷到渲染端 `tab.metrics`、状态栏对象、`_turnTokens` 的整条链路没有任何 golden；Home 的四家汇总只有一个锚点（两条合成会话之和 2172 / 274 / 3524 对首页 2.2K / 274 / 3.5K，`metrics-baseline.test.cjs:318-333`）。E.3 列的 5 个门禁外的测试仍在门禁外：`persisted-metrics`、`turn-tokens-attachment`、`statusbar-dirty-panel-state`、`claude-runtime-state`、`codex-runtime-state`。
+四家都没覆盖的：`turnStore.js` 有自己的用例（`tokenMetrics/turnStore.test.cjs`，22 项，在契约集里），但“同一串样本经 TurnStore 得到的快照”没有 golden；从主进程载荷到渲染端 `tab.metrics`、状态栏对象、`_turnTokens` 的整条链路没有任何 golden；Home 的四家汇总只有一个锚点（两条合成会话之和 2172 / 274 / 3524 对首页 2.2K / 274 / 3.5K，`metrics-baseline.test.cjs:318-333`）。E.3 列的 5 个门禁外的测试在 `29e38c5` 时仍在门禁外：`persisted-metrics`、`turn-tokens-attachment`、`statusbar-dirty-panel-state`、`claude-runtime-state`、`codex-runtime-state`；`d0355f0` 已把它们登记进 `test:segment1`（K.7 第 8 条）。
 
 ### K.2 等价关系
 
@@ -1203,7 +1279,7 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 | --- | --- | --- |
 | 新增 `agentCommon/utils/metricsSnapshot.mjs`（名称实施时可定）：把一份载荷投影成“并进 `tab.metrics` 的增量”的纯函数，进快照的字段在一处声明；按这份字段清单生成等效判定。公共版的 15 个键做底，各家的附加键由各家声明 | `tests/baseline/metrics/payloads/<provider>.jsonl`：每家一段按时间排序的真实 `AGENT_METRICS` 载荷，进内容锁。Claude、Codex 用界面基线工具已有的 `instrumentMetricsPushes` 录（`capture-ui-baseline.cjs:1041-1058`），WorkBuddy、Antigravity 的两个通道补上同样的监听 | 投影函数是新增文件；接线每家一个提交 |
 | 三个面板的 `onMetricsUpdate` 与查询结果合并处改调它：`claudeCode/index.vue:695-718`、856–891 行；`codeX/index.vue:3111-3140`、3022–3080 行；`CliAgentPanelShell.vue:2208-2229` | `tests/baseline/metrics/expected/status-bar/<provider>.json`：逐份载荷并进 `tab.metrics` 之后 `buildStatusBarMetricsView` 的输出，由改动前的代码生成 | 回退只还原那一家的接线提交；公共件、翻译层、TurnStore、另一家都不动 |
-| `claudeCode/utils/claudeMetricsMerge.mjs` 改成“公共键加本家键” | `tests/agent-metrics-controller.test.mjs`（现有 6 项）加四家表驱动的“载荷序列到状态栏对象”；`tests/claude-metrics-merge.test.mjs`、`tests/codex-metrics-merge.test.mjs` 加“公共键是本家键的子集”和“附加键变了会触发替换” | 同上 |
+| `claudeCode/utils/claudeMetricsMerge.mjs` 改成“公共键加本家键”（K.7 第 6 条：在这一步收进） | `tests/agent-metrics-controller.test.mjs`（现有 6 项）加四家表驱动的“载荷序列到状态栏对象”；`tests/claude-metrics-merge.test.mjs`、`tests/codex-metrics-merge.test.mjs` 加“公共键是本家键的子集”和“附加键变了会触发替换” | 同上 |
 
 四家各自要加的 adapter（只声明进快照的附加键，其余照旧）：
 
@@ -1212,15 +1288,15 @@ Responses 的四种给法都通过：用户级 `models.json`（R1）、项目级
 | Claude Code | 4 个额度字段 | 查询期间丢弃推送（`_refreshingMetrics`）；`model-display="claude-short"`；后台任务数 |
 | Codex | 无（`codexMetricsMerge.mjs` 继续重导出公共版） | 查询结果先挂页脚再并状态栏；`sameThinkingCycle` 不同就不写 |
 | WorkBuddy | `source`、`scope`、`_runId` | 载荷没有 `thinking`、上下文、时长：缺的字段保持原值，不写成 0 |
-| Antigravity | `source`、`scope`、`_runId` 和 K.2.1 最后一行的字段 | `contextUsed / contextSize` 映不映射成 `contextUsage / contextWindow` 由 K.5 第 3 条定，定了才写进 adapter |
+| Antigravity | `source`、`scope`、`_runId` 和 K.2.1 最后一行的字段 | `contextUsed / contextSize` 映射成 `contextUsage / contextWindow`，写在 adapter 里（K.7 第 3 条）；状态栏会多出上下文环，是预期的可见变化 |
 
 Claude、Codex 另加一条 TurnStore 的 golden：同一串样本经 `applySample` 后的 `getCurrentSnapshot`，与同一串样本推出的载荷逐字段对应。载荷就是快照去掉 `provider`、`chatKey`、`providerSessionId`、`turnId`、`contextSource`、`contextAuthority`、`contextSampleAt`、`sources`、`updatedAt`、`finalizedAt`，`phase` 换名 `thinking`。
 
 真实验证：
 
 - 实时一轮：每家用真实 CLI 或渠道发一轮会产生多次 live 样本的请求。运行中至少看到一次 live 值；结束后记下状态栏的 `in / out / cache`、上下文百分比、时长，与主进程同一轮的 `turn-sample-summary` 日志对照（`tokenMetrics/diagnostics.js`；打开方式见 `token-metrics-contract.md` 第 5 节）。
-- 历史恢复：重开应用，打开这一轮的会话。Claude、Codex 的状态栏应显示该会话最后一个用户回合的值；界面基线工具已有 `history-statusbar-metrics-first-open` 观察项和 `history-session` 截图（`capture-ui-baseline.cjs:1020-1141`）。Antigravity、WorkBuddy 的现状是空（K.5 第 5 条）。
-- 截图对照：阶段 0 的界面基线里带状态栏的截图逐字节不变。
+- 历史恢复：重开应用，打开这一轮的会话。Claude、Codex 的状态栏应显示该会话最后一个用户回合的值；界面基线工具已有 `history-statusbar-metrics-first-open` 观察项和 `history-session` 截图（`capture-ui-baseline.cjs:1020-1141`）。Antigravity、WorkBuddy 的现状是空，以空为基线（K.7 第 5 条）。
+- 截图对照：阶段 0 的界面基线里带状态栏的截图逐字节不变；唯一的例外是 Antigravity 多出上下文环（K.7 第 3 条），相关截图重采并在提交说明里写明。
 
 **K.3.2 第二步：TokenMetaRow。**
 
@@ -1229,7 +1305,7 @@ Claude、Codex 另加一条 TurnStore 的 golden：同一串样本经 `applySamp
 | 改哪些文件 | 新增的 golden 与等价测试 | 回退边界 |
 | --- | --- | --- |
 | 在 K.3.1 的新文件里加一个纯函数：按各家声明的终值来源，从载荷里取六个字段（`normalizeTurnTokens` 已做规范化，这里只补来源判定） | `tests/baseline/metrics/expected/turn-tokens/<provider>.json`：每家“终值样本到 `_turnTokens`”。Claude、Codex 直接取 E.3 快照里已有的 `finalResult`、`final`；WorkBuddy、Antigravity 从各自快照的样本序列里取终值那一条 | 页脚的接线与状态栏的接线是两个提交，页脚回退不影响状态栏 |
-| 四个挂载处改调它：`CliAgentPanelShell.vue:2182-2222`、`codeX/index.vue:2936-2949`、`codeX/composables/useCodexAgentStream.js:62`、`claudeCode/composables/useClaudeAgentStream.js:350` | `tests/turn-tokens-attachment.test.mjs`（现有 3 项）加四家的来源判定。它在门禁外，纳入门禁见 K.5 第 8 条 | 同上 |
+| 四个挂载处改调它：`CliAgentPanelShell.vue:2182-2222`、`codeX/index.vue:2936-2949`、`codeX/composables/useCodexAgentStream.js:62`、`claudeCode/composables/useClaudeAgentStream.js:350` | `tests/turn-tokens-attachment.test.mjs`（现有 3 项）加四家的来源判定。它已由 `d0355f0` 纳入 `test:segment1`（K.7 第 8 条） | 同上 |
 
 四家的 adapter（声明终值来源）：
 
@@ -1237,8 +1313,8 @@ Claude、Codex 另加一条 TurnStore 的 golden：同一串样本经 `applySamp
 | --- | --- | --- |
 | Claude Code | `sdk-result` 定稿的快照（主进程已写进 `msg._turnTokens`）；恢复时用 `claude/historyReader.js` 的标注 | 不变 |
 | Codex | 查询结果里的回合用量；主进程扫描历史时挂的同样保留 | 不变 |
-| WorkBuddy | `scope === 'turn-final'` 的载荷 | 它来自 `result.usage`，E.3 记着是会话累计量（K.5 第 2 条） |
-| Antigravity | `source === 'prompt_result'` 的那一条 | `usage_update` 的那一条数值相同；golden 里写明取哪一条 |
+| WorkBuddy | `scope === 'turn-final'` 的载荷 | 它来自 `result.usage`，E.3 记着是会话累计量；口径另立提交修，修完再录 golden（K.7 第 2 条） |
+| Antigravity | 以 `source === 'prompt_result'` 的那一条为准，没有时才用 `usage_update` 的 | 两条数值相同；两条不一致时以 `prompt_result` 为准，规则写进 golden、测试与 adapter（K.7 第 4 条） |
 
 真实验证：实时一轮结束后，该轮最后一条助手消息下方的页脚与同一时刻状态栏的 `in / out / cache` 逐项相等（四家）；重开应用后 Claude、Codex 的历史消息页脚仍在且数值不变，Antigravity、WorkBuddy 现状没有页脚。
 
@@ -1272,11 +1348,13 @@ Claude、Codex 另加一条 TurnStore 的 golden：同一串样本经 `applySamp
 | --- | --- | --- |
 | 1 | 四家 golden fixtures | `tests/metrics-baseline.test.cjs` 的 7 项通过；`expected/*.json` 与 `fixtures-lock.json` 在阶段 3 的提交里没有未说明的变化，有变化的在提交说明里写明原因；K.3 新增的载荷、状态栏、页脚、Home 四类 golden 四家齐全，全部在 `npm test` 或契约集里 |
 | 2 | 实时一轮 | 四家各至少一轮真实回复：状态栏的 live 值与终值、页脚，与主进程同一轮的诊断日志一致。记下提交号与记录路径 |
-| 3 | 历史恢复 | 四家重开应用后打开该会话：Claude、Codex 的状态栏与页脚等于基线（界面基线的 `history-session` 截图与 `history-statusbar-metrics-*` 观察项）；Antigravity、WorkBuddy 按 K.5 第 5 条定的基线 |
+| 3 | 历史恢复 | 四家重开应用后打开该会话：Claude、Codex 的状态栏与页脚等于基线（界面基线的 `history-session` 截图与 `history-statusbar-metrics-*` 观察项）；Antigravity、WorkBuddy 以空为基线（K.7 第 5 条） |
 | 4 | Home 对账 | K.3.3 的静态、动态、重开三项各有记录；两条合成会话之和 2172 / 274 / 3524 对首页 2.2K / 274 / 3.5K 的锚点仍成立 |
-| 5 | 门禁 | `npm test`、`npm run test:contract`、`npm run build`、`npm run test:e2e` 全绿（§5）；E.3 列的 5 个门禁外测试在这一阶段单独跑过并记下结果 |
+| 5 | 门禁 | `npm test`、`npm run test:contract`、`npm run build`、`npm run test:e2e` 全绿（§5）；E.3 列的 5 个测试已由 `d0355f0` 登记进 `test:segment1`，随 `npm test` 一起跑 |
 
 ### K.5 做之前要用户知道或决定的事
+
+逐条的决定在 K.7（2026-12-19 主会话代定，用户可改）；下面保留问题与依据的原文。
 
 1. **“unknown 不得变成 0”和现有形状对不上。** 现在的数据里没有“未知”这个表示：缺字段在归一化（`tokenMetrics/normalizer.js:21-24`）、快照（`turnStore.js:234-250`）、状态栏默认值（`useAgentMetricsController.js:3-22`）里都变成 0；唯一的显式空值是 Claude 的 `usageApiSessionPct: null`；界面靠“0 不显示”表达未知。要定：阶段 3 只守住“0 不显示成数字、缺字段的样本不用 0 覆盖已知值”（不改形状；Codex 的终值样本已经这样处理，`turnStore.js:262-265`），还是引入显式的未知值（四家的形状和落盘都要动）。
 2. **WorkBuddy 的终值是会话累计量。** `result.usage` 以 `turn-final` 推送，E.3 记着 `resume-stream` 样本的终态值恰好是阶段值的 2 倍，也就是回合结束后状态栏和页脚显示的是会话累计。这与 §4“session total 不得变成当前 turn”直接冲突。公式不在本阶段改，所以要定：当作基线固定下来（golden 里注明），还是另立修复（改 `streamTransform.js` 的终值口径，属于翻译层）。
@@ -1291,8 +1369,154 @@ Claude、Codex 另加一条 TurnStore 的 golden：同一串样本经 `applySamp
 
 ### K.6 明确不做的
 
-- 不重写主进程翻译公式：K.1.2 第二列的文件这一阶段不提交改动。要改公式的问题（K.5 第 2 条）另立条目进附录 B。
+- 不重写主进程翻译公式：K.1.2 第二列的文件这一阶段不提交改动。唯一的例外是 K.7 第 2 条的 WorkBuddy 终值口径：另立提交，只动 `codebuddy/streamTransform.js` 的终值这一处，条目在附录 B。
 - 不做账号额度展示的新功能：附录 B“账号额度展示”一行另有安排。这一阶段只保证 Claude 已有的 4 个额度字段在等效判定里不丢。
 - 不切 Claude Code、Codex 的页面：那是阶段 4（附录 H）。阶段 3 只动三个面板里 Metrics 的接线处，面板入口 `agentRegistryComponents.js` 不动。
-- 不改对外的 IPC 与落盘格式：`AGENT_METRICS`、`AGENT_QUERY_METRICS`、`HOME_GET_TODAY_STATS`、`HOME_GET_TOKEN_TREND` 的载荷字段和面板状态文件保持原样（§2.1），除非 K.5 第 1 条定了要引入显式的未知值。
-- 不碰 `ChatView` 的 Metrics（`useChatStream.js`）：它不是四家之一。
+- 不改对外的 IPC 与落盘格式：`AGENT_METRICS`、`AGENT_QUERY_METRICS`、`HOME_GET_TODAY_STATS`、`HOME_GET_TOKEN_TREND` 的载荷字段和面板状态文件保持原样（§2.1）；K.7 第 1 条定了不引入显式的未知值。
+- 不碰 `ChatView` 的 Metrics（`useChatStream.js`）：它不是四家之一；`TokenMetaRow` 的 props 不变（K.7 第 7 条）。
+
+### K.7 决定（2026-12-19 主会话代定，用户可改）
+
+K.5 的十条由主会话代定如下，用户可以改；改了就同步改 K.3、K.4 里对应的行。
+
+| K.5 | 决定 | 落到哪里 |
+| --- | --- | --- |
+| 1 | 未知与 0：不改数据形状与落盘格式，不引入显式的未知值。只守两条——“0 不显示成数字”“缺字段的样本不用 0 覆盖已知值”（Codex 的终值样本已经这样处理，`turnStore.js:262-265`）。§4 的“unknown 不得变成 0”按这两条执行 | K.2.3“未知”一行、K.6 第 4 条；写进 K.3.1 的等价测试 |
+| 2 | WorkBuddy 的终值是会话累计量：不当作基线。另立提交修口径（翻译层，只动这一处）：本轮已有 live 用量样本时不采用 `result.usage` 的累计值，或按回合起点差分，以实测为准；修完再录 WorkBuddy 的 golden | 附录 B“WorkBuddy 的终值是会话累计量”一行；K.3.1、K.3.2 的 WorkBuddy 行；K.6 第 1 条的例外 |
+| 3 | Antigravity 上下文：做映射 `contextUsed / contextSize → contextUsage / contextWindow`，放在 adapter 里。状态栏会多出上下文环，是预期的可见变化：进真实回归；界面基线里 Antigravity 的相关截图只允许这一处差异，重采并写明 | K.3.1 的 Antigravity 行与真实验证第三条 |
+| 4 | Antigravity 每轮两条终值：以 `prompt_result` 那条为准；没有 `prompt_result` 时才用 `usage_update` 那条；两条不一致时以 `prompt_result` 为准。规则写进 golden、测试与 adapter | K.3.2 的 Antigravity 行 |
+| 5 | 重开为空：本阶段以空为基线；恢复路径另立条目（附录 B），不在阶段 3 | K.3.1 真实验证第二条、K.4 第 3 条；附录 B“Antigravity、WorkBuddy 重开后状态栏与页脚是空的”一行 |
+| 6 | Claude 的 4 个额度字段：在 K.3.1 收进等效判定（公共键加本家键），不等阶段 4 | K.3.1 第三行 |
+| 7 | ChatView 不碰；`TokenMetaRow` 的 props 不变 | K.6 最后一条 |
+| 8 | 5 个门禁外测试在 K.3.1 之前纳入 `npm test`：已做。`d0355f0` 把五个登记进 `test:segment1`（第一段 148 个文件 1526 项，1525 通过 / 1 跳过；第二段 517 / 517） | K.1.6 末句、K.4 第 5 条 |
+| 9 | Claude 查询冷路径：先写测试核对，属实就修（主进程接线，单独提交，真实验证） | 附录 B“Claude 查询冷路径的推送把 `sessionId` 填成了 `cliSessionId`”一行；K.3.1 的 Claude 这一步之前 |
+| 10 | 附录 C 的待验证项不阻塞阶段 3：原文不改，不等它们验证 | — |
+
+**顺序。** 阶段 3 先做；阶段 1 补完（附录 L）的冻结面基线在阶段 3 的提交之后采。原因：`StatusBarMetrics.vue`、`TokenMetaRow.vue`、`useAgentMetricsController.js`、`agentMetricsMerge.mjs`、`metricsDedupHelper.js`、`persistedMetrics.mjs` 与 `claudeCode/index.vue`、`codeX/index.vue` 都在阶段 1 的 191 个冻结文件里（L.1），阶段 3 要改其中两家的 `index.vue` 和 `claudeCode/utils/claudeMetricsMerge.mjs`，先采的基线会被阶段 3 的提交弄脏。
+
+## 附录 L：阶段 1 补完实施清单（2026-12-19）
+
+本附录把 F.4 第 3 条（补完阶段 1）拆成里程碑，体例同附录 K。依据是 §4 的阶段 1、F.4、G.3 第 1、2 条、H.2、H.3 的“切换面板之前公共件必须覆盖的状态”，以及对提交 `29e38c5` 的盘点。盘点的完整报告在 `test-results/phase1/plan.md`（git 忽略目录，不入库；下文的“计划 §x”指那份文件的小节），逐文件清单、逐项差别和状态编号（C-01…C-34、X-01…X-25）在同目录的 `inventory.md`，191 个冻结文件的清单在同目录的 `frozen-surface-29e38c5.txt`；这两个文件同样不入库，正文不复制它们。L.1、L.2 是读代码得出的事实；L.3 起是计划，决定在 L.8（2026-12-19 主会话代定，用户可改）。做没做到以提交号和截图对照报告为证，不往本方案追加过程日志（G.3 第 3 条）。
+
+### L.1 结论与范围
+
+1. 要补的不只是 F.4 第 3 条字面上的“`/`、`@` 和渠道列表 / 表单”。按 H.2 的 9 条和 H.3 的 10 条，两家现有实现里公共件还没有的状态分布在 12 个能力域；要做到“切换提交只改注册表一行”（H.1），公共壳必须在阶段 1 结束时把这些状态全部接住。
+2. 两家核心 Agent 的生产路径依赖 191 个文件：`claudeCode/` 53、`codeX/` 32、公共件（`agentCommon/`）97、其它 9，是四个入口（`claudeCode/index.vue`、`codeX/index.vue`、两家的 `APISetting.vue`）的传递 import 闭包。公共件里只有 15 个是两家核心 Agent 不依赖、只被共用壳用的：`CliAgentPanelShell.vue`、`CliEnvironmentSetting.vue`、`ComposerMentionPopup.vue`、`ComposerSlashPopup.vue`、`ProviderChannelForm.vue`、`ProviderChannelsSettings.vue`、`cliAgentPanelProfile.mjs`、`createAgentStreamComposable.mjs`、`useCliEnvironmentSetting.js`、`useComposerAssist.js`、`channelFormModel.mjs`、`composerAssist.mjs`、`historyHydration.mjs`、`orchestrationMaterialization.mjs`、`turnFailureModel.mjs`。做法因此是：新增公共件，只改这 15 个；97 个冻结公共件里只允许一处加一个可选 prop。
+3. 硬约束（计划 §1）：
+   - T1（`tests/provider-architecture-boundary.test.mjs`）：公共件不得 import 任何 Provider 目录，文件名与导出名不得含四家的名字。被 Node 测试直接 import 的 `panelProfile.mjs` 这类文件不能引 `.vue`，Provider 专属的 Vue 内容只能经插槽或组件 prop 注入。
+   - 新增公共件必须登记 `tests/codehub-common-ownership.test.mjs` 的 `PUBLIC_MANIFEST`，欠账基线只减不增；所以公共件不能叫 `useSlashCommands.js`（与 Claude 的私有文件同名会被判成新增欠账）。
+   - 新测试不会自动进门禁：`npm test` 两段和 `test:contract` 的匹配规则都是显式的，新测试要加进 `package.json` 的 `test:segment1`。
+   - 三份测试从壳的源码里切出片段执行（`cli-agent-composer-fallback`、`cli-agent-composer-assist`、`cli-agent-runtime-selectors`），依赖锚点原文（`const panelCapabilities = ref(null)`、`async function sendMessage(`、`if (!profile.getRunModeRuntime) return profile.runModes` 等）：改壳时保住这些锚点，或在同一个提交里同步改测试。
+   - 共用壳和两家核心面板的 `<style>` 都不是 scoped，类名重名，后加载的覆盖先加载的。
+4. 体量与证明。拆成 10 个里程碑（M0–M9）加 1 个可选（M10）：约 22 个新文件、约 20 个修改文件，约 2,300 行新增、约 1,150 行改动（不含测试代码），约 350 个用例。每一步的证明是同一套：门禁全绿、冻结面哈希不变、Claude Code / Codex / 共享界面的 58 张截图逐字节一致；动了共用壳的步骤另加 Antigravity / WorkBuddy 的 36 张逐字节一致（L.4）。
+5. 与阶段 3 的先后：阶段 3 先做；M0 的参考截图与冻结面基线必须在阶段 3 的提交之后采（K.7）。
+
+### L.2 测试手段
+
+没有 vitest 和浏览器；`jsdom`、`@vue/test-utils` 在依赖里但没有任何测试在用，也没有能 import `.vue` 的 loader。沿用三种做法：
+
+| 对象 | 做法 | 先例 |
+| --- | --- | --- |
+| 纯函数、composable | 直接 import；`globalThis.window.electronAPI` 打桩 | `tests/claude-slash-model-state.test.mjs`、`tests/cli-agent-composer-assist.test.mjs` |
+| SFC | `vue/compiler-sfc` 编译必须无错；模板编译成渲染函数，用 `createSSRApp` + `renderToString` 渲染成 HTML 断言；模板用到的状态用一个普通对象当 `setup()` 的返回值注入，子组件用桩 | `tests/cli-agent-composer-assist.test.mjs` 第 495–528 行 |
+| 面板里的逻辑 | 从源码切出一段用 `new Function` 执行 | `tests/cli-agent-composer-fallback.test.mjs` |
+
+SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，读真实的 `zh-CN.json`、`en.json`），不引入新依赖。覆盖不到的是焦点、真实键盘事件、IME、弹层定位和像素，靠截图对照（L.4 的 P3、P5）和可选的 M10。所以每个公共件都按“逻辑进 composable 或纯模块，SFC 只做展示”来拆，状态用例尽量落在前两层。
+
+### L.3 公共件的目标形态
+
+总原则四条：现有 15 个共用壳专属的公共件只做向后兼容的增量，新 prop、插槽、钩子缺省时不渲染任何东西、不发任何 IPC，Antigravity / WorkBuddy 的调用方不改就没有变化；两家核心 Agent 依赖的 97 个公共件默认不动，唯一的例外是 `HistorySidebar.vue` 加一个可选的标题派生 prop（`formatTitle`）；新的公共件谁都不引用，先建好、测好，等阶段 4 接入；profile 只放数据与函数（可以被 Node 直接 import），Provider 专属的 Vue 内容经壳的命名插槽或组件 prop 进来——各家的 `index.vue` 在阶段 4 会从一整块面板变成“壳 + profile + 几个插槽”。
+
+| 公共件 | 要点 |
+| --- | --- |
+| 面板 profile（`cliAgentPanelProfile.mjs`） | 新增字段全部可选，缺省等于现在的行为，只做声明与校验：`capabilities.topBar`、`capabilities.sessionInstruction`、`runModes` 允许为空（Codex 没有运行模式）、`toolbar`（型号 / 运行模式 / 档位三个开关）、`entries`（插件与技能入口）、`sessionControls`（开关与下拉的数据）、`commands` 与 `commands.dispatch`（分发协议的四种结果：`done`、`passthrough`、`inject`、`inject_async`）、`slashPopup.visibleWhen`、`taskSurface`、`history.loadGuard` / `deferred` / `deriveTitle`、`projectSettings`、`planOverview`、`statusBar`（`backgroundTaskCount`、`modelDisplay`）、`sessionInstruction`、`settings.environment` 的追加选项 |
+| 面板壳（`CliAgentPanelShell.vue`） | 新插槽 `#dialogs`（本家对话框）、`#slash-model-group`（`/` 弹层的模型分组）、`#task-surface`；新 prop `messageItemComponent`（消息项组件）。其余按 profile 渲染：顶栏、工具栏入口与会话控件、任务页签、安全模式占位、计划总览、额外目录、状态栏附加入参、指令入口 |
+| `/` 与 `@`（改 `useComposerAssist.js`、`ComposerSlashPopup.vue`；新增 `utils/slashCommandSources.mjs`、`composables/useComposerCommands.js`） | 命令合并是纯函数，Claude 与 Codex 的三种来源、两种描述风格都是入参；清单的状态机管本地 220 毫秒、远程 800 毫秒的防抖与进行中不重复。`useComposerAssist` 增 `deps.localCommands`（有应用内命令时 `/` 按钮常驻）、`keyOrder`（`'mention-first'` 维持现状，`'slash-first'` 给 Codex）、`searchFallback`、`mentionCachePolicy`，后三项缺省等于现在的行为。`ComposerSlashPopup` 增 `#model-group` 插槽、分组标签、加载条，不传时 DOM 不变 |
+| 工具栏（留在壳的模板里，改由 profile 驱动） | 左侧附件、`@`、`/`、插件与技能、指令按钮与启用开关，三个新入口全部 `v-if`，两家 CLI 不声明就不出现；右侧型号 / 运行模式 / 档位按 `toolbar` 显示，其后按 `sessionControls` 渲染。控件尺寸取自 Claude 的 `InputToolbar.vue`（按钮 28×24、圆角 5、下拉高 24）；运行模式的选项文字改走 i18n |
+| 模型与档位弹窗（新增 `ModelPalette.vue`、`useModelPalette.js`） | 以 Claude 的 `SelectModel.vue` 为底本：宽 420，行是名称 + 型号 + 当前对勾，档位圆点累积高亮；只回传选择，不写 IPC，`open()` 的返回值兑现成 `{ id, effort }` 或 `null`；Codex 的型号说明、版本提示行、按 CLI 版本门控的档位经 props 给 |
+| 控件与顶栏（新增 `EffortDots.vue`、`ToggleSwitch.vue`、`PanelTopBar.vue`、`styles/composer-controls.scss`） | 圆点两种形态（弹窗里累积、`/` 弹层里只当前档）；开关两种尺寸；顶栏以 Claude 的 `ClaudeToolbar.vue` 为底本，按 `capabilities.topBar` 与 `profile.navigation.jumpTargets` 渲染；颜色只用 `--cc-*` 变量 |
+| 渠道列表（改 `ProviderChannelsSettings.vue`；新增 `utils/channelListModel.mjs`） | 删除后的 active 边界、头像字母、行摘要、默认名、副本命名是纯函数，策略是入参、不按 Provider 分支。新 prop `listPolicy`（`onDeleteActive` 取 `'activate-adjacent'` 或 `'none'`，另有 `avatarLetter`、`rowDetail`、`defaultName` 等）与 `adapter`（`readRow` / `writeRow`，替换现在按 `kind` 的分支与 `settingsConfig` 回写）；新插槽 `#title-actions`（“修复 … 配置”的按钮位）、`#row-actions`（“从本地配置覆盖”的按钮位），行为留在各家。公共列表只认 `api.probe`（主进程取已保存的 Key，不回传）；两家现在传明文 Key 的 `validateKey` 在阶段 4 换设置页时由 handler 改造替换（H.1 已列） |
+| 渠道表单（改 `ProviderChannelForm.vue`；新增 6 个字段组件与 `utils/channelFormDraft.mjs`） | 公共对话框骨架 + 简单渠道的默认字段组（Antigravity / WorkBuddy 继续用默认字段组，DOM 不变）。新 prop `adapter`（`read(provider) → draft`、`write(draft) → row`、`validate(draft) → errorKey`）、`copy`（地址标题、提示、占位等文案键）、`keyApplyUrl`；新插槽 `#fields`（替换整个字段区）、`#before-fields`、`#after-fields`。字段组件在 `agentCommon/components/channelFields/`：`ChannelFieldText`、`ChannelFieldSecret`、`ChannelFieldUrl`、`ChannelFieldSelect`、`ChannelFieldModelSlots`（命名固定的型号槽位：Claude 的四级、Codex 的主型号加备用 1–3）、`ChannelFieldCode`。草稿打开时 `read`、保存前 `write` 与 `validate`，校验失败不关窗；Claude 与 Codex 的表单在阶段 4 由各自的设置页用这些组件在 `#fields` 里拼出来，校验规则是各自 adapter 里的函数 |
+| 环境区（改 `CliEnvironmentSetting.vue`、`useCliEnvironmentSetting.js`） | 按 `settings.environment` 的新选项渲染：行数（Claude 不显示 npm）、路径行常驻或折叠、重新检测是否强制、自定义路径的初值来源、安装与更新成功的文案键；缺省等于现状 |
+| Task Surface（新增 `utils/taskSurfaceState.mjs`、`components/TaskSurfaceBar.vue`、`composables/useSessionInstruction.js`） | 任务项模型与状态机的公共部分（解析 TodoWrite / plan 载荷的留在 Claude）；任务条以 `ClaudeTaskBar.vue` 的模板与样式为底本，类名去掉 `claude` 前缀；`profile.taskSurface.view()` 非空时顶部信息坞多一个“任务”页签，新任务出现时切到它并展开。`useSessionInstruction.js` 是两家 `index.vue` 里逐行相同的那一段（当前会话的启用状态、读取失败按未启用、开关写入后重读、发送前取指令） |
+| 消息列表与工具卡 | 只留挂载点：壳的 `messageItemComponent` prop 透传给公共 `MessageList`。Claude 的 12 个私有副本、7 个专属文件、compact 摘要剥离与本地命令回显过滤留到阶段 4；`ManageSkills` / `ManagePlugins`（1,585 行）同样留到阶段 4（L.8 第 6 条） |
+| Metrics 展示 | 只定接口，实现在阶段 3（附录 K）：表示层只消费标准快照，消费者就是现有的 `StatusBarMetrics`、`TokenMetaRow`、`useAgentMetricsController`，入参已经够用；等效判定的键由各家的翻译层给（K.7 第 6 条），状态栏的 `backgroundTaskCount` / `modelDisplay` 由壳的 `statusBar` 钩子传 |
+
+不进公共件的差别，各留各家：`/memory`、`/commands`、`/diff`、`/init`、`/review`、`/plan` 的命令体（各家 adapter 的 `commands.dispatch`，公共件只认分发协议的四种结果）；Claude 的 config.json 双向同步与四个开关、Codex 的 config.toml 格式化与 auth.json 联动（各家的自定义字段或 adapter，是各家配置文件的形状）；Claude 的“等级”（Haiku / Sonnet / Opus / Reasoning）与“只选等级不改模型”、Thinking 开关；Codex 的档位名与随 CLI 版本的门控；Codex 的网络访问 / 文件访问权限 / 网页搜索三个名字（`sessionControls` 的数据，公共工具栏只有开关和下拉两种形态）；Claude 专属的工具卡、对话框、专有内容卡与任务载荷解析（architecture §3.3 划给 Provider 适配层）；账号登录 / 使用方式区块（两家 CLI 的设置页，两家核心 Agent 的账号登录未产品化，architecture §4.1）。
+
+底本里不照搬的四处，Claude Code 在阶段 4 切换时会有可见变化，逐条写进那次的切换说明：`/` 弹层打开时 ↑↓ 归弹层，不归输入历史；写死的文案一律走 i18n 键；运行模式下拉跟随工具栏的禁用态；模型弹窗只回传选择、不写 IPC。
+
+### L.4 里程碑
+
+每个里程碑单独提交、单独过证明。证明五项：
+
+- P1 门禁：`npm test`、`npm run test:contract`、`npm run build`、`npm run test:e2e` 全绿（§5）。
+- P2 冻结面：`node --test tests/codehub-core-frozen-surface.test.mjs`（M0 建立）——191 个文件的内容哈希与文件集合不变，`agentRegistryComponents.js` 里两家的 `panel` / `settings` 四行原文不变。Claude Code / Codex 目录下的文件一个字节都不能变；冻结的公共件只允许 M4a 那一处可选 prop（在那一步更新基线并在提交说明里写明）。
+- P3 截图（Claude Code / Codex / 共享界面）：按正序与反序各采一次（反序是先打开两家 CLI，让共用壳的非 scoped 样式先加载，专门盯样式泄漏），两份对照里 `shared/*`、`claude-code/*`、`codex/*` 共 58 张全部 `identical`，`differs` 与 `missing` 都是 0。采集与对照用 `tests/e2e/capture-ui-baseline.cjs`；清单与对照报告放 `tests/baseline/codehub-ui/phase1-before/`（入库），截图放 `docs/local/baseline/phase1-ui/`（本地）。
+- P4 读两家面板与设置页源码的 35 个测试文件一个都不用改（它们读的文件没变）。
+- P5（动了共用壳、渠道表单、环境区时）：反序那一份里 `antigravity/*`、`workbuddy/*` 共 36 张也全部 `identical`。
+
+| 里程碑 | 做什么 | 用例 | 证明 | 体量 |
+| --- | --- | --- | --- | --- |
+| M0 护栏与参考（不改产品代码） | 冻结面守卫 `tests/codehub-core-frozen-surface.test.mjs`（纯文件扫描，登记进 `test:segment1`；基线 `tests/baseline/codehub-core-frozen-surface.json` 记 191 个文件的 sha256 与来源入口，多一个、少一个、内容变了都失败并报出文件，`UPDATE_CORE_FROZEN_SURFACE=1` 重采）；参考截图与冻结面基线按 P3 的两种顺序各采一次、各再采一次验证可重复，先验证反序采集确实让共用壳的样式先加载了；把 4 份不在门禁里的基线测试加进 `test:segment1`（L.8 第 7 条） | 守卫 4 项 | 建立参考 | 1 个测试（约 140 行）、1 个基线 JSON、`package.json` 1 行 |
+| M1 设计 token 与控件 | `ui-contract.md` §2 加 token 对照表；新增 `composer-controls.scss`、`EffortDots.vue`、`ToggleSwitch.vue`、`PanelTopBar.vue` | 约 25 项（`tests/composer-controls.test.mjs`）：编译无错；圆点、开关、顶栏各状态的 SSR 渲染；源码里只有 `--cc-*` 变量 | P1–P4 | 新增 4 个文件（约 370 行），不改产品代码 |
+| M2 `/` 与 `@` | 新增 `slashCommandSources.mjs`、`useComposerCommands.js`；改 `useComposerAssist.js`、`ComposerSlashPopup.vue`。壳暂不接线，两家 CLI 不受影响 | 约 90 项（`tests/composer-command-sources.test.mjs`、`tests/composer-assist-coverage.test.mjs`）：命令合并、清单状态机、按键优先级、`@` 的回退与缓存、弹层渲染；现有 41 项 `cli-agent-composer-assist` 与 10 项 `cli-agent-composer-fallback` 不变 | P1–P4 | 新增 2 个（约 280 行），改 2 个（+105 行） |
+| M3 模型与档位弹窗 | 新增 `ModelPalette.vue`、`useModelPalette.js` | 约 30 项（`tests/model-palette.test.mjs`）：对勾、空列表、当前型号不在列表时高亮第一项、档位下标、取消、键盘；源码里不出现 `window.electronAPI` | P1–P4 | 新增 2 个（约 350 行） |
+| M4a profile 字段与壳的插槽、钩子 | 改 `cliAgentPanelProfile.mjs`、`CliAgentPanelShell.vue`；`HistorySidebar.vue` 加可选的 `formatTitle`。两家 CLI 的 profile 不声明新字段，渲染不变 | 约 30 项（`tests/cli-agent-shell-extensions.test.mjs`，用照 Claude 形状与照 Codex 形状的两个桩 profile 驱动）：字段校验、安全模式占位、计划总览、额外目录、状态栏入参、四种分发结果、标题派生；现有 34 项不变 | P1–P5 | 改 3 个文件（约 +330 / −25 行） |
+| M4b 工具栏按 profile 扩展 | 只改壳的模板：入口、`toolbar` 开关、`sessionControls`；新增 `useSessionInstruction.js`；语言包加运行模式三个选项等新键 | 约 15 项（`tests/composer-toolbar-entries.test.mjs`）：入口随 profile 出现与消失、禁用态传递到每个控件、指令状态；“不声明时与 M4a 之前逐节点相同” | P1–P5（36 张逐字节一致是硬门槛） | 改 2 个（+200 / −30 行），新增 1 个（约 70 行） |
+| M5a 渠道列表与表单的纯逻辑 | 新增 `channelListModel.mjs`、`channelFormDraft.mjs` | 约 40 项（`tests/provider-channel-list-policy.test.mjs`、`tests/provider-channel-form-draft.test.mjs`）：删除边界、相邻激活的下标、副本命名、草稿读写、校验失败不关窗 | P1–P4 | 新增 2 个（约 200 行） |
+| M5b 渠道表单的字段组件与环境区 | 新增 6 个字段组件；改 `ProviderChannelForm.vue`、`ProviderChannelsSettings.vue`、环境区两个文件、profile 的 `settings.environment` 校验。两家 CLI 的调用方不改，DOM 不变 | 约 80 项（`tests/provider-channel-fields.test.mjs`，扩展 `cli-environment-setting.test.mjs`）：用 Claude 形状与 Codex 形状两个夹具拼出两家的表单与校验（Codex 的选预设带出协议，按附录 B 里那条的正确做法做）；每个字段组件的状态；环境区的各选项 | P1–P5 | 新增 6 个（约 500 行），改 5 个（+280 / −110 行） |
+| M7 Task Surface | 新增 `taskSurfaceState.mjs`、`TaskSurfaceBar.vue`；改壳（任务页签、自动切换并展开、关闭）与 profile（`taskSurface` 校验） | 约 25 项（`tests/task-surface.test.mjs`）：状态机的每个操作与空态、视图模型、任务条渲染、页签徽标 | P1–P5 | 新增 2 个（约 520 行），改 2 个（+80 行） |
+| M6 去掉公共件里的 `kind` 分支 | `ProviderChannelForm.vue` 10 处、`ProviderChannelsSettings.vue` 4 处改为调用方传入（`copy`、`fields`、`adapter`）；改 `antigravity/panelProfile.mjs`、`codeBuddy/panelProfile.mjs` 与两家的 `APISetting.vue`（改为传数据）；守卫加第 5 条规则：`ProviderChannel*.vue`、`CliAgentPanelShell.vue`、`Composer*.vue` 的脚本与模板里不得出现与四家 id 字面量的相等比较 | 约 8 项（扩展 `provider-channel-settings-ui.test.mjs`） | P1–P5 | 改 6 个文件（+150 / −90 行） |
+| M9 文档与退出条件 | `ui-contract.md` 加“面板 profile 与壳的插槽”“Metrics Presentation 接口”两节；`architecture.md` §8 的“尚未完成”改成现状；本文件 G.1、G.2 按最终状态核对，按 G.3 第 3 条写阶段 1 的退出记录（对照退出条件逐条给证据：提交号、门禁数字、两份对照报告的 `identical` 数） | 0 | 汇总证据 | 3 个文档 |
+| M10（可选）开发态陈列页 | 一条只在 `import.meta.env.DEV` 下注册的路由，把每个公共件按状态并排列出（左边 Claude 的形状、右边 Codex 的形状），数据全是桩；生产构建里核实没有这个 chunk。不改截图采集流程，是否给采集工具加一组“公共件 × 状态”另行决定（加就意味着整体重采，单独成提交） | — | 生产构建里没有 | 1 个页面与其数据（约 450 行） |
+
+做完 M4b 时 H.2 的 9 条全部有了承接；H.3 的 10 条里第 6 条在 M7、第 7 条只留挂载点、第 9 条只定接口，其余都有了承接。渠道与环境区的状态（C-19–C-27、X-14–X-18）在 M5。
+
+### L.5 顺序与依赖
+
+`M0 → M1 → M2 → M3 → M4a → M4b → M5a → M5b → M7 → M6 → M9 →（M10）`。
+
+- M1–M3、M5a 只新增文件，风险最低，先做；它们之间没有依赖，可以换序。
+- M4a 依赖 M2、M3 的接口定稿；M4b、M7 依赖 M4a；M5b 依赖 M5a。
+- M6 排在最后：它是唯一要动 Antigravity / WorkBuddy 目录的一步，前置是那边的并行改动已提交、主会话同意动两家的设置页。
+- 任何一个里程碑的截图对照出现 `differs`，先查清再继续，不带着差异往下做。
+- M0 的参考截图与冻结面基线必须在阶段 3 的提交之后采（L.1 第 5 条）；首页带版本号，中途打了新包要在新基线提交上重采参考。
+
+### L.6 明确不做的
+
+- 不切换任何一家：`agentRegistryComponents.js` 里四家各自的 `panel` / `settings` 两行不动；Claude Code / Codex 不声明 profile、不写 adapter、不改 `index.vue`；`claudeCode/`、`codeX/` 目录下的文件一个都不动（包括不修 E.7 里属于这两家的问题）。
+- 不改主进程、preload、IPC、handler（H.1 里“换设置页之前先改 handler”是阶段 4 的前置提交）；不重写 transport、会话运行、鉴权（§3 的极高风险项）。
+- 不合并 Claude 的 12 个消息私有副本与 7 个专属文件；不上提 `ManageSkills` / `ManagePlugins`；T1 基线的三条跨 Provider 引用不变。
+- 不动冻结面里的公共件（`ApiBaseInput.vue`、`apiBaseCatalog.mjs`、`StatusBarMetrics.vue`、`agentMetricsMerge.mjs`、`messages/*` 等），唯一例外是 `HistorySidebar.vue` 的一个可选 prop。
+- 不实现 Metrics 表示层，不写 `MetricSample → Presentation Snapshot` 的代码（阶段 3）；不把工具栏拆成独立组件，不拆共用壳（阶段 5）。
+- 不改 Antigravity / WorkBuddy 的界面与行为：M6 只是把分支换成它们传入的数据，要求截图逐字节一致；不碰账号登录 / 使用方式区块。
+- 不新增 Provider，不改 manifest、注册表、能力矩阵（T2 / T3），不做 ui-contract §4.3 的账号登录产品化。
+- 不做附录 B 里的任何事项（步数上限、用量上限、额度展示、WorkBuddy 按模型门控等）；不做 Claude 的“首次使用检查”弹窗（H.3 未列）。
+- 不引入新的测试依赖（不用 jsdom、test-utils、vitest），不做视觉回归框架。
+- 不改界面基线工具的采集流程与状态清单（README 规定改了要整体重采）；M10 若给采集工具加状态，单独提交并整体重采。
+- 不新增公共件的同名副本，不向欠账基线里加条目。
+
+### L.7 风险
+
+1. 共用壳与渠道表单就是 Antigravity / WorkBuddy 的生产路径，wb.7 刚打好、视觉验收可能还没出结论，而 M4a、M4b、M5b、M6、M7 都在改它们。缓解：所有新增都缺省不渲染；每一步要求两家 CLI 的 36 张截图逐字节一致；用户的验收没出结论时，把这几步排到结论之后。
+2. 样式按加载顺序泄漏：现有采集顺序是 Claude Code → Codex → 两家 CLI，拍两家核心时壳的样式还没加载，看不到泄漏。缓解：从 M0 起每次用正反两种顺序采集对照。
+3. 独立测试到不了像素和交互（焦点、键盘、IME、弹层定位），公共件在阶段 4 之前没有真实界面。缓解：逻辑尽量下沉到 composable 与纯模块；做 M10；阶段 4 切换前先在陈列页里并排截图。
+4. 范围比字面大：约 3,400 行改动、约 350 个用例，分布在 10 个提交里，其中 5 个要动正在被使用的壳或表单。缓解：严格按里程碑切分，任何一步的截图出现 `differs` 就停。
+5. 底本的缺陷会变成 Claude 的可见变化（L.3 末尾的四处），阶段 4 切换 Claude 时才显现，不先定下来届时会被当成回归。结论已在 L.8 第 2、3 条。
+6. 与并行会话的冲突：每个新增公共件的里程碑都要改 G.1（同一份文件）；冻结面守卫落地后，别人对两家闭包里文件的正当改动也要重采基线。缓解：G.1 的改动只限追加和替换自己那几行；M0 与 M6 等那边提交后再做；守卫的失败提示写明重采办法。
+7. 参考截图会过期：首页带版本号，打一次新包参考就对不上。缓解：打了新包就在新基线提交上重采两份参考，再继续后面的里程碑。
+8. 读壳源码的测试依赖原文锚点，断了以后表现为 `new Function` 里的引用错误，不易读。缓解：保住锚点原文，或在同一个提交里同步改测试并说明。
+
+### L.8 决定（2026-12-19 主会话代定，用户可改）
+
+计划 §5 的八件事由主会话代定如下：
+
+1. 入口机制：公共壳只提供“按声明出现”的入口与公共任务条；Claude Code、Codex 声明，两家 CLI 不声明。不替两家 CLI 决定要不要加。
+2. 模型与档位弹窗以 Claude Code 为底本（宽 420，只回传选择、不写 IPC）。代价是 Codex 切换时弹窗从 440 变 420，确认后的写入从弹窗内挪到 Codex 的 adapter；Codex 的型号说明、版本提示行、按 CLI 版本门控的档位经 props 给。
+3. “/”弹层优先于输入历史（Codex 与现有公共实现的做法）。Claude 切换时这一处会变，写进切换说明。
+4. 渠道表单：公共对话框骨架 + 公共字段组件 + 插槽 + 各家 adapter（`read` / `write` / `validate`）。不采用“一家一份 JSON”的声明式字段 schema：它更适合两家 CLI 这种简单表单，但 Claude 的 JSON 双向同步、Codex 的 TOML 联动最后还是要落到自定义组件。
+5. 删除使用中渠道后的策略由调用方声明（`listPolicy.onDeleteActive`）；两家核心 Agent 保持“启用相邻”（§2.2 的基线），两家 CLI 保持现状（不启用并提示）。
+6. 消息列表与工具卡阶段 1 只留挂载点；`ManageSkills` / `ManagePlugins` 留到阶段 4 做 Codex 那一步时处理那三条跨 Provider 引用。不这样做的话，阶段 1 要多出约 4,100 行的搬迁。
+7. 4 份门禁外基线测试加进 `npm test`：`claude-slash-model-state`、`provider-copy-identity`、`provider-handlers-characterization`、`current-plan-overview-state`，共 13 项，现在都能过；E.10 把这个问题留给阶段 1，在 M0 做。
+8. 冻结面守卫进 `npm test` 第 1 段；M10 陈列页做最小版（不改截图采集流程，是否给采集工具加状态另行决定）。
