@@ -113,7 +113,7 @@ test.after(() => {
 })
 
 // 占位渠道：全部是假凭据。
-const tierModels = { haiku: 'claude-haiku-4-5', sonnet: 'claude-sonnet-4-5', opus: 'claude-opus-4-1', reasoning: '' }
+const tierModels = { haiku: 'claude-haiku-4-5', sonnet: 'claude-sonnet-4-5', opus: 'claude-opus-4-1', fable: '' }
 const claudeA = { name: 'Baseline A', key: 'baseline-claude-a', url: 'https://claude-a.invalid', selectedTier: 'sonnet', effortLevel: 'medium', tierModels }
 const claudeB = { name: 'Baseline B', key: 'baseline-claude-b', url: 'https://claude-b.invalid', note: 'phase-0', selectedTier: 'opus', effortLevel: 'high', tierModels }
 const codexA = { name: 'Baseline Codex A', key: 'baseline-codex-a', url: 'https://codex-a.invalid/v1', model: 'gpt-a', reasoningEffort: 'medium', contextWindow: 0, apiFormat: 'responses', authJson: {}, tomlText: '' }
@@ -129,9 +129,12 @@ test('Claude：没有渠道时 GET_PROVIDERS 返回 null', async () => {
   assert.equal(await claudeGet(), null)
 })
 
-test('Claude：SET_PROVIDERS 写入渠道但不激活，key 以明文回传', async () => {
+test('Claude：SET_PROVIDERS 写入渠道但不激活，GET_PROVIDERS 保留旧形状（key 明文）、SET 返回公开形状', async () => {
   const result = await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: [claudeA, claudeB], activeIdx: 0 })
-  assert.deepEqual(result, { ok: true })
+  assert.equal(result.ok, true)
+  assert.equal(result.providers[0].key, '')
+  assert.equal(result.providers[0].hasApiKey, true)
+  assert.ok(!JSON.stringify(result).includes('baseline-claude-a'))
 
   const state = await claudeGet()
   assert.equal(state.providers.length, 2)
@@ -147,7 +150,13 @@ test('Claude：SET_PROVIDERS 写入渠道但不激活，key 以明文回传', as
     key: 'baseline-claude-b',
     url: 'https://claude-b.invalid',
     effortLevel: 'high',
-    env: { ANTHROPIC_AUTH_TOKEN: 'baseline-claude-b', ANTHROPIC_BASE_URL: 'https://claude-b.invalid' },
+    env: {
+      ANTHROPIC_AUTH_TOKEN: 'baseline-claude-b',
+      ANTHROPIC_BASE_URL: 'https://claude-b.invalid',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-5',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-4-1',
+    },
     model: 'sonnet',
   })
   assert.equal(state.providers[1].note, 'phase-0')
@@ -156,9 +165,9 @@ test('Claude：SET_PROVIDERS 写入渠道但不激活，key 以明文回传', as
 })
 
 test('Claude：没有使用中的渠道时，SET_PROVIDERS 可以任意增删', async () => {
-  assert.deepEqual(await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: [claudeA], activeIdx: -1 }), { ok: true })
+  assert.equal((await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: [claudeA], activeIdx: -1 })).ok, true)
   assert.deepEqual((await claudeGet()).providers.map(provider => provider.name), ['Baseline A'])
-  assert.deepEqual(await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: [claudeA, claudeB], activeIdx: -1 }), { ok: true })
+  assert.equal((await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: [claudeA, claudeB], activeIdx: -1 })).ok, true)
   assert.equal((await claudeGet()).providers.length, 2)
 })
 
@@ -206,12 +215,38 @@ test('Claude：编辑渠道时 key 留空，保留原有秘密', async () => {
   const edited = JSON.parse(JSON.stringify(before.providers))
   edited[1].name = 'Baseline B edited'
   edited[1].key = ''
-  assert.deepEqual(await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: edited, activeIdx: before.activeIdx }), { ok: true })
+  assert.equal((await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: edited, activeIdx: before.activeIdx })).ok, true)
 
   const after = await claudeGet()
   assert.equal(after.providers[1].name, 'Baseline B edited')
   assert.equal(after.providers[1].key, 'baseline-claude-b', '留空的 key 没有覆盖已保存的秘密')
   assert.equal(after.activeIdx, 1)
+})
+
+test('Claude：GET_PROVIDERS_PUBLIC 脱敏 key 与 env 凭据，保留其他字段；公开行保存保留秘密', async () => {
+  assert.equal(typeof handlers.get(CLAUDE_CHANNELS.GET_SUPPORTED_MODELS), 'function')
+  assert.equal(typeof handlers.get(CLAUDE_CHANNELS.PROBE_CHANNEL), 'function')
+  const pub = await invoke(CLAUDE_CHANNELS.GET_PROVIDERS_PUBLIC)
+  assert.equal(pub.providers.length, 2)
+  for (const provider of pub.providers) {
+    assert.equal(provider.key, '')
+    assert.equal(provider.hasApiKey, true)
+    assert.equal(provider.config.env.ANTHROPIC_AUTH_TOKEN, '')
+    assert.equal(provider.config.env.ANTHROPIC_BASE_URL.startsWith('https://claude-'), true)
+    assert.deepEqual(Object.keys(provider.tierModels).sort(), ['fable', 'haiku', 'opus', 'sonnet'])
+    assert.ok(Array.isArray(provider.models))
+  }
+  assert.ok(!JSON.stringify(pub).includes('baseline-claude-'))
+
+  assert.equal((await invoke(CLAUDE_CHANNELS.SET_PROVIDERS, { providers: pub.providers })).ok, true)
+  const state = await claudeGet()
+  assert.equal(state.activeIdx, 1, '公开形状更新不改变使用中的渠道')
+  assert.deepEqual(state.providers.map(provider => provider.key), ['baseline-claude-a', 'baseline-claude-b'])
+  assert.equal(state.providers[1].config.env.ANTHROPIC_AUTH_TOKEN, 'baseline-claude-b')
+
+  const probe = await invoke(CLAUDE_CHANNELS.PROBE_CHANNEL, {})
+  assert.equal(probe.ok, false)
+  assert.equal(probe.error, 'missing_key')
 })
 
 // ── Codex ────────────────────────────────────────────────────────────
@@ -222,7 +257,11 @@ test('Codex：没有渠道时 GET_PROVIDERS 返回 null', async () => {
 
 test('Codex：SET_PROVIDERS 写入渠道；显式 activeIdx 即启用（旧 IPC 适配，附录 H.1），key 以明文回传', async () => {
   const result = await invoke(CODEX_CHANNELS.SET_PROVIDERS, { providers: [codexA, codexB], activeIdx: 1 })
-  assert.deepEqual(result, { ok: true, error: null })
+  assert.equal(result.ok, true)
+  assert.equal(result.error, null)
+  assert.equal(result.providers[0].key, '')
+  assert.equal(result.providers[0].hasApiKey, true)
+  assert.ok(!JSON.stringify(result).includes('baseline-codex'))
 
   const state = await codexGet()
   assert.equal(state.activeIdx, 1, '附录 H.1 适配：Codex 没有 ACTIVATE 通道，旧设置页经显式 activeIdx 启用')
@@ -248,7 +287,10 @@ test('Codex：编辑渠道时 key 留空，保留原有秘密（附录 H.1）', 
   const edited = JSON.parse(JSON.stringify(before.providers))
   edited[1].name = 'Baseline Codex B edited'
   edited[1].key = ''
-  assert.deepEqual(await invoke(CODEX_CHANNELS.SET_PROVIDERS, { providers: edited, activeIdx: before.activeIdx }), { ok: true, error: null })
+  const editResult = await invoke(CODEX_CHANNELS.SET_PROVIDERS, { providers: edited, activeIdx: before.activeIdx })
+  assert.equal(editResult.ok, true)
+  assert.equal(editResult.error, null)
+  assert.ok(!JSON.stringify(editResult).includes('baseline-codex'))
 
   const after = await codexGet()
   assert.equal(after.providers[1].name, 'Baseline Codex B edited')

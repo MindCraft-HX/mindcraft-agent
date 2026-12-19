@@ -363,6 +363,9 @@ function createAntigravityAgent({
       })
       const result = await transport.prompt(toAcpPromptContent(run), { idleTimeoutMs: run.turnIdleTimeoutMs })
       const terminal = run.transformer.complete(result, { sessionId: started.sessionId })
+      if (runs.get(run.chatKey) === run && !run.streamClosed) {
+        emitMetrics(run, { durationMs: Math.max(0, Date.now() - run.startedAt) }, { source: 'turn-duration', scope: 'turn-final' })
+      }
       reason = terminal.success ? 'completed' : (terminal.subtype === 'aborted' ? 'aborted' : 'failed')
     } catch (error) {
       const publicError = publicTransportError(error, {

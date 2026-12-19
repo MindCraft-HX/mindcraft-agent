@@ -30,7 +30,7 @@ const mjsPath = path.join(root, 'packages', 'agent', 'shared', 'providerModelGua
 const guard = require(cjsPath)
 
 // 激活 provider 的运行时形态（tier 表 / 默认 tier / 默认模型）
-const GLM = { tierModels: { haiku: 'GLM-5.3-Flash', sonnet: 'GLM-5.3', opus: 'GLM-5.4', reasoning: 'GLM-5.4' }, selectedTier: 'opus', model: 'GLM-5.4' }
+const GLM = { tierModels: { haiku: 'GLM-5.3-Flash', sonnet: 'GLM-5.3', opus: 'GLM-5.4', fable: 'GLM-5.4' }, selectedTier: 'opus', model: 'GLM-5.4' }
 
 const claudeResolve = (overrides = {}) => guard.resolveClaudeSessionModel({
   requestedTier: '',
@@ -111,6 +111,12 @@ test('claude: the default model resolves in the provider defaults order (selecte
 test('claude: nothing is invented when the active provider has no tier models', () => {
   assert.deepEqual(claudeResolve({ requestedModel: 'k3.1-pro', requestedTier: 'opus', activeTierModels: {}, fallbackModel: '' }), { model: 'k3.1-pro', tier: 'opus', remapped: false })
   assert.deepEqual(claudeResolve({ requestedModel: '', activeTierModels: {}, fallbackModel: 'legacy-model' }), { model: 'legacy-model', tier: '', remapped: false })
+})
+
+test('claude: fable tier is a first-class slot and legacy reasoning is never returned as a model', () => {
+  assert.deepEqual(claudeResolve({ requestedModel: 'fable-model', requestedTier: 'fable', activeTierModels: { haiku: 'h', fable: 'fable-model' } }), { model: 'fable-model', tier: 'fable', remapped: false })
+  assert.deepEqual(claudeResolve({ requestedModel: 'reasoning', requestedTier: 'reasoning', activeTierModels: { opus: 'GLM-5.4' } }), { model: 'GLM-5.4', tier: 'opus', remapped: false })
+  assert.deepEqual(claudeResolve({ requestedModel: 'stale', requestedTier: 'reasoning', activeTierModels: { opus: 'GLM-5.4' } }), { model: 'GLM-5.4', tier: 'opus', remapped: true, previousModel: 'stale' })
 })
 
 test('claude: empty requests and tier aliases resolve without remapping', () => {
@@ -300,7 +306,7 @@ function recordedApi(hub, impls) {
 
 const normalizeClaudeModelTier = value => {
   const tier = String(value || '').trim().toLowerCase()
-  return ['haiku', 'sonnet', 'opus', 'reasoning'].includes(tier) ? tier : ''
+  return ['haiku', 'sonnet', 'opus', 'fable'].includes(tier) ? tier : ''
 }
 
 const claudeSource = read('packages', 'agent', 'src', 'components', 'claudeCode', 'index.vue')

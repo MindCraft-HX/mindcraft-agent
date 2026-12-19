@@ -6,14 +6,25 @@ const { CLAUDE_CHANNELS } = require('../../shared/ipcChannels')
 const { registerProvider } = require('./registry')
 
 function buildClaudeSettingsConfig(provider, { includeSecrets }) {
-  const { MINDCRAFT_APP_LOCALES } = require('../db/providerStorage/claudeShape')
+  const {
+    CLAUDE_TIER_KEYS,
+    CLAUDE_TIER_ENV_KEYS,
+    MINDCRAFT_APP_LOCALES,
+    normalizeClaudeTierData,
+  } = require('../db/providerStorage/claudeShape')
   const existingConfig = provider.config || {}
   const existingEnv = existingConfig.env || {}
   const apiKey = includeSecrets ? (provider.key || '') : ''
   const baseUrl = provider.url || ''
-  const selectedTier = provider.selectedTier || 'sonnet'
+  const tierData = normalizeClaudeTierData(existingConfig, {
+    tierModels: provider.tierModels,
+    selectedTier: provider.selectedTier,
+    model: provider.model,
+    models: provider.models,
+  })
+  const selectedTier = tierData.selectedTier
   const effortLevel = provider.effortLevel || ''
-  const tierModels = provider.tierModels || {}
+  const tierModels = tierData.tierModels
   const env = { ...existingEnv }
   const hasApiKey = typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY.length > 0
   if (hasApiKey || (apiKey && !env.ANTHROPIC_AUTH_TOKEN)) {
@@ -24,19 +35,19 @@ function buildClaudeSettingsConfig(provider, { includeSecrets }) {
   if (!includeSecrets) {
     for (const key of Object.keys(env)) env[key] = ''
   }
-  const tierToEnvKey = {
-    sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL',
-    opus: 'ANTHROPIC_DEFAULT_OPUS_MODEL',
-    haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-  }
-  for (const [tier, envKey] of Object.entries(tierToEnvKey)) {
+  delete env.ANTHROPIC_REASONING_MODEL
+  for (const tier of CLAUDE_TIER_KEYS) {
+    const envKey = CLAUDE_TIER_ENV_KEYS[tier]
     const modelId = tierModels[tier]
     if (modelId && typeof modelId === 'string' && modelId.trim()) env[envKey] = modelId.trim()
+    else delete env[envKey]
   }
-  const primaryModel = tierModels[selectedTier]
-  if (primaryModel && typeof primaryModel === 'string' && primaryModel.trim()) {
-    env.ANTHROPIC_MODEL = primaryModel.trim()
-  }
+  const unifiedModel = tierData.model && !CLAUDE_TIER_KEYS.includes(tierData.model) && String(tierData.model).toLowerCase() !== 'reasoning'
+    ? tierData.model
+    : ''
+  const primaryModel = unifiedModel || tierModels[selectedTier] || ''
+  if (primaryModel) env.ANTHROPIC_MODEL = primaryModel
+  else if (String(env.ANTHROPIC_MODEL || '').trim().toLowerCase() === 'reasoning') delete env.ANTHROPIC_MODEL
   const config = {}
   for (const [key, value] of Object.entries(existingConfig || {})) {
     if (key === 'env') continue
@@ -75,19 +86,41 @@ module.exports = registerProvider({
   storage: {
     shape: {
       daoToLegacy: (row, base) => {
-        const { normalizeClaudeTierData } = require('../db/providerStorage/claudeShape')
-        const env = row.config && typeof row.config.env === 'object' ? row.config.env : {}
-        const tierData = normalizeClaudeTierData(row.config || {}, row.metadata || {})
+        const {
+          CLAUDE_TIER_KEYS,
+          CLAUDE_TIER_ENV_KEYS,
+          normalizeClaudeTierData,
+        } = require('../db/providerStorage/claudeShape')
+        const rawConfig = row.config && typeof row.config === 'object' ? row.config : {}
+        const rawEnv = rawConfig.env && typeof rawConfig.env === 'object' ? rawConfig.env : {}
+        const env = { ...rawEnv }
+        const tierData = normalizeClaudeTierData(rawConfig, {
+          tierModels: row.metadata?.tierModels,
+          selectedTier: row.metadata?.selectedTier,
+          model: row.metadata?.model,
+          models: row.metadata?.models,
+        })
+        delete env.ANTHROPIC_REASONING_MODEL
+        for (const tier of CLAUDE_TIER_KEYS) {
+          const envKey = CLAUDE_TIER_ENV_KEYS[tier]
+          if (tierData.tierModels[tier]) env[envKey] = tierData.tierModels[tier]
+          else delete env[envKey]
+        }
+        if (String(env.ANTHROPIC_MODEL || '').trim().toLowerCase() === 'reasoning') delete env.ANTHROPIC_MODEL
+        const config = row.config && typeof row.config === 'object' ? { ...rawConfig } : { env: {} }
+        if (row.config?.env || Object.keys(env).length || Object.keys(rawConfig).length === 0) config.env = env
         return {
           ...base,
           key: base.key || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || '',
           url: base.url || env.ANTHROPIC_BASE_URL || '',
-          config: row.config || { env: {} },
+          config,
           website: row.metadata?.website || '',
           note: row.metadata?.note || '',
           language: row.metadata?.appLanguage || 'zh-CN',
           permissionPolicy: row.metadata?.permissionPolicy || 'ask',
           effortLevel: row.config?.effortLevel !== undefined ? row.config.effortLevel : 'medium',
+          model: tierData.model,
+          models: tierData.models,
           tierModels: tierData.tierModels,
           selectedTier: tierData.selectedTier,
         }
@@ -240,24 +273,18 @@ module.exports = registerProvider({
       })
     },
     fromProviderRow: ({ row, settings }) => {
-      const { MINDCRAFT_APP_LOCALES } = require('../db/providerStorage/claudeShape')
+      const {
+        CLAUDE_TIER_KEYS,
+        CLAUDE_TIER_ENV_KEYS,
+        MINDCRAFT_APP_LOCALES,
+        normalizeClaudeTierData,
+      } = require('../db/providerStorage/claudeShape')
       const env = settings.env || {}
       const apiKey = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || ''
       const baseUrl = env.ANTHROPIC_BASE_URL || ''
-      const tierModels = {
-        haiku: env.ANTHROPIC_DEFAULT_HAIKU_MODEL || '',
-        sonnet: env.ANTHROPIC_DEFAULT_SONNET_MODEL || '',
-        opus: env.ANTHROPIC_DEFAULT_OPUS_MODEL || '',
-        reasoning: env.ANTHROPIC_REASONING_MODEL || '',
-      }
-      const rawModel = String(settings.model || env.ANTHROPIC_MODEL || '').trim()
-      const tier = rawModel.toLowerCase()
-      const tiers = ['haiku', 'sonnet', 'opus', 'reasoning']
-      let selectedTier = tiers.includes(tier) ? tier : ''
-      if (!selectedTier && rawModel) selectedTier = 'sonnet'
-      if (selectedTier && rawModel && !tiers.includes(tier) && !tierModels[selectedTier]) {
-        tierModels[selectedTier] = rawModel
-      }
+      const tierData = normalizeClaudeTierData(settings || {}, {})
+      const tierModels = tierData.tierModels
+      const selectedTier = tierData.selectedTier
       const language = MINDCRAFT_APP_LOCALES.includes(settings.language) ? settings.language : ''
       const permissionPolicy = settings.permissionPolicy || ''
       const effortLevel = settings.effortLevel || ''
@@ -275,16 +302,20 @@ module.exports = registerProvider({
       delete runtimeConfig.permissionPolicy
       if (MINDCRAFT_APP_LOCALES.includes(runtimeConfig.language)) delete runtimeConfig.language
       if (effortLevel) runtimeConfig.effortLevel = effortLevel
-      if (tierModels.haiku) runtimeConfig.env.ANTHROPIC_DEFAULT_HAIKU_MODEL = tierModels.haiku
-      if (tierModels.sonnet) runtimeConfig.env.ANTHROPIC_DEFAULT_SONNET_MODEL = tierModels.sonnet
-      if (tierModels.opus) runtimeConfig.env.ANTHROPIC_DEFAULT_OPUS_MODEL = tierModels.opus
-      if (tierModels.reasoning) runtimeConfig.env.ANTHROPIC_REASONING_MODEL = tierModels.reasoning
-      const primaryModel = (selectedTier && tierModels[selectedTier]) || env.ANTHROPIC_MODEL || ''
+      delete runtimeConfig.env.ANTHROPIC_REASONING_MODEL
+      for (const tier of CLAUDE_TIER_KEYS) {
+        const envKey = CLAUDE_TIER_ENV_KEYS[tier]
+        if (tierModels[tier]) runtimeConfig.env[envKey] = tierModels[tier]
+        else delete runtimeConfig.env[envKey]
+      }
+      const primaryModel = tierModels[selectedTier] || tierData.model || env.ANTHROPIC_MODEL || ''
       if (primaryModel) runtimeConfig.env.ANTHROPIC_MODEL = primaryModel
       return {
         config: { ...runtimeConfig, key: apiKey, url: baseUrl },
         tierModels,
         selectedTier,
+        model: tierData.model,
+        models: tierData.models,
         language,
         permissionPolicy,
         effortLevel,

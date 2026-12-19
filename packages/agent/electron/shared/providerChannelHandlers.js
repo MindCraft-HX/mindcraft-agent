@@ -9,7 +9,10 @@ function clone(value) {
 }
 
 function isSecretKey(key, parentKey = '') {
-  return isSecretSettingKey(key, parentKey)
+  if (isSecretSettingKey(key, parentKey)) return true
+  // Vendor-prefixed credential keys (e.g. ANTHROPIC_AUTH_TOKEN / OPENAI_API_KEY).
+  const normalized = String(key || '').trim().toLowerCase()
+  return /(?:^|[_-])(?:api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|secret|password)$/.test(normalized)
 }
 
 function redactSecrets(value, parentKey = '') {

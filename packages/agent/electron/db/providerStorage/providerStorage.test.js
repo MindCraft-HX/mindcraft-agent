@@ -652,7 +652,7 @@ test('Claude legacy with missing fields gets safe defaults', () => {
   assert.equal(result.website, '', 'website should default to empty');
   assert.equal(result.note, '', 'note should default to empty');
   assert.equal(result.selectedTier, 'sonnet', 'selectedTier should default to sonnet');
-  assert.deepEqual(result.tierModels, { haiku: '', sonnet: '', opus: '', reasoning: '' }, 'tierModels should default to empty tiers');
+  assert.deepEqual(result.tierModels, { haiku: '', sonnet: '', opus: '', fable: '' }, 'tierModels should default to empty tiers');
 });
 
 test('Claude legacy concrete config.model backfills selected tier slot and drops CodeX-only fields', () => {

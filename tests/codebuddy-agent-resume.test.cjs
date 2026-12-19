@@ -1144,32 +1144,30 @@ test('P3-7: LOGIN_GET_STATUS reports the in-flight login progress and clears it 
   await loginCancel()
 })
 
-test('鉴权方式未设置时默认 API Key 模式；点过“账号登录”才写入并记住 account（2026-12-18 用户决定）', async () => {
-  // 此前“什么都没配”会被自动写成 account，全新环境的输入框于是显示“登录后可选”（ui-contract 3.2）。
-  // 用户决定：第一次默认 API Key 模式，后面记住上次的。
+test('鉴权方式未设置时默认账号登录模式（2026-12-19 决定）；只有用户显式切换才写入并记住', async () => {
   const { readCodebuddyAuthMode, ensureCodebuddyAuthMode, resetCodebuddyAuthModeForTest } = codebuddyAgent.__test__
   resetCodebuddyAuthModeForTest()
   try {
+    assert.equal(readCodebuddyAuthMode(), 'account')
+    assert.equal(await ensureCodebuddyAuthMode(), 'account')
+    assert.deepEqual(await handlers[CODEBUDDY_CHANNELS.GET_AUTH_MODE](), { authMode: 'account' })
+    assert.equal((await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()).authMode, 'account')
+
+    // 用户切到 API Key 模式才写入并记住
+    assert.deepEqual(await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'apiKey' }), { ok: true, authMode: 'apiKey' })
     assert.equal(readCodebuddyAuthMode(), 'apiKey')
     assert.equal(await ensureCodebuddyAuthMode(), 'apiKey')
     assert.deepEqual(await handlers[CODEBUDDY_CHANNELS.GET_AUTH_MODE](), { authMode: 'apiKey' })
     assert.equal((await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()).authMode, 'apiKey')
-    // 全新环境不能发起登录：登录入口只在用户选了“账号登录”之后才可用
+    // API Key 模式下不发起登录
     const hostsBefore = loginHostCalls.length
     assert.deepEqual(await loginStart({ sender: makeSender() }), { ok: false, reason: 'account_mode_required' })
-    assert.equal(loginHostCalls.length, hostsBefore, 'no login host is created under the default mode')
-
-    // 用户点“账号登录”才写入并记住
-    assert.deepEqual(await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'account' }), { ok: true, authMode: 'account' })
-    assert.equal(readCodebuddyAuthMode(), 'account')
-    assert.equal(await ensureCodebuddyAuthMode(), 'account')
-    assert.deepEqual(await handlers[CODEBUDDY_CHANNELS.GET_AUTH_MODE](), { authMode: 'account' })
+    assert.equal(loginHostCalls.length, hostsBefore, 'no login host is created in API key mode')
   } finally {
-    // 其余用例的 beforeEach 会各自设置 account；这里只保证本用例的“未设置”状态不外溢。
+    // 其余用例的 beforeEach 会各自设置鉴权方式；这里只保证本用例的“未设置”状态不外溢。
     resetCodebuddyAuthModeForTest()
   }
 })
-
 test('账号模式的只读登录态：GET_API_CONFIG 只看 local_storage 的登录标志条目，不启动 CLI、不发起登录', async () => {
   // 共用壳输入框用（ui-contract 3.2）。LOGIN_GET_STATUS 的探活会真实启动一次 CLI，只给设置页用。
   const storageDir = path.join(tmpHome, '.codebuddy', 'local_storage')

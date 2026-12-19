@@ -35,9 +35,12 @@ const { getDb, persistDb } = require('./db/index')
 const { getClaudePref, setClaudePref, getDiagnosticsClaudeFreeze, setDiagnosticsClaudeFreeze } = require('./settingsFacade')
 const { previewLocalCliConfig, annotateConflicts, commitImport } = require('./db/import/index')
 const { getProviders, setProviders } = require('./db/providerStorage')
-const { normalizeClaudeTierData } = require('./db/providerStorage/claudeShape')
+const { normalizeClaudeTierData, CLAUDE_TIER_KEYS, isLegacyTierAlias } = require('./db/providerStorage/claudeShape')
 const { CLAUDE_CHANNELS, CORE_CHANNELS } = require('../shared/ipcChannels')
 const { resolveClaudeSessionModel } = require('../shared/providerModelGuard.cjs')
+const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe')
+const { mergeProviderSecrets, publicPayload } = require('./shared/providerChannelHandlers')
+const { getClaudeSupportedModels, invalidateClaudeSupportedModelsCache } = require('./claude/supportedModels')
 const {
   cloneWithFallback: cloneSkillRepoWithFallback,
   copySkillDirAtomic,
@@ -739,14 +742,15 @@ async function scanCliSessionsForProject(cwd) {
 
 function normalizeClaudeSessionMeta(data = {}) {
   const validEfforts = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
-  const validTiers = new Set(['haiku', 'sonnet', 'opus', 'reasoning'])
+  const validTiers = new Set(CLAUDE_TIER_KEYS)
   const model = typeof data.model === 'string' ? data.model.trim() : ''
   const effortRaw = typeof data.effort === 'string' ? data.effort.trim().toLowerCase() : ''
-  const modelTier = typeof data.modelTier === 'string' ? data.modelTier.trim().toLowerCase() : ''
+  const tierRaw = typeof data.modelTier === 'string' ? data.modelTier.trim().toLowerCase() : ''
+  const modelTier = tierRaw === 'reasoning' ? 'sonnet' : (validTiers.has(tierRaw) ? tierRaw : '')
   return {
     model,
     effort: validEfforts.has(effortRaw) ? effortRaw : '',
-    modelTier: validTiers.has(modelTier) ? modelTier : '',
+    modelTier,
   }
 }
 
@@ -995,6 +999,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     delete next.primaryApiKey
     delete next.baseURL
     delete next.apiBaseUrl
+    if (next.env && typeof next.env === 'object') delete next.env.ANTHROPIC_REASONING_MODEL
     if (next.permissionPolicy !== undefined) {
       if (!preserveExistingInternal || getClaudePref('permissionPolicy') === undefined) {
         setClaudePref('permissionPolicy', next.permissionPolicy)
@@ -1535,7 +1540,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       if (fv && typeof fv === 'object' && Object.keys(fv).length > 0) return fv;
       const stored = internalConf.get('tierModels', null)
       if (stored) return stored
-      return s.tierModels || { haiku: '', sonnet: '', opus: '', reasoning: '' }
+      return s.tierModels || { haiku: '', sonnet: '', opus: '', fable: '' }
     }
 
     // 兼容旧键名 -> settings.json 字段映射
@@ -1544,11 +1549,15 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     if (key === 'claudeEffortLevel') return _resolveFacadePref('effortLevel', 'claudeEffortLevel', s.effortLevel || def)
     if (key === 'claudeSelectedTier') {
       // 优先从 settingsFacade 读取 tier（T198：与 settings.json model 字段解耦）
-      const stored = getClaudePref('selectedTier')
-      if (stored && ['haiku', 'sonnet', 'opus', 'reasoning'].includes(stored)) return stored
+      const stored = typeof getClaudePref('selectedTier') === 'string'
+        ? getClaudePref('selectedTier').trim().toLowerCase()
+        : ''
+      if (stored === 'reasoning') return 'sonnet'
+      if (stored && CLAUDE_TIER_KEYS.includes(stored)) return stored
       // 兜底：从 settings.json model 推断（向后兼容旧版本未迁移到 settingsFacade 的场景）
-      const raw = (typeof s.model === 'string' ? s.model : 'sonnet').toLowerCase()
-      return ['haiku', 'sonnet', 'opus', 'reasoning'].includes(raw) ? raw : 'sonnet'
+      const raw = (typeof s.model === 'string' ? s.model : 'sonnet').trim().toLowerCase()
+      if (raw === 'reasoning') return 'sonnet'
+      return CLAUDE_TIER_KEYS.includes(raw) ? raw : 'sonnet'
     }
     if (key === 'claudeModels') return s.models || []
     if (key === 'claudeProviders') {
@@ -1572,7 +1581,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     }
     if (key === 'claudeExecutablePath') { setClaudePref('executablePath', val); return }
     if (key.startsWith('tierModels.')) {
-      const tm = getClaudePref('tierModels') || { haiku: '', sonnet: '', opus: '', reasoning: '' }
+      const tm = getClaudePref('tierModels') || { haiku: '', sonnet: '', opus: '', fable: '' }
       tm[key.split('.')[1]] = val
       setClaudePref('tierModels', tm)
       return
@@ -1763,6 +1772,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const val = String(p || '').trim()
     confSet('claudeExecutablePath', val)
     resetSystemClaudeCache()
+    invalidateClaudeSupportedModelsCache()
     return true
   })
   ipcMain.handle(CLAUDE_CHANNELS.BROWSE_EXECUTABLE, async () => {
@@ -1880,6 +1890,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         })
       })
       resetSystemClaudeCache()
+      invalidateClaudeSupportedModelsCache()
       const newPath = await findSystemClaude()
       // 通过 npm list -g 直接读取实际安装版本（不依赖二进制发现，兜底旧版本显示问题）
       let installedVersion = null
@@ -2054,13 +2065,15 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       const tierData = normalizeClaudeTierData(active.config || {}, {
         tierModels: active.tierModels,
         selectedTier: active.selectedTier,
+        model: active.model,
+        models: active.models,
       })
       const requestedEffort = String(active.effortLevel ?? active.config?.effortLevel ?? '').trim().toLowerCase()
       return {
         activeProvider: active,
         selectedTier: tierData.selectedTier,
         tierModels: tierData.tierModels,
-        model: tierData.tierModels[tierData.selectedTier] || null,
+        model: tierData.model || null,
         effortLevel: ['low', 'medium', 'high', 'xhigh', 'max'].includes(requestedEffort) ? requestedEffort : 'medium',
       }
     }
@@ -2069,18 +2082,25 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const selectedTier = confGet('claudeSelectedTier', 'sonnet')
     const storedModels = confGet('tierModels', {}) || {}
     const systemModels = readTierModelsFromSystemSettings()
-    const tierModels = {
-      haiku: String(storedModels.haiku || systemModels.haiku || '').trim(),
-      sonnet: String(storedModels.sonnet || systemModels.sonnet || '').trim(),
-      opus: String(storedModels.opus || systemModels.opus || '').trim(),
-      reasoning: String(storedModels.reasoning || systemModels.reasoning || '').trim(),
-    }
+    const systemSettings = readSystemSettingsJson() || {}
+    const legacySystemReasoning = String(systemSettings.env?.ANTHROPIC_REASONING_MODEL || '').trim()
+    const tierData = normalizeClaudeTierData(systemSettings, {
+      tierModels: {
+        haiku: String(storedModels.haiku || systemModels.haiku || '').trim(),
+        sonnet: String(storedModels.sonnet || systemModels.sonnet || '').trim(),
+        opus: String(storedModels.opus || systemModels.opus || '').trim(),
+        fable: String(storedModels.fable || systemModels.fable || '').trim(),
+        reasoning: String(storedModels.reasoning || legacySystemReasoning || '').trim(),
+      },
+      selectedTier,
+      model: confGet('claudeModel', ''),
+    })
     const requestedEffort = String(confGet('claudeEffortLevel', 'medium')).trim().toLowerCase()
     return {
       activeProvider: null,
-      selectedTier,
-      tierModels,
-      model: tierModels[selectedTier] || String(confGet('claudeModel', '')).trim() || null,
+      selectedTier: tierData.selectedTier,
+      tierModels: tierData.tierModels,
+      model: tierData.model || null,
       effortLevel: ['low', 'medium', 'high', 'xhigh', 'max'].includes(requestedEffort) ? requestedEffort : 'medium',
     }
   }
@@ -2112,7 +2132,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       haiku: null,
       sonnet: null,
       opus: null,
-      reasoning: null,
+      fable: null,
     }
 
     const mergedTierModels = defaults.tierModels
@@ -2138,7 +2158,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           haiku: env.ANTHROPIC_DEFAULT_HAIKU_MODEL,
           sonnet: env.ANTHROPIC_DEFAULT_SONNET_MODEL,
           opus: env.ANTHROPIC_DEFAULT_OPUS_MODEL,
-          reasoning: env.ANTHROPIC_REASONING_MODEL,
+          fable: env.ANTHROPIC_DEFAULT_FABLE_MODEL,
         }[selectedTier] || '').trim()
         // 兜底：从顶级字段读取
         const topKey = sj.primaryApiKey || sj.apiKey || ''
@@ -2168,18 +2188,20 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   }
 
   function buildClaudeRuntimeSettingsPatch(runtimeConfig = {}) {
-    const selectedTier = ['haiku', 'sonnet', 'opus', 'reasoning'].includes(runtimeConfig?.selectedTier)
-      ? runtimeConfig.selectedTier
-      : 'sonnet'
+    const rawTier = String(runtimeConfig?.selectedTier || '').trim().toLowerCase()
+    const selectedTier = CLAUDE_TIER_KEYS.includes(rawTier) ? rawTier : 'sonnet'
     const env = {}
     if (runtimeConfig?.apiKey) env.ANTHROPIC_AUTH_TOKEN = runtimeConfig.apiKey
     if (runtimeConfig?.baseURL) env.ANTHROPIC_BASE_URL = runtimeConfig.baseURL
     if (runtimeConfig?.tierModels?.haiku) env.ANTHROPIC_DEFAULT_HAIKU_MODEL = runtimeConfig.tierModels.haiku
     if (runtimeConfig?.tierModels?.sonnet) env.ANTHROPIC_DEFAULT_SONNET_MODEL = runtimeConfig.tierModels.sonnet
     if (runtimeConfig?.tierModels?.opus) env.ANTHROPIC_DEFAULT_OPUS_MODEL = runtimeConfig.tierModels.opus
-    if (runtimeConfig?.tierModels?.reasoning) env.ANTHROPIC_REASONING_MODEL = runtimeConfig.tierModels.reasoning
+    if (runtimeConfig?.tierModels?.fable) env.ANTHROPIC_DEFAULT_FABLE_MODEL = runtimeConfig.tierModels.fable
     // 写入实际模型 ID 而非 tier 名（T198 解耦：SDK 直接使用实际模型，不依赖内部 tier 映射）
-    const actualModel = runtimeConfig?.model || runtimeConfig?.tierModels?.[selectedTier] || selectedTier
+    const requestedModel = typeof runtimeConfig?.model === 'string' ? runtimeConfig.model.trim() : ''
+    const actualModel = (requestedModel && requestedModel.toLowerCase() !== 'reasoning')
+      ? requestedModel
+      : (runtimeConfig?.tierModels?.[selectedTier] || selectedTier)
     const effortLevel = ['low', 'medium', 'high', 'xhigh', 'max'].includes(runtimeConfig?.effortLevel)
       ? runtimeConfig.effortLevel
       : readEffortLevel()
@@ -2199,6 +2221,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const merged = sanitizeClaudeSettingsForWrite({ ...existing, ...patch }, {
       preserveExistingInternal: true,
     })
+    if (merged.env && typeof merged.env === 'object') delete merged.env.ANTHROPIC_REASONING_MODEL
     const tmp = `${settingsPath}.${process.pid}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(merged, null, 2), 'utf8')
     try {
@@ -2219,7 +2242,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const sj = readSystemSettingsJson() || {}
     const env = sj && typeof sj.env === 'object' && sj.env ? sj.env : {}
     const tier = (typeof sj.model === 'string' ? sj.model.trim().toLowerCase() : '') || 'sonnet'
-    const tierKey = ['haiku', 'sonnet', 'opus', 'reasoning'].includes(tier) ? tier : 'sonnet'
+    const tierKey = CLAUDE_TIER_KEYS.includes(tier) ? tier : 'sonnet'
 
     const apiKey = String(
       env.ANTHROPIC_AUTH_TOKEN || sj.primaryApiKey || sj.apiKey || ''
@@ -2234,11 +2257,12 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       haiku: String(env.ANTHROPIC_DEFAULT_HAIKU_MODEL || '').trim(),
       sonnet: String(env.ANTHROPIC_DEFAULT_SONNET_MODEL || '').trim(),
       opus: String(env.ANTHROPIC_DEFAULT_OPUS_MODEL || '').trim(),
-      reasoning: String(env.ANTHROPIC_REASONING_MODEL || '').trim(),
+      fable: String(env.ANTHROPIC_DEFAULT_FABLE_MODEL || '').trim(),
     }
     // T198: sj.model 现为实际模型 ID（非 tier 名），优先使用；兜底按 tierKey 取分级模型
+    const rawSjModel = typeof sj.model === 'string' ? sj.model.trim() : ''
     const model = String(
-      (typeof sj.model === 'string' && sj.model.trim() && !['haiku', 'sonnet', 'opus', 'reasoning'].includes(sj.model) ? sj.model : '') ||
+      (rawSjModel && !isLegacyTierAlias(rawSjModel) ? rawSjModel : '') ||
       tierMap[tierKey] ||
       env.ANTHROPIC_MODEL ||
       sj.defaultModel ||
@@ -2250,7 +2274,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     if (env.ANTHROPIC_DEFAULT_HAIKU_MODEL) tierEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL = env.ANTHROPIC_DEFAULT_HAIKU_MODEL
     if (env.ANTHROPIC_DEFAULT_SONNET_MODEL) tierEnv.ANTHROPIC_DEFAULT_SONNET_MODEL = env.ANTHROPIC_DEFAULT_SONNET_MODEL
     if (env.ANTHROPIC_DEFAULT_OPUS_MODEL) tierEnv.ANTHROPIC_DEFAULT_OPUS_MODEL = env.ANTHROPIC_DEFAULT_OPUS_MODEL
-    if (env.ANTHROPIC_REASONING_MODEL) tierEnv.ANTHROPIC_REASONING_MODEL = env.ANTHROPIC_REASONING_MODEL
+    if (env.ANTHROPIC_DEFAULT_FABLE_MODEL) tierEnv.ANTHROPIC_DEFAULT_FABLE_MODEL = env.ANTHROPIC_DEFAULT_FABLE_MODEL
 
     return { apiKey, baseURL, model, tierKey, tierEnv }
   }
@@ -2373,11 +2397,21 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     return true
   })
   ipcMain.handle(CLAUDE_CHANNELS.GET_PROVIDERS, async () => readClaudeProviders())
+  ipcMain.handle(CLAUDE_CHANNELS.GET_PROVIDERS_PUBLIC, async () => publicPayload(await readClaudeProviders().catch(() => null)))
+  ipcMain.handle(CLAUDE_CHANNELS.PROBE_CHANNEL, async (_, payload = {}) => {
+    const stored = await readClaudeProviders().catch(() => null)
+    const target = resolveProbeTarget(payload, stored?.providers || [])
+    return probeChannel({ protocol: 'anthropic', url: target.url, key: target.key })
+  })
+  ipcMain.handle(CLAUDE_CHANNELS.GET_SUPPORTED_MODELS, async () => getClaudeSupportedModels())
   ipcMain.handle(CLAUDE_CHANNELS.SET_PROVIDERS, async (_, data) => {
     if (!claudeProvidersStateShadow) await readClaudeProviders().catch(() => null)
     const previousState = getClaudeProvidersStateShadow()
     const previousActive = previousState.providers?.[previousState.activeIdx] || null
-    const providers = Array.isArray(data?.providers) ? data.providers : []
+    const incoming = Array.isArray(data?.providers)
+      ? data.providers.filter(provider => provider && typeof provider === 'object')
+      : []
+    const providers = mergeProviderSecrets(incoming, previousState.providers || [])
     let activeIdx = -1
     if (previousActive?.id) {
       activeIdx = providers.findIndex(provider => provider?.id === previousActive.id)
@@ -2388,32 +2422,35 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const ok = await writeClaudeProviders({ providers, activeIdx })
     if (!ok) return { ok: false, error: 'DB write failed' }
     if (providers.length === 0) resetAgentRuntime('providers-cleared')
-    return { ok: true }
+    const next = await readClaudeProviders().catch(() => null)
+    return { ok: true, ...publicPayload(next) }
   })
   ipcMain.handle(CLAUDE_CHANNELS.ACTIVATE_PROVIDER, async (_, data) => {
     if (!claudeProvidersStateShadow) await readClaudeProviders().catch(() => null)
     const previousState = JSON.parse(JSON.stringify(getClaudeProvidersStateShadow()))
-    const providers = Array.isArray(data?.providers) ? data.providers : []
+    const incoming = Array.isArray(data?.providers)
+      ? data.providers.filter(provider => provider && typeof provider === 'object')
+      : []
+    const providers = mergeProviderSecrets(incoming, previousState.providers || [])
     const activeIdx = Number.isInteger(data?.activeIdx) ? data.activeIdx : -1
-    const selectedTier = ['haiku', 'sonnet', 'opus', 'reasoning'].includes(data?.selectedTier)
-      ? data.selectedTier
-      : 'sonnet'
     const active = activeIdx >= 0 && activeIdx < providers.length ? providers[activeIdx] : null
     const inputTierModels = data?.tierModels && typeof data.tierModels === 'object' ? data.tierModels : null
-    const tierModels = {
-      haiku: (inputTierModels?.haiku ?? active?.tierModels?.haiku ?? '').toString().trim(),
-      sonnet: (inputTierModels?.sonnet ?? active?.tierModels?.sonnet ?? '').toString().trim(),
-      opus: (inputTierModels?.opus ?? active?.tierModels?.opus ?? '').toString().trim(),
-      reasoning: (inputTierModels?.reasoning ?? active?.tierModels?.reasoning ?? '').toString().trim(),
-    }
+    const requestedModel = typeof data?.model === 'string' ? data.model.trim() : ''
+    const tierData = normalizeClaudeTierData(active?.config || {}, {
+      tierModels: inputTierModels || active?.tierModels,
+      selectedTier: data?.selectedTier ?? active?.selectedTier,
+      model: requestedModel || active?.model,
+      models: active?.models,
+    })
+    const tierModels = tierData.tierModels
+    const selectedTier = tierData.selectedTier
     const fallbackModel = {
       haiku: null,
       sonnet: null,
       opus: null,
-      reasoning: null,
+      fable: null,
     }
-    const requestedModel = typeof data?.model === 'string' ? data.model.trim() : ''
-    const model = requestedModel || (tierModels[selectedTier] || '').trim() || fallbackModel[selectedTier]
+    const model = requestedModel || tierData.model || (tierModels[selectedTier] || '').trim() || fallbackModel[selectedTier]
     const requestedEffort = String(data?.effortLevel || active?.effortLevel || active?.config?.effortLevel || '').trim().toLowerCase()
     const effortLevel = ['low', 'medium', 'high', 'xhigh', 'max'].includes(requestedEffort) ? requestedEffort : 'medium'
 
@@ -2421,6 +2458,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       active.tierModels = tierModels
       active.selectedTier = selectedTier
       active.effortLevel = effortLevel
+      active.model = tierData.model || model || ''
+      active.models = tierData.models
     }
 
     // Write providers to SQLite via repository (T195: legacy confSet projection removed)
@@ -2453,7 +2492,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
     sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL',
     opus: 'ANTHROPIC_DEFAULT_OPUS_MODEL',
-    reasoning: 'ANTHROPIC_REASONING_MODEL',
+    fable: 'ANTHROPIC_DEFAULT_FABLE_MODEL',
   }
 
   function readTierModelsFromSystemSettings() {
@@ -2463,7 +2502,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       haiku: String(env.ANTHROPIC_DEFAULT_HAIKU_MODEL || '').trim(),
       sonnet: String(env.ANTHROPIC_DEFAULT_SONNET_MODEL || '').trim(),
       opus: String(env.ANTHROPIC_DEFAULT_OPUS_MODEL || '').trim(),
-      reasoning: String(env.ANTHROPIC_REASONING_MODEL || '').trim(),
+      fable: String(env.ANTHROPIC_DEFAULT_FABLE_MODEL || '').trim(),
     }
   }
 
@@ -2521,17 +2560,16 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           const key = sj.env?.ANTHROPIC_AUTH_TOKEN || sj.primaryApiKey || sj.apiKey || ''
           if (key) {
             const url = sj.env?.ANTHROPIC_BASE_URL || sj.baseURL || sj.apiBaseUrl || ''
+            const tierData = normalizeClaudeTierData(sj, {})
             const defaultProvider = {
               name: '从 MindCraft 导入',
               key,
               url,
               config: sj,
-              tierModels: {
-                haiku: (sj.env?.ANTHROPIC_DEFAULT_HAIKU_MODEL || '').trim(),
-                sonnet: (sj.env?.ANTHROPIC_DEFAULT_SONNET_MODEL || '').trim(),
-                opus: (sj.env?.ANTHROPIC_DEFAULT_OPUS_MODEL || '').trim(),
-                reasoning: (sj.env?.ANTHROPIC_REASONING_MODEL || '').trim(),
-              },
+              model: tierData.model,
+              models: tierData.models,
+              tierModels: tierData.tierModels,
+              selectedTier: tierData.selectedTier,
             }
             confSet('claudeProviders', { providers: [defaultProvider], activeIdx: 0 })
             imported.providers = 1
@@ -4302,23 +4340,24 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       haiku: null,
       sonnet: null,
       opus: null,
-      reasoning: null,
+      fable: null,
     }
     const tierFromEnv = {
       haiku: String(env.ANTHROPIC_DEFAULT_HAIKU_MODEL || '').trim(),
       sonnet: String(env.ANTHROPIC_DEFAULT_SONNET_MODEL || '').trim(),
       opus: String(env.ANTHROPIC_DEFAULT_OPUS_MODEL || '').trim(),
-      reasoning: String(env.ANTHROPIC_REASONING_MODEL || '').trim(),
+      fable: String(env.ANTHROPIC_DEFAULT_FABLE_MODEL || '').trim(),
     }
     const apiKey = String(env.ANTHROPIC_AUTH_TOKEN || sj?.primaryApiKey || sj?.apiKey || '').trim()
     let baseURL = String(env.ANTHROPIC_BASE_URL || sj?.baseURL || sj?.apiBaseUrl || '').trim()
     // T198: sj.model 现为实际模型 ID（非 tier 名）；兼容旧格式（tier 名）通过反向匹配 env 分级模型
     let model = ''
     const sjModel = typeof sj?.model === 'string' ? sj.model.trim() : ''
-    const isTierName = ['haiku', 'sonnet', 'opus', 'reasoning'].includes(sjModel)
+    const sjModelLower = sjModel.toLowerCase()
+    const isTierName = CLAUDE_TIER_KEYS.includes(sjModelLower) || sjModelLower === 'reasoning'
     if (isTierName) {
-      // 旧格式：sj.model 是 tier 名 → 按 env 分级模型查找
-      model = (tierFromEnv[sjModel] || '').trim()
+      // 旧格式：sj.model 是 tier 名 → 按 env 分级模型查找（旧 reasoning 归一为 sonnet）
+      model = (tierFromEnv[sjModelLower === 'reasoning' ? 'sonnet' : sjModelLower] || '').trim()
     } else if (sjModel) {
       // 新格式（T198）：sj.model 是实际模型 ID → 直接使用
       model = sjModel
@@ -4327,7 +4366,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     if (!model) model = (tierFromEnv.sonnet || fallbackModel.sonnet || '').trim()
     if (baseURL && !baseURL.endsWith('/')) baseURL += '/'
     const tierEnv = {}
-    for (const k of ['ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_REASONING_MODEL']) {
+    for (const k of ['ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL']) {
       if (env[k]) tierEnv[k] = env[k]
     }
     return { apiKey, baseURL, model, tierEnv }

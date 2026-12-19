@@ -53,6 +53,36 @@ test('public provider payload redacts every credential projection and preserves 
   assert.doesNotMatch(JSON.stringify(result), /top-secret|env-secret|header-secret|duplicate-secret|meta-secret|token-secret/)
 })
 
+test('vendor-prefixed credential env keys are redacted and restored on save', () => {
+  const stored = {
+    activeIdx: 0,
+    providers: [{
+      id: 'claude-row',
+      name: 'Claude',
+      key: 'top-secret',
+      config: {
+        env: {
+          ANTHROPIC_AUTH_TOKEN: 'anthropic-token-secret',
+          ANTHROPIC_API_KEY: 'anthropic-api-secret',
+          ANTHROPIC_BASE_URL: 'https://api.example.invalid',
+        },
+      },
+    }],
+  }
+  const pub = publicPayload(stored)
+  assert.equal(pub.providers[0].key, '')
+  assert.equal(pub.providers[0].hasApiKey, true)
+  assert.equal(pub.providers[0].config.env.ANTHROPIC_AUTH_TOKEN, '')
+  assert.equal(pub.providers[0].config.env.ANTHROPIC_API_KEY, '')
+  assert.equal(pub.providers[0].config.env.ANTHROPIC_BASE_URL, 'https://api.example.invalid')
+  assert.doesNotMatch(JSON.stringify(pub), /top-secret|anthropic-token-secret|anthropic-api-secret/)
+
+  const merged = mergeProviderSecrets(pub.providers, stored.providers)
+  assert.equal(merged[0].key, 'top-secret')
+  assert.equal(merged[0].config.env.ANTHROPIC_AUTH_TOKEN, 'anthropic-token-secret')
+  assert.equal(merged[0].config.env.ANTHROPIC_API_KEY, 'anthropic-api-secret')
+})
+
 test('blank public secrets restore the matching stored provider without borrowing another provider', () => {
   const previous = [
     { id: 'a', key: 'key-a', settingsConfig: { env: { GEMINI_API_KEY: 'env-a' } } },

@@ -221,6 +221,7 @@ function createCodebuddyStreamTransformer({ onEvent = () => {}, onMetrics = () =
         outputTokens: turnUsage.outputTokens,
         cacheReadTokens: turnUsage.cacheReadTokens,
         cacheCreationTokens: turnUsage.cacheCreationTokens,
+        ...(Number(event.duration_ms || 0) > 0 ? { durationMs: Number(event.duration_ms) } : {}),
       });
       if (event.is_error === true) {
         // A.4 决策①：错误以 error item + turn.completed(success=false) 表达

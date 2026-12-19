@@ -32,7 +32,7 @@ const { toCodebuddyRuntime } = require('./db/providerStorage/codebuddyShape');
 const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers');
 const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe');
 const { omitEnvironmentKeys } = require('./shared/envCredentials');
-const { DEFAULT_AUTH_MODE } = require('./shared/authMode');
+const { resolveAuthModeDefault } = require('./shared/authMode');
 const {
   findSessionRecordByProvider,
   deleteSessionRecordsByProvider,
@@ -111,8 +111,9 @@ function readCodebuddyAuthMode() {
   const stored = String(codebuddyRuntimeConf.get('codebuddyAuthMode', '') || '').trim();
   if (stored === 'account' || stored === 'apiKey') return stored;
   if (resolvedCodebuddyAuthMode) return resolvedCodebuddyAuthMode;
-  // 未设置过：默认 API Key 渠道模式（shared/authMode.js）；account 只在用户点过“账号登录”后写入。
-  return DEFAULT_AUTH_MODE;
+  // 未设置过：WorkBuddy 默认账号登录模式（shared/authMode.js 只收默认值参数，不存 provider 名）；
+  // 只有用户显式切换才写入并记住（writeCodebuddyAuthMode）。
+  return resolveAuthModeDefault('account');
 }
 
 async function ensureCodebuddyAuthMode() {
@@ -120,7 +121,7 @@ async function ensureCodebuddyAuthMode() {
   if (stored === 'account' || stored === 'apiKey') return stored;
   if (resolvedCodebuddyAuthMode) return resolvedCodebuddyAuthMode;
   // 默认值只在内存里解析、不落盘：落盘的只会是用户的选择（writeCodebuddyAuthMode）。
-  resolvedCodebuddyAuthMode = DEFAULT_AUTH_MODE;
+  resolvedCodebuddyAuthMode = resolveAuthModeDefault('account');
   return resolvedCodebuddyAuthMode;
 }
 
@@ -925,6 +926,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
               outputTokens: sample.outputTokens,
               cacheReadTokens: sample.cacheReadTokens,
               cacheCreationTokens: sample.cacheCreationTokens,
+              ...(sample.durationMs > 0 ? { durationMs: sample.durationMs } : {}),
               _runId: runId,
             });
           },

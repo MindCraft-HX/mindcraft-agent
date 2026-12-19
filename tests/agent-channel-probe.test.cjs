@@ -222,6 +222,37 @@ test('both providers register the probe IPC and the renderer reaches it through 
   assert.match(read('packages/agent/electron/antigravity/runtimeConfig.js'), /modelOptions: channelModelOptions\(\{ model: runtime\.model, models: active\?\.models \}\)/)
 })
 
+test('claude and codex register protocol probes, public provider channels, and supportedModels IPC', () => {
+  const channels = read('packages/agent/shared/ipcChannels.js')
+  assert.match(channels, /PROBE_CHANNEL: 'claude-probe-channel'/)
+  assert.match(channels, /GET_SUPPORTED_MODELS: 'claude-get-supported-models'/)
+  assert.match(channels, /GET_PROVIDERS_PUBLIC: 'claude-get-providers-public'/)
+  assert.match(channels, /PROBE_CHANNEL: 'codex-probe-channel'/)
+  assert.match(channels, /ACTIVATE_PROVIDER: 'codex-activate-provider'/)
+  assert.match(channels, /GET_PROVIDERS_PUBLIC: 'codex-get-providers-public'/)
+
+  const preload = read('packages/agent/preload/index.js')
+  assert.match(preload, /claudeProbeChannel: \(payload\) => ipcRenderer\.invoke\(CLAUDE_CHANNELS\.PROBE_CHANNEL, payload\)/)
+  assert.match(preload, /claudeGetSupportedModels: \(\) => ipcRenderer\.invoke\(CLAUDE_CHANNELS\.GET_SUPPORTED_MODELS\)/)
+  assert.match(preload, /claudeGetPublicProviders: \(\) => ipcRenderer\.invoke\(CLAUDE_CHANNELS\.GET_PROVIDERS_PUBLIC\)/)
+  assert.match(preload, /claudeCheckEnvironment: \(forceRefresh = false\) => ipcRenderer\.invoke\(CLAUDE_CHANNELS\.CHECK_ENVIRONMENT, forceRefresh\)/)
+  assert.match(preload, /codexProbeChannel: \(payload\) => ipcRenderer\.invoke\(CODEX_CHANNELS\.PROBE_CHANNEL, payload\)/)
+  assert.match(preload, /codexActivateProvider: \(data\) => ipcRenderer\.invoke\(CODEX_CHANNELS\.ACTIVATE_PROVIDER, data\)/)
+  assert.match(preload, /codexGetPublicProviders: \(\) => ipcRenderer\.invoke\(CODEX_CHANNELS\.GET_PROVIDERS_PUBLIC\)/)
+  assert.match(preload, /codexGetApiConfig: \(\) => ipcRenderer\.invoke\(CODEX_CHANNELS\.GET_API_CONFIG\)/)
+
+  const claude = read('packages/agent/electron/claudeAgent.js')
+  assert.match(claude, /ipcMain\.handle\(CLAUDE_CHANNELS\.PROBE_CHANNEL/)
+  assert.match(claude, /probeChannel\(\{ protocol: 'anthropic', url: target\.url, key: target\.key \}\)/)
+  assert.match(claude, /ipcMain\.handle\(CLAUDE_CHANNELS\.GET_SUPPORTED_MODELS/)
+  assert.match(claude, /ipcMain\.handle\(CLAUDE_CHANNELS\.GET_PROVIDERS_PUBLIC/)
+  const codex = read('packages/agent/electron/codexAgent.js')
+  assert.match(codex, /ipcMain\.handle\(CODEX_CHANNELS\.PROBE_CHANNEL/)
+  assert.match(codex, /probeChannel\(\{ protocol: 'openai', url: target\.url, key: target\.key \}\)/)
+  assert.match(codex, /ipcMain\.handle\(CODEX_CHANNELS\.GET_PROVIDERS_PUBLIC/)
+  assert.match(codex, /ipcMain\.handle\(CODEX_CHANNELS\.ACTIVATE_PROVIDER/)
+})
+
 test('the WorkBuddy channel port feature is gone from the product', () => {
   const files = [
     'packages/agent/electron/codebuddyAgent.js',

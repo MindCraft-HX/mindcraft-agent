@@ -23,14 +23,15 @@
 
 'use strict'
 
-const CLAUDE_MODEL_TIERS = ['haiku', 'sonnet', 'opus', 'reasoning']
+const CLAUDE_MODEL_TIERS = ['haiku', 'sonnet', 'opus', 'fable']
+const LEGACY_CLAUDE_REASONING_TIER = 'reasoning'
 
 // CodeX 模型选择器的兜底槽位（与 codeX/utils/modelSlots.mjs 共用同一常量）：
 // 仅当激活 provider 的对应备选槽未配置时补位。
 const CODEX_MODEL_SLOT_FALLBACKS = ['gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-5.6-luna']
 
 function normalizeClaudeTierModels(tierModels) {
-  const result = { haiku: '', sonnet: '', opus: '', reasoning: '' }
+  const result = { haiku: '', sonnet: '', opus: '', fable: '' }
   if (!tierModels || typeof tierModels !== 'object') return result
   for (const tier of CLAUDE_MODEL_TIERS) {
     result[tier] = String(tierModels[tier] || '').trim()
@@ -41,6 +42,14 @@ function normalizeClaudeTierModels(tierModels) {
 function normalizeClaudeTier(value) {
   const tier = String(value || '').trim().toLowerCase()
   return CLAUDE_MODEL_TIERS.includes(tier) ? tier : ''
+}
+
+// 旧数据里的 'reasoning' 档位统一归一为 'sonnet'（绝不把字面量 reasoning 当模型或档位）。
+function normalizeRequestedClaudeTier(value) {
+  const tier = String(value || '').trim().toLowerCase()
+  if (CLAUDE_MODEL_TIERS.includes(tier)) return tier
+  if (tier === LEGACY_CLAUDE_REASONING_TIER) return 'sonnet'
+  return ''
 }
 
 // 模型在 provider 的 tier 表里对应的 tier（同模型占多个 tier 时取最低档）
@@ -57,7 +66,7 @@ function claudeTierOfModel(tierModels, model) {
  *
  * @param {object} options
  * @param {string} [options.requestedModel] 会话记录 / UI 请求的模型名（可为空）
- * @param {string} [options.requestedTier]   会话记录的 tier（haiku|sonnet|opus|reasoning）
+ * @param {string} [options.requestedTier]   会话记录的 tier（haiku|sonnet|opus|fable；旧 reasoning 归一为 sonnet）
  * @param {object} [options.activeTierModels] 激活 provider 的 tier 模型表
  * @param {string} [options.activeSelectedTier] 激活 provider 的默认 tier
  * @param {string} [options.fallbackModel]   激活 provider 的默认模型
@@ -70,11 +79,13 @@ function resolveClaudeSessionModel({
   activeSelectedTier = '',
   fallbackModel = '',
 } = {}) {
-  const requested = String(requestedModel || '').trim()
+  let requested = String(requestedModel || '').trim()
+  // 历史数据里模型字段可能存了旧档位字面量 'reasoning'：按“未指定模型/默认档”处理。
+  if (requested.toLowerCase() === LEGACY_CLAUDE_REASONING_TIER) requested = ''
   const fallback = String(fallbackModel || '').trim()
   const tierModels = normalizeClaudeTierModels(activeTierModels)
   const known = CLAUDE_MODEL_TIERS.map(tier => tierModels[tier]).filter(Boolean)
-  const recordedTier = normalizeClaudeTier(requestedTier)
+  const recordedTier = normalizeRequestedClaudeTier(requestedTier)
 
   // 激活 provider 未配置任何 tier 模型：无从判断，保持原值
   if (known.length === 0) {
@@ -88,7 +99,7 @@ function resolveClaudeSessionModel({
 
   // 默认档模型，取值顺序与 resolveClaudeProviderDefaults 的 model 一致：
   // 默认 tier 对应的模型 → 默认模型（claudeGetModel）→ 第一个已配置的档
-  const defaultTier = normalizeClaudeTier(activeSelectedTier)
+  const defaultTier = normalizeRequestedClaudeTier(activeSelectedTier)
   const defaultModel = (defaultTier && tierModels[defaultTier]) || fallback || known[0]
   const defaultResolvedTier = claudeTierOfModel(tierModels, defaultModel) || defaultTier || ''
 
@@ -171,6 +182,7 @@ function resolveCodexSessionModel({
 
 export {
   CLAUDE_MODEL_TIERS,
+  LEGACY_CLAUDE_REASONING_TIER,
   CODEX_MODEL_SLOT_FALLBACKS,
   buildCodexActiveModelSet,
   resolveClaudeSessionModel,

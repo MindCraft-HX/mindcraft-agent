@@ -122,13 +122,20 @@ const rowC = channel('Channel C', KEY_C, 'gpt-c')
 
 const codexGet = () => invoke(CODEX_CHANNELS.GET_PROVIDERS)
 const set = payload => invoke(CODEX_CHANNELS.SET_PROVIDERS, payload)
+const expectSetOk = async (payload) => {
+  const result = await set(payload)
+  assert.equal(result.ok, true)
+  assert.equal(result.error, null)
+  assert.ok(!JSON.stringify(result).includes('placeholder-codex-key'))
+  return result
+}
 /** 已存的渠道，不经 GET 的投影直接读存储。 */
 async function readStored() {
   return readStoredProviders(await getDb({ userDataDir: USER_DATA }), 'codex')
 }
 /** 旧设置页第一次保存的形态：两条渠道，显式启用第一条。 */
 async function seed() {
-  assert.deepEqual(await set({ providers: [rowA, rowB], activeIdx: 0 }), { ok: true, error: null })
+  await expectSetOk({ providers: [rowA, rowB], activeIdx: 0 })
 }
 
 test.before(() => {
@@ -162,7 +169,7 @@ test('留空保留：编辑渠道时 key 留空，保留这一行已存的秘密
   const edited = before.providers.map((provider, index) => (
     index === 1 ? { ...provider, name: 'Channel B edited', key: '' } : provider
   ))
-  assert.deepEqual(await set({ providers: edited, activeIdx: before.activeIdx }), { ok: true, error: null })
+  await expectSetOk({ providers: edited, activeIdx: before.activeIdx })
 
   const after = await readStored()
   assert.equal(after.providers[1].name, 'Channel B edited')
@@ -208,7 +215,7 @@ test('复制：新行带 copyFromId，主进程按来源行复制 key，路由�
   const { providers, activeIdx } = await readStored()
   const source = providers[1]
   const copy = { ...source, id: undefined, key: '', name: 'Channel B copy', copyFromId: source.id }
-  assert.deepEqual(await set({ providers: [...providers, copy], activeIdx }), { ok: true, error: null })
+  await expectSetOk({ providers: [...providers, copy], activeIdx })
 
   const after = await readStored()
   assert.equal(after.providers.length, 3)
@@ -248,7 +255,7 @@ test('复制（旧设置页的路径）：整行带着 key 复制、不带路由
   const copy = JSON.parse(JSON.stringify(providers[1]))
   delete copy.id
   copy.name = 'Channel B legacy copy'
-  assert.deepEqual(await set({ providers: [providers[0], providers[1], copy], activeIdx }), { ok: true, error: null })
+  await expectSetOk({ providers: [providers[0], providers[1], copy], activeIdx })
 
   const after = await readStored()
   assert.equal(after.providers[2].key, KEY_B)
@@ -260,7 +267,7 @@ test('复制（旧设置页的路径）：整行带着 key 复制、不带路由
 test('SET 不改变使用中：不带 activeIdx 时，使用中的行按 id 跟踪，前面插入新行也不会换', async () => {
   await seed()
   const { providers } = await readStored()
-  assert.deepEqual(await set({ providers: [rowC, ...providers] }), { ok: true, error: null })
+  await expectSetOk({ providers: [rowC, ...providers] })
 
   const after = await readStored()
   assert.equal(after.activeIdx, 1, 'A 还是使用中的那一行；整表直写会把它换成插在前面的 C')
@@ -291,7 +298,7 @@ test('旧式启用适配：显式 activeIdx 指向另一行就是启用该行', 
   // 放进 SET_PROVIDERS 的 activeIdx。
   await seed()
   const { providers } = await readStored()
-  assert.deepEqual(await set({ providers, activeIdx: 1 }), { ok: true, error: null })
+  await expectSetOk({ providers, activeIdx: 1 })
 
   const after = await readStored()
   assert.equal(after.activeIdx, 1)
@@ -311,7 +318,7 @@ test('旧式启用适配：删除使用中的那一行时，由相邻行接上',
 
 test('不带载荷的 SET 清空渠道列表（沿用旧行为）', async () => {
   await seed()
-  assert.deepEqual(await invoke(CODEX_CHANNELS.SET_PROVIDERS), { ok: true, error: null })
+  await expectSetOk(undefined)
   assert.equal((await readStored()).providers.length, 0)
 })
 
@@ -333,6 +340,85 @@ test('写入失败时沿用旧的失败返回', async () => {
     writeProviders: async () => false,
   })
   assert.deepEqual(await handlers.setProviders({}, { providers: [rowA], activeIdx: 0 }), { ok: false, error: 'DB write failed' })
+})
+
+test('公开渠道形状脱敏 key 与 tomlText 内嵌 bearer token，并保留未知字段', async () => {
+  const { publicCodexPayload } = require('../packages/agent/electron/codex/providerChannels')
+  const shaped = publicCodexPayload({
+    activeIdx: 0,
+    providers: [{
+      id: 'row-x',
+      name: 'X',
+      key: KEY_A,
+      tomlText: '[model_providers.custom]\nexperimental_bearer_token = "placeholder-toml-token"\nbase_url = "https://probe.invalid/v1"\n',
+      extraField: 'keep-me',
+    }],
+  })
+  assert.equal(shaped.providers[0].key, '')
+  assert.equal(shaped.providers[0].hasApiKey, true)
+  assert.equal(shaped.providers[0].extraField, 'keep-me')
+  assert.match(shaped.providers[0].tomlText, /experimental_bearer_token = ""/)
+  assert.ok(!JSON.stringify(shaped).includes(KEY_A))
+  assert.ok(!JSON.stringify(shaped).includes('placeholder-toml-token'))
+
+  await seed()
+  const { providers } = await readStored()
+  const withToml = {
+    ...providers[0],
+    key: KEY_A,
+    tomlText: '[model_providers.custom]\nexperimental_bearer_token = "placeholder-toml-token"\nbase_url = "https://probe.invalid/v1"\n',
+  }
+  await expectSetOk({ providers: [withToml, providers[1]], activeIdx: 0 })
+  const pub = await invoke(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC)
+  assert.equal(pub.providers.length, 2)
+  assert.equal(pub.providers[0].key, '')
+  assert.equal(pub.providers[0].hasApiKey, true)
+  assert.match(pub.providers[0].tomlText, /experimental_bearer_token = ""/)
+  assert.ok(!JSON.stringify(pub).includes(KEY_A))
+  assert.ok(!JSON.stringify(pub).includes('placeholder-toml-token'))
+
+  // 公开形状原样保存：已存 key 与 tomlText 里的 token 不被脱敏后的空串冲掉
+  await expectSetOk({ providers: [pub.providers[0], pub.providers[1]] })
+  const stored = await readStored()
+  assert.equal(stored.providers[0].key, KEY_A)
+  assert.match(stored.providers[0].tomlText, /placeholder-toml-token/)
+})
+
+test('ACTIVATE_PROVIDER 显式切换使用中渠道，按公开形状返回且保留秘密', async () => {
+  await seed()
+  const pub = await invoke(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC)
+  const activated = await invoke(CODEX_CHANNELS.ACTIVATE_PROVIDER, { providers: pub.providers, activeIdx: 1 })
+  assert.equal(activated.ok, true)
+  assert.equal(activated.activeIdx, 1)
+  assert.ok(activated.providers.every(provider => provider.key === '' && provider.hasApiKey === true))
+  assert.ok(!JSON.stringify(activated).includes(KEY_B))
+  const stored = await readStored()
+  assert.equal(stored.activeIdx, 1)
+  assert.deepEqual(stored.providers.map(provider => provider.key), [KEY_A, KEY_B])
+  const invalid = await invoke(CODEX_CHANNELS.ACTIVATE_PROVIDER, { providers: pub.providers, activeIdx: 9 })
+  assert.deepEqual(invalid, { ok: false, error: 'invalid_active_provider' })
+})
+
+test('PROBE_CHANNEL 缺 Key 时不发请求，返回 missing_key', async () => {
+  const result = await invoke(CODEX_CHANNELS.PROBE_CHANNEL, { url: '', key: '' })
+  assert.equal(result.ok, false)
+  assert.equal(result.error, 'missing_key')
+  assert.deepEqual(result.models, [])
+})
+
+test('GET_API_CONFIG 返回壳与表单所需的公开配置与默认值', async () => {
+  await seed()
+  const cfg = await invoke(CODEX_CHANNELS.GET_API_CONFIG)
+  assert.equal(cfg.hasApiKey, true)
+  assert.equal(cfg.model, 'gpt-a')
+  assert.equal(cfg.authMode, 'apiKey')
+  assert.equal(cfg.apiFormat, 'responses')
+  assert.equal(typeof cfg.cliVersion, 'string')
+  assert.equal(cfg.defaultNetworkAccess, true)
+  assert.equal(cfg.defaultWebSearch, 'disabled')
+  assert.equal(cfg.defaultSandboxMode, 'danger-full-access')
+  assert.ok(cfg.modelOptions.includes('gpt-a'))
+  assert.ok(!JSON.stringify(cfg).includes(KEY_A))
 })
 
 test('主进程日志里不出现 key', () => {

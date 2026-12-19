@@ -1,7 +1,8 @@
 'use strict'
 
 /**
- * Codex 渠道 IPC 的读写语义（GET_PROVIDERS / SET_PROVIDERS）。
+ * Codex 渠道 IPC 的读写语义（GET_PROVIDERS / GET_PROVIDERS_PUBLIC / SET_PROVIDERS /
+ * ACTIVATE_PROVIDER / PROBE_CHANNEL）。
  *
  * 与 shared/providerChannelHandlers.js 对齐（docs/codehub/migration-plan.md 附录 H.1）：
  *   - 编辑时 key 留空：保留这一行已存的秘密。按行 id 对位，不借用别的行。
@@ -9,19 +10,14 @@
  *     复制秘密，渲染端不需要拿着明文 key 来回复制。路由字段只用于这一次合并，不落盘。
  *   - SET_PROVIDERS 不改变使用中的渠道：使用中的那一行按 id 跟踪，列表增删、调序都不会
  *     让“使用中”落到别的行；这一行被删掉时就是 -1，不回落到相邻的行。
+ *   - ACTIVATE_PROVIDER 是显式启用通道；旧设置页仍可把落在列表范围内的 activeIdx 放进
+ *     SET_PROVIDERS（保留的旧 IPC 适配），直到新设置页切换完成。
  *
- * 保留的旧 IPC 适配（方案 §3）：CODEX_CHANNELS 没有 ACTIVATE_PROVIDER，preload 也没有
- * codexActivateProvider，现有设置页只能把“启用”放进 SET_PROVIDERS 的 activeIdx。所以载荷里
- * 带落在列表范围内的整数 activeIdx 时按启用处理；不带 activeIdx、或它指向的就是当前使用中
- * 的那一行时，只是一次编辑。公共渠道列表的 api.set 只传 { providers }，启用走 api.activate，
- * 不依赖这条适配。
- *
- * GET_PROVIDERS 保持旧形状（含明文 key）：现有表单在 key 为空时拒绝保存，启用时还要用
- * 渲染端的 key 重写 config.toml，handler 这边补不了。换设置页时切到 publicPayload；Codex
- * 行的 tomlText 里可能内嵌 experimental_bearer_token，到时一并脱敏。
+ * GET_PROVIDERS 保持旧形状（含明文 key）供旧设置页；GET_PROVIDERS_PUBLIC 返回 publicPayload
+ * 形状（key 脱敏、hasApiKey、tomlText 内嵌 bearer token 脱敏、保留未知字段）。
  */
 
-const { mergeProviderSecrets } = require('../shared/providerChannelHandlers')
+const { mergeProviderSecrets, publicProvider } = require('../shared/providerChannelHandlers')
 
 const DB_WRITE_FAILED = 'DB write failed'
 
@@ -30,6 +26,60 @@ function incomingRows(data) {
   return Array.isArray(data?.providers)
     ? data.providers.filter(provider => provider && typeof provider === 'object')
     : []
+}
+
+/** tomlText 里可能内嵌 bearer token / api_key：脱敏后再回传渲染端。 */
+function redactCodexTomlText(value) {
+  const text = typeof value === 'string' ? value : ''
+  if (!text) return ''
+  return text
+    .replace(
+      /^(\s*(?:experimental_bearer_token|bearer_token|api_key|apikey|auth_token|token|password|secret|authorization)\s*=\s*)(["'])([^"'\r\n]*)\2/gmi,
+      (_match, prefix, quote) => `${prefix}${quote}${quote}`,
+    )
+    .replace(/((?:Bearer|bearer)\s+)([A-Za-z0-9._~+/=-]+)/g, '$1***')
+}
+
+function publicCodexProvider(provider) {
+  const sanitized = publicProvider(provider)
+  if (typeof sanitized.tomlText === 'string') {
+    sanitized.tomlText = redactCodexTomlText(sanitized.tomlText)
+  }
+  return sanitized
+}
+
+function publicCodexPayload(payload) {
+  const providers = Array.isArray(payload?.providers) ? payload.providers : []
+  return {
+    providers: providers.filter(provider => provider && typeof provider === 'object').map(publicCodexProvider),
+    activeIdx: Number.isInteger(payload?.activeIdx) ? payload.activeIdx : -1,
+  }
+}
+
+function secretSourceForRow(provider, previousProviders) {
+  const list = Array.isArray(previousProviders) ? previousProviders : []
+  if (provider?.id) return list.find(row => row?.id === provider.id)
+  if (provider?.copyFromId) return list.find(row => row?.id === provider.copyFromId)
+  if (Number.isInteger(provider?.copyFromIndex)) return list[provider.copyFromIndex]
+  return undefined
+}
+
+/**
+ * mergeProviderSecrets 处理标准秘密字段；tomlText 里的 bearer token 不是独立字段，
+ * 公共形状回传时被脱敏成空串/***——保存时按来源行恢复，避免把已存 token 冲掉。
+ */
+function mergeCodexSecrets(incoming, previousProviders) {
+  const rows = Array.isArray(incoming) ? incoming : []
+  const merged = mergeProviderSecrets(rows, previousProviders)
+  rows.forEach((provider, index) => {
+    const source = secretSourceForRow(provider, previousProviders)
+    if (!source || typeof source.tomlText !== 'string' || !source.tomlText) return
+    const incomingToml = String(provider.tomlText || '')
+    if (!incomingToml || incomingToml === redactCodexTomlText(source.tomlText)) {
+      merged[index].tomlText = source.tomlText
+    }
+  })
+  return merged
 }
 
 /**
@@ -44,13 +94,18 @@ function resolveActiveIdx(data, providers, previous) {
   return providers.findIndex(provider => provider.id === previousActive.id)
 }
 
-function createCodexProviderChannelHandlers({ readProviders, writeProviders }) {
+function createCodexProviderChannelHandlers({ readProviders, writeProviders, onChanged } = {}) {
   if (typeof readProviders !== 'function' || typeof writeProviders !== 'function') {
     throw new TypeError('Codex provider channel handlers require readProviders and writeProviders')
   }
+  const notify = typeof onChanged === 'function' ? onChanged : async () => {}
 
   return {
     getProviders: () => readProviders(),
+
+    async getPublicProviders() {
+      return publicCodexPayload(await readProviders())
+    },
 
     async setProviders(_event, data) {
       // 留空的秘密和复制的秘密都取自已存的行：读不到已存状态就不写，免得把秘密冲成空串。
@@ -60,15 +115,42 @@ function createCodexProviderChannelHandlers({ readProviders, writeProviders }) {
       } catch (_) {
         return { ok: false, error: DB_WRITE_FAILED }
       }
-      const providers = mergeProviderSecrets(incomingRows(data), previous?.providers)
+      const providers = mergeCodexSecrets(incomingRows(data), previous?.providers)
       const ok = await writeProviders({ providers, activeIdx: resolveActiveIdx(data, providers, previous) })
-      // 沿用旧的返回形状，不带渠道内容。
-      return { ok, error: ok ? null : DB_WRITE_FAILED }
+      if (!ok) return { ok: false, error: DB_WRITE_FAILED }
+      await notify({ reason: 'providers-updated' })
+      let next = null
+      try { next = await readProviders() } catch (_) { next = null }
+      return { ok: true, error: null, ...publicCodexPayload(next) }
+    },
+
+    async activateProvider(_event, data) {
+      let previous
+      try {
+        previous = await readProviders()
+      } catch (_) {
+        return { ok: false, error: DB_WRITE_FAILED }
+      }
+      const providers = mergeCodexSecrets(incomingRows(data), previous?.providers)
+      const activeIdx = Number.isInteger(data?.activeIdx) ? data.activeIdx : -1
+      if (activeIdx < 0 || activeIdx >= providers.length) {
+        return { ok: false, error: 'invalid_active_provider' }
+      }
+      const ok = await writeProviders({ providers, activeIdx })
+      if (!ok) return { ok: false, error: DB_WRITE_FAILED }
+      await notify({ reason: 'provider-activated' })
+      let next = null
+      try { next = await readProviders() } catch (_) { next = null }
+      return { ok: true, ...publicCodexPayload(next) }
     },
   }
 }
 
 module.exports = {
   createCodexProviderChannelHandlers,
+  mergeCodexSecrets,
+  publicCodexPayload,
+  publicCodexProvider,
+  redactCodexTomlText,
   resolveActiveIdx,
 }

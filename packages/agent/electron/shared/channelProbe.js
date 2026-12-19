@@ -1,21 +1,28 @@
 'use strict'
 
 /**
- * 渠道连通性探测与模型列表（Antigravity / WorkBuddy 的“测试连接”“获取模型列表”共用）。
+ * 渠道连通性探测与模型列表（四家运营商渠道的“测试连接 / 获取模型列表”共用协议核心）。
  *
  * 一次请求同时回答两件事：地址 + Key 是否可用，以及端点上有哪些模型。
- *   Antigravity —— Gemini 原生协议：`GET {base}/v1beta/models`，请求头 `x-goog-api-key`
- *   WorkBuddy   —— OpenAI 兼容协议（Chat Completions 或 Responses）：`GET {base}/models`，`Authorization: Bearer`
- *                 两种格式的模型列表是同一个地址；返回 `{data:[{id}]}`（OpenAI 形态）、`{models:[{name}]}`
- *                 （Ollama）或 `{models:[{slug, display_name}]}`（Codex 形态，智谱的 /api/v1/models）都认。
+ * 只认协议，不认渠道名：调用方传 `protocol: 'anthropic' | 'openai' | 'gemini'`。
+ *   anthropic —— `GET {base or https://api.anthropic.com}/v1/models`，请求头 `x-api-key` + `anthropic-version`
+ *   gemini    —— `GET {base or https://generativelanguage.googleapis.com}/v1beta/models`，请求头 `x-goog-api-key`
+ *   openai    —— OpenAI 兼容协议：`GET {base}/models`，`Authorization: Bearer`
+ *                返回 `{data:[{id}]}`、`{models:[{name}]}`（Ollama）或 `{models:[{slug, display_name}]}`
+ *
+ * 兼容旧调用：`kind: 'antigravity' | 'codebuddy'` 仍映射到对应协议。
  *
  * 本模块不依赖 Electron，也不写日志；返回值与错误文本里不会出现 Key（端点回显的 Key 会被替换掉）。
  * `base` 一律是基址：不带 `/v1beta`、不带 `/chat/completions`、不带 `/responses`。
  */
 
 const GEMINI_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com'
+const ANTHROPIC_DEFAULT_BASE_URL = 'https://api.anthropic.com'
+const ANTHROPIC_VERSION = '2023-06-01'
 const PROBE_TIMEOUT_MS = 10000
 const ERROR_TEXT_LIMIT = 200
+
+const PROBE_PROTOCOLS = ['anthropic', 'openai', 'gemini']
 
 function isHttpUrl(value) {
   try {
@@ -26,9 +33,18 @@ function isHttpUrl(value) {
   }
 }
 
-/** 去掉协议路径后缀（/v1beta、/chat/completions、/responses）和末尾斜杠，得到基址。 */
-function toProbeBaseUrl(value) {
-  return String(value || '').trim().replace(/\s+/g, '').replace(/\/+$/, '')
+/**
+ * 去掉协议路径后缀（/v1beta、/chat/completions、/responses）和末尾斜杠，得到基址。
+ * `{ anthropic: true }` 额外去掉末尾 `/messages` 与 `/v1`（Anthropic 的 `/v1/models` 由基址拼接）。
+ */
+function toProbeBaseUrl(value, { anthropic = false } = {}) {
+  let base = String(value || '').trim().replace(/\s+/g, '').replace(/\/+$/, '')
+  if (anthropic) {
+    base = base.replace(/\/messages$/i, '').replace(/\/+$/, '')
+    base = base.replace(/\/v1$/i, '').replace(/\/+$/, '')
+    return base
+  }
+  return base
     .replace(/\/v1beta$/i, '').replace(/\/+$/, '')
     .replace(/\/chat\/completions$/i, '').replace(/\/+$/, '')
     .replace(/\/responses$/i, '').replace(/\/+$/, '')
@@ -40,6 +56,20 @@ function geminiModelsUrl(baseUrl) {
 
 function openAiModelsUrl(baseUrl) {
   return `${toProbeBaseUrl(baseUrl)}/models`
+}
+
+function anthropicModelsUrl(baseUrl) {
+  const base = toProbeBaseUrl(baseUrl, { anthropic: true }) || ANTHROPIC_DEFAULT_BASE_URL
+  return `${base}/v1/models`
+}
+
+function resolveProbeProtocol({ protocol = '', kind = '' } = {}) {
+  const normalizedProtocol = String(protocol || '').trim().toLowerCase()
+  if (PROBE_PROTOCOLS.includes(normalizedProtocol)) return normalizedProtocol
+  const normalizedKind = String(kind || '').trim().toLowerCase()
+  if (normalizedKind === 'antigravity' || normalizedKind === 'gemini') return 'gemini'
+  if (normalizedKind === 'claude' || normalizedKind === 'anthropic') return 'anthropic'
+  return 'openai'
 }
 
 function uniqueModelIds(values) {
@@ -77,9 +107,9 @@ function normalizeGeminiModels(body) {
 
 /**
  * OpenAI `GET /models` 响应 → `[{ id, name }]`。三种形态都认：
- *   `{data:[{id}]}`                       OpenAI
+ *   `{data:[{id, display_name?}]}`        OpenAI / Anthropic `{data:[{id, display_name}]}`
  *   `{models:[{name}]}`                   Ollama
- *   `{models:[{slug, display_name}]}`     Codex 形态（智谱 Responses 端点的 /api/v1/models 就是这种，2026-12-19 实测）
+ *   `{models:[{slug, display_name}]}`     部分 Responses 端点的 /api/v1/models 形态
  */
 function normalizeOpenAiModels(body) {
   const list = Array.isArray(body?.data) ? body.data
@@ -103,29 +133,63 @@ function publicErrorText(text, secrets = []) {
   return result.replace(/\s+/g, ' ').trim().slice(0, ERROR_TEXT_LIMIT)
 }
 
-function probeTarget(kind, url) {
-  if (kind === 'antigravity') return { url: geminiModelsUrl(url || GEMINI_DEFAULT_BASE_URL), normalize: normalizeGeminiModels }
-  return { url: openAiModelsUrl(url), normalize: normalizeOpenAiModels }
+function probeTarget(protocol, url) {
+  if (protocol === 'gemini') {
+    return {
+      url: geminiModelsUrl(url || GEMINI_DEFAULT_BASE_URL),
+      normalize: normalizeGeminiModels,
+      hasDefaultUrl: true,
+    }
+  }
+  if (protocol === 'anthropic') {
+    return {
+      url: anthropicModelsUrl(url || ANTHROPIC_DEFAULT_BASE_URL),
+      normalize: normalizeOpenAiModels,
+      hasDefaultUrl: true,
+    }
+  }
+  return {
+    url: openAiModelsUrl(url),
+    normalize: normalizeOpenAiModels,
+    hasDefaultUrl: false,
+  }
+}
+
+function probeHeaders(protocol, secret) {
+  if (protocol === 'gemini') {
+    return { 'x-goog-api-key': secret, Accept: 'application/json' }
+  }
+  if (protocol === 'anthropic') {
+    return { 'x-api-key': secret, 'anthropic-version': ANTHROPIC_VERSION, Accept: 'application/json' }
+  }
+  return { Authorization: `Bearer ${secret}`, Accept: 'application/json' }
 }
 
 /**
- * 探测一个渠道。入参 `{ kind: 'antigravity' | 'codebuddy', url, key }`（url 为基址，Antigravity 留空表示 Gemini 官方）。
+ * 探测一个渠道。入参 `{ protocol, url, key }`（兼容旧 `{ kind }`；url 为基址，
+ * Anthropic / Gemini 留空表示官方默认地址）。
  * 返回 `{ ok, status, elapsed, models, error }`；`error` 是可直接展示的短文本，不含 Key。
  */
-async function probeChannel({ kind = '', url = '', key = '', fetchImpl = globalThis.fetch, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
+async function probeChannel({
+  protocol = '',
+  kind = '',
+  url = '',
+  key = '',
+  fetchImpl = globalThis.fetch,
+  timeoutMs = PROBE_TIMEOUT_MS,
+} = {}) {
   const start = Date.now()
   const finish = (ok, extra = {}) => ({ ok, status: extra.status || 0, elapsed: Date.now() - start, models: extra.models || [], error: extra.error || '' })
   const secret = String(key || '').trim()
   if (!secret) return finish(false, { error: 'missing_key' })
-  const baseUrl = toProbeBaseUrl(url)
+  const normalizedProtocol = resolveProbeProtocol({ protocol, kind })
+  const baseUrl = toProbeBaseUrl(url, { anthropic: normalizedProtocol === 'anthropic' })
   if (baseUrl && !isHttpUrl(baseUrl)) return finish(false, { error: 'invalid_url' })
-  if (kind !== 'antigravity' && !baseUrl) return finish(false, { error: 'missing_url' })
+  const target = probeTarget(normalizedProtocol, baseUrl)
+  if (!target.hasDefaultUrl && !baseUrl) return finish(false, { error: 'missing_url' })
   if (typeof fetchImpl !== 'function') return finish(false, { error: 'network' })
 
-  const target = probeTarget(kind, baseUrl)
-  const headers = kind === 'antigravity'
-    ? { 'x-goog-api-key': secret, Accept: 'application/json' }
-    : { Authorization: `Bearer ${secret}`, Accept: 'application/json' }
+  const headers = probeHeaders(normalizedProtocol, secret)
 
   try {
     const response = await fetchImpl(target.url, { method: 'GET', headers, signal: AbortSignal.timeout(timeoutMs) })
@@ -166,7 +230,11 @@ function resolveProbeTarget(payload = {}, providers = []) {
 }
 
 module.exports = {
+  ANTHROPIC_DEFAULT_BASE_URL,
+  ANTHROPIC_VERSION,
   GEMINI_DEFAULT_BASE_URL,
+  PROBE_PROTOCOLS,
+  anthropicModelsUrl,
   channelModelOptions,
   geminiModelsUrl,
   normalizeGeminiModels,
@@ -174,6 +242,7 @@ module.exports = {
   openAiModelsUrl,
   probeChannel,
   publicErrorText,
+  resolveProbeProtocol,
   resolveProbeTarget,
   toProbeBaseUrl,
   uniqueModelIds,

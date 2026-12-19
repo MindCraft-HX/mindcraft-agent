@@ -1,6 +1,15 @@
 'use strict';
 
-const CLAUDE_TIER_KEYS = ['haiku', 'sonnet', 'opus', 'reasoning'];
+const CLAUDE_TIER_KEYS = ['haiku', 'sonnet', 'opus', 'fable'];
+// 旧数据里出现过的槽位/别名（reasoning 已移除，读入时迁移成普通模型 / 默认档）。
+const LEGACY_TIER_ALIASES = ['haiku', 'sonnet', 'opus', 'fable', 'reasoning'];
+const LEGACY_REASONING_TIER = 'reasoning';
+const CLAUDE_TIER_ENV_KEYS = {
+  haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  opus: 'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  fable: 'ANTHROPIC_DEFAULT_FABLE_MODEL',
+};
 const MINDCRAFT_APP_LOCALES = ['zh-CN', 'en-US'];
 
 function trimString(value) {
@@ -8,24 +17,55 @@ function trimString(value) {
 }
 
 function isClaudeTier(value) {
-  return CLAUDE_TIER_KEYS.includes(String(value || '').toLowerCase());
+  return CLAUDE_TIER_KEYS.includes(String(value || '').trim().toLowerCase());
+}
+
+function isLegacyTierAlias(value) {
+  return LEGACY_TIER_ALIASES.includes(String(value || '').trim().toLowerCase());
+}
+
+function uniqueStrings(values) {
+  const seen = new Set();
+  const result = [];
+  for (const value of Array.isArray(values) ? values : []) {
+    const text = typeof value === 'string' ? value.trim() : trimString(value?.id || value?.value);
+    if (text && !seen.has(text)) {
+      seen.add(text);
+      result.push(text);
+    }
+  }
+  return result;
+}
+
+function normalizeSelectedTier(value) {
+  const tier = trimString(value).toLowerCase();
+  if (CLAUDE_TIER_KEYS.includes(tier)) return tier;
+  // 旧 'reasoning' 与非白名单值统一归一为 'sonnet'（绝不把 reasoning 当档位交给 CLI）。
+  if (tier) return 'sonnet';
+  return '';
 }
 
 function normalizeClaudeTierData(config = {}, metadata = {}) {
   const env = config && typeof config.env === 'object' && config.env ? config.env : {};
+  const rawTiers = metadata?.tierModels && typeof metadata.tierModels === 'object' ? metadata.tierModels : {};
+  const legacyReasoning = trimString(rawTiers[LEGACY_REASONING_TIER] || env.ANTHROPIC_REASONING_MODEL);
   const tierModels = {
-    haiku: trimString(metadata?.tierModels?.haiku || env.ANTHROPIC_DEFAULT_HAIKU_MODEL),
-    sonnet: trimString(metadata?.tierModels?.sonnet || env.ANTHROPIC_DEFAULT_SONNET_MODEL),
-    opus: trimString(metadata?.tierModels?.opus || env.ANTHROPIC_DEFAULT_OPUS_MODEL),
-    reasoning: trimString(metadata?.tierModels?.reasoning || env.ANTHROPIC_REASONING_MODEL),
+    haiku: trimString(rawTiers.haiku || env.ANTHROPIC_DEFAULT_HAIKU_MODEL),
+    sonnet: trimString(rawTiers.sonnet || env.ANTHROPIC_DEFAULT_SONNET_MODEL),
+    opus: trimString(rawTiers.opus || env.ANTHROPIC_DEFAULT_OPUS_MODEL),
+    fable: trimString(rawTiers.fable || env.ANTHROPIC_DEFAULT_FABLE_MODEL),
   };
 
-  let selectedTier = isClaudeTier(metadata?.selectedTier) ? String(metadata.selectedTier).toLowerCase() : '';
   const configModel = trimString(config?.model);
   const envModel = trimString(env.ANTHROPIC_MODEL);
-  const concreteModel = !isClaudeTier(configModel) ? configModel : (!isClaudeTier(envModel) ? envModel : '');
+  const metaModel = trimString(metadata?.model);
+  const concreteModel = !isLegacyTierAlias(configModel)
+    ? configModel
+    : (!isLegacyTierAlias(envModel) ? envModel : '');
 
+  let selectedTier = normalizeSelectedTier(metadata?.selectedTier);
   if (!selectedTier && isClaudeTier(configModel)) selectedTier = configModel.toLowerCase();
+  if (!selectedTier && String(configModel).trim().toLowerCase() === LEGACY_REASONING_TIER) selectedTier = 'sonnet';
   if (!selectedTier && concreteModel) selectedTier = 'sonnet';
   if (!selectedTier) selectedTier = 'sonnet';
 
@@ -33,10 +73,24 @@ function normalizeClaudeTierData(config = {}, metadata = {}) {
     tierModels[selectedTier] = concreteModel;
   }
 
-  return { tierModels, selectedTier };
+  const existingModels = Array.isArray(metadata?.models) ? metadata.models : [];
+  let model = !isLegacyTierAlias(metaModel) ? metaModel : '';
+  if (!model && concreteModel) model = concreteModel;
+  if (!model) model = tierModels[selectedTier] || tierModels.sonnet || '';
+  // 旧 reasoning 槽位：并入普通模型集合；只有没有任何可用档位模型时才用它作默认模型。
+  if (!model && legacyReasoning) model = legacyReasoning;
+
+  const models = uniqueStrings([
+    model,
+    ...existingModels,
+    ...(legacyReasoning ? [legacyReasoning] : []),
+    ...CLAUDE_TIER_KEYS.map(key => tierModels[key]),
+  ]);
+
+  return { tierModels, selectedTier, model, models, legacyReasoningModel: legacyReasoning };
 }
 
-function normalizeClaudeStoredConfig(config = {}) {
+function normalizeClaudeStoredConfig(config = {}, tierDataOverride = null) {
   const source = config && typeof config === 'object' ? { ...config } : {};
   delete source.reasoningEffort;
   delete source.apiFormat;
@@ -51,17 +105,28 @@ function normalizeClaudeStoredConfig(config = {}) {
   const url = trimString(source.url || env.ANTHROPIC_BASE_URL);
   if (key) env.ANTHROPIC_AUTH_TOKEN = key;
   if (url) env.ANTHROPIC_BASE_URL = url;
+
+  const tierData = tierDataOverride || normalizeClaudeTierData({ ...source, env }, {
+    models: Array.isArray(source.models) ? source.models : [],
+  });
+  const { tierModels, selectedTier } = tierData;
+
+  // 旧 ANTHROPIC_REASONING_MODEL 丢弃；新槽位（含 fable）按当前映射写入。
+  delete env.ANTHROPIC_REASONING_MODEL;
+  for (const tier of CLAUDE_TIER_KEYS) {
+    const envKey = CLAUDE_TIER_ENV_KEYS[tier];
+    if (tierModels[tier]) env[envKey] = tierModels[tier];
+    else delete env[envKey];
+  }
+  const primary = tierModels[selectedTier] || tierData.model || '';
+  if (primary) env.ANTHROPIC_MODEL = primary;
+  else if (isLegacyTierAlias(env.ANTHROPIC_MODEL)) delete env.ANTHROPIC_MODEL;
+
   if (Object.keys(env).length) source.env = env;
   else delete source.env;
 
-  const { tierModels, selectedTier } = normalizeClaudeTierData(source, {});
   if (selectedTier) source.model = selectedTier;
-  const primary = tierModels[selectedTier];
-  if (primary) {
-    source.env = source.env && typeof source.env === 'object' ? source.env : {};
-    source.env.ANTHROPIC_MODEL = primary;
-  }
-
+  delete source.models;
   source.key = key;
   source.url = url;
   return source;
@@ -94,6 +159,15 @@ function normalizeClaudeProviderStorageShape({ config = {}, metadata = {}, provi
     nextMetadata.note = note;
   }
 
+  // 读入迁移：provider 行上的统一模型字段与旧 tierModels/selectedTier 一并归一，
+  // 旧 reasoning 槽位并入普通模型集合，tierModels 只保留 CLAUDE_TIER_KEYS。
+  const tierData = normalizeClaudeTierData(rawConfig, {
+    tierModels: provider.tierModels || nextMetadata.tierModels,
+    selectedTier: provider.selectedTier || nextMetadata.selectedTier,
+    model: provider.model !== undefined ? provider.model : nextMetadata.model,
+    models: provider.models !== undefined ? provider.models : nextMetadata.models,
+  });
+
   const configWithProviderFields = {
     ...rawConfig,
     key: provider.key || rawConfig.key || '',
@@ -101,13 +175,11 @@ function normalizeClaudeProviderStorageShape({ config = {}, metadata = {}, provi
     effortLevel: provider.effortLevel !== undefined ? provider.effortLevel : rawConfig.effortLevel,
   };
   const nextConfig = normalizeClaudeStoredConfig(configWithProviderFields);
-  const tierData = normalizeClaudeTierData(nextConfig, {
-    tierModels: provider.tierModels || nextMetadata.tierModels,
-    selectedTier: provider.selectedTier || nextMetadata.selectedTier,
-  });
 
   nextMetadata.tierModels = tierData.tierModels;
   nextMetadata.selectedTier = tierData.selectedTier;
+  nextMetadata.model = tierData.model;
+  nextMetadata.models = tierData.models;
   if (!nextMetadata.appLanguage) nextMetadata.appLanguage = 'zh-CN';
   if (!nextMetadata.permissionPolicy) nextMetadata.permissionPolicy = 'ask';
   if (!nextMetadata.website) nextMetadata.website = '';
@@ -118,9 +190,12 @@ function normalizeClaudeProviderStorageShape({ config = {}, metadata = {}, provi
 
 module.exports = {
   CLAUDE_TIER_KEYS,
+  CLAUDE_TIER_ENV_KEYS,
+  LEGACY_REASONING_TIER,
   MINDCRAFT_APP_LOCALES,
   trimString,
   isClaudeTier,
+  isLegacyTierAlias,
   normalizeClaudeTierData,
   normalizeClaudeStoredConfig,
   normalizeClaudeProviderStorageShape,

@@ -123,6 +123,7 @@ const {
 } = require('./shared/skills/marketplace')
 const { scanSkillsDirs } = require('./shared/skills/scanner')
 const { createCliExecutor } = require('./shared/cliExecutor')
+const { channelModelOptions, probeChannel, resolveProbeTarget } = require('./shared/channelProbe')
 
 // ---- CodeX Config IPC (extracted, R09) ----
 const { registerCodexLeafIpcs } = require('./codex/index');
@@ -4451,6 +4452,51 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
   const codexProviderChannels = createCodexProviderChannelHandlers({ readProviders, writeProviders })
   ipcMain.handle(CODEX_CHANNELS.GET_PROVIDERS, codexProviderChannels.getProviders)
   ipcMain.handle(CODEX_CHANNELS.SET_PROVIDERS, codexProviderChannels.setProviders)
+  ipcMain.handle(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC, codexProviderChannels.getPublicProviders)
+  ipcMain.handle(CODEX_CHANNELS.ACTIVATE_PROVIDER, codexProviderChannels.activateProvider)
+  ipcMain.handle(CODEX_CHANNELS.PROBE_CHANNEL, async (_, payload = {}) => {
+    const stored = await readProviders().catch(() => null)
+    const target = resolveProbeTarget(payload, stored?.providers || [])
+    return probeChannel({ protocol: 'openai', url: target.url, key: target.key })
+  })
+  ipcMain.handle(CODEX_CHANNELS.GET_API_CONFIG, async () => {
+    const rt = await readCodexRuntimeConfigForRequest()
+    const stored = await readProviders().catch(() => null)
+    const active = stored?.providers?.[stored.activeIdx] || null
+    const declaredModels = [
+      ...(Array.isArray(active?.models) ? active.models : []),
+      ...(Array.isArray(active?.alternativeModels) ? active.alternativeModels : []),
+    ]
+    let cliVersion = ''
+    try {
+      const executablePath = await (findGlobalCodexPathAsync ? findGlobalCodexPathAsync() : findGlobalCodexPath())
+      if (executablePath) {
+        const capability = await getCodexCliCapabilities(executablePath, { env: getFullEnv() })
+        cliVersion = capability?.version || ''
+      }
+    } catch (_) { cliVersion = '' }
+    const { getCodexDefault } = require('./settingsFacade')
+    const configuredNetwork = getCodexDefault('defaultNetworkAccess')
+    const configuredWebSearch = getCodexDefault('defaultWebSearch')
+    const configuredSandbox = getCodexDefault('sandboxMode')
+    return {
+      hasApiKey: Boolean(rt.apiKey),
+      baseUrl: rt.baseURL || '',
+      model: rt.model || '',
+      modelOptions: channelModelOptions({ model: rt.model, models: declaredModels }),
+      effort: rt.reasoningEffort || '',
+      reasoningEffort: rt.reasoningEffort || '',
+      apiFormat: rt.apiFormat || 'responses',
+      contextWindow: rt.contextWindow || 0,
+      authMode: 'apiKey',
+      source: active ? 'provider' : 'runtime',
+      providerId: active?.id || '',
+      cliVersion,
+      defaultNetworkAccess: configuredNetwork !== false,
+      defaultWebSearch: ['disabled', 'cached', 'live'].includes(configuredWebSearch) ? configuredWebSearch : 'disabled',
+      defaultSandboxMode: ['read-only', 'workspace-write', 'danger-full-access'].includes(configuredSandbox) ? configuredSandbox : 'danger-full-access',
+    }
+  })
 
   ipcMain.handle(CODEX_CHANNELS.WRITE_AUTH_JSON, (_, obj) => {
     try {
