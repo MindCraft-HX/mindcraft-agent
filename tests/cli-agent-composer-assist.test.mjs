@@ -413,10 +413,11 @@ test('stream adapters: a capabilities update merges into the session; the WorkBu
 
 // ── 共用壳子的接线（源码断言）──
 
-test('shared shell: @ and / match the Claude Code / Codex toolbar; the / button only exists with a reported list', () => {
+test('shared shell: @ and / match the Claude Code / Codex toolbar; / stays visible and disables until input is usable', () => {
   const shell = read(SHELL)
   assert.match(shell, /data-testid="composer-mention"[^>]*:title="\$t\('agent\.refFile'\)" @click="triggerMention"/)
-  assert.match(shell, /v-if="slashCommands\.length"[^>]*data-testid="composer-slash"[^>]*:title="\$t\('agent\.command'\)" @click="triggerSlash"/)
+  assert.match(shell, /data-testid="composer-slash"[^>]*:disabled="!composerAssistEnabled \|\| !inputUsableForSlash"[^>]*:title="\$t\('agent\.command'\)" @click="triggerSlash"/)
+  assert.doesNotMatch(shell, /v-if="slashCommands\.length"[^>]*data-testid="composer-slash"/)
   assert.match(shell, /@input="onComposerInput"/)
   assert.match(shell, /@compositionend="onComposerCompositionEnd"/)
   assert.match(shell, /if \(onComposerAssistKeydown\(e\)\) return/, 'suggestions take the keys before history')
@@ -961,8 +962,11 @@ test('shared shell template: the status row, its copy and the select values foll
   // 两个入口都只打开设置页（登录入口在那里），不发起登录。
   assert.match(shell, /composerStatus\.action === 'login' \? \$t\('agent\.composerOpenLogin'\) : \$t\('agent\.composerOpenSettings'\)/)
   assert.match(shell, /<button type="button" class="cli-composer-settings" @click="openSettings">/)
-  assert.match(shell, /:value="modelSelectValue"/)
-  assert.match(shell, /:value="effortSelectValue"/)
+  assert.match(shell, /data-testid="composer-model"/)
+  assert.match(shell, /<ModelPalette[\s\S]{0,600}:models="modelPaletteModels"/)
+  assert.match(shell, /:efforts="modelPaletteEfforts"/)
+  assert.doesNotMatch(shell, /:value="modelSelectValue"/)
+  assert.doesNotMatch(shell, /:value="effortSelectValue"/)
   // 登录态在默认值读完读一次（挂载时只有这一处）；设置页变更（可能刚登录成功）后强制重读。
   assert.match(shell, /onMounted\(async \(\) => \{\r?\n  await loadModelDefaults\(\)\r?\n  void loadAccountLoginState\(\)\r?\n/)
   assert.doesNotMatch(shell, /\.then\(\(\) => \{\r?\n\s*void loadAccountLoginState\(\)/, 'no second read on mount')

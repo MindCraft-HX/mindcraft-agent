@@ -198,7 +198,9 @@ test('WorkBuddy keeps model and declared static controls even before login/confi
   assert.ok(codeBuddyPanelProfile.runModes.length >= 2)
   assert.ok(codeBuddyPanelProfile.effort.options.length > 0)
   const shell = fs.readFileSync(SHELL, 'utf8')
-  assert.match(shell, /option\.labelKey \? \$t\(option\.labelKey\) : \(option\.name \|\| option\.id\)/,
+  assert.match(shell, /data-testid="composer-model"/)
+  const palette = fs.readFileSync('packages/agent/src/components/agentCommon/components/ModelPalette.vue', 'utf8')
+  assert.match(palette, /item\.labelKey \? \$t\(item\.labelKey\) : \(item\.name \|\| item\.id\)/,
     'the empty CLI-default model option must render its localized label, not a blank row')
 })
 
@@ -246,10 +248,12 @@ test('shared composer compiles with declared fallbacks and shows settings help a
   assert.match(source, /configured:\s*\[providerDefaults\.value\.thoughtLevel \|\| providerDefaults\.value\.effort \|\| ''\]/)
   assert.match(source, /fallback:\s*profile\.runModes/)
   assert.doesNotMatch(source, /fallback:\s*profile\.fallback(Model|Effort)Options/, 'the rejected static single-item fallback must not return')
-  assert.match(source, /<option v-if="!availableModelOptions\.length" value="">\{\{ modelSelectorPlaceholder \}\}<\/option>/)
-  assert.match(source, /<option v-if="!availableEffortOptions\.length" value="">\{\{ effortSelectorPlaceholder \}\}<\/option>/)
-  assert.match(source, /:disabled="!availableModelOptions\.length"/)
-  assert.match(source, /:disabled="!availableEffortOptions\.length"/)
+  // 旧的原生模型/档位下拉已移除：模型按钮始终渲染并打开 ModelPalette，档位在弹窗内选择。
+  assert.match(source, /data-testid="composer-model"/)
+  assert.match(source, /<ModelPalette/)
+  assert.match(source, /:models="modelPaletteModels"/)
+  assert.match(source, /:efforts="modelPaletteEfforts"/)
+  assert.doesNotMatch(source, /<select[\s\S]{0,300}availableModelOptions/)
   assert.match(source, /composerUsesFallbackOptions/)
   assert.match(source, /model:\s*modelForTab\(tab\)/, 'the displayed configured/static model is also the actual request selection')
   assert.match(source, /modelDefaultsLoadFailed\.value = true/)

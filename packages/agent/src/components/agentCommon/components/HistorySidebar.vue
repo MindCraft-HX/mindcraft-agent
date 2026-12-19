@@ -208,6 +208,11 @@ const props = defineProps({
     type: String,
     default: 'codex'
   },
+  // 会话标题格式化钩子（profile.history.formatTitle）；抛错回退本组件原实现。
+  formatTitle: {
+    type: Function,
+    default: null
+  },
 })
 
 const emit = defineEmits([
@@ -478,6 +483,12 @@ function cancelRename() {
 
 // 格式化会话标题
 function formatSessionTitle(session) {
+  if (typeof props.formatTitle === 'function') {
+    try {
+      const formatted = props.formatTitle(session, { t, agentKey: props.agentKey })
+      if (typeof formatted === 'string' && formatted.trim()) return formatted
+    } catch (_) { /* fall back to the shared implementation */ }
+  }
   if (session.name && !session.name.includes('会话 ') && session.name !== `会话 ${session.id.slice(0, 8)}`) {
     return session.name.slice(0, 35)
   }

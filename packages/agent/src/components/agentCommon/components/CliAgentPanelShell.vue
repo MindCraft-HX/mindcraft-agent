@@ -16,6 +16,14 @@
       @reorderProjects="reorderProjects"
     />
 
+    <PanelTopBar
+      v-if="profile.capabilities.topBar"
+      :cwd="activeProject?.cwd || ''"
+      :locked="Boolean(activeProject?.cwdLocked)"
+      @select-dir="selectDir(activeProject)"
+      @open-dir="openCwd"
+    />
+
     <div class="cc-content">
       <HistorySidebar
         :sessions="activeProject?.chats || []"
@@ -25,7 +33,9 @@
         :loading="sidebarLoading"
         :refreshing="sidebarRefreshing"
         :project-cwd="activeProject?.cwd || ''"
-        :show-project-settings="false"
+        :show-project-settings="Boolean(profile.projectSettings)"
+        :project-additional-dirs="activeProject?.additionalDirectories || []"
+        :format-title="profile.history?.formatTitle || null"
         :agent-key="profile.agentKey"
         @switchTab="switchChat"
         @requestDelete="requestDeleteChat"
@@ -33,6 +43,8 @@
         @newChat="newChat"
         @refresh="refreshSessions({ force: true })"
         @rename="handleRenameChat"
+        @addDirectory="addProjectDirectory"
+        @removeDirectory="removeProjectDirectory"
       />
 
       <div class="cc-main">
@@ -48,12 +60,32 @@
              （2 条「登录成功」toast + 当前会话里 2 条「已切换 API」系统消息，上线前审查 P3-1） -->
         <component :is="settingsComponent" v-if="!embedded" ref="apiSettingRef" @providerActivated="handleProviderActivated" />
 
-        <!-- 顶部信息坞（单 tab 退化形态）：会话监控面板 -->
-        <TopDock v-if="profile.capabilities.orchestration" :tabs="orchDockTabs" v-model:collapsed="orchDockCollapsed">
+        <!-- 顶部信息坞（单 tab 退化形态）：任务条 + 会话监控面板 -->
+        <TopDock
+          v-if="profile.capabilities.orchestration || profile.taskSurface"
+          :tabs="dockTabs"
+          v-model:active-key="dockActiveKey"
+          v-model:collapsed="orchDockCollapsed"
+        >
           <template #actions>
-            <button type="button" class="top-dock-action" @click="refreshOrchPanel">{{ $t('agent.orchPanelRefresh') }}</button>
+            <button
+              v-if="taskTabActive"
+              type="button"
+              class="top-dock-action"
+              @click="dismissTaskSurface"
+            >{{ $t('common.close') }}</button>
+            <button
+              v-else-if="orchTabActive"
+              type="button"
+              class="top-dock-action"
+              @click="refreshOrchPanel"
+            >{{ $t('agent.orchPanelRefresh') }}</button>
+          </template>
+          <template v-if="taskTabActive">
+            <slot name="task-surface" :tab="activeTab" :view="taskSurfaceView"></slot>
           </template>
           <OrchestratorPanel
+            v-else-if="orchTabActive"
             ref="orchPanelRef"
             :cwd="activeProject?.cwd || ''"
             :active-chat-key="activeTab?.sessionId || ''"
@@ -74,7 +106,7 @@
               <MessageList
                 :tab="t"
                 :project-cwd="activeProject?.cwd || ''"
-                :currentPlanOverview="null"
+                :currentPlanOverview="currentPlanOverview"
                 :firstAwaitingAssistant="firstAwaitingAssistant"
                 :empty-icon-class="profile.iconClass"
                 :empty-title="profile.title"
@@ -88,12 +120,34 @@
                 :isReadTool="isReadTool"
                 @openImage="openImageLightbox"
                 @jumpToMessage="jumpToMessage"
+                @dismissPlanOverview="dismissPlanOverview"
                 @respondPermission="respondPermission"
               />
             </div>
           </template>
           <ScrollToPrevMsg :show="showScrollPrevBtn" @scroll-prev="handleScrollPrev" />
           <ScrollToBottom :show="showScrollBottomBtn" :newMsgCount="newMsgCount" @scroll="handleScrollBottom" />
+
+          <div v-if="activeTab && isActiveTabHistoryDeferred" class="cc-messages cc-messages-placeholder">
+            <div class="cc-messages-placeholder-inner">
+              <div class="cc-ph-icon" :class="profile.iconClass"></div>
+              <div class="cc-ph-title">{{ $t('agent.safeMode') }}</div>
+              <p class="cc-ph-sub">{{ $t('agent.safeModeHint') }}</p>
+              <p v-if="deferredHistoryHint" class="cc-ph-sub cc-ph-sub-quiet">{{ deferredHistoryHint }}</p>
+              <div class="cc-ph-actions">
+                <button
+                  class="cc-browse-btn"
+                  type="button"
+                  @click="loadDeferredHistory(activeTab)"
+                >{{ $t('agent.loadHistory') }}</button>
+                <button
+                  class="cc-secondary-btn"
+                  type="button"
+                  @click="newChat"
+                >{{ $t('chat.newChat') }}</button>
+              </div>
+            </div>
+          </div>
 
           <div v-if="!activeTab" class="cc-messages cc-messages-placeholder">
             <div class="cc-messages-placeholder-inner">
@@ -123,11 +177,12 @@
         <ImageAttachmentBar v-if="profile.capabilities.images" v-show="dockMode !== 'terminal'" :images="pendingImages" @preview="openImageLightbox" @remove="(idx) => removeAt(idx)" />
 
         <div class="cc-input-area" v-show="dockMode !== 'terminal'">
-          <!-- `/` 命令提示：只列 CLI 报告过的命令 -->
+          <!-- `/` 命令提示：本地命令 + CLI 报告的命令 -->
           <ComposerSlashPopup
             v-if="slashSuggestions.length"
             :suggestions="slashSuggestions"
             :activeIdx="slashIdx"
+            :loading="slashLoading"
             @apply="applySlash"
           />
           <!-- `@` 文件提示：项目目录里的相对路径 -->
@@ -144,8 +199,8 @@
               ref="inputEl"
               v-model="inputText"
               class="cc-textarea"
-              :placeholder="!activeProject?.cwdLocked ? $t('agent.selectFolderFirst') : (!activeTab ? $t('agent.selectOrNewChat') : (runtime.isTurnLocked(activeTab) ? $t('agent.queueMsg') : $t(profile.i18n.sendPlaceholder)))"
-              :disabled="!activeProject?.cwdLocked || !activeTab"
+              :placeholder="!activeProject?.cwdLocked ? $t('agent.selectFolderFirst') : (!activeTab ? $t('agent.selectOrNewChat') : (runtime.isTurnLocked(activeTab) ? $t('agent.queueMsg') : $t('agent.sendPlaceholderWithEnter', { name: profile.placeholderName || profile.title })))"
+              :disabled="!activeProject?.cwdLocked || !activeTab || isActiveTabHistoryDeferred"
               @keydown="onKeydown"
               @input="onComposerInput"
               @compositionstart="onCompositionStart"
@@ -174,58 +229,82 @@
                   <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
                 </svg>
               </button>
-              <!-- 与 Claude Code / Codex 同一组入口：`@` 引用项目文件、`/` 选命令。
-                   `@`：两家 CLI 都按路径读取引用的文件；`/`：菜单里只有 CLI 自己报告过的命令，
-                   一条都没报告过时不显示按钮（ui-contract §3.3）。 -->
+              <!-- `@` 引用项目文件、`/` 选命令（本地命令 + CLI 报告的命令）。`/` 在输入可用时始终渲染；
+                   未配置 / 账号未登录时禁用（ui-contract §3.3 / 对称契约 §2.6）。 -->
               <button type="button" class="toolbar-btn" data-testid="composer-mention" :disabled="!composerAssistEnabled" :title="$t('agent.refFile')" @click="triggerMention">
                 <span class="toolbar-char">@</span>
               </button>
-              <button v-if="slashCommands.length" type="button" class="toolbar-btn" data-testid="composer-slash" :disabled="!composerAssistEnabled" :title="$t('agent.command')" @click="triggerSlash">
+              <button type="button" class="toolbar-btn" data-testid="composer-slash" :disabled="!composerAssistEnabled || !inputUsableForSlash" :title="$t('agent.command')" @click="triggerSlash">
                 <span class="toolbar-char">/</span>
               </button>
+              <ComposerPlusMenu
+                v-if="plusMenuEntries.length"
+                :disabled="!composerAssistEnabled"
+                :entries="plusMenuEntries"
+                @action="onPlusMenuAction"
+                @toggle="onPlusMenuToggle"
+              />
             </div>
             <div class="toolbar-right">
-              <select
-                class="mode-select cli-model-select"
+              <button
+                type="button"
+                class="mode-select cli-model-btn"
                 :class="{ placeholder: !availableModelOptions.length }"
-                :value="modelSelectValue"
-                :disabled="!availableModelOptions.length"
+                data-testid="composer-model"
+                :disabled="modelButtonDisabled"
                 :title="availableModelOptions.length ? $t('agent.model') : modelSelectorPlaceholder"
                 :aria-label="$t('agent.model')"
-                @change="setModel($event.target.value)"
+                @click="openModelPalette"
               >
-                <option v-if="!availableModelOptions.length" value="">{{ modelSelectorPlaceholder }}</option>
-                <option v-for="option in availableModelOptions" :key="option.id" :value="option.id">
-                  {{ option.labelKey ? $t(option.labelKey) : (option.name || option.id) }}
-                </option>
-              </select>
-              <select
-                class="mode-select"
-                :value="resolveRunMode(profile, activeTab?.runMode).id"
-                :title="$t('agent.execMode')"
-                :aria-label="$t('agent.execMode')"
-                :disabled="!activeTab"
-                @change="setRunMode($event.target.value)"
-              >
-                <option v-for="mode in availableRunModes" :key="mode.id" :value="mode.id">
-                  {{ mode.labelKey ? $t(mode.labelKey) : (mode.name || mode.id) }}
-                </option>
-              </select>
-              <select
-                v-if="profile.effort.source !== 'none'"
-                class="mode-select"
-                :class="{ placeholder: !availableEffortOptions.length }"
-                :value="effortSelectValue"
-                :disabled="!availableEffortOptions.length"
-                :title="availableEffortOptions.length ? $t('agent.thinkingEffort') : effortSelectorPlaceholder"
-                :aria-label="$t('agent.thinkingEffort')"
-                @change="setEffort($event.target.value)"
-              >
-                <option v-if="!availableEffortOptions.length" value="">{{ effortSelectorPlaceholder }}</option>
-                <option v-for="option in availableEffortOptions" :key="option.id" :value="option.id">
-                  {{ option.labelKey ? $t(option.labelKey) : (option.name || option.id) }}
-                </option>
-              </select>
+                <span class="toolbar-pill-label">{{ modelButtonLabel }}</span>
+              </button>
+              <div v-if="showRunModeControl" class="run-mode-control">
+                <button
+                  type="button"
+                  class="mode-select run-mode-btn"
+                  data-testid="composer-run-mode"
+                  :title="$t('agent.execMode')"
+                  :aria-label="$t('agent.execMode')"
+                  :aria-expanded="runModeMenuOpen ? 'true' : 'false'"
+                  :disabled="!activeTab"
+                  @click.stop="runModeMenuOpen = !runModeMenuOpen"
+                >
+                  <span class="toolbar-pill-label">{{ currentRunModeLabel }}</span>
+                </button>
+                <template v-if="runModeMenuOpen">
+                  <div class="run-mode-menu-backdrop" @click="runModeMenuOpen = false"></div>
+                  <div class="run-mode-menu" role="menu">
+                    <button
+                      v-for="mode in availableRunModes"
+                      :key="mode.id"
+                      type="button"
+                      role="menuitem"
+                      class="run-mode-menu-item"
+                      :class="{ active: mode.id === currentRunModeId }"
+                      @click="selectRunMode(mode.id)"
+                    >{{ mode.labelKey ? $t(mode.labelKey) : (mode.name || mode.id) }}</button>
+                  </div>
+                </template>
+              </div>
+              <div v-if="availableSessionControls.length" class="toolbar-session-wrap">
+                <button
+                  type="button"
+                  class="mode-select session-options-btn"
+                  data-testid="composer-session-options"
+                  :title="$t('agent.sessionOptions')"
+                  :aria-label="$t('agent.sessionOptions')"
+                  :aria-expanded="sessionOptionsVisible ? 'true' : 'false'"
+                  :disabled="sessionOptionsDisabled"
+                  @click.stop="sessionOptionsVisible = !sessionOptionsVisible"
+                >{{ $t('agent.sessionOptions') }}</button>
+                <SessionOptionsPopover
+                  :visible="sessionOptionsVisible"
+                  :title-key="profile.sessionControls?.titleKey || 'agent.sessionOptions'"
+                  :controls="availableSessionControls"
+                  @update:visible="sessionOptionsVisible = $event"
+                  @update:control="onSessionControlUpdate"
+                />
+              </div>
             </div>
           </div>
           <!-- 状态区（ui-contract §3.1 / §3.2）：未配置渠道时常驻“未配置 + 去配置”；账号模式确实
@@ -254,12 +333,35 @@
           :compact-disabled="!profile.capabilities.compact"
           :compact-hint-key="profile.i18n.autoCompactDesc"
           :compacting-key="profile.i18n.autoCompacting"
+          :model-display="profile.statusBar.modelDisplay"
+          :background-task-count="statusBarBackgroundTaskCount"
           :gitInteractive="profile.capabilities.git"
           @send-message="sendFromStatusBar"
           @git-click="showGitDrawer = true"
         />
         <ConfirmDialog ref="confirmDialogRef" />
+        <ManagePlugins
+          v-if="profile.entries?.plugins?.apiPrefix"
+          ref="managePluginsRef"
+          :api-prefix="profile.entries.plugins.apiPrefix"
+          @plugin-toggled="onCommandsChanged"
+        />
+        <ManageSkills
+          v-if="profile.entries?.skills?.apiPrefix"
+          ref="manageSkillsRef"
+          :api-prefix="profile.entries.skills.apiPrefix"
+          :cwd="activeProject?.cwd || ''"
+          @skills-changed="onCommandsChanged"
+        />
+        <SessionInstructionDialog
+          v-if="profile.capabilities.sessionInstruction"
+          ref="sessionInstructionDialogRef"
+          :theme-class="themeClass"
+          @saved="refreshActiveSessionInstructionState"
+        />
       </div>
+
+      <slot name="dialogs" />
 
       <GitChangesDrawer
         v-if="profile.capabilities.git"
@@ -268,6 +370,25 @@
         :gitState="gitWorkspaceState"
       />
     </div>
+
+    <ModelPalette
+      :visible="modelPaletteVisible"
+      :title-key="profile.modelPalette?.titleKey || 'agent.modelPaletteTitle'"
+      :models="modelPaletteModels"
+      :current-model="runtimeModelValue"
+      :efforts="modelPaletteEfforts"
+      :current-effort="activeTab?.effort || ''"
+      :effort-disabled="modelPaletteEffortDisabled"
+      :effort-note-key="modelPaletteEffortNoteKey"
+      :version-hint-key="modelPaletteVersionHintKey"
+      :show-thinking="Boolean(profile.modelPalette?.showThinking)"
+      :thinking="thinkingEnabled"
+      empty-key="agent.composerNotConfigured"
+      :disabled-reason-key="modelPaletteDisabledReasonKey"
+      @confirm="onModelPaletteConfirm"
+      @cancel="onModelPaletteCancel"
+      @toggle-thinking="toggleThinking"
+    />
   </div>
 </template>
 
@@ -338,7 +459,18 @@ import ScrollToBottom from '../components/ScrollToBottom.vue'
 import ScrollToPrevMsg from '../components/ScrollToPrevMsg.vue'
 import ComposerSlashPopup from './ComposerSlashPopup.vue'
 import ComposerMentionPopup from './ComposerMentionPopup.vue'
+import ComposerPlusMenu from './ComposerPlusMenu.vue'
+import PanelTopBar from './PanelTopBar.vue'
+import ModelPalette from './ModelPalette.vue'
+import SessionOptionsPopover from './SessionOptionsPopover.vue'
+import ManagePlugins from './managers/ManagePlugins.vue'
+import ManageSkills from './managers/ManageSkills.vue'
+import SessionInstructionDialog from './managers/SessionInstructionDialog.vue'
 import { useComposerAssist } from '../composables/useComposerAssist.js'
+import { useComposerCommands } from '../composables/useComposerCommands.js'
+import { useSessionInstruction } from '../composables/useSessionInstruction.js'
+import { useModelPalette } from '../composables/useModelPalette.js'
+import { effortLabelKey, shortModelName } from '../utils/modelDisplay.mjs'
 
 // Composables and provider behavior arrive through the panel profile.
 const { stream: useAgentStream, tabs: useTabs, history: useHistory } = profile.composables
@@ -1244,6 +1376,29 @@ function selectDir(project) {
   })
 }
 
+function openCwd(cwd) {
+  const target = typeof cwd === 'string' && cwd ? cwd : (activeProject.value?.cwd || '')
+  if (target) window.electronAPI?.openFolder?.(target)
+}
+
+async function addProjectDirectory() {
+  const hooks = profile.projectSettingsHooks
+  if (!hooks?.add) return
+  try {
+    await hooks.add(buildProfileCtx())
+  } catch (_) {}
+  saveHistory()
+}
+
+async function removeProjectDirectory(index) {
+  const hooks = profile.projectSettingsHooks
+  if (!hooks?.remove) return
+  try {
+    await hooks.remove(buildProfileCtx(), index)
+  } catch (_) {}
+  saveHistory()
+}
+
 function openSettings() {
   if (embedded) {
     // 从哪一家的输入框点进来，就打开哪一家的设置页（设置页的标签键与 profile.agentKey 相同）。
@@ -1294,6 +1449,13 @@ async function handleProviderActivated() {
     pushTabMessage(tab, { id: nextMsgId(), role: 'system', text: t('agent.switchedApi') })
     smartScrollToBottom(tab.id)
   }
+  if (typeof refreshSessionControls === 'function') refreshSessionControls()
+  if (typeof refreshActiveSessionInstructionState === 'function') void refreshActiveSessionInstructionState()
+  if (typeof refreshThinkingState === 'function') void refreshThinkingState()
+  if (typeof refreshPanelCapabilities === 'function') void refreshPanelCapabilities()
+  if (typeof slashProbedKeys !== 'undefined' && typeof slashProbedKeys?.clear === 'function') slashProbedKeys.clear()
+  if (typeof loadPanelSlashCommands === 'function') void loadPanelSlashCommands()
+  if (typeof runFirstUseCheck === 'function') void runFirstUseCheck()
   saveHistory()
 }
 
@@ -1494,6 +1656,23 @@ onMounted(() => {
 onBeforeUnmount(() => { offOrchSessionDeleted?.(); offOrchSessionDeleted = null })
 
 watch(activeProjectId, () => { orchDockCollapsed.value = true })
+const dockActiveKey = ref('')
+const taskSurfaceView = computed(() => {
+  const taskSurface = profile.taskSurface
+  if (!taskSurface || typeof taskSurface.getView !== 'function') return null
+  const tab = activeTab.value
+  if (!tab) return null
+  try {
+    return taskSurface.getView(tab, buildProfileCtx()) || null
+  } catch (_) {
+    return null
+  }
+})
+const taskDockKey = computed(() => profile.taskSurface?.tabKey || 'task')
+const taskTabActive = computed(() => Boolean(taskSurfaceView.value?.visible && dockActiveKey.value === taskDockKey.value))
+const orchTabActive = computed(() => Boolean(
+  dockActiveKey.value === 'sessions' && orchEnabled.value && orchActivityCount.value > 0
+))
 const orchDockTabs = computed(() => {
   if (!orchEnabled.value || orchActivityCount.value === 0) return []
   return [{
@@ -1503,6 +1682,38 @@ const orchDockTabs = computed(() => {
     accent: true,
   }]
 })
+const dockTabs = computed(() => {
+  const tabs = []
+  const view = taskSurfaceView.value
+  if (view?.visible) {
+    tabs.push({
+      key: taskDockKey.value,
+      label: t(profile.taskSurface?.labelKey || 'agent.topDockTabTask'),
+      badge: view.badge ? String(view.badge) : '',
+    })
+  }
+  tabs.push(...orchDockTabs.value)
+  return tabs
+})
+watch(() => Boolean(taskSurfaceView.value?.visible), (visible, previous) => {
+  if (visible && !previous) {
+    dockActiveKey.value = taskDockKey.value
+    orchDockCollapsed.value = false
+  }
+})
+watch(orchDockCollapsed, collapsed => {
+  if (dockActiveKey.value !== taskDockKey.value) return
+  if (!activeTab.value) return
+  try {
+    profile.taskSurface?.toggleCollapsed?.(activeTab.value, collapsed)
+  } catch (_) {}
+})
+function dismissTaskSurface() {
+  if (!activeTab.value) return
+  try {
+    profile.taskSurface?.dismiss?.(activeTab.value, buildProfileCtx())
+  } catch (_) {}
+}
 function refreshOrchPanel() {
   void orchPanelRef.value?.refresh?.()
 }
@@ -1671,7 +1882,11 @@ async function refreshPanelCapabilities() {
   }
 }
 
-const effortRuntime = computed(() => profile.getEffortRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
+const effortRuntime = computed(() => profile.getEffortRuntime?.({
+  tab: activeTab.value,
+  capabilities: panelCapabilities.value,
+  defaults: providerDefaults.value,
+}) || {})
 const runtimeEffortOptions = computed(() => resolveEffortOptions(profile, effortRuntime.value))
 // 渠道自己声明的档位（公开配置里的 effortOptions）：有的渠道配置声明了档位，档位确实到得了请求，主进程把它们随配置
 // 回传。这是渠道的数据，可以选；与 profile 的档位清单取交集（名字仍来自 profile），清单里没有的只给 id。
@@ -1794,31 +2009,152 @@ const composerStatus = computed(() => {
   return null
 })
 
+const isActiveTabHistoryDeferred = computed(() => {
+  const deferred = profile.history?.deferred
+  if (!deferred?.isDeferred) return false
+  const tab = activeTab.value
+  if (!tab) return false
+  try {
+    return Boolean(deferred.isDeferred(tab, {
+      tab,
+      activeTab: tab,
+      project: activeProject.value,
+      defaults: providerDefaults.value,
+      invoke,
+      profile,
+      panelCapabilities: panelCapabilities.value,
+      t,
+    }))
+  } catch (_) {
+    return false
+  }
+})
+
+const deferredHistoryHint = computed(() => {
+  if (!isActiveTabHistoryDeferred.value) return ''
+  const deferred = profile.history?.deferred
+  if (!deferred) return ''
+  const tab = activeTab.value
+  const ctx = {
+    tab,
+    activeTab: tab,
+    project: activeProject.value,
+    defaults: providerDefaults.value,
+    invoke,
+    profile,
+    panelCapabilities: panelCapabilities.value,
+    t,
+  }
+  try {
+    const described = deferred.describe?.(tab, ctx)
+    if (typeof described === 'string' && described.trim()) return described
+    if (described?.key) return t(described.key, described.params || {})
+  } catch (_) {}
+  const key = deferred.hintKey || 'agent.deferredHistoryHint'
+  const guard = tab?.historyLoadGuard
+  if (guard && typeof guard === 'object' && guard.shouldDefer) {
+    return t(key, {
+      size: (Number(guard.fileSize || 0) / 1024).toFixed(0),
+      count: Number(guard.tailLargeOutputCount || 0),
+      maxLen: (Number(guard.tailMaxOutputChars || 0) / 1024).toFixed(1),
+    })
+  }
+  return t(key)
+})
+
+async function loadDeferredHistory(tab) {
+  if (!tab) return
+  const deferred = profile.history?.deferred
+  try {
+    await deferred?.load?.(tab, {
+      tab,
+      activeTab: tab,
+      project: activeProject.value,
+      defaults: providerDefaults.value,
+      invoke,
+      profile,
+      panelCapabilities: panelCapabilities.value,
+      t,
+    })
+  } catch (_) {}
+  saveHistory()
+}
+
 // ── 发送 ──
 async function sendMessage(textOverride = null, targetTab = null) {
-  if (isComposing.value) return
+  if (isComposing.value) return { status: 'rejected', reason: 'composing' }
   const tab = targetTab || activeTab.value
   const isQueuedFlush = Boolean(targetTab)
   const rawText = typeof textOverride === 'string'
     ? textOverride
     : (inputEl.value?.value || inputText.value || '')
-  const text = rawText.trim()
+  let text = rawText.trim()
   const composerAttachments = isQueuedFlush ? [] : pendingImages.value
-  if ((!text && !composerAttachments.length) || !tab) return
+  if ((!text && !composerAttachments.length) || !tab) return { status: 'rejected', reason: 'empty' }
   if (!isQueuedFlush) sessionDraft.clearTimer()
   const ownerProject = isQueuedFlush
     ? projects.value.find((project) => (project?.chats || []).some((chat) => chat.id === tab.id)) || null
     : activeProject.value
-  if (!ownerProject?.cwdLocked) return
+  if (!ownerProject?.cwdLocked) return { status: 'rejected', reason: 'cwd' }
+  if (typeof isActiveTabHistoryDeferred !== 'undefined' && isActiveTabHistoryDeferred.value && !isQueuedFlush) {
+    return { status: 'rejected', reason: 'history-deferred' }
+  }
   // 兼容旧数据：缺字段发送前补齐
   if (!tab.runMode) tab.runMode = profile.defaultRunMode
+
+  // 本地命令（含公共 model 命令与各家 dispatch）：先于回合锁定分支，绝不把本地命令作为消息发给 CLI。
+  if (text.startsWith('/') && typeof executeComposerCommand === 'function') {
+    let result = null
+    try {
+      result = await executeComposerCommand(text, buildProfileCtx())
+    } catch (_) {
+      result = { outcome: 'done' }
+    }
+    if (result?.outcome === 'done') {
+      if (!isQueuedFlush) {
+        inputText.value = ''
+        if (inputEl.value) inputEl.value.value = ''
+        if (typeof clearComposerAssist === 'function') clearComposerAssist()
+        void sessionDraft.clearDraftForChat(tab)
+        nextTick(() => {
+          if (textareaAutosize?.resizeNow) textareaAutosize.resizeNow()
+        })
+      }
+      if (result.toastKey) {
+        ElMessage.info({ message: t(result.toastKey, result.toastParams || {}), duration: 2200 })
+      }
+      if (result.message) {
+        const systemText = typeof result.message === 'string' ? result.message : String(result.message.text || result.message)
+        if (systemText && typeof pushTabMessage === 'function') {
+          pushTabMessage(tab, { id: nextMsgId(), role: 'system', text: systemText })
+          smartScrollToBottom(tab.id)
+        }
+      }
+      saveHistory()
+      return { status: 'local-done' }
+    }
+    if (result?.outcome === 'inject' && typeof result.prompt === 'string') {
+      text = result.prompt
+    } else if (result?.outcome === 'inject_async' && typeof result.handler === 'function') {
+      try {
+        const injected = await result.handler()
+        if (typeof injected === 'string') text = injected
+      } catch (_) {
+        return { status: 'local-done' }
+      }
+    } else if (result?.outcome === 'passthrough') {
+      if (typeof result.text === 'string' && result.text.trim()) text = result.text
+    }
+    if (!text && !composerAttachments.length) return { status: 'rejected', reason: 'empty' }
+  }
+
   // resume 绑定由 provider 主进程维护，渲染端无额外 claim。
   if (runtime.isTurnLocked(tab)) {
     // 带图片 / 文件的消息不排队：排队只存文字，本轮结束发出去时附件不在（附件还留在输入框里）。
     // 内容原样留在输入框，等本轮结束后再发
     if (composerAttachments.length) {
       ElMessage.info({ message: t(profile.i18n.queuedWithAttachments), duration: 4000 })
-      return
+      return { status: 'rejected', reason: 'queued-attachments' }
     }
     const hadQueuedInput = Boolean(tab._queuedInput)
     tab._queuedInput = text
@@ -1829,7 +2165,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
         ElMessage.info({ message: t(profile.i18n.queued), duration: 1600 })
       }
     }
-    return
+    return { status: 'queued' }
   }
 
   // 设置变更时仍在运行的会话，到实际发送（含 queued flush）前才跟随未固定的默认字段。
@@ -1899,6 +2235,15 @@ async function sendMessage(textOverride = null, targetTab = null) {
   saveHistory({ immediate: true, force: true })
   smartScrollBottom()
 
+  let sessionInstruction = null
+  if (profile.capabilities?.sessionInstruction && typeof loadSessionInstructionForTab === 'function') {
+    try {
+      sessionInstruction = await loadSessionInstructionForTab(tab)
+    } catch (_) {
+      sessionInstruction = null
+    }
+  }
+
   const rawPayload = {
     prompt: text,
     images,
@@ -1907,6 +2252,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
     model: modelForTab(tab),
     [profile.query.runModeField]: runModeQueryValue(profile, tab.runMode),
     ...(tab.effort && profile.query.effortField ? { [profile.query.effortField]: tab.effort } : {}),
+    ...(sessionInstruction ? { sessionInstruction } : {}),
     // resume 绑定（C1）：主进程内存 Map 重启后为空，每轮带上 tab.cliSessionId
     // 才能续聊原 CLI 会话（新会话首轮为空串 → 主进程 startThread）
     cliSessionId: tab.cliSessionId || '',
@@ -1940,7 +2286,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
         })
       }
       saveHistory()
-      return
+      return { status: 'queued' }
     }
     // 非 queueable 拒绝：保留用户消息，仅清理 thinking（避免消息消失体验）；
     // 但要在气泡上标明“未发送”——它看起来像一条已经发出去的消息，其实没有。
@@ -1962,7 +2308,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
       duration: rejection.busy ? 5000 : 8000,
     })
     saveHistory()
-    return
+    return { status: 'rejected', reason: rejection.reason || rejection.detail || '' }
   }
   // IPC 确认接受（AGENT_QUERY 立即返回 accepted）
   if (tab.id === activeChatId.value) showSendConfigurationHint.value = false
@@ -1983,6 +2329,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
       startMetricsTimer(tab._thinkingStart)
     }
   }
+  return { status: 'sent' }
 }
 
 function sendFromStatusBar(text) {
@@ -1992,6 +2339,349 @@ function sendFromStatusBar(text) {
   isComposing.value = false
   sendMessage(inputText.value)
 }
+
+// ── 声明式扩展：模型弹窗、右侧工具栏、会话选项、任务页、计划总览、首次检查 ──
+function buildProfileCtx(extra = {}) {
+  const tab = activeTab.value
+  return {
+    tab,
+    activeTab: tab,
+    project: activeProject.value,
+    defaults: providerDefaults.value,
+    invoke,
+    profile,
+    panelCapabilities: panelCapabilities.value,
+    t,
+    ...extra,
+  }
+}
+
+const modelPaletteCtrl = useModelPalette()
+const modelPaletteVisible = modelPaletteCtrl.visible
+const thinkingEnabled = ref(false)
+
+async function refreshThinkingState() {
+  if (!profile.thinking || !activeTab.value) {
+    thinkingEnabled.value = false
+    return
+  }
+  try {
+    thinkingEnabled.value = Boolean(await profile.thinking.get(buildProfileCtx()))
+  } catch (_) {
+    thinkingEnabled.value = false
+  }
+}
+
+async function toggleThinking(next) {
+  if (!profile.thinking || !activeTab.value) return
+  const value = typeof next === 'boolean' ? next : !thinkingEnabled.value
+  const previous = thinkingEnabled.value
+  thinkingEnabled.value = value
+  try {
+    const result = await profile.thinking.set(buildProfileCtx(), value)
+    if (result === false || result?.ok === false) thinkingEnabled.value = previous
+  } catch (_) {
+    thinkingEnabled.value = previous
+  }
+}
+
+const modelPaletteModels = computed(() => availableModelOptions.value.map(option => ({
+  id: String(option.id ?? ''),
+  name: option.name || '',
+  desc: option.desc || '',
+  labelKey: option.labelKey || '',
+})))
+
+const modelPaletteEfforts = computed(() => availableEffortOptions.value.map(option => ({
+  id: String(option.id ?? ''),
+  name: option.name || String(option.id ?? ''),
+  labelKey: effortLabelKey(option.id, option.labelKey || ''),
+})).filter(effort => effort.id))
+
+const modelPaletteEffortNoteKey = computed(() => (
+  effortDecidedByServer.value ? (profile.effort.apiKeyModeNote || '') : ''
+))
+
+const modelPaletteEffortDisabled = computed(() => (
+  !modelPaletteEfforts.value.length || effortDecidedByServer.value
+))
+
+const modelPaletteVersionHintKey = computed(() => {
+  const raw = profile.modelPalette?.versionHintKey || profile.effort?.versionHintKey || ''
+  return typeof raw === 'string' ? raw : ''
+})
+
+const modelPaletteDisabledReasonKey = computed(() => (
+  availableModelOptions.value.length ? '' : modelSelectorPlaceholder.value
+))
+
+const modelButtonLabel = computed(() => {
+  if (!availableModelOptions.value.length) return modelSelectorPlaceholder.value
+  const model = runtimeModelValue.value
+  if (model) return shortModelName(model)
+  const option = availableModelOptions.value.find(item => String(item.id ?? '') === String(model ?? ''))
+  if (option?.labelKey) return t(option.labelKey)
+  if (option?.name) return option.name
+  return modelSelectorPlaceholder.value
+})
+
+const modelButtonDisabled = computed(() => !activeTab.value || !availableModelOptions.value.length)
+
+const modelPalettePayload = computed(() => ({
+  titleKey: profile.modelPalette?.titleKey || 'agent.modelPaletteTitle',
+  models: modelPaletteModels.value,
+  currentModel: runtimeModelValue.value,
+  efforts: modelPaletteEfforts.value,
+  currentEffort: activeTab.value?.effort || '',
+  effortDisabled: modelPaletteEffortDisabled.value,
+  effortNoteKey: modelPaletteEffortNoteKey.value,
+  versionHintKey: modelPaletteVersionHintKey.value,
+  showThinking: Boolean(profile.modelPalette?.showThinking),
+  thinking: thinkingEnabled.value,
+  emptyKey: 'agent.composerNotConfigured',
+  disabledReasonKey: modelPaletteDisabledReasonKey.value,
+}))
+
+function openModelPalette() {
+  if (!activeTab.value) return
+  // Non-blocking: model command dispatch returns done immediately; the palette resolves later.
+  void (async () => {
+    await refreshThinkingState()
+    const selection = await modelPaletteCtrl.open(modelPalettePayload.value)
+    if (!selection) return
+    if (selection.model !== undefined && selection.model !== null) setModel(selection.model)
+    if (selection.effort) setEffort(selection.effort)
+  })()
+}
+
+function onModelPaletteConfirm(selection) {
+  modelPaletteCtrl.confirm(selection)
+}
+
+function onModelPaletteCancel() {
+  modelPaletteCtrl.cancel()
+}
+
+// 运行模式：自定义下拉菜单（不用原生 select），仅在 profile 声明 toolbar.runMode 且存在运行时选项时渲染。
+const runModeMenuOpen = ref(false)
+const showRunModeControl = computed(() => {
+  const enabled = profile.toolbar ? Boolean(profile.toolbar.runMode) : (profile.runModes || []).length > 0
+  return enabled && availableRunModes.value.length > 0
+})
+const currentRunModeId = computed(() => {
+  const modes = availableRunModes.value
+  if (!modes.length) return ''
+  return resolveRunMode(profile, activeTab.value?.runMode)?.id || modes[0].id
+})
+const currentRunModeLabel = computed(() => {
+  const mode = availableRunModes.value.find(item => item.id === currentRunModeId.value)
+    || resolveRunMode(profile, activeTab.value?.runMode)
+  if (!mode) return ''
+  return mode.labelKey ? t(mode.labelKey) : (mode.name || mode.id)
+})
+function selectRunMode(modeId) {
+  setRunMode(modeId)
+  runModeMenuOpen.value = false
+}
+
+// 会话选项弹层：按 profile.sessionControls 的声明解析视图数据；变更走 provider 的 set()。
+const sessionOptionsVisible = ref(false)
+const sessionControlsView = ref([])
+
+function refreshSessionControls() {
+  const specs = profile.sessionControls?.controls || []
+  if (!specs.length) {
+    sessionControlsView.value = []
+    return
+  }
+  const ctx = buildProfileCtx()
+  sessionControlsView.value = specs.map(spec => {
+    let value = null
+    let labelKey = ''
+    try {
+      value = spec.get ? spec.get(ctx) : null
+    } catch (_) {
+      value = null
+    }
+    if (value && typeof value === 'object' && ('value' in value || 'labelKey' in value)) {
+      labelKey = typeof value.labelKey === 'string' ? value.labelKey : ''
+      value = value.value
+    }
+    const options = Array.isArray(spec.options)
+      ? spec.options.filter(option => {
+          if (!option) return false
+          if (typeof option.visible === 'function') {
+            try {
+              return Boolean(option.visible(ctx, value))
+            } catch (_) {
+              return false
+            }
+          }
+          return option.visible !== false
+        }).map(option => ({ id: option.id, labelKey: option.labelKey }))
+      : []
+    if (spec.kind === 'readonly' && !labelKey) {
+      if (typeof spec.valueLabelKey === 'function') {
+        try {
+          labelKey = spec.valueLabelKey(value, ctx) || ''
+        } catch (_) {}
+      } else if (spec.valueLabelKeys && typeof spec.valueLabelKeys === 'object') {
+        labelKey = spec.valueLabelKeys[String(value)] || ''
+      } else if (Array.isArray(spec.options)) {
+        const found = spec.options.find(option => option && option.id === value)
+        labelKey = found?.labelKey || ''
+      } else if (typeof value === 'string' && /^(settings|agent|common)\.[A-Za-z0-9_.]+$/.test(value)) {
+        labelKey = value
+      }
+    }
+    let valueLabelKey = ''
+    if (spec.kind === 'readonly') {
+      if (typeof spec.valueLabelKey === 'string') valueLabelKey = spec.valueLabelKey
+      else valueLabelKey = labelKey
+    }
+    return {
+      id: spec.id,
+      kind: spec.kind,
+      labelKey: spec.labelKey,
+      hintKey: spec.hintKey || '',
+      value,
+      options,
+      valueLabelKey,
+      disabled: !activeTab.value || !composerAssistEnabled.value,
+    }
+  })
+}
+
+const availableSessionControls = computed(() => (
+  profile.sessionControls?.controls?.length ? sessionControlsView.value : []
+))
+const sessionOptionsDisabled = computed(() => !activeTab.value || !composerAssistEnabled.value)
+
+async function onSessionControlUpdate({ id, value } = {}) {
+  const spec = (profile.sessionControls?.controls || []).find(control => control.id === id)
+  if (!spec || typeof spec.set !== 'function') return
+  let result
+  try {
+    result = await spec.set(buildProfileCtx(), value)
+  } catch (_) {
+    return
+  }
+  if (result === false || result?.ok === false) return
+  refreshSessionControls()
+  saveHistory()
+}
+
+// 计划总览（profile.planOverview）
+const currentPlanOverview = computed(() => {
+  if (!profile.planOverview?.enabled || typeof profile.planOverview.derive !== 'function') return null
+  if (!activeTab.value) return null
+  try {
+    return profile.planOverview.derive(activeTab.value, buildProfileCtx()) || null
+  } catch (_) {
+    return null
+  }
+})
+function dismissPlanOverview(payload) {
+  if (typeof profile.planOverview?.dismiss !== 'function' || !activeTab.value) return
+  try {
+    profile.planOverview.dismiss(activeTab.value, buildProfileCtx({ messageId: payload }))
+  } catch (_) {}
+}
+
+// 首次使用检查（profile.firstUseCheck）
+async function runFirstUseCheck() {
+  if (!profile.firstUseCheck?.run) return
+  try {
+    await profile.firstUseCheck.run({
+      ...buildProfileCtx(),
+      confirm: (...args) => confirmDialogRef.value?.open?.(...args),
+    })
+  } catch (_) {}
+}
+
+// 状态栏后台任务数（仅声明者提供）
+const statusBarBackgroundTaskCount = computed(() => {
+  const fn = profile.statusBar?.backgroundTaskCount
+  if (typeof fn !== 'function') return 0
+  try {
+    const count = Number(fn(buildProfileCtx()))
+    return Number.isFinite(count) && count > 0 ? count : 0
+  } catch (_) {
+    return 0
+  }
+})
+
+// 会话指令（A2 useSessionInstruction）
+const sessionInstructionState = useSessionInstruction({
+  getActiveTab: () => activeTab.value,
+  getTab: () => activeTab.value,
+  getActiveChat: () => activeTab.value,
+  invoke,
+  t,
+  profile,
+})
+const {
+  activeSessionInstructionEnabled,
+  refreshActiveSessionInstructionState,
+  setActiveSessionInstructionEnabled,
+  loadSessionInstructionForTab,
+} = sessionInstructionState
+
+const managePluginsRef = ref(null)
+const manageSkillsRef = ref(null)
+const sessionInstructionDialogRef = ref(null)
+
+function openSessionInstructionDialog() {
+  if (!profile.capabilities?.sessionInstruction) return
+  sessionInstructionDialogRef.value?.open?.(activeTab.value?.sessionId || '')
+}
+
+const plusMenuEntries = computed(() => {
+  const entries = profile.entries || {}
+  const list = []
+  if (entries.plugins?.apiPrefix) list.push({ id: 'plugins', labelKey: 'agent.plugins' })
+  if (entries.skills?.apiPrefix) list.push({ id: 'skills', labelKey: 'agent.skills' })
+  if (entries.sessionInstruction && profile.capabilities?.sessionInstruction) {
+    list.push({
+      id: 'sessionInstruction',
+      labelKey: 'agent.sessionInstruction',
+      toggle: {
+        checked: Boolean(activeSessionInstructionEnabled?.value),
+        titleOnKey: 'agent.sessionInstructionActive',
+        titleOffKey: 'agent.sessionInstructionInactive',
+      },
+    })
+  }
+  return list
+})
+
+function onPlusMenuAction(id) {
+  if (id === 'plugins') managePluginsRef.value?.open?.()
+  else if (id === 'skills') manageSkillsRef.value?.open?.()
+  else if (id === 'sessionInstruction') openSessionInstructionDialog()
+}
+
+async function onPlusMenuToggle(id, next) {
+  if (id !== 'sessionInstruction') return
+  if (typeof setActiveSessionInstructionEnabled === 'function') {
+    await setActiveSessionInstructionEnabled(Boolean(next))
+  }
+}
+
+async function onCommandsChanged() {
+  if (typeof profile.refreshSlashCommands === 'function') {
+    try {
+      await profile.refreshSlashCommands(buildProfileCtx())
+    } catch (_) {}
+  }
+  if (typeof refreshComposerCommands === 'function') {
+    try {
+      await refreshComposerCommands()
+    } catch (_) {}
+  }
+}
+
+let refreshComposerCommands = null
 
 async function respondPermission(message, allow) {
   if (!message || message.status !== 'pending' || !message.requestId || !message.chatKey) return
@@ -2047,6 +2737,7 @@ async function abortSession() {
 //   3. profile.loadSlashCommands：新会话在第一条消息之前的只读探测（AGY 临时 ACP 会话，不发提示词）。
 // 三个来源都没有内容时不显示 `/` 按钮；这里不内置任何命令。
 const panelSlashCommands = ref({ key: '', signature: '', list: [] })
+const slashLoading = ref(false)
 const slashProbedKeys = new Set()
 function slashCommandsKey(project = activeProject.value) {
   return `${profile.agentKey}\u0000${project?.cwd || ''}`
@@ -2079,12 +2770,15 @@ async function loadPanelSlashCommands() {
   const key = slashCommandsKey(project)
   if (slashProbedKeys.has(key)) return
   slashProbedKeys.add(key)
+  slashLoading.value = Boolean(profile.slashPopup?.loading)
   try {
     const list = await profile.loadSlashCommands({ cwd: project.cwd, tab, invoke })
     if (!Array.isArray(list) || !list.length) return
     panelSlashCommands.value = { key, signature: slashCommandsSignature(list), list }
   } catch (_) {
     // 探测失败：没有清单就不显示命令按钮，不弹提示。
+  } finally {
+    slashLoading.value = false
   }
 }
 watch(
@@ -2093,8 +2787,33 @@ watch(
   { immediate: true },
 )
 
+const composerCommands = useComposerCommands({
+  profile,
+  getCliCommands: () => slashCommands.value,
+  getActiveTab: () => activeTab.value,
+  getActiveProject: () => activeProject.value,
+  openModelPalette,
+  invoke,
+  message: ElMessage,
+  t,
+  saveHistory,
+  getCtx: () => buildProfileCtx(),
+})
+const {
+  mergedCommands,
+  execute: executeComposerCommand,
+  isLocalCommand,
+} = composerCommands
+refreshComposerCommands = typeof composerCommands?.refresh === 'function' ? composerCommands.refresh : null
+
 const composerAssistEnabled = computed(() => Boolean(
-  activeProject.value?.cwdLocked && activeTab.value && !runtime.isTurnLocked(activeTab.value)
+  activeProject.value?.cwdLocked
+  && activeTab.value
+  && !runtime.isTurnLocked(activeTab.value)
+  && !isActiveTabHistoryDeferred.value
+))
+const inputUsableForSlash = computed(() => Boolean(
+  activeTab.value && !composerAuthState.value && !isActiveTabHistoryDeferred.value
 ))
 function setComposerText(text, caret) {
   inputText.value = text
@@ -2115,20 +2834,33 @@ const {
   mentionFlatMode,
   onInput: onComposerAssistInput,
   onKeydown: onComposerAssistKeydown,
-  applySlash,
+  applySlash: applySlashFromAssist,
   triggerSlash: openSlashMenu,
   applyMention,
   triggerMention: insertMention,
   toggleMentionFlatMode,
   clear: clearComposerAssist,
 } = useComposerAssist({
-  commands: slashCommands,
+  commands: mergedCommands,
   getText: () => inputText.value || '',
   setText: setComposerText,
   getCaret: () => inputEl.value?.selectionStart,
   getCwd: () => activeProject.value?.cwd || '',
   canAssist: () => composerAssistEnabled.value,
 })
+function applySlash(item) {
+  if (!item?.cmd) return
+  const bare = String(item.cmd).replace(/^\/+/, '')
+  // 公共 model 命令：打开模型弹窗，不插入文本、不发送给 CLI。
+  if (bare === 'model') {
+    clearComposerAssist()
+    inputText.value = ''
+    if (inputEl.value) inputEl.value.value = ''
+    void openModelPalette()
+    return
+  }
+  applySlashFromAssist(item)
+}
 function onComposerInput(event) {
   if (isComposing.value) return
   onComposerAssistInput(event)
@@ -2138,12 +2870,33 @@ function triggerMention() {
   insertMention()
 }
 function triggerSlash() {
-  if (!composerAssistEnabled.value || !slashCommands.value.length) return
+  if (!composerAssistEnabled.value || !inputUsableForSlash.value) return
   openSlashMenu()
 }
 // 切换会话 / 项目、清空输入框时关闭两个弹层。
 watch([activeChatId, () => activeProject.value?.cwd], () => clearComposerAssist())
 watch(inputText, value => { if (!value) clearComposerAssist() })
+// 会话选项的视图数据随会话 / 配置 / 可用状态刷新（此时 composerAssistEnabled 已声明）。
+watch(
+  [() => activeTab.value?.id, providerDefaults, () => composerAssistEnabled.value],
+  () => { refreshSessionControls() },
+  { immediate: true },
+)
+watch(sessionOptionsVisible, visible => {
+  if (visible) refreshSessionControls()
+})
+watch(providerDefaults, () => {
+  void refreshThinkingState()
+  refreshSessionControls()
+})
+watch(() => activeTab.value?.id, () => {
+  sessionOptionsVisible.value = false
+  runModeMenuOpen.value = false
+  void refreshThinkingState()
+  if (typeof refreshActiveSessionInstructionState === 'function') {
+    void refreshActiveSessionInstructionState()
+  }
+})
 
 // IME
 function onCompositionStart() { isComposing.value = true }
@@ -2279,6 +3032,7 @@ watch(inputText, () => {
 
 const canSend = computed(() => {
   if (!activeProject.value?.cwdLocked || !activeTab.value) return false
+  if (typeof isActiveTabHistoryDeferred !== 'undefined' && isActiveTabHistoryDeferred.value) return false
   return Boolean((inputText.value || '').trim() || pendingImages.value.length)
 })
 
@@ -2472,6 +3226,7 @@ function flushCompositionWaitingQueuedInput() {
 onMounted(async () => {
   await loadModelDefaults()
   void loadAccountLoginState()
+  void runFirstUseCheck()
   window.addEventListener('beforeunload', persistActiveInputDraft)
   window.addEventListener('beforeunload', flushOnUnload)
   window.addEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
@@ -2520,6 +3275,9 @@ onMounted(async () => {
   }
   isReady.value = true
   initializing.value = false
+  if (typeof refreshSessionControls === 'function') refreshSessionControls()
+  if (typeof refreshThinkingState === 'function') void refreshThinkingState()
+  if (typeof refreshActiveSessionInstructionState === 'function') void refreshActiveSessionInstructionState()
 })
 
 // --- expose for codeHub unified tabs ---
@@ -2808,6 +3566,90 @@ onUnmounted(() => {
 /* 占位态（未配置 / 登录后可选 / 加载中… / 加载失败 / 请选择）：文字弱化但保持可读 */
 .cli-toolbar .mode-select.placeholder { color: var(--cc-text-dim); }
 .cli-toolbar .mode-select.placeholder:disabled { opacity: 0.75; }
+/* 模型按钮 / 运行模式按钮 / 会话选项按钮（非原生 select） */
+.cli-toolbar .cli-model-btn,
+.cli-toolbar .run-mode-btn,
+.cli-toolbar .session-options-btn {
+  display: inline-flex;
+  align-items: center;
+  min-width: 96px;
+  max-width: 240px;
+  padding: 0 10px;
+  background-image: none;
+  text-align: left;
+  line-height: 1;
+}
+.cli-toolbar .cli-model-btn { min-width: 140px; max-width: 260px; }
+.cli-toolbar .run-mode-btn { min-width: 108px; max-width: 200px; }
+.cli-toolbar .session-options-btn { min-width: 84px; max-width: 180px; }
+.cli-toolbar .toolbar-pill-label {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cli-toolbar .run-mode-control,
+.cli-toolbar .toolbar-session-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.cli-toolbar .run-mode-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: transparent;
+}
+.cli-toolbar .run-mode-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 56;
+  min-width: 140px;
+  padding: 4px;
+  background: var(--cc-bg-elevated);
+  border: 1px solid var(--cc-border-strong);
+  border-radius: 7px;
+  box-shadow: 0 8px 24px var(--cc-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cli-toolbar .run-mode-menu-item {
+  border: none;
+  background: transparent;
+  color: var(--cc-text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cli-toolbar .run-mode-menu-item:hover,
+.cli-toolbar .run-mode-menu-item.active {
+  background: var(--cc-menu-hover);
+  color: var(--cc-text);
+}
+.cc-ph-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  pointer-events: auto;
+}
+.cc-secondary-btn {
+  border: 1px solid var(--cc-border-strong);
+  background: transparent;
+  color: var(--cc-text-secondary);
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cc-secondary-btn:hover { color: var(--cc-text); background: var(--cc-menu-hover); }
 /* 配置提示行（状态区）：未配置渠道时常驻；发送被配置 / 就绪检查拦截后也出现 */
 .cc-wrap .cli-composer-status {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;

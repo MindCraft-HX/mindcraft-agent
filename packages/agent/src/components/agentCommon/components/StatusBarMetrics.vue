@@ -113,13 +113,14 @@
 import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAnimatedNumber } from '../composables/useAnimatedNumber.js'
+import { shortModelName } from '../utils/modelDisplay.mjs'
 
 const props = defineProps({
   metrics: { type: Object, required: true },
   liveDurationMs: { type: Number, default: 0 },
   compacting: { type: Boolean, default: false },
   compactDisabled: { type: Boolean, default: false },
-  modelDisplay: { type: String, default: 'full' },
+  modelDisplay: { type: String, default: 'short' },
   compactTitleKey: { type: String, default: 'agent.compactTitle' },
   compactHintKey: { type: String, default: 'agent.compactHint' },
   compactingKey: { type: String, default: 'agent.compacting' },
@@ -142,10 +143,10 @@ const m = computed(() => props.metrics)
 
 const shortModel = computed(() => {
   const model = String(m.value.model || '')
-  if (props.modelDisplay !== 'claude-short') return model
-  const name = model.replace(/^claude[-_]?/, '')
-  const dateIndex = name.indexOf('-20')
-  return dateIndex > 0 ? name.slice(0, dateIndex) : name.slice(0, 20)
+  if (!model) return ''
+  // Legacy provider-prefixed `*-short` values also land on the unified short display.
+  if (props.modelDisplay === 'full') return model
+  return shortModelName(model)
 })
 
 const hasTokenData = computed(() => m.value.inputTokens > 0 || m.value.outputTokens > 0 || m.value.cacheReadTokens > 0)
