@@ -134,11 +134,29 @@
       "bytes": 18670,
       "sha256": "ffa361776011308685aa8f58098e4294e7c867005047145a63fa2871c0e127f2"
     },
+    "tests/fixtures/codebuddy/phase3-turn1-new-session-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 8747,
+      "sha256": "f64aa799645ac4efcffa7863ab2e239731364a3f63a100c5ba939204641e1bac"
+    },
+    "tests/fixtures/codebuddy/phase3-turn2-resume-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 9289,
+      "sha256": "dafa68544140c4f38603e3e3d47986aad317bad851030bb55c6c252d721e5e4d"
+    },
+    "tests/fixtures/codebuddy/phase3-turn3-resume-stream.jsonl": {
+      "provider": "codebuddy",
+      "kind": "real-recording",
+      "bytes": 9602,
+      "sha256": "2def75bb671d623184f5a44033baa9b3bc4bfde0d4fa90885d826d075c45de5d"
+    },
     "tests/fixtures/codebuddy/README.md": {
       "provider": "codebuddy",
       "kind": "real-recording",
-      "bytes": 4133,
-      "sha256": "bb82b17770f3ab05e56d9aed44ce455226bba4ff29711ae7b37eaf7624f0a2eb"
+      "bytes": 5350,
+      "sha256": "0f443291973373a31097447faa1655d2cf63a6f5110a6e4430dba7239a5ea678"
     },
     "tests/fixtures/codebuddy/red16.png": {
       "provider": "codebuddy",

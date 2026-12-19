@@ -196,3 +196,102 @@ test('TR8: redact is applied to result.errors[] only — assistant text and tool
   const controlDone = plain.find(e => e.type === 'turn.completed')
   assert.deepEqual(controlDone.errors, [`Incorrect API key provided: ${KEY}`, { code: 'E_AUTH' }, 'second error'])
 })
+
+// ---------------------------------------------------------------------------
+// 阶段 3 第 2 步：WorkBuddy 终值口径（docs/codehub/migration-plan.md 附录 K.5 第 2 条）
+// CLI 的 result.usage 是会话累计量（续聊轮次 = 之前各轮 + 本轮）；本轮值在最后一条 usage_update 里。
+// ---------------------------------------------------------------------------
+
+const turnTokensOf = sample => [sample.inputTokens, sample.outputTokens, sample.cacheReadTokens, sample.cacheCreationTokens]
+
+/** 回放一份录制，另外读出录制里 result 事件自带的 usage（CLI 的会话累计量）。 */
+function replayWithRecordedResult(name) {
+  const { metrics } = replayFixture(name)
+  const resultEvent = fs.readFileSync(path.join(FIXTURES, name), 'utf8').split('\n').filter(Boolean)
+    .map(line => JSON.parse(line)).find(e => e.type === 'result')
+  const usage = resultEvent?.usage || {}
+  return {
+    metrics,
+    recordedResult: [Number(usage.input_tokens || 0), Number(usage.output_tokens || 0), Number(usage.cache_read_input_tokens || 0), Number(usage.cache_creation_input_tokens || 0)],
+  }
+}
+
+test('phase3 真实录制（同一会话三轮，CLI 2.185.0）：turn-final 取本轮最后一条 usage_update，不取会话累计的 result.usage', () => {
+  // [本轮值（最后一条 usage_update）, 录制里 result.usage（会话累计）]
+  const recordings = {
+    'phase3-turn1-new-session-stream.jsonl': [[25869, 4, 0, 0], [25869, 4, 0, 0]],
+    'phase3-turn2-resume-stream.jsonl': [[25907, 125, 25856, 0], [51776, 129, 25856, 0]],
+    'phase3-turn3-resume-stream.jsonl': [[26017, 168, 25856, 0], [77793, 297, 51712, 0]],
+  }
+  for (const [name, [turnValue, recordedResult]] of Object.entries(recordings)) {
+    const { metrics, recordedResult: actual } = replayWithRecordedResult(name)
+    const finals = metrics.filter(sample => sample.kind === 'final')
+    assert.equal(finals.length, 1, `${name}: 一个 turn 只有一条 final`)
+    assert.equal(finals[0].kind, 'final', `${name}: 终值样本的 kind 仍是 final`)
+    assert.deepEqual(turnTokensOf(finals[0]), turnValue, `${name}: final 是本轮值`)
+    const lives = metrics.filter(sample => sample.kind !== 'final')
+    assert.ok(lives.length >= 1, `${name}: 有 live 样本`)
+    assert.deepEqual(turnTokensOf(lives.at(-1)), turnValue, `${name}: 本轮最后一条 live 与 final 数值相同`)
+    assert.deepEqual(actual, recordedResult, `${name}: 录制里的 result.usage 是会话累计`)
+    // 会话第一轮的累计恰好等于本轮值，两者相等是正常的；续聊轮次必须不等。
+    if (JSON.stringify(turnValue) !== JSON.stringify(recordedResult)) {
+      assert.notDeepEqual(turnTokensOf(finals[0]), actual, `${name}: final 不等于会话累计`)
+    }
+  }
+})
+
+test('E.3 的续聊录制：final 不再是阶段值的 2 倍', () => {
+  const cases = {
+    'resume-stream.jsonl': [[23467, 71, 23296, 0], [46858, 111, 46592, 0]],
+    'official-resume-stream.jsonl': [[25057, 124, 24576, 0], [49802, 415, 24576, 0]],
+    // 一个文件里串着两轮：第一个 result 定稿第一轮，终值等于第一轮的 snapshot，不是第二轮之后的累计。
+    'multiturn-difrid-stream.jsonl': [[73650, 1757, 71521, 0], [73650, 1757, 71521, 0]],
+    'multiturn-samerid-stream.jsonl': [[96240, 814, 94464, 0], [96240, 814, 94464, 0]],
+  }
+  for (const [name, [turnValue, recordedResult]] of Object.entries(cases)) {
+    const { metrics, recordedResult: actual } = replayWithRecordedResult(name)
+    const final = metrics.filter(sample => sample.kind === 'final').at(-1)
+    assert.deepEqual(turnTokensOf(final), turnValue, `${name}: final 是本轮值`)
+    assert.deepEqual(actual, recordedResult, `${name}: 录制里的 result.usage`)
+  }
+})
+
+test('会话第一轮（basic-stream）：final 与 usage_update、result.usage 三者相同，行为不变', () => {
+  const { metrics, recordedResult } = replayWithRecordedResult('basic-stream.jsonl')
+  const final = metrics.filter(sample => sample.kind === 'final').at(-1)
+  assert.deepEqual(turnTokensOf(final), [23391, 40, 23296, 0])
+  assert.deepEqual(recordedResult, [23391, 40, 23296, 0])
+})
+
+test('result 之前没有任何 usage_update：final 沿用 result.usage（没有本轮值可用时的现状）', () => {
+  const metrics = []
+  const transformer = createCodebuddyStreamTransformer({ onMetrics: sample => metrics.push(sample) })
+  transformer.write({ type: 'result', subtype: 'success', usage: { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 5, cache_creation_input_tokens: 1 } })
+  assert.deepEqual(metrics, [{ kind: 'final', inputTokens: 7, outputTokens: 3, cacheReadTokens: 5, cacheCreationTokens: 1 }])
+})
+
+test('reset 之后不带入上一轮的 usage_update', () => {
+  const metrics = []
+  const transformer = createCodebuddyStreamTransformer({ onMetrics: sample => metrics.push(sample) })
+  const usageUpdate = (input, output) => ({
+    type: 'system', subtype: 'usage_update',
+    _meta: { 'codebuddy.ai/turnUsage': { kind: 'snapshot', total: { usage: { input_tokens: input, output_tokens: output } } } },
+  })
+  const result = (input, output) => ({ type: 'result', subtype: 'success', usage: { input_tokens: input, output_tokens: output } })
+  transformer.write(usageUpdate(10, 1))
+  transformer.write(result(99, 9))
+  transformer.reset()
+  transformer.write(result(99, 9))
+  assert.deepEqual(metrics.map(turnTokensOf), [[10, 1, 0, 0], [10, 1, 0, 0], [99, 9, 0, 0]])
+})
+
+test('终值改取本轮用量后，turn.completed 事件与其余事件不变', () => {
+  const events = []
+  const transformer = createCodebuddyStreamTransformer({ onEvent: msg => events.push(msg) })
+  transformer.write({ type: 'system', subtype: 'usage_update', _meta: { 'codebuddy.ai/turnUsage': { kind: 'snapshot', total: { usage: { input_tokens: 10, output_tokens: 1 } } } } })
+  transformer.write({ type: 'assistant', message: { content: [{ type: 'text', text: 'hello' }] } })
+  transformer.write({ type: 'result', subtype: 'success', duration_ms: 1234, total_cost_usd: 0, num_turns: 6, session_id: 's1', usage: { input_tokens: 55, output_tokens: 5 } })
+  assert.deepEqual(events.map(e => e.type), ['assistant', 'turn.completed'])
+  const done = events.at(-1)
+  assert.deepEqual([done.subtype, done.success, done.durationMs, done.costUsd, done.numTurns, done.sessionId, done.usage], ['success', true, 1234, 0, 6, 's1', undefined])
+})

@@ -79,6 +79,16 @@ function createCodebuddyStreamTransformer({ onEvent = () => {}, onMetrics = () =
   /** @type {Map<string, {type:string,name:string}>} call_id → 工具形态 */
   const toolCalls = new Map();
   let sawAnyResult = false;
+  /**
+   * 本轮最后一条 usage_update 的用量（CLI 的本轮口径）。没有出现过则为 null。
+   *
+   * WorkBuddy 的 `result.usage` 是会话累计量，不是本轮值：续聊（`-r`）轮次里它等于之前各轮加本轮
+   * （2026-12-19 用 CLI 2.185.0 实测同一会话三轮：25869 → 51776 → 77793，每轮的 usage_update
+   * 分别是 25869 / 25907 / 26017；E.3 的四份多轮录制结论相同）。会话第一轮两者恰好相等，
+   * 所以此前只有续聊之后才看得出：状态栏和页脚显示的是会话累计（session total 冒充当前 turn）。
+   * 本轮值取最后一条 usage_update（CLI 在 result 之前总会给一条 kind 为 snapshot 的本轮汇总）。
+   */
+  let lastTurnUsage = null;
 
   function emitItemEvent(phase, item) {
     onEvent({ type: `item.${phase}`, item });
@@ -156,7 +166,10 @@ function createCodebuddyStreamTransformer({ onEvent = () => {}, onMetrics = () =
       }
       if (event.subtype === 'usage_update') {
         const usage = extractTurnUsage(event);
-        if (usage) onMetrics(usage);
+        if (usage) {
+          lastTurnUsage = usage;
+          onMetrics(usage);
+        }
         return;
       }
       // system/status 等其余子类型：忽略
@@ -194,12 +207,20 @@ function createCodebuddyStreamTransformer({ onEvent = () => {}, onMetrics = () =
       const errors = Array.isArray(event.errors)
         ? event.errors.filter(Boolean).map(error => (typeof error === 'string' && redact ? redact(error) : error))
         : [];
-      onMetrics({
-        kind: 'final',
+      // 终值：本轮出现过 usage_update 就取最后一条（本轮值），不取会话累计的 result.usage；
+      // 一次都没有出现过时没有本轮值可用，沿用 result.usage（现状）。见 lastTurnUsage 的注释。
+      const turnUsage = lastTurnUsage || {
         inputTokens: Number(usage.input_tokens || 0),
         outputTokens: Number(usage.output_tokens || 0),
         cacheReadTokens: Number(usage.cache_read_input_tokens || 0),
         cacheCreationTokens: Number(usage.cache_creation_input_tokens || 0),
+      };
+      onMetrics({
+        kind: 'final',
+        inputTokens: turnUsage.inputTokens,
+        outputTokens: turnUsage.outputTokens,
+        cacheReadTokens: turnUsage.cacheReadTokens,
+        cacheCreationTokens: turnUsage.cacheCreationTokens,
       });
       if (event.is_error === true) {
         // A.4 决策①：错误以 error item + turn.completed(success=false) 表达
@@ -229,6 +250,7 @@ function createCodebuddyStreamTransformer({ onEvent = () => {}, onMetrics = () =
   function reset() {
     toolCalls.clear();
     sawAnyResult = false;
+    lastTurnUsage = null;
   }
 
   return { write, reset };

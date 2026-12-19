@@ -28,3 +28,8 @@
 | `official-toolcall-stream.jsonl` | 官方通道 + `-y` 创建文件并读出 | 官方通道工具调用全链路同 A.2/A.3（thinking → tool_use → file-history-snapshot → tool_result → result） |
 | `official-resume-stream.jsonl` | 官方通道 + `-r <sessionId>` 续问 | 官方通道 resume 上下文恢复 |
 | `official-noy-stream.jsonl` | 官方通道、无 `-y` 创建文件 | 官方通道权限拒绝形态同免登录（tool_result is_error=true，result 仍 success） |
+| `phase3-turn1-new-session-stream.jsonl` | 2026-12-19，CLI 2.185.0，API Key 模式（环境变量 `CODEBUDDY_API_KEY` + `CODEBUDDY_BASE_URL`，隔离 HOME，未登录），`-p --output-format stream-json --verbose --model glm-5.4`，“只回复 OK” | 同一会话三轮的第 1 轮（新会话）。`usage_update` 的 `total.usage` 是本轮值；`result.usage` 此时等于本轮值 |
+| `phase3-turn2-resume-stream.jsonl` | 同上，`-r <第 1 轮的 session_id>` 续聊，“从 1 数到 40” | 三轮的第 2 轮。**`result.usage` 是会话累计**（= 第 1 轮 + 本轮：51776 / 129 / 25856 / 0），本轮值在最后一条 `usage_update`（snapshot：25907 / 125 / 25856 / 0） |
+| `phase3-turn3-resume-stream.jsonl` | 同上，`-r` 续聊，“一句话说明 2 + 2” | 三轮的第 3 轮。`result.usage` = 三轮之和（77793 / 297 / 51712 / 0）；本轮值 26017 / 168 / 25856 / 0。与 E.3 的四份多轮录制（2026-11-19）结论相同 |
+
+`phase3-*` 三份是阶段 3 为 WorkBuddy 的终值口径录的（`docs/codehub/migration-plan.md` 附录 K.5 第 2 条）：同一会话连续三轮，每轮一个 CLI 进程，`session_id` 不变。录制经密钥泄漏检查，不含 Key。

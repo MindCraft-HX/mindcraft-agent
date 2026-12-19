@@ -266,8 +266,8 @@
       },
       {
         "kind": "final",
-        "inputTokens": 49802,
-        "outputTokens": 415,
+        "inputTokens": 25057,
+        "outputTokens": 124,
         "cacheReadTokens": 24576,
         "cacheCreationTokens": 0
       }
@@ -313,6 +313,84 @@
       }
     ]
   },
+  "phase3-turn1-new-session-stream.jsonl": {
+    "samples": 3,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 25869,
+        "outputTokens": 4,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 25869,
+        "outputTokens": 4,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 25869,
+        "outputTokens": 4,
+        "cacheReadTokens": 0,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "phase3-turn2-resume-stream.jsonl": {
+    "samples": 3,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 25907,
+        "outputTokens": 125,
+        "cacheReadTokens": 25856,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 25907,
+        "outputTokens": 125,
+        "cacheReadTokens": 25856,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 25907,
+        "outputTokens": 125,
+        "cacheReadTokens": 25856,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
+  "phase3-turn3-resume-stream.jsonl": {
+    "samples": 3,
+    "metrics": [
+      {
+        "kind": "stage",
+        "inputTokens": 26017,
+        "outputTokens": 168,
+        "cacheReadTokens": 25856,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "snapshot",
+        "inputTokens": 26017,
+        "outputTokens": 168,
+        "cacheReadTokens": 25856,
+        "cacheCreationTokens": 0
+      },
+      {
+        "kind": "final",
+        "inputTokens": 26017,
+        "outputTokens": 168,
+        "cacheReadTokens": 25856,
+        "cacheCreationTokens": 0
+      }
+    ]
+  },
   "resume-stream.jsonl": {
     "samples": 3,
     "metrics": [
@@ -332,9 +410,9 @@
       },
       {
         "kind": "final",
-        "inputTokens": 46858,
-        "outputTokens": 111,
-        "cacheReadTokens": 46592,
+        "inputTokens": 23467,
+        "outputTokens": 71,
+        "cacheReadTokens": 23296,
         "cacheCreationTokens": 0
       }
     ]
