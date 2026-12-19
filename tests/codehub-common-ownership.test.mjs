@@ -30,7 +30,9 @@ const GUARDED_EXTS = new Set(['.vue', '.js', '.mjs'])
 const PUBLIC_MANIFEST = {
   'Composer（面板壳、输入区、工具栏、`/` 与 `@` 辅助、附件）': [
     'CliAgentPanelShell.vue', 'cliAgentPanelProfile.mjs',
+    'PanelTopBar.vue', 'ModelPalette.vue', 'SessionOptionsPopover.vue', 'ComposerPlusMenu.vue',
     'ComposerSlashPopup.vue', 'ComposerMentionPopup.vue', 'useComposerAssist.js', 'composerAssist.mjs',
+    'useModelPalette.js', 'useComposerCommands.js', 'slashCommandSources.mjs',
     'ProjectTabs.vue', 'useAgentTabs.js', 'tabProviderAdapter.mjs', 'projectTabSummary.mjs', 'tabHelpers.mjs',
     'useTextareaAutosize.js', 'useInputHistory.js', 'useSessionDraft.js', 'useStreamingText.js',
     'useScrollBottom.js', 'useChatScrollState.js', 'ScrollToBottom.vue', 'ScrollToPrevMsg.vue',
@@ -39,7 +41,10 @@ const PUBLIC_MANIFEST = {
   ],
   'Provider Settings（渠道列表、渠道表单、环境区、设置页骨架）': [
     'ProviderChannelsSettings.vue', 'ProviderChannelForm.vue', 'ApiBaseInput.vue',
-    'channelFormModel.mjs', 'apiBaseCatalog.mjs',
+    'SettingsPageShell.vue', 'UsageMethodSection.vue', 'AccountLoginSection.vue', 'SettingsOptionsSection.vue',
+    'ChannelFieldText.vue', 'ChannelFieldSecret.vue', 'ChannelFieldUrl.vue',
+    'ChannelFieldSelect.vue', 'ChannelFieldModelSlots.vue', 'ChannelFieldCode.vue',
+    'channelFormModel.mjs', 'channelFormDraft.mjs', 'channelListModel.mjs', 'apiBaseCatalog.mjs',
     'CliEnvironmentSetting.vue', 'useCliEnvironmentSetting.js',
     'ConfirmDialog.vue', 'ImportConfig.vue', 'ExportConfirmDialog.vue', 'SystemSettings.vue', 'ShortcutSettings.vue',
   ],
@@ -49,13 +54,14 @@ const PUBLIC_MANIFEST = {
     'historyHelpers.mjs', 'historyHydration.mjs', 'historyHydrationAuthority.mjs', 'chatRecency.mjs',
   ],
   'Task Surface（任务条、技能、插件、会话指令、编排）': [
-    'TopDock.vue', 'OrchestratorPanel.vue', 'AgentPicker.vue', 'SessionInstructionDialog.vue',
+    'TopDock.vue', 'OrchestratorPanel.vue', 'AgentPicker.vue',
+    'ManagePlugins.vue', 'ManageSkills.vue', 'SessionInstructionDialog.vue', 'useSessionInstruction.js',
     'GitChangesDrawer.vue', 'GitUnifiedDiffView.vue', 'useGitWorkspaceChanges.js', 'orchestrationMaterialization.mjs',
   ],
   'Metrics 展示': [
     'StatusBarMetrics.vue', 'TokenMetaRow.vue', 'useAgentMetricsController.js', 'useAnimatedNumber.js',
     'agentMetricsMerge.mjs', 'metricsDedupHelper.js', 'turnTokensAttachment.mjs', 'persistedMetrics.mjs',
-    'metricsSnapshot.mjs',
+    'metricsSnapshot.mjs', 'modelDisplay.mjs',
   ],
   '消息列表与工具卡': [
     'MessageList.vue', 'MessageItem.vue', 'AssistantMessageBubble.vue', 'UserMessageBubble.vue',
