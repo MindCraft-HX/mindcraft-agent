@@ -29,7 +29,8 @@
         "inputTokens": 23391,
         "outputTokens": 40,
         "cacheReadTokens": 23296,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 2714
       }
     ]
   },
@@ -55,7 +56,8 @@
         "inputTokens": 23507,
         "outputTokens": 97,
         "cacheReadTokens": 23296,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 3387
       }
     ]
   },
@@ -95,7 +97,8 @@
         "inputTokens": 73650,
         "outputTokens": 1757,
         "cacheReadTokens": 71521,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 39622
       },
       {
         "kind": "stage",
@@ -156,7 +159,8 @@
         "inputTokens": 96240,
         "outputTokens": 814,
         "cacheReadTokens": 94464,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 16915
       },
       {
         "kind": "stage",
@@ -196,7 +200,8 @@
         "inputTokens": 24745,
         "outputTokens": 291,
         "cacheReadTokens": 0,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 5422
       }
     ]
   },
@@ -243,7 +248,8 @@
         "inputTokens": 103137,
         "outputTokens": 1310,
         "cacheReadTokens": 74752,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 14227
       }
     ]
   },
@@ -269,7 +275,8 @@
         "inputTokens": 25057,
         "outputTokens": 124,
         "cacheReadTokens": 24576,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 4416
       }
     ]
   },
@@ -309,7 +316,8 @@
         "inputTokens": 74658,
         "outputTokens": 197,
         "cacheReadTokens": 49152,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 7454
       }
     ]
   },
@@ -335,7 +343,8 @@
         "inputTokens": 25869,
         "outputTokens": 4,
         "cacheReadTokens": 0,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 4712
       }
     ]
   },
@@ -361,7 +370,8 @@
         "inputTokens": 25907,
         "outputTokens": 125,
         "cacheReadTokens": 25856,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 2990
       }
     ]
   },
@@ -387,7 +397,8 @@
         "inputTokens": 26017,
         "outputTokens": 168,
         "cacheReadTokens": 25856,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 3740
       }
     ]
   },
@@ -413,7 +424,8 @@
         "inputTokens": 23467,
         "outputTokens": 71,
         "cacheReadTokens": 23296,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 4211
       }
     ]
   },
@@ -450,7 +462,8 @@
         "inputTokens": 47100,
         "outputTokens": 280,
         "cacheReadTokens": 46592,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 11375
       }
     ]
   },
@@ -490,7 +503,8 @@
         "inputTokens": 70721,
         "outputTokens": 257,
         "cacheReadTokens": 70144,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 9320
       }
     ]
   },
@@ -513,7 +527,8 @@
         "inputTokens": 0,
         "outputTokens": 0,
         "cacheReadTokens": 0,
-        "cacheCreationTokens": 0
+        "cacheCreationTokens": 0,
+        "durationMs": 105
       }
     ]
   }
