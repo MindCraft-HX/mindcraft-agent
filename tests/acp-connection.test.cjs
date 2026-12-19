@@ -218,7 +218,16 @@ test('close is bounded when child ignores stdin EOF and then needs termination',
   assert.ok(info);
 });
 
-test('forced close releases stdio and child handle even when no exit event arrives', async () => {
+test('forced close releases stdio and child handle even when no exit event arrives', async t => {
+  // close() 的宽限与强杀等待靠的是 unref 的定时器（settleWithin / #armForcedClose；产品有意为之，
+  // 杀不掉的子进程不能拖住 Electron 主进程退出）。这里的 child 是假的，不会发 exit，本条的等待只有这些
+  // unref 定时器在计时。事件循环里若没有别的 ref 句柄，它们不会被触发：进程在第一次 await 后就没有
+  // 可做的事，node:test 于是报 “Promise resolution is still pending but the event loop has already
+  // resolved”，把本条和后面还没轮到的用例都记为 cancelled（2026-12-19 整套运行里多次出现，单独跑该
+  // 文件时不出现——那时前几条用例留下的 taskkill 进程恰好还活着，顺手撑住了事件循环）。
+  // 这里挂一个 ref 的保活句柄，让本条的等待只取决于自己的定时器；产品模块的行为不变。
+  const keepAlive = setInterval(() => {}, 1_000);
+  t.after(() => clearInterval(keepAlive));
   const child = new EventEmitter();
   child.pid = 778;
   child.exitCode = null;
