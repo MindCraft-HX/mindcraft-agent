@@ -19,6 +19,7 @@ import {
   markClaudeTurnStarting,
 } from '../utils/claudeRuntimeState.mjs'
 import { attachTurnTokensToLastRenderableMessage } from '../../agentCommon/utils/turnTokensAttachment.mjs'
+import { claudeMetricsAdapter } from '../utils/claudeMetricsAdapter.mjs'
 import { sortChatsByRecencyInPlace } from '../../agentCommon/utils/chatRecency.mjs'
 
 /** 追加消息到 messages */
@@ -346,8 +347,11 @@ export function useClaudeAgentStream({
         }
       }
       // 只消费主进程附带的 final snapshot，前端不再自行解释 raw usage。
-      if (msg._turnTokens) {
-        attachTurnTokensToLastRenderableMessage(msgs, { ...msg._turnTokens }, { nextMsgId, onNewMessage })
+      // 终值来源见 Claude 的 adapter（阶段 3，K.3.2）：sdk-result 定稿的快照由主进程写进 msg._turnTokens，它就是终值，
+      // 六字段由 adapter 取。
+      const turnTokens = claudeMetricsAdapter.pickTurnTokens(msg._turnTokens)
+      if (turnTokens) {
+        attachTurnTokensToLastRenderableMessage(msgs, turnTokens, { nextMsgId, onNewMessage })
       } else if (msg.usage) {
         console.warn('[perf] claudeAgentStream: result usage received without _turnTokens — final snapshot missing', {
           hasUsage: true,
