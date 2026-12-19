@@ -1,7 +1,7 @@
 # codeHub UI 与交互契约
 
 > 更新：2026-12-19  
-> 状态：目标设计；用于整改和后续公共实现，不代表现有页面已经符合。  
+> 状态：现行契约。四家 UI 对称统一（附录 M / E.16）已落地：四家面板都使用 `CliAgentPanelShell` + `<provider>/panelProfile.mjs`，设置页都使用公共设置件；实现归属与剩余差异见 `migration-plan.md` 的 E.16、G.1.1、附录 B。  
 > 基准：Claude Code / Codex 已成熟的使用思路，加上各 Provider 的真实能力差异。
 
 ## 1. 原则
@@ -31,9 +31,12 @@
 
 ```text
 输入区：textarea / 附件 / 草稿 / 发送或停止
-工具区：左侧固定：附件 / @ / / 命令；其余入口收进 / 或加号菜单
-        右侧固定：模型按钮 / 运行模式（有该能力的家）/ 会话选项…；不再用原生下拉选模型 / 档位
-状态区：仅在需要时出现配置、加载或错误反馈
+工具区：左侧固定：📎 附件 / @ 引用 / `/` 命令（输入框可用时始终渲染） / 加号菜单（仅声明了 entries 的家）
+        右侧固定：模型按钮（恒有） / 运行模式（声明了 toolbar.runMode 的家） / 会话选项…（声明了 toolbar.sessionOptions 的家）
+        不再用原生下拉选模型 / 档位
+状态区：仅在需要时出现配置、加载或错误反馈（未配置 / 去配置、账号未登录 / 去登录、拦截提示）
+顶部：目录条（capabilities.topBar 声明时渲染 PanelTopBar；未选目录显示占位、已选显示路径，点击打开 / 选择）；
+      不设“跨 Agent 切换”按钮（2026-12-19 取消）
 ```
 
 底座负责：
@@ -68,7 +71,7 @@ Provider adapter 负责：
 | 加载失败 | 显示错误和重试；发送前仍由主进程校验 | 静默回退账号或其他渠道 |
 | 会话运行中 | 按真实能力允许排队或停止 | 重置显式模型选择 |
 
-鉴权方式（账号登录 / API Key 渠道）未设置时默认 API Key 渠道模式，之后记住用户在设置页选的值；只有点过“账号登录”才写入并记住账号模式（2026-12-18 用户决定）。前两行因此不重叠：“未配置鉴权”指 API Key 渠道模式下没有带 Key 的可用渠道，全新环境属于这一行；“账号模式未登录”指用户选择了账号登录但尚未登录。“已切换 API 配置，当前对话将继续使用新模型。”只在当前会话实际使用的渠道或型号变了时才显示（会话自己固定了型号时，以它固定的型号为准）：添加、复制、删除无关的渠道，只改名字或备注，恢复出来的会话重读配置，都不显示；没有带 Key 的可用渠道时也不显示——没有可切换的配置，状态区只保留原有的提示行（“未配置 + 去配置”，或账号模式的“去登录”），不出现互相矛盾的两行（2026-12-18 用户决定）。发送被拦截的那条消息保留在对话里，但气泡上标明“未发送”，不伪装成已经发出；拦截原因按真实原因说——没有任何渠道被启用时不说成“没有 API Key”（2026-12-18 用户决定）。
+鉴权方式（账号登录 / API Key 渠道）未设置时按 profile 的默认使用方式：Antigravity 默认 API Key 渠道，WorkBuddy 默认账号登录（2026-12-19 决定，覆盖 2026-12-18 的统一默认 apiKey 描述）；无存储选择时不落盘，只有用户显式切换才写入并记住（主进程与 profile 声明一致）。之后记住用户在设置页选的值；只有点过“账号登录 / API Key 渠道”切换才写。前两行因此不重叠：“未配置鉴权”指 API Key 渠道模式下没有带 Key 的可用渠道，全新环境属于这一行；“账号模式未登录”指用户选择了账号登录但尚未登录。“已切换 API 配置，当前对话将继续使用新模型。”只在当前会话实际使用的渠道或型号变了时才显示（会话自己固定了型号时，以它固定的型号为准）：添加、复制、删除无关的渠道，只改名字或备注，恢复出来的会话重读配置，都不显示；没有带 Key 的可用渠道时也不显示——没有可切换的配置，状态区只保留原有的提示行（“未配置 + 去配置”，或账号模式的“去登录”），不出现互相矛盾的两行（2026-12-18 用户决定）。发送被拦截的那条消息保留在对话里，但气泡上标明“未发送”，不伪装成已经发出；拦截原因按真实原因说——没有任何渠道被启用时不说成“没有 API Key”（2026-12-18 用户决定）。
 
 登录态由主进程用现成的只读检查提供给 Composer（Antigravity：`agy login --status`；WorkBuddy：登录标志条目在不在），Composer 不发起登录，也不调用会启动 CLI 进程的探活；只有明确返回已登录才算已登录，CLI 未安装或读取失败都按未登录。账号模式下确实未登录时，模型与思考强度显示“登录后可选”并禁用，状态区常驻“去登录”入口（只打开设置页，登录在那里完成，登录成功后重读）；已登录后不再显示“登录后可选”，模型与思考强度仍只来自真实来源，没有真实来源时显示“未配置”并禁用，不列静态档位（2026-12-18 用户决定）。API Key 渠道下 CLI 虽然接受、但到不了请求的档位也不算真实来源（WorkBuddy 现状，见 migration-plan 附录 I.4）：按型号配置落地之前，思考强度控件禁用并说明“当前渠道的推理强度由模型服务端决定”，不列写死的档位，渠道表单里同样只留说明；运行时返回的档位（Antigravity）不受影响（2026-12-18 用户决定）。例外是 WorkBuddy 渠道选了 OpenAI Responses：这种渠道的档位到得了请求，输入框列出主进程为它声明的档位、可选，渠道表单里同样可选（2026-12-19 用户决定）。
 
@@ -95,17 +98,21 @@ Provider adapter 负责：
 
 上表是 2026-12-18 的现状；其中“`/` 一次都没报告过时不显示按钮”和“插件、技能、指令不提供”两处已由 [migration-plan.md](./migration-plan.md) 附录 M 取代：`/` 按钮输入框可用时四家都显示，插件、技能、指令等入口收进 `/` 或加号菜单，按声明出现（见 §3.4）。
 
-### 3.4 输入框下方工具栏与模型区（2026-12-19 与用户讨论后定）
+### 3.4 输入框下方工具栏与模型区（2026-12-19 与用户讨论后定；已落地，见 E.16）
 
 **工具栏。** 四家统一（用户 2026-12-19 决定，见 [migration-plan.md](./migration-plan.md) 附录 M.3）：
 
-- 左侧固定：📎 附件、@ 引用、`/` 命令；其余入口（插件、技能、指令开关等）收进 `/` 或加号菜单。
-- 右侧固定：模型按钮（显示当前模型名，点开统一的「模型与思考强度」弹窗）+ 运行模式（有该能力的家）+ …；Codex 的网络 / 工作区可写 / 缓存搜索、Claude Code 的权限策略等收进统一的「会话选项」弹层。运行模式、会话选项都是声明了才出现，不声明不渲染、不灰显。
-- 不再用原生下拉做模型 / 档位选择。
-- 档位的中文名四家共用（低 / 中 / 高 / 超高 / 最大），发给 CLI 的值仍是英文；界面文案全部走 i18n。
-- `/model`：四家都作为本地命令打开同一个弹窗。专用模型按钮是主入口，`/model` 是同一弹窗的别名。Claude Code、Codex 现状已是本地 `/model`；Antigravity 由应用新增本地 `/model`（CLI 报告的 12 个命令里没有 `model`）；WorkBuddy 的 `model`、`model:lite`、`model:reasoning` 只在 CLI 的交互终端有效，`codebuddy -p` 下会被当普通提示词发给模型，所以由应用拦下 `/model` 打开弹窗，`model:lite`、`model:reasoning` 从菜单隐藏或在本地提示“暂不支持”，不得透传（`test-results/model-research/report.md` 第 2 节，2026-12-19，不入库）。
+- 左侧固定：📎 附件（`capabilities.images`）、@ 引用、`/` 命令（输入框可用时始终渲染；未配置 / 账号未登录 / 不可输入时禁用，不再随 `slashCommands.length` 显隐）；其余入口（插件、技能、会话指令及启用开关）收进 `/` 之后的**加号菜单**（`ComposerPlusMenu`，`profile.entries` 声明；未声明的家不渲染 `+` 按钮、不灰显）。插件 / 技能管理器与会话指令弹窗已移到 `agentCommon/components/managers/`，由壳挂载，打开后刷新命令清单。
+- 右侧固定：模型按钮（恒有；显示当前模型短名或占位原因，点开统一的「模型与思考强度」弹窗）→ 运行模式（仅 `toolbar.runMode` 且有运行时选项时渲染自定义菜单，**不用原生 select**）→ 会话选项按钮（仅 `toolbar.sessionOptions` 且 `sessionControls.controls` 非空时渲染）。运行模式、会话选项都是声明了才出现，不声明不渲染、不灰显。
+- **会话选项弹层**（`SessionOptionsPopover`）：按 `profile.sessionControls.controls` 的 `toggle` / `select` / `readonly` 控件渲染；点击外关闭、Esc 关闭；`set()` 返回拒绝（`false` / `{ok:false}`）不更新视图。Claude Code：权限策略只读（跟随当前渠道默认权限策略，暂不支持按会话覆盖，带提示）；Codex：网络访问（toggle）、文件访问（select，`workspace-write` 只在当前值就是它时可见）、网页搜索模式（select）；Antigravity / WorkBuddy：不声明，无按钮。
+- **模型与思考强度弹窗**（`ModelPalette`）：模型行列出渠道声明 / 运行时提供的模型（默认模型 + 其他模型，按出现顺序），当前项打 ✓；档位圆点累积高亮，标签四家共用 `slashCmd.effort*` 中文名（低 / 中 / 高 / 超高 / 最大 / 极低 / Ultra），发给 CLI 的值仍为英文；`effortNoteKey` 非空时用说明替代档位（如 WorkBuddy API Key 渠道“由模型服务端决定”）；版本门控提示显示在档位下方；`showThinking` 仅 `capabilities.thinking` 的家（Claude Code）渲染“思考”开关行；模型为空时显示禁用原因占位（未配置 / 登录后可选 / 加载中 / 加载失败 / 选择模型）且不能确认。点击模型行立即确认，Enter 确认 hovered 行 + 当前档位，Esc 取消，↑↓ 移动。**弹窗只展示与回传，不写 IPC**；写回走壳的 `setModel` / `setEffort` / `profile.thinking.set`。
+- `/model`：四家都作为本地命令打开同一个弹窗（公共 `/model` 永远是菜单首项，选中或手输带参数都打开弹窗，**绝不发给 CLI**）。Claude Code、Codex 现状已是本地 `/model`；Antigravity 由应用新增本地 `/model`（CLI 报告的 12 个命令里没有 `model`）；WorkBuddy 的 `model`、`model:lite`、`model:reasoning` 只在 CLI 的交互终端有效，`codebuddy -p` 下会被当普通提示词发给模型，所以由应用拦下 `/model` 打开弹窗，`model` / `model:lite` / `model:reasoning` 从菜单隐藏，`model:lite`、`model:reasoning` 手输时本地提示“暂不支持该命令：…”并返回，不得透传（`test-results/model-research/report.md` 第 2 节，2026-12-19，不入库）。
+- **`/` 弹窗**（`ComposerSlashPopup`）：只列命令（公共 `/model` → 各家 `commands.local` → CLI 报告的命令，按命令名去重、本地优先）；不再内嵌模型组（无 `#model-group` 槽 / `showModelGroup`）；顶部显示分组标题“命令”，`loading=true` 时底部显示加载条（Claude Code / Codex 声明 `slashPopup.loading:true`）；`hidden`（公共默认含 `clear/exit/quit` 并追加各家声明）过滤 CLI 同名命令；`unsupported` 从菜单隐藏、手输本地拦截提示。按键优先级统一为 mention → slash → 输入历史 → 发送。
+- **本地命令结果协议**：壳 `sendMessage` 在 trim 后、附件读取前分派 `/` 输入；四种结果 `done`（应用内处理 / toast / 系统消息，不发送）、`passthrough`（原样或改写后发送）、`inject`（替换提示词发送）、`inject_async`（发送前 await handler 得到提示词）；`dispatch` 抛错按 `done` + toast 处理，错误文本绝不发给模型。分派先于回合锁定判定。Claude Code 的 `/memory` `/plugins` `/skills` `/commands` 与 `/clear` `/compact`；Codex 的 13 条（`/new` `/model` `/plan` `/init` `/review` `/diff` `/status` `/goal` `/rename` `/memories` `/permissions` `/plugins` `/skills` + dispatch `/compact` `/clear`）；Antigravity / WorkBuddy 只有公共 `/model` 与 CLI 报告命令（WB 隐藏 `model*`）。
+- **占位与空状态**：输入框占位统一 `agent.sendPlaceholderWithEnter` 模板（`发送给 {name}… (Enter 发送，Shift+Enter 换行)`，`name` 为 `profile.placeholderName || profile.title`）；未选目录 / 无会话 / 回合锁定分别用 `agent.selectFolderFirst` / `agent.selectOrNewChat` / `agent.queueMsg`；空状态与延迟历史占位沿用 profile 驱动。发送被拦截的消息保留在对话里并标 `agent.messageNotSent`；配置 / 就绪类拒绝显示 `agent.composerConfigureBeforeSend` + 去配置；账号模式未登录显示登录提示 + 去登录。
+- **状态栏**（`StatusBarMetrics`）：模型 pill **四家统一短名**（`statusBar.modelDisplay` 默认 `short`；规则去 `claude-/_` 前缀、截 `-YYYYMMDD`、超 20 截断；旧 `'claude-short'` 兼容映射为 `'short'`）；后台任务计数（仅 Claude Code 声明）、上下文环与用时由真实数据驱动，无数据自然不显示（不灰显）；手动压缩只在 `capabilities.compact`（Claude Code）可点。
 
-**渠道表单的模型区。** 四家统一为「默认模型 + 其他模型（chips，可删）」；渠道表单录入的模型清单就是运行时可选清单（Antigravity 另与会话目录取并集，现状不变）。Codex 的「备选模型 1–3」并入「其他模型」，内置的三条兜底不再显示；Claude Code 的主选择同此，它的 SDK 档位映射折叠为「分档映射（高级）」，槽位改为按 SDK 的 `supportedModels()` 返回的数据驱动（2026-12-19 调研，见附录 M.2；去掉 `reasoning` 槽位，旧数据兼容迁移）。「获取模型列表 / 测试连接」升为公共能力，四家都有，位置在模型区右上：Claude Code 走 SDK 模型列表或 `/v1/models`，Codex 走 `/v1/models`，Antigravity / WorkBuddy 现状。
+**渠道表单的模型区。** 四家统一为「默认模型 + 其他模型（chips，可删）」；渠道表单录入的模型清单就是运行时可选清单（Antigravity 另与会话目录取并集，现状不变）。Codex 的「备选模型 1–3」并入「其他模型」，内置的三条兜底不再显示；Claude Code 的主选择同此，它的 SDK 档位映射折叠为「分档映射（高级）」，槽位改为按 SDK 的 `supportedModels()` 返回的数据驱动（2026-12-19 调研，见附录 M.2；去掉 `reasoning` 槽位，旧数据兼容迁移；新增 `fable` 槽位与 `ANTHROPIC_DEFAULT_FABLE_MODEL`）。「获取模型列表 / 测试连接」升为公共能力，四家都有，位置在模型区右上；两者共用各家 `PROBE_CHANNEL`（同一 `api.probe` 返回值里的 `models`），不新增独立通道：Claude Code 走 Anthropic `GET {base}/v1/models`（去尾 `/v1`、`/messages`），Codex 走 `GET {base}/models`，Antigravity 走 `GET {base}/v1beta/models`，WorkBuddy 走 `GET {base}/models`。
 
 ## 4. Provider Settings
 
@@ -113,45 +120,48 @@ Provider adapter 负责：
 
 ### 4.1 公共列表
 
-统一使用：
+统一使用（四家 `APISetting.vue` 均改用公共设置件，见 `migration-plan.md` G.1.1）：
 
-- 头像、名称、地址或模型摘要；
-- “使用中”状态和启用操作；
-- 编辑、复制、删除及 Provider 真实支持的验证操作；
-- 列表底部唯一的“＋添加”入口；
-- 添加/编辑弹窗及统一的取消、保存和错误反馈。
-
-不保留重复大标题、产品内“像 CC Switch 一样”的说明、顶部与底部重复添加入口、巨大的空状态框和无限向下展开的内联表单。
+- **设置页结构**（`SettingsPageShell`）：顶部（独立窗口）标题 + 关闭；embedded 下不显示 header。区块顺序：运行环境（`CliEnvironmentSetting`）→ 使用方式（仅声明 `usageMethod` 的家）或选项区（仅声明 `options` 的家）→ API 渠道（`ProviderChannelsSettings`）。无选项 / 无使用方式的家不渲染对应区块。
+- **头像**：字母圈，回退规则统一为“名称首字母 → 地址首字母（去协议取首字符）→ profile `avatarLetter` → `?`”（大写）；**不再显示列表序号数字**。
+- **行内容**：名称（`adapter.name` / 行名称 / `settings.defaultProvider`）与副文案（`adapter.rowDetail` 或“地址 · 默认模型”，缺项单显，兜底 `settings.defaultAddress`）。
+- **行操作顺序**：使用中徽章或「启用」→ 编辑 → 复制 → `#row-actions`（Claude Code / Codex 的「从本地配置覆盖」，固定在复制与验证之间）→ 验证（`settings.validateKey`；验证中显示 `settings.validating` 文字 + 转圈，只禁用该按钮）→ 删除。无 `api.probe` 时不渲染验证按钮；`#title-actions`（Claude Code / Codex 的「修复…配置」）仅在声明者渲染。
+- 列表底部唯一的“＋ 添加”入口；添加/编辑弹窗及统一的取消、保存和错误反馈；保存按钮 `saving` 时禁用。弹窗用词四家统一为“渠道”：新增渠道 / 编辑渠道 / 确定删除渠道。
+- 不保留重复大标题、产品内“像 CC Switch 一样”的说明、顶部与底部重复添加入口、巨大的空状态框和无限向下展开的内联表单。
 
 ### 4.2 操作语义
 
-- **添加**：打开弹窗；取消不写库。
-- **编辑**：打开同一弹窗；Key 留空保留原秘密。
-- **复制**：立即在原项后生成副本，保留完整配置和秘密；不是打开一个清空 Key 的表单。
-- **删除**：确认后删除，并明确处理 active 边界。
-- **启用**：只改变 active Provider，不顺便覆盖其他配置。
-- **验证**：仅在 Provider 有真实验证适配器时展示。AGY / WB 的渠道验证是一次真实的模型列表请求（AGY `GET {base}/v1beta/models`，WB `GET {base}/models`），Key 留空时由主进程取已保存的 Key，返回与日志都不含 Key。2026-12-19 决定把「获取模型列表 / 测试连接」升为四家公共能力（见 §3.4、附录 M.4）。
-- **API 格式（WorkBuddy）**：渠道表单的 Base URL 一栏带“API 格式”选择，只有 Chat Completions（默认，存量渠道不变）与 OpenAI Responses 两项，不提供 Anthropic Messages；随渠道保存（新增的可选字段 `api`，没有这个字段的旧渠道按 Chat）。地址下拉按格式筛选；Responses 渠道的输入框与渠道表单可选推理强度，Chat 渠道仍按 §3.2 只留说明；“获取模型列表 / 测试连接”在两种格式下都请求 `{基址}/models`（2026-12-19 用户决定）。
+- **添加**：打开弹窗；取消不写库。首次新建且原 active 无效时激活新渠道。
+- **编辑**：打开同一弹窗；Key 留空保留原秘密（公共形状不回传 Key，只带 `hasApiKey`）。
+- **复制**：立即在原项后生成副本，保留完整配置和秘密；不是打开一个清空 Key 的表单。公共件走 `adapter.cleanProvider`（`clean` 别名）→ 去 id → 名称加“（副本）” → `copyFromId`；主进程按来源 id 复制秘密。
+- **删除**：确认后删除，并按 `listPolicy.onDeleteActive` 处理 active：`activate-adjacent`（Claude Code / Codex）优先激活原下标相邻项、越界取末项；`none`（Antigravity / WorkBuddy）不留 active，删除的是当前项时提示 `agent.activeChannelDeleted`。
+- **启用**：只改变 active Provider，不顺便覆盖其他配置（Claude/Codex 只写 DB；修复配置与本地配置覆盖仍各自读写官方配置文件）。
+- **验证**：公共行验证调用 `api.probe({ providerId, url })`，**绝不传 key**；主进程按已存行取 Key，返回与日志都不含 Key；401/403 显示“API Key 无效或没有权限，请检查当前渠道。”类文案，不显示原始 JSON。2026-12-19 决定把「获取模型列表 / 测试连接」升为四家公共能力（见 §3.4、附录 M.4），表单内两者共用同一探测通道（`fetchModels` 不单设通道）。
+- **渠道表单字段顺序（四家统一）**：弹窗头（字母圈头像 + 新增渠道 / 编辑渠道 + 关闭）→ 名称 | 备注（同排两列）→ API Key（统一提示 `settings.apiKeyHintUnified` + 申请链接 `settings.applyApiKey`，占位“已保存 Key；留空保持不变 / 输入 API Key”，eye 显隐）→ 地址（预设 / 自定义；API 格式选择放在地址标题行右侧，仅 `channel.apiFormats` 非空时渲染）→ 模型区（默认模型 + 其他模型 chips，右上「获取模型列表 / 测试连接」，picker 分组）→ 专属字段（各家 `#fields-extra`）→ 权限（`#permissions`；Claude Code 权限策略）→ footer（取消 / 保存）。
+- **校验**：名称必填（`agent.channelNameRequired`）、Key 必填除非已有 Key（`agent.apiKeyRequired`）、`requireUrl` 时地址必填（`settings.pleaseSetBaseUrl`）；失败在表单内显示错误行（`data-testid="channel-form-error"`）并 toast，不关闭，不写库。adapter 的 `write` 必须保留未知字段（CC config JSON、CX tomlText/authJson、AGY settingsConfig/noProxy/runMode、WB settingsConfig/permissionMode/api 等）。
+- **API 格式**：Codex 有两项 `responses` / `chat`；WorkBuddy 有两项 `openai-completions`（Chat Completions，默认，存量渠道不变）/ `openai-responses`（OpenAI Responses），不提供 Anthropic Messages；随渠道保存（可选字段 `api`，缺省按 Chat）。地址预设按格式筛选；Responses 渠道的输入框与渠道表单可选推理强度，Chat 渠道仍按 §3.2 只留说明；“获取模型列表 / 测试连接”两种格式都请求 `{基址}/models`。
 - **多模型**：四家渠道都支持多模型（默认模型 + 其他模型，2026-12-19 决定，附录 M.2）；输入框的模型按钮与弹窗列出渠道声明的全部模型。
-- **获取模型列表 / 测试连接（2026-12-19 决定）**：公共能力，四家都有，位置在模型区右上（见 §3.4）。
-- **渠道行与弹窗用词（2026-12-19 决定）**：四家统一叫“渠道”（新增渠道 / 编辑渠道 / 确定删除渠道）；渠道行图标统一为设为当前、编辑、复制、删除，“从本地配置覆盖”只给 Claude Code / Codex 且位置固定；副文案统一“地址 · 默认模型”。
+- **推理强度字段**：四家统一在专属字段区域；标签走公共 `slashCmd.effort*` 中文名（Claude Code 五档含 max；Codex 受 CLI 版本门控，含 max/ultra 版本提示；Antigravity ACP 运行时档位 + 跟随会话默认；WorkBuddy Chat 渠道显示“由模型服务端决定”说明，Responses 渠道可选档位）。
+- **恢复本地配置 / 本地覆盖**：`#title-actions` 的修复按钮（仅声明 `settings.channelRepair` 的 Claude Code / Codex）；行内 `#row-actions` 的「从本地配置覆盖」位置固定；均不改公共表单字段顺序。
 - **表单里的型号清单**：Antigravity 渠道表单里可勾选的型号只来自 CLI 会话实际提供的清单（会话能力返回的那份），每组的来源写在清单上方；“获取模型列表”返回的端点清单排在后面、只读——只列名字、不可勾选，说明为“仅供核对，CLI 不认这些名字，不能在这里选”，会话清单拿不到时（还没起过会话）同样只读；与 CLI 清单重名的不再重复列；两份都没有时不显示清单。WorkBuddy 不变：端点清单可勾选（2026-12-18、2026-12-19 用户决定）。
 
 复制秘密必须由主进程按 source id 完成，不向 renderer 返回明文。完整未知字段也必须保留。
 
 ### 4.3 鉴权区域
 
-所有 Provider 使用相同的“账号登录 / API Key 渠道”概念和互斥语义，但只展示已经实现的入口。
+所有 Provider 使用相同的“账号登录 / API Key 渠道”概念和互斥语义，但只展示已经实现的入口（公共 `UsageMethodSection` / `AccountLoginSection`；`enabled=false` 时整个区块不渲染、不灰显）。
 
-- Claude Code / Codex 当前以第三方 API 为主，账号登录未产品化时不得显示假按钮或假状态。
-- Antigravity / WorkBuddy 的账号流程可以有不同授权 UI，但状态、错误和切换原则一致。
+- Claude Code / Codex 当前以第三方 API 为主，账号登录未产品化时不得显示假按钮或假状态（profile 不声明 `settings.usageMethod` / `settings.accountLogin`）。
+- Antigravity / WorkBuddy 的账号流程可以有不同授权 UI，但状态、错误和切换原则一致：状态机与 IPC 留在各家（`antigravity` / `codeBuddy`），公共件只展示；`AccountLoginSection` 渲染徽章、开始/取消、刷新、提示、授权 URL 卡片（打开授权页 / 复制链接 / 在系统浏览器中打开）、粘贴授权码、错误/提示。
+- 默认使用方式由 profile 声明：Antigravity `defaultAuthMode='apiKey'`，WorkBuddy `defaultAuthMode='account'`（2026-12-19 决定）；无存储选择时不落盘，只有用户显式切换才写入（与主进程 `shared/authMode.js` 的 `resolveAuthModeDefault` 一致）。切换仍写 `setAuthMode` 桥并派发 `providerActivated`。
 - CC Switch 是导入导出兼容格式，不是产品文案或另一套页面交互。
 
 ### 4.4 环境区：CLI 的安装 / 更新
 
-环境区的界面现在只有 Antigravity / WorkBuddy 用公共骨架（`agentCommon/components/CliEnvironmentSetting.vue` 与 `useCliEnvironmentSetting.js`）；Claude Code、Codex 的环境区仍写在各自的 `APISetting.vue` 里（[migration-plan.md](./migration-plan.md) 附录 G.1）。公共骨架上安装 / 更新这一段的契约（2026-12-19 现状，`ebd531b`、`6c8f803`、`3cac7ed`）：
+环境区四家都已改用公共骨架（`agentCommon/components/CliEnvironmentSetting.vue` 与 `useCliEnvironmentSetting.js`，Claude Code / Codex 在 Wave 2 切换，见 [migration-plan.md](./migration-plan.md) E.16 / G.1.1）。公共骨架上的契约（2026-12-19）：
 
-- **按声明出现。** 下载进度、“取消”按钮、按原因给出的失败文案，只在 panel profile 的 `settings.environment` 声明了 `ipc.installProgress`、`ipc.cancelInstall`、`i18n.installErrors` 时才有；三项都是可选的，缺省等于原行为。Antigravity 声明了（安装是下载一个约 310 MiB 的文件，主进程报得出字节数）；WorkBuddy 没有声明（安装走 npm，没有字节数可报），仍是“安装中…”，没有进度行和“取消”。公共文件里不出现任何 Provider 专属的通道名，也不与四家 id 比较（守卫用例）。
+- **四家统一的三项**：Node / npm / CLI 版本徽章；`settings.environment.showNpm` 缺省 true，四家都声明 `true`（Claude Code 主进程 `CHECK_ENVIRONMENT` 已返回 npm）；路径行 `showPathRow` 缺省 true，四家都声明 `true`（可查看 / 修改 CLI 路径）；手动 ↻ 通过 `forceRefreshOnManual` 缺省 true（四家都强制刷新，预加载 `claudeCheckEnvironment(forceRefresh)` 已透传参数）。
+- **按声明出现。** 下载进度、“取消”按钮、按原因给出的失败文案，只在 panel profile 的 `settings.environment` 声明了 `ipc.installProgress`、`ipc.cancelInstall`、`i18n.installErrors` 时才有；三项都是可选的，缺省等于原行为。Antigravity 声明了（安装是下载一个约 310 MiB 的文件，主进程报得出字节数）；WorkBuddy 没有声明（安装走 npm，没有字节数可报），仍是“安装中…”，没有进度行和“取消”。说明文字 `i18n.note` 按声明显示（Antigravity 安装命令提示 + `#note-append` 指南链接；WorkBuddy CLI 名称说明 `agent.cbCliNameNote`）；Claude Code / Codex 不声明。公共文件里不出现任何 Provider 专属的通道名，也不与四家 id 比较（守卫用例）。
 - **安装中，总量已知**：按钮文字“安装中 {percent}%”，下面一行“已下载 {received} / {total} MiB”加一条细进度条，旁边是“取消”。更新进行中，进度与“取消”显示在更新按钮旁。
 - **安装中，总量未知**（服务端没有声明 Content-Length）：按钮仍是“安装中…”，下面只有“已下载 {received} MiB”，没有进度条。
 - **取消**：主进程销毁请求、删除 staging 文件，不读取也不改写已存在的可执行文件；气泡提示“已取消安装”，按钮恢复。下载结束到复制开始之间仍可取消；复制一旦开始就不再响应，复制完成即安装成功（复制进行中的取消没有用例，真实应用里没有验证）。
@@ -170,7 +180,9 @@ Provider adapter 负责：
 - live / final / idle / restored 状态；
 - 真实样本之间的动画；
 - unknown、estimated、zero 的不同展示；
-- context 与 turn tokens 的视觉区分。
+- context 与 turn tokens 的视觉区分；
+- **模型 pill 四家统一短名**（`modelDisplay='short'` 默认；`claude-opus-4-1-20250805 → opus-4-1`，`gpt-5.2-codex` / `gemini-3.1-pro-preview` 长度 ≤20 保持全名；`full` 显示完整 id；旧 `claude-short` 兼容映射为 `short`）；
+- 状态栏上下文环与用时：由 metrics 数据驱动，**无数据自然不显示（不灰显）**。上下文环：Claude Code / Codex / Antigravity 有真实上下文样本；WorkBuddy 的 CLI 录制缺窗口大小，主进程未转发 `contextWindow`，当前不显示（见附录 B）。用时：Claude / Codex 原有；Antigravity 由主进程回合结束后广播 `turn-duration`（`durationMs`），WorkBuddy 终值样本补 `durationMs`（B3 / E.16），有数据后通过公共键显示；Antigravity 页脚 `durationMs` 仍有缺口（附录 B）。
 
 它不负责解释任何 Provider 原始 usage 字段。各家的计算方式见 [../token-metrics-contract.md](../token-metrics-contract.md)。
 
@@ -194,7 +206,7 @@ Provider 可以保留不同任务内容和专属操作，但不能重新发明�
 
 TopDock 是布局容器，负责位置、折叠、高度、溢出和保活。它可以承载 Task Surface 或编排面板，但不等于某一家任务 UI。
 
-没有内容时不展示空 Dock；有相同能力时入口位置和折叠行为保持一致。
+没有内容时不展示空 Dock；有相同能力时入口位置和折叠行为保持一致。当前只有 Claude Code 声明 `taskSurface`：壳在 TopDock 增加「任务」页签（`getView` 有视图时），body 渲染 `#task-surface` 槽（Claude 面板传入私有 `ClaudeTaskBar`），出现新任务自动切到任务页签并展开；其余三家不声明、不出现任务页签。`agentCommon/components/TaskBar.vue` 全仓不存在（结案），`ClaudeTaskBar` / `useClaudeTaskState` 留在 `claudeCode/`。
 
 ### Native Taskbar
 

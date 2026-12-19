@@ -67,6 +67,8 @@ Host / Workbench
 - 设置字段和真正的个性 UI slot；
 - Metrics、History、Home、Import/Export 等主进程钩子。
 
+渲染端的 UI 面板还有一份纯数据 profile（`<provider>/panelProfile.mjs`，经 `agentCommon/components/cliAgentPanelProfile.mjs` 的 `createCliAgentPanelProfile()` 校验 / 归一；可被 Node 直接 import，不 import `.vue`）。自 2026-12-19 四家 UI 对称统一（migration-plan E.16）起，profile 除既有 `capabilities` / `runModes` / `effort` / `channel` / `metrics` 外还声明：`toolbar`、`entries`（加号菜单）、`sessionControls`（会话选项弹层）、`commands`（本地命令与分派）、`slashPopup`、`modelPalette`、`thinking`、`taskSurface`、`statusBar`、`history.formatTitle/deferred`、`projectSettings` + hooks、`planOverview`、`firstUseCheck`、`avatarLetter`、`listPolicy`、`channelDefaults`、`channelAdapter`、`keyApplyUrl`、`settings.{usageMethod,accountLogin,options,channelRepair,environment}` 与 `ipc` 桥名。字段全部可选，缺省等于不声明（不渲染、不灰显占位）；公共壳与公共设置件只按声明渲染，不出现 Provider 名称分支。声明契约与逐项取值见 `test-results/ui-symmetry/contract.md`（不入库）与 migration-plan 附录 M.5。
+
 Manifest 是能力索引，不应重新长成一个包含全部业务代码的巨型文件。复杂逻辑放在被引用的 adapter 中。
 
 ### 3.3 Provider 适配层
@@ -112,6 +114,20 @@ Provider 不得 import 另一个 Provider 作为“公共底座”。共性代�
 
 一条既有行为（没有改）：应用内安装固定写官方默认位置 `%LOCALAPPDATA%\agy\bin\agy.exe`（主进程环境变量下的路径，是 `installAntigravityCli` 的 `executablePath` 缺省值，handler 调用时不传），与设置里手动指定的可执行文件路径无关；装完之后应用继续用手动指定的那一个。要不要改见 [migration-plan.md](./migration-plan.md) 附录 B。界面一侧的状态与文案见 [ui-contract.md](./ui-contract.md) §4.4。
 
+**2026-12-19 新增的渠道 IPC（Wave 1 B3，几何集中在 `packages/agent/shared/ipcChannels.js` 与 `preload/index.js`，已过 `ipc-channel-registry` / `provider-stub-registration`）**：
+
+| 通道 | 家 | preload 桥 | 用途 |
+| --- | --- | --- | --- |
+| `CLAUDE_CHANNELS.PROBE_CHANNEL` (`claude-probe-channel`) | Claude | `claudeProbeChannel(payload)` | `api.probe({ providerId?, url?, key? })`：已存渠道验证只传 `providerId` / `url`（不传 key，主进程按 id 取已存 Key）；表单草稿测试 / 获取模型列表可传新输入的 `key`。公共 `electron/shared/channelProbe.js` 只提供 `protocol: 'anthropic' \| 'openai' \| 'gemini'` 的协议核心，每家 handler 读自己的已存渠道再调用；返回 `{ ok, status, elapsed, models, error }`，返回值与日志都不含 Key |
+| `CODEX_CHANNELS.PROBE_CHANNEL` (`codex-probe-channel`) | Codex | `codexProbeChannel(payload)` | 同上（`openai` 协议，读 Codex 原始 provider 行） |
+| `CLAUDE_CHANNELS.GET_PROVIDERS_PUBLIC` (`claude-get-providers-public`) | Claude | `claudeGetPublicProviders()` | 公开形状：`key:''`、`hasApiKey`，脱敏 `config.env` 的凭据，保留未知字段 |
+| `CLAUDE_CHANNELS.GET_SUPPORTED_MODELS` (`claude-get-supported-models`) | Claude | `claudeGetSupportedModels()` | 短生命周期 SDK `query()`（指向系统 CLI）+ `supportedModels()`；超时 4s、按 CLI 路径 / 版本缓存（成功 30 分钟 / 失败 10 秒）、静态兜底 `haiku/sonnet/opus/fable`；不传 Key、不发模型请求；返回 `{ ok, tiers, source, cliVersion, error? }` |
+| `CODEX_CHANNELS.GET_PROVIDERS_PUBLIC` / `ACTIVATE_PROVIDER` | Codex | `codexGetPublicProviders()` / `codexActivateProvider(data)` | 公开渠道形状（脱敏内嵌 bearer token）；`ACTIVATE_PROVIDER` 是唯一改 activeIdx 的通道（`SET_PROVIDERS` 保留旧适配但只写表） |
+
+`fetchModels` 不新增独立通道：与“测试连接”共用各家的 `PROBE_CHANNEL` 返回的 `models`。`GET_PROVIDERS`（Claude/Codex 旧形状，含明文 key）在 C 块切设置页后保留兼容，待旧页面调用方清零后删除。旧 `VALIDATE_KEY` 同样保留兼容，新页面一律用 `probe`。
+
+**公共渲染端如何取桥与临时桥债务**：公共壳 / 公共组件不写通道名，只用 profile 的 `ipc` 逻辑键（如 `getProviders`、`probeChannel`、`setAuthMode`、`getLoginStatus`、`startLogin` 等）经 `invoke(...)` 查 `window.electronAPI[profile.ipc[name]]`。当前 `CliAgentPanelShell.vue` 没有可注入的 invoke/listen 钩子，而 Electron contextBridge 暴露的 `electronAPI` 是 frozen / non-extensible；Claude 与 Codex 的 `shellAdapters.mjs` 因此把 provider 专属 `*Shell*` 桥（`scanSessions` / `getSession` / `agentQuery` / `onAgentMetrics`）临时以非枚举属性挂到 `electronAPI` 的原型（Electron 下即 `Object.prototype`），卸载时按值删除。**这是临时 workaround，下一阶段（D 阶段）必须在公共壳/profile 提供桥工厂或原生 IPC 声明后替换并移除**（migration-plan 附录 B）。
+
 ## 4. 鉴权：所有 Provider 的对称抽象
 
 ### 4.1 产品模型
@@ -136,6 +152,7 @@ apiKeyState = {
 
 - **账号登录**：使用官方账号、订阅或组织身份。凭据由 CLI 或安全的账号宿主管理，不进入 renderer。
 - **API Key 渠道**：使用 active Provider 的 Key、端点、模型和连接配置。官方端点、自定义端点和内部部署端点都属于这一类。
+- **默认使用方式由 profile 声明（2026-12-19）**：Antigravity 默认 `apiKey`，WorkBuddy 默认 `account`；无存储选择时不落盘，只有用户显式切换才持久化（主进程 `shared/authMode.js` 的 `resolveAuthModeDefault(defaultMode)` 与 profile 声明一致；覆盖早期“统一默认 apiKey”的旧描述）。Claude Code / Codex 不声明使用方式区（只有 API Key 渠道）。
 - “反代”是部署方式，不是与账号/API Key 并列的第三种产品鉴权。
 
 当前产品主要使用第三方 API，因此 Claude Code / Codex 的账号登录尚未产品化；这是实现范围，不是底座限制，也不是“它们没有账号概念”。
@@ -168,10 +185,12 @@ visibility: 仅由实现状态与产品开关派生
 
 | Provider | 当前映射与来源 | 契约 |
 | --- | --- | --- |
-| Claude Code | `effortLevel` / 静态声明与模型门控 | 保留既有档位和会话选择语义 |
-| Codex | `reasoningEffort`，受 CLI 版本与模型能力约束 | `max` / `ultra` 等不能由别家列表决定 |
-| Antigravity | ACP `thought_level` / `configOptions` 与 `availableModels` | 运行时返回为权威，模型变化后重新计算 |
-| WorkBuddy | CLI `--effort` | CLI 2.185.0 已实测支持 `minimal/low/medium/high/xhigh/max`。账号目录里各模型支持的档位不同，是否按模型门控待用户决定（见 migration-plan.md 附录 B） |
+| Claude Code | `effortLevel`；profile `effort.source='static'`，五档 `low / medium / high / xhigh / max` | 保留既有档位和会话选择语义；Thinking 开关在公共 `ModelPalette` 内（`capabilities.thinking`） |
+| Codex | `reasoningEffort`；profile `effort.source='cli-version'`，基础 `minimal / low / medium / high / xhigh` + `gatedOptions`：`max` / `ultra`（`minVersion 0.162.0`，`supportsCodexMaxUltraReasoningEffort`） | `max` / `ultra` 等不能由别家列表决定；版本门控提示显示在弹窗档位下方 |
+| Antigravity | ACP `thought_level` / `configOptions` 与 `availableModels`；profile `effort.source='acp-runtime'`（`configOption:'thought_level'`、`modelsOption:'availableModels'`） | 运行时返回为权威，模型变化后重新计算；档位标签走公共 `slashCmd.effort*` |
+| WorkBuddy | CLI `--effort`；profile `effort.source='static'` 六档 + `apiKeyModeNote:'agent.effortDecidedByServer'`（API Key / Chat 渠道档位到不了请求，服务端决定；Responses 渠道可用） | CLI 2.185.0 已实测支持 `minimal/low/medium/high/xhigh/max`。账号目录里各模型支持的档位不同，是否按模型门控待用户决定（见 migration-plan.md 附录 B）；`fallbackModel` 不做对称 |
+
+四家模型录入与选择统一为「默认模型 + 其他模型」，入口是工具栏模型按钮与 `/model` 打开的公共「模型与思考强度」弹窗（`ModelPalette`；只展示和回传，写回由壳走 `profile.onModelChange` / `onEffortChange`）；档位标签四家共用 `slashCmd.effort*`，发给 CLI 的值仍为英文。Claude Code 的模型槽位改由 Agent SDK `supportedModels()` 驱动（`haiku / sonnet / opus / fable`），`reasoning` 槽位与 `ANTHROPIC_REASONING_MODEL` 已移除并兼容迁移，新增 `fable` 与 `ANTHROPIC_DEFAULT_FABLE_MODEL`；Codex 的备用模型并入其他模型、内置三条兜底不再显示。
 
 `minimal` 是极低思考强度，不是“没有 effort”。WorkBuddy 的六档必须保留。实测（2026-12-18）：CLI 收下这六个值，但应用的 API Key 渠道只注入两个环境变量，`--effort` 到不了请求；要让档位生效先得有型号配置，见 [migration-plan.md](./migration-plan.md) 附录 I.4。
 
@@ -202,6 +221,8 @@ Composer、Provider Settings、Metrics Presentation 和 Task Surface 都是平�
 
 具体交互见 [ui-contract.md](./ui-contract.md)。
 
+四家面板现已全部是 `<CliAgentPanelShell :profile="…" :settings-component="APISetting">` wrapper（2026-12-19，E.16）：公共壳提供 `#task-surface` 与 `#dialogs` 具名槽；设置页使用公共 `SettingsPageShell` / `CliEnvironmentSetting` / `SettingsOptionsSection` / `UsageMethodSection` / `AccountLoginSection` / `ProviderChannelsSettings` / `ProviderChannelForm` + `channelFields/*`；插件 / 技能 / 会话指令管理器在 `agentCommon/components/managers/`。各家只保留 profile、shellAdapters（CC/CX 临时桥）、`utils/*PanelRuntime.mjs`、各家 `utils/channelAdapter.mjs`、CC 的 `ChannelTierMapping.vue` / `ClaudeChannelFields.vue`、CX 的 `CodexChannelFields.vue` 与专属对话框、任务条等。归属与剩余欠账见 [migration-plan.md](./migration-plan.md) G.1.1。
+
 不得创建一个包含所有 Provider 分支的超大设置组件或 Composer。Provider 的特色通过 adapter 和 slot 接入，不通过复制页面或公共组件内的名称判断接入。
 
 底座可以多做一些功能，对用不到的家按声明不显示（不渲染，也不灰显占位）；同一种能力在任何一家的位置与样式相同（2026-12-19 用户补充）。只有一家用的语义留在那家目录，底座只给钩子或挂载点，不写“如果是某一家”。底座的每个能力在四家的声明情况记在 [migration-plan.md](./migration-plan.md) 附录 M 的能力矩阵里，新增能力必须填这一行。
@@ -227,21 +248,22 @@ Provider raw event / transcript
 
 ### 已有基础
 
-- 主进程 Provider 注册、声明式通道和 preload 桥已具规模；
+- 主进程 Provider 注册、声明式通道和 preload 桥已具规模；新增渠道 probe / public providers / supportedModels / activate 通道（E.16）；
 - 编排、存储、DB、导入导出、会话索引、首页用量等数据面能力已大量表驱动；
-- WorkBuddy / Antigravity 已使用部分公共面板设施；
-- Metrics 已有稳定的 Provider 语义和公共展示组件。
+- 四家面板都已使用公共壳 `CliAgentPanelShell` + 各自 `panelProfile.mjs`，四家设置页都使用公共设置件（2026-12-19，migration-plan E.16 / G.1.1）；
+- Metrics 已有稳定的 Provider 语义和公共展示组件；
+- 新增桩 Provider 契约测试（只靠 profile 声明渲染公共 UI 能力）与四家 profile ↔ 附录 M.5 能力矩阵对照测试（D1）；能力矩阵里“不声明不渲染、不灰显占位”由壳 / 设置公共件门控测试锁定。
 
 ### 尚未完成
 
-- Renderer 组件映射、panel profile、Composer 和 Settings 仍有独立手工接入；
-- Claude Code / Codex 的面板、工具栏、`/` 与 `@` 弹层、渠道表单仍是各自的私有实现，任务条、技能、插件还没有公共件；逐部件的公共实现路径、允许 Provider 自带的部分、欠着的私有副本和守卫规则见 [migration-plan.md](./migration-plan.md) 附录 G；
-- 现有桩 Provider 测试主要覆盖主进程和数据面，不等于 UI 自动接入；
-- Composer 的运行时模型首次加载、Provider CRUD 交互和视觉一致性未形成统一契约；
-- Task Surface / Taskbar 需要统一术语和扩展边界；
-- 能力矩阵尚未完整覆盖 UI、会话 Metrics 和真实 Electron 生命周期。
+- 公共壳缺 provider 专属 `scanSessions/getSession/agentQuery/onAgentMetrics` 注入点，Claude/Codex 目前用临时 `Object.prototype` 桥（下一阶段必须替换）；
+- 壳 `onAgentEvent` 缺诊断上报；`resolveEffortOptions` 的 `supportsOption` 读写不一致；`handleProviderActivated` 对所有未锁定会话统一应用默认选择；`ProviderChannelsSettings` 的 adapter 方法名 `cleanProvider` vs 契约 `clean` 与旧 `kind` 兼容 shim / provider 名字面量仍待清理；
+- Claude/Codex 语言包缺键；Claude 公共壳的 MessageList 注入点、metrics 查询 IPC / 历史分页、compaction 状态、管理实例 ref、非图片附件发送等缺口；
+- WorkBuddy 上下文环仍无数据；Antigravity 页脚 `durationMs` 缺口；`buildCodexActiveModelSet` 只扫描前 3 个 `alternativeModels` 与兜底模型；
+- 仍被测试当源码读取的 7 个旧私有面板/表单文件待测试迁移后删除；
+- 真实 Electron 生命周期（含截图 / 真实渠道回归）仍按 ui-contract §7 由验收环境覆盖，自动化测试全绿不等于视觉与真实渠道验收通过。
 
-因此，`BASELINE=[]`、注册测试全绿或 H 系列清单无缺口，只能说明其声明范围，不能宣称“新 Provider 注册后整个产品自动接入”。
+因此，`BASELINE=[]`、注册测试全绿或 H 系列清单无缺口，只能说明其声明范围，不能宣称“新 Provider 注册后整个产品自动接入”。详细跟进项见 [migration-plan.md](./migration-plan.md) 附录 B。
 
 ## 9. 兼容与迁移
 

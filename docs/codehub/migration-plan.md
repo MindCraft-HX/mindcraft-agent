@@ -109,7 +109,7 @@
 
 部件归属见附录 G。每一家切换之前公共件必须覆盖的状态、切换步骤、回退边界、真实回归清单和旧实现的删除条件见附录 H：先 Codex，后 Claude Code。
 
-四家 UI 对称统一的方向与逐项决定见附录 M（2026-12-19 与用户讨论后定）：先调研，再定稿文档、做公共件，先切 Codex，再切 Claude Code，Antigravity / WorkBuddy 跟随。
+四家 UI 对称统一的方向与逐项决定见附录 M（2026-12-19 与用户讨论后定）：先调研，再定稿文档、做公共件，先切 Codex，再切 Claude Code，Antigravity / WorkBuddy 跟随。**2026-12-19 已完成阶段 4 与四家 UI 对称统一**：四家面板都改用 `CliAgentPanelShell` + `<provider>/panelProfile.mjs`，设置页都改用公共设置件；Wave 1/2 提交、行为差异与门禁证据见 E.16。
 
 **退出条件**：一家全部基线通过且无需用户用新版本承担基础功能排查。
 
@@ -119,6 +119,8 @@
 - 桩 Provider 增加 Composer、Settings、Metrics、Task Surface 的挂载契约；
 - 能力矩阵从 manifest 生成或由测试强校验；
 - 旧实现和兼容层按调用方清零情况逐步删除。
+
+2026-12-19 已先行加入 `tests/provider-stub-contract.test.mjs`（只靠 profile 声明渲染公共能力）与 `tests/provider-capability-matrix.test.mjs` 的附录 M 对照（E.16）；剩余旧文件名（被测试当源码读取的私有文件）与兼容层见附录 B、G.1.1。
 
 **退出条件**：未内置桩 Provider 能按声明得到完整公共 UI 和真实生命周期，不需要添加 Provider 名称分支。
 
@@ -346,6 +348,21 @@ Error: Your current account is not eligible for Antigravity, because it is not c
 | Antigravity Home 同日 transcript 被重复累加 | 一轮会话在 `~/.gemini/antigravity-cli/brain/<会话>/.system_generated/logs/` 下同时写内容相同的 `transcript.jsonl` 与 `transcript_full.jsonl`，另有 `logs/chunks/**` 副本；`homeMetrics.js` 的 `walkDir(root, depth 3)` 把 `logs` 下两份各扫一遍，Home 当日汇总与 `sessionCount` 都是两倍（`ag-home5`：单份 14493 / 1249 / 9473，`getTodayStats().antigravity` 是 28986 / 2498 / 18946、`sessionCount 2`；E.15）。既有行为，不是阶段 3 引入 | 修它要改 `homeMetrics.js` 的扫描或 Antigravity 目录约定，超出 K.3.3“不改产品代码”；待定 | 待定 |
 | 阶段 3 的录制脚本绕过界面激活渠道，截图里 WorkBuddy 的模型控件显示“未配置” | 不是产品 bug（`test-results/model-research/report.md` 第 3 节，不入库）。阶段 3 真实一轮的录制脚本（`test-results/phase3/record-payloads.cjs`）直接调 `window.electronAPI.codebuddyActivateProvider` 写库，没有派发 `mindcraft-provider-activated` 事件，渲染端的 `providerDefaults` 停在首次挂载时的空快照（`hasApiKey: false`、`model: ''`），所以 `test-results/acceptance-p3/side-by-side/10-real-turn-done.png` 右下格的模型下拉显示“未配置”而状态栏 / 页脚是 `deepseek-flash` 且有用量；真实 UI 路径（`ProviderChannelsSettings.persist()` → `emit('changed')` → `emit('providerActivated')` → `SharedSettings.notifyProviderActivated()` → `mindcraft-provider-activated`）正常，主进程发送时自己从 DB 读渠道 | 测试工具跟进：录制脚本在激活成功后派发 `mindcraft-provider-activated` 事件，或改走设置页的激活路径；不列产品问题，不据此改产品逻辑 | 待定 |
 
+| 四家 UI 对称统一（E.16）后续：壳缺 provider 专属 `scanSessions` / `getSession` / `agentQuery` / `onAgentMetrics` 桥 | `CliAgentPanelShell` 的 `invoke/listen` 只按 `profile.ipc` 查 `window.electronAPI`，没有可注入的 invoke/listen 钩子；contextBridge 的 `electronAPI` frozen，Claude 与 Codex 的 `shellAdapters.mjs` 只能把 `*Shell*` 桥临时以非枚举属性挂到 `electronAPI` 的原型（Electron 下即 `Object.prototype`），卸载时按值删除（已实测卸载干净） | **D 阶段必须替换**：公共壳/profile 提供 `ipc` 桥工厂或原生 provider 专属 IPC 声明后移除该 workaround | 下一阶段（D 阶段） |
+| 四家 UI 对称统一（E.16）后续：壳 `onAgentEvent` 无诊断上报 | 公共壳只做 `shouldPlayNotificationSound + playDoneSound`，没有 Claude 私有面板的 `soundDiagnostic / logSoundGate` 诊断；Codex/Claude 侧无法在不重复播放的前提下补 | 壳统一补诊断上报 | 待排期 |
+| 四家 UI 对称统一（E.16）后续：`resolveEffortOptions` 的 `supportsOption` 读写不一致 | `cliAgentPanelProfile.mjs` 的 `resolveEffortOptions` 对 `cli-version` 读的是 `runtime.supportsOption`，不是契约 §1.1 写的 `profile.effort.supportsOption`；Codex 在 `getEffortRuntime()` 额外返回 `supportsOption` 绕过 | 统一 profile.effort.supportsOption 与 runtime 约定（并同步契约 / 测试） | 待排期 |
+| 四家 UI 对称统一（E.16）后续：`buildCodexActiveModelSet` 只扫前 3 个 `alternativeModels` 与兜底模型 | `packages/agent/shared/providerModelGuard.mjs` 仍把三条内置兜底模型视为已知，且只扫描前 3 个 `alternativeModels`；UI 已不显示兜底，若渠道声明超过 3 个其他模型，主进程 guard 对第 4 个及之后可能视为未知并回退主模型（本波未改共享文件） | 改为扫描完整 `models` 并移除兜底模型基线 | 待排期 |
+| 四家 UI 对称统一（E.16）后续：`ProviderChannelsSettings` adapter 方法名 `cleanProvider` vs 契约 `clean` / 旧 `kind` 兼容 shim | 公共件实际调用 `adapter.cleanProvider`（契约 §2.8 表格写 `clean`），四家 adapter 同时提供两者；`ProviderChannelsSettings.vue` 仍保留 `legacyKind === 'antigravity'/legacyKind === 'codebuddy'` 的旧调用方分支、`legacyRead/Write/RunModeOptions/PermissionOptions` 与 `props.kind`（C-agy/C-wb 已不传 `kind`），公共件里仍有 provider 名字面量 | 统一方法名契约，删除旧 shim 与 provider 名分支，并同步 `provider-channel-settings-ui.test.mjs` / `agent-channel-form-model.test.mjs` 对应段落 | 待排期 |
+| 四家 UI 对称统一（E.16）后续：壳 `handleProviderActivated` 对未锁定会话一律应用默认选择 | 共用壳没有 provider 级 eligibility hook，激活渠道后对全部未锁定会话调用 `applyCliAgentDefaultSelections`；Codex 旧语义只同步草稿/未开始会话（`shouldApplyCodexProviderDefaultsToChat`） | 评估是否给 profile 增加会话同步范围声明并恢复 Codex 旧语义（或确认新语义） | 待主会话/用户确认 |
+| 四家 UI 对称统一（E.16）后续：`codex-apply-patch-preview` 基线失败 2 例 | `tests/codex-apply-patch-preview.test.mjs`（`useCodexAgentStream` apply_patch preview 用例）在 C-cx 之前即失败，非本波引入；该文件未登记进门禁 | 单独排查修复后再纳入门禁 | 未排期 |
+| 四家 UI 对称统一（E.16）后续：录制脚本未派发 `mindcraft-provider-activated` | 阶段 3 录制脚本直接调 `codebuddyActivateProvider` 写库、未派发事件（本附录上一行）；E.16 的截图/复验脚本仍依赖同一测试工具路径 | 录制 / 截图脚本在激活成功后派发 `mindcraft-provider-activated`，或改走设置页激活路径 | 待排期 |
+| 四家 UI 对称统一（E.16）后续：语言包缺失键 | Claude profile 引用但语言包缺失：`agent.claudeAutoCompactDesc`、`agent.claudeHistoryTailOnly`、`agent.claudeHistoryLoadFailed`、`agent.claudePersistFailed`、`agent.claudeDeleteFailed`、`agent.claudeQueuedWithAttachments`、`agent.claudeQueued`、`agent.claudeBusy`、`agent.claudeSendRejected`、`agent.claudeExecError`、`agent.claudeCommand`、`settings.fablePlaceholder`、`settings.tierFable`（`ChannelTierMapping` 对缺失占位已用 `te()` 回退）；Codex profile 引用但缺失：`agent.codexHistoryTailOnly`、`agent.codexHistoryLoadFailed`、`agent.codexPersistFailed`、`agent.codexDeleteFailed`、`agent.codexQueuedWithAttachments`、`agent.codexSendRejected`、`agent.codexExecError`。补齐前相关错误/提示显示原始 key | 由语言包 owner 一次补齐中英文并保持扁平键集合一致（`tests/codebuddy-i18n.test.mjs`） | 下一个包之前 |
+| 四家 UI 对称统一（E.16）后续：Claude 公共壳功能缺口 | 壳硬编码公共 `MessageList/MessageItem`（无 messageItemComponent 注入点，Claude 临时改 `MessageList.props.messageItemComponent.default` 注入，卸载恢复）；壳无 metrics 查询 IPC、无历史 load-more / 裁剪提示分页路径；状态栏 `:compacting="false"` 固定；`ManagePlugins/ManageSkills` ref 未暴露给 `commands.dispatch`（Claude/Codex 在 `#dialogs` 另挂实例）；`firstUseCheck` 独立窗口无 openSettings fallback；壳无 composer 非图片文件内容发送能力 | 公共壳增可注入点 / 查询 IPC / 分页能力 / 管理实例 ref 暴露后移除各家绕过 | 待排期 |
+| 四家 UI 对称统一（E.16）后续：WorkBuddy 上下文环仍无数据 | CLI 原始 `result` 事件带 `_meta['codebuddy.ai/contextUsed']` 与 `modelUsage[model].contextWindow`，但主进程 `codebuddy/streamTransform.js` 的 `onMetrics` / `AGENT_METRICS` 未转发 `contextUsage/contextWindow`；`codebuddyMetricsAdapter.mapPayload` 被 `metrics-snapshot.test.mjs` 锁为 `null` | 主进程 metrics 映射层补 `contextUsed → contextUsage`、`contextWindow → contextWindow` 后自动显示（无数据时不显示） | 待排期 |
+| 四家 UI 对称统一（E.16）后续：Antigravity 页脚 `durationMs` 缺口 | `turn-duration` 与 `prompt_result` 分开到达，公共 `finalRank` 只在 `prompt_result` / `usage_update` 判终值；状态栏用时已显示，页脚六字段的 `durationMs` 仍取决于 `prompt_result` 是否带时长（当前不带） | 主进程在 prompt_result 回合终值样本补时长，或在公共页脚安全合并 turn-duration | 待排期 |
+| 四家 UI 对称统一（E.16）后续：公共样式 / 账号区小缺口 | `UsageMethodSection` 缺 `.theme-options--lead` 样式（AGY 在 APISetting 用 `:deep()` 绕过）；`AccountLoginSection` 动作固定为 3 个（打开授权页 / 复制链接 / 在系统浏览器中打开），AGY 旧 UI 仅 2 个、当前把 open 与 open-system 同绑；WB 账号登录 IPC 仍直接写 `window.electronAPI.codebuddy*` 桥名；公共 profile 校验未强制 `settings.accountLogin.enabled` 时 `usageMethod.defaultAuthMode==='account'` | 样式收口到公共件；按需提供动作显示条件 prop/slot；账号 IPC 收敛走 profile 逻辑键；补 profile 校验或文档说明 | 待排期 |
+| 四家 UI 对称统一（E.16）后续：仍被测试当源码读取的旧私有文件 | 以下 7 个旧文件已无生产引用，但被测试直接读取 / import，按 D1 规则未删除：`claudeCode/components/{SelectModel,SlashPopup,ProviderForm}.vue`、`claudeCode/composables/useSlashCommands.js`（`claude-reasoning-effort` / `claude-settings-boundary` / `claude-slash-model-state`）；`codeX/components/{SelectModel,SlashPopup,ProviderForm}.vue`（`codex-reasoning-effort`） | 把这些测试断言迁到新 `ChannelTierMapping` / `ClaudeChannelFields` / `CodexChannelFields` / `panelProfile` / 公共 `ModelPalette` 后再删除旧文件 | 待排期 |
+| 四家 UI 对称统一（E.16）后续：E.15 基线有意变化说明 | `e28b544` 重录 WorkBuddy 终值样本与页脚 golden：终值 15 处新增真实 `durationMs`（原 0），页脚派生记录 `sample.durationMs` / `turnTokens.durationMs` 同步（其余字段零变化）；`fbc3fa6` / `5bac172` 仅更新 status-bar golden 的 `panel` 元数据为 `CliAgentPanelShell.vue`（steps 未变）；`fixtures-lock.json` 未变 | 无（已记录原因与提交号） | 已完成（2026-12-19） |
 账号额度的既有证据在历史方案 `docs/archive/antigravity-provider-plan.md`：R9、B5 记录 API Key 模式下 `agy usage` 与登录态耦合、不可假定可查；B3 记录已登录与过期状态未验证；B10 记录订阅账号下的真实输出未测。
 
 ## 附录 C：待验证事项
@@ -653,6 +670,38 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 
 **实际与原文的两处出入（照实记，不自行改原文，待主会话定）**：1）K.3.2 真实验证末句的“Antigravity、WorkBuddy 现状没有页脚”是修复前的情况；`f76df21` / `ba65879` 之后两家重开后页脚仍在且数值不变（WorkBuddy `50.5k / 250 / 25.2k`，Antigravity `14.5k / 1.2k / 9.5k`），状态栏用量仍为空（Antigravity 只有型号与上下文环）。是否清掉或改 K.3.2 原句未定。2）Codex 重开后页脚只剩最后一轮那条（改动前的 `base` 录制也如此，不是阶段 3 引入）。另：Antigravity Home 同日两份 transcript 重复累加是既有行为，列入附录 B 最后一行。
 
+### E.16 四家 UI 对称统一记录（2026-12-19）
+
+Wave 1（公共底座）、Wave 2（四家切公共壳 / 公共设置件）、Wave 3 D1（契约测试 / 文档 / 旧文件删除 / 门禁）完成。执行契约与逐项决定见 `test-results/ui-symmetry/contract.md`（不入库），调研稿 `matrix.md`、各波次报告 `wave1-*.md` / `wave2-*.md` / `wave3-d1.md`（均不入库）。
+
+**提交（均已推送 `fix/codehub-provider-auth-ux`）**：
+
+- Wave 1：P-B0 搬家 `279d309`、清单收口 `fc58b8e`；A1 语言键 `b81e403`、壳与模型弹窗 `da5ff25`；A2 `0aa3e9d`、`4bc4875`；B1 `7d36387`；B2 `665866b`；B3 `e3cc84d`；检查点基线重录 `e28b544`。
+- Wave 2：C-cx `735dfc3`、`fbc3fa6`、`79d12a2`、`e7faaaa`、`fc664aa`；C-agy `f779b48`；C-wb `0829894`；C-cc `e2402ff`、`dce1789`、`5bac172`。
+- Wave 3 D1：旧文件删除与守卫收口 `dd3c63d`；契约测试与 `package.json` 登记 `e82909b`；脚本式测试登记 `e5359a1`；文档提交（本提交，见 `test-results/ui-symmetry/wave3-d1.md`）。
+
+| # | 交付项 | 证据 |
+| --- | --- | --- |
+| 1 | 公共件（21 个新增 + managers 3 个搬家 + 壳/设置件改造） | `279d309`、`da5ff25`、`0aa3e9d`、`4bc4875`、`7d36387`、`665866b`、`fc58b8e`；`tests/codehub-common-ownership.test.mjs` 清单与目录一一对应；`tests/provider-architecture-boundary.test.mjs` 共享目录无 provider 名义导出 |
+| 2 | profile 声明契约（§1 全部新字段 / 缺省 / 校验） | `da5ff25`；`tests/cli-agent-panel-profile.test.mjs` 覆盖；四家 `panelProfile.mjs`（`735dfc3`、`f779b48`、`0829894`、`e2402ff`、`dce1789`） |
+| 3 | 主进程 probe / fetchModels / supportedModels / tierModels / 新通道 | `e3cc84d`；`tests/agent-probe-protocol.test.cjs`、`tests/claude-supported-models.test.cjs`、`tests/claude-tier-models-migration.test.mjs`、`tests/agent-channel-probe.test.cjs`、`tests/provider-channel-handlers.test.cjs`、`tests/codex-provider-channel-handlers.test.cjs`、`tests/ipc-channel-registry.test.cjs`、`tests/provider-channel-groups.test.cjs` |
+| 4 | 四家切公共壳 / 公共设置件 | 四家 `index.vue` 都是 `<CliAgentPanelShell :profile="…">` wrapper；四家 `APISetting.vue` 都用公共设置件（`SettingsPageShell` / `CliEnvironmentSetting` / `ProviderChannelsSettings` + 声明的选项区 / 使用方式区）；断言见 `tests/renderer-convergence-contract.test.mjs`、`tests/*-panel-profile.test.mjs` |
+| 5 | 桩 Provider 契约测试 | `tests/provider-stub-contract.test.mjs`：只用 stub profile 声明渲染顶栏 / 模型弹窗 / 会话选项 / 加号菜单 / `/` 弹窗 / 命令四种结果 / 会话指令 / 设置区 / 渠道列表与表单 / 状态栏短名；文件内不出现内建 Provider 名 |
+| 6 | 能力矩阵对照 | `tests/provider-capability-matrix.test.mjs` T2b：四家 `panelProfile.mjs` 声明 ↔ 附录 M.5 逐项对照（含文档表行解析），并锁定“不声明不渲染、不灰显占位”的壳 / 设置公共件门控 |
+| 7 | 旧私有文件删除 | `dd3c63d` 删除无引用且无测试读取的 9 个旧文件（claudeCode/codeX `InputToolbar`、`MentionPopup`，claudeCode `ClaudeToolbar`、`HistorySidebar`、`ProjectTabs`、`ConfirmDialog`，codeX `CodexToolbar`）；`KNOWN_DEBT.copy` 17 → 14；仍被测试当源码读取的 7 个旧文件保留（列附录 B） |
+| 8 | 测试登记 | `e82909b`：`package.json` `test:segment1` 登记 Wave 1/2/3 新增与改动测试（去重、无跨段重叠）；helper `tests/helpers/sfc-ssr.mjs` 不登记 |
+| 9 | 基线 / 有意变化 | `e28b544`：WorkBuddy 终值样本与页脚 golden 新增真实 `durationMs`（原为 0，来源 `result.duration_ms`；由用户决定“AGY/WB 用时能补则补”）；`fbc3fa6` / `5bac172`：status-bar golden 的 `panel` 元数据更新为 `CliAgentPanelShell.vue`（steps 未变）；Claude `onAgentPermission` 唤醒修复；`claude-task-stream-sync` 补 `costUsd: 0` 断言 |
+| 10 | 门禁（最终） | `npm test` 两段：第一段 189 文件 1924 项（1923 通过 / 1 环境跳过：`copySkillDirAtomic` 符号链接用例），第二段 50 文件 529 / 529；`npm run test:contract` 1714 / 1714；`npm run build` 通过（renderer + electron main/preload 均 built）；`npm run test:e2e` 36 / 36。日志 `test-results/ui-symmetry/wave3-d1-*.log`（不入库）。 |
+
+**行为差异清单（来自 Wave 2 报告，供真实回归）**：
+
+- **Claude Code**：任务条仍用私有 `ClaudeTaskBar` 经壳 `#task-surface` 挂载；模型槽位改为“默认模型 + 其他模型”，SDK 分档折叠为「分档映射（高级）」的 haiku/sonnet/opus/fable，移除 `reasoning` 与 `ANTHROPIC_REASONING_MODEL`；渠道启用只写 DB（修复 / 本地覆盖仍读写 `settings.json`）；输入在 abort pending 时才排队；消息卡经壳 MessageList 的临时 mutation 注入 Claude 私有卡片；历史首屏 60 条、壳无“加载更多/裁剪提示”；首次使用检查改声明式；metrics 由 runtime 主动查询回调；壳缺 `soundDiagnostic/logSoundGate`；临时 `Object.prototype` 桥（见附录 B）。
+- **Codex**：安全模式改为每会话 `history.deferred` 占位（不再整页跳过历史恢复，延迟期间禁用输入）；壳的 `handleProviderActivated` 对所有未锁定会话应用默认选择（旧语义只对草稿）；模型候选不再显示内置兜底三条，旧备选 1–3 并入其他模型；渠道启用只写 DB、不再自动重写 `config.toml`（修复配置 / 本地覆盖保留）；空 DB 不再合成 default 渠道；行验证走 `codexProbeChannel`；`/compact` 走公共 toast；`/plugins` `/skills` 由 `#dialogs` 实例打开；重命名走 `renameSession`；页脚 `finalRank` 已修（golden 通过）；临时 `Object.prototype` 桥。
+- **Antigravity**：新增公共 `PanelTopBar`；`/` 常驻且菜单只列命令；模型按钮 + `ModelPalette`（短名 pill）；`ModelPalette` 档位中文标签；占位/状态行统一；设置页使用 `UsageMethodSection` / `AccountLoginSection`（URL 卡片三动作：打开授权页 / 复制链接 / 在系统浏览器中打开，AGY 将 open 与 open-system 同绑 `openExternalWindow`）；渠道表单统一字段顺序与 §2.8 字段组件，专属思考强度 / 默认运行模式 / noProxy；删除当前渠道不留 active；状态栏显示短名与用时（主进程 `turn-duration`），页脚 `durationMs` 仍有缺口（见附录 B）。
+- **WorkBuddy**：新增公共 `PanelTopBar`；工具栏右侧模型按钮 + 公共下拉菜单（无会话选项按钮）；`/` 命令隐藏 `model/model:lite/model:reasoning`，`:lite/:reasoning` 本地提示不支持；设置页使用公共使用方式 / 账号登录展示（URL 文本不再点击复制，等待提示移到底部，刷新在 starting 时禁用）；渠道表单统一字段顺序，推理强度 Chat 渠道显示“由模型服务端决定”、Responses 显示档位下拉（公共中文名），默认权限档保留；默认鉴权方式默认 `account`（仅显式切换落盘）；环境区显式声明路径行 / npm / 强制刷新；状态栏短名与用时；上下文环仍无数据（CLI 录制无窗口大小，无数据不显示）；公共件旧 `kind` shim 仍在（附录 B）。
+
+**公共件缺口与后续项**：详见附录 B 末尾新增条目（壳临时桥 / 诊断上报 / `supportsOption` 读写不一致 / `buildCodexActiveModelSet` / `cleanProvider` 命名 / `handleProviderActivated` 语义 / 语言包缺键 / MessageList 注入 / metrics 查询 IPC / WB 上下文环 / AGY 页脚 durationMs / 旧文件与旧 shim 等）。
+
 ## 附录 F：复盘（2026-12-18）
 
 用户在验收 wb.4 后指出这一轮没有按本方案推进，要求停下复盘。以下是对照本方案、`architecture.md`、`ui-contract.md` 和代码得出的事实；F.4 的纠正顺序已于 2026-12-18 经用户确认，第 1、2 条的落地见附录 G、附录 H。
@@ -736,9 +785,26 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 
 `agentCommon/AgentPicker.vue`（107 行）在渲染端没有有效的引用方（`claudeCode/index.vue` 里的 import 已注释，`tests/agent-registry-contract.test.mjs` 仍读取它的源码）。`claudeCode/components/ClaudeSidebar.vue`（227 行）在全仓没有引用方；`claudeCode/components/BusyBanner.vue`（55 行）仍被 `claudeCode/index.vue` import，模板里的引用已注释掉。后两个文件不在归属表里。
 
+### G.1.1 最终状态（2026-12-19，E.16 之后）
+
+下面的归属表以最终代码为准（取代上文 2026-12-18 的现状快照；历史表格保留不改写）。公共实现都在 `agentCommon/` 下，并已登记进 `tests/codehub-common-ownership.test.mjs` 的 `PUBLIC_MANIFEST`（清单与目录一一对应，E.16 收口）。
+
+| 能力域 / 部件 | 公共实现（最终） | 各 Provider 自带（最终） | 剩余欠账 |
+| --- | --- | --- | --- |
+| Composer：面板壳与声明 | `components/CliAgentPanelShell.vue`、`components/cliAgentPanelProfile.mjs`、`components/PanelTopBar.vue`、`components/ModelPalette.vue`、`components/SessionOptionsPopover.vue`、`components/ComposerPlusMenu.vue`、`components/ComposerSlashPopup.vue`、`components/ComposerMentionPopup.vue`、`composables/{useModelPalette,useComposerCommands,useComposerAssist,useSessionInstruction}.js`、`utils/{modelDisplay,slashCommandSources,composerAssist}.mjs` | 四家 `index.vue` 均为 `<CliAgentPanelShell :profile="…">` wrapper；各家 `panelProfile.mjs`；`claudeCode/`、`codeX/` 另有 `shellAdapters.mjs`（临时 `Object.prototype` 桥与运行时接线）与 `utils/*PanelRuntime.mjs`；CC 额外有 `utils/{claudeCommands,claudeHistoryMessages,claudeHistoryHydration,claudeToolMessage,sendRejection}.mjs`；CX 额外有 `utils/{codexCommands,codexPrompts,codexHistoryHydration,codexHistoryMessages,sendRejectionModel}.mjs`；CC 的 `ClaudeTaskBar` / `useClaudeTaskState` 经 `#task-surface` 挂载；CC/CX 的 AskQuestion / PlanReview 等经 `#dialogs` 挂载 | 临时 `Object.prototype` 桥（附录 B）；MessageList 注入 mutation；`onAgentEvent` 无诊断上报；`resolveEffortOptions` supportsOption 读写不一致；`handleProviderActivated` 统一应用默认选择；仍被测试读取的 7 个旧私有文件（`claudeCode/components/{SelectModel,SlashPopup,ProviderForm}.vue`、`claudeCode/composables/useSlashCommands.js`、`codeX/components/{SelectModel,SlashPopup,ProviderForm}.vue`）；CC/CX 语言包缺键 |
+| Composer：项目标签页 / 输入区 / 附件 / 历史侧栏 | `components/{ProjectTabs,HistorySidebar,ImageAttachmentBar,ImageLightbox,ScrollToBottom,ScrollToPrevMsg}.vue`、`composables/{useAgentTabs,useAgentHistory,useChunkedHistoryMount,useScheduledSessionRefresh,useSessionRefresh,useImageAttachments,useInputHistory,useTextareaAutosize,useSessionDraft,useStreamingText,useScrollBottom,useChatScrollState}.js`、`composables/{tabProviderAdapter,historyProviderAdapter}.mjs`、`utils/{projectTabSummary,tabHelpers,historyHelpers,historyHydration,historyHydrationAuthority,chatRecency,localDraft,queuedInputFlush}.mjs`；managers：`components/managers/{ManagePlugins,ManageSkills,SessionInstructionDialog}.vue` | 各家用 `composables/use<Provider>{Tabs,History}.js` + 各家 history/metrics adapter；CC 保留 `components/{ImageAttachmentBar,ImageLightbox}.vue` 与 `components/messages/**` 共 14 个私有副本（`ConfirmDialog` / `HistorySidebar` / `ProjectTabs` 旧副本已在 `dd3c63d` 删除）；CX 保留 `components/{HistorySidebar,ProjectTabs}.vue` 转发壳与 `components/messages/**` 转发壳；AGY `utils/historyHydration.mjs` 为适配器 | CC 消息区 12 个同名副本 + ImageAttachmentBar/ImageLightbox（共 14 条 KNOWN_DEBT.copy）；CX 27 个转发壳；CC 私有历史分页/裁剪提示与壳缺 load-more |
+| Provider Settings：设置页与渠道 | `components/{SettingsPageShell,UsageMethodSection,AccountLoginSection,SettingsOptionsSection,ProviderChannelsSettings,ProviderChannelForm,CliEnvironmentSetting,ConfirmDialog}.vue`、`components/channelFields/ChannelField{Text,Secret,Url,Select,ModelSlots,Code}.vue`、`composables/useCliEnvironmentSetting.js`、`utils/{channelFormModel,channelFormDraft,channelListModel,apiBaseCatalog}.mjs`、`styles/{settings-page,settings-env}.scss` | 四家 `components/APISetting.vue` 改用公共设置件；新增各家 `utils/channelAdapter.mjs`（CC/CX/AGY/WB，四家均提供 read/write/validate/cleanProvider/clean）；CC 新增 `components/{ChannelTierMapping,ClaudeChannelFields}.vue`；CX 新增 `components/CodexChannelFields.vue`；CC/CX 的 `ProviderForm.vue` 旧文件保留（被测试读取）；CC 的 `ConfirmDialog/HistorySidebar/ProjectTabs` 旧副本已删 | `ProviderChannelsSettings` 旧 `kind` shim 与 provider 名字面量仍待删（附录 B）；`cleanProvider` vs 契约 `clean` 命名；`UsageMethodSection` lead 样式；`AccountLoginSection` 固定 3 动作；CC/CX 旧 ProviderForm 与测试读取 |
+| Task Surface：任务条 / 技能 / 插件 / 指令 / TopDock | `components/TopDock.vue`、`OrchestratorPanel.vue`、`AgentPicker.vue`、`managers/{ManagePlugins,ManageSkills,SessionInstructionDialog}.vue`（P-B0 搬家） | CC 的 `components/taskBar/ClaudeTaskBar.vue`、`composables/useClaudeTaskState.mjs` 经壳 `#task-surface` 挂载；CC/CX 的插件 / 技能管理入口由壳加号菜单与 `#dialogs` 实例提供；CC 的 `AskQuestionDialog` / `PlanReviewDialog` 在 `#dialogs` | 无任务页签扩展需求；`TaskBar.vue` 不存在（结案）；`ManageSkills.vue` 内既有 `codexSkills` 进度分支字面量待后续去品牌 |
+| Metrics 展示 | `components/{StatusBarMetrics,TokenMetaRow}.vue`、`composables/{useAgentMetricsController,useAnimatedNumber}.js`、`utils/{agentMetricsMerge,metricsDedupHelper,turnTokensAttachment,persistedMetrics,metricsSnapshot,modelDisplay}.mjs/.js` | 四家 `utils/*MetricsAdapter.mjs`；`claudeCode/utils/claudeMetricsMerge.mjs`；各家状态栏都走公共壳的 `StatusBarMetrics` | WB 上下文环无数据（主进程未转发窗口大小）；AGY 页脚 `durationMs` 缺口；`buildCodexActiveModelSet` 只扫前 3 个 alternativeModels 与兜底模型 |
+| 消息列表与工具卡 | `components/messages/` 公共 18 文件 + `ToolIcon/ToolStatusBadge/DiffModal/DiffSplitView/SelectionCopyBtn` + `tools/{toolMeta,toolIcons}.js`、`render.js` 等 | CC 私有消息/工具卡副本 + 7 个 Claude 专属文件（AskQuestionDialog / PlanReviewDialog / SpecialContentCard / ToolAgent / ToolAskQuestion / ToolPlan / ToolPowerShell）；CX `messages/**` 转发壳 + `ToolAskQuestion.vue` + `updatePlanOverview.mjs` | 壳无 `messageItemComponent` 注入点，CC 用临时 mutation；CC → ToolAgent 跨 Provider 引用仍在 T1 基线最后一条 |
+
+**新公共文件与 `PUBLIC_MANIFEST`（E.16 收口）**：契约 §2.1 的 21 个新增文件 + managers 搬家 2 个（`ManagePlugins.vue`、`ManageSkills.vue`）+ 已在清单的 `SessionInstructionDialog.vue` 全部登记；P-B0 的 `fc58b8e` 登记时共 23 个新增 / 搬家条目，D1 的 `dd3c63d` 缩小 KNOWN_DEBT 后清单仍与 `agentCommon` 目录一一对应。
+
 ### G.2 守卫测试的已知欠账基线
 
 提交 `3189909` 上，四家目录下与公共件同名的文件共 45 个，全部登记在守卫测试的基线里：
+
+2026-12-19（E.16 之后，提交 `dd3c63d`）实际为 42 个（私有副本 14、转发壳 27、适配器 1）：私有副本从 17 减为 14（`claudeCode/components/ConfirmDialog.vue`、`HistorySidebar.vue`、`ProjectTabs.vue` 已删除），其余条目不变。以下保留 3189909 时的原始分类记录：
 
 - 私有副本 17 个，都在 `claudeCode/`：`components/ConfirmDialog.vue`、`HistorySidebar.vue`、`ImageAttachmentBar.vue`、`ImageLightbox.vue`、`ProjectTabs.vue`，以及 `components/messages/` 下的 12 个（见 G.1）。
 - 转发壳 27 个，只把公共件转出去、不含实现：`codeX/` 下 25 个（`components/HistorySidebar.vue`、`ProjectTabs.vue`、`components/messages/` 下 18 个、`utils/` 下 5 个），`claudeCode/composables/useImageAttachments.js`、`useScrollBottom.js`。Codex 的 `MessageList.vue`、`MessageItem.vue`、`ToolMessageCard.vue` 三个各包一层公共组件，其中 `ToolMessageCard.vue` 注入的是 Claude Code 的 `ToolAgent.vue`。
@@ -1571,6 +1637,8 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
 - **工具栏右侧**：Claude Code 是运行模式下拉，中文界面里也显示英文 `Edit automatically`（`claudeCode/components/InputToolbar.vue` 第 88–90 行）；Codex 是 网络 / 工作区可写 / 缓存搜索；Antigravity 是 模型 / 运行模式 / 思考强度（截图中是 `gemini-3.1-pro-preview`、`默认`、`high`）；WorkBuddy 是 模型 / 只读 / “当前渠道的推理强度由模型服务端决定”（`side-by-side/09-composer-configured.png`）。
 - **新增渠道的模型区**：Claude Code 是「分档模型」四个输入（Haiku / Sonnet / Opus / 推理模型）加「主模型层级」（`claudeCode/components/ProviderForm.vue`）；Codex 是主模型加「备选模型 1–3」（`codeX/components/ProviderForm.vue`）；Antigravity / WorkBuddy 是「默认模型」加「其他模型」chips，右上角有「获取模型列表 / 测试连接」（`agentCommon/components/ProviderChannelForm.vue`）（`side-by-side/07-settings-add-dialog.png`）。
 
+> 以上是 2026-12-19 开工前的现状；实施后的最终状态、差异与证据见 M.7 与 E.16。
+
 ### M.2 模型录入与选择统一
 
 - 四家统一为「默认模型 + 其他模型（chips，可删）」。Codex 的「备选模型 1–3」并入「其他模型」，内置的三条兜底（`CODEX_MODEL_SLOT_FALLBACKS`：`gpt-5.6-terra`、`gpt-5.6-sol`、`gpt-5.6-luna`，`packages/agent/shared/providerModelGuard.mjs` 第 30 行）不再显示。Claude Code 的主选择同此，它的 SDK 档位映射折叠为「分档映射（高级）」。
@@ -1594,71 +1662,74 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
 - 右侧固定：模型按钮（显示当前模型名，点开统一的「模型与思考强度」弹窗）+ 运行模式（有该能力的家）+ …；Codex 的网络 / 工作区可写 / 缓存搜索、Claude Code 的权限策略等收进统一的「会话选项」弹层。
 - 不再用原生下拉做模型 / 档位选择。
 - `/model`：四家都作为本地命令打开同一个弹窗。Claude Code、Codex 现状已是本地 `/model`（`claudeCode/index.vue` 第 3521 行、`codeX/index.vue` 第 925 行）。Antigravity CLI 报告的 12 个命令（`goal`、`compact`、`schedule`、`browser`、`plan`、`grill-me`、`learn`、`agy-customizations`、`antigravity-guide`、`run-workflow`、`swarm`、`usage`；`test-results/provider-seed/acceptance-report.md`，不入库）里没有 `model`；CLI 的二进制里其实有 `/model`（1.5.31 与 1.6.1 都有，见 `test-results/agy-models/report.md`、`test-results/agy-helium/report.md`），ACP 不报告它，所以由应用新增本地 `/model` 无冲突，切换走现有的 `session/set_config_option`（`antigravity/panelProfile.mjs` 的 `getModelRuntime` / `onModelChange` 已走这条路）。WorkBuddy（CodeBuddy CLI 2.185.0）报告的 79 个命令（`test-results/phase3/wb-rec/turn-1-stream.jsonl` 启动消息里的 `slash_commands`）里有 `model`、`model:lite`、`model:reasoning`：这三个是 CLI 内置交互终端的 slash 命令，在 `codebuddy -p`（非交互）下 `model` 不会被当命令执行，而是被当普通提示词发给模型（实测请求里是 `<user_query>/model deepseek-flash</user_query>`，模型不切换；`model:lite`、`model:reasoning` 同样透传）。决定：应用拦下 `/model` 打开统一模型弹窗，不发往 CLI；`model:lite`、`model:reasoning` 从菜单隐藏或在本地提示“暂不支持”，不得透传给模型（`test-results/model-research/report.md` 第 2 节，不入库）。专用模型按钮是主入口，`/model` 是同一弹窗的别名。
+- **已落地细则（2026-12-19，E.16）：** 公共 `/model` 由 `useComposerCommands` 为四家自动注入且绝不发给 CLI；`/` 按钮在输入框可用时始终渲染（未配置/账号未登录时禁用），`/` 弹窗只列命令，旧的内嵌模型组与 `#model-group` 槽已删除；插件 / 技能 / 会话指令入口收进加号菜单（`ComposerPlusMenu`，`profile.entries` 声明，Antigravity / WorkBuddy 不声明时不渲染 `+` 按钮）；`profile.sessionControls` 声明的控件在工具栏右侧的「会话选项」弹层里渲染（Claude Code 只读权限策略、Codex 网络访问/工作区可写/网页搜索、Antigravity/WorkBuddy 不声明）；思考强度与 Thinking 开关进入统一的「模型与思考强度」弹窗（`ModelPalette`，仅 `capabilities.thinking` 的 Claude Code 渲染思考行）；四家模型 pill 统一短名（`StatusBarMetrics.modelDisplay='short'`，兼容旧 `*-short` 映射）。
 
 ### M.4 逐项对称表
 
 | 项目 | 现状 | 决定 |
 | --- | --- | --- |
-| 顶部目录条 | 只有 Claude Code、Codex 有独立的一行（`ClaudeToolbar.vue`、`CodexToolbar.vue`，显示路径或“点击选择工作目录”）；Antigravity / WorkBuddy 只在项目页签的标题上显示目录名（`ProjectTabs.vue`） | 统一：四家都用公共顶栏（`PanelTopBar`）——未选时“点击选择工作目录”，已选显示路径；去掉页签栏里的目录下拉 |
+| 顶部目录条 | 只有 Claude Code、Codex 有独立的一行（`ClaudeToolbar.vue`、`CodexToolbar.vue`，显示路径或“点击选择工作目录”）；Antigravity / WorkBuddy 只在项目页签的标题上显示目录名（`ProjectTabs.vue`） | 统一：四家都用公共顶栏（`PanelTopBar`）——未选时“点击选择工作目录”，已选显示路径；去掉页签栏里的目录下拉。**跨 Agent 切换按钮已取消并删除**：原私有 toolbar 里的 `switch-agent` 按钮从未实际显示（`v-if="!embedded"`），按 2026-12-19 用户更正不设 `PanelTopBar` action，原 `ClaudeToolbar` / `CodexToolbar` 与 `switchToCodex` / `switchToClaude` 已删除（契约 §7 第 1 条） |
 | 侧栏 | Codex 多「项目设置」（额外目录）；「会话扫描」四家都有（Codex 经 `codeX/components/HistorySidebar.vue` 转发到公共 `HistorySidebar.vue`，2026-12-19 核实；标题文案键不同） | 统一骨架：新对话、搜索、项目设置（仅声明者显示）、会话列表；会话扫描同位置同开关 |
 | 未配置状态 | 只有 Antigravity / WorkBuddy 有提示行“尚未配置可用的 API Key 渠道，模型与推理强度暂不可选。”+「去配置」 | 统一公共空状态，四家都显示，点击跳到对应设置标签 |
-| `/` 按钮 | Claude Code / Codex 一直显示；Antigravity / WorkBuddy 等会话报上命令才出现 | 统一：输入框可用时四家都显示；菜单 = 公共本地命令（`/model`）+ 各家本地命令 + CLI 报告的命令；未配置时统一禁用 |
+| `/` 按钮 | Claude Code / Codex 一直显示；Antigravity / WorkBuddy 等会话报上命令才出现 | 统一：输入框可用时四家都显示；**菜单只列命令** = 公共本地命令（`/model`）+ 各家本地命令 + CLI 报告的命令；内嵌模型组收敛删除；未配置 / 账号未登录时统一禁用；插件 / 技能 / 会话指令入口进加号菜单（仅声明的家） |
 | 输入框占位文案 | 两种写法：`给 Claude 发消息… (Enter 发送，Shift+Enter 换行)` / `给 Codex 发消息… (…)`（`agent.sendMsgClaude`、`agent.sendMsgCodex`），与 `发送给 Antigravity…` / `发送给 WorkBuddy…`（`agent.antigravitySendPlaceholder`、`agent.sendMsgCodebuddy`） | 统一同一个 i18n 模板（带 Enter 提示） |
 | 英文文案 | Claude Code 的运行模式在中文界面显示 `Edit automatically`（`claudeCode/components/InputToolbar.vue` 第 88–90 行）；Antigravity 的档位显示 `high`（并排图 09） | 全部走 i18n；档位中文名四家共用（低 / 中 / 高 / 超高 / 最大），发给 CLI 的值仍是英文 |
 | 选项区 | Claude Code 有 WebFetch 预检、自动压缩窗口；Codex 有默认文件权限、默认网络、默认搜索、上下文窗口；Antigravity / WorkBuddy 没有 | 各家专属行保留，装进同一公共容器、同一行样式；无选项的家不显示区块 |
-| 环境区 | Claude Code 无路径行（已安装后有可展开可执行文件路径的按钮，是否保留见 `matrix.md` §10）；Antigravity 有安装命令提示与指南链接；WorkBuddy 有 CLI 官方名称说明（note）加路径行 | 公共环境区：版本徽章、路径行（可选）、安装 / 更新、说明文字（note 槽：Antigravity 的安装命令提示与指南链接、WorkBuddy 的 CLI 名称说明）、安装进度与取消（仅 Antigravity 声明），位置文案统一 |
-| 恢复本地配置（修复…配置） | 不在环境区：在 API 渠道区块标题右侧（Claude Code `claudeCode/components/APISetting.vue` 第 132–133 行“修复 ClaudeCode 配置”，Codex `codeX/components/APISetting.vue` 第 160–162 行“修复 Codex CLI 配置”）；Antigravity / WorkBuddy 没有 | 渠道区标题右侧的插槽（`#title-actions`），仅 Claude Code / Codex 声明；位置与文案统一 |
+| 环境区 | Claude Code 无路径行（已安装后有可展开可执行文件路径的按钮，是否保留见 `matrix.md` §10）；Antigravity 有安装命令提示与指南链接；WorkBuddy 有 CLI 官方名称说明（note）加路径行 | 公共环境区：**四家都显示 Node / npm / CLI 三项**（Claude Code 补 npm 检测，路径行四家都声明 `showPathRow:true`），手动 ↻ 四家都强制刷新；安装 / 更新；说明文字（note 槽：Antigravity 的安装命令提示与指南链接、WorkBuddy 的 CLI 名称说明）；安装进度与取消（仅 Antigravity 声明），位置文案统一（契约 §7 第 3 条已定） |
+| 恢复本地配置（修复…配置） | 不在环境区：在 API 渠道区块标题右侧（Claude Code `claudeCode/components/APISetting.vue` 第 132–133 行“修复 ClaudeCode 配置”，Codex `codeX/components/APISetting.vue` 第 160–162 行“修复 Codex CLI 配置”）；Antigravity / WorkBuddy 没有 | **位置确认留在渠道区标题右侧 `#title-actions` 插槽，不搬环境区**（契约 §7 第 2 条）；仅 Claude Code / Codex 声明；位置与文案统一 |
 | 弹窗用词 | “配置”（Claude Code：新增配置 / 编辑配置）对“供应商”（Codex、Antigravity、WorkBuddy：新增供应商 / 编辑供应商）；“删除配置”对“删除渠道” | 统一叫“渠道”：新增渠道 / 编辑渠道 / 确定删除渠道（Claude Code / Codex 在切换时改） |
-| 头像首字母圈 | Codex / Antigravity / WorkBuddy 有，Claude Code 没有 | 公共对话框骨架统一带 |
-| API Key 行 | Claude Code、Codex 有「申请 API Key →」（Codex 是短文案「申请 API Key」），Antigravity / WorkBuddy 没有 | 统一提示格式，四家都带申请链接；「官网链接」字段仅 Claude Code 保留为专属行 |
-| 获取模型列表 / 测试连接 | 只有 Antigravity / WorkBuddy 有 | 升为公共能力，四家都加（Claude Code 走 SDK 模型列表或 `/v1/models`，Codex 走 `/v1/models`，Antigravity / WorkBuddy 现状）；位置统一在模型区右上 |
-| 使用方式（账号登录 / API Key 渠道） | 只有 Antigravity / WorkBuddy 有 | 公共可选区块：支持的家显示两个选项（目前 Antigravity / WorkBuddy）；Claude Code / Codex 目前只有 API Key 方式；将来产品化再接 |
-| 各家专属字段 | 各不相同（并排图 07） | 保留，统一顺序：名称 / 备注 → API Key → 地址（+ API 格式）→ 模型 → 专属选项（Antigravity：默认运行模式 / 不走系统代理 / Gemini 端点；WorkBuddy：默认权限档 / 推理强度；Codex：Reasoning Effort、API 格式等）→ 权限 |
-| 渠道行操作 | 行内图标与副文案不齐（四家都有验证图标；Claude Code / Codex 另有“从本地配置覆盖”） | 统一图标集合：设为当前、编辑、复制、验证、删除；“从本地配置覆盖”只给 Claude Code / Codex，位置固定；副文案统一“地址 · 默认模型”；验证统一走公共 `api.probe`（主进程取已存 Key，不回传 Key） |
+| 头像首字母圈 | Codex / Antigravity / WorkBuddy 有，Claude Code 没有 | 公共对话框骨架统一带；头像字母回退统一为“名称首字母 → 地址首字母（去协议）→ profile `avatarLetter` → `?`”，**不再用列表序号数字** |
+| API Key 行 | Claude Code、Codex 有「申请 API Key →」（Codex 是短文案「申请 API Key」），Antigravity / WorkBuddy 没有 | 统一提示格式（`settings.apiKeyHintUnified`）四家都带申请链接（`keyApplyUrl` 默认 `https://www.mindcraft.com.cn/#/apiKeys`）；「官网链接 / 默认语言」字段仅 Claude Code 保留为专属行 |
+| 获取模型列表 / 测试连接 | 只有 Antigravity / WorkBuddy 有 | 升为公共能力，四家都加（共用各家 `PROBE_CHANNEL`；Claude 走 Anthropic `GET /v1/models`，Codex 走 `/v1/models`，Antigravity / WorkBuddy 现状）；位置统一在模型区右上 |
+| 使用方式（账号登录 / API Key 渠道） | 只有 Antigravity / WorkBuddy 有 | 公共可选区块：支持的家显示两个选项（目前 Antigravity / WorkBuddy）；Claude Code / Codex 目前只有 API Key 方式；**默认使用方式由 profile 声明：Antigravity `apiKey`、WorkBuddy `account`**；无存储选择时按声明默认，只有用户显式切换才落盘（契约 §7 第 4 条） |
+| 各家专属字段 | 各不相同（并排图 07） | 保留，统一顺序：弹窗头（字母头像 + 新增渠道/编辑渠道 + 关闭）→ 名称 | 备注 → API Key → 地址（+ API 格式）→ 模型区（默认模型 + 其他模型 chips + 获取/测试）→ 专属选项（Antigravity：推理强度 / 默认运行模式 / noProxy / Gemini 端点；WorkBuddy：推理强度 / 默认权限档；Codex：Reasoning Effort / auth.json / config.toml；Claude Code：官网链接 / 默认语言 / 推理强度 / 配置 JSON + 4 开关）→ 权限 → 取消/保存（保存按钮 `:disabled="saving"`） |
+| 渠道行操作 | 行内图标与副文案不齐（四家都有验证图标；Claude Code / Codex 另有“从本地配置覆盖”） | 统一图标集合与顺序：使用中/启用 → 编辑 → 复制 →（Claude Code / Codex 的「从本地配置覆盖」）→ 验证 → 删除；副文案统一“地址 · 默认模型”；验证统一走公共 `api.probe`（主进程取已存 Key，不回传 Key）；删除当前渠道策略由 `listPolicy` 声明：Claude Code / Codex 激活相邻，Antigravity / WorkBuddy 不留 active 并提示 |
 | Antigravity / WorkBuddy 独有的额外能力 | 获取模型列表 / 测试连接、账号登录、默认权限档、API 格式、默认运行模式、CLI 命令集 | 通用的（列表 / 测试、账号登录区块）升公共；专属语义留各家专属行；CLI 命令集直接进 `/` 菜单，不追求一致，公共只锁 `/model` |
-| Claude Code / Codex 独有的额外能力 | 插件 / 技能管理器、指令开关、任务条、计划总览、额外目录、WebFetch 预检、自动压缩窗口、上下文窗口、Thinking 开关 | 不为 Antigravity / WorkBuddy 补造功能；做成公共件里“声明了才出现”的能力，位置统一 |
+| Claude Code / Codex 独有的额外能力 | 插件 / 技能管理器、指令开关、任务条、计划总览、额外目录、WebFetch 预检、自动压缩窗口、上下文窗口、Thinking 开关 | 不为 Antigravity / WorkBuddy 补造功能；做成公共件里“声明了才出现”的能力，位置统一。**TaskBar 结案**：`agentCommon/components/TaskBar.vue` 全仓不存在；`ClaudeTaskBar` 与 `useClaudeTaskState` 留在 `claudeCode/`，经壳 `#task-surface` 槽挂载（契约 §7 第 9 条） |
 
 ### M.5 底座原则（用户补充）与能力矩阵
 
 - 通用能力放底座，按 profile 声明出现；不声明不渲染，也不灰显占位；同一种能力在任何一家的位置与样式相同。
 - 只有一家用的语义留在那家目录，底座只给钩子 / 挂载点，不写“如果是某一家”。例子：Claude 的分档映射、Codex 的档位版本门控与 API 格式取值（`responses` / `chat`）、WorkBuddy 的 API 格式取值（`openai-completions` / `openai-responses`）与权限档等。
 - 能力矩阵：底座的每个能力 × 四家（声明 / 不声明）写进文档（下表）；新增能力必须填这一行。
-- 桩 Provider 契约测试兜底：只靠声明就能跑通每个能力，证明底座不依赖具体某一家。
+- 桩 Provider 契约测试兜底：只靠声明就能跑通每个能力，证明底座不依赖具体某一家（`tests/provider-stub-contract.test.mjs`，2026-12-19 D1）。
 
-下表是附录 M 决定后的目标状态（按 2026-12-19 调研的 `matrix.md` §5 补行并校正）；“声明”指该家在 profile 里声明、界面出现这个能力，“不声明”指不渲染（不灰显）。每行“不声明时的界面表现”与“现状差距”两列见 `matrix.md` §5；标“待拍板”的格子与 `matrix.md` §10 的待确认项一致，等用户确认后再定。
+下表是 2026-12-19 最终态（已按契约 §7 与用户决定更新：顶栏跨 Agent 切换取消、CC 路径行 / npm 声明、模型 pill 短名四家、`/` 只命令 + 加号菜单、`/model` 本地命令、WB 默认 authMode=account、TaskBar 结案；无“待拍板”项）。`tests/provider-capability-matrix.test.mjs` 的 T2b 逐行对照四家 `panelProfile.mjs` 的实际声明，并由 `provider-stub-contract.test.mjs` 验证“不声明不渲染、不灰显占位”。
 
 | 底座能力 | Claude Code | Codex | Antigravity | WorkBuddy |
 | --- | --- | --- | --- | --- |
 | 输入框：附件（图片） | 声明 | 声明 | 声明 | 声明 |
 | 输入框：`@` 文件引用 | 声明 | 声明 | 声明 | 声明 |
-| 输入框：`/` 按钮与菜单 | 声明 | 声明 | 声明 | 声明 |
+| 输入框：`/` 按钮与菜单 | 声明（常驻；加载态） | 声明（常驻；加载态） | 声明（常驻） | 声明（常驻） |
 | 输入框：公共本地命令 `/model` | 声明 | 声明 | 声明 | 声明 |
-| 输入框：模型按钮与「模型与思考强度」弹窗 | 声明 | 声明 | 声明 | 声明 |
-| 输入框：运行模式 | 声明 | 不声明（没有运行模式） | 声明 | 声明 |
-| 输入框：会话选项弹层 | 声明（权限策略等） | 声明（网络访问、工作区可写、缓存搜索） | 不声明 | 不声明 |
-| 输入框：思考强度（档位） | 声明 | 声明 | 声明 | 声明 |
+| 输入框：模型按钮与「模型与思考强度」弹窗 | 声明（含思考开关） | 声明 | 声明 | 声明 |
+| 输入框：运行模式 | 声明（3 项，中文键） | 不声明（没有运行模式） | 声明（3 项） | 声明（2 项） |
+| 输入框：会话选项弹层 | 声明（权限策略只读） | 声明（网络访问、工作区可写、缓存搜索） | 不声明 | 不声明 |
+| 输入框：思考强度（档位） | 声明（static：low–max） | 声明（cli-version：minimal–xhigh + max/ultra 门控） | 声明（acp-runtime） | 声明（static 六档 + API Key 渠道说明） |
 | 输入框：Thinking 开关 | 声明 | 不声明 | 不声明 | 不声明 |
-| 输入框：插件 / 技能 / 指令入口（`/` 或加号菜单） | 声明 | 声明 | 不声明 | 不声明 |
+| 输入框：插件 / 技能 / 指令入口（加号菜单） | 声明 | 声明 | 不声明 | 不声明 |
 | 输入框：会话指令开关 | 声明 | 声明 | 不声明 | 不声明 |
 | 输入框：未配置状态（提示行 + 去配置） | 声明 | 声明 | 声明 | 声明 |
 | 输入框：发送拦截提示（queued / notSent 气泡与提示） | 声明 | 声明 | 声明 | 声明 |
 | 输入框：登录失效提示 | 不声明 | 不声明 | 声明 | 声明 |
 | 顶栏：目录条（`PanelTopBar`） | 声明 | 声明 | 声明 | 声明 |
-| 顶栏：跨 Agent 切换（`PanelTopBar` action，文案 i18n） | 声明 | 声明 | 不声明 | 不声明 |
+| 顶栏：跨 Agent 切换（已取消） | 已取消（不声明） | 已取消（不声明） | 已取消（不声明） | 已取消（不声明） |
 | 侧栏：新对话 / 搜索 / 分组 / 折叠 | 声明 | 声明 | 声明 | 声明 |
 | 侧栏：会话扫描 | 声明 | 声明 | 声明 | 声明 |
 | 侧栏：项目设置（额外目录） | 不声明 | 声明 | 不声明 | 不声明 |
 | 任务条（Task Surface） | 声明 | 不声明 | 不声明 | 不声明 |
 | 计划总览（planOverview） | 不声明 | 声明 | 不声明 | 不声明 |
 | 安全模式 / 延迟历史 | 不声明 | 声明 | 不声明 | 不声明 |
-| 状态栏：模型 pill 短名 | 声明（`claude-short`） | 不声明（显示全名） | 不声明（显示全名） | 不声明（显示全名） |
+| 状态栏：模型 pill 短名 | 声明（`short` 公共短名） | 声明（`short` 公共短名） | 声明（`short` 公共短名） | 声明（`short` 公共短名） |
 | 状态栏：后台任务计数 | 声明 | 不声明 | 不声明 | 不声明 |
 | 状态栏：手动压缩（compact） | 声明 | 不声明 | 不声明 | 不声明 |
-| 状态栏：上下文环 | 声明 | 声明 | 声明 | 声明（数据缺） |
-| 状态栏：用时 | 声明 | 声明 | 待拍板（现无） | 待拍板（现无） |
+| 状态栏：上下文环 | 声明 | 声明 | 声明 | 声明（数据缺：CLI 未带窗口大小，无数据不显示） |
+| 状态栏：用时 | 声明（无数据不显示） | 声明（无数据不显示） | 声明（主进程补 durationMs） | 声明（主进程补 durationMs） |
 | 设置：公共设置页骨架 | 声明 | 声明 | 声明 | 声明 |
 | 设置：公共环境区 | 声明 | 声明 | 声明 | 声明 |
-| 设置：环境区路径行 | 不声明（待拍板） | 声明 | 声明 | 声明 |
+| 设置：环境区路径行 | 声明 | 声明 | 声明 | 声明 |
+| 设置：环境区 npm 检测 | 声明 | 声明 | 声明 | 声明 |
+| 设置：环境区强制刷新（手动 ↻） | 声明（`forceRefreshOnManual:true`） | 声明（`forceRefreshOnManual:true`） | 声明（`forceRefreshOnManual:true`） | 声明（`forceRefreshOnManual:true`） |
 | 设置：环境区 note（说明文字：Antigravity 的含安装命令提示与指南链接，WorkBuddy 的是 CLI 名称说明） | 不声明 | 不声明 | 声明 | 声明 |
 | 设置：环境区安装进度与取消 | 不声明 | 不声明 | 声明 | 不声明 |
 | 设置：恢复本地配置（修复…配置，渠道区标题右侧 `#title-actions` 插槽） | 声明 | 声明 | 不声明 | 不声明 |
@@ -1670,9 +1741,9 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
 | 设置：渠道行的「从本地配置覆盖」 | 声明 | 声明 | 不声明 | 不声明 |
 | 设置：渠道行的验证 Key（统一走公共 `api.probe`，主进程取已存 Key、不回传） | 声明 | 声明 | 声明 | 声明 |
 | 设置：渠道表单的 API 格式 | 不声明 | 声明（`responses` / `chat`） | 不声明 | 声明（`openai-completions` / `openai-responses`） |
-| 设置：渠道表单模型区（默认模型 + 其他模型） | 声明（+ 分档映射（高级）） | 声明 | 声明 | 声明 |
+| 设置：渠道表单模型区（默认模型 + 其他模型） | 声明（+ 分档映射（高级），haiku/sonnet/opus/fable） | 声明 | 声明 | 声明 |
 | 设置：渠道表单推理强度 | 声明 | 声明 | 声明 | 声明（note） |
-| 设置：渠道表单默认运行模式 / 默认权限档 | 不声明（待拍板） | 不声明（待拍板） | 声明（默认运行模式） | 声明（默认权限档） |
+| 设置：渠道表单默认运行模式 / 默认权限档 | 不声明 | 不声明 | 声明（默认运行模式） | 声明（默认权限档） |
 | 设置：渠道表单 noProxy（不走系统代理） | 不声明 | 不声明 | 声明 | 不声明 |
 | 设置：渠道表单端点模型只读 | 不声明 | 不声明 | 声明 | 不声明 |
 | 设置：渠道表单官网链接 / 默认语言 | 声明 | 不声明 | 不声明 | 不声明 |
@@ -1681,7 +1752,7 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
 | 设置：渠道删除后的 active 策略（`listPolicy.onDeleteActive`） | 声明（`activate-adjacent`） | 声明（`activate-adjacent`） | 声明（`none`） | 声明（`none`） |
 | 共享：快捷键 / 系统设置 / 导入导出 / 应用更新 / 主题 / 语言 | 声明 | 声明 | 声明 | 声明 |
 
-> `matrix.md` §10 尚未确认的项没有写进上面的格子：Claude Code 的环境区路径行（行内按调研稿的“不声明”加“待拍板”）、状态栏用时（Antigravity / WorkBuddy）、渠道表单的默认运行模式 / 默认权限档（Claude Code / Codex 两格的“声明?”）、状态栏手动压缩（调研稿的建议值）；`/` 弹层内嵌模型组去留、插件 / 技能入口放 `/` 还是加号菜单、Claude Code 是否补 npm 检测、头像字母回退、Claude Code 会话选项里权限策略的实现方式、模型 pill 是否统一短名、WorkBuddy 上下文环与 AGY / WB 用时是否补数据，也都在 `matrix.md` §10，待用户确认后再补进本附录。
+> 补充（契约 §7 冲突修正记录）：① 顶栏跨 Agent 切换按用户更正取消并删除（`PanelTopBar` 不设 action；原 `ClaudeToolbar` / `CodexToolbar` 与 switch 函数已删）；② 恢复本地配置留在 API 渠道区块标题右侧 `#title-actions`；③ Claude Code 环境区补 npm 检测、四家都声明路径行；④ WorkBuddy 默认 `authMode='account'`（Antigravity `'apiKey'`），无存储选择按 profile 默认、仅显式切换落盘；⑤ 模型 pill 短名四家统一；⑥ `/` 只列命令、入口进加号菜单；⑦ `/model` 四家本地命令（WorkBuddy 的 `model/model:lite/model:reasoning` 隐藏，`:lite/:reasoning` 本地提示不支持、不透传）；⑧ `fallbackModel` 不做对称；`reasoning` 槽位移除并兼容迁移为普通模型/默认模型，新增 `fable` 槽位与 `ANTHROPIC_DEFAULT_FABLE_MODEL`；⑨ `TaskBar.vue` 全仓不存在，`ClaudeTaskBar` / `useClaudeTaskState` 留 `claudeCode/` 经 `#task-surface` 挂载（结案）；⑩ 能力矩阵已随最终声明更新，原有“待拍板”项均已定稿（见 E.16 与 `test-results/ui-symmetry/contract.md` §7）。
 
 ### M.6 流程与调研结论
 
@@ -1692,3 +1763,19 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
 1. Claude Agent SDK 的 `supportedModels()`：不联网、不要 Key，在主进程用短生命周期 `query()` 加 `pathToClaudeCodeExecutable` 指向系统 CLI 即可拿到（约 0.56 秒）；返回的是 CLI 自带的静态别名目录（`default / opus / fable / sonnet / haiku`），与官方端点还是第三方兼容端点无关，并反映 `ANTHROPIC_DEFAULT_*_MODEL` 的映射。`fable` 别名与 `ANTHROPIC_DEFAULT_FABLE_MODEL` 在第三方端点可用：别名由 CLI 本地解析成具体型号 ID 再发给端点，映射后发的是用户给的模型 ID。`reasoning` 槽位不保留（去掉，旧数据兼容迁移）。`fallbackModel` 是自动回退链，不与 Codex 手动槽位对称，不做。详见 M.2。
 2. WorkBuddy 的 `/model`、`/model:lite`、`/model:reasoning` 只在 CLI 内置交互终端有效；`codebuddy -p` 下会被当普通提示词发给模型，模型不切换。决定见 M.3：`/model` 由应用拦下打开弹窗，`model:lite`、`model:reasoning` 隐藏或本地提示“暂不支持”，不得透传。
 3. 真实一轮截图里 WorkBuddy 工具栏的模型控件显示“未配置”而状态栏 / 页脚是 `deepseek-flash`：不是产品 bug。阶段 3 的录制脚本直接调 `codebuddyActivateProvider` 写库，没有派发 `mindcraft-provider-activated` 事件，渲染端的 `providerDefaults` 停在首次挂载时的空快照；真实 UI 路径（设置页保存 / 激活 → `provider-activated` → `mindcraft-provider-activated`）正常，主进程发送时自己从 DB 读渠道。只记附录 B 一条测试工具跟进（录制脚本补派发事件或改走设置页），不列产品问题。
+
+## 附录 M 补充：M.7 实施结果与契约 §7 冲突修正（2026-12-19，E.16）
+
+四家 UI 对称统一按契约 `test-results/ui-symmetry/contract.md`（不入库）执行完毕。M.5 已按最终声明更新；此处只记与开工前附录 M / `matrix.md` §10 的冲突修正与最终决定（均已在 M.3–M.5 与 `ui-contract.md` 落地）：
+
+1. **顶栏跨 Agent 切换取消并删除**：原 `ClaudeToolbar.vue` / `CodexToolbar.vue` 的 switch-agent 按钮带 `v-if="!embedded"`，在 codeHub 内从未显示；`PanelTopBar` 不设 action / 槽，原 toolbar 与 `switchToCodex` / `switchToClaude` 已删除（契约 §7 第 1 条）。
+2. **恢复本地配置位置**：留在 API 渠道区块标题右侧 `#title-actions`，不搬环境区（契约 §7 第 2 条）。
+3. **Claude Code 环境区**：补 npm 检测（主进程 `CHECK_ENVIRONMENT` 已返回 npm）；路径行四家都声明 `showPathRow:true`；预加载 `claudeCheckEnvironment` 透传 `forceRefresh`（契约 §7 第 3 条）。
+4. **WorkBuddy 默认 authMode**：profile 与主进程一致默认 `account`（Antigravity `apiKey`）；无存储选择时用声明默认，只有用户显式切换才落盘（覆盖 2026-12-18“统一默认 apiKey”的旧描述；契约 §7 第 4 条）。
+5. **模型 pill 短名**：四家统一 `modelDisplay:'short'`（兼容旧 `*-short` 映射）；`'claude-short'` 映射为 `'short'`（契约 §7 第 5 条）。
+6. **`/` 菜单与加号菜单**：`/` 按钮输入可用时四家常驻，弹窗只列命令（删除内嵌模型组与 `#model-group` 槽）；插件 / 技能 / 会话指令入口进加号菜单（仅声明者渲染）；`/model` 四家本地命令（契约 §7 第 6 条）。
+7. **`/model` WorkBuddy**：CLI 报告的 `model/model:lite/model:reasoning` 全部从菜单隐藏；`/model`（含参数）本地打开弹窗；`:lite/:reasoning` 本地提示 `agent.commandUnsupported`，绝不透传（契约 §7 第 7 条）。
+8. **`fallbackModel` 与 `reasoning`→`fable`**：`fallbackModel` 不做对称；Claude 的 `reasoning` 槽位与 `ANTHROPIC_REASONING_MODEL` 移除并兼容迁移为普通模型/默认模型，新增 `fable` 槽位与 `ANTHROPIC_DEFAULT_FABLE_MODEL`（契约 §7 第 8 条）。
+9. **TaskBar 结案**：`agentCommon/components/TaskBar.vue` 全仓不存在；`ClaudeTaskBar` / `useClaudeTaskState` 留 `claudeCode/`，经壳 `#task-surface` 挂载（契约 §7 第 9 条）。
+10. **能力矩阵 CAP 行更新**：topBar 跨 Agent 切换改为“已取消”、CC 路径行 / npm 改为声明、模型 pill 短名四家声明、`/` 只命令 + 加号菜单、WB 默认 `account`、用时 AGY/WB 声明（主进程补 `durationMs`）、环境区 npm/强制刷新行新增；原“待拍板”项已清零（契约 §7 第 11–12 条）。
+11. **任务条 / TopDock**：`TopDock.vue` 不改；CC 任务条经壳声明式挂载，其余三家无任务页签（契约 §7 第 10 条）。

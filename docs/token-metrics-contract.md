@@ -116,6 +116,7 @@ Rules:
 - `usage_update` 与 `result` 是不同来源，必须按当前实现的样本边界去重和收尾；不能把每次更新都累加为新的 turn。
 - WorkBuddy 的进程退出码不能表达 metrics final；final 以真实 `result` 事件为准，但它的值是本轮最后一条 `usage_update` 的 `total.usage`，不是 `result.usage`（后者是会话累计量，提交 `3c8a065`）。
 - 首页/历史聚合与当前 turn 表示分开，具体实现对齐 `tests/codebuddy-*` 和 Home fixtures。
+- 2026-12-19（E.16，提交 `e28b544`）：有 `duration_ms` 时 WorkBuddy 的 `final` 样本与 `AGENT_METRICS` 补 `durationMs`（终值样本 15 处、页脚派生 golden 同步重录，原为 0，是有意变化）；上下文窗口字段（`modelUsage[model].contextWindow`）尚未由主进程转发，状态栏上下文环仍不显示（无数据不显示，见 migration-plan 附录 B）。
 
 ### Antigravity
 
@@ -260,6 +261,7 @@ Current status:
 
 - Main-process semantics are mostly converged: `normalizer -> TurnStore -> snapshot`.
 - Renderer semantics are not fully converged yet, especially on first hydrate and live routing.
+- 2026-12-19（E.16）：Claude Code 与 Codex 面板已切到公共壳 `CliAgentPanelShell`，状态栏 golden 通过（只更新 `panel` 元数据为 `CliAgentPanelShell.vue`，steps 未变）；语义差异仍以 E.15 / E.16 记录的既定口径为准。
 
 Known gap:
 
