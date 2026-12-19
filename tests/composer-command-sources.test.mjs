@@ -398,8 +398,8 @@ test('useSessionInstruction: refresh/load read through the injected bridge; disa
   const si = useSessionInstruction({
     getActiveTab: () => tab,
     invoke: async (name, payload) => {
-      if (name === 'bridgeGet') { getCalls.push(payload); return current }
-      if (name === 'bridgeSet') { setCalls.push(payload); return { ok: true } }
+      if (name === 'getSessionInstruction') { getCalls.push(payload); return current }
+      if (name === 'setSessionInstruction') { setCalls.push(payload); return { ok: true } }
       throw new Error(`unexpected ${name}`)
     },
     ipc: { getSessionInstruction: 'bridgeGet', setSessionInstruction: 'bridgeSet' },

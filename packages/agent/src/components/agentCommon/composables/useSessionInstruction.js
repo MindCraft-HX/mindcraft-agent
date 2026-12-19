@@ -8,44 +8,50 @@ function readActiveTab(getActiveTab) {
 
 /**
  * 会话指令状态（当前会话启用、读写、发送前读取）。
- * 只做状态与桥调用，不依赖任何 provider 目录；桥名由 profile.ipc 注入
- * （`getSessionInstruction` / `setSessionInstruction`，缺省回退到这两个既有 preload 桥）。
+ * 只做状态与桥调用，不依赖任何 provider 目录。
  *
  * deps:
- *   getActiveTab  返回当前会话（函数或 ref）；chatKey 取 `tab.sessionId`
- *   invoke        (bridgeName, payload) => Promise，壳经 profile.ipc 解析后的调用器
- *   ipc           profile.ipc（读 getSessionInstruction / setSessionInstruction 桥名）
- *   getInstruction / setInstruction  可直接注入的读写函数（优先于 invoke/ipc；便于测试）
+ *   getActiveTab / getTab / getActiveChat  返回当前会话（函数或 ref）；chatKey 取 `tab.sessionId`
+ *   invoke        壳的统一调用器：invoke(逻辑键, ...args) → 经 profile.ipc[逻辑键] 解析 preload 桥
+ *   ipc / profile profile.ipc：声明了 `getSessionInstruction` / `setSessionInstruction` 时走 invoke
+ *   getInstruction / setInstruction  可直接注入的读写函数（优先于 invoke；便于测试）
+ *   未声明桥或未提供 invoke 时回退到既有公共 preload 桥 `window.electronAPI.getSessionInstruction`
+ *   / `setSessionInstruction`。
  */
 export function useSessionInstruction({
   getActiveTab,
+  getTab,
+  getActiveChat,
   invoke,
-  ipc = {},
+  ipc,
+  profile,
   getInstruction,
   setInstruction,
 } = {}) {
   const activeSessionInstructionEnabled = ref(false)
+  const tabGetter = getActiveTab || getTab || getActiveChat
+  const bridges = (ipc && Object.keys(ipc).length) ? ipc : (profile?.ipc || {})
 
   const api = () => (typeof window !== 'undefined' ? window.electronAPI : undefined)
 
   async function readInstruction(chatKey) {
     if (typeof getInstruction === 'function') return getInstruction(chatKey)
-    if (typeof invoke === 'function' && ipc && ipc.getSessionInstruction) {
-      return invoke(ipc.getSessionInstruction, chatKey)
+    if (typeof invoke === 'function' && bridges.getSessionInstruction) {
+      return invoke('getSessionInstruction', chatKey)
     }
     return api()?.getSessionInstruction?.(chatKey)
   }
 
   async function writeInstruction(payload) {
     if (typeof setInstruction === 'function') return setInstruction(payload)
-    if (typeof invoke === 'function' && ipc && ipc.setSessionInstruction) {
-      return invoke(ipc.setSessionInstruction, payload)
+    if (typeof invoke === 'function' && bridges.setSessionInstruction) {
+      return invoke('setSessionInstruction', payload)
     }
     return api()?.setSessionInstruction?.(payload)
   }
 
   async function refreshActiveSessionInstructionState() {
-    const chatKey = readActiveTab(getActiveTab)?.sessionId
+    const chatKey = readActiveTab(tabGetter)?.sessionId
     if (!chatKey) {
       activeSessionInstructionEnabled.value = false
       return false
@@ -60,7 +66,7 @@ export function useSessionInstruction({
   }
 
   async function setActiveSessionInstructionEnabled(enabled) {
-    const chatKey = readActiveTab(getActiveTab)?.sessionId
+    const chatKey = readActiveTab(tabGetter)?.sessionId
     if (!chatKey) return false
     activeSessionInstructionEnabled.value = Boolean(enabled)
     try {
