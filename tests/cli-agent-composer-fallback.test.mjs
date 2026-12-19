@@ -123,7 +123,8 @@ test('Antigravity defaults to Gemini 4 Carbon with Gemini 4 Neon / Hydrogen and 
   assert.deepEqual(options.map(option => option.name), ['Gemini 4 Carbon', 'Gemini 4 Neon', 'Gemini 4 Hydrogen', 'Gemini 3.8 Flash', 'Gemini 3.1 Pro'])
   assert.deepEqual(options.map(option => option.labelKey), [undefined, undefined, undefined, undefined, undefined], 'the display names are literal, not i18n keys')
 
-  const defaults = antigravityPanelProfile.channel.defaults
+  const defaults = antigravityPanelProfile.channelDefaults
+  assert.equal(defaults.defaultAuthMode, 'apiKey')
   assert.equal(defaults.model, 'gemini-4-carbon', 'the default model is Gemini 4 Carbon')
   assert.deepEqual(defaults.models, ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'])
   assert.equal(defaults.models.includes(defaults.model), false, 'the default model is not listed a second time')

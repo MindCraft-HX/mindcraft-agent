@@ -393,7 +393,7 @@ test('a new Antigravity channel opens with Gemini 4 Carbon as the model and Neon
   assert.match(manager, /const defaults = props\.channelDefaults && typeof props\.channelDefaults === 'object' \? props\.channelDefaults : \{\}/)
   assert.match(manager, /model: String\(defaults\.model \|\| ''\),\s*models: Array\.isArray\(defaults\.models\) \? \[\.\.\.defaults\.models\] : \[\],/)
 
-  const antigravity = loadNewChannelDraft(manager, { kind: 'antigravity', channelDefaults: antigravityPanelProfile.channel.defaults })
+  const antigravity = loadNewChannelDraft(manager, { kind: 'antigravity', channelDefaults: antigravityPanelProfile.channelDefaults })
   assert.equal(antigravity.isNew.value, true)
   assert.equal(antigravity.formVisible.value, true)
   assert.equal(antigravity.draftHadApiKey.value, false)
@@ -413,7 +413,7 @@ test('a new Antigravity channel opens with Gemini 4 Carbon as the model and Neon
   assert.equal(draft.runMode, 'default')
   assert.equal(draft.noProxy, true)
   // 给的初始值不被改写：两处用的是同一份清单的内容，不是同一个数组
-  assert.notEqual(draft.models, antigravityPanelProfile.channel.defaults.models)
+  assert.notEqual(draft.models, antigravityPanelProfile.channelDefaults.models)
 
   // WorkBuddy：不给初始值，新渠道是空白的（与原来一样）
   const workBuddy = loadNewChannelDraft(manager, { kind: 'codebuddy' })
@@ -421,7 +421,7 @@ test('a new Antigravity channel opens with Gemini 4 Carbon as the model and Neon
   assert.deepEqual(workBuddy.draft.value.models, [])
   assert.equal(workBuddy.draft.value.permissionMode, 'readonly')
   assert.doesNotMatch(fs.readFileSync(FILES[1], 'utf8'), /channel-defaults|channelDefaults/)
-  assert.match(fs.readFileSync(FILES[2], 'utf8'), /:channel-defaults="antigravityPanelProfile\.channel\.defaults"/)
+  assert.match(fs.readFileSync(FILES[2], 'utf8'), /:channel-defaults="antigravityPanelProfile\.channelDefaults"/)
 })
 
 test('the channel form shows an explanation instead of effort levels when the caller gives one; only WorkBuddy does', () => {

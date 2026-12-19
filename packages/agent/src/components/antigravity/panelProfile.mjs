@@ -9,6 +9,7 @@ import { antigravityEventsToMessages } from './utils/historyEvents.mjs'
 import { applyAcpRuntimeCapabilities, getAcpRuntimeSelectors } from './utils/acpRuntime.mjs'
 import { resolveAntigravitySendRejection } from './utils/sendRejectionModel.mjs'
 import { antigravityMetricsAdapter } from './utils/antigravityMetricsAdapter.mjs'
+import { antigravityChannelAdapter } from './utils/channelAdapter.mjs'
 import {
   applyAntigravityMetrics,
   inheritAntigravityUserTitles,
@@ -86,6 +87,18 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     selectDirectory: 'antigravitySelectDirectory',
     getApiConfig: 'antigravityGetApiConfig',
     getLoginState: 'antigravityGetLoginStatus',
+    getLoginStatus: 'antigravityGetLoginStatus',
+    startLogin: 'antigravityLoginStart',
+    cancelLogin: 'antigravityLoginCancel',
+    submitLogin: 'antigravityLoginSubmit',
+    onLoginState: 'onAntigravityLoginState',
+    openAuthWindow: 'openExternalWindow',
+    getProviders: 'antigravityGetProviders',
+    setProviders: 'antigravitySetProviders',
+    activateProvider: 'antigravityActivateProvider',
+    probeChannel: 'antigravityProbeChannel',
+    getAuthMode: 'antigravityGetAuthMode',
+    setAuthMode: 'antigravitySetAuthMode',
     scanSessions: 'antigravityScanSessions',
     getSession: 'antigravityGetSession',
     deleteSession: 'antigravityDeleteSession',
@@ -117,10 +130,10 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     { id: 'plan', labelKey: 'agent.antigravityRunModePlan' },
   ],
   defaultRunMode: 'default',
-  // Suggestions for when the session capabilities are unavailable, and the starting values of a new channel
-  // (AGY default-model verification report §4.1, test-results/agy-models/report.md). Model ids are the base names
-  // the CLI session offers. Default gemini-4-carbon; others gemini-4-neon, gemini-4-hydrogen, gemini-3.8-flash;
-  // gemini-3.1-pro is kept for compatibility only (it is what a fresh session falls back to, at level `low`).
+  // Suggestions for when the session capabilities are unavailable (AGY default-model verification report §4.1,
+  // test-results/agy-models/report.md). Model ids are the base names the CLI session offers. Default gemini-4-carbon;
+  // others gemini-4-neon, gemini-4-hydrogen, gemini-3.8-flash; gemini-3.1-pro is kept for compatibility only
+  // (it is what a fresh session falls back to, at level `low`).
   fallbackModelOptions: [
     { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
     { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
@@ -136,9 +149,18 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   ],
   // Channel form (settings): what a new channel starts with. The thought level is left empty on purpose — the main
   // process sends `high` when neither the channel nor the session stores one.
-  channel: {
-    defaults: { model: 'gemini-4-carbon', models: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'] },
+  channel: { apiFormats: [] },
+  channelDefaults: {
+    defaultAuthMode: 'apiKey',
+    model: 'gemini-4-carbon',
+    models: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
   },
+  channelAdapter: antigravityChannelAdapter,
+  listPolicy: { onDeleteActive: 'none' },
+  toolbar: { runMode: true, effort: true, sessionOptions: false },
+  commands: { local: [] },
+  slashPopup: { visible: 'always' },
+  statusBar: { modelDisplay: 'short', showDuration: true },
   effort: { source: 'acp-runtime', configOption: 'thought_level', modelsOption: 'availableModels' },
   getEffortRuntime({ tab }) {
     return runtimeSelectors(tab).effort
@@ -188,6 +210,7 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   },
   capabilities: {
     images: true,
+    topBar: true,
     approvals: true,
     plan: true,
     thought: true,
@@ -248,12 +271,48 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   },
   resolveSendRejection: resolveAntigravitySendRejection,
   settings: {
+    usageMethod: {
+      enabled: true,
+      defaultAuthMode: 'apiKey',
+    },
+    accountLogin: {
+      enabled: true,
+      ipc: {
+        getStatus: 'antigravityGetLoginStatus',
+        start: 'antigravityLoginStart',
+        cancel: 'antigravityLoginCancel',
+        submit: 'antigravityLoginSubmit',
+        openAuthWindow: 'openExternalWindow',
+        onState: 'onAntigravityLoginState',
+      },
+      i18n: {
+        titleKey: 'agent.antigravitySubscriptionLogin',
+        hintKey: 'agent.antigravitySubscriptionHint',
+        urlHintKey: 'agent.antigravityLoginUrlHint',
+        pasteLabelKey: 'agent.antigravityLoginPasteHint',
+        successKey: 'agent.antigravityLoginSuccess',
+        labels: {
+          start: 'agent.accountLogin',
+          starting: 'agent.loginStarting',
+          cancel: 'agent.cbLoginCancel',
+          submit: 'agent.submitAuthorization',
+          openSystem: 'agent.cbLoginOpenSystem',
+          copy: 'agent.cbLoginCopyUrl',
+          open: 'agent.cbLoginOpenUrl',
+          copyOk: 'agent.cbLoginUrlCopied',
+          copyFail: 'agent.cbLoginUrlCopyFailed',
+        },
+      },
+    },
     environment: {
       resultKey: 'antigravity',
       cliName: 'Antigravity CLI',
       supportsInstall: true,
       supportsUpdates: true,
       requiresNode: false,
+      showPathRow: true,
+      showNpm: true,
+      forceRefreshOnManual: true,
       ipc: {
         checkEnvironment: 'antigravityCheckEnvironment',
         getExecutablePath: 'antigravityGetExecutablePath',

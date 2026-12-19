@@ -1,80 +1,102 @@
 <template>
   <div>
     <ConfirmDialog ref="confirmDialogRef" />
-    <div v-if="embedded || showSettings" class="settings-overlay" :class="{ 'settings-overlay--embedded': embedded }">
-      <div class="settings-panel">
-        <div v-if="!embedded" class="settings-header">
-          <span>{{ $t('nav.settings') }}</span>
-          <button class="settings-close" @click="closeSettings">×</button>
-        </div>
-
-        <!-- 运行环境 -->
-        <section class="settings-section">
-          <div class="settings-section-title">{{ $t('settings.sectionEnvironment') }}</div>
-          <CliEnvironmentSetting
-            ref="environmentSettingRef"
-            :profile="environmentProfile"
-            :confirm="confirmEnvironmentAction"
-          >
-            <!-- Appends the guide link to the single dim install hint under the badges. -->
-            <template #note-append>
-              <a class="env-guide-link" @click="openCliGuide">{{ $t('agent.antigravityOpenCliGuide') }}</a>
-            </template>
-          </CliEnvironmentSetting>
-        </section>
-
-        <!-- 使用方式：账号登录或 API Key 渠道 -->
-        <section class="settings-section">
-          <div class="settings-section-title">{{ $t('agent.usageMethod') }}</div>
-          <div class="theme-options theme-options--lead">
-            <button type="button" class="theme-option" :class="{ active: authMode === 'account' }" @click="switchAuthMode('account')">{{ $t('agent.accountLogin') }}</button>
-            <button type="button" class="theme-option" :class="{ active: authMode === 'apiKey' }" @click="switchAuthMode('apiKey')">{{ $t('agent.apiKeyChannels') }}</button>
-          </div>
-
-          <template v-if="authMode === 'account'">
-            <div class="theme-row account-row" data-testid="antigravity-account-login">
-              <span class="theme-label account-title">{{ $t('agent.antigravitySubscriptionLogin') }}</span>
-              <div class="account-area">
-                <span class="env-item" :class="loginBadge.className"><span class="env-dot"></span>{{ $t(loginBadge.key) }}</span>
-                <button v-if="!loginBusy" type="button" class="account-btn" :disabled="loginStarting" @click="startLogin">{{ loginStarting ? $t('agent.loginStarting') : $t('agent.accountLogin') }}</button>
-                <button v-else type="button" class="account-btn secondary" @click="cancelLogin">{{ $t('agent.cbLoginCancel') }}</button>
-                <button type="button" class="env-refresh-btn" :disabled="loginChecking" @click="refreshLoginStatus" :title="$t('settings.redetect')">↻</button>
-              </div>
-            </div>
-            <div class="account-hint">{{ $t('agent.antigravitySubscriptionHint') }}</div>
-            <div v-if="authorizationUrl" class="agy-login-url-card">
-              <p>{{ $t('agent.antigravityLoginUrlHint') }}</p>
-              <div class="agy-login-url" :title="authorizationUrl">{{ authorizationUrl }}</div>
-              <div class="agy-login-actions">
-                <button type="button" class="env-path-btn save" @click="openAuthorizationUrl">{{ $t('agent.cbLoginOpenSystem') }}</button>
-                <button type="button" class="env-path-btn" @click="copyAuthorizationUrl">{{ $t('agent.cbLoginCopyUrl') }}</button>
-              </div>
-            </div>
-            <div v-if="loginBusy" class="agy-login-paste">
-              <label for="agy-auth-code">{{ $t('agent.antigravityLoginPasteHint') }}</label>
-              <div>
-                <input id="agy-auth-code" v-model="authorizationCode" class="env-path-input" autocomplete="off" @keyup.enter="submitAuthorizationCode" />
-                <button type="button" class="env-path-btn save" :disabled="!authorizationCode.trim() || loginSubmitting" @click="submitAuthorizationCode">{{ $t('agent.submitAuthorization') }}</button>
-              </div>
-            </div>
-            <div v-if="loginError" class="agy-runtime-error">{{ loginError }}</div>
+    <SettingsPageShell
+      v-if="embedded || showSettings"
+      :embedded="embedded"
+      @close="closeSettings"
+    >
+      <!-- 运行环境 -->
+      <section class="settings-section">
+        <div class="settings-section-title">{{ $t('settings.sectionEnvironment') }}</div>
+        <CliEnvironmentSetting
+          ref="environmentSettingRef"
+          :profile="environmentProfile"
+          :confirm="confirmEnvironmentAction"
+        >
+          <!-- Appends the guide link to the single dim install hint under the badges. -->
+          <template #note-append>
+            <a class="env-guide-link" @click="openCliGuide">{{ $t('agent.antigravityOpenCliGuide') }}</a>
           </template>
-        </section>
+        </CliEnvironmentSetting>
+      </section>
 
-        <ProviderChannelsSettings
-          v-if="authMode !== 'account'"
-          ref="channelManagerRef"
-          kind="antigravity"
-          :api="channelApi"
-          :model-options="modelOptions"
-          :session-models="sessionModels"
-          :channel-defaults="antigravityPanelProfile.channel.defaults"
-          :endpoint-models-read-only="true"
-          :effort-options="effortOptions"
-          @changed="handleProviderChanged"
-        />
-      </div>
-    </div>
+      <!-- 使用方式：账号登录或 API Key 渠道 -->
+      <UsageMethodSection
+        :enabled="usageMethodEnabled"
+        :model-value="authMode"
+        @change="switchAuthMode"
+      >
+        <template #account>
+          <AccountLoginSection
+            :title="$t(accountLoginText.titleKey)"
+            :badge-class="loginBadge.className"
+            :badge-text="$t(loginBadge.key)"
+            :hint="$t(accountLoginText.hintKey)"
+            :busy="loginBusy"
+            :starting="loginStarting"
+            :error="loginError"
+            :url="authorizationUrl"
+            :url-hint="$t(accountLoginText.urlHintKey)"
+            :show-paste="loginBusy"
+            :paste-label="$t(accountLoginText.pasteLabelKey)"
+            :paste-value="authorizationCode"
+            :labels="accountLoginLabels"
+            @start="startLogin"
+            @cancel="cancelLogin"
+            @refresh="refreshLoginStatus"
+            @submit="submitAuthorizationCode"
+            @copy="copyAuthorizationUrl"
+            @open="openAuthorizationUrl"
+            @open-system="openAuthorizationUrl"
+            @update:pasteValue="authorizationCode = $event"
+          />
+        </template>
+      </UsageMethodSection>
+
+      <ProviderChannelsSettings
+        v-if="authMode !== 'account'"
+        ref="channelManagerRef"
+        api-base-type="antigravity"
+        :api="channelApi"
+        :adapter="antigravityChannelAdapter"
+        :list-policy="antigravityPanelProfile.listPolicy"
+        :channel-defaults="antigravityPanelProfile.channelDefaults"
+        :model-options="modelOptions"
+        :session-models="sessionModels"
+        :endpoint-models-read-only="true"
+        :effort-options="effortOptions"
+        :copy="channelCopy"
+        :key-apply-url="antigravityPanelProfile.keyApplyUrl"
+        @changed="handleProviderChanged"
+      >
+        <template #fields-extra="{ draft }">
+          <ChannelFieldSelect
+            :label="$t('agent.thinkingEffort')"
+            :model-value="draft.effort"
+            :options="effortOptions"
+            :placeholder="$t('agent.followSessionDefault')"
+            @update:model-value="draft.effort = $event"
+          />
+          <ChannelFieldSelect
+            :label="$t('agent.antigravityDefaultRunMode')"
+            :model-value="draft.runMode"
+            :options="antigravityPanelProfile.runModes"
+            @update:model-value="draft.runMode = $event"
+          />
+          <div class="setting-group">
+            <label class="setting-checkbox">
+              <input
+                type="checkbox"
+                :checked="draft.noProxy !== false"
+                @change="draft.noProxy = $event.target.checked"
+              />
+              <span>{{ $t('agent.antigravityNoProxy') }}</span>
+            </label>
+          </div>
+        </template>
+      </ProviderChannelsSettings>
+    </SettingsPageShell>
   </div>
 </template>
 
@@ -83,11 +105,16 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import ConfirmDialog from '../../agentCommon/components/ConfirmDialog.vue'
+import SettingsPageShell from '../../agentCommon/components/SettingsPageShell.vue'
+import UsageMethodSection from '../../agentCommon/components/UsageMethodSection.vue'
+import AccountLoginSection from '../../agentCommon/components/AccountLoginSection.vue'
 import CliEnvironmentSetting from '../../agentCommon/components/CliEnvironmentSetting.vue'
 import ProviderChannelsSettings from '../../agentCommon/components/ProviderChannelsSettings.vue'
+import ChannelFieldSelect from '../../agentCommon/components/channelFields/ChannelFieldSelect.vue'
 import { antigravityPanelProfile } from '../panelProfile.mjs'
 import { getAcpRuntimeSelectors } from '../utils/acpRuntime.mjs'
 import { antigravityLoginBadge } from '../utils/settingsModel.mjs'
+import { antigravityChannelAdapter } from '../utils/channelAdapter.mjs'
 
 const { t } = useI18n()
 const confirmDialogRef = ref(null)
@@ -97,8 +124,39 @@ const confirmEnvironmentAction = options => confirmDialogRef.value?.open(options
 defineProps({ embedded: { type: Boolean, default: false } })
 const emit = defineEmits(['providerActivated'])
 
+const usageMethodSetting = antigravityPanelProfile.settings.usageMethod || {}
+const usageMethodEnabled = usageMethodSetting.enabled !== false
+const defaultAuthMode = usageMethodSetting.defaultAuthMode === 'account' ? 'account' : 'apiKey'
+const accountLoginSetting = antigravityPanelProfile.settings.accountLogin || {}
+const accountLoginText = {
+  titleKey: accountLoginSetting.i18n?.titleKey || 'agent.antigravitySubscriptionLogin',
+  hintKey: accountLoginSetting.i18n?.hintKey || 'agent.antigravitySubscriptionHint',
+  urlHintKey: accountLoginSetting.i18n?.urlHintKey || 'agent.antigravityLoginUrlHint',
+  pasteLabelKey: accountLoginSetting.i18n?.pasteLabelKey || 'agent.antigravityLoginPasteHint',
+  successKey: accountLoginSetting.i18n?.successKey || 'agent.antigravityLoginSuccess',
+}
+const accountLoginLabels = {
+  start: 'agent.accountLogin',
+  starting: 'agent.loginStarting',
+  cancel: 'agent.cbLoginCancel',
+  submit: 'agent.submitAuthorization',
+  openSystem: 'agent.cbLoginOpenSystem',
+  copy: 'agent.cbLoginCopyUrl',
+  open: 'agent.cbLoginOpenUrl',
+  copyOk: 'agent.cbLoginUrlCopied',
+  copyFail: 'agent.cbLoginUrlCopyFailed',
+  ...(accountLoginSetting.i18n?.labels || {}),
+}
+const channelCopy = {
+  urlLabelKey: 'agent.antigravityBaseUrl',
+  urlPlaceholder: 'https://generativelanguage.googleapis.com',
+  endpointHintKey: 'agent.geminiEndpointHint',
+  urlOptional: true,
+  defaultModelPlaceholder: 'agent.modelIdPlaceholder',
+}
+
 const showSettings = ref(false)
-const authMode = ref('apiKey')
+const authMode = ref(defaultAuthMode)
 const channelManagerRef = ref(null)
 const channelApi = {
   get: () => window.electronAPI?.antigravityGetProviders?.(),
@@ -139,7 +197,7 @@ async function loadAuthMode() {
   try {
     const result = await window.electronAPI?.antigravityGetAuthMode?.()
     authMode.value = result?.authMode === 'account' ? 'account' : 'apiKey'
-  } catch (_) { authMode.value = 'apiKey' }
+  } catch (_) { authMode.value = defaultAuthMode }
   if (authMode.value === 'apiKey') {
     await nextTick()
     await channelManagerRef.value?.loadProviders?.()
@@ -233,13 +291,13 @@ async function cancelLogin() {
   authorizationCode.value = ''
 }
 
-async function submitAuthorizationCode() {
-  const value = authorizationCode.value.trim()
-  if (!value || loginSubmitting.value) return
+async function submitAuthorizationCode(value) {
+  const code = String(value ?? authorizationCode.value).trim()
+  if (!code || loginSubmitting.value) return
   loginSubmitting.value = true
   loginError.value = ''
   try {
-    const result = await window.electronAPI?.antigravityLoginSubmit?.({ value })
+    const result = await window.electronAPI?.antigravityLoginSubmit?.({ value: code })
     if (!result?.ok) throw new Error(result?.error || result?.reason || 'submit failed')
     authorizationCode.value = ''
     loginState.value = 'completing'
@@ -257,7 +315,7 @@ function applyLoginState(data = {}) {
     authorizationUrl.value = ''
     authorizationCode.value = ''
     loginError.value = ''
-    ElMessage.success(t('agent.antigravityLoginSuccess'))
+    ElMessage.success(t(accountLoginText.successKey))
     void refreshLoginStatus()
     emit('providerActivated')
   } else if (data.state === 'failed') {
@@ -302,126 +360,31 @@ defineExpose({ openSettings, loadRuntimeCapabilities })
 @use '../../agentCommon/styles/settings-page' as sp;
 @use '../../agentCommon/styles/settings-env';
 
-/* 卡片、分区块、选项行来自公共骨架（agentCommon/styles/settings-page.scss），
-   运行环境区块来自 settings-env.scss。这里只放账号登录相关的专有部分。 */
+/* 卡片、分区块、账号登录行、渠道列表/表单都来自公共件；这里只放 AGY 专属字段与指南链接。 */
+:deep(.usage-method-section .theme-options--lead) { margin-left: 0; }
 
-/* “使用方式”的分段按钮紧跟在区块标题下面，靠左。 */
-.theme-options--lead { margin-left: 0; }
-
-/* 账号登录：一行设置（标题 + 状态徽标 + 登录 + 刷新），下面一行弱说明。 */
-.account-row { margin-top: 12px; }
-.account-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--cc-text);
-}
-.account-area {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
-  .env-refresh-btn { margin-left: 0; }
-}
-.account-btn {
-  @include sp.control-button;
-  border-color: var(--cc-primary);
-  color: var(--cc-primary);
-  &:hover:not(:disabled) {
-    border-color: var(--cc-primary);
-    background: var(--cc-primary-bg);
-    color: var(--cc-primary);
-  }
-  &.secondary {
-    border-color: var(--cc-border-strong);
-    color: var(--cc-text-secondary);
-    &:hover:not(:disabled) {
-      border-color: var(--cc-border-focus);
-      background: var(--cc-bg-hover);
-      color: var(--cc-text);
-    }
-  }
-}
-.account-hint {
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--cc-text-dim);
-}
-
-/* 登录进行中的内嵌面板：授权链接、粘贴授权码、等待 / 失败提示。 */
-.agy-login-url-card,
-.agy-login-paste,
-.cb-login-url-card {
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid var(--cc-border);
-  border-radius: 8px;
-  background: var(--cc-bg-tertiary);
+.setting-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
 }
-.agy-login-url-card p,
-.cb-login-url-hint {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--cc-text-dim);
-}
-.agy-login-url,
-.cb-login-url {
-  font-size: 12px;
-  font-family: 'Cascadia Code', Consolas, monospace;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.agy-login-url { color: var(--cc-text-secondary); }
-.cb-login-url {
-  color: var(--cc-primary);
-  cursor: pointer;
-  text-decoration: underline;
-}
-.agy-login-actions,
-.cb-login-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.agy-login-paste {
-  gap: 6px;
-  label {
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1.4;
-    color: var(--cc-text-secondary);
-  }
-  > div { display: flex; gap: 6px; }
-}
-.agy-runtime-error,
-.cb-login-hint {
-  margin-top: 8px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--cc-text-dim);
-  display: flex;
+.setting-checkbox {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  overflow-wrap: anywhere;
-}
-.agy-runtime-error,
-.cb-login-hint.cb-login-hint-err { color: var(--cc-error); }
-.cb-login-hint.cb-login-hint-warn { color: var(--cc-warning); }
-
-.cb-login-model {
-  min-width: 0;
+  gap: 8px;
+  min-height: 20px;
   font-size: 12px;
-  color: var(--cc-text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--cc-text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.setting-checkbox input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--cc-primary);
+  cursor: pointer;
 }
 
 /* Guide link appended to the install hint (slot content of CliEnvironmentSetting). */

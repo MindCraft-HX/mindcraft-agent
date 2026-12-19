@@ -22,6 +22,12 @@ import {
   buildAntigravityConfigPatch,
 } from '../packages/agent/src/components/antigravity/utils/settingsModel.mjs'
 import {
+  cleanAntigravityChannelProvider,
+  readAntigravityChannelProvider,
+  validateAntigravityChannelDraft,
+  writeAntigravityChannelProvider,
+} from '../packages/agent/src/components/antigravity/utils/channelAdapter.mjs'
+import {
   AGENT_DEFINITIONS,
   validateAllAgentDefinitions,
 } from '../packages/agent/src/registry/agentRegistry.js'
@@ -251,6 +257,131 @@ test('panel and settings SFCs compile; runtime selectors extend the shared shell
   assert.match(settings, /antigravityGetProviders/)
   assert.match(settings, /authMode === 'account'/)
   assert.doesNotMatch(settings, /antigravityProxy|账号反代|Account proxy/)
+})
+
+test('panel profile declares the shared UI contract fields (public shell, settings, channel adapter, IPC)', () => {
+  const profile = antigravityPanelProfile
+  assert.equal(profile.capabilities.topBar, true)
+  assert.equal(profile.capabilities.sessionModel, true)
+  assert.equal(profile.capabilities.compact, false)
+  assert.equal(profile.capabilities.sessionInstruction, false)
+  assert.equal(profile.capabilities.thinking, false)
+  assert.deepEqual(profile.toolbar, { runMode: true, effort: true, sessionOptions: false })
+  assert.deepEqual(profile.entries, {})
+  assert.deepEqual(profile.sessionControls.controls, [])
+  assert.deepEqual(profile.commands.local, [])
+  assert.deepEqual(profile.commands.hidden, [])
+  assert.deepEqual(profile.commands.unsupported, [])
+  assert.deepEqual(profile.slashPopup, { visible: 'always', loading: false })
+  assert.deepEqual(profile.modelPalette, { titleKey: 'agent.modelPaletteTitle', showThinking: false })
+  assert.deepEqual(profile.listPolicy, { onDeleteActive: 'none' })
+  assert.deepEqual(profile.channelDefaults, {
+    defaultAuthMode: 'apiKey',
+    model: 'gemini-4-carbon',
+    models: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+  })
+  assert.deepEqual(profile.channel.apiFormats, [])
+  assert.equal(profile.avatarLetter, undefined)
+  assert.deepEqual(profile.statusBar, { modelDisplay: 'short', showDuration: true })
+  assert.equal(profile.projectSettings, false)
+  assert.equal(profile.planOverview.enabled, false)
+  assert.equal(profile.taskSurface, null)
+  assert.equal(profile.firstUseCheck, null)
+  assert.equal(profile.settings.usageMethod.enabled, true)
+  assert.equal(profile.settings.usageMethod.defaultAuthMode, 'apiKey')
+  assert.equal(profile.settings.accountLogin.enabled, true)
+  assert.equal(profile.settings.accountLogin.ipc.getStatus, 'antigravityGetLoginStatus')
+  assert.equal(profile.settings.accountLogin.ipc.start, 'antigravityLoginStart')
+  assert.equal(profile.settings.accountLogin.ipc.cancel, 'antigravityLoginCancel')
+  assert.equal(profile.settings.accountLogin.ipc.submit, 'antigravityLoginSubmit')
+  assert.equal(profile.settings.accountLogin.ipc.onState, 'onAntigravityLoginState')
+  assert.equal(profile.settings.options.enabled, false)
+  assert.equal(profile.settings.channelRepair, null)
+  assert.equal(profile.settings.environment.showPathRow, true)
+  assert.equal(profile.settings.environment.showNpm, true)
+  assert.equal(profile.settings.environment.forceRefreshOnManual, true)
+  for (const key of ['getProviders', 'setProviders', 'activateProvider', 'probeChannel', 'getAuthMode', 'setAuthMode']) {
+    assert.match(profile.ipc[key], /^antigravity/)
+  }
+  assert.equal(profile.channelAdapter.read, readAntigravityChannelProvider)
+  assert.equal(profile.channelAdapter.write, writeAntigravityChannelProvider)
+  assert.equal(profile.channelAdapter.cleanProvider, cleanAntigravityChannelProvider)
+  assert.equal(profile.channelAdapter.validate, validateAntigravityChannelDraft)
+})
+
+test('Antigravity channel adapter keeps effort ↔ thoughtLevel, runMode, noProxy and gateway.models in sync', () => {
+  const source = {
+    id: 'agy-1',
+    name: 'Example',
+    key: '',
+    url: 'https://api.example.invalid/antigravity',
+    model: 'gemini-example-pro',
+    models: ['gemini-example-pro', 'gemini-example-flash'],
+    thoughtLevel: 'high',
+    runMode: 'plan',
+    noProxy: false,
+    settingsConfig: {
+      env: { GOOGLE_GEMINI_BASE_URL: 'https://api.example.invalid/antigravity' },
+      gateway: { models: ['stale'] },
+    },
+  }
+  const draft = readAntigravityChannelProvider(source)
+  assert.equal(draft.effort, 'high')
+  assert.equal(draft.model, 'gemini-example-pro')
+  assert.deepEqual(draft.otherModels, ['gemini-example-flash'])
+  assert.equal(draft.runMode, 'plan')
+  assert.equal(draft.noProxy, false)
+
+  const row = writeAntigravityChannelProvider({
+    ...draft,
+    effort: '',
+    otherModels: ['gemini-example-flash', 'gemini-example-new'],
+    runMode: 'bogus',
+    noProxy: undefined,
+  }, { provider: source })
+  assert.equal(row.id, 'agy-1')
+  assert.equal(row.effort, '')
+  assert.equal(row.thoughtLevel, '')
+  assert.equal(row.runMode, 'default')
+  assert.equal(row.noProxy, true)
+  assert.deepEqual(row.models, ['gemini-example-pro', 'gemini-example-flash', 'gemini-example-new'])
+  assert.deepEqual(row.settingsConfig.gateway.models, row.models)
+  assert.equal('otherModels' in row, false)
+  assert.equal(readAntigravityChannelProvider(row).effort, '')
+
+  const cleaned = cleanAntigravityChannelProvider({
+    ...source,
+    clearApiKey: true,
+    otherModels: ['ignored'],
+    models: ['gemini-example-pro', 'gemini-example-new'],
+  })
+  assert.equal('clearApiKey' in cleaned, false)
+  assert.equal('otherModels' in cleaned, false)
+  assert.deepEqual(cleaned.models, ['gemini-example-pro', 'gemini-example-new'])
+  assert.deepEqual(cleaned.settingsConfig.gateway.models, cleaned.models)
+
+  assert.deepEqual(validateAntigravityChannelDraft({ name: '', key: 'k' }), { key: 'agent.channelNameRequired', params: {} })
+  assert.deepEqual(validateAntigravityChannelDraft({ name: 'A', key: '' }), { key: 'agent.apiKeyRequired', params: {} })
+  assert.equal(validateAntigravityChannelDraft({ name: 'A', key: '', url: '' }, { hadApiKey: true }), null,
+    'the URL stays optional for Antigravity channels')
+})
+
+test('Antigravity settings use the shared settings sections and channel form with no legacy kind shim', () => {
+  const settings = fs.readFileSync('packages/agent/src/components/antigravity/components/APISetting.vue', 'utf8')
+  assert.match(settings, /<SettingsPageShell/)
+  assert.match(settings, /<UsageMethodSection/)
+  assert.match(settings, /<AccountLoginSection/)
+  assert.match(settings, /<ProviderChannelsSettings/)
+  assert.match(settings, /:adapter="antigravityChannelAdapter"/)
+  assert.match(settings, /:list-policy="antigravityPanelProfile\.listPolicy"/)
+  assert.match(settings, /:channel-defaults="antigravityPanelProfile\.channelDefaults"/)
+  assert.match(settings, /:copy="channelCopy"/)
+  assert.match(settings, /api-base-type="antigravity"/)
+  assert.match(settings, /#fields-extra/)
+  assert.match(settings, /antigravityNoProxy/)
+  assert.match(settings, /antigravityDefaultRunMode/)
+  assert.doesNotMatch(settings, /kind="antigravity"/)
+  assert.doesNotMatch(settings, /antigravityPanelProfile\.channel\.defaults/)
 })
 
 test('renderer and main-process antigravity strings exist in Chinese and English; official icon is present', () => {
