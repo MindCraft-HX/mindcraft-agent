@@ -584,6 +584,21 @@ e2e 第 1 次失败的 3 项是 Phase 5 的两项真实 PTY 回显往返和 Phas
 - 02:50 起在 `89e90ea` 上重跑（与 `4dcdd61` 只差本文件）：第一段 1488 项 1487 通过 / 0 失败 / 0 cancelled / 1 跳过（exit 0）；第二段单独跑，500 / 500。两段都通过。这一轮的数字由主会话提供，本机 `test-results/` 下没有它的日志。
 - `test:e2e` 的 35 / 36：未完成。仍待解锁后在同一提交上重跑两遍，结果出来后在这里补一行。
 
+### E.14 打包记录：`1.4.9-wb.7`（2026-12-19）
+
+- 版本号提交是 `673e36f`（`chore(release): bump version to 1.4.9-wb.7`，三处版本一致），打包所用提交即 `673e36f`（基于 `ffaf9d5`；`caebf71`–`ffaf9d5` 四个提交只改测试脚本与文档，不进安装包）。本版产品内容：WorkBuddy 输入框里换型号现在生效（选过的型号属于会话，从下一次发送起用它；换到不提供它的渠道时回到默认；选过的推理强度随面板状态保存）。
+- 命令：`npm run electron:build-beta-win`。产物是 `dist_electron/MindCraft-Agent Setup 1.4.9-wb.7.exe`（168548677 字节，sha256 `6a256636e86129c197a82d9dfe9c2f50f642c7c8a0538c0396021e34a869a0a2`）和更新清单 `dist_electron/wb.yml`。没有上传 COS。构建脚本去掉了 `package.json` / `package-lock.json` 的末尾换行，已按原样补回。
+- 门禁（在 `673e36f` 上，新门禁脚本 `node tests/run-npm-test.cjs`，日志在本机 `test-results/wb7/`，不入库）：
+  - `npm test`：第一段 143 文件 1503 项，1502 通过 / 0 失败 / 0 cancelled / 1 跳过（本机不允许建符号链接的那条）；第二段 50 文件 517 项全部通过；两段都跑完，整体 PASS。
+  - `test:contract` 190 文件 1595 / 1595。
+  - `npm run build` 通过。
+  - `test:e2e` 完整两遍均 35 通过 / 0 失败 / 1 跳过，退出码 0。跳过行原文：`ok 35 - Phase 10: 右键路径锚点弹出三项菜单，复制路径写入剪贴板 # SKIP clipboard unavailable: session locked (Get-Clipboard threw ExternalException; LogonUI running)`。打包时机器仍处于锁屏状态（LogonUI）。
+  - E.13 复核里留的“解锁后完整 36/36”仍未实机验证：本记录的两遍是锁屏下按新门禁跳过剪贴板子测试的结果（0 失败），解锁后的 36/36（剪贴板子测试实跑）尚未在任何提交上重跑。
+- 构建源与产物核验（`node test-results/ui-baseline/verify-asar.cjs`）：`win-unpacked/resources/app.asar` 里 `dist/`、`electron/`、`packages/agent/` 共 664 个文件与工作区逐字节一致，没有多也没有少；asar 内 `package.json` 的版本是 `1.4.9-wb.7`。
+- 打包产物截图对照（blue 主题 49 张，与同一提交的源码构建基线对照，`test-results/wb7/compare-wb7-vs-pass7.json`）：**49 张全部逐字节一致**，0 差异、0 缺失。源码与打包两次采集均 0 step errors、0 stale-frame。资产在本机 `test-results/wb7/pass7-blue/`、`wb7-blue/`（不入库）。
+- 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（本版功能未重测，沿用 E.12 引用的验收事实）。
+- 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
+
 ## 附录 F：复盘（2026-12-18）
 
 用户在验收 wb.4 后指出这一轮没有按本方案推进，要求停下复盘。以下是对照本方案、`architecture.md`、`ui-contract.md` 和代码得出的事实；F.4 的纠正顺序已于 2026-12-18 经用户确认，第 1、2 条的落地见附录 G、附录 H。
