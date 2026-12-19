@@ -10,6 +10,9 @@
  * Does NOT require real provider API keys.
  * Does NOT mutate the developer's real userData/config.
  *
+ * Phase 10 依赖系统剪贴板。Windows 锁屏时剪贴板读不到，这一条会自动跳过并在结果里写明原因
+ * （计入 skipped，不算通过），其余用例照常。
+ *
  * Usage:
  *   node --test tests/e2e/smoke-boot.cjs
  *   or: node tests/e2e/smoke-boot.cjs --standalone
@@ -29,6 +32,8 @@ const { describe, it, before, after } = require('node:test');
 // 线 B E2：驱动 helper + main 侧驱动端口客户端
 const driver = require('./e2e-driver.cjs');
 const { createWebContentsProxy } = require('./e2e-hook-client.cjs');
+// Phase 10 的前置判定：系统剪贴板读不到（Windows 锁屏）时跳过那一条并写明原因；探测只判断可读性。
+const { probeClipboardReadability } = require('./clipboard-probe.cjs');
 
 // 线 B E3：截图规范——任何用例失败都置位，after() 在杀进程前把诊断件落盘到
 // test-results/（约定见设计文档 §7.1）。用包装器捕获失败：node:test 的
@@ -208,6 +213,8 @@ describe('Electron E2E Boot Smoke (T196)', () => {
   // Phase 7：浏览器模块 E2E 用的本地预览页服务器
   let previewServer = null;
   let previewPort = 0;
+  // Phase 10 因系统剪贴板不可读而跳过时记下原因，套件结束时再提示一次（跳过不是通过）。
+  let clipboardSkipReason = null;
 
   // E3 截图规范：suite 有失败且 app 仍存活时，把诊断件落盘到 test-results/
   // （成功模式截图 phase7-*.png 固定名覆盖；失败件带时间戳后缀不覆盖历史）。
@@ -811,6 +818,15 @@ describe('Electron E2E Boot Smoke (T196)', () => {
 
   captureIt('Phase 10: 右键路径锚点弹出三项菜单，复制路径写入剪贴板', async function (t) {
     if (phase7Skip(t)) return;
+    // 前置判定：系统剪贴板读不到（典型是锁屏）时本条不可能通过，也不说明产品有问题——标成 skip 并写明原因。
+    const clipboard = await probeClipboardReadability();
+    if (clipboard.state === 'unreadable') {
+      clipboardSkipReason = clipboard.logonUi
+        ? `clipboard unavailable: session locked (Get-Clipboard threw ${clipboard.exception}; LogonUI running)`
+        : `clipboard unavailable (Get-Clipboard threw ${clipboard.exception})`;
+      t.skip(clipboardSkipReason);
+      return;
+    }
     const { execFileSync } = require('child_process');
     fs.mkdirSync(seedCwd, { recursive: true });
     const targetFile = path.join(seedCwd, 'e2e-path-menu-target.txt');
@@ -951,6 +967,10 @@ describe('Electron E2E Boot Smoke (T196)', () => {
   });
 
   after(async () => {
+    // 跳过不是通过：有用例因环境原因被跳过时，在这里把原因再报一次，和末尾的汇总数字挨在一起。
+    if (clipboardSkipReason) {
+      console.warn(`[e2e] 1 sub-test skipped - Phase 10 clipboard check: ${clipboardSkipReason}`);
+    }
     // E3 截图规范：先落盘失败诊断件（app 仍存活时），再杀进程/清理。
     if (suiteHadFailure && electronProcess && !electronProcess.killed && readyData?.driverPort) {
       try {
