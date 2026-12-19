@@ -13,4 +13,7 @@ export const codebuddyMetricsAdapter = createMetricsAdapter({
   id: 'codebuddy',
   extraKeys: CODEBUDDY_METRICS_EXTRA_KEYS,
   snapshotThinking: false,
+  // 页脚的终值来源（K.3.2）：scope 为 turn-final 的载荷（终值口径见第 2 步的提交 3c8a065）。
+  // 只在还没有页脚时挂，不顶替。
+  finalSource: (payload) => (payload.scope === 'turn-final' ? 'final' : null),
 })

@@ -7,7 +7,7 @@
  * StatusBarMetrics.vue 也显示它），所以既进快照、也进等效判定——额度变化时 tab.metrics 必须替换。
  * 主进程 getTokenMetrics 已无调用方，现在的真实载荷里不带这四个字段；声明在这里是为了不丢。
  */
-import { createMetricsAdapter } from '../../agentCommon/utils/metricsSnapshot.mjs'
+import { createMetricsAdapter, FINAL_SOURCE_GIVEN } from '../../agentCommon/utils/metricsSnapshot.mjs'
 
 export const CLAUDE_METRICS_EXTRA_KEYS = Object.freeze([
   'usageApiSessionPct',
@@ -20,4 +20,7 @@ export const claudeMetricsAdapter = createMetricsAdapter({
   id: 'claude',
   extraKeys: CLAUDE_METRICS_EXTRA_KEYS,
   displayedExtraKeys: CLAUDE_METRICS_EXTRA_KEYS,
+  // 页脚的终值来源（K.3.2）：不变——由主进程定。sdk-result 定稿的快照写进流里 result 消息的 msg._turnTokens，
+  // 渲染端只取六个字段；历史恢复用 claude/historyReader.js 的标注，不经这里。
+  finalSource: FINAL_SOURCE_GIVEN,
 })

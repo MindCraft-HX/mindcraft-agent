@@ -1,0 +1,353 @@
+{
+  "provider": "workbuddy",
+  "payloads": "tests/baseline/metrics/payloads/workbuddy.jsonl",
+  "rule": "scope === 'turn-final' 的载荷（source 固定 usage_update）。终值口径见第 2 步提交 3c8a065：本轮已有 live 用量样本时取本轮最后一条 live，不再采用 result.usage 的会话累计。重复的终值不覆盖已挂上的页脚。",
+  "finalSource": "declared",
+  "fixtures": {
+    "source": "tests/baseline/metrics/expected/workbuddy.json 每份录制的样本序列（transformer 输出；推送时 kind 为 final 的映射成 scope: 'turn-final'，其余 turn-live，source 为 usage_update）",
+    "entries": [
+      {
+        "id": "abort-sigint-stream.jsonl",
+        "sampleCount": 0,
+        "finalCount": 0,
+        "finalSample": null,
+        "turnTokens": null
+      },
+      {
+        "id": "abort-taskkill-stream.jsonl",
+        "sampleCount": 0,
+        "finalCount": 0,
+        "finalSample": null,
+        "turnTokens": null
+      },
+      {
+        "id": "basic-stream.jsonl",
+        "sampleCount": 3,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 23391,
+          "outputTokens": 40,
+          "cacheReadTokens": 23296,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 23391,
+          "outputTokens": 40,
+          "cacheReadTokens": 23296,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "image-stream.jsonl",
+        "sampleCount": 3,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 23507,
+          "outputTokens": 97,
+          "cacheReadTokens": 23296,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 23507,
+          "outputTokens": 97,
+          "cacheReadTokens": 23296,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "multiturn-difrid-stream.jsonl",
+        "sampleCount": 7,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 73650,
+          "outputTokens": 1757,
+          "cacheReadTokens": 71521,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 73650,
+          "outputTokens": 1757,
+          "cacheReadTokens": 71521,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "multiturn-samerid-stream.jsonl",
+        "sampleCount": 8,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 96240,
+          "outputTokens": 814,
+          "cacheReadTokens": 94464,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 96240,
+          "outputTokens": 814,
+          "cacheReadTokens": 94464,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "official-basic-stream.jsonl",
+        "sampleCount": 3,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 24745,
+          "outputTokens": 291,
+          "cacheReadTokens": 0,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 24745,
+          "outputTokens": 291,
+          "cacheReadTokens": 0,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "official-noy-stream.jsonl",
+        "sampleCount": 6,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 103137,
+          "outputTokens": 1310,
+          "cacheReadTokens": 74752,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 103137,
+          "outputTokens": 1310,
+          "cacheReadTokens": 74752,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "official-resume-stream.jsonl",
+        "sampleCount": 3,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 25057,
+          "outputTokens": 124,
+          "cacheReadTokens": 24576,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 25057,
+          "outputTokens": 124,
+          "cacheReadTokens": 24576,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "official-toolcall-stream.jsonl",
+        "sampleCount": 5,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 74658,
+          "outputTokens": 197,
+          "cacheReadTokens": 49152,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 74658,
+          "outputTokens": 197,
+          "cacheReadTokens": 49152,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "phase3-turn1-new-session-stream.jsonl",
+        "sampleCount": 3,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 25869,
+          "outputTokens": 4,
+          "cacheReadTokens": 0,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 25869,
+          "outputTokens": 4,
+          "cacheReadTokens": 0,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "phase3-turn2-resume-stream.jsonl",
+        "sampleCount": 3,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 25907,
+          "outputTokens": 125,
+          "cacheReadTokens": 25856,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 25907,
+          "outputTokens": 125,
+          "cacheReadTokens": 25856,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "phase3-turn3-resume-stream.jsonl",
+        "sampleCount": 3,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 26017,
+          "outputTokens": 168,
+          "cacheReadTokens": 25856,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 26017,
+          "outputTokens": 168,
+          "cacheReadTokens": 25856,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "resume-stream.jsonl",
+        "sampleCount": 3,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 23467,
+          "outputTokens": 71,
+          "cacheReadTokens": 23296,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 23467,
+          "outputTokens": 71,
+          "cacheReadTokens": 23296,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "stdin-multi.jsonl",
+        "sampleCount": 0,
+        "finalCount": 0,
+        "finalSample": null,
+        "turnTokens": null
+      },
+      {
+        "id": "toolcall-noy-stream.jsonl",
+        "sampleCount": 4,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 47100,
+          "outputTokens": 280,
+          "cacheReadTokens": 46592,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 47100,
+          "outputTokens": 280,
+          "cacheReadTokens": 46592,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "toolcall-y-stream.jsonl",
+        "sampleCount": 5,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 70721,
+          "outputTokens": 257,
+          "cacheReadTokens": 70144,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 70721,
+          "outputTokens": 257,
+          "cacheReadTokens": 70144,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "unauth-stream-json.jsonl",
+        "sampleCount": 2,
+        "finalCount": 1,
+        "finalSample": {
+          "kind": "final",
+          "inputTokens": 0,
+          "outputTokens": 0,
+          "cacheReadTokens": 0,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 0,
+          "outputTokens": 0,
+          "cacheReadTokens": 0,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      }
+    ]
+  },
+  "replay": {
+    "source": "tests/baseline/metrics/payloads/workbuddy.jsonl",
+    "turns": [
+      {
+        "phase": "turn-1",
+        "lastSeq": 5,
+        "lastEvent": "done",
+        "firstAttachedSeq": null,
+        "firstAttachedEvent": null,
+        "footer": null
+      },
+      {
+        "phase": "turn-2",
+        "lastSeq": 9,
+        "lastEvent": "done",
+        "firstAttachedSeq": null,
+        "firstAttachedEvent": null,
+        "footer": null
+      }
+    ]
+  }
+}

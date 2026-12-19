@@ -1,0 +1,98 @@
+{
+  "provider": "codex",
+  "payloads": "tests/baseline/metrics/payloads/codex.jsonl",
+  "rule": "终值由主进程定（adapter.finalSource = 'given'）：查询结果里的回合用量、扫描历史时挂的每回合用量（perTurn）。终态用量的 final 只有 authority、没有六字段快照时不挂页脚。",
+  "finalSource": "given",
+  "fixtures": {
+    "source": "tests/baseline/metrics/expected/codex.json samples[] 的 perTurn 与 final",
+    "perTurn": [
+      {
+        "id": "per-turn-prefers-parsed-metrics",
+        "sample": {
+          "inputTokens": 600,
+          "outputTokens": 80,
+          "cacheReadTokens": 300,
+          "cacheCreationTokens": 0,
+          "durationMs": 7000
+        },
+        "turnTokens": {
+          "inputTokens": 600,
+          "outputTokens": 80,
+          "cacheReadTokens": 300,
+          "cacheCreationTokens": 0,
+          "durationMs": 7000,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "per-turn-falls-back-to-usage",
+        "sample": {
+          "inputTokens": 37,
+          "outputTokens": 9,
+          "cacheReadTokens": 7,
+          "cacheCreationTokens": 2,
+          "durationMs": 0
+        },
+        "turnTokens": {
+          "inputTokens": 37,
+          "outputTokens": 9,
+          "cacheReadTokens": 7,
+          "cacheCreationTokens": 2,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      }
+    ],
+    "final": [
+      {
+        "id": "final-falls-back-to-live-snapshot",
+        "sample": {
+          "authority": "live-snapshot"
+        },
+        "turnTokens": null
+      },
+      {
+        "id": "final-rejects-ambiguous-session-totals",
+        "sample": {
+          "authority": "ambiguous-session-total"
+        },
+        "turnTokens": null
+      }
+    ]
+  },
+  "replay": {
+    "source": "tests/baseline/metrics/payloads/codex.jsonl",
+    "turns": [
+      {
+        "phase": "turn-1",
+        "lastSeq": 50,
+        "lastEvent": "query",
+        "firstAttachedSeq": 50,
+        "firstAttachedEvent": "query",
+        "footer": {
+          "inputTokens": 13404,
+          "outputTokens": 1123,
+          "cacheReadTokens": 86400,
+          "cacheCreationTokens": 0,
+          "durationMs": 49351,
+          "costUsd": 0
+        }
+      },
+      {
+        "phase": "turn-2",
+        "lastSeq": 62,
+        "lastEvent": "query",
+        "firstAttachedSeq": 62,
+        "firstAttachedEvent": "query",
+        "footer": {
+          "inputTokens": 270,
+          "outputTokens": 18,
+          "cacheReadTokens": 13184,
+          "cacheCreationTokens": 0,
+          "durationMs": 9954,
+          "costUsd": 0
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,172 @@
+{
+  "provider": "claude",
+  "payloads": "tests/baseline/metrics/payloads/claude.jsonl",
+  "rule": "终值由主进程定（adapter.finalSource = 'given'）：sdk-result 定稿的快照由主进程写进流里 result 消息的 msg._turnTokens（五个字段，不含 costUsd），挂载函数规范化成六个字段。",
+  "finalSource": "given",
+  "fixtures": {
+    "source": "tests/baseline/metrics/expected/claude.json samples[].finalResult",
+    "entries": [
+      {
+        "id": "native-sonnet",
+        "sample": {
+          "hasResultUsage": true,
+          "inputTokens": 1300,
+          "outputTokens": 50,
+          "cacheReadTokens": 800,
+          "cacheCreationTokens": 100
+        },
+        "turnTokens": {
+          "inputTokens": 1300,
+          "outputTokens": 50,
+          "cacheReadTokens": 800,
+          "cacheCreationTokens": 100,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "third-party-high-cache",
+        "sample": {
+          "hasResultUsage": true,
+          "inputTokens": 395,
+          "outputTokens": 812,
+          "cacheReadTokens": 41344,
+          "cacheCreationTokens": 256
+        },
+        "turnTokens": {
+          "inputTokens": 395,
+          "outputTokens": 812,
+          "cacheReadTokens": 41344,
+          "cacheCreationTokens": 256,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "sdk-live-context",
+        "sample": {
+          "hasResultUsage": true,
+          "inputTokens": 7900,
+          "outputTokens": 2600,
+          "cacheReadTokens": 619600,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 7900,
+          "outputTokens": 2600,
+          "cacheReadTokens": 619600,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "final-result",
+        "sample": {
+          "hasResultUsage": true,
+          "inputTokens": 43900,
+          "outputTokens": 15200,
+          "cacheReadTokens": 1422500,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 43900,
+          "outputTokens": 15200,
+          "cacheReadTokens": 1422500,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "unknown-model",
+        "sample": {
+          "hasResultUsage": true,
+          "inputTokens": 500,
+          "outputTokens": 0,
+          "cacheReadTokens": 2000,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 500,
+          "outputTokens": 0,
+          "cacheReadTokens": 2000,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "baseline-result",
+        "sample": {
+          "hasResultUsage": true,
+          "inputTokens": 1772,
+          "outputTokens": 124,
+          "cacheReadTokens": 2724,
+          "cacheCreationTokens": 1500
+        },
+        "turnTokens": {
+          "inputTokens": 1772,
+          "outputTokens": 124,
+          "cacheReadTokens": 2724,
+          "cacheCreationTokens": 1500,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "missing-fields",
+        "sample": {
+          "hasResultUsage": true,
+          "inputTokens": 10,
+          "outputTokens": 0,
+          "cacheReadTokens": 0,
+          "cacheCreationTokens": 0
+        },
+        "turnTokens": {
+          "inputTokens": 10,
+          "outputTokens": 0,
+          "cacheReadTokens": 0,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      }
+    ]
+  },
+  "replay": {
+    "source": "tests/baseline/metrics/payloads/claude.jsonl",
+    "turns": [
+      {
+        "phase": "turn-1",
+        "lastSeq": 11,
+        "lastEvent": "query",
+        "firstAttachedSeq": 9,
+        "firstAttachedEvent": "done",
+        "footer": {
+          "inputTokens": 258,
+          "outputTokens": 176,
+          "cacheReadTokens": 28928,
+          "cacheCreationTokens": 0,
+          "durationMs": 5140,
+          "costUsd": 0
+        }
+      },
+      {
+        "phase": "turn-2",
+        "lastSeq": 19,
+        "lastEvent": "query",
+        "firstAttachedSeq": 16,
+        "firstAttachedEvent": "done",
+        "footer": {
+          "inputTokens": 135,
+          "outputTokens": 3,
+          "cacheReadTokens": 14656,
+          "cacheCreationTokens": 0,
+          "durationMs": 1130,
+          "costUsd": 0
+        }
+      }
+    ]
+  }
+}

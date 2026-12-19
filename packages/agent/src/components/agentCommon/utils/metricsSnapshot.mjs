@@ -10,6 +10,9 @@
  *      载荷里显式给的 0 是翻译层的合法值，原样保留；界面靠“0 不显示”表达。
  *   3. 等效判定与字段清单同源：公共键加本家声明“有读者”的附加键。附加键里只有被界面读取的那些才进
  *      等效判定（Claude 的 4 个额度字段，K.7 第 6 条）；没有读者的附加键只进快照，不改变各家现有的等效判定。
+ *
+ * 页脚（K.3.2）：同一个 adapter 另声明“哪一份样本是这一回合的终值”——消息下方的 TokenMetaRow 读的是
+ * `_turnTokens` 的六个字段，四个挂载处都从 adapter 取这六个字段（`adapter.pickTurnTokens`），来源判定只此一处。
  */
 
 /** 状态栏对象（useAgentMetricsController.createDefaultAgentMetrics）与 buildStatusBarMetricsView 读的字段。 */
@@ -32,6 +35,41 @@ export const COMMON_METRICS_KEYS = Object.freeze([
 ])
 
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
+
+/** 页脚（`_turnTokens`）的六个字段：turnTokensAttachment.normalizeTurnTokens 规范化之后的形状（附录 K.2.2）。 */
+export const TURN_TOKEN_KEYS = Object.freeze([
+  'inputTokens',
+  'outputTokens',
+  'cacheReadTokens',
+  'cacheCreationTokens',
+  'durationMs',
+  'costUsd',
+])
+
+/**
+ * 终值来源的三种身份——页脚该挂哪一份样本（附录 K.1.4 第三、四行、K.3.2）：
+ *   'given'（FINAL_SOURCE_GIVEN）  终值由主进程定，调用处交来的对象就是终值：Claude 的 sdk-result 定稿快照
+ *                                 （主进程写进 msg._turnTokens）、Codex 的查询结果与历史扫描挂的每回合用量。
+ *                                 渲染端不判定来源，只取六个字段。
+ *   'final'                        这一份载荷是本回合的终值；只在还没有页脚时挂（重复的终值样本不覆盖已挂上的页脚）。
+ *   'final-override'               这一份载荷是本回合的终值，并且顶替已经挂上的（K.7 第 4 条：Antigravity 以
+ *                                 source 为 prompt_result 的那条为准）。
+ */
+export const FINAL_SOURCE_GIVEN = 'given'
+
+/** 从一个对象里取页脚的六个字段：只取确实有的，值原样（规范化交给挂载函数）。一个都没有、或不是对象时返回 null。 */
+export function pickTurnTokenFields(source) {
+  if (!source || typeof source !== 'object') return null
+  const out = {}
+  let any = false
+  for (const key of TURN_TOKEN_KEYS) {
+    if (has(source, key)) {
+      out[key] = source[key]
+      any = true
+    }
+  }
+  return any ? out : null
+}
 
 /**
  * 按 keys 逐键比较。规则与 agentMetricsMerge.areAgentMetricsEquivalent 一直用的相同：
@@ -69,6 +107,10 @@ export function createMetricsEquivalence(extraKeys = []) {
  *                                                        （例如把本家的上下文字段名映射成 contextUsage / contextWindow）
  * @param {boolean} [options.snapshotThinking]   载荷的 thinking 是否进快照。默认 true；
  *                                                载荷的 thinking 只走运行态、不进 tab.metrics 的家设为 false
+ * @param {('given'|((payload: object) => ('final'|'final-override'|null)))} [options.finalSource]
+ *                                                页脚的终值来源（K.3.2）：'given' = 终值由主进程定，调用处交来的
+ *                                                对象就是终值；函数 = 按载荷判定它是不是本回合的终值与身份
+ *                                                （见 FINAL_SOURCE_GIVEN 的说明）。不声明 = 这一家不从一份载荷里取终值。
  */
 export function createMetricsAdapter({
   id = '',
@@ -76,9 +118,11 @@ export function createMetricsAdapter({
   displayedExtraKeys = [],
   mapPayload = null,
   snapshotThinking = true,
+  finalSource = null,
 } = {}) {
   const extra = [...new Set(extraKeys)].filter((key) => !COMMON_METRICS_KEYS.includes(key))
   const displayed = [...new Set(displayedExtraKeys)].filter((key) => extra.includes(key))
+  const rankOf = typeof finalSource === 'function' ? (payload) => finalSource(payload) || null : null
   const adapter = Object.freeze({
     id,
     /** 进快照的字段：公共 15 键加本家附加键。 */
@@ -89,10 +133,27 @@ export function createMetricsAdapter({
     displayedExtraKeys: Object.freeze(displayed),
     snapshotThinking: snapshotThinking !== false,
     mapPayload: typeof mapPayload === 'function' ? mapPayload : null,
+    /** 页脚的终值来源声明：'given'、判定函数，或 null。 */
+    finalSource,
     areEquivalent: (a = {}, b = {}) => areMetricsEquivalentByKeys(a, b, adapter.equivalenceKeys),
     /** 一份载荷 → { increment, thinking }。increment 只含声明过且载荷里确实有的键。 */
     project(payload = {}) {
       return projectMetricsPayload(payload, adapter)
+    },
+    /**
+     * 这一份载荷作为终值来源的身份：'final'、'final-override'，不是终值来源时 null。
+     * 声明为 'given' 时一律按 'final' 看待——调用处交来的就是终值，不顶替。
+     */
+    finalRank(payload = {}) {
+      if (finalSource === FINAL_SOURCE_GIVEN) return 'final'
+      return rankOf ? rankOf(payload && typeof payload === 'object' ? payload : {}) : null
+    },
+    /**
+     * 这一份载荷里页脚要的六个字段（只取确实有的；规范化与“是否有意义”交给挂载函数）；
+     * 这一份不是终值来源时 null。四个挂载处都从这里取。
+     */
+    pickTurnTokens(payload = {}) {
+      return adapter.finalRank(payload) ? pickTurnTokenFields(payload) : null
     },
   })
   return adapter

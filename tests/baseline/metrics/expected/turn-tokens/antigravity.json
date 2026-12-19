@@ -1,0 +1,226 @@
+{
+  "provider": "antigravity",
+  "payloads": "tests/baseline/metrics/payloads/antigravity.jsonl",
+  "rule": "以 source === 'prompt_result' 的 turn-final 为准（顶替已挂上的）；没有时才用 usage_update 的 turn-final，一轮多条时最后一条为准。两条不一致时以 prompt_result 为准（K.7 第 4 条）。",
+  "finalSource": "declared",
+  "fixtures": {
+    "source": "tests/baseline/metrics/expected/antigravity.json 每份 fixture 的样本序列（{sample, source, scope}）",
+    "entries": [
+      {
+        "id": "multiturn",
+        "sampleCount": 7,
+        "finals": [
+          {
+            "index": 1,
+            "source": "usage_update",
+            "scope": "turn-final",
+            "rank": "final-override",
+            "turnTokens": {
+              "inputTokens": 11344,
+              "outputTokens": 125,
+              "cacheReadTokens": 0,
+              "cacheCreationTokens": 0,
+              "durationMs": 0,
+              "costUsd": 0
+            }
+          },
+          {
+            "index": 2,
+            "source": "prompt_result",
+            "scope": "turn-final",
+            "rank": "final-override",
+            "turnTokens": {
+              "inputTokens": 11344,
+              "outputTokens": 125,
+              "cacheReadTokens": 0,
+              "cacheCreationTokens": 0,
+              "durationMs": 0,
+              "costUsd": 0
+            }
+          },
+          {
+            "index": 3,
+            "source": "usage_update",
+            "scope": "turn-final",
+            "rank": "final-override",
+            "turnTokens": {
+              "inputTokens": 2284,
+              "outputTokens": 1691,
+              "cacheReadTokens": 9278,
+              "cacheCreationTokens": 0,
+              "durationMs": 0,
+              "costUsd": 0
+            }
+          },
+          {
+            "index": 4,
+            "source": "prompt_result",
+            "scope": "turn-final",
+            "rank": "final-override",
+            "turnTokens": {
+              "inputTokens": 2284,
+              "outputTokens": 1691,
+              "cacheReadTokens": 9278,
+              "cacheCreationTokens": 0,
+              "durationMs": 0,
+              "costUsd": 0
+            }
+          },
+          {
+            "index": 5,
+            "source": "usage_update",
+            "scope": "turn-final",
+            "rank": "final-override",
+            "turnTokens": {
+              "inputTokens": 3884,
+              "outputTokens": 134,
+              "cacheReadTokens": 9649,
+              "cacheCreationTokens": 0,
+              "durationMs": 0,
+              "costUsd": 0
+            }
+          },
+          {
+            "index": 6,
+            "source": "prompt_result",
+            "scope": "turn-final",
+            "rank": "final-override",
+            "turnTokens": {
+              "inputTokens": 3884,
+              "outputTokens": 134,
+              "cacheReadTokens": 9649,
+              "cacheCreationTokens": 0,
+              "durationMs": 0,
+              "costUsd": 0
+            }
+          }
+        ],
+        "footer": {
+          "inputTokens": 3884,
+          "outputTokens": 134,
+          "cacheReadTokens": 9649,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "tools-permissions",
+        "sampleCount": 9,
+        "finals": [
+          {
+            "index": 2,
+            "source": "usage_update",
+            "scope": "turn-final",
+            "rank": "final-override",
+            "turnTokens": {
+              "inputTokens": 11393,
+              "outputTokens": 382,
+              "cacheReadTokens": 0,
+              "cacheCreationTokens": 0,
+              "durationMs": 0,
+              "costUsd": 0
+            }
+          },
+          {
+            "index": 3,
+            "source": "usage_update",
+            "scope": "turn-final",
+            "rank": "final-override",
+            "turnTokens": {
+              "inputTokens": 13876,
+              "outputTokens": 1150,
+              "cacheReadTokens": 9329,
+              "cacheCreationTokens": 0,
+              "durationMs": 0,
+              "costUsd": 0
+            }
+          },
+          {
+            "index": 5,
+            "source": "usage_update",
+            "scope": "turn-final",
+            "rank": "final-override",
+            "turnTokens": {
+              "inputTokens": 11364,
+              "outputTokens": 539,
+              "cacheReadTokens": 0,
+              "cacheCreationTokens": 0,
+              "durationMs": 0,
+              "costUsd": 0
+            }
+          },
+          {
+            "index": 6,
+            "source": "usage_update",
+            "scope": "turn-final",
+            "rank": "final-override",
+            "turnTokens": {
+              "inputTokens": 13983,
+              "outputTokens": 648,
+              "cacheReadTokens": 9300,
+              "cacheCreationTokens": 0,
+              "durationMs": 0,
+              "costUsd": 0
+            }
+          },
+          {
+            "index": 8,
+            "source": "usage_update",
+            "scope": "turn-final",
+            "rank": "final-override",
+            "turnTokens": {
+              "inputTokens": 11350,
+              "outputTokens": 366,
+              "cacheReadTokens": 0,
+              "cacheCreationTokens": 0,
+              "durationMs": 0,
+              "costUsd": 0
+            }
+          }
+        ],
+        "footer": {
+          "inputTokens": 11350,
+          "outputTokens": 366,
+          "cacheReadTokens": 0,
+          "cacheCreationTokens": 0,
+          "durationMs": 0,
+          "costUsd": 0
+        }
+      },
+      {
+        "id": "modes-models",
+        "sampleCount": 0,
+        "finals": [],
+        "footer": null
+      },
+      {
+        "id": "load-list",
+        "sampleCount": 0,
+        "finals": [],
+        "footer": null
+      }
+    ]
+  },
+  "replay": {
+    "source": "tests/baseline/metrics/payloads/antigravity.jsonl",
+    "turns": [
+      {
+        "phase": "turn-1",
+        "lastSeq": 5,
+        "lastEvent": "done",
+        "firstAttachedSeq": null,
+        "firstAttachedEvent": null,
+        "footer": null
+      },
+      {
+        "phase": "turn-2",
+        "lastSeq": 9,
+        "lastEvent": "done",
+        "firstAttachedSeq": null,
+        "firstAttachedEvent": null,
+        "footer": null
+      }
+    ]
+  }
+}

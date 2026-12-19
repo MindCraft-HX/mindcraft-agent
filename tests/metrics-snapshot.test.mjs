@@ -3,10 +3,13 @@ import assert from 'node:assert/strict'
 
 import {
   COMMON_METRICS_KEYS,
+  FINAL_SOURCE_GIVEN,
+  TURN_TOKEN_KEYS,
   areCommonMetricsEquivalent,
   areMetricsEquivalentByKeys,
   createMetricsAdapter,
   createMetricsEquivalence,
+  pickTurnTokenFields,
   projectMetricsPayload,
 } from '../packages/agent/src/components/agentCommon/utils/metricsSnapshot.mjs'
 import { claudeMetricsAdapter, CLAUDE_METRICS_EXTRA_KEYS } from '../packages/agent/src/components/claudeCode/utils/claudeMetricsAdapter.mjs'
@@ -217,6 +220,41 @@ test('createMetricsAdapter：冻结对象；keys 是公共键加附加键，equi
   assert.equal(adapter.areEquivalent({}, { zz: 1 }), false)
 })
 
+test('createMetricsAdapter：finalSource 声明页脚的终值来源（given / 判定函数 / 未声明）', () => {
+  // 未声明：任何载荷都不是终值来源。
+  const none = createMetricsAdapter({ id: 'n' })
+  assert.equal(none.finalSource, null)
+  assert.equal(none.finalRank({ scope: 'turn-final' }), null)
+  assert.equal(none.pickTurnTokens({ inputTokens: 1, outputTokens: 2 }), null)
+  // given：交来的对象就是终值，不顶替（rank 总是 'final'）。
+  const given = createMetricsAdapter({ id: 'g', finalSource: FINAL_SOURCE_GIVEN })
+  assert.equal(given.finalRank({}), 'final')
+  assert.equal(given.finalRank(undefined), 'final')
+  assert.deepEqual(given.pickTurnTokens({ inputTokens: 1, outputTokens: 2, costUsd: 0.5, model: 'm' }), { inputTokens: 1, outputTokens: 2, costUsd: 0.5 })
+  assert.equal(given.pickTurnTokens({ model: 'm' }), null)
+  assert.equal(given.pickTurnTokens(null), null)
+  // 判定函数：按载荷决定 rank。
+  const custom = createMetricsAdapter({
+    id: 'c',
+    finalSource: payload => (payload.scope === 'turn-final' ? (payload.source === 'prompt_result' ? 'final-override' : 'final') : null),
+  })
+  assert.equal(custom.finalRank({ scope: 'turn-live' }), null)
+  assert.equal(custom.finalRank({ scope: 'turn-final', source: 'usage_update' }), 'final')
+  assert.equal(custom.finalRank({ scope: 'turn-final', source: 'prompt_result' }), 'final-override')
+  const fields = { inputTokens: 5, outputTokens: 6, cacheReadTokens: 7, cacheCreationTokens: 8, durationMs: 9, costUsd: 0.1, scope: 'turn-final', source: 'prompt_result', sessionId: 's' }
+  assert.deepEqual(custom.pickTurnTokens(fields), { inputTokens: 5, outputTokens: 6, cacheReadTokens: 7, cacheCreationTokens: 8, durationMs: 9, costUsd: 0.1 })
+  assert.equal(custom.pickTurnTokens({ ...fields, scope: 'turn-live' }), null)
+  // 判定函数抛错以外的返回值（undefined / 空串）一律按 null。
+  const loose = createMetricsAdapter({ id: 'l', finalSource: () => undefined })
+  assert.equal(loose.finalRank({ inputTokens: 1 }), null)
+  assert.equal(loose.pickTurnTokens({ inputTokens: 1 }), null)
+  assert.deepEqual([...TURN_TOKEN_KEYS], ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'durationMs', 'costUsd'])
+  // pickTurnTokenFields 只取确实有的字段，值原样（不规范化、不补 0）。
+  assert.deepEqual(pickTurnTokenFields({ inputTokens: 0, outputTokens: 'x', model: 'm' }), { inputTokens: 0, outputTokens: 'x' })
+  assert.equal(pickTurnTokenFields({ model: 'm' }), null)
+  assert.equal(pickTurnTokenFields(null), null)
+})
+
 test('createMetricsAdapter：adapter.areEquivalent 与 createMetricsEquivalence(有读者的附加键) 是同一个判定', () => {
   const adapter = createMetricsAdapter({ id: 'x', extraKeys: ['zz'], displayedExtraKeys: ['zz'] })
   const reference = createMetricsEquivalence(['zz'])
@@ -261,6 +299,11 @@ test('四家 adapter：声明', () => {
   assert.deepEqual(CLAUDE_METRICS_EXTRA_KEYS, [...claudeMetricsAdapter.extraKeys])
   assert.deepEqual(CODEBUDDY_METRICS_EXTRA_KEYS, [...codebuddyMetricsAdapter.extraKeys])
   assert.deepEqual(ANTIGRAVITY_METRICS_EXTRA_KEYS, [...antigravityMetricsAdapter.extraKeys])
+  // 页脚的终值来源（K.3.2）：Claude、Codex 由主进程定（given）；WorkBuddy、Antigravity 是判定函数。
+  assert.equal(claudeMetricsAdapter.finalSource, 'given')
+  assert.equal(codexMetricsAdapter.finalSource, 'given')
+  assert.equal(typeof codebuddyMetricsAdapter.finalSource, 'function')
+  assert.equal(typeof antigravityMetricsAdapter.finalSource, 'function')
   for (const adapter of ADAPTERS) {
     assert.equal(Object.isFrozen(adapter), true, adapter.id)
     assert.equal(Object.isFrozen(adapter.keys), true, adapter.id)

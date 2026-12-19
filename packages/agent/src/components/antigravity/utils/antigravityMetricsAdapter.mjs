@@ -10,8 +10,8 @@
  * 载荷自己带了 contextUsage / contextWindow 时以载荷为准。原来的两个字段名不再进快照。
  * 状态栏从此多出上下文环（contextWindow > 0 才出现，contextSize = 1048576 时约占 1%），是预期的可见变化。
  *
- * 每轮两条终值（usage_update 与 prompt_result 各一条）的取舍不在这里：那是页脚的终值来源判定
- * （K.3.2，K.7 第 4 条），状态栏按到达先后覆盖合并。
+ * 每轮两条终值（usage_update 与 prompt_result 各一条）的取舍是页脚的终值来源判定（K.3.2，K.7 第 4 条），
+ * 见下面的 finalSource；状态栏按到达先后覆盖合并，不受它影响。
  */
 import { createMetricsAdapter } from '../../agentCommon/utils/metricsSnapshot.mjs'
 
@@ -35,4 +35,13 @@ export const antigravityMetricsAdapter = createMetricsAdapter({
     ...(has(payload, 'contextUsed') ? { contextUsage: payload.contextUsed } : {}),
     ...(has(payload, 'contextSize') ? { contextWindow: payload.contextSize } : {}),
   }),
+  // 页脚的终值来源（K.3.2，K.7 第 4 条）：以 source 为 prompt_result 的 turn-final 为准；没有它时才用 usage_update
+  // 的 turn-final。两条（或几条）不一致时也以 prompt_result 为准：prompt_result 在回合最后到达，顶替前面已挂上的。
+  // usage_update 的 turn-final 一轮里可能出现多条、值逐步变大（E.3 的 tools-permissions 里一条 prompt_result 都没有），
+  // 每条都顶替，所以没有 prompt_result 时留下的是最后一条。
+  finalSource: (payload) => {
+    if (payload.scope !== 'turn-final') return null
+    if (payload.source === 'prompt_result' || payload.source === 'usage_update') return 'final-override'
+    return null
+  },
 })
