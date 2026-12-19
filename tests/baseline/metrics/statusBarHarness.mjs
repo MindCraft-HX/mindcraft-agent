@@ -351,9 +351,8 @@ export function createPanel(provider, rev = '') {
  *   - `kind: 'done'`：回合结束。
  *   - `kind: 'query'`：查询结果并进 tab.metrics。
  */
-export function replayStatusBar(provider, events, { rev = '' } = {}) {
+export function replayStatusBar(provider, events, { rev = '', keys = comparedKeys(provider) } = {}) {
   const panel = createPanel(provider, rev)
-  const keys = comparedKeys(provider)
   const steps = []
   let phase = ''
   let model = ''

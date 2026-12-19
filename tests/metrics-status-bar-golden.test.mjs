@@ -20,6 +20,8 @@ import {
  */
 const UPDATE = process.env.UPDATE_STATUS_BAR_GOLDEN === '1'
 const PANEL_REV = process.env.STATUS_BAR_PANEL_REV || ''
+// 有意重录时只动需要重录的那一家（逗号分隔），别家的 golden 原样留在磁盘上。
+const ONLY = (process.env.STATUS_BAR_GOLDEN_ONLY || '').split(',').filter(Boolean)
 const GOLDEN_DIR = path.join(BASELINE, 'expected', 'status-bar')
 const PROVIDER_IDS = Object.keys(PROVIDERS)
 
@@ -56,8 +58,10 @@ function sameText(actualText, expectedText, label) {
 }
 
 for (const provider of PROVIDER_IDS) {
-  test(`${provider}：真实载荷序列并进 tab.metrics 后的状态栏对象与 golden 一致`, () => {
-    const actual = buildGolden(provider)
+  test(`${provider}：真实载荷序列并进 tab.metrics 后的状态栏对象与 golden 一致`, { skip: ONLY.length > 0 && !ONLY.includes(provider) }, () => {
+    // 比对 golden 一律用工作区的面板；STATUS_BAR_PANEL_REV 只在重录时决定用哪一份面板源码生成，
+    // 以及在下面那条“与改动前逐步比对”里当参照。
+    const actual = buildGolden(provider, UPDATE ? PANEL_REV : '')
     const file = path.join(GOLDEN_DIR, `${provider}.json`)
     if (UPDATE) {
       fs.mkdirSync(GOLDEN_DIR, { recursive: true })
@@ -75,18 +79,40 @@ for (const provider of PROVIDER_IDS) {
  * 与改动前的接线逐步比对。STATUS_BAR_PANEL_REV 指向改动前的提交时才跑：同一串载荷分别喂给那个提交的面板函数
  * 与工作区的面板函数，每一步的状态栏对象必须相同——除非这一家声明了已知的有意差异。
  */
+/** 派生字段的源字段：改动前的代码把它们原样带进快照，现在的 adapter 把它们映射成公共键。 */
+const MAPPING_SOURCE_KEYS = { antigravity: ['contextUsed', 'contextSize'] }
+
 const KNOWN_DIFFERENCES = {
+  claude: null,
+  codex: null,
+  workbuddy: null,
   // Antigravity：K.7 第 3 条的上下文映射（contextUsed / contextSize → contextUsage / contextWindow）是有意的可见变化。
-  // 接线提交里把这条差异写在这里，并重录 golden。
-  antigravity: null,
+  // 除这两个字段之外，同一步的其余字段必须相同；映射后的值必须等于那一步载荷里的 contextUsed / contextSize。
+  antigravity: (oldStep, newStep) => {
+    const split = (view) => {
+      const { contextUsed, contextSize, contextUsage, contextWindow, ...rest } = view
+      return { rest: JSON.stringify(rest), contextUsed, contextSize, contextUsage, contextWindow }
+    }
+    const before = split(oldStep.view)
+    const after = split(newStep.view)
+    if (before.rest !== after.rest) return false
+    // 改动前这一步带过原始字段：映射后的公共键必须等于它们；没带过（回合刚开始、还没来载荷）：公共键保持原值。
+    if (before.contextUsed !== undefined || before.contextSize !== undefined) {
+      return after.contextUsage === before.contextUsed && after.contextWindow === before.contextSize
+    }
+    return after.contextUsage === before.contextUsage && after.contextWindow === before.contextWindow
+  },
 }
 
 if (PANEL_REV) {
   for (const provider of PROVIDER_IDS) {
-    test(`${provider}：工作区的接线与改动前（${PANEL_REV.slice(0, 7)}）逐步得到同一个状态栏对象`, () => {
+    test(`${provider}：工作区的接线与改动前（${PANEL_REV.slice(0, 7)}）逐步得到同一个状态栏对象`, { skip: ONLY.length > 0 && !ONLY.includes(provider) }, () => {
       const events = readPayloads(provider)
-      const before = replayStatusBar(provider, events, { rev: PANEL_REV }).steps
-      const after = replayStatusBar(provider, events).steps
+      // 映射的源字段（Antigravity 的 contextUsed / contextSize）不在现在的声明里，但改动前的代码把它们带进了快照：
+      // 两边都按“现在的字段加源字段”取，才看得出差异只有映射这一处。
+      const keys = [...comparedKeys(provider), ...(MAPPING_SOURCE_KEYS[provider] || [])]
+      const before = replayStatusBar(provider, events, { rev: PANEL_REV, keys }).steps
+      const after = replayStatusBar(provider, events, { keys }).steps
       assert.equal(after.length, before.length, '步骤数变了')
       const allowed = KNOWN_DIFFERENCES[provider]
       const differences = []
@@ -114,7 +140,8 @@ test('四家的载荷样本：至少一个回合、多份推送，推送都带�
     // Codex 的查询结果附带上下文来源的标记：没有任何读者（渲染端不读 contextSource）。
     codex: ['contextSource'],
     workbuddy: [],
-    antigravity: [],
+    // Antigravity 的上下文字段名与公共键不同：不进快照，由 adapter 映射成 contextUsage / contextWindow（K.7 第 3 条）。
+    antigravity: ['contextUsed', 'contextSize'],
   }
   for (const provider of PROVIDER_IDS) {
     const events = readPayloads(provider)

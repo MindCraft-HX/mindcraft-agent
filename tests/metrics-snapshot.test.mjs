@@ -143,6 +143,32 @@ test('mapPayload：派生键；载荷自己带了公共键时以载荷为准；�
   assert.equal(Object.prototype.hasOwnProperty.call(absent, 'contextWindow'), false)
 })
 
+test('Antigravity 的上下文映射：contextUsed / contextSize → contextUsage / contextWindow（K.7 第 3 条）', () => {
+  const { increment, thinking } = antigravityMetricsAdapter.project({
+    sessionId: 's1', model: 'gemini-4-carbon', source: 'usage_update', scope: 'turn-live',
+    contextUsed: 12870, contextSize: 1048576, contextMatchesTotal: true, _runId: 'agy-1',
+  })
+  assert.deepEqual(increment, {
+    sessionId: 's1', model: 'gemini-4-carbon', contextUsage: 12870, contextWindow: 1048576,
+    source: 'usage_update', scope: 'turn-live', _runId: 'agy-1', contextMatchesTotal: true,
+  })
+  assert.equal(thinking, null)
+  // 原来的两个字段名不再进快照。
+  assert.equal(Object.prototype.hasOwnProperty.call(increment, 'contextUsed'), false)
+  assert.equal(Object.prototype.hasOwnProperty.call(increment, 'contextSize'), false)
+  // 载荷自己带了公共键时以载荷为准。
+  const overridden = antigravityMetricsAdapter.project({ contextUsed: 10, contextSize: 100, contextUsage: 999, contextWindow: 888 }).increment
+  assert.equal(overridden.contextUsage, 999)
+  assert.equal(overridden.contextWindow, 888)
+  // 真实录制里每轮的第一条载荷只带上下文、用量还是 0：状态栏在这一条之后就会出环。
+  const live = antigravityMetricsAdapter.project({ sessionId: 's1', model: 'm', source: 'usage_update', scope: 'turn-live', contextUsed: 0, contextSize: 1048576, _runId: 'agy-1' }).increment
+  assert.deepEqual([live.contextUsage, live.contextWindow], [0, 1048576])
+  // 载荷不带上下文字段时不派生：tab.metrics 里原有的上下文保持原值。
+  const none = antigravityMetricsAdapter.project({ sessionId: 's1', inputTokens: 1 }).increment
+  assert.equal(Object.prototype.hasOwnProperty.call(none, 'contextUsage'), false)
+  assert.equal(Object.prototype.hasOwnProperty.call(none, 'contextWindow'), false)
+})
+
 test('areMetricsEquivalentByKeys：数字按数字比（缺失按 0），其余 nullish 归一后严格相等', () => {
   assert.equal(areMetricsEquivalentByKeys({ inputTokens: 0 }, {}, ['inputTokens']), true)
   assert.equal(areMetricsEquivalentByKeys({ inputTokens: 3 }, { inputTokens: 3.0 }, ['inputTokens']), true)
@@ -222,10 +248,15 @@ test('四家 adapter：声明', () => {
   assert.equal(antigravityMetricsAdapter.id, 'antigravity')
   assert.deepEqual(antigravityMetricsAdapter.extraKeys, [
     'source', 'scope', '_runId', 'calculatedTotalTokens', 'reportedTotalTokens',
-    'totalMatches', 'contextMatchesTotal', 'contextUsed', 'contextSize',
+    'totalMatches', 'contextMatchesTotal',
   ])
   assert.deepEqual(antigravityMetricsAdapter.equivalenceKeys, [...COMMON_METRICS_KEYS])
   assert.equal(antigravityMetricsAdapter.snapshotThinking, false)
+  assert.equal(typeof antigravityMetricsAdapter.mapPayload, 'function')
+  // 其余三家没有派生规则。
+  for (const adapter of [claudeMetricsAdapter, codexMetricsAdapter, codebuddyMetricsAdapter]) {
+    assert.equal(adapter.mapPayload, null, adapter.id)
+  }
 
   assert.deepEqual(CLAUDE_METRICS_EXTRA_KEYS, [...claudeMetricsAdapter.extraKeys])
   assert.deepEqual(CODEBUDDY_METRICS_EXTRA_KEYS, [...codebuddyMetricsAdapter.extraKeys])
