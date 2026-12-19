@@ -353,6 +353,7 @@ import {
   shouldRenderPlanOverview,
 } from './components/messages/tools/currentPlanOverviewState.mjs'
 import { areCodexMetricsEquivalent, mergeCodexMetrics } from './utils/codexMetricsMerge.mjs'
+import { codexMetricsAdapter } from './utils/codexMetricsAdapter.mjs'
 import { attachTurnTokensToLastRenderableMessage, hasMeaningfulTurnTokens } from '../agentCommon/utils/turnTokensAttachment.mjs'
 import { useClaudeThemeStore } from '../../stores/claudeTheme.js'
 import { useCodexConfigStore } from '../../stores/codexConfig.js'
@@ -3113,7 +3114,9 @@ function onMetricsUpdate(data) {
   if (!data.sessionId) return
   const tab = projects.value.flatMap(p => p.chats || []).find(c => c.sessionId === data.sessionId)
   if (!tab) return
-  const { thinking: metricsThinking, ...metricsPayload } = data
+  // 一份载荷 → 并进 tab.metrics 的增量（阶段 3，K.3.1；公共件 metricsSnapshot）。Codex 没有附加键；
+  // thinking 单独交给运行态，不进快照；载荷里声明之外的键（usageApiSessionPct: null 等）不进快照。
+  const { increment: metricsPayload, thinking: metricsThinking } = codexMetricsAdapter.project(data)
   debugLog('metrics', 'onMetricsUpdate before', {
     sessionId: data.sessionId,
     metricsThinking,
