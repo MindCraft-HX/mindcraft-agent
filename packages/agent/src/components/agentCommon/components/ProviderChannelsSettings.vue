@@ -1,6 +1,11 @@
 <template>
   <section class="settings-section">
-    <div class="settings-section-title">{{ $t('settings.sectionChannels') }}</div>
+    <div class="settings-section-title">
+      <span>{{ $t('settings.sectionChannels') }}</span>
+      <div v-if="$slots['title-actions']" class="settings-section-action">
+        <slot name="title-actions" />
+      </div>
+    </div>
     <div v-if="error" class="channel-error">{{ error }}</div>
     <div class="sp-list">
       <div v-if="!rows.length" class="sp-empty">{{ $t('settings.channelsEmpty') }}</div>
@@ -12,14 +17,14 @@
         data-testid="channel-row"
         @click="selectProvider(index)"
       >
-        <div class="sp-item-avatar">{{ providerAvatar(provider, index) }}</div>
+        <div class="sp-item-avatar">{{ avatarFor(provider) }}</div>
         <div class="sp-item-info">
-          <div class="sp-item-name">{{ provider.name || $t('settings.defaultProvider') }}</div>
-          <div class="sp-item-url" :title="rowDetail(provider)">{{ rowDetail(provider) }}</div>
+          <div class="sp-item-name">{{ nameFor(provider) }}</div>
+          <div class="sp-item-url" :title="detailFor(provider)">{{ detailFor(provider) }}</div>
         </div>
         <div class="sp-item-actions">
-          <span v-if="activeIdx === index" class="sp-inuse-badge">{{ $t('settings.inUse') }}</span>
-          <button v-else class="sp-item-btn use" :disabled="saving" @click.stop="activate(index)">
+          <span v-if="activeIdx === index" class="sp-inuse-badge" :title="$t('settings.currentInUse')">{{ $t('settings.inUse') }}</span>
+          <button v-else class="sp-item-btn use" :disabled="saving" :title="$t('settings.useThisConfig')" @click.stop="activate(index)">
             <svg width="14" height="14" viewBox="0 0 12 12"><polygon points="3,2 10,6 3,10" fill="currentColor"/></svg>{{ $t('settings.enable') }}
           </button>
           <button class="sp-item-btn icon edit" :disabled="saving" @click.stop="openEdit(index)" :title="$t('settings.edit')">
@@ -28,9 +33,22 @@
           <button class="sp-item-btn icon copy" :disabled="saving" @click.stop="copyProvider(index)" :title="$t('settings.copy')">
             <svg width="14" height="14" viewBox="0 0 12 12"><rect x="4" y="4" width="6" height="6" stroke="currentColor" stroke-width="1" fill="none" rx="1"/><path d="M2 8 L2 2 L8 2" stroke="currentColor" stroke-width="1" fill="none"/></svg>
           </button>
-          <button v-if="canValidate" class="sp-item-btn validate" :class="{ icon: validatingIdx !== index }" :disabled="validatingIdx >= 0" @click.stop="validateProvider(index)" :title="$t('settings.validateKey')">
-            <svg v-if="validatingIdx !== index" width="14" height="14" viewBox="0 0 12 12"><path d="M2 6 L5 9 L10 3" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
-            <span v-else class="sp-validating-dot"></span>
+          <template v-if="$slots['row-actions']">
+            <span class="sp-row-actions"><slot name="row-actions" :provider="provider" :index="index" /></span>
+          </template>
+          <button
+            v-if="canValidate"
+            class="sp-item-btn validate"
+            :class="validatingIdx === index ? 'is-validating' : 'icon'"
+            :disabled="validatingIdx === index"
+            @click.stop="validateProvider(index)"
+            :title="$t('settings.validateKey')"
+          >
+            <template v-if="validatingIdx === index">
+              <span class="sp-validating-dot"></span>
+              <span class="sp-validating-text">{{ $t('settings.validating') }}</span>
+            </template>
+            <svg v-else width="14" height="14" viewBox="0 0 12 12"><path d="M2 6 L5 9 L10 3" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
           </button>
           <button class="sp-item-btn icon del" :disabled="saving" @click.stop="removeProvider(index)" :title="$t('settings.delete')">
             <svg width="14" height="14" viewBox="0 0 12 12"><path d="M3 3 L9 9 M9 3 L3 9" stroke="currentColor" stroke-width="1.5"/></svg>
@@ -38,27 +56,90 @@
         </div>
       </div>
     </div>
-    <button class="sp-add-btn" :disabled="saving" @click="addProvider">{{ $t('agent.addProvider') }}</button>
+    <button class="sp-add-btn" :disabled="saving" @click="addProvider">{{ $t('agent.addChannel') }}</button>
 
     <ProviderChannelForm
       :visible="formVisible"
       :provider="draft"
       :is-new="isNew"
       :had-api-key="draftHadApiKey"
-      :kind="kind"
       :api="api"
+      :adapter="resolvedAdapter"
+      :copy="formCopy"
+      :key-apply-url="keyApplyUrl"
+      :api-base-type="resolvedApiBaseType"
+      :avatar-letter="avatarLetter"
       :model-options="normalizedModelOptions"
       :session-models="sessionModels"
       :endpoint-models-read-only="endpointModelsReadOnly"
-      :channel-defaults="channelDefaults"
       :api-formats="apiFormats"
       :effort-options="normalizedEffortOptions"
       :effort-note="effortNote"
-      :avatar-fallback="avatarFallback"
+      :channel-defaults="channelDefaults"
       :saving="saving"
       @save="handleFormSave"
       @close="formVisible = false"
-    />
+    >
+      <template v-if="$slots['before-fields']" #before-fields="slotProps">
+        <slot name="before-fields" v-bind="slotProps" />
+      </template>
+      <template v-if="$slots.fields" #fields="slotProps">
+        <slot name="fields" v-bind="slotProps" />
+      </template>
+      <template #fields-extra="slotProps">
+        <slot name="fields-extra" v-bind="slotProps" />
+        <template v-if="legacyKind && !$slots['fields-extra']">
+          <div class="setting-group">
+            <label class="setting-label">{{ $t('agent.thinkingEffort') }}</label>
+            <div v-if="legacyShowsEffortNote(slotProps.draft.api)" class="setting-tip" data-testid="channel-effort-note">{{ effortNote }}</div>
+            <ChannelFieldSelect
+              v-else
+              :model-value="slotProps.draft.effort"
+              :options="normalizedEffortOptions"
+              :placeholder="$t('agent.followSessionDefault')"
+              @update:model-value="slotProps.draft.effort = $event"
+            />
+          </div>
+          <template v-if="legacyKind === 'antigravity'">
+            <ChannelFieldSelect
+              :label="$t('agent.antigravityDefaultRunMode')"
+              :model-value="slotProps.draft.runMode"
+              :options="legacyRunModeOptions"
+              @update:model-value="slotProps.draft.runMode = $event"
+            />
+            <div class="setting-group">
+              <label class="setting-checkbox">
+                <input
+                  type="checkbox"
+                  :checked="slotProps.draft.noProxy !== false"
+                  @change="slotProps.draft.noProxy = $event.target.checked"
+                />
+                <span>{{ $t('agent.antigravityNoProxy') }}</span>
+              </label>
+            </div>
+          </template>
+          <ChannelFieldSelect
+            v-if="legacyKind === 'codebuddy'"
+            :label="$t('agent.cbDefaultRunMode')"
+            :model-value="slotProps.draft.permissionMode"
+            :options="legacyPermissionOptions"
+            @update:model-value="slotProps.draft.permissionMode = $event"
+          />
+        </template>
+      </template>
+      <template v-if="$slots['model-advanced']" #model-advanced="slotProps">
+        <slot name="model-advanced" v-bind="slotProps" />
+      </template>
+      <template v-if="$slots['model-actions']" #model-actions="slotProps">
+        <slot name="model-actions" v-bind="slotProps" />
+      </template>
+      <template v-if="$slots.permissions" #permissions="slotProps">
+        <slot name="permissions" v-bind="slotProps" />
+      </template>
+      <template v-if="$slots['after-fields']" #after-fields="slotProps">
+        <slot name="after-fields" v-bind="slotProps" />
+      </template>
+    </ProviderChannelForm>
     <ConfirmDialog ref="confirmRef" />
   </section>
 </template>
@@ -69,40 +150,46 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import ConfirmDialog from './ConfirmDialog.vue'
 import ProviderChannelForm from './ProviderChannelForm.vue'
+import ChannelFieldSelect from './channelFields/ChannelFieldSelect.vue'
 import { describeProbe, keepModelEntries, toModelIds } from '../utils/channelFormModel.mjs'
+import { genericRead, genericWrite, validateChannelDraft } from '../utils/channelFormDraft.mjs'
+import {
+  buildCopyRow,
+  channelDisplayName,
+  channelRowDetail,
+  nextActiveIndexAfterDelete,
+  resolveAvatarLetter,
+} from '../utils/channelListModel.mjs'
 
 const props = defineProps({
-  kind: { type: String, required: true },
+  /** 已废弃：旧调用方传入的地址预设类型。新契约使用 `apiBaseType`；这里只作兼容。 */
+  kind: { type: String, default: '' },
+  apiBaseType: { type: String, default: '' },
   /** `get / set / activate` 读写渠道列表；`probe({ providerId, url, key })` 是真实验证（可选）。 */
   api: { type: Object, required: true },
-  modelOptions: { type: Array, default: () => [] },
-  /**
-   * 型号清单的真实来源（可选，`[{ id, name }]`），直接透传给表单：有的话表单的勾选清单优先列它。
-   * 目前只有 Antigravity 传（CLI 会话实际提供的型号）；不传的调用方行为与原来完全一样。
-   */
-  sessionModels: { type: Array, default: () => [] },
-  /**
-   * 端点返回的型号清单在表单里只读展示（只列名字、不可勾选），直接透传给表单。
-   * 这一家会话清单里的名字与端点侧的不是一套时传 true（目前只有 Antigravity）；不传时行为与原来完全一样。
-   */
-  endpointModelsReadOnly: { type: Boolean, default: false },
-  /**
-   * 新渠道的初始值 `{ model, models }`，可选：默认模型与其他模型一开始就填好，用户仍可改。
-   * 不传时新渠道是空白的（与原来一样）。
-   */
+  /** 数据适配：read / write / validate / cleanProvider / rowDetail / name / mirrorModels；缺省走公共实现。 */
+  adapter: { type: Object, default: () => ({}) },
+  /** 删除当前渠道后的 active 策略：`activate-adjacent` | `none`。 */
+  listPolicy: { type: Object, default: () => ({ onDeleteActive: 'none' }) },
+  /** 头像字母回退（profile 覆写）；空则回退 '?'。 */
+  avatarLetter: { type: String, default: '' },
+  /** 新渠道初始值 `{ defaultAuthMode?, model?, models? }`。 */
   channelDefaults: { type: Object, default: () => ({}) },
-  /**
-   * 这一家可选的 API 格式（渠道存的 api 取值），直接透传给表单：非空时表单出现“API 格式”选择、
-   * 地址下拉按格式筛选、保存时带上 api。目前只有 WorkBuddy 传；不传时行为与原来完全一样。
-   */
+  modelOptions: { type: Array, default: () => [] },
+  sessionModels: { type: Array, default: () => [] },
+  endpointModelsReadOnly: { type: Boolean, default: false },
+  /** 这一家可选的 API 格式（渠道存的 api 取值）；非空时表单出现“API 格式”选择。 */
   apiFormats: { type: Array, default: () => [] },
   effortOptions: { type: Array, default: () => [] },
-  /** 非空时表单用它代替档位下拉（已翻译的说明），不传时行为与原来完全一样。 */
+  /** 非空时表单用它代替档位下拉（已翻译的说明）。 */
   effortNote: { type: String, default: '' },
+  keyApplyUrl: { type: String, default: 'https://www.mindcraft.com.cn/#/apiKeys' },
+  /** 文案覆盖键（标题 / 字段标签 / 提示等）。 */
+  copy: { type: Object, default: () => ({}) },
 })
 const emit = defineEmits(['changed'])
 const { t } = useI18n()
-const GOOGLE_BASE_URL = 'https://generativelanguage.googleapis.com'
+
 const rows = ref([])
 const activeIdx = ref(-1)
 const selectedIdx = ref(-1)
@@ -120,39 +207,148 @@ const draftHadApiKey = ref(false)
 
 function normalizeOptions(options) {
   return (Array.isArray(options) ? options : []).map(option => typeof option === 'string'
-    ? { id: option, name: option }
-    : { id: option.id ?? option.value, name: option.name || option.label || option.id || option.value })
+    ? { id: option, name: option, labelKey: '' }
+    : { id: option.id ?? option.value, name: option.name || option.label || option.id || option.value, labelKey: option.labelKey || '' })
     .filter(option => option.id)
 }
 const normalizedModelOptions = computed(() => normalizeOptions(props.modelOptions))
 const normalizedEffortOptions = computed(() => normalizeOptions(props.effortOptions))
+const legacyRunModeOptions = [
+  { id: 'default', labelKey: 'agent.antigravityRunModeDefault' },
+  { id: 'accept-edits', labelKey: 'agent.antigravityRunModeAcceptEdits' },
+  { id: 'plan', labelKey: 'agent.antigravityRunModePlan' },
+]
+const legacyPermissionOptions = [
+  { id: 'readonly', labelKey: 'agent.runModeReadonly' },
+  { id: 'auto', labelKey: 'agent.runModeAuto' },
+]
+
+// ── 旧调用方兼容（C 块接入 adapter/copy 后移除） ─────────────────────────────────────
+// 现有 Antigravity / WorkBuddy 的 APISetting 只传了 `kind`，没有传 adapter / copy。
+// 这里为它们补齐与迁移前相同的缺省行为；一旦调用方传入新的 adapter 声明，这层兼容不生效。
+const legacyKind = computed(() => {
+  const custom = props.adapter || {}
+  if (typeof custom.read === 'function' || typeof custom.write === 'function' || typeof custom.cleanProvider === 'function') return ''
+  return props.kind === 'antigravity' || props.kind === 'codebuddy' ? props.kind : ''
+})
+const resolvedApiBaseType = computed(() => props.apiBaseType || props.kind || '')
 
 function cleanProvider(provider) {
+  if (typeof props.adapter?.cleanProvider === 'function') return props.adapter.cleanProvider(provider)
+  const kind = props.adapter && (typeof props.adapter.read === 'function' || typeof props.adapter.write === 'function')
+    ? ''
+    : (props.kind === 'antigravity' || props.kind === 'codebuddy' ? props.kind : '')
   const clone = JSON.parse(JSON.stringify(provider || {}))
   delete clone.clearApiKey
   // 渠道声明的全部模型：默认模型在前，字符串或 { id } 条目都归一成 ID。
   clone.models = toModelIds(clone.models, clone.model)
-  mirrorDeclaredModels(clone)
-  if (props.kind === 'antigravity') {
-    clone.thoughtLevel = clone.effort !== undefined ? clone.effort : (clone.thoughtLevel || '')
-    clone.runMode = ['default', 'accept-edits', 'plan'].includes(clone.runMode) ? clone.runMode : 'default'
-    clone.noProxy = clone.noProxy !== false
-  } else {
-    clone.permissionMode = clone.permissionMode === 'auto' ? 'auto' : 'readonly'
-  }
+  mirrorDeclaredModels(clone, kind)
+  applyLegacyProviderDefaults(clone, kind)
   return clone
 }
 
 /**
- * 两家的存储都以 settingsConfig 里的模型清单为准（Antigravity 的 gateway.models、
- * WorkBuddy 的 models），所以表单改了 `models` 时同步进去；WorkBuddy 保留条目上的其它字段。
+ * 存储以 settingsConfig 里的模型清单为准（gateway.models / models），所以表单改了 `models` 时同步进去。
  */
-function mirrorDeclaredModels(provider) {
+function mirrorDeclaredModels(provider, kind) {
+  if (typeof props.adapter?.mirrorModels === 'function') { props.adapter.mirrorModels(provider); return }
   const settings = provider.settingsConfig
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return
-  provider.settingsConfig = props.kind === 'antigravity'
-    ? { ...settings, gateway: { ...(settings.gateway || {}), models: [...provider.models] } }
-    : { ...settings, models: keepModelEntries(settings.models, provider.models) }
+  if (kind === 'antigravity') {
+    provider.settingsConfig = { ...settings, gateway: { ...(settings.gateway || {}), models: [...provider.models] } }
+  } else if (kind === 'codebuddy') {
+    provider.settingsConfig = { ...settings, models: keepModelEntries(settings.models, provider.models) }
+  } else if (settings.gateway && typeof settings.gateway === 'object' && !Array.isArray(settings.gateway)) {
+    provider.settingsConfig = { ...settings, gateway: { ...settings.gateway, models: [...provider.models] } }
+  } else {
+    provider.settingsConfig = { ...settings, models: keepModelEntries(settings.models, provider.models) }
+  }
+}
+
+function applyLegacyProviderDefaults(provider, kind) {
+  if (kind === 'antigravity') {
+    provider.thoughtLevel = provider.effort !== undefined ? provider.effort : (provider.thoughtLevel || '')
+    provider.runMode = ['default', 'accept-edits', 'plan'].includes(provider.runMode) ? provider.runMode : 'default'
+    provider.noProxy = provider.noProxy !== false
+  } else if (kind === 'codebuddy') {
+    provider.permissionMode = provider.permissionMode === 'auto' ? 'auto' : 'readonly'
+  }
+}
+
+function legacyRead(provider, kind) {
+  const read = genericRead(provider)
+  if (kind === 'antigravity') {
+    read.effort = read.effort || read.thoughtLevel || ''
+    read.runMode = ['default', 'accept-edits', 'plan'].includes(read.runMode) ? read.runMode : 'default'
+    read.noProxy = read.noProxy !== false
+  } else if (kind === 'codebuddy') {
+    read.effort = read.effort || ''
+    read.permissionMode = read.permissionMode === 'auto' ? 'auto' : 'readonly'
+  }
+  return read
+}
+
+function legacyWrite(currentDraft, ctx, kind) {
+  const row = genericWrite(currentDraft, ctx)
+  if (kind === 'antigravity') {
+    row.effort = currentDraft.effort !== undefined ? currentDraft.effort : ''
+    row.thoughtLevel = row.effort
+    row.runMode = ['default', 'accept-edits', 'plan'].includes(currentDraft.runMode) ? currentDraft.runMode : 'default'
+    row.noProxy = currentDraft.noProxy !== false
+  } else if (kind === 'codebuddy') {
+    row.effort = currentDraft.effort !== undefined ? currentDraft.effort : ''
+    row.permissionMode = currentDraft.permissionMode === 'auto' ? 'auto' : 'readonly'
+  }
+  return row
+}
+
+const legacyAdapter = computed(() => {
+  const kind = legacyKind.value
+  if (!kind) return null
+  return {
+    read: provider => legacyRead(provider, kind),
+    write: (currentDraft, ctx) => legacyWrite(currentDraft, ctx, kind),
+    validate: (currentDraft, ctx) => validateChannelDraft(currentDraft, { ...ctx, requireUrl: kind === 'codebuddy' }),
+  }
+})
+
+const resolvedAdapter = computed(() => {
+  const custom = props.adapter && typeof props.adapter === 'object' ? props.adapter : {}
+  const legacy = legacyAdapter.value
+  if (!legacy) return custom
+  return {
+    ...custom,
+    read: typeof custom.read === 'function' ? custom.read : legacy.read,
+    write: typeof custom.write === 'function' ? custom.write : legacy.write,
+    validate: typeof custom.validate === 'function' ? custom.validate : legacy.validate,
+  }
+})
+
+const formCopy = computed(() => {
+  const custom = props.copy && typeof props.copy === 'object' ? props.copy : {}
+  const kind = legacyKind.value
+  if (kind === 'antigravity') {
+    return {
+      urlLabelKey: 'agent.antigravityBaseUrl',
+      urlPlaceholder: 'https://generativelanguage.googleapis.com',
+      endpointHintKey: 'agent.geminiEndpointHint',
+      urlOptional: true,
+      defaultModelPlaceholder: 'agent.modelIdPlaceholder',
+      ...custom,
+    }
+  }
+  if (kind === 'codebuddy') {
+    return { urlLabelKey: 'agent.cbBaseUrl', requireUrl: true, ...custom }
+  }
+  return custom
+})
+
+function legacyShowsEffortNote(apiValue) {
+  const ids = (Array.isArray(props.apiFormats) ? props.apiFormats : [])
+    .map(item => (typeof item === 'string' ? item : item?.id))
+    .filter(Boolean)
+  const responses = ids.length > 0 && (apiValue === 'openai-responses' || apiValue === 'responses')
+  return Boolean(props.effortNote) && !responses
 }
 
 async function loadProviders() {
@@ -163,21 +359,30 @@ async function loadProviders() {
     rows.value = Array.isArray(result?.providers) ? result.providers : []
     activeIdx.value = Number.isInteger(result?.activeIdx) ? result.activeIdx : -1
     if (selectedIdx.value >= rows.value.length) selectedIdx.value = rows.value.length - 1
-    // 与 Claude Code / Codex 相同：刚打开时“使用中”的渠道就是带底色的选中行。
     if (selectedIdx.value < 0) selectedIdx.value = activeIdx.value
   } catch (err) {
     error.value = String(err?.message || err)
   }
 }
 
-function providerAvatar(provider, index) {
-  const name = String(provider?.name || '').trim()
-  return name ? name[0].toUpperCase() : String(index + 1)
+function avatarFor(provider) {
+  return resolveAvatarLetter(provider, { fallback: props.avatarLetter })
 }
 
-function rowDetail(provider) {
-  const url = String(provider?.url || '').trim()
-  return url || (props.kind === 'antigravity' ? GOOGLE_BASE_URL : provider?.model || '')
+function nameFor(provider) {
+  if (typeof resolvedAdapter.value.name === 'function') {
+    const custom = resolvedAdapter.value.name(provider, { t })
+    if (custom) return custom
+  }
+  return channelDisplayName(provider, { defaultName: t('settings.defaultProvider') })
+}
+
+function detailFor(provider) {
+  if (typeof resolvedAdapter.value.rowDetail === 'function') {
+    const custom = resolvedAdapter.value.rowDetail(provider, { t })
+    if (custom) return custom
+  }
+  return channelRowDetail(provider, { fallbackLabel: t('settings.defaultAddress') })
 }
 
 function selectProvider(index) {
@@ -211,13 +416,15 @@ async function persist(providers, { activateIndex = -1 } = {}) {
 function addProvider() {
   isNew.value = true
   editingIndex.value = -1
-  // 调用方给了新渠道的初始值就用它（Antigravity：默认型号与其他型号一开始就填好）
   const defaults = props.channelDefaults && typeof props.channelDefaults === 'object' ? props.channelDefaults : {}
+  const kind = props.adapter && (typeof props.adapter.read === 'function' || typeof props.adapter.write === 'function')
+    ? ''
+    : props.kind
   draft.value = cleanProvider({
     name: '', note: '', url: '', key: '', effort: '',
     model: String(defaults.model || ''),
     models: Array.isArray(defaults.models) ? [...defaults.models] : [],
-    ...(props.kind === 'antigravity' ? { runMode: 'default', noProxy: true } : { permissionMode: 'readonly' }),
+    ...(kind === 'antigravity' ? { runMode: 'default', noProxy: true } : kind === 'codebuddy' ? { permissionMode: 'readonly' } : {}),
   })
   draftHadApiKey.value = false
   formVisible.value = true
@@ -251,24 +458,19 @@ async function handleFormSave(provider) {
 async function copyProvider(index) {
   const source = rows.value[index]
   if (!source) return
-  const copy = cleanProvider(source)
-  delete copy.id
-  copy.name = `${source.name || t('settings.unnamed')}${t('settings.copySuffix')}`
-  if (source.id) copy.copyFromId = source.id
-  else copy.copyFromIndex = index
+  const copy = buildCopyRow(cleanProvider(source), index, {
+    copySuffix: t('settings.copySuffix'),
+    unnamedLabel: t('settings.unnamed'),
+  })
   const providers = rows.value.map(cleanProvider)
   providers.splice(index + 1, 0, copy)
   if (await persist(providers)) selectedIdx.value = index + 1
 }
 
 async function activate(index) {
-  // 与 Claude Code / Codex 相同：点“启用”的这一行同时成为带底色的选中行。
   selectedIdx.value = index
   await persist(rows.value.map(cleanProvider), { activateIndex: index })
 }
-
-/** 弹窗头像在名称为空时显示这一行在列表里的序号（与列表行的头像同一规则）。 */
-const avatarFallback = computed(() => String((isNew.value ? rows.value.length : editingIndex.value) + 1))
 
 /** 真实验证：主进程用这一行已保存的 Key 向端点请求一次模型列表；Key 不回传渲染端。 */
 async function validateProvider(index) {
@@ -301,10 +503,17 @@ async function removeProvider(index) {
   })
   if (!confirmed) return
   const wasActive = activeIdx.value === index
-  const providers = rows.value.filter((_, itemIndex) => itemIndex !== index).map(cleanProvider)
-  if (!(await persist(providers))) return
-  // Deleting the channel in use leaves no channel in use on purpose; nothing else lends its key.
-  if (wasActive) ElMessage.info(t('agent.activeChannelDeleted'))
+  const remaining = rows.value.filter((_, itemIndex) => itemIndex !== index)
+  const policy = props.listPolicy?.onDeleteActive === 'activate-adjacent' ? 'activate-adjacent' : 'none'
+  const nextIdx = nextActiveIndexAfterDelete(index, remaining.length, policy)
+  const cleaned = remaining.map(cleanProvider)
+  if (wasActive && policy === 'activate-adjacent' && remaining.length > 0) {
+    if (!(await persist(cleaned, { activateIndex: nextIdx }))) return
+    return
+  }
+  if (!(await persist(cleaned))) return
+  // Deleting the channel in use leaves no channel in use on purpose unless the caller declared adjacency.
+  if (wasActive && policy === 'none') ElMessage.info(t('agent.activeChannelDeleted'))
 }
 
 defineExpose({ loadProviders })
@@ -318,5 +527,16 @@ defineExpose({ loadProviders })
   margin-bottom: 8px; padding: 8px 10px; border-radius: 6px;
   color: var(--cc-error); background: var(--cc-error-bg); font-size: 12px; line-height: 1.5;
   overflow-wrap: anywhere;
+}
+.setting-group { display: flex; flex-direction: column; gap: 5px; }
+.setting-label { font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
+.setting-tip { font-size: 12px; color: var(--cc-text-dim); line-height: 1.4; }
+.setting-checkbox {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 20px;
+  font-size: 12px; color: var(--cc-text-secondary); cursor: pointer; user-select: none;
+}
+.setting-checkbox input {
+  width: 14px; height: 14px; margin: 0; flex-shrink: 0;
+  accent-color: var(--cc-primary); cursor: pointer;
 }
 </style>

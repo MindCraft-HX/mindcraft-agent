@@ -2,10 +2,15 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import {
+  apiFormatLabelKey,
   buildChannelModels,
+  buildModelSuggestions,
   describeProbe,
   groupModelChoices,
   keepModelEntries,
+  normalizeApiFormat,
+  presetFormatForApi,
+  presetFormatToApi,
   probeErrorReason,
   splitChannelModels,
   toModelIds,
@@ -112,6 +117,35 @@ test('probe results become short, localised text with the key already removed up
   ]) {
     assert.equal(probeErrorReason({ error }, t), text)
   }
+})
+
+test('API format helpers normalize values, map presets and resolve option labels', () => {
+  const WB = ['openai-completions', 'openai-responses']
+  const CX = ['responses', 'chat']
+  assert.equal(normalizeApiFormat('', WB), 'openai-completions')
+  assert.equal(normalizeApiFormat('openai-responses', WB), 'openai-responses')
+  assert.equal(normalizeApiFormat('anthropic-messages', WB), 'openai-completions')
+  assert.equal(normalizeApiFormat('responses', CX), 'responses')
+  assert.equal(normalizeApiFormat('openai-completions', CX), 'chat')
+  assert.equal(normalizeApiFormat('responses', []), '')
+  assert.equal(presetFormatForApi('openai-responses', WB), 'responses')
+  assert.equal(presetFormatForApi('chat', CX), 'chat')
+  assert.equal(presetFormatForApi('anything', []), '')
+  assert.equal(presetFormatToApi('responses', WB), 'openai-responses')
+  assert.equal(presetFormatToApi('chat', WB), 'openai-completions')
+  assert.equal(presetFormatToApi('chat', CX), 'chat')
+  assert.equal(presetFormatToApi('responses', []), '')
+  assert.equal(apiFormatLabelKey('responses'), 'agent.apiFormatResponses')
+  assert.equal(apiFormatLabelKey('chat'), 'agent.apiFormatChat')
+  assert.equal(apiFormatLabelKey('openai-completions'), 'agent.apiFormatChatCompletions')
+  assert.equal(apiFormatLabelKey('openai-responses'), 'agent.apiFormatOpenaiResponses')
+  assert.equal(apiFormatLabelKey('unknown'), '')
+  assert.deepEqual(buildModelSuggestions({
+    selectedIds: ['a'], sessionModels: [{ id: 'b' }, 'a'], fetched: [{ id: 'c', name: 'C' }], modelOptions: ['d', 'c'],
+  }), ['a', 'b', 'c', 'd'])
+  assert.deepEqual(buildModelSuggestions({
+    selectedIds: ['x'], sessionModels: [], fetched: ['endpoint'], modelOptions: ['m'], endpointModelsReadOnly: true,
+  }), ['x', 'm'])
 })
 
 test('what the form saves round-trips through both storage shapes with every model kept', () => {

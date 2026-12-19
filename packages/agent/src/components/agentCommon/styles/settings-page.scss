@@ -359,6 +359,22 @@
   animation: settings-spin 0.8s linear infinite;
   display: inline-block;
 }
+.sp-validating-text {
+  font-size: 11px;
+  line-height: 1;
+}
+/* 验证中：图标按钮临时变成“转圈 + 文字”，只禁用这一个按钮。 */
+.sp-item-btn.validate.is-validating {
+  padding: 0 8px;
+  gap: 6px;
+  color: var(--cc-text-dim);
+}
+/* 行内操作插槽（复制与验证之间的声明项）包一层，保持与图标按钮一致的高度与间距。 */
+.sp-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
 @keyframes settings-spin { to { transform: rotate(360deg); } }
 .sp-add-btn {
   margin-top: 10px;

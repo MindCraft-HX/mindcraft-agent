@@ -94,3 +94,73 @@ export function describeProbe(result, t) {
   }
   return { kind: 'error', text: t('agent.connectionFailed', { reason: probeErrorReason(result, t) }) }
 }
+
+// ── 渠道的 API 格式（OpenAI 系端点）：表单下拉与地址预设联动 ─────────────────────────────
+
+function apiFormatIds(formats) {
+  return (Array.isArray(formats) ? formats : [])
+    .map(item => (typeof item === 'string' ? item : item?.id))
+    .filter(Boolean)
+}
+
+/** 已保存 / 传入的 api 值 → 表单提供的某个格式 id；没有可选格式时返回 ''。 */
+export function normalizeApiFormat(value, formats = []) {
+  const offered = apiFormatIds(formats)
+  if (!offered.length) return ''
+  const raw = String(value ?? '').trim()
+  if (offered.includes(raw)) return raw
+  const responses = raw === 'responses' || raw === 'openai-responses'
+  const chat = raw === 'chat' || raw === 'openai-completions'
+  if (responses) return offered.find(id => id === 'openai-responses' || id === 'responses') || offered[0]
+  if (chat) return offered.find(id => id === 'openai-completions' || id === 'chat') || offered[0]
+  return offered[0]
+}
+
+/** 渠道的 API 格式 → 地址预设的协议筛选（'chat' | 'responses'）；没有可选格式时不筛。 */
+export function presetFormatForApi(value, formats = []) {
+  if (!apiFormatIds(formats).length) return ''
+  const raw = String(value ?? '').trim()
+  return raw === 'responses' || raw === 'openai-responses' ? 'responses' : 'chat'
+}
+
+/** 地址预设的协议 → 表单提供的某个格式 id；不在可选项里时返回 ''。 */
+export function presetFormatToApi(presetFormat, formats = []) {
+  const offered = apiFormatIds(formats)
+  if (!offered.length) return ''
+  if (presetFormat === 'responses') {
+    return offered.find(id => id === 'openai-responses' || id === 'responses') || ''
+  }
+  if (presetFormat === 'chat') {
+    return offered.find(id => id === 'openai-completions' || id === 'chat') || ''
+  }
+  return ''
+}
+
+/** 渠道的 API 格式 id → 选项文案的 i18n 键（供未传自定义文案的调用方使用）。 */
+export function apiFormatLabelKey(id) {
+  if (id === 'responses') return 'agent.apiFormatResponses'
+  if (id === 'chat') return 'agent.apiFormatChat'
+  if (id === 'openai-responses') return 'agent.apiFormatOpenaiResponses'
+  if (id === 'openai-completions') return 'agent.apiFormatChatCompletions'
+  return ''
+}
+
+/**
+ * 表单“默认模型”输入框的候选清单：当前已选的全部模型 → CLI 会话实际提供的模型 →
+ * 端点返回的模型（只读端点清单不列）→ 调用方给的建议；去重并保持顺序。
+ */
+export function buildModelSuggestions({
+  selectedIds = [],
+  sessionModels = [],
+  fetched = [],
+  modelOptions = [],
+  endpointModelsReadOnly = false,
+} = {}) {
+  const ids = [
+    ...toModelIds(selectedIds, ''),
+    ...toModelItems(sessionModels).map(item => item.id),
+    ...(endpointModelsReadOnly ? [] : toModelItems(fetched).map(item => item.id)),
+    ...toModelIds(modelOptions, ''),
+  ]
+  return [...new Set(ids.filter(Boolean))]
+}
