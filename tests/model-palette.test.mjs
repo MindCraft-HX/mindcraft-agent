@@ -164,6 +164,90 @@ test('ModelPalette compiles and renders models, current check, effort slider wit
   assert.match(html, /aria-checked="true"/)
 })
 
+test('ModelPalette keeps the model list internally scrollable with a sticky footer and thin custom scrollbar', async () => {
+  const source = read(COMPONENT)
+  const template = source.slice(0, source.indexOf('<script setup>'))
+  const style = source.slice(source.indexOf('<style scoped>'))
+  const listIndex = template.indexOf('data-testid="model-palette-list"')
+  const footerIndex = template.indexOf('data-testid="model-palette-footer"')
+  assert.ok(listIndex >= 0 && footerIndex > listIndex, 'footer follows the scrollable model list')
+  const footerMarkup = template.slice(footerIndex, template.indexOf('</template>', footerIndex))
+  assert.match(footerMarkup, /model-palette-effort/)
+  assert.match(footerMarkup, /model-palette-version-hint/)
+  assert.match(footerMarkup, /model-palette-thinking/)
+  assert.match(template, /v-if="hasFooter" class="model-palette-footer"/)
+
+  // Panel is a flex column constrained to the viewport; only the list scrolls.
+  const panelBlock = style.slice(style.indexOf('.model-palette {'), style.indexOf('}', style.indexOf('.model-palette {')))
+  assert.match(panelBlock, /max-height:\s*min\(calc\(100vh - 32px\), 480px\)/)
+  assert.match(panelBlock, /display:\s*flex/)
+  assert.match(panelBlock, /flex-direction:\s*column/)
+  assert.match(panelBlock, /overflow:\s*hidden/)
+  assert.doesNotMatch(panelBlock, /overflow-y:\s*auto/, 'the whole panel should not be the scroll container')
+  assert.doesNotMatch(panelBlock, /(?:^|\s)height:\s*\d/, 'no fixed height: short model lists leave no extra blank space')
+
+  const listBlock = style.slice(style.indexOf('.model-palette-list {'), style.indexOf('}', style.indexOf('.model-palette-list {')))
+  assert.match(listBlock, /flex:\s*0 1 auto/)
+  assert.match(listBlock, /min-height:\s*0/)
+  assert.match(listBlock, /max-height:\s*min\(44vh, 320px\)/)
+  assert.match(listBlock, /overflow-y:\s*auto/)
+  assert.match(listBlock, /overscroll-behavior:\s*contain/)
+  assert.match(listBlock, /scrollbar-width:\s*auto/)
+  assert.match(listBlock, /scrollbar-color:\s*auto/, 'overrides the shell-wide standard properties so WebKit pseudo styles apply in Chromium')
+
+  // Thin themed scrollbar matching settings-page.scss; WebKit rules stay active in Chromium.
+  assert.match(style, /\.model-palette-list::-webkit-scrollbar \{ width: 6px; height: 6px; \}/)
+  assert.match(style, /\.model-palette-list::-webkit-scrollbar-track \{ background: transparent; \}/)
+  assert.match(style, /\.model-palette-list::-webkit-scrollbar-thumb \{[^}]*background: var\(--cc-scrollbar-thumb\);[^}]*border-radius: 3px;/)
+  assert.match(style, /\.model-palette-list::-webkit-scrollbar-thumb:hover \{ background: var\(--cc-scrollbar-thumb-hover\); \}/)
+  assert.match(style, /@supports \(-moz-appearance: none\) \{[\s\S]{0,220}scrollbar-width: thin;[\s\S]{0,140}scrollbar-color: var\(--cc-scrollbar-thumb\) transparent;/)
+
+  const footerBlock = style.slice(style.indexOf('.model-palette-footer {'), style.indexOf('}', style.indexOf('.model-palette-footer {')))
+  assert.match(footerBlock, /flex:\s*0 0 auto/)
+  assert.match(footerBlock, /position:\s*sticky/)
+  assert.match(footerBlock, /bottom:\s*0/)
+  assert.match(footerBlock, /background:\s*var\(--cc-bg-elevated\)/)
+})
+
+test('ModelPalette renders a long account model catalog inside the list with the effort controls in the footer', async () => {
+  const models = [
+    'MiniMax-M4-Highspeed', 'DeepSeek-V4.1-Flash', 'GLM-5.4', 'GLM-5.3', 'GLM-5.3-Flash',
+    'GLM-5.2', 'Space-Bunny', 'MiniMax-M3.1-Flash', 'Kimi-K3.1-Pro', 'Kimi-K3',
+    'Kimi-K2.8-Preview', 'DeepSeek-V4-Pro', 'Step-5', 'Xiaomi MiMo-V2.6-Pro', 'hy4flash-free',
+  ].map((name, index) => ({ id: name, name, desc: `x${(index + 1) / 10} credits` }))
+  const html = await renderComponent(modelPalette.component, {
+    visible: true,
+    models,
+    currentModel: 'MiniMax-M4-Highspeed',
+    efforts: [
+      { id: 'low', labelKey: 'slashCmd.effortLow' },
+      { id: 'medium', labelKey: 'slashCmd.effortMedium' },
+      { id: 'high', labelKey: 'slashCmd.effortHigh' },
+      { id: 'xhigh', labelKey: 'slashCmd.effortXHigh' },
+      { id: 'max', labelKey: 'slashCmd.effortMax' },
+    ],
+    currentEffort: 'high',
+  }, { locales })
+  assert.equal((html.match(/data-model-id=/g) || []).length, 15, 'all models stay in the internally scrollable list')
+  assert.equal((html.match(/model-palette-row active/g) || []).length, 1, 'the current model keeps hover/selected highlight')
+  const listAt = html.indexOf('data-testid="model-palette-list"')
+  const footerAt = html.indexOf('data-testid="model-palette-footer"')
+  assert.ok(listAt >= 0 && footerAt > listAt)
+  assert.ok(html.indexOf('MiniMax-M4-Highspeed') > listAt && html.indexOf('MiniMax-M4-Highspeed') < footerAt)
+  const footerHtml = html.slice(footerAt)
+  assert.match(footerHtml, /data-testid="model-palette-effort"/)
+  assert.match(footerHtml, /data-testid="model-palette-slider"/)
+  assert.match(footerHtml, /data-testid="model-palette-effort-value">高</)
+  for (const label of ['低', '中', '高', '超高', '最大']) assert.match(footerHtml, new RegExp(`>${label}<`))
+
+  const noFooter = await renderComponent(modelPalette.component, {
+    visible: true,
+    models: [{ id: 'only', name: 'Only' }],
+    currentModel: 'only',
+  }, { locales })
+  assert.equal(noFooter.includes('model-palette-footer'), false, 'no empty footer/whitespace when there are no effort controls')
+})
+
 test('ModelPalette shows the disabled reason when empty, the effort note instead of dots, and the version hint', async () => {
   const empty = await renderComponent(modelPalette.component, {
     visible: true,

@@ -14,7 +14,7 @@
         <span v-if="models.length" class="model-palette-hint">{{ $t(navHintKey) }}</span>
       </div>
 
-      <div v-if="models.length" class="model-palette-list" role="listbox">
+      <div v-if="models.length" class="model-palette-list" role="listbox" data-testid="model-palette-list">
         <button
           v-for="(item, idx) in models"
           :key="`${item.id}-${idx}`"
@@ -47,90 +47,92 @@
         {{ $t(emptyTextKey) }}
       </div>
 
-      <div v-if="effortNoteKey" class="model-palette-effort model-palette-effort--note">
-        <span class="model-palette-effort-label">
-            <svg class="model-palette-effort-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 5.2a2.8 2.8 0 00-5 1.2 3 3 0 00-1.5 4.9A3 3 0 007 16.4a3 3 0 005 2.1V5.2z"/>
-              <path d="M12 5.2a2.8 2.8 0 015 1.2 3 3 0 011.5 4.9A3 3 0 0117 16.4a3 3 0 01-5 2.1V5.2z"/>
-              <path d="M9.2 9.2c.9.1 1.6.5 2 .9M14.8 9.2c-.9.1-1.6.5-2 .9M9.4 13.8c.8-.1 1.4-.4 1.9-.8M14.6 13.8c-.8-.1-1.4-.4-1.9-.8"/>
-            </svg>
-            <span>{{ $t('agent.thinkingEffort') }}</span>
-          </span>
-        <span class="model-palette-effort-note">{{ $t(effortNoteKey) }}</span>
-      </div>
-      <div v-else-if="efforts.length" class="model-palette-effort" data-testid="model-palette-effort">
-        <span class="model-palette-effort-label">
-            <svg class="model-palette-effort-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 5.2a2.8 2.8 0 00-5 1.2 3 3 0 00-1.5 4.9A3 3 0 007 16.4a3 3 0 005 2.1V5.2z"/>
-              <path d="M12 5.2a2.8 2.8 0 015 1.2 3 3 0 011.5 4.9A3 3 0 0117 16.4a3 3 0 01-5 2.1V5.2z"/>
-              <path d="M9.2 9.2c.9.1 1.6.5 2 .9M14.8 9.2c-.9.1-1.6.5-2 .9M9.4 13.8c.8-.1 1.4-.4 1.9-.8M14.6 13.8c-.8-.1-1.4-.4-1.9-.8"/>
-            </svg>
-            <span>{{ $t('agent.thinkingEffort') }}</span>
-          </span>
-        <div class="model-palette-effort-control" :class="{ disabled: effortDisabled }">
-          <div class="model-palette-slider-wrap">
-            <div class="model-palette-slider-track">
-              <div class="model-palette-slider-rail"></div>
-              <div class="model-palette-slider-fill" :style="{ width: sliderFillPercent }"></div>
-              <input
-                type="range"
-                class="model-palette-slider"
-                data-testid="model-palette-slider"
-                :min="0"
-                :max="efforts.length - 1"
-                step="1"
-                :value="sliderValue"
-                :disabled="effortDisabled"
-                :aria-label="$t('agent.thinkingEffort')"
-                :aria-valuemin="0"
-                :aria-valuemax="efforts.length - 1"
-                :aria-valuenow="sliderValue"
-                :aria-valuetext="currentEffortLabel ? $t(currentEffortLabel) : ''"
-                @input="onSliderInput"
-                @change="onSliderChange"
-              />
-            </div>
-            <div class="model-palette-ticks" role="group" :aria-label="$t('agent.thinkingEffort')">
-              <button
-                v-for="(effort, idx) in efforts"
-                :key="effort.id"
-                type="button"
-                class="model-palette-tick"
-                :class="{
-                  active: selectedEffortIndex >= 0 && idx <= selectedEffortIndex,
-                  current: idx === selectedEffortIndex,
-                }"
-                :disabled="effortDisabled"
-                :title="$t(effortLabel(effort))"
-                :aria-label="$t(effortLabel(effort))"
-                :aria-pressed="selectedEffortIndex === idx ? 'true' : 'false'"
-                :data-effort-id="effort.id"
-                @click="selectEffort(idx)"
-              >
-                <span class="model-palette-tick-mark"></span>
-                <span class="model-palette-tick-label">{{ $t(effortLabel(effort)) }}</span>
-              </button>
-            </div>
-          </div>
-          <span class="model-palette-effort-value" data-testid="model-palette-effort-value">{{ currentEffortLabel ? $t(currentEffortLabel) : '' }}</span>
+      <div v-if="hasFooter" class="model-palette-footer" data-testid="model-palette-footer">
+        <div v-if="effortNoteKey" class="model-palette-effort model-palette-effort--note">
+          <span class="model-palette-effort-label">
+              <svg class="model-palette-effort-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5.2a2.8 2.8 0 00-5 1.2 3 3 0 00-1.5 4.9A3 3 0 007 16.4a3 3 0 005 2.1V5.2z"/>
+                <path d="M12 5.2a2.8 2.8 0 015 1.2 3 3 0 011.5 4.9A3 3 0 0117 16.4a3 3 0 01-5 2.1V5.2z"/>
+                <path d="M9.2 9.2c.9.1 1.6.5 2 .9M14.8 9.2c-.9.1-1.6.5-2 .9M9.4 13.8c.8-.1 1.4-.4 1.9-.8M14.6 13.8c-.8-.1-1.4-.4-1.9-.8"/>
+              </svg>
+              <span>{{ $t('agent.thinkingEffort') }}</span>
+            </span>
+          <span class="model-palette-effort-note">{{ $t(effortNoteKey) }}</span>
         </div>
-      </div>
-      <div v-if="versionHintKey" class="model-palette-version-hint">{{ $t(versionHintKey) }}</div>
+        <div v-else-if="efforts.length" class="model-palette-effort" data-testid="model-palette-effort">
+          <span class="model-palette-effort-label">
+              <svg class="model-palette-effort-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5.2a2.8 2.8 0 00-5 1.2 3 3 0 00-1.5 4.9A3 3 0 007 16.4a3 3 0 005 2.1V5.2z"/>
+                <path d="M12 5.2a2.8 2.8 0 015 1.2 3 3 0 011.5 4.9A3 3 0 0117 16.4a3 3 0 01-5 2.1V5.2z"/>
+                <path d="M9.2 9.2c.9.1 1.6.5 2 .9M14.8 9.2c-.9.1-1.6.5-2 .9M9.4 13.8c.8-.1 1.4-.4 1.9-.8M14.6 13.8c-.8-.1-1.4-.4-1.9-.8"/>
+              </svg>
+              <span>{{ $t('agent.thinkingEffort') }}</span>
+            </span>
+          <div class="model-palette-effort-control" :class="{ disabled: effortDisabled }">
+            <div class="model-palette-slider-wrap">
+              <div class="model-palette-slider-track">
+                <div class="model-palette-slider-rail"></div>
+                <div class="model-palette-slider-fill" :style="{ width: sliderFillPercent }"></div>
+                <input
+                  type="range"
+                  class="model-palette-slider"
+                  data-testid="model-palette-slider"
+                  :min="0"
+                  :max="efforts.length - 1"
+                  step="1"
+                  :value="sliderValue"
+                  :disabled="effortDisabled"
+                  :aria-label="$t('agent.thinkingEffort')"
+                  :aria-valuemin="0"
+                  :aria-valuemax="efforts.length - 1"
+                  :aria-valuenow="sliderValue"
+                  :aria-valuetext="currentEffortLabel ? $t(currentEffortLabel) : ''"
+                  @input="onSliderInput"
+                  @change="onSliderChange"
+                />
+              </div>
+              <div class="model-palette-ticks" role="group" :aria-label="$t('agent.thinkingEffort')">
+                <button
+                  v-for="(effort, idx) in efforts"
+                  :key="effort.id"
+                  type="button"
+                  class="model-palette-tick"
+                  :class="{
+                    active: selectedEffortIndex >= 0 && idx <= selectedEffortIndex,
+                    current: idx === selectedEffortIndex,
+                  }"
+                  :disabled="effortDisabled"
+                  :title="$t(effortLabel(effort))"
+                  :aria-label="$t(effortLabel(effort))"
+                  :aria-pressed="selectedEffortIndex === idx ? 'true' : 'false'"
+                  :data-effort-id="effort.id"
+                  @click="selectEffort(idx)"
+                >
+                  <span class="model-palette-tick-mark"></span>
+                  <span class="model-palette-tick-label">{{ $t(effortLabel(effort)) }}</span>
+                </button>
+              </div>
+            </div>
+            <span class="model-palette-effort-value" data-testid="model-palette-effort-value">{{ currentEffortLabel ? $t(currentEffortLabel) : '' }}</span>
+          </div>
+        </div>
+        <div v-if="versionHintKey" class="model-palette-version-hint">{{ $t(versionHintKey) }}</div>
 
-      <div v-if="showThinking" class="model-palette-thinking">
-        <span class="model-palette-thinking-label">{{ $t(thinkingLabelKey) }}</span>
-        <button
-          type="button"
-          class="mini-toggle model-palette-thinking-toggle"
-          :class="{ active: thinking }"
-          role="switch"
-          :aria-checked="thinking ? 'true' : 'false'"
-          :data-testid="'model-palette-thinking'"
-          @click="$emit('toggle-thinking', !thinking)"
-        >
-          <span class="mini-toggle-knob"></span>
-        </button>
-      </div>
+        <div v-if="showThinking" class="model-palette-thinking">
+          <span class="model-palette-thinking-label">{{ $t(thinkingLabelKey) }}</span>
+          <button
+            type="button"
+            class="mini-toggle model-palette-thinking-toggle"
+            :class="{ active: thinking }"
+            role="switch"
+            :aria-checked="thinking ? 'true' : 'false'"
+            :data-testid="'model-palette-thinking'"
+            @click="$emit('toggle-thinking', !thinking)"
+          >
+            <span class="mini-toggle-knob"></span>
+          </button>
+        </div>
+        </div>
     </div>
   </div>
 </template>
@@ -164,6 +166,9 @@ const hoveredIndex = ref(-1)
 const selectedEffortIndex = ref(-1)
 
 const emptyTextKey = computed(() => props.disabledReasonKey || props.emptyKey)
+const hasFooter = computed(() => Boolean(
+  props.effortNoteKey || props.efforts.length || props.versionHintKey || props.showThinking,
+))
 
 function isCurrentModel(item) {
   return String(item?.id ?? '') === String(props.currentModel ?? '')
@@ -311,8 +316,11 @@ function onKeydown(event) {
 .model-palette {
   width: 420px;
   max-width: calc(100vw - 24px);
-  max-height: min(70vh, 480px);
-  overflow-y: auto;
+  max-height: min(calc(100vh - 32px), 480px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--cc-bg-elevated);
   color: var(--cc-text);
   border: 1px solid var(--cc-border-strong);
@@ -322,6 +330,7 @@ function onKeydown(event) {
   outline: none;
 }
 .model-palette-header {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -339,9 +348,42 @@ function onKeydown(event) {
   color: var(--cc-text-dim);
 }
 .model-palette-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(44vh, 320px);
   display: flex;
   flex-direction: column;
   padding: 4px 6px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  /* 覆盖壳层的全局 scrollbar-width/color：Chromium 一旦设置标准属性会忽略 ::-webkit-scrollbar。
+     Firefox 由下方 @supports 分支改用标准属性。 */
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+/* 与设置页一致的细滚动条：深色主题下不使用系统亮白滚动条。
+   Chromium/Electron 使用 ::-webkit-scrollbar（6px、主题色、hover 变量）；Firefox 用标准属性兜底。 */
+.model-palette-list::-webkit-scrollbar { width: 6px; height: 6px; }
+.model-palette-list::-webkit-scrollbar-track { background: transparent; }
+.model-palette-list::-webkit-scrollbar-thumb {
+  background: var(--cc-scrollbar-thumb);
+  border-radius: 3px;
+}
+.model-palette-list::-webkit-scrollbar-thumb:hover { background: var(--cc-scrollbar-thumb-hover); }
+@supports (-moz-appearance: none) {
+  .model-palette-list {
+    scrollbar-width: thin;
+    scrollbar-color: var(--cc-scrollbar-thumb) transparent;
+  }
+}
+.model-palette-footer {
+  flex: 0 0 auto;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--cc-bg-elevated);
+  border-top: 1px solid var(--cc-border-light);
 }
 .model-palette-row {
   display: flex;
@@ -385,6 +427,7 @@ function onKeydown(event) {
   color: var(--cc-primary);
 }
 .model-palette-empty {
+  flex: 0 0 auto;
   padding: 14px;
   text-align: center;
   font-size: 12px;
@@ -578,6 +621,10 @@ function onKeydown(event) {
   padding: 10px 14px 4px;
   border-top: 1px solid var(--cc-border-light);
   margin-top: 6px;
+}
+.model-palette-thinking:first-child {
+  border-top: none;
+  margin-top: 0;
 }
 .model-palette-thinking-label {
   font-size: 12px;
