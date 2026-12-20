@@ -264,7 +264,10 @@
                   <rect x="7" y="7" width="10" height="10" rx="2"/>
                   <path d="M9.5 3.5V7M14.5 3.5V7M9.5 17v3.5M14.5 17v3.5M3.5 9.5H7M3.5 14.5H7M17 9.5h3.5M17 14.5h3.5"/>
                 </svg>
-                <span class="toolbar-pill-label">{{ modelButtonLabel }}</span>
+                <span class="toolbar-pill-label" :title="modelButtonLabel">
+                  <span class="toolbar-pill-model">{{ modelButtonModelText }}</span>
+                  <span v-if="modelButtonEffortText" class="toolbar-pill-effort"> · {{ modelButtonEffortText }}</span>
+                </span>
                 <svg class="toolbar-pill-caret" width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 2.5L4 5l2.5-2.5"/></svg>
               </button>
               <div v-if="showRunModeControl" class="run-mode-control">
@@ -2620,7 +2623,7 @@ function effortDisplayLabel(effortId, options = availableEffortOptions.value) {
   return option?.name || id
 }
 
-const modelButtonLabel = computed(() => {
+const modelButtonModelText = computed(() => {
   if (!availableModelOptions.value.length) return modelSelectorPlaceholder.value
   const model = runtimeModelValue.value
   let base = ''
@@ -2630,7 +2633,17 @@ const modelButtonLabel = computed(() => {
     if (option?.labelKey) base = t(option.labelKey)
     else if (option?.name) base = option.name
   }
-  if (!base) base = modelSelectorPlaceholder.value
+  return base || modelSelectorPlaceholder.value
+})
+
+const modelButtonEffortText = computed(() => {
+  if (!availableModelOptions.value.length) return ''
+  return effortDisplayLabel(activeTab.value?.effort || '')
+})
+
+const modelButtonLabel = computed(() => {
+  const base = modelButtonModelText.value
+  if (!availableModelOptions.value.length) return base
   const effortText = effortDisplayLabel(activeTab.value?.effort || '')
   return effortText ? `${base} · ${effortText}` : base
 })
@@ -3922,13 +3935,32 @@ onUnmounted(() => {
 .cli-toolbar .toolbar-pill-icon { width: 14px; height: 14px; flex-shrink: 0; opacity: 0.8; }
 .cli-toolbar .toolbar-pill-caret { flex-shrink: 0; margin-left: auto; opacity: 0.65; transition: transform 0.12s; }
 .cli-toolbar .mode-select.open .toolbar-pill-caret { transform: rotate(180deg); }
+/* 胶囊文字：line-height 必须大于字体实际墨迹高度，否则 Chromium 下 .mode-select 的
+   overflow:hidden + 原 line-height:1 会裁掉字母/中文的下半部分（10.5px/11px 字体实际
+   墨迹约 11–12px，行盒只有 10.5–11px）。模型名与 · 档位分开：超长模型名只省略自己，
+   保留 · 高 等档位后缀。 */
 .cli-toolbar .toolbar-pill-label {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.5;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.cli-toolbar .toolbar-pill-model {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: inherit;
+}
+.cli-toolbar .toolbar-pill-effort {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  line-height: inherit;
 }
 .cli-toolbar .run-mode-control,
 .cli-toolbar .toolbar-session-wrap {
