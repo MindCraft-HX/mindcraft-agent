@@ -91,6 +91,7 @@ function extractTomlSecretEntries(text) {
     if (!match[5].trim()) continue
     entries.push({
       key: match[2].toLowerCase(),
+      rawKey: match[2],
       section,
       quote: match[4],
       value: match[5],
@@ -156,14 +157,23 @@ function rootModelProviderSection(lines) {
 /**
  * 公共形状回传的 tomlText 把秘密值脱敏为空串/***，表单编辑其它字段还会按可见字段
  * 重建 managed provider 段（丢掉 token 行）。保存时按来源行把空/缺失的秘密值补回，
- * 已有非空新值（用户主动填写）则保留。
+ * 已有非空新值（用户主动填写）则保留。用户填了新 Key（overrideSecret）时，空/缺失
+ * 位置写新 Key 而不是旧 token。
  */
-function restoreTomlSecrets(incomingToml, sourceToml) {
+function restoreTomlSecrets(incomingToml, sourceToml, { overrideSecret = '' } = {}) {
   const source = String(sourceToml || '')
   if (!source) return incomingToml
   const incoming = String(incomingToml || '')
-  if (!incoming || incoming === redactCodexTomlText(source)) return source
+  const override = String(overrideSecret || '').trim()
+  if (!incoming) {
+    return override ? restoreTomlSecrets(redactCodexTomlText(source), source, { overrideSecret: override }) : source
+  }
+  if (!override && incoming === redactCodexTomlText(source)) return source
   const entries = extractTomlSecretEntries(source)
+  const replacementFor = (entry) => {
+    if (!override) return entry.value
+    return /^Bearer\s+/i.test(entry.value) ? `Bearer ${override}` : override
+  }
   let lines = incoming.split(/\r?\n/)
   for (const entry of entries) {
     let section = ''
@@ -181,22 +191,34 @@ function restoreTomlSecrets(incomingToml, sourceToml) {
       matched = { index: i, match }
       break
     }
+    const replacement = replacementFor(entry)
     if (hasIncomingValue) continue
     if (matched) {
       const { index, match } = matched
-      lines[index] = `${match[1]}${match[2]}${match[3]}${match[4]}${entry.value}${match[4]}`
+      lines[index] = `${match[1]}${match[2]}${match[3]}${match[4]}${replacement}${match[4]}`
       continue
     }
-    const injected = injectTomlSecretLine(lines, entry, rootModelProviderSection(lines))
+    const injectedEntry = {
+      ...entry,
+      value: replacement,
+      line: entry.line.replace(
+        `${entry.quote}${entry.value}${entry.quote}`,
+        `${entry.quote}${replacement}${entry.quote}`,
+      ),
+    }
+    const injected = injectTomlSecretLine(lines, injectedEntry, rootModelProviderSection(lines))
     if (injected) lines = injected
   }
   let restored = lines.join('\n')
   const tokens = []
-  let bearerMatch
-  TOML_INLINE_BEARER_RE.lastIndex = 0
-  while ((bearerMatch = TOML_INLINE_BEARER_RE.exec(source))) {
-    const token = bearerMatch[1]
-    if (token && token !== '***' && !tokens.includes(token)) tokens.push(token)
+  if (override) tokens.push(override)
+  else {
+    let bearerMatch
+    TOML_INLINE_BEARER_RE.lastIndex = 0
+    while ((bearerMatch = TOML_INLINE_BEARER_RE.exec(source))) {
+      const token = bearerMatch[1]
+      if (token && token !== '***' && !tokens.includes(token)) tokens.push(token)
+    }
   }
   if (tokens.length) {
     let tokenIndex = 0
@@ -238,7 +260,10 @@ function mergeCodexSecrets(incoming, previousProviders) {
       }
     }
     if (clearSecret || typeof source.tomlText !== 'string' || !source.tomlText) return
-    merged[index].tomlText = restoreTomlSecrets(provider.tomlText, source.tomlText)
+    const incomingKey = String(provider?.key ?? '').trim()
+    const sourceKey = String(source.key || '').trim()
+    const overrideSecret = incomingKey && incomingKey !== sourceKey ? incomingKey : ''
+    merged[index].tomlText = restoreTomlSecrets(provider.tomlText, source.tomlText, { overrideSecret })
   })
   return merged
 }
