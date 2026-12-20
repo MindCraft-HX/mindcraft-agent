@@ -172,7 +172,9 @@ const showSettings = ref(false)
 const authMode = ref(defaultAuthMode)
 const channelManagerRef = ref(null)
 const channelApi = {
+  // 列表/激活/保存仍用公开行（密钥脱敏）；编辑时按同一读取桥显式要完整行以回显真实 Key 与 settingsConfig。
   get: () => window.electronAPI?.codebuddyGetProviders?.(),
+  getFull: () => window.electronAPI?.codebuddyGetProviders?.({ includeSecrets: true }),
   set: payload => window.electronAPI?.codebuddySetProviders?.(payload),
   activate: payload => window.electronAPI?.codebuddyActivateProvider?.(payload),
   probe: payload => window.electronAPI?.codebuddyProbeChannel?.(payload),

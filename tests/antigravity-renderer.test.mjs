@@ -255,6 +255,8 @@ test('panel and settings SFCs compile; runtime selectors extend the shared shell
   assert.match(settings, /antigravityGetSessionCapabilities/)
   assert.match(settings, /antigravityLoginStart/)
   assert.match(settings, /antigravityGetProviders/)
+  assert.match(settings, /get:\s*\(\)\s*=>\s*window\.electronAPI\?\.antigravityGetProviders\?\.\(\)/)
+  assert.match(settings, /getFull:\s*\(\)\s*=>\s*window\.electronAPI\?\.antigravityGetProviders\?\.\(\{\s*includeSecrets:\s*true\s*\}\)/)
   assert.match(settings, /authMode === 'account'/)
   assert.doesNotMatch(settings, /antigravityProxy|账号反代|Account proxy/)
 })
@@ -359,6 +361,34 @@ test('Antigravity channel adapter keeps effort ↔ thoughtLevel, runMode, noProx
   assert.equal('otherModels' in cleaned, false)
   assert.deepEqual(cleaned.models, ['gemini-example-pro', 'gemini-example-new'])
   assert.deepEqual(cleaned.settingsConfig.gateway.models, cleaned.models)
+
+  // 完整行（带真实 Key / settingsConfig）：读、写、清理都原样保留，不把密钥抹掉。
+  const fullSource = {
+    ...source,
+    key: 'agy-full-secret',
+    settingsConfig: {
+      ...source.settingsConfig,
+      env: { ...source.settingsConfig.env, GEMINI_API_KEY: 'agy-full-secret', OTHER: 'keep' },
+      extraTop: 'keep',
+    },
+  }
+  const fullDraft = readAntigravityChannelProvider(fullSource)
+  assert.equal(fullDraft.key, 'agy-full-secret')
+  assert.equal(fullDraft.settingsConfig.env.GEMINI_API_KEY, 'agy-full-secret')
+  const fullWritten = writeAntigravityChannelProvider({
+    ...fullDraft,
+    model: 'gemini-example-pro',
+    otherModels: ['gemini-example-flash'],
+  }, { provider: fullSource })
+  assert.equal(fullWritten.key, 'agy-full-secret')
+  assert.equal(fullWritten.settingsConfig.env.GEMINI_API_KEY, 'agy-full-secret')
+  assert.equal(fullWritten.settingsConfig.env.OTHER, 'keep')
+  assert.equal(fullWritten.settingsConfig.extraTop, 'keep')
+  const fullCleaned = cleanAntigravityChannelProvider(fullSource)
+  assert.equal(fullCleaned.key, 'agy-full-secret')
+  assert.equal(fullCleaned.settingsConfig.env.GEMINI_API_KEY, 'agy-full-secret')
+  assert.equal(fullCleaned.settingsConfig.env.OTHER, 'keep')
+  assert.equal(fullCleaned.settingsConfig.extraTop, 'keep')
 
   assert.deepEqual(validateAntigravityChannelDraft({ name: '', key: 'k' }), { key: 'agent.channelNameRequired', params: {} })
   assert.deepEqual(validateAntigravityChannelDraft({ name: 'A', key: '' }), { key: 'agent.apiKeyRequired', params: {} })

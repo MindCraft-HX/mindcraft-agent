@@ -48,6 +48,18 @@ function publicPayload(payload) {
   }
 }
 
+/**
+ * 完整渠道行（含明文密钥与 settingsConfig 等全部字段）：只有编辑弹窗显式传
+ * `{ includeSecrets: true }` 时才返回；列表/默认 GET_PROVIDERS 仍走 publicPayload。
+ * 深拷贝一份，避免渲染端拿到的引用影响主进程读出的对象。
+ */
+function fullPayload(payload) {
+  return {
+    providers: (Array.isArray(payload?.providers) ? payload.providers : []).map(clone),
+    activeIdx: Number.isInteger(payload?.activeIdx) ? payload.activeIdx : -1,
+  }
+}
+
 /** Blank credential fields in an edited public provider mean "keep the stored secret". */
 function restoreSecrets(incoming, previous, { clearSecret = false, parentKey = '' } = {}) {
   if (Array.isArray(incoming)) {
@@ -121,7 +133,12 @@ function registerProviderChannelHandlers({
   getAuthMode = () => 'apiKey',
   setAuthMode = async () => {},
 }) {
-  ipcMain.handle(channels.GET_PROVIDERS, async () => publicPayload(await readPayload()))
+  // 默认仍返回 public 行（密钥脱敏 + hasApiKey）；只有显式 { includeSecrets: true } 才返回完整行，
+  // 供设置页“编辑渠道”草稿回显真实 Key / settingsConfig；保存仍走 SET_PROVIDERS 的合并语义。
+  ipcMain.handle(channels.GET_PROVIDERS, async (_, options = {}) => {
+    const payload = await readPayload()
+    return options?.includeSecrets === true ? fullPayload(payload) : publicPayload(payload)
+  })
   ipcMain.handle(channels.SET_PROVIDERS, async (_, data = {}) => {
     const previous = await readPayload()
     const previousProviders = previous?.providers || []
@@ -157,6 +174,7 @@ function registerProviderChannelHandlers({
 
 module.exports = {
   containsSecret,
+  fullPayload,
   mergeProviderSecrets,
   publicPayload,
   publicProvider,

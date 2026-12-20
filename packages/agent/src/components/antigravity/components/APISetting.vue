@@ -159,7 +159,9 @@ const showSettings = ref(false)
 const authMode = ref(defaultAuthMode)
 const channelManagerRef = ref(null)
 const channelApi = {
+  // 列表/激活/保存仍用公开行（密钥脱敏）；编辑时按同一读取桥显式要完整行以回显真实 Key 与 settingsConfig。
   get: () => window.electronAPI?.antigravityGetProviders?.(),
+  getFull: () => window.electronAPI?.antigravityGetProviders?.({ includeSecrets: true }),
   set: payload => window.electronAPI?.antigravitySetProviders?.(payload),
   activate: payload => window.electronAPI?.antigravityActivateProvider?.(payload),
   probe: payload => window.electronAPI?.antigravityProbeChannel?.(payload),

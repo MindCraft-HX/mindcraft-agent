@@ -271,6 +271,28 @@ test('WorkBuddy channel adapter reads, writes, validates and cleans provider row
   assert.equal(cleaned.settingsConfig.extra, 'keep')
   assert.deepEqual(cleaned.settingsConfig.models.map(model => model.id), ['GLM-5.4', 'GLM-5.3'])
 
+  // 完整行（带真实 Key / settingsConfig）：读、写、清理都原样保留，不把密钥抹掉。
+  const fullStored = {
+    ...stored,
+    key: 'wb-full-secret',
+    settingsConfig: { ...stored.settingsConfig, apiKey: 'wb-full-secret' },
+  }
+  const fullDraft = readCodebuddyChannelProvider(fullStored)
+  assert.equal(fullDraft.key, 'wb-full-secret')
+  assert.equal(fullDraft.settingsConfig.apiKey, 'wb-full-secret')
+  const fullWritten = writeCodebuddyChannelProvider({
+    ...fullDraft,
+    model: 'GLM-5.3',
+    otherModels: ['GLM-5.4'],
+  }, { provider: fullStored })
+  assert.equal(fullWritten.key, 'wb-full-secret')
+  assert.equal(fullWritten.settingsConfig.apiKey, 'wb-full-secret')
+  assert.equal(fullWritten.settingsConfig.extra, 'keep')
+  const fullCleaned = cleanCodebuddyChannelProvider(fullStored)
+  assert.equal(fullCleaned.key, 'wb-full-secret')
+  assert.equal(fullCleaned.settingsConfig.apiKey, 'wb-full-secret')
+  assert.equal(fullCleaned.settingsConfig.extra, 'keep')
+
   // 新渠道（channelDefaults 为空模型）：草稿从渠道默认值开始，权限档默认 readonly。
   const newDraft = readCodebuddyChannelProvider({ model: '', models: [], permissionMode: 'readonly' })
   assert.equal(newDraft.model, '')
@@ -300,6 +322,8 @@ test('WorkBuddy settings page uses the shared settings components and channel sl
   assert.doesNotMatch(source, /SettingsOptionsSection/, 'WorkBuddy declares no options section')
   assert.match(source, /:list-policy="codeBuddyPanelProfile\.listPolicy"/)
   assert.match(source, /:channel-defaults="codeBuddyPanelProfile\.channelDefaults"/)
+  assert.match(source, /get:\s*\(\)\s*=>\s*window\.electronAPI\?\.codebuddyGetProviders\?\.\(\)/)
+  assert.match(source, /getFull:\s*\(\)\s*=>\s*window\.electronAPI\?\.codebuddyGetProviders\?\.\(\{\s*includeSecrets:\s*true\s*\}\)/)
   assert.match(source, /:adapter="codebuddyChannelAdapter"/)
   assert.match(source, /:copy="channelCopy"/)
   assert.match(source, /api-base-type="codebuddy"/)
