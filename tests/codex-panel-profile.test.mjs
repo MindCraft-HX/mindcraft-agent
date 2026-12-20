@@ -12,9 +12,7 @@ import {
 } from '../packages/agent/src/components/codeX/shellAdapters.mjs'
 import { bindCodexRuntime, codexRuntime } from '../packages/agent/src/components/codeX/utils/codexPanelRuntime.mjs'
 import {
-  SAVED_SECRET_SENTINEL,
   codexChannelAdapter,
-  maskAllTomlSecretsForDisplay,
   readCodexChannelProvider,
   writeCodexChannelProvider,
   validateCodexChannelDraft,
@@ -460,81 +458,44 @@ test('Codex defaults keep hasApiKey/model options so composer is not unconfigure
   assert.equal(defaults.effort, 'high')
 })
 
-test('Codex public channel draft keeps saved-key signal and masks credential editors instead of showing empty quotes', () => {
-  const draft = readCodexChannelProvider({
-    id: 'p-public',
+test('Codex settings exposes api.getFull and adapter drafts real credentials for editing', () => {
+  const apiSetting = read('packages/agent/src/components/codeX/components/APISetting.vue')
+  assert.match(apiSetting, /getFull:\s*\(\)\s*=>\s*window\.electronAPI\?\.codexGetProviders\?\.\(\)/)
+  assert.match(apiSetting, /get:\s*\(\)\s*=>\s*window\.electronAPI\?\.codexGetPublicProviders\?\.\(\)/)
+
+  // 完整渠道行（旧版 GET_PROVIDERS 形状）：编辑草稿应带回真实 Key / auth.json / toml，
+  // 与旧设置页行为一致；password 掩码由共享 ChannelFieldSecret 负责。
+  const fullDraft = readCodexChannelProvider({
+    id: 'p-full',
     name: 'DeepSeek',
-    key: '',
-    hasApiKey: true,
+    key: 'placeholder-real-key',
     url: 'https://api.example.invalid/v1',
     model: 'deepseek-flash',
-    alternativeModels: ['gpt-6-astra', ''],
+    alternativeModels: ['gpt-6-astra'],
     reasoningEffort: 'high',
     apiFormat: 'responses',
-    authJson: { OPENAI_API_KEY: '' },
-    tomlText: 'model = "deepseek-flash"\n[model_providers.DeepSeek]\nbase_url = "https://api.example.invalid/v1"\nexperimental_bearer_token = ""\n',
+    authJson: { OPENAI_API_KEY: 'placeholder-real-key', extra: 'keep-me' },
+    tomlText: 'model = "deepseek-flash"\n[model_providers.DeepSeek]\nbase_url = "https://api.example.invalid/v1"\nexperimental_bearer_token = "placeholder-real-key"\n',
   })
-  assert.equal(draft.key, '')
-  assert.equal(draft.hasApiKey, true)
-  assert.deepEqual(draft.otherModels, ['gpt-6-astra'])
-  assert.match(draft.authJsonText, new RegExp(`"OPENAI_API_KEY": "${SAVED_SECRET_SENTINEL}"`))
-  assert.doesNotMatch(draft.authJsonText, /"OPENAI_API_KEY": ""/)
-  assert.match(draft.tomlText, new RegExp(`experimental_bearer_token = "${SAVED_SECRET_SENTINEL}"`))
-  assert.doesNotMatch(draft.tomlText, /experimental_bearer_token = ""/)
+  assert.equal(fullDraft.key, 'placeholder-real-key')
+  assert.match(fullDraft.authJsonText, /"OPENAI_API_KEY": "placeholder-real-key"/)
+  assert.match(fullDraft.authJsonText, /"extra": "keep-me"/)
+  assert.match(fullDraft.tomlText, /experimental_bearer_token = "placeholder-real-key"/)
 
-  // 保存前必须把展示占位还原成空串（不能把占位当新 Key）
-  const row = writeCodexChannelProvider(JSON.parse(JSON.stringify(draft)), { provider: { id: 'p-public' }, isNew: false, hadApiKey: true })
-  assert.equal(row.key, '')
-  assert.equal(row.authJson.OPENAI_API_KEY, '')
-  assert.doesNotMatch(row.tomlText, new RegExp(SAVED_SECRET_SENTINEL))
-  assert.match(row.tomlText, /experimental_bearer_token = ""/)
+  const row = writeCodexChannelProvider(JSON.parse(JSON.stringify(fullDraft)), {
+    provider: { id: 'p-full' }, isNew: false, hadApiKey: true,
+  })
+  assert.equal(row.key, 'placeholder-real-key')
+  assert.equal(row.authJson.OPENAI_API_KEY, 'placeholder-real-key')
+  assert.equal(row.authJson.extra, 'keep-me')
+  assert.match(row.tomlText, /experimental_bearer_token = "placeholder-real-key"/)
 
-  // 新渠道（无已存 Key）不出现占位
-  const fresh = readCodexChannelProvider({ name: 'New', url: 'https://new.invalid/v1' })
-  assert.doesNotMatch(fresh.authJsonText + fresh.tomlText, new RegExp(SAVED_SECRET_SENTINEL))
-
-  // 已存渠道清空新填 Key 时，toml 密文字段回到占位
-  assert.equal(
-    maskAllTomlSecretsForDisplay('experimental_bearer_token = "typed-new"\n'),
-    `experimental_bearer_token = "${SAVED_SECRET_SENTINEL}"\n`,
-  )
-
+  // 不再有“已保存（不回显）”占位或提示块这套设计
   const fields = read('packages/agent/src/components/codeX/components/CodexChannelFields.vue')
-  assert.match(fields, /data-testid="codex-saved-secret-hint"/)
-  assert.match(fields, /data-testid="codex-saved-secret-badge"/)
-  assert.match(fields, /agent\.antigravityApiKeyConfigured/)
-  assert.match(fields, /agent\.antigravityApiKeyHint/)
-  assert.match(fields, /SAVED_SECRET_SENTINEL/)
-  assert.match(fields, /extractProviderDraftFromToml\(draft\.tomlText \|\| ''\)\.apiKey/)
-})
+  assert.doesNotMatch(fields, /codex-saved-secret-hint|codex-saved-secret-badge|SAVED_SECRET_SENTINEL|antigravityApiKeyConfigured|已保存（不回显）/)
+  assert.match(fields, /:model-value="draft\.authJsonText \|\| ''"/)
+  assert.match(fields, /:model-value="draft\.tomlText \|\| ''"/)
 
-test('Codex channel write derives a new key from auth.json or TOML edits but ignores the display sentinel', () => {
-  const baseDraft = {
-    name: 'DeepSeek',
-    url: 'https://api.example.invalid/v1',
-    model: 'deepseek-flash',
-    api: 'responses',
-    key: '',
-    hasApiKey: true,
-    authJsonText: JSON.stringify({ OPENAI_API_KEY: SAVED_SECRET_SENTINEL }, null, 2),
-    tomlText: `model = "deepseek-flash"\n[model_providers.DeepSeek]\nbase_url = "https://api.example.invalid/v1"\nexperimental_bearer_token = "${SAVED_SECRET_SENTINEL}"\n`,
-  }
-  const untouched = writeCodexChannelProvider({ ...baseDraft })
-  assert.equal(untouched.key, '')
-  assert.equal(untouched.authJson.OPENAI_API_KEY, '')
-  assert.doesNotMatch(untouched.tomlText, new RegExp(SAVED_SECRET_SENTINEL))
-
-  const authNew = writeCodexChannelProvider({
-    ...baseDraft,
-    authJsonText: JSON.stringify({ OPENAI_API_KEY: 'brand-new-auth-key' }, null, 2),
-  })
-  assert.equal(authNew.key, 'brand-new-auth-key')
-  assert.equal(authNew.authJson.OPENAI_API_KEY, 'brand-new-auth-key')
-
-  const tomlNew = writeCodexChannelProvider({
-    ...baseDraft,
-    tomlText: `model = "deepseek-flash"\n[model_providers.DeepSeek]\nbase_url = "https://api.example.invalid/v1"\nexperimental_bearer_token = "brand-new-toml-token"\n`,
-  })
-  assert.equal(tomlNew.key, 'brand-new-toml-token')
-  assert.equal(tomlNew.authJson.OPENAI_API_KEY, '')
+  const adapterSource = read('packages/agent/src/components/codeX/utils/channelAdapter.mjs')
+  assert.doesNotMatch(adapterSource, /SAVED_SECRET_SENTINEL|已保存（不回显）|maskSecretsForDisplay|maskTomlSecretsForDisplay/)
 })

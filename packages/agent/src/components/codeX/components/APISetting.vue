@@ -175,6 +175,9 @@ const channelCopy = {
 
 const channelApi = {
   get: () => window.electronAPI?.codexGetPublicProviders?.(),
+  // 公共渠道表单打开编辑时取含真实 Key/auth.json/toml 的完整行（旧设置页同源）；
+  // 不落日志、不回显到列表，仅用于编辑草稿。
+  getFull: () => window.electronAPI?.codexGetProviders?.(),
   set: payload => window.electronAPI?.codexSetProviders?.(payload),
   activate: payload => window.electronAPI?.codexActivateProvider?.(payload),
   probe: payload => window.electronAPI?.codexProbeChannel?.(payload),

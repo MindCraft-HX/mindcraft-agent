@@ -11,97 +11,11 @@ function cloneJson(value) {
   return JSON.parse(JSON.stringify(value))
 }
 
-/**
- * 已存渠道的公开形状把凭据脱敏成空串。编辑器里用明确的“已保存（不回显）”占位替代空引号，
- * 避免用户误以为 Key 被删；保存前会还原成空串，由主进程按来源行保留原秘密。
- */
-export const SAVED_SECRET_SENTINEL = '已保存（不回显）'
-
-const SECRET_FIELD_NAME_RE = /(?:^|[_-])(?:api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|secret|password|token)$/i
-const TOML_SECRET_ASSIGN_RE = /^(\s*)([A-Za-z0-9_-]+)(\s*=\s*)(["'])([^"'\r\n]*)\4\s*$/
-
-function isSecretFieldName(key) {
-  const name = String(key || '').trim()
-  if (!name) return false
-  const lower = name.toLowerCase()
-  if (lower === 'openai_api_key' || lower === 'authorization') return true
-  return SECRET_FIELD_NAME_RE.test(name)
-}
-
-function maskSecretsForDisplay(value) {
-  if (Array.isArray(value)) return value.map(maskSecretsForDisplay)
-  if (!value || typeof value !== 'object') return value
-  const result = {}
-  for (const [key, item] of Object.entries(value)) {
-    if (isSecretFieldName(key) && typeof item === 'string' && !item.trim()) {
-      result[key] = SAVED_SECRET_SENTINEL
-    } else if (item && typeof item === 'object') {
-      result[key] = maskSecretsForDisplay(item)
-    } else {
-      result[key] = item
-    }
-  }
-  return result
-}
-
-function normalizeAuthJsonSecrets(value) {
-  if (Array.isArray(value)) return value.map(normalizeAuthJsonSecrets)
-  if (!value || typeof value !== 'object') return value
-  const result = {}
-  for (const [key, item] of Object.entries(value)) {
-    if (isSecretFieldName(key) && typeof item === 'string' && item.trim() === SAVED_SECRET_SENTINEL) {
-      result[key] = ''
-    } else if (item && typeof item === 'object') {
-      result[key] = normalizeAuthJsonSecrets(item)
-    } else {
-      result[key] = item
-    }
-  }
-  return result
-}
-
-function maskTomlSecretsForDisplay(tomlText) {
-  if (!tomlText) return tomlText
-  return String(tomlText).split(/\r?\n/).map((line) => {
-    const match = line.match(TOML_SECRET_ASSIGN_RE)
-    if (!match || !isSecretFieldName(match[2]) || match[5].trim()) return line
-    return `${match[1]}${match[2]}${match[3]}${match[4]}${SAVED_SECRET_SENTINEL}${match[4]}`
-  }).join('\n')
-}
-
-function normalizeTomlSecrets(tomlText) {
-  if (!tomlText) return tomlText
-  return String(tomlText).split(/\r?\n/).map((line) => {
-    const match = line.match(TOML_SECRET_ASSIGN_RE)
-    if (!match || !isSecretFieldName(match[2]) || match[5].trim() !== SAVED_SECRET_SENTINEL) return line
-    return `${match[1]}${match[2]}${match[3]}${match[4]}${match[4]}`
-  }).join('\n')
-}
-
-export function tomlHasSavedSecretPlaceholder(tomlText) {
-  if (!tomlText) return false
-  return String(tomlText).split(/\r?\n/).some((line) => {
-    const match = line.match(TOML_SECRET_ASSIGN_RE)
-    return Boolean(match && isSecretFieldName(match[2]) && match[5].trim() === SAVED_SECRET_SENTINEL)
-  })
-}
-
-/** 已存渠道把 Key 输入清空回“使用已存密钥”时，toml 内所有密文字段恢复为占位文本。 */
-export function maskAllTomlSecretsForDisplay(tomlText) {
-  if (!tomlText) return tomlText
-  return String(tomlText).split(/\r?\n/).map((line) => {
-    const match = line.match(TOML_SECRET_ASSIGN_RE)
-    if (!match || !isSecretFieldName(match[2])) return line
-    return `${match[1]}${match[2]}${match[3]}${match[4]}${SAVED_SECRET_SENTINEL}${match[4]}`
-  }).join('\n')
-}
-
-function formatAuthJsonText(authJson, key, { maskSaved = false } = {}) {
-  let base = authJson && typeof authJson === 'object' && !Array.isArray(authJson)
+function formatAuthJsonText(authJson, key) {
+  const base = authJson && typeof authJson === 'object' && !Array.isArray(authJson)
     ? { ...authJson }
     : {}
   if (!base.OPENAI_API_KEY && key) base.OPENAI_API_KEY = key
-  if (maskSaved) base = maskSecretsForDisplay(base)
   return JSON.stringify(base, null, 2)
 }
 
@@ -134,11 +48,9 @@ export function readCodexChannelProvider(provider = {}) {
   draft.authJson = source.authJson && typeof source.authJson === 'object'
     ? { ...source.authJson }
     : (draft.key ? { OPENAI_API_KEY: draft.key } : {})
-  // 公开形状（Key 不回传）且已存 Key：用占位文本替代脱敏后的空引号。
-  const maskSaved = source.hasApiKey === true && !draft.key && !tomlDraft.apiKey
-  draft.authJsonText = formatAuthJsonText(draft.authJson, draft.key, { maskSaved })
+  draft.authJsonText = formatAuthJsonText(draft.authJson, draft.key)
   draft.tomlText = typeof source.tomlText === 'string' && source.tomlText
-    ? (maskSaved ? maskTomlSecretsForDisplay(source.tomlText) : source.tomlText)
+    ? source.tomlText
     : buildManagedProviderToml({
         name: draft.name,
         model: draft.model,
@@ -177,20 +89,9 @@ export function writeCodexChannelProvider(draft = {}, ctx = {}) {
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) authJson = parsed
     } catch (_) {}
   }
-  authJson = authJson && typeof authJson === 'object' && !Array.isArray(authJson)
-    ? normalizeAuthJsonSecrets(authJson)
-    : {}
-  row.authJson = authJson
-  row.tomlText = normalizeTomlSecrets(typeof draft.tomlText === 'string' ? draft.tomlText : '')
-  // 占位文本/空串不能当新 Key：只有用户真的填了新值才覆盖主进程里的已存秘密。
-  if (!String(row.key || '').trim() && typeof authJson.OPENAI_API_KEY === 'string') {
-    const authKey = authJson.OPENAI_API_KEY.trim()
-    if (authKey) row.key = authKey
-  }
-  if (!String(row.key || '').trim()) {
-    const tomlKey = extractProviderDraftFromToml(row.tomlText).apiKey
-    if (tomlKey) row.key = tomlKey
-  }
+  row.authJson = authJson && typeof authJson === 'object' && !Array.isArray(authJson) ? authJson : {}
+  row.tomlText = typeof draft.tomlText === 'string' ? draft.tomlText : ''
+  if (!row.key && authJson && typeof authJson.OPENAI_API_KEY === 'string') row.key = authJson.OPENAI_API_KEY
   return row
 }
 

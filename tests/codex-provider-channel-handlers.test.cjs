@@ -475,16 +475,14 @@ test('公共形状经表单 read/write/main merge 往返 DB：编辑其它字段
   assert.equal(afterActivate.providers[1].key, KEY_B)
 })
 
-test('已存 Key 的编辑器占位往返：不动/改名称模型保留秘密，填新 Key 覆盖，clearApiKey 清空', async () => {
+test('完整渠道行（getFull）编辑往返：Key/authJson/toml 回显真实值，保留/覆盖/清空语义不变', async () => {
   const {
-    SAVED_SECRET_SENTINEL,
     readCodexChannelProvider,
     writeCodexChannelProvider,
     cleanCodexChannelProvider,
   } = await import('../packages/agent/src/components/codeX/utils/channelAdapter.mjs')
   const {
     buildManagedProviderToml,
-    extractProviderDraftFromToml,
     mergeManagedProviderToml,
   } = await import('../packages/agent/src/components/codeX/utils/providerToml.mjs')
 
@@ -496,7 +494,7 @@ test('已存 Key 的编辑器占位往返：不动/改名称模型保留秘密�
     'name = "Channel A"',
     'base_url = "https://gpt-a.invalid/v1"',
     'wire_api = "responses"',
-    'experimental_bearer_token = "placeholder-toml-token-display"',
+    'experimental_bearer_token = "placeholder-toml-token-full"',
     '',
   ].join('\n')
   const seededA = {
@@ -507,9 +505,8 @@ test('已存 Key 的编辑器占位往返：不动/改名称模型保留秘密�
     contextWindow: 300000,
   }
   await expectSetOk({ providers: [seededA, rowB], activeIdx: 0 })
-  const sentinelRe = new RegExp(SAVED_SECRET_SENTINEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const getFull = () => invoke(CODEX_CHANNELS.GET_PROVIDERS)
   const syncDraftToml = (draft) => {
-    const existingTomlKey = draft.key ? '' : extractProviderDraftFromToml(draft.tomlText || '').apiKey
     const managed = buildManagedProviderToml({
       name: draft.name,
       model: draft.model,
@@ -517,82 +514,85 @@ test('已存 Key 的编辑器占位往返：不动/改名称模型保留秘密�
       reasoningEffort: draft.reasoningEffort,
       contextWindow: draft.contextWindow,
       apiFormat: draft.api,
-      apiKey: draft.key || existingTomlKey || '',
+      apiKey: draft.key,
     })
     draft.tomlText = mergeManagedProviderToml(draft.tomlText, managed)
   }
 
-  // 1) 什么都没碰直接保存：编辑器显示占位，提交态还原空串，DB 秘密原样保留
-  let pub = await invoke(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC)
-  let draft = readCodexChannelProvider(pub.providers[0])
-  assert.equal(draft.key, '')
-  assert.match(draft.authJsonText, sentinelRe)
-  assert.doesNotMatch(draft.authJsonText, /"OPENAI_API_KEY": ""/)
-  assert.match(draft.tomlText, sentinelRe)
-  assert.doesNotMatch(draft.tomlText, /experimental_bearer_token = ""/)
+  // 1) 公共表单打开编辑应取 getFull 的完整行：草稿带真实 key / auth.json / toml
+  let full = await getFull()
+  let draft = readCodexChannelProvider(full.providers[0])
+  assert.equal(draft.key, KEY_A)
+  assert.match(draft.authJsonText, new RegExp(KEY_A))
+  assert.match(draft.authJsonText, /"extra": "keep-me"/)
+  assert.match(draft.tomlText, /experimental_bearer_token = "placeholder-toml-token-full"/)
+  assert.doesNotMatch(draft.authJsonText, /已保存（不回显）/)
+  assert.doesNotMatch(draft.tomlText, /已保存（不回显）/)
+
+  // 什么都没碰直接保存：DB key/authJson/toml 原样保留
   let written = cleanCodexChannelProvider(writeCodexChannelProvider(JSON.parse(JSON.stringify(draft)), {
-    provider: pub.providers[0], isNew: false, hadApiKey: true,
+    provider: full.providers[0], isNew: false, hadApiKey: true,
   }))
-  assert.equal(written.key, '')
-  assert.equal(written.authJson.OPENAI_API_KEY, '')
-  assert.doesNotMatch(written.tomlText, sentinelRe)
-  await expectSetOk({ providers: [written, pub.providers[1]] })
+  assert.equal(written.key, KEY_A)
+  assert.equal(written.authJson.OPENAI_API_KEY, KEY_A)
+  assert.equal(written.authJson.extra, 'keep-me')
+  assert.match(written.tomlText, /placeholder-toml-token-full/)
+  await expectSetOk({ providers: [written, full.providers[1]] })
   let stored = await readStored()
   assert.equal(stored.providers[0].key, KEY_A)
   assert.equal(stored.providers[0].authJson.OPENAI_API_KEY, KEY_A)
   assert.equal(stored.providers[0].authJson.extra, 'keep-me')
-  assert.match(stored.providers[0].tomlText, /placeholder-toml-token-display/)
+  assert.match(stored.providers[0].tomlText, /placeholder-toml-token-full/)
   assert.equal(stored.providers[0].model, 'gpt-a')
   assert.deepEqual(stored.providers[0].alternativeModels, ['gpt-a2', 'gpt-a3'])
 
-  // 2) 只改名称/模型：managed 段按新名重建，仍保留已存 token 与 key
-  pub = await invoke(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC)
-  draft = readCodexChannelProvider(pub.providers[0])
-  draft.name = 'Channel A renamed display'
+  // 2) 只改名称/模型：managed 段按新名重建并带真实 key，DB 秘密保留
+  full = await getFull()
+  draft = readCodexChannelProvider(full.providers[0])
+  draft.name = 'Channel A renamed full'
   draft.model = 'gpt-a-renamed'
   syncDraftToml(draft)
-  assert.match(draft.tomlText, sentinelRe)
-  assert.doesNotMatch(draft.tomlText, /experimental_bearer_token = ""/)
+  assert.match(draft.tomlText, new RegExp(`experimental_bearer_token = "${KEY_A}"`))
   written = cleanCodexChannelProvider(writeCodexChannelProvider(JSON.parse(JSON.stringify(draft)), {
-    provider: pub.providers[0], isNew: false, hadApiKey: true,
+    provider: full.providers[0], isNew: false, hadApiKey: true,
   }))
-  await expectSetOk({ providers: [written, pub.providers[1]] })
+  await expectSetOk({ providers: [written, full.providers[1]] })
   stored = await readStored()
-  assert.equal(stored.providers[0].name, 'Channel A renamed display')
+  assert.equal(stored.providers[0].name, 'Channel A renamed full')
   assert.equal(stored.providers[0].model, 'gpt-a-renamed')
   assert.equal(stored.providers[0].key, KEY_A)
   assert.equal(stored.providers[0].authJson.OPENAI_API_KEY, KEY_A)
-  assert.match(stored.providers[0].tomlText, /placeholder-toml-token-display/)
-  assert.match(stored.providers[0].tomlText, /\[model_providers\."Channel A renamed display"\]/)
+  assert.match(stored.providers[0].tomlText, /placeholder-toml-token-full/)
+  assert.match(stored.providers[0].tomlText, /\[model_providers\."Channel A renamed full"\]/)
 
   // 3) 主动填写新 Key：覆盖 key / authJson / toml token
-  pub = await invoke(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC)
-  draft = readCodexChannelProvider(pub.providers[0])
-  draft.key = 'placeholder-new-key-display'
+  full = await getFull()
+  draft = readCodexChannelProvider(full.providers[0])
+  draft.key = 'placeholder-new-key-full'
   const parsedAuth = JSON.parse(draft.authJsonText)
   parsedAuth.OPENAI_API_KEY = draft.key
   draft.authJsonText = JSON.stringify(parsedAuth, null, 2)
   syncDraftToml(draft)
   written = cleanCodexChannelProvider(writeCodexChannelProvider(JSON.parse(JSON.stringify(draft)), {
-    provider: pub.providers[0], isNew: false, hadApiKey: true,
+    provider: full.providers[0], isNew: false, hadApiKey: true,
   }))
-  assert.equal(written.key, 'placeholder-new-key-display')
-  assert.equal(written.authJson.OPENAI_API_KEY, 'placeholder-new-key-display')
-  assert.match(written.tomlText, /placeholder-new-key-display/)
-  await expectSetOk({ providers: [written, pub.providers[1]] })
+  assert.equal(written.key, 'placeholder-new-key-full')
+  assert.equal(written.authJson.OPENAI_API_KEY, 'placeholder-new-key-full')
+  assert.match(written.tomlText, /placeholder-new-key-full/)
+  await expectSetOk({ providers: [written, full.providers[1]] })
   stored = await readStored()
-  assert.equal(stored.providers[0].key, 'placeholder-new-key-display')
-  assert.equal(stored.providers[0].authJson.OPENAI_API_KEY, 'placeholder-new-key-display')
-  assert.match(stored.providers[0].tomlText, /experimental_bearer_token = "placeholder-new-key-display"/)
-  assert.ok(!stored.providers[0].tomlText.includes('placeholder-toml-token-display'))
+  assert.equal(stored.providers[0].key, 'placeholder-new-key-full')
+  assert.equal(stored.providers[0].authJson.OPENAI_API_KEY, 'placeholder-new-key-full')
+  assert.match(stored.providers[0].tomlText, /experimental_bearer_token = "placeholder-new-key-full"/)
+  assert.ok(!stored.providers[0].tomlText.includes('placeholder-toml-token-full'))
 
   // 4) clearApiKey：清空意图仍按主进程 clearApiKey 语义清掉 key/authJson/toml token
-  pub = await invoke(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC)
+  const pub = await invoke(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC)
   await expectSetOk({ providers: [{ ...pub.providers[0], clearApiKey: true }, pub.providers[1]] })
   stored = await readStored()
   assert.equal(stored.providers[0].key, '')
   assert.equal(stored.providers[0].authJson.OPENAI_API_KEY, '')
-  assert.doesNotMatch(stored.providers[0].tomlText, /placeholder-new-key-display/)
+  assert.doesNotMatch(stored.providers[0].tomlText, /placeholder-new-key-full/)
   assert.match(stored.providers[0].tomlText, /experimental_bearer_token = ""/)
 })
 
