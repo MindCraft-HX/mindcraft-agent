@@ -166,7 +166,8 @@ test('Claude channel adapter maps four tiers (haiku/sonnet/opus/fable) and remov
     },
   })
   assert.equal(draft.name, 'MindCraft')
-  assert.equal(draft.model, 'sonnet-model')
+  // 旧版/主档位语义：draft.model 始终是主档位槽位里的真实模型 ID。
+  assert.equal(draft.model, 'opus-model')
   assert.deepEqual(draft.tierModels, {
     haiku: 'haiku-model',
     sonnet: 'sonnet-model',
@@ -178,7 +179,8 @@ test('Claude channel adapter maps four tiers (haiku/sonnet/opus/fable) and remov
   assert.equal(draft.language, 'en-US')
   assert.equal(draft.effortLevel, 'high')
   assert.equal(draft.permissionPolicy, 'allow_all')
-  assert.deepEqual(draft.otherModels, ['opus-model', 'haiku-model', 'fable-model'])
+  // 旧版 Claude 表单不再把档位模型铺成“其他模型”。
+  assert.deepEqual(draft.otherModels, [])
 
   const row = writeClaudeChannelProvider({
     ...draft,
@@ -196,10 +198,15 @@ test('Claude channel adapter maps four tiers (haiku/sonnet/opus/fable) and remov
   })
   assert.deepEqual(row.tierModels, { haiku: 'h1', sonnet: 's1', opus: 'o1', fable: 'f1' })
   assert.equal(row.tierModels.reasoning, undefined)
+  assert.equal(row.config.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'h1')
+  assert.equal(row.config.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 's1')
+  assert.equal(row.config.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'o1')
   assert.equal(row.config.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'f1')
   assert.equal(row.config.env.ANTHROPIC_REASONING_MODEL, undefined)
-  assert.equal(row.config.env.ANTHROPIC_MODEL, 'sonnet-model')
-  assert.equal(row.config.model, 'fable')
+  // 配置 JSON 的 model / ANTHROPIC_MODEL 都与主档位槽位实际模型 ID 一致。
+  assert.equal(row.config.env.ANTHROPIC_MODEL, 'f1')
+  assert.equal(row.config.model, 'f1')
+  assert.equal(row.model, 'f1')
   assert.equal(row.config.effortLevel, 'max')
   assert.equal(row.effortLevel, 'max')
   assert.equal('effort' in row, false)
@@ -217,7 +224,9 @@ test('Claude channel adapter maps four tiers (haiku/sonnet/opus/fable) and remov
   assert.equal('ANTHROPIC_REASONING_MODEL' in synced.env, false)
   assert.equal('ANTHROPIC_DEFAULT_OPUS_MODEL' in synced.env, false)
   assert.equal(synced.custom, true)
-  assert.equal(synced.model, 'sonnet')
+  // 主档位槽位为空时不再写陈旧 tier 名 sonnet，也不写 ANTHROPIC_MODEL。
+  assert.equal(synced.model, undefined)
+  assert.equal(synced.env.ANTHROPIC_MODEL, undefined)
   assert.equal(synced.effortLevel, 'low')
 
   const sanitized = sanitizeClaudeSettingsConfig({ apiKey: 'secret', key: 'secret', language: 'zh-CN', env: { ANTHROPIC_AUTH_TOKEN: 'secret', KEEP: '1' } })
@@ -247,21 +256,28 @@ test('Claude channel adapter migrates legacy tierModels into declared model cand
     config: { model: 'opus' },
   })
   assert.equal(legacyDraft.model, 'opus-legacy')
-  assert.deepEqual(legacyDraft.otherModels, ['sonnet-legacy', 'fable-legacy'])
+  assert.equal(legacyDraft.selectedTier, 'opus')
+  assert.deepEqual(legacyDraft.otherModels, [])
 
   const saved = writeClaudeChannelProvider({
     ...legacyDraft,
     name: 'Migrated',
     key: 'sk-ant-migrated',
     url: 'https://api.example.invalid',
-    otherModels: [...legacyDraft.otherModels, 'extra-model'],
+    otherModels: ['extra-model'],
   })
   assert.equal(saved.model, 'opus-legacy')
+  assert.equal(saved.selectedTier, 'opus')
+  // 旧档位映射全部保留；额外历史模型仍保留在 models 里但不作为旧版档位入口。
   assert.deepEqual(saved.models, ['opus-legacy', 'sonnet-legacy', 'fable-legacy', 'extra-model'])
   assert.deepEqual(saved.tierModels, { haiku: '', sonnet: 'sonnet-legacy', opus: 'opus-legacy', fable: 'fable-legacy' })
   assert.equal(saved.config.env.ANTHROPIC_MODEL, 'opus-legacy')
+  assert.equal(saved.config.model, 'opus-legacy')
+  assert.equal(saved.config.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'sonnet-legacy')
+  assert.equal(saved.config.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'opus-legacy')
+  assert.equal(saved.config.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'fable-legacy')
 
-  // 只填分档映射的旧渠道：保存时档位模型同样并入 models，重读仍拆成默认 + 其他模型
+  // 只填分档映射的旧渠道：保存时档位模型同样并入 models，主模型取主档位槽位
   const tiersOnly = writeClaudeChannelProvider({
     name: 'TiersOnly',
     key: 'sk-ant-tiers',
@@ -276,12 +292,14 @@ test('Claude channel adapter migrates legacy tierModels into declared model cand
   assert.deepEqual(tiersOnly.models, ['s-model', 'h-model', 'o-model', 'f-model'])
   const reread = readClaudeChannelProvider(tiersOnly)
   assert.equal(reread.model, 's-model')
-  assert.deepEqual(reread.otherModels, ['h-model', 'o-model', 'f-model'])
+  assert.equal(reread.selectedTier, 'sonnet')
+  assert.deepEqual(reread.otherModels, [])
 
   const tierMappingSource = read('packages/agent/src/components/claudeCode/components/ChannelTierMapping.vue')
-  assert.match(tierMappingSource, /tierMappingComposerHint/)
-  assert.match(tierMappingSource, /CLI 子任务/)
-  assert.match(tierMappingSource, /可选模型/)
+  assert.match(tierMappingSource, /tier-input-\$\{tier\}/)
+  assert.match(tierMappingSource, /tier-main-select/)
+  assert.match(tierMappingSource, /const TIER_KEYS = \['haiku', 'sonnet', 'opus', 'fable'\]/)
+  assert.match(tierMappingSource, /写入配置 JSON 的 model 与 ANTHROPIC_MODEL/)
 })
 
 test('Claude first-use check reports missing CLI/API key and opens settings on confirm', async () => {
@@ -338,8 +356,12 @@ test('Claude wrapper and settings use the shared shell/settings and drop switch-
   assert.match(apiSetting, /#row-actions/)
   assert.match(apiSetting, /#fields-extra/)
   assert.match(apiSetting, /#permissions/)
-  assert.match(apiSetting, /#model-advanced/)
+  // 旧版 Claude 模型区通过公共表单 #model-slots 插槽整块接管（四档 + 主档位）。
+  assert.match(apiSetting, /#model-slots="\{ draft \}"/)
+  assert.doesNotMatch(apiSetting, /#model-advanced/)
   assert.doesNotMatch(apiSetting, /ProviderForm/)
+  // 编辑已存渠道时取含真实 Key 的完整行。
+  assert.match(apiSetting, /getFull:\s*\(\)\s*=>\s*window\.electronAPI\?\.claudeGetProviders\?\.\(\)/)
 })
 
 test('Claude shell bridges install non-enumerable bridges and convert query payloads', async () => {
@@ -445,9 +467,10 @@ test('Claude model options only expose channel models (no SDK slots) and stay em
     }[key])
     const defaults = await claudePanelProfile.loadDefaults({ invoke: configuredInvoke })
     assert.equal(defaults.hasApiKey, true)
-    assert.deepEqual(defaults.models, ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5'])
+    // 候选 = 渠道档位槽位映射出的真实模型 ID（haiku/sonnet/opus/fable 顺序），不再混入其他模型。
+    assert.deepEqual(defaults.models, ['claude-haiku-4-5', 'claude-sonnet-4-5', 'claude-opus-4-1'])
     const runtime = claudePanelProfile.getModelRuntime({ tab: { model: 'claude-opus-4-1' } })
-    assert.deepEqual(runtime.options.map(option => option.id), ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5'])
+    assert.deepEqual(runtime.options.map(option => option.id), ['claude-haiku-4-5', 'claude-sonnet-4-5', 'claude-opus-4-1'])
     assert.equal(runtime.options.some(option => /^claude-(opus|sonnet|haiku|fable)-5-5$/.test(option.id)), false, 'SDK resolvedModel must not enter ModelPalette')
     assert.equal(runtime.options.every(option => !option.name && !option.desc), true, 'channel models carry no SDK English description')
     assert.equal(runtime.currentValue, 'claude-opus-4-1')

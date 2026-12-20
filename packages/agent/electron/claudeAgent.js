@@ -2177,6 +2177,17 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
 
     if (nextBaseURL && !nextBaseURL.endsWith('/')) nextBaseURL += '/'
 
+    // 子进程/CLI 子任务需要的档位 env 与主模型 env（旧版语义：档位映射照常下发，
+    // ANTHROPIC_MODEL 指向主档位实际模型 ID）。
+    const tierEnv = {}
+    if (mergedTierModels.haiku) tierEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL = mergedTierModels.haiku
+    if (mergedTierModels.sonnet) tierEnv.ANTHROPIC_DEFAULT_SONNET_MODEL = mergedTierModels.sonnet
+    if (mergedTierModels.opus) tierEnv.ANTHROPIC_DEFAULT_OPUS_MODEL = mergedTierModels.opus
+    if (mergedTierModels.fable) tierEnv.ANTHROPIC_DEFAULT_FABLE_MODEL = mergedTierModels.fable
+    if (nextModel && !CLAUDE_TIER_KEYS.includes(nextModel.toLowerCase()) && nextModel.toLowerCase() !== 'reasoning') {
+      tierEnv.ANTHROPIC_MODEL = nextModel
+    }
+
     return {
       apiKey: nextApiKey,
       baseURL: nextBaseURL,
@@ -2184,6 +2195,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       models: Array.isArray(defaults.models) ? defaults.models : [],
       selectedTier,
       tierModels: mergedTierModels,
+      tierEnv,
       effortLevel: defaults.effortLevel,
       providersState,
       activeProvider: active,
@@ -2205,6 +2217,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const actualModel = (requestedModel && requestedModel.toLowerCase() !== 'reasoning')
       ? requestedModel
       : (runtimeConfig?.tierModels?.[selectedTier] || selectedTier)
+    if (actualModel && !CLAUDE_TIER_KEYS.includes(String(actualModel).toLowerCase()) && String(actualModel).toLowerCase() !== 'reasoning') {
+      env.ANTHROPIC_MODEL = actualModel
+    }
     const effortLevel = ['low', 'medium', 'high', 'xhigh', 'max'].includes(runtimeConfig?.effortLevel)
       ? runtimeConfig.effortLevel
       : readEffortLevel()

@@ -78,7 +78,9 @@ test('normalizeClaudeStoredConfig drops ANTHROPIC_REASONING_MODEL and writes fab
   assert.equal(Object.prototype.hasOwnProperty.call(normalized.env, 'ANTHROPIC_REASONING_MODEL'), false)
   assert.equal(normalized.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'fable-model')
   assert.equal(normalized.env.ANTHROPIC_MODEL, 'old-reasoning')
-  assert.equal(normalized.model, 'sonnet')
+  // 不再写陈旧 tier 名；主模型为兼容迁入的旧 reasoning 模型 ID。
+  assert.equal(normalized.model, 'old-reasoning')
+  assert.notEqual(normalized.model, 'sonnet')
 })
 
 test('provider storage shape migration is idempotent and preserves key/url/config', () => {
@@ -110,7 +112,7 @@ test('provider storage shape migration is idempotent and preserves key/url/confi
   assert.deepEqual(second.metadata.models, first.metadata.models)
 })
 
-test('unified model/models on a new-style channel survive normalization', () => {
+test('tier mapping stays the Claude main model semantics after normalization', () => {
   const shaped = normalizeClaudeProviderStorageShape({
     config: {},
     metadata: {},
@@ -124,12 +126,13 @@ test('unified model/models on a new-style channel survive normalization', () => 
       selectedTier: 'opus',
     },
   })
-  assert.equal(shaped.metadata.model, 'default-model')
-  assert.deepEqual(shaped.metadata.models, ['default-model', 'other-model', 'h', 's', 'o', 'f'])
+  // 主档位（opus）槽位里的真实模型 ID 是主模型；旧档位映射与额外模型不丢失。
+  assert.equal(shaped.metadata.model, 'o')
+  assert.deepEqual(shaped.metadata.models, ['o', 'default-model', 'other-model', 'h', 's', 'f'])
   assert.equal(shaped.metadata.selectedTier, 'opus')
   assert.deepEqual(shaped.metadata.tierModels, { haiku: 'h', sonnet: 's', opus: 'o', fable: 'f' })
-  // 存储 config 的 env/model 也使用同一份 tierData，不沿用旧 config 里的过期映射
-  assert.equal(shaped.config.model, 'opus')
+  // 存储 config 的 model/env.ANTHROPIC_MODEL 与主档位实际模型 ID 一致，档位 env 全部保留。
+  assert.equal(shaped.config.model, 'o')
   assert.equal(shaped.config.env.ANTHROPIC_MODEL, 'o')
   assert.equal(shaped.config.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'h')
   assert.equal(shaped.config.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 's')
@@ -137,7 +140,7 @@ test('unified model/models on a new-style channel survive normalization', () => 
   assert.equal(shaped.config.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'f')
 })
 
-test('provider public shape exposes declared model/models/tierModels consistently with runtime tier reads', () => {
+test('provider public shape exposes tier models consistently with runtime tier reads', () => {
   const claudeProvider = require('../packages/agent/electron/providers/claude')
   const { metadata, config } = claudeProvider.storage.shape.legacyToDao({
     name: 'Shape',
@@ -153,7 +156,7 @@ test('provider public shape exposes declared model/models/tierModels consistentl
     { id: 'shape-id', agentType: 'claude', name: 'Shape', config, metadata, isActive: true },
     { id: 'shape-id', name: 'Shape', key: 'placeholder-key', url: 'https://api.example.invalid' },
   )
-  assert.equal(legacy.model, 'default-model')
+  assert.equal(legacy.model, 'o')
   assert.equal(legacy.selectedTier, 'opus')
   assert.deepEqual(legacy.tierModels, { haiku: 'h', sonnet: 's', opus: 'o', fable: 'f' })
   for (const id of ['default-model', 'other-model', 'h', 's', 'o', 'f']) {
@@ -186,7 +189,173 @@ test('buildClaudeSettingsConfig emits ANTHROPIC_DEFAULT_FABLE_MODEL and never AN
   assert.equal(config.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'f')
   assert.equal(Object.prototype.hasOwnProperty.call(config.env, 'ANTHROPIC_REASONING_MODEL'), false)
   assert.equal(config.env.ANTHROPIC_MODEL, 'o')
-  assert.equal(config.model, 'opus')
+  assert.equal(config.model, 'o')
+})
+
+test('legacy channel with full tierModels + selectedTier + custom model keeps mappings, env, model menu and send model on upgrade', async () => {
+  const claudeProvider = require('../packages/agent/electron/providers/claude')
+  const {
+    readClaudeChannelProvider,
+    writeClaudeChannelProvider,
+    syncClaudeConfigFromDraft,
+  } = await import('../packages/agent/src/components/claudeCode/utils/channelAdapter.mjs')
+  const { collectClaudeProviderModelIds } = await import('../packages/agent/src/components/claudeCode/utils/claudePanelRuntime.mjs')
+  const { resolveClaudeSessionModel } = await import('../packages/agent/shared/providerModelGuard.mjs')
+
+  const placeholderToken = 'unit-test-placeholder-token'
+  const tiers = {
+    haiku: 'glm-flash',
+    sonnet: 'deepseek-v4-pro',
+    opus: 'kimi-k2.6',
+    fable: 'fable-5',
+  }
+  const storedRow = {
+    id: 'legacy-row',
+    agentType: 'claude',
+    name: 'Legacy',
+    isActive: true,
+    config: {
+      key: placeholderToken,
+      url: 'https://api.example.invalid',
+      model: 'sonnet', // 旧版本残留的 tier 名，不应再原样留在配置 JSON
+      env: {
+        ANTHROPIC_AUTH_TOKEN: placeholderToken,
+        ANTHROPIC_BASE_URL: 'https://api.example.invalid',
+        ANTHROPIC_MODEL: 'deepseek-v4-pro',
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: 'glm-flash',
+        ANTHROPIC_DEFAULT_SONNET_MODEL: 'deepseek-v4-pro',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: 'kimi-k2.6',
+        ANTHROPIC_DEFAULT_FABLE_MODEL: 'fable-5',
+      },
+    },
+    metadata: {
+      selectedTier: 'sonnet',
+      tierModels: tiers,
+      model: 'deepseek-v4-pro',
+      models: ['deepseek-v4-pro', 'glm-flash', 'kimi-k2.6', 'fable-5'],
+      appLanguage: 'zh-CN',
+      permissionPolicy: 'ask',
+    },
+  }
+  const legacy = claudeProvider.storage.shape.daoToLegacy(storedRow, {
+    id: 'legacy-row',
+    name: 'Legacy',
+    key: placeholderToken,
+    url: 'https://api.example.invalid',
+  })
+  assert.equal(legacy.model, 'deepseek-v4-pro')
+  assert.equal(legacy.selectedTier, 'sonnet')
+  assert.deepEqual(legacy.tierModels, tiers)
+
+  // 激活/导出下发的 settings.json 形态：档位 env 原样保留，model/ANTHROPIC_MODEL 指向主档位真实模型 ID。
+  const { buildClaudeSettingsConfig } = claudeProvider.importExport.sqlHelpers
+  const config = buildClaudeSettingsConfig(legacy, { includeSecrets: true })
+  assert.equal(config.model, 'deepseek-v4-pro')
+  assert.equal(config.env.ANTHROPIC_MODEL, 'deepseek-v4-pro')
+  assert.equal(config.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'glm-flash')
+  assert.equal(config.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'deepseek-v4-pro')
+  assert.equal(config.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'kimi-k2.6')
+  assert.equal(config.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'fable-5')
+  assert.equal(Object.prototype.hasOwnProperty.call(config.env, 'ANTHROPIC_REASONING_MODEL'), false)
+
+  // 旧数据迁移/归一不丢档位映射，也不把主档位改成 tier 名。
+  const shaped = normalizeClaudeProviderStorageShape({ config: legacy.config, metadata: {}, provider: legacy })
+  assert.deepEqual(shaped.metadata.tierModels, tiers)
+  assert.equal(shaped.metadata.selectedTier, 'sonnet')
+  assert.equal(shaped.metadata.model, 'deepseek-v4-pro')
+  assert.equal(shaped.config.model, 'deepseek-v4-pro')
+  assert.equal(shaped.config.env.ANTHROPIC_MODEL, 'deepseek-v4-pro')
+  assert.equal(shaped.config.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'fable-5')
+
+  // 模型弹窗候选 = 各已映射档位槽位的真实模型 ID（按四档顺序）。
+  assert.deepEqual(
+    collectClaudeProviderModelIds(legacy),
+    ['glm-flash', 'deepseek-v4-pro', 'kimi-k2.6', 'fable-5'],
+  )
+  // 发送解析：选中的真实模型 ID 保留；失效模型回落到主档位模型。
+  assert.deepEqual(resolveClaudeSessionModel({
+    requestedModel: 'kimi-k2.6',
+    requestedTier: 'opus',
+    activeTierModels: legacy.tierModels,
+    activeSelectedTier: legacy.selectedTier,
+    fallbackModel: legacy.model,
+    activeModel: legacy.model,
+    activeModels: collectClaudeProviderModelIds(legacy),
+  }), { model: 'kimi-k2.6', tier: 'opus', remapped: false })
+  assert.deepEqual(resolveClaudeSessionModel({
+    requestedModel: 'removed-model',
+    requestedTier: 'opus',
+    activeTierModels: legacy.tierModels,
+    activeSelectedTier: legacy.selectedTier,
+    fallbackModel: legacy.model,
+    activeModel: legacy.model,
+    activeModels: collectClaudeProviderModelIds(legacy),
+  }), { model: 'deepseek-v4-pro', tier: 'sonnet', remapped: true, previousModel: 'removed-model' })
+
+  // 编辑时读取完整行：真实 Key 进入草稿/配置 JSON；改主档位/其他历史模型不丢未触碰的档位映射。
+  const draft = readClaudeChannelProvider(legacy)
+  assert.equal(draft.key, placeholderToken)
+  assert.equal(draft.selectedTier, 'sonnet')
+  assert.equal(draft.model, 'deepseek-v4-pro')
+  assert.deepEqual(draft.tierModels, tiers)
+  const synced = syncClaudeConfigFromDraft(draft)
+  assert.equal(synced.model, 'deepseek-v4-pro')
+  assert.equal(synced.env.ANTHROPIC_MODEL, 'deepseek-v4-pro')
+  assert.equal(synced.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'glm-flash')
+  assert.equal(synced.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'deepseek-v4-pro')
+  assert.equal(synced.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'kimi-k2.6')
+  assert.equal(synced.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'fable-5')
+  assert.equal(synced.env.ANTHROPIC_AUTH_TOKEN, placeholderToken)
+
+  const saved = writeClaudeChannelProvider({ ...draft, otherModels: ['extra-model'] })
+  assert.equal(saved.key, placeholderToken)
+  assert.deepEqual(saved.tierModels, tiers)
+  assert.equal(saved.selectedTier, 'sonnet')
+  assert.equal(saved.model, 'deepseek-v4-pro')
+  assert.equal(saved.config.model, 'deepseek-v4-pro')
+  assert.equal(saved.config.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'glm-flash')
+  assert.equal(saved.config.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'deepseek-v4-pro')
+  assert.equal(saved.config.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'kimi-k2.6')
+  assert.equal(saved.config.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'fable-5')
+
+  // 仅修改主档位时，其它档位映射保持原样，配置 JSON 同步指向新的主档位模型 ID。
+  const switched = writeClaudeChannelProvider({ ...draft, selectedTier: 'opus', tierModels: { ...tiers, opus: 'kimi-k2.6-new' } })
+  assert.equal(switched.selectedTier, 'opus')
+  assert.equal(switched.model, 'kimi-k2.6-new')
+  assert.equal(switched.config.model, 'kimi-k2.6-new')
+  assert.equal(switched.config.env.ANTHROPIC_MODEL, 'kimi-k2.6-new')
+  assert.equal(switched.config.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'deepseek-v4-pro')
+  assert.equal(switched.config.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'fable-5')
+})
+
+test('legacy old-shape channel without explicit default model resolves main model from selected tier mapping', () => {
+  const claudeProvider = require('../packages/agent/electron/providers/claude')
+  const shaped = normalizeClaudeProviderStorageShape({
+    config: {
+      model: 'sonnet',
+      env: {
+        ANTHROPIC_BASE_URL: 'https://api.example.invalid',
+        ANTHROPIC_MODEL: 'old-sonnet-model',
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: 'old-haiku',
+        ANTHROPIC_DEFAULT_SONNET_MODEL: 'old-sonnet-model',
+        ANTHROPIC_DEFAULT_OPUS_MODEL: 'old-opus',
+        ANTHROPIC_DEFAULT_FABLE_MODEL: 'old-fable',
+      },
+    },
+    metadata: {},
+    provider: { name: 'Old', selectedTier: 'sonnet' },
+  })
+  assert.deepEqual(shaped.metadata.tierModels, {
+    haiku: 'old-haiku',
+    sonnet: 'old-sonnet-model',
+    opus: 'old-opus',
+    fable: 'old-fable',
+  })
+  assert.equal(shaped.metadata.selectedTier, 'sonnet')
+  assert.equal(shaped.metadata.model, 'old-sonnet-model')
+  assert.equal(shaped.config.model, 'old-sonnet-model')
+  assert.equal(shaped.config.env.ANTHROPIC_MODEL, 'old-sonnet-model')
+  assert.equal(shaped.config.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'old-fable')
 })
 
 test('providerModelGuard twins are byte-identical and drop reasoning while accepting fable', async () => {
@@ -238,4 +407,24 @@ test('claudeAgent runtime patch maps fable and never emits ANTHROPIC_REASONING_M
   const mapBody = source.slice(mapStart, mapEnd)
   assert.match(mapBody, /fable:\s*'ANTHROPIC_DEFAULT_FABLE_MODEL'/)
   assert.doesNotMatch(mapBody, /reasoning/)
+})
+
+test('claudeAgent runtime carries tier env to CLI subtasks and writes actual main model to settings patch', () => {
+  const source = read('packages', 'agent', 'electron', 'claudeAgent.js')
+  const runtimeStart = source.indexOf('function resolveEffectiveRuntimeConfig(')
+  const runtimeEnd = source.indexOf('function buildClaudeRuntimeSettingsPatch(', runtimeStart)
+  const runtimeBody = source.slice(runtimeStart, runtimeEnd)
+  assert.match(runtimeBody, /tierEnv\.ANTHROPIC_DEFAULT_HAIKU_MODEL = mergedTierModels\.haiku/)
+  assert.match(runtimeBody, /tierEnv\.ANTHROPIC_DEFAULT_SONNET_MODEL = mergedTierModels\.sonnet/)
+  assert.match(runtimeBody, /tierEnv\.ANTHROPIC_DEFAULT_OPUS_MODEL = mergedTierModels\.opus/)
+  assert.match(runtimeBody, /tierEnv\.ANTHROPIC_DEFAULT_FABLE_MODEL = mergedTierModels\.fable/)
+  assert.match(runtimeBody, /tierEnv\.ANTHROPIC_MODEL = nextModel/)
+  assert.match(runtimeBody, /return \{[\s\S]*?tierEnv,/)
+  assert.match(source, /\.\.\.runtime\.tierEnv,/)
+
+  const patchStart = source.indexOf('function buildClaudeRuntimeSettingsPatch(')
+  const patchEnd = source.indexOf('function patchClaudeRuntimeSettings(', patchStart)
+  const patchBody = source.slice(patchStart, patchEnd)
+  assert.match(patchBody, /env\.ANTHROPIC_MODEL = actualModel/)
+  assert.match(patchBody, /const patch = \{ model: actualModel, effortLevel \}/)
 })

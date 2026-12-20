@@ -66,7 +66,9 @@ function normalizeClaudeTierData(config = {}, metadata = {}) {
   let selectedTier = normalizeSelectedTier(metadata?.selectedTier);
   if (!selectedTier && isClaudeTier(configModel)) selectedTier = configModel.toLowerCase();
   if (!selectedTier && String(configModel).trim().toLowerCase() === LEGACY_REASONING_TIER) selectedTier = 'sonnet';
-  if (!selectedTier && concreteModel) selectedTier = 'sonnet';
+  if (!selectedTier && concreteModel) {
+    selectedTier = CLAUDE_TIER_KEYS.find(tier => tierModels[tier] === concreteModel) || 'sonnet';
+  }
   if (!selectedTier) selectedTier = 'sonnet';
 
   if (concreteModel && !tierModels[selectedTier]) {
@@ -74,9 +76,11 @@ function normalizeClaudeTierData(config = {}, metadata = {}) {
   }
 
   const existingModels = Array.isArray(metadata?.models) ? metadata.models : [];
-  let model = !isLegacyTierAlias(metaModel) ? metaModel : '';
+  // 旧版/主档位语义：主模型是主档位槽位映射的真实模型 ID；槽位为空时才回落到
+  // 旧统一模型/具体模型/旧 reasoning，旧档位映射本身保持原样。
+  let model = tierModels[selectedTier] || tierModels.sonnet || '';
+  if (!model && !isLegacyTierAlias(metaModel)) model = metaModel;
   if (!model && concreteModel) model = concreteModel;
-  if (!model) model = tierModels[selectedTier] || tierModels.sonnet || '';
   // 旧 reasoning 槽位：并入普通模型集合；只有没有任何可用档位模型时才用它作默认模型。
   if (!model && legacyReasoning) model = legacyReasoning;
 
@@ -119,13 +123,19 @@ function normalizeClaudeStoredConfig(config = {}, tierDataOverride = null) {
     else delete env[envKey];
   }
   const primary = tierModels[selectedTier] || tierData.model || '';
-  if (primary) env.ANTHROPIC_MODEL = primary;
-  else if (isLegacyTierAlias(env.ANTHROPIC_MODEL)) delete env.ANTHROPIC_MODEL;
+  if (primary && !isLegacyTierAlias(primary) && primary.toLowerCase() !== LEGACY_REASONING_TIER) {
+    env.ANTHROPIC_MODEL = primary;
+    source.model = primary;
+  } else {
+    if (isLegacyTierAlias(env.ANTHROPIC_MODEL) || String(env.ANTHROPIC_MODEL || '').trim().toLowerCase() === LEGACY_REASONING_TIER) {
+      delete env.ANTHROPIC_MODEL;
+    }
+    delete source.model;
+  }
 
   if (Object.keys(env).length) source.env = env;
   else delete source.env;
 
-  if (selectedTier) source.model = selectedTier;
   delete source.models;
   source.key = key;
   source.url = url;

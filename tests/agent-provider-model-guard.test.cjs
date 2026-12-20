@@ -496,19 +496,24 @@ test('claudeCode: drafts, empty models and models already owned by the provider 
   assert.equal(freshRun.deps.claudeModelState.model, 'stale-display')
 })
 
-test('claudeCode: models declared by the active channel (other models + mapped tiers) are kept by alignment', async () => {
-  for (const model of ['extra-model', 'GLM-5.3', 'GLM-5.3-Flash']) {
+test('claudeCode: tier-mapped channel models are kept by alignment; non-tier extras fall back to the main tier model', async () => {
+  for (const model of ['GLM-5.3', 'GLM-5.3-Flash', 'GLM-5.4']) {
     const chat = claudeChat({ model, modelTier: null })
     const { align, hub } = createClaudeHarness(chat)
     await align(chat)
-    assert.equal(chat.model, model, `${model} is declared by the active channel and must not be remapped`)
+    assert.equal(chat.model, model, `${model} is mapped by a channel tier slot and must not be remapped`)
     assert.deepEqual(chat.messages, [])
     assert.ok(!hub.names().includes('persistClaudeTabMeta'))
     assert.ok(!hub.names().includes('saveHistory'))
   }
+  const extra = claudeChat({ model: 'extra-model', modelTier: null })
+  const extraRun = createClaudeHarness(extra)
+  await extraRun.align(extra)
+  assert.equal(extra.model, 'GLM-5.4')
+  assert.equal(extra.modelTier, 'opus')
 })
 
-test('claudeCode: public provider shape keeps tierModels/models consistent with claudeGetTierModels', async () => {
+test('claudeCode: public provider shape exposes tier-mapped models consistently with claudeGetTierModels', async () => {
   const { claudePanelProfile } = await import(pathToFileURL(path.join(root, 'packages', 'agent', 'src', 'components', 'claudeCode', 'panelProfile.mjs')).href)
   const runtime = await import(pathToFileURL(path.join(root, 'packages', 'agent', 'src', 'components', 'claudeCode', 'utils', 'claudePanelRuntime.mjs')).href)
   const activeProvider = {
@@ -517,7 +522,7 @@ test('claudeCode: public provider shape keeps tierModels/models consistent with 
     tierModels: { haiku: '', sonnet: 'GLM-5.3', opus: 'GLM-5.4', fable: '' },
     selectedTier: 'opus',
   }
-  assert.deepEqual(runtime.collectClaudeProviderModelIds(activeProvider), ['default-model', 'other-model', 'GLM-5.3', 'GLM-5.4'])
+  assert.deepEqual(runtime.collectClaudeProviderModelIds(activeProvider), ['GLM-5.3', 'GLM-5.4'])
   const defaults = await runtime.loadClaudeModelDefaults(async (name) => ({
     getApiConfig: { hasApiKey: true, providerId: 'p1', baseUrl: 'https://api.example.invalid' },
     getModel: 'default-model',
@@ -528,10 +533,10 @@ test('claudeCode: public provider shape keeps tierModels/models consistent with 
     getThinkingEnabled: true,
     getPublicProviders: { providers: [activeProvider], activeIdx: 0 },
   }[name]))
-  assert.deepEqual(defaults.models, ['default-model', 'other-model', 'GLM-5.3', 'GLM-5.4'])
+  assert.deepEqual(defaults.models, ['GLM-5.3', 'GLM-5.4'])
   assert.equal(defaults.selectedTier, 'opus')
   const options = runtime.getClaudeModelOptionsRuntime({ tab: { model: 'other-model' } })
-  assert.deepEqual(options.options.map(option => option.id), ['default-model', 'other-model', 'GLM-5.3', 'GLM-5.4'])
+  assert.deepEqual(options.options.map(option => option.id), ['GLM-5.3', 'GLM-5.4'])
   assert.equal(options.currentValue, 'other-model')
   assert.equal(typeof claudePanelProfile.onModelChange, 'function')
 })

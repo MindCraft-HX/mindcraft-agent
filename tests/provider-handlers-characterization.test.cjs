@@ -156,8 +156,9 @@ test('Claude：SET_PROVIDERS 写入渠道但不激活，GET_PROVIDERS 保留旧�
       ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5',
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-5',
       ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-4-1',
+      ANTHROPIC_MODEL: 'claude-opus-4-1',
     },
-    model: 'sonnet',
+    model: 'claude-opus-4-1',
   })
   assert.equal(state.providers[1].note, 'phase-0')
   assert.equal(state.providers[1].selectedTier, 'opus')
@@ -198,6 +199,7 @@ test('Claude：ACTIVATE_PROVIDER 切换使用中的渠道，并把 model / effor
       ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5',
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-5',
       ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-4-1',
+      ANTHROPIC_MODEL: 'claude-opus-4-1',
     },
   })
 })

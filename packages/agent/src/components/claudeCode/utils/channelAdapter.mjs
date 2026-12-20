@@ -1,4 +1,4 @@
-import { genericRead, genericWrite, splitModelDraft, validateChannelDraft } from '../../agentCommon/utils/channelFormDraft.mjs'
+import { genericRead, genericWrite, validateChannelDraft } from '../../agentCommon/utils/channelFormDraft.mjs'
 
 const CLAUDE_TIERS = ['haiku', 'sonnet', 'opus', 'fable']
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -17,6 +17,22 @@ function cloneJson(value) {
 
 function trim(value) {
   return typeof value === 'string' ? value.trim() : ''
+}
+
+function nonTierModel(value) {
+  const model = trim(value)
+  if (!model) return ''
+  const lower = model.toLowerCase()
+  if (CLAUDE_TIERS.includes(lower) || lower === 'reasoning') return ''
+  return model
+}
+
+function matchClaudeTierForModel(tierModels, model, preferredTier = '') {
+  const target = trim(model)
+  if (!target) return ''
+  const preferred = normalizeTier(preferredTier)
+  if (preferred && trim(tierModels?.[preferred]) === target) return preferred
+  return CLAUDE_TIERS.find(tier => trim(tierModels?.[tier]) === target) || ''
 }
 
 /** 模型 ID 列表去重保序（兼容字符串与 { id } 条目）。 */
@@ -51,27 +67,32 @@ function normalizeEffort(value) {
   return CLAUDE_EFFORTS.includes(effort) ? effort : ''
 }
 
-/** 已存渠道（公开形状或旧形状）→ 公共渠道表单草稿。 */
+/** 已存渠道（公开形状或旧形状）→ 公共渠道表单草稿（旧版四档 + 主档位语义）。 */
 export function readClaudeChannelProvider(provider = {}) {
   const source = provider && typeof provider === 'object' ? provider : {}
+  const config = source.config && typeof source.config === 'object' && !Array.isArray(source.config)
+    ? source.config
+    : {}
+  const env = config.env && typeof config.env === 'object' ? config.env : {}
   const draft = genericRead(source)
   const tierModels = normalizeClaudeTierModels(source)
-  const selectedTier = normalizeTier(source.selectedTier)
-    || normalizeTier(source.config?.model)
-    || 'sonnet'
-  // 默认模型 + 其他模型 + 旧渠道已映射的档位模型统一并入候选集合，避免 tierModels 在表单里丢失。
-  const declaredModels = uniqueModelIds([
-    source.model,
-    ...(Array.isArray(source.models) ? source.models : []),
-    ...CLAUDE_TIERS.map(tier => tierModels[tier]),
-  ])
-  const modelSplit = splitModelDraft({
-    model: trim(source.model) || tierModels[selectedTier] || tierModels.sonnet || '',
-    models: declaredModels,
-  })
-  draft.model = modelSplit.model
-  draft.otherModels = modelSplit.extras
-  draft.key = String(source.key || '')
+  const explicitTier = normalizeTier(source.selectedTier)
+    || normalizeTier(config.model)
+    || normalizeTier(source.model)
+  // 旧版主模型来自主档位槽位；旧渠道已有的档位映射一律保留，不因默认模型字段而改写。
+  const declaredDefault = nonTierModel(source.model)
+    || nonTierModel(config.model)
+    || nonTierModel(env.ANTHROPIC_MODEL)
+  let selectedTier = explicitTier || matchClaudeTierForModel(tierModels, declaredDefault) || 'sonnet'
+  if (!trim(tierModels[selectedTier]) && declaredDefault) {
+    const matchedTier = matchClaudeTierForModel(tierModels, declaredDefault)
+    if (explicitTier && matchedTier) selectedTier = matchedTier
+    else tierModels[selectedTier] = declaredDefault
+  }
+  const mainModel = trim(tierModels[selectedTier]) || ''
+  draft.model = mainModel
+  draft.otherModels = []
+  draft.key = String(source.key || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || config.key || '')
   draft.url = String(source.url || '')
   draft.website = String(source.website || '')
   draft.language = MIND_CRAFT_APP_LOCALES.includes(source.language) ? source.language : 'zh-CN'
@@ -81,9 +102,7 @@ export function readClaudeChannelProvider(provider = {}) {
     : 'ask'
   draft.selectedTier = selectedTier
   draft.tierModels = tierModels
-  draft.config = source.config && typeof source.config === 'object' && !Array.isArray(source.config)
-    ? cloneJson(source.config)
-    : {}
+  draft.config = cloneJson(config)
   delete draft.clearApiKey
   delete draft._configText
   delete draft._configError
@@ -101,14 +120,14 @@ export function sanitizeClaudeSettingsConfig(config = {}) {
   for (const key of [
     'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL',
     'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL',
-    'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_REASONING_MODEL',
+    'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'ANTHROPIC_REASONING_MODEL',
   ]) delete parsed[key]
   if (parsed.env && typeof parsed.env === 'object') {
     const env = { ...parsed.env }
     for (const key of [
       'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL',
       'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL',
-      'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_REASONING_MODEL',
+      'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'ANTHROPIC_REASONING_MODEL',
     ]) delete env[key]
     if (Object.keys(env).length) parsed.env = env
     else delete parsed.env
@@ -132,19 +151,25 @@ export function syncClaudeConfigFromDraft(draft = {}) {
   }
   delete env.ANTHROPIC_REASONING_MODEL
   const selectedTier = normalizeTier(draft.selectedTier) || 'sonnet'
-  const unifiedModel = trim(draft.model) || trim(tiers[selectedTier]) || selectedTier
-  if (unifiedModel) env.ANTHROPIC_MODEL = unifiedModel
-  else delete env.ANTHROPIC_MODEL
+  // 旧版/主档位语义：model 与 ANTHROPIC_MODEL 始终指向主档位槽位的真实模型 ID；
+  // 槽位为空时删除而不是回落到陈旧的 tier 名（如 sonnet）。
+  const primaryModel = trim(tiers[selectedTier]) || ''
+  if (primaryModel) {
+    env.ANTHROPIC_MODEL = primaryModel
+    config.model = primaryModel
+  } else {
+    delete env.ANTHROPIC_MODEL
+    delete config.model
+  }
   if (Object.keys(env).length) config.env = env
   else delete config.env
   const effort = normalizeEffort(draft.effortLevel)
   if (effort) config.effortLevel = effort
   else delete config.effortLevel
-  if (selectedTier) config.model = selectedTier
   return config
 }
 
-/** 公共渠道表单草稿 → 主进程存储行（保留未知字段；tierModels 仅 haiku/sonnet/opus/fable）。 */
+/** 公共渠道表单草稿 → 主进程存储行（旧版四档 + 主档位；保留未知字段与已有档位映射）。 */
 export function writeClaudeChannelProvider(draft = {}, ctx = {}) {
   const row = genericWrite(draft, ctx)
   delete row.otherModels
@@ -163,19 +188,31 @@ export function writeClaudeChannelProvider(draft = {}, ctx = {}) {
   row.permissionPolicy = ['ask', 'allow_all', 'read_only'].includes(draft.permissionPolicy)
     ? draft.permissionPolicy
     : 'ask'
-  const tiers = normalizeClaudeTierModels({ tierModels: draft.tierModels })
-  const selectedTier = normalizeTier(draft.selectedTier) || 'sonnet'
+  const tiers = draft.tierModels && typeof draft.tierModels === 'object'
+    ? normalizeClaudeTierModels({ tierModels: draft.tierModels })
+    : normalizeClaudeTierModels({ config: draft.config })
+  const selectedTier = normalizeTier(draft.selectedTier)
+    || normalizeTier(draft.config?.model)
+    || normalizeTier(draft.model)
+    || 'sonnet'
+  if (!trim(tiers[selectedTier])) {
+    const fallbackModel = nonTierModel(draft.model)
+      || nonTierModel(draft.config?.model)
+      || nonTierModel(draft.config?.env?.ANTHROPIC_MODEL)
+    if (fallbackModel) tiers[selectedTier] = fallbackModel
+  }
+  const mainModel = trim(tiers[selectedTier]) || ''
   row.tierModels = tiers
   row.selectedTier = selectedTier
-  const defaultModel = String(row.model ?? draft.model ?? '').trim()
+  const priorModels = Array.isArray(row.models) ? row.models : (Array.isArray(draft.models) ? draft.models : [])
   const declaredModels = uniqueModelIds([
-    defaultModel,
-    ...(Array.isArray(row.models) ? row.models : []),
+    mainModel,
     ...CLAUDE_TIERS.map(tier => tiers[tier]),
+    ...priorModels,
   ])
-  row.model = defaultModel || tiers[selectedTier] || declaredModels[0] || ''
-  row.models = uniqueModelIds([row.model, ...declaredModels])
-  row.config = syncClaudeConfigFromDraft({ ...draft, model: row.model || draft.model })
+  row.model = mainModel
+  row.models = declaredModels
+  row.config = syncClaudeConfigFromDraft({ ...draft, tierModels: tiers, selectedTier, model: mainModel })
   return row
 }
 

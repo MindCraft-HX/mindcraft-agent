@@ -316,8 +316,8 @@ export function getActiveClaudePublicProvider(publicProviders) {
 }
 
 /**
- * 渠道声明/配置好的全部模型：默认模型(model) + 其他模型(models) + 已映射的档位模型(tierModels)。
- * 与主进程 normalizeClaudeTierData 的 model/models 归一口径一致（去重保序）。
+ * 渠道档位映射出的模型候选（haiku / sonnet / opus / fable 各已映射槽位，真实模型 ID）。
+ * 旧版语义：输入框模型菜单只从渠道档位映射出的模型里选，不再展示其他模型。
  */
 export function collectClaudeProviderModelIds(provider) {
   const ids = []
@@ -327,11 +327,8 @@ export function collectClaudeProviderModelIds(provider) {
     if (id && !ids.includes(id)) ids.push(id)
   }
   if (!provider || typeof provider !== 'object') return ids
-  pushModel(provider.model)
-  for (const value of Array.isArray(provider.models) ? provider.models : []) pushModel(value)
   const tierModels = provider.tierModels && typeof provider.tierModels === 'object' ? provider.tierModels : {}
   for (const tier of TIERS) pushModel(tierModels[tier])
-  if (provider.selectedTier) pushModel(tierModels[provider.selectedTier])
   return ids
 }
 
@@ -360,8 +357,7 @@ export async function loadClaudeModelDefaults(invoke = null, api = (typeof windo
   claudeModelState.model = normalizedModel
   claudeModelState.effort = normalizedEffort
   claudeModelState.tier = normalizedTier
-  // 模型选择统一为渠道的「默认模型 + 其他模型 + 已映射的档位模型」：收集当前激活渠道
-  // 公开行声明的模型，并用 claudeGetTierModels / claudeGetModel 补齐旧形状缺口。
+  // 旧版语义：模型菜单候选 = 当前激活渠道各档位槽位映射出的真实模型 ID。
   const activeProvider = getActiveClaudePublicProvider(publicProviders)
   const models = []
   const pushModel = (value) => {
@@ -370,11 +366,10 @@ export async function loadClaudeModelDefaults(invoke = null, api = (typeof windo
     if (id && !models.includes(id)) models.push(id)
   }
   if (activeProvider) {
-    for (const id of collectClaudeProviderModelIds(activeProvider)) pushModel(id)
     const normalizedTierModels = tierModels && typeof tierModels === 'object' ? tierModels : {}
     for (const tierKey of TIERS) pushModel(normalizedTierModels[tierKey])
-    pushModel(normalizedModel)
-    if (!models.length) pushModel(normalizedModel)
+    for (const id of collectClaudeProviderModelIds(activeProvider)) pushModel(id)
+    if (!models.length) pushModel(normalizedModel || activeProvider.model)
   } else {
     // 旧系统设置 / 环境变量兼容路径（无渠道行）：只有当前生效的主模型可作为候选，不混入 SDK 槽位。
     pushModel(normalizedModel)
@@ -431,8 +426,8 @@ export function getClaudeModelOptionsRuntime({ tab } = {}) {
   // 未配置渠道（无 Key）时不提供任何候选：壳的 resolveComposerOptions 以非空 runtime 为准，
   // 这里若返回旧配置/静态值会绕过 unavailable 判定并让模型按钮保持可选。
   if (defaults.hasApiKey !== false) {
-    pushModel(defaults.model)
     for (const value of Array.isArray(defaults.models) ? defaults.models : []) pushModel(value)
+    if (!ids.length) pushModel(defaults.model)
   }
   void claudeModelCatalogVersion.value
   return {

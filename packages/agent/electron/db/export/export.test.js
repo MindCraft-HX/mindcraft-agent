@@ -73,7 +73,8 @@ describe('buildClaudeSettingsConfig', () => {
     assert.strictEqual(cfg.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'claude-sonnet-4-5');
     assert.strictEqual(cfg.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'claude-opus-4-5');
     assert.strictEqual(cfg.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'claude-haiku-4-5');
-    assert.strictEqual(cfg.model, 'sonnet');
+    assert.strictEqual(cfg.env.ANTHROPIC_MODEL, 'claude-sonnet-4-5');
+    assert.strictEqual(cfg.model, 'claude-sonnet-4-5');
     // MindCraft app-only fields are intentionally excluded from export (see 1148b68)
     assert.strictEqual(cfg.language, undefined);
     assert.strictEqual(cfg.permissionPolicy, undefined);
@@ -106,8 +107,9 @@ describe('buildClaudeSettingsConfig', () => {
     assert.strictEqual(cfg.env.ANTHROPIC_BASE_URL, 'https://new.example.com');
     // Preserved custom key
     assert.strictEqual(cfg.env.ANTHROPIC_CUSTOM_KEY, 'custom-value');
-    // Overlayed top-level
-    assert.strictEqual(cfg.model, 'opus');
+    // Overlayed top-level model uses the main tier slot's actual model ID, not a stale tier name.
+    assert.strictEqual(cfg.model, 'old-sonnet');
+    assert.strictEqual(cfg.env.ANTHROPIC_MODEL, 'old-sonnet');
     // config.language 'zh-CN' is a MindCraft app locale → stripped on export;
     // provider.language is not overlaid (app-only field, see 1148b68)
     assert.strictEqual(cfg.language, undefined);

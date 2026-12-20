@@ -1,58 +1,52 @@
 <template>
-  <details class="tier-mapping" :open="expanded" @toggle="expanded = $event.target.open">
-    <summary class="tier-mapping-summary">{{ $t('settings.tierMappingAdvanced') }}</summary>
-    <div class="tier-mapping-body">
-      <div class="tier-mapping-hint">{{ $t('settings.tierModelHintExtended') }}</div>
-      <div class="tier-mapping-hint tier-mapping-hint-composer" data-testid="tier-mapping-composer-hint">{{ composerHint }}</div>
-      <div v-for="tier in TIER_KEYS" :key="tier" class="tier-row" :data-testid="`tier-row-${tier}`">
-        <label class="tier-row-label">{{ $t(labelKeyFor(tier)) }}</label>
-        <div class="tier-row-control">
+  <div class="claude-model-slots" data-testid="claude-model-slots">
+    <div class="setting-group">
+      <div class="tier-model-header">
+        <label class="setting-label">{{ $t('settings.tierModel') }}</label>
+      </div>
+      <div class="setting-tip">{{ $t('settings.tierModelHintExtended') }}</div>
+      <div class="tier-model-grid">
+        <div v-for="tier in TIER_KEYS" :key="tier" class="tier-model-card" :data-testid="`tier-row-${tier}`">
+          <label class="tier-model-card-label" :for="`claude-tier-${tier}`">{{ labelKeyFor(tier) }}</label>
           <input
-            class="tier-row-input"
+            :id="`claude-tier-${tier}`"
+            class="tier-model-card-input"
             :value="tierValue(tier)"
             :placeholder="placeholderFor(tier)"
             :data-testid="`tier-input-${tier}`"
             @input="updateTier(tier, $event.target.value)"
           />
-          <span
-            v-if="resolvedFor(tier)"
-            class="tier-row-resolved"
-            :title="descriptionFor(tier)"
-          >→ {{ resolvedFor(tier) }}</span>
-          <span v-else-if="loading" class="tier-row-resolved is-loading">…</span>
         </div>
       </div>
-
-      <div class="tier-main-row">
-        <label class="tier-row-label">{{ $t('settings.mainTier') }}</label>
-        <div class="tier-row-control">
-          <select
-            class="tier-main-select"
-            :value="selectedTier"
-            data-testid="tier-main-select"
-            @change="updateSelectedTier($event.target.value)"
-          >
-            <option v-for="tier in TIER_KEYS" :key="tier" :value="tier">{{ mainTierLabel(tier) }}</option>
-          </select>
-          <span class="tier-main-hint">{{ $t('settings.mainTierHint') }}</span>
-        </div>
-      </div>
-      <div v-if="errorText" class="tier-mapping-error">{{ errorText }}</div>
     </div>
-  </details>
+
+    <div class="setting-group">
+      <label class="setting-label" for="claude-main-tier">
+        {{ $t('settings.mainTier') }}
+        <span class="setting-hint">{{ $t('settings.mainTierHint') }}</span>
+      </label>
+      <div class="setting-select-wrap">
+        <select
+          id="claude-main-tier"
+          class="setting-input setting-select"
+          :value="selectedTier"
+          data-testid="tier-main-select"
+          @change="updateSelectedTier($event.target.value)"
+        >
+          <option v-for="tier in TIER_KEYS" :key="tier" :value="tier">{{ mainTierOptionLabel(tier) }}</option>
+        </select>
+        <span class="setting-select-arrow">▾</span>
+      </div>
+      <div class="setting-tip" data-testid="tier-main-model-hint">{{ mainModelHint }}</div>
+    </div>
+  </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const TIER_KEYS = ['haiku', 'sonnet', 'opus', 'fable']
-const STATIC_TIERS = [
-  { value: 'haiku', resolvedModel: '', displayName: 'Haiku', description: '', supportedEffortLevels: [] },
-  { value: 'sonnet', resolvedModel: '', displayName: 'Sonnet', description: '', supportedEffortLevels: [] },
-  { value: 'opus', resolvedModel: '', displayName: 'Opus', description: '', supportedEffortLevels: [] },
-  { value: 'fable', resolvedModel: '', displayName: 'Fable', description: '', supportedEffortLevels: [] },
-]
 const LABEL_KEYS = {
   haiku: 'settings.tierHaikuModel',
   sonnet: 'settings.tierSonnetModel',
@@ -67,67 +61,51 @@ const PLACEHOLDERS = {
 }
 
 const props = defineProps({
-  modelValue: { type: Object, default: () => ({ haiku: '', sonnet: '', opus: '', fable: '' }) },
-  supportedTiers: { type: Array, default: () => [] },
-  loading: { type: Boolean, default: false },
+  modelValue: { type: Object, default: () => ({ haiku: '', sonnet: '', opus: '', fable: '', selectedTier: 'sonnet' }) },
 })
 const emit = defineEmits(['update:modelValue'])
 const { t, te, locale } = useI18n()
-// 缺 locales key 时的双语兜底（禁止在本分支改 src/locales/**）。
-const composerHint = computed(() => {
-  const key = 'settings.tierMappingComposerHint'
-  if (te(key)) return t(key)
-  const isEn = String(locale?.value || '').toLowerCase().startsWith('en')
-  return isEn
-    ? 'Tier mappings are also used for CLI subtasks/background work and appear as selectable models in the composer. Mapped models are merged into "Other models" when saved.'
-    : '这些档位映射用于 CLI 子任务 / 后台用途，也会作为可选模型出现在输入框中；保存时会自动并入“其他模型”。'
-})
 
-const expanded = ref(false)
-const internalTiers = ref([])
-const internalLoading = ref(false)
-const errorText = ref('')
-
-const tiers = computed(() => {
-  const list = Array.isArray(props.supportedTiers) && props.supportedTiers.length
-    ? props.supportedTiers
-    : (internalTiers.value.length ? internalTiers.value : STATIC_TIERS)
-  return list
-})
-const loading = computed(() => props.loading || internalLoading.value)
+const isEnglish = computed(() => String(locale?.value || '').toLowerCase().startsWith('en'))
 
 function tierValue(tier) {
   return String(props.modelValue?.[tier] || '')
 }
 function labelKeyFor(tier) {
-  return LABEL_KEYS[tier] || 'settings.tierHaikuModel'
+  const key = LABEL_KEYS[tier] || 'settings.tierHaikuModel'
+  return te(key) ? t(key) : tier
 }
 function placeholderFor(tier) {
   const key = PLACEHOLDERS[tier]
-  if (!key) return ''
-  return te(key) ? t(key) : ''
-}
-function findTierInfo(tier) {
-  return tiers.value.find(item => item?.value === tier) || null
-}
-function resolvedFor(tier) {
-  return findTierInfo(tier)?.resolvedModel || ''
-}
-function descriptionFor(tier) {
-  const info = findTierInfo(tier)
-  if (!info) return ''
-  const efforts = Array.isArray(info.supportedEffortLevels) && info.supportedEffortLevels.length
-    ? ` · Effort: ${info.supportedEffortLevels.join('/')}`
-    : ''
-  return `${info.displayName || ''}${info.description ? ` — ${info.description}` : ''}${efforts}`.trim()
-}
-function mainTierLabel(tier) {
-  if (tier === 'fable') return t('settings.tierFableModel')
-  return t(`settings.tier${tier[0].toUpperCase()}${tier.slice(1)}`)
+  if (!key || !te(key)) {
+    if (tier === 'fable') return isEnglish.value ? 'Enter Fable model ID' : '输入 Fable 模型 ID'
+    return ''
+  }
+  return t(key)
 }
 const selectedTier = computed(() => {
   const value = String(props.modelValue?.selectedTier || '').toLowerCase()
   return TIER_KEYS.includes(value) ? value : 'sonnet'
+})
+function mainTierOptionLabel(tier) {
+  const base = tier === 'fable'
+    ? (te('settings.tierFableModel') ? t('settings.tierFableModel') : 'Fable')
+    : (te(`settings.tier${tier[0].toUpperCase()}${tier.slice(1)}`)
+        ? t(`settings.tier${tier[0].toUpperCase()}${tier.slice(1)}`)
+        : tier)
+  const mapped = tierValue(tier)
+  return mapped ? `${base} · ${mapped}` : base
+}
+const mainModelHint = computed(() => {
+  const primary = tierValue(selectedTier.value)
+  if (primary) {
+    return isEnglish.value
+      ? `Main model: ${primary} (written to config JSON model / ANTHROPIC_MODEL)`
+      : `主模型：${primary}（写入配置 JSON 的 model 与 ANTHROPIC_MODEL）`
+  }
+  return isEnglish.value
+    ? 'Fill the selected tier slot; its model ID becomes this channel\'s main model.'
+    : '请填写主档位对应的模型 ID，它将作为该渠道的主模型。'
 })
 
 function emitNext(patch) {
@@ -148,76 +126,51 @@ function updateSelectedTier(value) {
   if (!TIER_KEYS.includes(value)) return
   emitNext({ selectedTier: value })
 }
-
-async function loadSupported() {
-  if (Array.isArray(props.supportedTiers) && props.supportedTiers.length) return
-  const api = typeof window !== 'undefined' ? window.electronAPI : null
-  if (typeof api?.claudeGetSupportedModels !== 'function') return
-  internalLoading.value = true
-  errorText.value = ''
-  try {
-    const result = await api.claudeGetSupportedModels()
-    if (result && Array.isArray(result.tiers) && result.tiers.length) {
-      internalTiers.value = result.tiers
-    } else if (result?.error) {
-      errorText.value = String(result.error)
-    }
-  } catch (e) {
-    errorText.value = e?.message || String(e)
-  } finally {
-    internalLoading.value = false
-  }
-}
-
-onMounted(() => {
-  void loadSupported()
-})
 </script>
 
 <style scoped>
-.tier-mapping {
+.claude-model-slots { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.setting-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.setting-label { font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
+.setting-hint { color: var(--cc-text-dim); font-weight: 400; margin-left: 6px; }
+.setting-tip { font-size: 12px; color: var(--cc-text-dim); line-height: 1.4; }
+.tier-model-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px;
+}
+.tier-model-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tier-model-card-label { font-size: 12px; color: var(--cc-text-muted); font-weight: 500; }
+.tier-model-card-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--cc-bg-tertiary);
   border: 1px solid var(--cc-border);
   border-radius: 6px;
-  padding: 8px 10px;
-  background: var(--cc-bg-tertiary);
-}
-.tier-mapping-summary {
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--cc-text-secondary);
-  font-weight: 500;
-  user-select: none;
-}
-.tier-mapping-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-}
-.tier-mapping-hint { font-size: 12px; color: var(--cc-text-dim); line-height: 1.4; }
-.tier-row, .tier-main-row {
-  display: grid;
-  grid-template-columns: 130px minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
-}
-.tier-row-label { font-size: 12px; color: var(--cc-text-secondary); }
-.tier-row-control { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
-.tier-row-input, .tier-main-select {
-  flex: 1;
-  min-width: 120px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--cc-border-strong);
-  background: var(--cc-bg-secondary);
+  padding: 6px 10px;
   color: var(--cc-text);
-  font-size: 12px;
+  font-size: 13px;
   outline: none;
+  font-family: 'Cascadia Code', Consolas, monospace;
 }
-.tier-row-input:focus, .tier-main-select:focus { border-color: var(--cc-primary); }
-.tier-row-resolved { font-size: 12px; color: var(--cc-text-dim); }
-.tier-row-resolved.is-loading { opacity: 0.6; }
-.tier-main-hint { font-size: 12px; color: var(--cc-text-dim); }
-.tier-mapping-error { font-size: 12px; color: var(--cc-error); }
+.tier-model-card-input:focus { border-color: var(--cc-primary); }
+.tier-model-card-input::placeholder { color: var(--cc-text-faint); font-family: inherit; }
+.setting-input {
+  flex: 1; background: var(--cc-bg-tertiary); border: 1px solid var(--cc-border); border-radius: 6px;
+  padding: 7px 10px; color: var(--cc-text); font-size: 13px; outline: none;
+  font-family: 'Cascadia Code', Consolas, monospace; transition: border-color 0.15s;
+}
+.setting-input:focus { border-color: var(--cc-primary); }
+.setting-select-wrap { position: relative; width: 100%; }
+.setting-select {
+  width: 100%; display: block; appearance: none;
+  -webkit-appearance: none; -moz-appearance: none;
+  padding-right: 36px; cursor: pointer;
+  background: var(--cc-bg-tertiary); font-family: inherit;
+}
+.setting-select-arrow {
+  position: absolute; right: 12px; top: 50%;
+  transform: translateY(-50%);
+  color: var(--cc-text-muted); font-size: 14px; line-height: 1;
+  font-weight: 700; pointer-events: none;
+}
+.setting-select option { background: var(--cc-bg-tertiary); color: var(--cc-text); }
 </style>

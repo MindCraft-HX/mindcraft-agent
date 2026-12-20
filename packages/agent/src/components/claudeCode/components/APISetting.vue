@@ -93,11 +93,9 @@
           </button>
         </template>
 
-        <template #model-advanced="{ draft }">
+        <template #model-slots="{ draft }">
           <ChannelTierMapping
             :modelValue="tierMappingModel(draft)"
-            :supported-tiers="supportedTiers"
-            :loading="supportedLoading"
             @update:modelValue="onTierMappingUpdate(draft, $event)"
           />
         </template>
@@ -173,8 +171,6 @@ const compactWindowMax = 1000000
 const showSettings = ref(false)
 const skipWebFetchPreflight = ref(true)
 const compactWindowLocal = ref(null)
-const supportedTiers = ref([])
-const supportedLoading = ref(false)
 const fullSettingsJson = ref(null)
 let lastActiveSignature = ''
 let activationStamp = 0
@@ -190,6 +186,8 @@ function emitActivated() {
 // ── 渠道 API（公开形状）──────────────────────────────────────────────────
 const channelApi = {
   get: () => window.electronAPI?.claudeGetPublicProviders?.(),
+  // 公共渠道表单打开编辑时取含真实 Key 的完整行（旧设置页同源），仅用于生成编辑草稿。
+  getFull: () => window.electronAPI?.claudeGetProviders?.(),
   set: payload => window.electronAPI?.claudeSetProviders?.(payload),
   activate: (payload) => {
     const promise = window.electronAPI?.claudeActivateProvider?.(payload)
@@ -320,15 +318,18 @@ async function resetCompactWindow() {
   }
 }
 
-// ── 分档映射 ────────────────────────────────────────────────────────────
+// ── 分档映射（旧版四档 + 主档位）────────────────────────────────────────
 function tierMappingModel(draft) {
   const tiers = draft?.tierModels && typeof draft.tierModels === 'object' ? draft.tierModels : {}
+  const selectedTier = ['haiku', 'sonnet', 'opus', 'fable'].includes(draft?.selectedTier)
+    ? draft.selectedTier
+    : 'sonnet'
   return {
     haiku: tiers.haiku || '',
     sonnet: tiers.sonnet || '',
     opus: tiers.opus || '',
     fable: tiers.fable || '',
-    selectedTier: draft?.selectedTier || 'sonnet',
+    selectedTier,
   }
 }
 
@@ -342,20 +343,9 @@ function onTierMappingUpdate(draft, value = {}) {
   if (['haiku', 'sonnet', 'opus', 'fable'].includes(value.selectedTier)) {
     draft.selectedTier = value.selectedTier
   }
-}
-
-async function loadSupported() {
-  const api = window.electronAPI
-  if (typeof api?.claudeGetSupportedModels !== 'function') return
-  supportedLoading.value = true
-  try {
-    const res = await api.claudeGetSupportedModels()
-    if (Array.isArray(res?.tiers)) supportedTiers.value = res.tiers
-  } catch (_) {
-    supportedTiers.value = []
-  } finally {
-    supportedLoading.value = false
-  }
+  // 旧版语义：主档位槽位即主模型；保持公共表单草稿的 model 同步并清掉新概念的 otherModels 展示值。
+  draft.model = draft.tierModels[draft.selectedTier] || ''
+  draft.otherModels = []
 }
 
 // ── Claude 配置修复 / 本地覆盖 ──────────────────────────────────────────
@@ -393,12 +383,14 @@ function buildClaudeSettingsFromProvider(provider) {
     else delete env[envKey]
   }
   delete env.ANTHROPIC_REASONING_MODEL
-  const unifiedModel = trim(provider?.model) || trim(tiers[defaults.selectedTier]) || ''
-  if (unifiedModel) env.ANTHROPIC_MODEL = unifiedModel
+  // 配置 JSON 的 model / ANTHROPIC_MODEL 与主档位槽位的真实模型 ID 一致。
+  const primaryModel = trim(tiers[defaults.selectedTier]) || ''
+  if (primaryModel) env.ANTHROPIC_MODEL = primaryModel
   else delete env.ANTHROPIC_MODEL
 
   base.env = env
-  base.model = defaults.selectedTier
+  if (primaryModel) base.model = primaryModel
+  else delete base.model
   if (defaults.effortLevel) base.effortLevel = defaults.effortLevel
   delete base.key
   delete base.url
@@ -433,31 +425,18 @@ function extractClaudeSettingsFields(sj) {
   const rawModel = trim(sj?.model || sj?.defaultModel || '')
   let selectedTier = ''
   let concreteModel = ''
-  if (['haiku', 'sonnet', 'opus', 'fable'].includes(rawModel)) {
-    selectedTier = rawModel
+  if (['haiku', 'sonnet', 'opus', 'fable'].includes(rawModel.toLowerCase())) {
+    selectedTier = rawModel.toLowerCase()
   } else if (rawModel) {
     concreteModel = rawModel
-    for (const tier of ['haiku', 'sonnet', 'opus', 'fable']) {
-      if (tierModels[tier] && tierModels[tier] === rawModel) {
-        selectedTier = tier
-        if (!tierModels[tier]) tierModels[tier] = rawModel
-        break
-      }
-    }
+    selectedTier = ['haiku', 'sonnet', 'opus', 'fable'].find(tier => tierModels[tier] && tierModels[tier] === rawModel) || ''
   }
-  if (!selectedTier) {
-    selectedTier = 'sonnet'
-    for (const tier of ['haiku', 'sonnet', 'opus', 'fable']) {
-      if (tierModels[tier] && tierModels[tier] === concreteModel) {
-        selectedTier = tier
-        break
-      }
-    }
-  }
+  if (!selectedTier) selectedTier = 'sonnet'
   if (legacyReasoning && !concreteModel && !tierModels[selectedTier]) concreteModel = legacyReasoning
+  if (!tierModels[selectedTier] && concreteModel) tierModels[selectedTier] = concreteModel
   const effortRaw = trim(sj?.effortLevel).toLowerCase()
   const effortLevel = ['low', 'medium', 'high', 'xhigh', 'max'].includes(effortRaw) ? effortRaw : ''
-  const model = tierModels[selectedTier] || concreteModel || tierModels.sonnet || legacyReasoning || ''
+  const model = tierModels[selectedTier] || ''
   return { key: trim(key), url: trim(url), tierModels, selectedTier, model, effortLevel }
 }
 
@@ -566,7 +545,6 @@ async function importFromFile(index, provider) {
 function openSettings() {
   showSettings.value = true
   void loadOptions()
-  void loadSupported()
   void reloadChannels()
   void syncActivePrefs({ applyRuntime: false })
   void nextTick(() => {
@@ -581,7 +559,6 @@ function closeSettings() {
 
 onMounted(() => {
   void loadOptions()
-  void loadSupported()
 })
 
 defineExpose({ openSettings })

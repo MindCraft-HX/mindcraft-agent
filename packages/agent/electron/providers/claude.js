@@ -45,12 +45,16 @@ function buildClaudeSettingsConfig(provider, { includeSecrets }) {
   const unifiedModel = tierData.model && !CLAUDE_TIER_KEYS.includes(tierData.model) && String(tierData.model).toLowerCase() !== 'reasoning'
     ? tierData.model
     : ''
-  const primaryModel = unifiedModel || tierModels[selectedTier] || ''
-  if (primaryModel) env.ANTHROPIC_MODEL = primaryModel
-  else if (String(env.ANTHROPIC_MODEL || '').trim().toLowerCase() === 'reasoning') delete env.ANTHROPIC_MODEL
+  const primaryModel = tierModels[selectedTier] || unifiedModel || ''
+  if (primaryModel) {
+    env.ANTHROPIC_MODEL = primaryModel
+  } else if (String(env.ANTHROPIC_MODEL || '').trim().toLowerCase() === 'reasoning') {
+    delete env.ANTHROPIC_MODEL
+  }
   const config = {}
   for (const [key, value] of Object.entries(existingConfig || {})) {
     if (key === 'env') continue
+    if (key === 'model') continue
     if (key === 'key' || key === 'url' || key === 'apiKey' || key === 'primaryApiKey') continue
     if (key === 'baseURL' || key === 'apiBaseUrl') continue
     if (key === 'permissionPolicy') continue
@@ -59,7 +63,8 @@ function buildClaudeSettingsConfig(provider, { includeSecrets }) {
     config[key] = value
   }
   config.env = env
-  if (selectedTier) config.model = selectedTier
+  if (primaryModel) config.model = primaryModel
+  else delete config.model
   if (effortLevel) config.effortLevel = effortLevel
   return config
 }
@@ -298,7 +303,6 @@ module.exports = registerProvider({
           ANTHROPIC_BASE_URL: baseUrl,
         },
       }
-      if (selectedTier) runtimeConfig.model = selectedTier
       delete runtimeConfig.permissionPolicy
       if (MINDCRAFT_APP_LOCALES.includes(runtimeConfig.language)) delete runtimeConfig.language
       if (effortLevel) runtimeConfig.effortLevel = effortLevel
@@ -309,7 +313,12 @@ module.exports = registerProvider({
         else delete runtimeConfig.env[envKey]
       }
       const primaryModel = tierModels[selectedTier] || tierData.model || env.ANTHROPIC_MODEL || ''
-      if (primaryModel) runtimeConfig.env.ANTHROPIC_MODEL = primaryModel
+      if (primaryModel) {
+        runtimeConfig.env.ANTHROPIC_MODEL = primaryModel
+        runtimeConfig.model = primaryModel
+      } else {
+        delete runtimeConfig.model
+      }
       return {
         config: { ...runtimeConfig, key: apiKey, url: baseUrl },
         tierModels,

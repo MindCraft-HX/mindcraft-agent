@@ -40,6 +40,8 @@ export function resolveClaudeProviderDefaults(provider = {}, fallback = {}) {
     selectedTier = CLAUDE_TIERS.find(tier => tierModels[tier] === concreteModel) || ''
   }
   selectedTier = selectedTier || normalizeTier(fallback?.selectedTier) || 'sonnet'
+  // 旧版/主档位语义：主档位槽位的模型即主模型；选中槽为空时用旧具体模型补入，避免丢失。
+  if (!tierModels[selectedTier] && concreteModel) tierModels[selectedTier] = concreteModel
 
   const effortLevel = normalizeEffort(provider?.effortLevel)
     || normalizeEffort(config?.effortLevel)
