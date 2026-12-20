@@ -223,6 +223,25 @@ test('codex: stale model falls back to the active provider main model', () => {
   assert.deepEqual(guard.resolveCodexSessionModel({ ...base, requestedModel: 'gpt-5.2-codex' }), { model: 'gpt-5.6-terra', remapped: true, previousModel: 'gpt-5.2-codex' })
 })
 
+test('codex: Kimi k3.1-pro stays verbatim on its own channel and remaps on a channel that does not declare it', () => {
+  // Kimi Coding Plan 激活：k3.1-pro 是主模型，原样发送（绝不把带连字符/前缀的 id 截断或改名）
+  const kimi = { activeModel: 'k3.1-pro', alternativeModels: ['kimi-k3', 'kimi-k2.7-code', 'kimi-for-coding'], runtimeModel: 'k3.1-pro' }
+  assert.deepEqual(guard.resolveCodexSessionModel({ ...kimi, requestedModel: 'k3.1-pro' }), { model: 'k3.1-pro', remapped: false })
+  // 切到 MindCraft API（主模型 deepseek-flash，备选 gpt-6-astra）：旧会话 k3.1-pro 不在候选集，回落主模型
+  const mindcraft = { activeModel: 'deepseek-flash', alternativeModels: ['gpt-6-astra', '', ''], runtimeModel: 'deepseek-flash' }
+  assert.deepEqual(guard.resolveCodexSessionModel({ ...mindcraft, requestedModel: 'k3.1-pro' }), { model: 'deepseek-flash', remapped: true, previousModel: 'k3.1-pro' })
+  // 若 MindCraft 渠道显式声明了 kimi-k3.1-pro，它也是合法候选
+  const mindcraftKimi = { activeModel: 'deepseek-flash', alternativeModels: ['kimi-k3.1-pro'], runtimeModel: 'deepseek-flash' }
+  assert.deepEqual(guard.resolveCodexSessionModel({ ...mindcraftKimi, requestedModel: 'kimi-k3.1-pro' }), { model: 'kimi-k3.1-pro', remapped: false })
+  // 其它带前缀/连字符/大小写模型同样原样透传
+  for (const model of ['kimi-k3.1-pro', 'minimax-m4-highspeed', 'GLM-5.4', 'qwen4-max']) {
+    assert.deepEqual(
+      guard.resolveCodexSessionModel({ requestedModel: model, activeModel: model, alternativeModels: [], runtimeModel: model }),
+      { model, remapped: false },
+    )
+  }
+})
+
 test('codex: without an active provider model nothing is judged or rewritten', () => {
   assert.deepEqual(guard.resolveCodexSessionModel({ requestedModel: 'gpt-5.2-codex', activeModel: '', runtimeModel: 'gpt-5.6-terra' }), { model: 'gpt-5.2-codex', remapped: false })
   assert.deepEqual(guard.resolveCodexSessionModel({ requestedModel: '', activeModel: '', runtimeModel: 'gpt-5.6-terra' }), { model: 'gpt-5.6-terra', remapped: false })
@@ -275,10 +294,15 @@ test('codexAgent: handleCodexAgentQuery resolves the model through the guard wit
   assert.match(source, /require\('\.\/agentRunLifecycleLog'\)/)
 
   const handler = extractHandler(source, 'async function handleCodexAgentQuery(')
-  assert.match(handler, /const \{ runtime, modelSlots \} = await readCodexRequestRuntimeWithModelSlots\(\)/)
+  assert.match(handler, /const \{ runtime, modelSlots, activeProvider \} = await readCodexRequestRuntimeWithModelSlots\(\)/)
+  assert.match(handler, /if \(activeProvider\) syncCodexProviderConfig\(activeProvider\)/)
   assert.match(handler, /resolveCodexSessionModel\(\{[\s\S]*?requestedModel: modelOverride,[\s\S]*?activeModel: modelSlots\?\.model \|\| '',[\s\S]*?alternativeModels: modelSlots\?\.alternativeModels \|\| \[\],[\s\S]*?runtimeModel: runtime\.model \|\| '',[\s\S]*?\}\)/)
   assert.match(handler, /const model = resolvedModel\.model/)
   assert.match(handler, /logRunLifecycleEvent\('codex:model-remapped'/)
+  // 直连 responses 时显式覆盖 model_provider + base_url，避免 ~/.codex/config.toml 的旧 provider 劫持上游
+  assert.match(handler, /directCodexConfig = buildDirectProviderCodexConfig\(effectiveBaseUrl\)/)
+  assert.match(handler, /\.\.\.\(proxyCodexConfig \|\| directCodexConfig \|\| \{\}\)/)
+  assert.match(source, /buildDirectProviderCodexConfig,/)
   // 旧直通写法必须消失
   assert.doesNotMatch(handler, /modelOverride\?\.trim\(\) \|\| runtime\.model/)
 
@@ -292,8 +316,8 @@ test('codexAgent: handleCodexAgentQuery resolves the model through the guard wit
   assert.match(reader, /alternativeModels: Array\.isArray\(activeProvider\.config\?\.alternativeModels\)/)
   // 无激活 provider / DB 不可用 → null（调用方视为无从判断）；runtime 形状不变
   assert.match(reader, /: null\n/)
-  assert.match(reader, /return \{ runtime: fallbackRuntime, modelSlots: null \}/)
-  assert.match(reader, /mergeCodexRequestRuntime\(fallbackRuntime, activeProviderRuntime\)/)
+  assert.match(reader, /return \{ runtime: fallbackRuntime, modelSlots: null, activeProvider: null \}/)
+  assert.match(reader, /mergeCodexRequestRuntime\(fallbackRuntime, activeProviderRuntime\), modelSlots, activeProvider/)
   assert.match(source.slice(wrapperStart, wrapperStart + 160), /return \(await readCodexRequestRuntimeWithModelSlots\(\)\)\.runtime/)
 })
 
@@ -636,6 +660,27 @@ test('codeX: a stale model is silently aligned to the active provider main model
   hub.calls.length = 0
   await align(tab)
   assert.ok(!hub.names().includes('saveHistory'))
+})
+
+test('codeX: Kimi k3.1-pro is kept on Kimi and aligned to the new provider main model on MindCraft API', async () => {
+  const kimiProvider = { model: 'k3.1-pro', alternativeModels: ['kimi-k3', 'kimi-k2.7-code', 'kimi-for-coding'] }
+  const kimiTab = codexTab({ model: 'k3.1-pro' })
+  const kimiRun = createCodexHarness(kimiTab, {
+    codexGetPublicProviders: async () => ({ providers: [kimiProvider], activeIdx: 0 }),
+  })
+  await kimiRun.align(kimiTab)
+  assert.equal(kimiTab.model, 'k3.1-pro')
+  assert.ok(!kimiRun.hub.names().includes('saveHistory'))
+
+  const mindcraftProvider = { model: 'deepseek-flash', alternativeModels: ['gpt-6-astra', '', ''] }
+  const mindcraftTab = codexTab({ model: 'k3.1-pro' })
+  const mindcraftRun = createCodexHarness(mindcraftTab, {
+    codexGetPublicProviders: async () => ({ providers: [mindcraftProvider], activeIdx: 0 }),
+  })
+  await mindcraftRun.align(mindcraftTab)
+  assert.equal(mindcraftTab.model, 'deepseek-flash')
+  assert.deepEqual(mindcraftTab.metrics, { model: 'deepseek-flash' })
+  assert.deepEqual(mindcraftTab.messages, [])
 })
 
 test('codeX: picker candidates (declared models and alternative slots) are kept', async () => {

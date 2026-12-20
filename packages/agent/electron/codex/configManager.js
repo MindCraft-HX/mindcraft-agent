@@ -114,6 +114,38 @@ function normalizeCodexApiFormatValue(format = '') {
   return ''
 }
 
+const DIRECT_PROVIDER_ID = 'mindcraft_active'
+
+function normalizeBaseUrlForProvider(value) {
+  return String(value || '').trim().replace(/\/+$/, '')
+}
+
+/**
+ * 每轮直连（apiFormat=responses）Codex CLI 的 provider 覆盖。
+ *
+ * 不能只传 openai_base_url：用户 ~/.codex/config.toml 里可能残留
+ * `model_provider = "deepseek"`（旧版写入），CLI 会使用那个自定义 provider 的
+ * base_url，忽略 openai_base_url，导致激活渠道是 Kimi 时代理仍把请求发到
+ * MindCraft（或反过来）。这里显式覆盖 model_provider 与 provider 的 base_url，
+ * 保证请求永远发往 SQLite 里的激活渠道；密钥只经环境变量（env_key）传入，
+ * 不写进命令行参数。
+ */
+function buildDirectProviderCodexConfig(baseUrl) {
+  const url = normalizeBaseUrlForProvider(baseUrl)
+  if (!url) return {}
+  return {
+    model_provider: DIRECT_PROVIDER_ID,
+    model_providers: {
+      [DIRECT_PROVIDER_ID]: {
+        name: 'MindCraft',
+        base_url: url,
+        wire_api: 'responses',
+        env_key: 'OPENAI_API_KEY',
+      },
+    },
+  }
+}
+
 // ---- Provider config (depends on fs + constants) ----
 
 function readCodexProvidersConfig(configDir) {
@@ -294,5 +326,7 @@ module.exports = {
   selectCodexTomlProvider,
   normalizeCodexContextWindow,
   normalizeCodexApiFormatValue,
+  buildDirectProviderCodexConfig,
+  DIRECT_PROVIDER_ID,
   createCodexConfigManager,
 };

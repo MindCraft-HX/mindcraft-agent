@@ -72,6 +72,7 @@ const {
   selectCodexTomlProvider,
   normalizeCodexContextWindow,
   normalizeCodexApiFormatValue,
+  buildDirectProviderCodexConfig,
   createCodexConfigManager,
 } = require('./codex/configManager')
 
@@ -89,6 +90,10 @@ const {
 } = require('./codex/environment')
 const { CodexCliClient } = require('./codex/cliTransport')
 const { getCodexCliCapabilities } = require('./codex/cliCapabilities')
+const {
+  syncCodexConfigTomlFromProvider,
+  syncCodexRuntimeConfFromProvider,
+} = require('./codex/configSync')
 
 // ---- CodeX Done Payload builders (extracted, Batch 2) ----
 const {
@@ -521,15 +526,33 @@ async function readCodexRequestRuntimeWithModelSlots() {
             : [],
         }
       : null
-    return { runtime: mergeCodexRequestRuntime(fallbackRuntime, activeProviderRuntime), modelSlots }
+    return { runtime: mergeCodexRequestRuntime(fallbackRuntime, activeProviderRuntime), modelSlots, activeProvider }
   } catch (_) {
     // DB unavailability must not prevent existing legacy configurations from running.
-    return { runtime: fallbackRuntime, modelSlots: null }
+    return { runtime: fallbackRuntime, modelSlots: null, activeProvider: null }
   }
 }
 
 async function readCodexRuntimeConfigForRequest() {
   return (await readCodexRequestRuntimeWithModelSlots()).runtime
+}
+
+/**
+ * 把激活 provider 投影到 ~/.codex/config.toml 与旧版 runtime conf（自愈）。
+ * 只记错误消息，不记录 provider 字段/凭据。
+ */
+function syncCodexProviderConfig(provider) {
+  if (!provider || typeof provider !== 'object') return
+  try {
+    syncCodexConfigTomlFromProvider(provider, { configTomlFile: CONFIG_TOML_FILE })
+  } catch (e) {
+    console.warn('[codex] config.toml sync failed:', e?.message || e)
+  }
+  try {
+    syncCodexRuntimeConfFromProvider(provider, { runtimeConf: codexRuntimeConf })
+  } catch (e) {
+    console.warn('[codex] runtime conf sync failed:', e?.message || e)
+  }
 }
 
 function getCodexUploadsDir() {
@@ -2479,7 +2502,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       const stripped = String(prompt).replace(/^<mindcraft_session_name>[\s\S]*?<\/mindcraft_session_name>\s*/, '')
       prompt = sessionName ? (wrapMindcraftSessionName(sessionName) + stripped) : stripped
     }
-    const { runtime, modelSlots } = await readCodexRequestRuntimeWithModelSlots()
+    const { runtime, modelSlots, activeProvider } = await readCodexRequestRuntimeWithModelSlots()
+    // 请求前自愈：保证 config.toml 与 SQLite 激活渠道一致（旧版激活未同步的脏文件）。
+    if (activeProvider) syncCodexProviderConfig(activeProvider)
     if (CODEX_DEBUG) console.log('[codex-diag] readRuntimeConfig:', {
       hasApiKey: !!runtime.apiKey,
       baseURL: runtime.baseURL,
@@ -2677,6 +2702,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           // 协议转换代理：跟随 apiFormat 自动管理，通过本次 Codex 子进程 config 指向本地 proxy
           let effectiveBaseUrl = baseURL || ''
           let proxyCodexConfig = null
+          let directCodexConfig = null
           if (apiFormat === 'chat' && baseURL) {
             try {
               const { baseUrl: proxyBaseUrl, codexConfig } = await ensureProxy({
@@ -2699,6 +2725,10 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           } else {
             // apiFormat 不是 chat → 确保代理关闭（含 toml 恢复）
             try { await shutdownProxy() } catch (_) {}
+            // 直连 responses：显式覆盖本次 CLI 的 model_provider + base_url，
+            // 避免用户 ~/.codex/config.toml 里残留的 model_provider（如旧版写入的
+            // deepseek）把请求带到别的上游。
+            if (effectiveBaseUrl) directCodexConfig = buildDirectProviderCodexConfig(effectiveBaseUrl)
           }
 
           const executablePath = findGlobalCodexPath()
@@ -2709,7 +2739,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           }
           reasoningEffort = normalizeCodexReasoningEffort(reasoningEffort, { cliVersion: cliCapability.version })
           const codexConfig = {
-            ...(proxyCodexConfig || {}),
+            ...(proxyCodexConfig || directCodexConfig || {}),
             ...(contextWindow ? { model_context_window: contextWindow } : {}),
           }
 
@@ -4456,11 +4486,24 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
   }
 
   // 渠道读写语义（留空保留秘密、按来源 id 复制、SET 不改变使用中的渠道）在 codex/providerChannels.js。
-  const codexProviderChannels = createCodexProviderChannelHandlers({ readProviders, writeProviders })
+  const codexProviderChannels = createCodexProviderChannelHandlers({
+    readProviders,
+    writeProviders,
+    syncActiveProviderConfig: syncCodexProviderConfig,
+  })
   ipcMain.handle(CODEX_CHANNELS.GET_PROVIDERS, codexProviderChannels.getProviders)
   ipcMain.handle(CODEX_CHANNELS.SET_PROVIDERS, codexProviderChannels.setProviders)
   ipcMain.handle(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC, codexProviderChannels.getPublicProviders)
   ipcMain.handle(CODEX_CHANNELS.ACTIVATE_PROVIDER, codexProviderChannels.activateProvider)
+  // 启动自愈：已有脏 ~/.codex/config.toml 的用户无需手动点修复，启动即按激活渠道重投影。
+  void (async () => {
+    try {
+      const stored = await readProviders()
+      const rows = Array.isArray(stored?.providers) ? stored.providers : []
+      const activeIdx = Number.isInteger(stored?.activeIdx) ? stored.activeIdx : -1
+      if (activeIdx >= 0 && rows[activeIdx]) syncCodexProviderConfig(rows[activeIdx])
+    } catch (_) {}
+  })()
   ipcMain.handle(CODEX_CHANNELS.PROBE_CHANNEL, async (_, payload = {}) => {
     const stored = await readProviders().catch(() => null)
     const target = resolveProbeTarget(payload, stored?.providers || [])

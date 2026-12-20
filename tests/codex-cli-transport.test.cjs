@@ -9,6 +9,10 @@ const {
   serializeConfigOverrides,
   terminateOwnedChild,
 } = require('../packages/agent/electron/codex/cliTransport')
+const {
+  buildDirectProviderCodexConfig,
+  DIRECT_PROVIDER_ID,
+} = require('../packages/agent/electron/codex/configManager')
 
 function waitFor(check, timeoutMs = 1000) {
   return new Promise((resolve, reject) => {
@@ -69,6 +73,37 @@ test('nested config overrides are serialized without npm package coupling', () =
     'model_context_window=1048576',
     'model_providers.mindcraft.wire_api="responses"',
   ])
+})
+
+test('direct responses config pins the per-turn model_provider and base_url', () => {
+  const config = buildDirectProviderCodexConfig('https://api.mindcraft.com.cn/v1/')
+  assert.equal(config.model_provider, DIRECT_PROVIDER_ID)
+  assert.deepEqual(config.model_providers[DIRECT_PROVIDER_ID], {
+    name: 'MindCraft',
+    base_url: 'https://api.mindcraft.com.cn/v1',
+    wire_api: 'responses',
+    env_key: 'OPENAI_API_KEY',
+  })
+  // 缺省/空白地址不注入 provider 覆盖
+  assert.deepEqual(buildDirectProviderCodexConfig(''), {})
+  assert.deepEqual(buildDirectProviderCodexConfig('   '), {})
+
+  // 生成的 --config 覆盖必须覆盖 config.toml 的 model_provider，并保留原始模型名
+  const args = buildCodexCliArgs({
+    model: 'kimi-k3.1-pro',
+    baseUrl: 'https://api.mindcraft.com.cn/v1',
+    config,
+  })
+  const configValues = args
+    .map((value, index) => (value === '--config' ? args[index + 1] : null))
+    .filter(Boolean)
+  assert.ok(configValues.includes(`model_provider="${DIRECT_PROVIDER_ID}"`))
+  assert.ok(configValues.includes(`model_providers.${DIRECT_PROVIDER_ID}.base_url="https://api.mindcraft.com.cn/v1"`))
+  assert.ok(configValues.includes(`model_providers.${DIRECT_PROVIDER_ID}.wire_api="responses"`))
+  assert.ok(configValues.includes(`model_providers.${DIRECT_PROVIDER_ID}.env_key="OPENAI_API_KEY"`))
+  assert.equal(args[args.indexOf('--model') + 1], 'kimi-k3.1-pro')
+  // 密钥只经环境变量读取，不出现在命令行参数里
+  assert.equal(configValues.some(value => /api[_-]?key\s*=\s*"[^"]+"/i.test(value)), false)
 })
 
 test('optional CLI arguments degrade safely for an older compatible executable', () => {

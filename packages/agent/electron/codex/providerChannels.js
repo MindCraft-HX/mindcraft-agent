@@ -280,11 +280,20 @@ function resolveActiveIdx(data, providers, previous) {
   return providers.findIndex(provider => provider.id === previousActive.id)
 }
 
-function createCodexProviderChannelHandlers({ readProviders, writeProviders, onChanged } = {}) {
+function createCodexProviderChannelHandlers({ readProviders, writeProviders, onChanged, syncActiveProviderConfig } = {}) {
   if (typeof readProviders !== 'function' || typeof writeProviders !== 'function') {
     throw new TypeError('Codex provider channel handlers require readProviders and writeProviders')
   }
   const notify = typeof onChanged === 'function' ? onChanged : async () => {}
+  const syncActive = async (providers, activeIdx) => {
+    if (typeof syncActiveProviderConfig !== 'function') return
+    if (!Number.isInteger(activeIdx) || activeIdx < 0 || activeIdx >= providers.length) return
+    try {
+      await syncActiveProviderConfig(providers[activeIdx])
+    } catch (_) {
+      // 同步失败不影响 SQLite 权威状态；请求前自愈会再次尝试，且 CLI 每次请求另有 provider 覆盖。
+    }
+  }
 
   return {
     getProviders: () => readProviders(),
@@ -302,8 +311,10 @@ function createCodexProviderChannelHandlers({ readProviders, writeProviders, onC
         return { ok: false, error: DB_WRITE_FAILED }
       }
       const providers = mergeCodexSecrets(incomingRows(data), previous?.providers)
-      const ok = await writeProviders({ providers, activeIdx: resolveActiveIdx(data, providers, previous) })
+      const activeIdx = resolveActiveIdx(data, providers, previous)
+      const ok = await writeProviders({ providers, activeIdx })
       if (!ok) return { ok: false, error: DB_WRITE_FAILED }
+      await syncActive(providers, activeIdx)
       await notify({ reason: 'providers-updated' })
       let next = null
       try { next = await readProviders() } catch (_) { next = null }
@@ -324,6 +335,7 @@ function createCodexProviderChannelHandlers({ readProviders, writeProviders, onC
       }
       const ok = await writeProviders({ providers, activeIdx })
       if (!ok) return { ok: false, error: DB_WRITE_FAILED }
+      await syncActive(providers, activeIdx)
       await notify({ reason: 'provider-activated' })
       let next = null
       try { next = await readProviders() } catch (_) { next = null }
