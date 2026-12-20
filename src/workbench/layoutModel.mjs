@@ -1,8 +1,9 @@
 // 布局版本史：1 = 边界8 前（ensureSecondary 写盘默认 0.62/0.38）；
 // 2 = 50/50 默认 + 版本化旧默认迁移（边界12-③）；
 // 3 = 专注分栏首发（ui.splitMode 可为 auto，由 secondary 内容推断）；
-// 4 = 三种显式分屏模式（single/focus/standard）持久化 + 模式/比例/侧栏独立记忆。
-// 旧版本载荷（v1/v2/v3）仍接受并迁移输出 v4；其余版本一律回退默认布局。
+// 4 = 两种显式分屏模式（single/focus）持久化 + 模式/比例/侧栏独立记忆。
+// 旧版本载荷（v1/v2/v3）及历史 v4 `standard` 仍接受并迁移输出 v4（仅两种模式）；
+// 其余版本一律回退默认布局。
 export const WORKBENCH_LAYOUT_VERSION = 4
 export const LEGACY_LAYOUT_VERSION = 1
 export const PREVIOUS_LAYOUT_VERSION = 2
@@ -11,22 +12,20 @@ export const PRIMARY_GROUP_ID = 'group-primary'
 export const SECONDARY_GROUP_ID = 'group-secondary'
 export const MAX_WORKBENCH_ITEMS = 20
 
-// 专注分栏（内容优先）：secondary 激活文档模块 / 浏览器预览时默认 30/70，
-// 分隔条可拖范围 15%–75%；标准分屏保持 50/50 与 20%–80% 旧范围。
+// 专注分栏（内容优先）：次级栏激活文档模块 / 浏览器预览时 30/70，
+// 分隔条可拖范围 15%–75%（唯一双栏模式；不再保留 50/50 标准分屏）。
 export const FOCUS_SPLIT_PRIMARY_SIZE = 0.3
 export const FOCUS_SPLIT_MIN_PRIMARY = 0.15
 export const FOCUS_SPLIT_MAX_PRIMARY = 0.75
-export const STANDARD_SPLIT_PRIMARY_SIZE = 0.5
-export const STANDARD_SPLIT_MIN_PRIMARY = 0.2
-export const STANDARD_SPLIT_MAX_PRIMARY = 0.8
-// normalize / schema 的持久化通用带宽：必须容纳专注分栏 15%–75% 与标准
-// 分屏 20%–80%（含 secondary = 1-primary 的互补值 0.85）。
+// 旧 v1/v2 的 50/50 默认比例判定（仅用于区分旧默认与用户手动拖拽）。
+const LEGACY_DEFAULT_SPLIT_SIZE = 0.5
+// normalize / schema 的持久化通用带宽：容纳专注分栏 15%–75%（含 secondary =
+// 1-primary 的互补值 0.85）。
 const PERSISTED_MIN_SIZE = 0.15
 const PERSISTED_MAX_SIZE = 0.85
 export const SPLIT_MODES = Object.freeze({
   SINGLE: 'single',
   FOCUS: 'focus',
-  STANDARD: 'standard',
 })
 export const AGENT_SIDEBAR_MODES = Object.freeze({ AUTO: 'auto', COLLAPSED: 'collapsed', EXPANDED: 'expanded' })
 export const FOCUS_SPLIT_ITEM_IDS = Object.freeze(['document:home', 'web:preview'])
@@ -123,24 +122,27 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-function normalizeUi(raw, { hadSecondary, rawVersion, primarySize, secondarySize }) {
+function normalizeUi(raw, { hadSecondary, secondaryIsFocus, rawVersion, primarySize, secondarySize }) {
   const rawUi = isPlainObject(raw) ? raw : {}
-  // 三种显式模式：旧布局/无记录时按合理默认——单组 = 单屏；
-  // 已有 secondary 但从未显式选择专注分栏 = 标准分屏（绝不按 secondary 内容推断 focus）。
+  // 两种显式模式：单组 = 单屏；双组显式 single/focus 原样恢复。
+  // 旧载荷（v1/v2/v3 无显式模式、v3 auto、历史 v4 standard）按右侧内容迁移：
+  // 次级栏激活文档/浏览器预览 → 专注分栏；其余 → 单屏并保留 secondary 布局
+  // 与比例（不强制 50/50，也不自动收缩其它内容）。
   let splitMode
   if (!hadSecondary) splitMode = SPLIT_MODES.SINGLE
-  else if (VALID_SPLIT_MODES.has(rawUi.splitMode)) splitMode = rawUi.splitMode
-  else splitMode = SPLIT_MODES.STANDARD
+  else if (rawUi.splitMode === SPLIT_MODES.FOCUS) splitMode = SPLIT_MODES.FOCUS
+  else if (rawUi.splitMode === SPLIT_MODES.SINGLE) splitMode = SPLIT_MODES.SINGLE
+  else splitMode = secondaryIsFocus ? SPLIT_MODES.FOCUS : SPLIT_MODES.SINGLE
   const agentSidebar = VALID_SIDEBAR_MODES.has(rawUi.agentSidebar) ? rawUi.agentSidebar : AGENT_SIDEBAR_MODES.AUTO
   let manualRatio
   if (typeof rawUi.manualRatio === 'boolean') {
     manualRatio = rawUi.manualRatio
   } else if (hadSecondary && rawVersion <= PREVIOUS_LAYOUT_VERSION) {
     // v1/v2 载荷没有 manualRatio 标记：非默认 50/50 的比例视为用户手动值，
-    // 迁移后不得被新布局覆盖；恰好 50/50 视为旧默认，允许标准 50/50 生效。
+    // 迁移后不得被新布局覆盖；恰好 50/50 视为旧默认。
     manualRatio = !(
-      Math.abs(primarySize - STANDARD_SPLIT_PRIMARY_SIZE) < 1e-6
-      && Math.abs(secondarySize - STANDARD_SPLIT_PRIMARY_SIZE) < 1e-6
+      Math.abs(primarySize - LEGACY_DEFAULT_SPLIT_SIZE) < 1e-6
+      && Math.abs(secondarySize - LEGACY_DEFAULT_SPLIT_SIZE) < 1e-6
     )
   } else {
     manualRatio = false
@@ -214,6 +216,7 @@ export function normalizeLayout(raw) {
   const expandedSizePx = Math.min(900, Math.max(240, Number(raw.inputDock?.expandedSizePx) || 420))
   const ui = normalizeUi(raw.ui, {
     hadSecondary,
+    secondaryIsFocus: hadSecondary && isFocusSplitItemId(secondary.activeItemId),
     rawVersion: raw.version,
     primarySize: primary.size,
     secondarySize: secondary.size,
@@ -229,8 +232,8 @@ export function normalizeLayout(raw) {
     inputDock: { expandedSizePx },
     ui,
   }
-  // 显式模式 + 非手动比例时套用该模式预设（专注 30/70、标准 50/50）；
-  // 单屏只记忆模式不改比例；manualRatio=true 的用户拖拽值原样保留。
+  // 专注分栏 + 非手动比例时套用 30/70 预设；单屏只记忆模式不改比例；
+  // manualRatio=true 的用户拖拽值原样保留。
   applyModePreset(layout)
   return layout
 }
@@ -261,30 +264,28 @@ function itemGroup(layout, itemId) {
 /**
  * 有效分屏模式（UI / 拖拽范围 / 侧栏折叠共用）：
  * - 单组布局、显式单屏（持久化）或 maximizedGroupId 临时最大化 → 'single'
- * - 两侧布局：显式 focus → 'focus'，其余 → 'standard'
- * 不再依据 secondary 激活项推断专注分栏：模式只由用户选择/显式迁移决定。
+ * - 两侧布局且非单屏 → 'focus'（唯一双栏模式）
  */
 export function effectiveSplitMode(layout, { maximizedGroupId = null } = {}) {
   const normalized = normalizeLayout(layout)
   if (normalized.groups.length < 2) return SPLIT_MODES.SINGLE
   if (maximizedGroupId || normalized.ui.splitMode === SPLIT_MODES.SINGLE) return SPLIT_MODES.SINGLE
-  return normalized.ui.splitMode === SPLIT_MODES.FOCUS ? SPLIT_MODES.FOCUS : SPLIT_MODES.STANDARD
+  return normalized.ui.splitMode === SPLIT_MODES.FOCUS ? SPLIT_MODES.FOCUS : SPLIT_MODES.SINGLE
 }
 
 export function isFocusSplitActive(layout, { maximizedGroupId = null } = {}) {
   return effectiveSplitMode(layout, { maximizedGroupId }) === SPLIT_MODES.FOCUS
 }
 
-// 仅显式 focus/standard 且非手动比例时套用预设；单屏（即使有两个 group）
-// 保持左右比例原样，切回分屏时继续使用记忆的比例。
+// 仅专注分栏且非手动比例时套用 30/70 预设；单屏（即使有两个 group）
+// 保持左右比例原样，切回专注分栏时继续使用记忆的比例。
 function applyModePreset(layout) {
   if (layout.groups.length < 2 || layout.ui?.manualRatio) return false
-  const mode = layout.ui?.splitMode
-  if (mode !== SPLIT_MODES.FOCUS && mode !== SPLIT_MODES.STANDARD) return false
+  if (layout.ui?.splitMode !== SPLIT_MODES.FOCUS) return false
   const primary = getGroup(layout, PRIMARY_GROUP_ID)
   const secondary = getGroup(layout, SECONDARY_GROUP_ID)
   if (!primary || !secondary) return false
-  const target = mode === SPLIT_MODES.FOCUS ? FOCUS_SPLIT_PRIMARY_SIZE : STANDARD_SPLIT_PRIMARY_SIZE
+  const target = FOCUS_SPLIT_PRIMARY_SIZE
   if (Math.abs(primary.size - target) < 1e-6 && Math.abs(secondary.size - (1 - target)) < 1e-6) return false
   primary.size = target
   secondary.size = 1 - target
@@ -293,8 +294,8 @@ function applyModePreset(layout) {
 
 // 分组结构/激活归属变化后同步模式：
 // - 只剩一个 group → 单屏；
-// - 之前是单屏（含默认单 group）且本次激活切到另一 group → 退出单屏：
-//   secondary 激活文档/浏览器 = 专注分栏，其余 = 标准分屏；
+// - 之前是单屏（含默认单 group）且本次新建 secondary 或激活切到另一 group
+//   → 退出单屏进入专注分栏（focus 是唯一双栏模式）；
 // - 其余保持用户选择，仅按模式预设校正非手动比例。
 function syncModeAfterGroupChange(next, previousSplitMode, previousActiveGroupId, previousGroupCount) {
   if (next.groups.length < 2) {
@@ -303,12 +304,7 @@ function syncModeAfterGroupChange(next, previousSplitMode, previousActiveGroupId
   }
   if (previousSplitMode === SPLIT_MODES.SINGLE) {
     const leftSinglePane = previousGroupCount < 2 || next.activeGroupId !== previousActiveGroupId
-    if (leftSinglePane) {
-      const secondary = getGroup(next, SECONDARY_GROUP_ID)
-      next.ui.splitMode = secondary && isFocusSplitItemId(secondary.activeItemId)
-        ? SPLIT_MODES.FOCUS
-        : SPLIT_MODES.STANDARD
-    }
+    if (leftSinglePane) next.ui.splitMode = SPLIT_MODES.FOCUS
   }
   applyModePreset(next)
 }
@@ -317,9 +313,9 @@ function ensureSecondary(layout) {
   let group = getGroup(layout, SECONDARY_GROUP_ID)
   if (group) return group
   const primary = getGroup(layout, PRIMARY_GROUP_ID)
-  // 分屏默认 50/50（边界8：VSCode 口径——左右等宽开局，用户再拖 splitter 调整）
-  primary.size = 0.5
-  group = defaultGroup(SECONDARY_GROUP_ID, 0.5)
+  // 双栏默认 30/70（专注分栏唯一预设；applyModePreset 会按模式校正）
+  primary.size = FOCUS_SPLIT_PRIMARY_SIZE
+  group = defaultGroup(SECONDARY_GROUP_ID, 1 - FOCUS_SPLIT_PRIMARY_SIZE)
   layout.groups.push(group)
   return group
 }
@@ -492,21 +488,18 @@ export function setInputDockExpandedSize(layout, px) {
 }
 
 // Splitter resize: only meaningful with two visible groups. Single-group
-// layouts stay at size 1 (no-op). Focus split clamps to 0.15–0.75; standard
-// split keeps the 0.2–0.8 band. Manual drag sets ui.manualRatio so automatic
-// focus/standard defaults never overwrite a user-dragged ratio.
+// layouts stay at size 1 (no-op). Focus split clamps to 0.15–0.75 (the only
+// two-pane mode). Manual drag sets ui.manualRatio so automatic focus defaults
+// never overwrite a user-dragged ratio.
 export function resizeGroups(layout, primarySize) {
   const normalized = normalizeLayout(layout)
   const secondary = getGroup(normalized, SECONDARY_GROUP_ID)
   if (!secondary) return normalized
   const numeric = Number(primarySize)
   if (!Number.isFinite(numeric)) return normalized
-  const focus = normalized.ui.splitMode === SPLIT_MODES.FOCUS
-  const min = focus ? FOCUS_SPLIT_MIN_PRIMARY : STANDARD_SPLIT_MIN_PRIMARY
-  const max = focus ? FOCUS_SPLIT_MAX_PRIMARY : STANDARD_SPLIT_MAX_PRIMARY
   const next = nextLayout(normalized)
   const primary = getGroup(next, PRIMARY_GROUP_ID)
-  const size = Math.min(max, Math.max(min, numeric))
+  const size = Math.min(FOCUS_SPLIT_MAX_PRIMARY, Math.max(FOCUS_SPLIT_MIN_PRIMARY, numeric))
   primary.size = size
   getGroup(next, SECONDARY_GROUP_ID).size = 1 - size
   next.ui.manualRatio = true
@@ -514,11 +507,11 @@ export function resizeGroups(layout, primarySize) {
 }
 
 /**
- * 显式切换分屏模式（single/focus/standard）。
- * - single 仅切换模式，不改 group 比例/手动比例（切回分屏可恢复记忆的比例）；
- * - focus/standard 在未手动拖拽（manualRatio=false）时套用预设 30/70 或 50/50；
- *   用户手动拖过的比例保持不变（模式与比例分开记忆）；
- * - 单组布局只能为 single。
+ * 显式切换分屏模式（single/focus）。
+ * - single 仅切换模式，不改 group 比例/手动比例（切回专注分栏可恢复记忆的比例）；
+ * - focus 在未手动拖拽（manualRatio=false）时套用预设 30/70；用户手动拖过的
+ *   比例保持不变（模式与比例分开记忆）；
+ * - 单组布局只能为 single；已移除的 standard 等未知模式返回原布局。
  */
 export function setSplitMode(layout, mode) {
   const normalized = normalizeLayout(layout)

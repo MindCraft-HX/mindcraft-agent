@@ -265,13 +265,13 @@ const maximizedGroupId = computed(() => {
   return null
 })
 
-// 分屏模式：单屏 / 标准分屏（50/50，20%–80%）/ 专注分栏（文档/浏览器在
-// 右侧 → 30/70，primary 15%–75%）。三种模式显式持久化在 layout.ui.splitMode，
-// 由激活 group 的 strip 右端分段控件直选；单屏双 group 布局整窗展示 active group。
+// 分屏模式：单屏 / 专注分栏（文档/浏览器在右侧 → 30/70，primary 15%–75%）。
+// 两种模式显式持久化在 layout.ui.splitMode，由激活 group 的 strip 右端分段
+// 控件直选；单屏双 group 布局整窗展示 active group。
 const splitMode = computed(() => effectiveSplitMode(snapshot.value.layout, {
   maximizedGroupId: maximizedGroupId.value,
 }))
-const SPLIT_MODE_ORDER = Object.freeze(['single', 'standard', 'focus'])
+const SPLIT_MODE_ORDER = Object.freeze(['single', 'focus'])
 const SPLIT_MODE_FALLBACK = Object.freeze({
   single: {
     key: 'workbench.splitModeSingle',
@@ -279,13 +279,6 @@ const SPLIT_MODE_FALLBACK = Object.freeze({
     zh: '单屏', en: 'Single pane',
     zhHint: '当前面板占满窗口，主内容与输入区铺满宽度',
     enHint: 'Show the active pane across the full window',
-  },
-  standard: {
-    key: 'workbench.splitModeStandard',
-    hintKey: 'workbench.splitModeStandardHint',
-    zh: '标准分屏', en: 'Standard split',
-    zhHint: '左右等宽 50% / 50%',
-    enHint: 'Equal 50% / 50% split',
   },
   focus: {
     key: 'workbench.splitModeFocus',
@@ -324,7 +317,7 @@ const splitModeOptions = computed(() => SPLIT_MODE_ORDER.map(id => ({
 })))
 const splitModeSwitchLabel = computed(() => translateOrFallback(SPLIT_MODE_SWITCH_FALLBACK))
 // 分段模式控件只出现在当前激活/整窗展示的 group strip；避免两栏重复渲染与
-// 同一 data-testid 多实例。单组布局也展示（单屏激活，分屏段禁用）。
+// 同一 data-testid 多实例。单组布局也展示（单屏激活，专注分栏段禁用）。
 function modeControlFor(groupId) {
   if (!twoGroups.value) return groupId === PRIMARY_GROUP_ID ? splitMode.value : ''
   if (narrowParked.value) return groupId === PRIMARY_GROUP_ID ? splitMode.value : ''
@@ -532,11 +525,9 @@ function onShellGlobalKeydown(event) {
 let dragState = null
 
 function splitterBandOptions() {
-  // 专注分栏：显式 15%–75% 区间（不再被 320px 最小宽度挤掉低比例段）；
-  // 标准分屏沿用既有 20%–80% + 每侧 320px 最小宽度。
-  return splitMode.value === 'focus'
-    ? { minPx: 0, minRatio: FOCUS_SPLIT_MIN_PRIMARY, maxRatio: FOCUS_SPLIT_MAX_PRIMARY }
-    : {}
+  // 专注分栏是唯一双栏模式：显式 15%–75% 区间（不再被 320px 最小宽度
+  // 挤掉低比例段）；单屏无 splitter。
+  return { minPx: 0, minRatio: FOCUS_SPLIT_MIN_PRIMARY, maxRatio: FOCUS_SPLIT_MAX_PRIMARY }
 }
 
 function onSplitterDown(event) {

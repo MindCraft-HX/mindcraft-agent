@@ -53,7 +53,7 @@ const props = defineProps({
   reserveWindowControls: { type: Boolean, default: true },
   // 分页按钮 i18n key（边界11）：仅主栏 strip 非空（shell 判定下发）
   pagedToggle: { type: String, default: '' },
-  // 分屏模式分段控件（单屏 / 标准分屏 / 专注分栏）：仅激活/整窗 group 的
+  // 分屏模式分段控件（单屏 / 专注分栏）：仅激活/整窗 group 的
   // strip 渲染（空串隐藏）。splitModeOptions 由 shell 翻译后下发。
   splitMode: { type: String, default: '' },
   splitModeOptions: { type: Array, default: () => [] },

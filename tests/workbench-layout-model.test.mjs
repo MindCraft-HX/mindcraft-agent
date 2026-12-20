@@ -187,7 +187,7 @@ test('agent 恒为所在 group 首位（主辅分区）', () => {
   assert.equal(merged.groups[0].itemIds[0], 'agent:codehub')
 })
 
-test('resizeGroups splits sizes within the clamp band and is a no-op for a single group', () => {
+test('resizeGroups splits sizes within the focus clamp band 15%–75% and is a no-op for a single group', () => {
   const single = createDefaultLayout()
   assert.deepEqual(resizeGroups(single, 0.5), single)
 
@@ -198,24 +198,25 @@ test('resizeGroups splits sizes within the clamp band and is a no-op for a singl
   assert.ok(Math.abs(primary.size + secondary.size - 1) < 1e-9)
 
   const clampedLow = resizeGroups(layout, 0.05)
-  assert.equal(clampedLow.groups[0].size, 0.2)
+  assert.equal(clampedLow.groups[0].size, 0.15)
   const clampedHigh = resizeGroups(layout, 0.95)
-  assert.equal(clampedHigh.groups[0].size, 0.8)
+  assert.equal(clampedHigh.groups[0].size, 0.75)
 
   assert.deepEqual(resizeGroups(layout, Number.NaN), layout)
 })
 
-test('normalizeLayout migrates persisted legacy default sizes 0.62/0.38 to 50/50 (边界9/12)', () => {
+test('normalizeLayout migrates persisted legacy default sizes 0.62/0.38 to 0.5/0.5 baseline (边界9/12)', () => {
   // 边界8 前 ensureSecondary 写盘的 0.62/0.38 在 clamp 带内会被原样保留，
-  // 老用户永远看不到 50/50 新默认；边界12-③ 起迁移只认 version 1 载荷
-  // （版本=来源证明），不再用值相等推断"从未手动调整"
+  // v1 载荷迁移到 0.5/0.5 历史基线（两种模式后普通对话右侧落 single，
+  // 保留 secondary 布局与比例；文档/浏览器右侧落 focus 30/70 另测）。
+  // 边界12-③ 起迁移只认 version 1 载荷（版本=来源证明），不再用值相等推断"从未手动调整"
   const pairPayload = version => ({
     version,
     revision: 3,
     activeGroupId: 'group-secondary',
     groups: [
       { id: 'group-primary', size: 0.62, activeItemId: 'agent:codehub', itemIds: ['agent:codehub'] },
-      // chat:simple（普通分屏）验证 50/50 迁移；文档/浏览器的专注分栏迁移另测
+      // chat:simple（普通右侧内容）验证旧默认比例迁移；文档/浏览器的专注分栏迁移另测
       { id: 'group-secondary', size: 0.38, activeItemId: 'chat:simple', itemIds: ['chat:simple'] },
     ],
     items: {
@@ -224,7 +225,7 @@ test('normalizeLayout migrates persisted legacy default sizes 0.62/0.38 to 50/50
     },
   })
 
-  // v1 旧默认对 → 迁移到 50/50，输出 v2
+  // v1 旧默认对 → 迁移到 0.5/0.5 基线（v4 single 保留双组布局）
   const legacy = normalizeLayout(pairPayload(1))
   assert.equal(legacy.groups[0].size, 0.5)
   assert.equal(legacy.groups[1].size, 0.5)

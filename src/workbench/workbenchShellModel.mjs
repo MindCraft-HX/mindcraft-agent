@@ -13,7 +13,7 @@ import {
   typeForItem,
   CLOSE_KIND,
 } from './workbenchRegistry.mjs'
-import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID, effectiveSplitMode, openItemBlockReason } from './layoutModel.mjs'
+import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID, SPLIT_MODES, effectiveSplitMode, openItemBlockReason } from './layoutModel.mjs'
 import { notifyWorkbenchLimit } from './workbenchNotices.mjs'
 
 /**
@@ -122,9 +122,9 @@ function projectAgentCluster(group, snapshot) {
 
 /**
  * splitter 拖动数学：返回拖动后的 primary 比例。
- * - 默认（标准分屏）比例带 0.2–0.8 与每侧最小 minPx 共同钳制；
- * - 专注分栏传入 minRatio 0.15 / maxRatio 0.75（且可传 minPx: 0 让 15%–75%
- *   的显式区间在任意容器宽度生效）；
+ * - 默认比例带 0.2–0.8 与每侧最小 minPx 共同钳制（兼容旧调用）；
+ * - 专注分栏（唯一双栏模式）传入 minRatio 0.15 / maxRatio 0.75 且 minPx: 0，
+ *   让 15%–75% 的显式区间在任意容器宽度生效；
  * - 容器太窄（minPx 约束自相矛盾）时不改尺寸——窄屏 parked 折叠由 UI 层负责。
  */
 export function splitterSizesAfterDrag(
@@ -142,13 +142,14 @@ export function splitterSizesAfterDrag(
   return Math.min(maxRatio, Math.max(minRatio, size))
 }
 
-const SPLIT_MODE_IDS = new Set(['single', 'focus', 'standard'])
+const SPLIT_MODE_IDS = new Set(Object.values(SPLIT_MODES))
 
 /**
  * 显式选择分屏模式命令（顶栏分段控件 / 键盘命令）：
- * - single/focus/standard 统一经 store.setSplitMode 落盘 ui.splitMode；
+ * - single/focus 统一经 store.setSplitMode 落盘 ui.splitMode；
  *   store 负责双 group 单屏的运行时整窗展示与退出单屏；
- * - 单组布局只允许 single（focus/standard 无 secondary 可展示，拒绝）。
+ * - 单组布局只允许 single（focus 无 secondary 可展示，拒绝）。
+ * - 已移除的 standard 等模式返回 invalid-mode。
  */
 export function setSplitModeCommand({ store, layout, mode } = {}) {
   if (!store || !layout) return { status: 'rejected', reason: 'invalid-layout' }
@@ -162,8 +163,8 @@ export function setSplitModeCommand({ store, layout, mode } = {}) {
 }
 
 /**
- * 分屏模式循环命令（保留兼容入口）：focus → standard → single → focus。
- * single 现在也是显式持久化模式（由 store.setSplitMode('single') 写入 layout.ui）。
+ * 分屏模式循环命令（保留兼容入口）：single ↔ focus 两态循环。
+ * 两种模式都是显式持久化模式（由 store.setSplitMode 写入 layout.ui）。
  * 单组布局：已是单屏，无 second group 可切换，返回 noop。
  */
 export function cycleSplitModeCommand({ store, layout, maximizedGroupId = null } = {}) {
@@ -172,7 +173,7 @@ export function cycleSplitModeCommand({ store, layout, maximizedGroupId = null }
   if (groups.length < 2) return { status: 'noop', mode: 'single' }
   if (typeof store.setSplitMode !== 'function') return { status: 'rejected', reason: 'split-mode-unsupported' }
   const current = effectiveSplitMode(layout, { maximizedGroupId })
-  const next = current === 'focus' ? 'standard' : current === 'standard' ? 'single' : 'focus'
+  const next = current === SPLIT_MODES.FOCUS ? SPLIT_MODES.SINGLE : SPLIT_MODES.FOCUS
   store.setSplitMode(next)
   return { status: 'toggled', mode: next }
 }

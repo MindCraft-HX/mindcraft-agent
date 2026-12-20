@@ -12,7 +12,7 @@ import {
   FOCUS_SPLIT_PRIMARY_SIZE,
   PRIMARY_GROUP_ID,
   SECONDARY_GROUP_ID,
-  STANDARD_SPLIT_PRIMARY_SIZE,
+  SPLIT_MODES,
   WORKBENCH_LAYOUT_VERSION,
   createDefaultLayout,
   effectiveSplitMode,
@@ -76,9 +76,10 @@ test('v4 default layout is single-screen agent with explicit persisted single mo
   })
   assert.equal(effectiveSplitMode(layout), 'single')
   assert.equal(isFocusSplitActive(layout), false)
+  assert.deepEqual(SPLIT_MODES, { SINGLE: 'single', FOCUS: 'focus' })
 })
 
-test('opening document or browser beside from single enters focus 30/70; chat keeps standard 50/50', () => {
+test('two-mode layout: opening document, browser or chat beside from single enters focus 30/70', () => {
   const docLayout = openItem(createDefaultLayout(), DOCUMENT_HOME_ITEM_ID, DOC, { target: 'beside' })
   assert.equal(docLayout.groups.length, 2)
   assert.equal(docLayout.ui.splitMode, 'focus')
@@ -94,32 +95,30 @@ test('opening document or browser beside from single enters focus 30/70; chat ke
   assert.equal(effectiveSplitMode(previewLayout), 'focus')
 
   const chatLayout = openItem(createDefaultLayout(), 'chat:simple', CHAT, { target: 'beside' })
-  assert.equal(chatLayout.ui.splitMode, 'standard')
-  assert.equal(chatLayout.groups[0].size, STANDARD_SPLIT_PRIMARY_SIZE)
-  assert.equal(chatLayout.groups[1].size, 0.5)
-  assert.equal(effectiveSplitMode(chatLayout), 'standard')
+  assert.equal(chatLayout.ui.splitMode, 'focus')
+  assert.equal(chatLayout.groups[0].size, FOCUS_SPLIT_PRIMARY_SIZE)
+  assert.equal(chatLayout.groups[1].size, 0.7)
+  assert.equal(effectiveSplitMode(chatLayout), 'focus')
 })
 
-test('explicit mode governs ratios (no item-type inference); manual ratio is remembered across mode switches', () => {
+test('two explicit modes govern ratios; manual ratio is remembered across single/focus switches', () => {
   let layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, PREVIEW, { target: 'beside' })
   assert.equal(layout.ui.splitMode, 'focus')
   assert.equal(layout.groups[0].size, 0.3)
 
-  // 标准分屏下打开/激活文档不会自动跳回专注分栏
-  layout = setSplitMode(layout, 'standard')
-  assert.equal(layout.ui.splitMode, 'standard')
-  assert.equal(layout.groups[0].size, 0.5)
-  layout = openItem(layout, DOCUMENT_HOME_ITEM_ID, DOC, { target: 'beside' })
-  assert.equal(layout.ui.splitMode, 'standard')
-  assert.equal(layout.groups[0].size, 0.5)
-  layout = openItem(layout, WEB_PREVIEW_ITEM_ID, PREVIEW, { target: 'active' })
-  assert.equal(layout.ui.splitMode, 'standard')
-  assert.equal(layout.groups[0].size, 0.5)
+  // standard 已移除：setSplitMode 不再接受，返回原布局
+  const removed = setSplitMode(layout, 'standard')
+  assert.equal(removed.ui.splitMode, 'focus')
+  assert.equal(removed.groups[0].size, 0.3)
 
-  // 显式专注分栏后切 tab 不再自动切回标准分屏
-  layout = setSplitMode(layout, 'focus')
+  // 专注分栏下打开/激活文档、浏览器、对话都保持 focus 30/70
+  layout = openItem(layout, DOCUMENT_HOME_ITEM_ID, DOC, { target: 'beside' })
+  assert.equal(layout.ui.splitMode, 'focus')
   assert.equal(layout.groups[0].size, 0.3)
   layout = openItem(layout, 'chat:simple', CHAT, { target: 'beside' })
+  assert.equal(layout.ui.splitMode, 'focus')
+  assert.equal(layout.groups[0].size, 0.3)
+  layout = openItem(layout, WEB_PREVIEW_ITEM_ID, PREVIEW, { target: 'active' })
   assert.equal(layout.ui.splitMode, 'focus')
   assert.equal(layout.groups[0].size, 0.3)
 
@@ -133,7 +132,7 @@ test('explicit mode governs ratios (no item-type inference); manual ratio is rem
   const manual = resizeGroups(layout, 0.42)
   assert.equal(manual.groups[0].size, 0.42)
   assert.equal(manual.ui.manualRatio, true)
-  // 手动值之后切 tab / 重新规范化 / 切单屏再切回分屏都保留（模式与比例分开记忆）
+  // 手动值之后切 tab / 重新规范化 / 切单屏再切回专注分栏都保留（模式与比例分开记忆）
   const toChat = openItem(manual, 'chat:simple', CHAT, { target: 'active' })
   assert.equal(toChat.groups[0].size, 0.42)
   const roundtrip = normalizeLayout(JSON.parse(JSON.stringify(manual)))
@@ -145,18 +144,16 @@ test('explicit mode governs ratios (no item-type inference); manual ratio is rem
   assert.equal(single.ui.manualRatio, true)
   const backFocus = setSplitMode(single, 'focus')
   assert.equal(backFocus.groups[0].size, 0.42)
-  const backStandard = setSplitMode(single, 'standard')
-  assert.equal(backStandard.groups[0].size, 0.42)
-  const reopened = openItem(backStandard, DOCUMENT_HOME_ITEM_ID, DOC, { target: 'active' })
+  const reopened = openItem(backFocus, DOCUMENT_HOME_ITEM_ID, DOC, { target: 'active' })
   assert.equal(reopened.groups[0].size, 0.42)
 })
 
-test('standard split keeps the legacy 20%–80% drag band and single pane is unaffected', () => {
+test('focus split clamps drag band to 15%–75% and single pane is unaffected', () => {
   let layout = openItem(createDefaultLayout(), 'chat:simple', CHAT, { target: 'beside' })
   const low = resizeGroups(layout, 0.01)
-  assert.equal(low.groups[0].size, 0.2)
+  assert.equal(low.groups[0].size, 0.15)
   const high = resizeGroups(layout, 0.99)
-  assert.equal(high.groups[0].size, 0.8)
+  assert.equal(high.groups[0].size, 0.75)
 
   const single = createDefaultLayout()
   assert.equal(single.groups[0].size, 1)
@@ -166,7 +163,7 @@ test('standard split keeps the legacy 20%–80% drag band and single pane is una
   assert.equal(isFocusSplitActive(layout, { maximizedGroupId: SECONDARY_GROUP_ID }), false)
 })
 
-test('v1/v2/v3 payloads migrate to v4: legacy secondary never auto-enters focus; explicit choices restore', () => {
+test('v1/v2/v3/v4 legacy payloads migrate to two modes: doc/browser right → focus; other secondary → single (layout preserved)', () => {
   const v2Payload = (primarySize, secondarySize, itemId = DOCUMENT_HOME_ITEM_ID, item = DOC) => ({
     version: 2,
     revision: 4,
@@ -182,45 +179,100 @@ test('v1/v2/v3 payloads migrate to v4: legacy secondary never auto-enters focus;
     inputDock: { expandedSizePx: 420 },
   })
 
-  // v1 旧默认 0.62/0.38 + 文档：迁移 50/50 标准分屏（绝不因文档自动专注/收起侧栏）
+  // v1 旧默认 0.62/0.38 + 文档：50/50 先按旧默认迁移，再进入专注分栏 30/70
   const v1Payload = { ...v2Payload(0.62, 0.38), version: 1 }
   const legacy = normalizeLayout(v1Payload)
   assert.equal(legacy.version, 4)
-  assert.equal(legacy.ui.splitMode, 'standard')
+  assert.equal(legacy.ui.splitMode, 'focus')
   assert.equal(legacy.ui.manualRatio, false)
-  assert.equal(legacy.groups[0].size, 0.5)
-  assert.equal(legacy.groups[1].size, 0.5)
-  assert.equal(effectiveSplitMode(legacy), 'standard')
-  assert.equal(isFocusSplitActive(legacy), false)
+  assert.equal(legacy.groups[0].size, 0.3)
+  assert.equal(legacy.groups[1].size, 0.7)
+  assert.equal(effectiveSplitMode(legacy), 'focus')
+  assert.equal(isFocusSplitActive(legacy), true)
 
-  // v2 旧默认 50/50 + 文档：标准分屏 50/50，不再自动 30/70
+  // v2 旧默认 50/50 + 文档：迁移为专注分栏 30/70
   const oldDefaultDoc = normalizeLayout(v2Payload(0.5, 0.5))
   assert.equal(oldDefaultDoc.version, 4)
-  assert.equal(oldDefaultDoc.ui.splitMode, 'standard')
-  assert.equal(oldDefaultDoc.groups[0].size, 0.5)
-  assert.equal(oldDefaultDoc.groups[1].size, 0.5)
-  assert.equal(isFocusSplitActive(oldDefaultDoc), false)
+  assert.equal(oldDefaultDoc.ui.splitMode, 'focus')
+  assert.equal(oldDefaultDoc.groups[0].size, 0.3)
+  assert.equal(oldDefaultDoc.groups[1].size, 0.7)
+  assert.equal(isFocusSplitActive(oldDefaultDoc), true)
 
-  // 旧版本里手动拖过的非 50/50 比例：保留值并标记 manualRatio，但不推断专注模式
+  // 旧版本里手动拖过的非 50/50 比例 + 文档：进入专注分栏但保留手动比例
   const oldManualDoc = normalizeLayout(v2Payload(0.62, 0.38))
   assert.equal(oldManualDoc.version, 4)
-  assert.equal(oldManualDoc.ui.splitMode, 'standard')
+  assert.equal(oldManualDoc.ui.splitMode, 'focus')
   assert.equal(oldManualDoc.groups[0].size, 0.62)
   assert.equal(oldManualDoc.groups[1].size, 0.38)
   assert.equal(oldManualDoc.ui.manualRatio, true)
-  assert.equal(isFocusSplitActive(oldManualDoc), false)
+  assert.equal(isFocusSplitActive(oldManualDoc), true)
 
-  // v3 auto（上一版按 secondary 内容自动推断）迁移为显式标准分屏，不自动进入专注分栏
+  // v3 auto + 文档：迁移为专注分栏 30/70
   const v3AutoDoc = normalizeLayout({
     ...v2Payload(0.3, 0.7),
     version: 3,
     ui: { splitMode: 'auto', agentSidebar: 'auto', manualRatio: false },
   })
   assert.equal(v3AutoDoc.version, 4)
-  assert.equal(v3AutoDoc.ui.splitMode, 'standard')
-  assert.equal(v3AutoDoc.groups[0].size, 0.5)
-  assert.equal(v3AutoDoc.groups[1].size, 0.5)
-  assert.equal(isFocusSplitActive(v3AutoDoc), false)
+  assert.equal(v3AutoDoc.ui.splitMode, 'focus')
+  assert.equal(v3AutoDoc.groups[0].size, 0.3)
+  assert.equal(v3AutoDoc.groups[1].size, 0.7)
+  assert.equal(isFocusSplitActive(v3AutoDoc), true)
+
+  // v1/v2/v3 有 secondary 但不是文档/浏览器预览（普通对话）：迁移为单屏，保留 secondary 布局/比例/条目
+  const v3AutoChat = normalizeLayout({
+    ...v2Payload(0.5, 0.5, 'chat:simple', CHAT),
+    version: 3,
+    ui: { splitMode: 'auto', agentSidebar: 'auto', manualRatio: false },
+  })
+  assert.equal(v3AutoChat.version, 4)
+  assert.equal(v3AutoChat.ui.splitMode, 'single')
+  assert.equal(v3AutoChat.groups.length, 2)
+  assert.deepEqual(v3AutoChat.groups[1].itemIds, ['chat:simple'])
+  assert.equal(v3AutoChat.groups[0].size, 0.5)
+  assert.equal(v3AutoChat.groups[1].size, 0.5)
+  assert.equal(effectiveSplitMode(v3AutoChat), 'single')
+  assert.equal(isFocusSplitActive(v3AutoChat), false)
+
+  // 历史 v4 standard（phase2 写盘形态）：右侧激活文档/浏览器 → 专注分栏
+  const v4StandardDoc = normalizeLayout({
+    ...v2Payload(0.5, 0.5),
+    version: 4,
+    ui: { splitMode: 'standard', agentSidebar: 'auto', manualRatio: false },
+  })
+  assert.equal(v4StandardDoc.version, 4)
+  assert.equal(v4StandardDoc.ui.splitMode, 'focus')
+  assert.equal(v4StandardDoc.groups[0].size, 0.3)
+  assert.equal(v4StandardDoc.groups[1].size, 0.7)
+  assert.equal(v4StandardDoc.activeGroupId, SECONDARY_GROUP_ID)
+  assert.deepEqual(v4StandardDoc.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+  assert.equal(effectiveSplitMode(v4StandardDoc), 'focus')
+
+  // 历史 v4 standard：右侧不是文档/浏览器（对话）→ 单屏，保留 secondary 与历史比例
+  const v4StandardChat = normalizeLayout({
+    ...v2Payload(0.45, 0.55, 'chat:simple', CHAT),
+    version: 4,
+    ui: { splitMode: 'standard', agentSidebar: 'expanded', manualRatio: true },
+  })
+  assert.equal(v4StandardChat.ui.splitMode, 'single')
+  assert.equal(v4StandardChat.ui.agentSidebar, 'expanded')
+  assert.equal(v4StandardChat.groups.length, 2)
+  assert.deepEqual(v4StandardChat.groups[1].itemIds, ['chat:simple'])
+  assert.equal(v4StandardChat.groups[0].size, 0.45)
+  assert.equal(v4StandardChat.groups[1].size, 0.55)
+  assert.equal(v4StandardChat.activeGroupId, SECONDARY_GROUP_ID)
+  assert.equal(effectiveSplitMode(v4StandardChat), 'single')
+
+  // 历史 v4 standard + 文档但手动拖过比例：转 focus 且保留手动比例（不被 30/70 覆盖）
+  const v4StandardManualDoc = normalizeLayout({
+    ...v2Payload(0.45, 0.55),
+    version: 4,
+    ui: { splitMode: 'standard', agentSidebar: 'auto', manualRatio: true },
+  })
+  assert.equal(v4StandardManualDoc.ui.splitMode, 'focus')
+  assert.equal(v4StandardManualDoc.groups[0].size, 0.45)
+  assert.equal(v4StandardManualDoc.groups[1].size, 0.55)
+  assert.equal(v4StandardManualDoc.ui.manualRatio, true)
 
   // v3/v4 显式专注分栏（用户选择）恢复完整 ui 与比例/侧栏记忆
   const persisted = {
@@ -256,38 +308,100 @@ test('v1/v2/v3 payloads migrate to v4: legacy secondary never auto-enters focus;
   assert.equal(singleGroup.ui.splitMode, 'single')
   assert.equal(isFocusSplitActive(singleGroup), false)
 
-  // 非法 ui 字段回落：有 secondary 时标准分屏，不推断专注
+  // 非法 ui 字段回落：仍按右侧内容决定（文档 → focus；对话 → single）
   const invalidUi = normalizeLayout({ ...v2Payload(0.5, 0.5), version: 3, ui: { splitMode: 'bogus', agentSidebar: 'x' } })
-  assert.deepEqual(invalidUi.ui, { splitMode: 'standard', agentSidebar: 'auto', manualRatio: false })
+  assert.deepEqual(invalidUi.ui, { splitMode: 'focus', agentSidebar: 'auto', manualRatio: false })
+  const invalidUiChat = normalizeLayout({
+    ...v2Payload(0.5, 0.5, 'chat:simple', CHAT),
+    version: 3,
+    ui: { splitMode: 'bogus', agentSidebar: 'x' },
+  })
+  assert.deepEqual(invalidUiChat.ui, { splitMode: 'single', agentSidebar: 'auto', manualRatio: false })
+})
+
+test('migration regression: layout with multiple open items/tabs keeps items, groups, active ids and ratios', () => {
+  // 已打开多个 CodeHub 项目标签/模块 tab 的布局形态：CodeHub 项目标签不属于
+  // workbench layout（由 provider panel-state/SQLite 管理），但布局里的多个
+  // agent 区模块 item 与 group/active 字段必须原样保留，不得在迁移时丢失。
+  const raw = {
+    version: 3,
+    revision: 9,
+    activeGroupId: SECONDARY_GROUP_ID,
+    groups: [
+      { id: PRIMARY_GROUP_ID, size: 0.4, activeItemId: 'chat:simple', itemIds: ['agent:codehub', 'chat:simple'] },
+      { id: SECONDARY_GROUP_ID, size: 0.6, activeItemId: WEB_PREVIEW_ITEM_ID, itemIds: [DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID] },
+    ],
+    items: {
+      'agent:codehub': { type: 'agent', singleton: true },
+      'chat:simple': { type: 'chat', singleton: true },
+      [DOCUMENT_HOME_ITEM_ID]: { type: 'document-home', singleton: true },
+      [WEB_PREVIEW_ITEM_ID]: { type: 'web-preview', singleton: true },
+    },
+    inputDock: { expandedSizePx: 512 },
+    ui: { splitMode: 'auto', agentSidebar: 'collapsed', manualRatio: true },
+  }
+  const migrated = normalizeLayout(raw)
+  assert.equal(migrated.version, 4)
+  assert.equal(migrated.revision, 9)
+  assert.equal(migrated.ui.splitMode, 'focus')
+  assert.equal(migrated.ui.agentSidebar, 'collapsed')
+  assert.equal(migrated.ui.manualRatio, true)
+  assert.equal(migrated.activeGroupId, SECONDARY_GROUP_ID)
+  assert.equal(migrated.inputDock.expandedSizePx, 512)
+  assert.deepEqual(Object.keys(migrated.items).sort(), ['agent:codehub', 'chat:simple', DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID].sort())
+  assert.deepEqual(migrated.groups.map(group => group.itemIds), [
+    ['agent:codehub', 'chat:simple'],
+    [DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID],
+  ])
+  assert.deepEqual(migrated.groups.map(group => group.activeItemId), ['chat:simple', WEB_PREVIEW_ITEM_ID])
+  assert.equal(migrated.groups[0].size, 0.4)
+  assert.equal(migrated.groups[1].size, 0.6)
+  // 幂等：再次 normalize 不丢字段/条目
+  assert.deepEqual(normalizeLayout(JSON.parse(JSON.stringify(migrated))), migrated)
+
+  // 历史 v4 standard + 非文档右侧（active chat）→ 单屏，但 items/groups/active 原样保留
+  const validV4 = normalizeLayout({
+    ...raw,
+    version: 4,
+    activeGroupId: PRIMARY_GROUP_ID,
+    groups: [
+      { id: PRIMARY_GROUP_ID, size: 0.5, activeItemId: 'agent:codehub', itemIds: ['agent:codehub'] },
+      { id: SECONDARY_GROUP_ID, size: 0.5, activeItemId: 'chat:simple', itemIds: ['chat:simple', DOCUMENT_HOME_ITEM_ID] },
+    ],
+    ui: { splitMode: 'standard', agentSidebar: 'auto', manualRatio: false },
+  })
+  assert.equal(validV4.ui.splitMode, 'single')
+  assert.deepEqual(validV4.groups[1].itemIds, ['chat:simple', DOCUMENT_HOME_ITEM_ID])
+  assert.equal(validV4.groups[1].activeItemId, 'chat:simple')
+  assert.equal(validV4.activeGroupId, PRIMARY_GROUP_ID)
+  assert.deepEqual(Object.keys(validV4.items).sort(), Object.keys(raw.items).sort())
+  // 不产生已移除的 standard 持久化值
+  assert.ok(['single', 'focus'].includes(validV4.ui.splitMode))
 })
 
 test('setSplitMode / setAgentSidebarMode are pure, typed and persisted through the store', async () => {
   let layout = openItem(createDefaultLayout(), DOCUMENT_HOME_ITEM_ID, DOC, { target: 'beside' })
   assert.equal(layout.ui.splitMode, 'focus')
 
-  const standard = setSplitMode(layout, 'standard')
-  assert.equal(standard.ui.splitMode, 'standard')
-  assert.equal(standard.groups[0].size, 0.5)
-  assert.equal(effectiveSplitMode(standard), 'standard')
-  // 显式 standard 后即使文档仍激活也保持标准分屏
-  const docEcho = openItem(standard, DOCUMENT_HOME_ITEM_ID, DOC, { target: 'active' })
-  assert.equal(docEcho.groups[0].size, 0.5)
-  assert.equal(docEcho.ui.splitMode, 'standard')
+  // 已移除的 standard 不改变布局
+  const removed = setSplitMode(layout, 'standard')
+  assert.equal(removed.ui.splitMode, 'focus')
+  assert.equal(removed.groups[0].size, 0.3)
 
-  const focus = setSplitMode(standard, 'focus')
-  assert.equal(focus.ui.splitMode, 'focus')
-  assert.equal(focus.groups[0].size, 0.3)
-  // 已经是同样的焦点比例 → no-op（不 bump revision）
-  const focusEcho = setSplitMode(focus, 'focus')
-  assert.deepEqual(focusEcho, focus)
-  assert.equal(focusEcho.revision, focus.revision)
+  // focus 预设 30/70；已经是同样比例 → no-op（不 bump revision）
+  const focusEcho = setSplitMode(layout, 'focus')
+  assert.deepEqual(focusEcho, layout)
+  assert.equal(focusEcho.revision, layout.revision)
 
-  // 单屏只切模式、不改比例；单组布局不能切到 focus/standard
-  const single = setSplitMode(focus, 'single')
+  // 单屏只切模式、不改比例；单组布局不能切到 focus
+  const single = setSplitMode(layout, 'single')
   assert.equal(single.ui.splitMode, 'single')
   assert.equal(single.groups[0].size, 0.3)
   assert.equal(single.ui.manualRatio, false)
   assert.equal(effectiveSplitMode(single), 'single')
+  const focusAgain = setSplitMode(single, 'focus')
+  assert.equal(focusAgain.ui.splitMode, 'focus')
+  assert.equal(focusAgain.groups[0].size, 0.3)
   assert.deepEqual(setSplitMode(createDefaultLayout(), 'focus'), createDefaultLayout())
 
   const collapsed = setAgentSidebarMode(layout, 'collapsed')
@@ -306,16 +420,28 @@ test('setSplitMode / setAgentSidebarMode are pure, typed and persisted through t
   const store = createWorkbenchStore({ persistence, debounceMs: 0 })
   await store.boot()
   store.open(DOCUMENT_HOME_ITEM_ID, DOC, { target: 'beside' })
-  store.setSplitMode('standard')
+  store.resize(0.4)
+  store.setSplitMode('single')
   store.setAgentSidebarMode('expanded')
   store.flush()
   await new Promise(resolve => setTimeout(resolve, 0))
   await Promise.resolve()
   assert.equal(saves.length, 1)
-  assert.equal(saves[0].layout.ui.splitMode, 'standard')
+  assert.equal(saves[0].layout.ui.splitMode, 'single')
   assert.equal(saves[0].layout.ui.agentSidebar, 'expanded')
+  assert.equal(saves[0].layout.ui.manualRatio, true)
+  assert.equal(saves[0].layout.groups[0].size, 0.4)
   assert.equal(saves[0].layout.version, 4)
   assert.equal(store.getSnapshot().dirty, false)
+
+  store.setSplitMode('focus')
+  store.flush()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await Promise.resolve()
+  assert.equal(saves.length, 2)
+  assert.equal(saves[1].layout.ui.splitMode, 'focus')
+  assert.equal(saves[1].layout.ui.agentSidebar, 'expanded')
+  assert.equal(saves[1].layout.groups[0].size, 0.4)
 
   const before = saves.length
   store.setAgentSidebarMode('expanded') // no-op
@@ -380,8 +506,8 @@ test('single-screen mode persists mode, group ratios and sidebar state separatel
   assert.equal(effectiveSplitMode(snap.layout), 'focus')
 })
 
-test('splitter drag math supports focus 15%–75% band while keeping default standard band', () => {
-  // 默认标准分屏（既有断言保持）
+test('splitter drag math supports focus 15%–75% band while keeping generic default band', () => {
+  // 通用默认带（纯函数既有断言保持；UI 专注分栏显式传 15%–75%）
   assert.ok(Math.abs(splitterSizesAfterDrag(0.5, -500, 1000) - 0.32) < 1e-9)
   assert.ok(Math.abs(splitterSizesAfterDrag(0.5, 500, 1000) - 0.68) < 1e-9)
   // 专注分栏：minPx=0 让 15%–75% 在任意容器宽度生效
@@ -391,32 +517,43 @@ test('splitter drag math supports focus 15%–75% band while keeping default sta
   assert.ok(Math.abs(splitterSizesAfterDrag(0.3, 100, 1000, focusBand) - 0.4) < 1e-9)
 })
 
-test('setSplitModeCommand selects three modes directly and cycleSplitModeCommand keeps cycling', async () => {
+test('setSplitModeCommand selects single/focus directly and cycleSplitModeCommand toggles single ↔ focus', async () => {
   const store = createWorkbenchStore({ persistence: null })
   await store.boot()
   store.open(DOCUMENT_HOME_ITEM_ID, DOC, { target: 'beside' })
   let layout = store.getSnapshot().layout
   assert.equal(effectiveSplitMode(layout), 'focus')
 
-  // 分段控件直选：standard（退出任何临时最大化）
-  let result = setSplitModeCommand({ store, layout, mode: 'standard' })
-  assert.deepEqual(result, { status: 'selected', mode: 'standard' })
-  layout = store.getSnapshot().layout
-  assert.equal(layout.ui.splitMode, 'standard')
-  assert.equal(layout.groups[0].size, 0.5)
-  assert.equal(setSplitModeCommand({ store, layout, mode: 'nope' }).status, 'rejected')
-  assert.equal(setSplitModeCommand({ store, layout: createDefaultLayout(), mode: 'focus' }).reason, 'no-secondary')
-
-  // standard → single（显式持久化单屏；双 group 整窗展示 active group）
-  result = cycleSplitModeCommand({ store, layout, maximizedGroupId: store.getSnapshot().maximizedGroupId })
-  assert.deepEqual(result, { status: 'toggled', mode: 'single' })
-  assert.equal(store.getSnapshot().maximizedGroupId, SECONDARY_GROUP_ID)
+  // 分段控件直选 single（显式持久化单屏；双 group 整窗展示 active group）
+  let result = setSplitModeCommand({ store, layout, mode: 'single' })
+  assert.deepEqual(result, { status: 'selected', mode: 'single' })
   layout = store.getSnapshot().layout
   assert.equal(layout.ui.splitMode, 'single')
   assert.equal(layout.groups.length, 2)
+  assert.equal(store.getSnapshot().maximizedGroupId, SECONDARY_GROUP_ID)
   assert.equal(effectiveSplitMode(layout, { maximizedGroupId: store.getSnapshot().maximizedGroupId }), 'single')
 
-  // single → focus（退出最大化 + 显式 focus 30/70）
+  // 已移除的 standard 与未知模式拒绝；单组布局不能切到 focus
+  assert.deepEqual(setSplitModeCommand({ store, layout, mode: 'standard' }), { status: 'rejected', reason: 'invalid-mode' })
+  assert.equal(setSplitModeCommand({ store, layout, mode: 'nope' }).status, 'rejected')
+  assert.equal(setSplitModeCommand({ store, layout: createDefaultLayout(), mode: 'focus' }).reason, 'no-secondary')
+
+  // single → focus 直选（退出最大化 + 显式 focus 30/70）
+  result = setSplitModeCommand({ store, layout, mode: 'focus' })
+  assert.deepEqual(result, { status: 'selected', mode: 'focus' })
+  layout = store.getSnapshot().layout
+  assert.equal(store.getSnapshot().maximizedGroupId, null)
+  assert.equal(layout.ui.splitMode, 'focus')
+  assert.equal(layout.groups[0].size, 0.3)
+
+  // focus → single（循环：两态 single ↔ focus）
+  result = cycleSplitModeCommand({ store, layout, maximizedGroupId: store.getSnapshot().maximizedGroupId })
+  assert.deepEqual(result, { status: 'toggled', mode: 'single' })
+  layout = store.getSnapshot().layout
+  assert.equal(store.getSnapshot().maximizedGroupId, SECONDARY_GROUP_ID)
+  assert.equal(layout.ui.splitMode, 'single')
+
+  // single → focus
   result = cycleSplitModeCommand({ store, layout, maximizedGroupId: store.getSnapshot().maximizedGroupId })
   assert.deepEqual(result, { status: 'toggled', mode: 'focus' })
   layout = store.getSnapshot().layout
@@ -479,14 +616,15 @@ test('navigation opens document/browser on the right with 30/70 and moves existi
     assert.equal(primaryLayout.groups[0].size, 0.3)
     assert.equal(primaryLayout.groups[1].size, 0.7)
 
-    // 默认单屏打开普通对话（beside）进入标准分屏 50/50
+    // 默认单屏打开普通对话（beside）也进入专注分栏 30/70（不再有 standard 50/50）
     const store3 = createWorkbenchStore({ persistence: null })
     const adapter3 = createWorkbenchNavigationAdapter({ router: { async push() {} }, store: store3 })
     await store3.boot()
     await adapter3.dispatch(intent({ type: 'focus-chat', target: 'beside' }))
     const chatLayout = store3.getSnapshot().layout
-    assert.equal(chatLayout.ui.splitMode, 'standard')
-    assert.equal(chatLayout.groups[0].size, 0.5)
+    assert.equal(chatLayout.ui.splitMode, 'focus')
+    assert.equal(chatLayout.groups[0].size, 0.3)
+    assert.equal(chatLayout.groups[1].size, 0.7)
   } finally {
     setWorkbenchNotifier(null)
   }
@@ -522,7 +660,7 @@ test('surfaceState carries optional focusSplit/sidebarMode/singlePane hints with
   assert.equal(sanitized.sidebarMode, undefined)
 })
 
-test('WorkbenchShell/Tabs/AgentSurface/CodeHub wire three-mode UI + single-pane width without host leaks', () => {
+test('WorkbenchShell/Tabs/AgentSurface/CodeHub wire two-mode UI + single-pane width without host leaks', () => {
   const shell = read('src/components/workbench/WorkbenchShell.vue')
   const tabs = read('src/components/workbench/WorkbenchTabs.vue')
   const group = read('src/components/workbench/WorkbenchGroup.vue')
@@ -530,7 +668,11 @@ test('WorkbenchShell/Tabs/AgentSurface/CodeHub wire three-mode UI + single-pane 
   const codeHub = read('packages/agent/src/components/codeHub/index.vue')
   const agentAdapter = read('packages/agent/src/workbench/agentAdapter.mjs')
 
-  // shell：三段模式直选/专注范围/UI provide；沿用既有 workbench 契约
+  // shell：两段模式直选（single/focus）/专注范围/UI provide；沿用既有 workbench 契约
+  assert.match(shell, /const SPLIT_MODE_ORDER = Object\.freeze\(\['single', 'focus'\]\)/)
+  assert.doesNotMatch(shell, /workbench\.splitModeStandard|标准分屏/)
+  assert.doesNotMatch(tabs, /standard\s*:/)
+  assert.match(tabs, /const next = current === 'focus' \? 'single' : 'focus'/)
   assert.match(shell, /effectiveSplitMode\(snapshot\.value\.layout/)
   assert.match(shell, /setSplitModeCommand\(\{ store, layout: snapshot\.value\.layout, mode \}\)/)
   assert.match(shell, /provide\(WORKBENCH_UI_INJECT_KEY, computed\(\(\) => \{/)
@@ -723,7 +865,7 @@ test('browser preview bounds re-sync on ResizeObserver, layout ratio changes and
   }
 })
 
-test('main layout schema validates v4 ui allowlist (three modes) and focus split ratio band', () => {
+test('main layout schema validates v4 ui allowlist (single/focus + legacy standard input) and focus split ratio band', () => {
   const schemaPath = path.join(ROOT, 'electron', 'workbench', 'layoutSchema.js')
   const { validateWorkbenchLayout } = require(schemaPath)
   const base = {
@@ -746,6 +888,9 @@ test('main layout schema validates v4 ui allowlist (three modes) and focus split
   assert.deepEqual(validateWorkbenchLayout({ ...base, ui: { splitMode: 'single', agentSidebar: 'auto', manualRatio: false } }).ui, {
     splitMode: 'single', agentSidebar: 'auto', manualRatio: false,
   })
+  // 历史 v4 standard 必须能通过 main 校验（renderer 迁移为 single/focus，避免旧盘加载回落）
+  const v4LegacyStandard = { ...base, ui: { splitMode: 'standard', agentSidebar: 'auto', manualRatio: false } }
+  assert.deepEqual(validateWorkbenchLayout(v4LegacyStandard), v4LegacyStandard)
   assert.equal(validateWorkbenchLayout({ ...base, ui: { splitMode: 'nope' } }), null)
   assert.equal(validateWorkbenchLayout({ ...base, ui: { splitMode: 'auto', agentSidebar: 'auto', manualRatio: false } }), null)
   assert.equal(validateWorkbenchLayout({ ...base, ui: { splitMode: 'focus', agentSidebar: 'nope', manualRatio: false } }), null)

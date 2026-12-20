@@ -1,19 +1,21 @@
 'use strict'
 
 // 与 renderer layoutModel 同口径（边界12-③ + 专注分栏 v4）：v4 = 当前版本
-// （三种显式分屏模式 single/focus/standard）；v1/v2/v3 = 旧载荷，仍接受并
-// 原样透传版本号——迁移由 renderer 的 normalizeLayout 按版本完成，main 不改写
-// 版本，否则 v4 写盘会被校验拒绝。
+// （两种显式分屏模式 single/focus）；v1/v2/v3 = 旧载荷，仍接受并原样透传
+// 版本号——迁移由 renderer 的 normalizeLayout 按版本完成，main 不改写版本，
+// 否则 v4 写盘会被校验拒绝。历史 v4 standard 也必须可通过校验，避免旧盘
+// 文件在 main load 时被拒而回落 last-known-good/default。
 const VERSION = 4
 const LEGACY_VERSIONS = new Set([1, 2, 3])
 const PRIMARY_GROUP_ID = 'group-primary'
 const SECONDARY_GROUP_ID = 'group-secondary'
 const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
-// v3 旧载荷可能含 auto（由 renderer 迁移为 single/standard）；v4 输出仅三种显式模式。
+// 输入兼容集合：v3 auto、历史 v4 standard 由 renderer 迁移为 single/focus；
+// 新写盘只输出 single/focus（renderer normalizeLayout 负责）。
 const SPLIT_MODES = new Set(['auto', 'single', 'focus', 'standard'])
 const AGENT_SIDEBAR_MODES = new Set(['auto', 'collapsed', 'expanded'])
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-// 专注分栏允许 primary 低至 15%（secondary 互补 85%）；标准分屏仍在 20%–80%。
+// 专注分栏允许 primary 低至 15%（secondary 互补 85%）。
 const MIN_GROUP_SIZE = 0.15
 const MAX_SECONDARY_SIZE = 0.85
 

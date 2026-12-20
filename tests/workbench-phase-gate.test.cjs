@@ -576,17 +576,15 @@ test('sidebar module entries open beside as a VSCode-style split; document landi
   assert.match(en, /"recentDocs"/)
 })
 
-test('split defaults to 50/50 with VSCode-style focus and attention colors; sidebar doc icon toggles full/paged (P4-8/边界8)', () => {
-  // 边界8（用户图1/图2 标注评估落地）：
-  // ① 分屏比例 0.62/0.38 → 50/50（VSCode 口径，图2"比例不太对劲"的根因）
+test('two-mode split defaults to focus 30/70 (no 50/50 mode) with VSCode-style focus and attention colors; sidebar doc icon toggles full/paged (P4-8/边界8)', () => {
+  // 专注分栏为唯一双栏模式：新开 secondary 默认 30/70，不再保留 50/50 标准分屏。
+  // v1 旧默认 0.62/0.38 的迁移判定保留（避免误伤手动值）；v1/v2 迁移按
+  // 兼容策略处理（文档/浏览器右侧 → focus；其余 → single 保留布局）。
   const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
-  assert.match(layoutModel, /primary\.size = 0\.5/)
-  assert.match(layoutModel, /defaultGroup\(SECONDARY_GROUP_ID, 0\.5\)/)
+  assert.match(layoutModel, /primary\.size = FOCUS_SPLIT_PRIMARY_SIZE/)
+  assert.match(layoutModel, /defaultGroup\(SECONDARY_GROUP_ID, 1 - FOCUS_SPLIT_PRIMARY_SIZE\)/)
+  assert.doesNotMatch(layoutModel, /primary\.size = 0\.5|defaultGroup\(SECONDARY_GROUP_ID, 0\.5\)/)
   assert.doesNotMatch(layoutModel, /primary\.size = 0\.62|defaultGroup\(SECONDARY_GROUP_ID, 0\.38\)/)
-  // 边界9→边界12-③：持久化的旧默认值 0.62/0.38 在 normalize 时迁移到
-  // 50/50——否则老用户永远看不到新默认（"并没有自动变成55开"回归修复）。
-  // 评审修复：迁移只认 version 1 载荷（版本=来源证明）——值判定会误伤
-  // 手动拖到精确 0.62/0.38 的布局（浮点可达），v2 起原样保留
   assert.match(layoutModel, /export const WORKBENCH_LAYOUT_VERSION = 4/)
   assert.match(layoutModel, /raw\.version === LEGACY_LAYOUT_VERSION\s*&&\s*primaryRaw\?\.size === 0\.62 && secondaryRaw\?\.size === 0\.38/)
 

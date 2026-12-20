@@ -183,15 +183,15 @@ export function createWorkbenchStore({
     if (!apply) return snapshot()
     const next = apply(layout, args)
     if (sameLayout(next, layout)) {
-      // 显式切到 focus/standard（同模式回声）仍需退出临时最大化全屏态。
-      if (op === 'setSplitMode' && (args[0] === SPLIT_MODES.FOCUS || args[0] === SPLIT_MODES.STANDARD) && maximizedGroupId) {
+      // 显式切到 focus（同模式回声）仍需退出临时最大化全屏态。
+      if (op === 'setSplitMode' && args[0] === SPLIT_MODES.FOCUS && maximizedGroupId) {
         maximizedGroupId = null
         notify()
       }
       return snapshot()
     }
     layout = next
-    if (op === 'setSplitMode' && (layout.ui?.splitMode === SPLIT_MODES.FOCUS || layout.ui?.splitMode === SPLIT_MODES.STANDARD)) {
+    if (op === 'setSplitMode' && layout.ui?.splitMode === SPLIT_MODES.FOCUS) {
       maximizedGroupId = null
     } else if (maximizedGroupId && (layout.groups.length < 2 || layout.activeGroupId !== maximizedGroupId)) {
       // 最大化自动解除：任何 mutation 把激活归属迁出最大化 group（跨组激活、
@@ -247,9 +247,9 @@ export function createWorkbenchStore({
     /** T5e：input dock 展开高度偏好持久化（设计 8.1）——typed op 公共入口。 */
     setInputDockExpandedSize(px) { return dispatch('setInputDockExpandedSize', [px]) },
     /**
-     * 分屏模式偏好（single/focus/standard）：持久化模式选择。
+     * 分屏模式偏好（single/focus）：持久化模式选择。
      * single 时双 group 布局整窗展示 active group（运行时最大化由模式推导），
-     * focus/standard 退出单屏最大化；比例记忆见 layoutModel.setSplitMode。
+     * focus 退出单屏最大化；比例记忆见 layoutModel.setSplitMode。
      */
     setSplitMode(mode) {
       if (status === 'booting') return snapshot()
@@ -269,7 +269,7 @@ export function createWorkbenchStore({
           maximizedGroupId = target
           changed = true
         }
-      } else if ((layout.ui?.splitMode === SPLIT_MODES.FOCUS || layout.ui?.splitMode === SPLIT_MODES.STANDARD) && maximizedGroupId) {
+      } else if (layout.ui?.splitMode === SPLIT_MODES.FOCUS && maximizedGroupId) {
         maximizedGroupId = null
         changed = true
       } else if (layout.groups.length < 2 && maximizedGroupId) {

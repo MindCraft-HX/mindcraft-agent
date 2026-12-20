@@ -123,7 +123,7 @@
     <div v-if="splitMode || pagedToggle || reserveWindowControls" class="wb-tabs-trailing">
       <div v-if="splitMode || pagedToggle" class="wb-trailing-tools">
         <!--
-          分屏模式分段控件：单屏 / 标准分屏 / 专注分栏 三个显式模式并排展示，
+          分屏模式分段控件：单屏 / 专注分栏 两个显式模式并排展示，
           图标 + tooltip + aria-pressed；主题 token 与 tab strip/输入区一致。
           data-testid 保留在容器（原有选择器仍可定位），每段另有独立 testid。
         -->
@@ -204,7 +204,7 @@ const props = defineProps({
   // 分页按钮（边界11）：i18n key（doc.togglePaged/toggleFull），空串隐藏——
   // 仅主栏 strip 渲染，点击语义与侧栏"文档"toggle 一致
   pagedToggle: { type: String, default: '' },
-  // 分屏模式分段控件（单屏 / 标准分屏 / 专注分栏）：当前模式与选项文案由
+  // 分屏模式分段控件（单屏 / 专注分栏）：当前模式与选项文案由
   // shell 翻译后下发；splitMode 空串隐藏（非激活 group 不渲染）
   splitMode: { type: String, default: '' },
   splitModeOptions: { type: Array, default: () => [] },
@@ -335,16 +335,11 @@ const ICON_PATHS = {
     'M2.5 8h11',
     'M8 2.5c1.3 1.4 2 3.4 2 5.5s-.7 4.1-2 5.5c-1.3-1.4-2-3.4-2-5.5s.7-4.1 2-5.5Z',
   ],
-  // 分屏模式图标（三态共用同一 16px 线框语言）：
+  // 分屏模式图标（两态共用同一 16px 线框语言）：
   // - single：单块满屏（无分隔）
-  // - standard：居中分隔（50/50）
   // - focus：左侧窄栏分隔（30/70，文档/浏览器在右）
   single: [
     'M2.5 3h11A1.5 1.5 0 0 1 15 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5v-7A1.5 1.5 0 0 1 2.5 3Z',
-  ],
-  standard: [
-    'M2.5 3h11A1.5 1.5 0 0 1 15 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5v-7A1.5 1.5 0 0 1 2.5 3Z',
-    'M8 3v10',
   ],
   focus: [
     'M2.5 3h11A1.5 1.5 0 0 1 15 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 11.5v-7A1.5 1.5 0 0 1 2.5 3Z',
@@ -371,10 +366,10 @@ function onSelectSplitMode(mode) {
 }
 
 // 兼容旧 data-testid 点击语义：点击分段控件容器本身（非具体段）时按
-// 专注分栏 → 标准分屏 → 单屏 → 专注分栏 循环；点击具体分段则直选。
+// 单屏 ↔ 专注分栏 两态循环；点击具体分段则直选。
 function onCycleMode() {
   const current = props.splitMode
-  const next = current === 'focus' ? 'standard' : current === 'standard' ? 'single' : 'focus'
+  const next = current === 'focus' ? 'single' : 'focus'
   if (!props.canSplit && next !== 'single') return
   emit('select-split-mode', next)
 }
@@ -648,7 +643,7 @@ function displayTitle(tab) {
   -webkit-app-region: no-drag;
 }
 
-/* 分屏模式分段控件（单屏 / 标准分屏 / 专注分栏）：主题 token 胶囊轨道 */
+/* 分屏模式分段控件（单屏 / 专注分栏）：主题 token 胶囊轨道 */
 .wb-split-mode-switch {
   display: inline-flex;
   align-items: center;

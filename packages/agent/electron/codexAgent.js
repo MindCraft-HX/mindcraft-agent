@@ -12,6 +12,7 @@ const { shouldStopTurnTimeoutOnEvent } = require('./codexTurnState')
 const { extractCodexSessionSummary, isCodexSubagentThreadFile, wrapMindcraftSessionName, extractMindcraftSessionName } = require('./sessionTitleUtils')
 const { getGitInfo } = require('./claudeMetrics')
 const { getCodexPanelStatePaths, getCodexPanelStateReadCandidates } = require('./codexPanelStatePaths')
+const { restoreCodexPanelStateFromSources } = require('./codexPanelStateRestore')
 const { augmentEnvWithBundledRg } = require('./localSearch')
 const { createFileDerivedCache, trackDedup } = require('./shared/localDerivedCache')
 const { iterateLines } = require('./shared/jsonlScan')
@@ -4357,17 +4358,23 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         if (candidate === LEGACY_PANEL_STATE_FILE && !fs.existsSync(PANEL_STATE_FILE)) {
           writePanelState(normalized)
         }
-        // T201: restore from SQLite first (post-migration sessions), then JSON fallback
-        let backfill = { changed: false }
-        if (db) {
-          const titleBackfill = backfillUserTitlesFromPanelState(db, 'codex', normalized)
-          if (titleBackfill.changed) await persistDb()
-          backfill = restorePanelState(db, 'codex', normalized)
-          if (backfill?.changed) writePanelState(backfill.panelState)
+        // T201: restore from SQLite first (post-migration sessions), then JSON fallback.
+        // 回填结果必须写盘且返回给渲染端：否则渲染端下一次保存会用旧 normalized
+        // 覆盖磁盘，重启后 Codex 项目/会话标签丢失。
+        const restored = await restoreCodexPanelStateFromSources({
+          state: normalized,
+          db,
+          backfillUserTitlesFromPanelState,
+          restorePanelState,
+          restorePanelStateFromSessionRegistry,
+          persistDb,
+          writePanelState,
+          registryOptions: sessionRegistryOptionsForTest || {},
+        })
+        if (restored.state !== normalized) {
+          normalized.lastCwd = restored.state.lastCwd
+          normalized.projects = restored.state.projects
         }
-        // JSON registry fallback for pre-migration sessions not yet in SQLite
-        const jsonBackfill = restorePanelStateFromSessionRegistry('codex', backfill.panelState || normalized)
-        if (jsonBackfill?.changed && !backfill?.changed) writePanelState(jsonBackfill.panelState)
         return normalized
       } catch (e) {
         console.warn('[codex] readPanelState failed:', e?.message || e, 'file=', candidate)
