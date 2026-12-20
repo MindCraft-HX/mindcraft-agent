@@ -161,10 +161,139 @@ test('three-state layoutMode is mutually exclusive, pure and preserves ratio mem
   assert.equal(backToSplit.activeGroupId, SECONDARY_GROUP_ID)
   assert.equal(backToSplit.groups.length, 2)
 
-  // 无 secondary 时只能保持 agent（split/content 均为 no-op）
+  // 无 secondary 时请求 split/content 会自动打开文档主页进入对应模式（不再是 no-op）
   const single = createDefaultLayout()
-  assert.deepEqual(setLayoutMode(single, 'split'), single)
-  assert.deepEqual(setLayoutMode(single, 'content'), single)
+  const singleSplit = setLayoutMode(single, 'split')
+  assert.equal(singleSplit.ui.layoutMode, 'split')
+  assert.equal(singleSplit.groups.length, 2)
+  assert.deepEqual(singleSplit.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+  assert.equal(singleSplit.groups[0].size, 0.3)
+  assert.equal(singleSplit.groups[1].size, 0.7)
+  const singleContent = setLayoutMode(single, 'content')
+  assert.equal(singleContent.ui.layoutMode, 'content')
+  assert.equal(singleContent.activeGroupId, SECONDARY_GROUP_ID)
+  assert.deepEqual(singleContent.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+})
+
+test('无右侧内容时 split/content 自动打开 document:home 到 secondary（不重复、不丢 item、重启记忆）', async () => {
+  // 默认 agent（无 secondary）：分栏 → 自动打开文档主页 30/70
+  const forSplit = setLayoutMode(createDefaultLayout(), 'split')
+  assert.equal(forSplit.ui.layoutMode, 'split')
+  assert.deepEqual(forSplit.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(forSplit.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+  assert.equal(forSplit.groups[1].activeItemId, DOCUMENT_HOME_ITEM_ID)
+  assert.deepEqual(Object.keys(forSplit.items).sort(), ['agent:codehub', DOCUMENT_HOME_ITEM_ID].sort())
+  assert.equal(forSplit.groups[0].size, 0.3)
+  assert.equal(forSplit.groups[1].size, 0.7)
+
+  // 默认 agent → 右侧全屏：自动打开文档主页并整窗显示
+  const forContent = setLayoutMode(createDefaultLayout(), 'content')
+  assert.equal(forContent.ui.layoutMode, 'content')
+  assert.equal(forContent.activeGroupId, SECONDARY_GROUP_ID)
+  assert.deepEqual(forContent.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+  assert.equal(forContent.groups[1].activeItemId, DOCUMENT_HOME_ITEM_ID)
+  assert.equal(forContent.groups[0].size, 0.3)
+  assert.equal(forContent.groups[1].size, 0.7)
+
+  // 旧布局 document:home 在 primary：normalize 先按强不变式迁入 secondary，
+  // 再进入 mode，不重复创建且 primary 仍只有 Agent
+  const rawPrimaryDoc = {
+    version: 5,
+    revision: 2,
+    orientation: 'horizontal',
+    activeGroupId: PRIMARY_GROUP_ID,
+    groups: [{ id: PRIMARY_GROUP_ID, size: 1, activeItemId: DOCUMENT_HOME_ITEM_ID, itemIds: ['agent:codehub', DOCUMENT_HOME_ITEM_ID] }],
+    items: {
+      'agent:codehub': { type: 'agent', singleton: true },
+      [DOCUMENT_HOME_ITEM_ID]: DOC,
+    },
+    inputDock: { expandedSizePx: 420 },
+    ui: { layoutMode: 'agent', agentSidebar: 'auto', manualRatio: false },
+  }
+  const migratedContent = setLayoutMode(rawPrimaryDoc, 'content')
+  assert.equal(migratedContent.ui.layoutMode, 'content')
+  assert.deepEqual(migratedContent.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(migratedContent.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+  assert.equal(migratedContent.groups[1].activeItemId, DOCUMENT_HOME_ITEM_ID)
+  assert.deepEqual(
+    migratedContent.groups.flatMap(group => group.itemIds).filter(id => id === DOCUMENT_HOME_ITEM_ID).length,
+    1,
+  )
+  assert.deepEqual(Object.keys(migratedContent.items).sort(), ['agent:codehub', DOCUMENT_HOME_ITEM_ID].sort())
+
+  // 已有 secondary 内容（即使不是文档）：不自动插入 document:home，不丢任何 item
+  const existing = openItem(createDefaultLayout(), 'chat:simple', CHAT)
+  const existingContent = setLayoutMode(existing, 'content')
+  assert.deepEqual(existingContent.groups[1].itemIds, ['chat:simple'])
+  assert.equal(existingContent.groups[1].itemIds.includes(DOCUMENT_HOME_ITEM_ID), false)
+  assert.deepEqual(Object.keys(existingContent.items).sort(), ['agent:codehub', 'chat:simple'].sort())
+
+  // 多内容 item 场景：切换模式保留全部 items/tab
+  let multi = openItem(createDefaultLayout(), 'chat:simple', CHAT)
+  multi = openItem(multi, WEB_PREVIEW_ITEM_ID, PREVIEW)
+  multi = openItem(multi, DOCUMENT_HOME_ITEM_ID, DOC)
+  const multiContent = setLayoutMode(multi, 'content')
+  assert.deepEqual(multiContent.groups[1].itemIds, ['chat:simple', WEB_PREVIEW_ITEM_ID, DOCUMENT_HOME_ITEM_ID])
+  const multiSplit = setLayoutMode(multiContent, 'split')
+  assert.deepEqual(multiSplit.groups[1].itemIds, ['chat:simple', WEB_PREVIEW_ITEM_ID, DOCUMENT_HOME_ITEM_ID])
+  assert.deepEqual(Object.keys(multiSplit.items).sort(), ['agent:codehub', 'chat:simple', WEB_PREVIEW_ITEM_ID, DOCUMENT_HOME_ITEM_ID].sort())
+
+  // manualRatio=true 时已有 secondary 的 split/content 切换保留记忆比例
+  let manual = openItem(createDefaultLayout(), 'chat:simple', CHAT)
+  manual = resizeGroups(manual, 0.45)
+  const manualContent = setLayoutMode(manual, 'content')
+  assert.equal(manualContent.groups[0].size, 0.45)
+  const manualSplit = setLayoutMode(manualContent, 'split')
+  assert.equal(manualSplit.groups[0].size, 0.45)
+  assert.equal(manualSplit.groups[1].size, 0.55)
+  assert.equal(manualSplit.ui.manualRatio, true)
+
+  // store 持久化 + 重启记忆：从默认 agent 直接点右侧全屏，落盘 document:home + content
+  const saves = []
+  const persistence = {
+    async load() { return { ok: true, windowInstanceId: 'win-autodoc', layout: null } },
+    async save(payload) { saves.push(payload); return { saved: true, layout: payload.layout } },
+  }
+  const store = createWorkbenchStore({ persistence, debounceMs: 0 })
+  const booted = await store.boot()
+  assert.equal(booted.layout.groups.length, 1)
+  store.setLayoutMode('content')
+  let snap = store.getSnapshot()
+  assert.equal(snap.layout.ui.layoutMode, 'content')
+  assert.equal(snap.layout.activeGroupId, SECONDARY_GROUP_ID)
+  assert.deepEqual(snap.layout.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+  assert.equal(snap.layout.groups[1].activeItemId, DOCUMENT_HOME_ITEM_ID)
+  assert.deepEqual(Object.keys(snap.layout.items).sort(), ['agent:codehub', DOCUMENT_HOME_ITEM_ID].sort())
+  store.flush()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await Promise.resolve()
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].layout.ui.layoutMode, 'content')
+  assert.deepEqual(saves[0].layout.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+  assert.equal(saves[0].layout.version, 5)
+
+  const persisted = JSON.parse(JSON.stringify(saves[0].layout))
+  const store2 = createWorkbenchStore({
+    persistence: {
+      async load() { return { ok: true, windowInstanceId: 'win-autodoc-2', layout: persisted } },
+      async save() { return { saved: true } },
+    },
+    debounceMs: 0,
+  })
+  const restored = await store2.boot()
+  assert.equal(restored.layout.ui.layoutMode, 'content')
+  assert.equal(restored.layout.activeGroupId, SECONDARY_GROUP_ID)
+  assert.deepEqual(restored.layout.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+  assert.equal(restored.layout.groups[1].activeItemId, DOCUMENT_HOME_ITEM_ID)
+  assert.equal(effectiveLayoutMode(restored.layout), 'content')
+
+  // 重启后切回分栏：复用同一 document:home（不重复）
+  store2.setLayoutMode('split')
+  snap = store2.getSnapshot()
+  assert.equal(snap.layout.ui.layoutMode, 'split')
+  assert.deepEqual(snap.layout.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+  assert.equal(snap.layout.groups[0].size, 0.3)
+  assert.equal(snap.layout.groups[1].size, 0.7)
 })
 
 test('manual split ratio is remembered across three-state switches and clamps to 15%–75%', () => {
@@ -437,9 +566,11 @@ test('setLayoutMode / setAgentSidebarMode are pure, typed and persisted through 
   const layout = openItem(createDefaultLayout(), DOCUMENT_HOME_ITEM_ID, DOC, { target: 'beside' })
   assert.equal(layout.ui.layoutMode, 'split')
 
-  // pure API：invalid mode / 单组不改变布局
+  // pure API：invalid mode 不改变布局；无 secondary 的 content 会自动打开文档主页
   assert.equal(setLayoutMode(layout, 'standard').ui.layoutMode, 'split')
-  assert.deepEqual(setLayoutMode(createDefaultLayout(), 'content'), createDefaultLayout())
+  const autoContent = setLayoutMode(createDefaultLayout(), 'content')
+  assert.equal(autoContent.ui.layoutMode, 'content')
+  assert.deepEqual(autoContent.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
 
   const collapsed = setAgentSidebarMode(layout, 'collapsed')
   assert.equal(collapsed.ui.agentSidebar, 'collapsed')
@@ -563,29 +694,48 @@ test('setLayoutModeCommand: three-key switch mutual exclusion, disabled reasons,
   await store.boot()
   let layout = store.getSnapshot().layout
 
-  // 无 secondary：split/content 拒绝并带原因；agent 可用
+  // 无 secondary：窄屏 parked 下 split 仍禁用（too-narrow）；agent 始终可用
   assert.deepEqual(
-    setLayoutModeCommand({ store, layout, mode: 'split' }),
-    { status: 'rejected', reason: 'no-secondary' },
-  )
-  assert.deepEqual(
-    setLayoutModeCommand({ store, layout, mode: 'content' }),
-    { status: 'rejected', reason: 'no-secondary' },
+    setLayoutModeCommand({ store, layout, mode: 'split', narrowParked: true }),
+    { status: 'rejected', reason: 'too-narrow' },
   )
   assert.deepEqual(
     setLayoutModeCommand({ store, layout, mode: 'agent' }),
     { status: 'selected', mode: 'agent' },
   )
-
-  // 打开文档 → 自动 split；未知/旧模式拒绝
-  store.open(DOCUMENT_HOME_ITEM_ID, DOC, { target: 'beside' })
+  // 无 secondary 点击分栏：自动打开文档主页到右侧并进入 split 30/70
+  let result = setLayoutModeCommand({ store, layout, mode: 'split' })
+  assert.deepEqual(result, { status: 'selected', mode: 'split' })
   layout = store.getSnapshot().layout
   assert.equal(layout.ui.layoutMode, 'split')
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(layout.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+  assert.equal(layout.groups[1].activeItemId, DOCUMENT_HOME_ITEM_ID)
+  assert.deepEqual(Object.keys(layout.items).sort(), ['agent:codehub', DOCUMENT_HOME_ITEM_ID].sort())
+  assert.equal(layout.groups[0].size, 0.3)
+  assert.equal(layout.groups[1].size, 0.7)
+
+  // 无 secondary 直接点击右侧全屏：自动打开文档主页并 content 整窗（独立 store 验证）
+  const contentStore = createWorkbenchStore({ persistence: null })
+  await contentStore.boot()
+  const defaultLayout = contentStore.getSnapshot().layout
+  assert.deepEqual(
+    setLayoutModeCommand({ store: contentStore, layout: defaultLayout, mode: 'content' }),
+    { status: 'selected', mode: 'content' },
+  )
+  const autoContentLayout = contentStore.getSnapshot().layout
+  assert.equal(autoContentLayout.ui.layoutMode, 'content')
+  assert.equal(autoContentLayout.activeGroupId, SECONDARY_GROUP_ID)
+  assert.deepEqual(autoContentLayout.groups[1].itemIds, [DOCUMENT_HOME_ITEM_ID])
+  assert.equal(autoContentLayout.groups[1].activeItemId, DOCUMENT_HOME_ITEM_ID)
+  assert.deepEqual(Object.keys(autoContentLayout.items).sort(), ['agent:codehub', DOCUMENT_HOME_ITEM_ID].sort())
+
+  // 未知/旧模式拒绝
   assert.deepEqual(setLayoutModeCommand({ store, layout, mode: 'standard' }), { status: 'rejected', reason: 'invalid-mode' })
   assert.deepEqual(setLayoutModeCommand({ store, layout, mode: 'nope' }), { status: 'rejected', reason: 'invalid-mode' })
 
   // split → content（右侧全屏）：activeGroup=secondary
-  let result = setLayoutModeCommand({ store, layout, mode: 'content' })
+  result = setLayoutModeCommand({ store, layout, mode: 'content' })
   assert.deepEqual(result, { status: 'selected', mode: 'content' })
   layout = store.getSnapshot().layout
   assert.equal(layout.ui.layoutMode, 'content')
@@ -812,8 +962,12 @@ test('WorkbenchShell/Tabs/Group compile cleanly and wire three-state UI + single
   assert.match(shell, /workbench\.layoutModeAgent/)
   assert.match(shell, /workbench\.layoutModeSplit/)
   assert.match(shell, /workbench\.layoutModeContent/)
-  assert.match(shell, /workbench\.layoutModeNeedsContent/)
+  assert.match(shell, /workbench\.layoutModeOpensDocsHome/)
+  assert.doesNotMatch(shell, /workbench\.layoutModeNeedsContent/)
   assert.match(shell, /workbench\.layoutModeTooNarrow/)
+  // 无 secondary 不再 disabled；仅窄屏 parked 下禁用分栏
+  assert.match(shell, /if \(id === LAYOUT_MODES\.SPLIT && narrowParked\.value\) \{[\s\S]*?disabled = true/)
+  assert.doesNotMatch(shell, /id !== LAYOUT_MODES\.AGENT && !hasSecondary\.value\) \{\s*disabled = true/)
   assert.match(shell, /const modeControlGroupId = computed\(\(\) => \{/)
   assert.match(shell, /if \(!twoGroups\.value \|\| presentationMode\.value === LAYOUT_MODES\.AGENT\) return PRIMARY_GROUP_ID/)
 

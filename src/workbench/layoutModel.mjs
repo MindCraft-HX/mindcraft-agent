@@ -555,28 +555,35 @@ export function resizeGroups(layout, primarySize) {
  * - content：仅 secondary（内容）整窗；activeGroup=secondary，保留内容 active；
  * - split：双栏；要求 secondary 存在；primary active=agent；未手动拖拽时套用
  *   30/70，manualRatio=true 保留手动比例；
- * - 无 secondary 时只允许 agent；未知模式返回原布局。
+ * - 无 secondary 时请求 split/content 会自动打开 document:home 到 secondary
+ *   并进入对应模式（agent 不变）；未知模式返回原布局。
  */
 export function setLayoutMode(layout, mode) {
   const normalized = normalizeLayout(layout)
   if (!VALID_LAYOUT_MODES.has(mode)) return normalized
-  const twoGroups = normalized.groups.length > 1
-  if (!twoGroups && mode !== LAYOUT_MODES.AGENT) return normalized
-  const nextMode = twoGroups ? mode : LAYOUT_MODES.AGENT
-  if (normalized.ui.layoutMode === nextMode) {
-    const echo = clone(normalized)
-    if (!applyModePreset(echo)) return normalized
-    echo.revision = normalized.revision + 1
+  // 无 secondary 时请求 split/content：自动打开文档主页到右侧（复用/激活，
+  // 不重复创建；强不变式下内容只能落 secondary；数据迁移后的旧 primary 内容
+  // 已在 normalizeLayout 中迁入 secondary）。分栏默认 30/70；已有 secondary
+  // 且 manualRatio=true 时沿用记忆比例。
+  let base = normalized
+  if (mode !== LAYOUT_MODES.AGENT && base.groups.length < 2) {
+    base = openItem(base, 'document:home', { type: 'document-home', singleton: true }, { target: 'beside' })
+  }
+  if (mode !== LAYOUT_MODES.AGENT && base.groups.length < 2) return base
+  if (base.ui.layoutMode === mode) {
+    const echo = clone(base)
+    if (!applyModePreset(echo)) return base
+    echo.revision = base.revision + 1
     return echo
   }
-  const next = nextLayout(normalized)
-  next.ui.layoutMode = nextMode
+  const next = nextLayout(base)
+  next.ui.layoutMode = mode
   const primary = getGroup(next, PRIMARY_GROUP_ID)
   const secondary = getGroup(next, SECONDARY_GROUP_ID)
-  if (nextMode === LAYOUT_MODES.AGENT) {
+  if (mode === LAYOUT_MODES.AGENT) {
     next.activeGroupId = PRIMARY_GROUP_ID
     primary.activeItemId = AGENT_ITEM_ID
-  } else if (nextMode === LAYOUT_MODES.CONTENT) {
+  } else if (mode === LAYOUT_MODES.CONTENT) {
     next.activeGroupId = SECONDARY_GROUP_ID
     if (secondary && !secondary.itemIds.includes(secondary.activeItemId)) {
       secondary.activeItemId = secondary.itemIds[0] || null

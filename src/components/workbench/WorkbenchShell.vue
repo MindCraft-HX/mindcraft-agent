@@ -282,10 +282,10 @@ const LAYOUT_MODE_FALLBACK = Object.freeze({
 const LAYOUT_MODE_SWITCH_FALLBACK = Object.freeze({
   key: 'workbench.layoutModeSwitch', zh: '切换工作区布局', en: 'Switch layout',
 })
-const LAYOUT_MODE_NEEDS_CONTENT_FALLBACK = Object.freeze({
-  key: 'workbench.layoutModeNeedsContent',
-  zh: '打开文档、浏览器或对话后可分栏或全屏内容',
-  en: 'Open a document, browser or chat to split or view fullscreen',
+const LAYOUT_MODE_OPENS_DOCS_HOME_FALLBACK = Object.freeze({
+  key: 'workbench.layoutModeOpensDocsHome',
+  zh: '无右侧内容，点击打开文档主页',
+  en: 'No content open — opens Documents Home',
 })
 const LAYOUT_MODE_TOO_NARROW_FALLBACK = Object.freeze({
   key: 'workbench.layoutModeTooNarrow',
@@ -316,12 +316,13 @@ const layoutModeOptions = computed(() => LAYOUT_MODE_ORDER.map(id => {
   const hint = layoutModeHint(id)
   let disabled = false
   let title = `${label} · ${hint}`
-  if (id !== LAYOUT_MODES.AGENT && !hasSecondary.value) {
-    disabled = true
-    title = `${label} · ${translateOrFallback(LAYOUT_MODE_NEEDS_CONTENT_FALLBACK)}`
-  } else if (id === LAYOUT_MODES.SPLIT && narrowParked.value) {
+  if (id === LAYOUT_MODES.SPLIT && narrowParked.value) {
+    // 窄屏 parked 下 split 仍禁用并提示；优先于“无右侧内容”提示
     disabled = true
     title = `${label} · ${translateOrFallback(LAYOUT_MODE_TOO_NARROW_FALLBACK)}`
+  } else if (id !== LAYOUT_MODES.AGENT && !hasSecondary.value) {
+    // 无右侧内容时不再禁用：点击会打开文档主页到右侧并进入对应模式
+    title = `${label} · ${translateOrFallback(LAYOUT_MODE_OPENS_DOCS_HOME_FALLBACK)}`
   }
   return { id, label, title, disabled }
 }))

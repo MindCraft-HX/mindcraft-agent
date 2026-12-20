@@ -1353,7 +1353,7 @@
 		"layoutModeAgentHint": "Show only the Agent pane",
 		"layoutModeSplitHint": "Agent on the left, content on the right",
 		"layoutModeContentHint": "Show only the content pane",
-		"layoutModeNeedsContent": "Open a document, browser or chat to split or view fullscreen",
+		"layoutModeOpensDocsHome": "No content open — opens Documents Home",
 		"layoutModeTooNarrow": "Widen the window to use split view"
 	},
 	"preview": {

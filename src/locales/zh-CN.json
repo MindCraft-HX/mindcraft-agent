@@ -1353,7 +1353,7 @@
 		"layoutModeAgentHint": "仅显示 Agent，占满窗口",
 		"layoutModeSplitHint": "左侧 Agent，右侧内容，可拖动分隔条",
 		"layoutModeContentHint": "仅显示右侧内容，占满窗口",
-		"layoutModeNeedsContent": "打开文档、浏览器或对话后可分栏或全屏内容",
+		"layoutModeOpensDocsHome": "无右侧内容，点击打开文档主页",
 		"layoutModeTooNarrow": "窗口过窄，加宽后可使用分栏"
 	},
 	"preview": {

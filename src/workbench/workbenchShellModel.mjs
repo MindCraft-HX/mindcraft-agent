@@ -144,30 +144,20 @@ export function splitterSizesAfterDrag(
 
 const LAYOUT_MODE_IDS = new Set(Object.values(LAYOUT_MODES))
 
-function hasSecondaryContent(layout) {
-  const secondary = Array.isArray(layout?.groups)
-    ? layout.groups.find(group => group.id === SECONDARY_GROUP_ID)
-    : null
-  return Boolean(secondary && Array.isArray(secondary.itemIds) && secondary.itemIds.length > 0)
-}
-
 /**
  * 三态布局模式命令（右上角三键分段控件）：
  * - agent：仅左侧 Agent 整窗；始终可用；
- * - split：左 Agent + 右内容分栏；要求 secondary 存在且非窄屏 parked；
- * - content：仅右侧内容整窗；要求 secondary 存在。
- * 同一状态重复点击为 no-op（store 不写盘）。
+ * - split：左 Agent + 右内容分栏；无 secondary 时自动打开文档主页到右侧；
+ * - content：仅右侧内容整窗；无 secondary 时自动打开文档主页到右侧；
+ * - 窄屏 parked 下 split 仍禁用（too-narrow）；同一状态重复点击为 no-op。
  */
 export function setLayoutModeCommand({ store, layout, mode, narrowParked = false } = {}) {
   if (!store || !layout) return { status: 'rejected', reason: 'invalid-layout' }
   if (!LAYOUT_MODE_IDS.has(mode)) return { status: 'rejected', reason: 'invalid-mode' }
-  const hasSecondary = hasSecondaryContent(layout)
-  if (mode !== LAYOUT_MODES.AGENT && !hasSecondary) return { status: 'rejected', reason: 'no-secondary' }
   if (mode === LAYOUT_MODES.SPLIT && narrowParked) return { status: 'rejected', reason: 'too-narrow' }
   if (typeof store.setLayoutMode !== 'function') return { status: 'rejected', reason: 'layout-mode-unsupported' }
-  const targetMode = hasSecondary ? mode : LAYOUT_MODES.AGENT
-  store.setLayoutMode(targetMode)
-  return { status: 'selected', mode: targetMode }
+  store.setLayoutMode(mode)
+  return { status: 'selected', mode }
 }
 
 /**
