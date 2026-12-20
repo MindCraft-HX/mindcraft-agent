@@ -849,8 +849,12 @@ export function useClaudeAgentStream({
   // 让扫描器能精确匹配 pending chat 到对应的 JSONL 文件，无需盲猜
   function onEarlyCliSession({ sessionId: chatKey, cliSessionId }) {
     const tab = tabs.value.find(t => t.sessionId === chatKey)
-    if (tab && !tab.cliSessionId) {
-      tab._expectedCliSessionId = cliSessionId
+    if (!tab || !cliSessionId) return
+    tab._expectedCliSessionId = cliSessionId
+    // 编排物化的会话在首条消息前把 cliSessionId 暂填成 chatKey（与 sessionId 同值）。
+    // 拿到真实 CLI UUID 后立即替换，后续刷新按 cliSessionId 命中同一个 chat 对象。
+    if (tab.cliSessionId && tab.cliSessionId === tab.sessionId) {
+      tab.cliSessionId = cliSessionId
     }
   }
 

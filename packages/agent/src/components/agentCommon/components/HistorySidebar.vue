@@ -350,11 +350,128 @@ const searchQuery = ref('')
 const loadedCount = ref(PAGE_SIZE)
 const loadingMore = ref(false)
 
+// 同一会话（同一 CLI sessionId / transcript / chatKey 映射）只显示一行：
+// 扫描摘要（时间/大小/标题）与运行态（蓝点/状态/消息）合并到同一代表项。
+function normalizeSidebarPath(value) {
+  return typeof value === 'string' ? value.replace(/\\/g, '/').trim().toLowerCase() : ''
+}
+
+function sidebarSessionKeyVariants(rawKey) {
+  const variants = []
+  let key = String(rawKey || '').trim()
+  if (!key) return variants
+  const add = (value) => { if (value && !variants.includes(value)) variants.push(value) }
+  add(key)
+  while (key.startsWith('session-')) {
+    key = key.slice('session-'.length)
+    add(key)
+  }
+  return variants
+}
+
+function sidebarIsPlaceholderCliId(session) {
+  const cli = String(session?.cliSessionId || '').trim()
+  if (!cli) return true
+  const sessionId = String(session?.sessionId || '').trim()
+  if (!sessionId.startsWith('session-')) return false
+  return cli === sessionId || sessionId === `session-${cli}` || sessionId.slice('session-'.length) === cli
+}
+
+function sidebarSessionIdentityKeys(session) {
+  const keys = []
+  const add = (key) => { if (key && !keys.includes(key)) keys.push(key) }
+  for (const variant of sidebarSessionKeyVariants(session?.sessionId)) add(`session:${variant}`)
+  const id = String(session?.id || '').trim()
+  if (id) {
+    add(`id:${id}`)
+    if (id.startsWith('chat-')) {
+      for (const variant of sidebarSessionKeyVariants(id.slice('chat-'.length))) add(`session:${variant}`)
+    }
+  }
+  const cli = String(session?.cliSessionId || '').trim()
+  if (cli && !sidebarIsPlaceholderCliId(session)) add(`sid:${cli}`)
+  const expected = String(session?._expectedCliSessionId || '').trim()
+  if (expected) add(`sid:${expected}`)
+  const filePath = normalizeSidebarPath(session?.filePath)
+  if (filePath) add(`path:${filePath}`)
+  return keys
+}
+
+function sidebarTimeValue(value) {
+  if (!value) return 0
+  const time = new Date(value).getTime()
+  return Number.isFinite(time) ? time : 0
+}
+
+function mergeSidebarSessionGroup(group, activeId) {
+  if (!Array.isArray(group) || group.length <= 1) return group?.[0] || null
+  const primary = group.find(session => session.id === activeId)
+    || group.find(session => session.thinking)
+    || group.find(session => Array.isArray(session.messages) && session.messages.length > 0)
+    || group[0]
+  const merged = { ...primary }
+  for (const other of group) {
+    if (!other || other === primary) continue
+    if (!merged.filePath && other.filePath) merged.filePath = other.filePath
+    if (!merged.cwd && other.cwd) merged.cwd = other.cwd
+    if (!merged.createdAt && other.createdAt) merged.createdAt = other.createdAt
+    if (!merged.cliSessionId && other.cliSessionId) merged.cliSessionId = other.cliSessionId
+    if (sidebarIsPlaceholderCliId(merged) && other.cliSessionId && !sidebarIsPlaceholderCliId(other)) {
+      merged.cliSessionId = other.cliSessionId
+    }
+    if (!merged._expectedCliSessionId && other._expectedCliSessionId) {
+      merged._expectedCliSessionId = other._expectedCliSessionId
+    }
+    const timeA = sidebarTimeValue(merged.updatedAt)
+    const timeB = sidebarTimeValue(other.updatedAt)
+    if (timeB > timeA) merged.updatedAt = other.updatedAt
+    const sizeA = Number(merged.fileSize) || 0
+    const sizeB = Number(other.fileSize) || 0
+    if (sizeB > sizeA) merged.fileSize = other.fileSize
+    const currentUserTitle = Boolean(merged._userRenamed || merged.titleSource === 'user')
+    const otherUserTitle = Boolean(other._userRenamed || other.titleSource === 'user')
+    if (otherUserTitle && !currentUserTitle && other.name) {
+      merged.name = other.name
+      merged.titleSource = 'user'
+      merged._userRenamed = true
+    } else if (!currentUserTitle && !merged.name && other.name) {
+      merged.name = other.name
+      if (other.titleSource) merged.titleSource = other.titleSource
+    }
+  }
+  merged.thinking = group.some(session => Boolean(session?.thinking))
+  return merged
+}
+
+function mergeSidebarSessions(sessions, activeId) {
+  const list = Array.isArray(sessions) ? sessions : []
+  const groups = []
+  const indexByKey = new Map()
+  for (const session of list) {
+    if (!session) continue
+    const keys = sidebarSessionIdentityKeys(session)
+    let groupIndex = null
+    for (const key of keys) {
+      if (indexByKey.has(key)) { groupIndex = indexByKey.get(key); break }
+    }
+    if (groupIndex == null) {
+      groupIndex = groups.length
+      groups.push([session])
+    } else {
+      groups[groupIndex].push(session)
+    }
+    for (const key of keys) indexByKey.set(key, groupIndex)
+  }
+  return groups.map(group => mergeSidebarSessionGroup(group, activeId)).filter(Boolean)
+}
+
+const mergedSessions = computed(() => mergeSidebarSessions(props.sessions, props.activeId))
+
 // 搜索过滤
 const filteredSessions = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return props.sessions
-  return props.sessions.filter(s => {
+  if (!q) return mergedSessions.value
+  return mergedSessions.value.filter(s => {
     const title = formatSessionTitle(s).toLowerCase()
     return title.includes(q)
   })
