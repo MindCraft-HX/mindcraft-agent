@@ -62,11 +62,19 @@ test('shared channel manager and both provider settings compile', () => {
 test('both settings expose mutually exclusive account/API paths and shared multi-channel CRUD', () => {
   const manager = fs.readFileSync(FILES[0], 'utf8')
   for (const operation of ['addProvider', 'openEdit', 'copyProvider', 'removeProvider', 'activate']) assert.match(manager, new RegExp(`function ${operation}\\(`))
-  // 列表只知道“这一行是否已存有 Key”，编辑草稿不带秘密；密码输入在公共字段组件里，默认掩码。
-  assert.match(manager, /draftHadApiKey\.value = provider\.hasApiKey === true/)
-  assert.match(manager, /draft\.value = cleanProvider\(\{ \.\.\.provider, key: '' \}\)/)
+  // 列表是公开行；编辑时通过可选的 api.getFull 取完整行（带真实 Key/authJson/tomlText 等），取不到回退公开行。
+  assert.match(manager, /typeof props\.api\?\.getFull === 'function'/)
+  assert.match(manager, /await props\.api\.getFull\(\)/)
+  assert.match(manager, /String\(item\.id\) === String\(provider\.id\)/)
+  assert.match(manager, /source\.hasApiKey === true \|\| provider\.hasApiKey === true/)
+  assert.match(manager, /draft\.value = cleanProvider\(\{ \.\.\.source, key: source\.key \|\| '' \}\)/)
+  assert.match(manager, /draftHadApiKey\.value = hasKey/)
   assert.match(manager, /:had-api-key="draftHadApiKey"/)
-  assert.match(fs.readFileSync(SECRET_FIELD, 'utf8'), /:type="showKey \? 'text' : 'password'"/)
+  const secretSource = fs.readFileSync(SECRET_FIELD, 'utf8')
+  assert.match(secretSource, /:type="showKey \? 'text' : 'password'"/)
+  assert.match(secretSource, /showKey = !showKey/)
+  assert.doesNotMatch(secretSource, /channel-api-key-saved|apiKeyConfiguredKeep|apiKeyWillReplace/)
+  assert.doesNotMatch(fs.readFileSync(FORM, 'utf8'), /apiKeyConfiguredKeep|apiKeyWillReplace|:had-key=/)
   for (const [filename, provider] of [[FILES[1], 'codebuddy'], [FILES[2], 'antigravity']]) {
     const source = fs.readFileSync(filename, 'utf8')
     assert.match(source, /ProviderChannelsSettings/)
@@ -177,6 +185,163 @@ test('the channel dialog mirrors Codex / Claude Code: presets, several models, a
   const cleanedWithKeyFlag = legacyClean({ name: 'A', hasApiKey: true, clearApiKey: true, model: 'm', models: ['m'] })
   assert.equal('hasApiKey' in cleanedWithKeyFlag, false)
   assert.equal('clearApiKey' in cleanedWithKeyFlag, false)
+})
+
+/** 从渠道管理器源码截出 openEdit + handleFormSave，给 refs / persist / ElMessage 最简替身。 */
+function loadEditAndSave(managerSource, { rows, api, persist, t = key => key, ElMessage = { success() {} } }) {
+  const start = managerSource.indexOf('async function openEdit(')
+  const end = managerSource.indexOf('/** Duplicate a channel in place.', start)
+  assert.ok(start >= 0 && end > start, 'openEdit/handleFormSave slice not found')
+  const state = {
+    rows: { value: rows },
+    isNew: { value: true },
+    editingIndex: { value: -1 },
+    selectedIdx: { value: -1 },
+    draft: { value: null },
+    draftHadApiKey: { value: false },
+    formVisible: { value: false },
+  }
+  const cleanProvider = loadCleanProvider(managerSource)
+  const { openEdit, handleFormSave } = new Function(
+    'props', 'cleanProvider', 'persist', 't', 'ElMessage', ...Object.keys(state),
+    `let formOpenSeq = 0\n${managerSource.slice(start, end)}\nreturn { openEdit, handleFormSave }`,
+  )({ api }, cleanProvider, persist, t, ElMessage, ...Object.values(state))
+  return { openEdit, handleFormSave, state, cleanProvider }
+}
+
+test('openEdit loads the complete row via api.getFull, keeps the real key for display and saves it back unchanged or edited', async () => {
+  const manager = fs.readFileSync(FILES[0], 'utf8')
+  const publicRow = { id: 'p1', name: 'Saved', key: '', hasApiKey: true, model: 'm1', models: ['m1'] }
+  const otherPublic = { id: 'p2', name: 'Other', key: '', hasApiKey: false }
+  const fullRow = {
+    id: 'p1', name: 'Saved', key: 'stored-secret-value', hasApiKey: true, model: 'm1', models: ['m1'],
+    authJson: { OPENAI_API_KEY: 'stored-secret-value' }, tomlText: 'model_provider = "saved"\n',
+  }
+  const payloads = []
+  let getFullCalls = 0
+  let formVisibleAtPersist = null
+  const { openEdit, handleFormSave, state } = loadEditAndSave(manager, {
+    rows: [publicRow, otherPublic],
+    api: {
+      getFull: async () => {
+        getFullCalls += 1
+        return { providers: [fullRow, { id: 'p2', name: 'Other', key: 'other-secret' }], activeIdx: 0 }
+      },
+    },
+    persist: async (providers, options) => {
+      payloads.push({ providers, options })
+      formVisibleAtPersist = state.formVisible.value
+      return true
+    },
+  })
+
+  await openEdit(0)
+  assert.equal(getFullCalls, 1)
+  assert.equal(state.isNew.value, false)
+  assert.equal(state.editingIndex.value, 0)
+  assert.equal(state.selectedIdx.value, 0)
+  assert.equal(state.formVisible.value, true)
+  // 按 id 找到完整行：真实 Key、authJson、tomlText 都进入草稿。
+  assert.equal(state.draft.value.id, 'p1')
+  assert.equal(state.draft.value.key, 'stored-secret-value')
+  assert.deepEqual(state.draft.value.authJson, { OPENAI_API_KEY: 'stored-secret-value' })
+  assert.equal(state.draft.value.tomlText, 'model_provider = "saved"\n')
+  assert.equal(state.draftHadApiKey.value, true)
+  assert.equal(state.draft.value.hasApiKey, true)
+
+  // 用户没改 Key：保存时原值仍在（不丢 Key）；渲染层标记 hasApiKey 不落盘。
+  await handleFormSave(state.draft.value)
+  assert.equal(formVisibleAtPersist, true)
+  assert.equal(payloads.length, 1)
+  assert.equal(payloads[0].providers[0].key, 'stored-secret-value')
+  assert.equal('hasApiKey' in payloads[0].providers[0], false)
+  assert.equal(payloads[0].providers[1].id, 'p2')
+  assert.equal(payloads[0].options.activateIndex, -1)
+  assert.equal(state.formVisible.value, false)
+
+  // 用户改了 Key：保存用新值。
+  await openEdit(0)
+  state.draft.value.key = 'new-secret-value'
+  await handleFormSave(state.draft.value)
+  assert.equal(payloads.length, 2)
+  assert.equal(payloads[1].providers[0].key, 'new-secret-value')
+  assert.equal(getFullCalls, 2)
+})
+
+test('openEdit falls back to the public row when getFull is missing, fails or no longer has the id; stale opens are ignored', async () => {
+  const manager = fs.readFileSync(FILES[0], 'utf8')
+  const publicRow = { id: 'p1', name: 'Saved', key: '', hasApiKey: true, model: 'm1', models: ['m1'] }
+  const otherPublic = { id: 'p2', name: 'Other', key: '', hasApiKey: false, model: 'm2', models: ['m2'] }
+  const save = async () => true
+
+  // 没有 getFull：直接回退公开行，仍保留 hasApiKey 供校验/保存。
+  const noBridge = loadEditAndSave(manager, { rows: [publicRow], api: {}, persist: save })
+  await noBridge.openEdit(0)
+  assert.equal(noBridge.state.draft.value.id, 'p1')
+  assert.equal(noBridge.state.draft.value.key, '')
+  assert.equal(noBridge.state.draftHadApiKey.value, true)
+  assert.equal(noBridge.state.draft.value.hasApiKey, true)
+  assert.equal(noBridge.state.formVisible.value, true)
+
+  // getFull 抛错：回退，不抛给调用方。
+  const rejected = loadEditAndSave(manager, {
+    rows: [publicRow], api: { getFull: async () => { throw new Error('bridge failed') } }, persist: save,
+  })
+  await rejected.openEdit(0)
+  assert.equal(rejected.state.draft.value.key, '')
+  assert.equal(rejected.state.draftHadApiKey.value, true)
+  assert.equal(rejected.state.formVisible.value, true)
+
+  // 只返回 { providers }（没有 activeIdx）也能按 id 取到完整行。
+  const noActive = loadEditAndSave(manager, {
+    rows: [publicRow],
+    api: { getFull: async () => ({ providers: [{ ...publicRow, key: 'full-secret-value' }] }) },
+    persist: save,
+  })
+  await noActive.openEdit(0)
+  assert.equal(noActive.state.draft.value.key, 'full-secret-value')
+  assert.equal(noActive.state.draftHadApiKey.value, true)
+
+  // 返回列表里找不到相同 id：回退公开行。
+  const missing = loadEditAndSave(manager, {
+    rows: [publicRow], api: { getFull: async () => ({ providers: [{ id: 'gone', key: 'x' }] }) }, persist: save,
+  })
+  await missing.openEdit(0)
+  assert.equal(missing.state.draft.value.id, 'p1')
+  assert.equal(missing.state.draft.value.key, '')
+  assert.equal(missing.state.draftHadApiKey.value, true)
+
+  // 先点开一个慢请求，再点另一个：只让最后一次打开落地（避免旧请求把表单内容盖回去）。
+  let releaseFirst
+  let firstCall = true
+  const providersWithKeys = [
+    { ...publicRow, key: 'key-p1' },
+    { ...otherPublic, key: 'key-p2' },
+  ]
+  const racing = loadEditAndSave(manager, {
+    rows: [publicRow, otherPublic],
+    api: {
+      getFull: async () => {
+        if (firstCall) {
+          firstCall = false
+          await new Promise(resolve => { releaseFirst = resolve })
+        }
+        return { providers: providersWithKeys }
+      },
+    },
+    persist: save,
+  })
+  const slowOpen = racing.openEdit(0)
+  await Promise.resolve()
+  assert.equal(racing.state.editingIndex.value, 0)
+  await racing.openEdit(1)
+  assert.equal(racing.state.draft.value.id, 'p2')
+  assert.equal(racing.state.draft.value.key, 'key-p2')
+  releaseFirst()
+  await slowOpen
+  assert.equal(racing.state.editingIndex.value, 1)
+  assert.equal(racing.state.draft.value.id, 'p2', '先发出的慢请求晚到时不覆盖后一次打开')
+  assert.equal(racing.state.draft.value.key, 'key-p2')
 })
 
 test('every model saved by the dialog reaches the stored channel and the composer list', () => {
@@ -384,10 +549,11 @@ test('only Antigravity passes the list its CLI session offers to the channel for
 /** 渠道管理器里“新建渠道”的初始草稿（cleanProvider 一组 + addProvider）：从源码切片求值，ref 用最简 { value } 替身。 */
 function loadNewChannelDraft(managerSource, { kind = 'antigravity', channelDefaults = {} } = {}) {
   const start = managerSource.indexOf('function addProvider() {')
-  const end = managerSource.indexOf('function openEdit(', start)
+  const end = managerSource.indexOf('async function openEdit(', start)
   assert.ok(start >= 0 && end > start, 'addProvider slice not found in the channel manager')
   const state = { isNew: { value: false }, editingIndex: { value: -1 }, draft: { value: null }, draftHadApiKey: { value: false }, formVisible: { value: false } }
-  new Function('props', 'cleanProvider', ...Object.keys(state), `${managerSource.slice(start, end)}\naddProvider()`)(
+  new Function('props', 'cleanProvider', ...Object.keys(state), `let formOpenSeq = 0
+${managerSource.slice(start, end)}\naddProvider()`)(
     { kind, channelDefaults }, loadCleanProvider(managerSource, kind), ...Object.values(state))
   return state
 }

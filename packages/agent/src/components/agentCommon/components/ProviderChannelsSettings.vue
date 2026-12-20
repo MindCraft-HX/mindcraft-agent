@@ -127,6 +127,9 @@
           />
         </template>
       </template>
+      <template v-if="$slots['model-slots']" #model-slots="slotProps">
+        <slot name="model-slots" v-bind="slotProps" />
+      </template>
       <template v-if="$slots['model-advanced']" #model-advanced="slotProps">
         <slot name="model-advanced" v-bind="slotProps" />
       </template>
@@ -165,7 +168,7 @@ const props = defineProps({
   /** 已废弃：旧调用方传入的地址预设类型。新契约使用 `apiBaseType`；这里只作兼容。 */
   kind: { type: String, default: '' },
   apiBaseType: { type: String, default: '' },
-  /** `get / set / activate` 读写渠道列表；`probe({ providerId, url, key })` 是真实验证（可选）。 */
+  /** `get / set / activate` 读写渠道列表；`getFull` 取含真实 Key/配置的完整行供编辑（可选）；`probe({ providerId, url, key })` 是真实验证（可选）。 */
   api: { type: Object, required: true },
   /** 数据适配：read / write / validate / cleanProvider / rowDetail / name / mirrorModels；缺省走公共实现。 */
   adapter: { type: Object, default: () => ({}) },
@@ -204,6 +207,8 @@ const isNew = ref(false)
 const editingIndex = ref(-1)
 const draft = ref({})
 const draftHadApiKey = ref(false)
+// 快速切换编辑/新增时，只让最后一次打开请求落地。
+let formOpenSeq = 0
 
 function normalizeOptions(options) {
   return (Array.isArray(options) ? options : []).map(option => typeof option === 'string'
@@ -392,8 +397,10 @@ function selectProvider(index) {
 }
 
 /**
- * Persist the list. The main process restores blank secrets by row identity, so the
- * renderer never sends a stored key back; ACTIVATE is the only call that changes activeIdx.
+ * Persist the list. A row opened for edit comes from the full provider row and carries
+ * its original key; an untouched save writes that same value back. Public/fallback rows
+ * leave `key` blank, and the main process restores blank secrets by row identity.
+ * ACTIVATE is the only call that changes activeIdx.
  */
 async function persist(providers, { activateIndex = -1 } = {}) {
   saving.value = true
@@ -416,6 +423,7 @@ async function persist(providers, { activateIndex = -1 } = {}) {
 }
 
 function addProvider() {
+  formOpenSeq += 1
   isNew.value = true
   editingIndex.value = -1
   const defaults = props.channelDefaults && typeof props.channelDefaults === 'object' ? props.channelDefaults : {}
@@ -433,16 +441,33 @@ function addProvider() {
   formVisible.value = true
 }
 
-function openEdit(index) {
+async function openEdit(index) {
   const provider = rows.value[index]
   if (!provider) return
+  const seq = ++formOpenSeq
   isNew.value = false
   editingIndex.value = index
   selectedIdx.value = index
-  draft.value = cleanProvider({ ...provider, key: '' })
-  // 公开行只有 hasApiKey 标记、没有明文 Key；表单据此显示“已配置 API Key（留空保持不变）”。
-  draftHadApiKey.value = provider.hasApiKey === true
-  draft.value.hasApiKey = draftHadApiKey.value
+  // 列表是公开行（key 为空 + hasApiKey 标记）；编辑时向声明了 getFull 的调用方取完整行，
+  // 让 Key / authJson / tomlText 等字段照旧版直接进入草稿（password 掩码显示，可点“显示”）。
+  let source = provider
+  if (typeof props.api?.getFull === 'function') {
+    try {
+      const result = await props.api.getFull()
+      const list = Array.isArray(result?.providers) ? result.providers : (Array.isArray(result) ? result : [])
+      const match = provider.id != null
+        ? list.find(item => item && item.id != null && String(item.id) === String(provider.id))
+        : null
+      if (match && typeof match === 'object') source = match
+    } catch (_) {
+      // 完整行读取失败：回退当前公开行；Key 留空时由主进程按原行保留。
+    }
+  }
+  if (seq !== formOpenSeq) return
+  const hasKey = source.hasApiKey === true || provider.hasApiKey === true || Boolean(String(source.key || '').trim())
+  draft.value = cleanProvider({ ...source, key: source.key || '' })
+  draftHadApiKey.value = hasKey
+  draft.value.hasApiKey = hasKey
   formVisible.value = true
 }
 

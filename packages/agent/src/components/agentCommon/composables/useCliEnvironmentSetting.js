@@ -8,6 +8,55 @@ function formatMiB(bytes) {
   return value < 10 ? value.toFixed(1) : String(Math.round(value))
 }
 
+/**
+ * 环境检测结果按 Provider 做模块级缓存：切换模型渠道/重开设置页时先用上次结果直接渲染，不再每次都转圈。
+ * 只有手动刷新、检查更新、安装/更新完成，或缓存过期（见 TTL）才重新探测；过期后的重新探测在后台进行，
+ * 不把界面切回 loading，成功后静默替换。失败不写缓存，避免把一次网络/桥接故障固化下来。
+ */
+export const ENVIRONMENT_CACHE_TTL_MS = 10 * 60 * 1000
+const environmentCache = new Map()
+
+function environmentCacheKey(profile) {
+  const key = profile?.resultKey || profile?.cliName
+  return key ? String(key) : ''
+}
+
+function cloneCacheValue(value) {
+  if (value == null || typeof value !== 'object') return value
+  try { return JSON.parse(JSON.stringify(value)) } catch (_) { return value }
+}
+
+function readEnvironmentCache(key, now = Date.now()) {
+  if (!key) return null
+  const entry = environmentCache.get(key)
+  if (!entry) return null
+  return {
+    status: cloneCacheValue(entry.status),
+    exePath: entry.exePath || '',
+    updatedAt: entry.updatedAt,
+    expired: now - entry.updatedAt >= ENVIRONMENT_CACHE_TTL_MS,
+  }
+}
+
+function writeEnvironmentCache(key, status, exePath) {
+  if (!key || !status || typeof status !== 'object') return
+  environmentCache.set(key, {
+    status: cloneCacheValue(status),
+    exePath: String(exePath || ''),
+    updatedAt: Date.now(),
+  })
+}
+
+function invalidateEnvironmentCache(key) {
+  if (key) environmentCache.delete(key)
+}
+
+/** 测试或显式失效用：不传 profile 时清空全部 Provider 的缓存。 */
+export function resetEnvironmentCache(profile) {
+  if (profile) environmentCache.delete(environmentCacheKey(profile))
+  else environmentCache.clear()
+}
+
 /** Shared behavior for CliEnvironmentSetting; IPC and copy stay declarative. */
 export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
   const invoke = (name, ...args) => window.electronAPI?.[profile.ipc[name]]?.(...args)
@@ -20,6 +69,7 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
   const customExePath = ref('')
   const envInitialized = ref(false)
   const cli = computed(() => envStatus.value?.[profile.resultKey] || null)
+  const cacheKey = environmentCacheKey(profile)
   // 安装进度（字节），total 在服务端没有声明 Content-Length 时是 null。
   // 只有 profile 声明了 ipc.installProgress 的 Provider 才有：它的安装是下载一个文件，主进程报得出字节数。
   // 走 npm 的安装在主进程里没有字节数可报，不声明，按钮照旧只显示“安装中…”。
@@ -54,6 +104,8 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
     if (event?.phase === 'end') {
       installProgress.value = null
       cancelRequested.value = false
+      // 安装结束会改变 CLI 的安装/版本状态：缓存失效，成功的分支随后会重新探测并写回新结果。
+      invalidateEnvironmentCache(cacheKey)
       if (event.outcome !== 'failed') installError.value = ''
       if (!localInstall) {
         envInstalling.value = false
@@ -80,13 +132,29 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
     return invoke('installProgress', onInstallProgress) || null
   }
 
-  async function checkEnvironment(force = false) {
+  function applyCachedEnvironment(entry) {
+    if (!entry) return
+    envStatus.value = entry.status
+    customExePath.value = entry.exePath || cli.value?.path || ''
+    if (reportsInstallProgress) envInstalling.value = localInstall || envStatus.value?.installing === true
+  }
+
+  /**
+   * 探测运行环境。默认只在还没有任何可显示结果（或显式 loading）时进入 loading；
+   * 过期缓存的静默后台刷新、安装/更新后的重测都在后台替换数据，不把界面切回转圈。
+   */
+  async function checkEnvironment(force = false, options = {}) {
+    const opts = options && typeof options === 'object' ? options : {}
+    const silent = opts.silent === true
+    const showLoading = !silent && (opts.loading === true || !envStatus.value)
     envInitialized.value = true
-    envChecking.value = true
+    if (showLoading) envChecking.value = true
     try {
       const result = await invoke('checkEnvironment', force === true)
       envStatus.value = result || null
       customExePath.value = cli.value?.path || await invoke('getExecutablePath') || ''
+      if (result && typeof result === 'object') writeEnvironmentCache(cacheKey, result, customExePath.value)
+      else invalidateEnvironmentCache(cacheKey)
       if (reportsInstallProgress) {
         // 与主进程对一次“是否有安装正在进行”，并重新订阅进度：
         // 面板卸载时会整频道清空监听器，这一步把它补回来。
@@ -94,24 +162,41 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
         stopInstallProgress?.()
         stopInstallProgress = listenInstallProgress()
       }
+      return result || null
     } catch (_) {
-      envStatus.value = {
-        node: { installed: false, version: null, compatible: false },
-        npm: { installed: false, version: null },
-        [profile.resultKey]: { installed: false, path: null },
+      // 静默后台刷新失败时保留当前可见结果（但缓存不更新，过期状态下次打开仍会重试）。
+      if (!(silent && envStatus.value)) {
+        envStatus.value = {
+          node: { installed: false, version: null, compatible: false },
+          npm: { installed: false, version: null },
+          [profile.resultKey]: { installed: false, path: null },
+        }
+        invalidateEnvironmentCache(cacheKey)
       }
+      return null
     } finally {
-      envChecking.value = false
+      if (showLoading) envChecking.value = false
     }
   }
 
   function open() {
-    if (!envInitialized.value) void checkEnvironment()
+    if (envInitialized.value) return
+    const cached = readEnvironmentCache(cacheKey)
+    if (cached) {
+      envInitialized.value = true
+      applyCachedEnvironment(cached)
+      // 缓存过期时后台静默复查（强制重新探测，清掉主进程的旧路径缓存）；
+      // 上次看到安装进行中则轻量对一次状态。界面继续显示缓存，不转圈。
+      if (cached.expired) void checkEnvironment(true, { silent: true })
+      else if (envStatus.value?.installing === true) void checkEnvironment(false, { silent: true })
+      return
+    }
+    void checkEnvironment()
   }
 
-  /** 手动点 ↻：默认强制刷新（forceRefreshOnManual 缺省 true）。 */
+  /** 手动点 ↻：默认强制刷新（forceRefreshOnManual 缺省 true），并显示 loading 作为点击反馈。 */
   function refreshEnvironment() {
-    return checkEnvironment(forceRefreshOnManual.value)
+    return checkEnvironment(forceRefreshOnManual.value, { loading: true })
   }
 
   async function browseExecutable() {
@@ -194,6 +279,7 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
       if (result?.success) {
         await checkEnvironment(true)
         const installed = applyInstallResult(result)
+        writeEnvironmentCache(cacheKey, envStatus.value, customExePath.value)
         if (installed.version && installed.path) {
           message.success(`${t(profile.i18n.installSuccess, { version: extractVersion(installed.version) })}\n${t('agent.path')}${installed.path}`)
         } else if (installed.version) {
@@ -217,6 +303,11 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
     envCheckingUpdate.value = true
     try {
       const env = await invoke('checkEnvironment', true)
+      if (env && typeof env === 'object') {
+        envStatus.value = env
+        customExePath.value = cli.value?.path || customExePath.value || ''
+        writeEnvironmentCache(cacheKey, env, customExePath.value)
+      }
       const current = env?.[profile.resultKey]
       if (!current?.installed || !current.version) {
         message.warning(t(profile.i18n.installFirst))
@@ -254,6 +345,7 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
       }
       await checkEnvironment(true)
       const installed = applyInstallResult(installResult)
+      writeEnvironmentCache(cacheKey, envStatus.value, customExePath.value)
       envUpdateAvailable.value = false
       envLatestVersion.value = ''
       message.success(installed.version
@@ -275,6 +367,9 @@ export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
     stopInstallProgress = listenInstallProgress()
     if (getCurrentInstance()) onBeforeUnmount(() => stopInstallProgress?.())
   }
+
+  // 有缓存时一创建就摆好上次的结果：组件首次渲染直接显示，不会先闪“检测失败”再加载。
+  applyCachedEnvironment(readEnvironmentCache(cacheKey))
 
   const installPercent = computed(() => {
     const progress = installProgress.value

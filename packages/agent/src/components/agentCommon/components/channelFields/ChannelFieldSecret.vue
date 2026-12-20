@@ -1,25 +1,13 @@
 <template>
   <div class="cf-group">
-    <div class="cf-label-row">
-      <label class="cf-label">{{ label }}</label>
-      <span
-        v-if="hadKey"
-        class="cf-key-badge"
-        :class="{ 'is-replacing': hasNewValue }"
-        data-testid="channel-api-key-saved"
-        :title="$t('agent.apiKeyConfiguredKeep')"
-      >
-        <span class="cf-key-dot"></span>
-        {{ hasNewValue ? $t('agent.apiKeyWillReplace') : $t('agent.apiKeyConfiguredKeep') }}
-      </span>
-    </div>
+    <label class="cf-label">{{ label }}</label>
     <div class="cf-row">
       <input
         class="cf-input"
         :type="showKey ? 'text' : 'password'"
         :value="modelValue"
         autocomplete="new-password"
-        :placeholder="placeholder || (hadKey ? $t('agent.apiKeyConfiguredKeep') : $t('agent.enterApiKey'))"
+        :placeholder="placeholder || $t('agent.enterApiKey')"
         :disabled="disabled"
         data-testid="channel-api-key"
         @input="$emit('update:modelValue', $event.target.value)"
@@ -47,9 +35,9 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 
-const props = defineProps({
+defineProps({
   label: { type: String, default: 'API Key' },
   modelValue: { type: String, default: '' },
   hintKey: { type: String, default: '' },
@@ -58,26 +46,16 @@ const props = defineProps({
   applyLabelKey: { type: String, default: '' },
   placeholder: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
-  hadKey: { type: Boolean, default: false },
 })
 defineEmits(['update:modelValue', 'apply'])
 
+// 输入框里始终是真实值（已存渠道来自完整行的 key），默认 password 显示为掩码圆点，点“显示”切明文。
 const showKey = ref(false)
-const hasNewValue = computed(() => String(props.modelValue || '').trim().length > 0)
 </script>
 
 <style scoped>
 .cf-group { display: flex; flex-direction: column; gap: 5px; }
-.cf-label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
 .cf-label { font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
-.cf-key-badge {
-  display: inline-flex; align-items: center; gap: 5px;
-  height: 18px; padding: 0 7px; border-radius: 999px;
-  background: var(--cc-success-bg); color: var(--cc-success);
-  font-size: 11px; font-weight: 600; white-space: nowrap;
-}
-.cf-key-badge.is-replacing { background: var(--cc-warning-bg); color: var(--cc-warning); }
-.cf-key-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .cf-row { display: flex; gap: 6px; }
 .cf-input {
   width: 100%; box-sizing: border-box;

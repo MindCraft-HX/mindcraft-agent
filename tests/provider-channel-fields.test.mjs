@@ -209,23 +209,30 @@ test('ChannelFieldSecret masks the key by default, offers the apply link and tog
   const component = loadComponent(runtime, filename)
   assert.ok(component.emits.includes('update:modelValue'))
   assert.ok(component.emits.includes('apply'))
+  // 旧版行为：已存渠道的完整 Key 直接进输入框，默认 password 掩码成圆点，右侧“显示”按钮切换明文。
   const html = await render(runtime, component, {
-    label: 'API Key', modelValue: '', hintKey: 'settings.apiKeyHintUnified',
-    applyUrl: 'https://www.mindcraft.com.cn/#/apiKeys', hadKey: true,
+    label: 'API Key', modelValue: 'stored-secret-value', hintKey: 'settings.apiKeyHintUnified',
+    applyUrl: 'https://www.mindcraft.com.cn/#/apiKeys',
   })
   assert.match(html, /<input[^>]*type="password"/)
+  assert.match(html, /<input[^>]*value="stored-secret-value"/)
   assert.match(html, /autocomplete="new-password"/)
-  assert.match(html, /placeholder="已配置 API Key（留空保持不变）"/)
-  assert.match(html, /data-testid="channel-api-key-saved"/)
-  assert.match(html, /已配置 API Key（留空保持不变）/)
+  assert.match(html, /placeholder="请输入 API Key"/)
+  assert.doesNotMatch(html, /data-testid="channel-api-key-saved"/)
+  assert.doesNotMatch(html, /已配置 API Key/)
   assert.match(html, /用于身份认证，支持官方 Key、第三方代理 Key 或自建 Key。/)
   assert.match(html, /href="https:\/\/www\.mindcraft\.com\.cn\/#\/apiKeys"/)
   assert.match(html, /申请 API Key →/)
   assert.match(html, /<button[^>]*title="显示"[^>]*>显示<\/button>/)
 
-  const fresh = await render(runtime, component, { label: 'API Key', modelValue: 'draft-key', placeholder: 'sk-...' })
-  assert.match(fresh, /value="draft-key"/)
-  assert.match(fresh, /placeholder="sk-\.\.\."/)
+  // 新增渠道：空输入 + 普通占位“请输入 API Key”，没有已配置徽标。
+  const fresh = await render(runtime, component, { label: 'API Key', modelValue: '' })
+  assert.match(fresh, /placeholder="请输入 API Key"/)
+  assert.doesNotMatch(fresh, /data-testid="channel-api-key-saved"/)
+  assert.doesNotMatch(fresh, /已配置 API Key/)
+  const custom = await render(runtime, component, { label: 'API Key', modelValue: 'draft-key', placeholder: 'sk-...' })
+  assert.match(custom, /value="draft-key"/)
+  assert.match(custom, /placeholder="sk-\.\.\."/)
   const source = fs.readFileSync(filename, 'utf8')
   assert.match(source, /showKey = !showKey/)
   assert.match(source, /:title="\$t\(showKey \? 'common\.hide' : 'common\.show'\)"/)
@@ -440,9 +447,10 @@ test('ProviderChannelForm renders the unified field order, copy overrides, avata
   const component = loadComponent(runtime, path.join(COMPONENTS, 'ProviderChannelForm.vue'))
   for (const event of ['save', 'close']) assert.ok(component.emits.includes(event))
 
+  // 编辑已存渠道：完整行带真实 Key → 输入框里是有值的 password（掩码），不再是空框 + 占位符/徽标。
   const html = await render(runtime, component, {
     visible: true,
-    provider: { name: 'Alpha', note: 'note', model: 'model-a', models: ['model-a', 'model-b'], url: '', key: '' },
+    provider: { name: 'Alpha', note: 'note', model: 'model-a', models: ['model-a', 'model-b'], url: '', key: 'stored-secret-value' },
     isNew: false,
     hadApiKey: true,
     api: {},
@@ -464,9 +472,10 @@ test('ProviderChannelForm renders the unified field order, copy overrides, avata
   assert.match(html, /名称/)
   assert.match(html, /备注/)
   assert.match(html, /API Key/)
-  assert.match(html, /placeholder="已配置 API Key（留空保持不变）"/)
-  assert.match(html, /data-testid="channel-api-key-saved"/)
-  assert.match(html, /已配置 API Key/)
+  assert.match(html, /<input[^>]*type="password"/)
+  assert.match(html, /<input[^>]*value="stored-secret-value"/)
+  assert.doesNotMatch(html, /data-testid="channel-api-key-saved"/)
+  assert.doesNotMatch(html, /已配置 API Key/)
   assert.match(html, /用于身份认证，支持官方 Key、第三方代理 Key 或自建 Key。/)
   assert.match(html, /申请 API Key →/)
   assert.match(html, /API 请求地址/)
@@ -483,9 +492,17 @@ test('ProviderChannelForm renders the unified field order, copy overrides, avata
   })
   assert.match(fresh, /新增渠道/)
   assert.match(fresh, /class="pf-avatar"[^>]*>\?<\/div>/)
-  // 新增渠道没有已存 Key：不显示已配置徽标，占位是“输入 API Key”
+  // 新增渠道没有已存 Key：空框 + 普通占位“请输入 API Key”，无徽标
   assert.doesNotMatch(fresh, /data-testid="channel-api-key-saved"/)
-  assert.match(fresh, /placeholder="输入 API Key"/)
+  assert.match(fresh, /placeholder="请输入 API Key"/)
+
+  // getFull 取不到时的公开行回退：Key 为空，但仍保留“已存 Key”事实供校验/保存，不显示徽标。
+  const fallback = await render(runtime, component, {
+    visible: true, provider: { name: 'Alpha', key: '' }, isNew: false, hadApiKey: true, api: {},
+  })
+  assert.match(fallback, /placeholder="请输入 API Key"/)
+  assert.doesNotMatch(fallback, /data-testid="channel-api-key-saved"/)
+  assert.doesNotMatch(fallback, /已配置 API Key/)
   // copy 覆盖标题 / 字段标签 / 地址标签
   const customCopy = await render(runtime, component, {
     visible: true, provider: {}, isNew: true, api: {},
@@ -544,6 +561,47 @@ test('ProviderChannelForm supports before/after/extra/permissions slots and a fu
   // 不可见时不渲染
   const hidden = await render(runtime, component, { visible: false, provider: {}, api: {} })
   assert.equal(hidden.trim(), '')
+})
+
+test('ProviderChannelForm #model-slots replaces the generic model block; callers without the slot keep the old DOM', async () => {
+  const runtime = createRuntime()
+  const component = loadComponent(runtime, path.join(COMPONENTS, 'ProviderChannelForm.vue'))
+  const provider = { name: 'Alpha', model: 'model-a', models: ['model-a', 'model-b'], key: 'stored-secret-value' }
+
+  const defaultHtml = await render(runtime, component, { visible: true, provider, isNew: false, hadApiKey: true, api: {} })
+  assert.match(defaultHtml, /data-testid="channel-default-model"/)
+  assert.match(defaultHtml, /data-testid="channel-other-models"/)
+  assert.match(defaultHtml, /data-testid="channel-fetch-models"/)
+  assert.match(defaultHtml, /data-testid="channel-test-connection"/)
+
+  const html = await render(runtime, component, { visible: true, provider, isNew: false, hadApiKey: true, api: {} }, {
+    'model-slots': slotProps => h('div', {
+      class: 'custom-model-slots',
+      'data-draft-name': slotProps.draft.name,
+      'data-has-t': typeof slotProps.t,
+      'data-has-fetch': typeof slotProps.fetchModels,
+    }, `SLOTS:${slotProps.draft.name}:${slotProps.draft.key}`),
+  })
+  assert.match(html, /class="custom-model-slots"/)
+  assert.match(html, /data-draft-name="Alpha"/)
+  assert.match(html, /data-has-t="function"/)
+  assert.match(html, /data-has-fetch="function"/)
+  assert.match(html, /SLOTS:Alpha:stored-secret-value/)
+  // 通用模型区块整体被替换；其他字段仍在。
+  assert.doesNotMatch(html, /data-testid="channel-default-model"/)
+  assert.doesNotMatch(html, /data-testid="channel-other-models"/)
+  assert.doesNotMatch(html, /data-testid="channel-fetch-models"/)
+  assert.doesNotMatch(html, /data-testid="channel-test-connection"/)
+  assert.match(html, /data-testid="channel-name"/)
+  assert.match(html, /data-testid="channel-api-key"/)
+  assert.match(html, /class="pf-footer"/)
+
+  const formSource = fs.readFileSync(path.join(COMPONENTS, 'ProviderChannelForm.vue'), 'utf8')
+  assert.match(formSource, /<slot\s+name="model-slots"/)
+  assert.match(formSource, /:fetch-models="fetchModels"/)
+  const managerSource = fs.readFileSync(path.join(COMPONENTS, 'ProviderChannelsSettings.vue'), 'utf8')
+  assert.match(managerSource, /<template v-if="\$slots\['model-slots'\]" #model-slots="slotProps">/)
+  assert.match(managerSource, /<slot name="model-slots" v-bind="slotProps" \/>/)
 })
 
 test('ProviderChannelForm source wires validation, save payload and probe through adapter/field components', () => {

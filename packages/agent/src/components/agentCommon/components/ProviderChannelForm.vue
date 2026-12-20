@@ -34,9 +34,8 @@
             :hint-key="copyKey('keyHintKey', 'settings.apiKeyHintUnified')"
             :apply-url="keyApplyUrl"
             :apply-label-key="copyKey('applyLabelKey', 'settings.applyApiKey')"
-            :placeholder="hadApiKey ? $t('agent.apiKeyConfiguredKeep') : $t('agent.enterApiKey')"
+            :placeholder="$t('agent.enterApiKey')"
             :disabled="saving"
-            :had-key="hadApiKey"
             @update:model-value="draft.key = $event"
           />
 
@@ -66,32 +65,53 @@
             </template>
           </ChannelFieldUrl>
 
-          <!-- 模型区：默认模型 + 其他模型 chips；获取模型列表 / 测试连接 -->
-          <ChannelFieldModelSlots
-            :default-model="draft.model"
-            :other-models="draft.otherModels || []"
+          <!-- 模型区：默认模型 + 其他模型 chips；获取模型列表 / 测试连接。
+               调用方传入 #model-slots 时整块接管（例如旧的 haiku/sonnet/opus/fable 分档槽位 UI），
+               否则渲染通用模型区；不传插槽时 DOM 与之前完全一致。 -->
+          <slot
+            name="model-slots"
+            :draft="draft"
+            :t="t"
             :suggestions="suggestions"
             :session-models="sessionModels"
+            :model-options="modelOptions"
             :fetched-models="fetched"
-            :endpoint-models-read-only="endpointModelsReadOnly"
             :probing="probing"
             :probe="probe"
-            :show-picker="pickerVisible"
+            :picker-visible="pickerVisible"
+            :endpoint-models-read-only="endpointModelsReadOnly"
             :default-placeholder="defaultModelPlaceholder"
-            @update:default-model="draft.model = $event"
-            @update:other-models="draft.otherModels = $event"
-            @fetch-models="fetchModels"
-            @test-connection="testConnection"
-            @toggle-model="toggleModel"
-            @remove-extra="removeExtra"
+            :fetch-models="fetchModels"
+            :test-connection="testConnection"
+            :toggle-model="toggleModel"
+            :remove-extra="removeExtra"
           >
-            <template v-if="hasModelAdvanced" #advanced>
-              <slot name="model-advanced" :draft="draft" :t="t" />
-            </template>
-            <template v-if="hasModelActions" #actions>
-              <slot name="model-actions" :draft="draft" :t="t" />
-            </template>
-          </ChannelFieldModelSlots>
+            <ChannelFieldModelSlots
+              :default-model="draft.model"
+              :other-models="draft.otherModels || []"
+              :suggestions="suggestions"
+              :session-models="sessionModels"
+              :fetched-models="fetched"
+              :endpoint-models-read-only="endpointModelsReadOnly"
+              :probing="probing"
+              :probe="probe"
+              :show-picker="pickerVisible"
+              :default-placeholder="defaultModelPlaceholder"
+              @update:default-model="draft.model = $event"
+              @update:other-models="draft.otherModels = $event"
+              @fetch-models="fetchModels"
+              @test-connection="testConnection"
+              @toggle-model="toggleModel"
+              @remove-extra="removeExtra"
+            >
+              <template v-if="hasModelAdvanced" #advanced>
+                <slot name="model-advanced" :draft="draft" :t="t" />
+              </template>
+              <template v-if="hasModelActions" #actions>
+                <slot name="model-actions" :draft="draft" :t="t" />
+              </template>
+            </ChannelFieldModelSlots>
+          </slot>
 
           <!-- 各家专属选项（由调用方用 ChannelField* 组件在插槽里拼装） -->
           <slot name="fields-extra" :draft="draft" :t="t" />
@@ -242,7 +262,7 @@ function initFromProps() {
   if (next.url == null) next.url = ''
   if (next.key == null) next.key = ''
   if (next.effort == null) next.effort = ''
-  // 已存 Key 的状态只来自 props（列表公开行 hasApiKey），不回写明文；新增渠道恒为 false。
+  // 已存 Key 状态来自编辑行（hasApiKey），供各家专属字段与校验使用；公共 Key 输入框直接显示草稿里的值。
   next.hasApiKey = props.hadApiKey === true
   if (offeredApiFormatIds.value.length) next.api = normalizeApiFormat(next.api, offeredApiFormatIds.value)
   replaceDraft(next)

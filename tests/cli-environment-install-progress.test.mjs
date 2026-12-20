@@ -5,7 +5,10 @@ import { createRequire } from 'node:module'
 
 import { antigravityPanelProfile } from '../packages/agent/src/components/antigravity/panelProfile.mjs'
 import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
-import { useCliEnvironmentSetting } from '../packages/agent/src/components/agentCommon/composables/useCliEnvironmentSetting.js'
+import {
+  resetEnvironmentCache,
+  useCliEnvironmentSetting,
+} from '../packages/agent/src/components/agentCommon/composables/useCliEnvironmentSetting.js'
 
 /**
  * 环境区的安装体验：下载进度、取消、失败文案。
@@ -87,6 +90,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve))
 
 function model({ profile = downloadProfile, lang = 'zh', confirm = null, message } = {}) {
   const rec = message || recorder()
+  // 这些用例验证的是新实例上的安装/检测交互，从空缓存开始（缓存行为另有专项测试）。
+  resetEnvironmentCache(profile)
   const model = useCliEnvironmentSetting({ profile, confirm, t: translate(lang), message: rec.message })
   return { model, messages: rec.messages }
 }
