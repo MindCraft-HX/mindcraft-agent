@@ -1,7 +1,7 @@
 <template>
   <div
     class="cc-wrap"
-    :class="[themeClass, { 'cc-first-query-lock': firstAwaitingAssistant }]"
+    :class="[themeClass, { 'cc-first-query-lock': firstAwaitingAssistant, 'is-focus-split': focusSplitNarrow }]"
     @dragover.prevent
     @drop.prevent="onDrop"
   >
@@ -450,6 +450,7 @@ const embedded = inject('codehubEmbedded', false)
 const openSharedSettings = inject('codehubOpenSharedSettings', null)
 const codehubActiveAgent = inject('codehubActiveAgent', null)
 const codehubSurfaceState = inject('codehubSurfaceState', null)
+const codehubSetAgentSidebarMode = inject('codehubSetAgentSidebarMode', null)
 const isPanelActive = computed(() => (
   (!codehubSurfaceState || codehubSurfaceState.value?.active !== false)
   && (!codehubActiveAgent || codehubActiveAgent.value === profile.agentKey)
@@ -1033,11 +1034,39 @@ let scrollThrottleTimer = null
 let wheelThrottleTimer = null
 
 // Tab management
-const { sidebarOpen } = useTabs({
+const { sidebarOpen: tabsSidebarOpen } = useTabs({
   tabs: computed(() => activeProject.value?.chats || []),
   activeId: activeChatId, inputEl, confirmDialogRef,
   saveHistory, scrollBottom: smartScrollBottom, setupHistoryTopObserver: () => {},
   getLastProjectCwd, nextTabId,
+})
+
+// 专注分栏（内容优先）：host 经 surfaceState 下发 focusSplit / sidebarMode：
+// - sidebarMode=auto 时，专注分栏自动折叠 HistorySidebar（窄条）；普通分屏/单屏展开
+// - 手动点开/收起 → 回传 host 持久化到工作区 layout.ui（provider 不持有状态）
+// - 无 host（legacy 路由）回退 useTabs 本地 sidebarOpen
+const hostSidebarMode = computed(() => {
+  const mode = codehubSurfaceState?.value?.sidebarMode
+  return mode === 'collapsed' || mode === 'expanded' ? mode : 'auto'
+})
+const sidebarPreferenceOverride = ref(null)
+watch(hostSidebarMode, () => { sidebarPreferenceOverride.value = null })
+const effectiveSidebarMode = computed(() => sidebarPreferenceOverride.value || hostSidebarMode.value)
+const focusSplitNarrow = computed(() => codehubSurfaceState?.value?.focusSplit === true)
+const sidebarOpen = computed({
+  get() {
+    if (!codehubSurfaceState) return tabsSidebarOpen.value
+    const mode = effectiveSidebarMode.value
+    if (mode === 'collapsed') return false
+    if (mode === 'expanded') return true
+    return !focusSplitNarrow.value
+  },
+  set(open) {
+    tabsSidebarOpen.value = open
+    const nextMode = open ? 'expanded' : 'collapsed'
+    sidebarPreferenceOverride.value = nextMode
+    if (typeof codehubSetAgentSidebarMode === 'function') codehubSetAgentSidebarMode(nextMode)
+  },
 })
 
 // Stream handler
@@ -1958,17 +1987,27 @@ const availableEffortOptions = computed(() => resolveComposerOptions({
   unavailable: Boolean(composerAuthState.value) || effortDecidedByServer.value,
 }))
 const modelRuntime = computed(() => profile.getModelRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
-const availableModelOptions = computed(() => resolveComposerOptions({
-  runtime: modelRuntime.value.options,
-  configured: [
-    providerDefaults.value.model || '',
-    ...(Array.isArray(providerDefaults.value.models) ? providerDefaults.value.models : []),
-    ...(Array.isArray(providerDefaults.value.modelOptions) ? providerDefaults.value.modelOptions : []),
-    activeTab.value?.model || '',
-    ...(channelConfigured.value && profile.defaultModelOption ? [profile.defaultModelOption] : []),
-  ],
-  unavailable: Boolean(composerAuthState.value),
-}))
+// 账号模式已登录后的真实模型目录（由 profile 从公开配置读取，例如 CLI 本地账号目录）；
+// 只有 profile 明确声明并经账号态确认才提供，空数组时沿用原有不可选/占位行为。
+const accountModelOptions = computed(() => {
+  if (composerAuthState.value !== 'account-ready' || typeof profile.getAccountModelOptions !== 'function') return []
+  const options = profile.getAccountModelOptions({ defaults: providerDefaults.value })
+  return Array.isArray(options) ? options.filter(option => option && String(option?.id ?? '').trim()) : []
+})
+const availableModelOptions = computed(() => {
+  if (accountModelOptions.value.length) return accountModelOptions.value
+  return resolveComposerOptions({
+    runtime: modelRuntime.value.options,
+    configured: [
+      providerDefaults.value.model || '',
+      ...(Array.isArray(providerDefaults.value.models) ? providerDefaults.value.models : []),
+      ...(Array.isArray(providerDefaults.value.modelOptions) ? providerDefaults.value.modelOptions : []),
+      activeTab.value?.model || '',
+      ...(channelConfigured.value && profile.defaultModelOption ? [profile.defaultModelOption] : []),
+    ],
+    unavailable: Boolean(composerAuthState.value),
+  })
+})
 function modelForTab(tab) {
   const runtime = profile.getModelRuntime?.({ tab, capabilities: panelCapabilities.value }) || {}
   return runtime.currentValue
@@ -2096,7 +2135,9 @@ const composerPlaceholderKey = computed(() => {
   if (capabilitiesLoading.value) return 'chat.loading'
   return 'agent.composerSelect'
 })
-const modelSelectorPlaceholder = computed(() => t(composerPlaceholderKey.value))
+const modelSelectorPlaceholder = computed(() => (
+  accountModelOptions.value.length ? t('agent.composerSelect') : t(composerPlaceholderKey.value)
+))
 // API Key 渠道下档位到不了请求的 profile（见 effortDecidedByServer）：说明由模型服务端决定；配置读取失败时仍说“加载失败”。
 const effortSelectorPlaceholder = computed(() => (effortDecidedByServer.value && !modelDefaultsLoadFailed.value
   ? t(profile.effort.apiKeyModeNote)
@@ -3526,7 +3567,20 @@ onUnmounted(() => {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 13px;
 }
 .cc-content { display: flex; flex: 1; overflow: hidden; min-height: 0; }
-.cc-main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; min-height: 0; }
+.cc-main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; min-height: 0; container-type: inline-size; }
+
+/* 专注分栏（内容优先）：左侧 Agent 列收窄时，手动展开的会话侧栏浮在
+   聊天区上方，避免把窄列再挤成不可用；收起态仍是 36px 窄条。 */
+.cc-wrap.is-focus-split .cc-content { position: relative; }
+.cc-wrap.is-focus-split .cc-content .cc-sidebar:not(.collapsed) {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  width: min(220px, 86%);
+  box-shadow: 0 10px 28px var(--cc-shadow, rgba(0, 0, 0, 0.22));
+}
 
 .cc-init-overlay {
   position: absolute;
@@ -3892,6 +3946,50 @@ onUnmounted(() => {
   line-height: 1;
 }
 .cli-toolbar .run-mode-menu-label { flex: 1 1 auto; min-width: 0; }
+/* 窄列（约 300–420px，专注分栏 30% 常见宽度）：工具栏紧凑/折行，不挤压
+   左侧工具按钮，右侧模型/运行模式/会话选项按可用宽度自动换行；四家共用
+   同一壳，样式一次生效。 */
+@container (max-width: 460px) {
+  .cc-input-area { padding: 6px 6px 8px; }
+  .input-box { padding: 5px 5px 5px 9px; }
+  .cli-toolbar {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .cli-toolbar .toolbar-left { flex: 0 0 auto; }
+  .cli-toolbar .toolbar-right {
+    flex: 1 1 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 4px;
+  }
+  .cli-toolbar .mode-select {
+    height: 23px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 20px 0 6px;
+    font-size: 10.5px;
+  }
+  .cli-toolbar .toolbar-right .cli-model-btn,
+  .cli-toolbar .toolbar-right .run-mode-btn,
+  .cli-toolbar .toolbar-right .session-options-btn {
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 6px;
+    background-image: none;
+  }
+  .cli-toolbar .toolbar-pill-icon { width: 12px; height: 12px; }
+  .cli-toolbar .toolbar-right > .cli-model-btn,
+  .cli-toolbar .run-mode-control,
+  .cli-toolbar .toolbar-session-wrap {
+    flex: 1 1 92px;
+    min-width: 0;
+  }
+  .cli-toolbar .toolbar-session-wrap .session-options-btn { width: 100%; }
+  .cli-toolbar .run-mode-control .run-mode-btn { width: 100%; }
+}
 .cc-ph-actions {
   display: flex;
   align-items: center;

@@ -1,11 +1,30 @@
 // 布局版本史：1 = 边界8 前（ensureSecondary 写盘默认 0.62/0.38）；
-// 2 = 50/50 默认 + 版本化旧默认迁移（边界12-③，见 normalizeLayout）。
-// v1 持久化载荷仍接受（迁移后输出 v2）；其余版本一律回退默认布局。
-export const WORKBENCH_LAYOUT_VERSION = 2
+// 2 = 50/50 默认 + 版本化旧默认迁移（边界12-③）；
+// 3 = 专注分栏（内容优先分屏）+ 工作区 UI 偏好（分屏模式 / Agent 会话侧栏折叠 / 手动比例标记）。
+// 旧版本载荷（v1/v2）仍接受并迁移输出 v3；其余版本一律回退默认布局。
+export const WORKBENCH_LAYOUT_VERSION = 3
 export const LEGACY_LAYOUT_VERSION = 1
+export const PREVIOUS_LAYOUT_VERSION = 2
 export const PRIMARY_GROUP_ID = 'group-primary'
 export const SECONDARY_GROUP_ID = 'group-secondary'
 export const MAX_WORKBENCH_ITEMS = 20
+
+// 专注分栏（内容优先）：secondary 激活文档模块 / 浏览器预览时默认 30/70，
+// 分隔条可拖范围 15%–75%；标准分屏保持 50/50 与 20%–80% 旧范围。
+export const FOCUS_SPLIT_PRIMARY_SIZE = 0.3
+export const FOCUS_SPLIT_MIN_PRIMARY = 0.15
+export const FOCUS_SPLIT_MAX_PRIMARY = 0.75
+export const STANDARD_SPLIT_PRIMARY_SIZE = 0.5
+export const STANDARD_SPLIT_MIN_PRIMARY = 0.2
+export const STANDARD_SPLIT_MAX_PRIMARY = 0.8
+// normalize / schema 的持久化通用带宽：必须容纳专注分栏 15%–75% 与标准
+// 分屏 20%–80%（含 secondary = 1-primary 的互补值 0.85）。
+const PERSISTED_MIN_SIZE = 0.15
+const PERSISTED_MAX_SIZE = 0.85
+export const SPLIT_MODES = Object.freeze({ AUTO: 'auto', FOCUS: 'focus', STANDARD: 'standard' })
+export const AGENT_SIDEBAR_MODES = Object.freeze({ AUTO: 'auto', COLLAPSED: 'collapsed', EXPANDED: 'expanded' })
+export const FOCUS_SPLIT_ITEM_IDS = Object.freeze(['document:home', 'web:preview'])
+const FOCUS_SPLIT_ITEM_SET = new Set(FOCUS_SPLIT_ITEM_IDS)
 
 // 模块级分页（边界6c）：item 只有 singleton 模块类型——文件级 document 类型
 // 随模块级收敛退役（文档模块内部的文件 tab 由 mdViewer 自持 openDocTabs）。
@@ -13,6 +32,9 @@ export const MAX_WORKBENCH_ITEMS = 20
 const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
 const SINGLETON_ITEM_IDS = new Set(['agent:codehub', 'chat:simple', 'document:home', 'web:preview'])
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const ACCEPTED_VERSIONS = new Set([WORKBENCH_LAYOUT_VERSION, PREVIOUS_LAYOUT_VERSION, LEGACY_LAYOUT_VERSION])
+const VALID_SPLIT_MODES = new Set(Object.values(SPLIT_MODES))
+const VALID_SIDEBAR_MODES = new Set(Object.values(AGENT_SIDEBAR_MODES))
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value))
@@ -30,14 +52,18 @@ function uniqueStrings(values, limit = MAX_WORKBENCH_ITEMS) {
   return result
 }
 
-function clampSize(value, fallback) {
+function clampSize(value, fallback, min = PERSISTED_MIN_SIZE, max = PERSISTED_MAX_SIZE) {
   const numeric = Number(value)
   if (!Number.isFinite(numeric)) return fallback
-  return Math.min(0.8, Math.max(0.2, numeric))
+  return Math.min(max, Math.max(min, numeric))
 }
 
 function isSafeItemId(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 1024 && !UNSAFE_OBJECT_KEYS.has(value)
+}
+
+export function isFocusSplitItemId(itemId) {
+  return typeof itemId === 'string' && FOCUS_SPLIT_ITEM_SET.has(itemId)
 }
 
 function normalizeItem(itemId, raw) {
@@ -64,6 +90,14 @@ function defaultGroup(id, size, itemIds = []) {
   }
 }
 
+function defaultUi() {
+  return {
+    splitMode: SPLIT_MODES.AUTO,
+    agentSidebar: AGENT_SIDEBAR_MODES.AUTO,
+    manualRatio: false,
+  }
+}
+
 export function createDefaultLayout() {
   return {
     version: WORKBENCH_LAYOUT_VERSION,
@@ -75,17 +109,41 @@ export function createDefaultLayout() {
       'agent:codehub': { type: 'agent', singleton: true },
     },
     inputDock: { expandedSizePx: 420 },
+    ui: defaultUi(),
   }
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function normalizeUi(raw, { hadSecondary, rawVersion, primarySize, secondarySize }) {
+  const rawUi = isPlainObject(raw) ? raw : {}
+  const splitMode = VALID_SPLIT_MODES.has(rawUi.splitMode) ? rawUi.splitMode : SPLIT_MODES.AUTO
+  const agentSidebar = VALID_SIDEBAR_MODES.has(rawUi.agentSidebar) ? rawUi.agentSidebar : AGENT_SIDEBAR_MODES.AUTO
+  let manualRatio
+  if (typeof rawUi.manualRatio === 'boolean') {
+    manualRatio = rawUi.manualRatio
+  } else if (hadSecondary && rawVersion !== WORKBENCH_LAYOUT_VERSION) {
+    // 旧版本载荷没有 manualRatio 标记：非默认 50/50 的比例视为用户手动值，
+    // 迁移后不得被自动专注分栏覆盖；恰好 50/50 视为旧默认，允许新默认生效。
+    manualRatio = !(
+      Math.abs(primarySize - STANDARD_SPLIT_PRIMARY_SIZE) < 1e-6
+      && Math.abs(secondarySize - STANDARD_SPLIT_PRIMARY_SIZE) < 1e-6
+    )
+  } else {
+    manualRatio = false
+  }
+  return { splitMode, agentSidebar, manualRatio }
 }
 
 export function normalizeLayout(raw) {
   const fallback = createDefaultLayout()
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)
-    || (raw.version !== WORKBENCH_LAYOUT_VERSION && raw.version !== LEGACY_LAYOUT_VERSION)) return fallback
+  if (!isPlainObject(raw) || !ACCEPTED_VERSIONS.has(raw.version)) return fallback
 
   // Dangerous keys are rejected before assignment, so a JSON-shaped object is safe here.
   const items = {}
-  const rawItems = raw.items && typeof raw.items === 'object' && !Array.isArray(raw.items) ? raw.items : {}
+  const rawItems = isPlainObject(raw.items) ? raw.items : {}
   for (const [itemId, item] of Object.entries(rawItems)) {
     const normalized = normalizeItem(itemId, item)
     if (!normalized) continue
@@ -97,7 +155,7 @@ export function normalizeLayout(raw) {
 
   const validIds = new Set(Object.keys(items))
   const rawGroups = Array.isArray(raw.groups) ? raw.groups : []
-  const byId = new Map(rawGroups.filter(group => group && typeof group === 'object').map(group => [group.id, group]))
+  const byId = new Map(rawGroups.filter(group => isPlainObject(group)).map(group => [group.id, group]))
   const primaryRaw = byId.get(PRIMARY_GROUP_ID)
   const secondaryRaw = byId.get(SECONDARY_GROUP_ID)
   const claimed = new Set()
@@ -117,7 +175,9 @@ export function normalizeLayout(raw) {
   }
   const secondary = normalizeGroup(SECONDARY_GROUP_ID, 0.5, secondaryRaw)
   const groups = [primary]
+  let hadSecondary = false
   if (secondary.itemIds.length) {
+    hadSecondary = true
     // 旧默认值迁移（边界9 值判定 → 边界12-③ 版本判定）：边界8 前
     // ensureSecondary 写盘的 0.62/0.38 是"主辅"开局比例，边界8 已改为
     // VSCode 口径 50/50；persisted 旧值在 clamp 带内会被原样保留，老用户
@@ -141,8 +201,14 @@ export function normalizeLayout(raw) {
   // 旧持久化布局可能 agent 不在首位（分区规则前的数据），防御性归位
   for (const group of groups) enforceAgentFirst(group)
   const expandedSizePx = Math.min(900, Math.max(240, Number(raw.inputDock?.expandedSizePx) || 420))
+  const ui = normalizeUi(raw.ui, {
+    hadSecondary,
+    rawVersion: raw.version,
+    primarySize: primary.size,
+    secondarySize: secondary.size,
+  })
 
-  return {
+  const layout = {
     version: WORKBENCH_LAYOUT_VERSION,
     revision: Number.isSafeInteger(raw.revision) && raw.revision >= 0 ? raw.revision : 0,
     orientation: 'horizontal',
@@ -150,14 +216,18 @@ export function normalizeLayout(raw) {
     groups,
     items,
     inputDock: { expandedSizePx },
+    ui,
   }
+  // 非手动比例（新布局 / 旧默认 50/50）按当前模式套用默认比例：专注分栏
+  // 30/70、标准分屏 50/50；manualRatio=true 的用户拖拽值原样保留。
+  applyAutoSplitRatio(layout)
+  return layout
 }
 
 // Main process uses this through a narrow IPC adapter before persisting a
 // renderer descriptor. Normalization also drops unsafe or oversized entries.
 export function validatePersistedLayout(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)
-    || (raw.version !== WORKBENCH_LAYOUT_VERSION && raw.version !== LEGACY_LAYOUT_VERSION)) {
+  if (!isPlainObject(raw) || !ACCEPTED_VERSIONS.has(raw.version)) {
     return null
   }
   return normalizeLayout(raw)
@@ -175,6 +245,42 @@ function getGroup(layout, groupId) {
 
 function itemGroup(layout, itemId) {
   return layout.groups.find(group => group.itemIds.includes(itemId)) || null
+}
+
+function ratioTargetIsFocus(layout) {
+  const pref = layout.ui?.splitMode || SPLIT_MODES.AUTO
+  if (pref === SPLIT_MODES.FOCUS) return true
+  if (pref === SPLIT_MODES.STANDARD) return false
+  const secondary = getGroup(layout, SECONDARY_GROUP_ID)
+  return Boolean(secondary && isFocusSplitItemId(secondary.activeItemId))
+}
+
+/**
+ * 有效分屏模式（UI / 拖拽范围 / 侧栏折叠共用）：
+ * - 单组布局或 maximizedGroupId 临时最大化 → 'single'
+ * - 两侧布局：显式偏好 focus/standard 优先；auto 下 secondary 激活
+ *   document:home / web:preview → 'focus'，否则 'standard'
+ */
+export function effectiveSplitMode(layout, { maximizedGroupId = null } = {}) {
+  const normalized = normalizeLayout(layout)
+  if (normalized.groups.length < 2 || maximizedGroupId) return 'single'
+  return ratioTargetIsFocus(normalized) ? SPLIT_MODES.FOCUS : SPLIT_MODES.STANDARD
+}
+
+export function isFocusSplitActive(layout, { maximizedGroupId = null } = {}) {
+  return effectiveSplitMode(layout, { maximizedGroupId }) === SPLIT_MODES.FOCUS
+}
+
+function applyAutoSplitRatio(layout) {
+  if (layout.groups.length < 2 || layout.ui?.manualRatio) return false
+  const primary = getGroup(layout, PRIMARY_GROUP_ID)
+  const secondary = getGroup(layout, SECONDARY_GROUP_ID)
+  if (!primary || !secondary) return false
+  const target = ratioTargetIsFocus(layout) ? FOCUS_SPLIT_PRIMARY_SIZE : STANDARD_SPLIT_PRIMARY_SIZE
+  if (Math.abs(primary.size - target) < 1e-6 && Math.abs(secondary.size - (1 - target)) < 1e-6) return false
+  primary.size = target
+  secondary.size = 1 - target
+  return true
 }
 
 function ensureSecondary(layout) {
@@ -229,10 +335,16 @@ export function openItem(layout, itemId, item, { target = 'active' } = {}) {
   if (openItemBlockReason(layout, itemId, item)) return normalizeLayout(layout)
   const normalizedItem = normalizeItem(itemId, item)
   // 已打开且已是 active（所在 group 也是 activeGroup）：纯回声，不 bump revision。
-  // tab strip 点击激活走此路径，避免重复持久化。
+  // tab strip 点击激活走此路径，避免重复持久化。例外：自动比例尚未套用
+  //（旧 v2 布局 50/50 且未手动拖过）时套用 30/70 或 50/50 并 bump。
   const current = normalizeLayout(layout)
   const currentGroup = itemGroup(current, itemId)
   if (currentGroup && currentGroup.activeItemId === itemId && current.activeGroupId === currentGroup.id) {
+    const echo = clone(current)
+    if (applyAutoSplitRatio(echo)) {
+      echo.revision = current.revision + 1
+      return echo
+    }
     return current
   }
   const next = nextLayout(layout)
@@ -243,6 +355,7 @@ export function openItem(layout, itemId, item, { target = 'active' } = {}) {
   if (existingGroup) {
     next.activeGroupId = existingGroup.id
     existingGroup.activeItemId = itemId
+    applyAutoSplitRatio(next)
     return next
   }
 
@@ -252,6 +365,7 @@ export function openItem(layout, itemId, item, { target = 'active' } = {}) {
   group.itemIds.push(itemId)
   group.activeItemId = itemId
   next.activeGroupId = group.id
+  applyAutoSplitRatio(next)
   return next
 }
 
@@ -271,6 +385,7 @@ export function moveItem(layout, itemId, targetGroupId) {
   target.activeItemId = itemId
   next.activeGroupId = target.id
   mergeSecondary(next)
+  applyAutoSplitRatio(next)
   return next
 }
 
@@ -295,6 +410,7 @@ function removeItemRef(layout, itemId) {
     group.activeItemId = 'agent:codehub'
   }
   mergeSecondary(next)
+  applyAutoSplitRatio(next)
   return next
 }
 
@@ -340,19 +456,64 @@ export function setInputDockExpandedSize(layout, px) {
 }
 
 // Splitter resize: only meaningful with two visible groups. Single-group
-// layouts stay at size 1 (no-op). Sizes are clamped to the 0.2–0.8 band both
-// here and again by normalizeLayout at persistence time.
+// layouts stay at size 1 (no-op). Focus split clamps to 0.15–0.75; standard
+// split keeps the 0.2–0.8 band. Manual drag sets ui.manualRatio so automatic
+// focus/standard defaults never overwrite a user-dragged ratio.
 export function resizeGroups(layout, primarySize) {
   const normalized = normalizeLayout(layout)
   const secondary = getGroup(normalized, SECONDARY_GROUP_ID)
   if (!secondary) return normalized
   const numeric = Number(primarySize)
   if (!Number.isFinite(numeric)) return normalized
+  const focus = ratioTargetIsFocus(normalized)
+  const min = focus ? FOCUS_SPLIT_MIN_PRIMARY : STANDARD_SPLIT_MIN_PRIMARY
+  const max = focus ? FOCUS_SPLIT_MAX_PRIMARY : STANDARD_SPLIT_MAX_PRIMARY
   const next = nextLayout(normalized)
   const primary = getGroup(next, PRIMARY_GROUP_ID)
-  const size = clampSize(numeric, primary.size)
+  const size = Math.min(max, Math.max(min, numeric))
   primary.size = size
-  getGroup(next, SECONDARY_GROUP_ID).size = clampSize(1 - size, 0.5)
+  getGroup(next, SECONDARY_GROUP_ID).size = 1 - size
+  next.ui.manualRatio = true
+  return next
+}
+
+/** 显式切换分屏模式（auto/focus/standard）。focus/standard 同步套用预设比例并清除手动锁定。 */
+export function setSplitMode(layout, mode) {
+  const normalized = normalizeLayout(layout)
+  if (!VALID_SPLIT_MODES.has(mode)) return normalized
+  const twoGroups = normalized.groups.length > 1
+  const preset = mode === SPLIT_MODES.FOCUS
+    ? FOCUS_SPLIT_PRIMARY_SIZE
+    : mode === SPLIT_MODES.STANDARD ? STANDARD_SPLIT_PRIMARY_SIZE : null
+  if (normalized.ui.splitMode === mode) {
+    if (mode === SPLIT_MODES.AUTO || !twoGroups) return normalized
+    const primary = getGroup(normalized, PRIMARY_GROUP_ID)
+    const secondary = getGroup(normalized, SECONDARY_GROUP_ID)
+    if (!normalized.ui.manualRatio
+      && Math.abs(primary.size - preset) < 1e-6
+      && Math.abs(secondary.size - (1 - preset)) < 1e-6) return normalized
+  }
+  const next = nextLayout(normalized)
+  next.ui.splitMode = mode
+  if (next.groups.length > 1) {
+    if (mode === SPLIT_MODES.AUTO) {
+      applyAutoSplitRatio(next)
+    } else {
+      getGroup(next, PRIMARY_GROUP_ID).size = preset
+      getGroup(next, SECONDARY_GROUP_ID).size = 1 - preset
+      next.ui.manualRatio = false
+    }
+  }
+  return next
+}
+
+/** Agent 会话侧栏（HistorySidebar）折叠偏好：auto 跟随专注分栏自动折叠。 */
+export function setAgentSidebarMode(layout, mode) {
+  const normalized = normalizeLayout(layout)
+  if (!VALID_SIDEBAR_MODES.has(mode)) return normalized
+  if (normalized.ui.agentSidebar === mode) return normalized
+  const next = nextLayout(normalized)
+  next.ui.agentSidebar = mode
   return next
 }
 

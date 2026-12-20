@@ -1,5 +1,5 @@
 <template>
-  <div class="cc-sidebar" :class="{ collapsed: !sidebarOpen }">
+  <div class="cc-sidebar" :class="{ collapsed: !sidebarOpen }" data-testid="agent-history-sidebar" :data-collapsed="sidebarOpen ? 'false' : 'true'">
     <div class="sidebar-header">
       <button
         v-if="sidebarOpen"
@@ -18,8 +18,11 @@
         <button
           class="sidebar-toggle"
           type="button"
+          data-testid="agent-history-sidebar-toggle"
           @click="emit('update:sidebarOpen', !sidebarOpen)"
           :title="sidebarOpen ? $t('agent.collapse') : $t('agent.expand')"
+          :aria-label="sidebarOpen ? $t('agent.collapse') : $t('agent.expand')"
+          :aria-expanded="sidebarOpen ? 'true' : 'false'"
         >
           <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
             <path v-if="sidebarOpen" d="M11.354 1.646a.5.5 0 010 .708L5.707 8l5.647 5.646a.5.5 0 01-.708.708l-6-6a.5.5 0 010-.708l6-6a.5.5 0 01.708 0z"/>
@@ -715,6 +718,13 @@ function formatSessionTime(timestamp) {
 }
 .cc-sidebar.collapsed {
   width: 36px;
+}
+.cc-sidebar.collapsed .sidebar-header {
+  justify-content: center;
+  padding: 0 4px;
+}
+.cc-sidebar.collapsed .sidebar-header-actions {
+  justify-content: center;
 }
 
 .sidebar-header {

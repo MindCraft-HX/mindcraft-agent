@@ -12,6 +12,7 @@
     tab-presentation="external"
     :surface-state="codeHubSurfaceState"
     class="wb-agent-surface"
+    @update-agent-sidebar-mode="onAgentSidebarModeChange"
   />
   <Teleport v-if="dockAnchorTarget && boundAdapter" defer :to="dockAnchorTarget">
     <TerminalDockChrome :adapter="boundAdapter" :surface-state="codeHubSurfaceState" />
@@ -31,7 +32,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef } from 'v
 import { CodeHub } from '@mindcraft/agent'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { AGENT_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
-import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
+import { ADAPTER_RUNTIME_INJECT_KEY, WORKBENCH_UI_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
 import TerminalDockChrome from '@/workbench/terminal/TerminalDockChrome.vue'
 
 defineOptions({ name: 'WorkbenchAgentSurface' })
@@ -43,6 +44,7 @@ const props = defineProps({
 
 const { store, registry } = getWorkbench()
 const adapterRuntime = inject(ADAPTER_RUNTIME_INJECT_KEY, null)
+const workbenchUi = inject(WORKBENCH_UI_INJECT_KEY, null)
 
 const codeHubRef = ref(null)
 const boundAdapter = shallowRef(null)
@@ -51,11 +53,19 @@ let unbindAdapter = null
 let unsubscribeAdapter = null
 
 // CodeHub 的 surfaceState prop 语义：{visible, active, groupId}（缺省 route 组）
+// 附加专注分栏/会话侧栏 UI 提示（host 工作区状态，provider 不持有/不持久化）。
 const codeHubSurfaceState = computed(() => ({
   visible: props.surfaceState.visible,
   active: props.surfaceState.active,
   groupId: props.surfaceState.groupId || 'workbench',
+  focusSplit: Boolean(workbenchUi?.value?.focusSplit),
+  sidebarMode: workbenchUi?.value?.agentSidebar || 'auto',
 }))
+
+// 会话侧栏手动展开/收起 → 持久化到工作区 layout.ui（host store 唯一 owner）
+function onAgentSidebarModeChange(mode) {
+  if (typeof store.setAgentSidebarMode === 'function') store.setAgentSidebarMode(mode)
+}
 
 // dock anchor 是 provider 输入区的 DOM 元素 id（packages/agent 契约：
 // anchorId === DOM id），host 只消费不构造

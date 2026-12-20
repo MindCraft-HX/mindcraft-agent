@@ -120,7 +120,17 @@
       按钮底下（同 DocumentHome 的 doc-tabs-window-spacer 方案）。仅最右
       可见 group 的 strip 渲染（其余栏位没有窗口按钮，渲染只会白吃 138px）。
     -->
-    <div v-if="pagedToggle || reserveWindowControls" class="wb-tabs-trailing">
+    <div v-if="splitModeLabel || pagedToggle || reserveWindowControls" class="wb-tabs-trailing">
+      <button
+        v-if="splitModeLabel"
+        class="wb-tab-split-mode"
+        type="button"
+        data-testid="workbench-split-mode-toggle"
+        :title="splitModeTitle || splitModeLabel"
+        :aria-label="splitModeLabel"
+        tabindex="-1"
+        @click.stop="emit('cycle-split-mode')"
+      >{{ splitModeLabel }}</button>
       <button
         v-if="pagedToggle"
         class="wb-tab-paged-toggle"
@@ -168,11 +178,15 @@ const props = defineProps({
   // 分页按钮（边界11）：i18n key（doc.togglePaged/toggleFull），空串隐藏——
   // 仅主栏 strip 渲染，点击语义与侧栏"文档"toggle 一致
   pagedToggle: { type: String, default: '' },
+  // 分屏模式按钮（专注分栏 / 标准分屏 / 单屏）：文案由 shell 翻译后下发，
+  // 空串隐藏（单组布局 / 非激活 group 不渲染）
+  splitModeLabel: { type: String, default: '' },
+  splitModeTitle: { type: String, default: '' },
   // 跨组拖拽：shell 只把"别的 group 正在拖的 tab"传下来（本组拖源传 null），
   // strip 据此成为移动 drop target
   draggedTab: { type: Object, default: null },
 })
-const emit = defineEmits(['activate', 'close', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'toggle-paged'])
+const emit = defineEmits(['activate', 'close', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'toggle-paged', 'cycle-split-mode'])
 
 // 主辅分区（边界8b）：agent cluster tab（含占位/"+"）与模块 item tab 分列
 // 两个独立滚动区（布局层保证 agent item 恒为 group 首位，过滤保持相对序）
@@ -558,6 +572,30 @@ function displayTitle(tab) {
 }
 
 .wb-tab-add:hover {
+  background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06));
+  color: var(--cc-primary, #2563eb);
+}
+
+/* 分屏模式按钮（专注分栏 / 标准分屏 / 单屏）：strip 右端工具区，主题 token */
+.wb-tab-split-mode {
+  height: 100%;
+  padding: 0 10px;
+  border: none;
+  border-left: 1px solid var(--cc-border-medium, #d4deea);
+  background: transparent;
+  color: var(--cc-text-dim, #64748b);
+  font-size: 11px;
+  font-family: inherit;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+}
+
+.wb-tab-split-mode:hover {
   background: var(--cc-bg-hover, rgba(0, 0, 0, 0.06));
   color: var(--cc-primary, #2563eb);
 }

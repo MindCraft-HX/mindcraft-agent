@@ -215,11 +215,12 @@ test('normalizeLayout migrates persisted legacy default sizes 0.62/0.38 to 50/50
     activeGroupId: 'group-secondary',
     groups: [
       { id: 'group-primary', size: 0.62, activeItemId: 'agent:codehub', itemIds: ['agent:codehub'] },
-      { id: 'group-secondary', size: 0.38, activeItemId: 'document:home', itemIds: ['document:home'] },
+      // chat:simple（普通分屏）验证 50/50 迁移；文档/浏览器的专注分栏迁移另测
+      { id: 'group-secondary', size: 0.38, activeItemId: 'chat:simple', itemIds: ['chat:simple'] },
     ],
     items: {
       'agent:codehub': { type: 'agent', singleton: true },
-      'document:home': { type: 'document-home', singleton: true },
+      'chat:simple': { type: 'chat', singleton: true },
     },
   })
 
@@ -227,7 +228,7 @@ test('normalizeLayout migrates persisted legacy default sizes 0.62/0.38 to 50/50
   const legacy = normalizeLayout(pairPayload(1))
   assert.equal(legacy.groups[0].size, 0.5)
   assert.equal(legacy.groups[1].size, 0.5)
-  assert.equal(legacy.version, 2)
+  assert.equal(legacy.version, 3)
 
   // v2 起精确 0.62/0.38 是用户手动拖的（浮点可达：0.5+120/1000===0.62、
   // 1-0.62===0.38）——原样保留，不再被误判为旧默认静默弹回（评审 边界12-③）

@@ -11,6 +11,8 @@
       :is-active-group="snapshot.layout.activeGroupId === PRIMARY_GROUP_ID"
       :reserve-window-controls="!secondaryVisible"
       :paged-toggle="pagedToggleTitleKey"
+      :split-mode-label="splitModeLabelFor(PRIMARY_GROUP_ID)"
+      :split-mode-title="splitModeTitle"
       :size-fraction="sizeFractionFor(PRIMARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(PRIMARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(PRIMARY_GROUP_ID)"
@@ -21,12 +23,15 @@
       @tab-drag-start="onTabDragStart"
       @tab-drag-end="onTabDragEnd"
       @toggle-paged="onTogglePaged"
+      @cycle-split-mode="onCycleSplitMode"
     />
     <div
       v-if="splitterVisible"
       class="wb-splitter"
+      :class="{ 'is-focus-split': splitMode === 'focus' }"
       role="separator"
       aria-orientation="vertical"
+      data-testid="workbench-splitter"
       @pointerdown="onSplitterDown"
     ></div>
     <WorkbenchGroup
@@ -35,6 +40,8 @@
       :tabs="tabsFor(SECONDARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === SECONDARY_GROUP_ID"
       :reserve-window-controls="secondaryVisible"
+      :split-mode-label="splitModeLabelFor(SECONDARY_GROUP_ID)"
+      :split-mode-title="splitModeTitle"
       :size-fraction="sizeFractionFor(SECONDARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(SECONDARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(SECONDARY_GROUP_ID)"
@@ -44,6 +51,7 @@
       @move-tab="onMoveTab"
       @tab-drag-start="onTabDragStart"
       @tab-drag-end="onTabDragEnd"
+      @cycle-split-mode="onCycleSplitMode"
     />
     <!-- parking anchor：hidden resident singleton 的栖身处（永不销毁） -->
     <div :id="PARKING_ANCHOR_ID" class="wb-parking-anchor" v-show="false"></div>
@@ -82,12 +90,20 @@ import { i18n } from '@/i18n'
 import WorkbenchGroup from './WorkbenchGroup.vue'
 import WorkbenchItemHost from './WorkbenchItemHost.vue'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
-import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
+import {
+  FOCUS_SPLIT_MAX_PRIMARY,
+  FOCUS_SPLIT_MIN_PRIMARY,
+  PRIMARY_GROUP_ID,
+  SECONDARY_GROUP_ID,
+  effectiveSplitMode,
+  isFocusSplitActive,
+} from '@/workbench/layoutModel.mjs'
 import { AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { setWorkbenchNotifier } from '@/workbench/workbenchNotices.mjs'
 import {
   ADAPTER_RUNTIME_INJECT_KEY,
   PARKING_ANCHOR_ID,
+  WORKBENCH_UI_INJECT_KEY,
   resolveItemHostPlan,
 } from '@/workbench/workbenchItemHostModel.mjs'
 import {
@@ -95,6 +111,7 @@ import {
   activateTabCommand,
   closeActiveTabCommand,
   closeTabCommand,
+  cycleSplitModeCommand,
   cycleWorkbenchItemCommand,
   isParkedSplitWidth,
   moveTabCommand,
@@ -231,6 +248,63 @@ const twoGroups = computed(() => snapshot.value.layout.groups.length > 1)
 
 // 模块全屏（临时最大化）：整窗接管的 group；null = 正常分屏/合并
 const maximizedGroupId = computed(() => snapshot.value.maximizedGroupId || null)
+
+// 分屏模式：专注分栏（文档/浏览器在右侧 → 30/70，primary 15%–75%）/
+// 标准分屏（50/50，20%–80%）/ 单屏（单组或临时最大化）。持久化偏好在
+// layout.ui，切换按钮在激活 group 的 strip 右端。
+const splitMode = computed(() => effectiveSplitMode(snapshot.value.layout, {
+  maximizedGroupId: maximizedGroupId.value,
+}))
+const SPLIT_MODE_FALLBACK = Object.freeze({
+  focus: { key: 'workbench.splitModeFocus', zh: '专注分栏', en: 'Focus split' },
+  standard: { key: 'workbench.splitModeStandard', zh: '标准分屏', en: 'Standard split' },
+  single: { key: 'workbench.splitModeSingle', zh: '单屏', en: 'Single pane' },
+})
+const SPLIT_MODE_SWITCH_FALLBACK = Object.freeze({
+  key: 'workbench.splitModeSwitch', zh: '切换分屏模式', en: 'Switch split mode',
+})
+function uiLocaleIsEnglish() {
+  const locale = i18n.global.locale
+  const value = typeof locale === 'string' ? locale : locale?.value
+  return String(value || '').toLowerCase().startsWith('en')
+}
+function translateOrFallback(entry) {
+  try {
+    if (typeof i18n.global.te === 'function' && i18n.global.te(entry.key)) return i18n.global.t(entry.key)
+  } catch (_) { /* fall through to built-in fallback until locale key lands */ }
+  return uiLocaleIsEnglish() ? entry.en : entry.zh
+}
+function splitModeText(mode) {
+  const entry = SPLIT_MODE_FALLBACK[mode]
+  return entry ? translateOrFallback(entry) : ''
+}
+const splitModeTitle = computed(() => {
+  const nextMode = splitMode.value === 'focus' ? 'standard' : splitMode.value === 'standard' ? 'single' : 'focus'
+  return `${translateOrFallback(SPLIT_MODE_SWITCH_FALLBACK)}: ${splitModeText(splitMode.value)} → ${splitModeText(nextMode)}`
+})
+function splitModeLabelFor(groupId) {
+  if (!twoGroups.value) return ''
+  const activeOrMaximized = snapshot.value.layout.activeGroupId === groupId || maximizedGroupId.value === groupId
+  return activeOrMaximized ? splitModeText(splitMode.value) : ''
+}
+function onCycleSplitMode() {
+  cancelSplitterDrag()
+  cycleSplitModeCommand({
+    store,
+    layout: snapshot.value.layout,
+    maximizedGroupId: maximizedGroupId.value,
+  })
+}
+
+// 向 AgentSurface 下发工作区 UI 状态（packages/agent 不 import host store）：
+// 专注分栏激活（且非窄屏 parked）时自动折叠会话侧栏；agentSidebar 偏好持久化。
+provide(WORKBENCH_UI_INJECT_KEY, computed(() => {
+  const layout = snapshot.value.layout
+  return {
+    focusSplit: isFocusSplitActive(layout, { maximizedGroupId: maximizedGroupId.value }) && !narrowParked.value,
+    agentSidebar: layout.ui?.agentSidebar || 'auto',
+  }
+}))
 
 // group 数变化（分屏/合并）不触发 resize，也要重判 parked；parked 切换要推进 host 计划
 watch(twoGroups, () => updateNarrowParked())
@@ -415,6 +489,14 @@ function onShellGlobalKeydown(event) {
 // ---- splitter 拖动 ----
 let dragState = null
 
+function splitterBandOptions() {
+  // 专注分栏：显式 15%–75% 区间（不再被 320px 最小宽度挤掉低比例段）；
+  // 标准分屏沿用既有 20%–80% + 每侧 320px 最小宽度。
+  return splitMode.value === 'focus'
+    ? { minPx: 0, minRatio: FOCUS_SPLIT_MIN_PRIMARY, maxRatio: FOCUS_SPLIT_MAX_PRIMARY }
+    : {}
+}
+
 function onSplitterDown(event) {
   if (!twoGroups.value) return
   const container = shellRef.value
@@ -425,6 +507,7 @@ function onSplitterDown(event) {
     startSize: snapshot.value.layout.groups[0].size,
     containerWidth: container.getBoundingClientRect().width,
     target: event.target,
+    band: splitterBandOptions(),
   }
   dragSize.value = dragState.startSize
   event.target.setPointerCapture?.(event.pointerId)
@@ -447,6 +530,7 @@ function onSplitterMove(event) {
     dragState.startSize,
     event.clientX - dragState.startX,
     dragState.containerWidth,
+    dragState.band,
   )
 }
 
@@ -457,6 +541,7 @@ function onSplitterUp(event) {
     dragState.startSize,
     event.clientX - dragState.startX,
     dragState.containerWidth,
+    dragState.band,
   )
   dragState = null
   dragSize.value = null

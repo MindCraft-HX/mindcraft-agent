@@ -42,8 +42,26 @@ const SINGLETON_DESCRIPTORS = Object.freeze({
   [WEB_PREVIEW_ITEM_ID]: descriptorForItem(WEB_PREVIEW_ITEM_ID),
 })
 
-function openTarget(intent) {
+// 专注分栏（内容优先）：文档模块 / 浏览器预览从导航、链接、文件预览
+// 打开时默认落到右侧（beside）——布局无 secondary 时创建 secondary 并由
+// layoutModel 套用 30/70（用户手动拖过比例则保留手动值）。
+const FOCUS_SPLIT_ITEMS = new Set([DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID])
+
+function openTarget(intent, itemId) {
+  if (FOCUS_SPLIT_ITEMS.has(itemId)) return 'beside'
   return intent.target === 'beside' ? 'beside' : 'active'
+}
+
+// 文档/浏览器模块已在 primary（整屏合并态）时，默认打开同样落到右侧：
+// 退出临时最大化并移入 secondary（moveItem 会应用专注分栏比例）。
+function ensureSecondaryForFocusItem(store, itemId) {
+  const snapshot = typeof store?.getSnapshot === 'function' ? store.getSnapshot() || {} : {}
+  const layout = snapshot.layout
+  if (!layout || !Array.isArray(layout.groups)) return
+  const group = layout.groups.find(candidate => Array.isArray(candidate?.itemIds) && candidate.itemIds.includes(itemId))
+  if (!group || group.id !== PRIMARY_GROUP_ID) return
+  if (snapshot.maximizedGroupId && typeof store.setMaximizedGroup === 'function') store.setMaximizedGroup(null)
+  if (typeof store.move === 'function') store.move(itemId, SECONDARY_GROUP_ID)
 }
 
 export function createWorkbenchNavigationAdapter({ router, store, registry } = {}) {
@@ -58,7 +76,7 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
       notifyWorkbenchLimit(blockReason)
       return blockReason
     }
-    store.open(itemId, SINGLETON_DESCRIPTORS[itemId], { target: openTarget(intent) })
+    store.open(itemId, SINGLETON_DESCRIPTORS[itemId], { target: openTarget(intent, itemId) })
     return null
   }
 
@@ -210,6 +228,8 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
           if (homeBlocked) {
             return { accepted: false, requestId: intent.requestId, reason: homeBlocked }
           }
+          // 文档模块已在 primary（整扇合并态）→ 默认落到右侧并套用 30/70
+          ensureSecondaryForFocusItem(store, DOCUMENT_HOME_ITEM_ID)
           return { accepted: true, requestId: intent.requestId, intent }
         }
         return { accepted: false, requestId: intent.requestId, reason: 'unsupported-intent' }

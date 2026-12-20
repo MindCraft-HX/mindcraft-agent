@@ -27,6 +27,9 @@ export const SURFACE_STATE_INJECT_KEY = 'workbenchSurfaceState'
 /** 真实宿主绑定/解绑 adapter 后通知 shell 刷新订阅的 provide/inject 键。 */
 export const ADAPTER_RUNTIME_INJECT_KEY = 'workbenchAdapterRuntime'
 
+/** WorkbenchShell 向宿主 surface 下发的工作区 UI 状态键（专注分栏 / 侧栏偏好）。 */
+export const WORKBENCH_UI_INJECT_KEY = 'workbenchUiState'
+
 export function anchorIdForGroup(groupId) {
   return `wb-anchor-${groupId}`
 }

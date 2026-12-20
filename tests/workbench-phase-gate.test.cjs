@@ -587,7 +587,7 @@ test('split defaults to 50/50 with VSCode-style focus and attention colors; side
   // 50/50——否则老用户永远看不到新默认（"并没有自动变成55开"回归修复）。
   // 评审修复：迁移只认 version 1 载荷（版本=来源证明）——值判定会误伤
   // 手动拖到精确 0.62/0.38 的布局（浮点可达），v2 起原样保留
-  assert.match(layoutModel, /export const WORKBENCH_LAYOUT_VERSION = 2/)
+  assert.match(layoutModel, /export const WORKBENCH_LAYOUT_VERSION = 3/)
   assert.match(layoutModel, /raw\.version === LEGACY_LAYOUT_VERSION\s*&&\s*primaryRaw\?\.size === 0\.62 && secondaryRaw\?\.size === 0\.38/)
 
   // ② 焦点表达 VSCode 化：pane 内容区不描蓝边；非 active 组的 active tab

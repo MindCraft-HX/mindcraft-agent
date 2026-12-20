@@ -13,7 +13,7 @@ import {
   typeForItem,
   CLOSE_KIND,
 } from './workbenchRegistry.mjs'
-import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID, openItemBlockReason } from './layoutModel.mjs'
+import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID, effectiveSplitMode, openItemBlockReason } from './layoutModel.mjs'
 import { notifyWorkbenchLimit } from './workbenchNotices.mjs'
 
 /**
@@ -122,17 +122,50 @@ function projectAgentCluster(group, snapshot) {
 
 /**
  * splitter 拖动数学：返回拖动后的 primary 比例。
- * - 比例带 0.2–0.8 与每侧最小 minPx 共同钳制；
+ * - 默认（标准分屏）比例带 0.2–0.8 与每侧最小 minPx 共同钳制；
+ * - 专注分栏传入 minRatio 0.15 / maxRatio 0.75（且可传 minPx: 0 让 15%–75%
+ *   的显式区间在任意容器宽度生效）；
  * - 容器太窄（minPx 约束自相矛盾）时不改尺寸——窄屏 parked 折叠由 UI 层负责。
  */
-export function splitterSizesAfterDrag(startPrimarySize, deltaPx, containerWidthPx, { minPx = 320 } = {}) {
+export function splitterSizesAfterDrag(
+  startPrimarySize,
+  deltaPx,
+  containerWidthPx,
+  { minPx = 320, minRatio: explicitMinRatio = 0.2, maxRatio: explicitMaxRatio = 0.8 } = {},
+) {
   if (!Number.isFinite(startPrimarySize) || !Number.isFinite(deltaPx)) return startPrimarySize
   if (!Number.isFinite(containerWidthPx) || containerWidthPx <= 0) return startPrimarySize
-  const minRatio = Math.max(0.2, minPx / containerWidthPx)
-  const maxRatio = Math.min(0.8, 1 - minPx / containerWidthPx)
+  const minRatio = Math.max(explicitMinRatio, minPx / containerWidthPx)
+  const maxRatio = Math.min(explicitMaxRatio, 1 - minPx / containerWidthPx)
   if (minRatio > maxRatio) return startPrimarySize
   const size = startPrimarySize + deltaPx / containerWidthPx
   return Math.min(maxRatio, Math.max(minRatio, size))
+}
+
+/**
+ * 分屏模式切换命令（顶栏/分隔条模式按钮）：
+ * - 两侧可见：focus → standard → single → focus 循环
+ *   - focus/standard 经 store.setSplitMode 显式套用预设比例（30/70 或 50/50）
+ *   - single = 临时最大化当前激活 group（复用既有 maximizedGroupId，不落盘）；
+ *     若处于最大化态再次切换则退出最大化并进入 focus
+ * - 单组布局：已是单屏，无 second group 可切换，返回 noop
+ */
+export function cycleSplitModeCommand({ store, layout, maximizedGroupId = null } = {}) {
+  if (!store || !layout) return { status: 'rejected', reason: 'invalid-layout' }
+  const groups = Array.isArray(layout.groups) ? layout.groups : []
+  if (groups.length < 2) return { status: 'noop', mode: 'single' }
+  const current = effectiveSplitMode(layout, { maximizedGroupId })
+  const next = current === 'focus' ? 'standard' : current === 'standard' ? 'single' : 'focus'
+  if (next === 'single') {
+    if (typeof store.setMaximizedGroup !== 'function') return { status: 'rejected', reason: 'maximize-unsupported' }
+    const active = layout.activeGroupId === SECONDARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
+    store.setMaximizedGroup(active)
+    return { status: 'toggled', mode: 'single', maximizedGroupId: active }
+  }
+  if (maximizedGroupId && typeof store.setMaximizedGroup === 'function') store.setMaximizedGroup(null)
+  if (typeof store.setSplitMode !== 'function') return { status: 'rejected', reason: 'split-mode-unsupported' }
+  store.setSplitMode(next)
+  return { status: 'toggled', mode: next }
 }
 
 /**

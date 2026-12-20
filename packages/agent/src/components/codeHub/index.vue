@@ -147,6 +147,8 @@ import { createAgentWorkbenchAdapter } from '../../workbench/agentAdapter.mjs'
 import { normalizeSurfaceState } from '../../workbench/surfaceState.mjs'
 import { createInputDockShell, inputDockAnchorId } from '../../workbench/inputDockShell.mjs'
 
+const emit = defineEmits(['update-agent-sidebar-mode'])
+
 const claudeTheme = useClaudeThemeStore()
 const route = useRoute()
 const themeClass = computed(() => `cc-theme-${claudeTheme.theme}`)
@@ -778,6 +780,12 @@ function openSharedSettings(tabKey) {
 provide('codehubEmbedded', true)
 provide('codehubActiveAgent', activeAgent)
 provide('codehubSurfaceState', normalizedSurfaceState)
+// 会话侧栏折叠偏好回传 host（Workbench 持久化到 layout.ui；provider 不持有状态）
+provide('codehubSetAgentSidebarMode', mode => {
+  if (mode === 'auto' || mode === 'collapsed' || mode === 'expanded') {
+    emit('update-agent-sidebar-mode', mode)
+  }
+})
 provide('codehubSwitchAgent', activateTab)
 provide('codehubSwitchToAgent', (agentKey) => {
   const existingTab = unifiedTabs.value.find(t => t.agentType === agentKey)

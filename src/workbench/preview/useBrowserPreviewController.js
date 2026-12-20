@@ -697,6 +697,12 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onDocumentVisibility)
   }
+  function onWindowResize() {
+    scheduleBounds()
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', onWindowResize)
+  }
 
   let resizeObserver = null
   watch(viewportRef, el => {
@@ -733,6 +739,9 @@ export function useBrowserPreviewController({ surfaceState, viewportRef, api = w
     if (rafHandle) cancelAnimationFrame(rafHandle)
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onDocumentVisibility)
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('resize', onWindowResize)
     }
     // 兜底隐藏：surface 卸载（窗口关闭/布局重构）时 native view 不得残留遮挡
     if (typeof api?.previewSetVisibility === 'function') {

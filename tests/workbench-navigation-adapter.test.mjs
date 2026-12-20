@@ -131,7 +131,7 @@ test('open-document legacy 占位 resourceId → document:home 模块 tab', asyn
   assert.deepEqual(calls.open, [{
     itemId: DOCUMENT_HOME_ITEM_ID,
     item: { type: 'document-home', singleton: true },
-    opts: { target: 'active' },
+    opts: { target: 'beside' },
   }])
 })
 
@@ -142,7 +142,7 @@ test('open-document 真实路径 → 聚焦 document:home 模块（边界6a：�
   assert.deepEqual(calls.open, [{
     itemId: DOCUMENT_HOME_ITEM_ID,
     item: { type: 'document-home', singleton: true },
-    opts: { target: 'active' },
+    opts: { target: 'beside' },
   }])
   // target=beside 透传（模块级拆分语义）
   const beside = createHarness()

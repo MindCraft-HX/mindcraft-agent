@@ -240,6 +240,7 @@ const adapter = createBrowserPreviewAdapter({ controller })
 // primary 时分页 = 移回 secondary。
 const storeSnapshot = shallowRef(store.getSnapshot())
 let unsubscribeLayout = null
+let unsubscribeBoundsSync = null
 
 const splitTarget = computed(() => {
   const group = storeSnapshot.value.layout.groups.find(candidate => candidate.itemIds.includes(WEB_PREVIEW_ITEM_ID))
@@ -364,12 +365,17 @@ onMounted(() => {
   adapterRuntime?.notifyAdapterChanged(WEB_PREVIEW_ITEM_ID)
   document.addEventListener('keydown', onShortcutKeydown, true)
   unsubscribeLayout = store.subscribe(next => { storeSnapshot.value = next })
+  // 分隔条拖动结束 / 分屏模式切换 / 最大化恢复后布局比例变化：同步重算
+  // 原生预览 view 的 bounds（ResizeObserver 之外的双保险）
+  unsubscribeBoundsSync = store.subscribe(() => { controller.scheduleBounds?.() })
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onShortcutKeydown, true)
   if (unsubscribeLayout) unsubscribeLayout()
   unsubscribeLayout = null
+  if (unsubscribeBoundsSync) unsubscribeBoundsSync()
+  unsubscribeBoundsSync = null
   if (unbindAdapter) unbindAdapter()
   unbindAdapter = null
   // B6 review A4：显式释放 adapter 的 subscribeChange 订阅（卫生项，

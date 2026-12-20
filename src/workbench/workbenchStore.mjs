@@ -30,6 +30,8 @@ import {
   mergeSecondaryGroup,
   resizeGroups,
   setInputDockExpandedSize,
+  setSplitMode,
+  setAgentSidebarMode,
   PRIMARY_GROUP_ID,
   SECONDARY_GROUP_ID,
 } from './layoutModel.mjs'
@@ -44,6 +46,8 @@ const OPS = {
   mergeSecondary: layout => mergeSecondaryGroup(layout),
   resize: (layout, [primarySize]) => resizeGroups(layout, primarySize),
   setInputDockExpandedSize: (layout, [px]) => setInputDockExpandedSize(layout, px),
+  setSplitMode: (layout, [mode]) => setSplitMode(layout, mode),
+  setAgentSidebarMode: (layout, [mode]) => setAgentSidebarMode(layout, mode),
 }
 
 function sameLayout(a, b) {
@@ -220,6 +224,10 @@ export function createWorkbenchStore({
     resize(primarySize) { return dispatch('resize', [primarySize]) },
     /** T5e：input dock 展开高度偏好持久化（设计 8.1）——typed op 公共入口。 */
     setInputDockExpandedSize(px) { return dispatch('setInputDockExpandedSize', [px]) },
+    /** 分屏模式偏好（auto/focus/standard）：显式 focus/standard 同步套用预设比例。 */
+    setSplitMode(mode) { return dispatch('setSplitMode', [mode]) },
+    /** Agent 会话侧栏折叠偏好（auto/collapsed/expanded），持久化在 layout.ui。 */
+    setAgentSidebarMode(mode) { return dispatch('setAgentSidebarMode', [mode]) },
 
     /**
      * 模块全屏（临时最大化）：groupId 为 PRIMARY/SECONDARY 时该 group 整窗

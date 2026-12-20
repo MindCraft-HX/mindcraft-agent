@@ -1,14 +1,19 @@
 'use strict'
 
-// 与 renderer layoutModel 同口径（边界12-③）：v2 = 当前版本；v1 = 边界8 前
-// 旧默认（0.62/0.38）载荷，仍接受并原样透传版本号——迁移由 renderer 的
-// normalizeLayout 按版本完成，main 不改写版本，否则 v2 写盘会被校验拒绝。
-const VERSION = 2
-const LEGACY_VERSION = 1
+// 与 renderer layoutModel 同口径（边界12-③ + 专注分栏 v3）：v3 = 当前版本；
+// v1/v2 = 旧载荷，仍接受并原样透传版本号——迁移由 renderer 的
+// normalizeLayout 按版本完成，main 不改写版本，否则 v3 写盘会被校验拒绝。
+const VERSION = 3
+const LEGACY_VERSIONS = new Set([1, 2])
 const PRIMARY_GROUP_ID = 'group-primary'
 const SECONDARY_GROUP_ID = 'group-secondary'
 const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
+const SPLIT_MODES = new Set(['auto', 'focus', 'standard'])
+const AGENT_SIDEBAR_MODES = new Set(['auto', 'collapsed', 'expanded'])
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+// 专注分栏允许 primary 低至 15%（secondary 互补 85%）；标准分屏仍在 20%–80%。
+const MIN_GROUP_SIZE = 0.15
+const MAX_SECONDARY_SIZE = 0.85
 
 function safeString(value, limit = 1024) {
   return typeof value === 'string' && value.length > 0 && value.length <= limit && !UNSAFE_KEYS.has(value)
@@ -25,8 +30,8 @@ function validateItem(itemId, raw) {
 
 function validateGroup(raw, expectedId, itemIds) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.id !== expectedId) return null
-  const maxSize = expectedId === PRIMARY_GROUP_ID ? 1 : 0.8
-  if (!Number.isFinite(raw.size) || raw.size < 0.2 || raw.size > maxSize || !Array.isArray(raw.itemIds)) return null
+  const maxSize = expectedId === PRIMARY_GROUP_ID ? 1 : MAX_SECONDARY_SIZE
+  if (!Number.isFinite(raw.size) || raw.size < MIN_GROUP_SIZE || raw.size > maxSize || !Array.isArray(raw.itemIds)) return null
   const ids = []
   for (const itemId of raw.itemIds) {
     if (!safeString(itemId) || !itemIds.has(itemId) || ids.includes(itemId)) return null
@@ -36,10 +41,22 @@ function validateGroup(raw, expectedId, itemIds) {
   return { id: expectedId, size: raw.size, activeItemId: raw.activeItemId, itemIds: ids }
 }
 
+function validateUi(raw) {
+  if (raw === undefined) return undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const splitMode = raw.splitMode === undefined ? 'auto' : raw.splitMode
+  const agentSidebar = raw.agentSidebar === undefined ? 'auto' : raw.agentSidebar
+  const manualRatio = raw.manualRatio === undefined ? false : raw.manualRatio
+  if (!SPLIT_MODES.has(splitMode)) return null
+  if (!AGENT_SIDEBAR_MODES.has(agentSidebar)) return null
+  if (typeof manualRatio !== 'boolean') return null
+  return { splitMode, agentSidebar, manualRatio }
+}
+
 /** Strict main-process schema for persisted renderer descriptors. */
 function validateWorkbenchLayout(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)
-    || (raw.version !== VERSION && raw.version !== LEGACY_VERSION) || raw.orientation !== 'horizontal') return null
+    || (raw.version !== VERSION && !LEGACY_VERSIONS.has(raw.version)) || raw.orientation !== 'horizontal') return null
   if (!Number.isSafeInteger(raw.revision) || raw.revision < 0 || !raw.items || typeof raw.items !== 'object' || Array.isArray(raw.items)) return null
   if (!Array.isArray(raw.groups) || raw.groups.length < 1 || raw.groups.length > 2) return null
   if (!raw.inputDock || !Number.isFinite(raw.inputDock.expandedSizePx) || raw.inputDock.expandedSizePx < 240 || raw.inputDock.expandedSizePx > 900) return null
@@ -62,7 +79,10 @@ function validateWorkbenchLayout(raw) {
   if (claimed.size + (secondary ? secondary.itemIds.length : 0) !== itemIds.size) return null
   if (raw.activeGroupId !== PRIMARY_GROUP_ID && (!secondary || raw.activeGroupId !== SECONDARY_GROUP_ID)) return null
 
-  return {
+  const ui = validateUi(raw.ui)
+  if (ui === null) return null
+
+  const layout = {
     version: raw.version,
     revision: raw.revision,
     orientation: 'horizontal',
@@ -71,6 +91,8 @@ function validateWorkbenchLayout(raw) {
     items,
     inputDock: { expandedSizePx: raw.inputDock.expandedSizePx },
   }
+  if (ui !== undefined) layout.ui = ui
+  return layout
 }
 
 module.exports = { validateWorkbenchLayout }
