@@ -1,5 +1,6 @@
 import { applyToolResult } from '../../agentCommon/utils/helpers.js'
 import { isAuthFailureText } from '../../agentCommon/utils/turnFailureModel.mjs'
+import { isPlaceholderSessionCliId } from '../../agentCommon/utils/sessionRuntimeState.mjs'
 import {
   createAgentStreamComposable,
   normalizeToolStatus,
@@ -94,9 +95,14 @@ export function useCodebuddyAgentStream({
       // CLI 在启动消息里报告的 `/` 命令清单：只保存在内存里，输入框的命令菜单只读这份清单。
       if (Array.isArray(msg.slashCommands)) tab._slashCommands = msg.slashCommands
       // 新会话首轮立即学习 CLI id；已有 resume 绑定不被覆盖。
-      if (msg.session_id && !tab.cliSessionId) {
-        tab.cliSessionId = String(msg.session_id)
-        throttledSave()
+      // 编排物化会话初始 cliSessionId 可能是占位 chatKey（等于 sessionId / session-orch-*）：
+      // 必须立即换成真实 CLI UUID，否则刷新时扫描缓存失配、同一会话出现两行。
+      if (msg.session_id && (!tab.cliSessionId || isPlaceholderSessionCliId(tab))) {
+        const nextCliSessionId = String(msg.session_id)
+        if (tab.cliSessionId !== nextCliSessionId) {
+          tab.cliSessionId = nextCliSessionId
+          throttledSave()
+        }
       }
       return true
     }

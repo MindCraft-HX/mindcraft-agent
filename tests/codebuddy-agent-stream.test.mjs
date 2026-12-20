@@ -32,7 +32,7 @@ function mkStream(tabOverrides = {}, streamOverrides = {}) {
     onNewMessage() {}, trimMessages() {},
     ...streamOverrides,
   })
-  const send = (msg) => stream.onAgentMessage({ sessionId: SID, msg: { _runId: 'r1', ...msg } })
+  const send = (msg) => stream.onAgentMessage({ sessionId: tab.sessionId, msg: { _runId: 'r1', ...msg } })
   return { tab, stream, send, saves }
 }
 
@@ -318,4 +318,16 @@ test('turn.completed closes tool cards that never received item.completed, wheth
     // 失败 / 中止不代表这些工具本身失败：只收尾，不标红（各自的状态由自己的 item.completed 表达）
     assert.deepEqual(statuses(), ['done', 'done'], `success=${success}`)
   }
+})
+
+test('编排物化会话的占位 cliSessionId（等于 session-orch chatKey）会被 system/init 换成真实 CLI id', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { tab, send, saves } = mkStream({
+    sessionId: 'session-orch-cbb-abc',
+    cliSessionId: 'session-orch-cbb-abc',
+  })
+  send(initEvent('cli-real-cb'))
+  assert.equal(tab.cliSessionId, 'cli-real-cb', '占位 chatKey 不能阻止首轮学习真实 CLI id')
+  t.mock.timers.tick(3000)
+  assert.equal(saves.length, 1)
 })

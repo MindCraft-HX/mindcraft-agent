@@ -852,12 +852,17 @@ function getLatestChatId(chats = []) {
 
 /** 扫描 summary → chat 对象（chatKey=cliSessionId 稳定派生 id/sessionId） */
 function buildChatFromSessionSummary(summary) {
-  const chatKey = summary.chatKey || summary.cliSessionId || `${profile.sessionPrefix}${nextChatId()}-${Date.now()}`
+  const chatKey = String(summary.chatKey || summary.cliSessionId || `${profile.sessionPrefix}${nextChatId()}-${Date.now()}`)
   const chatId = `chat-${chatKey}`
+  // 摘要 chatKey 可能已是最终 sessionId（如编排会话 session-orch-*，或主进程返回的
+  // <provider>-session-*）：避免二次拼接 provider 前缀造成扫描与运行态会话 id 分叉。
+  const sessionId = chatKey.startsWith(profile.sessionPrefix) || chatKey.startsWith('session-')
+    ? chatKey
+    : `${profile.sessionPrefix}${chatKey}`
   return makeRestoredChat({
     id: chatId,
     name: summary.title || `${t('chat.sessionPrefix')}${String(chatKey).slice(-8)}`,
-    sessionId: `${profile.sessionPrefix}${chatKey}`,
+    sessionId,
     cliSessionId: summary.cliSessionId || chatKey,
     filePath: summary.filePath || '',
     cwd: summary.cwd || '',

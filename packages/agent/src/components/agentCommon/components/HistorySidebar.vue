@@ -362,8 +362,16 @@ function sidebarSessionKeyVariants(rawKey) {
   if (!key) return variants
   const add = (value) => { if (value && !variants.includes(value)) variants.push(value) }
   add(key)
-  while (key.startsWith('session-')) {
-    key = key.slice('session-'.length)
+  for (let guard = 0; guard < 8; guard++) {
+    let next = ''
+    if (key.startsWith('session-')) {
+      next = key.slice('session-'.length)
+    } else {
+      const prefixed = key.match(/^[a-z0-9][a-z0-9_-]*?-session-(.+)$/i)
+      if (prefixed) next = prefixed[1]
+    }
+    if (!next || next === key) break
+    key = next
     add(key)
   }
   return variants
@@ -373,14 +381,22 @@ function sidebarIsPlaceholderCliId(session) {
   const cli = String(session?.cliSessionId || '').trim()
   if (!cli) return true
   const sessionId = String(session?.sessionId || '').trim()
-  if (!sessionId.startsWith('session-')) return false
-  return cli === sessionId || sessionId === `session-${cli}` || sessionId.slice('session-'.length) === cli
+  if (!sessionId) return false
+  if (cli === sessionId) return true
+  const sessionVariants = sidebarSessionKeyVariants(sessionId)
+  const looksOrchestrated = sessionVariants.some(
+    variant => variant.startsWith('session-orch-') || variant.startsWith('orch-'),
+  )
+  if (!looksOrchestrated) return false
+  const cliVariants = sidebarSessionKeyVariants(cli)
+  return cliVariants.some(variant => sessionVariants.includes(variant))
 }
 
 function sidebarSessionIdentityKeys(session) {
   const keys = []
   const add = (key) => { if (key && !keys.includes(key)) keys.push(key) }
   for (const variant of sidebarSessionKeyVariants(session?.sessionId)) add(`session:${variant}`)
+  for (const variant of sidebarSessionKeyVariants(session?.chatKey)) add(`session:${variant}`)
   const id = String(session?.id || '').trim()
   if (id) {
     add(`id:${id}`)

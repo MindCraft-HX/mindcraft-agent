@@ -108,3 +108,96 @@ test('HistorySidebar keeps the active/scan representative id and merges scan met
   assert.match(text, /修复3-Composer与思考强度/)
   assert.match(text, /MB/)
 })
+
+test('HistorySidebar merges Codex orchestrated runtime row with provider-prefixed scan row', async () => {
+  const scanned = {
+    id: 'chat-session-orch-cdx-abc',
+    sessionId: 'codex-session-session-orch-cdx-abc',
+    cliSessionId: 'thread-cdx',
+    filePath: 'C:/Users/demo/.codex/sessions/thread-cdx.jsonl',
+    name: 'Codex 编排会话',
+    thinking: false,
+    messages: [],
+    updatedAt: Date.now(),
+    fileSize: 4096,
+  }
+  const running = {
+    id: 'chat-session-orch-cdx-abc',
+    sessionId: 'session-orch-cdx-abc',
+    cliSessionId: 'session-orch-cdx-abc',
+    name: 'Codex 编排会话',
+    thinking: true,
+    messages: [],
+  }
+  const html = await renderComponent(sidebar.component, {
+    sessions: [scanned, running],
+    activeId: running.id,
+    sidebarOpen: true,
+  }, { locales })
+  assert.equal((html.match(/data-kb-sid="/g) || []).length, 1)
+  assert.equal((html.match(/data-kb-sid="chat-session-orch-cdx-abc"/g) || []).length, 1)
+  assert.equal((html.match(/class="thinking-dot"/g) || []).length, 1)
+  assert.match(textOf(html), /4\.0 KB/)
+})
+
+test('HistorySidebar merges Antigravity orchestrated runtime row with fallback scan row by cliSessionId', async () => {
+  const scanned = {
+    id: 'chat-antigravity-session-cli-ag',
+    sessionId: 'antigravity-session-cli-ag',
+    cliSessionId: 'cli-ag',
+    filePath: 'C:/Users/demo/.antigravity/cli-ag.jsonl',
+    name: 'AGY 编排会话',
+    thinking: false,
+    messages: [],
+    updatedAt: Date.now(),
+    fileSize: 2048,
+  }
+  const running = {
+    id: 'chat-session-orch-ag-abc',
+    sessionId: 'session-orch-ag-abc',
+    cliSessionId: 'cli-ag',
+    name: 'AGY 编排会话',
+    thinking: true,
+    messages: [],
+  }
+  const html = await renderComponent(sidebar.component, {
+    sessions: [scanned, running],
+    activeId: running.id,
+    sidebarOpen: true,
+  }, { locales })
+  assert.equal((html.match(/data-kb-sid="/g) || []).length, 1)
+  assert.equal((html.match(/data-kb-sid="chat-session-orch-ag-abc"/g) || []).length, 1)
+  assert.equal((html.match(/class="thinking-dot"/g) || []).length, 1)
+  assert.match(textOf(html), /2\.0 KB/)
+})
+
+test('HistorySidebar merges WorkBuddy orchestrated runtime row with bare cliSessionId scan row', async () => {
+  const scanned = {
+    id: 'chat-cli-cb',
+    sessionId: 'codebuddy-session-cli-cb',
+    cliSessionId: 'cli-cb',
+    filePath: 'C:/Users/demo/.codebuddy/projects/demo/cli-cb.jsonl',
+    name: 'WB 编排会话',
+    thinking: false,
+    messages: [],
+    updatedAt: Date.now(),
+    fileSize: 8192,
+  }
+  const running = {
+    id: 'chat-session-orch-cbb-abc',
+    sessionId: 'session-orch-cbb-abc',
+    cliSessionId: 'cli-cb',
+    name: 'WB 编排会话',
+    thinking: true,
+    messages: [],
+  }
+  const html = await renderComponent(sidebar.component, {
+    sessions: [scanned, running],
+    activeId: running.id,
+    sidebarOpen: true,
+  }, { locales })
+  assert.equal((html.match(/data-kb-sid="/g) || []).length, 1)
+  assert.equal((html.match(/data-kb-sid="chat-session-orch-cbb-abc"/g) || []).length, 1)
+  assert.equal((html.match(/class="thinking-dot"/g) || []).length, 1)
+  assert.match(textOf(html), /8\.0 KB/)
+})
