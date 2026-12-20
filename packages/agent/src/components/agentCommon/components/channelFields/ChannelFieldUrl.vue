@@ -38,14 +38,14 @@ defineEmits(['update:modelValue', 'preset-selected'])
 </script>
 
 <style scoped>
-.cf-group { display: flex; flex-direction: column; gap: 5px; }
+.cf-group { display: flex; flex-direction: column; gap: 4px; }
 .cf-group.is-disabled { opacity: 0.6; pointer-events: none; }
 .cf-label-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .cf-label { font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
 .cf-hint { margin-left: 4px; color: var(--cc-text-dim); font-weight: 400; }
 .setting-tip { font-size: 12px; color: var(--cc-text-dim); line-height: 1.4; }
 .setting-base :deep(.api-base-input__field) {
-  padding: 7px 36px 7px 10px;
+  padding: 6px 36px 6px 10px;
   border-color: var(--cc-border);
   background-color: var(--cc-bg-tertiary);
   font-family: 'Cascadia Code', Consolas, monospace;

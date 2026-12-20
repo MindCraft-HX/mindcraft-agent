@@ -170,6 +170,13 @@ test('the channel dialog mirrors Codex / Claude Code: presets, several models, a
   assert.match(manager, /props\.api\.probe\(\{ providerId: provider\.id \|\| '', url: provider\.url \|\| '' \}\)/)
   assert.match(manager, /clone\.models = toModelIds\(clone\.models, clone\.model\)/)
   assert.match(manager, /function mirrorDeclaredModels\(/)
+  // 旧调用方兼容清理：公开行的 hasApiKey / clearApiKey 这类渲染层标记不落盘
+  assert.match(manager, /delete clone\.clearApiKey/)
+  assert.match(manager, /delete clone\.hasApiKey/)
+  const legacyClean = loadCleanProvider(manager, 'antigravity')
+  const cleanedWithKeyFlag = legacyClean({ name: 'A', hasApiKey: true, clearApiKey: true, model: 'm', models: ['m'] })
+  assert.equal('hasApiKey' in cleanedWithKeyFlag, false)
+  assert.equal('clearApiKey' in cleanedWithKeyFlag, false)
 })
 
 test('every model saved by the dialog reaches the stored channel and the composer list', () => {

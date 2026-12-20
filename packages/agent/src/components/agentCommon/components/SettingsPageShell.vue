@@ -27,4 +27,25 @@ const headerVisible = computed(() => (props.showHeader === null ? !props.embedde
 
 <style lang="scss" scoped>
 @use '../styles/settings-page';
+
+/* 总设置框的滚动容器（shared-settings-body / 标签条）在本组件之外；在设置页挂载期间统一换成
+   细、低调、跟随主题的滚动条，避免 Chromium 默认的亮白色滚动条。 */
+:global(.shared-settings-body),
+:global(.shared-settings-tabs-scroll) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--cc-scrollbar-thumb) transparent;
+}
+:global(.shared-settings-body::-webkit-scrollbar),
+:global(.shared-settings-tabs-scroll::-webkit-scrollbar) { width: 6px; height: 6px; }
+:global(.shared-settings-body::-webkit-scrollbar-track),
+:global(.shared-settings-tabs-scroll::-webkit-scrollbar-track) { background: transparent; }
+:global(.shared-settings-body::-webkit-scrollbar-thumb),
+:global(.shared-settings-tabs-scroll::-webkit-scrollbar-thumb) {
+  background: var(--cc-scrollbar-thumb);
+  border-radius: 3px;
+}
+:global(.shared-settings-body::-webkit-scrollbar-thumb:hover),
+:global(.shared-settings-tabs-scroll::-webkit-scrollbar-thumb:hover) {
+  background: var(--cc-scrollbar-thumb-hover);
+}
 </style>

@@ -51,7 +51,7 @@ const normalizedOptions = computed(() => (Array.isArray(props.options) ? props.o
 </script>
 
 <style scoped>
-.cf-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.cf-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .cf-group.is-inline { flex-direction: row; align-items: center; gap: 8px; }
 .cf-group.is-inline .cf-label { white-space: nowrap; }
 .cf-group.is-inline .cf-select-wrap { width: 220px; }

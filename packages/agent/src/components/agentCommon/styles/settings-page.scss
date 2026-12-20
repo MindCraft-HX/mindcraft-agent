@@ -66,6 +66,19 @@
   }
 }
 
+// ---------- 细滚动条：跟随主题、低调不抢眼（Chromium 默认滚动条在深色主题下是亮白色） ----------
+@mixin thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--cc-scrollbar-thumb) transparent;
+  &::-webkit-scrollbar { width: 6px; height: 6px; }
+  &::-webkit-scrollbar-track { background: transparent; }
+  &::-webkit-scrollbar-thumb {
+    background: var(--cc-scrollbar-thumb);
+    border-radius: 3px;
+  }
+  &::-webkit-scrollbar-thumb:hover { background: var(--cc-scrollbar-thumb-hover); }
+}
+
 // ---------- 卡片 ----------
 .settings-overlay {
   position: fixed;
@@ -94,14 +107,18 @@
   overflow-x: hidden;
   overflow-y: auto;
   max-height: 80vh;
+  @include thin-scrollbar;
 }
-// 嵌在总设置框（codeHub/SharedSettings.vue）里时不再是一张居中的小卡片：
-// 去掉自己的边框、阴影和限宽，铺满外层框的宽度，滚动交给外层。
-// 四家 Agent 的页面都走这一条，所以和总框左右对齐、彼此宽度一致。
+// 嵌在总设置框（codeHub/SharedSettings.vue）里时去掉自己的边框、阴影，但仍保留紧凑的内容宽度：
+// 外层框 1080px 宽，这里限制到 680px 并居中（与旧版小卡片/表单宽度接近），滚动交给外层。
+// 四家 Agent 的页面都走这一条，所以四家宽度、留白与密度一致。
 .settings-overlay--embedded {
   display: block;
   .settings-panel {
-    width: 100%;
+    // 用 width 写死紧凑宽度：外层 SharedSettings 的 :deep(.settings-panel) 会把 max-width 覆盖成 100%。
+    width: 680px;
+    max-width: 100%;
+    margin: 0 auto;
     max-height: none;
     overflow: visible;
     border: none;
@@ -109,13 +126,13 @@
     box-shadow: none;
     background: transparent;
   }
-  .settings-section { padding: 16px 28px 18px; }
+  .settings-section { padding: 12px 18px 14px; }
 }
 .settings-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--cc-border);
   font-size: 13px;
   font-weight: 600;
@@ -140,7 +157,7 @@
 
 // ---------- 分区块：统一内边距，区块之间一条发丝线 ----------
 .settings-section {
-  padding: 14px 16px 16px;
+  padding: 12px 16px 14px;
   flex-shrink: 0;
   min-width: 0;
 }
@@ -151,8 +168,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 22px;
-  margin-bottom: 10px;
+  min-height: 20px;
+  margin-bottom: 8px;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.05em;
@@ -160,9 +177,9 @@
 }
 .settings-section-action { margin-left: auto; }
 .settings-section-note {
-  margin: -4px 0 10px;
+  margin: -2px 0 8px;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--cc-text-dim);
   overflow-wrap: anywhere;
 }
@@ -175,7 +192,7 @@
   min-height: 28px;
   min-width: 0;
 }
-.theme-row + .theme-row { margin-top: 6px; }
+.theme-row + .theme-row { margin-top: 4px; }
 .theme-label {
   font-size: 13px;
   color: var(--cc-text);
@@ -237,19 +254,19 @@
   min-width: 0;
 }
 .sp-empty {
-  padding: 14px 8px;
+  padding: 10px 8px;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--cc-text-dim);
 }
 .sp-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 48px;
-  padding: 6px 8px;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 8px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 7px;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s;
   &:hover { background: var(--cc-bg-hover); }
@@ -259,12 +276,12 @@
   }
 }
 .sp-item-avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   background: var(--cc-bg-hover);
   color: var(--cc-text-muted);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   flex-shrink: 0;
   display: flex;
@@ -280,7 +297,7 @@
   min-width: 0;
 }
 .sp-item-name {
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.3;
   color: var(--cc-text);
   white-space: nowrap;
@@ -290,7 +307,7 @@
 .sp-item-url {
   margin-top: 1px;
   font-size: 11px;
-  line-height: 1.4;
+  line-height: 1.3;
   color: var(--cc-text-dim);
   white-space: nowrap;
   overflow: hidden;
@@ -300,8 +317,8 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 22px;
-  padding: 0 9px;
+  height: 20px;
+  padding: 0 8px;
   border-radius: 999px;
   background: var(--cc-primary-bg);
   color: var(--cc-primary);
@@ -320,12 +337,12 @@
 /* 行内操作：“启用”是带边框的文字按钮，其余是有提示（title）的图标按钮。 */
 .sp-item-btn {
   @include control-button;
-  height: 26px;
-  padding: 0 10px;
+  height: 24px;
+  padding: 0 8px;
   background: transparent;
   svg {
-    width: 14px;
-    height: 14px;
+    width: 12px;
+    height: 12px;
     flex-shrink: 0;
     display: block;
   }
@@ -339,7 +356,7 @@
     }
   }
   &.icon {
-    width: 26px;
+    width: 24px;
     padding: 0;
     border-color: transparent;
     color: var(--cc-text-dim);
@@ -377,11 +394,11 @@
 }
 @keyframes settings-spin { to { transform: rotate(360deg); } }
 .sp-add-btn {
-  margin-top: 10px;
+  margin-top: 8px;
   width: 100%;
-  height: 34px;
+  height: 30px;
   border: 1px dashed var(--cc-border-strong);
-  border-radius: 8px;
+  border-radius: 7px;
   background: none;
   color: var(--cc-text-dim);
   font-size: 12px;

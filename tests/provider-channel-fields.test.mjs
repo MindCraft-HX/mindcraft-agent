@@ -215,7 +215,9 @@ test('ChannelFieldSecret masks the key by default, offers the apply link and tog
   })
   assert.match(html, /<input[^>]*type="password"/)
   assert.match(html, /autocomplete="new-password"/)
-  assert.match(html, /placeholder="已保存 Key；留空保持不变"/)
+  assert.match(html, /placeholder="已配置 API Key（留空保持不变）"/)
+  assert.match(html, /data-testid="channel-api-key-saved"/)
+  assert.match(html, /已配置 API Key（留空保持不变）/)
   assert.match(html, /用于身份认证，支持官方 Key、第三方代理 Key 或自建 Key。/)
   assert.match(html, /href="https:\/\/www\.mindcraft\.com\.cn\/#\/apiKeys"/)
   assert.match(html, /申请 API Key →/)
@@ -351,6 +353,10 @@ test('ChannelFieldModelSlots renders fetch/test actions, probe result, picker gr
   assert.match(html, /data-testid="channel-extra-model"/)
   assert.match(html, /extra-model/)
   assert.match(html, /data-testid="channel-add-model"/)
+  assert.match(html, /data-testid="channel-add-model-btn"[^>]*>添加<\/button>/)
+  assert.match(html, /data-testid="channel-other-models"/)
+  assert.match(html, /模型设置/)
+  assert.match(html, /分档映射（高级）仅在渠道支持时显示/)
   assert.match(html, /advanced-slot/)
   assert.match(html, /默认模型/)
   assert.match(html, /其他模型/)
@@ -376,6 +382,55 @@ test('ChannelFieldModelSlots renders fetch/test actions, probe result, picker gr
   })
   assert.doesNotMatch(blank, /channel-probe-result/)
   assert.doesNotMatch(blank, /channel-model-picker/)
+  assert.match(blank, /尚未添加其他模型/)
+})
+
+test('ChannelFieldModelSlots add action keeps Enter support and reports empty / duplicate input without clearing it', () => {
+  const runtime = createRuntime()
+  const filename = path.join(FIELD_DIR, 'ChannelFieldModelSlots.vue')
+  const component = loadComponent(runtime, filename)
+  const source = fs.readFileSync(filename, 'utf8')
+  assert.match(source, /@keydown\.enter\.prevent="addExtra"/)
+  assert.match(source, /@click="addExtra"/)
+  assert.match(source, /agent\.modelAddEmpty/)
+  assert.match(source, /agent\.modelAlreadyAdded/)
+
+  const makeRef = value => ({ value })
+  const state = {
+    newModel: makeRef('   '),
+    addFeedback: makeRef(''),
+    selectedIds: { value: ['model-a', 'model-b'] },
+    props: { otherModels: ['model-b'] },
+    emitted: [],
+  }
+  const emit = (event, value) => state.emitted.push([event, value])
+  // addExtra 用到 newModel / addFeedback / selectedIds / props / emit。
+  const start = source.indexOf('function addExtra(')
+  const end = source.indexOf('\nconst addFeedback', start)
+  assert.ok(start >= 0 && end > start, 'addExtra slice not found')
+  const addExtra = new Function('newModel', 'addFeedback', 'selectedIds', 'props', 'emit',
+    `${source.slice(start, end)}\nreturn addExtra`)(
+    state.newModel, state.addFeedback, state.selectedIds, state.props, emit)
+
+  // 空输入：提示但不添加，输入内容不清空
+  addExtra()
+  assert.equal(state.addFeedback.value, 'empty')
+  assert.deepEqual(state.emitted, [])
+  assert.equal(state.newModel.value, '   ')
+
+  // 重复（包括默认模型）：提示但不添加，输入内容不清空
+  state.newModel.value = 'model-a'
+  addExtra()
+  assert.equal(state.addFeedback.value, 'duplicate')
+  assert.deepEqual(state.emitted, [])
+  assert.equal(state.newModel.value, 'model-a')
+
+  // 正常添加：去空格、清空输入、清掉提示
+  state.newModel.value = '  model-c  '
+  addExtra()
+  assert.equal(state.addFeedback.value, '')
+  assert.equal(state.newModel.value, '')
+  assert.deepEqual(state.emitted, [['update:otherModels', ['model-b', 'model-c']]])
 })
 
 // ── ProviderChannelForm ───────────────────────────────────────────────────────────
@@ -409,6 +464,9 @@ test('ProviderChannelForm renders the unified field order, copy overrides, avata
   assert.match(html, /名称/)
   assert.match(html, /备注/)
   assert.match(html, /API Key/)
+  assert.match(html, /placeholder="已配置 API Key（留空保持不变）"/)
+  assert.match(html, /data-testid="channel-api-key-saved"/)
+  assert.match(html, /已配置 API Key/)
   assert.match(html, /用于身份认证，支持官方 Key、第三方代理 Key 或自建 Key。/)
   assert.match(html, /申请 API Key →/)
   assert.match(html, /API 请求地址/)
@@ -425,6 +483,9 @@ test('ProviderChannelForm renders the unified field order, copy overrides, avata
   })
   assert.match(fresh, /新增渠道/)
   assert.match(fresh, /class="pf-avatar"[^>]*>\?<\/div>/)
+  // 新增渠道没有已存 Key：不显示已配置徽标，占位是“输入 API Key”
+  assert.doesNotMatch(fresh, /data-testid="channel-api-key-saved"/)
+  assert.match(fresh, /placeholder="输入 API Key"/)
   // copy 覆盖标题 / 字段标签 / 地址标签
   const customCopy = await render(runtime, component, {
     visible: true, provider: {}, isNew: true, api: {},

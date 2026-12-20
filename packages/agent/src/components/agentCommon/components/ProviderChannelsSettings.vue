@@ -239,7 +239,9 @@ function cleanProvider(provider) {
     ? ''
     : (props.kind === 'antigravity' || props.kind === 'codebuddy' ? props.kind : '')
   const clone = JSON.parse(JSON.stringify(provider || {}))
+  // 渲染层临时字段不落盘：clearApiKey 是旧删除指令，hasApiKey 只是公开行的“已存 Key”标记。
   delete clone.clearApiKey
+  delete clone.hasApiKey
   // 渠道声明的全部模型：默认模型在前，字符串或 { id } 条目都归一成 ID。
   clone.models = toModelIds(clone.models, clone.model)
   mirrorDeclaredModels(clone, kind)
@@ -427,6 +429,7 @@ function addProvider() {
     ...(kind === 'antigravity' ? { runMode: 'default', noProxy: true } : kind === 'codebuddy' ? { permissionMode: 'readonly' } : {}),
   })
   draftHadApiKey.value = false
+  draft.value.hasApiKey = false
   formVisible.value = true
 }
 
@@ -437,7 +440,9 @@ function openEdit(index) {
   editingIndex.value = index
   selectedIdx.value = index
   draft.value = cleanProvider({ ...provider, key: '' })
+  // 公开行只有 hasApiKey 标记、没有明文 Key；表单据此显示“已配置 API Key（留空保持不变）”。
   draftHadApiKey.value = provider.hasApiKey === true
+  draft.value.hasApiKey = draftHadApiKey.value
   formVisible.value = true
 }
 
