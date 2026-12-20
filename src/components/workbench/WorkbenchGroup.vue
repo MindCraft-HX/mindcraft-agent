@@ -9,8 +9,10 @@
       :is-active-group="isActiveGroup"
       :reserve-window-controls="reserveWindowControls"
       :paged-toggle="pagedToggle"
-      :split-mode-label="splitModeLabel"
-      :split-mode-title="splitModeTitle"
+      :split-mode="splitMode"
+      :split-mode-options="splitModeOptions"
+      :split-mode-switch-label="splitModeSwitchLabel"
+      :can-split="canSplit"
       :dragged-tab="draggedTab"
       @activate="tab => emit('activate', group.id, tab)"
       @close="tab => emit('close-item', tab)"
@@ -19,7 +21,7 @@
       @tab-drag-start="tab => emit('tab-drag-start', tab, group.id)"
       @tab-drag-end="() => emit('tab-drag-end')"
       @toggle-paged="() => emit('toggle-paged')"
-      @cycle-split-mode="() => emit('cycle-split-mode')"
+      @select-split-mode="mode => emit('select-split-mode', mode)"
     />
     <!--
       group content anchor 常驻（设计 3.1）：即使 group 暂时不在布局中
@@ -51,15 +53,18 @@ const props = defineProps({
   reserveWindowControls: { type: Boolean, default: true },
   // 分页按钮 i18n key（边界11）：仅主栏 strip 非空（shell 判定下发）
   pagedToggle: { type: String, default: '' },
-  // 分屏模式按钮（专注分栏 / 标准分屏 / 单屏）：仅激活 group 的 strip 渲染
-  splitModeLabel: { type: String, default: '' },
-  splitModeTitle: { type: String, default: '' },
+  // 分屏模式分段控件（单屏 / 标准分屏 / 专注分栏）：仅激活/整窗 group 的
+  // strip 渲染（空串隐藏）。splitModeOptions 由 shell 翻译后下发。
+  splitMode: { type: String, default: '' },
+  splitModeOptions: { type: Array, default: () => [] },
+  splitModeSwitchLabel: { type: String, default: '' },
+  canSplit: { type: Boolean, default: false },
   // 双 group 时 primary 的比例（拖动中为本地预览值）；单 group 为 null
   sizeFraction: { type: Number, default: null },
   // 跨组拖拽：仅当拖源在另一 group 时 shell 传入该 tab，本 strip 成为移动目标
   draggedTab: { type: Object, default: null },
 })
-const emit = defineEmits(['activate', 'close-item', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'toggle-paged', 'cycle-split-mode'])
+const emit = defineEmits(['activate', 'close-item', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'toggle-paged', 'select-split-mode'])
 
 const anchorId = computed(() => anchorIdForGroup(props.group.id))
 

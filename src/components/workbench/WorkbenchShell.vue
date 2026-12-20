@@ -11,8 +11,10 @@
       :is-active-group="snapshot.layout.activeGroupId === PRIMARY_GROUP_ID"
       :reserve-window-controls="!secondaryVisible"
       :paged-toggle="pagedToggleTitleKey"
-      :split-mode-label="splitModeLabelFor(PRIMARY_GROUP_ID)"
-      :split-mode-title="splitModeTitle"
+      :split-mode="modeControlFor(PRIMARY_GROUP_ID)"
+      :split-mode-options="splitModeOptions"
+      :split-mode-switch-label="splitModeSwitchLabel"
+      :can-split="twoGroups"
       :size-fraction="sizeFractionFor(PRIMARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(PRIMARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(PRIMARY_GROUP_ID)"
@@ -23,7 +25,7 @@
       @tab-drag-start="onTabDragStart"
       @tab-drag-end="onTabDragEnd"
       @toggle-paged="onTogglePaged"
-      @cycle-split-mode="onCycleSplitMode"
+      @select-split-mode="onSelectSplitMode"
     />
     <div
       v-if="splitterVisible"
@@ -40,8 +42,10 @@
       :tabs="tabsFor(SECONDARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === SECONDARY_GROUP_ID"
       :reserve-window-controls="secondaryVisible"
-      :split-mode-label="splitModeLabelFor(SECONDARY_GROUP_ID)"
-      :split-mode-title="splitModeTitle"
+      :split-mode="modeControlFor(SECONDARY_GROUP_ID)"
+      :split-mode-options="splitModeOptions"
+      :split-mode-switch-label="splitModeSwitchLabel"
+      :can-split="twoGroups"
       :size-fraction="sizeFractionFor(SECONDARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(SECONDARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(SECONDARY_GROUP_ID)"
@@ -51,7 +55,7 @@
       @move-tab="onMoveTab"
       @tab-drag-start="onTabDragStart"
       @tab-drag-end="onTabDragEnd"
-      @cycle-split-mode="onCycleSplitMode"
+      @select-split-mode="onSelectSplitMode"
     />
     <!-- parking anchor：hidden resident singleton 的栖身处（永不销毁） -->
     <div :id="PARKING_ANCHOR_ID" class="wb-parking-anchor" v-show="false"></div>
@@ -95,6 +99,7 @@ import {
   FOCUS_SPLIT_MIN_PRIMARY,
   PRIMARY_GROUP_ID,
   SECONDARY_GROUP_ID,
+  SPLIT_MODES,
   effectiveSplitMode,
   isFocusSplitActive,
 } from '@/workbench/layoutModel.mjs'
@@ -111,13 +116,13 @@ import {
   activateTabCommand,
   closeActiveTabCommand,
   closeTabCommand,
-  cycleSplitModeCommand,
   cycleWorkbenchItemCommand,
   isParkedSplitWidth,
   moveTabCommand,
   projectGroupTabs,
   reorderTabCommand,
   resolveParkedPromotion,
+  setSplitModeCommand,
   splitterSizesAfterDrag,
   toggleDocumentHomePagedCommand,
 } from '@/workbench/workbenchShellModel.mjs'
@@ -246,19 +251,49 @@ provide(ADAPTER_RUNTIME_INJECT_KEY, {
 
 const twoGroups = computed(() => snapshot.value.layout.groups.length > 1)
 
-// 模块全屏（临时最大化）：整窗接管的 group；null = 正常分屏/合并
-const maximizedGroupId = computed(() => snapshot.value.maximizedGroupId || null)
+// 模块全屏（临时最大化）：整窗接管的 group；null = 正常分屏/合并。
+// 持久化单屏模式（ui.splitMode=single）在双 group 布局下推导为整窗展示
+// active group——即使窄屏 parked 清除了运行时临时最大化，恢复宽度后仍是单屏。
+const maximizedGroupId = computed(() => {
+  if (narrowParked.value) return null
+  const runtime = snapshot.value.maximizedGroupId || null
+  if (runtime) return runtime
+  const layout = snapshot.value.layout
+  if (layout.groups.length > 1 && layout.ui?.splitMode === SPLIT_MODES.SINGLE) {
+    return layout.activeGroupId === SECONDARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
+  }
+  return null
+})
 
-// 分屏模式：专注分栏（文档/浏览器在右侧 → 30/70，primary 15%–75%）/
-// 标准分屏（50/50，20%–80%）/ 单屏（单组或临时最大化）。持久化偏好在
-// layout.ui，切换按钮在激活 group 的 strip 右端。
+// 分屏模式：单屏 / 标准分屏（50/50，20%–80%）/ 专注分栏（文档/浏览器在
+// 右侧 → 30/70，primary 15%–75%）。三种模式显式持久化在 layout.ui.splitMode，
+// 由激活 group 的 strip 右端分段控件直选；单屏双 group 布局整窗展示 active group。
 const splitMode = computed(() => effectiveSplitMode(snapshot.value.layout, {
   maximizedGroupId: maximizedGroupId.value,
 }))
+const SPLIT_MODE_ORDER = Object.freeze(['single', 'standard', 'focus'])
 const SPLIT_MODE_FALLBACK = Object.freeze({
-  focus: { key: 'workbench.splitModeFocus', zh: '专注分栏', en: 'Focus split' },
-  standard: { key: 'workbench.splitModeStandard', zh: '标准分屏', en: 'Standard split' },
-  single: { key: 'workbench.splitModeSingle', zh: '单屏', en: 'Single pane' },
+  single: {
+    key: 'workbench.splitModeSingle',
+    hintKey: 'workbench.splitModeSingleHint',
+    zh: '单屏', en: 'Single pane',
+    zhHint: '当前面板占满窗口，主内容与输入区铺满宽度',
+    enHint: 'Show the active pane across the full window',
+  },
+  standard: {
+    key: 'workbench.splitModeStandard',
+    hintKey: 'workbench.splitModeStandardHint',
+    zh: '标准分屏', en: 'Standard split',
+    zhHint: '左右等宽 50% / 50%',
+    enHint: 'Equal 50% / 50% split',
+  },
+  focus: {
+    key: 'workbench.splitModeFocus',
+    hintKey: 'workbench.splitModeFocusHint',
+    zh: '专注分栏', en: 'Focus split',
+    zhHint: '左侧 30% / 右侧 70%，文档与浏览器优先',
+    enHint: '30% / 70% with docs and browser on the right',
+  },
 })
 const SPLIT_MODE_SWITCH_FALLBACK = Object.freeze({
   key: 'workbench.splitModeSwitch', zh: '切换分屏模式', en: 'Switch split mode',
@@ -268,32 +303,37 @@ function uiLocaleIsEnglish() {
   const value = typeof locale === 'string' ? locale : locale?.value
   return String(value || '').toLowerCase().startsWith('en')
 }
-function translateOrFallback(entry) {
+function translateOrFallback(entry, key = entry.key, zh = entry.zh, en = entry.en) {
   try {
-    if (typeof i18n.global.te === 'function' && i18n.global.te(entry.key)) return i18n.global.t(entry.key)
+    if (typeof i18n.global.te === 'function' && i18n.global.te(key)) return i18n.global.t(key)
   } catch (_) { /* fall through to built-in fallback until locale key lands */ }
-  return uiLocaleIsEnglish() ? entry.en : entry.zh
+  return uiLocaleIsEnglish() ? en : zh
 }
 function splitModeText(mode) {
   const entry = SPLIT_MODE_FALLBACK[mode]
   return entry ? translateOrFallback(entry) : ''
 }
-const splitModeTitle = computed(() => {
-  const nextMode = splitMode.value === 'focus' ? 'standard' : splitMode.value === 'standard' ? 'single' : 'focus'
-  return `${translateOrFallback(SPLIT_MODE_SWITCH_FALLBACK)}: ${splitModeText(splitMode.value)} → ${splitModeText(nextMode)}`
-})
-function splitModeLabelFor(groupId) {
-  if (!twoGroups.value) return ''
-  const activeOrMaximized = snapshot.value.layout.activeGroupId === groupId || maximizedGroupId.value === groupId
-  return activeOrMaximized ? splitModeText(splitMode.value) : ''
+function splitModeHint(mode) {
+  const entry = SPLIT_MODE_FALLBACK[mode]
+  return entry ? translateOrFallback(entry, entry.hintKey, entry.zhHint, entry.enHint) : ''
 }
-function onCycleSplitMode() {
+const splitModeOptions = computed(() => SPLIT_MODE_ORDER.map(id => ({
+  id,
+  label: splitModeText(id),
+  title: `${splitModeText(id)} · ${splitModeHint(id)}`,
+})))
+const splitModeSwitchLabel = computed(() => translateOrFallback(SPLIT_MODE_SWITCH_FALLBACK))
+// 分段模式控件只出现在当前激活/整窗展示的 group strip；避免两栏重复渲染与
+// 同一 data-testid 多实例。单组布局也展示（单屏激活，分屏段禁用）。
+function modeControlFor(groupId) {
+  if (!twoGroups.value) return groupId === PRIMARY_GROUP_ID ? splitMode.value : ''
+  if (narrowParked.value) return groupId === PRIMARY_GROUP_ID ? splitMode.value : ''
+  if (maximizedGroupId.value) return maximizedGroupId.value === groupId ? splitMode.value : ''
+  return snapshot.value.layout.activeGroupId === groupId ? splitMode.value : ''
+}
+function onSelectSplitMode(mode) {
   cancelSplitterDrag()
-  cycleSplitModeCommand({
-    store,
-    layout: snapshot.value.layout,
-    maximizedGroupId: maximizedGroupId.value,
-  })
+  setSplitModeCommand({ store, layout: snapshot.value.layout, mode })
 }
 
 // 向 AgentSurface 下发工作区 UI 状态（packages/agent 不 import host store）：
@@ -303,6 +343,8 @@ provide(WORKBENCH_UI_INJECT_KEY, computed(() => {
   return {
     focusSplit: isFocusSplitActive(layout, { maximizedGroupId: maximizedGroupId.value }) && !narrowParked.value,
     agentSidebar: layout.ui?.agentSidebar || 'auto',
+    // 单屏/窄屏 parked 时主内容与输入区使用完整可用宽度（不再居中限宽 900px）
+    singlePane: splitMode.value === SPLIT_MODES.SINGLE || narrowParked.value,
   }
 }))
 

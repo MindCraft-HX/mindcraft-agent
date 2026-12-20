@@ -20,14 +20,20 @@ test('accepts the minimal versioned Workbench descriptor', () => {
   assert.deepEqual(validateWorkbenchLayout(layout()), layout())
 })
 
-test('accepts v1/v2 (legacy) and v3 (current), rejects unknown versions (边界12-③/专注分栏)', () => {
-  // v3 = 当前版本（专注分栏 + layout.ui）；v1/v2 = 旧默认载荷——迁移由 renderer
-  // normalizeLayout 按版本完成，main 透传版本号不改写（否则 v3 写盘会被校验拒绝）
+test('accepts v1/v2/v3 (legacy) and v4 (current), rejects unknown versions (边界12-③/专注分栏)', () => {
+  // v4 = 当前版本（三种显式分屏模式 + layout.ui）；v1/v2/v3 = 旧载荷——迁移由
+  // renderer normalizeLayout 按版本完成，main 透传版本号不改写（否则 v4 写盘会被拒绝）
+  const v4 = { ...layout(), version: 4, ui: { splitMode: 'single', agentSidebar: 'auto', manualRatio: false } }
+  assert.deepEqual(validateWorkbenchLayout(v4), v4)
   const v3 = { ...layout(), version: 3 }
   assert.deepEqual(validateWorkbenchLayout(v3), v3)
+  const v3Auto = { ...layout(), version: 3, ui: { splitMode: 'auto', agentSidebar: 'auto', manualRatio: false } }
+  assert.deepEqual(validateWorkbenchLayout(v3Auto), v3Auto)
+  // v4 不再接受 auto（renderer normalize 输出显式 single/focus/standard）
+  assert.equal(validateWorkbenchLayout({ ...v4, ui: { ...v4.ui, splitMode: 'auto' } }), null)
   const v2 = { ...layout(), version: 2 }
   assert.deepEqual(validateWorkbenchLayout(v2), v2)
-  assert.equal(validateWorkbenchLayout({ ...layout(), version: 4 }), null)
+  assert.equal(validateWorkbenchLayout({ ...layout(), version: 5 }), null)
   assert.equal(validateWorkbenchLayout({ ...layout(), version: 0 }), null)
 })
 

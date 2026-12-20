@@ -1,10 +1,12 @@
 // 布局版本史：1 = 边界8 前（ensureSecondary 写盘默认 0.62/0.38）；
 // 2 = 50/50 默认 + 版本化旧默认迁移（边界12-③）；
-// 3 = 专注分栏（内容优先分屏）+ 工作区 UI 偏好（分屏模式 / Agent 会话侧栏折叠 / 手动比例标记）。
-// 旧版本载荷（v1/v2）仍接受并迁移输出 v3；其余版本一律回退默认布局。
-export const WORKBENCH_LAYOUT_VERSION = 3
+// 3 = 专注分栏首发（ui.splitMode 可为 auto，由 secondary 内容推断）；
+// 4 = 三种显式分屏模式（single/focus/standard）持久化 + 模式/比例/侧栏独立记忆。
+// 旧版本载荷（v1/v2/v3）仍接受并迁移输出 v4；其余版本一律回退默认布局。
+export const WORKBENCH_LAYOUT_VERSION = 4
 export const LEGACY_LAYOUT_VERSION = 1
 export const PREVIOUS_LAYOUT_VERSION = 2
+export const V3_LAYOUT_VERSION = 3
 export const PRIMARY_GROUP_ID = 'group-primary'
 export const SECONDARY_GROUP_ID = 'group-secondary'
 export const MAX_WORKBENCH_ITEMS = 20
@@ -21,7 +23,11 @@ export const STANDARD_SPLIT_MAX_PRIMARY = 0.8
 // 分屏 20%–80%（含 secondary = 1-primary 的互补值 0.85）。
 const PERSISTED_MIN_SIZE = 0.15
 const PERSISTED_MAX_SIZE = 0.85
-export const SPLIT_MODES = Object.freeze({ AUTO: 'auto', FOCUS: 'focus', STANDARD: 'standard' })
+export const SPLIT_MODES = Object.freeze({
+  SINGLE: 'single',
+  FOCUS: 'focus',
+  STANDARD: 'standard',
+})
 export const AGENT_SIDEBAR_MODES = Object.freeze({ AUTO: 'auto', COLLAPSED: 'collapsed', EXPANDED: 'expanded' })
 export const FOCUS_SPLIT_ITEM_IDS = Object.freeze(['document:home', 'web:preview'])
 const FOCUS_SPLIT_ITEM_SET = new Set(FOCUS_SPLIT_ITEM_IDS)
@@ -32,7 +38,7 @@ const FOCUS_SPLIT_ITEM_SET = new Set(FOCUS_SPLIT_ITEM_IDS)
 const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
 const SINGLETON_ITEM_IDS = new Set(['agent:codehub', 'chat:simple', 'document:home', 'web:preview'])
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-const ACCEPTED_VERSIONS = new Set([WORKBENCH_LAYOUT_VERSION, PREVIOUS_LAYOUT_VERSION, LEGACY_LAYOUT_VERSION])
+const ACCEPTED_VERSIONS = new Set([WORKBENCH_LAYOUT_VERSION, V3_LAYOUT_VERSION, PREVIOUS_LAYOUT_VERSION, LEGACY_LAYOUT_VERSION])
 const VALID_SPLIT_MODES = new Set(Object.values(SPLIT_MODES))
 const VALID_SIDEBAR_MODES = new Set(Object.values(AGENT_SIDEBAR_MODES))
 
@@ -92,7 +98,7 @@ function defaultGroup(id, size, itemIds = []) {
 
 function defaultUi() {
   return {
-    splitMode: SPLIT_MODES.AUTO,
+    splitMode: SPLIT_MODES.SINGLE,
     agentSidebar: AGENT_SIDEBAR_MODES.AUTO,
     manualRatio: false,
   }
@@ -119,14 +125,19 @@ function isPlainObject(value) {
 
 function normalizeUi(raw, { hadSecondary, rawVersion, primarySize, secondarySize }) {
   const rawUi = isPlainObject(raw) ? raw : {}
-  const splitMode = VALID_SPLIT_MODES.has(rawUi.splitMode) ? rawUi.splitMode : SPLIT_MODES.AUTO
+  // 三种显式模式：旧布局/无记录时按合理默认——单组 = 单屏；
+  // 已有 secondary 但从未显式选择专注分栏 = 标准分屏（绝不按 secondary 内容推断 focus）。
+  let splitMode
+  if (!hadSecondary) splitMode = SPLIT_MODES.SINGLE
+  else if (VALID_SPLIT_MODES.has(rawUi.splitMode)) splitMode = rawUi.splitMode
+  else splitMode = SPLIT_MODES.STANDARD
   const agentSidebar = VALID_SIDEBAR_MODES.has(rawUi.agentSidebar) ? rawUi.agentSidebar : AGENT_SIDEBAR_MODES.AUTO
   let manualRatio
   if (typeof rawUi.manualRatio === 'boolean') {
     manualRatio = rawUi.manualRatio
-  } else if (hadSecondary && rawVersion !== WORKBENCH_LAYOUT_VERSION) {
-    // 旧版本载荷没有 manualRatio 标记：非默认 50/50 的比例视为用户手动值，
-    // 迁移后不得被自动专注分栏覆盖；恰好 50/50 视为旧默认，允许新默认生效。
+  } else if (hadSecondary && rawVersion <= PREVIOUS_LAYOUT_VERSION) {
+    // v1/v2 载荷没有 manualRatio 标记：非默认 50/50 的比例视为用户手动值，
+    // 迁移后不得被新布局覆盖；恰好 50/50 视为旧默认，允许标准 50/50 生效。
     manualRatio = !(
       Math.abs(primarySize - STANDARD_SPLIT_PRIMARY_SIZE) < 1e-6
       && Math.abs(secondarySize - STANDARD_SPLIT_PRIMARY_SIZE) < 1e-6
@@ -218,9 +229,9 @@ export function normalizeLayout(raw) {
     inputDock: { expandedSizePx },
     ui,
   }
-  // 非手动比例（新布局 / 旧默认 50/50）按当前模式套用默认比例：专注分栏
-  // 30/70、标准分屏 50/50；manualRatio=true 的用户拖拽值原样保留。
-  applyAutoSplitRatio(layout)
+  // 显式模式 + 非手动比例时套用该模式预设（专注 30/70、标准 50/50）；
+  // 单屏只记忆模式不改比例；manualRatio=true 的用户拖拽值原样保留。
+  applyModePreset(layout)
   return layout
 }
 
@@ -247,40 +258,59 @@ function itemGroup(layout, itemId) {
   return layout.groups.find(group => group.itemIds.includes(itemId)) || null
 }
 
-function ratioTargetIsFocus(layout) {
-  const pref = layout.ui?.splitMode || SPLIT_MODES.AUTO
-  if (pref === SPLIT_MODES.FOCUS) return true
-  if (pref === SPLIT_MODES.STANDARD) return false
-  const secondary = getGroup(layout, SECONDARY_GROUP_ID)
-  return Boolean(secondary && isFocusSplitItemId(secondary.activeItemId))
-}
-
 /**
  * 有效分屏模式（UI / 拖拽范围 / 侧栏折叠共用）：
- * - 单组布局或 maximizedGroupId 临时最大化 → 'single'
- * - 两侧布局：显式偏好 focus/standard 优先；auto 下 secondary 激活
- *   document:home / web:preview → 'focus'，否则 'standard'
+ * - 单组布局、显式单屏（持久化）或 maximizedGroupId 临时最大化 → 'single'
+ * - 两侧布局：显式 focus → 'focus'，其余 → 'standard'
+ * 不再依据 secondary 激活项推断专注分栏：模式只由用户选择/显式迁移决定。
  */
 export function effectiveSplitMode(layout, { maximizedGroupId = null } = {}) {
   const normalized = normalizeLayout(layout)
-  if (normalized.groups.length < 2 || maximizedGroupId) return 'single'
-  return ratioTargetIsFocus(normalized) ? SPLIT_MODES.FOCUS : SPLIT_MODES.STANDARD
+  if (normalized.groups.length < 2) return SPLIT_MODES.SINGLE
+  if (maximizedGroupId || normalized.ui.splitMode === SPLIT_MODES.SINGLE) return SPLIT_MODES.SINGLE
+  return normalized.ui.splitMode === SPLIT_MODES.FOCUS ? SPLIT_MODES.FOCUS : SPLIT_MODES.STANDARD
 }
 
 export function isFocusSplitActive(layout, { maximizedGroupId = null } = {}) {
   return effectiveSplitMode(layout, { maximizedGroupId }) === SPLIT_MODES.FOCUS
 }
 
-function applyAutoSplitRatio(layout) {
+// 仅显式 focus/standard 且非手动比例时套用预设；单屏（即使有两个 group）
+// 保持左右比例原样，切回分屏时继续使用记忆的比例。
+function applyModePreset(layout) {
   if (layout.groups.length < 2 || layout.ui?.manualRatio) return false
+  const mode = layout.ui?.splitMode
+  if (mode !== SPLIT_MODES.FOCUS && mode !== SPLIT_MODES.STANDARD) return false
   const primary = getGroup(layout, PRIMARY_GROUP_ID)
   const secondary = getGroup(layout, SECONDARY_GROUP_ID)
   if (!primary || !secondary) return false
-  const target = ratioTargetIsFocus(layout) ? FOCUS_SPLIT_PRIMARY_SIZE : STANDARD_SPLIT_PRIMARY_SIZE
+  const target = mode === SPLIT_MODES.FOCUS ? FOCUS_SPLIT_PRIMARY_SIZE : STANDARD_SPLIT_PRIMARY_SIZE
   if (Math.abs(primary.size - target) < 1e-6 && Math.abs(secondary.size - (1 - target)) < 1e-6) return false
   primary.size = target
   secondary.size = 1 - target
   return true
+}
+
+// 分组结构/激活归属变化后同步模式：
+// - 只剩一个 group → 单屏；
+// - 之前是单屏（含默认单 group）且本次激活切到另一 group → 退出单屏：
+//   secondary 激活文档/浏览器 = 专注分栏，其余 = 标准分屏；
+// - 其余保持用户选择，仅按模式预设校正非手动比例。
+function syncModeAfterGroupChange(next, previousSplitMode, previousActiveGroupId, previousGroupCount) {
+  if (next.groups.length < 2) {
+    next.ui.splitMode = SPLIT_MODES.SINGLE
+    return
+  }
+  if (previousSplitMode === SPLIT_MODES.SINGLE) {
+    const leftSinglePane = previousGroupCount < 2 || next.activeGroupId !== previousActiveGroupId
+    if (leftSinglePane) {
+      const secondary = getGroup(next, SECONDARY_GROUP_ID)
+      next.ui.splitMode = secondary && isFocusSplitItemId(secondary.activeItemId)
+        ? SPLIT_MODES.FOCUS
+        : SPLIT_MODES.STANDARD
+    }
+  }
+  applyModePreset(next)
 }
 
 function ensureSecondary(layout) {
@@ -335,13 +365,16 @@ export function openItem(layout, itemId, item, { target = 'active' } = {}) {
   if (openItemBlockReason(layout, itemId, item)) return normalizeLayout(layout)
   const normalizedItem = normalizeItem(itemId, item)
   // 已打开且已是 active（所在 group 也是 activeGroup）：纯回声，不 bump revision。
-  // tab strip 点击激活走此路径，避免重复持久化。例外：自动比例尚未套用
-  //（旧 v2 布局 50/50 且未手动拖过）时套用 30/70 或 50/50 并 bump。
+  // tab strip 点击激活走此路径，避免重复持久化。例外：当前显式模式的预设比例
+  // 尚未套用（且非手动比例）时校正并 bump。
   const current = normalizeLayout(layout)
+  const previousMode = current.ui.splitMode
+  const previousActive = current.activeGroupId
+  const previousGroupCount = current.groups.length
   const currentGroup = itemGroup(current, itemId)
   if (currentGroup && currentGroup.activeItemId === itemId && current.activeGroupId === currentGroup.id) {
     const echo = clone(current)
-    if (applyAutoSplitRatio(echo)) {
+    if (applyModePreset(echo)) {
       echo.revision = current.revision + 1
       return echo
     }
@@ -355,7 +388,7 @@ export function openItem(layout, itemId, item, { target = 'active' } = {}) {
   if (existingGroup) {
     next.activeGroupId = existingGroup.id
     existingGroup.activeItemId = itemId
-    applyAutoSplitRatio(next)
+    syncModeAfterGroupChange(next, previousMode, previousActive, previousGroupCount)
     return next
   }
 
@@ -365,11 +398,12 @@ export function openItem(layout, itemId, item, { target = 'active' } = {}) {
   group.itemIds.push(itemId)
   group.activeItemId = itemId
   next.activeGroupId = group.id
-  applyAutoSplitRatio(next)
+  syncModeAfterGroupChange(next, previousMode, previousActive, previousGroupCount)
   return next
 }
 
 export function moveItem(layout, itemId, targetGroupId) {
+  const current = normalizeLayout(layout)
   const next = nextLayout(layout)
   if (targetGroupId !== PRIMARY_GROUP_ID && targetGroupId !== SECONDARY_GROUP_ID) return normalizeLayout(layout)
   const source = itemGroup(next, itemId)
@@ -385,7 +419,7 @@ export function moveItem(layout, itemId, targetGroupId) {
   target.activeItemId = itemId
   next.activeGroupId = target.id
   mergeSecondary(next)
-  applyAutoSplitRatio(next)
+  syncModeAfterGroupChange(next, current.ui.splitMode, current.activeGroupId, current.groups.length)
   return next
 }
 
@@ -410,7 +444,8 @@ function removeItemRef(layout, itemId) {
     group.activeItemId = 'agent:codehub'
   }
   mergeSecondary(next)
-  applyAutoSplitRatio(next)
+  if (next.groups.length < 2) next.ui.splitMode = SPLIT_MODES.SINGLE
+  else applyModePreset(next)
   return next
 }
 
@@ -439,6 +474,7 @@ export function mergeSecondaryGroup(layout) {
   next.groups = [primary]
   primary.size = 1
   next.activeGroupId = PRIMARY_GROUP_ID
+  next.ui.splitMode = SPLIT_MODES.SINGLE
   return next
 }
 
@@ -465,7 +501,7 @@ export function resizeGroups(layout, primarySize) {
   if (!secondary) return normalized
   const numeric = Number(primarySize)
   if (!Number.isFinite(numeric)) return normalized
-  const focus = ratioTargetIsFocus(normalized)
+  const focus = normalized.ui.splitMode === SPLIT_MODES.FOCUS
   const min = focus ? FOCUS_SPLIT_MIN_PRIMARY : STANDARD_SPLIT_MIN_PRIMARY
   const max = focus ? FOCUS_SPLIT_MAX_PRIMARY : STANDARD_SPLIT_MAX_PRIMARY
   const next = nextLayout(normalized)
@@ -477,33 +513,28 @@ export function resizeGroups(layout, primarySize) {
   return next
 }
 
-/** 显式切换分屏模式（auto/focus/standard）。focus/standard 同步套用预设比例并清除手动锁定。 */
+/**
+ * 显式切换分屏模式（single/focus/standard）。
+ * - single 仅切换模式，不改 group 比例/手动比例（切回分屏可恢复记忆的比例）；
+ * - focus/standard 在未手动拖拽（manualRatio=false）时套用预设 30/70 或 50/50；
+ *   用户手动拖过的比例保持不变（模式与比例分开记忆）；
+ * - 单组布局只能为 single。
+ */
 export function setSplitMode(layout, mode) {
   const normalized = normalizeLayout(layout)
   if (!VALID_SPLIT_MODES.has(mode)) return normalized
   const twoGroups = normalized.groups.length > 1
-  const preset = mode === SPLIT_MODES.FOCUS
-    ? FOCUS_SPLIT_PRIMARY_SIZE
-    : mode === SPLIT_MODES.STANDARD ? STANDARD_SPLIT_PRIMARY_SIZE : null
-  if (normalized.ui.splitMode === mode) {
-    if (mode === SPLIT_MODES.AUTO || !twoGroups) return normalized
-    const primary = getGroup(normalized, PRIMARY_GROUP_ID)
-    const secondary = getGroup(normalized, SECONDARY_GROUP_ID)
-    if (!normalized.ui.manualRatio
-      && Math.abs(primary.size - preset) < 1e-6
-      && Math.abs(secondary.size - (1 - preset)) < 1e-6) return normalized
+  if (!twoGroups && mode !== SPLIT_MODES.SINGLE) return normalized
+  const nextMode = twoGroups ? mode : SPLIT_MODES.SINGLE
+  if (normalized.ui.splitMode === nextMode) {
+    const echo = clone(normalized)
+    if (!applyModePreset(echo)) return normalized
+    echo.revision = normalized.revision + 1
+    return echo
   }
   const next = nextLayout(normalized)
-  next.ui.splitMode = mode
-  if (next.groups.length > 1) {
-    if (mode === SPLIT_MODES.AUTO) {
-      applyAutoSplitRatio(next)
-    } else {
-      getGroup(next, PRIMARY_GROUP_ID).size = preset
-      getGroup(next, SECONDARY_GROUP_ID).size = 1 - preset
-      next.ui.manualRatio = false
-    }
-  }
+  next.ui.splitMode = nextMode
+  applyModePreset(next)
   return next
 }
 

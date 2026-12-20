@@ -60,6 +60,7 @@ const codeHubSurfaceState = computed(() => ({
   groupId: props.surfaceState.groupId || 'workbench',
   focusSplit: Boolean(workbenchUi?.value?.focusSplit),
   sidebarMode: workbenchUi?.value?.agentSidebar || 'auto',
+  singlePane: Boolean(workbenchUi?.value?.singlePane),
 }))
 
 // 会话侧栏手动展开/收起 → 持久化到工作区 layout.ui（host store 唯一 owner）

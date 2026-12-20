@@ -228,7 +228,7 @@ test('normalizeLayout migrates persisted legacy default sizes 0.62/0.38 to 50/50
   const legacy = normalizeLayout(pairPayload(1))
   assert.equal(legacy.groups[0].size, 0.5)
   assert.equal(legacy.groups[1].size, 0.5)
-  assert.equal(legacy.version, 3)
+  assert.equal(legacy.version, 4)
 
   // v2 起精确 0.62/0.38 是用户手动拖的（浮点可达：0.5+120/1000===0.62、
   // 1-0.62===0.38）——原样保留，不再被误判为旧默认静默弹回（评审 边界12-③）

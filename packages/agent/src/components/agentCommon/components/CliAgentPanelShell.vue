@@ -1,7 +1,7 @@
 <template>
   <div
     class="cc-wrap"
-    :class="[themeClass, { 'cc-first-query-lock': firstAwaitingAssistant, 'is-focus-split': focusSplitNarrow }]"
+    :class="[themeClass, { 'cc-first-query-lock': firstAwaitingAssistant, 'is-focus-split': focusSplitNarrow, 'is-single-pane': singlePaneWide }]"
     @dragover.prevent
     @drop.prevent="onDrop"
   >
@@ -1053,6 +1053,9 @@ const sidebarPreferenceOverride = ref(null)
 watch(hostSidebarMode, () => { sidebarPreferenceOverride.value = null })
 const effectiveSidebarMode = computed(() => sidebarPreferenceOverride.value || hostSidebarMode.value)
 const focusSplitNarrow = computed(() => codehubSurfaceState?.value?.focusSplit === true)
+// 单屏模式（含单组 / 最大化 / 窄屏 parked）：主内容与输入区铺满可用宽度；
+// 分屏模式仍沿用 900px 居中列，避免宽窗口下两侧出现巨大空白。
+const singlePaneWide = computed(() => codehubSurfaceState?.value?.singlePane === true)
 const sidebarOpen = computed({
   get() {
     if (!codehubSurfaceState) return tabsSidebarOpen.value
@@ -3580,6 +3583,11 @@ onUnmounted(() => {
   display: flex; flex-direction: column; width: 100%; height: 100%;
   background: var(--cc-bg); color: var(--cc-text); overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 13px;
+}
+/* 单屏模式（单屏 / 最大化 / 窄屏 parked）：主内容消息区与输入区使用完整宽度，
+   消除 900px 居中列在整窗单屏下产生的大块左右空白；分屏列仍保留上方默认值。 */
+.cc-wrap.is-single-pane {
+  --cc-content-max-width: 100%;
 }
 .cc-content { display: flex; flex: 1; overflow: hidden; min-height: 0; }
 .cc-main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; min-height: 0; container-type: inline-size; }

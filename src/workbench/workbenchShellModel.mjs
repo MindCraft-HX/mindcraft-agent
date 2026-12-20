@@ -142,28 +142,37 @@ export function splitterSizesAfterDrag(
   return Math.min(maxRatio, Math.max(minRatio, size))
 }
 
+const SPLIT_MODE_IDS = new Set(['single', 'focus', 'standard'])
+
 /**
- * 分屏模式切换命令（顶栏/分隔条模式按钮）：
- * - 两侧可见：focus → standard → single → focus 循环
- *   - focus/standard 经 store.setSplitMode 显式套用预设比例（30/70 或 50/50）
- *   - single = 临时最大化当前激活 group（复用既有 maximizedGroupId，不落盘）；
- *     若处于最大化态再次切换则退出最大化并进入 focus
- * - 单组布局：已是单屏，无 second group 可切换，返回 noop
+ * 显式选择分屏模式命令（顶栏分段控件 / 键盘命令）：
+ * - single/focus/standard 统一经 store.setSplitMode 落盘 ui.splitMode；
+ *   store 负责双 group 单屏的运行时整窗展示与退出单屏；
+ * - 单组布局只允许 single（focus/standard 无 secondary 可展示，拒绝）。
+ */
+export function setSplitModeCommand({ store, layout, mode } = {}) {
+  if (!store || !layout) return { status: 'rejected', reason: 'invalid-layout' }
+  if (!SPLIT_MODE_IDS.has(mode)) return { status: 'rejected', reason: 'invalid-mode' }
+  const groups = Array.isArray(layout.groups) ? layout.groups : []
+  if (groups.length < 2 && mode !== 'single') return { status: 'rejected', reason: 'no-secondary' }
+  if (typeof store.setSplitMode !== 'function') return { status: 'rejected', reason: 'split-mode-unsupported' }
+  const targetMode = groups.length < 2 ? 'single' : mode
+  store.setSplitMode(targetMode)
+  return { status: 'selected', mode: targetMode }
+}
+
+/**
+ * 分屏模式循环命令（保留兼容入口）：focus → standard → single → focus。
+ * single 现在也是显式持久化模式（由 store.setSplitMode('single') 写入 layout.ui）。
+ * 单组布局：已是单屏，无 second group 可切换，返回 noop。
  */
 export function cycleSplitModeCommand({ store, layout, maximizedGroupId = null } = {}) {
   if (!store || !layout) return { status: 'rejected', reason: 'invalid-layout' }
   const groups = Array.isArray(layout.groups) ? layout.groups : []
   if (groups.length < 2) return { status: 'noop', mode: 'single' }
+  if (typeof store.setSplitMode !== 'function') return { status: 'rejected', reason: 'split-mode-unsupported' }
   const current = effectiveSplitMode(layout, { maximizedGroupId })
   const next = current === 'focus' ? 'standard' : current === 'standard' ? 'single' : 'focus'
-  if (next === 'single') {
-    if (typeof store.setMaximizedGroup !== 'function') return { status: 'rejected', reason: 'maximize-unsupported' }
-    const active = layout.activeGroupId === SECONDARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
-    store.setMaximizedGroup(active)
-    return { status: 'toggled', mode: 'single', maximizedGroupId: active }
-  }
-  if (maximizedGroupId && typeof store.setMaximizedGroup === 'function') store.setMaximizedGroup(null)
-  if (typeof store.setSplitMode !== 'function') return { status: 'rejected', reason: 'split-mode-unsupported' }
   store.setSplitMode(next)
   return { status: 'toggled', mode: next }
 }

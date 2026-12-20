@@ -1,14 +1,16 @@
 'use strict'
 
-// 与 renderer layoutModel 同口径（边界12-③ + 专注分栏 v3）：v3 = 当前版本；
-// v1/v2 = 旧载荷，仍接受并原样透传版本号——迁移由 renderer 的
-// normalizeLayout 按版本完成，main 不改写版本，否则 v3 写盘会被校验拒绝。
-const VERSION = 3
-const LEGACY_VERSIONS = new Set([1, 2])
+// 与 renderer layoutModel 同口径（边界12-③ + 专注分栏 v4）：v4 = 当前版本
+// （三种显式分屏模式 single/focus/standard）；v1/v2/v3 = 旧载荷，仍接受并
+// 原样透传版本号——迁移由 renderer 的 normalizeLayout 按版本完成，main 不改写
+// 版本，否则 v4 写盘会被校验拒绝。
+const VERSION = 4
+const LEGACY_VERSIONS = new Set([1, 2, 3])
 const PRIMARY_GROUP_ID = 'group-primary'
 const SECONDARY_GROUP_ID = 'group-secondary'
 const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
-const SPLIT_MODES = new Set(['auto', 'focus', 'standard'])
+// v3 旧载荷可能含 auto（由 renderer 迁移为 single/standard）；v4 输出仅三种显式模式。
+const SPLIT_MODES = new Set(['auto', 'single', 'focus', 'standard'])
 const AGENT_SIDEBAR_MODES = new Set(['auto', 'collapsed', 'expanded'])
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 // 专注分栏允许 primary 低至 15%（secondary 互补 85%）；标准分屏仍在 20%–80%。
@@ -41,13 +43,14 @@ function validateGroup(raw, expectedId, itemIds) {
   return { id: expectedId, size: raw.size, activeItemId: raw.activeItemId, itemIds: ids }
 }
 
-function validateUi(raw) {
+function validateUi(raw, version) {
   if (raw === undefined) return undefined
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const splitMode = raw.splitMode === undefined ? 'auto' : raw.splitMode
+  const splitMode = raw.splitMode === undefined ? (version >= VERSION ? 'single' : 'auto') : raw.splitMode
   const agentSidebar = raw.agentSidebar === undefined ? 'auto' : raw.agentSidebar
   const manualRatio = raw.manualRatio === undefined ? false : raw.manualRatio
   if (!SPLIT_MODES.has(splitMode)) return null
+  if (version >= VERSION && splitMode === 'auto') return null
   if (!AGENT_SIDEBAR_MODES.has(agentSidebar)) return null
   if (typeof manualRatio !== 'boolean') return null
   return { splitMode, agentSidebar, manualRatio }
@@ -79,7 +82,7 @@ function validateWorkbenchLayout(raw) {
   if (claimed.size + (secondary ? secondary.itemIds.length : 0) !== itemIds.size) return null
   if (raw.activeGroupId !== PRIMARY_GROUP_ID && (!secondary || raw.activeGroupId !== SECONDARY_GROUP_ID)) return null
 
-  const ui = validateUi(raw.ui)
+  const ui = validateUi(raw.ui, raw.version)
   if (ui === null) return null
 
   const layout = {

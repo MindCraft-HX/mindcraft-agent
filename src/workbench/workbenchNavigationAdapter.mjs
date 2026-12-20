@@ -43,8 +43,9 @@ const SINGLETON_DESCRIPTORS = Object.freeze({
 })
 
 // 专注分栏（内容优先）：文档模块 / 浏览器预览从导航、链接、文件预览
-// 打开时默认落到右侧（beside）——布局无 secondary 时创建 secondary 并由
-// layoutModel 套用 30/70（用户手动拖过比例则保留手动值）。
+// 打开时默认落到右侧（beside）——单屏/无 secondary 时创建 secondary 并由
+// layoutModel 进入专注分栏（30/70）；用户显式选择过标准分屏则保持 50/50，
+// 手动拖过的比例保留。
 const FOCUS_SPLIT_ITEMS = new Set([DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID])
 
 function openTarget(intent, itemId) {
