@@ -1427,10 +1427,9 @@ test('account mode models come from the CLI catalog: GET_API_CONFIG and LIST_AVA
     assert.equal(config.model, 'hy4flash-free', 'defaults to the catalog free model')
     assert.equal(config.modelOptions[0], 'hy4flash-free')
     assert.deepEqual(config.modelOptions, ['hy4flash-free', 'hy4flash', 'hy4flash-free', 'glm-5.3'].filter((v, i, a) => a.indexOf(v) === i))
-    assert.deepEqual(config.account, { name: '', id: '••••9876' })
+    assert.deepEqual(config.account, { name: '', id: 'user-catalog-9876' })
     assert.deepEqual(config.modelCatalog, { total: 3, free: 1, updatedAt: 1700000000000 })
-    assert.equal(JSON.stringify(config).includes('user-catalog-9876'), false, 'raw account id stays in main process')
-    const listed = await listModels()
+        const listed = await listModels()
     assert.deepEqual(listed.models, ['hy4flash', 'hy4flash-free', 'glm-5.3'])
     assert.equal(listed.available, true)
     assert.equal(listed.source, 'catalog')
@@ -1449,7 +1448,7 @@ test('account mode models come from the CLI catalog: GET_API_CONFIG and LIST_AVA
     assert.equal(status.modelCount, 3)
     assert.equal(status.freeModelCount, 1)
     assert.equal(status.model, 'hy4flash-free')
-    assert.deepEqual(status.account, { name: '', id: '••••9876' })
+    assert.deepEqual(status.account, { name: '', id: 'user-catalog-9876' })
     assert.equal(loginProbeCalls, probesBefore, 'LOGIN_GET_STATUS must not probe the CLI')
     await handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG](null, { model: '' })
   } finally {
@@ -1552,16 +1551,17 @@ test('LOGIN_GET_STATUS reconciles a stale url-ready host when local login state 
     assert.equal(after.official, true)
     assert.equal(after.status, 'logged_in')
     assert.equal(after.loginProgress, null, 'stale in-flight progress must not keep the UI busy')
-    assert.equal(after.account.id, '••••9876')
+    assert.equal(after.account.id, 'user-catalog-9876')
     assert.equal(after.modelCount, 3)
     assert.equal(after.freeModelCount, 1)
     const config = await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()
     assert.equal(config.loggedIn, true)
     assert.equal(config.model, 'hy4flash-free')
-    assert.deepEqual(config.account, { name: '', id: '••••9876' })
+    assert.deepEqual(config.account, { name: '', id: 'user-catalog-9876' })
   } finally {
     loginHostOnStart = null
     fs.rmSync(storageDir, { recursive: true, force: true })
+    fs.rmSync(path.join(tmpHome, 'AppData', 'Local', 'CodeBuddyExtension'), { recursive: true, force: true })
   }
 })
 
@@ -1582,5 +1582,59 @@ test('LOGIN_GET_STATUS returns logged-out when the logout marker is present afte
     assert.equal((await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()).loggedIn, false)
   } finally {
     fs.rmSync(storageDir, { recursive: true, force: true })
+    fs.rmSync(path.join(tmpHome, 'AppData', 'Local', 'CodeBuddyExtension'), { recursive: true, force: true })
+  }
+})
+
+
+test('account mode full 18-model catalog reaches GET_API_CONFIG/panel; explicit pick is preserved and passed to CLI', async () => {
+  const storageDir = path.join(tmpHome, '.codebuddy', 'local_storage')
+  fs.rmSync(storageDir, { recursive: true, force: true })
+  const CATALOG = [
+    'hy4std', 'hy4flash-free', 'hy4flash', 'minimax-m4', 'minimax-m4-highspeed',
+    'deepseek-v4.1-flash', 'glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.2', 'space-bunny',
+    'minimax-m3.1-flash', 'kimi-k3.1-pro', 'kimi-k3-1', 'kimi-k2.8-preview',
+    'deepseek-v4-pro', 'step-5', 'mimo-v2.6-pro',
+  ]
+  const details = CATALOG.map((id) => ({ id, name: id === 'hy4flash-free' ? 'Hy4 Flash Free' : id, credits: id === 'hy4flash-free' ? 'x0.00' : 'x1.00' }))
+  fs.mkdirSync(storageDir, { recursive: true })
+  const payload = [{
+    userId: 'user-full-account-8c34',
+    ts: 1700000000000,
+    data: { agents: [{ name: 'cli', models: CATALOG }], models: details },
+  }]
+  fs.writeFileSync(path.join(storageDir, 'entry_account.info'), JSON.stringify(payload).padEnd(4096, ' '))
+  try {
+    const config = await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()
+    assert.equal(config.loggedIn, true)
+    assert.equal(config.model, 'hy4flash-free')
+    assert.ok(CATALOG.every(id => config.modelOptions.includes(id)))
+    assert.equal(new Set(config.modelOptions).size, CATALOG.length)
+    assert.equal(config.modelDetails.length, CATALOG.length)
+    assert.deepEqual(config.modelDetails[0], { id: 'hy4flash-free', name: 'Hy4 Flash Free', credits: 'x0.00', free: true })
+    assert.equal(config.account.id, 'user-full-account-8c34', 'full userId displayed')
+
+    // 选择模型持久化：写回后 GET_API_CONFIG 以所选模型为默认且目录全量仍在
+    await handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG](null, { model: 'glm-5.3' })
+    const chosen = await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()
+    assert.equal(chosen.model, 'glm-5.3')
+    assert.equal(chosen.modelOptions[0], 'glm-5.3')
+    assert.equal(chosen.modelDetails.length, CATALOG.length)
+
+    // 发送时携带所选模型：主进程把它交给 CLI 客户端 / --model 参数
+    const sender = makeSender()
+    const sessionId = `codebuddy-session-account-model-${++seq}`
+    script = [init('cli-account-model'), result()]
+    cliCalls.length = 0
+    const accepted = await agentQuery({ sender }, {
+      prompt: '继续', cwd: tmpHome, sessionId, model: 'glm-5.3', permissionMode: 'auto',
+    })
+    assert.equal(accepted.accepted, true)
+    await waitFor(() => doneOf(sender), 'AGENT_DONE')
+    assert.equal(cliCalls[0].options.model, 'glm-5.3')
+  } finally {
+    fs.rmSync(storageDir, { recursive: true, force: true })
+    fs.rmSync(path.join(tmpHome, 'AppData', 'Local', 'CodeBuddyExtension'), { recursive: true, force: true })
+    await handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG](null, { model: '' })
   }
 })

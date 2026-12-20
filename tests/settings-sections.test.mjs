@@ -410,12 +410,12 @@ test('AccountLoginSection renders the signed-in status card, logout/switch actio
     loggedIn: true,
     badgeClass: 'ok',
     badgeText: '已登录',
-    accountText: '••••1234',
+    accountText: 'user-full-id-1234',
     accountDetail: 'user@example.com',
     modelSummary: '可用模型 18 个（含 1 个免费模型）',
   })
   assert.match(signedIn, /data-testid="account-login-status"/)
-  assert.match(signedIn, /data-testid="account-login-account">••••1234<\/div>/)
+  assert.match(signedIn, /data-testid="account-login-account">user-full-id-1234<\/div>/)
   assert.match(signedIn, /user@example\.com/)
   assert.match(signedIn, /可用模型 18 个/)
   assert.match(signedIn, /data-testid="account-login-logout"/)
@@ -502,7 +502,7 @@ test('AccountLoginSection login labels resolve via real vue-i18n in zh-CN and en
         badgeClass: 'ok',
         badgeText: i18n.global.t('agent.cbLoginStatusOfficial'),
         accountText: i18n.global.t('agent.loginAccountSignedIn'),
-        accountDetail: i18n.global.t('agent.loginAccountIdMasked', { id: '••••1234' }),
+        accountDetail: i18n.global.t('agent.loginAccountId', { id: 'user-full-id-1234' }),
         modelSummary: i18n.global.t('agent.loginModelSummaryFree', { count: 18, free: 1 }),
       }),
       await renderWithI18n(i18n, { ...base, loggedIn: true, accountText: 'Signed in', loggingOut: true }),

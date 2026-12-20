@@ -62,6 +62,13 @@ test('CLI args use the -p stream-json protocol with resume and permission two-ti
   assert.equal(args[args.indexOf('--add-dir') + 1], 'C:/shared')
 })
 
+test('CLI args pass any model selected from the account catalog via --model', () => {
+  for (const model of ['hy4std', 'hy4flash-free', 'minimax-m4', 'glm-5.3', 'kimi-k3.1-pro', 'mimo-v2.6-pro']) {
+    const args = buildCodebuddyCliArgs({ model, permissionMode: PERMISSION_MODES.AUTO })
+    assert.equal(args[args.indexOf('--model') + 1], model)
+  }
+})
+
 test('readonly mode omits -y (A.4 decision: two-tier run_mode)', () => {
   const args = buildCodebuddyCliArgs({ permissionMode: PERMISSION_MODES.READONLY })
   assert.deepEqual(args, ['-p', '--output-format', 'stream-json'])

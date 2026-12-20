@@ -488,3 +488,28 @@ test('generic function-call cards retain provider tool output for live and resto
   assert.equal(tab.messages[0].newContent, '', 'tool output does not overwrite the file-edit preview channel')
   stream.dispose()
 })
+
+
+test('shared shell send path: account-mode model catalog default and explicit pick reach AGENT_QUERY payload', async () => {
+  const ACCOUNT = {
+    authMode: 'account', loggedIn: true, hasApiKey: false,
+    model: 'hy4flash-free',
+    modelOptions: ['hy4flash-free', 'hy4std', 'hy4flash', 'glm-5.3'],
+    modelDetails: [{ id: 'glm-5.3', name: 'GLM 5.3', credits: 'x2.00' }],
+  }
+  const state = shellSendHarness({ defaults: ACCOUNT })
+  const lastQuery = () => state.calls.filter(call => call.name === 'agentQuery').at(-1)?.payload
+
+  // 没显式选：发送账号目录默认模型（hy4flash-free）
+  await state.text()
+  codeBuddyPanelProfile.runtime.markIdle(state.tab)
+  assert.equal(lastQuery().model, 'hy4flash-free')
+
+  // 用户在模型菜单选了 glm-5.3（setModel 写入 tab.model + _modelExplicit）：请求带所选型号
+  Object.assign(state.tab, { model: 'glm-5.3', _modelExplicit: true })
+  await state.text()
+  codeBuddyPanelProfile.runtime.markIdle(state.tab)
+  assert.equal(lastQuery().model, 'glm-5.3')
+  assert.equal(state.tab.model, 'glm-5.3')
+  assert.equal(state.tab._modelExplicit, true, 'the explicit pick is not cleared because the catalog still offers it')
+})

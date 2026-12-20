@@ -358,6 +358,22 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       const id = String(typeof model === 'string' ? model : model?.id || '').trim();
       if (id && !modelOptions.includes(id)) modelOptions.push(id);
     }
+    // 账号模式的模型显示名/积分元数据（仅来自 CLI 本地账号目录，按 modelOptions 顺序输出）
+    const accountModelDetails = accountState?.loggedIn
+      ? (() => {
+        const byId = new Map((Array.isArray(accountState.modelDetails) ? accountState.modelDetails : [])
+          .map(item => [String(item?.id || ''), item]))
+        return modelOptions.map((id) => {
+          const detail = byId.get(String(id))
+          return {
+            id: String(id),
+            name: String(detail?.name || id),
+            credits: String(detail?.credits || ''),
+            free: Boolean(detail?.free),
+          }
+        })
+      })()
+      : []
     // Responses 格式的渠道：型号配置里声明了档位，--effort 才到得了请求（附录 I.4），共用壳输入框据此列出档位；
     // Chat 格式的档位到不了请求，给空清单，输入框按“由模型服务端决定”处理。
     const responsesChannel = isResponsesApi(rt.api);
@@ -382,6 +398,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
           free: Array.isArray(accountState.freeModelIds) ? accountState.freeModelIds.length : 0,
           updatedAt: Number(accountState.modelsUpdatedAt) || 0,
         } : null,
+        modelDetails: accountModelDetails,
       } : {}),
     };
   });

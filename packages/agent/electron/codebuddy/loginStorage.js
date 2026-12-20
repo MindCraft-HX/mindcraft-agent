@@ -350,7 +350,8 @@ function readCodebuddyLoginState({
       : (credential.authFileExists ? 'active' : (credential.authDirExists ? 'missing' : 'absent_dir')),
     credential,
     accountName: catalog.accountName,
-    accountId: maskAccountId(catalog.userId),
+    // 完整展示用户自己的账号标识：CLI 本地目录只提供 userId，不再默认截断（需要隐藏可由界面/用户自行处理截图）
+    accountId: catalog.userId,
     hasAccountId: Boolean(catalog.userId),
     modelIds,
     defaultModel,

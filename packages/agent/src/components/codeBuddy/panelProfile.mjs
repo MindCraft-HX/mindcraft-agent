@@ -156,6 +156,33 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
   getSessionSlashCommands({ tab }) {
     return normalizeSlashCommands(tab?._slashCommands)
   },
+  // 账号模式已登录时的模型候选：只来自 GET_API_CONFIG 带回的 CLI 本地账号目录真实模型
+  //（当前 CLI v2.185.0 账号目录 18 个，官方 --model 帮助列出的也是同一份）。
+  // 未登录 / API Key 模式 / 目录为空时返回空数组，绝不退回静态编造列表。
+  getAccountModelOptions({ defaults } = {}) {
+    if (!defaults || defaults.authMode !== 'account' || defaults.loggedIn !== true) return []
+    const ids = Array.isArray(defaults.modelOptions) ? defaults.modelOptions : []
+    if (!ids.length) return []
+    const details = new Map(
+      (Array.isArray(defaults.modelDetails) ? defaults.modelDetails : [])
+        .map(item => [String(item?.id || ''), item]),
+    )
+    const options = []
+    const seen = new Set()
+    for (const raw of ids) {
+      const id = String(typeof raw === 'string' || typeof raw === 'number' ? raw : raw?.id ?? '').trim()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      const detail = details.get(id)
+      const option = { id }
+      const name = String(detail?.name || '').trim()
+      if (name && name !== id) option.name = name
+      const credits = String(detail?.credits || '').trim()
+      if (credits) option.desc = credits
+      options.push(option)
+    }
+    return options
+  },
   // 未登录或配置读取失败时仍显示模型控件；空模型沿用 CLI 的真实默认选择。
   fallbackModelOptions: [{ id: '', labelKey: 'agent.cbModelDefault' }],
   // codebuddy CLI 2.185.0 accepts --effort with these six levels, but on a Chat Completions channel they never

@@ -968,7 +968,7 @@
 		"cbLoginHint": "Sign in with your WorkBuddy account. Click In-app login and follow the prompts; the result syncs back to this page automatically.",
 		"cbLoginModel": "Model: {model}",
 		"loginAccountInfo": "Account",
-		"loginAccountIdMasked": "Account ID: {id}",
+		"loginAccountId": "Account ID: {id}",
 		"loginAccountSignedIn": "Signed in",
 		"loginCredentialMissing": "Local credential file is missing — please sign in again",
 		"loginLogout": "Sign out",
@@ -1335,7 +1335,11 @@
 		"tabs": "Tabs",
 		"itemsLimit": "Too many open tabs (limit 20). Close some tabs first",
 		"primaryNotEmpty": "The primary pane must keep at least one tab; it cannot be emptied",
-		"skeletonHint": "Workbench skeleton · content panels land in a later milestone"
+		"skeletonHint": "Workbench skeleton · content panels land in a later milestone",
+		"splitModeFocus": "Focus split",
+		"splitModeStandard": "Standard split",
+		"splitModeSingle": "Single pane",
+		"splitModeSwitch": "Switch split mode"
 	},
 	"preview": {
 		"ready": "Ready",

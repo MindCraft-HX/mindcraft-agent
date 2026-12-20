@@ -285,7 +285,7 @@ const loginAccountText = computed(() => {
 const loginAccountDetail = computed(() => {
   if (!loginLoggedIn.value) return ''
   const account = loginStatus.value.account || {}
-  if (account.id) return t('agent.loginAccountIdMasked', { id: account.id })
+  if (account.id) return t('agent.loginAccountId', { id: account.id })
   if (loginStatus.value.credentialStatus === 'missing') return t('agent.loginCredentialMissing')
   return ''
 })

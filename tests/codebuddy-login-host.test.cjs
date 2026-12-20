@@ -457,7 +457,7 @@ function seedAccountEntry(homeDir, overrides = {}) {
   return raw
 }
 
-test('loginStorage: reads account catalog from local_storage with free default model and masked account id', () => {
+test('loginStorage: reads account catalog from local_storage with free default model and full account id', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-cb-home-'))
   try {
     seedAccountEntry(home)
@@ -465,7 +465,7 @@ test('loginStorage: reads account catalog from local_storage with free default m
     assert.equal(state.loggedIn, true, 'no extension data dir ⇒ legacy compatibility falls back to the login flag')
     assert.equal(state.hasStorage, true)
     assert.equal(state.credentialStatus, 'absent_dir')
-    assert.equal(state.accountId, '••••1234')
+    assert.equal(state.accountId, 'user-fixture-abcd1234', 'full userId is shown by default (no default truncation)')
     assert.equal(state.hasAccountId, true)
     assert.deepEqual(state.modelIds, ['hy4flash', 'hy4flash-free', 'glm-5.3'])
     assert.equal(state.defaultModel, 'hy4flash-free', 'free model preferred as account default')
@@ -473,9 +473,8 @@ test('loginStorage: reads account catalog from local_storage with free default m
     assert.equal(state.modelDetails.length, 3)
     assert.equal(state.modelsUpdatedAt, 1700000000000)
     const pub = publicAccountInfo(state)
-    assert.deepEqual(pub, { name: '', id: '••••1234' })
-    assert.equal(maskAccountId('user-fixture-abcd1234'), '••••1234')
-    assert.equal(JSON.stringify(pub).includes('user-fixture'), false, 'raw account id never leaves the main process')
+    assert.deepEqual(pub, { name: '', id: 'user-fixture-abcd1234' })
+    assert.equal(maskAccountId('user-fixture-abcd1234'), '••••1234', 'masking remains available as an explicit helper')
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
@@ -534,8 +533,12 @@ test('logout host: drives CLI TUI /logout and resolves only after the read-only 
     onState: state => states.push(state),
   })
   const pending = host.start()
-  await new Promise(resolve => setTimeout(resolve, 5))
+  const writeDeadline = Date.now() + 300
+  while (!pty.writes.includes('\r') && Date.now() < writeDeadline) await new Promise(resolve => setTimeout(resolve, 2))
   assert.ok(pty.writes.includes('\r'), 'trust prompt is confirmed first')
+  const waitStateDeadline = Date.now() + 300
+  while (!states.includes(LOGOUT_HOST_STATES.WAITING) && Date.now() < waitStateDeadline) await new Promise(resolve => setTimeout(resolve, 2))
+  assert.ok(states.includes(LOGOUT_HOST_STATES.WAITING), 'logout host reaches waiting state before the TUI result arrives')
   loggedIn = false
   pty.emitData('Logged out')
   const result = await pending

@@ -911,6 +911,61 @@ test('shared shell: a signed-in account drops "sign in to select"; choices come 
   assert.equal(state.composerAuthState.value, 'unconfigured')
 })
 
+test('shared shell: signed-in WorkBuddy account lists every CLI catalog model; signed-out keeps it unavailable', async () => {
+  const MODELS = ['hy4flash-free', 'hy4std', 'hy4flash', 'minimax-m4', 'glm-5.3']
+  const state = shellComposerState(codeBuddyPanelProfile, {
+    defaults: {
+      authMode: 'account', hasApiKey: false, loggedIn: true,
+      model: 'hy4flash-free', modelOptions: MODELS,
+      modelDetails: [
+        { id: 'hy4flash-free', name: 'Hy4 Flash Free', credits: 'x0.00', free: true },
+        { id: 'glm-5.3', name: 'GLM 5.3', credits: 'x2.00', free: false },
+      ],
+    },
+    tab: { model: '' },
+    loginState: { loggedIn: true },
+  })
+  await state.loadAccountLoginState()
+  assert.equal(state.composerAuthState.value, 'account-ready')
+  assert.deepEqual(state.availableModelOptions.value.map(option => option.id), MODELS)
+  assert.equal(state.availableModelOptions.value[0].name, 'Hy4 Flash Free')
+  assert.equal(state.availableModelOptions.value[4].name, 'GLM 5.3')
+  assert.equal(state.modelSelectorPlaceholder.value, 'agent.composerSelect', 'signed-in with real catalog is selectable')
+  assert.equal(state.modelSelectValue.value, 'hy4flash-free', 'defaults to the CLI catalog account default')
+
+  const picked = shellComposerState(codeBuddyPanelProfile, {
+    defaults: {
+      authMode: 'account', hasApiKey: false, loggedIn: true,
+      model: 'hy4flash-free', modelOptions: MODELS,
+    },
+    tab: { model: 'glm-5.3', _modelExplicit: true },
+    loginState: { loggedIn: true },
+  })
+  await picked.loadAccountLoginState()
+  assert.equal(picked.modelSelectValue.value, 'glm-5.3', 'an explicit pick stays selected')
+
+  const signedOut = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'account', hasApiKey: false, loggedIn: false, model: 'hy4flash-free', modelOptions: MODELS },
+    tab: { model: 'hy4flash-free' },
+    loginState: { loggedIn: false },
+  })
+  await signedOut.loadAccountLoginState()
+  assert.equal(signedOut.composerAuthState.value, 'account')
+  assert.deepEqual(signedOut.availableModelOptions.value, [], 'signed out never offers catalog models')
+  assert.equal(signedOut.modelSelectorPlaceholder.value, 'agent.composerLoginToSelect')
+  assert.equal(signedOut.modelSelectValue.value, '')
+
+  // 账号模式登录后没有目录（配置读失败 / 旧目录缺失）：保持“未配置”，不退回静态列表
+  const emptyCatalog = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'account', hasApiKey: false, loggedIn: true, model: '', modelOptions: [] },
+    loginState: { loggedIn: true },
+  })
+  await emptyCatalog.loadAccountLoginState()
+  assert.equal(emptyCatalog.composerAuthState.value, 'account-ready')
+  assert.deepEqual(emptyCatalog.availableModelOptions.value, [])
+  assert.equal(emptyCatalog.modelSelectorPlaceholder.value, 'agent.composerNotConfigured')
+})
+
 test('shared shell: WorkBuddy account mode never shows the six static levels or the API-Key note; only a Responses channel exposes them', async () => {
   const LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
   const signedOut = shellComposerState(codeBuddyPanelProfile, {

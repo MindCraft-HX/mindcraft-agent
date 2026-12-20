@@ -361,3 +361,35 @@ test('WorkBuddy settings page uses the shared settings components and channel sl
   })
   assert.deepEqual(template.errors, [])
 })
+
+
+test('WorkBuddy account mode exposes the real CLI catalog as model options; signed-out and API-key expose none', () => {
+  const MODELS = ['hy4std', 'hy4flash-free', 'hy4flash', 'glm-5.3']
+  const config = {
+    authMode: 'account',
+    loggedIn: true,
+    model: 'hy4flash-free',
+    modelOptions: ['hy4flash-free', ...MODELS],
+    modelDetails: [
+      { id: 'hy4flash-free', name: 'Hy4 Flash Free', credits: 'x0.00', free: true },
+      { id: 'glm-5.3', name: 'GLM 5.3', credits: 'x2.00', free: false },
+    ],
+  }
+  const signedIn = codeBuddyPanelProfile.getAccountModelOptions({ defaults: config })
+  assert.deepEqual(signedIn.map(option => option.id), ['hy4flash-free', 'hy4std', 'hy4flash', 'glm-5.3'])
+  assert.deepEqual(signedIn[0], { id: 'hy4flash-free', name: 'Hy4 Flash Free', desc: 'x0.00' })
+  assert.deepEqual(signedIn[1], { id: 'hy4std' })
+  assert.equal(signedIn[3].name, 'GLM 5.3')
+
+  for (const defaults of [
+    { ...config, loggedIn: false },
+    { ...config, loggedIn: undefined },
+    { ...config, authMode: 'apiKey' },
+    { ...config, modelOptions: [] },
+    null,
+    undefined,
+  ]) {
+    assert.deepEqual(codeBuddyPanelProfile.getAccountModelOptions({ defaults }), [], JSON.stringify(defaults))
+  }
+  assert.equal(codeBuddyPanelProfile.settings.accountLogin.ipc.logout, 'codebuddyLogout')
+})
