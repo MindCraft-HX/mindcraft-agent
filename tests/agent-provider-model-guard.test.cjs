@@ -113,6 +113,43 @@ test('claude: nothing is invented when the active provider has no tier models', 
   assert.deepEqual(claudeResolve({ requestedModel: '', activeTierModels: {}, fallbackModel: 'legacy-model' }), { model: 'legacy-model', tier: '', remapped: false })
 })
 
+test('claude: models declared by the active channel (default model + other models) are accepted', () => {
+  // 渠道“默认模型 + 其他模型”里的模型即使没出现在 tier 表里也必须保留
+  assert.deepEqual(claudeResolve({ requestedModel: 'other-model', activeModel: 'GLM-5.4', activeModels: ['GLM-5.4', 'other-model'] }), {
+    model: 'other-model', tier: '', remapped: false,
+  })
+  assert.deepEqual(claudeResolve({
+    requestedModel: 'Other-Model',
+    requestedTier: 'sonnet',
+    activeTierModels: {},
+    activeSelectedTier: '',
+    fallbackModel: 'default-model',
+    activeModel: 'default-model',
+    activeModels: ['default-model', 'Other-Model'],
+  }), { model: 'Other-Model', tier: 'sonnet', remapped: false })
+  // 默认模型本身也在合法集合里（不再被静默当作失效模型重映射）
+  assert.deepEqual(claudeResolve({ requestedModel: 'GLM-5.4' }), { model: 'GLM-5.4', tier: 'opus', remapped: false })
+  // 渠道只声明了默认模型 + 其他模型、没有 tier 表时：合法模型保留，未知模型仍回默认模型
+  assert.deepEqual(claudeResolve({
+    requestedModel: 'other-model',
+    activeTierModels: {},
+    activeSelectedTier: '',
+    fallbackModel: '',
+    activeModel: 'default-model',
+    activeModels: ['default-model', 'other-model'],
+  }), { model: 'other-model', tier: '', remapped: false })
+  assert.deepEqual(claudeResolve({
+    requestedModel: 'stale-model',
+    activeTierModels: {},
+    activeSelectedTier: '',
+    fallbackModel: '',
+    activeModel: 'default-model',
+    activeModels: ['default-model', 'other-model'],
+  }), { model: 'default-model', tier: '', remapped: true, previousModel: 'stale-model' })
+  // tier 别名仍按别名规则解析，不会被同名声明模型吞掉
+  assert.deepEqual(claudeResolve({ requestedModel: 'sonnet', activeModel: 'default-model', activeModels: ['default-model', 'sonnet'] }), { model: 'GLM-5.3', tier: 'sonnet', remapped: false })
+})
+
 test('claude: fable tier is a first-class slot and legacy reasoning is never returned as a model', () => {
   assert.deepEqual(claudeResolve({ requestedModel: 'fable-model', requestedTier: 'fable', activeTierModels: { haiku: 'h', fable: 'fable-model' } }), { model: 'fable-model', tier: 'fable', remapped: false })
   assert.deepEqual(claudeResolve({ requestedModel: 'reasoning', requestedTier: 'reasoning', activeTierModels: { opus: 'GLM-5.4' } }), { model: 'GLM-5.4', tier: 'opus', remapped: false })
@@ -217,6 +254,8 @@ test('claudeAgent: handleClaudeAgentQuery resolves the model through the guard b
   assert.match(guardBlock, /activeTierModels: runtime\.tierModels,/)
   assert.match(guardBlock, /activeSelectedTier: runtime\.selectedTier,/)
   assert.match(guardBlock, /fallbackModel: runtime\.model,/)
+  assert.match(guardBlock, /activeModel: runtime\.model,/)
+  assert.match(guardBlock, /activeModels: runtime\.models,/)
   // 默认档规则不需要 provider 列表（不做 tier 推断）
   assert.doesNotMatch(guardBlock, /providers/)
   assert.match(guardBlock, /model: resolvedModel\.model,/)
@@ -300,6 +339,18 @@ function extractAsyncFunction(source, name) {
   throw new Error(`unbalanced braces in ${name}()`)
 }
 
+function extractNamedFunction(source, name) {
+  const start = source.indexOf(`function ${name}(`)
+  assert.ok(start >= 0, `${name}() not found`)
+  const open = source.indexOf('{', start)
+  let depth = 0
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === '{') depth++
+    else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1)
+  }
+  throw new Error(`unbalanced braces in ${name}()`)
+}
+
 function loadExtracted(functionText, deps) {
   const names = Object.keys(deps)
   const factory = new Function(...names, `"use strict"; return (${functionText})`)
@@ -343,9 +394,22 @@ function createClaudeHarness(chat, apiImpls) {
       claudeGetTierModels: async () => GLM.tierModels,
       claudeGetSelectedTier: async () => GLM.selectedTier,
       claudeGetModel: async () => GLM.model,
+      claudeGetPublicProviders: async () => ({
+        providers: [{
+          model: GLM.model,
+          models: [GLM.model, GLM.tierModels.haiku, GLM.tierModels.sonnet, GLM.tierModels.opus, 'extra-model'],
+          tierModels: GLM.tierModels,
+          selectedTier: GLM.selectedTier,
+        }],
+        activeIdx: 0,
+      }),
       ...apiImpls,
     }) },
     resolveClaudeSessionModel: guard.resolveClaudeSessionModel,
+    getActiveClaudePublicProvider: loadExtracted(extractNamedFunction(claudeSource, 'getActiveClaudePublicProvider'), {}),
+    collectClaudeProviderModelIds: loadExtracted(extractNamedFunction(claudeSource, 'collectClaudeProviderModelIds'), {
+      TIERS: ['haiku', 'sonnet', 'opus', 'fable'],
+    }),
     normalizeClaudeModelTier,
     getActiveTab: () => activeTab.value,
     findProjectForChat: target => projects.value.find(p => p.chats.includes(target)) || null,
@@ -385,7 +449,7 @@ test('claudeCode: a stale model is silently aligned to the provider default tier
 
   assert.equal(chat.model, 'GLM-5.3')
   assert.equal(chat.modelTier, 'sonnet')
-  assert.deepEqual(hub.names(), ['claudeGetTierModels', 'claudeGetSelectedTier', 'claudeGetModel', 'persistClaudeTabMeta', 'saveHistory'])
+  assert.deepEqual(hub.names(), ['claudeGetTierModels', 'claudeGetSelectedTier', 'claudeGetModel', 'claudeGetPublicProviders', 'persistClaudeTabMeta', 'saveHistory'])
   assert.equal(hub.calls.find(c => c[0] === 'persistClaudeTabMeta')[1], chat, 'meta is written back for the chat')
   assert.equal(deps.claudeModelState.model, 'GLM-5.3')
   assert.equal(deps.claudeRuntime.lastAlignedModel, 'GLM-5.3')
@@ -395,7 +459,7 @@ test('claudeCode: a stale model is silently aligned to the provider default tier
   hub.calls.length = 0
   await align(chat)
   assert.equal(chat.model, 'GLM-5.3')
-  assert.deepEqual(hub.names(), ['claudeGetTierModels', 'claudeGetSelectedTier', 'claudeGetModel'])
+  assert.deepEqual(hub.names(), ['claudeGetTierModels', 'claudeGetSelectedTier', 'claudeGetModel', 'claudeGetPublicProviders'])
 })
 
 test('claudeCode: a recorded session tier is replaced by the provider default tier without any provider list fetch', async () => {
@@ -428,8 +492,48 @@ test('claudeCode: drafts, empty models and models already owned by the provider 
   assert.equal(fresh.model, 'GLM-5.3')
   assert.equal(fresh.modelTier, 'sonnet', 'a model still owned by the provider keeps its session tier')
   assert.deepEqual(fresh.messages, [])
-  assert.deepEqual(freshRun.hub.names(), ['claudeGetTierModels', 'claudeGetSelectedTier', 'claudeGetModel'])
+  assert.deepEqual(freshRun.hub.names(), ['claudeGetTierModels', 'claudeGetSelectedTier', 'claudeGetModel', 'claudeGetPublicProviders'])
   assert.equal(freshRun.deps.claudeModelState.model, 'stale-display')
+})
+
+test('claudeCode: models declared by the active channel (other models + mapped tiers) are kept by alignment', async () => {
+  for (const model of ['extra-model', 'GLM-5.3', 'GLM-5.3-Flash']) {
+    const chat = claudeChat({ model, modelTier: null })
+    const { align, hub } = createClaudeHarness(chat)
+    await align(chat)
+    assert.equal(chat.model, model, `${model} is declared by the active channel and must not be remapped`)
+    assert.deepEqual(chat.messages, [])
+    assert.ok(!hub.names().includes('persistClaudeTabMeta'))
+    assert.ok(!hub.names().includes('saveHistory'))
+  }
+})
+
+test('claudeCode: public provider shape keeps tierModels/models consistent with claudeGetTierModels', async () => {
+  const { claudePanelProfile } = await import(pathToFileURL(path.join(root, 'packages', 'agent', 'src', 'components', 'claudeCode', 'panelProfile.mjs')).href)
+  const runtime = await import(pathToFileURL(path.join(root, 'packages', 'agent', 'src', 'components', 'claudeCode', 'utils', 'claudePanelRuntime.mjs')).href)
+  const activeProvider = {
+    model: 'default-model',
+    models: ['default-model', 'other-model', 'GLM-5.3', 'GLM-5.4'],
+    tierModels: { haiku: '', sonnet: 'GLM-5.3', opus: 'GLM-5.4', fable: '' },
+    selectedTier: 'opus',
+  }
+  assert.deepEqual(runtime.collectClaudeProviderModelIds(activeProvider), ['default-model', 'other-model', 'GLM-5.3', 'GLM-5.4'])
+  const defaults = await runtime.loadClaudeModelDefaults(async (name) => ({
+    getApiConfig: { hasApiKey: true, providerId: 'p1', baseUrl: 'https://api.example.invalid' },
+    getModel: 'default-model',
+    getEffortLevel: 'medium',
+    getSelectedTier: 'opus',
+    getTierModels: { haiku: '', sonnet: 'GLM-5.3', opus: 'GLM-5.4', fable: '' },
+    getPermissionPolicy: 'ask',
+    getThinkingEnabled: true,
+    getPublicProviders: { providers: [activeProvider], activeIdx: 0 },
+  }[name]))
+  assert.deepEqual(defaults.models, ['default-model', 'other-model', 'GLM-5.3', 'GLM-5.4'])
+  assert.equal(defaults.selectedTier, 'opus')
+  const options = runtime.getClaudeModelOptionsRuntime({ tab: { model: 'other-model' } })
+  assert.deepEqual(options.options.map(option => option.id), ['default-model', 'other-model', 'GLM-5.3', 'GLM-5.4'])
+  assert.equal(options.currentValue, 'other-model')
+  assert.equal(typeof claudePanelProfile.onModelChange, 'function')
 })
 
 test('claudeCode: nothing is touched while the chat is running', async () => {

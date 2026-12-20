@@ -178,6 +178,7 @@ test('Claude channel adapter maps four tiers (haiku/sonnet/opus/fable) and remov
   assert.equal(draft.language, 'en-US')
   assert.equal(draft.effortLevel, 'high')
   assert.equal(draft.permissionPolicy, 'allow_all')
+  assert.deepEqual(draft.otherModels, ['opus-model', 'haiku-model', 'fable-model'])
 
   const row = writeClaudeChannelProvider({
     ...draft,
@@ -237,6 +238,50 @@ test('Claude channel adapter maps four tiers (haiku/sonnet/opus/fable) and remov
   assert.equal('_configError' in cleaned, false)
   assert.equal('effort' in cleaned, false)
   assert.equal('otherModels' in cleaned, false)
+})
+
+test('Claude channel adapter migrates legacy tierModels into declared model candidates and keeps model/models aligned', () => {
+  const legacyDraft = readClaudeChannelProvider({
+    selectedTier: 'opus',
+    tierModels: { sonnet: 'sonnet-legacy', opus: 'opus-legacy', fable: 'fable-legacy' },
+    config: { model: 'opus' },
+  })
+  assert.equal(legacyDraft.model, 'opus-legacy')
+  assert.deepEqual(legacyDraft.otherModels, ['sonnet-legacy', 'fable-legacy'])
+
+  const saved = writeClaudeChannelProvider({
+    ...legacyDraft,
+    name: 'Migrated',
+    key: 'sk-ant-migrated',
+    url: 'https://api.example.invalid',
+    otherModels: [...legacyDraft.otherModels, 'extra-model'],
+  })
+  assert.equal(saved.model, 'opus-legacy')
+  assert.deepEqual(saved.models, ['opus-legacy', 'sonnet-legacy', 'fable-legacy', 'extra-model'])
+  assert.deepEqual(saved.tierModels, { haiku: '', sonnet: 'sonnet-legacy', opus: 'opus-legacy', fable: 'fable-legacy' })
+  assert.equal(saved.config.env.ANTHROPIC_MODEL, 'opus-legacy')
+
+  // 只填分档映射的旧渠道：保存时档位模型同样并入 models，重读仍拆成默认 + 其他模型
+  const tiersOnly = writeClaudeChannelProvider({
+    name: 'TiersOnly',
+    key: 'sk-ant-tiers',
+    url: 'https://api.example.invalid',
+    model: '',
+    otherModels: [],
+    selectedTier: 'sonnet',
+    tierModels: { haiku: 'h-model', sonnet: 's-model', opus: 'o-model', fable: 'f-model' },
+    config: {},
+  })
+  assert.equal(tiersOnly.model, 's-model')
+  assert.deepEqual(tiersOnly.models, ['s-model', 'h-model', 'o-model', 'f-model'])
+  const reread = readClaudeChannelProvider(tiersOnly)
+  assert.equal(reread.model, 's-model')
+  assert.deepEqual(reread.otherModels, ['h-model', 'o-model', 'f-model'])
+
+  const tierMappingSource = read('packages/agent/src/components/claudeCode/components/ChannelTierMapping.vue')
+  assert.match(tierMappingSource, /tierMappingComposerHint/)
+  assert.match(tierMappingSource, /CLI 子任务/)
+  assert.match(tierMappingSource, /可选模型/)
 })
 
 test('Claude first-use check reports missing CLI/API key and opens settings on confirm', async () => {

@@ -2074,6 +2074,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         selectedTier: tierData.selectedTier,
         tierModels: tierData.tierModels,
         model: tierData.model || null,
+        models: tierData.models,
         effortLevel: ['low', 'medium', 'high', 'xhigh', 'max'].includes(requestedEffort) ? requestedEffort : 'medium',
       }
     }
@@ -2101,6 +2102,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       selectedTier: tierData.selectedTier,
       tierModels: tierData.tierModels,
       model: tierData.model || null,
+      models: tierData.models,
       effortLevel: ['low', 'medium', 'high', 'xhigh', 'max'].includes(requestedEffort) ? requestedEffort : 'medium',
     }
   }
@@ -2179,6 +2181,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       apiKey: nextApiKey,
       baseURL: nextBaseURL,
       model: nextModel,
+      models: Array.isArray(defaults.models) ? defaults.models : [],
       selectedTier,
       tierModels: mergedTierModels,
       effortLevel: defaults.effortLevel,
@@ -3012,6 +3015,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       activeTierModels: runtime.tierModels,
       activeSelectedTier: runtime.selectedTier,
       fallbackModel: runtime.model,
+      activeModel: runtime.model,
+      activeModels: runtime.models,
     })
     const requestedMeta = normalizeClaudeSessionMeta({
       model: resolvedModel.model,

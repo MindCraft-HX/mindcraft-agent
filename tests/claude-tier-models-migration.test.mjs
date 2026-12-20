@@ -128,6 +128,48 @@ test('unified model/models on a new-style channel survive normalization', () => 
   assert.deepEqual(shaped.metadata.models, ['default-model', 'other-model', 'h', 's', 'o', 'f'])
   assert.equal(shaped.metadata.selectedTier, 'opus')
   assert.deepEqual(shaped.metadata.tierModels, { haiku: 'h', sonnet: 's', opus: 'o', fable: 'f' })
+  // 存储 config 的 env/model 也使用同一份 tierData，不沿用旧 config 里的过期映射
+  assert.equal(shaped.config.model, 'opus')
+  assert.equal(shaped.config.env.ANTHROPIC_MODEL, 'o')
+  assert.equal(shaped.config.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'h')
+  assert.equal(shaped.config.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 's')
+  assert.equal(shaped.config.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'o')
+  assert.equal(shaped.config.env.ANTHROPIC_DEFAULT_FABLE_MODEL, 'f')
+})
+
+test('provider public shape exposes declared model/models/tierModels consistently with runtime tier reads', () => {
+  const claudeProvider = require('../packages/agent/electron/providers/claude')
+  const { metadata, config } = claudeProvider.storage.shape.legacyToDao({
+    name: 'Shape',
+    key: 'placeholder-key',
+    url: 'https://api.example.invalid',
+    model: 'default-model',
+    models: ['default-model', 'other-model'],
+    tierModels: { haiku: 'h', sonnet: 's', opus: 'o', fable: 'f' },
+    selectedTier: 'opus',
+    config: { env: { ANTHROPIC_DEFAULT_SONNET_MODEL: 'stale' } },
+  })
+  const legacy = claudeProvider.storage.shape.daoToLegacy(
+    { id: 'shape-id', agentType: 'claude', name: 'Shape', config, metadata, isActive: true },
+    { id: 'shape-id', name: 'Shape', key: 'placeholder-key', url: 'https://api.example.invalid' },
+  )
+  assert.equal(legacy.model, 'default-model')
+  assert.equal(legacy.selectedTier, 'opus')
+  assert.deepEqual(legacy.tierModels, { haiku: 'h', sonnet: 's', opus: 'o', fable: 'f' })
+  for (const id of ['default-model', 'other-model', 'h', 's', 'o', 'f']) {
+    assert.ok(legacy.models.includes(id), `public shape models should include ${id}`)
+  }
+  // 主进程读取 tierModels/selectedTier 时重算的结果与 public shape 一致
+  const runtimeTierData = normalizeClaudeTierData(legacy.config, {
+    tierModels: legacy.tierModels,
+    selectedTier: legacy.selectedTier,
+    model: legacy.model,
+    models: legacy.models,
+  })
+  assert.deepEqual(runtimeTierData.tierModels, legacy.tierModels)
+  assert.equal(runtimeTierData.selectedTier, legacy.selectedTier)
+  assert.equal(runtimeTierData.model, legacy.model)
+  assert.deepEqual(runtimeTierData.models, legacy.models)
 })
 
 test('buildClaudeSettingsConfig emits ANTHROPIC_DEFAULT_FABLE_MODEL and never ANTHROPIC_REASONING_MODEL', () => {

@@ -61,6 +61,17 @@ function claudeTierOfModel(tierModels, model) {
   return ''
 }
 
+// 激活渠道声明的模型（默认模型 + 其他模型，字符串或 { id }）归一为去重后的真实模型 ID。
+function normalizeClaudeDeclaredModels(values) {
+  const result = []
+  for (const value of Array.isArray(values) ? values : [values]) {
+    const raw = value && typeof value === 'object' ? (value.id ?? value.model ?? value.value ?? '') : value
+    const id = String(raw || '').trim()
+    if (id && !result.includes(id)) result.push(id)
+  }
+  return result
+}
+
 /**
  * 解析 Claude 会话本次应使用的模型。
  *
@@ -70,6 +81,8 @@ function claudeTierOfModel(tierModels, model) {
  * @param {object} [options.activeTierModels] 激活 provider 的 tier 模型表
  * @param {string} [options.activeSelectedTier] 激活 provider 的默认 tier
  * @param {string} [options.fallbackModel]   激活 provider 的默认模型
+ * @param {string} [options.activeModel]     激活渠道声明的默认模型（model）
+ * @param {string[]} [options.activeModels]  激活渠道声明的其他模型（models）
  * @returns {{ model: string, tier: string, remapped: boolean, previousModel?: string }}
  */
 function resolveClaudeSessionModel({
@@ -78,34 +91,48 @@ function resolveClaudeSessionModel({
   activeTierModels = {},
   activeSelectedTier = '',
   fallbackModel = '',
+  activeModel = '',
+  activeModels = [],
 } = {}) {
   let requested = String(requestedModel || '').trim()
   // 历史数据里模型字段可能存了旧档位字面量 'reasoning'：按“未指定模型/默认档”处理。
   if (requested.toLowerCase() === LEGACY_CLAUDE_REASONING_TIER) requested = ''
   const fallback = String(fallbackModel || '').trim()
   const tierModels = normalizeClaudeTierModels(activeTierModels)
-  const known = CLAUDE_MODEL_TIERS.map(tier => tierModels[tier]).filter(Boolean)
+  const tierKnown = CLAUDE_MODEL_TIERS.map(tier => tierModels[tier]).filter(Boolean)
+  // 合法模型集合 = 已映射的档位模型 + 激活渠道声明的默认模型 / 其他模型
+  const declaredKnown = normalizeClaudeDeclaredModels([
+    fallback,
+    activeModel,
+    ...(Array.isArray(activeModels) ? activeModels : []),
+  ])
+  const known = []
+  for (const model of [...tierKnown, ...declaredKnown]) {
+    if (model && !known.includes(model)) known.push(model)
+  }
   const recordedTier = normalizeRequestedClaudeTier(requestedTier)
 
-  // 激活 provider 未配置任何 tier 模型：无从判断，保持原值
+  // 激活 provider 未声明任何模型（tier 表与渠道 model/models 都为空）：无从判断，保持原值
   if (known.length === 0) {
     return { model: requested || fallback, tier: recordedTier, remapped: false }
   }
 
-  // 模型属于当前激活 provider：保留，顺带补全缺失的 tier
-  if (known.includes(requested)) {
+  const aliasTier = normalizeClaudeTier(requested)
+  // 模型属于当前激活 provider：保留，顺带补全缺失的 tier（tier 名仍走别名规则）
+  if (known.includes(requested) && !aliasTier) {
     return { model: requested, tier: recordedTier || claudeTierOfModel(tierModels, requested), remapped: false }
   }
 
   // 默认档模型，取值顺序与 resolveClaudeProviderDefaults 的 model 一致：
-  // 默认 tier 对应的模型 → 默认模型（claudeGetModel）→ 第一个已配置的档
+  // 默认 tier 对应的模型 → 默认模型（claudeGetModel）→ 第一个已配置的档 / 声明的模型
   const defaultTier = normalizeRequestedClaudeTier(activeSelectedTier)
-  const defaultModel = (defaultTier && tierModels[defaultTier]) || fallback || known[0]
-  const defaultResolvedTier = claudeTierOfModel(tierModels, defaultModel) || defaultTier || ''
+  const defaultModel = (defaultTier && tierModels[defaultTier]) || fallback || tierKnown[0] || declaredKnown[0]
+  const defaultResolvedTier = claudeTierOfModel(tierModels, defaultModel)
+    || (tierKnown.length ? defaultTier : '')
+    || ''
 
   // 未指定模型 / tier 别名（历史数据里 model 可能存 tier 名）：别名档已配置则取
   // 别名档的模型，其余一律默认档。都不算改写（会话没有记具体模型）
-  const aliasTier = normalizeClaudeTier(requested)
   if (!requested || aliasTier) {
     if (aliasTier && tierModels[aliasTier]) {
       return { model: tierModels[aliasTier], tier: aliasTier, remapped: false }

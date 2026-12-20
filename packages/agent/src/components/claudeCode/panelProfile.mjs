@@ -303,12 +303,14 @@ export const claudePanelProfile = createCliAgentPanelProfile({
     if (!tab) return
     tab.model = model || tab.model
     const tierModels = claudeRuntime.lastDefaults?.tierModels || {}
+    let matchedTier = ''
     for (const tier of ['haiku', 'sonnet', 'opus', 'fable']) {
       if (tierModels[tier] && tierModels[tier] === model) {
-        tab.modelTier = tier
+        matchedTier = tier
         break
       }
     }
+    tab.modelTier = matchedTier || null
     if (tab.metrics) tab.metrics = { ...tab.metrics, model: tab.model }
     persistClaudeTabMeta(tab)
   },

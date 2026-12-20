@@ -174,7 +174,9 @@ function normalizeClaudeProviderStorageShape({ config = {}, metadata = {}, provi
     url: provider.url || rawConfig.url || '',
     effortLevel: provider.effortLevel !== undefined ? provider.effortLevel : rawConfig.effortLevel,
   };
-  const nextConfig = normalizeClaudeStoredConfig(configWithProviderFields);
+  // 用已归一的 tierData 驱动 config.env / config.model，保证存储行与 public shape /
+  // claudeGetTierModels / claudeGetSelectedTier 读取到同一组模型与档位。
+  const nextConfig = normalizeClaudeStoredConfig(configWithProviderFields, tierData);
 
   nextMetadata.tierModels = tierData.tierModels;
   nextMetadata.selectedTier = tierData.selectedTier;

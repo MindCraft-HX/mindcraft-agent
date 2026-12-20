@@ -19,6 +19,17 @@ function trim(value) {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+/** 模型 ID 列表去重保序（兼容字符串与 { id } 条目）。 */
+function uniqueModelIds(values) {
+  const ids = []
+  for (const value of Array.isArray(values) ? values : []) {
+    const raw = value && typeof value === 'object' ? (value.id ?? value.model ?? value.value ?? '') : value
+    const id = trim(String(raw || ''))
+    if (id && !ids.includes(id)) ids.push(id)
+  }
+  return ids
+}
+
 /** 白名单槽位（reasoning 槽位迁移：保留旧值到 config env 的 reasoning 字段后由主进程处理，界面不再展示）。 */
 export function normalizeClaudeTierModels(source = {}) {
   const stored = source?.tierModels && typeof source.tierModels === 'object' ? source.tierModels : {}
@@ -45,10 +56,19 @@ export function readClaudeChannelProvider(provider = {}) {
   const source = provider && typeof provider === 'object' ? provider : {}
   const draft = genericRead(source)
   const tierModels = normalizeClaudeTierModels(source)
-  const declaredModels = Array.isArray(source.models) && source.models.length
-    ? source.models
-    : [source.model, ...Object.values(tierModels)].filter(Boolean)
-  const modelSplit = splitModelDraft({ model: source.model || tierModels.sonnet || '', models: declaredModels })
+  const selectedTier = normalizeTier(source.selectedTier)
+    || normalizeTier(source.config?.model)
+    || 'sonnet'
+  // 默认模型 + 其他模型 + 旧渠道已映射的档位模型统一并入候选集合，避免 tierModels 在表单里丢失。
+  const declaredModels = uniqueModelIds([
+    source.model,
+    ...(Array.isArray(source.models) ? source.models : []),
+    ...CLAUDE_TIERS.map(tier => tierModels[tier]),
+  ])
+  const modelSplit = splitModelDraft({
+    model: trim(source.model) || tierModels[selectedTier] || tierModels.sonnet || '',
+    models: declaredModels,
+  })
   draft.model = modelSplit.model
   draft.otherModels = modelSplit.extras
   draft.key = String(source.key || '')
@@ -59,9 +79,7 @@ export function readClaudeChannelProvider(provider = {}) {
   draft.permissionPolicy = ['ask', 'allow_all', 'read_only'].includes(source.permissionPolicy)
     ? source.permissionPolicy
     : 'ask'
-  draft.selectedTier = normalizeTier(source.selectedTier)
-    || normalizeTier(source.config?.model)
-    || 'sonnet'
+  draft.selectedTier = selectedTier
   draft.tierModels = tierModels
   draft.config = source.config && typeof source.config === 'object' && !Array.isArray(source.config)
     ? cloneJson(source.config)
@@ -146,11 +164,18 @@ export function writeClaudeChannelProvider(draft = {}, ctx = {}) {
     ? draft.permissionPolicy
     : 'ask'
   const tiers = normalizeClaudeTierModels({ tierModels: draft.tierModels })
+  const selectedTier = normalizeTier(draft.selectedTier) || 'sonnet'
   row.tierModels = tiers
-  row.selectedTier = normalizeTier(draft.selectedTier) || 'sonnet'
-  row.model = String(draft.model ?? '').trim()
-  row.models = Array.isArray(row.models) ? row.models : []
-  row.config = syncClaudeConfigFromDraft(draft)
+  row.selectedTier = selectedTier
+  const defaultModel = String(row.model ?? draft.model ?? '').trim()
+  const declaredModels = uniqueModelIds([
+    defaultModel,
+    ...(Array.isArray(row.models) ? row.models : []),
+    ...CLAUDE_TIERS.map(tier => tiers[tier]),
+  ])
+  row.model = defaultModel || tiers[selectedTier] || declaredModels[0] || ''
+  row.models = uniqueModelIds([row.model, ...declaredModels])
+  row.config = syncClaudeConfigFromDraft({ ...draft, model: row.model || draft.model })
   return row
 }
 

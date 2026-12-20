@@ -3,6 +3,7 @@
     <summary class="tier-mapping-summary">{{ $t('settings.tierMappingAdvanced') }}</summary>
     <div class="tier-mapping-body">
       <div class="tier-mapping-hint">{{ $t('settings.tierModelHintExtended') }}</div>
+      <div class="tier-mapping-hint tier-mapping-hint-composer" data-testid="tier-mapping-composer-hint">{{ composerHint }}</div>
       <div v-for="tier in TIER_KEYS" :key="tier" class="tier-row" :data-testid="`tier-row-${tier}`">
         <label class="tier-row-label">{{ $t(labelKeyFor(tier)) }}</label>
         <div class="tier-row-control">
@@ -71,7 +72,16 @@ const props = defineProps({
   loading: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:modelValue'])
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
+// 缺 locales key 时的双语兜底（禁止在本分支改 src/locales/**）。
+const composerHint = computed(() => {
+  const key = 'settings.tierMappingComposerHint'
+  if (te(key)) return t(key)
+  const isEn = String(locale?.value || '').toLowerCase().startsWith('en')
+  return isEn
+    ? 'Tier mappings are also used for CLI subtasks/background work and appear as selectable models in the composer. Mapped models are merged into "Other models" when saved.'
+    : '这些档位映射用于 CLI 子任务 / 后台用途，也会作为可选模型出现在输入框中；保存时会自动并入“其他模型”。'
+})
 
 const expanded = ref(false)
 const internalTiers = ref([])

@@ -209,6 +209,33 @@ export function persistClaudeTabMeta(tab, project = findProjectForChat(tab) || g
 
 // ── 默认值 ─────────────────────────────────────────────────────────────
 
+/** 从 claudeGetPublicProviders 公开载荷中取当前激活渠道行（与主进程 activeIdx 判定一致）。 */
+export function getActiveClaudePublicProvider(publicProviders) {
+  const providerRows = Array.isArray(publicProviders?.providers) ? publicProviders.providers : []
+  const activeIdx = Number.isInteger(publicProviders?.activeIdx) ? publicProviders.activeIdx : -1
+  return activeIdx >= 0 && activeIdx < providerRows.length ? providerRows[activeIdx] : null
+}
+
+/**
+ * 渠道声明/配置好的全部模型：默认模型(model) + 其他模型(models) + 已映射的档位模型(tierModels)。
+ * 与主进程 normalizeClaudeTierData 的 model/models 归一口径一致（去重保序）。
+ */
+export function collectClaudeProviderModelIds(provider) {
+  const ids = []
+  const pushModel = (value) => {
+    const raw = value && typeof value === 'object' ? (value.id ?? value.model ?? value.value ?? '') : value
+    const id = String(raw || '').trim()
+    if (id && !ids.includes(id)) ids.push(id)
+  }
+  if (!provider || typeof provider !== 'object') return ids
+  pushModel(provider.model)
+  for (const value of Array.isArray(provider.models) ? provider.models : []) pushModel(value)
+  const tierModels = provider.tierModels && typeof provider.tierModels === 'object' ? provider.tierModels : {}
+  for (const tier of TIERS) pushModel(tierModels[tier])
+  if (provider.selectedTier) pushModel(tierModels[provider.selectedTier])
+  return ids
+}
+
 export async function loadClaudeModelDefaults(invoke = null, api = (typeof window !== 'undefined' ? window.electronAPI : null)) {
   // 壳传入的 invoke(key) 走 profile.ipc 映射；直接调用时回退到 preload 桥名。
   const call = (key, bridgeName, ...args) => {
@@ -234,11 +261,9 @@ export async function loadClaudeModelDefaults(invoke = null, api = (typeof windo
   claudeModelState.model = normalizedModel
   claudeModelState.effort = normalizedEffort
   claudeModelState.tier = normalizedTier
-  // 模型选择统一为渠道的「默认模型 + 其他模型」（附录 M.2）：只收集当前激活渠道公开行里的模型；
-  // SDK supportedModels 的槽位只供分档映射与 effort，不作为可选模型。
-  const providerRows = Array.isArray(publicProviders?.providers) ? publicProviders.providers : []
-  const activeIdx = Number.isInteger(publicProviders?.activeIdx) ? publicProviders.activeIdx : -1
-  const activeProvider = activeIdx >= 0 && activeIdx < providerRows.length ? providerRows[activeIdx] : null
+  // 模型选择统一为渠道的「默认模型 + 其他模型 + 已映射的档位模型」：收集当前激活渠道
+  // 公开行声明的模型，并用 claudeGetTierModels / claudeGetModel 补齐旧形状缺口。
+  const activeProvider = getActiveClaudePublicProvider(publicProviders)
   const models = []
   const pushModel = (value) => {
     const raw = value && typeof value === 'object' ? (value.id ?? value.model ?? value.value ?? '') : value
@@ -246,8 +271,10 @@ export async function loadClaudeModelDefaults(invoke = null, api = (typeof windo
     if (id && !models.includes(id)) models.push(id)
   }
   if (activeProvider) {
-    pushModel(activeProvider.model)
-    for (const value of Array.isArray(activeProvider.models) ? activeProvider.models : []) pushModel(value)
+    for (const id of collectClaudeProviderModelIds(activeProvider)) pushModel(id)
+    const normalizedTierModels = tierModels && typeof tierModels === 'object' ? tierModels : {}
+    for (const tierKey of TIERS) pushModel(normalizedTierModels[tierKey])
+    pushModel(normalizedModel)
     if (!models.length) pushModel(normalizedModel)
   } else {
     // 旧系统设置 / 环境变量兼容路径（无渠道行）：只有当前生效的主模型可作为候选，不混入 SDK 槽位。
@@ -333,21 +360,26 @@ export async function alignChatModelToActiveProvider(chat) {
   let tierModels
   let selectedTier
   let fallbackModel
+  let publicProviders
   try {
-    ;[tierModels, selectedTier, fallbackModel] = await Promise.all([
+    ;[tierModels, selectedTier, fallbackModel, publicProviders] = await Promise.all([
       api.claudeGetTierModels(),
       api.claudeGetSelectedTier?.() || Promise.resolve(''),
       api.claudeGetModel?.() || Promise.resolve(''),
+      api.claudeGetPublicProviders?.() || Promise.resolve(null),
     ])
   } catch (_) {
     return
   }
+  const activeProvider = getActiveClaudePublicProvider(publicProviders)
   const resolved = resolveClaudeSessionModel({
     requestedModel,
     requestedTier: normalizeClaudeModelTier(chat.modelTier),
     activeTierModels: tierModels,
     activeSelectedTier: selectedTier,
     fallbackModel,
+    activeModel: String(activeProvider?.model || '').trim(),
+    activeModels: collectClaudeProviderModelIds(activeProvider),
   })
   if (!resolved.remapped) return
   if (getActiveTab() !== chat || chat.thinking) return
