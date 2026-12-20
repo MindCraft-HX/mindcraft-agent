@@ -472,19 +472,25 @@ async function handleAgentQuery(payload = {}) {
     }))
     .filter(img => img.dataUrl || img.path)
 
+  // contextBridge 只能结构化克隆纯对象；projects/chats 来自 Vue 响应式数组，
+  // 直接传 project.additionalDirectories（Proxy）会在 IPC 前抛 "An object could not be cloned"，
+  // 发送静默失败（主进程收不到 codexAgentQuery）。逐字段拷成纯值再发给主进程。
+  const additionalDirectories = Array.isArray(project?.additionalDirectories)
+    ? project.additionalDirectories.map(item => String(item || '')).filter(Boolean)
+    : []
   const codexPayload = {
     prompt: finalPrompt,
     images,
-    cwd: project?.cwd || payload.cwd || '',
-    sessionId: payload.sessionId,
+    cwd: String(project?.cwd || payload.cwd || ''),
+    sessionId: String(payload.sessionId || ''),
     sessionName: typeof tab.name === 'string' ? tab.name : '',
-    sandboxMode: tab.sandboxMode,
-    networkAccessEnabled: tab.networkAccessEnabled,
-    webSearchMode: tab.webSearchMode,
-    model: tab.model || '',
+    sandboxMode: String(tab.sandboxMode || ''),
+    networkAccessEnabled: Boolean(tab.networkAccessEnabled),
+    webSearchMode: String(tab.webSearchMode || ''),
+    model: String(tab.model || ''),
     reasoningEffort: normalizeCodexReasoningEffort(tab.effort || tab.reasoningEffort),
-    additionalDirectories: project?.additionalDirectories || [],
-    cliSessionId: tab.cliSessionId || payload.cliSessionId || '',
+    additionalDirectories,
+    cliSessionId: String(tab.cliSessionId || payload.cliSessionId || ''),
   }
   const result = await api.codexAgentQuery(codexPayload)
   return result

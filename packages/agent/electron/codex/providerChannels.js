@@ -64,6 +64,152 @@ function secretSourceForRow(provider, previousProviders) {
   return undefined
 }
 
+const TOML_SECRET_KEYS = new Set([
+  'experimental_bearer_token', 'bearer_token', 'api_key', 'apikey',
+  'auth_token', 'token', 'password', 'secret', 'authorization',
+])
+const TOML_ASSIGN_RE = /^(\s*)([A-Za-z0-9_-]+)(\s*=\s*)(["'])([^"'\r\n]*)\4\s*$/
+const TOML_INLINE_BEARER_RE = /(?:Bearer|bearer)\s+([A-Za-z0-9._~+/=-]+)/g
+
+function isTomlSecretKey(key) {
+  return TOML_SECRET_KEYS.has(String(key || '').trim().toLowerCase())
+}
+
+function extractTomlSecretEntries(text) {
+  const entries = []
+  let section = ''
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const trimmed = rawLine.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const sectionMatch = trimmed.match(/^\[([^\]]+)\]$/)
+    if (sectionMatch) {
+      section = sectionMatch[1].trim()
+      continue
+    }
+    const match = rawLine.match(TOML_ASSIGN_RE)
+    if (!match || !isTomlSecretKey(match[2])) continue
+    if (!match[5].trim()) continue
+    entries.push({
+      key: match[2].toLowerCase(),
+      section,
+      quote: match[4],
+      value: match[5],
+      line: rawLine,
+    })
+  }
+  return entries
+}
+
+function sameTomlSection(section, expected) {
+  return expected ? section === expected : section === ''
+}
+
+function injectTomlSecretLine(lines, entry, incomingRootSection) {
+  const findSectionRange = (header) => {
+    const start = lines.findIndex(line => line.trim() === header)
+    if (start < 0) return null
+    let end = lines.length
+    for (let i = start + 1; i < lines.length; i += 1) {
+      if (/^\[.*\]$/.test(lines[i].trim())) { end = i; break }
+    }
+    return { start, end }
+  }
+  let range = entry.section ? findSectionRange(`[${entry.section}]`) : null
+  if (!range && entry.section && entry.section.startsWith('model_providers.')) {
+    // 渠道改名后 managed provider 段名跟随变化：落到当前激活/第一个 model_providers 段
+    const fallbackHeader = incomingRootSection && lines.some(line => line.trim() === `[${incomingRootSection}]`)
+      ? `[${incomingRootSection}]`
+      : ''
+    if (fallbackHeader) range = findSectionRange(fallbackHeader)
+    if (!range) {
+      const firstProvider = lines.findIndex(line => /^\[model_providers\.[^\]]+\]\s*$/.test(line.trim()))
+      if (firstProvider >= 0) range = findSectionRange(lines[firstProvider].trim())
+    }
+  }
+  if (!range && !entry.section) {
+    const firstSection = lines.findIndex(line => /^\[.*\]$/.test(line.trim()))
+    const injected = [...lines]
+    if (firstSection < 0) injected.push(entry.line.trim())
+    else injected.splice(firstSection, 0, entry.line.trim())
+    return injected
+  }
+  if (!range) return null
+  let insertAt = range.start + 1
+  for (let i = range.start + 1; i < range.end; i += 1) {
+    if (/^\s*(?:base_url|wire_api)\s*=/.test(lines[i])) insertAt = i + 1
+  }
+  const next = [...lines]
+  next.splice(insertAt, 0, entry.line.trim())
+  return next
+}
+
+function rootModelProviderSection(lines) {
+  let firstSection = lines.findIndex(line => /^\[.*\]$/.test(line.trim()))
+  if (firstSection < 0) firstSection = lines.length
+  for (let i = 0; i < firstSection; i += 1) {
+    const match = String(lines[i]).trim().match(/^model_provider\s*=\s*(["'])([^"']+)\1/)
+    if (match) return `model_providers.${match[2]}`
+  }
+  return ''
+}
+
+/**
+ * 公共形状回传的 tomlText 把秘密值脱敏为空串/***，表单编辑其它字段还会按可见字段
+ * 重建 managed provider 段（丢掉 token 行）。保存时按来源行把空/缺失的秘密值补回，
+ * 已有非空新值（用户主动填写）则保留。
+ */
+function restoreTomlSecrets(incomingToml, sourceToml) {
+  const source = String(sourceToml || '')
+  if (!source) return incomingToml
+  const incoming = String(incomingToml || '')
+  if (!incoming || incoming === redactCodexTomlText(source)) return source
+  const entries = extractTomlSecretEntries(source)
+  let lines = incoming.split(/\r?\n/)
+  for (const entry of entries) {
+    let section = ''
+    let matched = null
+    let hasIncomingValue = false
+    for (let i = 0; i < lines.length; i += 1) {
+      const trimmed = lines[i].trim()
+      if (!trimmed || trimmed.startsWith('#')) continue
+      const sectionMatch = trimmed.match(/^\[([^\]]+)\]$/)
+      if (sectionMatch) { section = sectionMatch[1].trim(); continue }
+      const match = lines[i].match(TOML_ASSIGN_RE)
+      if (!match) continue
+      if (match[2].toLowerCase() !== entry.key || !sameTomlSection(section, entry.section)) continue
+      if (match[5].trim()) { hasIncomingValue = true; break }
+      matched = { index: i, match }
+      break
+    }
+    if (hasIncomingValue) continue
+    if (matched) {
+      const { index, match } = matched
+      lines[index] = `${match[1]}${match[2]}${match[3]}${match[4]}${entry.value}${match[4]}`
+      continue
+    }
+    const injected = injectTomlSecretLine(lines, entry, rootModelProviderSection(lines))
+    if (injected) lines = injected
+  }
+  let restored = lines.join('\n')
+  const tokens = []
+  let bearerMatch
+  TOML_INLINE_BEARER_RE.lastIndex = 0
+  while ((bearerMatch = TOML_INLINE_BEARER_RE.exec(source))) {
+    const token = bearerMatch[1]
+    if (token && token !== '***' && !tokens.includes(token)) tokens.push(token)
+  }
+  if (tokens.length) {
+    let tokenIndex = 0
+    restored = restored.replace(/((?:Bearer|bearer)\s+)\*\*\*/g, (whole, prefix) => {
+      const token = tokens[tokenIndex]
+      if (!token) return whole
+      tokenIndex += 1
+      return `${prefix}${token}`
+    })
+  }
+  return restored
+}
+
 /**
  * mergeProviderSecrets 处理标准秘密字段；tomlText 里的 bearer token 不是独立字段，
  * 公共形状回传时被脱敏成空串/***——保存时按来源行恢复，避免把已存 token 冲掉。
@@ -73,11 +219,26 @@ function mergeCodexSecrets(incoming, previousProviders) {
   const merged = mergeProviderSecrets(rows, previousProviders)
   rows.forEach((provider, index) => {
     const source = secretSourceForRow(provider, previousProviders)
-    if (!source || typeof source.tomlText !== 'string' || !source.tomlText) return
-    const incomingToml = String(provider.tomlText || '')
-    if (!incomingToml || incomingToml === redactCodexTomlText(source.tomlText)) {
-      merged[index].tomlText = source.tomlText
+    if (!source) return
+    const clearSecret = provider?.clearApiKey === true
+    if (!clearSecret) {
+      // authJson.OPENAI_API_KEY：公共形状可能把该键省略或置空；Key 留空保存时按来源行补回。
+      const sourceAuth = source.authJson && typeof source.authJson === 'object' && !Array.isArray(source.authJson)
+        ? source.authJson : {}
+      const previousAuthKey = String(sourceAuth.OPENAI_API_KEY || '')
+      const currentAuth = merged[index].authJson && typeof merged[index].authJson === 'object' && !Array.isArray(merged[index].authJson)
+        ? { ...merged[index].authJson } : {}
+      if (!String(currentAuth.OPENAI_API_KEY || '').trim()) {
+        const incomingKey = String(provider?.key ?? '').trim()
+        const fallback = incomingKey || previousAuthKey.trim()
+        if (fallback) {
+          currentAuth.OPENAI_API_KEY = incomingKey || previousAuthKey
+          merged[index].authJson = currentAuth
+        }
+      }
     }
+    if (clearSecret || typeof source.tomlText !== 'string' || !source.tomlText) return
+    merged[index].tomlText = restoreTomlSecrets(provider.tomlText, source.tomlText)
   })
   return merged
 }
@@ -153,4 +314,5 @@ module.exports = {
   publicCodexProvider,
   redactCodexTomlText,
   resolveActiveIdx,
+  restoreTomlSecrets,
 }

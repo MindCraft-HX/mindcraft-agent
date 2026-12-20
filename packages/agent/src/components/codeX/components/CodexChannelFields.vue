@@ -11,6 +11,10 @@
     <div v-if="!supportsMaxUltra" class="setting-tip" data-testid="channel-effort-version-hint">
       {{ $t('agent.maxUltraVersionHint') }}
     </div>
+    <!-- 已存渠道的公开形状把凭据脱敏为空串；提示这里的空值不是 Key 被删，留空保存会保留已存秘密。 -->
+    <div v-if="props.draft.hasApiKey === true" class="setting-tip" data-testid="codex-saved-secret-hint">
+      {{ $t('agent.keepExistingApiKey') }}
+    </div>
 
     <ChannelFieldCode
       label="auth.json"

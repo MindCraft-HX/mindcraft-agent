@@ -384,6 +384,149 @@ test('公开渠道形状脱敏 key 与 tomlText 内嵌 bearer token，并保留�
   assert.match(stored.providers[0].tomlText, /placeholder-toml-token/)
 })
 
+test('公共形状经表单 read/write/main merge 往返 DB：编辑其它字段（Key 留空）不丢 key/authJson/toml token 与字段', async () => {
+  const {
+    readCodexChannelProvider,
+    writeCodexChannelProvider,
+    validateCodexChannelDraft,
+    cleanCodexChannelProvider,
+  } = await import('../packages/agent/src/components/codeX/utils/channelAdapter.mjs')
+  const { buildManagedProviderToml, mergeManagedProviderToml } = await import('../packages/agent/src/components/codeX/utils/providerToml.mjs')
+
+  const tomlWithToken = [
+    'model = "gpt-a"',
+    'model_provider = "Channel A"',
+    '',
+    '[model_providers.Channel A]',
+    'name = "Channel A"',
+    'base_url = "https://gpt-a.invalid/v1"',
+    'wire_api = "responses"',
+    'experimental_bearer_token = "placeholder-toml-token-a"',
+    '',
+  ].join('\n')
+  const seededA = {
+    ...rowA,
+    authJson: { OPENAI_API_KEY: KEY_A, extra: 'keep-me' },
+    tomlText: tomlWithToken,
+    alternativeModels: ['gpt-a2', 'gpt-a3'],
+    contextWindow: 300000,
+  }
+  await expectSetOk({ providers: [seededA, rowB], activeIdx: 0 })
+
+  const pub = await invoke(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC)
+  assert.equal(pub.providers[0].key, '')
+  assert.equal(pub.providers[0].hasApiKey, true)
+  assert.equal(pub.providers[0].authJson.OPENAI_API_KEY, '')
+  assert.match(pub.providers[0].tomlText, /experimental_bearer_token = ""/)
+  assert.ok(!JSON.stringify(pub).includes(KEY_A))
+  assert.ok(!JSON.stringify(pub).includes('placeholder-toml-token-a'))
+
+  // 表单：打开编辑（公开形状 → 草稿），改名字/推理强度，提交时 Key 留空
+  const draft = readCodexChannelProvider(pub.providers[0])
+  assert.equal(draft.key, '')
+  assert.deepEqual(draft.otherModels, ['gpt-a2', 'gpt-a3'])
+  draft.name = 'Channel A renamed'
+  draft.reasoningEffort = 'high'
+  // 模拟 CodexChannelFields 表单联动：按可见字段重建 managed TOML（Key 留空 → 丢掉 token 行）
+  const managed = buildManagedProviderToml({
+    name: draft.name,
+    model: draft.model,
+    url: draft.url,
+    reasoningEffort: draft.reasoningEffort,
+    contextWindow: draft.contextWindow,
+    apiFormat: draft.api,
+    apiKey: draft.key,
+  })
+  draft.tomlText = mergeManagedProviderToml(draft.tomlText, managed)
+  assert.doesNotMatch(draft.tomlText, /placeholder-toml-token-a/)
+
+  assert.equal(validateCodexChannelDraft(draft, { hadApiKey: pub.providers[0].hasApiKey }), null)
+  const written = writeCodexChannelProvider(draft, { provider: pub.providers[0], isNew: false, hadApiKey: true })
+  const row = cleanCodexChannelProvider(written)
+
+  await expectSetOk({ providers: [row, pub.providers[1]] })
+
+  const stored = await readStored()
+  const saved = stored.providers[0]
+  assert.equal(saved.name, 'Channel A renamed')
+  assert.equal(saved.key, KEY_A, 'Key 留空保存保留已存 key')
+  assert.equal(saved.authJson.OPENAI_API_KEY, KEY_A, 'authJson.OPENAI_API_KEY 不被脱敏空串冲掉')
+  assert.equal(saved.authJson.extra, 'keep-me', 'authJson 非秘密字段保留')
+  assert.ok(saved.tomlText.includes('placeholder-toml-token-a'), '编辑其它字段后 tomlText token 仍保留')
+  assert.match(saved.tomlText, /\[model_providers\."Channel A renamed"\]/)
+  assert.match(saved.tomlText, /experimental_bearer_token = "placeholder-toml-token-a"/)
+  assert.equal(saved.model, 'gpt-a')
+  assert.equal(saved.url, 'https://gpt-a.invalid/v1')
+  assert.equal(saved.reasoningEffort, 'high')
+  assert.equal(saved.contextWindow, 300000)
+  assert.equal(saved.apiFormat, 'responses')
+  assert.deepEqual(saved.alternativeModels, ['gpt-a2', 'gpt-a3'])
+  assert.equal(saved.hasApiKey, undefined, 'hasApiKey 不落盘')
+
+  // 启用（公共形状整表提交）同样保留秘密与字段
+  const pubAfter = await invoke(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC)
+  const activated = await invoke(CODEX_CHANNELS.ACTIVATE_PROVIDER, { providers: pubAfter.providers, activeIdx: 1 })
+  assert.equal(activated.ok, true)
+  assert.equal(activated.activeIdx, 1)
+  const afterActivate = await readStored()
+  assert.equal(afterActivate.providers[0].key, KEY_A)
+  assert.equal(afterActivate.providers[0].authJson.OPENAI_API_KEY, KEY_A)
+  assert.match(afterActivate.providers[0].tomlText, /placeholder-toml-token-a/)
+  assert.equal(afterActivate.providers[1].key, KEY_B)
+})
+
+test('authJson 缺 OPENAI_API_KEY 且 Key 留空时按来源行补回', async () => {
+  const seededA = { ...rowA, authJson: { OPENAI_API_KEY: KEY_A, extra: 'keep-me' } }
+  await expectSetOk({ providers: [seededA], activeIdx: 0 })
+  const pub = await invoke(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC)
+  await expectSetOk({ providers: [{ ...pub.providers[0], authJson: { extra: 'keep-me' } }] })
+  const stored = await readStored()
+  assert.equal(stored.providers[0].key, KEY_A)
+  assert.equal(stored.providers[0].authJson.OPENAI_API_KEY, KEY_A)
+  assert.equal(stored.providers[0].authJson.extra, 'keep-me')
+})
+
+test('restoreTomlSecrets 恢复空值与 Bearer 占位符，保留用户新填的非空值', () => {
+  const { restoreTomlSecrets } = require('../packages/agent/electron/codex/providerChannels')
+  const source = [
+    'model_provider = "p"',
+    '[model_providers.p]',
+    'base_url = "https://x.invalid/v1"',
+    'experimental_bearer_token = "placeholder-token"',
+    'authorization = "Bearer placeholder-bearer"',
+    '',
+  ].join('\n')
+
+  const redacted = source
+    .replace('placeholder-token', '')
+    .replace('Bearer placeholder-bearer', 'Bearer ***')
+  const restored = restoreTomlSecrets(redacted, source)
+  assert.match(restored, /experimental_bearer_token = "placeholder-token"/)
+  assert.match(restored, /authorization = "Bearer placeholder-bearer"/)
+
+  // managed 段被按新名字重建且丢了 token：注入到新段
+  const rebuilt = [
+    'model = "m"',
+    'model_provider = "renamed"',
+    '',
+    '[model_providers.renamed]',
+    'name = "renamed"',
+    'base_url = "https://x.invalid/v1"',
+    'wire_api = "responses"',
+    '',
+  ].join('\n')
+  const injected = restoreTomlSecrets(rebuilt, source)
+  assert.match(injected, /experimental_bearer_token = "placeholder-token"/)
+  assert.match(injected, /authorization = "Bearer placeholder-bearer"/)
+
+  // 用户主动填写的新值优先
+  const rewritten = rebuilt.replace('[model_providers.renamed]', '[model_providers.p]')
+    .replace('wire_api = "responses"', 'wire_api = "responses"\nexperimental_bearer_token = "new-token"')
+  const kept = restoreTomlSecrets(rewritten, source)
+  assert.match(kept, /experimental_bearer_token = "new-token"/)
+  assert.doesNotMatch(kept, /placeholder-token/)
+})
+
 test('ACTIVATE_PROVIDER 显式切换使用中渠道，按公开形状返回且保留秘密', async () => {
   await seed()
   const pub = await invoke(CODEX_CHANNELS.GET_PROVIDERS_PUBLIC)

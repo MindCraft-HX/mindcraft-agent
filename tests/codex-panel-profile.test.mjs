@@ -1,11 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { ref } from 'vue'
+import { reactive, ref } from 'vue'
 
 import { codexPanelProfile } from '../packages/agent/src/components/codeX/panelProfile.mjs'
 import { resolveEffortOptions } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
-import { buildCodexShellProfile } from '../packages/agent/src/components/codeX/shellAdapters.mjs'
+import {
+  buildCodexShellProfile,
+  installCodexShellBridges,
+  uninstallCodexShellBridges,
+} from '../packages/agent/src/components/codeX/shellAdapters.mjs'
 import { bindCodexRuntime, codexRuntime } from '../packages/agent/src/components/codeX/utils/codexPanelRuntime.mjs'
 import {
   codexChannelAdapter,
@@ -377,4 +381,104 @@ test('Codex wrapper and settings page use the shared shell and shared settings c
   assert.match(apiSetting, /#row-actions/)
   assert.match(apiSetting, /#fields-extra/)
   assert.doesNotMatch(apiSetting, /ProviderForm/)
+})
+
+test('Codex shell send bridge sends a structured-cloneable payload without reactive proxies', async () => {
+  const prevWindow = globalThis.window
+  const prevHistory = codexRuntime.history
+  const prevDefaults = codexRuntime.lastDefaults
+  const calls = []
+  const api = {
+    codexAgentQuery: async (payload) => { calls.push(payload); return { accepted: true } },
+    codexClaimCliSession: async () => ({ ok: true }),
+    codexRegisterCliSessions: async () => {},
+    onCodexAgentMetrics: () => {},
+  }
+  globalThis.window = { electronAPI: api }
+  const tab = reactive({
+    id: 'chat-probe',
+    name: 'Probe Chat',
+    sessionId: 'codex-session-chat-probe-1',
+    cliSessionId: 'cli-probe-1',
+    sandboxMode: 'danger-full-access',
+    networkAccessEnabled: true,
+    webSearchMode: 'disabled',
+    model: 'deepseek-flash',
+    reasoningEffort: 'medium',
+  })
+  const project = reactive({
+    cwd: 'D:/probe-project',
+    additionalDirectories: ['D:/probe-extra'],
+    chats: [tab],
+  })
+  codexRuntime.history = { projects: ref([project]) }
+  codexRuntime.lastDefaults = { model: 'deepseek-flash', effort: 'medium' }
+  try {
+    installCodexShellBridges()
+    assert.equal(typeof api.codexShellAgentQuery, 'function')
+    const result = await api.codexShellAgentQuery({ prompt: 'hello', sessionId: tab.sessionId, images: [] })
+    assert.deepEqual(result, { accepted: true })
+    assert.equal(calls.length, 1)
+    const sent = calls[0]
+    assert.doesNotThrow(() => structuredClone(sent), 'bridge payload must cross contextBridge')
+    assert.deepEqual(sent.additionalDirectories, ['D:/probe-extra'])
+    assert.notEqual(sent.additionalDirectories, project.additionalDirectories,
+      'additionalDirectories must be a plain copy, not the Vue reactive proxy')
+    assert.equal(sent.sessionName, 'Probe Chat')
+    assert.equal(sent.model, 'deepseek-flash')
+    assert.equal(sent.cwd, 'D:/probe-project')
+    assert.equal(sent.sandboxMode, 'danger-full-access')
+  } finally {
+    uninstallCodexShellBridges()
+    globalThis.window = prevWindow
+    codexRuntime.history = prevHistory
+    codexRuntime.lastDefaults = prevDefaults
+  }
+})
+
+test('Codex defaults keep hasApiKey/model options so composer is not unconfigured', async () => {
+  const invoke = async (name) => ({
+    getApiConfig: {
+      hasApiKey: true,
+      model: 'deepseek-flash',
+      modelOptions: ['deepseek-flash', 'gpt-6-astra'],
+      reasoningEffort: 'high',
+      cliVersion: '0.163.0',
+      authMode: 'apiKey',
+      source: 'provider',
+    },
+    getModel: 'deepseek-flash',
+    getReasoningEffort: 'high',
+  }[name])
+  const defaults = await codexPanelProfile.loadDefaults({ invoke })
+  assert.equal(defaults.hasApiKey, true)
+  assert.equal(defaults.authMode, 'apiKey')
+  assert.equal(defaults.model, 'deepseek-flash')
+  assert.deepEqual(defaults.modelOptions, ['deepseek-flash', 'gpt-6-astra'])
+  assert.equal(defaults.effort, 'high')
+})
+
+test('Codex public channel draft keeps saved-key signal and does not show a deleted key as empty input', () => {
+  const draft = readCodexChannelProvider({
+    id: 'p-public',
+    name: 'DeepSeek',
+    key: '',
+    hasApiKey: true,
+    url: 'https://api.example.invalid/v1',
+    model: 'deepseek-flash',
+    alternativeModels: ['gpt-6-astra', ''],
+    reasoningEffort: 'high',
+    apiFormat: 'responses',
+    authJson: { OPENAI_API_KEY: '' },
+    tomlText: 'model = "deepseek-flash"\n[model_providers.DeepSeek]\nbase_url = "https://api.example.invalid/v1"\nexperimental_bearer_token = ""\n',
+  })
+  assert.equal(draft.key, '')
+  assert.equal(draft.hasApiKey, true)
+  assert.deepEqual(draft.otherModels, ['gpt-6-astra'])
+  assert.match(draft.authJsonText, /"OPENAI_API_KEY": ""/)
+  assert.match(draft.tomlText, /experimental_bearer_token = ""/)
+
+  const fields = read('packages/agent/src/components/codeX/components/CodexChannelFields.vue')
+  assert.match(fields, /data-testid="codex-saved-secret-hint"/)
+  assert.match(fields, /agent\.keepExistingApiKey/)
 })
