@@ -110,12 +110,19 @@ test('ModelPalette and useModelPalette stay presentation-only (no IPC, no window
     assert.doesNotMatch(text, /claude|codex|codebuddy|antigravity/i)
   }
   assert.match(source, /<script setup>/)
-  assert.match(source, /defineEmits\(\['confirm', 'cancel', 'toggle-thinking', 'hover'\]\)/)
+  assert.match(source, /defineEmits\(\['confirm', 'cancel', 'toggle-thinking', 'hover', 'effort-change'\]\)/)
+  assert.match(source, /emit\('effort-change', effort\.id\)/, 'effort changes apply immediately through the shell')
+  assert.match(source, /key === 'ArrowLeft' \|\| key === 'ArrowRight'/)
+  assert.match(source, /type="range"/)
+  assert.match(source, /function onSliderChange\(event\)[\s\S]{0,420}emitEffortChange\(index\)/)
+  assert.match(source, /function selectEffort\(index\)[\s\S]{0,120}commitEffort\(index\)/)
+  assert.match(source, /if \(key === 'Escape'\)[\s\S]{0,120}emit\('cancel'\)/)
+  assert.match(source, /if \(key === 'Enter'\)[\s\S]{0,260}confirmHovered\(\)/)
 })
 
 // ── rendered component states ──
 
-test('ModelPalette compiles and renders models, current check, cumulative effort dots and thinking toggle', async () => {
+test('ModelPalette compiles and renders models, current check, effort slider with ticks and thinking toggle', async () => {
   const { descriptor, filename } = modelPalette
   checkStyle(descriptor, filename, 'a1-model-palette')
   const html = await renderComponent(modelPalette.component, {
@@ -138,14 +145,21 @@ test('ModelPalette compiles and renders models, current check, cumulative effort
   assert.match(html, /model-palette-check/)
   // 只有当前模型行有 ✓
   assert.equal((html.match(/model-palette-check/g) || []).length, 1)
-  // 累积高亮：medium（索引 1）及之前的 low 都是 active
-  assert.equal((html.match(/model-palette-dot active/g) || []).length, 2)
-  assert.match(textOf(html), /推理强度 中/)
-  assert.match(html, /model-palette-thinking-toggle[^>]*active/)
-  assert.match(html, /aria-checked="true"/)
-  // 公共档位文案来自 slashCmd.effort*
+  // 思考强度是离散滑块（可点击/拖动/键盘左右），不再是圆点。
+  assert.equal((html.match(/model-palette-dot/g) || []).length, 0)
+  assert.match(html, /type="range"/)
+  assert.match(html, /data-testid="model-palette-slider"/)
+  assert.match(html, /class="model-palette-slider"[^>]*min="0"[^>]*max="2"[^>]*value="1"/)
+  assert.match(html, /data-testid="model-palette-effort-value">中</)
+  // 刻度使用公共档位文案，当前档位之前的刻度为已填充状态。
+  assert.equal((html.match(/class="model-palette-tick active/g) || []).length, 2)
+  assert.match(html, /data-effort-id="medium"/)
+  assert.match(html, /class="model-palette-tick active current"[^>]*data-effort-id="medium"/)
   assert.match(html, /title="低"/)
   assert.match(html, /title="高"/)
+  assert.match(html, /model-palette-slider-fill[^>]*width:\s*50%/)
+  assert.match(html, /model-palette-thinking-toggle[^>]*active/)
+  assert.match(html, /aria-checked="true"/)
 })
 
 test('ModelPalette shows the disabled reason when empty, the effort note instead of dots, and the version hint', async () => {

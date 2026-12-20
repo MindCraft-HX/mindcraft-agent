@@ -181,10 +181,155 @@ test('composer assist: without a reported list there is no slash menu at all', (
     assert.deepEqual(assist.slashSuggestions.value, [])
     assert.equal(assist.onKeydown(keyEvent('Enter')), false)
     assist.triggerSlash()
-    assert.equal(state.text, '/')
+    assert.equal(state.text, '/', 'triggerSlash never rewrites the text the user typed')
     assert.deepEqual(assist.slashSuggestions.value, [])
   } finally {
     restore()
+  }
+})
+
+test('composer assist: clicking / or picking a command never overwrites an existing draft', () => {
+  const { assist, state, restore } = setupAssist({
+    commands: normalizeSlashCommands(['/model', '/compact', '/goal']),
+  })
+  const immediate = []
+  // 额外带 immediate 回调的实例用来锁定 /model 走回调且原文不动。
+  const state2 = { text: 'hello draft', caret: 11 }
+  const previousWindow = globalThis.window
+  const assist2 = useComposerAssist({
+    commands: () => [
+      { cmd: '/model', desc: '', input: '', immediate: true },
+      ...normalizeSlashCommands(['/compact', '/goal']),
+    ],
+    getText: () => state2.text,
+    setText: (text, caret) => { state2.text = text; state2.caret = caret },
+    getCaret: () => state2.caret,
+    getCwd: () => '/project',
+    canAssist: () => true,
+    onImmediateCommand: item => immediate.push(item),
+  })
+  try {
+    // 有草稿时点 `/`：不替换成只含 `/` 的文本，也不丢草稿；菜单照常打开。
+    state.text = 'hello draft'
+    state.caret = state.text.length
+    assist.triggerSlash()
+    assert.equal(state.text, 'hello draft')
+    assert.equal(state.caret, 11)
+    assert.deepEqual(assist.slashSuggestions.value.map(item => item.cmd), ['/model', '/compact', '/goal'])
+
+    // Esc 取消菜单：草稿原封不动。
+    const esc = keyEvent('Escape')
+    assert.equal(assist.onKeydown(esc), true)
+    assert.deepEqual(assist.slashSuggestions.value, [])
+    assert.equal(state.text, 'hello draft')
+
+    // 选择普通命令：在光标处插入（必要时补空格），草稿保留。
+    assist.applySlash({ cmd: '/compact' })
+    assert.equal(state.text, 'hello draft /compact ')
+    assert.equal(state.caret, state.text.length)
+
+    // 已有 `/查询` 时按现有文本过滤，选择后只替换这个查询 token。
+    state.text = 'hello /co'
+    state.caret = state.text.length
+    assist.triggerSlash()
+    assert.deepEqual(assist.slashSuggestions.value.map(item => item.cmd), ['/compact'])
+    assist.applySlash(assist.slashSuggestions.value[0])
+    assert.equal(state.text, 'hello /compact ')
+    assert.equal(state.caret, 'hello /compact '.length)
+
+    // 光标在草稿中间：命令插入在光标处，前后原文都保留。
+    state.text = 'before after'
+    state.caret = 6
+    assist.applySlash({ cmd: '/goal' })
+    assert.equal(state.text, 'before /goal after')
+    assert.equal(state.caret, 'before /goal'.length)
+
+    // 有草稿时点 / 再选 /model：触发 immediate 回调，不覆盖、不清空草稿。
+    state2.caret = state2.text.length
+    assist2.triggerSlash()
+    assert.equal(state2.text, 'hello draft')
+    assert.deepEqual(assist2.slashSuggestions.value.map(item => item.cmd), ['/model', '/compact', '/goal'])
+    assist2.applySlash(assist2.slashSuggestions.value[0])
+    assert.deepEqual(immediate.map(item => item.cmd), ['/model'])
+    assert.equal(state2.text, 'hello draft')
+    assert.equal(state2.caret, 'hello draft'.length)
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+    restore()
+  }
+})
+
+test('shared shell: selecting /model or cancelling the palette keeps the draft intact and resizes on input', () => {
+  const shell = read(SHELL)
+  const applySlash = shell.slice(shell.indexOf('function applySlash(item) {'), shell.indexOf('\nfunction onComposerInput('))
+  assert.match(applySlash, /if \(bare === 'model'\)/)
+  assert.match(applySlash, /void openModelPalette\(\)/)
+  assert.doesNotMatch(applySlash, /inputText\.value\s*=\s*''/)
+  assert.doesNotMatch(applySlash, /inputEl\.value\.value\s*=\s*''/)
+  // 取消（cancel）只关闭弹窗，不碰输入框。
+  const cancel = shell.slice(shell.indexOf('function onModelPaletteCancel() {'), shell.indexOf('\n}', shell.indexOf('function onModelPaletteCancel() {')) + 2)
+  assert.match(cancel, /modelPaletteCtrl\.cancel\(\)/)
+  assert.doesNotMatch(cancel, /inputText|inputEl/)
+  // 键盘选中 immediate 命令同样只回调、不清空草稿。
+  const assistBlock = shell.slice(shell.indexOf('} = useComposerAssist({'), shell.indexOf('function applySlash(item) {'))
+  assert.match(assistBlock, /onImmediateCommand:/)
+  assert.match(assistBlock, /clearComposerAssist\(\)/)
+  assert.match(assistBlock, /void openModelPalette\(\)/)
+  assert.doesNotMatch(assistBlock, /inputText\.value\s*=\s*''/)
+})
+
+test('shared shell: composer input, composition end and programmatic text changes schedule textarea resize', () => {
+  const shell = read(SHELL)
+  const inputBlock = shell.slice(shell.indexOf('function onComposerInput(event) {'), shell.indexOf('\nfunction triggerMention('))
+  assert.match(inputBlock, /textareaAutosize\.scheduleResize\(\)/)
+  const composeBlock = shell.slice(shell.indexOf('function onComposerCompositionEnd(event) {'), shell.indexOf('\nfunction onKeydown('))
+  assert.match(composeBlock, /textareaAutosize\.scheduleResize\(\)/)
+  const watcherStart = shell.indexOf('watch(inputText, () => {')
+  const inputWatcher = shell.slice(watcherStart, shell.indexOf('const canSend = computed', watcherStart))
+  assert.match(inputWatcher, /nextTick\(\(\) => textareaAutosize\.scheduleResize\(\)\)/)
+  assert.match(shell, /@input="onComposerInput"/)
+  assert.match(shell, /@compositionend="onComposerCompositionEnd"/)
+})
+
+test('useTextareaAutosize schedules rAF-coalesced resizes and clamps to maxHeight', async () => {
+  const { useTextareaAutosize } = await import('../packages/agent/src/components/agentCommon/composables/useTextareaAutosize.js')
+  const frames = []
+  const previousRaf = globalThis.requestAnimationFrame
+  const previousCancel = globalThis.cancelAnimationFrame
+  globalThis.requestAnimationFrame = callback => { frames.push(callback); return frames.length }
+  globalThis.cancelAnimationFrame = () => {}
+  try {
+    let api = null
+    const { createSSRApp } = await import('vue')
+    const { renderToString } = await import('vue/server-renderer')
+    const app = createSSRApp({
+      setup() {
+        api = useTextareaAutosize({ maxHeight: 80 })
+        return () => null
+      },
+    })
+    await renderToString(app)
+    const style = { height: '' }
+    let scrollHeight = 120
+    const el = { style, get scrollHeight() { return scrollHeight } }
+    api.bindTextarea(el)
+    assert.equal(style.height, '80px', 'existing draft is sized on bind and capped at maxHeight')
+
+    scrollHeight = 46
+    api.scheduleResize()
+    api.scheduleResize()
+    assert.equal(frames.length, 1, 'multiple calls inside one frame coalesce into one rAF')
+    frames.shift()()
+    assert.equal(style.height, '46px')
+
+    api.resizeNow()
+    assert.equal(style.height, '46px')
+  } finally {
+    if (previousRaf === undefined) delete globalThis.requestAnimationFrame
+    else globalThis.requestAnimationFrame = previousRaf
+    if (previousCancel === undefined) delete globalThis.cancelAnimationFrame
+    else globalThis.cancelAnimationFrame = previousCancel
   }
 })
 

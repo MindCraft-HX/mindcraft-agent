@@ -5,6 +5,7 @@ import {
   filterFilePaths,
   filterSlashSuggestions,
   insertAtCaret,
+  slashQuery,
   toRelativeFilePaths,
 } from '../utils/composerAssist.mjs'
 
@@ -56,6 +57,43 @@ export function useComposerAssist({
   }
 
   // ── `/` 命令 ──
+  /** 光标前（本行内）最后一个 `/token` 区间；没有时返回 null。用于替换/插入而不覆盖草稿。 */
+  function slashTokenAtCaret(text, caret) {
+    const value = String(text ?? '')
+    const pos = Number.isInteger(caret) ? Math.min(Math.max(caret, 0), value.length) : value.length
+    const before = value.slice(0, pos)
+    const match = before.match(/(^|\s)\/([^\s]*)$/)
+    if (!match) return null
+    const leading = match[1] ? match[1].length : 0
+    return {
+      start: before.length - match[0].length + leading,
+      end: pos,
+      query: `/${match[2] || ''}`,
+    }
+  }
+  function insertSlashCommand(text, caret, cmd) {
+    const value = String(text ?? '')
+    const pos = Number.isInteger(caret) ? Math.min(Math.max(caret, 0), value.length) : value.length
+    const token = slashTokenAtCaret(value, pos)
+    if (token) {
+      const before = value.slice(0, token.start)
+      const after = value.slice(token.end)
+      const trailing = after.length === 0 || !/^\s/.test(after) ? ' ' : ''
+      return {
+        text: `${before}${cmd}${trailing}${after}`,
+        caret: before.length + cmd.length + trailing.length,
+      }
+    }
+    const before = value.slice(0, pos)
+    const after = value.slice(pos)
+    const leading = before.length > 0 && !/\s$/.test(before) ? ' ' : ''
+    const trailing = after.length === 0 || !/^\s/.test(after) ? ' ' : ''
+    const inserted = `${leading}${cmd}${trailing}`
+    return {
+      text: `${before}${inserted}${after}`,
+      caret: before.length + inserted.length,
+    }
+  }
   function syncSlashSuggestions() {
     slashSuggestions.value = filterSlashSuggestions(resolveCommands(), getText())
     slashIdx.value = 0
@@ -68,11 +106,18 @@ export function useComposerAssist({
       onImmediateCommand(item)
       return
     }
-    setText(`${item.cmd} `, item.cmd.length + 1)
+    const next = insertSlashCommand(getText(), getCaret(), item.cmd)
+    setText(next.text, next.caret)
   }
   function triggerSlash() {
-    setText('/', 1)
-    slashSuggestions.value = resolveCommands().filter(item => String(item.cmd || '').startsWith('/'))
+    // 不覆盖已有草稿：已有内容时保持原文，只打开菜单（已有 `/查询` 就用它过滤，否则列全部）。
+    const text = getText()
+    const token = slashTokenAtCaret(text, getCaret())
+    const query = token ? token.query : slashQuery(text)
+    const commands = resolveCommands()
+    slashSuggestions.value = query
+      ? commands.filter(item => String(item?.cmd || '').startsWith(query))
+      : commands.slice()
     slashIdx.value = 0
   }
 

@@ -51,22 +51,54 @@
         <span class="model-palette-effort-label">{{ $t('agent.thinkingEffort') }}</span>
         <span class="model-palette-effort-note">{{ $t(effortNoteKey) }}</span>
       </div>
-      <div v-else-if="efforts.length" class="model-palette-effort">
+      <div v-else-if="efforts.length" class="model-palette-effort" data-testid="model-palette-effort">
         <span class="model-palette-effort-label">{{ $t('agent.thinkingEffort') }}</span>
-        <div class="model-palette-dots">
-          <button
-            v-for="(effort, idx) in efforts"
-            :key="effort.id"
-            type="button"
-            class="model-palette-dot"
-            :class="{ active: selectedEffortIndex >= 0 && idx <= selectedEffortIndex }"
-            :disabled="effortDisabled"
-            :title="$t(effortLabel(effort))"
-            :aria-label="$t(effortLabel(effort))"
-            :aria-pressed="selectedEffortIndex === idx ? 'true' : 'false'"
-            @click="selectEffort(idx)"
-          ></button>
-          <span class="model-palette-effort-value">{{ $t(currentEffortLabel) }}</span>
+        <div class="model-palette-effort-control" :class="{ disabled: effortDisabled }">
+          <div class="model-palette-slider-wrap">
+            <div class="model-palette-slider-track">
+              <div class="model-palette-slider-rail"></div>
+              <div class="model-palette-slider-fill" :style="{ width: sliderFillPercent }"></div>
+              <input
+                type="range"
+                class="model-palette-slider"
+                data-testid="model-palette-slider"
+                :min="0"
+                :max="efforts.length - 1"
+                step="1"
+                :value="sliderValue"
+                :disabled="effortDisabled"
+                :aria-label="$t('agent.thinkingEffort')"
+                :aria-valuemin="0"
+                :aria-valuemax="efforts.length - 1"
+                :aria-valuenow="sliderValue"
+                :aria-valuetext="currentEffortLabel ? $t(currentEffortLabel) : ''"
+                @input="onSliderInput"
+                @change="onSliderChange"
+              />
+            </div>
+            <div class="model-palette-ticks" role="group" :aria-label="$t('agent.thinkingEffort')">
+              <button
+                v-for="(effort, idx) in efforts"
+                :key="effort.id"
+                type="button"
+                class="model-palette-tick"
+                :class="{
+                  active: selectedEffortIndex >= 0 && idx <= selectedEffortIndex,
+                  current: idx === selectedEffortIndex,
+                }"
+                :disabled="effortDisabled"
+                :title="$t(effortLabel(effort))"
+                :aria-label="$t(effortLabel(effort))"
+                :aria-pressed="selectedEffortIndex === idx ? 'true' : 'false'"
+                :data-effort-id="effort.id"
+                @click="selectEffort(idx)"
+              >
+                <span class="model-palette-tick-mark"></span>
+                <span class="model-palette-tick-label">{{ $t(effortLabel(effort)) }}</span>
+              </button>
+            </div>
+          </div>
+          <span class="model-palette-effort-value" data-testid="model-palette-effort-value">{{ currentEffortLabel ? $t(currentEffortLabel) : '' }}</span>
         </div>
       </div>
       <div v-if="versionHintKey" class="model-palette-version-hint">{{ $t(versionHintKey) }}</div>
@@ -111,7 +143,7 @@ const props = defineProps({
   navHintKey: { type: String, default: 'agent.modelNav' },
 })
 
-const emit = defineEmits(['confirm', 'cancel', 'toggle-thinking', 'hover'])
+const emit = defineEmits(['confirm', 'cancel', 'toggle-thinking', 'hover', 'effort-change'])
 
 const panelRef = ref(null)
 const hoveredIndex = ref(-1)
@@ -132,6 +164,17 @@ const currentEffortLabel = computed(() => {
   if (selectedEffortIndex.value < 0) return ''
   const effort = props.efforts[selectedEffortIndex.value]
   return effort ? effortLabel(effort) : ''
+})
+
+const sliderValue = computed(() => (
+  selectedEffortIndex.value >= 0 ? selectedEffortIndex.value : 0
+))
+
+const sliderFillPercent = computed(() => {
+  const count = props.efforts.length
+  if (count <= 0) return '0%'
+  if (count === 1) return selectedEffortIndex.value >= 0 ? '100%' : '0%'
+  return `${(sliderValue.value / (count - 1)) * 100}%`
 })
 
 function syncState() {
@@ -155,10 +198,36 @@ watch(
   { immediate: true },
 )
 
-function selectEffort(index) {
+function emitEffortChange(index) {
+  const effort = props.efforts[index]
+  if (!effort) return
+  emit('effort-change', effort.id)
+}
+
+function commitEffort(index) {
   if (props.effortDisabled) return
   if (index < 0 || index >= props.efforts.length) return
   selectedEffortIndex.value = index
+  emitEffortChange(index)
+}
+
+function selectEffort(index) {
+  commitEffort(index)
+}
+
+function onSliderInput(event) {
+  if (props.effortDisabled) return
+  const index = Number(event?.target?.value)
+  if (!Number.isInteger(index) || index < 0 || index >= props.efforts.length) return
+  selectedEffortIndex.value = index
+}
+
+function onSliderChange(event) {
+  if (props.effortDisabled) return
+  const index = Number(event?.target?.value)
+  if (!Number.isInteger(index) || index < 0 || index >= props.efforts.length) return
+  selectedEffortIndex.value = index
+  emitEffortChange(index)
 }
 
 function currentEffortId() {
@@ -186,6 +255,17 @@ function onKeydown(event) {
     emit('cancel')
     return
   }
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    if (!props.efforts.length || props.effortDisabled) return
+    event.preventDefault()
+    const delta = key === 'ArrowRight' ? 1 : -1
+    const base = selectedEffortIndex.value >= 0
+      ? selectedEffortIndex.value
+      : (delta > 0 ? -1 : props.efforts.length)
+    const next = Math.min(Math.max(base + delta, 0), props.efforts.length - 1)
+    commitEffort(next)
+    return
+  }
   if (key === 'ArrowDown' || key === 'ArrowUp') {
     if (!props.models.length) return
     event.preventDefault()
@@ -196,6 +276,8 @@ function onKeydown(event) {
     return
   }
   if (key === 'Enter') {
+    const target = event?.target
+    if (target && typeof target.closest === 'function' && target.closest('.model-palette-tick')) return
     event.preventDefault()
     confirmHovered()
   }
@@ -296,7 +378,7 @@ function onKeydown(event) {
 }
 .model-palette-effort {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   padding: 10px 14px 4px;
 }
@@ -307,36 +389,158 @@ function onKeydown(event) {
   font-size: 11px;
   color: var(--cc-text-muted);
   flex-shrink: 0;
+  line-height: 18px;
 }
 .model-palette-effort-note {
   font-size: 11px;
   color: var(--cc-text-dim);
   line-height: 1.4;
 }
-.model-palette-dots {
+.model-palette-effort-control {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
-  align-items: center;
-  gap: 5px;
+  align-items: flex-start;
+  gap: 8px;
 }
-.model-palette-dot {
-  width: 9px;
-  height: 9px;
-  padding: 0;
-  border-radius: 50%;
-  border: 1px solid var(--cc-border-strong);
-  background: transparent;
-  cursor: pointer;
+.model-palette-effort-control.disabled {
+  opacity: 0.5;
 }
-.model-palette-dot.active {
+.model-palette-slider-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.model-palette-slider-track {
+  position: relative;
+  height: 18px;
+}
+.model-palette-slider-rail,
+.model-palette-slider-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+.model-palette-slider-rail {
+  right: 0;
+  background: var(--cc-border);
+}
+.model-palette-slider-fill {
   background: var(--cc-primary);
-  border-color: var(--cc-primary);
+  transition: width 0.08s linear;
 }
-.model-palette-dot:disabled {
-  opacity: 0.45;
+.model-palette-slider {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  outline: none;
+}
+.model-palette-slider:disabled {
   cursor: not-allowed;
 }
+.model-palette-slider::-webkit-slider-runnable-track {
+  height: 18px;
+  background: transparent;
+}
+.model-palette-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 2px solid var(--cc-bg-elevated);
+  background: var(--cc-primary);
+  box-shadow: 0 0 0 1px var(--cc-border-strong);
+  cursor: grab;
+}
+.model-palette-slider:active::-webkit-slider-thumb {
+  cursor: grabbing;
+}
+.model-palette-slider::-moz-range-track {
+  height: 4px;
+  background: transparent;
+}
+.model-palette-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--cc-bg-elevated);
+  background: var(--cc-primary);
+  box-shadow: 0 0 0 1px var(--cc-border-strong);
+  cursor: grab;
+}
+.model-palette-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cc-primary) 40%, transparent);
+}
+.model-palette-ticks {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 2px;
+  margin-top: 1px;
+}
+.model-palette-tick {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 0 0;
+  border: none;
+  background: transparent;
+  color: var(--cc-text-dim);
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.model-palette-tick-mark {
+  width: 2px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--cc-border-strong);
+}
+.model-palette-tick.active {
+  color: var(--cc-text-secondary);
+}
+.model-palette-tick.active .model-palette-tick-mark {
+  background: var(--cc-primary);
+}
+.model-palette-tick.current {
+  color: var(--cc-primary);
+  font-weight: 600;
+}
+.model-palette-tick:disabled {
+  cursor: not-allowed;
+}
+.model-palette-tick:focus-visible {
+  outline: 1px solid var(--cc-primary);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+.model-palette-tick-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .model-palette-effort-value {
-  margin-left: 6px;
+  flex-shrink: 0;
+  min-width: 28px;
+  line-height: 18px;
+  text-align: right;
   font-size: 11px;
   color: var(--cc-text-secondary);
 }

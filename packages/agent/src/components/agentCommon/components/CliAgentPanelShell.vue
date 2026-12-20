@@ -177,6 +177,7 @@
         <ImageAttachmentBar v-if="profile.capabilities.images" v-show="dockMode !== 'terminal'" :images="pendingImages" @preview="openImageLightbox" @remove="(idx) => removeAt(idx)" />
 
         <div class="cc-input-area" v-show="dockMode !== 'terminal'">
+          <div class="cc-composer-inner">
           <!-- `/` 命令提示：本地命令 + CLI 报告的命令 -->
           <ComposerSlashPopup
             v-if="slashSuggestions.length"
@@ -249,14 +250,18 @@
               <button
                 type="button"
                 class="mode-select cli-model-btn"
-                :class="{ placeholder: !availableModelOptions.length }"
                 data-testid="composer-model"
                 :disabled="modelButtonDisabled"
                 :title="availableModelOptions.length ? $t('agent.model') : modelSelectorPlaceholder"
                 :aria-label="$t('agent.model')"
                 @click="openModelPalette"
+                :class="{ placeholder: !availableModelOptions.length, open: modelPaletteVisible }"
+                aria-haspopup="dialog"
+                :aria-expanded="modelPaletteVisible ? 'true' : 'false'"
               >
+                <svg class="toolbar-pill-icon" width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5l1.7 4.1 4.3.4-3.3 2.8 1 4.2L8 10.8 4.3 13l1-4.2L2 6l4.3-.4L8 1.5z"/></svg>
                 <span class="toolbar-pill-label">{{ modelButtonLabel }}</span>
+                <svg class="toolbar-pill-caret" width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 2.5L4 5l2.5-2.5"/></svg>
               </button>
               <div v-if="showRunModeControl" class="run-mode-control">
                 <button
@@ -268,8 +273,11 @@
                   :aria-expanded="runModeMenuOpen ? 'true' : 'false'"
                   :disabled="!activeTab"
                   @click.stop="runModeMenuOpen = !runModeMenuOpen"
+                  :class="{ open: runModeMenuOpen }"
                 >
+                  <svg class="toolbar-pill-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3.5l7 4.5-7 4.5v-9z"/><path d="M12.5 4v8"/></svg>
                   <span class="toolbar-pill-label">{{ currentRunModeLabel }}</span>
+                  <svg class="toolbar-pill-caret" width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 2.5L4 5l2.5-2.5"/></svg>
                 </button>
                 <template v-if="runModeMenuOpen">
                   <div class="run-mode-menu-backdrop" @click="runModeMenuOpen = false"></div>
@@ -279,10 +287,14 @@
                       :key="mode.id"
                       type="button"
                       role="menuitem"
+                      @click="selectRunMode(mode.id)"
                       class="run-mode-menu-item"
                       :class="{ active: mode.id === currentRunModeId }"
-                      @click="selectRunMode(mode.id)"
-                    >{{ mode.labelKey ? $t(mode.labelKey) : (mode.name || mode.id) }}</button>
+                      :aria-checked="mode.id === currentRunModeId ? 'true' : 'false'"
+                    >
+                      <span class="run-mode-menu-check" aria-hidden="true">{{ mode.id === currentRunModeId ? '✓' : '' }}</span>
+                      <span class="run-mode-menu-label">{{ mode.labelKey ? $t(mode.labelKey) : (mode.name || mode.id) }}</span>
+                    </button>
                   </div>
                 </template>
               </div>
@@ -296,7 +308,11 @@
                   :aria-expanded="sessionOptionsVisible ? 'true' : 'false'"
                   :disabled="sessionOptionsDisabled"
                   @click.stop="sessionOptionsVisible = !sessionOptionsVisible"
-                >{{ $t('agent.sessionOptions') }}</button>
+                  :class="{ open: sessionOptionsVisible }"
+                >
+                  <svg class="toolbar-pill-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1"/></svg>
+                  <span class="toolbar-pill-label">{{ $t('agent.sessionOptions') }}</span>
+                </button>
                 <SessionOptionsPopover
                   :visible="sessionOptionsVisible"
                   :title-key="profile.sessionControls?.titleKey || 'agent.sessionOptions'"
@@ -321,6 +337,7 @@
             </button>
           </div>
           <input ref="fileInputRef" type="file" multiple style="display:none" @change="onFileSelect" />
+          </div>
         </div>
 
         <div v-if="dragging" class="drop-mask">{{ $t('agent.dragFile') }}</div>
@@ -388,6 +405,7 @@
       @confirm="onModelPaletteConfirm"
       @cancel="onModelPaletteCancel"
       @toggle-thinking="toggleThinking"
+      @effort-change="onModelPaletteEffortChange"
     />
   </div>
 </template>
@@ -2408,21 +2426,46 @@ const modelPaletteEffortDisabled = computed(() => (
 
 const modelPaletteVersionHintKey = computed(() => {
   const raw = profile.modelPalette?.versionHintKey || profile.effort?.versionHintKey || ''
-  return typeof raw === 'string' ? raw : ''
+  return resolveModelPaletteVersionHintKey(profile, availableEffortOptions.value, raw)
 })
+
+function resolveModelPaletteVersionHintKey(profileValue, availableEfforts = [], rawKey = '') {
+  const raw = rawKey || profileValue?.modelPalette?.versionHintKey || profileValue?.effort?.versionHintKey || ''
+  if (typeof raw !== 'string' || !raw) return ''
+  const gated = Array.isArray(profileValue?.effort?.gatedOptions) ? profileValue.effort.gatedOptions : []
+  if (!gated.length) return raw
+  const ids = new Set((Array.isArray(availableEfforts) ? availableEfforts : []).map(option => String(option?.id ?? '')))
+  return gated.some(option => ids.has(String(option?.id ?? ''))) ? '' : raw
+}
 
 const modelPaletteDisabledReasonKey = computed(() => (
   availableModelOptions.value.length ? '' : modelSelectorPlaceholder.value
 ))
 
+function effortDisplayLabel(effortId, options = availableEffortOptions.value) {
+  const id = String(effortId ?? '')
+  if (!id) return ''
+  const option = (Array.isArray(options) ? options : []).find(item => String(item?.id ?? '') === id)
+  const key = effortLabelKey(id, option?.labelKey || '')
+  if (key) {
+    try { return t(key) } catch (_) { return key }
+  }
+  return option?.name || id
+}
+
 const modelButtonLabel = computed(() => {
   if (!availableModelOptions.value.length) return modelSelectorPlaceholder.value
   const model = runtimeModelValue.value
-  if (model) return shortModelName(model)
-  const option = availableModelOptions.value.find(item => String(item.id ?? '') === String(model ?? ''))
-  if (option?.labelKey) return t(option.labelKey)
-  if (option?.name) return option.name
-  return modelSelectorPlaceholder.value
+  let base = ''
+  if (model) base = shortModelName(model)
+  else {
+    const option = availableModelOptions.value.find(item => String(item.id ?? '') === String(model ?? ''))
+    if (option?.labelKey) base = t(option.labelKey)
+    else if (option?.name) base = option.name
+  }
+  if (!base) base = modelSelectorPlaceholder.value
+  const effortText = effortDisplayLabel(activeTab.value?.effort || '')
+  return effortText ? `${base} · ${effortText}` : base
 })
 
 const modelButtonDisabled = computed(() => !activeTab.value || !availableModelOptions.value.length)
@@ -2449,9 +2492,43 @@ function openModelPalette() {
     await refreshThinkingState()
     const selection = await modelPaletteCtrl.open(modelPalettePayload.value)
     if (!selection) return
+    const tabAtConfirm = activeTab.value
+    const beforeModel = runtimeModelValue.value
+    const beforeEffort = tabAtConfirm?.effort || ''
     if (selection.model !== undefined && selection.model !== null) setModel(selection.model)
     if (selection.effort) setEffort(selection.effort)
+    announceModelSelection(tabAtConfirm, { beforeModel, beforeEffort, selection })
   })()
+}
+
+function onModelPaletteEffortChange(effortId) {
+  const tab = activeTab.value
+  if (!tab || !effortId) return
+  const previous = String(tab.effort || '')
+  setEffort(effortId)
+  if (String(tab.effort || '') !== String(effortId) || String(effortId) === previous) return
+  const label = effortDisplayLabel(effortId)
+  ElMessage.info({
+    message: label ? `${t('agent.thinkingEffort')} · ${label}` : t('agent.thinkingEffort'),
+    duration: 1600,
+  })
+}
+
+function announceModelSelection(tab, { beforeModel = '', beforeEffort = '', selection = null } = {}) {
+  if (!tab || !selection) return
+  const modelChanged = selection.model !== undefined && selection.model !== null
+    && String(selection.model) !== String(beforeModel ?? '')
+  const effortChanged = Boolean(selection.effort)
+    && String(selection.effort) !== String(beforeEffort ?? '')
+  if (!modelChanged && !effortChanged) return
+  const modelId = selection.model ? selection.model : (runtimeModelValue.value || tab.model || '')
+  const modelLabel = shortModelName(modelId) || String(modelId || '')
+  const effortText = effortDisplayLabel(selection.effort || tab.effort || '')
+  let text = t('agent.switchedModel', { label: profile.title, model: modelLabel })
+  if (effortText) text += t('agent.switchedModelEffort', { effort: effortText })
+  pushTabMessage(tab, { id: nextMsgId(), role: 'system', text })
+  smartScrollToBottom(tab.id)
+  saveHistory()
 }
 
 function onModelPaletteConfirm(selection) {
@@ -2847,21 +2924,27 @@ const {
   getCaret: () => inputEl.value?.selectionStart,
   getCwd: () => activeProject.value?.cwd || '',
   canAssist: () => composerAssistEnabled.value,
+  onImmediateCommand: (item) => {
+    const bare = String(item?.cmd || '').replace(/^\/+/, '')
+    if (bare === 'model') {
+      clearComposerAssist()
+      void openModelPalette()
+    }
+  },
 })
 function applySlash(item) {
   if (!item?.cmd) return
   const bare = String(item.cmd).replace(/^\/+/, '')
-  // 公共 model 命令：打开模型弹窗，不插入文本、不发送给 CLI。
+  // 公共 model 命令：打开模型弹窗，不插入文本、不发送给 CLI；保留输入框里的草稿。
   if (bare === 'model') {
     clearComposerAssist()
-    inputText.value = ''
-    if (inputEl.value) inputEl.value.value = ''
     void openModelPalette()
     return
   }
   applySlashFromAssist(item)
 }
 function onComposerInput(event) {
+  textareaAutosize.scheduleResize()
   if (isComposing.value) return
   onComposerAssistInput(event)
 }
@@ -2907,6 +2990,7 @@ function onCompositionEnd() {
 function onComposerCompositionEnd(event) {
   onCompositionEnd()
   onComposerAssistInput(event)
+  textareaAutosize.scheduleResize()
 }
 function onKeydown(e) {
   if (e?.isComposing || isComposing.value) return
@@ -3026,6 +3110,7 @@ watch(
 )
 
 watch(inputText, () => {
+  nextTick(() => textareaAutosize.scheduleResize())
   if (!activeTab.value) return
   sessionDraft.scheduleActiveDraftPersist()
 })
@@ -3335,6 +3420,7 @@ onUnmounted(() => {
 .cc-wrap ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
 
 .cc-wrap {
+  --cc-content-max-width: 900px;
   display: flex; flex-direction: column; width: 100%; height: 100%;
   background: var(--cc-bg); color: var(--cc-text); overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 13px;
@@ -3415,6 +3501,12 @@ onUnmounted(() => {
   background: var(--cc-bg);
 }
 .cc-messages { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 0 8px; transition: padding-top 0.2s ease; }
+/* 宽窗口下消息与输入区同一居中列，避免内容无限拉宽（不改变滚动容器与 DOM 结构）。 */
+.cc-messages.cc-messages-body {
+  box-sizing: border-box;
+  padding-left: max(10px, calc((100% - var(--cc-content-max-width)) / 2));
+  padding-right: max(10px, calc((100% - var(--cc-content-max-width)) / 2));
+}
 .cc-messages-placeholder { display: flex; align-items: center; justify-content: center; pointer-events: none; user-select: none; }
 .cc-messages-placeholder-inner { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 280px; text-align: center; }
 .cc-ph-icon { font-size: 28px; color: var(--cc-primary); opacity: 0.45; }
@@ -3442,6 +3534,12 @@ onUnmounted(() => {
   border-top: 1px solid var(--cc-border-light); position: relative;
   width: 100%; box-sizing: border-box; max-height: none;
 }
+.cc-composer-inner {
+  width: 100%;
+  max-width: var(--cc-content-max-width);
+  margin: 0 auto;
+  position: relative;
+}
 .input-box {
   display: flex; align-items: flex-end; gap: 5px; background: var(--cc-bg-secondary);
   border: 1px solid var(--cc-border); border-radius: 10px; padding: 6px 6px 6px 11px;
@@ -3455,6 +3553,7 @@ onUnmounted(() => {
 .cc-textarea {
   flex: 1; background: none; border: none; outline: none; color: var(--cc-text);
   font-size: 13px; line-height: 1.5; resize: none; min-height: 22px; max-height: 160px;
+  overflow-y: auto;
   font-family: inherit; padding: 0;
 }
 .cc-textarea::placeholder { color: var(--cc-text-placeholder); }
@@ -3520,6 +3619,11 @@ onUnmounted(() => {
   background: var(--cc-border);
   border-color: var(--cc-primary);
 }
+.cli-toolbar .toolbar-btn:active:not(:disabled) { transform: translateY(1px); }
+.cli-toolbar .toolbar-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--cc-primary) 55%, transparent);
+  outline-offset: 1px;
+}
 .cli-toolbar .toolbar-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
@@ -3558,8 +3662,23 @@ onUnmounted(() => {
   background-repeat: no-repeat;
   flex-shrink: 0;
 }
-.cli-toolbar .mode-select:hover:not(:disabled) { border-color: var(--cc-border-strong); }
+.cli-toolbar .mode-select:hover:not(:disabled) {
+  border-color: var(--cc-border-strong);
+  color: var(--cc-text);
+  background-color: var(--cc-bg-tertiary);
+}
 .cli-toolbar .mode-select:focus { border-color: var(--cc-border-focus); }
+.cli-toolbar .mode-select:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--cc-primary) 55%, transparent);
+  outline-offset: 1px;
+}
+.cli-toolbar .mode-select:active:not(:disabled) { transform: translateY(1px); }
+.cli-toolbar .mode-select.open,
+.cli-toolbar .mode-select[aria-expanded="true"] {
+  border-color: var(--cc-primary);
+  color: var(--cc-text);
+  background-color: color-mix(in srgb, var(--cc-primary) 12%, var(--cc-bg-secondary));
+}
 .cli-toolbar .mode-select:disabled { opacity: 0.45; cursor: not-allowed; }
 /* 模型 ID 可能很长：给足最小宽度，超长用省略号收住，不撑破工具栏 */
 .cli-toolbar .cli-model-select { min-width: 180px; max-width: 260px; }
@@ -3572,19 +3691,36 @@ onUnmounted(() => {
 .cli-toolbar .session-options-btn {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   min-width: 96px;
   max-width: 240px;
-  padding: 0 10px;
+  padding: 0 8px;
   background-image: none;
   text-align: left;
   line-height: 1;
 }
 .cli-toolbar .cli-model-btn { min-width: 140px; max-width: 260px; }
 .cli-toolbar .run-mode-btn { min-width: 108px; max-width: 200px; }
-.cli-toolbar .session-options-btn { min-width: 84px; max-width: 180px; }
+/* 会话选项是次级入口：比模型 / 执行模式更轻，避免三个并排的同权方盒。 */
+.cli-toolbar .session-options-btn {
+  min-width: 96px;
+  max-width: 180px;
+  border-color: var(--cc-border);
+  background-color: transparent;
+  color: var(--cc-text-muted);
+}
+.cli-toolbar .session-options-btn:hover:not(:disabled) {
+  border-color: var(--cc-border-strong);
+  background-color: var(--cc-bg-tertiary);
+  color: var(--cc-text-secondary);
+}
+.cli-toolbar .toolbar-pill-icon { flex-shrink: 0; opacity: 0.75; }
+.cli-toolbar .toolbar-pill-caret { flex-shrink: 0; margin-left: auto; opacity: 0.65; transition: transform 0.12s; }
+.cli-toolbar .mode-select.open .toolbar-pill-caret { transform: rotate(180deg); }
 .cli-toolbar .toolbar-pill-label {
   display: block;
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3617,6 +3753,9 @@ onUnmounted(() => {
   gap: 2px;
 }
 .cli-toolbar .run-mode-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   border: none;
   background: transparent;
   color: var(--cc-text-secondary);
@@ -3628,11 +3767,31 @@ onUnmounted(() => {
   cursor: pointer;
   white-space: nowrap;
 }
-.cli-toolbar .run-mode-menu-item:hover,
-.cli-toolbar .run-mode-menu-item.active {
+.cli-toolbar .run-mode-menu-item:hover:not(.active) {
   background: var(--cc-menu-hover);
   color: var(--cc-text);
 }
+/* 选中项与悬停明显不同：主色底 + 主色文字 + 左侧 ✓。 */
+.cli-toolbar .run-mode-menu-item.active {
+  background: color-mix(in srgb, var(--cc-primary) 20%, var(--cc-bg-elevated));
+  color: var(--cc-primary);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cc-primary) 35%, transparent);
+}
+.cli-toolbar .run-mode-menu-item:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--cc-primary) 55%, transparent);
+  outline-offset: 1px;
+}
+.cli-toolbar .run-mode-menu-check {
+  width: 12px;
+  flex-shrink: 0;
+  display: inline-flex;
+  justify-content: center;
+  color: var(--cc-primary);
+  font-size: 11px;
+  line-height: 1;
+}
+.cli-toolbar .run-mode-menu-label { flex: 1 1 auto; min-width: 0; }
 .cc-ph-actions {
   display: flex;
   align-items: center;

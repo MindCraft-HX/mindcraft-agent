@@ -223,3 +223,145 @@ test('StatusBarMetrics defaults to the unified short model name and keeps rings/
   assert.equal(bare.includes('sb-finalizing'), false)
   assert.equal(textOf(bare), '')
 })
+
+test('shell effort changes apply immediately, show feedback with existing i18n keys and the model button shows the current effort', () => {
+  const source = read(SHELL)
+  const template = source.slice(0, source.indexOf('<script setup>'))
+  assert.match(template, /<ModelPalette[\s\S]{0,900}@effort-change="onModelPaletteEffortChange"/)
+  assert.match(source, /function onModelPaletteEffortChange\(effortId\) \{[\s\S]{0,500}setEffort\(effortId\)/)
+  assert.match(source, /t\('agent\.thinkingEffort'\)/)
+  assert.match(source, /t\('agent\.switchedModel', \{ label: profile\.title, model: modelLabel \}\)/)
+  assert.match(source, /t\('agent\.switchedModelEffort', \{ effort: effortText \}\)/)
+  assert.match(source, /const modelButtonLabel = computed\(\(\) => \{[\s\S]{0,900}effortDisplayLabel\(activeTab\.value\?\.effort \|\| ''\)/)
+  assert.match(source, /effortText \? `\$\{base\} · \$\{effortText\}` : base/)
+  assert.match(source, /function effortDisplayLabel\(effortId[\s\S]{0,400}effortLabelKey\(id, option\?\.labelKey \|\| ''\)/)
+
+  // 版本提示只在 gated 档位（max/ultra）不可选时显示：CLI 达标后不再常驻。
+  const start = source.indexOf('function resolveModelPaletteVersionHintKey(')
+  const end = source.indexOf('\n}', start) + 2
+  assert.ok(start >= 0 && end > start)
+  const resolveHint = new Function(`${source.slice(start, end)}\nreturn resolveModelPaletteVersionHintKey`)()
+  const profile = {
+    effort: {
+      versionHintKey: 'agent.maxUltraVersionHint',
+      gatedOptions: [{ id: 'max' }, { id: 'ultra' }],
+    },
+  }
+  assert.equal(resolveHint(profile, [{ id: 'minimal' }, { id: 'xhigh' }]), 'agent.maxUltraVersionHint')
+  assert.equal(resolveHint(profile, [{ id: 'low' }, { id: 'max' }, { id: 'ultra' }]), '')
+  assert.equal(resolveHint({ modelPalette: { versionHintKey: 'custom.hint' }, effort: {} }, []), 'custom.hint')
+  assert.match(source, /const modelPaletteVersionHintKey = computed\(\(\) => \{[\s\S]{0,260}resolveModelPaletteVersionHintKey\(profile, availableEffortOptions\.value/)
+})
+
+test('shell right toolbar separates hover from selected, marks selected run mode with ✓ and adds icons/expanded feedback', () => {
+  const source = read(SHELL)
+  const template = source.slice(0, source.indexOf('<script setup>'))
+  assert.match(template, /run-mode-menu-check[^>]*aria-hidden="true">\{\{ mode\.id === currentRunModeId \? '✓' : '' \}\}/)
+  assert.match(template, /:aria-checked="mode\.id === currentRunModeId \? 'true' : 'false'"/)
+  assert.match(template, /data-testid="composer-model"[\s\S]{0,700}aria-haspopup="dialog"[\s\S]{0,180}:aria-expanded="modelPaletteVisible \? 'true' : 'false'"/)
+  assert.match(template, /data-testid="composer-run-mode"[\s\S]{0,700}:class="\{ open: runModeMenuOpen \}"/)
+  assert.match(template, /data-testid="composer-session-options"[\s\S]{0,700}:class="\{ open: sessionOptionsVisible \}"/)
+  assert.match(template, /toolbar-pill-icon/)
+  assert.match(template, /toolbar-pill-caret/)
+  // 展开/按下/聚焦反馈
+  assert.match(source, /\.cli-toolbar \.mode-select\.open,\s*\r?\n\.cli-toolbar \.mode-select\[aria-expanded="true"\]/)
+  assert.match(source, /\.cli-toolbar \.mode-select:focus-visible/)
+  assert.match(source, /\.cli-toolbar \.toolbar-btn:focus-visible/)
+  assert.match(source, /\.cli-toolbar \.toolbar-btn:active:not\(:disabled\)/)
+  // 悬停与选中分开写：选中项有主色底与主色文字，悬停只作用于非选中项
+  assert.match(source, /\.cli-toolbar \.run-mode-menu-item:hover:not\(\.active\)/)
+  const activeBlock = source.slice(source.indexOf('.cli-toolbar .run-mode-menu-item.active {'), source.indexOf('}', source.indexOf('.cli-toolbar .run-mode-menu-item.active {')))
+  assert.match(activeBlock, /color-mix\(in srgb, var\(--cc-primary\)/)
+  assert.match(activeBlock, /color: var\(--cc-primary\)/)
+  // 会话选项弱化为次级按钮
+  const sessionStart = source.lastIndexOf('.cli-toolbar .session-options-btn {')
+  const sessionBlock = source.slice(sessionStart, source.indexOf('}', sessionStart))
+  assert.match(sessionBlock, /background-color: transparent/)
+  assert.match(sessionBlock, /color: var\(--cc-text-muted\)/)
+})
+
+test('shell constrains composer and message content to a centered column without touching DOM contract hooks', () => {
+  const source = read(SHELL)
+  const template = source.slice(0, source.indexOf('<script setup>'))
+  assert.match(source, /--cc-content-max-width:\s*900px/)
+  assert.match(source, /\.cc-composer-inner \{[\s\S]{0,200}max-width: var\(--cc-content-max-width\)[\s\S]{0,80}margin: 0 auto/)
+  assert.match(template, /<div class="cc-input-area"[\s\S]{0,120}<div class="cc-composer-inner">/)
+  assert.match(source, /\.cc-messages\.cc-messages-body \{[\s\S]{0,260}var\(--cc-content-max-width\)/)
+  for (const hook of [
+    'data-testid="composer-model"',
+    'data-testid="composer-run-mode"',
+    'data-testid="composer-session-options"',
+    'data-testid="composer-slash"',
+    'data-testid="composer-mention"',
+  ]) {
+    assert.ok(template.includes(hook), hook)
+  }
+  assert.match(read('packages/agent/src/components/agentCommon/components/ComposerPlusMenu.vue'), /data-testid="composer-plus"/)
+  assert.match(read('packages/agent/src/components/agentCommon/components/ModelPalette.vue'), /class="model-palette-overlay"/)
+})
+
+test('shell effort-change handler applies the effort immediately and toasts only on change; confirm dialog announces with existing keys', () => {
+  const source = read(SHELL)
+  const start = source.indexOf('function onModelPaletteEffortChange(effortId) {')
+  const end = source.indexOf('\n}', start) + 2
+  const applyEffort = new Function(
+    'activeTab', 'setEffort', 'effortDisplayLabel', 'ElMessage', 't',
+    `${source.slice(start, end)}\nreturn onModelPaletteEffortChange`,
+  )
+  const tab = { effort: 'high' }
+  const toasts = []
+  const calls = []
+  const handler = applyEffort(
+    { value: tab },
+    effort => { calls.push(effort); if (effort === 'max') tab.effort = effort },
+    id => (id === 'max' ? '最大' : id),
+    { info: payload => toasts.push(payload) },
+    key => key,
+  )
+  handler('max')
+  assert.deepEqual(calls, ['max'])
+  assert.equal(tab.effort, 'max')
+  assert.equal(toasts.length, 1)
+  assert.equal(toasts[0].message, 'agent.thinkingEffort · 最大')
+  handler('max')
+  assert.equal(toasts.length, 1, 're-selecting the same effort does not spam the toast')
+
+  const announceStart = source.indexOf('function announceModelSelection(tab,')
+  const announceEnd = source.indexOf('\n}', announceStart) + 2
+  const announce = new Function(
+    'runtimeModelValue', 'profile', 't', 'shortModelName', 'effortDisplayLabel',
+    'pushTabMessage', 'smartScrollToBottom', 'saveHistory', 'nextMsgId',
+    `${source.slice(announceStart, announceEnd)}\nreturn announceModelSelection`,
+  )
+  const pushed = []
+  const callsLog = []
+  const targetTab = { id: 'chat-1', effort: 'max', model: 'claude-opus-4-1-20250805', messages: [] }
+  announce(
+    { value: 'claude-opus-4-1-20250805' },
+    { title: 'Provider' },
+    (key, params) => `${key}(${JSON.stringify(params || {})})`,
+    value => String(value || '').replace(/^claude-/, '').split('-20')[0],
+    id => (id === 'max' ? '最大' : id),
+    (tab, msg) => { pushed.push(msg); tab.messages.push(msg) },
+    () => callsLog.push('scroll'),
+    () => callsLog.push('save'),
+    () => 'sys-1',
+  )(targetTab, {
+    beforeModel: 'claude-sonnet-4-5-20250929',
+    beforeEffort: 'high',
+    selection: { model: 'claude-opus-4-1-20250805', effort: 'max' },
+  })
+  assert.equal(pushed.length, 1)
+  assert.equal(pushed[0].role, 'system')
+  assert.match(pushed[0].text, /agent\.switchedModel/)
+  assert.match(pushed[0].text, /agent\.switchedModelEffort/)
+  assert.deepEqual(callsLog, ['scroll', 'save'])
+
+  // 没有实际变化时不插系统消息。
+  announce(targetTab, {
+    beforeModel: 'claude-opus-4-1-20250805',
+    beforeEffort: 'max',
+    selection: { model: 'claude-opus-4-1-20250805', effort: 'max' },
+  })
+  assert.equal(pushed.length, 1)
+})

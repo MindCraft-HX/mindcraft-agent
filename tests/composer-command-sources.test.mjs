@@ -371,6 +371,8 @@ test('useComposerAssist: merged list drives the slash menu; immediate commands c
     assert.equal(state.caret, '/memory '.length)
 
     // 未提供 onImmediateCommand：退化为插入 /model ，由发送时的 execute 打开弹窗。
+    state.text = ''
+    state.caret = 0
     const plain = useComposerAssist({
       commands: commands.mergedCommands.value,
       getText: () => state.text,
