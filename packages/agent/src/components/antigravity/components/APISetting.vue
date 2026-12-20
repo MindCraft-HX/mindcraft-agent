@@ -56,6 +56,7 @@
             @switch-account="switchAccount"
             @submit="submitAuthorizationCode"
             @copy="copyAuthorizationUrl"
+            :show-open-system="false"
             @open="openAuthorizationUrl"
             @open-system="openAuthorizationUrlInSystemBrowser"
             @update:pasteValue="authorizationCode = $event"
@@ -210,7 +211,6 @@ const lastLoggedIn = ref(false)
 const loginLoggedIn = computed(() => loginStatus.value.loggedIn === true)
 const loginBadge = computed(() => antigravityLoginBadge(loginStatus.value))
 const loginBusy = computed(() => ['starting', 'url-ready', 'awaiting-code', 'completing'].includes(loginState.value))
-const terminalLoginState = computed(() => ['logged-in', 'failed', 'cancelled'].includes(loginState.value))
 const loginAccountText = computed(() => {
   if (!loginLoggedIn.value) return ''
   const account = String(loginStatus.value.account || '').trim()
@@ -231,8 +231,6 @@ const loginWarning = computed(() => {
 })
 let offLoginState = null
 let loginPollTimer = null
-// 同一个授权链接只自动拉起一次应用内授权窗口（轮询/事件重复通知时不重复弹窗/抢焦点）。
-let autoOpenedAuthorizationUrl = ''
 
 function stopLoginStatusPolling() {
   if (loginPollTimer) {
@@ -259,7 +257,6 @@ function markLoginCompleted({ notify = false, stopHost = false } = {}) {
   loginState.value = 'logged-in'
   authorizationUrl.value = ''
   authorizationCode.value = ''
-  autoOpenedAuthorizationUrl = ''
   loginError.value = ''
   lastLoggedIn.value = true
   loginStatus.value = { ...loginStatus.value, loggedIn: true, status: 'logged_in' }
@@ -342,7 +339,6 @@ async function refreshLoginStatus() {
       loginState.value = status.loginProgress.state
       authorizationUrl.value = status.loginProgress.authorizationUrl || ''
       if (loginBusy.value) startLoginStatusPolling()
-      if (authorizationUrl.value) void maybeAutoOpenAuthorizationWindow(authorizationUrl.value)
     }
   } catch (_) {
     loginStatus.value = { status: 'error', loggedIn: false }
@@ -398,7 +394,6 @@ async function startLogin() {
   loginError.value = ''
   authorizationCode.value = ''
   authorizationUrl.value = ''
-  autoOpenedAuthorizationUrl = ''
   loginState.value = 'starting'
   startLoginStatusPolling()
   try {
@@ -412,7 +407,6 @@ async function startLogin() {
     if (result?.state) loginState.value = result.state
     if (loginBusy.value) startLoginStatusPolling()
     else if (loginState.value !== 'starting') stopLoginStatusPolling()
-    if (authorizationUrl.value) void maybeAutoOpenAuthorizationWindow(authorizationUrl.value)
   } catch (error) {
     loginState.value = 'failed'
     loginError.value = String(error?.message || error)
@@ -427,7 +421,6 @@ async function cancelLogin() {
   loginState.value = 'cancelled'
   authorizationUrl.value = ''
   authorizationCode.value = ''
-  autoOpenedAuthorizationUrl = ''
   stopLoginStatusPolling()
 }
 
@@ -458,7 +451,6 @@ function applyLoginState(data = {}) {
   } else if (data.state === 'failed') {
     authorizationUrl.value = ''
     authorizationCode.value = ''
-    autoOpenedAuthorizationUrl = ''
     loginError.value = data.error || data.reason || t('agent.loginFailed')
     stopLoginStatusPolling()
   } else if (data.state === 'cancelled') {
@@ -467,7 +459,6 @@ function applyLoginState(data = {}) {
     stopLoginStatusPolling()
   } else if (data.authorizationUrl) {
     startLoginStatusPolling()
-    void maybeAutoOpenAuthorizationWindow(data.authorizationUrl)
   }
 }
 
@@ -475,27 +466,13 @@ function openCliGuide() {
   window.electronAPI?.openExternalWindow?.('https://antigravity.google/docs/cli/reference')
 }
 
-async function openAuthorizationUrl(urlOverride = '') {
+// 默认走系统浏览器：Google 会拒绝 Electron 内置浏览器 UA（"Your browser is not supported anymore"），
+// 系统浏览器既能正常完成 OAuth，也直接复用用户已登录的 Google 账号（由浏览器自身记住登录态）。
+// 不自动弹任何窗口：登录开始后由用户点击“打开授权页（系统浏览器，推荐）”。
+function openAuthorizationUrl(urlOverride = '') {
   const url = typeof urlOverride === 'string' && urlOverride ? urlOverride : authorizationUrl.value
   if (!url) return
-  // 优先应用内授权窗口（持久会话分区，白名单域）；只有应用内窗口打不开或被拒时才回退系统浏览器。
-  let result = null
-  try {
-    result = await window.electronAPI?.antigravityOpenAuthWindow?.(url)
-  } catch (_) {}
-  if (!result?.ok) {
-    autoOpenedAuthorizationUrl = url
-    window.electronAPI?.openExternalWindow?.(url)
-  }
-}
-
-/** 拿到登录授权链接后自动打开应用内授权窗口（不直接拉起系统浏览器）；每个链接只自动打开一次。 */
-async function maybeAutoOpenAuthorizationWindow(url = '') {
-  const target = String(url || '').trim()
-  if (!target || terminalLoginState.value) return
-  if (autoOpenedAuthorizationUrl === target) return
-  autoOpenedAuthorizationUrl = target
-  await openAuthorizationUrl(target)
+  window.electronAPI?.openExternalWindow?.(url)
 }
 
 function openAuthorizationUrlInSystemBrowser() {

@@ -83,7 +83,7 @@
       <div class="account-actions">
         <button type="button" class="env-path-btn save" data-testid="account-login-open" @click="$emit('open')">{{ $t(labels.open) }}</button>
         <button type="button" class="env-path-btn" data-testid="account-login-copy" @click="$emit('copy')">{{ $t(labels.copy) }}</button>
-        <button type="button" class="env-path-btn" data-testid="account-login-open-system" @click="$emit('open-system')">{{ $t(labels.openSystem) }}</button>
+        <button v-if="showOpenSystem" type="button" class="env-path-btn" data-testid="account-login-open-system" @click="$emit('open-system')">{{ $t(labels.openSystem) }}</button>
       </div>
     </div>
 
@@ -97,10 +97,13 @@
         <div class="account-paste-row">
           <input
             id="account-login-paste-input"
+            ref="pasteInputEl"
             class="env-path-input"
             autocomplete="off"
+            data-testid="account-login-paste-input"
             :value="pasteValue"
             @input="$emit('update:pasteValue', $event.target.value)"
+            @paste="onPaste"
             @keyup.enter="$emit('submit', (pasteValue || '').trim())"
           />
           <button
@@ -123,7 +126,9 @@
 </template>
 
 <script setup>
-defineProps({
+import { nextTick, ref, watch } from 'vue'
+
+const props = defineProps({
   title: { type: String, default: '' },
   badgeClass: { type: String, default: '' },
   badgeText: { type: String, default: '' },
@@ -151,6 +156,7 @@ defineProps({
   showLogout: { type: Boolean, default: true },
   showSwitch: { type: Boolean, default: true },
   showStartWhenLoggedIn: { type: Boolean, default: false },
+  showOpenSystem: { type: Boolean, default: true },
   labels: {
     type: Object,
     default: () => ({
@@ -172,10 +178,30 @@ defineProps({
   },
 })
 
-defineEmits([
+const emit = defineEmits([
   'start', 'cancel', 'refresh', 'submit', 'copy', 'open', 'open-system',
   'logout', 'switch-account', 'update:pasteValue',
 ])
+
+const pasteInputEl = ref(null)
+function focusPasteInput() {
+  if (!props.showPaste) return
+  nextTick(() => {
+    try { pasteInputEl.value?.focus?.() } catch (_) {}
+  })
+}
+watch(() => props.showPaste, visible => { if (visible) focusPasteInput() })
+watch(() => props.url, url => { if (url && props.showPaste) focusPasteInput() })
+
+// 粘贴授权码/完整回调地址后直接提交（去掉换行/首尾空白）；用户仍可在输入框手动修改后回车或点“提交授权”。
+function onPaste(event) {
+  const raw = event?.clipboardData?.getData?.('text') ?? ''
+  const text = String(raw).replace(/\r?\n/g, '').trim()
+  if (!text) return
+  event?.preventDefault?.()
+  emit('update:pasteValue', text)
+  nextTick(() => emit('submit', text))
+}
 </script>
 
 <style lang="scss" scoped>

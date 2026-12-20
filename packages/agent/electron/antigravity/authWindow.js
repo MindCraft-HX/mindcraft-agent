@@ -16,6 +16,21 @@ const AUTH_HOST_SUFFIXES = ['.google.com', '.antigravity.google']
 const AUTH_SESSION_PARTITION = 'persist:antigravity-auth'
 const AUTH_WINDOW_TITLE = 'Antigravity 登录'
 
+/**
+ * Google 登录页会拒绝含 Electron token 的 UA（"Your browser is not supported anymore"）。
+ * 为应用内窗口生成与 Electron 内置 Chromium 主版本一致的桌面 Chrome UA，去掉 Electron/xxx。
+ */
+function buildDesktopChromeUserAgent({
+  chromeVersion = process.versions.chrome || '131',
+  platform = process.platform,
+} = {}) {
+  const major = String(chromeVersion || '').split('.')[0] || '131'
+  const osToken = platform === 'darwin'
+    ? 'Macintosh; Intel Mac OS X 10_15_7'
+    : (platform === 'linux' ? 'X11; Linux x86_64' : 'Windows NT 10.0; Win64; x64')
+  return `Mozilla/5.0 (${osToken}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`
+}
+
 function parseTrustedUrl(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return null
   try {
@@ -39,9 +54,17 @@ function isHttpsUrl(raw) {
 }
 
 function createAntigravityAuthWindowOpener({
-  BrowserWindow, getParentWindow = null, session = null, shell = null,
+  BrowserWindow,
+  getParentWindow = null,
+  session = null,
+  shell = null,
+  chromeVersion = process.versions.chrome,
+  platform = process.platform,
+  userAgent = '',
 } = {}) {
   let win = null
+  let userAgentApplied = false
+  const authUserAgent = String(userAgent || buildDesktopChromeUserAgent({ chromeVersion, platform }))
 
   function resolveParent() {
     try {
@@ -71,6 +94,25 @@ function createAntigravityAuthWindowOpener({
       return true
     } catch (_) {
       return false
+    }
+  }
+
+  function applyChromeUserAgent() {
+    if (userAgentApplied || !session || typeof session.fromPartition !== 'function') return
+    const authSession = session.fromPartition(AUTH_SESSION_PARTITION)
+    if (!authSession) return
+    userAgentApplied = true
+    try { authSession.setUserAgent?.(authUserAgent) } catch (_) {}
+    const webRequest = authSession.webRequest
+    if (webRequest && typeof webRequest.onBeforeSendHeaders === 'function') {
+      webRequest.onBeforeSendHeaders((details, callback) => {
+        const requestHeaders = { ...(details?.requestHeaders || {}) }
+        for (const key of Object.keys(requestHeaders)) {
+          if (key.toLowerCase() === 'user-agent') delete requestHeaders[key]
+        }
+        requestHeaders['User-Agent'] = authUserAgent
+        callback({ requestHeaders })
+      })
     }
   }
 
@@ -121,6 +163,8 @@ function createAntigravityAuthWindowOpener({
       },
     })
     denyAllPermissionsOnAuthSession()
+    applyChromeUserAgent()
+    try { win.webContents?.setUserAgent?.(authUserAgent) } catch (_) {}
     win.setMenu?.(null)
     win.on?.('closed', () => { win = null })
     hardenWindow(win)
@@ -141,6 +185,7 @@ function createAntigravityAuthWindowOpener({
 
 module.exports = {
   isAntigravityAuthUrl,
+  buildDesktopChromeUserAgent,
   createAntigravityAuthWindowOpener,
   AUTH_HOST_EXACT,
   AUTH_HOST_SUFFIXES,

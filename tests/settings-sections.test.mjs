@@ -436,6 +436,28 @@ test('AccountLoginSection renders the signed-in status card, logout/switch actio
   assert.equal(paste.includes('<details class="account-paste" data-testid="account-login-paste" open>'), false)
 })
 
+test('AccountLoginSection supports hiding the secondary system button and auto-submits pasted authorization codes', async () => {
+  const source = read(`${COMPONENTS}AccountLoginSection.vue`)
+  assert.match(source, /showOpenSystem: \{ type: Boolean, default: true \}/)
+  assert.match(source, /v-if="showOpenSystem"[^>]*data-testid="account-login-open-system"/)
+  assert.match(source, /@paste="onPaste"/)
+  assert.match(source, /function onPaste\(event\) \{[\s\S]{0,500}emit\('update:pasteValue', text\)[\s\S]{0,120}emit\('submit', text\)/)
+  assert.match(source, /pasteInputEl\.value\?\.focus\?\.\(\)/)
+  assert.match(source, /watch\(\(\) => props\.url, url => \{ if \(url && props\.showPaste\) focusPasteInput\(\) \}\)/)
+
+  const { component } = loadSfc('AccountLoginSection', 'b2-paste')
+  const withSystem = await renderComponent(component, {
+    title: 'T', url: 'https://accounts.google.com/o/oauth2/auth', showPaste: true,
+  }, { locales })
+  assert.match(withSystem, /data-testid="account-login-paste-input"/)
+  assert.match(withSystem, /data-testid="account-login-open-system"/)
+  const systemOnly = await renderComponent(component, {
+    title: 'T', url: 'https://accounts.google.com/o/oauth2/auth', showPaste: true, showOpenSystem: false,
+  }, { locales })
+  assert.match(systemOnly, /data-testid="account-login-open"/)
+  assert.equal(systemOnly.includes('data-testid="account-login-open-system"'), false)
+})
+
 test('UsageMethodSection keeps shared theme variables only and adds hover/active transitions', () => {
   const usage = read(`${COMPONENTS}UsageMethodSection.vue`)
   const variables = new Set([...usage.matchAll(/var\((--cc-[a-z0-9-]+)\)/g)].map(match => match[1]))

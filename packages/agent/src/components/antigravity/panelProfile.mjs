@@ -351,7 +351,7 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
           submit: 'agent.submitAuthorization',
           openSystem: 'agent.cbLoginOpenSystem',
           copy: 'agent.cbLoginCopyUrl',
-          open: 'agent.cbLoginOpenUrl',
+          open: 'agent.antigravityLoginOpenBrowser',
           copyOk: 'agent.cbLoginUrlCopied',
           copyFail: 'agent.cbLoginUrlCopyFailed',
         },

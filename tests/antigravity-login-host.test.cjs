@@ -177,6 +177,7 @@ const {
 } = require('../packages/agent/electron/antigravity/cliCapabilities')
 const {
   isAntigravityAuthUrl,
+  buildDesktopChromeUserAgent,
   createAntigravityAuthWindowOpener,
 } = require('../packages/agent/electron/antigravity/authWindow')
 
@@ -255,6 +256,7 @@ test('antigravity auth window only accepts trusted https hosts and hardens the w
         handlers: {},
         on: (name, cb) => { this.webContents.handlers[name] = cb },
         setWindowOpenHandler: cb => { this.webContents.windowOpenHandler = cb },
+        setUserAgent: ua => { this.webContents.userAgent = ua },
       }
       created.push(this)
     }
@@ -269,15 +271,21 @@ test('antigravity auth window only accepts trusted https hosts and hardens the w
   }
   const permissions = []
   const openedExternal = []
+  const userAgents = []
+  let headerFilter = null
   const opener = createAntigravityAuthWindowOpener({
     BrowserWindow: FakeWindow,
     session: {
       fromPartition: () => ({
         setPermissionRequestHandler: handler => permissions.push(handler),
         setPermissionCheckHandler: () => {},
+        setUserAgent: ua => userAgents.push(ua),
+        webRequest: { onBeforeSendHeaders: handler => { headerFilter = handler } },
       }),
     },
     shell: { openExternal: url => openedExternal.push(url) },
+    chromeVersion: '130.0.6723.191',
+    platform: 'win32',
   })
   assert.deepEqual(opener.openAntigravityAuthWindow('https://evil.example/x'), { ok: false, reason: 'untrusted_url' })
   assert.equal(created.length, 0)
@@ -285,6 +293,17 @@ test('antigravity auth window only accepts trusted https hosts and hardens the w
   assert.equal(first.ok, true)
   assert.equal(created.length, 1)
   assert.equal(created[0].options.webPreferences.partition, 'persist:antigravity-auth')
+  // Google 拒绝含 Electron token 的 UA：应用内窗口使用现代桌面 Chrome UA，session / webContents / 请求头三处一致。
+  const ua = buildDesktopChromeUserAgent({ chromeVersion: '130.0.6723.191', platform: 'win32' })
+  assert.match(ua, /^Mozilla\/5\.0 \(Windows NT 10\.0; Win64; x64\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/130\.0\.0\.0 Safari\/537\.36$/)
+  assert.doesNotMatch(ua, /Electron/i)
+  assert.deepEqual(userAgents, [ua])
+  assert.equal(created[0].webContents.userAgent, ua)
+  const headersSeen = []
+  headerFilter({ requestHeaders: { 'user-agent': 'Mozilla/5.0 Electron/30.0.0', Accept: 'text/html' } }, value => headersSeen.push(value))
+  assert.equal(headersSeen[0].requestHeaders['User-Agent'], ua)
+  assert.equal(headersSeen[0].requestHeaders['user-agent'], undefined)
+  assert.equal(headersSeen[0].requestHeaders.Accept, 'text/html')
   assert.equal(permissions.length >= 1, true)
   const denied = []
   permissions[0](null, 'media', allowed => denied.push(allowed))
