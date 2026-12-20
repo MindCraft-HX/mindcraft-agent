@@ -36,7 +36,7 @@ defineEmits(['update:modelValue', 'format'])
 </script>
 
 <style scoped>
-.cf-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cf-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .cf-label-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .cf-label { font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
 .cf-link {
@@ -48,7 +48,7 @@ defineEmits(['update:modelValue', 'format'])
 .cf-textarea {
   width: 100%; box-sizing: border-box; resize: vertical;
   background: var(--cc-bg-tertiary); border: 1px solid var(--cc-border); border-radius: 6px;
-  padding: 6px 10px; color: var(--cc-text); font-size: 12px; line-height: 1.5; outline: none;
+  padding: 8px 10px; color: var(--cc-text); font-size: 12px; line-height: 1.5; outline: none;
   font-family: 'Cascadia Code', Consolas, monospace;
   transition: border-color 0.15s;
 }

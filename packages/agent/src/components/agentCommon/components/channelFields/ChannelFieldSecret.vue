@@ -67,7 +67,7 @@ const hasNewValue = computed(() => String(props.modelValue || '').trim().length 
 </script>
 
 <style scoped>
-.cf-group { display: flex; flex-direction: column; gap: 4px; }
+.cf-group { display: flex; flex-direction: column; gap: 5px; }
 .cf-label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
 .cf-label { font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
 .cf-key-badge {
@@ -82,7 +82,7 @@ const hasNewValue = computed(() => String(props.modelValue || '').trim().length 
 .cf-input {
   width: 100%; box-sizing: border-box;
   background: var(--cc-bg-tertiary); border: 1px solid var(--cc-border); border-radius: 6px;
-  padding: 6px 10px; color: var(--cc-text); font-size: 13px; outline: none;
+  padding: 7px 10px; color: var(--cc-text); font-size: 13px; outline: none;
   font-family: 'Cascadia Code', Consolas, monospace;
   transition: border-color 0.15s;
 }
@@ -90,8 +90,8 @@ const hasNewValue = computed(() => String(props.modelValue || '').trim().length 
 .cf-input::placeholder { color: var(--cc-text-faint); }
 .cf-input:disabled { opacity: 0.55; cursor: not-allowed; }
 .cf-eye {
-  min-width: 42px; border-radius: 6px; background: var(--cc-bg-input); border: 1px solid var(--cc-border-strong);
-  color: var(--cc-text-dim); cursor: pointer; font-size: 12px; flex-shrink: 0; padding: 0 8px;
+  min-width: 44px; border-radius: 6px; background: var(--cc-bg-input); border: 1px solid var(--cc-border-strong);
+  color: var(--cc-text-dim); cursor: pointer; font-size: 13px; flex-shrink: 0; padding: 0 8px;
   font-family: inherit;
 }
 .cf-eye:hover:not(:disabled) { background: var(--cc-bg-hover); }

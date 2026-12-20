@@ -390,25 +390,25 @@ function onSave() {
   display: flex; flex-direction: column; overflow: hidden;
 }
 .pf-header {
-  display: flex; align-items: center; gap: 8px;
-  padding: 10px 16px 9px; border-bottom: 1px solid var(--cc-border);
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 16px 11px; border-bottom: 1px solid var(--cc-border);
   flex-shrink: 0;
 }
 .pf-avatar {
-  width: 24px; height: 24px; border-radius: 50%; background: var(--cc-bg-hover);
-  color: var(--cc-text-muted); font-size: 12px; font-weight: 600;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--cc-bg-hover);
+  color: var(--cc-text-muted); font-size: 13px; font-weight: 600;
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
 }
 .pf-title { flex: 1; font-size: 13px; font-weight: 600; color: var(--cc-text); }
 .pf-close {
-  width: 24px; height: 24px; border-radius: 50%; background: none;
-  border: none; color: var(--cc-text-dim); font-size: 16px; cursor: pointer;
+  width: 28px; height: 28px; border-radius: 50%; background: none;
+  border: none; color: var(--cc-text-dim); font-size: 18px; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
 }
 .pf-close:hover { background: var(--cc-bg-hover); color: var(--cc-text); }
 .pf-body {
-  flex: 1; padding: 12px 16px 14px; display: flex; flex-direction: column;
-  gap: 10px; overflow-y: auto;
+  flex: 1; padding: 14px 16px; display: flex; flex-direction: column;
+  gap: 14px; overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--cc-scrollbar-thumb) transparent;
 }
@@ -418,17 +418,17 @@ function onSave() {
 .pf-body::-webkit-scrollbar-thumb:hover { background: var(--cc-scrollbar-thumb-hover); }
 .pf-footer {
   display: flex; gap: 8px; justify-content: flex-end;
-  padding: 8px 16px; border-top: 1px solid var(--cc-border); flex-shrink: 0;
+  padding: 10px 16px; border-top: 1px solid var(--cc-border); flex-shrink: 0;
 }
-.setting-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.setting-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .channel-form-error {
-  padding: 6px 9px; border-radius: 6px;
-  color: var(--cc-error); background: var(--cc-error-bg); font-size: 12px; line-height: 1.45;
+  padding: 8px 10px; border-radius: 6px;
+  color: var(--cc-error); background: var(--cc-error-bg); font-size: 12px; line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .settings-btn {
-  height: 28px; padding: 0 14px; border-radius: 6px;
-  font-size: 12px; cursor: pointer; border: none;
+  height: 30px; padding: 0 16px; border-radius: 6px;
+  font-size: 13px; cursor: pointer; border: none;
   transition: background 0.15s;
 }
 .settings-btn.primary { background: var(--cc-primary); color: var(--cc-btn-primary-text); }

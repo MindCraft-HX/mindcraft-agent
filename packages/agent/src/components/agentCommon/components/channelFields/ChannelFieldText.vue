@@ -34,14 +34,14 @@ defineEmits(['update:modelValue'])
 </script>
 
 <style scoped>
-.cf-group { display: flex; flex-direction: column; gap: 4px; }
+.cf-group { display: flex; flex-direction: column; gap: 5px; }
 .cf-label-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .cf-label { font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
 .cf-required { margin-left: 2px; color: var(--cc-error); }
 .cf-input {
   width: 100%; box-sizing: border-box;
   background: var(--cc-bg-tertiary); border: 1px solid var(--cc-border); border-radius: 6px;
-  padding: 6px 10px; color: var(--cc-text); font-size: 13px; outline: none;
+  padding: 7px 10px; color: var(--cc-text); font-size: 13px; outline: none;
   font-family: 'Cascadia Code', Consolas, monospace;
   transition: border-color 0.15s;
 }

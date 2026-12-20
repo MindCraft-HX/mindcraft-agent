@@ -165,15 +165,15 @@ const addFeedback = ref('')
 </script>
 
 <style scoped>
-.setting-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.model-group { gap: 6px; }
+.setting-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.model-group { gap: 5px; }
 .setting-label-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .setting-label { font-size: 12px; color: var(--cc-text); font-weight: 600; }
 .setting-label-actions { display: flex; gap: 12px; }
 .model-section-hint { margin-top: -2px; }
-.model-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.setting-sublabel { margin-top: 2px; font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
-.setting-tip { font-size: 11px; color: var(--cc-text-dim); line-height: 1.4; }
+.model-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.setting-sublabel { margin-top: 4px; font-size: 12px; color: var(--cc-text-secondary); font-weight: 500; }
+.setting-tip { font-size: 12px; color: var(--cc-text-dim); line-height: 1.4; }
 .setting-link {
   padding: 0; border: none; background: none; cursor: pointer;
   font-size: 12px; color: var(--cc-primary); white-space: nowrap; font-family: inherit;
@@ -183,7 +183,7 @@ const addFeedback = ref('')
 .setting-input {
   width: 100%; box-sizing: border-box;
   background: var(--cc-bg-tertiary); border: 1px solid var(--cc-border); border-radius: 6px;
-  padding: 6px 10px; color: var(--cc-text); font-size: 13px; outline: none;
+  padding: 7px 10px; color: var(--cc-text); font-size: 13px; outline: none;
   font-family: 'Cascadia Code', Consolas, monospace;
   transition: border-color 0.15s;
 }
@@ -198,7 +198,7 @@ const addFeedback = ref('')
 .model-picker-group + .model-picker-group { margin-top: 8px; }
 .model-picker-group .setting-tip.model-picker-source { margin-bottom: 4px; }
 .model-picker {
-  max-height: 120px; overflow-y: auto; padding: 4px;
+  max-height: 150px; overflow-y: auto; padding: 4px;
   border: 1px solid var(--cc-border); border-radius: 6px; background: var(--cc-bg-tertiary);
   scrollbar-width: thin; scrollbar-color: var(--cc-scrollbar-thumb) transparent;
 }
@@ -208,7 +208,7 @@ const addFeedback = ref('')
 .model-picker::-webkit-scrollbar-thumb:hover { background: var(--cc-scrollbar-thumb-hover); }
 .model-picker-item {
   display: flex; align-items: center; gap: 8px;
-  padding: 3px 6px; border-radius: 4px; font-size: 12px; cursor: pointer;
+  padding: 4px 6px; border-radius: 4px; font-size: 12px; cursor: pointer;
 }
 .model-picker-item:hover { background: var(--cc-bg-hover); }
 .model-picker-item input { margin: 0; flex-shrink: 0; accent-color: var(--cc-primary); }
@@ -222,7 +222,7 @@ const addFeedback = ref('')
 }
 .model-chips {
   display: flex; flex-wrap: wrap; gap: 5px; align-items: center; align-content: flex-start;
-  min-height: 28px; max-height: 96px; overflow-y: auto;
+  min-height: 28px; max-height: 118px; overflow-y: auto;
   padding: 4px 6px; box-sizing: border-box;
   border: 1px solid var(--cc-border); border-radius: 6px; background: var(--cc-bg-tertiary);
   scrollbar-width: thin; scrollbar-color: var(--cc-scrollbar-thumb) transparent;
@@ -231,7 +231,7 @@ const addFeedback = ref('')
 .model-chips::-webkit-scrollbar-track { background: transparent; }
 .model-chips::-webkit-scrollbar-thumb { background: var(--cc-scrollbar-thumb); border-radius: 3px; }
 .model-chips::-webkit-scrollbar-thumb:hover { background: var(--cc-scrollbar-thumb-hover); }
-.model-chips-empty { font-size: 11px; color: var(--cc-text-faint); }
+.model-chips-empty { font-size: 12px; color: var(--cc-text-faint); }
 .model-chip {
   display: inline-flex; align-items: center; gap: 2px; max-width: 100%;
   padding: 0 2px 0 8px; border-radius: 4px; background: var(--cc-bg-hover);
@@ -249,22 +249,22 @@ const addFeedback = ref('')
 .model-chip-remove:hover { background: var(--cc-bg-elevated); color: var(--cc-error); }
 .model-add-row { display: flex; align-items: center; gap: 6px; }
 .model-add {
-  flex: 1; min-width: 120px; height: 28px; box-sizing: border-box; padding: 0 8px;
+  flex: 1; min-width: 140px; height: 30px; box-sizing: border-box; padding: 0 10px;
   border: 1px solid var(--cc-border); border-radius: 6px; background: var(--cc-bg-tertiary);
-  color: var(--cc-text); font-size: 12px; font-family: 'Cascadia Code', Consolas, monospace;
+  color: var(--cc-text); font-size: 13px; font-family: 'Cascadia Code', Consolas, monospace;
   outline: none; transition: border-color 0.15s;
 }
 .model-add:focus { border-color: var(--cc-primary); background: var(--cc-bg-elevated); }
 .model-add::placeholder { color: var(--cc-text-faint); font-family: inherit; }
 .model-add-btn {
-  flex-shrink: 0; height: 28px; padding: 0 12px; border-radius: 6px;
+  flex-shrink: 0; height: 30px; padding: 0 14px; border-radius: 6px;
   border: 1px solid var(--cc-border-strong); background: var(--cc-bg-elevated);
   color: var(--cc-text-secondary); font-size: 12px; font-family: inherit;
   cursor: pointer; white-space: nowrap;
   transition: color 0.12s, background 0.12s, border-color 0.12s;
 }
 .model-add-btn:hover { border-color: var(--cc-primary); color: var(--cc-primary); background: var(--cc-primary-bg); }
-.model-add-feedback { font-size: 11px; line-height: 1.4; color: var(--cc-error); }
+.model-add-feedback { font-size: 12px; line-height: 1.4; color: var(--cc-error); }
 .model-advanced-block {
   margin-top: 2px; padding-top: 8px;
   border-top: 1px dashed var(--cc-border-light);
