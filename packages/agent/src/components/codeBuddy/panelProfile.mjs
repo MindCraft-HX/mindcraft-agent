@@ -322,6 +322,15 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
           switchAccount: 'agent.loginSwitchAccount',
         },
       },
+      // 账号已登录状态卡上的官方积分/套餐入口（只跳转官方页面，不读取/伪造余额）。
+      // 官方客户端充值动作与产品配置 creditPurchaseActions 均指向该页面。
+      officialAction: {
+        id: 'credits',
+        labelKey: 'agent.cbCreditsAction',
+        hintKey: 'agent.cbCreditsActionHint',
+        url: 'https://www.codebuddy.cn/profile/plan',
+        testId: 'account-login-credits-action',
+      },
     },
     environment: {
       resultKey: 'codebuddy',

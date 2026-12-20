@@ -480,6 +480,40 @@ test('UsageMethodSection keeps shared theme variables only and adds hover/active
 })
 
 
+test('AccountLoginSection renders a configurable account action only when signed in', async () => {
+  const source = read(`${COMPONENTS}AccountLoginSection.vue`)
+  assert.match(source, /accountAction: \{ type: Object, default: null \}/)
+  assert.match(source, /v-if="loggedIn && accountAction && accountAction\.labelKey"/)
+  assert.match(source, /@click="\$emit\('action', accountAction\)"/)
+  assert.doesNotMatch(source, /workbuddy|codebuddy|tencent|antigravity/i, '公共组件不写死 provider 名称或文案')
+
+  const { component } = loadSfc('AccountLoginSection', 'b3-account-action')
+  const accountAction = {
+    id: 'credits',
+    labelKey: 'agent.cbCreditsAction',
+    hintKey: 'agent.cbCreditsActionHint',
+    testId: 'account-login-credits-action',
+  }
+  const signedIn = await renderComponent(component, {
+    title: 'T', loggedIn: true, accountText: '已登录', accountAction,
+  })
+  assert.match(signedIn, /data-testid="account-login-official-action"/)
+  assert.match(signedIn, /data-testid="account-login-credits-action"[^>]*>积分与套餐（官方）<\/button>/)
+  assert.match(signedIn, /data-testid="account-login-action-hint">积分余额、明细与充值由 WorkBuddy 官方账号中心提供<\/span>/)
+
+  const signedInEn = await renderComponent(component, {
+    title: 'T', loggedIn: true, accountText: 'Signed in', accountAction,
+  }, {}, 'en')
+  assert.match(text(signedInEn), /Credits &(?:amp;)? plans \(official\)/)
+  assert.match(text(signedInEn), /official WorkBuddy account center/)
+
+  const signedOut = await renderComponent(component, {
+    title: 'T', loggedIn: false, accountAction,
+  })
+  assert.equal(signedOut.includes('account-login-official-action'), false)
+  assert.equal(signedOut.includes('account-login-credits-action'), false)
+})
+
 test('AccountLoginSection login labels resolve via real vue-i18n in zh-CN and en (no raw agent.* keys)', async () => {
   const { component } = loadSfc('AccountLoginSection', 'b1-i18n')
   const { codeBuddyPanelProfile } = await import('../packages/agent/src/components/codeBuddy/panelProfile.mjs')

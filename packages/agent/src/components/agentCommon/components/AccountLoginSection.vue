@@ -73,6 +73,23 @@
         </div>
       </div>
       <div v-if="modelSummary" class="account-status-meta" data-testid="account-login-model">{{ modelSummary }}</div>
+      <div
+        v-if="loggedIn && accountAction && accountAction.labelKey"
+        class="account-status-official"
+        data-testid="account-login-official-action"
+      >
+        <button
+          type="button"
+          class="account-btn secondary account-status-action-btn"
+          :data-testid="accountAction.testId || 'account-login-action'"
+          @click="$emit('action', accountAction)"
+        >{{ $t(accountAction.labelKey) }}</button>
+        <span
+          v-if="accountAction.hintKey"
+          class="account-status-note"
+          data-testid="account-login-action-hint"
+        >{{ $t(accountAction.hintKey) }}</span>
+      </div>
     </div>
 
     <div v-if="hint" class="account-hint">{{ hint }}</div>
@@ -157,6 +174,8 @@ const props = defineProps({
   showOpenSystem: { type: Boolean, default: true },
   // 提交授权码/回调地址必须由用户显式点击“提交/确认登录”；提交进行中禁用按钮避免重复提交。
   submitDisabled: { type: Boolean, default: false },
+  // 账号卡的可配置扩展动作（由 profile/父级传入 labelKey、hintKey、testId 等，公共组件不写死 provider）。
+  accountAction: { type: Object, default: null },
   labels: {
     type: Object,
     default: () => ({
@@ -180,7 +199,7 @@ const props = defineProps({
 
 defineEmits([
   'start', 'cancel', 'refresh', 'submit', 'copy', 'open', 'open-system',
-  'logout', 'switch-account', 'update:pasteValue',
+  'logout', 'switch-account', 'action', 'update:pasteValue',
 ])
 
 const pasteInputEl = ref(null)
@@ -368,6 +387,28 @@ watch(() => props.url, url => { if (url && props.showPaste) focusPasteInput() })
   border-top: 1px solid var(--cc-border-light);
   font-size: 12px;
   line-height: 1.5;
+  color: var(--cc-text-dim);
+  overflow-wrap: anywhere;
+}
+.account-status-official {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cc-border-light);
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.account-status-action-btn {
+  height: 26px;
+  padding: 0 10px;
+}
+.account-status-note {
+  min-width: 0;
+  flex: 1 1 220px;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--cc-text-dim);
   overflow-wrap: anywhere;
 }

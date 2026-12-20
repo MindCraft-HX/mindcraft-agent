@@ -42,6 +42,8 @@
             :model-summary="loginModelSummary"
             :logging-out="loginLoggingOut"
             :refreshing="loginRefreshing"
+            :account-action="accountAction"
+            @action="openAccountAction"
             @start="startLogin"
             @cancel="cancelLogin"
             @refresh="refreshLoginStatus"
@@ -160,6 +162,46 @@ const accountLoginLabels = {
   pasteSection: 'agent.loginPasteSection',
   ...(accountLoginSetting.i18n?.labels || {}),
 }
+// 账号卡的可配置扩展动作（由 profile 声明 labelKey/hintKey/url，组件只负责渲染与转发点击）。
+const accountAction = (() => {
+  const action = accountLoginSetting.officialAction
+  if (!action || typeof action !== 'object') return null
+  const url = String(action.url || '').trim()
+  const labelKey = String(action.labelKey || '').trim()
+  if (!url || !labelKey) return null
+  return {
+    id: String(action.id || 'official'),
+    labelKey,
+    hintKey: String(action.hintKey || ''),
+    testId: String(action.testId || 'account-login-action'),
+    url,
+  }
+})()
+
+/** 官方积分/套餐入口：仅用系统浏览器打开官方页面；打不开时提示错误，不崩溃。 */
+function openAccountAction(action = accountAction) {
+  const url = String(action?.url || '').trim()
+  if (!url) return
+  try {
+    if (!/^https?:\/\//i.test(url)) throw new Error('invalid external url')
+    const api = window.electronAPI
+    const open = api && api.openExternalWindow
+    if (typeof open !== 'function') throw new Error('openExternalWindow unavailable')
+    const result = open(url)
+    if (result && typeof result.then === 'function') {
+      Promise.resolve(result).then((res) => {
+        if (res && res.ok === false) throw new Error(res.error || 'open_failed')
+      }).catch(() => {
+        ElMessage.error(t('agent.cbCreditsOpenFailed'))
+      })
+    } else if (result && result.ok === false) {
+      throw new Error(result.error || 'open_failed')
+    }
+  } catch (_) {
+    ElMessage.error(t('agent.cbCreditsOpenFailed'))
+  }
+}
+
 const channelCopy = {
   urlLabelKey: 'agent.cbBaseUrl',
   requireUrl: true,

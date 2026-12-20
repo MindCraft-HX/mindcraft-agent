@@ -447,3 +447,62 @@ test('WorkBuddy account mode exposes per-model supported efforts from the CLI ca
   )
   assert.equal(codeBuddyPanelProfile.effort.accountUnsupportedNote, 'agent.cbModelNoEffort')
 })
+
+test('WorkBuddy account status card exposes official credits/plans link and opens it externally safely', async () => {
+  const action = codeBuddyPanelProfile.settings.accountLogin.officialAction
+  assert.deepEqual(action, {
+    id: 'credits',
+    labelKey: 'agent.cbCreditsAction',
+    hintKey: 'agent.cbCreditsActionHint',
+    url: 'https://www.codebuddy.cn/profile/plan',
+    testId: 'account-login-credits-action',
+  })
+  const zh = JSON.parse(read('src/locales/zh-CN.json'))
+  const en = JSON.parse(read('src/locales/en.json'))
+  assert.equal(zh.agent.cbCreditsActionHint, '积分余额、明细与充值由 WorkBuddy 官方账号中心提供')
+  for (const key of ['cbCreditsAction', 'cbCreditsActionHint', 'cbCreditsOpenFailed']) {
+    assert.ok(zh.agent[key], `zh ${key}`)
+    assert.ok(en.agent[key], `en ${key}`)
+  }
+
+  const source = read(WB_API_SETTING)
+  assert.match(source, /<AccountLoginSection[\s\S]{0,1600}:account-action="accountAction"/)
+  assert.match(source, /@action="openAccountAction"/)
+  const normalized = source.replace(/\r\n/g, '\n')
+  const start = normalized.indexOf('function openAccountAction(')
+  const end = normalized.indexOf('\n}\n', start) + 2
+  assert.ok(start >= 0 && end > start)
+  const fnSource = normalized.slice(start, end)
+  const makeHandler = ({ windowObj, errors, t = key => `T:${key}` }) => new Function(
+    'accountAction', 'window', 'ElMessage', 't',
+    `${fnSource}\nreturn openAccountAction;`,
+  )(action, windowObj, { error: message => errors.push(message) }, t)
+
+  const opened = []
+  const errors = []
+  const handler = makeHandler({
+    windowObj: { electronAPI: { openExternalWindow: url => { opened.push(url) } } },
+    errors,
+  })
+  handler(action)
+  assert.deepEqual(opened, ['https://www.codebuddy.cn/profile/plan'])
+  assert.deepEqual(errors, [])
+
+  // API 缺失 / 抛异常 / Promise 拒绝时给出错误提示且不崩溃
+  const missingErrors = []
+  makeHandler({ windowObj: {}, errors: missingErrors })(action)
+  assert.deepEqual(missingErrors, ['T:agent.cbCreditsOpenFailed'])
+  const throwingErrors = []
+  makeHandler({
+    windowObj: { electronAPI: { openExternalWindow: () => { throw new Error('open failed') } } },
+    errors: throwingErrors,
+  })(action)
+  assert.deepEqual(throwingErrors, ['T:agent.cbCreditsOpenFailed'])
+  const rejectedErrors = []
+  makeHandler({
+    windowObj: { electronAPI: { openExternalWindow: () => Promise.resolve({ ok: false, error: 'no-handler' }) } },
+    errors: rejectedErrors,
+  })(action)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(rejectedErrors, ['T:agent.cbCreditsOpenFailed'])
+})
