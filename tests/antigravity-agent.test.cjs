@@ -518,6 +518,33 @@ test('runtime config: active provider owns credentials and writeback; fallback i
   assert.equal((await fallback.readRequestRuntime()).apiKey, 'fallback-key')
 })
 
+test('runtime config: public modelOptions list every channel-declared model with the default first', async () => {
+  const conf = memoryConf()
+  const config = createAntigravityRuntimeConfig({
+    conf,
+    repository: {
+      read: async () => ({
+        activeIdx: 0,
+        providers: [{
+          id: 'row-models',
+          key: 'row-secret',
+          url: 'https://api.mindcraft.com.cn/antigravity',
+          model: 'gemini-4-carbon',
+          models: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'claude-sonnet-5-5', 'claude-opus-5-5'],
+          thoughtLevel: 'high',
+        }],
+      }),
+      write: async () => ({ ok: true }),
+    },
+  })
+  const publicConfig = await config.readPublicConfig()
+  assert.equal(publicConfig.source, 'provider')
+  assert.deepEqual(publicConfig.modelOptions, [
+    'gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'claude-sonnet-5-5', 'claude-opus-5-5',
+  ])
+  assert.equal('apiKey' in publicConfig, false)
+})
+
 test('runtime config: account mode cannot borrow provider credentials; inactive API list cannot use fallback', async () => {
   const conf = memoryConf()
   conf.set('antigravityAuthMode', 'account')

@@ -69,11 +69,23 @@
       <label class="setting-sublabel" for="channel-add-model">{{ $t('agent.otherModels') }}</label>
       <div class="model-chips" data-testid="channel-other-models">
         <span v-if="!otherModels.length" class="model-chips-empty">{{ $t('agent.otherModelsEmpty') }}</span>
-        <span v-for="id in otherModels" :key="id" class="model-chip" data-testid="channel-extra-model">
+        <span
+          v-for="id in otherModels"
+          :key="id"
+          class="model-chip"
+          :class="{ 'is-unsupported': isUnsupportedModel(id) }"
+          data-testid="channel-extra-model"
+        >
           <span class="model-chip-id">{{ id }}</span>
+          <span v-if="isUnsupportedModel(id)" class="model-chip-unsupported" data-testid="channel-unsupported-tag">{{ $t('agent.modelUnsupportedTag') }}</span>
           <button type="button" class="model-chip-remove" :title="$t('settings.delete')" @click="$emit('remove-extra', id)">×</button>
         </span>
       </div>
+      <div
+        v-if="unsupportedSelectedIds.length"
+        class="model-unsupported-warning"
+        data-testid="channel-unsupported-models"
+      >{{ $t('agent.modelSessionUnsupported', { models: unsupportedSelectedIds.join(', ') }) }}</div>
       <div class="model-add-row">
         <input
           id="channel-add-model"
@@ -95,7 +107,7 @@
         v-if="addFeedback"
         class="model-add-feedback"
         data-testid="channel-add-model-feedback"
-      >{{ addFeedback === 'duplicate' ? $t('agent.modelAlreadyAdded') : $t('agent.modelAddEmpty') }}</div>
+      >{{ addFeedback === 'duplicate' ? $t('agent.modelAlreadyAdded') : addFeedback === 'unsupported' ? $t('agent.modelAddUnsupported') : $t('agent.modelAddEmpty') }}</div>
       <div class="setting-tip">{{ $t('agent.otherModelsHint') }}</div>
     </div>
     <div v-if="$slots.advanced" class="model-advanced-block">
@@ -158,10 +170,27 @@ function addExtra() {
   }
   addFeedback.value = ''
   newModel.value = ''
+  const sessionIds = (Array.isArray(props.sessionModels) ? props.sessionModels : [])
+    .map(item => String(typeof item === 'string' ? item : (item?.id ?? item?.value ?? '')).trim())
+    .filter(Boolean)
+  if (sessionIds.length && !sessionIds.includes(id)) addFeedback.value = 'unsupported'
   emit('update:otherModels', [...props.otherModels, id])
 }
 
 const addFeedback = ref('')
+const sessionModelIdSet = computed(() => new Set(
+  (Array.isArray(props.sessionModels) ? props.sessionModels : [])
+    .map(item => String(typeof item === 'string' ? item : (item?.id ?? item?.value ?? '')).trim())
+    .filter(Boolean),
+))
+function isUnsupportedModel(id) {
+  const value = String(id || '').trim()
+  return Boolean(value && sessionModelIdSet.value.size && !sessionModelIdSet.value.has(value))
+}
+const unsupportedSelectedIds = computed(() => {
+  if (!sessionModelIdSet.value.size) return []
+  return selectedIds.value.filter(id => !sessionModelIdSet.value.has(id))
+})
 </script>
 
 <style scoped>
@@ -240,6 +269,27 @@ const addFeedback = ref('')
 .model-chip-id {
   font-family: 'Cascadia Code', Consolas, monospace;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px;
+}
+.model-chip.is-unsupported {
+  border: 1px solid var(--cc-warning-border);
+  background: var(--cc-warning-bg);
+}
+.model-chip-unsupported {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--cc-warning);
+  color: var(--cc-btn-primary-text);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.model-unsupported-warning {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cc-warning);
+  overflow-wrap: anywhere;
 }
 .model-chip-remove {
   width: 18px; height: 18px; border: none; border-radius: 4px; background: none;

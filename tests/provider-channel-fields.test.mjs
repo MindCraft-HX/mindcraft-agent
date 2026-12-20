@@ -315,6 +315,36 @@ test('ChannelFieldCode renders label, format action, slot controls, textarea and
 
 // ── ChannelFieldModelSlots ────────────────────────────────────────────────────────
 
+test('ChannelFieldModelSlots marks selected models the CLI session does not offer and still keeps them saved', async () => {
+  const runtime = createRuntime()
+  const filename = path.join(FIELD_DIR, 'ChannelFieldModelSlots.vue')
+  const component = loadComponent(runtime, filename)
+  const sessionModels = [
+    { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+  ]
+  const html = await render(runtime, component, {
+    defaultModel: 'gemini-4-carbon',
+    otherModels: ['gemini-4-neon', 'claude-sonnet-5-5', 'claude-opus-5-5'],
+    suggestions: ['gemini-4-carbon', 'gemini-4-neon'],
+    sessionModels,
+    fetchedModels: [],
+    probing: false,
+    probe: null,
+    showPicker: true,
+  })
+  assert.match(html, /data-testid="channel-unsupported-models"[^>]*>[\s\S]*claude-sonnet-5-5[\s\S]*claude-opus-5-5/)
+  assert.match(html, /data-testid="channel-unsupported-tag"[^>]*>当前会话不支持<\/span>/)
+  assert.match(html, /class="model-chip is-unsupported"[^>]*data-testid="channel-extra-model"/)
+  // 会话提供的已选型号不标不支持。
+  assert.equal((html.match(/data-testid="channel-unsupported-tag"/g) || []).length, 2)
+  // 没有 sessionModels 时（WorkBuddy 等）不显示标记或告警。
+  const withoutSession = await render(runtime, component, {
+    defaultModel: 'custom-model', otherModels: ['other-custom'], suggestions: [], sessionModels: [], fetchedModels: [],
+  })
+  assert.doesNotMatch(withoutSession, /channel-unsupported-models|channel-unsupported-tag/)
+})
+
 test('ChannelFieldModelSlots renders fetch/test actions, probe result, picker groups and model chips', async () => {
   const runtime = createRuntime()
   const filename = path.join(FIELD_DIR, 'ChannelFieldModelSlots.vue')
@@ -438,6 +468,23 @@ test('ChannelFieldModelSlots add action keeps Enter support and reports empty / 
   assert.equal(state.addFeedback.value, '')
   assert.equal(state.newModel.value, '')
   assert.deepEqual(state.emitted, [['update:otherModels', ['model-b', 'model-c']]])
+
+  // 当前 CLI 会话不提供的型号：仍添加并保存，但给出明确“不支持”提示（不静默）。
+  const unsupportedState = {
+    newModel: makeRef('claude-sonnet-5-5'),
+    addFeedback: makeRef(''),
+    selectedIds: { value: ['gemini-4-carbon'] },
+    props: { otherModels: [], sessionModels: [{ id: 'gemini-4-carbon' }, { id: 'gemini-4-neon' }] },
+    emitted: [],
+  }
+  const addUnsupported = new Function('newModel', 'addFeedback', 'selectedIds', 'props', 'emit',
+    `${source.slice(start, end)}\nreturn addExtra`)(
+    unsupportedState.newModel, unsupportedState.addFeedback, unsupportedState.selectedIds, unsupportedState.props,
+    (event, value) => unsupportedState.emitted.push([event, value]))
+  addUnsupported()
+  assert.equal(unsupportedState.addFeedback.value, 'unsupported')
+  assert.deepEqual(unsupportedState.emitted, [['update:otherModels', ['claude-sonnet-5-5']]])
+  assert.match(source, /agent\.modelAddUnsupported/)
 })
 
 // ── ProviderChannelForm ───────────────────────────────────────────────────────────

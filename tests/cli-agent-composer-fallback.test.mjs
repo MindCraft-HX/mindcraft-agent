@@ -188,6 +188,63 @@ test('the real shell composer never fabricates model choices and explains an emp
   assert.equal(workBuddy.composerUsesFallbackOptions.value, true)
 })
 
+test('Antigravity composer lists only channel-declared models; unsupported extras are marked and unchecked ACP models are hidden', () => {
+  const capabilities = {
+    models: {
+      currentModelId: 'gemini-3.1-pro-low',
+      availableModels: [
+        { modelId: 'gemini-4-carbon-low' }, { modelId: 'gemini-4-carbon-medium' }, { modelId: 'gemini-4-carbon-high' },
+        { modelId: 'gemini-4-neon-low' }, { modelId: 'gemini-4-neon-medium' }, { modelId: 'gemini-4-neon-high' }, { modelId: 'gemini-4-neon-xhigh' },
+        { modelId: 'gemini-3.1-pro-low' }, { modelId: 'gemini-3.1-pro-high' },
+      ],
+    },
+    configOptions: [
+      {
+        id: 'model',
+        currentValue: 'gemini-3.1-pro',
+        options: [
+          { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+          { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+          { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+          { value: 'gemini-4-argon', name: 'Gemini 4 Argon' },
+          { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+          { value: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash' },
+          { value: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash' },
+          { value: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro' },
+        ],
+      },
+      { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }] },
+    ],
+  }
+  const composer = resolveShellComposer(antigravityPanelProfile, {
+    defaults: {
+      authMode: 'apiKey',
+      source: 'provider',
+      hasApiKey: true,
+      model: 'gemini-4-carbon',
+      modelOptions: ['gemini-4-carbon', 'gemini-4-neon', 'claude-sonnet-5-5'],
+    },
+    tab: { model: '', _sessionCapabilities: capabilities },
+  })
+  assert.deepEqual(composer.availableModelOptions.value.map(option => option.id),
+    ['gemini-4-carbon', 'gemini-4-neon', 'claude-sonnet-5-5'])
+  assert.equal(composer.availableModelOptions.value.some(option => option.id === 'gemini-3.1-pro'), false,
+    'an unchecked ACP model (gemini-3.1-pro) must not leak into the composer')
+  const claude = composer.availableModelOptions.value.find(option => option.id === 'claude-sonnet-5-5')
+  assert.equal(claude.unsupported, true)
+  assert.equal(claude.labelKey, 'agent.antigravityModelUnsupported')
+  assert.equal(composer.runtimeModelValue.value, 'gemini-4-carbon', 'channel default model is used when no explicit pick exists')
+  assert.deepEqual(composer.availableEffortOptions.value.map(option => option.id), ['low', 'medium', 'high'])
+
+  // Account mode keeps the ACP catalog (no channel model list filter).
+  const account = resolveShellComposer(antigravityPanelProfile, {
+    defaults: { authMode: 'account', source: 'account', model: 'gemini-3.1-pro', modelOptions: ['gemini-3.1-pro'] },
+    tab: { model: '', _sessionCapabilities: capabilities },
+  })
+  assert.equal(account.availableModelOptions.value.length, 8)
+  assert.equal(account.availableModelOptions.value.some(option => option.id === 'gemini-3.1-pro'), true)
+})
+
 test('WorkBuddy keeps model and declared static controls even before login/configuration loads', () => {
   const models = resolveComposerOptions({
     runtime: [],

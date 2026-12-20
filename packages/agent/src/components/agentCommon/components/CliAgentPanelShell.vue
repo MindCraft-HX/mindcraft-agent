@@ -2021,7 +2021,7 @@ const accountEffortUnsupported = computed(() => (
   && accountModelOptions.value.length > 0
   && !modelDefaultsLoadFailed.value
 ))
-const modelRuntime = computed(() => profile.getModelRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
+const modelRuntime = computed(() => profile.getModelRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value, defaults: providerDefaults.value }) || {})
 // 账号模式已登录后的真实模型目录（由 profile 从公开配置读取，例如 CLI 本地账号目录）；
 // 只有 profile 明确声明并经账号态确认才提供，空数组时沿用原有不可选/占位行为。
 const accountModelOptions = computed(() => {
@@ -2044,7 +2044,8 @@ const availableModelOptions = computed(() => {
   })
 })
 function modelForTab(tab) {
-  const runtime = profile.getModelRuntime?.({ tab, capabilities: panelCapabilities.value }) || {}
+  const defaults = typeof providerDefaults !== 'undefined' ? providerDefaults.value : undefined
+  const runtime = profile.getModelRuntime?.({ tab, capabilities: panelCapabilities.value, defaults }) || {}
   return runtime.currentValue
     || tab?.model
     || defaultModel.value

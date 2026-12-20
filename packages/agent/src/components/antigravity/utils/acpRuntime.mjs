@@ -113,6 +113,74 @@ export function deriveAcpRunModes(capabilities) {
   })).filter(option => option.id && option.id !== 'auto')
 }
 
+export function normalizeChannelModelIds(channelModels) {
+  const seen = new Set()
+  const ids = []
+  for (const raw of Array.isArray(channelModels) ? channelModels : []) {
+    const id = String(typeof raw === 'string' ? raw : (raw?.id ?? raw?.value ?? '')).trim()
+    if (id && !seen.has(id)) {
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  return ids
+}
+
+const CHANNEL_UNSUPPORTED_MODEL_KEY = 'agent.antigravityModelUnsupported'
+
+/**
+ * 渠道声明的型号清单（默认模型在前）作为输入框可选模型的范围：
+ *   - 声明了且当前 ACP 会话提供的型号：按声明顺序列出，可正常切换；
+ *   - 声明了但 ACP 会话不提供的型号：保留在列表里并明确标记为“当前会话不支持”，不静默消失；
+ *   - 未声明的 ACP 型号（例如没勾选的 gemini-3.1-pro）：不进入列表；
+ *   - 没声明清单（账号模式 / 未配置渠道 / 旧数据）时不筛选，完全沿用 ACP 运行时清单。
+ */
+export function getChannelFilteredAcpSelectors(capabilities, channelModels = [], { selectedModel = '', explicit = false } = {}) {
+  const cap = normalizeAcpCapabilities(capabilities)
+  const raw = getAcpRuntimeSelectors(cap, selectedModel)
+  const declared = normalizeChannelModelIds(channelModels)
+  if (!declared.length) return raw
+  // 拿不到 ACP 会话清单时不凭渠道声明编造可选项：保持空清单，由共用壳按“未配置/加载中”处理。
+  if (!raw.model.options.length) return raw
+
+  const available = new Map(raw.model.options.map(option => [String(option.id), option]))
+  const options = []
+  const seen = new Set()
+  for (const id of declared) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    const option = available.get(id)
+    options.push(option || {
+      id,
+      name: id,
+      labelKey: CHANNEL_UNSUPPORTED_MODEL_KEY,
+      desc: id,
+      unsupported: true,
+    })
+  }
+
+  const supported = options.filter(option => !option.unsupported)
+  const explicitOption = explicit ? options.find(option => option.id === String(selectedModel || '').trim()) : null
+  // 未显式选择时按渠道声明的顺序取默认模型（声明清单默认模型排第一），而不是沿用 CLI 新会话自带的
+  // gemini-3.1-pro 当前值——否则渠道默认模型与勾选范围形同虚设。
+  const currentValue = explicitOption?.id
+    || supported[0]?.id
+    || options[0]?.id
+    || ''
+
+  const effortOptions = currentValue ? deriveAcpThoughtLevels(cap, currentValue) : []
+  const rawEffortCurrent = String(raw.effort.currentValue || '').trim()
+  const effortCurrent = effortOptions.some(option => option.id === rawEffortCurrent)
+    ? rawEffortCurrent
+    : (effortOptions[0]?.id || '')
+
+  return {
+    model: { options, currentValue },
+    effort: { options: effortOptions, currentValue: effortCurrent },
+    runMode: raw.runMode,
+  }
+}
+
 export function getAcpRuntimeSelectors(capabilities, selectedModel = '') {
   const cap = normalizeAcpCapabilities(capabilities)
   const currentModel = resolveAcpBaseModel(

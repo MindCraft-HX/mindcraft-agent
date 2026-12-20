@@ -6,7 +6,12 @@ import { useAntigravityAgentStream } from './composables/useAntigravityAgentStre
 import { useAntigravityTabs } from './composables/useAntigravityTabs.js'
 import { useAntigravityHistory } from './composables/useAntigravityHistory.js'
 import { antigravityEventsToMessages } from './utils/historyEvents.mjs'
-import { applyAcpRuntimeCapabilities, getAcpRuntimeSelectors } from './utils/acpRuntime.mjs'
+import {
+  applyAcpRuntimeCapabilities,
+  getAcpRuntimeSelectors,
+  getChannelFilteredAcpSelectors,
+  normalizeChannelModelIds,
+} from './utils/acpRuntime.mjs'
 import { resolveAntigravitySendRejection } from './utils/sendRejectionModel.mjs'
 import { antigravityMetricsAdapter } from './utils/antigravityMetricsAdapter.mjs'
 import { antigravityChannelAdapter } from './utils/channelAdapter.mjs'
@@ -57,6 +62,16 @@ function filterMessages(messages) {
 
 function runtimeSelectors(tab, capabilities = null) {
   return getAcpRuntimeSelectors(tab?._sessionCapabilities || capabilities || null)
+}
+
+/** API Key 渠道声明的模型清单（默认模型在前）；账号模式 / 无声明时为 null，不筛选 ACP 运行时清单。 */
+function channelModelsFromDefaults(defaults) {
+  if (!defaults || typeof defaults !== 'object') return []
+  if (defaults.authMode === 'account' || defaults.source === 'account') return []
+  const declared = Array.isArray(defaults.modelOptions) && defaults.modelOptions.length
+    ? defaults.modelOptions
+    : [defaults.model, ...(Array.isArray(defaults.models) ? defaults.models : [])]
+  return normalizeChannelModelIds(declared)
 }
 
 async function updateRuntimeSelection(request, tab) {
@@ -162,17 +177,25 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   slashPopup: { visible: 'always' },
   statusBar: { modelDisplay: 'short', showDuration: true },
   effort: { source: 'acp-runtime', configOption: 'thought_level', modelsOption: 'availableModels' },
-  getEffortRuntime({ tab, capabilities } = {}) {
+  getEffortRuntime({ tab, capabilities, defaults } = {}) {
     const cap = tab?._sessionCapabilities || capabilities || null
     const selected = tab?._modelExplicit ? String(tab.model || '').trim() : ''
-    return getAcpRuntimeSelectors(cap, selected).effort
+    const selectors = getChannelFilteredAcpSelectors(cap, channelModelsFromDefaults(defaults), {
+      selectedModel: selected,
+      explicit: Boolean(tab?._modelExplicit),
+    })
+    return selectors.effort
   },
-  getModelRuntime({ tab, capabilities } = {}) {
+  getModelRuntime({ tab, capabilities, defaults } = {}) {
     const cap = tab?._sessionCapabilities || capabilities || null
     const selected = tab?._modelExplicit ? String(tab.model || '').trim() : ''
-    const model = getAcpRuntimeSelectors(cap, selected).model
-    // 用户显式选过且仍在运行时清单里的型号优先（及时显示/发送所选，不等 setConfigOption 回包）；
-    // 清单本身仍只来自 ACP 会话运行时。
+    const selectors = getChannelFilteredAcpSelectors(cap, channelModelsFromDefaults(defaults), {
+      selectedModel: selected,
+      explicit: Boolean(tab?._modelExplicit),
+    })
+    const model = selectors.model
+    // 用户显式选过且仍在可选清单里的型号优先（及时显示/发送所选，不等 setConfigOption 回包）；
+    // 清单本身来自 ACP 会话运行时，并按当前渠道声明的模型范围筛选。
     if (selected && model.options.some(option => option.id === selected)) {
       return { ...model, currentValue: selected }
     }

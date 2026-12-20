@@ -9,7 +9,10 @@ import {
   deriveAcpRunModes,
   deriveAcpThoughtLevels,
   getAcpRuntimeSelectors,
+  getChannelFilteredAcpSelectors,
+  normalizeChannelModelIds,
 } from '../packages/agent/src/components/antigravity/utils/acpRuntime.mjs'
+import { buildChannelModels } from '../packages/agent/src/components/agentCommon/utils/channelFormModel.mjs'
 import { antigravityPanelProfile } from '../packages/agent/src/components/antigravity/panelProfile.mjs'
 import { antigravityEventsToMessages } from '../packages/agent/src/components/antigravity/utils/historyEvents.mjs'
 import { ANTIGRAVITY_ITEM_TOOL_HANDLERS } from '../packages/agent/src/components/antigravity/utils/toolItemHandlers.mjs'
@@ -97,6 +100,107 @@ test('panel profile consumes ACP runtime selectors and writes base model through
     { name: 'setMode', payload: { sessionId: tab.sessionId, modeId: 'plan' } },
   ])
   assert.equal(antigravityPanelProfile.query.effortField, 'thoughtLevel')
+})
+
+test('channel-declared models define the composer list: unchecked ACP models stay out, extras stay in and unsupported ones are marked', () => {
+  const capabilities = runtimeWithAllThoughtLevels()
+  const declared = ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'claude-sonnet-5-5', 'claude-opus-5-5']
+  const defaults = { authMode: 'apiKey', source: 'provider', model: 'gemini-4-carbon', modelOptions: declared }
+  const tab = { _sessionCapabilities: capabilities, model: 'gemini-4-neon' }
+  const runtime = antigravityPanelProfile.getModelRuntime({ tab, defaults })
+  assert.deepEqual(runtime.options.map(option => option.id), declared)
+  assert.equal(runtime.options.some(option => option.id === 'gemini-3.1-pro'), false, 'unchecked ACP models are not offered')
+  assert.equal(runtime.options.some(option => option.id === 'gemini-4-argon'), false)
+  assert.equal(runtime.currentValue, 'gemini-4-carbon', 'channel default model drives a fresh/unpicked tab')
+  const claude = runtime.options.find(option => option.id === 'claude-sonnet-5-5')
+  assert.equal(claude.unsupported, true)
+  assert.equal(claude.labelKey, 'agent.antigravityModelUnsupported')
+  assert.equal(claude.desc, 'claude-sonnet-5-5')
+  assert.equal(runtime.options.find(option => option.id === 'gemini-4-neon').unsupported, undefined)
+  // 档位随当前（渠道默认）型号推导，而不是沿用 ACP 当前 gemini-4-neon 的 xhigh。
+  assert.deepEqual(
+    antigravityPanelProfile.getEffortRuntime({ tab, defaults }).options.map(option => option.id),
+    ['low', 'medium', 'high'],
+  )
+
+  // 显式选择仍在声明清单里的型号：显示与切换都传它的基名。
+  const explicitTab = { _sessionCapabilities: capabilities, model: 'gemini-4-neon', _modelExplicit: true }
+  assert.equal(antigravityPanelProfile.getModelRuntime({ tab: explicitTab, defaults }).currentValue, 'gemini-4-neon')
+  // 账号模式不按渠道模型清单筛选：ACP 目录就是全部可选型号。
+  const account = antigravityPanelProfile.getModelRuntime({
+    tab: { _sessionCapabilities: capabilities },
+    defaults: { authMode: 'account', source: 'account', model: 'gemini-3.1-pro', modelOptions: ['gemini-3.1-pro'] },
+  })
+  assert.equal(account.options.length, 8)
+  assert.equal(account.options.some(option => option.id === 'gemini-3.1-pro'), true)
+  assert.equal(account.options.some(option => option.unsupported), false)
+
+  // 渠道声明的顺序与默认模型：切换到一个“其他模型”时使用精确的 model id。
+  assert.deepEqual(normalizeChannelModelIds(['gemini-4-carbon', { id: 'gemini-4-neon' }, 'gemini-4-carbon', '', null]), ['gemini-4-carbon', 'gemini-4-neon'])
+  const filtered = getChannelFilteredAcpSelectors(capabilities, declared, { selectedModel: 'gemini-3.8-flash', explicit: true })
+  assert.equal(filtered.model.currentValue, 'gemini-3.8-flash')
+})
+
+test('checked/unchecked/other models flow into the composer options through buildChannelModels', () => {
+  const capabilities = runtimeWithAllThoughtLevels()
+  const composerIds = (draft) => {
+    const { model, models } = buildChannelModels(draft)
+    const defaults = { authMode: 'apiKey', source: 'provider', model, modelOptions: models }
+    return antigravityPanelProfile.getModelRuntime({ tab: { _sessionCapabilities: capabilities }, defaults }).options
+  }
+  // 只勾选默认模型与 neon：gemini-3.1-pro 等未勾选的 ACP 型号不出现。
+  assert.deepEqual(composerIds({ model: 'gemini-4-carbon', extras: ['gemini-4-neon'] }).map(option => option.id),
+    ['gemini-4-carbon', 'gemini-4-neon'])
+  // 取消勾选 neon：只剩默认模型。
+  assert.deepEqual(composerIds({ model: 'gemini-4-carbon', extras: [] }).map(option => option.id), ['gemini-4-carbon'])
+  // 勾选 3.1-pro 或通过“其他模型”添加 claude：进入列表；ACP 不支持的 claude 明确标记。
+  const withExtras = composerIds({ model: 'gemini-4-carbon', extras: ['gemini-3.1-pro', 'claude-sonnet-5-5'] })
+  assert.deepEqual(withExtras.map(option => option.id), ['gemini-4-carbon', 'gemini-3.1-pro', 'claude-sonnet-5-5'])
+  assert.equal(withExtras.find(option => option.id === 'gemini-3.1-pro').unsupported, undefined)
+  assert.equal(withExtras.find(option => option.id === 'claude-sonnet-5-5').unsupported, true)
+})
+
+test('Antigravity channel adapter keeps other models through save/read and mirrors them into gateway.models', () => {
+  const written = writeAntigravityChannelProvider({
+    name: 'mindcraft',
+    url: 'https://api.mindcraft.com.cn/antigravity',
+    key: '',
+    model: 'gemini-4-carbon',
+    otherModels: ['gemini-4-neon', 'gemini-3.8-flash', 'claude-sonnet-5-5', 'claude-opus-5-5'],
+    effort: 'high',
+    runMode: 'accept-edits',
+    settingsConfig: { gateway: { wireProtocol: 'genai' } },
+  }, { provider: null })
+  assert.equal(written.model, 'gemini-4-carbon')
+  assert.deepEqual(written.models, ['gemini-4-carbon', 'gemini-4-neon', 'gemini-3.8-flash', 'claude-sonnet-5-5', 'claude-opus-5-5'])
+  assert.deepEqual(written.settingsConfig.gateway.models, written.models)
+  assert.equal('otherModels' in written, false)
+  const read = readAntigravityChannelProvider(written)
+  assert.equal(read.model, 'gemini-4-carbon')
+  assert.deepEqual(read.otherModels, ['gemini-4-neon', 'gemini-3.8-flash', 'claude-sonnet-5-5', 'claude-opus-5-5'])
+  const cleaned = cleanAntigravityChannelProvider(written)
+  assert.deepEqual(cleaned.models, written.models)
+  assert.deepEqual(cleaned.settingsConfig.gateway.models, written.models)
+  assert.equal('otherModels' in cleaned, false)
+  const { normalizeAntigravityProviderStorageShape } = require('../packages/agent/electron/db/providerStorage/antigravityShape')
+  const shaped = normalizeAntigravityProviderStorageShape({ provider: { ...cleaned, id: 'p-models', hasApiKey: false } })
+  assert.equal(shaped.config.model, 'gemini-4-carbon')
+  assert.deepEqual(shaped.config.models, written.models)
+  assert.deepEqual(shaped.config.settingsConfig.gateway.models, written.models)
+  assert.equal(validateAntigravityChannelDraft({ name: 'mindcraft', key: '', url: '' }).key, 'agent.apiKeyRequired')
+})
+
+test('Antigravity onModelChange sends the exact base model id for declared models and rejects ACP-unsupported extras', async () => {
+  const capabilities = runtimeWithAllThoughtLevels()
+  const tab = { sessionId: 'antigravity-session-test', model: 'gemini-4-neon', _modelExplicit: true, _sessionCapabilities: capabilities }
+  const calls = []
+  const invoke = (name, payload) => { calls.push({ name, payload }); return Promise.resolve({ ok: true }) }
+  await antigravityPanelProfile.onModelChange({ tab, model: 'gemini-3.8-flash', invoke })
+  assert.deepEqual(calls, [{ name: 'setConfigOption', payload: { sessionId: tab.sessionId, configId: 'model', value: 'gemini-3.8-flash' } }])
+  calls.length = 0
+  const rejected = await antigravityPanelProfile.onModelChange({ tab, model: 'claude-sonnet-5-5', invoke })
+  assert.deepEqual(rejected, { ok: false, reason: 'AGY_INVALID_SELECTION' })
+  assert.deepEqual(calls, [], 'unsupported custom model must not be sent to ACP')
 })
 
 test('settings patch preserves a saved key, only returns key presence, and exposes subscription status', () => {
