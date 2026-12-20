@@ -429,6 +429,12 @@ test('Antigravity settings use the shared settings sections and channel form wit
   assert.doesNotMatch(applyFn, /openExternalWindow|antigravityOpenAuthWindow|openAuthorizationUrl/)
   assert.equal(antigravityPanelProfile.settings.accountLogin.ipc.openAuthWindow, 'antigravityOpenAuthWindow')
   assert.equal(antigravityPanelProfile.settings.accountLogin.i18n.labels.open, 'agent.antigravityLoginOpenBrowser')
+  assert.equal(antigravityPanelProfile.settings.accountLogin.i18n.labels.submit, 'agent.antigravityLoginConfirm')
+  assert.equal(antigravityPanelProfile.settings.accountLogin.i18n.labels.pasteSection, 'agent.antigravityLoginPasteSection')
+  assert.match(settings, /:submit-disabled="loginSubmitting \|\| loginState === 'completing'"/)
+  // 复制反馈做短时间去重，避免一次操作出现两份相同提示
+  assert.match(settings, /lastCopyFeedbackAt/)
+  assert.match(settings, /if \(now - lastCopyFeedbackAt < 600\) return/)
   assert.equal(antigravityPanelProfile.settings.accountLogin.ipc.logout, 'antigravityLogout')
   assert.equal(antigravityPanelProfile.defaultRunMode, 'accept-edits')
   assert.doesNotMatch(settings, /kind="antigravity"/)
@@ -527,7 +533,7 @@ test('AGY login maps sanitized CLI failures to clear i18n messages and keeps inv
   assert.match(settings, /loginError\.value = formatLoginError\(data\.error \|\| data\.reason\)/)
   const zh = JSON.parse(fs.readFileSync('src/locales/zh-CN.json', 'utf8'))
   const en = JSON.parse(fs.readFileSync('src/locales/en.json', 'utf8'))
-  for (const key of ['antigravityLoginInvalidCode', 'antigravityLoginCancelledNoCode', 'cbModelNoEffort']) {
+  for (const key of ['antigravityLoginInvalidCode', 'antigravityLoginCancelledNoCode', 'cbModelNoEffort', 'antigravityLoginConfirm', 'antigravityLoginPasteSection']) {
     assert.ok(zh.agent[key], `zh ${key}`)
     assert.ok(en.agent[key], `en ${key}`)
   }

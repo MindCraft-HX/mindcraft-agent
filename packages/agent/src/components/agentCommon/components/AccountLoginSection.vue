@@ -103,13 +103,11 @@
             data-testid="account-login-paste-input"
             :value="pasteValue"
             @input="$emit('update:pasteValue', $event.target.value)"
-            @paste="onPaste"
-            @keyup.enter="$emit('submit', (pasteValue || '').trim())"
           />
           <button
             type="button"
             class="env-path-btn save"
-            :disabled="!(pasteValue || '').trim()"
+            :disabled="submitDisabled || !(pasteValue || '').trim()"
             data-testid="account-login-submit"
             @click="$emit('submit', (pasteValue || '').trim())"
           >{{ $t(labels.submit) }}</button>
@@ -157,6 +155,8 @@ const props = defineProps({
   showSwitch: { type: Boolean, default: true },
   showStartWhenLoggedIn: { type: Boolean, default: false },
   showOpenSystem: { type: Boolean, default: true },
+  // 提交授权码/回调地址必须由用户显式点击“提交/确认登录”；提交进行中禁用按钮避免重复提交。
+  submitDisabled: { type: Boolean, default: false },
   labels: {
     type: Object,
     default: () => ({
@@ -178,7 +178,7 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits([
+defineEmits([
   'start', 'cancel', 'refresh', 'submit', 'copy', 'open', 'open-system',
   'logout', 'switch-account', 'update:pasteValue',
 ])
@@ -190,18 +190,9 @@ function focusPasteInput() {
     try { pasteInputEl.value?.focus?.() } catch (_) {}
   })
 }
+// 只做自动聚焦；粘贴/输入不会自动提交，用户需显式点击“提交/确认登录”。
 watch(() => props.showPaste, visible => { if (visible) focusPasteInput() })
 watch(() => props.url, url => { if (url && props.showPaste) focusPasteInput() })
-
-// 粘贴授权码/完整回调地址后直接提交（去掉换行/首尾空白）；用户仍可在输入框手动修改后回车或点“提交授权”。
-function onPaste(event) {
-  const raw = event?.clipboardData?.getData?.('text') ?? ''
-  const text = String(raw).replace(/\r?\n/g, '').trim()
-  if (!text) return
-  event?.preventDefault?.()
-  emit('update:pasteValue', text)
-  nextTick(() => emit('submit', text))
-}
 </script>
 
 <style lang="scss" scoped>

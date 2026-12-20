@@ -81,7 +81,7 @@ function createAntigravityLoginHost({
   let terminal = false
   let pollTimer = null
   let timeoutTimer = null
-  let polling = false
+  let pollPromise = null
 
   function snapshot() {
     return { state, authorizationUrl }
@@ -111,22 +111,27 @@ function createAntigravityLoginHost({
     setState(next, error ? { error } : {})
   }
 
-  async function checkLoggedInOnce() {
-    if (terminal || typeof readLoggedInState !== 'function' || polling) return false
-    polling = true
-    try {
-      const loggedIn = await readLoggedInState()
-      if (loggedIn === true && !terminal) {
-        // 只读状态已确认登录：收尾托管并结束仍等待退出/粘贴的子进程。
-        complete()
-        return true
+  function checkLoggedInOnce() {
+    if (terminal || typeof readLoggedInState !== 'function') return Promise.resolve(false)
+    // 共享同一次只读检查：退出事件与定时轮询同时触发时不能因“已在检查中”直接判失败，
+    // 否则真实已登录的结果会被后到的失败状态覆盖。
+    if (pollPromise) return pollPromise
+    pollPromise = (async () => {
+      try {
+        const loggedIn = await readLoggedInState()
+        if (loggedIn === true && !terminal) {
+          // 只读状态已确认登录：收尾托管并结束仍等待退出/粘贴的子进程。
+          complete()
+          return true
+        }
+        return false
+      } catch (_) {
+        return false
+      } finally {
+        pollPromise = null
       }
-      return false
-    } catch (_) {
-      return false
-    } finally {
-      polling = false
-    }
+    })()
+    return pollPromise
   }
 
   function handleOutput(chunk) {

@@ -436,21 +436,31 @@ test('AccountLoginSection renders the signed-in status card, logout/switch actio
   assert.equal(paste.includes('<details class="account-paste" data-testid="account-login-paste" open>'), false)
 })
 
-test('AccountLoginSection supports hiding the secondary system button and auto-submits pasted authorization codes', async () => {
+test('AccountLoginSection supports hiding the secondary system button and submits pasted codes only on explicit click', async () => {
   const source = read(`${COMPONENTS}AccountLoginSection.vue`)
   assert.match(source, /showOpenSystem: \{ type: Boolean, default: true \}/)
   assert.match(source, /v-if="showOpenSystem"[^>]*data-testid="account-login-open-system"/)
-  assert.match(source, /@paste="onPaste"/)
-  assert.match(source, /function onPaste\(event\) \{[\s\S]{0,500}emit\('update:pasteValue', text\)[\s\S]{0,120}emit\('submit', text\)/)
+  assert.match(source, /submitDisabled: \{ type: Boolean, default: false \}/)
+  // 粘贴/回车都不自动提交；只有点击“提交/确认登录”按钮才 emit submit。
+  assert.doesNotMatch(source, /@paste=|@keyup\.enter|onPaste/)
+  assert.doesNotMatch(source, /emit\('submit', text\)/)
+  assert.match(source, /:disabled="submitDisabled \|\| !\(pasteValue \|\| ''\)\.trim\(\)"/)
+  assert.match(source, /data-testid="account-login-submit"[\s\S]{0,80}@click="\$emit\('submit', \(pasteValue \|\| ''\)\.trim\(\)\)"/)
   assert.match(source, /pasteInputEl\.value\?\.focus\?\.\(\)/)
   assert.match(source, /watch\(\(\) => props\.url, url => \{ if \(url && props\.showPaste\) focusPasteInput\(\) \}\)/)
 
   const { component } = loadSfc('AccountLoginSection', 'b2-paste')
   const withSystem = await renderComponent(component, {
-    title: 'T', url: 'https://accounts.google.com/o/oauth2/auth', showPaste: true,
+    title: 'T', url: 'https://accounts.google.com/o/oauth2/auth', showPaste: true, pasteValue: 'fixture-code',
   }, { locales })
   assert.match(withSystem, /data-testid="account-login-paste-input"/)
   assert.match(withSystem, /data-testid="account-login-open-system"/)
+  assert.match(withSystem, /data-testid="account-login-submit"/)
+  assert.doesNotMatch(withSystem, /data-testid="account-login-submit"[^>]*disabled/)
+  const submitting = await renderComponent(component, {
+    title: 'T', url: 'https://accounts.google.com/o/oauth2/auth', showPaste: true, pasteValue: 'fixture-code', submitDisabled: true,
+  }, { locales })
+  assert.match(submitting, /<button(?=[^>]*data-testid="account-login-submit")(?=[^>]*disabled)[^>]*>/)
   const systemOnly = await renderComponent(component, {
     title: 'T', url: 'https://accounts.google.com/o/oauth2/auth', showPaste: true, showOpenSystem: false,
   }, { locales })

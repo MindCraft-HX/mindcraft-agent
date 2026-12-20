@@ -43,6 +43,7 @@
             :show-paste="loginBusy"
             :paste-label="$t(accountLoginText.pasteLabelKey)"
             :paste-value="authorizationCode"
+            :submit-disabled="loginSubmitting || loginState === 'completing'"
             :labels="accountLoginLabels"
             :logged-in="loginLoggedIn"
             :account-text="loginAccountText"
@@ -491,7 +492,11 @@ function openAuthorizationUrlInSystemBrowser() {
   if (authorizationUrl.value) window.electronAPI?.openExternalWindow?.(authorizationUrl.value)
 }
 
+let lastCopyFeedbackAt = 0
 async function copyAuthorizationUrl() {
+  const now = Date.now()
+  if (now - lastCopyFeedbackAt < 600) return
+  lastCopyFeedbackAt = now
   try {
     await navigator.clipboard.writeText(authorizationUrl.value)
     ElMessage.success(t('agent.cbLoginUrlCopied'))

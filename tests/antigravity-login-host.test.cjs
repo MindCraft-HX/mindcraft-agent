@@ -78,6 +78,34 @@ test('cancel terminates only the owned login process and never reports success',
 
 
 
+test('login host does not overwrite a confirmed login with a stale non-zero exit failure', async () => {
+  const child = fakeChild()
+  const events = []
+  let resolveStatus
+  let calls = 0
+  const host = createAntigravityLoginHost({
+    executablePath: '/fixture/agy', platform: 'linux', spawnImpl: () => child,
+    readLoggedInState: () => {
+      calls += 1
+      if (calls === 1) return new Promise(resolve => { resolveStatus = resolve })
+      return Promise.resolve(false)
+    },
+    timings: { statusPollIntervalMs: 5, timeoutMs: 500 },
+    onState: state => events.push(state),
+  })
+  host.start()
+  child.emit('exit', 1)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  // 轮询与退出事件共享同一次只读检查，等待它确认已登录
+  resolveStatus(true)
+  const deadline = Date.now() + 500
+  while (!events.includes('logged-in') && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.equal(events.includes('failed'), false, 'a confirmed login must not be overwritten by failed')
+  assert.equal(events.at(-1), 'logged-in')
+})
+
 test('login host completes from read-only status polling even when CLI process never exits', async () => {
   const child = fakeChild()
   const events = []
