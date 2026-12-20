@@ -941,7 +941,7 @@ VALUES ('api-key-1', 'claude', 'MindCraft', '{"env":{"ANTHROPIC_API_KEY":"mc-tes
   assert.equal(p.name, 'MindCraft');
   assert.equal(p.config.key, 'mc-test-key');
   assert.equal(p.config.url, 'https://api.mindcraft.com.cn');
-  assert.equal(p.config.model, 'sonnet');
+  assert.equal(p.config.model, 'claude-sonnet-cc');
   assert.equal(p.config.env.ANTHROPIC_MODEL, 'claude-sonnet-cc');
   assert.equal(p.tierModels.sonnet, 'claude-sonnet-cc');
   assert.equal(p.selectedTier, 'sonnet');
@@ -1002,7 +1002,7 @@ test('T174 Claude SQL export omits MindCraft app language and permission policy 
 
   assert.equal(settings.env.ANTHROPIC_AUTH_TOKEN, 'sk-export');
   assert.equal(settings.env.ANTHROPIC_MODEL, 'claude-sonnet-export');
-  assert.equal(settings.model, 'sonnet');
+  assert.equal(settings.model, 'claude-sonnet-export');
   assert.equal(settings.effortLevel, 'high');
   assert.equal(Object.prototype.hasOwnProperty.call(settings, 'permissionPolicy'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(settings, 'language'), false);
