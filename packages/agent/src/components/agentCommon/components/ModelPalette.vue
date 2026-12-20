@@ -48,11 +48,25 @@
       </div>
 
       <div v-if="effortNoteKey" class="model-palette-effort model-palette-effort--note">
-        <span class="model-palette-effort-label">{{ $t('agent.thinkingEffort') }}</span>
+        <span class="model-palette-effort-label">
+            <svg class="model-palette-effort-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5.2a2.8 2.8 0 00-5 1.2 3 3 0 00-1.5 4.9A3 3 0 007 16.4a3 3 0 005 2.1V5.2z"/>
+              <path d="M12 5.2a2.8 2.8 0 015 1.2 3 3 0 011.5 4.9A3 3 0 0117 16.4a3 3 0 01-5 2.1V5.2z"/>
+              <path d="M9.2 9.2c.9.1 1.6.5 2 .9M14.8 9.2c-.9.1-1.6.5-2 .9M9.4 13.8c.8-.1 1.4-.4 1.9-.8M14.6 13.8c-.8-.1-1.4-.4-1.9-.8"/>
+            </svg>
+            <span>{{ $t('agent.thinkingEffort') }}</span>
+          </span>
         <span class="model-palette-effort-note">{{ $t(effortNoteKey) }}</span>
       </div>
       <div v-else-if="efforts.length" class="model-palette-effort" data-testid="model-palette-effort">
-        <span class="model-palette-effort-label">{{ $t('agent.thinkingEffort') }}</span>
+        <span class="model-palette-effort-label">
+            <svg class="model-palette-effort-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5.2a2.8 2.8 0 00-5 1.2 3 3 0 00-1.5 4.9A3 3 0 007 16.4a3 3 0 005 2.1V5.2z"/>
+              <path d="M12 5.2a2.8 2.8 0 015 1.2 3 3 0 011.5 4.9A3 3 0 0117 16.4a3 3 0 01-5 2.1V5.2z"/>
+              <path d="M9.2 9.2c.9.1 1.6.5 2 .9M14.8 9.2c-.9.1-1.6.5-2 .9M9.4 13.8c.8-.1 1.4-.4 1.9-.8M14.6 13.8c-.8-.1-1.4-.4-1.9-.8"/>
+            </svg>
+            <span>{{ $t('agent.thinkingEffort') }}</span>
+          </span>
         <div class="model-palette-effort-control" :class="{ disabled: effortDisabled }">
           <div class="model-palette-slider-wrap">
             <div class="model-palette-slider-track">
@@ -386,10 +400,17 @@ function onKeydown(event) {
   flex-wrap: wrap;
 }
 .model-palette-effort-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
   color: var(--cc-text-muted);
   flex-shrink: 0;
   line-height: 18px;
+}
+.model-palette-effort-icon {
+  flex-shrink: 0;
+  opacity: 0.75;
 }
 .model-palette-effort-note {
   font-size: 11px;

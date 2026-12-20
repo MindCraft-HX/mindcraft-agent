@@ -175,14 +175,28 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     return updateRuntimeSelection(invoke('setMode', { sessionId: tab.sessionId, modeId: mode }), tab)
   },
   onModelChange({ tab, model, invoke }) {
+    if (!tab) return
+    const value = String(model || '').trim()
+    if (!value) return
+    const offered = runtimeSelectors(tab).model.options
+    if (offered.length && !offered.some(option => option.id === value)) {
+      return { ok: false, reason: 'AGY_INVALID_SELECTION' }
+    }
     // configOptions.model 使用基名；availableModels 的「基名-档位」只用于推导可用 effort。
     return updateRuntimeSelection(invoke('setConfigOption', {
-      sessionId: tab.sessionId, configId: 'model', value: model,
+      sessionId: tab.sessionId, configId: 'model', value,
     }), tab)
   },
   onEffortChange({ tab, effort, invoke }) {
+    if (!tab) return
+    const value = String(effort || '').trim()
+    if (!value) return
+    const offered = runtimeSelectors(tab).effort.options
+    if (offered.length && !offered.some(option => option.id === value)) {
+      return { ok: false, reason: 'AGY_INVALID_SELECTION' }
+    }
     return updateRuntimeSelection(invoke('setConfigOption', {
-      sessionId: tab.sessionId, configId: 'thought_level', value: effort,
+      sessionId: tab.sessionId, configId: 'thought_level', value,
     }), tab)
   },
   async loadDefaults({ invoke }) {

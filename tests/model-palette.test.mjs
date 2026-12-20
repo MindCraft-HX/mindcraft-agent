@@ -151,6 +151,8 @@ test('ModelPalette compiles and renders models, current check, effort slider wit
   assert.match(html, /data-testid="model-palette-slider"/)
   assert.match(html, /class="model-palette-slider"[^>]*min="0"[^>]*max="2"[^>]*value="1"/)
   assert.match(html, /data-testid="model-palette-effort-value">中</)
+  // 推理强度标签使用中性线性脑图标（currentColor，浅/深主题跟随文字色）。
+  assert.match(html, /class="model-palette-effort-icon"[^>]*stroke="currentColor"/)
   // 刻度使用公共档位文案，当前档位之前的刻度为已填充状态。
   assert.equal((html.match(/class="model-palette-tick active/g) || []).length, 2)
   assert.match(html, /data-effort-id="medium"/)
@@ -193,6 +195,26 @@ test('ModelPalette shows the disabled reason when empty, the effort note instead
   assert.match(textOf(hidden), /未配置/)
   const closed = await renderComponent(modelPalette.component, { visible: false }, { locales })
   assert.equal(closed.trim(), '')
+})
+
+test('ModelPalette only renders the offered effort subset while keeping raw English ids and localized labels', async () => {
+  const html = await renderComponent(modelPalette.component, {
+    visible: true,
+    models: [{ id: 'claude-haiku-4-5', name: 'Haiku' }],
+    currentModel: 'claude-haiku-4-5',
+    efforts: [{ id: 'low', labelKey: 'slashCmd.effortLow' }, { id: 'medium', labelKey: 'slashCmd.effortMedium' }],
+    currentEffort: 'medium',
+  }, { locales })
+  assert.equal((html.match(/data-effort-id=/g) || []).length, 2)
+  assert.match(html, /data-effort-id="low"/)
+  assert.match(html, /data-effort-id="medium"/)
+  for (const absent of ['high', 'xhigh', 'max', 'ultra']) {
+    assert.equal(html.includes(`data-effort-id="${absent}"`), false, `${absent} must not be offered by this model`)
+  }
+  assert.match(html, /title="低"/)
+  assert.match(html, /title="中"/)
+  assert.doesNotMatch(html, /title="高"/)
+  assert.match(html, /data-testid="model-palette-effort-value">中</)
 })
 
 test('ModelPalette keeps the English labels in the en locale', async () => {

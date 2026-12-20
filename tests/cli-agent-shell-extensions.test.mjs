@@ -263,6 +263,28 @@ test('shell right toolbar separates hover from selected, marks selected run mode
   assert.match(template, /data-testid="composer-session-options"[\s\S]{0,700}:class="\{ open: sessionOptionsVisible \}"/)
   assert.match(template, /toolbar-pill-icon/)
   assert.match(template, /toolbar-pill-caret/)
+  // 图标语义准确：模型=芯片、运行模式=带勾盾牌、会话选项=滑杆；统一 14px 线性 currentColor。
+  const modelStart = template.indexOf('data-testid="composer-model"')
+  const runStart = template.indexOf('data-testid="composer-run-mode"')
+  const sessionStartMarkup = template.indexOf('data-testid="composer-session-options"')
+  assert.ok(modelStart >= 0 && runStart > modelStart && sessionStartMarkup > runStart)
+  const modelMarkup = template.slice(modelStart, runStart)
+  const runMarkup = template.slice(runStart, sessionStartMarkup)
+  const sessionMarkup = template.slice(sessionStartMarkup, template.indexOf('</button>', sessionStartMarkup))
+  for (const markup of [modelMarkup, runMarkup, sessionMarkup]) {
+    assert.match(markup, /<svg class="toolbar-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"/)
+    assert.match(markup, /aria-hidden="true"/)
+  }
+  assert.match(modelMarkup, /<rect x="7" y="7" width="10" height="10" rx="2"/)
+  assert.match(modelMarkup, /M9\.5 3\.5V7/)
+  assert.doesNotMatch(modelMarkup, /M8 1\.5l1\.7 4\.1/, 'model button is no longer a star')
+  assert.match(runMarkup, /M12 3\.5l7 2\.5/, 'run mode uses a shield')
+  assert.match(runMarkup, /M9 12l2\.2 2\.2L15\.2 10/)
+  assert.doesNotMatch(runMarkup, /M4 3\.5l7 4\.5/, 'run mode is no longer a play/skip glyph')
+  assert.match(sessionMarkup, /M4 7h9M17 7h3/, 'session options use sliders')
+  assert.match(sessionMarkup, /<circle cx="15" cy="7" r="2"/)
+  assert.doesNotMatch(sessionMarkup, /cy="8" r="2\.2"/, 'session options are no longer a gear')
+  assert.match(source, /\.cli-toolbar \.toolbar-pill-icon \{ width: 14px; height: 14px; flex-shrink: 0; opacity: 0\.8; \}/)
   // 展开/按下/聚焦反馈
   assert.match(source, /\.cli-toolbar \.mode-select\.open,\s*\r?\n\.cli-toolbar \.mode-select\[aria-expanded="true"\]/)
   assert.match(source, /\.cli-toolbar \.mode-select:focus-visible/)

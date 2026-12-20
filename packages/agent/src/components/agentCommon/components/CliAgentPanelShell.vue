@@ -259,7 +259,10 @@
                 aria-haspopup="dialog"
                 :aria-expanded="modelPaletteVisible ? 'true' : 'false'"
               >
-                <svg class="toolbar-pill-icon" width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5l1.7 4.1 4.3.4-3.3 2.8 1 4.2L8 10.8 4.3 13l1-4.2L2 6l4.3-.4L8 1.5z"/></svg>
+                <svg class="toolbar-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="7" y="7" width="10" height="10" rx="2"/>
+                  <path d="M9.5 3.5V7M14.5 3.5V7M9.5 17v3.5M14.5 17v3.5M3.5 9.5H7M3.5 14.5H7M17 9.5h3.5M17 14.5h3.5"/>
+                </svg>
                 <span class="toolbar-pill-label">{{ modelButtonLabel }}</span>
                 <svg class="toolbar-pill-caret" width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 2.5L4 5l2.5-2.5"/></svg>
               </button>
@@ -275,7 +278,10 @@
                   @click.stop="runModeMenuOpen = !runModeMenuOpen"
                   :class="{ open: runModeMenuOpen }"
                 >
-                  <svg class="toolbar-pill-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3.5l7 4.5-7 4.5v-9z"/><path d="M12.5 4v8"/></svg>
+                  <svg class="toolbar-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3.5l7 2.5V12c0 4.4-2.9 7.8-7 9-4.1-1.2-7-4.6-7-9V6l7-2.5z"/>
+                    <path d="M9 12l2.2 2.2L15.2 10"/>
+                  </svg>
                   <span class="toolbar-pill-label">{{ currentRunModeLabel }}</span>
                   <svg class="toolbar-pill-caret" width="8" height="8" viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 2.5L4 5l2.5-2.5"/></svg>
                 </button>
@@ -310,7 +316,12 @@
                   @click.stop="sessionOptionsVisible = !sessionOptionsVisible"
                   :class="{ open: sessionOptionsVisible }"
                 >
-                  <svg class="toolbar-pill-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1"/></svg>
+                  <svg class="toolbar-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/>
+                    <circle cx="15" cy="7" r="2"/>
+                    <circle cx="9" cy="12" r="2"/>
+                    <circle cx="17" cy="17" r="2"/>
+                  </svg>
                   <span class="toolbar-pill-label">{{ $t('agent.sessionOptions') }}</span>
                 </button>
                 <SessionOptionsPopover
@@ -1910,7 +1921,16 @@ const effortRuntime = computed(() => profile.getEffortRuntime?.({
   capabilities: panelCapabilities.value,
   defaults: providerDefaults.value,
 }) || {})
-const runtimeEffortOptions = computed(() => resolveEffortOptions(profile, effortRuntime.value))
+const runtimeEffortOptions = computed(() => {
+  const runtime = effortRuntime.value || {}
+  const explicit = Array.isArray(runtime.options) ? runtime.options : []
+  if (explicit.length) {
+    return explicit
+      .map(option => (typeof option === 'string' ? { id: option } : option))
+      .filter(option => option && String(option?.id ?? '').trim())
+  }
+  return resolveEffortOptions(profile, runtime)
+})
 // 渠道自己声明的档位（公开配置里的 effortOptions）：有的渠道配置声明了档位，档位确实到得了请求，主进程把它们随配置
 // 回传。这是渠道的数据，可以选；与 profile 的档位清单取交集（名字仍来自 profile），清单里没有的只给 id。
 const channelEffortOptions = computed(() => {
@@ -2001,6 +2021,68 @@ function setEffort(effort) {
   tab.effort = effort
   profile.onEffortChange?.({ tab, effort, invoke })
   saveHistory()
+}
+
+// Reasoning-effort levels across providers, low → high. Used only to pick a real fallback when the
+// current level is not offered by the newly selected model / runtime capability set.
+const EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+
+function resolveFallbackEffortId(current, options, preferred = '') {
+  const ids = (Array.isArray(options) ? options : [])
+    .map(option => String(typeof option === 'string' ? option : (option?.id ?? '')).trim())
+    .filter(Boolean)
+  if (!ids.length) return ''
+  const currentId = String(current || '').trim().toLowerCase()
+  if (currentId && ids.includes(currentId)) return currentId
+  const rank = id => EFFORT_ORDER.indexOf(String(id || '').trim().toLowerCase())
+  const currentRank = rank(currentId)
+  if (currentId && currentRank >= 0) {
+    let best = ''
+    let bestDistance = Infinity
+    for (const id of ids) {
+      const valueRank = rank(id)
+      if (valueRank < 0) continue
+      const distance = Math.abs(valueRank - currentRank)
+      if (distance < bestDistance || (distance === bestDistance && valueRank > rank(best))) {
+        best = id
+        bestDistance = distance
+      }
+    }
+    if (best) return best
+  }
+  const preferredId = String(preferred || '').trim().toLowerCase()
+  if (preferredId && ids.includes(preferredId)) return preferredId
+  return ids[0]
+}
+
+// Never keep a session-level effort that the current model/runtime does not offer: clamp it to the nearest
+// offered level and persist through the provider hook (Claude/Codex/Antigravity raw English values).
+function clampEffortToAvailable(tab = activeTab.value) {
+  if (!tab) return false
+  const options = availableEffortOptions.value
+  if (!options.length) return false
+  const current = String(tab.effort || '')
+  if (!current) return false
+  if (options.some(option => String(option?.id ?? '') === current)) return false
+  const preferred = providerDefaults.value.thoughtLevel || providerDefaults.value.effort || profile.effort.default || ''
+  const next = resolveFallbackEffortId(current, options, preferred)
+  if (!next || next === current) return false
+  tab.effort = next
+  profile.onEffortChange?.({ tab, effort: next, invoke })
+  saveHistory()
+  return true
+}
+
+function effectiveEffortForTab(tab = activeTab.value) {
+  const effort = String(tab?.effort || '').trim()
+  if (!effort) return ''
+  const options = availableEffortOptions.value
+  // Controls unavailable (e.g. a channel whose levels never reach the request): keep a valid raw value
+  // for the existing payload behavior; unknown/localized values are never sent.
+  if (!options.length) return EFFORT_ORDER.includes(effort.toLowerCase()) ? effort.toLowerCase() : ''
+  if (options.some(option => String(option?.id ?? '') === effort)) return effort
+  const preferred = providerDefaults.value.thoughtLevel || providerDefaults.value.effort || profile.effort.default || ''
+  return resolveFallbackEffortId(effort, options, preferred)
 }
 
 // 模型 / 思考强度下拉没有可选项时的占位文案（ui-contract §3.2）：账号模式未登录 →「登录后可选」
@@ -2267,6 +2349,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
     }
   }
 
+  const sendEffort = typeof effectiveEffortForTab === 'function' ? effectiveEffortForTab(tab) : String(tab.effort || '').trim()
   const rawPayload = {
     prompt: text,
     images,
@@ -2274,7 +2357,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
     sessionId: tab.sessionId,
     model: modelForTab(tab),
     [profile.query.runModeField]: runModeQueryValue(profile, tab.runMode),
-    ...(tab.effort && profile.query.effortField ? { [profile.query.effortField]: tab.effort } : {}),
+    ...(sendEffort && profile.query.effortField ? { [profile.query.effortField]: sendEffort } : {}),
     ...(sessionInstruction ? { sessionInstruction } : {}),
     // resume 绑定（C1）：主进程内存 Map 重启后为空，每轮带上 tab.cliSessionId
     // 才能续聊原 CLI 会话（新会话首轮为空串 → 主进程 startThread）
@@ -2492,6 +2575,7 @@ const modelPalettePayload = computed(() => ({
 
 function openModelPalette() {
   if (!activeTab.value) return
+  clampEffortToAvailable(activeTab.value)
   // Non-blocking: model command dispatch returns done immediately; the palette resolves later.
   void (async () => {
     await refreshThinkingState()
@@ -2523,12 +2607,12 @@ function announceModelSelection(tab, { beforeModel = '', beforeEffort = '', sele
   if (!tab || !selection) return
   const modelChanged = selection.model !== undefined && selection.model !== null
     && String(selection.model) !== String(beforeModel ?? '')
-  const effortChanged = Boolean(selection.effort)
-    && String(selection.effort) !== String(beforeEffort ?? '')
+  const effortChanged = Boolean(tab.effort)
+    && String(tab.effort) !== String(beforeEffort ?? '')
   if (!modelChanged && !effortChanged) return
   const modelId = selection.model ? selection.model : (runtimeModelValue.value || tab.model || '')
   const modelLabel = shortModelName(modelId) || String(modelId || '')
-  const effortText = effortDisplayLabel(selection.effort || tab.effort || '')
+  const effortText = effortDisplayLabel(tab.effort || selection.effort || '')
   let text = t('agent.switchedModel', { label: profile.title, model: modelLabel })
   if (effortText) text += t('agent.switchedModelEffort', { effort: effortText })
   pushTabMessage(tab, { id: nextMsgId(), role: 'system', text })
@@ -2977,6 +3061,17 @@ watch(providerDefaults, () => {
   void refreshThinkingState()
   refreshSessionControls()
 })
+// Model switch / catalog arrival / active tab change can all narrow the real effort levels. Clamp the
+// session's current level as soon as the offered list changes so an unsupported value is never sent.
+watch(
+  [
+    () => activeTab.value?.id || '',
+    providerDefaults,
+    () => availableEffortOptions.value.map(option => String(option?.id ?? '')).join('\u0000'),
+  ],
+  () => { clampEffortToAvailable(activeTab.value) },
+  { immediate: true },
+)
 watch(() => activeTab.value?.id, () => {
   sessionOptionsVisible.value = false
   runModeMenuOpen.value = false
@@ -3719,7 +3814,7 @@ onUnmounted(() => {
   background-color: var(--cc-bg-tertiary);
   color: var(--cc-text-secondary);
 }
-.cli-toolbar .toolbar-pill-icon { flex-shrink: 0; opacity: 0.75; }
+.cli-toolbar .toolbar-pill-icon { width: 14px; height: 14px; flex-shrink: 0; opacity: 0.8; }
 .cli-toolbar .toolbar-pill-caret { flex-shrink: 0; margin-left: auto; opacity: 0.65; transition: transform 0.12s; }
 .cli-toolbar .mode-select.open .toolbar-pill-caret { transform: rotate(180deg); }
 .cli-toolbar .toolbar-pill-label {

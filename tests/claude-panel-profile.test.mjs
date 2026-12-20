@@ -416,17 +416,18 @@ test('Claude model options only expose channel models (no SDK slots) and stay em
     { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: '$3 / $15', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { value: 'fable', resolvedModel: 'claude-fable-5-1', displayName: 'Fable', description: 'Fable', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet', description: 'Sonnet', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus', description: 'Opus', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
     { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku', description: 'Haiku', supportedEffortLevels: ['low', 'medium'] },
   ]
   globalThis.window = {
     electronAPI: {
-      claudeGetSupportedModels: async () => ({ tiers: sdkTiers }),
+      claudeGetSupportedModels: async () => ({ source: 'cli', ok: true, tiers: sdkTiers }),
     },
   }
   try {
     // SDK 槽位数据仍加载并保留给分档映射 / effort（不会混进模型候选）。
     const sdk = await loadClaudeSupportedModels({ force: true })
-    assert.equal(sdk.tiers.length, 4)
+    assert.equal(sdk.tiers.length, 5)
     assert.equal(claudeRuntime.supportedModels.tiers[0].resolvedModel, 'claude-opus-5-5')
 
     const configuredInvoke = async key => ({
@@ -466,8 +467,40 @@ test('Claude model options only expose channel models (no SDK slots) and stay em
     assert.deepEqual(claudePanelProfile.getModelRuntime({ tab: {} }).options, [])
     assert.deepEqual(claudePanelProfile.getModelRuntime({ tab: { model: 'claude-sonnet-4-5' } }).options, [])
 
-    // 思考强度仍按 profile 声明（SDK 数据加载与否不影响）。
+    // 静态声明仍是五档；但实际给当前模型的可选项按 SDK 每个档位的 supportedEffortLevels 收窄。
     assert.deepEqual(claudePanelProfile.effort.options.map(option => option.id), ['low', 'medium', 'high', 'xhigh', 'max'])
+    const opusRuntime = claudePanelProfile.getEffortRuntime({ tab: { model: 'claude-opus-4-1' } })
+    assert.deepEqual(opusRuntime.options.map(option => option.id), ['low', 'medium', 'high', 'xhigh', 'max'])
+    assert.equal(opusRuntime.tier, 'opus')
+    assert.equal(opusRuntime.source, 'model')
+    const haikuRuntime = claudePanelProfile.getEffortRuntime({ tab: { model: 'claude-haiku-4-5' } })
+    assert.deepEqual(haikuRuntime.options.map(option => option.id), ['low', 'medium'])
+    assert.equal(haikuRuntime.tier, 'haiku')
+    assert.equal(haikuRuntime.source, 'model')
+    assert.deepEqual(haikuRuntime.options.map(option => option.labelKey), ['slashCmd.effortLow', 'slashCmd.effortMedium'])
+
+    // 切到 haiku：当前 max 不在新模型支持列表里 → 夹取到最近的 medium，并保持原始英文值。
+    const switched = { model: 'claude-opus-4-1', effort: 'max', modelTier: 'opus' }
+    claudePanelProfile.onModelChange({ tab: switched, model: 'claude-haiku-4-5' })
+    assert.equal(switched.model, 'claude-haiku-4-5')
+    assert.equal(switched.modelTier, 'haiku')
+    assert.equal(switched.effort, 'medium')
+    // 目标模型不支持的档位即使绕过界面直接写入，也不保留非法值。
+    claudePanelProfile.onEffortChange({ tab: switched, effort: 'max' })
+    assert.equal(switched.effort, 'medium')
+    // 中文只用于展示；中文标签不会被写入会话档位。
+    claudePanelProfile.onEffortChange({ tab: switched, effort: '最大' })
+    assert.equal(switched.effort, null)
+
+    // 主进程静态兜底（source=static）不冒充各模型真实能力：回退到既有静态五档。
+    claudeRuntime.supportedModels = { ok: false, source: 'static', tiers: sdkTiers.map(t => ({ ...t, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] })) }
+    const fallbackRuntime = claudePanelProfile.getEffortRuntime({ tab: { model: 'claude-haiku-4-5' } })
+    assert.equal(fallbackRuntime.source, 'fallback')
+    assert.deepEqual(fallbackRuntime.options.map(option => option.id), ['low', 'medium', 'high', 'xhigh', 'max'])
+    claudeRuntime.supportedModels = null
+    const noCatalogRuntime = claudePanelProfile.getEffortRuntime({ tab: { model: 'claude-haiku-4-5' } })
+    assert.equal(noCatalogRuntime.source, 'fallback')
+    assert.deepEqual(noCatalogRuntime.options.map(option => option.id), ['low', 'medium', 'high', 'xhigh', 'max'])
   } finally {
     claudeRuntime.lastDefaults = prevDefaults
     claudeRuntime.supportedModels = prevSupported

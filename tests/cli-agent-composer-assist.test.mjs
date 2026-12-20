@@ -911,6 +911,44 @@ test('shared shell: a signed-in account drops "sign in to select"; choices come 
   assert.equal(state.composerAuthState.value, 'unconfigured')
 })
 
+test('shared shell: WorkBuddy account mode never shows the six static levels or the API-Key note; only a Responses channel exposes them', async () => {
+  const LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  const signedOut = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'account', hasApiKey: false, effort: 'high', effortOptions: LEVELS },
+    tab: { effort: 'high' },
+    loginState: { loggedIn: false },
+  })
+  await signedOut.loadAccountLoginState()
+  assert.equal(signedOut.composerAuthState.value, 'account')
+  assert.deepEqual(signedOut.availableEffortOptions.value, [], 'account mode has no per-model source yet: do not fabricate levels')
+  assert.equal(signedOut.effortSelectorPlaceholder.value, 'agent.composerLoginToSelect')
+
+  const signedIn = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'account', hasApiKey: false, effort: 'high', effortOptions: LEVELS },
+    tab: { effort: 'high' },
+    loginState: { loggedIn: true },
+  })
+  await signedIn.loadAccountLoginState()
+  assert.equal(signedIn.composerAuthState.value, 'account-ready')
+  assert.deepEqual(signedIn.availableEffortOptions.value, [], 'signed-in account still has no real catalog source in this panel')
+  assert.equal(signedIn.effortSelectorPlaceholder.value, 'agent.composerNotConfigured')
+  assert.equal(signedIn.effortSelectValue.value, '')
+
+  const responses = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'apiKey', hasApiKey: true, model: 'glm-x', effort: 'high', effortOptions: LEVELS, api: 'openai-responses' },
+    tab: { model: 'glm-x', effort: 'high' },
+  })
+  assert.deepEqual(responses.availableEffortOptions.value.map(option => option.id), LEVELS)
+  assert.equal(responses.effortSelectorPlaceholder.value, 'agent.composerSelect')
+
+  const chat = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'apiKey', hasApiKey: true, model: 'glm-x', effortOptions: [], api: 'openai-completions' },
+    tab: { model: 'glm-x', effort: 'high' },
+  })
+  assert.deepEqual(chat.availableEffortOptions.value, [])
+  assert.equal(chat.effortSelectorPlaceholder.value, 'agent.effortDecidedByServer')
+})
+
 test('shared shell: a late login-state answer is discarded after the mode changed or a newer read started', async () => {
   // 读取期间切到 API Key 渠道模式：旧回答到达后不得把登录态写成已登录。
   const resolvers = []

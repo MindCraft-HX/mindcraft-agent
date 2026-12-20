@@ -43,9 +43,11 @@ import {
   getClaudeModelOptionsRuntime,
   loadClaudeModelDefaults,
   loadClaudeSlashCommandsFor,
+  nearestClaudeEffortId,
   normalizeClaudeEffort as normalizeEffort,
   persistClaudeTabMeta,
   refreshClaudeSlashCommands,
+  resolveClaudeSupportedEffortIds,
 } from './utils/claudePanelRuntime.mjs'
 
 const EFFORT_OPTIONS = [
@@ -55,6 +57,7 @@ const EFFORT_OPTIONS = [
   { id: 'xhigh', labelKey: 'slashCmd.effortXHigh' },
   { id: 'max', labelKey: 'slashCmd.effortMax' },
 ]
+const CLAUDE_EFFORT_OPTIONS_BY_ID = new Map(EFFORT_OPTIONS.map(option => [option.id, option]))
 
 const RUN_MODES = [
   { id: 'ask_before_edits', labelKey: 'agent.runModeAskBeforeEdits' },
@@ -299,6 +302,18 @@ export const claudePanelProfile = createCliAgentPanelProfile({
   getModelRuntime({ tab } = {}) {
     return getClaudeModelOptionsRuntime({ tab })
   },
+  getEffortRuntime({ tab, defaults } = {}) {
+    const resolved = resolveClaudeSupportedEffortIds({
+      tab,
+      defaults: defaults || claudeRuntime.lastDefaults,
+    })
+    return {
+      options: resolved.ids.map(id => CLAUDE_EFFORT_OPTIONS_BY_ID.get(id)).filter(Boolean),
+      model: String(tab?.model || defaults?.model || claudeRuntime.lastDefaults?.model || '').trim(),
+      tier: resolved.tier,
+      source: resolved.source,
+    }
+  },
   onModelChange({ tab, model } = {}) {
     if (!tab) return
     tab.model = model || tab.model
@@ -311,12 +326,28 @@ export const claudePanelProfile = createCliAgentPanelProfile({
       }
     }
     tab.modelTier = matchedTier || null
+    // Switching models can narrow the supported effort levels (e.g. haiku only low/medium). Clamp the
+    // session's current level to a real level offered by the new model instead of sending an illegal value.
+    const currentEffort = normalizeEffort(tab.effort)
+    if (currentEffort) {
+      const { ids } = resolveClaudeSupportedEffortIds({ tab, defaults: claudeRuntime.lastDefaults })
+      if (!ids.includes(currentEffort)) {
+        const next = nearestClaudeEffortId(currentEffort, ids, claudeRuntime.lastDefaults?.effort)
+        if (next) tab.effort = next
+      }
+    }
     if (tab.metrics) tab.metrics = { ...tab.metrics, model: tab.model }
     persistClaudeTabMeta(tab)
   },
   onEffortChange({ tab, effort } = {}) {
     if (!tab) return
-    const normalized = normalizeEffort(effort) || null
+    let normalized = normalizeEffort(effort) || null
+    if (normalized) {
+      const { ids } = resolveClaudeSupportedEffortIds({ tab, defaults: claudeRuntime.lastDefaults })
+      if (!ids.includes(normalized)) {
+        normalized = nearestClaudeEffortId(normalized, ids, claudeRuntime.lastDefaults?.effort) || null
+      }
+    }
     tab.effort = normalized
     persistClaudeTabMeta(tab)
   },

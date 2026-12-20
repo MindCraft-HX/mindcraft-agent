@@ -58,6 +58,105 @@ export function normalizeClaudeModelTier(value) {
   return TIERS.includes(tier) ? tier : ''
 }
 
+function normalizeModelId(value) {
+  return String(value || '').trim().toLowerCase()
+}
+
+/**
+ * Resolve the SDK/CLI model tier for a session's current model.
+ *
+ * The SDK `supportedModels()` catalog is the source for per-tier `supportedEffortLevels`; the channel's
+ * `tierModels` mapping tells us which catalog slot a custom channel model id belongs to. When the model id
+ * cannot be matched to a catalog tier we return null and the caller keeps the conservative static fallback.
+ */
+export function resolveClaudeModelTier({ tab, defaults, model } = {}) {
+  const resolvedDefaults = defaults && typeof defaults === 'object'
+    ? defaults
+    : (claudeRuntime.lastDefaults || {})
+  const requested = normalizeModelId(model ?? tab?.model ?? resolvedDefaults.model ?? claudeModelState.model ?? '')
+  if (!requested) return null
+  const tiers = Array.isArray(claudeRuntime.supportedModels?.tiers) ? claudeRuntime.supportedModels.tiers : []
+  const tierModels = resolvedDefaults.tierModels && typeof resolvedDefaults.tierModels === 'object'
+    ? resolvedDefaults.tierModels
+    : {}
+  const explicitTier = normalizeClaudeModelTier(tab?.modelTier)
+  if (explicitTier) {
+    const mapped = normalizeModelId(tierModels[explicitTier])
+    if (mapped && mapped === requested) return explicitTier
+  }
+  for (const tierKey of TIERS) {
+    if (normalizeModelId(tierModels[tierKey]) === requested) return tierKey
+  }
+  const selectedTier = normalizeClaudeModelTier(resolvedDefaults.selectedTier || resolvedDefaults.modelTier)
+  if (selectedTier && normalizeModelId(tierModels[selectedTier]) === requested) return selectedTier
+  // SDK alias names (`sonnet`, `haiku`, …) and concrete `resolvedModel` values.
+  for (const tier of tiers) {
+    const value = normalizeModelId(tier?.value)
+    const resolvedModel = normalizeModelId(tier?.resolvedModel)
+    if (value && value === requested) return value
+    if (resolvedModel && resolvedModel === requested) return value || null
+  }
+  return null
+}
+
+/**
+ * Effort ids the current model is documented to support.
+ *
+ * - `source === 'cli'` (or a test fixture without an explicit static source): trust the matching tier's
+ *   `supportedEffortLevels`. Missing/empty or unmatched capability data falls back to the static five levels.
+ * - `source === 'static'` (main process fallback when CLI/SDK probe failed): do not pretend the fallback tiers
+ *   carry real per-model limits; keep the existing static five-level contract.
+ */
+export function resolveClaudeSupportedEffortIds({ tab, defaults, model } = {}) {
+  // Read the version ref so a shell computed that calls this re-evaluates when the catalog finishes loading.
+  void claudeModelCatalogVersion.value
+  const fallbackIds = EFFORTS.slice()
+  const catalog = claudeRuntime.supportedModels
+  if (!catalog || catalog.source === 'static' || !Array.isArray(catalog.tiers) || !catalog.tiers.length) {
+    return { ids: fallbackIds, tier: null, source: 'fallback' }
+  }
+  const tierKey = resolveClaudeModelTier({ tab, defaults, model })
+  if (!tierKey) return { ids: fallbackIds, tier: null, source: 'fallback' }
+  const tier = catalog.tiers.find(item => normalizeModelId(item?.value) === normalizeModelId(tierKey))
+  if (!tier) return { ids: fallbackIds, tier: tierKey, source: 'fallback' }
+  const reported = Array.isArray(tier.supportedEffortLevels)
+    ? tier.supportedEffortLevels
+      .map(level => String(level || '').trim().toLowerCase())
+      .filter(level => EFFORTS.includes(level))
+    : []
+  if (!reported.length) return { ids: fallbackIds, tier: tierKey, source: 'fallback' }
+  return {
+    ids: EFFORTS.filter(level => reported.includes(level)),
+    tier: tierKey,
+    source: 'model',
+  }
+}
+
+/** Clamp an effort id to an allowed list, preferring the closest supported level (ties go higher). */
+export function nearestClaudeEffortId(current, ids, preferred = '') {
+  const allowed = Array.isArray(ids) ? ids.filter(id => EFFORTS.includes(id)) : []
+  if (!allowed.length) return ''
+  const currentId = normalizeClaudeEffort(current)
+  if (currentId && allowed.includes(currentId)) return currentId
+  const preferredId = normalizeClaudeEffort(preferred)
+  const rank = id => EFFORTS.indexOf(id)
+  if (currentId) {
+    const currentRank = rank(currentId)
+    let best = ''
+    let bestDistance = Infinity
+    for (const id of allowed) {
+      const distance = Math.abs(rank(id) - currentRank)
+      if (distance < bestDistance || (distance === bestDistance && rank(id) > rank(best))) {
+        best = id
+        bestDistance = distance
+      }
+    }
+    if (best) return best
+  }
+  if (preferredId && allowed.includes(preferredId)) return preferredId
+  return allowed.includes('medium') ? 'medium' : allowed[0]
+}
+
 export function normalizeCwd(value) {
   return String(value || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 }

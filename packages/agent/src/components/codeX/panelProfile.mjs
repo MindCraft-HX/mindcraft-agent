@@ -269,11 +269,22 @@ export const codexPanelProfile = createCliAgentPanelProfile({
   onModelChange({ tab, model } = {}) {
     if (!tab) return
     tab.model = model || tab.model
+    // Older CLIs clamp max/ultra to xhigh in main; keep the session value honest when the version is known.
+    const cliVersion = codexRuntime.lastDefaults?.cliVersion
+    if (cliVersion !== undefined && tab.effort) {
+      const gated = normalizeCodexReasoningEffort(tab.effort, { cliVersion }) || null
+      if (gated && gated !== tab.effort) tab.effort = gated
+      tab.reasoningEffort = gated
+    }
     tab.metrics = { ...(tab.metrics || {}), model: tab.model }
   },
   onEffortChange({ tab, effort } = {}) {
     if (!tab) return
-    const normalized = normalizeCodexReasoningEffort(effort) || null
+    const cliVersion = codexRuntime.lastDefaults?.cliVersion
+    const normalized = normalizeCodexReasoningEffort(
+      effort,
+      cliVersion === undefined ? undefined : { cliVersion },
+    ) || null
     tab.effort = normalized
     tab.reasoningEffort = normalized
   },
