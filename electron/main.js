@@ -366,6 +366,18 @@ function createWindow() {
       }, 3000);
     }
   });
+  // DevTools: 开发模式自动打开（仅首次页面加载完成后）。
+  // 不能在 createWindow 里同步 openDevTools：主页面与 detached DevTools 两个
+  // renderer 同时初始化时，DevTools renderer 内部的 BROWSER_NONSANDBOX_LOAD
+  // 同步 IPC 可能拿到非数组返回值，Electron 会报
+  // "renderer.bundle.js script failed to run / TypeError: object is not iterable"。
+  // 等主页面 did-finish-load 后再开，避免两个 renderer 的启动期 IPC 竞争。
+  if (NODE_ENV === 'development') {
+    win.webContents.once('did-finish-load', () => {
+      if (!win || win.isDestroyed()) return;
+      win.webContents.openDevTools({ mode: 'detach' });
+    });
+  }
   // Electron 36: console-message 事件改为单事件对象，level 为字符串而非数字
   win.webContents.on('console-message', (...args) => {
     let level, message, source, line;
@@ -416,9 +428,7 @@ function createWindow() {
   // DevTools: 开发模式自动打开，所有环境支持 Ctrl+Shift/I
   // 使用窗口级快捷键（before-input-event）替代 globalShortcut.register，
   // 避免生产版和开发版同时运行时全局快捷键互相抢占导致只有一个窗口能打开 DevTools。
-  if (NODE_ENV === 'development') {
-    win.webContents.openDevTools({ mode: 'detach' })
-  }
+
   win.webContents.on('before-input-event', (event, input) => {
     // input.key 在不同平台可能返回大小写不一致，统一用大写比较
     const key = (input.key || '').toUpperCase()
