@@ -434,6 +434,69 @@ test('agent: successful account login uses a clean environment and unblocks only
   }
 })
 
+test('agent: GET_LOGIN_STATUS reconciles a stale login host once read-only status confirms login and reports the full account', async () => {
+  const calls = []
+  const closeCalls = []
+  let hostOptions
+  const host = {
+    snapshot: () => ({ state: 'url-ready', authorizationUrl: 'https://accounts.google.com/fixture' }),
+    start: () => { calls.push('start'); return { ok: true, state: 'starting' } },
+    submit: () => ({ ok: true }),
+    cancel: () => { calls.push('cancel'); return { ok: true } },
+    complete: () => { calls.push('complete'); return true },
+  }
+  const h = harness({
+    authMode: 'account',
+    probeLoginStatusImpl: async () => ({ loggedIn: true, status: 'logged_in', account: 'very-long-account-name@example.com' }),
+    loginHostFactory: options => { hostOptions = options; return host },
+    authWindowOpenerFactory: () => ({
+      openAntigravityAuthWindow: () => ({ ok: true }),
+      closeAntigravityAuthWindow: () => { closeCalls.push('close') },
+    }),
+  })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  await h.invoke(ANTIGRAVITY_CHANNELS.LOGIN_START)
+  assert.equal(typeof hostOptions.readLoggedInState, 'function')
+  assert.equal(await hostOptions.readLoggedInState(), true, 'login host polls status through the clean-environment probe')
+  const status = await h.invoke(ANTIGRAVITY_CHANNELS.GET_LOGIN_STATUS)
+  assert.equal(status.loggedIn, true)
+  assert.equal(status.account, 'very-long-account-name@example.com')
+  assert.equal(status.loginProgress, null, 'stale url-ready progress is cleared after login')
+  assert.ok(calls.includes('complete'))
+  assert.ok(closeCalls.includes('close'))
+})
+
+test('agent: logout with a confirmed login completes a stale login host instead of reporting already_running', async () => {
+  const calls = []
+  let status = {
+    loggedIn: true,
+    status: 'logged_in',
+    account: 'user@example.com',
+  }
+  const host = {
+    snapshot: () => ({ state: 'awaiting-code' }),
+    start: () => ({ ok: true }),
+    submit: () => ({ ok: true }),
+    cancel: () => ({ ok: true }),
+    complete: () => { calls.push('complete'); return true },
+  }
+  const h = harness({
+    authMode: 'account',
+    probeLoginStatusImpl: async () => status,
+    loginHostFactory: () => host,
+    logoutImpl: async () => {
+      status = { loggedIn: false, status: 'logged_out', account: '' }
+      return { ok: true, status: 'logged_out' }
+    },
+  })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  await h.invoke(ANTIGRAVITY_CHANNELS.LOGIN_START)
+  const result = await h.invoke(ANTIGRAVITY_CHANNELS.LOGOUT)
+  assert.deepEqual(result, { ok: true, loggedIn: false })
+  assert.ok(calls.includes('complete'))
+  assert.equal((await h.invoke(ANTIGRAVITY_CHANNELS.GET_LOGIN_STATUS)).loggedIn, false)
+})
+
 test('runtime config: active provider owns credentials and writeback; fallback is only used without a row', async () => {
   const conf = memoryConf()
   conf.set('antigravityApiKey', 'fallback-key')

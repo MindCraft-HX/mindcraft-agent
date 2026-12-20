@@ -55,8 +55,8 @@ function filterMessages(messages) {
   })
 }
 
-function runtimeSelectors(tab) {
-  return getAcpRuntimeSelectors(tab?._sessionCapabilities)
+function runtimeSelectors(tab, capabilities = null) {
+  return getAcpRuntimeSelectors(tab?._sessionCapabilities || capabilities || null)
 }
 
 async function updateRuntimeSelection(request, tab) {
@@ -162,14 +162,45 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   slashPopup: { visible: 'always' },
   statusBar: { modelDisplay: 'short', showDuration: true },
   effort: { source: 'acp-runtime', configOption: 'thought_level', modelsOption: 'availableModels' },
-  getEffortRuntime({ tab }) {
-    return runtimeSelectors(tab).effort
+  getEffortRuntime({ tab, capabilities } = {}) {
+    const cap = tab?._sessionCapabilities || capabilities || null
+    const selected = tab?._modelExplicit ? String(tab.model || '').trim() : ''
+    return getAcpRuntimeSelectors(cap, selected).effort
   },
-  getModelRuntime({ tab }) {
-    return runtimeSelectors(tab).model
+  getModelRuntime({ tab, capabilities } = {}) {
+    const cap = tab?._sessionCapabilities || capabilities || null
+    const selected = tab?._modelExplicit ? String(tab.model || '').trim() : ''
+    const model = getAcpRuntimeSelectors(cap, selected).model
+    // 用户显式选过且仍在运行时清单里的型号优先（及时显示/发送所选，不等 setConfigOption 回包）；
+    // 清单本身仍只来自 ACP 会话运行时。
+    if (selected && model.options.some(option => option.id === selected)) {
+      return { ...model, currentValue: selected }
+    }
+    return model
   },
-  getRunModeRuntime({ tab }) {
-    return runtimeSelectors(tab).runMode
+  getRunModeRuntime({ tab, capabilities } = {}) {
+    return runtimeSelectors(tab, capabilities).runMode
+  },
+  // 面板级只读能力协商（第一条消息之前也能拿到 AGY 的 ACP 模型/档位/模式清单）；
+  // 已有会话能力的 tab 以会话自己的数据为准。
+  async loadRuntimeCapabilities({ cwd, invoke } = {}) {
+    if (!cwd) return null
+    try {
+      const result = await invoke('getSessionCapabilities', { cwd })
+      if (!result || result.ok === false) return null
+      return result
+    } catch (_) {
+      return null
+    }
+  },
+  applyRuntimeCapabilities(tab, capabilities, { preserveSelection = false } = {}) {
+    if (!tab || !capabilities) return null
+    const explicitModel = preserveSelection && tab._modelExplicit ? String(tab.model || '').trim() : ''
+    const selectors = applyAcpRuntimeCapabilities(tab, capabilities)
+    if (explicitModel && selectors?.model?.options?.some(option => option.id === explicitModel)) {
+      tab.model = explicitModel
+    }
+    return selectors
   },
   onRunModeChange({ tab, mode, invoke }) {
     return updateRuntimeSelection(invoke('setMode', { sessionId: tab.sessionId, modeId: mode }), tab)
@@ -233,6 +264,9 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     sessionModel: true,
     git: true,
     compact: false,
+    // AGY 的模型/档位来自 ACP 会话运行时：登录后允许面板做一次只读能力探测，
+    // 使账号模式在第一条消息之前也能列出真实模型（仍由 ACP 会话数据提供，不用静态表）。
+    accountRuntimeProbe: true,
   },
   i18n: {
     sendPlaceholder: 'agent.antigravitySendPlaceholder',

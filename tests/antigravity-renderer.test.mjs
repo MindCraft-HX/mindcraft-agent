@@ -415,6 +415,14 @@ test('Antigravity settings use the shared settings sections and channel form wit
   assert.match(settings, /startLoginStatusPolling/)
   assert.match(settings, /markLoginCompleted/)
   assert.match(settings, /@open-system="openAuthorizationUrlInSystemBrowser"/)
+  assert.match(settings, /maybeAutoOpenAuthorizationWindow/)
+  assert.match(settings, /antigravityOpenAuthWindow/)
+  assert.match(settings, /if \(!result\?\.ok\)/)
+  const openFn = settings.slice(settings.indexOf('async function openAuthorizationUrl('), settings.indexOf('/** 拿到登录授权链接后自动打开应用内授权窗口'))
+  assert.ok(openFn.indexOf('antigravityOpenAuthWindow') > 0 && openFn.indexOf('antigravityOpenAuthWindow') < openFn.indexOf('openExternalWindow'))
+  assert.match(openFn, /if \(!result\?\.ok\)[\s\S]{0,120}openExternalWindow/)
+  assert.match(settings, /maybeAutoOpenAuthorizationWindow\(authorizationUrl\.value\)/)
+  assert.match(settings, /maybeAutoOpenAuthorizationWindow\(data\.authorizationUrl\)/)
   assert.equal(antigravityPanelProfile.settings.accountLogin.ipc.openAuthWindow, 'antigravityOpenAuthWindow')
   assert.equal(antigravityPanelProfile.settings.accountLogin.ipc.logout, 'antigravityLogout')
   assert.equal(antigravityPanelProfile.defaultRunMode, 'accept-edits')
@@ -451,4 +459,46 @@ test('renderer and main-process antigravity strings exist in Chinese and English
   const svg = fs.readFileSync('packages/agent/src/registry/assets/antigravity-logo.svg', 'utf8')
   assert.match(svg, /<svg[^>]+viewBox="0 0 136 136"/)
   assert.doesNotMatch(svg, /<script|href="https?:\/\//)
+})
+
+test('Antigravity account-mode runtime capabilities come from ACP probing before the first message', async () => {
+  const capabilities = runtimeWithAllThoughtLevels()
+  const calls = []
+  const loaded = await antigravityPanelProfile.loadRuntimeCapabilities({
+    cwd: '/fixture/project',
+    invoke: async (name, payload) => {
+      calls.push({ name, payload })
+      return capabilities
+    },
+  })
+  assert.deepEqual(calls, [{ name: 'getSessionCapabilities', payload: { cwd: '/fixture/project' } }])
+  assert.ok(loaded)
+  assert.equal(antigravityPanelProfile.capabilities.accountRuntimeProbe, true)
+
+  // 探测失败 / 非 ok 结果不产生能力数据。
+  assert.equal(await antigravityPanelProfile.loadRuntimeCapabilities({
+    cwd: '/fixture/project',
+    invoke: async () => ({ ok: false, reason: 'login_required' }),
+  }), null)
+  assert.equal(await antigravityPanelProfile.loadRuntimeCapabilities({ cwd: '' }), null)
+
+  const tab = { model: 'gemini-4-neon', _modelExplicit: true }
+  antigravityPanelProfile.applyRuntimeCapabilities(tab, loaded, { preserveSelection: true })
+  assert.equal(tab.model, 'gemini-4-neon', 'explicit model selection survives capability seeding')
+  assert.deepEqual(antigravityPanelProfile.getModelRuntime({ tab }).options.map(option => option.id).length, deriveAcpModelOptions(capabilities).length)
+
+  const explicitTab = { model: 'gemini-3.1-pro', _modelExplicit: true }
+  antigravityPanelProfile.applyRuntimeCapabilities(explicitTab, loaded, { preserveSelection: true })
+  assert.equal(antigravityPanelProfile.getModelRuntime({ tab: explicitTab }).currentValue, 'gemini-3.1-pro',
+    'an explicit selection is shown/sent before the runtime configOption round-trip')
+
+  const freshTab = {}
+  const seeded = antigravityPanelProfile.getModelRuntime({ tab: freshTab, capabilities: loaded })
+  assert.equal(seeded.options.length, deriveAcpModelOptions(capabilities).length)
+  assert.ok(seeded.options.length > 0, 'panel-level ACP capabilities drive the model list')
+  assert.deepEqual(
+    antigravityPanelProfile.getRunModeRuntime({ tab: freshTab, capabilities: loaded }).options.map(option => option.id),
+    ['default', 'accept-edits', 'plan'],
+  )
+  assert.ok(antigravityPanelProfile.getEffortRuntime({ tab: freshTab, capabilities: loaded }).options.length > 0)
 })

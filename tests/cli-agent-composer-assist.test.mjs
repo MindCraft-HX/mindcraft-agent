@@ -558,6 +558,16 @@ test('stream adapters: a capabilities update merges into the session; the WorkBu
 
 // ── 共用壳子的接线（源码断言）──
 
+test('shared shell: account-ready capability probe is opt-in by profile and command probing stays API-only', () => {
+  const shell = read(SHELL)
+  assert.match(shell, /const canProbeAccountCapabilities = computed\(\(\) => \(\s*composerAuthState\.value === 'account-ready'\s*&& profile\.capabilities\?\.accountRuntimeProbe === true/)
+  assert.match(shell, /if \(!canProbeCapabilities\.value && !canProbeAccountCapabilities\.value\) return/)
+  const slashBlock = shell.slice(shell.indexOf('async function loadPanelSlashCommands('), shell.indexOf('watch(', shell.indexOf('async function loadPanelSlashCommands(')))
+  assert.match(slashBlock, /if \(!canProbeCapabilities\.value\) return/, 'account mode is still never probed for slash commands')
+  assert.equal(antigravityPanelProfile.capabilities.accountRuntimeProbe, true)
+  assert.notEqual(codeBuddyPanelProfile.capabilities.accountRuntimeProbe, true, 'WB uses its own account catalog, not ACP probing')
+})
+
 test('shared shell: @ and / match the Claude Code / Codex toolbar; / stays visible and disables until input is usable', () => {
   const shell = read(SHELL)
   assert.match(shell, /data-testid="composer-mention"[^>]*:title="\$t\('agent\.refFile'\)" @click="triggerMention"/)

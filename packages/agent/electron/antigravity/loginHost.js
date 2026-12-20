@@ -15,6 +15,12 @@ const LOGIN_STATES = Object.freeze({
   FAILED: 'failed',
 })
 
+/**
+ * `agy login --no-browser`：官方文档说明会打印登录 URL 并让用户粘贴授权码，
+ * 不自动拉起系统浏览器（此前用 `agy acp --login` 时 CLI 自己会打开默认浏览器）。
+ */
+const DEFAULT_LOGIN_ARGS = Object.freeze(['login', '--no-browser'])
+
 function extractAuthorizationUrl(text) {
   const matches = String(text || '').match(/https:\/\/[^\s<>"']+/g) || []
   for (const candidate of matches) {
@@ -33,20 +39,70 @@ function createAntigravityLoginHost({
   platform = process.platform,
   spawnImpl = spawn,
   onState = () => {},
+  loginArgs = DEFAULT_LOGIN_ARGS,
+  // 只读登录态检查（agy login --status）。真实 CLI 可能不主动退出/退出码不可靠，
+  // 轮询它作为兜底完成信号；不触发新的登录。
+  readLoggedInState = null,
+  timings = {},
 } = {}) {
+  const cfg = {
+    statusPollIntervalMs: 1500,
+    timeoutMs: 5 * 60 * 1000,
+    ...(timings || {}),
+  }
   let child = null
   let state = LOGIN_STATES.IDLE
   let authorizationUrl = ''
   let outputTail = ''
   let terminal = false
+  let pollTimer = null
+  let timeoutTimer = null
+  let polling = false
 
   function snapshot() {
     return { state, authorizationUrl }
   }
 
+  function clearTimers() {
+    if (pollTimer) {
+      clearInterval(pollTimer)
+      pollTimer = null
+    }
+    if (timeoutTimer) {
+      clearTimeout(timeoutTimer)
+      timeoutTimer = null
+    }
+  }
+
   function setState(next, extra = {}) {
     state = next
     onState(next, { ...extra, ...(authorizationUrl ? { authorizationUrl } : {}) })
+  }
+
+  function finish(next, error = '') {
+    if (terminal) return
+    terminal = true
+    clearTimers()
+    outputTail = ''
+    setState(next, error ? { error } : {})
+  }
+
+  async function checkLoggedInOnce() {
+    if (terminal || typeof readLoggedInState !== 'function' || polling) return false
+    polling = true
+    try {
+      const loggedIn = await readLoggedInState()
+      if (loggedIn === true && !terminal) {
+        // 只读状态已确认登录：收尾托管并结束仍等待退出/粘贴的子进程。
+        complete()
+        return true
+      }
+      return false
+    } catch (_) {
+      return false
+    } finally {
+      polling = false
+    }
   }
 
   function handleOutput(chunk) {
@@ -62,21 +118,15 @@ function createAntigravityLoginHost({
     }
   }
 
-  function finish(next, error = '') {
-    if (terminal) return
-    terminal = true
-    outputTail = ''
-    setState(next, error ? { error } : {})
-  }
-
   function start() {
     if (child && !terminal) return { ok: false, reason: 'already_running', ...snapshot() }
     if (!executablePath) return { ok: false, reason: 'cli_not_found' }
     terminal = false
     authorizationUrl = ''
     outputTail = ''
+    clearTimers()
     setState(LOGIN_STATES.STARTING)
-    const resolved = resolveExecutableCommand(executablePath, ['acp', '--login'], platform)
+    const resolved = resolveExecutableCommand(executablePath, [...loginArgs], platform)
     try {
       child = spawnImpl(resolved.command, resolved.args, {
         env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
@@ -90,10 +140,32 @@ function createAntigravityLoginHost({
       })
       child.once('exit', code => {
         child = null
-        if (state === LOGIN_STATES.CANCELLED) return
-        if (code === 0) finish(LOGIN_STATES.LOGGED_IN)
-        else finish(LOGIN_STATES.FAILED, `agy acp --login exited with code ${code}`)
+        if (terminal || state === LOGIN_STATES.CANCELLED) return
+        if (code === 0) {
+          finish(LOGIN_STATES.LOGGED_IN)
+          return
+        }
+        // 退出码非 0 时再用只读状态确认一次：凭据可能已成功落盘但进程以非 0 结束。
+        void checkLoggedInOnce().then(confirmed => {
+          if (!confirmed && !terminal) finish(LOGIN_STATES.FAILED, `agy login --no-browser exited with code ${code}`)
+        })
       })
+      if (cfg.timeoutMs > 0) {
+        timeoutTimer = setTimeout(() => {
+          if (terminal) return
+          const childRef = child
+          child = null
+          finish(LOGIN_STATES.FAILED, 'login-timeout')
+          if (childRef) {
+            try { terminateOwnedChild(childRef, { platform }) } catch (_) {}
+          }
+        }, cfg.timeoutMs)
+        timeoutTimer.unref?.()
+      }
+      if (typeof readLoggedInState === 'function' && cfg.statusPollIntervalMs > 0) {
+        pollTimer = setInterval(() => { void checkLoggedInOnce() }, cfg.statusPollIntervalMs)
+        pollTimer.unref?.()
+      }
       return { ok: true, ...snapshot() }
     } catch (error) {
       child = null
@@ -109,28 +181,42 @@ function createAntigravityLoginHost({
     if (text.length > 8192 || /[\r\n\0]/.test(text)) return { ok: false, reason: 'invalid_authorization_code' }
     try {
       child.stdin.write(`${text}\n`)
-      setState(LOGIN_STATES.COMPLETING)
+      if (!terminal) setState(LOGIN_STATES.COMPLETING)
       return { ok: true, state }
     } catch (error) {
       return { ok: false, reason: 'submit_failed', error: String(error?.message || error) }
     }
   }
 
+  /** 主进程用只读登录状态确认已登录后，可立即结束托管（不等子进程退出）。 */
+  function complete() {
+    if (terminal || state === LOGIN_STATES.IDLE) return false
+    const childRef = child
+    finish(LOGIN_STATES.LOGGED_IN)
+    if (childRef) {
+      try { terminateOwnedChild(childRef, { platform }) } catch (_) {}
+    }
+    child = null
+    return true
+  }
+
   function cancel() {
     if (!child || terminal) return { ok: false, reason: 'not_running' }
     setState(LOGIN_STATES.CANCELLED)
     terminal = true
+    clearTimers()
     terminateOwnedChild(child, { platform })
     child = null
     outputTail = ''
     return { ok: true }
   }
 
-  return { start, submit, cancel, snapshot }
+  return { start, submit, cancel, complete, snapshot }
 }
 
 module.exports = {
   LOGIN_STATES,
+  DEFAULT_LOGIN_ARGS,
   createAntigravityLoginHost,
   extractAuthorizationUrl,
 }

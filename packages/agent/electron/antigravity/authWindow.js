@@ -5,13 +5,15 @@
  *
  * - isAntigravityAuthUrl：白名单域校验，只接受 Google 登录域（accounts.google.com、*.google.com）
  *   与 Antigravity 官方域（antigravity.google、*.antigravity.google）的 https 地址。
- * - createAntigravityAuthWindowOpener：单例窗口、独立内存 session、权限全拒、弹窗改道系统浏览器、
- *   窗口内导航只放行 https、标题固定。
+ * - createAntigravityAuthWindowOpener：单例窗口、持久化独立 session（persist:antigravity-auth，保存 Google
+ *   登录态实现“内部记忆”）、权限全拒、弹窗改道系统浏览器、窗口内导航只放行 https、标题固定。
  */
 
 const AUTH_HOST_EXACT = ['accounts.google.com', 'antigravity.google']
 const AUTH_HOST_SUFFIXES = ['.google.com', '.antigravity.google']
-const AUTH_SESSION_PARTITION = 'antigravity-auth'
+// 持久 partition：Google 登录 cookie 保存在 Electron userData 的 Partitions 下，下次登录无需重新输入账号。
+// 独立于主窗口 session；权限请求/检查仍全部拒绝。
+const AUTH_SESSION_PARTITION = 'persist:antigravity-auth'
 const AUTH_WINDOW_TITLE = 'Antigravity 登录'
 
 function parseTrustedUrl(raw) {

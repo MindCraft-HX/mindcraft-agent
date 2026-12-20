@@ -1898,6 +1898,12 @@ const composerAuthState = computed(() => {
   if (defaults.hasApiKey === false) return 'unconfigured'
   return ''
 })
+// 账号模式已登录时，声明了 accountRuntimeProbe 的 profile（AGY：ACP 运行时模型）允许只读能力探测；
+// 未登录/其它 profile 仍按原规则不探测。命令清单探测仍只走 canProbeCapabilities。
+const canProbeAccountCapabilities = computed(() => (
+  composerAuthState.value === 'account-ready'
+  && profile.capabilities?.accountRuntimeProbe === true
+))
 function panelCapabilitiesKey(project) {
   return [project?.cwd || '', providerDefaults.value.providerId || '', providerDefaults.value.authMode || ''].join('\u0000')
 }
@@ -1910,7 +1916,8 @@ async function refreshPanelCapabilities() {
   const project = activeProject.value
   if (!project?.cwdLocked || !project.cwd) return
   const tab = activeTab.value
-  if (!canProbeCapabilities.value) return
+  if (!tab) return
+  if (!canProbeCapabilities.value && !canProbeAccountCapabilities.value) return
   const key = panelCapabilitiesKey(project)
   if (panelCapabilities.value && panelCapabilities.value.key === key) {
     seedTabCapabilities(tab)
@@ -3087,7 +3094,10 @@ function triggerSlash() {
   openSlashMenu()
 }
 // 切换会话 / 项目、清空输入框时关闭两个弹层。
-watch([activeChatId, () => activeProject.value?.cwd], () => clearComposerAssist())
+watch([activeChatId, () => activeProject.value?.cwd], () => {
+  clearComposerAssist()
+  if (typeof refreshPanelCapabilities === 'function') void refreshPanelCapabilities()
+})
 watch(inputText, value => { if (!value) clearComposerAssist() })
 // 会话选项的视图数据随会话 / 配置 / 可用状态刷新（此时 composerAssistEnabled 已声明）。
 watch(
@@ -3101,6 +3111,11 @@ watch(sessionOptionsVisible, visible => {
 watch(providerDefaults, () => {
   void refreshThinkingState()
   refreshSessionControls()
+  // 渠道 / 账号模式 / 登录态变化后，为尚无会话能力的当前 tab 补齐面板级能力（AGY 的 ACP 模型清单）。
+  if (typeof refreshPanelCapabilities === 'function') void refreshPanelCapabilities()
+})
+watch(accountLoginState, () => {
+  if (typeof refreshPanelCapabilities === 'function') void refreshPanelCapabilities()
 })
 // Model switch / catalog arrival / active tab change can all narrow the real effort levels. Clamp the
 // session's current level as soon as the offered list changes so an unsupported value is never sent.

@@ -58,7 +58,7 @@ function parseAntigravityLoginAccount(output = '') {
     const match = text.match(pattern)
     if (match) {
       const account = String(match[1] || '').trim()
-      if (account) return account.slice(0, 200)
+      if (account) return account
     }
   }
   return ''

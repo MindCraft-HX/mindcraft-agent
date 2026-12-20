@@ -3,7 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('events')
-const { createAntigravityLoginHost, extractAuthorizationUrl } = require('../packages/agent/electron/antigravity/loginHost')
+const { createAntigravityLoginHost, extractAuthorizationUrl, DEFAULT_LOGIN_ARGS } = require('../packages/agent/electron/antigravity/loginHost')
 
 function fakeChild() {
   const child = new EventEmitter()
@@ -31,7 +31,8 @@ test('login starts only on explicit start, emits URL and writes submitted code t
     spawnImpl: (command, args) => {
       spawns += 1
       assert.equal(command, '/fixture/agy')
-      assert.deepEqual(args, ['acp', '--login'])
+      assert.deepEqual(args, ['login', '--no-browser'])
+      assert.deepEqual(DEFAULT_LOGIN_ARGS, ['login', '--no-browser'])
       return child
     },
     onState: (state, payload) => events.push({ state, ...payload }),
@@ -75,6 +76,99 @@ test('cancel terminates only the owned login process and never reports success',
   assert.equal(events.at(-1), 'cancelled')
 })
 
+
+
+test('login host completes from read-only status polling even when CLI process never exits', async () => {
+  const child = fakeChild()
+  const events = []
+  let loggedIn = false
+  const host = createAntigravityLoginHost({
+    executablePath: '/fixture/agy', platform: 'linux', spawnImpl: () => child,
+    readLoggedInState: async () => loggedIn,
+    timings: { statusPollIntervalMs: 5, timeoutMs: 500 },
+    onState: (state, payload) => events.push({ state, ...payload }),
+  })
+  host.start()
+  loggedIn = true
+  const deadline = Date.now() + 500
+  while (!events.some(event => event.state === 'logged-in') && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.equal(events.at(-1).state, 'logged-in')
+  assert.equal(child.killed, true, 'poll completion terminates the still-running login child')
+  assert.equal(host.snapshot().state, 'logged-in')
+  // 终态后退出事件不会再次发状态
+  const count = events.length
+  child.emit('exit', 1)
+  await new Promise(resolve => setTimeout(resolve, 15))
+  assert.equal(events.length, count)
+})
+
+test('login host timeout reaches a terminal failure and kills the child', async () => {
+  const child = fakeChild()
+  const events = []
+  const host = createAntigravityLoginHost({
+    executablePath: '/fixture/agy', platform: 'linux', spawnImpl: () => child,
+    readLoggedInState: async () => false,
+    timings: { statusPollIntervalMs: 5, timeoutMs: 20 },
+    onState: (state, payload) => events.push({ state, ...payload }),
+  })
+  host.start()
+  const deadline = Date.now() + 500
+  while (events.at(-1)?.state !== 'failed' && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.equal(events.at(-1).state, 'failed')
+  assert.equal(events.at(-1).error, 'login-timeout')
+  assert.equal(child.killed, true)
+})
+
+test('login host non-zero exit still confirms success through read-only status, otherwise fails', async () => {
+  const okChild = fakeChild()
+  const okEvents = []
+  const okHost = createAntigravityLoginHost({
+    executablePath: '/fixture/agy', platform: 'linux', spawnImpl: () => okChild,
+    readLoggedInState: async () => true,
+    timings: { statusPollIntervalMs: 0, timeoutMs: 500 },
+    onState: state => okEvents.push(state),
+  })
+  okHost.start()
+  okChild.emit('exit', 1)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(okEvents.at(-1), 'logged-in')
+
+  const failChild = fakeChild()
+  const failEvents = []
+  const failHost = createAntigravityLoginHost({
+    executablePath: '/fixture/agy', platform: 'linux', spawnImpl: () => failChild,
+    readLoggedInState: async () => false,
+    timings: { statusPollIntervalMs: 0, timeoutMs: 500 },
+    onState: (state, payload) => failEvents.push({ state, ...payload }),
+  })
+  failHost.start()
+  failChild.emit('exit', 2)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(failEvents.at(-1).state, 'failed')
+  assert.match(failEvents.at(-1).error, /exited with code 2/)
+})
+
+test('login host complete() ends waiting state once read-only status confirms login', () => {
+  const child = fakeChild()
+  const events = []
+  const host = createAntigravityLoginHost({
+    executablePath: '/fixture/agy', platform: 'linux', spawnImpl: () => child,
+    timings: { statusPollIntervalMs: 0, timeoutMs: 500 },
+    onState: state => events.push(state),
+  })
+  host.start()
+  child.stderr.emit('data', 'Open https://accounts.google.com/o/oauth2/auth?client_id=fixture')
+  assert.equal(host.snapshot().state, 'url-ready')
+  assert.equal(host.complete(), true)
+  assert.equal(host.snapshot().state, 'logged-in')
+  assert.equal(events.at(-1), 'logged-in')
+  assert.equal(child.killed, true)
+  assert.equal(host.complete(), false)
+})
 
 const {
   parseAntigravityLoginAccount,
@@ -190,7 +284,7 @@ test('antigravity auth window only accepts trusted https hosts and hardens the w
   const first = opener.openAntigravityAuthWindow('https://accounts.google.com/o/oauth2/auth')
   assert.equal(first.ok, true)
   assert.equal(created.length, 1)
-  assert.equal(created[0].options.webPreferences.partition, 'antigravity-auth')
+  assert.equal(created[0].options.webPreferences.partition, 'persist:antigravity-auth')
   assert.equal(permissions.length >= 1, true)
   const denied = []
   permissions[0](null, 'media', allowed => denied.push(allowed))

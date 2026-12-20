@@ -848,7 +848,18 @@ function createAntigravityAgent({
       const executablePath = await findExecutable()
       if (!executablePath) return { loggedIn: false, status: 'cli_not_found', authMode }
       const status = await probeLoginStatusImpl(executablePath, { env: accountEnvironment() })
-      return { ...status, authMode, loginProgress: loginHostInstance?.snapshot?.() || null }
+      // 只读登录已确认时，立刻结束可能仍在等待子进程退出的登录托管并关闭授权窗；
+      // 不能把过期的 url-ready 进度当作“登录中”继续返回（与 WB 的 reconcile 同义）。
+      if (status.loggedIn === true && loginHostInstance) {
+        try { loginHostInstance.complete?.() } catch (_) {}
+        loginHostInstance = null
+        try { getAuthWindowOpener().closeAntigravityAuthWindow() } catch (_) {}
+      }
+      return {
+        ...status,
+        authMode,
+        loginProgress: status.loggedIn === true ? null : (loginHostInstance?.snapshot?.() || null),
+      }
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.LOGIN_START, async event => {
       const authMode = (runtimeConfig.ensureAuthMode ? await runtimeConfig.ensureAuthMode() : runtimeConfig.readAuthMode?.() || (await runtimeConfig.readRequestRuntime()).authMode || 'apiKey')
@@ -859,6 +870,12 @@ function createAntigravityAgent({
       const host = loginHostFactory({
         executablePath,
         env: accountEnvironment(),
+        // 兜底完成信号：CLI 登录成功后子进程不退出/退出码不可靠时，用只读
+        // `agy login --status` 轮询确认，不触发新的登录。
+        readLoggedInState: async () => {
+          const status = await probeLoginStatusImpl(executablePath, { env: accountEnvironment() })
+          return status?.loggedIn === true
+        },
         onState: (state, payload) => {
           safeSend(event.sender, ANTIGRAVITY_CHANNELS.LOGIN_STATE, { state, ...payload })
           if (state === 'logged-in') {
@@ -899,10 +916,18 @@ function createAntigravityAgent({
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.LOGOUT, async () => {
       const authMode = (runtimeConfig.ensureAuthMode ? await runtimeConfig.ensureAuthMode() : runtimeConfig.readAuthMode?.() || (await runtimeConfig.readRequestRuntime()).authMode || 'apiKey')
       if (authMode !== 'account') return { ok: false, reason: 'account_mode_required' }
-      if (loginHostInstance) return { ok: false, reason: 'already_running' }
       const executablePath = await findExecutable()
       if (!executablePath) return { ok: false, reason: 'cli_not_found' }
       const status = await probeLoginStatusImpl(executablePath, { env: accountEnvironment() })
+      if (loginHostInstance) {
+        // 本地只读状态已确认登录时，残留的登录托管直接收尾，允许继续登出；否则才是登录进行中。
+        if (status.loggedIn === true) {
+          try { loginHostInstance.complete?.() } catch (_) {}
+          loginHostInstance = null
+        } else {
+          return { ok: false, reason: 'already_running' }
+        }
+      }
       if (!status.loggedIn) return { ok: true, alreadyLoggedOut: true, loggedIn: false }
       const result = await logoutImpl(executablePath, { env: accountEnvironment(), execFileImpl })
       if (result.ok) {
