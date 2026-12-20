@@ -1779,3 +1779,19 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
 9. **TaskBar 结案**：`agentCommon/components/TaskBar.vue` 全仓不存在；`ClaudeTaskBar` / `useClaudeTaskState` 留 `claudeCode/`，经壳 `#task-surface` 挂载（契约 §7 第 9 条）。
 10. **能力矩阵 CAP 行更新**：topBar 跨 Agent 切换改为“已取消”、CC 路径行 / npm 改为声明、模型 pill 短名四家声明、`/` 只命令 + 加号菜单、WB 默认 `account`、用时 AGY/WB 声明（主进程补 `durationMs`）、环境区 npm/强制刷新行新增；原“待拍板”项已清零（契约 §7 第 11–12 条）。
 11. **任务条 / TopDock**：`TopDock.vue` 不改；CC 任务条经壳声明式挂载，其余三家无任务页签（契约 §7 第 10 条）。
+
+### E.17 打包记录：`1.4.9-wb.8`（2026-12-20）
+
+- 版本号提交是 `7a8fd30`（`chore(release): bump version to 1.4.9-wb.8`，三处版本一致），打包所用提交即 `7a8fd30`（基于 `ce8f7ae`）。本版是四家 UI 对称统一（附录 M / E.16）之后的首个安装包。
+- 命令：`npm run electron:build-beta-win`。产物是 `dist_electron/MindCraft-Agent Setup 1.4.9-wb.8.exe`（168548074 字节，sha256 `a74b12559cfea7bbcc06659e7d91a1563d1cb4dc4fe6e5064997fa5eabb91a11`）和更新清单 `dist_electron/wb.yml`。没有上传 COS。构建脚本去掉了 `package.json` / `package-lock.json` 的末尾换行，已按原样补回；旧包 `1.4.9-wb.7` 的 exe 与 blockmap 已移入 `dist_electron/archive/`。
+- 门禁（在 `7a8fd30` 上，日志在本机 `test-results/wb8/`，不入库）：
+  - `npm test`：第一段 189 文件 1926 项，1925 通过 / 0 失败 / 0 cancelled / 1 跳过（本机不允许建符号链接的那条）；第二段 50 文件 529 项全部通过；两段都跑完，整体 PASS。
+  - `test:contract` 199 文件 1714 / 1714。
+  - `npm run build` 通过。
+  - `test:e2e` 完整两遍均 36 通过 / 0 失败 / 0 跳过，退出码 0。打包时机器未锁屏（LogonUI 未运行、系统剪贴板可读），此前锁屏时被跳过的 Phase 10 剪贴板子测试这次实跑并通过。
+- 构建源与产物核验（`node test-results/ui-baseline/verify-asar.cjs`）：`win-unpacked/resources/app.asar` 里 `dist/`、`electron/`、`packages/agent/` 共 699 个文件与工作区逐字节一致，没有多也没有少；asar 内 `package.json` 的版本是 `1.4.9-wb.8`。
+- 打包产物截图对照（blue 主题 69 张，同一提交源码构建 vs 打包版，`test-results/wb8/compare-wb8-vs-pass8.json`）：
+  - 第一轮：58 张逐字节一致，10 张像素零差异（PNG 编码差异），1 张不同——`claude-code/07-settings-configured`；结构事实 0 差异，像素差只在窗口控制区（最小化按钮悬停高亮）与聊天发送按钮（焦点环），属采集瞬时状态。
+  - 补充对照：打包版自身两轮采集（claude-code 20 张）逐字节一致；源码第二轮（claude-code 20 张）对打包 18 一致 + 1 像素零差异 + 1 不同（`claude-code/17-composer-mention-popup`，弹层文字灰度/次像素抗锯齿差异，结构事实 0 差异）；源码第三轮完整采集 68 张与打包第一轮 68 / 68 逐字节一致（`claude-code/05-settings-unconfigured` 该轮采集失败 `capture-empty`，该张在第一轮为一致）。资产在本机 `test-results/wb8/`（不入库）。
+- 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（未做）。
+- 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
