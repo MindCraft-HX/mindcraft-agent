@@ -33,7 +33,8 @@ test('WorkBuddy panel profile declares the shared-shell contract fields', () => 
   assert.equal(p.runtimeField, '_codebuddyRuntimeState')
 
   assert.deepEqual(p.runModes.map(mode => mode.id), ['readonly', 'auto'])
-  assert.equal(p.defaultRunMode, 'readonly')
+  assert.equal(p.defaultRunMode, 'auto')
+  assert.equal(p.settings.accountLogin.ipc.logout, 'codebuddyLogout')
   assert.deepEqual(p.toolbar, { runMode: true, effort: true, sessionOptions: false })
   assert.equal(p.capabilities.images, true)
   assert.equal(p.capabilities.topBar, true)
@@ -220,8 +221,8 @@ test('WorkBuddy channel adapter reads, writes, validates and cleans provider row
   assert.equal(draft.api, 'openai-responses')
   assert.equal(draft.settingsConfig.extra, 'keep')
 
-  // 非法的 permissionMode 一律归一为 readonly。
-  assert.equal(readCodebuddyChannelProvider({ permissionMode: 'yolo' }).permissionMode, 'readonly')
+  // 非法的 permissionMode 一律归一为高权限默认 auto。
+  assert.equal(readCodebuddyChannelProvider({ permissionMode: 'yolo' }).permissionMode, 'auto')
 
   const written = writeCodebuddyChannelProvider({
     ...draft,
@@ -233,7 +234,7 @@ test('WorkBuddy channel adapter reads, writes, validates and cleans provider row
   }, { provider: stored })
   assert.equal(written.model, 'GLM-5.3')
   assert.deepEqual(written.models, ['GLM-5.3', 'GLM-5.4', 'GLM-5.5'])
-  assert.equal(written.permissionMode, 'readonly')
+  assert.equal(written.permissionMode, 'auto')
   assert.equal(written.effort, 'low')
   assert.equal(written.api, 'openai-completions')
   assert.equal('otherModels' in written, false)
@@ -266,7 +267,7 @@ test('WorkBuddy channel adapter reads, writes, validates and cleans provider row
   assert.equal('clearApiKey' in cleaned, false)
   assert.equal('otherModels' in cleaned, false)
   assert.equal('extras' in cleaned, false)
-  assert.equal(cleaned.permissionMode, 'readonly')
+  assert.equal(cleaned.permissionMode, 'auto')
   assert.deepEqual(cleaned.models, ['GLM-5.4', 'GLM-5.3'])
   assert.equal(cleaned.settingsConfig.extra, 'keep')
   assert.deepEqual(cleaned.settingsConfig.models.map(model => model.id), ['GLM-5.4', 'GLM-5.3'])
@@ -293,7 +294,7 @@ test('WorkBuddy channel adapter reads, writes, validates and cleans provider row
   assert.equal(fullCleaned.settingsConfig.apiKey, 'wb-full-secret')
   assert.equal(fullCleaned.settingsConfig.extra, 'keep')
 
-  // 新渠道（channelDefaults 为空模型）：草稿从渠道默认值开始，权限档默认 readonly。
+  // 新渠道（channelDefaults 为空模型）：草稿从渠道默认值开始，权限档默认 auto。
   const newDraft = readCodebuddyChannelProvider({ model: '', models: [], permissionMode: 'readonly' })
   assert.equal(newDraft.model, '')
   assert.deepEqual(newDraft.otherModels, [])

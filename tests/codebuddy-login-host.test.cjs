@@ -417,3 +417,154 @@ test('probeCodebuddyLoginChannel: exit before init → not ok', async () => {
   const result = await promise;
   assert.equal(result.ok, false);
 });
+
+
+// ── 本地登录态 / 账号模型目录 / 登出托管 ───────────────────────────────────────
+
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const {
+  createCodebuddyLogoutHost,
+  LOGOUT_HOST_STATES,
+} = require('../packages/agent/electron/codebuddy/loginHost')
+const {
+  readCodebuddyLoginState,
+  publicAccountInfo,
+  maskAccountId,
+} = require('../packages/agent/electron/codebuddy/loginStorage')
+
+function seedAccountEntry(homeDir, overrides = {}) {
+  const dir = path.join(homeDir, '.codebuddy', 'local_storage')
+  fs.mkdirSync(dir, { recursive: true })
+  const payload = [{
+    userId: overrides.userId || 'user-fixture-abcd1234',
+    ts: overrides.ts || 1700000000000,
+    data: {
+      nickname: overrides.nickname || '',
+      agents: [{ name: 'cli', models: overrides.models || ['hy4flash', 'hy4flash-free', 'glm-5.3'] }],
+      models: overrides.details || [
+        { id: 'hy4flash', name: 'Hy4 Flash', credits: 'x1.00' },
+        { id: 'hy4flash-free', name: 'Hy4 Flash Free', credits: 'x0.00' },
+        { id: 'glm-5.3', name: 'GLM 5.3', credits: 'x2.00' },
+      ],
+    },
+  }]
+  const raw = JSON.stringify(payload).padEnd(4096, ' ')
+  fs.writeFileSync(path.join(dir, 'entry_account.info'), raw)
+  return raw
+}
+
+test('loginStorage: reads account catalog from local_storage with free default model and masked account id', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-cb-home-'))
+  try {
+    seedAccountEntry(home)
+    const state = readCodebuddyLoginState({ homeDir: home, platform: 'win32' })
+    assert.equal(state.loggedIn, true, 'no extension data dir ⇒ legacy compatibility falls back to the login flag')
+    assert.equal(state.hasStorage, true)
+    assert.equal(state.credentialStatus, 'absent_dir')
+    assert.equal(state.accountId, '••••1234')
+    assert.equal(state.hasAccountId, true)
+    assert.deepEqual(state.modelIds, ['hy4flash', 'hy4flash-free', 'glm-5.3'])
+    assert.equal(state.defaultModel, 'hy4flash-free', 'free model preferred as account default')
+    assert.deepEqual(state.freeModelIds, ['hy4flash-free'])
+    assert.equal(state.modelDetails.length, 3)
+    assert.equal(state.modelsUpdatedAt, 1700000000000)
+    const pub = publicAccountInfo(state)
+    assert.deepEqual(pub, { name: '', id: '••••1234' })
+    assert.equal(maskAccountId('user-fixture-abcd1234'), '••••1234')
+    assert.equal(JSON.stringify(pub).includes('user-fixture'), false, 'raw account id never leaves the main process')
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('loginStorage: credential file, logout marker and missing credential decide loggedIn truthfully', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-cb-cred-'))
+  try {
+    seedAccountEntry(home)
+    const authDir = path.join(home, 'AppData', 'Local', 'CodeBuddyExtension', 'Data', 'Public', 'auth')
+    fs.mkdirSync(authDir, { recursive: true })
+    let state = readCodebuddyLoginState({ homeDir: home, platform: 'win32' })
+    assert.equal(state.loggedIn, false, 'extension auth dir exists but credential file is missing')
+    assert.equal(state.credentialStatus, 'missing')
+    const authFile = path.join(authDir, 'Tencent-Cloud.coding-copilot.info')
+    fs.writeFileSync(authFile, 'fixture-credential-placeholder')
+    state = readCodebuddyLoginState({ homeDir: home, platform: 'win32' })
+    assert.equal(state.loggedIn, true)
+    assert.equal(state.credentialStatus, 'active')
+    fs.writeFileSync(`${authFile}.logged-out`, '')
+    state = readCodebuddyLoginState({ homeDir: home, platform: 'win32' })
+    assert.equal(state.loggedIn, false, 'CLI logout marker means signed out even if entries linger')
+    assert.equal(state.credentialStatus, 'logged_out')
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('loginStorage: small or userId-less entries and corrupt JSON never fabricate models', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-cb-bad-'))
+  try {
+    const dir = path.join(home, '.codebuddy', 'local_storage')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'entry_small.info'), JSON.stringify([{ userId: 'u', data: { agents: [{ models: ['fake'] }] } }]))
+    assert.equal(readCodebuddyLoginState({ homeDir: home, platform: 'win32' }).loggedIn, false)
+    fs.writeFileSync(path.join(dir, 'entry_bad.info'), 'not json'.padEnd(4096, ' '))
+    const state = readCodebuddyLoginState({ homeDir: home, platform: 'win32' })
+    assert.equal(state.modelIds.length, 0)
+    assert.equal(state.defaultModel, '')
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('logout host: drives CLI TUI /logout and resolves only after the read-only login state turns false', async () => {
+  const ptyFactory = makeMockPty()
+  const pty = ptyFactory()
+  const states = []
+  let loggedIn = true
+  const host = createCodebuddyLogoutHost({
+    executablePath: 'C:/fake/codebuddy.cmd',
+    cwd: 'D:/w',
+    spawnPty: () => pty,
+    readLoggedInState: () => loggedIn,
+    timings: { trustSettleDelayMs: 0, retryDelayMs: 1, pollIntervalMs: 1, timeoutMs: 1000 },
+    onState: state => states.push(state),
+  })
+  const pending = host.start()
+  await new Promise(resolve => setTimeout(resolve, 5))
+  assert.ok(pty.writes.includes('\r'), 'trust prompt is confirmed first')
+  loggedIn = false
+  pty.emitData('Logged out')
+  const result = await pending
+  assert.equal(result.ok, true)
+  assert.equal(result.state, LOGOUT_HOST_STATES.DONE)
+  assert.ok(states.includes(LOGOUT_HOST_STATES.WAITING))
+  assert.equal(pty.killed, true)
+})
+
+test('logout host: spawn failure and cancel are reported as failures, never as success', async () => {
+  const failed = createCodebuddyLogoutHost({
+    executablePath: 'C:/fake/codebuddy.cmd',
+    spawnPty: () => { throw new Error('spawn boom') },
+    timings: { trustSettleDelayMs: 0, retryDelayMs: 1, timeoutMs: 50 },
+  })
+  const failure = await failed.start()
+  assert.equal(failure.ok, false)
+  assert.equal(failure.reason, 'pty-spawn-failed')
+  assert.match(failure.error, /spawn boom/)
+
+  const ptyFactory = makeMockPty()
+  const pty = ptyFactory()
+  const cancelled = createCodebuddyLogoutHost({
+    executablePath: 'C:/fake/codebuddy.cmd',
+    spawnPty: () => pty,
+    readLoggedInState: () => true,
+    timings: { trustSettleDelayMs: 50, retryDelayMs: 5, timeoutMs: 100 },
+  })
+  const pending = cancelled.start()
+  cancelled.cancel()
+  const result = await pending
+  assert.equal(result.ok, false)
+  assert.equal(result.reason, 'user_cancelled')
+})

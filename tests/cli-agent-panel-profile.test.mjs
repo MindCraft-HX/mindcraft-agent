@@ -28,7 +28,7 @@ function profileWith(effort) {
 
 test('WorkBuddy declares its real two run modes and static effort selector', () => {
   assert.deepEqual(codeBuddyPanelProfile.runModes.map(mode => mode.id), ['readonly', 'auto'])
-  assert.equal(codeBuddyPanelProfile.defaultRunMode, 'readonly')
+  assert.equal(codeBuddyPanelProfile.defaultRunMode, 'auto')
   assert.equal(codeBuddyPanelProfile.effort.source, 'static')
   assert.equal(codeBuddyPanelProfile.effort.default, 'medium')
   assert.deepEqual(resolveEffortOptions(codeBuddyPanelProfile).map(option => option.id),
@@ -36,7 +36,7 @@ test('WorkBuddy declares its real two run modes and static effort selector', () 
   // CLI 认这六档，但 API Key 渠道下到不了请求（migration-plan 附录 I.4）：声明一句说明的文案键，
   // 共用壳据此不列档位、禁用并说明；按型号配置落地后删掉这一行即可恢复。
   assert.equal(codeBuddyPanelProfile.effort.apiKeyModeNote, 'agent.effortDecidedByServer')
-  assert.equal(resolveRunMode(codeBuddyPanelProfile, 'invalid').id, 'readonly')
+  assert.equal(resolveRunMode(codeBuddyPanelProfile, 'invalid').id, 'auto')
   assert.equal(runModeQueryValue(codeBuddyPanelProfile, 'auto'), 'auto')
   assert.equal(codeBuddyPanelProfile.runtimeField, '_codebuddyRuntimeState')
 })

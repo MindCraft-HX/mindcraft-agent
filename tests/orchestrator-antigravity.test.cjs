@@ -131,7 +131,7 @@ test('accepted 返回形状与 8 秒启动窗口沿用 WorkBuddy 档位', async 
   assert.equal(await pending, '目标会话拒绝接收指令：AGY_NOT_READY — not ready')
 })
 
-test('toolSend 缺省 run_mode 取 antigravity.default 并登记目标', async () => {
+test('toolSend 缺省 run_mode 取 antigravity 默认高权限档 accept-edits 并登记目标', async () => {
   const { launched } = registerAntigravityDep({ sessions: [AG_SESSION] })
   const result = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
     session: AG_SESSION.title, prompt: '实现 P3', provider: 'antigravity',
@@ -139,7 +139,7 @@ test('toolSend 缺省 run_mode 取 antigravity.default 并登记目标', async (
   assert.equal(result.isError, false, result.content[0].text)
   assert.equal(body(result).provider, 'antigravity')
   assert.equal(launched.length, 1)
-  assert.equal(launched[0].runMode, 'default')
+  assert.equal(launched[0].runMode, 'accept-edits')
   assert.equal(launched[0].cliSessionId, undefined, '身份只经 _orchestration.target 传递')
   assert.equal(launched[0]._orchestration.target.cliSessionId, AG_SESSION.cliSessionId)
   assert.equal(core.getOrchestratedTargetsForTest().get(AG_SESSION.chatKey).provider, 'antigravity')
@@ -215,7 +215,7 @@ test('codebuddy 回退也能唯一命中 antigravity，且缺省档不串 provid
   }, ctx('codebuddy'))
   assert.equal(result.isError, false, result.content[0].text)
   assert.equal(body(result).provider, 'antigravity')
-  assert.equal(calls.antigravity[0].runMode, 'default')
+  assert.equal(calls.antigravity[0].runMode, 'accept-edits')
 })
 
 test('全集回退多个精确命中仍报歧义，不自动新建', async () => {
@@ -313,7 +313,7 @@ test('busy queue 在 done 后出队；interrupt 如实报 ACP 不支持', async 
   orchestrator.notifyOrchestratorTurnDone({ sessionId: AG_SESSION.chatKey, reason: 'completed' })
   await new Promise(resolve => setTimeout(resolve, 30))
   assert.equal(launched.length, 1)
-  assert.equal(launched[0].runMode, 'default')
+  assert.equal(launched[0].runMode, 'accept-edits')
 })
 
 test('rename 与 delete 复用统一编排工具', async () => {
@@ -335,7 +335,7 @@ test('rename 与 delete 复用统一编排工具', async () => {
   assert.equal(core.getOrchestratedTargetsForTest().has(AG_SESSION.chatKey), false)
 })
 
-test('完成推送带 [antigravity]，antigravity 指挥官按前缀与 default 档路由', async () => {
+test('完成推送带 [antigravity]，antigravity 指挥官按前缀与 accept-edits 档路由', async () => {
   const reports = []
   registerAntigravityDep({ launched: reports })
   const commander = 'antigravity-session-commander-123456'
@@ -348,7 +348,7 @@ test('完成推送带 [antigravity]，antigravity 指挥官按前缀与 default 
   assert.equal(reports.length, 1)
   assert.match(reports[0].prompt, /\[antigravity\] Antigravity Worker/)
   assert.equal(reports[0].sessionId, commander)
-  assert.equal(reports[0].runMode, 'default')
+  assert.equal(reports[0].runMode, 'accept-edits')
   assert.equal(reports[0]._orchestration.report, true)
 })
 

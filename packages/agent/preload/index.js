@@ -407,6 +407,7 @@ function createAgentBridge(ipcRenderer) {
   codebuddyLoginStart: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGIN_START),
   codebuddyLoginCancel: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGIN_CANCEL),
   codebuddyLoginGetStatus: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGIN_GET_STATUS),
+  codebuddyLogout: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LOGOUT),
   codebuddyOpenAuthWindow: (url) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.OPEN_AUTH_WINDOW, url),
   // 返回解绑函数（与 onAgentEvent 同款）：登录状态有多个订阅方（面板内嵌的设置实例 +
   // 共享设置页里的实例），设置页关掉时按监听器摘除。面板卸载时的整频道清空

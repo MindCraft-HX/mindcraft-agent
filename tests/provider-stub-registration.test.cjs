@@ -169,7 +169,8 @@ const PLATFORM_FILES = Object.freeze([
     file: 'packages/agent/shared/ipcChannels.js',
     // 2026-12-18：WorkBuddy「渠道移植」按用户要求移除（−2 处 PORT_CHANNEL 字面量），渠道探测补 1 处 PROBE_CHANNEL。
     // 2026-12-19：B3 主进程 probe/fetch/IPC 新增 claude/codex 的 PROBE_CHANNEL / GET_SUPPORTED_MODELS / GET_PROVIDERS_PUBLIC / ACTIVATE_PROVIDER（+6 处）。
-    baseline: { count: 282, digest: '4500f4dc77' },
+    // 2026-12-20：WorkBuddy 账号登出新增 CODEBUDDY_CHANNELS.LOGOUT（+1 处）。
+    baseline: { count: 283, digest: '1d630b40af' },
     note: '内建三组通道的既有字面量与常量名（claude-verb-noun / codex-verb-noun 历史命名，T1-c N5：不改名、保留兼容别名）。Antigravity 标准声明新增 3 处派生符号（P3 契约升级）；新 provider 走 defineChannelGroup + 一行登记，不受影响',
     stage: 'N5：保留；统一验收后再评估',
   },
@@ -178,7 +179,8 @@ const PLATFORM_FILES = Object.freeze([
     // 2026-12-18：WorkBuddy「渠道移植」按用户要求移除（−4 处 PORT_CHANNEL 桥），按对账输出回填。
     // 2026-12-19：B3 主进程 probe/fetch/IPC 新增手写桥 claudeProbeChannel/claudeGetSupportedModels/claudeGetPublicProviders/
     // codexProbeChannel/codexActivateProvider/codexGetPublicProviders/codexGetApiConfig 与 claudeCheckEnvironment 透传参数（+14 处）。
-    baseline: { count: 474, digest: '5e88d45255' },
+    // 2026-12-20：WorkBuddy 账号登出新增手写桥 codebuddyLogout（+2 处）。
+    baseline: { count: 476, digest: '3b6ecb7ea1' },
     note: '内建三家的手写兼容桥（逐方法）与 ipcChannels 加载失败时的 fallback 字面量。声明式桥已可用，既有三家尚未迁移',
     stage: '待排期（建议 P0.5g：既有三家手写桥迁移到声明式）',
   },

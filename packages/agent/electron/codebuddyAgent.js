@@ -20,7 +20,6 @@ const { Conf } = require('electron-conf');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const crypto = require('crypto');
 const { createRuntimeConf } = require('./shared/createRuntimeConf');
 const { getFullEnv } = require('./shared/shellPathHelper');
 const { t: lt } = require('./localeHelper');
@@ -77,9 +76,15 @@ const { createCodebuddyPanelStateStore } = require('./codebuddy/panelState');
 const { createCodebuddyAuthWindowOpener } = require('./codebuddy/authWindow');
 const {
   createCodebuddyLoginHost,
-  probeCodebuddyLoginChannel,
+  createCodebuddyLogoutHost,
   LOGIN_HOST_STATES,
 } = require('./codebuddy/loginHost');
+const {
+  listLoginStorageEntries: readLoginStorageEntries,
+  readLoginStorageFingerprint: readStorageFingerprint,
+  readCodebuddyLoginState,
+  publicAccountInfo,
+} = require('./codebuddy/loginStorage');
 // P3 会话编排：注册 codebuddy provider dep + AGENT_DONE 单点 observer。
 // 本模块不与 orchestrator 内部互相 require（orchestrator 通过 dep 契约回调），
 // 依赖方向单向，无环。
@@ -91,10 +96,10 @@ const codebuddyRuntimeConf = createRuntimeConf(Conf, { name: 'mindcraft-codebudd
 setCodebuddyConfRef(codebuddyRuntimeConf);
 let resolvedCodebuddyAuthMode = '';
 
-/** run_mode 两档读取（A.4 决策②；非法值回落 readonly） */
+/** run_mode 两档读取（默认 auto 可编辑；只有显式存了 readonly 才是只读） */
 function readCodebuddyPermissionMode() {
   const raw = String(codebuddyRuntimeConf.get('codebuddyPermissionMode', '') || '').trim();
-  return raw === PERMISSION_MODES.AUTO ? PERMISSION_MODES.AUTO : PERMISSION_MODES.READONLY;
+  return raw === PERMISSION_MODES.READONLY ? PERMISSION_MODES.READONLY : PERMISSION_MODES.AUTO;
 }
 
 function readCodebuddyLegacyRuntime() {
@@ -201,9 +206,9 @@ async function readCodebuddyRequestRuntime() {
 async function writeCodebuddyRequestRuntime({ apiKey, baseUrl, model, effort, permissionMode, authMode } = {}) {
   if (authMode !== undefined) writeCodebuddyAuthMode(authMode);
   if (permissionMode !== undefined) {
-    const normalized = String(permissionMode).trim() === PERMISSION_MODES.AUTO
-      ? PERMISSION_MODES.AUTO
-      : PERMISSION_MODES.READONLY;
+    const normalized = String(permissionMode).trim() === PERMISSION_MODES.READONLY
+      ? PERMISSION_MODES.READONLY
+      : PERMISSION_MODES.AUTO;
     codebuddyRuntimeConf.set('codebuddyPermissionMode', normalized);
   }
   if (await ensureCodebuddyAuthMode() === 'account') {
@@ -221,7 +226,7 @@ async function writeCodebuddyRequestRuntime({ apiKey, baseUrl, model, effort, pe
     if (baseUrl !== undefined) active.url = String(baseUrl || '').trim();
     if (model !== undefined) active.model = String(model || '').trim();
     if (effort !== undefined) active.effort = String(effort || '').trim();
-    if (permissionMode !== undefined) active.permissionMode = String(permissionMode).trim() === PERMISSION_MODES.AUTO ? 'auto' : 'readonly';
+    if (permissionMode !== undefined) active.permissionMode = String(permissionMode).trim() === PERMISSION_MODES.READONLY ? 'readonly' : 'auto';
     providers[activeIndex] = active;
     const result = await writeCodebuddyProviders({ providers, activeIdx: activeIndex });
     return { ...result, source: 'provider', providerId: active.id || '' };
@@ -246,6 +251,8 @@ const LAUNCH_FAILURE_REASONS = new Set(['cli_not_found', 'cli_incompatible', 'cl
 const INCOMPATIBLE_FLAGS_FALLBACK = ['-p/--print', '--output-format', '-r/--resume'];
 /** In-App Login 托管进程单例（LOGIN_START/LOGIN_CANCEL 管理） */
 let loginHostInstance = null;
+/** In-App Logout 托管进程单例（LOGOUT 管理） */
+let logoutHostInstance = null;
 /** 轮次空闲超时：这么多毫秒没有任何 CLI 事件视为挂死（默认 10 分钟）。测试经 __test__ 调短 */
 const TURN_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 let turnIdleTimeoutMs = TURN_IDLE_TIMEOUT_MS;
@@ -332,9 +339,21 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     // 不回传 key 本体，只回传存在性标记，避免渲染端泄漏
     const stored = rt.source === 'provider' ? await readCodebuddyProviders().catch(() => null) : null;
     const active = stored?.providers?.[stored.activeIdx];
+    const accountState = rt.authMode === 'account' ? readCodebuddyLoginState() : null;
+    // 账号模式：模型清单来自 CLI 自己保存的账号目录（只读，不启动 CLI）；未登录不提供清单。
+    // 默认模型：用户选过就用用户的；否则优先目录里的免费模型，找不到就取目录第一个，不编造目录外的 id。
+    const accountModelOptions = accountState?.loggedIn && Array.isArray(accountState.modelIds)
+      ? accountState.modelIds
+      : [];
+    const accountModel = accountState?.loggedIn
+      ? (String(rt.model || '').trim() || accountState.defaultModel || '')
+      : '';
     // The composer offers the models the active channel declares, not a static list.
     const modelOptions = [];
-    for (const model of [rt.model, ...(Array.isArray(active?.models) ? active.models : [])]) {
+    const candidates = rt.authMode === 'account'
+      ? [accountModel, ...accountModelOptions]
+      : [rt.model, ...(Array.isArray(active?.models) ? active.models : [])];
+    for (const model of candidates) {
       const id = String(typeof model === 'string' ? model : model?.id || '').trim();
       if (id && !modelOptions.includes(id)) modelOptions.push(id);
     }
@@ -344,7 +363,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     return {
       hasApiKey: Boolean(rt.apiKey),
       baseUrl: rt.baseUrl,
-      model: rt.model,
+      model: rt.authMode === 'account' ? accountModel : rt.model,
       modelOptions,
       effort: rt.effort || '',
       api: responsesChannel ? 'openai-responses' : 'openai-completions',
@@ -353,9 +372,16 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       authMode: rt.authMode,
       source: rt.source,
       providerId: rt.providerId || '',
-      // 账号模式的只读登录态（共用壳输入框用，ui-contract 3.2）：只看 local_storage 的登录标志条目
-      // 在不在，不启动 CLI、不发起登录；LOGIN_GET_STATUS 的探活会真实启动一次 CLI，仍只给设置页用。
-      ...(rt.authMode === 'account' ? { loggedIn: checkCodebuddyLoginStorage() } : {}),
+      // 账号模式的只读登录态（共用壳输入框用，ui-contract 3.2）：本地登录标志 + 有效凭据（无 CLI 启动、无网络）。
+      ...(rt.authMode === 'account' ? {
+        loggedIn: Boolean(accountState?.loggedIn),
+        account: publicAccountInfo(accountState || {}),
+        modelCatalog: accountState?.loggedIn ? {
+          total: accountModelOptions.length,
+          free: Array.isArray(accountState.freeModelIds) ? accountState.freeModelIds.length : 0,
+          updatedAt: Number(accountState.modelsUpdatedAt) || 0,
+        } : null,
+      } : {}),
     };
   });
   ipcMain.handle(CODEBUDDY_CHANNELS.SET_API_CONFIG, async (_, payload = {}) => {
@@ -383,14 +409,19 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     return { ok: true };
   });
 
-  // P1 官方登录态下的已知模型清单（A.6 实测；P2 接 local_storage 动态发现）
-  const OFFICIAL_MODELS = [
-    'hy4std', 'hy4flash-free', 'hy4flash', 'deepseek-v4.1-flash',
-    'glm-5.3', 'glm-5.3-flash', 'glm-5.2', 'space-bunny',
-    'minimax-m3.1-flash', 'minimax-m2.7', 'kimi-k3.1-pro', 'kimi-k3-1',
-    'kimi-k2.8-preview', 'deepseek-v4-pro', 'step-5-preview', 'mimo-v2.6-pro',
-  ];
-  ipcMain.handle(CODEBUDDY_CHANNELS.LIST_AVAILABLE_MODELS, () => ({ models: OFFICIAL_MODELS }));
+  // 账号模型清单只来自 CLI 保存的官方目录（迁移方案 A.2）：读不到或结构不符时返回空清单，
+  // 不回退到写死的旧快照（不再有 OFFICIAL_MODELS）。
+  ipcMain.handle(CODEBUDDY_CHANNELS.LIST_AVAILABLE_MODELS, () => {
+    const state = readCodebuddyLoginState();
+    if (!state.loggedIn) return { models: [], source: 'catalog', available: false };
+    return {
+      models: state.modelIds,
+      source: 'catalog',
+      available: state.modelIds.length > 0,
+      modelDetails: state.modelDetails,
+      updatedAt: Number(state.modelsUpdatedAt) || 0,
+    };
+  });
 
   // P2 批次 B：返回前端可消费的 summary（cwd + 标题 + mtime/size），
   // 面板侧栏按 cwd 过滤合并。同级补全项 1：摘要只读 transcript 头部 +
@@ -563,32 +594,10 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
 
   /**
    * 登录标志 entry：local_storage 下 ≥2048 字节且内容含 userId 的 entry_*.info（d43e9699 形态，A.6）。
-   * 每项描述为「文件名:大小:mtime:内容摘要」——供 ② 信号区分「从无到有」与「内容变化」。
+   * 实现集中在 codebuddy/loginStorage.js（同一份解析同时给出账号目录）。
    */
   function listCodebuddyLoginStorageEntries(homeDir = os.homedir()) {
-    const out = [];
-    try {
-      const dir = path.join(homeDir, '.codebuddy', 'local_storage');
-      if (!fs.existsSync(dir)) return out;
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (!entry.isFile() || !/^entry_.+\.info$/i.test(entry.name)) continue;
-        const entryPath = path.join(dir, entry.name);
-        try {
-          const stat = fs.statSync(entryPath);
-          if (stat.size < 2048) continue; // internal/productFeatures 小 entry 非登录标志
-          const head = fs.readFileSync(entryPath, 'utf8').slice(0, 65536);
-          if (!head.includes('userId')) continue;
-          const digest = crypto.createHash('sha1').update(head).digest('hex');
-          out.push(`${entry.name}:${stat.size}:${Math.floor(stat.mtimeMs)}:${digest}`);
-        } catch (_) {}
-      }
-    } catch (_) {}
-    return out.sort();
-  }
-
-  /** ② 信号（存在性）：local_storage 出现含 userId 的大 entry。登录状态徽标用 */
-  function checkCodebuddyLoginStorage(homeDir = os.homedir()) {
-    return listCodebuddyLoginStorageEntries(homeDir).length > 0;
+    return readLoginStorageEntries(homeDir);
   }
 
   /**
@@ -597,9 +606,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
    * （上线前审查 D3）。指纹只含文件名 / 大小 / mtime / 摘要，不含 entry 内容本身。
    */
   function readCodebuddyLoginStorageFingerprint(homeDir = os.homedir()) {
-    const entries = listCodebuddyLoginStorageEntries(homeDir);
-    if (!entries.length) return '';
-    return crypto.createHash('sha1').update(entries.join('|')).digest('hex');
+    return readStorageFingerprint(homeDir);
   }
 
   /**
@@ -695,34 +702,70 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
   });
   ipcMain.handle(CODEBUDDY_CHANNELS.OPEN_AUTH_WINDOW, (_, url) => openCodebuddyAuthWindow(url));
 
-  // ③ 权威信号：探活 init.apiKeySource（copilot.tencent.com=官方登录）
+  // ③ 只读登录状态：读本地登录标志 + 有效凭据 + CLI 保存的账号目录；不启动 CLI、不发模型请求。
+  // 此前用 `codebuddy -p` 发一条 "ping" 探活，既依赖真实模型请求（可能超时/计费）又容易判错。
   ipcMain.handle(CODEBUDDY_CHANNELS.LOGIN_GET_STATUS, async () => {
-    const hasStorage = checkCodebuddyLoginStorage();
-    if (readCodebuddyAuthMode() !== 'account') {
-      return { hasStorage, cliFound: true, official: false, apiKeySource: '', model: '', status: 'not_applicable', authMode: 'apiKey', loginProgress: null };
-    }
+    const state = readCodebuddyLoginState();
+    const hasStorage = state.hasStorage;
     const executablePath = findGlobalCodebuddyPath();
-    if (!executablePath) {
-      return { hasStorage, cliFound: false, official: false, apiKeySource: '', model: '', error: 'cli_not_found', loginProgress: describeCodebuddyLoginProgress() };
-    }
-    const rt = await readCodebuddyRequestRuntime();
-    const probe = await probeCodebuddyLoginChannel({
-      executablePath,
-      ...(rt.apiKey ? { apiKey: rt.apiKey } : {}),
-      ...(rt.baseUrl ? { baseUrl: rt.baseUrl } : {}),
-      env: getFullEnv(),
-    });
-    return {
+    const base = {
       hasStorage,
-      cliFound: true,
-      probeOk: probe.ok,
-      official: Boolean(probe.official),
-      apiKeySource: probe.apiKeySource || '',
-      model: probe.model || '',
-      error: probe.error || '',
-      // 探活之后再取：探活期间这次登录可能已经结束
+      cliFound: Boolean(executablePath),
+      official: Boolean(state.loggedIn),
+      loggedIn: Boolean(state.loggedIn),
+      status: state.loggedIn ? 'logged_in' : (executablePath ? 'logged_out' : 'cli_not_found'),
+      account: publicAccountInfo(state),
+      credentialStatus: state.credentialStatus,
+      modelCount: state.loggedIn && Array.isArray(state.modelIds) ? state.modelIds.length : 0,
+      freeModelCount: state.loggedIn && Array.isArray(state.freeModelIds) ? state.freeModelIds.length : 0,
+      model: state.loggedIn ? (state.defaultModel || '') : '',
+      apiKeySource: state.loggedIn ? 'official' : '',
+      error: !executablePath && state.loggedIn === false ? 'cli_not_found' : '',
       loginProgress: describeCodebuddyLoginProgress(),
     };
+    if (readCodebuddyAuthMode() !== 'account') {
+      return { ...base, official: false, loggedIn: false, status: 'not_applicable', authMode: 'apiKey', loginProgress: null };
+    }
+    return base;
+  });
+
+  // 退出登录：通过 CLI TUI 的 `/logout` 清理凭据与本地登录态；不直接改用户凭据文件。
+  ipcMain.handle(CODEBUDDY_CHANNELS.LOGOUT, async () => {
+    if (readCodebuddyAuthMode() !== 'account') return { ok: false, reason: 'account_mode_required' };
+    if (logoutHostInstance) return { ok: false, reason: 'already_running' };
+    if (loginHostInstance) {
+      try { loginHostInstance.cancel(); } catch (_) {}
+      loginHostInstance = null;
+    }
+    if (!readCodebuddyLoginState().loggedIn) return { ok: true, alreadyLoggedOut: true };
+    const executablePath = findGlobalCodebuddyPath();
+    if (!executablePath) return { ok: false, reason: 'cli_not_found' };
+    const logoutEnv = omitEnvironmentKeys(getFullEnv(), ['CODEBUDDY_API_KEY', 'CODEBUDDY_BASE_URL']);
+    const host = createCodebuddyLogoutHost({
+      executablePath,
+      cwd: os.homedir(),
+      env: logoutEnv,
+      spawnPty: (file, args, opts) => require('node-pty').spawn(file, args, opts),
+      readLoggedInState: () => Boolean(readCodebuddyLoginState().loggedIn),
+      onState: (state) => {
+        if (state === 'done' || state === 'failed' || state === 'cancelled') closeCodebuddyAuthWindow();
+      },
+    });
+    logoutHostInstance = host;
+    try {
+      const result = await host.start();
+      return result?.ok
+        ? { ok: true, loggedIn: Boolean(readCodebuddyLoginState().loggedIn) }
+        : {
+          ok: false,
+          reason: result?.reason || 'logout_failed',
+          error: maskCodebuddySecret(String(result?.error || ''), ''),
+        };
+    } catch (error) {
+      return { ok: false, reason: 'logout_failed', error: maskCodebuddySecret(String(error?.message || error), '') };
+    } finally {
+      if (logoutHostInstance === host) logoutHostInstance = null;
+    }
   });
 
   // ---- P2 批次 B：面板持久化（纯 JSON 原子写，简化 codex 的 SQLite 回填链路） ----
@@ -1288,6 +1331,8 @@ function resetCodebuddyRuntime() {
   cliSessionIds.clear();
   try { loginHostInstance?.cancel?.(); } catch (_) {}
   loginHostInstance = null;
+  try { logoutHostInstance?.cancel?.(); } catch (_) {}
+  logoutHostInstance = null;
   turnIdleTimeoutMs = TURN_IDLE_TIMEOUT_MS;
 }
 

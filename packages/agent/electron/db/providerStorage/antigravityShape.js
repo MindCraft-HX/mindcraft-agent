@@ -17,7 +17,7 @@ const MINDCRAFT_SETTING_FIELDS = [
 
 function normalizeAntigravityRunMode(value) {
   const mode = String(value || '').trim()
-  return VALID_RUN_MODES.includes(mode) ? mode : 'default'
+  return VALID_RUN_MODES.includes(mode) ? mode : 'accept-edits'
 }
 
 function normalizeStoredBaseUrl(value) {

@@ -99,7 +99,7 @@ function memoryConf() {
   return { get: (key, fallback) => values.has(key) ? values.get(key) : fallback, set: (key, value) => values.set(key, value), values }
 }
 
-function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode = '', loginHostFactory, getFullEnvImpl, probeLoginStatusImpl, ignoredSelections = [] } = {}) {
+function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode = '', loginHostFactory, getFullEnvImpl, probeLoginStatusImpl, logoutImpl, authWindowOpenerFactory, ignoredSelections = [] } = {}) {
   const manager = new FakeManager()
   if (closeImpl) manager.closeImpl = closeImpl
   manager.ignoredSelections = ignoredSelections
@@ -126,6 +126,8 @@ function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode
     finalizeLimitMs: 30,
     ...(loginHostFactory ? { loginHostFactory } : {}),
     ...(probeLoginStatusImpl ? { probeLoginStatusImpl } : {}),
+    ...(logoutImpl ? { logoutImpl } : {}),
+    ...(authWindowOpenerFactory ? { authWindowOpenerFactory } : {}),
     ...(permissionTimeoutMs !== undefined ? { permissionTimeoutMs } : {}),
   })
   const invoke = (channel, ...args) => handlers.get(channel)({ sender }, ...args)
@@ -256,8 +258,8 @@ test('agent: default callback permission is answered through IPC; cancel resolve
   await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission', cwd: process.cwd(), prompt: 'write' })
   const permission = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission')
   assert.ok(permission)
-  assert.equal(permission.payload.request.toolCall.name, 'write_file', 'an upstream write request still reaches the UI callback in default mode')
-  assert.equal(h.manager.get('antigravity-session-permission').selections[0].runMode, 'default')
+  assert.equal(permission.payload.request.toolCall.name, 'write_file', 'an upstream write request still reaches the UI callback in accept-edits mode')
+  assert.equal(h.manager.get('antigravity-session-permission').selections[0].runMode, 'accept-edits')
   assert.equal(h.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_DONE && item.payload.sessionId === 'antigravity-session-permission'), false, 'default write remains pending until the user chooses')
   const response = await h.invoke(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, { sessionId: 'antigravity-session-permission', requestId: 'req-1', optionId: 'allow' })
   assert.equal(response.ok, true)
@@ -523,4 +525,59 @@ test('agent: ACP image block uses data/mimeType and rejects oversized or incompl
     { type: 'text', text: 'color' }, { type: 'image', data: 'AA==', mimeType: 'image/png' },
   ])
   assert.throws(() => toAcpPromptContent({ images: [{ base64: 'AA==' }] }), error => error.code === 'AGY_INVALID_IMAGE')
+})
+
+
+test('agent: account logout and in-app auth window IPC are account-only and clean the environment', async () => {
+  const apiHarness = harness({ authMode: 'apiKey' })
+  apiHarness.agent.setupAntigravityHandlers({ ipcMain })
+  assert.deepEqual(await apiHarness.invoke(ANTIGRAVITY_CHANNELS.LOGOUT), { ok: false, reason: 'account_mode_required' })
+
+  const logoutCalls = []
+  const windowCalls = []
+  let loggedIn = true
+  const h = harness({
+    authMode: 'account',
+    getFullEnvImpl: () => ({ GEMINI_API_KEY: 'inherited-secret', PATH: 'fixture' }),
+    probeLoginStatusImpl: async () => ({ loggedIn, status: loggedIn ? 'logged_in' : 'logged_out', account: 'user@example.com' }),
+    logoutImpl: async (executablePath, options) => {
+      logoutCalls.push({ executablePath, env: options.env })
+      loggedIn = false
+      return { ok: true, status: 'logged_out' }
+    },
+    authWindowOpenerFactory: () => ({
+      openAntigravityAuthWindow: url => { windowCalls.push(['open', url]); return { ok: true, reused: false } },
+      closeAntigravityAuthWindow: () => { windowCalls.push(['close']) },
+    }),
+  })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  const status = await h.invoke(ANTIGRAVITY_CHANNELS.GET_LOGIN_STATUS)
+  assert.equal(status.loggedIn, true)
+  assert.equal(status.account, 'user@example.com')
+  const openResult = await h.invoke(ANTIGRAVITY_CHANNELS.OPEN_AUTH_WINDOW, 'https://accounts.google.com/o/oauth2/auth')
+  assert.deepEqual(openResult, { ok: true, reused: false })
+  assert.deepEqual(windowCalls[0], ['open', 'https://accounts.google.com/o/oauth2/auth'])
+  const result = await h.invoke(ANTIGRAVITY_CHANNELS.LOGOUT)
+  assert.deepEqual(result, { ok: true, loggedIn: false })
+  assert.equal(logoutCalls.length, 1)
+  assert.equal(logoutCalls[0].executablePath, '/agy')
+  for (const key of Object.keys(logoutCalls[0].env)) assert.doesNotMatch(key, /^(gemini_api_key|google_gemini_base_url)$/i)
+  assert.equal(logoutCalls[0].env.PATH, 'fixture')
+  assert.ok(windowCalls.some(([kind]) => kind === 'close'), 'successful logout closes the auth window')
+  // 已经登出：直接返回 alreadyLoggedOut，不再调用 CLI
+  assert.deepEqual(await h.invoke(ANTIGRAVITY_CHANNELS.LOGOUT), { ok: true, alreadyLoggedOut: true, loggedIn: false })
+  assert.equal(logoutCalls.length, 1)
+})
+
+test('agent: AGY runtime default run mode is accept-edits while explicit default still passes through', async () => {
+  const conf = memoryConf()
+  const config = createAntigravityRuntimeConfig({ conf, repository: { read: async () => null } })
+  assert.equal((await config.readRequestRuntime()).runMode, 'accept-edits')
+  assert.equal((await config.readPublicConfig()).runMode, 'accept-edits')
+  config.writeAuthMode('account')
+  assert.equal((await config.readRequestRuntime()).runMode, 'accept-edits')
+  await config.writeApiConfig({ runMode: 'default' })
+  assert.equal((await config.readRequestRuntime()).runMode, 'default', 'explicit default is preserved')
+  await config.writeApiConfig({ runMode: 'accept-edits' })
+  assert.equal((await config.readRequestRuntime()).runMode, 'accept-edits')
 })

@@ -19,7 +19,7 @@ const MINDCRAFT_SETTING_FIELDS = [
 
 function normalizeCodebuddyPermissionMode(value) {
   const raw = String(value || '').trim();
-  return VALID_PERMISSION_MODES.includes(raw) ? raw : 'readonly';
+  return VALID_PERMISSION_MODES.includes(raw) ? raw : 'auto';
 }
 
 function normalizeCodebuddyUrl(value) {

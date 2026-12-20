@@ -26,9 +26,9 @@ test('codebuddy is a valid agent type in the DB schema enum', () => {
 test('permission mode normalizes to the two-tier run_mode (A.4 decision)', () => {
   assert.equal(normalizeCodebuddyPermissionMode('auto'), 'auto')
   assert.equal(normalizeCodebuddyPermissionMode('readonly'), 'readonly')
-  assert.equal(normalizeCodebuddyPermissionMode('yolo'), 'readonly')
-  assert.equal(normalizeCodebuddyPermissionMode(''), 'readonly')
-  assert.equal(normalizeCodebuddyPermissionMode(undefined), 'readonly')
+  assert.equal(normalizeCodebuddyPermissionMode('yolo'), 'auto')
+  assert.equal(normalizeCodebuddyPermissionMode(''), 'auto')
+  assert.equal(normalizeCodebuddyPermissionMode(undefined), 'auto')
 })
 
 test('url normalization strips whitespace but keeps the full endpoint path', () => {
@@ -70,11 +70,11 @@ test('legacy provider payload round-trips through the storage shape', () => {
   assert.equal(back.note, '智谱双协议')
 })
 
-test('invalid permission mode falls back to readonly through the full shape', () => {
+test('invalid permission mode falls back to editable auto through the full shape', () => {
   const { config } = normalizeCodebuddyProviderStorageShape({
     provider: { key: 'k', url: 'u', model: 'm', permissionMode: 'dangerous' },
   })
-  assert.equal(config.permissionMode, 'readonly')
+  assert.equal(config.permissionMode, 'auto')
 })
 
 test('stored config maps to transport runtime (env-var injection contract, A.7)', () => {
@@ -106,12 +106,12 @@ test('editing the default model adds it to CC Switch models and runtime import s
   assert.equal(toCodebuddyRuntime({ key: 'fixture', authMode: 'account' }).authMode, 'apiKey')
 })
 
-test('empty row config degrades to readonly empty runtime', () => {
+test('empty row config degrades to editable auto empty runtime', () => {
   assert.deepEqual(toCodebuddyRuntime({}), {
     apiKey: '',
     baseUrl: '',
     model: '',
-    permissionMode: 'readonly',
+    permissionMode: 'auto',
     effort: '',
     api: 'openai-completions',
     authMode: 'apiKey',

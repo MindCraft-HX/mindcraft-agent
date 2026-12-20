@@ -63,7 +63,7 @@ test('capabilities: incompatible result expires after the short TTL', async () =
 
 test('capabilities: login --status is read-only and distinguishes logged in/out/error', async () => {
   const loggedIn = await probeAntigravityLoginStatus('/agy', { platform: 'linux', execFileImpl: fakeExec({ loginCode: 0 }) })
-  assert.deepEqual(loggedIn, { loggedIn: true, status: 'logged_in', output: 'Logged in' })
+  assert.deepEqual(loggedIn, { loggedIn: true, status: 'logged_in', account: '', output: 'Logged in' })
   const loggedOut = await probeAntigravityLoginStatus('/agy', { platform: 'linux', execFileImpl: fakeExec({ loginCode: 1 }) })
   assert.equal(loggedOut.loggedIn, false)
   const failed = await probeAntigravityLoginStatus('/agy', {

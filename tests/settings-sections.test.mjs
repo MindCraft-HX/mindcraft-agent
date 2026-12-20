@@ -400,3 +400,48 @@ test('CliEnvironmentSetting shows npm and path row by default and hides them whe
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(calls.at(-1), ['check', false])
 })
+
+
+test('AccountLoginSection renders the signed-in status card, logout/switch actions and collapsible paste area', async () => {
+  const { component } = loadSfc('AccountLoginSection', 'b1-account-status')
+  const signedIn = await renderComponent(component, {
+    title: 'T',
+    loggedIn: true,
+    badgeClass: 'ok',
+    badgeText: '已登录',
+    accountText: '••••1234',
+    accountDetail: 'user@example.com',
+    modelSummary: '可用模型 18 个（含 1 个免费模型）',
+  })
+  assert.match(signedIn, /data-testid="account-login-status"/)
+  assert.match(signedIn, /data-testid="account-login-account">••••1234<\/div>/)
+  assert.match(signedIn, /user@example\.com/)
+  assert.match(signedIn, /可用模型 18 个/)
+  assert.match(signedIn, /data-testid="account-login-logout"/)
+  assert.match(signedIn, /data-testid="account-login-switch"/)
+  assert.equal(signedIn.includes('data-testid="account-login-start"'), false, 'signed-in state uses switch/logout instead of start')
+
+  const loggingOut = await renderComponent(component, {
+    title: 'T', loggedIn: true, accountText: '已登录', loggingOut: true,
+  })
+  assert.match(loggingOut, /<button(?=[^>]*data-testid="account-login-logout")(?=[^>]*disabled)[^>]*>正在退出…/)
+  assert.match(loggingOut, /data-testid="account-login-progress"/)
+
+  const paste = await renderComponent(component, {
+    title: 'T', showPaste: true, pasteLabel: '粘贴授权码', pasteValue: '', pasteCollapsed: true,
+  })
+  assert.match(paste, /<details[^>]*class="account-paste"[^>]*data-testid="account-login-paste"/)
+  assert.match(paste, /account-paste-summary/)
+  assert.equal(paste.includes('<details class="account-paste" data-testid="account-login-paste" open>'), false)
+})
+
+test('UsageMethodSection keeps shared theme variables only and adds hover/active transitions', () => {
+  const usage = read(`${COMPONENTS}UsageMethodSection.vue`)
+  const variables = new Set([...usage.matchAll(/var\((--cc-[a-z0-9-]+)\)/g)].map(match => match[1]))
+  for (const theme of ['light', 'dark', 'blue', 'brown']) {
+    const css = read(`src/styles/cc-theme-${theme}.css`)
+    for (const variable of variables) {
+      assert.match(css, new RegExp(`${variable}\\s*:`), `${theme} 主题缺少 ${variable}`)
+    }
+  }
+})

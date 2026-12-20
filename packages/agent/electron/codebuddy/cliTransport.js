@@ -116,7 +116,7 @@ function buildCodebuddyCliArgs({
   threadId = '',
   model = '',
   effort = '',
-  permissionMode = PERMISSION_MODES.READONLY,
+  permissionMode = PERMISSION_MODES.AUTO,
   additionalDirectories = [],
   capabilities = null,
   inputFormat = '',

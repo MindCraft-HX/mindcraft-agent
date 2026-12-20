@@ -221,12 +221,12 @@ test('secret value appears exactly once in the export SQL (no new plaintext path
   assert.equal(count, 1);
 });
 
-test('unknown permissionMode falls back to readonly on export', () => {
+test('unknown permissionMode falls back to editable auto on export', () => {
   const insert = buildCodebuddyProviderInsert(
     { ...LEGACY_PROVIDER, permissionMode: 'yolo' }, 0, { includeSecrets: true },
   );
   const parsed = parseCcSwitchExport(insert);
-  assert.equal(parsed.providers[0].config.permissionMode, 'readonly');
+  assert.equal(parsed.providers[0].config.permissionMode, 'auto');
 });
 
 test('latest WorkBuddy fixture round-trips every model/meta field and redacts nested API keys', () => {

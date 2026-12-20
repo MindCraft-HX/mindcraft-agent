@@ -129,7 +129,7 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     { id: 'accept-edits', labelKey: 'agent.antigravityRunModeAcceptEdits' },
     { id: 'plan', labelKey: 'agent.antigravityRunModePlan' },
   ],
-  defaultRunMode: 'default',
+  defaultRunMode: 'accept-edits',
   // Suggestions for when the session capabilities are unavailable (AGY default-model verification report §4.1,
   // test-results/agy-models/report.md). Model ids are the base names the CLI session offers. Default gemini-4-carbon;
   // others gemini-4-neon, gemini-4-hydrogen, gemini-3.8-flash; gemini-3.1-pro is kept for compatibility only
@@ -296,7 +296,8 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
         start: 'antigravityLoginStart',
         cancel: 'antigravityLoginCancel',
         submit: 'antigravityLoginSubmit',
-        openAuthWindow: 'openExternalWindow',
+        logout: 'antigravityLogout',
+        openAuthWindow: 'antigravityOpenAuthWindow',
         onState: 'onAntigravityLoginState',
       },
       i18n: {
@@ -309,6 +310,10 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
           start: 'agent.accountLogin',
           starting: 'agent.loginStarting',
           cancel: 'agent.cbLoginCancel',
+          accountInfo: 'agent.loginAccountInfo',
+          logout: 'agent.loginLogout',
+          loggingOut: 'agent.loginLoggingOut',
+          switchAccount: 'agent.loginSwitchAccount',
           submit: 'agent.submitAuthorization',
           openSystem: 'agent.cbLoginOpenSystem',
           copy: 'agent.cbLoginCopyUrl',

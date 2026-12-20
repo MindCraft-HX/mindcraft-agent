@@ -47,6 +47,23 @@ function combineStdoutAndStderr(execFileImpl) {
   })
 }
 
+/** 从 `agy login --status` 输出中提取可展示的账号名（如 `Logged in as name.`）。 */
+function parseAntigravityLoginAccount(output = '') {
+  const text = String(output || '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ' ').trim()
+  const patterns = [
+    /(?:Logged\s+in\s+as|Signed\s+in\s+as)\s+([^\r\n]+?)\.?\s*$/im,
+    /(?:已登录(?:为|账号)?|登录为)[:：]?\s*([^\r\n]+?)[。.]?\s*$/m,
+  ]
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    if (match) {
+      const account = String(match[1] || '').trim()
+      if (account) return account.slice(0, 200)
+    }
+  }
+  return ''
+}
+
 function probeAntigravityLoginStatus(executablePath, {
   env = process.env,
   execFileImpl = execFile,
@@ -59,15 +76,46 @@ function probeAntigravityLoginStatus(executablePath, {
       encoding: 'utf8', timeout: timeoutMs, windowsHide: true, env,
     }, (error, stdout, stderr) => {
       const output = `${stdout || ''}${stderr || ''}`.trim()
-      if (!error) return resolve({ loggedIn: true, status: 'logged_in', output: maskSecret(output).slice(0, 500) })
+      if (!error) {
+        return resolve({
+          loggedIn: true,
+          status: 'logged_in',
+          account: parseAntigravityLoginAccount(output),
+          output: maskSecret(output).slice(0, 500),
+        })
+      }
       if (error.code === 1 || error.code === '1') {
-        return resolve({ loggedIn: false, status: 'logged_out', output: maskSecret(output).slice(0, 500) })
+        return resolve({ loggedIn: false, status: 'logged_out', account: '', output: maskSecret(output).slice(0, 500) })
       }
       return resolve({
         loggedIn: false,
         status: 'error',
+        account: '',
         output: maskSecret(output).slice(0, 500),
         error: maskSecret(error.message || String(error)),
+      })
+    })
+  })
+}
+
+/** 退出登录：执行 `agy logout`，清理由 CLI 管理的凭据。 */
+function logoutAntigravity(executablePath, {
+  env = process.env,
+  execFileImpl = execFile,
+  platform = process.platform,
+  timeoutMs = 15000,
+} = {}) {
+  const resolved = resolveExecutableCommand(executablePath, ['logout'], platform)
+  return new Promise(resolve => {
+    execFileImpl(resolved.command, resolved.args, {
+      encoding: 'utf8', timeout: timeoutMs, windowsHide: true, env,
+    }, (error, stdout, stderr) => {
+      const output = `${stdout || ''}${stderr || ''}`.trim()
+      if (!error) return resolve({ ok: true, status: 'logged_out', output: maskSecret(output).slice(0, 500) })
+      return resolve({
+        ok: false,
+        status: 'error',
+        error: maskSecret(error.message || output || String(error)),
       })
     })
   })
@@ -118,6 +166,8 @@ module.exports = {
   probeAntigravityCapabilities,
   getAntigravityCapabilities,
   probeAntigravityLoginStatus,
+  parseAntigravityLoginAccount,
+  logoutAntigravity,
   clearAntigravityCapabilitiesCache,
   missingRequiredCapabilities: probe.missingRequiredCapabilities,
   normalizeAntigravityVersion: normalizeVersion,

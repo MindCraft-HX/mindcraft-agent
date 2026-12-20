@@ -36,9 +36,17 @@
             :url="loginUrl"
             :url-hint="$t(accountLoginText.urlHintKey)"
             :labels="accountLoginLabels"
+            :logged-in="loginLoggedIn"
+            :account-text="loginAccountText"
+            :account-detail="loginAccountDetail"
+            :model-summary="loginModelSummary"
+            :logging-out="loginLoggingOut"
+            :refreshing="loginRefreshing"
             @start="startLogin"
             @cancel="cancelLogin"
             @refresh="refreshLoginStatus"
+            @logout="logoutAccount"
+            @switch-account="switchAccount"
             @copy="copyAuthUrl"
             @open="openAuthUrl"
             @open-system="openAuthUrlInSystemBrowser"
@@ -144,6 +152,11 @@ const accountLoginLabels = {
   open: 'agent.cbLoginOpenUrl',
   copyOk: 'agent.cbLoginUrlCopied',
   copyFail: 'agent.cbLoginUrlCopyFailed',
+  accountInfo: 'agent.loginAccountInfo',
+  logout: 'agent.loginLogout',
+  loggingOut: 'agent.loginLoggingOut',
+  switchAccount: 'agent.loginSwitchAccount',
+  pasteSection: 'agent.loginPasteSection',
   ...(accountLoginSetting.i18n?.labels || {}),
 }
 const channelCopy = {
@@ -234,36 +247,68 @@ const loginState = ref('idle')
 const authorizationUrl = ref('')
 const loginStarting = ref(false)
 const loginError = ref('')
-const loginStatus = ref({ hasStorage: false, cliFound: false, official: false, apiKeySource: '', model: '' })
+const loginStatus = ref({
+  hasStorage: false, cliFound: false, official: false, loggedIn: false,
+  apiKeySource: '', model: '', account: { name: '', id: '' },
+  credentialStatus: '', modelCount: 0, freeModelCount: 0,
+})
 const lastTerminalState = ref('')
+const loginLoggingOut = ref(false)
+const loginRefreshing = ref(false)
 
+const loginLoggedIn = computed(() => loginStatus.value.loggedIn === true || loginStatus.value.official === true)
 const loginNeedsReauth = computed(() => computeLoginNeedsReauth({
   lastTerminalState: lastTerminalState.value,
-  official: loginStatus.value.official,
+  official: loginStatus.value.official || loginLoggedIn.value,
   hasApiKey: Boolean(loginStatus.value.hasApiKey),
 }))
 const loginBadgeClass = computed(() => computeLoginBadge({
-  official: loginStatus.value.official,
+  official: loginStatus.value.official || loginLoggedIn.value,
   hasApiKey: Boolean(loginStatus.value.hasApiKey),
 }).cls)
 const loginBadgeText = computed(() => t(computeLoginBadge({
-  official: loginStatus.value.official,
+  official: loginStatus.value.official || loginLoggedIn.value,
   hasApiKey: Boolean(loginStatus.value.hasApiKey),
 }).textKey))
 const loginModelText = computed(() => (
-  loginStatus.value.official && loginStatus.value.model
+  loginLoggedIn.value && loginStatus.value.model
     ? t('agent.cbLoginModel', { model: loginStatus.value.model })
     : ''
 ))
+// 登录状态卡片：账号名拿不到时展示脱敏账号尾号，再拿不到就明确显示“已登录”。
+const loginAccountText = computed(() => {
+  if (!loginLoggedIn.value) return ''
+  const account = loginStatus.value.account || {}
+  return account.name || account.id || t('agent.loginAccountSignedIn')
+})
+const loginAccountDetail = computed(() => {
+  if (!loginLoggedIn.value) return ''
+  const account = loginStatus.value.account || {}
+  if (account.name && account.id) return account.id
+  if (loginStatus.value.credentialStatus === 'missing') return t('agent.loginCredentialMissing')
+  return ''
+})
+const loginModelSummary = computed(() => {
+  if (!loginLoggedIn.value) return ''
+  const count = Number(loginStatus.value.modelCount) || 0
+  if (count <= 0) return ''
+  const free = Number(loginStatus.value.freeModelCount) || 0
+  return free > 0
+    ? t('agent.loginModelSummaryFree', { count, free })
+    : t('agent.loginModelSummary', { count })
+})
 const loginBusy = computed(() => isBusyLoginState(loginState.value))
 const loginWaiting = computed(() => loginState.value === 'starting' || loginState.value === 'negotiating')
 const loginUrl = computed(() => (loginState.value === 'url-ready' ? authorizationUrl.value : ''))
 const loginErrorText = computed(() => (
   loginState.value === 'failed' ? (loginError.value || t('agent.cbLoginFailed')) : ''
 ))
-const loginWarningText = computed(() => (
-  loginNeedsReauth.value && loginState.value !== 'failed' ? t('agent.cbLoginExpired') : ''
-))
+const loginWarningText = computed(() => {
+  if (loginState.value === 'failed') return ''
+  if (loginNeedsReauth.value) return t('agent.cbLoginExpired')
+  if (loginLoggedIn.value && loginStatus.value.credentialStatus === 'missing') return t('agent.loginCredentialMissing')
+  return ''
+})
 
 let _offLoginState = null
 
@@ -352,12 +397,57 @@ async function cancelLogin() {
 }
 
 async function refreshLoginStatus() {
+  loginRefreshing.value = true
   try {
     const status = await window.electronAPI?.codebuddyLoginGetStatus?.()
     if (status) loginStatus.value = status
-    if (status?.official) lastTerminalState.value = 'logged-in'
+    if (status?.official || status?.loggedIn) lastTerminalState.value = 'logged-in'
     restoreInProgressLogin(status?.loginProgress)
-  } catch (_) {}
+  } catch (_) {
+  } finally {
+    loginRefreshing.value = false
+  }
+}
+
+/** 退出当前账号：主进程走 CLI TUI /logout 清理凭据。返回是否成功。 */
+async function performLogout() {
+  if (loginLoggingOut.value) return false
+  loginLoggingOut.value = true
+  loginError.value = ''
+  try {
+    const result = await window.electronAPI?.codebuddyLogout?.()
+    if (result?.ok === false) {
+      loginState.value = 'failed'
+      loginError.value = result.reason === 'cli_not_found'
+        ? t('agent.cbLoginCliNotFound')
+        : (result.error || t('agent.loginLogoutFailed'))
+      return false
+    }
+    lastTerminalState.value = ''
+    authorizationUrl.value = ''
+    loginError.value = ''
+    loginState.value = 'idle'
+    if (!result?.alreadyLoggedOut) ElMessage.success(t('agent.loginLogoutSuccess'))
+    await refreshLoginStatus()
+    emit('providerActivated')
+    return true
+  } catch (error) {
+    loginState.value = 'failed'
+    loginError.value = error?.message || t('agent.loginLogoutFailed')
+    return false
+  } finally {
+    loginLoggingOut.value = false
+  }
+}
+
+async function logoutAccount() {
+  await performLogout()
+}
+
+async function switchAccount() {
+  if (loginLoggingOut.value || loginStarting.value) return
+  const loggedOut = await performLogout()
+  if (loggedOut) await startLogin()
 }
 
 /**

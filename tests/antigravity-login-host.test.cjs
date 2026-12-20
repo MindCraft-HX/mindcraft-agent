@@ -74,3 +74,136 @@ test('cancel terminates only the owned login process and never reports success',
   assert.equal(events.includes('logged-in'), false)
   assert.equal(events.at(-1), 'cancelled')
 })
+
+
+const {
+  parseAntigravityLoginAccount,
+  logoutAntigravity,
+  probeAntigravityLoginStatus,
+} = require('../packages/agent/electron/antigravity/cliCapabilities')
+const {
+  isAntigravityAuthUrl,
+  createAntigravityAuthWindowOpener,
+} = require('../packages/agent/electron/antigravity/authWindow')
+
+test('authorization URL extraction also accepts antigravity.google domains', () => {
+  assert.equal(
+    extractAuthorizationUrl('open https://antigravity.google/oauth?code=fixture'),
+    'https://antigravity.google/oauth?code=fixture',
+  )
+  assert.equal(extractAuthorizationUrl('https://evil.example/oauth?code=x'), '')
+})
+
+test('antigravity login status parses account names from CLI output and never leaks secrets', async () => {
+  assert.equal(parseAntigravityLoginAccount('Logged in as user@example.com.'), 'user@example.com')
+  assert.equal(parseAntigravityLoginAccount('\x1b[32mSigned in as Fixture User\x1b[0m'), 'Fixture User')
+  assert.equal(parseAntigravityLoginAccount('Not logged in'), '')
+
+  let seenArgs = null
+  const ok = await probeAntigravityLoginStatus('/fixture/agy', {
+    platform: 'linux',
+    execFileImpl: (command, args, _opts, cb) => {
+      seenArgs = { command, args }
+      cb(null, 'Logged in as user@example.com.', '')
+    },
+  })
+  assert.deepEqual(seenArgs.args, ['login', '--status'])
+  assert.equal(ok.loggedIn, true)
+  assert.equal(ok.account, 'user@example.com')
+
+  const loggedOut = await probeAntigravityLoginStatus('/fixture/agy', {
+    platform: 'linux',
+    execFileImpl: (_command, _args, _opts, cb) => {
+      const error = new Error('exit 1'); error.code = 1
+      cb(error, '', 'Not logged in')
+    },
+  })
+  assert.equal(loggedOut.loggedIn, false)
+  assert.equal(loggedOut.status, 'logged_out')
+})
+
+test('logoutAntigravity runs agy logout and reports errors', async () => {
+  let seen = null
+  const ok = await logoutAntigravity('/fixture/agy', {
+    platform: 'linux',
+    execFileImpl: (command, args, opts, cb) => {
+      seen = { command, args, opts }
+      cb(null, 'Signed out', '')
+    },
+  })
+  assert.equal(ok.ok, true)
+  assert.deepEqual(seen.args, ['logout'])
+  const failed = await logoutAntigravity('/fixture/agy', {
+    platform: 'linux',
+    execFileImpl: (_command, _args, _opts, cb) => cb(new Error('logout exploded'), '', ''),
+  })
+  assert.equal(failed.ok, false)
+  assert.equal(failed.status, 'error')
+  assert.match(failed.error, /logout exploded/)
+})
+
+test('antigravity auth window only accepts trusted https hosts and hardens the window', () => {
+  assert.equal(isAntigravityAuthUrl('https://accounts.google.com/o/oauth2/auth'), true)
+  assert.equal(isAntigravityAuthUrl('https://antigravity.google/oauth'), true)
+  assert.equal(isAntigravityAuthUrl('https://sub.antigravity.google/x'), true)
+  assert.equal(isAntigravityAuthUrl('http://accounts.google.com/o/oauth2/auth'), false)
+  assert.equal(isAntigravityAuthUrl('https://evil.example/x'), false)
+  assert.equal(isAntigravityAuthUrl('javascript:alert(1)'), false)
+
+  const created = []
+  class FakeWindow {
+    constructor(options) {
+      this.options = options
+      this.destroyed = false
+      this.handlers = {}
+      this.loaded = []
+      this.webContents = {
+        handlers: {},
+        on: (name, cb) => { this.webContents.handlers[name] = cb },
+        setWindowOpenHandler: cb => { this.webContents.windowOpenHandler = cb },
+      }
+      created.push(this)
+    }
+    on(name, cb) { this.handlers[name] = cb }
+    loadURL(url) { this.loaded.push(url) }
+    show() {}
+    focus() {}
+    isDestroyed() { return this.destroyed }
+    isMinimized() { return false }
+    setMenu() {}
+    close() { this.destroyed = true; this.handlers.closed?.() }
+  }
+  const permissions = []
+  const openedExternal = []
+  const opener = createAntigravityAuthWindowOpener({
+    BrowserWindow: FakeWindow,
+    session: {
+      fromPartition: () => ({
+        setPermissionRequestHandler: handler => permissions.push(handler),
+        setPermissionCheckHandler: () => {},
+      }),
+    },
+    shell: { openExternal: url => openedExternal.push(url) },
+  })
+  assert.deepEqual(opener.openAntigravityAuthWindow('https://evil.example/x'), { ok: false, reason: 'untrusted_url' })
+  assert.equal(created.length, 0)
+  const first = opener.openAntigravityAuthWindow('https://accounts.google.com/o/oauth2/auth')
+  assert.equal(first.ok, true)
+  assert.equal(created.length, 1)
+  assert.equal(created[0].options.webPreferences.partition, 'antigravity-auth')
+  assert.equal(permissions.length >= 1, true)
+  const denied = []
+  permissions[0](null, 'media', allowed => denied.push(allowed))
+  assert.deepEqual(denied, [false])
+  const blocked = { preventDefaultCalled: false, preventDefault() { this.preventDefaultCalled = true } }
+  created[0].webContents.handlers['will-navigate'](blocked, 'http://insecure.example')
+  assert.equal(blocked.preventDefaultCalled, true)
+  created[0].webContents.windowOpenHandler({ url: 'https://accounts.google.com/popup' })
+  assert.deepEqual(openedExternal, ['https://accounts.google.com/popup'])
+  const again = opener.openAntigravityAuthWindow('https://antigravity.google/oauth')
+  assert.deepEqual(again, { ok: true, reused: true })
+  assert.equal(created.length, 1)
+  assert.deepEqual(created[0].loaded, ['https://accounts.google.com/o/oauth2/auth', 'https://antigravity.google/oauth'])
+  opener.closeAntigravityAuthWindow()
+  assert.equal(created[0].isDestroyed(), true)
+})

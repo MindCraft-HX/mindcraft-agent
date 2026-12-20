@@ -275,10 +275,10 @@ function mirrorDeclaredModels(provider, kind) {
 function applyLegacyProviderDefaults(provider, kind) {
   if (kind === 'antigravity') {
     provider.thoughtLevel = provider.effort !== undefined ? provider.effort : (provider.thoughtLevel || '')
-    provider.runMode = ['default', 'accept-edits', 'plan'].includes(provider.runMode) ? provider.runMode : 'default'
+    provider.runMode = ['default', 'accept-edits', 'plan'].includes(provider.runMode) ? provider.runMode : 'accept-edits'
     provider.noProxy = provider.noProxy !== false
   } else if (kind === 'codebuddy') {
-    provider.permissionMode = provider.permissionMode === 'auto' ? 'auto' : 'readonly'
+    provider.permissionMode = provider.permissionMode === 'readonly' ? 'readonly' : 'auto'
   }
 }
 
@@ -286,11 +286,11 @@ function legacyRead(provider, kind) {
   const read = genericRead(provider)
   if (kind === 'antigravity') {
     read.effort = read.effort || read.thoughtLevel || ''
-    read.runMode = ['default', 'accept-edits', 'plan'].includes(read.runMode) ? read.runMode : 'default'
+    read.runMode = ['default', 'accept-edits', 'plan'].includes(read.runMode) ? read.runMode : 'accept-edits'
     read.noProxy = read.noProxy !== false
   } else if (kind === 'codebuddy') {
     read.effort = read.effort || ''
-    read.permissionMode = read.permissionMode === 'auto' ? 'auto' : 'readonly'
+    read.permissionMode = read.permissionMode === 'readonly' ? 'readonly' : 'auto'
   }
   return read
 }
@@ -300,11 +300,11 @@ function legacyWrite(currentDraft, ctx, kind) {
   if (kind === 'antigravity') {
     row.effort = currentDraft.effort !== undefined ? currentDraft.effort : ''
     row.thoughtLevel = row.effort
-    row.runMode = ['default', 'accept-edits', 'plan'].includes(currentDraft.runMode) ? currentDraft.runMode : 'default'
+    row.runMode = ['default', 'accept-edits', 'plan'].includes(currentDraft.runMode) ? currentDraft.runMode : 'accept-edits'
     row.noProxy = currentDraft.noProxy !== false
   } else if (kind === 'codebuddy') {
     row.effort = currentDraft.effort !== undefined ? currentDraft.effort : ''
-    row.permissionMode = currentDraft.permissionMode === 'auto' ? 'auto' : 'readonly'
+    row.permissionMode = currentDraft.permissionMode === 'readonly' ? 'readonly' : 'auto'
   }
   return row
 }
@@ -434,7 +434,7 @@ function addProvider() {
     name: '', note: '', url: '', key: '', effort: '',
     model: String(defaults.model || ''),
     models: Array.isArray(defaults.models) ? [...defaults.models] : [],
-    ...(kind === 'antigravity' ? { runMode: 'default', noProxy: true } : kind === 'codebuddy' ? { permissionMode: 'readonly' } : {}),
+    ...(kind === 'antigravity' ? { runMode: 'accept-edits', noProxy: true } : kind === 'codebuddy' ? { permissionMode: 'auto' } : {}),
   })
   draftHadApiKey.value = false
   draft.value.hasApiKey = false

@@ -103,7 +103,7 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
     { id: 'readonly', labelKey: 'agent.runModeReadonly', queryValue: 'readonly' },
     { id: 'auto', labelKey: 'agent.runModeAuto', queryValue: 'auto' },
   ],
-  defaultRunMode: 'readonly',
+  defaultRunMode: 'auto',
   toolbar: {
     runMode: true,
     effort: true,
@@ -140,7 +140,7 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
     const config = await invoke('getApiConfig') || {}
     return {
       ...config,
-      runMode: config.permissionMode === 'auto' ? 'auto' : 'readonly',
+      runMode: config.permissionMode === 'readonly' ? 'readonly' : 'auto',
       effort: config.effort || '',
     }
   },
@@ -253,6 +253,7 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
         getStatus: 'codebuddyLoginGetStatus',
         start: 'codebuddyLoginStart',
         cancel: 'codebuddyLoginCancel',
+        logout: 'codebuddyLogout',
         openAuthWindow: 'codebuddyOpenAuthWindow',
         onState: 'onCodebuddyLoginState',
       },
@@ -265,6 +266,10 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
           start: 'agent.cbLoginStart',
           starting: 'agent.cbLoginStarting',
           cancel: 'agent.cbLoginCancel',
+          accountInfo: 'agent.loginAccountInfo',
+          logout: 'agent.loginLogout',
+          loggingOut: 'agent.loginLoggingOut',
+          switchAccount: 'agent.loginSwitchAccount',
         },
       },
     },

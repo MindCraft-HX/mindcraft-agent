@@ -99,8 +99,24 @@ const { LOGIN_HOST_STATES } = realLoginHost
 const loginHostCalls = []
 let loginHostOnStart = null
 let loginProbeCalls = 0
+const logoutHostCalls = []
+let logoutHostOnStart = null
+let logoutHostOutcome = { ok: true, state: 'done' }
 stubModule(path.join(ELECTRON_DIR, 'codebuddy', 'loginHost.js'), {
   LOGIN_HOST_STATES,
+  createCodebuddyLogoutHost(options) {
+    const host = {
+      options,
+      async start() {
+        logoutHostCalls.push(options)
+        if (logoutHostOnStart) await logoutHostOnStart(options)
+        options.onState?.(logoutHostOutcome.state || 'done')
+        return logoutHostOutcome
+      },
+      cancel() {},
+    }
+    return host
+  },
   createCodebuddyLoginHost(options) {
     const host = {
       options,
@@ -1365,4 +1381,137 @@ test('D5: deleting a chat whose transcript is already gone keeps clearing record
   assert.equal(res.deletedTranscript, false)
   assert.equal(res.deletedRecords > 0, true)
   assert.equal(sessionRegistry.findSessionRecordByProvider({ agent: 'codebuddy', cliSessionId: 'gone' }), null)
+})
+
+
+// ---------------------------------------------------------------------------
+// 账号目录模型、登出 IPC、默认高权限（2026-12-20 修复）
+// ---------------------------------------------------------------------------
+
+function writeAccountCatalogEntry(homeDir, models = ['hy4flash', 'hy4flash-free', 'glm-5.3']) {
+  const storageDir = path.join(homeDir, '.codebuddy', 'local_storage')
+  fs.mkdirSync(storageDir, { recursive: true })
+  const payload = [{
+    userId: 'user-catalog-9876',
+    ts: 1700000000000,
+    data: {
+      agents: [{ name: 'cli', models }],
+      models: [
+        { id: 'hy4flash', name: 'Hy4 Flash', credits: 'x1.00' },
+        { id: 'hy4flash-free', name: 'Hy4 Flash Free', credits: 'x0.00' },
+        { id: 'glm-5.3', name: 'GLM 5.3', credits: 'x2.00' },
+      ],
+    },
+  }]
+  fs.writeFileSync(path.join(storageDir, 'entry_account.info'), JSON.stringify(payload).padEnd(4096, ' '))
+}
+
+test('account mode models come from the CLI catalog: GET_API_CONFIG and LIST_AVAILABLE_MODELS never report 未配置 / static list', async () => {
+  const storageDir = path.join(tmpHome, '.codebuddy', 'local_storage')
+  fs.rmSync(storageDir, { recursive: true, force: true })
+  const getApiConfig = handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]
+  const listModels = handlers[CODEBUDDY_CHANNELS.LIST_AVAILABLE_MODELS]
+  const loginGetStatus = handlers[CODEBUDDY_CHANNELS.LOGIN_GET_STATUS]
+  try {
+    const emptyConfig = await getApiConfig()
+    assert.equal(emptyConfig.loggedIn, false)
+    assert.deepEqual(emptyConfig.modelOptions, [])
+    assert.equal(emptyConfig.model, '')
+    assert.deepEqual((await listModels()).models, [])
+    assert.equal((await listModels()).available, false)
+
+    writeAccountCatalogEntry(tmpHome)
+    await handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG](null, { model: '' })
+    const config = await getApiConfig()
+    assert.equal(config.loggedIn, true)
+    assert.equal(config.model, 'hy4flash-free', 'defaults to the catalog free model')
+    assert.equal(config.modelOptions[0], 'hy4flash-free')
+    assert.deepEqual(config.modelOptions, ['hy4flash-free', 'hy4flash', 'hy4flash-free', 'glm-5.3'].filter((v, i, a) => a.indexOf(v) === i))
+    assert.deepEqual(config.account, { name: '', id: '••••9876' })
+    assert.deepEqual(config.modelCatalog, { total: 3, free: 1, updatedAt: 1700000000000 })
+    assert.equal(JSON.stringify(config).includes('user-catalog-9876'), false, 'raw account id stays in main process')
+    const listed = await listModels()
+    assert.deepEqual(listed.models, ['hy4flash', 'hy4flash-free', 'glm-5.3'])
+    assert.equal(listed.available, true)
+    assert.equal(listed.source, 'catalog')
+
+    // 用户已选模型：保留用户选择，但仍可看到完整目录。
+    await handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG](null, { model: 'glm-5.3' })
+    const chosen = await getApiConfig()
+    assert.equal(chosen.model, 'glm-5.3')
+    assert.ok(chosen.modelOptions.includes('glm-5.3'))
+
+    // LOGIN_GET_STATUS 只读本地状态：不启动 CLI 探活，账号/模型数量来自本地目录。
+    const probesBefore = loginProbeCalls
+    const status = await loginGetStatus()
+    assert.equal(status.loggedIn, true)
+    assert.equal(status.status, 'logged_in')
+    assert.equal(status.modelCount, 3)
+    assert.equal(status.freeModelCount, 1)
+    assert.equal(status.model, 'hy4flash-free')
+    assert.deepEqual(status.account, { name: '', id: '••••9876' })
+    assert.equal(loginProbeCalls, probesBefore, 'LOGIN_GET_STATUS must not probe the CLI')
+    await handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG](null, { model: '' })
+  } finally {
+    fs.rmSync(storageDir, { recursive: true, force: true })
+  }
+})
+
+test('LOGOUT IPC: account-only, uses the TUI logout host, closes the auth window and reports failures masked', async () => {
+  const logout = handlers[CODEBUDDY_CHANNELS.LOGOUT]
+  assert.ok(logout, 'LOGOUT handler must be registered')
+  const storageDir = path.join(tmpHome, '.codebuddy', 'local_storage')
+  fs.rmSync(storageDir, { recursive: true, force: true })
+  try {
+    // API Key 模式拒绝
+    await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'apiKey' })
+    assert.deepEqual(await logout(), { ok: false, reason: 'account_mode_required' })
+    await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'account' })
+
+    // 未登录：直接 ok + alreadyLoggedOut
+    assert.deepEqual(await logout(), { ok: true, alreadyLoggedOut: true })
+
+    writeAccountCatalogEntry(tmpHome)
+    const callsBefore = logoutHostCalls.length
+    const closesBefore = authWindowCalls.close
+    logoutHostOutcome = { ok: true, state: 'done' }
+    logoutHostOnStart = async () => { fs.rmSync(storageDir, { recursive: true, force: true }) }
+    const okResult = await logout()
+    assert.deepEqual(okResult, { ok: true, loggedIn: false })
+    assert.equal(logoutHostCalls.length, callsBefore + 1)
+    const opts = logoutHostCalls.at(-1)
+    assert.equal(opts.executablePath, 'C:/fake/codebuddy.cmd')
+    assert.equal(opts.env.CODEBUDDY_API_KEY, undefined, 'account logout never injects channel credentials')
+    assert.equal(opts.env.CODEBUDDY_BASE_URL, undefined)
+    assert.equal(authWindowCalls.close, closesBefore + 1, 'terminal logout closes the auth window')
+
+    // 失败：错误信息脱敏（不把密钥原样透出）
+    writeAccountCatalogEntry(tmpHome)
+    logoutHostOutcome = { ok: false, reason: 'logout_timeout', error: 'failed with secret sk-sensitive-should-mask' }
+    const failed = await logout()
+    assert.equal(failed.ok, false)
+    assert.equal(failed.reason, 'logout_timeout')
+    assert.equal(JSON.stringify(failed).includes('sk-sensitive-should-mask'), false)
+  } finally {
+    logoutHostOnStart = null
+    logoutHostOutcome = { ok: true, state: 'done' }
+    fs.rmSync(storageDir, { recursive: true, force: true })
+    await handlers[CODEBUDDY_CHANNELS.SET_AUTH_MODE](null, { authMode: 'account' })
+  }
+})
+
+test('account mode default permission is editable auto across runtime config and GET_API_CONFIG', async () => {
+  const storageDir = path.join(tmpHome, '.codebuddy', 'local_storage')
+  fs.rmSync(storageDir, { recursive: true, force: true })
+  try {
+    const config = await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()
+    assert.equal(config.permissionMode, 'auto')
+    // 显式 readonly 仍然保留（用户主动选择的低权限档不被吞掉）
+    await handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG](null, { permissionMode: 'readonly' })
+    assert.equal((await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()).permissionMode, 'readonly')
+    await handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG](null, { permissionMode: '' })
+    assert.equal((await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()).permissionMode, 'auto')
+  } finally {
+    fs.rmSync(storageDir, { recursive: true, force: true })
+  }
 })

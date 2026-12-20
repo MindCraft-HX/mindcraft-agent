@@ -1341,7 +1341,7 @@ test('account login state comes from the existing read-only checks: Antigravity 
   assert.equal(codeBuddyPanelProfile.settings.accountLogin.ipc.getStatus, 'codebuddyLoginGetStatus')
   assert.equal(codeBuddyPanelProfile.settings.accountLogin.ipc.onState, 'onCodebuddyLoginState')
   // 主进程只在账号模式附带这个字段，并且只看 local_storage 的登录标志条目（不启动 CLI、不发起登录）。
-  assert.match(read('packages/agent/electron/codebuddyAgent.js'), /\.\.\.\(rt\.authMode === 'account' \? \{ loggedIn: checkCodebuddyLoginStorage\(\) \} : \{\}\)/)
+  assert.match(read('packages/agent/electron/codebuddyAgent.js'), /\.\.\.\(rt\.authMode === 'account' \? \{[\s\S]*?loggedIn: Boolean\(accountState\?\.loggedIn\)[\s\S]*?\} : \{\}\)/)
 })
 
 // ── 鉴权失败（401 / 403）说人话（2026-12-18 真机回归第 6 节第 2 条）──

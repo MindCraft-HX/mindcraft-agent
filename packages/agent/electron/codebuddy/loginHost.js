@@ -259,10 +259,198 @@ function createCodebuddyLoginHost(options = {}) {
   };
 }
 
+/** 退出登录（`/logout`）托管进程状态。 */
+const LOGOUT_HOST_STATES = Object.freeze({
+  IDLE: 'idle',
+  STARTING: 'starting',
+  NEGOTIATING: 'negotiating',
+  WAITING: 'waiting',
+  DONE: 'done',
+  FAILED: 'failed',
+  CANCELLED: 'cancelled',
+});
+
+const DEFAULT_LOGOUT_TEXT_PATTERN = /(?:logged\s+out|signed\s+out|已退出(?:登录)?|退出登录成功|登出成功)/i;
+
+/**
+ * In-App Logout 托管（CLI 没有顶层 logout 命令，TUI 的 `/logout` 才会清理凭据）：
+ * node-pty 拉起交互式 `codebuddy`，确认信任对话框后发送 `/logout`，轮询只读登录态
+ * 直到CLI 写入 `.logged-out` 标记并使凭据失效。不直接改用户凭据文件。
+ *
+ * @param {object} options
+ * @param {string} options.executablePath
+ * @param {string} [options.cwd]
+ * @param {object} [options.env]
+ * @param {Function} options.spawnPty
+ * @param {() => boolean} options.readLoggedInState 只读登录态；返回 false 表示已退出
+ * @param {(state:string, payload?:object) => void} [options.onState]
+ * @param {(ms:number) => Promise<void>} [options.delay]
+ * @returns {{ start: () => Promise<{ok:boolean, reason?:string, state?:string, error?:string}>, cancel: () => void, get state(): string }}
+ */
+function createCodebuddyLogoutHost(options = {}) {
+  const {
+    executablePath,
+    cwd,
+    env,
+    spawnPty,
+    readLoggedInState = () => true,
+    delay = (ms) => new Promise(resolve => { setTimeout(resolve, ms); }),
+    onState = () => {},
+    logoutTextPattern = DEFAULT_LOGOUT_TEXT_PATTERN,
+  } = options;
+  const cfg = {
+    trustSettleDelayMs: 1200,
+    retryDelayMs: 600,
+    maxRetries: 3,
+    pollIntervalMs: 350,
+    timeoutMs: 20000,
+    ...(options.timings || {}),
+  };
+  let pty = null;
+  let state = LOGOUT_HOST_STATES.IDLE;
+  let terminal = false;
+  let exited = false;
+  let outputTail = '';
+  let resolveRun = null;
+  let settled = false;
+
+  function setState(next, payload = {}) {
+    if (terminal) return;
+    state = next;
+    try { onState(next, payload); } catch (_) {}
+  }
+
+  function killPty() {
+    if (!pty) return;
+    try { pty.kill(); } catch (_) {}
+    pty = null;
+  }
+
+  function settle(result) {
+    if (settled) return;
+    settled = true;
+    terminal = true;
+    killPty();
+    const finish = resolveRun;
+    resolveRun = null;
+    if (finish) finish(result);
+  }
+
+  function finish(next, payload = {}) {
+    if (terminal) return;
+    state = next;
+    try { onState(next, payload); } catch (_) {}
+    const ok = next === LOGOUT_HOST_STATES.DONE;
+    settle({
+      ok,
+      state: next,
+      ...(ok ? {} : { reason: String(payload.reason || next), error: String(payload.error || '') }),
+    });
+  }
+
+  function handleData(chunk) {
+    if (terminal) return;
+    outputTail = `${outputTail}${stripAnsi(chunk)}`.slice(-512);
+    if (logoutTextPattern && logoutTextPattern.test(outputTail)) {
+      // TUI 文案到达时不立刻判成功：以只读登录态为准（文案可能出现在旧输出重绘里）
+      pollLoggedOutOnce();
+    }
+  }
+
+  function pollLoggedOutOnce() {
+    try {
+      if (readLoggedInState() === false) {
+        finish(LOGOUT_HOST_STATES.DONE);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function cancel() {
+    if (terminal) return;
+    finish(LOGOUT_HOST_STATES.CANCELLED, { reason: 'user_cancelled' });
+  }
+
+  async function run() {
+    if (!executablePath) {
+      finish(LOGOUT_HOST_STATES.FAILED, { reason: 'cli_not_found' });
+      return;
+    }
+    setState(LOGOUT_HOST_STATES.STARTING);
+    try {
+      const created = spawnPty
+        ? spawnPty(executablePath, [], { name: 'xterm-256color', cwd, env, cols: 120, rows: 30 })
+        : null;
+      if (!created) throw new Error('pty factory unavailable');
+      pty = created;
+    } catch (error) {
+      finish(LOGOUT_HOST_STATES.FAILED, { reason: 'pty-spawn-failed', error: error?.message || String(error) });
+      return;
+    }
+    if (typeof pty.onData === 'function') pty.onData(handleData);
+    else if (pty.on && typeof pty.on === 'function') pty.on('data', handleData);
+    const onExit = () => {
+      exited = true;
+      if (terminal) return;
+      if (pollLoggedOutOnce()) return;
+      finish(LOGOUT_HOST_STATES.FAILED, { reason: 'process-exited' });
+    };
+    if (typeof pty.onExit === 'function') pty.onExit(onExit);
+    else if (pty.on && typeof pty.on === 'function') pty.on('exit', onExit);
+
+    setState(LOGOUT_HOST_STATES.NEGOTIATING);
+    await delay(cfg.trustSettleDelayMs);
+    if (terminal) return;
+    try { pty?.write?.('\r'); } catch (_) {}
+    await delay(cfg.retryDelayMs / 4);
+    if (terminal) return;
+    const write = (data) => { if (!terminal && pty) { try { pty.write(data); } catch (_) {} } };
+    const deadline = Date.now() + cfg.timeoutMs;
+    let retries = 0;
+    setState(LOGOUT_HOST_STATES.WAITING);
+    while (!terminal && Date.now() < deadline) {
+      if (retries < cfg.maxRetries) {
+        retries += 1;
+        write('/logout');
+        await delay(Math.min(120, cfg.retryDelayMs / 4));
+        write('\r');
+      }
+      if (pollLoggedOutOnce()) return;
+      if (exited && !terminal) {
+        if (!pollLoggedOutOnce()) finish(LOGOUT_HOST_STATES.FAILED, { reason: 'process-exited' });
+        return;
+      }
+      await delay(cfg.pollIntervalMs);
+    }
+    if (!terminal) {
+      if (pollLoggedOutOnce()) return;
+      finish(LOGOUT_HOST_STATES.FAILED, { reason: 'logout-timeout' });
+    }
+  }
+
+  return {
+    get state() { return state; },
+    start() {
+      if (terminal) return Promise.resolve({ ok: state === LOGOUT_HOST_STATES.DONE, state });
+      if (resolveRun) return Promise.resolve({ ok: false, reason: 'already_running', state });
+      return new Promise((resolve) => {
+        resolveRun = resolve;
+        run().catch((error) => {
+          finish(LOGOUT_HOST_STATES.FAILED, { reason: 'logout-error', error: error?.message || String(error) });
+        });
+      });
+    },
+    cancel,
+  };
+}
+
 /**
  * ③ 权威探活：`codebuddy -p` 的 init.apiKeySource 区分鉴权通道
  * （官方登录 = copilot.tencent.com；免登录 = www.codebuddy.ai，A.6/A.7）。
  * 设置页登录状态展示用；与登录托管进程互不依赖。
+ * 注意：应用内登录状态已改读本地登录标志与凭据（见 codebuddy/loginStorage.js），
+ * 不再在设置页启动一次真实的模型请求；此处保留给旧测试与诊断使用。
  */
 async function probeCodebuddyLoginChannel({
   executablePath,
@@ -327,8 +515,11 @@ async function probeCodebuddyLoginChannel({
 
 module.exports = {
   LOGIN_HOST_STATES,
+  LOGOUT_HOST_STATES,
   DEFAULT_SUCCESS_PATTERN,
+  DEFAULT_LOGOUT_TEXT_PATTERN,
   isLoginSuccessText,
   createCodebuddyLoginHost,
+  createCodebuddyLogoutHost,
   probeCodebuddyLoginChannel,
 };

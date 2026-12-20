@@ -63,7 +63,7 @@ module.exports = registerProvider({
     launchResult: 'accepted',
     runMode: {
       values: ['default', 'accept-edits', 'plan'],
-      default: 'default',
+      default: 'accept-edits',
       descriptions: {
         default: '按会话权限策略确认写入与命令',
         'accept-edits': '自动接受工作区文件修改',
@@ -118,7 +118,7 @@ module.exports = registerProvider({
         url,
         model: String(runtime?.model || '').trim(),
         thoughtLevel: String(runtime?.thoughtLevel || '').trim(),
-        runMode: String(runtime?.runMode || 'default'),
+        runMode: String(runtime?.runMode || 'accept-edits'),
         noProxy: runtime?.noProxy !== false,
         website: '',
         note: '',

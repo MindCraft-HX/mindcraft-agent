@@ -3,7 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
-const { ipcMain, BrowserWindow } = require('electron')
+const { ipcMain, BrowserWindow, session, shell } = require('electron')
 const { t: lt } = require('./localeHelper')
 const { getFullEnv } = require('./shared/shellPathHelper')
 const { registerCliEnvironmentIpc } = require('./shared/cliEnvironmentIpc')
@@ -20,7 +20,7 @@ const {
   isInstallingAntigravity,
   setInstallingAntigravity,
 } = require('./antigravity/environment')
-const { getAntigravityCapabilities, probeAntigravityLoginStatus } = require('./antigravity/cliCapabilities')
+const { getAntigravityCapabilities, probeAntigravityLoginStatus, logoutAntigravity } = require('./antigravity/cliCapabilities')
 const { checkAntigravityReadiness } = require('./antigravity/readiness')
 const { AntigravityTransportManager, publicTransportError, buildAntigravityAcpEnv } = require('./antigravity/acpTransport')
 const { createCliExecutor } = require('./shared/cliExecutor')
@@ -39,6 +39,7 @@ const { fetchAntigravityLatestVersion, installAntigravityCli, installFailureReas
 const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers')
 const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe')
 const { createAntigravityLoginHost } = require('./antigravity/loginHost')
+const { createAntigravityAuthWindowOpener } = require('./antigravity/authWindow')
 const { omitEnvironmentKeys } = require('./shared/envCredentials')
 
 const RUN_FINALIZE_LIMIT_MS = 2500
@@ -113,6 +114,8 @@ function createAntigravityAgent({
   finalizeLimitMs = RUN_FINALIZE_LIMIT_MS,
   loginHostFactory = createAntigravityLoginHost,
   probeLoginStatusImpl = probeAntigravityLoginStatus,
+  logoutImpl = logoutAntigravity,
+  authWindowOpenerFactory = createAntigravityAuthWindowOpener,
   execFileImpl,
   // 测试注入：假的 https 与更短的超时 / 进度间隔。生产环境不传，用的是 installAntigravityCli 的默认值。
   installCliOptions = {},
@@ -127,6 +130,7 @@ function createAntigravityAgent({
   let ephemeralSequence = 0
   let panelStore = null
   let loginHostInstance = null
+  let authWindowOpener = null
   // 进行中的 CLI 安装；CANCEL_INSTALL 靠它中止下载，安装结束时清空。
   let installController = null
 
@@ -227,6 +231,18 @@ function createAntigravityAgent({
 
   function accountEnvironment() {
     return omitEnvironmentKeys(getFullEnvImpl(), ['GEMINI_API_KEY', 'GOOGLE_GEMINI_BASE_URL'])
+  }
+
+  function getAuthWindowOpener() {
+    if (!authWindowOpener) {
+      authWindowOpener = authWindowOpenerFactory({
+        BrowserWindow,
+        getParentWindow: () => (typeof BrowserWindow?.getFocusedWindow === 'function' ? BrowserWindow.getFocusedWindow() : null),
+        session,
+        shell,
+      })
+    }
+    return authWindowOpener
   }
 
   async function prepareRuntime() {
@@ -851,6 +867,9 @@ function createAntigravityAgent({
               if (status.loggedIn === true) await refreshRuntimeConfiguration()
             })().catch(() => {})
           }
+          if (['logged-in', 'failed', 'cancelled'].includes(state)) {
+            try { getAuthWindowOpener().closeAntigravityAuthWindow() } catch (_) {}
+          }
           if (['logged-in', 'failed', 'cancelled'].includes(state) && loginHostInstance === host) loginHostInstance = null
         },
       })
@@ -867,7 +886,31 @@ function createAntigravityAgent({
       if (!loginHostInstance) return { ok: false, reason: 'not_running' }
       const result = loginHostInstance.cancel()
       loginHostInstance = null
+      try { getAuthWindowOpener().closeAntigravityAuthWindow() } catch (_) {}
       return result
+    })
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.OPEN_AUTH_WINDOW, (_, url) => {
+      try {
+        return getAuthWindowOpener().openAntigravityAuthWindow(url)
+      } catch (error) {
+        return { ok: false, reason: 'open_failed', error: maskSecret(error?.message || String(error), '') }
+      }
+    })
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.LOGOUT, async () => {
+      const authMode = (runtimeConfig.ensureAuthMode ? await runtimeConfig.ensureAuthMode() : runtimeConfig.readAuthMode?.() || (await runtimeConfig.readRequestRuntime()).authMode || 'apiKey')
+      if (authMode !== 'account') return { ok: false, reason: 'account_mode_required' }
+      if (loginHostInstance) return { ok: false, reason: 'already_running' }
+      const executablePath = await findExecutable()
+      if (!executablePath) return { ok: false, reason: 'cli_not_found' }
+      const status = await probeLoginStatusImpl(executablePath, { env: accountEnvironment() })
+      if (!status.loggedIn) return { ok: true, alreadyLoggedOut: true, loggedIn: false }
+      const result = await logoutImpl(executablePath, { env: accountEnvironment(), execFileImpl })
+      if (result.ok) {
+        try { getAuthWindowOpener().closeAntigravityAuthWindow() } catch (_) {}
+        await refreshRuntimeConfiguration().catch(() => {})
+        return { ok: true, loggedIn: false }
+      }
+      return { ok: false, status: result.status || 'error', error: result.error || '' }
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.AGENT_QUERY, handleAgentQuery)
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.AGENT_ABORT, (_, chatKey) => abortRun(String(chatKey || '')))
@@ -945,6 +988,7 @@ function createAntigravityAgent({
   async function resetAntigravityRuntime() {
     try { loginHostInstance?.cancel?.() } catch (_) {}
     loginHostInstance = null
+    try { authWindowOpener?.closeAntigravityAuthWindow?.() } catch (_) {}
     const active = [...runs.values()]
     for (const run of active) {
       run.abortRequested = true

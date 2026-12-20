@@ -13,7 +13,7 @@ function cloneJson(value) {
 
 export function normalizeAntigravityRunMode(value) {
   const mode = String(value ?? '').trim()
-  return ANTIGRAVITY_RUN_MODES.includes(mode) ? mode : 'default'
+  return ANTIGRAVITY_RUN_MODES.includes(mode) ? mode : 'accept-edits'
 }
 
 function mirrorGatewayModels(provider) {

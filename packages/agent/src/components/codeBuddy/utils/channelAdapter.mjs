@@ -13,7 +13,7 @@ function cloneJson(value) {
 }
 
 export function normalizeCodebuddyPermissionMode(value) {
-  return String(value ?? '').trim() === 'auto' ? 'auto' : 'readonly'
+  return String(value ?? '').trim() === 'readonly' ? 'readonly' : 'auto'
 }
 
 function mirrorSettingsModels(provider) {

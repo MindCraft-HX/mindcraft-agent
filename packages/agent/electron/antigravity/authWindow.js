@@ -1,0 +1,146 @@
+'use strict'
+
+/**
+ * Antigravity 授权页应用内窗口（与 WorkBuddy 授权窗口同一套加固）。
+ *
+ * - isAntigravityAuthUrl：白名单域校验，只接受 Google 登录域（accounts.google.com、*.google.com）
+ *   与 Antigravity 官方域（antigravity.google、*.antigravity.google）的 https 地址。
+ * - createAntigravityAuthWindowOpener：单例窗口、独立内存 session、权限全拒、弹窗改道系统浏览器、
+ *   窗口内导航只放行 https、标题固定。
+ */
+
+const AUTH_HOST_EXACT = ['accounts.google.com', 'antigravity.google']
+const AUTH_HOST_SUFFIXES = ['.google.com', '.antigravity.google']
+const AUTH_SESSION_PARTITION = 'antigravity-auth'
+const AUTH_WINDOW_TITLE = 'Antigravity 登录'
+
+function parseTrustedUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null
+  try {
+    return new URL(String(raw).trim())
+  } catch (_) {
+    return null
+  }
+}
+
+function isAntigravityAuthUrl(raw) {
+  const parsed = parseTrustedUrl(raw)
+  if (!parsed || parsed.protocol !== 'https:') return false
+  const host = String(parsed.hostname || '').toLowerCase()
+  return AUTH_HOST_EXACT.includes(host)
+    || AUTH_HOST_SUFFIXES.some(suffix => host.endsWith(suffix) && host.length > suffix.length)
+}
+
+function isHttpsUrl(raw) {
+  const parsed = parseTrustedUrl(raw)
+  return Boolean(parsed) && parsed.protocol === 'https:'
+}
+
+function createAntigravityAuthWindowOpener({
+  BrowserWindow, getParentWindow = null, session = null, shell = null,
+} = {}) {
+  let win = null
+
+  function resolveParent() {
+    try {
+      if (typeof getParentWindow !== 'function') return null
+      const parent = getParentWindow()
+      if (parent && !parent.isDestroyed?.()) return parent
+    } catch (_) {}
+    return null
+  }
+
+  function denyAllPermissionsOnAuthSession() {
+    if (!session || typeof session.fromPartition !== 'function') return
+    const authSession = session.fromPartition(AUTH_SESSION_PARTITION)
+    if (!authSession) return
+    if (typeof authSession.setPermissionRequestHandler === 'function') {
+      authSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    }
+    if (typeof authSession.setPermissionCheckHandler === 'function') {
+      authSession.setPermissionCheckHandler(() => false)
+    }
+  }
+
+  function redirectToSystemBrowser(rawUrl) {
+    if (!isHttpsUrl(rawUrl) || !shell || typeof shell.openExternal !== 'function') return false
+    try {
+      shell.openExternal(String(rawUrl).trim())
+      return true
+    } catch (_) {
+      return false
+    }
+  }
+
+  function hardenWindow(target) {
+    if (typeof target.on === 'function') {
+      target.on('page-title-updated', (event) => event.preventDefault())
+    }
+    const contents = target.webContents
+    if (!contents || typeof contents.on !== 'function') return
+    const allowHttpsOnly = (event, url) => {
+      const targetUrl = typeof url === 'string' && url ? url : String(event?.url || '')
+      if (!isHttpsUrl(targetUrl)) event.preventDefault()
+    }
+    contents.on('will-navigate', allowHttpsOnly)
+    contents.on('will-redirect', allowHttpsOnly)
+    if (typeof contents.setWindowOpenHandler === 'function') {
+      contents.setWindowOpenHandler(({ url } = {}) => {
+        redirectToSystemBrowser(url)
+        return { action: 'deny' }
+      })
+    }
+  }
+
+  function openAntigravityAuthWindow(rawUrl) {
+    if (!isAntigravityAuthUrl(rawUrl)) return { ok: false, reason: 'untrusted_url' }
+    const url = String(rawUrl).trim()
+    if (win && !win.isDestroyed()) {
+      try { win.loadURL(url) } catch (_) {}
+      try {
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+      } catch (_) {}
+      return { ok: true, reused: true }
+    }
+    const parent = resolveParent()
+    win = new BrowserWindow({
+      width: 480,
+      height: 640,
+      title: AUTH_WINDOW_TITLE,
+      autoHideMenuBar: true,
+      ...(parent ? { parent } : {}),
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        partition: AUTH_SESSION_PARTITION,
+      },
+    })
+    denyAllPermissionsOnAuthSession()
+    win.setMenu?.(null)
+    win.on?.('closed', () => { win = null })
+    hardenWindow(win)
+    try { win.loadURL(url) } catch (_) {}
+    win.show?.()
+    return { ok: true, reused: false }
+  }
+
+  function closeAntigravityAuthWindow() {
+    try {
+      if (win && !win.isDestroyed()) win.close()
+    } catch (_) {}
+    win = null
+  }
+
+  return { openAntigravityAuthWindow, closeAntigravityAuthWindow }
+}
+
+module.exports = {
+  isAntigravityAuthUrl,
+  createAntigravityAuthWindowOpener,
+  AUTH_HOST_EXACT,
+  AUTH_HOST_SUFFIXES,
+  AUTH_SESSION_PARTITION,
+}

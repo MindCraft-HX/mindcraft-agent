@@ -21,7 +21,7 @@ function extractAuthorizationUrl(text) {
     const trimmed = candidate.replace(/[),.;!?]+$/, '')
     try {
       const url = new URL(trimmed)
-      if (url.protocol === 'https:' && /(^|\.)google\.com$/i.test(url.hostname)) return url.toString()
+      if (url.protocol === 'https:' && /(^|\.)(google\.com|antigravity\.google)$/i.test(url.hostname)) return url.toString()
     } catch (_) { /* ignore partial URL chunks */ }
   }
   return ''

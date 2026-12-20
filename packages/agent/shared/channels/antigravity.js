@@ -26,6 +26,8 @@ module.exports = {
   LOGIN_CANCEL: { api: 'antigravityLoginCancel' },
   LOGIN_SUBMIT: { api: 'antigravityLoginSubmit' },
   LOGIN_STATE: { api: 'onAntigravityLoginState', kind: 'on' },
+  LOGOUT: { api: 'antigravityLogout' },
+  OPEN_AUTH_WINDOW: { api: 'antigravityOpenAuthWindow' },
   AGENT_QUERY: { api: 'antigravityAgentQuery' },
   AGENT_ABORT: { api: 'antigravityAgentAbort' },
   AGENT_ACTIVE_RUNS: { api: 'antigravityAgentActiveRuns' },

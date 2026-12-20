@@ -35,20 +35,29 @@
             :hint="$t(accountLoginText.hintKey)"
             :busy="loginBusy"
             :starting="loginStarting"
+            :refreshing="loginChecking"
             :error="loginError"
+            :warning="loginWarning"
             :url="authorizationUrl"
             :url-hint="$t(accountLoginText.urlHintKey)"
             :show-paste="loginBusy"
             :paste-label="$t(accountLoginText.pasteLabelKey)"
             :paste-value="authorizationCode"
             :labels="accountLoginLabels"
+            :logged-in="loginLoggedIn"
+            :account-text="loginAccountText"
+            :account-detail="loginAccountDetail"
+            :model-summary="loginModelSummary"
+            :logging-out="loginLoggingOut"
             @start="startLogin"
             @cancel="cancelLogin"
             @refresh="refreshLoginStatus"
+            @logout="logoutAccount"
+            @switch-account="switchAccount"
             @submit="submitAuthorizationCode"
             @copy="copyAuthorizationUrl"
             @open="openAuthorizationUrl"
-            @open-system="openAuthorizationUrl"
+            @open-system="openAuthorizationUrlInSystemBrowser"
             @update:pasteValue="authorizationCode = $event"
           />
         </template>
@@ -145,6 +154,11 @@ const accountLoginLabels = {
   open: 'agent.cbLoginOpenUrl',
   copyOk: 'agent.cbLoginUrlCopied',
   copyFail: 'agent.cbLoginUrlCopyFailed',
+  accountInfo: 'agent.loginAccountInfo',
+  logout: 'agent.loginLogout',
+  loggingOut: 'agent.loginLoggingOut',
+  switchAccount: 'agent.loginSwitchAccount',
+  pasteSection: 'agent.loginPasteSection',
   ...(accountLoginSetting.i18n?.labels || {}),
 }
 const channelCopy = {
@@ -186,13 +200,34 @@ const sessionModels = computed(() => selectors.value.model.options)
 const loginChecking = ref(false)
 const loginStarting = ref(false)
 const loginSubmitting = ref(false)
-const loginStatus = ref({ status: 'logged_out', loggedIn: false })
+const loginLoggingOut = ref(false)
+const loginStatus = ref({ status: 'logged_out', loggedIn: false, account: '' })
 const loginState = ref('idle')
 const loginError = ref('')
 const authorizationUrl = ref('')
 const authorizationCode = ref('')
+const lastLoggedIn = ref(false)
+const loginLoggedIn = computed(() => loginStatus.value.loggedIn === true)
 const loginBadge = computed(() => antigravityLoginBadge(loginStatus.value))
 const loginBusy = computed(() => ['starting', 'url-ready', 'awaiting-code', 'completing'].includes(loginState.value))
+const loginAccountText = computed(() => {
+  if (!loginLoggedIn.value) return ''
+  return String(loginStatus.value.account || '').trim() || t('agent.loginAccountSignedIn')
+})
+const loginAccountDetail = computed(() => {
+  if (!loginLoggedIn.value) return ''
+  if (loginStatus.value.account) return t('agent.antigravitySubscriptionLogin')
+  return ''
+})
+const loginModelSummary = computed(() => {
+  if (!loginLoggedIn.value || !loginStatus.value.model) return ''
+  return t('agent.cbLoginModel', { model: loginStatus.value.model })
+})
+const loginWarning = computed(() => {
+  if (loginState.value === 'failed' || loginBusy.value) return ''
+  if (lastLoggedIn.value && !loginLoggedIn.value) return t('agent.cbLoginExpired')
+  return ''
+})
 let offLoginState = null
 
 async function loadAuthMode() {
@@ -252,6 +287,7 @@ async function refreshLoginStatus() {
     loginStatus.value = await window.electronAPI?.antigravityGetLoginStatus?.() || { status: 'error', loggedIn: false }
     if (loginStatus.value.loggedIn && !loginBusy.value) {
       loginState.value = 'logged-in'
+      lastLoggedIn.value = true
     } else if (!loginBusy.value && loginStatus.value.loginProgress?.state) {
       loginState.value = loginStatus.value.loginProgress.state
       authorizationUrl.value = loginStatus.value.loginProgress.authorizationUrl || ''
@@ -261,6 +297,46 @@ async function refreshLoginStatus() {
   } finally {
     loginChecking.value = false
   }
+}
+
+async function performLogout() {
+  if (loginLoggingOut.value) return false
+  loginLoggingOut.value = true
+  loginError.value = ''
+  try {
+    const result = await window.electronAPI?.antigravityLogout?.()
+    if (result?.ok === false) {
+      loginState.value = 'failed'
+      loginError.value = result.reason === 'cli_not_found'
+        ? t('agent.antigravityLoginCliNotFound')
+        : (result.error || t('agent.loginLogoutFailed'))
+      return false
+    }
+    lastLoggedIn.value = false
+    loginState.value = 'idle'
+    authorizationUrl.value = ''
+    authorizationCode.value = ''
+    if (!result?.alreadyLoggedOut) ElMessage.success(t('agent.loginLogoutSuccess'))
+    await refreshLoginStatus()
+    emit('providerActivated')
+    return true
+  } catch (error) {
+    loginState.value = 'failed'
+    loginError.value = String(error?.message || error || t('agent.loginLogoutFailed'))
+    return false
+  } finally {
+    loginLoggingOut.value = false
+  }
+}
+
+async function logoutAccount() {
+  await performLogout()
+}
+
+async function switchAccount() {
+  if (loginLoggingOut.value || loginStarting.value || loginBusy.value) return
+  const loggedOut = await performLogout()
+  if (loggedOut) await startLogin()
 }
 
 async function startLogin() {
@@ -317,6 +393,7 @@ function applyLoginState(data = {}) {
     authorizationUrl.value = ''
     authorizationCode.value = ''
     loginError.value = ''
+    lastLoggedIn.value = true
     ElMessage.success(t(accountLoginText.successKey))
     void refreshLoginStatus()
     emit('providerActivated')
@@ -332,7 +409,17 @@ function openCliGuide() {
   window.electronAPI?.openExternalWindow?.('https://antigravity.google/docs/cli/reference')
 }
 
-function openAuthorizationUrl() {
+async function openAuthorizationUrl() {
+  if (!authorizationUrl.value) return
+  // 优先应用内授权窗口（白名单域）；不可用或被拒时回退系统浏览器。
+  let result = null
+  try {
+    result = await window.electronAPI?.antigravityOpenAuthWindow?.(authorizationUrl.value)
+  } catch (_) {}
+  if (!result?.ok) window.electronAPI?.openExternalWindow?.(authorizationUrl.value)
+}
+
+function openAuthorizationUrlInSystemBrowser() {
   if (authorizationUrl.value) window.electronAPI?.openExternalWindow?.(authorizationUrl.value)
 }
 

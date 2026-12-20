@@ -688,7 +688,7 @@ describe('T2 同级能力覆盖矩阵（基线模式）', () => {
       ['default', 'accept-edits', 'plan'],
       ['readonly', 'auto'],
     ), (p) => p.runModes.map((m) => m.id)],
-    ['defaultRunMode', T('edit_automatically', '', 'default', 'readonly'), (p) => p.defaultRunMode],
+    ['defaultRunMode', T('edit_automatically', '', 'accept-edits', 'auto'), (p) => p.defaultRunMode],
     ['entries.plugins', T(true, true, false, false), (p) => Boolean(p.entries.plugins?.apiPrefix)],
     ['entries.skills', T(true, true, false, false), (p) => Boolean(p.entries.skills?.apiPrefix)],
     ['entries.sessionInstruction', T(true, true, false, false), (p) => Boolean(p.entries.sessionInstruction)],

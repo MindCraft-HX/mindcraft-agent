@@ -137,7 +137,7 @@ module.exports = registerProvider({
         key,
         url,
         model: String(runtime?.model || '').trim(),
-        permissionMode: runtime?.permissionMode === 'auto' ? 'auto' : 'readonly',
+        permissionMode: runtime?.permissionMode === 'readonly' ? 'readonly' : 'auto',
         effort: String(runtime?.effort || '').trim(),
         authMode: String(runtime?.authMode || '').trim(),
         models: Array.isArray(runtime?.models) ? runtime.models : [],

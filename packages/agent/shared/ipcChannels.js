@@ -459,6 +459,7 @@ const CODEBUDDY_CHANNELS = createLegacyProviderChannelGroup({
   LOGIN_STATE: 'codebuddy:login-state',
   LOGIN_GET_STATUS: 'codebuddy:login-get-status',
   OPEN_AUTH_WINDOW: 'codebuddy:open-auth-window',
+  LOGOUT: 'codebuddy:logout',
 
   // 渠道连通性探测 + 模型列表（设置页“测试连接 / 获取模型列表”共用；见 shared/channelProbe.js）
   PROBE_CHANNEL: 'codebuddy:probe-channel',
