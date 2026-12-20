@@ -1795,3 +1795,19 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - 补充对照：打包版自身两轮采集（claude-code 20 张）逐字节一致；源码第二轮（claude-code 20 张）对打包 18 一致 + 1 像素零差异 + 1 不同（`claude-code/17-composer-mention-popup`，弹层文字灰度/次像素抗锯齿差异，结构事实 0 差异）；源码第三轮完整采集 68 张与打包第一轮 68 / 68 逐字节一致（`claude-code/05-settings-unconfigured` 该轮采集失败 `capture-empty`，该张在第一轮为一致）。资产在本机 `test-results/wb8/`（不入库）。
 - 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（未做）。
 - 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
+
+### E.18 打包记录：`1.4.9-wb.9`（2026-12-20）
+
+- 版本号提交是 `97c517f`（`chore(release): bump version to 1.4.9-wb.9`，三处版本一致），打包所用提交即 `97c517f`（基于 `361989a`）。本版包含 wb.8 之后的所有修复：Codex IPC Proxy 不可用修复、密钥显示回退、设置页 UI、会话去重、登录/权限、WB 账号模型与思考强度、模型弹层滚动与常驻思考强度、AGY 登录确认与重复提示、WB 官方积分/套餐入口、工作区 v5 三态布局（左侧全屏/分栏/右侧全屏）、无内容自动打开文档主页、Codex 启动回填恢复等。
+- 命令：`npm run electron:build-beta-win`。产物是 `dist_electron/MindCraft-Agent Setup 1.4.9-wb.9.exe`（168544445 字节，sha256 `94351898f07b9de91c925f2ee4703ec200e9a028005a98c7c6ddeeb805547b92`）和更新清单 `dist_electron/wb.yml`（通道 `wb`）。没有上传 COS。构建脚本去掉了 `package.json` / `package-lock.json` 的末尾换行，已按原样补回；旧包 `1.4.9-wb.8` 的 exe 与 blockmap 已移入 `dist_electron/archive/`。`beta.yml` / `latest.yml` / `media.yml` 是其他通道的旧清单，本次未变。
+- 门禁（在 `97c517f` 上，日志在本机 `test-results/wb9/`，不入库）：
+  - `npm test`：**未通过**。第一段 190 文件 2015 项，2012 通过 / 2 失败 / 0 cancelled / 1 跳过（本机不允许建符号链接的那条）；第二段 50 文件 533 项全部通过；两段都跑完，整体 FAIL（第一段 exit 1）。两项失败是 `packages/agent/electron/db/db.test.js` 的 `T163 parseCcSwitchExport handles ANTHROPIC_API_KEY variant` 与 `T174 Claude SQL export omits MindCraft app language and permission policy from settings_config`：均断言 `config.model` 应为 `sonnet`，实际是档位具体型号（`claude-sonnet-cc` / `claude-sonnet-export`）；单独跑该文件同样 55/57、这两项失败。原因是 `357bffc`（恢复旧版四档模型设置并新增 fable 档）把 config.model 与 ANTHROPIC_MODEL 改为主档位的真实型号 ID，未同步更新这两条断言。按打包会话的约束未修改产品代码和测试。
+  - `test:contract` 204 文件 1788 / 1788。
+  - `npm run build` 通过。
+  - `test:e2e` 完整两遍均 36 通过 / 0 失败 / 0 跳过，退出码 0。
+- 构建源与产物核验（`node test-results/ui-baseline/verify-asar.cjs`）：`win-unpacked/resources/app.asar` 里 `dist/`、`electron/`、`packages/agent/` 共 702 个文件与工作区逐字节一致，没有多也没有少；asar 内 `package.json` 的版本是 `1.4.9-wb.9`；exe 版本资源 ProductName=MindCraft-Agent、FileVersion=1.4.9-wb.9；`wb.yml` 的 version / url / size / sha512 与安装包一致。
+- 打包产物截图对照（blue 主题 69 张，同一提交源码构建 vs 打包版，`test-results/wb9/compare-wb9-vs-pass9.json`）：
+  - 第一轮（源码 `pass9-blue-r2` vs 打包 `wb9-blue`）：54 张逐字节一致，10 张像素零差异（PNG 编码差异），1 张 clock-noise（`claude-code/07-settings-configured`，610 px，发送按钮焦点环），4 张不同：`claude-code/01-project-placeholder`（源码该轮出现首次使用弹框“检测到以下问题：API Key 未配置”，其它轮次没有）、`claude-code/12-composer-configured`、`13-composer-plus-menu`、`14-slash-popup`（打包该轮输入框没有焦点环，源码三轮与打包第二轮都有）。
+  - 补充对照：源码 `pass9-blue`（第一轮，含 1 次 `theme-popover-close` step error）与源码第二轮有 `01-project-placeholder` 及 `shared/01-home` 不同（第一轮瞬时状态）；打包 `wb9-blue` 与打包 `wb9-blue-r2`（claude-code 20 张）有 01 弹框与 12/13/14 焦点环不同（第一轮瞬时状态）；源码 `pass9-blue-r3` 与打包 `wb9-blue-r2`（claude-code 20 张）19 张一致、仅 01（该轮打包有弹框）不同。12/13/14 在源码第三轮与打包第二轮一致，确认第一轮的焦点环差异与 01 弹框均为采集瞬时状态，未见打包产物与源码构建的系统性差异。资产在本机 `test-results/wb9/`（不入库）。
+- 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测。
+- 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
