@@ -430,6 +430,8 @@ const {
 } = require('../packages/agent/electron/codebuddy/loginHost')
 const {
   readCodebuddyLoginState,
+  readLoginStorageFingerprint,
+  readLoginStateFingerprint,
   publicAccountInfo,
   maskAccountId,
 } = require('../packages/agent/electron/codebuddy/loginStorage')
@@ -567,4 +569,142 @@ test('logout host: spawn failure and cancel are reported as failures, never as s
   const result = await pending
   assert.equal(result.ok, false)
   assert.equal(result.reason, 'user_cancelled')
+})
+
+
+// ── 真实登录完成信号：CLI 只写/替换凭据文件、local_storage 不变化 ─────────────────
+
+test('credential write completes login even when the storage fingerprint is unchanged', async () => {
+  const ptyFactory = makeMockPty()
+  const clock = makeManualClock()
+  const states = []
+  let stateFingerprint = 'state-before-scan'
+  let loggedIn = false
+  const host = createCodebuddyLoginHost({
+    executablePath: 'C:/fake/codebuddy.cmd',
+    cwd: 'D:/w',
+    spawnPty: ptyFactory,
+    readLoginStorageFingerprint: () => 'storage-unchanged',
+    readLoginStateFingerprint: () => stateFingerprint,
+    readLoggedInState: () => loggedIn,
+    delay: clock.delay,
+    timings: { storagePollIntervalMs: 5, storagePollTimeoutMs: 1000 },
+    onState: (state, payload) => states.push({ state, payload }),
+  })
+  await host.start()
+  await clock.flush(1)
+  emitUrlSequence(ptyFactory())
+  assert.equal(host.state, LOGIN_HOST_STATES.URL_READY)
+  await sleep(30)
+  assert.equal(host.state, LOGIN_HOST_STATES.URL_READY, 'still waiting before credential lands')
+
+  // 真实 CLI 形态：扫码完成后只写凭据文件（登录标志条目未变）
+  stateFingerprint = 'state-after-credential'
+  loggedIn = true
+  await sleep(40)
+  assert.equal(host.state, LOGIN_HOST_STATES.EXITED)
+  assert.ok(states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN && s.payload.signal === 'login-state'))
+  assert.equal(ptyFactory().killed, true)
+})
+
+test('re-login on an already signed-in machine waits for a fingerprint change, then completes', async () => {
+  const ptyFactory = makeMockPty()
+  const clock = makeManualClock()
+  const states = []
+  let stateFingerprint = 'already-signed-in'
+  const readLoggedInState = () => true
+  const host = createCodebuddyLoginHost({
+    executablePath: 'C:/fake/codebuddy.cmd',
+    cwd: 'D:/w',
+    spawnPty: ptyFactory,
+    readLoginStorageFingerprint: () => 'storage',
+    readLoginStateFingerprint: () => stateFingerprint,
+    readLoggedInState,
+    delay: clock.delay,
+    timings: { storagePollIntervalMs: 5, storagePollTimeoutMs: 1000 },
+    onState: (state, payload) => states.push({ state, payload }),
+  })
+  await host.start()
+  await clock.flush(1)
+  emitUrlSequence(ptyFactory())
+  await sleep(30)
+  assert.equal(host.state, LOGIN_HOST_STATES.URL_READY, 'being logged in before the flow must not auto-complete')
+  stateFingerprint = 'new-account-after-login'
+  await sleep(40)
+  assert.equal(host.state, LOGIN_HOST_STATES.EXITED)
+  assert.ok(states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN && s.payload.signal === 'login-state'))
+})
+
+test('isolated real loginStorage: credential file appearing after URL-ready completes login without storage change', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-cb-realflow-'))
+  try {
+    // 模拟 CLI 启动后已写入账号目录，但凭据目录存在且凭据文件尚未出现（未登录）
+    seedAccountEntry(home)
+    const authDir = path.join(home, 'AppData', 'Local', 'CodeBuddyExtension', 'Data', 'Public', 'auth')
+    fs.mkdirSync(authDir, { recursive: true })
+    const authFile = path.join(authDir, 'Tencent-Cloud.coding-copilot.info')
+    const opts = { homeDir: home, platform: 'win32' }
+    assert.equal(readCodebuddyLoginState(opts).loggedIn, false, 'no credential yet')
+    const storageBefore = readLoginStorageFingerprint(home)
+
+    const ptyFactory = makeMockPty()
+    const clock = makeManualClock()
+    const states = []
+    const host = createCodebuddyLoginHost({
+      executablePath: 'C:/fake/codebuddy.cmd',
+      cwd: 'D:/w',
+      spawnPty: ptyFactory,
+      readLoginStorageFingerprint: () => readLoginStorageFingerprint(home),
+      readLoginStateFingerprint: () => readLoginStateFingerprint(opts),
+      readLoggedInState: () => readCodebuddyLoginState(opts).loggedIn,
+      delay: clock.delay,
+      timings: { storagePollIntervalMs: 10, storagePollTimeoutMs: 1000 },
+      onState: (state, payload) => states.push({ state, payload }),
+    })
+    await host.start()
+    await clock.flush(1)
+    emitUrlSequence(ptyFactory())
+    assert.equal(host.state, LOGIN_HOST_STATES.URL_READY)
+    await sleep(30)
+    assert.equal(host.state, LOGIN_HOST_STATES.URL_READY)
+
+    // 登录完成：仅新增凭据文件；local_storage 条目指纹保持不变（与真实 CLI 产物一致）
+    fs.writeFileSync(authFile, 'fixture-credential-placeholder')
+    assert.equal(readLoginStorageFingerprint(home), storageBefore, 'storage fingerprint unchanged')
+    assert.equal(readCodebuddyLoginState(opts).loggedIn, true)
+    const deadline = Date.now() + 500
+    while (host.state !== LOGIN_HOST_STATES.EXITED && Date.now() < deadline) await sleep(10)
+    assert.equal(host.state, LOGIN_HOST_STATES.EXITED)
+    assert.ok(states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN && s.payload.signal === 'login-state'))
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('process exit right after credential write counts as success, not process-exited failure', async () => {
+  const ptyFactory = makeMockPty()
+  const pty = ptyFactory()
+  const states = []
+  let loggedIn = false
+  const host = createCodebuddyLoginHost({
+    executablePath: 'C:/fake/codebuddy.cmd',
+    cwd: 'D:/w',
+    spawnPty: () => pty,
+    readLoginStorageFingerprint: () => 'storage',
+    readLoginStateFingerprint: () => (loggedIn ? 'after' : 'before'),
+    readLoggedInState: () => loggedIn,
+    delay: async () => {},
+    timings: { storagePollIntervalMs: 500, storagePollTimeoutMs: 1000 },
+    onState: (state, payload) => states.push({ state, payload }),
+  })
+  await host.start()
+  pty.emitData(MENU_TEXT)
+  pty.emitData('Generating login URL...')
+  pty.emitData('Waiting for auth...')
+  pty.emitData(URL_TEXT)
+  assert.equal(host.state, LOGIN_HOST_STATES.URL_READY)
+  loggedIn = true
+  pty.emitExit()
+  assert.ok(states.some(s => s.state === LOGIN_HOST_STATES.LOGGED_IN))
+  assert.equal(states.some(s => s.payload?.reason === 'process-exited'), false)
 })

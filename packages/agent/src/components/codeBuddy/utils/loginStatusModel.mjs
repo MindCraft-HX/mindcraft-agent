@@ -115,3 +115,44 @@ export function computeLoginNeedsReauth({ lastTerminalState = '', official = fal
 export function isBusyLoginState(state) {
   return BUSY_LOGIN_STATES.includes(state)
 }
+
+
+/**
+ * 用只读登录状态对账当前 UI 状态（修复：登录成功后主进程事件丢失/迟到，
+ * 界面停在 url-ready「登录中」，而状态查询已经显示已登录）。
+ *
+ * - 状态确认已登录：无论当前是否 busy，都落到 logged-in；若此前在登录中，
+ *   需要清掉授权链接并回收可能残留的登录托管进程。
+ * - 状态确认未登录而界面还停在 logged-in：回到 idle（例如切页后主进程已登出），
+ *   由过期逻辑决定是否提示重新登录。
+ * - 其余保持当前状态。
+ */
+export function reconcileLoginFromStatus(status = null, currentState = 'idle') {
+  const statusLoggedIn = status?.loggedIn === true || status?.official === true
+  if (statusLoggedIn) {
+    const wasBusy = isBusyLoginState(currentState)
+    return {
+      loggedIn: true,
+      loginState: 'logged-in',
+      clearAuthorizationUrl: wasBusy,
+      stopHost: wasBusy,
+      completedFromBusy: wasBusy,
+    }
+  }
+  if (currentState === 'logged-in') {
+    return {
+      loggedIn: false,
+      loginState: 'idle',
+      clearAuthorizationUrl: true,
+      stopHost: false,
+      completedFromBusy: false,
+    }
+  }
+  return {
+    loggedIn: false,
+    loginState: currentState,
+    clearAuthorizationUrl: false,
+    stopHost: false,
+    completedFromBusy: false,
+  }
+}

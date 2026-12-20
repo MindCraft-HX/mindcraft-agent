@@ -1515,3 +1515,72 @@ test('account mode default permission is editable auto across runtime config and
     fs.rmSync(storageDir, { recursive: true, force: true })
   }
 })
+
+
+test('LOGIN_GET_STATUS reconciles a stale url-ready host when local login state is already confirmed', async () => {
+  const storageDir = path.join(tmpHome, '.codebuddy', 'local_storage')
+  fs.rmSync(storageDir, { recursive: true, force: true })
+  const loginGetStatus = handlers[CODEBUDDY_CHANNELS.LOGIN_GET_STATUS]
+  try {
+    let reconcileReady = false
+    // 用真实 loginHost mock 注入：通过 LOGIN_START 建立进行中的 url-ready 状态
+    resetLoginDoubles((host) => {
+      host.reconcile = () => {
+        if (!reconcileReady) return false
+        host.emit(LOGIN_HOST_STATES.LOGGED_IN, { signal: 'login-state' })
+        host.emit(LOGIN_HOST_STATES.EXITED)
+        return true
+      }
+      host.emit(LOGIN_HOST_STATES.URL_READY, { authorizationUrl: 'https://copilot.tencent.com/login?state=stale' })
+    })
+    await loginStart({ sender: makeSender() })
+    const inFlightBefore = await loginGetStatus()
+    assert.deepEqual(inFlightBefore.loginProgress, { state: 'url-ready', authorizationUrl: 'https://copilot.tencent.com/login?state=stale' })
+    assert.equal(inFlightBefore.loggedIn, false)
+
+    // 登录产物落盘：storage 登录标志 + 扩展凭据文件。
+    writeAccountCatalogEntry(tmpHome)
+    const authDir = path.join(tmpHome, 'AppData', 'Local', 'CodeBuddyExtension', 'Data', 'Public', 'auth')
+    fs.mkdirSync(authDir, { recursive: true })
+    fs.writeFileSync(path.join(authDir, 'Tencent-Cloud.coding-copilot.info'), 'fixture-credential')
+
+    // 登录完成后，托管进程的完成对账会发出 logged-in/exited（真实实现由只读登录态驱动）。
+    reconcileReady = true
+    // 下一次状态查询：登录中进度必须已被对账清掉，状态为已登录并带脱敏账号/模型目录。
+    const after = await loginGetStatus()
+    assert.equal(after.loggedIn, true)
+    assert.equal(after.official, true)
+    assert.equal(after.status, 'logged_in')
+    assert.equal(after.loginProgress, null, 'stale in-flight progress must not keep the UI busy')
+    assert.equal(after.account.id, '••••9876')
+    assert.equal(after.modelCount, 3)
+    assert.equal(after.freeModelCount, 1)
+    const config = await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()
+    assert.equal(config.loggedIn, true)
+    assert.equal(config.model, 'hy4flash-free')
+    assert.deepEqual(config.account, { name: '', id: '••••9876' })
+  } finally {
+    loginHostOnStart = null
+    fs.rmSync(storageDir, { recursive: true, force: true })
+  }
+})
+
+test('LOGIN_GET_STATUS returns logged-out when the logout marker is present after re-mounting settings', async () => {
+  const storageDir = path.join(tmpHome, '.codebuddy', 'local_storage')
+  fs.rmSync(storageDir, { recursive: true, force: true })
+  const loginGetStatus = handlers[CODEBUDDY_CHANNELS.LOGIN_GET_STATUS]
+  try {
+    writeAccountCatalogEntry(tmpHome)
+    const authDir = path.join(tmpHome, 'AppData', 'Local', 'CodeBuddyExtension', 'Data', 'Public', 'auth')
+    fs.mkdirSync(authDir, { recursive: true })
+    const authFile = path.join(authDir, 'Tencent-Cloud.coding-copilot.info')
+    fs.writeFileSync(authFile, 'fixture-credential')
+    fs.writeFileSync(`${authFile}.logged-out`, '')
+    const status = await loginGetStatus()
+    assert.equal(status.loggedIn, false)
+    assert.equal(status.credentialStatus, 'logged_out')
+    assert.equal((await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()).loggedIn, false)
+  } finally {
+    fs.rmSync(storageDir, { recursive: true, force: true })
+  }
+})

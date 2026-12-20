@@ -212,12 +212,12 @@ const loginBadge = computed(() => antigravityLoginBadge(loginStatus.value))
 const loginBusy = computed(() => ['starting', 'url-ready', 'awaiting-code', 'completing'].includes(loginState.value))
 const loginAccountText = computed(() => {
   if (!loginLoggedIn.value) return ''
-  return String(loginStatus.value.account || '').trim() || t('agent.loginAccountSignedIn')
+  const account = String(loginStatus.value.account || '').trim()
+  return account || t('agent.loginAccountSignedIn')
 })
 const loginAccountDetail = computed(() => {
   if (!loginLoggedIn.value) return ''
-  if (loginStatus.value.account) return t('agent.antigravitySubscriptionLogin')
-  return ''
+  return t('agent.antigravitySubscriptionLogin')
 })
 const loginModelSummary = computed(() => {
   if (!loginLoggedIn.value || !loginStatus.value.model) return ''
@@ -229,6 +229,42 @@ const loginWarning = computed(() => {
   return ''
 })
 let offLoginState = null
+let loginPollTimer = null
+
+function stopLoginStatusPolling() {
+  if (loginPollTimer) {
+    clearInterval(loginPollTimer)
+    loginPollTimer = null
+  }
+}
+
+function startLoginStatusPolling() {
+  if (loginPollTimer) return
+  loginPollTimer = setInterval(() => {
+    if (!loginBusy.value && !loginStarting.value) {
+      stopLoginStatusPolling()
+      return
+    }
+    void refreshLoginStatus()
+  }, 2000)
+}
+
+/** 登录已确认：结束登录中 UI，清授权链接/授权码并展示已登录状态卡。 */
+function markLoginCompleted({ notify = false, stopHost = false } = {}) {
+  const wasBusy = loginBusy.value || loginStarting.value
+  loginStarting.value = false
+  loginState.value = 'logged-in'
+  authorizationUrl.value = ''
+  authorizationCode.value = ''
+  loginError.value = ''
+  lastLoggedIn.value = true
+  loginStatus.value = { ...loginStatus.value, loggedIn: true, status: 'logged_in' }
+  stopLoginStatusPolling()
+  if (stopHost && wasBusy) {
+    Promise.resolve(window.electronAPI?.antigravityLoginCancel?.()).catch(() => {})
+  }
+  if (notify && wasBusy) ElMessage.success(t(accountLoginText.successKey))
+}
 
 async function loadAuthMode() {
   try {
@@ -284,13 +320,22 @@ async function loadRuntimeCapabilities() {
 async function refreshLoginStatus() {
   loginChecking.value = true
   try {
-    loginStatus.value = await window.electronAPI?.antigravityGetLoginStatus?.() || { status: 'error', loggedIn: false }
-    if (loginStatus.value.loggedIn && !loginBusy.value) {
-      loginState.value = 'logged-in'
-      lastLoggedIn.value = true
-    } else if (!loginBusy.value && loginStatus.value.loginProgress?.state) {
-      loginState.value = loginStatus.value.loginProgress.state
-      authorizationUrl.value = loginStatus.value.loginProgress.authorizationUrl || ''
+    const status = await window.electronAPI?.antigravityGetLoginStatus?.() || { status: 'error', loggedIn: false }
+    loginStatus.value = status
+    if (status.loggedIn) {
+      if (loginState.value !== 'logged-in' || authorizationUrl.value || authorizationCode.value || loginBusy.value || loginStarting.value) {
+        markLoginCompleted({ notify: loginBusy.value || loginStarting.value, stopHost: loginBusy.value })
+      } else {
+        lastLoggedIn.value = true
+        stopLoginStatusPolling()
+      }
+    } else if (loginState.value === 'logged-in') {
+      // 主进程确认已登出：回到空闲，由过期/未登录徽标如实展示
+      loginState.value = 'idle'
+    } else if (!loginBusy.value && status.loginProgress?.state) {
+      loginState.value = status.loginProgress.state
+      authorizationUrl.value = status.loginProgress.authorizationUrl || ''
+      if (loginBusy.value) startLoginStatusPolling()
     }
   } catch (_) {
     loginStatus.value = { status: 'error', loggedIn: false }
@@ -303,6 +348,7 @@ async function performLogout() {
   if (loginLoggingOut.value) return false
   loginLoggingOut.value = true
   loginError.value = ''
+  stopLoginStatusPolling()
   try {
     const result = await window.electronAPI?.antigravityLogout?.()
     if (result?.ok === false) {
@@ -346,17 +392,22 @@ async function startLogin() {
   authorizationCode.value = ''
   authorizationUrl.value = ''
   loginState.value = 'starting'
+  startLoginStatusPolling()
   try {
     const result = await window.electronAPI?.antigravityLoginStart?.()
     if (!result?.ok && result?.reason !== 'already_running') {
       loginState.value = 'failed'
       loginError.value = result?.error || result?.reason || t('agent.loginFailed')
+      stopLoginStatusPolling()
     }
     if (result?.authorizationUrl) authorizationUrl.value = result.authorizationUrl
     if (result?.state) loginState.value = result.state
+    if (loginBusy.value) startLoginStatusPolling()
+    else if (loginState.value !== 'starting') stopLoginStatusPolling()
   } catch (error) {
     loginState.value = 'failed'
     loginError.value = String(error?.message || error)
+    stopLoginStatusPolling()
   } finally {
     loginStarting.value = false
   }
@@ -367,6 +418,7 @@ async function cancelLogin() {
   loginState.value = 'cancelled'
   authorizationUrl.value = ''
   authorizationCode.value = ''
+  stopLoginStatusPolling()
 }
 
 async function submitAuthorizationCode(value) {
@@ -390,18 +442,19 @@ function applyLoginState(data = {}) {
   if (data.state) loginState.value = data.state
   if (data.authorizationUrl) authorizationUrl.value = data.authorizationUrl
   if (data.state === 'logged-in') {
-    authorizationUrl.value = ''
-    authorizationCode.value = ''
-    loginError.value = ''
-    lastLoggedIn.value = true
-    ElMessage.success(t(accountLoginText.successKey))
+    markLoginCompleted({ notify: true })
     void refreshLoginStatus()
     emit('providerActivated')
   } else if (data.state === 'failed') {
+    authorizationCode.value = ''
     loginError.value = data.error || data.reason || t('agent.loginFailed')
+    stopLoginStatusPolling()
   } else if (data.state === 'cancelled') {
     authorizationUrl.value = ''
     authorizationCode.value = ''
+    stopLoginStatusPolling()
+  } else if (data.authorizationUrl) {
+    startLoginStatusPolling()
   }
 }
 
@@ -441,7 +494,10 @@ function openSettings() {
 function closeSettings() { showSettings.value = false }
 
 onMounted(() => { offLoginState = window.electronAPI?.onAntigravityLoginState?.(applyLoginState) || null })
-onBeforeUnmount(() => { if (typeof offLoginState === 'function') offLoginState() })
+onBeforeUnmount(() => {
+  if (typeof offLoginState === 'function') offLoginState()
+  stopLoginStatusPolling()
+})
 defineExpose({ openSettings, loadRuntimeCapabilities })
 </script>
 

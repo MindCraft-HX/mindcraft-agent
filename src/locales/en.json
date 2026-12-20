@@ -968,6 +968,7 @@
 		"cbLoginHint": "Sign in with your WorkBuddy account. Click In-app login and follow the prompts; the result syncs back to this page automatically.",
 		"cbLoginModel": "Model: {model}",
 		"loginAccountInfo": "Account",
+		"loginAccountIdMasked": "Account ID: {id}",
 		"loginAccountSignedIn": "Signed in",
 		"loginCredentialMissing": "Local credential file is missing — please sign in again",
 		"loginLogout": "Sign out",

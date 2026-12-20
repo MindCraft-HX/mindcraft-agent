@@ -103,6 +103,39 @@ function readLoginStorageFingerprint(homeDir = os.homedir()) {
   return crypto.createHash('sha1').update(parts.join('|')).digest('hex');
 }
 
+/**
+ * 登录完成信号指纹：同时覆盖 local_storage 登录标志条目与扩展凭据落盘状态。
+ *
+ * 真实登录产物核对（只读，2026-12-20）：CLI 启动/同步阶段会重写 local_storage 条目，
+ * 但扫码登录完成时只新增/替换扩展凭据文件并清除 `.logged-out` 标记——单看
+ * local_storage 指纹会漏掉完成信号。这里把凭据文件的存在性 / mtime / size 元数据
+ * 与登出标记状态（全部哈希，不读取、不输出凭据内容）一并纳入指纹。
+ */
+function readLoginStateFingerprint({
+  homeDir = os.homedir(),
+  platform = process.platform,
+} = {}) {
+  const storageFingerprint = readLoginStorageFingerprint(homeDir);
+  const credential = inspectCredential({ homeDir, platform });
+  let authFileMeta = '';
+  if (credential.authFileExists) {
+    try {
+      const stat = fs.statSync(credential.authFile);
+      authFileMeta = `${Math.floor(stat.mtimeMs)}:${stat.size}`;
+    } catch (_) {
+      authFileMeta = 'stat-failed';
+    }
+  }
+  const parts = [
+    storageFingerprint,
+    credential.authFileExists ? 'file=1' : 'file=0',
+    credential.loggedOut ? 'logged-out=1' : 'logged-out=0',
+    credential.authDirExists ? 'dir=1' : 'dir=0',
+    authFileMeta,
+  ];
+  return crypto.createHash('sha1').update(parts.join('|')).digest('hex');
+}
+
 function checkLoginStorage(homeDir = os.homedir()) {
   return listLoginStorageEntries(homeDir).length > 0;
 }
@@ -345,6 +378,7 @@ module.exports = {
   codebuddyCredentialPaths,
   listLoginStorageEntries,
   readLoginStorageFingerprint,
+  readLoginStateFingerprint,
   checkLoginStorage,
   parseAccountCatalog,
   inspectCredential,

@@ -968,6 +968,7 @@
 		"cbLoginHint": "使用 WorkBuddy 官方账号登录；点击「应用内登录」后按提示完成授权，登录结果会自动同步到本页。",
 		"cbLoginModel": "模型：{model}",
 		"loginAccountInfo": "账号信息",
+		"loginAccountIdMasked": "账号 ID：{id}",
 		"loginAccountSignedIn": "已登录",
 		"loginCredentialMissing": "本地凭据文件缺失，请重新登录",
 		"loginLogout": "退出登录",

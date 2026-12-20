@@ -82,6 +82,7 @@ const {
 const {
   listLoginStorageEntries: readLoginStorageEntries,
   readLoginStorageFingerprint: readStorageFingerprint,
+  readLoginStateFingerprint: readStorageStateFingerprint,
   readCodebuddyLoginState,
   publicAccountInfo,
 } = require('./codebuddy/loginStorage');
@@ -609,6 +610,11 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     return readStorageFingerprint(homeDir);
   }
 
+  /** 登录完成指纹：登录标志 + 扩展凭据落盘状态（CLI 登录完成可能只写凭据文件）。 */
+  function readCodebuddyLoginStateFingerprint() {
+    return readStorageStateFingerprint({ homeDir: os.homedir() });
+  }
+
   /**
    * 登录托管进程的进行中进度（上线前审查 P3-7）：登录中关掉又重开设置页时，设置页实例是
    * 重建的（共享设置弹层按 v-if 销毁重建），内存里的登录状态全丢。LOGIN_START 的
@@ -617,6 +623,10 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
    */
   function describeCodebuddyLoginProgress(host = loginHostInstance) {
     if (!host) return null;
+    // 先按本地已确认的登录态对账：登录已完成但托管进程尚未收到退出/文本信号时，
+    // 不能继续把过期的 url-ready 进度当「登录中」返回给渲染端。
+    try { host.reconcile?.(); } catch (_) {}
+    if (!host || host.state === LOGIN_HOST_STATES.LOGGED_IN || host.state === LOGIN_HOST_STATES.EXITED) return null;
     const state = host.state;
     if (state !== LOGIN_HOST_STATES.STARTING
       && state !== LOGIN_HOST_STATES.NEGOTIATING
@@ -627,6 +637,9 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
   }
 
   ipcMain.handle(CODEBUDDY_CHANNELS.LOGIN_START, async (event) => {
+    if (loginHostInstance) {
+      try { loginHostInstance.reconcile?.(); } catch (_) {}
+    }
     if (loginHostInstance) {
       // 登录已在进行：带上当前进度。登录中重开设置页时新实例据此恢复界面
       //（授权 URL 卡片不丢，不必取消后重来；上线前审查 P3-7）
@@ -650,8 +663,12 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
       cwd: os.homedir(),
       env: loginEnv,
       spawnPty: (file, args, opts) => require('node-pty').spawn(file, args, opts),
-      // ② 信号：loginHost 在拉起 pty 之前取指纹基线，只在 local_storage 相对基线变化时判成功
+      // ② 信号：loginHost 在拉起 pty 之前取指纹基线，据此判断本次登录是否完成。
+      // 真实 CLI 完成登录时可能只写/替换扩展凭据文件（local_storage 条目不变），
+      // 因此同时提供完整登录态指纹与只读已登录判定（只读本地文件，不启动 CLI）。
       readLoginStorageFingerprint: () => readCodebuddyLoginStorageFingerprint(),
+      readLoginStateFingerprint: () => readCodebuddyLoginStateFingerprint(),
+      readLoggedInState: () => Boolean(readCodebuddyLoginState().loggedIn),
       onState: (state, payload) => {
         lastState = state;
         if (isTerminalLoginState(state)) {

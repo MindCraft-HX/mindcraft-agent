@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url)
 const { parse, compileScript, compileTemplate, compileStyle } = require('vue/compiler-sfc')
 const { createSSRApp, h } = require('vue')
 const { renderToString } = require('vue/server-renderer')
+const { createI18n } = require('vue-i18n')
 
 const ROOT = new URL('..', import.meta.url)
 const read = relative => fs.readFileSync(new URL(relative, ROOT), 'utf8')
@@ -444,4 +445,80 @@ test('UsageMethodSection keeps shared theme variables only and adds hover/active
       assert.match(css, new RegExp(`${variable}\\s*:`), `${theme} 主题缺少 ${variable}`)
     }
   }
+})
+
+
+test('AccountLoginSection login labels resolve via real vue-i18n in zh-CN and en (no raw agent.* keys)', async () => {
+  const { component } = loadSfc('AccountLoginSection', 'b1-i18n')
+  const { codeBuddyPanelProfile } = await import('../packages/agent/src/components/codeBuddy/panelProfile.mjs')
+  const { antigravityPanelProfile } = await import('../packages/agent/src/components/antigravity/panelProfile.mjs')
+  const expected = {
+    zh: {
+      start: '应用内登录', starting: '正在启动登录…', cancel: '取消登录', submit: '提交授权',
+      openSystem: '在系统浏览器中打开', copy: '复制链接', open: '打开授权页',
+      accountInfo: '账号信息', logout: '退出登录', loggingOut: '正在退出…',
+      switchAccount: '切换账号', pasteSection: '粘贴授权码',
+    },
+    en: {
+      start: 'In-app login', starting: 'Starting login…', cancel: 'Cancel login', submit: 'Submit authorization',
+      openSystem: 'Open in system browser', copy: 'Copy URL', open: 'Open authorization page',
+      accountInfo: 'Account', logout: 'Sign out', loggingOut: 'Signing out…',
+      switchAccount: 'Switch account', pasteSection: 'Paste authorization code',
+    },
+  }
+  const renderWithI18n = async (i18n, props) => {
+    const app = createSSRApp({ render: () => h(component, props) })
+    app.use(i18n)
+    return (await renderToString(app)).replace(/<!--.*?-->/gs, '')
+  }
+  for (const [lang, messages] of [['zh', locales.zh], ['en', locales.en]]) {
+    const i18n = createI18n({ legacy: false, locale: lang, fallbackLocale: 'zh', messages: { [lang]: messages }, missingWarn: false, fallbackWarn: false })
+    // 每个 profile 声明的 labels 都必须能在对应语言包里解析
+    for (const profile of [codeBuddyPanelProfile, antigravityPanelProfile]) {
+      const labels = profile.settings.accountLogin.i18n.labels
+      for (const key of Object.values(labels)) {
+        const text = i18n.global.t(key)
+        assert.notEqual(text, key, `${lang}: profile label ${key} must resolve`)
+      }
+    }
+    const labels = {
+      start: 'agent.cbLoginStart', starting: 'agent.loginStarting', cancel: 'agent.cbLoginCancel',
+      submit: 'agent.submitAuthorization', openSystem: 'agent.cbLoginOpenSystem',
+      copy: 'agent.cbLoginCopyUrl', open: 'agent.cbLoginOpenUrl',
+      accountInfo: 'agent.loginAccountInfo', logout: 'agent.loginLogout',
+      loggingOut: 'agent.loginLoggingOut', switchAccount: 'agent.loginSwitchAccount',
+      pasteSection: 'agent.loginPasteSection',
+    }
+    const base = {
+      title: 'T', showPaste: true, url: 'https://example.com/auth', labels,
+    }
+    const variants = [
+      await renderWithI18n(i18n, { ...base }),
+      await renderWithI18n(i18n, { ...base, starting: true }),
+      await renderWithI18n(i18n, { ...base, busy: true }),
+      await renderWithI18n(i18n, {
+        ...base,
+        loggedIn: true,
+        badgeClass: 'ok',
+        badgeText: i18n.global.t('agent.cbLoginStatusOfficial'),
+        accountText: i18n.global.t('agent.loginAccountSignedIn'),
+        accountDetail: i18n.global.t('agent.loginAccountIdMasked', { id: '••••1234' }),
+        modelSummary: i18n.global.t('agent.loginModelSummaryFree', { count: 18, free: 1 }),
+      }),
+      await renderWithI18n(i18n, { ...base, loggedIn: true, accountText: 'Signed in', loggingOut: true }),
+    ]
+    const html = variants.join('\n')
+    assert.doesNotMatch(html, /agent\.(?:login|cbLogin)[A-Za-z]/, `${lang}: no raw i18n keys in rendered HTML`)
+    for (const [name, text] of Object.entries(expected[lang])) {
+      assert.ok(html.includes(text), `${lang}: expected resolved label ${name} → ${text}`)
+    }
+  }
+})
+
+test('src/i18n.js accepts locale JSON HMR updates so dev HMR never keeps stale messages', () => {
+  const source = read('src/i18n.js')
+  assert.match(source, /import\.meta\.hot/)
+  assert.match(source, /\.\/locales\/zh-CN\.json/)
+  assert.match(source, /\.\/locales\/en\.json/)
+  assert.match(source, /setLocaleMessage\(locale, messages\)/)
 })

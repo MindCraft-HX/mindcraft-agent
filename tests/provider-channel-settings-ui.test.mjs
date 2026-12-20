@@ -390,8 +390,8 @@ test('import partial failures stay visible and Antigravity login progress is res
   assert.match(importSource, /runtimeWarnings/)
   assert.match(importSource, /provider\._action = 'skip'/)
   const agySource = fs.readFileSync(FILES[2], 'utf8')
-  assert.match(agySource, /loginStatus\.value\.loginProgress\?\.state/)
-  assert.match(agySource, /loginStatus\.value\.loginProgress\.authorizationUrl/)
+  assert.match(agySource, /status\.loginProgress\?\.state/)
+  assert.match(agySource, /status\.loginProgress\.authorizationUrl/)
 })
 
 test('product settings do not expose the retired internal deployment category', () => {

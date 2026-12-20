@@ -412,6 +412,8 @@ test('Antigravity settings use the shared settings sections and channel form wit
   assert.match(settings, /antigravityDefaultRunMode/)
   assert.match(settings, /antigravityOpenAuthWindow/)
   assert.match(settings, /antigravityLogout/)
+  assert.match(settings, /startLoginStatusPolling/)
+  assert.match(settings, /markLoginCompleted/)
   assert.match(settings, /@open-system="openAuthorizationUrlInSystemBrowser"/)
   assert.equal(antigravityPanelProfile.settings.accountLogin.ipc.openAuthWindow, 'antigravityOpenAuthWindow')
   assert.equal(antigravityPanelProfile.settings.accountLogin.ipc.logout, 'antigravityLogout')

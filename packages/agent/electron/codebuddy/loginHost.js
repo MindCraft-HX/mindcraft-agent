@@ -73,6 +73,13 @@ const DEFAULTS = {
  *        登录标志 entry 的内容指纹（默认恒为 ''）。start() 在拉起 pty 之前取一次基线；
  *        ② 信号只在指纹相对基线「从无到有」或「内容变化」时成立——已登录机器上
  *        entry 本来就在，只看「存在与否」会在 URL 就绪后的第一个轮询周期误判成功。
+ * @param {() => string} [options.readLoginStateFingerprint]
+ *        更完整的登录态指纹（登录标志 + 扩展凭据落盘状态）。真实 CLI 在登录完成时
+ *        可能只写/替换凭据文件而不改 local_storage 条目，此时只能靠这份指纹识别完成。
+ *        未提供时退回 readLoginStorageFingerprint。
+ * @param {() => boolean} [options.readLoggedInState]
+ *        只读登录态判定（凭据 + 登录标志确认）。提供时要求「已登录为真」且相对基线
+ *        发生变化（从 false→true，或指纹变化）才判定完成，避免把半途落盘误判成功。
  * @param {(ms:number) => Promise<void>} [options.delay]
  * @param {(state:string, payload?:object) => void} [options.onState]
  * @param {RegExp} [options.successPattern] TUI 成功文案（① 信号）
@@ -85,6 +92,8 @@ function createCodebuddyLoginHost(options = {}) {
     env,
     spawnPty,
     readLoginStorageFingerprint,
+    readLoginStateFingerprint,
+    readLoggedInState,
     delay = (ms) => new Promise(resolve => { setTimeout(resolve, ms); }),
     onState = () => {},
     successPattern = DEFAULT_SUCCESS_PATTERN,
@@ -101,10 +110,12 @@ function createCodebuddyLoginHost(options = {}) {
       }
       if (parserState === LOGIN_STATES.URL_READY) {
         setState(LOGIN_HOST_STATES.URL_READY, { authorizationUrl: payload?.authorizationUrl });
-        // 基线刷新：URL 就绪之前用户还无从扫码，这段时间里的 local_storage 变化
+        // 基线刷新：URL 就绪之前用户还无从扫码，这段时间里的 local_storage / 凭据变化
         //（CLI 启动时的写入 / token 刷新）不能算作本次登录成功
         baselineFingerprint = readFingerprint();
         startStoragePolling();
+        // URL 就绪后立即对账一次（覆盖「网络回调比 URL 渲染还快」或复用已落盘状态的情况）
+        setTimeout(() => { reconcile(); }, 0);
       }
     },
   });
@@ -118,14 +129,26 @@ function createCodebuddyLoginHost(options = {}) {
   let negotiateStopped = false;
   /** ② 信号基线：start() 拉起 pty 之前取；'' = 登录标志 entry 尚不存在 */
   let baselineFingerprint = '';
+  /** 启动前是否已登录：已登录重登时不能仅凭「现在仍已登录」就判完成，必须看到指纹变化 */
+  let baselineLoggedIn = false;
   /** ① 信号匹配用的裸文本尾巴（成功文案可能被 pty 分块切开） */
   let textTail = '';
 
   function readFingerprint() {
     try {
-      return readLoginStorageFingerprint ? String(readLoginStorageFingerprint() ?? '') : '';
+      const reader = readLoginStateFingerprint || readLoginStorageFingerprint;
+      return reader ? String(reader() ?? '') : '';
     } catch (_) {
       return '';
+    }
+  }
+
+  function readLoggedInNow() {
+    if (typeof readLoggedInState !== 'function') return null;
+    try {
+      return readLoggedInState() === true;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -177,18 +200,41 @@ function createCodebuddyLoginHost(options = {}) {
     return current !== baselineFingerprint;
   }
 
+  /**
+   * 完成判定（只读）：
+   * - 提供了 readLoggedInState 时，以「真正已登录」为准：从 false→true 或指纹变化均算完成；
+   *   已登录重登（基线 true）则必须等到指纹变化（新凭据/新登录标志）。
+   * - 未提供时保持旧契约：指纹相对基线变化即完成（兼容既有单测与调用）。
+   */
+  function completionSignal() {
+    let changed = false;
+    try { changed = loginStorageChangedSinceBaseline(); } catch (_) {}
+    const loggedInNow = readLoggedInNow();
+    if (loggedInNow === null) return changed ? 'local-storage' : '';
+    if (!loggedInNow) return '';
+    if (!baselineLoggedIn) return 'login-state';
+    return changed ? 'login-state' : '';
+  }
+
+  /** 外部/轮询触发的即时对账：已满足完成条件则立刻结束登录中状态。 */
+  function reconcile() {
+    if (terminal || state !== LOGIN_HOST_STATES.URL_READY) return false;
+    let signal = '';
+    try { signal = completionSignal(); } catch (_) {}
+    if (!signal) return false;
+    finish(LOGIN_HOST_STATES.LOGGED_IN, { signal });
+    return true;
+  }
+
   function startStoragePolling() {
     if (storagePollTimer) return;
     storagePollDeadline = Date.now() + cfg.storagePollTimeoutMs;
     storagePollTimer = setInterval(() => {
       if (terminal) { stopStoragePolling(); return; }
+      if (reconcile()) return;
       if (Date.now() > storagePollDeadline) {
         finish(LOGIN_HOST_STATES.FAILED, { reason: 'auth-wait-timeout' });
-        return;
       }
-      let changed = false;
-      try { changed = loginStorageChangedSinceBaseline(); } catch (_) {}
-      if (changed) finish(LOGIN_HOST_STATES.LOGGED_IN, { signal: 'local-storage' });
     }, cfg.storagePollIntervalMs);
     if (storagePollTimer.unref) storagePollTimer.unref();
   }
@@ -228,6 +274,7 @@ function createCodebuddyLoginHost(options = {}) {
       setState(LOGIN_HOST_STATES.STARTING);
       // ② 信号基线必须早于 pty 拉起：CLI 启动本身也可能写 local_storage
       baselineFingerprint = readFingerprint();
+      baselineLoggedIn = readLoggedInNow() === true;
       let created;
       try {
         created = spawnPty
@@ -243,6 +290,8 @@ function createCodebuddyLoginHost(options = {}) {
       else if (created.on && typeof created.on === 'function') created.on('data', handleData);
       const onExit = () => {
         if (terminal) { setState(LOGIN_HOST_STATES.EXITED); return; }
+        // 进程在登录完成后自行退出：先做一次完成对账，不要把成功报成 process-exited
+        if (reconcile()) return;
         finish(LOGIN_HOST_STATES.FAILED, { reason: 'process-exited' });
       };
       if (typeof created.onExit === 'function') created.onExit(onExit);
@@ -251,6 +300,8 @@ function createCodebuddyLoginHost(options = {}) {
       setState(LOGIN_HOST_STATES.NEGOTIATING);
       negotiateLogin().catch(() => finish(LOGIN_HOST_STATES.FAILED, { reason: 'negotiate-error' }));
     },
+
+    reconcile,
 
     cancel() {
       if (terminal || state === LOGIN_HOST_STATES.IDLE) return;

@@ -12,6 +12,7 @@ import {
   normalizeLoginStateEvent,
   resolveAlreadyRunningLoginState,
   resolveLoginStateAfterExit,
+  reconcileLoginFromStatus,
 } from '../packages/agent/src/components/codeBuddy/utils/loginStatusModel.mjs'
 
 test('LOGIN_UI_STATES mirrors the main-process LOGIN_HOST_STATES enum', () => {
@@ -172,3 +173,29 @@ test('P3-7: resolveAlreadyRunningLoginState reports idle when nothing is in flig
 })
 
 console.log('codebuddy login status model test passed')
+
+
+test('reconcileLoginFromStatus: confirmed logged-in clears busy url-ready state and stops host', () => {
+  for (const state of ['starting', 'negotiating', 'url-ready']) {
+    assert.deepEqual(
+      reconcileLoginFromStatus({ loggedIn: true }, state),
+      { loggedIn: true, loginState: 'logged-in', clearAuthorizationUrl: true, stopHost: true, completedFromBusy: true },
+      state,
+    )
+  }
+  assert.deepEqual(
+    reconcileLoginFromStatus({ official: true }, 'idle'),
+    { loggedIn: true, loginState: 'logged-in', clearAuthorizationUrl: false, stopHost: false, completedFromBusy: false },
+  )
+})
+
+test('reconcileLoginFromStatus: logged-out status leaves logged-in UI and busy UI truthfully', () => {
+  assert.deepEqual(
+    reconcileLoginFromStatus({ loggedIn: false }, 'logged-in'),
+    { loggedIn: false, loginState: 'idle', clearAuthorizationUrl: true, stopHost: false, completedFromBusy: false },
+  )
+  assert.deepEqual(
+    reconcileLoginFromStatus({ loggedIn: false }, 'url-ready'),
+    { loggedIn: false, loginState: 'url-ready', clearAuthorizationUrl: false, stopHost: false, completedFromBusy: false },
+  )
+})

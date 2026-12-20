@@ -122,6 +122,7 @@ import {
   computeLoginNeedsReauth,
   isBusyLoginState,
   normalizeLoginStateEvent,
+  reconcileLoginFromStatus,
   resolveAlreadyRunningLoginState,
   resolveLoginStateAfterExit,
 } from '../utils/loginStatusModel.mjs'
@@ -275,16 +276,16 @@ const loginModelText = computed(() => (
     ? t('agent.cbLoginModel', { model: loginStatus.value.model })
     : ''
 ))
-// 登录状态卡片：账号名拿不到时展示脱敏账号尾号，再拿不到就明确显示“已登录”。
+// 登录状态卡片：账号名拿不到时明确显示“已登录”，脱敏账号 ID 放在详情里（CLI 本地目录不提供昵称/邮箱）。
 const loginAccountText = computed(() => {
   if (!loginLoggedIn.value) return ''
   const account = loginStatus.value.account || {}
-  return account.name || account.id || t('agent.loginAccountSignedIn')
+  return account.name || t('agent.loginAccountSignedIn')
 })
 const loginAccountDetail = computed(() => {
   if (!loginLoggedIn.value) return ''
   const account = loginStatus.value.account || {}
-  if (account.name && account.id) return account.id
+  if (account.id) return t('agent.loginAccountIdMasked', { id: account.id })
   if (loginStatus.value.credentialStatus === 'missing') return t('agent.loginCredentialMissing')
   return ''
 })
@@ -311,6 +312,47 @@ const loginWarningText = computed(() => {
 })
 
 let _offLoginState = null
+let loginPollTimer = null
+
+function stopLoginStatusPolling() {
+  if (loginPollTimer) {
+    clearInterval(loginPollTimer)
+    loginPollTimer = null
+  }
+}
+
+/**
+ * 登录进行中的兜底同步：主进程 LOGIN_STATE 事件可能丢失/迟到（例如真实 CLI 只写凭据
+ * 文件、进程不退出），按只读登录状态周期对账，确认已登录后立刻结束登录中 UI。
+ */
+function startLoginStatusPolling() {
+  if (loginPollTimer) return
+  loginPollTimer = setInterval(() => {
+    if (!isBusyLoginState(loginState.value) && !loginStarting.value) {
+      stopLoginStatusPolling()
+      return
+    }
+    void refreshLoginStatus()
+  }, 1500)
+}
+
+/** 已确认登录成功：统一清掉登录中 UI（取消按钮/进度/授权链接），显示已登录状态卡。 */
+function markLoginCompleted({ notify = false } = {}) {
+  const wasBusy = isBusyLoginState(loginState.value) || loginStarting.value
+  loginStarting.value = false
+  loginState.value = 'logged-in'
+  authorizationUrl.value = ''
+  loginError.value = ''
+  lastTerminalState.value = 'logged-in'
+  loginStatus.value = {
+    ...loginStatus.value,
+    loggedIn: true,
+    official: true,
+    status: 'logged_in',
+  }
+  stopLoginStatusPolling()
+  if (notify && wasBusy) ElMessage.success(t(accountLoginText.successKey))
+}
 
 /**
  * LOGIN_STATE 推送 → 界面状态。
@@ -324,26 +366,30 @@ function applyLoginStateEvent(data = {}) {
   if (state === 'exited') {
     loginStarting.value = false
     loginState.value = resolveLoginStateAfterExit(loginState.value)
+    if (!isBusyLoginState(loginState.value)) stopLoginStatusPolling()
+    return
+  }
+  if (state === 'logged-in') {
+    markLoginCompleted({ notify: true })
+    void refreshLoginStatus()
+    emit('providerActivated')
     return
   }
   loginState.value = state
-  if (state === 'url-ready' && url) authorizationUrl.value = url
-  if (state === 'logged-in') {
-    lastTerminalState.value = 'logged-in'
-    authorizationUrl.value = ''
-    loginError.value = ''
-    loginStarting.value = false
-    ElMessage.success(t(accountLoginText.successKey))
-    void refreshLoginStatus()
-    emit('providerActivated')
-  } else if (state === 'failed') {
+  if (state === 'url-ready' && url) {
+    authorizationUrl.value = url
+    startLoginStatusPolling()
+  }
+  if (state === 'failed') {
     lastTerminalState.value = 'failed'
     authorizationUrl.value = ''
     loginError.value = computeLoginFailureText({ reason, error, t })
     loginStarting.value = false
+    stopLoginStatusPolling()
   } else if (state === 'cancelled') {
     loginStarting.value = false
     authorizationUrl.value = ''
+    stopLoginStatusPolling()
   }
 }
 
@@ -354,6 +400,7 @@ onBeforeUnmount(() => {
   // preload 返回解绑函数（D9）；旧形态（返回 ipcRenderer 对象）时不是函数，不调用
   if (typeof _offLoginState === 'function') _offLoginState()
   _offLoginState = null
+  stopLoginStatusPolling()
 })
 
 async function startLogin() {
@@ -362,6 +409,7 @@ async function startLogin() {
   loginError.value = ''
   loginState.value = 'starting'
   authorizationUrl.value = ''
+  startLoginStatusPolling()
   try {
     const result = await window.electronAPI?.codebuddyLoginStart?.()
     if (!result?.ok) {
@@ -373,6 +421,8 @@ async function startLogin() {
         const progress = resolveAlreadyRunningLoginState(result)
         loginState.value = progress.state
         if (progress.state === 'url-ready') authorizationUrl.value = progress.authorizationUrl
+        if (isBusyLoginState(progress.state)) startLoginStatusPolling()
+        else stopLoginStatusPolling()
         return
       }
       // 主进程如实给出失败原因（pty 拉不起来等）：不再一律显示「登录失败」
@@ -380,12 +430,14 @@ async function startLogin() {
       loginError.value = reason === 'cli_not_found'
         ? t('agent.cbLoginCliNotFound')
         : computeLoginFailureText({ reason: result?.failureReason, error: result?.error, t })
+      stopLoginStatusPolling()
     }
     // ok → 后续状态经 LOGIN_STATE 推送驱动
   } catch (e) {
     loginStarting.value = false
     loginState.value = 'failed'
     loginError.value = computeLoginFailureText({ error: e?.message || String(e), t })
+    stopLoginStatusPolling()
   }
 }
 
@@ -394,6 +446,7 @@ async function cancelLogin() {
   loginStarting.value = false
   authorizationUrl.value = ''
   loginState.value = 'idle'
+  stopLoginStatusPolling()
 }
 
 async function refreshLoginStatus() {
@@ -401,8 +454,26 @@ async function refreshLoginStatus() {
   try {
     const status = await window.electronAPI?.codebuddyLoginGetStatus?.()
     if (status) loginStatus.value = status
-    if (status?.official || status?.loggedIn) lastTerminalState.value = 'logged-in'
-    restoreInProgressLogin(status?.loginProgress)
+    const reconciled = reconcileLoginFromStatus(status, loginState.value)
+    if (reconciled.loggedIn) {
+      // 状态已确认登录成功：结束登录中 UI（即使 LOGIN_STATE 事件还没到/丢了）
+      if (loginState.value !== 'logged-in' || authorizationUrl.value || loginStarting.value) {
+        markLoginCompleted({ notify: reconciled.completedFromBusy })
+      }
+      if (reconciled.stopHost && reconciled.completedFromBusy) {
+        // 回收可能仍停在 url-ready 的旧登录托管进程；即使随后收到 cancelled 事件，
+        // 账号卡仍由已确认的登录状态驱动，不会退回未登录。
+        try { await window.electronAPI?.codebuddyLoginCancel?.() } catch (_) {}
+      }
+      return
+    }
+    if (loginState.value === 'logged-in') {
+      // 主进程确认已退出登录：不要继续显示已登录
+      loginState.value = 'idle'
+    }
+    if (!isBusyLoginState(loginState.value) && !loginStarting.value) {
+      restoreInProgressLogin(status?.loginProgress)
+    }
   } catch (_) {
   } finally {
     loginRefreshing.value = false
@@ -414,6 +485,7 @@ async function performLogout() {
   if (loginLoggingOut.value) return false
   loginLoggingOut.value = true
   loginError.value = ''
+  stopLoginStatusPolling()
   try {
     const result = await window.electronAPI?.codebuddyLogout?.()
     if (result?.ok === false) {
@@ -455,12 +527,15 @@ async function switchAccount() {
  * 全丢。按主进程带回的进度恢复界面——授权 URL 卡片不丢，不必取消后重来。
  */
 function restoreInProgressLogin(progress) {
+  // 状态已确认登录：过期进度不能覆盖已登录结果
+  if (loginLoggedIn.value) return
   // 本实例已在跟踪这次登录（或用户刚点了登录按钮）：不覆盖
   if (loginStarting.value || isBusyLoginState(loginState.value)) return
   const restored = resolveAlreadyRunningLoginState(progress)
   if (!isBusyLoginState(restored.state)) return
   loginState.value = restored.state
   authorizationUrl.value = restored.authorizationUrl
+  startLoginStatusPolling()
 }
 
 async function copyAuthUrl() {
