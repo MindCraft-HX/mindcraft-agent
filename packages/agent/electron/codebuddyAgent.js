@@ -63,6 +63,11 @@ const {
 const { getCodebuddyCliCapabilities } = require('./codebuddy/cliCapabilities');
 const { createCodebuddyStreamTransformer } = require('./codebuddy/streamTransform');
 const { maskCodebuddySecret } = require('./codebuddy/secretMask');
+const {
+  CODEBUDDY_CONTEXT_WINDOW_MIN,
+  CODEBUDDY_CONTEXT_WINDOW_MAX,
+  validateCodebuddyContextWindow,
+} = require('./codebuddy/contextWindow');
 const { registerCodebuddyEnvironmentIpc } = require('./codebuddy/environmentIpc');
 const {
   getCodebuddyProjectsDir,
@@ -111,6 +116,12 @@ function readCodebuddyLegacyRuntime() {
     effort: String(codebuddyRuntimeConf.get('codebuddyEffort', '') || '').trim(),
     permissionMode: readCodebuddyPermissionMode(),
   };
+}
+
+/** 上下文窗口：全局生效于 WorkBuddy（账号 / API Key 两种模式共用）；空 = auto。 */
+function readCodebuddyContextWindow() {
+  const result = validateCodebuddyContextWindow(codebuddyRuntimeConf.get('codebuddyContextWindow', ''));
+  return result.ok ? result.value : '';
 }
 
 function readCodebuddyAuthMode() {
@@ -436,6 +447,29 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
   ipcMain.handle(CODEBUDDY_CHANNELS.SET_MODEL, async (_, model) => {
     await writeCodebuddyRequestRuntime({ model: String(model || '').trim() });
     return { ok: true };
+  });
+
+  // ---- 上下文窗口（全局，账号 / API Key 模式共用） ----
+  ipcMain.handle(CODEBUDDY_CHANNELS.GET_CONTEXT_WINDOW, () => {
+    const result = validateCodebuddyContextWindow(codebuddyRuntimeConf.get('codebuddyContextWindow', ''));
+    const normalized = result.ok ? result : validateCodebuddyContextWindow('');
+    return {
+      value: normalized.value,
+      mode: normalized.mode,
+      tokens: normalized.tokens,
+      min: CODEBUDDY_CONTEXT_WINDOW_MIN,
+      max: CODEBUDDY_CONTEXT_WINDOW_MAX,
+    };
+  });
+  ipcMain.handle(CODEBUDDY_CHANNELS.SET_CONTEXT_WINDOW, (_, value) => {
+    const result = validateCodebuddyContextWindow(value);
+    if (!result.ok) return { ok: false, error: result.error || 'invalid' };
+    try {
+      codebuddyRuntimeConf.set('codebuddyContextWindow', result.value);
+      return { ok: true, value: result.value, mode: result.mode, tokens: result.tokens };
+    } catch (_) {
+      return { ok: false, error: 'persist' };
+    }
   });
 
   // 账号模型清单只来自 CLI 保存的官方目录（迁移方案 A.2）：读不到或结构不符时返回空清单，
@@ -871,6 +905,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     const runtime = await readCodebuddyRequestRuntime();
     const model = String(modelOverride || '').trim() || runtime.model;
     const effort = String(effortOverride || '').trim() || runtime.effort || '';
+    const contextWindow = readCodebuddyContextWindow();
     const permissionMode = permissionModeOverride === PERMISSION_MODES.AUTO || permissionModeOverride === PERMISSION_MODES.READONLY
       ? permissionModeOverride
       : runtime.permissionMode;
@@ -986,6 +1021,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
           workingDirectory: resolvedCwd,
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
+          ...(contextWindow ? { contextWindow } : {}),
           permissionMode,
         };
         const thread = prevCliId ? client.resumeThread(prevCliId, threadOptions) : client.startThread(threadOptions);

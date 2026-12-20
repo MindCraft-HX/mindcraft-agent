@@ -26,6 +26,7 @@ function capabilitiesFromHelp(helpText = '') {
     model: clusters.some(tokens => tokens.includes('--model')),
     effort: clusters.some(tokens => tokens.includes('--effort')),
     additionalDirectories: clusters.some(tokens => tokens.includes('--add-dir')),
+    contextWindow: clusters.some(tokens => tokens.includes('--context-window')),
   };
 }
 

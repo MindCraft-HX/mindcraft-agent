@@ -1678,3 +1678,58 @@ test('account mode full 18-model catalog reaches GET_API_CONFIG/panel; explicit 
     await handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG](null, { model: '' })
   }
 })
+
+test('context window setting persists in runtime config, validates range and defaults to auto', async () => {
+  const getContextWindow = handlers[CODEBUDDY_CHANNELS.GET_CONTEXT_WINDOW]
+  const setContextWindow = handlers[CODEBUDDY_CHANNELS.SET_CONTEXT_WINDOW]
+  assert.ok(getContextWindow && setContextWindow, 'GET/SET_CONTEXT_WINDOW handlers must be registered')
+  try {
+    await setContextWindow(null, '')
+    assert.deepEqual(await getContextWindow(), {
+      value: '', mode: 'auto', tokens: 0, min: 32000, max: 2000000,
+    })
+
+    assert.deepEqual(await setContextWindow(null, 'max'), { ok: true, value: 'max', mode: 'max', tokens: 0 })
+    assert.equal((await getContextWindow()).value, 'max')
+    assert.equal((await getContextWindow()).mode, 'max')
+
+    assert.deepEqual(await setContextWindow(null, 'default'), { ok: true, value: 'default', mode: 'default', tokens: 0 })
+    assert.equal((await getContextWindow()).value, 'default')
+
+    assert.deepEqual(await setContextWindow(null, 200000), { ok: true, value: '200000', mode: 'custom', tokens: 200000 })
+    assert.deepEqual(await getContextWindow(), {
+      value: '200000', mode: 'custom', tokens: 200000, min: 32000, max: 2000000,
+    })
+
+    assert.deepEqual(await setContextWindow(null, 31999), { ok: false, error: 'range' })
+    assert.deepEqual(await setContextWindow(null, 2000001), { ok: false, error: 'range' })
+    assert.deepEqual(await setContextWindow(null, '400k'), { ok: false, error: 'invalid' })
+    assert.equal((await getContextWindow()).value, '200000', 'invalid writes leave the stored value unchanged')
+
+    assert.deepEqual(await setContextWindow(null, 'auto'), { ok: true, value: '', mode: 'auto', tokens: 0 })
+    assert.equal((await getContextWindow()).mode, 'auto')
+  } finally {
+    await setContextWindow(null, '')
+  }
+})
+
+test('configured context window reaches CLI thread options and is omitted when auto', async () => {
+  const setContextWindow = handlers[CODEBUDDY_CHANNELS.SET_CONTEXT_WINDOW]
+  try {
+    await setContextWindow(null, 'max')
+    const withContext = await runTurn({}, [init('cli-context-max'), result()])
+    assert.equal(withContext.call.options.contextWindow, 'max')
+    assert.equal(withContext.call.options.model, 'm1')
+    assert.equal(withContext.call.options.permissionMode, 'readonly')
+
+    await setContextWindow(null, 200000)
+    const withTokens = await runTurn({}, [init('cli-context-tokens'), result()])
+    assert.equal(withTokens.call.options.contextWindow, '200000')
+
+    await setContextWindow(null, '')
+    const auto = await runTurn({}, [init('cli-context-auto'), result()])
+    assert.equal('contextWindow' in auto.call.options, false, 'auto omits --context-window entirely')
+  } finally {
+    await setContextWindow(null, '')
+  }
+})

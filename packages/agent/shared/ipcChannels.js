@@ -434,6 +434,8 @@ const CODEBUDDY_CHANNELS = createLegacyProviderChannelGroup({
   GET_MODEL: 'codebuddy:get-model',
   SET_MODEL: 'codebuddy:set-model',
   LIST_AVAILABLE_MODELS: 'codebuddy:list-available-models',
+  GET_CONTEXT_WINDOW: 'codebuddy:get-context-window',
+  SET_CONTEXT_WINDOW: 'codebuddy:set-context-window',
 
   // Agent lifecycle（主进程 → 渲染端推送 + 渲染端调用）
   AGENT_QUERY: 'codebuddy:agent-query',

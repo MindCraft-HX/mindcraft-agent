@@ -77,7 +77,14 @@ test('capabilities parse from real v2.185.0 help text', () => {
     model: true,
     effort: true,
     additionalDirectories: true,
+    contextWindow: false,
   })
+})
+
+test('capabilities detect --context-window when the CLI help advertises it', () => {
+  const caps = capabilitiesFromHelp(`${REAL_HELP_SNIPPET}  --context-window <auto|default|max|tokens>       Context window budget capped by the model remote limit\n`)
+  assert.equal(caps.contextWindow, true)
+  assert.equal(caps.effort, true)
 })
 
 test('capabilities absent in unrelated help text are false (line-anchored, no false positives)', () => {
@@ -85,6 +92,7 @@ test('capabilities absent in unrelated help text are false (line-anchored, no fa
   assert.equal(caps.printMode, false)
   assert.equal(caps.streamJson, false)
   assert.equal(caps.resume, false)
+  assert.equal(caps.contextWindow, false)
 })
 
 test('version normalization handles bare semver and prefixed forms', () => {

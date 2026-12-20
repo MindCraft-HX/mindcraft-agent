@@ -3,6 +3,7 @@
 /** WorkBuddy stream-json differences; process lifecycle lives in shared/. */
 
 const { setEnvironmentKey } = require('../shared/envCredentials');
+const { normalizeCodebuddyContextWindowForCli } = require('./contextWindow');
 
 const {
   StreamJsonCliClient,
@@ -116,6 +117,7 @@ function buildCodebuddyCliArgs({
   threadId = '',
   model = '',
   effort = '',
+  contextWindow = '',
   permissionMode = PERMISSION_MODES.AUTO,
   additionalDirectories = [],
   capabilities = null,
@@ -125,6 +127,12 @@ function buildCodebuddyCliArgs({
   if (model) args.push('--model', model);
   if (effort && capabilities?.effort !== false && ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) {
     args.push('--effort', effort);
+  }
+  // 上下文窗口：auto/空省略（由 CLI 决定）；default/max/整数 tokens 透传。
+  // 能力探测明确为旧版 CLI（不支持 --context-window）时不传，避免启动失败。
+  const contextWindowValue = normalizeCodebuddyContextWindowForCli(contextWindow);
+  if (contextWindowValue && capabilities?.contextWindow !== false) {
+    args.push('--context-window', contextWindowValue);
   }
   if (threadId) args.push('-r', threadId);
   if (permissionMode === PERMISSION_MODES.AUTO) args.push('-y');

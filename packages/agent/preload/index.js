@@ -384,6 +384,8 @@ function createAgentBridge(ipcRenderer) {
   codebuddyGetModel: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.GET_MODEL),
   codebuddySetModel: (model) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SET_MODEL, model),
   codebuddyListAvailableModels: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.LIST_AVAILABLE_MODELS),
+  codebuddyGetContextWindow: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.GET_CONTEXT_WINDOW),
+  codebuddySetContextWindow: (value) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.SET_CONTEXT_WINDOW, value),
   codebuddyAgentQuery: (payload) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.AGENT_QUERY, payload),
   codebuddyAgentAbort: (sessionId) => ipcRenderer.invoke(CODEBUDDY_CHANNELS.AGENT_ABORT, sessionId),
   codebuddyGetActiveRuns: () => ipcRenderer.invoke(CODEBUDDY_CHANNELS.AGENT_ACTIVE_RUNS),

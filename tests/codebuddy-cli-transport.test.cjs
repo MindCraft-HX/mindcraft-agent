@@ -89,6 +89,39 @@ test('prompt is never a positional argument (stdin transport, avoids argv length
   assert.deepEqual(args.filter(a => !a.startsWith('-')), ['stream-json', 'm1'])
 })
 
+test('CLI context window is passed as --context-window for keywords/tokens and omitted for auto', () => {
+  for (const value of ['default', 'max', '200000', 131072]) {
+    const args = buildCodebuddyCliArgs({ contextWindow: value, model: 'glm-5.4', capabilities: { contextWindow: true } })
+    assert.equal(args[args.indexOf('--context-window') + 1], String(value))
+    assert.equal(args[args.indexOf('--model') + 1], 'glm-5.4')
+  }
+  for (const value of ['', 'auto', 'bogus', 31000, 2000001]) {
+    const args = buildCodebuddyCliArgs({ contextWindow: value, capabilities: { contextWindow: true } })
+    assert.equal(args.includes('--context-window'), false)
+  }
+  // 旧版 CLI 能力探测明确不支持时省略，避免启动失败。
+  const legacy = buildCodebuddyCliArgs({ contextWindow: 'max', capabilities: { contextWindow: false } })
+  assert.equal(legacy.includes('--context-window'), false)
+  // 不影响 resume / 权限 / 追加目录 / 流式输入格式。
+  const full = buildCodebuddyCliArgs({
+    threadId: 'sess-1',
+    model: 'm1',
+    effort: 'high',
+    contextWindow: 'max',
+    permissionMode: PERMISSION_MODES.AUTO,
+    additionalDirectories: ['C:/shared'],
+    inputFormat: 'stream-json',
+    capabilities: { effort: true, contextWindow: true, additionalDirectories: true },
+  })
+  assert.deepEqual(full.slice(0, 3), ['-p', '--output-format', 'stream-json'])
+  assert.equal(full[full.indexOf('-r') + 1], 'sess-1')
+  assert.equal(full[full.indexOf('--effort') + 1], 'high')
+  assert.equal(full[full.indexOf('--context-window') + 1], 'max')
+  assert.ok(full.includes('-y'))
+  assert.equal(full[full.indexOf('--add-dir') + 1], 'C:/shared')
+  assert.equal(full[full.indexOf('--input-format') + 1], 'stream-json')
+})
+
 test('transport spawns via cmd.exe shim on win32 and injects env-var auth (A.7)', async () => {
   let spawned = null
   const child = makeFakeChild()

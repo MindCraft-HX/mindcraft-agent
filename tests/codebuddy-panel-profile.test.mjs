@@ -117,6 +117,26 @@ test('WorkBuddy panel profile declares the shared-shell contract fields', () => 
   assert.equal(p.channelAdapter.cleanProvider, codebuddyChannelAdapter.cleanProvider)
 })
 
+test('WorkBuddy settings page exposes the context window option via its own IPC bridge', () => {
+  const source = read(WB_API_SETTING)
+  assert.match(source, /import SettingsOptionsSection from '\.\.\/\.\.\/agentCommon\/components\/SettingsOptionsSection\.vue'/)
+  assert.match(source, /<SettingsOptionsSection>/)
+  assert.match(source, /data-testid="cb-context-window-mode"/)
+  assert.match(source, /data-testid="cb-context-window-input"/)
+  assert.match(source, /data-testid="cb-context-window-save"/)
+  assert.match(source, /data-testid="cb-context-window-error"/)
+  assert.match(source, /window\.electronAPI\?\.codebuddyGetContextWindow\?\.\(\)/)
+  assert.match(source, /window\.electronAPI\?\.codebuddySetContextWindow/)
+  assert.match(source, /agent\.cbContextWindowModeAuto/)
+  assert.match(source, /agent\.cbContextWindowModeDefault/)
+  assert.match(source, /agent\.cbContextWindowModeMax/)
+  assert.match(source, /agent\.cbContextWindowModeCustom/)
+  assert.match(source, /agent\.cbContextWindowInvalid/)
+  assert.match(source, /function saveContextWindow/)
+  assert.match(source, /function loadContextWindow/)
+  assert.match(source, /void loadContextWindow\(\)/)
+})
+
 test('WorkBuddy loadDefaults keeps the channel model source and permission mode', async () => {
   const config = {
     hasApiKey: true,
@@ -315,6 +335,7 @@ test('WorkBuddy settings page uses the shared settings components and channel sl
   const source = read(WB_API_SETTING)
   for (const shared of [
     'SettingsPageShell',
+    'SettingsOptionsSection',
     'UsageMethodSection',
     'AccountLoginSection',
     'CliEnvironmentSetting',
@@ -324,7 +345,6 @@ test('WorkBuddy settings page uses the shared settings components and channel sl
   ]) {
     assert.ok(source.includes(shared), `APISetting should use ${shared}`)
   }
-  assert.doesNotMatch(source, /SettingsOptionsSection/, 'WorkBuddy declares no options section')
   assert.match(source, /:list-policy="codeBuddyPanelProfile\.listPolicy"/)
   assert.match(source, /:channel-defaults="codeBuddyPanelProfile\.channelDefaults"/)
   assert.match(source, /get:\s*\(\)\s*=>\s*window\.electronAPI\?\.codebuddyGetProviders\?\.\(\)/)

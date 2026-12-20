@@ -62,6 +62,54 @@
         </template>
       </UsageMethodSection>
 
+      <!-- 选项：上下文窗口（全局，账号 / API Key 模式共用） -->
+      <SettingsOptionsSection>
+        <div class="theme-row">
+          <span class="theme-label">{{ $t('agent.cbContextWindow') }}</span>
+          <div class="theme-options">
+            <select
+              class="settings-select context-window-mode"
+              :value="contextWindowMode"
+              data-testid="cb-context-window-mode"
+              @change="onContextWindowModeChange($event.target.value)"
+            >
+              <option value="auto">{{ $t('agent.cbContextWindowModeAuto') }}</option>
+              <option value="default">{{ $t('agent.cbContextWindowModeDefault') }}</option>
+              <option value="max">{{ $t('agent.cbContextWindowModeMax') }}</option>
+              <option value="custom">{{ $t('agent.cbContextWindowModeCustom') }}</option>
+            </select>
+            <input
+              v-if="contextWindowMode === 'custom'"
+              class="settings-input context-window-input"
+              type="number"
+              :min="contextWindowMin"
+              :max="contextWindowMax"
+              step="1000"
+              v-model="contextWindowTokens"
+              :placeholder="$t('agent.cbContextWindowPlaceholder')"
+              data-testid="cb-context-window-input"
+              @input="markContextWindowDirty"
+              @keyup.enter="saveContextWindow(true)"
+              @blur="saveContextWindow()"
+            />
+            <button
+              type="button"
+              class="env-path-btn save cw-save"
+              :disabled="contextWindowSaving"
+              data-testid="cb-context-window-save"
+              :title="$t('common.save')"
+              @click="saveContextWindow(true)"
+            >{{ $t('common.save') }}</button>
+          </div>
+        </div>
+        <div class="settings-section-note context-window-hint">
+          {{ $t('agent.cbContextWindowHint', { min: contextWindowMin, max: contextWindowMax }) }}
+        </div>
+        <div v-if="contextWindowError" class="context-window-error" data-testid="cb-context-window-error">
+          {{ contextWindowError }}
+        </div>
+      </SettingsOptionsSection>
+
       <ProviderChannelsSettings
         v-if="authMode !== 'account'"
         ref="channelManagerRef"
@@ -111,6 +159,7 @@ import { ElMessage } from 'element-plus'
 import ConfirmDialog from '../../agentCommon/components/ConfirmDialog.vue'
 import SettingsPageShell from '../../agentCommon/components/SettingsPageShell.vue'
 import UsageMethodSection from '../../agentCommon/components/UsageMethodSection.vue'
+import SettingsOptionsSection from '../../agentCommon/components/SettingsOptionsSection.vue'
 import AccountLoginSection from '../../agentCommon/components/AccountLoginSection.vue'
 import CliEnvironmentSetting from '../../agentCommon/components/CliEnvironmentSetting.vue'
 import ProviderChannelsSettings from '../../agentCommon/components/ProviderChannelsSettings.vue'
@@ -277,6 +326,7 @@ function openSettings() {
   environmentSettingRef.value?.open()
   void loadAuthMode()
   void loadModels()
+  void loadContextWindow()
 }
 
 function closeSettings() {
@@ -435,8 +485,100 @@ function applyLoginStateEvent(data = {}) {
   }
 }
 
+// ── 上下文窗口（全局；auto 省略参数，default/max/自定义 tokens 透传 --context-window） ──
+
+const contextWindowMin = ref(32000)
+const contextWindowMax = ref(2000000)
+const contextWindowMode = ref('auto')
+const contextWindowTokens = ref('')
+const contextWindowSaving = ref(false)
+const contextWindowError = ref('')
+let contextWindowRestoring = false
+let contextWindowPristine = true
+
+async function loadContextWindow() {
+  try {
+    const info = await window.electronAPI?.codebuddyGetContextWindow?.()
+    contextWindowRestoring = true
+    if (Number.isFinite(info?.min) && info.min > 0) contextWindowMin.value = info.min
+    if (Number.isFinite(info?.max) && info.max > 0) contextWindowMax.value = info.max
+    const mode = ['auto', 'default', 'max', 'custom'].includes(info?.mode) ? info.mode : 'auto'
+    contextWindowMode.value = mode
+    contextWindowTokens.value = mode === 'custom'
+      ? String(info?.tokens > 0 ? info.tokens : (info?.value || ''))
+      : ''
+    contextWindowError.value = ''
+    contextWindowPristine = true
+  } catch (_) {
+  } finally {
+    contextWindowRestoring = false
+  }
+}
+
+function markContextWindowDirty() {
+  if (!contextWindowRestoring) contextWindowPristine = false
+}
+
+function contextWindowInvalidText() {
+  return t('agent.cbContextWindowInvalid', { min: contextWindowMin.value, max: contextWindowMax.value })
+}
+
+function onContextWindowModeChange(rawMode) {
+  const mode = ['auto', 'default', 'max', 'custom'].includes(rawMode) ? rawMode : 'auto'
+  contextWindowMode.value = mode
+  contextWindowError.value = ''
+  if (mode !== 'custom') contextWindowTokens.value = ''
+  contextWindowPristine = mode === 'custom'
+  if (mode !== 'custom') void saveContextWindow(true)
+}
+
+async function saveContextWindow(force = false) {
+  if (contextWindowSaving.value || contextWindowRestoring) return
+  if (!force && contextWindowPristine) return
+  const mode = contextWindowMode.value
+  let payload = mode
+  if (mode === 'custom') {
+    const raw = String(contextWindowTokens.value ?? '').trim()
+    const value = /^\d+$/.test(raw) ? Number(raw) : NaN
+    if (!Number.isSafeInteger(value) || value < contextWindowMin.value || value > contextWindowMax.value) {
+      contextWindowError.value = contextWindowInvalidText()
+      ElMessage.warning(contextWindowError.value)
+      return
+    }
+    payload = value
+  }
+  const setContextWindow = window.electronAPI?.codebuddySetContextWindow
+  if (typeof setContextWindow !== 'function') {
+    contextWindowError.value = t('agent.cbContextWindowSaveFailed')
+    ElMessage.error(contextWindowError.value)
+    return
+  }
+  contextWindowSaving.value = true
+  try {
+    const result = await setContextWindow(payload)
+    if (!result?.ok) {
+      contextWindowError.value = result?.error === 'range' || result?.error === 'invalid'
+        ? contextWindowInvalidText()
+        : t('agent.cbContextWindowSaveFailed')
+      ElMessage.error(contextWindowError.value)
+      return
+    }
+    contextWindowError.value = ''
+    ElMessage.success(mode === 'auto'
+      ? t('agent.cbContextWindowAutoSaved')
+      : t('agent.cbContextWindowSaved'))
+    await loadContextWindow()
+  } catch (_) {
+    contextWindowError.value = t('agent.cbContextWindowSaveFailed')
+    ElMessage.error(contextWindowError.value)
+  } finally {
+    contextWindowSaving.value = false
+  }
+}
+
 onMounted(() => {
   _offLoginState = window.electronAPI?.onCodebuddyLoginState?.(applyLoginStateEvent)
+  void loadContextWindow()
 })
 onBeforeUnmount(() => {
   // preload 返回解绑函数（D9）；旧形态（返回 ipcRenderer 对象）时不是函数，不调用
@@ -642,6 +784,22 @@ defineExpose({ openSettings })
   font-size: 12px;
   color: var(--cc-text-dim);
   line-height: 1.4;
+}
+
+/* 上下文窗口：模式下拉 + 自定义 tokens 输入 */
+.settings-select {
+  @include sp.control-select;
+  min-width: 130px;
+}
+.settings-input { @include sp.control-input; }
+.context-window-input { width: 150px; }
+.context-window-hint { margin-top: 6px; }
+.context-window-error {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cc-error);
+  overflow-wrap: anywhere;
 }
 
 /* 登录进行中等待提示（AccountLoginSection #footer）：与旧版 .cb-login-hint 一致。 */
