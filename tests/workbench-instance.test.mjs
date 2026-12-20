@@ -65,7 +65,11 @@ test('instance without a preload bridge degrades the store to memory-only', asyn
     assert.equal(snap.status, 'degraded')
     // 降级下布局仍可用
     store.open('note:a', { type: 'chat', resourceId: 'D:/a.md' })
-    assert.equal(store.getSnapshot().layout.groups[0].itemIds.includes('note:a'), true)
+    const layout = store.getSnapshot().layout
+    assert.equal(layout.groups.length, 2)
+    assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
+    assert.equal(layout.groups[1].itemIds.includes('note:a'), true)
+    assert.equal(layout.ui.layoutMode, 'split')
   } finally {
     delete globalThis.window
     __resetWorkbenchInstanceForTests()

@@ -1340,12 +1340,18 @@
 		"closeTab": "Close tab",
 		"tabs": "Tabs",
 		"itemsLimit": "Too many open tabs (limit 20). Close some tabs first",
-		"primaryNotEmpty": "The primary pane must keep at least one tab; it cannot be emptied",
+		"agentPinnedPrimary": "Agent is fixed on the left and cannot be moved to the right",
+		"contentPinnedSecondary": "Content stays on the right; use the layout switch at the top right",
 		"skeletonHint": "Workbench skeleton · content panels land in a later milestone",
-		"splitModeFocus": "Focus split",
-		"splitModeStandard": "Standard split",
-		"splitModeSingle": "Single pane",
-		"splitModeSwitch": "Switch split mode"
+		"layoutModeAgent": "Left fullscreen",
+		"layoutModeSplit": "Split",
+		"layoutModeContent": "Right fullscreen",
+		"layoutModeSwitch": "Switch layout",
+		"layoutModeAgentHint": "Show only the Agent pane",
+		"layoutModeSplitHint": "Agent on the left, content on the right",
+		"layoutModeContentHint": "Show only the content pane",
+		"layoutModeNeedsContent": "Open a document, browser or chat to split or view fullscreen",
+		"layoutModeTooNarrow": "Widen the window to use split view"
 	},
 	"preview": {
 		"ready": "Ready",

@@ -19,7 +19,7 @@
  */
 
 import { LEGACY_DOCUMENT_HOME_RESOURCE_ID, normalizeWorkbenchIntent, resolveIntentRoute } from './navigationIntent.mjs'
-import { openItemBlockReason, PRIMARY_GROUP_ID, SECONDARY_GROUP_ID } from './layoutModel.mjs'
+import { LAYOUT_MODES, openItemBlockReason } from './layoutModel.mjs'
 import { notifyWorkbenchLimit } from './workbenchNotices.mjs'
 import { toggleDocumentHomePagedCommand, toggleItemPagedCommand } from './workbenchShellModel.mjs'
 import {
@@ -51,18 +51,6 @@ const FOCUS_SPLIT_ITEMS = new Set([DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID])
 function openTarget(intent, itemId) {
   if (FOCUS_SPLIT_ITEMS.has(itemId)) return 'beside'
   return intent.target === 'beside' ? 'beside' : 'active'
-}
-
-// 文档/浏览器模块已在 primary（整屏合并态）时，默认打开同样落到右侧：
-// 退出临时最大化并移入 secondary（moveItem 会应用专注分栏比例）。
-function ensureSecondaryForFocusItem(store, itemId) {
-  const snapshot = typeof store?.getSnapshot === 'function' ? store.getSnapshot() || {} : {}
-  const layout = snapshot.layout
-  if (!layout || !Array.isArray(layout.groups)) return
-  const group = layout.groups.find(candidate => Array.isArray(candidate?.itemIds) && candidate.itemIds.includes(itemId))
-  if (!group || group.id !== PRIMARY_GROUP_ID) return
-  if (snapshot.maximizedGroupId && typeof store.setMaximizedGroup === 'function') store.setMaximizedGroup(null)
-  if (typeof store.move === 'function') store.move(itemId, SECONDARY_GROUP_ID)
 }
 
 export function createWorkbenchNavigationAdapter({ router, store, registry } = {}) {
@@ -135,12 +123,12 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
         }
 
         if (intent.type === 'focus-chat') {
-          // 全屏/分页 toggle（对齐"文档/浏览器"入口，同一 toggleItemPagedCommand
+          // 全屏/分页手势（对齐"文档/浏览器"入口，同一 toggleItemPagedCommand
           // 状态机）：侧栏/首页"对话"入口（无会话定位 + beside）——对话模块是
-          // 所在 group 的 active tab 时在 primary（全屏合并态）↔ secondary
-          //（分页）之间移动；否则 beside 打开/reveal 聚焦。携带 chatTarget 的
-          // intent（跳到具体会话，如首页会话卡片）永不 toggle——必须 reveal
-          // 并交付会话定位，否则二次点击会被吞成一次纯移动。
+          // secondary active 时在 split（分栏）↔ content（右侧全屏）之间切换；
+          // 否则 beside 打开/reveal 聚焦（对话与文档/浏览器同等属于右侧内容）。
+          // 携带 chatTarget 的 intent（跳到具体会话，如首页会话卡片）永不
+          // toggle——必须 reveal 并交付会话定位。
           if (!intent.chatTarget?.sessionId && intent.target === 'beside') {
             const toggled = toggleItemPagedCommand({ itemId: CHAT_ITEM_ID, store, layout: store.getSnapshot().layout })
             if (toggled.status === 'blocked') {
@@ -167,11 +155,10 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
         // 预览标签并导航；URL 已在 intent 层经 normalizePreviewUrl 拦截非法 scheme）。
         if (intent.type === 'open-preview') {
           // 侧栏"浏览器"入口（无 URL + beside，验收 Q1）对齐"文档"入口：浏览器
-          // 模块是所在 group 的 active tab → primary（全屏合并态）↔ secondary
-          // （分页）toggle；否则 reveal/open beside（toggleItemPagedCommand 收口
-          // reveal/open 与 20 上限提示，边界12-② 同一预检）。携带 URL 的打开
-          // （P8 消息链接 / 验收#6 终端 web-link）永不 toggle——必须 reveal 并
-          // 交付 URL，否则二次消息链接会被吞成一次纯移动。
+          // 模块是 secondary active 时 split ↔ content 三态切换；否则 reveal/open
+          // beside（toggleItemPagedCommand 收口 reveal/open 与 20 上限提示）。
+          // 携带 URL 的打开（P8 消息链接 / 终端 web-link）永不 toggle——必须
+          // reveal 并交付 URL；若当前为目标全屏则退出回 split。
           if (!intent.url && intent.target === 'beside') {
             const toggled = toggleItemPagedCommand({ itemId: WEB_PREVIEW_ITEM_ID, store, layout: store.getSnapshot().layout })
             if (toggled.status === 'blocked') {
@@ -184,19 +171,13 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
             return { accepted: false, requestId: intent.requestId, reason: previewBlocked }
           }
           if (intent.url) {
-            // D3（联动开发）：带 URL 的打开保证分屏——浏览器模块若已处于全屏
-            // 合并态（primary，整窗接管），先移回分页（secondary）再交付 URL，
-            // 编辑器+预览左右联动（验收 Q3："不可能在浏览器页面吧"）。移不动
-            //（primary 空槽守卫）时原样 reveal，URL 仍确定性交付。
+            // D3（联动开发）：带 URL 的打开保证分栏——若当前是内容全屏
+            // （layoutMode=content），打开链接后回到 split，让编辑器+预览
+            // 左右联动（验收 Q3：“不可能在浏览器页面吧”）。
             const snapshotNow = store.getSnapshot()
             const layoutNow = snapshotNow.layout
-            const previewGroup = layoutNow?.groups?.find(candidate => candidate.itemIds.includes(WEB_PREVIEW_ITEM_ID))
-            if (previewGroup && snapshotNow.maximizedGroupId === previewGroup.id && typeof store.setMaximizedGroup === 'function') {
-              // 全屏（2026-08-10 定稿）= 所在 group 临时最大化，布局不动。带 URL
-              // 的联动打开必须退出最大化恢复分屏（D3），否则整窗仍是浏览器。
-              store.setMaximizedGroup(null)
-            } else if (previewGroup && previewGroup.id === PRIMARY_GROUP_ID) {
-              store.move(WEB_PREVIEW_ITEM_ID, SECONDARY_GROUP_ID)
+            if (layoutNow?.ui?.layoutMode === LAYOUT_MODES.CONTENT && typeof store.setLayoutMode === 'function') {
+              store.setLayoutMode(LAYOUT_MODES.SPLIT)
             }
             // activateWhenBound（B4/P8）：首次打开模块未绑定（onMounted 才
             // bindAdapter）时排队，绑定后排空——消息/终端链接的 URL 确定性交付。
@@ -212,12 +193,10 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
         // 聚焦 document:home 模块 tab。真实文件的打开由嵌入的 mdViewer 模块
         // 经 main 的 md-content 通道完成（legacy 交付通道），导航层不经手。
         if (intent.type === 'open-document') {
-          // 全屏/分页 toggle（边界8d）：侧栏/首页"文档"入口（占位 resourceId
-          // + beside）走共享状态机（边界11 抽出、边界12 收口 reveal/open 与
-          // 上限提示）——文档模块是其所在 group 的 active tab 时在 primary
-          // （全屏合并态）↔ secondary（分页）之间移动；否则 beside 打开/
-          // reveal 聚焦，超限明确提示。真实文件路径 intent 永不 toggle
-          // （"打开这个文件"必须 reveal），仍走 openSingleton。
+          // 全屏/分页手势（边界8d）：侧栏/首页"文档"入口（占位 resourceId
+          // + beside）走共享状态机——文档模块是 secondary active 时 split ↔
+          // content 切换；否则 beside 打开/reveal 聚焦，超限明确提示。真实
+          // 文件路径 intent 永不 toggle（"打开这个文件"必须 reveal）。
           if (intent.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID && intent.target === 'beside') {
             const toggled = toggleDocumentHomePagedCommand({ store, layout: store.getSnapshot().layout })
             if (toggled.status === 'blocked') {
@@ -229,8 +208,6 @@ export function createWorkbenchNavigationAdapter({ router, store, registry } = {
           if (homeBlocked) {
             return { accepted: false, requestId: intent.requestId, reason: homeBlocked }
           }
-          // 文档模块已在 primary（整扇合并态）→ 默认落到右侧并套用 30/70
-          ensureSecondaryForFocusItem(store, DOCUMENT_HOME_ITEM_ID)
           return { accepted: true, requestId: intent.requestId, intent }
         }
         return { accepted: false, requestId: intent.requestId, reason: 'unsupported-intent' }

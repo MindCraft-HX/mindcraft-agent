@@ -7,6 +7,7 @@ import {
   SECONDARY_GROUP_ID,
   closeItem,
   createDefaultLayout,
+  hideItem,
   mergeSecondaryGroup,
   moveItem,
   normalizeLayout,
@@ -62,13 +63,18 @@ test('opening beside creates one secondary group and deduplicates existing item'
   assert.equal(layout.activeGroupId, SECONDARY_GROUP_ID)
 })
 
-test('moving an item changes placement without copying or closing it', () => {
+test('moveItem is a no-op under the strong invariant (content stays in secondary)', () => {
   const note = { type: 'chat', resourceId: 'D:/repo/README.md' }
   const layout = openItem(createDefaultLayout(), 'note:readme', note, { target: 'beside' })
   const moved = moveItem(layout, 'note:readme', PRIMARY_GROUP_ID)
-  assert.equal(moved.groups.length, 1)
-  assert.deepEqual(moved.groups[0].itemIds, ['agent:codehub', 'note:readme'])
+  assert.equal(moved.groups.length, 2)
+  assert.deepEqual(moved.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(moved.groups[1].itemIds, ['note:readme'])
   assert.equal(moved.items['note:readme'].resourceId, 'D:/repo/README.md')
+  // agent 也不能搬到 secondary
+  const agentMoved = moveItem(layout, 'agent:codehub', SECONDARY_GROUP_ID)
+  assert.deepEqual(agentMoved.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(agentMoved.groups[1].itemIds, ['note:readme'])
 })
 
 test('primary group cannot become empty and singleton items cannot be closed', () => {
@@ -76,11 +82,13 @@ test('primary group cannot become empty and singleton items cannot be closed', (
   assert.deepEqual(closeItem(layout, 'agent:codehub'), layout)
 })
 
-test('merging secondary keeps all item identities and does not destroy resources', () => {
-  let layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
-  layout = mergeSecondaryGroup(layout)
-  assert.equal(layout.groups.length, 1)
-  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub', 'chat:simple'])
+test('merging a non-empty secondary is a no-op and never destroys content tabs', () => {
+  const layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
+  const merged = mergeSecondaryGroup(layout)
+  assert.equal(merged.groups.length, 2)
+  assert.deepEqual(merged.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(merged.groups[1].itemIds, ['chat:simple'])
+  assert.equal(merged.items['chat:simple'].type, 'chat')
 })
 
 test('parked secondary item is retained but cannot be active or visible', () => {
@@ -106,10 +114,13 @@ test('normalization strips invalid payloads and drops retired document items (�
     items,
     inputDock: { expandedSizePx: 99999 },
   })
-  // 退役类型按未知类型整体丢弃，group 里的引用同步清除（布局迁移自动完成）
+  // 退役类型按未知类型整体丢弃，group 里的引用同步清除；旧 primary 内的
+  // 内容 tab 迁移到 secondary（强不变式：左侧永远只有 Agent）
   assert.deepEqual(Object.keys(layout.items).sort(), ['agent:codehub', 'chat:simple'])
-  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub', 'chat:simple'])
-  assert.equal(layout.groups.length, 1)
+  assert.equal(layout.groups.length, 2)
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(layout.groups[1].itemIds, ['chat:simple'])
+  assert.equal(layout.groups[0].activeItemId, 'agent:codehub')
   assert.equal(layout.inputDock.expandedSizePx, 900)
   assert.equal(Object.hasOwn(layout.items, '__proto__'), false)
   assert.equal(Object.prototype.polluted, undefined)
@@ -134,57 +145,75 @@ test('normalizeItem 白名单只保留声明字段（已退役的 filePath 一�
   assert.deepEqual(restored.items['note:readme'], { type: 'chat', resourceId: 'r', workspaceKey: 'cwd:D:/' })
 })
 
-test('agent 恒为所在 group 首位（主辅分区）', () => {
+test('强不变式：左侧 primary 永远只有 Agent，旧 primary 内容迁入 secondary', () => {
   const note = index => [`note:${index}`, { type: 'chat', resourceId: `/repo/${index}.md` }]
 
-  // moveItem：agent 移到 secondary 落在首位（即使该组已有辅助分页）
+  // 新操作：所有内容模块只落 secondary，primary 恒为 [agent:codehub]
   let layout = createDefaultLayout()
   const [doc0Id, doc0Item] = note(0)
   const [doc1Id, doc1Item] = note(1)
-  layout = openItem(layout, doc1Id, doc1Item) // primary 留守（primary-not-empty 不变式）
-  layout = openItem(layout, doc0Id, doc0Item, { target: 'beside' }) // secondary [note0]
-  layout = moveItem(layout, 'agent:codehub', SECONDARY_GROUP_ID)
-  const secondary = layout.groups.find(group => group.id === SECONDARY_GROUP_ID)
-  assert.deepEqual(secondary.itemIds, ['agent:codehub', doc0Id])
+  layout = openItem(layout, doc1Id, doc1Item)
+  layout = openItem(layout, doc0Id, doc0Item, { target: 'beside' })
+  assert.equal(layout.activeGroupId, SECONDARY_GROUP_ID)
+  assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
+  assert.equal(layout.groups[0].activeItemId, 'agent:codehub')
+  assert.deepEqual(layout.groups[1].itemIds, [doc1Id, doc0Id])
 
-  // 辅助分页跨组移动仍是追加队尾。注意：agent 只短暂停留 secondary——
-  // 任何后续布局操作经 normalizeLayout 都会把它归位 primary 首位
-  // （既有"回家"不变式，与 agent 固定主区左侧的分区定位一致）
-  const [doc2Id, doc2Item] = note(2)
-  layout = openItem(layout, doc2Id, doc2Item) // active group 此时为 secondary → 队尾
-  layout = moveItem(layout, doc2Id, PRIMARY_GROUP_ID)
-  layout = moveItem(layout, doc2Id, SECONDARY_GROUP_ID)
-  const secondaryAfter = layout.groups.find(group => group.id === SECONDARY_GROUP_ID)
-  const primaryAfter = layout.groups.find(group => group.id === PRIMARY_GROUP_ID)
-  assert.deepEqual(secondaryAfter.itemIds, [doc0Id, doc2Id])
-  assert.equal(primaryAfter.itemIds[0], 'agent:codehub')
-
-  // normalizeLayout：旧持久化布局 agent 不在首位 → 防御归位
+  // 旧持久化布局：primary 同时含 agent 与内容 tab，agent 也不在首位。
+  // normalize 时内容迁入 secondary、保持相对顺序、不丢 tab/资源。
   const restored = normalizeLayout({
-    version: 1,
+    version: 4,
     revision: 1,
-    groups: [{ id: PRIMARY_GROUP_ID, itemIds: [doc0Id, 'agent:codehub'], activeItemId: doc0Id }],
+    activeGroupId: PRIMARY_GROUP_ID,
+    groups: [{
+      id: PRIMARY_GROUP_ID,
+      size: 0.62,
+      activeItemId: doc0Id,
+      itemIds: [doc0Id, 'agent:codehub', doc1Id],
+    }],
+    items: {
+      'agent:codehub': { type: 'agent', singleton: true },
+      [doc0Id]: { type: 'chat', resourceId: '/repo/0.md' },
+      [doc1Id]: { type: 'chat', resourceId: '/repo/1.md' },
+    },
+  })
+  assert.equal(restored.version, 5)
+  assert.deepEqual(restored.groups[0].itemIds, ['agent:codehub'])
+  assert.equal(restored.groups[0].activeItemId, 'agent:codehub')
+  assert.deepEqual(restored.groups[1].itemIds, [doc0Id, doc1Id])
+  assert.equal(restored.groups[1].activeItemId, doc0Id) // 旧 primary active 内容保持激活
+  assert.equal(restored.ui.layoutMode, 'content') // 旧 single 可见内容 → 右侧全屏
+  assert.equal(restored.items[doc0Id].resourceId, '/repo/0.md')
+  assert.equal(restored.items[doc1Id].resourceId, '/repo/1.md')
+
+  // 旧 primary 内容但无 secondary：内容迁入新建 secondary，自动套用 30/70 分栏基线
+  const created = normalizeLayout({
+    version: 4,
+    revision: 1,
+    activeGroupId: PRIMARY_GROUP_ID,
+    groups: [{
+      id: PRIMARY_GROUP_ID,
+      size: 0.62,
+      activeItemId: doc0Id,
+      itemIds: ['agent:codehub', doc0Id],
+    }],
     items: {
       'agent:codehub': { type: 'agent', singleton: true },
       [doc0Id]: { type: 'chat', resourceId: '/repo/0.md' },
     },
   })
-  assert.deepEqual(restored.groups[0].itemIds, ['agent:codehub', doc0Id])
+  assert.equal(created.groups.length, 2)
+  assert.deepEqual(created.groups[0].itemIds, ['agent:codehub'])
+  assert.deepEqual(created.groups[1].itemIds, [doc0Id])
+  assert.equal(created.groups[1].activeItemId, doc0Id)
+  assert.equal(created.groups[0].size, 0.3)
+  assert.equal(created.groups[1].size, 0.7)
 
-  // 回填：agent 在 secondary 时 primary 被清空 → agent 回家且为首位
-  let backfill = createDefaultLayout()
-  backfill = openItem(backfill, doc0Id, doc0Item)
-  backfill = moveItem(backfill, 'agent:codehub', SECONDARY_GROUP_ID)
-  backfill = closeItem(backfill, doc0Id) // primary 仅剩的一个非 agent item 被关
-  assert.equal(backfill.groups.length, 1)
-  assert.deepEqual(backfill.groups[0].itemIds, ['agent:codehub'])
-
-  // mergeSecondaryGroup：agent 从 secondary 合回不落队尾
-  let merged = createDefaultLayout()
-  merged = openItem(merged, doc0Id, doc0Item)
-  merged = moveItem(merged, 'agent:codehub', SECONDARY_GROUP_ID)
-  merged = mergeSecondaryGroup(merged)
-  assert.equal(merged.groups[0].itemIds[0], 'agent:codehub')
+  // 隐藏 secondary 最后一项 → secondary 合并移除，agent 独占 primary
+  const emptied = hideItem(created, doc0Id)
+  assert.equal(emptied.groups.length, 1)
+  assert.deepEqual(emptied.groups[0].itemIds, ['agent:codehub'])
+  assert.equal(emptied.ui.layoutMode, 'agent')
 })
 
 test('resizeGroups splits sizes within the focus clamp band 15%–75% and is a no-op for a single group', () => {
@@ -229,7 +258,7 @@ test('normalizeLayout migrates persisted legacy default sizes 0.62/0.38 to 0.5/0
   const legacy = normalizeLayout(pairPayload(1))
   assert.equal(legacy.groups[0].size, 0.5)
   assert.equal(legacy.groups[1].size, 0.5)
-  assert.equal(legacy.version, 4)
+  assert.equal(legacy.version, 5)
 
   // v2 起精确 0.62/0.38 是用户手动拖的（浮点可达：0.5+120/1000===0.62、
   // 1-0.62===0.38）——原样保留，不再被误判为旧默认静默弹回（评审 边界12-③）

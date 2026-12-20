@@ -13,7 +13,7 @@ import {
   typeForItem,
   CLOSE_KIND,
 } from './workbenchRegistry.mjs'
-import { PRIMARY_GROUP_ID, SECONDARY_GROUP_ID, SPLIT_MODES, effectiveSplitMode, openItemBlockReason } from './layoutModel.mjs'
+import { LAYOUT_MODES, PRIMARY_GROUP_ID, SECONDARY_GROUP_ID, normalizeLayout, openItemBlockReason } from './layoutModel.mjs'
 import { notifyWorkbenchLimit } from './workbenchNotices.mjs'
 
 /**
@@ -142,40 +142,32 @@ export function splitterSizesAfterDrag(
   return Math.min(maxRatio, Math.max(minRatio, size))
 }
 
-const SPLIT_MODE_IDS = new Set(Object.values(SPLIT_MODES))
+const LAYOUT_MODE_IDS = new Set(Object.values(LAYOUT_MODES))
 
-/**
- * 显式选择分屏模式命令（顶栏分段控件 / 键盘命令）：
- * - single/focus 统一经 store.setSplitMode 落盘 ui.splitMode；
- *   store 负责双 group 单屏的运行时整窗展示与退出单屏；
- * - 单组布局只允许 single（focus 无 secondary 可展示，拒绝）。
- * - 已移除的 standard 等模式返回 invalid-mode。
- */
-export function setSplitModeCommand({ store, layout, mode } = {}) {
-  if (!store || !layout) return { status: 'rejected', reason: 'invalid-layout' }
-  if (!SPLIT_MODE_IDS.has(mode)) return { status: 'rejected', reason: 'invalid-mode' }
-  const groups = Array.isArray(layout.groups) ? layout.groups : []
-  if (groups.length < 2 && mode !== 'single') return { status: 'rejected', reason: 'no-secondary' }
-  if (typeof store.setSplitMode !== 'function') return { status: 'rejected', reason: 'split-mode-unsupported' }
-  const targetMode = groups.length < 2 ? 'single' : mode
-  store.setSplitMode(targetMode)
-  return { status: 'selected', mode: targetMode }
+function hasSecondaryContent(layout) {
+  const secondary = Array.isArray(layout?.groups)
+    ? layout.groups.find(group => group.id === SECONDARY_GROUP_ID)
+    : null
+  return Boolean(secondary && Array.isArray(secondary.itemIds) && secondary.itemIds.length > 0)
 }
 
 /**
- * 分屏模式循环命令（保留兼容入口）：single ↔ focus 两态循环。
- * 两种模式都是显式持久化模式（由 store.setSplitMode 写入 layout.ui）。
- * 单组布局：已是单屏，无 second group 可切换，返回 noop。
+ * 三态布局模式命令（右上角三键分段控件）：
+ * - agent：仅左侧 Agent 整窗；始终可用；
+ * - split：左 Agent + 右内容分栏；要求 secondary 存在且非窄屏 parked；
+ * - content：仅右侧内容整窗；要求 secondary 存在。
+ * 同一状态重复点击为 no-op（store 不写盘）。
  */
-export function cycleSplitModeCommand({ store, layout, maximizedGroupId = null } = {}) {
+export function setLayoutModeCommand({ store, layout, mode, narrowParked = false } = {}) {
   if (!store || !layout) return { status: 'rejected', reason: 'invalid-layout' }
-  const groups = Array.isArray(layout.groups) ? layout.groups : []
-  if (groups.length < 2) return { status: 'noop', mode: 'single' }
-  if (typeof store.setSplitMode !== 'function') return { status: 'rejected', reason: 'split-mode-unsupported' }
-  const current = effectiveSplitMode(layout, { maximizedGroupId })
-  const next = current === SPLIT_MODES.FOCUS ? SPLIT_MODES.SINGLE : SPLIT_MODES.FOCUS
-  store.setSplitMode(next)
-  return { status: 'toggled', mode: next }
+  if (!LAYOUT_MODE_IDS.has(mode)) return { status: 'rejected', reason: 'invalid-mode' }
+  const hasSecondary = hasSecondaryContent(layout)
+  if (mode !== LAYOUT_MODES.AGENT && !hasSecondary) return { status: 'rejected', reason: 'no-secondary' }
+  if (mode === LAYOUT_MODES.SPLIT && narrowParked) return { status: 'rejected', reason: 'too-narrow' }
+  if (typeof store.setLayoutMode !== 'function') return { status: 'rejected', reason: 'layout-mode-unsupported' }
+  const targetMode = hasSecondary ? mode : LAYOUT_MODES.AGENT
+  store.setLayoutMode(targetMode)
+  return { status: 'selected', mode: targetMode }
 }
 
 /**
@@ -273,25 +265,21 @@ export function isParkedSplitWidth(containerWidthPx, twoGroups, { minGroupPx = M
 }
 
 /**
- * parked 提升（设计 717 选项一：导航命中 parked item 时把它提升为 primary
- * active）。仅在 parked 状态由 shell 调用：secondary 被激活（导航/命令路径）
- * 时返回应移动到 primary 的 itemId；其余情况返回 null。resize 本身不产生
- * store 快照，不会因折叠被动改写归属。
+ * 窄屏 parked 下不再把 secondary item 搬入 primary（强不变式：左侧永远
+ * 只有 Agent）；导航/侧栏入口命中内容时统一经三态命令进入分栏或内容全屏。
+ * 保留函数作兼容查询：恒返回 null。
  */
-export function resolveParkedPromotion(layout) {
-  if (!layout || layout.activeGroupId !== SECONDARY_GROUP_ID) return null
-  const secondary = layout.groups?.find(group => group.id === SECONDARY_GROUP_ID)
-  const itemId = secondary?.activeItemId
-  return itemId ? { itemId, targetGroupId: PRIMARY_GROUP_ID } : null
+export function resolveParkedPromotion() {
+  return null
 }
 
 /**
- * 跨栏移动命令（设计 3.1/3.2：移动 tab 只改 Teleport target，唯一 surface
- * 整体移动；拖入尚无引用的 group 即显式分屏——moveItem 的 ensureSecondary
- * 创建 secondary，腾空时 mergeSecondary 自动合并）。
- * - kind 'item'：移动该 item
- * - kind 'agent-project'：cluster 不是独立 item，移动整个 agent:codehub slot
- * - agent-placeholder / agent-add：不可拖（strip 不挂 draggable），双保险拒绝
+ * 跨栏移动命令（v5 强不变式：左侧永远只有 Agent、内容统一在 secondary）：
+ * - kind 'item'：内容 item 已在 secondary，跨栏移动一律拒绝
+ * - kind 'agent-project'：cluster 映射 agent:codehub，agent 固定在 primary
+ * - agent-placeholder / agent-add：不可拖，双保险拒绝
+ * 保留命令/校验形状供 strip 拖拽协议与拒绝提示复用；layoutModel.moveItem
+ * 同样为 no-op。
  */
 export function moveTabCommand({ tab, targetGroupId, store, layout } = {}) {
   if (!tab || !store || !layout) return { status: 'rejected', reason: 'invalid-tab' }
@@ -306,54 +294,33 @@ export function moveTabCommand({ tab, targetGroupId, store, layout } = {}) {
   const source = layout.groups?.find(group => group.itemIds.includes(itemId))
   if (!source) return { status: 'rejected', reason: 'unknown-item' }
   if (source.id === targetGroupId) return { status: 'already-in-group' }
-  // primary 不得为空（layoutModel 不变式）：只剩一个 item 时拒绝搬空
-  if (source.id === PRIMARY_GROUP_ID && source.itemIds.length === 1) {
-    return { status: 'rejected', reason: 'primary-not-empty' }
-  }
-  store.move(itemId, targetGroupId)
-  return { status: 'moved', itemId, targetGroupId }
+  // 强不变式：左侧永远只有 Agent，内容统一在右侧 → 跨组移动一律拒绝。
+  if (itemId === AGENT_ITEM_ID) return { status: 'rejected', reason: 'agent-fixed-primary' }
+  if (targetGroupId === PRIMARY_GROUP_ID) return { status: 'rejected', reason: 'content-fixed-secondary' }
+  return { status: 'rejected', reason: 'pane-role-fixed' }
 }
 
 /**
- * 向右拆分命令（设计 126：文档工具栏"向右拆分"图标，moveItem 复用）：
- * item 在 primary → 移入 secondary（无 secondary 时 moveItem ensureSecondary
- * 即分屏）；item 在 secondary → 全屏 = 所在 group 临时最大化（整窗接管，
- * 布局不动；再点退出最大化原样恢复——见 maximizeSecondaryCommand）。
- * 不变式（primary 不搬空等）由 moveTabCommand 前置校验兜底。
+ * 模块内“全屏模式 / 分页”按钮命令（文档/浏览器/对话工具栏共用）：
+ * 内容 item 恒在 secondary；split ↔ content 之间切换布局模式（可持久化），
+ * 触发前先把该 item 设为 secondary active。不再使用运行时最大化。
  */
 export function splitItemCommand({ itemId, store, layout } = {}) {
   if (!itemId || !store || !layout) return { status: 'rejected', reason: 'invalid-item' }
-  const source = layout.groups?.find(group => group.itemIds.includes(itemId))
+  const normalized = normalizeLayout(layout)
+  const source = normalized.groups.find(group => group.itemIds.includes(itemId))
   if (!source) return { status: 'rejected', reason: 'unknown-item' }
-  if (source.id === SECONDARY_GROUP_ID && typeof store.setMaximizedGroup === 'function') {
-    return maximizeSecondaryCommand({ itemId, store })
-  }
-  const targetGroupId = source.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
-  return moveTabCommand({ tab: { kind: 'item', itemId }, targetGroupId, store, layout })
-}
-
-/**
- * 模块全屏（用户定稿 2026-08-10）：全屏 = secondary 临时最大化——整窗接管、
- * 布局不动（同组其他分页、分屏比例全部保留），再点退出最大化原样恢复。
- * 旧语义"移入 primary 等腾空 merge"在共享右栏时退化为左右挪动（对话与文档
- * 共栏时永远进不了全屏），已废弃；primary 的 item 维持"分页 = 移回
- * secondary"不变。最大化态在 workbenchStore 运行时（不持久化），跨组激活
- * 自动解除。测试 fake 无 setMaximizedGroup 时调用方回退 legacy move 语义。
- */
-function maximizeSecondaryCommand({ itemId, store } = {}) {
-  const maximized = typeof store.getSnapshot === 'function'
-    ? store.getSnapshot().maximizedGroupId || null
-    : null
-  if (maximized === SECONDARY_GROUP_ID) {
-    store.setMaximizedGroup(null)
-    return { status: 'toggled', maximizedGroupId: null }
-  }
-  // 先把激活归属同步到 secondary（toggle 谓词只看 group 内 active tab，
-  // activeGroupId 可能在 primary）——最大化后 Ctrl+W 等命令作用于可见 group
+  if (source.id !== SECONDARY_GROUP_ID) return { status: 'rejected', reason: 'content-fixed-secondary' }
   const descriptor = descriptorForItem(itemId)
-  if (descriptor) store.open(itemId, descriptor, { target: 'active' })
-  store.setMaximizedGroup(SECONDARY_GROUP_ID)
-  return { status: 'toggled', maximizedGroupId: SECONDARY_GROUP_ID }
+  if (!descriptor) return { status: 'rejected', reason: 'unknown-item' }
+  store.open(itemId, descriptor, { target: 'active' })
+  const snap = typeof store.getSnapshot === 'function' ? store.getSnapshot() : null
+  const currentLayout = snap?.layout || layout
+  const currentMode = currentLayout?.ui?.layoutMode || LAYOUT_MODES.SPLIT
+  const nextMode = currentMode === LAYOUT_MODES.CONTENT ? LAYOUT_MODES.SPLIT : LAYOUT_MODES.CONTENT
+  const result = setLayoutModeCommand({ store, layout: currentLayout, mode: nextMode })
+  if (result.status !== 'selected') return result
+  return { status: 'toggled', layoutMode: nextMode }
 }
 
 /**
@@ -406,37 +373,27 @@ export async function closeActiveTabCommand({ layout, store, adapter, parkedGrou
 }
 
 /**
- * 模块全屏/分页 toggle（边界8d 状态机，边界11 抽出共享，边界12 收口
- * reveal 分支；浏览器模块全屏/分页 toggle（验收 Q1）复用同一泛化命令）：
- * 侧栏模块入口（navigation adapter）与主栏 strip 分页按钮 / 模块内页
- * 共用同一状态机——同一手势同一结果。
- * - item 是所在 group 的 active tab（模块正在展示）→ 在 primary（全屏
- *   合并态）↔ secondary（分页）之间移动，返回 'toggled'。判定只看 group 内
- *   activeItemId、不看 activeGroupId（评审 边界12-①）：strip 按钮位于
- *   primary group 内，点击的 pointerdown capture 会先同步激活 primary——
- *   谓词若依赖 activeGroupId，回全屏方向永远退化为 reveal（永久失效）。
- * - 否则 reveal/open（评审 边界12-② 与侧栏同一预检：openItemBlockReason +
- *   上限提示，超限明确告知不静默）：beside 语义——未打开则落 secondary
- *   （分页）；已在布局中则 reveal 聚焦（openItem 既有 group 路径）。
- * itemId 须为 registry 已知 singleton（未知返回 rejected，调用方安全丢弃；
- * 文档/浏览器等所有可分页模块统一经此命令，不再按 item 各写一份）。
+ * 侧栏/导航内容入口的统一手势（文档/浏览器/对话）：
+ * - 内容 item 已是 secondary active → split ↔ content 切换（content 下再点回
+ *   分栏；split/agent 下点击进入内容全屏）；
+ * - 否则 reveal/open：未打开则 openItem beside 落 secondary（agent→split），
+ *   已打开则激活为 secondary active（content 保持 content，split 保持 split，
+ *   agent 进入 split）。
  */
 export function toggleItemPagedCommand({ itemId, store, layout } = {}) {
   if (!itemId) return { status: 'rejected', reason: 'invalid-item' }
-  const group = layout?.groups?.find(candidate => candidate.itemIds.includes(itemId))
-  if (group && group.activeItemId === itemId) {
-    // secondary 的 active tab → 全屏 = 临时最大化（布局不动，见
-    // maximizeSecondaryCommand）；primary 的 active tab → 分页 = 移回 secondary
-    if (group.id === SECONDARY_GROUP_ID && typeof store.setMaximizedGroup === 'function') {
-      return maximizeSecondaryCommand({ itemId, store })
-    }
-    const targetGroupId = group.id === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
-    store.move(itemId, targetGroupId)
-    return { status: 'toggled', targetGroupId }
+  const normalized = normalizeLayout(layout)
+  const group = normalized.groups.find(candidate => candidate.itemIds.includes(itemId))
+  const currentMode = normalized.ui.layoutMode
+  if (group && group.id === SECONDARY_GROUP_ID && group.activeItemId === itemId) {
+    const nextMode = currentMode === LAYOUT_MODES.CONTENT ? LAYOUT_MODES.SPLIT : LAYOUT_MODES.CONTENT
+    const result = setLayoutModeCommand({ store, layout: normalized, mode: nextMode })
+    if (result.status !== 'selected') return result
+    return { status: 'toggled', layoutMode: nextMode }
   }
   const descriptor = descriptorForItem(itemId)
   if (!descriptor) return { status: 'rejected', reason: 'unknown-item' }
-  const blockReason = openItemBlockReason(layout, itemId, descriptor)
+  const blockReason = openItemBlockReason(normalized, itemId, descriptor)
   if (blockReason) {
     notifyWorkbenchLimit(blockReason)
     return { status: 'blocked', reason: blockReason }
@@ -459,8 +416,8 @@ export function toggleDocumentHomePagedCommand({ store, layout } = {}) {
  * strip 顺序 = layout.groups 数组序 × group.itemIds 序（primary 在前）。
  * 当前位置 = 焦点 group（activeGroupId）的 activeItemId；activeGroupId 指向
  * 不存在的 group 时 normalize 到 primary（同 closeActiveTabCommand）。
- * 落点命中窄屏 parked item 时由 shell 既有 parked 提升机制接管
- * （resolveParkedPromotion），命令本身不特判。
+ * 落点命中 secondary item 时按三态 openItem 语义（content 保持 content）。
+ * 强不变式下 parked 不再把内容搬入 primary。
  *
  * 单 item（无可循环落点）返回 'noop'——调用方回退模块内循环。
  */

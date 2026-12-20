@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 
 import {
   createDefaultLayout,
-  moveItem,
   openItem,
   PRIMARY_GROUP_ID,
   SECONDARY_GROUP_ID,
+  setLayoutMode,
 } from '../src/workbench/layoutModel.mjs'
 import { setWorkbenchNotifier } from '../src/workbench/workbenchNotices.mjs'
 import {
@@ -33,25 +33,33 @@ test('projectGroupTabs projects closability and closeKind from the registry', ()
   let layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true })
   layout = openItem(layout, 'document:home', { type: 'document-home', singleton: true })
 
-  const tabs = projectGroupTabs(layout, PRIMARY_GROUP_ID)
-  // agent slot 无 adapter 快照 → 空 cluster（占位 + add），随后才是普通 item
+  // 强不变式：primary 只有 agent slot（空 cluster 占位 + add）
+  const primaryTabs = projectGroupTabs(layout, PRIMARY_GROUP_ID)
   assert.deepEqual(
-    tabs.map(tab => [tab.kind, tab.itemId]),
+    primaryTabs.map(tab => [tab.kind, tab.itemId]),
     [
       ['agent-placeholder', 'agent:codehub'],
       ['agent-add', 'agent:codehub'],
+    ],
+  )
+  assert.deepEqual(
+    { closable: primaryTabs[0].closable, closeKind: primaryTabs[0].closeKind, active: primaryTabs[0].active },
+    { closable: false, closeKind: 'none', active: true },
+  )
+
+  // secondary 承载全部内容模块 item
+  const tabs = projectGroupTabs(layout, SECONDARY_GROUP_ID)
+  assert.deepEqual(
+    tabs.map(tab => [tab.kind, tab.itemId]),
+    [
       ['item', 'chat:simple'],
       ['item', 'document:home'],
     ],
   )
-  const [agentPlaceholder, , chat, home] = tabs
+  const [chat, home] = tabs
   assert.deepEqual(
-    { closable: agentPlaceholder.closable, closeKind: agentPlaceholder.closeKind, active: agentPlaceholder.active },
-    { closable: false, closeKind: 'none', active: false },
-  )
-  assert.deepEqual(
-    { closable: chat.closable, closeKind: chat.closeKind, title: chat.title },
-    { closable: true, closeKind: 'hide', title: '' },
+    { closable: chat.closable, closeKind: chat.closeKind, title: chat.title, active: chat.active },
+    { closable: true, closeKind: 'hide', title: '', active: false },
   )
   assert.deepEqual(
     { closable: home.closable, closeKind: home.closeKind, title: home.title, active: home.active },
@@ -59,10 +67,10 @@ test('projectGroupTabs projects closability and closeKind from the registry', ()
   )
 
   // adapter 快照注入标题；未知 group 投影为空
-  const titled = projectGroupTabs(layout, PRIMARY_GROUP_ID, {
+  const titled = projectGroupTabs(layout, SECONDARY_GROUP_ID, {
     adapterSnapshots: { 'document:home': { title: 'Custom' } },
   })
-  assert.equal(titled[3].title, 'Custom')
+  assert.equal(titled[1].title, 'Custom')
   assert.deepEqual(projectGroupTabs(layout, 'group-nope'), [])
 })
 
@@ -70,13 +78,14 @@ test('projectGroupTabs projects a type icon for item tabs (F3)', () => {
   let layout = openItem(createDefaultLayout(), 'chat:simple', { type: 'chat', singleton: true })
   layout = openItem(layout, 'document:home', { type: 'document-home', singleton: true })
 
-  const tabs = projectGroupTabs(layout, PRIMARY_GROUP_ID)
+  const tabs = projectGroupTabs(layout, SECONDARY_GROUP_ID)
   const iconByItemId = new Map(tabs.filter(tab => tab.kind === 'item').map(tab => [tab.itemId, tab.icon]))
   // singleton 模块固定语义图标（文件级 viewer 图标随 document 类型退役）
   assert.equal(iconByItemId.get('chat:simple'), 'chat')
   assert.equal(iconByItemId.get('document:home'), 'docs')
   // agent cluster tab 不带 item 图标（走 iconClass 投影）
-  assert.equal(tabs.find(tab => tab.kind === 'agent-placeholder').icon, undefined)
+  const primaryTabs = projectGroupTabs(layout, PRIMARY_GROUP_ID)
+  assert.equal(primaryTabs.find(tab => tab.kind === 'agent-placeholder').icon, undefined)
 })
 
 test('iconForItem maps web-preview to the browser icon (B6 G5/C3)', async () => {
@@ -101,12 +110,12 @@ test('agent slot expands into a continuous project tab cluster', () => {
   const tabs = projectGroupTabs(layout, PRIMARY_GROUP_ID, { adapterSnapshots: { 'agent:codehub': snapshot } })
   assert.deepEqual(
     tabs.map(tab => tab.key),
-    ['agent-project:p1', 'agent-project:p2', 'agent:codehub:add', 'chat:simple'],
+    ['agent-project:p1', 'agent-project:p2', 'agent:codehub:add'],
   )
   const [p1, p2, add] = tabs
-  // agent 不是 group active tab（chat 是）→ cluster 全部不 active
+  // 强不变式下 primary active 恒为 agent，cluster 中 activeProjectId 对应项 active
   assert.equal(p1.active, false)
-  assert.equal(p2.active, false)
+  assert.equal(p2.active, true)
   // clusterIndex 与 adapter 快照 tabs 数组下标一致（拖拽排序命令的下标空间）
   assert.equal(p1.clusterIndex, 0)
   assert.equal(p2.clusterIndex, 1)
@@ -117,7 +126,7 @@ test('agent slot expands into a continuous project tab cluster', () => {
   assert.deepEqual({ pending: p2.pending, notification: p2.notification }, { pending: true, notification: true })
   assert.equal(add.kind, 'agent-add')
 
-  // agent 成为 active tab 后，activeProjectId 对应的项目 tab active
+  // activeProjectId 对应的项目 tab active，add 入口永不 active
   const agentActiveLayout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true })
   const tabs2 = projectGroupTabs(agentActiveLayout, PRIMARY_GROUP_ID, { adapterSnapshots: { 'agent:codehub': snapshot } })
   assert.equal(tabs2[0].active, false)
@@ -306,33 +315,31 @@ test('reorderTabCommand 仅对 agent-project 组合委托 adapter.reorderProject
   assert.deepEqual(calls, [])
 })
 
-test('moveTabCommand 跨栏移动：item 与 agent slot 整体移动，不变式拒绝', async () => {
+test('moveTabCommand 强不变式：跨栏移动一律拒绝（左侧只允许 Agent，内容固定 secondary）', async () => {
   const { moveTabCommand } = await import('../src/workbench/workbenchShellModel.mjs')
   const calls = []
   const store = { move: (...args) => calls.push(args) }
 
-  // 双组布局：chat 在 secondary，primary 有 agent + 文档模块
+  // 双组布局：primary=[agent]，secondary=[document:home, chat:simple]
   let layout = openItem(createDefaultLayout(), 'document:home', { type: 'document-home', singleton: true })
   layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
   const homeId = 'document:home'
 
-  // 普通 item 跨栏移动：委托 store.move（moveItem 的 ensureSecondary/merge 负责分屏与合并）
+  // 内容已在 secondary → already-in-group
   assert.deepEqual(
     moveTabCommand({ tab: { kind: 'item', itemId: homeId }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
-    { status: 'moved', itemId: homeId, targetGroupId: SECONDARY_GROUP_ID },
+    { status: 'already-in-group' },
   )
-  assert.deepEqual(calls, [[homeId, SECONDARY_GROUP_ID]])
-
-  // agent 项目 tab：cluster 不是独立 item，移动整个 agent:codehub slot
-  calls.length = 0
+  // 内容搬到 primary → 明确拒绝
+  assert.deepEqual(
+    moveTabCommand({ tab: { kind: 'item', itemId: homeId }, targetGroupId: PRIMARY_GROUP_ID, store, layout }),
+    { status: 'rejected', reason: 'content-fixed-secondary' },
+  )
+  // agent slot 搬到 secondary → 明确拒绝
   assert.deepEqual(
     moveTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
-    { status: 'moved', itemId: 'agent:codehub', targetGroupId: SECONDARY_GROUP_ID },
+    { status: 'rejected', reason: 'agent-fixed-primary' },
   )
-  assert.deepEqual(calls, [['agent:codehub', SECONDARY_GROUP_ID]])
-
-  // 已在目标组 → no-op；占位/add 不可移动；未知 item / 非法 group 拒绝
-  calls.length = 0
   assert.deepEqual(
     moveTabCommand({ tab: { kind: 'item', itemId: 'chat:simple' }, targetGroupId: SECONDARY_GROUP_ID, store, layout }),
     { status: 'already-in-group' },
@@ -354,19 +361,13 @@ test('moveTabCommand 跨栏移动：item 与 agent slot 整体移动，不变式
     { status: 'rejected', reason: 'invalid-group' },
   )
   assert.deepEqual(moveTabCommand({ tab: null, targetGroupId: SECONDARY_GROUP_ID, store, layout }), { status: 'rejected', reason: 'invalid-tab' })
-  assert.deepEqual(calls, [])
 
-  // primary 不得为空：单 item 的 primary 拒绝搬空（layoutModel 不变式的显式前置）
-  const singlePrimary = createDefaultLayout() // 只有 agent:codehub
+  // 单组布局：agent 也不能被拖走
   assert.deepEqual(
-    moveTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, targetGroupId: SECONDARY_GROUP_ID, store, layout: singlePrimary }),
-    { status: 'rejected', reason: 'primary-not-empty' },
+    moveTabCommand({ tab: { kind: 'agent-project', itemId: 'agent:codehub', projectId: 'p1' }, targetGroupId: SECONDARY_GROUP_ID, store, layout: createDefaultLayout() }),
+    { status: 'rejected', reason: 'agent-fixed-primary' },
   )
-  // 但 primary 有第二个 item 时，agent 可以搬走（文档模块留在 primary）
-  assert.equal(
-    moveTabCommand({ tab: { kind: 'item', itemId: homeId }, targetGroupId: SECONDARY_GROUP_ID, store, layout }).status,
-    'moved',
-  )
+  assert.deepEqual(calls, [])
 })
 
 test('isParkedSplitWidth 仅在双 group 且宽度不足两个 320 时折叠', async () => {
@@ -382,18 +383,16 @@ test('isParkedSplitWidth 仅在双 group 且宽度不足两个 320 时折叠', a
   assert.equal(isParkedSplitWidth(Number.NaN, true), false)
 })
 
-test('resolveParkedPromotion 仅提升被激活的 parked secondary item', async () => {
+test('resolveParkedPromotion 恒返回 null（强不变式不再把内容搬入 primary）', async () => {
   const { resolveParkedPromotion } = await import('../src/workbench/workbenchShellModel.mjs')
   let layout = openItem(createDefaultLayout(), 'document:home', { type: 'document-home', singleton: true })
   layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
-  // chat 在 secondary 且被激活 → 提升为 primary active
-  assert.deepEqual(resolveParkedPromotion(layout), { itemId: 'chat:simple', targetGroupId: PRIMARY_GROUP_ID })
+  // chat 在 secondary 且被激活 → 仍不提升（窄屏 parked 只影响展示，不改归属）
+  assert.equal(resolveParkedPromotion(layout), null)
 
-  // activeGroup 是 primary（resize 折叠本身不改归属）→ 不提升
   const primaryActive = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true })
   assert.equal(resolveParkedPromotion(primaryActive), null)
 
-  // 单 group / 空 secondary（无 active item）/ 非法输入 → null
   assert.equal(resolveParkedPromotion(createDefaultLayout()), null)
   const idleSecondary = {
     ...layout,
@@ -465,8 +464,8 @@ test('closeActiveTabCommand 按当前组合 tab kind 路由（设计 729）', as
     await closeActiveTabCommand({ layout: ghostActive, store, adapter: agentAdapter }),
     { status: 'closed' },
   )
-  // chatLayout 的 primary active tab 是 chat → normalize 后作用于 primary 当前 tab
-  assert.deepEqual(calls, [['hide', 'chat:simple']])
+  // normalize 到 primary 后作用于 primary active = agent（强不变式）
+  assert.deepEqual(calls, [['closeProject', 'p1']])
 
   // 非法输入
   assert.deepEqual(
@@ -559,59 +558,51 @@ test('closeActiveTabCommand 作用于布局 active tab（无视图投影，边�
   assert.deepEqual(calls, [['closeProject', 'p1']])
 })
 
-test('splitItemCommand 在 primary/secondary 之间移动（向右拆分/移回左侧）', async () => {
+test('splitItemCommand：内容模块在 secondary 下 split ↔ content 切换（模块内全屏模式/分页）', async () => {
   const { splitItemCommand } = await import('../src/workbench/workbenchShellModel.mjs')
-  const calls = []
-  const store = { move: (...args) => calls.push(args) }
   const homeId = 'document:home'
-  const chatId = 'chat:simple'
+  const homeItem = { type: 'document-home', singleton: true }
 
-  // 文档模块在 primary → 移入 secondary（向右拆分；ensureSecondary 由 store.move 负责）
-  let layout = openItem(createDefaultLayout(), 'agent:codehub', { type: 'agent', singleton: true })
-  layout = openItem(layout, homeId, { type: 'document-home', singleton: true })
+  const layout = openItem(createDefaultLayout(), homeId, homeItem)
+  assert.equal(layout.ui.layoutMode, 'split')
+
+  const calls = []
+  let currentLayout = layout
+  const store = {
+    open(...args) { calls.push(['open', ...args]) },
+    getSnapshot() { return { layout: currentLayout } },
+    setLayoutMode(mode) { calls.push(['setLayoutMode', mode]) },
+  }
+
+  // split → content（内容全屏）：先把该 item 设为 secondary active，再持久化切换
   assert.deepEqual(
     splitItemCommand({ itemId: homeId, store, layout }),
-    { status: 'moved', itemId: homeId, targetGroupId: SECONDARY_GROUP_ID },
+    { status: 'toggled', layoutMode: 'content' },
   )
-  assert.deepEqual(calls, [[homeId, SECONDARY_GROUP_ID]])
-
-  // chat 已在 secondary → 移回 primary（移回左侧；腾空自动 merge 由 store.move 负责）
-  // ——fake store 无 setMaximizedGroup：legacy move 回退路径
-  calls.length = 0
-  layout = openItem(layout, chatId, { type: 'chat', singleton: true }, { target: 'beside' })
-  assert.deepEqual(
-    splitItemCommand({ itemId: chatId, store, layout }),
-    { status: 'moved', itemId: chatId, targetGroupId: PRIMARY_GROUP_ID },
-  )
-  assert.deepEqual(calls, [[chatId, PRIMARY_GROUP_ID]])
-
-  // 真实 store 路径（setMaximizedGroup 可用）：chat 在 secondary → 全屏 = 临时
-  // 最大化（布局不动、无 move）；再点 = 退出最大化
-  const capableCalls = []
-  const capable = {
-    _max: null,
-    getSnapshot() { return { maximizedGroupId: this._max } },
-    open(...args) { capableCalls.push(['open', ...args]) },
-    move(...args) { capableCalls.push(['move', ...args]) },
-    setMaximizedGroup(id) { capableCalls.push(['maximize', id]); this._max = id },
-  }
-  assert.deepEqual(
-    splitItemCommand({ itemId: chatId, store: capable, layout }),
-    { status: 'toggled', maximizedGroupId: SECONDARY_GROUP_ID },
-  )
-  assert.deepEqual(capableCalls, [
-    ['open', chatId, { type: 'chat', singleton: true }, { target: 'active' }],
-    ['maximize', SECONDARY_GROUP_ID],
+  assert.deepEqual(calls, [
+    ['open', homeId, homeItem, { target: 'active' }],
+    ['setLayoutMode', 'content'],
   ])
-  capableCalls.length = 0
-  assert.deepEqual(
-    splitItemCommand({ itemId: chatId, store: capable, layout }),
-    { status: 'toggled', maximizedGroupId: null },
-  )
-  assert.deepEqual(capableCalls, [['maximize', null]])
 
-  // 未知 item / 缺参 → 拒绝且不触碰 store
+  // content → split（回到分栏）
   calls.length = 0
+  currentLayout = setLayoutMode(layout, 'content')
+  assert.deepEqual(
+    splitItemCommand({ itemId: homeId, store, layout: currentLayout }),
+    { status: 'toggled', layoutMode: 'split' },
+  )
+  assert.deepEqual(calls, [
+    ['open', homeId, homeItem, { target: 'active' }],
+    ['setLayoutMode', 'split'],
+  ])
+
+  // 强不变式下内容不可能在 primary：agent:codehub 走固定角色拒绝
+  calls.length = 0
+  assert.deepEqual(
+    splitItemCommand({ itemId: 'agent:codehub', store, layout }),
+    { status: 'rejected', reason: 'content-fixed-secondary' },
+  )
+  // 未知 item / 缺参 → 拒绝且不触碰 store
   assert.deepEqual(
     splitItemCommand({ itemId: 'note:missing', store, layout }),
     { status: 'rejected', reason: 'unknown-item' },
@@ -619,81 +610,59 @@ test('splitItemCommand 在 primary/secondary 之间移动（向右拆分/移回�
   assert.deepEqual(splitItemCommand({}), { status: 'rejected', reason: 'invalid-item' })
   assert.deepEqual(splitItemCommand({ itemId: homeId }), { status: 'rejected', reason: 'invalid-item' })
   assert.deepEqual(calls, [])
-
-  // primary 仅剩一个 item 时不搬空（不变式经 moveTabCommand 前置校验）
-  calls.length = 0
-  const solo = {
-    ...createDefaultLayout(),
-    groups: [{ id: PRIMARY_GROUP_ID, size: 1, activeItemId: homeId, itemIds: [homeId] }],
-    items: { [homeId]: { type: 'document-home', singleton: true } },
-  }
-  assert.deepEqual(
-    splitItemCommand({ itemId: homeId, store, layout: solo }),
-    { status: 'rejected', reason: 'primary-not-empty' },
-  )
-  assert.deepEqual(calls, [])
 })
 
-test('toggleDocumentHomePagedCommand: 文档模块是所在组 active tab 时全屏=最大化/分页=移动，否则 reveal/open (边界11/12)', () => {
+test('toggleDocumentHomePagedCommand：内容入口统一手势（reveal / split ↔ content）', () => {
   const calls = []
   const store = {
-    _max: null,
-    move(itemId, targetGroupId) { calls.push(['move', itemId, targetGroupId]) },
     open(itemId, item, opts) { calls.push(['open', itemId, opts]) },
-    getSnapshot() { return { maximizedGroupId: this._max } },
-    setMaximizedGroup(id) { calls.push(['maximize', id]); this._max = id },
+    setLayoutMode(mode) { calls.push(['setLayoutMode', mode]) },
   }
   const home = 'document:home'
   const docItem = { type: 'document-home', singleton: true }
 
-  // 文档模块不在布局 → revealed：命令直接 beside 打开（边界12 收口 reveal 分支，
-  // 不再由调用方各自实现）
+  // 文档模块不在布局 → revealed：命令直接 beside 打开（落 secondary 并进入分栏）
   let layout = createDefaultLayout()
   assert.deepEqual(toggleDocumentHomePagedCommand({ store, layout }), { status: 'revealed' })
   assert.deepEqual(calls, [['open', home, { target: 'beside' }]])
 
-  // 在 secondary 但 active tab 是 chat → revealed（reveal 聚焦，不移动）
+  // 在 secondary 但 active tab 是 chat → revealed（reveal 聚焦该文档）
   calls.length = 0
   layout = openItem(layout, home, docItem, { target: 'beside' })
   layout = openItem(layout, 'chat:simple', { type: 'chat', singleton: true }, { target: 'beside' })
   assert.deepEqual(toggleDocumentHomePagedCommand({ store, layout }), { status: 'revealed' })
   assert.deepEqual(calls, [['open', home, { target: 'beside' }]])
 
-  // 在 secondary 且是 active tab → 全屏 = secondary 临时最大化（布局不动，无 move）。
-  // 谓词只看 activeItemId 不看 activeGroupId（评审 边界12-①）：strip 按钮所在
-  // primary group 的 pointerdown capture 会先同步激活 primary——即使
-  // activeGroupId 已被翻成 primary，回全屏 toggle 依然成立（修复前此场景
-  // 永远退化为 reveal，按钮一个方向永久失效）
+  // secondary active 是文档：split → content（内容全屏 = 持久化布局模式，无运行时最大化）
   calls.length = 0
-  layout = openItem(layout, home, docItem, { target: 'active' }) // doc 成为 secondary active tab
+  layout = openItem(layout, home, docItem, { target: 'active' })
   assert.equal(layout.groups[1].activeItemId, home)
+  assert.deepEqual(
+    toggleDocumentHomePagedCommand({ store, layout }),
+    { status: 'toggled', layoutMode: 'content' },
+  )
+  assert.deepEqual(calls, [['setLayoutMode', 'content']])
+
+  // 即使 activeGroup 被 pointerdown 切到 primary（分栏模式），谓词只看
+  // secondary.activeItemId，回退方向依然成立（不再依赖 activeGroupId）
+  calls.length = 0
   layout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true }, { target: 'active' })
-  assert.equal(layout.activeGroupId, PRIMARY_GROUP_ID) // 模拟 pointerdown 抢先激活 primary
+  assert.equal(layout.activeGroupId, PRIMARY_GROUP_ID)
   assert.equal(layout.groups[1].activeItemId, home)
   assert.deepEqual(
     toggleDocumentHomePagedCommand({ store, layout }),
-    { status: 'toggled', maximizedGroupId: SECONDARY_GROUP_ID },
+    { status: 'toggled', layoutMode: 'content' },
   )
-  // 激活归属同步 secondary（open active）后最大化；布局不动（无 move）
-  assert.deepEqual(calls, [['open', home, { target: 'active' }], ['maximize', SECONDARY_GROUP_ID]])
+  assert.deepEqual(calls, [['setLayoutMode', 'content']])
 
-  // 全屏态再点 = 退出最大化（原样恢复，无 move）
+  // content 全屏态再点 = 回分栏
   calls.length = 0
+  layout = setLayoutMode(layout, 'content')
   assert.deepEqual(
     toggleDocumentHomePagedCommand({ store, layout }),
-    { status: 'toggled', maximizedGroupId: null },
+    { status: 'toggled', layoutMode: 'split' },
   )
-  assert.deepEqual(calls, [['maximize', null]])
-
-  // 在 primary 且是 active tab → 移到 secondary（分页）
-  calls.length = 0
-  layout = moveItem(layout, home, PRIMARY_GROUP_ID) // doc 回 primary（chat 留 secondary）
-  assert.equal(layout.groups[0].activeItemId, home)
-  assert.deepEqual(
-    toggleDocumentHomePagedCommand({ store, layout }),
-    { status: 'toggled', targetGroupId: SECONDARY_GROUP_ID },
-  )
-  assert.deepEqual(calls, [['move', home, SECONDARY_GROUP_ID]])
+  assert.deepEqual(calls, [['setLayoutMode', 'split']])
 })
 
 test('toggleDocumentHomePagedCommand: 20 上限时 reveal 被阻断并明确提示，不静默 (边界12-②)', () => {
@@ -723,14 +692,11 @@ test('toggleDocumentHomePagedCommand: 20 上限时 reveal 被阻断并明确提�
   }
 })
 
-test('toggleItemPagedCommand: 浏览器模块复用同一状态机（验收 Q1：全屏=最大化/分页=移动 / reveal / 未知拒绝）', () => {
+test('toggleItemPagedCommand：浏览器模块复用同一状态机（reveal / split ↔ content / 未知拒绝）', () => {
   const calls = []
   const store = {
-    _max: null,
-    move(itemId, targetGroupId) { calls.push(['move', itemId, targetGroupId]) },
     open(itemId, item, opts) { calls.push(['open', itemId, opts]) },
-    getSnapshot() { return { maximizedGroupId: this._max } },
-    setMaximizedGroup(id) { calls.push(['maximize', id]); this._max = id },
+    setLayoutMode(mode) { calls.push(['setLayoutMode', mode]) },
   }
   const preview = WEB_PREVIEW_ITEM_ID
   const previewItem = { type: 'web-preview', singleton: true }
@@ -740,33 +706,25 @@ test('toggleItemPagedCommand: 浏览器模块复用同一状态机（验收 Q1�
   assert.deepEqual(toggleItemPagedCommand({ itemId: preview, store, layout }), { status: 'revealed' })
   assert.deepEqual(calls, [['open', preview, { target: 'beside' }]])
 
-  // 在 secondary 且是 active tab → 全屏 = secondary 临时最大化（布局不动，无 move）
+  // 在 secondary 且是 active tab：split → content 全屏（持久化三态）
   calls.length = 0
   layout = openItem(layout, preview, previewItem, { target: 'beside' })
   assert.equal(layout.groups[1].activeItemId, preview)
+  assert.equal(layout.ui.layoutMode, 'split')
   assert.deepEqual(
     toggleItemPagedCommand({ itemId: preview, store, layout }),
-    { status: 'toggled', maximizedGroupId: SECONDARY_GROUP_ID },
+    { status: 'toggled', layoutMode: 'content' },
   )
-  assert.deepEqual(calls, [['open', preview, { target: 'active' }], ['maximize', SECONDARY_GROUP_ID]])
+  assert.deepEqual(calls, [['setLayoutMode', 'content']])
 
-  // 全屏态再点 = 退出最大化（原样恢复）
+  // content 全屏态再点 = 回分栏
   calls.length = 0
+  layout = setLayoutMode(layout, 'content')
   assert.deepEqual(
     toggleItemPagedCommand({ itemId: preview, store, layout }),
-    { status: 'toggled', maximizedGroupId: null },
+    { status: 'toggled', layoutMode: 'split' },
   )
-  assert.deepEqual(calls, [['maximize', null]])
-
-  // 在 primary 且是 active tab → 移到 secondary（分页）
-  calls.length = 0
-  layout = moveItem(layout, preview, PRIMARY_GROUP_ID)
-  assert.equal(layout.groups[0].activeItemId, preview)
-  assert.deepEqual(
-    toggleItemPagedCommand({ itemId: preview, store, layout }),
-    { status: 'toggled', targetGroupId: SECONDARY_GROUP_ID },
-  )
-  assert.deepEqual(calls, [['move', preview, SECONDARY_GROUP_ID]])
+  assert.deepEqual(calls, [['setLayoutMode', 'split']])
 
   // 未知 itemId → rejected，不触碰 store（命令不自造 descriptor）
   calls.length = 0
@@ -807,15 +765,15 @@ test('cycleWorkbenchItemCommand: Ctrl+Tab 到底跨界（边界16）', () => {
     { status: 'cycled', itemId: 'agent:codehub', groupId: PRIMARY_GROUP_ID },
   )
 
-  // 同 group 多 item：primary [agent, chat]、secondary [doc]——
-  // agent → chat（栏内下一个）→ doc（跨栏）→ chat（向后回绕）
+  // 强不变式下 primary 只有 agent；同栏多 item 全在 secondary [chat, doc]——
+  // agent → chat（跨栏）→ doc（栏内下一个）→ chat（向后回绕）
   calls.length = 0
   layout = openItem(createDefaultLayout(), 'chat:simple', chat)
   layout = openItem(layout, 'document:home', doc, { target: 'beside' })
   layout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true }, { target: 'active' })
   assert.deepEqual(
     cycleWorkbenchItemCommand({ store, layout, direction: 1 }),
-    { status: 'cycled', itemId: 'chat:simple', groupId: PRIMARY_GROUP_ID },
+    { status: 'cycled', itemId: 'chat:simple', groupId: SECONDARY_GROUP_ID },
   )
   layout = openItem(layout, 'chat:simple', chat, { target: 'active' })
   assert.deepEqual(
@@ -825,7 +783,7 @@ test('cycleWorkbenchItemCommand: Ctrl+Tab 到底跨界（边界16）', () => {
   layout = openItem(layout, 'document:home', doc, { target: 'active' })
   assert.deepEqual(
     cycleWorkbenchItemCommand({ store, layout, direction: -1 }),
-    { status: 'cycled', itemId: 'chat:simple', groupId: PRIMARY_GROUP_ID },
+    { status: 'cycled', itemId: 'chat:simple', groupId: SECONDARY_GROUP_ID },
   )
 
   // 单 item 无落点 → noop（调用方回退模块内循环），不触碰 store

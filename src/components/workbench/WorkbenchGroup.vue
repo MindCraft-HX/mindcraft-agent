@@ -8,11 +8,9 @@
       :tabs="tabs"
       :is-active-group="isActiveGroup"
       :reserve-window-controls="reserveWindowControls"
-      :paged-toggle="pagedToggle"
-      :split-mode="splitMode"
-      :split-mode-options="splitModeOptions"
-      :split-mode-switch-label="splitModeSwitchLabel"
-      :can-split="canSplit"
+      :layout-mode="layoutMode"
+      :layout-mode-options="layoutModeOptions"
+      :layout-mode-switch-label="layoutModeSwitchLabel"
       :dragged-tab="draggedTab"
       @activate="tab => emit('activate', group.id, tab)"
       @close="tab => emit('close-item', tab)"
@@ -20,8 +18,7 @@
       @move-tab="tab => emit('move-tab', tab, group.id)"
       @tab-drag-start="tab => emit('tab-drag-start', tab, group.id)"
       @tab-drag-end="() => emit('tab-drag-end')"
-      @toggle-paged="() => emit('toggle-paged')"
-      @select-split-mode="mode => emit('select-split-mode', mode)"
+      @select-layout-mode="mode => emit('select-layout-mode', mode)"
     />
     <!--
       group content anchor 常驻（设计 3.1）：即使 group 暂时不在布局中
@@ -51,20 +48,17 @@ const props = defineProps({
   isActiveGroup: { type: Boolean, default: false },
   // 窗口控制按钮预留位：仅最右可见 group 的 strip 渲染（shell 判定，边界9）
   reserveWindowControls: { type: Boolean, default: true },
-  // 分页按钮 i18n key（边界11）：仅主栏 strip 非空（shell 判定下发）
-  pagedToggle: { type: String, default: '' },
-  // 分屏模式分段控件（单屏 / 专注分栏）：仅激活/整窗 group 的
-  // strip 渲染（空串隐藏）。splitModeOptions 由 shell 翻译后下发。
-  splitMode: { type: String, default: '' },
-  splitModeOptions: { type: Array, default: () => [] },
-  splitModeSwitchLabel: { type: String, default: '' },
-  canSplit: { type: Boolean, default: false },
+  // 三态布局模式分段控件（左侧全屏 / 分栏 / 右侧全屏）：仅最右可见
+  // group 的 strip 渲染（空串隐藏）。layoutModeOptions 由 shell 翻译后下发。
+  layoutMode: { type: String, default: '' },
+  layoutModeOptions: { type: Array, default: () => [] },
+  layoutModeSwitchLabel: { type: String, default: '' },
   // 双 group 时 primary 的比例（拖动中为本地预览值）；单 group 为 null
   sizeFraction: { type: Number, default: null },
   // 跨组拖拽：仅当拖源在另一 group 时 shell 传入该 tab，本 strip 成为移动目标
   draggedTab: { type: Object, default: null },
 })
-const emit = defineEmits(['activate', 'close-item', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'toggle-paged', 'select-split-mode'])
+const emit = defineEmits(['activate', 'close-item', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'select-layout-mode'])
 
 const anchorId = computed(() => anchorIdForGroup(props.group.id))
 

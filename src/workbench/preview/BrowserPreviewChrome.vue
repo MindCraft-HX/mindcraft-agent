@@ -208,7 +208,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { WEB_PREVIEW_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
-import { PRIMARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
+import { LAYOUT_MODES, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
 import { splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
 import { classifyPreviewShortcut, formatHistoryRelativeTime, previewLoadErrorInfo, previewTabTitle, tabFaviconSeed } from './browserPreviewModel.mjs'
 import { createBrowserPreviewAdapter } from './browserPreviewAdapter.mjs'
@@ -235,24 +235,23 @@ const controller = useBrowserPreviewController({
 const adapter = createBrowserPreviewAdapter({ controller })
 
 // ---- 全屏/分页 toggle（验收 Q1，镜像 DocumentHome 内页按钮） ----
-// 布局订阅：按钮方向（分页 / 全屏）跟随浏览器模块所在 group 与最大化态；
-// 点击走 splitItemCommand——secondary 时全屏 = 临时最大化（布局不动），
-// primary 时分页 = 移回 secondary。
+// 布局订阅：按钮方向（分页 / 全屏）跟随持久化三态 layoutMode；
+// 点击走 splitItemCommand——split ↔ content 切换（内容恒在 secondary）。
 const storeSnapshot = shallowRef(store.getSnapshot())
 let unsubscribeLayout = null
 let unsubscribeBoundsSync = null
 
 const splitTarget = computed(() => {
-  const group = storeSnapshot.value.layout.groups.find(candidate => candidate.itemIds.includes(WEB_PREVIEW_ITEM_ID))
-  if (!group) return ''
-  // 所在 group 已最大化（全屏）→ 按钮 = 分页（退出最大化）
-  if (storeSnapshot.value.maximizedGroupId === group.id) return 'right'
-  return group.id === PRIMARY_GROUP_ID ? 'right' : 'left'
+  const layout = storeSnapshot.value.layout
+  const group = layout.groups.find(candidate => candidate.itemIds.includes(WEB_PREVIEW_ITEM_ID))
+  if (!group || group.id !== SECONDARY_GROUP_ID) return ''
+  // 内容全屏 → 按钮 = 分页（回到分栏）；分栏 → 按钮 = 全屏模式（进入内容全屏）
+  return layout.ui?.layoutMode === LAYOUT_MODES.CONTENT ? 'right' : 'left'
 })
 
 function onToggleSplit() {
   // 与文档模块内页按钮同一命令：模块已在布局（按钮 v-if splitTarget 门控），
-  // 纯 primary↔secondary 移动，不变式（primary 不搬空等）由 moveTabCommand 兜底
+  // split ↔ content 切换（内容模块恒在 secondary，左侧只有 Agent）
   splitItemCommand({ itemId: WEB_PREVIEW_ITEM_ID, store, layout: store.getSnapshot().layout })
 }
 

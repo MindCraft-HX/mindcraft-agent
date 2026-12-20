@@ -30,7 +30,7 @@ import MdViewer from '@/components/mdViewer/index.vue'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { DOCUMENT_HOME_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
-import { PRIMARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
+import { LAYOUT_MODES, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
 import { splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
 defineOptions({ name: 'WorkbenchDocumentHomeSurface' })
 
@@ -57,11 +57,11 @@ const storeSnapshot = shallowRef(store.getSnapshot())
 let unsubscribeLayout = null
 
 const splitTarget = computed(() => {
-  const group = storeSnapshot.value.layout.groups.find(candidate => candidate.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
-  if (!group) return ''
-  // 所在 group 已最大化（全屏）→ 按钮 = 分页（退出最大化）
-  if (storeSnapshot.value.maximizedGroupId === group.id) return 'right'
-  return group.id === PRIMARY_GROUP_ID ? 'right' : 'left'
+  const layout = storeSnapshot.value.layout
+  const group = layout.groups.find(candidate => candidate.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
+  if (!group || group.id !== SECONDARY_GROUP_ID) return ''
+  // 内容全屏 → 按钮 = 分页（回到分栏）；分栏 → 按钮 = 全屏模式（进入内容全屏）
+  return layout.ui?.layoutMode === LAYOUT_MODES.CONTENT ? 'right' : 'left'
 })
 
 function onSplitRight() {

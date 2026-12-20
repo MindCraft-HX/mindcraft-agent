@@ -30,11 +30,8 @@ import {
   mergeSecondaryGroup,
   resizeGroups,
   setInputDockExpandedSize,
-  setSplitMode,
+  setLayoutMode,
   setAgentSidebarMode,
-  SPLIT_MODES,
-  PRIMARY_GROUP_ID,
-  SECONDARY_GROUP_ID,
 } from './layoutModel.mjs'
 
 const DEFAULT_DEBOUNCE_MS = 300
@@ -47,7 +44,7 @@ const OPS = {
   mergeSecondary: layout => mergeSecondaryGroup(layout),
   resize: (layout, [primarySize]) => resizeGroups(layout, primarySize),
   setInputDockExpandedSize: (layout, [px]) => setInputDockExpandedSize(layout, px),
-  setSplitMode: (layout, [mode]) => setSplitMode(layout, mode),
+  setLayoutMode: (layout, [mode]) => setLayoutMode(layout, mode),
   setAgentSidebarMode: (layout, [mode]) => setAgentSidebarMode(layout, mode),
 }
 
@@ -74,9 +71,6 @@ export function createWorkbenchStore({
   let saveTimer = null
   let saveInFlight = false
   let bootPromise = null
-  // 模块全屏 = 所在 group 临时最大化（整窗接管）；单屏模式（ui.splitMode=single）
-  // 持久化在 layout，运行时从 layout+activeGroupId 推导；临时最大化不落盘。
-  let maximizedGroupId = null
   const listeners = new Set()
 
   function snapshot() {
@@ -86,7 +80,6 @@ export function createWorkbenchStore({
       windowInstanceId,
       dirty,
       lastSaveError,
-      maximizedGroupId,
     }
   }
 
@@ -99,16 +92,6 @@ export function createWorkbenchStore({
 
   function canPersist() {
     return Boolean(persistence) && Boolean(windowInstanceId) && !saveDisabled
-  }
-
-  // 持久化单屏模式（双 group）恢复时，整窗展示持久化的 active group；
-  // 其余模式/单组布局清空运行时最大化。
-  function deriveMaximizedFromLayout(nextLayout) {
-    if (nextLayout.groups.length > 1 && nextLayout.ui?.splitMode === SPLIT_MODES.SINGLE) {
-      const groupId = nextLayout.activeGroupId
-      return nextLayout.groups.some(group => group.id === groupId) ? groupId : PRIMARY_GROUP_ID
-    }
-    return null
   }
 
   async function flush() {
@@ -157,7 +140,6 @@ export function createWorkbenchStore({
       if (result?.ok) {
         windowInstanceId = typeof result.windowInstanceId === 'string' ? result.windowInstanceId : windowInstanceId
         layout = normalizeLayout(result.layout)
-        maximizedGroupId = deriveMaximizedFromLayout(layout)
         dirty = false
         lastSaveError = null
       } else {
@@ -182,22 +164,8 @@ export function createWorkbenchStore({
     const apply = OPS[op]
     if (!apply) return snapshot()
     const next = apply(layout, args)
-    if (sameLayout(next, layout)) {
-      // 显式切到 focus（同模式回声）仍需退出临时最大化全屏态。
-      if (op === 'setSplitMode' && args[0] === SPLIT_MODES.FOCUS && maximizedGroupId) {
-        maximizedGroupId = null
-        notify()
-      }
-      return snapshot()
-    }
+    if (sameLayout(next, layout)) return snapshot()
     layout = next
-    if (op === 'setSplitMode' && layout.ui?.splitMode === SPLIT_MODES.FOCUS) {
-      maximizedGroupId = null
-    } else if (maximizedGroupId && (layout.groups.length < 2 || layout.activeGroupId !== maximizedGroupId)) {
-      // 最大化自动解除：任何 mutation 把激活归属迁出最大化 group（跨组激活、
-      // 最大化组腾空被 merge 等）→ 解除最大化，保证被激活的内容必然可见
-      maximizedGroupId = null
-    }
     dirty = true
     scheduleSave()
     notify()
@@ -223,7 +191,6 @@ export function createWorkbenchStore({
             if (result?.ok) {
               windowInstanceId = typeof result.windowInstanceId === 'string' ? result.windowInstanceId : ''
               layout = result.layout ? normalizeLayout(result.layout) : createDefaultLayout()
-              maximizedGroupId = deriveMaximizedFromLayout(layout)
               status = 'ready'
             } else {
               status = 'degraded'
@@ -247,53 +214,21 @@ export function createWorkbenchStore({
     /** T5e：input dock 展开高度偏好持久化（设计 8.1）——typed op 公共入口。 */
     setInputDockExpandedSize(px) { return dispatch('setInputDockExpandedSize', [px]) },
     /**
-     * 分屏模式偏好（single/focus）：持久化模式选择。
-     * single 时双 group 布局整窗展示 active group（运行时最大化由模式推导），
-     * focus 退出单屏最大化；比例记忆见 layoutModel.setSplitMode。
+     * 三态工作区布局模式偏好（agent/split/content）：持久化选择。
+     * 可见性/activeGroup/比例记忆由 layoutModel.setLayoutMode 负责；
+     * 不再存在运行时最大化第二状态。
      */
-    setSplitMode(mode) {
-      if (status === 'booting') return snapshot()
-      const apply = OPS.setSplitMode
-      if (!apply) return snapshot()
-      const next = apply(layout, [mode])
-      let changed = false
-      if (!sameLayout(next, layout)) {
-        layout = next
-        dirty = true
-        scheduleSave()
-        changed = true
-      }
-      if (layout.groups.length > 1 && layout.ui?.splitMode === SPLIT_MODES.SINGLE) {
-        const target = deriveMaximizedFromLayout(layout)
-        if (maximizedGroupId !== target) {
-          maximizedGroupId = target
-          changed = true
-        }
-      } else if (layout.ui?.splitMode === SPLIT_MODES.FOCUS && maximizedGroupId) {
-        maximizedGroupId = null
-        changed = true
-      } else if (layout.groups.length < 2 && maximizedGroupId) {
-        maximizedGroupId = null
-        changed = true
-      }
-      if (changed) notify()
+    setLayoutMode(mode) {
+      const next = setLayoutMode(layout, mode)
+      if (sameLayout(next, layout)) return snapshot()
+      layout = next
+      dirty = true
+      scheduleSave()
+      notify()
       return snapshot()
     },
     /** Agent 会话侧栏折叠偏好（auto/collapsed/expanded），持久化在 layout.ui。 */
     setAgentSidebarMode(mode) { return dispatch('setAgentSidebarMode', [mode]) },
-
-    /**
-     * 模块全屏（临时最大化）：groupId 为 PRIMARY/SECONDARY 时该 group 整窗
-     * 接管（另一 group 与 splitter 隐藏，布局不变）；null 退出最大化。
-     * 纯运行时状态——不 dirty、不落盘；跨组激活由 dispatch 自动解除。
-     */
-    setMaximizedGroup(groupId) {
-      const next = groupId === PRIMARY_GROUP_ID || groupId === SECONDARY_GROUP_ID ? groupId : null
-      if (next === maximizedGroupId) return snapshot()
-      maximizedGroupId = next
-      notify()
-      return snapshot()
-    },
 
     /** 立即写盘（应用退出/窗口关闭前调用）；无脏数据或不可持久化时直接返回。 */
     flush,

@@ -1340,12 +1340,18 @@
 		"closeTab": "关闭标签页",
 		"tabs": "标签页",
 		"itemsLimit": "已打开的标签页数量达到上限（20），请先关闭一些标签页",
-		"primaryNotEmpty": "主面板至少需要保留一个标签页，无法移出",
+		"agentPinnedPrimary": "Agent 固定在左侧，不能移到右侧",
+		"contentPinnedSecondary": "内容模块固定在右侧，请用右上角布局键切换整窗显示",
 		"skeletonHint": "工作台骨架 · 内容面板将在后续版本接入",
-		"splitModeFocus": "专注分栏",
-		"splitModeStandard": "标准分屏",
-		"splitModeSingle": "单屏",
-		"splitModeSwitch": "切换分屏模式"
+		"layoutModeAgent": "左侧全屏",
+		"layoutModeSplit": "分栏",
+		"layoutModeContent": "右侧全屏",
+		"layoutModeSwitch": "切换工作区布局",
+		"layoutModeAgentHint": "仅显示 Agent，占满窗口",
+		"layoutModeSplitHint": "左侧 Agent，右侧内容，可拖动分隔条",
+		"layoutModeContentHint": "仅显示右侧内容，占满窗口",
+		"layoutModeNeedsContent": "打开文档、浏览器或对话后可分栏或全屏内容",
+		"layoutModeTooNarrow": "窗口过窄，加宽后可使用分栏"
 	},
 	"preview": {
 		"ready": "就绪",

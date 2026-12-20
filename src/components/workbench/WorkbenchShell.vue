@@ -10,11 +10,9 @@
       :tabs="tabsFor(PRIMARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === PRIMARY_GROUP_ID"
       :reserve-window-controls="!secondaryVisible"
-      :paged-toggle="pagedToggleTitleKey"
-      :split-mode="modeControlFor(PRIMARY_GROUP_ID)"
-      :split-mode-options="splitModeOptions"
-      :split-mode-switch-label="splitModeSwitchLabel"
-      :can-split="twoGroups"
+      :layout-mode="modeControlFor(PRIMARY_GROUP_ID)"
+      :layout-mode-options="layoutModeOptions"
+      :layout-mode-switch-label="layoutModeSwitchLabel"
       :size-fraction="sizeFractionFor(PRIMARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(PRIMARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(PRIMARY_GROUP_ID)"
@@ -24,13 +22,11 @@
       @move-tab="onMoveTab"
       @tab-drag-start="onTabDragStart"
       @tab-drag-end="onTabDragEnd"
-      @toggle-paged="onTogglePaged"
-      @select-split-mode="onSelectSplitMode"
+      @select-layout-mode="onSelectLayoutMode"
     />
     <div
       v-if="splitterVisible"
-      class="wb-splitter"
-      :class="{ 'is-focus-split': splitMode === 'focus' }"
+      class="wb-splitter is-focus-split"
       role="separator"
       aria-orientation="vertical"
       data-testid="workbench-splitter"
@@ -42,10 +38,9 @@
       :tabs="tabsFor(SECONDARY_GROUP_ID)"
       :is-active-group="snapshot.layout.activeGroupId === SECONDARY_GROUP_ID"
       :reserve-window-controls="secondaryVisible"
-      :split-mode="modeControlFor(SECONDARY_GROUP_ID)"
-      :split-mode-options="splitModeOptions"
-      :split-mode-switch-label="splitModeSwitchLabel"
-      :can-split="twoGroups"
+      :layout-mode="modeControlFor(SECONDARY_GROUP_ID)"
+      :layout-mode-options="layoutModeOptions"
+      :layout-mode-switch-label="layoutModeSwitchLabel"
       :size-fraction="sizeFractionFor(SECONDARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(SECONDARY_GROUP_ID)"
       @pointerdown.capture="onGroupPointerDown(SECONDARY_GROUP_ID)"
@@ -55,7 +50,7 @@
       @move-tab="onMoveTab"
       @tab-drag-start="onTabDragStart"
       @tab-drag-end="onTabDragEnd"
-      @select-split-mode="onSelectSplitMode"
+      @select-layout-mode="onSelectLayoutMode"
     />
     <!-- parking anchor：hidden resident singleton 的栖身处（永不销毁） -->
     <div :id="PARKING_ANCHOR_ID" class="wb-parking-anchor" v-show="false"></div>
@@ -97,10 +92,10 @@ import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import {
   FOCUS_SPLIT_MAX_PRIMARY,
   FOCUS_SPLIT_MIN_PRIMARY,
+  LAYOUT_MODES,
   PRIMARY_GROUP_ID,
   SECONDARY_GROUP_ID,
-  SPLIT_MODES,
-  effectiveSplitMode,
+  effectiveLayoutMode,
   isFocusSplitActive,
 } from '@/workbench/layoutModel.mjs'
 import { AGENT_ITEM_ID, CHAT_ITEM_ID, DOCUMENT_HOME_ITEM_ID, WEB_PREVIEW_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
@@ -121,10 +116,8 @@ import {
   moveTabCommand,
   projectGroupTabs,
   reorderTabCommand,
-  resolveParkedPromotion,
-  setSplitModeCommand,
+  setLayoutModeCommand,
   splitterSizesAfterDrag,
-  toggleDocumentHomePagedCommand,
 } from '@/workbench/workbenchShellModel.mjs'
 
 defineOptions({ name: 'WorkbenchShell' })
@@ -148,13 +141,16 @@ const hostPlan = shallowRef(resolveItemHostPlan(snapshot.value.layout, [], { she
 const mountedIds = shallowRef(hostPlan.value.mounted)
 
 function advanceHostPlan() {
+  // 展示模式决定被 park 的 group：agent 隐藏 secondary；content 隐藏 primary；
+  // 窄屏 parked（split 退化 agent）由 effectiveLayoutMode 一并处理。
+  const parkedGroupId = presentationMode.value === LAYOUT_MODES.AGENT
+    ? SECONDARY_GROUP_ID
+    : presentationMode.value === LAYOUT_MODES.CONTENT
+      ? PRIMARY_GROUP_ID
+      : null
   hostPlan.value = resolveItemHostPlan(snapshot.value.layout, mountedIds.value, {
     shellVisible: props.visible,
-    // 最大化态 = 另一 group 临时"park"（item 保持挂载与 Teleport target，
-    // 仅 visible/active 翻 false）；窄屏 parked 为既有机制
-    parkedGroupId: maximizedGroupId.value
-      ? (maximizedGroupId.value === PRIMARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID)
-      : (narrowParked.value ? SECONDARY_GROUP_ID : null),
+    parkedGroupId,
   })
   mountedIds.value = hostPlan.value.mounted
 }
@@ -171,17 +167,6 @@ onMounted(async () => {
   unsubscribe = store.subscribe(next => {
     snapshot.value = next
     advanceHostPlan()
-    // parked 提升（设计 717）：parked 期间导航/命令激活 secondary item →
-    // 移入 primary。微任务避免在 store 通知回调内重入 dispatch；移动后
-    // activeGroupId=primary，下一快照 resolveParkedPromotion 返回 null 收敛
-    if (narrowParked.value) {
-      const promotion = resolveParkedPromotion(next.layout)
-      if (promotion) {
-        queueMicrotask(() => {
-          if (narrowParked.value) store.move(promotion.itemId, promotion.targetGroupId)
-        })
-      }
-    }
   })
   snapshot.value = await store.boot()
   advanceHostPlan()
@@ -251,45 +236,61 @@ provide(ADAPTER_RUNTIME_INJECT_KEY, {
 
 const twoGroups = computed(() => snapshot.value.layout.groups.length > 1)
 
-// 模块全屏（临时最大化）：整窗接管的 group；null = 正常分屏/合并。
-// 持久化单屏模式（ui.splitMode=single）在双 group 布局下推导为整窗展示
-// active group——即使窄屏 parked 清除了运行时临时最大化，恢复宽度后仍是单屏。
-const maximizedGroupId = computed(() => {
-  if (narrowParked.value) return null
-  const runtime = snapshot.value.maximizedGroupId || null
-  if (runtime) return runtime
+// 持久化三态模式（agent / split / content）与展示模式（窄屏 parked 时 split
+// 退化为 agent 展示，但不改写持久化值）。
+const currentLayoutMode = computed(() => snapshot.value.layout.ui?.layoutMode || LAYOUT_MODES.AGENT)
+const presentationMode = computed(() => effectiveLayoutMode(snapshot.value.layout, {
+  narrowParked: narrowParked.value,
+}))
+const hasSecondary = computed(() => {
   const layout = snapshot.value.layout
-  if (layout.groups.length > 1 && layout.ui?.splitMode === SPLIT_MODES.SINGLE) {
-    return layout.activeGroupId === SECONDARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
-  }
-  return null
+  const secondary = layout.groups.find(group => group.id === SECONDARY_GROUP_ID)
+  return Boolean(secondary && secondary.itemIds.length > 0)
 })
 
-// 分屏模式：单屏 / 专注分栏（文档/浏览器在右侧 → 30/70，primary 15%–75%）。
-// 两种模式显式持久化在 layout.ui.splitMode，由激活 group 的 strip 右端分段
-// 控件直选；单屏双 group 布局整窗展示 active group。
-const splitMode = computed(() => effectiveSplitMode(snapshot.value.layout, {
-  maximizedGroupId: maximizedGroupId.value,
-}))
-const SPLIT_MODE_ORDER = Object.freeze(['single', 'focus'])
-const SPLIT_MODE_FALLBACK = Object.freeze({
-  single: {
-    key: 'workbench.splitModeSingle',
-    hintKey: 'workbench.splitModeSingleHint',
-    zh: '单屏', en: 'Single pane',
-    zhHint: '当前面板占满窗口，主内容与输入区铺满宽度',
-    enHint: 'Show the active pane across the full window',
+// 右上角唯一三键：固定在“最右可见 group”的 strip（agent/窄屏 parked → primary；
+// split/content → secondary），不随 activeGroup 左右跳动。
+const modeControlGroupId = computed(() => {
+  if (!twoGroups.value || presentationMode.value === LAYOUT_MODES.AGENT) return PRIMARY_GROUP_ID
+  return SECONDARY_GROUP_ID
+})
+
+const LAYOUT_MODE_ORDER = Object.freeze(['agent', 'split', 'content'])
+const LAYOUT_MODE_FALLBACK = Object.freeze({
+  agent: {
+    key: 'workbench.layoutModeAgent',
+    hintKey: 'workbench.layoutModeAgentHint',
+    zh: '左侧全屏', en: 'Left fullscreen',
+    zhHint: '仅显示 Agent，占满窗口',
+    enHint: 'Show only the Agent pane',
   },
-  focus: {
-    key: 'workbench.splitModeFocus',
-    hintKey: 'workbench.splitModeFocusHint',
-    zh: '专注分栏', en: 'Focus split',
-    zhHint: '左侧 30% / 右侧 70%，文档与浏览器优先',
-    enHint: '30% / 70% with docs and browser on the right',
+  split: {
+    key: 'workbench.layoutModeSplit',
+    hintKey: 'workbench.layoutModeSplitHint',
+    zh: '分栏', en: 'Split',
+    zhHint: '左侧 Agent，右侧内容，可拖动分隔条',
+    enHint: 'Agent on the left, content on the right',
+  },
+  content: {
+    key: 'workbench.layoutModeContent',
+    hintKey: 'workbench.layoutModeContentHint',
+    zh: '右侧全屏', en: 'Right fullscreen',
+    zhHint: '仅显示右侧内容，占满窗口',
+    enHint: 'Show only the content pane',
   },
 })
-const SPLIT_MODE_SWITCH_FALLBACK = Object.freeze({
-  key: 'workbench.splitModeSwitch', zh: '切换分屏模式', en: 'Switch split mode',
+const LAYOUT_MODE_SWITCH_FALLBACK = Object.freeze({
+  key: 'workbench.layoutModeSwitch', zh: '切换工作区布局', en: 'Switch layout',
+})
+const LAYOUT_MODE_NEEDS_CONTENT_FALLBACK = Object.freeze({
+  key: 'workbench.layoutModeNeedsContent',
+  zh: '打开文档、浏览器或对话后可分栏或全屏内容',
+  en: 'Open a document, browser or chat to split or view fullscreen',
+})
+const LAYOUT_MODE_TOO_NARROW_FALLBACK = Object.freeze({
+  key: 'workbench.layoutModeTooNarrow',
+  zh: '窗口过窄，加宽后可使用分栏',
+  en: 'Widen the window to use split view',
 })
 function uiLocaleIsEnglish() {
   const locale = i18n.global.locale
@@ -302,58 +303,62 @@ function translateOrFallback(entry, key = entry.key, zh = entry.zh, en = entry.e
   } catch (_) { /* fall through to built-in fallback until locale key lands */ }
   return uiLocaleIsEnglish() ? en : zh
 }
-function splitModeText(mode) {
-  const entry = SPLIT_MODE_FALLBACK[mode]
+function layoutModeText(mode) {
+  const entry = LAYOUT_MODE_FALLBACK[mode]
   return entry ? translateOrFallback(entry) : ''
 }
-function splitModeHint(mode) {
-  const entry = SPLIT_MODE_FALLBACK[mode]
+function layoutModeHint(mode) {
+  const entry = LAYOUT_MODE_FALLBACK[mode]
   return entry ? translateOrFallback(entry, entry.hintKey, entry.zhHint, entry.enHint) : ''
 }
-const splitModeOptions = computed(() => SPLIT_MODE_ORDER.map(id => ({
-  id,
-  label: splitModeText(id),
-  title: `${splitModeText(id)} · ${splitModeHint(id)}`,
-})))
-const splitModeSwitchLabel = computed(() => translateOrFallback(SPLIT_MODE_SWITCH_FALLBACK))
-// 分段模式控件只出现在当前激活/整窗展示的 group strip；避免两栏重复渲染与
-// 同一 data-testid 多实例。单组布局也展示（单屏激活，专注分栏段禁用）。
+const layoutModeOptions = computed(() => LAYOUT_MODE_ORDER.map(id => {
+  const label = layoutModeText(id)
+  const hint = layoutModeHint(id)
+  let disabled = false
+  let title = `${label} · ${hint}`
+  if (id !== LAYOUT_MODES.AGENT && !hasSecondary.value) {
+    disabled = true
+    title = `${label} · ${translateOrFallback(LAYOUT_MODE_NEEDS_CONTENT_FALLBACK)}`
+  } else if (id === LAYOUT_MODES.SPLIT && narrowParked.value) {
+    disabled = true
+    title = `${label} · ${translateOrFallback(LAYOUT_MODE_TOO_NARROW_FALLBACK)}`
+  }
+  return { id, label, title, disabled }
+}))
+const layoutModeSwitchLabel = computed(() => translateOrFallback(LAYOUT_MODE_SWITCH_FALLBACK))
 function modeControlFor(groupId) {
-  if (!twoGroups.value) return groupId === PRIMARY_GROUP_ID ? splitMode.value : ''
-  if (narrowParked.value) return groupId === PRIMARY_GROUP_ID ? splitMode.value : ''
-  if (maximizedGroupId.value) return maximizedGroupId.value === groupId ? splitMode.value : ''
-  return snapshot.value.layout.activeGroupId === groupId ? splitMode.value : ''
+  return groupId === modeControlGroupId.value ? currentLayoutMode.value : ''
 }
-function onSelectSplitMode(mode) {
+function onSelectLayoutMode(mode) {
   cancelSplitterDrag()
-  setSplitModeCommand({ store, layout: snapshot.value.layout, mode })
+  setLayoutModeCommand({
+    store,
+    layout: snapshot.value.layout,
+    mode,
+    narrowParked: narrowParked.value,
+  })
 }
 
 // 向 AgentSurface 下发工作区 UI 状态（packages/agent 不 import host store）：
-// 专注分栏激活（且非窄屏 parked）时自动折叠会话侧栏；agentSidebar 偏好持久化。
+// 分栏激活（且非窄屏 parked）时自动折叠会话侧栏；agentSidebar 偏好持久化。
 provide(WORKBENCH_UI_INJECT_KEY, computed(() => {
   const layout = snapshot.value.layout
   return {
-    focusSplit: isFocusSplitActive(layout, { maximizedGroupId: maximizedGroupId.value }) && !narrowParked.value,
+    focusSplit: isFocusSplitActive(layout, { narrowParked: narrowParked.value }),
     agentSidebar: layout.ui?.agentSidebar || 'auto',
-    // 单屏/窄屏 parked 时主内容与输入区使用完整可用宽度（不再居中限宽 900px）
-    singlePane: splitMode.value === SPLIT_MODES.SINGLE || narrowParked.value,
+    // Agent 整窗（含窄屏 parked）时主内容与输入区使用完整可用宽度
+    singlePane: presentationMode.value === LAYOUT_MODES.AGENT,
   }
 }))
 
 // group 数变化（分屏/合并）不触发 resize，也要重判 parked；parked 切换要推进 host 计划
 watch(twoGroups, () => updateNarrowParked())
 watch(narrowParked, parked => {
-  if (parked) {
-    cancelSplitterDrag() // 声明提升：splitter 销毁时在途拖拽必须取消（R6）
-    // 窄屏 parked 接管 secondary 的显隐——最大化态让位（避免两 group 同时不可见）
-    if (maximizedGroupId.value) store.setMaximizedGroup(null)
-  }
+  if (parked) cancelSplitterDrag() // splitter 销毁时在途拖拽必须取消（R6）
   advanceHostPlan()
 })
-// 最大化切换同样销毁 splitter（splitterVisible 翻 false）：在途拖拽必须取消（同 R6）；
-// host 计划的 parked group 也要随最大化态重推
-watch(maximizedGroupId, () => {
+// 展示模式切换会隐藏/重建 splitter：在途拖拽必须取消；host 计划随 park 重推
+watch(presentationMode, () => {
   cancelSplitterDrag()
   advanceHostPlan()
 })
@@ -372,38 +377,20 @@ function tabsFor(groupId) {
   )
 }
 
-const secondaryVisible = computed(() =>
-  ((twoGroups.value && !narrowParked.value) || showSecondaryDropTarget.value)
-  && maximizedGroupId.value !== PRIMARY_GROUP_ID,
+const primaryVisible = computed(() =>
+  presentationMode.value === LAYOUT_MODES.AGENT || presentationMode.value === LAYOUT_MODES.SPLIT,
 )
-// 模块全屏：最大化 secondary 时 primary（项目区）整窗让位，布局不动
-const primaryVisible = computed(() => maximizedGroupId.value !== SECONDARY_GROUP_ID)
-const splitterVisible = computed(() => twoGroups.value && !narrowParked.value && !maximizedGroupId.value)
+const secondaryVisible = computed(() =>
+  presentationMode.value === LAYOUT_MODES.CONTENT
+  || presentationMode.value === LAYOUT_MODES.SPLIT
+  || showSecondaryDropTarget.value,
+)
+const splitterVisible = computed(() =>
+  twoGroups.value && !narrowParked.value && presentationMode.value === LAYOUT_MODES.SPLIT,
+)
 
 // 窗口控制按钮只压在窗口最右缘的 strip 上：仅最右可见 group 渲染 spacer
-// 预留位（边界9）——分屏时 primary strip 渲染 spacer 只会白吃 138px。
-// 边界13 简化：双 group 下"最右可见"就是 secondaryVisible 本身，两个
-// group 直接绑布尔（primary = !secondaryVisible），不再绕道 id 比较
-
-// 主栏 strip 分页按钮（边界11，VSCode"拆分编辑器"惯例——tab 条右端）：
-// 不点侧栏"文档"也能进分页；与侧栏"文档"共用 toggle 状态机
-// （toggleDocumentHomePagedCommand；边界12 起 reveal/open 与 20 上限提示也
-// 收口其中——同一手势同一结果，本组件不再自行 store.open）。
-// 按钮 title 与点击的实际效果同谓词（边界12-⑤）：文档模块是 secondary 的
-// active tab 时点击必回全屏（toggleFull）；其余情形点击 = 进入/聚焦分页
-// （togglePaged）——tooltip 不许诺第一次点击做不到的事
-const pagedToggleTitleKey = computed(() => {
-  const homeGroup = snapshot.value.layout.groups.find(group => group.itemIds.includes(DOCUMENT_HOME_ITEM_ID))
-  // 文档所在 group 已最大化 → 按钮 = 退出全屏（分页）
-  if (homeGroup && maximizedGroupId.value === homeGroup.id) return 'doc.togglePaged'
-  return homeGroup && homeGroup.id === SECONDARY_GROUP_ID && homeGroup.activeItemId === DOCUMENT_HOME_ITEM_ID
-    ? 'doc.toggleFull'
-    : 'doc.togglePaged'
-})
-
-function onTogglePaged() {
-  toggleDocumentHomePagedCommand({ store, layout: snapshot.value.layout })
-}
+// 预留位（边界9）——分栏时 primary strip 渲染 spacer 只会白吃 138px。
 
 function sizeFractionFor(groupId) {
   if (!splitterVisible.value) return null // 单组可见（或 parked）时可见组占满
@@ -460,25 +447,25 @@ function draggedTabFor(groupId) {
     : null
 }
 
-// 单 group 拖 tab 时亮出空 secondary 作为分屏 drop target（拖入即分屏；
-// anchor 常驻 DOM，仅 v-show 切换不重建）。拖源是 primary 唯一 item 时
-// 搬空必被 moveTabCommand 拒绝（primary 不得为空的不变式）——不亮出注定
-// 无法落子的 drop target（评审 R8）
+// 强不变式下左侧只有 Agent、内容固定 secondary：不存在合法的跨栏移动，
+// 因此永不亮出空 secondary drop target（评审 R8 的 v5 收敛；拖拽协议本身
+// 保留，拒绝原因经 onMoveTab 明确提示）。
 const showSecondaryDropTarget = computed(() => {
-  if (twoGroups.value || !tabDragState.value) return false
-  const tab = tabDragState.value.tab
-  const itemId = tab?.kind === 'item' ? tab.itemId : tab?.kind === 'agent-project' ? AGENT_ITEM_ID : null
-  if (!itemId) return false
-  const primary = snapshot.value.layout.groups[0]
-  return !(primary.itemIds.length === 1 && primary.itemIds[0] === itemId)
+  // 强不变式下左侧只有 Agent 且不可移出；跨组拖拽一律拒绝，不再亮空 drop target。
+  return false
 })
 
 function onMoveTab(tab, targetGroupId) {
   tabDragState.value = null
   const result = moveTabCommand({ tab, targetGroupId, store, layout: snapshot.value.layout })
-  // 拒绝不静默：primary 仅剩一个 item 时明确告知不能搬空（评审 R8）
-  if (result?.status === 'rejected' && result.reason === 'primary-not-empty') {
-    ElMessage.warning(i18n.global.t('workbench.primaryNotEmpty'))
+  // 拒绝不静默：强不变式（左侧仅 Agent、内容固定 secondary）下跨栏移动
+  // 恒被拒绝，给出明确原因，而不是让拖拽看起来“没反应”。
+  if (result?.status === 'rejected') {
+    if (result.reason === 'agent-fixed-primary') {
+      ElMessage.warning(i18n.global.t('workbench.agentPinnedPrimary'))
+    } else if (result.reason === 'content-fixed-secondary' || result.reason === 'pane-role-fixed') {
+      ElMessage.warning(i18n.global.t('workbench.contentPinnedSecondary'))
+    }
   }
 }
 
@@ -525,8 +512,7 @@ function onShellGlobalKeydown(event) {
 let dragState = null
 
 function splitterBandOptions() {
-  // 专注分栏是唯一双栏模式：显式 15%–75% 区间（不再被 320px 最小宽度
-  // 挤掉低比例段）；单屏无 splitter。
+  // 分栏是唯一双栏模式：显式 15%–75% 区间；Agent/内容全屏无 splitter。
   return { minPx: 0, minRatio: FOCUS_SPLIT_MIN_PRIMARY, maxRatio: FOCUS_SPLIT_MAX_PRIMARY }
 }
 

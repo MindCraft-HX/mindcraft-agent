@@ -15,10 +15,10 @@ import {
 import {
   createDefaultLayout,
   MAX_WORKBENCH_ITEMS,
-  moveItem,
   openItem,
   PRIMARY_GROUP_ID,
   SECONDARY_GROUP_ID,
+  setLayoutMode,
 } from '../src/workbench/layoutModel.mjs'
 import { setWorkbenchNotifier } from '../src/workbench/workbenchNotices.mjs'
 import { createWorkbenchStore } from '../src/workbench/workbenchStore.mjs'
@@ -197,15 +197,18 @@ test('open-preview 无 URL（P1/P4：侧栏"浏览器"入口空白起始页）�
   assert.deepEqual(calls.previewActivate, [])
 })
 
-test('open-preview 无 URL + beside（侧栏"浏览器"入口，验收 Q1）：active 时 toggle 全屏(最大化)/分页，未打开时 beside 打开', async () => {
-  const calls = { move: [], open: [], maximize: [], previewActivate: [] }
+test('open-preview 无 URL + beside（侧栏“浏览器”入口）：split ↔ content 三态切换，未打开时 beside 打开', async () => {
+  const calls = { open: [], setLayoutMode: [], previewActivate: [] }
   const router = { async push() {} }
   const store = {
-    _max: null,
-    getSnapshot() { return { layout: this._layout, maximizedGroupId: this._max } },
-    open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
-    move(itemId, targetGroupId) { calls.move.push({ itemId, targetGroupId }) },
-    setMaximizedGroup(id) { calls.maximize.push(id); this._max = id },
+    getSnapshot() { return { layout: this._layout } },
+    open(itemId, item, opts) {
+      calls.open.push({ itemId, item, opts })
+    },
+    setLayoutMode(mode) {
+      calls.setLayoutMode.push(mode)
+      this._layout = setLayoutMode(this._layout, mode)
+    },
   }
   store._layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'beside' })
   const registry = forwardingRegistry(itemId => (
@@ -216,43 +219,28 @@ test('open-preview 无 URL + beside（侧栏"浏览器"入口，验收 Q1）：a
   const adapter = createWorkbenchNavigationAdapter({ router, store, registry })
   setWorkbenchNotifier(() => {})
 
-  // 浏览器在 secondary 且是 active tab → 全屏 = secondary 临时最大化（布局
-  // 不动，无 move）：激活归属同步 secondary 后最大化；无 URL 不激活 adapter
+  // 浏览器在 secondary 且是 active tab → content（右侧全屏，持久化三态）
+  // 无 URL 不激活 browser adapter
   const result = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
   assert.equal(result.accepted, true)
-  assert.deepEqual(calls.move, [])
-  assert.deepEqual(calls.open, [{
-    itemId: WEB_PREVIEW_ITEM_ID,
-    item: { type: 'web-preview', singleton: true },
-    opts: { target: 'active' },
-  }])
-  assert.deepEqual(calls.maximize, [SECONDARY_GROUP_ID])
+  assert.deepEqual(calls.setLayoutMode, ['content'])
+  assert.equal(store._layout.ui.layoutMode, 'content')
+  assert.deepEqual(calls.open, [])
   assert.deepEqual(calls.previewActivate, [])
 
-  // 全屏态再点 = 退出最大化（布局原样恢复，无 move）
-  calls.open.length = 0
+  // 全屏态再点 = 回分栏（split）
+  calls.setLayoutMode.length = 0
   const second = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
   assert.equal(second.accepted, true)
-  assert.deepEqual(calls.maximize, [SECONDARY_GROUP_ID, null])
-  assert.deepEqual(calls.move, [])
+  assert.deepEqual(calls.setLayoutMode, ['split'])
+  assert.equal(store._layout.ui.layoutMode, 'split')
   assert.deepEqual(calls.open, [])
 
-  // 浏览器在 primary 且 active → 再点 toggle 回 secondary（分页）
-  calls.move.length = 0
-  calls.maximize.length = 0
-  store._layout = moveItem(store._layout, WEB_PREVIEW_ITEM_ID, PRIMARY_GROUP_ID)
-  const third = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
-  assert.equal(third.accepted, true)
-  assert.deepEqual(calls.move, [{ itemId: WEB_PREVIEW_ITEM_ID, targetGroupId: SECONDARY_GROUP_ID }])
-  assert.deepEqual(calls.maximize, [])
-
   // 浏览器不在布局 → beside 打开（reveal/open 分支收口进 toggleItemPagedCommand）
-  calls.move.length = 0
   calls.open.length = 0
   store._layout = createDefaultLayout()
   const fourth = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside' }))
   assert.equal(fourth.accepted, true)
-  assert.deepEqual(calls.move, [])
   assert.deepEqual(calls.open, [{
     itemId: WEB_PREVIEW_ITEM_ID,
     item: { type: 'web-preview', singleton: true },
@@ -288,15 +276,15 @@ test('open-preview 带 URL 不 toggle（验收 Q1：模块在 secondary 时 URL 
   assert.deepEqual(calls.previewActivate, [{ url: 'https://example.com/p' }])
 })
 
-test('open-preview 带 URL（D3）：模块已在 primary（全屏合并态）→ 先移回 secondary 再交付 URL', async () => {
-  const calls = { push: [], open: [], move: [], previewActivate: [] }
+test('open-preview 带 URL（D3）：模块在分栏（split）→ 保持分栏并交付 URL，不触发切换', async () => {
+  const calls = { push: [], open: [], setLayoutMode: [], previewActivate: [] }
   const store = {
     getSnapshot() { return { layout: this._layout } },
     open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
-    move(itemId, targetGroupId) { calls.move.push({ itemId, targetGroupId }) },
+    setLayoutMode(mode) { calls.setLayoutMode.push(mode); this._layout = setLayoutMode(this._layout, mode) },
   }
-  // 模块已在 primary 且为 active tab（openItem target:'active' 落 active 组）
-  store._layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'active' })
+  store._layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'beside' })
+  assert.equal(store._layout.ui.layoutMode, 'split')
   const registry = forwardingRegistry(itemId => (
     itemId === WEB_PREVIEW_ITEM_ID
       ? { activate: async context => { calls.previewActivate.push(context) } }
@@ -306,22 +294,24 @@ test('open-preview 带 URL（D3）：模块已在 primary（全屏合并态）�
   setWorkbenchNotifier(() => {})
   const result = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside', url: 'https://example.com/d3' }))
   assert.equal(result.accepted, true)
-  // D3：先强制移回分页（secondary），再交付 URL——联动开发保证分屏
-  assert.deepEqual(calls.move, [{ itemId: WEB_PREVIEW_ITEM_ID, targetGroupId: SECONDARY_GROUP_ID }])
+  assert.deepEqual(calls.setLayoutMode, [])
+  assert.deepEqual(calls.open, [{
+    itemId: WEB_PREVIEW_ITEM_ID,
+    item: { type: 'web-preview', singleton: true },
+    opts: { target: 'beside' },
+  }])
   assert.deepEqual(calls.previewActivate, [{ url: 'https://example.com/d3' }])
-  assert.equal(calls.open.length, 1, 'openSingleton 仍执行（reveal + 激活前置）')
 })
 
-test('open-preview 带 URL（D3）：模块全屏（secondary 最大化）→ 退出最大化恢复分屏再交付 URL', async () => {
-  const calls = { push: [], open: [], move: [], maximize: [], previewActivate: [] }
+test('open-preview 带 URL（D3）：内容全屏（content）→ 退出右侧全屏回分栏再交付 URL', async () => {
+  const calls = { push: [], open: [], setLayoutMode: [], previewActivate: [] }
   const store = {
-    _max: SECONDARY_GROUP_ID,
-    getSnapshot() { return { layout: this._layout, maximizedGroupId: this._max } },
+    getSnapshot() { return { layout: this._layout } },
     open(itemId, item, opts) { calls.open.push({ itemId, item, opts }) },
-    move(itemId, targetGroupId) { calls.move.push({ itemId, targetGroupId }) },
-    setMaximizedGroup(id) { calls.maximize.push(id); this._max = id },
+    setLayoutMode(mode) { calls.setLayoutMode.push(mode); this._layout = setLayoutMode(this._layout, mode) },
   }
-  store._layout = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'beside' })
+  const base = openItem(createDefaultLayout(), WEB_PREVIEW_ITEM_ID, { type: 'web-preview', singleton: true }, { target: 'beside' })
+  store._layout = setLayoutMode(base, 'content')
   const registry = forwardingRegistry(itemId => (
     itemId === WEB_PREVIEW_ITEM_ID
       ? { activate: async context => { calls.previewActivate.push(context) } }
@@ -331,8 +321,8 @@ test('open-preview 带 URL（D3）：模块全屏（secondary 最大化）→ �
   setWorkbenchNotifier(() => {})
   const result = await adapter.dispatch(intent({ type: 'open-preview', target: 'beside', url: 'https://example.com/d3-fullscreen' }))
   assert.equal(result.accepted, true)
-  assert.deepEqual(calls.maximize, [null], 'D3：全屏打开 URL 必须退出最大化')
-  assert.deepEqual(calls.move, [], '模块已在 secondary，无需 move')
+  assert.deepEqual(calls.setLayoutMode, ['split'], 'D3：全屏打开 URL 必须回到分栏')
+  assert.equal(store._layout.ui.layoutMode, 'split')
   assert.deepEqual(calls.previewActivate, [{ url: 'https://example.com/d3-fullscreen' }])
 })
 
@@ -512,27 +502,29 @@ test('边界7/8d：beside 分屏打开 + reveal + 已聚焦时 toggle 全屏/分
   assert.deepEqual(layout.groups[1].itemIds, ['document:home', 'chat:simple'])
   assert.equal(layout.groups[1].activeItemId, 'document:home')
 
-  // 边界8d（2026-08-10 改版）：文档模块已聚焦时再点侧栏"文档" = 全屏——
-  // secondary 临时最大化（整窗接管）：布局不动，chat 仍在 secondary、不 merge
+  // 文档模块已聚焦时再点侧栏"文档" = 右侧全屏（持久化三态 content：
+  // 仅右栏内容整窗显示，布局 group/items 不动）
   await adapter.dispatch(intent({
     type: 'open-document',
     resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
     target: 'beside',
   }))
-  assert.equal(store.getSnapshot().maximizedGroupId, 'group-secondary')
+  assert.equal(store.getSnapshot().layout.ui.layoutMode, 'content')
+  assert.equal('maximizedGroupId' in store.getSnapshot(), false)
   layout = store.getSnapshot().layout
-  assert.equal(layout.groups.length, 2, '最大化不动布局')
+  assert.equal(layout.groups.length, 2, '内容全屏不动布局')
+  assert.equal(layout.activeGroupId, SECONDARY_GROUP_ID)
   assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
   assert.deepEqual(layout.groups[1].itemIds, ['document:home', 'chat:simple'])
   assert.equal(layout.groups[1].activeItemId, 'document:home')
 
-  // 全屏态再点 = 退出最大化，分屏原样恢复
+  // 全屏态再点 = 回分栏，布局原样恢复
   await adapter.dispatch(intent({
     type: 'open-document',
     resourceId: LEGACY_DOCUMENT_HOME_RESOURCE_ID,
     target: 'beside',
   }))
-  assert.equal(store.getSnapshot().maximizedGroupId, null)
+  assert.equal(store.getSnapshot().layout.ui.layoutMode, 'split')
   layout = store.getSnapshot().layout
   assert.equal(layout.groups.length, 2)
   assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
@@ -564,17 +556,18 @@ test('focus-chat 模块入口（无会话 + beside）：active 时 toggle 全屏
   assert.deepEqual(layout.groups[1].itemIds, ['chat:simple'])
   assert.equal(layout.groups[1].activeItemId, 'chat:simple')
 
-  // 对话模块已聚焦时再点 = 全屏——secondary 临时最大化（整窗接管，布局不动）
+  // 对话模块已聚焦时再点 = 右侧全屏（content，布局 group/items 不动）
   await adapter.dispatch(intent({ type: 'focus-chat', target: 'beside' }))
-  assert.equal(store.getSnapshot().maximizedGroupId, 'group-secondary')
+  assert.equal(store.getSnapshot().layout.ui.layoutMode, 'content')
+  assert.equal('maximizedGroupId' in store.getSnapshot(), false)
   layout = store.getSnapshot().layout
-  assert.equal(layout.groups.length, 2, '最大化不动布局')
+  assert.equal(layout.groups.length, 2, '内容全屏不动布局')
   assert.deepEqual(layout.groups[0].itemIds, ['agent:codehub'])
   assert.deepEqual(layout.groups[1].itemIds, ['chat:simple'])
 
-  // 全屏态再点 = 退出最大化，分屏原样恢复
+  // 全屏态再点 = 回分栏，布局原样恢复
   await adapter.dispatch(intent({ type: 'focus-chat', target: 'beside' }))
-  assert.equal(store.getSnapshot().maximizedGroupId, null)
+  assert.equal(store.getSnapshot().layout.ui.layoutMode, 'split')
   layout = store.getSnapshot().layout
   assert.equal(layout.groups.length, 2)
   assert.deepEqual(layout.groups[1].itemIds, ['chat:simple'])
@@ -591,4 +584,31 @@ test('focus-chat 模块入口（无会话 + beside）：active 时 toggle 全屏
   layout = store.getSnapshot().layout
   assert.deepEqual(layout.groups[1].itemIds, ['chat:simple'])
   assert.equal(layout.groups[1].activeItemId, 'chat:simple')
+})
+
+test('content（右侧全屏）下点击 Agent 入口 → 进入 split 分栏并激活 Agent（不是 agent 全屏）', async () => {
+  const store = createWorkbenchStore({ persistence: null })
+  const calls = { agentActivate: [] }
+  const registry = forwardingRegistry(itemId => (
+    itemId === AGENT_ITEM_ID ? { activate: async context => { calls.agentActivate.push(context) } } : null
+  ))
+  const adapter = createWorkbenchNavigationAdapter({ router: { async push() {} }, store, registry })
+
+  // 先打开对话（split）→ 再点进入 content 右侧全屏
+  await adapter.dispatch(intent({ type: 'focus-chat', target: 'beside' }))
+  await adapter.dispatch(intent({ type: 'focus-chat', target: 'beside' }))
+  assert.equal(store.getSnapshot().layout.ui.layoutMode, 'content')
+  assert.equal(store.getSnapshot().layout.activeGroupId, SECONDARY_GROUP_ID)
+
+  // content 下点击 Agent 导航入口：openItem(agent) → split + 激活 Agent
+  const agentResult = await adapter.dispatch(intent({ type: 'focus-agent' }))
+  assert.equal(agentResult.accepted, true)
+  const layout = store.getSnapshot().layout
+  assert.equal(layout.ui.layoutMode, 'split')
+  assert.equal(layout.activeGroupId, PRIMARY_GROUP_ID)
+  assert.equal(layout.groups[0].activeItemId, 'agent:codehub')
+  assert.deepEqual(layout.groups[1].itemIds, ['chat:simple'])
+
+  // 不是直接跳到 agent 全屏：左侧全屏必须由三键“左侧全屏”显式切换
+  assert.notEqual(layout.ui.layoutMode, 'agent')
 })

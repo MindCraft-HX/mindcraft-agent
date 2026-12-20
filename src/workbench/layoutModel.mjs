@@ -1,33 +1,40 @@
-// 布局版本史：1 = 边界8 前（ensureSecondary 写盘默认 0.62/0.38）；
+// 布局版本史：
+// 1 = 边界8 前（ensureSecondary 写盘默认 0.62/0.38）；
 // 2 = 50/50 默认 + 版本化旧默认迁移（边界12-③）；
 // 3 = 专注分栏首发（ui.splitMode 可为 auto，由 secondary 内容推断）；
-// 4 = 两种显式分屏模式（single/focus）持久化 + 模式/比例/侧栏独立记忆。
-// 旧版本载荷（v1/v2/v3）及历史 v4 `standard` 仍接受并迁移输出 v4（仅两种模式）；
+// 4 = 两种显式分屏模式（single/focus）持久化 + 模式/比例/侧栏独立记忆；
+// 5 = 三态工作区布局（ui.layoutMode = agent/split/content）+ 强不变式
+//     “左侧永远只有 Agent”：primary 恒为 ['agent:codehub']，所有非 Agent 内容
+//     模块（chat/document/web-preview）统一归属 secondary。
+// 旧版本载荷（v1/v2/v3/v4，含历史 single/focus/standard/auto）仍接受并迁移输出 v5；
 // 其余版本一律回退默认布局。
-export const WORKBENCH_LAYOUT_VERSION = 4
+export const WORKBENCH_LAYOUT_VERSION = 5
 export const LEGACY_LAYOUT_VERSION = 1
 export const PREVIOUS_LAYOUT_VERSION = 2
 export const V3_LAYOUT_VERSION = 3
+export const V4_LAYOUT_VERSION = 4
 export const PRIMARY_GROUP_ID = 'group-primary'
 export const SECONDARY_GROUP_ID = 'group-secondary'
+export const AGENT_ITEM_ID = 'agent:codehub'
 export const MAX_WORKBENCH_ITEMS = 20
 
-// 专注分栏（内容优先）：次级栏激活文档模块 / 浏览器预览时 30/70，
-// 分隔条可拖范围 15%–75%（唯一双栏模式；不再保留 50/50 标准分屏）。
+// 分栏（唯一双栏模式）：左 Agent 30% / 右内容 70%，分隔条可拖 15%–75%。
 export const FOCUS_SPLIT_PRIMARY_SIZE = 0.3
 export const FOCUS_SPLIT_MIN_PRIMARY = 0.15
 export const FOCUS_SPLIT_MAX_PRIMARY = 0.75
 // 旧 v1/v2 的 50/50 默认比例判定（仅用于区分旧默认与用户手动拖拽）。
 const LEGACY_DEFAULT_SPLIT_SIZE = 0.5
-// normalize / schema 的持久化通用带宽：容纳专注分栏 15%–75%（含 secondary =
+// normalize / schema 的持久化通用带宽：容纳分栏 15%–75%（含 secondary =
 // 1-primary 的互补值 0.85）。
 const PERSISTED_MIN_SIZE = 0.15
 const PERSISTED_MAX_SIZE = 0.85
-export const SPLIT_MODES = Object.freeze({
-  SINGLE: 'single',
-  FOCUS: 'focus',
+export const LAYOUT_MODES = Object.freeze({
+  AGENT: 'agent',
+  SPLIT: 'split',
+  CONTENT: 'content',
 })
 export const AGENT_SIDEBAR_MODES = Object.freeze({ AUTO: 'auto', COLLAPSED: 'collapsed', EXPANDED: 'expanded' })
+// 旧版自动推断已退役，仅用于 v1–v4 迁移时判断“右侧是文档/浏览器预览”。
 export const FOCUS_SPLIT_ITEM_IDS = Object.freeze(['document:home', 'web:preview'])
 const FOCUS_SPLIT_ITEM_SET = new Set(FOCUS_SPLIT_ITEM_IDS)
 
@@ -37,9 +44,11 @@ const FOCUS_SPLIT_ITEM_SET = new Set(FOCUS_SPLIT_ITEM_IDS)
 const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
 const SINGLETON_ITEM_IDS = new Set(['agent:codehub', 'chat:simple', 'document:home', 'web:preview'])
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-const ACCEPTED_VERSIONS = new Set([WORKBENCH_LAYOUT_VERSION, V3_LAYOUT_VERSION, PREVIOUS_LAYOUT_VERSION, LEGACY_LAYOUT_VERSION])
-const VALID_SPLIT_MODES = new Set(Object.values(SPLIT_MODES))
+const ACCEPTED_VERSIONS = new Set([WORKBENCH_LAYOUT_VERSION, V4_LAYOUT_VERSION, V3_LAYOUT_VERSION, PREVIOUS_LAYOUT_VERSION, LEGACY_LAYOUT_VERSION])
+const VALID_LAYOUT_MODES = new Set(Object.values(LAYOUT_MODES))
 const VALID_SIDEBAR_MODES = new Set(Object.values(AGENT_SIDEBAR_MODES))
+const LEGACY_SPLIT_FOCUS = 'focus'
+const LEGACY_SPLIT_SINGLE = 'single'
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value))
@@ -97,7 +106,7 @@ function defaultGroup(id, size, itemIds = []) {
 
 function defaultUi() {
   return {
-    splitMode: SPLIT_MODES.SINGLE,
+    layoutMode: LAYOUT_MODES.AGENT,
     agentSidebar: AGENT_SIDEBAR_MODES.AUTO,
     manualRatio: false,
   }
@@ -109,9 +118,9 @@ export function createDefaultLayout() {
     revision: 0,
     orientation: 'horizontal',
     activeGroupId: PRIMARY_GROUP_ID,
-    groups: [defaultGroup(PRIMARY_GROUP_ID, 1, ['agent:codehub'])],
+    groups: [defaultGroup(PRIMARY_GROUP_ID, 1, [AGENT_ITEM_ID])],
     items: {
-      'agent:codehub': { type: 'agent', singleton: true },
+      [AGENT_ITEM_ID]: { type: 'agent', singleton: true },
     },
     inputDock: { expandedSizePx: 420 },
     ui: defaultUi(),
@@ -122,37 +131,20 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-function normalizeUi(raw, { hadSecondary, secondaryIsFocus, rawVersion, primarySize, secondarySize }) {
-  const rawUi = isPlainObject(raw) ? raw : {}
-  // 两种显式模式：单组 = 单屏；双组显式 single/focus 原样恢复。
-  // 旧载荷（v1/v2/v3 无显式模式、v3 auto、历史 v4 standard）按右侧内容迁移：
-  // 次级栏激活文档/浏览器预览 → 专注分栏；其余 → 单屏并保留 secondary 布局
-  // 与比例（不强制 50/50，也不自动收缩其它内容）。
-  let splitMode
-  if (!hadSecondary) splitMode = SPLIT_MODES.SINGLE
-  else if (rawUi.splitMode === SPLIT_MODES.FOCUS) splitMode = SPLIT_MODES.FOCUS
-  else if (rawUi.splitMode === SPLIT_MODES.SINGLE) splitMode = SPLIT_MODES.SINGLE
-  else splitMode = secondaryIsFocus ? SPLIT_MODES.FOCUS : SPLIT_MODES.SINGLE
-  const agentSidebar = VALID_SIDEBAR_MODES.has(rawUi.agentSidebar) ? rawUi.agentSidebar : AGENT_SIDEBAR_MODES.AUTO
-  let manualRatio
-  if (typeof rawUi.manualRatio === 'boolean') {
-    manualRatio = rawUi.manualRatio
-  } else if (hadSecondary && rawVersion <= PREVIOUS_LAYOUT_VERSION) {
-    // v1/v2 载荷没有 manualRatio 标记：非默认 50/50 的比例视为用户手动值，
-    // 迁移后不得被新布局覆盖；恰好 50/50 视为旧默认。
-    manualRatio = !(
-      Math.abs(primarySize - LEGACY_DEFAULT_SPLIT_SIZE) < 1e-6
-      && Math.abs(secondarySize - LEGACY_DEFAULT_SPLIT_SIZE) < 1e-6
-    )
-  } else {
-    manualRatio = false
-  }
-  return { splitMode, agentSidebar, manualRatio }
+function legacySplitModeFor(rawUi, { hadSecondary, secondaryIsFocus }) {
+  const rawMode = isPlainObject(rawUi) ? rawUi.splitMode : undefined
+  if (!hadSecondary) return LEGACY_SPLIT_SINGLE
+  if (rawMode === LEGACY_SPLIT_FOCUS) return LEGACY_SPLIT_FOCUS
+  if (rawMode === LEGACY_SPLIT_SINGLE) return LEGACY_SPLIT_SINGLE
+  // 历史 v4 standard / v3 auto / 缺失或非法值：右侧为文档/浏览器 → focus，
+  // 其余 → single（与 4dceb12 的 v4 归一化保持一致）。
+  return secondaryIsFocus ? LEGACY_SPLIT_FOCUS : LEGACY_SPLIT_SINGLE
 }
 
 export function normalizeLayout(raw) {
   const fallback = createDefaultLayout()
   if (!isPlainObject(raw) || !ACCEPTED_VERSIONS.has(raw.version)) return fallback
+  const isV5 = raw.version === WORKBENCH_LAYOUT_VERSION
 
   // Dangerous keys are rejected before assignment, so a JSON-shaped object is safe here.
   const items = {}
@@ -163,8 +155,7 @@ export function normalizeLayout(raw) {
     items[itemId] = normalized
     if (Object.keys(items).length >= MAX_WORKBENCH_ITEMS) break
   }
-
-  if (!items['agent:codehub']) items['agent:codehub'] = { type: 'agent', singleton: true }
+  if (!items[AGENT_ITEM_ID]) items[AGENT_ITEM_ID] = { type: 'agent', singleton: true }
 
   const validIds = new Set(Object.keys(items))
   const rawGroups = Array.isArray(raw.groups) ? raw.groups : []
@@ -173,55 +164,133 @@ export function normalizeLayout(raw) {
   const secondaryRaw = byId.get(SECONDARY_GROUP_ID)
   const claimed = new Set()
 
-  function normalizeGroup(id, size, source) {
+  function normalizeRawGroup(id, size, source, forceAgent = false) {
     const itemIds = uniqueStrings(source?.itemIds).filter(itemId => validIds.has(itemId) && !claimed.has(itemId))
+    if (forceAgent && !itemIds.includes(AGENT_ITEM_ID)) itemIds.unshift(AGENT_ITEM_ID)
     itemIds.forEach(itemId => claimed.add(itemId))
     const activeItemId = itemIds.includes(source?.activeItemId) ? source.activeItemId : itemIds[0] || null
     return { id, size: clampSize(source?.size, size), activeItemId, itemIds }
   }
 
-  const primary = normalizeGroup(PRIMARY_GROUP_ID, 1, primaryRaw)
-  if (!primary.itemIds.includes('agent:codehub')) {
-    primary.itemIds.unshift('agent:codehub')
-    claimed.add('agent:codehub')
-    if (!primary.activeItemId) primary.activeItemId = 'agent:codehub'
+  const rawPrimary = normalizeRawGroup(PRIMARY_GROUP_ID, 1, primaryRaw, true)
+  const rawSecondary = normalizeRawGroup(SECONDARY_GROUP_ID, 0.5, secondaryRaw)
+  const hadSecondaryBefore = rawSecondary.itemIds.length > 0
+
+  // 旧默认值迁移（边界9/12-③）：只认 version 1 载荷 0.62/0.38。
+  if (hadSecondaryBefore && raw.version === LEGACY_LAYOUT_VERSION
+    && primaryRaw?.size === 0.62 && secondaryRaw?.size === 0.38) {
+    rawPrimary.size = 0.5
+    rawSecondary.size = 0.5
   }
-  const secondary = normalizeGroup(SECONDARY_GROUP_ID, 0.5, secondaryRaw)
-  const groups = [primary]
-  let hadSecondary = false
-  if (secondary.itemIds.length) {
-    hadSecondary = true
-    // 旧默认值迁移（边界9 值判定 → 边界12-③ 版本判定）：边界8 前
-    // ensureSecondary 写盘的 0.62/0.38 是"主辅"开局比例，边界8 已改为
-    // VSCode 口径 50/50；persisted 旧值在 clamp 带内会被原样保留，老用户
-    // 永远看不到新默认。评审修复（边界12-③）：不再用"精确等于常量对"推断
-    // "从未手动调整"——splitter 可以拖出精确同一浮点对
-    // （0.5+120/1000===0.62、1-0.62===0.38，整数像素在常见窗口宽度可达），
-    // 值判定会把用户手动拖的 62/38 静默弹回 50/50。改为只迁移 version 1
-    // 载荷（版本=来源证明）：v2 起写盘的精确对就是用户手动值，原样保留。
-    const legacyDefaultSizes = raw.version === LEGACY_LAYOUT_VERSION
-      && primaryRaw?.size === 0.62 && secondaryRaw?.size === 0.38
-    primary.size = legacyDefaultSizes ? 0.5 : clampSize(primaryRaw?.size, 0.5)
-    if (legacyDefaultSizes) secondary.size = 0.5
-    groups.push(secondary)
+
+  const rawUi = isPlainObject(raw.ui) ? raw.ui : {}
+  const agentSidebar = VALID_SIDEBAR_MODES.has(rawUi.agentSidebar) ? rawUi.agentSidebar : AGENT_SIDEBAR_MODES.AUTO
+  let manualRatio
+  if (typeof rawUi.manualRatio === 'boolean') {
+    manualRatio = rawUi.manualRatio
+  } else if (hadSecondaryBefore && raw.version <= PREVIOUS_LAYOUT_VERSION) {
+    // v1/v2 载荷没有 manualRatio 标记：非默认 50/50 的比例视为用户手动值，
+    // 迁移后不得被新布局覆盖；恰好 50/50 视为旧默认。
+    manualRatio = !(
+      Math.abs(rawPrimary.size - LEGACY_DEFAULT_SPLIT_SIZE) < 1e-6
+      && Math.abs(rawSecondary.size - LEGACY_DEFAULT_SPLIT_SIZE) < 1e-6
+    )
   } else {
-    primary.size = 1
+    manualRatio = false
   }
 
-  const activeGroupId = groups.some(group => group.id === raw.activeGroupId)
-    ? raw.activeGroupId
-    : PRIMARY_GROUP_ID
-  // 旧持久化布局可能 agent 不在首位（分区规则前的数据），防御性归位
-  for (const group of groups) enforceAgentFirst(group)
-  const expandedSizePx = Math.min(900, Math.max(240, Number(raw.inputDock?.expandedSizePx) || 420))
-  const ui = normalizeUi(raw.ui, {
-    hadSecondary,
-    secondaryIsFocus: hadSecondary && isFocusSplitItemId(secondary.activeItemId),
-    rawVersion: raw.version,
-    primarySize: primary.size,
-    secondarySize: secondary.size,
-  })
+  // 旧布局（v1–v4）先按 v4 语义归一再映射到 v5 三态；v5 直接校验枚举。
+  const primaryActiveBefore = rawPrimary.activeItemId
+  const secondaryActiveBefore = rawSecondary.activeItemId
+  let layoutMode
+  if (isV5) {
+    layoutMode = VALID_LAYOUT_MODES.has(rawUi.layoutMode) ? rawUi.layoutMode : LAYOUT_MODES.AGENT
+  } else {
+    const oldMode = legacySplitModeFor(rawUi, {
+      hadSecondary: hadSecondaryBefore,
+      secondaryIsFocus: hadSecondaryBefore && isFocusSplitItemId(secondaryActiveBefore),
+    })
+    if (oldMode === LEGACY_SPLIT_FOCUS) {
+      layoutMode = LAYOUT_MODES.SPLIT
+    } else {
+      // 旧 single：整窗显示 activeGroup；若可见内容是模块（secondary 或
+      // primary 内的非 Agent item）→ 内容全屏，否则 Agent 全屏。
+      const oldActiveGroupId = raw.activeGroupId === SECONDARY_GROUP_ID && hadSecondaryBefore
+        ? SECONDARY_GROUP_ID
+        : PRIMARY_GROUP_ID
+      const visibleGroup = oldActiveGroupId === SECONDARY_GROUP_ID ? rawSecondary : rawPrimary
+      const visibleIsContent = oldActiveGroupId === SECONDARY_GROUP_ID
+        || (visibleGroup.activeItemId && visibleGroup.activeItemId !== AGENT_ITEM_ID)
+      layoutMode = visibleIsContent ? LAYOUT_MODES.CONTENT : LAYOUT_MODES.AGENT
+    }
+  }
 
+  // 强不变式（v5）：左侧 primary 永远只有 Agent；旧布局 primary 内的非 Agent
+  // 内容 tab 迁移到 secondary（按原组内顺序置于 secondary 现有 tab 之前），
+  // 保留 items/activeItemId，不丢 tab。
+  const movedFromPrimary = rawPrimary.itemIds.filter(itemId => itemId !== AGENT_ITEM_ID)
+  const secondaryItemIds = uniqueStrings([
+    ...movedFromPrimary,
+    ...rawSecondary.itemIds.filter(itemId => itemId !== AGENT_ITEM_ID),
+  ]).filter(itemId => validIds.has(itemId))
+  const hasSecondary = secondaryItemIds.length > 0
+  const secondaryCreated = hasSecondary && !hadSecondaryBefore
+
+  if (!hasSecondary) layoutMode = LAYOUT_MODES.AGENT
+
+  let primarySize = 1
+  let secondarySize = 0.5
+  if (hasSecondary) {
+    if (secondaryCreated) {
+      primarySize = FOCUS_SPLIT_PRIMARY_SIZE
+      secondarySize = 1 - FOCUS_SPLIT_PRIMARY_SIZE
+    } else {
+      primarySize = rawPrimary.size
+      secondarySize = rawSecondary.size
+    }
+  }
+
+  let secondaryActiveItemId = null
+  if (hasSecondary) {
+    const movedActive = movedFromPrimary.includes(primaryActiveBefore) ? primaryActiveBefore : null
+    const preferMoved = Boolean(movedActive && (
+      raw.activeGroupId !== SECONDARY_GROUP_ID || !secondaryActiveBefore
+    ))
+    if (preferMoved) secondaryActiveItemId = movedActive
+    else if (secondaryActiveBefore && secondaryItemIds.includes(secondaryActiveBefore)) secondaryActiveItemId = secondaryActiveBefore
+    else if (movedActive) secondaryActiveItemId = movedActive
+    else secondaryActiveItemId = secondaryItemIds[0]
+  }
+
+  const primary = {
+    id: PRIMARY_GROUP_ID,
+    size: primarySize,
+    activeItemId: AGENT_ITEM_ID,
+    itemIds: [AGENT_ITEM_ID],
+  }
+  const groups = [primary]
+  if (hasSecondary) {
+    groups.push({
+      id: SECONDARY_GROUP_ID,
+      size: secondarySize,
+      activeItemId: secondaryActiveItemId,
+      itemIds: secondaryItemIds,
+    })
+  }
+
+  let activeGroupId = PRIMARY_GROUP_ID
+  if (hasSecondary) {
+    if (layoutMode === LAYOUT_MODES.CONTENT) activeGroupId = SECONDARY_GROUP_ID
+    else if (layoutMode === LAYOUT_MODES.SPLIT) {
+      activeGroupId = raw.activeGroupId === SECONDARY_GROUP_ID ? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID
+    } else {
+      activeGroupId = PRIMARY_GROUP_ID
+    }
+  } else if (layoutMode !== LAYOUT_MODES.AGENT) {
+    layoutMode = LAYOUT_MODES.AGENT
+  }
+
+  const expandedSizePx = Math.min(900, Math.max(240, Number(raw.inputDock?.expandedSizePx) || 420))
   const layout = {
     version: WORKBENCH_LAYOUT_VERSION,
     revision: Number.isSafeInteger(raw.revision) && raw.revision >= 0 ? raw.revision : 0,
@@ -230,10 +299,9 @@ export function normalizeLayout(raw) {
     groups,
     items,
     inputDock: { expandedSizePx },
-    ui,
+    ui: { layoutMode, agentSidebar, manualRatio },
   }
-  // 专注分栏 + 非手动比例时套用 30/70 预设；单屏只记忆模式不改比例；
-  // manualRatio=true 的用户拖拽值原样保留。
+  // 仅分栏 + 非手动比例时套用 30/70 预设；Agent/内容全屏保持比例记忆。
   applyModePreset(layout)
   return layout
 }
@@ -262,26 +330,30 @@ function itemGroup(layout, itemId) {
 }
 
 /**
- * 有效分屏模式（UI / 拖拽范围 / 侧栏折叠共用）：
- * - 单组布局、显式单屏（持久化）或 maximizedGroupId 临时最大化 → 'single'
- * - 两侧布局且非单屏 → 'focus'（唯一双栏模式）
+ * 有效展示模式（UI 可见性 / 拖拽范围 / 侧栏折叠共用）：
+ * - 无 secondary → agent；
+ * - 持久化 split 且窄屏 parked → 退化为 agent 展示（持久化 mode 不被窄屏改写）；
+ * - 其余按持久化 layoutMode（content 可在窄屏整窗显示内容）。
  */
-export function effectiveSplitMode(layout, { maximizedGroupId = null } = {}) {
+export function effectiveLayoutMode(layout, { narrowParked = false } = {}) {
   const normalized = normalizeLayout(layout)
-  if (normalized.groups.length < 2) return SPLIT_MODES.SINGLE
-  if (maximizedGroupId || normalized.ui.splitMode === SPLIT_MODES.SINGLE) return SPLIT_MODES.SINGLE
-  return normalized.ui.splitMode === SPLIT_MODES.FOCUS ? SPLIT_MODES.FOCUS : SPLIT_MODES.SINGLE
+  if (normalized.groups.length < 2) return LAYOUT_MODES.AGENT
+  if (normalized.ui.layoutMode === LAYOUT_MODES.CONTENT) return LAYOUT_MODES.CONTENT
+  if (normalized.ui.layoutMode === LAYOUT_MODES.SPLIT) {
+    return narrowParked ? LAYOUT_MODES.AGENT : LAYOUT_MODES.SPLIT
+  }
+  return LAYOUT_MODES.AGENT
 }
 
-export function isFocusSplitActive(layout, { maximizedGroupId = null } = {}) {
-  return effectiveSplitMode(layout, { maximizedGroupId }) === SPLIT_MODES.FOCUS
+export function isFocusSplitActive(layout, { narrowParked = false } = {}) {
+  return effectiveLayoutMode(layout, { narrowParked }) === LAYOUT_MODES.SPLIT
 }
 
-// 仅专注分栏且非手动比例时套用 30/70 预设；单屏（即使有两个 group）
-// 保持左右比例原样，切回专注分栏时继续使用记忆的比例。
+// 仅分栏且非手动比例时套用 30/70 预设；Agent/内容全屏保持左右比例原样，
+// 切回分栏时继续使用记忆的比例。
 function applyModePreset(layout) {
   if (layout.groups.length < 2 || layout.ui?.manualRatio) return false
-  if (layout.ui?.splitMode !== SPLIT_MODES.FOCUS) return false
+  if (layout.ui?.layoutMode !== LAYOUT_MODES.SPLIT) return false
   const primary = getGroup(layout, PRIMARY_GROUP_ID)
   const secondary = getGroup(layout, SECONDARY_GROUP_ID)
   if (!primary || !secondary) return false
@@ -292,51 +364,27 @@ function applyModePreset(layout) {
   return true
 }
 
-// 分组结构/激活归属变化后同步模式：
-// - 只剩一个 group → 单屏；
-// - 之前是单屏（含默认单 group）且本次新建 secondary 或激活切到另一 group
-//   → 退出单屏进入专注分栏（focus 是唯一双栏模式）；
-// - 其余保持用户选择，仅按模式预设校正非手动比例。
-function syncModeAfterGroupChange(next, previousSplitMode, previousActiveGroupId, previousGroupCount) {
-  if (next.groups.length < 2) {
-    next.ui.splitMode = SPLIT_MODES.SINGLE
-    return
-  }
-  if (previousSplitMode === SPLIT_MODES.SINGLE) {
-    const leftSinglePane = previousGroupCount < 2 || next.activeGroupId !== previousActiveGroupId
-    if (leftSinglePane) next.ui.splitMode = SPLIT_MODES.FOCUS
-  }
-  applyModePreset(next)
-}
-
 function ensureSecondary(layout) {
   let group = getGroup(layout, SECONDARY_GROUP_ID)
   if (group) return group
   const primary = getGroup(layout, PRIMARY_GROUP_ID)
-  // 双栏默认 30/70（专注分栏唯一预设；applyModePreset 会按模式校正）
   primary.size = FOCUS_SPLIT_PRIMARY_SIZE
+  primary.activeItemId = AGENT_ITEM_ID
   group = defaultGroup(SECONDARY_GROUP_ID, 1 - FOCUS_SPLIT_PRIMARY_SIZE)
   layout.groups.push(group)
   return group
 }
 
-function mergeSecondary(layout) {
+function removeEmptySecondary(layout) {
   const secondary = getGroup(layout, SECONDARY_GROUP_ID)
-  if (!secondary || secondary.itemIds.length) return
+  if (!secondary || secondary.itemIds.length) return false
   layout.groups = layout.groups.filter(group => group.id !== SECONDARY_GROUP_ID)
   const primary = getGroup(layout, PRIMARY_GROUP_ID)
   primary.size = 1
+  primary.activeItemId = AGENT_ITEM_ID
   layout.activeGroupId = PRIMARY_GROUP_ID
-}
-
-// 主辅分区：agent 恒为所在 group 的首个 item（strip 左侧固定 agent 区，
-// 文档/聊天等辅助分页永远排在它后面，新开分页不插进 agent 区）
-function enforceAgentFirst(group) {
-  const index = group.itemIds.indexOf('agent:codehub')
-  if (index > 0) {
-    group.itemIds.splice(index, 1)
-    group.itemIds.unshift('agent:codehub')
-  }
+  layout.ui.layoutMode = LAYOUT_MODES.AGENT
+  return true
 }
 
 /**
@@ -360,14 +408,11 @@ export function openItemBlockReason(layout, itemId, rawItem) {
 export function openItem(layout, itemId, item, { target = 'active' } = {}) {
   if (openItemBlockReason(layout, itemId, item)) return normalizeLayout(layout)
   const normalizedItem = normalizeItem(itemId, item)
-  // 已打开且已是 active（所在 group 也是 activeGroup）：纯回声，不 bump revision。
-  // tab strip 点击激活走此路径，避免重复持久化。例外：当前显式模式的预设比例
-  // 尚未套用（且非手动比例）时校正并 bump。
   const current = normalizeLayout(layout)
-  const previousMode = current.ui.splitMode
-  const previousActive = current.activeGroupId
-  const previousGroupCount = current.groups.length
+  const previousMode = current.ui.layoutMode
   const currentGroup = itemGroup(current, itemId)
+  // 已打开且已是 active（所在 group 也是 activeGroup）：纯回声，不 bump revision。
+  // 例外：当前分栏模式的预设比例尚未套用（且非手动比例）时校正并 bump。
   if (currentGroup && currentGroup.activeItemId === itemId && current.activeGroupId === currentGroup.id) {
     const echo = clone(current)
     if (applyModePreset(echo)) {
@@ -376,47 +421,44 @@ export function openItem(layout, itemId, item, { target = 'active' } = {}) {
     }
     return current
   }
-  const next = nextLayout(layout)
-  const existingItem = next.items[itemId]
-  next.items[itemId] = existingItem || normalizedItem
 
-  const existingGroup = itemGroup(next, itemId)
-  if (existingGroup) {
-    next.activeGroupId = existingGroup.id
-    existingGroup.activeItemId = itemId
-    syncModeAfterGroupChange(next, previousMode, previousActive, previousGroupCount)
+  const next = nextLayout(layout)
+  next.items[itemId] = next.items[itemId] || normalizedItem
+  const primary = getGroup(next, PRIMARY_GROUP_ID)
+
+  if (itemId === AGENT_ITEM_ID) {
+    // 强不变式：Agent 恒在 primary 且为 active。
+    primary.activeItemId = AGENT_ITEM_ID
+    next.activeGroupId = PRIMARY_GROUP_ID
+    if (previousMode === LAYOUT_MODES.CONTENT) {
+      // content（右侧全屏）下点击 Agent 项目/导航入口 → split 分栏并激活 Agent。
+      next.ui.layoutMode = LAYOUT_MODES.SPLIT
+      applyModePreset(next)
+    }
     return next
   }
 
-  const group = target === 'beside'
-    ? ensureSecondary(next)
-    : (getGroup(next, next.activeGroupId) || getGroup(next, PRIMARY_GROUP_ID))
-  group.itemIds.push(itemId)
+  // 强不变式：一切非 Agent 内容模块统一落在 secondary（左侧永远只有 Agent）。
+  const group = getGroup(next, SECONDARY_GROUP_ID) || ensureSecondary(next)
+  if (!group.itemIds.includes(itemId)) group.itemIds.push(itemId)
   group.activeItemId = itemId
-  next.activeGroupId = group.id
-  syncModeAfterGroupChange(next, previousMode, previousActive, previousGroupCount)
+  next.activeGroupId = SECONDARY_GROUP_ID
+  primary.activeItemId = AGENT_ITEM_ID
+  // 从 Agent 全屏打开内容 → 分栏（不是内容全屏）；分栏保持；内容全屏保持。
+  if (previousMode === LAYOUT_MODES.AGENT) {
+    next.ui.layoutMode = LAYOUT_MODES.SPLIT
+  }
+  applyModePreset(next)
   return next
 }
 
+/**
+ * 跨组移动：强不变式下左侧只允许 Agent、右侧只承载内容模块，因此不存在
+ * 合法的跨组移动；所有 moveItem 请求返回归一化后的原布局（no-op）。
+ * 保留函数签名供 store/命令层与既有调用方安全降级。
+ */
 export function moveItem(layout, itemId, targetGroupId) {
-  const current = normalizeLayout(layout)
-  const next = nextLayout(layout)
-  if (targetGroupId !== PRIMARY_GROUP_ID && targetGroupId !== SECONDARY_GROUP_ID) return normalizeLayout(layout)
-  const source = itemGroup(next, itemId)
-  if (!source || source.id === targetGroupId) return normalizeLayout(layout)
-  const target = targetGroupId === SECONDARY_GROUP_ID ? ensureSecondary(next) : getGroup(next, PRIMARY_GROUP_ID)
-  if (source.itemIds.length === 1 && source.id === PRIMARY_GROUP_ID) return normalizeLayout(layout)
-
-  source.itemIds = source.itemIds.filter(id => id !== itemId)
-  source.activeItemId = source.itemIds.includes(source.activeItemId) ? source.activeItemId : source.itemIds[0] || null
-  // 主辅分区：agent 跨组移动落在目标组首位，其余 item 追加队尾
-  if (itemId === 'agent:codehub') target.itemIds.unshift(itemId)
-  else target.itemIds.push(itemId)
-  target.activeItemId = itemId
-  next.activeGroupId = target.id
-  mergeSecondary(next)
-  syncModeAfterGroupChange(next, current.ui.splitMode, current.activeGroupId, current.groups.length)
-  return next
+  return normalizeLayout(layout)
 }
 
 function removeItemRef(layout, itemId) {
@@ -428,20 +470,25 @@ function removeItemRef(layout, itemId) {
   group.activeItemId = group.itemIds.includes(group.activeItemId) ? group.activeItemId : group.itemIds[0] || null
   delete next.items[itemId]
   if (group.id === PRIMARY_GROUP_ID && !group.itemIds.length) {
-    // primary 不得为空：agent surface 回填回家（恒为首位，主辅分区）。
-    // agent 是唯一 singleton，若它当前在 secondary，必须先摘除，
-    // 否则同一 itemId 会同时出现在两组。
-    const agentOwner = itemGroup(next, 'agent:codehub')
-    if (agentOwner && agentOwner.id !== PRIMARY_GROUP_ID) {
-      agentOwner.itemIds = agentOwner.itemIds.filter(id => id !== 'agent:codehub')
-      agentOwner.activeItemId = agentOwner.itemIds.includes(agentOwner.activeItemId) ? agentOwner.activeItemId : agentOwner.itemIds[0] || null
-    }
-    group.itemIds.unshift('agent:codehub')
-    group.activeItemId = 'agent:codehub'
+    // primary 不得为空：Agent 恒在 primary。
+    group.itemIds.unshift(AGENT_ITEM_ID)
+    group.activeItemId = AGENT_ITEM_ID
   }
-  mergeSecondary(next)
-  if (next.groups.length < 2) next.ui.splitMode = SPLIT_MODES.SINGLE
-  else applyModePreset(next)
+  if (group.id === SECONDARY_GROUP_ID && !group.itemIds.length) {
+    removeEmptySecondary(next)
+  } else if (next.groups.length < 2) {
+    next.ui.layoutMode = LAYOUT_MODES.AGENT
+    next.activeGroupId = PRIMARY_GROUP_ID
+    applyModePreset(next)
+  } else if (next.ui.layoutMode === LAYOUT_MODES.CONTENT) {
+    next.activeGroupId = SECONDARY_GROUP_ID
+    const secondary = getGroup(next, SECONDARY_GROUP_ID)
+    if (secondary && !secondary.itemIds.includes(secondary.activeItemId)) {
+      secondary.activeItemId = secondary.itemIds[0] || null
+    }
+  } else {
+    applyModePreset(next)
+  }
   return next
 }
 
@@ -455,22 +502,20 @@ export function closeItem(layout, itemId) {
 // 重新打开时按同 itemId 重建 descriptor 并复用实例。与 closeItem 的区别
 // 仅在于允许 singleton；agent:codehub 不提供关闭入口，不经此路径。
 export function hideItem(layout, itemId) {
-  if (itemId === 'agent:codehub') return normalizeLayout(layout)
+  if (itemId === AGENT_ITEM_ID) return normalizeLayout(layout)
   return removeItemRef(layout, itemId)
 }
 
+/**
+ * 合并 secondary：强不变式下内容不能搬入 primary，因此仅当 secondary 为空
+ * 时移除该组（非空时 no-op，不销毁内容 tab）。
+ */
 export function mergeSecondaryGroup(layout) {
   const next = nextLayout(layout)
-  const primary = getGroup(next, PRIMARY_GROUP_ID)
   const secondary = getGroup(next, SECONDARY_GROUP_ID)
   if (!secondary) return normalizeLayout(layout)
-  primary.itemIds.push(...secondary.itemIds.filter(itemId => !primary.itemIds.includes(itemId)))
-  enforceAgentFirst(primary) // agent 从 secondary 合回时不落在队尾
-  primary.activeItemId = secondary.activeItemId || primary.activeItemId
-  next.groups = [primary]
-  primary.size = 1
-  next.activeGroupId = PRIMARY_GROUP_ID
-  next.ui.splitMode = SPLIT_MODES.SINGLE
+  if (secondary.itemIds.length) return normalizeLayout(layout)
+  removeEmptySecondary(next)
   return next
 }
 
@@ -487,10 +532,8 @@ export function setInputDockExpandedSize(layout, px) {
   return next
 }
 
-// Splitter resize: only meaningful with two visible groups. Single-group
-// layouts stay at size 1 (no-op). Focus split clamps to 0.15–0.75 (the only
-// two-pane mode). Manual drag sets ui.manualRatio so automatic focus defaults
-// never overwrite a user-dragged ratio.
+// Splitter resize: only meaningful with two groups. Clamps to 0.15–0.75 and
+// sets ui.manualRatio so automatic split defaults never overwrite a manual ratio.
 export function resizeGroups(layout, primarySize) {
   const normalized = normalizeLayout(layout)
   const secondary = getGroup(normalized, SECONDARY_GROUP_ID)
@@ -507,31 +550,49 @@ export function resizeGroups(layout, primarySize) {
 }
 
 /**
- * 显式切换分屏模式（single/focus）。
- * - single 仅切换模式，不改 group 比例/手动比例（切回专注分栏可恢复记忆的比例）；
- * - focus 在未手动拖拽（manualRatio=false）时套用预设 30/70；用户手动拖过的
- *   比例保持不变（模式与比例分开记忆）；
- * - 单组布局只能为 single；已移除的 standard 等未知模式返回原布局。
+ * 显式切换三态布局模式（agent/split/content）。
+ * - agent：仅 primary（Agent）整窗；activeGroup=primary，primary active=agent；
+ * - content：仅 secondary（内容）整窗；activeGroup=secondary，保留内容 active；
+ * - split：双栏；要求 secondary 存在；primary active=agent；未手动拖拽时套用
+ *   30/70，manualRatio=true 保留手动比例；
+ * - 无 secondary 时只允许 agent；未知模式返回原布局。
  */
-export function setSplitMode(layout, mode) {
+export function setLayoutMode(layout, mode) {
   const normalized = normalizeLayout(layout)
-  if (!VALID_SPLIT_MODES.has(mode)) return normalized
+  if (!VALID_LAYOUT_MODES.has(mode)) return normalized
   const twoGroups = normalized.groups.length > 1
-  if (!twoGroups && mode !== SPLIT_MODES.SINGLE) return normalized
-  const nextMode = twoGroups ? mode : SPLIT_MODES.SINGLE
-  if (normalized.ui.splitMode === nextMode) {
+  if (!twoGroups && mode !== LAYOUT_MODES.AGENT) return normalized
+  const nextMode = twoGroups ? mode : LAYOUT_MODES.AGENT
+  if (normalized.ui.layoutMode === nextMode) {
     const echo = clone(normalized)
     if (!applyModePreset(echo)) return normalized
     echo.revision = normalized.revision + 1
     return echo
   }
   const next = nextLayout(normalized)
-  next.ui.splitMode = nextMode
-  applyModePreset(next)
+  next.ui.layoutMode = nextMode
+  const primary = getGroup(next, PRIMARY_GROUP_ID)
+  const secondary = getGroup(next, SECONDARY_GROUP_ID)
+  if (nextMode === LAYOUT_MODES.AGENT) {
+    next.activeGroupId = PRIMARY_GROUP_ID
+    primary.activeItemId = AGENT_ITEM_ID
+  } else if (nextMode === LAYOUT_MODES.CONTENT) {
+    next.activeGroupId = SECONDARY_GROUP_ID
+    if (secondary && !secondary.itemIds.includes(secondary.activeItemId)) {
+      secondary.activeItemId = secondary.itemIds[0] || null
+    }
+  } else {
+    primary.activeItemId = AGENT_ITEM_ID
+    if (next.activeGroupId !== SECONDARY_GROUP_ID) next.activeGroupId = PRIMARY_GROUP_ID
+    if (secondary && !secondary.itemIds.includes(secondary.activeItemId)) {
+      secondary.activeItemId = secondary.itemIds[0] || null
+    }
+    applyModePreset(next)
+  }
   return next
 }
 
-/** Agent 会话侧栏（HistorySidebar）折叠偏好：auto 跟随专注分栏自动折叠。 */
+/** Agent 会话侧栏（HistorySidebar）折叠偏好：auto 跟随分栏自动折叠。 */
 export function setAgentSidebarMode(layout, mode) {
   const normalized = normalizeLayout(layout)
   if (!VALID_SIDEBAR_MODES.has(mode)) return normalized

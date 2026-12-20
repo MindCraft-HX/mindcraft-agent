@@ -1,21 +1,24 @@
 'use strict'
 
-// 与 renderer layoutModel 同口径（边界12-③ + 专注分栏 v4）：v4 = 当前版本
-// （两种显式分屏模式 single/focus）；v1/v2/v3 = 旧载荷，仍接受并原样透传
-// 版本号——迁移由 renderer 的 normalizeLayout 按版本完成，main 不改写版本，
-// 否则 v4 写盘会被校验拒绝。历史 v4 standard 也必须可通过校验，避免旧盘
-// 文件在 main load 时被拒而回落 last-known-good/default。
-const VERSION = 4
-const LEGACY_VERSIONS = new Set([1, 2, 3])
+// 与 renderer layoutModel 同口径（布局 v5）：v5 = 当前版本（三态
+// ui.layoutMode = agent/split/content + 强不变式 primary 只有 agent:codehub）；
+// v1/v2/v3/v4 = 旧载荷，仍接受并原样透传版本号——迁移由 renderer 的
+// normalizeLayout 完成，main 不改写版本，否则 v5 写盘会被校验拒绝。
+// 历史 v4 standard/single/focus、v3 auto 必须可通过校验，避免旧盘文件在
+// main load 时被拒而回落 last-known-good/default。
+const VERSION = 5
+const LEGACY_VERSIONS = new Set([1, 2, 3, 4])
 const PRIMARY_GROUP_ID = 'group-primary'
 const SECONDARY_GROUP_ID = 'group-secondary'
+const AGENT_ITEM_ID = 'agent:codehub'
 const ITEM_TYPES = new Set(['agent', 'chat', 'document-home', 'web-preview'])
-// 输入兼容集合：v3 auto、历史 v4 standard 由 renderer 迁移为 single/focus；
-// 新写盘只输出 single/focus（renderer normalizeLayout 负责）。
-const SPLIT_MODES = new Set(['auto', 'single', 'focus', 'standard'])
+// v5 输出枚举。
+const LAYOUT_MODES = new Set(['agent', 'split', 'content'])
+// 旧载荷输入兼容集合（v3 auto、v4 single/focus/standard）。
+const LEGACY_SPLIT_MODES = new Set(['auto', 'single', 'focus', 'standard'])
 const AGENT_SIDEBAR_MODES = new Set(['auto', 'collapsed', 'expanded'])
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-// 专注分栏允许 primary 低至 15%（secondary 互补 85%）。
+// 分栏允许 primary 低至 15%（secondary 互补 85%）。
 const MIN_GROUP_SIZE = 0.15
 const MAX_SECONDARY_SIZE = 0.85
 
@@ -46,13 +49,23 @@ function validateGroup(raw, expectedId, itemIds) {
 }
 
 function validateUi(raw, version) {
+  if (version >= VERSION) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const layoutMode = raw.layoutMode
+    const agentSidebar = raw.agentSidebar === undefined ? 'auto' : raw.agentSidebar
+    const manualRatio = raw.manualRatio === undefined ? false : raw.manualRatio
+    if (!LAYOUT_MODES.has(layoutMode)) return null
+    if (!AGENT_SIDEBAR_MODES.has(agentSidebar)) return null
+    if (typeof manualRatio !== 'boolean') return null
+    return { layoutMode, agentSidebar, manualRatio }
+  }
   if (raw === undefined) return undefined
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const splitMode = raw.splitMode === undefined ? (version >= VERSION ? 'single' : 'auto') : raw.splitMode
+  const splitMode = raw.splitMode === undefined ? (version >= 4 ? 'single' : 'auto') : raw.splitMode
   const agentSidebar = raw.agentSidebar === undefined ? 'auto' : raw.agentSidebar
   const manualRatio = raw.manualRatio === undefined ? false : raw.manualRatio
-  if (!SPLIT_MODES.has(splitMode)) return null
-  if (version >= VERSION && splitMode === 'auto') return null
+  if (!LEGACY_SPLIT_MODES.has(splitMode)) return null
+  if (version === 4 && splitMode === 'auto') return null
   if (!AGENT_SIDEBAR_MODES.has(agentSidebar)) return null
   if (typeof manualRatio !== 'boolean') return null
   return { splitMode, agentSidebar, manualRatio }
@@ -72,13 +85,18 @@ function validateWorkbenchLayout(raw) {
     if (!normalized || Object.keys(items).length >= 20) return null
     items[itemId] = normalized
   }
-  if (!items['agent:codehub'] || items['agent:codehub'].type !== 'agent') return null
+  if (!items[AGENT_ITEM_ID] || items[AGENT_ITEM_ID].type !== 'agent') return null
 
   const itemIds = new Set(Object.keys(items))
   const primary = validateGroup(raw.groups[0], PRIMARY_GROUP_ID, itemIds)
   const secondary = raw.groups.length === 2 ? validateGroup(raw.groups[1], SECONDARY_GROUP_ID, itemIds) : null
   if (!primary || (raw.groups.length === 2 && (!secondary || secondary.itemIds.length === 0))) return null
-  if (!primary.itemIds.includes('agent:codehub')) return null
+  if (!primary.itemIds.includes(AGENT_ITEM_ID)) return null
+  // v5 强不变式：primary 只允许 agent:codehub，内容模块统一在 secondary。
+  if (raw.version === VERSION) {
+    if (primary.itemIds.length !== 1 || primary.itemIds[0] !== AGENT_ITEM_ID) return null
+    if (primary.activeItemId !== AGENT_ITEM_ID) return null
+  }
   const claimed = new Set(primary.itemIds)
   if (secondary && secondary.itemIds.some(itemId => claimed.has(itemId))) return null
   if (claimed.size + (secondary ? secondary.itemIds.length : 0) !== itemIds.size) return null
@@ -86,6 +104,12 @@ function validateWorkbenchLayout(raw) {
 
   const ui = validateUi(raw.ui, raw.version)
   if (ui === null) return null
+
+  if (raw.version === VERSION) {
+    if (ui.layoutMode === 'agent' && raw.activeGroupId !== PRIMARY_GROUP_ID) return null
+    if (ui.layoutMode === 'content' && (!secondary || raw.activeGroupId !== SECONDARY_GROUP_ID)) return null
+    if (ui.layoutMode === 'split' && !secondary) return null
+  }
 
   const layout = {
     version: raw.version,

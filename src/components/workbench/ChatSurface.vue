@@ -22,15 +22,15 @@
  * 对称解绑，经 ADAPTER_RUNTIME_INJECT_KEY 通知 shell 刷新订阅。
  *
  * 全屏/分页按钮（对齐 DocumentHomeSurface / BrowserPreviewChrome）：
- * splitTarget 跟随模块所在 group，点击走 splitItemCommand 在 primary
- *（全屏合并态）↔ secondary（分页）之间移动。
+ * 对话属于右侧内容模块（恒在 secondary），点击走 splitItemCommand 在
+ * split（分栏）↔ content（右侧全屏）之间切换。
  */
 import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { ChatView } from '@mindcraft/agent'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { CHAT_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
 import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
-import { PRIMARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
+import { LAYOUT_MODES, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
 import { splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
 
 defineOptions({ name: 'WorkbenchChatSurface' })
@@ -57,11 +57,11 @@ const storeSnapshot = shallowRef(store.getSnapshot())
 let unsubscribeLayout = null
 
 const splitTarget = computed(() => {
-  const group = storeSnapshot.value.layout.groups.find(candidate => candidate.itemIds.includes(CHAT_ITEM_ID))
-  if (!group) return ''
-  // 所在 group 已最大化（全屏）→ 按钮 = 分页（退出最大化）
-  if (storeSnapshot.value.maximizedGroupId === group.id) return 'right'
-  return group.id === PRIMARY_GROUP_ID ? 'right' : 'left'
+  const layout = storeSnapshot.value.layout
+  const group = layout.groups.find(candidate => candidate.itemIds.includes(CHAT_ITEM_ID))
+  if (!group || group.id !== SECONDARY_GROUP_ID) return ''
+  // 内容全屏 → 按钮 = 分页（回到分栏）；分栏 → 按钮 = 全屏模式（进入内容全屏）
+  return layout.ui?.layoutMode === LAYOUT_MODES.CONTENT ? 'right' : 'left'
 })
 
 function onSplitRight() {

@@ -51,30 +51,33 @@ test('agent mounts eagerly; other items mount lazily on first activation', () =>
   assert.equal(plan2.mounted.includes('chat:simple'), false)
 })
 
-test('once mounted, covered tabs and cross-group moves keep the instance', () => {
+test('once mounted, covered tabs and parked layout modes keep the instance', () => {
   let layout = openItem(createDefaultLayout(), 'note:readme', NOTE)
   let plan = resolveItemHostPlan(layout, [])
   assert.ok(plan.mounted.includes('note:readme'))
+  // 强不变式：内容模块落 secondary
+  assert.equal(plan.states['note:readme'].anchorId, 'wb-anchor-group-secondary')
+  assert.equal(plan.states['note:readme'].active, true)
 
-  // note 被同组其他 tab 覆盖（激活 agent）→ 保持挂载，visible=false
+  // 激活 agent：强不变式下仍在 split 分栏，两侧都可见；note 保持挂载但不 active
   layout = openItem(layout, 'agent:codehub', { type: 'agent', singleton: true })
   plan = resolveItemHostPlan(layout, plan.mounted)
   assert.ok(plan.mounted.includes('note:readme'))
   assert.deepEqual(plan.unmountQueue, [])
   const noteState = plan.states['note:readme']
-  assert.equal(noteState.visible, false)
+  assert.equal(noteState.anchorId, 'wb-anchor-group-secondary')
+  assert.equal(noteState.visible, true)
   assert.equal(noteState.active, false)
-  assert.equal(noteState.anchorId, 'wb-anchor-group-primary')
 
-  // 跨栏移动：anchor 切到 secondary，不 unmount（Teleport 只切 target）
-  layout = moveItem(layout, 'note:readme', SECONDARY_GROUP_ID)
+  // 同组其他 tab 覆盖（chat 成为 secondary active）→ 保持挂载，visible=false
+  layout = openItem(layout, 'chat:simple', CHAT)
   plan = resolveItemHostPlan(layout, plan.mounted)
   assert.deepEqual(plan.unmountQueue, [])
-  const moved = plan.states['note:readme']
-  assert.equal(moved.groupId, SECONDARY_GROUP_ID)
-  assert.equal(moved.anchorId, 'wb-anchor-group-secondary')
-  assert.equal(moved.visible, true)
-  assert.equal(moved.active, true) // moveItem 会激活目标 group
+  const covered = plan.states['note:readme']
+  assert.equal(covered.groupId, SECONDARY_GROUP_ID)
+  assert.equal(covered.anchorId, 'wb-anchor-group-secondary')
+  assert.equal(covered.visible, false)
+  assert.equal(covered.active, false)
 })
 
 test('close unmounts non-resident items; hide keeps resident singletons parked', () => {

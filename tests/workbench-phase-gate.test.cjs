@@ -157,8 +157,9 @@ test('agent cluster drag reorder delegates to the CodeHub adapter (P3-6d)', () =
   assert.match(model, /adapter\.reorderProjects\(tab\.clusterIndex, targetTab\.clusterIndex\)/)
 })
 
-test('cross-group tab move is the explicit split/merge entry (P3-7a)', () => {
-  // item tab 也可拖（跨栏移动），strip 成为移动 drop target
+test('cross-group tab move is rejected under v5 invariant while strip wiring stays (P3-7a)', () => {
+  // item tab 仍可拖起（拖拽协议保留），但强不变式下跨栏移动一律拒绝：
+  // 左侧只允许 Agent、内容固定在 secondary，不再亮空 secondary drop target。
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
   assert.match(tabs, /:draggable="tab\.kind === 'agent-project' \|\| tab\.kind === 'item'"/)
   assert.match(tabs, /emit\('move-tab', props\.draggedTab\)/)
@@ -169,37 +170,39 @@ test('cross-group tab move is the explicit split/merge entry (P3-7a)', () => {
   assert.match(shell, /:dragged-tab="draggedTabFor\(PRIMARY_GROUP_ID\)"/)
   assert.match(shell, /:dragged-tab="draggedTabFor\(SECONDARY_GROUP_ID\)"/)
   assert.match(shell, /moveTabCommand\(\{ tab, targetGroupId, store, layout: snapshot\.value\.layout \}\)/)
-  // 单 group 拖 tab 时亮出空 secondary 作分屏 drop target（完整 v-show 表达式含 7b parked 项，由 7b 锁定）
-  assert.match(shell, /showSecondaryDropTarget/)
-  // 纯命令：agent 项目 tab 映射整个 slot；primary 不搬空
+  // 单 group 拖 tab 不再亮出空 secondary drop target（强不变式下没有可落子的跨栏移动）
+  assert.match(shell, /const showSecondaryDropTarget = computed\(\(\) => \{[\s\S]*?return false/)
+  // 纯命令：agent 项目 tab 映射整个 slot；内容/Agent 固定角色拒绝
   const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
   assert.match(model, /tab\.kind === 'agent-project'\) itemId = AGENT_ITEM_ID/)
-  assert.match(model, /reason: 'primary-not-empty'/)
+  assert.match(model, /reason: 'agent-fixed-primary'/)
+  assert.match(model, /reason: 'content-fixed-secondary'/)
+  assert.doesNotMatch(model, /reason: 'primary-not-empty'/)
 })
 
-test('narrow-shell parking folds secondary without rewriting ownership (P3-7b)', () => {
-  // shell：ResizeObserver 判定 + parked 时 secondary/splitter 隐藏、primary 占满
-  // （边界2 起模板收敛到 computed：表达式主体仍在 secondaryVisible/splitterVisible 内）
+test('narrow-shell parking and three-state visibility without rewriting ownership (P3-7b)', () => {
+  // shell：ResizeObserver 判定 + 三态展示可见性（agent/split/content）+ 窄屏 parked
   assert.match(shell, /new ResizeObserver\(\(\) => updateNarrowParked\(\)\)/)
-  // 模块全屏（2026-08-10 用户定稿）：最大化态经 maximizedGroupId 隐藏另一
-  // group + splitter（primary v-show=primaryVisible；布局不动、退出原样恢复）
-  assert.match(shell, /const secondaryVisible = computed\(\(\) =>\s*\(\(twoGroups\.value && !narrowParked\.value\) \|\| showSecondaryDropTarget\.value\)\s*&& maximizedGroupId\.value !== PRIMARY_GROUP_ID/)
-  assert.match(shell, /const primaryVisible = computed\(\(\) => maximizedGroupId\.value !== SECONDARY_GROUP_ID\)/)
+  assert.match(shell, /const primaryVisible = computed\(\(\) =>\s*presentationMode\.value === LAYOUT_MODES\.AGENT \|\| presentationMode\.value === LAYOUT_MODES\.SPLIT/)
+  assert.match(shell, /const secondaryVisible = computed\(\(\) =>\s*presentationMode\.value === LAYOUT_MODES\.CONTENT\s*\|\| presentationMode\.value === LAYOUT_MODES\.SPLIT\s*\|\| showSecondaryDropTarget\.value/)
+  assert.match(shell, /const splitterVisible = computed\(\(\) =>\s*twoGroups\.value && !narrowParked\.value && presentationMode\.value === LAYOUT_MODES\.SPLIT/)
   assert.match(shell, /v-show="primaryVisible"/)
-  assert.match(shell, /const splitterVisible = computed\(\(\) =>\s*twoGroups\.value && !narrowParked\.value && !maximizedGroupId\.value/)
   assert.match(shell, /v-if="splitterVisible"/)
   assert.match(shell, /v-show="secondaryVisible"/)
-  // parked group：最大化态 = 另一 group 临时 park；窄屏 parked 为既有机制
-  assert.match(shell, /parkedGroupId: maximizedGroupId\.value/)
-  assert.match(shell, /: \(narrowParked\.value \? SECONDARY_GROUP_ID : null\)/)
-  // parked 提升：导航命中 parked item 经 queueMicrotask 移入 primary（不重入 dispatch）
-  assert.match(shell, /resolveParkedPromotion\(next\.layout\)/)
-  assert.match(shell, /queueMicrotask/)
-  // 纯函数：2×320 阈值 + 仅 secondary 被激活才提升
+  // host 计划：agent 隐藏 secondary、content 隐藏 primary、split 两侧可见；窄屏 parked 由 effectiveLayoutMode 退化
+  assert.match(shell, /const parkedGroupId = presentationMode\.value === LAYOUT_MODES\.AGENT\s*\?\s*SECONDARY_GROUP_ID\s*:\s*presentationMode\.value === LAYOUT_MODES\.CONTENT\s*\?\s*PRIMARY_GROUP_ID\s*:\s*null/)
+  assert.match(shell, /parkedGroupId,/)
+  assert.match(shell, /watch\(narrowParked, parked => \{\s*if \(parked\) cancelSplitterDrag\(\)[\s\S]*?advanceHostPlan\(\)/)
+  assert.doesNotMatch(shell, /resolveParkedPromotion/)
+  // 纯函数：2×320 阈值 + parked 不再把内容搬入 primary（兼容查询恒 null）
   const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
   assert.match(model, /MIN_GROUP_WIDTH_PX = 320/)
   assert.match(model, /containerWidthPx < minGroupPx \* 2/)
-  assert.match(model, /layout\.activeGroupId !== SECONDARY_GROUP_ID\) return null/)
+  assert.match(model, /export function resolveParkedPromotion\(\) \{\s*return null/)
+  // 展示模式：split + narrowParked 退化为 agent 展示，持久化 layoutMode 不被改写
+  const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
+  assert.match(layoutModel, /export function effectiveLayoutMode\(layout, \{ narrowParked = false \} = \{\}\)/)
+  assert.match(layoutModel, /if \(normalized\.ui\.layoutMode === LAYOUT_MODES\.SPLIT\) \{\s*return narrowParked \? LAYOUT_MODES\.AGENT : LAYOUT_MODES\.SPLIT/)
   // host 计划：parked group 的 surface visible/active=false，anchor 不改写
   const hostModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchItemHostModel.mjs'), 'utf8')
   assert.match(hostModel, /groupId !== parkedGroupId/)
@@ -267,17 +270,22 @@ test('item host Teleport defers target resolution past initial mount', () => {
   assert.match(host, /<Teleport defer :to="`#\$\{state\.anchorId\}`">/)
 })
 
-test('move-tab rejection is surfaced and the unfulfillable drop target is hidden (R8)', () => {
-  // 拖源是 primary 唯一 item 时搬空必被拒（primary-not-empty 不变式）：
-  // 不亮出注定无法落子的 secondary drop target
-  assert.match(shell, /primary\.itemIds\.length === 1 && primary\.itemIds\[0\] === itemId/)
-  // 拒绝不静默：onMoveTab 消费 moveTabCommand 的 status 并明确提示
-  assert.match(shell, /result\?\.status === 'rejected' && result\.reason === 'primary-not-empty'/)
-  assert.match(shell, /ElMessage\.warning\(i18n\.global\.t\('workbench\.primaryNotEmpty'\)\)/)
+test('move-tab rejection is surfaced with role-fixed reasons and drop target stays hidden (R8)', () => {
+  // 强不变式下所有跨栏移动被拒：不亮出 secondary drop target，也不静默吃掉拖拽
+  assert.match(shell, /const showSecondaryDropTarget = computed\(\(\) => \{[\s\S]*?return false/)
+  assert.match(shell, /result\?\.status === 'rejected'/)
+  assert.match(shell, /result\.reason === 'agent-fixed-primary'/)
+  assert.match(shell, /ElMessage\.warning\(i18n\.global\.t\('workbench\.agentPinnedPrimary'\)\)/)
+  assert.match(shell, /result\.reason === 'content-fixed-secondary'/)
+  assert.match(shell, /ElMessage\.warning\(i18n\.global\.t\('workbench\.contentPinnedSecondary'\)\)/)
   const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
   const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
-  assert.match(zh, /"primaryNotEmpty"/)
-  assert.match(en, /"primaryNotEmpty"/)
+  assert.match(zh, /"agentPinnedPrimary"/)
+  assert.match(zh, /"contentPinnedSecondary"/)
+  assert.match(en, /"agentPinnedPrimary"/)
+  assert.match(en, /"contentPinnedSecondary"/)
+  assert.doesNotMatch(zh, /"primaryNotEmpty"/)
+  assert.doesNotMatch(en, /"primaryNotEmpty"/)
 })
 
 test('Ctrl+W ignores key auto-repeat (R7)', () => {
@@ -288,10 +296,10 @@ test('Ctrl+W ignores key auto-repeat (R7)', () => {
 
 test('in-flight splitter drag is cancelled when the splitter unmounts (R6)', () => {
   // narrowParked 翻转销毁 splitter（v-if），在途拖拽不取消则 dragState 残留、
-  // 布局冻结在 dragSize（pointermove/up 随元素销毁丢失）；最大化切换同样销毁
+  // 布局冻结在 dragSize（pointermove/up 随元素销毁丢失）；三态切换销毁
   // splitter（splitterVisible 翻 false）——同一取消收口
-  assert.match(shell, /watch\(narrowParked, parked => \{\s*if \(parked\) \{\s*cancelSplitterDrag\(\)/)
-  assert.match(shell, /watch\(maximizedGroupId, \(\) => \{\s*cancelSplitterDrag\(\)/)
+  assert.match(shell, /watch\(narrowParked, parked => \{\s*if \(parked\) cancelSplitterDrag\(\)/)
+  assert.match(shell, /watch\(presentationMode, \(\) => \{\s*cancelSplitterDrag\(\)/)
   assert.match(shell, /function cancelSplitterDrag\(\) \{\s*if \(!dragState\) return/)
   assert.match(shell, /removeEventListener\('pointerup', onSplitterUp\)/)
 })
@@ -360,14 +368,13 @@ test('item tabs carry type icons and the agent iconfont is sized by font (F3)', 
   assert.doesNotMatch(tabs, /\.wb-tab-agent-icon \{[^}]*background-size/s)
 })
 
-test('agent slot is pinned first in its group and the strip shows a zone separator (P4-1)', () => {
-  // 主辅分区：agent 恒为所在 group 首个 item（move/backfill/merge 三路落位
-  // + normalize 防御归位），辅助分页永远排在其后
+test('agent slot is pinned first in its group and the strip shows a zone separator (P4-1 / v5 强不变式)', () => {
+  // 强不变式：primary 恒为 ['agent:codehub']；旧 primary 内容 tab 迁入 secondary
   const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
-  assert.match(layoutModel, /function enforceAgentFirst\(group\)/)
-  assert.match(layoutModel, /if \(itemId === 'agent:codehub'\) target\.itemIds\.unshift\(itemId\)/)
-  assert.match(layoutModel, /group\.itemIds\.unshift\('agent:codehub'\)/)
-  assert.match(layoutModel, /for \(const group of groups\) enforceAgentFirst\(group\)/)
+  assert.match(layoutModel, /const movedFromPrimary = rawPrimary\.itemIds\.filter\(itemId => itemId !== AGENT_ITEM_ID\)/)
+  assert.match(layoutModel, /activeItemId: AGENT_ITEM_ID,\s*itemIds: \[AGENT_ITEM_ID\],/)
+  assert.match(layoutModel, /强不变式：Agent 恒在 primary 且为 active/)
+  assert.match(layoutModel, /primary\.activeItemId = AGENT_ITEM_ID/)
   // strip 在 agent 区与辅助分页区之间渲染分区界标（边界8b：两区独立滚动容器，
   // 双区共存时各占至多 50% 可见宽度）
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
@@ -439,17 +446,17 @@ test('sidebar entries converge to the single workspace and show a pending badge 
   assert.match(codehub, /const codehubHasPending = inject\('codehubHasPending', null\)/)
   assert.match(codehub, /unifiedTabs\.value\.some\(t => t\.hasPendingTool\)/)
 })
-test('split-right button moves the document module between groups (P4-4/边界6a)', () => {
-  // 向右拆分（模块级，边界6 决策③）：文档模块（document:home）整体在
-  // primary/secondary 之间移动，无文件级并排；moveItem 复用，不变式由纯命令兜底
+test('module fullscreen/paged button toggles split ↔ content for document module (P4-4/边界6a)', () => {
+  // 模块内“全屏模式/分页”文字按钮：内容模块恒在 secondary，点击统一映射
+  // 三态 split ↔ content（持久化布局模式，不再有运行时最大化/跨组移动）
   const model = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
   assert.match(model, /export function splitItemCommand\(\{ itemId, store, layout \} = \{\}\)/)
-  assert.match(model, /const targetGroupId = source\.id === PRIMARY_GROUP_ID \? SECONDARY_GROUP_ID : PRIMARY_GROUP_ID/)
-  assert.match(model, /return moveTabCommand\(\{ tab: \{ kind: 'item', itemId \}, targetGroupId, store, layout \}\)/)
+  assert.match(model, /if \(source\.id !== SECONDARY_GROUP_ID\) return \{ status: 'rejected', reason: 'content-fixed-secondary' \}/)
+  assert.match(model, /const nextMode = currentMode === LAYOUT_MODES\.CONTENT \? LAYOUT_MODES\.SPLIT : LAYOUT_MODES\.CONTENT/)
+  assert.match(model, /setLayoutModeCommand\(\{ store, layout: currentLayout, mode: nextMode \}\)/)
+  assert.match(model, /return \{ status: 'toggled', layoutMode: nextMode \}/)
 
-  // 工具栏按钮由宿主下发 splitTarget 门控（不再绑 external 呈现——模块嵌入
-  // 后 internal 呈现的工具栏也可携带模块级拆分入口）；边界8d：按钮文案
-  // 表达目标模式（"全屏模式/分页"），不再用"向右拆分/移回左侧"
+  // 工具栏按钮由宿主下发 splitTarget 门控；边界8d：按钮文案表达目标模式
   const home = fs.readFileSync(path.join(root, 'src', 'documents', 'DocumentHome.vue'), 'utf8')
   assert.match(home, /splitTarget: \{ type: String, default: '' \}/)
   assert.match(home, /'split-right',/)
@@ -457,11 +464,13 @@ test('split-right button moves the document module between groups (P4-4/边界6a
   assert.match(home, /@click="emit\('split-right'\)"/)
   assert.match(home, /\$t\(splitTarget === 'left' \? 'doc\.toggleFull' : 'doc\.togglePaged'\)/)
 
-  // 宿主接线：方向跟随文档模块所在 group，点击走纯命令作用于 document:home
+  // 宿主接线：内容固定在 secondary，content → 'right'（分页），其余 → 'left'（全屏模式）
   const surface = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'DocumentHomeSurface.vue'), 'utf8')
+  assert.match(surface, /import \{ LAYOUT_MODES, SECONDARY_GROUP_ID \} from '@\/workbench\/layoutModel\.mjs'/)
   assert.match(surface, /import \{[^}]*splitItemCommand[^}]*\} from '@\/workbench\/workbenchShellModel\.mjs'/)
   assert.match(surface, /candidate\.itemIds\.includes\(DOCUMENT_HOME_ITEM_ID\)/)
-  assert.match(surface, /return group\.id === PRIMARY_GROUP_ID \? 'right' : 'left'/)
+  assert.match(surface, /if \(!group \|\| group\.id !== SECONDARY_GROUP_ID\) return ''/)
+  assert.match(surface, /return layout\.ui\?\.layoutMode === LAYOUT_MODES\.CONTENT \? 'right' : 'left'/)
   assert.match(surface, /splitItemCommand\(\{ itemId: DOCUMENT_HOME_ITEM_ID, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
   assert.match(surface, /:split-target="splitTarget"/)
   assert.match(surface, /@split-right="onSplitRight"/)
@@ -476,6 +485,7 @@ test('split-right button moves the document module between groups (P4-4/边界6a
   assert.doesNotMatch(zh, /"splitRight"|"mergeLeft"/)
   assert.doesNotMatch(en, /"splitRight"|"mergeLeft"/)
 })
+
 test('document module keeps its own chrome; strip scrolls horizontally (P4-5/边界6a)', () => {
   // 模块级收敛（边界6a）：文档 chrome（工具栏 + 内部文件 tab 条）内聚在
   // 嵌入的 mdViewer 模块自身——不再有"chrome 跟随文件级 surface"的双层
@@ -576,16 +586,15 @@ test('sidebar module entries open beside as a VSCode-style split; document landi
   assert.match(en, /"recentDocs"/)
 })
 
-test('two-mode split defaults to focus 30/70 (no 50/50 mode) with VSCode-style focus and attention colors; sidebar doc icon toggles full/paged (P4-8/边界8)', () => {
-  // 专注分栏为唯一双栏模式：新开 secondary 默认 30/70，不再保留 50/50 标准分屏。
-  // v1 旧默认 0.62/0.38 的迁移判定保留（避免误伤手动值）；v1/v2 迁移按
-  // 兼容策略处理（文档/浏览器右侧 → focus；其余 → single 保留布局）。
+test('three-mode v5 defaults to split 30/70 with VSCode-style focus/attention colors; sidebar doc icon toggles split ↔ content (P4-8/边界8)', () => {
+  // 新开 secondary 默认 30/70（split 预设），不再保留 50/50 标准分屏。
+  // v1 旧默认 0.62/0.38 的迁移判定保留（避免误伤手动值）；v1–v4 迁移受测于 layout 单测。
   const layoutModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'layoutModel.mjs'), 'utf8')
   assert.match(layoutModel, /primary\.size = FOCUS_SPLIT_PRIMARY_SIZE/)
   assert.match(layoutModel, /defaultGroup\(SECONDARY_GROUP_ID, 1 - FOCUS_SPLIT_PRIMARY_SIZE\)/)
   assert.doesNotMatch(layoutModel, /primary\.size = 0\.5|defaultGroup\(SECONDARY_GROUP_ID, 0\.5\)/)
   assert.doesNotMatch(layoutModel, /primary\.size = 0\.62|defaultGroup\(SECONDARY_GROUP_ID, 0\.38\)/)
-  assert.match(layoutModel, /export const WORKBENCH_LAYOUT_VERSION = 4/)
+  assert.match(layoutModel, /export const WORKBENCH_LAYOUT_VERSION = 5/)
   assert.match(layoutModel, /raw\.version === LEGACY_LAYOUT_VERSION\s*&&\s*primaryRaw\?\.size === 0\.62 && secondaryRaw\?\.size === 0\.38/)
 
   // ② 焦点表达 VSCode 化：pane 内容区不描蓝边；非 active 组的 active tab
@@ -595,38 +604,31 @@ test('two-mode split defaults to focus 30/70 (no 50/50 mode) with VSCode-style f
   assert.match(group, /:is-active-group="isActiveGroup"/)
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
   assert.match(tabs, /\.wb-tabs\.group-inactive \.wb-tab\.active \{/)
-  // ③ 提醒色三分（边界8c + 边界10 用户定稿色板，通用语义直觉）：
-  // 询问用户/审批待处理（pending）= 琥珀 --cc-warning（等待/警告），
-  // 任务完成（task-done）= 绿 --cc-success（完成/成功；与 running 绿圆点
-  // 形态可分——running 闪烁圆点=进行中，done 静态整栏=已完成），
-  // active = 蓝——两两不撞
+  // ③ 提醒色三分：pending=琥珀 --cc-warning，task-done=绿 --cc-success，active=蓝
   assert.match(tabs, /\.wb-tab\.task-done:not\(\.active\) \{\s*color: var\(--cc-success/)
   assert.match(tabs, /'session-pending': tab\.pending && !tab\.active/)
   assert.match(tabs, /\.wb-tab\.session-pending:not\(\.active\) \{[^}]*var\(--cc-warning/s)
   assert.match(tabs, /\.wb-status-dot\.pending \{[^}]*var\(--cc-warning/s)
   assert.doesNotMatch(tabs, /\.wb-tab\.session-pending[^{]*\{[^}]*--cc-danger/s)
 
-  // ④ 侧栏"文档"图标 toggle 全屏/分页：文档模块是其所在 group 的 active
-  // tab 时再点 = primary（全屏合并态）↔ secondary（分页）移动；真实文件路径
-  // intent 永不 toggle。状态机在 shellModel（toggleDocumentHomePagedCommand，
-  // 边界11 抽出与 strip 分页按钮共享；边界12 收口 reveal/open 与上限提示，
-  // 谓词只看 activeItemId——评审 边界12-①：pointerdown capture 抢先激活
-  // primary 不再让回全屏方向失效），adapter 委托调用并映射全状态
+  // ④ 侧栏“文档”图标：文档模块已是 secondary active 时再点 = 右侧全屏
+  // （split ↔ content 持久化三态）；真实文件路径 intent 永不 toggle。
   const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
   assert.match(adapter, /intent\.resourceId === LEGACY_DOCUMENT_HOME_RESOURCE_ID && intent\.target === 'beside'/)
   assert.match(adapter, /toggleDocumentHomePagedCommand\(\{ store, layout: store\.getSnapshot\(\)\.layout \}\)/)
   assert.match(adapter, /toggled\.status === 'blocked'/)
   const shellModel = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchShellModel.mjs'), 'utf8')
-  // 泛化状态机（验收 Q1：浏览器模块复用同一 toggleItemPagedCommand）——
-  // 谓词只看 group 内 activeItemId、不看 activeGroupId（评审 边界12-①）
+  // 泛化手势（验收 Q1：浏览器/对话/文档共用同一 toggleItemPagedCommand）
   assert.match(shellModel, /export function toggleItemPagedCommand\(\{ itemId, store, layout \} = \{\}\)/)
-  assert.match(shellModel, /group\.activeItemId === itemId/)
-  assert.match(shellModel, /store\.move\(itemId, targetGroupId\)/)
-  // 边界12-②：reveal/open 收口进命令——同一预检 + 上限提示，不再两处实现
-  assert.match(shellModel, /openItemBlockReason\(layout, itemId, descriptor\)/)
+  assert.match(shellModel, /group && group\.id === SECONDARY_GROUP_ID && group\.activeItemId === itemId/)
+  assert.match(shellModel, /const nextMode = currentMode === LAYOUT_MODES\.CONTENT \? LAYOUT_MODES\.SPLIT : LAYOUT_MODES\.CONTENT/)
+  assert.match(shellModel, /setLayoutModeCommand\(\{ store, layout: normalized, mode: nextMode \}\)/)
+  assert.doesNotMatch(shellModel, /store\.move\(itemId, targetGroupId\)/)
+  // reveal/open 收口进命令——同一预检 + 上限提示，不再两处实现
+  assert.match(shellModel, /openItemBlockReason\(normalized, itemId, descriptor\)/)
   assert.match(shellModel, /notifyWorkbenchLimit\(blockReason\)/)
   assert.match(shellModel, /store\.open\(itemId, descriptor, \{ target: 'beside' \}\)/)
-  // 文档模块专用薄包装：侧栏"文档"入口与 strip 分页按钮沿用（委托泛化命令）
+  // 文档模块专用薄包装：侧栏“文档”入口沿用（委托泛化命令）
   assert.match(shellModel, /toggleItemPagedCommand\(\{ itemId: DOCUMENT_HOME_ITEM_ID, store, layout \}\)/)
   // descriptor 唯一事实源在 registry（评审清理：字面量第 4 份拷贝消除）
   const registrySrc = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchRegistry.mjs'), 'utf8')
@@ -634,51 +636,76 @@ test('two-mode split defaults to focus 30/70 (no 50/50 mode) with VSCode-style f
   assert.doesNotMatch(adapter, /ITEM_TYPE\.DOCUMENT_HOME, singleton: true \}\)/)
 })
 
-test('primary strip hosts a paged-toggle button sharing the sidebar doc toggle state machine (P4-9/边界11)', () => {
-  // 边界11（"不点击左侧文档也可以进入分页模式"）：主栏 tab 条右端工具区
-  // 分页按钮（VSCode"拆分编辑器"惯例），语义与侧栏"文档"toggle 完全一致
+test('strip paged icon is removed; the fixed three-key layout switch replaces it (P4-9/边界11 → v5 三态)', () => {
+  // 红框 .wb-tab-paged-toggle 与 pagedToggle 管线彻底删除（文档/浏览器/对话
+  // 的“全屏模式/分页”文字按钮保留并统一映射三态）。
   const tabs = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchTabs.vue'), 'utf8')
-  assert.match(tabs, /class="wb-tab-paged-toggle"/)
-  assert.match(tabs, /v-if="pagedToggle"/)
-  assert.match(tabs, /@click\.stop="emit\('toggle-paged'\)"/)
-  // 按钮在右端工具区容器内（边界13：容器单条 auto margin 钉右端，不再
-  // 按钮/spacer 各自 negotiate）；图标并入 ICON_PATHS 管线（不再内联 SVG）
+  const group = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchGroup.vue'), 'utf8')
+  const shell = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchShell.vue'), 'utf8')
+  for (const source of [tabs, group, shell]) {
+    assert.doesNotMatch(source, /wb-tab-paged-toggle|pagedToggle|toggle-paged|toggleDocumentHomePagedCommand/)
+    assert.doesNotMatch(source, /wb-split-mode|splitModeOptions|select-split-mode|SPLIT_MODES/)
+  }
+  // Tabs：三键分段控件（左侧全屏 / 分栏 / 右侧全屏）位于 trailing 区
   assert.match(tabs, /class="wb-tabs-trailing"/)
   assert.match(tabs, /\.wb-tabs-trailing \{[^}]*margin-left: auto/s)
-  assert.match(tabs, /iconPathsFor\('split'\)/)
-  // Group 透传；shell 仅主栏下发 i18n key，点击全委托共享状态机（边界12：
-  // reveal/open 与上限提示也在命令内，shell 不再自行 store.open）；tooltip
-  // 与命令同谓词（activeItemId），不许诺第一次点击做不到的事（边界12-⑤）
-  const group = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchGroup.vue'), 'utf8')
-  assert.match(group, /:paged-toggle="pagedToggle"/)
-  const shell = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'WorkbenchShell.vue'), 'utf8')
-  assert.match(shell, /:paged-toggle="pagedToggleTitleKey"/)
-  assert.match(shell, /@toggle-paged="onTogglePaged"/)
-  assert.match(shell, /function onTogglePaged\(\) \{\s*toggleDocumentHomePagedCommand\(\{ store, layout: snapshot\.value\.layout \}\)/)
-  assert.match(shell, /homeGroup\.id === SECONDARY_GROUP_ID && homeGroup\.activeItemId === DOCUMENT_HOME_ITEM_ID/)
-  assert.doesNotMatch(shell, /store\.open\(DOCUMENT_HOME_ITEM_ID/)
+  assert.match(tabs, /class="wb-layout-mode-switch"/)
+  assert.match(tabs, /data-testid="workbench-layout-mode-switch"/)
+  assert.match(tabs, /:data-testid="`workbench-layout-mode-\$\{option\.id\}`"/)
+  assert.match(tabs, /@click\.stop="onSelectLayoutMode\(option\.id\)"/)
+  assert.match(tabs, /:disabled="Boolean\(option\.disabled\)"/)
+  assert.match(tabs, /aria-pressed/)
+  assert.match(tabs, /role="group"/)
+  assert.match(group, /:layout-mode="layoutMode"[\s\S]*@select-layout-mode="mode => emit\('select-layout-mode', mode\)"/)
+  // Shell：三键固定最右可见 group（不随 activeGroup 跳动），映射三态
+  assert.match(shell, /const LAYOUT_MODE_ORDER = Object\.freeze\(\['agent', 'split', 'content'\]\)/)
+  assert.match(shell, /const modeControlGroupId = computed\(\(\) => \{/)
+  assert.match(shell, /if \(!twoGroups\.value \|\| presentationMode\.value === LAYOUT_MODES\.AGENT\) return PRIMARY_GROUP_ID/)
+  assert.match(shell, /:layout-mode="modeControlFor\(PRIMARY_GROUP_ID\)"/)
+  assert.match(shell, /:layout-mode="modeControlFor\(SECONDARY_GROUP_ID\)"/)
+  assert.match(shell, /@select-layout-mode="onSelectLayoutMode"/)
+  assert.match(shell, /setLayoutModeCommand\(\{\s*store,\s*layout: snapshot\.value\.layout,\s*mode,\s*narrowParked: narrowParked\.value,\s*\}\)/)
+  // 用户叫法 i18n：zh/en 三键文案 + 禁用原因；废弃 splitMode 旧 key 清理
+  const zh = fs.readFileSync(path.join(root, 'src', 'locales', 'zh-CN.json'), 'utf8')
+  const en = fs.readFileSync(path.join(root, 'src', 'locales', 'en.json'), 'utf8')
+  assert.match(zh, /"layoutModeAgent": "左侧全屏"/)
+  assert.match(zh, /"layoutModeSplit": "分栏"/)
+  assert.match(zh, /"layoutModeContent": "右侧全屏"/)
+  assert.match(zh, /"layoutModeNeedsContent"/)
+  assert.match(zh, /"layoutModeTooNarrow"/)
+  assert.match(en, /"layoutModeAgent": "Left fullscreen"/)
+  assert.match(en, /"layoutModeSplit": "Split"/)
+  assert.match(en, /"layoutModeContent": "Right fullscreen"/)
+  assert.doesNotMatch(zh, /"splitModeFocus"|"splitModeStandard"|"splitModeSingle"|"splitModeSwitch"/)
+  assert.doesNotMatch(en, /"splitModeFocus"|"splitModeStandard"|"splitModeSingle"|"splitModeSwitch"/)
 })
 
-test('browser module in-page toggle button moves web:preview between groups (验收 Q1)', () => {
+test('browser/chat module in-page toggle buttons map to split ↔ content (验收 Q1)', () => {
   // 浏览器模块内页工具栏全屏/分页按钮（验收 Q1，镜像 DocumentHome 内页按钮）：
-  // 布局订阅算 splitTarget（primary→分页 / secondary→全屏模式），点击走
-  // splitItemCommand 作用于 web:preview；i18n 复用 preview.togglePaged/toggleFull
+  // 内容模块恒在 secondary，layoutMode=content → 'right'（分页，回分栏），
+  // 否则 'left'（全屏模式，进右侧全屏）；点击走 splitItemCommand 三态切换。
   const chrome = fs.readFileSync(path.join(root, 'src', 'workbench', 'preview', 'BrowserPreviewChrome.vue'), 'utf8')
   assert.match(chrome, /import \{[^}]*shallowRef[^}]*\} from 'vue'/)
   assert.match(chrome, /import \{[^}]*splitItemCommand[^}]*\} from '@\/workbench\/workbenchShellModel\.mjs'/)
+  assert.match(chrome, /import \{ LAYOUT_MODES, SECONDARY_GROUP_ID \} from '@\/workbench\/layoutModel\.mjs'/)
   assert.match(chrome, /const \{ registry, store \} = getWorkbench\(\)/)
   assert.match(chrome, /class="bp-btn bp-toggle"/)
   assert.match(chrome, /v-if="splitTarget"/)
   assert.match(chrome, /\$t\(splitTarget === 'left' \? 'preview\.toggleFull' : 'preview\.togglePaged'\)/)
   assert.match(chrome, /splitItemCommand\(\{ itemId: WEB_PREVIEW_ITEM_ID, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
   assert.match(chrome, /store\.subscribe\(next => \{ storeSnapshot\.value = next \}\)/)
-  // 模块所在 group 判定：primary → 'right'（点击=分页），否则 'left'（全屏）；
-  // 所在 group 已最大化 → 'right'（点击=退出最大化）
-  assert.match(chrome, /if \(storeSnapshot\.value\.maximizedGroupId === group\.id\) return 'right'/)
-  assert.match(chrome, /return group\.id === PRIMARY_GROUP_ID \? 'right' : 'left'/)
+  assert.match(chrome, /if \(!group \|\| group\.id !== SECONDARY_GROUP_ID\) return ''/)
+  assert.match(chrome, /return layout\.ui\?\.layoutMode === LAYOUT_MODES\.CONTENT \? 'right' : 'left'/)
+  assert.doesNotMatch(chrome, /maximizedGroupId/)
 
-  // 侧栏"浏览器"入口（无 URL + beside，验收 Q1）→ toggleItemPagedCommand 复用
-  // 同一状态机；携带 URL 的打开（消息/终端链接）永不 toggle
+  // 对话模块内页按钮同样统一映射三态
+  const chat = fs.readFileSync(path.join(root, 'src', 'components', 'workbench', 'ChatSurface.vue'), 'utf8')
+  assert.match(chat, /import \{ LAYOUT_MODES, SECONDARY_GROUP_ID \} from '@\/workbench\/layoutModel\.mjs'/)
+  assert.match(chat, /return layout\.ui\?\.layoutMode === LAYOUT_MODES\.CONTENT \? 'right' : 'left'/)
+  assert.match(chat, /splitItemCommand\(\{ itemId: CHAT_ITEM_ID, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
+
+  // 侧栏“浏览器”入口（无 URL + beside）→ toggleItemPagedCommand 复用同一状态机；
+  // 携带 URL 的打开（消息/终端链接）永不 toggle
   const adapter = fs.readFileSync(path.join(root, 'src', 'workbench', 'workbenchNavigationAdapter.mjs'), 'utf8')
   assert.match(adapter, /toggleItemPagedCommand\(\{ itemId: WEB_PREVIEW_ITEM_ID, store, layout: store\.getSnapshot\(\)\.layout \}\)/)
   assert.match(adapter, /!intent\.url && intent\.target === 'beside'/)
