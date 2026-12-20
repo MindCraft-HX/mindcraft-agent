@@ -788,6 +788,7 @@ function shellComposerState(profile, { defaults = {}, loadFailed = false, tab = 
       composerAuthState, availableModelOptions, availableEffortOptions,
       modelSelectorPlaceholder, effortSelectorPlaceholder, modelSelectValue, effortSelectValue,
       composerStatus, showSendConfigurationHint, providerDefaults, accountLoginState, loadAccountLoginState,
+      accountEffortOptions, accountEffortUnsupported,
     };`,
   )(
     profile, ref(tab), ref(defaults), ref(defaults.model || ''), ref(loadFailed),
@@ -1012,6 +1013,70 @@ test('shared shell: WorkBuddy account mode never shows the six static levels or 
   })
   assert.deepEqual(chat.availableEffortOptions.value, [])
   assert.equal(chat.effortSelectorPlaceholder.value, 'agent.effortDecidedByServer')
+})
+
+test('shared shell: signed-in WorkBuddy account lists efforts supported by the selected catalog model and notes unsupported models', async () => {
+  const MODELS = ['hy4flash-free', 'minimax-m4', 'glm-5.2']
+  const modelDetails = [
+    { id: 'hy4flash-free', name: 'Hy4 Flash Free', credits: 'x0.00', free: true, supportedEfforts: ['high'], defaultEffort: 'high' },
+    { id: 'minimax-m4', name: 'MiniMax-M4', credits: 'x0.35', free: false, supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'high' },
+    { id: 'glm-5.2', name: 'GLM-5.2', credits: 'x0.79', free: false, supportedEfforts: [], defaultEffort: '' },
+  ]
+  const state = shellComposerState(codeBuddyPanelProfile, {
+    defaults: {
+      authMode: 'account', hasApiKey: false, loggedIn: true,
+      model: 'hy4flash-free', modelOptions: MODELS, modelDetails,
+    },
+    tab: { model: '' },
+    loginState: { loggedIn: true },
+  })
+  await state.loadAccountLoginState()
+  assert.equal(state.composerAuthState.value, 'account-ready')
+  assert.deepEqual(state.availableEffortOptions.value.map(option => option.id), ['high'])
+  assert.equal(state.effortSelectValue.value, '', 'no effort yet, but the control is selectable')
+  assert.equal(state.effortSelectorPlaceholder.value, 'agent.composerSelect')
+  assert.equal(state.accountEffortUnsupported.value, false)
+
+  // 切换模型后档位按新模型真实支持收窄
+  const forModel = async model => {
+    const next = shellComposerState(codeBuddyPanelProfile, {
+      defaults: { authMode: 'account', hasApiKey: false, loggedIn: true, model, modelOptions: MODELS, modelDetails },
+      tab: { model },
+      loginState: { loggedIn: true },
+    })
+    await next.loadAccountLoginState()
+    return next
+  }
+  const minimax = await forModel('minimax-m4')
+  assert.deepEqual(minimax.availableEffortOptions.value.map(option => option.id), ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.equal(minimax.effortSelectorPlaceholder.value, 'agent.composerSelect')
+
+  // 当前模型不支持思考强度：不提供档位，并给出明确说明而不是静默禁用
+  const unsupported = await forModel('glm-5.2')
+  assert.deepEqual(unsupported.availableEffortOptions.value, [])
+  assert.equal(unsupported.accountEffortUnsupported.value, true)
+  assert.equal(unsupported.effortSelectorPlaceholder.value, 'agent.cbModelNoEffort')
+  assert.equal(unsupported.effortSelectValue.value, '')
+
+  // 未登录：仍登录后可选，不暴露目录档位
+  const signedOut = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'account', hasApiKey: false, loggedIn: false, model: 'minimax-m4', modelOptions: MODELS, modelDetails },
+    tab: { model: 'minimax-m4' },
+    loginState: { loggedIn: false },
+  })
+  await signedOut.loadAccountLoginState()
+  assert.deepEqual(signedOut.availableEffortOptions.value, [])
+  assert.equal(signedOut.accountEffortUnsupported.value, false)
+  assert.equal(signedOut.effortSelectorPlaceholder.value, 'agent.composerLoginToSelect')
+
+  // 选中的档位发送给主进程（effort 字段）；原始英文 id 不变
+  const picked = shellComposerState(codeBuddyPanelProfile, {
+    defaults: { authMode: 'account', hasApiKey: false, loggedIn: true, model: 'minimax-m4', modelOptions: MODELS, modelDetails },
+    tab: { model: 'minimax-m4', effort: 'xhigh', _effortExplicit: true },
+    loginState: { loggedIn: true },
+  })
+  await picked.loadAccountLoginState()
+  assert.equal(picked.effortSelectValue.value, 'xhigh')
 })
 
 test('shared shell: a late login-state answer is discarded after the mode changed or a newer read started', async () => {

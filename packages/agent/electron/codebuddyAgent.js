@@ -365,11 +365,22 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
           .map(item => [String(item?.id || ''), item]))
         return modelOptions.map((id) => {
           const detail = byId.get(String(id))
+          const reasoning = detail?.reasoning && typeof detail.reasoning === 'object'
+            ? detail.reasoning
+            : null
           return {
             id: String(id),
             name: String(detail?.name || id),
             credits: String(detail?.credits || ''),
             free: Boolean(detail?.free),
+            // 账号目录里模型声明的思考强度（CLI 的 supportedEfforts，原始英文值），
+            // 供渲染端账号模式按模型真实支持收窄档位；无 reasoning 元数据时不输出。
+            ...(reasoning ? {
+              defaultEffort: String(reasoning.defaultEffort || ''),
+              supportedEfforts: Array.isArray(reasoning.supportedEfforts)
+                ? reasoning.supportedEfforts.map(item => String(item || '').trim()).filter(Boolean)
+                : [],
+            } : {}),
           }
         })
       })()

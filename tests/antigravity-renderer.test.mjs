@@ -507,3 +507,28 @@ test('Antigravity account-mode runtime capabilities come from ACP probing before
   )
   assert.ok(antigravityPanelProfile.getEffortRuntime({ tab: freshTab, capabilities: loaded }).options.length > 0)
 })
+
+test('AGY login maps sanitized CLI failures to clear i18n messages and keeps invalid-code retry actionable', () => {
+  const settings = fs.readFileSync('packages/agent/src/components/antigravity/components/APISetting.vue', 'utf8')
+  const start = settings.indexOf('function formatLoginError(')
+  const end = settings.indexOf('\n}', start) + 2
+  assert.ok(start >= 0 && end > start)
+  const formatLoginError = new Function('t', `${settings.slice(start, end)}\nreturn formatLoginError;`)(key => `T:${key}`)
+  assert.equal(
+    formatLoginError('agy login --no-browser exited with code 1: token exchange failed: oauth2: "invalid_grant" "Malformed auth code."'),
+    'T:agent.antigravityLoginInvalidCode',
+  )
+  assert.equal(
+    formatLoginError('agy login --no-browser exited with code 1: login cancelled: no authorization code was entered'),
+    'T:agent.antigravityLoginCancelledNoCode',
+  )
+  assert.equal(formatLoginError('something unexpected'), 'something unexpected')
+  assert.equal(formatLoginError(''), 'T:agent.loginFailed')
+  assert.match(settings, /loginError\.value = formatLoginError\(data\.error \|\| data\.reason\)/)
+  const zh = JSON.parse(fs.readFileSync('src/locales/zh-CN.json', 'utf8'))
+  const en = JSON.parse(fs.readFileSync('src/locales/en.json', 'utf8'))
+  for (const key of ['antigravityLoginInvalidCode', 'antigravityLoginCancelledNoCode', 'cbModelNoEffort']) {
+    assert.ok(zh.agent[key], `zh ${key}`)
+    assert.ok(en.agent[key], `en ${key}`)
+  }
+})

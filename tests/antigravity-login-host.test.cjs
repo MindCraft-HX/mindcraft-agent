@@ -3,7 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('events')
-const { createAntigravityLoginHost, extractAuthorizationUrl, DEFAULT_LOGIN_ARGS } = require('../packages/agent/electron/antigravity/loginHost')
+const { createAntigravityLoginHost, extractAuthorizationUrl, summarizeLoginFailure, DEFAULT_LOGIN_ARGS } = require('../packages/agent/electron/antigravity/loginHost')
 
 function fakeChild() {
   const child = new EventEmitter()
@@ -150,6 +150,38 @@ test('login host non-zero exit still confirms success through read-only status, 
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(failEvents.at(-1).state, 'failed')
   assert.match(failEvents.at(-1).error, /exited with code 2/)
+})
+
+test('login host surfaces a sanitized CLI failure reason instead of only the exit code', async () => {
+  const secretCode = 'ya29.' + 'a'.repeat(60)
+  const reason = summarizeLoginFailure(
+    `Open https://accounts.google.com/o/oauth2/auth?code=${secretCode}\r\n` +
+    'E1220 unified_oauth.go:278] unifiedOAuth: token exchange failed\r\n' +
+    'Error: token exchange failed: oauth2: "invalid_grant" "Malformed auth code."\r\n',
+    1,
+  )
+  assert.match(reason, /token exchange failed/)
+  assert.match(reason, /invalid_grant/)
+  assert.equal(reason.includes(secretCode), false, 'auth code/token is redacted')
+  assert.equal(reason.includes('accounts.google.com'), false, 'URL is stripped')
+  assert.equal(summarizeLoginFailure('Error: login cancelled: no authorization code was entered', 1),
+    'login cancelled: no authorization code was entered')
+
+  const child = fakeChild()
+  const events = []
+  const host = createAntigravityLoginHost({
+    executablePath: '/fixture/agy', platform: 'linux', spawnImpl: () => child,
+    readLoggedInState: async () => false,
+    timings: { statusPollIntervalMs: 0, timeoutMs: 500 },
+    onState: (state, payload) => events.push({ state, ...payload }),
+  })
+  host.start()
+  child.stderr.emit('data', 'Error: token exchange failed: oauth2: "invalid_grant" "Malformed auth code."')
+  child.emit('exit', 1)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(events.at(-1).state, 'failed')
+  assert.match(events.at(-1).error, /exited with code 1: token exchange failed/)
+  assert.match(events.at(-1).error, /Malformed auth code/)
 })
 
 test('login host complete() ends waiting state once read-only status confirms login', () => {

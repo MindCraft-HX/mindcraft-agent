@@ -1565,6 +1565,46 @@ test('LOGIN_GET_STATUS reconciles a stale url-ready host when local login state 
   }
 })
 
+test('account catalog reasoning metadata reaches GET_API_CONFIG and selected effort is passed to the CLI client', async () => {
+  const storageDir = path.join(tmpHome, '.codebuddy', 'local_storage')
+  fs.rmSync(storageDir, { recursive: true, force: true })
+  const details = [
+    { id: 'hy4flash-free', name: 'Hy4 Flash Free', credits: 'x0.00', reasoning: { defaultEffort: 'high', supportedEfforts: ['high'] } },
+    { id: 'minimax-m4', name: 'MiniMax-M4', credits: 'x0.35', reasoning: { defaultEffort: 'high', supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+    { id: 'glm-5.2', name: 'GLM-5.2', credits: 'x0.79', reasoning: { defaultEffort: '', supportedEfforts: [] } },
+  ]
+  fs.mkdirSync(storageDir, { recursive: true })
+  fs.writeFileSync(path.join(storageDir, 'entry_effort.info'), JSON.stringify([{
+    userId: 'user-effort-catalog',
+    ts: 1700000000000,
+    data: { agents: [{ name: 'cli', models: details.map(item => item.id) }], models: details },
+  }]).padEnd(4096, ' '))
+  try {
+    const config = await handlers[CODEBUDDY_CHANNELS.GET_API_CONFIG]()
+    assert.equal(config.loggedIn, true)
+    assert.deepEqual(config.modelDetails[0].supportedEfforts, ['high'])
+    assert.equal(config.modelDetails[0].defaultEffort, 'high')
+    assert.deepEqual(config.modelDetails[1].supportedEfforts, ['low', 'medium', 'high', 'xhigh', 'max'])
+    assert.deepEqual(config.modelDetails[2].supportedEfforts, [])
+
+    const sender = makeSender()
+    const sessionId = `codebuddy-session-account-effort-${++seq}`
+    script = [init('cli-account-effort'), result()]
+    cliCalls.length = 0
+    const accepted = await agentQuery({ sender }, {
+      prompt: '继续', cwd: tmpHome, sessionId, model: 'minimax-m4', effort: 'xhigh', permissionMode: 'auto',
+    })
+    assert.equal(accepted.accepted, true)
+    await waitFor(() => doneOf(sender), 'AGENT_DONE')
+    assert.equal(cliCalls[0].options.model, 'minimax-m4')
+    assert.equal(cliCalls[0].options.effort, 'xhigh', 'raw English effort id reaches the CLI client')
+  } finally {
+    fs.rmSync(storageDir, { recursive: true, force: true })
+    fs.rmSync(path.join(tmpHome, 'AppData', 'Local', 'CodeBuddyExtension'), { recursive: true, force: true })
+    await handlers[CODEBUDDY_CHANNELS.SET_API_CONFIG](null, { model: '', effort: '' })
+  }
+})
+
 test('LOGIN_GET_STATUS returns logged-out when the logout marker is present after re-mounting settings', async () => {
   const storageDir = path.join(tmpHome, '.codebuddy', 'local_storage')
   fs.rmSync(storageDir, { recursive: true, force: true })

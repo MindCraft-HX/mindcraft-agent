@@ -21,6 +21,30 @@ const LOGIN_STATES = Object.freeze({
  */
 const DEFAULT_LOGIN_ARGS = Object.freeze(['login', '--no-browser'])
 
+function sanitizeLoginFailureText(text) {
+  let value = String(text || '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ' ')
+  value = value.replace(/https?:\/\/[^\s"'<>]+/g, (raw) => {
+    try {
+      const url = new URL(raw)
+      return `[link ${url.hostname}${url.pathname || ''}]`
+    } catch (_) {
+      return '[link]'
+    }
+  })
+  // 长串 token/授权码/state 一律打码
+  value = value.replace(/\b[A-Za-z0-9._~+/=-]{24,}\b/g, '[redacted]')
+  return value
+}
+
+/** 从 CLI 输出里提取一条可展示、已脱敏的失败原因（优先 Error 行）。 */
+function summarizeLoginFailure(text, code = null) {
+  const lines = sanitizeLoginFailureText(text).split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  const interesting = [...lines].reverse().find(line => (
+    /error|failed|invalid|malformed|expired|denied|refused|timeout|cancel|not supported|unknown flag|no authorization/i.test(line)
+  )) || lines[lines.length - 1] || ''
+  return interesting.replace(/^(?:Error:\s*)+/i, '').trim().slice(0, 300)
+}
+
 function extractAuthorizationUrl(text) {
   const matches = String(text || '').match(/https:\/\/[^\s<>"']+/g) || []
   for (const candidate of matches) {
@@ -147,7 +171,10 @@ function createAntigravityLoginHost({
         }
         // 退出码非 0 时再用只读状态确认一次：凭据可能已成功落盘但进程以非 0 结束。
         void checkLoggedInOnce().then(confirmed => {
-          if (!confirmed && !terminal) finish(LOGIN_STATES.FAILED, `agy login --no-browser exited with code ${code}`)
+          if (!confirmed && !terminal) {
+            const reason = summarizeLoginFailure(outputTail, code)
+            finish(LOGIN_STATES.FAILED, `agy login --no-browser exited with code ${code}${reason ? `: ${reason}` : ''}`)
+          }
         })
       })
       if (cfg.timeoutMs > 0) {
@@ -219,4 +246,5 @@ module.exports = {
   DEFAULT_LOGIN_ARGS,
   createAntigravityLoginHost,
   extractAuthorizationUrl,
+  summarizeLoginFailure,
 }

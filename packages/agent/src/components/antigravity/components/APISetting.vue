@@ -239,6 +239,18 @@ function stopLoginStatusPolling() {
   }
 }
 
+/** 把主进程带回的 CLI 错误转成可读提示（原始 CLI 原因已脱敏，未知情况原样显示）。 */
+function formatLoginError(rawError, fallbackKey = 'agent.loginFailed') {
+  const message = String(rawError || '').trim()
+  if (/invalid_grant|malformed auth code|token exchange failed|invalid[^\n]*authorization code|authorization code[^\n]*(?:invalid|expired)/i.test(message)) {
+    return t('agent.antigravityLoginInvalidCode')
+  }
+  if (/no authorization code was entered|login cancelled/i.test(message)) {
+    return t('agent.antigravityLoginCancelledNoCode')
+  }
+  return message || t(fallbackKey)
+}
+
 function startLoginStatusPolling() {
   if (loginPollTimer) return
   loginPollTimer = setInterval(() => {
@@ -400,7 +412,7 @@ async function startLogin() {
     const result = await window.electronAPI?.antigravityLoginStart?.()
     if (!result?.ok && result?.reason !== 'already_running') {
       loginState.value = 'failed'
-      loginError.value = result?.error || result?.reason || t('agent.loginFailed')
+      loginError.value = formatLoginError(result?.error || result?.reason)
       stopLoginStatusPolling()
     }
     if (result?.authorizationUrl) authorizationUrl.value = result.authorizationUrl
@@ -409,7 +421,7 @@ async function startLogin() {
     else if (loginState.value !== 'starting') stopLoginStatusPolling()
   } catch (error) {
     loginState.value = 'failed'
-    loginError.value = String(error?.message || error)
+    loginError.value = formatLoginError(error?.message || error)
     stopLoginStatusPolling()
   } finally {
     loginStarting.value = false
@@ -435,7 +447,7 @@ async function submitAuthorizationCode(value) {
     authorizationCode.value = ''
     loginState.value = 'completing'
   } catch (error) {
-    loginError.value = String(error?.message || error)
+    loginError.value = formatLoginError(error?.message || error)
   } finally {
     loginSubmitting.value = false
   }
@@ -451,7 +463,7 @@ function applyLoginState(data = {}) {
   } else if (data.state === 'failed') {
     authorizationUrl.value = ''
     authorizationCode.value = ''
-    loginError.value = data.error || data.reason || t('agent.loginFailed')
+    loginError.value = formatLoginError(data.error || data.reason)
     stopLoginStatusPolling()
   } else if (data.state === 'cancelled') {
     authorizationUrl.value = ''

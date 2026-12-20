@@ -32,6 +32,8 @@ import {
   mergeOlderDiskHistory,
 } from './utils/codebuddyHistoryHydration.mjs'
 
+const CODEBUDDY_EFFORT_IDS = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+
 function filterMessages(messages) {
   return (Array.isArray(messages) ? messages : []).filter(message => {
     if (message?.type === 'system' && message?.subtype === 'init') return false
@@ -183,6 +185,25 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
     }
     return options
   },
+  // 账号模式已登录后的思考强度候选：只来自 CLI 本地账号目录里所选模型的 reasoning.supportedEfforts
+  // （原始英文值 minimal/low/medium/high/xhigh/max）；未登录 / API Key / 目录无该模型元数据一律空。
+  getAccountEffortOptions({ defaults, selectedModel } = {}) {
+    if (!defaults || defaults.authMode !== 'account' || defaults.loggedIn !== true) return []
+    const details = Array.isArray(defaults.modelDetails) ? defaults.modelDetails : []
+    const model = String(selectedModel || defaults.model || '').trim()
+    const detail = details.find(item => String(item?.id || '') === model)
+    const hasReasoningMeta = details.some(item => Array.isArray(item?.supportedEfforts))
+    if (!hasReasoningMeta) {
+      // 旧目录/无 per-model 元数据：有目录时按 CLI 全局支持的六档提供，没有目录则不编造。
+      return details.length ? CODEBUDDY_EFFORT_IDS.map(id => ({ id, name: id })) : []
+    }
+    const supported = Array.isArray(detail?.supportedEfforts)
+      ? detail.supportedEfforts.map(id => String(id || '').trim()).filter(Boolean)
+      : []
+    if (!supported.length) return []
+    const allowed = new Set(supported)
+    return CODEBUDDY_EFFORT_IDS.filter(id => allowed.has(id)).map(id => ({ id, name: id }))
+  },
   // 未登录或配置读取失败时仍显示模型控件；空模型沿用 CLI 的真实默认选择。
   fallbackModelOptions: [{ id: '', labelKey: 'agent.cbModelDefault' }],
   // codebuddy CLI 2.185.0 accepts --effort with these six levels, but on a Chat Completions channel they never
@@ -194,8 +215,10 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
   effort: {
     source: 'static',
     default: 'medium',
-    options: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(id => ({ id, name: id })),
+    options: [...CODEBUDDY_EFFORT_IDS].map(id => ({ id, name: id })),
     apiKeyModeNote: 'agent.effortDecidedByServer',
+    // 账号模式下所选模型在 CLI 目录里没有声明任何支持的思考强度时，在模型面板如实说明。
+    accountUnsupportedNote: 'agent.cbModelNoEffort',
   },
   // Channel form (settings): the API formats a channel may use. A channel set to OpenAI Responses gets a model
   // configuration that declares the levels above (the main process injects it; GET_API_CONFIG returns them as

@@ -393,3 +393,57 @@ test('WorkBuddy account mode exposes the real CLI catalog as model options; sign
   }
   assert.equal(codeBuddyPanelProfile.settings.accountLogin.ipc.logout, 'codebuddyLogout')
 })
+
+test('WorkBuddy account mode exposes per-model supported efforts from the CLI catalog and marks unsupported models', () => {
+  const config = {
+    authMode: 'account',
+    loggedIn: true,
+    model: 'hy4flash-free',
+    modelDetails: [
+      { id: 'hy4flash-free', supportedEfforts: ['high'], defaultEffort: 'high' },
+      { id: 'minimax-m4', supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'high' },
+      { id: 'glm-5.2', supportedEfforts: [], defaultEffort: '' },
+      { id: 'legacy-no-meta' },
+    ],
+  }
+  assert.deepEqual(
+    codeBuddyPanelProfile.getAccountEffortOptions({ defaults: config }).map(option => option.id),
+    ['high'],
+    'hy4flash-free only supports high',
+  )
+  assert.deepEqual(
+    codeBuddyPanelProfile.getAccountEffortOptions({ defaults: config, selectedModel: 'minimax-m4' }).map(option => option.id),
+    ['low', 'medium', 'high', 'xhigh', 'max'],
+    'minimax-m4 narrows to its catalog-supported levels in profile order',
+  )
+  assert.deepEqual(
+    codeBuddyPanelProfile.getAccountEffortOptions({ defaults: config, selectedModel: 'glm-5.2' }),
+    [],
+    'a model with empty supportedEfforts gets no fabricated levels',
+  )
+
+  // 未登录 / API Key / 无目录：不提供任何档位
+  for (const defaults of [
+    { ...config, loggedIn: false },
+    { ...config, loggedIn: undefined },
+    { ...config, authMode: 'apiKey' },
+    { ...config, modelDetails: [] },
+    null,
+    undefined,
+  ]) {
+    assert.deepEqual(codeBuddyPanelProfile.getAccountEffortOptions({ defaults, selectedModel: 'minimax-m4' }), [], JSON.stringify(defaults))
+  }
+
+  // 旧目录里完全没有 reasoning 元数据：有目录时按 CLI 全局支持的六档提供
+  const legacy = {
+    authMode: 'account',
+    loggedIn: true,
+    model: 'glm-5.3',
+    modelDetails: [{ id: 'glm-5.3' }],
+  }
+  assert.deepEqual(
+    codeBuddyPanelProfile.getAccountEffortOptions({ defaults: legacy }).map(option => option.id),
+    ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+  )
+  assert.equal(codeBuddyPanelProfile.effort.accountUnsupportedNote, 'agent.cbModelNoEffort')
+})

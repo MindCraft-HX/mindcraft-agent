@@ -1990,12 +1990,33 @@ const selectableEffortOptions = computed(() => (channelEffortOptions.value.lengt
 const effortDecidedByServer = computed(() => Boolean(profile.effort.apiKeyModeNote)
   && profile.effort.source === 'static' && !composerAuthState.value
   && !channelEffortOptions.value.length)
-const availableEffortOptions = computed(() => resolveComposerOptions({
-  // 静态档位不是会话数据：不可选状态下同样不列出（禁止用静态列表冒充）。
-  runtime: (composerAuthState.value || effortDecidedByServer.value) && profile.effort.source === 'static' ? [] : selectableEffortOptions.value,
-  configured: [providerDefaults.value.thoughtLevel || providerDefaults.value.effort || ''],
-  unavailable: Boolean(composerAuthState.value) || effortDecidedByServer.value,
-}))
+// 账号模式已登录后的真实思考强度清单（由 profile 从账号目录里所选模型的 supportedEfforts 读取，
+// 例如 CLI 本地账号目录）；空数组时沿用原有不可选/占位行为。
+const accountEffortOptions = computed(() => {
+  if (composerAuthState.value !== 'account-ready' || typeof profile.getAccountEffortOptions !== 'function') return []
+  const options = profile.getAccountEffortOptions({
+    defaults: providerDefaults.value,
+    selectedModel: activeTab.value?.model || defaultModel.value || providerDefaults.value.model || '',
+  })
+  return Array.isArray(options) ? options.filter(option => option && String(option?.id ?? '').trim()) : []
+})
+const availableEffortOptions = computed(() => {
+  if (accountEffortOptions.value.length) return accountEffortOptions.value
+  return resolveComposerOptions({
+    // 静态档位不是会话数据：不可选状态下同样不列出（禁止用静态列表冒充）。
+    runtime: (composerAuthState.value || effortDecidedByServer.value) && profile.effort.source === 'static' ? [] : selectableEffortOptions.value,
+    configured: [providerDefaults.value.thoughtLevel || providerDefaults.value.effort || ''],
+    unavailable: Boolean(composerAuthState.value) || effortDecidedByServer.value,
+  })
+})
+// 账号模式已登录、profile 声明了账号档位来源，但当前模型确实没有声明任何支持的档位。
+const accountEffortUnsupported = computed(() => (
+  composerAuthState.value === 'account-ready'
+  && typeof profile.getAccountEffortOptions === 'function'
+  && !accountEffortOptions.value.length
+  && accountModelOptions.value.length > 0
+  && !modelDefaultsLoadFailed.value
+))
 const modelRuntime = computed(() => profile.getModelRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
 // 账号模式已登录后的真实模型目录（由 profile 从公开配置读取，例如 CLI 本地账号目录）；
 // 只有 profile 明确声明并经账号态确认才提供，空数组时沿用原有不可选/占位行为。
@@ -2151,7 +2172,11 @@ const modelSelectorPlaceholder = computed(() => (
 // API Key 渠道下档位到不了请求的 profile（见 effortDecidedByServer）：说明由模型服务端决定；配置读取失败时仍说“加载失败”。
 const effortSelectorPlaceholder = computed(() => (effortDecidedByServer.value && !modelDefaultsLoadFailed.value
   ? t(profile.effort.apiKeyModeNote)
-  : t(composerPlaceholderKey.value)))
+  : (accountEffortOptions.value.length
+    ? t('agent.composerSelect')
+    : (accountEffortUnsupported.value && profile.effort.accountUnsupportedNote
+      ? t(profile.effort.accountUnsupportedNote)
+      : t(composerPlaceholderKey.value)))))
 /**
  * 状态区的一行（ui-contract §3.1 / §3.2）：未配置渠道 →「未配置 + 去配置」；账号模式确实未登录 →
  * 「登录后可选 + 去登录」。两者都常驻，不必先发送一次被拦截；发送被配置 / 就绪检查拦截后换成拦截说明。
@@ -2555,9 +2580,11 @@ const modelPaletteEfforts = computed(() => availableEffortOptions.value.map(opti
   labelKey: effortLabelKey(option.id, option.labelKey || ''),
 })).filter(effort => effort.id))
 
-const modelPaletteEffortNoteKey = computed(() => (
-  effortDecidedByServer.value ? (profile.effort.apiKeyModeNote || '') : ''
-))
+const modelPaletteEffortNoteKey = computed(() => {
+  if (effortDecidedByServer.value) return profile.effort.apiKeyModeNote || ''
+  if (accountEffortUnsupported.value) return profile.effort.accountUnsupportedNote || ''
+  return ''
+})
 
 const modelPaletteEffortDisabled = computed(() => (
   !modelPaletteEfforts.value.length || effortDecidedByServer.value
