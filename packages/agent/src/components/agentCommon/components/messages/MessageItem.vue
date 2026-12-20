@@ -8,7 +8,7 @@
   </template>
 
   <template v-else-if="msg.role === 'assistant'">
-    <AssistantMessageBubble :msg="msg" />
+    <AssistantMessageBubble :msg="msg" :avatar-class="avatarClass" />
   </template>
 
   <template v-else-if="msg.role === 'tool'">
@@ -44,6 +44,7 @@ defineProps({
   isBashTool: { type: Function, required: true },
   isReadTool: { type: Function, required: true },
   toolMessageComponent: { type: [Object, Function], default: ToolMessageCard },
+  avatarClass: { type: String, default: '' },
 })
 
 const emit = defineEmits(['openImage', 'respondPermission'])

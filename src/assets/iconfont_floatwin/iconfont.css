@@ -13,6 +13,16 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+/*
+ * Codex 品牌字形：floatwin 字体未单独收录 codex 字形，但 payload/profile 一直引用
+ * .icon-mindcraft-codex1。复用全局已加载主 iconfont 的 ChatGPT/OpenAI 字形（\e6a5，
+ * 与注册表/标签页的 icon-ChatGPT 同源），让该头像/空态图标有真实字形而不是空白方块。
+ */
+.icon-mindcraft-codex1:before {
+  content: "\e6a5";
+  font-family: "iconfont" !important;
+}
+
 .icon-mindcraft-claude1:before {
   content: "\e6c1";
 }

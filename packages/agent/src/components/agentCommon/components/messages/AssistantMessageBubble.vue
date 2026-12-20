@@ -1,6 +1,6 @@
 <template>
   <div class="msg-assistant">
-    <div :class="['assistant-avatar', 'icon', 'iconfont', iconClass]" :style="iconStyle"></div>
+    <div :class="['assistant-avatar', avatarClassResolved]"></div>
     <div class="assistant-main">
       <div class="assistant-content" v-html="renderContent(displayText, 'CodeX:AssistantBubble')"></div>
       <TokenMetaRow v-if="msg._turnTokens" v-bind="msg._turnTokens" />
@@ -15,33 +15,20 @@ import { useStreamingText } from '../../composables/useStreamingText.js'
 import TokenMetaRow from '../TokenMetaRow.vue'
 import '../../markdown.css'
 
+const DEFAULT_AVATAR_CLASS = 'icon iconfont icon-ChatGPT'
+
 const props = defineProps({
   msg: { type: Object, required: true },
-  type: { type: String, default: 'claude code' }
+  // 品牌图标类由 panelProfile.iconClass 经 MessageList/MessageItem 传入；公共组件不写各 provider 分支。
+  avatarClass: { type: String, default: '' },
+  // 兼容旧调用方传 type，但不再按 provider 名称映射图标（图标一律由 avatarClass 决定）。
+  type: { type: String, default: '' },
 })
 
 // T179 Phase 3.1: streaming 期间 v-html 更新节流 — 削减 DOM 解析次数
 const { displayText } = useStreamingText(() => props.msg.text)
 
-const iconMap = {
-  'claude code': 'icon-ChatGPT',
-  'codex': 'icon-codex',
-  'agent': 'icon-agent',
-  'default': 'icon-ChatGPT'
-}
-
-const colorMap = {
-  'claude code': '#f59e0b',
-  'codex': '#10b981',
-  'agent': '#f59e0b',
-  'default': '#f59e0b'
-}
-
-const iconClass = computed(() => iconMap[props.type] || iconMap.default)
-
-const iconStyle = computed(() => ({
-  color: colorMap[props.type] || colorMap.default
-}))
+const avatarClassResolved = computed(() => String(props.avatarClass || '').trim() || DEFAULT_AVATAR_CLASS)
 
 // 快速判断：不含任何 markdown 标记时直接渲染纯文本，跳过正则和 v-html
 </script>

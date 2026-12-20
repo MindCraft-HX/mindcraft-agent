@@ -152,6 +152,8 @@ const ClaudePanelMessageBridge = defineComponent({
     isEditTool: { type: Function, default: null },
     isBashTool: { type: Function, default: null },
     isReadTool: { type: Function, default: null },
+    // 公共 MessageList 透传的助手头像类；Claude 私有气泡自带品牌图标，这里吸收掉不向下传。
+    avatarClass: { type: String, default: '' },
   },
   emits: ['openImage', 'respondPermission'],
   setup(props, { emit }) {

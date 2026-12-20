@@ -111,6 +111,7 @@
                 :empty-icon-class="profile.iconClass"
                 :empty-title="profile.title"
                 :thinking-avatar-class="profile.iconClass"
+                :assistant-avatar-class="profile.iconClass"
                 :setHistoryTopSentinelRef="() => {}"
                 :toolIcon="toolIcon"
                 :toolLabel="toolLabel"

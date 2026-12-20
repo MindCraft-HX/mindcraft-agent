@@ -36,6 +36,7 @@
         :isEditTool="isEditTool"
         :isBashTool="isBashTool"
         :isReadTool="isReadTool"
+        :avatar-class="assistantAvatarClass"
         @openImage="(src) => emit('openImage', src)"
         @respondPermission="(message, allow) => emit('respondPermission', message, allow)"
       />
@@ -79,6 +80,8 @@ defineProps({
   emptyIconClass: { type: String, default: 'mindcraft-flow-win-iconfont icon-mindcraft-codex1' },
   emptyTitle: { type: String, default: 'Codex' },
   thinkingAvatarClass: { type: String, default: 'gpt-avatar icon iconfont icon-ChatGPT' },
+  // 助手消息头像的图标类（由外壳传 profile.iconClass；不传时由 AssistantMessageBubble 用通用回退）
+  assistantAvatarClass: { type: String, default: '' },
 })
 
 const emit = defineEmits(['openImage', 'jumpToMessage', 'dismissPlanOverview', 'respondPermission'])
