@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import {
-  VALID_SANDBOX_MODES,
   migrateSandboxValue,
 } from '../components/agentCommon/utils/sandboxHelpers.js'
 
@@ -21,8 +20,8 @@ export const useCodexConfigStore = defineStore('codexConfig', () => {
    * labelKey / descKey 使用 i18n key，模板中通过 $t() 获取本地化文本
    */
   const sandboxLevels = [
-    { value: 'read-only', labelKey: 'settings.sandbox.readOnlyShort', descKey: 'settings.sandbox.readOnlyDesc' },
-    { value: 'danger-full-access', labelKey: 'settings.sandbox.fullAccessShort', descKey: 'settings.sandbox.fullAccessDesc' },
+    { value: 'danger-full-access', labelKey: 'agent.runModeAuto', descKey: 'settings.sandbox.fullAccessDesc' },
+    { value: 'read-only', labelKey: 'agent.runModeReadonly', descKey: 'settings.sandbox.readOnlyDesc' },
   ]
 
   /** 默认网络访问：新会话是否允许联网 */
@@ -42,9 +41,7 @@ export const useCodexConfigStore = defineStore('codexConfig', () => {
    * 设置默认 sandbox 模式并同步到主进程
    */
   async function setSandboxMode(mode) {
-    if (!VALID_SANDBOX_MODES.includes(mode)) return
-    // workspace-write 因单向 stdin 架构无法处理审批，暂不可用
-    if (mode === 'workspace-write') return
+    if (!sandboxLevels.some(option => option.value === mode)) return
     sandboxMode.value = mode
     try {
       await window.electronAPI?.codexSetSandboxMode?.(mode)
@@ -57,13 +54,13 @@ export const useCodexConfigStore = defineStore('codexConfig', () => {
   async function loadSandboxMode() {
     try {
       const raw = await window.electronAPI?.codexGetSandboxMode?.()
-      const valid = migrateSandboxValue(raw)
-      if (valid) {
-        sandboxMode.value = valid
-        // 旧值已迁移 → 写回主进程
-        if (raw !== valid) {
-          await setSandboxMode(valid)
-        }
+      const migrated = migrateSandboxValue(raw)
+      const valid = sandboxLevels.some(option => option.value === migrated)
+        ? migrated
+        : 'danger-full-access'
+      sandboxMode.value = valid
+      if (raw && raw !== valid) {
+        await setSandboxMode(valid)
       }
     } catch (_) {}
   }

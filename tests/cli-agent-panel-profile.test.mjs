@@ -27,7 +27,7 @@ function profileWith(effort) {
 }
 
 test('WorkBuddy declares its real two run modes and static effort selector', () => {
-  assert.deepEqual(codeBuddyPanelProfile.runModes.map(mode => mode.id), ['readonly', 'auto'])
+  assert.deepEqual(codeBuddyPanelProfile.runModes.map(mode => mode.id), ['auto', 'readonly'])
   assert.equal(codeBuddyPanelProfile.defaultRunMode, 'auto')
   assert.equal(codeBuddyPanelProfile.effort.source, 'static')
   assert.equal(codeBuddyPanelProfile.effort.default, 'medium')
@@ -208,18 +208,19 @@ test('profile: runModes may be empty and new fields default to the legacy behavi
   assert.equal(profile.capabilities.images, true)
 })
 
-test('profile: runModes validation and defaultRunMode rules', () => {
+test('profile: runModes validation and automatic default/fallback rules', () => {
   const modes = [
-    { id: 'ask', labelKey: 'agent.runModeAskBeforeEdits' },
-    { id: 'auto', labelKey: 'agent.runModeEditAutomatically' },
+    { id: 'ask', semantic: 'ask' },
+    { id: 'auto', semantic: 'auto' },
   ]
   const profile = createCliAgentPanelProfile(baseProfile({ runModes: modes }))
-  assert.equal(profile.defaultRunMode, 'ask')
+  assert.equal(profile.defaultRunMode, 'auto')
+  assert.deepEqual(profile.runModes.map(mode => mode.id), ['auto', 'ask'])
   assert.equal(profile.toolbar.runMode, true)
-  assert.equal(createCliAgentPanelProfile(baseProfile({ runModes: modes, defaultRunMode: 'auto' })).defaultRunMode, 'auto')
-  assert.throws(() => createCliAgentPanelProfile(baseProfile({ runModes: modes, defaultRunMode: 'missing' })), /Unknown default run mode/)
+  assert.equal(createCliAgentPanelProfile(baseProfile({ runModes: modes, defaultRunMode: 'ask' })).defaultRunMode, 'auto')
+  assert.equal(createCliAgentPanelProfile(baseProfile({ runModes: modes, defaultRunMode: 'missing' })).defaultRunMode, 'auto')
   assert.throws(() => createCliAgentPanelProfile(baseProfile({ runModes: [], defaultRunMode: 'ask' })), /defaultRunMode must be empty/)
-  assert.throws(() => createCliAgentPanelProfile(baseProfile({ runModes: [{ id: 'ask' }] })), /requires labelKey/)
+  assert.throws(() => createCliAgentPanelProfile(baseProfile({ runModes: [{ id: 'ask' }] })), /shared semantic or labelKey/)
   assert.throws(() => createCliAgentPanelProfile(baseProfile({ runModes: [modes[0], modes[0]] })), /Duplicate run mode/)
 })
 

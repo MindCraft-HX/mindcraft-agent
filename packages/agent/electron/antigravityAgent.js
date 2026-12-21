@@ -33,6 +33,7 @@ const {
 const { createAntigravityPanelStateStore } = require('./antigravity/panelState')
 const { ANTIGRAVITY_CHANNELS } = require('./antigravity/channels')
 const { defaultAntigravityRuntimeConfig } = require('./antigravity/runtimeConfig')
+const { normalizeAntigravityRunMode } = require('./db/providerStorage/antigravityShape')
 const { ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL } = require('./antigravity/sessionModels')
 const { maskSecret } = require('./antigravity/secretMask')
 const { fetchAntigravityLatestVersion, installAntigravityCli, installFailureReason } = require('./antigravity/release')
@@ -532,7 +533,7 @@ function createAntigravityAgent({
       // provider 默认值只在用户未显式覆盖时应用；可选档位仍由 ACP 会话校验。
       if (!run.model) run.model = prepared.runtime.model || ''
       if (!run.thoughtLevel) run.thoughtLevel = prepared.runtime.thoughtLevel || ''
-      if (!run.runMode) run.runMode = prepared.runtime.runMode || ''
+      run.runMode = normalizeAntigravityRunMode(run.runMode || prepared.runtime.runMode)
       // auto 是宿主权限策略：ACP 仍映射 accept-edits，但这轮所有 ACP 权限请求由宿主直接允许。
       run.permissionPolicy = payload.permissionPolicy
         || (payload.autoApprove === true || run.runMode === 'auto' ? 'allow' : 'callback')

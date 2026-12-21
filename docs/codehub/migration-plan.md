@@ -791,7 +791,7 @@ Wave 1（公共底座）、Wave 2（四家切公共壳 / 公共设置件）、Wa
 
 | 能力域 / 部件 | 公共实现（最终） | 各 Provider 自带（最终） | 剩余欠账 |
 | --- | --- | --- | --- |
-| Composer：面板壳与声明 | `components/CliAgentPanelShell.vue`、`components/cliAgentPanelProfile.mjs`、`components/PanelTopBar.vue`、`components/ModelPalette.vue`、`components/SessionOptionsPopover.vue`、`components/ComposerPlusMenu.vue`、`components/ComposerSlashPopup.vue`、`components/ComposerMentionPopup.vue`、`composables/{useModelPalette,useComposerCommands,useComposerAssist,useSessionInstruction}.js`、`utils/{modelDisplay,slashCommandSources,composerAssist}.mjs` | 四家 `index.vue` 均为 `<CliAgentPanelShell :profile="…">` wrapper；各家 `panelProfile.mjs`；`claudeCode/`、`codeX/` 另有 `shellAdapters.mjs`（临时 `Object.prototype` 桥与运行时接线）与 `utils/*PanelRuntime.mjs`；CC 额外有 `utils/{claudeCommands,claudeHistoryMessages,claudeHistoryHydration,claudeToolMessage,sendRejection}.mjs`；CX 额外有 `utils/{codexCommands,codexPrompts,codexHistoryHydration,codexHistoryMessages,sendRejectionModel}.mjs`；CC 的 `ClaudeTaskBar` / `useClaudeTaskState` 经 `#task-surface` 挂载；CC/CX 的 AskQuestion / PlanReview 等经 `#dialogs` 挂载 | 临时 `Object.prototype` 桥（附录 B）；MessageList 注入 mutation；`onAgentEvent` 无诊断上报；`resolveEffortOptions` supportsOption 读写不一致；`handleProviderActivated` 统一应用默认选择；仍被测试读取的 7 个旧私有文件（`claudeCode/components/{SelectModel,SlashPopup,ProviderForm}.vue`、`claudeCode/composables/useSlashCommands.js`、`codeX/components/{SelectModel,SlashPopup,ProviderForm}.vue`）；CC/CX 语言包缺键 |
+| Composer：面板壳与声明 | `components/CliAgentPanelShell.vue`、`components/cliAgentPanelProfile.mjs`、`components/PanelTopBar.vue`、`components/ModelPalette.vue`、`components/SessionOptionsPopover.vue`、`components/ComposerPlusMenu.vue`、`components/ComposerSlashPopup.vue`、`components/ComposerMentionPopup.vue`、`composables/{useModelPalette,useComposerCommands,useComposerAssist,useSessionInstruction}.js`、`utils/{modelDisplay,slashCommandSources,composerAssist,runModePresentation}.mjs` | 四家 `index.vue` 均为 `<CliAgentPanelShell :profile="…">` wrapper；各家 `panelProfile.mjs`；`claudeCode/`、`codeX/` 另有 `shellAdapters.mjs`（临时 `Object.prototype` 桥与运行时接线）与 `utils/*PanelRuntime.mjs`；CC 额外有 `utils/{claudeCommands,claudeHistoryMessages,claudeHistoryHydration,claudeToolMessage,sendRejection}.mjs`；CX 额外有 `utils/{codexCommands,codexPrompts,codexHistoryHydration,codexHistoryMessages,sendRejectionModel}.mjs`；CC 的 `ClaudeTaskBar` / `useClaudeTaskState` 经 `#task-surface` 挂载；CC/CX 的 AskQuestion / PlanReview 等经 `#dialogs` 挂载 | 临时 `Object.prototype` 桥（附录 B）；MessageList 注入 mutation；`onAgentEvent` 无诊断上报；`resolveEffortOptions` supportsOption 读写不一致；`handleProviderActivated` 统一应用默认选择；仍被测试读取的 7 个旧私有文件（`claudeCode/components/{SelectModel,SlashPopup,ProviderForm}.vue`、`claudeCode/composables/useSlashCommands.js`、`codeX/components/{SelectModel,SlashPopup,ProviderForm}.vue`）；CC/CX 语言包缺键 |
 | Composer：项目标签页 / 输入区 / 附件 / 历史侧栏 | `components/{ProjectTabs,HistorySidebar,ImageAttachmentBar,ImageLightbox,ScrollToBottom,ScrollToPrevMsg}.vue`、`composables/{useAgentTabs,useAgentHistory,useChunkedHistoryMount,useScheduledSessionRefresh,useSessionRefresh,useImageAttachments,useInputHistory,useTextareaAutosize,useSessionDraft,useStreamingText,useScrollBottom,useChatScrollState}.js`、`composables/{tabProviderAdapter,historyProviderAdapter}.mjs`、`utils/{projectTabSummary,tabHelpers,historyHelpers,historyHydration,historyHydrationAuthority,chatRecency,localDraft,queuedInputFlush}.mjs`；managers：`components/managers/{ManagePlugins,ManageSkills,SessionInstructionDialog}.vue` | 各家用 `composables/use<Provider>{Tabs,History}.js` + 各家 history/metrics adapter；CC 保留 `components/{ImageAttachmentBar,ImageLightbox}.vue` 与 `components/messages/**` 共 14 个私有副本（`ConfirmDialog` / `HistorySidebar` / `ProjectTabs` 旧副本已在 `dd3c63d` 删除）；CX 保留 `components/{HistorySidebar,ProjectTabs}.vue` 转发壳与 `components/messages/**` 转发壳；AGY `utils/historyHydration.mjs` 为适配器 | CC 消息区 12 个同名副本 + ImageAttachmentBar/ImageLightbox（共 14 条 KNOWN_DEBT.copy）；CX 27 个转发壳；CC 私有历史分页/裁剪提示与壳缺 load-more |
 | Provider Settings：设置页与渠道 | `components/{SettingsPageShell,UsageMethodSection,AccountLoginSection,SettingsOptionsSection,ProviderChannelsSettings,ProviderChannelForm,CliEnvironmentSetting,ConfirmDialog}.vue`、`components/channelFields/ChannelField{Text,Secret,Url,Select,ModelSlots,Code}.vue`、`composables/useCliEnvironmentSetting.js`、`utils/{channelFormModel,channelFormDraft,channelListModel,apiBaseCatalog}.mjs`、`styles/{settings-page,settings-env}.scss` | 四家 `components/APISetting.vue` 改用公共设置件；新增各家 `utils/channelAdapter.mjs`（CC/CX/AGY/WB，四家均提供 read/write/validate/cleanProvider/clean）；CC 新增 `components/{ChannelTierMapping,ClaudeChannelFields}.vue`；CX 新增 `components/CodexChannelFields.vue`；CC/CX 的 `ProviderForm.vue` 旧文件保留（被测试读取）；CC 的 `ConfirmDialog/HistorySidebar/ProjectTabs` 旧副本已删 | `ProviderChannelsSettings` 旧 `kind` shim 与 provider 名字面量仍待删（附录 B）；`cleanProvider` vs 契约 `clean` 命名；`UsageMethodSection` lead 样式；`AccountLoginSection` 固定 3 动作；CC/CX 旧 ProviderForm 与测试读取 |
 | Task Surface：任务条 / 技能 / 插件 / 指令 / TopDock | `components/TopDock.vue`、`OrchestratorPanel.vue`、`AgentPicker.vue`、`managers/{ManagePlugins,ManageSkills,SessionInstructionDialog}.vue`（P-B0 搬家） | CC 的 `components/taskBar/ClaudeTaskBar.vue`、`composables/useClaudeTaskState.mjs` 经壳 `#task-surface` 挂载；CC/CX 的插件 / 技能管理入口由壳加号菜单与 `#dialogs` 实例提供；CC 的 `AskQuestionDialog` / `PlanReviewDialog` 在 `#dialogs` | 无任务页签扩展需求；`TaskBar.vue` 不存在（结案）；`ManageSkills.vue` 内既有 `codexSkills` 进度分支字面量待后续去品牌 |
@@ -820,6 +820,10 @@ Wave 1（公共底座）、Wave 2（四家切公共壳 / 公共设置件）、Wa
 
 - `PUBLIC_MANIFEST`「消息列表与工具卡」新增 `OrchestrationReportContent.vue`（`components/messages/`），统一长汇报的显式预览与“展开查看完整汇报”交互；完整原文仍保存在消息数据中。
 - Claude 私有 `UserMessageBubble.vue` 与公共 `UserMessageBubble.vue` 均只引用该公共件，没有新增同名私有副本，`KNOWN_DEBT` 不增加。
+
+2026-12-21 统一权限 / 执行模式 UI 同步：
+
+- `PUBLIC_MANIFEST`「Composer」新增 `runModePresentation.mjs`（`utils/`），只含 Provider 无关的显示语义、locale key 与排序；四家原生 id 仍留在各自 profile / adapter，`KNOWN_DEBT` 不增加。
 
 ### G.3 规则
 
@@ -1701,6 +1705,7 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
 ### M.5 底座原则（用户补充）与能力矩阵
 
 - 通用能力放底座，按 profile 声明出现；不声明不渲染，也不灰显占位；同一种能力在任何一家的位置与样式相同。
+- 2026-12-21 运行模式补充：共享 `runModePresentation.mjs` 统一 `auto / acceptEdits / ask / readOnly / plan` 的显示语义、locale 与排序；自动永远第一并作为默认/fallback。Provider 仅声明真实能力子集并保留自己的 native 映射，公共 UI 不显示 native id/name。
 - 只有一家用的语义留在那家目录，底座只给钩子 / 挂载点，不写“如果是某一家”。例子：Claude 的分档映射、Codex 的档位版本门控与 API 格式取值（`responses` / `chat`）、WorkBuddy 的 API 格式取值（`openai-completions` / `openai-responses`）与权限档等。
 - 能力矩阵：底座的每个能力 × 四家（声明 / 不声明）写进文档（下表）；新增能力必须填这一行。
 - 桩 Provider 契约测试兜底：只靠声明就能跑通每个能力，证明底座不依赖具体某一家（`tests/provider-stub-contract.test.mjs`，2026-12-19 D1）。
@@ -1714,8 +1719,8 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
 | 输入框：`/` 按钮与菜单 | 声明（常驻；加载态） | 声明（常驻；加载态） | 声明（常驻） | 声明（常驻） |
 | 输入框：公共本地命令 `/model` | 声明 | 声明 | 声明 | 声明 |
 | 输入框：模型按钮与「模型与思考强度」弹窗 | 声明（含思考开关） | 声明 | 声明 | 声明 |
-| 输入框：运行模式 | 声明（3 项，中文键） | 不声明（没有运行模式） | 声明（3 项） | 声明（2 项） |
-| 输入框：会话选项弹层 | 声明（权限策略只读） | 声明（网络访问、工作区可写、缓存搜索） | 不声明 | 不声明 |
+| 输入框：运行模式 | 声明（4 项：自动 / 接受编辑 / 编辑前询问 / 计划） | 声明（2 项：自动 / 只读） | 声明（4 项：自动 / 接受编辑 / 编辑前询问 / 计划） | 声明（2 项：自动 / 只读） |
+| 输入框：会话选项弹层 | 声明（权限策略只读） | 声明（网络访问、缓存搜索；文件访问已升入运行模式） | 不声明 | 不声明 |
 | 输入框：思考强度（档位） | 声明（static：low–max） | 声明（cli-version：minimal–xhigh + max/ultra 门控） | 声明（acp-runtime） | 声明（static 六档 + API Key 渠道说明） |
 | 输入框：Thinking 开关 | 声明 | 不声明 | 不声明 | 不声明 |
 | 输入框：插件 / 技能 / 指令入口（加号菜单） | 声明 | 声明 | 不声明 | 不声明 |

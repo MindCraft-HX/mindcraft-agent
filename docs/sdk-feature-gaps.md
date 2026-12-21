@@ -214,8 +214,8 @@ SDK 的 MCP 能力完全未使用：
 | SDK 能力 | 接入状态 |
 |------|:---:|
 | `permissionMode: 'plan'` | 已接入；新 Query 直接使用原生 plan，运行中切换调用 `Query.setPermissionMode()` |
-| `permissionMode: 'acceptEdits'` | 当前用 `canUseTool` 实现 |
-| `permissionMode: 'auto'` | 未接入（模型分类器决定 approve/deny） |
+| `permissionMode: 'acceptEdits'` | 已接入；应用 `edit_automatically` 直接映射原生 acceptEdits，不再用 `canUseTool` 放行所有工具 |
+| `permissionMode: 'auto'` | 已接入；四家统一 UI 中 Claude 默认映射原生 auto，非法/缺省值回退 auto |
 | `permissionMode: 'dontAsk'` | 未接入 |
 | `permissionPromptToolName` | 未接入（路由权限提示到自定义 MCP tool） |
 | `PermissionRequest` hook | 未接入 |

@@ -41,6 +41,13 @@ function serializeConfigOverrides(config, prefix = '', out = []) {
   return out
 }
 
+function normalizeCodexSandboxMode(value) {
+  const mode = String(value || '').trim()
+  return ['read-only', 'workspace-write', 'danger-full-access'].includes(mode)
+    ? mode
+    : 'danger-full-access'
+}
+
 function buildCodexCliArgs({
   threadId = '',
   model = '',
@@ -61,7 +68,7 @@ function buildCodexCliArgs({
   for (const override of serializeConfigOverrides(config)) args.push('--config', override)
   if (baseUrl) args.push('--config', `openai_base_url=${toTomlValue(baseUrl)}`)
   if (model) args.push('--model', model)
-  if (sandboxMode) args.push('--sandbox', sandboxMode)
+  args.push('--sandbox', normalizeCodexSandboxMode(sandboxMode))
   if (workingDirectory) args.push('--cd', workingDirectory)
   for (const directory of capabilities?.additionalDirectories !== false && Array.isArray(additionalDirectories) ? additionalDirectories : []) {
     if (directory) args.push('--add-dir', directory)
@@ -250,6 +257,7 @@ class CodexCliClient {
 module.exports = {
   CodexCliClient,
   buildCodexCliArgs,
+  normalizeCodexSandboxMode,
   isWindowsCommandShim,
   serializeConfigOverrides,
   terminateOwnedChild,

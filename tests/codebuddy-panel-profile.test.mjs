@@ -32,7 +32,7 @@ test('WorkBuddy panel profile declares the shared-shell contract fields', () => 
   assert.equal(p.sessionPrefix, 'codebuddy-session-')
   assert.equal(p.runtimeField, '_codebuddyRuntimeState')
 
-  assert.deepEqual(p.runModes.map(mode => mode.id), ['readonly', 'auto'])
+  assert.deepEqual(p.runModes.map(mode => mode.id), ['auto', 'readonly'])
   assert.equal(p.defaultRunMode, 'auto')
   assert.equal(p.settings.accountLogin.ipc.logout, 'codebuddyLogout')
   const wbSettings = read('packages/agent/src/components/codeBuddy/components/APISetting.vue')

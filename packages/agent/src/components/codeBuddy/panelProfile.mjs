@@ -102,8 +102,8 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
     adapter: codebuddyMetricsAdapter,
   },
   runModes: [
-    { id: 'readonly', labelKey: 'agent.runModeReadonly', queryValue: 'readonly' },
-    { id: 'auto', labelKey: 'agent.runModeAuto', queryValue: 'auto' },
+    { id: 'auto', semantic: 'auto', queryValue: 'auto' },
+    { id: 'readonly', semantic: 'readOnly', queryValue: 'readonly' },
   ],
   defaultRunMode: 'auto',
   toolbar: {

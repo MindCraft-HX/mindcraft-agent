@@ -9,12 +9,13 @@ const {
 } = require('../packages/agent/electron/claude/runMode')
 const { normalizeClaudePlanReviewAction } = require('../packages/agent/electron/claude/planReview')
 
-test('Claude run modes map plan mode to the SDK native permission mode', () => {
+test('Claude run modes map to SDK native permission modes with automatic fallback', () => {
   assert.equal(normalizeClaudeRunMode('plan_mode'), 'plan_mode')
   assert.equal(resolveClaudePermissionMode('plan_mode'), 'plan')
   assert.equal(resolveClaudePermissionMode('ask_before_edits'), 'default')
-  assert.equal(resolveClaudePermissionMode('edit_automatically'), 'default')
-  assert.equal(normalizeClaudeRunMode('unknown'), 'edit_automatically')
+  assert.equal(resolveClaudePermissionMode('edit_automatically'), 'acceptEdits')
+  assert.equal(resolveClaudePermissionMode('auto'), 'auto')
+  assert.equal(normalizeClaudeRunMode('unknown'), 'auto')
 })
 
 test('plan review actions fail closed and bound feedback size', () => {

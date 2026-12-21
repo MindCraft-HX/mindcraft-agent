@@ -37,7 +37,7 @@ const PUBLIC_MANIFEST = {
     'useTextareaAutosize.js', 'useInputHistory.js', 'useSessionDraft.js', 'useStreamingText.js',
     'useScrollBottom.js', 'useChatScrollState.js', 'ScrollToBottom.vue', 'ScrollToPrevMsg.vue',
     'useImageAttachments.js', 'ImageAttachmentBar.vue', 'ImageLightbox.vue',
-    'queuedInputFlush.mjs', 'localDraft.mjs', 'codexEmptyDraft.mjs',
+    'queuedInputFlush.mjs', 'localDraft.mjs', 'codexEmptyDraft.mjs', 'runModePresentation.mjs',
   ],
   'Provider Settings（渠道列表、渠道表单、环境区、设置页骨架）': [
     'ProviderChannelsSettings.vue', 'ProviderChannelForm.vue', 'ApiBaseInput.vue',

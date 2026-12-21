@@ -10,6 +10,7 @@ import {
   resolveEffortOptions,
 } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
 import { antigravityPanelProfile } from '../packages/agent/src/components/antigravity/panelProfile.mjs'
+import { presentRunModes } from '../packages/agent/src/components/agentCommon/utils/runModePresentation.mjs'
 import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
 import { resolveAntigravitySendRejection } from '../packages/agent/src/components/antigravity/utils/sendRejectionModel.mjs'
 
@@ -29,7 +30,7 @@ function resolveShellComposer(profile, { defaults = {}, loadFailed = false, tab 
   const modelDefaultsLoadFailed = ref(loadFailed)
   return new Function(
     'profile', 'activeTab', 'providerDefaults', 'defaultModel', 'modelDefaultsLoadFailed',
-    'computed', 'ref', 'resolveEffortOptions', 'resolveComposerOptions', 't',
+    'computed', 'ref', 'resolveEffortOptions', 'resolveComposerOptions', 'presentRunModes', 't',
     `${source.slice(start, end)}\nreturn {
       panelCapabilities, availableModelOptions, availableEffortOptions, availableRunModes,
       runtimeModelValue, composerUsesFallbackOptions, composerPlaceholderKey,
@@ -37,7 +38,7 @@ function resolveShellComposer(profile, { defaults = {}, loadFailed = false, tab 
     };`,
   )(
     profile, activeTab, providerDefaults, defaultModel, modelDefaultsLoadFailed,
-    computed, ref, resolveEffortOptions, resolveComposerOptions, key => key,
+    computed, ref, resolveEffortOptions, resolveComposerOptions, presentRunModes, key => key,
   )
 }
 
@@ -104,7 +105,7 @@ test('Antigravity exposes configured/static model, effort, and run-mode choices 
   })
   assert.deepEqual(efforts.map(option => option.id), ['high', 'low', 'medium'])
   const modes = resolveComposerOptions({ runtime: runModeRuntime.options, fallback: antigravityPanelProfile.runModes })
-  assert.deepEqual(modes.map(option => option.id), ['default', 'accept-edits', 'auto', 'plan'])
+  assert.deepEqual(modes.map(option => option.id), ['auto', 'accept-edits', 'default', 'plan'])
 
   assert.equal(tab._sessionCapabilities, null, 'fallback resolution never marks ACP capabilities as loaded')
   assert.deepEqual(modelRuntime.options, [])
@@ -156,7 +157,7 @@ test('the real shell composer never fabricates model choices and explains an emp
   })
   assert.deepEqual(antigravity.availableModelOptions.value, [])
   assert.deepEqual(antigravity.availableEffortOptions.value, [])
-  assert.deepEqual(antigravity.availableRunModes.value.map(option => option.id), ['default', 'accept-edits', 'auto', 'plan'])
+  assert.deepEqual(antigravity.availableRunModes.value.map(option => option.id), ['auto', 'accept-edits', 'default', 'plan'])
   assert.equal(antigravity.runtimeModelValue.value, '')
   assert.equal(antigravity.modelSelectorPlaceholder.value, 'agent.composerSelect')
   assert.equal(antigravity.composerUsesFallbackOptions.value, true)
@@ -184,7 +185,7 @@ test('the real shell composer never fabricates model choices and explains an emp
   assert.equal(workBuddy.modelSelectorPlaceholder.value, 'agent.composerLoadFailed')
   assert.deepEqual(workBuddy.availableEffortOptions.value, [])
   assert.equal(workBuddy.effortSelectorPlaceholder.value, 'agent.composerLoadFailed')
-  assert.deepEqual(workBuddy.availableRunModes.value.map(option => option.id), ['readonly', 'auto'])
+  assert.deepEqual(workBuddy.availableRunModes.value.map(option => option.id), ['auto', 'readonly'])
   assert.equal(workBuddy.composerUsesFallbackOptions.value, true)
 })
 

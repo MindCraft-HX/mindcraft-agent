@@ -60,9 +60,10 @@ const EFFORT_OPTIONS = [
 const CLAUDE_EFFORT_OPTIONS_BY_ID = new Map(EFFORT_OPTIONS.map(option => [option.id, option]))
 
 const RUN_MODES = [
-  { id: 'ask_before_edits', labelKey: 'agent.runModeAskBeforeEdits' },
-  { id: 'edit_automatically', labelKey: 'agent.runModeEditAutomatically' },
-  { id: 'plan_mode', labelKey: 'agent.runModePlanMode' },
+  { id: 'auto', semantic: 'auto' },
+  { id: 'edit_automatically', semantic: 'acceptEdits' },
+  { id: 'ask_before_edits', semantic: 'ask' },
+  { id: 'plan_mode', semantic: 'plan' },
 ]
 
 function claudeFilterMessages(messages) {
@@ -213,7 +214,7 @@ export const claudePanelProfile = createCliAgentPanelProfile({
     adapter: claudeShellMetricsAdapter,
   },
   runModes: RUN_MODES,
-  defaultRunMode: 'edit_automatically',
+  defaultRunMode: 'auto',
   toolbar: {
     runMode: true,
     effort: true,

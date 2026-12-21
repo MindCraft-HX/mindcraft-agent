@@ -219,14 +219,14 @@ function normalizeOptions(options) {
 const normalizedModelOptions = computed(() => normalizeOptions(props.modelOptions))
 const normalizedEffortOptions = computed(() => normalizeOptions(props.effortOptions))
 const legacyRunModeOptions = [
-  { id: 'default', labelKey: 'agent.antigravityRunModeDefault' },
-  { id: 'accept-edits', labelKey: 'agent.antigravityRunModeAcceptEdits' },
-  { id: 'auto', labelKey: 'agent.antigravityRunModeAuto' },
-  { id: 'plan', labelKey: 'agent.antigravityRunModePlan' },
+  { id: 'auto', semantic: 'auto', labelKey: 'agent.runModeAuto' },
+  { id: 'accept-edits', semantic: 'acceptEdits', labelKey: 'agent.runModeEditAutomatically' },
+  { id: 'default', semantic: 'ask', labelKey: 'agent.runModeAskBeforeEdits' },
+  { id: 'plan', semantic: 'plan', labelKey: 'agent.runModePlanMode' },
 ]
 const legacyPermissionOptions = [
-  { id: 'readonly', labelKey: 'agent.runModeReadonly' },
-  { id: 'auto', labelKey: 'agent.runModeAuto' },
+  { id: 'auto', semantic: 'auto', labelKey: 'agent.runModeAuto' },
+  { id: 'readonly', semantic: 'readOnly', labelKey: 'agent.runModeReadonly' },
 ]
 
 // ── 旧调用方兼容（C 块接入 adapter/copy 后移除） ─────────────────────────────────────

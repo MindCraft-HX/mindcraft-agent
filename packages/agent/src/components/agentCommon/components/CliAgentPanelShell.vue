@@ -302,9 +302,11 @@
                       class="run-mode-menu-item"
                       :class="{ active: mode.id === currentRunModeId }"
                       :aria-checked="mode.id === currentRunModeId ? 'true' : 'false'"
+                      :disabled="mode.disabled === true"
+                      :title="runModeOptionTitle(mode)"
                     >
                       <span class="run-mode-menu-check" aria-hidden="true">{{ mode.id === currentRunModeId ? '✓' : '' }}</span>
-                      <span class="run-mode-menu-label">{{ mode.labelKey ? $t(mode.labelKey) : (mode.name || mode.id) }}</span>
+                      <span class="run-mode-menu-label">{{ $t(mode.labelKey) }}</span>
                     </button>
                   </div>
                 </template>
@@ -442,6 +444,7 @@ import {
   resolveRunMode,
   runModeQueryValue,
 } from './cliAgentPanelProfile.mjs'
+import { presentRunModes } from '../utils/runModePresentation.mjs'
 
 defineOptions({ name: 'CliAgentPanelShell' })
 const props = defineProps({
@@ -2107,10 +2110,10 @@ const effortSelectValue = computed(() => (availableEffortOptions.value.length ? 
 const runModeRuntime = computed(() => profile.getRunModeRuntime?.({ tab: activeTab.value, capabilities: panelCapabilities.value }) || {})
 const availableRunModes = computed(() => {
   if (!profile.getRunModeRuntime) return profile.runModes
-  return resolveComposerOptions({
+  return presentRunModes(resolveComposerOptions({
     runtime: runModeRuntime.value.options,
     fallback: profile.runModes,
-  })
+  }))
 })
 const composerUsesFallbackOptions = computed(() => Boolean(
   modelDefaultsLoadFailed.value
@@ -2792,16 +2795,20 @@ const currentRunModeId = computed(() => {
 const currentRunModeLabel = computed(() => {
   const mode = availableRunModes.value.find(item => item.id === currentRunModeId.value)
     || resolveRunMode(profile, activeTab.value?.runMode)
-  if (!mode) return ''
-  return mode.labelKey ? t(mode.labelKey) : (mode.name || mode.id)
+  return mode?.labelKey ? t(mode.labelKey) : ''
 })
-// 鼠标悬停/辅助技术可读到真实 mode id；provider 可补充权限行为说明（AGY host-auto）。
+function runModeOptionTitle(mode) {
+  if (!mode) return t('agent.execMode')
+  const label = mode.labelKey ? t(mode.labelKey) : ''
+  const detail = mode.descriptionKey ? t(mode.descriptionKey) : ''
+  return detail ? `${label} — ${detail}` : label
+}
 const currentRunModeTitle = computed(() => {
   const label = t('agent.execMode')
   if (!currentRunModeId.value) return label
   const mode = availableRunModes.value.find(item => item.id === currentRunModeId.value)
-  const detail = mode?.descriptionKey ? t(mode.descriptionKey) : (mode?.description || '')
-  return `${label}: ${currentRunModeId.value}${detail ? ` — ${detail}` : ''}`
+  const detail = runModeOptionTitle(mode)
+  return `${label}: ${detail || currentRunModeLabel.value}`
 })
 function selectRunMode(modeId) {
   setRunMode(modeId)

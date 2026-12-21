@@ -1,3 +1,5 @@
+import { autoRunMode, presentRunModes } from '../utils/runModePresentation.mjs'
+
 const EFFORT_SOURCES = new Set(['none', 'static', 'cli-version', 'acp-runtime'])
 const DEFAULT_KEY_APPLY_URL = 'https://www.mindcraft.com.cn/#/apiKeys'
 const AUTH_MODES = new Set(['apiKey', 'account'])
@@ -23,21 +25,19 @@ function normalizeRunModes(raw) {
   if (raw == null) return []
   if (!Array.isArray(raw)) throw new Error('runModes must be an array')
   const seen = new Set()
-  return raw.map(rawMode => {
+  const modes = raw.map(rawMode => {
     const mode = typeof rawMode === 'string' ? { id: rawMode } : rawMode
     if (!mode || typeof mode !== 'object') throw new Error('Invalid run mode')
     const id = typeof mode.id === 'string' ? mode.id.trim() : ''
     if (!id) throw new Error('Run mode requires a non-empty id')
     if (seen.has(id)) throw new Error(`Duplicate run mode: ${id}`)
     seen.add(id)
-    if (typeof mode.labelKey !== 'string' || !mode.labelKey.trim()) {
-      throw new Error(`Run mode ${id} requires labelKey`)
-    }
     if (mode.queryValue != null && typeof mode.queryValue !== 'string') {
       throw new Error(`Run mode ${id} queryValue must be a string`)
     }
     return { ...mode, id }
   })
+  return presentRunModes(modes, { requireLabel: true })
 }
 
 function normalizeCapabilities(raw = {}) {
@@ -524,9 +524,10 @@ export function createCliAgentPanelProfile(profile = {}) {
     }
     defaultRunMode = ''
   } else {
-    defaultRunMode = rawDefaultRunMode || runModes[0].id
+    const automatic = autoRunMode(runModes)
+    defaultRunMode = automatic?.id || rawDefaultRunMode || runModes[0].id
     if (!runModes.some(mode => mode.id === defaultRunMode)) {
-      throw new Error(`Unknown default run mode: ${defaultRunMode}`)
+      defaultRunMode = automatic?.id || runModes[0].id
     }
   }
   const effort = normalizeEffort(profile.effort)

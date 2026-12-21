@@ -27,9 +27,10 @@ test('Codex panel profile declares the shared-shell contract fields', () => {
   assert.equal(p.provider, 'codex')
   assert.equal(p.agentKey, 'codex')
   assert.equal(p.sessionPrefix, 'codex-session-')
-  assert.deepEqual(p.runModes, [])
-  assert.equal(p.defaultRunMode, '')
-  assert.deepEqual(p.toolbar, { runMode: false, effort: true, sessionOptions: true })
+  assert.deepEqual(p.runModes.map(mode => mode.id), ['danger-full-access', 'read-only'])
+  assert.deepEqual(p.runModes.map(mode => mode.semantic), ['auto', 'readOnly'])
+  assert.equal(p.defaultRunMode, 'danger-full-access')
+  assert.deepEqual(p.toolbar, { runMode: true, effort: true, sessionOptions: true })
   assert.equal(p.capabilities.images, true)
   assert.equal(p.capabilities.topBar, true)
   assert.equal(p.capabilities.sessionInstruction, true)
@@ -72,36 +73,36 @@ test('Codex panel profile declares the shared-shell contract fields', () => {
   assert.equal(typeof p.commands.dispatch, 'function')
 })
 
-test('Codex shell wrapper profile hides the run-mode control while keeping the shell contract', () => {
+test('Codex shell wrapper profile exposes the same run-mode control and payload field', () => {
   const shellProfile = buildCodexShellProfile(codexPanelProfile)
-  assert.equal(shellProfile.toolbar.runMode, false)
-  assert.equal(shellProfile.runModes.length, 1)
-  assert.equal(shellProfile.defaultRunMode, 'default')
+  assert.equal(shellProfile.toolbar.runMode, true)
+  assert.deepEqual(shellProfile.runModes.map(mode => mode.id), ['danger-full-access', 'read-only'])
+  assert.equal(shellProfile.defaultRunMode, 'danger-full-access')
   assert.equal(shellProfile.query.runModeField, 'sandboxMode')
   assert.equal(shellProfile.commands, codexPanelProfile.commands)
 })
 
-test('Codex session controls read/set network, sandbox and web search on the active tab', () => {
+test('Codex session controls keep network and web search while run mode owns sandbox selection', () => {
   const controls = Object.fromEntries(codexPanelProfile.sessionControls.controls.map(c => [c.id, c]))
-  assert.deepEqual(Object.keys(controls), ['networkAccess', 'sandboxMode', 'webSearchMode'])
+  assert.deepEqual(Object.keys(controls), ['networkAccess', 'webSearchMode'])
   const ctx = { tab: {}, defaults: { defaultNetworkAccess: false, defaultSandboxMode: 'read-only', defaultWebSearch: 'cached' } }
   assert.equal(controls.networkAccess.kind, 'toggle')
   assert.equal(controls.networkAccess.get(ctx), false)
-  assert.equal(controls.sandboxMode.get(ctx), 'read-only')
   assert.equal(controls.webSearchMode.get(ctx), 'cached')
 
   controls.networkAccess.set(ctx, true)
   assert.equal(ctx.tab.networkAccessEnabled, true)
   assert.equal(controls.networkAccess.get(ctx), true)
 
-  controls.sandboxMode.set(ctx, 'danger-full-access')
+  codexPanelProfile.onRunModeChange({ tab: ctx.tab, mode: 'read-only' })
+  assert.equal(ctx.tab.runMode, 'read-only')
+  assert.equal(ctx.tab.sandboxMode, 'read-only')
+  codexPanelProfile.onRunModeChange({ tab: ctx.tab, mode: 'danger-full-access' })
+  assert.equal(ctx.tab.runMode, 'danger-full-access')
   assert.equal(ctx.tab.sandboxMode, 'danger-full-access')
-  // workspace-write 单向 stdin 无法审批：禁止写入
-  assert.equal(controls.sandboxMode.set(ctx, 'workspace-write'), false)
+  codexPanelProfile.onRunModeChange({ tab: ctx.tab, mode: 'workspace-write' })
+  assert.equal(ctx.tab.runMode, 'danger-full-access', 'unsupported legacy value falls back to auto')
   assert.equal(ctx.tab.sandboxMode, 'danger-full-access')
-  const workspaceOption = controls.sandboxMode.options.find(o => o.id === 'workspace-write')
-  assert.equal(workspaceOption.visible(ctx, 'danger-full-access'), false)
-  assert.equal(workspaceOption.visible(ctx, 'workspace-write'), true)
 
   controls.webSearchMode.set(ctx, 'live')
   assert.equal(ctx.tab.webSearchMode, 'live')

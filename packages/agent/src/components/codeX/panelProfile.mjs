@@ -131,10 +131,13 @@ export const codexPanelProfile = createCliAgentPanelProfile({
   metrics: {
     adapter: codexMetricsAdapter,
   },
-  runModes: [],
-  defaultRunMode: '',
+  runModes: [
+    { id: 'danger-full-access', semantic: 'auto', queryValue: 'danger-full-access', descriptionKey: 'settings.sandbox.fullAccessDesc' },
+    { id: 'read-only', semantic: 'readOnly', queryValue: 'read-only' },
+  ],
+  defaultRunMode: 'danger-full-access',
   toolbar: {
-    runMode: false,
+    runMode: true,
     effort: true,
     sessionOptions: true,
   },
@@ -173,29 +176,6 @@ export const codexPanelProfile = createCliAgentPanelProfile({
         },
         set(ctx, value) {
           if (ctx?.tab) ctx.tab.networkAccessEnabled = !!value
-        },
-      },
-      {
-        id: 'sandboxMode',
-        kind: 'select',
-        labelKey: 'agent.fileAccess',
-        options: [
-          { id: 'read-only', labelKey: 'settings.sandbox.readOnlyShort' },
-          {
-            id: 'workspace-write',
-            labelKey: 'settings.sandbox.workspaceWriteShort',
-            visible: (_ctx, current) => current === 'workspace-write',
-          },
-          { id: 'danger-full-access', labelKey: 'settings.sandbox.fullAccessShort' },
-        ],
-        get(ctx) {
-          return ctx?.tab?.sandboxMode ?? ctx?.defaults?.defaultSandboxMode ?? 'danger-full-access'
-        },
-        set(ctx, value) {
-          // workspace-write 因单向 stdin 架构无法处理审批，暂不可用
-          if (value === 'workspace-write') return false
-          if (!migrateSandboxValue(value)) return false
-          if (ctx?.tab) ctx.tab.sandboxMode = value
         },
       },
       {
@@ -258,6 +238,9 @@ export const codexPanelProfile = createCliAgentPanelProfile({
       configuredEffort,
       { cliVersion },
     ) || ''
+    const sandboxMode = codexRuntime.configDefaults.defaultSandboxMode === 'read-only'
+      ? 'read-only'
+      : 'danger-full-access'
     const defaults = {
       ...config,
       model: String(config.model || model || '').trim(),
@@ -265,6 +248,8 @@ export const codexPanelProfile = createCliAgentPanelProfile({
       modelOptions: Array.isArray(config.modelOptions) ? config.modelOptions : [],
       effort: normalizedEffort,
       thoughtLevel: normalizedEffort,
+      runMode: sandboxMode,
+      defaultSandboxMode: sandboxMode,
       authMode: 'apiKey',
       cliVersion,
     }
@@ -290,6 +275,13 @@ export const codexPanelProfile = createCliAgentPanelProfile({
     codexRuntime.cliVersion = cliVersion
     codexRuntime.lastDefaults = { ...current, ...deferred }
     return deferred
+  },
+  onRunModeChange({ tab, mode } = {}) {
+    if (!tab) return
+    const normalized = migrateSandboxValue(mode)
+    const sandboxMode = normalized === 'read-only' ? 'read-only' : 'danger-full-access'
+    tab.runMode = sandboxMode
+    tab.sandboxMode = sandboxMode
   },
   onModelChange({ tab, model } = {}) {
     if (!tab) return

@@ -259,10 +259,7 @@ const effortOptions = codeBuddyPanelProfile.effort.options.map(option => ({
   ...option,
   labelKey: option.labelKey || effortLabelKey(option.id),
 }))
-const permissionOptions = [
-  { id: 'readonly', labelKey: 'agent.runModeReadonly' },
-  { id: 'auto', labelKey: 'agent.runModeAuto' },
-]
+const permissionOptions = codeBuddyPanelProfile.runModes
 
 function showsEffortNote(api) {
   if (!codeBuddyPanelProfile.effort.apiKeyModeNote) return false

@@ -204,7 +204,7 @@ export function createNewCodexChat(project = null) {
     model: String(defaults.model || '').trim() || null,
     reasoningEffort: effort,
     effort,
-    runMode: 'default',
+    runMode: 'danger-full-access',
     sandboxMode: migrateSandboxValue(configDefaults.defaultSandboxMode) || 'danger-full-access',
     networkAccessEnabled: configDefaults.defaultNetworkAccess !== false,
     webSearchMode: ['disabled', 'cached', 'live'].includes(configDefaults.defaultWebSearch) ? configDefaults.defaultWebSearch : 'disabled',

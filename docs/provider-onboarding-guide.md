@@ -130,6 +130,8 @@ providers + activeIdx
 
 不得用别家的静态列表兜底，也不得把静态 fallback 标记为运行时 ready。
 
+运行模式的公共显示语义由 `agentCommon/utils/runModePresentation.mjs` 定义。Provider 在 `runModes` 用 `semantic` 声明真实支持项，保持自己的存储 id 与 transport 映射；自动模式若声明则必须排第一并作为缺省/非法值 fallback。不得把 native id、原生英文枚举或 i18n key 直接当用户文案，也不得为追求四家一致而虚构计划、只读或自动审批能力。
+
 ### 5.2 Reasoning 是必查能力
 
 新 Provider 必须给出思考强度的证据和映射，不得在尚未调研时写 `source:'none'`。

@@ -655,18 +655,16 @@ test('renderer and main-process antigravity strings exist in Chinese and English
   const required = [
     'antigravityDesc', 'antigravitySendPlaceholder', 'antigravityHistoryTailOnly',
     'usageMethodHint', 'geminiEndpointHint', 'antigravitySubscriptionHint',
-    'antigravityRuntimeLoadFailed', 'antigravityCliNote',
-    'antigravityRunModeDefault', 'antigravityRunModeAcceptEdits',
-    'antigravityRunModeAuto', 'antigravityRunModeAutoDesc', 'antigravityRunModePlan',
+    'antigravityRuntimeLoadFailed', 'antigravityCliNote', 'antigravityRunModeAutoDesc',
   ]
   for (const key of required) {
     assert.ok(zh.agent[key], `zh agent.${key}`)
     assert.ok(en.agent[key], `en agent.${key}`)
   }
-  assert.match(zh.agent.antigravityRunModeAutoDesc, /宿主.*自动(批准|允许)|自动(批准|允许).*权限/)
-  assert.match(zh.agent.antigravityRunModeAutoDesc, /不是.*原生|非.*原生/)
-  assert.match(en.agent.antigravityRunModeAutoDesc, /host/i)
-  assert.match(en.agent.antigravityRunModeAutoDesc, /not.*native|native.*not/i)
+  assert.equal(zh.agent.antigravityRunModeAutoDesc, '自动批准权限请求')
+  assert.equal(en.agent.antigravityRunModeAutoDesc, 'Approve permission requests automatically')
+  assert.doesNotMatch(zh.agent.antigravityRunModeAutoDesc, /accept-edits|native auto|原生 auto/i)
+  assert.doesNotMatch(en.agent.antigravityRunModeAutoDesc, /accept-edits|native auto/i)
   for (const key of ['antigravityCheck', 'antigravityManualPath', 'antigravityNewVersionMsg']) {
     assert.ok(zh.settings[key], `zh settings.${key}`)
     assert.ok(en.settings[key], `en settings.${key}`)

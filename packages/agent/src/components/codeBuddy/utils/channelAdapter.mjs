@@ -5,7 +5,7 @@ import { genericRead, genericWrite, validateChannelDraft } from '../../agentComm
 import { keepModelEntries, toModelIds } from '../../agentCommon/utils/channelFormModel.mjs'
 
 export const CODEBUDDY_API_FORMATS = Object.freeze(['openai-completions', 'openai-responses'])
-export const CODEBUDDY_PERMISSION_MODES = Object.freeze(['readonly', 'auto'])
+export const CODEBUDDY_PERMISSION_MODES = Object.freeze(['auto', 'readonly'])
 
 function cloneJson(value) {
   if (value == null || typeof value !== 'object') return value

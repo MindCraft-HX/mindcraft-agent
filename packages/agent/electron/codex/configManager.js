@@ -262,15 +262,15 @@ function createCodexConfigManager(opts = {}) {
 
   // ---- Sandbox ----
 
-  const CODEX_SANDBOX_MODES = ['read-only', 'workspace-write', 'danger-full-access']
+  const CODEX_SANDBOX_MODES = ['read-only', 'danger-full-access']
   const CODEX_SANDBOX_MIGRATE = {
     read_only: 'read-only',
-    ask: 'workspace-write',
+    ask: 'danger-full-access',
     allow_all: 'danger-full-access',
   }
 
   function readSandboxMode() {
-    if (!Conf) return 'workspace-write'
+    if (!Conf) return 'danger-full-access'
     try {
       const conf = new Conf({ name: 'mindcraft-codex' })
       const mode = conf.get('sandboxMode')
@@ -282,7 +282,7 @@ function createCodexConfigManager(opts = {}) {
         return CODEX_SANDBOX_MIGRATE[old]
       }
     } catch (_) {}
-    return 'workspace-write'
+    return 'danger-full-access'
   }
 
   return {

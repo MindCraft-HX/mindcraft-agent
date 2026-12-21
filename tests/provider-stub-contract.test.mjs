@@ -149,9 +149,9 @@ const stubProfile = createCliAgentPanelProfile({
     thinking: true,
   },
   runModes: [
-    { id: 'ask', labelKey: 'agent.runModeAskBeforeEdits' },
-    { id: 'auto', labelKey: 'agent.runModeEditAutomatically' },
-    { id: 'plan', labelKey: 'agent.runModePlanMode' },
+    { id: 'ask', semantic: 'ask' },
+    { id: 'auto', semantic: 'auto' },
+    { id: 'plan', semantic: 'plan' },
   ],
   defaultRunMode: 'auto',
   effort: { source: 'static', options: ['low', 'medium', 'high'] },

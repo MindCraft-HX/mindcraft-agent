@@ -3468,9 +3468,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                   if (ownedSession) ownedSession.runMode = 'edit_automatically'
                   return { behavior: 'allow', updatedInput: input }
                 }
-                if (getOwnedSession()?.runMode === 'edit_automatically') {
-                  return { behavior: 'allow', updatedInput: input }
-                }
+                // acceptEdits / auto 由 SDK 原生权限模式处理；这里不能再把 acceptEdits
+                // 扩大成“所有工具自动允许”，终端、MCP 等仍按原生规则或用户审批执行。
                 if (permissionPolicy === 'allow_all') {
                   return { behavior: 'allow', updatedInput: input }
                 }

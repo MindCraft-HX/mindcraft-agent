@@ -9,6 +9,12 @@ const { filterAcpSessionsByCwd } = require('./historyReader')
 const { setEnvironmentKey } = require('../shared/envCredentials')
 const { filterSessionCapabilities, filterSessionUpdate } = require('./sessionModels')
 const { DEFAULT_TURN_IDLE_TIMEOUT_MS } = require('../shared/turnIdleTimeout')
+const { normalizeAntigravityRunMode } = require('../db/providerStorage/antigravityShape')
+
+function toAcpModeId(runMode) {
+  const normalized = normalizeAntigravityRunMode(runMode)
+  return normalized === 'auto' ? 'accept-edits' : normalized
+}
 
 const OAUTH_STDERR_PATTERN = /Authentication required|Please visit the URL/i
 
@@ -294,7 +300,7 @@ class AntigravityAcpTransport extends EventEmitter {
     }
     let state = this.client.getSessionState(this.sessionId) || {}
     // auto 是 MindCraft 的宿主自动批准模式，不是 ACP modeId；底层只用真实支持的 accept-edits。
-    const acpRunMode = runMode === 'auto' ? 'accept-edits' : runMode
+    const acpRunMode = runMode ? toAcpModeId(runMode) : ''
     if (acpRunMode && accept('runMode', 'run mode', state.modes?.availableModes, acpRunMode, state.modes?.currentModeId)) {
       await this.client.setMode({ sessionId: this.sessionId, modeId: acpRunMode })
     }
@@ -331,7 +337,7 @@ class AntigravityAcpTransport extends EventEmitter {
     return { ...this.getCapabilities(), ignored }
   }
 
-  setMode(modeId) { return this.client.setMode({ sessionId: this.sessionId, modeId: modeId === 'auto' ? 'accept-edits' : modeId }) }
+  setMode(modeId) { return this.client.setMode({ sessionId: this.sessionId, modeId: toAcpModeId(modeId) }) }
   setModel(modelId) { return this.client.setModel({ sessionId: this.sessionId, modelId }) }
   setConfigOption(configId, value) { return this.client.setConfigOption({ sessionId: this.sessionId, configId, value }) }
 
@@ -469,6 +475,7 @@ module.exports = {
   AntigravityTransportManager,
   antigravityConfigFingerprint,
   buildAntigravityAcpEnv,
+  toAcpModeId,
   publicTransportError,
   agyError,
 }

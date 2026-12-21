@@ -215,6 +215,8 @@ function applyRestoredCodexFields(chat, rawChat, summary, { isSummaryBuild }) {
   chat.sandboxMode = migrateSandboxValue(c.sandboxMode || c.sandboxLevel)
     || migrateSandboxValue(defaults.defaultSandboxMode)
     || 'danger-full-access'
+  chat.runMode = chat.sandboxMode === 'read-only' ? 'read-only' : 'danger-full-access'
+  chat.sandboxMode = chat.runMode
   chat.networkAccessEnabled = typeof c.networkAccessEnabled === 'boolean'
     ? c.networkAccessEnabled
     : defaults.defaultNetworkAccess !== false
@@ -267,16 +269,9 @@ const BRIDGE_NAMES = [
 let installedBridges = []
 
 export function buildCodexShellProfile(baseProfile) {
-  const hiddenRunMode = {
-    id: 'default',
-    labelKey: 'agent.execMode',
-    queryValue: 'danger-full-access',
-  }
   return {
     ...baseProfile,
-    runModes: [hiddenRunMode],
-    defaultRunMode: 'default',
-    toolbar: { ...(baseProfile.toolbar || {}), runMode: false },
+    toolbar: { ...(baseProfile.toolbar || {}), runMode: true },
     query: { ...(baseProfile.query || {}), runModeField: 'sandboxMode' },
   }
 }
@@ -484,7 +479,7 @@ async function handleAgentQuery(payload = {}) {
     cwd: String(project?.cwd || payload.cwd || ''),
     sessionId: String(payload.sessionId || ''),
     sessionName: typeof tab.name === 'string' ? tab.name : '',
-    sandboxMode: String(tab.sandboxMode || ''),
+    sandboxMode: String(payload.sandboxMode || tab.sandboxMode || ''),
     networkAccessEnabled: Boolean(tab.networkAccessEnabled),
     webSearchMode: String(tab.webSearchMode || ''),
     model: String(tab.model || ''),

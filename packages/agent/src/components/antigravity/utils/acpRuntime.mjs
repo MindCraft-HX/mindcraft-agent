@@ -1,3 +1,9 @@
+const ACP_RUN_MODE_SEMANTICS = Object.freeze({
+  default: 'ask',
+  'accept-edits': 'acceptEdits',
+  plan: 'plan',
+})
+
 function optionValue(option) {
   return String(option?.value ?? option?.id ?? option?.modelId ?? '')
 }
@@ -108,9 +114,10 @@ export function deriveAcpRunModes(capabilities) {
     : (Array.isArray(cap.modes?.availableModes) ? cap.modes.availableModes : [])
   return source.map(option => ({
     id: optionValue(option),
+    semantic: ACP_RUN_MODE_SEMANTICS[optionValue(option)],
     name: optionName(option),
     description: option?.description || '',
-  })).filter(option => option.id && option.id !== 'auto')
+  })).filter(option => option.id && option.semantic)
 }
 
 export function normalizeChannelModelIds(channelModels) {

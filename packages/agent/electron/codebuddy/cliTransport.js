@@ -18,6 +18,12 @@ const PERMISSION_MODES = Object.freeze({
   READONLY: 'readonly',
 });
 
+function normalizeCodebuddyPermissionMode(value) {
+  return String(value || '').trim() === PERMISSION_MODES.READONLY
+    ? PERMISSION_MODES.READONLY
+    : PERMISSION_MODES.AUTO;
+}
+
 /**
  * API Key 模式下可以放心使用的基址：带主机名的 http / https 地址。
  *
@@ -136,7 +142,7 @@ function buildCodebuddyCliArgs({
     args.push('--context-window', contextWindowValue);
   }
   if (threadId) args.push('-r', threadId);
-  if (permissionMode === PERMISSION_MODES.AUTO) args.push('-y');
+  if (normalizeCodebuddyPermissionMode(permissionMode) === PERMISSION_MODES.AUTO) args.push('-y');
   const dirs = capabilities?.additionalDirectories !== false && Array.isArray(additionalDirectories)
     ? additionalDirectories
     : [];
@@ -280,4 +286,5 @@ module.exports = {
   buildResponsesProductConfig,
   isResponsesApi,
   PERMISSION_MODES,
+  normalizeCodebuddyPermissionMode,
 };

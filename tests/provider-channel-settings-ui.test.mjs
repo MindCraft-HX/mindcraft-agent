@@ -106,7 +106,7 @@ test('legacy callers keep their Antigravity / WorkBuddy draft and save semantics
     legacySettingsSource.indexOf('const legacyPermissionOptions ='),
   )
   assert.deepEqual([...legacyOptions.matchAll(/\{ id: '([^']+)'/g)].map(match => match[1]),
-    ['default', 'accept-edits', 'auto', 'plan'])
+    ['auto', 'accept-edits', 'default', 'plan'])
   const { legacyRead, legacyWrite } = loadLegacyAdapter(legacySettingsSource)
 
   // Antigravity: effort ↔ thoughtLevel、runMode 归一、noProxy 缺省 true、api 不写
@@ -433,9 +433,9 @@ test('every message key used by the shared channel manager, form and field compo
     'settings.namePlaceholder', 'settings.remarkOptional', 'settings.apiUrl',
     'settings.apiKeyHintUnified', 'settings.applyApiKey', 'agent.apiFormat',
     'agent.followSessionDefault', 'agent.thinkingEffort', 'agent.antigravityDefaultRunMode',
-    'agent.cbDefaultRunMode', 'agent.antigravityRunModeDefault', 'agent.antigravityRunModeAcceptEdits',
-    'agent.antigravityRunModeAuto', 'agent.antigravityRunModeAutoDesc',
-    'agent.antigravityRunModePlan', 'agent.runModeReadonly', 'agent.runModeAuto',
+    'agent.cbDefaultRunMode', 'agent.runModeAskBeforeEdits', 'agent.runModeEditAutomatically',
+    'agent.runModeAcceptEditsDesc', 'agent.antigravityRunModeAutoDesc',
+    'agent.runModePlanMode', 'agent.runModeReadonly', 'agent.runModeAuto',
     'agent.antigravityNoProxy', 'agent.antigravityBaseUrl', 'agent.cbBaseUrl',
     'agent.geminiEndpointHint', 'agent.cbEndpointHint', 'agent.cbEndpointHintResponses',
     'agent.modelIdPlaceholder', 'settings.modelNamePlaceholder',

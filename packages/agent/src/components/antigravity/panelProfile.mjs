@@ -146,10 +146,10 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     adapter: antigravityMetricsAdapter,
   },
   runModes: [
-    { id: 'default', labelKey: 'agent.antigravityRunModeDefault' },
-    { id: 'accept-edits', labelKey: 'agent.antigravityRunModeAcceptEdits' },
-    { id: 'auto', labelKey: 'agent.antigravityRunModeAuto', descriptionKey: 'agent.antigravityRunModeAutoDesc' },
-    { id: 'plan', labelKey: 'agent.antigravityRunModePlan' },
+    { id: 'auto', semantic: 'auto', descriptionKey: 'agent.antigravityRunModeAutoDesc' },
+    { id: 'accept-edits', semantic: 'acceptEdits' },
+    { id: 'default', semantic: 'ask' },
+    { id: 'plan', semantic: 'plan' },
   ],
   defaultRunMode: 'auto',
   // Suggestions for when the session capabilities are unavailable (AGY default-model verification report §4.1,
@@ -213,8 +213,7 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     const options = !runtime.options.length || runtime.options.some(option => option.id === 'auto')
       ? runtime.options
       : [...runtime.options.filter(option => option.id !== 'plan'), {
-        id: 'auto', name: 'Auto (host approval)',
-        labelKey: 'agent.antigravityRunModeAuto', descriptionKey: 'agent.antigravityRunModeAutoDesc',
+        id: 'auto', semantic: 'auto', descriptionKey: 'agent.antigravityRunModeAutoDesc',
       }, ...runtime.options.filter(option => option.id === 'plan')]
     return { ...runtime, options, currentValue: tab?.runMode === 'auto' ? 'auto' : runtime.currentValue }
   },
