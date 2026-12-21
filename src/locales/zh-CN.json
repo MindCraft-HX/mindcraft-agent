@@ -1002,7 +1002,7 @@
 		"loginPasteSection": "粘贴授权码",
 		"antigravitySendPlaceholder": "发送给 Antigravity…",
 		"antigravityRunModeDefault": "默认",
-		"antigravityRunModeAcceptEdits": "接受编辑",
+		"antigravityRunModeAcceptEdits": "接受编辑（其他工具仍询问）",
 		"antigravityRunModePlan": "计划",
 		"antigravityAutoCompactDesc": "Antigravity 当前由 CLI 管理上下文压缩。",
 		"antigravityAutoCompacting": "Antigravity 正在压缩上下文…",

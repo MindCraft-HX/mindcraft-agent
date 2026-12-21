@@ -7,6 +7,7 @@ import {
 } from '../utils/permissionState.mjs'
 import {
   applyAcpRuntimeCapabilities,
+  applyAcpCurrentMode,
 } from '../utils/acpRuntime.mjs'
 import {
   ANTIGRAVITY_ITEM_TOOL_HANDLERS,
@@ -66,8 +67,7 @@ export function useAntigravityAgentStream(options) {
       return true
     }
     if (msg.subtype === 'mode') {
-      const mode = String(msg.currentModeId || '')
-      if (mode && mode !== 'auto') tab.runMode = mode
+      if (applyAcpCurrentMode(tab, msg.currentModeId)) throttledSave()
       return true
     }
     if (msg.subtype === 'session_info') {

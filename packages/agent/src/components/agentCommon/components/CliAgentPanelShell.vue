@@ -275,8 +275,8 @@
                   type="button"
                   class="mode-select run-mode-btn"
                   data-testid="composer-run-mode"
-                  :title="$t('agent.execMode')"
-                  :aria-label="$t('agent.execMode')"
+                  :title="currentRunModeTitle"
+                  :aria-label="currentRunModeTitle"
                   :aria-expanded="runModeMenuOpen ? 'true' : 'false'"
                   :disabled="!activeTab"
                   @click.stop="runModeMenuOpen = !runModeMenuOpen"
@@ -2120,7 +2120,10 @@ function setRunMode(mode) {
   const tab = activeTab.value
   if (!tab) return
   const next = resolveRunMode(profile, mode).id
-  if (tab.runMode === next) return
+  const liveMode = String(profile.getRunModeRuntime?.({ tab })?.currentValue || '')
+  // tab 里保存的是用户选择，liveMode 才是 ACP 当前值；两者不一致时，即使用户再次点同一个
+  // 选项也要重新 set_mode（例如 resume 后或只读探测曾给出另一个会话的 default）。
+  if (tab.runMode === next && (!liveMode || liveMode === next)) return
   tab.runMode = next
   profile.onRunModeChange?.({ tab, mode: next, invoke })
   saveHistory()
@@ -2774,6 +2777,11 @@ const currentRunModeLabel = computed(() => {
     || resolveRunMode(profile, activeTab.value?.runMode)
   if (!mode) return ''
   return mode.labelKey ? t(mode.labelKey) : (mode.name || mode.id)
+})
+// 鼠标悬停/辅助技术可读到真实 mode id（AGY：default / accept-edits / plan），不只显示翻译后的标签。
+const currentRunModeTitle = computed(() => {
+  const label = t('agent.execMode')
+  return currentRunModeId.value ? `${label}: ${currentRunModeId.value}` : label
 })
 function selectRunMode(modeId) {
   setRunMode(modeId)

@@ -1002,7 +1002,7 @@
 		"loginPasteSection": "Paste authorization code",
 		"antigravitySendPlaceholder": "Send to Antigravity…",
 		"antigravityRunModeDefault": "Default",
-		"antigravityRunModeAcceptEdits": "Accept edits",
+		"antigravityRunModeAcceptEdits": "Accept edits (other tools still ask)",
 		"antigravityRunModePlan": "Plan",
 		"antigravityAutoCompactDesc": "Antigravity context compaction is currently managed by the CLI.",
 		"antigravityAutoCompacting": "Antigravity is compacting context…",

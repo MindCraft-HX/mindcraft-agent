@@ -204,6 +204,24 @@ export function getAcpRuntimeSelectors(capabilities, selectedModel = '') {
   }
 }
 
+export function applyAcpCurrentMode(tab, modeId) {
+  if (!tab) return false
+  const mode = String(modeId || '')
+  if (!mode || mode === 'auto') return false
+  tab.runMode = mode
+  const cap = normalizeAcpCapabilities(tab._sessionCapabilities)
+  // modes 与 configOptions.mode 是同一份 ACP 状态的两个视图；只更新其中一个会让后续
+  // config_options_update 把 tab.runMode 回写成旧值。
+  tab._sessionCapabilities = {
+    ...cap,
+    modes: { ...cap.modes, currentModeId: mode },
+    configOptions: cap.configOptions.map(option => (
+      option?.id === 'mode' ? { ...option, currentValue: mode } : option
+    )),
+  }
+  return true
+}
+
 export function applyAcpRuntimeCapabilities(tab, source = {}) {
   if (!tab) return null
   tab._sessionCapabilities = normalizeAcpCapabilities(source)

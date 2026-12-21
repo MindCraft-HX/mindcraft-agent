@@ -17,6 +17,7 @@ require.cache[electronPath] = { id: electronPath, filename: electronPath, loaded
 
 const { createAntigravityAgent, toAcpPromptContent } = require('../packages/agent/electron/antigravityAgent')
 const { ANTIGRAVITY_CHANNELS } = require('../packages/agent/electron/antigravity/channels')
+const { AntigravityAcpTransport } = require('../packages/agent/electron/antigravity/acpTransport')
 const { createAntigravityRuntimeConfig } = require('../packages/agent/electron/antigravity/runtimeConfig')
 
 function capabilities() {
@@ -99,8 +100,8 @@ function memoryConf() {
   return { get: (key, fallback) => values.has(key) ? values.get(key) : fallback, set: (key, value) => values.set(key, value), values }
 }
 
-function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode = '', loginHostFactory, getFullEnvImpl, probeLoginStatusImpl, logoutImpl, authWindowOpenerFactory, ignoredSelections = [] } = {}) {
-  const manager = new FakeManager()
+function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode = '', loginHostFactory, getFullEnvImpl, probeLoginStatusImpl, logoutImpl, authWindowOpenerFactory, ignoredSelections = [], manager: providedManager = null } = {}) {
+  const manager = providedManager || new FakeManager()
   if (closeImpl) manager.closeImpl = closeImpl
   manager.ignoredSelections = ignoredSelections
   const conf = memoryConf()
@@ -168,6 +169,75 @@ test('agent: production handler completes streaming, dynamic capabilities, metri
   assert.ok(metrics.every(item => item.payload.model === 'model-a'), 'metrics never re-emit the stale legacy model id')
   assert.equal(h.agent.listActiveRuns().length, 0)
   assert.equal(h.logEntries.some(entry => entry._historyReplay), false)
+  await h.agent.resetAntigravityRuntime()
+})
+
+test('agent: a resumed ACP session reapplies the tab runMode through the real transport set_mode call', async () => {
+  const sessionId = 'existing-cli-session'
+  const state = {
+    sessionId,
+    models: { currentModelId: 'model-a-low', availableModels: [{ modelId: 'model-a-low' }] },
+    modes: { currentModeId: 'default', availableModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }] },
+    configOptions: [
+      { id: 'model', currentValue: 'model-a', options: [{ value: 'model-a' }] },
+      { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }] },
+      { id: 'mode', currentValue: 'default', options: [{ value: 'default' }, { value: 'accept-edits' }, { value: 'plan' }] },
+    ],
+  }
+  const calls = []
+  const client = Object.assign(new EventEmitter(), {
+    connection: Object.assign(new EventEmitter(), { child: { stderr: new EventEmitter() }, terminateCalls: 0, terminate() { this.terminateCalls += 1; return true } }),
+    permission: { cancelAll: () => 0 },
+    async initialize() { calls.push(['initialize']); return { protocolVersion: 1, agentInfo: { version: '1.5.31' }, authMethods: [{ id: 'gemini-api-key' }] } },
+    async authenticate(params) { calls.push(['authenticate', params]); return {} },
+    async loadSession(params) { calls.push(['load', params]); return structuredClone(state) },
+    async newSession() { throw new Error('resume must not create a new session') },
+    getSessionState() { return state },
+    async setMode(params) {
+      calls.push(['mode', params])
+      state.modes = { ...state.modes, currentModeId: params.modeId }
+      state.configOptions = state.configOptions.map(option => option.id === 'mode' ? { ...option, currentValue: params.modeId } : option)
+      this.emit('sessionUpdate', { sessionId: params.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: params.modeId } })
+      return {}
+    },
+    async setConfigOption(params) { calls.push(['config', params]); return { configOptions: state.configOptions } },
+    async setModel(params) { calls.push(['model', params]); return {} },
+    async prompt(params) { calls.push(['prompt', params]); return { stopReason: 'end_turn' } },
+    async close() { calls.push(['close']); this.connection.emit('close', {}) },
+  })
+  const transport = new AntigravityAcpTransport({
+    executablePath: '/agy',
+    runtime: { authMode: 'apiKey', apiKey: 'secret', baseUrl: 'https://proxy.invalid/antigravity' },
+    env: {},
+    clientFactory: () => client,
+  })
+  const manager = {
+    get: () => transport,
+    acquire: () => transport,
+    unblockConfiguration: () => {},
+    close: async () => transport.close(),
+    closeAll: async () => transport.close(),
+  }
+  const h = harness({ runtime: { runMode: 'default' }, manager })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  const accepted = await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+    sessionId: 'antigravity-session-resume-mode', cwd: process.cwd(), prompt: 'continue',
+    cliSessionId: sessionId, runMode: 'accept-edits', permissionPolicy: 'callback',
+  })
+  assert.equal(accepted.accepted, true)
+  const done = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-resume-mode')
+  assert.equal(done.payload.reason, 'completed')
+  const sequence = calls.map(call => call[0])
+  assert.ok(sequence.indexOf('load') >= 0, 'resume uses session/load')
+  assert.ok(sequence.indexOf('load') < sequence.indexOf('mode'), 'set_mode runs after session/load')
+  assert.ok(sequence.indexOf('mode') < sequence.indexOf('prompt'), 'set_mode runs before the resumed turn prompt')
+  assert.deepEqual(calls.find(call => call[0] === 'mode')[1], { sessionId, modeId: 'accept-edits' })
+  assert.equal(sequence.includes('new'), false, 'a successful load must not create a new session')
+  const messages = h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE).map(item => item.payload.msg)
+  const init = messages.find(message => message.subtype === 'init')
+  assert.equal(init.resumed, true)
+  assert.equal(init.modes.currentModeId, 'accept-edits', 'the resumed session reports the reapplied mode after set_mode')
+  assert.ok(messages.some(message => message.subtype === 'mode' && message.currentModeId === 'accept-edits'))
   await h.agent.resetAntigravityRuntime()
 })
 

@@ -5,6 +5,8 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 
 import {
+  applyAcpRuntimeCapabilities,
+  applyAcpCurrentMode,
   deriveAcpModelOptions,
   deriveAcpRunModes,
   deriveAcpThoughtLevels,
@@ -650,6 +652,40 @@ test('Antigravity account-mode runtime capabilities come from ACP probing before
     ['default', 'accept-edits', 'plan'],
   )
   assert.ok(antigravityPanelProfile.getEffortRuntime({ tab: freshTab, capabilities: loaded }).options.length > 0)
+})
+
+test('read-only capability probes preserve a restored runMode; set_mode responses and notifications keep the real ACP mode', async () => {
+  const capabilities = runtimeWithAllThoughtLevels()
+  capabilities.modes.currentModeId = 'default'
+  const restored = { runMode: 'accept-edits', model: 'gemini-4-neon', _modelExplicit: true }
+  antigravityPanelProfile.applyRuntimeCapabilities(restored, capabilities, { preserveSelection: true })
+  assert.equal(restored.runMode, 'accept-edits', 'an ephemeral default-mode probe must not overwrite the restored selection')
+
+  const tab = { sessionId: 'antigravity-session-mode', runMode: 'default', _sessionCapabilities: structuredClone(capabilities) }
+  await antigravityPanelProfile.onRunModeChange({
+    tab, mode: 'accept-edits',
+    invoke: async () => ({ ok: true, modes: { ...capabilities.modes, currentModeId: 'accept-edits' } }),
+  })
+  assert.equal(tab.runMode, 'accept-edits')
+  assert.equal(tab._sessionCapabilities.modes.currentModeId, 'accept-edits')
+
+  const source = fs.readFileSync('packages/agent/src/components/antigravity/composables/useAntigravityAgentStream.js', 'utf8')
+  const start = source.indexOf('  function handleSystemMessage(')
+  const end = source.indexOf('\n  const stream =', start)
+  assert.ok(start >= 0 && end > start)
+  const handleSystemMessage = new Function(
+    'applyAcpRuntimeCapabilities', 'applyAcpCurrentMode', 't', 'te', 'onNewMessage', 'errorText',
+    `${source.slice(start, end)}\nreturn handleSystemMessage;`,
+  )(applyAcpRuntimeCapabilities, applyAcpCurrentMode, key => key, () => true, () => {}, () => '')
+  let saves = 0
+  const handled = handleSystemMessage({
+    tab, msg: { subtype: 'mode', currentModeId: 'plan' }, nextMsgId: () => 1,
+    throttledScroll: () => {}, throttledSave: () => { saves += 1 },
+  })
+  assert.equal(handled, true)
+  assert.equal(tab.runMode, 'plan')
+  assert.equal(tab._sessionCapabilities.modes.currentModeId, 'plan', 'later config option updates must not resurrect the old mode')
+  assert.equal(saves, 1, 'the ACP-confirmed mode is persisted with the tab')
 })
 
 test('AGY login maps sanitized CLI failures to clear i18n messages and keeps invalid-code retry actionable', () => {

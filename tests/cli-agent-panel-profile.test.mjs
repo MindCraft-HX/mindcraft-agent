@@ -124,8 +124,9 @@ test('runtime mode and effort hooks receive the selected tab and profile IPC inv
   }
   const calls = []
   const profile = {
-    runModes: [{ id: 'default' }, { id: 'plan' }],
+    runModes: [{ id: 'default' }, { id: 'accept-edits' }, { id: 'plan' }],
     defaultRunMode: 'default',
+    getRunModeRuntime: ({ tab }) => ({ currentValue: tab._acpMode || '' }),
     onRunModeChange: event => calls.push(['mode', event]),
     onEffortChange: event => calls.push(['effort', event]),
   }
@@ -148,6 +149,12 @@ test('runtime mode and effort hooks receive the selected tab and profile IPC inv
   assert.equal(calls[0][1].invoke, invoke)
   assert.equal(calls[2][1].effort, 'high')
   assert.equal(calls[2][1].tab, activeTab.value)
+
+  activeTab.value.runMode = 'accept-edits'
+  activeTab.value._acpMode = 'default'
+  setRunMode('accept-edits')
+  assert.deepEqual(calls.slice(-2).map(call => call[0]), ['mode', 'save'], 'selecting the persisted mode again reasserts it when the live ACP mode differs')
+  assert.equal(calls.at(-2)[1].mode, 'accept-edits')
 })
 
 // ── 对称统一契约 §1：新增字段、缺省与校验 ──

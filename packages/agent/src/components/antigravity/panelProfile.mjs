@@ -8,6 +8,7 @@ import { useAntigravityHistory } from './composables/useAntigravityHistory.js'
 import { antigravityEventsToMessages } from './utils/historyEvents.mjs'
 import {
   applyAcpRuntimeCapabilities,
+  applyAcpCurrentMode,
   getAcpRuntimeSelectors,
   getChannelFilteredAcpSelectors,
   normalizeChannelModelIds,
@@ -77,8 +78,13 @@ function channelModelsFromDefaults(defaults) {
 async function updateRuntimeSelection(request, tab) {
   try {
     const result = await request
-    if (Array.isArray(result?.configOptions)) {
-      applyAcpRuntimeCapabilities(tab, { ...tab?._sessionCapabilities, configOptions: result.configOptions })
+    if (Array.isArray(result?.configOptions) || result?.modes) {
+      applyAcpRuntimeCapabilities(tab, {
+        ...tab?._sessionCapabilities,
+        ...(Array.isArray(result?.configOptions) ? { configOptions: result.configOptions } : {}),
+        ...(result?.modes ? { modes: result.modes } : {}),
+      })
+      if (result?.modes?.currentModeId) applyAcpCurrentMode(tab, result.modes.currentModeId)
     }
     if (result?.ok === false) console.warn('[antigravity] runtime selection rejected:', result.reason || 'unknown')
     return result
@@ -219,9 +225,15 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   applyRuntimeCapabilities(tab, capabilities, { preserveSelection = false } = {}) {
     if (!tab || !capabilities) return null
     const explicitModel = preserveSelection && tab._modelExplicit ? String(tab.model || '').trim() : ''
+    const restoredRunMode = preserveSelection ? String(tab.runMode || '').trim() : ''
     const selectors = applyAcpRuntimeCapabilities(tab, capabilities)
     if (explicitModel && selectors?.model?.options?.some(option => option.id === explicitModel)) {
       tab.model = explicitModel
+    }
+    // 这里的数据可能来自只读的临时 ACP 探测会话（通常 default），不是本 tab 的真实会话。
+    // 恢复 tab 时保留其持久化模式；真正 session/new/load 的 init 仍会以 ACP 当前 mode 为准。
+    if (restoredRunMode && selectors?.runMode?.options?.some(option => option.id === restoredRunMode)) {
+      tab.runMode = restoredRunMode
     }
     return selectors
   },
