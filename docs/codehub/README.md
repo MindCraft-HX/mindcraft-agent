@@ -14,6 +14,7 @@
 | Token Metrics | [../token-metrics-contract.md](../token-metrics-contract.md) | Provider 翻译层、标准样本、状态归属、表示层及各 Provider 计算契约 |
 | Metrics 实施备注 | [../token-metrics.md](../token-metrics.md) | 当前实现约束与调试入口，不另建一套公式 |
 | 迁移与兼容 | [migration-plan.md](./migration-plan.md) | Claude Code / Codex 防回归、分阶段迁移、门禁和回退 |
+| 打包 runbook | [packaging.md](./packaging.md) | 会话型打包：同源测试证据复用 + 打包增量验收（唯一权威） |
 | 项目级架构 | [../agent-architecture.md](../agent-architecture.md) | Host、Main、Preload、Renderer、会话身份和数据归属 |
 | 运行时依赖 | [../provider-runtime-dependency-policy.md](../provider-runtime-dependency-policy.md) | SDK、外部 CLI、传输协议与升级政策 |
 
