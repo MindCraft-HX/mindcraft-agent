@@ -95,6 +95,11 @@ const {
 // 本模块不与 orchestrator 内部互相 require（orchestrator 通过 dep 契约回调），
 // 依赖方向单向，无环。
 const orchestrator = require('./shared/orchestrator');
+const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer');
+const {
+  buildCodebuddyOrchestratorMcpConfig,
+  writeCodebuddyOrchestratorMcpConfig,
+} = require('./codebuddy/orchestratorMcp');
 
 // ---- 运行时配置（Conf，P2 换 SQLite providers 权威层） ----
 
@@ -269,6 +274,99 @@ let logoutHostInstance = null;
 const TURN_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 let turnIdleTimeoutMs = TURN_IDLE_TIMEOUT_MS;
 
+// ---- 会话编排 MCP（WorkBuddy/CodeBuddy 作为指挥官；与 AGY/CodeX 同桥同权限矩阵） ----
+
+function readOrchestrationEnabled() {
+  try { return require('./settingsFacade').getOrchestrationEnabled(); } catch (_) { return true; }
+}
+
+let orchestratorBridge = null;
+let orchestratorBridgePromise = null;
+let orchestratorBridgeGeneration = 0;
+let orchestrationOptions = {
+  getOrchestrationEnabled: readOrchestrationEnabled,
+  orchestratorBridgeFactory: startOrchestratorHttpBridge,
+};
+/** 本轮已写出、尚未清理的编排 MCP 临时配置（reset 时兜底清理） */
+const pendingOrchestratorMcpCleanups = new Set();
+
+async function ensureCodebuddyOrchestratorBridge() {
+  if (orchestratorBridge) return orchestratorBridge;
+  if (!orchestratorBridgePromise) {
+    const generation = orchestratorBridgeGeneration;
+    const promise = Promise.resolve().then(() => {
+      if (typeof orchestrator.dispatchOrchestratorTool !== 'function'
+        || typeof orchestrator.describeOrchestratorTools !== 'function') {
+        throw Object.assign(new Error('orchestrator core is unavailable'), { code: 'ORCHESTRATOR_CORE_UNAVAILABLE' });
+      }
+      return orchestrationOptions.orchestratorBridgeFactory({
+        dispatch: orchestrator.dispatchOrchestratorTool,
+        describeTools: orchestrator.describeOrchestratorTools,
+        log: message => console.log(`[codebuddy-orchestrator] ${message}`),
+      });
+    }).then((bridge) => {
+      if (generation !== orchestratorBridgeGeneration) {
+        try { Promise.resolve(bridge?.stop?.()).catch(() => {}); } catch (_) {}
+        throw Object.assign(new Error('orchestrator bridge was stopped'), { code: 'ORCHESTRATOR_BRIDGE_STOPPED' });
+      }
+      orchestratorBridge = bridge;
+      return bridge;
+    }).catch((error) => {
+      if (orchestratorBridgePromise === promise) orchestratorBridgePromise = null;
+      throw error;
+    });
+    orchestratorBridgePromise = promise;
+  }
+  return orchestratorBridgePromise;
+}
+
+async function prepareCodebuddyOrchestratorMcpConfig({ cwd, chatKey, orchestration }) {
+  if (!orchestrationOptions.getOrchestrationEnabled()) return null;
+  // 旧测试 / 裁剪构建里的 orchestrator stub 没有 HTTP bridge 所需导出：静默降级为无编排工具。
+  if (typeof orchestrator.dispatchOrchestratorTool !== 'function'
+    || typeof orchestrator.describeOrchestratorTools !== 'function') return null;
+  try {
+    const bridge = await ensureCodebuddyOrchestratorBridge();
+    const config = buildCodebuddyOrchestratorMcpConfig({ bridge, cwd, chatKey, orchestration });
+    const written = writeCodebuddyOrchestratorMcpConfig(config);
+    const cleanup = () => {
+      pendingOrchestratorMcpCleanups.delete(cleanup);
+      written.cleanup();
+    };
+    pendingOrchestratorMcpCleanups.add(cleanup);
+    return { path: written.filePath, cleanup };
+  } catch (error) {
+    if (error?.code !== 'ORCHESTRATOR_BRIDGE_STOPPED') {
+      // 不输出 ORCH_CTX / bridge token；注入失败只降级本轮编排工具，不阻断普通聊天。
+      console.warn('[codebuddy-orchestrator] MCP injection failed; continuing without orchestrator tools:', error?.code || error?.name || 'unknown');
+    }
+    return null;
+  }
+}
+
+function stopCodebuddyOrchestratorBridge() {
+  orchestratorBridgeGeneration += 1;
+  const bridge = orchestratorBridge;
+  orchestratorBridge = null;
+  orchestratorBridgePromise = null;
+  if (bridge?.stop) {
+    try { Promise.resolve(bridge.stop()).catch(() => {}); } catch (_) {}
+  }
+  // 仍在启动中的 bridge 由 ensureCodebuddyOrchestratorBridge().then 里按 generation 自行 stop。
+}
+
+function cleanupPendingOrchestratorMcpConfigs() {
+  for (const cleanup of [...pendingOrchestratorMcpCleanups]) {
+    try { cleanup(); } catch (_) {}
+  }
+  pendingOrchestratorMcpCleanups.clear();
+}
+
+// 进程退出兜底：未走完 finally 的临时配置也一并清理（token 随进程失效，文件不留盘）。
+if (typeof process !== 'undefined' && typeof process.once === 'function') {
+  process.once('exit', cleanupPendingOrchestratorMcpConfigs);
+}
+
 let sessionSeq = 0;
 function nextCodebuddySessionRunId() {
   sessionSeq += 1;
@@ -323,7 +421,12 @@ function codebuddyResumeFailureHint(cliSessionId) {
 
 // ---- IPC 注册 ----
 
-function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
+function setupCodebuddyCliHandlers({
+  getParentWindow = null,
+  getOrchestrationEnabled = readOrchestrationEnabled,
+  orchestratorBridgeFactory = startOrchestratorHttpBridge,
+} = {}) {
+  orchestrationOptions = { getOrchestrationEnabled, orchestratorBridgeFactory };
   // 环境检测 / 安装 / 路径选择
   registerCodebuddyEnvironmentIpc(ipcMain, {
     findGlobalCodebuddyPath,
@@ -896,6 +999,8 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
     // 旧会话重启后的第一条消息会 startThread 新开 CLI 会话、丢掉全部上下文。
     // P3 编排注入同样走该字段（目标未在渲染端打开过时内存无记录）。
     cliSessionId: cliSessionIdOverride,
+    // 编排派发的 turn 上下文：worker 只读（防递归），report 唤醒恢复写工具。
+    _orchestration: orchestrationOverride,
   } = {}) {
     const existing = codebuddySessions.get(sessionId);
     if (existing && !existing.streamClosed) {
@@ -1007,7 +1112,19 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
         transformerDone = true;
         doneReason = reason;
       };
+      let orchestratorMcp = null;
       try {
+        orchestratorMcp = await prepareCodebuddyOrchestratorMcpConfig({
+          cwd: resolvedCwd,
+          chatKey: String(sessionId || ''),
+          orchestration: orchestrationOverride && typeof orchestrationOverride === 'object'
+            ? orchestrationOverride
+            : null,
+        });
+        if (sessionState.abortRequested || abortController.signal.aborted) {
+          finalize('aborted');
+          return;
+        }
         const client = new CodebuddyCliClient({
           executablePath,
           apiKey: runtime.apiKey,
@@ -1023,6 +1140,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
           ...(effort ? { effort } : {}),
           ...(contextWindow ? { contextWindow } : {}),
           permissionMode,
+          ...(orchestratorMcp?.path ? { mcpConfigPath: orchestratorMcp.path } : {}),
         };
         const thread = prevCliId ? client.resumeThread(prevCliId, threadOptions) : client.startThread(threadOptions);
         const s = codebuddySessions.get(sessionId);
@@ -1163,6 +1281,7 @@ function setupCodebuddyCliHandlers({ getParentWindow = null } = {}) {
           });
         }
       } finally {
+        try { orchestratorMcp?.cleanup?.(); } catch (_) {}
         const cur = codebuddySessions.get(sessionId);
         if (cur && cur.runId === runId) {
           cur.streamClosed = true;
@@ -1414,6 +1533,8 @@ function resetCodebuddyRuntime() {
   loginHostInstance = null;
   try { logoutHostInstance?.cancel?.(); } catch (_) {}
   logoutHostInstance = null;
+  cleanupPendingOrchestratorMcpConfigs();
+  stopCodebuddyOrchestratorBridge();
   turnIdleTimeoutMs = TURN_IDLE_TIMEOUT_MS;
 }
 

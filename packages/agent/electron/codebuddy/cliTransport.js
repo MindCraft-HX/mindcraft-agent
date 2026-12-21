@@ -122,6 +122,7 @@ function buildCodebuddyCliArgs({
   additionalDirectories = [],
   capabilities = null,
   inputFormat = '',
+  mcpConfigPath = '',
 } = {}) {
   const args = ['-p', '--output-format', 'stream-json'];
   if (model) args.push('--model', model);
@@ -143,6 +144,9 @@ function buildCodebuddyCliArgs({
     if (directory) args.push('--add-dir', directory);
   }
   if (inputFormat) args.push('--input-format', inputFormat);
+  // 每轮编排 MCP 配置走独立临时文件。不传 --strict-mcp-config：实测该参数会
+  // 连同用户自己的 ~/.codebuddy/.mcp.json 一起禁掉，我们只追加自己的 server。
+  if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
   return args;
 }
 
