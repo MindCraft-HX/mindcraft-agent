@@ -1874,3 +1874,22 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - 增量截图对照（blue 主题，仅本轮相关 antigravity，源码 `pass12-blue` vs 打包 `wb12-blue`）：**19 张全部逐字节一致**（antigravity 16 + shared 3），0 差异、0 缺失；两次采集均 0 step errors、0 stale-frame。
 - 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（未运行 `smoke-provider-live.cjs`）。
 - 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
+
+### E.22 打包记录：`1.4.9-wb.13`（2026-12-21）
+
+- 版本号提交是 `8ba7a6d`（`chore(release): bump version to 1.4.9-wb.13`，三处版本一致），打包所用源码状态为 `296308a`（`fix(antigravity): avoid idle kills and preserve channel default model`，AGY/Codex/WorkBuddy 共享 10 分钟 idle 看门狗、AGY idle 随 ACP 活动重置且权限等待暂停、临时 ACP 探测不覆盖 API Key 渠道默认模型）。流程按 `docs/codehub/packaging.md` 执行。本轮在 `develop` 分支直接推进（ahead 1，origin/develop 起点 `296308a`）。
+- 命令：`npm run electron:build-beta-win`。产物是 `dist_electron/MindCraft-Agent Setup 1.4.9-wb.13.exe`（168552879 字节，sha256 `ed82bc6d1cf1dc9c0e308cbd9b14af99d449704fa068e5f1604aedb1cb09c1af`）和更新清单 `dist_electron/wb.yml`（通道 `wb`）。没有上传 COS。构建脚本去掉的两处末尾换行已补回；旧包 `1.4.9-wb.12` 已归档 `dist_electron/archive/`。
+- 全量门禁（在 `8ba7a6d` 上跑，日志 `test-results/wb13/`，不入库）：
+  - `npm test`：第一段 192 文件 2062 项，2061 通过 / 0 失败 / 0 cancelled / 1 跳过（环境符号链接）；第二段 50 文件 535 项全部通过；整体 PASS。
+  - `test:contract`：1852 / 1852。
+  - `npm run build` 通过。
+  - `test:e2e` 单次 36 通过 / 0 失败 / 0 跳过，退出码 0（每轮只跑一次）。
+  - **环境行尾副作用处理**：`core.autocrlf=true` 把工作区 `tests/baseline/metrics/**`、`tests/fixtures/**` 的样本/快照检出为 CRLF，导致首轮 `npm test` 两项 TurnStore golden、`test:contract` 10 项翻译层/Home 快照/内容锁失败（actual LF vs 磁盘 CRLF）。定位为环境行尾副作用（与本轮 AGY 改动无关）后，按 fixtures-lock 期望逐文件恢复行尾（19 个快照 LF、30 个真实录制样本 CRLF），重跑 `npm test` 与 `test:contract` 全绿；`git diff`/`git diff --cached` 为空（内容与索引一致，无可提交变更）。
+- 产物核验：`verify-asar.cjs` 711 个文件与工作区逐字节一致（0 多 0 少）；asar 内 package.json version=1.4.9-wb.13；exe 版本资源 ProductName=MindCraft-Agent、FileVersion=1.4.9-wb.13；`wb.yml` 的 version / url / size / sha512 与安装包实算一致。
+- 增量验收（按 runbook 只覆盖本轮变更）：
+  - 打包版隔离冒烟：win-unpacked exe 隔离 userData/HOME 启动，主进程 readyData.appVersion 与渲染端 `getAppVersion()` 均为 `1.4.9-wb.13`，主窗口加载正常，临时目录已清理。
+  - **AGY idle 与新对话模型**（用打包 exe 的 `ELECTRON_RUN_AS_NODE=1` 直接加载 app.asar 内模块）：17 / 17 检查通过——共享 idle 默认 600000ms、`normalizeTurnIdleTimeoutMs` 归一化（0/-1/NaN/undefined→默认，5000→5000）；acpTransport 的 resetIdle 监听 sessionUpdate/permissionRequest/permissionSettled、仅 `pendingPermissionRequests.size===0` 才武装 idle、超时置 idleTimedOut 并 abort；codexAgent/codebuddyAgent 共用同一默认；panelProfile 的 applyRuntimeCapabilities 保留 API Key 渠道默认模型（非 account 模式且未显式选模型时用 `defaults.model || tab.model`）。
+  - AGY idle/模型保留行为级聚焦测试（`turn-idle-timeout-policy`/`antigravity-transport`/`antigravity-agent`/`antigravity-renderer`）：70 / 70 通过。
+  - 增量截图对照（blue 主题，仅本轮相关 antigravity，源码 `pass13-blue` vs 打包 `wb13-blue`）：**19 张全部逐字节一致**（antigravity 16 + shared 3），0 差异、0 缺失；两次采集均 0 step errors、0 stale-frame。
+- 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（未运行 `smoke-provider-live.cjs`）。
+- 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
