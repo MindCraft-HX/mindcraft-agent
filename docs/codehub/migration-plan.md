@@ -1820,7 +1820,8 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - `npm test`：第一段 190 文件 2028 项，2025 通过 / 2 失败 / 0 cancelled / 1 跳过（环境符号链接）；第二段 50 文件 535 项全部通过。两项失败是既有断言/基线冲突：`Codex：SET_PROVIDERS 不生成官方 config.toml`（`cf0048e` 引入的启动自愈生成官方 config.toml，与旧断言相反）、`T3-B 平台文件没有按 provider id 写死的分支`（`5e0f9b0` 在 ipcChannels.js / preload/index.js 新增通道字面量，基线未更新）。未修改产品代码或测试。
   - `test:contract`：1816 项，1815 通过 / 1 失败（同 T3-B 基线守卫）。
   - `npm run build` 通过。
-  - `test:e2e` 完整两遍均 36 通过 / 0 失败 / 0 跳过，退出码 0。
+  - `test:e2e` 36 通过 / 0 失败 / 0 跳过，退出码 0（每轮只跑一次；本次另有一遍同结果是旧流程习惯多跑的一遍，非新规要求）。
+- 说明：`test-results/wb10/pre-*.log` 是暂停前旧一轮（在 `05e9a91` 上）的日志，保留作参考，不计入本次唯一全量证据。
 - 产物核验：`verify-asar.cjs` 705 个文件与工作区逐字节一致（0 多 0 少）；asar 内 package.json version=1.4.9-wb.10；exe 版本资源 ProductName=MindCraft-Agent、FileVersion=1.4.9-wb.10；`wb.yml` 的 version / url / size / sha512 与安装包实算一致。
 - 增量验收（按 runbook 只覆盖本轮变更）：
   - 打包版隔离冒烟（`test-results/wb10/packaged-smoke.cjs`）：win-unpacked exe 以隔离 userData/HOME 启动，主进程 readyData.appVersion 与渲染端 `getAppVersion()` 均为 `1.4.9-wb.10`，主窗口加载正常，临时目录已清理。
