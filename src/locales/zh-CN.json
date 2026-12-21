@@ -1090,6 +1090,8 @@
 		"codexTimeout": "Codex 执行超时（10 分钟无响应），已自动中断。请重试。",
 		"planRejected": "用户拒绝了计划",
 		"permissionDenied": "用户拒绝了本次工具权限请求",
+		"permissionTimeout": "权限请求超时未处理，已自动拒绝本次工具调用。请重新发送消息；权限卡出现后点击“允许”即可继续。",
+		"permissionCliDenied": "工具因权限被拒绝而失败。请重新发送消息并在权限卡中选择“允许”；“接受编辑”模式只会自动放行工作区文件编辑，终端命令、MCP 和工作区外操作仍会先询问。",
 		"readonlyRejected": "当前权限策略为只读模式，已拒绝写入或执行类工具。",
 		"maxSteps": "本轮对话已达到最大执行步数，已自动结束。请发送新消息继续对话（上下文将自动延续）。",
 		"noCodex": "未检测到 Codex，请执行: npm install -g @openai/codex",

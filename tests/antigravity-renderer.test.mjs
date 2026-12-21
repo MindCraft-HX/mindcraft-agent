@@ -20,8 +20,11 @@ import { antigravityEventsToMessages } from '../packages/agent/src/components/an
 import { ANTIGRAVITY_ITEM_TOOL_HANDLERS } from '../packages/agent/src/components/antigravity/utils/toolItemHandlers.mjs'
 import {
   applyAntigravityPermissionRequest,
+  expireAntigravityPermissionRequest,
   settleAntigravityPermissionRequests,
 } from '../packages/agent/src/components/antigravity/utils/permissionState.mjs'
+import { resolveToolMeta } from '../packages/agent/src/components/agentCommon/tools/toolMeta.js'
+import { parseTodoListPayload } from '../packages/agent/src/components/agentCommon/components/messages/tools/todoList.mjs'
 import {
   antigravityLoginBadge,
   buildAntigravityConfigPatch,
@@ -340,6 +343,51 @@ test('ACP permission request reuses its tool card and terminal cleanup disables 
   settleAntigravityPermissionRequests(tab)
   assert.equal(card.status, 'error')
   assert.equal(card.requestId, '', 'terminal sessions cannot leave a clickable stale request')
+
+  // 超时/CLI 权限拒绝：清空可点击状态并给出准确说明；迟到的 item.completed 不会清掉该提示。
+  const timeoutTab = {
+    messages: [{ role: 'tool', toolUseId: `run-1:${toolCallId}`, toolName: 'file_change', status: 'running', expanded: false }],
+  }
+  applyAntigravityPermissionRequest(timeoutTab, {
+    sessionId: 'antigravity-session-ui', runId: 'run-1',
+    request: { requestId: permission.id, ...permission.params },
+  })
+  const expired = expireAntigravityPermissionRequest(timeoutTab, {
+    sessionId: 'antigravity-session-ui', runId: 'run-1', expired: true,
+    request: { requestId: permission.id, ...permission.params },
+  }, 'timeout message')
+  assert.equal(expired, true)
+  const timeoutCard = timeoutTab.messages[0]
+  assert.equal(timeoutCard.status, 'error')
+  assert.equal(timeoutCard.permissionExpired, true)
+  assert.equal(timeoutCard.requestId, '', 'expired request cannot be clicked after timeout')
+  assert.deepEqual(timeoutCard.permissionOptions, [])
+  assert.equal(timeoutCard.toolError, 'timeout message')
+  assert.equal(applyAntigravityPermissionRequest(timeoutTab, {
+    sessionId: 'antigravity-session-ui', runId: 'run-1',
+    request: { requestId: 'req-next', ...permission.params },
+  }), true)
+  assert.equal(timeoutCard.toolError, '', 'a fresh permission request clears the previous timeout error')
+})
+
+test('AGY update_steps maps to the shared todo card format (native checklist, not a fake plan tool)', () => {
+  const meta = resolveToolMeta({ toolName: 'update_steps', rawType: 'function_call' })
+  assert.equal(meta.detailKind, 'todo')
+  const parsed = parseTodoListPayload(JSON.stringify({
+    steps: [
+      { title: 'First step', status: 'in_progress' },
+      { title: 'Second step', status: 'pending' },
+      { title: 'Done step', status: 'completed' },
+    ],
+  }))
+  assert.equal(parsed.isValid, true)
+  assert.deepEqual(parsed.items.map(item => [item.content, item.status]), [
+    ['First step', 'in_progress'],
+    ['Second step', 'pending'],
+    ['Done step', 'completed'],
+  ])
+  assert.equal(parsed.currentItem.content, 'First step')
+  assert.equal(parseTodoListPayload(JSON.stringify({ todos: [{ content: 'Claude todo', status: 'pending' }] })).items[0].content, 'Claude todo')
 })
 
 test('Antigravity registration is valid and mapped to the ACP provider', () => {
@@ -385,6 +433,17 @@ test('panel and settings SFCs compile; runtime selectors extend the shared shell
   assert.match(shell, /profile\.onModelChange/)
   assert.match(shell, /@respondPermission="respondPermission"/)
   assert.match(shell, /listen\('onPermissionRequest', onAgentPermission\)/)
+  const agyStream = fs.readFileSync('packages/agent/src/components/antigravity/composables/useAntigravityAgentStream.js', 'utf8')
+  assert.match(agyStream, /payload\.expired/)
+  assert.match(agyStream, /system\.permissionTimeout/)
+  assert.match(agyStream, /system\.permissionCliDenied/)
+  assert.match(agyStream, /resolveToolError:/)
+  const zh = JSON.parse(fs.readFileSync('src/locales/zh-CN.json', 'utf8'))
+  const en = JSON.parse(fs.readFileSync('src/locales/en.json', 'utf8'))
+  for (const key of ['permissionTimeout', 'permissionCliDenied', 'permissionDenied']) {
+    assert.ok(zh.system[key], `zh system.${key}`)
+    assert.ok(en.system[key], `en system.${key}`)
+  }
   assert.match(shell, /invoke\('respondPermission'/)
   const messageList = fs.readFileSync('packages/agent/src/components/agentCommon/components/messages/MessageList.vue', 'utf8')
   const messageItem = fs.readFileSync('packages/agent/src/components/agentCommon/components/messages/MessageItem.vue', 'utf8')

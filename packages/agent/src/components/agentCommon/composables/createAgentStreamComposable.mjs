@@ -87,11 +87,20 @@ export function createAgentStreamComposable({
   buildFunctionCallState = buildFunctionCallToolState,
   preserveFunctionCallPreviewWithoutArguments = true,
   errorText = null,
+  resolveToolError = null,
   streamLogLabel = 'agent-stream',
   messageLogLabel = 'agent',
   saveDelay = 3000,
   flashTaskbar = () => window.electronAPI?.flashTaskbar?.(),
 }) {
+  function applyResolvedToolError(tab, toolUseId, item, toolName) {
+    if (typeof resolveToolError !== 'function' || !toolUseId) return
+    const msg = tab.messages.find(m => m.role === 'tool' && m.toolUseId === toolUseId)
+    if (!msg || msg.status !== 'error' || msg.toolError) return
+    const text = resolveToolError({ item, toolName, message: msg })
+    if (text) msg.toolError = String(text)
+  }
+
   function handleToolItem(tab, item, isFinal, runId = '') {
     const scopedToolUseId = (rawId) => {
       if (!rawId) return ''
@@ -134,6 +143,7 @@ export function createAgentStreamComposable({
           text: JSON.stringify(args, null, 2),
         }
       })
+      applyResolvedToolError(tab, toolUseId, item, name)
       return
     }
 
@@ -177,6 +187,7 @@ export function createAgentStreamComposable({
         delete msg._isEditTool
       }
     }
+    applyResolvedToolError(tab, toolUseId, item, toolName)
   }
 
   const scrollPending = new Set()

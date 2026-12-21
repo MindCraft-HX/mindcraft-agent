@@ -11,6 +11,7 @@ let input = '';
 let sessionCounter = 0;
 let promptCounter = 0;
 let permissionCounter = 0;
+let currentMode = 'default';
 const prompts = new Map();
 const permissions = new Map();
 const sessions = new Map();
@@ -21,7 +22,7 @@ const update = (sessionId, value) => send({jsonrpc:'2.0',method:'session/update'
 const configOptions = () => [
   {id:'model',category:'model',type:'select',currentValue:'model-a',options:[{value:'model-a',name:'Model A'},{value:'model-b',name:'Model B'}]},
   {id:'thought_level',category:'thought_level',type:'select',currentValue:'low',options:[{value:'low',name:'Low'},{value:'high',name:'High'}]},
-  {id:'mode',category:'mode',type:'select',currentValue:'default',options:[{value:'default',name:'Default'},{value:'plan',name:'Plan'}]},
+  {id:'mode',category:'mode',type:'select',currentValue:currentMode,options:[{value:'default',name:'Default'},{value:'plan',name:'Plan'}]},
 ];
 function sessionResult(sessionId) {
   return {
@@ -133,7 +134,10 @@ function onRequest(message) {
   }
   if (method === 'session/set_mode') {
     if (!['default','plan'].includes(params.modeId)) { fail(id,-32602,'Invalid mode'); return; }
+    currentMode = params.modeId;
     respond(id,{});
+    // 模拟真实 AGY：set_mode 响应先到，current_mode_update/config_option_update 稍后才到。
+    if (scenario === 'delayed-mode') return;
     update(params.sessionId,{sessionUpdate:'current_mode_update',currentModeId:params.modeId});
     const options = configOptions();
     options[2].currentValue = params.modeId;
@@ -319,15 +323,29 @@ test('set_mode, set_model and set_config_option return measured shapes and sync 
   const { client, session } = await newReadyClient();
   t.after(() => client.close());
   assert.deepEqual(await client.setMode({ sessionId: session.sessionId, modeId: 'plan' }), {});
+  const afterMode = client.getSessionState(session.sessionId);
+  assert.equal(afterMode.modes.currentModeId, 'plan', 'set_mode response synchronizes mode before notifications arrive');
+  assert.equal(afterMode.configOptions.find(option => option.id === 'mode').currentValue, 'plan');
   assert.deepEqual(await client.setModel({ sessionId: session.sessionId, modelId: 'model-b' }), {});
   const configured = await client.setConfigOption({ sessionId: session.sessionId, configId: 'thought_level', value: 'high' });
   assert.equal(configured.configOptions.length, 3);
   assert.equal(configured.configOptions.find(option => option.id === 'thought_level').currentValue, 'high');
   await waitFor(() => client.getSessionState(session.sessionId).configOptions[1].currentValue === 'high');
+  assert.equal(client.getSessionState(session.sessionId).modes.currentModeId, 'plan', 'model/thought config updates keep the current mode');
   await assert.rejects(
     client.setMode({ sessionId: session.sessionId, modeId: 'unsupported' }),
     error => error.code === -32602 && error.method === 'session/set_mode',
   );
+  assert.equal(client.getSessionState(session.sessionId).modes.currentModeId, 'plan', 'a failed set_mode does not corrupt local state');
+});
+
+test('set_mode response exposes the selected mode before current_mode_update/config_option_update arrive', async t => {
+  const { client, session } = await newReadyClient({ scenario: 'delayed-mode' });
+  t.after(() => client.close());
+  assert.deepEqual(await client.setMode({ sessionId: session.sessionId, modeId: 'plan' }), {});
+  const state = client.getSessionState(session.sessionId);
+  assert.equal(state.modes.currentModeId, 'plan');
+  assert.equal(state.configOptions.find(option => option.id === 'mode').currentValue, 'plan');
 });
 
 test('authentication and missing-session errors preserve JSON-RPC code, method and message', async t => {

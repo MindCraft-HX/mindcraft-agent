@@ -3,6 +3,7 @@ import { createAgentStreamComposable } from '../../agentCommon/composables/creat
 import { findChatBySessionId } from '../../agentCommon/utils/sessionRouting.mjs'
 import {
   applyAntigravityPermissionRequest,
+  expireAntigravityPermissionRequest,
   settleAntigravityPermissionRequests,
 } from '../utils/permissionState.mjs'
 import {
@@ -112,6 +113,16 @@ export function useAntigravityAgentStream(options) {
     },
     itemHandlers: ANTIGRAVITY_ITEM_TOOL_HANDLERS,
     getActivityLabel: antigravityActivityLabel,
+    // CLI 自己返回的权限拒绝（例如超时被自动拒绝后 CLI 报 permission check failed / user denied permission）
+    // 给出可操作说明；用户已点拒绝或超时事件已写入 toolError 时保留更准确的那条。
+    resolveToolError: ({ item }) => {
+      if (item?.status !== 'failed') return ''
+      const text = [item.aggregated_output, item.rawOutput, item.text, item.title]
+        .filter(value => typeof value === 'string')
+        .join('\n')
+      if (!/permission check failed|user denied permission|permission request (?:denied|timed out)|tool permission (?:denied|failed)/i.test(text)) return ''
+      return t('system.permissionCliDenied')
+    },
     handleSystemMessage,
     resolveDoneBinding: ({ tab, cliSessionId, filePath }) => ({
       cliSessionId: cliSessionId || undefined,
@@ -131,7 +142,13 @@ export function useAntigravityAgentStream(options) {
 
   function onAgentPermission(payload = {}) {
     const tab = permissionTab(payload.sessionId)
-    return tab ? applyAntigravityPermissionRequest(tab, payload) : false
+    if (!tab) return false
+    if (payload.expired) {
+      const applied = expireAntigravityPermissionRequest(tab, payload, t('system.permissionTimeout'))
+      if (applied) options.saveHistory?.()
+      return applied
+    }
+    return applyAntigravityPermissionRequest(tab, payload)
   }
 
   function settlePermissions(sessionId) {

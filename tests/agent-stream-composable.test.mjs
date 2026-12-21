@@ -24,7 +24,7 @@ function createHarness(overrides = {}) {
     isBashTool: () => false,
     isReadTool: () => false,
     inferToolFailureFromText: () => false,
-    createToolMessage: value => value,
+    createToolMessage: value => ({ role: 'tool', ...value }),
     trimMessages() {},
     runtime: {
       markStreamActivity() { calls.stream += 1 },
@@ -72,4 +72,25 @@ test('WorkBuddy composable consumes the shared stream factory', () => {
   assert.match(source, /import \{[\s\S]*createAgentStreamComposable[\s\S]*\} from '\.\.\/\.\.\/agentCommon\/composables\/createAgentStreamComposable\.mjs'/)
   assert.match(source, /return createAgentStreamComposable\(\{/)
   assert.match(source, /streamLogLabel: 'codebuddy-stream'/)
+})
+
+
+test('provider resolveToolError annotates failed tool cards without overwriting an explicit error', () => {
+  const { tab, stream } = createHarness({
+    resolveToolError: ({ item }) => (item.status === 'failed' ? 'T:permissionCliDenied' : ''),
+  })
+  stream.onAgentMessage({
+    sessionId: 'chat-1',
+    msg: { type: 'item.completed', item: { type: 'function_call', call_id: 'call-1', name: 'ask_question', status: 'failed', arguments: '{}', aggregated_output: 'permission check failed' } },
+  })
+  assert.equal(tab.messages[0].status, 'error')
+  assert.equal(tab.messages[0].toolError, 'T:permissionCliDenied')
+
+  tab.messages[0].toolError = 'already explained'
+  stream.onAgentMessage({
+    sessionId: 'chat-1',
+    msg: { type: 'item.completed', item: { type: 'function_call', call_id: 'call-1', name: 'ask_question', status: 'failed', arguments: '{}', aggregated_output: 'permission check failed' } },
+  })
+  assert.equal(tab.messages[0].toolError, 'already explained')
+  stream.dispose()
 })

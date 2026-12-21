@@ -8,17 +8,23 @@ function permissionDescription(card, toolCall = {}) {
   )
 }
 
-export function applyAntigravityPermissionRequest(tab, payload = {}) {
+function permissionCard(tab, payload = {}) {
   const request = payload.request || {}
   const toolCall = request.toolCall || {}
   const toolCallId = String(toolCall.toolCallId || toolCall.id || '')
-  if (!tab || !toolCallId) return false
+  if (!tab || !toolCallId) return null
   const scopedId = payload.runId ? `${payload.runId}:${toolCallId}` : toolCallId
-  const card = (tab.messages || []).find(message => (
+  return (tab.messages || []).find(message => (
     message?.role === 'tool'
     && (message.toolUseId === scopedId || message.toolUseId === toolCallId)
-  ))
+  )) || null
+}
+
+export function applyAntigravityPermissionRequest(tab, payload = {}) {
+  const request = payload.request || {}
+  const card = permissionCard(tab, payload)
   if (!card) return false
+  const toolCall = request.toolCall || {}
   card.status = 'pending'
   card.expanded = true
   card.requestId = request.requestId ?? request.id ?? ''
@@ -26,6 +32,21 @@ export function applyAntigravityPermissionRequest(tab, payload = {}) {
   card.permissionRunId = String(payload.runId || '')
   card.permissionOptions = Array.isArray(request.options) ? request.options : []
   card.permDesc = permissionDescription(card, toolCall)
+  card.permissionExpired = false
+  card.toolError = ''
+  return true
+}
+
+export function expireAntigravityPermissionRequest(tab, payload = {}, message = '') {
+  const card = permissionCard(tab, payload)
+  if (!card) return false
+  // 超时已由主进程自动拒绝；清掉 requestId/选项，避免 UI 残留可点击按钮或迟到的点击。
+  card.status = 'error'
+  card.expanded = true
+  card.requestId = ''
+  card.permissionOptions = []
+  card.permissionExpired = true
+  if (message) card.toolError = String(message)
   return true
 }
 

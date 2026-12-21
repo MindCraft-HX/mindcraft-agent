@@ -114,6 +114,7 @@ const TOOL_MAP = {
   taskdelete:      { group: GROUP.todo, icon: 'todo', label: '删除任务', detailKind: DETAIL_KIND.todo },
   task_delete:     { group: GROUP.todo, icon: 'todo', label: '删除任务', detailKind: DETAIL_KIND.todo },
   todo_list:       { group: GROUP.todo, icon: 'todo', label: '任务列表', detailKind: DETAIL_KIND.todo },
+  update_steps:    { group: GROUP.todo, icon: 'todo', label: '更新步骤', detailKind: DETAIL_KIND.todo },
 
   // Question
   askquestion:     { group: GROUP.question, icon: 'question', label: '询问用户', detailKind: DETAIL_KIND.question },

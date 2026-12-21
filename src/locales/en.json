@@ -1090,6 +1090,8 @@
 		"codexTimeout": "Codex execution timed out (10 min no response), automatically aborted. Please retry.",
 		"planRejected": "User rejected the plan",
 		"permissionDenied": "User denied this tool permission request",
+		"permissionTimeout": "The permission request timed out and this tool call was denied automatically. Send the message again and click Allow when the permission card appears.",
+		"permissionCliDenied": "The tool failed because permission was denied. Send the message again and choose Allow on the permission card. Accept-edits only auto-approves workspace file edits; commands, MCP tools, and outside-workspace writes still ask first.",
 		"readonlyRejected": "Current permission policy is read-only. Write or execute tools are denied.",
 		"maxSteps": "This turn reached max execution steps and was ended. Send a new message to continue (context preserved).",
 		"noCodex": "Codex not detected. Run: npm install -g @openai/codex",

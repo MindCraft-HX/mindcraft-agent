@@ -25,11 +25,14 @@ export function parseTodoListPayload(raw) {
     return emptyResult()
   }
 
-  const todos = Array.isArray(parsed?.todos) ? parsed.todos : []
-  const items = todos
+  // Claude/Codex 用 todos[{content,status}]；AGY 原生 update_steps 用 steps[{title,status}]，统一映射到同一任务面板。
+  const source = Array.isArray(parsed?.todos)
+    ? parsed.todos
+    : (Array.isArray(parsed?.steps) ? parsed.steps : [])
+  const items = source
     .map((item, index) => ({
       id: item?.id || `todo-${index}`,
-      content: String(item?.content || item?.text || '').trim(),
+      content: String(item?.content || item?.text || item?.title || item?.step || '').trim(),
       status: normalizeStatus(item?.status, item?.completed),
     }))
     .filter(item => item.content)

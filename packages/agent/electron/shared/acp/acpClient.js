@@ -117,10 +117,22 @@ class AcpClient extends EventEmitter {
     await this.connection.notify(ACP_METHODS.SESSION_CANCEL, { sessionId, ...params });
   }
 
-  setMode(params = {}, requestOptions = {}) {
+  async setMode(params = {}, requestOptions = {}) {
     requiredString(params.sessionId, 'sessionId');
     requiredString(params.modeId, 'modeId');
-    return this.connection.request(ACP_METHODS.SESSION_SET_MODE, params, requestOptions);
+    const result = await this.connection.request(ACP_METHODS.SESSION_SET_MODE, params, requestOptions);
+    // CLI 往往在 set_mode 响应之后才补发 current_mode_update/config_option_update；
+    // 立刻同步本地会话态，避免调用方在响应后读取 capabilities 时拿到旧模式并把 UI 改回默认。
+    const state = this.sessions.get(params.sessionId);
+    if (state) {
+      if (state.modes) state.modes = { ...state.modes, currentModeId: params.modeId };
+      if (Array.isArray(state.configOptions)) {
+        state.configOptions = state.configOptions.map(option => (
+          option?.id === 'mode' ? { ...option, currentValue: params.modeId } : option
+        ));
+      }
+    }
+    return result;
   }
 
   setModel(params = {}, requestOptions = {}) {
@@ -135,7 +147,11 @@ class AcpClient extends EventEmitter {
     if (!Object.prototype.hasOwnProperty.call(params, 'value')) throw new TypeError('value is required');
     const result = await this.connection.request(ACP_METHODS.SESSION_SET_CONFIG_OPTION, params, requestOptions);
     const state = this.sessions.get(params.sessionId);
-    if (state && Array.isArray(result?.configOptions)) state.configOptions = result.configOptions;
+    if (state && Array.isArray(result?.configOptions)) {
+      state.configOptions = result.configOptions;
+      const mode = result.configOptions.find(option => option?.id === 'mode');
+      if (mode?.currentValue && state.modes) state.modes = { ...state.modes, currentModeId: mode.currentValue };
+    }
     return result;
   }
 
@@ -205,8 +221,15 @@ class AcpClient extends EventEmitter {
     const state = this.sessions.get(sessionId);
     if (state && params.update?.sessionUpdate === 'config_option_update') {
       state.configOptions = params.update.configOptions;
+      const mode = Array.isArray(state.configOptions) ? state.configOptions.find(option => option?.id === 'mode') : null;
+      if (mode?.currentValue && state.modes) state.modes = { ...state.modes, currentModeId: mode.currentValue };
     } else if (state && params.update?.sessionUpdate === 'current_mode_update' && state.modes) {
       state.modes = { ...state.modes, currentModeId: params.update.currentModeId };
+      if (Array.isArray(state.configOptions)) {
+        state.configOptions = state.configOptions.map(option => (
+          option?.id === 'mode' ? { ...option, currentValue: params.update.currentModeId } : option
+        ));
+      }
     } else if (state && params.update?.sessionUpdate === 'session_info_update') {
       state.title = params.update.title;
     }

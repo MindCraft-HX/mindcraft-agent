@@ -318,7 +318,7 @@ test('agent: default callback permission is answered through IPC; cancel resolve
   transport.promptImpl = () => new Promise(resolve => {
     transport.resolvePrompt = resolve
     const request = {
-      id: 'req-1', sessionId: transport.sessionId, toolCall: { toolCallId: 'call-1', name: 'write_file' },
+      id: 'req-1', sessionId: transport.sessionId, toolCall: { toolCallId: 'call-1', name: 'run_command', kind: 'execute' },
       options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
       respond(optionId) { resolve({ stopReason: 'end_turn', permission: optionId }); return true },
       cancel() { resolve({ stopReason: 'cancelled' }); return true },
@@ -328,7 +328,9 @@ test('agent: default callback permission is answered through IPC; cancel resolve
   await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission', cwd: process.cwd(), prompt: 'write' })
   const permission = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission')
   assert.ok(permission)
-  assert.equal(permission.payload.request.toolCall.name, 'write_file', 'an upstream write request still reaches the UI callback in accept-edits mode')
+  assert.equal(permission.payload.request.toolCall.name, 'run_command', 'an upstream execute request still reaches the UI callback in accept-edits mode')
+  assert.equal(permission.payload.request.toolCall.kind, 'execute', 'the permission category from ACP is preserved for the UI card')
+  assert.equal(permission.payload.expired, undefined)
   assert.equal(h.manager.get('antigravity-session-permission').selections[0].runMode, 'accept-edits')
   assert.equal(h.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_DONE && item.payload.sessionId === 'antigravity-session-permission'), false, 'default write remains pending until the user chooses')
   const response = await h.invoke(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, { sessionId: 'antigravity-session-permission', requestId: 'req-1', optionId: 'allow' })
@@ -363,6 +365,15 @@ test('agent: permission timeout denies once and a late response cannot reopen it
   assert.ok(await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission-timeout'))
   assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-permission-timeout')).payload.reason, 'completed')
   assert.deepEqual(decisions, ['deny'])
+  const expired = h.pushed.find(item => (
+    item.channel === ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST
+    && item.payload.sessionId === 'antigravity-session-permission-timeout'
+    && item.payload.expired === true
+  ))
+  assert.ok(expired, 'timeout emits an expired event so the UI can close the permission card')
+  assert.equal(expired.payload.reason, 'timeout')
+  assert.equal(expired.payload.request.requestId, 'req-timeout')
+  assert.equal(expired.payload.runId, (await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-permission-timeout')).payload.runId)
   const late = await h.invoke(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, { sessionId: 'antigravity-session-permission-timeout', requestId: 'req-timeout', optionId: 'allow' })
   assert.deepEqual(late, { ok: false, reason: 'not_pending' })
   assert.deepEqual(decisions, ['deny'])
@@ -390,6 +401,12 @@ test('agent: abort cancels a pending permission before waiting for prompt comple
   assert.equal((await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_ABORT, 'antigravity-session-permission-abort')).ok, true)
   assert.equal(cancelled, true)
   assert.equal(h.agent.__state.pendingPermissions.size, 0)
+  const expiredOnAbort = h.pushed.some(item => (
+    item.channel === ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST
+    && item.payload.sessionId === 'antigravity-session-permission-abort'
+    && item.payload.expired === true
+  ))
+  assert.equal(expiredOnAbort, false, 'user abort is not mislabeled as a permission timeout')
   assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-permission-abort')).payload.reason, 'aborted')
   await h.agent.resetAntigravityRuntime()
 })

@@ -6,6 +6,7 @@ export function antigravityActivityLabel(toolName) {
   if (['shell', 'bash', 'execute', 'command_execution', 'run_command'].includes(name)) return 'Ran'
   if (['file_change', 'write_file', 'edit', 'str_replace'].includes(name)) return 'Edited'
   if (['thinking', 'reasoning'].includes(name)) return 'Thinking'
+  if (name === 'update_steps') return 'Steps'
   return 'Tool'
 }
 

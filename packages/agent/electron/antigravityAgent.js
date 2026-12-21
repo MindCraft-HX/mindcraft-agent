@@ -45,7 +45,9 @@ const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer
 const { buildAntigravityOrchestratorMcpServers } = require('./antigravity/orchestratorMcp')
 
 const RUN_FINALIZE_LIMIT_MS = 2500
-const PERMISSION_TIMEOUT_MS = 30000
+// 与 Claude 交互式权限请求同等待时长：此前 30 秒无人应答会自动拒绝，
+// 用户稍慢阅读权限卡就被误判成“自动失败”。超时仍安全拒绝，不扩大默认权限。
+const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000
 
 function readOrchestrationEnabled() {
   try { return require('./settingsFacade').getOrchestrationEnabled() } catch (_) { return true }
@@ -261,6 +263,14 @@ function createAntigravityAgent({
       clearPermission(key)
       const deny = permissionOption(request, false)
       try { deny ? request.respond(deny.optionId) : request.cancel() } catch (_) {}
+      // 超时已自动拒绝；通知渲染端把权限卡收尾为超时错误，不能继续显示可点击按钮或误写成“用户拒绝”。
+      safeSend(run.event?.sender, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, {
+        sessionId: chatKey,
+        runId: run.runId,
+        expired: true,
+        reason: 'timeout',
+        request: permissionRequestToEvent(request),
+      })
     }, permissionTimeoutMs)
     timer.unref?.()
     pendingPermissions.set(key, { run, request, timer })
