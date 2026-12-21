@@ -10,7 +10,7 @@ const { CODEX_CHANNELS } = require('../../shared/ipcChannels');
 
 const { exec, execFile } = require('child_process');
 const { dialog } = require('electron');
-const { getFullEnv } = require('../shared/shellPathHelper');
+const { getFullEnv, getFullEnvAsync } = require('../shared/shellPathHelper');
 const { getCodexCliCapabilities } = require('./cliCapabilities');
 
 function registerEnvironmentIpc(ipcMain, {
@@ -28,9 +28,12 @@ function registerEnvironmentIpc(ipcMain, {
   ipcMain.handle(CODEX_CHANNELS.CHECK_ENVIRONMENT, async (_, forceRefresh = false) => {
     // 三项检测并行；健康检查走异步版本，避免 execFileSync 冻结主进程。
     // 路径缓存默认复用，仅用户点“重新检测”时强制重新探测。
+    const readFullEnv = async () => (
+      typeof getFullEnvAsync === 'function' ? await getFullEnvAsync() : getFullEnv()
+    );
     const checkNode = async () => {
       try {
-        const env = getFullEnv();
+        const env = await readFullEnv();
         const ver = (await new Promise((resolve, reject) => {
           exec('node --version', { encoding: 'utf8', timeout: 5000, windowsHide: true, env }, (err, stdout) => {
             if (err) reject(err); else resolve(stdout);
@@ -43,7 +46,7 @@ function registerEnvironmentIpc(ipcMain, {
     };
     const checkNpm = async () => {
       try {
-        const env = getFullEnv();
+        const env = await readFullEnv();
         const ver = (await new Promise((resolve, reject) => {
           exec('npm --version', { encoding: 'utf8', timeout: 5000, windowsHide: true, env }, (err, stdout) => {
             if (err) reject(err); else resolve(stdout);
@@ -54,7 +57,7 @@ function registerEnvironmentIpc(ipcMain, {
     };
     const checkCodex = async () => {
       try {
-        const fullEnv = getFullEnv();
+        const fullEnv = await readFullEnv();
         if (forceRefresh && typeof clearGlobalCodexPathCache === 'function') clearGlobalCodexPathCache();
         const configuredPath = typeof getConfiguredExecutablePath === 'function'
           ? String(getConfiguredExecutablePath() || '').trim()

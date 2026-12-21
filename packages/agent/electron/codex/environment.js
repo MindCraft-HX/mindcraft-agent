@@ -10,7 +10,7 @@
 const { execFile, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { getEnvWithNodePath, getFullEnv, resolveLoginShellPath } = require('../shared/shellPathHelper');
+const { getEnvWithNodePath, getFullEnv, getFullEnvAsync, resolveLoginShellPath, resolveLoginShellPathAsync } = require('../shared/shellPathHelper');
 const { clearCodexCliCapabilitiesCache } = require('./cliCapabilities');
 
 // ---- 内部可变状态 ----
@@ -143,8 +143,12 @@ async function findGlobalCodexPathAsync() {
     } catch (_) {}
   }
 
-  const candidateEnvs = [getFullEnv(), getEnvWithNodePath()]
-  const loginPath = resolveLoginShellPath()
+  // 异步路径不触发 login shell / npm prefix 的同步 execSync；环境变量顺序与同步版本一致。
+  const fullEnv = typeof getFullEnvAsync === 'function' ? await getFullEnvAsync() : getFullEnv()
+  const candidateEnvs = [fullEnv, getEnvWithNodePath()]
+  const loginPath = typeof resolveLoginShellPathAsync === 'function'
+    ? await resolveLoginShellPathAsync()
+    : resolveLoginShellPath()
   if (loginPath) candidateEnvs.push({ ...process.env, PATH: loginPath, Path: loginPath })
 
   for (const env of candidateEnvs) {

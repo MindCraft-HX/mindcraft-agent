@@ -4,7 +4,7 @@
  * ClaudeCode（findSystemClaude）和 CodeX（findGlobalCodexPath）共用。
  */
 
-const { execSync } = require('child_process');
+const { exec, execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -13,6 +13,8 @@ const os = require('os');
 // getFullEnv() 都 execSync 冻结主进程事件循环。
 let _loginShellPathCache;
 let _npmPrefixCache;
+let _loginShellPathPromise = null;
+let _npmPrefixPromise = null;
 
 /**
  * 构建包含 Node.js/npm 路径的 env 对象。
@@ -67,6 +69,30 @@ function resolveLoginShellPath() {
   return result;
 }
 
+/** resolveLoginShellPath 的非阻塞版本：同命令、同缓存、同降级顺序。 */
+function resolveLoginShellPathAsync() {
+  if (_loginShellPathCache !== undefined) return Promise.resolve(_loginShellPathCache);
+  if (_loginShellPathPromise) return _loginShellPathPromise;
+  _loginShellPathPromise = (async () => {
+    let result = null;
+    // 1. 直接 ask login shell（保持与同步路径相同的命令字符串与 shell 解析语义）
+    const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
+    try {
+      const out = (await execTextAsync(`${shell} -l -c 'echo "$PATH"'`, {
+        encoding: 'utf8',
+        timeout: 5000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })).trim();
+      if (out && out.length > 10) result = out;
+    } catch (_) { /* shell 可能不支持 -l 参数 */ }
+
+    if (result === null) result = resolveLoginShellPathFallback();
+    _loginShellPathCache = result;
+    return result;
+  })().finally(() => { _loginShellPathPromise = null; });
+  return _loginShellPathPromise;
+}
+
 function getNpmGlobalPrefix() {
   if (_npmPrefixCache !== undefined) return _npmPrefixCache;
   let prefix = null;
@@ -82,18 +108,36 @@ function getNpmGlobalPrefix() {
   return prefix;
 }
 
-function resolveLoginShellPathUncached() {
-  // 1. 直接 ask login shell
-  const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
-  try {
-    const out = execSync(`${shell} -l -c 'echo "$PATH"'`, {
-      encoding: 'utf8',
-      timeout: 5000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    if (out && out.length > 10) return out;
-  } catch (_) { /* shell 可能不支持 -l 参数 */ }
+/** getNpmGlobalPrefix 的非阻塞版本：复用同步缓存，结果也会回填给后续同步调用。 */
+function getNpmGlobalPrefixAsync() {
+  if (_npmPrefixCache !== undefined) return Promise.resolve(_npmPrefixCache);
+  if (_npmPrefixPromise) return _npmPrefixPromise;
+  _npmPrefixPromise = (async () => {
+    let prefix = null;
+    try {
+      const out = (await execTextAsync('npm config get prefix', {
+        encoding: 'utf8',
+        timeout: 5000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })).trim();
+      prefix = out || null;
+    } catch (_) {}
+    _npmPrefixCache = prefix;
+    return prefix;
+  })().finally(() => { _npmPrefixPromise = null; });
+  return _npmPrefixPromise;
+}
 
+function execTextAsync(command, options) {
+  return new Promise((resolve, reject) => {
+    exec(command, options, (error, stdout, stderr) => {
+      if (error) reject(Object.assign(error, { stdout, stderr }));
+      else resolve(String(stdout || ''));
+    });
+  });
+}
+
+function resolveLoginShellPathFallback() {
   // 2. 降级：解析 profile 文件中的 PATH 导出
   const profileCandidates = [
     path.join(os.homedir(), '.zshrc'),
@@ -151,6 +195,21 @@ function resolveLoginShellPathUncached() {
   return null;
 }
 
+function resolveLoginShellPathUncached() {
+  // 1. 直接 ask login shell
+  const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
+  try {
+    const out = execSync(`${shell} -l -c 'echo "$PATH"'`, {
+      encoding: 'utf8',
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (out && out.length > 10) return out;
+  } catch (_) { /* shell 可能不支持 -l 参数 */ }
+
+  return resolveLoginShellPathFallback();
+}
+
 /**
  * macOS/Linux 上全局 npm 二进制的常见安装目录。
  * 作为 PATH 缺失时的兜底列表。
@@ -168,6 +227,53 @@ function getCommonGlobalBinDirs() {
   // npm 全局 prefix
   try {
     const prefix = getNpmGlobalPrefix();
+    if (prefix) {
+      dirs.push(path.join(prefix, 'bin'));
+      dirs.push(path.join(prefix, 'lib', 'node_modules'));
+    }
+  } catch (_) {}
+
+  // 常见 npm 全局根目录
+  dirs.push('/opt/homebrew/lib/node_modules');
+  dirs.push('/usr/local/lib/node_modules');
+  dirs.push(path.join(os.homedir(), '.npm-global', 'lib', 'node_modules'));
+  dirs.push(path.join(os.homedir(), '.npm-global', 'bin'));
+  dirs.push(path.join(os.homedir(), '.local', 'bin'));
+
+  // nvm 风格的 node 安装
+  const nvmDir = process.env.NVM_DIR || path.join(os.homedir(), '.nvm');
+  if (fs.existsSync(nvmDir)) {
+    try {
+      const versions = fs.readdirSync(path.join(nvmDir, 'versions', 'node'));
+      if (versions.length > 0) {
+        const latest = versions.sort().reverse()[0];
+        dirs.push(path.join(nvmDir, 'versions', 'node', latest, 'bin'));
+        dirs.push(path.join(nvmDir, 'versions', 'node', latest, 'lib', 'node_modules'));
+      }
+    } catch (_) {}
+  }
+
+  // 其他 node 版本管理器（fnm, volta）
+  const fnmPath = path.join(os.homedir(), '.fnm', 'current', 'bin');
+  if (fs.existsSync(fnmPath)) dirs.push(fnmPath);
+  const voltaPath = path.join(os.homedir(), '.volta', 'bin');
+  if (fs.existsSync(voltaPath)) dirs.push(voltaPath);
+
+  return dirs.filter((d, i, a) => d && a.indexOf(d) === i); // 去重
+}
+
+/** getCommonGlobalBinDirs 的非阻塞版本：目录顺序与同步版本完全一致。 */
+async function getCommonGlobalBinDirsAsync() {
+  const dirs = [];
+
+  dirs.push('/opt/homebrew/bin');
+  dirs.push('/opt/homebrew/sbin');
+  dirs.push('/usr/local/bin');
+  dirs.push('/usr/local/sbin');
+
+  // npm 全局 prefix
+  try {
+    const prefix = await getNpmGlobalPrefixAsync();
     if (prefix) {
       dirs.push(path.join(prefix, 'bin'));
       dirs.push(path.join(prefix, 'lib', 'node_modules'));
@@ -230,9 +336,39 @@ function getFullEnv() {
   return env;
 }
 
+/** getFullEnv 的非阻塞版本：不调用 login shell / npm 的 execSync，输出与同步版本一致。 */
+async function getFullEnvAsync() {
+  const env = getEnvWithNodePath();
+  const extraDirs = [];
+  const [loginPath, commonDirs] = await Promise.all([
+    (async () => {
+      try { return await resolveLoginShellPathAsync(); } catch (_) { return null; }
+    })(),
+    getCommonGlobalBinDirsAsync(),
+  ]);
+  // 1. login shell PATH 中的额外目录
+  if (loginPath) {
+    for (const d of loginPath.split(path.delimiter)) {
+      const trimmed = d.trim();
+      if (trimmed) extraDirs.push(trimmed);
+    }
+  }
+  // 2. 已知的全局工具安装目录（nvm / fnm / volta / .npm-global 等）
+  extraDirs.push(...commonDirs);
+  if (extraDirs.length > 0) {
+    const merged = [...new Set([...env.PATH.split(path.delimiter), ...extraDirs])];
+    env.PATH = merged.join(path.delimiter);
+    env.Path = env.PATH;
+  }
+  return env;
+}
+
 module.exports = {
   getEnvWithNodePath,
   getFullEnv,
+  getFullEnvAsync,
   resolveLoginShellPath,
+  resolveLoginShellPathAsync,
   getCommonGlobalBinDirs,
+  getCommonGlobalBinDirsAsync,
 };

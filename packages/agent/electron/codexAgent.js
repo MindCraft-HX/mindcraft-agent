@@ -23,7 +23,7 @@ const { iterateLines } = require('./shared/jsonlScan')
 const { createRuntimeConf } = require('./shared/createRuntimeConf')
 const { deleteSessionRecordsByProvider, detachSessionProviderBinding, findSessionRecordByProvider, restorePanelStateFromSessionRegistry } = require('./sessionRegistry')
 const { findByProviderScan, ensureFromProviderScan, mergeRegistryFields, claimScannedProviderBinding, getOwnedProviderBinding, isOwnedProviderBinding, upsertRuntimeByProvider, setSessionTitle, deleteSession, restorePanelState, backfillUserTitlesFromPanelState } = require('./sessionRepository')
-const { getFullEnv } = require('./shared/shellPathHelper')
+const { getFullEnv, getFullEnvAsync } = require('./shared/shellPathHelper')
 const { findLegacyUserData } = require('./findLegacyUserData')
 const { t: lt } = require('./localeHelper')
 const { ensureProxy, shutdownProxy, isProxyRunning } = require('./codex/chatProxyManager')
@@ -4587,7 +4587,8 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         lastCodexCliVersion = ''
         return { cliVersion: '', capabilities: null, compatible: false }
       }
-      const capability = await getCodexCliCapabilities(executablePath, { env: getFullEnv() })
+      const capabilityEnv = typeof getFullEnvAsync === 'function' ? await getFullEnvAsync() : getFullEnv()
+      const capability = await getCodexCliCapabilities(executablePath, { env: capabilityEnv })
       lastCodexCliVersion = String(capability?.version || '')
       return {
         cliVersion: lastCodexCliVersion,

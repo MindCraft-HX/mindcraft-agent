@@ -80,6 +80,29 @@ require.cache[capabilitiesPath].exports = {
   },
 }
 
+const shellPathHelperPath = require.resolve('../packages/agent/electron/shared/shellPathHelper')
+const actualShellPathHelper = require(shellPathHelperPath)
+const shellProbeCalls = { syncEnv: 0, syncLogin: 0, asyncEnv: 0, asyncLogin: 0 }
+require.cache[shellPathHelperPath].exports = {
+  ...actualShellPathHelper,
+  getFullEnv: () => {
+    shellProbeCalls.syncEnv += 1
+    return { ...process.env }
+  },
+  resolveLoginShellPath: () => {
+    shellProbeCalls.syncLogin += 1
+    return ''
+  },
+  getFullEnvAsync: async () => {
+    shellProbeCalls.asyncEnv += 1
+    return { ...process.env }
+  },
+  resolveLoginShellPathAsync: async () => {
+    shellProbeCalls.asyncLogin += 1
+    return ''
+  },
+}
+
 const { CODEX_CHANNELS } = require('../packages/agent/shared/ipcChannels')
 const codexAgent = require('../packages/agent/electron/codexAgent')
 const invoke = (channel, ...args) => {
@@ -110,6 +133,10 @@ test.beforeEach(() => {
   findCalls = 0
   capabilityCalls = 0
   capabilityGate = null
+  shellProbeCalls.syncEnv = 0
+  shellProbeCalls.syncLogin = 0
+  shellProbeCalls.asyncEnv = 0
+  shellProbeCalls.asyncLogin = 0
 })
 
 test('light GET_API_CONFIG never waits for CLI; deferred success publishes the real version', async () => {
@@ -137,6 +164,9 @@ test('light GET_API_CONFIG never waits for CLI; deferred success publishes the r
 
   release()
   const capability = await deferred
+  assert.equal(shellProbeCalls.syncEnv, 0, 'capability probe must not use sync getFullEnv')
+  assert.equal(shellProbeCalls.syncLogin, 0, 'capability probe must not use sync login-shell lookup')
+  assert.equal(shellProbeCalls.asyncEnv, 1, 'capability probe reads env through async helper')
   assert.deepEqual(capability, {
     cliVersion: '0.162.0',
     capabilities: { execJson: true, resume: true },
