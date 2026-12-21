@@ -70,7 +70,7 @@ npm version → 手动更新 config.json & builder config → vite build → ele
 
 ### 打包 runbook
 
-常规 beta 的会话型打包规则（同源测试证据复用 + 打包增量验收）见 **[`docs/codehub/packaging.md`](./codehub/packaging.md)**（唯一权威）。
+常规 beta 的会话型打包规则（同源测试证据复用 + 默认零重测 + 打包自检）见 **[`docs/codehub/packaging.md`](./codehub/packaging.md)**（唯一权威）。打包会话同时加载 `AGENTS.md` / `CLAUDE.md`，但同源复用/零重测规则以 `packaging.md` 为准。
 
 生产包流程见 §4。
 

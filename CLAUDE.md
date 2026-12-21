@@ -34,7 +34,7 @@ docs/            versioned engineering knowledge base
 | Token metrics, StatusBar, footer, context, cache | `docs/token-metrics-contract.md`, then `docs/token-metrics.md` |
 | SDK capability or official API | `docs/sdk-feature-gaps.md`, then local `.d.ts` files |
 | Claude settings pollution | `docs/settings-json-pollution.md` |
-| Packaging and releases | `docs/build-and-deploy.md` |
+| Packaging and releases | 常规会话型 beta 打包以 `docs/codehub/packaging.md` 为唯一权威；生产发布/构建细节见 `docs/build-and-deploy.md` |
 | GitHub publication and mirror workflow | `docs/github-publication.md` |
 | Plugin/skill cache invalidation | `docs/skill-plugin-cache-invalidation.md` |
 
@@ -84,6 +84,6 @@ docs/            versioned engineering knowledge base
 - For a dev white screen, inspect `[main] route check:` first; `#/side` usually indicates route pollution.
 - Same-origin windows share localStorage; route persistence may write only `/main` routes.
 - Dev mode protects against zombie processes through predev port cleanup, a three-second server probe, and quit-on-window-close.
-- Run relevant checks before handoff: `npm test`, `npm run test:contract`, `npm run build`, and `npm run test:e2e` for Electron wiring.
-- Follow `docs/build-and-deploy.md` for packaging. Windows beta uses `electron:build-beta-win`; there is no separate Test product. Verify that the packaged asar contains the intended working-tree changes.
+- Run relevant checks before handoff: `npm test`, `npm run test:contract`, `npm run build`, and `npm run test:e2e` for Electron wiring. This applies to feature-development handoffs; **packaging tasks are exempt: follow `docs/codehub/packaging.md` for same-source evidence reuse and zero re-run of full tests by default**.
+- Packaging sessions must follow `docs/codehub/packaging.md` as the sole authority: use the version number verbatim from the dispatch instruction, reuse same-source evidence with zero test re-runs by default, and stop to verify when outputs do not match the instruction. Production release/build details remain in `docs/build-and-deploy.md`; Windows beta uses `electron:build-beta-win`; there is no separate Test product. Verify that the packaged asar contains the intended working-tree changes.
 - Keep `origin/develop` as the internal source of truth. Publish reviewed commits to GitHub only through the branch and remote workflow in `docs/github-publication.md`; never use `git push --mirror`.
