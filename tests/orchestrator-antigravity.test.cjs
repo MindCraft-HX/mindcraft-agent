@@ -229,7 +229,7 @@ test('全集回退多个精确命中仍报歧义，不自动新建', async () =>
   assert.equal(calls.claude.length + calls.antigravity.length + calls.codebuddy.length, 0)
 })
 
-test('status / wait / stop 使用 antigravity runtime 与 abort dep', async () => {
+test('status / stop 使用 antigravity runtime 与 abort dep；内部等待保留但 wait 工具已移除', async () => {
   let running = true
   const runtime = () => (running ? { running: true, runId: 'ag-1', resultReceived: false, model: 'gemini' } : null)
   const { aborted } = registerAntigravityDep({ sessions: [AG_SESSION], runtime })
@@ -247,10 +247,11 @@ test('status / wait / stop 使用 antigravity runtime 与 abort dep', async () =
   assert.equal(body(stopped).stopped, true)
   assert.deepEqual(aborted, [AG_SESSION.chatKey])
   running = false
-  const idle = await orchestrator.dispatchOrchestratorTool('orchestrate_wait', {
+  const removed = await orchestrator.dispatchOrchestratorTool('orchestrate_wait', {
     sessions: [AG_SESSION.title], provider: 'antigravity',
   }, ctx())
-  assert.equal(body(idle).results[0].reason, 'already-idle')
+  assert.equal(removed.isError, true)
+  assert.match(removed.content[0].text, /未知编排工具 "orchestrate_wait"/)
 })
 
 test('panel stop 在 ACP 扫描期间不得丢失入口仍 running 的 abort', async () => {

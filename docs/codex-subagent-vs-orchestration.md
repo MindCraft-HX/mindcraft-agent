@@ -33,7 +33,7 @@ worker，worker 又用 Codex 原生 subagent 开了 4 个子线程。侧栏乱�
 | --- | --- | --- |
 | 官方名 | subagent（agent 工具族，Codex CLI 内置，0.162.0 实测） | 会话编排，见 `docs/session-orchestration.md` |
 | 触发方式 | 模型在会话内调用内置工具 `spawn_agent`（参数 `fork_context`、`items`），完全由 CLI 进程自治 | 指挥会话调用 MCP 工具 `orchestrate_send`（server：`mindcraft-orchestrator`），或人经指挥控制台面板分派 |
-| 配套工具 | `wait_agent` / `send_input` / `resume_agent` / `close_agent` | `orchestrate_list_sessions` / `orchestrate_status` / `orchestrate_wait` / `orchestrate_stop` |
+| 配套工具 | `wait_agent` / `send_input` / `resume_agent` / `close_agent` | `orchestrate_list_sessions` / `orchestrate_status` / `orchestrate_send` / `orchestrate_stop` |
 | 进程模型 | 父 CLI 进程的子线程，同进程树内调度 | MindCraft 主进程 → `handleXxxAgentQuery` → 新 `codex exec resume` |
 | MindCraft 可见性 | 仅通过扫描落盘文件事后可见；生命周期不可控、无审计 | 全链路可见：UI 流式、面板快照、`logRunLifecycleEvent` 审计 |
 | 向运行中会话注入 | `send_input` 直接注入 → 触发 `turn_aborted` 后重启 turn（无互斥） | busy 互斥拒绝（`running && !resultReceived` 返回 busy 错误） |

@@ -105,7 +105,7 @@ test('buildOrchestratorMcpServer: 断环——编排驱动的 turn 不含写工�
   assert.ok(normal)
   assert.ok(toolsSeen.includes('orchestrate_send'))
   assert.ok(toolsSeen.includes('orchestrate_stop'))
-  assert.ok(toolsSeen.includes('orchestrate_wait'))
+  assert.equal(toolsSeen.includes('orchestrate_wait'), false, 'orchestrate_wait 工具必须从模型工具面移除')
 
   toolsSeen.length = 0
   const driven = await orchestrator.buildOrchestratorMcpServer({
@@ -117,6 +117,33 @@ test('buildOrchestratorMcpServer: 断环——编排驱动的 turn 不含写工�
   assert.equal(toolsSeen.includes('orchestrate_list_sessions'), true)
   assert.equal(toolsSeen.includes('orchestrate_status'), true)
   void restore
+})
+
+test('工具目录不再暴露 orchestrate_wait，调用被拒绝，其余编排工具保留', async () => {
+  const specs = orchestrator._internal.buildToolSpecs()
+  const names = specs.map(t => t.name)
+  assert.equal(names.includes('orchestrate_wait'), false, 'buildToolSpecs 不应再含 orchestrate_wait')
+  for (const expected of [
+    'orchestrate_list_sessions',
+    'orchestrate_status',
+    'orchestrate_send',
+    'orchestrate_stop',
+    'orchestrate_rename_session',
+    'orchestrate_delete_session',
+  ]) {
+    assert.ok(names.includes(expected), `缺少编排工具 ${expected}`)
+  }
+  // 写权限过滤后的对外目录（stdio MCP tools/list 同源）也不得包含 wait
+  for (const allowWrite of [true, false]) {
+    const described = orchestrator.describeOrchestratorTools(allowWrite).map(t => t.name)
+    assert.equal(described.includes('orchestrate_wait'), false, `allowWrite=${allowWrite} 工具目录不应含 wait`)
+  }
+  // 直接调用已移除工具：按未知工具拒绝（stdin/bridge 分发同一入口）
+  const rejected = await orchestrator.dispatchOrchestratorTool('orchestrate_wait', {
+    sessions: ['Claude Code 会话 A'],
+  }, { cwd: 'D:/proj', provider: 'claude', commander: null })
+  assert.equal(rejected.isError, true)
+  assert.match(rejected.content[0].text, /未知编排工具 "orchestrate_wait"/)
 })
 
 test('waitOnce: done 事件解除等待', async () => {
@@ -266,11 +293,12 @@ test('toolSend: create:true 目标不存在时新建会话并派发（beta.29 wo
   assert.equal(sent[0]._orchestration.by, 'claude::cmd-aabbccdd-1111')
   assert.equal(sent[0]._orchestration.target.title, '字库选型清单')
   assert.equal(sent[0]._orchestration.target.cliSessionId, '')
-  // 返回体声明 created，且提示后续 status/wait 可跟进
+  // 返回体声明 created，且提示后续可用 status 查询 / 完成自动推送（不得再提示 wait 工具）
   const payload = JSON.parse(ok.content[0].text)
   assert.equal(payload.created, true)
   assert.equal(payload.target.title, '字库选型清单')
-  assert.ok(/orchestrate_wait|orchestrate_status/.test(payload.hint))
+  assert.match(payload.hint, /orchestrate_status/)
+  assert.doesNotMatch(payload.hint, /orchestrate_wait/)
   assert.ok(logs.some(([e]) => e === 'claude:orchestrate-send-create'))
 })
 

@@ -350,7 +350,7 @@ async function matchSessionWithFallback(cwd, provider, hint, { allowCross = true
   if (exactHits.length === 1) {
     const { other, altSessions, alt } = exactHits[0]
     if (!allowCross) {
-      // 提示模式（wait 等批量目标可能混 provider 的调用方）：不切换路由，
+      // 提示模式（多目标查询等可能混 provider 的调用方）：不切换路由，
       // 但把另一 provider 的精确匹配告知指挥官，由其显式指定
       return {
         matched: {
@@ -426,7 +426,7 @@ function createChatKeyForOrchestration(provider) {
 // "timed out awaiting tools/call after 300s"，登记表空、面板空、编排日志 0 条，
 // 但目标 turn 实际在跑）。修复：send/create 派发只等一个短启动窗口——
 // 窗口内 reject = 启动失败（上报调用方）；resolve = turn 秒级完成；
-// 超窗仍在跑 = 派发成功异步执行（后台失败落日志，状态经 status/wait/UI 查询）。
+// 超窗仍在跑 = 派发成功异步执行（后台失败落日志，状态经 status/完成推送/UI 查询）。
 const ORCH_DISPATCH_STARTUP_WINDOW_MS = 3000
 // provider 可用自己的窗口覆盖缺省值（注册项 orchestration.startupWindowMs）：例如首次派发前
 // 有 CLI 能力探测（冷缓存经 cmd shim 跑 --version/--help，单次上限 5s），3s 可能在探测结束前
@@ -466,7 +466,7 @@ function programmaticLaunchFailed(provider, value) {
     if (typeof value === 'number' && value !== 0) {
       return `目标会话启动后立即退出（exitCode ${value}，常见原因：resume 的会话文件不存在 / CLI 启动失败）`
     }
-  } catch (_) { /* 形状异常按成功处理，交由 status/wait 兜底 */ }
+  } catch (_) { /* 形状异常按成功处理，交由 status/完成推送兜底 */ }
   return null
 }
 
@@ -573,7 +573,7 @@ async function waitForChatKeys(chatKeys, timeoutMs, provider) {
 // —— 跨项目编排活动登记（beta.30 面板"最近激活"数据源）——
 // 每次 orchestrate_send 成功（含 create / 面板分派，统一经 toolSend）登记目标
 // 会话。面板快照与工具的目标解析池据此跨项目：面板从"当前项目全部会话"
-// 改为"最近编排的会话"；send/stop/wait/status 的解析池 = 本项目扫描 ∪ 登记
+// 改为"最近编排的会话"；send/stop/status 的解析池 = 本项目扫描 ∪ 登记
 // 表（按 chatKey 去重）。运行状态经 provider runtime 全局查询，与项目是否
 // 在 UI 打开无关；项目未打开时 transcript 照常落盘，点击跳转才按需打开。
 const orchestratedTargets = new Map() // chatKey -> entry
@@ -801,7 +801,7 @@ function formatOrchReport(items, stillRunning) {
     return `${idx + 1}. [${it.provider}] ${it.title}（尾号 ${tail}）${verdict}${summary}`
   })
   const runningLine = stillRunning.length
-    ? `\n\n仍在运行的子会话：${stillRunning.map(s => `${s.title}（${s.provider}，尾号 ${s.chatKeyTail}）`).join('、')}——可 orchestrate_wait 继续等或 orchestrate_stop 叫停。`
+    ? `\n\n仍在运行的子会话：${stillRunning.map(s => `${s.title}（${s.provider}，尾号 ${s.chatKeyTail}）`).join('、')}——完成后会自动推送汇报，也可用 orchestrate_status 查看或 orchestrate_stop 叫停。`
     : ''
   return `【编排汇报】以下 ${items.length} 个子会话本轮已结束，结果可能相互关联，请通盘考虑后再决定下一步（验收/追问/派发新任务）：\n${lines.join('\n')}${runningLine}`
 }
@@ -879,7 +879,7 @@ function orchestratedTargetToSummary(entry) {
  * opts.commanderKey（视野隔离，beta.37）：提供时登记条目仅补入"该指挥官自己
  * 编排过的"（by 匹配）且 provider 一致的目标——其他指挥官/面板（by='console'）
  * 编排的会话不进入其列表视野（登记表是全局共享的，不过滤会串台）。仅
- * list_sessions 默认列表使用；send/status/wait/stop 的解析池不传该参数
+ * list_sessions 默认列表使用；send/status/stop 的解析池不传该参数
  * （保持全局：跨指挥官目标经 recent:true 发现后仍可直接指挥）。
  */
 async function resolveSessionPool(ctxCwd, provider, opts = {}) {
@@ -1053,7 +1053,7 @@ async function toolSend(args) {
         ...(explicitCreate ? {} : { autoCreated: true, note: `${matched.error}；无近似会话，已按该名称自动新建并派发` }),
         provider,
         target: { title: name, chatKeyTail: String(chatKey).slice(-8) },
-        hint: '已按该名称新建会话并注入指令，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询或 orchestrate_wait 等待完成'
+        hint: '已按该名称新建会话并注入指令，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询，默认完成后会自动推送汇报'
           + (explicitCreate ? '' : '；若本意是发给某个已有会话，请先 orchestrate_list_sessions 核对标题'),
       }))
     }
@@ -1092,7 +1092,7 @@ async function toolSend(args) {
           : `${provider} 不支持运行中插队`
         return textResult(JSON.stringify({
           error: interruptError,
-          hint: '请改用 when_busy:"queue" 排队（本轮结束后自动发送），或 orchestrate_wait 等待',
+          hint: '请改用 when_busy:"queue" 排队（本轮结束后自动发送），或等待目标完成后由完成推送汇报',
         }), true)
       }
       let peek = null
@@ -1102,7 +1102,7 @@ async function toolSend(args) {
       if (peek?.action !== 'stream-input' && peek?.action !== 'idle') {
         // reject：查询正在中止/已无 Query；replace：SDK 已见过 result 或权限
         // 控制流断裂——此时 streamInput 会断权限通道，并入即强制重启查询，
-        // 都不是安全的"插队"，如实报错让指挥官改选 queue/wait。
+        // 都不是安全的"插队"，如实报错让指挥官改选 queue/等待完成。
         const reasonMap = {
           reject: '目标查询正在中止或已无活动 Query',
           replace: '目标查询已不可安全注入（权限控制流断裂 / SDK 已见过 result），并入将强制重启查询',
@@ -1110,7 +1110,7 @@ async function toolSend(args) {
         }
         return textResult(JSON.stringify({
           error: `当前无法插队（routing=${peek?.action || 'unknown'}）：${reasonMap[peek?.action] || '未知状态'}`,
-          hint: '可改用 when_busy:"queue" 排队，或 orchestrate_wait 等待本轮结束后再派发',
+          hint: '可改用 when_busy:"queue" 排队，或等待本轮结束后再派发',
         }), true)
       }
       interruptMode = peek.action
@@ -1120,7 +1120,7 @@ async function toolSend(args) {
       // 不静默排队（拿到 sent:true 实际排在半小时后会扰乱模型时间线认知）
       return textResult(JSON.stringify({
         error: `会话 "${target.title}" 正在运行中（runId=${state.runId}）`,
-        hint: '可 orchestrate_wait 等它完成、换一个空闲会话，或传 when_busy:"queue" 把指令排入该会话队列（本轮结束后自动发送）'
+        hint: '可等待它完成（默认完成后会自动推送汇报）、换一个空闲会话，或传 when_busy:"queue" 把指令排入该会话队列（本轮结束后自动发送）'
           + (interruptProviders().length
             ? `；${interruptProviders().join('/')} 目标还可 when_busy:"interrupt" 插队（不打断地并入当前运行轮）`
             : ''),
@@ -1245,7 +1245,7 @@ async function toolSend(args) {
       provider,
       ...(crossNote ? { crossProvider: crossNote } : {}),
       target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
-      hint: interruptNote || '指令已注入，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询或 orchestrate_wait 等待完成',
+      hint: interruptNote || '指令已注入，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询，默认完成后会自动推送汇报',
     }))
   }
 
@@ -1294,46 +1294,6 @@ async function toolStatus(args) {
     }
   })
   return textResult(JSON.stringify({ provider, sessions: lines }))
-}
-
-async function toolWait(args) {
-  const rp = resolveProviderArg(this, args)
-  if (rp.error) return textResult(rp.error, true)
-  const rt = resolveDeps(rp.provider)
-  const names = Array.isArray(args?.sessions) ? args.sessions : []
-  if (names.length === 0) return textResult('参数缺失：需要 sessions 数组', true)
-  const sessions = await resolveSessionPool(this.cwd, rp.provider)
-  const targets = []
-  for (const name of names) {
-    let matched = matchSession(name, sessions)
-    // beta.41：未命中时附另一 provider 候选提示（wait 批量目标可能混
-    // provider，不自动跨路由，由指挥官显式指定）
-    if (matched.error && !Array.isArray(matched.candidates)) {
-      try {
-        const alt = await matchSessionWithFallback(this.cwd, rp.provider, name, { allowCross: false })
-        if (alt.matched.altHint) matched = alt.matched
-      } catch (_) {}
-    }
-    if (matched.error) {
-      return textResult(`解析 "${name}" 失败：${matched.error}${matched.altHint ? `；${matched.altHint}` : ''}`, true)
-    }
-    targets.push(matched.session)
-  }
-  // 已空闲的会话立即返回 done。
-  const pending = targets.filter(t => {
-    const st = rt.getRuntimeState(t.chatKey)
-    return st?.running && !st.resultReceived
-  })
-  if (pending.length === 0) {
-    return textResult(JSON.stringify({ allDone: true, results: targets.map(t => ({ title: t.title, done: true, reason: 'already-idle' })) }))
-  }
-  const timeoutMs = (Number(args?.timeout_seconds) || 0) * 1000
-  const results = await waitForChatKeys(pending.map(t => t.chatKey), timeoutMs, rp.provider)
-  const byKey = new Map(results.map(r => [r.chatKey, r]))
-  return textResult(JSON.stringify({
-    allDone: results.every(r => r.done),
-    results: targets.map(t => byKey.get(t.chatKey) || { title: t.title, done: true, reason: 'already-idle' }),
-  }))
 }
 
 async function toolStop(args) {
@@ -1516,7 +1476,7 @@ function broadcastSessionDeleted({ provider, chatKey, filePath }) {
 
 // —— 工具目录（单一事实源）——
 
-const TOOL_WRITERS = new Set(['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'])
+const TOOL_WRITERS = new Set(['orchestrate_send', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'])
 
 // 工具目录文案里出现的 provider 清单与能力差异，全部从 provider 表派生（内建三家的
 // 文案与逐家手写时逐字一致；新增 provider 自动进入清单）。
@@ -1592,21 +1552,10 @@ function buildToolSpecs() {
         timeout_seconds: timeoutParam,
         notify: zz.boolean().optional().describe('默认 true：目标完成后推送汇报到本会话（多目标完成自动合并成一条推送），false 关闭'),
         image_paths: zz.array(zz.string()).optional().describe(`随指令附带的本地图片绝对路径（≤4 张，须存在；${catalog.imageIds} 均支持，排队任务图片随队保留）`),
-        when_busy: zz.enum(['reject', 'queue', 'interrupt']).optional().describe(`默认 reject：目标运行中报错（提示 wait/换会话）；queue：排入目标会话 FIFO 队列（上限 5 条），当前轮结束后自动按序发送，返回 queued/position；interrupt（仅 ${catalog.interruptIds}）：指令立即并入目标当前运行轮（不打断原工作，返回 interrupted/mode），若不可安全并入则报错回落提示 queue/wait`),
+        when_busy: zz.enum(['reject', 'queue', 'interrupt']).optional().describe(`默认 reject：目标运行中报错（提示换会话/排队）；queue：排入目标会话 FIFO 队列（上限 5 条），当前轮结束后自动按序发送，返回 queued/position；interrupt（仅 ${catalog.interruptIds}）：指令立即并入目标当前运行轮（不打断原工作，返回 interrupted/mode），若不可安全并入则报错回落提示 queue/换会话`),
         provider: providerParam,
       },
       handler: toolSend,
-      write: true,
-    },
-    {
-      name: 'orchestrate_wait',
-      description: '等待一个或多个会话完成当前轮。参数：sessions（标题/chatKey 尾号数组）、timeout_seconds（默认 1800）。返回每个会话的完成状态。',
-      inputSchema: {
-        sessions: zz.array(zz.string()).min(1).describe('目标会话列表（标题或 chatKey 尾号）'),
-        timeout_seconds: timeoutParam,
-        provider: providerParam,
-      },
-      handler: toolWait,
       write: true,
     },
     {

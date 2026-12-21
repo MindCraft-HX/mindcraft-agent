@@ -9,7 +9,7 @@
 // - programmaticLaunchFailed codebuddy 形态（AGENT_QUERY 立即 resolve）
 // - matchSessionWithFallback 多 provider 唯一匹配 / 歧义（回退范围：claude/codex
 //   指挥会话不看 codebuddy 池；codebuddy 指挥会话回退到 claude/codex）列候选
-// - send/status/wait/stop/rename/delete codebuddy 分支（run_mode 不传）
+// - send/status/stop/rename/delete codebuddy 分支（run_mode 不传；wait 工具已移除）
 // - when_busy queue / interrupt 报错文案按 provider
 // - 完成推送（formatOrchReport provider 标注 + codebuddy 指挥路由）
 // - extractLastAssistantSummary codebuddy transcript 形态
@@ -590,7 +590,7 @@ test('resolveSessionPool: codebuddy 池按 provider 隔离（异 provider 登记
 })
 
 // ---------------------------------------------------------------------------
-// E. status / wait / stop / rename / delete codebuddy 分支
+// E. status / stop / rename / delete codebuddy 分支
 // ---------------------------------------------------------------------------
 
 test('toolStatus: codebuddy 运行态与 provider 标注', async () => {
@@ -608,18 +608,18 @@ test('toolStatus: codebuddy 运行态与 provider 标注', async () => {
   assert.equal(parsed.sessions[0].chatKeyTail, CB_SESSION.chatKey.slice(-8))
 })
 
-test('toolWait: codebuddy 空闲目标立即返回 already-idle', async () => {
+test('orchestrate_wait 已从工具面移除：codebuddy 调用被拒绝', async () => {
   registerCodebuddyDep({ sessions: [CB_SESSION], runtime: null })
+  const specs = orchestrator._internal.buildToolSpecs().map(spec => spec.name)
+  assert.equal(specs.includes('orchestrate_wait'), false)
   const res = await orchestrator.dispatchOrchestratorTool('orchestrate_wait', {
     sessions: ['CodeBuddy Worker'], provider: 'codebuddy',
   }, { cwd: 'D:/proj-cb', provider: 'codebuddy', commander: null })
-  assert.equal(res.isError, false, res.content?.[0]?.text)
-  const parsed = JSON.parse(res.content[0].text)
-  assert.equal(parsed.allDone, true)
-  assert.equal(parsed.results[0].reason, 'already-idle')
+  assert.equal(res.isError, true)
+  assert.match(res.content[0].text, /未知编排工具 "orchestrate_wait"/)
 })
 
-test('toolWait: codebuddy 运行目标 done 事件解除等待（subscribeTurnDone 通道）', async () => {
+test('waitForChatKeys: codebuddy 运行目标 done 事件解除等待（subscribeTurnDone 通道）', async () => {
   registerCodebuddyDep({
     sessions: [CB_SESSION],
     runtime: { running: true, runId: 'cb-8', resultReceived: false },

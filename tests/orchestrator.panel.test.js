@@ -778,12 +778,13 @@ test('bridge: token 鉴权 + __list_tools 按 allowWrite 过滤 + call_tool 转�
     const roTools = JSON.parse(ro.body.content[0].text)
     assert.ok(roTools.every(t => !t.name.includes('send') && !t.name.includes('stop')))
 
-    // allowWrite=true → 全量（beta.42 起含 orchestrate_rename_session）
+    // allowWrite=true → 全量（beta.42 起含 orchestrate_rename_session；orchestrate_wait 已移除）
     const rw = await rpcCall(bridge.port, bridge.token, { op: '__list_tools', allowWrite: true })
     const rwTools = JSON.parse(rw.body.content[0].text)
-    assert.equal(rwTools.length, 7)
+    assert.equal(rwTools.length, 6)
     assert.ok(rwTools.some(t => t.name === 'orchestrate_rename_session'))
     assert.ok(rwTools.some(t => t.name === 'orchestrate_delete_session'))
+    assert.equal(rwTools.some(t => t.name === 'orchestrate_wait'), false)
 
     // call_tool：ctx.allowWrite=false 时写工具被拒（断环）
     fixtureState.sent.length = 0

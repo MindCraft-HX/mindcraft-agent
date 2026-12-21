@@ -603,7 +603,7 @@ test('重命名 MCP 工具（beta.42）：orchestrate_rename_session 与侧栏�
   const orch = read('packages/agent/electron/shared/orchestrator.js')
   // 工具目录：注册为写工具（allowWrite=false / 编排驱动 turn 断环拒绝）
   assert.match(orch, /name: 'orchestrate_rename_session'/, '工具目录必须注册 rename 工具')
-  assert.match(orch, /const TOOL_WRITERS = new Set\(\['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'\]\)/, 'TOOL_WRITERS 必须含 rename/delete（写权限管控）')
+  assert.match(orch, /const TOOL_WRITERS = new Set\(\['orchestrate_send', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'\]\)/, 'TOOL_WRITERS 必须含 rename/delete（写权限管控）')
   assert.match(orch, /handler: toolRenameSession,\s*\n\s*write: true/, 'rename 必须标记 write:true')
   // 与侧栏/面板改名同链路：同一 SQLite 写点 + 登记表刷新点
   assert.match(orch, /async function toolRenameSession/, '工具实现函数')
@@ -726,7 +726,7 @@ test('删除 MCP 工具（beta.44）：orchestrate_delete_session 与面板删�
   // 强制门 + 运行中拒绝（防孤儿进程）。
   const orch = read('packages/agent/electron/shared/orchestrator.js')
   assert.match(orch, /name: 'orchestrate_delete_session'/, '工具目录必须注册 delete 工具')
-  assert.match(orch, /const TOOL_WRITERS = new Set\(\['orchestrate_send', 'orchestrate_wait', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'\]\)/, 'TOOL_WRITERS 必须含 delete（写权限管控 + 断环）')
+  assert.match(orch, /const TOOL_WRITERS = new Set\(\['orchestrate_send', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'\]\)/, 'TOOL_WRITERS 必须含 delete（写权限管控 + 断环）')
   assert.match(orch, /handler: toolDeleteSession,\s*\n\s*write: true/, 'delete 必须标记 write:true')
   assert.match(orch, /async function toolDeleteSession/, '工具实现函数')
   // confirm 强制门（agent 侧无 UI 两步确认的替代）

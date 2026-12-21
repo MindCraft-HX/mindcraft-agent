@@ -98,7 +98,6 @@ default_tools_approval_mode = "approve"   # 枚举 auto/prompt/writes/approve
 | `orchestrate_list_sessions` | 只读 | 列出项目指定 provider 的会话（标题、chatKey 尾 8 位、运行状态、是否可 resume） |
 | `orchestrate_status` | 只读 | 查询单个/全部会话运行状态 |
 | `orchestrate_send` | 写 | 注入消息。参数 `session`、`prompt`、`run_mode`（仅 claude）、`create`、`wait`、`timeout_seconds`、`provider`（默认同指挥会话） |
-| `orchestrate_wait` | 写 | 等待一批会话完成（done 事件 + 2s 轮询双通道，默认 30min 上限 60min） |
 | `orchestrate_stop` | 写 | 中止运行中的会话（等价 UI 停止按钮） |
 
 目标 provider 是 codex 时不发送 `runMode`（exec 单向模式无 run_mode 语义）。
@@ -137,7 +136,7 @@ tools/call 有 **300s 硬超时**——beta.30 实测（gt-font-factory）：长
 0 条，但目标 turn 实际在跑（UI 蓝点）。修复：send/create 派发只等
 `ORCH_DISPATCH_STARTUP_WINDOW_MS`（3s）启动窗口——窗口内 reject = 启动
 失败（上报调用方）；resolve = turn 秒级完成；超窗仍在跑 = 派发成功异步执行
-（`orchestrate-send-async-error` 落日志，状态经 status/wait/UI 查询）。
+（`orchestrate-send-async-error` 落日志，状态经 status/完成推送/UI 查询）。
 登记（面板可见）在窗口后立即发生，不再等整轮。
 
 ### 3.1.2 编排总开关（beta.31）
@@ -175,14 +174,15 @@ tools/call 有 **300s 硬超时**——beta.30 实测（gt-font-factory）：长
   report turn 有全权）；`by` 为最近派发者——多指挥官场景"谁最后派的活谁收汇报"。
 
 token 提示：推送会自动开启指挥会话新 turn（消费 token），闭环长任务链可按次
-`notify:false` 关闭。`orchestrate_wait` 仍是有效的主动同步原语（事件驱动秒回），
-推送只是让"等结果"从 pull 变 push。
+`notify:false` 关闭。模型侧不再暴露独立的 `orchestrate_wait` 工具：同步等待由
+完成推送（push）承担，程序化等待（`orchestrate_send` 的 `wait:true` 与内部
+`waitForChatKeys`）保留在核心层。
 
 ### 3.1.4 会话排队（beta.33，when_busy:"queue"）
 
 `orchestrate_send` 目标 busy（运行中）时的行为由 `when_busy` 决定：
 
-- **`reject`（默认，beta.33 前的既有行为）**：报错 + hint（wait/换会话/排队）。
+- **`reject`（默认，beta.33 前的既有行为）**：报错 + hint（换会话/排队/等待完成推送）。
   默认不静默排队——拿到 `sent:true` 但指令实际排在半小时后会扰乱模型时间线
   认知，且排着的指令可能因前一条结果而过期；排队必须是**指挥官的显式选择**；
 - **`queue`**：指令进目标会话 FIFO（`dispatchQueues`，主进程 Map，上限
@@ -213,7 +213,7 @@ UI 在运行中的会话发消息，本就走 `handleClaudeAgentQuery` 的 exist
 - **不可安全注入时如实报错**（不静默换方式）：预检 `reject`（查询正在中止/
   无 Query）或 `replace`（**SDK 已见过任意 result**——此时 streamInput 会在写入
   后立即关闭 stdin，权限问答通道断裂；或权限控制流已断裂）→ 报错带 routing
-  原因，hint 引导改用 `queue`/`wait`。打断重启（replace 的真实动作）**不是**
+  原因，hint 引导改用 `queue`/等待完成推送。打断重启（replace 的真实动作）**不是**
   插队，不代模型做主；
 - **codex 明确不支持**：exec 单轮串行，注入消息会被 CLI 丢弃——直接报错引导
   `queue`（队列在主进程，不受 CLI 限制）；
@@ -248,7 +248,7 @@ UI 在运行中的会话发消息，本就走 `handleClaudeAgentQuery` 的 exist
   每次 `orchestrate_send` 成功（普通 + create + 面板分派，统一经 `toolSend`）
   登记目标会话（provider/title/cwd/projectName/cliSessionId/filePath/by/lastAt）。
   内存态不持久化（红线：编排不新增持久化），应用重启后为空——"本次/最近激活"语义；
-- **解析池**（`resolveSessionPool`）：`send/status/wait/stop` 的目标解析 =
+- **解析池**（`resolveSessionPool`）：`send/status/stop` 的目标解析 =
   本项目扫描 ∪ 登记表（按 chatKey 去重）。顺带修复 registry 缺失 chatKey 的
   本项目会话被静默跳过的老问题；
 - **视野隔离**（beta.37）：`list_sessions` 默认列表 = 本项目扫描 ∪ **本指挥官**
@@ -296,7 +296,7 @@ UI 在运行中的会话发消息，本就走 `handleClaudeAgentQuery` 的 exist
 ### 4.2 busy 互斥
 
 目标会话存在活跃 run（`running && !resultReceived`）时 `orchestrate_send` 默认
-返回 busy 错误，提示先 `orchestrate_wait`。不隐式中止、不隐式排队——编排方不
+返回 busy 错误，提示换会话/排队或等待完成推送。不隐式中止、不隐式排队——编排方不
 允许悄悄替换用户在看的 run。显式出路两条：`when_busy:"queue"`（排队，§3.1.4）、
 `when_busy:"interrupt"`（claude 并入当前轮，§3.1.5）。面板分派走同一互斥。
 
@@ -320,12 +320,14 @@ provider binding 解析自然拿到 cliSessionId 并 resume。唯一使 scan 绑
 `{ provider: 'ui', chatKey: 'console' }`（provider 'ui' 不在 PROVIDERS 内，
 永不触发自指保护），其气泡徽标显示"来自指挥控制台"。
 
-### 4.5 wait 双通道
+### 4.5 内部等待双通道（程序化，模型工具面已移除 `orchestrate_wait`）
 
-`AGENT_DONE` 不保证触发（崩溃场景，见 `session-pitfalls.md`）。等待 =
+`AGENT_DONE` 不保证触发（崩溃场景，见 `session-pitfalls.md`）。内部等待 =
 done 事件订阅（两侧 safeSend 的 AGENT_DONE observer 调
 `notifyOrchestratorTurnDone`）+ 2s 轮询 `getRuntimeState`（runtime 消失视为结束）
-双通道，任一先到即解除。超时上限 60min。
+双通道，任一先到即解除。超时上限 60min。该逻辑保留给 `orchestrate_send` 的
+`wait:true`、完成推送与测试程序化调用；模型可见的 `orchestrate_wait` 工具已移除，
+调用会被按未知工具拒绝。
 
 ### 4.6 预激活目标会话（P1 已实施，消除消息丢弃）
 

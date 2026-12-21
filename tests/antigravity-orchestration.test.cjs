@@ -195,7 +195,7 @@ test('stdio MCP server: allowWrite=true lists write tools for user-driven AGY co
   }
 })
 
-// ── 3. transport: mcpServers 透传、上下文指纹、orchestrate_wait 看门狗 ────────
+// ── 3. transport: mcpServers 透传、上下文指纹、普通 idle 看门狗 ──────────────
 
 function transportSession() {
   return {
@@ -310,46 +310,21 @@ test('transport: MCP context changes replace the transport; OAuth block survives
   assert.doesNotThrow(() => manager.acquire('chat-4', { ...base, mcpServers: mcpConfig(true) }))
 })
 
-test('transport: active orchestrate_wait keeps MCP wait alive beyond ordinary idle; completion returns to idle watchdog', async t => {
+test('transport: MCP and native tool activity both use the ordinary idle watchdog (no 65min wait grace)', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const client = createTransportClient()
   const transport = makeTransport(client, {
     turnIdleTimeoutMs: 100,
-    orchestrationWaitIdleTimeoutMs: 3600,
     mcpServers: mcpConfig(true),
   })
   await transport.start({ cwd: '/w', readiness: { ready: true }, mcpServers: mcpConfig(true) })
-  const prompting = transport.prompt([{ type: 'text', text: 'wait' }])
+  const prompting = transport.prompt([{ type: 'text', text: 'long tool' }])
   const settled = prompting.then(value => ({ value }), error => ({ error }))
+  // 即使 CLI 侧仍上报旧的 wait 工具名，也不存在长 idle 宽限；原生子 Agent 工具同样按普通 idle 处理。
   client.emit('sessionUpdate', {
     sessionId: transport.sessionId,
     update: { sessionUpdate: 'tool_call', toolCallId: 'wait-1', name: 'mindcraft-orchestrator/orchestrate_wait', status: 'in_progress' },
   })
-  t.mock.timers.tick(500)
-  assert.equal(client.connection.terminateCalls, 0, 'orchestrate_wait must bridge the long wait without ordinary 120s idle kill')
-  assert.equal(transport.idleTimedOut, false)
-  client.emit('sessionUpdate', {
-    sessionId: transport.sessionId,
-    update: { sessionUpdate: 'tool_call_update', toolCallId: 'wait-1', name: 'mindcraft-orchestrator/orchestrate_wait', status: 'completed' },
-  })
-  t.mock.timers.tick(100)
-  const result = await settled
-  assert.equal(result.error?.name, 'AbortError')
-  assert.equal(transport.idleTimedOut, true)
-  assert.equal(client.connection.terminateCalls, 1)
-})
-
-test('transport: native child tool calls do not get the long orchestrate_wait grace', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const client = createTransportClient()
-  const transport = makeTransport(client, {
-    turnIdleTimeoutMs: 100,
-    orchestrationWaitIdleTimeoutMs: 3600,
-    mcpServers: mcpConfig(true),
-  })
-  await transport.start({ cwd: '/w', readiness: { ready: true }, mcpServers: mcpConfig(true) })
-  const prompting = transport.prompt([{ type: 'text', text: 'native child' }])
-  const settled = prompting.then(value => ({ value }), error => ({ error }))
   client.emit('sessionUpdate', {
     sessionId: transport.sessionId,
     update: { sessionUpdate: 'tool_call', toolCallId: 'child-1', name: 'send_message', rawInput: { Recipient: 'child' }, status: 'in_progress' },

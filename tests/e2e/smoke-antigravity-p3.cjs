@@ -3,7 +3,8 @@
 
 /**
  * Antigravity P3 真实编排冒烟（本机反代；不进 CI）。
- * 经生产 registerAgentIPCs + 注册项 dep + orchestrator 工具执行 create/send/wait/stop/rename/delete。
+ * 经生产 registerAgentIPCs + 注册项 dep + orchestrator 工具执行 create/send/stop/rename/delete，
+ * 程序化完成等待使用内部 waitForChatKeys（模型侧不再暴露 orchestrate_wait 工具）。
  * 禁止 agy login/logout；只使用 ACP 与 agy conversations clean 官方删除命令。
  */
 const fs = require('node:fs')
@@ -169,13 +170,9 @@ async function main() {
     check('create prefix present', created.created === true && Boolean(created.target?.chatKeyTail), created.target?.chatKeyTail || '')
     target = [...orchestrator._internal.getOrchestratedTargetsForTest().values()].find(item => item.chatKey.endsWith(created.target.chatKeyTail))
     check('orchestrated target registered with create prefix', target?.chatKey.startsWith('session-orch-ag-') === true)
-    const firstWait = await orchestrator.dispatchOrchestratorTool('orchestrate_wait', {
-      sessions: [target.chatKey.slice(-8)], timeout_seconds: 180, provider: 'antigravity',
-    }, commander)
-    const firstWaitBody = assertTool(firstWait, 'orchestrate wait for create turn')
-    check('create turn completed', firstWaitBody.allDone === true && firstWaitBody.results[0]?.done === true,
-      JSON.stringify(firstWaitBody.results || null))
-    if (!firstWaitBody.results[0]?.done) throw new Error(`first turn did not finish: ${JSON.stringify(firstWaitBody.results || null)}`)
+    const firstWaitResults = await orchestrator._internal.waitForChatKeys([target.chatKey], 180 * 1000, 'antigravity')
+    check('create turn completed', firstWaitResults[0]?.done === true, JSON.stringify(firstWaitResults))
+    if (!firstWaitResults[0]?.done) throw new Error(`first turn did not finish: ${JSON.stringify(firstWaitResults)}`)
     const firstDone = pushed.find(item => item.channel === CHANNELS.AGENT_DONE && item.payload.sessionId === target?.chatKey)
     cliSessionId = firstDone?.payload?.cliSessionId || ''
     check('official cliSessionId bound', Boolean(cliSessionId))
@@ -198,12 +195,8 @@ async function main() {
     }, commander)
     const stopBody = assertTool(stopped, 'orchestrate stop')
     check('running turn accepted stop', stopBody.stopped === true)
-    const waited = await orchestrator.dispatchOrchestratorTool('orchestrate_wait', {
-      sessions: [target.chatKey.slice(-8)], timeout_seconds: 30, provider: 'antigravity',
-    }, commander)
-    const waitBody = assertTool(waited, 'wait after stop')
-    check('aborted done observed', waitBody.allDone === true
-      && waitBody.results.some(item => item.done && (item.reason === 'aborted' || item.reason === 'completed' || item.reason === 'already-idle')))
+    const waitResults = await orchestrator._internal.waitForChatKeys([target.chatKey], 30 * 1000, 'antigravity')
+    check('aborted done observed', waitResults.some(item => item.done && (item.reason === 'aborted' || item.reason === 'completed')))
 
     // 用户级重命名后，扫描池必须保留 create chatKey 并可按新名解析。
     const renamedTitle = `P3 Renamed ${Date.now()}`

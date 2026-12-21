@@ -61,7 +61,6 @@ class AntigravityAcpTransport extends EventEmitter {
     killWaitMs = 1500,
     abortKillWaitMs = 1500,
     turnIdleTimeoutMs = 120000,
-    orchestrationWaitIdleTimeoutMs = 65 * 60 * 1000,
     mcpServers = [],
     permissionPolicy = PERMISSION_POLICIES.CALLBACK,
     onPermissionRequest,
@@ -78,7 +77,6 @@ class AntigravityAcpTransport extends EventEmitter {
     this.killWaitMs = killWaitMs
     this.abortKillWaitMs = abortKillWaitMs
     this.turnIdleTimeoutMs = turnIdleTimeoutMs
-    this.orchestrationWaitIdleTimeoutMs = orchestrationWaitIdleTimeoutMs
     this.mcpServers = mcpServers
     this.orchestrationMcpEnabled = false
     this.permissionPolicy = permissionPolicy
@@ -311,31 +309,21 @@ class AntigravityAcpTransport extends EventEmitter {
     if (!this.sessionId) throw agyError('ACP session has not been created', 'AGY_SESSION_REQUIRED')
     const controller = new AbortController()
     let idleTimer = null
-    const activeOrchestrationWaits = new Set()
     this.idleTimedOut = false
     const abort = () => controller.abort()
     if (signal?.aborted) controller.abort()
     signal?.addEventListener('abort', abort, { once: true })
     const resetIdle = event => {
       if (event.sessionId !== this.sessionId) return
-      const update = event.update || {}
-      const callId = String(update.toolCallId || '')
-      const terminal = update.status === 'completed' || update.status === 'failed'
-      if (callId && terminal) activeOrchestrationWaits.delete(callId)
-      else if (this.orchestrationMcpEnabled && callId && ['tool_call', 'tool_call_update'].includes(update.sessionUpdate)) {
-        const toolName = `${update.name || ''} ${update.title || ''}`
-        if (toolName.includes('orchestrate_wait')) activeOrchestrationWaits.add(callId)
-      }
       if (idleTimer) clearTimeout(idleTimer)
-      // orchestrate_wait 合法地最长等待 60 分钟，期间没有增量输出并不代表 ACP 死锁。
-      // 其他工具（包括原生 child）仍使用普通 idle 看门狗，不放宽其中断语义。
-      const timeout = activeOrchestrationWaits.size ? this.orchestrationWaitIdleTimeoutMs : idleTimeoutMs
-      if (timeout > 0) {
+      // 所有工具（包括编排 MCP 与原生 child）统一使用普通 idle 看门狗，
+      // 不再为已移除的 orchestrate_wait 工具做长等待特判。
+      if (idleTimeoutMs > 0) {
         idleTimer = setTimeout(() => {
           this.idleTimedOut = true
           try { this.client.connection.terminate() } catch (_) {}
           controller.abort()
-        }, timeout)
+        }, idleTimeoutMs)
         idleTimer.unref?.()
       }
     }
