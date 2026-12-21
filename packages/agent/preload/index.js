@@ -267,6 +267,7 @@ function createAgentBridge(ipcRenderer) {
   codexActivateProvider: (data) => ipcRenderer.invoke(CODEX_CHANNELS.ACTIVATE_PROVIDER, data),
   codexProbeChannel: (payload) => ipcRenderer.invoke(CODEX_CHANNELS.PROBE_CHANNEL, payload),
   codexGetApiConfig: () => ipcRenderer.invoke(CODEX_CHANNELS.GET_API_CONFIG),
+  codexGetCliCapabilities: () => ipcRenderer.invoke(CODEX_CHANNELS.GET_CLI_CAPABILITIES),
   codexWriteAuthJson: (obj) => ipcRenderer.invoke(CODEX_CHANNELS.WRITE_AUTH_JSON, obj),
   codexReadConfigToml: () => ipcRenderer.invoke(CODEX_CHANNELS.READ_CONFIG_TOML),
   codexWriteConfigToml: (content) => ipcRenderer.invoke(CODEX_CHANNELS.WRITE_CONFIG_TOML, content),

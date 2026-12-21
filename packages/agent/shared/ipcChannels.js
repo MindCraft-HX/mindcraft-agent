@@ -270,6 +270,7 @@ const CODEX_CHANNELS = createChannelGroup({
   SET_ENABLED: 'codex-set-enabled',
   CHECK_ENV: 'codex-check-env',
   GET_API_CONFIG: 'codex-get-api-config',
+  GET_CLI_CAPABILITIES: 'codex-get-cli-capabilities',
   SET_API_CONFIG: 'codex-set-api-config',
   GET_SANDBOX_MODE: 'codex-get-sandbox-mode',
   SET_SANDBOX_MODE: 'codex-set-sandbox-mode',

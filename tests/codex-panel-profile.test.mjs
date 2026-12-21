@@ -276,6 +276,67 @@ test('Codex loadDefaults consumes getApiConfig/getModel/reasoning and safe mode'
   assert.equal(tab.reasoningEffort, 'ultra')
 })
 
+test('Codex deferred defaults preserve config, gate unknown versions, then refresh effort controls', async () => {
+  bindCodexRuntime({ loadSafeMode: async () => {} })
+  const calls = []
+  const defaults = await codexPanelProfile.loadDefaults({
+    invoke: async name => {
+      calls.push(name)
+      return {
+        getApiConfig: {
+          hasApiKey: true, model: 'gpt-configured', reasoningEffort: 'max', cliVersion: '',
+          defaultNetworkAccess: false, defaultWebSearch: 'live', defaultSandboxMode: 'read-only',
+        },
+        getModel: '',
+        getReasoningEffort: '',
+      }[name]
+    },
+  })
+  assert.equal(defaults.effort, 'xhigh', 'unknown CLI must not claim max/ultra support')
+  assert.deepEqual(resolveEffortOptions(codexPanelProfile, codexPanelProfile.getEffortRuntime({ defaults })).map(o => o.id),
+    ['minimal', 'low', 'medium', 'high', 'xhigh'])
+
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const deferredPromise = codexPanelProfile.loadDeferredDefaults({
+    invoke: async name => {
+      calls.push(name)
+      assert.equal(name, 'getCliCapabilities')
+      await gate
+      return { cliVersion: '0.162.0', capabilities: { execJson: true }, compatible: true }
+    },
+  })
+  let settled = false
+  void deferredPromise.then(() => { settled = true })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(settled, false)
+  release()
+  const deferred = await deferredPromise
+  assert.equal(deferred.cliVersion, '0.162.0')
+  assert.equal(deferred.effort, 'max', 'raw configured effort is restored after the real version arrives')
+  assert.deepEqual(calls, ['getApiConfig', 'getModel', 'getReasoningEffort', 'getCliCapabilities'])
+  assert.equal(codexRuntime.lastDefaults.model, 'gpt-configured')
+  assert.equal(codexRuntime.lastDefaults.defaultSandboxMode, 'read-only')
+  assert.equal(codexRuntime.lastDefaults.defaultNetworkAccess, false)
+  assert.deepEqual(resolveEffortOptions(codexPanelProfile, codexPanelProfile.getEffortRuntime({ defaults: codexRuntime.lastDefaults })).map(o => o.id),
+    ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+})
+
+test('Codex deferred defaults failure keeps saved config and conservatively hides max/ultra', async () => {
+  bindCodexRuntime({ loadSafeMode: async () => {} })
+  await codexPanelProfile.loadDefaults({
+    invoke: async name => ({
+      getApiConfig: { model: 'gpt-unchanged', reasoningEffort: 'ultra', cliVersion: '' },
+      getModel: '', getReasoningEffort: '',
+    }[name]),
+  })
+  const deferred = await codexPanelProfile.loadDeferredDefaults({ invoke: async () => { throw new Error('CLI unavailable') } })
+  assert.equal(deferred.cliVersion, '')
+  assert.equal(deferred.effort, 'xhigh')
+  assert.equal(codexRuntime.lastDefaults.model, 'gpt-unchanged')
+  assert.equal(codexRuntime.lastDefaults.cliCompatible, false)
+})
+
 test('Codex channel adapter reads/writes Codex provider rows and validates drafts', () => {
   const draft = readCodexChannelProvider({
     id: 'p1',

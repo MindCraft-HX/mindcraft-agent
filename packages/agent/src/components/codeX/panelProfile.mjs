@@ -100,6 +100,7 @@ export const codexPanelProfile = createCliAgentPanelProfile({
     agentAbort: 'codexAgentAbort',
     selectDirectory: 'codexSelectDirectory',
     getApiConfig: 'codexGetApiConfig',
+    getCliCapabilities: 'codexGetCliCapabilities',
     getModel: 'codexGetModel',
     getReasoningEffort: 'codexGetReasoningEffort',
     scanSessions: 'codexShellScanSessions',
@@ -245,12 +246,16 @@ export const codexPanelProfile = createCliAgentPanelProfile({
     let effort = ''
     try { model = (await invoke?.('getModel')) || '' } catch (_) {}
     try { effort = (await invoke?.('getReasoningEffort')) || '' } catch (_) {}
-    const cliVersion = String(config.cliVersion || codexRuntime.cliVersion || '')
+    const cliVersion = String(Object.prototype.hasOwnProperty.call(config, 'cliVersion')
+      ? (config.cliVersion || '')
+      : (codexRuntime.cliVersion || ''))
+    const configuredEffort = String(config.effort || config.reasoningEffort || effort || '')
     codexRuntime.cliVersion = cliVersion
+    codexRuntime.configuredEffort = configuredEffort
     codexRuntime.configDefaults = normalizeConfigDefaults(config)
     await readCodexSafeMode()
     const normalizedEffort = normalizeCodexReasoningEffort(
-      config.effort || config.reasoningEffort || effort,
+      configuredEffort,
       { cliVersion },
     ) || ''
     const defaults = {
@@ -265,6 +270,26 @@ export const codexPanelProfile = createCliAgentPanelProfile({
     }
     codexRuntime.lastDefaults = defaults
     return defaults
+  },
+  // 首屏 defaults 不等待 CLI 子进程；版本和能力后台返回后只更新门控字段，
+  // 不重读或覆盖激活渠道、模型、sandbox 等配置。版本未知时 max/ultra 保守回退。
+  async loadDeferredDefaults({ invoke } = {}) {
+    let capability = null
+    try { capability = (await invoke?.('getCliCapabilities')) || null } catch (_) { capability = null }
+    const cliVersion = String(capability?.cliVersion || '')
+    const current = codexRuntime.lastDefaults || {}
+    const configuredEffort = String(codexRuntime.configuredEffort || current.effort || '')
+    const normalizedEffort = normalizeCodexReasoningEffort(configuredEffort, { cliVersion }) || ''
+    const deferred = {
+      cliVersion,
+      cliCapabilities: capability?.capabilities || null,
+      cliCompatible: capability?.compatible === true,
+      effort: normalizedEffort,
+      thoughtLevel: normalizedEffort,
+    }
+    codexRuntime.cliVersion = cliVersion
+    codexRuntime.lastDefaults = { ...current, ...deferred }
+    return deferred
   },
   onModelChange({ tab, model } = {}) {
     if (!tab) return

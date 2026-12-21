@@ -2494,6 +2494,8 @@ function shouldResumeCodexSession({ previousCliId } = {}) {
 }
 
 function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
+  // GET_API_CONFIG 首屏只读已解析配置；CLI 版本由独立后台 IPC 填充。
+  let lastCodexCliVersion = ''
   // 会话编排：handler 具名化，ipcMain.handle 与程序化入口
   // （runCodexAgentQueryProgrammatic）共用同一实现。_orchestration 仅由编排
   // 注入：{ by: <指挥会话 chatKey> }，用于断环（该 turn 的 MCP 工具集只读）。
@@ -4333,7 +4335,10 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     readProviders,
     writeProviders,
     readCodexConfigTomlRaw: () => fs.existsSync(CONFIG_TOML_FILE) ? fs.readFileSync(CONFIG_TOML_FILE, 'utf8') : '',
-    onCodexExecutablePathChanged: () => clearGlobalCodexPathCache(),
+    onCodexExecutablePathChanged: () => {
+      lastCodexCliVersion = ''
+      clearGlobalCodexPathCache()
+    },
   })
 
   // 面板状态持久化：MindCraft 自有 UI 状态写入 userData；旧 ~/.codex 文件只作为迁移 fallback。
@@ -4538,14 +4543,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       ...(Array.isArray(active?.models) ? active.models : []),
       ...(Array.isArray(active?.alternativeModels) ? active.alternativeModels : []),
     ]
-    let cliVersion = ''
-    try {
-      const executablePath = await (findGlobalCodexPathAsync ? findGlobalCodexPathAsync() : findGlobalCodexPath())
-      if (executablePath) {
-        const capability = await getCodexCliCapabilities(executablePath, { env: getFullEnv() })
-        cliVersion = capability?.version || ''
-      }
-    } catch (_) { cliVersion = '' }
+    // 不在这里查找 CLI 或启动 --version/--help：这些慢速探测由
+    // GET_CLI_CAPABILITIES 后台执行。未知版本保持空值，max/ultra 不会虚报支持。
+    const cliVersion = lastCodexCliVersion
     const { getCodexDefault } = require('./settingsFacade')
     const configuredNetwork = getCodexDefault('defaultNetworkAccess')
     const configuredWebSearch = getCodexDefault('defaultWebSearch')
@@ -4566,6 +4566,28 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       defaultNetworkAccess: configuredNetwork !== false,
       defaultWebSearch: ['disabled', 'cached', 'live'].includes(configuredWebSearch) ? configuredWebSearch : 'disabled',
       defaultSandboxMode: ['read-only', 'workspace-write', 'danger-full-access'].includes(configuredSandbox) ? configuredSandbox : 'danger-full-access',
+    }
+  })
+
+  // 慢速 CLI 路径/能力探测独立后台执行。失败和未安装都返回保守的未知版本，
+  // 不让首屏 IPC 等待，也不影响发送链路自己按真实能力做最终归一。
+  ipcMain.handle(CODEX_CHANNELS.GET_CLI_CAPABILITIES, async () => {
+    try {
+      const executablePath = await (findGlobalCodexPathAsync ? findGlobalCodexPathAsync() : findGlobalCodexPath())
+      if (!executablePath) {
+        lastCodexCliVersion = ''
+        return { cliVersion: '', capabilities: null, compatible: false }
+      }
+      const capability = await getCodexCliCapabilities(executablePath, { env: getFullEnv() })
+      lastCodexCliVersion = String(capability?.version || '')
+      return {
+        cliVersion: lastCodexCliVersion,
+        capabilities: capability?.capabilities || null,
+        compatible: capability?.compatible === true,
+      }
+    } catch (_) {
+      lastCodexCliVersion = ''
+      return { cliVersion: '', capabilities: null, compatible: false }
     }
   })
 

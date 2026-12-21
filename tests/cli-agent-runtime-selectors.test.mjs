@@ -464,6 +464,49 @@ test('shared default loader supports a full provider config without changing leg
   assert.deepEqual(failed, { model: '', defaults: {}, loadFailed: true })
 })
 
+test('shared deferred defaults merge once in the background and preserve light config on failure', async () => {
+  const source = fs.readFileSync(SHELL, 'utf8')
+  const providerDefaults = { value: { model: 'saved-model', effort: 'xhigh', defaultSandboxMode: 'read-only' } }
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  let deferredCalls = 0
+  const profile = {
+    loadDeferredDefaults: async ({ invoke }) => {
+      deferredCalls += 1
+      await invoke('getCliCapabilities')
+      return { cliVersion: '0.162.0', effort: 'max' }
+    },
+  }
+  const invoke = async () => { await gate }
+  const load = new Function(
+    'profile', 'invoke', 'providerDefaults',
+    `${extract(source, 'loadDeferredModelDefaults')}\nreturn loadDeferredModelDefaults`,
+  )(profile, invoke, providerDefaults)
+  let settled = false
+  const pending = load().then(() => { settled = true })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(settled, false)
+  assert.equal(providerDefaults.value.model, 'saved-model')
+  release()
+  await pending
+  assert.equal(deferredCalls, 1)
+  assert.deepEqual(providerDefaults.value, {
+    model: 'saved-model', effort: 'max', defaultSandboxMode: 'read-only', cliVersion: '0.162.0',
+  })
+
+  const failed = new Function(
+    'profile', 'invoke', 'providerDefaults',
+    `${extract(source, 'loadDeferredModelDefaults')}\nreturn loadDeferredModelDefaults`,
+  )({ loadDeferredDefaults: async () => { throw new Error('unavailable') } }, invoke, providerDefaults)
+  await failed()
+  assert.equal(providerDefaults.value.model, 'saved-model')
+
+  const mounted = source.slice(source.lastIndexOf('onMounted(async () => {'))
+  assert.equal((mounted.match(/await loadModelDefaults\(\)/g) || []).length, 1)
+  assert.equal((mounted.match(/void loadDeferredModelDefaults\(\)/g) || []).length, 1)
+  assert.doesNotMatch(mounted, /Promise\.resolve\(loadModelDefaults\(\)\)/)
+})
+
 test('generic function-call cards retain provider tool output for live and restored parity', () => {
   const tab = { id: 1, sessionId: 'chat-1', messages: [], thinking: false }
   const stream = createAgentStreamComposable({

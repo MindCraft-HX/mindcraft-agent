@@ -572,6 +572,19 @@ async function loadModelDefaults() {
   }
 }
 
+// 可选的慢速 defaults（Codex CLI 版本/能力）不阻塞首屏。profile 只返回需要
+// 补充的字段；providerDefaults watcher 会刷新 effort controls 和运行时状态。
+async function loadDeferredModelDefaults() {
+  if (typeof profile.loadDeferredDefaults !== 'function') return
+  try {
+    const deferred = await profile.loadDeferredDefaults({ invoke })
+    if (!deferred || typeof deferred !== 'object') return
+    providerDefaults.value = { ...providerDefaults.value, ...deferred }
+  } catch (_) {
+    // 首屏已有 SQLite/runtime 配置；后台能力失败不覆盖它，也不影响 loading。
+  }
+}
+
 function imageDataUrlToBase64(dataUrl = '') {
   if (!dataUrl || typeof dataUrl !== 'string') return ''
   const idx = dataUrl.indexOf('base64,')
@@ -3513,6 +3526,7 @@ onMounted(async () => {
   await loadModelDefaults()
   void loadAccountLoginState()
   void runFirstUseCheck()
+  void loadDeferredModelDefaults()
   window.addEventListener('beforeunload', persistActiveInputDraft)
   window.addEventListener('beforeunload', flushOnUnload)
   window.addEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
@@ -3525,15 +3539,6 @@ onMounted(async () => {
   _unregAgentEvent = window.electronAPI.onAgentEvent((event) => {
     const { shouldPlay } = shouldPlayNotificationSound(event)
     if (shouldPlay) playDoneSound()
-  })
-
-  Promise.resolve(loadModelDefaults()).then(() => {
-    const m = defaultModel.value
-    if (!m) return
-    defaultModel.value = String(m || '').trim()
-    const tab = activeTab.value
-    if (!tab) return
-    tab.metrics = { ...(tab.metrics || {}), sessionId: tab.sessionId, model: tab.metrics?.model || m }
   })
 
   const restored = await loadHistory()
