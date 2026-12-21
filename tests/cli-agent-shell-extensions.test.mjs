@@ -237,6 +237,60 @@ test('StatusBarMetrics defaults to the unified short model name and keeps rings/
   assert.equal(textOf(bare), '')
 })
 
+test('all provider compact tooltips resolve real zh/en copy in normal and compacting states', async () => {
+  const providers = [
+    ['Claude Code', (await import('../packages/agent/src/components/claudeCode/panelProfile.mjs')).claudePanelProfile],
+    ['Codex', (await import('../packages/agent/src/components/codeX/panelProfile.mjs')).codexPanelProfile],
+    ['WorkBuddy', (await import('../packages/agent/src/components/codeBuddy/panelProfile.mjs')).codeBuddyPanelProfile],
+    ['Antigravity', (await import('../packages/agent/src/components/antigravity/panelProfile.mjs')).antigravityPanelProfile],
+  ]
+  const expectedHints = {
+    'Claude Code': {
+      zh: 'Claude Code 根据自动压缩阈值自动管理上下文。',
+      en: 'Claude Code manages context based on the auto-compact threshold.',
+    },
+    Codex: {
+      zh: 'CodeX 根据自动压缩阈值自动管理上下文。',
+      en: 'CodeX manages context based on auto-compact threshold.',
+    },
+    WorkBuddy: {
+      zh: 'WorkBuddy 根据自动压缩阈值自动管理上下文。',
+      en: 'WorkBuddy manages context based on auto-compact threshold.',
+    },
+    Antigravity: {
+      zh: 'Antigravity 当前由 CLI 管理上下文压缩。',
+      en: 'Antigravity context compaction is currently managed by the CLI.',
+    },
+  }
+  const metrics = { contextWindow: 100000, contextUsage: 5000 }
+  for (const lang of ['zh', 'en']) {
+    const { component } = loadSfc(STATUS_BAR, `compact-tooltip-${lang}`, {
+      'vue-i18n': { useI18n: () => ({ t: translateWith(locales, lang) }) },
+      '../composables/useAnimatedNumber.js': animatedModule,
+      '../utils/modelDisplay.mjs': modelDisplayModule,
+    })
+    for (const [name, profile] of providers) {
+      const hintKey = profile.i18n.autoCompactDesc
+      const compactingKey = profile.i18n.autoCompacting
+      const expectedCompacting = compactingKey.split('.').reduce((value, part) => value?.[part], locales[lang])
+      assert.equal(typeof expectedCompacting, 'string', `${name} ${lang} compacting copy exists`)
+      assert.ok(expectedCompacting && !expectedCompacting.startsWith('agent.'))
+
+      const normal = textOf(await renderComponent(component, {
+        metrics, compactHintKey: hintKey, compactingKey,
+      }, { lang, locales }))
+      assert.ok(normal.includes(expectedHints[name][lang]), `${name} ${lang} hint is natural localized copy`)
+      assert.doesNotMatch(normal, /agent\.[A-Za-z0-9_.]+|=>|function\s*\(/, `${name} ${lang} normal tooltip leaks internals`)
+
+      const compacting = textOf(await renderComponent(component, {
+        metrics, compacting: true, compactHintKey: hintKey, compactingKey,
+      }, { lang, locales }))
+      assert.ok(compacting.includes(expectedCompacting), `${name} ${lang} compacting state is localized`)
+      assert.doesNotMatch(compacting, /agent\.[A-Za-z0-9_.]+|=>|function\s*\(/, `${name} ${lang} compacting tooltip leaks internals`)
+    }
+  }
+})
+
 test('shell effort changes apply immediately, show feedback with existing i18n keys and the model button shows the current effort', () => {
   const source = read(SHELL)
   const template = source.slice(0, source.indexOf('<script setup>'))

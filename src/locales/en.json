@@ -757,6 +757,7 @@
 		"claudeSlow": "Claude is responding slowly (loading context or waiting for network), please wait…",
 		"codexSlow": "Codex is responding slowly, please wait…",
 		"closePlan": "Close Current Plan",
+		"claudeAutoCompactDesc": "Claude Code manages context based on the auto-compact threshold.",
 		"codexAutoCompactDesc": "CodeX manages context based on auto-compact threshold.",
 		"collapseDetail": "Collapse Details",
 		"compactHint": "Auto-compacts at ~80% usage. Click to compact now.",

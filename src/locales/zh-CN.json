@@ -757,6 +757,7 @@
 		"claudeSlow": "Claude 响应较慢（可能在加载上下文或等待网络），请稍候…",
 		"codexSlow": "Codex 响应较慢，请稍候…",
 		"closePlan": "关闭当前计划",
+		"claudeAutoCompactDesc": "Claude Code 根据自动压缩阈值自动管理上下文。",
 		"codexAutoCompactDesc": "CodeX 根据自动压缩阈值自动管理上下文。",
 		"collapseDetail": "收起详情",
 		"compactHint": "约 80% 时系统自动压缩，点击可立即压缩。",
