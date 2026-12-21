@@ -776,9 +776,13 @@ function getCodexSessionsTreeSignature(dir) {
   }
 }
 
-function listCodexJsonlFilesCached() {
+function listCodexJsonlFilesCached(treeSignature = null) {
   const root = SESSIONS_DIR
-  const signature = getCodexSessionsTreeSignature(root)
+  // 调用方已在本轮计算过 signature 时必须复用，避免同一 IPC 再递归 stat 一次。
+  // 无参数的旧调用（按 thread id 找文件）仍自行计算。
+  const signature = typeof treeSignature === 'string'
+    ? treeSignature
+    : getCodexSessionsTreeSignature(root)
   if (
     codexJsonlScanCache.root === root
     && codexJsonlScanCache.signature === signature
@@ -2233,7 +2237,7 @@ async function listSessionsByCwd(targetCwd) {
   }
 
   const rawStop = perfStartIpc('codex-scan-raw')
-  const files = listCodexJsonlFilesCached()
+  const files = listCodexJsonlFilesCached(treeSignature)
   rawStop({ files: files.length })
   const attachStop = perfStartIpc('codex-scan-attach')
   const rawSummaries = []
