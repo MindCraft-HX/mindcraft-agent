@@ -1904,3 +1904,17 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - 增量截图对照（blue 主题，仅本轮相关 antigravity，源码 `pass13-blue` vs 打包 `wb13-blue`）：**19 张全部逐字节一致**（antigravity 16 + shared 3），0 差异、0 缺失；两次采集均 0 step errors、0 stale-frame。
 - 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（未运行 `smoke-provider-live.cjs`）。
 - 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
+
+### E.23 打包记录：`1.4.9-beta.2`（2026-12-22）
+
+- 依据：[`docs/codehub/packaging.md`](./packaging.md)。源码基线为 `develop` 分支 `1e3e4d6f202e291a2369968642cda3554151f05c`（收口 Claude/AGY 三档权限模式与审批弹窗修复、AGY 模型思考强度档位与多段思考流累积、四家卡片标题双语本地化与统一置顶 `TaskPanel` 公共底座、编排只读/读写 MCP 独立命名引导与 AGY 会话名锁定）；版本号提交 `ae40a08`（`chore(release): bump version to 1.4.9-beta.2`，仅三处版本文件变更）。
+- 同源门禁证据复用（零重测，日志位于本机 `test-results/verify-1.4.9-beta.2/`）：`npm test` 2642 pass / 0 fail / 1 skipped（`npm-test.log`），`npm run test:contract` 1857 pass / 0 fail（`test-contract.log`），`npm run build` PASS（`build.log`），`npm run test:e2e` 35 pass / 0 fail / 1 skipped（`test-e2e.log`，锁屏环境下 Phase 10 剪贴板子项预期跳过）。
+- 构建产物（`npm run electron:build-beta-win`，日志 `pack.log`）：
+  - 安装包：`dist_electron/MindCraft-Agent Setup 1.4.9-beta.2.exe`（**168,559,867 字节**，sha256 `bfc2991c8c2a8a2f79934efc415fe1f8c6ab58e926b681d9aa0e3858d65aac0e`）；`.blockmap` 176,430 字节。
+  - 更新清单：`dist_electron/beta.yml`（version=`1.4.9-beta.2`，size=`168559867`，sha512 `yYfmzSpAaHHLGz0fJbAblYfgKpWq52PpmCFPbl5sYiGIrW0EejZerwKUQ4qfuTxUj67/KUzvoRGrVmYtE7zRoA==` 与实算一致，releaseDate `2026-12-21T16:33:03.937Z`）。
+  - 归档：旧 `1.4.9-beta.1` 安装包、blockmap 与 `1.4.9-beta.1-beta.yml` 已归档至 `dist_electron/archive/`（早先 12-13 同名历史包已加 `-20261213` 后缀保留）。未安装、未触碰真实用户数据、未上传 COS。
+- 产物核验与增量验收：
+  - `verify-asar.cjs`（`verify-asar.log`）：`app.asar`（126,665,098 字节）与工作区 `dist/`、`electron/`、`packages/agent/` 共 **715 / 715** 个文件逐字节一致（0 多 0 少），asar 内 `package.json` version=`1.4.9-beta.2`；Setup.exe 与 win-unpacked exe 的 ProductName=`MindCraft-Agent`、FileVersion=`1.4.9-beta.2`。
+  - 隔离冒烟（`packaged-smoke.log`）：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData`/`HOME` 启动，主进程 `readyAppVersion` 与渲染端 `getAppVersion()` 均为 `1.4.9-beta.2`，临时目录已清理。
+  - 打包内模块契约（`verify-packaged-modules.log`，`ELECTRON_RUN_AS_NODE=1`）：8 / 8 通过（Claude 三档运行模式映射、AGY 指挥 `mindcraft-orchestrator` 与只读子会话 `mindcraft-orchestrator-readonly` 物理目录隔离、`app.asar.unpacked` 下 `mcpStdioServer.js` 路径存在、内置编排 MCP 权限放行矩阵与系统提示引导）。
+  - 按需增量截图（`ui-beta2-blue/`，限定 `blue` 主题 `claude-code,antigravity`）：**36 张**（shared 3 + claude-code 17 + antigravity 16），0 step errors、0 stale-frame；工具卡中文本地化标题、三档运行模式及 AGY 模型与思考强度展示正常（未跑全量 69 张）。
