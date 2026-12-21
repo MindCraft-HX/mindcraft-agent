@@ -67,8 +67,8 @@ const PUBLIC_MANIFEST = {
     'MessageList.vue', 'MessageItem.vue', 'AssistantMessageBubble.vue', 'UserMessageBubble.vue',
     'SystemMessageCard.vue', 'ToolMessageCard.vue', 'CurrentPlanOverview.vue',
     'ToolBash.vue', 'ToolGeneric.vue', 'ToolRead.vue', 'ToolThinking.vue', 'ToolTodo.vue',
-    'ToolUpdatePlan.vue', 'ToolWebSearch.vue', 'ToolWrite.vue',
-    'currentPlanOverviewState.mjs', 'todoList.mjs', 'updatePlan.mjs',
+    'ToolUpdatePlan.vue', 'ToolWebSearch.vue', 'ToolWrite.vue', 'ToolAskQuestion.vue',
+    'currentPlanOverviewState.mjs', 'todoList.mjs', 'updatePlan.mjs', 'askQuestion.js',
     'ToolIcon.vue', 'ToolStatusBadge.vue', 'DiffModal.vue', 'DiffSplitView.vue', 'SelectionCopyBtn.vue',
     'useSelectionCopy.js', 'toolIcons.js', 'toolMeta.js', 'render.js',
     'localPathPlugin.js', 'localPathTokenizer.js',
@@ -104,6 +104,9 @@ const KNOWN_DEBT = {
     'claudeCode/components/messages/tools/ToolThinking.vue',
     'claudeCode/components/messages/tools/ToolTodo.vue',
     'claudeCode/components/messages/tools/ToolWrite.vue',
+    // 2026-12-21：公共 ToolAskQuestion.vue 登记后，两家目录下的旧同名实现按守卫记入基线（只减不增）。
+    'claudeCode/components/messages/tools/ToolAskQuestion.vue',
+    'codeX/components/messages/tools/ToolAskQuestion.vue',
   ],
   forwarder: [
     'claudeCode/composables/useImageAttachments.js',
