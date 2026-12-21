@@ -288,6 +288,9 @@ function normalizeStatusBar(raw) {
   if (source.showDuration != null && typeof source.showDuration !== 'boolean') {
     throw new Error('statusBar.showDuration must be a boolean')
   }
+  if (source.showModel != null && typeof source.showModel !== 'boolean') {
+    throw new Error('statusBar.showModel must be a boolean')
+  }
   if (source.backgroundTaskCount != null && typeof source.backgroundTaskCount !== 'function') {
     throw new Error('statusBar.backgroundTaskCount must be a function')
   }

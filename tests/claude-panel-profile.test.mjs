@@ -46,6 +46,7 @@ test('Claude panel profile declares the shared-shell contract fields', () => {
   assert.equal(p.sessionControls.controls[0].kind, 'readonly')
   assert.equal(p.sessionControls.controls[0].valueLabelKeys.read_only, 'settings.permReadonly')
   assert.equal(p.statusBar.modelDisplay, 'short')
+  assert.equal(p.statusBar.showModel, false)
   assert.equal(p.history.maxMessages, 60)
   assert.equal(p.history.pageSize, 60)
   assert.equal(p.history.notAcceptedField, '_claudeNotAccepted')

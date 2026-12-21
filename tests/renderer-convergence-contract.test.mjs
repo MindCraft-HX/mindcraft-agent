@@ -71,6 +71,7 @@ test('shared shell passes the unified model display, background task count and f
   const statusBar = readFileSync(sharedStatusBarPath, 'utf8')
   assert.match(statusBar, /modelDisplay:\s*\{\s*type:\s*String,\s*default:\s*'short'\s*\}/)
   assert.match(shell, /:model-display="profile\.statusBar\.modelDisplay"/)
+  assert.match(shell, /:show-model="profile\.statusBar\.showModel !== false"/)
   assert.match(shell, /:background-task-count="statusBarBackgroundTaskCount"/)
   assert.match(shell, /:compact-disabled="!profile\.capabilities\.compact"/)
   assert.match(shell, /:finalizing="Boolean\(activeTab\?\._awaitingDone && !activeTab\?\.thinking\)"/)

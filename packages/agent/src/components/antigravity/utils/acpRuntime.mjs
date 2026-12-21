@@ -126,12 +126,13 @@ export function normalizeChannelModelIds(channelModels) {
   return ids
 }
 
-const CHANNEL_UNSUPPORTED_MODEL_KEY = 'agent.antigravityModelUnsupported'
+const CHANNEL_UNSUPPORTED_MODEL_BADGE_KEY = 'agent.modelSessionSwitchUnavailable'
+const CHANNEL_UNSUPPORTED_MODEL_TITLE_KEY = 'agent.antigravityModelSessionUnavailable'
 
 /**
  * 渠道声明的型号清单（默认模型在前）作为输入框可选模型的范围：
  *   - 声明了且当前 ACP 会话提供的型号：按声明顺序列出，可正常切换；
- *   - 声明了但 ACP 会话不提供的型号：保留在列表里并明确标记为“当前会话不支持”，不静默消失；
+ *   - 声明了但 ACP 会话不提供的型号：保留真实模型 ID 并显示“当前会话不可切换”徽标，选项禁用；
  *   - 未声明的 ACP 型号（例如没勾选的 gemini-3.1-pro）：不进入列表；
  *   - 没声明清单（账号模式 / 未配置渠道 / 旧数据）时不筛选，完全沿用 ACP 运行时清单。
  */
@@ -153,9 +154,11 @@ export function getChannelFilteredAcpSelectors(capabilities, channelModels = [],
     options.push(option || {
       id,
       name: id,
-      labelKey: CHANNEL_UNSUPPORTED_MODEL_KEY,
       desc: id,
       unsupported: true,
+      disabled: true,
+      disabledLabelKey: CHANNEL_UNSUPPORTED_MODEL_BADGE_KEY,
+      disabledTitleKey: CHANNEL_UNSUPPORTED_MODEL_TITLE_KEY,
     })
   }
 

@@ -396,6 +396,7 @@ export const claudePanelProfile = createCliAgentPanelProfile({
   },
   statusBar: {
     modelDisplay: 'short',
+    showModel: false,
     showDuration: true,
     backgroundTaskCount(ctx) {
       const tasks = ctx?.tab?._activeBackgroundTasks

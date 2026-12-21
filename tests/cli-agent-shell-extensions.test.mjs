@@ -186,6 +186,8 @@ test('HistorySidebar accepts formatTitle, prefers it and falls back on errors or
 test('StatusBarMetrics defaults to the unified short model name and keeps rings/durations declarative', async () => {
   const source = read(STATUS_BAR)
   assert.match(source, /modelDisplay: \{ type: String, default: 'short' \}/)
+  assert.match(source, /showModel: \{ type: Boolean, default: true \}/)
+  assert.match(source, /v-if="showModel && shortModel"/)
   assert.match(source, /import \{ shortModelName \} from '\.\.\/utils\/modelDisplay\.mjs'/)
   assert.match(source, /if \(props\.modelDisplay === 'full'\) return model\s*\r?\n\s*return shortModelName\(model\)/)
   assert.doesNotMatch(source, /'claude-short'|claude-/)
@@ -216,6 +218,17 @@ test('StatusBarMetrics defaults to the unified short model name and keeps rings/
 
   const legacyShort = await renderComponent(component, { metrics, modelDisplay: 'claude-short' }, { locales })
   assert.match(textOf(legacyShort), /opus-4-1/)
+
+  const noModelHtml = await renderComponent(component, { metrics, showModel: false }, { locales })
+  const noModelText = textOf(noModelHtml)
+  assert.doesNotMatch(noModelText, /opus-4-1|claude-opus/, 'composer already shows the model; status bar hides the duplicate model pill')
+  assert.match(noModelText, /in 1\.2k/)
+  assert.match(noModelText, /out 300/)
+  assert.match(noModelText, /5%/)
+  assert.match(noModelText, /9s/)
+
+  const explicitModelHtml = await renderComponent(component, { metrics, showModel: true }, { locales })
+  assert.match(textOf(explicitModelHtml), /opus-4-1/, 'other StatusBarMetrics consumers keep the opt-in model display')
 
   // No data → no context ring / duration is shown (no disabled placeholder).
   const bare = await renderComponent(component, { metrics: { model: '' } }, { locales })

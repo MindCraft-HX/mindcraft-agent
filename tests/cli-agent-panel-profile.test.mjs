@@ -356,6 +356,7 @@ test('profile: taskSurface, statusBar, history, project hooks, planOverview and 
   assert.equal(profile.listPolicy.onDeleteActive, 'activate-adjacent')
   assert.throws(() => createCliAgentPanelProfile(baseProfile({ taskSurface: { dismiss: () => {} } })), /requires getView/)
   assert.throws(() => createCliAgentPanelProfile(baseProfile({ statusBar: { modelDisplay: 'weird' } })), /Unknown statusBar\.modelDisplay/)
+  assert.throws(() => createCliAgentPanelProfile(baseProfile({ statusBar: { showModel: 'no' } })), /statusBar\.showModel must be a boolean/)
   assert.throws(() => createCliAgentPanelProfile(baseProfile({ statusBar: { backgroundTaskCount: 2 } })), /backgroundTaskCount must be a function/)
   assert.throws(() => createCliAgentPanelProfile(baseProfile({ history: { formatTitle: 'nope' } })), /history\.formatTitle must be a function/)
   assert.throws(() => createCliAgentPanelProfile(baseProfile({ history: { deferred: { isDeferred: () => false } } })), /deferred requires load/)
@@ -421,6 +422,7 @@ test('profile: channelAdapter, keyApplyUrl and settings sections are validated',
 test('profile: existing provider profiles normalize without changing their effective legacy behavior', async () => {
   const { antigravityPanelProfile } = await import('../packages/agent/src/components/antigravity/panelProfile.mjs')
   assert.equal(antigravityPanelProfile.statusBar.modelDisplay, 'short')
+  assert.equal(antigravityPanelProfile.statusBar.showModel, false)
   assert.deepEqual(antigravityPanelProfile.channelDefaults, {
     defaultAuthMode: 'apiKey',
     model: 'gemini-4-carbon',
@@ -430,6 +432,7 @@ test('profile: existing provider profiles normalize without changing their effec
   assert.equal(antigravityPanelProfile.toolbar.effort, true)
   assert.equal(antigravityPanelProfile.settings.environment.showPathRow, true)
   assert.equal(codeBuddyPanelProfile.statusBar.modelDisplay, 'short')
+  assert.equal(codeBuddyPanelProfile.statusBar.showModel, false)
   assert.equal(codeBuddyPanelProfile.listPolicy.onDeleteActive, 'none')
   assert.equal(codeBuddyPanelProfile.avatarLetter, undefined)
 })

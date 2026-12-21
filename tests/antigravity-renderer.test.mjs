@@ -124,9 +124,17 @@ test('channel-declared models define the composer list: unchecked ACP models sta
   assert.equal(runtime.currentValue, 'gemini-4-carbon', 'channel default model drives a fresh/unpicked tab')
   const claude = runtime.options.find(option => option.id === 'claude-sonnet-5-5')
   assert.equal(claude.unsupported, true)
-  assert.equal(claude.labelKey, 'agent.antigravityModelUnsupported')
+  assert.equal(claude.disabled, true)
+  assert.equal(claude.name, 'claude-sonnet-5-5')
+  assert.equal(claude.labelKey, undefined, 'the disabled reason is a badge, not the model name')
+  assert.equal(claude.disabledLabelKey, 'agent.modelSessionSwitchUnavailable')
+  assert.equal(claude.disabledTitleKey, 'agent.antigravityModelSessionUnavailable')
   assert.equal(claude.desc, 'claude-sonnet-5-5')
   assert.equal(runtime.options.find(option => option.id === 'gemini-4-neon').unsupported, undefined)
+  const shell = fs.readFileSync('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', 'utf8')
+  assert.match(shell, /disabled: option\.disabled === true/)
+  assert.match(shell, /disabledLabelKey: option\.disabledLabelKey \|\| ''/)
+  assert.match(shell, /disabledTitleKey: option\.disabledTitleKey \|\| ''/)
   // 档位随当前（渠道默认）型号推导，而不是沿用 ACP 当前 gemini-4-neon 的 xhigh。
   assert.deepEqual(
     antigravityPanelProfile.getEffortRuntime({ tab, defaults }).options.map(option => option.id),
@@ -484,7 +492,7 @@ test('panel profile declares the shared UI contract fields (public shell, settin
   })
   assert.deepEqual(profile.channel.apiFormats, [])
   assert.equal(profile.avatarLetter, undefined)
-  assert.deepEqual(profile.statusBar, { modelDisplay: 'short', showDuration: true })
+  assert.deepEqual(profile.statusBar, { modelDisplay: 'short', showModel: false, showDuration: true })
   assert.equal(profile.projectSettings, false)
   assert.equal(profile.planOverview.enabled, false)
   assert.equal(profile.taskSurface, null)

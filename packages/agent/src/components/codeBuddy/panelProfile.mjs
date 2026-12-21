@@ -127,6 +127,7 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
   },
   statusBar: {
     modelDisplay: 'short',
+    showModel: false,
     showDuration: true,
   },
   listPolicy: {

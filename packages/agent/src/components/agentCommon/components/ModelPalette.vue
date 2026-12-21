@@ -20,15 +20,23 @@
           :key="`${item.id}-${idx}`"
           type="button"
           class="model-palette-row"
-          :class="{ active: idx === hoveredIndex }"
+          :class="{
+            active: idx === hoveredIndex && !isModelDisabled(item),
+            current: isCurrentModel(item),
+            disabled: isModelDisabled(item),
+          }"
           role="option"
-          :aria-selected="idx === hoveredIndex"
+          :aria-selected="isCurrentModel(item)"
+          :aria-disabled="isModelDisabled(item) ? 'true' : 'false'"
+          :disabled="isModelDisabled(item)"
+          :title="modelRowTitle(item)"
           :data-model-id="item.id"
           @click="confirmModel(item)"
-          @mouseenter="hoveredIndex = idx"
+          @mouseenter="onModelHover(idx, item)"
         >
           <span class="model-palette-row-main">
             <span class="model-palette-name">{{ item.labelKey ? $t(item.labelKey) : (item.name || item.id) }}</span>
+            <span v-if="disabledBadge(item)" class="model-palette-disabled-badge" :title="disabledTooltip(item)">{{ disabledBadge(item) }}</span>
             <span v-if="item.id || item.desc" class="model-palette-model">{{ item.desc || item.id }}</span>
           </span>
           <svg
@@ -138,7 +146,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, ref, watch } from 'vue'
 import { effortLabelKey } from '../utils/modelDisplay.mjs'
 
 const props = defineProps({
@@ -160,6 +168,10 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['confirm', 'cancel', 'toggle-thinking', 'hover', 'effort-change'])
+const instance = getCurrentInstance()
+function translate(key) {
+  return instance?.appContext.config.globalProperties.$t?.(key) ?? key
+}
 
 const panelRef = ref(null)
 const hoveredIndex = ref(-1)
@@ -172,6 +184,31 @@ const hasFooter = computed(() => Boolean(
 
 function isCurrentModel(item) {
   return String(item?.id ?? '') === String(props.currentModel ?? '')
+}
+
+function isModelDisabled(item) {
+  return item?.disabled === true
+}
+
+function disabledBadge(item) {
+  if (!isModelDisabled(item)) return ''
+  if (item.disabledLabelKey) return translate(item.disabledLabelKey)
+  return item.disabledLabel || ''
+}
+
+function disabledTooltip(item) {
+  if (!isModelDisabled(item)) return ''
+  if (item.disabledTitleKey) return translate(item.disabledTitleKey)
+  return item.disabledTitle || ''
+}
+
+function modelRowTitle(item) {
+  return isModelDisabled(item) ? disabledTooltip(item) : (item?.title || '')
+}
+
+function onModelHover(index, item) {
+  if (isModelDisabled(item)) return
+  hoveredIndex.value = index
 }
 
 function effortLabel(effort) {
@@ -199,7 +236,9 @@ const sliderFillPercent = computed(() => {
 function syncState() {
   if (props.models.length) {
     const currentIndex = props.models.findIndex(isCurrentModel)
-    hoveredIndex.value = currentIndex >= 0 ? currentIndex : 0
+    hoveredIndex.value = currentIndex >= 0 && !isModelDisabled(props.models[currentIndex])
+      ? currentIndex
+      : props.models.findIndex(item => !isModelDisabled(item))
   } else {
     hoveredIndex.value = -1
   }
@@ -257,13 +296,16 @@ function currentEffortId() {
 }
 
 function confirmModel(item) {
-  if (!props.models.length || !item) return
+  if (!props.models.length || !item || isModelDisabled(item)) return
   emit('confirm', { model: item.id, effort: currentEffortId() })
 }
 
 function confirmHovered() {
   if (!props.models.length) return
-  const item = props.models[hoveredIndex.value] || props.models[0]
+  const hovered = props.models[hoveredIndex.value]
+  const item = hovered && !isModelDisabled(hovered)
+    ? hovered
+    : props.models.find(candidate => !isModelDisabled(candidate))
   if (item) confirmModel(item)
 }
 
@@ -286,12 +328,19 @@ function onKeydown(event) {
     return
   }
   if (key === 'ArrowDown' || key === 'ArrowUp') {
-    if (!props.models.length) return
+    if (!props.models.some(item => !isModelDisabled(item))) return
     event.preventDefault()
     const delta = key === 'ArrowDown' ? 1 : -1
-    const next = hoveredIndex.value < 0 ? 0 : (hoveredIndex.value + delta + props.models.length) % props.models.length
-    hoveredIndex.value = next
-    emit('hover', props.models[next]?.id ?? '')
+    let next = hoveredIndex.value
+    for (let count = 0; count < props.models.length; count += 1) {
+      next = next < 0
+        ? (delta > 0 ? 0 : props.models.length - 1)
+        : (next + delta + props.models.length) % props.models.length
+      if (isModelDisabled(props.models[next])) continue
+      hoveredIndex.value = next
+      emit('hover', props.models[next]?.id ?? '')
+      break
+    }
     return
   }
   if (key === 'Enter') {
@@ -386,6 +435,7 @@ function onKeydown(event) {
   border-top: 1px solid var(--cc-border-light);
 }
 .model-palette-row {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -399,10 +449,29 @@ function onKeydown(event) {
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease, color 0.12s ease;
 }
-.model-palette-row:hover,
-.model-palette-row.active {
-  background: var(--cc-border);
+.model-palette-row:hover:not(:disabled),
+.model-palette-row.active:not(:disabled) {
+  background: color-mix(in srgb, var(--cc-bg-hover) 72%, transparent);
+}
+.model-palette-row.current {
+  background: color-mix(in srgb, var(--cc-primary) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--cc-primary);
+}
+.model-palette-row.current:hover:not(:disabled),
+.model-palette-row.current.active:not(:disabled) {
+  background: color-mix(in srgb, var(--cc-primary) 20%, transparent);
+}
+.model-palette-row:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--cc-primary) 65%, transparent);
+  outline-offset: -2px;
+}
+.model-palette-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+  background: transparent;
+  box-shadow: none;
 }
 .model-palette-row-main {
   display: flex;
@@ -420,6 +489,18 @@ function onKeydown(event) {
   color: var(--cc-text-dim);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-palette-disabled-badge {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border: 1px solid var(--cc-border);
+  border-radius: 4px;
+  color: var(--cc-text-dim);
+  background: color-mix(in srgb, var(--cc-bg-tertiary) 70%, transparent);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.4;
   white-space: nowrap;
 }
 .model-palette-check {
@@ -476,31 +557,41 @@ function onKeydown(event) {
 }
 .model-palette-slider-track {
   position: relative;
-  height: 18px;
+  height: 22px;
 }
 .model-palette-slider-rail,
 .model-palette-slider-fill {
   position: absolute;
   left: 0;
   top: 50%;
-  height: 4px;
-  margin-top: -2px;
+  height: 6px;
+  margin-top: -3px;
   border-radius: 999px;
   pointer-events: none;
 }
 .model-palette-slider-rail {
   right: 0;
-  background: var(--cc-border);
+  background: color-mix(in srgb, var(--cc-border) 72%, var(--cc-bg-tertiary));
+  box-shadow:
+    inset 0 1px 2px color-mix(in srgb, var(--cc-shadow) 70%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--cc-bg-elevated) 55%, transparent);
 }
 .model-palette-slider-fill {
-  background: var(--cc-primary);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--cc-primary) 72%, var(--cc-primary-hover)),
+    var(--cc-primary)
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--cc-btn-primary-text) 22%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--cc-primary) 14%, transparent);
   transition: width 0.08s linear;
 }
 .model-palette-slider {
   position: absolute;
   inset: 0;
   width: 100%;
-  height: 18px;
+  height: 22px;
   margin: 0;
   padding: 0;
   border: none;
@@ -514,38 +605,59 @@ function onKeydown(event) {
   cursor: not-allowed;
 }
 .model-palette-slider::-webkit-slider-runnable-track {
-  height: 18px;
+  height: 22px;
   background: transparent;
 }
 .model-palette-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
   border-radius: 50%;
   border: 2px solid var(--cc-bg-elevated);
   background: var(--cc-primary);
-  box-shadow: 0 0 0 1px var(--cc-border-strong);
+  box-shadow: 0 0 0 1px var(--cc-border-strong), 0 1px 3px var(--cc-shadow);
   cursor: grab;
+  transition: box-shadow 0.12s ease;
 }
-.model-palette-slider:active::-webkit-slider-thumb {
+.model-palette-slider:hover:not(:disabled)::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cc-primary) 32%, transparent), 0 2px 6px var(--cc-shadow);
+}
+.model-palette-slider:active:not(:disabled)::-webkit-slider-thumb {
   cursor: grabbing;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--cc-primary) 22%, transparent), 0 2px 8px var(--cc-shadow);
+}
+.model-palette-slider:disabled::-webkit-slider-thumb {
+  background: var(--cc-text-dim);
+  box-shadow: 0 0 0 1px var(--cc-border);
+  cursor: not-allowed;
 }
 .model-palette-slider::-moz-range-track {
-  height: 4px;
+  height: 6px;
   background: transparent;
 }
 .model-palette-slider::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   border: 2px solid var(--cc-bg-elevated);
   background: var(--cc-primary);
-  box-shadow: 0 0 0 1px var(--cc-border-strong);
+  box-shadow: 0 0 0 1px var(--cc-border-strong), 0 1px 3px var(--cc-shadow);
   cursor: grab;
+  transition: box-shadow 0.12s ease;
+}
+.model-palette-slider:hover:not(:disabled)::-moz-range-thumb {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cc-primary) 32%, transparent), 0 2px 6px var(--cc-shadow);
+}
+.model-palette-slider:active:not(:disabled)::-moz-range-thumb {
+  cursor: grabbing;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--cc-primary) 22%, transparent), 0 2px 8px var(--cc-shadow);
 }
 .model-palette-slider:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cc-primary) 40%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cc-primary) 42%, transparent), 0 2px 6px var(--cc-shadow);
+}
+.model-palette-slider:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cc-primary) 42%, transparent), 0 2px 6px var(--cc-shadow);
 }
 .model-palette-ticks {
   display: flex;
@@ -560,34 +672,47 @@ function onKeydown(event) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 2px 0 0;
+  gap: 3px;
+  padding: 3px 0 0;
   border: none;
+  border-radius: 3px;
   background: transparent;
   color: var(--cc-text-dim);
   font-family: inherit;
   font-size: 10px;
   line-height: 1.2;
   cursor: pointer;
+  transition: color 0.12s ease;
+}
+.model-palette-tick:hover:not(:disabled) {
+  color: var(--cc-text-secondary);
 }
 .model-palette-tick-mark {
   width: 2px;
   height: 5px;
   border-radius: 1px;
   background: var(--cc-border-strong);
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
 }
 .model-palette-tick.active {
   color: var(--cc-text-secondary);
 }
 .model-palette-tick.active .model-palette-tick-mark {
-  background: var(--cc-primary);
+  background: color-mix(in srgb, var(--cc-primary) 72%, var(--cc-border-strong));
 }
 .model-palette-tick.current {
   color: var(--cc-primary);
   font-weight: 600;
 }
+.model-palette-tick.current .model-palette-tick-mark {
+  width: 3px;
+  height: 7px;
+  background: var(--cc-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cc-primary) 14%, transparent);
+}
 .model-palette-tick:disabled {
   cursor: not-allowed;
+  opacity: 0.42;
 }
 .model-palette-tick:focus-visible {
   outline: 1px solid var(--cc-primary);
@@ -659,5 +784,17 @@ function onKeydown(event) {
 .mini-toggle.active .mini-toggle-knob {
   transform: translateX(12px);
   background: var(--cc-btn-primary-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .model-palette-row,
+  .model-palette-slider-fill,
+  .model-palette-slider::-webkit-slider-thumb,
+  .model-palette-slider::-moz-range-thumb,
+  .model-palette-tick,
+  .model-palette-tick-mark,
+  .mini-toggle-knob {
+    transition: none;
+  }
 }
 </style>

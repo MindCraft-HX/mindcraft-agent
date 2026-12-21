@@ -375,6 +375,7 @@ export const codexPanelProfile = createCliAgentPanelProfile({
   },
   statusBar: {
     modelDisplay: 'short',
+    showModel: false,
     showDuration: true,
   },
   listPolicy: {

@@ -181,7 +181,7 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   toolbar: { runMode: true, effort: true, sessionOptions: false },
   commands: { local: [] },
   slashPopup: { visible: 'always' },
-  statusBar: { modelDisplay: 'short', showDuration: true },
+  statusBar: { modelDisplay: 'short', showModel: false, showDuration: true },
   effort: { source: 'acp-runtime', configOption: 'thought_level', modelsOption: 'availableModels' },
   getEffortRuntime({ tab, capabilities, defaults } = {}) {
     const cap = tab?._sessionCapabilities || capabilities || null

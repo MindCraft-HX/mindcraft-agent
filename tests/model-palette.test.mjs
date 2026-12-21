@@ -315,3 +315,74 @@ test('ModelPalette keeps the English labels in the en locale', async () => {
   assert.match(textOf(html), /Thinking/)
   assert.match(textOf(html), /High/)
 })
+
+test('ModelPalette renders real disabled model ids with an unavailable badge, tooltip and native disabled semantics', async () => {
+  const html = await renderComponent(modelPalette.component, {
+    visible: true,
+    models: [
+      { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', desc: 'gemini-4-carbon' },
+      {
+        id: 'claude-sonnet-5-5',
+        name: 'claude-sonnet-5-5',
+        desc: 'claude-sonnet-5-5',
+        disabled: true,
+        disabledLabelKey: 'agent.modelSessionSwitchUnavailable',
+        disabledTitleKey: 'agent.antigravityModelSessionUnavailable',
+      },
+    ],
+    currentModel: 'gemini-4-carbon',
+    efforts: [{ id: 'low' }, { id: 'high' }],
+    currentEffort: 'high',
+  }, { locales })
+
+  const rowStart = html.indexOf('data-model-id="claude-sonnet-5-5"')
+  const buttonStart = html.lastIndexOf('<button', rowStart)
+  const row = html.slice(buttonStart, html.indexOf('</button>', rowStart))
+  assert.match(row, /aria-disabled="true"/)
+  assert.match(row, /\sdisabled(?:\s|=|>)/, 'native disabled blocks pointer and Enter activation')
+  assert.match(row, /title="当前 AGY ACP 会话未提供此模型"/)
+  assert.match(row, /model-palette-name">claude-sonnet-5-5</)
+  assert.match(row, /model-palette-disabled-badge[^>]*>当前会话不可切换</)
+  assert.doesNotMatch(row, /model-palette-name">当前会话不支持/)
+
+  const currentRowStart = html.indexOf('data-model-id="gemini-4-carbon"')
+  const currentButtonStart = html.lastIndexOf('<button', currentRowStart)
+  const currentRow = html.slice(currentButtonStart, html.indexOf('</button>', currentRowStart))
+  assert.match(currentRow, /class="model-palette-row active current"/)
+  assert.match(currentRow, /aria-selected="true"/)
+  assert.match(currentRow, /aria-disabled="false"/)
+  assert.doesNotMatch(currentRow, /\sdisabled(?:\s|=|>)/)
+
+  const source = read(COMPONENT)
+  assert.match(source, /function confirmModel\(item\) \{[\s\S]{0,130}isModelDisabled\(item\)\) return/, 'click/confirm guard rejects disabled options')
+  assert.match(source, /props\.models\.find\(candidate => !isModelDisabled\(candidate\)\)/, 'Enter falls back only to an enabled option')
+  assert.match(source, /if \(isModelDisabled\(props\.models\[next\]\)\) continue/, 'ArrowUp/ArrowDown skip disabled options')
+  assert.match(source, /currentIndex >= 0 && !isModelDisabled\(props\.models\[currentIndex\]\)/, 'opening never puts keyboard hover on a disabled current model')
+})
+
+test('ModelPalette row, slider and tick styling has selected/hover/focus feedback without excessive motion', () => {
+  const source = read(COMPONENT)
+  const style = source.slice(source.indexOf('<style scoped>'))
+  assert.match(style, /\.model-palette-row:hover:not\(:disabled\),[\s\S]{0,180}background: color-mix\(in srgb, var\(--cc-bg-hover\)/)
+  assert.match(style, /\.model-palette-row\.current \{[^}]*background: color-mix\(in srgb, var\(--cc-primary\) 14%, transparent\);[^}]*box-shadow: inset 3px 0 0 var\(--cc-primary\);/)
+  assert.match(style, /\.model-palette-row:focus-visible \{[^}]*outline: 2px solid color-mix\(in srgb, var\(--cc-primary\) 65%, transparent\)/)
+  assert.match(style, /\.model-palette-row:disabled \{[^}]*cursor: not-allowed;[^}]*opacity: 0\.52;/)
+  assert.match(style, /\.model-palette-row \{[^}]*transition: background-color 0\.12s ease, box-shadow 0\.12s ease, color 0\.12s ease;/)
+
+  // Thicker inset track, gradient fill, 16px bordered thumb with hover/drag shadows.
+  assert.match(style, /\.model-palette-slider-rail,[\s\S]{0,180}height: 6px;/)
+  assert.match(style, /\.model-palette-slider-rail \{[^}]*box-shadow:[^}]*inset 0 1px 2px/)
+  assert.match(style, /\.model-palette-slider-fill \{[^}]*background: linear-gradient\(/)
+  assert.match(style, /::-webkit-slider-thumb \{[^}]*width: 16px;[^}]*height: 16px;[^}]*border: 2px solid var\(--cc-bg-elevated\)/)
+  assert.match(style, /\.model-palette-slider:hover:not\(:disabled\)::-webkit-slider-thumb \{[^}]*box-shadow:/)
+  assert.match(style, /\.model-palette-slider:active:not\(:disabled\)::-webkit-slider-thumb \{[^}]*cursor: grabbing;[^}]*box-shadow:/)
+  assert.match(style, /\.model-palette-slider:disabled::-webkit-slider-thumb \{[^}]*background: var\(--cc-text-dim\)/)
+
+  assert.match(style, /\.model-palette-tick\.current \.model-palette-tick-mark \{[^}]*width: 3px;[^}]*height: 7px;[^}]*background: var\(--cc-primary\)/)
+  assert.match(style, /\.model-palette-tick:disabled \{[^}]*cursor: not-allowed;[^}]*opacity: 0\.42;/)
+  assert.match(style, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]{0,500}transition: none;/)
+
+  // Keep the existing thin themed scrollbar and sticky footer intact.
+  assert.match(style, /\.model-palette-list::-webkit-scrollbar-thumb \{[^}]*background: var\(--cc-scrollbar-thumb\)/)
+  assert.match(style, /\.model-palette-footer \{[^}]*position: sticky;[^}]*bottom: 0;/)
+})

@@ -71,7 +71,7 @@ test('WorkBuddy panel profile declares the shared-shell contract fields', () => 
   ])
   assert.equal(p.commands.dispatch, undefined)
 
-  assert.deepEqual(p.statusBar, { modelDisplay: 'short', showDuration: true })
+  assert.deepEqual(p.statusBar, { modelDisplay: 'short', showModel: false, showDuration: true })
   assert.deepEqual(p.listPolicy, { onDeleteActive: 'none' })
   assert.deepEqual(p.channelDefaults, { defaultAuthMode: 'account', model: '', models: [] })
   assert.deepEqual(p.channel.apiFormats, ['openai-completions', 'openai-responses'])

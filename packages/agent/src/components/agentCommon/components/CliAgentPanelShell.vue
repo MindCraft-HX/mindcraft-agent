@@ -367,6 +367,7 @@
           :compact-hint-key="profile.i18n.autoCompactDesc"
           :compacting-key="profile.i18n.autoCompacting"
           :model-display="profile.statusBar.modelDisplay"
+          :show-model="profile.statusBar.showModel !== false"
           :background-task-count="statusBarBackgroundTaskCount"
           :gitInteractive="profile.capabilities.git"
           @send-message="sendFromStatusBar"
@@ -2628,6 +2629,11 @@ const modelPaletteModels = computed(() => availableModelOptions.value.map(option
   name: option.name || '',
   desc: option.desc || '',
   labelKey: option.labelKey || '',
+  disabled: option.disabled === true,
+  disabledLabel: option.disabledLabel || '',
+  disabledLabelKey: option.disabledLabelKey || '',
+  disabledTitle: option.disabledTitle || '',
+  disabledTitleKey: option.disabledTitleKey || '',
 })))
 
 const modelPaletteEfforts = computed(() => availableEffortOptions.value.map(option => ({

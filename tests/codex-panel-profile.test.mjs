@@ -49,6 +49,7 @@ test('Codex panel profile declares the shared-shell contract fields', () => {
   assert.equal(typeof p.projectSettingsHooks.remove, 'function')
   assert.equal(p.planOverview.enabled, true)
   assert.equal(p.statusBar.modelDisplay, 'short')
+  assert.equal(p.statusBar.showModel, false)
   assert.deepEqual(p.listPolicy, { onDeleteActive: 'activate-adjacent' })
   assert.deepEqual(p.channelDefaults, { defaultAuthMode: 'apiKey', model: '', models: [] })
   assert.deepEqual(p.channel.apiFormats, ['responses', 'chat'])

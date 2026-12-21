@@ -1,7 +1,7 @@
 <template>
   <div class="status-bar-metrics">
     <div class="sb-left">
-      <span v-if="shortModel" class="sb-group">
+      <span v-if="showModel && shortModel" class="sb-group">
         <span class="sb-icon">🤖</span>
         <span class="sb-val">{{ shortModel }}</span>
       </span>
@@ -121,6 +121,7 @@ const props = defineProps({
   compacting: { type: Boolean, default: false },
   compactDisabled: { type: Boolean, default: false },
   modelDisplay: { type: String, default: 'short' },
+  showModel: { type: Boolean, default: true },
   compactTitleKey: { type: String, default: 'agent.compactTitle' },
   compactHintKey: { type: String, default: 'agent.compactHint' },
   compactingKey: { type: String, default: 'agent.compacting' },
