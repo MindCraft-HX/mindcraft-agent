@@ -106,6 +106,13 @@
             </label>
           </div>
         </template>
+        <template #after-fields="{ draft }">
+          <div
+            v-if="claudeModelsInChannelDraft(draft).length"
+            class="claude-unsupported-hint"
+            data-testid="antigravity-claude-unsupported-hint"
+          >{{ $t('agent.antigravityClaudeAcpUnsupported', { models: claudeModelsInChannelDraft(draft).join(', ') }) }}</div>
+        </template>
       </ProviderChannelsSettings>
     </SettingsPageShell>
   </div>
@@ -124,6 +131,7 @@ import ProviderChannelsSettings from '../../agentCommon/components/ProviderChann
 import ChannelFieldSelect from '../../agentCommon/components/channelFields/ChannelFieldSelect.vue'
 import { antigravityPanelProfile } from '../panelProfile.mjs'
 import { getAcpRuntimeSelectors } from '../utils/acpRuntime.mjs'
+import { claudeModelsInChannelDraft } from '../utils/modelHints.mjs'
 import { antigravityLoginBadge } from '../utils/settingsModel.mjs'
 import { antigravityChannelAdapter } from '../utils/channelAdapter.mjs'
 
@@ -550,6 +558,18 @@ defineExpose({ openSettings, loadRuntimeCapabilities })
   flex-shrink: 0;
   accent-color: var(--cc-primary);
   cursor: pointer;
+}
+
+.claude-unsupported-hint {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--cc-warning-border);
+  border-radius: 6px;
+  background: var(--cc-warning-bg);
+  color: var(--cc-warning);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 /* Guide link appended to the install hint (slot content of CliEnvironmentSetting). */

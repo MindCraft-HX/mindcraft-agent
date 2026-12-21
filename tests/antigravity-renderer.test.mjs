@@ -25,6 +25,10 @@ import {
   buildAntigravityConfigPatch,
 } from '../packages/agent/src/components/antigravity/utils/settingsModel.mjs'
 import {
+  claudeModelsInChannelDraft,
+  isClaudeModelId,
+} from '../packages/agent/src/components/antigravity/utils/modelHints.mjs'
+import {
   cleanAntigravityChannelProvider,
   readAntigravityChannelProvider,
   validateAntigravityChannelDraft,
@@ -139,6 +143,36 @@ test('channel-declared models define the composer list: unchecked ACP models sta
   assert.deepEqual(normalizeChannelModelIds(['gemini-4-carbon', { id: 'gemini-4-neon' }, 'gemini-4-carbon', '', null]), ['gemini-4-carbon', 'gemini-4-neon'])
   const filtered = getChannelFilteredAcpSelectors(capabilities, declared, { selectedModel: 'gemini-3.8-flash', explicit: true })
   assert.equal(filtered.model.currentValue, 'gemini-3.8-flash')
+})
+
+test('AGY settings flag Claude models with a concrete ACP explanation instead of pretending they work', () => {
+  assert.equal(isClaudeModelId('claude-sonnet-5-5'), true)
+  assert.equal(isClaudeModelId('claude-opus-5-5-high'), true)
+  assert.equal(isClaudeModelId(' claude-haiku-4-5 '), true)
+  assert.equal(isClaudeModelId('gemini-4-carbon'), false)
+  assert.equal(isClaudeModelId('my-claude-proxy'), false)
+  assert.deepEqual(
+    claudeModelsInChannelDraft({
+      model: 'claude-sonnet-5-5-high',
+      otherModels: ['gemini-4-neon', 'claude-opus-5-5-low', 'claude-sonnet-5-5-high', { id: 'claude-opus-5-5' }],
+    }),
+    ['claude-sonnet-5-5-high', 'claude-opus-5-5-low', 'claude-opus-5-5'],
+  )
+  assert.deepEqual(claudeModelsInChannelDraft({ model: 'gemini-4-carbon', otherModels: ['gemini-4-neon'] }), [])
+  const settings = fs.readFileSync('packages/agent/src/components/antigravity/components/APISetting.vue', 'utf8')
+  assert.match(settings, /modelHints\.mjs/)
+  assert.match(settings, /#after-fields/)
+  assert.match(settings, /antigravityClaudeAcpUnsupported/)
+  assert.match(settings, /antigravity-claude-unsupported-hint/)
+  const zh = JSON.parse(fs.readFileSync('src/locales/zh-CN.json', 'utf8'))
+  const en = JSON.parse(fs.readFileSync('src/locales/en.json', 'utf8'))
+  for (const messages of [zh, en]) {
+    const text = messages.agent?.antigravityClaudeAcpUnsupported || ''
+    assert.match(text, /\{models\}/)
+    assert.match(text, /-low\/-medium\/-high/)
+    assert.match(text, /claude-sonnet-5-5-\*/)
+    assert.match(text, /claude-opus-5-5-\*/)
+  }
 })
 
 test('checked/unchecked/other models flow into the composer options through buildChannelModels', () => {
