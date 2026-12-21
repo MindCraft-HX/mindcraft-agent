@@ -11,6 +11,11 @@ import { sortChatsByRecencyInPlace } from '../../agentCommon/utils/chatRecency.m
 import { findChatBySessionId } from '../utils/sessionRouting.mjs'
 import { buildFunctionCallToolState } from '../utils/functionCallToolPreview.mjs'
 import {
+  applyTaskToolEvent,
+  isInlineCollapsibleTaskTool,
+  isTaskToolName,
+} from '../../agentCommon/utils/taskPanelState.mjs'
+import {
   markCodexDone,
   markCodexAbortRequested,
   markCodexTerminalErrorSeen,
@@ -94,15 +99,8 @@ function sweepRunningToolMessages(tab, status = 'done') {
  * SDK 可能返回对象格式 {path: {type, unified_diff, ...}} 或数组格式 [{path, operation, unified_diff}]，
  * 此处兼容两种格式，与 electron 侧 toFileChangeChangesFromPatchEnd 逻辑一致。
  */
-function getActivityLabel(toolName) {
-  const n = String(toolName || '').toLowerCase()
-  if (['shell', 'bash', 'execute', 'command_execution'].includes(n)) return 'Ran'
-  if (['file_change', 'apply_patch', 'write_file', 'write', 'edit', 'str_replace', 'str_replace_editor'].includes(n)) return 'Edited'
-  if (['web_search'].includes(n)) return 'Searching'
-  if (['thinking', 'reasoning'].includes(n)) return 'Thinking'
-  if (['todo_list'].includes(n)) return 'Planning'
-  if (['mcp_tool'].includes(n)) return '插件'
-  return 'Tool'
+function getActivityLabel() {
+  return ''
 }
 
 /** 解析 apply_patch 原始输入文本，返回 _fileChanges 数组 */
@@ -337,7 +335,7 @@ const ITEM_TOOL_HANDLERS = {
   },
   todo_list: {
     toolName: 'todo_list',
-    baseProps: () => ({ expanded: true, newContent: '', diffLines: [] }),
+    baseProps: () => ({ expanded: false, newContent: '', diffLines: [] }),
     mergeProps: (item) => {
       const todoItems = normalizeTodoItems(item.items)
       return { text: JSON.stringify({ todos: todoItems }, null, 2), todoItems }
@@ -450,19 +448,29 @@ export function useCodexAgentStream({
         isReadTool,
       })
 
-      upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, (existing, isNew) => ({
+      const nextStatus = normalizeToolStatus(item.status, isFinal)
+      const upsertedFnMsg = upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, (existing, isNew) => ({
         ...(!isNew ? {} : {
           toolName: name,
           rawType: item.type || name,
           activityLabel: getActivityLabel(name),
           toolUseId,
-          expanded: true,
+          expanded: nextStatus === 'error' ? true : !isInlineCollapsibleTaskTool(name),
           ...previewState,
         }),
         ...(isNew ? {} : previewState),
-        status: normalizeToolStatus(item.status, isFinal),
+        status: nextStatus,
         text: JSON.stringify(args, null, 2),
       }))
+      if (isTaskToolName(name)) {
+        applyTaskToolEvent(tab, {
+          toolName: name,
+          toolUseId,
+          input: args,
+          output: item.aggregated_output || null,
+          sourceMessageId: upsertedFnMsg?.id ?? null,
+        })
+      }
       return
     }
 
@@ -498,7 +506,7 @@ export function useCodexAgentStream({
       return
     }
 
-    upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, (existing, isNew) => {
+    const upsertedHandlerMsg = upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, (existing, isNew) => {
       const baseProps = isNew ? handler.baseProps(item, tab) : {}
       const mergeProps = handler.mergeProps(item, existing)
       const status = handler.status(item, isFinal)
@@ -511,6 +519,17 @@ export function useCodexAgentStream({
         status,
       }
     })
+    if (isTaskToolName(toolName)) {
+      applyTaskToolEvent(tab, {
+        toolName,
+        toolUseId,
+        input: upsertedHandlerMsg?.todoItems
+          ? { todos: upsertedHandlerMsg.todoItems }
+          : (upsertedHandlerMsg?.text || null),
+        output: upsertedHandlerMsg?.toolResultContent || null,
+        sourceMessageId: upsertedHandlerMsg?.id ?? null,
+      })
+    }
 
     // command_execution 完成时需要额外处理
     if (isFinal && handler.onFinal) {

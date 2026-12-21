@@ -39,3 +39,28 @@ for (const [name, relativePath, nextFunctionName] of [
     assert.doesNotMatch(handler, /renameFirst/)
   })
 }
+
+test('Antigravity and draft sessions persist sidebar manual rename to SQLite via setSessionTitle and block stream session_info overwrite', () => {
+  const handler = readRenameHandler(
+    '../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue',
+    'function selectDir',
+  )
+  const agyProfile = fs.readFileSync(
+    new URL('../packages/agent/src/components/antigravity/panelProfile.mjs', import.meta.url),
+    'utf8',
+  )
+  assert.doesNotMatch(agyProfile, /renameSession:/, 'AGY must not write MindCraft user titles into official AGY storage')
+  assert.match(handler, /window\.electronAPI\.setSessionTitle\(\{/)
+  assert.match(handler, /agent:\s*profile\.provider/)
+  assert.match(handler, /cliSessionId:\s*String\(chat\.cliSessionId \|\| ''\)/)
+
+  const agyStream = fs.readFileSync(
+    new URL('../packages/agent/src/components/antigravity/composables/useAntigravityAgentStream.js', import.meta.url),
+    'utf8',
+  )
+  assert.match(
+    agyStream,
+    /if \(msg\.subtype === 'session_info'\) \{\s*if \(msg\.title && !tab\._userRenamed && tab\.titleSource !== 'user'\) tab\.name = String\(msg\.title\)/,
+    'AGY stream session_info must allow auto-title for unrenamed tabs while blocking both _userRenamed and titleSource==="user"',
+  )
+})

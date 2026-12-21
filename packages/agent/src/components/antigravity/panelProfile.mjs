@@ -1,4 +1,5 @@
 import { createCliAgentPanelProfile } from '../agentCommon/components/cliAgentPanelProfile.mjs'
+import { createStandardTaskSurface } from '../agentCommon/utils/taskPanelState.mjs'
 import { isVisibleUserMessage } from '../agentCommon/utils/visibleUserMessages.mjs'
 import { stripSystemContextTags } from '../agentCommon/utils/helpers.js'
 import { normalizeSlashCommands } from '../agentCommon/utils/composerAssist.mjs'
@@ -7,8 +8,10 @@ import { useAntigravityTabs } from './composables/useAntigravityTabs.js'
 import { useAntigravityHistory } from './composables/useAntigravityHistory.js'
 import { antigravityEventsToMessages } from './utils/historyEvents.mjs'
 import {
+  ANTIGRAVITY_DEFAULT_API_KEY_THOUGHT_LEVEL,
   applyAcpRuntimeCapabilities,
   applyAcpCurrentMode,
+  deriveAcpThoughtLevels,
   getAcpRuntimeSelectors,
   getChannelFilteredAcpSelectors,
   normalizeChannelModelIds,
@@ -147,7 +150,6 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   },
   runModes: [
     { id: 'auto', semantic: 'auto', descriptionKey: 'agent.antigravityRunModeAutoDesc' },
-    { id: 'accept-edits', semantic: 'acceptEdits' },
     { id: 'default', semantic: 'ask' },
     { id: 'plan', semantic: 'plan' },
   ],
@@ -165,9 +167,9 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   ],
   // low / medium / high are offered by all five usable models (neon and hydrogen also have xhigh).
   fallbackEffortOptions: [
-    { id: 'low', labelKey: 'settings.reasoningLow' },
-    { id: 'medium', labelKey: 'settings.reasoningMid' },
-    { id: 'high', labelKey: 'settings.reasoningHigh' },
+    { id: 'low', labelKey: 'slashCmd.effortLow' },
+    { id: 'medium', labelKey: 'slashCmd.effortMedium' },
+    { id: 'high', labelKey: 'slashCmd.effortHigh' },
   ],
   // Channel form (settings): what a new channel starts with. The thought level is left empty on purpose — the main
   // process sends `high` when neither the channel nor the session stores one.
@@ -182,6 +184,7 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   toolbar: { runMode: true, effort: true, sessionOptions: false },
   commands: { local: [] },
   slashPopup: { visible: 'always' },
+  taskSurface: createStandardTaskSurface(),
   statusBar: { modelDisplay: 'short', showModel: false, showDuration: true },
   effort: { source: 'acp-runtime', configOption: 'thought_level', modelsOption: 'availableModels' },
   getEffortRuntime({ tab, capabilities, defaults } = {}) {
@@ -212,10 +215,11 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     const runtime = runtimeSelectors(tab, capabilities).runMode
     const options = !runtime.options.length || runtime.options.some(option => option.id === 'auto')
       ? runtime.options
-      : [...runtime.options.filter(option => option.id !== 'plan'), {
+      : [{
         id: 'auto', semantic: 'auto', descriptionKey: 'agent.antigravityRunModeAutoDesc',
-      }, ...runtime.options.filter(option => option.id === 'plan')]
-    return { ...runtime, options, currentValue: tab?.runMode === 'auto' ? 'auto' : runtime.currentValue }
+      }, ...runtime.options]
+    const liveCurrent = runtime.currentValue === 'accept-edits' ? 'auto' : runtime.currentValue
+    return { ...runtime, options, currentValue: tab?.runMode === 'auto' ? 'auto' : liveCurrent }
   },
   // 面板级只读能力协商（第一条消息之前也能拿到 AGY 的 ACP 模型/档位/模式清单）；
   // 已有会话能力的 tab 以会话自己的数据为准。
@@ -232,17 +236,47 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   applyRuntimeCapabilities(tab, capabilities, { preserveSelection = false, defaults = null } = {}) {
     if (!tab || !capabilities) return null
     const explicitModel = preserveSelection && tab._modelExplicit ? String(tab.model || '').trim() : ''
+    const priorEffort = preserveSelection ? String(tab.effort || '').trim() : ''
+    const explicitEffort = preserveSelection && tab._effortExplicit ? priorEffort : ''
     const accountMode = defaults?.authMode === 'account' || defaults?.source === 'account'
-    // 只读探测会话通常从 CLI 内置 gemini-3.1-pro 启动。它不是本 tab 的真实会话，
-    // 不得覆盖 API Key 渠道默认（defaults 晚到时用 createNewChat 已保存的 tab.model 兜底）。
+    const hasDefaults = Boolean(defaults && (
+      defaults.source || defaults.authMode || defaults.model || defaults.providerId
+      || defaults.thoughtLevel || defaults.effort
+    ))
+    const configuredEffort = String(defaults?.thoughtLevel || defaults?.effort || '').trim()
+    // 只读探测会话通常从 CLI 内置 gemini-3.1-pro · low 启动。它不是本 tab 的真实会话，
+    // 不得覆盖 API Key 渠道默认模型与默认思考强度（defaults 晚到时允许同源探测重放纠正）。
     const channelDefaultModel = preserveSelection && !accountMode && !tab._modelExplicit
       ? String(defaults?.model || tab.model || '').trim()
       : ''
-    const restoredRunMode = preserveSelection ? String(tab.runMode || '').trim() : ''
+    const rawRestoredRunMode = preserveSelection ? String(tab.runMode || '').trim() : ''
+    const restoredRunMode = rawRestoredRunMode === 'accept-edits' ? 'auto' : rawRestoredRunMode
     const selectors = applyAcpRuntimeCapabilities(tab, capabilities)
     if (channelDefaultModel) tab.model = channelDefaultModel
     if (explicitModel && selectors?.model?.options?.some(option => option.id === explicitModel)) {
       tab.model = explicitModel
+    }
+    if (preserveSelection) {
+      const targetModel = String(tab.model || '').trim()
+      const offeredEfforts = targetModel
+        ? deriveAcpThoughtLevels(tab._sessionCapabilities, targetModel)
+        : (selectors?.effort?.options || [])
+      const isEffortOffered = id => Boolean(id) && (!offeredEfforts.length || offeredEfforts.some(option => option.id === id))
+      const fallbackOfferedEffort = () => (
+        offeredEfforts.find(option => option.id === ANTIGRAVITY_DEFAULT_API_KEY_THOUGHT_LEVEL)?.id
+        || offeredEfforts[offeredEfforts.length - 1]?.id
+        || null
+      )
+      if (tab._effortExplicit) {
+        if (isEffortOffered(explicitEffort)) tab.effort = explicitEffort
+        else if (offeredEfforts.length) tab.effort = fallbackOfferedEffort()
+      } else {
+        // 账号登录与 API Key 模式均不被只读探测会话自带的 low 污染：未显式指定且无已绑定会话档位时统一默认 high（模型支持时）。
+        const sessionEffort = ((!accountMode && !hasDefaults) || tab.cliSessionId) ? priorEffort : ''
+        const desiredEffort = configuredEffort || sessionEffort || ANTIGRAVITY_DEFAULT_API_KEY_THOUGHT_LEVEL
+        if (isEffortOffered(desiredEffort)) tab.effort = desiredEffort
+        else if (offeredEfforts.length) tab.effort = fallbackOfferedEffort()
+      }
     }
     // 这里的数据可能来自只读的临时 ACP 探测会话（通常 default），不是本 tab 的真实会话。
     // 恢复 tab 时保留其持久化模式；真正 session/new/load 的 init 仍会以 ACP 当前 mode 为准。
@@ -252,11 +286,12 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     return selectors
   },
   async onRunModeChange({ tab, mode, invoke }) {
+    const nextMode = mode === 'accept-edits' ? 'auto' : mode
     // ACP 没有原生 auto；宿主 auto 只把底层会话置为 accept-edits，查询轮次再启用 autoApprove。
     const result = await updateRuntimeSelection(invoke('setMode', {
-      sessionId: tab.sessionId, modeId: mode === 'auto' ? 'accept-edits' : mode,
+      sessionId: tab.sessionId, modeId: nextMode === 'auto' ? 'accept-edits' : nextMode,
     }), tab)
-    if (mode === 'auto' && result?.ok !== false) tab.runMode = 'auto'
+    if (nextMode === 'auto' && result?.ok !== false) tab.runMode = 'auto'
     return result
   },
   onModelChange({ tab, model, invoke }) {
@@ -276,7 +311,10 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     if (!tab) return
     const value = String(effort || '').trim()
     if (!value) return
-    const offered = runtimeSelectors(tab).effort.options
+    const targetModel = String(tab.model || '').trim()
+    const offered = targetModel
+      ? deriveAcpThoughtLevels(tab._sessionCapabilities, targetModel)
+      : runtimeSelectors(tab).effort.options
     if (offered.length && !offered.some(option => option.id === value)) {
       return { ok: false, reason: 'AGY_INVALID_SELECTION' }
     }

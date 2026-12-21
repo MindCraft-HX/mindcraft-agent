@@ -1,4 +1,5 @@
 import { buildFunctionCallToolState } from '../../agentCommon/utils/functionCallToolPreview.mjs'
+import { isInlineCollapsibleTaskTool } from '../../agentCommon/utils/taskPanelState.mjs'
 
 /**
  * CodeBuddy 历史事件 → UI 消息映射（P2 批次 B）。
@@ -19,13 +20,8 @@ function tryParseJsonObject(raw) {
   }
 }
 
-function getActivityLabel(toolName) {
-  const n = String(toolName || '').toLowerCase()
-  if (['shell', 'bash', 'execute', 'command_execution', 'powershell'].includes(n)) return 'Ran'
-  if (['file_change', 'apply_patch', 'write_file', 'write', 'edit', 'str_replace', 'str_replace_editor'].includes(n)) return 'Edited'
-  if (['thinking', 'reasoning'].includes(n)) return 'Thinking'
-  if (['web_search'].includes(n)) return 'Searching'
-  return 'Tool'
+function getActivityLabel() {
+  return ''
 }
 
 /**
@@ -200,7 +196,7 @@ export function codebuddyEventsToMessages(events, { nextMsgId, toolMatchers = {}
           rawType: item.type || name,
           activityLabel: getActivityLabel(name),
           toolUseId: callId,
-          expanded: true,
+          expanded: item.status === 'failed' ? true : !isInlineCollapsibleTaskTool(name),
           ...previewState,
           text: JSON.stringify(args, null, 2),
           toolResultContent: item.aggregated_output || '',
@@ -217,7 +213,7 @@ export function codebuddyEventsToMessages(events, { nextMsgId, toolMatchers = {}
           role: 'tool',
           toolName: 'error',
           rawType: 'error',
-          activityLabel: 'Error',
+          activityLabel: '',
           toolUseId: callId || `error-${messages.length}`,
           text: item.text || item.message || '',
           status: 'error',

@@ -63,7 +63,8 @@
   ui: {
     composerActions: [],
     settingsFields: [],
-    taskSurface: null
+    // 接入公共置顶 TaskPanel 时声明 createStandardTaskSurface()；无待办/计划工具的 Provider 传 null
+    taskSurface: createStandardTaskSurface()
   },
 
   adapters: {

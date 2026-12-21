@@ -7,6 +7,7 @@
 //
 // 协议（POST /rpc，JSON body）：
 //   { op: '__list_tools', allowWrite }        → CallToolResult 形式的工具目录
+//   { op: '__instructions', ctx }             → CallToolResult 形式的 MCP instructions
 //   { op: 'call_tool', tool, args, ctx }      → CallToolResult
 
 const http = require('http')
@@ -14,7 +15,7 @@ const crypto = require('crypto')
 
 const MAX_BODY_BYTES = 1024 * 1024
 
-function startOrchestratorHttpBridge({ dispatch, describeTools, log = () => {} } = {}) {
+function startOrchestratorHttpBridge({ dispatch, describeTools, describeInstructions, log = () => {} } = {}) {
   if (typeof dispatch !== 'function' || typeof describeTools !== 'function') {
     throw new Error('orchestrator bridge requires dispatch and describeTools')
   }
@@ -24,6 +25,15 @@ function startOrchestratorHttpBridge({ dispatch, describeTools, log = () => {} }
     Promise.resolve().then(async () => {
       if (body.op === '__list_tools') {
         return { content: [{ type: 'text', text: JSON.stringify(describeTools(body.allowWrite !== false)) }] }
+      }
+      if (body.op === '__instructions') {
+        const text = typeof describeInstructions === 'function'
+          ? String(describeInstructions({
+              provider: body.ctx?.provider,
+              allowWrite: body.ctx?.allowWrite === true,
+            }) || '')
+          : ''
+        return { content: [{ type: 'text', text }] }
       }
       if (body.op === 'call_tool' && body.tool) {
         return await dispatch(body.tool, body.args || {}, body.ctx || {})

@@ -1,8 +1,11 @@
 const ACP_RUN_MODE_SEMANTICS = Object.freeze({
   default: 'ask',
-  'accept-edits': 'acceptEdits',
   plan: 'plan',
 })
+
+const EFFORT_ORDER = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+export const ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL = 'high'
+export const ANTIGRAVITY_DEFAULT_API_KEY_THOUGHT_LEVEL = ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL
 
 function optionValue(option) {
   return String(option?.value ?? option?.id ?? option?.modelId ?? '')
@@ -43,6 +46,22 @@ function availableModels(capabilities) {
   return Array.isArray(models) ? models.filter(item => optionValue(item)) : []
 }
 
+function configuredBaseModels(capabilities) {
+  const configured = getAcpConfigOption(capabilities, 'model')?.options
+  const ids = (Array.isArray(configured) ? configured : [])
+    .map(optionValue)
+    .filter(Boolean)
+  const baseSet = new Set(ids)
+  const sortedBases = [...baseSet].sort((a, b) => b.length - a.length)
+  return { baseSet, sortedBases }
+}
+
+function extractEffortDisplayName(rawName, fallback) {
+  const match = String(rawName || '').match(/\(([^()]+)\)\s*$/)
+  const extracted = match?.[1]?.trim()
+  return extracted || fallback
+}
+
 function splitRuntimeModelId(modelId, levels) {
   const id = String(modelId || '')
   // 档位词表本身也来自 ACP，不在渲染端维护 low/high 等静态清单。
@@ -53,18 +72,76 @@ function splitRuntimeModelId(modelId, levels) {
     : { base: id, effort: '' }
 }
 
+function parseAvailableModelEntry(entry, { sortedBases = [], baseSet = new Set(), fallbackLevels = [] } = {}) {
+  const id = optionValue(entry)
+  if (!id) return { base: '', effort: '', effortName: '' }
+  if (baseSet.has(id)) return { base: id, effort: '', effortName: '' }
+  const matchedBase = sortedBases.find(base => id.startsWith(`${base}-`) && id.length > base.length + 1)
+  if (matchedBase) {
+    const effort = id.slice(matchedBase.length + 1)
+    return {
+      base: matchedBase,
+      effort,
+      effortName: extractEffortDisplayName(optionName(entry, ''), effort),
+    }
+  }
+  const parsed = splitRuntimeModelId(id, fallbackLevels)
+  return {
+    base: parsed.base,
+    effort: parsed.effort,
+    effortName: extractEffortDisplayName(optionName(entry, ''), parsed.effort),
+  }
+}
+
+function sortThoughtOptions(options) {
+  const indexed = options.map((option, index) => ({
+    option,
+    index,
+    rank: EFFORT_ORDER.indexOf(String(option?.id || '').toLowerCase()),
+  }))
+  indexed.sort((a, b) => {
+    if (a.rank >= 0 && b.rank >= 0) return a.rank - b.rank
+    if (a.rank >= 0) return -1
+    if (b.rank >= 0) return 1
+    return a.index - b.index
+  })
+  return indexed.map(entry => entry.option)
+}
+
+/**
+ * ACP session/new（含只读能力探测）从内置 gemini-3.1-pro · low 启动时，configOptions[thought_level].options
+ * 仅含当前初始模型的两档（low / high），而同一份返回里的 models.availableModels 已包含所有「基名-档位」组合。
+ * 用 configOptions[model].options 的基名拆分 availableModels，补齐该会话实际提供的完整档位词表。
+ */
+function runtimeThoughtVocabulary(capabilities) {
+  const cap = normalizeAcpCapabilities(capabilities)
+  const declared = thoughtOptions(cap)
+  if (!declared.length) return []
+  const byId = new Map(declared.map(option => [option.id, option]))
+  const { baseSet, sortedBases } = configuredBaseModels(cap)
+  const fallbackLevels = declared.map(option => option.id)
+  for (const model of availableModels(cap)) {
+    const parsed = parseAvailableModelEntry(model, { sortedBases, baseSet, fallbackLevels })
+    if (parsed.effort && !byId.has(parsed.effort)) {
+      byId.set(parsed.effort, { id: parsed.effort, name: parsed.effortName || parsed.effort })
+    }
+  }
+  return sortThoughtOptions([...byId.values()])
+}
+
 export function resolveAcpBaseModel(capabilities, selectedModel = '') {
   const cap = normalizeAcpCapabilities(capabilities)
-  const modelOption = getAcpConfigOption(cap, 'model')
-  const configValues = new Set((modelOption?.options || []).map(optionValue))
+  const { baseSet, sortedBases } = configuredBaseModels(cap)
   const current = String(
     selectedModel
-    || modelOption?.currentValue
+    || getAcpConfigOption(cap, 'model')?.currentValue
     || cap.models?.currentModelId
     || '',
   )
-  if (configValues.has(current)) return current
-  const levels = thoughtOptions(cap).map(option => option.id)
+  if (baseSet.has(current)) return current
+  const matchedBase = sortedBases.find(base => current.startsWith(`${base}-`) && current.length > base.length + 1)
+  if (matchedBase) return matchedBase
+  const levels = runtimeThoughtVocabulary(cap).map(option => option.id)
   return splitRuntimeModelId(current, levels).base
 }
 
@@ -95,15 +172,17 @@ export function deriveAcpThoughtLevels(capabilities, selectedModel = '') {
   const models = availableModels(cap)
   if (!models.length) return []
 
+  const vocabulary = runtimeThoughtVocabulary(cap)
+  const { baseSet, sortedBases } = configuredBaseModels(cap)
+  const fallbackLevels = vocabulary.map(option => option.id)
   const base = resolveAcpBaseModel(cap, selectedModel)
-  const levels = thoughtOptions(cap).map(option => option.id)
   const supported = new Set()
   for (const model of models) {
-    const parsed = splitRuntimeModelId(optionValue(model), levels)
+    const parsed = parseAvailableModelEntry(model, { sortedBases, baseSet, fallbackLevels })
     if (parsed.base === base && parsed.effort) supported.add(parsed.effort)
   }
   // 有模型清单时必须按当前基名过滤；没有对应项就留空，不猜测档位。
-  return declared.filter(option => supported.has(option.id))
+  return vocabulary.filter(option => supported.has(option.id))
 }
 
 export function deriveAcpRunModes(capabilities) {
@@ -147,7 +226,20 @@ export function getChannelFilteredAcpSelectors(capabilities, channelModels = [],
   const cap = normalizeAcpCapabilities(capabilities)
   const raw = getAcpRuntimeSelectors(cap, selectedModel)
   const declared = normalizeChannelModelIds(channelModels)
-  if (!declared.length) return raw
+  if (!declared.length) {
+    const picked = explicit ? String(selectedModel || '').trim() : ''
+    if (!picked || !raw.model.options.some(option => option.id === picked)) return raw
+    const effortOptions = deriveAcpThoughtLevels(cap, picked)
+    const rawEffortCurrent = String(raw.effort.currentValue || '').trim()
+    const effortCurrent = effortOptions.some(option => option.id === rawEffortCurrent)
+      ? rawEffortCurrent
+      : (effortOptions[0]?.id || '')
+    return {
+      model: { ...raw.model, currentValue: picked },
+      effort: { options: effortOptions, currentValue: effortCurrent },
+      runMode: raw.runMode,
+    }
+  }
   // 拿不到 ACP 会话清单时不凭渠道声明编造可选项：保持空清单，由共用壳按“未配置/加载中”处理。
   if (!raw.model.options.length) return raw
 
@@ -218,8 +310,8 @@ export function applyAcpCurrentMode(tab, modeId) {
   if (!tab) return false
   const mode = String(modeId || '')
   if (!mode || mode === 'auto') return false
-  // auto 是宿主权限策略，ACP 只看到 accept-edits；真实 ACP 回包不能把宿主选择覆盖掉。
-  if (!(tab.runMode === 'auto' && mode === 'accept-edits')) tab.runMode = mode
+  // auto 是宿主权限策略，ACP 底层以 accept-edits 承载；真实 ACP 回报 accept-edits 在宿主会话层统一归一为 auto。
+  tab.runMode = mode === 'accept-edits' ? 'auto' : mode
   const cap = normalizeAcpCapabilities(tab._sessionCapabilities)
   // modes 与 configOptions.mode 是同一份 ACP 状态的两个视图；只更新其中一个会让后续
   // config_options_update 把 tab.runMode 回写成旧值。
@@ -235,15 +327,18 @@ export function applyAcpCurrentMode(tab, modeId) {
 
 export function applyAcpRuntimeCapabilities(tab, source = {}) {
   if (!tab) return null
+  const explicitEffort = tab._effortExplicit ? String(tab.effort || '').trim() : ''
   tab._sessionCapabilities = normalizeAcpCapabilities(source)
   const selectors = getAcpRuntimeSelectors(tab._sessionCapabilities)
   if (selectors.model.currentValue) tab.model = selectors.model.currentValue
-  if (selectors.runMode.currentValue && selectors.runMode.options.some(option => option.id === selectors.runMode.currentValue)) {
-    if (!(tab.runMode === 'auto' && selectors.runMode.currentValue === 'accept-edits')) {
-      tab.runMode = selectors.runMode.currentValue
-    }
+  if (selectors.runMode.currentValue === 'accept-edits') {
+    tab.runMode = 'auto'
+  } else if (selectors.runMode.currentValue && selectors.runMode.options.some(option => option.id === selectors.runMode.currentValue)) {
+    tab.runMode = selectors.runMode.currentValue
   }
-  if (selectors.effort.options.some(option => option.id === selectors.effort.currentValue)) {
+  if (explicitEffort && selectors.effort.options.some(option => option.id === explicitEffort)) {
+    tab.effort = explicitEffort
+  } else if (selectors.effort.options.some(option => option.id === selectors.effort.currentValue)) {
     tab.effort = selectors.effort.currentValue
   } else if (selectors.effort.options.length && !selectors.effort.options.some(option => option.id === tab.effort)) {
     tab.effort = selectors.effort.currentValue || null

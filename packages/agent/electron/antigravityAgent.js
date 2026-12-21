@@ -43,7 +43,13 @@ const { createAntigravityLoginHost } = require('./antigravity/loginHost')
 const { createAntigravityAuthWindowOpener } = require('./antigravity/authWindow')
 const { omitEnvironmentKeys } = require('./shared/envCredentials')
 const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer')
-const { buildAntigravityOrchestratorMcpServers, orchestrationAllowsWrite, identifyOrchestratorMcpPermission, shouldAutoAllowOrchestratorPermission } = require('./antigravity/orchestratorMcp')
+const {
+  buildAntigravityOrchestratorMcpServers,
+  orchestrationAllowsWrite,
+  identifyOrchestratorMcpPermission,
+  shouldAutoAllowOrchestratorPermission,
+  isOrchestratorMcpServerName,
+} = require('./antigravity/orchestratorMcp')
 
 const RUN_FINALIZE_LIMIT_MS = 2500
 // 与 Claude 交互式权限请求同等待时长：此前 30 秒无人应答会自动拒绝，
@@ -135,9 +141,40 @@ function createAntigravityAgent({
 } = {}) {
   const runs = new Map()
   const bindings = new Map()
+  const lockedTitles = new Map()
+  const sessionSelections = new Map()
   const pendingPermissions = new Map()
   const replayFingerprints = new Map()
   const logs = new Map()
+
+  function rememberSessionSelection(chatKey, patch = {}) {
+    const key = String(chatKey || '').trim()
+    if (!key) return
+    const previous = sessionSelections.get(key) || { model: '', thoughtLevel: '' }
+    const model = patch.model !== undefined ? String(patch.model || '').trim() : previous.model
+    const thoughtLevel = patch.thoughtLevel !== undefined ? String(patch.thoughtLevel || '').trim() : previous.thoughtLevel
+    if (!model && !thoughtLevel) return
+    sessionSelections.set(key, {
+      model: model || previous.model || '',
+      thoughtLevel: thoughtLevel || previous.thoughtLevel || '',
+    })
+  }
+
+  function syncSelectionsFromPanelState(state) {
+    for (const project of Array.isArray(state?.projects) ? state.projects : []) {
+      for (const chat of Array.isArray(project?.chats) ? project.chats : []) {
+        const chatKey = String(chat?.sessionId || '').trim()
+        if (!chatKey) continue
+        const existing = sessionSelections.get(chatKey)
+        const model = String(chat?.model || '').trim()
+        const thoughtLevel = String(chat?.effort || chat?.thoughtLevel || '').trim()
+        rememberSessionSelection(chatKey, {
+          ...(model && (chat?._modelExplicit || !existing?.model) ? { model } : {}),
+          ...(thoughtLevel && (chat?._effortExplicit || !existing?.thoughtLevel) ? { thoughtLevel } : {}),
+        })
+      }
+    }
+  }
   let ephemeralSequence = 0
   let panelStore = null
   let loginHostInstance = null
@@ -153,6 +190,7 @@ function createAntigravityAgent({
         return orchestratorBridgeFactory({
           dispatch: orchestrator.dispatchOrchestratorTool,
           describeTools: orchestrator.describeOrchestratorTools,
+          describeInstructions: orchestrator.buildOrchestratorInstructions,
           log: message => console.log(`[antigravity-orchestrator] ${message}`),
         })
       }).catch(error => {
@@ -208,11 +246,84 @@ function createAntigravityAgent({
     }))
   }
 
+  function lockSessionTitle({ chatKey = '', cliSessionId = '', title = '' } = {}) {
+    const trimmed = String(title || '').trim()
+    if (!trimmed) return
+    const key = String(chatKey || '').trim()
+    const cliId = String(cliSessionId || '').trim() || (key ? String(bindings.get(key) || '').trim() : '')
+    if (key) lockedTitles.set(key, trimmed)
+    if (cliId) {
+      lockedTitles.set(`antigravity-session-${cliId}`, trimmed)
+      for (const [boundChatKey, boundId] of bindings.entries()) {
+        if (String(boundId) === cliId) lockedTitles.set(boundChatKey, trimmed)
+      }
+      for (const [runChatKey, activeRun] of runs.entries()) {
+        if (String(activeRun?.cliSessionId || '') === cliId) lockedTitles.set(runChatKey, trimmed)
+      }
+    }
+  }
+
+  function isRunTitleLocked(run) {
+    if (!run) return false
+    if (lockedTitles.has(run.chatKey)) return true
+    const cliId = String(run.cliSessionId || bindings.get(run.chatKey) || '').trim()
+    return Boolean(cliId && lockedTitles.has(`antigravity-session-${cliId}`))
+  }
+
   function emitMessage(run, msg) {
     if (runs.get(run.chatKey) !== run || run.streamClosed) return
+    if (msg?.type === 'system' && msg?.subtype === 'session_info' && isRunTitleLocked(run)) return
     const payload = { ...msg, _runId: run.runId }
     safeSend(run.event?.sender, ANTIGRAVITY_CHANNELS.AGENT_MESSAGE, { sessionId: run.chatKey, msg: payload })
     appendLog(run.chatKey, payload)
+  }
+
+  async function bindLockedSessionTitle(run) {
+    const chatKey = String(run?.chatKey || '').trim()
+    const cliSessionId = String(run?.cliSessionId || bindings.get(chatKey) || '').trim()
+    if (!chatKey) return
+    const syntheticKey = cliSessionId ? `antigravity-session-${cliSessionId}` : ''
+    let titleToLock = String(
+      run?.sessionName
+      || lockedTitles.get(chatKey)
+      || (syntheticKey ? lockedTitles.get(syntheticKey) : '')
+      || '',
+    ).trim()
+    try {
+      const { getDb, persistDb } = require('./db')
+      const { findByProviderScan, getSession, setSessionTitle } = require('./sessionRepository')
+      const db = await getDb({ userDataDir: userDataDir() })
+      if (db) {
+        const filePath = cliSessionId ? getAntigravityTranscriptPath(cliSessionId) : ''
+        const existingByKey = getSession(db, chatKey, { registryFallback: false })
+        const existingByProvider = cliSessionId
+          ? findByProviderScan(db, 'antigravity', { cliSessionId, filePath })
+          : null
+        if (existingByKey?.titleSource === 'user' && existingByKey?.title) {
+          titleToLock = String(existingByKey.title).trim()
+        } else if (existingByProvider?.titleSource === 'user' && existingByProvider?.title) {
+          titleToLock = String(existingByProvider.title).trim()
+        }
+        if (titleToLock) {
+          lockSessionTitle({ chatKey, cliSessionId, title: titleToLock })
+          if (existingByProvider?.chatKey) {
+            lockSessionTitle({ chatKey: existingByProvider.chatKey, cliSessionId, title: titleToLock })
+          }
+          const targetKey = existingByProvider?.chatKey || chatKey
+          const result = setSessionTitle(db, targetKey, titleToLock, {
+            agent: 'antigravity',
+            cwd: run.cwd,
+            ...(cliSessionId ? {
+              cliSessionId,
+              filePath,
+            } : {}),
+          })
+          if (result?.ok) await persistDb()
+          return
+        }
+      }
+    } catch (_) {}
+    if (titleToLock) lockSessionTitle({ chatKey, cliSessionId, title: titleToLock })
   }
 
   function emitMetrics(run, sample, meta = {}) {
@@ -373,7 +484,7 @@ function createAntigravityAgent({
     let reason = 'failed'
     try {
       const mcpServers = await orchestratorMcpServersForRun(run)
-      run.orchestrationMcpInjected = Array.isArray(mcpServers) && mcpServers.some(server => server?.name === 'mindcraft-orchestrator')
+      run.orchestrationMcpInjected = Array.isArray(mcpServers) && mcpServers.some(server => isOrchestratorMcpServerName(server?.name))
       run.orchestrationAllowWrite = orchestrationAllowsWrite(run._orchestration)
       const transport = manager.acquire(run.chatKey, {
         executablePath: prepared.executablePath,
@@ -393,6 +504,8 @@ function createAntigravityAgent({
       transport.on('sessionUpdate', run.onSessionUpdate)
       transport.on('resumeFallback', run.onResumeFallback)
 
+      await bindLockedSessionTitle(run)
+      if (runs.get(run.chatKey) !== run) return
       if (run.cliSessionId) run.transformer.beginReplay()
       const started = await transport.start({
         cwd: run.cwd,
@@ -405,20 +518,30 @@ function createAntigravityAgent({
       if (runs.get(run.chatKey) !== run) return
       run.cliSessionId = started.sessionId
       bindings.set(run.chatKey, started.sessionId)
+      await bindLockedSessionTitle(run)
       // 聊天回合用容忍模式：渠道或会话里记着的模型 / 思考档位 / 模式不在这次会话的可选清单里时
       //（例如 CLI 升级后清单变了），不再整轮拒绝，而是沿用会话当前值继续，并在下面给出可见提示。
       const capabilities = await transport.applySelections({
         model: run.model,
         thoughtLevel: run.thoughtLevel,
         runMode: run.runMode,
-        // 渠道和会话都没存档位时显式下发 high：新会话 CLI 默认 gemini-3.1-pro · low，只换型号会停在 low
-        // （AGY 默认型号查证报告 §4.2）。用户自己选过的档位在上面已经填进 run.thoughtLevel，优先于它。
-        // 只对 API Key 渠道：账号登录的目录由 CLI 和账号决定，不在这里给默认值。
-        defaultThoughtLevel: prepared.runtime.source === 'account' ? '' : ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL,
+        // 渠道和会话都没存档位时（含 API Key 与 Google 账号登录模式）显式下发 high：
+        // 新会话 CLI 默认 gemini-3.1-pro · low，只换型号会停在 low；新型号支持 high 时默认用 high。
+        defaultThoughtLevel: ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL,
       }, { tolerant: true })
-      run.model = capabilities.configOptions?.find(option => option.id === 'model')?.currentValue
+      const modelRejected = Array.isArray(capabilities.ignored) && capabilities.ignored.some(item => item?.field === 'model')
+      const thoughtRejected = Array.isArray(capabilities.ignored) && capabilities.ignored.some(item => item?.field === 'thoughtLevel')
+      const liveModel = capabilities.configOptions?.find(option => option.id === 'model')?.currentValue
         || capabilities.models?.currentModelId
-        || run.model
+        || ''
+      const liveThought = capabilities.configOptions?.find(option => option.id === 'thought_level')?.currentValue || ''
+      run.model = liveModel || run.model
+      rememberSessionSelection(run.chatKey, {
+        model: (!modelRejected && run.requestedModel) ? run.requestedModel : (sessionSelections.get(run.chatKey)?.model || run.model || ''),
+        thoughtLevel: (!thoughtRejected && run.thoughtLevel)
+          ? run.thoughtLevel
+          : (sessionSelections.get(run.chatKey)?.thoughtLevel || (liveThought === ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL ? liveThought : '')),
+      })
       emitMessage(run, {
         type: 'system', subtype: 'init', session_id: started.sessionId,
         model: run.model || '',
@@ -503,10 +626,12 @@ function createAntigravityAgent({
       cliSessionId: bindings.get(chatKey) || String(payload.cliSessionId || '').trim(),
       resumeFallback: payload.resumeFallback === 'new' || payload.allowNewSessionOnMissing === true ? 'new' : 'error',
       model: String(payload.model || '').trim(),
+      requestedModel: String(payload.model || '').trim(),
       thoughtLevel: String(payload.thoughtLevel ?? payload.effort ?? '').trim(),
       runMode: String(payload.runMode || '').trim(),
       permissionPolicy: payload.permissionPolicy || (payload.autoApprove === true ? 'allow' : 'callback'),
       turnIdleTimeoutMs: payload.turnIdleTimeoutMs,
+      sessionName: String(payload.sessionName || '').trim(),
       _orchestration: payload._orchestration && typeof payload._orchestration === 'object' ? payload._orchestration : null,
       orchestrationMcpInjected: false,
       orchestrationAllowWrite: false,
@@ -525,14 +650,29 @@ function createAntigravityAgent({
       onMetrics: (sample, meta) => emitMetrics(run, sample, meta),
     })
     replayFingerprints.set(chatKey, run.transformer.replaySeen)
+    if (run.sessionName) lockedTitles.set(chatKey, run.sessionName)
     runs.set(chatKey, run)
 
     let prepared
     try {
       prepared = await prepareRuntime()
-      // provider 默认值只在用户未显式覆盖时应用；可选档位仍由 ACP 会话校验。
-      if (!run.model) run.model = prepared.runtime.model || ''
-      if (!run.thoughtLevel) run.thoughtLevel = prepared.runtime.thoughtLevel || ''
+      const remembered = sessionSelections.get(chatKey) || null
+      const commanderKey = String(payload?._orchestration?.by || '').trim()
+      const commanderRemembered = (!run.cliSessionId && commanderKey && commanderKey !== 'orchestration-report')
+        ? (sessionSelections.get(commanderKey) || null)
+        : null
+      const chosenModel = run.model || remembered?.model || commanderRemembered?.model || ''
+      const chosenThoughtLevel = run.thoughtLevel || remembered?.thoughtLevel || commanderRemembered?.thoughtLevel || ''
+      if (chosenModel || chosenThoughtLevel) {
+        rememberSessionSelection(chatKey, {
+          ...(chosenModel ? { model: chosenModel } : {}),
+          ...(chosenThoughtLevel ? { thoughtLevel: chosenThoughtLevel } : {}),
+        })
+      }
+      // 显式传参 > 当前会话最近已知选择 > 编排新建子会话继承指挥官选择 > provider 渠道默认。
+      run.model = chosenModel || prepared.runtime.model || ''
+      if (!run.requestedModel) run.requestedModel = run.model
+      run.thoughtLevel = chosenThoughtLevel || prepared.runtime.thoughtLevel || ''
       run.runMode = normalizeAntigravityRunMode(run.runMode || prepared.runtime.runMode)
       // auto 是宿主权限策略：ACP 仍映射 accept-edits，但这轮所有 ACP 权限请求由宿主直接允许。
       run.permissionPolicy = payload.permissionPolicy
@@ -578,28 +718,38 @@ function createAntigravityAgent({
 
   async function scanProjectSessions(cwd) {
     const sessions = await withEphemeralTransport(path.resolve(cwd || process.cwd()), '', transport => transport.listSessions(cwd))
-    const records = new Map()
+    const recordsByCliId = new Map()
+    const recordsByChatKey = new Map()
     try {
       const { getDb } = require('./db')
       const { listSessions } = require('./sessionRepository')
       const db = await getDb({ userDataDir: userDataDir() })
       for (const record of db ? listSessions(db, { agent: 'antigravity', registryFallback: false }) : []) {
-        if (record?.provider?.cliSessionId) records.set(String(record.provider.cliSessionId), record)
+        if (record?.provider?.cliSessionId) recordsByCliId.set(String(record.provider.cliSessionId), record)
+        if (record?.chatKey) recordsByChatKey.set(String(record.chatKey), record)
       }
     } catch (_) { /* SQLite 暂不可用时仍保留 ACP 官方摘要 */ }
     return sessions.map(session => {
       const cliSessionId = String(session.sessionId || session.cliSessionId || '')
-      const record = records.get(cliSessionId)
       const boundChatKey = [...bindings.entries()].find(([, boundId]) => boundId === cliSessionId)?.[0] || ''
+      const record = recordsByCliId.get(cliSessionId) || (boundChatKey ? recordsByChatKey.get(boundChatKey) : null)
+      const chatKey = record?.chatKey || boundChatKey || `antigravity-session-${cliSessionId}`
+      if (record?.titleSource === 'user' && record?.title) {
+        lockSessionTitle({ chatKey, cliSessionId, title: record.title })
+      }
+      const userTitle = (record?.titleSource === 'user' && record?.title)
+        ? String(record.title)
+        : (lockedTitles.get(chatKey) || (cliSessionId ? lockedTitles.get(`antigravity-session-${cliSessionId}`) : '') || '')
       const filePath = getAntigravityTranscriptPath(cliSessionId)
       let fileSize = 0
       try { fileSize = filePath ? fs.statSync(filePath).size : 0 } catch (_) {}
       return {
         ...session,
-        title: record?.title || session.title || '',
+        title: userTitle || session.title || record?.title || '',
+        ...(userTitle ? { titleSource: 'user', _userRenamed: true } : {}),
         cwd: cwd || session.cwd || record?.cwd || '',
         cliSessionId,
-        chatKey: record?.chatKey || boundChatKey || `antigravity-session-${cliSessionId}`,
+        chatKey,
         filePath,
         fileSize,
         resumeAllowed: record?.provider?.resumeAllowed !== false,
@@ -675,12 +825,15 @@ function createAntigravityAgent({
     const sender = getPreferredOrchestratorSender()
     const target = payload?._orchestration?.target || {}
     if (sender && payload?.sessionId) {
+      const explicitTitle = String(payload.sessionName || target.title || '')
+      const titleLocked = Boolean(payload.sessionName || target.titleSource === 'user')
       safeSend(sender, ANTIGRAVITY_CHANNELS.ORCHESTRATE_ENSURE_SESSION, {
         cwd: payload.cwd,
         chatKey: payload.sessionId,
         cliSessionId: target.cliSessionId || '',
         filePath: target.filePath || '',
-        title: target.title || '',
+        title: explicitTitle,
+        ...(titleLocked ? { titleSource: 'user' } : {}),
       })
       if (payload.prompt) {
         safeSend(sender, ANTIGRAVITY_CHANNELS.AGENT_MESSAGE, {
@@ -768,6 +921,8 @@ function createAntigravityAgent({
       await settleWithin(manager.close(key), finalizeLimitMs)
       runs.delete(key)
       bindings.delete(key)
+      lockedTitles.delete(key)
+      sessionSelections.delete(key)
       replayFingerprints.delete(key)
       logs.delete(key)
     }
@@ -802,6 +957,7 @@ function createAntigravityAgent({
     claimSession,
     abortSession,
     deleteSessionArtifacts,
+    onSessionRenamed: ({ chatKey, cliSessionId, title }) => lockSessionTitle({ chatKey, cliSessionId, title }),
     log: (event, data) => console.log(`[antigravity-orchestrator] ${event}`, data || ''),
   }
 
@@ -1062,13 +1218,18 @@ function createAntigravityAgent({
       return { ok: true, ...transport.getCapabilities(), hostRunMode: modeId === 'auto' ? 'auto' : '' }
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SET_MODEL, async (_, { sessionId, modelId } = {}) => {
-      const transport = manager.get(String(sessionId || ''))
+      const chatKey = String(sessionId || '')
+      if (modelId) rememberSessionSelection(chatKey, { model: modelId })
+      const transport = manager.get(chatKey)
       if (!transport?.sessionId) return { ok: false, reason: 'not_running_session' }
       await transport.setModel(modelId)
       return { ok: true, ...transport.getCapabilities() }
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SET_CONFIG_OPTION, async (_, { sessionId, configId, value } = {}) => {
-      const transport = manager.get(String(sessionId || ''))
+      const chatKey = String(sessionId || '')
+      if (configId === 'model' && value) rememberSessionSelection(chatKey, { model: value })
+      else if (configId === 'thought_level' && value) rememberSessionSelection(chatKey, { thoughtLevel: value })
+      const transport = manager.get(chatKey)
       if (!transport?.sessionId) return { ok: false, reason: 'not_running_session' }
       const result = await transport.setConfigOption(configId, value)
       return { ok: true, ...result, ...transport.getCapabilities() }
@@ -1090,12 +1251,61 @@ function createAntigravityAgent({
       const tail = await conversationLog(chatKey).readTail({ maxEvents: payload.maxEvents, maxBytes: payload.maxBytes })
       return { exists: tail.events.length > 0, source: 'conversation_log', events: tail.events, meta: { truncated: tail.truncated }, filePath: conversationLog(chatKey).filePath }
     })
-    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.LOAD_CODE_PANEL_STATE, () => getPanelStore().readPanelState())
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.LOAD_CODE_PANEL_STATE, async () => {
+      const state = getPanelStore().readPanelState()
+      if (!state) return state
+      syncSelectionsFromPanelState(state)
+      for (const project of Array.isArray(state?.projects) ? state.projects : []) {
+        for (const chat of Array.isArray(project?.chats) ? project.chats : []) {
+          if ((chat?.titleSource === 'user' || chat?._userRenamed) && chat?.name) {
+            lockSessionTitle({
+              chatKey: chat.sessionId || '',
+              cliSessionId: chat.cliSessionId || '',
+              title: chat.name,
+            })
+          }
+        }
+      }
+      try {
+        const { getDb, persistDb } = require('./db')
+        const { backfillUserTitlesFromPanelState, findByProviderScan, setSessionTitle } = require('./sessionRepository')
+        const db = await getDb({ userDataDir: userDataDir() })
+        if (db) {
+          const backfilled = backfillUserTitlesFromPanelState(db, 'antigravity', state)
+          let changed = Boolean(backfilled?.changed)
+          for (const project of Array.isArray(state?.projects) ? state.projects : []) {
+            for (const chat of Array.isArray(project?.chats) ? project.chats : []) {
+              const cliId = String(chat?.cliSessionId || '').trim()
+              const legacyTitle = String(chat?.name || '').trim()
+              if (!cliId || !legacyTitle || (chat?.titleSource !== 'user' && !chat?._userRenamed)) continue
+              const owner = findByProviderScan(db, 'antigravity', {
+                cliSessionId: cliId,
+                filePath: String(chat?.filePath || ''),
+              })
+              if (owner?.chatKey && owner.titleSource !== 'user') {
+                const repaired = setSessionTitle(db, owner.chatKey, legacyTitle, {
+                  agent: 'antigravity',
+                  projectId: String(project?.id || ''),
+                  cwd: String(project?.cwd || ''),
+                  cliSessionId: cliId,
+                  filePath: String(chat?.filePath || ''),
+                })
+                if (repaired?.ok) changed = true
+              }
+            }
+          }
+          if (changed) await persistDb()
+        }
+      } catch (_) { /* SQLite 暂不可用时不阻塞面板恢复，内存 lockedTitles 已兜底 */ }
+      return state
+    })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SAVE_CODE_PANEL_STATE, (_, payload) => {
+      syncSelectionsFromPanelState(payload)
       getPanelStore().writePanelState(payload)
       return true
     })
     targetIpcMain.on(ANTIGRAVITY_CHANNELS.SAVE_CODE_PANEL_STATE_SYNC, (event, payload) => {
+      syncSelectionsFromPanelState(payload)
       getPanelStore().writePanelState(payload)
       event.returnValue = true
     })
@@ -1121,6 +1331,8 @@ function createAntigravityAgent({
     }
     runs.clear()
     bindings.clear()
+    lockedTitles.clear()
+    sessionSelections.clear()
     replayFingerprints.clear()
     panelStore = null
   }
@@ -1133,7 +1345,7 @@ function createAntigravityAgent({
     listActiveRuns,
     prepareRuntime,
     orchestrationDeps,
-    __state: { runs, bindings, pendingPermissions, replayFingerprints, logs, manager },
+    __state: { runs, bindings, lockedTitles, sessionSelections, pendingPermissions, replayFingerprints, logs, manager },
   }
 }
 

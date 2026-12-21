@@ -30,7 +30,7 @@ export function useAntigravityHistory({
             const persisted = buildPersistableAntigravityChat(chat)
             return {
               id: persisted.id, name: persisted.name, sessionId: persisted.sessionId,
-              runMode: persisted.runMode || 'auto', model: persisted.model || null,
+              runMode: (!persisted.runMode || persisted.runMode === 'accept-edits') ? 'auto' : persisted.runMode, model: persisted.model || null,
               effort: persisted.effort || null,
               _modelExplicit: Boolean(chat._modelExplicit),
               _effortExplicit: Boolean(chat._effortExplicit),

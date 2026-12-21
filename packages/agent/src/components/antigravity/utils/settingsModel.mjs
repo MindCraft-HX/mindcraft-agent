@@ -5,7 +5,7 @@ export function buildAntigravityConfigPatch(form = {}) {
     baseUrl: String(form.baseUrl || '').trim(),
     model: String(form.model || '').trim(),
     thoughtLevel: String(form.thoughtLevel || '').trim(),
-    runMode: ['default', 'accept-edits', 'auto', 'plan'].includes(form.runMode) ? form.runMode : 'auto',
+    runMode: ['default', 'auto', 'plan'].includes(form.runMode) ? form.runMode : 'auto',
     noProxy: form.noProxy !== false,
   }
   const apiKey = String(form.apiKey || '').trim()

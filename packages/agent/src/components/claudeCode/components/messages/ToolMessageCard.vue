@@ -3,7 +3,7 @@
     <div class="tool-header" @click="msg.expanded = !msg.expanded">
       <ToolIcon :icon="toolMeta.icon" :size="15" />
       <div class="tool-header-main">
-        <span class="tool-name">{{ toolMeta.label }}</span>
+        <span class="tool-name">{{ getDisplayLabel(k => $t(k)) }}</span>
         <span class="tool-path" v-if="toolHeaderInfo">{{ toolHeaderInfo }}</span>
         <span
           v-else-if="msg.filePath"
@@ -12,6 +12,7 @@
           @click.stop="isMdFilePath && openInMdViewer()"
         >{{ msg.filePath }}</span>
         <code class="tool-cmd" v-else-if="msg.bashCmd">{{ msg.bashCmd }}</code>
+        <span class="tool-task-preview" v-else-if="isTaskTrailTool && !msg.expanded && getTaskInlineSummary((k, p) => $t(k, p))" :title="getTaskInlineSummary((k, p) => $t(k, p))">{{ getTaskInlineSummary((k, p) => $t(k, p)) }}</span>
       </div>
       <ToolStatusBadge :status="msg.status" />
       <span class="tool-chevron">{{ msg.expanded ? '▲' : '▼' }}</span>
@@ -61,6 +62,8 @@ import ToolAskQuestion from '../../../agentCommon/components/messages/tools/Tool
 import ToolPowerShell from './tools/ToolPowerShell.vue'
 import ToolAgent from './tools/ToolAgent.vue'
 import ToolGeneric from './tools/ToolGeneric.vue'
+import { formatTaskToolInlineSummary } from '../../../agentCommon/components/messages/tools/todoList.mjs'
+import { isInlineCollapsibleTaskTool } from '../../../agentCommon/utils/taskPanelState.mjs'
 
 const props = defineProps({
   msg: { type: Object, required: true },
@@ -77,10 +80,26 @@ const props = defineProps({
 const emit = defineEmits(['respondPermission'])
 const showDiffModal = ref(false)
 
-const toolMeta = computed(() => resolveToolMeta(props.msg.toolName || ''))
+const toolMeta = computed(() => resolveToolMeta({
+  toolName: props.msg.toolName,
+  rawType: props.msg.rawType,
+  activityLabel: props.msg.activityLabel,
+}))
+
+function getDisplayLabel(tFn) {
+  if (toolMeta.value.overrideLabel) return toolMeta.value.overrideLabel
+  if (toolMeta.value.labelKey && typeof tFn === 'function') return tFn(toolMeta.value.labelKey)
+  return toolMeta.value.label
+}
 
 const toolName = computed(() => String(props.msg.toolName || '').toLowerCase())
 const isThinking = computed(() => toolName.value === 'thinking')
+const isTaskTrailTool = computed(() => isInlineCollapsibleTaskTool(props.msg?.toolName))
+
+function getTaskInlineSummary(tFn) {
+  if (!isTaskTrailTool.value) return ''
+  return formatTaskToolInlineSummary(props.msg, tFn)
+}
 const isAskQuestion = computed(() => ['askquestion', 'askuserquestion', 'ask_user_question'].includes(toolName.value))
 const isEnterPlan = computed(() => ['enterplanmode', 'enter_plan_mode'].includes(toolName.value))
 const isExitPlan = computed(() => ['exitplanmode', 'exit_plan_mode'].includes(toolName.value))
@@ -202,6 +221,11 @@ function openInMdViewer() {
   font-size: 11px; color: var(--cc-tool-done);
   font-family: 'Cascadia Code', Consolas, monospace;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tool-task-preview {
+  font-size: 11px; color: var(--cc-text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 480px;
 }
 .tool-chevron { font-size: 9px; color: var(--cc-tool-chevron); flex-shrink: 0; }
 .tool-detail { background: var(--cc-bg-tertiary); }

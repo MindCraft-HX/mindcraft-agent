@@ -1,36 +1,34 @@
 <template>
-  <div class="todo-card">
-    <div class="todo-hero">
-      <div class="todo-hero-top">
-        <div class="todo-title-wrap">
-          <div class="todo-kicker">TASK SNAPSHOT</div>
-          <div class="todo-title">{{ $t('agent.todoTitle') }}</div>
+  <div class="todo-panel">
+    <template v-if="parsed.items.length">
+      <div class="todo-compact-head">
+        <span class="todo-compact-progress">{{ progressText }}</span>
+        <div class="todo-compact-chips">
+          <span v-if="parsed.summary.inProgress" class="todo-chip is-active">{{ $t('agent.inProgressN', { n: parsed.summary.inProgress }) }}</span>
+          <span v-if="parsed.summary.completed" class="todo-chip is-done">{{ $t('agent.completedN', { n: parsed.summary.completed }) }}</span>
+          <span v-if="parsed.summary.skipped" class="todo-chip is-skipped">{{ $t('agent.skippedN', { n: parsed.summary.skipped }) }}</span>
+          <span v-if="parsed.summary.failed" class="todo-chip is-failed">{{ $t('agent.failedN', { n: parsed.summary.failed }) }}</span>
+          <span v-if="parsed.summary.cancelled" class="todo-chip is-cancelled">{{ $t('agent.cancelledN', { n: parsed.summary.cancelled }) }}</span>
         </div>
-        <div v-if="parsed.summary.total" class="todo-progress-pill">{{ progressText }}</div>
       </div>
 
-      <div class="todo-meta">
-        <span class="todo-meta-chip">{{ $t('agent.totalN', { n: parsed.summary.total }) }}</span>
-        <span class="todo-meta-chip is-active">{{ $t('agent.inProgressN', { n: parsed.summary.inProgress }) }}</span>
-        <span class="todo-meta-chip is-done">{{ $t('agent.completedN', { n: parsed.summary.completed }) }}</span>
-        <span class="todo-meta-chip">{{ $t('agent.pendingN', { n: parsed.summary.pending }) }}</span>
-        <span v-if="parsed.summary.cancelled" class="todo-meta-chip is-cancelled">{{ $t('agent.cancelledN', { n: parsed.summary.cancelled }) }}</span>
+      <div class="todo-list">
+        <div v-for="(item, index) in parsed.items" :key="item.id || index" class="todo-row">
+          <span class="todo-index" :class="`s-${item.status}`">{{ index + 1 }}</span>
+          <span class="todo-text" :class="`s-${item.status}`">{{ item.content || item.id || $t('agent.unnamedTask') }}</span>
+          <span class="todo-status" :class="`s-${item.status}`">{{ statusLabel(item.status) }}</span>
+        </div>
       </div>
+    </template>
+
+    <div v-else-if="parsed.singleAction" class="todo-single">
+      <span class="todo-status" :class="`s-${parsed.singleAction.status}`">{{ statusLabel(parsed.singleAction.rawStatus || parsed.singleAction.status) }}</span>
+      <span class="todo-text">{{ singleActionLabel }}</span>
     </div>
 
-    <div v-if="parsed.currentItem" class="todo-focus-card">
-      <div class="todo-section-label">{{ $t('agent.currentFocus') }}</div>
-      <div class="todo-focus-text">{{ parsed.currentItem.content }}</div>
-    </div>
-
-    <div class="todo-list">
-      <div v-for="(item, index) in parsed.items" :key="item.id || index" class="todo-row">
-        <span class="todo-index" :class="`s-${item.status}`">{{ index + 1 }}</span>
-        <div class="todo-main">
-          <div class="todo-text">{{ item.content }}</div>
-        </div>
-        <span class="todo-status" :class="`s-${item.status}`">{{ statusLabel(item.status) }}</span>
-      </div>
+    <div v-else-if="parsed.taskCreate" class="todo-single">
+      <span class="todo-status" :class="`s-${parsed.taskCreate.status || 'pending'}`">{{ statusLabel(parsed.taskCreate.status || 'pending') }}</span>
+      <span class="todo-text">{{ parsed.taskCreate.label }}</span>
     </div>
   </div>
 </template>
@@ -47,163 +45,121 @@ const props = defineProps({
 })
 
 const parsed = computed(() => parseTodoListPayload(props.msg?.text || ''))
+
 const progressText = computed(() => {
   const total = parsed.value.summary.total
   if (!total) return t('agent.noTodo')
   return t('agent.completedFraction', { completed: parsed.value.summary.completed, total })
 })
 
+const singleActionLabel = computed(() => {
+  const action = parsed.value.singleAction
+  if (!action) return ''
+  const base = t('agent.taskStatus', {
+    id: action.id,
+    status: statusLabel(action.rawStatus || action.status),
+  })
+  return action.description ? `${base} · ${action.description}` : base
+})
+
 function statusLabel(status) {
-  const s = String(status || 'pending')
-  if (s === 'completed') return t('agent.completed')
-  if (s === 'in_progress') return t('agent.inProgress')
-  if (s === 'cancelled') return t('agent.cancelled')
+  const s = String(status || 'pending').toLowerCase()
+  if (s === 'completed' || s === 'done') return t('agent.completed')
+  if (s === 'in_progress' || s === 'running') return t('agent.inProgress')
+  if (s === 'skipped') return t('agent.skipped')
+  if (s === 'failed' || s === 'error') return t('agent.failed')
+  if (s === 'deleted') return t('agent.deleted')
+  if (s === 'cancelled' || s === 'canceled') return t('agent.cancelled')
   return t('agent.pending')
 }
 </script>
 
 <style scoped>
-.todo-card {
+.todo-panel {
   display: flex;
   flex-direction: column;
-  padding: 10px 10px 0;
-  gap: 10px;
+  gap: 8px;
+  padding: 8px 10px;
 }
 
-.todo-hero {
+.todo-compact-head {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--cc-tool-border);
-  border-radius: 10px;
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--cc-primary) 9%, transparent), transparent 58%),
-    color-mix(in srgb, var(--cc-bg-secondary) 84%, transparent);
-}
-
-.todo-hero-top {
-  display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--cc-tool-border);
 }
 
-.todo-title-wrap {
-  min-width: 0;
-}
-
-.todo-kicker {
-  font-size: 10px;
-  line-height: 1;
-  letter-spacing: 0.12em;
-  color: var(--cc-text-dim);
-  margin-bottom: 5px;
-}
-
-.todo-title {
-  font-size: 14px;
-  line-height: 1.2;
+.todo-compact-progress {
+  font-size: 11px;
   font-weight: 600;
-  color: var(--cc-text);
-}
-
-.todo-progress-pill {
-  flex-shrink: 0;
-  font-size: 10px;
-  line-height: 1;
-  padding: 6px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--cc-bg) 30%, transparent);
   color: var(--cc-text-secondary);
-  border: 1px solid color-mix(in srgb, var(--cc-tool-border) 70%, transparent);
 }
 
-.todo-meta {
+.todo-compact-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 5px;
 }
 
-.todo-meta-chip {
+.todo-chip {
   font-size: 10px;
   line-height: 1;
-  padding: 6px 8px;
+  padding: 3px 7px;
   border-radius: 999px;
   color: var(--cc-text-dim);
-  background: color-mix(in srgb, var(--cc-bg) 26%, transparent);
-  border: 1px solid color-mix(in srgb, var(--cc-tool-border) 70%, transparent);
+  background: var(--cc-bg-tertiary);
 }
 
-.todo-meta-chip.is-active {
+.todo-chip.is-active {
   color: var(--cc-primary);
   background: var(--cc-warning-bg);
-  border-color: color-mix(in srgb, var(--cc-warning-border) 70%, transparent);
 }
 
-.todo-meta-chip.is-done {
+.todo-chip.is-done {
   color: var(--cc-success);
   background: var(--cc-success-bg);
-  border-color: color-mix(in srgb, var(--cc-success-border) 70%, transparent);
 }
 
-.todo-meta-chip.is-cancelled {
+.todo-chip.is-skipped {
+  color: var(--cc-text-muted);
+  background: var(--cc-bg-tertiary);
+}
+
+.todo-chip.is-failed,
+.todo-chip.is-cancelled {
   color: var(--cc-error);
   background: var(--cc-error-bg);
-  border-color: color-mix(in srgb, var(--cc-error-border) 70%, transparent);
-}
-
-.todo-focus-card {
-  padding: 11px 12px 10px;
-  border: 1px solid var(--cc-tool-border);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--cc-bg-secondary) 88%, transparent);
-}
-
-.todo-section-label {
-  font-size: 10px;
-  line-height: 1;
-  letter-spacing: 0.08em;
-  color: var(--cc-text-dim);
-  margin-bottom: 8px;
-}
-
-.todo-focus-text {
-  font-size: 12px;
-  line-height: 1.65;
-  color: var(--cc-text-secondary);
-  white-space: pre-wrap;
 }
 
 .todo-list {
-  display: grid;
-  gap: 8px;
-  padding-bottom: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
-.todo-row {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
-  gap: 10px;
+.todo-row,
+.todo-single {
+  display: flex;
   align-items: center;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 12px;
-  border: 1px solid var(--cc-tool-border);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--cc-bg-secondary) 74%, transparent);
+  gap: 8px;
+  min-width: 0;
 }
 
 .todo-index {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 28px;
-  font-size: 11px;
-  color: var(--cc-text-secondary);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--cc-bg) 26%, transparent);
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--cc-text-dim);
+  background: var(--cc-bg-tertiary);
 }
 
 .todo-index.s-in_progress {
@@ -216,33 +172,36 @@ function statusLabel(status) {
   background: var(--cc-success-bg);
 }
 
-.todo-index.s-cancelled {
+.todo-index.s-failed {
   color: var(--cc-error);
   background: var(--cc-error-bg);
 }
 
-.todo-main {
+.todo-text {
+  flex: 1;
   min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--cc-text-secondary);
+  overflow-wrap: anywhere;
 }
 
-.todo-text {
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--cc-text-secondary);
-  white-space: pre-wrap;
-  word-break: break-word;
+.todo-text.s-cancelled {
+  color: var(--cc-text-dim);
+  text-decoration: line-through;
+}
+
+.todo-text.s-skipped {
+  color: var(--cc-text-muted);
 }
 
 .todo-status {
   font-size: 10px;
-  line-height: 1;
-  padding: 5px 8px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
-
-.todo-status.s-pending {
-  background: var(--cc-border);
+  line-height: 1.2;
+  border-radius: 10px;
+  padding: 2px 7px;
+  flex-shrink: 0;
+  background: var(--cc-bg-tertiary);
   color: var(--cc-text-secondary);
 }
 
@@ -256,7 +215,14 @@ function statusLabel(status) {
   color: var(--cc-success);
 }
 
-.todo-status.s-cancelled {
+.todo-status.s-skipped {
+  background: var(--cc-bg-tertiary);
+  color: var(--cc-text-muted);
+}
+
+.todo-status.s-failed,
+.todo-status.s-cancelled,
+.todo-status.s-deleted {
   background: var(--cc-error-bg);
   color: var(--cc-error);
 }

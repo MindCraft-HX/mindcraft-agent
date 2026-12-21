@@ -55,7 +55,8 @@ test('WorkBuddy panel profile declares the shared-shell contract fields', () => 
   // 没有加号菜单、没有会话选项弹层、没有任务条 / 计划总览 / 延迟历史 / 首次检查。
   assert.deepEqual(p.entries, {})
   assert.equal(p.sessionControls.controls.length, 0)
-  assert.equal(p.taskSurface, null)
+  assert.equal(p.taskSurface.tabKey, 'task')
+  assert.equal(typeof p.taskSurface.getView, 'function')
   assert.equal(p.planOverview.enabled, false)
   assert.equal(p.history.deferred, undefined)
   assert.equal(p.firstUseCheck, null)

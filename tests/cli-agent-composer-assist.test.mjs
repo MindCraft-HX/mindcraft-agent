@@ -1672,8 +1672,8 @@ test('WorkBuddy: an error card whose text is an auth failure is titled as such i
   const labelled = { authFailureLabel: () => 'AUTH_FAILED_LABEL' }
   assert.equal(errorCard('401 Unauthorized', labelled).activityLabel, 'AUTH_FAILED_LABEL')
   assert.equal(errorCard('{"error":{"code":"1000","message":"身份验证失败。"}}', labelled).activityLabel, 'AUTH_FAILED_LABEL')
-  assert.equal(errorCard('tool execution failed', labelled).activityLabel, 'Tool', 'other failures keep the generic title')
-  assert.equal(errorCard('401 Unauthorized').activityLabel, 'Tool', 'without the label the card is exactly what it was')
+  assert.equal(errorCard('tool execution failed', labelled).activityLabel, '', 'other failures fall back to localized tool.error via toolMeta')
+  assert.equal(errorCard('401 Unauthorized').activityLabel, '', 'without an auth override label the card uses localized tool.error')
   assert.equal(errorCard('401 Unauthorized', labelled).status, 'error')
 })
 
@@ -1730,7 +1730,7 @@ test('shared shell: a blocked send keeps the bubble but marks it "not sent", and
   assert.doesNotThrow(() => mark(trimmed, { id: 'gone' }, { notAcceptedField: '_stubRejected' }))
 
   // 气泡上的标记：v-memo 的依赖里有 notSent，否则拦截回来时这一行不会重新渲染。
-  assert.match(read(`${AGENT_COMMON}/components/messages/MessageList.vue`), /v-memo="\[msg\.text, msg\.status, msg\.toolError, msg\.expanded, msg\._turnTokens, msg\.notSent\]"/)
+  assert.match(read(`${AGENT_COMMON}/components/messages/MessageList.vue`), /v-memo="\[[^\]]*\bmsg\.notSent\b[^\]]*\]"/)
   const bubble = read(`${AGENT_COMMON}/components/messages/UserMessageBubble.vue`)
   assert.match(bubble, /<div v-if="msg\.notSent" class="not-sent-tag">\{\{ \$t\('agent\.messageNotSent'\) \}\}<\/div>/)
   assert.match(bubble, /class="user-bubble" :class="\{ 'not-sent': msg\.notSent \}"/)

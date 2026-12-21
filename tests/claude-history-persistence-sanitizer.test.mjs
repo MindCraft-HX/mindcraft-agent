@@ -261,3 +261,63 @@ test('claude history load sanitizes persisted duplicate chats before applying pr
   assert.equal(restoredActiveProjectId, 'proj-1')
   assert.equal(restoredActiveChatId, 'chat-new')
 })
+
+test('claude history load preserves legacy edit_automatically natively and normalizes transient auto to edit_automatically', async () => {
+  const remotePayload = {
+    lastCwd: 'D:/repo',
+    projects: [{
+      id: 'proj-1',
+      name: 'Project',
+      cwd: 'D:/repo',
+      cwdLocked: true,
+      chats: [
+        { id: 'chat-1', name: 'Existing Auto', sessionId: 'sid-1', runMode: 'edit_automatically', messages: [] },
+        { id: 'chat-2', name: 'Transient Beta1 Auto', sessionId: 'sid-2', runMode: 'auto', messages: [] },
+        { id: 'chat-3', name: 'Explicit Ask', sessionId: 'sid-3', runMode: 'ask_before_edits', messages: [] },
+        { id: 'chat-4', name: 'Explicit Plan', sessionId: 'sid-4', runMode: 'plan_mode', messages: [] },
+      ],
+    }],
+  }
+  let savedPayload = null
+  const projects = { value: [] }
+
+  global.window = {
+    electronAPI: {
+      claudeLoadCodePanelState: async () => remotePayload,
+      claudeSaveCodePanelState: async (payload) => { savedPayload = payload },
+    },
+  }
+
+  const history = useClaudeHistory({
+    projects,
+    setProjects: (next) => { projects.value = next },
+    getProjectCounter: () => 0,
+    setProjectCounter: () => {},
+    getChatCounter: () => 0,
+    setChatCounter: () => {},
+    getMsgId: () => 0,
+    setMsgId: () => {},
+    makeRestoredChat: (chat, messages) => ({ ...chat, messages }),
+    getActiveProjectId: () => 'proj-1',
+    setActiveProjectId: () => {},
+    getActiveChatId: () => 'chat-1',
+    setActiveChatId: () => {},
+  })
+
+  await history.loadHistory()
+  assert.deepEqual(
+    projects.value[0].chats.map(c => [c.id, c.runMode]),
+    [
+      ['chat-1', 'edit_automatically'],
+      ['chat-2', 'edit_automatically'],
+      ['chat-3', 'ask_before_edits'],
+      ['chat-4', 'plan_mode'],
+    ],
+  )
+
+  history.saveHistory({ immediate: true })
+  assert.equal('runModeSchemaVersion' in savedPayload, false)
+  assert.equal(savedPayload.projects[0].chats[0].runMode, 'edit_automatically')
+  assert.equal(savedPayload.projects[0].chats[1].runMode, 'edit_automatically')
+})
+

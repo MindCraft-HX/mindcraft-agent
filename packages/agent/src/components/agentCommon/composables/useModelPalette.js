@@ -31,6 +31,9 @@ function normalizeModel(model) {
   if (model.name != null) normalized.name = String(model.name)
   if (model.desc != null) normalized.desc = String(model.desc)
   if (model.labelKey != null) normalized.labelKey = String(model.labelKey)
+  if (Array.isArray(model.efforts)) {
+    normalized.efforts = model.efforts.map(normalizeEffort).filter(Boolean)
+  }
   return normalized
 }
 

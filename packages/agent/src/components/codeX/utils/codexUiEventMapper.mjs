@@ -46,23 +46,13 @@ export function isReadToolName(name) {
 }
 
 /**
- * 获取工具 card 的 activity label（"正在…" 文案）。
- * 合并了 useCodexAgentStream.getActivityLabel 和 codexAgent.getCodexActivityLabel 的公共逻辑。
+ * 获取工具 card 的自定义标题覆盖（常规工具统一走 toolMeta 的 tool.* i18n 词条，此处返回空串）。
  *
- * @param {string} toolName - 工具名或 item.type
+ * @param {string} _toolName - 工具名或 item.type
  * @returns {string}
  */
-export function getToolActivityLabel(toolName) {
-  const n = String(toolName || '').toLowerCase()
-  if (['shell', 'bash', 'execute', 'command_execution'].includes(n)) return 'Ran'
-  if (isFileMutationToolName(n)) return 'Edited'
-  if (isReadToolName(n)) return 'Read'
-  if (['web_search'].includes(n)) return 'Searching'
-  if (['thinking', 'reasoning'].includes(n)) return 'Thinking'
-  if (['todo_list'].includes(n)) return 'Planning'
-  if (['mcp_tool'].includes(n)) return '插件'
-  if (['error'].includes(n)) return 'Error'
-  return 'Tool'
+export function getToolActivityLabel(_toolName) {
+  return ''
 }
 
 /**
@@ -157,6 +147,14 @@ export function shouldExpandToolByDefault(item, ctx, status) {
   if (status === 'error') return true
   // pending 当前不出现在 normalizeStatus 的输出中，作为前瞻守卫保留
   if (status === 'pending') return true
+  // 置顶 TaskPanel 已承接全局任务进度：内联 todo_list / update_plan 默认折叠为单行轨迹
+  if (item.type === 'todo_list') return false
+  if (item.type === 'function_call') {
+    const fnName = String(item.name || '').trim().toLowerCase()
+    if (fnName === 'update_plan' || fnName === 'todowrite' || fnName === 'todo_write' || fnName === 'update_steps') {
+      return false
+    }
+  }
   // history restore: 已完成 tool 默认折叠
   if (ctx && ctx.historyRestore) return false
   // live stream: 默认展开

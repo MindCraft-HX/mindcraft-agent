@@ -1,8 +1,10 @@
 import { buildFunctionCallToolState } from '../../agentCommon/utils/functionCallToolPreview.mjs'
+import { isInlineCollapsibleTaskTool } from '../../agentCommon/utils/taskPanelState.mjs'
 import {
   ANTIGRAVITY_ITEM_TOOL_HANDLERS,
   antigravityActivityLabel,
-  antigravityFileChanges,
+  antigravityMcpIdentity,
+  antigravityToolInput,
 } from './toolItemHandlers.mjs'
 
 function eventText(event) {
@@ -10,11 +12,6 @@ function eventText(event) {
     .filter(block => block?.type === 'text')
     .map(block => block.text || '')
     .join('')
-}
-
-function parseArguments(raw) {
-  if (raw && typeof raw === 'object') return raw
-  try { return JSON.parse(raw || '{}') } catch (_) { return {} }
 }
 
 export function antigravityEventsToMessages(events, { nextMsgId, toolMatchers = {}, cwd = '' } = {}) {
@@ -32,55 +29,52 @@ export function antigravityEventsToMessages(events, { nextMsgId, toolMatchers = 
       id: nextMsgId(), role: 'tool', toolUseId: callId,
       expanded: true, newContent: '', diffLines: [],
     }
-    base.rawType = item.type || base.rawType || ''
+    const mcpInfo = antigravityMcpIdentity(item)
+    const effectiveType = mcpInfo.isMcp ? 'mcp_tool_call' : item.type
+    base.rawType = effectiveType || base.rawType || ''
     base.status = item.status === 'failed' ? 'error' : (isFinal ? 'done' : 'running')
-    base.activityLabel = antigravityActivityLabel(item.name || item.type)
 
-    if (item.type === 'reasoning') {
-      Object.assign(base, {
-        toolName: 'thinking', text: item.text || '', newContent: item.text || '', expanded: false,
-      })
-    } else if (item.type === 'command_execution') {
-      Object.assign(base, {
-        toolName: 'shell', bashCmd: item.command || base.bashCmd || '', bashCwd: cwd,
-        bashOutput: item.aggregated_output || base.bashOutput || '',
-        newContent: item.aggregated_output || base.newContent || '',
-        text: JSON.stringify({ command: item.command || base.bashCmd || '', status: item.status }, null, 2),
-      })
-    } else if (item.type === 'file_change') {
-      const changes = antigravityFileChanges(item)
-      Object.assign(base, {
-        toolName: 'file_change', filePath: changes[0]?.path || base.filePath || '',
-        _fileChanges: changes, newContent: item.aggregated_output || base.newContent || '',
-        toolResultContent: item.aggregated_output || base.toolResultContent || '',
-        text: JSON.stringify({ changes }, null, 2),
-      })
-    } else if (item.type === 'read') {
-      const handler = ANTIGRAVITY_ITEM_TOOL_HANDLERS.read
+    const handler = ANTIGRAVITY_ITEM_TOOL_HANDLERS[effectiveType]
+    if (handler) {
+      const resolvedName = typeof handler.toolName === 'function' ? handler.toolName(item) : handler.toolName
       Object.assign(
         base,
         existing ? {} : handler.baseProps(item, { cwd }),
         handler.mergeProps(item, base),
-        { toolName: handler.toolName(item) },
+        {
+          toolName: resolvedName,
+          rawType: effectiveType || base.rawType || resolvedName,
+          activityLabel: handler.activityLabel?.(item) || antigravityActivityLabel(resolvedName),
+        },
       )
-    } else if (item.type === 'function_call') {
-      const args = parseArguments(item.arguments)
-      const preview = buildFunctionCallToolState({
-        toolName: item.name || 'tool', args, isWriteTool, isEditTool, isBashTool, isReadTool,
-      })
-      Object.assign(base, {
-        toolName: item.name || 'tool', ...preview,
-        toolResultContent: item.aggregated_output || base.toolResultContent || '',
-        newContent: item.aggregated_output || base.newContent || '',
-        text: JSON.stringify(args, null, 2),
-      })
-    } else if (item.type === 'error') {
-      Object.assign(base, {
-        toolName: 'error', text: item.text || item.message || '', status: 'error',
-      })
+    } else if (effectiveType === 'function_call') {
+      const args = antigravityToolInput(item)
+      const hasArgs = Object.keys(args).length > 0
+      const resolvedName = (item.name && item.name !== 'tool') ? item.name : (base.toolName || 'tool')
+      base.toolName = resolvedName
+      base.activityLabel = antigravityActivityLabel(resolvedName)
+      if (isInlineCollapsibleTaskTool(resolvedName) && base.status !== 'error') {
+        base.expanded = false
+      }
+      if (!existing || hasArgs || !base.text || base.text === '{}') {
+        const preview = buildFunctionCallToolState({
+          toolName: resolvedName, args, isWriteTool, isEditTool, isBashTool, isReadTool,
+        })
+        Object.assign(base, preview, { text: JSON.stringify(args, null, 2) })
+      }
+      if (item.aggregated_output) {
+        base.toolResultContent = item.aggregated_output
+        base.newContent = item.aggregated_output
+      } else {
+        base.toolResultContent = base.toolResultContent || ''
+      }
     } else {
+      const resolvedName = item.name || effectiveType || 'tool'
       Object.assign(base, {
-        toolName: item.name || item.type || 'tool', text: JSON.stringify(item, null, 2), expanded: false,
+        toolName: resolvedName,
+        activityLabel: antigravityActivityLabel(resolvedName),
+        text: JSON.stringify(item, null, 2),
+        expanded: false,
       })
     }
 

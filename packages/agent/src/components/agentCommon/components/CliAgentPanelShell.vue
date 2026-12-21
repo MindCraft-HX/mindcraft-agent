@@ -83,7 +83,13 @@
             >{{ $t('agent.orchPanelRefresh') }}</button>
           </template>
           <template v-if="taskTabActive">
-            <slot name="task-surface" :tab="activeTab" :view="taskSurfaceView"></slot>
+            <slot name="task-surface" :tab="activeTab" :view="taskSurfaceView">
+              <TaskPanel
+                bare
+                :view="taskSurfaceView"
+                @jump-to-message="jumpToMessage"
+              />
+            </slot>
           </template>
           <OrchestratorPanel
             v-else-if="orchTabActive"
@@ -423,6 +429,7 @@
       :disabled-reason-key="modelPaletteDisabledReasonKey"
       @confirm="onModelPaletteConfirm"
       @cancel="onModelPaletteCancel"
+      @hover="onModelPaletteHover"
       @toggle-thinking="toggleThinking"
       @effort-change="onModelPaletteEffortChange"
     />
@@ -500,6 +507,8 @@ import ComposerSlashPopup from './ComposerSlashPopup.vue'
 import ComposerMentionPopup from './ComposerMentionPopup.vue'
 import ComposerPlusMenu from './ComposerPlusMenu.vue'
 import PanelTopBar from './PanelTopBar.vue'
+import TaskPanel from './TaskPanel.vue'
+import { prepareTaskStateForUserTurn } from '../utils/taskPanelState.mjs'
 import ModelPalette from './ModelPalette.vue'
 import SessionOptionsPopover from './SessionOptionsPopover.vue'
 import ManagePlugins from './managers/ManagePlugins.vue'
@@ -804,7 +813,8 @@ function toolIcon(name) {
   return resolveToolIconKey(name)
 }
 function toolLabel(name) {
-  return resolveToolLabel(name) || name || t('agent.toolLabel')
+  const meta = resolveToolMeta(name)
+  return (meta.labelKey ? t(meta.labelKey) : meta.label) || name || t('agent.toolLabel')
 }
 
 function inferToolFailureFromText(toolName, text) {
@@ -898,6 +908,7 @@ function buildChatFromSessionSummary(summary) {
   const sessionId = chatKey.startsWith(profile.sessionPrefix) || chatKey.startsWith('session-')
     ? chatKey
     : `${profile.sessionPrefix}${chatKey}`
+  const isUserTitle = summary.titleSource === 'user' || summary._userRenamed === true
   return makeRestoredChat({
     id: chatId,
     name: summary.title || `${t('chat.sessionPrefix')}${String(chatKey).slice(-8)}`,
@@ -909,8 +920,8 @@ function buildChatFromSessionSummary(summary) {
     updatedAt: summary.updatedAt || null,
     fileSize: summary.size || null,
     metrics: null,
-    titleSource: 'provider',
-    _userRenamed: false,
+    titleSource: isUserTitle ? 'user' : 'provider',
+    _userRenamed: isUserTitle,
     _resumeAllowed: true,
   }, [])
 }
@@ -1441,6 +1452,20 @@ async function handleRenameChat(session, newName) {
       ElMessage.error(e?.message || t('agent.renameFailed'))
       return
     }
+  } else if (chat.sessionId && typeof window.electronAPI?.setSessionTitle === 'function') {
+    // 未声明 renameSession 的 provider（如 Antigravity）或草稿态会话：用户级标题直写 SQLite，
+    // 绝不污染官方目录，且首轮拿到 cliSessionId 后在主进程自动绑定不丢用户标题。
+    try {
+      await window.electronAPI.setSessionTitle({
+        chatKey: chat.sessionId,
+        title: newName,
+        agent: profile.provider,
+        projectId: String(p.id || ''),
+        cwd: String(p.cwd || chat.cwd || ''),
+        cliSessionId: String(chat.cliSessionId || ''),
+        filePath: String(chat.filePath || ''),
+      })
+    } catch (_) { /* SQLite 暂不可用时仍保留面板内存与持久化改名 */ }
   }
   chat.name = newName
   chat._userRenamed = true
@@ -1651,10 +1676,14 @@ async function refreshProjectSessionsInBackground(project) {
     const nextChats = []
     for (const summary of scoped) {
       const sid = summary.cliSessionId || summary.chatKey || ''
-      const cached = cacheBySid[sid] || null
+      const cached = cacheBySid[sid] || (summary.chatKey ? cacheBySid[summary.chatKey] : null) || null
 
       if (cached) {
-        if (!cached._userRenamed && summary.title) cached.name = summary.title
+        if (summary.titleSource === 'user' && summary.title) {
+          cached.name = summary.title
+          cached._userRenamed = true
+          cached.titleSource = 'user'
+        } else if (!cached._userRenamed && summary.title) cached.name = summary.title
         cached.updatedAt = runtime.mergeUpdatedAt(cached.updatedAt, summary.updatedAt)
         cached.filePath = summary.filePath || cached.filePath || ''
         cached.cliSessionId = sid || cached.cliSessionId
@@ -1770,6 +1799,36 @@ onMounted(() => {
   })
 })
 onBeforeUnmount(() => { offOrchSessionDeleted?.(); offOrchSessionDeleted = null })
+
+// 会话被（编排 MCP / 会话控制台 / 其他窗口侧栏）重命名：同步内存 chats 用户级标题并锁定防回退
+let offOrchSessionRenamed = null
+onMounted(() => {
+  offOrchSessionRenamed = window.electronAPI?.onOrchestratorSessionRenamed?.((data) => {
+    const key = String(data?.chatKey || '')
+    const cliId = String(data?.cliSessionId || '')
+    const filePath = String(data?.filePath || '')
+    const title = String(data?.title || '').trim()
+    if (!title || (!key && !cliId && !filePath)) return
+    if (data?.provider && data.provider !== profile.provider) return
+    let touched = false
+    for (const p of projects.value) {
+      for (const c of p.chats || []) {
+        const matched = (key && c.sessionId === key)
+          || (cliId && c.cliSessionId === cliId)
+          || (filePath && c.filePath === filePath)
+        if (!matched) continue
+        if (c.name !== title || !c._userRenamed || c.titleSource !== 'user') {
+          c.name = title
+          c._userRenamed = true
+          c.titleSource = 'user'
+          touched = true
+        }
+      }
+    }
+    if (touched) saveHistory({ immediate: true })
+  })
+})
+onBeforeUnmount(() => { offOrchSessionRenamed?.(); offOrchSessionRenamed = null })
 
 watch(activeProjectId, () => { orchDockCollapsed.value = true })
 const dockActiveKey = ref('')
@@ -2128,8 +2187,9 @@ function setModel(model) {
   tab._modelExplicit = true
   if (tab.model === model) return
   tab.model = model
-  profile.onModelChange?.({ tab, model, invoke })
+  const result = profile.onModelChange?.({ tab, model, invoke })
   saveHistory()
+  return result
 }
 function setRunMode(mode) {
   const tab = activeTab.value
@@ -2146,11 +2206,12 @@ function setRunMode(mode) {
 function setEffort(effort) {
   const tab = activeTab.value
   if (!tab || !availableEffortOptions.value.some(option => option.id === effort)) return
-  tab._effortExplicit = true
   if (tab.effort === effort) return
+  tab._effortExplicit = true
   tab.effort = effort
-  profile.onEffortChange?.({ tab, effort, invoke })
+  const result = profile.onEffortChange?.({ tab, effort, invoke })
   saveHistory()
+  return result
 }
 
 // Reasoning-effort levels across providers, low → high. Used only to pick a real fallback when the
@@ -2454,6 +2515,9 @@ async function sendMessage(textOverride = null, targetTab = null) {
     if (ownerProject?.chats) sortChatsByRecency(ownerProject.chats)
   }
   // 飞行锁 + 乐观 thinking：必须在 await 之前设置（与 codex 同因）
+  if (profile.taskSurface) {
+    prepareTaskStateForUserTurn(tab)
+  }
   runtime.markTurnStarting(tab)
 
   // 主进程 images 形态：{ base64, mediaType }（CC 兼容 base64 blocks）
@@ -2627,23 +2691,65 @@ async function toggleThinking(next) {
   }
 }
 
-const modelPaletteModels = computed(() => availableModelOptions.value.map(option => ({
-  id: String(option.id ?? ''),
-  name: option.name || '',
-  desc: option.desc || '',
-  labelKey: option.labelKey || '',
-  disabled: option.disabled === true,
-  disabledLabel: option.disabledLabel || '',
-  disabledLabelKey: option.disabledLabelKey || '',
-  disabledTitle: option.disabledTitle || '',
-  disabledTitleKey: option.disabledTitleKey || '',
-})))
+function mapPaletteEffortOptions(options) {
+  return (Array.isArray(options) ? options : []).map(option => {
+    const item = typeof option === 'string' ? { id: option } : option
+    const id = String(item?.id ?? '').trim()
+    return {
+      id,
+      name: item?.name || id,
+      labelKey: effortLabelKey(id, item?.labelKey || ''),
+    }
+  }).filter(effort => effort.id)
+}
 
-const modelPaletteEfforts = computed(() => availableEffortOptions.value.map(option => ({
-  id: String(option.id ?? ''),
-  name: option.name || String(option.id ?? ''),
-  labelKey: effortLabelKey(option.id, option.labelKey || ''),
-})).filter(effort => effort.id))
+function paletteEffortsForModel(option) {
+  const modelId = String(option?.id ?? '').trim()
+  if (!modelId || option?.disabled === true || effortDecidedByServer.value) return undefined
+  if (composerAuthState.value === 'account-ready' && typeof profile.getAccountEffortOptions === 'function') {
+    const perAccount = profile.getAccountEffortOptions({
+      defaults: providerDefaults.value,
+      selectedModel: modelId,
+    })
+    return Array.isArray(perAccount) ? mapPaletteEffortOptions(perAccount) : undefined
+  }
+  if (composerAuthState.value || channelEffortOptions.value.length) return undefined
+  if (typeof profile.getEffortRuntime === 'function') {
+    const previewTab = activeTab.value
+      ? { ...activeTab.value, model: modelId, _modelExplicit: true }
+      : { model: modelId, _modelExplicit: true }
+    const runtime = profile.getEffortRuntime({
+      tab: previewTab,
+      capabilities: panelCapabilities.value,
+      defaults: providerDefaults.value,
+    }) || {}
+    if (Array.isArray(runtime.options) && runtime.options.length) {
+      return mapPaletteEffortOptions(runtime.options)
+    }
+    if (profile.effort?.source === 'acp-runtime' && (activeTab.value?._sessionCapabilities || panelCapabilities.value) && Array.isArray(runtime.options)) {
+      return mapPaletteEffortOptions(runtime.options)
+    }
+  }
+  return undefined
+}
+
+const modelPaletteModels = computed(() => availableModelOptions.value.map(option => {
+  const efforts = paletteEffortsForModel(option)
+  return {
+    id: String(option.id ?? ''),
+    name: option.name || '',
+    desc: option.desc || '',
+    labelKey: option.labelKey || '',
+    disabled: option.disabled === true,
+    disabledLabel: option.disabledLabel || '',
+    disabledLabelKey: option.disabledLabelKey || '',
+    disabledTitle: option.disabledTitle || '',
+    disabledTitleKey: option.disabledTitleKey || '',
+    ...(Array.isArray(efforts) ? { efforts } : {}),
+  }
+}))
+
+const modelPaletteEfforts = computed(() => mapPaletteEffortOptions(availableEffortOptions.value))
 
 const modelPaletteEffortNoteKey = computed(() => {
   if (effortDecidedByServer.value) return profile.effort.apiKeyModeNote || ''
@@ -2726,19 +2832,52 @@ const modelPalettePayload = computed(() => ({
   disabledReasonKey: modelPaletteDisabledReasonKey.value,
 }))
 
+const paletteHoveredModelId = ref('')
+
+function onModelPaletteHover(modelId) {
+  paletteHoveredModelId.value = String(modelId ?? '')
+}
+
 function openModelPalette() {
   if (!activeTab.value) return
   clampEffortToAvailable(activeTab.value)
+  paletteHoveredModelId.value = String(runtimeModelValue.value || '')
   // Non-blocking: model command dispatch returns done immediately; the palette resolves later.
   void (async () => {
     await refreshThinkingState()
     const selection = await modelPaletteCtrl.open(modelPalettePayload.value)
+    paletteHoveredModelId.value = ''
     if (!selection) return
     const tabAtConfirm = activeTab.value
+    if (!tabAtConfirm) return
     const beforeModel = runtimeModelValue.value
     const beforeEffort = tabAtConfirm?.effort || ''
-    if (selection.model !== undefined && selection.model !== null) setModel(selection.model)
-    if (selection.effort) setEffort(selection.effort)
+    const wasEffortExplicit = Boolean(tabAtConfirm?._effortExplicit)
+    const modelChanged = selection.model !== undefined && selection.model !== null
+      && String(selection.model) !== String(beforeModel ?? '')
+    if (selection.model !== undefined && selection.model !== null) {
+      await setModel(selection.model)
+    }
+    const effortBeforeSet = String(tabAtConfirm?.effort || '')
+    if (selection.effort) {
+      await setEffort(selection.effort)
+    }
+    const effortAppliedBySet = Boolean(selection.effort && String(tabAtConfirm?.effort || '') !== effortBeforeSet)
+    // 若用户未主动更改档位（只是 onModelChange 回包短暂刷新了 tab.effort，随后被还原回原默认档位），保持非显式状态。
+    if (effortAppliedBySet && !wasEffortExplicit && String(selection.effort) === String(beforeEffort)) {
+      tabAtConfirm._effortExplicit = false
+    }
+    const clamped = clampEffortToAvailable(tabAtConfirm)
+    if (modelChanged && !effortAppliedBySet && !clamped) {
+      const options = availableEffortOptions.value
+      const preferred = providerDefaults.value.thoughtLevel || providerDefaults.value.effort || profile.effort.default || ''
+      const desired = resolveFallbackEffortId(selection.effort || beforeEffort, options, preferred)
+      if (desired) {
+        tabAtConfirm.effort = desired
+        await profile.onEffortChange?.({ tab: tabAtConfirm, effort: desired, invoke })
+        saveHistory()
+      }
+    }
     announceModelSelection(tabAtConfirm, { beforeModel, beforeEffort, selection })
   })()
 }
@@ -2746,6 +2885,10 @@ function openModelPalette() {
 function onModelPaletteEffortChange(effortId) {
   const tab = activeTab.value
   if (!tab || !effortId) return
+  // 悬停预览尚未确认的其它模型时，滑块改动只随模型确认一并提交（取消弹窗不污染当前模型档位）。
+  if (paletteHoveredModelId.value && String(paletteHoveredModelId.value) !== String(runtimeModelValue.value || '')) {
+    return
+  }
   const previous = String(tab.effort || '')
   setEffort(effortId)
   if (String(tab.effort || '') !== String(effortId) || String(effortId) === previous) return
@@ -3432,8 +3575,25 @@ async function onOrchestrateEnsureSession(data) {
   if (!project) return
   const existing = (project.chats || []).find(c => c.sessionId === chatKey || (data.cliSessionId && c.cliSessionId === data.cliSessionId))
   if (existing) {
-    if (!existing.cliSessionId && data.cliSessionId) existing.cliSessionId = String(data.cliSessionId)
-    if (!existing.filePath && data.filePath) existing.filePath = String(data.filePath)
+    let touched = false
+    if (!existing.cliSessionId && data.cliSessionId) {
+      existing.cliSessionId = String(data.cliSessionId)
+      touched = true
+    }
+    if (!existing.filePath && data.filePath) {
+      existing.filePath = String(data.filePath)
+      touched = true
+    }
+    if (data.titleSource === 'user' && data.title) {
+      const lockedTitle = String(data.title)
+      if (existing.name !== lockedTitle || !existing._userRenamed || existing.titleSource !== 'user') {
+        existing.name = lockedTitle
+        existing._userRenamed = true
+        existing.titleSource = 'user'
+        touched = true
+      }
+    }
+    if (touched) saveHistory({ immediate: true })
     // 从没在本窗口打开过的历史会话：趁指令气泡 / 流消息还没到，先把磁盘历史读进来
     // （加载期间这个会话的消息流先被扣住，结果回来后按原顺序回放；加载失败或没赶上的，
     // 本轮结束时由 AGENT_DONE 补做——上线前审查 P3-9）
@@ -3441,11 +3601,13 @@ async function onOrchestrateEnsureSession(data) {
     void reconcileActiveRuns()
     return
   }
+  const titleLocked = data.titleSource === 'user' || Boolean(data.title && !data.cliSessionId && !data.filePath)
   const chat = buildChatFromSessionSummary({
     chatKey,
     cliSessionId: data.cliSessionId || '',
     filePath: data.filePath || '',
     title: data.title || '',
+    ...(titleLocked ? { titleSource: 'user' } : {}),
     cwd,
     updatedAt: null,
   })

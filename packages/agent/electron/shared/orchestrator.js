@@ -26,6 +26,7 @@
 const { getProvider, getProviders, subscribeProviders } = require('../providers')
 
 const ORCHESTRATOR_MCP_SERVER_NAME = 'mindcraft-orchestrator'
+const ORCHESTRATOR_READONLY_MCP_SERVER_NAME = 'mindcraft-orchestrator-readonly'
 const ORCHESTRATOR_MCP_VERSION = '1.3.3'
 const CHAT_KEY_TAIL_MIN_LEN = 6
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
@@ -98,13 +99,12 @@ function supportsRunMode(provider) {
 
 /**
  * 编排意图 → 目标 provider 原生模式。run_mode 可以来自另一家 provider，绝不能原样透传：
- * auto/edit_automatically=自动执行；accept-edits=自动编辑；ask_before_edits/default/readonly=逐步确认；
- * plan=计划（WB 无 plan，使用只读）。
+ * auto/edit_automatically/accept-edits=自动执行；ask_before_edits/default/readonly=逐步确认；
+ * plan/plan_mode=计划（WB 无 plan，使用只读）。
  */
 function runModeIntent(runMode) {
   const value = String(runMode || '').trim()
-  if (value === 'auto' || value === 'edit_automatically') return 'auto'
-  if (value === 'accept-edits') return 'accept-edits'
+  if (value === 'auto' || value === 'edit_automatically' || value === 'accept-edits') return 'auto'
   if (value === 'ask_before_edits' || value === 'default' || value === 'readonly') return 'ask'
   if (value === 'plan' || value === 'plan_mode') return 'plan'
   return ''
@@ -116,12 +116,12 @@ function mapOrchestrationRunMode(provider, runMode) {
   const value = String(runMode || '').trim()
   const field = declaration.payloadField || 'runMode'
   let mapped = value
-  if (declaration.intentMap) {
+  if (declaration.intentMap && !(declaration.values || []).includes(value)) {
     const intent = runModeIntent(value)
     mapped = intent ? declaration.intentMap[intent] : ''
   }
   if (!mapped || !(declaration.values || []).includes(mapped)) {
-    return { error: `执行模式 "${value}" 无法映射到 ${provider}；请使用 auto/edit_automatically、ask_before_edits、accept-edits、plan，或该 provider 显式声明的原生档位` }
+    return { error: `执行模式 "${value}" 无法映射到 ${provider}；请使用 auto/edit_automatically、ask_before_edits、plan，或该 provider 显式声明的原生档位` }
   }
   return { payload: { [field]: mapped } }
 }
@@ -245,6 +245,15 @@ function subscribeTurnDone(chatKey, fn) {
 function notifyOrchestratorTurnDone(payload) {
   const chatKey = payload?.sessionId || ''
   if (!chatKey) return
+  const entry = orchestratedTargets.get(chatKey)
+  if (entry) {
+    const cliSessionId = String(payload?.cliSessionId || '').trim()
+    const filePath = String(payload?.filePath || '').trim()
+    if (cliSessionId) entry.cliSessionId = cliSessionId
+    if (filePath) entry.filePath = filePath
+    entry.updatedAt = Date.now()
+    orchestratedTargets.set(chatKey, entry)
+  }
   // 完成推送入批（beta.33）：非编排目标/关闭推送的面板派活在内部自行过滤
   try { queueOrchDoneReport(payload) } catch (_) { /* 推送失败不影响 done 分发 */ }
   // 队列消费（beta.33）：turn 结束自动发送该会话排队的下一条指令
@@ -626,14 +635,18 @@ function normalizeLastPrompt(prompt) {
 function recordOrchestratedTarget(entry) {
   const chatKey = entry?.chatKey
   if (!chatKey) return
+  const previous = orchestratedTargets.get(chatKey)
+  const resolvedCliSessionId = entry.cliSessionId || previous?.cliSessionId || ''
+  const resolvedFilePath = entry.filePath || previous?.filePath || ''
   orchestratedTargets.set(chatKey, {
     provider: String(entry.provider || defaultProvider()),
     chatKey,
     title: entry.title || '(未命名)',
+    titleLocked: entry.titleLocked === true || Boolean(previous?.titleLocked),
     cwd: entry.cwd || '',
     projectName: projectDisplayName(entry.cwd),
-    ...(entry.cliSessionId ? { cliSessionId: String(entry.cliSessionId) } : {}),
-    ...(entry.filePath ? { filePath: String(entry.filePath) } : {}),
+    ...(resolvedCliSessionId ? { cliSessionId: String(resolvedCliSessionId) } : {}),
+    ...(resolvedFilePath ? { filePath: String(resolvedFilePath) } : {}),
     resumeAllowed: entry.resumeAllowed !== false,
     updatedAt: entry.updatedAt || Date.now(),
     fileSizeBytes: entry.fileSizeBytes || 0,
@@ -876,7 +889,12 @@ async function drainDispatchQueue(chatKey) {
     ...(Array.isArray(item.imagePaths) && item.imagePaths.length ? { imagePaths: item.imagePaths } : {}),
     _orchestration: {
       by: item.by,
-      target: { title: entry.title, cliSessionId: entry.cliSessionId || '', filePath: entry.filePath || '' },
+      target: {
+        title: entry.title,
+        cliSessionId: entry.cliSessionId || '',
+        filePath: entry.filePath || '',
+        ...(entry.titleLocked ? { titleSource: 'user' } : {}),
+      },
       queuedDispatch: true,
     },
   })
@@ -894,6 +912,7 @@ function orchestratedTargetToSummary(entry) {
   return {
     chatKey: entry.chatKey,
     title: entry.title,
+    ...(entry.titleLocked ? { titleSource: 'user' } : {}),
     // beta.42：条目真实 provider——解析池合并登记表跨 provider 目标（跨项目
     // 指挥设计），命中方需据此跟随路由，否则会按请求 provider 错发
     provider: entry.provider,
@@ -919,7 +938,10 @@ async function resolveSessionPool(ctxCwd, provider, opts = {}) {
   const rt = resolveDeps(provider)
   const sessions = await rt.listProjectSessions(ctxCwd)
   const pool = Array.isArray(sessions) ? sessions.slice() : []
-  const poolKeys = new Set(pool.map(s => s?.chatKey).filter(Boolean))
+  const poolIndexByKey = new Map()
+  pool.forEach((s, idx) => {
+    if (s?.chatKey) poolIndexByKey.set(s.chatKey, idx)
+  })
   const commanderKey = opts.commanderKey || ''
   for (const entry of orchestratedTargets.values()) {
     // beta.45 池按 provider 隔离（一线根治）：登记表是跨 provider 全局的，
@@ -930,7 +952,19 @@ async function resolveSessionPool(ctxCwd, provider, opts = {}) {
     // 跨 cwd 条目照常补入；跨 provider 指挥仍走 beta.41 未命中兜底链路。
     if (entry.provider !== provider) continue
     if (commanderKey && entry.by !== commanderKey) continue
-    if (!poolKeys.has(entry.chatKey)) pool.push(orchestratedTargetToSummary(entry))
+    if (!poolIndexByKey.has(entry.chatKey)) {
+      poolIndexByKey.set(entry.chatKey, pool.length)
+      pool.push(orchestratedTargetToSummary(entry))
+    } else if (entry.titleLocked) {
+      const idx = poolIndexByKey.get(entry.chatKey)
+      const existing = pool[idx]
+      if (existing?.titleSource === 'user' && existing.title) {
+        entry.title = existing.title
+      } else if (existing && entry.title) {
+        // create:true / rename 显式锁定的用户级标题优先于 CLI 自动生成的摘要标题
+        pool[idx] = { ...existing, title: entry.title, titleSource: 'user' }
+      }
+    }
   }
   return pool
 }
@@ -1077,11 +1111,12 @@ async function toolSend(args) {
         sessionName: name,
         _orchestration: {
           by: this.commander?.chatKey || '',
-          target: { title: name, cliSessionId: '', filePath: '' },
+          target: { title: name, titleSource: 'user', cliSessionId: '', filePath: '' },
         },
       })
       if (launchErr) return textResult(`创建并发送失败：${launchErr}`, true)
-      recordOrchestratedTarget({ provider, chatKey, title: name, cwd: this.cwd, by: this.commander?.chatKey || '', byCwd: this.commander?.cwd || this.cwd, notifyDone: args?.notify !== false, lastPrompt: prompt })
+      await persistOrchestratedCreateTitle({ provider, chatKey, title: name, cwd: this.cwd })
+      recordOrchestratedTarget({ provider, chatKey, title: name, titleLocked: true, cwd: this.cwd, by: this.commander?.chatKey || '', byCwd: this.commander?.cwd || this.cwd, notifyDone: args?.notify !== false, lastPrompt: prompt })
       return textResult(JSON.stringify({
         sent: true,
         created: true,
@@ -1175,6 +1210,7 @@ async function toolSend(args) {
         provider,
         chatKey: target.chatKey,
         title: target.title,
+        titleLocked: target.titleSource === 'user',
         cwd: target.cwd || this.cwd,
         cliSessionId: target.cliSessionId,
         filePath: target.filePath,
@@ -1243,6 +1279,7 @@ async function toolSend(args) {
         title: target.title || '',
         cliSessionId: target.cliSessionId || '',
         filePath: target.filePath || '',
+        ...(target.titleSource === 'user' ? { titleSource: 'user' } : {}),
       },
       // 取证标注：本次派发经运行中插队（stream-input=并入当前轮；idle=预检
       // 时恰好空闲）。不影响断环判定——streamInput 不重建 Query，工具集不变。
@@ -1255,6 +1292,7 @@ async function toolSend(args) {
     provider,
     chatKey: target.chatKey,
     title: target.title,
+    titleLocked: target.titleSource === 'user',
     cwd: targetCwd,
     cliSessionId: target.cliSessionId,
     filePath: target.filePath,
@@ -1420,12 +1458,35 @@ async function toolRenameSession(args) {
       cliSessionId: target.cliSessionId || '',
       filePath: target.filePath || '',
     })
-    if (result?.ok) await persistDb()
-    else dbError = result?.error || 'setSessionTitle failed'
+    let finalResult = result
+    if (!finalResult?.ok && (target.cliSessionId || target.filePath)) {
+      const { findByProviderScan } = require('../sessionRepository')
+      const owner = findByProviderScan(db, provider, {
+        cliSessionId: target.cliSessionId || '',
+        filePath: target.filePath || '',
+      })
+      if (owner?.chatKey && owner.chatKey !== target.chatKey) {
+        finalResult = setSessionTitle(db, owner.chatKey, trimmed, {
+          agent: provider,
+          cwd: target.cwd || this.cwd,
+          cliSessionId: target.cliSessionId || '',
+          filePath: target.filePath || '',
+        })
+      }
+    }
+    if (finalResult?.ok) await persistDb()
+    else dbError = finalResult?.error || 'setSessionTitle failed'
   } catch (e) {
     dbError = e?.message || String(e)
   }
   refreshOrchestratedTargetTitle(target.chatKey, trimmed)
+  broadcastSessionRenamed({
+    provider,
+    chatKey: target.chatKey,
+    cliSessionId: target.cliSessionId || '',
+    filePath: target.filePath || '',
+    title: trimmed,
+  })
   return textResult(JSON.stringify({
     renamed: true,
     ...(dbError ? { degraded: true, dbError } : {}),
@@ -1509,6 +1570,39 @@ function broadcastSessionDeleted({ provider, chatKey, filePath }) {
   } catch (_) { /* 无 electron 环境：广播跳过 */ }
 }
 
+function broadcastSessionRenamed({ provider, chatKey, cliSessionId = '', filePath = '', title }) {
+  const normalizedProvider = String(provider || '')
+  const key = String(chatKey || '')
+  const trimmed = String(title || '').trim().slice(0, 120)
+  if (!key || !trimmed) return
+  if (normalizedProvider) {
+    try {
+      const rt = resolveDeps(normalizedProvider)
+      rt?.onSessionRenamed?.({
+        chatKey: key,
+        cliSessionId: String(cliSessionId || ''),
+        filePath: String(filePath || ''),
+        title: trimmed,
+        titleSource: 'user',
+      })
+    } catch (_) { /* provider runtime 未初始化或未声明回调时静默跳过 */ }
+  }
+  try {
+    const { webContents } = require('electron')
+    const { CORE_CHANNELS } = require('../../shared/ipcChannels')
+    for (const wc of webContents.getAllWebContents()) {
+      wc.send(CORE_CHANNELS.ORCHESTRATOR_SESSION_RENAMED, {
+        provider: normalizedProvider,
+        chatKey: key,
+        cliSessionId: String(cliSessionId || ''),
+        filePath: String(filePath || ''),
+        title: trimmed,
+        titleSource: 'user',
+      })
+    }
+  } catch (_) { /* 无 electron 环境：广播跳过 */ }
+}
+
 // —— 工具目录（单一事实源）——
 
 const TOOL_WRITERS = new Set(['orchestrate_send', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'])
@@ -1538,7 +1632,7 @@ function buildToolSpecs() {
     .describe(`目标会话的 provider，默认与指挥会话相同（${catalog.legend}）。拿不准时可不传：send/status/stop 在指定 provider 下找不到会话时会自动到其余 provider 里唯一匹配（返回 crossProvider 标注；多个 provider 均命中时列候选要求显式指定）`)
   const runModeChoices = runModeValues()
   const runModeParam = zz.enum(runModeChoices.length ? runModeChoices : ['none']).optional()
-    .describe(`仅 ${catalog.runModeIds} provider，默认 ${defaultRunMode()}；未传时取目标 provider 默认；跨 provider 的 auto/edit_automatically、ask_before_edits、accept-edits、plan 按目标注册声明映射`)
+    .describe(`仅 ${catalog.runModeIds} provider，默认 ${defaultRunMode()}；未传时取目标 provider 默认；跨 provider 的 auto/edit_automatically、ask_before_edits、plan（兼容旧别名 accept-edits）按目标注册声明映射`)
   const interruptClause = (tail) => (catalog.interruptIds
     ? `；interrupt：仅 ${catalog.interruptIds}${tail}`
     : '。')
@@ -1647,6 +1741,20 @@ function inProcessMcpProvider() {
   return PROVIDERS.find((id) => orchestrationOf(id)?.inProcessMcp === true) || defaultProvider()
 }
 
+function buildOrchestratorInstructions({ provider = defaultProvider(), allowWrite = true } = {}) {
+  const displayNameOf = (id) => orchestrationOf(id)?.displayName || id
+  const selfLabel = displayNameOf(provider || defaultProvider())
+  const providerNames = PROVIDERS.length ? PROVIDERS.map(displayNameOf).join(' / ') : (selfLabel || '已注册 Provider')
+  if (!allowWrite) {
+    return `MindCraft 会话编排（只读断环模式）：当前 ${selfLabel} 轮次由上级指挥会话编排驱动，` +
+      '为防止递归编排仅开放 orchestrate_list_sessions 与 orchestrate_status 只读状态查询，写操作工具已禁用。' +
+      '请直接完成被派发的本会话任务，不要尝试递归派发其他 MindCraft 会话。'
+  }
+  return `MindCraft 宿主会话编排工具（${ORCHESTRATOR_MCP_SERVER_NAME}）：在 MindCraft-Agent 桌面宿主中驱动同项目或跨项目的其他会话（支持 ${providerNames}）并行执行任务，目标会话在宿主侧栏与面板实时展示执行过程。\n` +
+    '- 语义区分（重要）：当用户提到“开新会话 / 多开几个会话 / 开子会话并行处理 / 派发给其他会话 / 查看或停止其他会话”时，指的是通过本 MCP 编排 MindCraft 宿主会话（先 orchestrate_list_sessions 查看已有会话，再用 orchestrate_send 派发或传 create:true 按指定名称新建会话），而不是调用 CLI 内置的进程内子智能体（如 invoke_subagent / spawn_agent / Task），除非用户明确要求使用内置 subagent。\n' +
+    '- 推荐工作流：orchestrate_send 默认 wait:false 异步立即返回、notify:true 在子会话完成后自动攒批合并汇报回推到本指挥会话（无需轮询）；create:true 新建会话的 session 名称会作为用户级标题锁定；随时可用 orchestrate_status 查状态、orchestrate_stop 中止、orchestrate_rename_session 改名、orchestrate_delete_session（需 confirm:true）清理临时会话。'
+}
+
 /**
  * 每次 query() 调用前构造新实例；闭包绑定 cwd 与指挥会话身份。
  * @param {object} opts
@@ -1659,13 +1767,11 @@ async function buildOrchestratorMcpServer({ cwd, commander, orchestrationDriven 
   const self = inProcessMcpProvider()
   const ctx = { cwd, provider: self, commander: commander || { provider: self, chatKey: '' } }
   const specs = buildToolSpecs().filter(t => !orchestrationDriven || !t.write)
-  const displayNameOf = (id) => orchestrationOf(id)?.displayName || id
   return createSdkMcpServer({
     name: ORCHESTRATOR_MCP_SERVER_NAME,
     version: ORCHESTRATOR_MCP_VERSION,
     alwaysLoad: true,
-    instructions: `MindCraft 会话编排工具：驱动同项目的其他 ${PROVIDERS.map(displayNameOf).join(' / ')} 会话执行任务。` +
-      `${displayNameOf(self)} 会话中发送类工具调用会先请求用户批准；目标会话 UI 实时展示执行过程。`,
+    instructions: buildOrchestratorInstructions({ provider: self, allowWrite: !orchestrationDriven }),
     tools: specs.map(s => ({
       name: s.name,
       description: s.description,
@@ -1831,9 +1937,32 @@ function refreshOrchestratedTargetTitle(chatKey, title) {
   const entry = orchestratedTargets.get(key)
   if (!entry) return false
   entry.title = trimmed
+  entry.titleLocked = true
   entry.updatedAt = Date.now()
   orchestratedTargets.set(key, entry)
   return true
+}
+
+/** create/autoCreate 新建会话的显式名称直接以用户级标题（title_source='user'）落 SQLite，防止被 CLI 自动摘要覆盖。 */
+async function persistOrchestratedCreateTitle({ provider, chatKey, title, cwd = '' }) {
+  const key = String(chatKey || '').trim()
+  const trimmed = String(title || '').trim().slice(0, 120)
+  if (!key || !trimmed) return false
+  try {
+    const { getDb, persistDb } = require('../db')
+    const { setSessionTitle } = require('../sessionRepository')
+    const db = await getDb({ userDataDir: resolveDbUserDataDir() })
+    if (!db) return false
+    const result = setSessionTitle(db, key, trimmed, {
+      agent: String(provider || defaultProvider()),
+      cwd: String(cwd || ''),
+    })
+    if (result?.ok) {
+      await persistDb()
+      return true
+    }
+  } catch (_) { /* 纯 node 单测或 SQLite 不可用时不阻塞派发，由登记表 titleLocked 兜底 */ }
+  return false
 }
 
 // beta.42：db userDataDir 解析（测试可注入隔离目录——sql.js 纯 WASM 在纯
@@ -1871,11 +2000,32 @@ async function renameOrchestratorPanelSession({ provider, chatKey, title }) {
       agent: entry.provider, cwd: entry.cwd || '',
       cliSessionId: entry.cliSessionId || '', filePath: entry.filePath || '',
     })
-    if (result?.ok) await persistDb()
-    else dbError = result?.error || ''
+    let finalResult = result
+    if (!finalResult?.ok && (entry.cliSessionId || entry.filePath)) {
+      const { findByProviderScan } = require('../sessionRepository')
+      const owner = findByProviderScan(db, entry.provider, {
+        cliSessionId: entry.cliSessionId || '',
+        filePath: entry.filePath || '',
+      })
+      if (owner?.chatKey && owner.chatKey !== key) {
+        finalResult = setSessionTitle(db, owner.chatKey, trimmed, {
+          agent: entry.provider, cwd: entry.cwd || '',
+          cliSessionId: entry.cliSessionId || '', filePath: entry.filePath || '',
+        })
+      }
+    }
+    if (finalResult?.ok) await persistDb()
+    else dbError = finalResult?.error || ''
   } catch (e) {
     dbError = e?.message || String(e)
   }
+  broadcastSessionRenamed({
+    provider: entry.provider,
+    chatKey: key,
+    cliSessionId: entry.cliSessionId || '',
+    filePath: entry.filePath || '',
+    title: trimmed,
+  })
   // registry 写失败时登记表已更新（本进程内控制台立即生效），返回降级说明
   return dbError ? { ok: true, degraded: true, error: dbError } : { ok: true }
 }
@@ -1904,10 +2054,12 @@ function unregisterOrchestratorPanelSession({ provider, chatKey }) {
 
 module.exports = {
   ORCHESTRATOR_MCP_SERVER_NAME,
+  ORCHESTRATOR_READONLY_MCP_SERVER_NAME,
   PROVIDERS,
   initOrchestrator,
   registerOrchestratorProvider,
   buildOrchestratorMcpServer,
+  buildOrchestratorInstructions,
   describeOrchestratorTools,
   dispatchOrchestratorTool,
   getOrchestratorPanelSnapshot,
@@ -1916,6 +2068,7 @@ module.exports = {
   renameOrchestratorPanelSession,
   unregisterOrchestratorPanelSession,
   refreshOrchestratedTargetTitle,
+  broadcastSessionRenamed,
   setSdkLoader,
   notifyOrchestratorTurnDone,
   // 测试导出

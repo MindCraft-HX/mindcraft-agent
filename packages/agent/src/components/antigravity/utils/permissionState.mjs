@@ -1,7 +1,17 @@
 function permissionDescription(card, toolCall = {}) {
-  const input = toolCall.rawInput || {}
+  const input = (toolCall.rawInput && typeof toolCall.rawInput === 'object')
+    ? toolCall.rawInput
+    : ((toolCall.args && typeof toolCall.args === 'object') ? toolCall.args : {})
+  const rawTitle = String(toolCall.title || '').trim()
+  const meaningfulTitle = /^(ran|run|execute|terminal|tool)$/i.test(rawTitle) ? '' : rawTitle
+  const mcpLabel = (input.ServerName && input.ToolName)
+    ? `${input.ServerName}/${input.ToolName}`
+    : ((card?.serverName && card?.mcpToolName)
+      ? `${card.serverName}/${card.mcpToolName}`
+      : (input.ToolName || card?.mcpToolName || ''))
   return String(
-    toolCall.title
+    meaningfulTitle
+    || mcpLabel
     || input.Path || input.path || input.CommandLine || input.command
     || card?.filePath || card?.bashCmd || card?.toolName
     || 'Tool permission',

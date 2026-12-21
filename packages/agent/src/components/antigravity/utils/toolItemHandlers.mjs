@@ -1,45 +1,216 @@
 import { normalizeToolStatus } from '../../agentCommon/composables/createAgentStreamComposable.mjs'
 
-export function antigravityActivityLabel(toolName) {
-  const name = String(toolName || '').toLowerCase()
-  if (['read', 'read_file'].includes(name)) return 'Read'
-  if (['shell', 'bash', 'execute', 'command_execution', 'run_command'].includes(name)) return 'Ran'
-  if (['file_change', 'write_file', 'edit', 'str_replace'].includes(name)) return 'Edited'
-  if (['thinking', 'reasoning'].includes(name)) return 'Thinking'
-  if (name === 'update_steps') return 'Steps'
-  return 'Tool'
+export function normalizeAntigravityDisplayPath(rawPath) {
+  return String(rawPath || '').replace(/^\/([A-Za-z]:[\\/])/, '$1')
 }
 
-export function antigravityFileChanges(item = {}) {
-  return (Array.isArray(item.changes) ? item.changes : []).map(change => {
-    const newText = String(change.newText || '')
-    const additions = newText.split('\n').map(line => `+${line}`).join('\n')
-    return {
-      path: String(change.path || ''),
-      operation: 'update',
-      unified_diff: change.path ? `--- a/${change.path}\n+++ b/${change.path}\n@@\n${additions}` : additions,
-      diffLines: [],
+function parseToolObject(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw)
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+    } catch (_) {
+      return null
     }
-  })
+  }
+  return null
 }
 
-function antigravityToolInput(item = {}) {
-  if (item.rawInput && typeof item.rawInput === 'object') return item.rawInput
-  try { return JSON.parse(item.arguments || '{}') } catch (_) { return {} }
+function splitContentLines(value) {
+  const text = String(value ?? '')
+  if (!text) return []
+  return text.replace(/\r?\n$/, '').split(/\r?\n/)
 }
 
-function antigravityToolPath(item = {}) {
+export function antigravityActivityLabel() {
+  return ''
+}
+
+export function antigravityToolInput(item = {}) {
+  const rawObj = parseToolObject(item.rawInput)
+  if (rawObj && Object.keys(rawObj).length) return rawObj
+  const argObj = parseToolObject(item.arguments)
+  if (argObj && Object.keys(argObj).length) return argObj
+  return rawObj || argObj || {}
+}
+
+export function antigravityToolPath(item = {}) {
   const input = antigravityToolInput(item)
-  return String(
+  return normalizeAntigravityDisplayPath(
     item.changes?.[0]?.path
     || item.locations?.[0]?.path
-    || input.Path || input.path || input.file_path || input.filename
+    || input.Path || input.path || input.file_path || input.filePath || input.filename || input.File || input.TargetFile
     || '',
   )
 }
 
-function antigravityToolInputText(item = {}, extra = {}) {
-  return JSON.stringify({ input: antigravityToolInput(item), ...extra }, null, 2)
+export function antigravityToolCommand(item = {}) {
+  if (typeof item.command === 'string' && item.command.trim()) return item.command
+  const input = antigravityToolInput(item)
+  const raw = input.CommandLine ?? input.commandLine ?? input.command ?? input.cmd ?? input.Command
+  if (Array.isArray(raw)) return raw.map(part => String(part ?? '')).join(' ').trim()
+  return typeof raw === 'string' ? raw : ''
+}
+
+export function antigravityMcpIdentity(item = {}) {
+  const rawName = String(item.name || '').trim()
+  const lower = rawName.toLowerCase()
+  const rawInput = parseToolObject(item.rawInput) || {}
+  const argInput = parseToolObject(item.arguments) || {}
+  const combinedInput = { ...argInput, ...rawInput }
+
+  if (
+    item.type === 'mcp_tool_call'
+    || lower === 'call_mcp_tool'
+    || Boolean(combinedInput.ServerName && combinedInput.ToolName)
+    || Boolean(combinedInput.serverName && combinedInput.toolName)
+  ) {
+    const serverName = String(
+      item.server ?? combinedInput.ServerName ?? combinedInput.serverName ?? combinedInput.server_name ?? combinedInput.server ?? '',
+    ).trim()
+    const mcpToolName = String(
+      item.tool ?? combinedInput.ToolName ?? combinedInput.toolName ?? combinedInput.tool_name ?? combinedInput.tool ?? '',
+    ).trim()
+    let args = {}
+    if (item.type === 'mcp_tool_call' && item.arguments !== undefined && !('ServerName' in argInput && 'ToolName' in argInput)) {
+      args = parseToolObject(item.arguments) ?? (typeof item.arguments === 'object' && item.arguments ? item.arguments : {})
+    } else {
+      const nested = combinedInput.Arguments ?? combinedInput.arguments ?? combinedInput.args
+      args = parseToolObject(nested) ?? (nested && typeof nested === 'object' ? nested : {})
+    }
+    return { isMcp: true, serverName, mcpToolName, args }
+  }
+
+  if (lower.startsWith('mcp__')) {
+    const parts = rawName.split('__')
+    const serverName = parts[1] || ''
+    const mcpToolName = parts.slice(2).join('__')
+    if (serverName && mcpToolName) {
+      return { isMcp: true, serverName, mcpToolName, args: antigravityToolInput(item) }
+    }
+  }
+
+  const slashMatch = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._:-]+)$/.exec(rawName)
+  if (slashMatch) {
+    return { isMcp: true, serverName: slashMatch[1], mcpToolName: slashMatch[2], args: antigravityToolInput(item) }
+  }
+
+  return { isMcp: false, serverName: '', mcpToolName: '', args: {} }
+}
+
+function formatAntigravityMcpOutput(raw) {
+  if (raw === undefined || raw === null || raw === '') return ''
+  if (typeof raw !== 'string') {
+    try { return JSON.stringify(raw, null, 2) } catch (_) { return String(raw) }
+  }
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try { return JSON.stringify(JSON.parse(trimmed), null, 2) } catch (_) { return raw }
+  }
+  return raw
+}
+
+export function antigravityFileChanges(item = {}) {
+  if (Array.isArray(item.changes) && item.changes.length) {
+    return item.changes.map(change => {
+      const path = normalizeAntigravityDisplayPath(change.path)
+      const newText = String(change.newText ?? '')
+      const hasOld = typeof change.oldText === 'string'
+      const oldLines = hasOld ? splitContentLines(change.oldText) : []
+      const newLines = splitContentLines(newText)
+      const body = hasOld
+        ? [...oldLines.map(line => `-${line}`), ...newLines.map(line => `+${line}`)].join('\n')
+        : newText.split('\n').map(line => `+${line}`).join('\n')
+      return {
+        path,
+        operation: 'update',
+        unified_diff: path ? `--- a/${path}\n+++ b/${path}\n@@\n${body}` : body,
+        ...(hasOld
+          ? { _oldStr: change.oldText, _newStr: newText }
+          : (newLines.length ? { _diffHunks: [{ del: [], add: newLines }] } : {})),
+        diffLines: [],
+      }
+    })
+  }
+
+  const input = antigravityToolInput(item)
+  const path = antigravityToolPath(item)
+
+  if (Array.isArray(input.Edits) && input.Edits.length) {
+    const hunks = input.Edits
+      .filter(edit => edit && (edit.Target !== undefined || edit.Replacement !== undefined))
+      .map(edit => ({
+        del: splitContentLines(edit.Target),
+        add: splitContentLines(edit.Replacement),
+      }))
+      .filter(hunk => hunk.del.length || hunk.add.length)
+    if (hunks.length) {
+      const body = hunks
+        .map(hunk => ['@@', ...hunk.del.map(line => `-${line}`), ...hunk.add.map(line => `+${line}`)].join('\n'))
+        .join('\n')
+      return [{
+        path,
+        operation: 'update',
+        unified_diff: path ? `--- a/${path}\n+++ b/${path}\n${body}` : body,
+        _diffHunks: hunks,
+        diffLines: [],
+      }]
+    }
+  }
+
+  if (
+    input.Target !== undefined || input.Replacement !== undefined
+    || input.old_string !== undefined || input.new_string !== undefined
+    || input.old_str !== undefined || input.new_str !== undefined
+  ) {
+    const oldStr = String(input.Target ?? input.old_string ?? input.old_str ?? '')
+    const newStr = String(input.Replacement ?? input.new_string ?? input.new_str ?? '')
+    const del = splitContentLines(oldStr)
+    const add = splitContentLines(newStr)
+    if (del.length || add.length) {
+      const body = [...del.map(line => `-${line}`), ...add.map(line => `+${line}`)].join('\n')
+      return [{
+        path,
+        operation: 'update',
+        unified_diff: path ? `--- a/${path}\n+++ b/${path}\n@@\n${body}` : body,
+        _oldStr: oldStr,
+        _newStr: newStr,
+        _diffHunks: [{ del, add }],
+        diffLines: [],
+      }]
+    }
+  }
+
+  if (typeof (input.Content ?? input.content) === 'string') {
+    const content = String(input.Content ?? input.content)
+    const add = splitContentLines(content)
+    const additions = content.split('\n').map(line => `+${line}`).join('\n')
+    return [{
+      path,
+      operation: 'create',
+      unified_diff: path ? `--- a/${path}\n+++ b/${path}\n@@\n${additions}` : additions,
+      ...(add.length ? { _diffHunks: [{ del: [], add }] } : {}),
+      diffLines: [],
+    }]
+  }
+
+  return []
+}
+
+function antigravityToolInputText(item = {}, extra = {}, fallbackText = '') {
+  const input = antigravityToolInput(item)
+  if (!Object.keys(input).length && fallbackText) return fallbackText
+  return JSON.stringify({ input, ...extra }, null, 2)
+}
+
+function mergeReasoningText(item = {}, existing = null) {
+  const incoming = String(item.text || '')
+  const prev = String(existing?.text || '')
+  if (!incoming) return prev
+  if (!prev || item.cumulative === true) return incoming
+  if (incoming === prev || incoming.startsWith(prev)) return incoming
+  return prev + incoming
 }
 
 export const ANTIGRAVITY_ITEM_TOOL_HANDLERS = {
@@ -50,31 +221,44 @@ export const ANTIGRAVITY_ITEM_TOOL_HANDLERS = {
       readContent: item.aggregated_output || '', newContent: '', diffLines: [],
     }),
     mergeProps: (item, existing) => ({
+      toolName: item.name || existing?.toolName || 'read_file',
       filePath: antigravityToolPath(item) || existing?.filePath || '',
       readContent: item.aggregated_output || existing?.readContent || '',
       toolResultContent: item.aggregated_output || existing?.toolResultContent || '',
-      text: antigravityToolInputText(item),
+      text: antigravityToolInputText(item, {}, existing?.text || ''),
     }),
     status: (item, isFinal) => normalizeToolStatus(item.status, isFinal),
   },
   reasoning: {
     toolName: 'thinking',
     baseProps: () => ({ expanded: false, newContent: '', diffLines: [] }),
-    mergeProps: item => ({ text: item.text || '', newContent: item.text || '' }),
+    mergeProps: (item, existing) => {
+      const text = mergeReasoningText(item, existing)
+      return { text, newContent: text }
+    },
     status: (_item, isFinal) => isFinal ? 'done' : 'running',
   },
   command_execution: {
     toolName: 'shell',
     baseProps: (item, tab) => ({
-      filePath: '', bashCmd: item.command || '', bashCwd: tab.cwd || '', expanded: true,
+      filePath: '', bashCmd: antigravityToolCommand(item), bashCwd: tab?.cwd || '', expanded: true,
       newContent: item.aggregated_output || '', diffLines: [],
     }),
-    mergeProps: (item, existing) => ({
-      bashCmd: item.command || existing?.bashCmd || '',
-      bashOutput: item.aggregated_output || '',
-      newContent: item.aggregated_output || '',
-      text: JSON.stringify({ command: item.command || existing?.bashCmd || '', status: item.status }, null, 2),
-    }),
+    mergeProps: (item, existing) => {
+      const command = antigravityToolCommand(item) || existing?.bashCmd || ''
+      const output = item.aggregated_output || existing?.bashOutput || ''
+      return {
+        toolName: 'shell',
+        bashCmd: command,
+        bashOutput: output,
+        newContent: output,
+        text: JSON.stringify({
+          command,
+          ...(item.toolSummary ? { summary: item.toolSummary } : {}),
+          status: item.status,
+        }, null, 2),
+      }
+    },
     status: (item, isFinal) => normalizeToolStatus(item.status, isFinal),
   },
   file_change: {
@@ -83,13 +267,52 @@ export const ANTIGRAVITY_ITEM_TOOL_HANDLERS = {
       filePath: antigravityToolPath(item),
       expanded: true, newContent: item.aggregated_output || '', diffLines: [],
     }),
-    mergeProps: (item, existing) => ({
-      filePath: antigravityToolPath(item) || existing?.filePath || '',
-      _fileChanges: antigravityFileChanges(item),
-      toolResultContent: item.aggregated_output || '',
-      newContent: item.aggregated_output || '',
-      text: antigravityToolInputText(item, { changes: antigravityFileChanges(item) }),
-    }),
+    mergeProps: (item, existing) => {
+      const nextChanges = antigravityFileChanges(item)
+      const changes = nextChanges.length ? nextChanges : (existing?._fileChanges || [])
+      const output = item.aggregated_output || existing?.toolResultContent || ''
+      return {
+        toolName: 'file_change',
+        filePath: antigravityToolPath(item) || existing?.filePath || '',
+        _fileChanges: changes,
+        toolResultContent: output,
+        newContent: item.aggregated_output || existing?.newContent || '',
+        text: antigravityToolInputText(item, { changes }, existing?.text || ''),
+      }
+    },
+    status: (item, isFinal) => normalizeToolStatus(item.status, isFinal),
+  },
+  mcp_tool_call: {
+    toolName: 'mcp_tool',
+    baseProps: item => {
+      const { serverName, mcpToolName } = antigravityMcpIdentity(item)
+      return {
+        expanded: true,
+        filePath: '',
+        bashCmd: '',
+        bashCwd: '',
+        newContent: '',
+        diffLines: [],
+        serverName,
+        mcpToolName,
+      }
+    },
+    mergeProps: (item, existing) => {
+      const { serverName, mcpToolName, args } = antigravityMcpIdentity(item)
+      const hasArgs = Object.keys(args).length > 0
+      const prevText = existing?.text && existing.text !== '{}' ? existing.text : ''
+      const output = formatAntigravityMcpOutput(item.aggregated_output)
+      return {
+        toolName: 'mcp_tool',
+        filePath: '',
+        bashCmd: '',
+        bashCwd: '',
+        serverName: serverName || existing?.serverName || '',
+        mcpToolName: mcpToolName || existing?.mcpToolName || '',
+        text: hasArgs ? JSON.stringify(args, null, 2) : (prevText || JSON.stringify(args, null, 2)),
+        toolResultContent: output || existing?.toolResultContent || '',
+      }
+    },
     status: (item, isFinal) => normalizeToolStatus(item.status, isFinal),
   },
   error: {

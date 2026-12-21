@@ -48,7 +48,9 @@ test('Codex panel profile declares the shared-shell contract fields', () => {
   assert.equal(p.projectSettings, true)
   assert.equal(typeof p.projectSettingsHooks.add, 'function')
   assert.equal(typeof p.projectSettingsHooks.remove, 'function')
-  assert.equal(p.planOverview.enabled, true)
+  assert.equal(p.planOverview.enabled, false)
+  assert.equal(p.taskSurface.tabKey, 'task')
+  assert.equal(typeof p.taskSurface.getView, 'function')
   assert.equal(p.statusBar.modelDisplay, 'short')
   assert.equal(p.statusBar.showModel, false)
   assert.deepEqual(p.listPolicy, { onDeleteActive: 'activate-adjacent' })
@@ -207,29 +209,32 @@ test('Codex deferred history is declared for safe mode and loads the transcript 
   assert.equal(tab._messagesLoaded, true)
 })
 
-test('Codex plan overview derives the latest active update_plan and honours dismiss', () => {
-  const plan = codexPanelProfile.planOverview
+test('Codex taskSurface derives the latest active update_plan and honours dismiss until a new plan arrives', () => {
+  const surface = codexPanelProfile.taskSurface
   const message = {
     id: 'm-plan',
     role: 'tool',
     toolName: 'update_plan',
-    text: JSON.stringify({ plan: [{ step: '改设置页', status: 'in_progress' }] }),
+    text: JSON.stringify({
+      explanation: '推进设置页重构',
+      plan: [{ step: '改设置页', status: 'in_progress' }],
+    }),
   }
   const tab = { id: 't1', thinking: true, messages: [message], _awaitingDone: false }
-  codexRuntime.planDismissedSourceMessageId.value = null
-  const overview = plan.derive(tab, {})
-  assert.equal(overview.sourceMessageId, 'm-plan')
-  assert.equal(overview.currentStep.step, '改设置页')
+  const view = surface.getView(tab)
+  assert.equal(view.visible, true)
+  assert.equal(view.sourceMessageId, 'm-plan')
+  assert.equal(view.explanation, '推进设置页重构')
+  assert.equal(view.currentItem.description, '改设置页')
 
-  plan.dismiss(tab, { messageId: 'm-plan' })
-  assert.equal(plan.derive(tab, {}), null)
+  surface.dismiss(tab)
+  assert.equal(surface.getView(tab).visible, false)
 
   tab.messages.push({ id: 'm-plan-2', role: 'tool', toolName: 'update_plan', text: JSON.stringify({ plan: [{ step: '验证', status: 'pending' }] }) })
   // 新 source message 出现后旧的 dismiss 自动失效
-  globalThis.window = globalThis.window || {}
-  const next = plan.derive(tab, {})
+  const next = surface.getView(tab)
+  assert.equal(next.visible, true)
   assert.equal(next.sourceMessageId, 'm-plan-2')
-  codexRuntime.planDismissedSourceMessageId.value = null
 })
 
 test('Codex loadDefaults consumes getApiConfig/getModel/reasoning and safe mode', async () => {

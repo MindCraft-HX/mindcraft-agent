@@ -13,13 +13,8 @@ import {
   markCodebuddyTerminalSeen,
 } from '../utils/codebuddyRuntimeState.mjs'
 
-function getActivityLabel(toolName) {
-  const n = String(toolName || '').toLowerCase()
-  if (['shell', 'bash', 'execute', 'command_execution', 'powershell'].includes(n)) return 'Ran'
-  if (['file_change', 'apply_patch', 'write_file', 'write', 'edit', 'str_replace', 'str_replace_editor'].includes(n)) return 'Edited'
-  if (['thinking', 'reasoning'].includes(n)) return 'Thinking'
-  if (['web_search'].includes(n)) return 'Searching'
-  return 'Tool'
+function getActivityLabel() {
+  return ''
 }
 
 /** WorkBuddy 归一协议的四类工具卡差异。 */

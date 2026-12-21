@@ -153,11 +153,15 @@ module.exports = registerProvider({
     launchResult: 'exitCode',    // handleClaudeAgentQuery resolve(exitCode)
     runMode: {
       values: ['edit_automatically', 'ask_before_edits', 'plan'],
-      aliases: ['plan_mode'],
+      aliases: ['auto', 'plan_mode', 'accept-edits'],
       default: 'edit_automatically',
       payloadField: 'runMode',
-      intentMap: { auto: 'edit_automatically', ask: 'ask_before_edits', 'accept-edits': 'edit_automatically', plan: 'plan' },
-      descriptions: { edit_automatically: '默认自动执行', ask_before_edits: '则目标会话内逐步确认', plan: '先规划，不直接执行修改' },
+      intentMap: { auto: 'edit_automatically', ask: 'ask_before_edits', plan: 'plan' },
+      descriptions: {
+        edit_automatically: '默认自动执行（含编辑、命令与 MCP）',
+        ask_before_edits: '目标会话内逐步确认',
+        plan: '先规划，不直接执行修改',
+      },
     },
     supportsInterrupt: true,
     label: '编程会话',

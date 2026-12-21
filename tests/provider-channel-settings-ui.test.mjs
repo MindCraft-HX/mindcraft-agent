@@ -106,7 +106,7 @@ test('legacy callers keep their Antigravity / WorkBuddy draft and save semantics
     legacySettingsSource.indexOf('const legacyPermissionOptions ='),
   )
   assert.deepEqual([...legacyOptions.matchAll(/\{ id: '([^']+)'/g)].map(match => match[1]),
-    ['auto', 'accept-edits', 'default', 'plan'])
+    ['auto', 'default', 'plan'])
   const { legacyRead, legacyWrite } = loadLegacyAdapter(legacySettingsSource)
 
   // Antigravity: effort ↔ thoughtLevel、runMode 归一、noProxy 缺省 true、api 不写

@@ -14,12 +14,15 @@ const {
 } = require('../packages/agent/electron/antigravity/acpTransport')
 const {
   buildAntigravityOrchestratorMcpServers,
+  buildAntigravityOrchestratorSystemPrompt,
+  isOrchestratorMcpServerName,
   orchestrationAllowsWrite,
   identifyOrchestratorMcpPermission,
   shouldAutoAllowOrchestratorPermission,
   ORCHESTRATOR_READ_TOOLS,
   ORCHESTRATOR_WRITE_TOOLS,
 } = require('../packages/agent/electron/antigravity/orchestratorMcp')
+const { buildOrchestratorInstructions } = require('../packages/agent/electron/shared/orchestrator')
 const { startOrchestratorHttpBridge } = require('../packages/agent/electron/orchestratorBridge/httpServer')
 const { createAcpSessionTransformer } = require('../packages/agent/electron/antigravity/acpSessionTransform')
 
@@ -51,15 +54,28 @@ test('orchestrator MCP server: ACP stdio uses {name,value}[] env and correct com
   assert.equal('default_tools_approval_mode' in server, false, 'CodeX-only field must not leak into ACP')
 })
 
-test('orchestrator MCP server: worker turn allowWrite=false, report turn restores write, ordinary turn writes', () => {
+test('orchestrator MCP server: worker turn allowWrite=false uses isolated readonly serverName, report turn restores write, ordinary turn writes', () => {
   const bridge = { port: 1, token: 't' }
-  const parseCtx = orchestration => {
+  const buildServer = orchestration => {
     const [server] = buildAntigravityOrchestratorMcpServers({ bridge, cwd: 'D:/p', chatKey: 'k', orchestration })
-    return JSON.parse(server.env.find(item => item.name === 'ORCH_CTX').value)
+    const ctx = JSON.parse(server.env.find(item => item.name === 'ORCH_CTX').value)
+    return { server, ctx }
   }
-  assert.equal(parseCtx(null).allowWrite, true)
-  assert.equal(parseCtx({ by: 'claude-commander', target: {} }).allowWrite, false, 'orchestrated AGY worker must not write-dispatch recursively')
-  assert.equal(parseCtx({ by: 'orchestration-report', report: true, targets: [] }).allowWrite, true)
+  const ordinary = buildServer(null)
+  assert.equal(ordinary.ctx.allowWrite, true)
+  assert.equal(ordinary.server.name, 'mindcraft-orchestrator')
+
+  const worker = buildServer({ by: 'claude-commander', target: {} })
+  assert.equal(worker.ctx.allowWrite, false, 'orchestrated AGY worker must not write-dispatch recursively')
+  assert.equal(worker.server.name, 'mindcraft-orchestrator-readonly', 'worker must isolate its lazy MCP schema directory from commander write tools')
+
+  const report = buildServer({ by: 'orchestration-report', report: true, targets: [] })
+  assert.equal(report.ctx.allowWrite, true)
+  assert.equal(report.server.name, 'mindcraft-orchestrator')
+
+  assert.equal(isOrchestratorMcpServerName('mindcraft-orchestrator'), true)
+  assert.equal(isOrchestratorMcpServerName('mindcraft-orchestrator-readonly'), true)
+  assert.equal(isOrchestratorMcpServerName('third-party'), false)
   assert.equal(orchestrationAllowsWrite({ by: 'x', report: false }), false)
   assert.equal(orchestrationAllowsWrite({ by: 'x', report: true }), true)
 })
@@ -81,18 +97,20 @@ function mcpPermissionRequest({ serverName = 'mindcraft-orchestrator', toolName 
 test('built-in orchestrator MCP permission identification is strict and never matches third-party tools', () => {
   assert.deepEqual(ORCHESTRATOR_READ_TOOLS, ['orchestrate_list_sessions', 'orchestrate_status'])
   assert.deepEqual(ORCHESTRATOR_WRITE_TOOLS, ['orchestrate_send', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'])
-  for (const toolName of ORCHESTRATOR_READ_TOOLS) {
-    const identified = identifyOrchestratorMcpPermission(mcpPermissionRequest({ toolName }))
-    assert.deepEqual(identified, { serverName: 'mindcraft-orchestrator', toolName, write: false })
-    assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ toolName }), { orchestrationMcpInjected: true, allowWrite: false }), true)
-    assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ toolName }), { orchestrationMcpInjected: true, allowWrite: true }), true)
-    assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ toolName }), { orchestrationMcpInjected: false, allowWrite: true }), false)
-  }
-  for (const toolName of ORCHESTRATOR_WRITE_TOOLS) {
-    const identified = identifyOrchestratorMcpPermission(mcpPermissionRequest({ toolName }))
-    assert.equal(identified?.write, true)
-    assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ toolName }), { orchestrationMcpInjected: true, allowWrite: true }), true)
-    assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ toolName }), { orchestrationMcpInjected: true, allowWrite: false }), false, 'worker turns must not auto-allow write orchestration')
+  for (const serverName of ['mindcraft-orchestrator', 'mindcraft-orchestrator-readonly']) {
+    for (const toolName of ORCHESTRATOR_READ_TOOLS) {
+      const identified = identifyOrchestratorMcpPermission(mcpPermissionRequest({ serverName, toolName }))
+      assert.deepEqual(identified, { serverName, toolName, write: false })
+      assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ serverName, toolName }), { orchestrationMcpInjected: true, allowWrite: false }), true)
+      assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ serverName, toolName }), { orchestrationMcpInjected: true, allowWrite: true }), true)
+      assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ serverName, toolName }), { orchestrationMcpInjected: false, allowWrite: true }), false)
+    }
+    for (const toolName of ORCHESTRATOR_WRITE_TOOLS) {
+      const identified = identifyOrchestratorMcpPermission(mcpPermissionRequest({ serverName, toolName }))
+      assert.equal(identified?.write, true)
+      assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ serverName, toolName }), { orchestrationMcpInjected: true, allowWrite: true }), true)
+      assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ serverName, toolName }), { orchestrationMcpInjected: true, allowWrite: false }), false, 'worker turns must not auto-allow write orchestration')
+    }
   }
   // 实际 CLI payload 用 rawInput 或 args 均可识别；_meta 缺失也不影响。
   assert.equal(identifyOrchestratorMcpPermission(mcpPermissionRequest({ argsField: 'args' }))?.write, false)
@@ -124,6 +142,7 @@ async function startBridgeRecorder() {
       { name: 'orchestrate_status', write: false },
       ...(allowWrite ? [{ name: 'orchestrate_send', write: true }] : []),
     ],
+    describeInstructions: buildOrchestratorInstructions,
     log: () => {},
   })
   return { bridge, calls }
@@ -182,6 +201,8 @@ test('stdio MCP server: allowWrite=false lists only read tools and forwards work
     const init = await client.request({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } })
     assert.equal(init.result.protocolVersion, '2024-11-05')
     assert.equal(init.result.serverInfo.name, 'mindcraft-orchestrator')
+    assert.match(init.result.instructions, /只读/)
+    assert.match(init.result.instructions, /orchestrate_list_sessions/)
     const list = await client.request({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
     assert.deepEqual(list.result.tools.map(tool => tool.name), ['orchestrate_list_sessions', 'orchestrate_status'])
     const call = await client.request({
@@ -235,7 +256,10 @@ test('stdio MCP server: allowWrite=true lists write tools for user-driven AGY co
   })
   try {
     const client = createStdioClient(child)
-    await client.request({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })
+    const init = await client.request({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })
+    assert.match(init.result.instructions, /mindcraft-orchestrator/)
+    assert.match(init.result.instructions, /orchestrate_send/)
+    assert.match(init.result.instructions, /invoke_subagent/)
     const list = await client.request({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
     assert.deepEqual(list.result.tools.map(tool => tool.name), ['orchestrate_list_sessions', 'orchestrate_status', 'orchestrate_send'])
   } finally {
@@ -259,7 +283,7 @@ function transportSession() {
   }
 }
 
-function createTransportClient({ loadError = null } = {}) {
+function createTransportClient({ loadError = null, agentCapabilities = {} } = {}) {
   class FakeClient extends EventEmitter {
     constructor() {
       super()
@@ -273,7 +297,7 @@ function createTransportClient({ loadError = null } = {}) {
       this.calls = []
       this.loadError = loadError
     }
-    async initialize() { return { protocolVersion: 1, authMethods: [], agentCapabilities: {} } }
+    async initialize() { return { protocolVersion: 1, authMethods: [], agentCapabilities } }
     async authenticate() { return {} }
     async newSession(params) { this.calls.push(['new', params]); return this.state }
     async loadSession(params) {
@@ -340,6 +364,35 @@ test('transport: mcpServers pass verbatim through session/new, session/load and 
   const plain = makeTransport(plainClient)
   await plain.start({ cwd: '/w', readiness: { ready: true } })
   assert.deepEqual(plainClient.calls.find(call => call[0] === 'new')[1].mcpServers, [])
+})
+
+test('transport: injects _meta.antigravity.systemPrompt.append only when ACP advertises capability and orchestration MCP is enabled', async () => {
+  const cap = { _meta: { antigravity: { systemPrompt: { append: true } } } }
+  const expectedPrompt = buildAntigravityOrchestratorSystemPrompt()
+  assert.match(expectedPrompt, /mindcraft-orchestrator/)
+  assert.match(expectedPrompt, /orchestrate_send/)
+  assert.match(expectedPrompt, /invoke_subagent/)
+
+  const newClient = createTransportClient({ agentCapabilities: cap })
+  const fresh = makeTransport(newClient)
+  await fresh.start({ cwd: '/w', readiness: { ready: true }, mcpServers: mcpConfig(true) })
+  assert.deepEqual(newClient.calls.find(call => call[0] === 'new')[1]._meta, {
+    antigravity: { systemPrompt: { append: expectedPrompt } },
+  })
+
+  const readonlyServers = [{ ...mcpConfig(false)[0], name: 'mindcraft-orchestrator-readonly' }]
+  const loadClient = createTransportClient({ agentCapabilities: cap })
+  const resumed = makeTransport(loadClient)
+  await resumed.start({ cwd: '/w', cliSessionId: 'existing', readiness: { ready: true }, mcpServers: readonlyServers })
+  assert.deepEqual(loadClient.calls.find(call => call[0] === 'load')[1]._meta, {
+    antigravity: { systemPrompt: { append: expectedPrompt } },
+  })
+  assert.equal(resumed.orchestrationMcpEnabled, true)
+
+  const disabledClient = createTransportClient({ agentCapabilities: cap })
+  const disabled = makeTransport(disabledClient)
+  await disabled.start({ cwd: '/w', readiness: { ready: true }, mcpServers: [] })
+  assert.equal('_meta' in disabledClient.calls.find(call => call[0] === 'new')[1], false)
 })
 
 test('transport: MCP context changes replace the transport; OAuth block survives MCP context changes and clears on config update', async () => {
@@ -420,10 +473,15 @@ const ipcMain = {
   handle(channel, fn) { handlers.set(channel, fn) },
   on(channel, fn) { handlers.set(`on:${channel}`, fn) },
 }
+const testWindows = []
 const electronPath = require.resolve('electron')
 require.cache[electronPath] = {
   id: electronPath, filename: electronPath, loaded: true,
-  exports: { ipcMain, dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) } },
+  exports: {
+    ipcMain,
+    BrowserWindow: { getAllWindows: () => testWindows },
+    dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+  },
   children: [], parent: null, path: electronPath, isPreloading: false,
 }
 
@@ -463,6 +521,8 @@ class FakeTransport extends EventEmitter {
     this.sessionId = agentCapabilities().sessionId
     return { ...agentCapabilities(), resumed: Boolean(params.cliSessionId), fellBack: false }
   }
+  async connect() { return {} }
+  async listSessions() { return typeof this.manager.listSessionsImpl === 'function' ? this.manager.listSessionsImpl() : [] }
   async applySelections() { return { ...agentCapabilities(), ignored: [] } }
   getCapabilities() { return agentCapabilities() }
   async prompt(blocks) {
@@ -560,10 +620,12 @@ test('agent: ordinary AGY turn gets writable orchestrator MCP; worker turn gets 
   assert.equal(normalCtx.allowWrite, true)
 
   const worker = await runTurn('antigravity-session-worker', { _orchestration: { by: 'claude-commander' } })
+  assert.equal(worker.startParams.mcpServers[0].name, 'mindcraft-orchestrator-readonly')
   const workerCtx = JSON.parse(worker.startParams.mcpServers[0].env.find(item => item.name === 'ORCH_CTX').value)
   assert.equal(workerCtx.allowWrite, false, 'orchestrated AGY worker turn must not recurse into write orchestration')
 
   const report = await runTurn('antigravity-session-report', { _orchestration: { by: 'orchestration-report', report: true, targets: [] } })
+  assert.equal(report.startParams.mcpServers[0].name, 'mindcraft-orchestrator')
   const reportCtx = JSON.parse(report.startParams.mcpServers[0].env.find(item => item.name === 'ORCH_CTX').value)
   assert.equal(reportCtx.allowWrite, true)
 
@@ -613,7 +675,11 @@ test('agent: built-in orchestrator MCP tools auto-allow without permission cards
 
   await runAutoAllowed('antigravity-session-orch-read', mcpPermissionRequest({ toolName: 'orchestrate_list_sessions' }))
   await runAutoAllowed('antigravity-session-orch-send', mcpPermissionRequest({ toolName: 'orchestrate_send' }))
-  await runAutoAllowed('antigravity-session-orch-worker-read', mcpPermissionRequest({ toolName: 'orchestrate_list_sessions' }), { _orchestration: { by: 'claude-commander' } })
+  await runAutoAllowed(
+    'antigravity-session-orch-worker-read',
+    mcpPermissionRequest({ serverName: 'mindcraft-orchestrator-readonly', toolName: 'orchestrate_list_sessions' }),
+    { _orchestration: { by: 'claude-commander' } },
+  )
 
   // worker turn allowWrite=false：隐藏写工具即使被直接调用也不自动放行，仍进入 UI 权限卡。
   const workerDecision = []
@@ -750,4 +816,107 @@ test('orchestrator report: failed/oauth turns are reported as failed, completed 
   assert.equal(batch?.items.get('antigravity-session-failed02')?.reason, 'failed')
   core.clearPendingReportsForTest()
   core.clearOrchestratedTargetsForTest()
+})
+
+test('agent: orchestrate_send(create:true, session:"中文名") locks user title against AGY auto English session_info_update and persists to SQLite', async () => {
+  const sharedDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-title-lock-'))
+  const workdir = path.join(sharedDataDir, 'workspace')
+  fs.mkdirSync(workdir, { recursive: true })
+  const manager = new FakeManager()
+  const values = new Map()
+  const conf = { get: (key, fallback) => values.has(key) ? values.get(key) : fallback, set: (key, value) => values.set(key, value) }
+  const runtimeConfig = createAntigravityRuntimeConfig({
+    conf,
+    repository: { read: async () => null, write: async () => ({ ok: true }) },
+    userDataDir: sharedDataDir,
+  })
+  const origRead = runtimeConfig.readRequestRuntime
+  runtimeConfig.readRequestRuntime = async () => ({ ...await origRead(), apiKey: 'secret', baseUrl: 'https://proxy.invalid' })
+  const pushed = []
+  const sender = { isDestroyed: () => false, send: (channel, payload) => pushed.push({ channel, payload }) }
+  testWindows.length = 0
+  testWindows.push({ isDestroyed: () => false, webContents: sender })
+
+  const makeAgent = (mgr) => createAntigravityAgent({
+    manager: mgr,
+    runtimeConfig,
+    findExecutable: async () => '/agy',
+    getCapabilities: async () => ({ compatible: true, missing: [], version: '1.5.31', capabilities: {} }),
+    checkReadiness: async () => ({ ready: true }),
+    getFullEnvImpl: () => ({}),
+    userDataDir: () => sharedDataDir,
+    conversationLogFactory: () => ({ append: async () => ({}), readTail: async () => ({ events: [], truncated: false }) }),
+    finalizeLimitMs: 30,
+    getOrchestrationEnabled: () => true,
+    orchestratorBridgeFactory: async () => ({ port: 45679, token: 'bridge-secret', stop: async () => true }),
+  })
+
+  const agent = makeAgent(manager)
+  const createdChatKey = 'session-orch-ag-locktitle01'
+  const chineseTitle = '修复-Claude权限卡死'
+  const autoEnglishTitle = 'Fix Claude Code Tool Hang'
+
+  try {
+    const transport = manager.acquire(createdChatKey, { runtime: {} })
+    transport.promptImpl = async () => {
+      transport.emit('sessionUpdate', {
+        sessionId: transport.sessionId,
+        phase: 'live',
+        update: { sessionUpdate: 'session_info_update', title: autoEnglishTitle },
+      })
+      return { stopReason: 'end_turn' }
+    }
+
+    const outcome = await agent.orchestrationDeps.runProgrammaticQuery({
+      sessionId: createdChatKey,
+      sessionName: chineseTitle,
+      cwd: workdir,
+      prompt: '排查 Claude Code 权限弹窗卡死问题',
+      runMode: 'auto',
+      _orchestration: {
+        by: 'antigravity-session-commander',
+        target: { chatKey: createdChatKey, title: chineseTitle, titleSource: 'user', cwd: workdir },
+      },
+    })
+    assert.equal(outcome.accepted, true)
+    const done = await waitForDone(pushed, createdChatKey)
+    assert.equal(done?.reason, 'completed')
+
+    const ensureMsg = pushed.find(item => item.channel === ANTIGRAVITY_CHANNELS.ORCHESTRATE_ENSURE_SESSION)
+    assert.ok(ensureMsg, 'ORCHESTRATE_ENSURE_SESSION must materialize created session')
+    assert.equal(ensureMsg.payload.title, chineseTitle)
+    assert.equal(ensureMsg.payload.titleSource, 'user', 'renderer must lock created session title as user-renamed')
+
+    const leakedSessionInfo = pushed.find(item =>
+      item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE
+      && item.payload?.sessionId === createdChatKey
+      && item.payload?.msg?.subtype === 'session_info')
+    assert.equal(leakedSessionInfo, undefined, 'auto-generated English session_info must not overwrite locked Chinese title')
+
+    manager.listSessionsImpl = () => [{
+      sessionId: agentCapabilities().sessionId,
+      title: autoEnglishTitle,
+      cwd: workdir,
+    }]
+    const scanned = await agent.orchestrationDeps.listProjectSessions(workdir)
+    assert.equal(scanned.length, 1)
+    assert.equal(scanned[0].chatKey, createdChatKey)
+    assert.equal(scanned[0].title, chineseTitle)
+    assert.equal(scanned[0].titleSource, 'user')
+
+    // 模拟应用重启：全新 agent 实例内存无 bindings / lockedTitles，仍从 SQLite 恢复锁定标题与 chatKey
+    const restartedManager = new FakeManager()
+    restartedManager.listSessionsImpl = manager.listSessionsImpl
+    const restartedAgent = makeAgent(restartedManager)
+    const scannedAfterRestart = await restartedAgent.orchestrationDeps.listProjectSessions(workdir)
+    assert.equal(scannedAfterRestart.length, 1)
+    assert.equal(scannedAfterRestart[0].chatKey, createdChatKey)
+    assert.equal(scannedAfterRestart[0].title, chineseTitle)
+    assert.equal(scannedAfterRestart[0].titleSource, 'user')
+    await restartedAgent.resetAntigravityRuntime()
+  } finally {
+    testWindows.length = 0
+    await agent.resetAntigravityRuntime()
+    fs.rmSync(sharedDataDir, { recursive: true, force: true })
+  }
 })

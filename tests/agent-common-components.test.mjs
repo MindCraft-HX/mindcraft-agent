@@ -130,3 +130,62 @@ test('long orchestration reports have an explicit expand control and retain full
     assert.equal(restored.orchestrationReport, true)
   }
 })
+
+test('Claude ToolMessageCard and shared ToolStatusBadge localize titles and status badges reactively across zh and en', async () => {
+  const locales = loadLocales()
+  const { ref } = require('vue')
+  const activeLang = ref('zh')
+  const i18nStub = {
+    useI18n: () => ({
+      t: key => {
+        const dict = activeLang.value === 'en' ? locales.en : locales.zh
+        return key.split('.').reduce((acc, part) => acc?.[part], dict) ?? key
+      },
+    }),
+  }
+  const badgeLoaded = loadSfc(
+    'packages/agent/src/components/agentCommon/components/ToolStatusBadge.vue',
+    'shared-tool-status-badge',
+    { 'vue-i18n': i18nStub },
+  )
+  checkStyle(badgeLoaded.descriptor, badgeLoaded.filename, 'shared-tool-status-badge')
+
+  activeLang.value = 'zh'
+  const badgeZh = await renderComponent(badgeLoaded.component, { status: 'running' }, { locales, lang: 'zh' })
+  assert.match(badgeZh, /运行中/)
+  activeLang.value = 'en'
+  const badgeEn = await renderComponent(badgeLoaded.component, { status: 'running' }, { locales, lang: 'en' })
+  assert.match(badgeEn, /Running/)
+
+  const { resolveToolMeta } = await import('../packages/agent/src/components/agentCommon/tools/toolMeta.js')
+  const { isInlineCollapsibleTaskTool } = await import('../packages/agent/src/components/agentCommon/utils/taskPanelState.mjs')
+  const { formatTaskToolInlineSummary } = await import('../packages/agent/src/components/agentCommon/components/messages/tools/todoList.mjs')
+  const claudeCardLoaded = loadSfc(
+    'packages/agent/src/components/claudeCode/components/messages/ToolMessageCard.vue',
+    'claude-tool-message-card',
+    {
+      '../../../agentCommon/components/DiffModal.vue': { render: () => null },
+      '../../../agentCommon/components/ToolIcon.vue': { props: ['icon'], render: () => null },
+      '../../../agentCommon/components/ToolStatusBadge.vue': { props: ['status'], render: () => null },
+      '../../../agentCommon/tools/toolMeta.js': { resolveToolMeta },
+      '../../../agentCommon/components/messages/tools/ToolAskQuestion.vue': { render: () => null },
+      '../../../agentCommon/components/messages/tools/todoList.mjs': { formatTaskToolInlineSummary },
+      '../../../agentCommon/utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool },
+      './tools/ToolWrite.vue': { render: () => null },
+      './tools/ToolBash.vue': { render: () => null },
+      './tools/ToolRead.vue': { render: () => null },
+      './tools/ToolThinking.vue': { render: () => null },
+      './tools/ToolPlan.vue': { render: () => null },
+      './tools/ToolTodo.vue': { render: () => null },
+      './tools/ToolPowerShell.vue': { render: () => null },
+      './tools/ToolAgent.vue': { render: () => null },
+      './tools/ToolGeneric.vue': { render: () => null },
+    },
+  )
+
+  const claudeThinkMsg = { role: 'tool', toolName: 'thinking', status: 'done', expanded: false, text: 'reasoning...' }
+  const claudeThinkZh = await renderComponent(claudeCardLoaded.component, { msg: claudeThinkMsg }, { locales, lang: 'zh' })
+  const claudeThinkEn = await renderComponent(claudeCardLoaded.component, { msg: claudeThinkMsg }, { locales, lang: 'en' })
+  assert.match(claudeThinkZh, /tool-name">思考过程</)
+  assert.match(claudeThinkEn, /tool-name">Thinking Process</)
+})

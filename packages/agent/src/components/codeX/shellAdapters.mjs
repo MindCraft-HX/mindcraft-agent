@@ -29,8 +29,6 @@ import {
   normalizeCodexFileChangeMessages,
 } from './utils/codexHistoryMessages.mjs'
 import { PLAN_MODE_INSTRUCTIONS } from './utils/codexPrompts.mjs'
-import { findLatestActiveUpdatePlan } from './components/messages/tools/updatePlanOverview.mjs'
-import { resolvePlanOverviewDismissedState } from './components/messages/tools/currentPlanOverviewState.mjs'
 
 const SESSION_PREFIX = 'codex-session-'
 
@@ -120,20 +118,6 @@ export function useCodexShellTabs(opts = {}) {
         const tab = getActiveTab()
         if (!tab) return
         requestAnimationFrame(() => { void refreshMetricsForChat(tab, 'active-tab-state-watch') })
-      },
-      { immediate: true },
-    )
-    watch(
-      () => {
-        const tab = getActiveTab()
-        const raw = findLatestActiveUpdatePlan(tab?.messages || [])
-        return raw?.sourceMessageId ?? null
-      },
-      (nextSourceMessageId) => {
-        codexRuntime.planDismissedSourceMessageId.value = resolvePlanOverviewDismissedState({
-          previousDismissedSourceMessageId: codexRuntime.planDismissedSourceMessageId.value,
-          nextSourceMessageId,
-        })
       },
       { immediate: true },
     )
@@ -417,8 +401,11 @@ async function handleAgentQuery(payload = {}) {
   const defaults = effectiveDefaults()
 
   if (!tab.sandboxMode) {
-    tab.sandboxMode = migrateSandboxValue(defaults.defaultSandboxMode) || 'danger-full-access'
+    const preferred = tab.runMode || defaults.defaultSandboxMode
+    tab.sandboxMode = migrateSandboxValue(preferred) === 'read-only' ? 'read-only' : 'danger-full-access'
   }
+  tab.runMode = tab.sandboxMode === 'read-only' ? 'read-only' : 'danger-full-access'
+  tab.sandboxMode = tab.runMode
   if (typeof tab.networkAccessEnabled !== 'boolean') {
     tab.networkAccessEnabled = defaults.defaultNetworkAccess !== false
   }

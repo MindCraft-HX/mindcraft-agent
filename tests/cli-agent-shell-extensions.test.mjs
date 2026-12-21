@@ -77,9 +77,9 @@ test('shell right toolbar renders model, run mode and session options from profi
   assert.doesNotMatch(script, /profile\.toolbar\?\.model/)
   assert.doesNotMatch(template, /<option[\s\S]{0,120}availableRunModes/)
   assert.doesNotMatch(template, /<option[\s\S]{0,120}availableEffortOptions/)
-  // ModelPalette confirm applies setModel/setEffort through the existing shell setters.
-  assert.match(script, /if \(selection\.model !== undefined && selection\.model !== null\) setModel\(selection\.model\)/)
-  assert.match(script, /if \(selection\.effort\) setEffort\(selection\.effort\)/)
+  // ModelPalette confirm applies setModel/setEffort serially through the existing shell setters.
+  assert.match(script, /if \(selection\.model !== undefined && selection\.model !== null\)\s*\{\s*await setModel\(selection\.model\)/)
+  assert.match(script, /if \(selection\.effort\)\s*\{\s*await setEffort\(selection\.effort\)/)
   assert.match(script, /profile\.thinking\?\.get|profile\.thinking\.get\(buildProfileCtx\(\)\)/)
   assert.match(script, /profile\.thinking\.set\(buildProfileCtx\(\), value\)/)
   assert.match(script, /const modelPaletteVersionHintKey = computed/)
@@ -104,7 +104,7 @@ test('shell wires task surface, plan overview, deferred history and status bar t
   const source = read(SHELL)
   const template = source.slice(0, source.indexOf('<script setup>'))
   assert.match(template, /<TopDock[\s\S]{0,220}:tabs="dockTabs"[\s\S]{0,120}v-model:active-key="dockActiveKey"/)
-  assert.match(template, /<slot name="task-surface" :tab="activeTab" :view="taskSurfaceView"><\/slot>/)
+  assert.match(template, /<slot name="task-surface" :tab="activeTab" :view="taskSurfaceView">[\s\S]{0,220}<TaskPanel[\s\S]{0,160}<\/slot>/)
   assert.match(template, /v-if="taskTabActive"[\s\S]{0,160}@click="dismissTaskSurface"/)
   assert.match(template, /:currentPlanOverview="currentPlanOverview"/)
   assert.match(template, /@dismissPlanOverview="dismissPlanOverview"/)
@@ -394,19 +394,27 @@ test('shell effort-change handler applies the effort immediately and toasts only
   const start = source.indexOf('function onModelPaletteEffortChange(effortId) {')
   const end = source.indexOf('\n}', start) + 2
   const applyEffort = new Function(
-    'activeTab', 'setEffort', 'effortDisplayLabel', 'ElMessage', 't',
+    'activeTab', 'paletteHoveredModelId', 'runtimeModelValue', 'setEffort', 'effortDisplayLabel', 'ElMessage', 't',
     `${source.slice(start, end)}\nreturn onModelPaletteEffortChange`,
   )
-  const tab = { effort: 'high' }
+  const tab = { model: 'claude-opus-4-1-20250805', effort: 'high' }
+  const hoveredModelId = { value: '' }
+  const currentModelValue = { value: 'claude-opus-4-1-20250805' }
   const toasts = []
   const calls = []
   const handler = applyEffort(
     { value: tab },
+    hoveredModelId,
+    currentModelValue,
     effort => { calls.push(effort); if (effort === 'max') tab.effort = effort },
     id => (id === 'max' ? '最大' : id),
     { info: payload => toasts.push(payload) },
     key => key,
   )
+  hoveredModelId.value = 'claude-sonnet-4-5-20250929'
+  handler('max')
+  assert.deepEqual(calls, [], 'adjusting slider while previewing an unconfirmed hovered model defers setEffort until confirm')
+  hoveredModelId.value = ''
   handler('max')
   assert.deepEqual(calls, ['max'])
   assert.equal(tab.effort, 'max')

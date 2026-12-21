@@ -146,32 +146,37 @@ test('classifyItemKind: unknown type → ignore', () => {
 // getToolActivityLabel
 // ---------------------------------------------------------------------------
 
-test('getToolActivityLabel: known tool names', () => {
+test('getToolActivityLabel: known tool names', async () => {
+  const { resolveToolMeta } = await import('../packages/agent/src/components/agentCommon/tools/toolMeta.js')
   const cases = [
-    ['shell', 'Ran'],
-    ['bash', 'Ran'],
-    ['command_execution', 'Ran'],
-    ['file_change', 'Edited'],
-    ['apply_patch', 'Edited'],
-    ['write_file', 'Edited'],
-    ['edit', 'Edited'],
-    ['read', 'Read'],
-    ['read_file', 'Read'],
-    ['web_search', 'Searching'],
-    ['thinking', 'Thinking'],
-    ['reasoning', 'Thinking'],
-    ['todo_list', 'Planning'],
-    ['mcp_tool', '插件'],
-    ['error', 'Error'],
+    ['shell', 'tool.execute'],
+    ['bash', 'tool.execute'],
+    ['command_execution', 'tool.execute'],
+    ['file_change', 'tool.fileChange'],
+    ['apply_patch', 'tool.codeChange'],
+    ['write_file', 'tool.write'],
+    ['edit', 'tool.edit'],
+    ['read', 'tool.read'],
+    ['read_file', 'tool.read'],
+    ['web_search', 'tool.webSearch'],
+    ['thinking', 'tool.thinking'],
+    ['reasoning', 'tool.thinking'],
+    ['todo_list', 'tool.taskList'],
+    ['mcp_tool', 'tool.plugin'],
+    ['error', 'tool.error'],
   ]
-  for (const [name, expected] of cases) {
-    assert.equal(getToolActivityLabel(name), expected, `${name} → ${expected}`)
+  for (const [name, expectedKey] of cases) {
+    assert.equal(getToolActivityLabel(name), '')
+    assert.equal(resolveToolMeta(name).labelKey, expectedKey)
   }
 })
 
-test('getToolActivityLabel: unknown → Tool', () => {
-  assert.equal(getToolActivityLabel('random_tool'), 'Tool')
-  assert.equal(getToolActivityLabel(''), 'Tool')
+test('getToolActivityLabel: unknown leaves empty override for toolMeta fallback', async () => {
+  const { resolveToolMeta } = await import('../packages/agent/src/components/agentCommon/tools/toolMeta.js')
+  assert.equal(getToolActivityLabel('random_tool'), '')
+  assert.equal(getToolActivityLabel(''), '')
+  assert.equal(resolveToolMeta('random_tool').label, 'random_tool')
+  assert.equal(resolveToolMeta('').labelKey, 'tool.generic')
 })
 
 // ---------------------------------------------------------------------------

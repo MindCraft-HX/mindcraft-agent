@@ -4,16 +4,6 @@
     :profile="shellProfile"
     :settings-component="APISetting"
   >
-    <template #task-surface="{ view }">
-      <ClaudeTaskBar
-        bare
-        :visible="true"
-        :phase="view?.phase || 'idle'"
-        :plan-items="view?.planItems || []"
-        :execution-items="view?.executionItems || []"
-        :collapsed="Boolean(view?.collapsed)"
-      />
-    </template>
     <template #dialogs>
       <ManagePlugins :ref="setPluginsRef" api-prefix="plugins" @plugin-toggled="onCommandsChanged" />
       <ManageSkills :ref="setSkillsRef" api-prefix="skills" :cwd="activeCwd" @skills-changed="onCommandsChanged" />
@@ -57,7 +47,6 @@ import { resolveToolMeta } from '../agentCommon/tools/toolMeta.js'
 import { playAskSound } from '../agentCommon/utils/playAskSound.js'
 import { createMetricsDedupTracker } from '../agentCommon/utils/metricsDedupHelper.js'
 import APISetting from './components/APISetting.vue'
-import ClaudeTaskBar from './components/taskBar/ClaudeTaskBar.vue'
 import AskQuestionDialog from './components/messages/AskQuestionDialog.vue'
 import PlanReviewDialog from './components/messages/PlanReviewDialog.vue'
 import ClaudeMessageItem from './components/messages/MessageItem.vue'

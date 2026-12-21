@@ -263,6 +263,8 @@ async function writeCodebuddyRequestRuntime({ apiKey, baseUrl, model, effort, pe
 const codebuddySessions = new Map();
 /** @type {Map<string, string>} sessionId → CBC cliSessionId（resume 绑定） */
 const cliSessionIds = new Map();
+/** @type {Map<string, string>} sessionId → 用户/编排显式指定的锁定会话标题 */
+const lockedTitles = new Map();
 /** AGENT_QUERY 拒绝接收的原因里属于「发送前检查失败」的几种（run 从未启动） */
 const LAUNCH_FAILURE_REASONS = new Set(['cli_not_found', 'cli_incompatible', 'cli_probe_failed', 'api_key_missing']);
 /** 能力探测结果未带 missing 明细时的兜底（cliTransport 实际下发的参数） */
@@ -303,6 +305,9 @@ async function ensureCodebuddyOrchestratorBridge() {
       return orchestrationOptions.orchestratorBridgeFactory({
         dispatch: orchestrator.dispatchOrchestratorTool,
         describeTools: orchestrator.describeOrchestratorTools,
+        ...(typeof orchestrator.buildOrchestratorInstructions === 'function'
+          ? { describeInstructions: orchestrator.buildOrchestratorInstructions }
+          : {}),
         log: message => console.log(`[codebuddy-orchestrator] ${message}`),
       });
     }).then((bridge) => {
@@ -684,6 +689,7 @@ function setupCodebuddyCliHandlers({
       abortActiveCodebuddyRun(key);
       codebuddySessions.delete(key);
       cliSessionIds.delete(key);
+      lockedTitles.delete(key);
       let db = null;
       try { db = await getDb({ userDataDir: getMindCraftUserDataDir() }); } catch (_) {}
       if (db) {
@@ -992,6 +998,7 @@ function setupCodebuddyCliHandlers({
     images,
     cwd,
     sessionId,
+    sessionName: sessionNameOverride,
     model: modelOverride,
     permissionMode: permissionModeOverride,
     effort: effortOverride,
@@ -1018,6 +1025,8 @@ function setupCodebuddyCliHandlers({
     const resolvedCwd = path.resolve(cwd || process.cwd());
     // 内存 Map 优先（本进程内已确认的绑定），其次调用方告知的 cliSessionId
     const prevCliId = cliSessionIds.get(sessionId) || String(cliSessionIdOverride || '').trim();
+    const explicitTitle = String(sessionNameOverride || '').trim();
+    if (explicitTitle && sessionId) lockedTitles.set(sessionId, explicitTitle);
 
     // C5：先登记、再 await。能力探测冷缓存要数秒（Windows 下经 cmd shim 跑
     // --version/--help），这段时间 AGENT_ABORT 必须找得到这个 run——否则探测结束后
@@ -1241,6 +1250,23 @@ function setupCodebuddyCliHandlers({
             // resume 绑定：transport 已从 system/init 提取 session_id
             if (thread.id && cliSessionIds.get(sessionId) !== thread.id) {
               cliSessionIds.set(sessionId, thread.id);
+              const titleToLock = lockedTitles.get(sessionId) || '';
+              if (titleToLock) {
+                void (async () => {
+                  try {
+                    const db = await getDb({ userDataDir: getMindCraftUserDataDir() });
+                    if (db) {
+                      setRepoSessionTitle(db, sessionId, titleToLock, {
+                        agent: 'codebuddy',
+                        cwd: resolvedCwd,
+                        cliSessionId: thread.id,
+                        filePath: locateCodebuddyTranscript({ cliSessionId: thread.id, cwd: resolvedCwd }),
+                      });
+                      await persistDb();
+                    }
+                  } catch (_) {}
+                })();
+              }
             }
           }
           if (sawResult) {
@@ -1358,12 +1384,22 @@ function setupCodebuddyCliHandlers({
     const summaries = buildCodebuddySessionSummaries({ cwd: wanted });
     return (Array.isArray(summaries) ? summaries : [])
       .filter(s => !wanted || (s?.cwd && normalize(s.cwd) === normalize(wanted)))
-      .map(s => ({
-        ...s,
-        chatKey: `codebuddy-session-${s.cliSessionId}`,
-        resumeAllowed: true,
-        fileSize: s.size || 0,
-      }));
+      .map(s => {
+        const boundChatKey = [...cliSessionIds.entries()].find(([, boundId]) => boundId === s.cliSessionId)?.[0] || '';
+        const base = {
+          ...s,
+          chatKey: `codebuddy-session-${s.cliSessionId}`,
+          resumeAllowed: true,
+          fileSize: s.size || 0,
+        };
+        if (boundChatKey) base.chatKey = boundChatKey;
+        const lockedTitle = lockedTitles.get(base.chatKey) || '';
+        if (lockedTitle) {
+          base.title = lockedTitle;
+          base.titleSource = 'user';
+        }
+        return base;
+      });
   }
 
   /**
@@ -1410,12 +1446,15 @@ function setupCodebuddyCliHandlers({
     // 渲染端同步物化 chat 后，后面的 AGENT_MESSAGE 才会到达）。
     if (sender && payload?.sessionId) {
       const target = payload._orchestration?.target || {};
+      const explicitTitle = String(payload.sessionName || target.title || '');
+      const titleLocked = Boolean(payload.sessionName || target.titleSource === 'user');
       safeSend(sender, CODEBUDDY_CHANNELS.ORCHESTRATE_ENSURE_SESSION, {
         cwd: payload.cwd || '',
         chatKey: payload.sessionId,
         cliSessionId: target.cliSessionId || '',
         filePath: target.filePath || '',
-        title: target.title || '',
+        title: explicitTitle,
+        ...(titleLocked ? { titleSource: 'user' } : {}),
       });
     }
     // 与 claude/codex 一致：先渲染"来自指挥的指令"用户气泡（渲染端仅对带
@@ -1530,6 +1569,7 @@ function resetCodebuddyRuntime() {
   }
   codebuddySessions.clear();
   cliSessionIds.clear();
+  lockedTitles.clear();
   try { loginHostInstance?.cancel?.(); } catch (_) {}
   loginHostInstance = null;
   try { logoutHostInstance?.cancel?.(); } catch (_) {}

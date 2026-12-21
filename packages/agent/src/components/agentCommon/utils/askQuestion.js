@@ -6,12 +6,16 @@ export function parseAgentAskQuestions(msg) {
       id: q?.id || '',
       prompt: q?.question || q?.prompt || '',
       header: q?.header || '',
-      multiSelect: q?.multiSelect === true,
-      options: Array.isArray(q?.options) ? q.options.map(option => ({
-        label: option?.label || '',
-        description: option?.description || '',
-        preview: option?.preview || '',
-      })) : [],
+      multiSelect: q?.multiSelect === true || q?.is_multi_select === true,
+      options: Array.isArray(q?.options) ? q.options.map(option => (
+        typeof option === 'string'
+          ? { label: option, description: '', preview: '' }
+          : {
+              label: option?.label || '',
+              description: option?.description || '',
+              preview: option?.preview || '',
+            }
+      )) : [],
     }))
   } catch (_) {
     return []

@@ -89,3 +89,75 @@ test('history: session/list cwd filtering is local and tolerates agy /D:/ encodi
   assert.equal(filterAcpSessionsByCwd(sessions).length, 3)
   assert.equal(getAntigravityTranscriptPath('../escape'), '')
 })
+
+test('history: transcript restores call_mcp_tool, run_command CommandLine, edit_file, search_web and invoke_subagent without misclassification', () => {
+  const rows = [
+    {
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [
+        {
+          name: 'call_mcp_tool',
+          args: {
+            ServerName: 'mindcraft-orchestrator',
+            ToolName: 'orchestrate_rename_session',
+            Arguments: { session: '8cijqvu8', title: '调研-AGY会话名覆盖', provider: 'antigravity' },
+          },
+        },
+        {
+          name: 'run_command',
+          args: {
+            CommandLine: 'Get-ChildItem packages\\agent',
+            WaitMsBeforeAsync: 5000,
+            toolSummary: 'Inspect agent package',
+          },
+        },
+        {
+          name: 'edit_file',
+          args: {
+            Path: 'D:\\workspace\\demo.js',
+            Target: 'const oldName = 1',
+            Replacement: 'const newName = 2',
+          },
+        },
+        {
+          name: 'search_web',
+          args: { query: 'antigravity mcp tool' },
+        },
+        {
+          name: 'invoke_subagent',
+          args: { TypeName: 'research', Role: 'Tool Auditor', Prompt: 'Check transcript restore' },
+        },
+      ],
+    },
+    { step_index: 2, type: 'GENERIC', status: 'DONE', content: 'Created At: 2026-12-21T00:00:00Z\nCompleted At: 2026-12-21T00:00:01Z\n{"renamed":true,"provider":"antigravity"}' },
+    { step_index: 3, type: 'GENERIC', status: 'DONE', content: 'Created At: 2026-12-21T00:00:01Z\nCompleted At: 2026-12-21T00:00:02Z\nelectron\nsrc' },
+    { step_index: 4, type: 'GENERIC', status: 'DONE', content: 'Created At: 2026-12-21T00:00:02Z\nCompleted At: 2026-12-21T00:00:03Z\nMade 1 replacement' },
+    { step_index: 5, type: 'GENERIC', status: 'DONE', content: 'Created At: 2026-12-21T00:00:03Z\nCompleted At: 2026-12-21T00:00:04Z\nSearch results summary' },
+    { step_index: 6, type: 'GENERIC', status: 'DONE', content: 'Created At: 2026-12-21T00:00:04Z\nCompleted At: 2026-12-21T00:00:05Z\nSubagent launched' },
+  ]
+
+  const completed = transcriptRowsToEvents(rows)
+    .filter(event => event.type === 'item.completed')
+    .map(event => event.item)
+
+  assert.equal(completed.length, 5)
+  assert.equal(completed[0].type, 'mcp_tool_call')
+  assert.equal(completed[0].server, 'mindcraft-orchestrator')
+  assert.equal(completed[0].tool, 'orchestrate_rename_session')
+  assert.deepEqual(completed[0].arguments, { session: '8cijqvu8', title: '调研-AGY会话名覆盖', provider: 'antigravity' })
+  assert.equal(completed[0].aggregated_output, '{"renamed":true,"provider":"antigravity"}')
+
+  assert.equal(completed[1].type, 'command_execution')
+  assert.equal(completed[1].command, 'Get-ChildItem packages\\agent')
+  assert.equal(completed[1].aggregated_output, 'electron\nsrc')
+
+  assert.equal(completed[2].type, 'file_change')
+  assert.equal(JSON.parse(completed[2].arguments).Path, 'D:\\workspace\\demo.js')
+
+  assert.equal(completed[3].type, 'function_call', 'search_web must not be inferred as read_file')
+  assert.equal(completed[3].name, 'search_web')
+
+  assert.equal(completed[4].type, 'function_call')
+  assert.equal(completed[4].name, 'invoke_subagent')
+})

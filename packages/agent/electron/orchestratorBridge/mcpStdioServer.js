@@ -74,6 +74,30 @@ function bridgeCall(payload) {
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2024-11-05', '2025-03-26', '2025-06-18'])
 let negotiatedProtocol = '2024-11-05'
 let toolsCache = null
+let instructionsCache = null
+
+function fallbackInstructions(allowWrite) {
+  if (!allowWrite) {
+    return 'MindCraft 会话编排（只读断环模式）：当前轮次由上级指挥会话编排驱动，仅开放 orchestrate_list_sessions 与 orchestrate_status 只读状态查询，写操作工具已禁用。请直接完成本会话任务，不要递归派发其他 MindCraft 会话。'
+  }
+  return 'MindCraft 宿主会话编排工具（mindcraft-orchestrator）：在 MindCraft-Agent 桌面宿主中驱动同项目或跨项目的其他会话并行执行任务，目标会话在宿主侧栏与面板实时展示执行过程。\n' +
+    '- 语义区分（重要）：用户提到“开新会话 / 多开几个会话 / 开子会话并行处理 / 派发给其他会话”时，指通过本 MCP 编排 MindCraft 宿主会话（先 orchestrate_list_sessions，再用 orchestrate_send 派发或传 create:true 按指定名称新建会话），而不是调用 CLI 内置子智能体（如 invoke_subagent / spawn_agent / Task），除非用户明确要求使用内置 subagent。\n' +
+    '- 推荐工作流：orchestrate_send 默认 wait:false 异步返回、notify:true 在子会话完成后自动合并汇报回推到本指挥会话；create:true 新建会话的 session 名称作为用户级标题锁定；随时可用 orchestrate_status、orchestrate_stop、orchestrate_rename_session、orchestrate_delete_session 管理会话。'
+}
+
+async function resolveInstructions() {
+  if (instructionsCache !== null) return instructionsCache
+  if (PORT && TOKEN) {
+    const res = await bridgeCall({ op: '__instructions', ctx: CTX })
+    const remote = !res?.isError ? String(res?.content?.[0]?.text || '').trim() : ''
+    if (remote) {
+      instructionsCache = remote
+      return instructionsCache
+    }
+  }
+  instructionsCache = fallbackInstructions(CTX.allowWrite === true)
+  return instructionsCache
+}
 
 async function listTools() {
   if (toolsCache) return toolsCache
@@ -100,13 +124,15 @@ rl.on('line', async (line) => {
   if (msg.method === 'initialize') {
     const requested = String(msg.params?.protocolVersion || '')
     if (SUPPORTED_PROTOCOL_VERSIONS.has(requested)) negotiatedProtocol = requested
+    const instructions = await resolveInstructions()
     send({
       jsonrpc: '2.0',
       id: msg.id,
       result: {
         protocolVersion: negotiatedProtocol,
         capabilities: { tools: {} },
-        serverInfo: { name: 'mindcraft-orchestrator', version: '1.1.0' },
+        serverInfo: { name: 'mindcraft-orchestrator', version: '1.3.3' },
+        instructions,
       },
     })
     return

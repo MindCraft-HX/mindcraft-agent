@@ -5,6 +5,7 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 
 import {
+  ANTIGRAVITY_DEFAULT_API_KEY_THOUGHT_LEVEL,
   applyAcpRuntimeCapabilities,
   applyAcpCurrentMode,
   deriveAcpModelOptions,
@@ -14,6 +15,7 @@ import {
   getChannelFilteredAcpSelectors,
   normalizeChannelModelIds,
 } from '../packages/agent/src/components/antigravity/utils/acpRuntime.mjs'
+import { effortLabelKey } from '../packages/agent/src/components/agentCommon/utils/modelDisplay.mjs'
 import { buildChannelModels } from '../packages/agent/src/components/agentCommon/utils/channelFormModel.mjs'
 import { applyCliAgentDefaultSelections } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
 import { antigravityPanelProfile } from '../packages/agent/src/components/antigravity/panelProfile.mjs'
@@ -25,7 +27,8 @@ import {
   settleAntigravityPermissionRequests,
 } from '../packages/agent/src/components/antigravity/utils/permissionState.mjs'
 import { resolveToolMeta } from '../packages/agent/src/components/agentCommon/tools/toolMeta.js'
-import { parseTodoListPayload } from '../packages/agent/src/components/agentCommon/components/messages/tools/todoList.mjs'
+import { formatTaskToolInlineSummary, parseTodoListPayload } from '../packages/agent/src/components/agentCommon/components/messages/tools/todoList.mjs'
+import { isInlineCollapsibleTaskTool } from '../packages/agent/src/components/agentCommon/utils/taskPanelState.mjs'
 import {
   antigravityLoginBadge,
   buildAntigravityConfigPatch,
@@ -65,7 +68,7 @@ test('P0 configOptions fixture drives model, run mode, and per-model thought lev
   assert.deepEqual(deriveAcpThoughtLevels(capabilities, 'gemini-4-carbon').map(option => option.id),
     ['low', 'medium', 'high'])
   assert.deepEqual(deriveAcpThoughtLevels(capabilities, 'gemini-3.1-pro').map(option => option.id), ['low', 'high'])
-  assert.deepEqual(deriveAcpRunModes(capabilities).map(option => option.id), ['default', 'accept-edits', 'plan'])
+  assert.deepEqual(deriveAcpRunModes(capabilities).map(option => option.id), ['default', 'plan'])
   assert.deepEqual(getAcpRuntimeSelectors(null).effort.options, [])
   assert.deepEqual(getAcpRuntimeSelectors(null).model.options, [])
   assert.deepEqual(deriveAcpThoughtLevels({ configOptions: capabilities.configOptions }), [],
@@ -88,7 +91,7 @@ test('panel profile consumes ACP runtime selectors and writes base model through
   assert.deepEqual(antigravityPanelProfile.getEffortRuntime({ tab }).options.map(option => option.id),
     ['low', 'medium', 'high', 'xhigh'])
   assert.deepEqual(antigravityPanelProfile.getRunModeRuntime({ tab }).options.map(option => option.id),
-    ['default', 'accept-edits', 'auto', 'plan'])
+    ['auto', 'default', 'plan'])
   assert.equal(antigravityPanelProfile.getModelRuntime({ tab }).currentValue, 'gemini-4-neon')
   assert.equal(antigravityPanelProfile.capabilities.images, true)
   assert.equal(antigravityPanelProfile.capabilities.approvals, true)
@@ -271,7 +274,8 @@ test('official transcript events reuse renderer cards and restore text, reasonin
   assert.ok(messages.some(message => message.role === 'assistant' && message.text === 'first line: antigravity tool demo'))
   assert.ok(messages.some(message => message.toolName === 'thinking'))
   const read = messages.find(message => message.toolName === 'read_file')
-  assert.equal(read.activityLabel, 'Read')
+  assert.equal(read.activityLabel, '')
+  assert.equal(resolveToolMeta({ toolName: read.toolName, rawType: read.rawType }).labelKey, 'tool.read')
   assert.ok(read.filePath.endsWith('note.txt'))
   assert.ok(read.readContent.includes('Showing lines'))
   assert.ok(read.toolResultContent.includes('Showing lines'))
@@ -495,7 +499,8 @@ test('panel profile declares the shared UI contract fields (public shell, settin
   assert.deepEqual(profile.statusBar, { modelDisplay: 'short', showModel: false, showDuration: true })
   assert.equal(profile.projectSettings, false)
   assert.equal(profile.planOverview.enabled, false)
-  assert.equal(profile.taskSurface, null)
+  assert.equal(profile.taskSurface.tabKey, 'task')
+  assert.equal(typeof profile.taskSurface.getView, 'function')
   assert.equal(profile.firstUseCheck, null)
   assert.equal(profile.settings.usageMethod.enabled, true)
   assert.equal(profile.settings.usageMethod.defaultAuthMode, 'apiKey')
@@ -721,7 +726,7 @@ test('Antigravity account-mode runtime capabilities come from ACP probing before
   assert.ok(seeded.options.length > 0, 'panel-level ACP capabilities drive the model list')
   assert.deepEqual(
     antigravityPanelProfile.getRunModeRuntime({ tab: freshTab, capabilities: loaded }).options.map(option => option.id),
-    ['default', 'accept-edits', 'auto', 'plan'],
+    ['auto', 'default', 'plan'],
   )
   assert.ok(antigravityPanelProfile.getEffortRuntime({ tab: freshTab, capabilities: loaded }).options.length > 0)
 })
@@ -807,7 +812,10 @@ test('read-only probes preserve restored modes; host auto survives native ACP ac
   capabilities.modes.currentModeId = 'default'
   const restored = { runMode: 'accept-edits', model: 'gemini-4-neon', _modelExplicit: true }
   antigravityPanelProfile.applyRuntimeCapabilities(restored, capabilities, { preserveSelection: true })
-  assert.equal(restored.runMode, 'accept-edits', 'an ephemeral default-mode probe must not overwrite the restored selection')
+  assert.equal(restored.runMode, 'auto', 'legacy persisted accept-edits normalizes to auto and survives an ephemeral default-mode probe')
+  const restoredPlan = { runMode: 'plan' }
+  antigravityPanelProfile.applyRuntimeCapabilities(restoredPlan, capabilities, { preserveSelection: true })
+  assert.equal(restoredPlan.runMode, 'plan', 'an ephemeral default-mode probe must not overwrite an explicit restored mode')
   const restoredAuto = { runMode: 'auto' }
   antigravityPanelProfile.applyRuntimeCapabilities(restoredAuto, capabilities, { preserveSelection: true })
   assert.equal(restoredAuto.runMode, 'auto')
@@ -817,7 +825,7 @@ test('read-only probes preserve restored modes; host auto survives native ACP ac
     tab, mode: 'accept-edits',
     invoke: async () => ({ ok: true, modes: { ...capabilities.modes, currentModeId: 'accept-edits' } }),
   })
-  assert.equal(tab.runMode, 'accept-edits')
+  assert.equal(tab.runMode, 'auto')
   assert.equal(tab._sessionCapabilities.modes.currentModeId, 'accept-edits')
 
   const autoTab = { sessionId: 'antigravity-session-host-auto', runMode: 'default', _sessionCapabilities: structuredClone(capabilities) }
@@ -891,4 +899,594 @@ test('AGY login maps sanitized CLI failures to clear i18n messages and keeps inv
     assert.ok(zh.agent[key], `zh ${key}`)
     assert.ok(en.agent[key], `en ${key}`)
   }
+})
+
+test('raw session/new probe capabilities derive full per-model thought levels even when thought_level.options only has gemini-3.1-pro low/high', async () => {
+  // 真实 session/new（含面板级只读探测）从内置 gemini-3.1-pro · low 启动，thought_level.options 仅含 [low, high]，
+  // 而 availableModels 已包含 25 个「基名-档位」（且顺序为 high, xhigh, medium, low）。
+  const rawProbe = structuredClone(fixture.sessionNewResult)
+  assert.deepEqual(
+    rawProbe.configOptions.find(option => option.id === 'thought_level').options.map(option => option.value),
+    ['low', 'high'],
+  )
+  assert.deepEqual(deriveAcpThoughtLevels(rawProbe, 'gemini-4-neon').map(option => option.id), ['low', 'medium', 'high', 'xhigh'])
+  assert.deepEqual(deriveAcpThoughtLevels(rawProbe, 'gemini-4-hydrogen').map(option => option.id), ['low', 'medium', 'high', 'xhigh'])
+  assert.deepEqual(deriveAcpThoughtLevels(rawProbe, 'gemini-4-carbon').map(option => option.id), ['low', 'medium', 'high'])
+  assert.deepEqual(deriveAcpThoughtLevels(rawProbe, 'gemini-3.8-flash').map(option => option.id), ['low', 'medium', 'high'])
+  assert.deepEqual(deriveAcpThoughtLevels(rawProbe, 'gemini-3.1-pro').map(option => option.id), ['low', 'high'])
+  assert.deepEqual(deriveAcpThoughtLevels(rawProbe, 'claude-sonnet-5-5'), [])
+
+  // 子族基名前缀与新增极低档（如 gemini-3.5-flash vs gemini-3.5-flash-lite、gemini-helium 的 minimal）：长前缀优先，不误把 -lite 当档位。
+  const subFamily = {
+    models: {
+      availableModels: [
+        { modelId: 'gemini-3.5-flash-high', name: 'Gemini 3.5 Flash (High)' },
+        { modelId: 'gemini-3.5-flash-low', name: 'Gemini 3.5 Flash (Low)' },
+        { modelId: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite' },
+        { modelId: 'gemini-helium-xhigh', name: 'Gemini Helium (XHigh)' },
+        { modelId: 'gemini-helium-minimal', name: 'Gemini Helium (Minimal)' },
+        { modelId: 'gemini-helium-medium', name: 'Gemini Helium (Medium)' },
+        { modelId: 'gemini-helium-low', name: 'Gemini Helium (Low)' },
+        { modelId: 'gemini-helium-high', name: 'Gemini Helium (High)' },
+      ],
+    },
+    configOptions: [
+      {
+        id: 'model',
+        currentValue: 'gemini-3.5-flash',
+        options: [
+          { value: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash' },
+          { value: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite' },
+          { value: 'gemini-helium', name: 'Gemini Helium' },
+        ],
+      },
+      { id: 'thought_level', currentValue: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
+    ],
+  }
+  assert.deepEqual(deriveAcpThoughtLevels(subFamily, 'gemini-3.5-flash').map(option => option.id), ['low', 'high'])
+  assert.deepEqual(deriveAcpThoughtLevels(subFamily, 'gemini-3.5-flash-lite'), [])
+  assert.deepEqual(deriveAcpThoughtLevels(subFamily, 'gemini-helium').map(option => option.id), ['minimal', 'low', 'medium', 'high', 'xhigh'])
+
+  // 复现用户截图场景：新会话尚未发消息（setConfigOption 无存活进程），选中 gemini-4-neon 后弹层应立即展示完整四档并允许设 xhigh。
+  const defaults = {
+    authMode: 'apiKey',
+    source: 'provider',
+    model: 'gemini-4-carbon',
+    modelOptions: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'claude-sonnet-5-5', 'claude-opus-5-5'],
+    thoughtLevel: 'high',
+  }
+  const freshTab = { sessionId: 'antigravity-session-fresh', model: 'gemini-4-carbon', effort: 'high' }
+  antigravityPanelProfile.applyRuntimeCapabilities(freshTab, rawProbe, { preserveSelection: true, defaults })
+  assert.deepEqual(
+    antigravityPanelProfile.getEffortRuntime({ tab: freshTab, defaults }).options.map(option => option.id),
+    ['low', 'medium', 'high'],
+  )
+
+  freshTab.model = 'gemini-4-neon'
+  freshTab._modelExplicit = true
+  assert.deepEqual(
+    antigravityPanelProfile.getEffortRuntime({ tab: freshTab, defaults }).options.map(option => option.id),
+    ['low', 'medium', 'high', 'xhigh'],
+  )
+  // 账号模式下显式选择 gemini-4-neon 同样按所选模型给出完整四档。
+  const accountDefaults = { authMode: 'account', source: 'account' }
+  assert.deepEqual(
+    antigravityPanelProfile.getEffortRuntime({ tab: freshTab, defaults: accountDefaults }).options.map(option => option.id),
+    ['low', 'medium', 'high', 'xhigh'],
+  )
+  // 首轮发送前选 medium / xhigh 不会被探测快照里的 gemini-3.1-pro（只有 low/high）误拒为 AGY_INVALID_SELECTION。
+  const effortCalls = []
+  const result = await antigravityPanelProfile.onEffortChange({
+    tab: freshTab,
+    effort: 'xhigh',
+    invoke: async (name, payload) => {
+      effortCalls.push({ name, payload })
+      return { ok: false, reason: 'not_running_session' }
+    },
+  })
+  assert.notEqual(result?.reason, 'AGY_INVALID_SELECTION')
+  assert.deepEqual(effortCalls, [{
+    name: 'setConfigOption',
+    payload: { sessionId: freshTab.sessionId, configId: 'thought_level', value: 'xhigh' },
+  }])
+
+  // 设置页编辑渠道时按草稿默认模型推导完整档位，并统一映射 slashCmd.effort* 本地化键。
+  const settings = fs.readFileSync('packages/agent/src/components/antigravity/components/APISetting.vue', 'utf8')
+  const fnStart = settings.indexOf('function localizeEffortOption(')
+  const fnEnd = settings.indexOf('\n// 渠道表单里可勾选的型号', fnStart)
+  assert.ok(fnStart >= 0 && fnEnd > fnStart)
+  const { computed } = await import('vue')
+  const { effortOptionsForDraft } = new Function(
+    'computed', 'selectors', 'runtimeCapabilities', 'antigravityPanelProfile', 'deriveAcpThoughtLevels', 'effortLabelKey',
+    `${settings.slice(fnStart, fnEnd)}\nreturn { effortOptionsForDraft };`,
+  )(
+    computed,
+    { value: getAcpRuntimeSelectors(rawProbe) },
+    { value: rawProbe },
+    antigravityPanelProfile,
+    deriveAcpThoughtLevels,
+    effortLabelKey,
+  )
+  assert.deepEqual(effortOptionsForDraft({ model: 'gemini-4-carbon' }).map(option => [option.id, option.labelKey]), [
+    ['low', 'slashCmd.effortLow'],
+    ['medium', 'slashCmd.effortMedium'],
+    ['high', 'slashCmd.effortHigh'],
+  ])
+  assert.deepEqual(effortOptionsForDraft({ model: 'gemini-4-neon' }).map(option => option.id), ['low', 'medium', 'high', 'xhigh'])
+})
+
+test('new AGY chats preserve configured and default thought levels instead of falling back to the ephemeral probe low', () => {
+  const { ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL } = require('../packages/agent/electron/antigravity/sessionModels')
+  assert.equal(ANTIGRAVITY_DEFAULT_API_KEY_THOUGHT_LEVEL, ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL)
+
+  const rawProbe = structuredClone(fixture.sessionNewResult)
+  assert.equal(rawProbe.configOptions.find(option => option.id === 'thought_level').currentValue, 'low')
+
+  const baseDefaults = {
+    authMode: 'apiKey',
+    source: 'provider',
+    model: 'gemini-4-carbon',
+    modelOptions: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+  }
+  const seed = (tab, currentDefaults) => antigravityPanelProfile.applyRuntimeCapabilities(tab, rawProbe, {
+    preserveSelection: true,
+    defaults: currentDefaults,
+  })
+
+  // 1) 设置面板配置了默认思考强度（high / medium / low）：新会话不论 defaults 早到或晚到均保持设置值，不被探测的 low 覆盖。
+  for (const configured of ['high', 'medium', 'low']) {
+    const defaults = { ...baseDefaults, thoughtLevel: configured }
+    const earlyTab = { model: defaults.model, effort: configured, cliSessionId: '' }
+    seed(earlyTab, defaults)
+    assert.equal(earlyTab.effort, configured, `defaults early keeps configured ${configured}`)
+
+    const lateTab = { model: null, effort: null, cliSessionId: '' }
+    seed(lateTab, null)
+    seed(lateTab, defaults)
+    assert.equal(lateTab.effort, configured, `defaults late converges to configured ${configured}`)
+  }
+
+  // 2) 设置面板选了“跟随会话默认”（thoughtLevel 为空）：API Key 新会话与主进程 ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL ('high') 一致，不落成探测的 low。
+  const emptyEffortDefaults = { ...baseDefaults, thoughtLevel: '' }
+  const followDefaultTab = { model: emptyEffortDefaults.model, effort: null, cliSessionId: '' }
+  seed(followDefaultTab, emptyEffortDefaults)
+  assert.equal(followDefaultTab.effort, 'high')
+
+  // 从已设 low 改回“跟随会话默认”（thoughtLevel: ''）时，未显式锁定的未绑定新会话同步回到 high。
+  const switchedBackTab = { model: emptyEffortDefaults.model, effort: 'low', _effortExplicit: false, cliSessionId: '' }
+  seed(switchedBackTab, emptyEffortDefaults)
+  assert.equal(switchedBackTab.effort, 'high')
+
+  // 3) 会话内用户显式选过（含 low 或 neon 的 xhigh）：只读探测重放与渠道默认值均不覆盖用户显式选择。
+  const explicitLow = { model: 'gemini-4-carbon', effort: 'low', _effortExplicit: true, cliSessionId: '' }
+  seed(explicitLow, { ...baseDefaults, thoughtLevel: 'high' })
+  assert.equal(explicitLow.effort, 'low')
+
+  const explicitXhigh = { model: 'gemini-4-neon', _modelExplicit: true, effort: 'xhigh', _effortExplicit: true, cliSessionId: '' }
+  seed(explicitXhigh, { ...baseDefaults, thoughtLevel: 'high' })
+  assert.equal(explicitXhigh.effort, 'xhigh')
+
+  // 4) 账号登录模式：未配置账号偏好时同样默认采用 high（不被只读探测会话自带的 low 污染）；配置了账号偏好时使用偏好值。
+  const accountTab = { model: 'gemini-3.1-pro', effort: null, cliSessionId: '' }
+  seed(accountTab, { authMode: 'account', source: 'account' })
+  assert.equal(accountTab.effort, 'high')
+  const accountPreferred = { model: 'gemini-4-carbon', _modelExplicit: true, effort: null, cliSessionId: '' }
+  seed(accountPreferred, { authMode: 'account', source: 'account', thoughtLevel: 'medium' })
+  assert.equal(accountPreferred.effort, 'medium')
+})
+
+test('live stream and transcript history render call_mcp_tool as MCP card, preserve run_command CommandLine after title="Ran", and restore AGY native tools', async () => {
+  const { createAcpSessionTransformer } = require('../packages/agent/electron/antigravity/acpSessionTransform')
+  const { transcriptRowsToEvents } = require('../packages/agent/electron/antigravity/historyReader')
+  const { createAgentStreamComposable } = await import('../packages/agent/src/components/agentCommon/composables/createAgentStreamComposable.mjs')
+  const { antigravityActivityLabel } = await import('../packages/agent/src/components/antigravity/utils/toolItemHandlers.mjs')
+  const { parseAgentAskQuestions } = await import('../packages/agent/src/components/agentCommon/utils/askQuestion.js')
+  const { isWriteToolName, isEditToolName, isBashToolName, isReadToolName } = await import('../packages/agent/src/components/agentCommon/utils/toolNameMatchers.mjs')
+
+  let seq = 0
+  const tab = { id: 1, sessionId: 'antigravity-session-tools', cwd: 'D:\\workspace', messages: [], thinking: false }
+  const stream = createAgentStreamComposable({
+    tabs: { value: [tab] },
+    projects: { value: [{ id: 'p1', chats: [tab] }] },
+    scrollBottom() {},
+    saveHistory() {},
+    nextMsgId: () => ++seq,
+    isWriteTool: isWriteToolName,
+    isEditTool: isEditToolName,
+    isBashTool: isBashToolName,
+    isReadTool: isReadToolName,
+    inferToolFailureFromText: () => false,
+    createToolMessage: opts => ({ id: ++seq, role: 'tool', status: opts.status || 'running', ...opts }),
+    trimMessages() {},
+    runtime: {
+      markStreamActivity() {},
+      markTerminalSeen() {},
+      markAbortRequested() {},
+      markTerminalErrorSeen() {},
+      markDone() {},
+    },
+    itemHandlers: ANTIGRAVITY_ITEM_TOOL_HANDLERS,
+    getActivityLabel: antigravityActivityLabel,
+    saveDelay: 60000,
+  })
+
+  const transformer = createAcpSessionTransformer({
+    onEvent: msg => stream.onAgentMessage({ sessionId: tab.sessionId, msg: { ...msg, _runId: 'run-tools' } }),
+  })
+
+  // 1) Live stream: call_mcp_tool (with kind='execute' and completion title='Ran'), run_command (CommandLine + title='Ran'),
+  //    edit_file (Path/Target/Replacement), read_file (/D:/... path + empty completion rawInput), search_web, ask_question, invoke_subagent
+  const liveUpdates = [
+    {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'mcp-send',
+      name: 'call_mcp_tool',
+      kind: 'execute',
+      status: 'in_progress',
+      title: 'MCP Tool orchestrate_send',
+      rawInput: {
+        ServerName: 'mindcraft-orchestrator',
+        ToolName: 'orchestrate_send',
+        Arguments: { session: '调研-区分无效等待与假死', provider: 'antigravity', create: true, prompt: '开始排查' },
+      },
+    },
+    {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'mcp-send',
+      kind: 'execute',
+      title: 'Ran',
+      status: 'completed',
+      rawInput: {},
+      rawOutput: '{"sent":true,"created":true,"provider":"antigravity"}',
+    },
+    {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'cmd-real',
+      name: 'run_command',
+      kind: 'execute',
+      status: 'in_progress',
+      title: 'node --test tests/antigravity-transform.test.cjs',
+      rawInput: { CommandLine: 'node --test tests/antigravity-transform.test.cjs', WaitMsBeforeAsync: 5000, toolSummary: 'Run unit tests' },
+    },
+    {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'cmd-real',
+      kind: 'execute',
+      title: 'Ran',
+      status: 'completed',
+      rawInput: {},
+      rawOutput: 'all tests passed',
+    },
+    {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'edit-1',
+      name: 'edit_file',
+      kind: 'edit',
+      status: 'in_progress',
+      rawInput: { Path: 'D:\\workspace\\src\\app.js', Target: 'const broken = true', Replacement: 'const broken = false' },
+    },
+    {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'edit-1',
+      kind: 'edit',
+      status: 'completed',
+      locations: [{ path: '/D:/workspace/src/app.js' }],
+      rawInput: {},
+      rawOutput: 'Edited 1 occurrence',
+    },
+    {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'ask-1',
+      name: 'ask_question',
+      status: 'in_progress',
+      rawInput: {
+        questions: [{ question: '选择验证范围', options: ['(Recommended) 实时流+历史恢复', '仅实时流'], is_multi_select: true }],
+      },
+    },
+    {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'ask-1',
+      status: 'completed',
+      rawInput: {},
+      rawOutput: 'Selected: (Recommended) 实时流+历史恢复',
+    },
+    {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'sub-1',
+      name: 'invoke_subagent',
+      kind: 'execute',
+      status: 'in_progress',
+      rawInput: { TypeName: 'research', Role: 'Tool Card Auditor', Prompt: 'Verify MCP cards' },
+    },
+    {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'sub-1',
+      kind: 'execute',
+      title: 'Ran',
+      status: 'completed',
+      rawInput: {},
+      rawOutput: 'conversationId: sub-123',
+    },
+  ]
+
+  for (const update of liveUpdates) transformer.write({ sessionId: 'cli-sess', update, phase: 'live' })
+  stream.dispose()
+
+  const [liveMcp, liveCmd, liveEdit, liveAsk, liveSub] = tab.messages
+  assert.equal(liveMcp.rawType, 'mcp_tool_call')
+  assert.equal(liveMcp.toolName, 'mcp_tool')
+  assert.equal(liveMcp.activityLabel, '')
+  assert.equal(liveMcp.serverName, 'mindcraft-orchestrator')
+  assert.equal(liveMcp.mcpToolName, 'orchestrate_send')
+  assert.equal(liveMcp.bashCmd, '')
+  assert.equal(liveMcp.bashCwd, '')
+  assert.equal(resolveToolMeta({ toolName: liveMcp.toolName, rawType: liveMcp.rawType }).group, 'plugin')
+  assert.equal(resolveToolMeta({ toolName: liveMcp.toolName, rawType: liveMcp.rawType }).detailKind, 'generic')
+  assert.deepEqual(JSON.parse(liveMcp.text), {
+    session: '调研-区分无效等待与假死',
+    provider: 'antigravity',
+    create: true,
+    prompt: '开始排查',
+  })
+  assert.match(liveMcp.toolResultContent, /"sent": true/)
+
+  assert.equal(liveCmd.rawType, 'command_execution')
+  assert.equal(liveCmd.toolName, 'shell')
+  assert.equal(liveCmd.activityLabel, '')
+  assert.equal(liveCmd.bashCmd, 'node --test tests/antigravity-transform.test.cjs')
+  assert.equal(liveCmd.bashCwd, 'D:\\workspace')
+  assert.equal(liveCmd.bashOutput, 'all tests passed')
+
+  assert.equal(liveEdit.rawType, 'file_change')
+  assert.equal(liveEdit.filePath, 'D:/workspace/src/app.js')
+  assert.equal(liveEdit._fileChanges.length, 1)
+  assert.match(liveEdit._fileChanges[0].unified_diff, /-const broken = true/)
+  assert.match(liveEdit._fileChanges[0].unified_diff, /\+const broken = false/)
+
+  assert.equal(resolveToolMeta({ toolName: liveAsk.toolName, rawType: liveAsk.rawType }).detailKind, 'question')
+  const parsedQuestions = parseAgentAskQuestions(liveAsk)
+  assert.equal(parsedQuestions.length, 1)
+  assert.equal(parsedQuestions[0].multiSelect, true)
+  assert.deepEqual(parsedQuestions[0].options.map(o => o.label), ['(Recommended) 实时流+历史恢复', '仅实时流'])
+
+  assert.equal(liveSub.toolName, 'invoke_subagent')
+  assert.equal(resolveToolMeta({ toolName: liveSub.toolName, rawType: liveSub.rawType }).group, 'agent')
+  assert.deepEqual(JSON.parse(liveSub.text), {
+    TypeName: 'research',
+    Role: 'Tool Card Auditor',
+    Prompt: 'Verify MCP cards',
+  })
+  assert.equal(liveSub.toolResultContent, 'conversationId: sub-123')
+
+  // 2) Transcript history restoration parity
+  const historyEvents = transcriptRowsToEvents([
+    {
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [
+        {
+          name: 'call_mcp_tool',
+          args: {
+            ServerName: 'mindcraft-orchestrator',
+            ToolName: 'orchestrate_rename_session',
+            Arguments: { session: '8cijqvu8', title: '调研-AGY会话名覆盖' },
+          },
+        },
+        {
+          name: 'run_command',
+          args: { CommandLine: 'Get-ChildItem -Name', WaitMsBeforeAsync: 5000, toolSummary: 'List files' },
+        },
+        {
+          name: 'edit_file',
+          args: {
+            Path: 'D:\\workspace\\multi.js',
+            Edits: [
+              { Target: 'oldA()', Replacement: 'newA()' },
+              { Target: 'oldB()', Replacement: 'newB()' },
+            ],
+          },
+        },
+        {
+          name: 'search_web',
+          args: { query: 'google antigravity acp' },
+        },
+      ],
+    },
+    { step_index: 2, type: 'GENERIC', status: 'DONE', content: '{"renamed":true,"provider":"antigravity"}' },
+    { step_index: 3, type: 'GENERIC', status: 'DONE', content: 'package.json\nsrc' },
+    { step_index: 4, type: 'GENERIC', status: 'DONE', content: 'Applied 2 edits' },
+    { step_index: 5, type: 'GENERIC', status: 'DONE', content: 'Found 3 results' },
+  ])
+
+  let hid = 0
+  const restored = antigravityEventsToMessages(historyEvents, {
+    nextMsgId: () => ++hid,
+    toolMatchers: {
+      isWriteTool: isWriteToolName,
+      isEditTool: isEditToolName,
+      isBashTool: isBashToolName,
+      isReadTool: isReadToolName,
+    },
+    cwd: 'D:\\workspace',
+  })
+
+  assert.equal(restored.length, 4)
+  const [histMcp, histCmd, histEdit, histSearch] = restored
+  assert.equal(histMcp.rawType, 'mcp_tool_call')
+  assert.equal(histMcp.toolName, 'mcp_tool')
+  assert.equal(histMcp.serverName, 'mindcraft-orchestrator')
+  assert.equal(histMcp.mcpToolName, 'orchestrate_rename_session')
+  assert.equal(histMcp.bashCmd, '')
+  assert.deepEqual(JSON.parse(histMcp.text), { session: '8cijqvu8', title: '调研-AGY会话名覆盖' })
+  assert.match(histMcp.toolResultContent, /"renamed": true/)
+
+  assert.equal(histCmd.toolName, 'shell')
+  assert.equal(histCmd.bashCmd, 'Get-ChildItem -Name')
+  assert.equal(histCmd.bashCwd, 'D:\\workspace')
+  assert.equal(histCmd.bashOutput, 'package.json\nsrc')
+
+  assert.equal(histEdit.toolName, 'file_change')
+  assert.equal(histEdit.filePath, 'D:\\workspace\\multi.js')
+  assert.equal(histEdit._fileChanges[0]._diffHunks.length, 2)
+
+  assert.equal(histSearch.toolName, 'search_web')
+  assert.equal(resolveToolMeta({ toolName: histSearch.toolName, rawType: histSearch.rawType }).detailKind, 'webSearch')
+  assert.equal(histSearch.toolResultContent, 'Found 3 results')
+
+  // 3) Real SFC compile + SSR HTML check for modified shared tool card components
+  const { checkStyle, checkTemplate, loadLocales, loadSfc, renderComponent } = await import('./helpers/sfc-ssr.mjs')
+  for (const rel of [
+    'packages/agent/src/components/agentCommon/components/messages/ToolMessageCard.vue',
+    'packages/agent/src/components/agentCommon/components/messages/tools/ToolWebSearch.vue',
+  ]) {
+    const checked = checkTemplate(rel, `agy-card-${path.basename(rel)}`)
+    checkStyle(checked.descriptor, path.resolve(rel), `agy-card-${path.basename(rel)}`)
+  }
+  const locales = loadLocales()
+  const i18nStub = { useI18n: () => ({ t: key => locales.zh?.agent?.[key.replace(/^agent\./, '')] || key }) }
+  const { component: ToolGeneric } = loadSfc(
+    'packages/agent/src/components/agentCommon/components/messages/tools/ToolGeneric.vue',
+    'agy-tool-generic',
+    { 'vue-i18n': i18nStub },
+  )
+  const { buildBashOutputPreview, LARGE_BASH_OUTPUT_CHARS, LARGE_BASH_OUTPUT_LINES } = await import(
+    '../packages/agent/src/components/agentCommon/utils/bashOutputPreview.mjs'
+  )
+  const { component: ToolBash } = loadSfc(
+    'packages/agent/src/components/agentCommon/components/messages/tools/ToolBash.vue',
+    'agy-tool-bash',
+    {
+      'vue-i18n': i18nStub,
+      '../../../utils/bashOutputPreview.mjs': { buildBashOutputPreview, LARGE_BASH_OUTPUT_CHARS, LARGE_BASH_OUTPUT_LINES },
+    },
+  )
+  const { component: ToolMessageCard } = loadSfc(
+    'packages/agent/src/components/agentCommon/components/messages/ToolMessageCard.vue',
+    'agy-tool-card',
+    {
+      '../DiffModal.vue': { render: () => null },
+      '../ToolIcon.vue': { props: ['icon'], render() { return null } },
+      '../ToolStatusBadge.vue': { props: ['status'], render() { return null } },
+      '../../tools/toolMeta.js': { resolveToolMeta },
+      '../../utils/helpers.js': { buildDiffLinesEnhanced: () => [] },
+      '../../utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool },
+      './tools/todoList.mjs': { formatTaskToolInlineSummary },
+      './tools/ToolWrite.vue': { render: () => null },
+      './tools/ToolBash.vue': ToolBash,
+      './tools/ToolRead.vue': { render: () => null },
+      './tools/ToolThinking.vue': { render: () => null },
+      './tools/ToolTodo.vue': { render: () => null },
+      './tools/ToolUpdatePlan.vue': { render: () => null },
+      './tools/ToolWebSearch.vue': { render: () => null },
+      './tools/ToolAskQuestion.vue': { render: () => null },
+      './tools/ToolGeneric.vue': ToolGeneric,
+    },
+  )
+
+  const mcpHtml = await renderComponent(ToolMessageCard, { msg: liveMcp }, { locales })
+  assert.match(mcpHtml, /tool-group-plugin/)
+  assert.match(mcpHtml, /mindcraft-orchestrator\/orchestrate_send/)
+  assert.match(mcpHtml, /session: 调研-区分无效等待与假死/)
+  assert.doesNotMatch(mcpHtml, /bash-panel/)
+  assert.doesNotMatch(mcpHtml, /class="bash-cmd"/)
+
+  const cmdHtml = await renderComponent(ToolMessageCard, { msg: liveCmd }, { locales })
+  assert.match(cmdHtml, /tool-group-terminal/)
+  assert.match(cmdHtml, /tool-name">执行命令</)
+  assert.match(cmdHtml, /\$ node --test tests\/antigravity-transform\.test\.cjs/)
+  assert.match(cmdHtml, /all tests passed/)
+
+  const cmdHtmlEn = await renderComponent(ToolMessageCard, { msg: liveCmd }, { locales, lang: 'en' })
+  assert.match(cmdHtmlEn, /tool-name">Run Command</)
+
+  // 4) Thinking / Steps / MCP / Legacy panel-state activityLabel i18n parity in zh & en + multi-chunk thought streaming
+  const thoughtTab = { id: 2, sessionId: 'antigravity-session-thought', cwd: 'D:\\workspace', messages: [], thinking: false }
+  let tSeq = 0
+  const thoughtStream = createAgentStreamComposable({
+    tabs: { value: [thoughtTab] },
+    projects: { value: [{ id: 'p1', chats: [thoughtTab] }] },
+    scrollBottom() {},
+    saveHistory() {},
+    nextMsgId: () => ++tSeq,
+    isWriteTool: isWriteToolName,
+    isEditTool: isEditToolName,
+    isBashTool: isBashToolName,
+    isReadTool: isReadToolName,
+    inferToolFailureFromText: () => false,
+    createToolMessage: opts => ({ id: ++tSeq, role: 'tool', status: opts.status || 'running', ...opts }),
+    trimMessages() {},
+    runtime: { markStreamActivity() {}, markTerminalSeen() {}, markAbortRequested() {}, markTerminalErrorSeen() {}, markDone() {} },
+    itemHandlers: ANTIGRAVITY_ITEM_TOOL_HANDLERS,
+    getActivityLabel: antigravityActivityLabel,
+    saveDelay: 60000,
+  })
+  const loggedEvents = []
+  const thoughtTransformer = createAcpSessionTransformer({
+    onEvent: msg => {
+      loggedEvents.push(msg)
+      thoughtStream.onAgentMessage({ sessionId: thoughtTab.sessionId, msg: { ...msg, _runId: 'run-thought' } })
+    },
+  })
+  thoughtTransformer.write({
+    sessionId: 'cli-thought',
+    phase: 'live',
+    update: { sessionUpdate: 'agent_thought_chunk', messageId: 'step-199', content: { type: 'text', text: 'Paragraph one.\n\n' } },
+  })
+  thoughtTransformer.write({
+    sessionId: 'cli-thought',
+    phase: 'live',
+    update: { sessionUpdate: 'agent_thought_chunk', messageId: 'step-199', content: { type: 'text', text: 'Paragraph two.' } },
+  })
+  assert.equal(thoughtTab.messages.length, 1)
+  assert.equal(thoughtTab.messages[0].status, 'running')
+  assert.equal(thoughtTab.messages[0].text, 'Paragraph one.\n\nParagraph two.')
+
+  // Entering update_steps tool_call settles thinking card immediately to done
+  thoughtTransformer.write({
+    sessionId: 'cli-thought',
+    phase: 'live',
+    update: {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'steps-1',
+      name: 'update_steps',
+      status: 'in_progress',
+      rawInput: { steps: [{ title: 'Localize titles', status: 'in_progress' }] },
+    },
+  })
+  thoughtStream.dispose()
+
+  const [liveThought, liveSteps] = thoughtTab.messages
+  assert.equal(liveThought.status, 'done', 'thinking card transitions from running to done as soon as tool execution starts')
+  assert.equal(liveThought.text, 'Paragraph one.\n\nParagraph two.')
+
+  // conversation_log hydration of cumulative events must not double-concatenate
+  let logSeq = 0
+  const fromConvLog = antigravityEventsToMessages(loggedEvents, { nextMsgId: () => ++logSeq })
+  assert.equal(fromConvLog[0].text, 'Paragraph one.\n\nParagraph two.')
+  assert.equal(fromConvLog[0].status, 'done')
+
+  const thoughtZh = await renderComponent(ToolMessageCard, { msg: liveThought }, { locales, lang: 'zh' })
+  const thoughtEn = await renderComponent(ToolMessageCard, { msg: liveThought }, { locales, lang: 'en' })
+  assert.match(thoughtZh, /tool-name">思考过程</)
+  assert.match(thoughtEn, /tool-name">Thinking Process</)
+
+  const stepsZh = await renderComponent(ToolMessageCard, { msg: liveSteps }, { locales, lang: 'zh' })
+  const stepsEn = await renderComponent(ToolMessageCard, { msg: liveSteps }, { locales, lang: 'en' })
+  assert.match(stepsZh, /tool-name">更新步骤</)
+  assert.match(stepsEn, /tool-name">Update Steps</)
+
+  const mcpEn = await renderComponent(ToolMessageCard, { msg: liveMcp }, { locales, lang: 'en' })
+  assert.match(mcpHtml, /tool-name">插件</)
+  assert.match(mcpEn, /tool-name">Plugin</)
+
+  // Legacy persisted panel-state messages carrying old hardcoded English activityLabel upgrade to localized labels,
+  // while genuine custom overrides (e.g. WorkBuddy auth failure) remain honored.
+  const legacyRanZh = await renderComponent(ToolMessageCard, { msg: { ...liveCmd, activityLabel: 'Ran' } }, { locales, lang: 'zh' })
+  const legacyThinkZh = await renderComponent(ToolMessageCard, { msg: { ...liveThought, activityLabel: 'Thinking' } }, { locales, lang: 'zh' })
+  const authOverrideZh = await renderComponent(ToolMessageCard, {
+    msg: { role: 'tool', toolName: 'error', rawType: 'error', status: 'error', activityLabel: '鉴权失败（API Key 无效）' },
+  }, { locales, lang: 'zh' })
+  assert.match(legacyRanZh, /tool-name">执行命令</)
+  assert.match(legacyThinkZh, /tool-name">思考过程</)
+  assert.match(authOverrideZh, /tool-name">鉴权失败（API Key 无效）</)
 })

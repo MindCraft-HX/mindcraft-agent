@@ -3,9 +3,13 @@
     <div class="tool-header" @click="msg.expanded = !msg.expanded">
       <ToolIcon :icon="toolMeta.icon" :size="15" />
       <div class="tool-header-main">
-        <span class="tool-name">{{ displayLabel }}</span>
-        <span class="tool-mcp-info" v-if="toolType === 'mcp_tool_call' && msg.mcpToolName">
-          {{ msg.serverName ? `${msg.serverName}/` : '' }}{{ msg.mcpToolName }}
+        <span class="tool-name">{{ getDisplayLabel(k => $t(k)) }}</span>
+        <span
+          class="tool-mcp-info"
+          v-if="toolType === 'mcp_tool_call' && (msg.mcpToolName || msg.serverName)"
+          :title="msg.serverName && msg.mcpToolName ? `${msg.serverName}/${msg.mcpToolName}` : (msg.mcpToolName || msg.serverName)"
+        >
+          {{ msg.serverName && msg.mcpToolName ? `${msg.serverName}/` : '' }}{{ msg.mcpToolName || msg.serverName }}
         </span>
         <span
           v-if="msg.filePath"
@@ -15,6 +19,7 @@
         >{{ msg.filePath }}</span>
         <code class="tool-cmd" v-else-if="msg.bashCmd">{{ msg.bashCmd }}</code>
         <span class="tool-thinking-preview" v-else-if="isThinking && !msg.expanded && thinkingPreview" :title="msg.text">{{ thinkingPreview }}</span>
+        <span class="tool-task-preview" v-else-if="isTaskTrailTool && !msg.expanded && getTaskInlineSummary((k, p) => $t(k, p))" :title="getTaskInlineSummary((k, p) => $t(k, p))">{{ getTaskInlineSummary((k, p) => $t(k, p)) }}</span>
       </div>
       <ToolStatusBadge :status="msg.status" />
       <span class="tool-chevron">{{ msg.expanded ? '▲' : '▼' }}</span>
@@ -63,6 +68,8 @@ import ToolUpdatePlan from './tools/ToolUpdatePlan.vue'
 import ToolWebSearch from './tools/ToolWebSearch.vue'
 import ToolAskQuestion from './tools/ToolAskQuestion.vue'
 import ToolGeneric from './tools/ToolGeneric.vue'
+import { formatTaskToolInlineSummary } from './tools/todoList.mjs'
+import { isInlineCollapsibleTaskTool } from '../../utils/taskPanelState.mjs'
 import { buildDiffLinesEnhanced } from '../../utils/helpers.js'
 
 /** Synchronous parse of unified diff (fallback for modalDiffLines) */
@@ -123,15 +130,25 @@ const showDiffModal = ref(false)
 const toolType = computed(() => String(props.msg.rawType || props.msg.toolName || '').toLowerCase())
 const toolName = computed(() => String(props.msg.toolName || '').toLowerCase())
 const isThinking = computed(() => toolName.value === 'thinking')
+const isTaskTrailTool = computed(() => isInlineCollapsibleTaskTool(props.msg?.toolName))
 
-const toolMeta = computed(() => resolveToolMeta({ toolName: props.msg.toolName, rawType: props.msg.rawType }))
+function getTaskInlineSummary(tFn) {
+  if (!isTaskTrailTool.value) return ''
+  return formatTaskToolInlineSummary(props.msg, tFn)
+}
 
-// Display label: activityLabel > Codex thinking override > toolMeta label
-const displayLabel = computed(() => {
-  if (props.msg?.activityLabel) return String(props.msg.activityLabel)
-  if (isThinking.value) return 'Thinking'
+const toolMeta = computed(() => resolveToolMeta({
+  toolName: props.msg.toolName,
+  rawType: props.msg.rawType,
+  activityLabel: props.msg.activityLabel,
+}))
+
+// Display label: explicit localized override (e.g. auth failure) > toolMeta i18n labelKey > raw fallback
+function getDisplayLabel(tFn) {
+  if (toolMeta.value.overrideLabel) return toolMeta.value.overrideLabel
+  if (toolMeta.value.labelKey && typeof tFn === 'function') return tFn(toolMeta.value.labelKey)
   return toolMeta.value.label
-})
+}
 
 const thinkingPreview = computed(() => {
   if (!isThinking.value) return ''
@@ -161,7 +178,7 @@ const detailProps = computed(() => ({}))
 
 const modalRawContent = computed(() => {
   const name = toolName.value
-  if (['shell', 'bash', 'execute'].includes(name)) return props.msg.bashOutput || ''
+  if (['shell', 'bash', 'execute', 'run_command', 'powershell'].includes(name)) return props.msg.bashOutput || ''
   if (['read_file', 'read'].includes(name)) return props.msg.readContent || ''
   if (toolType.value === 'file_change') return props.msg._fileChanges?.map(fc => fc.unified_diff || '').join('\n') || ''
   if (toolType.value === 'apply_patch') return props.msg._fileChanges?.map(fc => fc.unified_diff || '').join('\n') || ''
@@ -300,10 +317,10 @@ const modalFilePath = computed(() => {
 .tool-name { font-size: 11px; font-weight: 600; color: var(--cc-text); flex-shrink: 0; }
 .tool-status-badge { opacity: 0.86; }
 .tool-mcp-info {
-  font-size: 10px; color: var(--cc-tool-label);
+  font-size: 11px; color: var(--cc-tool-label);
   font-family: 'Cascadia Code', Consolas, monospace;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  max-width: 200px; opacity: 0.7;
+  opacity: 0.85;
 }
 .tool-path {
   font-size: 11px; color: var(--cc-tool-label);
@@ -356,6 +373,11 @@ const modalFilePath = computed(() => {
   font-family: 'Cascadia Code', Consolas, monospace;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   max-width: 240px; opacity: 0.7;
+}
+.tool-task-preview {
+  font-size: 11px; color: var(--cc-text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 480px;
 }
 
 /* Tool group left stripe colors */

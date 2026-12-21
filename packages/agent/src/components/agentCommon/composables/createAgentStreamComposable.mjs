@@ -3,6 +3,12 @@ import { shouldNotifyOnTaskDone } from '../utils/taskDoneNotification.mjs'
 import { sortChatsByRecencyInPlace } from '../utils/chatRecency.mjs'
 import { findChatBySessionId } from '../utils/sessionRouting.mjs'
 import { buildFunctionCallToolState } from '../utils/functionCallToolPreview.mjs'
+import {
+  applyTaskToolEvent,
+  isInlineCollapsibleTaskTool,
+  isTaskToolName,
+  prepareTaskStateForUserTurn,
+} from '../utils/taskPanelState.mjs'
 
 function pushMessage(tab, onNewMessage, msg) {
   tab.messages.push(msg)
@@ -113,6 +119,7 @@ export function createAgentStreamComposable({
       const name = item.name || 'tool'
       const hasArguments = Boolean(item.arguments)
       const args = tryParseJsonObject(item.arguments || '{}') || {}
+      const hasNonEmptyArgs = Object.keys(args).length > 0
       const previewState = buildFunctionCallState({
         toolName: name,
         args,
@@ -122,27 +129,50 @@ export function createAgentStreamComposable({
         isReadTool,
       })
 
-      upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, (existing, isNew) => {
-        if (preserveFunctionCallPreviewWithoutArguments && !isNew && !hasArguments) {
-          return { status: normalizeToolStatus(item.status, isFinal) }
+      const upsertedMsg = upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, (existing, isNew) => {
+        const resultPatch = item.aggregated_output !== undefined
+          ? { toolResultContent: item.aggregated_output || existing?.toolResultContent || '' }
+          : {}
+        const namePatch = (!isNew && name && name !== 'tool' && (!existing?.toolName || existing.toolName === 'tool'))
+          ? {
+              toolName: name,
+              activityLabel: getActivityLabel(name),
+              ...(isInlineCollapsibleTaskTool(name) ? { expanded: false } : {}),
+            }
+          : {}
+        if (
+          preserveFunctionCallPreviewWithoutArguments
+          && !isNew
+          && (!hasArguments || (!hasNonEmptyArgs && existing?.text && existing.text !== '{}'))
+        ) {
+          return { ...namePatch, ...resultPatch, status: normalizeToolStatus(item.status, isFinal) }
         }
+        const nextStatus = normalizeToolStatus(item.status, isFinal)
         return {
-          ...(!isNew ? {} : {
+          ...(!isNew ? namePatch : {
             toolName: name,
             rawType: item.type || name,
             activityLabel: getActivityLabel(name),
             toolUseId,
-            expanded: true,
+            expanded: nextStatus === 'error' ? true : !isInlineCollapsibleTaskTool(name),
             ...previewState,
           }),
           ...(isNew ? {} : previewState),
-          ...(item.aggregated_output !== undefined ? {
-            toolResultContent: item.aggregated_output || '',
-          } : {}),
-          status: normalizeToolStatus(item.status, isFinal),
+          ...resultPatch,
+          status: nextStatus,
           text: JSON.stringify(args, null, 2),
         }
       })
+      const effectiveToolName = (name && name !== 'tool') ? name : (upsertedMsg?.toolName || name)
+      if (isTaskToolName(effectiveToolName)) {
+        applyTaskToolEvent(tab, {
+          toolName: effectiveToolName,
+          toolUseId,
+          input: hasNonEmptyArgs ? args : (upsertedMsg?.text || null),
+          output: item.aggregated_output || null,
+          sourceMessageId: upsertedMsg?.id ?? null,
+        })
+      }
       applyResolvedToolError(tab, toolUseId, item, name)
       return
     }
@@ -155,7 +185,7 @@ export function createAgentStreamComposable({
 
     const toolName = typeof handler.toolName === 'function' ? handler.toolName(item) : handler.toolName
     const toolUseId = scopedToolUseId(item.call_id || item.id)
-    upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, (existing, isNew) => {
+    const upsertedHandlerMsg = upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, (existing, isNew) => {
       const baseProps = isNew ? handler.baseProps(item, tab) : {}
       const mergeProps = handler.mergeProps(item, existing)
       const status = handler.status(item, isFinal)
@@ -168,6 +198,17 @@ export function createAgentStreamComposable({
         status,
       }
     })
+    if (isTaskToolName(toolName)) {
+      applyTaskToolEvent(tab, {
+        toolName,
+        toolUseId,
+        input: upsertedHandlerMsg?.todoItems
+          ? { todos: upsertedHandlerMsg.todoItems }
+          : (upsertedHandlerMsg?.text || null),
+        output: upsertedHandlerMsg?.toolResultContent || null,
+        sourceMessageId: upsertedHandlerMsg?.id ?? null,
+      })
+    }
 
     if (isFinal && handler.onFinal) {
       const msg = tab.messages.find(m => m.role === 'tool' && m.toolUseId === toolUseId)
@@ -234,6 +275,7 @@ export function createAgentStreamComposable({
         ? content.map(b => (b?.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('')
         : ''
       if (text.trim()) {
+        prepareTaskStateForUserTurn(tab)
         tab.currentAssistantId = null
         pushMessage(tab, onNewMessage, {
           id: nextMsgId(),

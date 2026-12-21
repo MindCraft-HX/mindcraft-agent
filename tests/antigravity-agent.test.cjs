@@ -60,7 +60,16 @@ class FakeTransport extends EventEmitter {
     if (!options.tolerant && this.ignoredSelections.length) throw Object.assign(new Error('not offered'), { code: 'AGY_INVALID_SELECTION' })
     return { ...capabilities(), ignored }
   }
+  async connect() { return true }
   getCapabilities() { return capabilities() }
+  async setMode(modeId) { this.modeId = modeId; return {} }
+  async setModel(modelId) { this.modelId = modelId; return {} }
+  async setConfigOption(configId, value) {
+    this.configCalls = this.configCalls || []
+    this.configCalls.push({ configId, value })
+    return { configOptions: capabilities().configOptions }
+  }
+  async listSessions() { return this.manager.listedSessions || [] }
   async prompt(blocks) {
     this.promptBlocks = blocks
     if (this.promptImpl) return this.promptImpl(blocks)
@@ -78,7 +87,7 @@ class FakeTransport extends EventEmitter {
 }
 
 class FakeManager {
-  constructor() { this.transports = new Map(); this.closeImpl = null; this.unblocked = []; this.ignoredSelections = [] }
+  constructor() { this.transports = new Map(); this.closeImpl = null; this.unblocked = []; this.ignoredSelections = []; this.listedSessions = [] }
   acquire(chatKey, options) {
     if (!this.transports.has(chatKey)) this.transports.set(chatKey, new FakeTransport(options, this))
     else this.transports.get(chatKey).options = options
@@ -100,13 +109,14 @@ function memoryConf() {
   return { get: (key, fallback) => values.has(key) ? values.get(key) : fallback, set: (key, value) => values.set(key, value), values }
 }
 
-function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode = '', loginHostFactory, getFullEnvImpl, probeLoginStatusImpl, logoutImpl, authWindowOpenerFactory, ignoredSelections = [], manager: providedManager = null, getOrchestrationEnabled, orchestratorBridgeFactory } = {}) {
+function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode = '', loginHostFactory, getFullEnvImpl, probeLoginStatusImpl, logoutImpl, authWindowOpenerFactory, ignoredSelections = [], manager: providedManager = null, getOrchestrationEnabled, orchestratorBridgeFactory, userDataDir: providedUserDataDir = '' } = {}) {
   const manager = providedManager || new FakeManager()
   if (closeImpl) manager.closeImpl = closeImpl
   manager.ignoredSelections = ignoredSelections
   const conf = memoryConf()
   if (authMode) conf.set('antigravityAuthMode', authMode)
-  const runtimeConfig = createAntigravityRuntimeConfig({ conf, repository: { read: async () => null, write: async () => ({ ok: true }) }, userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'agy-agent-')) })
+  const sharedUserDataDir = providedUserDataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'agy-user-'))
+  const runtimeConfig = createAntigravityRuntimeConfig({ conf, repository: { read: async () => null, write: async () => ({ ok: true }) }, userDataDir: sharedUserDataDir })
   const originalRead = runtimeConfig.readRequestRuntime
   runtimeConfig.readRequestRuntime = async () => ({ ...await originalRead(), apiKey: 'secret', baseUrl: 'https://proxy.invalid', ...runtime })
   const pushed = []
@@ -118,7 +128,7 @@ function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode
     getCapabilities: async () => ({ compatible: true, missing: [], version: '1.5.31', capabilities: {} }),
     checkReadiness: async () => ({ ready: true }),
     getFullEnvImpl: getFullEnvImpl || (() => ({})),
-    userDataDir: () => fs.mkdtempSync(path.join(os.tmpdir(), 'agy-user-')),
+    userDataDir: () => sharedUserDataDir,
     conversationLogFactory: ({ filePath }) => ({
       filePath,
       append: async event => { logEntries.push(event); return { written: 1 } },
@@ -287,7 +297,7 @@ test('agent: a selection the session does not offer no longer blocks the turn; a
   await h.agent.resetAntigravityRuntime()
 })
 
-test('agent: an API Key channel without a stored thought level gets an explicit default (high); a chosen level wins; account mode gets none', async () => {
+test('agent: API Key and Account modes without a stored thought level both get explicit default (high); a chosen level wins', async () => {
   // 新会话 CLI 默认 gemini-3.1-pro · low，只换型号会停在 low（AGY 默认型号查证报告 §4.2 第 2 条）。
   const { ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL } = require('../packages/agent/electron/antigravity/sessionModels')
   assert.equal(ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL, 'high')
@@ -325,12 +335,12 @@ test('agent: an API Key channel without a stored thought level gets an explicit 
   assert.equal(third.defaultThoughtLevel, 'high', 'the default is passed along but only applies when no level is set')
   await stored.agent.resetAntigravityRuntime()
 
-  // 账号登录：目录由 CLI 和账号决定，不给默认值
+  // 账号登录：未显式指定时同样下发默认 high（模型不支持时由 applySelections 容忍跳过）
   const account = harness({ authMode: 'account' })
   account.agent.setupAntigravityHandlers({ ipcMain })
   const fourth = await run(account, 'antigravity-session-account')
   assert.equal(fourth.thoughtLevel, '')
-  assert.equal(fourth.defaultThoughtLevel, '')
+  assert.equal(fourth.defaultThoughtLevel, 'high')
   await account.agent.resetAntigravityRuntime()
 })
 
@@ -348,13 +358,13 @@ test('agent: default callback permission is answered through IPC; cancel resolve
     }
     transport.options.onPermissionRequest(request)
   })
-  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission', cwd: process.cwd(), prompt: 'write', runMode: 'accept-edits', permissionPolicy: 'callback' })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission', cwd: process.cwd(), prompt: 'write', runMode: 'default', permissionPolicy: 'callback' })
   const permission = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission')
   assert.ok(permission)
-  assert.equal(permission.payload.request.toolCall.name, 'run_command', 'an upstream execute request still reaches the UI callback in accept-edits mode')
+  assert.equal(permission.payload.request.toolCall.name, 'run_command', 'an upstream execute request reaches the UI callback in default (ask) mode')
   assert.equal(permission.payload.request.toolCall.kind, 'execute', 'the permission category from ACP is preserved for the UI card')
   assert.equal(permission.payload.expired, undefined)
-  assert.equal(h.manager.get('antigravity-session-permission').selections[0].runMode, 'accept-edits')
+  assert.equal(h.manager.get('antigravity-session-permission').selections[0].runMode, 'default')
   assert.equal(h.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_DONE && item.payload.sessionId === 'antigravity-session-permission'), false, 'default write remains pending until the user chooses')
   const response = await h.invoke(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, { sessionId: 'antigravity-session-permission', requestId: 'req-1', optionId: 'allow' })
   assert.equal(response.ok, true)
@@ -387,7 +397,7 @@ test('agent: host auto approves commands, third-party MCP and outside-workspace 
       toolCall: { toolCallId: 'file', name: 'write_file', kind: 'edit', rawInput: { Path: 'D:/outside-host-auto.txt', content: 'x' } },
     },
     {
-      name: 'legacy-auto-approve', payload: { runMode: 'accept-edits', autoApprove: true }, expectedMode: 'accept-edits',
+      name: 'legacy-auto-approve', payload: { runMode: 'accept-edits', autoApprove: true }, expectedMode: 'auto',
       toolCall: { toolCallId: 'legacy', name: 'run_command', kind: 'execute', rawInput: { command: 'whoami' } },
     },
   ]
@@ -888,6 +898,315 @@ test('agent: AGY runtime default run mode is host auto while explicit native mod
   assert.equal((await config.readRequestRuntime()).runMode, 'auto')
   await config.writeApiConfig({ runMode: 'default' })
   assert.equal((await config.readRequestRuntime()).runMode, 'default', 'explicit default is preserved')
+  await config.writeApiConfig({ runMode: 'plan' })
+  assert.equal((await config.readRequestRuntime()).runMode, 'plan', 'account mode preserves an explicit plan selection')
   await config.writeApiConfig({ runMode: 'accept-edits' })
-  assert.equal((await config.readRequestRuntime()).runMode, 'accept-edits', 'account mode preserves an explicit native selection')
+  assert.equal((await config.readRequestRuntime()).runMode, 'auto', 'legacy accept-edits normalizes to host auto')
+})
+
+test('agent: unrenamed session accepts AGY auto-title, while orchestrate_rename_session locks Chinese title across resumed session_info_update and scan', async () => {
+  const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-title-lock-'))
+  const orchestrator = require('../packages/agent/electron/shared/orchestrator')
+  const { getDb } = require('../packages/agent/electron/db')
+  const { getSession } = require('../packages/agent/electron/sessionRepository')
+  orchestrator._internal.setDbUserDataDirForTest(userDir)
+  orchestrator._internal.clearOrchestratedTargetsForTest()
+
+  const h = harness({ userDataDir: userDir })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  orchestrator.registerOrchestratorProvider('antigravity', h.agent.orchestrationDeps)
+
+  const chatKey = 'antigravity-session-d6fkr9q8'
+  const cliId = capabilities().sessionId
+  try {
+    // 1) 普通未改名会话首轮：正常放行 AGY 自动生成的英文标题 session_info_update
+    const t1Transport = h.manager.acquire(chatKey, { runtime: {} })
+    t1Transport.promptImpl = async () => {
+      t1Transport.emit('sessionUpdate', {
+        sessionId: cliId,
+        phase: 'live',
+        update: { sessionUpdate: 'session_info_update', title: 'Unified Agent Task Panel Architecture' },
+      })
+      return { stopReason: 'end_turn' }
+    }
+    await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId: chatKey,
+      cwd: process.cwd(),
+      prompt: 'first turn',
+    })
+    await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, chatKey)
+    const t1SessionInfos = h.pushed.filter(item => (
+      item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE
+      && item.payload.sessionId === chatKey
+      && item.payload.msg?.subtype === 'session_info'
+    ))
+    assert.equal(t1SessionInfos.length, 1, 'unrenamed session must still receive AGY auto title')
+    assert.equal(t1SessionInfos[0].payload.msg.title, 'Unified Agent Task Panel Architecture')
+
+    // 2) 指挥官调用 orchestrate_rename_session 改为中文标题
+    h.manager.listedSessions = [{ sessionId: cliId, title: 'Unified Agent Task Panel Architecture', cwd: process.cwd() }]
+    const renamed = await orchestrator.dispatchOrchestratorTool('orchestrate_rename_session', {
+      session: 'd6fkr9q8',
+      title: '调研-统一置顶任务面板',
+      provider: 'antigravity',
+    }, {
+      cwd: process.cwd(),
+      provider: 'antigravity',
+      commander: { provider: 'antigravity', chatKey: 'cmd-1', cwd: process.cwd() },
+    })
+    assert.equal(renamed.isError, false, renamed.content[0].text)
+    assert.equal(h.agent.__state.lockedTitles.get(chatKey), '调研-统一置顶任务面板')
+
+    // 3) 第二轮续跑（session/load -> session/prompt）AGY 再次推送初始英文标题 session_info_update，必须 100% 拦截
+    h.pushed.length = 0
+    const t2Transport = h.manager.acquire(chatKey, { runtime: {} })
+    t2Transport.promptImpl = async () => {
+      t2Transport.emit('sessionUpdate', {
+        sessionId: cliId,
+        phase: 'live',
+        update: { sessionUpdate: 'session_info_update', title: 'Unified Agent Task Panel Archit' },
+      })
+      return { stopReason: 'end_turn' }
+    }
+    await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId: chatKey,
+      cwd: process.cwd(),
+      cliSessionId: cliId,
+      prompt: 'resume second turn',
+    })
+    await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, chatKey)
+    const t2SessionInfos = h.pushed.filter(item => (
+      item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE
+      && item.payload.sessionId === chatKey
+      && item.payload.msg?.subtype === 'session_info'
+    ))
+    assert.equal(t2SessionInfos.length, 0, 'resumed turn must block AGY English session_info_update after user rename')
+
+    // 4) 侧栏扫描、编排列表与 SQLite 均保持中文用户标题不回退
+    h.manager.listedSessions = [{ sessionId: cliId, title: 'Unified Agent Task Panel Archit', cwd: process.cwd() }]
+    const { sessions: scanned } = await h.invoke(ANTIGRAVITY_CHANNELS.SCAN_SESSIONS, { cwd: process.cwd() })
+    assert.equal(scanned.length, 1)
+    assert.equal(scanned[0].title, '调研-统一置顶任务面板')
+    assert.equal(scanned[0].titleSource, 'user')
+    assert.equal(scanned[0]._userRenamed, true)
+
+    const listed = await orchestrator.dispatchOrchestratorTool('orchestrate_list_sessions', {
+      provider: 'antigravity',
+    }, {
+      cwd: process.cwd(),
+      provider: 'antigravity',
+      commander: { provider: 'antigravity', chatKey: 'cmd-1', cwd: process.cwd() },
+    })
+    const listedBody = JSON.parse(listed.content[0].text)
+    assert.equal(listedBody.sessions[0].title, '调研-统一置顶任务面板')
+
+    const db = await getDb({ userDataDir: userDir })
+    const dbRow = getSession(db, chatKey, { registryFallback: false })
+    assert.equal(dbRow?.title, '调研-统一置顶任务面板')
+    assert.equal(dbRow?.titleSource, 'user')
+  } finally {
+    await h.agent.resetAntigravityRuntime()
+    orchestrator._internal.clearOrchestratedTargetsForTest()
+    fs.rmSync(userDir, { recursive: true, force: true })
+  }
+})
+
+test('agent: sidebar draft rename before first send and legacy panel-state manual rename survive first binding, restart scan, and resume', async () => {
+  const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-draft-rename-'))
+  const { getDb, persistDb } = require('../packages/agent/electron/db')
+  const { findByProviderScan, getSession, setSessionTitle } = require('../packages/agent/electron/sessionRepository')
+  const cliId = capabilities().sessionId
+  const legacyCliId = '22222222-2222-4222-8222-222222222222'
+  const draftChatKey = 'chat-draft-before-send'
+
+  const h1 = harness({ userDataDir: userDir })
+  h1.agent.setupAntigravityHandlers({ ipcMain })
+  try {
+    // 1) 草稿态先在侧栏改名（尚无 cliSessionId），随后发首条消息拿到 cliSessionId 且收到英文 session_info_update
+    const db = await getDb({ userDataDir: userDir })
+    const setDraft = setSessionTitle(db, draftChatKey, '草稿先改中文名', {
+      agent: 'antigravity',
+      cwd: process.cwd(),
+    })
+    assert.equal(setDraft.ok, true)
+    await persistDb()
+
+    const t1 = h1.manager.acquire(draftChatKey, { runtime: {} })
+    t1.promptImpl = async () => {
+      t1.emit('sessionUpdate', {
+        sessionId: cliId,
+        phase: 'live',
+        update: { sessionUpdate: 'session_info_update', title: 'Auto Draft English Title' },
+      })
+      return { stopReason: 'end_turn' }
+    }
+    await h1.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId: draftChatKey,
+      cwd: process.cwd(),
+      prompt: 'send draft first message',
+    })
+    await waitFor(h1.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, draftChatKey)
+    assert.equal(
+      h1.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE && item.payload.msg?.subtype === 'session_info'),
+      false,
+      'pre-renamed draft must block AGY auto title on first turn',
+    )
+    const boundRecord = getSession(db, draftChatKey, { registryFallback: false })
+    assert.equal(boundRecord?.title, '草稿先改中文名')
+    assert.equal(boundRecord?.titleSource, 'user')
+    assert.equal(boundRecord?.provider?.cliSessionId, cliId)
+
+    // 2) 写入存量 panel-state.json（模拟历史版本只写了 _userRenamed: true 未写 SQLite）
+    await h1.invoke(ANTIGRAVITY_CHANNELS.SAVE_CODE_PANEL_STATE, {
+      projects: [{
+        id: 'proj-1',
+        cwd: process.cwd(),
+        chats: [{
+          id: 'c-legacy',
+          sessionId: 'chat-legacy-manual',
+          cliSessionId: legacyCliId,
+          name: '存量手动改名会话',
+          _userRenamed: true,
+        }],
+      }],
+    })
+    await h1.agent.resetAntigravityRuntime()
+
+    // 3) 模拟重启后全新 agent 实例：LOAD_CODE_PANEL_STATE 自动回填 SQLite + 扫描与续跑均保持中文名
+    const h2 = harness({ userDataDir: userDir })
+    h2.agent.setupAntigravityHandlers({ ipcMain })
+    try {
+      const loadedState = await h2.invoke(ANTIGRAVITY_CHANNELS.LOAD_CODE_PANEL_STATE)
+      assert.equal(loadedState.projects[0].chats[0].name, '存量手动改名会话')
+      const backfilled = findByProviderScan(db, 'antigravity', { cliSessionId: legacyCliId })
+      assert.equal(backfilled?.title, '存量手动改名会话')
+      assert.equal(backfilled?.titleSource, 'user')
+
+      h2.manager.listedSessions = [
+        { sessionId: cliId, title: 'Auto Draft English Title', cwd: process.cwd() },
+        { sessionId: legacyCliId, title: 'Legacy English Title', cwd: process.cwd() },
+      ]
+      const { sessions: scanned } = await h2.invoke(ANTIGRAVITY_CHANNELS.SCAN_SESSIONS, { cwd: process.cwd() })
+      const byCli = new Map(scanned.map(item => [item.cliSessionId, item]))
+      assert.equal(byCli.get(cliId)?.title, '草稿先改中文名')
+      assert.equal(byCli.get(cliId)?.titleSource, 'user')
+      assert.equal(byCli.get(legacyCliId)?.title, '存量手动改名会话')
+      assert.equal(byCli.get(legacyCliId)?.titleSource, 'user')
+
+      // 即使重启后渲染端用不同 chatKey 带着 cliSessionId 续跑，也依然能通过 provider 绑定识别并拦截英文名
+      const resumed = h2.manager.acquire('chat-reopened-key', { runtime: {} })
+      resumed.promptImpl = async () => {
+        resumed.emit('sessionUpdate', {
+          sessionId: cliId,
+          phase: 'live',
+          update: { sessionUpdate: 'session_info_update', title: 'Auto Draft English Title' },
+        })
+        return { stopReason: 'end_turn' }
+      }
+      await h2.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+        sessionId: 'chat-reopened-key',
+        cwd: process.cwd(),
+        cliSessionId: cliId,
+        prompt: 'resume after restart',
+      })
+      await waitFor(h2.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'chat-reopened-key')
+      assert.equal(
+        h2.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE && item.payload.msg?.subtype === 'session_info'),
+        false,
+        'resumed turn after restart must still block English session_info_update',
+      )
+    } finally {
+      await h2.agent.resetAntigravityRuntime()
+    }
+  } finally {
+    await h1.agent.resetAntigravityRuntime()
+    fs.rmSync(userDir, { recursive: true, force: true })
+  }
+})
+
+test('agent: orchestrated dispatch and report wakeups preserve per-chatKey model & thoughtLevel and inherit commander selections on new subsessions', async () => {
+  const h = harness({ authMode: 'account' })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  try {
+    // 1) Commander starts on explicit gemini-4-neon + xhigh
+    await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId: 'agy-commander',
+      cwd: process.cwd(),
+      prompt: 'plan tasks',
+      model: 'gemini-4-neon',
+      thoughtLevel: 'xhigh',
+    })
+    await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'agy-commander')
+    assert.equal(h.manager.get('agy-commander').selections[0].model, 'gemini-4-neon')
+    assert.equal(h.manager.get('agy-commander').selections[0].thoughtLevel, 'xhigh')
+
+    // 2) Newly dispatched orchestrated worker without explicit model/thoughtLevel inherits commander's selection instead of falling back to low
+    const deps = h.agent.orchestrationDeps
+    await deps.runProgrammaticQuery({
+      sessionId: 'agy-worker-1',
+      cwd: process.cwd(),
+      prompt: 'inspect module A',
+      runMode: 'auto',
+      _orchestration: {
+        by: 'agy-commander',
+        target: { title: 'Worker 1', cliSessionId: '', filePath: '' },
+      },
+    })
+    await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'agy-worker-1')
+    const workerSel1 = h.manager.get('agy-worker-1').selections[0]
+    assert.equal(workerSel1.model, 'gemini-4-neon')
+    assert.equal(workerSel1.thoughtLevel, 'xhigh')
+
+    // 3) User switches commander via SET_CONFIG_OPTION to gemini-4-carbon + medium while idle; completion report wakeup preserves it
+    await h.invoke(ANTIGRAVITY_CHANNELS.SET_CONFIG_OPTION, {
+      sessionId: 'agy-commander',
+      configId: 'model',
+      value: 'gemini-4-carbon',
+    })
+    await h.invoke(ANTIGRAVITY_CHANNELS.SET_CONFIG_OPTION, {
+      sessionId: 'agy-commander',
+      configId: 'thought_level',
+      value: 'medium',
+    })
+    h.pushed.length = 0
+    await deps.runProgrammaticQuery({
+      sessionId: 'agy-commander',
+      cwd: process.cwd(),
+      prompt: '【编排汇报】Worker 1 已完成',
+      runMode: 'auto',
+      _orchestration: {
+        by: 'orchestration-report',
+        report: true,
+        target: { title: 'Commander', cliSessionId: '11111111-1111-4111-8111-111111111111', filePath: '' },
+      },
+    })
+    await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'agy-commander')
+    const commanderWakeupSel = h.manager.get('agy-commander').selections.at(-1)
+    assert.equal(commanderWakeupSel.model, 'gemini-4-carbon')
+    assert.equal(commanderWakeupSel.thoughtLevel, 'medium')
+
+    // 4) Unstarted tab pre-configured via SET_CONFIG_OPTION (not_running_session) also remembers selections when dispatched
+    const preRes = await h.invoke(ANTIGRAVITY_CHANNELS.SET_CONFIG_OPTION, {
+      sessionId: 'agy-preselected-worker',
+      configId: 'thought_level',
+      value: 'medium',
+    })
+    assert.equal(preRes.ok, false)
+    await deps.runProgrammaticQuery({
+      sessionId: 'agy-preselected-worker',
+      cwd: process.cwd(),
+      prompt: 'run with preselected effort',
+      runMode: 'auto',
+      _orchestration: {
+        by: 'agy-commander',
+        target: { title: 'Preselected Worker', cliSessionId: '', filePath: '' },
+      },
+    })
+    await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'agy-preselected-worker')
+    const preWorkerSel = h.manager.get('agy-preselected-worker').selections[0]
+    assert.equal(preWorkerSel.model, 'gemini-4-carbon')
+    assert.equal(preWorkerSel.thoughtLevel, 'medium')
+  } finally {
+    await h.agent.resetAntigravityRuntime()
+  }
 })

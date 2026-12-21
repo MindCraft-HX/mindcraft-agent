@@ -189,6 +189,9 @@ export function createNewCodexChat(project = null) {
   const defaults = codexRuntime.lastDefaults || {}
   const configDefaults = codexRuntime.configDefaults || {}
   const effort = normalizeCodexReasoningEffort(defaults.effort || defaults.reasoningEffort || defaults.thoughtLevel) || null
+  const sandboxMode = migrateSandboxValue(configDefaults.defaultSandboxMode) === 'read-only'
+    ? 'read-only'
+    : 'danger-full-access'
   return {
     id,
     name: t('chat.newChat'),
@@ -204,8 +207,8 @@ export function createNewCodexChat(project = null) {
     model: String(defaults.model || '').trim() || null,
     reasoningEffort: effort,
     effort,
-    runMode: 'danger-full-access',
-    sandboxMode: migrateSandboxValue(configDefaults.defaultSandboxMode) || 'danger-full-access',
+    runMode: sandboxMode,
+    sandboxMode,
     networkAccessEnabled: configDefaults.defaultNetworkAccess !== false,
     webSearchMode: ['disabled', 'cached', 'live'].includes(configDefaults.defaultWebSearch) ? configDefaults.defaultWebSearch : 'disabled',
     _thinkingStart: null,

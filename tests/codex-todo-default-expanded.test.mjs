@@ -44,7 +44,7 @@ function createHarness() {
   return { tab, stream }
 }
 
-test('todo_list tool message defaults to expanded', () => {
+test('todo_list tool message defaults to collapsed inline trail and syncs sticky taskState', () => {
   const { tab, stream } = createHarness()
 
   stream.onAgentMessage({
@@ -57,7 +57,7 @@ test('todo_list tool message defaults to expanded', () => {
         status: 'in_progress',
         items: [
           { id: 'a', content: 'Investigate diff rendering', status: 'completed' },
-          { id: 'b', content: 'Fix planning default expansion', status: 'in_progress' },
+          { id: 'b', content: 'Collapse inline todo trail', status: 'in_progress' },
         ],
       },
     },
@@ -66,6 +66,8 @@ test('todo_list tool message defaults to expanded', () => {
   const toolMessage = tab.messages.find(msg => msg.role === 'tool')
   assert.ok(toolMessage)
   assert.equal(toolMessage.toolName, 'todo_list')
-  assert.equal(toolMessage.expanded, true)
+  assert.equal(toolMessage.expanded, false)
   assert.equal(toolMessage.status, 'running')
+  assert.equal(tab.taskState?.visible, true)
+  assert.equal(tab.taskState?.todos?.length, 2)
 })

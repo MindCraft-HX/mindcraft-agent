@@ -1,5 +1,5 @@
 <template>
-  <span class="tool-status-badge" :class="[`badge-${status}`]" aria-label="工具状态">
+  <span class="tool-status-badge" :class="[`badge-${status}`]" :aria-label="label">
     <!-- running: pulsing dot -->
     <span v-if="status === 'running'" class="badge-dot" aria-hidden="true"></span>
     <!-- pending: bolt icon (simplified) -->
@@ -33,15 +33,15 @@ const props = defineProps({
 
 const { t } = useI18n()
 
-const labels = {
-  running: t('tool.running'),
-  pending: t('tool.pending'),
-  done: t('tool.done'),
-  denied: t('tool.denied'),
-  error: t('tool.error'),
+const STATUS_KEYS = {
+  running: 'tool.running',
+  pending: 'tool.pending',
+  done: 'tool.done',
+  denied: 'tool.denied',
+  error: 'tool.error',
 }
 
-const label = computed(() => labels[props.status] || props.status)
+const label = computed(() => (STATUS_KEYS[props.status] ? t(STATUS_KEYS[props.status]) : props.status))
 </script>
 
 <style scoped>

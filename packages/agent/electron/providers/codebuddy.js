@@ -72,7 +72,7 @@ module.exports = registerProvider({
       values: ['auto', 'readonly'],
       default: 'auto',
       payloadField: 'permissionMode',
-      intentMap: { auto: 'auto', ask: 'readonly', 'accept-edits': 'auto', plan: 'readonly' },
+      intentMap: { auto: 'auto', ask: 'readonly', plan: 'readonly' },
       descriptions: { auto: '自动执行（CLI -y）', readonly: '只读/逐步确认（plan 也映射为此项）' },
     },
     supportsInterrupt: false,

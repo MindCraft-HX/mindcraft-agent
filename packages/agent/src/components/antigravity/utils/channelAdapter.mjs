@@ -4,7 +4,7 @@
 import { genericRead, genericWrite, validateChannelDraft } from '../../agentCommon/utils/channelFormDraft.mjs'
 import { toModelIds } from '../../agentCommon/utils/channelFormModel.mjs'
 
-export const ANTIGRAVITY_RUN_MODES = Object.freeze(['auto', 'accept-edits', 'default', 'plan'])
+export const ANTIGRAVITY_RUN_MODES = Object.freeze(['auto', 'default', 'plan'])
 
 function cloneJson(value) {
   if (value == null || typeof value !== 'object') return value

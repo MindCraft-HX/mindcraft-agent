@@ -54,7 +54,7 @@ const PUBLIC_MANIFEST = {
     'historyHelpers.mjs', 'historyHydration.mjs', 'historyHydrationAuthority.mjs', 'chatRecency.mjs',
   ],
   'Task Surface（任务条、技能、插件、会话指令、编排）': [
-    'TopDock.vue', 'OrchestratorPanel.vue', 'AgentPicker.vue',
+    'TopDock.vue', 'TaskPanel.vue', 'taskPanelState.mjs', 'OrchestratorPanel.vue', 'AgentPicker.vue',
     'ManagePlugins.vue', 'ManageSkills.vue', 'SessionInstructionDialog.vue', 'useSessionInstruction.js',
     'GitChangesDrawer.vue', 'GitUnifiedDiffView.vue', 'useGitWorkspaceChanges.js', 'orchestrationMaterialization.mjs',
   ],

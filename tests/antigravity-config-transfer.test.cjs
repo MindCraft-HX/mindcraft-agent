@@ -47,7 +47,7 @@ const LATEST_SETTINGS = {
 }
 const PROVIDER = {
   name: 'Team Antigravity', key: FAKE_KEY, url: URL, model: MODEL,
-  thoughtLevel: 'high', runMode: 'accept-edits', noProxy: false,
+  thoughtLevel: 'high', runMode: 'plan', noProxy: false,
   website: 'https://antigravity.google', note: 'fixture note',
   settingsConfig: LATEST_SETTINGS,
   models: LATEST_SETTINGS.gateway.models,
@@ -55,7 +55,7 @@ const PROVIDER = {
     authBinding: { source: 'managed_account', authProvider: 'future_auth', accountId: 'fixture-account' },
     futureMeta: { keep: true },
     api_key: 'meta-fixture-secret',
-    mindcraft: { thoughtLevel: 'high', runMode: 'accept-edits', noProxy: false, futurePreference: 'keep' },
+    mindcraft: { thoughtLevel: 'high', runMode: 'plan', noProxy: false, futurePreference: 'keep' },
   },
 }
 
@@ -83,7 +83,7 @@ test('Antigravity exports latest agy settings and redacts every credential witho
   assert.equal(rawSettings.env.GEMINI_API_KEY, FAKE_KEY)
   assert.equal(Object.hasOwn(rawSettings, 'thoughtLevel'), false)
   assert.equal(rawMeta.mindcraft.thoughtLevel, 'high')
-  assert.equal(rawMeta.mindcraft.runMode, 'accept-edits')
+  assert.equal(rawMeta.mindcraft.runMode, 'plan')
   assert.equal(rawMeta.mindcraft.noProxy, false)
   assert.equal(countOccurrences(fullSql, FAKE_KEY), 1, 'the auto-projected Google header must not duplicate the key')
   const full = parseWithTempIds(fullSql)
@@ -95,7 +95,7 @@ test('Antigravity exports latest agy settings and redacts every credential witho
   assert.equal(imported.config.url, URL)
   assert.equal(imported.config.model, MODEL)
   assert.equal(imported.config.thoughtLevel, 'high')
-  assert.equal(imported.config.runMode, 'accept-edits')
+  assert.equal(imported.config.runMode, 'plan')
   assert.equal(imported.config.noProxy, false)
   assert.deepEqual(imported.config.models, LATEST_SETTINGS.gateway.models)
   assert.equal(imported.metadata.website, PROVIDER.website)
@@ -124,7 +124,7 @@ test('Antigravity exports latest agy settings and redacts every credential witho
     assert.equal(Object.hasOwn(settings, field), false, `${field} must not leak into settings_config`)
   }
   assert.equal(imported.metadata.mindcraft.thoughtLevel, 'high')
-  assert.equal(imported.metadata.mindcraft.runMode, 'accept-edits')
+  assert.equal(imported.metadata.mindcraft.runMode, 'plan')
   assert.equal(imported.metadata.mindcraft.noProxy, false)
   assert.equal(imported.metadata.mindcraft.futurePreference, 'keep')
 
@@ -141,7 +141,7 @@ test('Antigravity exports latest agy settings and redacts every credential witho
   assert.equal(redacted.config.settingsConfig.gateway.customHeaders['x-team'], 'keep-header')
   assert.equal(redacted.config.settingsConfig.env.FUTURE_ENV, 'keep-env')
   assert.equal(redacted.config.thoughtLevel, 'high')
-  assert.equal(redacted.config.runMode, 'accept-edits')
+  assert.equal(redacted.config.runMode, 'plan')
   assert.equal(redacted.config.noProxy, false)
 })
 
@@ -159,8 +159,11 @@ test('latest agy import and legacy flat antigravity import both produce structur
     .toAntigravityRuntime({ settingsConfig: LATEST_SETTINGS, meta: PROVIDER.meta })
   assert.deepEqual(runtime, {
     apiKey: FAKE_KEY, baseUrl: URL, model: MODEL,
-    thoughtLevel: 'high', runMode: 'accept-edits', noProxy: false, authMode: 'apiKey',
+    thoughtLevel: 'high', runMode: 'plan', noProxy: false, authMode: 'apiKey',
   })
+  const legacyAcceptEdits = require('../packages/agent/electron/db/providerStorage/antigravityShape')
+    .toAntigravityRuntime({ settingsConfig: LATEST_SETTINGS, meta: { mindcraft: { runMode: 'accept-edits' } } })
+  assert.equal(legacyAcceptEdits.runMode, 'auto', 'legacy accept-edits in stored provider metadata normalizes to auto')
   const editedSettings = {
     ...latest.config.settingsConfig,
     gateway: {
@@ -248,7 +251,7 @@ test('Antigravity export → preview → commitImport → providerStorage preser
     const legacy = stored.providers[0]
     assert.equal(legacy.key, FAKE_KEY)
     assert.equal(legacy.thoughtLevel, 'high')
-    assert.equal(legacy.runMode, 'accept-edits')
+    assert.equal(legacy.runMode, 'plan')
     assert.equal(legacy.noProxy, false)
     assert.deepEqual(legacy.models, LATEST_SETTINGS.gateway.models)
     assert.deepEqual(legacy.settingsConfig.gateway.modelOptions, LATEST_SETTINGS.gateway.modelOptions)

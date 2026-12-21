@@ -7,11 +7,20 @@ const {
   setSessionDraft,
   setSessionInstruction,
 } = require('./sessionRegistry')
-const { setSessionTitle } = require('./sessionRepository')
+const { findByProviderScan, setSessionTitle } = require('./sessionRepository')
 const { getDb, persistDb } = require('./db')
 const { getMindCraftUserDataDir } = require('./userDataPath')
 const { resolveAttachments, buildFullInstructionPrompt, ALLOWED_EXTENSIONS } = require('./sessionInstructionAttachments')
 const { perfStartIpc } = require('./shared/mainPerfProbe')
+
+function setSessionTitleWithOwnerFallback(db, payload = {}) {
+  let result = setSessionTitle(db, payload.chatKey, payload.title, payload)
+  if (!result?.ok && db && payload.agent && (payload.cliSessionId || payload.filePath)) {
+    const owner = findByProviderScan(db, payload.agent, { cliSessionId: payload.cliSessionId, filePath: payload.filePath })
+    if (owner?.chatKey && owner.chatKey !== payload.chatKey) result = setSessionTitle(db, owner.chatKey, payload.title, payload)
+  }
+  return result
+}
 
 function registerSessionInstructionIpc(ipcMain) {
   ipcMain.handle(CORE_CHANNELS.AGENT_GET_SESSION_INSTRUCTION, (_, { chatKey } = {}) => {
@@ -38,15 +47,20 @@ function registerSessionInstructionIpc(ipcMain) {
       // T201: write session title through SQLite
       let db = null
       try { db = await getDb({ userDataDir: getMindCraftUserDataDir() }) } catch (_) {}
-      const result = setSessionTitle(db, payload.chatKey, payload.title, payload)
+      const result = setSessionTitleWithOwnerFallback(db, payload)
       if (result?.ok) {
         await persistDb()
-        // beta.40：同步刷新编排登记表快照 title（recent:true 跨项目列表、
-        // 会话控制台面板、跨项目 send 匹配池的数据源）。lazy require 防循环
-        // 依赖；刷新失败不影响改名本身（登记表是内存态，最多旧名残留）。
+        // beta.40：同步刷新编排登记表快照 title，并广播跨窗口改名
         try {
-          const { refreshOrchestratedTargetTitle } = require('./shared/orchestrator')
+          const { refreshOrchestratedTargetTitle, broadcastSessionRenamed } = require('./shared/orchestrator')
           refreshOrchestratedTargetTitle(payload.chatKey, payload.title)
+          broadcastSessionRenamed({
+            provider: payload.agent || '',
+            chatKey: payload.chatKey,
+            cliSessionId: payload.cliSessionId || '',
+            filePath: payload.filePath || '',
+            title: payload.title,
+          })
         } catch (_) {}
       }
       stop(); return result

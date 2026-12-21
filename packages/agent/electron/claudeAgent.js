@@ -3134,6 +3134,12 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         // 不 return，继续执行后续逻辑以创建新查询并 resume
       } else {
         existing.event = event
+        if (!_orchestration?.interrupt && runMode !== undefined && existing.runMode !== mode) {
+          existing.runMode = mode
+          Promise.resolve(
+            existing.query?.setPermissionMode?.(resolveClaudePermissionMode(mode, { permissionPolicy })),
+          ).catch(() => {})
+        }
         const userMsg = {
           type: 'user',
           parent_tool_use_id: null,
@@ -3316,7 +3322,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               model,
               // 不设置应用层 maxTurns：长任务由 SDK/CLI 默认机制管理。
               // 若上游仍返回执行边界错误，由 resultStatus 明确展示，不能静默完成。
-              permissionMode: resolveClaudePermissionMode(mode),
+              permissionMode: resolveClaudePermissionMode(mode, { permissionPolicy }),
               resume: rid,
               ...(rid && resumeRecovery?.resumeSessionAt ? { resumeSessionAt: resumeRecovery.resumeSessionAt } : {}),
               settingSources: ['user'],
@@ -3468,21 +3474,26 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                   if (ownedSession) ownedSession.runMode = 'edit_automatically'
                   return { behavior: 'allow', updatedInput: input }
                 }
-                // acceptEdits / auto 由 SDK 原生权限模式处理；这里不能再把 acceptEdits
-                // 扩大成“所有工具自动允许”，终端、MCP 等仍按原生规则或用户审批执行。
-                if (permissionPolicy === 'allow_all') {
-                  return { behavior: 'allow', updatedInput: input }
-                }
+                // 渠道只读策略优先兜底；随后：
+                // - edit_automatically（UI 语义 auto = 自动模式）：SDK 层用 acceptEdits 免除工作区编辑多余往返，宿主在此自动放行 Bash/MCP 等工具；
+                // - ask_before_edits（编辑前询问）：SDK default，编辑、终端与 MCP 均走审批（除非渠道 allow_all）。
                 if (permissionPolicy === 'read_only') {
                   return { behavior: 'deny', message: lt('perm.readonly') }
                 }
+                const activeRunMode = normalizeClaudeRunMode(getOwnedSession()?.runMode ?? mode)
+                if (activeRunMode === 'edit_automatically' || permissionPolicy === 'allow_all') {
+                  return { behavior: 'allow', updatedInput: input }
+                }
                 const sender = getOwnedSender()
-                const requestId = `${sessionId}:${meta.toolUseID}:${Date.now()}`
+                const toolUseId = meta.toolUseID || ''
+                const requestId = `${sessionId}:${toolUseId}:${Date.now()}`
                 const msg = {
                   id: requestId,
                   request_id: requestId,
                   tool_name: toolName,
                   tool: toolName,
+                  tool_use_id: toolUseId,
+                  toolUseId,
                   input,
                   description: meta.title || meta.description || `Claude 请求执行 ${toolName}`,
                 }
@@ -3559,7 +3570,16 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           })
           sessionRun.endInputDeferral = endInputDeferral
           if (sessionRun.runMode !== mode) {
-            await q.setPermissionMode(resolveClaudePermissionMode(sessionRun.runMode))
+            try {
+              await q.setPermissionMode(resolveClaudePermissionMode(sessionRun.runMode, { permissionPolicy }))
+            } catch (err) {
+              logRunLifecycleEvent('claude:set-permission-mode-failed', {
+                chatKey,
+                runId,
+                runMode: sessionRun.runMode,
+                error: String(err?.message || err).slice(0, 200),
+              })
+            }
           }
           // Phase 3：TurnStore — 开始新 turn
           beginTurn({ provider: 'claude', chatKey, startedAt: Date.now() })
@@ -4229,10 +4249,21 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const s = agentSessions.get(chatKey)
     if (!s) return { ok: true, active: false }
     const normalizedMode = normalizeClaudeRunMode(runMode)
-    if (!s.resultReceived && s.query?.setPermissionMode) {
-      await s.query.setPermissionMode(resolveClaudePermissionMode(normalizedMode))
-    }
     s.runMode = normalizedMode
+    if (!s.resultReceived && s.query?.setPermissionMode) {
+      try {
+        await s.query.setPermissionMode(
+          resolveClaudePermissionMode(normalizedMode, { permissionPolicy: readPermissionPolicy() }),
+        )
+      } catch (err) {
+        logRunLifecycleEvent('claude:set-permission-mode-failed', {
+          chatKey,
+          runId: s.runId,
+          runMode: normalizedMode,
+          error: String(err?.message || err).slice(0, 200),
+        })
+      }
+    }
     return { ok: true, active: true }
   })
 

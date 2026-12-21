@@ -72,6 +72,6 @@ export const createCodexTabAdapter = (deps) => createTabAdapter({
 export const createCodebuddyTabAdapter = (deps) => createTabAdapter({
   ...deps,
   sessionPrefix: 'codebuddy-session-',
-  defaults: { runMode: 'readonly' },
+  defaults: { runMode: 'auto' },
   abort: sessionId => window.electronAPI?.codebuddyAgentAbort?.(sessionId),
 })

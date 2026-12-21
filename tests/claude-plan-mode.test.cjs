@@ -9,13 +9,19 @@ const {
 } = require('../packages/agent/electron/claude/runMode')
 const { normalizeClaudePlanReviewAction } = require('../packages/agent/electron/claude/planReview')
 
-test('Claude run modes map to SDK native permission modes with automatic fallback', () => {
+test('Claude run modes map to SDK permission modes with host-auto and read_only guard', () => {
   assert.equal(normalizeClaudeRunMode('plan_mode'), 'plan_mode')
+  assert.equal(normalizeClaudeRunMode('plan'), 'plan_mode')
   assert.equal(resolveClaudePermissionMode('plan_mode'), 'plan')
+  assert.equal(resolveClaudePermissionMode('plan'), 'plan')
   assert.equal(resolveClaudePermissionMode('ask_before_edits'), 'default')
   assert.equal(resolveClaudePermissionMode('edit_automatically'), 'acceptEdits')
-  assert.equal(resolveClaudePermissionMode('auto'), 'auto')
-  assert.equal(normalizeClaudeRunMode('unknown'), 'auto')
+  assert.equal(normalizeClaudeRunMode('auto'), 'edit_automatically')
+  assert.equal(resolveClaudePermissionMode('auto'), 'acceptEdits')
+  assert.equal(resolveClaudePermissionMode('edit_automatically', { permissionPolicy: 'read_only' }), 'default')
+  assert.equal(resolveClaudePermissionMode('auto', { permissionPolicy: 'read_only' }), 'default')
+  assert.equal(resolveClaudePermissionMode('plan_mode', { permissionPolicy: 'read_only' }), 'plan')
+  assert.equal(normalizeClaudeRunMode('unknown'), 'edit_automatically')
 })
 
 test('plan review actions fail closed and bound feedback size', () => {
@@ -35,9 +41,9 @@ test('Claude Query and runtime mode changes use SDK permissionMode', () => {
     path.join(__dirname, '..', 'packages', 'agent', 'electron', 'claudeAgent.js'),
     'utf8',
   )
-  assert.match(source, /permissionMode:\s*resolveClaudePermissionMode\(mode\)/)
-  assert.match(source, /s\.query\.setPermissionMode\(resolveClaudePermissionMode\(normalizedMode\)\)/)
-  assert.match(source, /sessionRun\.runMode !== mode[\s\S]{0,160}q\.setPermissionMode\(resolveClaudePermissionMode\(sessionRun\.runMode\)\)/)
+  assert.match(source, /permissionMode:\s*resolveClaudePermissionMode\(mode,\s*\{\s*permissionPolicy\s*\}\)/)
+  assert.match(source, /s\.query\.setPermissionMode\(\s*resolveClaudePermissionMode\(normalizedMode,/)
+  assert.match(source, /sessionRun\.runMode !== mode[\s\S]{0,200}q\.setPermissionMode\(resolveClaudePermissionMode\(sessionRun\.runMode,/)
   assert.doesNotMatch(source, /mode === 'plan_mode'[\s\S]{0,300}当前模式为 Plan mode/)
 })
 

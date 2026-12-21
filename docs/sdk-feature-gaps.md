@@ -213,9 +213,9 @@ SDK 的 MCP 能力完全未使用：
 
 | SDK 能力 | 接入状态 |
 |------|:---:|
-| `permissionMode: 'plan'` | 已接入；新 Query 直接使用原生 plan，运行中切换调用 `Query.setPermissionMode()` |
-| `permissionMode: 'acceptEdits'` | 已接入；应用 `edit_automatically` 直接映射原生 acceptEdits，不再用 `canUseTool` 放行所有工具 |
-| `permissionMode: 'auto'` | 已接入；四家统一 UI 中 Claude 默认映射原生 auto，非法/缺省值回退 auto |
+| `permissionMode: 'plan'` | 已接入；新 Query 直接使用原生 plan（编排侧别名 `'plan'` 同归一为 `'plan_mode'`），运行中切换调用 `Query.setPermissionMode()` |
+| `permissionMode: 'acceptEdits'` | 已接入；应用 `edit_automatically`（UI 展示为“自动模式”）在 SDK 层使用 `acceptEdits`，并配合 `canUseTool` 宿主自动放行终端与 MCP（保留 `AskUserQuestion`、`ExitPlanMode` 与渠道 `read_only` 门禁） |
+| `permissionMode: 'auto'` | 未直传（由 `acceptEdits` + `canUseTool` 宿主自动放行替代）；实测 CLI `2.1.306` 原生 `auto` 依赖官方一等模型分类器，第三方模型/自定义端点触发 `unrecognized_model` 时启动即被 CLI 降级回 `default`，且 `setPermissionMode('auto')` 会报错拒绝 |
 | `permissionMode: 'dontAsk'` | 未接入 |
 | `permissionPromptToolName` | 未接入（路由权限提示到自定义 MCP tool） |
 | `PermissionRequest` hook | 未接入 |

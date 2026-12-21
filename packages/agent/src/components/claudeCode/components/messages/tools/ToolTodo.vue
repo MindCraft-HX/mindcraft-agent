@@ -73,9 +73,11 @@ const taskCreate = computed(() => {
 })
 
 function statusLabel(status) {
-  const s = String(status || 'pending')
-  if (s === 'completed') return t('agent.completed')
-  if (s === 'in_progress') return t('agent.inProgress')
+  const s = String(status || 'pending').toLowerCase()
+  if (s === 'completed' || s === 'done') return t('agent.completed')
+  if (s === 'in_progress' || s === 'running') return t('agent.inProgress')
+  if (s === 'skipped') return t('agent.skipped')
+  if (s === 'failed' || s === 'error') return t('agent.failed')
   if (s === 'cancelled' || s === 'deleted') return t('agent.cancelled')
   return t('agent.pending')
 }
@@ -90,6 +92,8 @@ function statusLabel(status) {
 .todo-status.s-pending { background: var(--cc-border); color: var(--cc-text-secondary); }
 .todo-status.s-in_progress { background: var(--cc-warning-bg); color: var(--cc-primary); }
 .todo-status.s-completed { background: var(--cc-success-bg); color: var(--cc-success); }
+.todo-status.s-skipped { background: var(--cc-bg-tertiary); color: var(--cc-text-muted); }
+.todo-status.s-failed { background: var(--cc-error-bg); color: var(--cc-error); }
 .todo-status.s-cancelled { background: var(--cc-error-bg); color: var(--cc-error); }
 .todo-status.s-deleted { background: var(--cc-error-bg); color: var(--cc-error-text); }
 .todo-text { font-size: 12px; color: var(--cc-text-secondary); line-height: 1.35; }

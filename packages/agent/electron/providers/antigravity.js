@@ -62,14 +62,14 @@ module.exports = registerProvider({
     startupWindowMs: 8000,
     launchResult: 'accepted',
     runMode: {
-      values: ['default', 'accept-edits', 'auto', 'plan'],
+      values: ['auto', 'default', 'plan'],
+      aliases: ['accept-edits'],
       default: 'auto',
       payloadField: 'runMode',
-      intentMap: { auto: 'auto', ask: 'default', 'accept-edits': 'accept-edits', plan: 'plan' },
+      intentMap: { auto: 'auto', ask: 'default', plan: 'plan' },
       descriptions: {
+        auto: '宿主自动批准 ACP 权限，自动执行编辑、命令与 MCP',
         default: '按会话权限策略确认写入与命令',
-        'accept-edits': '自动接受工作区文件修改，命令仍询问',
-        auto: '宿主自动批准 ACP 权限，自动执行命令与 MCP',
         plan: '先规划，不直接执行修改',
       },
     },

@@ -105,7 +105,7 @@ test('Antigravity exposes configured/static model, effort, and run-mode choices 
   })
   assert.deepEqual(efforts.map(option => option.id), ['high', 'low', 'medium'])
   const modes = resolveComposerOptions({ runtime: runModeRuntime.options, fallback: antigravityPanelProfile.runModes })
-  assert.deepEqual(modes.map(option => option.id), ['auto', 'accept-edits', 'default', 'plan'])
+  assert.deepEqual(modes.map(option => option.id), ['auto', 'default', 'plan'])
 
   assert.equal(tab._sessionCapabilities, null, 'fallback resolution never marks ACP capabilities as loaded')
   assert.deepEqual(modelRuntime.options, [])
@@ -157,7 +157,7 @@ test('the real shell composer never fabricates model choices and explains an emp
   })
   assert.deepEqual(antigravity.availableModelOptions.value, [])
   assert.deepEqual(antigravity.availableEffortOptions.value, [])
-  assert.deepEqual(antigravity.availableRunModes.value.map(option => option.id), ['auto', 'accept-edits', 'default', 'plan'])
+  assert.deepEqual(antigravity.availableRunModes.value.map(option => option.id), ['auto', 'default', 'plan'])
   assert.equal(antigravity.runtimeModelValue.value, '')
   assert.equal(antigravity.modelSelectorPlaceholder.value, 'agent.composerSelect')
   assert.equal(antigravity.composerUsesFallbackOptions.value, true)

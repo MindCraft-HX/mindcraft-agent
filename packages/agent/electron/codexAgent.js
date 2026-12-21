@@ -2553,7 +2553,18 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     let reasoningEffort = String(reasoningEffortOverride?.trim() || runtime.reasoningEffort || '').trim()
     const contextWindow = normalizeCodexContextWindow(runtime.contextWindow)
     const apiFormat = String(runtime.apiFormat || '').trim() || 'responses'
-    const sandboxMode = frontendSandbox || readSandboxMode()
+    const configuredDefaultSandbox = (() => {
+      try {
+        const { getCodexDefault } = require('./settingsFacade')
+        const val = getCodexDefault('sandboxMode')
+        if (val === 'read-only' || val === 'read_only') return 'read-only'
+        if (val) return 'danger-full-access'
+      } catch (_) {}
+      return readSandboxMode() === 'read-only' ? 'read-only' : 'danger-full-access'
+    })()
+    const sandboxMode = frontendSandbox
+      ? (frontendSandbox === 'read-only' ? 'read-only' : 'danger-full-access')
+      : configuredDefaultSandbox
     const resolvedCwd = path.resolve(cwd || process.cwd())
 
     console.log('[codex] session launch:', {
@@ -3729,6 +3740,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     if (orchestratorBridge) return orchestratorBridge
     orchestratorBridge = await startOrchestratorHttpBridge({
       describeTools: (allowWrite) => orchestrator.describeOrchestratorTools(allowWrite),
+      describeInstructions: (ctx) => orchestrator.buildOrchestratorInstructions(ctx),
       dispatch: (tool, args, ctx) => orchestrator.dispatchOrchestratorTool(tool, args, ctx),
       log: (m) => console.log(`[codex-orchestrator] ${m}`),
     })
@@ -3792,12 +3804,15 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     // 渲染端同步物化 chat 后，后面的 AGENT_MESSAGE 才会到达）。
     if (sender && payload?.sessionId) {
       const target = payload._orchestration?.target || {}
+      const explicitTitle = String(payload.sessionName || target.title || '')
+      const titleLocked = Boolean(payload.sessionName || target.titleSource === 'user')
       safeSend(sender, CODEX_CHANNELS.ORCHESTRATE_ENSURE_SESSION, {
         cwd: payload.cwd || '',
         chatKey: payload.sessionId,
         cliSessionId: target.cliSessionId || '',
         filePath: target.filePath || '',
-        title: target.title || '',
+        title: explicitTitle,
+        ...(titleLocked ? { titleSource: 'user' } : {}),
       })
     }
     // 与 claude 侧一致：先渲染"来自指挥的指令"用户气泡（渲染端仅对带
@@ -4575,7 +4590,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       cliVersion,
       defaultNetworkAccess: configuredNetwork !== false,
       defaultWebSearch: ['disabled', 'cached', 'live'].includes(configuredWebSearch) ? configuredWebSearch : 'disabled',
-      defaultSandboxMode: ['read-only', 'workspace-write', 'danger-full-access'].includes(configuredSandbox) ? configuredSandbox : 'danger-full-access',
+      defaultSandboxMode: (configuredSandbox === 'read-only' || configuredSandbox === 'read_only')
+        ? 'read-only'
+        : (configuredSandbox ? 'danger-full-access' : (readSandboxMode() === 'read-only' ? 'read-only' : 'danger-full-access')),
     }
   })
 

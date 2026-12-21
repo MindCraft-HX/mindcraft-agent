@@ -10,6 +10,7 @@ const { setEnvironmentKey } = require('../shared/envCredentials')
 const { filterSessionCapabilities, filterSessionUpdate } = require('./sessionModels')
 const { DEFAULT_TURN_IDLE_TIMEOUT_MS } = require('../shared/turnIdleTimeout')
 const { normalizeAntigravityRunMode } = require('../db/providerStorage/antigravityShape')
+const { buildAntigravityOrchestratorSystemPrompt, isOrchestratorMcpServerName } = require('./orchestratorMcp')
 
 function toAcpModeId(runMode) {
   const normalized = normalizeAntigravityRunMode(runMode)
@@ -209,12 +210,17 @@ class AntigravityAcpTransport extends EventEmitter {
 
   async start({ cwd, cliSessionId = '', resumeFallback = 'error', signal, readiness, mcpServers = this.mcpServers } = {}) {
     const initialized = await this.connect(readiness)
+    const orchestrationMcpEnabled = Array.isArray(mcpServers) && mcpServers.some(server => isOrchestratorMcpServerName(server?.name))
+    const canAppendSystemPrompt = initialized?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append === true
+    const sessionMeta = orchestrationMcpEnabled && canAppendSystemPrompt
+      ? { _meta: { antigravity: { systemPrompt: { append: buildAntigravityOrchestratorSystemPrompt() } } } }
+      : {}
     let result
     let resumed = false
     let fellBack = false
     if (cliSessionId) {
       try {
-        result = await this.client.loadSession({ sessionId: cliSessionId, cwd, mcpServers }, { signal, timeoutMs: this.requestTimeoutMs })
+        result = await this.client.loadSession({ sessionId: cliSessionId, cwd, mcpServers, ...sessionMeta }, { signal, timeoutMs: this.requestTimeoutMs })
         resumed = true
       } catch (error) {
         if (error?.code !== JSON_RPC_ERROR_CODES.SESSION_NOT_FOUND || resumeFallback !== 'new') throw error
@@ -222,8 +228,8 @@ class AntigravityAcpTransport extends EventEmitter {
         this.emit('resumeFallback', { previousSessionId: cliSessionId, reason: 'session_not_found' })
       }
     }
-    if (!result) result = await this.client.newSession({ cwd, mcpServers }, { signal, timeoutMs: this.requestTimeoutMs })
-    this.orchestrationMcpEnabled = mcpServers.some(server => server?.name === 'mindcraft-orchestrator')
+    if (!result) result = await this.client.newSession({ cwd, mcpServers, ...sessionMeta }, { signal, timeoutMs: this.requestTimeoutMs })
+    this.orchestrationMcpEnabled = orchestrationMcpEnabled
     if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
     this.sessionId = result.sessionId
     this.abortRequested = false

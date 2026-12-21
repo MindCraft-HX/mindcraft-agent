@@ -85,8 +85,7 @@ default_tools_approval_mode = "approve"   # 枚举 auto/prompt/writes/approve
 
 ### 2.2 权限门禁差异（两 provider 不同，产品上可接受）
 
-- ClaudeCode：MCP 工具名不在 `canUseTool` safeTools 白名单 → 每次写工具调用在
-  指挥会话 UI 弹人工确认（允许一次/总是允许/拒绝）。这是主要人工干预通道。
+- ClaudeCode：在默认 `edit_automatically`（UI 展示为“自动模式”）下，`canUseTool` 宿主自动放行编排 MCP 与命令调用，避免指挥或子会话无声挂起；当用户在会话中显式切换为 `ask_before_edits`（编辑前询问）且渠道策略为 `ask` 时，编辑、MCP 工具与非白名单 Bash 会在对应工具卡上展开人工确认（允许/拒绝）。编排派发给 Claude 的默认 `run_mode` 为 `edit_automatically`（传入 `auto` 或 `accept-edits` 同归一为 `edit_automatically`）。
 - CodeX：exec 单向模式无审批回路，MCP 工具以 `approve` 预放行（与会话级
   `approval_policy=never` 既有行为一致）。防护依赖核心层：busy 互斥、自指拒绝、
   断环（被编排驱动的 codex turn `allowWrite=false`，写工具直接拒绝）。
@@ -97,7 +96,7 @@ default_tools_approval_mode = "approve"   # 枚举 auto/prompt/writes/approve
 | --- | --- | --- |
 | `orchestrate_list_sessions` | 只读 | 列出项目指定 provider 的会话（标题、chatKey 尾 8 位、运行状态、是否可 resume） |
 | `orchestrate_status` | 只读 | 查询单个/全部会话运行状态 |
-| `orchestrate_send` | 写 | 注入消息。参数 `session`、`prompt`、`run_mode`（仅 claude）、`create`、`wait`、`timeout_seconds`、`provider`（默认同指挥会话） |
+| `orchestrate_send` | 写 | 注入消息。参数 `session`、`prompt`、`run_mode`（声明了执行模式的 provider，默认取目标 provider 的自动档）、`create`、`wait`、`timeout_seconds`、`provider`（默认同指挥会话） |
 | `orchestrate_stop` | 写 | 中止运行中的会话（等价 UI 停止按钮） |
 
 目标 provider 是 codex 时不发送 `runMode`（exec 单向模式无 run_mode 语义）。
@@ -288,7 +287,7 @@ UI 在运行中的会话发消息，本就走 `handleClaudeAgentQuery` 的 exist
 1. **MindCraft 会话名标签**（`<mindcraft_session_name>`）：UI 显示名随用户消息
    落盘 transcript（主进程 query 入口统一拼装，编排/程序化路径不拼；历史读回
    双端剥离展示层）。用户改名后下一轮即生效，registry 重建也不丢；
-2. 用户在 UI 手动重命名（titleSource=user，SQLite 优先输出）；
+2. 用户在 UI 手动重命名或编排显式新建指定名称（`orchestrate_send(create: true, session: "...")` / `orchestrate_rename_session`，`titleSource=user`，SQLite 优先输出并抑制 AGY ACP 自动英文摘要 `session_info_update` 覆盖）；
 3. 首条真实用户消息：claude 一直可用；codex exec 会话从
    `response_item/message(user)` 提取（滤 CLI 注入的 AGENTS.md / skills 行）；
 4. 兜底名：线程 ID 尾 8 位。
@@ -316,7 +315,8 @@ provider binding 解析自然拿到 cliSessionId 并 resume。唯一使 scan 绑
 `payload._orchestration = { by, target }` 标记：
 
 - claude：其 MCP 工具集只含只读工具（`orchestrationDriven=true` 过滤写工具）；
-- codex：ORCH_CTX 的 `allowWrite=false`，bridge `call_tool` 分发时拒绝写工具。
+- codex / codebuddy：ORCH_CTX 的 `allowWrite=false`，`tools/list` 仅返回只读工具且 bridge `call_tool` 分发时拒绝写工具；
+- antigravity：worker turn（`allowWrite=false`）将 stdio MCP serverName 切换为 `mindcraft-orchestrator-readonly`，与指挥官 `mindcraft-orchestrator` 分离懒加载 schema 目录（防止 AGY CLI 同步 `<appDataDir>/mcp/<serverName>/*.json` 时裁剪正在运行的指挥官写工具 schema）；同时 stdio MCP `initialize` 返回 `instructions`，且在 ACP `agentCapabilities._meta.antigravity.systemPrompt.append === true` 时于 `session/new`、`session/load` 注入宿主编排语义提示词（明确区分 MindCraft 宿主会话编排 `mindcraft-orchestrator` 与 CLI 内置 `invoke_subagent`，不写官方配置目录、不污染 transcript）。
 
 工作会话不能再驱动别的会话，从根本上断 A→B→A 环。指挥控制台面板的 commander 为
 `{ provider: 'ui', chatKey: 'console' }`（provider 'ui' 不在 PROVIDERS 内，

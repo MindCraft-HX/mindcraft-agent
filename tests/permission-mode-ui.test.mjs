@@ -43,9 +43,9 @@ const {
 } = require('../packages/agent/electron/codebuddy/cliTransport')
 
 const PROVIDERS = [
-  ['Claude Code', claudePanelProfile, ['auto', 'acceptEdits', 'ask', 'plan']],
+  ['Claude Code', claudePanelProfile, ['auto', 'ask', 'plan']],
   ['Codex', codexPanelProfile, ['auto', 'readOnly']],
-  ['Antigravity', antigravityPanelProfile, ['auto', 'acceptEdits', 'ask', 'plan']],
+  ['Antigravity', antigravityPanelProfile, ['auto', 'ask', 'plan']],
   ['WorkBuddy', codeBuddyPanelProfile, ['auto', 'readOnly']],
 ]
 const LABELS = {
@@ -126,9 +126,8 @@ test('zh-CN and English resolve complete semantic names without native enums, i1
   assert.equal(locales.en.agent.antigravityRunModeAutoDesc, 'Approve permission requests automatically')
 })
 
-test('Claude maps app selections to native SDK permission modes and preserves every legal explicit selection', () => {
+test('Claude maps 3-mode app selections (edit_automatically as auto) to SDK permission modes with host-auto for third-party models', async () => {
   const expected = {
-    auto: 'auto',
     edit_automatically: 'acceptEdits',
     ask_before_edits: 'default',
     plan_mode: 'plan',
@@ -137,25 +136,35 @@ test('Claude maps app selections to native SDK permission modes and preserves ev
     assert.equal(normalizeClaudeRunMode(appMode), appMode)
     assert.equal(resolveClaudePermissionMode(appMode), nativeMode)
   }
+  assert.equal(normalizeClaudeRunMode('auto'), 'edit_automatically')
+  assert.equal(resolveClaudePermissionMode('auto'), 'acceptEdits')
+  assert.equal(normalizeClaudeRunMode('plan'), 'plan_mode')
+  assert.equal(resolveClaudePermissionMode('plan'), 'plan')
+  assert.equal(resolveClaudePermissionMode('edit_automatically', { permissionPolicy: 'read_only' }), 'default')
+  assert.equal(resolveClaudePermissionMode('auto', { permissionPolicy: 'read_only' }), 'default')
   for (const invalid of [undefined, '', 'accept-edits', 'default', 'invalid']) {
-    assert.equal(normalizeClaudeRunMode(invalid), 'auto')
-    assert.equal(resolveClaudePermissionMode(invalid), 'auto')
+    assert.equal(normalizeClaudeRunMode(invalid), 'edit_automatically')
+    assert.equal(resolveClaudePermissionMode(invalid), 'acceptEdits')
   }
   const agentSource = read('packages/agent/electron/claudeAgent.js')
-  assert.doesNotMatch(agentSource, /getOwnedSession\(\)\?\.runMode === 'edit_automatically'/,
-    'acceptEdits no longer auto-approves every tool through canUseTool')
+  assert.match(agentSource, /activeRunMode === 'edit_automatically'\s*\|\|\s*permissionPolicy === 'allow_all'/,
+    'Claude edit_automatically (UI auto) host-approves Bash/MCP in canUseTool so unrecognized third-party models never hang')
+  const { loadClaudeModelDefaults } = await import('../packages/agent/src/components/claudeCode/utils/claudePanelRuntime.mjs')
+  const defaults = await loadClaudeModelDefaults(null, {})
+  assert.equal(defaults.runMode, 'edit_automatically')
 })
 
-test('Antigravity host auto and invalid fallback map only to ACP accept-edits while native legal modes pass through', () => {
+test('Antigravity converges to 3 modes (auto / default / plan), normalizes legacy accept-edits to auto, and maps auto to ACP accept-edits', () => {
   assert.equal(toAcpModeId('auto'), 'accept-edits')
   assert.equal(toAcpModeId('invalid'), 'accept-edits')
   assert.equal(toAcpModeId(''), 'accept-edits')
   assert.equal(toAcpModeId('accept-edits'), 'accept-edits')
   assert.equal(toAcpModeId('default'), 'default')
   assert.equal(toAcpModeId('plan'), 'plan')
-  for (const valid of ['auto', 'accept-edits', 'default', 'plan']) {
+  for (const valid of ['auto', 'default', 'plan']) {
     assert.equal(normalizeAntigravityRunMode(valid), valid)
   }
+  assert.equal(normalizeAntigravityRunMode('accept-edits'), 'auto')
   assert.equal(normalizeAntigravityRunMode('native-auto'), 'auto')
 })
 
@@ -211,7 +220,7 @@ test('Codex persisted defaults are automatic when absent or unsupported and read
   assert.equal(manager.readSandboxMode(), 'danger-full-access')
 })
 
-test('WorkBuddy automatic mode always emits -y and explicit read-only consistently omits it', () => {
+test('WorkBuddy automatic mode always emits -y and explicit read-only consistently omits it', async () => {
   for (const value of ['auto', '', 'invalid', undefined]) {
     assert.equal(normalizeCodebuddyPermissionMode(value), 'auto')
     assert.ok(buildCodebuddyCliArgs({ permissionMode: value }).includes('-y'))
@@ -220,4 +229,56 @@ test('WorkBuddy automatic mode always emits -y and explicit read-only consistent
   assert.equal(buildCodebuddyCliArgs({ permissionMode: 'readonly' }).includes('-y'), false)
   const tabsAdapter = read('packages/agent/src/components/codeBuddy/composables/useCodebuddyTabs.js')
   assert.match(tabsAdapter, /defaults:\s*\{\s*runMode:\s*'auto'\s*\}/)
+  const { createClaudeTabAdapter, createCodebuddyTabAdapter } = await import('../packages/agent/src/components/agentCommon/composables/tabProviderAdapter.mjs')
+  assert.equal(createClaudeTabAdapter({}).createTab('chat-1', '').runMode, 'edit_automatically')
+  assert.equal(createCodebuddyTabAdapter({}).createTab('chat-1', '').runMode, 'auto')
 })
+
+test('cross-provider collateral paths align Codex runMode/sandboxMode and registry orchestration defaultRunMode', async () => {
+  const { codexRuntime, createNewCodexChat } = await import('../packages/agent/src/components/codeX/utils/codexPanelRuntime.mjs')
+  const { createCodexHistoryAdapter } = await import('../packages/agent/src/components/agentCommon/composables/historyProviderAdapter.mjs')
+  const { getAgent } = await import('../packages/agent/src/registry/agentRegistry.js')
+
+  const prevSandboxDefault = codexRuntime.configDefaults.defaultSandboxMode
+  try {
+    codexRuntime.configDefaults.defaultSandboxMode = 'read-only'
+    const readOnlyChat = createNewCodexChat({ cwd: 'D:/repo' })
+    assert.equal(readOnlyChat.runMode, 'read-only')
+    assert.equal(readOnlyChat.sandboxMode, 'read-only')
+
+    codexRuntime.configDefaults.defaultSandboxMode = 'workspace-write'
+    const upgradedChat = createNewCodexChat({ cwd: 'D:/repo' })
+    assert.equal(upgradedChat.runMode, 'danger-full-access')
+    assert.equal(upgradedChat.sandboxMode, 'danger-full-access')
+  } finally {
+    codexRuntime.configDefaults.defaultSandboxMode = prevSandboxDefault
+  }
+
+  const codexHistory = createCodexHistoryAdapter({
+    buildPersistableCodexChat: chat => chat,
+    shouldPersistInlineMessages: () => false,
+    shouldRestoreInlineMessages: () => false,
+    isSuspiciousSlashChat: () => false,
+    isMeaningfulCodexLocalDraft: () => true,
+    filterMessage: () => true,
+  })
+  const persisted = codexHistory.buildPanelState({
+    lastCwd: 'D:/repo',
+    skipStreaming: false,
+    projects: [{
+      id: 'proj-1',
+      name: 'Repo',
+      cwd: 'D:/repo',
+      chats: [
+        { id: 'chat-1', name: 'Shell New Chat', sessionId: 'codex-session-1', runMode: 'read-only' },
+        { id: 'chat-2', name: 'Retired Workspace Write', sessionId: 'codex-session-2', sandboxMode: 'workspace-write' },
+      ],
+    }],
+  })
+  assert.equal(persisted.projects[0].chats[0].sandboxMode, 'read-only')
+  assert.equal(persisted.projects[0].chats[1].sandboxMode, 'danger-full-access')
+
+  assert.equal(getAgent('claudeCode').orchestration.defaultRunMode, 'edit_automatically')
+  assert.equal(getAgent('antigravity').orchestration.defaultRunMode, 'auto')
+})
+

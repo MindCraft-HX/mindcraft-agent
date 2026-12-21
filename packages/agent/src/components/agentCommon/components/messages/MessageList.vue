@@ -14,20 +14,13 @@
       </div>
     </div>
 
-    <CurrentPlanOverview
-      v-if="currentPlanOverview"
-      :overview="currentPlanOverview"
-      @jumpToMessage="(messageId) => emit('jumpToMessage', messageId)"
-      @dismiss="(messageId) => emit('dismissPlanOverview', messageId)"
-    />
-
     <div v-if="tab.messages.length === 0" class="cc-empty">
       <div class="empty-icon" :class="emptyIconClass"></div>
       <div class="empty-title">{{ emptyTitle }}</div>
       <div class="empty-sub">{{ $t('agent.startChatHint') }}</div>
     </div>
 
-    <div v-for="msg in tab.messages" :key="msg.id" v-memo="[msg.text, msg.status, msg.toolError, msg.expanded, msg._turnTokens, msg.notSent]" class="msg-row" :data-msg-id="msg.id" :class="msg.role">
+    <div v-for="msg in tab.messages" :key="msg.id" v-memo="[msg.text, msg.status, msg.toolError, msg.expanded, msg._turnTokens, msg.notSent, msg.requestId, msg.permDesc]" class="msg-row" :data-msg-id="msg.id" :class="msg.role">
       <component :is="messageItemComponent"
         :msg="msg"
         :toolIcon="toolIcon"
@@ -58,7 +51,6 @@
 <script setup>
 import { ref } from 'vue'
 import MessageItem from './MessageItem.vue'
-import CurrentPlanOverview from './CurrentPlanOverview.vue'
 import SelectionCopyBtn from '../SelectionCopyBtn.vue'
 import { useSelectionCopy } from '../../composables/useSelectionCopy.js'
 

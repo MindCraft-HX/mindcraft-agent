@@ -133,7 +133,7 @@ export const AGENT_DEFINITIONS = [
     orchestration: {
       shortName: 'Antigravity',
       canJump: true,
-      defaultRunMode: 'default',
+      defaultRunMode: 'auto',
       activeProject: false,
       deleteSession: { api: 'antigravityDeleteSession', argument: 'filePath', requiresFilePath: true },
     },

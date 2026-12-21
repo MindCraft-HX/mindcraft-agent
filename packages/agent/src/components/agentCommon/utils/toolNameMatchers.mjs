@@ -18,6 +18,16 @@ const READ_TOOL_NAMES = new Set([
   'read_file',
 ])
 
+const BASH_TOOL_NAMES = new Set([
+  'bash',
+  'shell',
+  'shell_command',
+  'execute',
+  'command_execution',
+  'run_command',
+  'powershell',
+])
+
 function normalizeToolName(name) {
   return String(name || '').toLowerCase()
 }
@@ -32,6 +42,10 @@ export function isEditToolName(name) {
 
 export function isReadToolName(name) {
   return READ_TOOL_NAMES.has(normalizeToolName(name))
+}
+
+export function isBashToolName(name) {
+  return BASH_TOOL_NAMES.has(normalizeToolName(name))
 }
 
 export function isFileMutationToolName(name) {

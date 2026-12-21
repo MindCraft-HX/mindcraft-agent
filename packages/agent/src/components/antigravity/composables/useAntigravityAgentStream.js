@@ -73,7 +73,7 @@ export function useAntigravityAgentStream(options) {
       return true
     }
     if (msg.subtype === 'session_info') {
-      if (msg.title && !tab._userRenamed) tab.name = String(msg.title)
+      if (msg.title && !tab._userRenamed && tab.titleSource !== 'user') tab.name = String(msg.title)
       throttledSave()
       return true
     }

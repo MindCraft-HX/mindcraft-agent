@@ -26,13 +26,28 @@ import { sortChatsByRecencyInPlace } from '../../agentCommon/utils/chatRecency.m
 function pushMessage(tab, onNewMessage, msg) {
   const last = Array.isArray(tab?.messages) ? tab.messages[tab.messages.length - 1] : null
   if (last && msg && last.role === msg.role) {
+    // 工具调用或交互确认卡片：不同 toolUseId / requestId / status 代表不同事件或权限状态跃迁，不能按同文案静默去重
+    const distinctToolEvent = msg.role === 'tool' && (
+      Boolean(msg.requestId) || Boolean(last.requestId)
+      || (msg.toolUseId && last.toolUseId && msg.toolUseId !== last.toolUseId)
+      || msg.status !== last.status
+    )
     const sameText = typeof last.text === 'string' && typeof msg.text === 'string' && last.text === msg.text
     const sameCompact = Boolean(last._isCompact) === Boolean(msg._isCompact)
     const sameTool = String(last.toolName || '') === String(msg.toolName || '')
-    if (sameText && sameCompact && sameTool) return
+    if (!distinctToolEvent && sameText && sameCompact && sameTool) return
   }
   tab.messages.push(msg)
   onNewMessage?.()
+}
+
+function extractToolUseIdFromRequestId(requestId, chatKey) {
+  if (typeof requestId !== 'string' || !chatKey) return ''
+  const prefix = `${chatKey}:`
+  if (!requestId.startsWith(prefix)) return ''
+  const rest = requestId.slice(prefix.length)
+  const lastColon = rest.lastIndexOf(':')
+  return lastColon > 0 ? rest.slice(0, lastColon) : ''
 }
 
 function readClaudeCompactBoundaryTokens(msg = {}) {
@@ -242,9 +257,29 @@ export function useClaudeAgentStream({
             : null
           const isPlanReview = existingInteractiveTool?.planReview && ['exitplanmode', 'exit_plan_mode'].includes(nameLower)
           const isAskQuestion = existingInteractiveTool?.requestId && ['askuserquestion', 'ask_user_question'].includes(nameLower)
-          if (isPlanReview || isAskQuestion) {
+          const isPendingPermission = Boolean(
+            existingInteractiveTool && (existingInteractiveTool.status === 'pending' || existingInteractiveTool.requestId),
+          )
+          if (isPlanReview || isAskQuestion || isPendingPermission) {
+            const filePath = input.path || input.file_path || input.filename || ''
+            const isBash = nameLower === 'bash' || nameLower === 'execute' || nameLower === 'run_command'
+            const bashCmd = isBash ? (input.command || input.cmd || '') : ''
             existingInteractiveTool.toolName = name
             existingInteractiveTool.text = JSON.stringify(input, null, 2)
+            if (filePath && !existingInteractiveTool.filePath) existingInteractiveTool.filePath = filePath
+            if (bashCmd && !existingInteractiveTool.bashCmd) existingInteractiveTool.bashCmd = bashCmd
+            if (isBash && !existingInteractiveTool.bashCwd) existingInteractiveTool.bashCwd = tab.cwd || ''
+            if (!existingInteractiveTool.newContent) {
+              existingInteractiveTool.newContent = input.content || input.new_content || input.file_content || input.new_string || ''
+            }
+            if (!existingInteractiveTool._diffInput && (isWriteTool?.(name) || isEditTool?.(name))) {
+              existingInteractiveTool._diffInput = {
+                oldStr: input.old_string || input.old_str || input.old_content || '',
+                newStr: isWriteTool?.(name) && input._oldContent
+                  ? (input.content || input.new_content || '')
+                  : (input.new_string || input.new_str || input.new_content || ''),
+              }
+            }
             existingInteractiveTool.expanded = true
             throttledScrollBottom(tab.id, scrollBottom)
             continue
@@ -666,40 +701,97 @@ export function useClaudeAgentStream({
 
   function onAgentPermission({ sessionId: chatKey, msg }) {
     const tab = tabs.value.find(t => t.sessionId === chatKey)
-    if (!tab) return
+    if (!tab || !msg) return null
     // beta.43 同款 IDLE 唤醒：权限请求本身证明 run 仍在跑（扫描恢复的 tab 可能错过 turn 启动标记）。
     if (!tab.thinking) markClaudeTurnStarting(tab)
     markClaudeStreamActivity(tab, msg)
     const toolName = msg.tool_name || msg.tool || 'permission'
     const requestId = msg.id || msg.request_id || msg.requestId || msg._requestId || null
+    const toolUseId = msg.toolUseId || msg.tool_use_id || extractToolUseIdFromRequestId(requestId, chatKey) || null
     if (msg.expired) {
-      const toolMsg = tab.messages.find(item => item?.role === 'tool' && item.requestId === requestId)
+      const toolMsg = (requestId && tab.messages.find(item => (
+        item?.role === 'tool' && (item.requestId === requestId || item._lastPermissionRequestId === requestId)
+      ))) || findToolMessage(tab, toolUseId)
       if (toolMsg) {
         toolMsg.status = 'error'
+        toolMsg.requestId = ''
         toolMsg.toolError = '权限请求已超时，本轮工具调用已拒绝。请重新发送消息。'
         toolMsg.expanded = true
       }
       return toolMsg || null
     }
     const input = msg.input || {}
-    const filePath = input.path || input.file_path || ''
+    const serializedInput = JSON.stringify(input, null, 2)
+    const filePath = input.path || input.file_path || input.filename || ''
+    const nameLower = String(toolName).toLowerCase()
+    const isBash = nameLower === 'bash' || nameLower === 'execute' || nameLower === 'run_command'
     const bashCmd = input.command || input.cmd || ''
-    pushMessage(tab, onNewMessage, createToolMessage({
-      toolName,
-      status: 'pending',
-      toolUseId: null,
-      requestId,
-      sessionId: chatKey,
-      permDesc: msg.description || `是否允许 Claude 执行 ${toolName}？`,
-      filePath,
-      bashCmd,
-      text: JSON.stringify(input, null, 2),
-      newContent: '',
-      diffLines: [],
-      expanded: true,
-    }))
-    onPendingApproval?.()
-    scrollBottom(tab.id)
+    const permDesc = msg.description || `是否允许 Claude 执行 ${toolName}？`
+
+    let toolMsg = findToolMessage(tab, toolUseId)
+      || (requestId ? tab.messages.find(item => item?.role === 'tool' && item.requestId === requestId) : null)
+    if (!toolMsg && !toolUseId) {
+      for (let i = tab.messages.length - 1; i >= 0; i--) {
+        const candidate = tab.messages[i]
+        if (!candidate || candidate.role !== 'tool') continue
+        if (candidate.status === 'running' && !candidate.requestId
+          && String(candidate.toolName || '') === String(toolName)
+          && candidate.text === serializedInput) {
+          toolMsg = candidate
+          break
+        }
+      }
+    }
+
+    const alreadySamePending = Boolean(
+      toolMsg && toolMsg.status === 'pending' && requestId && toolMsg.requestId === requestId,
+    )
+    if (toolMsg) {
+      toolMsg.toolName = toolName || toolMsg.toolName
+      toolMsg.status = 'pending'
+      if (toolUseId && !toolMsg.toolUseId) toolMsg.toolUseId = toolUseId
+      toolMsg.requestId = requestId
+      toolMsg._lastPermissionRequestId = requestId
+      toolMsg.sessionId = chatKey
+      toolMsg.chatKey = chatKey
+      toolMsg.permDesc = permDesc
+      if (filePath && !toolMsg.filePath) toolMsg.filePath = filePath
+      if (bashCmd && !toolMsg.bashCmd) toolMsg.bashCmd = bashCmd
+      if (isBash && !toolMsg.bashCwd) toolMsg.bashCwd = tab.cwd || ''
+      if (!toolMsg.text || toolMsg.text === '{}') toolMsg.text = serializedInput
+      toolMsg.expanded = true
+    } else {
+      toolMsg = createToolMessage({
+        toolName,
+        status: 'pending',
+        toolUseId,
+        requestId,
+        _lastPermissionRequestId: requestId,
+        sessionId: chatKey,
+        chatKey,
+        permDesc,
+        filePath,
+        bashCmd,
+        bashCwd: isBash ? (tab.cwd || '') : '',
+        text: serializedInput,
+        newContent: input.content || input.new_content || input.file_content || input.new_string || '',
+        _diffInput: (isWriteTool?.(toolName) || isEditTool?.(toolName)) ? {
+          oldStr: input.old_string || input.old_str || input.old_content || '',
+          newStr: isWriteTool?.(toolName) && input._oldContent
+            ? (input.content || input.new_content || '')
+            : (input.new_string || input.new_str || input.new_content || ''),
+        } : null,
+        diffLines: [],
+        expanded: true,
+      })
+      pushMessage(tab, onNewMessage, toolMsg)
+    }
+
+    if (!alreadySamePending) {
+      onPendingApproval?.()
+    }
+    throttledScrollBottom(tab.id, scrollBottom)
+    return toolMsg
   }
 
   /**

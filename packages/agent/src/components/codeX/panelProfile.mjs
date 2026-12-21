@@ -1,4 +1,5 @@
 import { createCliAgentPanelProfile } from '../agentCommon/components/cliAgentPanelProfile.mjs'
+import { createStandardTaskSurface } from '../agentCommon/utils/taskPanelState.mjs'
 import { migrateSandboxValue } from '../agentCommon/utils/sandboxHelpers.js'
 import { codexChannelAdapter } from './utils/channelAdapter.mjs'
 import { codexMetricsAdapter } from './utils/codexMetricsAdapter.mjs'
@@ -31,8 +32,6 @@ import {
   codexFilterMessages,
   loadCodexChatMessages,
 } from './utils/codexHistoryMessages.mjs'
-import { findLatestActiveUpdatePlan } from './components/messages/tools/updatePlanOverview.mjs'
-import { resolvePlanOverviewDismissedState, shouldRenderPlanOverviewForTurn } from './components/messages/tools/currentPlanOverviewState.mjs'
 import { CODEX_LOCAL_COMMANDS, dispatchCodexCommand } from './utils/codexCommands.mjs'
 import {
   codexRuntime,
@@ -342,29 +341,7 @@ export const codexPanelProfile = createCliAgentPanelProfile({
       await window.electronAPI?.codexSetProjectSettings?.(project.cwd, { additionalDirectories: dirs })
     },
   },
-  planOverview: {
-    enabled: true,
-    derive(tab) {
-      const overview = findLatestActiveUpdatePlan(tab?.messages || [])
-      const sourceMessageId = overview?.sourceMessageId ?? null
-      if (sourceMessageId !== codexRuntime.lastPlanSourceMessageId) {
-        codexRuntime.planDismissedSourceMessageId.value = resolvePlanOverviewDismissedState({
-          previousDismissedSourceMessageId: codexRuntime.planDismissedSourceMessageId.value,
-          nextSourceMessageId: sourceMessageId,
-        })
-        codexRuntime.lastPlanSourceMessageId = sourceMessageId
-      }
-      return shouldRenderPlanOverviewForTurn({
-        overview,
-        dismissedSourceMessageId: codexRuntime.planDismissedSourceMessageId.value,
-        thinking: Boolean(tab?.thinking),
-        awaitingDone: Boolean(tab?._awaitingDone),
-      }) ? overview : null
-    },
-    dismiss(_tab, ctx = {}) {
-      codexRuntime.planDismissedSourceMessageId.value = ctx.messageId ?? null
-    },
-  },
+  taskSurface: createStandardTaskSurface(),
   statusBar: {
     modelDisplay: 'short',
     showModel: false,

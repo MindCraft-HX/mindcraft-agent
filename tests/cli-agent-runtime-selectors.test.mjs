@@ -262,6 +262,7 @@ function shellSendHarness({ defaults }) {
     runModeQueryValue,
     shouldQueueRejectedInput,
     buildNewTurnMetrics: () => ({}),
+    prepareTaskStateForUserTurn: noop,
     stopMetricsTimer: noop,
     startMetricsTimer: noop,
     syncActiveMetricsFromTab: noop,

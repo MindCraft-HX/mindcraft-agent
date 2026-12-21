@@ -29,11 +29,11 @@ import { findFirstVisibleClaudeUserMessage, isClaudeMetaUserPromptMessage } from
 import { shouldDeferClaudeSessionMessageTitle } from './utils/pendingSessionBinding.mjs'
 import { stripSystemContextTags } from '../agentCommon/utils/helpers.js'
 import {
+  createStandardTaskSurface,
   dismissTaskBar,
-  getTaskViewModel,
-  readTaskState,
+  isInlineCollapsibleTaskTool,
   toggleTaskBarCollapsed,
-} from './composables/useClaudeTaskState.mjs'
+} from '../agentCommon/utils/taskPanelState.mjs'
 import { CLAUDE_LOCAL_COMMANDS, dispatchClaudeCommand } from './utils/claudeCommands.mjs'
 import { useClaudeShellHistory, useClaudeShellStream, useClaudeShellTabs } from './shellAdapters.mjs'
 import {
@@ -60,8 +60,7 @@ const EFFORT_OPTIONS = [
 const CLAUDE_EFFORT_OPTIONS_BY_ID = new Map(EFFORT_OPTIONS.map(option => [option.id, option]))
 
 const RUN_MODES = [
-  { id: 'auto', semantic: 'auto' },
-  { id: 'edit_automatically', semantic: 'acceptEdits' },
+  { id: 'edit_automatically', semantic: 'auto' },
   { id: 'ask_before_edits', semantic: 'ask' },
   { id: 'plan_mode', semantic: 'plan' },
 ]
@@ -80,6 +79,7 @@ function claudeFilterMessages(messages) {
   for (const m of restored) {
     if (m?.role === 'tool' && String(m.toolName || '').toLowerCase() === 'thinking') m.expanded = false
     if (m?.role === 'tool' && ['read', 'readfile'].includes(String(m.toolName || '').toLowerCase())) m.expanded = false
+    if (m?.role === 'tool' && isInlineCollapsibleTaskTool(m.toolName) && m.status !== 'error') m.expanded = false
     if (m?.role === 'system' && (m.compactTitle || m.compactSummary) && !m._isCompact) {
       m._isCompact = true
       if (m.expanded === undefined) m.expanded = false
@@ -119,25 +119,6 @@ function formatClaudeSessionTitle(session, ctx = {}) {
     }
   }
   return idPrefix
-}
-
-function getTaskSurfaceView(tab) {
-  if (!tab) return null
-  const state = readTaskState(tab)
-  const vm = getTaskViewModel(tab)
-  const planItems = vm?.planItems || []
-  const executionItems = vm?.executionItems || []
-  const visible = Boolean(state && !state.dismissed && state.visible && (planItems.length > 0 || executionItems.length > 0))
-  if (!visible) return { visible: false }
-  const done = planItems.filter(item => String(item?.status || '').toLowerCase().startsWith('compl')).length
-  return {
-    visible: true,
-    badge: planItems.length ? `${done}/${planItems.length}` : '',
-    phase: state.phase || 'idle',
-    planItems,
-    executionItems,
-    collapsed: Boolean(state.collapsed),
-  }
 }
 
 async function runClaudeFirstUseCheck(ctx = {}) {
@@ -214,7 +195,7 @@ export const claudePanelProfile = createCliAgentPanelProfile({
     adapter: claudeShellMetricsAdapter,
   },
   runModes: RUN_MODES,
-  defaultRunMode: 'auto',
+  defaultRunMode: 'edit_automatically',
   toolbar: {
     runMode: true,
     effort: true,
@@ -378,12 +359,7 @@ export const claudePanelProfile = createCliAgentPanelProfile({
     jumpTargets: { codex: 'codex', antigravity: 'antigravity', codeBuddy: 'codeBuddy' },
   },
   projectSettings: false,
-  taskSurface: {
-    tabKey: 'task',
-    labelKey: 'agent.topDockTabTask',
-    getView(tab) {
-      return getTaskSurfaceView(tab)
-    },
+  taskSurface: createStandardTaskSurface({
     dismiss(tab) {
       if (!tab) return
       dismissTaskBar(tab, Date.now())
@@ -394,7 +370,7 @@ export const claudePanelProfile = createCliAgentPanelProfile({
       toggleTaskBarCollapsed(tab, collapsed, Date.now())
       claudeRuntime.history?.saveHistory?.()
     },
-  },
+  }),
   statusBar: {
     modelDisplay: 'short',
     showModel: false,

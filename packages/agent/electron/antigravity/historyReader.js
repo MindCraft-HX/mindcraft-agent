@@ -88,11 +88,54 @@ function historyContext(message, row) {
   }
 }
 
+const EXECUTE_TOOL_NAMES = new Set([
+  'run_command',
+  'bash',
+  'shell',
+  'shell_command',
+  'powershell',
+  'execute',
+  'command_execution',
+])
+
+const EDIT_TOOL_NAMES = new Set([
+  'write_file',
+  'edit_file',
+  'create_file',
+  'write',
+  'edit',
+  'str_replace',
+  'str_replace_editor',
+  'str_replace_based_edit',
+  'file_change',
+  'apply_patch',
+  'delete_file',
+  'move_file',
+])
+
+const READ_TOOL_NAMES = new Set([
+  'read_file',
+  'read',
+  'view_file',
+])
+
+const SEARCH_TOOL_NAMES = new Set([
+  'search_web',
+  'web_search',
+  'grep_search',
+  'find_by_name',
+  'grep',
+  'glob',
+  'list_dir',
+  'list_files',
+])
+
 function inferToolKind(name) {
-  const normalized = String(name || '').toLowerCase()
-  if (normalized === 'run_command' || /shell|bash|command/.test(normalized)) return 'execute'
-  if (/write|edit|delete|move|patch/.test(normalized)) return 'edit'
-  if (/read|search|list/.test(normalized)) return 'read'
+  const normalized = String(name || '').toLowerCase().trim()
+  if (EXECUTE_TOOL_NAMES.has(normalized)) return 'execute'
+  if (EDIT_TOOL_NAMES.has(normalized)) return 'edit'
+  if (READ_TOOL_NAMES.has(normalized)) return 'read'
+  if (SEARCH_TOOL_NAMES.has(normalized)) return 'search'
   return 'other'
 }
 

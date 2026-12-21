@@ -29,7 +29,7 @@ import {
 } from './utils/claudePanelRuntime.mjs'
 import {
   ensureTaskState,
-  beginTaskBatch,
+  prepareTaskStateForUserTurn,
 } from './composables/useClaudeTaskState.mjs'
 import {
   markClaudeIdle,
@@ -137,10 +137,12 @@ export function useClaudeShellStream(opts = {}) {
   const rawOnAgentPermission = stream.onAgentPermission
   const onAgentPermission = (payload) => {
     const tab = payload?.sessionId ? findChatBySessionId(payload.sessionId) : null
-    const beforeLen = Array.isArray(tab?.messages) ? tab.messages.length : 0
+    const requestId = payload?.msg?.id || payload?.msg?.request_id || payload?.msg?.requestId || payload?.msg?._requestId || null
     const result = rawOnAgentPermission?.(payload)
-    const msg = tab?.messages?.[tab.messages.length - 1]
-    if (msg && msg.role === 'tool' && msg.status === 'pending' && (tab.messages.length > beforeLen || msg.requestId === (payload?.msg?.id || payload?.msg?.request_id || payload?.msg?.requestId || null))) {
+    const msg = (result && typeof result === 'object' ? result : null)
+      || (requestId ? tab?.messages?.find(item => item?.role === 'tool' && item.requestId === requestId) : null)
+      || tab?.messages?.[tab.messages.length - 1]
+    if (msg && msg.role === 'tool' && payload?.sessionId && !msg.chatKey) {
       // 公共壳 respondPermission 依赖 message.chatKey
       msg.chatKey = payload.sessionId
     }
@@ -178,6 +180,12 @@ export function buildClaudeShellProfile(baseProfile) {
 
 // ── 恢复/扫描时补齐 Claude 专属字段 ──────────────────────────────────────
 
+function normalizeClaudeShellRunMode(value) {
+  if (value === 'ask_before_edits') return 'ask_before_edits'
+  if (value === 'plan_mode' || value === 'plan') return 'plan_mode'
+  return 'edit_automatically'
+}
+
 function applyRestoredClaudeFields(chat, rawChat, summary, { isSummaryBuild }) {
   const c = rawChat || {}
   const defaults = claudeRuntime.lastDefaults || {}
@@ -202,7 +210,7 @@ function applyRestoredClaudeFields(chat, rawChat, summary, { isSummaryBuild }) {
     chat.model = summary.model || c.model || chat.model || String(defaults.model || '').trim() || null
     chat.effort = normalizeClaudeEffort(summary.effort || c.effort) || normalizeClaudeEffort(defaults.effort) || 'medium'
     chat.modelTier = normalizeClaudeModelTier(summary.modelTier ?? c.modelTier) || null
-    chat.runMode = getInheritedClaudeRunMode() || 'edit_automatically'
+    chat.runMode = normalizeClaudeShellRunMode(getInheritedClaudeRunMode())
     chat._pendingSessionBinding = false
     chat.metrics = sanitizeClaudePersistedMetrics({}) || {}
     chat._messagesLoaded = false
@@ -216,7 +224,7 @@ function applyRestoredClaudeFields(chat, rawChat, summary, { isSummaryBuild }) {
     chat.model = c.model || String(defaults.model || '').trim() || null
     chat.effort = normalizeClaudeEffort(c.effort) || normalizeClaudeEffort(defaults.effort) || 'medium'
     chat.modelTier = normalizeClaudeModelTier(c.modelTier) || null
-    chat.runMode = c.runMode || getInheritedClaudeRunMode() || 'edit_automatically'
+    chat.runMode = normalizeClaudeShellRunMode(c.runMode || getInheritedClaudeRunMode())
     chat._pendingSessionBinding = false
     chat.metrics = sanitizeClaudePersistedMetrics({}) || {}
     chat._messagesLoaded = !(chat.cliSessionId || chat.filePath)
@@ -224,7 +232,7 @@ function applyRestoredClaudeFields(chat, rawChat, summary, { isSummaryBuild }) {
     chat.model = c.model || chat.model || null
     chat.effort = normalizeClaudeEffort(c.effort) || normalizeClaudeEffort(chat.effort) || null
     chat.modelTier = normalizeClaudeModelTier(c.modelTier) || null
-    chat.runMode = c.runMode || chat.runMode || 'edit_automatically'
+    chat.runMode = normalizeClaudeShellRunMode(c.runMode || chat.runMode)
     chat.titleSource = c.titleSource || (c._userRenamed ? 'user' : '')
     chat._userRenamed = Boolean(c._userRenamed)
     chat._pendingSessionBinding = Boolean(c._pendingSessionBinding)
@@ -364,7 +372,7 @@ async function handleAgentQuery(payload = {}) {
   const tab = findChatBySessionId(payload.sessionId)
   if (!tab) return { accepted: false, reason: 'no_session' }
   const project = findProjectForChat(tab) || getActiveProject()
-  beginTaskBatch(tab, { reason: 'user_turn', now: Date.now() })
+  prepareTaskStateForUserTurn(tab, { now: Date.now() })
 
   let finalPrompt = String(payload.prompt || '')
   const compactPart = tab._carryCompactSummary
@@ -399,7 +407,7 @@ async function handleAgentQuery(payload = {}) {
     model: payload.model || getClaudeTabModel(tab),
     effort: payload.effort || getClaudeTabEffort(tab),
     modelTier: normalizeClaudeModelTier(tab.modelTier) || undefined,
-    runMode: payload.runMode || tab.runMode || 'edit_automatically',
+    runMode: normalizeClaudeShellRunMode(payload.runMode || tab.runMode),
     sessionInstruction: payload.sessionInstruction,
   }
   const result = await api.claudeAgentQuery(claudePayload)
@@ -450,14 +458,27 @@ async function handleRespondPermission({ sessionId, requestId, optionId } = {}) 
   const allowed = optionId === 'allow'
   try {
     const result = await api.claudePermissionResponse({ sessionId, requestId, allowed })
+    const ok = result?.ok !== false && result?.success !== false
     const tab = findChatBySessionId(sessionId)
-    const msg = (tab?.messages || []).find(m => m?.requestId === requestId)
+    const msg = (tab?.messages || []).find(
+      m => m?.role === 'tool' && (m.requestId === requestId || m._lastPermissionRequestId === requestId),
+    )
     if (msg) {
-      msg.status = allowed ? 'done' : 'denied'
-      msg.expanded = false
+      msg.requestId = ''
+      if (!ok) {
+        msg.status = 'error'
+        msg.toolError = msg.toolError || '权限请求已失效或会话已结束，请重新发送消息。'
+        msg.expanded = true
+      } else if (allowed) {
+        msg.status = msg.toolUseId ? 'running' : 'done'
+        if (!msg.toolUseId) msg.expanded = false
+      } else if (msg.status === 'pending') {
+        msg.status = 'denied'
+        msg.expanded = false
+      }
     }
     claudeRuntime.history?.saveHistory?.()
-    return { ok: result?.ok !== false && result?.success !== false }
+    return { ok }
   } catch (_) {
     return { ok: false }
   }

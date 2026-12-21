@@ -226,12 +226,12 @@ export function createClaudeHistoryAdapter({
       const rawProjects = Array.isArray(remote?.projects) ? remote.projects : []
       if (!rawProjects.length) return false
 
-      // ClaudeCode sanitizes through buildClaudePanelStatePayload before applying
       const sanitized = buildClaudePanelStatePayload({
         lastCwd: remote.lastCwd || '',
         activeProjectId: remote.activeProjectId || null,
         activeChatId: remote.activeChatId || null,
         projects: rawProjects,
+        mapChat: chat => (chat?.runMode === 'auto' ? { ...chat, runMode: 'edit_automatically' } : chat),
       })
       const data = sanitized.projects
 
@@ -307,13 +307,14 @@ export function createCodexHistoryAdapter({
           additionalDirectories: p.additionalDirectories || [],
           chats: (p.chats || []).map(c => {
             const persistable = buildPersistableCodexChat(c)
+            const rawSandboxMode = persistable.sandboxMode || persistable.runMode || null
             return {
               id: persistable.id, name: persistable.name, sessionId: persistable.sessionId,
               messages: streamingIds.has(c.sessionId) || !shouldPersistInlineMessages(c) ? [] : (persistable.messages || []),
               metrics: persistable.metrics || null,
               model: persistable.model || null,
               reasoningEffort: persistable.reasoningEffort || null,
-              sandboxMode: persistable.sandboxMode || null,
+              sandboxMode: rawSandboxMode === 'workspace-write' ? 'danger-full-access' : rawSandboxMode,
               networkAccessEnabled: typeof persistable.networkAccessEnabled === 'boolean' ? persistable.networkAccessEnabled : null,
               webSearchMode: persistable.webSearchMode || null,
               _thinkingStart: persistable._thinkingStart,

@@ -386,3 +386,151 @@ test('ModelPalette row, slider and tick styling has selected/hover/focus feedbac
   assert.match(style, /\.model-palette-list::-webkit-scrollbar-thumb \{[^}]*background: var\(--cc-scrollbar-thumb\)/)
   assert.match(style, /\.model-palette-footer \{[^}]*position: sticky;[^}]*bottom: 0;/)
 })
+
+test('ModelPalette re-syncs selected effort index when runtime effort options expand while open, and shell avoids false explicit-lock', async () => {
+  const { createRequire } = await import('node:module')
+  const req = createRequire(import.meta.url)
+  const { compileScript } = req('vue/compiler-sfc')
+  const { reactive, nextTick, effectScope } = req('vue')
+
+  const scriptBlock = compileScript(modelPalette.descriptor, { id: 'a1-model-palette-bindings' })
+  const code = scriptBlock.content
+    .replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/, 'const {$1} = require("vue");')
+    .replace(/import\s*\{([^}]+)\}\s*from\s*['"]\.\.\/utils\/modelDisplay\.mjs['"]/, 'const {$1} = __modelDisplay;')
+    .replace(/export default/, 'module.exports =')
+  const mod = { exports: {} }
+  new Function('require', 'module', '__modelDisplay', `${code}\nreturn module.exports;`)(req, mod, modelDisplayModule)
+  const SetupOnlyPalette = mod.exports
+
+  const state = reactive({
+    visible: true,
+    models: [
+      { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+      { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+    ],
+    currentModel: 'gemini-4-neon',
+    efforts: [{ id: 'high', labelKey: 'slashCmd.effortHigh' }],
+    currentEffort: 'high',
+  })
+  const confirmed = []
+  let bindings = null
+  const scope = effectScope()
+  try {
+    scope.run(() => {
+      bindings = SetupOnlyPalette.setup(state, {
+        emit: (event, payload) => {
+          if (event === 'confirm') confirmed.push(payload)
+        },
+        expose: () => {},
+      })
+    })
+    assert.equal(bindings.selectedEffortIndex.value, 0)
+    state.efforts = [
+      { id: 'low', labelKey: 'slashCmd.effortLow' },
+      { id: 'medium', labelKey: 'slashCmd.effortMedium' },
+      { id: 'high', labelKey: 'slashCmd.effortHigh' },
+      { id: 'xhigh', labelKey: 'slashCmd.effortXHigh' },
+    ]
+    await nextTick()
+    assert.equal(bindings.selectedEffortIndex.value, 2, 'expanding runtime efforts keeps high selected instead of leaving index 0 (low)')
+    bindings.confirmModel(state.models[1])
+    assert.deepEqual(confirmed.at(-1), { model: 'gemini-4-neon', effort: 'high' })
+  } finally {
+    scope.stop()
+  }
+
+  // Confirming a model row without changing effort must not mark _effortExplicit=true; narrowing model clamps immediately.
+  const shell = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+  const start = shell.indexOf('function setEffort(')
+  const end = shell.indexOf('\n}', start) + 2
+  assert.ok(start >= 0 && end > start)
+  const tab = { model: 'gemini-4-neon', effort: 'high' }
+  const setEffort = new Function(
+    'activeTab', 'availableEffortOptions', 'profile', 'saveHistory', 'invoke',
+    `${shell.slice(start, end)}\nreturn setEffort;`,
+  )({ value: tab }, { value: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }] }, {}, () => {}, () => {})
+  setEffort('high')
+  assert.equal(tab._effortExplicit, undefined, 'confirming an unchanged default effort keeps following channel defaults')
+  setEffort('xhigh')
+  assert.equal(tab.effort, 'xhigh')
+  assert.equal(tab._effortExplicit, true)
+  assert.match(shell, /await setModel\(selection\.model\)[\s\S]{0,160}await setEffort\(selection\.effort\)/)
+})
+
+test('ModelPalette dynamically updates effort ticks when hovering across models and converts to nearest legal effort', async () => {
+  const { createRequire } = await import('node:module')
+  const req = createRequire(import.meta.url)
+  const { compileScript } = req('vue/compiler-sfc')
+  const { reactive, nextTick, effectScope } = req('vue')
+
+  const scriptBlock = compileScript(modelPalette.descriptor, { id: 'a1-model-palette-per-model-efforts' })
+  const code = scriptBlock.content
+    .replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/, 'const {$1} = require("vue");')
+    .replace(/import\s*\{([^}]+)\}\s*from\s*['"]\.\.\/utils\/modelDisplay\.mjs['"]/, 'const {$1} = __modelDisplay;')
+    .replace(/export default/, 'module.exports =')
+  const mod = { exports: {} }
+  new Function('require', 'module', '__modelDisplay', `${code}\nreturn module.exports;`)(req, mod, modelDisplayModule)
+  const SetupOnlyPalette = mod.exports
+
+  const carbonEfforts = [{ id: 'low' }, { id: 'medium' }, { id: 'high' }]
+  const neonEfforts = [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'xhigh' }]
+  const proEfforts = [{ id: 'low' }, { id: 'high' }]
+
+  const state = reactive({
+    visible: true,
+    models: [
+      { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', efforts: carbonEfforts },
+      { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: neonEfforts },
+      { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro', efforts: proEfforts },
+    ],
+    currentModel: 'gemini-4-neon',
+    efforts: neonEfforts,
+    currentEffort: 'xhigh',
+  })
+  const confirmed = []
+  const hovered = []
+  let bindings = null
+  const scope = effectScope()
+  try {
+    scope.run(() => {
+      bindings = SetupOnlyPalette.setup(state, {
+        emit: (event, payload) => {
+          if (event === 'confirm') confirmed.push(payload)
+          if (event === 'hover') hovered.push(payload)
+        },
+        expose: () => {},
+      })
+    })
+    assert.equal(bindings.activeEfforts.value.length, 4)
+    assert.equal(bindings.selectedEffortIndex.value, 3, 'starts on Neon xhigh')
+
+    // Hover Carbon ([low, medium, high]) -> clamps preview to nearest legal effort ('high', index 2)
+    bindings.onModelHover(0, state.models[0])
+    await nextTick()
+    assert.equal(hovered.at(-1), 'gemini-4-carbon')
+    assert.deepEqual(bindings.activeEfforts.value.map(e => e.id), ['low', 'medium', 'high'])
+    assert.equal(bindings.selectedEffortIndex.value, 2, 'xhigh maps to nearest offered high on Carbon')
+
+    // Hover back to Neon without clicking slider -> restores desired xhigh (index 3)
+    bindings.onModelHover(1, state.models[1])
+    await nextTick()
+    assert.deepEqual(bindings.activeEfforts.value.map(e => e.id), ['low', 'medium', 'high', 'xhigh'])
+    assert.equal(bindings.selectedEffortIndex.value, 3)
+
+    // Confirming Carbon commits converted nearest legal effort 'high'
+    bindings.onModelHover(0, state.models[0])
+    await nextTick()
+    bindings.confirmModel(state.models[0])
+    assert.deepEqual(confirmed.at(-1), { model: 'gemini-4-carbon', effort: 'high' })
+
+    // Selecting medium on Carbon, hovering 3.1-pro ([low, high]) tie-breaks upward to 'high', or hovering Neon + clicking xhigh commits xhigh
+    bindings.selectEffort(3) // no-op on 3-item Carbon
+    bindings.onModelHover(1, state.models[1])
+    await nextTick()
+    bindings.selectEffort(3) // select xhigh on Neon
+    bindings.confirmModel(state.models[1])
+    assert.deepEqual(confirmed.at(-1), { model: 'gemini-4-neon', effort: 'xhigh' })
+  } finally {
+    scope.stop()
+  }
+})

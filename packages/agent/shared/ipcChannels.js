@@ -712,8 +712,9 @@ const CORE_CHANNELS = Object.freeze({
   // beta.39 会话控制台行操作：重命名/删除会话
   ORCHESTRATOR_PANEL_RENAME: 'core-orchestrator-panel-rename',
   ORCHESTRATOR_PANEL_DELETE: 'core-orchestrator-panel-delete',
-  // 主进程 → 渲染层：会话被控制台删除（所有窗口的内存 chats 同步清理）
+  // 主进程 → 渲染层：会话被控制台删除/重命名（所有窗口的内存 chats 同步更新）
   ORCHESTRATOR_SESSION_DELETED: 'core-orchestrator-session-deleted',
+  ORCHESTRATOR_SESSION_RENAMED: 'core-orchestrator-session-renamed',
 
   // Performance diagnostics
   SET_PERF_ENABLED: 'agent-set-perf-enabled',

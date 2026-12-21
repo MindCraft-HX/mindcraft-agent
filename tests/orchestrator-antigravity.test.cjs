@@ -43,7 +43,7 @@ const AG_SESSION = {
   updatedAt: 500,
 }
 
-function registerAntigravityDep({ sessions = [], runtime = null, launched = [], aborted = [], deleted = [] } = {}) {
+function registerAntigravityDep({ sessions = [], runtime = null, launched = [], aborted = [], deleted = [], renamed = [] } = {}) {
   orchestrator.registerOrchestratorProvider('antigravity', {
     listProjectSessions: async () => sessions.map(item => ({ resumeAllowed: true, ...item })),
     runProgrammaticQuery: async payload => {
@@ -54,9 +54,10 @@ function registerAntigravityDep({ sessions = [], runtime = null, launched = [], 
     claimSession: async () => ({ ok: true }),
     abortSession: chatKey => { aborted.push(chatKey); return true },
     deleteSessionArtifacts: async filePath => { deleted.push(filePath); return true },
+    onSessionRenamed: info => { renamed.push(info) },
     log: () => {},
   })
-  return { launched, aborted, deleted }
+  return { launched, aborted, deleted, renamed }
 }
 
 function registerFallbackDeps({ claude = [], codex = [], codebuddy = [], antigravity = [] } = {}) {
@@ -100,7 +101,7 @@ test('注册项派生 PROVIDERS、zod enum、工具目录与 dep loader', () => 
   assert.equal(send.inputSchema.run_mode.safeParse('auto').success, true)
   assert.equal(send.inputSchema.run_mode.safeParse('plan_mode').success, true, 'Claude 面板计划档别名也可跨 provider 映射')
   assert.match(send.description, /claude\/codex\/codebuddy\/antigravity/)
-  assert.match(send.description, /accept-edits/)
+  assert.match(send.description, /auto/)
   assert.match(specs[0].inputSchema.provider.description, /antigravity=Antigravity 会话/)
 })
 
@@ -147,17 +148,16 @@ test('toolSend 缺省 run_mode 取 antigravity 默认宿主 auto 并登记目标
   assert.equal(core.getOrchestratedTargetsForTest().get(AG_SESSION.chatKey).provider, 'antigravity')
 })
 
-test('编排意图统一映射到 Claude / AGY / WorkBuddy 原生字段', () => {
+test('编排意图统一映射到 Claude / AGY / WorkBuddy 三档与两档原生字段', () => {
   const cases = [
-    ['edit_automatically', 'auto'], ['auto', 'auto'],
+    ['edit_automatically', 'auto'], ['auto', 'auto'], ['accept-edits', 'auto'],
     ['ask_before_edits', 'ask'], ['default', 'ask'], ['readonly', 'ask'],
-    ['accept-edits', 'accept-edits'], ['plan', 'plan'], ['plan_mode', 'plan'],
+    ['plan', 'plan'], ['plan_mode', 'plan'],
   ]
   for (const [value, intent] of cases) assert.equal(core.runModeIntent(value), intent)
   for (const value of ['edit_automatically', 'auto', 'accept-edits']) {
     assert.deepEqual(core.mapOrchestrationRunMode('claude', value), { payload: { runMode: 'edit_automatically' } })
-    assert.deepEqual(core.mapOrchestrationRunMode('antigravity', value).payload,
-      { runMode: value === 'accept-edits' ? 'accept-edits' : 'auto' })
+    assert.deepEqual(core.mapOrchestrationRunMode('antigravity', value).payload, { runMode: 'auto' })
     assert.deepEqual(core.mapOrchestrationRunMode('codebuddy', value), { payload: { permissionMode: 'auto' } })
   }
   for (const value of ['ask_before_edits', 'default', 'readonly']) {
@@ -201,7 +201,7 @@ test('toolSend 将跨 provider 编排意图映射为 AGY 原生 runMode，绝不
     [undefined, 'auto'],
     ['edit_automatically', 'auto'],
     ['ask_before_edits', 'default'],
-    ['accept-edits', 'accept-edits'],
+    ['accept-edits', 'auto'],
     ['plan', 'plan'],
   ]
   for (const [intent, expected] of cases) {
@@ -231,11 +231,11 @@ test('toolSend 显式 plan 与 create 均走 antigravity 档位', async () => {
     session: AG_SESSION.title, prompt: '先规划', run_mode: 'plan', provider: 'antigravity',
   }, ctx())
   const created = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
-    session: '新 AG Worker', prompt: '开工', create: true, run_mode: 'accept-edits', provider: 'antigravity',
+    session: '新 AG Worker', prompt: '开工', create: true, run_mode: 'default', provider: 'antigravity',
   }, ctx())
   assert.equal(created.isError, false, created.content[0].text)
   assert.equal(launched[0].runMode, 'plan')
-  assert.equal(launched[1].runMode, 'accept-edits', '显式 native 档位不被新默认 auto 改写')
+  assert.equal(launched[1].runMode, 'default', '显式询问档位不被默认 auto 改写')
   assert.match(launched[1].sessionId, /^session-orch-ag-/)
   assert.equal(launched[1].sessionName, '新 AG Worker')
 })
@@ -495,6 +495,165 @@ test('sessionIndex 与 homeMetrics 声明覆盖统一 Tab 和官方 transcript �
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('create:true 指定中文会话名后锁定为用户级标题，不被 ACP 自动英文摘要覆盖，后续 status/list/rename 仍按中文名命中', async () => {
+  const { getDb } = require('../packages/agent/electron/db')
+  const { getSession } = require('../packages/agent/electron/sessionRepository')
+  const scanned = []
+  const { launched } = registerAntigravityDep({ sessions: scanned })
+
+  const created = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: '修复-Claude权限卡死',
+    prompt: '请修复权限弹窗卡死',
+    create: true,
+    provider: 'antigravity',
+  }, ctx())
+  assert.equal(created.isError, false, created.content[0].text)
+  const createdKey = launched[0].sessionId
+  assert.match(createdKey, /^session-orch-ag-/)
+  assert.equal(body(created).target.title, '修复-Claude权限卡死')
+  assert.equal(body(created).target.chatKeyTail, createdKey.slice(-8))
+  assert.equal(launched[0]._orchestration.target.titleSource, 'user')
+
+  const db = await getDb({ userDataDir: DB_DIR })
+  const dbRecord = getSession(db, createdKey, { registryFallback: false })
+  assert.equal(dbRecord?.title, '修复-Claude权限卡死')
+  assert.equal(dbRecord?.titleSource, 'user')
+
+  // 模拟首轮结束后扫描池带回同 chatKey 但被 CLI 自动摘要改成英文标题
+  scanned.push({
+    chatKey: createdKey,
+    cliSessionId: '33333333-3333-4333-8333-333333333333',
+    title: 'Fix Claude Code Tool Hang',
+    filePath: 'ag-auto-title.jsonl',
+    cwd: 'D:/proj-ag',
+    updatedAt: 900,
+  })
+
+  const status = await orchestrator.dispatchOrchestratorTool('orchestrate_status', {
+    session: '修复-Claude权限卡死',
+    provider: 'antigravity',
+  }, ctx())
+  assert.equal(status.isError, false, status.content[0].text)
+  assert.equal(body(status).sessions[0].chatKeyTail, createdKey.slice(-8))
+  assert.equal(body(status).sessions[0].title, '修复-Claude权限卡死')
+
+  const listed = await orchestrator.dispatchOrchestratorTool('orchestrate_list_sessions', {
+    provider: 'antigravity',
+  }, ctx())
+  assert.equal(listed.isError, false, listed.content[0].text)
+  const hit = body(listed).sessions.find(item => item.chatKeyTail === createdKey.slice(-8))
+  assert.equal(hit?.title, '修复-Claude权限卡死')
+
+  const renamed = await orchestrator.dispatchOrchestratorTool('orchestrate_rename_session', {
+    session: '修复-Claude权限卡死',
+    title: '修复-Claude权限卡死-已完成',
+    provider: 'antigravity',
+  }, ctx())
+  assert.equal(renamed.isError, false, renamed.content[0].text)
+
+  const statusAfterRename = await orchestrator.dispatchOrchestratorTool('orchestrate_status', {
+    session: '修复-Claude权限卡死-已完成',
+    provider: 'antigravity',
+  }, ctx())
+  assert.equal(statusAfterRename.isError, false, statusAfterRename.content[0].text)
+  assert.equal(body(statusAfterRename).sessions[0].title, '修复-Claude权限卡死-已完成')
+})
+
+test('notifyOrchestratorTurnDone 回填 cliSessionId/filePath，且 orchestrate_rename_session / 面板改名同步通知 provider 并锁定续跑 titleSource=user', async () => {
+  const scanned = []
+  let busy = false
+  const { launched, renamed } = registerAntigravityDep({
+    sessions: scanned,
+    runtime: () => (busy ? { running: true, runId: 'r-busy', resultReceived: false } : null),
+  })
+
+  // 1) 新建编排会话并在运行中排入第二条指令；首轮 done 时回填 cliSessionId / filePath，出队续跑不丢绑定与 titleSource
+  const created = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: '调研-统一置顶任务面板',
+    prompt: '第一轮调研',
+    create: true,
+    provider: 'antigravity',
+  }, ctx())
+  assert.equal(created.isError, false)
+  const chatKey = launched[0].sessionId
+
+  busy = true
+  const queued = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: chatKey.slice(-8),
+    prompt: '第二轮排队续跑',
+    when_busy: 'queue',
+    provider: 'antigravity',
+  }, ctx())
+  assert.equal(queued.isError, false, queued.content[0].text)
+  assert.equal(body(queued).queued, true)
+
+  busy = false
+  const cliId = '44444444-4444-4444-8444-444444444444'
+  orchestrator.notifyOrchestratorTurnDone({
+    sessionId: chatKey,
+    cliSessionId: cliId,
+    filePath: 'D:/brain/4444/transcript.jsonl',
+    reason: 'completed',
+  })
+  // 等待 drainDispatchQueue 异步派发完成
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(launched.length, 2)
+  assert.equal(launched[1]._orchestration.target.cliSessionId, cliId)
+  assert.equal(launched[1]._orchestration.target.filePath, 'D:/brain/4444/transcript.jsonl')
+  assert.equal(launched[1]._orchestration.target.titleSource, 'user')
+
+  // 2) 扫描发现的普通英文标题会话 -> orchestrate_rename_session 改中文 -> 通知 onSessionRenamed -> 再次 send 透传 titleSource='user'
+  const existingKey = 'antigravity-session-55555555-5555-4555-8555-555555555555'
+  const existingCliId = '55555555-5555-4555-8555-555555555555'
+  scanned.push({
+    chatKey: existingKey,
+    cliSessionId: existingCliId,
+    title: 'Unified Agent Task Panel Architecture',
+    filePath: 'D:/brain/5555/transcript.jsonl',
+    cwd: 'D:/proj-ag',
+    updatedAt: 1000,
+  })
+  const mcpRenamed = await orchestrator.dispatchOrchestratorTool('orchestrate_rename_session', {
+    session: existingKey.slice(-8),
+    title: '调研-统一置顶任务面板-改回中文',
+    provider: 'antigravity',
+  }, ctx())
+  assert.equal(mcpRenamed.isError, false, mcpRenamed.content[0].text)
+  assert.equal(renamed.length, 1)
+  assert.equal(renamed[0].chatKey, existingKey)
+  assert.equal(renamed[0].cliSessionId, existingCliId)
+  assert.equal(renamed[0].title, '调研-统一置顶任务面板-改回中文')
+  assert.equal(renamed[0].titleSource, 'user')
+
+  // 模拟扫描侧找到 SQLite 更新后的 titleSource='user'，后续 send 必须把 titleSource:'user' 透传到 _orchestration.target
+  scanned[0] = {
+    ...scanned[0],
+    title: '调研-统一置顶任务面板-改回中文',
+    titleSource: 'user',
+  }
+  const resumed = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: existingKey.slice(-8),
+    prompt: '改名后继续对话',
+    provider: 'antigravity',
+  }, ctx())
+  assert.equal(resumed.isError, false, resumed.content[0].text)
+  const lastLaunch = launched[launched.length - 1]
+  assert.equal(lastLaunch._orchestration.target.title, '调研-统一置顶任务面板-改回中文')
+  assert.equal(lastLaunch._orchestration.target.titleSource, 'user')
+
+  // 3) 会话监控面板改名（renameOrchestratorPanelSession）同样触发 onSessionRenamed 并保留已回填的 cliSessionId
+  const panelRenamed = await orchestrator.renameOrchestratorPanelSession({
+    provider: 'antigravity',
+    chatKey,
+    title: '面板改名-统一置顶任务面板',
+  })
+  assert.equal(panelRenamed.ok, true)
+  const lastRename = renamed[renamed.length - 1]
+  assert.equal(lastRename.chatKey, chatKey)
+  assert.equal(lastRename.cliSessionId, cliId)
+  assert.equal(lastRename.title, '面板改名-统一置顶任务面板')
 })
 
 console.log('orchestrator-antigravity tests loaded')

@@ -226,7 +226,10 @@ export function getClaudeTabEffort(tab) {
 
 export function getInheritedClaudeRunMode(project = getActiveProject()) {
   const activeChat = project?.chats?.find(c => c.id === (claudeRuntime.tabs?.activeId?.value || '')) || null
-  return activeChat?.runMode || 'edit_automatically'
+  const mode = activeChat?.runMode
+  if (mode === 'ask_before_edits') return 'ask_before_edits'
+  if (mode === 'plan_mode' || mode === 'plan') return 'plan_mode'
+  return 'edit_automatically'
 }
 
 export function nextMessageId() {

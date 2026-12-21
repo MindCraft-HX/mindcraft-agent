@@ -220,7 +220,6 @@ const normalizedModelOptions = computed(() => normalizeOptions(props.modelOption
 const normalizedEffortOptions = computed(() => normalizeOptions(props.effortOptions))
 const legacyRunModeOptions = [
   { id: 'auto', semantic: 'auto', labelKey: 'agent.runModeAuto' },
-  { id: 'accept-edits', semantic: 'acceptEdits', labelKey: 'agent.runModeEditAutomatically' },
   { id: 'default', semantic: 'ask', labelKey: 'agent.runModeAskBeforeEdits' },
   { id: 'plan', semantic: 'plan', labelKey: 'agent.runModePlanMode' },
 ]
@@ -276,7 +275,7 @@ function mirrorDeclaredModels(provider, kind) {
 function applyLegacyProviderDefaults(provider, kind) {
   if (kind === 'antigravity') {
     provider.thoughtLevel = provider.effort !== undefined ? provider.effort : (provider.thoughtLevel || '')
-    provider.runMode = ['default', 'accept-edits', 'auto', 'plan'].includes(provider.runMode) ? provider.runMode : 'auto'
+    provider.runMode = ['default', 'auto', 'plan'].includes(provider.runMode) ? provider.runMode : 'auto'
     provider.noProxy = provider.noProxy !== false
   } else if (kind === 'codebuddy') {
     provider.permissionMode = provider.permissionMode === 'readonly' ? 'readonly' : 'auto'
@@ -287,7 +286,7 @@ function legacyRead(provider, kind) {
   const read = genericRead(provider)
   if (kind === 'antigravity') {
     read.effort = read.effort || read.thoughtLevel || ''
-    read.runMode = ['default', 'accept-edits', 'auto', 'plan'].includes(read.runMode) ? read.runMode : 'auto'
+    read.runMode = ['default', 'auto', 'plan'].includes(read.runMode) ? read.runMode : 'auto'
     read.noProxy = read.noProxy !== false
   } else if (kind === 'codebuddy') {
     read.effort = read.effort || ''
@@ -301,7 +300,7 @@ function legacyWrite(currentDraft, ctx, kind) {
   if (kind === 'antigravity') {
     row.effort = currentDraft.effort !== undefined ? currentDraft.effort : ''
     row.thoughtLevel = row.effort
-    row.runMode = ['default', 'accept-edits', 'auto', 'plan'].includes(currentDraft.runMode) ? currentDraft.runMode : 'auto'
+    row.runMode = ['default', 'auto', 'plan'].includes(currentDraft.runMode) ? currentDraft.runMode : 'auto'
     row.noProxy = currentDraft.noProxy !== false
   } else if (kind === 'codebuddy') {
     row.effort = currentDraft.effort !== undefined ? currentDraft.effort : ''

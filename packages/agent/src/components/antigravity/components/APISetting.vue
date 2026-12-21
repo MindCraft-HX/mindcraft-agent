@@ -85,7 +85,7 @@
           <ChannelFieldSelect
             :label="$t('agent.thinkingEffort')"
             :model-value="draft.effort"
-            :options="effortOptions"
+            :options="effortOptionsForDraft(draft)"
             :placeholder="$t('agent.followSessionDefault')"
             @update:model-value="draft.effort = $event"
           />
@@ -129,8 +129,9 @@ import AccountLoginSection from '../../agentCommon/components/AccountLoginSectio
 import CliEnvironmentSetting from '../../agentCommon/components/CliEnvironmentSetting.vue'
 import ProviderChannelsSettings from '../../agentCommon/components/ProviderChannelsSettings.vue'
 import ChannelFieldSelect from '../../agentCommon/components/channelFields/ChannelFieldSelect.vue'
+import { effortLabelKey } from '../../agentCommon/utils/modelDisplay.mjs'
 import { antigravityPanelProfile } from '../panelProfile.mjs'
-import { getAcpRuntimeSelectors } from '../utils/acpRuntime.mjs'
+import { deriveAcpThoughtLevels, getAcpRuntimeSelectors } from '../utils/acpRuntime.mjs'
 import { claudeModelsInChannelDraft } from '../utils/modelHints.mjs'
 import { antigravityLoginBadge } from '../utils/settingsModel.mjs'
 import { antigravityChannelAdapter } from '../utils/channelAdapter.mjs'
@@ -199,9 +200,25 @@ const selectors = computed(() => getAcpRuntimeSelectors(runtimeCapabilities.valu
 const modelOptions = computed(() => selectors.value.model.options.length
   ? selectors.value.model.options
   : antigravityPanelProfile.fallbackModelOptions)
-const effortOptions = computed(() => selectors.value.effort.options.length
+function localizeEffortOption(option) {
+  const id = String(option?.id ?? '').trim()
+  return {
+    ...option,
+    id,
+    labelKey: effortLabelKey(id, option?.labelKey || ''),
+  }
+}
+const effortOptions = computed(() => (selectors.value.effort.options.length
   ? selectors.value.effort.options
-  : antigravityPanelProfile.fallbackEffortOptions)
+  : antigravityPanelProfile.fallbackEffortOptions).map(localizeEffortOption))
+function effortOptionsForDraft(draft) {
+  const targetModel = String(draft?.model || antigravityPanelProfile.channelDefaults.model || '').trim()
+  if (targetModel && runtimeCapabilities.value) {
+    const perModel = deriveAcpThoughtLevels(runtimeCapabilities.value, targetModel)
+    if (perModel.length) return perModel.map(localizeEffortOption)
+  }
+  return effortOptions.value
+}
 // 渠道表单里可勾选的型号只来自 CLI 会话实际提供的那份（名称就是 CLI 认的）；拿不到时是空数组，不拿 fallback 冒充。
 // 端点返回的清单在表单里只读展示：端点侧的名字（gemini-3.1-pro-preview、带档位后缀的变体名等）在应用的 ACP
 // 链路上一个都选不上，CLI 一律回 Unknown model ID（AGY 默认型号查证报告 §2.2），做成可勾选只会让用户踩降级提示。

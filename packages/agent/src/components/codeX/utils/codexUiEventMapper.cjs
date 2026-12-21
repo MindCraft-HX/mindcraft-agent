@@ -31,17 +31,8 @@ function isReadToolName(name) {
   return ['read', 'read_file', 'view', 'cat'].includes(n)
 }
 
-function getToolActivityLabel(toolName) {
-  const n = String(toolName || '').toLowerCase()
-  if (['shell', 'bash', 'execute', 'command_execution'].includes(n)) return 'Ran'
-  if (isFileMutationToolName(n)) return 'Edited'
-  if (isReadToolName(n)) return 'Read'
-  if (['web_search'].includes(n)) return 'Searching'
-  if (['thinking', 'reasoning'].includes(n)) return 'Thinking'
-  if (['todo_list'].includes(n)) return 'Planning'
-  if (['mcp_tool'].includes(n)) return '插件'
-  if (['error'].includes(n)) return 'Error'
-  return 'Tool'
+function getToolActivityLabel() {
+  return ''
 }
 
 function resolveToolCardType(item) {
@@ -112,6 +103,13 @@ function shouldExpandToolByDefault(item, ctx, status) {
   if (status === 'error') return true
   // pending 当前不出现在 normalizeStatus 的输出中，作为前瞻守卫保留
   if (status === 'pending') return true
+  if (item.type === 'todo_list') return false
+  if (item.type === 'function_call') {
+    var fnName = String(item.name || '').trim().toLowerCase()
+    if (fnName === 'update_plan' || fnName === 'todowrite' || fnName === 'todo_write' || fnName === 'update_steps') {
+      return false
+    }
+  }
   // history restore: 已完成 tool 默认折叠
   if (ctx && ctx.historyRestore) return false
   // live stream: 默认展开

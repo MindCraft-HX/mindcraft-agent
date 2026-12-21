@@ -865,7 +865,7 @@ test('antigravity 编排接入（P3）：声明式 dep + ACP 图片 + done obser
   assert.equal(declared.launchResult, 'accepted')
   assert.equal(declared.fallbackScope, 'all')
   assert.equal(declared.legacyFallback, false)
-  assert.deepEqual(declared.runMode.values, ['default', 'accept-edits', 'auto', 'plan'])
+  assert.deepEqual(declared.runMode.values, ['auto', 'default', 'plan'])
   assert.equal(declared.runMode.default, 'auto')
   assert.equal(typeof declared.deps, 'function', 'dep 必须由注册项惰性提供')
 
@@ -940,4 +940,78 @@ test('codebuddy preload：登录状态订阅返回解绑函数，解绑只摘自
   bridge.offCodebuddyAgentListeners()
   push({ state: 'exited' })
   assert.equal(seenByPanelInstance.length, 2, 'offCodebuddyAgentListeners 之后不再有残留监听')
+})
+
+test('AGY 编排嵌入与新建会话标题锁定契约：只读 MCP 独立命名 + MCP instructions + ACP systemPrompt 引导 + create 标题锁定', () => {
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
+  assert.match(orch, /ORCHESTRATOR_READONLY_MCP_SERVER_NAME = 'mindcraft-orchestrator-readonly'/, '只读 worker MCP 必须有独立 serverName 防覆盖全局懒加载 schema')
+  assert.match(orch, /function buildOrchestratorInstructions\(/, '编排核心必须统一输出 MCP instructions 并区分宿主会话编排与 CLI 内置子智能体')
+  assert.match(orch, /persistOrchestratedCreateTitle\(/, 'orchestrate_send create 必须将显式标题作为用户级标题持久化锁定')
+
+  const httpBridge = read('packages/agent/electron/orchestratorBridge/httpServer.js')
+  assert.match(httpBridge, /body\.op === '__instructions'/, 'HTTP bridge 必须暴露 __instructions 查询')
+  const stdioMcp = read('packages/agent/electron/orchestratorBridge/mcpStdioServer.js')
+  assert.match(stdioMcp, /op: '__instructions'/, 'stdio MCP initialize 必须返回 instructions 供 CLI 生成 instructions.md / 提示')
+
+  const agyMcp = read('packages/agent/electron/antigravity/orchestratorMcp.js')
+  assert.match(agyMcp, /ORCHESTRATOR_READONLY_MCP_SERVER_NAME/, 'AGY worker turn 必须切换为只读 serverName')
+  assert.match(agyMcp, /buildAntigravityOrchestratorSystemPrompt/, 'AGY 必须提供宿主会话编排 vs invoke_subagent 区分引导词')
+
+  const acpTransport = read('packages/agent/electron/antigravity/acpTransport.js')
+  assert.match(acpTransport, /agentCapabilities\?\._meta\?\.antigravity\?\.systemPrompt\?\.append === true/, '仅在 ACP 宣告支持时经 _meta.antigravity.systemPrompt.append 注入宿主编排说明')
+
+  const shell = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+  assert.match(shell, /summary\.titleSource === 'user'/, '渲染端物化与后台扫描合并必须尊重用户级锁定标题')
+})
+
+test('跨窗口改名广播与 AGY 存量手动改名治愈契约：ORCHESTRATOR_SESSION_RENAMED + preload 解绑 + 壳层实时同步 + panelState 回填', () => {
+  const { CORE_CHANNELS } = require('../packages/agent/shared/ipcChannels')
+  assert.equal(CORE_CHANNELS.ORCHESTRATOR_SESSION_RENAMED, 'core-orchestrator-session-renamed')
+
+  const { createAgentBridge } = require('../packages/agent/preload/index.js')
+  const listeners = new Map()
+  const ipcRenderer = {
+    on: (ch, fn) => {
+      if (!listeners.has(ch)) listeners.set(ch, new Set())
+      listeners.get(ch).add(fn)
+      return ipcRenderer
+    },
+    removeListener: (ch, fn) => { listeners.get(ch)?.delete(fn); return ipcRenderer },
+    removeAllListeners: (ch) => { listeners.delete(ch); return ipcRenderer },
+    invoke: () => Promise.resolve(undefined),
+    send: () => {},
+    sendSync: () => undefined,
+  }
+  const bridge = createAgentBridge(ipcRenderer)
+  const receivedA = []
+  const receivedB = []
+  const offA = bridge.onOrchestratorSessionRenamed(data => receivedA.push(data))
+  bridge.onOrchestratorSessionRenamed(data => receivedB.push(data))
+  assert.equal(typeof offA, 'function')
+
+  const emit = payload => {
+    for (const fn of [...(listeners.get(CORE_CHANNELS.ORCHESTRATOR_SESSION_RENAMED) || [])]) fn({}, payload)
+  }
+  emit({ provider: 'antigravity', chatKey: 'k1', title: '中文标题1', titleSource: 'user' })
+  assert.equal(receivedA.length, 1)
+  assert.equal(receivedB.length, 1)
+  offA()
+  emit({ provider: 'antigravity', chatKey: 'k1', title: '中文标题2', titleSource: 'user' })
+  assert.equal(receivedA.length, 1, '已解绑监听器不再接收改名广播')
+  assert.equal(receivedB.length, 2, '其他窗口监听器照常接收改名广播')
+
+  const orch = read('packages/agent/electron/shared/orchestrator.js')
+  assert.match(orch, /function broadcastSessionRenamed\(/, '编排核心统一提供改名广播与 provider 运行态同步')
+  assert.match(orch, /rt\?\.onSessionRenamed\?\.\(/, '改名广播必须同步回调 provider onSessionRenamed')
+
+  const sessionIpc = read('packages/agent/electron/sessionInstructionIpc.js')
+  assert.match(sessionIpc, /broadcastSessionRenamed\(/, 'AGENT_SET_SESSION_TITLE 必须复用同一改名广播通知')
+
+  const agyAgent = read('packages/agent/electron/antigravityAgent.js')
+  assert.match(agyAgent, /onSessionRenamed: \(\{ chatKey, cliSessionId, title \}\) => lockSessionTitle/, 'AGY orchestrationDeps 必须实时更新 lockedTitles')
+  assert.match(agyAgent, /backfillUserTitlesFromPanelState\(db, 'antigravity', state\)/, 'AGY 加载面板状态必须一次性回填存量手动改名到 SQLite')
+
+  const shell = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+  assert.match(shell, /onOrchestratorSessionRenamed\?\.\(/, 'CliAgentPanelShell 必须监听跨窗口改名广播并持久化')
+  assert.match(shell, /existing\.titleSource = 'user'/, 'onOrchestrateEnsureSession 命中已挂载会话时也必须升级用户级标题锁')
 })

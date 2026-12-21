@@ -196,3 +196,68 @@ test('mock SDK control_request: AskUserQuestion deny carries reason and ordinary
   assert.equal(denied.report?.controlResponse?.behavior, 'deny')
   assert.equal(denied.report?.controlResponse?.message, 'denied')
 })
+
+test('mock SDK control_request: Claude auto mode host-approves MCP and Bash on third-party models without pending permission hang', async () => {
+  const { normalizeClaudeRunMode, resolveClaudePermissionMode } = require('../packages/agent/electron/claude/runMode')
+  const { query } = await import('@anthropic-ai/claude-agent-sdk')
+
+  for (const [toolName, toolInput] of [
+    ['mcp__mindcraft-orchestrator__orchestrate_list_sessions', {}],
+    ['Bash', { command: 'ls -lt docs/' }],
+  ]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-auto-sdk-'))
+    const cliPath = path.join(dir, 'fake-claude-cli.cjs')
+    const reportPath = path.join(dir, 'report.json')
+    fs.writeFileSync(cliPath, FAKE_CLI_SOURCE, 'utf8')
+    const registry = createClaudeInteractiveRequestRegistry({ ownsRun: () => true, requestTimeoutMs: 5000 })
+    const sessionRun = { runMode: 'edit_automatically' }
+    const permissionPolicy = 'ask'
+    let interactivePromptRegistered = 0
+
+    const q = query({
+      prompt: (async function* () {
+        yield { type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: 'go' }] } }
+      })(),
+      options: {
+        abortController: new AbortController(),
+        cwd: dir,
+        model: 'deepseek-flash',
+        permissionMode: resolveClaudePermissionMode(sessionRun.runMode, { permissionPolicy }),
+        settingSources: [],
+        pathToClaudeCodeExecutable: process.execPath,
+        spawnClaudeCodeProcess: ({ env }) => spawn(process.execPath, [cliPath], {
+          cwd: dir,
+          env: { ...env, FAKE_CLI_REPORT: reportPath, FAKE_TOOL_NAME: toolName, FAKE_TOOL_INPUT: JSON.stringify(toolInput) },
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        }),
+        canUseTool: async (_name, input) => {
+          if (permissionPolicy === 'read_only') {
+            return { behavior: 'deny', message: 'readonly' }
+          }
+          const activeRunMode = normalizeClaudeRunMode(sessionRun.runMode)
+          if (activeRunMode === 'edit_automatically' || permissionPolicy === 'allow_all') {
+            return { behavior: 'allow', updatedInput: input }
+          }
+          interactivePromptRegistered += 1
+          registry.register({ requestId: 'should-not-happen', chatKey: 'c', runId: 'r', kind: 'permission', resolve: () => {} })
+          return { behavior: 'deny', message: 'unexpected prompt' }
+        },
+        stderr: () => {},
+      },
+    })
+
+    let sawResult = false
+    for await (const msg of q) {
+      if (msg.type === 'result' && Number(msg.num_turns || 0) > 0) { sawResult = true; break }
+    }
+    await new Promise(resolve => setTimeout(resolve, 250))
+    const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'))
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch (_) {}
+
+    assert.equal(interactivePromptRegistered, 0, `${toolName} in auto mode must not stall on interactive permission prompt`)
+    assert.equal(sawResult, true)
+    assert.equal(report.controlResponse?.behavior, 'allow')
+    assert.deepEqual(report.controlResponse?.updatedInput, toolInput)
+  }
+})

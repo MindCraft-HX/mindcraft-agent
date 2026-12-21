@@ -67,7 +67,7 @@
             </span>
           <span class="model-palette-effort-note">{{ $t(effortNoteKey) }}</span>
         </div>
-        <div v-else-if="efforts.length" class="model-palette-effort" data-testid="model-palette-effort">
+        <div v-else-if="activeEfforts.length" class="model-palette-effort" data-testid="model-palette-effort">
           <span class="model-palette-effort-label">
               <svg class="model-palette-effort-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 5.2a2.8 2.8 0 00-5 1.2 3 3 0 00-1.5 4.9A3 3 0 007 16.4a3 3 0 005 2.1V5.2z"/>
@@ -76,7 +76,7 @@
               </svg>
               <span>{{ $t('agent.thinkingEffort') }}</span>
             </span>
-          <div class="model-palette-effort-control" :class="{ disabled: effortDisabled }">
+          <div class="model-palette-effort-control" :class="{ disabled: activeEffortDisabled }">
             <div class="model-palette-slider-wrap">
               <div class="model-palette-slider-track">
                 <div class="model-palette-slider-rail"></div>
@@ -86,13 +86,13 @@
                   class="model-palette-slider"
                   data-testid="model-palette-slider"
                   :min="0"
-                  :max="efforts.length - 1"
+                  :max="activeEfforts.length - 1"
                   step="1"
                   :value="sliderValue"
-                  :disabled="effortDisabled"
+                  :disabled="activeEffortDisabled"
                   :aria-label="$t('agent.thinkingEffort')"
                   :aria-valuemin="0"
-                  :aria-valuemax="efforts.length - 1"
+                  :aria-valuemax="activeEfforts.length - 1"
                   :aria-valuenow="sliderValue"
                   :aria-valuetext="currentEffortLabel ? $t(currentEffortLabel) : ''"
                   @input="onSliderInput"
@@ -101,7 +101,7 @@
               </div>
               <div class="model-palette-ticks" role="group" :aria-label="$t('agent.thinkingEffort')">
                 <button
-                  v-for="(effort, idx) in efforts"
+                  v-for="(effort, idx) in activeEfforts"
                   :key="effort.id"
                   type="button"
                   class="model-palette-tick"
@@ -109,7 +109,7 @@
                     active: selectedEffortIndex >= 0 && idx <= selectedEffortIndex,
                     current: idx === selectedEffortIndex,
                   }"
-                  :disabled="effortDisabled"
+                  :disabled="activeEffortDisabled"
                   :title="$t(effortLabel(effort))"
                   :aria-label="$t(effortLabel(effort))"
                   :aria-pressed="selectedEffortIndex === idx ? 'true' : 'false'"
@@ -173,13 +173,24 @@ function translate(key) {
   return instance?.appContext.config.globalProperties.$t?.(key) ?? key
 }
 
+const EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+
 const panelRef = ref(null)
 const hoveredIndex = ref(-1)
 const selectedEffortIndex = ref(-1)
+const desiredEffortId = ref('')
+
+const previewModel = computed(() => (
+  hoveredIndex.value >= 0 ? (props.models[hoveredIndex.value] || null) : null
+))
+const activeEfforts = computed(() => (
+  Array.isArray(previewModel.value?.efforts) ? previewModel.value.efforts : props.efforts
+))
+const activeEffortDisabled = computed(() => props.effortDisabled || !activeEfforts.value.length)
 
 const emptyTextKey = computed(() => props.disabledReasonKey || props.emptyKey)
 const hasFooter = computed(() => Boolean(
-  props.effortNoteKey || props.efforts.length || props.versionHintKey || props.showThinking,
+  props.effortNoteKey || activeEfforts.value.length || props.efforts.length || props.versionHintKey || props.showThinking,
 ))
 
 function isCurrentModel(item) {
@@ -209,6 +220,8 @@ function modelRowTitle(item) {
 function onModelHover(index, item) {
   if (isModelDisabled(item)) return
   hoveredIndex.value = index
+  hoveredModelId.value = String(item?.id ?? '')
+  emit('hover', hoveredModelId.value)
 }
 
 function effortLabel(effort) {
@@ -218,7 +231,7 @@ function effortLabel(effort) {
 
 const currentEffortLabel = computed(() => {
   if (selectedEffortIndex.value < 0) return ''
-  const effort = props.efforts[selectedEffortIndex.value]
+  const effort = activeEfforts.value[selectedEffortIndex.value]
   return effort ? effortLabel(effort) : ''
 })
 
@@ -227,23 +240,69 @@ const sliderValue = computed(() => (
 ))
 
 const sliderFillPercent = computed(() => {
-  const count = props.efforts.length
+  const count = activeEfforts.value.length
   if (count <= 0) return '0%'
   if (count === 1) return selectedEffortIndex.value >= 0 ? '100%' : '0%'
   return `${(sliderValue.value / (count - 1)) * 100}%`
 })
 
-function syncState() {
-  if (props.models.length) {
-    const currentIndex = props.models.findIndex(isCurrentModel)
-    hoveredIndex.value = currentIndex >= 0 && !isModelDisabled(props.models[currentIndex])
-      ? currentIndex
-      : props.models.findIndex(item => !isModelDisabled(item))
-  } else {
+const hoveredModelId = ref('')
+
+function syncHoveredModel({ preserveHovered = false } = {}) {
+  if (!props.models.length) {
     hoveredIndex.value = -1
+    hoveredModelId.value = ''
+    return
   }
-  const effortIndex = props.efforts.findIndex(effort => String(effort.id) === String(props.currentEffort ?? ''))
-  selectedEffortIndex.value = effortIndex
+  if (preserveHovered && hoveredModelId.value) {
+    const preservedIndex = props.models.findIndex(
+      item => String(item?.id ?? '') === hoveredModelId.value && !isModelDisabled(item),
+    )
+    if (preservedIndex >= 0) {
+      hoveredIndex.value = preservedIndex
+      return
+    }
+  }
+  const currentIndex = props.models.findIndex(isCurrentModel)
+  hoveredIndex.value = currentIndex >= 0 && !isModelDisabled(props.models[currentIndex])
+    ? currentIndex
+    : props.models.findIndex(item => !isModelDisabled(item))
+  hoveredModelId.value = hoveredIndex.value >= 0 ? String(props.models[hoveredIndex.value]?.id ?? '') : ''
+}
+
+function resolveNearestEffortIndex(effortsList, targetId) {
+  if (!Array.isArray(effortsList) || !effortsList.length) return -1
+  const wanted = String(targetId ?? '').trim()
+  if (!wanted) return -1
+  const exact = effortsList.findIndex(effort => String(effort?.id) === wanted)
+  if (exact >= 0) return exact
+  const rank = id => EFFORT_ORDER.indexOf(String(id || '').trim().toLowerCase())
+  const targetRank = rank(wanted)
+  if (targetRank < 0) return -1
+  let bestIndex = -1
+  let bestDistance = Infinity
+  for (let i = 0; i < effortsList.length; i += 1) {
+    const valueRank = rank(effortsList[i]?.id)
+    if (valueRank < 0) continue
+    const distance = Math.abs(valueRank - targetRank)
+    const bestRank = bestIndex >= 0 ? rank(effortsList[bestIndex]?.id) : -1
+    if (distance < bestDistance || (distance === bestDistance && valueRank > bestRank)) {
+      bestIndex = i
+      bestDistance = distance
+    }
+  }
+  return bestIndex
+}
+
+function syncEffortSelection() {
+  const target = desiredEffortId.value || String(props.currentEffort ?? '')
+  selectedEffortIndex.value = resolveNearestEffortIndex(activeEfforts.value, target)
+}
+
+function syncState() {
+  desiredEffortId.value = String(props.currentEffort ?? '')
+  syncHoveredModel()
+  syncEffortSelection()
 }
 
 watch(
@@ -256,16 +315,45 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => String(props.currentEffort ?? ''),
+  value => {
+    if (!props.visible) return
+    desiredEffortId.value = value
+    syncEffortSelection()
+  },
+)
+
+watch(
+  () => activeEfforts.value.map(effort => String(effort?.id ?? '')).join('\u0000'),
+  () => {
+    if (!props.visible) return
+    syncEffortSelection()
+  },
+)
+
+watch(
+  [
+    () => props.models.map(item => `${item?.id ?? ''}:${isModelDisabled(item) ? 1 : 0}`).join('\u0000'),
+    () => String(props.currentModel ?? ''),
+  ],
+  () => {
+    if (!props.visible) return
+    syncHoveredModel({ preserveHovered: true })
+  },
+)
+
 function emitEffortChange(index) {
-  const effort = props.efforts[index]
+  const effort = activeEfforts.value[index]
   if (!effort) return
   emit('effort-change', effort.id)
 }
 
 function commitEffort(index) {
-  if (props.effortDisabled) return
-  if (index < 0 || index >= props.efforts.length) return
+  if (activeEffortDisabled.value) return
+  if (index < 0 || index >= activeEfforts.value.length) return
   selectedEffortIndex.value = index
+  desiredEffortId.value = String(activeEfforts.value[index]?.id ?? '')
   emitEffortChange(index)
 }
 
@@ -274,23 +362,24 @@ function selectEffort(index) {
 }
 
 function onSliderInput(event) {
-  if (props.effortDisabled) return
+  if (activeEffortDisabled.value) return
   const index = Number(event?.target?.value)
-  if (!Number.isInteger(index) || index < 0 || index >= props.efforts.length) return
+  if (!Number.isInteger(index) || index < 0 || index >= activeEfforts.value.length) return
   selectedEffortIndex.value = index
 }
 
 function onSliderChange(event) {
-  if (props.effortDisabled) return
+  if (activeEffortDisabled.value) return
   const index = Number(event?.target?.value)
-  if (!Number.isInteger(index) || index < 0 || index >= props.efforts.length) return
+  if (!Number.isInteger(index) || index < 0 || index >= activeEfforts.value.length) return
   selectedEffortIndex.value = index
+  desiredEffortId.value = String(activeEfforts.value[index]?.id ?? '')
   emitEffortChange(index)
 }
 
 function currentEffortId() {
-  if (selectedEffortIndex.value >= 0 && props.efforts[selectedEffortIndex.value]) {
-    return props.efforts[selectedEffortIndex.value].id
+  if (selectedEffortIndex.value >= 0 && activeEfforts.value[selectedEffortIndex.value]) {
+    return activeEfforts.value[selectedEffortIndex.value].id
   }
   return props.currentEffort || ''
 }
@@ -317,13 +406,13 @@ function onKeydown(event) {
     return
   }
   if (key === 'ArrowLeft' || key === 'ArrowRight') {
-    if (!props.efforts.length || props.effortDisabled) return
+    if (!activeEfforts.value.length || activeEffortDisabled.value) return
     event.preventDefault()
     const delta = key === 'ArrowRight' ? 1 : -1
     const base = selectedEffortIndex.value >= 0
       ? selectedEffortIndex.value
-      : (delta > 0 ? -1 : props.efforts.length)
-    const next = Math.min(Math.max(base + delta, 0), props.efforts.length - 1)
+      : (delta > 0 ? -1 : activeEfforts.value.length)
+    const next = Math.min(Math.max(base + delta, 0), activeEfforts.value.length - 1)
     commitEffort(next)
     return
   }
@@ -338,6 +427,7 @@ function onKeydown(event) {
         : (next + delta + props.models.length) % props.models.length
       if (isModelDisabled(props.models[next])) continue
       hoveredIndex.value = next
+      hoveredModelId.value = String(props.models[next]?.id ?? '')
       emit('hover', props.models[next]?.id ?? '')
       break
     }

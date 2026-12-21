@@ -1,4 +1,5 @@
 import { createCliAgentPanelProfile } from '../agentCommon/components/cliAgentPanelProfile.mjs'
+import { createStandardTaskSurface } from '../agentCommon/utils/taskPanelState.mjs'
 import { isVisibleUserMessage } from '../agentCommon/utils/visibleUserMessages.mjs'
 import { stripSystemContextTags } from '../agentCommon/utils/helpers.js'
 import { normalizeSlashCommands } from '../agentCommon/utils/composerAssist.mjs'
@@ -259,6 +260,7 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
   navigation: {
     jumpTargets: { claude: 'claudeCode', codex: 'codex' },
   },
+  taskSurface: createStandardTaskSurface(),
   composables: {
     stream: useCodebuddyAgentStream,
     tabs: useCodebuddyTabs,
