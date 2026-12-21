@@ -12,7 +12,11 @@ const { shouldStopTurnTimeoutOnEvent } = require('./codexTurnState')
 const { extractCodexSessionSummary, isCodexSubagentThreadFile, wrapMindcraftSessionName, extractMindcraftSessionName } = require('./sessionTitleUtils')
 const { getGitInfo } = require('./claudeMetrics')
 const { getCodexPanelStatePaths, getCodexPanelStateReadCandidates } = require('./codexPanelStatePaths')
-const { restoreCodexPanelStateFromSources } = require('./codexPanelStateRestore')
+const {
+  normalizeCodexPanelStateClosure,
+  recordCodexPanelStateRemovals,
+  restoreCodexPanelStateFromSources,
+} = require('./codexPanelStateRestore')
 const { augmentEnvWithBundledRg } = require('./localSearch')
 const { createFileDerivedCache, trackDedup } = require('./shared/localDerivedCache')
 const { iterateLines } = require('./shared/jsonlScan')
@@ -4334,6 +4338,10 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
 
   // 面板状态持久化：MindCraft 自有 UI 状态写入 userData；旧 ~/.codex 文件只作为迁移 fallback。
   const { primary: PANEL_STATE_FILE, legacy: LEGACY_PANEL_STATE_FILE } = getCodexPanelStatePaths()
+  function getActivePanelStateFile() {
+    const userDataDir = sessionRegistryOptionsForTest?.userDataDir
+    return userDataDir ? getCodexPanelStatePaths({ userDataDir }).primary : PANEL_STATE_FILE
+  }
   const AUTH_JSON_FILE = path.join(CODEX_CONFIG_DIR, 'auth.json')
   const DEFAULT_PANEL_STATE = { lastCwd: '', projects: [] }
 
@@ -4349,6 +4357,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     return {
       lastCwd: typeof parsed.lastCwd === 'string' ? parsed.lastCwd : '',
       projects,
+      ...normalizeCodexPanelStateClosure(parsed),
     }
   }
 
@@ -4373,11 +4382,29 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     return { changed, panelState }
   }
 
+  async function restoreNormalizedPanelState(normalized, db = null) {
+    // T201: restore from SQLite first (post-migration sessions), then JSON fallback.
+    // 回填结果必须写盘且返回给渲染端；显式关闭的项目/聊天由墓碑排除，不能复活。
+    const restored = await restoreCodexPanelStateFromSources({
+      state: normalized,
+      db,
+      backfillUserTitlesFromPanelState,
+      restorePanelState,
+      restorePanelStateFromSessionRegistry,
+      persistDb,
+      writePanelState,
+      registryOptions: sessionRegistryOptionsForTest || {},
+    })
+    if (restored.state !== normalized) {
+      normalized.lastCwd = restored.state.lastCwd
+      normalized.projects = restored.state.projects
+    }
+    return normalized
+  }
+
   async function readPanelState() {
-    // T201: try SQLite restore before JSON fallback
     let db = null
     try { db = await getDb({ userDataDir: (sessionRegistryOptionsForTest?.userDataDir || getMindCraftUserDataDir()) }) } catch (_) {}
-
     for (const candidate of getCodexPanelStateReadCandidates()) {
       try {
         if (!fs.existsSync(candidate)) continue
@@ -4385,43 +4412,37 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         if (!parsed || typeof parsed !== 'object') continue
         const normalized = normalizePanelState(parsed)
         pruneCodexSubagentPanelChats(normalized)
-        if (candidate === LEGACY_PANEL_STATE_FILE && !fs.existsSync(PANEL_STATE_FILE)) {
+        if (candidate === LEGACY_PANEL_STATE_FILE && !fs.existsSync(getActivePanelStateFile())) {
           writePanelState(normalized)
         }
-        // T201: restore from SQLite first (post-migration sessions), then JSON fallback.
-        // 回填结果必须写盘且返回给渲染端：否则渲染端下一次保存会用旧 normalized
-        // 覆盖磁盘，重启后 Codex 项目/会话标签丢失。
-        const restored = await restoreCodexPanelStateFromSources({
-          state: normalized,
-          db,
-          backfillUserTitlesFromPanelState,
-          restorePanelState,
-          restorePanelStateFromSessionRegistry,
-          persistDb,
-          writePanelState,
-          registryOptions: sessionRegistryOptionsForTest || {},
-        })
-        if (restored.state !== normalized) {
-          normalized.lastCwd = restored.state.lastCwd
-          normalized.projects = restored.state.projects
-        }
+        await restoreNormalizedPanelState(normalized, db)
         return normalized
       } catch (e) {
         console.warn('[codex] readPanelState failed:', e?.message || e, 'file=', candidate)
       }
     }
-    return { ...DEFAULT_PANEL_STATE }
+    // 没有任何可用 panel-state 文件时才执行全量迁移恢复。已有文件里的显式关闭
+    // 墓碑会由 restoreNormalizedPanelState 保留并过滤；空文件/用户关空不会混为一谈。
+    return restoreNormalizedPanelState({ ...DEFAULT_PANEL_STATE }, db)
   }
   function writePanelState(payload) {
+    const panelStateFile = getActivePanelStateFile()
     try {
-      const dir = path.dirname(PANEL_STATE_FILE)
+      let previous = null
+      try {
+        if (fs.existsSync(panelStateFile)) previous = JSON.parse(fs.readFileSync(panelStateFile, 'utf8'))
+      } catch (_) { previous = null }
+      // 渲染端只保存 lastCwd/projects；主进程根据前后集合差异记录显式关闭，
+      // 并继承已有墓碑，确保下次启动恢复不会把关闭的项目/聊天加回来。
+      const next = recordCodexPanelStateRemovals(previous, payload)
+      const dir = path.dirname(panelStateFile)
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
-      const tmp = `${PANEL_STATE_FILE}.${process.pid}.tmp`
-      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8')
-      fs.renameSync(tmp, PANEL_STATE_FILE)
+      const tmp = `${panelStateFile}.${process.pid}.tmp`
+      fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8')
+      fs.renameSync(tmp, panelStateFile)
       // T201: syncPanelStateSessions removed — session identity now lives in SQLite
     } catch (e) {
-      console.warn('[codex] writePanelState failed:', e?.message || e, 'file=', PANEL_STATE_FILE)
+      console.warn('[codex] writePanelState failed:', e?.message || e, 'file=', panelStateFile)
     }
   }
   ipcMain.handle(CODEX_CHANNELS.LOAD_CODE_PANEL_STATE, () => readPanelState())

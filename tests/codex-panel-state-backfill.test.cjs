@@ -15,7 +15,12 @@ const path = require('node:path')
 const { createTestDb } = require('../packages/agent/electron/db')
 const sessionsDao = require('../packages/agent/electron/db/dao/sessions')
 const { restorePanelState } = require('../packages/agent/electron/sessionRepository')
-const { restoreCodexPanelStateFromSources } = require('../packages/agent/electron/codexPanelStateRestore')
+const {
+  CLOSED_PROJECTS_FIELD,
+  CLOSED_CHATS_FIELD,
+  recordCodexPanelStateRemovals,
+  restoreCodexPanelStateFromSources,
+} = require('../packages/agent/electron/codexPanelStateRestore')
 
 function addCodexSession(db, { chatKey, projectId, cwd, cliSessionId, title }) {
   sessionsDao.upsertSession(db, {
@@ -117,15 +122,137 @@ test('restoreCodexPanelStateFromSources is a no-op when neither source changes',
     writePanelState: state => written.push(state),
   })
   assert.equal(restored.changed, false)
-  assert.equal(restored.state, initial)
+  assert.deepEqual(restored.state, initial)
   assert.equal(written.length, 0)
+})
+
+function panelProject(id, cwd, chatKeys = []) {
+  return {
+    id,
+    name: id,
+    cwd,
+    cwdLocked: true,
+    chats: chatKeys.map(chatKey => ({
+      id: `chat-${chatKey}`,
+      sessionId: chatKey,
+      cliSessionId: `thread-${chatKey}`,
+      name: chatKey,
+    })),
+  }
+}
+
+function restoreHarness(db, state, written = []) {
+  return restoreCodexPanelStateFromSources({
+    state,
+    db,
+    backfillUserTitlesFromPanelState: () => ({ changed: false }),
+    restorePanelState,
+    restorePanelStateFromSessionRegistry: () => ({ changed: false }),
+    persistDb: async () => {},
+    writePanelState: next => written.push(clone(next)),
+  })
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value))
+}
+
+test('closing a project tab is not resurrected by SQLite restore on repeated restarts', async () => {
+  const db = await createTestDb()
+  try {
+    addCodexSession(db, { chatKey: 'codex::p1', projectId: 'proj-1', cwd: 'D:/repo-one', cliSessionId: 'thread-1', title: 'one' })
+    addCodexSession(db, { chatKey: 'codex::p2', projectId: 'proj-2', cwd: 'D:/repo-two', cliSessionId: 'thread-2', title: 'two' })
+    const before = {
+      lastCwd: 'D:/repo-one',
+      projects: [panelProject('proj-1', 'D:/repo-one', ['codex::p1']), panelProject('proj-2', 'D:/repo-two', ['codex::p2'])],
+    }
+    const afterClose = recordCodexPanelStateRemovals(before, {
+      lastCwd: 'D:/repo-one',
+      projects: [before.projects[0]],
+    }, { now: 100 })
+    assert.equal(afterClose[CLOSED_PROJECTS_FIELD].length, 1)
+    assert.equal(afterClose[CLOSED_CHATS_FIELD].length, 1)
+
+    for (let restart = 0; restart < 2; restart += 1) {
+      const written = []
+      const restored = await restoreHarness(db, afterClose, written)
+      assert.deepEqual(restored.state.projects.map(project => project.id), ['proj-1'])
+      assert.deepEqual(restored.state.projects[0].chats.map(chat => chat.sessionId), ['codex::p1'])
+      assert.equal(restored.changed, false, 'filtered closed rows are not a migration change')
+      assert.equal(written.length, 0, 'a closed project does not cause a disk rewrite every startup')
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test('close-all is authoritative even though old sessions remain in SQLite', async () => {
+  const db = await createTestDb()
+  try {
+    addCodexSession(db, { chatKey: 'codex::p1', projectId: 'proj-1', cwd: 'D:/repo-one', cliSessionId: 'thread-1', title: 'one' })
+    addCodexSession(db, { chatKey: 'codex::p2', projectId: 'proj-2', cwd: 'D:/repo-two', cliSessionId: 'thread-2', title: 'two' })
+    const before = {
+      lastCwd: 'D:/repo-two',
+      projects: [panelProject('proj-1', 'D:/repo-one', ['codex::p1']), panelProject('proj-2', 'D:/repo-two', ['codex::p2'])],
+    }
+    const afterCloseAll = recordCodexPanelStateRemovals(before, { lastCwd: '', projects: [] })
+    const restored = await restoreHarness(db, afterCloseAll)
+    assert.deepEqual(restored.state.projects, [])
+    assert.equal(restored.changed, false)
+  } finally {
+    db.close()
+  }
+})
+
+test('a deleted chat stays closed even if a stale source record has not been cleaned yet', async () => {
+  const db = await createTestDb()
+  try {
+    addCodexSession(db, { chatKey: 'codex::p1', projectId: 'proj-1', cwd: 'D:/repo-one', cliSessionId: 'thread-1', title: 'one' })
+    addCodexSession(db, { chatKey: 'codex::p2', projectId: 'proj-1', cwd: 'D:/repo-one', cliSessionId: 'thread-2', title: 'two' })
+    const before = { lastCwd: 'D:/repo-one', projects: [panelProject('proj-1', 'D:/repo-one', ['codex::p1', 'codex::p2'])] }
+    const afterDelete = recordCodexPanelStateRemovals(before, {
+      lastCwd: 'D:/repo-one',
+      projects: [panelProject('proj-1', 'D:/repo-one', ['codex::p2'])],
+    })
+    const restored = await restoreHarness(db, afterDelete)
+    assert.deepEqual(restored.state.projects[0].chats.map(chat => chat.sessionId), ['codex::p2'])
+    assert.equal(restored.changed, false)
+  } finally {
+    db.close()
+  }
+})
+
+test('explicitly reopening a project clears its close tombstones', () => {
+  const before = {
+    lastCwd: 'D:/repo-one',
+    projects: [panelProject('proj-1', 'D:/repo-one', ['codex::p1']), panelProject('proj-2', 'D:/repo-two', ['codex::p2'])],
+  }
+  const closed = recordCodexPanelStateRemovals(before, { lastCwd: '', projects: [before.projects[0]] })
+  const reopened = recordCodexPanelStateRemovals(closed, before)
+  assert.deepEqual(reopened[CLOSED_PROJECTS_FIELD], [])
+  assert.deepEqual(reopened[CLOSED_CHATS_FIELD], [])
+})
+
+test('a replacement save containing a new project does not falsely tombstone old projects', () => {
+  const before = {
+    lastCwd: 'D:/repo-one',
+    projects: [panelProject('proj-1', 'D:/repo-one', ['codex::p1']), panelProject('proj-2', 'D:/repo-two', ['codex::p2'])],
+  }
+  // 模拟异常启动后只物化了一个新的空占位项目：这不是用户逐个关闭旧项目。
+  const replacement = recordCodexPanelStateRemovals(before, {
+    lastCwd: '',
+    projects: [panelProject('proj-new', '', [])],
+  })
+  assert.deepEqual(replacement[CLOSED_PROJECTS_FIELD], [])
 })
 
 test('codexAgent readPanelState wires restored state back into normalized before returning it', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'packages/agent/electron/codexAgent.js'), 'utf8')
-  const start = src.indexOf('async function readPanelState')
-  const fn = src.slice(start, start + 2600)
+  const helperStart = src.indexOf('async function restoreNormalizedPanelState')
+  const readStart = src.indexOf('async function readPanelState')
+  const fn = src.slice(helperStart, readStart + 2600)
   assert.match(fn, /restoreCodexPanelStateFromSources\(\{/)
   assert.match(fn, /normalized\.projects = restored\.state\.projects/)
+  assert.match(fn, /recordCodexPanelStateRemovals\(previous, payload\)/)
   assert.ok(fn.indexOf('return normalized') > fn.indexOf('normalized.projects = restored.state.projects'))
 })
