@@ -211,7 +211,8 @@ export function applyAcpCurrentMode(tab, modeId) {
   if (!tab) return false
   const mode = String(modeId || '')
   if (!mode || mode === 'auto') return false
-  tab.runMode = mode
+  // auto 是宿主权限策略，ACP 只看到 accept-edits；真实 ACP 回包不能把宿主选择覆盖掉。
+  if (!(tab.runMode === 'auto' && mode === 'accept-edits')) tab.runMode = mode
   const cap = normalizeAcpCapabilities(tab._sessionCapabilities)
   // modes 与 configOptions.mode 是同一份 ACP 状态的两个视图；只更新其中一个会让后续
   // config_options_update 把 tab.runMode 回写成旧值。
@@ -231,7 +232,9 @@ export function applyAcpRuntimeCapabilities(tab, source = {}) {
   const selectors = getAcpRuntimeSelectors(tab._sessionCapabilities)
   if (selectors.model.currentValue) tab.model = selectors.model.currentValue
   if (selectors.runMode.currentValue && selectors.runMode.options.some(option => option.id === selectors.runMode.currentValue)) {
-    tab.runMode = selectors.runMode.currentValue
+    if (!(tab.runMode === 'auto' && selectors.runMode.currentValue === 'accept-edits')) {
+      tab.runMode = selectors.runMode.currentValue
+    }
   }
   if (selectors.effort.options.some(option => option.id === selectors.effort.currentValue)) {
     tab.effort = selectors.effort.currentValue

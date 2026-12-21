@@ -100,7 +100,14 @@ function loadLegacyAdapter(source) {
 }
 
 test('legacy callers keep their Antigravity / WorkBuddy draft and save semantics', () => {
-  const { legacyRead, legacyWrite } = loadLegacyAdapter(fs.readFileSync(FILES[0], 'utf8'))
+  const legacySettingsSource = fs.readFileSync(FILES[0], 'utf8')
+  const legacyOptions = legacySettingsSource.slice(
+    legacySettingsSource.indexOf('const legacyRunModeOptions ='),
+    legacySettingsSource.indexOf('const legacyPermissionOptions ='),
+  )
+  assert.deepEqual([...legacyOptions.matchAll(/\{ id: '([^']+)'/g)].map(match => match[1]),
+    ['default', 'accept-edits', 'auto', 'plan'])
+  const { legacyRead, legacyWrite } = loadLegacyAdapter(legacySettingsSource)
 
   // Antigravity: effort ↔ thoughtLevel、runMode 归一、noProxy 缺省 true、api 不写
   const agyDraft = legacyRead({
@@ -115,7 +122,7 @@ test('legacy callers keep their Antigravity / WorkBuddy draft and save semantics
   const agyRow = legacyWrite({ ...agyDraft, effort: '', runMode: 'bogus', noProxy: undefined }, { provider: { id: 'agy-1' } }, 'antigravity')
   assert.equal(agyRow.effort, '')
   assert.equal(agyRow.thoughtLevel, '')
-  assert.equal(agyRow.runMode, 'accept-edits')
+  assert.equal(agyRow.runMode, 'auto')
   assert.equal(agyRow.noProxy, true)
   assert.equal('api' in agyRow, false)
   assert.equal(agyRow.id, 'agy-1')
@@ -427,6 +434,7 @@ test('every message key used by the shared channel manager, form and field compo
     'settings.apiKeyHintUnified', 'settings.applyApiKey', 'agent.apiFormat',
     'agent.followSessionDefault', 'agent.thinkingEffort', 'agent.antigravityDefaultRunMode',
     'agent.cbDefaultRunMode', 'agent.antigravityRunModeDefault', 'agent.antigravityRunModeAcceptEdits',
+    'agent.antigravityRunModeAuto', 'agent.antigravityRunModeAutoDesc',
     'agent.antigravityRunModePlan', 'agent.runModeReadonly', 'agent.runModeAuto',
     'agent.antigravityNoProxy', 'agent.antigravityBaseUrl', 'agent.cbBaseUrl',
     'agent.geminiEndpointHint', 'agent.cbEndpointHint', 'agent.cbEndpointHintResponses',
@@ -583,7 +591,7 @@ test('a new Antigravity channel opens with Gemini 4 Carbon as the model and Neon
   assert.equal(draft.thoughtLevel, '', 'no thought level yet: the main process sends high until the user picks one')
   assert.equal(draft.url, '', 'the base URL is left to the user (blank means the official endpoint)')
   for (const field of ['name', 'note', 'key', 'effort']) assert.equal(draft[field], '', `${field} starts empty`)
-  assert.equal(draft.runMode, 'accept-edits')
+  assert.equal(draft.runMode, 'auto')
   assert.equal(draft.noProxy, true)
   // 给的初始值不被改写：两处用的是同一份清单的内容，不是同一个数组
   assert.notEqual(draft.models, antigravityPanelProfile.channelDefaults.models)

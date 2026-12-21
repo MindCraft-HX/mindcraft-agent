@@ -17,6 +17,7 @@ const {
 const { extractLastAssistantSummary } = require('../packages/agent/electron/sessionTitleUtils')
 const provider = require('../packages/agent/electron/providers/antigravity')
 const { readAntigravityTranscriptUsage } = require('../packages/agent/electron/antigravity/usageNormalizer')
+const { buildCodebuddyCliArgs } = require('../packages/agent/electron/codebuddy/cliTransport')
 
 const DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-orch-db-'))
 core.setDbUserDataDirForTest(DB_DIR)
@@ -93,10 +94,11 @@ test('注册项派生 PROVIDERS、zod enum、工具目录与 dep loader', () => 
   const send = specs.find(item => item.name === 'orchestrate_send')
   assert.equal(send.inputSchema.provider.safeParse('antigravity').success, true)
   assert.equal(send.inputSchema.provider.safeParse('unknown-provider').success, false)
-  for (const mode of ['default', 'accept-edits', 'plan']) {
+  for (const mode of ['default', 'accept-edits', 'auto', 'plan']) {
     assert.equal(send.inputSchema.run_mode.safeParse(mode).success, true)
   }
-  assert.equal(send.inputSchema.run_mode.safeParse('auto').success, false)
+  assert.equal(send.inputSchema.run_mode.safeParse('auto').success, true)
+  assert.equal(send.inputSchema.run_mode.safeParse('plan_mode').success, true, 'Claude 面板计划档别名也可跨 provider 映射')
   assert.match(send.description, /claude\/codex\/codebuddy\/antigravity/)
   assert.match(send.description, /accept-edits/)
   assert.match(specs[0].inputSchema.provider.description, /antigravity=Antigravity 会话/)
@@ -131,7 +133,7 @@ test('accepted 返回形状与 8 秒启动窗口沿用 WorkBuddy 档位', async 
   assert.equal(await pending, '目标会话拒绝接收指令：AGY_NOT_READY — not ready')
 })
 
-test('toolSend 缺省 run_mode 取 antigravity 默认高权限档 accept-edits 并登记目标', async () => {
+test('toolSend 缺省 run_mode 取 antigravity 默认宿主 auto 并登记目标', async () => {
   const { launched } = registerAntigravityDep({ sessions: [AG_SESSION] })
   const result = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
     session: AG_SESSION.title, prompt: '实现 P3', provider: 'antigravity',
@@ -139,10 +141,88 @@ test('toolSend 缺省 run_mode 取 antigravity 默认高权限档 accept-edits �
   assert.equal(result.isError, false, result.content[0].text)
   assert.equal(body(result).provider, 'antigravity')
   assert.equal(launched.length, 1)
-  assert.equal(launched[0].runMode, 'accept-edits')
+  assert.equal(launched[0].runMode, 'auto')
   assert.equal(launched[0].cliSessionId, undefined, '身份只经 _orchestration.target 传递')
   assert.equal(launched[0]._orchestration.target.cliSessionId, AG_SESSION.cliSessionId)
   assert.equal(core.getOrchestratedTargetsForTest().get(AG_SESSION.chatKey).provider, 'antigravity')
+})
+
+test('编排意图统一映射到 Claude / AGY / WorkBuddy 原生字段', () => {
+  const cases = [
+    ['edit_automatically', 'auto'], ['auto', 'auto'],
+    ['ask_before_edits', 'ask'], ['default', 'ask'], ['readonly', 'ask'],
+    ['accept-edits', 'accept-edits'], ['plan', 'plan'], ['plan_mode', 'plan'],
+  ]
+  for (const [value, intent] of cases) assert.equal(core.runModeIntent(value), intent)
+  for (const value of ['edit_automatically', 'auto', 'accept-edits']) {
+    assert.deepEqual(core.mapOrchestrationRunMode('claude', value), { payload: { runMode: 'edit_automatically' } })
+    assert.deepEqual(core.mapOrchestrationRunMode('antigravity', value).payload,
+      { runMode: value === 'accept-edits' ? 'accept-edits' : 'auto' })
+    assert.deepEqual(core.mapOrchestrationRunMode('codebuddy', value), { payload: { permissionMode: 'auto' } })
+  }
+  for (const value of ['ask_before_edits', 'default', 'readonly']) {
+    assert.deepEqual(core.mapOrchestrationRunMode('claude', value), { payload: { runMode: 'ask_before_edits' } })
+    assert.deepEqual(core.mapOrchestrationRunMode('antigravity', value), { payload: { runMode: 'default' } })
+    assert.deepEqual(core.mapOrchestrationRunMode('codebuddy', value), { payload: { permissionMode: 'readonly' } })
+  }
+  assert.deepEqual(core.mapOrchestrationRunMode('claude', 'plan'), { payload: { runMode: 'plan' } })
+  assert.deepEqual(core.mapOrchestrationRunMode('claude', 'plan_mode'), { payload: { runMode: 'plan' } })
+  assert.deepEqual(core.mapOrchestrationRunMode('antigravity', 'plan'), { payload: { runMode: 'plan' } })
+  assert.deepEqual(core.mapOrchestrationRunMode('codebuddy', 'plan'), { payload: { permissionMode: 'readonly' } })
+})
+
+test('未知执行模式明确报错，不静默回退默认档位', () => {
+  for (const providerId of ['claude', 'antigravity', 'codebuddy']) {
+    const result = core.mapOrchestrationRunMode(providerId, 'definitely-invalid')
+    assert.match(result.error, /definitely-invalid/)
+    assert.match(result.error, new RegExp(providerId))
+    assert.equal(result.payload, undefined)
+  }
+})
+
+test('WorkBuddy 原生 permissionMode 最终映射到真实 CLI 参数', () => {
+  for (const value of ['edit_automatically', 'auto', 'accept-edits']) {
+    const { payload } = core.mapOrchestrationRunMode('codebuddy', value)
+    const args = buildCodebuddyCliArgs(payload)
+    assert.ok(args.includes('-y'), `${value} 应启用 CLI 自动执行`)
+    assert.equal('runMode' in payload, false)
+  }
+  for (const value of ['ask_before_edits', 'default', 'readonly', 'plan']) {
+    const { payload } = core.mapOrchestrationRunMode('codebuddy', value)
+    const args = buildCodebuddyCliArgs(payload)
+    assert.deepEqual(args, ['-p', '--output-format', 'stream-json'])
+    assert.equal(args.includes('-y'), false, `${value} 应保持只读/逐步确认`)
+  }
+})
+
+test('toolSend 将跨 provider 编排意图映射为 AGY 原生 runMode，绝不透传 Claude 枚举', async () => {
+  const { launched } = registerAntigravityDep({ sessions: [AG_SESSION] })
+  const cases = [
+    [undefined, 'auto'],
+    ['edit_automatically', 'auto'],
+    ['ask_before_edits', 'default'],
+    ['accept-edits', 'accept-edits'],
+    ['plan', 'plan'],
+  ]
+  for (const [intent, expected] of cases) {
+    const result = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+      session: AG_SESSION.title, prompt: `intent:${intent}`, provider: 'antigravity',
+      ...(intent === undefined ? {} : { run_mode: intent }),
+    }, ctx('claude'))
+    assert.equal(result.isError, false, result.content[0].text)
+    const payload = launched.at(-1)
+    assert.equal(payload.runMode, expected)
+    assert.equal('permissionMode' in payload, false)
+    assert.notEqual(payload.runMode, 'edit_automatically')
+    assert.notEqual(payload.runMode, 'ask_before_edits')
+  }
+  const before = launched.length
+  const invalid = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: AG_SESSION.title, prompt: 'bad mode', provider: 'antigravity', run_mode: 'not-a-mode',
+  }, ctx())
+  assert.equal(invalid.isError, true)
+  assert.match(invalid.content[0].text, /run_mode|not-a-mode|执行模式/)
+  assert.equal(launched.length, before, '非法模式在启动目标前失败')
 })
 
 test('toolSend 显式 plan 与 create 均走 antigravity 档位', async () => {
@@ -155,7 +235,7 @@ test('toolSend 显式 plan 与 create 均走 antigravity 档位', async () => {
   }, ctx())
   assert.equal(created.isError, false, created.content[0].text)
   assert.equal(launched[0].runMode, 'plan')
-  assert.equal(launched[1].runMode, 'accept-edits')
+  assert.equal(launched[1].runMode, 'accept-edits', '显式 native 档位不被新默认 auto 改写')
   assert.match(launched[1].sessionId, /^session-orch-ag-/)
   assert.equal(launched[1].sessionName, '新 AG Worker')
 })
@@ -215,7 +295,7 @@ test('codebuddy 回退也能唯一命中 antigravity，且缺省档不串 provid
   }, ctx('codebuddy'))
   assert.equal(result.isError, false, result.content[0].text)
   assert.equal(body(result).provider, 'antigravity')
-  assert.equal(calls.antigravity[0].runMode, 'accept-edits')
+  assert.equal(calls.antigravity[0].runMode, 'auto')
 })
 
 test('全集回退多个精确命中仍报歧义，不自动新建', async () => {
@@ -314,7 +394,7 @@ test('busy queue 在 done 后出队；interrupt 如实报 ACP 不支持', async 
   orchestrator.notifyOrchestratorTurnDone({ sessionId: AG_SESSION.chatKey, reason: 'completed' })
   await new Promise(resolve => setTimeout(resolve, 30))
   assert.equal(launched.length, 1)
-  assert.equal(launched[0].runMode, 'accept-edits')
+  assert.equal(launched[0].runMode, 'auto')
 })
 
 test('rename 与 delete 复用统一编排工具', async () => {
@@ -349,7 +429,7 @@ test('完成推送带 [antigravity]，antigravity 指挥官按前缀与 accept-e
   assert.equal(reports.length, 1)
   assert.match(reports[0].prompt, /\[antigravity\] Antigravity Worker/)
   assert.equal(reports[0].sessionId, commander)
-  assert.equal(reports[0].runMode, 'accept-edits')
+  assert.equal(reports[0].runMode, 'auto')
   assert.equal(reports[0]._orchestration.report, true)
 })
 

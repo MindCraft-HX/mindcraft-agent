@@ -4,7 +4,7 @@
 import { genericRead, genericWrite, validateChannelDraft } from '../../agentCommon/utils/channelFormDraft.mjs'
 import { toModelIds } from '../../agentCommon/utils/channelFormModel.mjs'
 
-export const ANTIGRAVITY_RUN_MODES = Object.freeze(['default', 'accept-edits', 'plan'])
+export const ANTIGRAVITY_RUN_MODES = Object.freeze(['default', 'accept-edits', 'auto', 'plan'])
 
 function cloneJson(value) {
   if (value == null || typeof value !== 'object') return value
@@ -13,7 +13,7 @@ function cloneJson(value) {
 
 export function normalizeAntigravityRunMode(value) {
   const mode = String(value ?? '').trim()
-  return ANTIGRAVITY_RUN_MODES.includes(mode) ? mode : 'accept-edits'
+  return ANTIGRAVITY_RUN_MODES.includes(mode) ? mode : 'auto'
 }
 
 function mirrorGatewayModels(provider) {

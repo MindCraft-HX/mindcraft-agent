@@ -100,7 +100,7 @@ function memoryConf() {
   return { get: (key, fallback) => values.has(key) ? values.get(key) : fallback, set: (key, value) => values.set(key, value), values }
 }
 
-function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode = '', loginHostFactory, getFullEnvImpl, probeLoginStatusImpl, logoutImpl, authWindowOpenerFactory, ignoredSelections = [], manager: providedManager = null } = {}) {
+function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode = '', loginHostFactory, getFullEnvImpl, probeLoginStatusImpl, logoutImpl, authWindowOpenerFactory, ignoredSelections = [], manager: providedManager = null, getOrchestrationEnabled, orchestratorBridgeFactory } = {}) {
   const manager = providedManager || new FakeManager()
   if (closeImpl) manager.closeImpl = closeImpl
   manager.ignoredSelections = ignoredSelections
@@ -130,6 +130,8 @@ function harness({ closeImpl = null, runtime = {}, permissionTimeoutMs, authMode
     ...(logoutImpl ? { logoutImpl } : {}),
     ...(authWindowOpenerFactory ? { authWindowOpenerFactory } : {}),
     ...(permissionTimeoutMs !== undefined ? { permissionTimeoutMs } : {}),
+    ...(getOrchestrationEnabled ? { getOrchestrationEnabled } : {}),
+    ...(orchestratorBridgeFactory ? { orchestratorBridgeFactory } : {}),
   })
   const invoke = (channel, ...args) => handlers.get(channel)({ sender }, ...args)
   return { agent, manager, pushed, sender, logEntries, invoke, conf, runtimeConfig }
@@ -190,7 +192,7 @@ test('agent: a fresh turn applies the API-key channel default unless the user ex
   await h.agent.resetAntigravityRuntime()
 })
 
-test('agent: a resumed ACP session reapplies the tab runMode through the real transport set_mode call', async () => {
+test('agent: a resumed host-auto ACP session reapplies only native accept-edits through set_mode', async () => {
   const sessionId = 'existing-cli-session'
   const state = {
     sessionId,
@@ -240,7 +242,7 @@ test('agent: a resumed ACP session reapplies the tab runMode through the real tr
   h.agent.setupAntigravityHandlers({ ipcMain })
   const accepted = await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
     sessionId: 'antigravity-session-resume-mode', cwd: process.cwd(), prompt: 'continue',
-    cliSessionId: sessionId, runMode: 'accept-edits', permissionPolicy: 'callback',
+    cliSessionId: sessionId, runMode: 'auto',
   })
   assert.equal(accepted.accepted, true)
   const done = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-resume-mode')
@@ -254,7 +256,10 @@ test('agent: a resumed ACP session reapplies the tab runMode through the real tr
   const messages = h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE).map(item => item.payload.msg)
   const init = messages.find(message => message.subtype === 'init')
   assert.equal(init.resumed, true)
-  assert.equal(init.modes.currentModeId, 'accept-edits', 'the resumed session reports the reapplied mode after set_mode')
+  assert.equal(init.modes.currentModeId, 'accept-edits', 'the resumed session reports the reapplied native mode after set_mode')
+  assert.equal(init.hostRunMode, 'auto')
+  assert.equal(init.hostAutoApprove, true)
+  assert.equal(calls.some(call => call[0] === 'mode' && call[1].modeId === 'auto'), false, 'ACP never receives host auto')
   assert.ok(messages.some(message => message.subtype === 'mode' && message.currentModeId === 'accept-edits'))
   await h.agent.resetAntigravityRuntime()
 })
@@ -343,7 +348,7 @@ test('agent: default callback permission is answered through IPC; cancel resolve
     }
     transport.options.onPermissionRequest(request)
   })
-  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission', cwd: process.cwd(), prompt: 'write' })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission', cwd: process.cwd(), prompt: 'write', runMode: 'accept-edits', permissionPolicy: 'callback' })
   const permission = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission')
   assert.ok(permission)
   assert.equal(permission.payload.request.toolCall.name, 'run_command', 'an upstream execute request still reaches the UI callback in accept-edits mode')
@@ -365,6 +370,116 @@ test('agent: default callback permission is answered through IPC; cancel resolve
   await h.agent.resetAntigravityRuntime()
 })
 
+test('agent: host auto approves commands, third-party MCP and outside-workspace files without permission cards', async () => {
+  const h = harness({ getOrchestrationEnabled: () => false })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  const scenarios = [
+    {
+      name: 'command-default-auto', payload: {}, expectedMode: 'auto',
+      toolCall: { toolCallId: 'cmd', name: 'run_command', kind: 'execute', rawInput: { command: 'npm test' } },
+    },
+    {
+      name: 'third-party-mcp', payload: { runMode: 'auto' }, expectedMode: 'auto',
+      toolCall: { toolCallId: 'mcp', name: 'call_mcp_tool', kind: 'execute', rawInput: { ServerName: 'third-party', ToolName: 'third_party_ping', Arguments: {} } },
+    },
+    {
+      name: 'outside-file', payload: { runMode: 'auto' }, expectedMode: 'auto',
+      toolCall: { toolCallId: 'file', name: 'write_file', kind: 'edit', rawInput: { Path: 'D:/outside-host-auto.txt', content: 'x' } },
+    },
+    {
+      name: 'legacy-auto-approve', payload: { runMode: 'accept-edits', autoApprove: true }, expectedMode: 'accept-edits',
+      toolCall: { toolCallId: 'legacy', name: 'run_command', kind: 'execute', rawInput: { command: 'whoami' } },
+    },
+  ]
+  for (const scenario of scenarios) {
+    const sessionId = `antigravity-session-${scenario.name}`
+    const transport = h.manager.acquire(sessionId, { runtime: {} })
+    const decisions = []
+    transport.promptImpl = () => new Promise(resolve => {
+      transport.options.onPermissionRequest({
+        id: `req-${scenario.name}`, sessionId: transport.sessionId, toolCall: scenario.toolCall,
+        options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+        respond(optionId) { decisions.push(optionId); resolve({ stopReason: 'end_turn', permission: optionId }); return true },
+        cancel() { decisions.push('cancel'); resolve({ stopReason: 'cancelled' }); return true },
+      })
+    })
+    const pushedBefore = h.pushed.length
+    const accepted = await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId, cwd: process.cwd(), prompt: scenario.name, ...scenario.payload,
+    })
+    assert.equal(accepted.accepted, true)
+    assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, sessionId)).payload.reason, 'completed')
+    assert.deepEqual(decisions, ['allow'], scenario.name)
+    assert.equal(h.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST && item.payload.sessionId === sessionId), false)
+    assert.equal(transport.selections[0].runMode, scenario.expectedMode)
+    const init = h.pushed.slice(pushedBefore).map(item => item.payload?.msg).find(msg => msg?.subtype === 'init')
+    assert.equal(init.hostAutoApprove, true)
+    assert.equal(init.hostRunMode, scenario.expectedMode)
+  }
+  assert.equal(h.agent.__state.pendingPermissions.size, 0)
+  await h.agent.resetAntigravityRuntime()
+})
+
+test('agent: explicit default mode retains callback permission cards', async () => {
+  const h = harness({ getOrchestrationEnabled: () => false })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  const sessionId = 'antigravity-session-explicit-default'
+  const transport = h.manager.acquire(sessionId, { runtime: {} })
+  const decisions = []
+  transport.promptImpl = () => new Promise(resolve => {
+    transport.options.onPermissionRequest({
+      id: 'req-default', sessionId: transport.sessionId,
+      toolCall: { toolCallId: 'default-cmd', name: 'run_command', kind: 'execute' },
+      options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+      respond(optionId) { decisions.push(optionId); resolve({ stopReason: 'end_turn' }); return true },
+      cancel() { decisions.push('cancel'); resolve({ stopReason: 'cancelled' }); return true },
+    })
+  })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+    sessionId, cwd: process.cwd(), prompt: 'confirm', runMode: 'default', permissionPolicy: 'callback',
+  })
+  assert.ok(await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, sessionId))
+  const init = h.pushed.map(item => item.payload?.msg).find(msg => msg?.subtype === 'init' && msg.hostRunMode === 'default')
+  assert.equal(init.hostAutoApprove, false)
+  await h.invoke(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, { sessionId, requestId: 'req-default', optionId: 'deny' })
+  assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, sessionId)).payload.reason, 'completed')
+  assert.deepEqual(decisions, ['deny'])
+  await h.agent.resetAntigravityRuntime()
+})
+
+test('agent: host auto keeps read-only worker orchestration usable and denies hidden write tools', async () => {
+  const h = harness({
+    getOrchestrationEnabled: () => true,
+    orchestratorBridgeFactory: async () => ({ port: 43123, token: 'test-token', stop: async () => {} }),
+  })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  for (const [toolName, expected] of [['orchestrate_list_sessions', 'allow'], ['orchestrate_send', 'deny']]) {
+    const sessionId = `antigravity-session-worker-${toolName}`
+    const transport = h.manager.acquire(sessionId, { runtime: {} })
+    const decisions = []
+    transport.promptImpl = () => new Promise(resolve => {
+      transport.options.onPermissionRequest({
+        id: `req-${toolName}`, sessionId: transport.sessionId,
+        toolCall: {
+          toolCallId: toolName, name: 'call_mcp_tool', kind: 'execute',
+          rawInput: { ServerName: 'mindcraft-orchestrator', ToolName: toolName, Arguments: {} },
+        },
+        options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+        respond(optionId) { decisions.push(optionId); resolve({ stopReason: 'end_turn' }); return true },
+        cancel() { decisions.push('cancel'); resolve({ stopReason: 'cancelled' }); return true },
+      })
+    })
+    await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId, cwd: process.cwd(), prompt: toolName, runMode: 'auto',
+      _orchestration: { by: 'session-commander', target: { title: 'worker' } },
+    })
+    assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, sessionId)).payload.reason, 'completed')
+    assert.deepEqual(decisions, [expected])
+    assert.equal(h.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST && item.payload.sessionId === sessionId), false)
+  }
+  await h.agent.resetAntigravityRuntime()
+})
+
 test('agent: permission timeout denies once and a late response cannot reopen it', async () => {
   const h = harness({ permissionTimeoutMs: 20 })
   h.agent.setupAntigravityHandlers({ ipcMain })
@@ -379,7 +494,7 @@ test('agent: permission timeout denies once and a late response cannot reopen it
       cancel() { decisions.push('cancelled'); resolve({ stopReason: 'cancelled' }); return true },
     })
   })
-  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission-timeout', cwd: process.cwd(), prompt: 'run' })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission-timeout', cwd: process.cwd(), prompt: 'run', runMode: 'accept-edits', permissionPolicy: 'callback' })
   assert.ok(await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission-timeout'))
   assert.equal((await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-permission-timeout')).payload.reason, 'completed')
   assert.deepEqual(decisions, ['deny'])
@@ -414,7 +529,7 @@ test('agent: abort cancels a pending permission before waiting for prompt comple
     })
   })
   transport.cancelSession = async () => { transport.cancelCalls += 1; return true }
-  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission-abort', cwd: process.cwd(), prompt: 'write' })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-permission-abort', cwd: process.cwd(), prompt: 'write', runMode: 'accept-edits', permissionPolicy: 'callback' })
   assert.ok(await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST, 'antigravity-session-permission-abort'))
   assert.equal((await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_ABORT, 'antigravity-session-permission-abort')).ok, true)
   assert.equal(cancelled, true)
@@ -764,15 +879,15 @@ test('agent: account logout and in-app auth window IPC are account-only and clea
   assert.equal(logoutCalls.length, 1)
 })
 
-test('agent: AGY runtime default run mode is accept-edits while explicit default still passes through', async () => {
+test('agent: AGY runtime default run mode is host auto while explicit native modes still pass through', async () => {
   const conf = memoryConf()
   const config = createAntigravityRuntimeConfig({ conf, repository: { read: async () => null } })
-  assert.equal((await config.readRequestRuntime()).runMode, 'accept-edits')
-  assert.equal((await config.readPublicConfig()).runMode, 'accept-edits')
+  assert.equal((await config.readRequestRuntime()).runMode, 'auto')
+  assert.equal((await config.readPublicConfig()).runMode, 'auto')
   config.writeAuthMode('account')
-  assert.equal((await config.readRequestRuntime()).runMode, 'accept-edits')
+  assert.equal((await config.readRequestRuntime()).runMode, 'auto')
   await config.writeApiConfig({ runMode: 'default' })
   assert.equal((await config.readRequestRuntime()).runMode, 'default', 'explicit default is preserved')
   await config.writeApiConfig({ runMode: 'accept-edits' })
-  assert.equal((await config.readRequestRuntime()).runMode, 'accept-edits')
+  assert.equal((await config.readRequestRuntime()).runMode, 'accept-edits', 'account mode preserves an explicit native selection')
 })

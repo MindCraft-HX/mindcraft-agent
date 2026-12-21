@@ -45,6 +45,7 @@ export function useAntigravityAgentStream(options) {
   function handleSystemMessage({ tab, msg, nextMsgId: nextId, throttledScroll, throttledSave }) {
     if (msg.subtype === 'init') {
       applyAcpRuntimeCapabilities(tab, msg)
+      if (msg.hostRunMode) tab.runMode = String(msg.hostRunMode)
       if (msg.session_id) {
         tab.cliSessionId = String(msg.session_id)
         throttledSave()

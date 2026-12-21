@@ -42,7 +42,7 @@ const { createAntigravityLoginHost } = require('./antigravity/loginHost')
 const { createAntigravityAuthWindowOpener } = require('./antigravity/authWindow')
 const { omitEnvironmentKeys } = require('./shared/envCredentials')
 const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer')
-const { buildAntigravityOrchestratorMcpServers, orchestrationAllowsWrite, shouldAutoAllowOrchestratorPermission } = require('./antigravity/orchestratorMcp')
+const { buildAntigravityOrchestratorMcpServers, orchestrationAllowsWrite, identifyOrchestratorMcpPermission, shouldAutoAllowOrchestratorPermission } = require('./antigravity/orchestratorMcp')
 
 const RUN_FINALIZE_LIMIT_MS = 2500
 // 与 Claude 交互式权限请求同等待时长：此前 30 秒无人应答会自动拒绝，
@@ -250,6 +250,14 @@ function createAntigravityAgent({
       return undefined
     }
     const policy = run.permissionPolicy
+    // host-auto 也不改变 worker 防递归：隐藏写编排工具仍 fail-closed，不能借 allow policy 执行。
+    const orchestratorPermission = identifyOrchestratorMcpPermission(request)
+    if (policy === 'allow' && run.orchestrationMcpInjected === true
+      && orchestratorPermission?.write && run.orchestrationAllowWrite !== true) {
+      const deny = permissionOption(request, false)
+      try { deny ? request.respond(deny.optionId) : request.cancel() } catch (_) {}
+      return undefined
+    }
     if (policy === 'allow' || policy === 'deny') {
       const option = permissionOption(request, policy === 'allow')
       if (option) request.respond(option.optionId)
@@ -423,6 +431,8 @@ function createAntigravityAgent({
         apiKeySource: prepared.runtime.source,
         resumed: started.resumed,
         fellBack: started.fellBack,
+        hostRunMode: run.runMode,
+        hostAutoApprove: run.permissionPolicy === 'allow',
       })
       if (Array.isArray(capabilities.ignored) && capabilities.ignored.length) {
         // 放在 init 之后：渲染端先拿到会话的真实选项，再显示“要的是哪个、实际用了哪个”。
@@ -523,6 +533,9 @@ function createAntigravityAgent({
       if (!run.model) run.model = prepared.runtime.model || ''
       if (!run.thoughtLevel) run.thoughtLevel = prepared.runtime.thoughtLevel || ''
       if (!run.runMode) run.runMode = prepared.runtime.runMode || ''
+      // auto 是宿主权限策略：ACP 仍映射 accept-edits，但这轮所有 ACP 权限请求由宿主直接允许。
+      run.permissionPolicy = payload.permissionPolicy
+        || (payload.autoApprove === true || run.runMode === 'auto' ? 'allow' : 'callback')
     } catch (error) {
       if (runs.get(chatKey) === run) runs.delete(chatKey)
       return { accepted: false, reason: error.code || 'preflight_failed', error: maskSecret(error.message, '') }
@@ -1045,7 +1058,7 @@ function createAntigravityAgent({
       const transport = manager.get(String(sessionId || ''))
       if (!transport?.sessionId) return { ok: false, reason: 'not_running_session' }
       await transport.setMode(modeId)
-      return { ok: true, ...transport.getCapabilities() }
+      return { ok: true, ...transport.getCapabilities(), hostRunMode: modeId === 'auto' ? 'auto' : '' }
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SET_MODEL, async (_, { sessionId, modelId } = {}) => {
       const transport = manager.get(String(sessionId || ''))

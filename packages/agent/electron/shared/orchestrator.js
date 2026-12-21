@@ -54,7 +54,8 @@ const ORCH_IMAGE_ATTACH_LIMIT = 4
 //   createPrefix               编排新建会话的 chatKey 前缀（如 session-orch-cdx-）
 //   startupWindowMs            派发启动窗口（缺省 3s）
 //   launchResult               'exitCode'（缺省）| 'ok' | 'accepted'：runProgrammaticQuery 的返回形状（秒败判定）
-//   runMode                    { values, default }：支持 run_mode 参数及取值；缺省 = 不支持
+//   runMode                    { values, aliases?, default, payloadField?, intentMap? }：支持 run_mode 参数及取值；缺省 = 不支持。
+//                              intentMap 把统一编排意图映射到该 provider 的原生值；未声明时仅接受 values 里的原生值。
 //   supportsInterrupt          true：支持 when_busy:"interrupt"
 //   interruptUnsupportedReason 不支持插队时的准确原因（文案）
 //   label / displayName        工具目录与 MCP instructions 里的名称
@@ -95,9 +96,40 @@ function supportsRunMode(provider) {
   return Boolean(orchestrationOf(provider)?.runMode)
 }
 
-/** run_mode 只对声明了 runMode 的 provider 透传（其余执行器无该参数）。 */
+/**
+ * 编排意图 → 目标 provider 原生模式。run_mode 可以来自另一家 provider，绝不能原样透传：
+ * auto/edit_automatically=自动执行；accept-edits=自动编辑；ask_before_edits/default/readonly=逐步确认；
+ * plan=计划（WB 无 plan，使用只读）。
+ */
+function runModeIntent(runMode) {
+  const value = String(runMode || '').trim()
+  if (value === 'auto' || value === 'edit_automatically') return 'auto'
+  if (value === 'accept-edits') return 'accept-edits'
+  if (value === 'ask_before_edits' || value === 'default' || value === 'readonly') return 'ask'
+  if (value === 'plan' || value === 'plan_mode') return 'plan'
+  return ''
+}
+
+function mapOrchestrationRunMode(provider, runMode) {
+  const declaration = orchestrationOf(provider)?.runMode
+  if (!declaration) return { payload: {} }
+  const value = String(runMode || '').trim()
+  const field = declaration.payloadField || 'runMode'
+  let mapped = value
+  if (declaration.intentMap) {
+    const intent = runModeIntent(value)
+    mapped = intent ? declaration.intentMap[intent] : ''
+  }
+  if (!mapped || !(declaration.values || []).includes(mapped)) {
+    return { error: `执行模式 "${value}" 无法映射到 ${provider}；请使用 auto/edit_automatically、ask_before_edits、accept-edits、plan，或该 provider 显式声明的原生档位` }
+  }
+  return { payload: { [field]: mapped } }
+}
+
 function runModePayload(provider, runMode) {
-  return supportsRunMode(provider) ? { runMode } : {}
+  const mapped = mapOrchestrationRunMode(provider, runMode)
+  if (mapped.error) throw new Error(mapped.error)
+  return mapped.payload
 }
 
 function runModeProviders() {
@@ -108,7 +140,7 @@ function runModeProviders() {
 function runModeValues() {
   const values = []
   for (const provider of runModeProviders()) {
-    for (const value of orchestrationOf(provider).runMode.values || []) {
+    for (const value of [...(orchestrationOf(provider).runMode.values || []), ...(orchestrationOf(provider).runMode.aliases || [])]) {
       if (!values.includes(value)) values.push(value)
     }
   }
@@ -1003,6 +1035,8 @@ async function toolSend(args) {
     try { rt.log('orchestrate-send-cross-provider', { ...crossProvider, hint: String(session) }) } catch (_) {}
   }
   if (runMode === undefined) runMode = defaultRunMode(provider)
+  const runModeMapping = mapOrchestrationRunMode(provider, runMode)
+  if (runModeMapping.error) return textResult(runModeMapping.error, true)
   const matched = resolved.matched
   if (matched.error) {
     // create:true —— 目标不存在时按给定名称新建会话（worker 按需扩张，beta.29）。
@@ -1197,7 +1231,7 @@ async function toolSend(args) {
     prompt,
     cwd: targetCwd,
     sessionId: target.chatKey,
-    // run_mode 仅 claude 有意义（codex exec / codebuddy CLI 均无该参数，不传）
+    // 按目标注册声明映射为 runMode/permissionMode；不声明执行模式的 provider 不添加字段。
     ...runModePayload(provider, runMode),
     ...(imagePaths.length ? { imagePaths } : {}),
     _orchestration: {
@@ -1503,7 +1537,7 @@ function buildToolSpecs() {
     .describe(`目标会话的 provider，默认与指挥会话相同（${catalog.legend}）。拿不准时可不传：send/status/stop 在指定 provider 下找不到会话时会自动到其余 provider 里唯一匹配（返回 crossProvider 标注；多个 provider 均命中时列候选要求显式指定）`)
   const runModeChoices = runModeValues()
   const runModeParam = zz.enum(runModeChoices.length ? runModeChoices : ['none']).optional()
-    .describe(`仅 ${catalog.runModeIds} provider，默认 ${defaultRunMode()}`)
+    .describe(`仅 ${catalog.runModeIds} provider，默认 ${defaultRunMode()}；未传时取目标 provider 默认；跨 provider 的 auto/edit_automatically、ask_before_edits、accept-edits、plan 按目标注册声明映射`)
   const interruptClause = (tail) => (catalog.interruptIds
     ? `；interrupt：仅 ${catalog.interruptIds}${tail}`
     : '。')
@@ -1901,6 +1935,8 @@ module.exports = {
     subscribeTurnDone,
     waitForChatKeys,
     buildToolSpecs,
+    mapOrchestrationRunMode,
+    runModeIntent,
     toolSpecToJsonSchema,
     ORCHESTRATOR_MCP_VERSION,
     setDbUserDataDirForTest,

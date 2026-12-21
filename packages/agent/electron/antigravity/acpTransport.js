@@ -293,8 +293,10 @@ class AntigravityAcpTransport extends EventEmitter {
       return false
     }
     let state = this.client.getSessionState(this.sessionId) || {}
-    if (runMode && accept('runMode', 'run mode', state.modes?.availableModes, runMode, state.modes?.currentModeId)) {
-      await this.client.setMode({ sessionId: this.sessionId, modeId: runMode })
+    // auto 是 MindCraft 的宿主自动批准模式，不是 ACP modeId；底层只用真实支持的 accept-edits。
+    const acpRunMode = runMode === 'auto' ? 'accept-edits' : runMode
+    if (acpRunMode && accept('runMode', 'run mode', state.modes?.availableModes, acpRunMode, state.modes?.currentModeId)) {
+      await this.client.setMode({ sessionId: this.sessionId, modeId: acpRunMode })
     }
     state = this.client.getSessionState(this.sessionId) || state
     if (model) {
@@ -329,7 +331,7 @@ class AntigravityAcpTransport extends EventEmitter {
     return { ...this.getCapabilities(), ignored }
   }
 
-  setMode(modeId) { return this.client.setMode({ sessionId: this.sessionId, modeId }) }
+  setMode(modeId) { return this.client.setMode({ sessionId: this.sessionId, modeId: modeId === 'auto' ? 'accept-edits' : modeId }) }
   setModel(modelId) { return this.client.setModel({ sessionId: this.sessionId, modelId }) }
   setConfigOption(configId, value) { return this.client.setConfigOption({ sessionId: this.sessionId, configId, value }) }
 

@@ -197,11 +197,10 @@ test('transport: a chat turn tolerates selections the session does not offer and
     { tolerant: true },
   )
   assert.deepEqual(result.ignored, [
-    { field: 'runMode', requested: 'auto', used: 'default' },
     { field: 'model', requested: 'gemini-removed', used: 'model-a' },
   ])
   assert.ok(client.calls.some(call => call[0] === 'config' && call[1].configId === 'thought_level' && call[1].value === 'future-ultra'), 'offered items are still applied')
-  assert.equal(client.calls.some(call => call[0] === 'mode'), false, 'an unoffered mode is not sent')
+  assert.deepEqual(client.calls.filter(call => call[0] === 'mode').map(call => call[1].modeId), ['accept-edits'], 'host auto maps to native accept-edits instead of being rejected or sent verbatim')
   assert.equal(client.calls.some(call => call[0] === 'config' && call[1].configId === 'model'), false, 'an unoffered model is not sent')
   assert.equal(client.calls.some(call => call[0] === 'model'), false, 'the legacy setModel path is not used as a workaround')
   assert.equal(result.configOptions.find(option => option.id === 'model').currentValue, 'model-a', 'the session keeps its own current value')
@@ -315,19 +314,18 @@ test('transport: the model list handed to the renderer is filtered by the channe
   assert.equal(customTransport.getCapabilities().models.availableModels.length, 25)
 })
 
-test('transport: default, accept-edits and plan pass through verbatim without auto or write-policy fabrication', async () => {
+test('transport: native modes pass verbatim and host auto maps to accept-edits without ACP auto', async () => {
   const client = createFakeClient()
   const transport = transportWith(client)
   await transport.start({ cwd: '/workspace', readiness: { ready: true } })
-  for (const modeId of ['default', 'accept-edits', 'plan']) {
+  for (const modeId of ['default', 'accept-edits', 'plan', 'auto']) {
     await transport.applySelections({ runMode: modeId })
   }
   assert.deepEqual(
     client.calls.filter(call => call[0] === 'mode').map(call => call[1].modeId),
-    ['default', 'accept-edits', 'plan'],
+    ['default', 'accept-edits', 'plan', 'accept-edits'],
   )
-  await assert.rejects(transport.applySelections({ runMode: 'auto' }), error => error.code === 'AGY_INVALID_SELECTION')
-  assert.equal(client.calls.some(call => call[0] === 'mode' && call[1].modeId === 'auto'), false)
+  assert.equal(client.calls.some(call => call[0] === 'mode' && call[1].modeId === 'auto'), false, 'ACP never receives host auto')
 })
 
 test('transport: startup watchdog settings reach the shared client and turn idle watchdog kills the tree', async () => {

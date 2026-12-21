@@ -9,7 +9,7 @@ const {
   stringValue,
 } = require('./ccSwitchCodec')
 
-const VALID_RUN_MODES = Object.freeze(['default', 'accept-edits', 'plan'])
+const VALID_RUN_MODES = Object.freeze(['default', 'accept-edits', 'auto', 'plan'])
 const MINDCRAFT_SETTING_FIELDS = [
   'key', 'apiKey', 'url', 'model', 'models', 'thoughtLevel', 'runMode', 'noProxy',
   'settingsConfig', 'ccSwitchAppType', 'ccSwitchId', 'effort', 'authMode',
@@ -17,7 +17,7 @@ const MINDCRAFT_SETTING_FIELDS = [
 
 function normalizeAntigravityRunMode(value) {
   const mode = String(value || '').trim()
-  return VALID_RUN_MODES.includes(mode) ? mode : 'accept-edits'
+  return VALID_RUN_MODES.includes(mode) ? mode : 'auto'
 }
 
 function normalizeStoredBaseUrl(value) {

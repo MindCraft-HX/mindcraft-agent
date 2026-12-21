@@ -47,7 +47,7 @@ function createAntigravityRuntimeConfig({
       baseUrl: normalizeAntigravityBaseUrl(runtimeConf.get('antigravityBaseUrl', '')),
       model: String(runtimeConf.get('antigravityModel', '') || '').trim(),
       thoughtLevel: String(runtimeConf.get('antigravityThoughtLevel', '') || '').trim(),
-      runMode: String(runtimeConf.get('antigravityRunMode', 'accept-edits') || 'accept-edits'),
+      runMode: String(runtimeConf.get('antigravityRunMode', 'auto') || 'auto'),
       noProxy: runtimeConf.get('antigravityNoProxy', true) !== false,
     }
   }
@@ -101,7 +101,7 @@ function createAntigravityRuntimeConfig({
         apiKey: '', baseUrl: '',
         model: String(runtimeConf.get('antigravityAccountModel', fallback.model) || '').trim(),
         thoughtLevel: String(runtimeConf.get('antigravityAccountThoughtLevel', fallback.thoughtLevel) || '').trim(),
-        runMode: String(runtimeConf.get('antigravityAccountRunMode', fallback.runMode) || 'accept-edits'),
+        runMode: String(runtimeConf.get('antigravityAccountRunMode', fallback.runMode) || 'auto'),
         noProxy: true, authMode, source: 'account', providerId: '',
       }
     }
@@ -144,7 +144,7 @@ function createAntigravityRuntimeConfig({
     if (await ensureAuthMode() === 'account') {
       if (patch.model !== undefined) runtimeConf.set('antigravityAccountModel', String(patch.model || '').trim())
       if (patch.thoughtLevel !== undefined || patch.effort !== undefined) runtimeConf.set('antigravityAccountThoughtLevel', String(patch.thoughtLevel ?? patch.effort ?? '').trim())
-      if (patch.runMode !== undefined) runtimeConf.set('antigravityAccountRunMode', String(patch.runMode || 'accept-edits'))
+      if (patch.runMode !== undefined) runtimeConf.set('antigravityAccountRunMode', String(patch.runMode || 'auto'))
       return { ok: true, source: 'account', providerId: '' }
     }
     const payload = await readPayload()
@@ -156,7 +156,7 @@ function createAntigravityRuntimeConfig({
       if (patch.baseUrl !== undefined) active.url = normalizeAntigravityBaseUrl(patch.baseUrl)
       if (patch.model !== undefined) active.model = String(patch.model || '').trim()
       if (patch.thoughtLevel !== undefined || patch.effort !== undefined) active.thoughtLevel = String(patch.thoughtLevel ?? patch.effort ?? '').trim()
-      if (patch.runMode !== undefined) active.runMode = String(patch.runMode || 'accept-edits')
+      if (patch.runMode !== undefined) active.runMode = String(patch.runMode || 'auto')
       if (patch.noProxy !== undefined) active.noProxy = patch.noProxy !== false
       providers[activeIndex] = active
       await repo.write({ providers, activeIdx: activeIndex })
@@ -167,7 +167,7 @@ function createAntigravityRuntimeConfig({
     if (patch.baseUrl !== undefined) runtimeConf.set('antigravityBaseUrl', normalizeAntigravityBaseUrl(patch.baseUrl))
     if (patch.model !== undefined) runtimeConf.set('antigravityModel', String(patch.model || '').trim())
     if (patch.thoughtLevel !== undefined || patch.effort !== undefined) runtimeConf.set('antigravityThoughtLevel', String(patch.thoughtLevel ?? patch.effort ?? '').trim())
-    if (patch.runMode !== undefined) runtimeConf.set('antigravityRunMode', String(patch.runMode || 'accept-edits'))
+    if (patch.runMode !== undefined) runtimeConf.set('antigravityRunMode', String(patch.runMode || 'auto'))
     if (patch.noProxy !== undefined) runtimeConf.set('antigravityNoProxy', patch.noProxy !== false)
     return { ok: true, source: 'runtime', providerId: '' }
   }

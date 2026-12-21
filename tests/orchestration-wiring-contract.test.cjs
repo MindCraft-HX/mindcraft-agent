@@ -842,8 +842,8 @@ test('antigravity 编排接入（P3）：声明式 dep + ACP 图片 + done obser
   assert.equal(declared.launchResult, 'accepted')
   assert.equal(declared.fallbackScope, 'all')
   assert.equal(declared.legacyFallback, false)
-  assert.deepEqual(declared.runMode.values, ['default', 'accept-edits', 'plan'])
-  assert.equal(declared.runMode.default, 'accept-edits')
+  assert.deepEqual(declared.runMode.values, ['default', 'accept-edits', 'auto', 'plan'])
+  assert.equal(declared.runMode.default, 'auto')
   assert.equal(typeof declared.deps, 'function', 'dep 必须由注册项惰性提供')
 
   const agent = read('packages/agent/electron/antigravityAgent.js')

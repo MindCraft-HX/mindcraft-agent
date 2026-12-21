@@ -2795,10 +2795,13 @@ const currentRunModeLabel = computed(() => {
   if (!mode) return ''
   return mode.labelKey ? t(mode.labelKey) : (mode.name || mode.id)
 })
-// 鼠标悬停/辅助技术可读到真实 mode id（AGY：default / accept-edits / plan），不只显示翻译后的标签。
+// 鼠标悬停/辅助技术可读到真实 mode id；provider 可补充权限行为说明（AGY host-auto）。
 const currentRunModeTitle = computed(() => {
   const label = t('agent.execMode')
-  return currentRunModeId.value ? `${label}: ${currentRunModeId.value}` : label
+  if (!currentRunModeId.value) return label
+  const mode = availableRunModes.value.find(item => item.id === currentRunModeId.value)
+  const detail = mode?.descriptionKey ? t(mode.descriptionKey) : (mode?.description || '')
+  return `${label}: ${currentRunModeId.value}${detail ? ` — ${detail}` : ''}`
 })
 function selectRunMode(modeId) {
   setRunMode(modeId)

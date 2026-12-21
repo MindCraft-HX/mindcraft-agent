@@ -88,7 +88,7 @@ test('panel profile consumes ACP runtime selectors and writes base model through
   assert.deepEqual(antigravityPanelProfile.getEffortRuntime({ tab }).options.map(option => option.id),
     ['low', 'medium', 'high', 'xhigh'])
   assert.deepEqual(antigravityPanelProfile.getRunModeRuntime({ tab }).options.map(option => option.id),
-    ['default', 'accept-edits', 'plan'])
+    ['default', 'accept-edits', 'auto', 'plan'])
   assert.equal(antigravityPanelProfile.getModelRuntime({ tab }).currentValue, 'gemini-4-neon')
   assert.equal(antigravityPanelProfile.capabilities.images, true)
   assert.equal(antigravityPanelProfile.capabilities.approvals, true)
@@ -552,7 +552,7 @@ test('Antigravity channel adapter keeps effort ↔ thoughtLevel, runMode, noProx
   assert.equal(row.id, 'agy-1')
   assert.equal(row.effort, '')
   assert.equal(row.thoughtLevel, '')
-  assert.equal(row.runMode, 'accept-edits')
+  assert.equal(row.runMode, 'auto')
   assert.equal(row.noProxy, true)
   assert.deepEqual(row.models, ['gemini-example-pro', 'gemini-example-flash', 'gemini-example-new'])
   assert.deepEqual(row.settingsConfig.gateway.models, row.models)
@@ -644,7 +644,7 @@ test('Antigravity settings use the shared settings sections and channel form wit
   assert.match(settings, /lastCopyFeedbackAt/)
   assert.match(settings, /if \(now - lastCopyFeedbackAt < 600\) return/)
   assert.equal(antigravityPanelProfile.settings.accountLogin.ipc.logout, 'antigravityLogout')
-  assert.equal(antigravityPanelProfile.defaultRunMode, 'accept-edits')
+  assert.equal(antigravityPanelProfile.defaultRunMode, 'auto')
   assert.doesNotMatch(settings, /kind="antigravity"/)
   assert.doesNotMatch(settings, /antigravityPanelProfile\.channel\.defaults/)
 })
@@ -656,11 +656,17 @@ test('renderer and main-process antigravity strings exist in Chinese and English
     'antigravityDesc', 'antigravitySendPlaceholder', 'antigravityHistoryTailOnly',
     'usageMethodHint', 'geminiEndpointHint', 'antigravitySubscriptionHint',
     'antigravityRuntimeLoadFailed', 'antigravityCliNote',
+    'antigravityRunModeDefault', 'antigravityRunModeAcceptEdits',
+    'antigravityRunModeAuto', 'antigravityRunModeAutoDesc', 'antigravityRunModePlan',
   ]
   for (const key of required) {
     assert.ok(zh.agent[key], `zh agent.${key}`)
     assert.ok(en.agent[key], `en agent.${key}`)
   }
+  assert.match(zh.agent.antigravityRunModeAutoDesc, /宿主.*自动(批准|允许)|自动(批准|允许).*权限/)
+  assert.match(zh.agent.antigravityRunModeAutoDesc, /不是.*原生|非.*原生/)
+  assert.match(en.agent.antigravityRunModeAutoDesc, /host/i)
+  assert.match(en.agent.antigravityRunModeAutoDesc, /not.*native|native.*not/i)
   for (const key of ['antigravityCheck', 'antigravityManualPath', 'antigravityNewVersionMsg']) {
     assert.ok(zh.settings[key], `zh settings.${key}`)
     assert.ok(en.settings[key], `en settings.${key}`)
@@ -717,7 +723,7 @@ test('Antigravity account-mode runtime capabilities come from ACP probing before
   assert.ok(seeded.options.length > 0, 'panel-level ACP capabilities drive the model list')
   assert.deepEqual(
     antigravityPanelProfile.getRunModeRuntime({ tab: freshTab, capabilities: loaded }).options.map(option => option.id),
-    ['default', 'accept-edits', 'plan'],
+    ['default', 'accept-edits', 'auto', 'plan'],
   )
   assert.ok(antigravityPanelProfile.getEffortRuntime({ tab: freshTab, capabilities: loaded }).options.length > 0)
 })
@@ -798,12 +804,15 @@ return seedTabCapabilities;`,
   assertChannelDefault(fresh)
 })
 
-test('read-only capability probes preserve a restored runMode; set_mode responses and notifications keep the real ACP mode', async () => {
+test('read-only probes preserve restored modes; host auto survives native ACP accept-edits updates', async () => {
   const capabilities = runtimeWithAllThoughtLevels()
   capabilities.modes.currentModeId = 'default'
   const restored = { runMode: 'accept-edits', model: 'gemini-4-neon', _modelExplicit: true }
   antigravityPanelProfile.applyRuntimeCapabilities(restored, capabilities, { preserveSelection: true })
   assert.equal(restored.runMode, 'accept-edits', 'an ephemeral default-mode probe must not overwrite the restored selection')
+  const restoredAuto = { runMode: 'auto' }
+  antigravityPanelProfile.applyRuntimeCapabilities(restoredAuto, capabilities, { preserveSelection: true })
+  assert.equal(restoredAuto.runMode, 'auto')
 
   const tab = { sessionId: 'antigravity-session-mode', runMode: 'default', _sessionCapabilities: structuredClone(capabilities) }
   await antigravityPanelProfile.onRunModeChange({
@@ -812,6 +821,22 @@ test('read-only capability probes preserve a restored runMode; set_mode response
   })
   assert.equal(tab.runMode, 'accept-edits')
   assert.equal(tab._sessionCapabilities.modes.currentModeId, 'accept-edits')
+
+  const autoTab = { sessionId: 'antigravity-session-host-auto', runMode: 'default', _sessionCapabilities: structuredClone(capabilities) }
+  const modeCalls = []
+  await antigravityPanelProfile.onRunModeChange({
+    tab: autoTab, mode: 'auto',
+    invoke: async (channel, payload) => {
+      modeCalls.push({ channel, payload })
+      return { ok: true, modes: { ...capabilities.modes, currentModeId: 'accept-edits' } }
+    },
+  })
+  assert.deepEqual(modeCalls, [{
+    channel: 'setMode',
+    payload: { sessionId: autoTab.sessionId, modeId: 'accept-edits' },
+  }])
+  assert.equal(autoTab.runMode, 'auto')
+  assert.equal(autoTab._sessionCapabilities.modes.currentModeId, 'accept-edits')
 
   const source = fs.readFileSync('packages/agent/src/components/antigravity/composables/useAntigravityAgentStream.js', 'utf8')
   const start = source.indexOf('  function handleSystemMessage(')
@@ -822,6 +847,19 @@ test('read-only capability probes preserve a restored runMode; set_mode response
     `${source.slice(start, end)}\nreturn handleSystemMessage;`,
   )(applyAcpRuntimeCapabilities, applyAcpCurrentMode, key => key, () => true, () => {}, () => '')
   let saves = 0
+  handleSystemMessage({
+    tab: autoTab,
+    msg: { subtype: 'init', ...structuredClone(capabilities), modes: { ...capabilities.modes, currentModeId: 'accept-edits' }, hostRunMode: 'auto' },
+    nextMsgId: () => 1, throttledScroll: () => {}, throttledSave: () => {},
+  })
+  assert.equal(autoTab.runMode, 'auto', 'init reapplies host auto after ACP capability normalization')
+  handleSystemMessage({
+    tab: autoTab, msg: { subtype: 'mode', currentModeId: 'accept-edits' }, nextMsgId: () => 1,
+    throttledScroll: () => {}, throttledSave: () => {},
+  })
+  assert.equal(autoTab.runMode, 'auto', 'native accept-edits notifications do not overwrite host auto')
+  assert.equal(autoTab._sessionCapabilities.modes.currentModeId, 'accept-edits')
+
   const handled = handleSystemMessage({
     tab, msg: { subtype: 'mode', currentModeId: 'plan' }, nextMsgId: () => 1,
     throttledScroll: () => {}, throttledSave: () => { saves += 1 },

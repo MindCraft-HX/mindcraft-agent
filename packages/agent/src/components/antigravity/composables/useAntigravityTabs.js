@@ -7,7 +7,7 @@ export function useAntigravityTabs({
 }) {
   const adapter = createTabAdapter({
     sessionPrefix: 'antigravity-session-',
-    defaults: { runMode: 'accept-edits' },
+    defaults: { runMode: 'auto' },
     abort: sessionId => window.electronAPI?.antigravityAgentAbort?.(sessionId),
     getLastProjectCwd,
   })

@@ -229,7 +229,7 @@ const CB_SESSION = {
   updatedAt: 500,
 }
 
-test('toolSend: codebuddy 目标派发 payload 不带 run_mode、登记 provider=codebuddy', async () => {
+test('toolSend: codebuddy 目标缺省使用原生 permissionMode=auto、登记 provider=codebuddy', async () => {
   const { launched } = registerCodebuddyDep({ sessions: [CB_SESSION] })
   const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
     session: 'CodeBuddy Worker', prompt: '实现 P3', provider: 'codebuddy',
@@ -240,13 +240,44 @@ test('toolSend: codebuddy 目标派发 payload 不带 run_mode、登记 provider
   assert.equal(parsed.provider, 'codebuddy')
   assert.equal(launched.length, 1)
   assert.equal(launched[0].sessionId, CB_SESSION.chatKey)
-  assert.equal('runMode' in launched[0], false, 'codebuddy 不传 run_mode')
+  assert.equal('runMode' in launched[0], false, 'codebuddy 不接收 Claude/AGY runMode')
+  assert.equal(launched[0].permissionMode, 'auto')
   assert.equal(launched[0].cwd, 'D:/proj-cb')
   // 登记表：provider 正确 + cliSessionId 保留裸值（resume 链路依据）
   const entry = getOrchestratedTargetsForTest().get(CB_SESSION.chatKey)
   assert.ok(entry, '派发成功即登记')
   assert.equal(entry.provider, 'codebuddy')
   assert.equal(entry.cliSessionId, CB_SESSION.cliSessionId)
+})
+
+test('toolSend: 跨 provider 编排意图映射为 WorkBuddy permissionMode', async () => {
+  const { launched } = registerCodebuddyDep({ sessions: [CB_SESSION] })
+  const context = { cwd: 'D:/proj-cb', provider: 'claude', commander: { provider: 'claude', chatKey: 'session-cmd-map' } }
+  const cases = [
+    [undefined, 'auto'],
+    ['edit_automatically', 'auto'],
+    ['ask_before_edits', 'readonly'],
+    ['accept-edits', 'auto'],
+    ['plan', 'readonly'],
+  ]
+  for (const [intent, expected] of cases) {
+    const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+      session: CB_SESSION.title, prompt: `intent:${intent}`, provider: 'codebuddy',
+      ...(intent === undefined ? {} : { run_mode: intent }),
+    }, context)
+    assert.equal(res.isError, false, res.content?.[0]?.text)
+    const payload = launched.at(-1)
+    assert.equal(payload.permissionMode, expected)
+    assert.equal('runMode' in payload, false)
+    assert.ok(payload.permissionMode === 'auto' || payload.permissionMode === 'readonly')
+  }
+  const before = launched.length
+  const invalid = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
+    session: CB_SESSION.title, prompt: 'bad mode', provider: 'codebuddy', run_mode: 'not-a-mode',
+  }, context)
+  assert.equal(invalid.isError, true)
+  assert.match(invalid.content[0].text, /run_mode|not-a-mode|执行模式/)
+  assert.equal(launched.length, before, '非法模式在启动目标前失败')
 })
 
 test('toolSend: image_paths 存在即透传给 codebuddy dep（形状转换在 dep 入口）', async () => {

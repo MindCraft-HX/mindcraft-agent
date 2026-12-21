@@ -221,6 +221,7 @@ const normalizedEffortOptions = computed(() => normalizeOptions(props.effortOpti
 const legacyRunModeOptions = [
   { id: 'default', labelKey: 'agent.antigravityRunModeDefault' },
   { id: 'accept-edits', labelKey: 'agent.antigravityRunModeAcceptEdits' },
+  { id: 'auto', labelKey: 'agent.antigravityRunModeAuto' },
   { id: 'plan', labelKey: 'agent.antigravityRunModePlan' },
 ]
 const legacyPermissionOptions = [
@@ -275,7 +276,7 @@ function mirrorDeclaredModels(provider, kind) {
 function applyLegacyProviderDefaults(provider, kind) {
   if (kind === 'antigravity') {
     provider.thoughtLevel = provider.effort !== undefined ? provider.effort : (provider.thoughtLevel || '')
-    provider.runMode = ['default', 'accept-edits', 'plan'].includes(provider.runMode) ? provider.runMode : 'accept-edits'
+    provider.runMode = ['default', 'accept-edits', 'auto', 'plan'].includes(provider.runMode) ? provider.runMode : 'auto'
     provider.noProxy = provider.noProxy !== false
   } else if (kind === 'codebuddy') {
     provider.permissionMode = provider.permissionMode === 'readonly' ? 'readonly' : 'auto'
@@ -286,7 +287,7 @@ function legacyRead(provider, kind) {
   const read = genericRead(provider)
   if (kind === 'antigravity') {
     read.effort = read.effort || read.thoughtLevel || ''
-    read.runMode = ['default', 'accept-edits', 'plan'].includes(read.runMode) ? read.runMode : 'accept-edits'
+    read.runMode = ['default', 'accept-edits', 'auto', 'plan'].includes(read.runMode) ? read.runMode : 'auto'
     read.noProxy = read.noProxy !== false
   } else if (kind === 'codebuddy') {
     read.effort = read.effort || ''
@@ -300,7 +301,7 @@ function legacyWrite(currentDraft, ctx, kind) {
   if (kind === 'antigravity') {
     row.effort = currentDraft.effort !== undefined ? currentDraft.effort : ''
     row.thoughtLevel = row.effort
-    row.runMode = ['default', 'accept-edits', 'plan'].includes(currentDraft.runMode) ? currentDraft.runMode : 'accept-edits'
+    row.runMode = ['default', 'accept-edits', 'auto', 'plan'].includes(currentDraft.runMode) ? currentDraft.runMode : 'auto'
     row.noProxy = currentDraft.noProxy !== false
   } else if (kind === 'codebuddy') {
     row.effort = currentDraft.effort !== undefined ? currentDraft.effort : ''
@@ -434,7 +435,7 @@ function addProvider() {
     name: '', note: '', url: '', key: '', effort: '',
     model: String(defaults.model || ''),
     models: Array.isArray(defaults.models) ? [...defaults.models] : [],
-    ...(kind === 'antigravity' ? { runMode: 'accept-edits', noProxy: true } : kind === 'codebuddy' ? { permissionMode: 'auto' } : {}),
+    ...(kind === 'antigravity' ? { runMode: 'auto', noProxy: true } : kind === 'codebuddy' ? { permissionMode: 'auto' } : {}),
   })
   draftHadApiKey.value = false
   draft.value.hasApiKey = false

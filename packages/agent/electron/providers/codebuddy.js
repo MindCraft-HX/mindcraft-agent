@@ -68,6 +68,13 @@ module.exports = registerProvider({
     // 首次派发前有 CLI 能力探测（冷缓存单次上限 5s），窗口放宽到覆盖探测上限
     startupWindowMs: 8000,
     launchResult: 'accepted',    // AGENT_QUERY 立即 resolve({ accepted, runId, reason?, error? })
+    runMode: {
+      values: ['auto', 'readonly'],
+      default: 'auto',
+      payloadField: 'permissionMode',
+      intentMap: { auto: 'auto', ask: 'readonly', 'accept-edits': 'auto', plan: 'readonly' },
+      descriptions: { auto: '自动执行（CLI -y）', readonly: '只读/逐步确认（plan 也映射为此项）' },
+    },
     supportsInterrupt: false,
     interruptUnsupportedReason: 'codebuddy CLI 无运行中注入通道，运行中的会话拒绝新输入（session_already_running）',
     label: 'WorkBuddy 会话',

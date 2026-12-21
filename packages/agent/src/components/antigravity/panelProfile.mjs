@@ -148,9 +148,10 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   runModes: [
     { id: 'default', labelKey: 'agent.antigravityRunModeDefault' },
     { id: 'accept-edits', labelKey: 'agent.antigravityRunModeAcceptEdits' },
+    { id: 'auto', labelKey: 'agent.antigravityRunModeAuto', descriptionKey: 'agent.antigravityRunModeAutoDesc' },
     { id: 'plan', labelKey: 'agent.antigravityRunModePlan' },
   ],
-  defaultRunMode: 'accept-edits',
+  defaultRunMode: 'auto',
   // Suggestions for when the session capabilities are unavailable (AGY default-model verification report §4.1,
   // test-results/agy-models/report.md). Model ids are the base names the CLI session offers. Default gemini-4-carbon;
   // others gemini-4-neon, gemini-4-hydrogen, gemini-3.8-flash; gemini-3.1-pro is kept for compatibility only
@@ -208,7 +209,14 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     return model
   },
   getRunModeRuntime({ tab, capabilities } = {}) {
-    return runtimeSelectors(tab, capabilities).runMode
+    const runtime = runtimeSelectors(tab, capabilities).runMode
+    const options = !runtime.options.length || runtime.options.some(option => option.id === 'auto')
+      ? runtime.options
+      : [...runtime.options.filter(option => option.id !== 'plan'), {
+        id: 'auto', name: 'Auto (host approval)',
+        labelKey: 'agent.antigravityRunModeAuto', descriptionKey: 'agent.antigravityRunModeAutoDesc',
+      }, ...runtime.options.filter(option => option.id === 'plan')]
+    return { ...runtime, options, currentValue: tab?.runMode === 'auto' ? 'auto' : runtime.currentValue }
   },
   // 面板级只读能力协商（第一条消息之前也能拿到 AGY 的 ACP 模型/档位/模式清单）；
   // 已有会话能力的 tab 以会话自己的数据为准。
@@ -239,13 +247,18 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     }
     // 这里的数据可能来自只读的临时 ACP 探测会话（通常 default），不是本 tab 的真实会话。
     // 恢复 tab 时保留其持久化模式；真正 session/new/load 的 init 仍会以 ACP 当前 mode 为准。
-    if (restoredRunMode && selectors?.runMode?.options?.some(option => option.id === restoredRunMode)) {
+    if (restoredRunMode && (restoredRunMode === 'auto' || selectors?.runMode?.options?.some(option => option.id === restoredRunMode))) {
       tab.runMode = restoredRunMode
     }
     return selectors
   },
-  onRunModeChange({ tab, mode, invoke }) {
-    return updateRuntimeSelection(invoke('setMode', { sessionId: tab.sessionId, modeId: mode }), tab)
+  async onRunModeChange({ tab, mode, invoke }) {
+    // ACP 没有原生 auto；宿主 auto 只把底层会话置为 accept-edits，查询轮次再启用 autoApprove。
+    const result = await updateRuntimeSelection(invoke('setMode', {
+      sessionId: tab.sessionId, modeId: mode === 'auto' ? 'accept-edits' : mode,
+    }), tab)
+    if (mode === 'auto' && result?.ok !== false) tab.runMode = 'auto'
+    return result
   },
   onModelChange({ tab, model, invoke }) {
     if (!tab) return
