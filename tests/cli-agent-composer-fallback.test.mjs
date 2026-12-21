@@ -232,7 +232,12 @@ test('Antigravity composer lists only channel-declared models; unsupported extra
     'an unchecked ACP model (gemini-3.1-pro) must not leak into the composer')
   const claude = composer.availableModelOptions.value.find(option => option.id === 'claude-sonnet-5-5')
   assert.equal(claude.unsupported, true)
-  assert.equal(claude.labelKey, 'agent.antigravityModelUnsupported')
+  assert.equal(claude.disabled, true)
+  assert.equal(claude.name, 'claude-sonnet-5-5')
+  assert.equal(claude.desc, 'claude-sonnet-5-5')
+  assert.equal(claude.labelKey, undefined, 'the disabled reason is a badge, not a replacement for the real model ID')
+  assert.equal(claude.disabledLabelKey, 'agent.modelSessionSwitchUnavailable')
+  assert.equal(claude.disabledTitleKey, 'agent.antigravityModelSessionUnavailable')
   assert.equal(composer.runtimeModelValue.value, 'gemini-4-carbon', 'channel default model is used when no explicit pick exists')
   assert.deepEqual(composer.availableEffortOptions.value.map(option => option.id), ['low', 'medium', 'high'])
 
