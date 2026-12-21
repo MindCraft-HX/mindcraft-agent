@@ -207,3 +207,87 @@ test('a genuinely missing panel-state file still performs first-migration restor
   const persisted = JSON.parse(fs.readFileSync(panelFile(), 'utf8'))
   assert.deepEqual(persisted.projects.map(project => project.id).sort(), ['proj-1', 'proj-2'])
 })
+
+test('delayed scan and runtime tab merge keep a closed project closed without deleting its history', async () => {
+  useUserData('userData-4')
+  await seedSources(currentUserData)
+  await savePanel(fullState())
+  await savePanel({ lastCwd: 'D:/repo-one', projects: [fullState().projects[0]] })
+  const restored = await loadPanel()
+  assert.deepEqual(restored.projects.map(project => project.id), ['proj-1'])
+
+  const previousWindow = global.window
+  const { ref } = await import('vue')
+  const {
+    codexRuntime,
+  } = await import('../packages/agent/src/components/codeX/utils/codexPanelRuntime.mjs')
+  const {
+    installCodexShellBridges,
+    uninstallCodexShellBridges,
+  } = await import('../packages/agent/src/components/codeX/shellAdapters.mjs')
+  const { useSessionIndex } = await import('../packages/agent/src/components/codeHub/useSessionIndex.mjs')
+
+  const summaries = [fullState().projects[0], fullState().projects[1]].map((project, index) => ({
+    chatKey: project.chats[0].sessionId,
+    cliSessionId: project.chats[0].cliSessionId,
+    providerSessionId: project.chats[0].cliSessionId,
+    filePath: '',
+    cwd: project.cwd,
+    title: project.chats[0].name,
+    updatedAt: 100 + index,
+    createdAt: 100 + index,
+    fileSize: 0,
+    model: 'gpt-async-test',
+  }))
+  global.window = {
+    electronAPI: {
+      // 原始历史扫描仍返回已关闭项目的会话；不断言“从磁盘删除历史”。
+      codexListSessionsByCwd: async () => summaries.map(summary => ({ ...summary })),
+    },
+  }
+  codexRuntime.history = {
+    projects: ref(restored.projects),
+    saveHistory: async () => savePanel({
+      lastCwd: restored.lastCwd,
+      projects: codexRuntime.history.projects.value,
+    }),
+  }
+  codexRuntime.tabs = { activeId: ref(null) }
+
+  try {
+    installCodexShellBridges()
+    const openScan = await global.window.electronAPI.codexShellScanSessions({ cwd: 'D:/repo-one' })
+    assert.equal(openScan.sessions.length, 2, 'shell adapter只透传摘要，后续公共壳按项目cwd过滤')
+    const closedScan = await global.window.electronAPI.codexShellScanSessions({ cwd: 'D:/repo-two' })
+    assert.deepEqual(closedScan, {}, '已关闭项目不存在于面板时，不自动为其创建扫描会话')
+    await new Promise(resolve => setTimeout(resolve, 30))
+
+    assert.deepEqual(codexRuntime.history.projects.value.map(project => project.id), ['proj-1'])
+    const sessionIndex = useSessionIndex({
+      agentKeys: ref(['codex']),
+      getAgentMeta: () => ({}),
+      tabOrder: ref([]),
+    })
+    sessionIndex.patchRuntimeProjects('codex', codexRuntime.history.projects.value.map(project => ({
+      id: project.id,
+      name: project.name,
+      cwd: project.cwd,
+      cwdLocked: true,
+    })))
+    assert.deepEqual(sessionIndex.tabs.value.map(tab => tab.id), ['codex:proj-1'])
+
+    const persisted = JSON.parse(fs.readFileSync(panelFile(), 'utf8'))
+    assert.deepEqual(persisted.projects.map(project => project.id), ['proj-1'])
+    assert.equal(persisted._closedProjects.length, 1)
+    assert.equal(persisted._closedProjects[0].id, 'proj-2')
+    // 历史本身没有被删：直接调用原始扫描仍能看到 proj-2 的摘要。
+    const rawHistory = await global.window.electronAPI.codexListSessionsByCwd('D:/repo-two')
+    assert.ok(rawHistory.some(summary => summary.cwd === 'D:/repo-two'))
+  } finally {
+    uninstallCodexShellBridges()
+    codexRuntime.history = null
+    codexRuntime.tabs = null
+    if (previousWindow === undefined) delete global.window
+    else global.window = previousWindow
+  }
+})
