@@ -671,6 +671,15 @@ export function useClaudeAgentStream({
     markClaudeStreamActivity(tab, msg)
     const toolName = msg.tool_name || msg.tool || 'permission'
     const requestId = msg.id || msg.request_id || msg.requestId || msg._requestId || null
+    if (msg.expired) {
+      const toolMsg = tab.messages.find(item => item?.role === 'tool' && item.requestId === requestId)
+      if (toolMsg) {
+        toolMsg.status = 'error'
+        toolMsg.toolError = '权限请求已超时，本轮工具调用已拒绝。请重新发送消息。'
+        toolMsg.expanded = true
+      }
+      return toolMsg || null
+    }
     const input = msg.input || {}
     const filePath = input.path || input.file_path || ''
     const bashCmd = input.command || input.cmd || ''
@@ -812,11 +821,22 @@ export function useClaudeAgentStream({
     saveHistory()
   }
 
-  function onAgentAskQuestion({ sessionId: chatKey, requestId, toolUseId, questions }) {
+  function onAgentAskQuestion({ sessionId: chatKey, requestId, toolUseId, questions, expired = false }) {
     const tab = tabs.value.find(t => t.sessionId === chatKey)
     if (!tab) return null
     markClaudeStreamActivity(tab, { type: 'ask_question' })
     let toolMsg = findToolMessage(tab, toolUseId)
+      || tab.messages.find(msg => msg?.role === 'tool' && msg.requestId === requestId)
+    if (expired) {
+      if (toolMsg) {
+        toolMsg.status = 'error'
+        toolMsg.toolError = '询问已超时，本轮问题已取消。请重新发送消息。'
+        toolMsg.askResponseError = toolMsg.toolError
+        toolMsg.askSubmitting = false
+        toolMsg.expanded = true
+      }
+      return toolMsg || null
+    }
     if (!toolMsg) {
       toolMsg = createToolMessage({
         toolName: 'AskUserQuestion',
@@ -824,10 +844,11 @@ export function useClaudeAgentStream({
         toolUseId: toolUseId || null,
         requestId,
         sessionId: chatKey,
+        chatKey,
         permDesc: '',
         filePath: '',
         bashCmd: '',
-        text: JSON.stringify({ questions }, null, 2),
+        text: JSON.stringify({ questions: Array.isArray(questions) ? questions : [] }, null, 2),
         newContent: '',
         diffLines: [],
         expanded: true,
@@ -838,7 +859,8 @@ export function useClaudeAgentStream({
       toolMsg.status = 'pending'
       toolMsg.requestId = requestId
       toolMsg.sessionId = chatKey
-      toolMsg.text = JSON.stringify({ questions }, null, 2)
+      toolMsg.chatKey = chatKey
+      if (Array.isArray(questions)) toolMsg.text = JSON.stringify({ questions }, null, 2)
       toolMsg.expanded = true
     }
     scrollBottom(tab.id)

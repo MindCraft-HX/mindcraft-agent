@@ -50,6 +50,21 @@ test('codeX compatibility SFCs compile and preserve the ToolAgent injection chai
   assert.doesNotMatch(sharedToolCard, /from ['"][^'"]*claudeCode\//)
 })
 
+test('shared question cards render details and never reuse ordinary permission buttons', () => {
+  const card = read('packages/agent/src/components/agentCommon/components/messages/ToolMessageCard.vue')
+  const question = read('packages/agent/src/components/agentCommon/components/messages/tools/ToolAskQuestion.vue')
+  assert.match(card, /kind === 'question'\) return ToolAskQuestion/)
+  assert.match(card, /msg\.status === 'pending' && toolMeta\.detailKind !== 'question'/)
+  assert.match(question, /question\.prompt/)
+  assert.match(question, /option\.label/)
+  assert.match(question, /question\.multiSelect/)
+  assert.doesNotMatch(question, /respondPermission/)
+  const filename = path.join(ROOT, 'packages/agent/src/components/agentCommon/components/messages/tools/ToolAskQuestion.vue')
+  const { descriptor, errors } = parse(question, { filename })
+  assert.deepEqual(errors, [])
+  assert.ok(compileScript(descriptor, { id: 'shared-tool-ask-question' }))
+})
+
 test('shared bash preview remains bounded and legacy mapper re-exports it', () => {
   assert.equal(buildLegacyPreview, buildBashOutputPreview)
   const output = Array.from({ length: 20 }, (_, index) => `line-${index}`).join('\n')

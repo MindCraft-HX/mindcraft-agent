@@ -289,8 +289,12 @@ function bindClaudeExtraEvents() {
     claudeRuntime.stream?.onEarlyCliSession?.(data)
   })
   offAskQuestion = api.onClaudeAgentAskQuestion?.((data) => {
-    playAskSound()
     const toolMsg = claudeRuntime.stream?.onAgentAskQuestion?.(data)
+    if (data?.expired) {
+      syncActiveAskDialog()
+      return
+    }
+    playAskSound()
     if (toolMsg && toolMsg.sessionId === getActiveTab()?.sessionId) showAskDialog(toolMsg)
   })
   offPlanReview = api.onClaudeAgentPlanReview?.((data) => {

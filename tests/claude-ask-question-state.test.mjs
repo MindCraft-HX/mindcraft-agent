@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 
 import {
   findPendingClaudeAskMessage,
+  parseClaudeAskQuestions,
   useClaudeAskQuestion,
 } from '../packages/agent/src/components/claudeCode/composables/useClaudeAskQuestion.js'
 
@@ -126,6 +127,29 @@ test('AskUserQuestion can be skipped without fabricating an answer', async () =>
   assert.equal(msg.askCancelled, true)
   assert.equal(msg.askAnswered, undefined)
   assert.equal(state.visible.value, false)
+})
+
+test('multi-select questions preserve their flag and submit comma-separated SDK answers', async () => {
+  const msg = makeAskMessage()
+  msg.text = JSON.stringify({
+    questions: [{ question: 'Features?', header: 'Features', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }] }],
+  })
+  const tab = { sessionId: 'chat-1', messages: [msg] }
+  let payload
+  const state = useClaudeAskQuestion({
+    getActiveTab: () => tab,
+    sendResponse: async nextPayload => { payload = nextPayload; return { ok: true } },
+  })
+
+  state.show(msg)
+  assert.equal(state.questions.value[0].multiSelect, true)
+  assert.deepEqual(parseClaudeAskQuestions(msg)[0].options.map(option => option.label), ['A', 'B'])
+  await state.submit(msg, { 'Features?': 'A, B' })
+
+  assert.deepEqual(payload, {
+    sessionId: 'chat-1', requestId: 'request-1', answers: { 'Features?': 'A, B' },
+  })
+  assert.equal(msg.status, 'done')
 })
 
 test('stale AskUserQuestion response is visible as an error, never fake completion', async () => {

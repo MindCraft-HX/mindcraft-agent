@@ -1,18 +1,8 @@
 import { nextTick, ref } from 'vue'
+import { parseAgentAskQuestions } from '../../agentCommon/utils/askQuestion.js'
 
 export function parseClaudeAskQuestions(msg) {
-  try {
-    const obj = JSON.parse(msg?.text || '{}')
-    const questions = Array.isArray(obj?.questions) ? obj.questions : []
-    return questions.map(q => ({
-      id: q?.id || '',
-      prompt: q?.question || q?.prompt || '',
-      header: q?.header || '',
-      options: Array.isArray(q?.options) ? q.options : [],
-    }))
-  } catch (_) {
-    return []
-  }
+  return parseAgentAskQuestions(msg)
 }
 
 export function findPendingClaudeAskMessage(tab) {
@@ -192,6 +182,7 @@ export function useClaudeAskQuestion({ getActiveTab, sendResponse, notifyError }
     dialogRef,
     toolMsg,
     responseError,
+    submit,
     cancel,
     answer,
     close,

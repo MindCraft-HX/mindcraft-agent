@@ -15,11 +15,19 @@
               v-for="(opt, oi) in currentQuestion.options"
               :key="oi"
               class="ask-q-option"
+              :class="{ selected: currentQuestion.multiSelect && selectedLabels.includes(opt.label) }"
+              :aria-pressed="currentQuestion.multiSelect ? selectedLabels.includes(opt.label) : undefined"
               :disabled="submitting"
               @click="selectOption(opt)"
             >
               <span class="opt-label">{{ opt.label }}</span>
               <span v-if="opt.description" class="opt-desc">{{ opt.description }}</span>
+            </button>
+          </div>
+          <div v-if="currentQuestion.multiSelect" class="ask-q-multi-actions">
+            <span>{{ $t('agent.multiSelect') }}</span>
+            <button class="ask-q-confirm" :disabled="submitting || !selectedLabels.length" @click="confirmMultiSelection">
+              {{ $t('agent.confirmSelection') }}
             </button>
           </div>
           <div class="ask-q-custom">
@@ -57,11 +65,23 @@ const emit = defineEmits(['answer', 'cancel', 'close'])
 
 const currentIndex = ref(0)
 const customText = ref('')
+const selectedLabels = ref([])
 
 const currentQuestion = computed(() => props.questions[currentIndex.value] || null)
 
 function selectOption(opt) {
-  emitAndAdvance(opt)
+  if (!currentQuestion.value?.multiSelect) {
+    emitAndAdvance(opt)
+    return
+  }
+  selectedLabels.value = selectedLabels.value.includes(opt.label)
+    ? selectedLabels.value.filter(label => label !== opt.label)
+    : [...selectedLabels.value, opt.label]
+}
+
+function confirmMultiSelection() {
+  if (!selectedLabels.value.length) return
+  emitAndAdvance({ label: selectedLabels.value.join(', '), description: '' })
 }
 
 function submitCustom() {
@@ -73,6 +93,7 @@ function submitCustom() {
 function emitAndAdvance(opt) {
   emit('answer', currentQuestion.value, opt)
   customText.value = ''
+  selectedLabels.value = []
   if (currentIndex.value + 1 < props.questions.length) currentIndex.value++
 }
 
@@ -87,6 +108,7 @@ function handleCancel() {
 function reset(index = 0) {
   currentIndex.value = Math.min(Math.max(0, index), Math.max(0, props.questions.length - 1))
   customText.value = ''
+  selectedLabels.value = []
 }
 
 defineExpose({ reset })
@@ -183,6 +205,28 @@ defineExpose({ reset })
   border-color: var(--cc-primary);
   background: var(--cc-bg-elevated);
 }
+.ask-q-option.selected {
+  border-color: var(--cc-primary);
+  background: var(--cc-bg-elevated);
+}
+.ask-q-multi-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--cc-text-muted);
+}
+.ask-q-confirm {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 6px;
+  background: var(--cc-primary);
+  color: #fff;
+  cursor: pointer;
+}
+.ask-q-confirm:disabled { opacity: 0.5; cursor: not-allowed; }
 .ask-q-option:disabled,
 .ask-q-input:disabled,
 .ask-q-send:disabled { opacity: 0.6; cursor: wait; }

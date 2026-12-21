@@ -107,6 +107,10 @@ const {
   createClaudeInteractiveRequestRegistry,
 } = require('./claude/interactiveRequestRegistry')
 const { createParkedQueryRegistry } = require('./claude/parkedQueryRegistry')
+const {
+  createAskQuestionPermissionResult,
+  createToolPermissionResult,
+} = require('./claude/permissionResult')
 
 // 用户在询问弹窗中主动选择 '暂不回答' 的哨兵值，与中断取消区分。
 const USER_DECLINED_ASK_QUESTION = Symbol('user-declined-ask-question')
@@ -250,8 +254,10 @@ function safeSend(sender, channel, ...args) {
     if (channel === CLAUDE_CHANNELS.AGENT_DONE) orchestrator.notifyOrchestratorTurnDone(args[0])
     if (sender && typeof sender.isDestroyed === 'function' && !sender.isDestroyed()) {
       sender.send(channel, ...args)
+      return true
     }
   } catch (_) {}
+  return false
 }
 
 function toNonNegativeMetricNumber(value) {
@@ -2935,6 +2941,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   const pendingSessionMetaByChatKey = new Map() // chatKey -> meta waiting for first cliSessionId
   const interactiveRequests = createClaudeInteractiveRequestRegistry({
     ownsRun: (chatKey, runId) => ownsClaudeRun(agentSessions, chatKey, runId),
+    log: fields => logRunLifecycleEvent('claude:interactive-request', fields),
   })
   const releaseClaudeRun = (chatKey, runId) => {
     interactiveRequests.cancelRun(chatKey, runId)
@@ -3392,23 +3399,28 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                       chatKey,
                       runId,
                       kind: 'ask-question',
+                      toolName,
                       senderId: sender?.id,
+                      signal: meta.signal,
+                      onTimeout: () => safeSend(sender, CLAUDE_CHANNELS.AGENT_ASK_QUESTION, {
+                        sessionId,
+                        requestId,
+                        toolUseId: meta.toolUseID || '',
+                        expired: true,
+                      }),
                       resolve,
                     })
-                    if (registered) safeSend(sender, CLAUDE_CHANNELS.AGENT_ASK_QUESTION, {
+                    if (registered && !safeSend(sender, CLAUDE_CHANNELS.AGENT_ASK_QUESTION, {
                       sessionId,
                       requestId,
                       toolUseId: meta.toolUseID || '',
                       questions: input.questions || [],
-                    })
+                    })) interactiveRequests.cancel(requestId)
                   })
-                  if (answers === CANCELLED_INTERACTIVE_REQUEST) {
-                    return { behavior: 'deny', message: 'Interactive request cancelled' }
-                  }
-                  if (answers === USER_DECLINED_ASK_QUESTION) {
-                    return { behavior: 'deny', message: '用户选择暂不回答该问题，请基于已有信息继续，不要再次询问同一问题。' }
-                  }
-                  return { behavior: 'allow', updatedInput: { ...input, answers } }
+                  return createAskQuestionPermissionResult(input, answers, {
+                    cancelledRequest: CANCELLED_INTERACTIVE_REQUEST,
+                    userDeclined: USER_DECLINED_ASK_QUESTION,
+                  })
                 }
                 // ExitPlanMode：专用计划审查流程（不论 runMode 是什么，始终让用户审查）
                 if (nameLower === 'exitplanmode' || nameLower === 'exit_plan_mode') {
@@ -3422,10 +3434,12 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                       chatKey,
                       runId,
                       kind: 'plan-review',
+                      toolName,
                       senderId: sender?.id,
+                      signal: meta.signal,
                       resolve,
                     })
-                    if (registered) safeSend(sender, CLAUDE_CHANNELS.AGENT_PLAN_REVIEW, {
+                    if (registered && !safeSend(sender, CLAUDE_CHANNELS.AGENT_PLAN_REVIEW, {
                       sessionId,
                       requestId,
                       plan,
@@ -3434,7 +3448,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                       description: meta.title || meta.description || '',
                       toolUseId: meta.toolUseID || '',
                       input,
-                    })
+                    })) interactiveRequests.cancel(requestId)
                   })
                   // action: { type: 'accept' | 'reject' | 'feedback', feedback?: string }
                   if (action === CANCELLED_INTERACTIVE_REQUEST || !action) {
@@ -3479,19 +3493,23 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                     chatKey,
                     runId,
                     kind: 'permission',
+                    toolName,
                     senderId: sender?.id,
+                    signal: meta.signal,
+                    onTimeout: () => safeSend(sender, CLAUDE_CHANNELS.AGENT_PERMISSION, {
+                      sessionId,
+                      msg: { ...msg, _requestId: requestId, expired: true },
+                    }),
                     resolve: (allow) => {
                       permResolve(allow === CANCELLED_INTERACTIVE_REQUEST ? false : !!allow)
                     },
                   })
-                  if (registered) safeSend(sender,CLAUDE_CHANNELS.AGENT_PERMISSION, {
+                  if (registered && !safeSend(sender,CLAUDE_CHANNELS.AGENT_PERMISSION, {
                     sessionId,
                     msg: { ...msg, _requestId: requestId },
-                  })
+                  })) interactiveRequests.cancel(requestId)
                 })
-                return allowed
-                  ? { behavior: 'allow', updatedInput: input }
-                  : { behavior: 'deny', message: lt('perm.denied') }
+                return createToolPermissionResult(input, allowed, lt('perm.denied'))
               },
               hooks: {
                 PostCompact: [{

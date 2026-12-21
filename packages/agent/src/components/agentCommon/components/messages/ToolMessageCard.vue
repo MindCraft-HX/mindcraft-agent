@@ -28,7 +28,7 @@
 
       <component :is="detailComponent" v-if="detailComponent" :msg="msg" v-bind="detailProps" @expand="showDiffModal = true" />
 
-      <div v-if="msg.status === 'pending'" class="tool-permission">
+      <div v-if="msg.status === 'pending' && toolMeta.detailKind !== 'question'" class="tool-permission">
         <div class="perm-desc">{{ msg.permDesc }}</div>
         <div class="perm-actions">
           <button class="perm-btn allow-once" @click.stop="emit('respondPermission', msg, true)">{{ $t('agent.allow') }}</button>
@@ -61,6 +61,7 @@ import ToolThinking from './tools/ToolThinking.vue'
 import ToolTodo from './tools/ToolTodo.vue'
 import ToolUpdatePlan from './tools/ToolUpdatePlan.vue'
 import ToolWebSearch from './tools/ToolWebSearch.vue'
+import ToolAskQuestion from './tools/ToolAskQuestion.vue'
 import ToolGeneric from './tools/ToolGeneric.vue'
 import { buildDiffLinesEnhanced } from '../../utils/helpers.js'
 
@@ -152,6 +153,7 @@ const detailComponent = computed(() => {
   if (kind === 'plan') return ToolUpdatePlan
   if (kind === 'agent') return props.toolAgentComponent || ToolGeneric
   if (kind === 'webSearch') return ToolWebSearch
+  if (kind === 'question') return ToolAskQuestion
   return ToolGeneric
 })
 

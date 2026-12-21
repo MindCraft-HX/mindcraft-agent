@@ -78,6 +78,7 @@ test('AskUserQuestion merges into the streamed tool card when tool stream arrive
   assert.equal(interactiveMessage.id, tab.messages[0].id)
   assert.equal(interactiveMessage.toolUseId, 'tool-1')
   assert.equal(interactiveMessage.requestId, 'request-1')
+  assert.equal(interactiveMessage.chatKey, 'chat-1')
   assert.equal(interactiveMessage.status, 'pending')
 })
 
@@ -91,6 +92,24 @@ test('AskUserQuestion keeps one interactive card when request IPC arrives first'
   assert.equal(tab.messages[0].id, interactiveMessage.id)
   assert.equal(interactiveMessage.requestId, 'request-1')
   assert.deepEqual(JSON.parse(interactiveMessage.text), questionInput)
+})
+
+test('expired AskUserQuestion settles its existing card without creating a duplicate', () => {
+  const { tab, stream } = createHarness()
+  const interactiveMessage = receiveAskRequest(stream)
+
+  const expired = stream.onAgentAskQuestion({
+    sessionId: 'chat-1',
+    requestId: 'request-1',
+    toolUseId: 'tool-1',
+    expired: true,
+  })
+
+  assert.equal(expired?.id, interactiveMessage.id)
+  assert.equal(expired?.toolUseId, interactiveMessage.toolUseId)
+  assert.equal(tab.messages.length, 1)
+  assert.equal(interactiveMessage.status, 'error')
+  assert.match(interactiveMessage.askResponseError, /超时/)
 })
 
 test('SDK-reported native Plan mode synchronizes the app run mode', () => {
