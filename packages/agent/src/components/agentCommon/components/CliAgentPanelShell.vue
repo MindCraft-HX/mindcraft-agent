@@ -31,7 +31,7 @@
         v-model:sidebarOpen="sidebarOpen"
         :newChatDisabled="!activeProject?.cwdLocked"
         :loading="sidebarLoading"
-        :refreshing="sidebarRefreshing"
+        :refreshing="sidebarRefreshing || initialScanProjectId === activeProjectId"
         :project-cwd="activeProject?.cwd || ''"
         :show-project-settings="Boolean(profile.projectSettings)"
         :project-additional-dirs="activeProject?.additionalDirectories || []"
@@ -706,6 +706,7 @@ const { saveScroll: saveChatScroll, restoreScroll: restoreChatScroll, clearScrol
 // 共享 session 刷新调度（按 project cooldown + 延迟去重）
 const sidebarLoading = ref(false)
 const sidebarRefreshing = ref(false)
+const initialScanProjectId = ref('')
 const { refreshSessions, cancelScheduledRefresh } = useScheduledSessionRefresh({
   getActiveProject: () => activeProject.value,
   isRefreshing: sidebarRefreshing,
@@ -1685,6 +1686,29 @@ async function refreshProjectSessionsInBackground(project) {
     return { newCount, changedCount: 0, totalCount: project.chats?.length || 0 }
   } catch (_) {}
   return null
+}
+
+// 已恢复面板先可交互；初始扫描仍按“激活项目 → 其他项目”的顺序发起，
+// 合并继续走原有 runtime/空扫描规则。失败只结束扫描中状态，不改已恢复项目。
+function startInitialProjectScans() {
+  const activeProj = activeProject.value
+  const scans = []
+  const run = (project, isActive) => {
+    if (isActive) initialScanProjectId.value = project.id
+    const scan = Promise.resolve()
+      .then(() => refreshProjectSessionsInBackground(project))
+      .catch(() => null)
+      .finally(() => {
+        if (isActive && initialScanProjectId.value === project.id) initialScanProjectId.value = ''
+      })
+    scans.push(scan)
+  }
+  if (activeProj?.cwdLocked && activeProj?.cwd) run(activeProj, true)
+  for (const project of projects.value) {
+    if (project === activeProj || !project?.cwdLocked || !project?.cwd) continue
+    run(project, false)
+  }
+  return scans
 }
 
 // 会话刷新增强：窗口聚焦自动刷新 + 键盘快捷键（嵌入模式不注册）
@@ -3551,17 +3575,7 @@ onMounted(async () => {
     const latestChatId = getLatestChatId(p?.chats || [])
     if (latestChatId) switchChat(latestChatId)
     else activeChatId.value = null
-    // 先 await 活跃项目扫描（扫描负责侧栏恢复；扫描出的会话与重启前恢复的会话
-    // 都带 cliSessionId，续聊由每轮 AGENT_QUERY 的 cliSessionId 字段告知主进程）
-    const activeProj = activeProject.value
-    if (activeProj?.cwdLocked && activeProj?.cwd) {
-      await refreshProjectSessionsInBackground(activeProj)
-    }
-    for (const project of projects.value) {
-      if (project === activeProj || !project?.cwdLocked || !project?.cwd) continue
-      void refreshProjectSessionsInBackground(project)
-    }
-    // 运行态对账：主进程存活 run → 点亮对应 tab（中断恢复链路）
+    // 运行态对账先于后台扫描，避免慢 rollout I/O 阻塞 active-runs 和首屏。
     await reconcileActiveRuns()
   }
   isReady.value = true
@@ -3569,6 +3583,7 @@ onMounted(async () => {
   if (typeof refreshSessionControls === 'function') refreshSessionControls()
   if (typeof refreshThinkingState === 'function') void refreshThinkingState()
   if (typeof refreshActiveSessionInstructionState === 'function') void refreshActiveSessionInstructionState()
+  if (restored) startInitialProjectScans()
 })
 
 // --- expose for codeHub unified tabs ---

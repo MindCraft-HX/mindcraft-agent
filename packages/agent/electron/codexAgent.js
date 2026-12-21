@@ -2242,18 +2242,23 @@ async function listSessionsByCwd(targetCwd) {
   const attachStop = perfStartIpc('codex-scan-attach')
   const rawSummaries = []
   const sessions = []
+  let processedFiles = 0
 
   for (const file of files) {
     const summary = extractSessionSummary(file)
-    if (!summary) continue
-    if (normalizeFsPath(summary.cwd) === normalizedTarget) {
+    if (summary && normalizeFsPath(summary.cwd) === normalizedTarget) {
       rawSummaries.push(summary)
       // T201: ensure session record in SQLite, merge registry fields
       const record = db ? ensureFromProviderScan(db, 'codex', summary, { cwd: targetCwd }) : null
-      if (!shouldIncludeCodexScanSummary(record, summary, getCanonicalBinding(record))) continue
-      const attached = mergeRegistryFields('codex', summary, record)
-      if (attached) sessions.push(attached)
+      if (shouldIncludeCodexScanSummary(record, summary, getCanonicalBinding(record))) {
+        const attached = mergeRegistryFields('codex', summary, record)
+        if (attached) sessions.push(attached)
+      }
     }
+    processedFiles += 1
+    // 每个文件仍有同步 head/tail I/O；小批量让出事件循环，避免 190+ rollout
+    // 冷扫描期间历史、active-runs 和其他 IPC 全部排在整个循环之后。
+    if (processedFiles % 4 === 0) await new Promise(resolve => setImmediate(resolve))
   }
 
   const result = sessions.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))

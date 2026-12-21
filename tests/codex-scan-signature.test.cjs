@@ -101,3 +101,48 @@ test('cold scan reuses its computed signature, cache hit scans metadata once, an
   const source = fs.readFileSync(path.join(__dirname, '../packages/agent/electron/codexAgent.js'), 'utf8')
   assert.match(source, /const files = listCodexJsonlFilesCached\(treeSignature\)/)
 })
+
+test('cold rollout parsing yields the event loop between small batches without changing merge results', async () => {
+  for (let index = 0; index < 23; index += 1) {
+    writeRollout(
+      path.join(SESSIONS_DIR, `rollout-batch-${index}.jsonl`),
+      `20000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      TARGET_CWD,
+    )
+  }
+  let completed = false
+  const pending = codexAgent.__test__.listSessionsByCwd(TARGET_CWD).then(result => {
+    completed = true
+    return result
+  })
+  let eventLoopTurns = 0
+  while (!completed && eventLoopTurns < 200) {
+    await new Promise(resolve => setImmediate(resolve))
+    eventLoopTurns += 1
+  }
+  const sessions = await pending
+  assert.ok(eventLoopTurns > 1, 'other IPC continuations can run between rollout batches')
+  assert.equal(sessions.length, 24)
+  assert.equal(new Set(sessions.map(session => session.cliSessionId)).size, 24, 'batching does not duplicate sessions')
+  assert.ok(sessions.every(session => session.cwd === TARGET_CWD), 'batching never merges another cwd')
+})
+
+test('concurrent cold scans keep cwd isolation and stable identities across interleaved batches', async () => {
+  codexAgent.__test__.clearCodexJsonlCaches()
+  const [target, other] = await Promise.all([
+    codexAgent.__test__.listSessionsByCwd(TARGET_CWD),
+    codexAgent.__test__.listSessionsByCwd(OTHER_CWD),
+  ])
+  assert.equal(target.length, 24)
+  assert.equal(other.length, 1)
+  assert.ok(target.every(session => session.cwd === TARGET_CWD))
+  assert.ok(other.every(session => session.cwd === OTHER_CWD))
+  assert.equal(new Set(target.map(session => session.cliSessionId)).size, target.length)
+
+  const [targetAgain, otherAgain] = await Promise.all([
+    codexAgent.__test__.listSessionsByCwd(TARGET_CWD),
+    codexAgent.__test__.listSessionsByCwd(OTHER_CWD),
+  ])
+  assert.deepEqual(targetAgain.map(session => session.cliSessionId).sort(), target.map(session => session.cliSessionId).sort())
+  assert.deepEqual(otherAgain.map(session => session.cliSessionId).sort(), other.map(session => session.cliSessionId).sort())
+})
