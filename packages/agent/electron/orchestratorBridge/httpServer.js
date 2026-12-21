@@ -74,6 +74,8 @@ function startOrchestratorHttpBridge({ dispatch, describeTools, log = () => {} }
 
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
+      // bridge 是进程内辅助服务，不应单独阻止进程退出（测试里未显式 stop 也不挂起事件循环）。
+      server.unref?.()
       const port = server.address().port
       log(`orchestrator bridge listening on 127.0.0.1:${port}`)
       resolve({

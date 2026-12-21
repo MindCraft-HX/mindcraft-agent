@@ -251,6 +251,8 @@ test('打包：mcpStdioServer 经 asarUnpack 解包，运行时重写 asar 路�
   )
   const src = read('packages/agent/electron/codexAgent.js')
   assert.match(src, /\.asar\.unpacked/, 'codexAgent 必须在打包态重写到解包路径')
+  const agyMcp = read('packages/agent/electron/antigravity/orchestratorMcp.js')
+  assert.match(agyMcp, /app\.asar\.unpacked/, 'antigravity/orchestratorMcp 必须在打包态重写到解包路径')
 })
 
 test('编排 turn 运行时状态：被编排会话的 thinking 生命周期（侧栏标识/输入锁/停止按钮）', () => {
@@ -461,6 +463,12 @@ test('编排总开关 + 空活动隐藏控制台 + 派发启动窗口（beta.31�
   assert.match(claudeAgent, /buildOrchestratorMcpServersForQuery[\s\S]{0,400}getOrchestrationEnabled/, 'claude MCP 注入前必须查开关')
   const codexAgent = read('packages/agent/electron/codexAgent.js')
   assert.match(codexAgent, /if \(orchestrationEnabled\) \{[\s\S]{0,1200}mcp_servers/, 'codex MCP 注入必须在开关内')
+  const antigravityAgent = read('packages/agent/electron/antigravityAgent.js')
+  assert.match(antigravityAgent, /orchestratorMcpServersForRun[\s\S]{0,400}getOrchestrationEnabled/, 'AGY MCP 注入前必须查开关')
+  assert.match(antigravityAgent, /_orchestration: payload\._orchestration/, 'AGY run 必须保存编排上下文以计算 allowWrite 断环')
+  const agyMcp = read('packages/agent/electron/antigravity/orchestratorMcp.js')
+  assert.match(agyMcp, /allowWrite:\s*orchestrationAllowsWrite\(orchestration\)/, 'AGY 指挥官上下文必须按 worker/report 区分 allowWrite')
+  assert.match(agyMcp, /env:\s*Object\.entries\(env\)\.map/, 'AGY ACP stdio env 必须转为 {name,value} 数组')
 
   // 面板分派拒绝（关掉后面板 IPC 不再触达编排核心）
   const sharedEntry = read('packages/agent/electron/index.js')

@@ -41,9 +41,15 @@ const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe')
 const { createAntigravityLoginHost } = require('./antigravity/loginHost')
 const { createAntigravityAuthWindowOpener } = require('./antigravity/authWindow')
 const { omitEnvironmentKeys } = require('./shared/envCredentials')
+const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer')
+const { buildAntigravityOrchestratorMcpServers } = require('./antigravity/orchestratorMcp')
 
 const RUN_FINALIZE_LIMIT_MS = 2500
 const PERMISSION_TIMEOUT_MS = 30000
+
+function readOrchestrationEnabled() {
+  try { return require('./settingsFacade').getOrchestrationEnabled() } catch (_) { return true }
+}
 
 function safeSend(sender, channel, payload) {
   try {
@@ -119,6 +125,8 @@ function createAntigravityAgent({
   execFileImpl,
   // 测试注入：假的 https 与更短的超时 / 进度间隔。生产环境不传，用的是 installAntigravityCli 的默认值。
   installCliOptions = {},
+  getOrchestrationEnabled = readOrchestrationEnabled,
+  orchestratorBridgeFactory = startOrchestratorHttpBridge,
   // 安装进度事件的广播目标。生产环境是所有窗口；测试里换成收集器。
   broadcast = broadcastToAllWindows,
 } = {}) {
@@ -133,6 +141,41 @@ function createAntigravityAgent({
   let authWindowOpener = null
   // 进行中的 CLI 安装；CANCEL_INSTALL 靠它中止下载，安装结束时清空。
   let installController = null
+  let orchestratorBridgePromise = null
+
+  async function ensureOrchestratorBridge() {
+    if (!orchestratorBridgePromise) {
+      orchestratorBridgePromise = Promise.resolve().then(() => {
+        const orchestrator = require('./shared/orchestrator')
+        return orchestratorBridgeFactory({
+          dispatch: orchestrator.dispatchOrchestratorTool,
+          describeTools: orchestrator.describeOrchestratorTools,
+          log: message => console.log(`[antigravity-orchestrator] ${message}`),
+        })
+      }).catch(error => {
+        orchestratorBridgePromise = null
+        throw error
+      })
+    }
+    return orchestratorBridgePromise
+  }
+
+  async function orchestratorMcpServersForRun(run) {
+    if (!getOrchestrationEnabled()) return []
+    try {
+      const bridge = await ensureOrchestratorBridge()
+      return buildAntigravityOrchestratorMcpServers({
+        bridge,
+        cwd: run.cwd,
+        chatKey: run.chatKey,
+        orchestration: run._orchestration,
+      })
+    } catch (error) {
+      // 不输出 ORCH_CTX / bridge token；注入失败仅降级本 turn 的工具，不阻断普通聊天。
+      console.warn('[antigravity-orchestrator] MCP injection failed; continuing without orchestrator tools:', error?.code || error?.name || 'unknown')
+      return []
+    }
+  }
 
   function getPanelStore() {
     if (!panelStore) panelStore = createAntigravityPanelStateStore({ userDataDir: userDataDir() })
@@ -298,10 +341,12 @@ function createAntigravityAgent({
   async function executeRun(run, prepared) {
     let reason = 'failed'
     try {
+      const mcpServers = await orchestratorMcpServersForRun(run)
       const transport = manager.acquire(run.chatKey, {
         executablePath: prepared.executablePath,
         runtime: prepared.runtime,
         env: getFullEnvImpl(),
+        mcpServers,
         onPermissionRequest: request => handlePermissionRequest(run.chatKey, request),
       })
       run.transport = transport
@@ -322,6 +367,7 @@ function createAntigravityAgent({
         resumeFallback: run.resumeFallback,
         readiness: prepared.readiness,
         signal: run.abortController.signal,
+        mcpServers,
       })
       if (runs.get(run.chatKey) !== run) return
       run.cliSessionId = started.sessionId
@@ -389,8 +435,12 @@ function createAntigravityAgent({
         oauthTriggered: run.transport?.oauthTriggered,
         idleTimedOut: run.transport?.idleTimedOut,
       })
-      reason = run.abortRequested || error?.name === 'AbortError' ? 'aborted'
-        : (publicError.code === 'AGY_OAUTH_REQUIRED' ? 'oauth_required' : 'failed')
+      // idle 看门狗也通过 AbortController 结束 prompt；它不是用户主动停止。
+      // 必须先保留 transport 的公开错误分类，否则 UI 会把超时误写成“已中断”并隐藏真实错误。
+      reason = run.abortRequested ? 'aborted'
+        : (publicError.code === 'AGY_OAUTH_REQUIRED' ? 'oauth_required'
+          : (publicError.code === 'AGY_TURN_IDLE_TIMEOUT' ? 'failed'
+            : (error?.name === 'AbortError' ? 'aborted' : 'failed')))
       run.closeTransport = true
       if (reason !== 'aborted') {
         emitMessage(run, {
@@ -422,6 +472,7 @@ function createAntigravityAgent({
       runMode: String(payload.runMode || '').trim(),
       permissionPolicy: payload.permissionPolicy || (payload.autoApprove === true ? 'allow' : 'callback'),
       turnIdleTimeoutMs: payload.turnIdleTimeoutMs,
+      _orchestration: payload._orchestration && typeof payload._orchestration === 'object' ? payload._orchestration : null,
       abortController: new AbortController(),
       abortRequested: false,
       closeTransport: false,
@@ -1022,6 +1073,12 @@ function createAntigravityAgent({
       try { await run.transport?.cancelSession() } catch (_) {}
     }
     await settleWithin(manager.closeAll(), finalizeLimitMs)
+    const bridgePromise = orchestratorBridgePromise
+    orchestratorBridgePromise = null
+    if (bridgePromise) {
+      const bridge = await settleWithin(bridgePromise, finalizeLimitMs)
+      if (bridge.value?.stop) await settleWithin(bridge.value.stop(), finalizeLimitMs)
+    }
     runs.clear()
     bindings.clear()
     replayFingerprints.clear()

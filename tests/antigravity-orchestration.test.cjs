@@ -1,0 +1,637 @@
+'use strict'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { EventEmitter } = require('node:events')
+const { spawn } = require('node:child_process')
+
+const {
+  AntigravityAcpTransport,
+  AntigravityTransportManager,
+} = require('../packages/agent/electron/antigravity/acpTransport')
+const {
+  buildAntigravityOrchestratorMcpServers,
+  orchestrationAllowsWrite,
+} = require('../packages/agent/electron/antigravity/orchestratorMcp')
+const { startOrchestratorHttpBridge } = require('../packages/agent/electron/orchestratorBridge/httpServer')
+const { createAcpSessionTransformer } = require('../packages/agent/electron/antigravity/acpSessionTransform')
+
+const SERVER_SCRIPT = path.join(__dirname, '..', 'packages', 'agent', 'electron', 'orchestratorBridge', 'mcpStdioServer.js')
+
+// ── 1. ACP stdio MCP 配置构造 ────────────────────────────────────────────────
+
+test('orchestrator MCP server: ACP stdio uses {name,value}[] env and correct commander context', () => {
+  const bridge = { port: 43123, token: 'test-token' }
+  const servers = buildAntigravityOrchestratorMcpServers({ bridge, cwd: 'D:/proj-ag', chatKey: 'antigravity-session-cmd', orchestration: null })
+  assert.equal(servers.length, 1)
+  const server = servers[0]
+  assert.equal(server.name, 'mindcraft-orchestrator')
+  assert.equal(server.command, process.execPath)
+  assert.deepEqual(server.args, [SERVER_SCRIPT])
+  assert.ok(Array.isArray(server.env), 'ACP McpServerStdio.env must be an EnvVariable[] array')
+  assert.ok(server.env.every(item => typeof item.name === 'string' && typeof item.value === 'string'))
+  const env = Object.fromEntries(server.env.map(item => [item.name, item.value]))
+  assert.equal(env.ELECTRON_RUN_AS_NODE, '1')
+  assert.equal(env.ORCH_BRIDGE_PORT, '43123')
+  assert.equal(env.ORCH_BRIDGE_TOKEN, 'test-token')
+  const ctx = JSON.parse(env.ORCH_CTX)
+  assert.deepEqual(ctx, {
+    provider: 'antigravity',
+    cwd: 'D:/proj-ag',
+    commander: { provider: 'antigravity', chatKey: 'antigravity-session-cmd' },
+    allowWrite: true,
+  })
+  assert.equal('default_tools_approval_mode' in server, false, 'CodeX-only field must not leak into ACP')
+})
+
+test('orchestrator MCP server: worker turn allowWrite=false, report turn restores write, ordinary turn writes', () => {
+  const bridge = { port: 1, token: 't' }
+  const parseCtx = orchestration => {
+    const [server] = buildAntigravityOrchestratorMcpServers({ bridge, cwd: 'D:/p', chatKey: 'k', orchestration })
+    return JSON.parse(server.env.find(item => item.name === 'ORCH_CTX').value)
+  }
+  assert.equal(parseCtx(null).allowWrite, true)
+  assert.equal(parseCtx({ by: 'claude-commander', target: {} }).allowWrite, false, 'orchestrated AGY worker must not write-dispatch recursively')
+  assert.equal(parseCtx({ by: 'orchestration-report', report: true, targets: [] }).allowWrite, true)
+  assert.equal(orchestrationAllowsWrite({ by: 'x', report: false }), false)
+  assert.equal(orchestrationAllowsWrite({ by: 'x', report: true }), true)
+})
+
+// ── 2. stdio MCP server 进程级协议与 fail-closed ────────────────────────────
+
+async function startBridgeRecorder() {
+  const calls = []
+  const bridge = await startOrchestratorHttpBridge({
+    dispatch: async (tool, args, ctx) => {
+      calls.push({ tool, args, ctx })
+      return { content: [{ type: 'text', text: JSON.stringify({ tool, allowWrite: ctx.allowWrite }) }] }
+    },
+    describeTools: allowWrite => [
+      { name: 'orchestrate_list_sessions', write: false },
+      { name: 'orchestrate_status', write: false },
+      ...(allowWrite ? [{ name: 'orchestrate_send', write: true }] : []),
+    ],
+    log: () => {},
+  })
+  return { bridge, calls }
+}
+
+function spawnStdioServer(env) {
+  return spawn(process.execPath, [SERVER_SCRIPT], {
+    env: { ...process.env, ...env },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+}
+
+function createStdioClient(child) {
+  let buffer = ''
+  const pending = new Map()
+  const waiters = []
+  child.stdout.on('data', chunk => {
+    buffer += chunk
+    let index
+    while ((index = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, index).trim()
+      buffer = buffer.slice(index + 1)
+      if (!line) continue
+      const message = JSON.parse(line)
+      if (message.id != null && pending.has(message.id)) {
+        const resolve = pending.get(message.id)
+        pending.delete(message.id)
+        resolve(message)
+      } else {
+        waiters.forEach(fn => fn(message))
+      }
+    }
+  })
+  function request(message) {
+    return new Promise(resolve => {
+      pending.set(message.id, resolve)
+      child.stdin.write(`${JSON.stringify(message)}\n`)
+    })
+  }
+  return { request, waiters }
+}
+
+test('stdio MCP server: allowWrite=false lists only read tools and forwards worker ctx', async () => {
+  const { bridge, calls } = await startBridgeRecorder()
+  const child = spawnStdioServer({
+    ORCH_BRIDGE_PORT: String(bridge.port),
+    ORCH_BRIDGE_TOKEN: bridge.token,
+    ORCH_CTX: JSON.stringify({
+      provider: 'antigravity', cwd: 'D:/proj-ag',
+      commander: { provider: 'antigravity', chatKey: 'antigravity-session-worker' },
+      allowWrite: false,
+    }),
+  })
+  try {
+    const client = createStdioClient(child)
+    const init = await client.request({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } })
+    assert.equal(init.result.protocolVersion, '2024-11-05')
+    assert.equal(init.result.serverInfo.name, 'mindcraft-orchestrator')
+    const list = await client.request({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+    assert.deepEqual(list.result.tools.map(tool => tool.name), ['orchestrate_list_sessions', 'orchestrate_status'])
+    const call = await client.request({
+      jsonrpc: '2.0', id: 3, method: 'tools/call',
+      params: { name: 'orchestrate_send', arguments: { session: 'other', prompt: 'recursive' } },
+    })
+    assert.equal(call.result.isError, undefined)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].tool, 'orchestrate_send')
+    assert.equal(calls[0].ctx.provider, 'antigravity')
+    assert.equal(calls[0].ctx.allowWrite, false, 'hidden write tool direct call must still carry allowWrite=false')
+    const parsed = JSON.parse(call.result.content[0].text)
+    assert.equal(parsed.allowWrite, false)
+  } finally {
+    child.stdin.end()
+    child.kill()
+    await bridge.stop()
+  }
+})
+
+test('stdio MCP server: missing ORCH_CTX fails closed to read-only tools', async () => {
+  const { bridge } = await startBridgeRecorder()
+  const env = {
+    ORCH_BRIDGE_PORT: String(bridge.port),
+    ORCH_BRIDGE_TOKEN: bridge.token,
+  }
+  delete env.ORCH_CTX
+  const child = spawnStdioServer(env)
+  try {
+    const client = createStdioClient(child)
+    await client.request({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } })
+    const list = await client.request({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+    assert.deepEqual(list.result.tools.map(tool => tool.name), ['orchestrate_list_sessions', 'orchestrate_status'])
+  } finally {
+    child.stdin.end()
+    child.kill()
+    await bridge.stop()
+  }
+})
+
+test('stdio MCP server: allowWrite=true lists write tools for user-driven AGY commander', async () => {
+  const { bridge } = await startBridgeRecorder()
+  const child = spawnStdioServer({
+    ORCH_BRIDGE_PORT: String(bridge.port),
+    ORCH_BRIDGE_TOKEN: bridge.token,
+    ORCH_CTX: JSON.stringify({
+      provider: 'antigravity', cwd: 'D:/proj-ag',
+      commander: { provider: 'antigravity', chatKey: 'antigravity-session-user' },
+      allowWrite: true,
+    }),
+  })
+  try {
+    const client = createStdioClient(child)
+    await client.request({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })
+    const list = await client.request({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+    assert.deepEqual(list.result.tools.map(tool => tool.name), ['orchestrate_list_sessions', 'orchestrate_status', 'orchestrate_send'])
+  } finally {
+    child.stdin.end()
+    child.kill()
+    await bridge.stop()
+  }
+})
+
+// ── 3. transport: mcpServers 透传、上下文指纹、orchestrate_wait 看门狗 ────────
+
+function transportSession() {
+  return {
+    sessionId: '11111111-1111-4111-8111-111111111111',
+    models: { currentModelId: 'model-a-low', availableModels: [{ modelId: 'model-a-low' }] },
+    modes: { currentModeId: 'default', availableModes: [{ id: 'default' }] },
+    configOptions: [
+      { id: 'model', currentValue: 'model-a', options: [{ value: 'model-a' }] },
+      { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }] },
+    ],
+  }
+}
+
+function createTransportClient({ loadError = null } = {}) {
+  class FakeClient extends EventEmitter {
+    constructor() {
+      super()
+      this.connection = Object.assign(new EventEmitter(), {
+        child: { stderr: new EventEmitter() },
+        terminateCalls: 0,
+        terminate() { this.terminateCalls += 1; return true },
+      })
+      this.permission = { cancelAll: () => 0 }
+      this.state = transportSession()
+      this.calls = []
+      this.loadError = loadError
+    }
+    async initialize() { return { protocolVersion: 1, authMethods: [], agentCapabilities: {} } }
+    async authenticate() { return {} }
+    async newSession(params) { this.calls.push(['new', params]); return this.state }
+    async loadSession(params) {
+      this.calls.push(['load', params])
+      if (this.loadError) throw this.loadError
+      return this.state
+    }
+    getSessionState() { return this.state }
+    async prompt(params, options) {
+      this.calls.push(['prompt', params])
+      return new Promise((resolve, reject) => {
+        this.promptResolve = resolve
+        options.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError', code: 'ACP_ABORTED' })), { once: true })
+      })
+    }
+    async cancelSession() { this.promptResolve?.({ stopReason: 'cancelled' }) }
+    async close() { this.connection.emit('close', {}) }
+  }
+  return new FakeClient()
+}
+
+function makeTransport(client, options = {}) {
+  return new AntigravityAcpTransport({
+    executablePath: '/agy',
+    runtime: { authMode: 'apiKey', apiKey: 'secret', baseUrl: 'https://proxy.invalid' },
+    env: {},
+    clientFactory: () => client,
+    ...options,
+  })
+}
+
+function mcpConfig(allowWrite) {
+  return [{
+    name: 'mindcraft-orchestrator',
+    command: process.execPath,
+    args: [SERVER_SCRIPT],
+    env: [
+      { name: 'ORCH_BRIDGE_PORT', value: '1234' },
+      { name: 'ORCH_BRIDGE_TOKEN', value: 'token' },
+      { name: 'ORCH_CTX', value: JSON.stringify({ provider: 'antigravity', cwd: '/w', commander: { provider: 'antigravity', chatKey: 'k' }, allowWrite }) },
+    ],
+  }]
+}
+
+test('transport: mcpServers pass verbatim through session/new, session/load and fallback new; default stays []', async () => {
+  const freshClient = createTransportClient()
+  const fresh = makeTransport(freshClient)
+  await fresh.start({ cwd: '/w', readiness: { ready: true }, mcpServers: mcpConfig(true) })
+  assert.deepEqual(freshClient.calls.find(call => call[0] === 'new')[1].mcpServers, mcpConfig(true))
+  assert.equal(fresh.orchestrationMcpEnabled, true)
+
+  const loadClient = createTransportClient()
+  const resumed = makeTransport(loadClient)
+  await resumed.start({ cwd: '/w', cliSessionId: 'existing', readiness: { ready: true }, mcpServers: mcpConfig(false) })
+  assert.deepEqual(loadClient.calls.find(call => call[0] === 'load')[1].mcpServers, mcpConfig(false))
+  assert.equal(loadClient.calls.some(call => call[0] === 'new'), false)
+
+  const fallbackClient = createTransportClient({ loadError: Object.assign(new Error('gone'), { code: -32002 }) })
+  const fallback = makeTransport(fallbackClient)
+  await fallback.start({ cwd: '/w', cliSessionId: 'missing', resumeFallback: 'new', readiness: { ready: true }, mcpServers: mcpConfig(false) })
+  assert.deepEqual(fallbackClient.calls.find(call => call[0] === 'new')[1].mcpServers, mcpConfig(false))
+
+  const plainClient = createTransportClient()
+  const plain = makeTransport(plainClient)
+  await plain.start({ cwd: '/w', readiness: { ready: true } })
+  assert.deepEqual(plainClient.calls.find(call => call[0] === 'new')[1].mcpServers, [])
+})
+
+test('transport: MCP context changes replace the transport; OAuth block survives MCP context changes and clears on config update', async () => {
+  const manager = new AntigravityTransportManager()
+  const base = { executablePath: '/agy', runtime: { apiKey: 'secret', baseUrl: 'https://proxy' }, clientFactory: () => createTransportClient() }
+  const first = manager.acquire('chat', { ...base, mcpServers: mcpConfig(true) })
+  const same = manager.acquire('chat', { ...base, mcpServers: mcpConfig(true) })
+  assert.equal(same, first, 'identical MCP context reuses the process')
+  const changed = manager.acquire('chat', { ...base, mcpServers: mcpConfig(false) })
+  assert.notEqual(changed, first, 'allowWrite change must not reuse the old stdio MCP process')
+  assert.equal(first.closed, true)
+
+  // OAuth 阻断不应因下一轮换了 MCP 上下文（或没有 MCP）就被绕过
+  changed.emit('oauthRequired', { fingerprint: changed.fingerprint })
+  assert.throws(() => manager.acquire('chat-2', { ...base, mcpServers: mcpConfig(true) }), error => error.code === 'AGY_OAUTH_REQUIRED')
+  assert.throws(() => manager.acquire('chat-3', base), error => error.code === 'AGY_OAUTH_REQUIRED')
+  manager.unblockConfiguration({ executablePath: base.executablePath, runtime: base.runtime })
+  assert.doesNotThrow(() => manager.acquire('chat-4', { ...base, mcpServers: mcpConfig(true) }))
+})
+
+test('transport: active orchestrate_wait keeps MCP wait alive beyond ordinary idle; completion returns to idle watchdog', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const client = createTransportClient()
+  const transport = makeTransport(client, {
+    turnIdleTimeoutMs: 100,
+    orchestrationWaitIdleTimeoutMs: 3600,
+    mcpServers: mcpConfig(true),
+  })
+  await transport.start({ cwd: '/w', readiness: { ready: true }, mcpServers: mcpConfig(true) })
+  const prompting = transport.prompt([{ type: 'text', text: 'wait' }])
+  const settled = prompting.then(value => ({ value }), error => ({ error }))
+  client.emit('sessionUpdate', {
+    sessionId: transport.sessionId,
+    update: { sessionUpdate: 'tool_call', toolCallId: 'wait-1', name: 'mindcraft-orchestrator/orchestrate_wait', status: 'in_progress' },
+  })
+  t.mock.timers.tick(500)
+  assert.equal(client.connection.terminateCalls, 0, 'orchestrate_wait must bridge the long wait without ordinary 120s idle kill')
+  assert.equal(transport.idleTimedOut, false)
+  client.emit('sessionUpdate', {
+    sessionId: transport.sessionId,
+    update: { sessionUpdate: 'tool_call_update', toolCallId: 'wait-1', name: 'mindcraft-orchestrator/orchestrate_wait', status: 'completed' },
+  })
+  t.mock.timers.tick(100)
+  const result = await settled
+  assert.equal(result.error?.name, 'AbortError')
+  assert.equal(transport.idleTimedOut, true)
+  assert.equal(client.connection.terminateCalls, 1)
+})
+
+test('transport: native child tool calls do not get the long orchestrate_wait grace', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const client = createTransportClient()
+  const transport = makeTransport(client, {
+    turnIdleTimeoutMs: 100,
+    orchestrationWaitIdleTimeoutMs: 3600,
+    mcpServers: mcpConfig(true),
+  })
+  await transport.start({ cwd: '/w', readiness: { ready: true }, mcpServers: mcpConfig(true) })
+  const prompting = transport.prompt([{ type: 'text', text: 'native child' }])
+  const settled = prompting.then(value => ({ value }), error => ({ error }))
+  client.emit('sessionUpdate', {
+    sessionId: transport.sessionId,
+    update: { sessionUpdate: 'tool_call', toolCallId: 'child-1', name: 'send_message', rawInput: { Recipient: 'child' }, status: 'in_progress' },
+  })
+  client.emit('sessionUpdate', {
+    sessionId: transport.sessionId,
+    update: { sessionUpdate: 'tool_call', toolCallId: 'list-1', name: 'manage_subagents', rawInput: { Action: 'list' }, status: 'in_progress' },
+  })
+  t.mock.timers.tick(100)
+  const result = await settled
+  assert.equal(result.error?.name, 'AbortError')
+  assert.equal(transport.idleTimedOut, true)
+  assert.equal(client.connection.terminateCalls, 1)
+})
+
+// ── 4. 原生子 Agent 工具卡：事件转换不中断/不丢卡 ─────────────────────────────
+
+test('transform: native send_message + manage_subagents(list) cards complete without closing the turn', () => {
+  const events = []
+  const transformer = createAcpSessionTransformer({ onEvent: event => events.push(event) })
+  const sessionId = 'parent-session'
+  const updates = [
+    { sessionUpdate: 'tool_call', toolCallId: 'send-1', name: 'send_message', status: 'in_progress', rawInput: { Recipient: 'child-1', Message: 'wake up' } },
+    { sessionUpdate: 'tool_call_update', toolCallId: 'send-1', name: 'send_message', status: 'completed' },
+    { sessionUpdate: 'tool_call', toolCallId: 'list-1', name: 'manage_subagents', status: 'in_progress', rawInput: { Action: 'list' } },
+    { sessionUpdate: 'tool_call_update', toolCallId: 'list-1', name: 'manage_subagents', status: 'completed' },
+    { sessionUpdate: 'agent_message_chunk', messageId: 'final', content: { type: 'text', text: 'child status listed' } },
+  ]
+  for (const update of updates) transformer.write({ sessionId, update, phase: 'live' })
+  const terminal = transformer.complete({ stopReason: 'end_turn' }, { sessionId })
+  assert.equal(terminal.success, true)
+  const completed = events.filter(event => event.type === 'item.completed').map(event => event.item)
+  assert.equal(completed.filter(item => item.name === 'send_message').length, 1)
+  assert.equal(completed.filter(item => item.name === 'manage_subagents').length, 1)
+  assert.equal(events.some(event => event.type === 'system' && event.subtype === 'error'), false)
+  assert.ok(events.some(event => event.type === 'assistant' && event.message.content[0].text === 'child status listed'))
+})
+
+// ── 5. agent 层：MCP 注入、idle 分类、AGENT_DONE 不丢 ─────────────────────────
+
+const handlers = new Map()
+const ipcMain = {
+  handle(channel, fn) { handlers.set(channel, fn) },
+  on(channel, fn) { handlers.set(`on:${channel}`, fn) },
+}
+const electronPath = require.resolve('electron')
+require.cache[electronPath] = {
+  id: electronPath, filename: electronPath, loaded: true,
+  exports: { ipcMain, dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) } },
+  children: [], parent: null, path: electronPath, isPreloading: false,
+}
+
+const { createAntigravityAgent } = require('../packages/agent/electron/antigravityAgent')
+const { ANTIGRAVITY_CHANNELS } = require('../packages/agent/electron/antigravity/channels')
+const { createAntigravityRuntimeConfig } = require('../packages/agent/electron/antigravity/runtimeConfig')
+
+function agentCapabilities() {
+  return {
+    sessionId: '22222222-2222-4222-8222-222222222222',
+    protocolVersion: 1,
+    models: { currentModelId: 'model-a-low', availableModels: [{ modelId: 'model-a-low' }] },
+    modes: { currentModeId: 'default', availableModes: [{ id: 'default' }] },
+    configOptions: [
+      { id: 'model', currentValue: 'model-a', options: [{ value: 'model-a' }] },
+      { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }] },
+    ],
+    agentCapabilities: {},
+  }
+}
+
+class FakeTransport extends EventEmitter {
+  constructor(options, manager) {
+    super()
+    this.options = options
+    this.manager = manager
+    this.fingerprint = 'fake'
+    this.closed = false
+    this.sessionId = ''
+    this.idleTimedOut = false
+    this.oauthTriggered = false
+    this.cancelCalls = 0
+    this.promptImpl = null
+  }
+  async start(params = {}) {
+    this.startParams = params
+    this.sessionId = agentCapabilities().sessionId
+    return { ...agentCapabilities(), resumed: Boolean(params.cliSessionId), fellBack: false }
+  }
+  async applySelections() { return { ...agentCapabilities(), ignored: [] } }
+  getCapabilities() { return agentCapabilities() }
+  async prompt(blocks) {
+    this.promptBlocks = blocks
+    if (this.promptImpl) return this.promptImpl(blocks)
+    return { stopReason: 'end_turn' }
+  }
+  async cancelSession() { this.cancelCalls += 1; this.resolvePrompt?.({ stopReason: 'cancelled' }); return true }
+  async close() { this.closed = true }
+  terminate() { this.terminated = true }
+}
+
+class FakeManager {
+  constructor() { this.transports = new Map(); this.acquireCalls = [] }
+  acquire(chatKey, options) {
+    this.acquireCalls.push({ chatKey, options })
+    if (!this.transports.has(chatKey)) this.transports.set(chatKey, new FakeTransport(options, this))
+    return this.transports.get(chatKey)
+  }
+  get(chatKey) { return this.transports.get(chatKey) || null }
+  async close(chatKey) {
+    const transport = this.transports.get(chatKey)
+    await transport?.close()
+    this.transports.delete(chatKey)
+  }
+  async closeAll() { for (const key of [...this.transports.keys()]) await this.close(key) }
+  unblockConfiguration() {}
+}
+
+function createAgentHarness({ orchestrationEnabled = true, bridgeFactory = null } = {}) {
+  const manager = new FakeManager()
+  const values = new Map()
+  const conf = { get: (key, fallback) => values.has(key) ? values.get(key) : fallback, set: (key, value) => values.set(key, value) }
+  const runtimeConfig = createAntigravityRuntimeConfig({
+    conf,
+    repository: { read: async () => null, write: async () => ({ ok: true }) },
+    userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'agy-orch-user-')),
+  })
+  const originalRead = runtimeConfig.readRequestRuntime
+  runtimeConfig.readRequestRuntime = async () => ({ ...await originalRead(), apiKey: 'secret', baseUrl: 'https://proxy.invalid' })
+  const pushed = []
+  const sender = { isDestroyed: () => false, send: (channel, payload) => pushed.push({ channel, payload }) }
+  const bridgeCalls = []
+  const agent = createAntigravityAgent({
+    manager,
+    runtimeConfig,
+    findExecutable: async () => '/agy',
+    getCapabilities: async () => ({ compatible: true, missing: [], version: '1.5.31', capabilities: {} }),
+    checkReadiness: async () => ({ ready: true }),
+    getFullEnvImpl: () => ({}),
+    userDataDir: () => fs.mkdtempSync(path.join(os.tmpdir(), 'agy-orch-data-')),
+    conversationLogFactory: () => ({ append: async () => ({}), readTail: async () => ({ events: [], truncated: false }) }),
+    finalizeLimitMs: 30,
+    getOrchestrationEnabled: () => orchestrationEnabled,
+    orchestratorBridgeFactory: bridgeFactory || (async opts => {
+      bridgeCalls.push(opts)
+      return { port: 45678, token: 'bridge-secret', stop: async () => true }
+    }),
+  })
+  agent.setupAntigravityHandlers({ ipcMain })
+  const invoke = (channel, ...args) => handlers.get(channel)({ sender }, ...args)
+  return { agent, manager, pushed, sender, invoke, bridgeCalls }
+}
+
+async function waitForDone(pushed, sessionId, timeout = 1000) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    const hit = pushed.find(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_DONE && item.payload?.sessionId === sessionId)
+    if (hit) return hit.payload
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  return null
+}
+
+test('agent: ordinary AGY turn gets writable orchestrator MCP; worker turn gets read-only; report and disable are honored', async () => {
+  const h = createAgentHarness()
+  const runTurn = async (sessionId, extra = {}) => {
+    const accepted = await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId, cwd: process.cwd(), prompt: 'do work', ...extra,
+    })
+    assert.equal(accepted.accepted, true)
+    const done = await waitForDone(h.pushed, sessionId)
+    assert.equal(done?.reason, 'completed')
+    return h.manager.get(sessionId)
+  }
+
+  const normal = await runTurn('antigravity-session-normal')
+  const normalServer = normal.startParams.mcpServers[0]
+  assert.equal(normalServer.name, 'mindcraft-orchestrator')
+  const normalCtx = JSON.parse(normalServer.env.find(item => item.name === 'ORCH_CTX').value)
+  assert.equal(normalCtx.provider, 'antigravity')
+  assert.equal(normalCtx.commander.provider, 'antigravity')
+  assert.equal(normalCtx.commander.chatKey, 'antigravity-session-normal')
+  assert.equal(normalCtx.allowWrite, true)
+
+  const worker = await runTurn('antigravity-session-worker', { _orchestration: { by: 'claude-commander' } })
+  const workerCtx = JSON.parse(worker.startParams.mcpServers[0].env.find(item => item.name === 'ORCH_CTX').value)
+  assert.equal(workerCtx.allowWrite, false, 'orchestrated AGY worker turn must not recurse into write orchestration')
+
+  const report = await runTurn('antigravity-session-report', { _orchestration: { by: 'orchestration-report', report: true, targets: [] } })
+  const reportCtx = JSON.parse(report.startParams.mcpServers[0].env.find(item => item.name === 'ORCH_CTX').value)
+  assert.equal(reportCtx.allowWrite, true)
+
+  const disabled = createAgentHarness({ orchestrationEnabled: false })
+  await disabled.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId: 'antigravity-session-disabled', cwd: process.cwd(), prompt: 'plain' })
+  assert.equal((await waitForDone(disabled.pushed, 'antigravity-session-disabled'))?.reason, 'completed')
+  assert.deepEqual(disabled.manager.get('antigravity-session-disabled').startParams.mcpServers, [])
+  assert.equal(disabled.bridgeCalls.length, 0, 'disabled orchestration must not start the bridge')
+
+  await h.agent.resetAntigravityRuntime()
+  await disabled.agent.resetAntigravityRuntime()
+})
+
+test('agent: idle watchdog AbortError after native child cards is reported failed with AGY_TURN_IDLE_TIMEOUT, not aborted, and AGENT_DONE is sent', async () => {
+  const h = createAgentHarness()
+  const sessionId = 'antigravity-session-idle'
+  const transport = h.manager.acquire(sessionId, { runtime: {} })
+  transport.promptImpl = () => new Promise((_, reject) => {
+    // 与真实 CLI 一样：原生子 Agent 工具均已完成，最终 assistant 回复后 session/prompt 不回包；
+    // idle 看门狗 terminate + abort 产生带 name=AbortError 的真实错误。
+    transport.emit('sessionUpdate', {
+      sessionId: transport.sessionId, phase: 'live',
+      update: { sessionUpdate: 'tool_call', toolCallId: 'send-1', name: 'send_message', status: 'in_progress', rawInput: { Recipient: 'child', Message: 'wake' } },
+    })
+    transport.emit('sessionUpdate', {
+      sessionId: transport.sessionId, phase: 'live',
+      update: { sessionUpdate: 'tool_call_update', toolCallId: 'send-1', name: 'send_message', status: 'completed' },
+    })
+    transport.emit('sessionUpdate', {
+      sessionId: transport.sessionId, phase: 'live',
+      update: { sessionUpdate: 'tool_call', toolCallId: 'list-1', name: 'manage_subagents', status: 'in_progress', rawInput: { Action: 'list' } },
+    })
+    transport.emit('sessionUpdate', {
+      sessionId: transport.sessionId, phase: 'live',
+      update: { sessionUpdate: 'tool_call_update', toolCallId: 'list-1', name: 'manage_subagents', status: 'completed' },
+    })
+    transport.idleTimedOut = true
+    reject(Object.assign(new Error('aborted'), { name: 'AbortError', code: 'ACP_ABORTED' }))
+  })
+  const accepted = await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId, cwd: process.cwd(), prompt: 'list children' })
+  assert.equal(accepted.accepted, true)
+  const done = await waitForDone(h.pushed, sessionId)
+  assert.ok(done, 'AGENT_DONE must not be lost after idle timeout')
+  assert.equal(done.reason, 'failed', 'idle timeout is a failed turn, not user aborted')
+  const messages = h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE).map(item => item.payload.msg)
+  assert.equal(messages.some(msg => msg.type === 'system' && msg.subtype === 'abort'), false, 'must not append a user-abort marker')
+  const error = messages.find(msg => msg.type === 'system' && msg.subtype === 'error')
+  assert.ok(error, 'real idle error must be shown')
+  assert.equal(error.code, 'AGY_TURN_IDLE_TIMEOUT')
+  assert.match(error.message.content[0].text, /idle timeout/i)
+  const completedTools = messages.filter(msg => msg.type === 'item.completed').map(msg => msg.item?.name)
+  assert.ok(completedTools.includes('send_message'))
+  assert.ok(completedTools.includes('manage_subagents'))
+  assert.equal(h.agent.listActiveRuns().length, 0)
+  await h.agent.resetAntigravityRuntime()
+})
+
+test('agent: user abort still reports aborted even when the prompt rejects with AbortError', async () => {
+  const h = createAgentHarness()
+  const sessionId = 'antigravity-session-user-abort'
+  const transport = h.manager.acquire(sessionId, { runtime: {} })
+  transport.promptImpl = () => new Promise((_, reject) => {
+    transport.rejectPrompt = reject
+  })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, { sessionId, cwd: process.cwd(), prompt: 'long task' })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal((await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_ABORT, sessionId)).ok, true)
+  transport.rejectPrompt(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+  const done = await waitForDone(h.pushed, sessionId)
+  assert.equal(done.reason, 'aborted')
+  assert.equal(h.pushed.some(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE && item.payload.msg?.subtype === 'error'), false)
+  await h.agent.resetAntigravityRuntime()
+})
+
+test('orchestrator report: failed/oauth turns are reported as failed, completed and aborted keep their wording', () => {
+  const orchestrator = require('../packages/agent/electron/shared/orchestrator')
+  const core = orchestrator._internal
+  const text = core.formatOrchReport([{
+    targetChatKey: 'antigravity-session-failed01', title: 'AGY Worker', provider: 'antigravity',
+    cwd: 'D:/p', reason: 'failed', doneAt: Date.now(), summary: '',
+  }], [])
+  assert.match(text, /\[antigravity\] AGY Worker/)
+  assert.match(text, /执行失败/)
+  assert.doesNotMatch(text, /已完成/)
+
+  core.clearPendingReportsForTest?.()
+  core.clearOrchestratedTargetsForTest?.()
+  core.recordOrchestratedTarget({
+    provider: 'antigravity', chatKey: 'antigravity-session-failed02', title: 'AGY Worker',
+    cwd: 'D:/p', by: 'antigravity-session-commander', byCwd: 'D:/p', notifyDone: true,
+  })
+  core.queueOrchDoneReport({ sessionId: 'antigravity-session-failed02', reason: 'failed' })
+  const batch = core.getPendingReportsForTest().get('antigravity-session-commander')
+  assert.equal(batch?.items.get('antigravity-session-failed02')?.reason, 'failed')
+  core.clearPendingReportsForTest()
+  core.clearOrchestratedTargetsForTest()
+})

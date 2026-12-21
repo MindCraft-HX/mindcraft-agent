@@ -22,8 +22,11 @@ const readline = require('readline')
 
 const PORT = Number(process.env.ORCH_BRIDGE_PORT || 0)
 const TOKEN = process.env.ORCH_BRIDGE_TOKEN || ''
-let CTX = {}
-try { CTX = JSON.parse(process.env.ORCH_CTX || '{}') } catch (_) { CTX = {} }
+let CTX = { allowWrite: false }
+try {
+  const parsed = JSON.parse(process.env.ORCH_CTX || '{}')
+  CTX = { ...parsed, allowWrite: parsed?.allowWrite === true }
+} catch (_) { CTX = { allowWrite: false } }
 
 if (!PORT || !TOKEN) {
   // bridge 信息缺失：保持协议可用但工具为空（codex 侧不会因此崩溃）。
@@ -74,7 +77,7 @@ let toolsCache = null
 
 async function listTools() {
   if (toolsCache) return toolsCache
-  const res = await bridgeCall({ op: '__list_tools', allowWrite: CTX.allowWrite !== false })
+  const res = await bridgeCall({ op: '__list_tools', allowWrite: CTX.allowWrite === true })
   try {
     const parsed = JSON.parse(res?.content?.[0]?.text || '[]')
     toolsCache = Array.isArray(parsed) ? parsed : []

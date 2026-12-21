@@ -11,11 +11,12 @@ const { filterSessionCapabilities, filterSessionUpdate } = require('./sessionMod
 
 const OAUTH_STDERR_PATTERN = /Authentication required|Please visit the URL/i
 
-function antigravityConfigFingerprint({ executablePath = '', runtime = {} } = {}) {
-  // 只用于内存中的配置身份；hash 不进入日志，也不携带 key 的可逆信息。
+function antigravityConfigFingerprint({ executablePath = '', runtime = {}, mcpServers = [] } = {}) {
+  // 只用于内存中的配置身份；hash 不进入日志，也不携带 key/token 的可逆信息。
+  // MCP 的 ORCH_CTX 含本轮 allowWrite：上下文变化必须换进程，不能复用旧 stdio server。
   return crypto.createHash('sha256').update(JSON.stringify([
     String(executablePath || ''), String(runtime.authMode || ''), String(runtime.baseUrl || ''), String(runtime.apiKey || ''),
-    runtime.noProxy !== false,
+    runtime.noProxy !== false, mcpServers,
   ])).digest('hex')
 }
 
@@ -60,6 +61,8 @@ class AntigravityAcpTransport extends EventEmitter {
     killWaitMs = 1500,
     abortKillWaitMs = 1500,
     turnIdleTimeoutMs = 120000,
+    orchestrationWaitIdleTimeoutMs = 65 * 60 * 1000,
+    mcpServers = [],
     permissionPolicy = PERMISSION_POLICIES.CALLBACK,
     onPermissionRequest,
   } = {}) {
@@ -75,6 +78,9 @@ class AntigravityAcpTransport extends EventEmitter {
     this.killWaitMs = killWaitMs
     this.abortKillWaitMs = abortKillWaitMs
     this.turnIdleTimeoutMs = turnIdleTimeoutMs
+    this.orchestrationWaitIdleTimeoutMs = orchestrationWaitIdleTimeoutMs
+    this.mcpServers = mcpServers
+    this.orchestrationMcpEnabled = false
     this.permissionPolicy = permissionPolicy
     this.onPermissionRequest = onPermissionRequest
     this.client = null
@@ -84,7 +90,10 @@ class AntigravityAcpTransport extends EventEmitter {
     this.idleTimedOut = false
     this.abortRequested = false
     this.closed = false
-    this.fingerprint = antigravityConfigFingerprint({ executablePath, runtime })
+    // baseFingerprint 用于 OAuth 配置阻断（与 MCP 增删无关）；fingerprint 还包含本轮
+    // MCP 上下文（如 allowWrite），变化时 manager 必须换进程，不能复用旧 stdio 子进程。
+    this.baseFingerprint = antigravityConfigFingerprint({ executablePath, runtime })
+    this.fingerprint = antigravityConfigFingerprint({ executablePath, runtime, mcpServers })
     this.oauthReject = null
     this.abortFallbackTimer = null
     // CLI 在会话开始时用 available_commands_update 报告的 `/` 命令清单（ACP）。
@@ -166,14 +175,14 @@ class AntigravityAcpTransport extends EventEmitter {
     }
   }
 
-  async start({ cwd, cliSessionId = '', resumeFallback = 'error', signal, readiness } = {}) {
+  async start({ cwd, cliSessionId = '', resumeFallback = 'error', signal, readiness, mcpServers = this.mcpServers } = {}) {
     const initialized = await this.connect(readiness)
     let result
     let resumed = false
     let fellBack = false
     if (cliSessionId) {
       try {
-        result = await this.client.loadSession({ sessionId: cliSessionId, cwd, mcpServers: [] }, { signal, timeoutMs: this.requestTimeoutMs })
+        result = await this.client.loadSession({ sessionId: cliSessionId, cwd, mcpServers }, { signal, timeoutMs: this.requestTimeoutMs })
         resumed = true
       } catch (error) {
         if (error?.code !== JSON_RPC_ERROR_CODES.SESSION_NOT_FOUND || resumeFallback !== 'new') throw error
@@ -181,7 +190,8 @@ class AntigravityAcpTransport extends EventEmitter {
         this.emit('resumeFallback', { previousSessionId: cliSessionId, reason: 'session_not_found' })
       }
     }
-    if (!result) result = await this.client.newSession({ cwd, mcpServers: [] }, { signal, timeoutMs: this.requestTimeoutMs })
+    if (!result) result = await this.client.newSession({ cwd, mcpServers }, { signal, timeoutMs: this.requestTimeoutMs })
+    this.orchestrationMcpEnabled = mcpServers.some(server => server?.name === 'mindcraft-orchestrator')
     if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
     this.sessionId = result.sessionId
     this.abortRequested = false
@@ -301,19 +311,31 @@ class AntigravityAcpTransport extends EventEmitter {
     if (!this.sessionId) throw agyError('ACP session has not been created', 'AGY_SESSION_REQUIRED')
     const controller = new AbortController()
     let idleTimer = null
+    const activeOrchestrationWaits = new Set()
     this.idleTimedOut = false
     const abort = () => controller.abort()
     if (signal?.aborted) controller.abort()
     signal?.addEventListener('abort', abort, { once: true })
     const resetIdle = event => {
       if (event.sessionId !== this.sessionId) return
+      const update = event.update || {}
+      const callId = String(update.toolCallId || '')
+      const terminal = update.status === 'completed' || update.status === 'failed'
+      if (callId && terminal) activeOrchestrationWaits.delete(callId)
+      else if (this.orchestrationMcpEnabled && callId && ['tool_call', 'tool_call_update'].includes(update.sessionUpdate)) {
+        const toolName = `${update.name || ''} ${update.title || ''}`
+        if (toolName.includes('orchestrate_wait')) activeOrchestrationWaits.add(callId)
+      }
       if (idleTimer) clearTimeout(idleTimer)
-      if (idleTimeoutMs > 0) {
+      // orchestrate_wait 合法地最长等待 60 分钟，期间没有增量输出并不代表 ACP 死锁。
+      // 其他工具（包括原生 child）仍使用普通 idle 看门狗，不放宽其中断语义。
+      const timeout = activeOrchestrationWaits.size ? this.orchestrationWaitIdleTimeoutMs : idleTimeoutMs
+      if (timeout > 0) {
         idleTimer = setTimeout(() => {
           this.idleTimedOut = true
           try { this.client.connection.terminate() } catch (_) {}
           controller.abort()
-        }, idleTimeoutMs)
+        }, timeout)
         idleTimer.unref?.()
       }
     }
@@ -377,8 +399,10 @@ class AntigravityTransportManager {
   get(chatKey) { return this.transports.get(chatKey) || null }
 
   acquire(chatKey, options) {
-    const fingerprint = antigravityConfigFingerprint(options)
-    if (this.blockedConfigurations.has(fingerprint)) {
+    // 阻断指纹只认 CLI 配置本身，显式剥掉 mcpServers，避免换 MCP 上下文绕过 OAuth 阻断。
+    const baseFingerprint = antigravityConfigFingerprint({ executablePath: options?.executablePath, runtime: options?.runtime })
+    const fingerprint = antigravityConfigFingerprint({ ...options, mcpServers: options?.mcpServers || [] })
+    if (this.blockedConfigurations.has(baseFingerprint)) {
       throw agyError('This Antigravity configuration is blocked after OAuth output; update configuration before retrying', 'AGY_OAUTH_REQUIRED')
     }
     const existing = this.transports.get(chatKey)
@@ -388,7 +412,7 @@ class AntigravityTransportManager {
       existing.close().catch(() => {})
     }
     const transport = new AntigravityAcpTransport(options)
-    transport.on('oauthRequired', () => this.blockedConfigurations.add(fingerprint))
+    transport.on('oauthRequired', () => this.blockedConfigurations.add(baseFingerprint))
     transport.once('transportClose', () => {
       if (this.transports.get(chatKey) === transport) this.transports.delete(chatKey)
     })
@@ -397,7 +421,7 @@ class AntigravityTransportManager {
   }
 
   unblockConfiguration(options) {
-    this.blockedConfigurations.delete(antigravityConfigFingerprint(options))
+    this.blockedConfigurations.delete(antigravityConfigFingerprint({ executablePath: options?.executablePath, runtime: options?.runtime }))
   }
 
   async close(chatKey) {

@@ -709,7 +709,7 @@ function queueOrchDoneReport(payload) {
     title: entry.title,
     provider: entry.provider,
     cwd: entry.cwd || '',
-    reason: payload?.reason === 'aborted' ? 'aborted' : 'completed',
+    reason: payload?.reason === 'aborted' ? 'aborted' : (payload?.reason === 'completed' ? 'completed' : 'failed'),
     doneAt: Date.now(),
     summary: extractReportSummary(entry, payload),
   })
@@ -792,7 +792,9 @@ function listRunningTargetsOf(commanderChatKey) {
 function formatOrchReport(items, stillRunning) {
   const lines = items.map((it, idx) => {
     const tail = String(it.targetChatKey).slice(-8)
-    const verdict = it.reason === 'aborted' ? '已被停止' : '已完成'
+    const verdict = it.reason === 'aborted'
+      ? '已被停止'
+      : (it.reason === 'failed' ? '执行失败' : '已完成')
     const summary = it.summary
       ? `，结果摘要：${it.summary}`
       : '（未能提取结果摘要，可打开该会话或用 orchestrate_status 查看）'
