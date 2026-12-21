@@ -18,6 +18,7 @@ const {
   restoreCodexPanelStateFromSources,
 } = require('./codexPanelStateRestore')
 const { augmentEnvWithBundledRg } = require('./localSearch')
+const { DEFAULT_TURN_IDLE_TIMEOUT_MS } = require('./shared/turnIdleTimeout')
 const { createFileDerivedCache, trackDedup } = require('./shared/localDerivedCache')
 const { iterateLines } = require('./shared/jsonlScan')
 const { createRuntimeConf } = require('./shared/createRuntimeConf')
@@ -2679,7 +2680,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       })
 
       // 轮次空闲超时保护（10 分钟无事件视为挂死），每次收到事件时重置计时器
-      const TURN_TIMEOUT_MS = 10 * 60 * 1000
+      const TURN_TIMEOUT_MS = DEFAULT_TURN_IDLE_TIMEOUT_MS
       let turnTimedOut = false
       let turnTimeout = null
       function resetTurnTimeout() {

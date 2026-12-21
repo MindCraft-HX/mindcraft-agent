@@ -1952,8 +1952,14 @@ function panelCapabilitiesKey(project) {
   return [project?.cwd || '', providerDefaults.value.providerId || '', providerDefaults.value.authMode || ''].join('\u0000')
 }
 function seedTabCapabilities(tab) {
-  if (!tab || tab._sessionCapabilities || !panelCapabilities.value) return
-  profile.applyRuntimeCapabilities?.(tab, panelCapabilities.value, { preserveSelection: true })
+  if (!tab || !panelCapabilities.value) return
+  // 已有真实会话能力的 tab 以 session/new/load 为准；新对话在 defaults 晚到时允许用同一份
+  // 只读探测结果重放一次，避免探测会话的 currentValue（CLI 内置默认）污染渠道默认模型。
+  if (tab._sessionCapabilities && tab.cliSessionId) return
+  profile.applyRuntimeCapabilities?.(tab, panelCapabilities.value, {
+    preserveSelection: true,
+    defaults: providerDefaults.value,
+  })
 }
 async function refreshPanelCapabilities() {
   if (!profile.loadRuntimeCapabilities) return

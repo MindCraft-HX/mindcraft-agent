@@ -349,6 +349,62 @@ test('transport: startup watchdog settings reach the shared client and turn idle
   assert.equal(publicTransportError(new Error('aborted'), { idleTimedOut: true }).code, 'AGY_TURN_IDLE_TIMEOUT')
 })
 
+test('transport: AGY default idle is 10 minutes; ACP activity resets it and permission waits pause it', async t => {
+  const { DEFAULT_TURN_IDLE_TIMEOUT_MS } = require('../packages/agent/electron/shared/turnIdleTimeout')
+  assert.equal(DEFAULT_TURN_IDLE_TIMEOUT_MS, 10 * 60 * 1000)
+  const defaultTransport = transportWith(createFakeClient())
+  assert.equal(defaultTransport.turnIdleTimeoutMs, DEFAULT_TURN_IDLE_TIMEOUT_MS)
+
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const client = createFakeClient()
+  let clientOptions = null
+  const permissionRequests = []
+  const transport = new AntigravityAcpTransport({
+    executablePath: '/agy', runtime: {}, turnIdleTimeoutMs: 100,
+    onPermissionRequest(request) { permissionRequests.push(request) },
+    clientFactory(options) { clientOptions = options; return client },
+  })
+  await transport.start({ cwd: '/workspace', readiness: { ready: true } })
+  const prompting = transport.prompt([{ type: 'text', text: 'long interactive turn' }])
+  const settled = prompting.then(value => ({ value }), error => ({ error }))
+  const emit = update => client.emit('sessionUpdate', { sessionId: transport.sessionId, update, phase: 'live' })
+
+  t.mock.timers.tick(90)
+  emit({ sessionUpdate: 'agent_thought_chunk', messageId: 'thought-1', content: { type: 'text', text: 'thinking' } })
+  t.mock.timers.tick(90)
+  emit({ sessionUpdate: 'tool_call', toolCallId: 'mcp-1', name: 'call_mcp_tool', status: 'in_progress' })
+  t.mock.timers.tick(90)
+  emit({ sessionUpdate: 'tool_call', toolCallId: 'child-1', name: 'send_message', status: 'in_progress', rawInput: { Recipient: 'child' } })
+  t.mock.timers.tick(90)
+  assert.equal(transport.idleTimedOut, false, 'thought, MCP and native child activity each restart the full idle window')
+
+  const request = {
+    id: 'permission-1', sessionId: transport.sessionId,
+    toolCall: { toolCallId: 'mcp-1', name: 'call_mcp_tool', rawInput: { ServerName: 'mindcraft-orchestrator', ToolName: 'orchestrate_list_sessions' } },
+    options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+    respond() { return true },
+    cancel() { return true },
+  }
+  clientOptions.onPermissionRequest(request)
+  assert.equal(permissionRequests.length, 1)
+  assert.equal(transport.pendingPermissionRequests.size, 1)
+  t.mock.timers.tick(1000)
+  assert.equal(transport.idleTimedOut, false, 'waiting for a permission decision is not a dead process')
+  assert.equal(client.connection.terminateCalls, 0)
+
+  request.respond('allow')
+  assert.equal(transport.pendingPermissionRequests.size, 0)
+  t.mock.timers.tick(90)
+  emit({ sessionUpdate: 'usage_update', used: 10, size: 100 })
+  t.mock.timers.tick(90)
+  assert.equal(transport.idleTimedOut, false, 'permission settlement and subsequent activity re-arm the watchdog')
+  t.mock.timers.tick(10)
+  const result = await settled
+  assert.equal(result.error?.code, 'ACP_ABORTED')
+  assert.equal(transport.idleTimedOut, true, 'a genuinely silent process is still killed after the full idle window')
+  assert.equal(client.connection.terminateCalls, 1)
+})
+
 test('transport: connection close emits transportClose and evicts the manager entry', async () => {
   const client = createFakeClient()
   const manager = new AntigravityTransportManager()

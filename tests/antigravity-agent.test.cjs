@@ -172,6 +172,24 @@ test('agent: production handler completes streaming, dynamic capabilities, metri
   await h.agent.resetAntigravityRuntime()
 })
 
+test('agent: a fresh turn applies the API-key channel default unless the user explicitly picked a model', async () => {
+  const h = harness({ runtime: { model: 'gemini-4-hydrogen' } })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  const run = async (sessionId, payload = {}) => {
+    await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId, cwd: process.cwd(), prompt: 'hello', permissionPolicy: 'callback', ...payload,
+    })
+    const done = await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, sessionId)
+    assert.equal(done?.payload.reason, 'completed')
+    return h.manager.get(sessionId).selections[0]
+  }
+  const channelDefault = await run('antigravity-session-channel-default')
+  assert.equal(channelDefault.model, 'gemini-4-hydrogen', 'an unselected new chat must not fall back to the CLI built-in gemini-3.1-pro')
+  const explicit = await run('antigravity-session-explicit-model', { model: 'gemini-4-carbon' })
+  assert.equal(explicit.model, 'gemini-4-carbon', 'an explicit composer choice wins over the channel default')
+  await h.agent.resetAntigravityRuntime()
+})
+
 test('agent: a resumed ACP session reapplies the tab runMode through the real transport set_mode call', async () => {
   const sessionId = 'existing-cli-session'
   const state = {

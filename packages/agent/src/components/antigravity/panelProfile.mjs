@@ -222,11 +222,18 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
       return null
     }
   },
-  applyRuntimeCapabilities(tab, capabilities, { preserveSelection = false } = {}) {
+  applyRuntimeCapabilities(tab, capabilities, { preserveSelection = false, defaults = null } = {}) {
     if (!tab || !capabilities) return null
     const explicitModel = preserveSelection && tab._modelExplicit ? String(tab.model || '').trim() : ''
+    const accountMode = defaults?.authMode === 'account' || defaults?.source === 'account'
+    // 只读探测会话通常从 CLI 内置 gemini-3.1-pro 启动。它不是本 tab 的真实会话，
+    // 不得覆盖 API Key 渠道默认（defaults 晚到时用 createNewChat 已保存的 tab.model 兜底）。
+    const channelDefaultModel = preserveSelection && !accountMode && !tab._modelExplicit
+      ? String(defaults?.model || tab.model || '').trim()
+      : ''
     const restoredRunMode = preserveSelection ? String(tab.runMode || '').trim() : ''
     const selectors = applyAcpRuntimeCapabilities(tab, capabilities)
+    if (channelDefaultModel) tab.model = channelDefaultModel
     if (explicitModel && selectors?.model?.options?.some(option => option.id === explicitModel)) {
       tab.model = explicitModel
     }

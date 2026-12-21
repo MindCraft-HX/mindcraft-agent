@@ -8,6 +8,7 @@ const { maskSecret } = require('../shared/secretMask')
 const { filterAcpSessionsByCwd } = require('./historyReader')
 const { setEnvironmentKey } = require('../shared/envCredentials')
 const { filterSessionCapabilities, filterSessionUpdate } = require('./sessionModels')
+const { DEFAULT_TURN_IDLE_TIMEOUT_MS } = require('../shared/turnIdleTimeout')
 
 const OAUTH_STDERR_PATTERN = /Authentication required|Please visit the URL/i
 
@@ -60,7 +61,7 @@ class AntigravityAcpTransport extends EventEmitter {
     shutdownGraceMs = 500,
     killWaitMs = 1500,
     abortKillWaitMs = 1500,
-    turnIdleTimeoutMs = 120000,
+    turnIdleTimeoutMs = DEFAULT_TURN_IDLE_TIMEOUT_MS,
     mcpServers = [],
     permissionPolicy = PERMISSION_POLICIES.CALLBACK,
     onPermissionRequest,
@@ -81,6 +82,8 @@ class AntigravityAcpTransport extends EventEmitter {
     this.orchestrationMcpEnabled = false
     this.permissionPolicy = permissionPolicy
     this.onPermissionRequest = onPermissionRequest
+    // ACP 权限请求是带外服务端请求，不一定伴随 session/update；等待用户期间不计入无活动看门狗。
+    this.pendingPermissionRequests = new Set()
     this.client = null
     this.sessionId = ''
     this.initialized = null
@@ -117,8 +120,33 @@ class AntigravityAcpTransport extends EventEmitter {
         secrets: this.runtime.apiKey ? [this.runtime.apiKey] : [],
         permissionPolicy: this.permissionPolicy,
         onPermissionRequest: request => {
+          this.pendingPermissionRequests.add(request)
+          let settled = false
+          const settle = () => {
+            if (settled) return
+            settled = true
+            this.pendingPermissionRequests.delete(request)
+            this.emit('permissionSettled', request)
+          }
+          const respond = request.respond
+          const cancel = request.cancel
+          request.respond = (...args) => {
+            try { return respond.apply(request, args) } finally { settle() }
+          }
+          request.cancel = (...args) => {
+            try { return cancel.apply(request, args) } finally { settle() }
+          }
           this.emit('permissionRequest', request)
-          return this.onPermissionRequest?.(request)
+          try {
+            const decision = this.onPermissionRequest?.(request)
+            // AcpPermissionHandler 也允许直接返回 optionId/Promise；这条路径不经过 respond/cancel 包装。
+            if (decision && typeof decision.then === 'function') return Promise.resolve(decision).finally(settle)
+            if (decision !== undefined) settle()
+            return decision
+          } catch (error) {
+            settle()
+            throw error
+          }
         },
         startupTimeoutMs: this.startupTimeoutMs,
         requestTimeoutMs: this.requestTimeoutMs,
@@ -316,9 +344,10 @@ class AntigravityAcpTransport extends EventEmitter {
     const resetIdle = event => {
       if (event.sessionId !== this.sessionId) return
       if (idleTimer) clearTimeout(idleTimer)
-      // 所有工具（包括编排 MCP 与原生 child）统一使用普通 idle 看门狗，
-      // 不再为已移除的 orchestrate_wait 工具做长等待特判。
-      if (idleTimeoutMs > 0) {
+      idleTimer = null
+      // session/update 覆盖文本、思考、工具、MCP、子 Agent 与 usage；权限请求/应答是带外事件，
+      // 同样进入这里。等待用户决策期间由权限请求自己的超时负责，不按“无输出”误杀整棵进程树。
+      if (idleTimeoutMs > 0 && this.pendingPermissionRequests.size === 0) {
         idleTimer = setTimeout(() => {
           this.idleTimedOut = true
           try { this.client.connection.terminate() } catch (_) {}
@@ -328,6 +357,8 @@ class AntigravityAcpTransport extends EventEmitter {
       }
     }
     this.on('sessionUpdate', resetIdle)
+    this.on('permissionRequest', resetIdle)
+    this.on('permissionSettled', resetIdle)
     resetIdle({ sessionId: this.sessionId })
     try {
       return await this.client.prompt({ sessionId: this.sessionId, prompt: contentBlocks }, {
@@ -337,6 +368,8 @@ class AntigravityAcpTransport extends EventEmitter {
     } finally {
       if (idleTimer) clearTimeout(idleTimer)
       this.removeListener('sessionUpdate', resetIdle)
+      this.removeListener('permissionRequest', resetIdle)
+      this.removeListener('permissionSettled', resetIdle)
       signal?.removeEventListener('abort', abort)
       if (this.abortFallbackTimer) {
         clearTimeout(this.abortFallbackTimer)
@@ -370,6 +403,7 @@ class AntigravityAcpTransport extends EventEmitter {
     if (this.abortFallbackTimer) clearTimeout(this.abortFallbackTimer)
     if (this.oauthListener) this.client?.connection?.child?.stderr?.removeListener('data', this.oauthListener)
     try { await this.client?.permission?.cancelAll?.() } catch (_) {}
+    this.pendingPermissionRequests.clear()
     if (this.client) await this.client.close({ graceMs: this.shutdownGraceMs, killWaitMs: this.killWaitMs })
   }
 
@@ -428,6 +462,7 @@ class AntigravityTransportManager {
 
 module.exports = {
   OAUTH_STDERR_PATTERN,
+  DEFAULT_TURN_IDLE_TIMEOUT_MS,
   AntigravityAcpTransport,
   AntigravityTransportManager,
   antigravityConfigFingerprint,

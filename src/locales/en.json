@@ -1021,7 +1021,7 @@
 		"antigravitySelectionFallbackDefault": "The configured {field} \"{requested}\" is not offered by the current Antigravity session; this turn kept the session default. Pick another option next to the input to change it.",
 		"antigravityError": {
 			"AGY_OAUTH_REQUIRED": "Antigravity requested account authorization. The process was stopped and this configuration will not be retried. Sign in to your account in Settings or switch to a configured API Key channel.",
-			"AGY_TURN_IDLE_TIMEOUT": "Antigravity produced no session output before the idle timeout and was stopped. Check your network and retry.",
+			"AGY_TURN_IDLE_TIMEOUT": "Antigravity had no session activity for 10 minutes and was stopped. Retry; if this keeps happening, check the CLI process and channel connection.",
 			"AGY_INVALID_SELECTION": "The current ACP session does not offer the selected model, thinking level, or mode. Reload the runtime options.",
 			"AGY_NOT_READY": "Antigravity is not ready. Check the CLI, endpoint, and credentials in Settings.",
 			"AGY_ACP_ERROR": "The Antigravity ACP turn failed. Review the details and retry."

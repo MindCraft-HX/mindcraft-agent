@@ -20,6 +20,7 @@ const { Conf } = require('electron-conf');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { DEFAULT_TURN_IDLE_TIMEOUT_MS, normalizeTurnIdleTimeoutMs } = require('./shared/turnIdleTimeout');
 const { createRuntimeConf } = require('./shared/createRuntimeConf');
 const { getFullEnv } = require('./shared/shellPathHelper');
 const { t: lt } = require('./localeHelper');
@@ -271,7 +272,7 @@ let loginHostInstance = null;
 /** In-App Logout 托管进程单例（LOGOUT 管理） */
 let logoutHostInstance = null;
 /** 轮次空闲超时：这么多毫秒没有任何 CLI 事件视为挂死（默认 10 分钟）。测试经 __test__ 调短 */
-const TURN_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const TURN_IDLE_TIMEOUT_MS = DEFAULT_TURN_IDLE_TIMEOUT_MS;
 let turnIdleTimeoutMs = TURN_IDLE_TIMEOUT_MS;
 
 // ---- 会话编排 MCP（WorkBuddy/CodeBuddy 作为指挥官；与 AGY/CodeX 同桥同权限矩阵） ----
@@ -1556,6 +1557,6 @@ module.exports = {
     ensureCodebuddyAuthMode,
     /** 回到“用户还没选过鉴权方式”的初始状态（仅测试用）。 */
     resetCodebuddyAuthModeForTest() { resolvedCodebuddyAuthMode = ''; codebuddyRuntimeConf.delete('codebuddyAuthMode'); },
-    setTurnIdleTimeoutMs(ms) { turnIdleTimeoutMs = Number.isFinite(ms) && ms > 0 ? ms : TURN_IDLE_TIMEOUT_MS },
+    setTurnIdleTimeoutMs(ms) { turnIdleTimeoutMs = normalizeTurnIdleTimeoutMs(ms) },
   },
 };

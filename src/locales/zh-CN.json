@@ -1021,7 +1021,7 @@
 		"antigravitySelectionFallbackDefault": "设置的{field}“{requested}”不在当前 Antigravity 会话的可选清单里，本轮沿用会话默认值。如需更换，请在输入框旁的选项里改选。",
 		"antigravityError": {
 			"AGY_OAUTH_REQUIRED": "Antigravity 请求账号授权，已终止进程并暂停该配置的重试。请在设置中完成账号登录，或切换到已配置的 API Key 渠道。",
-			"AGY_TURN_IDLE_TIMEOUT": "Antigravity 长时间没有返回会话输出，已终止进程。请检查网络后重试。",
+			"AGY_TURN_IDLE_TIMEOUT": "Antigravity 连续 10 分钟没有任何会话活动，已终止进程。请重试；若持续发生，请检查 CLI 进程与渠道连接。",
 			"AGY_INVALID_SELECTION": "当前 ACP 会话不支持所选模型、思考档位或模式，请重新读取运行时选项。",
 			"AGY_NOT_READY": "Antigravity 运行配置尚未就绪，请在设置中检查 CLI、端点和凭据。",
 			"AGY_ACP_ERROR": "Antigravity ACP 会话执行失败，请查看详细原因后重试。"

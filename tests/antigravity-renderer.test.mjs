@@ -15,6 +15,7 @@ import {
   normalizeChannelModelIds,
 } from '../packages/agent/src/components/antigravity/utils/acpRuntime.mjs'
 import { buildChannelModels } from '../packages/agent/src/components/agentCommon/utils/channelFormModel.mjs'
+import { applyCliAgentDefaultSelections } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
 import { antigravityPanelProfile } from '../packages/agent/src/components/antigravity/panelProfile.mjs'
 import { antigravityEventsToMessages } from '../packages/agent/src/components/antigravity/utils/historyEvents.mjs'
 import { ANTIGRAVITY_ITEM_TOOL_HANDLERS } from '../packages/agent/src/components/antigravity/utils/toolItemHandlers.mjs'
@@ -711,6 +712,82 @@ test('Antigravity account-mode runtime capabilities come from ACP probing before
     ['default', 'accept-edits', 'plan'],
   )
   assert.ok(antigravityPanelProfile.getEffortRuntime({ tab: freshTab, capabilities: loaded }).options.length > 0)
+})
+
+test('new AGY chats keep the channel default through early/late defaults and ACP capability seeding', () => {
+  const capabilities = runtimeWithAllThoughtLevels()
+  capabilities.models.currentModelId = 'gemini-3.1-pro-low'
+  capabilities.configOptions.find(option => option.id === 'model').currentValue = 'gemini-3.1-pro'
+  const defaults = {
+    authMode: 'apiKey', source: 'provider', model: 'gemini-4-hydrogen',
+    modelOptions: ['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-neon'],
+  }
+  const seed = (tab, currentDefaults) => antigravityPanelProfile.applyRuntimeCapabilities(tab, capabilities, {
+    preserveSelection: true, defaults: currentDefaults,
+  })
+  const assertChannelDefault = tab => {
+    assert.equal(tab.model, 'gemini-4-hydrogen')
+    assert.equal(antigravityPanelProfile.getModelRuntime({ tab, defaults }).currentValue, 'gemini-4-hydrogen')
+    // 实际发送前共用壳还会套用一次默认；ACP 首轮 transport.applySelections 收到同一个渠道型号。
+    applyCliAgentDefaultSelections(tab, defaults, { sessionModel: true })
+    assert.equal(tab.model, 'gemini-4-hydrogen')
+  }
+
+  // defaults 早、capabilities 晚：探测 currentValue=3.1-pro 不能覆盖 createNewChat 已写入的默认。
+  const defaultsEarly = { model: defaults.model, runMode: 'accept-edits' }
+  seed(defaultsEarly, defaults)
+  assertChannelDefault(defaultsEarly)
+
+  // capabilities 早、defaults 晚：先出现的 3.1-pro 会在 defaults 就绪后的同源重放中被纠正。
+  const capabilitiesEarly = { model: null, runMode: 'accept-edits' }
+  seed(capabilitiesEarly, null)
+  assert.equal(capabilitiesEarly.model, 'gemini-3.1-pro')
+  seed(capabilitiesEarly, defaults)
+  assertChannelDefault(capabilitiesEarly)
+
+  // 两者都已就绪 / 再次刷新：默认稳定，不会被 ACP currentValue 拉回。
+  const bothReady = { model: defaults.model }
+  seed(bothReady, defaults)
+  seed(bothReady, defaults)
+  assertChannelDefault(bothReady)
+
+  // 显式选择始终优先于渠道默认与探测值。
+  const explicit = { model: 'gemini-4-carbon', _modelExplicit: true }
+  seed(explicit, defaults)
+  assert.equal(explicit.model, 'gemini-4-carbon')
+  assert.equal(antigravityPanelProfile.getModelRuntime({ tab: explicit, defaults }).currentValue, 'gemini-4-carbon')
+
+  // 账号模式没有渠道声明：沿用 ACP 当前模型，不套用渠道默认保护。
+  const account = { model: 'gemini-4-hydrogen' }
+  const accountDefaults = { authMode: 'account', source: 'account', model: 'gemini-4-hydrogen' }
+  seed(account, accountDefaults)
+  assert.equal(account.model, 'gemini-3.1-pro')
+  assert.equal(antigravityPanelProfile.getModelRuntime({ tab: account, defaults: accountDefaults }).currentValue, 'gemini-3.1-pro')
+
+  // 共用壳只在尚无真实 cliSessionId 的新对话上重放探测；真实 session/new/load 能力不被探测覆盖。
+  const source = fs.readFileSync('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', 'utf8')
+  const start = source.indexOf('function seedTabCapabilities(tab) {')
+  const end = source.indexOf('\nasync function refreshPanelCapabilities()', start)
+  assert.ok(start >= 0 && end > start)
+  let applyCalls = 0
+  const seedTabCapabilities = new Function(
+    'profile', 'panelCapabilities', 'providerDefaults',
+    `${source.slice(start, end)}
+return seedTabCapabilities;`,
+  )({
+    applyRuntimeCapabilities(tab, caps, options) {
+      applyCalls += 1
+      antigravityPanelProfile.applyRuntimeCapabilities(tab, caps, options)
+    },
+  }, { value: capabilities }, { value: defaults })
+  const live = { model: 'gemini-4-hydrogen', cliSessionId: 'real-session', _sessionCapabilities: capabilities }
+  seedTabCapabilities(live)
+  assert.equal(applyCalls, 0, 'a real ACP session is authoritative once cliSessionId is bound')
+  const fresh = { model: 'gemini-4-hydrogen', cliSessionId: '' }
+  seedTabCapabilities(fresh)
+  seedTabCapabilities(fresh)
+  assert.equal(applyCalls, 2, 'the same ephemeral probe may be replayed when defaults arrive late')
+  assertChannelDefault(fresh)
 })
 
 test('read-only capability probes preserve a restored runMode; set_mode responses and notifications keep the real ACP mode', async () => {
