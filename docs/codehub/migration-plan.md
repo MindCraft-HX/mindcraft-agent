@@ -1856,3 +1856,21 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - 增量截图对照（blue 主题，源码 `pass11-blue` vs 打包 `wb11-blue`，仅本轮相关 `claude-code` / `antigravity` / `codex`，共 53 张）：**53 张全部逐字节一致**，0 差异、0 缺失；两次采集均 0 step errors、0 stale-frame。
 - 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（未运行 `smoke-provider-live.cjs`）。
 - 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
+
+### E.21 打包记录：`1.4.9-wb.12`（2026-12-21）
+
+- **develop 已 fast-forward 合并**：本轮起点 HEAD `9227036`（`fix(antigravity): auto-allow built-in orchestrator MCP permissions`）经 `git push origin HEAD:develop` fast-forward 更新内部主干（`0a8aae0..9227036`），无 merge commit、未强推。版本号提交是 `b1937e8`（`chore(release): bump version to 1.4.9-wb.12`，三处版本一致），feature 与 develop 均已同步推送。打包所用源码状态为 `9227036`（含 `a580847` 公共件清单登记修复）。流程按 `docs/codehub/packaging.md` 执行。
+- 命令：`npm run electron:build-beta-win`。产物是 `dist_electron/MindCraft-Agent Setup 1.4.9-wb.12.exe`（168560696 字节，sha256 `8b591c7d4fde9737daa8ed791c14f7cbb40328e5489430975b87431b3eb4b55a`）和更新清单 `dist_electron/wb.yml`（通道 `wb`）。没有上传 COS。构建脚本去掉的两处末尾换行已补回；旧包 `1.4.9-wb.11` 已归档 `dist_electron/archive/`。
+- 全量门禁（在 `b1937e8` 上跑一次，日志 `test-results/wb12/`，不入库）：
+  - `npm test`：第一段 191 文件 2057 项，2056 通过 / 0 失败 / 0 cancelled / 1 跳过（环境符号链接）；第二段 50 文件 535 项全部通过；整体 PASS。
+  - `test:contract`：214 文件 1851 / 1851。
+  - `npm run build` 通过。
+  - `test:e2e` 单次 36 通过 / 0 失败 / 0 跳过，退出码 0（每轮只跑一次）。
+- 产物核验：`verify-asar.cjs` 710 个文件与工作区逐字节一致（0 多 0 少）；asar 内 package.json version=1.4.9-wb.12；exe 版本资源 ProductName=MindCraft-Agent、FileVersion=1.4.9-wb.12；`wb.yml` 的 version / url / size / sha512 与安装包实算一致。
+- 增量验收（按 runbook 只覆盖本轮变更）：
+  - 打包版隔离冒烟：win-unpacked exe 隔离 userData/HOME 启动，主进程 readyData.appVersion 与渲染端 `getAppVersion()` 均为 `1.4.9-wb.12`，主窗口加载正常，临时目录已清理。
+  - **AGY 内置编排 MCP 权限自动放行矩阵**（用打包 exe 的 `ELECTRON_RUN_AS_NODE=1` 直接加载 app.asar 内 `antigravity/orchestratorMcp.js`）：25 / 25 检查通过——只读 list/status 在普通与 worker turn 均自动放行；写工具 send/stop/rename/delete 仅在 allowWrite=true 自动放行，worker turn（allowWrite=false）不自动放行；第三方 MCP 与 run_command 仍询问；未注入内置 MCP 时不放行；`orchestrate_wait` 不在工具目录；AGY server 脚本路径重写为 `app.asar.unpacked/.../mcpStdioServer.js` 且文件存在。
+  - 编排 MCP 配置复验（同 wb.11 的 `verify-orchestration-packaged.cjs`）：22 / 22 通过（AGY/WB server 名、asar.unpacked 路径、env 无模型 Key、allowWrite 矩阵、无 orchestrate_wait）。
+  - 增量截图对照（blue 主题，仅本轮相关 antigravity，源码 `pass12-blue` vs 打包 `wb12-blue`）：**19 张全部逐字节一致**（antigravity 16 + shared 3），0 差异、0 缺失；两次采集均 0 step errors、0 stale-frame。
+- 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（未运行 `smoke-provider-live.cjs`）。
+- 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
