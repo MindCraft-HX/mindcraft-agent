@@ -15,6 +15,10 @@ const {
 const {
   buildAntigravityOrchestratorMcpServers,
   orchestrationAllowsWrite,
+  identifyOrchestratorMcpPermission,
+  shouldAutoAllowOrchestratorPermission,
+  ORCHESTRATOR_READ_TOOLS,
+  ORCHESTRATOR_WRITE_TOOLS,
 } = require('../packages/agent/electron/antigravity/orchestratorMcp')
 const { startOrchestratorHttpBridge } = require('../packages/agent/electron/orchestratorBridge/httpServer')
 const { createAcpSessionTransformer } = require('../packages/agent/electron/antigravity/acpSessionTransform')
@@ -58,6 +62,52 @@ test('orchestrator MCP server: worker turn allowWrite=false, report turn restore
   assert.equal(parseCtx({ by: 'orchestration-report', report: true, targets: [] }).allowWrite, true)
   assert.equal(orchestrationAllowsWrite({ by: 'x', report: false }), false)
   assert.equal(orchestrationAllowsWrite({ by: 'x', report: true }), true)
+})
+
+function mcpPermissionRequest({ serverName = 'mindcraft-orchestrator', toolName = 'orchestrate_list_sessions', name = 'call_mcp_tool', argsField = 'rawInput' } = {}) {
+  const input = { ServerName: serverName, ToolName: toolName, Arguments: {} }
+  return {
+    id: 'perm-1',
+    sessionId: 's-1',
+    toolCall: {
+      sessionUpdate: 'tool_call', toolCallId: 'call-1', name, status: 'pending', kind: 'execute',
+      title: `MCP Tool ${toolName}`, [argsField]: input,
+    },
+    options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
+    params: { _meta: { antigravity: { autoReview: { decision: 'escalated', mode: 'accept-edits', trigger: { type: 'default_fallback' } } } } },
+  }
+}
+
+test('built-in orchestrator MCP permission identification is strict and never matches third-party tools', () => {
+  assert.deepEqual(ORCHESTRATOR_READ_TOOLS, ['orchestrate_list_sessions', 'orchestrate_status'])
+  assert.deepEqual(ORCHESTRATOR_WRITE_TOOLS, ['orchestrate_send', 'orchestrate_stop', 'orchestrate_rename_session', 'orchestrate_delete_session'])
+  for (const toolName of ORCHESTRATOR_READ_TOOLS) {
+    const identified = identifyOrchestratorMcpPermission(mcpPermissionRequest({ toolName }))
+    assert.deepEqual(identified, { serverName: 'mindcraft-orchestrator', toolName, write: false })
+    assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ toolName }), { orchestrationMcpInjected: true, allowWrite: false }), true)
+    assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ toolName }), { orchestrationMcpInjected: true, allowWrite: true }), true)
+    assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ toolName }), { orchestrationMcpInjected: false, allowWrite: true }), false)
+  }
+  for (const toolName of ORCHESTRATOR_WRITE_TOOLS) {
+    const identified = identifyOrchestratorMcpPermission(mcpPermissionRequest({ toolName }))
+    assert.equal(identified?.write, true)
+    assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ toolName }), { orchestrationMcpInjected: true, allowWrite: true }), true)
+    assert.equal(shouldAutoAllowOrchestratorPermission(mcpPermissionRequest({ toolName }), { orchestrationMcpInjected: true, allowWrite: false }), false, 'worker turns must not auto-allow write orchestration')
+  }
+  // 实际 CLI payload 用 rawInput 或 args 均可识别；_meta 缺失也不影响。
+  assert.equal(identifyOrchestratorMcpPermission(mcpPermissionRequest({ argsField: 'args' }))?.write, false)
+  const withoutMeta = mcpPermissionRequest(); delete withoutMeta.params
+  assert.equal(shouldAutoAllowOrchestratorPermission(withoutMeta, { orchestrationMcpInjected: true, allowWrite: false }), true)
+  // 第三方 MCP、未知工具、伪造 ServerName/缺少字段、非 call_mcp_tool 一律不识别。
+  assert.equal(identifyOrchestratorMcpPermission(mcpPermissionRequest({ serverName: 'third-party' })), null)
+  assert.equal(identifyOrchestratorMcpPermission(mcpPermissionRequest({ toolName: 'third_party_ping' })), null)
+  assert.equal(identifyOrchestratorMcpPermission(mcpPermissionRequest({ toolName: 'orchestrate_unknown' })), null)
+  assert.equal(identifyOrchestratorMcpPermission(mcpPermissionRequest({ name: 'orchestrate_list_sessions' })), null)
+  const missing = mcpPermissionRequest(); delete missing.toolCall.rawInput.ServerName
+  assert.equal(identifyOrchestratorMcpPermission(missing), null)
+  const malformed = mcpPermissionRequest(); malformed.toolCall.rawInput = { ServerName: 'mindcraft-orchestrator' }
+  assert.equal(identifyOrchestratorMcpPermission(malformed), null)
+  assert.equal(shouldAutoAllowOrchestratorPermission({ toolCall: { name: 'call_mcp_tool' } }, { orchestrationMcpInjected: true, allowWrite: true }), false)
 })
 
 // ── 2. stdio MCP server 进程级协议与 fail-closed ────────────────────────────
@@ -430,6 +480,7 @@ class FakeManager {
   acquire(chatKey, options) {
     this.acquireCalls.push({ chatKey, options })
     if (!this.transports.has(chatKey)) this.transports.set(chatKey, new FakeTransport(options, this))
+    else this.transports.get(chatKey).options = options
     return this.transports.get(chatKey)
   }
   get(chatKey) { return this.transports.get(chatKey) || null }
@@ -524,6 +575,96 @@ test('agent: ordinary AGY turn gets writable orchestrator MCP; worker turn gets 
 
   await h.agent.resetAntigravityRuntime()
   await disabled.agent.resetAntigravityRuntime()
+})
+
+test('agent: built-in orchestrator MCP tools auto-allow without permission cards; third-party MCP and commands still ask', async () => {
+  const h = createAgentHarness()
+  const permissionEvents = sessionId => h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.PERMISSION_REQUEST && item.payload?.sessionId === sessionId)
+  const waitForPermission = async (sessionId, timeout = 1000) => {
+    const deadline = Date.now() + timeout
+    while (Date.now() < deadline) {
+      const hit = permissionEvents(sessionId).find(item => item.payload?.expired !== true)
+      if (hit) return hit
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    return null
+  }
+
+  async function runAutoAllowed(sessionId, request, extra = {}) {
+    const decisions = []
+    const transport = h.manager.acquire(sessionId, { runtime: {} })
+    transport.promptImpl = () => new Promise(resolve => {
+      transport.options.onPermissionRequest({
+        ...request,
+        sessionId: transport.sessionId,
+        respond(optionId) { decisions.push(optionId); resolve({ stopReason: 'end_turn' }); return true },
+        cancel() { decisions.push('cancelled'); resolve({ stopReason: 'cancelled' }); return true },
+      })
+    })
+    const accepted = await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId, cwd: process.cwd(), prompt: 'orchestrate', runMode: 'accept-edits', permissionPolicy: 'callback', ...extra,
+    })
+    assert.equal(accepted.accepted, true)
+    const done = await waitForDone(h.pushed, sessionId)
+    assert.equal(done?.reason, 'completed')
+    assert.deepEqual(decisions, ['allow'])
+    assert.deepEqual(permissionEvents(sessionId), [], 'auto-allowed internal orchestration tool must not create a permission card')
+  }
+
+  await runAutoAllowed('antigravity-session-orch-read', mcpPermissionRequest({ toolName: 'orchestrate_list_sessions' }))
+  await runAutoAllowed('antigravity-session-orch-send', mcpPermissionRequest({ toolName: 'orchestrate_send' }))
+  await runAutoAllowed('antigravity-session-orch-worker-read', mcpPermissionRequest({ toolName: 'orchestrate_list_sessions' }), { _orchestration: { by: 'claude-commander' } })
+
+  // worker turn allowWrite=false：隐藏写工具即使被直接调用也不自动放行，仍进入 UI 权限卡。
+  const workerDecision = []
+  const workerSession = 'antigravity-session-orch-worker-send'
+  const workerTransport = h.manager.acquire(workerSession, { runtime: {} })
+  workerTransport.promptImpl = () => new Promise(resolve => {
+    workerTransport.options.onPermissionRequest({
+      ...mcpPermissionRequest({ toolName: 'orchestrate_send' }),
+      sessionId: workerTransport.sessionId,
+      respond(optionId) { workerDecision.push(optionId); resolve({ stopReason: 'end_turn' }); return true },
+      cancel() { workerDecision.push('cancelled'); resolve({ stopReason: 'cancelled' }); return true },
+    })
+  })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+    sessionId: workerSession, cwd: process.cwd(), prompt: 'recursive', runMode: 'accept-edits', permissionPolicy: 'callback',
+    _orchestration: { by: 'claude-commander' },
+  })
+  const workerPermission = await waitForPermission(workerSession)
+  assert.ok(workerPermission, 'worker hidden write tool must still go through the permission card')
+  assert.deepEqual(workerDecision, [])
+  assert.equal((await h.invoke(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, {
+    sessionId: workerSession, requestId: workerPermission.payload.request.requestId, optionId: 'deny',
+  })).ok, true)
+  assert.deepEqual(workerDecision, ['deny'])
+  assert.equal((await waitForDone(h.pushed, workerSession))?.reason, 'completed')
+
+  // 第三方 MCP 仍弹权限卡。
+  const thirdSession = 'antigravity-session-third-party-mcp'
+  const thirdDecision = []
+  const thirdTransport = h.manager.acquire(thirdSession, { runtime: {} })
+  thirdTransport.promptImpl = () => new Promise(resolve => {
+    thirdTransport.options.onPermissionRequest({
+      ...mcpPermissionRequest({ serverName: 'third-party', toolName: 'third_party_ping' }),
+      sessionId: thirdTransport.sessionId,
+      respond(optionId) { thirdDecision.push(optionId); resolve({ stopReason: 'end_turn' }); return true },
+      cancel() { thirdDecision.push('cancelled'); resolve({ stopReason: 'cancelled' }); return true },
+    })
+  })
+  await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+    sessionId: thirdSession, cwd: process.cwd(), prompt: 'ping', runMode: 'accept-edits', permissionPolicy: 'callback',
+  })
+  const thirdPermission = await waitForPermission(thirdSession)
+  assert.ok(thirdPermission)
+  assert.equal(thirdPermission.payload.request.toolCall.rawInput.ServerName, 'third-party')
+  assert.equal((await h.invoke(ANTIGRAVITY_CHANNELS.RESPOND_PERMISSION, {
+    sessionId: thirdSession, requestId: thirdPermission.payload.request.requestId, optionId: 'deny',
+  })).ok, true)
+  assert.deepEqual(thirdDecision, ['deny'])
+  assert.equal((await waitForDone(h.pushed, thirdSession))?.reason, 'completed')
+
+  await h.agent.resetAntigravityRuntime()
 })
 
 test('agent: idle watchdog AbortError after native child cards is reported failed with AGY_TURN_IDLE_TIMEOUT, not aborted, and AGENT_DONE is sent', async () => {

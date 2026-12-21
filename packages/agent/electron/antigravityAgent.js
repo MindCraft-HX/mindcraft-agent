@@ -42,7 +42,7 @@ const { createAntigravityLoginHost } = require('./antigravity/loginHost')
 const { createAntigravityAuthWindowOpener } = require('./antigravity/authWindow')
 const { omitEnvironmentKeys } = require('./shared/envCredentials')
 const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer')
-const { buildAntigravityOrchestratorMcpServers } = require('./antigravity/orchestratorMcp')
+const { buildAntigravityOrchestratorMcpServers, orchestrationAllowsWrite, shouldAutoAllowOrchestratorPermission } = require('./antigravity/orchestratorMcp')
 
 const RUN_FINALIZE_LIMIT_MS = 2500
 // 与 Claude 交互式权限请求同等待时长：此前 30 秒无人应答会自动拒绝，
@@ -256,6 +256,18 @@ function createAntigravityAgent({
       else request.cancel()
       return undefined
     }
+    // 内置编排 MCP（mindcraft-orchestrator）是宿主可信工具：正常 turn 的编排读写与
+    // worker turn 的只读 list/status 直接允许，不再弹权限卡；第三方 MCP / 命令 / 文件仍走回调。
+    if (shouldAutoAllowOrchestratorPermission(request, {
+      orchestrationMcpInjected: run.orchestrationMcpInjected === true,
+      allowWrite: run.orchestrationAllowWrite === true,
+    })) {
+      const allow = permissionOption(request, true)
+      if (allow) {
+        try { request.respond(allow.optionId) } catch (_) {}
+        return undefined
+      }
+    }
     const key = `${chatKey}:${typeof request.id}:${String(request.id)}`
     const timer = setTimeout(() => {
       const pending = pendingPermissions.get(key)
@@ -352,6 +364,8 @@ function createAntigravityAgent({
     let reason = 'failed'
     try {
       const mcpServers = await orchestratorMcpServersForRun(run)
+      run.orchestrationMcpInjected = Array.isArray(mcpServers) && mcpServers.some(server => server?.name === 'mindcraft-orchestrator')
+      run.orchestrationAllowWrite = orchestrationAllowsWrite(run._orchestration)
       const transport = manager.acquire(run.chatKey, {
         executablePath: prepared.executablePath,
         runtime: prepared.runtime,
@@ -483,6 +497,8 @@ function createAntigravityAgent({
       permissionPolicy: payload.permissionPolicy || (payload.autoApprove === true ? 'allow' : 'callback'),
       turnIdleTimeoutMs: payload.turnIdleTimeoutMs,
       _orchestration: payload._orchestration && typeof payload._orchestration === 'object' ? payload._orchestration : null,
+      orchestrationMcpInjected: false,
+      orchestrationAllowWrite: false,
       abortController: new AbortController(),
       abortRequested: false,
       closeTransport: false,
