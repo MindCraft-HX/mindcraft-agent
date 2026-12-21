@@ -29,6 +29,7 @@
         :sessions="activeProject?.chats || []"
         :activeId="activeChatId"
         v-model:sidebarOpen="sidebarOpen"
+        :running-count="activeProjectRunningCount"
         :newChatDisabled="!activeProject?.cwdLocked"
         :loading="sidebarLoading"
         :refreshing="sidebarRefreshing || initialScanProjectId === activeProjectId"
@@ -783,6 +784,10 @@ const projectTabSummaries = computed(() => {
       getName: (proj) => getCwdBasename(proj.cwd) || t('codehub.noFolder'),
     })
   )
+})
+// 历史侧栏与项目 Tab 共用同一 runningCount 投影，不另建运行状态。
+const activeProjectRunningCount = computed(() => {
+  return projectTabSummaries.value.find(project => project.id === activeProjectId.value)?.runningCount || 0
 })
 
 // Tool helpers（共享 toolMeta + codeX 匹配器：归一协议同构）
@@ -3669,7 +3674,7 @@ onUnmounted(() => {
 .cc-main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; min-height: 0; container-type: inline-size; }
 
 /* 专注分栏（内容优先）：左侧 Agent 列收窄时，手动展开的会话侧栏浮在
-   聊天区上方，避免把窄列再挤成不可用；收起态仍是 36px 窄条。 */
+   聊天区上方，避免把窄列再挤成不可用；收起态仍是 28px 窄轨道。 */
 .cc-wrap.is-focus-split .cc-content { position: relative; }
 .cc-wrap.is-focus-split .cc-content .cc-sidebar:not(.collapsed) {
   position: absolute;

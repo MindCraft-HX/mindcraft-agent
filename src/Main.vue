@@ -27,7 +27,7 @@
           <div class="sidebar-nav">
             <div
               class="sidebar-item"
-              :class="{ active: activeIndex === '/main/codeHub', 'has-running': codehubHasRunning && activeIndex !== '/main/codeHub', 'has-pending': !codehubHasRunning && codehubHasPending && activeIndex !== '/main/codeHub', 'has-notification': !codehubHasRunning && !codehubHasPending && codehubHasNotification && activeIndex !== '/main/codeHub' }"
+              :class="{ active: activeIndex === '/main/codeHub', 'has-running': codehubHasRunning, 'has-pending': !codehubHasRunning && codehubHasPending && activeIndex !== '/main/codeHub', 'has-notification': !codehubHasRunning && !codehubHasPending && codehubHasNotification && activeIndex !== '/main/codeHub' }"
               @click="openAgentHub"
               :title="$t('nav.project')"
             >
@@ -582,6 +582,19 @@ window.electronAPI?.openTabByName?.((progress) => {
     color: var(--cc-warning, #e6a23c);
     animation: sidebar-running-blink 0.7s ease-in-out infinite;
     .sidebar-label { color: var(--cc-warning, #e6a23c); }
+  }
+
+  /* 选中背景始终由 active 持有；运行提醒通过同一动画的透明叠加层呈现。 */
+  &.active.has-running {
+    animation: none;
+  }
+  &.active.has-running::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    animation: sidebar-running-blink 0.7s ease-in-out infinite;
   }
 
   /* 工具审批待处理：侧边栏图标红点（等待用户操作，无动画） */

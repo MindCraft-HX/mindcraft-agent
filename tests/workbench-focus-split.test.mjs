@@ -1024,7 +1024,7 @@ test('CliAgentPanelShell auto-collapses HistorySidebar in focus split and compac
   assert.match(source, /codehubSetAgentSidebarMode\(nextMode\)/)
   assert.match(source, /'is-focus-split': focusSplitNarrow/)
   // 收起态窄条 + 浮层展开（窄列不挤压聊天区）
-  assert.match(read(historyPath), /\.cc-sidebar\.collapsed \{\s*width: 36px;/)
+  assert.match(read(historyPath), /\.cc-sidebar\.collapsed \{\s*width: 28px;/)
   assert.match(source, /\.cc-wrap\.is-focus-split \.cc-content \.cc-sidebar:not\(\.collapsed\) \{[\s\S]*position: absolute;/)
   // 单屏模式：主内容/输入区铺满宽度，消除 900px 居中列在单屏整窗下的大块左右空白
   assert.match(source, /'is-single-pane': singlePaneWide/)

@@ -30,6 +30,18 @@
           </svg>
         </button>
       </div>
+      <div
+        v-if="!sidebarOpen && runningCount > 0"
+        class="sidebar-running-badge"
+        data-testid="agent-history-running-badge"
+        :data-running-count="runningCount"
+        role="status"
+        :title="$t('codehub.sessionsRunning', { n: runningCount })"
+        :aria-label="$t('codehub.sessionsRunning', { n: runningCount })"
+      >
+        <span class="sidebar-running-dot" aria-hidden="true"></span>
+        <span>{{ runningCount }}</span>
+      </div>
     </div>
 
     <button
@@ -177,6 +189,10 @@ const props = defineProps({
   sidebarOpen: {
     type: Boolean,
     default: true
+  },
+  runningCount: {
+    type: Number,
+    default: 0
   },
   newChatDisabled: {
     type: Boolean,
@@ -705,6 +721,7 @@ function formatSessionTime(timestamp) {
 
 <style scoped>
 .cc-sidebar {
+  box-sizing: border-box;
   width: 220px;
   height: 100%;
   min-height: 0;
@@ -717,14 +734,44 @@ function formatSessionTime(timestamp) {
   transition: width 0.2s;
 }
 .cc-sidebar.collapsed {
-  width: 36px;
+  width: 28px;
 }
 .cc-sidebar.collapsed .sidebar-header {
-  justify-content: center;
-  padding: 0 4px;
+  height: auto;
+  min-height: 30px;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 4px 1px 6px;
 }
 .cc-sidebar.collapsed .sidebar-header-actions {
   justify-content: center;
+}
+.sidebar-running-badge {
+  box-sizing: border-box;
+  min-width: 22px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: var(--cc-panel-item-active);
+  color: var(--cc-primary);
+  font-size: 9px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  flex-shrink: 0;
+}
+.sidebar-running-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: thinking-pulse 1.2s ease-in-out infinite;
+  flex-shrink: 0;
 }
 
 .sidebar-header {
