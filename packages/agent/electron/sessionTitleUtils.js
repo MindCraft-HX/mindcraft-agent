@@ -338,12 +338,14 @@ function extractCodexSessionSummary(filePath, collectSessionTailRiskSummary) {
  * 从 transcript 尾部从后往前找：claude 为 type:'assistant' 的 message.content
  * text 项；codex 为 event_msg/agent_message 或 response_item/message(role:assistant)；
  * codebuddy 为 type:'message' role:'assistant'（Responses 风格 content[].text）。
- * 单行化 + 截断（推送消息要控制长度，完整内容指挥会话可打开目标会话查看）。
+ * 默认单行化 + 截断（会话标题等短摘要场景）；自动完成汇报传 full:true，
+ * 保留最后一条 assistant 回复的完整文本与换行，不在进入 IPC 前丢内容。
  * @param {string} filePath transcript 路径（claude jsonl / codex rollout jsonl / codebuddy jsonl）
- * @param {'claude'|'codex'|'codebuddy'} provider
- * @returns {string} 摘要（找不到返回空串）
+ * @param {'claude'|'codex'|'codebuddy'|'antigravity'} provider
+ * @param {{ full?: boolean }} [options]
+ * @returns {string} 摘要或完整回复（找不到返回空串）
  */
-function extractLastAssistantSummary(filePath, provider) {
+function extractLastAssistantSummary(filePath, provider, { full = false } = {}) {
   const extractText = getProvider(provider)?.title?.extractTextFromRow
   if (!extractText) return ''
   const lines = readTailLines(filePath, 256 * 1024)
@@ -351,7 +353,7 @@ function extractLastAssistantSummary(filePath, provider) {
     const row = safeParseJson(lines[i])
     if (!row) continue
     const text = String(extractText(row) || '').trim()
-    if (text) return text.replace(/\s+/g, ' ').trim().slice(0, 500)
+    if (text) return full ? text : text.replace(/\s+/g, ' ').trim().slice(0, 500)
   }
   return ''
 }

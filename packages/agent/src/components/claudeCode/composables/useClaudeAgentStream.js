@@ -323,6 +323,7 @@ export function useClaudeAgentStream({
             id: nextMsgId(),
             role: 'user',
             text: block.text,
+            orchestrationReport: msg._orchestrated?.report === true,
             orchestratedBy: msg._orchestrated?.by ? String(msg._orchestrated.by).slice(-8) : '',
           })
           throttledScrollBottom(tab.id, scrollBottom)

@@ -32,13 +32,15 @@
     </div>
 
     <div v-if="plainText && plainText.trim()" class="user-bubble" :class="{ 'not-sent': msg.notSent }">
-      <div class="msg-text" v-html="renderContent(plainText, 'CodeX:UserBubble:text')"></div>
+      <OrchestrationReportContent v-if="msg.orchestrationReport" :msg="msg" :text="plainText" source="CodeX:UserBubble:text" />
+      <div v-else class="msg-text" v-html="renderContent(plainText, 'CodeX:UserBubble:text')"></div>
     </div>
   </div>
 </template>
 
 <script setup>
 import { renderContent } from '../../render.js'
+import OrchestrationReportContent from './OrchestrationReportContent.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import '../../markdown.css'

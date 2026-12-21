@@ -604,6 +604,8 @@
 		"executingSection": "Executing",
 		"file": "File",
 		"orchestratedBy": "From orchestrator",
+		"orchestrationReportExpand": "Expand full report",
+		"orchestrationReportCollapse": "Collapse full report",
 		"github": "GitHub",
 		"toolLabel": "Tool",
 		"selected": "Selected: ",

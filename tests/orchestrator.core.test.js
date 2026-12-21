@@ -785,6 +785,51 @@ test('完成推送：摘要读 transcript 尾部（claude/codex 双格式）', a
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
+test('完成推送：跨 provider 长汇报保留全文且仍只合并注入一次', async () => {
+  const os = require('node:os')
+  const fs = require('node:fs')
+  const { extractLastAssistantSummary } = require('../packages/agent/electron/sessionTitleUtils')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-report-full-'))
+  const cases = [
+    ['claude', full => ({ type: 'assistant', message: { content: [{ type: 'text', text: full }] } })],
+    ['codex', full => ({ type: 'event_msg', payload: { type: 'agent_message', message: full } })],
+    ['codebuddy', full => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: full }] })],
+    ['antigravity', full => ({ type: 'PLANNER_RESPONSE', content: full })],
+  ]
+  const injected = []
+  const fullByProvider = new Map()
+  try {
+    setupReportRuntime({ injected })
+    for (const [provider, makeRow] of cases) {
+      const full = `${provider} 第一段\n${'WB permissionMode '.repeat(45)}完整末尾-${provider}`
+      assert.ok(full.length > 500)
+      const filePath = path.join(dir, `${provider}.jsonl`)
+      fs.writeFileSync(filePath, `${JSON.stringify({ type: 'session_meta' })}\n${JSON.stringify(makeRow(full))}\n`)
+      assert.equal(extractLastAssistantSummary(filePath, provider).length, 500,
+        '既有短摘要调用方保持原行为')
+      assert.equal(extractLastAssistantSummary(filePath, provider, { full: true }), full,
+        `${provider} 完整汇报不在提取层截断`)
+      const chatKey = `${provider}-session-long-report`
+      orchestrator._internal.recordOrchestratedTarget({
+        provider, chatKey, title: `${provider} Worker`, cwd: 'D:/proj',
+        by: CMD, byCwd: 'D:/proj', filePath,
+      })
+      orchestrator.notifyOrchestratorTurnDone({ sessionId: chatKey, reason: 'completed', filePath })
+      fullByProvider.set(provider, full)
+    }
+    await orchestrator._internal.flushOrchReports(CMD)
+    assert.equal(injected.length, 1, '四个完成仍合并为一次汇报注入')
+    assert.equal(injected[0]._orchestration.report, true)
+    assert.equal(injected[0]._orchestration.targets.length, 4)
+    for (const [provider, full] of fullByProvider) {
+      assert.ok(injected[0].prompt.includes(full), `${provider} prompt 含完整原文与末尾`)
+      assert.ok(injected[0].prompt.includes(`完整末尾-${provider}`))
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('完成推送：注入失败重入批重试，超限放弃并落日志', async () => {
   let calls = 0
   const logs = []

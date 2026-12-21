@@ -160,8 +160,10 @@ tools/call 有 **300s 硬超时**——beta.30 实测（gt-font-factory）：长
   合并成**一条**推送、指挥会话一个 turn 通盘处理——子会话结果间可能有顺序关联
   （3 号结论对 2 号的处置有用），逐条唤醒会漏用兄弟结论；
 - **busy 续攒**：指挥会话运行中不注入，继续攒到空闲（新到达的完成自动并入同批）；
-- **不丢信息**：每个目标带 transcript 尾部提取的最后一条 assistant 回复（500 字
-  截断，`extractLastAssistantSummary`，claude/codex 双格式），提取失败提示"打开
+- **不丢信息**：每个目标带 transcript 尾部提取的最后一条 assistant **完整回复**（
+  `extractLastAssistantSummary(..., { full:true })`，claude/codex/codebuddy/antigravity），
+  不在汇报生成、IPC 或面板状态存储层做 500 字硬截断；长汇报在聊窗仅显示层默认折叠，
+  提供“展开查看完整汇报”入口，完整原文仍注入指挥官模型且可随时展开查看。提取失败提示"打开
   目标会话查看"；汇报还附**仍在运行的其他子会话**清单（辅助叫停/再派决策）；
   注入失败重入批重试 ≤3 次（`ORCH_REPORT_MAX_ATTEMPTS`），超限落
   `orchestrate-report-push-error` 日志（dropped:true）；

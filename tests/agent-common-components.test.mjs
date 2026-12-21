@@ -7,6 +7,9 @@ import { createRequire } from 'node:module'
 
 import { buildBashOutputPreview } from '../packages/agent/src/components/agentCommon/utils/bashOutputPreview.mjs'
 import { buildBashOutputPreview as buildLegacyPreview } from '../packages/agent/src/components/codeX/utils/codexUiEventMapper.mjs'
+import { buildPersistableClaudeChat } from '../packages/agent/src/components/claudeCode/utils/claudeRuntimeState.mjs'
+import { buildPersistableCodebuddyChat } from '../packages/agent/src/components/codeBuddy/utils/codebuddyRuntimeState.mjs'
+import { checkStyle, loadLocales, loadSfc, renderComponent } from './helpers/sfc-ssr.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
@@ -72,4 +75,58 @@ test('shared bash preview remains bounded and legacy mapper re-exports it', () =
   assert.equal(result.totalLines, 20)
   assert.equal(result.totalChars, output.length)
   assert.ok(result.preview.length <= 12)
+})
+
+test('long orchestration reports have an explicit expand control and retain full text through persistence', async () => {
+  const relative = 'packages/agent/src/components/agentCommon/components/messages/OrchestrationReportContent.vue'
+  const loaded = loadSfc(relative, 'orchestration-report-content', {
+    '../../render.js': { renderContent: value => String(value) },
+  })
+  checkStyle(loaded.descriptor, loaded.filename, 'orchestration-report-content')
+  const longReport = `【编排汇报】\n${'WB permissionMode '.repeat(60)}完整末尾-FINAL_REPORT_END`
+  assert.ok(longReport.length > 900)
+  const locales = loadLocales()
+  const render = msg => renderComponent(loaded.component, {
+    msg: { id: 'report-1', role: 'user', orchestrationReport: true, ...msg },
+    text: longReport,
+    source: 'test:report',
+  }, { locales })
+
+  const collapsed = await render({ text: longReport })
+  assert.match(collapsed, /展开查看完整汇报/)
+  assert.match(collapsed, /aria-expanded="false"/)
+  assert.match(collapsed, /…/)
+  assert.equal(collapsed.includes('完整末尾-FINAL_REPORT_END'), false, 'default view is an explicit preview')
+  assert.match(loaded.source, /@click="msg\.expanded = !msg\.expanded"/)
+
+  const expanded = await render({ text: longReport, expanded: true })
+  assert.match(expanded, /收起完整汇报/)
+  assert.match(expanded, /aria-expanded="true"/)
+  assert.ok(expanded.includes('完整末尾-FINAL_REPORT_END'), 'expanded view renders the complete original text')
+
+  const shortReport = '【编排汇报】短结果完整末尾'
+  const shortHtml = await renderComponent(loaded.component, {
+    msg: { id: 'report-short', role: 'user', orchestrationReport: true },
+    text: shortReport, source: 'test:report',
+  }, { locales })
+  assert.ok(shortHtml.includes(shortReport))
+  assert.equal(shortHtml.includes('orchestration-report-toggle'), false, 'short reports need no expand control')
+  assert.doesNotMatch(loaded.source, /line-clamp|webkit-line-clamp/, 'preview is explicit text, not hidden CSS truncation')
+
+  for (const bubble of [
+    'packages/agent/src/components/agentCommon/components/messages/UserMessageBubble.vue',
+    'packages/agent/src/components/claudeCode/components/messages/UserMessageBubble.vue',
+  ]) {
+    const source = read(bubble)
+    assert.match(source, /<OrchestrationReportContent v-if="msg\.orchestrationReport"/)
+    assert.match(source, /<div v-else class="msg-text"/, 'ordinary long user messages keep their full rendering path')
+  }
+
+  const message = { id: 'report-persist', role: 'user', text: longReport, orchestrationReport: true }
+  for (const build of [buildPersistableClaudeChat, buildPersistableCodebuddyChat]) {
+    const persisted = build({ id: 'chat-1', messages: [message] })
+    const restored = JSON.parse(JSON.stringify(persisted)).messages[0]
+    assert.equal(restored.text, longReport, 'IPC/panel-state JSON retains every character')
+    assert.equal(restored.orchestrationReport, true)
+  }
 })

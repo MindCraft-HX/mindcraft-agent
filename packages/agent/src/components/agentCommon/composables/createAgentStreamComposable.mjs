@@ -239,6 +239,7 @@ export function createAgentStreamComposable({
           id: nextMsgId(),
           role: 'user',
           text,
+          orchestrationReport: msg._orchestrated?.report === true,
           orchestratedBy: msg._orchestrated?.by ? String(msg._orchestrated.by).slice(-8) : '',
         })
         throttledScroll(tab.id)

@@ -604,6 +604,8 @@
 		"executingSection": "执行中",
 		"file": "文件",
 		"orchestratedBy": "来自指挥",
+		"orchestrationReportExpand": "展开查看完整汇报",
+		"orchestrationReportCollapse": "收起完整汇报",
 		"github": "GitHub",
 		"toolLabel": "工具",
 		"selected": "已选择：",

@@ -65,6 +65,7 @@ const PUBLIC_MANIFEST = {
   ],
   '消息列表与工具卡': [
     'MessageList.vue', 'MessageItem.vue', 'AssistantMessageBubble.vue', 'UserMessageBubble.vue',
+    'OrchestrationReportContent.vue',
     'SystemMessageCard.vue', 'ToolMessageCard.vue', 'CurrentPlanOverview.vue',
     'ToolBash.vue', 'ToolGeneric.vue', 'ToolRead.vue', 'ToolThinking.vue', 'ToolTodo.vue',
     'ToolUpdatePlan.vue', 'ToolWebSearch.vue', 'ToolWrite.vue', 'ToolAskQuestion.vue',

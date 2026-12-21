@@ -3807,7 +3807,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         sessionId: payload.sessionId,
         msg: {
           type: 'user',
-          _orchestrated: { by: payload._orchestration?.by || '' },
+          _orchestrated: { by: payload._orchestration?.by || '', report: payload._orchestration?.report === true },
           message: {
             role: 'user',
             content: [{ type: 'text', text: String(payload.prompt) }],

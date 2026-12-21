@@ -659,10 +659,11 @@ function recordOrchestratedTarget(entry) {
 // —— 完成推送（beta.33）：子会话 turn 结束 → 聚合汇报注入指挥会话 ——
 // 攒批（coalescing）：窗口（ORCH_REPORT_COALESCE_MS）内多个子会话完成合并成
 // 一条推送、指挥会话一个 turn 通盘处理；指挥会话 busy 则继续攒到空闲——避免
-// 逐条唤醒导致"处理 2 号汇报时 3 号结论不在上下文"的信息浪费。摘要读目标
-// transcript 尾部（500 字截断，不丢关键信息也不灌全文，完整内容可打开目标
-// 会话查看）。推送 turn 标记 _orchestration.report=true：断环豁免（report
-// turn 是指挥官的决策 turn，保留完整编排权），且注入失败自动重试（≤3 次）。
+// 逐条唤醒导致"处理 2 号汇报时 3 号结论不在上下文"的信息浪费。汇报读取目标
+// transcript 尾部的最后一条完整 assistant 回复；长内容仅聊窗显示层折叠，完整
+// 原文仍注入指挥官并可通过“展开查看完整汇报”查看，不在生成/IPC/存储层截断。
+// 推送 turn 标记 _orchestration.report=true：断环豁免（report turn 是指挥官的
+// 决策 turn，保留完整编排权），且注入失败自动重试（≤3 次）。
 
 const pendingReports = new Map() // commanderChatKey -> { byCwd, items: Map<targetChatKey, item>, timer, attempts }
 
@@ -709,13 +710,13 @@ function commanderProviderOf(chatKey) {
   return inferProviderFromChatKey(chatKey)
 }
 
-/** 目标 transcript 尾部提取最后一条 assistant 回复（失败返回空串，推送降级）。 */
+/** 目标 transcript 尾部提取最后一条完整 assistant 回复（失败返回空串，推送降级）。 */
 function extractReportSummary(entry, payload) {
   const filePath = payload?.filePath || entry.filePath || ''
   if (!filePath) return ''
   try {
     const { extractLastAssistantSummary } = require('../sessionTitleUtils')
-    return extractLastAssistantSummary(filePath, entry.provider)
+    return extractLastAssistantSummary(filePath, entry.provider, { full: true })
   } catch (_) { return '' }
 }
 
@@ -828,7 +829,7 @@ function formatOrchReport(items, stillRunning) {
       ? '已被停止'
       : (it.reason === 'failed' ? '执行失败' : '已完成')
     const summary = it.summary
-      ? `，结果摘要：${it.summary}`
+      ? `，结果：${it.summary}`
       : '（未能提取结果摘要，可打开该会话或用 orchestrate_status 查看）'
     return `${idx + 1}. [${it.provider}] ${it.title}（尾号 ${tail}）${verdict}${summary}`
   })

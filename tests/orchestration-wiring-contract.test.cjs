@@ -69,6 +69,29 @@ test('程序化入口：先发 ensure（保序），再发 _orchestrated 气泡�
   }
 })
 
+test('自动完成汇报：四家 IPC 与三条渲染链保留 report 标记和完整文本', () => {
+  for (const file of [
+    'packages/agent/electron/claudeAgent.js',
+    'packages/agent/electron/codexAgent.js',
+    'packages/agent/electron/codebuddyAgent.js',
+    'packages/agent/electron/antigravityAgent.js',
+  ]) {
+    const src = read(file)
+    assert.match(src, /_orchestrated:\s*\{\s*by:[^}]+report:\s*payload\??\._orchestration\?\.report === true/,
+      `${file} 必须把 report 元数据交给渲染端`)
+    assert.match(src, /content:\s*\[\{\s*type:\s*'text',\s*text:\s*String\(payload\.prompt\)\s*\}\]/,
+      `${file} 必须发送未截断的完整 prompt`)
+  }
+  for (const file of [
+    'packages/agent/src/components/claudeCode/composables/useClaudeAgentStream.js',
+    'packages/agent/src/components/codeX/composables/useCodexAgentStream.js',
+    'packages/agent/src/components/agentCommon/composables/createAgentStreamComposable.mjs',
+  ]) {
+    const src = read(file)
+    assert.match(src, /orchestrationReport:\s*msg\._orchestrated\?\.report === true/, file)
+  }
+})
+
 test('跨项目/跨窗口编排：活动项目登记目标 sender，后台扫描不得抢路由', () => {
   for (const [file, channelConst, preloadApi] of [
     ['packages/agent/electron/claudeAgent.js', 'CLAUDE_CHANNELS.ORCHESTRATE_ACTIVE_PROJECT', 'claudeOrchestratorNoteActiveProject'],
