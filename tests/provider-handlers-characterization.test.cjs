@@ -19,7 +19,8 @@
  *     的 activeIdx 就是启用（保留的旧 IPC 适配）；编辑时 key 留空保留原秘密。GET_PROVIDERS
  *     仍以明文回传 key，等换设置页时再切到 publicPayload。
  *   - Claude 激活渠道会把 model、effortLevel 与 env 写进官方 ~/.claude/settings.json；
- *     Codex 的 SET_PROVIDERS 不会生成 ~/.codex/config.toml。
+ *     Codex 的 SET/ACTIVATE 会把激活 provider 同步到 ~/.codex/config.toml，
+ *     并保留其它 provider/projects/tui 等非托管配置（cf0048e 起，修复渠道路由）。
  *
  * 隔离：userData 与 HOME 都在临时目录；凭据全部是占位字符串，不会发出任何请求。
  * 做法与 tests/e2e/smoke-provider-live.cjs 相同——用桩替换 electron 与 electron-conf。
@@ -299,6 +300,59 @@ test('Codex：编辑渠道时 key 留空，保留原有秘密（附录 H.1）', 
   assert.equal(after.providers[1].key, 'baseline-codex-b', '附录 H.1：留空的 key 不覆盖已保存的秘密，与 Claude 相同')
 })
 
-test('Codex：SET_PROVIDERS 不生成官方 config.toml', async () => {
-  assert.equal(fs.existsSync(path.join(SANDBOX, '.codex', 'config.toml')), false)
+test('Codex：SET_PROVIDERS 同步激活渠道到官方 config.toml，并保留非托管配置', async () => {
+  const configFile = path.join(SANDBOX, '.codex', 'config.toml')
+  // 前面的 SET 已启用 Baseline Codex B，并在编辑名称后再次同步；cf0048e 起这是有意行为。
+  assert.equal(fs.existsSync(configFile), true)
+  const initial = fs.readFileSync(configFile, 'utf8')
+  assert.match(initial, /^model = "gpt-b"$/m)
+  assert.match(initial, /^model_provider = "Baseline Codex B edited"$/m)
+  assert.match(initial, /^\[model_providers\."Baseline Codex B edited"\]$/m)
+  assert.match(initial, /^\s*base_url = "https:\/\/codex-b\.invalid\/v1"$/m)
+
+  // 预置不应被托管投影覆盖的用户配置；随后保存激活行的新模型（Key 留空仍按源行保留）。
+  fs.writeFileSync(configFile, [
+    'model_context_window = 524288',
+    initial.trimEnd(),
+    '[model_providers.keep]',
+    'name = "keep"',
+    'base_url = "https://keep.invalid/v1"',
+    'wire_api = "responses"',
+    '',
+    "[projects.'D:\\\\repo']",
+    'trust_level = "trusted"',
+    '',
+    '[tui]',
+    'notifications = true',
+    '',
+  ].join('\n'), 'utf8')
+  const before = await codexGet()
+  const edited = before.providers.map(provider => ({ ...provider }))
+  edited[before.activeIdx].model = 'gpt-b-synced'
+  edited[before.activeIdx].key = ''
+  const result = await invoke(CODEX_CHANNELS.SET_PROVIDERS, {
+    providers: edited,
+    activeIdx: before.activeIdx,
+  })
+  assert.equal(result.ok, true)
+
+  const written = fs.readFileSync(configFile, 'utf8')
+  assert.match(written, /^model_reasoning_effort = "high"$/m)
+  assert.match(written, /^model = "gpt-b-synced"$/m)
+  assert.match(written, /^model_provider = "Baseline Codex B edited"$/m)
+  assert.match(written, /^api_format = "responses"$/m)
+  assert.match(written, /^\[model_providers\."Baseline Codex B edited"\]$/m)
+  assert.match(written, /^\s*name = "Baseline Codex B edited"$/m)
+  assert.match(written, /^\s*base_url = "https:\/\/codex-b\.invalid\/v1"$/m)
+  assert.match(written, /^\s*wire_api = "responses"$/m)
+  assert.match(written, /^\s*experimental_bearer_token = "baseline-codex-b"$/m)
+
+  // managed provider 之外的根级设置、其它 provider、projects 与 tui 均原样保留。
+  assert.match(written, /^model_context_window = 524288$/m)
+  assert.match(written, /^\[model_providers\.keep\]$/m)
+  assert.match(written, /^\s*base_url = "https:\/\/keep\.invalid\/v1"$/m)
+  assert.match(written, /^\[projects\.'D:\\\\repo'\]$/m)
+  assert.match(written, /^trust_level = "trusted"$/m)
+  assert.match(written, /^\[tui\]$/m)
+  assert.match(written, /^notifications = true$/m)
 })
