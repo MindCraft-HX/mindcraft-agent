@@ -1830,3 +1830,23 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - 增量截图对照（blue 主题，仅本轮 UI 变更相关 Codex / Antigravity / WorkBuddy，源码 `pass10-final` vs 打包 `wb10-final`，`test-results/wb10/compare-final.json`）：**51 张全部逐字节一致**，0 差异、0 缺失。两次采集均 0 step errors、0 stale-frame。
 - 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测。
 - 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
+
+### E.20 打包记录：`1.4.9-wb.11`（2026-12-21）
+
+- 版本号提交是 `f715030`（`chore(release): bump version to 1.4.9-wb.11`，三处版本一致），打包所用源码状态为 `1eb4abb`（含 wb.10 之后全部修复：`8ae21a0` Claude AskUserQuestion 权限卡与 SDK 响应、`49cbc49`/`44ea3a6`/`e291b5b`/`8a04848` Codex 加载性能、`1edbeef` AGY accept-edits runMode 恢复/同步、`ae9c2d3` AGY 编排 MCP + idle 超时分类、`30d85b3` 删除模型可见 orchestrate_wait、`5d93e81` WorkBuddy 编排 MCP、`9778a0c` AGY 权限超时/模式竞态/update_steps 任务卡、`1eb4abb` 测试基线同步）。流程按 `docs/codehub/packaging.md` 执行。
+- 命令：`npm run electron:build-beta-win`。产物是 `dist_electron/MindCraft-Agent Setup 1.4.9-wb.11.exe`（168560532 字节，sha256 `87dc798423bcf140fb5c50d2ba6b40618842201c3776f601587931e4521c7a80`）和更新清单 `dist_electron/wb.yml`（通道 `wb`）。没有上传 COS。构建脚本去掉的两处末尾换行已补回；旧包 `1.4.9-wb.10` 已归档 `dist_electron/archive/`。
+- 全量门禁（在 `f715030` 上跑一次，日志 `test-results/wb11/`，不入库）：
+  - `npm test`：第一段 191 文件 2055 项，2053 通过 / 1 失败 / 0 cancelled / 1 跳过（环境符号链接）；第二段 50 文件 535 项全部通过；整体 FAIL（第一段 exit 1）。失败项是 `tests/codehub-common-ownership.test.mjs` 的「公共组件文件名清单与 agentCommon 目录一一对应」：`8ae21a0` 新增的公共件 `ToolAskQuestion.vue`（`agentCommon/components/messages/tools/`）与 `askQuestion.js`（`agentCommon/utils/`）未登记进 `PUBLIC_MANIFEST`（G.2 也需同步）。属测试/文档登记，打包会话未改测试。
+  - `test:contract`：214 文件 1851 / 1851。
+  - `npm run build` 通过。
+  - `test:e2e` 单次 36 通过 / 0 失败 / 0 跳过，退出码 0（每轮只跑一次）。
+- 产物核验：`verify-asar.cjs` 710 个文件与工作区逐字节一致（0 多 0 少）；asar 内 package.json version=1.4.9-wb.11；exe 版本资源 ProductName=MindCraft-Agent、FileVersion=1.4.9-wb.11；`wb.yml` 的 version / url / size / sha512 与安装包实算一致。
+- 增量验收（按 `docs/codehub/packaging.md` 只覆盖本轮变更）：
+  - 打包版隔离冒烟：win-unpacked exe 隔离 userData/HOME 启动，主进程 readyData.appVersion 与渲染端 `getAppVersion()` 均为 `1.4.9-wb.11`，主窗口加载正常，临时目录已清理。
+  - Claude AskUserQuestion 卡（打包版 exe，适配 `tests/e2e/verify-claude-permission-ui.cjs`）：卡片显示题干、2 个选项、`可多选` 标记，无普通允许/拒绝按钮；点「回答」弹窗打开（题干/选项/确认按钮）；截图 `test-results/wb11/claude-permission-ui/ask-card-fixed.png`、`ask-dialog-fixed.png`。
+  - 编排 MCP 与 orchestrate_wait（用打包 exe 的 `ELECTRON_RUN_AS_NODE=1` 直接加载 app.asar 内模块）：22 / 22 检查通过——工具目录无 `orchestrate_wait`（完整目录 `orchestrate_list_sessions/status/send/stop/rename_session/delete_session`；worker 目录仅 list/status）；AGY 与 WB 的 MCP 配置 server 名为 `mindcraft-orchestrator`、脚本路径重写为 `app.asar.unpacked/.../mcpStdioServer.js`、env 仅桥接四项（无模型 API Key）、`ORCH_CTX` provider / allowWrite 矩阵（normal=true、worker=false、report=true）正确。
+  - AGY 权限超时/任务卡与 accept-edits runMode（聚焦测试）：`antigravity-agent` / `antigravity-renderer` / `antigravity-orchestration` / `agent-stream-composable` / `acp-client` / `acp-permission` / Claude 权限与提问相关测试 102 / 102 通过；Codex 加载与编排相关聚焦测试 226 / 226 通过。
+  - Codex 加载性能（合成数据探针 `loading-performance-probe.cjs synthetic chain`）：loading 关键路径估算 617.73 ms（含历史争用）/ 547.58 ms（无争用）；`deferredCliCapabilities` 1177.36 ms 后台不阻塞；`activeProjectScanColdPostReady` 763.65 ms（ready 后后台）。探针与 asar 内容逐字节一致（verify-asar）。
+  - 增量截图对照（blue 主题，源码 `pass11-blue` vs 打包 `wb11-blue`，仅本轮相关 `claude-code` / `antigravity` / `codex`，共 53 张）：**53 张全部逐字节一致**，0 差异、0 缺失；两次采集均 0 step errors、0 stale-frame。
+- 没有做的验收：安装后首次启动（只运行了 `win-unpacked` 里的程序）、账号登录、用户的视觉验收、真实 Key 实测（未运行 `smoke-provider-live.cjs`）。
+- 和上一版相同的地方：`plugins/vendors` 不在工作区里，构建日志提示 “file source doesn't exist” 后继续。
