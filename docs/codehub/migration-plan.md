@@ -1973,3 +1973,16 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - 隔离冒烟（`packaged-smoke.log`）：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData`/`HOME` 启动，主进程 `readyAppVersion` 与渲染端 `getAppVersion()` 均为 `1.4.9-beta.4`，临时目录已清理。
   - 打包内模块核验（`verify-packaged-modules.log`，`ELECTRON_RUN_AS_NODE=1`）：15 / 15 通过（自绘桌面悬浮通知窗 HTML/preload/window 模块、`channelQuota`、AGY `claudeRelayProxy` 载体路径改写、`codingplan_v1` 地址归一化、新增编排卡片与额度弹层公共件均在 `app.asar` 内且可加载，已清理的 Codex 旧转发壳与私有旧文件在 `app.asar` 中不存在）。
   - 按需增量截图（`ui-targeted/`，仅限本次增量页面）：重拍 **6 张**帧刷新验证截图（`01`/`02` 真 Diff 分栏卡片 + `ToolOrchestrator` 会话列表雷达与新建派发卡片、`03` `额度与订阅状态` 弹层、`04` 设置中心桌面右下角悬浮通知卡与预览按钮、`05` AGY `codingplan_v1` 渠道直配 `claude-sonnet-5-5-high`、`06` 关于与更新 `v1.4.9-beta.4`），6 / 6 独立帧哈希（未跑全量 69 张）。目视确认 `01`/`03` 底部 `[额度]` 紧凑次级胶囊图标与文字单行垂直居中、无折行裁切与多余原生下拉箭头，`03` 展开高亮态与弹层正常。
+
+### E.26 打包记录：`1.5.0`（Windows 正式版，2026-12-22）
+
+- 依据：[`docs/codehub/packaging.md`](./packaging.md) 与 [`docs/build-and-deploy.md`](../build-and-deploy.md) §3/§4。源码基线为 `develop` 分支 `6de46844ba23444103050eff732eab26a45bec03`（`release/release-1.5.0.md` 已落盘）；版本号与发布配置提交 `cdbf1b91`（`chore(release): bump version to 1.5.0`，仅 `package.json`、`package-lock.json`、`src/utils/config.json`、`build/builder.prod.json`、`build/builder.prod.ios.json` 五处版本与 `releaseNotesFile` 变更）。
+- 同源门禁证据复用（零重测，日志位于本机 `test-results/verify-1.5.0/`）：`npm test` 2640 pass / 0 fail / 1 skipped（`npm-test.log`），`npm run test:contract` 1853 pass / 0 fail（`test-contract.log`），`npm run build` PASS（`build.log`），`npm run test:e2e` 36 pass / 0 fail（`test-e2e.log`）。
+- 构建产物（`npm run electron:build-prod`，配置 `build/builder.prod.json`，日志 `pack.log`，已恢复版本与构建配置文件原始格式）：
+  - 安装包：`dist_electron/MindCraft-Agent Setup 1.5.0.exe`（**169,487,103 字节**，sha256 `1908a797434abde69eba26f72b1564779da0f68a68b03fbd286d697301e78ef6`）；`.blockmap` 177,397 字节。
+  - 更新清单：`dist_electron/latest.yml`（version=`1.5.0`，size=`169487103`，sha512 `xpZPHU63e3gDGYkjZ8FqHFjdWsvtwQdM33B41CoMtfCMRSgBHh8+quf1AmA94Eq99dlZ9zJPgoWudCfhBMIXtA==` 与实算一致，已内嵌完整 `release/release-1.5.0.md` 的 `releaseNotes`，releaseDate `2026-12-22T14:39:15.581Z`）。
+  - 归档：旧 `1.4.9-beta.4` 安装包、blockmap 与 `1.4.9-beta.4-beta.yml` 已归档至 `dist_electron/archive/`。未安装、未触碰真实用户数据、未上传 COS、未 push 远端。
+- 产物核验与冒烟：
+  - `verify-asar.cjs`（`verify-asar.log`）：`app.asar`（130,587,843 字节，14,232 entries）与工作区 `dist/`、`electron/`、`packages/agent/` 共 **737 / 737** 个文件逐字节一致（0 多 0 少），asar 内 `package.json` `version="1.5.0"`、`mode="production"`、`platform="WIN"`；Setup.exe 与 win-unpacked exe 的 ProductName=`MindCraft-Agent`、FileVersion=`1.5.0`。
+  - 隔离冒烟（`packaged-smoke.log`）：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData`/`HOME` 启动，主进程 `readyAppVersion` 与渲染端 `getAppVersion()` 均为 `1.5.0`（`ok=true`），临时目录已清理。
+  - 截图：按派发指令跳过 UI 截图脚本。
