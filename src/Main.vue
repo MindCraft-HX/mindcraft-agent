@@ -27,10 +27,20 @@
           <div class="sidebar-nav">
             <div
               class="sidebar-item"
-              :class="{ active: activeIndex === '/main/codeHub', 'has-running': codehubHasRunning, 'has-pending': !codehubHasRunning && codehubHasPending && activeIndex !== '/main/codeHub', 'has-notification': !codehubHasRunning && !codehubHasPending && codehubHasNotification && activeIndex !== '/main/codeHub' }"
+              :class="{ active: activeIndex === '/main/codeHub', 'has-running': codehubHasRunning, 'has-running-multi': runningIndicator.mode === 'badge', 'has-pending': !codehubHasRunning && codehubHasPending && activeIndex !== '/main/codeHub', 'has-notification': !codehubHasRunning && !codehubHasPending && codehubHasNotification && activeIndex !== '/main/codeHub' }"
+              :data-running-count="codehubRunningCount"
               @click="openAgentHub"
-              :title="$t('nav.project')"
+              :title="runningIndicator.mode === 'badge' ? `${$t('nav.project')} · ${$t('codehub.sessionsRunning', { n: runningIndicator.count })}` : $t('nav.project')"
             >
+              <!-- ≥2 个会话运行：数字徽标替代右上角呼吸亮点（口径同项目 Tab 的 running-badge） -->
+              <span
+                v-if="runningIndicator.mode === 'badge'"
+                class="sidebar-running-badge"
+                data-testid="sidebar-project-running-badge"
+                :data-running-count="runningIndicator.count"
+                :title="$t('codehub.sessionsRunning', { n: runningIndicator.count })"
+                :aria-label="$t('codehub.sessionsRunning', { n: runningIndicator.count })"
+              >{{ runningIndicator.text }}</span>
               <div class="sidebar-icon-wrapper">
                 <svg class="nav-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="7 5.5 3.5 10 7 14.5"/>
@@ -229,7 +239,7 @@
 import { provide, ref, computed, onMounted, onUnmounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Setting, Check } from '@element-plus/icons-vue';
-import { SharedSettings, useClaudeThemeStore } from '@mindcraft/agent';
+import { SharedSettings, useClaudeThemeStore, resolveRunningIndicator } from '@mindcraft/agent';
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue';
 import { storeToRefs } from 'pinia';
 import { usePluginStore } from '@/stores/pluginStore';
@@ -250,8 +260,15 @@ const sidebarCollapsed = ref(false);
 const isMac = window.electronAPI?.isMac ?? false;
 // 任务完成通知状态：由 codeHub 更新，用于侧边栏"项目"图标提醒
 const codehubHasNotification = ref(false);
-// session 运行中状态：由 codeHub 更新，用于侧边栏"项目"图标闪烁提醒
-const codehubHasRunning = ref(false);
+// 运行会话总数：由 codeHub 单一写入（跨全部项目 Tab / 全部 Provider），用于侧边栏"项目"亮点/数字徽标
+const codehubRunningCount = ref(0);
+// session 运行中状态：从 codehubRunningCount 派生（兼容旧注入方）。仅保留非嵌入面板的布尔回退写：
+// true 至少计 1，false 归零；不引入第二个运行态来源。
+const codehubHasRunning = computed({
+  get: () => codehubRunningCount.value > 0,
+  set: (has) => { codehubRunningCount.value = has ? Math.max(1, codehubRunningCount.value) : 0 },
+});
+const runningIndicator = computed(() => resolveRunningIndicator(codehubRunningCount.value));
 // 工具审批待处理状态：由 codeHub 更新，用于侧边栏"项目"图标红点提醒
 const codehubHasPending = ref(false);
 const pluginStore = usePluginStore();
@@ -262,6 +279,7 @@ provide("settingsDrawer", settingsDrawer);
 provide("activeSetting", activeSetting);
 provide("codehubHasNotification", codehubHasNotification);
 provide("codehubHasRunning", codehubHasRunning);
+provide("codehubRunningCount", codehubRunningCount);
 provide("codehubHasPending", codehubHasPending);
 
 function openHostSharedSettings(tabKey = '') {
@@ -629,6 +647,37 @@ window.electronAPI?.openTabByName?.((progress) => {
   &.has-running::after {
     animation: running-dot-blink 2.4s ease-in-out infinite;
   }
+  /* ≥2 个会话运行：隐藏亮点，改由真实 <span class="sidebar-running-badge"> 显示数字 */
+  &.has-running.has-running-multi::after {
+    content: none;
+    animation: none;
+  }
+
+  /* 运行会话数字徽标：琥珀底 + 深色等宽数字；仅光晕呼吸，不缩放避免数字抖动 */
+  .sidebar-running-badge {
+    position: absolute;
+    top: 3px;
+    right: 2px;
+    z-index: 1;
+    box-sizing: border-box;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 4px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--cc-warning, #e6a23c);
+    color: #1a1204;
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+    white-space: nowrap;
+    pointer-events: auto;
+    animation: running-badge-glow 2.4s ease-in-out infinite;
+  }
 
   .sidebar-icon-wrapper {
     width: 20px;
@@ -683,6 +732,15 @@ window.electronAPI?.openTabByName?.((progress) => {
     opacity: 1;
     transform: scale(1.06);
     box-shadow: 0 0 6px color-mix(in srgb, var(--cc-warning, #e6a23c) 55%, transparent);
+  }
+}
+
+@keyframes running-badge-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--cc-bg-deepest, #0d1117) 70%, transparent), 0 0 2px color-mix(in srgb, var(--cc-warning, #e6a23c) 20%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--cc-bg-deepest, #0d1117) 70%, transparent), 0 0 7px color-mix(in srgb, var(--cc-warning, #e6a23c) 60%, transparent);
   }
 }
 

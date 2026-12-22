@@ -33,7 +33,7 @@ test('shared message and tool SFCs compile and wire shared ToolAgent directly wi
   const files = [
     'ProjectTabs.vue',
     'HistorySidebar.vue',
-    ...['MessageList.vue', 'MessageItem.vue', 'CurrentPlanOverview.vue', 'UserMessageBubble.vue', 'AssistantMessageBubble.vue', 'ToolMessageCard.vue', 'SystemMessageCard.vue'].map(name => `messages/${name}`),
+    ...['MessageList.vue', 'MessageItem.vue', 'CurrentPlanOverview.vue', 'UserMessageBubble.vue', 'AssistantMessageBubble.vue', 'ApiErrorCard.vue', 'ToolMessageCard.vue', 'SystemMessageCard.vue'].map(name => `messages/${name}`),
     ...['ToolWrite.vue', 'ToolBash.vue', 'ToolRead.vue', 'ToolThinking.vue', 'ToolTodo.vue', 'ToolUpdatePlan.vue', 'ToolWebSearch.vue', 'ToolAgent.vue', 'ToolAskQuestion.vue', 'ToolOrchestrator.vue', 'ToolGeneric.vue'].map(name => `messages/tools/${name}`),
   ]
   for (const name of files) {
@@ -81,6 +81,7 @@ test('long orchestration reports have an explicit expand control and retain full
   const relative = 'packages/agent/src/components/agentCommon/components/messages/OrchestrationReportContent.vue'
   const loaded = loadSfc(relative, 'orchestration-report-content', {
     '../../render.js': { renderContent: value => String(value) },
+    '../../composables/useRichMarkdownEnhancer.js': { useRichMarkdownEnhancer: () => ({}) },
   })
   checkStyle(loaded.descriptor, loaded.filename, 'orchestration-report-content')
   const longReport = `【编排汇报】\n${'WB permissionMode '.repeat(60)}完整末尾-FINAL_REPORT_END`
@@ -200,7 +201,10 @@ test('UserMessageBubble renders code blocks strictly in-place, closes truncated 
   const reportLoaded = loadSfc(
     'packages/agent/src/components/agentCommon/components/messages/OrchestrationReportContent.vue',
     'shared-orchestration-report-real-md',
-    { '../../render.js': { renderContent } },
+    {
+      '../../render.js': { renderContent },
+      '../../composables/useRichMarkdownEnhancer.js': { useRichMarkdownEnhancer: () => ({}) },
+    },
   )
   const i18nStub = {
     useI18n: () => ({
@@ -309,6 +313,8 @@ test('UserMessageBubble renders code blocks strictly in-place, closes truncated 
       './AssistantMessageBubble.vue': { render: () => null },
       './ToolMessageCard.vue': { render: () => null },
       './SystemMessageCard.vue': { render: () => null },
+      './ApiErrorCard.vue': { render: () => null },
+      '../../utils/apiErrorParser.mjs': { parseApiError: () => null },
     },
   )
   const codexImgItemHtml = await renderComponent(itemLoaded.component, {

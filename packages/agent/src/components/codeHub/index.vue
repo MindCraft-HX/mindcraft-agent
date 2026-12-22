@@ -137,7 +137,7 @@ import { normalizeRequestedAgent, pickInitialCodeHubTab } from './agentRoutePref
 import { readCodeHubPanelActiveProjectId, resolveCodeHubSyncedTabId } from './activeTabSync.mjs'
 import { orderCodeHubTabs, reconcileCodeHubTabOrder } from './tabOrder.mjs'
 import { useSessionIndex } from './useSessionIndex.mjs'
-import { hasCodeHubRunning, createOrchestrationWakeTracker } from './runningState.mjs'
+import { computeCodeHubRunningCount, createOrchestrationWakeTracker } from './runningState.mjs'
 import { shouldAutoShowAgentPicker } from './agentPickerPrompt.mjs'
 import { useAgentRegistry } from '../../registry/useAgentRegistry.js'
 import {
@@ -935,11 +935,15 @@ provide('codehubInputDock', {
 // hasDoneNotification：侧边栏图标脉冲提醒（任务完成）
 const codehubHasNotification = inject('codehubHasNotification', null)
 const codehubHasRunning = inject('codehubHasRunning', null)
+const codehubRunningCount = inject('codehubRunningCount', null)
 const codehubHasPending = inject('codehubHasPending', null)
+// 单一事实源：只写轻量的运行会话总数（跨全部项目 Tab / 全部 Provider，编排唤醒中未计入的至少计 1）；
+// 宿主的 codehubHasRunning 由该数字派生。旧宿主未提供 codehubRunningCount 时回退写布尔。
 watch(
-  () => hasCodeHubRunning(unifiedTabs.value, orchestrationWake.wakingAgents.value),
-  (has) => {
-    if (codehubHasRunning) codehubHasRunning.value = has
+  () => computeCodeHubRunningCount(unifiedTabs.value, orchestrationWake.wakingAgents.value),
+  (count) => {
+    if (codehubRunningCount) codehubRunningCount.value = count
+    else if (codehubHasRunning) codehubHasRunning.value = count > 0
   },
   { immediate: true }
 )

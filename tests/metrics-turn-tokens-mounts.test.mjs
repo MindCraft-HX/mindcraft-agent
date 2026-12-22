@@ -23,7 +23,8 @@ test('四个挂载处都经 adapter 取终值（六字段的取法只在公共�
   const shell = read(MOUNTS[0])
   assert.ok(shell.includes('const turnTokens = profile.metrics.adapter.pickTurnTokens(payload)'))
   assert.ok(shell.includes('const footerRank = profile.metrics.adapter.finalRank(data)'))
-  assert.ok(shell.includes("syncFooterTurnTokens(tab, data, { replace: footerRank === 'final-override' })"))
+  assert.ok(shell.includes("replace: footerRank === 'final-override'"))
+  assert.ok(shell.includes("merge: footerRank === 'final-merge'"))
   // 共用壳的页脚在终值 push 到达时就挂（那时会话还在运行，不能等 tab.thinking 变 false）。
   assert.equal(/if \(!tab\.thinking\) \{\s*syncFooterTurnTokens/.test(shell), false)
 
@@ -68,7 +69,7 @@ test('共用壳的终值不新建空的助手消息：助手消息还没出现�
   panel.push(promptResult)
   assert.equal(tab.messages.length, 2)
   assert.deepEqual(tab.messages[1]._turnTokens, {
-    inputTokens: 14482, outputTokens: 1263, cacheReadTokens: 9471, cacheCreationTokens: 0, durationMs: 0, costUsd: 0,
+    inputTokens: 14482, outputTokens: 1263, cacheReadTokens: 9471, cacheCreationTokens: 0, durationMs: 0, costUsd: 0, completedAt: 0,
   })
   panel.done()
   assert.equal(tab.messages.length, 2)
@@ -87,7 +88,7 @@ test('WorkBuddy 的 turn-final 挂在已有的最后一条助手消息上（会�
   // 终值 push 先于 turn.completed 到达，tab.thinking 还是 true——页脚已经挂上。
   assert.equal(tab.thinking, true)
   assert.deepEqual(tab.messages[1]._turnTokens, {
-    inputTokens: 20, outputTokens: 4, cacheReadTokens: 6, cacheCreationTokens: 0, durationMs: 0, costUsd: 0,
+    inputTokens: 20, outputTokens: 4, cacheReadTokens: 6, cacheCreationTokens: 0, durationMs: 0, costUsd: 0, completedAt: 0,
   })
   // 重复的终值不覆盖已经挂上的页脚。
   panel.push({ sessionId: 'wb-session', model: 'deepseek-flash', source: 'usage_update', scope: 'turn-final', inputTokens: 99, outputTokens: 99, cacheReadTokens: 99, cacheCreationTokens: 0 })

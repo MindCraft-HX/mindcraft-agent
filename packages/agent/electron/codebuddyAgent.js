@@ -40,7 +40,9 @@ const {
   setSessionTitle: setRegistrySessionTitle,
 } = require('./sessionRegistry');
 const {
+  getSession,
   findByProviderScan,
+  upsertRuntimeByProvider,
   setSessionTitle: setRepoSessionTitle,
   deleteSession: deleteRepoSession,
 } = require('./sessionRepository');
@@ -1020,6 +1022,49 @@ function setupCodebuddyCliHandlers({
     return { ok: true };
   });
 
+  async function readCodebuddyPersistedSessionRuntime(chatKey, { cliSessionId = '', filePath = '' } = {}) {
+    const key = String(chatKey || '').trim();
+    const cliId = String(cliSessionId || (key ? cliSessionIds.get(key) : '') || '').trim();
+    const fp = String(filePath || '').trim();
+    if (!key && !cliId && !fp) return null;
+    try {
+      const db = await getDb({ userDataDir: getMindCraftUserDataDir() });
+      if (!db) return null;
+      const byKey = key ? getSession(db, key, { registryFallback: false }) : null;
+      const rec = byKey || ((cliId || fp) ? findByProviderScan(db, 'codebuddy', { cliSessionId: cliId, filePath: fp }) : null);
+      const rt = rec?.runtime;
+      if (!rt || (!rt.model && !rt.effort)) return null;
+      return {
+        model: String(rt.model || '').trim(),
+        effort: String(rt.effort || '').trim(),
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function persistCodebuddySessionRuntime(chatKey, { cliSessionId = '', filePath = '', model = '', effort = '' } = {}) {
+    const key = String(chatKey || '').trim();
+    const cleanModel = String(model || '').trim();
+    const cleanEffort = String(effort || '').trim();
+    if (!key || (!cleanModel && !cleanEffort)) return;
+    try {
+      const db = await getDb({ userDataDir: getMindCraftUserDataDir() });
+      if (!db) return;
+      const res = upsertRuntimeByProvider(db, {
+        agent: 'codebuddy',
+        chatKey: key,
+        cliSessionId: String(cliSessionId || '').trim(),
+        filePath: String(filePath || '').trim(),
+        runtime: {
+          model: cleanModel,
+          effort: cleanEffort || undefined,
+        },
+      });
+      if (res?.ok) await persistDb();
+    } catch (_) {}
+  }
+
   /**
    * 单发 turn（AGENT_QUERY IPC 与编排 dep runProgrammaticQuery 共用入口，
    * 返回 {accepted, runId} 立即——turn 异步驱动，完成经 AGENT_DONE 推送）。
@@ -1047,15 +1092,18 @@ function setupCodebuddyCliHandlers({
     }
 
     const runtime = await readCodebuddyRequestRuntime();
-    const model = String(modelOverride || '').trim() || runtime.model;
-    const effort = String(effortOverride || '').trim() || runtime.effort || '';
+    // 内存 Map 优先（本进程内已确认的绑定），其次调用方告知的 cliSessionId
+    const prevCliId = cliSessionIds.get(sessionId) || String(cliSessionIdOverride || '').trim();
+    const persisted = (!String(modelOverride || '').trim() || !String(effortOverride || '').trim())
+      ? await readCodebuddyPersistedSessionRuntime(sessionId, { cliSessionId: prevCliId })
+      : null;
+    const model = String(modelOverride || '').trim() || persisted?.model || runtime.model;
+    const effort = String(effortOverride || '').trim() || persisted?.effort || runtime.effort || '';
     const contextWindow = readCodebuddyContextWindow();
     const permissionMode = permissionModeOverride === PERMISSION_MODES.AUTO || permissionModeOverride === PERMISSION_MODES.READONLY
       ? permissionModeOverride
       : runtime.permissionMode;
     const resolvedCwd = path.resolve(cwd || process.cwd());
-    // 内存 Map 优先（本进程内已确认的绑定），其次调用方告知的 cliSessionId
-    const prevCliId = cliSessionIds.get(sessionId) || String(cliSessionIdOverride || '').trim();
     const explicitTitle = String(sessionNameOverride || '').trim();
     if (explicitTitle && sessionId) lockedTitles.set(sessionId, explicitTitle);
 
@@ -1070,6 +1118,8 @@ function setupCodebuddyCliHandlers({
       abortController,
       event,
       sessionId,
+      model,
+      effort,
       startTime: Date.now(),
       cwd: resolvedCwd,
       streamClosed: false,
@@ -1200,16 +1250,22 @@ function setupCodebuddyCliHandlers({
           onMetrics: (sample) => {
             const cur = codebuddySessions.get(sessionId);
             if (!cur || cur.runId !== runId) return;
+            const isFinal = sample.kind === 'final';
+            const completedAt = isFinal ? Date.now() : 0;
+            const durationMs = Number(sample.durationMs || 0) > 0
+              ? Number(sample.durationMs)
+              : (isFinal && Number(cur.startTime) > 0 ? Math.max(0, completedAt - Number(cur.startTime)) : 0);
             safeSend(cur.event?.sender, CODEBUDDY_CHANNELS.AGENT_METRICS, {
               sessionId,
               model: model || '',
               source: 'usage_update',
-              scope: sample.kind === 'final' ? 'turn-final' : 'turn-live',
+              scope: isFinal ? 'turn-final' : 'turn-live',
               inputTokens: sample.inputTokens,
               outputTokens: sample.outputTokens,
               cacheReadTokens: sample.cacheReadTokens,
               cacheCreationTokens: sample.cacheCreationTokens,
-              ...(sample.durationMs > 0 ? { durationMs: sample.durationMs } : {}),
+              ...(durationMs > 0 ? { durationMs } : {}),
+              ...(completedAt > 0 ? { completedAt } : {}),
               _runId: runId,
             });
           },
@@ -1282,6 +1338,13 @@ function setupCodebuddyCliHandlers({
             if (thread.id && cliSessionIds.get(sessionId) !== thread.id) {
               cliSessionIds.set(sessionId, thread.id);
               const titleToLock = lockedTitles.get(sessionId) || '';
+              const boundFilePath = locateCodebuddyTranscript({ cliSessionId: thread.id, cwd: resolvedCwd });
+              void persistCodebuddySessionRuntime(sessionId, {
+                cliSessionId: thread.id,
+                filePath: boundFilePath,
+                model,
+                effort,
+              });
               if (titleToLock) {
                 void (async () => {
                   try {
@@ -1291,7 +1354,7 @@ function setupCodebuddyCliHandlers({
                         agent: 'codebuddy',
                         cwd: resolvedCwd,
                         cliSessionId: thread.id,
-                        filePath: locateCodebuddyTranscript({ cliSessionId: thread.id, cwd: resolvedCwd }),
+                        filePath: boundFilePath,
                       });
                       await persistDb();
                     }
@@ -1351,6 +1414,14 @@ function setupCodebuddyCliHandlers({
             const finalFilePath = finalCliId
               ? locateCodebuddyTranscript({ cliSessionId: finalCliId, cwd: resolvedCwd })
               : '';
+            if (model || effort) {
+              await persistCodebuddySessionRuntime(sessionId, {
+                cliSessionId: finalCliId,
+                filePath: finalFilePath,
+                model,
+                effort,
+              });
+            }
             safeSend(cur.event?.sender, CODEBUDDY_CHANNELS.AGENT_DONE, buildCodebuddyAgentDonePayload({
               sessionId,
               cliSessionId: finalCliId,
@@ -1391,8 +1462,73 @@ function setupCodebuddyCliHandlers({
       runId: s.runId,
       resultReceived: s.doneSent === true,
       aborted: Boolean(s.abortRequested),
-      model: '',
+      model: s.model || '',
+      effort: s.effort || '',
     };
+  }
+
+  // 1.5.0 编排模型与思考强度目录：零硬编码，复用与 GET_API_CONFIG 相同的当前渠道/账号目录来源。
+  async function getCodebuddyOrchestrationModelCatalog() {
+    const rt = await readCodebuddyRequestRuntime();
+    if (rt.authMode === 'account') {
+      const accountState = readCodebuddyLoginState();
+      if (!accountState?.loggedIn) return { defaultModel: '', models: [] };
+      const accountModelOptions = Array.isArray(accountState.modelIds) ? accountState.modelIds : [];
+      const defaultModel = String(rt.model || '').trim() || String(accountState.defaultModel || '').trim();
+      const modelOptions = [];
+      for (const item of [defaultModel, ...accountModelOptions]) {
+        const id = String(typeof item === 'string' ? item : item?.id || '').trim();
+        if (id && !modelOptions.includes(id)) modelOptions.push(id);
+      }
+      const detailById = new Map((Array.isArray(accountState.modelDetails) ? accountState.modelDetails : [])
+        .map(item => [String(item?.id || ''), item]));
+      const models = modelOptions.map((id) => {
+        const detail = detailById.get(id);
+        const reasoning = detail?.reasoning && typeof detail.reasoning === 'object' ? detail.reasoning : null;
+        if (reasoning && Array.isArray(reasoning.supportedEfforts) && reasoning.supportedEfforts.length) {
+          return {
+            id,
+            efforts: reasoning.supportedEfforts.map(v => String(v || '').trim().toLowerCase()).filter(Boolean),
+          };
+        }
+        if (detail && !reasoning) {
+          return { id, efforts: [], supportsEffort: false };
+        }
+        return { id };
+      });
+      return { defaultModel, models };
+    }
+
+    const stored = rt.source === 'provider' ? await readCodebuddyProviders().catch(() => null) : null;
+    const active = stored?.providers?.[stored.activeIdx] || null;
+    const modelOptions = [];
+    for (const item of [rt.model, ...(Array.isArray(active?.models) ? active.models : [])]) {
+      const id = String(typeof item === 'string' ? item : item?.id || '').trim();
+      if (id && !modelOptions.includes(id)) modelOptions.push(id);
+    }
+    const responsesChannel = isResponsesApi(rt.api);
+    const efforts = responsesChannel ? [...RESPONSES_SUPPORTED_EFFORTS] : [];
+    return {
+      defaultModel: String(rt.model || '').trim(),
+      models: modelOptions.map(id => (responsesChannel ? { id, efforts } : { id, efforts: [], supportsEffort: false })),
+      efforts,
+      supportsEffort: responsesChannel,
+    };
+  }
+
+  async function getCodebuddyOrchestrationSessionPreference(chatKey, meta = null) {
+    const key = String(chatKey || '').trim();
+    const active = key ? codebuddySessions.get(key) : null;
+    if (active && (active.model || active.effort)) {
+      return {
+        ...(active.model ? { model: active.model } : {}),
+        ...(active.effort ? { effort: active.effort } : {}),
+      };
+    }
+    return readCodebuddyPersistedSessionRuntime(key, {
+      cliSessionId: meta?.cliSessionId || '',
+      filePath: meta?.filePath || '',
+    });
   }
 
   /**
@@ -1486,6 +1622,8 @@ function setupCodebuddyCliHandlers({
         filePath: target.filePath || '',
         title: explicitTitle,
         ...(titleLocked ? { titleSource: 'user' } : {}),
+        ...(payload.model ? { model: String(payload.model).trim() } : {}),
+        ...(payload.effort ? { effort: String(payload.effort).trim() } : {}),
       });
     }
     // 与 claude/codex 一致：先渲染"来自指挥的指令"用户气泡（渲染端仅对带
@@ -1583,6 +1721,8 @@ function setupCodebuddyCliHandlers({
     listProjectSessions: (cwd) => Promise.resolve(listCodebuddySessionsForOrchestration(cwd)),
     runProgrammaticQuery: runCodebuddyAgentQueryProgrammatic,
     getRuntimeState: getCodebuddyOrchestrationRuntimeState,
+    getModelCatalog: getCodebuddyOrchestrationModelCatalog,
+    getSessionPreference: getCodebuddyOrchestrationSessionPreference,
     // codebuddy 无 SQLite 扫描绑定认领链路（扫描池 resume 恒可行：CLI -r resume
     // 与 transcript 文件一一对应），claim 直接放行
     claimSession: async () => ({ ok: true }),

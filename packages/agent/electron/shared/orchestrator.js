@@ -43,6 +43,24 @@ const ORCH_REPORT_MAX_ATTEMPTS = 3
 const ORCH_DISPATCH_QUEUE_LIMIT = 5
 // 图片附件上限（beta.36）：防滥用（base64 体积放大，provider 侧转 dataUrl）
 const ORCH_IMAGE_ATTACH_LIMIT = 4
+// 编排统一思考强度阶梯（低 → 高）：跨 provider 精确匹配与临近夹紧基准（1.5.0）
+const ORCH_EFFORT_ORDER = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+const MODEL_TIER_ALIASES = Object.freeze(['haiku', 'sonnet', 'opus', 'fable'])
+
+let _modelControlEnabledGetter = null
+function setModelControlEnabledGetterForTest(fn) {
+  _modelControlEnabledGetter = typeof fn === 'function' ? fn : null
+}
+function isModelControlEnabled() {
+  if (_modelControlEnabledGetter) {
+    try { return Boolean(_modelControlEnabledGetter()) } catch (_) { return true }
+  }
+  try {
+    return require('../settingsFacade').getOrchestrationModelControlEnabled()
+  } catch (_) {
+    return true
+  }
+}
 
 // —— provider 表：从主进程注册项派生（P0.5c；指南 4.5 / H7）——
 // 参与编排的 provider = 注册项带 orchestration 声明的那些。PROVIDERS 与
@@ -188,6 +206,8 @@ const REQUIRED_DEPS = ['listProjectSessions', 'runProgrammaticQuery', 'getRuntim
  *        与 provider 侧 DELETE_SESSION 同一清理链路，内建三家均已注入）
  * @param {Function} [dep.peekRunRouting]     (chatKey) => object|null   运行路由快照（仅 SDK 型注入，
  *        用于 run 归属判定；其它 provider 缺省时跳过该判定）
+ * @param {Function} [dep.getModelCatalog]    () => Promise<object|null>|object|null  当前激活渠道可选模型与档位目录（1.5.0）
+ * @param {Function} [dep.getSessionPreference] (chatKey, meta?) => Promise<object|null>|object|null  会话持久化模型/思考强度偏好（1.5.0）
  */
 function registerOrchestratorProvider(provider, dep) {
   if (!provider || !dep) return
@@ -852,9 +872,275 @@ function formatOrchReport(items, stillRunning) {
   return `【编排汇报】以下 ${items.length} 个子会话本轮已结束，结果可能相互关联，请通盘考虑后再决定下一步（验收/追问/派发新任务）：\n${lines.join('\n')}${runningLine}`
 }
 
+// —— 模型与思考强度解析（1.5.0，零硬编码，按目标激活渠道动态校验）——
+
+function normalizeEffortList(values) {
+  if (!Array.isArray(values)) return null
+  const out = []
+  for (const item of values) {
+    const id = String(typeof item === 'string' ? item : (item?.id ?? item?.value ?? '')).trim().toLowerCase()
+    if (id && ORCH_EFFORT_ORDER.includes(id) && !out.includes(id)) out.push(id)
+  }
+  return out
+}
+
+function normalizeModelCatalog(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const defaultModel = String(raw.defaultModel ?? raw.model ?? '').trim()
+  const tierModels = {}
+  if (raw.tierModels && typeof raw.tierModels === 'object') {
+    for (const tier of MODEL_TIER_ALIASES) {
+      const id = String(raw.tierModels[tier] || '').trim()
+      if (id) tierModels[tier] = id
+    }
+  }
+  const models = []
+  const byId = new Map()
+  const pushModel = (entry) => {
+    const isObj = entry && typeof entry === 'object'
+    const id = String(isObj ? (entry.id ?? entry.model ?? entry.value ?? '') : (entry ?? '')).trim()
+    if (!id) return
+    const existing = byId.get(id)
+    const efforts = isObj && entry.efforts !== undefined
+      ? normalizeEffortList(entry.efforts)
+      : null
+    const supportsEffort = isObj && typeof entry.supportsEffort === 'boolean' ? entry.supportsEffort : undefined
+    if (existing) {
+      if (efforts !== null && existing.efforts === null) existing.efforts = efforts
+      if (supportsEffort !== undefined && existing.supportsEffort === undefined) existing.supportsEffort = supportsEffort
+      return
+    }
+    const normalized = {
+      id,
+      ...(efforts !== null ? { efforts } : { efforts: null }),
+      ...(supportsEffort !== undefined ? { supportsEffort } : {}),
+    }
+    byId.set(id, normalized)
+    models.push(normalized)
+  }
+  if (defaultModel) pushModel(defaultModel)
+  if (Array.isArray(raw.models)) {
+    for (const item of raw.models) pushModel(item)
+  }
+  for (const tier of MODEL_TIER_ALIASES) {
+    if (tierModels[tier]) pushModel(tierModels[tier])
+  }
+  const providerEfforts = raw.efforts !== undefined ? normalizeEffortList(raw.efforts) : null
+  const supportsEffort = typeof raw.supportsEffort === 'boolean'
+    ? raw.supportsEffort
+    : (providerEfforts !== null && providerEfforts.length === 0 ? false : undefined)
+  return {
+    defaultModel,
+    models,
+    efforts: providerEfforts,
+    tierModels,
+    ...(supportsEffort !== undefined ? { supportsEffort } : {}),
+    ...(raw.dynamic === true ? { dynamic: true } : {}),
+  }
+}
+
+async function readProviderModelCatalog(rt) {
+  if (typeof rt?.getModelCatalog !== 'function') return null
+  try {
+    return normalizeModelCatalog(await rt.getModelCatalog())
+  } catch (_) {
+    return null
+  }
+}
+
+async function readSessionPreference(rt, chatKey, meta = null) {
+  if (!chatKey || typeof rt?.getSessionPreference !== 'function') return null
+  try {
+    const pref = await rt.getSessionPreference(chatKey, meta)
+    if (!pref || typeof pref !== 'object') return null
+    const model = String(pref.model || '').trim()
+    const effort = String(pref.effort ?? pref.reasoningEffort ?? pref.thoughtLevel ?? '').trim().toLowerCase()
+    const modelTier = String(pref.modelTier || '').trim().toLowerCase()
+    if (!model && !effort && !modelTier) return null
+    return {
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(modelTier ? { modelTier } : {}),
+    }
+  } catch (_) {
+    return null
+  }
+}
+
+function formatModelControlForList(catalog) {
+  if (!catalog) return null
+  if (!catalog.models.length && !catalog.defaultModel && catalog.dynamic !== true) return null
+  const models = catalog.models.map((item) => ({
+    id: item.id,
+    ...(Array.isArray(item.efforts) && item.efforts.length ? { efforts: item.efforts } : {}),
+    ...(item.supportsEffort === false ? { supportsEffort: false } : {}),
+  }))
+  return {
+    defaultModel: catalog.defaultModel || (models[0]?.id || ''),
+    models,
+    ...(Array.isArray(catalog.efforts) && catalog.efforts.length ? { efforts: catalog.efforts } : {}),
+    ...(catalog.supportsEffort === false ? { supportsEffort: false } : {}),
+    ...(catalog.dynamic === true ? { dynamic: true } : {}),
+  }
+}
+
+function findTierForModel(tierModels, modelId) {
+  if (!tierModels || !modelId) return ''
+  const target = String(modelId).trim().toLowerCase()
+  for (const tier of MODEL_TIER_ALIASES) {
+    if (tierModels[tier] && tierModels[tier].toLowerCase() === target) return tier
+  }
+  return ''
+}
+
+function resolveOrchestrationModel(requestedModel, catalog, provider) {
+  const raw = String(requestedModel || '').trim()
+  if (!raw) return { model: '', modelTier: '', modelEntry: null }
+  // provider 未注入目录或声明 dynamic（如 AGY 账号模式尚未协商能力）：向前兼容直通
+  if (!catalog) return { model: raw, modelTier: '', modelEntry: null }
+  if (!catalog.models.length) {
+    if (catalog.dynamic === true) return { model: raw, modelTier: '', modelEntry: null }
+    return {
+      error: `目标 ${provider} 当前激活渠道未添加任何可用模型，无法指定模型 "${raw}"`,
+      candidates: [],
+    }
+  }
+  const lower = raw.toLowerCase()
+  // 1) 精确匹配（忽略大小写）
+  const exact = catalog.models.find((m) => m.id.toLowerCase() === lower)
+  if (exact) {
+    return {
+      model: exact.id,
+      modelTier: findTierForModel(catalog.tierModels, exact.id),
+      modelEntry: exact,
+    }
+  }
+  // 2) 档位别名（haiku / sonnet / opus / fable）
+  if (MODEL_TIER_ALIASES.includes(lower)) {
+    const mapped = catalog.tierModels?.[lower]
+    if (mapped) {
+      const entry = catalog.models.find((m) => m.id.toLowerCase() === mapped.toLowerCase()) || { id: mapped, efforts: null }
+      return { model: entry.id, modelTier: lower, modelEntry: entry }
+    }
+    if (orchestrationOf(provider)?.supportsTierAliases) {
+      const label = getProvider(provider)?.displayName || provider
+      return {
+        error: `${label} 当前激活渠道未映射 "${lower}" 档位模型`,
+        candidates: catalog.models.map((m) => m.id),
+      }
+    }
+  }
+  // 3) 唯一子串/短名匹配（忽略大小写）
+  const partial = catalog.models.filter((m) => m.id.toLowerCase().includes(lower))
+  if (partial.length === 1) {
+    return {
+      model: partial[0].id,
+      modelTier: findTierForModel(catalog.tierModels, partial[0].id),
+      modelEntry: partial[0],
+    }
+  }
+  if (partial.length > 1) {
+    return {
+      error: `模型简称 "${raw}" 在 ${provider} 渠道命中多个候选（歧义），请传完整模型 ID`,
+      candidates: partial.map((m) => m.id),
+    }
+  }
+  return {
+    error: `模型 "${raw}" 不在 ${provider} 当前激活渠道已添加的模型列表中`,
+    candidates: catalog.models.map((m) => m.id),
+  }
+}
+
+function clampEffortToAllowed(requested, allowed) {
+  const targetRank = ORCH_EFFORT_ORDER.indexOf(requested)
+  let best = ''
+  let bestDist = Infinity
+  for (const candidate of allowed) {
+    const rank = ORCH_EFFORT_ORDER.indexOf(candidate)
+    if (rank < 0) continue
+    const dist = Math.abs(rank - targetRank)
+    if (dist < bestDist || (dist === bestDist && rank > ORCH_EFFORT_ORDER.indexOf(best))) {
+      best = candidate
+      bestDist = dist
+    }
+  }
+  return best
+}
+
+function resolveOrchestrationEffort(requestedEffort, { modelEntry = null, catalog = null } = {}) {
+  const raw = String(requestedEffort || '').trim().toLowerCase()
+  if (!raw) return { effort: '', note: '' }
+  if (!ORCH_EFFORT_ORDER.includes(raw)) {
+    return {
+      error: `无效的思考强度 "${requestedEffort}"；合法词表：${ORCH_EFFORT_ORDER.join(' / ')}`,
+    }
+  }
+  if (modelEntry?.supportsEffort === false) {
+    return {
+      effort: '',
+      ignored: true,
+      note: `目标模型不支持思考强度设置，已忽略 effort="${raw}" 并照常派发`,
+    }
+  }
+  let allowed = null
+  if (Array.isArray(modelEntry?.efforts)) {
+    if (modelEntry.efforts.length === 0) {
+      return {
+        effort: '',
+        ignored: true,
+        note: `目标模型不支持思考强度设置，已忽略 effort="${raw}" 并照常派发`,
+      }
+    }
+    allowed = modelEntry.efforts
+  } else if (catalog?.supportsEffort === false) {
+    return {
+      effort: '',
+      ignored: true,
+      note: `目标渠道不支持思考强度设置，已忽略 effort="${raw}" 并照常派发`,
+    }
+  } else if (Array.isArray(catalog?.efforts)) {
+    if (catalog.efforts.length === 0) {
+      return {
+        effort: '',
+        ignored: true,
+        note: `目标渠道不支持思考强度设置，已忽略 effort="${raw}" 并照常派发`,
+      }
+    }
+    allowed = catalog.efforts
+  }
+  // 未知新模型或未声明档位清单：向前兼容直通归一化后的标准值
+  if (!allowed) return { effort: raw, note: '' }
+  if (allowed.includes(raw)) return { effort: raw, note: '' }
+  const clamped = clampEffortToAllowed(raw, allowed)
+  if (!clamped) {
+    return {
+      effort: '',
+      ignored: true,
+      note: `目标模型未提供可用的思考强度档位，已忽略 effort="${raw}" 并照常派发`,
+    }
+  }
+  return {
+    effort: clamped,
+    clamped: true,
+    note: `目标模型不支持 effort="${raw}"，已自动夹紧为 "${clamped}"（支持：${allowed.join('/')}）`,
+  }
+}
+
+function modelSelectionPayload(provider, { model = '', effort = '', modelTier = '' } = {}) {
+  const spec = orchestrationOf(provider)
+  const out = {}
+  if (model) out.model = model
+  if (effort) {
+    out.effort = effort
+    if (spec?.effortPayloadField) out[spec.effortPayloadField] = effort
+  }
+  if (modelTier && spec?.tierPayloadField) out[spec.tierPayloadField] = modelTier
+  return out
+}
+
 // —— 会话排队（beta.33）：when_busy:"queue" 的派发指令 FIFO，turn done 自动发下一条 ——
 
-const dispatchQueues = new Map() // chatKey -> Array<{prompt, runMode, imagePaths, by, notifyDone, queuedAt}>
+const dispatchQueues = new Map() // chatKey -> Array<{prompt, runMode, imagePaths, model, effort, modelTier, by, notifyDone, queuedAt}>
 
 /** turn 结束时消费队首：目标空闲则立即发送下一条（链式——该 turn 的 done 再消费下一条）。 */
 async function drainDispatchQueue(chatKey) {
@@ -874,11 +1160,17 @@ async function drainDispatchQueue(chatKey) {
   if (state?.running && !state.resultReceived) return
   const item = queue.shift()
   if (queue.length === 0) dispatchQueues.delete(chatKey)
+  const applyQueuedModelControl = isModelControlEnabled()
+  const modelFields = applyQueuedModelControl
+    ? modelSelectionPayload(entry.provider, item)
+    : {}
   rt.log(`${entry.provider}:orchestrate-queue-dispatch`, {
     commander: item.by,
     targetChatKey: chatKey,
     promptChars: String(item.prompt).length,
     ...(Array.isArray(item.imagePaths) && item.imagePaths.length ? { imageCount: item.imagePaths.length } : {}),
+    ...(modelFields.model ? { model: modelFields.model } : {}),
+    ...(modelFields.effort ? { effort: modelFields.effort } : {}),
     remaining: queue.length,
   })
   const launchErr = await launchQueryWithStartupWindow(rt, entry.provider, {
@@ -886,6 +1178,7 @@ async function drainDispatchQueue(chatKey) {
     cwd: entry.cwd || '',
     sessionId: chatKey,
     ...runModePayload(entry.provider, item.runMode || defaultRunMode(entry.provider)),
+    ...modelFields,
     ...(Array.isArray(item.imagePaths) && item.imagePaths.length ? { imagePaths: item.imagePaths } : {}),
     _orchestration: {
       by: item.by,
@@ -977,7 +1270,9 @@ function textResult(text, isError = false) {
   return { content: [{ type: 'text', text: String(text) }], isError }
 }
 
-function sessionBrief(s, state) {
+function sessionBrief(s, state, pref = null) {
+  const model = String(state?.model || pref?.model || s.model || '').trim()
+  const effort = String(state?.effort || pref?.effort || s.effort || '').trim()
   return {
     title: s.title || '(未命名)',
     chatKeyTail: String(s.chatKey || '').slice(-8),
@@ -985,6 +1280,8 @@ function sessionBrief(s, state) {
     resumeAllowed: s.resumeAllowed !== false,
     updatedAt: s.updatedAt || 0,
     fileSizeBytes: s.fileSize || 0,
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
   }
 }
 
@@ -1001,18 +1298,24 @@ async function toolListSessions(args) {
   // 跨 provider，带项目标注）。这些会话可直接作为 orchestrate_send 目标
   // （send 解析池自动含登记表），实现跨项目指挥。
   if (args?.recent === true) {
-    const lines = [...orchestratedTargets.values()].map(e => {
+    const entries = [...orchestratedTargets.values()]
+    const lines = await Promise.all(entries.map(async (e) => {
       let state = null
-      try { state = resolveDeps(e.provider).getRuntimeState(e.chatKey) } catch (_) {}
+      let pref = null
+      try {
+        const targetRt = resolveDeps(e.provider)
+        state = targetRt.getRuntimeState(e.chatKey)
+        pref = await readSessionPreference(targetRt, e.chatKey, e)
+      } catch (_) {}
       return {
-        ...sessionBrief({ ...e, fileSize: e.fileSizeBytes }, state),
+        ...sessionBrief({ ...e, fileSize: e.fileSizeBytes }, state, pref),
         // 跨项目列表 title 可能撞名（不同项目同名会话），带完整 chatKey 保精确引用
         chatKey: e.chatKey,
         provider: e.provider,
         project: e.projectName,
         cwd: e.cwd,
       }
-    })
+    }))
     return textResult(JSON.stringify({ scope: 'recent-orchestrated', cwd: this.cwd, count: lines.length, sessions: lines }))
   }
   const rt = resolveDeps(rp.provider)
@@ -1021,8 +1324,22 @@ async function toolListSessions(args) {
   // 上下文时不隔离，退化为全局视图）。send 解析池仍全局，与列表不必一一对应。
   const commanderKey = this.commander?.chatKey || ''
   const sessions = await resolveSessionPool(this.cwd, rp.provider, { commanderKey })
-  const lines = sessions.map(s => sessionBrief(s, rt.getRuntimeState(s.chatKey)))
-  return textResult(JSON.stringify({ provider: rp.provider, cwd: this.cwd, count: lines.length, sessions: lines }))
+  const lines = await Promise.all(sessions.map(async (s) => {
+    const state = rt.getRuntimeState(s.chatKey)
+    const pref = await readSessionPreference(rt, s.chatKey, s)
+    return sessionBrief(s, state, pref)
+  }))
+  const allowModelControl = isModelControlEnabled() && this.allowWrite !== false
+  const modelControl = allowModelControl
+    ? formatModelControlForList(await readProviderModelCatalog(rt))
+    : null
+  return textResult(JSON.stringify({
+    provider: rp.provider,
+    cwd: this.cwd,
+    count: lines.length,
+    sessions: lines,
+    ...(modelControl ? { modelControl } : {}),
+  }))
 }
 
 async function toolSend(args) {
@@ -1073,6 +1390,68 @@ async function toolSend(args) {
   const runModeMapping = mapOrchestrationRunMode(provider, runMode)
   if (runModeMapping.error) return textResult(runModeMapping.error, true)
   const matched = resolved.matched
+
+  // 1.5.0 模型与思考强度控制：必须在 matchSessionWithFallback 确定最终 provider 后执行。
+  // 开关关闭时即便调用方因旧缓存（如 AGY Lazy schema 缓存窗口期）仍传了 model/effort，
+  // 也静默忽略并在返回里说明，绝不报错阻断或偷渡切模型。
+  const modelControlEnabled = isModelControlEnabled()
+  const rawRequestedModel = args?.model !== undefined && args?.model !== null ? String(args.model).trim() : ''
+  const rawRequestedEffort = args?.effort !== undefined && args?.effort !== null ? String(args.effort).trim() : ''
+  const hasModelControlArgs = Boolean(rawRequestedModel || rawRequestedEffort)
+  let ignoredModelControlNote = ''
+  let resolvedModelSelection = { model: '', effort: '', modelTier: '' }
+  let appliedModelInfo = null
+  let existingSessionPref = null
+
+  if (hasModelControlArgs && !modelControlEnabled) {
+    ignoredModelControlNote = '设置中已关闭“允许编排指定模型与思考强度”，已忽略 model/effort 参数并沿用目标会话原配置'
+  } else if (hasModelControlArgs && modelControlEnabled) {
+    const catalog = await readProviderModelCatalog(rt)
+    const modelRes = resolveOrchestrationModel(rawRequestedModel, catalog, provider)
+    if (modelRes.error) {
+      return textResult(JSON.stringify({
+        error: modelRes.error,
+        provider,
+        ...(Array.isArray(modelRes.candidates) ? { candidates: modelRes.candidates } : {}),
+        hint: '请先调用 orchestrate_list_sessions 查看目标 provider 的 modelControl.models，并从中选择可用模型',
+      }), true)
+    }
+    let effectiveModelEntry = modelRes.modelEntry
+    if (!effectiveModelEntry && catalog?.models?.length) {
+      if (!matched.error && matched.session) {
+        existingSessionPref = await readSessionPreference(rt, matched.session.chatKey, matched.session)
+        const existingState = rt.getRuntimeState(matched.session.chatKey)
+        const activeId = String(existingState?.model || existingSessionPref?.model || matched.session.model || catalog.defaultModel || '').trim()
+        if (activeId) {
+          effectiveModelEntry = catalog.models.find((m) => m.id.toLowerCase() === activeId.toLowerCase()) || null
+        }
+      } else if (catalog.defaultModel) {
+        effectiveModelEntry = catalog.models.find((m) => m.id.toLowerCase() === catalog.defaultModel.toLowerCase()) || null
+      }
+    }
+    const effortRes = resolveOrchestrationEffort(rawRequestedEffort, { modelEntry: effectiveModelEntry, catalog })
+    if (effortRes.error) {
+      return textResult(JSON.stringify({
+        error: effortRes.error,
+        provider,
+        supportedEfforts: ORCH_EFFORT_ORDER,
+      }), true)
+    }
+    resolvedModelSelection = {
+      model: modelRes.model || '',
+      effort: effortRes.effort || '',
+      modelTier: modelRes.modelTier || '',
+    }
+    appliedModelInfo = {
+      ...(resolvedModelSelection.model ? { model: resolvedModelSelection.model } : {}),
+      ...(resolvedModelSelection.effort ? { effort: resolvedModelSelection.effort } : {}),
+      ...(effortRes.ignored ? { effort: null } : {}),
+      ...(effortRes.note ? { note: effortRes.note } : {}),
+    }
+  }
+
+  const selectionPayload = modelSelectionPayload(provider, resolvedModelSelection)
+
   if (matched.error) {
     // create:true —— 目标不存在时按给定名称新建会话（worker 按需扩张，beta.29）。
     // 双 provider 同构：新会话 = 全新 chatKey 走程序化 query（与 UI 新建首条消息
@@ -1098,6 +1477,8 @@ async function toolSend(args) {
         title: name,
         promptChars: String(prompt).length,
         runMode,
+        ...(selectionPayload.model ? { model: selectionPayload.model } : {}),
+        ...(selectionPayload.effort ? { effort: selectionPayload.effort } : {}),
         ...(explicitCreate ? {} : { autoCreated: true, reason: matched.error }),
       })
       const launchErr = await launchQueryWithStartupWindow(rt, provider, {
@@ -1105,6 +1486,7 @@ async function toolSend(args) {
         cwd: this.cwd,
         sessionId: chatKey,
         ...runModePayload(provider, runMode),
+        ...selectionPayload,
         ...(imagePaths.length ? { imagePaths } : {}),
         // transcript 落会话名标签：扫描提取标题即用户可读名（与 UI 建会话一致，
         // codex 侧标题提取最优先读该标签——sessionTitleUtils 双端已实现）
@@ -1121,6 +1503,8 @@ async function toolSend(args) {
         sent: true,
         created: true,
         ...(explicitCreate ? {} : { autoCreated: true, note: `${matched.error}；无近似会话，已按该名称自动新建并派发` }),
+        ...(ignoredModelControlNote ? { modelControlNote: ignoredModelControlNote, ...(explicitCreate ? { note: ignoredModelControlNote } : {}) } : {}),
+        ...(appliedModelInfo ? { applied: appliedModelInfo } : {}),
         provider,
         target: { title: name, chatKeyTail: String(chatKey).slice(-8) },
         hint: '已按该名称新建会话并注入指令，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询，默认完成后会自动推送汇报'
@@ -1165,6 +1549,29 @@ async function toolSend(args) {
           hint: '请改用 when_busy:"queue" 排队（本轮结束后自动发送），或等待目标完成后由完成推送汇报',
         }), true)
       }
+      // 1.5.0：运行中插队若要求切换与当前运行不同的模型或思考强度，拒绝并提示改用 queue
+      // （Claude 侧 model 变更会触发 runtimeChanged → replace 中止旧查询，破坏不打断插队语义）
+      if (modelControlEnabled && (resolvedModelSelection.model || resolvedModelSelection.effort)) {
+        if (!existingSessionPref) {
+          existingSessionPref = await readSessionPreference(rt, target.chatKey, target)
+        }
+        const runningModel = String(state?.model || existingSessionPref?.model || '').trim()
+        const runningEffort = String(state?.effort || existingSessionPref?.effort || '').trim().toLowerCase()
+        const modelDiffers = Boolean(
+          resolvedModelSelection.model
+          && (!runningModel || runningModel.toLowerCase() !== resolvedModelSelection.model.toLowerCase()),
+        )
+        const effortDiffers = Boolean(
+          resolvedModelSelection.effort
+          && (!runningEffort || runningEffort !== resolvedModelSelection.effort.toLowerCase()),
+        )
+        if (modelDiffers || effortDiffers) {
+          return textResult(JSON.stringify({
+            error: '运行中插队（when_busy:"interrupt"）不支持切换模型或思考强度（修改运行配置会中止当前查询）',
+            hint: '请改用 when_busy:"queue" 排队（本轮结束后自动以新模型/思考强度发送下一轮），或省略 model/effort 参数插队',
+          }), true)
+        }
+      }
       let peek = null
       try { peek = rt.peekRunRouting ? rt.peekRunRouting(target.chatKey) : null } catch (err) {
         peek = { action: 'error', error: err?.message || String(err) }
@@ -1203,7 +1610,14 @@ async function toolSend(args) {
           hint: '该会话积压任务过多，建议换一个空闲会话或用 create 新建 worker',
         }), true)
       }
-      queue.push({ prompt, runMode, imagePaths, by: this.commander?.chatKey || '', notifyDone: args?.notify !== false, queuedAt: Date.now() })
+      queue.push({
+        prompt, runMode, imagePaths, by: this.commander?.chatKey || '',
+        ...(resolvedModelSelection.model ? { model: resolvedModelSelection.model } : {}),
+        ...(resolvedModelSelection.effort ? { effort: resolvedModelSelection.effort } : {}),
+        ...(resolvedModelSelection.modelTier ? { modelTier: resolvedModelSelection.modelTier } : {}),
+        notifyDone: args?.notify !== false,
+        queuedAt: Date.now(),
+      })
       dispatchQueues.set(target.chatKey, queue)
       // 刷新登记行：面板摘要显示最新（排队中的）任务；推送跟随最新指挥官
       recordOrchestratedTarget({
@@ -1225,12 +1639,16 @@ async function toolSend(args) {
         targetChatKey: target.chatKey,
         position: queue.length,
         promptChars: String(prompt).length,
+        ...(resolvedModelSelection.model ? { model: resolvedModelSelection.model } : {}),
+        ...(resolvedModelSelection.effort ? { effort: resolvedModelSelection.effort } : {}),
       })
       return textResult(JSON.stringify({
         queued: true,
         position: queue.length,
         provider,
         ...(crossNote ? { crossProvider: crossNote } : {}),
+        ...(ignoredModelControlNote ? { note: ignoredModelControlNote } : {}),
+        ...(appliedModelInfo ? { applied: appliedModelInfo } : {}),
         target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
         hint: `指令已排入队列第 ${queue.length} 位，目标会话当前轮结束后自动按序发送；orchestrate_status 可查队列长度，orchestrate_stop 会连带清空该会话队列`,
       }))
@@ -1256,6 +1674,8 @@ async function toolSend(args) {
     ...(targetCwd !== this.cwd ? { targetCwd } : {}),
     promptChars: String(prompt).length,
     runMode,
+    ...(selectionPayload.model ? { model: selectionPayload.model } : {}),
+    ...(selectionPayload.effort ? { effort: selectionPayload.effort } : {}),
     ...(interruptMode ? { interrupt: interruptMode } : {}),
   })
 
@@ -1270,6 +1690,7 @@ async function toolSend(args) {
     sessionId: target.chatKey,
     // 按目标注册声明映射为 runMode/permissionMode；不声明执行模式的 provider 不添加字段。
     ...runModePayload(provider, runMode),
+    ...(interruptMode === 'stream-input' ? {} : selectionPayload),
     ...(imagePaths.length ? { imagePaths } : {}),
     _orchestration: {
       by: this.commander?.chatKey || '',
@@ -1317,6 +1738,8 @@ async function toolSend(args) {
       ...(interruptMode === 'stream-input' ? { interrupted: true, mode: 'stream-input' } : {}),
       provider,
       ...(crossNote ? { crossProvider: crossNote } : {}),
+      ...(ignoredModelControlNote ? { note: ignoredModelControlNote } : {}),
+      ...(appliedModelInfo ? { applied: appliedModelInfo } : {}),
       target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
       hint: interruptNote || '指令已注入，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询，默认完成后会自动推送汇报',
     }))
@@ -1329,8 +1752,10 @@ async function toolSend(args) {
     ...(interruptMode === 'stream-input' ? { interrupted: true, mode: 'stream-input' } : {}),
     provider,
     ...(crossNote ? { crossProvider: crossNote } : {}),
+    ...(ignoredModelControlNote ? { note: ignoredModelControlNote } : {}),
+    ...(appliedModelInfo ? { applied: appliedModelInfo } : {}),
     target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
-    ...(interruptNote ? { note: interruptNote } : {}),
+    ...(interruptNote ? { note: ignoredModelControlNote ? `${interruptNote}；${ignoredModelControlNote}` : interruptNote } : {}),
     wait: result,
   }))
 }
@@ -1357,15 +1782,23 @@ async function toolStatus(args) {
     }
     list = [matched.session]
   }
-  const lines = list.map(s => {
+  const lines = await Promise.all(list.map(async (s) => {
     const state = rt.getRuntimeState(s.chatKey)
+    const pref = await readSessionPreference(rt, s.chatKey, s)
     const queue = dispatchQueues.get(s.chatKey)
     return {
-      ...sessionBrief(s, state),
+      ...sessionBrief(s, state, pref),
       ...(queue && queue.length ? { queuedDispatches: queue.length } : {}),
-      state: state ? { runId: state.runId, resultReceived: Boolean(state.resultReceived), model: state.model || '' } : null,
+      state: state
+        ? {
+            runId: state.runId,
+            resultReceived: Boolean(state.resultReceived),
+            model: state.model || pref?.model || '',
+            ...(state.effort || pref?.effort ? { effort: state.effort || pref?.effort || '' } : {}),
+          }
+        : null,
     }
-  })
+  }))
   return textResult(JSON.stringify({ provider, sessions: lines }))
 }
 
@@ -1623,7 +2056,7 @@ function providerCatalogText() {
   return { ids, legend, imageIds, runModeIds, interruptIds, runModeNotes }
 }
 
-function buildToolSpecs() {
+function buildToolSpecs({ modelControlEnabled = isModelControlEnabled() } = {}) {
   const zz = z()
   const catalog = providerCatalogText()
   const sessionParam = zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）')
@@ -1633,11 +2066,18 @@ function buildToolSpecs() {
   const runModeChoices = runModeValues()
   const runModeParam = zz.enum(runModeChoices.length ? runModeChoices : ['none']).optional()
     .describe(`仅 ${catalog.runModeIds} provider，默认 ${defaultRunMode()}；未传时取目标 provider 默认；跨 provider 的 auto/edit_automatically、ask_before_edits、plan（兼容旧别名 accept-edits）按目标注册声明映射`)
+  const modelParam = zz.string().optional()
+    .describe('可选：为目标会话指定模型（新建或切换，并保存为该会话偏好）。须从 orchestrate_list_sessions 返回的 modelControl.models 中选择（支持唯一短名，不支持的会报错并返回候选）。不传则沿用目标会话当前模型')
+  const effortParam = zz.string().optional()
+    .describe('可选：思考强度（minimal/low/medium/high/xhigh/max/ultra，不区分大小写）。目标模型不支持该档时自动夹紧到最接近档位；目标渠道不支持时忽略并照常派发，返回中注明实际生效值')
   const interruptClause = (tail) => (catalog.interruptIds
     ? `；interrupt：仅 ${catalog.interruptIds}${tail}`
     : '。')
   const runModeClause = catalog.runModeNotes
     ? `run_mode（仅 ${catalog.runModeIds}：${catalog.runModeNotes}）、`
+    : ''
+  const modelControlClause = modelControlEnabled
+    ? 'model / effort（可选：从 list_sessions 的 modelControl.models 指定模型与思考强度并保存为目标会话偏好）、'
     : ''
 
   return [
@@ -1663,7 +2103,7 @@ function buildToolSpecs() {
       name: 'orchestrate_send',
       description: '向另一个会话注入一条用户消息（底层调用，无需切换界面；目标会话 UI 会实时展示执行过程）。' +
         '目标可为跨项目会话（list_sessions 里带 project/cwd 标注的会话可直接发送，transcript 落在目标项目）。' +
-        `参数：session（标题或 chatKey 尾号）、prompt（完整指令文本）、${runModeClause}` +
+        `参数：session（标题或 chatKey 尾号）、prompt（完整指令文本）、${runModeClause}${modelControlClause}` +
         `create（目标不存在且无近似会话时自动以 session 为名新建会话并直接派发，${catalog.ids} 均支持，适合为新任务开新 worker；多命中歧义时报错并列出候选，需精确引用）` +
         'wait（默认 false 立即返回；true 则阻塞到目标会话本轮完成）、timeout_seconds（wait 模式超时，默认 1800）、' +
         'notify（默认 true：目标完成后自动推送汇报到本会话，多个子会话完成会合并成一条，无需轮询）、' +
@@ -1676,6 +2116,7 @@ function buildToolSpecs() {
         session: zz.string().describe('目标会话：标题（完整或唯一前缀/简称）或 chatKey 尾号（≥6 位）；create:true 时为新会话名称'),
         prompt: zz.string().min(1).describe('要注入的完整指令文本'),
         run_mode: runModeParam,
+        ...(modelControlEnabled ? { model: modelParam, effort: effortParam } : {}),
         create: zz.boolean().optional().describe('默认 false；目标不存在且无近似会话时会自动新建并派发（返回 autoCreated），多命中歧义时仍报错需精确引用；显式传 true 强制按新建处理'),
         wait: zz.boolean().optional().describe('默认 false；true 时阻塞等待目标会话本轮完成'),
         timeout_seconds: timeoutParam,
@@ -1741,7 +2182,7 @@ function inProcessMcpProvider() {
   return PROVIDERS.find((id) => orchestrationOf(id)?.inProcessMcp === true) || defaultProvider()
 }
 
-function buildOrchestratorInstructions({ provider = defaultProvider(), allowWrite = true } = {}) {
+function buildOrchestratorInstructions({ provider = defaultProvider(), allowWrite = true, modelControlEnabled } = {}) {
   const displayNameOf = (id) => orchestrationOf(id)?.displayName || id
   const selfLabel = displayNameOf(provider || defaultProvider())
   const providerNames = PROVIDERS.length ? PROVIDERS.map(displayNameOf).join(' / ') : (selfLabel || '已注册 Provider')
@@ -1750,9 +2191,16 @@ function buildOrchestratorInstructions({ provider = defaultProvider(), allowWrit
       '为防止递归编排仅开放 orchestrate_list_sessions 与 orchestrate_status 只读状态查询，写操作工具已禁用。' +
       '请直接完成被派发的本会话任务，不要尝试递归派发其他 MindCraft 会话。'
   }
+  const mcEnabled = typeof modelControlEnabled === 'boolean' ? modelControlEnabled : isModelControlEnabled()
+  const modelControlLines = mcEnabled
+    ? '\n- 模型与思考强度按需选用：先从 orchestrate_list_sessions 的 modelControl 查看目标 Provider 当前渠道可用模型，勿臆造清单外模型名。' +
+      '\n- 降本提速：打包、格式化、门禁提交、简单查证等常规子任务，优先指定轻量/便宜模型配合 low/medium 思考强度。' +
+      '\n- 纠偏升级：当某子会话反复给出不理想结论或复杂排查受阻时，可在下次 orchestrate_send 指定更强模型或调高 effort（如 high/max）重试；切换后自动成为该会话偏好，后续无需重复传。'
+    : ''
   return `MindCraft 宿主会话编排工具（${ORCHESTRATOR_MCP_SERVER_NAME}）：在 MindCraft-Agent 桌面宿主中驱动同项目或跨项目的其他会话（支持 ${providerNames}）并行执行任务，目标会话在宿主侧栏与面板实时展示执行过程。\n` +
     '- 语义区分（重要）：当用户提到“开新会话 / 多开几个会话 / 开子会话并行处理 / 派发给其他会话 / 查看或停止其他会话”时，指的是通过本 MCP 编排 MindCraft 宿主会话（先 orchestrate_list_sessions 查看已有会话，再用 orchestrate_send 派发或传 create:true 按指定名称新建会话），而不是调用 CLI 内置的进程内子智能体（如 invoke_subagent / spawn_agent / Task），除非用户明确要求使用内置 subagent。\n' +
-    '- 推荐工作流：orchestrate_send 默认 wait:false 异步立即返回、notify:true 在子会话完成后自动攒批合并汇报回推到本指挥会话（无需轮询）；create:true 新建会话的 session 名称会作为用户级标题锁定；随时可用 orchestrate_status 查状态、orchestrate_stop 中止、orchestrate_rename_session 改名、orchestrate_delete_session（需 confirm:true）清理临时会话。'
+    '- 推荐工作流：orchestrate_send 默认 wait:false 异步立即返回、notify:true 在子会话完成后自动攒批合并汇报回推到本指挥会话（无需轮询）；create:true 新建会话的 session 名称会作为用户级标题锁定；随时可用 orchestrate_status 查状态、orchestrate_stop 中止、orchestrate_rename_session 改名、orchestrate_delete_session（需 confirm:true）清理临时会话。' +
+    modelControlLines
 }
 
 /**
@@ -1765,13 +2213,15 @@ function buildOrchestratorInstructions({ provider = defaultProvider(), allowWrit
 async function buildOrchestratorMcpServer({ cwd, commander, orchestrationDriven = false }) {
   const { createSdkMcpServer } = await loadAgentSdkSafe()
   const self = inProcessMcpProvider()
-  const ctx = { cwd, provider: self, commander: commander || { provider: self, chatKey: '' } }
-  const specs = buildToolSpecs().filter(t => !orchestrationDriven || !t.write)
+  const allowWrite = !orchestrationDriven
+  const mcEnabled = allowWrite && isModelControlEnabled()
+  const ctx = { cwd, provider: self, commander: commander || { provider: self, chatKey: '' }, allowWrite }
+  const specs = buildToolSpecs({ modelControlEnabled: mcEnabled }).filter(t => allowWrite || !t.write)
   return createSdkMcpServer({
     name: ORCHESTRATOR_MCP_SERVER_NAME,
     version: ORCHESTRATOR_MCP_VERSION,
     alwaysLoad: true,
-    instructions: buildOrchestratorInstructions({ provider: self, allowWrite: !orchestrationDriven }),
+    instructions: buildOrchestratorInstructions({ provider: self, allowWrite, modelControlEnabled: mcEnabled }),
     tools: specs.map(s => ({
       name: s.name,
       description: s.description,
@@ -1787,9 +2237,10 @@ async function buildOrchestratorMcpServer({ cwd, commander, orchestrationDriven 
 // env（ORCH_CTX）时写死，包含 provider/cwd/commander/allowWrite。
 
 /** zod shape -> JSON Schema（stdio tools/list 用）。失败的字段降级为 string。 */
-function toolSpecToJsonSchema(spec) {
+function toolSpecToJsonSchema(spec, { cacheKeySuffix = '' } = {}) {
   if (!_jsonSchemaCache) _jsonSchemaCache = new Map()
-  if (_jsonSchemaCache.has(spec.name)) return _jsonSchemaCache.get(spec.name)
+  const cacheKey = cacheKeySuffix ? `${spec.name}:${cacheKeySuffix}` : spec.name
+  if (_jsonSchemaCache.has(cacheKey)) return _jsonSchemaCache.get(cacheKey)
   const zz = z()
   const properties = {}
   const required = []
@@ -1806,18 +2257,21 @@ function toolSpecToJsonSchema(spec) {
     if (!isOptional) required.push(key)
   }
   const schema = { type: 'object', properties, ...(required.length ? { required } : {}) }
-  _jsonSchemaCache.set(spec.name, schema)
+  _jsonSchemaCache.set(cacheKey, schema)
   return schema
 }
 
-/** HTTP bridge __list_tools：JSON Schema 工具目录（按 allowWrite 过滤写工具）。 */
-function describeOrchestratorTools(allowWrite = true) {
-  return buildToolSpecs()
+/** HTTP bridge __list_tools：JSON Schema 工具目录（按 allowWrite 与模型控制开关过滤）。 */
+function describeOrchestratorTools(allowWrite = true, { modelControlEnabled } = {}) {
+  const mcEnabled = Boolean(allowWrite)
+    && (typeof modelControlEnabled === 'boolean' ? modelControlEnabled : isModelControlEnabled())
+  const cacheKeySuffix = mcEnabled ? 'mc1' : 'mc0'
+  return buildToolSpecs({ modelControlEnabled: mcEnabled })
     .filter(t => allowWrite || !t.write)
     .map(t => ({
       name: t.name,
       description: t.description,
-      inputSchema: toolSpecToJsonSchema(t),
+      inputSchema: toolSpecToJsonSchema(t, { cacheKeySuffix }),
     }))
 }
 
@@ -1832,6 +2286,7 @@ async function dispatchOrchestratorTool(tool, args, ctx) {
     cwd: ctx?.cwd || '',
     provider: ctx?.provider || defaultProvider(),
     commander: ctx?.commander || null,
+    allowWrite: ctx?.allowWrite !== false,
   })
   return bound(args || {})
 }
@@ -2122,5 +2577,13 @@ module.exports = {
     ORCH_IMAGE_ATTACH_LIMIT,
     getDispatchQueuesForTest: () => dispatchQueues,
     clearDispatchQueuesForTest: () => dispatchQueues.clear(),
+    // 模型与思考强度控制（1.5.0）
+    ORCH_EFFORT_ORDER,
+    setModelControlEnabledGetterForTest,
+    resolveOrchestrationModel,
+    resolveOrchestrationEffort,
+    normalizeModelCatalog,
+    formatModelControlForList,
+    modelSelectionPayload,
   },
 }

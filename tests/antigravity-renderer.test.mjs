@@ -1363,6 +1363,9 @@ test('live stream and transcript history render call_mcp_tool as MCP card, prese
   const orchestratorCardModule = await import(
     '../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs'
   )
+  const fileChangeDiffModule = await import(
+    '../packages/agent/src/components/agentCommon/utils/fileChangeDiff.mjs'
+  )
   const { component: ToolOrchestrator } = loadSfc(
     'packages/agent/src/components/agentCommon/components/messages/tools/ToolOrchestrator.vue',
     'agy-tool-orchestrator',
@@ -1376,6 +1379,7 @@ test('live stream and transcript history render call_mcp_tool as MCP card, prese
       '../ToolIcon.vue': { props: ['icon'], render() { return null } },
       '../ToolStatusBadge.vue': { props: ['status'], render() { return null } },
       '../../tools/toolMeta.js': { resolveToolMeta },
+      '../../utils/fileChangeDiff.mjs': fileChangeDiffModule,
       '../../utils/helpers.js': { buildDiffLinesEnhanced: () => [] },
       '../../utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool },
       './tools/orchestratorCard.mjs': orchestratorCardModule,

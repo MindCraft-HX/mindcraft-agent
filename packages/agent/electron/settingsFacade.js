@@ -315,6 +315,22 @@ function setOrchestrationEnabled(enabled) {
   _scheduleFlush();
 }
 
+/**
+ * 编排指定模型与思考强度开关（1.5.0）。默认开启：允许指挥会话在 orchestrate_send 中
+ * 按目标渠道已添加模型指定 model 与 effort；关闭后不暴露对应参数、忽略传入值、
+ * list_sessions 不返回可选模型目录。存 app.orchestrationModelControlEnabled，缺省 true。
+ */
+function getOrchestrationModelControlEnabled() {
+  const s = _getSection('app');
+  return typeof s.orchestrationModelControlEnabled === 'boolean' ? s.orchestrationModelControlEnabled : true;
+}
+
+function setOrchestrationModelControlEnabled(enabled) {
+  const s = _ensureSection('app');
+  s.orchestrationModelControlEnabled = Boolean(enabled);
+  _scheduleFlush();
+}
+
 function getLocale() {
   const s = _getSection('app');
   return s.locale || null;
@@ -438,6 +454,8 @@ module.exports = {
   setLocale,
   getOrchestrationEnabled,
   setOrchestrationEnabled,
+  getOrchestrationModelControlEnabled,
+  setOrchestrationModelControlEnabled,
   getTheme,
   setTheme,
   getCodexDefault,

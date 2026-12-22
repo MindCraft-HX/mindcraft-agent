@@ -22,7 +22,7 @@ const {
   setInstallingAntigravity,
 } = require('./antigravity/environment')
 const { getAntigravityCapabilities, probeAntigravityLoginStatus, logoutAntigravity } = require('./antigravity/cliCapabilities')
-const { checkAntigravityReadiness } = require('./antigravity/readiness')
+const { checkAntigravityReadiness, clearAntigravityEndpointCache } = require('./antigravity/readiness')
 const { AntigravityTransportManager, publicTransportError, buildAntigravityAcpEnv } = require('./antigravity/acpTransport')
 const { createCliExecutor } = require('./shared/cliExecutor')
 const { createAcpSessionTransformer, permissionRequestToEvent } = require('./antigravity/acpSessionTransform')
@@ -31,6 +31,7 @@ const {
   getAntigravityTranscriptPath,
   readAntigravityHistory,
 } = require('./antigravity/historyReader')
+const { getAntigravityContextWindowForModel } = require('./antigravity/usageNormalizer')
 const { createAntigravityPanelStateStore } = require('./antigravity/panelState')
 const { ANTIGRAVITY_CHANNELS } = require('./antigravity/channels')
 const { defaultAntigravityRuntimeConfig } = require('./antigravity/runtimeConfig')
@@ -38,6 +39,7 @@ const { normalizeAntigravityRunMode } = require('./db/providerStorage/antigravit
 const {
   ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL,
   BRIDGED_CLAUDE_CARRIER_MODEL,
+  BRIDGED_CLAUDE_EFFORTS,
   antigravityEndpointKind,
   clampBridgedClaudeEffort,
   isBridgedClaudeModelId,
@@ -69,6 +71,10 @@ const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000
 
 function readOrchestrationEnabled() {
   try { return require('./settingsFacade').getOrchestrationEnabled() } catch (_) { return true }
+}
+
+function readOrchestrationModelControlEnabled() {
+  try { return require('./settingsFacade').getOrchestrationModelControlEnabled() } catch (_) { return true }
 }
 
 function safeSend(sender, channel, payload) {
@@ -118,6 +124,59 @@ function toAcpPromptContent({ prompt = '', images = [] } = {}) {
   return content
 }
 
+function extractConversationLogMetricsSnapshot(events = []) {
+  let latestModel = ''
+  let latestContextUsed = null
+  let latestContextSize = 0
+  let latestTurnRunId = ''
+  let latestTurnTokens = null
+
+  for (const ev of Array.isArray(events) ? events : []) {
+    if (ev?.type !== 'metrics') continue
+    if (typeof ev.model === 'string' && ev.model.trim()) latestModel = ev.model.trim()
+    const used = ev.contextUsed ?? ev.contextUsage
+    if (Number.isFinite(Number(used)) && Number(used) >= 0) latestContextUsed = Math.round(Number(used))
+    const size = ev.contextSize ?? ev.contextWindow
+    if (Number.isFinite(Number(size)) && Number(size) > 0) latestContextSize = Math.round(Number(size))
+
+    const hasTokens = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens']
+      .some(key => Object.prototype.hasOwnProperty.call(ev, key))
+    const runId = String(ev._runId || '')
+    if (hasTokens) {
+      const prevDur = (latestTurnTokens && runId && runId === latestTurnRunId) ? latestTurnTokens.durationMs : 0
+      const nextDur = Number(ev.durationMs) > 0 ? Math.round(Number(ev.durationMs)) : prevDur
+      latestTurnRunId = runId
+      latestTurnTokens = {
+        inputTokens: Math.max(0, Math.round(Number(ev.inputTokens) || 0)),
+        outputTokens: Math.max(0, Math.round(Number(ev.outputTokens) || 0)),
+        cacheReadTokens: Math.max(0, Math.round(Number(ev.cacheReadTokens) || 0)),
+        cacheCreationTokens: Math.max(0, Math.round(Number(ev.cacheCreationTokens) || 0)),
+        ...(nextDur > 0 ? { durationMs: nextDur } : {}),
+      }
+    } else if (Number(ev.durationMs) > 0) {
+      const dur = Math.round(Number(ev.durationMs))
+      if (latestTurnTokens && (!runId || !latestTurnRunId || runId === latestTurnRunId)) {
+        latestTurnTokens = { ...latestTurnTokens, durationMs: dur }
+      } else if (!latestTurnTokens) {
+        latestTurnRunId = runId
+        latestTurnTokens = { durationMs: dur }
+      }
+    }
+  }
+
+  if (!latestContextSize && latestModel) {
+    latestContextSize = getAntigravityContextWindowForModel(latestModel)
+  }
+  if (latestContextUsed === null && !(latestContextSize > 0) && !latestTurnTokens) return null
+
+  return {
+    ...(latestModel ? { model: latestModel } : {}),
+    ...(latestTurnTokens || {}),
+    ...(latestContextUsed !== null ? { contextUsed: latestContextUsed } : {}),
+    ...(latestContextSize > 0 ? { contextSize: latestContextSize } : {}),
+  }
+}
+
 function permissionOption(request, allow) {
   const options = Array.isArray(request.options) ? request.options : []
   return options.find(option => option?.kind === (allow ? 'allow_once' : 'reject_once'))
@@ -146,6 +205,7 @@ function createAntigravityAgent({
   // 测试注入：假的 https 与更短的超时 / 进度间隔。生产环境不传，用的是 installAntigravityCli 的默认值。
   installCliOptions = {},
   getOrchestrationEnabled = readOrchestrationEnabled,
+  getOrchestrationModelControlEnabled = readOrchestrationModelControlEnabled,
   orchestratorBridgeFactory = startOrchestratorHttpBridge,
   // 安装进度事件的广播目标。生产环境是所有窗口；测试里换成收集器。
   broadcast = broadcastToAllWindows,
@@ -202,6 +262,7 @@ function createAntigravityAgent({
   function invalidateReadinessCache() {
     readinessCache.clear()
     pendingReadiness.clear()
+    clearAntigravityEndpointCache()
   }
 
   function invalidateRuntimeCaches() {
@@ -231,6 +292,65 @@ function createAntigravityAgent({
       model: effectiveModel,
       thoughtLevel: thoughtLevel || previous.thoughtLevel || '',
     })
+  }
+
+  // 1.5.0 单会话持久化（SQLite sessions.runtime，绝不写 ~/.gemini）：
+  // 供重启后恢复编排/UI 指定的模型与思考强度，以及 orchestrate_list_sessions/status 读取。
+  async function readPersistedSessionSelection(chatKey, { cliSessionId = '', filePath = '' } = {}) {
+    const key = String(chatKey || '').trim()
+    const cliId = String(cliSessionId || (key ? bindings.get(key) : '') || '').trim()
+    const fp = String(filePath || (cliId ? getAntigravityTranscriptPath(cliId) : '') || '').trim()
+    if (!key && !cliId && !fp) return null
+    try {
+      const { getDb } = require('./db')
+      const { getSession, findByProviderScan } = require('./sessionRepository')
+      const db = await getDb({ userDataDir: userDataDir() })
+      if (!db) return null
+      const byKey = key ? getSession(db, key, { registryFallback: false }) : null
+      const rec = byKey || ((cliId || fp) ? findByProviderScan(db, 'antigravity', { cliSessionId: cliId, filePath: fp }) : null)
+      const rt = rec?.runtime
+      if (!rt || (!rt.model && !rt.effort && !rt.reasoningEffort)) return null
+      const rawModel = String(rt.model || '').trim()
+      const parsed = parseBridgedClaudeModel(rawModel)
+      const model = parsed ? parsed.baseModel : (rawModel === BRIDGED_CLAUDE_CARRIER_MODEL ? '' : rawModel)
+      let thoughtLevel = String(rt.effort || rt.reasoningEffort || '').trim()
+      if (!thoughtLevel && parsed?.suffixEffort) thoughtLevel = parsed.suffixEffort
+      if (thoughtLevel && isBridgedClaudeModelId(model)) thoughtLevel = clampBridgedClaudeEffort(thoughtLevel, '')
+      if (!model && !thoughtLevel) return null
+      return { model, thoughtLevel }
+    } catch (_) {
+      return null
+    }
+  }
+
+  async function persistSessionSelectionToDb(chatKey, { cliSessionId = '', filePath = '', model = '', thoughtLevel = '' } = {}) {
+    const key = String(chatKey || '').trim()
+    if (!key) return
+    const rawModel = String(model || '').trim()
+    const parsed = parseBridgedClaudeModel(rawModel)
+    const cleanModel = parsed ? parsed.baseModel : (rawModel === BRIDGED_CLAUDE_CARRIER_MODEL ? '' : rawModel)
+    let cleanThought = String(thoughtLevel || '').trim()
+    if (cleanThought && isBridgedClaudeModelId(cleanModel)) cleanThought = clampBridgedClaudeEffort(cleanThought, '')
+    if (!cleanModel && !cleanThought) return
+    const cliId = String(cliSessionId || bindings.get(key) || '').trim()
+    const fp = String(filePath || (cliId ? getAntigravityTranscriptPath(cliId) : '') || '').trim()
+    try {
+      const { getDb, persistDb } = require('./db')
+      const { upsertRuntimeByProvider } = require('./sessionRepository')
+      const db = await getDb({ userDataDir: userDataDir() })
+      if (!db) return
+      const res = upsertRuntimeByProvider(db, {
+        agent: 'antigravity',
+        chatKey: key,
+        cliSessionId: cliId,
+        filePath: fp,
+        runtime: {
+          model: cleanModel,
+          effort: cleanThought || undefined,
+        },
+      })
+      if (res?.ok) await persistDb()
+    } catch (_) {}
   }
 
   function syncSelectionsFromPanelState(state) {
@@ -283,6 +403,7 @@ function createAntigravityAgent({
         cwd: run.cwd,
         chatKey: run.chatKey,
         orchestration: run._orchestration,
+        orchestrationModelControlEnabled: getOrchestrationModelControlEnabled(),
       })
     } catch (error) {
       // 不输出 ORCH_CTX / bridge token；注入失败仅降级本 turn 的工具，不阻断普通聊天。
@@ -401,11 +522,17 @@ function createAntigravityAgent({
 
   function emitMetrics(run, sample, meta = {}) {
     if (meta.replay || runs.get(run.chatKey) !== run || run.streamClosed) return
+    const effectiveModel = sample?.model || run.model || ''
+    const fallbackContextSize = (
+      sample?.contextSize === undefined
+      && sample?.contextWindow === undefined
+    ) ? getAntigravityContextWindowForModel(effectiveModel) : 0
     const payload = {
       sessionId: run.chatKey,
-      model: run.model || '',
+      model: effectiveModel,
       source: meta.source || 'usage_update',
       scope: meta.scope || 'turn-live',
+      ...(fallbackContextSize > 0 ? { contextSize: fallbackContextSize } : {}),
       ...sample,
       _runId: run.runId,
     }
@@ -667,6 +794,13 @@ function createAntigravityAgent({
           ? run.thoughtLevel
           : (sessionSelections.get(run.chatKey)?.thoughtLevel || (liveThought === ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL ? liveThought : '')),
       })
+      const savedSelection = sessionSelections.get(run.chatKey)
+      void persistSessionSelectionToDb(run.chatKey, {
+        cliSessionId: started.sessionId,
+        filePath: getAntigravityTranscriptPath(started.sessionId),
+        model: savedSelection?.model || run.model || '',
+        thoughtLevel: savedSelection?.thoughtLevel || run.thoughtLevel || '',
+      })
       emitMessage(run, {
         type: 'system', subtype: 'init', session_id: started.sessionId,
         model: run.model || '',
@@ -708,9 +842,15 @@ function createAntigravityAgent({
         _runId: run.runId,
       })
       const result = await transport.prompt(toAcpPromptContent(run), { idleTimeoutMs: run.turnIdleTimeoutMs })
-      const terminal = run.transformer.complete(result, { sessionId: started.sessionId })
+      const completedAt = Date.now()
+      const durationMs = Number(run.startedAt) > 0 ? Math.max(0, completedAt - Number(run.startedAt)) : 0
+      const terminal = run.transformer.complete(result, {
+        sessionId: started.sessionId,
+        durationMs,
+        completedAt,
+      })
       if (runs.get(run.chatKey) === run && !run.streamClosed) {
-        emitMetrics(run, { durationMs: Math.max(0, Date.now() - run.startedAt) }, { source: 'turn-duration', scope: 'turn-final' })
+        emitMetrics(run, { durationMs, completedAt }, { source: 'turn-duration', scope: 'turn-final' })
       }
       reason = terminal.success ? 'completed' : (terminal.subtype === 'aborted' ? 'aborted' : 'failed')
     } catch (error) {
@@ -782,7 +922,14 @@ function createAntigravityAgent({
     let prepared
     try {
       prepared = await prepareRuntime()
-      const remembered = sessionSelections.get(chatKey) || null
+      let remembered = sessionSelections.get(chatKey) || null
+      if (!remembered) {
+        const persisted = await readPersistedSessionSelection(chatKey, { cliSessionId: run.cliSessionId })
+        if (persisted) {
+          rememberSessionSelection(chatKey, persisted)
+          remembered = sessionSelections.get(chatKey) || persisted
+        }
+      }
       const commanderKey = String(payload?._orchestration?.by || '').trim()
       const commanderRemembered = (!run.cliSessionId && commanderKey && commanderKey !== 'orchestration-report')
         ? (sessionSelections.get(commanderKey) || null)
@@ -935,7 +1082,117 @@ function createAntigravityAgent({
       resultReceived: run.doneSent === true,
       aborted: Boolean(run.abortRequested),
       model: run.model || '',
+      effort: run.thoughtLevel || '',
     }
+  }
+
+  // 1.5.0 编排模型与思考强度目录：
+  // 零硬编码模型表、绝不在 list_sessions 里同步阻塞拉起新 ACP 进程；
+  // 桥接 Claude 始终暴露干净基名（claude-sonnet-5-5 / claude-opus-5-5）且不泄露载体 gemini-4-carbon。
+  async function getOrchestrationModelCatalog() {
+    const publicConfig = typeof runtimeConfig.readPublicConfig === 'function'
+      ? await runtimeConfig.readPublicConfig().catch(() => null)
+      : null
+    const authMode = publicConfig?.authMode === 'account' ? 'account' : 'apiKey'
+    const defaultModelRaw = String(publicConfig?.model || '').trim()
+    const parsedDefault = parseBridgedClaudeModel(defaultModelRaw)
+    const defaultModel = parsedDefault ? parsedDefault.baseModel : defaultModelRaw
+
+    // 仅从已经存活的 transport 复用能力快照，绝不新建 ACP 进程。
+    const liveEffortsByModel = new Map()
+    const liveModels = []
+    try {
+      const transportEntries = manager?.transports instanceof Map ? [...manager.transports.values()] : []
+      for (const transport of transportEntries) {
+        const caps = typeof transport?.getCapabilities === 'function' ? transport.getCapabilities() : null
+        if (!caps) continue
+        const modelOpt = Array.isArray(caps.configOptions)
+          ? caps.configOptions.find(opt => opt?.id === 'model')
+          : null
+        const thoughtOpt = Array.isArray(caps.configOptions)
+          ? caps.configOptions.find(opt => opt?.id === 'thought_level')
+          : null
+        const currentModel = String(modelOpt?.currentValue || caps.models?.currentModelId || '').trim()
+        const thoughtValues = Array.isArray(thoughtOpt?.options)
+          ? thoughtOpt.options.map(opt => String(opt?.value ?? opt?.id ?? '').trim().toLowerCase()).filter(Boolean)
+          : []
+        if (currentModel && thoughtValues.length && !liveEffortsByModel.has(currentModel)) {
+          liveEffortsByModel.set(currentModel, thoughtValues)
+        }
+        if (authMode === 'account') {
+          const offered = Array.isArray(modelOpt?.options)
+            ? modelOpt.options.map(opt => String(opt?.value ?? opt?.id ?? '').trim())
+            : (Array.isArray(caps.models?.availableModels)
+              ? caps.models.availableModels.map(item => String(item?.modelId ?? item?.id ?? '').trim())
+              : [])
+          for (const id of offered) {
+            if (id && id !== BRIDGED_CLAUDE_CARRIER_MODEL && !liveModels.includes(id)) liveModels.push(id)
+          }
+        }
+      }
+    } catch (_) {}
+
+    const rawList = [
+      ...(defaultModel ? [defaultModel] : []),
+      ...(Array.isArray(publicConfig?.modelOptions) ? publicConfig.modelOptions : []),
+      ...(authMode === 'account' ? liveModels : []),
+    ]
+    const seen = new Set()
+    const models = []
+    for (const rawId of rawList) {
+      const trimmed = String(rawId || '').trim()
+      if (!trimmed) continue
+      const parsed = parseBridgedClaudeModel(trimmed)
+      const id = parsed ? parsed.baseModel : trimmed
+      if (id === BRIDGED_CLAUDE_CARRIER_MODEL) continue
+      if (seen.has(id)) continue
+      seen.add(id)
+      if (isBridgedClaudeModelId(id)) {
+        models.push({ id, efforts: [...BRIDGED_CLAUDE_EFFORTS] })
+      } else if (liveEffortsByModel.has(id)) {
+        models.push({ id, efforts: liveEffortsByModel.get(id) })
+      } else {
+        models.push({ id })
+      }
+    }
+    return {
+      defaultModel,
+      models,
+      ...(authMode === 'account' ? { dynamic: true } : {}),
+    }
+  }
+
+  async function getOrchestrationSessionPreference(chatKey, meta = null) {
+    const key = String(chatKey || '').trim()
+    const active = key ? runs.get(key) : null
+    if (active && (active.model || active.thoughtLevel)) {
+      const parsed = parseBridgedClaudeModel(active.model)
+      const cleanModel = parsed ? parsed.baseModel : (active.model === BRIDGED_CLAUDE_CARRIER_MODEL ? '' : active.model)
+      return {
+        ...(cleanModel ? { model: cleanModel } : {}),
+        ...(active.thoughtLevel ? { effort: active.thoughtLevel } : {}),
+      }
+    }
+    const remembered = key ? sessionSelections.get(key) : null
+    if (remembered && (remembered.model || remembered.thoughtLevel)) {
+      const parsed = parseBridgedClaudeModel(remembered.model)
+      const cleanModel = parsed ? parsed.baseModel : (remembered.model === BRIDGED_CLAUDE_CARRIER_MODEL ? '' : remembered.model)
+      return {
+        ...(cleanModel ? { model: cleanModel } : {}),
+        ...(remembered.thoughtLevel ? { effort: remembered.thoughtLevel } : {}),
+      }
+    }
+    const persisted = await readPersistedSessionSelection(key, {
+      cliSessionId: meta?.cliSessionId || '',
+      filePath: meta?.filePath || '',
+    })
+    if (persisted && (persisted.model || persisted.thoughtLevel)) {
+      return {
+        ...(persisted.model ? { model: persisted.model } : {}),
+        ...(persisted.thoughtLevel ? { effort: persisted.thoughtLevel } : {}),
+      }
+    }
+    return null
   }
 
   function getPreferredOrchestratorSender() {
@@ -996,6 +1253,7 @@ function createAntigravityAgent({
     if (sender && payload?.sessionId) {
       const explicitTitle = String(payload.sessionName || target.title || '')
       const titleLocked = Boolean(payload.sessionName || target.titleSource === 'user')
+      const ensuredEffort = String(payload.thoughtLevel || payload.effort || '').trim()
       safeSend(sender, ANTIGRAVITY_CHANNELS.ORCHESTRATE_ENSURE_SESSION, {
         cwd: payload.cwd,
         chatKey: payload.sessionId,
@@ -1003,6 +1261,8 @@ function createAntigravityAgent({
         filePath: target.filePath || '',
         title: explicitTitle,
         ...(titleLocked ? { titleSource: 'user' } : {}),
+        ...(payload.model ? { model: String(payload.model).trim() } : {}),
+        ...(ensuredEffort ? { effort: ensuredEffort } : {}),
       })
       if (payload.prompt) {
         safeSend(sender, ANTIGRAVITY_CHANNELS.AGENT_MESSAGE, {
@@ -1124,6 +1384,8 @@ function createAntigravityAgent({
     listProjectSessions: scanProjectSessions,
     runProgrammaticQuery,
     getRuntimeState: getOrchestrationRuntimeState,
+    getModelCatalog: getOrchestrationModelCatalog,
+    getSessionPreference: getOrchestrationSessionPreference,
     claimSession,
     abortSession,
     deleteSessionArtifacts,
@@ -1438,7 +1700,11 @@ function createAntigravityAgent({
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SET_MODEL, async (_, { sessionId, modelId } = {}) => {
       const chatKey = String(sessionId || '')
-      if (modelId) rememberSessionSelection(chatKey, { model: modelId })
+      if (modelId) {
+        rememberSessionSelection(chatKey, { model: modelId })
+        const saved = sessionSelections.get(chatKey)
+        void persistSessionSelectionToDb(chatKey, { model: saved?.model || modelId, thoughtLevel: saved?.thoughtLevel || '' })
+      }
       const transport = manager.get(chatKey)
       if (!transport?.sessionId) return { ok: false, reason: 'not_running_session' }
       await transport.setModel(modelId)
@@ -1446,8 +1712,15 @@ function createAntigravityAgent({
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SET_CONFIG_OPTION, async (_, { sessionId, configId, value } = {}) => {
       const chatKey = String(sessionId || '')
-      if (configId === 'model' && value) rememberSessionSelection(chatKey, { model: value })
-      else if (configId === 'thought_level' && value) rememberSessionSelection(chatKey, { thoughtLevel: value })
+      if (configId === 'model' && value) {
+        rememberSessionSelection(chatKey, { model: value })
+        const saved = sessionSelections.get(chatKey)
+        void persistSessionSelectionToDb(chatKey, { model: saved?.model || value, thoughtLevel: saved?.thoughtLevel || '' })
+      } else if (configId === 'thought_level' && value) {
+        rememberSessionSelection(chatKey, { thoughtLevel: value })
+        const saved = sessionSelections.get(chatKey)
+        void persistSessionSelectionToDb(chatKey, { model: saved?.model || '', thoughtLevel: saved?.thoughtLevel || value })
+      }
       const transport = manager.get(chatKey)
       if (!transport?.sessionId) return { ok: false, reason: 'not_running_session' }
       const result = await transport.setConfigOption(configId, value)
@@ -1468,7 +1741,17 @@ function createAntigravityAgent({
       const chatKey = String(payload.sessionId || payload.chatKey || '')
       if (!chatKey) return { exists: false, source: 'none', events: [], meta: {}, filePath: '' }
       const tail = await conversationLog(chatKey).readTail({ maxEvents: payload.maxEvents, maxBytes: payload.maxBytes })
-      return { exists: tail.events.length > 0, source: 'conversation_log', events: tail.events, meta: { truncated: tail.truncated }, filePath: conversationLog(chatKey).filePath }
+      const metricsSnapshot = extractConversationLogMetricsSnapshot(tail.events)
+      return {
+        exists: tail.events.length > 0,
+        source: 'conversation_log',
+        events: tail.events,
+        meta: {
+          truncated: tail.truncated,
+          ...(metricsSnapshot ? { metricsSnapshot } : {}),
+        },
+        filePath: conversationLog(chatKey).filePath,
+      }
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.LOAD_CODE_PANEL_STATE, async () => {
       const state = getPanelStore().readPanelState()

@@ -28,9 +28,10 @@ function normalizeIncomingFileChange(c = {}) {
   return {
     path: c?.path || '',
     operation: c?.operation || c?.kind || '',
+    move_path: c?.move_path || c?.movePath || '',
     unified_diff: c?.unified_diff || '',
     _diffSource: c?._diffSource || '',
-    _noDiffReason: c?._noDiffReason || '',
+    _noDiffReason: c?.unified_diff ? '' : (c?._noDiffReason || ''),
     _oldStr: c?._oldStr || '',
     _newStr: c?._newStr || '',
     diffLines: Array.isArray(c?.diffLines) ? c.diffLines : [],
@@ -211,19 +212,24 @@ function mergeFileChangePreview(existingChanges, nextChanges) {
     const existing = existingByPath.get(path)
     if (!existing) return change
 
+    const nextUnifiedDiff = change?.unified_diff || ''
+    const unifiedDiff = nextUnifiedDiff || existing?.unified_diff || ''
+    const diffChanged = Boolean(nextUnifiedDiff && nextUnifiedDiff !== (existing?.unified_diff || ''))
+
     return {
       ...existing,
       ...change,
       operation: change?.operation || change?.kind || existing?.operation || '',
-      unified_diff: change?.unified_diff || existing?.unified_diff || '',
+      move_path: change?.move_path || change?.movePath || existing?.move_path || '',
+      unified_diff: unifiedDiff,
       _diffHunks: Array.isArray(change?._diffHunks) && change._diffHunks.length
         ? change._diffHunks
         : (existing?._diffHunks || []),
       _diffSource: change?._diffSource || existing?._diffSource || '',
-      _noDiffReason: change?._noDiffReason || existing?._noDiffReason || '',
+      _noDiffReason: unifiedDiff ? '' : (change?._noDiffReason || existing?._noDiffReason || ''),
       diffLines: Array.isArray(change?.diffLines) && change.diffLines.length
         ? change.diffLines
-        : (existing?.diffLines || []),
+        : (diffChanged ? [] : (existing?.diffLines || [])),
       _oldStr: change?._oldStr || existing?._oldStr || '',
       _newStr: change?._newStr || existing?._newStr || '',
     }

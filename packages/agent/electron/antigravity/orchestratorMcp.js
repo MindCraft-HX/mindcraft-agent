@@ -81,11 +81,20 @@ function shouldAutoAllowOrchestratorPermission(request = {}, { orchestrationMcpI
   return allowWrite === true
 }
 
+function readOrchestrationModelControlEnabled() {
+  try {
+    return require('../settingsFacade').getOrchestrationModelControlEnabled()
+  } catch (_) {
+    return true
+  }
+}
+
 function buildAntigravityOrchestratorMcpServers({
   bridge,
   cwd,
   chatKey,
   orchestration = null,
+  orchestrationModelControlEnabled,
   serverScript = resolveOrchestratorServerScript(),
   executablePath = process.execPath,
 } = {}) {
@@ -94,6 +103,9 @@ function buildAntigravityOrchestratorMcpServers({
   const { ORCHESTRATOR_MCP_SERVER_NAME, ORCHESTRATOR_READONLY_MCP_SERVER_NAME } = require('../shared/orchestrator')
   const allowWrite = orchestrationAllowsWrite(orchestration)
   const serverName = allowWrite ? ORCHESTRATOR_MCP_SERVER_NAME : ORCHESTRATOR_READONLY_MCP_SERVER_NAME
+  const modelControlEnabled = typeof orchestrationModelControlEnabled === 'boolean'
+    ? orchestrationModelControlEnabled
+    : readOrchestrationModelControlEnabled()
   const env = {
     ELECTRON_RUN_AS_NODE: '1',
     ORCH_BRIDGE_PORT: String(bridge.port),
@@ -103,6 +115,7 @@ function buildAntigravityOrchestratorMcpServers({
       cwd,
       commander: { provider: 'antigravity', chatKey },
       allowWrite: orchestrationAllowsWrite(orchestration),
+      modelControl: allowWrite && Boolean(modelControlEnabled),
     }),
   }
   return [{

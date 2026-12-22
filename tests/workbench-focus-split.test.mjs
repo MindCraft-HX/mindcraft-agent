@@ -1036,7 +1036,7 @@ test('CliAgentPanelShell auto-collapses HistorySidebar in focus split and compac
   assert.match(source, /\.cc-main \{[^}]*container-type: inline-size/s)
   assert.match(source, /@container \(max-width: 460px\) \{[\s\S]*\.cli-toolbar \{[\s\S]*flex-wrap: wrap;/)
   assert.match(source, /@container \(max-width: 460px\) \{[\s\S]*\.cli-toolbar \.toolbar-right \{[\s\S]*flex: 1 1 100%;[\s\S]*flex-wrap: wrap;/)
-  assert.match(source, /\.cli-toolbar \.cli-model-btn,\s*\.cli-toolbar \.run-mode-btn,\s*\.cli-toolbar \.session-options-btn \{[\s\S]*min-width: 0;/)
+  assert.match(source, /\.cli-toolbar \.toolbar-right \.cli-model-btn,\s*\.cli-toolbar \.toolbar-right \.run-mode-btn,\s*\.cli-toolbar \.toolbar-right \.session-options-btn(?:,\s*\.cli-toolbar \.toolbar-right \.quota-btn)? \{[\s\S]*?min-width: 0;/)
   assert.doesNotMatch(source, /codebuddy-session-|agent\.codebuddy|CodeBuddy|WorkBuddy/)
 
   // 四家 provider 均复用同一公共壳（样式与折叠行为一致）

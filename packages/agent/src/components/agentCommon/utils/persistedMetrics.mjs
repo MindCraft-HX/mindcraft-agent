@@ -5,6 +5,7 @@ const CURRENT_TURN_METRIC_FIELDS = [
   'cacheCreationTokens',
   'durationMs',
   'costUsd',
+  'completedAt',
 ]
 
 export function sanitizePersistedMetrics(metrics = null) {

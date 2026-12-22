@@ -490,7 +490,7 @@ test('E5: a finished run keeps its registry entry but lets go of the CLI thread'
   // 修复前：条目一直攥着 thread（CLI 客户端的环境变量副本 / 鉴权）——每聊完一个会话多留一份
   assert.equal(entry.thread, null, '收尾后放手 CLI 客户端与线程对象')
   assert.deepEqual(orchestratorDeps.codebuddy.getRuntimeState(sessionId), {
-    running: false, runId: entry.runId, resultReceived: true, aborted: false, model: '',
+    running: false, runId: entry.runId, resultReceived: true, aborted: false, model: 'm1', effort: '',
   })
   assert.equal(activeRuns().length, 0)
 

@@ -37,6 +37,7 @@ test('attachTurnTokensToLastRenderableMessage creates footer host after latest u
     cacheCreationTokens: 0,
     durationMs: 1234,
     costUsd: 0,
+    completedAt: 0,
   })
 })
 
@@ -76,6 +77,7 @@ test('attachTurnTokensToLastRenderableMessage can replace incomplete footer toke
     cacheCreationTokens: 0,
     durationMs: 153000,
     costUsd: 0,
+    completedAt: 0,
   })
 })
 
@@ -90,7 +92,7 @@ test('hasMeaningfulTurnTokens accepts duration-only snapshot but still allows la
 })
 
 test('四家的终值来源判定（adapter.finalSource，K.3.2）：来源判定只在 adapter 一处，挂载函数只取六个字段', () => {
-  assert.deepEqual([...TURN_TOKEN_KEYS], ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'durationMs', 'costUsd'])
+  assert.deepEqual([...TURN_TOKEN_KEYS], ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'durationMs', 'costUsd', 'completedAt'])
   // Claude：终值由主进程定（sdk-result 定稿快照写进 msg._turnTokens）。
   assert.equal(claudeMetricsAdapter.finalSource, FINAL_SOURCE_GIVEN)
   assert.deepEqual(claudeMetricsAdapter.pickTurnTokens({ inputTokens: 100, outputTokens: 5, cacheReadTokens: 20, cacheCreationTokens: 0, durationMs: 1234 }), {

@@ -86,47 +86,7 @@ import {
 } from './tools/orchestratorCard.mjs'
 import { formatTaskToolInlineSummary } from './tools/todoList.mjs'
 import { isInlineCollapsibleTaskTool } from '../../utils/taskPanelState.mjs'
-import { buildDiffLinesEnhanced } from '../../utils/helpers.js'
-
-/** Synchronous parse of unified diff (fallback for modalDiffLines) */
-function parseUnifiedDiffForCard(diffText) {
-  if (!diffText) return []
-  const lines = diffText.split(/\r?\n/)
-  const parsed = []
-  for (const line of lines) {
-    if (line.startsWith('---') || line.startsWith('+++') || line.startsWith('@@') || line.startsWith('diff ') || line.startsWith('index ') || line.startsWith('\\')) continue
-    if (line.startsWith(' ')) parsed.push({ type: 'ctx', text: line.slice(1) })
-    else if (line.startsWith('-')) parsed.push({ type: 'del', text: line.slice(1) })
-    else if (line.startsWith('+')) parsed.push({ type: 'add', text: line.slice(1) })
-  }
-
-  const CONTEXT_RADIUS = 2
-  const keep = new Set()
-  for (let i = 0; i < parsed.length; i++) {
-    if (parsed[i].type === 'del' || parsed[i].type === 'add') {
-      for (let j = Math.max(0, i - CONTEXT_RADIUS); j <= Math.min(parsed.length - 1, i + CONTEXT_RADIUS); j++) keep.add(j)
-    }
-  }
-
-  const compact = parsed.filter((_, i) => keep.has(i))
-  const hunks = []
-  let i = 0
-  while (i < compact.length) {
-    if (compact[i].type === 'ctx') {
-      hunks.push({ type: 'ctx', text: compact[i].text })
-      i++
-      continue
-    }
-    const h = { type: 'hunk', del: [], add: [] }
-    while (i < compact.length && compact[i].type !== 'ctx') {
-      if (compact[i].type === 'del') h.del.push(compact[i].text)
-      if (compact[i].type === 'add') h.add.push(compact[i].text)
-      i++
-    }
-    if (h.del.length || h.add.length) hunks.push(h)
-  }
-  return hunks
-}
+import { buildFileChangeDiffLines, formatFileChangeLabel } from '../../utils/fileChangeDiff.mjs'
 
 const props = defineProps({
   msg: { type: Object, required: true },
@@ -244,23 +204,9 @@ function openInDocumentViewer() {
 
 // file_change / apply_patch get diff lines from _fileChanges, other tools from msg.diffLines
 const modalDiffLines = computed(() => {
-  if (toolType.value === 'file_change' && props.msg._fileChanges?.length) {
-    const lines = props.msg._fileChanges.map(fc => {
-      if (fc.diffLines?.length) return fc.diffLines
-      if (fc._diffHunks?.length) return fc._diffHunks.map(h => ({ type: 'hunk', del: h.del || [], add: h.add || [] }))
-      if (fc.unified_diff) return parseUnifiedDiffForCard(fc.unified_diff)
-      if (fc._oldStr || fc._newStr) return buildDiffLinesEnhanced(fc._oldStr, fc._newStr)
-      return []
-    }).flat()
-    return lines
-  }
-  if (toolType.value === 'apply_patch' && props.msg._fileChanges?.length) {
-    const lines = props.msg._fileChanges.map(fc => {
-      if (fc.diffLines?.length) return fc.diffLines
-      if (fc._diffHunks?.length) return fc._diffHunks.map(h => ({ type: 'hunk', del: h.del || [], add: h.add || [] }))
-      return []
-    }).flat()
-    if (lines.length) return lines
+  if ((toolType.value === 'file_change' || toolType.value === 'apply_patch') && props.msg._fileChanges?.length) {
+    const lines = props.msg._fileChanges.map(fc => buildFileChangeDiffLines(fc).diffLines).flat()
+    if (lines.length || toolType.value === 'file_change') return lines
   }
   if (toolType.value === 'apply_patch') {
     const input = extractApplyPatchInput(props.msg.text)
@@ -318,14 +264,14 @@ function parseApplyPatchText(input) {
 }
 
 const modalTitle = computed(() => {
-  if (toolType.value === 'file_change' && props.msg._fileChanges?.length) return props.msg._fileChanges.map(fc => fc.path).filter(Boolean).join('\n')
-  if (toolType.value === 'apply_patch' && props.msg._fileChanges?.length) return props.msg._fileChanges.map(fc => fc.path).filter(Boolean).join('\n')
+  if (toolType.value === 'file_change' && props.msg._fileChanges?.length) return props.msg._fileChanges.map(fc => formatFileChangeLabel(fc) || fc.path).filter(Boolean).join('\n')
+  if (toolType.value === 'apply_patch' && props.msg._fileChanges?.length) return props.msg._fileChanges.map(fc => formatFileChangeLabel(fc) || fc.path).filter(Boolean).join('\n')
   return props.msg.filePath || props.msg.bashCmd || ''
 })
 
 const modalFilePath = computed(() => {
-  if (toolType.value === 'file_change' && props.msg._fileChanges?.length) return props.msg._fileChanges[0]?.path || ''
-  if (toolType.value === 'apply_patch' && props.msg._fileChanges?.length) return props.msg._fileChanges[0]?.path || ''
+  if (toolType.value === 'file_change' && props.msg._fileChanges?.length) return props.msg._fileChanges[0]?.move_path || props.msg._fileChanges[0]?.path || ''
+  if (toolType.value === 'apply_patch' && props.msg._fileChanges?.length) return props.msg._fileChanges[0]?.move_path || props.msg._fileChanges[0]?.path || ''
   return props.msg.filePath || ''
 })
 </script>

@@ -3,10 +3,14 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const {
+  ANTIGRAVITY_DEFAULT_CONTEXT_WINDOW,
+  getAntigravityContextWindowForModel,
   normalizeAcpUsage,
   normalizeHeadlessStepUsage,
   extractAcpTurnUsageUpdate,
   normalizeAntigravityUsage,
+  readAntigravityTranscriptUsage,
+  readAntigravityTranscriptStepMetrics,
 } = require('../packages/agent/electron/antigravity/usageNormalizer')
 const {
   normalizeAntigravityProviderStorageShape,
@@ -60,4 +64,36 @@ test('storage: provider row maps to runtime env settings without fixing effort o
     apiKey: 'k', baseUrl: 'https://proxy/antigravity', model: 'runtime-model',
     thoughtLevel: 'future-level', runMode: 'plan', noProxy: true, authMode: 'apiKey',
   })
+})
+
+test('usage: context window table covers native Gemini and bridged Claude 5.5 without fabricating unknown models', () => {
+  assert.equal(ANTIGRAVITY_DEFAULT_CONTEXT_WINDOW, 1048576)
+  assert.equal(getAntigravityContextWindowForModel('gemini-4-carbon'), 1048576)
+  assert.equal(getAntigravityContextWindowForModel('gemini-4-neon-high'), 1048576)
+  assert.equal(getAntigravityContextWindowForModel('gemini-3.8-flash'), 1048576)
+  assert.equal(getAntigravityContextWindowForModel('claude-opus-5-5'), 1048576)
+  assert.equal(getAntigravityContextWindowForModel('claude-sonnet-5-5-high'), 1048576)
+  assert.equal(getAntigravityContextWindowForModel(''), 0)
+  assert.equal(getAntigravityContextWindowForModel('custom-unknown-model'), 0)
+
+  const rawRow = {
+    type: 'PLANNER_RESPONSE',
+    model: 'gemini-4-carbon-high',
+    input_tokens: 2286,
+    cache_read_tokens: 337180,
+    cache_creation_tokens: 10,
+    output_tokens: 674,
+    created_at: '2026-12-22T12:49:12Z',
+  }
+  assert.deepEqual(readAntigravityTranscriptUsage(rawRow), {
+    ts: '2026-12-22T12:49:12Z',
+    input: 2296,
+    output: 674,
+    cacheRead: 337180,
+    cacheCreation: 10,
+  })
+  const stepUsage = readAntigravityTranscriptStepMetrics(rawRow)
+  assert.equal(stepUsage.model, 'gemini-4-carbon-high')
+  assert.equal(stepUsage.input, 2296)
+  assert.equal(stepUsage.contextUsed, 2296 + 337180 + 674)
 })

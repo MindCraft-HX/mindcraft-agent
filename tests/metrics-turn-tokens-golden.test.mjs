@@ -189,8 +189,8 @@ for (const provider of PROVIDER_IDS) {
 
 // ── 配套的不变量 ────────────────────────────────────────────────────────────
 
-test('六字段就是 TokenMetaRow 的六个 props；规范化的结果总是这六个', () => {
-  assert.deepEqual([...TURN_TOKEN_KEYS], ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'durationMs', 'costUsd'])
+test('七字段就是 TokenMetaRow 的七个 props；规范化的结果总是这七个', () => {
+  assert.deepEqual([...TURN_TOKEN_KEYS], ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'durationMs', 'costUsd', 'completedAt'])
   assert.deepEqual(Object.keys(normalizeTurnTokens({ inputTokens: 1 })), [...TURN_TOKEN_KEYS])
   assert.equal(normalizeTurnTokens(null), null)
 })
@@ -250,11 +250,11 @@ test('Claude、Codex：终值由主进程定（given）；没有六字段快照�
   assert.equal(codex.finalSource, FINAL_SOURCE_GIVEN)
   assert.equal(claude.finalRank({}), 'final')
   assert.equal(codex.finalRank(null), 'final')
-  // Claude 的 sdk-result 定稿快照：五个字段（没有 costUsd），规范化后 costUsd 为 0。
+  // Claude 的 sdk-result 定稿快照：缺 costUsd / completedAt 时规范化为 0。
   assert.deepEqual(turnTokensOf({
     inputTokens: 1300, outputTokens: 50, cacheReadTokens: 800, cacheCreationTokens: 100,
   }, claude), {
-    inputTokens: 1300, outputTokens: 50, cacheReadTokens: 800, cacheCreationTokens: 100, durationMs: 0, costUsd: 0,
+    inputTokens: 1300, outputTokens: 50, cacheReadTokens: 800, cacheCreationTokens: 100, durationMs: 0, costUsd: 0, completedAt: 0,
   })
   // 没有 _turnTokens（undefined）或空的终值样本：不挂。
   assert.equal(turnTokensOf(undefined, claude), null)
@@ -262,8 +262,8 @@ test('Claude、Codex：终值由主进程定（given）；没有六字段快照�
   // Codex 的终态用量 final 只有 authority：字段都是 undefined，不挂页脚。
   assert.equal(turnTokensOf({ authority: 'live-snapshot' }, codex), null)
   assert.equal(turnTokensOf({ authority: 'ambiguous-session-total' }, codex), null)
-  // Codex 的查询结果 / 扫描历史挂的每回合用量：六字段（缺 costUsd 时补 0）。
+  // Codex 的查询结果 / 扫描历史挂的每回合用量：七字段（缺 costUsd / completedAt 时补 0）。
   assert.deepEqual(turnTokensOf({ inputTokens: 600, outputTokens: 80, cacheReadTokens: 300, cacheCreationTokens: 0, durationMs: 7000 }, codex), {
-    inputTokens: 600, outputTokens: 80, cacheReadTokens: 300, cacheCreationTokens: 0, durationMs: 7000, costUsd: 0,
+    inputTokens: 600, outputTokens: 80, cacheReadTokens: 300, cacheCreationTokens: 0, durationMs: 7000, costUsd: 0, completedAt: 0,
   })
 })

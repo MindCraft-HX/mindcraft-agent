@@ -1,14 +1,16 @@
 <template>
   <div v-if="show" class="token-meta-row">
-    <span v-if="showDuration" class="meta-item">🕐 {{ fmtDuration(durationMs) }}</span>
+    <span v-if="showDuration" class="meta-item">⏱ {{ durationText }}</span>
     <span v-if="showTokens" class="meta-item">📊 in {{ fmtK(inputTokens) }} / out {{ fmtK(outputTokens) }}</span>
     <span v-if="showCache" class="meta-item">💾 cache {{ fmtK(cacheReadTokens) }}</span>
     <span v-if="showCost" class="meta-item">💰 ${{ costUsd.toFixed(2) }}</span>
+    <span v-if="completedInfo" class="meta-item meta-completed-at" :title="completedInfo.full">🕘 {{ completedInfo.short }}</span>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import { formatTurnDuration, formatCompletedAt } from '../utils/turnTokensAttachment.mjs'
 
 const props = defineProps({
   inputTokens: { type: Number, default: 0 },
@@ -17,13 +19,17 @@ const props = defineProps({
   cacheCreationTokens: { type: Number, default: 0 },
   durationMs: { type: Number, default: 0 },
   costUsd: { type: Number, default: 0 },
+  completedAt: { type: Number, default: 0 },
 })
 
+const durationText = computed(() => formatTurnDuration(props.durationMs))
+const completedInfo = computed(() => formatCompletedAt(props.completedAt))
+
 const show = computed(() =>
-  (props.inputTokens > 0 || props.outputTokens > 0 || props.cacheReadTokens > 0 || props.durationMs > 0)
+  (props.inputTokens > 0 || props.outputTokens > 0 || props.cacheReadTokens > 0 || props.durationMs > 0 || Boolean(completedInfo.value))
 )
 
-const showDuration = computed(() => props.durationMs > 0)
+const showDuration = computed(() => Boolean(durationText.value))
 const showTokens = computed(() => props.inputTokens > 0 || props.outputTokens > 0 || props.cacheReadTokens > 0)
 const showCache = computed(() => (props.cacheReadTokens || 0) > 0)
 const showCost = computed(() => props.costUsd > 0)
@@ -32,18 +38,6 @@ function fmtK(n) {
   if (!n) return '0'
   if (n >= 1000) return (n / 1000).toFixed(1) + 'k'
   return String(n)
-}
-
-function fmtDuration(ms) {
-  if (!ms) return '0s'
-  const sec = ms / 1000
-  if (sec < 60) return sec.toFixed(1) + 's'
-  const min = Math.floor(sec / 60)
-  const rem = Math.floor(sec % 60)
-  if (min < 60) return `${min}m${rem > 0 ? rem + 's' : ''}`
-  const hr = Math.floor(min / 60)
-  const rMin = min % 60
-  return `${hr}h${rMin > 0 ? rMin + 'm' : ''}`
 }
 </script>
 

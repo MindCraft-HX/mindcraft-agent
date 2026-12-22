@@ -739,6 +739,9 @@ const CORE_CHANNELS = Object.freeze({
   // 会话编排总开关（beta.31：默认开启，关闭后不注入编排 MCP、隐藏指挥控制台）
   GET_ORCHESTRATION_ENABLED: 'get-orchestration-enabled',
   SET_ORCHESTRATION_ENABLED: 'set-orchestration-enabled',
+  // 编排指定模型与思考强度开关（1.5.0：默认开启，关闭后隐藏 model/effort 参数与目录）
+  GET_ORCHESTRATION_MODEL_CONTROL_ENABLED: 'get-orchestration-model-control-enabled',
+  SET_ORCHESTRATION_MODEL_CONTROL_ENABLED: 'set-orchestration-model-control-enabled',
   GET_APP_UPDATE_STATUS: 'get-app-update-status',
   GET_UPDATE_INFO_DATA: 'get-update-info-data',
   APP_UPDATE_STATUS: 'app-update-status',

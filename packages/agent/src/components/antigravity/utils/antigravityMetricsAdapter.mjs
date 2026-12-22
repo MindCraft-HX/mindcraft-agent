@@ -39,9 +39,11 @@ export const antigravityMetricsAdapter = createMetricsAdapter({
   // 的 turn-final。两条（或几条）不一致时也以 prompt_result 为准：prompt_result 在回合最后到达，顶替前面已挂上的。
   // usage_update 的 turn-final 一轮里可能出现多条、值逐步变大（E.3 的 tools-permissions 里一条 prompt_result 都没有），
   // 每条都顶替，所以没有 prompt_result 时留下的是最后一条。
+  // turn-duration 为主进程回合结束时发出的真实运行用时与完成时间（不带用量），按 final-merge 合并到已有页脚上而不擦除用量。
   finalSource: (payload) => {
     if (payload.scope !== 'turn-final') return null
     if (payload.source === 'prompt_result' || payload.source === 'usage_update') return 'final-override'
+    if (payload.source === 'turn-duration') return 'final-merge'
     return null
   },
 })

@@ -8,7 +8,7 @@
             <button class="plan-review-close" type="button" :disabled="submitting" @click="$emit('close')">x</button>
           </div>
           <div class="plan-review-body">
-            <div v-if="planText" class="plan-review-content" v-html="planText"></div>
+            <div v-if="planText" ref="planContentRef" class="plan-review-content" v-html="planText"></div>
             <div v-else class="plan-review-empty">{{ $t('agent.planEmpty') }}</div>
           </div>
           <div class="plan-review-footer">
@@ -32,6 +32,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { renderContent } from '../../../agentCommon/render.js'
+import { useRichMarkdownEnhancer } from '../../../agentCommon/composables/useRichMarkdownEnhancer.js'
 
 const props = defineProps({
   visible: Boolean,
@@ -47,11 +48,15 @@ const emit = defineEmits(['accept', 'reject', 'feedback', 'close'])
 const showFeedback = ref(false)
 const fbText = ref('')
 
+const planContentRef = ref(null)
+
 const planText = computed(() => {
   const p = props.plan
   if (!p || typeof p !== 'string') return ''
   try { return renderContent(p, 'ClaudeCode:PlanReview') } catch (_) { return p.replace(/</g, '&lt;') }
 })
+
+useRichMarkdownEnhancer(planContentRef, [planText, () => props.visible])
 
 function submitFeedback() {
   const t = fbText.value.trim()

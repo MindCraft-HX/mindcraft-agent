@@ -130,6 +130,20 @@ async function main() {
         beforeAnimation: before.animationName,
         dotContent: after.content,
         dotAnimation: after.animationName,
+        runningCount: Number(nav.dataset.runningCount || 0),
+        badge: (() => {
+          const el = nav.querySelector('[data-testid="sidebar-project-running-badge"]')
+          if (!el) return null
+          const style = getComputedStyle(el)
+          return {
+            text: el.textContent.trim(),
+            count: Number(el.dataset.runningCount),
+            title: el.getAttribute('title'),
+            height: el.getBoundingClientRect().height,
+            animation: style.animationName,
+            transform: style.transform,
+          }
+        })(),
       } : null,
     }
   })()`)
@@ -255,21 +269,29 @@ async function main() {
   const one = await shot('04-collapsed-one-running')
   assert.equal(one.sidebar.badge.count, 1)
   assert.equal(one.projectNav.hasRunning, true)
+  // Exactly one running session keeps the original breathing dot, no number badge.
+  assert.equal(one.projectNav.badge, null)
+  assert.match(one.projectNav.dotAnimation, /^running-dot-blink/)
 
   await setRunning(3)
   const multi = await shot('05-collapsed-multi-running')
   assert.equal(multi.sidebar.badge.count, 3)
+  assert.equal(multi.projectNav.badge?.text, '3')
 
-  // Logo opens Home without destroying the resident workbench; Project must keep
-  // the original running dot/animation while unselected.
+  // Logo opens Home without destroying the resident workbench; with ≥2 running
+  // sessions Project swaps the dot for the numeric badge but keeps the button pulse.
   await driver.click(page, '.sidebar-logo')
   await driver.waitFor(async () => (await facts()).route.includes('/main/home'), { message: 'home route' })
   const unselected = await shot('06-project-unselected-running', { x: 0, y: 60, width: 90, height: 150 })
   assert.equal(unselected.projectNav.active, false)
   assert.equal(unselected.projectNav.hasRunning, true)
   assert.match(unselected.projectNav.animation, /^sidebar-running-blink/)
-  assert.match(unselected.projectNav.dotAnimation, /^running-dot-blink/)
-  assert.notEqual(unselected.projectNav.dotContent, 'none')
+  assert.equal(unselected.projectNav.dotContent, 'none')
+  assert.equal(unselected.projectNav.badge?.text, '3')
+  assert.equal(unselected.projectNav.badge?.count, 3)
+  assert.match(unselected.projectNav.badge?.animation || '', /^running-badge-glow/)
+  assert.equal(unselected.projectNav.badge?.transform, 'none')
+  assert.ok(Math.abs(unselected.projectNav.badge.height - 14) <= 1, `badge height: ${unselected.projectNav.badge.height}`)
 
   await driver.click(page, '.sidebar-nav .sidebar-item')
   await waitSide(true, 3)
@@ -278,7 +300,7 @@ async function main() {
   assert.equal(selected.projectNav.hasRunning, true)
   assert.match(selected.projectNav.animation, /^sidebar-active-running-blink/)
   assert.equal(selected.projectNav.beforeAnimation, 'none')
-  assert.match(selected.projectNav.dotAnimation, /^running-dot-blink/)
+  assert.equal(selected.projectNav.badge?.text, '3')
   assert.notEqual(selected.projectNav.background, 'rgba(0, 0, 0, 0)')
   assert.notEqual(selected.projectNav.background, 'transparent')
 
@@ -307,6 +329,7 @@ async function main() {
   const finished = await shot('09-collapsed-running-finished')
   assert.equal(finished.sidebar.badge, null)
   assert.equal(finished.projectNav.hasRunning, false)
+  assert.equal(finished.projectNav.badge, null)
   assert.equal(finished.projectNav.active, true)
 
   fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify({ ok: true, temp, results }, null, 2), 'utf8')

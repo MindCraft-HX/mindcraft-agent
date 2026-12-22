@@ -248,7 +248,7 @@ test('createMetricsAdapter：finalSource 声明页脚的终值来源（given / �
   const loose = createMetricsAdapter({ id: 'l', finalSource: () => undefined })
   assert.equal(loose.finalRank({ inputTokens: 1 }), null)
   assert.equal(loose.pickTurnTokens({ inputTokens: 1 }), null)
-  assert.deepEqual([...TURN_TOKEN_KEYS], ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'durationMs', 'costUsd'])
+  assert.deepEqual([...TURN_TOKEN_KEYS], ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'durationMs', 'costUsd', 'completedAt'])
   // pickTurnTokenFields 只取确实有的字段，值原样（不规范化、不补 0）。
   assert.deepEqual(pickTurnTokenFields({ inputTokens: 0, outputTokens: 'x', model: 'm' }), { inputTokens: 0, outputTokens: 'x' })
   assert.equal(pickTurnTokenFields({ model: 'm' }), null)

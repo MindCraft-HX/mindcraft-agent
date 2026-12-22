@@ -21,7 +21,8 @@
           "cacheReadTokens": 300,
           "cacheCreationTokens": 0,
           "durationMs": 7000,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -39,7 +40,8 @@
           "cacheReadTokens": 7,
           "cacheCreationTokens": 2,
           "durationMs": 0,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       }
     ],
@@ -75,7 +77,8 @@
           "cacheReadTokens": 86400,
           "cacheCreationTokens": 0,
           "durationMs": 49351,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -90,7 +93,8 @@
           "cacheReadTokens": 13184,
           "cacheCreationTokens": 0,
           "durationMs": 9954,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       }
     ]

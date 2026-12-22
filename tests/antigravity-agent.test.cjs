@@ -1300,3 +1300,70 @@ test('agent + runtimeConfig: relay channel normalizes legacy claude-*-5-5-high c
     await h.agent.resetAntigravityRuntime()
   }
 })
+
+test('agent: non-usage_update metrics fill contextSize for known models and conversation_log GET_SESSION hydrates metricsSnapshot', async () => {
+  const h = harness({ runtime: { model: 'gemini-4-carbon' } })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  try {
+    const geminiCaps = {
+      ...capabilities(),
+      configOptions: [
+        { id: 'model', currentValue: 'gemini-4-carbon', options: [{ value: 'gemini-4-carbon' }] },
+        { id: 'thought_level', currentValue: 'high', options: [{ value: 'low' }, { value: 'high' }] },
+      ],
+    }
+    const origAcquire = h.manager.acquire.bind(h.manager)
+    h.manager.acquire = (key, opts) => {
+      const t = origAcquire(key, opts)
+      t.applySelections = async (sel) => {
+        t.selections.push(sel)
+        return { ...geminiCaps, ignored: [] }
+      }
+      // 模拟 CLI 未发 usage_update（如只返回 prompt_result + turn-duration 的轮次）
+      t.promptImpl = async () => {
+        t.emit('sessionUpdate', {
+          sessionId: t.sessionId,
+          phase: 'live',
+          update: { sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: 'ok' } },
+        })
+        return {
+          stopReason: 'end_turn',
+          usage: { inputTokens: 120, outputTokens: 30, cachedReadTokens: 400, cachedWriteTokens: 0, totalTokens: 550 },
+        }
+      }
+      return t
+    }
+
+    const accepted = await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId: 'chat-no-usage-update',
+      cwd: process.cwd(),
+      prompt: 'ping',
+      model: 'gemini-4-carbon',
+    })
+    assert.equal(accepted.accepted, true)
+    await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'chat-no-usage-update')
+
+    const metricsEvents = h.pushed
+      .filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_METRICS && item.payload.sessionId === 'chat-no-usage-update')
+      .map(item => item.payload)
+    const promptResultEvt = metricsEvents.find(m => m.source === 'prompt_result')
+    const turnDurEvt = metricsEvents.find(m => m.source === 'turn-duration')
+    assert.ok(promptResultEvt)
+    assert.ok(turnDurEvt)
+    assert.equal(promptResultEvt.contextSize, 1048576, 'prompt_result fills known model contextSize')
+    assert.equal(turnDurEvt.contextSize, 1048576, 'turn-duration fills known model contextSize')
+
+    const restored = await h.invoke(ANTIGRAVITY_CHANNELS.GET_SESSION, {
+      sessionId: 'chat-no-usage-update',
+    })
+    assert.equal(restored.exists, true)
+    assert.equal(restored.source, 'conversation_log')
+    assert.equal(restored.meta?.metricsSnapshot?.model, 'gemini-4-carbon')
+    assert.equal(restored.meta?.metricsSnapshot?.inputTokens, 120)
+    assert.equal(restored.meta?.metricsSnapshot?.outputTokens, 30)
+    assert.equal(restored.meta?.metricsSnapshot?.cacheReadTokens, 400)
+    assert.equal(restored.meta?.metricsSnapshot?.contextSize, 1048576)
+  } finally {
+    await h.agent.resetAntigravityRuntime()
+  }
+})

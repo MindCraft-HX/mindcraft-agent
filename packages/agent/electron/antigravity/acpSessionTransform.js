@@ -451,7 +451,14 @@ function createAcpSessionTransformer({ onEvent = () => {}, onMetrics = () => {},
 
   function complete(result = {}, event = {}) {
     flushActiveThought(event, false)
-    if (result.usage) onMetrics(normalizeAcpUsage(result.usage), { source: 'prompt_result', scope: 'turn-final', replay: false })
+    if (result.usage) {
+      const sample = normalizeAcpUsage(result.usage)
+      const durationMs = Number(event.durationMs)
+      const completedAt = Number(event.completedAt)
+      if (Number.isFinite(durationMs) && durationMs > 0) sample.durationMs = durationMs
+      if (Number.isFinite(completedAt) && completedAt > 0) sample.completedAt = Math.round(completedAt)
+      onMetrics(sample, { source: 'prompt_result', scope: 'turn-final', replay: false })
+    }
     const stopReason = String(result.stopReason || '')
     const success = stopReason === 'end_turn'
     const message = {

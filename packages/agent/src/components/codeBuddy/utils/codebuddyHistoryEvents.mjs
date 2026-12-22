@@ -1,5 +1,6 @@
 import { buildFunctionCallToolState } from '../../agentCommon/utils/functionCallToolPreview.mjs'
 import { isInlineCollapsibleTaskTool } from '../../agentCommon/utils/taskPanelState.mjs'
+import { normalizeTurnTokens } from '../../agentCommon/utils/turnTokensAttachment.mjs'
 
 /**
  * CodeBuddy 历史事件 → UI 消息映射（P2 批次 B）。
@@ -92,11 +93,13 @@ export function codebuddyEventsToMessages(events, { nextMsgId, toolMatchers = {}
       const blocks = Array.isArray(ev.message?.content) ? ev.message.content : []
       const text = blocks.map(b => (typeof b?.text === 'string' ? b.text : '')).join('')
       if (!text.trim()) continue
+      const turnTokens = ev._turnTokens ? normalizeTurnTokens(ev._turnTokens) : null
       messages.push({
         id: nextMsgId(),
         role: 'assistant',
         text,
         _textSource: 'assistant',
+        ...(turnTokens ? { _turnTokens: turnTokens } : {}),
       })
       continue
     }

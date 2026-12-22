@@ -3,7 +3,7 @@
     <div class="exit-plan-status" :class="{ 'plan-enter': isEnter }">
       {{ statusLabel }}
     </div>
-    <div v-if="data.plan" class="exit-plan-markdown" v-html="renderContent(data.plan, 'ClaudeCode:ToolPlan')"></div>
+    <div v-if="data.plan" ref="planContentRef" class="exit-plan-markdown" v-html="renderContent(data.plan, 'ClaudeCode:ToolPlan')"></div>
     <div v-if="data.planFilePath" class="exit-plan-path-wrap">
       <span class="exit-plan-path-label">{{ $t('agent.planFile') }}</span>
       <span class="exit-plan-path">{{ data.planFilePath }}</span>
@@ -16,8 +16,9 @@
 </template>
 
 <script setup>
-import { computed, inject } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { renderContent } from '../../../../agentCommon/render.js'
+import { useRichMarkdownEnhancer } from '../../../../agentCommon/composables/useRichMarkdownEnhancer.js'
 
 const props = defineProps({
   msg: { type: Object, required: true },
@@ -44,6 +45,9 @@ const data = computed(() => {
     }
   } catch (_) { return {} }
 })
+
+const planContentRef = ref(null)
+useRichMarkdownEnhancer(planContentRef, [() => data.value.plan])
 </script>
 
 <style scoped>

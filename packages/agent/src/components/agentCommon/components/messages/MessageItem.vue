@@ -12,7 +12,8 @@
   </template>
 
   <template v-else-if="msg.role === 'tool'">
-    <component :is="toolMessageComponent"
+    <ApiErrorCard v-if="toolApiError" :error="toolApiError" />
+    <component v-else :is="toolMessageComponent"
       :msg="msg"
       :toolIcon="toolIcon"
       :toolLabel="toolLabel"
@@ -27,15 +28,22 @@
   <template v-else-if="msg.role === 'system'">
     <SystemMessageCard :msg="msg" />
   </template>
+
+  <template v-else-if="standaloneApiError">
+    <ApiErrorCard :error="standaloneApiError" />
+  </template>
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import UserMessageBubble from './UserMessageBubble.vue'
 import AssistantMessageBubble from './AssistantMessageBubble.vue'
 import ToolMessageCard from './ToolMessageCard.vue'
 import SystemMessageCard from './SystemMessageCard.vue'
+import ApiErrorCard from './ApiErrorCard.vue'
+import { parseApiError } from '../../utils/apiErrorParser.mjs'
 
-defineProps({
+const props = defineProps({
   msg: { type: Object, required: true },
   toolIcon: { type: Function, required: true },
   toolLabel: { type: Function, required: true },
@@ -48,6 +56,19 @@ defineProps({
 })
 
 const emit = defineEmits(['openImage', 'respondPermission'])
+
+const toolApiError = computed(() => {
+  if (props.msg?.role !== 'tool') return null
+  const toolType = String(props.msg.toolName || props.msg.rawType || '').trim().toLowerCase()
+  if (toolType !== 'error') return null
+  return parseApiError(props.msg, { explicitError: true })
+})
+
+const standaloneApiError = computed(() => {
+  if (!props.msg) return null
+  if (['user', 'assistant', 'tool', 'system'].includes(props.msg.role)) return null
+  return parseApiError(props.msg)
+})
 
 function hasUserContent(msg) {
   if (!msg) return false

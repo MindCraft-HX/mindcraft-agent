@@ -30,7 +30,7 @@ const {
 } = require('./shared/jsonlScan')
 const { createRuntimeConf } = require('./shared/createRuntimeConf')
 const { deleteSessionRecordsByProvider, detachSessionProviderBinding, findSessionRecordByProvider, restorePanelStateFromSessionRegistry } = require('./sessionRegistry')
-const { findByProviderScan, ensureFromProviderScan, mergeRegistryFields, claimScannedProviderBinding, getOwnedProviderBinding, isOwnedProviderBinding, upsertRuntimeByProvider, setSessionTitle, deleteSession, restorePanelState, backfillUserTitlesFromPanelState } = require('./sessionRepository')
+const { getSession, findByProviderScan, ensureFromProviderScan, mergeRegistryFields, claimScannedProviderBinding, getOwnedProviderBinding, isOwnedProviderBinding, upsertRuntimeByProvider, setSessionTitle, deleteSession, restorePanelState, backfillUserTitlesFromPanelState } = require('./sessionRepository')
 const { getFullEnv, getFullEnvAsync } = require('./shared/shellPathHelper')
 const { findLegacyUserData } = require('./findLegacyUserData')
 const { t: lt } = require('./localeHelper')
@@ -38,7 +38,12 @@ const { ensureProxy, shutdownProxy, isProxyRunning } = require('./codex/chatProx
 const { generateFileChangePreviewsAsync } = require('./codexFileChangePreview')
 const { createFileChangeEventReducer, isInternalExecWrapper } = require('./codex/fileChangeEventReducer')
 const { createHistoryToolCallCollector } = require('./codex/historyToolCallCollector')
-const { normalizeCodexReasoningEffort } = require('../src/components/codeX/utils/normalizeReasoningEffort.cjs')
+const {
+  createRolloutFileChangeReader,
+  createRunFileSnapshotStore,
+  findRolloutFileFast,
+} = require('./codex/rolloutFileChangeReader')
+const { getCodexReasoningEfforts, normalizeCodexReasoningEffort } = require('../src/components/codeX/utils/normalizeReasoningEffort.cjs')
 const { getToolActivityLabel, buildHistoryToolMessage } = require('../src/components/codeX/utils/codexUiEventMapper.cjs')
 const {
   cloneWithFallback: cloneSkillRepoWithFallback,
@@ -169,6 +174,7 @@ function mergeCodexTurnSnapshotWithSessionMetrics(turnSnapshot = null, sessionMe
     cacheCreationTokens: turn?.cacheCreationTokens ?? 0,
     durationMs: turn?.durationMs ?? 0,
     costUsd: turn?.costUsd ?? 0,
+    ...(toNonNegativeNumber(turn?.completedAt) > 0 ? { completedAt: toNonNegativeNumber(turn.completedAt) } : {}),
   }
 }
 
@@ -196,6 +202,7 @@ function extractLatestCodexHistoryTurnSnapshot(filePath) {
       cacheCreationTokens: toNonNegativeNumber(turnTokens.cacheCreationTokens),
       durationMs: toNonNegativeNumber(turnTokens.durationMs),
       costUsd: 0,
+      ...(toNonNegativeNumber(turnTokens.completedAt) > 0 ? { completedAt: toNonNegativeNumber(turnTokens.completedAt) } : {}),
     }
   }
   return null
@@ -214,6 +221,7 @@ function extractLatestCodexFinalTurnSnapshotFromJsonl(filePath, { model = '' } =
     if (!activeTurnTokens) {
       activeTurnTokens = {
         startedAt: ts,
+        completedAt: 0,
         startTotals: null,
         inputTokens: 0,
         outputTokens: 0,
@@ -236,6 +244,7 @@ function extractLatestCodexFinalTurnSnapshotFromJsonl(filePath, { model = '' } =
       cacheCreationTokens: toNonNegativeNumber(activeTurnTokens.cacheCreationTokens),
       durationMs: toNonNegativeNumber(activeTurnTokens.durationMs),
       costUsd: 0,
+      ...(toNonNegativeNumber(activeTurnTokens.completedAt) > 0 ? { completedAt: toNonNegativeNumber(activeTurnTokens.completedAt) } : {}),
     }
     activeTurnTokens = null
   }
@@ -253,6 +262,7 @@ function extractLatestCodexFinalTurnSnapshotFromJsonl(filePath, { model = '' } =
       finalizeActiveTurnTokens()
       activeTurnTokens = {
         startedAt: ts,
+        completedAt: 0,
         startTotals: null,
         inputTokens: 0,
         outputTokens: 0,
@@ -266,6 +276,7 @@ function extractLatestCodexFinalTurnSnapshotFromJsonl(filePath, { model = '' } =
     if (row.type === 'event_msg' && row.payload?.type === 'token_count') {
       const totalUsage = row.payload?.info?.total_token_usage || {}
       const turn = ensureActiveTurnTokens(ts)
+      if (ts && ts >= 946684800000) turn.completedAt = ts
       if (!turn.startTotals && hasCodexUsageFields(totalUsage)) {
         turn.startTotals = inferCodexTurnStartTotalsFromTokenCountInfo(row.payload?.info || {})
       }
@@ -285,6 +296,7 @@ function extractLatestCodexFinalTurnSnapshotFromJsonl(filePath, { model = '' } =
 
     if (row.type === 'event_msg' && row.payload?.type === 'task_complete') {
       const turn = ensureActiveTurnTokens(ts)
+      if (ts && ts >= 946684800000) turn.completedAt = ts
       turn.durationMs = toNonNegativeNumber(row.payload?.duration_ms, turn.durationMs)
       if (!turn.durationMs && turn.startedAt && ts) {
         turn.durationMs = Math.max(0, ts - turn.startedAt)
@@ -370,6 +382,7 @@ function emitCodexMetricsViaStore(sender, sample, sessionId, model, extra = {}) 
     contextWindow: sample.contextWindow,
     contextSource: sample.contextSource,
     durationMs: sample.durationMs,
+    completedAt: sample.completedAt,
     costUsd: sample.costUsd,
   })
   if (!snapshot) return
@@ -485,6 +498,9 @@ async function readCodexRequestRuntimeWithModelSlots() {
           model: String(activeProviderRuntime.model || '').trim(),
           alternativeModels: Array.isArray(activeProvider.config?.alternativeModels)
             ? activeProvider.config.alternativeModels
+            : [],
+          models: Array.isArray(activeProvider.config?.models)
+            ? activeProvider.config.models
             : [],
         }
       : null
@@ -2216,11 +2232,13 @@ function pushHistoryMessage(messages, seenMessages, message) {
 
 function attachTurnTokensToLastAssistantMessage(messages, turnTokens) {
   if (!turnTokens || !Array.isArray(messages)) return
+  const completedAt = toNonNegativeNumber(turnTokens.completedAt)
   const hasTokens = toNonNegativeNumber(turnTokens.inputTokens) > 0
     || toNonNegativeNumber(turnTokens.outputTokens) > 0
     || toNonNegativeNumber(turnTokens.cacheReadTokens) > 0
     || toNonNegativeNumber(turnTokens.cacheCreationTokens) > 0
     || toNonNegativeNumber(turnTokens.durationMs) > 0
+    || completedAt >= 946684800000
   if (!hasTokens) return
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i]
@@ -2231,6 +2249,7 @@ function attachTurnTokensToLastAssistantMessage(messages, turnTokens) {
       cacheReadTokens: toNonNegativeNumber(turnTokens.cacheReadTokens),
       cacheCreationTokens: toNonNegativeNumber(turnTokens.cacheCreationTokens),
       durationMs: toNonNegativeNumber(turnTokens.durationMs),
+      ...(completedAt >= 946684800000 ? { completedAt } : {}),
     }
     return
   }
@@ -2347,7 +2366,10 @@ function skipJsonHeadPrimitiveValue(str, startIdx) {
   return -1
 }
 
-function shouldSkipCodexHistoryHeadString(head) {
+const CODEX_HISTORY_FILE_CHANGE_ITEM_HEAD_RE = /"item"\s*:\s*\{[^}]{0,220}"type"\s*:\s*"FileChange"/
+const MAX_CODEX_FILE_CHANGE_LINE_BYTES = 4 * 1024 * 1024
+
+function shouldSkipCodexHistoryHeadString(head, totalByteLength = 0) {
   const len = head.length
   let i = 0
   if (len > 0 && head.charCodeAt(0) === 0xfeff) i += 1
@@ -2394,7 +2416,19 @@ function shouldSkipCodexHistoryHeadString(head) {
         if (i >= len) return false
         if (pKeyTok.value === 'type') {
           const pValTok = readJsonHeadStringToken(head, i)
-          return pValTok ? CODEX_HISTORY_SKIP_EVENT_PAYLOAD_TYPES.has(pValTok.value) : false
+          if (!pValTok) return false
+          // Codex >=0.162 persists authoritative patch diffs inside
+          // event_msg(item_completed, item.type="FileChange"). Preserve
+          // bounded FileChange rows while still skipping large non-FileChange
+          // item_completed rows (CommandExecution/Reasoning/AgentMessage).
+          if (
+            pValTok.value === 'item_completed'
+            && (!totalByteLength || totalByteLength <= MAX_CODEX_FILE_CHANGE_LINE_BYTES)
+            && CODEX_HISTORY_FILE_CHANGE_ITEM_HEAD_RE.test(head)
+          ) {
+            return false
+          }
+          return CODEX_HISTORY_SKIP_EVENT_PAYLOAD_TYPES.has(pValTok.value)
         }
         const nextIdx = skipJsonHeadPrimitiveValue(head, i)
         if (nextIdx < 0) return false
@@ -2413,12 +2447,60 @@ function shouldSkipCodexHistoryHeadString(head) {
 function shouldSkipCodexHistoryBuffer(headBuf, totalByteLength) {
   if (!headBuf || totalByteLength < 2048) return false
   const head = headBuf.subarray(0, Math.min(512, headBuf.length)).toString('utf8')
-  return shouldSkipCodexHistoryHeadString(head)
+  return shouldSkipCodexHistoryHeadString(head, totalByteLength)
 }
 
 function shouldSkipCodexHistoryLine(line) {
   if (!line || line.length < 2048) return false
-  return shouldSkipCodexHistoryHeadString(line.slice(0, 512))
+  return shouldSkipCodexHistoryHeadString(line.slice(0, 512), Buffer.byteLength(line, 'utf8'))
+}
+
+/**
+ * Live `file_change` diff enrichment priority chain (non-blocking, bounded):
+ *   1) Authoritative rollout `item_completed(FileChange)` / `patch_apply_end`
+ *   2) In-memory pre-edit snapshot vs post-edit file incremental diff
+ *   3) `git diff` / untracked text file preview as last-resort fallback
+ */
+async function enrichLiveFileChangeChanges(rawChanges, {
+  isAuthoritativePatch = false,
+  rolloutFileChangeReader = null,
+  runSnapshotStore = null,
+  cwd = '',
+  fallbackPreviewGenerator = generateFileChangePreviewsAsync,
+} = {}) {
+  const list = Array.isArray(rawChanges) ? rawChanges : []
+  if (!list.length || isAuthoritativePatch) return list
+
+  const hasUnresolved = (changes) => changes.some(c => c && !c.unified_diff && !c._noDiffReason)
+  if (!hasUnresolved(list)) return list
+
+  let current = list
+  // Priority 1: Codex rollout JSONL authoritative FileChange diff
+  if (rolloutFileChangeReader) {
+    try {
+      const fromRollout = await rolloutFileChangeReader.matchChanges(current)
+      if (Array.isArray(fromRollout) && fromRollout.length) {
+        current = fromRollout
+      }
+    } catch (_) {}
+  }
+  if (!hasUnresolved(current)) return current
+
+  // Priority 2: Pre-edit in-memory snapshot vs post-edit file incremental diff
+  if (runSnapshotStore) {
+    try {
+      current = await runSnapshotStore.enrichChanges(current)
+    } catch (_) {}
+  }
+  if (!hasUnresolved(current)) return current
+
+  // Priority 3: git diff / new-file fallback for remaining unresolved entries
+  if (typeof fallbackPreviewGenerator === 'function' && cwd) {
+    try {
+      current = await fallbackPreviewGenerator(current, cwd)
+    } catch (_) {}
+  }
+  return current
 }
 
 /** 分页读取 Codex session JSONL 文件，用于历史恢复 */
@@ -2469,6 +2551,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
         if (!activeTurnTokens) {
           activeTurnTokens = {
             startedAt: ts,
+            completedAt: 0,
             startTotals: null,
             inputTokens: 0,
             outputTokens: 0,
@@ -2494,7 +2577,20 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
         if (!row) return
         const parsedTs = Date.parse(row.timestamp || '')
         const ts = Number.isFinite(parsedTs) ? parsedTs : null
-        if (row.type === 'event_msg' && row.payload?.type === 'task_started' && row.payload?.turn_id) currentTurnId = row.payload.turn_id
+        if (row.type === 'event_msg' && row.payload?.type === 'task_started') {
+          if (row.payload?.turn_id) currentTurnId = row.payload.turn_id
+          flushActiveTurnTokens()
+          activeTurnTokens = {
+            startedAt: ts,
+            completedAt: 0,
+            startTotals: null,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheCreationTokens: 0,
+            durationMs: 0,
+          }
+        }
         if (row.type === 'turn_context' && row.payload?.turn_id) currentTurnId = row.payload.turn_id
         if (row.type === 'turn_context' && row.payload?.model) historyModel = historyModel || row.payload.model
         if (row.type === 'session_meta' && row.payload?.model) historyModel = historyModel || row.payload.model
@@ -2503,6 +2599,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
           flushActiveTurnTokens()
           activeTurnTokens = {
             startedAt: ts,
+            completedAt: 0,
             startTotals: null,
             inputTokens: 0,
             outputTokens: 0,
@@ -2516,6 +2613,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
         if (row.type === 'event_msg' && row.payload?.type === 'token_count') {
           const totalUsage = row.payload?.info?.total_token_usage || {}
           const turn = ensureActiveTurnTokens(ts)
+          if (ts && ts >= 946684800000) turn.completedAt = ts
           if (!turn.startTotals && hasCodexUsageFields(totalUsage)) {
             turn.startTotals = inferCodexTurnStartTotalsFromTokenCountInfo(row.payload?.info || {})
           }
@@ -2536,6 +2634,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
 
         if (row.type === 'event_msg' && row.payload?.type === 'task_complete') {
           const turn = ensureActiveTurnTokens(ts)
+          if (ts && ts >= 946684800000) turn.completedAt = ts
           turn.durationMs = toNonNegativeNumber(row.payload?.duration_ms, turn.durationMs)
           if (!turn.durationMs && turn.startedAt && ts) {
             turn.durationMs = Math.max(0, ts - turn.startedAt)
@@ -2571,6 +2670,13 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
                   ? { _codexTurnId: row.payload.internal_chat_message_metadata_passthrough.turn_id }
                   : {}),
               })
+              if (role === 'assistant' && ts && ts >= 946684800000) {
+                const turn = ensureActiveTurnTokens(ts)
+                turn.completedAt = ts
+                if (!turn.durationMs && turn.startedAt && ts >= turn.startedAt) {
+                  turn.durationMs = Math.max(0, ts - turn.startedAt)
+                }
+              }
             }
           }
           return
@@ -2687,6 +2793,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
       if (!activeTurnTokens) {
         activeTurnTokens = {
           startedAt: ts,
+          completedAt: 0,
           startTotals: null,
           inputTokens: 0,
           outputTokens: 0,
@@ -2711,7 +2818,20 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
       if (!row) return
       const parsedTs = Date.parse(row.timestamp || '')
       const ts = Number.isFinite(parsedTs) ? parsedTs : null
-      if (row.type === 'event_msg' && row.payload?.type === 'task_started' && row.payload?.turn_id) currentTurnId = row.payload.turn_id
+      if (row.type === 'event_msg' && row.payload?.type === 'task_started') {
+        if (row.payload?.turn_id) currentTurnId = row.payload.turn_id
+        flushActiveTurnTokens()
+        activeTurnTokens = {
+          startedAt: ts,
+          completedAt: 0,
+          startTotals: null,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+          durationMs: 0,
+        }
+      }
       if (row.type === 'turn_context' && row.payload?.turn_id) currentTurnId = row.payload.turn_id
       if (row.type === 'turn_context' && row.payload?.model) historyModel = historyModel || row.payload.model
       if (row.type === 'session_meta' && row.payload?.model) historyModel = historyModel || row.payload.model
@@ -2720,6 +2840,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
         flushActiveTurnTokens()
         activeTurnTokens = {
           startedAt: ts,
+          completedAt: 0,
           startTotals: null,
           inputTokens: 0,
           outputTokens: 0,
@@ -2733,6 +2854,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
       if (row.type === 'event_msg' && row.payload?.type === 'token_count') {
         const totalUsage = row.payload?.info?.total_token_usage || {}
         const turn = ensureActiveTurnTokens(ts)
+        if (ts && ts >= 946684800000) turn.completedAt = ts
         if (!turn.startTotals && hasCodexUsageFields(totalUsage)) {
           turn.startTotals = inferCodexTurnStartTotalsFromTokenCountInfo(row.payload?.info || {})
         }
@@ -2753,6 +2875,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
 
       if (row.type === 'event_msg' && row.payload?.type === 'task_complete') {
         const turn = ensureActiveTurnTokens(ts)
+        if (ts && ts >= 946684800000) turn.completedAt = ts
         turn.durationMs = toNonNegativeNumber(row.payload?.duration_ms, turn.durationMs)
         if (!turn.durationMs && turn.startedAt && ts) {
           turn.durationMs = Math.max(0, ts - turn.startedAt)
@@ -2771,6 +2894,13 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
                 ? { _codexTurnId: row.payload.internal_chat_message_metadata_passthrough.turn_id }
                 : {}),
             })
+            if (role === 'assistant' && ts && ts >= 946684800000) {
+              const turn = ensureActiveTurnTokens(ts)
+              turn.completedAt = ts
+              if (!turn.durationMs && turn.startedAt && ts >= turn.startedAt) {
+                turn.durationMs = Math.max(0, ts - turn.startedAt)
+              }
+            }
           }
         }
         return
@@ -3138,7 +3268,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
   // 会话编排：handler 具名化，ipcMain.handle 与程序化入口
   // （runCodexAgentQueryProgrammatic）共用同一实现。_orchestration 仅由编排
   // 注入：{ by: <指挥会话 chatKey> }，用于断环（该 turn 的 MCP 工具集只读）。
-  async function handleCodexAgentQuery(event, { prompt, images, cwd, sessionId, sessionName, networkAccessEnabled, webSearchMode, additionalDirectories, sandboxMode: frontendSandbox, model: modelOverride, reasoningEffort: reasoningEffortOverride, _orchestration }) {
+  async function handleCodexAgentQuery(event, { prompt, images, cwd, sessionId, sessionName, networkAccessEnabled, webSearchMode, additionalDirectories, sandboxMode: frontendSandbox, model: modelOverride, reasoningEffort: reasoningEffortOverride, effort: effortOverride, _orchestration }) {
     // MindCraft 会话名随消息落盘到官方 transcript（消息内容的一部分，不写
     // 官方目录之外的文件）：标题提取最优先读它（UI 命名 > 首条消息兜底），
     // 用户改名后下一轮即生效。编排/程序化路径不带 sessionName，不拼装。
@@ -3160,6 +3290,24 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     })
     const apiKey = runtime.apiKey || ''
     const baseURL = runtime.baseURL || ''
+    // 1.5.0 单会话持久化回读（SQLite sessions.runtime，绝不写 ~/.codex）：
+    // 编排/续聊未显式传 model/reasoningEffort 时，沿用该会话上次落盘的模型与思考强度。
+    let persistedRuntime = null
+    const explicitEffortOverride = String(reasoningEffortOverride || effortOverride || '').trim()
+    if (sessionId && (!String(modelOverride || '').trim() || !explicitEffortOverride)) {
+      try {
+        const db = await getDb({ userDataDir: (sessionRegistryOptionsForTest?.userDataDir || getMindCraftUserDataDir()) })
+        if (db) {
+          const boundCliId = cliSessionIds.get(sessionId) || ''
+          const rec = getSession(db, sessionId, { registryFallback: false })
+            || (boundCliId ? findByProviderScan(db, 'codex', { cliSessionId: boundCliId }) : null)
+          if (rec?.runtime && typeof rec.runtime === 'object') persistedRuntime = rec.runtime
+        }
+      } catch (_) {}
+    }
+    if (!String(modelOverride || '').trim() && persistedRuntime?.model) {
+      modelOverride = String(persistedRuntime.model).trim()
+    }
     // beta.51 模型归属校验：会话记录的模型可能属于切换前的 provider（切 provider
     // 时不改写历史会话）——带着它请求新 provider 就是"模型不能调用"。不在激活
     // provider 候选集内则回落到激活 provider 的主模型；规则与渲染端激活对齐共用
@@ -3168,6 +3316,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       requestedModel: modelOverride,
       activeModel: modelSlots?.model || '',
       alternativeModels: modelSlots?.alternativeModels || [],
+      activeModels: modelSlots?.models || [],
       runtimeModel: runtime.model || '',
     })
     const model = resolvedModel.model
@@ -3179,7 +3328,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         to: model,
       })
     }
-    let reasoningEffort = String(reasoningEffortOverride?.trim() || runtime.reasoningEffort || '').trim()
+    let reasoningEffort = String(explicitEffortOverride || persistedRuntime?.reasoningEffort || runtime.reasoningEffort || '').trim()
     const contextWindow = normalizeCodexContextWindow(runtime.contextWindow)
     const apiFormat = String(runtime.apiFormat || '').trim() || 'responses'
     const configuredDefaultSandbox = (() => {
@@ -3269,9 +3418,38 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       let doneReason = 'completed'
       let detachResumeOnDone = false
       const fileChangeReducer = createFileChangeEventReducer()
+      const runSnapshotStore = createRunFileSnapshotStore({ cwd: resolvedCwd })
+      let cachedRunRolloutPath = ''
+      const rolloutFileChangeReader = createRolloutFileChangeReader({
+        cwd: resolvedCwd,
+        getFilePath: async () => {
+          if (cachedRunRolloutPath) return cachedRunRolloutPath
+          const tid = sessionState.thread?.id || prevCliId || cliSessionIds.get(sessionId) || ''
+          if (!tid) return ''
+          const found = await findRolloutFileFast({
+            sessionsDir: SESSIONS_DIR,
+            threadId: tid,
+            resolveFallback: (id) => resolveCodexSessionFilePath({ sessionId, cliSessionId: id }),
+          })
+          if (found) cachedRunRolloutPath = found
+          return found
+        },
+      })
+      // On resumed turns, anchor the rollout reader at the pre-turn EOF so we
+      // never match an older turn's FileChange entry against a new edit.
+      if (prevCliId) {
+        const preTurnPath = resolveCodexSessionFilePath({ sessionId, cliSessionId: prevCliId })
+        if (preTurnPath) {
+          cachedRunRolloutPath = preTurnPath
+          try {
+            const preStat = fs.statSync(preTurnPath)
+            rolloutFileChangeReader.setInitialOffset(preStat.size)
+          } catch (_) {}
+        }
+      }
 
       const sessionState = {
-        runId, thread: null, abortController, event, model, baseURL, apiKey, contextWindow,
+        runId, thread: null, abortController, event, model, reasoningEffort, baseURL, apiKey, contextWindow,
         sessionId, startTime: Date.now(), cwd: resolvedCwd,
         resultReceived: false, doneSent: false, streamClosed: false,
         completionPromise, resolveCompletion,
@@ -3371,6 +3549,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
             throw new Error('Codex CLI must support `exec --json` and `exec resume`')
           }
           reasoningEffort = normalizeCodexReasoningEffort(reasoningEffort, { cliVersion: cliCapability.version })
+          sessionState.reasoningEffort = reasoningEffort
           const codexConfig = {
             ...(proxyCodexConfig || directCodexConfig || {}),
             ...(contextWindow ? { model_context_window: contextWindow } : {}),
@@ -3801,7 +3980,8 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
               const session = codexSessions.get(sessionId)
               if (session?.runId === runId) session.resultReceived = true
               const sender = session?.event?.sender || event.sender
-              const durationMs = Math.max(0, Date.now() - (session?.startTime || Date.now()))
+              const completedAt = Date.now()
+              const durationMs = Math.max(0, completedAt - (session?.startTime || completedAt))
               const liveSnapshot = getCurrentSnapshot(sessionId) || null
               const finalTurnMetrics = buildCodexFinalTurnMetricsFromTerminalUsage(ev.usage || {}, {
                 turnStartTotals: session?._liveTurnStartTotals || null,
@@ -3820,6 +4000,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
                 contextUsage: 0,
                 contextWindow: 0,
                 durationMs,
+                completedAt,
                 costUsd: 0,
                 rawUsage: {
                   authority: finalTurnMetrics.authority,
@@ -3837,6 +4018,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
                 cacheReadTokens: snapshot.cacheReadTokens,
                 cacheCreationTokens: snapshot.cacheCreationTokens,
                 durationMs: snapshot.durationMs,
+                completedAt: snapshot.completedAt || snapshot.finalizedAt || completedAt,
               } : null
               safeSend(sender, CODEX_CHANNELS.AGENT_MESSAGE, {
                 sessionId,
@@ -3903,27 +4085,38 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
               }
               if (forwardItem?.type === 'file_change') {
                 // P0: 异步 diff preview 不阻塞主进程 event loop
-                // changes 原样发送（可能有 unified_diff 也可能没有），后台异步 git diff 生成后补发 item.updated
+                // - in_progress（item.started）：仅在内存异步采集修改前快照（不提前跑 git diff）
+                // - completed / failed：优先读 rollout 权威 FileChange diff → 内存前后快照增量 diff → git diff 兜底
                 const rawChanges = [...(forwardItem.changes || [])]
                 const { changes: _, ...itemBase } = forwardItem
 
                 const forwardItemId = forwardItem.id
                 const isAuthoritativePatch = forwardItem._diffAuthority === 'patch_apply_end'
-                const previewTask = isAuthoritativePatch
-                  ? Promise.resolve(rawChanges)
-                  : generateFileChangePreviewsAsync(rawChanges, resolvedCwd)
-                previewTask
-                  .then(enrichedChanges => {
-                    if (codexSessions.get(sessionId)?.runId !== runId) return
-                    if (!isAuthoritativePatch && authoritativeFileChangeIds.has(forwardItemId)) return
-                    const updatedItem = { ...itemBase, changes: enrichedChanges }
-                    const s = codexSessions.get(sessionId)?.event?.sender || event.sender
-                    if (!forwardItemId || updatedItem.id !== forwardItemId) return
-                    safeSend(s, CODEX_CHANNELS.AGENT_MESSAGE, { sessionId, msg: { type: 'item.updated', item: updatedItem, _runId: runId } })
+                const isInProgressFileChange = !isAuthoritativePatch
+                  && (ev.type === 'item.started' || forwardItem.status === 'in_progress')
+
+                if (isInProgressFileChange) {
+                  runSnapshotStore.capturePreEdit(rawChanges).catch(() => {})
+                } else {
+                  const previewTask = enrichLiveFileChangeChanges(rawChanges, {
+                    isAuthoritativePatch,
+                    rolloutFileChangeReader,
+                    runSnapshotStore,
+                    cwd: resolvedCwd,
                   })
-                  .catch(err => {
-                    console.warn('[codex] file_change preview update failed', err?.message || err)
-                  })
+                  previewTask
+                    .then(enrichedChanges => {
+                      if (codexSessions.get(sessionId)?.runId !== runId) return
+                      if (!isAuthoritativePatch && authoritativeFileChangeIds.has(forwardItemId)) return
+                      const updatedItem = { ...itemBase, changes: enrichedChanges }
+                      const s = codexSessions.get(sessionId)?.event?.sender || event.sender
+                      if (!forwardItemId || updatedItem.id !== forwardItemId) return
+                      safeSend(s, CODEX_CHANNELS.AGENT_MESSAGE, { sessionId, msg: { type: 'item.updated', item: updatedItem, _runId: runId } })
+                    })
+                    .catch(err => {
+                      console.warn('[codex] file_change preview update failed', err?.message || err)
+                    })
+                }
               }
               if (forwardItem?.type === 'file_change') {
                 if (CODEX_DEBUG) {
@@ -4185,6 +4378,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           // 前台 onAgentDone 负责记录 cliSessionId、注册 session 映射等关键收尾。
           const needDone = !doneSent
           const isCurrentRunAtCleanup = codexSessions.get(sessionId)?.runId === runId
+          runSnapshotStore.clear()
 
           deleteCodexSessionRunIfCurrent(codexSessions, sessionId, runId)
 
@@ -4282,6 +4476,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       resultReceived: s.resultReceived === true,
       aborted: Boolean(s.abortRequested),
       model: s.model || '',
+      effort: s.reasoningEffort || '',
     }
   }
 
@@ -4321,6 +4516,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       const target = payload._orchestration?.target || {}
       const explicitTitle = String(payload.sessionName || target.title || '')
       const titleLocked = Boolean(payload.sessionName || target.titleSource === 'user')
+      const ensuredEffort = String(payload.reasoningEffort || payload.effort || '').trim()
       safeSend(sender, CODEX_CHANNELS.ORCHESTRATE_ENSURE_SESSION, {
         cwd: payload.cwd || '',
         chatKey: payload.sessionId,
@@ -4328,6 +4524,8 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         filePath: target.filePath || '',
         title: explicitTitle,
         ...(titleLocked ? { titleSource: 'user' } : {}),
+        ...(payload.model ? { model: String(payload.model).trim() } : {}),
+        ...(ensuredEffort ? { effort: ensuredEffort } : {}),
       })
     }
     // 与 claude 侧一致：先渲染"来自指挥的指令"用户气泡（渲染端仅对带
@@ -4371,10 +4569,56 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     }
   }
 
+  // 1.5.0 编排模型与思考强度：仅来自当前激活渠道声明的模型与已探测 CLI 版本的档位（零硬编码模型表）。
+  async function getCodexOrchestrationModelCatalog() {
+    const { runtime, modelSlots } = await readCodexRequestRuntimeWithModelSlots()
+    const declaredModels = [
+      ...(Array.isArray(modelSlots?.models) ? modelSlots.models : []),
+      ...(Array.isArray(modelSlots?.alternativeModels) ? modelSlots.alternativeModels : []),
+    ]
+    const modelOptions = channelModelOptions({ model: runtime.model, models: declaredModels })
+    const efforts = getCodexReasoningEfforts(lastCodexCliVersion)
+    return {
+      defaultModel: String(runtime.model || '').trim(),
+      models: modelOptions.map(id => ({ id, efforts })),
+      efforts,
+    }
+  }
+
+  async function getCodexOrchestrationSessionPreference(chatKey, meta = null) {
+    const key = String(chatKey || '').trim()
+    const active = key ? codexSessions.get(key) : null
+    if (active && (active.model || active.reasoningEffort)) {
+      return {
+        ...(active.model ? { model: active.model } : {}),
+        ...(active.reasoningEffort ? { effort: active.reasoningEffort } : {}),
+      }
+    }
+    try {
+      const db = await getDb({ userDataDir: (sessionRegistryOptionsForTest?.userDataDir || getMindCraftUserDataDir()) })
+      if (db) {
+        const byKey = key ? getSession(db, key, { registryFallback: false }) : null
+        const cliId = String(meta?.cliSessionId || (key ? cliSessionIds.get(key) : '') || '').trim()
+        const filePath = String(meta?.filePath || '').trim()
+        const rec = byKey || ((cliId || filePath) ? findByProviderScan(db, 'codex', { cliSessionId: cliId, filePath }) : null)
+        const rt = rec?.runtime
+        if (rt && (rt.model || rt.reasoningEffort)) {
+          return {
+            ...(rt.model ? { model: String(rt.model).trim() } : {}),
+            ...(rt.reasoningEffort ? { effort: String(rt.reasoningEffort).trim() } : {}),
+          }
+        }
+      }
+    } catch (_) {}
+    return null
+  }
+
   orchestrator.registerOrchestratorProvider('codex', {
     listProjectSessions: (cwd) => Promise.resolve(listSessionsByCwd(cwd)),
     runProgrammaticQuery: runCodexAgentQueryProgrammatic,
     getRuntimeState: getCodexOrchestrationRuntimeState,
+    getModelCatalog: getCodexOrchestrationModelCatalog,
+    getSessionPreference: getCodexOrchestrationSessionPreference,
     claimSession: claimCodexSessionForOrchestration,
     abortSession: abortCodexSessionForOrchestration,
     // beta.44 orchestrate_delete_session：与 DELETE_SESSION_FILE IPC 同链路
@@ -5619,6 +5863,7 @@ module.exports = {
     clearCodexJsonlCaches,
     shouldSkipCodexHistoryLine,
     shouldSkipCodexHistoryBuffer,
+    enrichLiveFileChangeChanges,
     getCodexSessionMetricsByFile,
     shouldRefreshCodexAggregate,
     shouldCacheJsonlLines,

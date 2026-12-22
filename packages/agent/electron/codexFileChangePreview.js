@@ -5,10 +5,21 @@ const { promisify } = require('util')
 
 const execFileAsync = promisify(execFile)
 
-const DEFAULT_MAX_DIFF_LINES = 400
+const DEFAULT_MAX_DIFF_LINES = 4000
 const DEFAULT_MAX_NEW_FILE_BYTES = 256 * 1024
-const DEFAULT_GIT_TIMEOUT_MS = 1000
+const DEFAULT_GIT_TIMEOUT_MS = 1500
 const DEFAULT_MAX_PREVIEW_CHANGES = 8
+const BINARY_GIT_DIFF_RE = /^(?:Binary files .* differ|GIT binary patch)$/m
+
+function sanitizeGitUnifiedDiff(rawDiff, maxLines = DEFAULT_MAX_DIFF_LINES, maxBytes = DEFAULT_MAX_NEW_FILE_BYTES) {
+  const raw = String(rawDiff || '')
+  if (!raw) return { diff: '', reason: '' }
+  if (BINARY_GIT_DIFF_RE.test(raw)) return { diff: '', reason: 'binary_file' }
+  if (Buffer.byteLength(raw, 'utf8') > maxBytes) return { diff: '', reason: 'file_too_large' }
+  const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  if (normalized.split('\n').length > maxLines) return { diff: '', reason: 'file_too_large' }
+  return { diff: normalized, reason: '' }
+}
 
 function trimUnifiedDiff(diffText, maxLines = DEFAULT_MAX_DIFF_LINES) {
   const text = String(diffText || '')
@@ -186,11 +197,19 @@ async function generateSinglePreviewAsync(change, cwd, timeout) {
 
   // Try unstaged diff
   const unstaged = await runGitAsync(cwd, ['diff', '--', rel], timeout)
-  if (unstaged) return { ...change, unified_diff: trimUnifiedDiff(unstaged), _diffSource: 'git' }
+  if (unstaged) {
+    const sanitized = sanitizeGitUnifiedDiff(unstaged)
+    if (sanitized.diff) return { ...change, unified_diff: sanitized.diff, _diffSource: 'git' }
+    if (sanitized.reason) return { ...change, _noDiffReason: sanitized.reason }
+  }
 
   // Try staged diff
   const staged = await runGitAsync(cwd, ['diff', '--cached', '--', rel], timeout)
-  if (staged) return { ...change, unified_diff: trimUnifiedDiff(staged), _diffSource: 'git' }
+  if (staged) {
+    const sanitized = sanitizeGitUnifiedDiff(staged)
+    if (sanitized.diff) return { ...change, unified_diff: sanitized.diff, _diffSource: 'git' }
+    if (sanitized.reason) return { ...change, _noDiffReason: sanitized.reason }
+  }
 
   // Check if git-ignored
   const ignored = await runGitAsync(cwd, ['check-ignore', '-q', '--', rel], timeout)
@@ -200,14 +219,14 @@ async function generateSinglePreviewAsync(change, cwd, timeout) {
   const tracked = await runGitAsync(cwd, ['ls-files', '--error-unmatch', '--', rel], timeout)
   if (tracked !== null) return { ...change, _noDiffReason: 'tracked_without_diff' }
 
-  // New untracked file
+  // New untracked file (async I/O to avoid blocking main event loop)
   const abs = path.resolve(cwd, rel)
   try {
-    const stat = fs.statSync(abs)
+    const stat = await fs.promises.stat(abs)
     if (!stat.isFile()) return { ...change, _noDiffReason: 'not_file' }
     if (stat.size > DEFAULT_MAX_NEW_FILE_BYTES) return { ...change, _noDiffReason: 'file_too_large' }
 
-    const buffer = fs.readFileSync(abs)
+    const buffer = await fs.promises.readFile(abs)
     if (!isTextBuffer(buffer)) return { ...change, _noDiffReason: 'binary_file' }
 
     const diff = buildNewFileUnifiedDiff(rel, buffer.toString('utf8'))
@@ -233,7 +252,7 @@ async function generateFileChangePreviewsAsync(changes, cwd, opts = {}) {
   if (!Array.isArray(changes) || !changes.length) return changes
 
   const maxConcurrent = opts.maxConcurrent || 2
-  const perFileTimeout = opts.perFileTimeout || 500
+  const perFileTimeout = opts.perFileTimeout || DEFAULT_GIT_TIMEOUT_MS
   const maxPreviewChanges = opts.maxPreviewChanges || DEFAULT_MAX_PREVIEW_CHANGES
 
   const enriched = [...changes]

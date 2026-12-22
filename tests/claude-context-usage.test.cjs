@@ -443,6 +443,7 @@ function runHistoryTurnTokensAggregateOneUserTurnTest() {
     cacheCreationTokens: 150,
     durationMs: 30000,
     costUsd: 0,
+    completedAt: Date.parse('2026-06-26T10:00:30.000Z'),
   })
 }
 

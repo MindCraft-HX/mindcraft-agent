@@ -1,6 +1,6 @@
 <template>
   <div class="orchestration-report-body">
-    <div class="msg-text" v-html="renderContent(visibleText, source)"></div>
+    <div ref="reportContentRef" class="msg-text" v-html="renderContent(visibleText, source)"></div>
     <button
       v-if="collapsible"
       type="button"
@@ -12,8 +12,9 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { renderContent } from '../../render.js'
+import { useRichMarkdownEnhancer } from '../../composables/useRichMarkdownEnhancer.js'
 
 const props = defineProps({
   msg: { type: Object, required: true },
@@ -64,6 +65,9 @@ const visibleText = computed(() => {
   if (!collapsible.value || expanded.value) return props.text
   return buildSafeReportPreview(props.text, PREVIEW_LENGTH)
 })
+
+const reportContentRef = ref(null)
+useRichMarkdownEnhancer(reportContentRef, [visibleText])
 </script>
 
 <style scoped>

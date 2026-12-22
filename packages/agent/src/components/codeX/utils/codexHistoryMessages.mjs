@@ -178,11 +178,12 @@ export function normalizeCodexFileChangeMessages(messages) {
       msg._fileChanges = changes.map(c => ({
         path: c.path || '',
         operation: c.operation || c.kind || '',
+        move_path: c.move_path || c.movePath || '',
         unified_diff: c.unified_diff || '',
         _diffSource: c._diffSource || '',
-        _noDiffReason: c._noDiffReason || '',
-        _oldStr: '',
-        _newStr: '',
+        _noDiffReason: c.unified_diff ? '' : (c._noDiffReason || ''),
+        _oldStr: c._oldStr || '',
+        _newStr: c._newStr || '',
         diffLines: [],
       }))
       if (hasRichNormalizedFileChanges(msg._fileChanges) || !isApplyPatch) continue

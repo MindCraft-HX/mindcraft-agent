@@ -1,6 +1,6 @@
 # codeHub UI 与交互契约
 
-> 更新：2026-12-19  
+> 更新：2026-12-22  
 > 状态：现行契约。四家 UI 对称统一（附录 M / E.16）已落地：四家面板都使用 `CliAgentPanelShell` + `<provider>/panelProfile.mjs`，设置页都使用公共设置件；实现归属与剩余差异见 `migration-plan.md` 的 E.16、G.1.1、附录 B。  
 > 基准：Claude Code / Codex 已成熟的使用思路，加上各 Provider 的真实能力差异。
 
@@ -187,9 +187,23 @@ Provider adapter 负责：
 - unknown、estimated、zero 的不同展示；
 - context 与 turn tokens 的视觉区分；
 - **模型 pill 四家统一短名**（`modelDisplay='short'` 默认；`claude-opus-4-1-20250805 → opus-4-1`，`gpt-5.2-codex` / `gemini-3.1-pro-preview` 长度 ≤20 保持全名；`full` 显示完整 id；旧 `claude-short` 兼容映射为 `short`）；
-- 状态栏上下文环与用时：由 metrics 数据驱动，**无数据自然不显示（不灰显）**。上下文环：Claude Code / Codex / Antigravity 有真实上下文样本；WorkBuddy 的 CLI 录制缺窗口大小，主进程未转发 `contextWindow`，当前不显示（见附录 B）。用时：Claude / Codex 原有；Antigravity 由主进程回合结束后广播 `turn-duration`（`durationMs`），WorkBuddy 终值样本补 `durationMs`（B3 / E.16），有数据后通过公共键显示；Antigravity 页脚 `durationMs` 仍有缺口（附录 B）。
+- 状态栏上下文环与用时：由 metrics 数据驱动，**无数据自然不显示（不灰显）**。上下文环：Claude Code / Codex / Antigravity 有真实上下文样本；WorkBuddy 的 CLI 录制缺窗口大小，主进程未转发 `contextWindow`，当前不显示（见附录 B）。用时与完成时间（2026-12-22 统一）：四家 `TokenMetaRow` 页脚统一展示真实回合**运行用时**（`⏱ 9.0s` / `⏱ 1m 23s`）与**完成时本地电脑时间**（`🕘 19:45`，跨天显示 `12-22 19:45`，悬停 tooltip 为完整 `YYYY-MM-DD HH:mm:ss`），与 `in / out / cache` 同行紧凑排布、不撑高页脚；数据仅来自主进程真实回合样本或 transcript 真实时间戳（Antigravity `prompt_result` + `turn-duration` `final-merge` 与 `transcript_full.jsonl`；WorkBuddy `result` / `run.startTime` 与 transcript；Claude / Codex 实时与历史恢复），历史记录缺失真实时间戳时不显示、严禁以扫描时间伪造，且不落入 panel state。
 
 它不负责解释任何 Provider 原始 usage 字段。各家的计算方式见 [../token-metrics-contract.md](../token-metrics-contract.md)。
+
+### 5.1 公共助手消息 Markdown 富文本渲染（Mermaid & KaTeX）
+
+四家 Provider 助手消息气泡、轻量 Chat 气泡、方案卡与编排汇报共用 `packages/agent/src/components/agentCommon/render.js` 与 `composables/useRichMarkdownEnhancer.js`：
+
+- **Mermaid 图表（` ```mermaid `）**：
+  - **动态懒加载**：通过 `markdown/mermaidRuntime.js` 动态 `import('mermaid')`，独立异步分包，绝不进首屏主包；普通消息（无闭合 Mermaid 块）经 O(1) DOM 检查直接返回，零引擎加载。
+  - **流式与后台约束**：流式输出中未闭合的 ` ```mermaid ` 保持轻量源码占位卡片（`data-mermaid-pending="1"`，「生成中…」），不触发渲染也不写缓存；闭合后渲染一次。后台非活跃会话或隐藏容器（`isContainerVisible === false`）不加载也不渲染，切回可见时通过 `IntersectionObserver` 补渲。
+  - **主题、缓存与熔断**：跟随四套主题（Dark / Blue / Brown / Light）配色，按 `${theme}:${contentHash}` 维护 LRU SVG 缓存（Owner：`mermaidRuntime.js`，上限 120 条，并发去重），切 Tab / 重新挂载不重复渲染。超过 48KB（`MERMAID_MAX_SOURCE_CHARS`）直接回退源码，与 `highlight.js` 48KB 熔断一致。
+  - **安全与容错**：强制 `securityLevel: 'strict'` + SVG 二次纵深消毒（移除 `<script>` / `on*` / `javascript:` / 危险 `<style>`）；语法错误时自动切回源码视图并展示简短错误提示条，绝不阻塞或白屏整条消息。
+  - **卡片交互**：右上角统一提供「图 / 源码」切换、放大灯箱（复用 `.cc-img-lightbox` 蒙层并支持缩放与 Esc 关闭）及一键复制原始 Mermaid 源码。
+- **KaTeX 数学公式（`$...$` / `$$...$$` / `\(...\)` / `\[...\]`）**：
+  - 通过 `markdown/mathRuntime.js` 动态 `import('katex')` 与样式，仅在消息出现真实公式占位时加载；`trust: false`，LRU 缓存上限 500 条（Owner：`mathRuntime.js`，键 `${D|I}:${tex}`）；流式未闭合块级公式按普通文本处理；严格规避货币金额（`$10`、`$100 and $200`）、环境变量（`$HOME`）与行内代码误判。
+  - 离线优先原则下不引入需远程服务的 PlantUML 等渲染器。
 
 ## 6. Task Surface、TopDock 与系统 Taskbar
 

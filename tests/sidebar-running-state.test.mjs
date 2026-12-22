@@ -81,9 +81,141 @@ test('project navigation keeps active and running classes independent with clean
   assert.match(source, /@keyframes sidebar-active-running-blink \{[\s\S]*?4%[\s\S]*?10%/)
   assert.match(source, /@keyframes running-dot-blink \{[\s\S]*?opacity: 0\.45;[\s\S]*?scale\(0\.88\)[\s\S]*?scale\(1\.06\)[\s\S]*?0 0 6px color-mix\(in srgb, var\(--cc-warning, #e6a23c\) 55%, transparent\)/)
   assert.match(source, /provide\("codehubHasRunning", codehubHasRunning\)/)
-  // 全局“项目”只保留圆点，不新增数量徽标。
+  assert.match(source, /provide\("codehubRunningCount", codehubRunningCount\)/)
+})
+
+test('project navigation shows dot for one running session and a numeric badge for two or more', () => {
+  const { source } = checkTemplate(MAIN, 'sidebar-project-running-badge')
   const projectNav = source.slice(source.indexOf("activeIndex === '/main/codeHub'"), source.indexOf("activeIndex === '/main/mdViewer'"))
-  assert.doesNotMatch(projectNav, /runningCount|running-badge|sessionsRunning/)
+  // ≥2：真实 span 徽标 + 隐藏 ::after 亮点；1：保持原亮点（has-running-multi 不生效）
+  assert.match(projectNav, /'has-running-multi': runningIndicator\.mode === 'badge'/)
+  assert.match(projectNav, /v-if="runningIndicator\.mode === 'badge'"\s*class="sidebar-running-badge"/)
+  assert.match(projectNav, /\$t\('codehub\.sessionsRunning', \{ n: runningIndicator\.count \}\)/)
+  assert.match(projectNav, /\{\{ runningIndicator\.text \}\}/)
+  // pending / notification 优先级逻辑不变
+  assert.match(projectNav, /'has-pending': !codehubHasRunning && codehubHasPending && activeIndex !== '\/main\/codeHub'/)
+  assert.match(projectNav, /'has-notification': !codehubHasRunning && !codehubHasPending && codehubHasNotification/)
+  // codehubHasRunning 从同一个计数派生，不再是独立 ref
+  assert.match(source, /const codehubRunningCount = ref\(0\);/)
+  assert.match(source, /const codehubHasRunning = computed\(\{\s*get: \(\) => codehubRunningCount\.value > 0,/)
+  assert.doesNotMatch(source, /const codehubHasRunning = ref\(/)
+  assert.match(source, /const runningIndicator = computed\(\(\) => resolveRunningIndicator\(codehubRunningCount\.value\)\)/)
+  // 徽标样式：琥珀底、深色等宽数字、14px 胶囊；只呼吸光晕，不缩放
+  assert.match(source, /&\.has-running\.has-running-multi::after \{\s*content: none;/)
+  const badgeStyle = source.match(/\.sidebar-running-badge \{[\s\S]*?\}/)?.[0] || ''
+  assert.match(badgeStyle, /height: 14px;/)
+  assert.match(badgeStyle, /border-radius: 7px;/)
+  assert.match(badgeStyle, /background: var\(--cc-warning, #e6a23c\);/)
+  assert.match(badgeStyle, /font-variant-numeric: tabular-nums;/)
+  assert.match(badgeStyle, /font-weight: 700;/)
+  assert.match(badgeStyle, /animation: running-badge-glow 2\.4s ease-in-out infinite;/)
+  const glow = source.match(/@keyframes running-badge-glow \{[\s\S]*?\n\}/)?.[0] || ''
+  assert.ok(glow, 'running-badge-glow keyframes exist')
+  assert.doesNotMatch(glow, /transform|scale/)
+})
+
+test('resolveRunningIndicator maps counts to none / dot / badge with 99+ cap', async () => {
+  const { resolveRunningIndicator } = await import('../packages/agent/src/components/codeHub/runningState.mjs')
+  assert.deepEqual(resolveRunningIndicator(0), { mode: 'none', count: 0, text: '' })
+  assert.deepEqual(resolveRunningIndicator(-3), { mode: 'none', count: 0, text: '' })
+  assert.deepEqual(resolveRunningIndicator(undefined), { mode: 'none', count: 0, text: '' })
+  assert.deepEqual(resolveRunningIndicator(1), { mode: 'dot', count: 1, text: '' })
+  assert.deepEqual(resolveRunningIndicator(2), { mode: 'badge', count: 2, text: '2' })
+  assert.deepEqual(resolveRunningIndicator(12), { mode: 'badge', count: 12, text: '12' })
+  assert.deepEqual(resolveRunningIndicator(99), { mode: 'badge', count: 99, text: '99' })
+  assert.deepEqual(resolveRunningIndicator(100), { mode: 'badge', count: 100, text: '99+' })
+})
+
+test('computeCodeHubRunningCount sums across providers and dedupes orchestration waking agents', async () => {
+  const { computeCodeHubRunningCount, resolveRunningIndicator } = await import('../packages/agent/src/components/codeHub/runningState.mjs')
+  const tabs = [
+    { agentType: 'claudeCode', runningCount: 2 },
+    { agentType: 'claudeCode', runningCount: 0 },
+    { agentType: 'codex', runningCount: 1 },
+    { agentType: 'antigravity', runningCount: 3 },
+    { agentType: 'codeBuddy', runningCount: 'x' },
+  ]
+  assert.equal(computeCodeHubRunningCount(tabs), 6)
+  // 已在 tabs 中计入的 provider 唤醒不重复计数；尚未计入的至少计 1
+  assert.equal(computeCodeHubRunningCount(tabs, new Set(['codex'])), 6)
+  assert.equal(computeCodeHubRunningCount(tabs, new Set(['codex', 'codeBuddy'])), 7)
+  assert.equal(computeCodeHubRunningCount([], new Set(['codeBuddy'])), 1)
+  assert.equal(resolveRunningIndicator(computeCodeHubRunningCount([], new Set(['codeBuddy']))).mode, 'dot')
+  // Set 天然去重；数组重复 key 也只按唯一 provider 计
+  assert.equal(computeCodeHubRunningCount([{ agentType: 'claudeCode', runningCount: 1 }], new Set(['codeBuddy', 'codeBuddy'])), 2)
+  const many = Array.from({ length: 50 }, (_, i) => ({ agentType: i % 2 ? 'codex' : 'claudeCode', runningCount: 2 }))
+  assert.equal(resolveRunningIndicator(computeCodeHubRunningCount(many)).text, '99+')
+})
+
+test('codeHub writes the running count through Main codehubRunningCount with derived boolean', async () => {
+  const { ref, computed, watch, nextTick } = await import('vue')
+  const { computeCodeHubRunningCount, resolveRunningIndicator } = await import('../packages/agent/src/components/codeHub/runningState.mjs')
+  // 镜像 Main.vue 的 provide 形态
+  const codehubRunningCount = ref(0)
+  const codehubHasRunning = computed({
+    get: () => codehubRunningCount.value > 0,
+    set: (has) => { codehubRunningCount.value = has ? Math.max(1, codehubRunningCount.value) : 0 },
+  })
+  const indicator = computed(() => resolveRunningIndicator(codehubRunningCount.value))
+  const tabs = ref([])
+  const waking = ref(new Set())
+  const stop = watch(
+    () => computeCodeHubRunningCount(tabs.value, waking.value),
+    (count) => { codehubRunningCount.value = count },
+    { immediate: true },
+  )
+  try {
+    assert.equal(indicator.value.mode, 'none')
+    assert.equal(codehubHasRunning.value, false)
+    tabs.value = [{ agentType: 'claudeCode', runningCount: 1 }]
+    await nextTick()
+    assert.equal(indicator.value.mode, 'dot')
+    assert.equal(codehubHasRunning.value, true)
+    tabs.value = [{ agentType: 'claudeCode', runningCount: 1 }, { agentType: 'codex', runningCount: 1 }]
+    await nextTick()
+    assert.deepEqual(indicator.value, { mode: 'badge', count: 2, text: '2' })
+    waking.value = new Set(['codeBuddy'])
+    await nextTick()
+    assert.equal(indicator.value.text, '3')
+    tabs.value = []
+    waking.value = new Set()
+    await nextTick()
+    assert.equal(indicator.value.mode, 'none')
+    assert.equal(codehubHasRunning.value, false)
+    // 非嵌入面板的布尔回退写：true 至少计 1，不覆盖已有计数
+    codehubHasRunning.value = true
+    assert.equal(codehubRunningCount.value, 1)
+    codehubRunningCount.value = 4
+    codehubHasRunning.value = true
+    assert.equal(codehubRunningCount.value, 4)
+    codehubHasRunning.value = false
+    assert.equal(codehubRunningCount.value, 0)
+  } finally {
+    stop()
+  }
+})
+
+test('project nav badge renders correct text and title via SSR of the template fragment', async () => {
+  const { resolveRunningIndicator } = await import('../packages/agent/src/components/codeHub/runningState.mjs')
+  const { h } = await import('vue')
+  const { translateWith } = await import('./helpers/sfc-ssr.mjs')
+  const t = translateWith(locales, 'zh')
+  const Badge = {
+    props: { count: Number },
+    setup(props) {
+      return () => {
+        const ind = resolveRunningIndicator(props.count)
+        return ind.mode === 'badge'
+          ? h('span', { class: 'sidebar-running-badge', title: t('codehub.sessionsRunning', { n: ind.count }) }, ind.text)
+          : h('i', { class: `mode-${ind.mode}` })
+      }
+    },
+  }
+  assert.match(await renderComponent(Badge, { count: 0 }), /mode-none/)
+  assert.match(await renderComponent(Badge, { count: 1 }), /mode-dot/)
+  assert.match(await renderComponent(Badge, { count: 2 }), /title="2个会话运行中">2</)
+  assert.match(await renderComponent(Badge, { count: 12 }), />12</)
+  assert.match(await renderComponent(Badge, { count: 100 }), /title="100个会话运行中">99\+</)
 })
 
 test('embedded CliAgentPanelShell delegates global running/notification refs to CodeHub single source of truth', () => {
@@ -93,7 +225,8 @@ test('embedded CliAgentPanelShell delegates global running/notification refs to 
   assert.match(shellSource, /const drainPendingOrchestrateEnsures = inject\('codehubDrainPendingOrchestrateEnsures', null\)/)
 
   const hubSource = read(CODEHUB)
-  assert.match(hubSource, /hasCodeHubRunning\(unifiedTabs\.value, orchestrationWake\.wakingAgents\.value\)/)
+  assert.match(hubSource, /computeCodeHubRunningCount\(unifiedTabs\.value, orchestrationWake\.wakingAgents\.value\)/)
+  assert.match(hubSource, /if \(codehubRunningCount\) codehubRunningCount\.value = count\s*else if \(codehubHasRunning\) codehubHasRunning\.value = count > 0/)
   assert.match(hubSource, /provide\('codehubDrainPendingOrchestrateEnsures', orchestrationWake\.drainPendingEnsures\)/)
 })
 

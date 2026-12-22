@@ -252,6 +252,8 @@ function buildLiveSnapshot(sample) {
 function buildFinalSnapshot(turn, sample) {
   const live = turn.liveSnapshot || {}
   const now = Date.now()
+  const rawCompletedAt = Number(sample.completedAt)
+  const completedAt = Number.isFinite(rawCompletedAt) && rawCompletedAt > 0 ? Math.round(rawCompletedAt) : now
   // sdk-result 优先，fallback live snapshot
   return {
     turnId: turn.turnId,
@@ -270,6 +272,7 @@ function buildFinalSnapshot(turn, sample) {
     contextSampleAt: live.contextSampleAt || 0,
     durationMs: sample.durationMs ?? live.durationMs ?? 0,
     costUsd: sample.costUsd ?? live.costUsd ?? 0,
+    completedAt,
     sources: [...new Set([...(live.sources || []), sample.source || 'unknown'])],
     updatedAt: now,
     finalizedAt: now,

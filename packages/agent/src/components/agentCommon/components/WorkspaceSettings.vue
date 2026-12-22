@@ -21,6 +21,25 @@
           <span class="ws-toggle-knob"></span>
         </button>
       </div>
+
+      <div class="ws-row" :class="{ 'is-disabled': !orchestrationEnabled }">
+        <div class="ws-row-info">
+          <div class="ws-row-label">{{ $te?.('settings.orchestrationModelControl') ? $t('settings.orchestrationModelControl') : '允许编排指定模型与思考强度' }}</div>
+          <div class="ws-row-desc">{{ $te?.('settings.orchestrationModelControlDesc') ? $t('settings.orchestrationModelControlDesc') : '开启后，指挥会话派发任务时可从目标渠道已添加模型中选择模型与思考强度；关闭后将隐藏相关参数并沿用目标会话原配置。' }}</div>
+        </div>
+        <button
+          type="button"
+          class="ws-toggle"
+          :class="{ active: orchestrationEnabled && orchestrationModelControlEnabled }"
+          role="switch"
+          :aria-checked="(orchestrationEnabled && orchestrationModelControlEnabled) ? 'true' : 'false'"
+          :disabled="!orchestrationEnabled"
+          data-testid="orchestration-model-control-toggle"
+          @click="toggleOrchestrationModelControl"
+        >
+          <span class="ws-toggle-knob"></span>
+        </button>
+      </div>
     </section>
 
     <!-- 内置浏览器 -->
@@ -73,6 +92,7 @@ defineProps({
 })
 
 const orchestrationEnabled = ref(true)
+const orchestrationModelControlEnabled = ref(true)
 const historyEnabled = ref(true)
 const historyBusy = ref(false)
 const historyCleared = ref(false)
@@ -82,6 +102,13 @@ async function loadState() {
     const orch = await window.electronAPI?.getOrchestrationEnabled?.()
     if (orch && typeof orch.enabled === 'boolean') {
       orchestrationEnabled.value = orch.enabled
+    }
+  } catch (_) {}
+
+  try {
+    const mc = await window.electronAPI?.getOrchestrationModelControlEnabled?.()
+    if (mc && typeof mc.enabled === 'boolean') {
+      orchestrationModelControlEnabled.value = mc.enabled
     }
   } catch (_) {}
 
@@ -101,6 +128,20 @@ async function toggleOrchestration() {
     }
   } catch (_) {
     orchestrationEnabled.value = !next
+  }
+}
+
+async function toggleOrchestrationModelControl() {
+  if (!orchestrationEnabled.value) return
+  const next = !orchestrationModelControlEnabled.value
+  orchestrationModelControlEnabled.value = next
+  try {
+    const result = await window.electronAPI?.setOrchestrationModelControlEnabled?.(next)
+    if (result && typeof result.enabled === 'boolean') {
+      orchestrationModelControlEnabled.value = result.enabled
+    }
+  } catch (_) {
+    orchestrationModelControlEnabled.value = !next
   }
 }
 
@@ -182,6 +223,9 @@ defineExpose({ openSettings })
   justify-content: space-between;
   gap: 16px;
   padding: 10px 0;
+  &.is-disabled {
+    opacity: 0.5;
+  }
 }
 .ws-row-info {
   flex: 1;
@@ -226,6 +270,9 @@ defineExpose({ openSettings })
   transition: background 0.18s;
   &.active {
     background: var(--cc-primary);
+  }
+  &:disabled {
+    cursor: not-allowed;
   }
 }
 .ws-toggle-knob {

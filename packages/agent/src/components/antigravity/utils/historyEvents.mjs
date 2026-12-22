@@ -1,6 +1,11 @@
 import { buildFunctionCallToolState } from '../../agentCommon/utils/functionCallToolPreview.mjs'
 import { isInlineCollapsibleTaskTool } from '../../agentCommon/utils/taskPanelState.mjs'
 import {
+  attachTurnTokensToLastRenderableMessage,
+  normalizeTurnTokens,
+} from '../../agentCommon/utils/turnTokensAttachment.mjs'
+import { antigravityMetricsAdapter } from './antigravityMetricsAdapter.mjs'
+import {
   ANTIGRAVITY_ITEM_TOOL_HANDLERS,
   antigravityActivityLabel,
   antigravityMcpIdentity,
@@ -105,7 +110,29 @@ export function antigravityEventsToMessages(events, { nextMsgId, toolMatchers = 
     }
     if (event?.type === 'assistant') {
       const text = eventText(event)
-      if (text) messages.push({ id: nextMsgId(), role: 'assistant', text, _textSource: 'assistant' })
+      if (text) {
+        const turnTokens = event._turnTokens ? normalizeTurnTokens(event._turnTokens) : null
+        messages.push({
+          id: nextMsgId(),
+          role: 'assistant',
+          text,
+          _textSource: 'assistant',
+          ...(turnTokens ? { _turnTokens: turnTokens } : {}),
+        })
+      }
+      continue
+    }
+    if (event?.type === 'metrics') {
+      const rank = antigravityMetricsAdapter.finalRank(event)
+      if (rank) {
+        const picked = antigravityMetricsAdapter.pickTurnTokens(event)
+        if (picked) {
+          attachTurnTokensToLastRenderableMessage(messages, picked, {
+            replace: rank === 'final-override',
+            merge: rank === 'final-merge',
+          })
+        }
+      }
       continue
     }
     if (event?.type === 'system' && event?.subtype === 'notice') {

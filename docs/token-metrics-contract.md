@@ -1,6 +1,6 @@
 ﻿# Token Metrics Contract
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-22
 > Purpose: 以严格的数据契约保护各 Provider 已稳定的 token 计算方式，同时统一表示层。覆盖 Claude Code、Codex、WorkBuddy、Antigravity 及后续 Provider。
 > 多 Agent 架构与迁移门禁：`docs/codehub/architecture.md`、`docs/codehub/migration-plan.md`。
 
@@ -38,7 +38,8 @@ Allowed responsibilities:
 | `out` | Current turn assistant output tokens |
 | `cache` | Current turn cache read tokens |
 | `context` | Current session context occupancy; independent from `in/out/cache` |
-| `duration` | Current/final turn elapsed time |
+| `duration` | Current/final turn elapsed time (`durationMs`), formatted as `⏱ 9.0s` / `⏱ 1m 23s` |
+| `completedAt` | Final turn real completion epoch ms; rendered in `TokenMetaRow` as local `🕘 HH:mm` (cross-day `MM-DD HH:mm`, tooltip `YYYY-MM-DD HH:mm:ss`); omitted if absent or invalid (`< 2000-01-01`, never fabricated from scan time) |
 
 Consumer boundaries:
 
@@ -48,7 +49,7 @@ Consumer boundaries:
 | TokenMetaRow | Final turn snapshot | Live samples after finalization |
 | Compact icon | Session context snapshot | Current turn `in/out/cache` |
 | History/Home aggregate | Historical final snapshots / provider aggregate | Current live StatusBar state |
-| Panel state | Session UI state such as model/context/git/draft | Persisted current-turn `in/out/cache/duration/cost` |
+| Panel state | Session UI state such as model/context/git/draft | Persisted current-turn `in/out/cache/duration/cost/completedAt` |
 
 Clarification:
 - `StatusBarMetrics` and `TokenMetaRow` are not the same UI, and they must not be forced to show the same thing at the same time.
@@ -57,7 +58,7 @@ Clarification:
   - `TokenMetaRow` renders one finalized snapshot for one completed assistant turn.
   - `StatusBarMetrics` renders the active session's current live snapshot while running, and the latest finalized snapshot for that same session when idle.
 - "Shared source" means shared normalized snapshot family, not shared renderer state and not identical display semantics.
-- Starting a new turn may carry forward only the same session's last confirmed `context/contextWindow`. It must not carry forward previous-turn `in/out/cache/duration`.
+- Starting a new turn may carry forward only the same session's last confirmed `context/contextWindow`. It must not carry forward previous-turn `in/out/cache/duration/completedAt`.
 
 ## 3. Provider Source Semantics
 
@@ -78,7 +79,8 @@ Rules:
   - Current context estimate: use only the latest single assistant/message usage sample, computed as `inputTokens + cacheReadTokens + outputTokens`; never sum multiple samples for context.
 - Claude assistant/result `usage` normalizes current-turn tokens as `in = input_tokens + cache_creation_input_tokens`, `cache = cache_read_input_tokens`, `out = output_tokens`; it must not emit context because result usage may be current-turn accumulated consumption, not a single request context snapshot.
 - Claude transcript restore must identify user-turn boundaries. Without an explicit `tokenSinceMs`, JSONL metrics may summarize only the latest user turn for StatusBar; they must never sum the whole transcript as current-turn `in/out/cache`.
-- Claude history/footer restore must aggregate all assistant usage samples inside the same user turn and attach the final `_turnTokens` to the last renderable assistant message in that turn. Tool-result-only `user` entries are not new turn boundaries.
+- Claude history/footer restore must aggregate all assistant usage samples inside the same user turn and attach the final `_turnTokens` (including real transcript `durationMs` and `completedAt` from `entry.timestamp` when present; omitted when absent) to the last renderable assistant message in that turn. Tool-result-only `user` entries are not new turn boundaries.
+- Live Claude `result` finalization records `completedAt = Date.now()` and falls back `durationMs` to `completedAt - sessionRun.startedAt` when `result.duration_ms` is absent; `TurnStore.buildFinalSnapshot` forwards `completedAt` to the final snapshot.
 - Claude context may also update from explicit context samples. Current reliable transcript source is `compact_boundary`; the legacy `system context_usage` branch is accepted only if the provider emits it. SDK `query.getContextUsage()` must stay manual/diagnostic until proven non-blocking in the app runtime.
 - Context samples carry `contextSampleAt`, the provider event timestamp. TurnStore uses it to reject delayed pre-compaction samples and to allow real post-compaction usage to resume growth after a `compact_boundary` reset. Arrival order alone is not authoritative because the 1s JSONL poll can finish after a newer SDK event.
 - `compact_boundary` must enter TurnStore through the main-process adapter. Renderer stream handlers may render the compact message, but must not maintain a second context value or update whichever tab happens to be active.
@@ -102,6 +104,7 @@ Rules:
 - `total_token_usage` must never be displayed directly as current-turn tokens.
 - `turn.completed.usage` must not be treated as per-turn final when it looks session-cumulative and no current-turn live authority exists. In that case, degrade conservatively instead of fabricating precise turn tokens.
 - Running StatusBar queries must not fall back to historical JSONL final turns. During `thinking=true`, CodeX token fields may come only from a fresh current-turn TurnStore snapshot; JSONL/session aggregate may supplement context only.
+- Live CodeX terminal finalization (`turn.completed` / `turn.failed` / `task_complete`) records real `completedAt` and `durationMs` (falling back to elapsed run duration when absent). History restore (`readSessionFileRange`) derives per-turn `durationMs` and `completedAt` strictly from rollout timestamps (`task_started` / `user_message` → `task_complete` / assistant message timestamp); turns without valid timestamps omit them.
 
 ### WorkBuddy
 
@@ -117,6 +120,7 @@ Rules:
 - WorkBuddy 的进程退出码不能表达 metrics final；final 以真实 `result` 事件为准，但它的值是本轮最后一条 `usage_update` 的 `total.usage`，不是 `result.usage`（后者是会话累计量，提交 `3c8a065`）。
 - 首页/历史聚合与当前 turn 表示分开，具体实现对齐 `tests/codebuddy-*` 和 Home fixtures。
 - 2026-12-19（E.16，提交 `e28b544`）：有 `duration_ms` 时 WorkBuddy 的 `final` 样本与 `AGENT_METRICS` 补 `durationMs`（终值样本 15 处、页脚派生 golden 同步重录，原为 0，是有意变化）；上下文窗口字段（`modelUsage[model].contextWindow`）尚未由主进程转发，状态栏上下文环仍不显示（无数据不显示，见 migration-plan 附录 B）。
+- 2026-12-22：WorkBuddy 实时 `final` 样本在 `result` 到达时记录真实 `completedAt`（`Date.now()`）并在 `result.duration_ms` 缺失时用 `completedAt - run.startTime` 兜底 `durationMs`；历史恢复（`codebuddy/historyReader.js`）在主进程按轮聚合 `readCodebuddyAssistantUsage` 与真实行 `timestamp`（跳过缺失或 `< 2000-01-01` 的合成时间戳），随归一事件下发 `_turnTokens`，渲染端不解析原始 usage。
 
 ### Antigravity
 
@@ -125,7 +129,7 @@ Rules:
 | ACP `session/prompt.result.usage` | 当前 prompt 的最终 ACP usage | `prompt_result` / `turn-final` |
 | `usage_update._meta.antigravity.turnUsage` | ACP turn usage 快照 | `usage_update` / `turn-final`，与 prompt result 按既有 merge 规则处理 |
 | `usage_update.used/size` | 当前上下文占用和窗口 | context 样本；没有 turnUsage 时可为 live context |
-| headless step / `PLANNER_RESPONSE` usage | 与 ACP 字段不同的 headless/transcript 请求口径 | 只能走 headless/transcript 翻译路径和 Home 聚合 |
+| headless step / `PLANNER_RESPONSE` usage | 与 ACP 字段不同的 headless/transcript 请求口径；最后一步请求亦可还原空闲历史会话的 `contextUsed` | 只能走主进程 headless/transcript 翻译路径、历史水合 `meta.metricsSnapshot` 和 Home 聚合 |
 
 Rules:
 - ACP：`inputTokens = 原始 inputTokens + cachedWriteTokens`，`outputTokens` 为输出，`cachedReadTokens` 为 cache read；`calculatedTotalTokens` 按现有 ACP 公式保留。
@@ -133,6 +137,8 @@ Rules:
 - `usage_update` 的历史 replay 不得覆盖当前 turn；只有当前会话、当前所有权的样本能进入表示层。
 - `used/size` 表达 context，不等同于当前 turn 的 `in/out/cache`。
 - 实现依据为 `antigravity/usageNormalizer.js`、`acpSessionTransform.js` 与对应 fixtures，后续修改必须保持这些 golden cases。
+- 2026-12-22：Antigravity 实时回合结束时由 `antigravityAgent.js` 采集真实 `completedAt` 与 `durationMs`（`completedAt - run.startedAt`），既随 `transformer.complete(result, { sessionId, durationMs, completedAt })` 写入 `prompt_result`，也经 `source: 'turn-duration'`（`scope: 'turn-final'`）广播；`antigravityMetricsAdapter.finalSource` 对该来源返回 `'final-merge'`，页脚合并更新 `durationMs`/`completedAt` 而不擦除 `usage_update` 已落盘的 token 用量。历史恢复由 `antigravity/historyReader.js` 在主进程按轮聚合 `PLANNER_RESPONSE` 用量与真实 `created_at` 时间戳生成 `_turnTokens`，缺失时间戳时不伪造。
+- 2026-12-22（会话容量水合与窗口兜底）：`antigravity/usageNormalizer.js` 提供 `getAntigravityContextWindowForModel(model)`（原生 `gemini-*` 与反代桥接 `claude-{opus,sonnet}-5-5*` 返回 `1048576`，未知型号返回 `0` 不编造），`emitMetrics` 在 `prompt_result` / `turn-duration` 等未携带 `contextSize` 的主进程指标事件上按 `run.model` 补齐 `contextSize`；`GET_SESSION`（官方 `transcript_full.jsonl` 经 `historyReader.js` 取最后一条有效 `PLANNER_RESPONSE` 的 `inputTokens + cacheReadTokens + outputTokens` 为 `contextUsed`，以及 `conversation_log` 回退取尾部 `type: 'metrics'`）统一产出主进程已归一的 `meta.metricsSnapshot`，由 `CliAgentPanelShell.vue` 在会话空闲时经 `profile.metrics.adapter.project` 水合到 `tab.metrics`。
 
 ### 所有 Provider 的公共可用性规则
 
@@ -234,7 +240,7 @@ Interpretation:
 When metrics look unstable, check these in order before changing provider formulas:
 
 1. `panel state`
-   - Must not persist current-turn fields: `inputTokens/outputTokens/cacheReadTokens/cacheCreationTokens/durationMs/costUsd`.
+   - Must not persist current-turn fields: `inputTokens/outputTokens/cacheReadTokens/cacheCreationTokens/durationMs/costUsd/completedAt`.
    - Allowed only: model, git, context snapshot, draft, session UI state.
 2. `TurnStore current/final`
    - `session-context` samples may update only `context/duration`.
@@ -303,13 +309,14 @@ Non-goals:
 Permanent contract:
 
 - Panel state may persist session UI fields: model, effort, context snapshot, git snapshot, draft, active chat/project, registry mapping.
-- Panel state must not persist current-turn token/cost fields:
+- Panel state must not persist current-turn token/cost/timing fields:
   - `inputTokens`
   - `outputTokens`
   - `cacheReadTokens`
   - `cacheCreationTokens`
   - `durationMs`
   - `costUsd`
+  - `completedAt`
 - Restore code must sanitize legacy panel state before assigning `tab.metrics`.
 - Persist code must strip those fields before writing panel state.
 

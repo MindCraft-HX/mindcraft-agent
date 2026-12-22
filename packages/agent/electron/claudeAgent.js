@@ -15,6 +15,7 @@ const {
   findSessionRecordByProvider,
 } = require('./sessionRegistry')
 const {
+  getSession,
   findByProviderScan,
   ensureFromProviderScan,
   mergeRegistryFields,
@@ -99,6 +100,8 @@ const {
 const {
   createClaudeBackgroundTaskTracker,
   isClaudeBackgroundCleanupResult,
+  isClaudePostResultMainTurnStart,
+  isClaudeSessionIdleStateMessage,
 } = require('./claude/backgroundTaskTracker')
 const {
   CANCELLED_INTERACTIVE_REQUEST,
@@ -387,6 +390,7 @@ function emitClaudeMetricsViaStore(sender, sample, sessionId, model, extra = {})
     contextSource: sample.contextSource,
     contextSampleAt: sample.contextSampleAt,
     durationMs: sample.durationMs,
+    completedAt: sample.completedAt,
     costUsd: sample.costUsd,
   })
   if (!snapshot) return
@@ -3153,10 +3157,12 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       let resultErrorInfo = null
       let doneSent = false
       // 延迟 SDK transport.endInput()（见 claude/endInputControl.js）：
-      // resume 时 CLI 可能先发"零轮后台清理 result"，SDK 会把它当成首个
-      // result 并立刻关闭 stdin，导致 --permission-prompt-tool stdio 的权限
-      // 问答通道断裂（工具秒失败 "Stream closed"，弹窗永远不出现）。
+      // 1) resume 时 CLI 可能先发"零轮后台清理 result"；
+      // 2) 主 turn 启动后台子代理后可能先于后台子代理发首个 result。
+      // 两种情形下 SDK 都会在首个 result 处调用 transport.endInput() 关闭 stdin，
+      // 导致 --permission-prompt-tool stdio 与进程内 SDK MCP 断流（"Stream closed"）。
       let endInputDeferral = null
+      let backgroundTaskTracker = null
       const liveSampleCounts = { sdkLiveCount: 0, jsonlPollCount: 0, tokenCountCount: 0, sdkResultCount: 0, sawLiveTurnTokens: false, sawFinalTurnTokens: false }
       let _agentRunDoneFilePath = '' // PR 2：在 result/fallback 捕获 filePath，finally 使用
       let exitCode = 0
@@ -3173,6 +3179,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         event,
         abortController,
         model,
+        effort,
         startedAt: runStartedAt,
         cwd: resolvedCwd,
         baseURL,
@@ -3523,12 +3530,13 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             return
           }
           sessionRun.query = q
-          // 挂起 SDK 主动关闭 stdin 的请求：只有本 turn 的主 result（或收尾兜底）
-          // 才真正放行。onDefer 在"提前结果"与"主结果后 SDK 才请求关闭"两种时序
-          // 下都生效：若主 result 已到，直接放行；否则记为提前拦截，等待主 result。
+          backgroundTaskTracker = createClaudeBackgroundTaskTracker()
+          // 挂起 SDK 主动关闭 stdin 的请求：只有整次 run 真正送达 done（无活跃后台子代理、
+          // 无后台通知触发的自动汇总轮次）或 finally 收尾兜底时才真正放行关闭 stdin。
+          // 不能按首个 resultReceived 放行——主 turn 先于后台子代理结束时仍需保住 stdin。
           endInputDeferral = deferSdkEndInput(q, {
             onDefer: () => {
-              if (sessionRun.resultReceived) {
+              if (doneSent) {
                 endInputDeferral?.flush?.()
                 return
               }
@@ -3644,19 +3652,22 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           }, CLAUDE_METRICS_POLL_INTERVAL_MS)
           pollerRecord = { interval: pollInterval, startTime: pollStart, runId }
           metricsPollers.set(chatKey, pollerRecord)
-          const backgroundTaskTracker = createClaudeBackgroundTaskTracker()
 
           async function sendCompletedDoneIfReady(sender, donePayload, { force = false } = {}) {
-            if (doneSent) return false
+            if (doneSent || sessionRun.abortRequested) return false
             if (!ownsClaudeRun(agentSessions, chatKey, runId)) return false
-            if (!force && backgroundTaskTracker.hasActiveTasks()) {
-              backgroundTaskTracker.setPendingDonePayload(donePayload)
+            if (!force && (backgroundTaskTracker.hasActiveTasks() || backgroundTaskTracker.isPostResultTurnInFlight())) {
+              if (donePayload) backgroundTaskTracker.setPendingDonePayload(donePayload)
               return false
             }
             const finalPayload = donePayload || backgroundTaskTracker.takePendingDonePayload()
             if (!finalPayload) return false
             doneSent = true
             backgroundTaskTracker.clearPendingDonePayload()
+            backgroundTaskTracker.clearPostTaskDrain()
+            // 整次 run（含全部后台子代理及后台通知触发的汇总轮次）已真正收尾：
+            // 此时才放行关闭 CLI stdin，既保住后台运行期权限/MCP 通道，又不泄漏子进程。
+            try { endInputDeferral?.flush?.() } catch (_) {}
             console.log('[Claude] agent-done → filePath:', finalPayload.filePath || '(empty)')
             _agentRunDoneFilePath = finalPayload.filePath || ''
             try {
@@ -3688,10 +3699,13 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           }
 
           for await (const msg of q) {
-            if (!ownsClaudeRun(agentSessions, chatKey, runId)) break
+            if (!ownsClaudeRun(agentSessions, chatKey, runId) || sessionRun.abortRequested) break
             const sender = getOwnedSender()
             gotAnyMessage = true
             backgroundTaskTracker.updateFromSdkMessage(msg)
+            if (resultReceived && !doneSent && isClaudePostResultMainTurnStart(msg)) {
+              backgroundTaskTracker.markPostResultTurnStarted()
+            }
             const incomingCliSessionId = getClaudeSdkSessionId(msg)
             const identity = validateClaudeSessionIdentity({
               expectedSessionId: resumedSessionId || '',
@@ -3719,6 +3733,14 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             // 写入输入后立即 endInput() 关闭 stdin，权限问答通道断裂，弹窗失效）。
             if (isClaudeBackgroundCleanupResult(msg)) {
               sessionRun.sawAnySdkResult = true
+              if (resultReceived) {
+                backgroundTaskTracker.markTurnResultSettled()
+                if (!doneSent && !backgroundTaskTracker.hasActiveTasks() && backgroundTaskTracker.hasPendingDonePayload()) {
+                  backgroundTaskTracker.schedulePostTaskDrain(() => {
+                    void sendCompletedDoneIfReady(getOwnedSender(), null, { force: true })
+                  })
+                }
+              }
               continue
             }
             const compactBoundaryMetrics = extractClaudeCompactBoundaryMetricsFromSdkMessage(msg, model || '')
@@ -3802,12 +3824,19 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               // 与 SDK 的 firstResultReceived 对齐：见过任何 result 后本查询不再
               // 接受 streamInput（resultReceived 已强制 replace，此处显式同名语义）。
               sessionRun.sawAnySdkResult = true
-              // 主 turn 已结束：此时才真正关闭 CLI stdin（零轮清理 result 走不到
-              // 这里，已在 isClaudeBackgroundCleanupResult 分支 continue）。
-              try { endInputDeferral?.flush?.() } catch (_) {}
+              backgroundTaskTracker.markTurnResultSettled()
+              // 注意：此处绝不能直接 endInputDeferral.flush() 关闭 CLI stdin！
+              // 若本轮启动了后台子代理，CLI 子进程在首个 result 后仍继续执行后台子代理与
+              // 后续汇总轮次，其 canUseTool 权限问答与进程内 SDK MCP 均依赖同一根 stdin；
+              // stdin 关闭统一由 sendCompletedDoneIfReady（doneSent=true）与 finally 兜底执行。
               liveSampleCounts.sdkResultCount += 1
               const usage = msg.usage || {}
               const finalTurnMetrics = buildClaudeFinalTurnMetricsFromResultUsage(usage, model || msg.model || '')
+              const completedAt = Date.now()
+              const rawDurationMs = Number(msg.duration_ms)
+              const resolvedDurationMs = Number.isFinite(rawDurationMs) && rawDurationMs > 0
+                ? rawDurationMs
+                : (Number(sessionRun.startedAt) > 0 ? Math.max(0, completedAt - Number(sessionRun.startedAt)) : undefined)
               const snapshot = emitClaudeMetricsViaStore(sender, {
                 source: 'sdk-result',
                 scope: 'turn-final',
@@ -3816,7 +3845,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                 outputTokens: finalTurnMetrics.outputTokens,
                 cacheReadTokens: finalTurnMetrics.cacheReadTokens,
                 cacheCreationTokens: finalTurnMetrics.cacheCreationTokens,
-                durationMs: Number.isFinite(Number(msg.duration_ms)) && Number(msg.duration_ms) > 0 ? Number(msg.duration_ms) : undefined,
+                durationMs: resolvedDurationMs,
+                completedAt,
                 costUsd: msg.total_cost_usd || 0,
                 rawUsage: usage || null,
               }, sessionId, model || '', {
@@ -3830,6 +3860,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                   cacheReadTokens: snapshot.cacheReadTokens,
                   cacheCreationTokens: snapshot.cacheCreationTokens,
                   durationMs: snapshot.durationMs,
+                  completedAt: snapshot.completedAt || snapshot.finalizedAt || completedAt,
                 }
               }
             }
@@ -3861,8 +3892,25 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               notice: lt('claude.kimiServerMcpHistory'),
             })
             safeSend(sender,CLAUDE_CHANNELS.AGENT_MESSAGE, { sessionId, msg: outgoingMsg })
-            if (resultReceived && !doneSent && !backgroundTaskTracker.hasActiveTasks() && backgroundTaskTracker.hasPendingDonePayload()) {
-              await sendCompletedDoneIfReady(sender, null, { force: true })
+            if (
+              resultReceived &&
+              !doneSent &&
+              msg.type !== 'result' &&
+              !backgroundTaskTracker.hasActiveTasks() &&
+              !backgroundTaskTracker.isPostResultTurnInFlight() &&
+              backgroundTaskTracker.hasPendingDonePayload()
+            ) {
+              // 最后一个后台任务刚结束时，CLI 往往在数十毫秒内自动出队 <task-notification>
+              // 开启主链汇总轮次：遇到明确的 session_state_changed=idle 立即收尾，否则走短窗口
+              // 防抖等待是否有新主链轮次接棒，避免提前释放 run / 关闭 stdin 掐断汇总轮次。
+              if (isClaudeSessionIdleStateMessage(msg)) {
+                backgroundTaskTracker.clearPostTaskDrain()
+                await sendCompletedDoneIfReady(sender, null, { force: true })
+              } else {
+                backgroundTaskTracker.schedulePostTaskDrain(() => {
+                  void sendCompletedDoneIfReady(getOwnedSender(), null, { force: true })
+                })
+              }
             }
             if (msg.type === 'result') {
               if (incomingCliSessionId) {
@@ -3887,7 +3935,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               await sendCompletedDoneIfReady(sender, donePayload)
             }
           }
-          if (resultReceived && !doneSent && backgroundTaskTracker.hasPendingDonePayload()) {
+          backgroundTaskTracker.clearPostTaskDrain()
+          if (resultReceived && !doneSent && !sessionRun.abortRequested && backgroundTaskTracker.hasPendingDonePayload()) {
             const sender = getOwnedSender()
             await sendCompletedDoneIfReady(sender, null, { force: true })
           }
@@ -3936,7 +3985,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           }
         } finally {
           clearTimeout(bootWatch)
-          // 兜底：主 result 未到达（abort/异常）时放行 stdin，避免 CLI 挂起。
+          try { backgroundTaskTracker?.clearPostTaskDrain?.() } catch (_) {}
+          // 兜底：未送达 done（abort/替换/异常）时放行 stdin，避免 CLI 挂起。
           try { endInputDeferral?.flush?.() } catch (_) {}
           // 取证：run-end 汇总（reason/exitCode/悬挂工具调用/时长）——
           // "无声断流"事后判断的唯一权威记录。
@@ -3955,7 +4005,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           let fallbackDonePayload = null
           let fallbackDoneSender = null
           if (s) clearCurrentTurn(chatKey)
-          if (!resultReceived && s) {
+          if (!doneSent && s) {
             const fallbackCliSessionId = cliSessionIds.get(chatKey) || ''
             let finalCliSessionId = fallbackCliSessionId
             let sessionFileIntegrity = null
@@ -4111,6 +4161,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         cliSessionId: target.cliSessionId || '',
         filePath: target.filePath || '',
         title: target.title || '',
+        ...(payload.model ? { model: String(payload.model).trim() } : {}),
+        ...(payload.effort ? { effort: String(payload.effort).trim() } : {}),
+        ...(payload.modelTier ? { modelTier: String(payload.modelTier).trim() } : {}),
       })
     }
     // 渲染端输入框发送时会在本地把用户消息 push 进目标会话消息列表；程序化注入
@@ -4142,6 +4195,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       resultReceived: Boolean(s.resultReceived),
       aborted: Boolean(s.abortRequested),
       model: s.model || '',
+      effort: s.effort || '',
     }
   }
 
@@ -4179,11 +4233,72 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     }
   }
 
+  // 1.5.0 编排模型与思考强度：零硬编码模型表，仅暴露当前激活渠道已声明的模型（不启动 CLI）。
+  async function getClaudeOrchestrationModelCatalog() {
+    if (!claudeProvidersStateShadow) await readClaudeProviders().catch(() => null)
+    const runtime = resolveEffectiveRuntimeConfig()
+    const declared = []
+    const pushUnique = (val) => {
+      const id = String(val || '').trim()
+      if (id && !declared.includes(id)) declared.push(id)
+    }
+    pushUnique(runtime.model)
+    for (const item of Array.isArray(runtime.models) ? runtime.models : []) pushUnique(item)
+    for (const tier of CLAUDE_TIER_KEYS) {
+      if (runtime.tierModels?.[tier]) pushUnique(runtime.tierModels[tier])
+    }
+    const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
+    return {
+      defaultModel: String(runtime.model || '').trim(),
+      models: declared.map(id => ({ id, efforts })),
+      efforts,
+      tierModels: runtime.tierModels || {},
+    }
+  }
+
+  async function getClaudeOrchestrationSessionPreference(chatKey, meta = null) {
+    const key = String(chatKey || '').trim()
+    const active = key ? agentSessions.get(key) : null
+    if (active && (active.model || active.effort)) {
+      return {
+        ...(active.model ? { model: active.model } : {}),
+        ...(active.effort ? { effort: active.effort } : {}),
+      }
+    }
+    const pending = key ? pendingSessionMetaByChatKey.get(key) : null
+    if (pending && (pending.model || pending.effort || pending.modelTier)) {
+      return compactClaudeSessionMeta(pending)
+    }
+    try {
+      const db = await getDb({ userDataDir: (sessionRegistryOptionsForTest?.userDataDir || getMindCraftUserDataDir()) })
+      if (db && key) {
+        const rec = getSession(db, key, { registryFallback: false })
+        if (rec?.runtime) {
+          const compacted = compactClaudeSessionMeta(rec.runtime)
+          if (compacted.model || compacted.effort || compacted.modelTier) return compacted
+        }
+      }
+    } catch (_) {}
+    const filePath = String(meta?.filePath || '').trim()
+    if (filePath) {
+      const byFile = await readClaudeSessionMetaByFilePath(filePath)
+      if (byFile?.model || byFile?.effort || byFile?.modelTier) return byFile
+    }
+    const cliSessionId = String(meta?.cliSessionId || (key ? cliSessionIds.get(key) : '') || '').trim()
+    if (cliSessionId) {
+      const byCli = await readClaudeSessionMeta(meta?.cwd || '', cliSessionId)
+      if (byCli?.model || byCli?.effort || byCli?.modelTier) return byCli
+    }
+    return null
+  }
+
   orchestrator.setSdkLoader(loadClaudeAgentSdk)
   orchestrator.initOrchestrator({
     listProjectSessions: (cwd) => scanCliSessionsForProject(cwd),
     runProgrammaticQuery: runClaudeAgentQueryProgrammatic,
     getRuntimeState: getClaudeOrchestrationRuntimeState,
+    getModelCatalog: getClaudeOrchestrationModelCatalog,
+    getSessionPreference: getClaudeOrchestrationSessionPreference,
     claimSession: claimClaudeSessionForOrchestration,
     abortSession: (chatKey) => abortClaudeSession(chatKey, 'orchestration'),
     // beta.44 orchestrate_delete_session：与 DELETE_SESSION_FILE IPC 同链路

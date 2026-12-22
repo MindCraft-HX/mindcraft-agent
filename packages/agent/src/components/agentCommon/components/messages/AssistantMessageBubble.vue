@@ -2,17 +2,21 @@
   <div class="msg-assistant">
     <div :class="['assistant-avatar', avatarClassResolved]"></div>
     <div class="assistant-main">
-      <div class="assistant-content" v-html="renderContent(displayText, 'CodeX:AssistantBubble', { streaming: isStreaming })"></div>
+      <ApiErrorCard v-if="parsedApiError" :error="parsedApiError" />
+      <div v-else ref="contentRef" class="assistant-content" v-html="renderContent(displayText, 'CodeX:AssistantBubble', { streaming: isStreaming })"></div>
       <TokenMetaRow v-if="msg._turnTokens" v-bind="msg._turnTokens" />
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { renderContent } from '../../render.js'
 import { useStreamingText } from '../../composables/useStreamingText.js'
+import { useRichMarkdownEnhancer } from '../../composables/useRichMarkdownEnhancer.js'
+import { parseApiError } from '../../utils/apiErrorParser.mjs'
 import TokenMetaRow from '../TokenMetaRow.vue'
+import ApiErrorCard from './ApiErrorCard.vue'
 import '../../markdown.css'
 
 const DEFAULT_AVATAR_CLASS = 'icon iconfont icon-ChatGPT'
@@ -27,8 +31,11 @@ const props = defineProps({
 
 // T179 Phase 3.1: streaming 期间 v-html 更新节流 + 未闭合代码块轻量高亮/分段前缀缓存
 const { displayText, isStreaming } = useStreamingText(() => props.msg.text)
+const contentRef = ref(null)
+useRichMarkdownEnhancer(contentRef, [displayText, isStreaming])
 
 const avatarClassResolved = computed(() => String(props.avatarClass || '').trim() || DEFAULT_AVATAR_CLASS)
+const parsedApiError = computed(() => (isStreaming.value ? null : parseApiError(props.msg)))
 
 // 快速判断：不含任何 markdown 标记时直接渲染纯文本，跳过正则和 v-html
 </script>

@@ -74,6 +74,7 @@ module.exports = registerProvider({
       },
     },
     supportsInterrupt: false,
+    effortPayloadField: 'thoughtLevel',
     interruptUnsupportedReason: 'ACP session/prompt 单轮串行，运行中的会话拒绝新输入（session_already_running）',
     label: 'Antigravity 会话',
     displayName: 'Antigravity',

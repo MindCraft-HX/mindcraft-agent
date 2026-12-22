@@ -2,7 +2,9 @@
 
 const {
   createCanonicalFileChangeItem,
+  extractRolloutFileChangePayload,
   findPatchWrapperCallId,
+  isExecCommandPatchCall,
   isInternalExecWrapper,
   isPatchWrapperCall,
 } = require('./fileChangeEventReducer')
@@ -34,15 +36,18 @@ function createHistoryToolCallCollector({ onAction }) {
     })
   }
 
-  function tryFlushCall(callId) {
+  function tryFlushCall(callId, { isFinalFlush = false } = {}) {
     const entry = pendingCalls[callId]
     if (!entry?.call || seenCallIds.has(callId)) return
     // Native apply_patch emits patch_apply_end under the same call ID. An exec
     // wrapper can use a different ID, so wait for path-based association.
     if (isPatchWrapperCall(entry.call) && !entry.patchEnd) return
+    // Codex 0.162+ invokes apply_patch via function_call(exec_command); wait
+    // until item_completed(FileChange) arrives or final flush (e.g. failed patch).
+    if (!isFinalFlush && isExecCommandPatchCall(entry.call) && !entry.patchEnd) return
 
     seenCallIds.add(callId)
-    if (entry.patchEnd && isPatchWrapperCall(entry.call)) {
+    if (entry.patchEnd && (isPatchWrapperCall(entry.call) || isExecCommandPatchCall(entry.call) || entry.patchEnd._sourceType === 'item_completed_file_change')) {
       emitCanonicalPatch(entry.patchEnd, callId)
     } else if (!isPatchWrapperCall(entry.call) && !isInternalExecWrapper(entry.call)) {
       onAction({ kind: 'tool', call: entry.call, output: entry.output || '' })
@@ -70,13 +75,14 @@ function createHistoryToolCallCollector({ onAction }) {
       return true
     }
 
-    if (payload.type === 'patch_apply_end') {
-      const wrapperCallId = findPatchWrapperCallId(pendingCalls, payload)
+    const patchPayload = extractRolloutFileChangePayload(payload)
+    if (patchPayload) {
+      const wrapperCallId = findPatchWrapperCallId(pendingCalls, patchPayload)
       if (wrapperCallId) {
-        pendingCalls[wrapperCallId].patchEnd = payload
+        pendingCalls[wrapperCallId].patchEnd = patchPayload
         tryFlushCall(wrapperCallId)
       } else {
-        emitCanonicalPatch(payload)
+        emitCanonicalPatch(patchPayload)
       }
       return true
     }
@@ -87,7 +93,7 @@ function createHistoryToolCallCollector({ onAction }) {
   function flushCompleted() {
     for (const [callId, entry] of Object.entries(pendingCalls)) {
       if (!entry.output && !isInternalExecWrapper(entry.call)) continue
-      tryFlushCall(callId)
+      tryFlushCall(callId, { isFinalFlush: true })
     }
   }
 

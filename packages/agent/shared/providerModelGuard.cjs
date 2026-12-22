@@ -150,17 +150,21 @@ function resolveClaudeSessionModel({
 }
 
 /**
- * 激活 CodeX provider 的可用模型集合，镜像模型选择器
- * （codeX/utils/modelSlots.mjs buildCodexModelSlots）的候选：
- * 默认槽 = provider 主模型；备选槽 i = provider 备选 i，未配置则用兜底槽位 i；去重保序。
+ * 激活 CodeX provider 的可用模型集合，镜像模型选择器与激活渠道声明：
+ * 默认槽 = provider 主模型；备选槽 i = provider 备选 i，未配置则用兜底槽位 i；
+ * 渠道 `models` / `activeModels` 中额外添加的模型一并纳入合法白名单，去重保序。
  */
-function buildCodexActiveModelSet({ activeModel = '', alternativeModels = [] } = {}) {
+function buildCodexActiveModelSet({ activeModel = '', activeModels = [], models: declaredModels = [], alternativeModels = [] } = {}) {
   const models = []
   const seen = new Set()
+  const extractModelId = (value) => {
+    const raw = value && typeof value === 'object' ? (value.id ?? value.model ?? value.value ?? '') : value
+    return String(raw || '').trim()
+  }
   // 与选择器同序：候选已出现过则顺延到下一个候选（备选 i 重复时由兜底槽位 i 补位）
   const pushFirst = (candidates) => {
     for (const candidate of candidates) {
-      const model = String(candidate || '').trim()
+      const model = extractModelId(candidate)
       if (model && !seen.has(model)) {
         models.push(model)
         seen.add(model)
@@ -173,6 +177,18 @@ function buildCodexActiveModelSet({ activeModel = '', alternativeModels = [] } =
   for (let i = 0; i < CODEX_MODEL_SLOT_FALLBACKS.length; i++) {
     pushFirst([alts[i], CODEX_MODEL_SLOT_FALLBACKS[i]])
   }
+  const extraDeclared = [
+    ...(Array.isArray(activeModels) ? activeModels : []),
+    ...(Array.isArray(declaredModels) ? declaredModels : []),
+    ...alts.slice(CODEX_MODEL_SLOT_FALLBACKS.length),
+  ]
+  for (const item of extraDeclared) {
+    const model = extractModelId(item)
+    if (model && !seen.has(model)) {
+      models.push(model)
+      seen.add(model)
+    }
+  }
   return models
 }
 
@@ -182,6 +198,8 @@ function buildCodexActiveModelSet({ activeModel = '', alternativeModels = [] } =
  * @param {object} options
  * @param {string} [options.requestedModel]    会话记录 / UI 请求的模型名（可为空）
  * @param {string} [options.activeModel]       激活 provider 的主模型（为空视为无从判断）
+ * @param {string[]} [options.activeModels]    激活 provider 渠道声明的模型列表（active.models）
+ * @param {string[]} [options.models]          activeModels 别名（兼容调用方）
  * @param {string[]} [options.alternativeModels] 激活 provider 的备选模型
  * @param {string} [options.runtimeModel]      运行时默认模型（无激活 provider 时的回落）
  * @returns {{ model: string, remapped: boolean, previousModel?: string }}
@@ -189,6 +207,8 @@ function buildCodexActiveModelSet({ activeModel = '', alternativeModels = [] } =
 function resolveCodexSessionModel({
   requestedModel = '',
   activeModel = '',
+  activeModels = [],
+  models = [],
   alternativeModels = [],
   runtimeModel = '',
 } = {}) {
@@ -200,7 +220,7 @@ function resolveCodexSessionModel({
     return { model: requested || String(runtimeModel || '').trim(), remapped: false }
   }
 
-  const known = buildCodexActiveModelSet({ activeModel: active, alternativeModels })
+  const known = buildCodexActiveModelSet({ activeModel: active, activeModels, models, alternativeModels })
   if (!requested || known.includes(requested)) {
     return { model: requested || known[0], remapped: false }
   }

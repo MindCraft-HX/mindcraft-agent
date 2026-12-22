@@ -106,6 +106,34 @@ restoration uses provider `turn_id` and `phase`: a completed turn keeps its
 `final_answer` and hides `commentary`; an interrupted turn without a final answer
 keeps only its last commentary message. Live rendering remains event-driven.
 
+### File Change Diff Authority
+
+`codex exec --json` stdout `file_change` events report only `{ path, kind }`
+without patch text, while Codex `>= 0.162.0` writes the authoritative per-edit
+patch record into the rollout JSONL as `event_msg` (`payload.type = "item_completed"`,
+`payload.item.type = "FileChange"`, containing `unified_diff` / `move_path` for
+updates/renames and `content` for adds/deletes) alongside the paired
+`function_call` (`exec_command`).
+
+- **Live enrichment priority (main process, strictly async & bounded)**:
+  1. Incremental tail read of the active run's rollout JSONL (`item_completed/FileChange`
+     or legacy `patch_apply_end`), anchored at pre-turn EOF on resumed sessions so
+     prior-turn edits are never matched;
+  2. In-memory per-run pre-edit snapshot captured on `item.started` (`in_progress`)
+     diffed against the post-edit file (cleared on run exit; never persisted to
+     `.codex` or the project directory);
+  3. `git diff` / untracked text preview as last-resort fallback.
+- **History restore**: `shouldSkipCodexHistory*` preserves bounded
+  `item_completed(FileChange)` rows (`<= 4 MB`) while still skipping large
+  non-`FileChange` `item_completed` rows. `historyToolCallCollector` fuses the
+  paired `exec_command(apply_patch)` + `FileChange` into one canonical
+  `file_change` card.
+- **Size & binary protection**: Per-file diffs/contents exceeding `256 KB` or
+  `4000` lines, or detected as binary, degrade cleanly to `_noDiffReason`
+  (`file_too_large` / `binary_file`) with a click-to-open action in shared
+  `ToolWrite.vue` / `DiffSplitView`. Renderer parsing and CRLF normalization
+  are single-sourced in `packages/agent/src/components/agentCommon/utils/fileChangeDiff.mjs`.
+
 ## External CLI Direction
 
 The external CLI migration is complete. `CodexCliTransport` accepts an
@@ -132,3 +160,5 @@ governance and the SDK/app-server assessment live in
 - renaming a scanned session does not claim its provider thread.
 - runtime writes and claims reject a second distinct owned thread.
 - a resumed turn with images does not create a replacement thread.
+- live `file_change` enriches from rollout `item_completed(FileChange)` first, falls back to pre-edit in-memory snapshot, and anchors resumed turns at pre-turn EOF.
+- history restore preserves bounded `>= 2KB` `item_completed(FileChange)` rows, fuses paired `exec_command(apply_patch)` calls without duplication, and degrades oversized/binary diffs cleanly.

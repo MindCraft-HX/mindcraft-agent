@@ -35,15 +35,21 @@
       </div>
     </template>
   </div>
+  <ApiErrorCard v-else-if="parsedApiError" :error="parsedApiError" />
   <div v-else class="msg-system" :class="{ 'msg-system--listing': msg.systemListBlock }">{{ msg.text }}</div>
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { renderContent } from '../../../agentCommon/render.js'
+import { parseApiError } from '../../../agentCommon/utils/apiErrorParser.mjs'
+import ApiErrorCard from '../../../agentCommon/components/messages/ApiErrorCard.vue'
 
-defineProps({
+const props = defineProps({
   msg: { type: Object, required: true },
 })
+
+const parsedApiError = computed(() => parseApiError(props.msg))
 </script>
 
 <style scoped>

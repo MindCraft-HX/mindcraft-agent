@@ -39,11 +39,11 @@ const store = require(path.join(ROOT, 'packages/agent/electron/tokenMetrics/turn
 const claudeAgent = require(path.join(ROOT, 'packages/agent/electron/claudeAgent.js')).__test__
 const codexAgent = require(path.join(ROOT, 'packages/agent/electron/codexAgent.js')).__test__
 
-/** 快照里不进 golden 的字段：回合 id 是生成的，两个时刻是运行当时的。 */
-const VOLATILE_KEYS = new Set(['turnId', 'updatedAt', 'finalizedAt'])
+/** 快照里不进 golden 的字段：回合 id 是生成的，时刻字段是运行当时的。 */
+const VOLATILE_KEYS = new Set(['turnId', 'updatedAt', 'finalizedAt', 'completedAt'])
 /** 载荷 = 快照去掉这些字段，phase 换名 thinking（K.3.1）。 */
 const SNAPSHOT_ONLY_KEYS = Object.freeze([
-  'provider', 'chatKey', 'providerSessionId', 'turnId', 'contextSource', 'contextAuthority', 'contextSampleAt', 'sources', 'updatedAt', 'finalizedAt',
+  'provider', 'chatKey', 'providerSessionId', 'turnId', 'contextSource', 'contextAuthority', 'contextSampleAt', 'sources', 'updatedAt', 'finalizedAt', 'completedAt',
 ])
 /** 两家的 emitter 推给渲染端的字段（extra 另算）。 */
 const PAYLOAD_KEYS = Object.freeze([
@@ -306,10 +306,10 @@ test('源码锚点：两家 emitter 转交与推送的字段清单没有变', ()
   }
   assert.deepEqual(keysOfObjectLiteral(claudeSource, 'submitSample({'), [
     'provider', 'chatKey', 'providerSessionId', 'source', 'scope', 'allowTurnTokens',
-    'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'contextUsage', 'contextWindow', 'contextSource', 'contextSampleAt', 'durationMs', 'costUsd',
+    'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'contextUsage', 'contextWindow', 'contextSource', 'contextSampleAt', 'durationMs', 'completedAt', 'costUsd',
   ])
   assert.deepEqual(keysOfObjectLiteral(codexSource, 'submitSample({'), [
     'provider', 'chatKey', 'providerSessionId', 'source',
-    'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'contextUsage', 'contextWindow', 'contextSource', 'durationMs', 'costUsd',
+    'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'contextUsage', 'contextWindow', 'contextSource', 'durationMs', 'completedAt', 'costUsd',
   ])
 })

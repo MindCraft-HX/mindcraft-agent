@@ -238,7 +238,8 @@
         "cacheReadTokens": 2724,
         "cacheCreationTokens": 1500,
         "durationMs": 6000,
-        "costUsd": 0
+        "costUsd": 0,
+        "completedAt": 1797465906000
       },
       null
     ],

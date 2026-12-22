@@ -161,3 +161,76 @@ test('history: transcript restores call_mcp_tool, run_command CommandLine, edit_
   assert.equal(completed[4].type, 'function_call')
   assert.equal(completed[4].name, 'invoke_subagent')
 })
+
+test('history: readAntigravityHistory produces normalized meta.metricsSnapshot with latest single-step contextUsed and contextSize', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-metrics-snap-'))
+  const file = path.join(dir, 'transcript_full.jsonl')
+  const rows = [
+    {
+      step_index: 0,
+      type: 'USER_INPUT',
+      created_at: '2026-12-22T10:00:00Z',
+      content: '<USER_REQUEST>Turn 1</USER_REQUEST>',
+    },
+    {
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      model: 'gemini-4-carbon-high',
+      input_tokens: 1000,
+      cache_read_tokens: 5000,
+      output_tokens: 200,
+      content: 'Turn 1 answer',
+      created_at: '2026-12-22T10:00:04Z',
+    },
+    {
+      step_index: 2,
+      type: 'USER_INPUT',
+      created_at: '2026-12-22T10:01:00Z',
+      content: '<USER_REQUEST>Turn 2</USER_REQUEST>',
+    },
+    {
+      step_index: 3,
+      type: 'PLANNER_RESPONSE',
+      model: 'gemini-4-neon-high',
+      input_tokens: 1200,
+      cache_read_tokens: 6200,
+      output_tokens: 300,
+      tool_calls: [{ name: 'read_file', args: { Path: 'a.txt' } }],
+      created_at: '2026-12-22T10:01:05Z',
+    },
+    {
+      step_index: 4,
+      type: 'GENERIC',
+      status: 'DONE',
+      content: 'file body',
+      created_at: '2026-12-22T10:01:06Z',
+    },
+    {
+      step_index: 5,
+      type: 'PLANNER_RESPONSE',
+      model: 'gemini-4-neon-high',
+      input_tokens: 1500,
+      cache_read_tokens: 7700,
+      output_tokens: 400,
+      content: 'Turn 2 final answer',
+      created_at: '2026-12-22T10:01:12Z',
+    },
+  ]
+  fs.writeFileSync(file, `${rows.map(r => JSON.stringify(r)).join('\n')}\n`)
+
+  const syncRes = readAntigravityHistorySync(file)
+  const asyncRes = await readAntigravityHistory(file)
+  assert.deepEqual(asyncRes.meta.metricsSnapshot, syncRes.meta.metricsSnapshot)
+  assert.deepEqual(syncRes.meta.metricsSnapshot, {
+    model: 'gemini-4-neon',
+    inputTokens: 2700,
+    outputTokens: 700,
+    cacheReadTokens: 13900,
+    cacheCreationTokens: 0,
+    durationMs: 12000,
+    // contextUsed 只取最后单步 PLANNER_RESPONSE（1500 + 7700 + 400 = 9600），绝不把同轮多步累加
+    contextUsed: 9600,
+    contextSize: 1048576,
+  })
+  fs.rmSync(dir, { recursive: true, force: true })
+})

@@ -19,6 +19,24 @@
 const fs = require('fs');
 const readline = require('readline');
 const { isShellToolName } = require('./streamTransform');
+const { readCodebuddyAssistantUsage } = require('./transcriptRows');
+
+const MIN_VALID_COMPLETED_AT_MS = 946684800000;
+
+function parseTimestampMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
+function toValidCompletedAtMs(ts) {
+  return typeof ts === 'number' && Number.isFinite(ts) && ts >= MIN_VALID_COMPLETED_AT_MS
+    ? Math.round(ts)
+    : 0;
+}
 
 function textFromContent(content) {
   if (typeof content === 'string') return content;
@@ -182,17 +200,80 @@ function ingestTranscriptWindow(kept, { dropped = 0, fallback = { sessionId: '' 
     if (turnStart > 0) start = turnStart;
   }
   let count = 0;
+  let currentTurn = null;
+  const createTurn = (userTs = null) => ({
+    userTs,
+    lastAssistantTs: null,
+    lastAssistantEvent: null,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+  });
+  const finalizeTurn = () => {
+    if (!currentTurn || !currentTurn.lastAssistantEvent) {
+      currentTurn = null;
+      return;
+    }
+    const completedAt = toValidCompletedAtMs(currentTurn.lastAssistantTs);
+    const durationMs = (
+      currentTurn.userTs !== null
+      && currentTurn.lastAssistantTs !== null
+      && currentTurn.lastAssistantTs >= currentTurn.userTs
+    ) ? Math.round(currentTurn.lastAssistantTs - currentTurn.userTs) : 0;
+    const hasMeaningful = (
+      currentTurn.inputTokens > 0
+      || currentTurn.outputTokens > 0
+      || currentTurn.cacheReadTokens > 0
+      || currentTurn.cacheCreationTokens > 0
+      || durationMs > 0
+      || completedAt > 0
+    );
+    if (hasMeaningful) {
+      currentTurn.lastAssistantEvent._turnTokens = {
+        inputTokens: currentTurn.inputTokens,
+        outputTokens: currentTurn.outputTokens,
+        cacheReadTokens: currentTurn.cacheReadTokens,
+        cacheCreationTokens: currentTurn.cacheCreationTokens,
+        durationMs,
+        costUsd: 0,
+        ...(completedAt > 0 ? { completedAt } : {}),
+      };
+    }
+    currentTurn = null;
+  };
+
   for (let i = start; i < kept.length; i += 1) {
     count += 1;
     const parsed = safeParse(kept[i]);
     if (!parsed) continue;
+    const rowTs = parseTimestampMs(parsed.timestamp);
+    if (parsed.type === 'message' && parsed.role === 'user' && textFromContent(parsed.content).trim()) {
+      finalizeTurn();
+      currentTurn = createTurn(rowTs);
+    } else if (parsed.type === 'message' && parsed.role === 'assistant') {
+      if (!currentTurn) currentTurn = createTurn(null);
+      const usage = readCodebuddyAssistantUsage(parsed);
+      if (usage) {
+        currentTurn.inputTokens += usage.input;
+        currentTurn.outputTokens += usage.output;
+        currentTurn.cacheReadTokens += usage.cacheRead;
+        currentTurn.cacheCreationTokens += usage.cacheCreation;
+      }
+      if (rowTs !== null) currentTurn.lastAssistantTs = rowTs;
+    }
     const event = transcriptRowToEvent(parsed);
     if (event) {
       events.push(event);
-      onEvent(event);
+      if (event.type === 'assistant' && currentTurn) {
+        currentTurn.lastAssistantEvent = event;
+        if (rowTs !== null) currentTurn.lastAssistantTs = rowTs;
+      }
     }
     collectMeta(parsed, meta);
   }
+  finalizeTurn();
+  for (const event of events) onEvent(event);
   meta.lineCount = count;
   meta.totalLines = dropped + kept.length;
   meta.skippedLines = dropped + start;

@@ -92,11 +92,23 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
   // 会话编排总开关（beta.31）：默认开启；关闭后 MCP 不注入 + 控制台隐藏 +
   // 面板分派/停止拒绝（读侧每次现查 facade，开关即时生效无需重启会话）
   {
-    const { getOrchestrationEnabled, setOrchestrationEnabled } = require('./settingsFacade')
+    const {
+      getOrchestrationEnabled,
+      setOrchestrationEnabled,
+      getOrchestrationModelControlEnabled,
+      setOrchestrationModelControlEnabled,
+    } = require('./settingsFacade')
     targetIpcMain.handle(CORE_CHANNELS.GET_ORCHESTRATION_ENABLED, () => ({ enabled: getOrchestrationEnabled() }))
     targetIpcMain.handle(CORE_CHANNELS.SET_ORCHESTRATION_ENABLED, (_e, { enabled } = {}) => {
       setOrchestrationEnabled(Boolean(enabled))
       return { enabled: getOrchestrationEnabled() }
+    })
+    targetIpcMain.handle(CORE_CHANNELS.GET_ORCHESTRATION_MODEL_CONTROL_ENABLED, () => ({
+      enabled: getOrchestrationModelControlEnabled(),
+    }))
+    targetIpcMain.handle(CORE_CHANNELS.SET_ORCHESTRATION_MODEL_CONTROL_ENABLED, (_e, { enabled } = {}) => {
+      setOrchestrationModelControlEnabled(Boolean(enabled))
+      return { enabled: getOrchestrationModelControlEnabled() }
     })
   }
 

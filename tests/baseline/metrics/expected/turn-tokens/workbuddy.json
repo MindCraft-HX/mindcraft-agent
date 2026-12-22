@@ -38,7 +38,8 @@
           "cacheReadTokens": 23296,
           "cacheCreationTokens": 0,
           "durationMs": 2714,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -59,7 +60,8 @@
           "cacheReadTokens": 23296,
           "cacheCreationTokens": 0,
           "durationMs": 3387,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -80,7 +82,8 @@
           "cacheReadTokens": 71521,
           "cacheCreationTokens": 0,
           "durationMs": 39622,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -101,7 +104,8 @@
           "cacheReadTokens": 94464,
           "cacheCreationTokens": 0,
           "durationMs": 16915,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -122,7 +126,8 @@
           "cacheReadTokens": 0,
           "cacheCreationTokens": 0,
           "durationMs": 5422,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -143,7 +148,8 @@
           "cacheReadTokens": 74752,
           "cacheCreationTokens": 0,
           "durationMs": 14227,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -164,7 +170,8 @@
           "cacheReadTokens": 24576,
           "cacheCreationTokens": 0,
           "durationMs": 4416,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -185,7 +192,8 @@
           "cacheReadTokens": 49152,
           "cacheCreationTokens": 0,
           "durationMs": 7454,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -206,7 +214,8 @@
           "cacheReadTokens": 0,
           "cacheCreationTokens": 0,
           "durationMs": 4712,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -227,7 +236,8 @@
           "cacheReadTokens": 25856,
           "cacheCreationTokens": 0,
           "durationMs": 2990,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -248,7 +258,8 @@
           "cacheReadTokens": 25856,
           "cacheCreationTokens": 0,
           "durationMs": 3740,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -269,7 +280,8 @@
           "cacheReadTokens": 23296,
           "cacheCreationTokens": 0,
           "durationMs": 4211,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -297,7 +309,8 @@
           "cacheReadTokens": 46592,
           "cacheCreationTokens": 0,
           "durationMs": 11375,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -318,7 +331,8 @@
           "cacheReadTokens": 70144,
           "cacheCreationTokens": 0,
           "durationMs": 9320,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -346,7 +360,8 @@
           "cacheReadTokens": 0,
           "cacheCreationTokens": 0,
           "durationMs": 105,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       }
     ]
@@ -366,7 +381,8 @@
           "cacheReadTokens": 40704,
           "cacheCreationTokens": 0,
           "durationMs": 0,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       },
       {
@@ -381,7 +397,8 @@
           "cacheReadTokens": 24512,
           "cacheCreationTokens": 0,
           "durationMs": 0,
-          "costUsd": 0
+          "costUsd": 0,
+          "completedAt": 0
         }
       }
     ]

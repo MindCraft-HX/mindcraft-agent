@@ -1049,6 +1049,32 @@ function prependHistory(chat, older, cropped) {
  * 进行期间 chat._loadingMessages = true：这个会话的消息流先被扣住
  * （见 history.createHeldStream），结果回来后按原顺序回放。
  */
+/**
+ * 历史水合指标同步：当 GET_SESSION 在主进程已归一出 meta.metricsSnapshot 时，在空闲会话上
+ * 走本家 adapter.project 投影至 tab.metrics，使扫描恢复 / 重开目录的会话立刻呈现上下文容量环与末轮指标，
+ * 不在渲染端解释任何原始 token 字段，也不覆盖运行中会话或已显式锁定的模型。
+ */
+function applyHydratedSessionMetrics(chat, snapshot) {
+  if (!chat || !snapshot || typeof snapshot !== 'object') return
+  if (chat.thinking || chat._awaitingDone) return
+  const payload = {
+    ...snapshot,
+    sessionId: chat.sessionId || '',
+    ...(chat.model ? { model: chat.model } : {}),
+  }
+  const { increment } = profile.metrics.adapter.project(payload)
+  if (!Object.keys(increment).length) return
+  applyMetricsToTab(chat, increment)
+  if (!chat.model && snapshot.model && !profile.getModelRuntime && !chat._modelExplicit) {
+    chat.model = snapshot.model
+  }
+  if (chat.id === activeChatId.value) {
+    syncActiveMetricsFromTab(chat, {
+      model: chat.model || chat.metrics?.model || '',
+    })
+  }
+}
+
 async function ensureSessionMessagesLoaded(chat) {
   if ((!chat?.cliSessionId && !chat?.filePath) || chat._messagesLoaded) return
   if (!profile.ipc.getSession || (typeof profile.ipc.getSession !== 'function' && !window.electronAPI?.[profile.ipc.getSession])) return
@@ -1093,6 +1119,7 @@ async function ensureSessionMessagesLoaded(chat) {
       chat._messagesLoaded = true
       chat._historyLoadFailureNotified = false
       chat.hasMoreHistory = false
+      applyHydratedSessionMetrics(chat, result.meta?.metricsSnapshot)
       return
     }
     // 运行中：内存优先（historyHydrationAuthority），本轮结束后由 AGENT_DONE 补做
@@ -1108,6 +1135,7 @@ async function ensureSessionMessagesLoaded(chat) {
       shownCount: Math.min(merged.prepend.length + memory.length, MAX_MESSAGES),
       truncated: result.meta?.truncated,
     }))
+    applyHydratedSessionMetrics(chat, result.meta?.metricsSnapshot)
   } catch (e) {
     console.warn(`[${profile.logTag}] load scanned session failed:`, e?.message || e)
     // 请求发出后会话可能已被删除：结果不再属于任何可见会话，不弹无关错误
@@ -3112,6 +3140,7 @@ function announceModelSelection(tab, { beforeModel = '', beforeEffort = '', sele
   const effortText = effortDisplayLabel(tab.effort || selection.effort || '')
   let text = t('agent.switchedModel', { label: profile.title, model: modelLabel })
   if (effortText) text += t('agent.switchedModelEffort', { effort: effortText })
+  if (Boolean(tab.thinking || tab._awaitingDone)) text += t('agent.switchedModelNextTurn')
   pushTabMessage(tab, { id: nextMsgId(), role: 'system', text })
   smartScrollToBottom(tab.id)
   saveHistory()
@@ -3712,12 +3741,13 @@ const {
 // 只挂到这一轮已有的最后一条助手消息上，不新建空消息：回合进行中第一条 usage_update 终值到达时助手消息可能还没出现
 // （真实录制里第 1 轮实测），新建的空消息会留下一个只有页脚的空气泡。没有助手消息时不挂，等后续终值（prompt_result）
 // 在助手消息出现后再挂。
-function syncFooterTurnTokens(tab, payload, { replace = false } = {}) {
+function syncFooterTurnTokens(tab, payload, { replace = false, merge = false } = {}) {
   if (!tab) return false
   const turnTokens = profile.metrics.adapter.pickTurnTokens(payload)
   if (!hasMeaningfulTurnTokens(turnTokens)) return false
   return attachTurnTokensToLastRenderableMessage(tab.messages || [], turnTokens, {
     replace,
+    merge,
   })
 }
 
@@ -3751,7 +3781,10 @@ function onMetricsUpdate(data) {
   // （K.7 第 4 条，final-override）；其余终值只在还没有页脚时挂，重复的终值样本不覆盖。
   const footerRank = profile.metrics.adapter.finalRank(data)
   if (footerRank) {
-    syncFooterTurnTokens(tab, data, { replace: footerRank === 'final-override' })
+    syncFooterTurnTokens(tab, data, {
+      replace: footerRank === 'final-override',
+      merge: footerRank === 'final-merge',
+    })
   }
   if (tab.id === activeChatId.value) {
     syncMetricsTimerForActiveTabRecord(tab)
@@ -3884,6 +3917,9 @@ async function onOrchestrateEnsureSession(data) {
   })
   if (!project) return
   const existing = (project.chats || []).find(c => c.sessionId === chatKey || (data.cliSessionId && c.cliSessionId === data.cliSessionId))
+  const ensuredModel = String(data.model || '').trim()
+  const ensuredEffort = String(data.effort || '').trim()
+  const ensuredModelTier = String(data.modelTier || '').trim()
   if (existing) {
     let touched = false
     if (!existing.cliSessionId && data.cliSessionId) {
@@ -3902,6 +3938,21 @@ async function onOrchestrateEnsureSession(data) {
         existing.titleSource = 'user'
         touched = true
       }
+    }
+    // 1.5.0 编排指定模型与思考强度：仅同步 UI 选择态，绝不触碰 tab.metrics（token/duration/cost）。
+    if (ensuredModel && (existing.model !== ensuredModel || !existing._modelExplicit)) {
+      existing.model = ensuredModel
+      existing._modelExplicit = true
+      touched = true
+    }
+    if (ensuredEffort && (existing.effort !== ensuredEffort || !existing._effortExplicit)) {
+      existing.effort = ensuredEffort
+      existing._effortExplicit = true
+      touched = true
+    }
+    if (ensuredModelTier && existing.modelTier !== ensuredModelTier) {
+      existing.modelTier = ensuredModelTier
+      touched = true
     }
     if (touched) saveHistory({ immediate: true })
     // 从没在本窗口打开过的历史会话：趁指令气泡 / 流消息还没到，先把磁盘历史读进来
@@ -3925,6 +3976,17 @@ async function onOrchestrateEnsureSession(data) {
   // chat-<chatKey> 全局唯一，后续 AGENT_MESSAGE/AGENT_DONE 按 sessionId 精确命中
   chat.sessionId = chatKey
   if (data.cliSessionId && !chat.cliSessionId) chat.cliSessionId = String(data.cliSessionId)
+  if (ensuredModel) {
+    chat.model = ensuredModel
+    chat._modelExplicit = true
+  }
+  if (ensuredEffort) {
+    chat.effort = ensuredEffort
+    chat._effortExplicit = true
+  }
+  if (ensuredModelTier) {
+    chat.modelTier = ensuredModelTier
+  }
   project.chats.unshift(chat)
   if (created) switchChat(chat.id)
   saveHistory({ immediate: true, force: true })

@@ -40,7 +40,7 @@
 
     <!-- 助手消息 -->
     <template v-else>
-      <div class="msg-body">
+      <div ref="assistantBodyRef" class="msg-body">
         <!-- 等待指示：流式中且尚无文本 -->
         <div v-if="msg.isStreaming && !assistantText.trim()" class="msg-waiting">
           <span class="waiting-dots"><i></i><i></i><i></i></span>
@@ -99,7 +99,9 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { renderContent } from '../agentCommon/render.js'
+import { useRichMarkdownEnhancer } from '../agentCommon/composables/useRichMarkdownEnhancer.js'
 import TokenMetaRow from '../agentCommon/components/TokenMetaRow.vue'
+import '../agentCommon/markdown.css'
 
 const props = defineProps({
   msg: { type: Object, required: true },
@@ -156,15 +158,19 @@ function imgUrl(img) {
   return ''
 }
 
+const assistantBodyRef = ref(null)
+
 function renderMd(text) {
   if (!text) return ''
   try {
-    return renderContent(text)
+    return renderContent(text, 'Chat:Bubble', { streaming: Boolean(props.msg.isStreaming) })
   } catch (_) {
     // 简单 HTML 转义回退
     return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')
   }
 }
+
+useRichMarkdownEnhancer(assistantBodyRef, [assistantText, () => props.msg.isStreaming])
 </script>
 
 <style lang="scss" scoped>

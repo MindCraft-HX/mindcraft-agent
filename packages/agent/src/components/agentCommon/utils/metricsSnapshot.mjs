@@ -36,7 +36,7 @@ export const COMMON_METRICS_KEYS = Object.freeze([
 
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
 
-/** 页脚（`_turnTokens`）的六个字段：turnTokensAttachment.normalizeTurnTokens 规范化之后的形状（附录 K.2.2）。 */
+/** 页脚（`_turnTokens`）的七个字段：turnTokensAttachment.normalizeTurnTokens 规范化之后的形状（附录 K.2.2 + 完成时间扩展）。 */
 export const TURN_TOKEN_KEYS = Object.freeze([
   'inputTokens',
   'outputTokens',
@@ -44,16 +44,19 @@ export const TURN_TOKEN_KEYS = Object.freeze([
   'cacheCreationTokens',
   'durationMs',
   'costUsd',
+  'completedAt',
 ])
 
 /**
- * 终值来源的三种身份——页脚该挂哪一份样本（附录 K.1.4 第三、四行、K.3.2）：
+ * 终值来源的四种身份——页脚该挂哪一份样本（附录 K.1.4 第三、四行、K.3.2）：
  *   'given'（FINAL_SOURCE_GIVEN）  终值由主进程定，调用处交来的对象就是终值：Claude 的 sdk-result 定稿快照
  *                                 （主进程写进 msg._turnTokens）、Codex 的查询结果与历史扫描挂的每回合用量。
- *                                 渲染端不判定来源，只取六个字段。
+ *                                 渲染端不判定来源，只取七个字段。
  *   'final'                        这一份载荷是本回合的终值；只在还没有页脚时挂（重复的终值样本不覆盖已挂上的页脚）。
  *   'final-override'               这一份载荷是本回合的终值，并且顶替已经挂上的（K.7 第 4 条：Antigravity 以
  *                                 source 为 prompt_result 的那条为准）。
+ *   'final-merge'                  终值补充载荷（如 Antigravity 的 turn-duration）：将携带的正值字段合并到本回合
+ *                                 已挂上的页脚上，不擦除已有的用量；尚未挂页脚时直接挂载。
  */
 export const FINAL_SOURCE_GIVEN = 'given'
 

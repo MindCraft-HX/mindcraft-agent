@@ -183,6 +183,7 @@ module.exports = registerProvider({
     startupWindowMs: 3000,
     launchResult: 'ok',          // handleCodexAgentQuery resolve({ ok, error })
     supportsInterrupt: false,
+    effortPayloadField: 'reasoningEffort',
     interruptUnsupportedReason: 'exec 单轮串行，注入消息会被 CLI 丢弃',
     label: 'CodeX 会话',
     displayName: 'CodeX',

@@ -146,3 +146,53 @@ test('all custom exec wrappers are internal, even when they do not carry a patch
   assert.equal(isInternalExecWrapper({ type: 'custom_tool_call', name: 'apply_patch' }), false)
   assert.equal(isInternalExecWrapper({ type: 'function_call', name: 'exec' }), false)
 })
+
+test('patchChangesToFileChanges synthesizes diffs for add/delete content, normalizes CRLF, and preserves rename move_path', () => {
+  const result = patchChangesToFileChanges({
+    'src/added.js': { type: 'add', content: 'line1\r\nline2\r\n' },
+    'src/deleted.js': { type: 'delete', content: 'old1\r\nold2\r\n' },
+    'src/updated.js': { type: 'update', unified_diff: '@@ -1 +1 @@\r\n-a\r\n+b\r\n', move_path: null },
+    'src/old.js': { type: 'update', unified_diff: '@@ -1 +1 @@\n-keep\n+kept\n', move_path: 'src/new.js' },
+    'src/moved-only.js': { type: 'update', unified_diff: '', move_path: 'src/moved-dest.js' },
+  })
+
+  const byPath = Object.fromEntries(result.map(c => [c.path, c]))
+  assert.equal(byPath['src/added.js'].operation, 'add')
+  assert.equal(byPath['src/added.js'].unified_diff.includes('\r'), false)
+  assert.match(byPath['src/added.js'].unified_diff, /\+line1\n\+line2/)
+
+  assert.equal(byPath['src/deleted.js'].operation, 'delete')
+  assert.equal(byPath['src/deleted.js'].unified_diff.includes('\r'), false)
+  assert.match(byPath['src/deleted.js'].unified_diff, /-old1\n-old2/)
+
+  assert.equal(byPath['src/updated.js'].operation, 'modify')
+  assert.equal(byPath['src/updated.js'].unified_diff.includes('\r'), false)
+  assert.match(byPath['src/updated.js'].unified_diff, /-a\n\+b/)
+
+  assert.equal(byPath['src/old.js'].operation, 'rename')
+  assert.equal(byPath['src/old.js'].move_path, 'src/new.js')
+  assert.match(byPath['src/old.js'].unified_diff, /\+kept/)
+
+  assert.equal(byPath['src/moved-only.js'].operation, 'rename')
+  assert.equal(byPath['src/moved-only.js'].move_path, 'src/moved-dest.js')
+  assert.equal(byPath['src/moved-only.js']._noDiffReason, 'rename_only')
+})
+
+test('patchChangesToFileChanges degrades oversized and binary diffs safely', () => {
+  const result = patchChangesToFileChanges({
+    'src/big.txt': { type: 'add', content: 'x'.repeat(2048) },
+    'src/big-patch.txt': { type: 'update', unified_diff: `@@ -1 +1 @@\n+${'y'.repeat(2048)}` },
+    'src/bin.dat': { type: 'add', content: 'abc\u0000def' },
+    'src/bin-patch.dat': { type: 'update', unified_diff: 'Binary files a/bin.dat and b/bin.dat differ' },
+  }, { maxDiffBytes: 512 })
+
+  const byPath = Object.fromEntries(result.map(c => [c.path, c]))
+  assert.equal(byPath['src/big.txt'].unified_diff, '')
+  assert.equal(byPath['src/big.txt']._noDiffReason, 'file_too_large')
+  assert.equal(byPath['src/big-patch.txt'].unified_diff, '')
+  assert.equal(byPath['src/big-patch.txt']._noDiffReason, 'file_too_large')
+  assert.equal(byPath['src/bin.dat'].unified_diff, '')
+  assert.equal(byPath['src/bin.dat']._noDiffReason, 'binary_file')
+  assert.equal(byPath['src/bin-patch.dat'].unified_diff, '')
+  assert.equal(byPath['src/bin-patch.dat']._noDiffReason, 'binary_file')
+})

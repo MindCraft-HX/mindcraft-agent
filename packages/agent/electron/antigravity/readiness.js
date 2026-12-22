@@ -6,20 +6,56 @@ const { probeAntigravityLoginStatus } = require('./cliCapabilities')
 const { toGeminiRuntimeBaseUrl } = require('../shared/channelProbe')
 
 const OFFICIAL_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com'
+const LAST_GOOD_GRACE_MS = 5 * 60 * 1000
+const LAST_GOOD_MAX_ENTRIES = 16
+const DEFAULT_PROBE_RETRY_DELAY_MS = 300
+const NON_RETRYABLE_ERRORS = new Set([
+  'invalid_endpoint_url',
+  'unsupported_endpoint_protocol',
+  'ENOTFOUND',
+  'EAI_NONAME',
+])
+
+// 按归一化端点 URL 记录最近一次探测成功时间（上限 16 条，超限淘汰最旧项）。
+// 仅供并发瞬时抖动优雅降级，切渠道或单测可调 clearAntigravityEndpointCache() 清理。
+const lastGoodEndpoints = new Map()
+
+function clearAntigravityEndpointCache() {
+  lastGoodEndpoints.clear()
+}
+
+function recordLastGoodEndpoint(normalizedUrl, now) {
+  if (!normalizedUrl) return
+  if (lastGoodEndpoints.has(normalizedUrl)) lastGoodEndpoints.delete(normalizedUrl)
+  lastGoodEndpoints.set(normalizedUrl, now)
+  while (lastGoodEndpoints.size > LAST_GOOD_MAX_ENTRIES) {
+    const oldestKey = lastGoodEndpoints.keys().next().value
+    if (oldestKey === undefined) break
+    lastGoodEndpoints.delete(oldestKey)
+  }
+}
+
+function hasRecentGoodEndpoint(normalizedUrl, now, graceMs = LAST_GOOD_GRACE_MS) {
+  const ts = lastGoodEndpoints.get(normalizedUrl)
+  if (!Number.isFinite(ts)) return false
+  if (now - ts <= graceMs) return true
+  lastGoodEndpoints.delete(normalizedUrl)
+  return false
+}
+
+function isTransientProbeFailure(result) {
+  if (!result || result.ok) return false
+  if (typeof result.status === 'number' && result.status >= 500) return true
+  const code = String(result.error || '').trim()
+  if (!code) return false
+  return !NON_RETRYABLE_ERRORS.has(code)
+}
 
 function normalizeAntigravityBaseUrl(value) {
   return String(value || '').trim().replace(/\/+$/, '').replace(/\/v1beta$/i, '')
 }
 
-function probeAntigravityEndpoint(baseUrl, { timeoutMs = 3000, requestImpl = null } = {}) {
-  const normalized = toGeminiRuntimeBaseUrl(normalizeAntigravityBaseUrl(baseUrl))
-  let target
-  try { target = new URL(normalized) } catch (_) {
-    return Promise.resolve({ reachable: false, ok: false, error: 'invalid_endpoint_url' })
-  }
-  if (!['http:', 'https:'].includes(target.protocol)) {
-    return Promise.resolve({ reachable: false, ok: false, error: 'unsupported_endpoint_protocol' })
-  }
+function probeAntigravityEndpointOnce(target, { timeoutMs = 3000, requestImpl = null } = {}) {
   return new Promise(resolve => {
     const transport = target.protocol === 'https:' ? https : http
     const requestFactory = requestImpl || transport.request
@@ -38,6 +74,51 @@ function probeAntigravityEndpoint(baseUrl, { timeoutMs = 3000, requestImpl = nul
     request.once('error', error => finish({ reachable: false, ok: false, error: error.code || error.message || 'endpoint_probe_failed' }))
     request.end()
   })
+}
+
+async function probeAntigravityEndpoint(baseUrl, {
+  timeoutMs = 3000,
+  requestImpl = null,
+  retryDelayMs = DEFAULT_PROBE_RETRY_DELAY_MS,
+  graceMs = LAST_GOOD_GRACE_MS,
+  nowImpl = Date.now,
+} = {}) {
+  const normalized = toGeminiRuntimeBaseUrl(normalizeAntigravityBaseUrl(baseUrl))
+  let target
+  try { target = new URL(normalized) } catch (_) {
+    return { reachable: false, ok: false, error: 'invalid_endpoint_url' }
+  }
+  if (!['http:', 'https:'].includes(target.protocol)) {
+    return { reachable: false, ok: false, error: 'unsupported_endpoint_protocol' }
+  }
+
+  let result = await probeAntigravityEndpointOnce(target, { timeoutMs, requestImpl })
+  if (result.ok) {
+    recordLastGoodEndpoint(normalized, nowImpl())
+    return result
+  }
+
+  if (isTransientProbeFailure(result)) {
+    if (retryDelayMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, retryDelayMs))
+    }
+    result = await probeAntigravityEndpointOnce(target, { timeoutMs, requestImpl })
+    if (result.ok) {
+      recordLastGoodEndpoint(normalized, nowImpl())
+      return result
+    }
+    if (isTransientProbeFailure(result) && hasRecentGoodEndpoint(normalized, nowImpl(), graceMs)) {
+      return {
+        reachable: true,
+        ok: true,
+        degradedFromLastGood: true,
+        ...(typeof result.status === 'number' ? { status: result.status } : {}),
+        ...(result.error ? { lastError: result.error } : {}),
+      }
+    }
+  }
+
+  return result
 }
 
 /**
@@ -91,6 +172,8 @@ async function checkAntigravityReadiness({
 
 module.exports = {
   OFFICIAL_GEMINI_BASE_URL,
+  LAST_GOOD_GRACE_MS,
+  clearAntigravityEndpointCache,
   normalizeAntigravityBaseUrl,
   probeAntigravityEndpoint,
   checkAntigravityReadiness,

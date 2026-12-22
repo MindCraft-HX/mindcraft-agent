@@ -42,6 +42,26 @@ export function hasCodeHubRunning(tabs = [], wakingAgentKeys = null) {
   return computeCodeHubRunningCount(tabs, wakingAgentKeys) > 0
 }
 
+/** 侧边栏数字徽标的显示上限，超过时显示 `99+`。 */
+export const RUNNING_BADGE_MAX = 99
+
+/**
+ * 把全局运行会话数映射为侧边栏「项目」入口的指示形态（与项目 Tab 的
+ * running-dot / running-badge 口径一致）：
+ * - 0：none（无指示）
+ * - 1：dot（保留原呼吸亮点）
+ * - ≥2：badge（数字徽标，超过 99 显示 `99+`）
+ *
+ * @param {number} count
+ * @returns {{ mode: 'none'|'dot'|'badge', count: number, text: string }}
+ */
+export function resolveRunningIndicator(count) {
+  const n = Math.max(0, Math.floor(Number(count) || 0))
+  if (n === 0) return { mode: 'none', count: 0, text: '' }
+  if (n === 1) return { mode: 'dot', count: 1, text: '' }
+  return { mode: 'badge', count: n, text: n > RUNNING_BADGE_MAX ? `${RUNNING_BADGE_MAX}+` : String(n) }
+}
+
 /**
  * 管理未挂载 Provider 被后台编排（ORCHESTRATE_ENSURE_SESSION）或主进程存活 run 唤醒时的
  * 静默挂载、挂载期载荷暂存回放与运行态无缝交接。

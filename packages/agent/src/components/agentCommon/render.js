@@ -8,6 +8,9 @@ import {
   splitLocalPathLineSuffix,
   trimLocalPathCandidate,
 } from './markdown/localPathTokenizer.js'
+import { buildMermaidBlockHtml, isMermaidLang } from './markdown/mermaidBlock.js'
+import { buildMathPlaceholderHtml, extractInlineMathTokens } from './markdown/mathParser.js'
+import { handleMermaidActionClick } from './markdown/mermaidRuntime.js'
 export { markdownItLocalPathPlugin } from './markdown/localPathPlugin.js'
 
 const EXT_LANG_MAP = {
@@ -540,24 +543,49 @@ function highlightCodePreservePathCandidates(code, lang) {
 
 function renderInline(text) {
   if (!text) return ''
-  let s = escapeHtmlPreserveEntities(text)
+  const raw = String(text)
+  const hasPotentialMath = raw.includes('$') || raw.includes('\\(') || raw.includes('\\[')
   const inlineCodeTokens = []
+  let mathTokens = []
+  let s
 
-  s = s.replace(/\\([*_~`#\[\]()!\\])/g, (_, ch) => ch)
-  s = s.replace(/`([^`\n]+)`/g, (_, code) => {
-    const token = `\x00MCINLINECODE${inlineCodeTokens.length}\x00`
-    // 行内代码路径同样剥离去号后缀：标签保留原文（含 :42），candidate 用干净路径；
-    // 行号提取自 trim 后的原文（trimLocalPathCandidate 之后 :42 仍在结尾）
-    const trimmedCode = trimLocalPathCandidate(code)
-    const { path: codeStrippedPath, line: codeLine } = splitLocalPathLineSuffix(trimmedCode)
-    const codeCandidate = codeStrippedPath
-    inlineCodeTokens.push(
-      isStrongLocalPathCandidate(codeCandidate)
-        ? createInlineCodePathCandidateAnchor(code, codeCandidate, codeLine)
-        : `<code class="inline-code">${code}</code>`
-    )
-    return token
-  })
+  if (hasPotentialMath) {
+    // 含潜在数学公式时：先保护行内代码（避免代码内 `$` 被误识），再在原文上提取公式
+    // （避免 HTML 转义与 markdown 反斜杠去转义破坏 `\(...\)` / `a < b` / `a_i`）
+    s = raw.replace(/(?<!\\)`([^`\n]+)`/g, (_, code) => {
+      const token = `\x00MCINLINECODE${inlineCodeTokens.length}\x00`
+      const escapedCode = escapeHtmlPreserveEntities(code)
+      const trimmedCode = trimLocalPathCandidate(code)
+      const { path: codeStrippedPath, line: codeLine } = splitLocalPathLineSuffix(trimmedCode)
+      inlineCodeTokens.push(
+        isStrongLocalPathCandidate(codeStrippedPath)
+          ? createInlineCodePathCandidateAnchor(code, codeStrippedPath, codeLine)
+          : `<code class="inline-code">${escapedCode}</code>`
+      )
+      return token
+    })
+    const extracted = extractInlineMathTokens(s, { escapeHtml, escapeAttr })
+    s = escapeHtmlPreserveEntities(extracted.text)
+    mathTokens = extracted.tokens
+    s = s.replace(/\\([*_~`#\[\]()!\\])/g, (_, ch) => ch)
+  } else {
+    s = escapeHtmlPreserveEntities(raw)
+    s = s.replace(/\\([*_~`#\[\]()!\\])/g, (_, ch) => ch)
+    s = s.replace(/`([^`\n]+)`/g, (_, code) => {
+      const token = `\x00MCINLINECODE${inlineCodeTokens.length}\x00`
+      // 行内代码路径同样剥离去号后缀：标签保留原文（含 :42），candidate 用干净路径；
+      // 行号提取自 trim 后的原文（trimLocalPathCandidate 之后 :42 仍在结尾）
+      const trimmedCode = trimLocalPathCandidate(code)
+      const { path: codeStrippedPath, line: codeLine } = splitLocalPathLineSuffix(trimmedCode)
+      const codeCandidate = codeStrippedPath
+      inlineCodeTokens.push(
+        isStrongLocalPathCandidate(codeCandidate)
+          ? createInlineCodePathCandidateAnchor(code, codeCandidate, codeLine)
+          : `<code class="inline-code">${code}</code>`
+      )
+      return token
+    })
+  }
   s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
   s = s.replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
   s = s.replace(/(^|[^\w\u4e00-\u9fa5])_([^_\n]+)_(?=($|[^\w\u4e00-\u9fa5]))/g, '$1<em>$2</em>')
@@ -587,6 +615,9 @@ function renderInline(text) {
     `<a class="md-link" href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${url}</a>`
   )
   s = linkifyHtmlTextNodes(s)
+  if (mathTokens.length) {
+    s = s.replace(/\x00MCMATH(\d+)\x00/g, (_, idx) => mathTokens[Number(idx)] || '')
+  }
   s = s.replace(/\x00MCINLINECODE(\d+)\x00/g, (_, idx) => inlineCodeTokens[Number(idx)] || '')
 
   return s
@@ -982,6 +1013,46 @@ export function renderContent(text, label, options = {}) {
       continue
     }
 
+    // 块级数学公式：$$...$$ 或 \[...\]（流式未闭合时绝不生成公式占位，按普通段落回退）
+    if (trimmed.startsWith('$$') || trimmed.startsWith('\\[')) {
+      const isDollar = trimmed.startsWith('$$')
+      const openLen = 2
+      const closeMark = isDollar ? '$$' : '\\]'
+      if (trimmed.length > openLen + closeMark.length && trimmed.endsWith(closeMark)) {
+        const tex = trimmed.slice(openLen, -closeMark.length).trim()
+        if (tex) {
+          out.push(buildMathPlaceholderHtml(tex, true, escapeHtml, escapeAttr))
+          markSealedThrough(i, i)
+          continue
+        }
+      } else {
+        let closeIdx = -1
+        for (let k = i + 1; k < lines.length; k += 1) {
+          if (lines[k].trim().endsWith(closeMark)) {
+            closeIdx = k
+            break
+          }
+        }
+        if (closeIdx > i) {
+          const mathLines = []
+          const firstRest = trimmed.slice(openLen).trim()
+          if (firstRest) mathLines.push(firstRest)
+          for (let k = i + 1; k < closeIdx; k += 1) {
+            mathLines.push(lines[k])
+          }
+          const lastRest = lines[closeIdx].trim().slice(0, -closeMark.length).trim()
+          if (lastRest) mathLines.push(lastRest)
+          const tex = mathLines.join('\n').trim()
+          if (tex) {
+            out.push(buildMathPlaceholderHtml(tex, true, escapeHtml, escapeAttr))
+            markSealedThrough(closeIdx, closeIdx)
+            i = closeIdx
+            continue
+          }
+        }
+      }
+    }
+
     const headerCells = splitTableRow(trimmed)
     if (headerCells.length >= 2 && i + 1 < lines.length) {
       const nextTrimmed = (lines[i + 1] || '').trim()
@@ -1058,6 +1129,8 @@ export function renderContent(text, label, options = {}) {
       if (!lookTrimmed) break
       if (
         /^```/.test(lookTrimmed) ||
+        /^\$\$/.test(lookTrimmed) ||
+        /^\\\[/.test(lookTrimmed) ||
         isTableLine(lookTrimmed) ||
         /^(#{1,4})\s+/.test(lookTrimmed) ||
         isBulletListLine(lookahead) ||
@@ -1107,33 +1180,43 @@ function buildCodeBlockHtml(code, lang, { streamingUnclosed = false } = {}) {
   }
 
   const normalized = rawCode.replace(/\r\n/g, '\n').replace(/\n$/, '')
-  const lineCount = normalized ? normalized.split('\n').length : 0
-  const isLong = lineCount > CODE_BLOCK_COLLAPSE_LINES
-  let highlighted
-  if (streamingUnclosed) {
-    // 流式未闭合代码块：跳过昂贵的 hljs 全语法解析与路径扫描，且不写入 hljsCache
-    if (lang === 'diff') {
-      highlighted = highlightDiffCodeFast(normalized)
-    } else if (normalized.length <= STREAMING_QUICK_HIGHLIGHT_MAX_CHARS) {
-      highlighted = quickHighlight(normalized)
-    } else {
-      highlighted = escapeHtml(normalized)
-    }
-  } else {
-    highlighted = lang === 'diff'
-      ? highlightDiffCode(rawCode)
-      : highlightCodePreservePathCandidates(rawCode, lang)
-  }
-  const langLabel = lang || 'text'
   const copyBtnHtml = '<button type="button" class="code-copy-btn" data-code-copy="1" title="复制代码" aria-label="复制代码"><svg class="code-copy-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg><span class="code-copy-label">复制</span></button>'
+
   let html
-  if (!isLong) {
-    html = `<div class="code-block"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span>${copyBtnHtml}</div><pre><code class="hljs">${highlighted}</code></pre></div>`
+  if (isMermaidLang(lang)) {
+    html = buildMermaidBlockHtml(normalized, {
+      streamingUnclosed,
+      escapedSourceHtml: escapeHtml(normalized),
+      copyBtnHtml,
+      escapeAttr,
+    })
   } else {
-    const expandText = `展开全部 ${lineCount} 行`
-    const collapseText = '收起代码'
-    const toggleBtnHtml = `<button type="button" class="code-collapse-btn" data-code-toggle="1" aria-expanded="false" data-expand-text="${escapeAttr(expandText)}" data-collapse-text="${escapeAttr(collapseText)}"><span class="code-collapse-label">${escapeHtml(expandText)}</span></button>`
-    html = `<div class="code-block is-long" data-code-lines="${lineCount}"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span>${copyBtnHtml}</div><pre><code class="hljs">${highlighted}</code></pre>${toggleBtnHtml}</div>`
+    const lineCount = normalized ? normalized.split('\n').length : 0
+    const isLong = lineCount > CODE_BLOCK_COLLAPSE_LINES
+    let highlighted
+    if (streamingUnclosed) {
+      // 流式未闭合代码块：跳过昂贵的 hljs 全语法解析与路径扫描，且不写入 hljsCache
+      if (lang === 'diff') {
+        highlighted = highlightDiffCodeFast(normalized)
+      } else if (normalized.length <= STREAMING_QUICK_HIGHLIGHT_MAX_CHARS) {
+        highlighted = quickHighlight(normalized)
+      } else {
+        highlighted = escapeHtml(normalized)
+      }
+    } else {
+      highlighted = lang === 'diff'
+        ? highlightDiffCode(rawCode)
+        : highlightCodePreservePathCandidates(rawCode, lang)
+    }
+    const langLabel = lang || 'text'
+    if (!isLong) {
+      html = `<div class="code-block"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span>${copyBtnHtml}</div><pre><code class="hljs">${highlighted}</code></pre></div>`
+    } else {
+      const expandText = `展开全部 ${lineCount} 行`
+      const collapseText = '收起代码'
+      const toggleBtnHtml = `<button type="button" class="code-collapse-btn" data-code-toggle="1" aria-expanded="false" data-expand-text="${escapeAttr(expandText)}" data-collapse-text="${escapeAttr(collapseText)}"><span class="code-collapse-label">${escapeHtml(expandText)}</span></button>`
+      html = `<div class="code-block is-long" data-code-lines="${lineCount}"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span>${copyBtnHtml}</div><pre><code class="hljs">${highlighted}</code></pre>${toggleBtnHtml}</div>`
+    }
   }
 
   if (blockCacheKey) {
@@ -1168,6 +1251,9 @@ async function defaultWriteClipboardText(text) {
 }
 
 export async function handleCodeBlockActionClick(event, { writeClipboard = defaultWriteClipboardText } = {}) {
+  const mermaidAction = handleMermaidActionClick(event)
+  if (mermaidAction) return mermaidAction
+
   const toggleBtn = event?.target?.closest?.('[data-code-toggle]')
   if (toggleBtn) {
     event.preventDefault?.()

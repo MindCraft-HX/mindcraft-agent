@@ -2,16 +2,21 @@
   <div class="msg-assistant">
     <div class="assistant-avatar mindcraft-flow-win-iconfont  icon-mindcraft-claude1"></div>
     <div class="assistant-content">
-      <div v-html="renderContent(displayText, 'ClaudeCode:AssistantBubble', { streaming: isStreaming })"></div>
+      <ApiErrorCard v-if="parsedApiError" :error="parsedApiError" />
+      <div v-else ref="contentRef" v-html="renderContent(displayText, 'ClaudeCode:AssistantBubble', { streaming: isStreaming })"></div>
       <TokenMetaRow v-if="msg._turnTokens" v-bind="msg._turnTokens" />
     </div>
   </div>
 </template>
 
 <script setup>
+import { computed, ref } from 'vue'
 import { renderContent } from '../../../agentCommon/render.js'
 import { useStreamingText } from '../../../agentCommon/composables/useStreamingText.js'
+import { useRichMarkdownEnhancer } from '../../../agentCommon/composables/useRichMarkdownEnhancer.js'
+import { parseApiError } from '../../../agentCommon/utils/apiErrorParser.mjs'
 import TokenMetaRow from '../../../agentCommon/components/TokenMetaRow.vue'
+import ApiErrorCard from '../../../agentCommon/components/messages/ApiErrorCard.vue'
 import '../../../agentCommon/markdown.css'
 
 const props = defineProps({
@@ -20,6 +25,9 @@ const props = defineProps({
 
 // T179 Phase 3.1: streaming 期间 v-html 更新节流 + 未闭合代码块轻量高亮/分段前缀缓存
 const { displayText, isStreaming } = useStreamingText(() => props.msg.text)
+const contentRef = ref(null)
+useRichMarkdownEnhancer(contentRef, [displayText, isStreaming])
+const parsedApiError = computed(() => (isStreaming.value ? null : parseApiError(props.msg)))
 
 // 快速判断：不含任何 markdown 标记时直接渲染纯文本，跳过正则和 v-html
 </script>

@@ -6,14 +6,16 @@
 > **beta.33 起完成推送**（攒批合并注入指挥会话）与**会话排队**
 > （when_busy:"queue"，turn done 自动按序发送）；**beta.35 起运行中插队**
 > （claude 专属 when_busy:"interrupt"，streamInput 并入当前轮）；**beta.36 起
-> 图片附件**（image_paths，双 provider））。
+> 图片附件**（image_paths，双 provider）；**1.5.0 起编排指定模型与思考强度**
+> （`orchestrate_send` 可选 `model`/`effort`、`orchestrate_list_sessions` 返回当前激活渠道 `modelControl`、
+> 设置中心独立开关 `app.orchestrationModelControlEnabled` 默认开启））。
 > 本文是该能力的架构契约，改动编排行为前先读本文。
-> 关联代码：`packages/agent/electron/claude/orchestrator.js`（编排核心，provider 无关）、
-> `packages/agent/electron/orchestratorBridge/`（CodeX 触发面）、
-> `claudeAgent.js` / `codexAgent.js`（驱动层接线）、
+> 关联代码：`packages/agent/electron/shared/orchestrator.js`（编排核心，provider 无关）、
+> `packages/agent/electron/orchestratorBridge/`（CodeX / CodeBuddy / Antigravity 触发面）、
+> `claudeAgent.js` / `codexAgent.js` / `antigravityAgent.js` / `codebuddyAgent.js`（驱动层接线）、
 > `packages/agent/src/components/agentCommon/OrchestratorPanel.vue`（控制台面板）、
 > `tests/orchestrator.core.test.js`、`tests/orchestrator.panel.test.js`、
-> `tests/orchestration-wiring-contract.test.cjs`。
+> `tests/orchestrator-model-control.test.mjs`、`tests/orchestration-wiring-contract.test.cjs`。
 
 ## 1. 能力定义
 
@@ -148,6 +150,29 @@ tools/call 有 **300s 硬超时**——beta.30 实测（gt-font-factory）：长
 - codex 会话不注入 stdio MCP（`mcp_servers` config 覆盖不加）；
 - 指挥控制台 tab 隐藏（双视图）；面板 send/stop IPC 直接拒绝；
 - 进行中的编排任务不受影响（只挡新注入/新分派入口）。
+
+### 3.1.2a 编排指定模型与思考强度（1.5.0）
+
+指挥会话在派发任务时可为目标会话指定 `model` 与 `effort`（覆盖新建与已有会话派发两类场景；不新增独立工具，也不支持无 `prompt` 的纯切模型调用）：
+
+- **设置开关**：设置 → 工作台 → 「允许编排指定模型与思考强度」（`app-settings.json` 的 `app.orchestrationModelControlEnabled`，**默认开启 `true`**，依赖总开关 `orchestrationEnabled`）。关闭后：
+  - `orchestrate_send` 工具 schema 隐藏 `model` / `effort` 参数；
+  - `orchestrate_list_sessions` 不返回 `modelControl` 清单；
+  - 若指挥官因旧缓存仍传入 `model` / `effort`，核心层不报错、直接忽略并在返回体 `note` 中提示；
+  - AGY 侧将 `modelControl` 布尔写入 `ORCH_CTX`，切换开关时 `antigravityConfigFingerprint` 变化并驱动 ACP 刷新 `<appDataDir>/mcp/mindcraft-orchestrator/*.json` 懒加载 schema 缓存，消除新旧 schema 漂移。`mindcraft-orchestrator-readonly`（worker 只读模式）恒不暴露写参数与 `modelControl`。
+- **零硬编码与渠道边界**：可选模型**仅来自目标 Provider 当前激活渠道里用户自己添加的模型**（由各 provider 注入的 `getModelCatalog()` 实时提供，不拉取端点全量 `/models`，也不在 `list_sessions` 里同步阻塞拉起新 ACP/CLI 进程）：
+  - Claude Code：`resolveEffectiveRuntimeConfig()` 的 `models` + `tierModels`（兼容 `haiku`/`sonnet`/`opus`/`fable` 档位别名），默认档位 `low/medium/high/xhigh/max`；
+  - Codex：当前激活渠道 `models` + `alternativeModels` + `model`（同时补入 `resolveCodexSessionModel(..., activeModels)` 避免被重映射），档位按已探测 CLI 版本由 `getCodexReasoningEfforts(cliVersion)` 计算；
+  - Antigravity：API Key 模式取 `runtimeConfig.readPublicConfig().modelOptions`（桥接 Claude 始终暴露干净基名 `claude-sonnet-5-5`/`claude-opus-5-5`，绝不泄露载体 `gemini-4-carbon`，档位固定 `low/medium/high`），Account 模式仅复用已存活 transport 能力快照并标记 `dynamic: true`；
+  - WorkBuddy（CodeBuddy）：API Key 模式取当前渠道 `models`（Responses 协议暴露 `RESPONSES_SUPPORTED_EFFORTS`，Chat/Anthropic 协议标记 `supportsEffort: false`）；Account 模式取 CLI 本地账号目录 `modelIds`/`modelDetails`。
+- **向前兼容与档位夹紧（新模型发布而软件未更新时“可以不准、不能不可用”）**：
+  - `model` 匹配顺序：忽略大小写精确命中 → Claude 档位别名 → 唯一子串命中；不在当前渠道已添加清单里则报错并附候选清单；目录为动态/未知（如 AGY Account 冷态）时原样透传不拦截。
+  - `effort` 统一排序轴 `minimal < low < medium < high < xhigh < max < ultra`：优先精确命中目标模型可用档位 → 否则按轴距离夹紧到最接近档位（等距取更高档）→ 模型不支持或未知时忽略 `effort` 照常派发（或动态透传），并在返回体 `applied` 字段回显 `{ model, effort, clampedFrom, ignoredEffort }`。
+- **并发与持久化边界**：
+  - 目标 busy + `when_busy:"reject"` 直接报错，不改目标会话模型；
+  - 目标 busy + `when_busy:"queue"` 先校验再入队，队列项携带 `model`/`effort`/`modelTier`，出队 `drainDispatchQueue` 透传；
+  - Claude `when_busy:"interrupt"` 若要求切换与当前运行轮不同的 `model`/`effort` 直接拒绝并提示改用 `queue`；
+  - 单会话持久化统一写入 MindCraft 自有 SQLite `session_runtime` 表（绝不写 `~/.claude` / `~/.codex` / `~/.gemini` / `~/.codebuddy`），四家 `run*AgentQueryProgrammatic` 通过 `ORCHESTRATE_ENSURE_SESSION` 透传 `model`/`effort`/`modelTier` 到渲染端 `CliAgentPanelShell.vue` 同步 `tab.model`/`tab.effort` 与 `_modelExplicit`/`_effortExplicit`（绝不触碰 `tab.metrics`）。
 
 ### 3.1.3 完成推送（beta.33，攒批合并注入指挥会话）
 

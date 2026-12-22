@@ -164,6 +164,8 @@ module.exports = registerProvider({
       },
     },
     supportsInterrupt: true,
+    supportsTierAliases: true,
+    tierPayloadField: 'modelTier',
     label: '编程会话',
     displayName: 'ClaudeCode',
   },

@@ -35,16 +35,21 @@
       {{ $t(ACTION_LABELS[msg._action] || 'agent.composerOpenSettings') }}
     </button>
   </div>
+  <ApiErrorCard v-else-if="parsedApiError" :error="parsedApiError" />
   <div v-else class="msg-system">{{ msg.text }}</div>
 </template>
 
 <script setup>
-import { inject } from 'vue'
+import { computed, inject } from 'vue'
 import { renderContent } from '../../render.js'
+import { parseApiError } from '../../utils/apiErrorParser.mjs'
+import ApiErrorCard from './ApiErrorCard.vue'
 
-defineProps({
+const props = defineProps({
   msg: { type: Object, required: true },
 })
+
+const parsedApiError = computed(() => parseApiError(props.msg))
 
 // 入口种类 → 按钮文案键。目前只有“去配置”一种。
 const ACTION_LABELS = { settings: 'agent.composerOpenSettings' }

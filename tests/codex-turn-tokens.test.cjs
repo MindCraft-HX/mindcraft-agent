@@ -320,6 +320,7 @@ function runReadSessionFileRangeBackfillsTurnTokensTest() {
     cacheReadTokens: 100,
     cacheCreationTokens: 0,
     durationMs: 4000,
+    completedAt: Date.parse('2026-06-24T10:00:04.000Z'),
   })
 
   fs.rmSync(tmpDir, { recursive: true, force: true })
@@ -354,6 +355,7 @@ function runReadSessionFileRangeAggregatesCodexTurnFromTotalDeltaTest() {
     cacheReadTokens: 70,
     cacheCreationTokens: 0,
     durationMs: 4000,
+    completedAt: Date.parse('2026-06-24T10:00:04.000Z'),
   })
 
   fs.rmSync(tmpDir, { recursive: true, force: true })

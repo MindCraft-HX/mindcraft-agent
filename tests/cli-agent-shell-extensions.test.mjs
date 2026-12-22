@@ -433,7 +433,7 @@ test('shell effort-change handler applies the effort immediately and toasts only
   const pushed = []
   const callsLog = []
   const targetTab = { id: 'chat-1', effort: 'max', model: 'claude-opus-4-1-20250805', messages: [] }
-  announce(
+  const announceFn = announce(
     { value: 'claude-opus-4-1-20250805' },
     { title: 'Provider' },
     (key, params) => `${key}(${JSON.stringify(params || {})})`,
@@ -442,8 +442,9 @@ test('shell effort-change handler applies the effort immediately and toasts only
     (tab, msg) => { pushed.push(msg); tab.messages.push(msg) },
     () => callsLog.push('scroll'),
     () => callsLog.push('save'),
-    () => 'sys-1',
-  )(targetTab, {
+    () => `sys-${pushed.length + 1}`,
+  )
+  announceFn(targetTab, {
     beforeModel: 'claude-sonnet-4-5-20250929',
     beforeEffort: 'high',
     selection: { model: 'claude-opus-4-1-20250805', effort: 'max' },
@@ -452,13 +453,34 @@ test('shell effort-change handler applies the effort immediately and toasts only
   assert.equal(pushed[0].role, 'system')
   assert.match(pushed[0].text, /agent\.switchedModel/)
   assert.match(pushed[0].text, /agent\.switchedModelEffort/)
+  assert.doesNotMatch(pushed[0].text, /agent\.switchedModelNextTurn/, 'idle session does not append next-turn suffix')
   assert.deepEqual(callsLog, ['scroll', 'save'])
 
+  // 运行中（thinking 或 _awaitingDone）切换模型时，末尾追加下一轮生效提示。
+  announceFn({ ...targetTab, thinking: true, messages: [] }, {
+    beforeModel: 'claude-sonnet-4-5-20250929',
+    beforeEffort: 'high',
+    selection: { model: 'claude-opus-4-1-20250805', effort: 'max' },
+  })
+  assert.equal(pushed.length, 2)
+  assert.match(pushed[1].text, /agent\.switchedModelNextTurn/)
+
+  announceFn({ ...targetTab, thinking: false, _awaitingDone: true, messages: [] }, {
+    beforeModel: 'claude-sonnet-4-5-20250929',
+    beforeEffort: 'max',
+    selection: { model: 'claude-opus-4-1-20250805', effort: 'max' },
+  })
+  assert.equal(pushed.length, 3)
+  assert.match(pushed[2].text, /agent\.switchedModelNextTurn/)
+
+  assert.equal(locales.zh.agent.switchedModelNextTurn, '（当前回复结束后生效）')
+  assert.equal(locales.en.agent.switchedModelNextTurn, ' (takes effect after current reply)')
+
   // 没有实际变化时不插系统消息。
-  announce(targetTab, {
+  announceFn(targetTab, {
     beforeModel: 'claude-opus-4-1-20250805',
     beforeEffort: 'max',
     selection: { model: 'claude-opus-4-1-20250805', effort: 'max' },
   })
-  assert.equal(pushed.length, 1)
+  assert.equal(pushed.length, 3)
 })

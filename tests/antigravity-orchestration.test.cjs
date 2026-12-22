@@ -50,6 +50,7 @@ test('orchestrator MCP server: ACP stdio uses {name,value}[] env and correct com
     cwd: 'D:/proj-ag',
     commander: { provider: 'antigravity', chatKey: 'antigravity-session-cmd' },
     allowWrite: true,
+    modelControl: true,
   })
   assert.equal('default_tools_approval_mode' in server, false, 'CodeX-only field must not leak into ACP')
 })

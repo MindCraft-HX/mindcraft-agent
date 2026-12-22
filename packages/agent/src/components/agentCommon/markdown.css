@@ -245,3 +245,187 @@
   background: var(--cc-menu-hover, rgba(0, 0, 0, 0.06));
   color: var(--cc-menu-text, #334155);
 }
+
+/* ── Mermaid 主题图表卡片 ──────────────────────────────────────────────── */
+.agent-markdown .mermaid-block .mermaid-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.agent-markdown .mermaid-block .mermaid-action-icon {
+  flex-shrink: 0;
+}
+
+.agent-markdown .mermaid-block .mermaid-streaming-badge {
+  font-size: 11px;
+  opacity: 0.72;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.14);
+}
+
+.agent-markdown .mermaid-block .mermaid-diagram-wrap {
+  padding: 14px 12px;
+  overflow-x: auto;
+  background: var(--cc-bg-secondary, transparent);
+}
+
+.agent-markdown .mermaid-block .mermaid-diagram-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+}
+
+.agent-markdown .mermaid-block .mermaid-diagram-body svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+.agent-markdown .mermaid-block[data-mermaid-state="rendered"] .mermaid-diagram-body svg {
+  cursor: zoom-in;
+}
+
+.agent-markdown .mermaid-block .mermaid-loading-hint {
+  font-size: 12px;
+  color: var(--cc-text-muted, #888);
+}
+
+.agent-markdown .mermaid-block .mermaid-error-banner {
+  padding: 6px 12px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--cc-error, #e06c75);
+  background: color-mix(in srgb, var(--cc-error, #e06c75) 10%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--cc-error, #e06c75) 28%, transparent);
+}
+
+.agent-markdown .mermaid-block .mermaid-error-banner[hidden] {
+  display: none;
+}
+
+.agent-markdown .mermaid-block:not(.is-source-view):not(.is-streaming) .mermaid-source {
+  display: none;
+}
+
+.agent-markdown .mermaid-block.is-source-view .mermaid-diagram-wrap,
+.agent-markdown .mermaid-block.is-streaming .mermaid-diagram-wrap {
+  display: none;
+}
+
+.agent-markdown .mermaid-block.is-loading .mermaid-zoom-btn,
+.agent-markdown .mermaid-block.is-error .mermaid-zoom-btn,
+.agent-markdown .mermaid-block.is-source-view .mermaid-zoom-btn {
+  display: none;
+}
+
+/* ── Mermaid 放大灯箱（复用 .cc-img-lightbox 蒙层，随四套主题配色） ──────── */
+.mc-mermaid-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+  background: var(--cc-overlay-bg, rgba(0, 0, 0, 0.72));
+  cursor: zoom-out;
+}
+
+.mc-mermaid-lightbox-card {
+  display: flex;
+  flex-direction: column;
+  width: min(92vw, 1360px);
+  height: min(88vh, 880px);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--cc-bg-primary, #1a1a1a);
+  color: var(--cc-text-primary, #e4e4e4);
+  border: 1px solid var(--cc-border, rgba(255, 255, 255, 0.14));
+  box-shadow: 0 12px 44px var(--cc-shadow, rgba(0, 0, 0, 0.45));
+  cursor: default;
+}
+
+.mc-mermaid-lightbox-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--cc-bg-secondary, rgba(127, 127, 127, 0.08));
+  border-bottom: 1px solid var(--cc-border, rgba(255, 255, 255, 0.1));
+  flex-shrink: 0;
+}
+
+.mc-mermaid-lightbox-btn {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--cc-border, rgba(127, 127, 127, 0.28));
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.mc-mermaid-lightbox-btn:hover {
+  background: rgba(127, 127, 127, 0.16);
+}
+
+.mc-mermaid-lightbox-btn.is-close {
+  margin-left: 6px;
+}
+
+.mc-mermaid-lightbox-zoom-val {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.mc-mermaid-lightbox-stage {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.mc-mermaid-lightbox-canvas {
+  transform-origin: center center;
+  transition: transform 0.12s ease;
+}
+
+.mc-mermaid-lightbox-canvas svg {
+  display: block;
+  max-width: none;
+  height: auto;
+}
+
+/* ── KaTeX 数学公式 ─────────────────────────────────────────────────────── */
+.agent-markdown .md-math-block {
+  margin: 10px 0;
+  padding: 4px 2px;
+  overflow-x: auto;
+  text-align: center;
+}
+
+.agent-markdown .md-math-inline {
+  display: inline;
+}
+
+.agent-markdown .md-math-raw {
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
+  font-size: var(--mc-code-font-size, 12px);
+  opacity: 0.88;
+}

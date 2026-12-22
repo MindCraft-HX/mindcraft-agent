@@ -15,11 +15,13 @@
  * 请求都在 CLI 内部秒失败："Tool permission request failed: ... stream closed"，
  * UI 永远收不到确认弹窗。
  *
- * 本模块把 endInput 请求"挂起"：只记录请求，不真正关闭；由调用方在主 turn 的
- * result 到达后 flush()（或 abort/close 时由进程销毁兜底）。这样：
+ * 本模块把 endInput 请求"挂起"：只记录请求，不真正关闭；由调用方在整次 run 真正送达
+ * done（主 turn 已结束、无活跃后台子代理/后台任务、且无后台通知触发的主链汇总轮次）后
+ * flush()，或在 abort/replace/异常退出时由 finally 兜底 flush()。这样：
  *   - 零轮清理 result 不会提前杀通道；
- *   - 主 turn 结束后仍按原语义关闭 stdin，CLI 正常退出，for-await 正常收尾；
- *   - 不改变 Query 生命周期，不泄漏子进程。
+ *   - 主 turn 先于后台子代理结束吐出首个 result 时，stdin 保持开放，后台子代理与后续
+ *     自动汇总轮次的 canUseTool 权限问答及进程内 SDK MCP 通信不断流；
+ *   - 整次 run 真正收尾后仍按原语义关闭 stdin，CLI 正常退出，for-await 正常收尾，不泄漏子进程。
  *
  * 实现刻意做成"失败即放行"：拿不到 transport / endInput 时返回 installed=false，
  * 由调用方记录取证字段；绝不因为内部结构变化而阻断正常运行。

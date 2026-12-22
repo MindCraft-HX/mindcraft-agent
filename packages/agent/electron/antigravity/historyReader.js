@@ -11,6 +11,39 @@ const {
   scanRangesBackwardSync,
 } = require('../shared/jsonlScan')
 const { acpToolUpdateToItem } = require('./acpSessionTransform')
+const {
+  getAntigravityContextWindowForModel,
+  readAntigravityTranscriptStepMetrics,
+} = require('./usageNormalizer')
+const {
+  antigravityBaseModelName,
+  parseBridgedClaudeModel,
+} = require('./sessionModels')
+
+function normalizeTranscriptModelId(rawModel = '') {
+  const trimmed = String(rawModel || '').trim()
+  if (!trimmed) return ''
+  const bridged = parseBridgedClaudeModel(trimmed)
+  if (bridged) return bridged.baseModel
+  return antigravityBaseModelName(trimmed)
+}
+
+const MIN_VALID_COMPLETED_AT_MS = 946684800000
+
+function parseTimestampMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value)
+    return Number.isNaN(parsed) ? null : parsed
+  }
+  return null
+}
+
+function toValidCompletedAtMs(ts) {
+  return typeof ts === 'number' && Number.isFinite(ts) && ts >= MIN_VALID_COMPLETED_AT_MS
+    ? Math.round(ts)
+    : 0
+}
 
 const DEFAULT_MAX_LINES = 20000
 const DEFAULT_MAX_BYTES = 16 * 1024 * 1024
@@ -203,11 +236,121 @@ function transcriptRowToEvents(row = {}, state = {}, options = {}) {
   return []
 }
 
-function transcriptRowsToEvents(rows = [], options = {}) {
+function summarizeTranscriptRows(rows = [], options = {}) {
   const state = { pendingTools: [], sessionId: options.sessionId || '' }
   const events = []
-  for (const row of rows) events.push(...transcriptRowToEvents(row, state, options))
-  return events
+  let currentTurn = null
+  let latestContextUsed = null
+  let latestModel = ''
+  let latestTurnSummary = null
+
+  function createTurnState(userTs = null) {
+    return {
+      userTs,
+      lastStepTs: null,
+      lastAssistantEvent: null,
+      sawUsage: false,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+    }
+  }
+
+  function finalizeTurn() {
+    if (!currentTurn) return
+    const completedAt = toValidCompletedAtMs(currentTurn.lastStepTs)
+    const durationMs = (
+      currentTurn.userTs !== null
+      && currentTurn.lastStepTs !== null
+      && currentTurn.lastStepTs >= currentTurn.userTs
+    ) ? Math.round(currentTurn.lastStepTs - currentTurn.userTs) : 0
+    const hasMeaningful = (
+      currentTurn.inputTokens > 0
+      || currentTurn.outputTokens > 0
+      || currentTurn.cacheReadTokens > 0
+      || currentTurn.cacheCreationTokens > 0
+      || durationMs > 0
+      || completedAt > 0
+    )
+    if (currentTurn.sawUsage || durationMs > 0) {
+      latestTurnSummary = {
+        inputTokens: currentTurn.inputTokens,
+        outputTokens: currentTurn.outputTokens,
+        cacheReadTokens: currentTurn.cacheReadTokens,
+        cacheCreationTokens: currentTurn.cacheCreationTokens,
+        durationMs,
+      }
+    }
+    if (hasMeaningful && currentTurn.lastAssistantEvent) {
+      currentTurn.lastAssistantEvent._turnTokens = {
+        inputTokens: currentTurn.inputTokens,
+        outputTokens: currentTurn.outputTokens,
+        cacheReadTokens: currentTurn.cacheReadTokens,
+        cacheCreationTokens: currentTurn.cacheCreationTokens,
+        durationMs,
+        costUsd: 0,
+        ...(completedAt > 0 ? { completedAt } : {}),
+      }
+    }
+    currentTurn = null
+  }
+
+  for (const row of rows) {
+    const rowTs = parseTimestampMs(row?.created_at || row?.timestamp)
+    if (row?.type === 'USER_INPUT') {
+      finalizeTurn()
+      currentTurn = createTurnState(rowTs)
+    } else if (row?.type === 'PLANNER_RESPONSE') {
+      if (!currentTurn) currentTurn = createTurnState(null)
+      if (typeof row.model === 'string' && row.model.trim()) {
+        const cleanModel = normalizeTranscriptModelId(row.model)
+        if (cleanModel) latestModel = cleanModel
+      }
+      const usage = readAntigravityTranscriptStepMetrics(row)
+      if (usage) {
+        currentTurn.sawUsage = true
+        currentTurn.inputTokens += usage.input
+        currentTurn.outputTokens += usage.output
+        currentTurn.cacheReadTokens += usage.cacheRead
+        currentTurn.cacheCreationTokens += usage.cacheCreation
+        latestContextUsed = usage.contextUsed
+      }
+      if (rowTs !== null) currentTurn.lastStepTs = rowTs
+    }
+    const rowEvents = transcriptRowToEvents(row, state, options)
+    for (const ev of rowEvents) {
+      events.push(ev)
+      if (ev?.type === 'assistant' && currentTurn) {
+        currentTurn.lastAssistantEvent = ev
+        if (rowTs !== null) currentTurn.lastStepTs = rowTs
+      }
+    }
+  }
+  finalizeTurn()
+
+  const contextSize = getAntigravityContextWindowForModel(latestModel)
+  const hasSnapshot = latestContextUsed !== null || contextSize > 0 || latestTurnSummary !== null
+  const metricsSnapshot = hasSnapshot
+    ? {
+        ...(latestModel ? { model: latestModel } : {}),
+        ...(latestTurnSummary ? {
+          inputTokens: latestTurnSummary.inputTokens,
+          outputTokens: latestTurnSummary.outputTokens,
+          cacheReadTokens: latestTurnSummary.cacheReadTokens,
+          cacheCreationTokens: latestTurnSummary.cacheCreationTokens,
+          ...(latestTurnSummary.durationMs > 0 ? { durationMs: latestTurnSummary.durationMs } : {}),
+        } : {}),
+        ...(latestContextUsed !== null ? { contextUsed: latestContextUsed } : {}),
+        ...(contextSize > 0 ? { contextSize } : {}),
+      }
+    : null
+
+  return { events, metricsSnapshot }
+}
+
+function transcriptRowsToEvents(rows = [], options = {}) {
+  return summarizeTranscriptRows(rows, options).events
 }
 
 function collectTailRows(filePath, scanner, { maxLines, maxBytes }) {
@@ -249,7 +392,9 @@ function readAntigravityHistorySync(filePath, options = {}) {
     maxBytes: options.maxBytes || DEFAULT_MAX_BYTES,
   })
   const meta = historyMeta(filePath, tail)
-  return { events: transcriptRowsToEvents(tail.rows, { ...options, sessionId: meta.sessionId }), meta, filePath }
+  const { events, metricsSnapshot } = summarizeTranscriptRows(tail.rows, { ...options, sessionId: meta.sessionId })
+  if (metricsSnapshot) meta.metricsSnapshot = metricsSnapshot
+  return { events, meta, filePath }
 }
 
 async function readAntigravityHistory(filePath, options = {}) {
@@ -259,7 +404,9 @@ async function readAntigravityHistory(filePath, options = {}) {
     maxBytes: options.maxBytes || DEFAULT_MAX_BYTES,
   })
   const meta = historyMeta(filePath, tail)
-  return { events: transcriptRowsToEvents(tail.rows, { ...options, sessionId: meta.sessionId }), meta, filePath }
+  const { events, metricsSnapshot } = summarizeTranscriptRows(tail.rows, { ...options, sessionId: meta.sessionId })
+  if (metricsSnapshot) meta.metricsSnapshot = metricsSnapshot
+  return { events, meta, filePath }
 }
 
 function normalizeAgyCwd(value) {

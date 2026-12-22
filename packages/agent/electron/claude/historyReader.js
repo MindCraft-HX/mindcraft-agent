@@ -20,6 +20,8 @@ const fs = require('fs')
 const { perfStartIpc } = require('../shared/mainPerfProbe')
 const { normalizeClaudeUsage } = require('../tokenMetrics/normalizer')
 
+const MIN_VALID_COMPLETED_AT_MS = 946684800000
+
 function parseTimestampMs(value) {
   if (typeof value === 'number' && Number.isFinite(value)) return value
   if (typeof value === 'string' && value.trim()) {
@@ -27,6 +29,12 @@ function parseTimestampMs(value) {
     return Number.isNaN(parsed) ? null : parsed
   }
   return null
+}
+
+function toValidCompletedAtMs(ts) {
+  return typeof ts === 'number' && Number.isFinite(ts) && ts >= MIN_VALID_COMPLETED_AT_MS
+    ? Math.round(ts)
+    : 0
 }
 
 function isToolResultOnlyContent(content) {
@@ -126,6 +134,10 @@ function annotateClaudeHistoryMessagesWithTurnTokens(messages, entries) {
     if (currentTurn.lastAssistantMessage && hasMeaningfulTurnTokens(currentTurn.tokens)) {
       if (currentTurn.userTs !== null && currentTurn.lastAssistantTs !== null && currentTurn.lastAssistantTs >= currentTurn.userTs) {
         currentTurn.tokens.durationMs = currentTurn.lastAssistantTs - currentTurn.userTs
+      }
+      const completedAt = toValidCompletedAtMs(currentTurn.lastAssistantTs)
+      if (completedAt > 0) {
+        currentTurn.tokens.completedAt = completedAt
       }
       finalized.push({
         message: currentTurn.lastAssistantMessage,
