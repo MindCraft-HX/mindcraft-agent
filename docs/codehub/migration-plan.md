@@ -1918,3 +1918,17 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - 隔离冒烟（`packaged-smoke.log`）：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData`/`HOME` 启动，主进程 `readyAppVersion` 与渲染端 `getAppVersion()` 均为 `1.4.9-beta.2`，临时目录已清理。
   - 打包内模块契约（`verify-packaged-modules.log`，`ELECTRON_RUN_AS_NODE=1`）：8 / 8 通过（Claude 三档运行模式映射、AGY 指挥 `mindcraft-orchestrator` 与只读子会话 `mindcraft-orchestrator-readonly` 物理目录隔离、`app.asar.unpacked` 下 `mcpStdioServer.js` 路径存在、内置编排 MCP 权限放行矩阵与系统提示引导）。
   - 按需增量截图（`ui-beta2-blue/`，限定 `blue` 主题 `claude-code,antigravity`）：**36 张**（shared 3 + claude-code 17 + antigravity 16），0 step errors、0 stale-frame；工具卡中文本地化标题、三档运行模式及 AGY 模型与思考强度展示正常（未跑全量 69 张）。
+
+### E.24 打包记录：`1.4.9-beta.3`（2026-12-22）
+
+- 依据：[`docs/codehub/packaging.md`](./packaging.md)。源码基线为 `develop` 分支 `442de830221beb1f5910bed87ba5b051b194ccc8`（回归左侧项目导航运行态动画与跨 Provider 运行数单一真源聚合、统一四家用户气泡原位代码块排版与自适应图片画廊、重构左右树形设置中心并彻底清理 6 项常驻诊断日志开销）；版本号提交 `3a7275ba`（`chore(release): bump version to 1.4.9-beta.3`，仅三处版本文件变更）。
+- 同源门禁证据复用（零重测，日志位于本机 `test-results/verify-1.4.9-beta.3/`）：`npm test` 2630 pass / 0 fail / 1 skipped（`npm-test.log`），`npm run test:contract` 1822 pass / 0 fail（`test-contract.log`），`npm run build` PASS（`build.log`），`npm run test:e2e` 36 pass / 0 fail（`test-e2e.log`）。
+- 构建产物（`npm run electron:build-beta-win`，日志 `pack.log`）：
+  - 安装包：`dist_electron/MindCraft-Agent Setup 1.4.9-beta.3.exe`（**168,552,490 字节**，sha256 `10a1d20146ff4e6b9c473879a280594fefad21128863d541f0f6d2ec86f8ac6d`）；`.blockmap` 176,533 字节。
+  - 更新清单：`dist_electron/beta.yml`（version=`1.4.9-beta.3`，size=`168552490`，sha512 `XXWoFaj5/CMLXB0vTEOhOgVv/xcnG/5VhhLD5RqsOenUk/ln+9ZFwwYym/VCnqrl3tVBHCntqwkANtKupIs4Mg==` 与实算一致，releaseDate `2026-12-22T02:35:11.801Z`）。
+  - 归档：旧 `1.4.9-beta.2` 安装包、blockmap 与 `1.4.9-beta.2-beta.yml` 已归档至 `dist_electron/archive/`。未安装、未触碰真实用户数据、未上传 COS。
+- 产物核验与增量验收：
+  - `verify-asar.cjs`（`verify-asar.log`）：`app.asar`（126,808,763 字节）与工作区 `dist/`、`electron/`、`packages/agent/` 共 **716 / 716** 个文件逐字节一致（0 多 0 少），asar 内 `package.json` version=`1.4.9-beta.3`；Setup.exe 与 win-unpacked exe 的 ProductName=`MindCraft-Agent`、FileVersion=`1.4.9-beta.3`。
+  - 隔离冒烟（`packaged-smoke.log`）：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData`/`HOME` 启动，主进程 `readyAppVersion` 与渲染端 `getAppVersion()` 均为 `1.4.9-beta.3`，临时目录已清理。
+  - 打包内模块核验（`verify-packaged-modules.log`，`ELECTRON_RUN_AS_NODE=1`）：10 / 10 通过（已删除的常驻诊断模块与 Claude 私有气泡/图片重复组件在 `app.asar` 中不存在，`tempCacheCleaner` 正常加载，`agentRunLifecycleLog` 默认无标志零落盘）。
+  - 按需增量截图（`ui-targeted/`，仅限本次变更页面）：**7 张**帧刷新验证截图（`01` 用户气泡紧凑双图画廊与原位实心底色代码块、`02` 折叠紧凑历史侧栏、`03`–`07` 左右树形设置中心的智能体分组、通用与外观、通知与提示音、编排与工作台、关于与更新 `v1.4.9-beta.3`），7 / 7 独立帧哈希，无弹窗遮挡（未跑全量 69 张）。
