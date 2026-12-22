@@ -7,8 +7,8 @@ import { codexPanelProfile } from '../packages/agent/src/components/codeX/panelP
 import { resolveEffortOptions } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
 import {
   buildCodexShellProfile,
-  installCodexShellBridges,
-  uninstallCodexShellBridges,
+  codexShellIpc,
+  disposeCodexShellAdapters,
 } from '../packages/agent/src/components/codeX/shellAdapters.mjs'
 import { bindCodexRuntime, codexRuntime } from '../packages/agent/src/components/codeX/utils/codexPanelRuntime.mjs'
 import {
@@ -451,17 +451,18 @@ test('Codex wrapper and settings page use the shared shell and shared settings c
   assert.doesNotMatch(apiSetting, /ProviderForm/)
 })
 
-test('Codex shell send bridge sends a structured-cloneable payload without reactive proxies', async () => {
+test('Codex shell send adapter sends a structured-cloneable payload without reactive proxies or prototype mutation', async () => {
   const prevWindow = globalThis.window
   const prevHistory = codexRuntime.history
   const prevDefaults = codexRuntime.lastDefaults
+  const protoKeysBefore = Reflect.ownKeys(Object.prototype)
   const calls = []
-  const api = {
+  const api = Object.freeze({
     codexAgentQuery: async (payload) => { calls.push(payload); return { accepted: true } },
     codexClaimCliSession: async () => ({ ok: true }),
     codexRegisterCliSessions: async () => {},
-    onCodexAgentMetrics: () => {},
-  }
+    onCodexAgentMetrics: () => () => {},
+  })
   globalThis.window = { electronAPI: api }
   const tab = reactive({
     id: 'chat-probe',
@@ -482,9 +483,9 @@ test('Codex shell send bridge sends a structured-cloneable payload without react
   codexRuntime.history = { projects: ref([project]) }
   codexRuntime.lastDefaults = { model: 'deepseek-flash', effort: 'medium' }
   try {
-    installCodexShellBridges()
-    assert.equal(typeof api.codexShellAgentQuery, 'function')
-    const result = await api.codexShellAgentQuery({ prompt: 'hello', sessionId: tab.sessionId, images: [] })
+    assert.equal(codexPanelProfile.ipc.agentQuery, codexShellIpc.agentQuery)
+    assert.equal(typeof codexPanelProfile.ipc.agentQuery, 'function')
+    const result = await codexPanelProfile.ipc.agentQuery({ prompt: 'hello', sessionId: tab.sessionId, images: [] })
     assert.deepEqual(result, { accepted: true })
     assert.equal(calls.length, 1)
     const sent = calls[0]
@@ -496,8 +497,10 @@ test('Codex shell send bridge sends a structured-cloneable payload without react
     assert.equal(sent.model, 'deepseek-flash')
     assert.equal(sent.cwd, 'D:/probe-project')
     assert.equal(sent.sandboxMode, 'danger-full-access')
+    assert.equal('codexShellAgentQuery' in api, false)
+    assert.deepEqual(Reflect.ownKeys(Object.prototype), protoKeysBefore)
   } finally {
-    uninstallCodexShellBridges()
+    disposeCodexShellAdapters()
     globalThis.window = prevWindow
     codexRuntime.history = prevHistory
     codexRuntime.lastDefaults = prevDefaults

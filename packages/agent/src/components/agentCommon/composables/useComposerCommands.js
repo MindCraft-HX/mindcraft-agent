@@ -44,6 +44,7 @@ export function useComposerCommands({
   getActiveTab,
   getActiveProject,
   openModelPalette,
+  openQuotaPopover,
   invoke,
   message,
   t,
@@ -60,6 +61,13 @@ export function useComposerCommands({
   }
 
   const commandsConfig = () => (profile && profile.commands && typeof profile.commands === 'object') ? profile.commands : {}
+  const supportsQuotaCommand = () => Boolean(
+    (profile && profile.ipc && (
+      typeof profile.ipc.queryQuota === 'function'
+      || (typeof profile.ipc.queryQuota === 'string' && profile.ipc.queryQuota.trim())
+    ))
+    || typeof openQuotaPopover === 'function',
+  )
 
   const localCommands = computed(() => {
     const local = commandsConfig().local
@@ -79,6 +87,16 @@ export function useComposerCommands({
       source: 'common',
       immediate: true,
     }]
+    if (supportsQuotaCommand()) {
+      common.push({
+        cmd: '/quota',
+        descKey: 'slashCmd.quota',
+        desc: translate('slashCmd.quota'),
+        input: '',
+        source: 'common',
+        immediate: true,
+      })
+    }
     const cfg = commandsConfig()
     return mergeSlashCommands({
       common,
@@ -106,12 +124,13 @@ export function useComposerCommands({
     }
   }
 
-  /** 该命令是否需要进入本地分派（公共 /model、profile 本地命令、hidden、unsupported 命中时为 true）。 */
+  /** 该命令是否需要进入本地分派（公共 /model、公共 /quota、profile 本地命令、hidden、unsupported 命中时为 true）。 */
   function isLocalCommand(cmd) {
     const name = normalizeCommandName(cmd).toLowerCase()
     if (!name) return false
     const cfg = commandsConfig()
     if (name === 'model') return true
+    if (name === 'quota' && supportsQuotaCommand()) return true
     const localList = Array.isArray(cfg.local) ? cfg.local : []
     if (localList.some(item => normalizeCommandName(item && typeof item === 'object' ? item.cmd : item).toLowerCase() === name)) return true
     if (findUnsupportedCommand(cfg.unsupported, name)) return true
@@ -130,6 +149,16 @@ export function useComposerCommands({
       if (typeof openModelPalette === 'function') {
         try {
           await openModelPalette(finalCtx)
+        } catch (_) {}
+      }
+      return { outcome: 'done' }
+    }
+
+    // 1b. 公共 /quota：打开额度与订阅浮层，绝不发给 CLI / 模型。
+    if (input.name.toLowerCase() === 'quota' && supportsQuotaCommand()) {
+      if (typeof openQuotaPopover === 'function') {
+        try {
+          await openQuotaPopover(finalCtx)
         } catch (_) {}
       }
       return { outcome: 'done' }

@@ -5,7 +5,8 @@ const path = require('node:path')
 
 const repoRoot = path.resolve(__dirname, '..')
 const claudeAgentPath = path.join(repoRoot, 'packages/agent/electron/claudeAgent.js')
-const claudeProviderFormPath = path.join(repoRoot, 'packages/agent/src/components/claudeCode/components/ProviderForm.vue')
+const claudeChannelAdapterPath = path.join(repoRoot, 'packages/agent/src/components/claudeCode/utils/channelAdapter.mjs')
+const claudeChannelFieldsPath = path.join(repoRoot, 'packages/agent/src/components/claudeCode/components/ClaudeChannelFields.vue')
 const claudeApiSettingPath = path.join(repoRoot, 'packages/agent/src/components/claudeCode/components/APISetting.vue')
 const claudeIndexPath = path.join(repoRoot, 'packages/agent/src/components/claudeCode/index.vue')
 
@@ -167,11 +168,39 @@ test('claude reused query failures finalize the run instead of leaving session s
   )
 })
 
-test('claude provider config editor keeps MindCraft app fields out of official config JSON', () => {
-  const source = fs.readFileSync(claudeProviderFormPath, 'utf8')
+test('claude provider config editor keeps MindCraft app fields out of official config JSON', async () => {
+  const adapterSource = fs.readFileSync(claudeChannelAdapterPath, 'utf8')
+  const fieldsSource = fs.readFileSync(claudeChannelFieldsPath, 'utf8')
+  const {
+    sanitizeClaudeSettingsConfig,
+    writeClaudeChannelProvider,
+  } = await import('../packages/agent/src/components/claudeCode/utils/channelAdapter.mjs')
 
-  assert.match(source, /function sanitizeClaudeConfig\(/)
-  assert.match(source, /function cloneConfigObject\(/)
+  assert.match(adapterSource, /export function sanitizeClaudeSettingsConfig\(/)
+  assert.match(fieldsSource, /function writeConfig\(config\) \{\s*const parsed = sanitizeClaudeSettingsConfig\(config\)/)
+  assert.match(fieldsSource, /function handleToggle\(key, checked\) \{\s*const config = readConfig\(\)/)
+
+  const sanitized = sanitizeClaudeSettingsConfig({
+    key: 'sk-secret',
+    url: 'https://api.example.invalid',
+    apiKey: 'sk-secret',
+    primaryApiKey: 'sk-secret',
+    baseURL: 'https://api.example.invalid',
+    apiBaseUrl: 'https://api.example.invalid',
+    permissionPolicy: 'allow_all',
+    theme: 'dark',
+    website: 'https://example.invalid',
+    note: 'internal',
+    language: 'zh-CN',
+    ANTHROPIC_AUTH_TOKEN: 'sk-secret',
+    ANTHROPIC_BASE_URL: 'https://api.example.invalid',
+    alwaysThinkingEnabled: true,
+    env: {
+      ANTHROPIC_AUTH_TOKEN: 'sk-secret',
+      ANTHROPIC_BASE_URL: 'https://api.example.invalid',
+      CUSTOM_ENV: '1',
+    },
+  })
 
   for (const field of [
     'key',
@@ -184,51 +213,29 @@ test('claude provider config editor keeps MindCraft app fields out of official c
     'theme',
     'website',
     'note',
+    'language',
     'ANTHROPIC_AUTH_TOKEN',
     'ANTHROPIC_BASE_URL',
   ]) {
-    assert.match(
-      source,
-      new RegExp(`delete\\s+parsed\\.${field}\\b`),
-      `expected ProviderForm config editor to strip top-level ${field}`,
-    )
+    assert.equal(field in sanitized, false, `expected sanitizeClaudeSettingsConfig to strip top-level ${field}`)
   }
-  assert.match(
-    source,
-    /if \(mindCraftAppLocales\.includes\(parsed\.language\)\) delete parsed\.language/,
-    'expected ProviderForm config editor to strip MindCraft app locale from config.language',
-  )
-  assert.doesNotMatch(
-    source,
-    /if \(policy\.value\) parsed\.permissionPolicy = policy\.value/,
-    'ProviderForm must not write MindCraft permissionPolicy into config JSON',
-  )
-  assert.doesNotMatch(
-    source,
-    /if \(lang\.value\) parsed\.language = lang\.value/,
-    'ProviderForm must not write MindCraft app language into config JSON',
-  )
+  assert.equal(sanitized.alwaysThinkingEnabled, true)
+  assert.deepEqual(sanitized.env, { CUSTOM_ENV: '1' })
 
-  assert.match(
-    source,
-    /if \(initial\) \{[\s\S]*jsonText\.value = JSON\.stringify\(initial, null, 2\)[\s\S]*applyJsonToForm\(\)[\s\S]*syncFormToJson\(\)/,
-    'expected initial provider config to be normalized before display',
-  )
-  assert.match(
-    source,
-    /function formatJson\(\) \{[\s\S]*applyJsonToForm\(\)[\s\S]*syncFormToJson\(\)/,
-    'expected format action to normalize legacy top-level fields',
-  )
-  assert.match(
-    source,
-    /function handleToggle\(key, checked\) \{[\s\S]*const config = sanitizeClaudeConfig\(JSON\.parse\(jsonText\.value \|\| '\{\}'\)\)/,
-    'expected toggle action to sanitize config before rewriting editor JSON',
-  )
-  assert.match(
-    source,
-    /configObj = sanitizeClaudeConfig\(JSON\.parse\(jsonText\.value \|\| '\{\}'\)\)/,
-    'expected save action to emit sanitized config',
-  )
+  const written = writeClaudeChannelProvider({
+    name: 'Test',
+    key: 'sk-ant-test',
+    url: 'https://api.example.invalid',
+    language: 'zh-CN',
+    permissionPolicy: 'allow_all',
+    selectedTier: 'sonnet',
+    tierModels: { sonnet: 'claude-sonnet-4-5' },
+    effortLevel: 'high',
+    config: { permissionPolicy: 'allow_all', language: 'zh-CN', customFlag: true },
+  })
+  assert.equal('permissionPolicy' in written.config, false, 'channel config JSON must not embed MindCraft permissionPolicy')
+  assert.equal('language' in written.config, false, 'channel config JSON must not embed MindCraft app language')
+  assert.equal(written.config.customFlag, true)
 })
 
 test('claude autoCompactWindow survives external settings.json rewrites via shadow restore', () => {
@@ -271,11 +278,11 @@ test('claude autoCompactWindow survives external settings.json rewrites via shad
 })
 
 test('claude provider UI persists and restores provider-specific model defaults', () => {
-  const formSource = fs.readFileSync(claudeProviderFormPath, 'utf8')
+  const adapterSource = fs.readFileSync(claudeChannelAdapterPath, 'utf8')
   const settingSource = fs.readFileSync(claudeApiSettingPath, 'utf8')
 
-  assert.match(formSource, /selectedTier:\s*tierKey\.value/)
-  assert.match(formSource, /effortLevel:\s*effort\.value/)
+  assert.match(adapterSource, /row\.selectedTier\s*=\s*selectedTier/)
+  assert.match(adapterSource, /row\.effortLevel\s*=\s*normalizeEffort\(draft\.effortLevel\)\s*\|\|\s*'medium'/)
   assert.match(settingSource, /<ProviderChannelsSettings/)
   assert.match(settingSource, /claudeChannelAdapter/)
   assert.match(settingSource, /resolveClaudeProviderDefaults\(provider/)

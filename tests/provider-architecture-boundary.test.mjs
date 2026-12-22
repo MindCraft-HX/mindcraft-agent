@@ -319,14 +319,8 @@ const gaps = (() => {
 const BASELINE = {
   // a. 共享目录 → provider 目录：现状为零，必须保持为零。
   sharedToProvider: [],
-  // b. provider 目录互相 import。P0.5d 渲染端上提后仅剩 B3–B5 三条。
-  //    （P0.5c 已清零 B1/B2：编排核心上提为 electron/shared/orchestrator.js，
-  //    codex / codebuddy 不再反向引用 claude/。）
-  crossProvider: [
-    // ── codeX → claudeCode：ToolAgent（ManagePlugins / ManageSkills 已搬家到 agentCommon/components/managers/）。
-    //    清零阶段：P5（随「Claude 面板是否纳入壳」决策，方案 5.3 第 1/8 项）。
-    "codex → claude: packages/agent/src/components/codex/components/messages/ToolMessageCard.vue:7 import '../../../claudeCode/components/messages/tools/ToolAgent.vue'（packages/agent/src/components/claudeCode/components/messages/tools/ToolAgent.vue）",
-  ],
+  // b. provider 目录互相 import：已清零（ToolAgent / ManagePlugins / ManageSkills 均已下沉至 agentCommon），必须保持为零。
+  crossProvider: [],
   // c. 共享设施命名带 provider 名。清零阶段：P0.5b/P0.5c（adapter 参数化工厂、模型守卫按注册项派生）。
   sharedNames: [
     // ── 渲染端 adapter：通用工厂已落地，旧 provider 名仅为 @deprecated 兼容别名。

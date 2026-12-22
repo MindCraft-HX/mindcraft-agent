@@ -9,6 +9,12 @@ const { toAntigravityRuntime, normalizeAntigravityRunMode } = require('../db/pro
 const { channelModelOptions } = require('../shared/channelProbe')
 const { normalizeAntigravityBaseUrl } = require('./readiness')
 const { resolveAuthModeDefault } = require('../shared/authMode')
+const {
+  normalizeBridgedClaudeConfig,
+  normalizeBridgedClaudeModelList,
+  resolveAntigravityGeminiBaseUrl,
+  shouldEnableClaudeRelayProxy,
+} = require('./sessionModels')
 
 function createAntigravityRuntimeConfig({
   conf,
@@ -16,21 +22,15 @@ function createAntigravityRuntimeConfig({
   userDataDir = getMindCraftUserDataDir(),
 } = {}) {
   const runtimeConf = conf || createRuntimeConf(Conf, { name: 'mindcraft-antigravity' })
-  let initialProviderRead = true
   let resolvedAuthMode = ''
   const repo = repository || {
     async read() {
       const db = await getDb({ userDataDir })
       const payload = getProviders(db, 'antigravity', readLegacyProviders)
-      if (payload.providers.length) {
-        // Persist a one-shot legacy backfill as well as opening an existing DB.
-        // Subsequent message reads must not rewrite the database every turn.
-        if (initialProviderRead) await persistDb()
-        initialProviderRead = false
-        return payload
+      if (payload._migratedFromLegacy) {
+        await persistDb()
       }
-      initialProviderRead = false
-      return null
+      return payload.providers.length ? payload : null
     },
     async write(payload) {
       const db = await getDb({ userDataDir })
@@ -109,15 +109,61 @@ function createAntigravityRuntimeConfig({
     const active = payload?.providers?.[payload.activeIdx]
     if (active) {
       // 激活 provider 是传输凭据权威：缺 key/url 时不能向回退渠道借，避免跨渠道发送。
-      return { ...toAntigravityRuntime(active), authMode, source: 'provider', providerId: active.id || '' }
+      const baseRuntime = toAntigravityRuntime(active)
+      const configuredBaseUrl = baseRuntime.baseUrl
+      const geminiBaseUrl = resolveAntigravityGeminiBaseUrl(configuredBaseUrl)
+      const rawModelOptions = channelModelOptions({ model: baseRuntime.model, models: active.models })
+      if (shouldEnableClaudeRelayProxy({ ...baseRuntime, baseUrl: geminiBaseUrl, modelOptions: rawModelOptions })) {
+        const normalized = normalizeBridgedClaudeConfig({
+          model: baseRuntime.model,
+          thoughtLevel: baseRuntime.thoughtLevel,
+          models: rawModelOptions,
+        })
+        return {
+          ...baseRuntime,
+          baseUrl: geminiBaseUrl,
+          configuredBaseUrl,
+          model: normalized.model,
+          thoughtLevel: normalized.thoughtLevel,
+          modelOptions: normalized.models,
+          authMode,
+          source: 'provider',
+          providerId: active.id || '',
+        }
+      }
+      return {
+        ...baseRuntime,
+        baseUrl: geminiBaseUrl,
+        configuredBaseUrl,
+        modelOptions: rawModelOptions,
+        authMode,
+        source: 'provider',
+        providerId: active.id || '',
+      }
     }
     if (payload?.providers?.length) {
       return {
-        ...readFallback(), apiKey: '', baseUrl: '', model: '', thoughtLevel: '',
+        ...readFallback(), apiKey: '', baseUrl: '', configuredBaseUrl: '', model: '', thoughtLevel: '',
         authMode, source: 'provider', providerId: '',
       }
     }
-    return { ...readFallback(), authMode, source: 'runtime', providerId: '' }
+    const rawFallback = readFallback()
+    const fallbackRuntime = {
+      ...rawFallback,
+      baseUrl: resolveAntigravityGeminiBaseUrl(rawFallback.baseUrl),
+      configuredBaseUrl: rawFallback.baseUrl,
+      authMode,
+      source: 'runtime',
+      providerId: '',
+    }
+    if (shouldEnableClaudeRelayProxy(fallbackRuntime)) {
+      const normalized = normalizeBridgedClaudeConfig({
+        model: fallbackRuntime.model,
+        thoughtLevel: fallbackRuntime.thoughtLevel,
+      })
+      return { ...fallbackRuntime, model: normalized.model, thoughtLevel: normalized.thoughtLevel }
+    }
+    return fallbackRuntime
   }
 
   async function readPublicConfig() {
@@ -125,9 +171,9 @@ function createAntigravityRuntimeConfig({
     // The composer offers every model the channel in use declares (default first), not a static list.
     const payload = runtime.source === 'provider' ? await readPayload() : null
     const active = payload?.providers?.[payload.activeIdx]
-    return {
+    const publicConfig = {
       hasApiKey: Boolean(runtime.apiKey),
-      baseUrl: runtime.baseUrl,
+      baseUrl: runtime.configuredBaseUrl ?? runtime.baseUrl,
       model: runtime.model,
       modelOptions: channelModelOptions({ model: runtime.model, models: active?.models }),
       thoughtLevel: runtime.thoughtLevel,
@@ -137,6 +183,9 @@ function createAntigravityRuntimeConfig({
       source: runtime.source,
       providerId: runtime.providerId,
     }
+    return shouldEnableClaudeRelayProxy(publicConfig)
+      ? { ...publicConfig, modelOptions: normalizeBridgedClaudeModelList(publicConfig.modelOptions) }
+      : publicConfig
   }
 
   async function writeApiConfig(patch = {}) {

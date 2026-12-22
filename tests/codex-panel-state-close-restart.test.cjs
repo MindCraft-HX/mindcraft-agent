@@ -222,8 +222,8 @@ test('delayed scan and runtime tab merge keep a closed project closed without de
     codexRuntime,
   } = await import('../packages/agent/src/components/codeX/utils/codexPanelRuntime.mjs')
   const {
-    installCodexShellBridges,
-    uninstallCodexShellBridges,
+    codexShellIpc,
+    disposeCodexShellAdapters,
   } = await import('../packages/agent/src/components/codeX/shellAdapters.mjs')
   const { useSessionIndex } = await import('../packages/agent/src/components/codeHub/useSessionIndex.mjs')
 
@@ -255,10 +255,9 @@ test('delayed scan and runtime tab merge keep a closed project closed without de
   codexRuntime.tabs = { activeId: ref(null) }
 
   try {
-    installCodexShellBridges()
-    const openScan = await global.window.electronAPI.codexShellScanSessions({ cwd: 'D:/repo-one' })
+    const openScan = await codexShellIpc.scanSessions({ cwd: 'D:/repo-one' })
     assert.equal(openScan.sessions.length, 2, 'shell adapter只透传摘要，后续公共壳按项目cwd过滤')
-    const closedScan = await global.window.electronAPI.codexShellScanSessions({ cwd: 'D:/repo-two' })
+    const closedScan = await codexShellIpc.scanSessions({ cwd: 'D:/repo-two' })
     assert.deepEqual(closedScan, {}, '已关闭项目不存在于面板时，不自动为其创建扫描会话')
     await new Promise(resolve => setTimeout(resolve, 30))
 
@@ -284,7 +283,7 @@ test('delayed scan and runtime tab merge keep a closed project closed without de
     const rawHistory = await global.window.electronAPI.codexListSessionsByCwd('D:/repo-two')
     assert.ok(rawHistory.some(summary => summary.cwd === 'D:/repo-two'))
   } finally {
-    uninstallCodexShellBridges()
+    disposeCodexShellAdapters()
     codexRuntime.history = null
     codexRuntime.tabs = null
     if (previousWindow === undefined) delete global.window

@@ -686,6 +686,10 @@ function formatSessionMeta(session) {
     const time = formatSessionTime(session.updatedAt)
     return time ? `${time} · ${formatFileSize(size)}` : formatFileSize(size)
   }
+  // 运行中或已绑定 CLI 会话必已发出消息，直接短路避免把侧栏模板绑定到后台会话的 messages 数组
+  if (session.thinking || session._awaitingDone || session.cliSessionId) {
+    return formatSessionTime(session.updatedAt)
+  }
   // 没有文件大小：尚未发送的新会话是草稿；已经发过消息但大小未知的只显示时间。
   // 只看用户消息——切换 API 配置时产品会往新对话里插一条 role 为 system 的提示，那不算发送过。
   const sent = Array.isArray(session.messages) && session.messages.some(message => message && message.role === 'user')

@@ -23,7 +23,12 @@ function createAntigravityPanelStateStore({ userDataDir, fsImpl, consoleImpl } =
     consoleImpl,
     logTag: 'antigravity',
   })
-  return { readPanelState: store.readState, writePanelState: store.writeState, panelStateFile: store.stateFile }
+  return {
+    readPanelState: store.readState,
+    writePanelState: store.writeState,
+    writePanelStateAsync: store.writeStateAsync,
+    panelStateFile: store.stateFile,
+  }
 }
 
 module.exports = {

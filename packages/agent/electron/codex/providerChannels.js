@@ -18,6 +18,7 @@
  */
 
 const { mergeProviderSecrets, publicProvider } = require('../shared/providerChannelHandlers')
+const { invalidateProviderQuotaCache } = require('../shared/channelQuota')
 
 const DB_WRITE_FAILED = 'DB write failed'
 
@@ -314,6 +315,7 @@ function createCodexProviderChannelHandlers({ readProviders, writeProviders, onC
       const activeIdx = resolveActiveIdx(data, providers, previous)
       const ok = await writeProviders({ providers, activeIdx })
       if (!ok) return { ok: false, error: DB_WRITE_FAILED }
+      invalidateProviderQuotaCache('codex')
       await syncActive(providers, activeIdx)
       await notify({ reason: 'providers-updated' })
       let next = null
@@ -335,6 +337,7 @@ function createCodexProviderChannelHandlers({ readProviders, writeProviders, onC
       }
       const ok = await writeProviders({ providers, activeIdx })
       if (!ok) return { ok: false, error: DB_WRITE_FAILED }
+      invalidateProviderQuotaCache('codex')
       await syncActive(providers, activeIdx)
       await notify({ reason: 'provider-activated' })
       let next = null

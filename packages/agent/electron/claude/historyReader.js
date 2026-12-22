@@ -188,6 +188,28 @@ function annotateClaudeHistoryMessagesWithTurnTokens(messages, entries) {
   return messages
 }
 
+function isBlankBuffer(buf, start = 0, end = buf.length) {
+  for (let i = start; i < end; i += 1) {
+    if (buf[i] > 0x20) return false
+  }
+  return true
+}
+
+function assembleTailLineBuffer(part, carryParts) {
+  if (!carryParts.length) return Buffer.from(part)
+  if (part.length > 0) carryParts.push(Buffer.from(part))
+  const total = carryParts.reduce((sum, item) => sum + item.length, 0)
+  const out = Buffer.allocUnsafe(total)
+  let offset = 0
+  for (let idx = carryParts.length - 1; idx >= 0; idx -= 1) {
+    const seg = carryParts[idx]
+    seg.copy(out, offset)
+    offset += seg.length
+  }
+  carryParts.length = 0
+  return out
+}
+
 /**
  * Read a page of JSONL lines from the tail of a session file.
  *
@@ -220,7 +242,9 @@ function readJsonlPageLinesFromTail(filePath, page = 0, pageSize = 60) {
     const openMs = Date.now() - tOpen
 
     let pos = fileSize
-    let carry = Buffer.alloc(0)
+    // carryParts 按“从文件尾向文件头”累积单行跨块分片，只在遇到换行符时一次性合并，
+    // 避免几 MB 的 api-request-blob / base64 图片行按 64KB 反复 Buffer.concat 退化为 O(N²)。
+    const carryParts = []
 
     while (pos > 0 && linesNewestFirst.length < maxLinesToRead) {
       const toRead = Math.min(chunkSize, pos)
@@ -235,22 +259,30 @@ function readJsonlPageLinesFromTail(filePath, page = 0, pageSize = 60) {
       for (let i = bytesRead - 1; i >= 0; i--) {
         if (buf[i] !== 0x0a) continue
         const part = buf.subarray(i + 1, end)
-        const lineBuf = carry.length ? Buffer.concat([part, carry]) : part
-        if (lineBuf.length > 0 && lineBuf.toString('utf8').trim()) {
-          linesNewestFirst.push(lineBuf)
-          if (linesNewestFirst.length >= maxLinesToRead) break
+        if (!carryParts.length) {
+          if (part.length > 0 && !isBlankBuffer(part)) {
+            linesNewestFirst.push(Buffer.from(part))
+            if (linesNewestFirst.length >= maxLinesToRead) break
+          }
+        } else {
+          const lineBuf = assembleTailLineBuffer(part, carryParts)
+          if (lineBuf.length > 0 && !isBlankBuffer(lineBuf)) {
+            linesNewestFirst.push(lineBuf)
+            if (linesNewestFirst.length >= maxLinesToRead) break
+          }
         }
-        carry = Buffer.alloc(0)
         end = i
       }
       if (end > 0 && linesNewestFirst.length < maxLinesToRead) {
-        const prefix = buf.subarray(0, end)
-        carry = carry.length ? Buffer.concat([prefix, carry]) : Buffer.from(prefix)
+        carryParts.push(Buffer.from(buf.subarray(0, end)))
       }
     }
 
-    if (carry.length > 0 && linesNewestFirst.length < maxLinesToRead && carry.toString('utf8').trim()) {
-      linesNewestFirst.push(carry)
+    if (carryParts.length > 0 && linesNewestFirst.length < maxLinesToRead) {
+      const lineBuf = assembleTailLineBuffer(Buffer.alloc(0), carryParts)
+      if (lineBuf.length > 0 && !isBlankBuffer(lineBuf)) {
+        linesNewestFirst.push(lineBuf)
+      }
     }
 
     const pageLinesNewestFirst = linesNewestFirst.slice(newestToSkip, newestToSkip + safePageSize)

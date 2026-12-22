@@ -242,6 +242,25 @@ test('Antigravity composer lists only channel-declared models; unsupported extra
   assert.equal(composer.runtimeModelValue.value, 'gemini-4-carbon', 'channel default model is used when no explicit pick exists')
   assert.deepEqual(composer.availableEffortOptions.value.map(option => option.id), ['low', 'medium', 'high'])
 
+  // MindCraft relay endpoint unlocks bridged Claude 5.5 base models with Low / Medium / High 3-level thoughts.
+  const relayComposer = resolveShellComposer(antigravityPanelProfile, {
+    defaults: {
+      authMode: 'apiKey',
+      source: 'provider',
+      hasApiKey: true,
+      baseUrl: 'https://api.mindcraft.com.cn/antigravity',
+      model: 'claude-sonnet-5-5',
+      modelOptions: ['claude-sonnet-5-5', 'claude-opus-5-5', 'gemini-4-carbon'],
+    },
+    tab: { model: '', _sessionCapabilities: capabilities },
+  })
+  const relayClaude = relayComposer.availableModelOptions.value.find(option => option.id === 'claude-sonnet-5-5')
+  assert.equal(relayClaude.unsupported, false)
+  assert.equal(relayClaude.disabled, false)
+  assert.equal(relayClaude.name, 'Claude Sonnet 5.5')
+  assert.equal(relayComposer.runtimeModelValue.value, 'claude-sonnet-5-5')
+  assert.deepEqual(relayComposer.availableEffortOptions.value.map(option => option.id), ['low', 'medium', 'high'])
+
   // Account mode keeps the ACP catalog (no channel model list filter).
   const account = resolveShellComposer(antigravityPanelProfile, {
     defaults: { authMode: 'account', source: 'account', model: 'gemini-3.1-pro', modelOptions: ['gemini-3.1-pro'] },

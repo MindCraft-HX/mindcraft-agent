@@ -1,32 +1,41 @@
 <template>
-  <div class="msg-tool" :class="[`tool-${msg.status}`, toolMeta.className, `tool-kind-${toolMeta.detailKind}`]">
-    <div class="tool-header" @click="msg.expanded = !msg.expanded">
+  <div class="msg-tool" :class="[`tool-${effectiveStatus}`, toolMeta.className, `tool-kind-${toolMeta.detailKind}`]">
+    <div class="tool-header" @click="toggleCardExpanded">
       <ToolIcon :icon="toolMeta.icon" :size="15" />
       <div class="tool-header-main">
-        <span class="tool-name">{{ getDisplayLabel(k => $t(k)) }}</span>
-        <span
-          class="tool-mcp-info"
-          v-if="toolType === 'mcp_tool_call' && (msg.mcpToolName || msg.serverName)"
-          :title="msg.serverName && msg.mcpToolName ? `${msg.serverName}/${msg.mcpToolName}` : (msg.mcpToolName || msg.serverName)"
-        >
-          {{ msg.serverName && msg.mcpToolName ? `${msg.serverName}/` : '' }}{{ msg.mcpToolName || msg.serverName }}
-        </span>
-        <span
-          v-if="msg.filePath"
-          class="tool-path"
-          :class="{ 'doc-file-link': Boolean(msg.filePath) }"
-          @click.stop="openInDocumentViewer()"
-        >{{ msg.filePath }}</span>
-        <code class="tool-cmd" v-else-if="msg.bashCmd">{{ msg.bashCmd }}</code>
-        <span class="tool-thinking-preview" v-else-if="isThinking && !msg.expanded && thinkingPreview" :title="msg.text">{{ thinkingPreview }}</span>
-        <span class="tool-task-preview" v-else-if="isTaskTrailTool && !msg.expanded && getTaskInlineSummary((k, p) => $t(k, p))" :title="getTaskInlineSummary((k, p) => $t(k, p))">{{ getTaskInlineSummary((k, p) => $t(k, p)) }}</span>
+        <ToolOrchestrator
+          v-if="orchestratorCard"
+          part="header"
+          :msg="msg"
+          :card="orchestratorCard"
+          :expanded="isCardExpanded"
+        />
+        <template v-else>
+          <span class="tool-name">{{ getDisplayLabel(k => $t(k)) }}</span>
+          <span
+            class="tool-mcp-info"
+            v-if="toolType === 'mcp_tool_call' && (msg.mcpToolName || msg.serverName)"
+            :title="msg.serverName && msg.mcpToolName ? `${msg.serverName}/${msg.mcpToolName}` : (msg.mcpToolName || msg.serverName)"
+          >
+            {{ msg.serverName && msg.mcpToolName ? `${msg.serverName}/` : '' }}{{ msg.mcpToolName || msg.serverName }}
+          </span>
+          <span
+            v-if="msg.filePath"
+            class="tool-path"
+            :class="{ 'doc-file-link': Boolean(msg.filePath) }"
+            @click.stop="openInDocumentViewer()"
+          >{{ msg.filePath }}</span>
+          <code class="tool-cmd" v-else-if="msg.bashCmd">{{ msg.bashCmd }}</code>
+          <span class="tool-thinking-preview" v-else-if="isThinking && !msg.expanded && thinkingPreview" :title="thinkingPreview">{{ thinkingPreview }}</span>
+          <span class="tool-task-preview" v-else-if="isTaskTrailTool && !msg.expanded && getTaskInlineSummary((k, p) => $t(k, p))" :title="getTaskInlineSummary((k, p) => $t(k, p))">{{ getTaskInlineSummary((k, p) => $t(k, p)) }}</span>
+        </template>
       </div>
-      <ToolStatusBadge :status="msg.status" />
-      <span class="tool-chevron">{{ msg.expanded ? '▲' : '▼' }}</span>
+      <ToolStatusBadge :status="effectiveStatus" />
+      <span class="tool-chevron">{{ isCardExpanded ? '▲' : '▼' }}</span>
     </div>
 
-    <div v-if="msg.expanded" class="tool-detail">
-      <details v-if="msg.status === 'error' && msg.toolError" class="tool-error-details">
+    <div v-if="isCardExpanded" class="tool-detail">
+      <details v-if="!orchestratorCard && msg.status === 'error' && msg.toolError" class="tool-error-details">
         <summary class="tool-error-summary">{{ $t('agent.errorInfo') }}</summary>
         <pre class="tool-error-output">{{ msg.toolError }}</pre>
       </details>
@@ -44,6 +53,7 @@
   </div>
 
   <DiffModal
+    v-if="showDiffModal"
     :visible="showDiffModal"
     :title="modalTitle"
     :diffLines="modalDiffLines"
@@ -67,7 +77,13 @@ import ToolTodo from './tools/ToolTodo.vue'
 import ToolUpdatePlan from './tools/ToolUpdatePlan.vue'
 import ToolWebSearch from './tools/ToolWebSearch.vue'
 import ToolAskQuestion from './tools/ToolAskQuestion.vue'
+import ToolOrchestrator from './tools/ToolOrchestrator.vue'
+import ToolAgent from './tools/ToolAgent.vue'
 import ToolGeneric from './tools/ToolGeneric.vue'
+import {
+  normalizeOrchestratorCard,
+  shouldExpandOrchestratorCardByDefault,
+} from './tools/orchestratorCard.mjs'
 import { formatTaskToolInlineSummary } from './tools/todoList.mjs'
 import { isInlineCollapsibleTaskTool } from '../../utils/taskPanelState.mjs'
 import { buildDiffLinesEnhanced } from '../../utils/helpers.js'
@@ -141,7 +157,33 @@ const toolMeta = computed(() => resolveToolMeta({
   toolName: props.msg.toolName,
   rawType: props.msg.rawType,
   activityLabel: props.msg.activityLabel,
+  serverName: props.msg.serverName,
+  mcpToolName: props.msg.mcpToolName,
+  text: props.msg.text,
 }))
+
+const orchestratorCard = computed(() => (
+  toolMeta.value.detailKind === 'orchestrator'
+    ? normalizeOrchestratorCard(props.msg)
+    : null
+))
+
+const effectiveStatus = computed(() => (
+  orchestratorCard.value?.isError ? 'error' : props.msg.status
+))
+
+const isCardExpanded = computed(() => {
+  if (orchestratorCard.value && !props.msg._userToggledExpanded) {
+    return shouldExpandOrchestratorCardByDefault(orchestratorCard.value, props.msg)
+  }
+  return Boolean(props.msg.expanded)
+})
+
+function toggleCardExpanded() {
+  const next = !isCardExpanded.value
+  if (orchestratorCard.value) props.msg._userToggledExpanded = true
+  props.msg.expanded = next
+}
 
 // Display label: explicit localized override (e.g. auth failure) > toolMeta i18n labelKey > raw fallback
 function getDisplayLabel(tFn) {
@@ -168,13 +210,19 @@ const detailComponent = computed(() => {
   if (kind === 'think') return ToolThinking
   if (kind === 'todo') return ToolTodo
   if (kind === 'plan') return ToolUpdatePlan
-  if (kind === 'agent') return props.toolAgentComponent || ToolGeneric
+  if (kind === 'agent') return props.toolAgentComponent || ToolAgent
   if (kind === 'webSearch') return ToolWebSearch
   if (kind === 'question') return ToolAskQuestion
+  if (kind === 'orchestrator') return ToolOrchestrator
   return ToolGeneric
 })
 
-const detailProps = computed(() => ({}))
+const detailProps = computed(() => {
+  if (orchestratorCard.value) {
+    return { card: orchestratorCard.value, part: 'detail', expanded: isCardExpanded.value }
+  }
+  return {}
+})
 
 const modalRawContent = computed(() => {
   const name = toolName.value
@@ -314,6 +362,7 @@ const modalFilePath = computed(() => {
 }
 .tool-header:hover { background: var(--cc-tool-hover-bg); }
 .tool-header-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; overflow: hidden; }
+.tool-kind-orchestrator .tool-header-main { align-items: center; }
 .tool-name { font-size: 11px; font-weight: 600; color: var(--cc-text); flex-shrink: 0; }
 .tool-status-badge { opacity: 0.86; }
 .tool-mcp-info {

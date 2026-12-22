@@ -7,7 +7,17 @@ const { getFullEnv } = require('../shared/shellPathHelper')
 const { maskSecret } = require('../shared/secretMask')
 const { filterAcpSessionsByCwd } = require('./historyReader')
 const { setEnvironmentKey } = require('../shared/envCredentials')
-const { filterSessionCapabilities, filterSessionUpdate } = require('./sessionModels')
+const {
+  ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL,
+  BRIDGED_CLAUDE_CARRIER_MODEL,
+  clampBridgedClaudeEffort,
+  filterSessionCapabilities,
+  filterSessionUpdate,
+  parseBridgedClaudeModel,
+  resolveAntigravityGeminiBaseUrl,
+  shouldEnableClaudeRelayProxy,
+} = require('./sessionModels')
+const { startClaudeRelayProxy } = require('./claudeRelayProxy')
 const { DEFAULT_TURN_IDLE_TIMEOUT_MS } = require('../shared/turnIdleTimeout')
 const { normalizeAntigravityRunMode } = require('../db/providerStorage/antigravityShape')
 const { buildAntigravityOrchestratorSystemPrompt, isOrchestratorMcpServerName } = require('./orchestratorMcp')
@@ -22,15 +32,16 @@ const OAUTH_STDERR_PATTERN = /Authentication required|Please visit the URL/i
 function antigravityConfigFingerprint({ executablePath = '', runtime = {}, mcpServers = [] } = {}) {
   // 只用于内存中的配置身份；hash 不进入日志，也不携带 key/token 的可逆信息。
   // MCP 的 ORCH_CTX 含本轮 allowWrite：上下文变化必须换进程，不能复用旧 stdio server。
+  const relayEnabled = shouldEnableClaudeRelayProxy(runtime)
   return crypto.createHash('sha256').update(JSON.stringify([
     String(executablePath || ''), String(runtime.authMode || ''), String(runtime.baseUrl || ''), String(runtime.apiKey || ''),
-    runtime.noProxy !== false, mcpServers,
+    runtime.noProxy !== false, mcpServers, ...(relayEnabled ? ['claudeRelay'] : []),
   ])).digest('hex')
 }
 
 function buildAntigravityAcpEnv(runtime = {}, baseEnv = process.env) {
   let env = setEnvironmentKey({ ...baseEnv }, 'GEMINI_API_KEY', runtime.apiKey)
-  env = setEnvironmentKey(env, 'GOOGLE_GEMINI_BASE_URL', runtime.baseUrl ? String(runtime.baseUrl).replace(/\/+$/, '').replace(/\/v1beta$/i, '') : '')
+  env = setEnvironmentKey(env, 'GOOGLE_GEMINI_BASE_URL', runtime.baseUrl ? resolveAntigravityGeminiBaseUrl(runtime.baseUrl) : '')
   if (runtime.noProxy !== false) {
     const entries = new Set(String(env.NO_PROXY || '').split(',').map(value => value.trim()).filter(Boolean))
     entries.add('127.0.0.1')
@@ -63,6 +74,7 @@ class AntigravityAcpTransport extends EventEmitter {
     runtime = {},
     env = getFullEnv(),
     clientFactory = options => new AcpClient(options),
+    proxyFactory = startClaudeRelayProxy,
     startupTimeoutMs = 10000,
     requestTimeoutMs = 120000,
     shutdownGraceMs = 500,
@@ -77,8 +89,13 @@ class AntigravityAcpTransport extends EventEmitter {
     if (!executablePath) throw new TypeError('Antigravity executablePath is required')
     this.executablePath = executablePath
     this.runtime = { ...runtime }
+    this.baseEnv = env
     this.env = buildAntigravityAcpEnv(runtime, env)
     this.clientFactory = clientFactory
+    this.proxyFactory = proxyFactory
+    this.claudeRelayProxy = null
+    this.activeBridgedClaude = null
+    this.connectPromise = null
     this.startupTimeoutMs = startupTimeoutMs
     this.requestTimeoutMs = requestTimeoutMs
     this.shutdownGraceMs = shutdownGraceMs
@@ -109,103 +126,137 @@ class AntigravityAcpTransport extends EventEmitter {
     this.availableCommands = null
   }
 
+  supportsBridgedClaude() {
+    return Boolean(this.claudeRelayProxy) || shouldEnableClaudeRelayProxy(this.runtime)
+  }
+
+  async #closeRelayProxy() {
+    const relayProxy = this.claudeRelayProxy
+    this.claudeRelayProxy = null
+    if (relayProxy) await relayProxy.close().catch(() => {})
+  }
+
   async connect(readiness) {
     if (this.closed) throw agyError('Antigravity transport is closed', 'AGY_TRANSPORT_CLOSED')
-    if (this.client) return this.initialized
+    if (this.initialized) return this.initialized
+    if (this.connectPromise) return this.connectPromise
     if (this.oauthTriggered) throw agyError('OAuth-triggered configuration cannot be retried', 'AGY_OAUTH_REQUIRED')
     // 硬门禁：不在构造器 spawn，也不允许调用方绕过 readiness 直接启动 ACP。
     if (!readiness || readiness.ready !== true) {
       throw agyError(`Antigravity runtime is not ready: ${readiness?.reason || 'readiness_required'}`, 'AGY_NOT_READY')
     }
 
-    const oauthPromise = new Promise((_, reject) => { this.oauthReject = reject })
-    try {
-      this.client = this.clientFactory({
-        command: this.executablePath,
-        args: ['acp'],
-        env: this.env,
-        secrets: this.runtime.apiKey ? [this.runtime.apiKey] : [],
-        permissionPolicy: this.permissionPolicy,
-        onPermissionRequest: request => {
-          this.pendingPermissionRequests.add(request)
-          let settled = false
-          const settle = () => {
-            if (settled) return
-            settled = true
-            this.pendingPermissionRequests.delete(request)
-            this.emit('permissionSettled', request)
+    const doConnect = async () => {
+      const oauthPromise = new Promise((_, reject) => { this.oauthReject = reject })
+      try {
+        if (!this.claudeRelayProxy && shouldEnableClaudeRelayProxy(this.runtime)) {
+          this.claudeRelayProxy = await this.proxyFactory({
+            upstreamUrl: this.runtime.baseUrl,
+            idleTimeoutMs: this.turnIdleTimeoutMs,
+          })
+          if (this.closed) {
+            await this.#closeRelayProxy()
+            throw agyError('Antigravity transport is closed', 'AGY_TRANSPORT_CLOSED')
           }
-          const respond = request.respond
-          const cancel = request.cancel
-          request.respond = (...args) => {
-            try { return respond.apply(request, args) } finally { settle() }
-          }
-          request.cancel = (...args) => {
-            try { return cancel.apply(request, args) } finally { settle() }
-          }
-          this.emit('permissionRequest', request)
-          try {
-            const decision = this.onPermissionRequest?.(request)
-            // AcpPermissionHandler 也允许直接返回 optionId/Promise；这条路径不经过 respond/cancel 包装。
-            if (decision && typeof decision.then === 'function') return Promise.resolve(decision).finally(settle)
-            if (decision !== undefined) settle()
-            return decision
-          } catch (error) {
-            settle()
-            throw error
-          }
-        },
-        startupTimeoutMs: this.startupTimeoutMs,
-        requestTimeoutMs: this.requestTimeoutMs,
-        shutdownGraceMs: this.shutdownGraceMs,
-        killWaitMs: this.killWaitMs,
-      })
-      const stderr = this.client.connection?.child?.stderr
-      this.oauthListener = chunk => {
-        if (this.oauthTriggered || !OAUTH_STDERR_PATTERN.test(String(chunk || ''))) return
-        this.oauthTriggered = true
-        const error = agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
-        this.emit('oauthRequired', { fingerprint: this.fingerprint })
-        this.oauthReject?.(error)
-        try { this.client.permission?.cancelAll?.() } catch (_) {}
-        try { this.client.connection.terminate() } catch (_) {}
-      }
-      stderr?.on('data', this.oauthListener)
-      this.client.on('sessionUpdate', event => {
-        const update = event?.update
-        if (update?.sessionUpdate === 'available_commands_update') {
-          this.availableCommands = Array.isArray(update.availableCommands) ? update.availableCommands : []
-          this.emit('availableCommands', this.availableCommands)
+          this.env = buildAntigravityAcpEnv({ ...this.runtime, baseUrl: this.claudeRelayProxy.baseUrl }, this.baseEnv)
         }
-        // 会话推上来的配置选项先按渠道的端点过滤再往外交付（见 sessionModels.js）：渲染端只认这一份清单。
-        this.emit('sessionUpdate', filterSessionUpdate(event, this.runtime.baseUrl))
-      })
-      this.client.connection?.on?.('close', info => this.emit('transportClose', info))
-      this.initialized = await Promise.race([
-        this.client.initialize({
-          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-          clientInfo: { name: 'mindcraft-antigravity', version: '1' },
-        }),
-        oauthPromise,
-      ])
-      // A fresh HOME has no persisted selected auth method. API-key mode must
-      // explicitly select Gemini's non-OAuth method before session/new; account
-      // mode never borrows this path and remains owned by the CLI login.
-      const offersGeminiKey = (this.initialized?.authMethods || [])
-        .some(method => method?.id === 'gemini-api-key')
-      if (this.runtime.authMode === 'apiKey' && this.runtime.apiKey && offersGeminiKey) {
-        await Promise.race([
-          this.client.authenticate({ methodId: 'gemini-api-key' }),
+        this.client = this.clientFactory({
+          command: this.executablePath,
+          args: ['acp'],
+          env: this.env,
+          secrets: this.runtime.apiKey ? [this.runtime.apiKey] : [],
+          permissionPolicy: this.permissionPolicy,
+          onPermissionRequest: request => {
+            this.pendingPermissionRequests.add(request)
+            let settled = false
+            const settle = () => {
+              if (settled) return
+              settled = true
+              this.pendingPermissionRequests.delete(request)
+              this.emit('permissionSettled', request)
+            }
+            const respond = request.respond
+            const cancel = request.cancel
+            request.respond = (...args) => {
+              try { return respond.apply(request, args) } finally { settle() }
+            }
+            request.cancel = (...args) => {
+              try { return cancel.apply(request, args) } finally { settle() }
+            }
+            this.emit('permissionRequest', request)
+            try {
+              const decision = this.onPermissionRequest?.(request)
+              // AcpPermissionHandler 也允许直接返回 optionId/Promise；这条路径不经过 respond/cancel 包装。
+              if (decision && typeof decision.then === 'function') return Promise.resolve(decision).finally(settle)
+              if (decision !== undefined) settle()
+              return decision
+            } catch (error) {
+              settle()
+              throw error
+            }
+          },
+          startupTimeoutMs: this.startupTimeoutMs,
+          requestTimeoutMs: this.requestTimeoutMs,
+          shutdownGraceMs: this.shutdownGraceMs,
+          killWaitMs: this.killWaitMs,
+        })
+        const stderr = this.client.connection?.child?.stderr
+        this.oauthListener = chunk => {
+          if (this.oauthTriggered || !OAUTH_STDERR_PATTERN.test(String(chunk || ''))) return
+          this.oauthTriggered = true
+          const error = agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
+          this.emit('oauthRequired', { fingerprint: this.fingerprint })
+          this.oauthReject?.(error)
+          try { this.client.permission?.cancelAll?.() } catch (_) {}
+          try { this.client.connection.terminate() } catch (_) {}
+        }
+        stderr?.on('data', this.oauthListener)
+        this.client.on('sessionUpdate', event => {
+          const update = event?.update
+          if (update?.sessionUpdate === 'available_commands_update') {
+            this.availableCommands = Array.isArray(update.availableCommands) ? update.availableCommands : []
+            this.emit('availableCommands', this.availableCommands)
+          }
+          // 会话推上来的配置选项先按渠道的端点过滤再往外交付（见 sessionModels.js）：渲染端只认这一份清单，
+          // 且处于桥接 Claude 模型态时屏蔽载体 gemini-4-carbon 回写污染。
+          this.emit('sessionUpdate', filterSessionUpdate(event, this.runtime.baseUrl, {
+            allowBridgedClaude: this.supportsBridgedClaude(),
+            bridgedSelection: this.activeBridgedClaude,
+          }))
+        })
+        this.client.connection?.on?.('close', info => this.emit('transportClose', info))
+        this.initialized = await Promise.race([
+          this.client.initialize({
+            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+            clientInfo: { name: 'mindcraft-antigravity', version: '1' },
+          }),
           oauthPromise,
         ])
+        // A fresh HOME has no persisted selected auth method. API-key mode must
+        // explicitly select Gemini's non-OAuth method before session/new; account
+        // mode never borrows this path and remains owned by the CLI login.
+        const offersGeminiKey = (this.initialized?.authMethods || [])
+          .some(method => method?.id === 'gemini-api-key')
+        if (this.runtime.authMode === 'apiKey' && this.runtime.apiKey && offersGeminiKey) {
+          await Promise.race([
+            this.client.authenticate({ methodId: 'gemini-api-key' }),
+            oauthPromise,
+          ])
+        }
+        // initialize 与 OAuth 在同一轮事件循环就绪时，也必须让 OAuth 失败优先。
+        if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
+        return this.initialized
+      } catch (error) {
+        await this.#closeRelayProxy()
+        if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
+        throw error
+      } finally {
+        this.connectPromise = null
       }
-      // initialize 与 OAuth 在同一轮事件循环就绪时，也必须让 OAuth 失败优先。
-      if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
-      return this.initialized
-    } catch (error) {
-      if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
-      throw error
     }
+
+    this.connectPromise = doConnect()
+    return this.connectPromise
   }
 
   async start({ cwd, cliSessionId = '', resumeFallback = 'error', signal, readiness, mcpServers = this.mcpServers } = {}) {
@@ -228,7 +279,11 @@ class AntigravityAcpTransport extends EventEmitter {
         this.emit('resumeFallback', { previousSessionId: cliSessionId, reason: 'session_not_found' })
       }
     }
-    if (!result) result = await this.client.newSession({ cwd, mcpServers, ...sessionMeta }, { signal, timeoutMs: this.requestTimeoutMs })
+    if (!result) {
+      this.activeBridgedClaude = null
+      this.claudeRelayProxy?.setTargetModel('')
+      result = await this.client.newSession({ cwd, mcpServers, ...sessionMeta }, { signal, timeoutMs: this.requestTimeoutMs })
+    }
     this.orchestrationMcpEnabled = orchestrationMcpEnabled
     if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
     this.sessionId = result.sessionId
@@ -262,7 +317,7 @@ class AntigravityAcpTransport extends EventEmitter {
     })
   }
 
-  /** 交给调用方（渲染端）的会话能力：型号清单已按这个渠道的端点过滤，存着的值不动。 */
+  /** 交给调用方（渲染端）的会话能力：型号清单已按这个渠道的端点过滤，并在桥接态下还原真实 Claude 型号。 */
   getCapabilities() {
     return filterSessionCapabilities({
       protocolVersion: this.initialized?.protocolVersion ?? null,
@@ -272,7 +327,10 @@ class AntigravityAcpTransport extends EventEmitter {
       availableCommands: this.availableCommands || [],
       sessionId: this.sessionId,
       ...(this.client?.getSessionState(this.sessionId) || {}),
-    }, this.runtime.baseUrl)
+    }, this.runtime.baseUrl, {
+      allowBridgedClaude: this.supportsBridgedClaude(),
+      bridgedSelection: this.activeBridgedClaude,
+    })
   }
 
   #offered(options, value) {
@@ -285,23 +343,35 @@ class AntigravityAcpTransport extends EventEmitter {
     }
   }
 
+  #clearBridgedClaude() {
+    this.activeBridgedClaude = null
+    this.claudeRelayProxy?.setTargetModel('')
+  }
+
+  #setBridgedClaude(baseModel, effort) {
+    const clampedEffort = clampBridgedClaudeEffort(effort, ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL)
+    const targetModel = `${baseModel}-${clampedEffort}`
+    this.activeBridgedClaude = { baseModel, effort: clampedEffort, targetModel }
+    this.claudeRelayProxy?.setTargetModel(targetModel)
+    return this.activeBridgedClaude
+  }
+
   /**
    * 默认严格：会话不提供的项抛 AGY_INVALID_SELECTION。
    * `{ tolerant: true }`（聊天回合）：会话不提供的项跳过并沿用会话当前值，返回值的 `ignored` 里列出
    * `{ field, requested, used }`，由调用方给出可见提示；会话提供的项照常下发。
-   * 两种模式都只认会话自己报告的清单，不补充、不改写任何值。
    *
-   * `defaultThoughtLevel`：没有指定档位（渠道和会话都没存）时显式下发的默认值。新会话 CLI 默认
-   * gemini-3.1-pro · low，只换型号会停在 low（AGY 默认型号查证报告 §4.2）。它只在新型号提供这个档位时下发；
-   * 不提供就沿用会话当前值，也不进 `ignored`——它不是用户的选择，不需要“未生效”的提示。
+   * 当会话允许桥接 Claude 且用户选择 `claude-sonnet-5-5` / `claude-opus-5-5`（含旧后缀兼容）时：
+   * 向 CLI 下发同为三档的载体模型 `gemini-4-carbon` + 夹紧后的 `thought_level`（low/medium/high），
+   * 并同步将本地回环桥的映射目标设为 `${baseModel}-${effort}`；切回原生 Gemini 模型时立即清空回环桥目标。
    */
   async applySelections({ model = '', thoughtLevel = '', runMode = '', defaultThoughtLevel = '' } = {}, { tolerant = false } = {}) {
     if (!this.sessionId) throw agyError('ACP session has not been created', 'AGY_SESSION_REQUIRED')
     const ignored = []
-    const accept = (field, label, options, value, current) => {
+    const accept = (field, label, options, value, current, requestedLabel = value) => {
       if (this.#offered(options, value)) return true
-      if (!tolerant) this.#requireSelection(options, value, label)
-      ignored.push({ field, requested: value, used: current || '' })
+      if (!tolerant) this.#requireSelection(options, requestedLabel, label)
+      ignored.push({ field, requested: requestedLabel, used: current || '' })
       return false
     }
     let state = this.client.getSessionState(this.sessionId) || {}
@@ -311,7 +381,48 @@ class AntigravityAcpTransport extends EventEmitter {
       await this.client.setMode({ sessionId: this.sessionId, modeId: acpRunMode })
     }
     state = this.client.getSessionState(this.sessionId) || state
+
+    const bridgedCandidate = (model && this.supportsBridgedClaude()) ? parseBridgedClaudeModel(model) : null
+    if (bridgedCandidate) {
+      const modelOption = state.configOptions?.find(option => option.id === 'model')
+      const carrierAccepted = modelOption
+        ? accept('model', 'model', modelOption.options, BRIDGED_CLAUDE_CARRIER_MODEL, modelOption.currentValue, bridgedCandidate.baseModel)
+        : (() => {
+          const availableCarrier = state.models?.availableModels?.find(item => item.modelId === BRIDGED_CLAUDE_CARRIER_MODEL)
+          return accept('model', 'model', availableCarrier ? [availableCarrier] : [], BRIDGED_CLAUDE_CARRIER_MODEL, state.models?.currentModelId, bridgedCandidate.baseModel)
+        })()
+      if (carrierAccepted) {
+        const currentThought = state.configOptions?.find(option => option.id === 'thought_level')?.currentValue || ''
+        const rawEffort = thoughtLevel || bridgedCandidate.suffixEffort || defaultThoughtLevel || currentThought || ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL
+        const active = this.#setBridgedClaude(bridgedCandidate.baseModel, rawEffort)
+        if (modelOption) {
+          const result = await this.client.setConfigOption({
+            sessionId: this.sessionId,
+            configId: 'model',
+            value: BRIDGED_CLAUDE_CARRIER_MODEL,
+          })
+          if (Array.isArray(result?.configOptions)) state.configOptions = result.configOptions
+        } else {
+          await this.client.setModel({ sessionId: this.sessionId, modelId: BRIDGED_CLAUDE_CARRIER_MODEL })
+        }
+        state = this.client.getSessionState(this.sessionId) || state
+        const thought = state.configOptions?.find(option => option.id === 'thought_level')
+        if (thought && this.#offered(thought.options, active.effort)) {
+          const result = await this.client.setConfigOption({
+            sessionId: this.sessionId,
+            configId: 'thought_level',
+            value: active.effort,
+          })
+          if (Array.isArray(result?.configOptions)) state.configOptions = result.configOptions
+        }
+        return { ...this.getCapabilities(), ignored }
+      }
+      this.#clearBridgedClaude()
+      return { ...this.getCapabilities(), ignored }
+    }
+
     if (model) {
+      this.#clearBridgedClaude()
       const modelOption = state.configOptions?.find(option => option.id === 'model')
       if (modelOption) {
         if (accept('model', 'model', modelOption.options, model, modelOption.currentValue)) {
@@ -323,7 +434,26 @@ class AntigravityAcpTransport extends EventEmitter {
           await this.client.setModel({ sessionId: this.sessionId, modelId: model })
         }
       }
+    } else if (this.activeBridgedClaude) {
+      if (thoughtLevel || defaultThoughtLevel) {
+        const active = this.#setBridgedClaude(
+          this.activeBridgedClaude.baseModel,
+          thoughtLevel || defaultThoughtLevel,
+        )
+        state = this.client.getSessionState(this.sessionId) || state
+        const thought = state.configOptions?.find(option => option.id === 'thought_level')
+        if (thought && this.#offered(thought.options, active.effort)) {
+          const result = await this.client.setConfigOption({
+            sessionId: this.sessionId,
+            configId: 'thought_level',
+            value: active.effort,
+          })
+          if (Array.isArray(result?.configOptions)) state.configOptions = result.configOptions
+        }
+      }
+      return { ...this.getCapabilities(), ignored }
     }
+
     if (thoughtLevel) {
       state = this.client.getSessionState(this.sessionId) || state
       const thought = state.configOptions?.find(option => option.id === 'thought_level')
@@ -344,8 +474,28 @@ class AntigravityAcpTransport extends EventEmitter {
   }
 
   setMode(modeId) { return this.client.setMode({ sessionId: this.sessionId, modeId: toAcpModeId(modeId) }) }
-  setModel(modelId) { return this.client.setModel({ sessionId: this.sessionId, modelId }) }
-  setConfigOption(configId, value) { return this.client.setConfigOption({ sessionId: this.sessionId, configId, value }) }
+
+  async setModel(modelId) {
+    if (this.supportsBridgedClaude() && parseBridgedClaudeModel(modelId)) {
+      return this.applySelections({ model: modelId })
+    }
+    this.#clearBridgedClaude()
+    return this.client.setModel({ sessionId: this.sessionId, modelId })
+  }
+
+  async setConfigOption(configId, value) {
+    if (configId === 'model') {
+      if (this.supportsBridgedClaude() && parseBridgedClaudeModel(value)) {
+        return this.applySelections({ model: value })
+      }
+      this.#clearBridgedClaude()
+      return this.client.setConfigOption({ sessionId: this.sessionId, configId, value })
+    }
+    if (configId === 'thought_level' && this.activeBridgedClaude) {
+      return this.applySelections({ thoughtLevel: value })
+    }
+    return this.client.setConfigOption({ sessionId: this.sessionId, configId, value })
+  }
 
   async prompt(contentBlocks, { signal, idleTimeoutMs = this.turnIdleTimeoutMs } = {}) {
     if (!this.sessionId) throw agyError('ACP session has not been created', 'AGY_SESSION_REQUIRED')
@@ -414,11 +564,16 @@ class AntigravityAcpTransport extends EventEmitter {
   async close() {
     if (this.closed) return
     this.closed = true
+    this.activeBridgedClaude = null
     if (this.abortFallbackTimer) clearTimeout(this.abortFallbackTimer)
     if (this.oauthListener) this.client?.connection?.child?.stderr?.removeListener('data', this.oauthListener)
     try { await this.client?.permission?.cancelAll?.() } catch (_) {}
     this.pendingPermissionRequests.clear()
-    if (this.client) await this.client.close({ graceMs: this.shutdownGraceMs, killWaitMs: this.killWaitMs })
+    try {
+      if (this.client) await this.client.close({ graceMs: this.shutdownGraceMs, killWaitMs: this.killWaitMs })
+    } finally {
+      await this.#closeRelayProxy()
+    }
   }
 
   terminate() {

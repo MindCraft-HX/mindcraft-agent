@@ -3,11 +3,9 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 
 import * as queued from '../packages/agent/src/components/agentCommon/utils/queuedInputFlush.mjs'
-import * as legacyQueued from '../packages/agent/src/components/codeX/utils/queuedInputFlush.mjs'
 import * as routing from '../packages/agent/src/components/agentCommon/utils/sessionRouting.mjs'
 import * as legacyRouting from '../packages/agent/src/components/codeX/utils/sessionRouting.mjs'
 import * as matchers from '../packages/agent/src/components/agentCommon/utils/toolNameMatchers.mjs'
-import * as legacyMatchers from '../packages/agent/src/components/codeX/utils/toolNameMatchers.mjs'
 import * as metrics from '../packages/agent/src/components/agentCommon/utils/agentMetricsMerge.mjs'
 import * as legacyMetrics from '../packages/agent/src/components/codeX/utils/codexMetricsMerge.mjs'
 import * as visible from '../packages/agent/src/components/agentCommon/utils/visibleUserMessages.mjs'
@@ -21,20 +19,18 @@ const require = createRequire(import.meta.url)
 const draftsCjs = require('../packages/agent/src/components/agentCommon/utils/localDraft.cjs')
 const legacyDraftsCjs = require('../packages/agent/src/components/agentCommon/utils/codexEmptyDraft.cjs')
 
-test('queued input and session routing legacy exports forward to shared utils', () => {
-  assert.equal(legacyQueued.resolveQueuedInputFlushTarget, queued.resolveQueuedInputFlushTarget)
-  assert.equal(legacyQueued.canFlushQueuedInputTarget, queued.canFlushQueuedInputTarget)
-  assert.equal(legacyQueued.shouldQueueRejectedCodexInput, queued.shouldQueueRejectedInput)
+test('queued input helpers and session routing legacy exports forward to shared utils', () => {
+  assert.equal(typeof queued.resolveQueuedInputFlushTarget, 'function')
+  assert.equal(typeof queued.canFlushQueuedInputTarget, 'function')
   assert.equal(legacyRouting.findChatBySessionId, routing.findChatBySessionId)
   assert.equal(queued.shouldQueueRejectedInput({ reason: 'session_already_running' }), true)
   assert.equal(queued.shouldQueueRejectedInput({ reason: 'invalid_request' }), false)
 })
 
 test('tool matchers and function-call previews use provider-neutral shared rules', () => {
-  assert.equal(legacyMatchers.isCodeXWriteToolName, matchers.isWriteToolName)
-  assert.equal(legacyMatchers.isCodeXEditToolName, matchers.isEditToolName)
-  assert.equal(legacyMatchers.isCodeXReadToolName, matchers.isReadToolName)
-  assert.equal(legacyMatchers.isCodeXFileMutationToolName, matchers.isFileMutationToolName)
+  assert.equal(matchers.isWriteToolName('write_file'), true)
+  assert.equal(matchers.isEditToolName('edit_file'), true)
+  assert.equal(matchers.isReadToolName('read_file'), true)
   assert.equal(legacyPreview.buildFunctionCallToolState, preview.buildFunctionCallToolState)
   assert.equal(matchers.isFileMutationToolName('apply_patch'), true)
   assert.deepEqual(

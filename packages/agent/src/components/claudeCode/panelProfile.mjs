@@ -35,7 +35,12 @@ import {
   toggleTaskBarCollapsed,
 } from '../agentCommon/utils/taskPanelState.mjs'
 import { CLAUDE_LOCAL_COMMANDS, dispatchClaudeCommand } from './utils/claudeCommands.mjs'
-import { useClaudeShellHistory, useClaudeShellStream, useClaudeShellTabs } from './shellAdapters.mjs'
+import {
+  claudeShellIpc,
+  useClaudeShellHistory,
+  useClaudeShellStream,
+  useClaudeShellTabs,
+} from './shellAdapters.mjs'
 import {
   claudeRuntime,
   getActiveProject,
@@ -152,7 +157,7 @@ export const claudePanelProfile = createCliAgentPanelProfile({
   logTag: 'claude',
   iconClass: 'mindcraft-flow-win-iconfont icon-mindcraft-claude1',
   ipc: {
-    agentQuery: 'claudeShellAgentQuery',
+    agentQuery: claudeShellIpc.agentQuery,
     agentAbort: 'claudeAgentAbort',
     selectDirectory: 'claudeSelectDirectory',
     getApiConfig: 'claudeGetApiConfig',
@@ -169,17 +174,18 @@ export const claudePanelProfile = createCliAgentPanelProfile({
     setProviders: 'claudeSetProviders',
     activateProvider: 'claudeActivateProvider',
     probeChannel: 'claudeProbeChannel',
-    scanSessions: 'claudeShellScanSessions',
-    getSession: 'claudeShellGetSession',
-    deleteSession: 'claudeShellDeleteSession',
-    renameSession: 'claudeShellRenameSession',
+    queryQuota: 'claudeQueryQuota',
+    scanSessions: claudeShellIpc.scanSessions,
+    getSession: claudeShellIpc.getSession,
+    deleteSession: claudeShellIpc.deleteSession,
+    renameSession: claudeShellIpc.renameSession,
     getActiveRuns: 'claudeGetActiveRuns',
     registerCliSessions: 'claudeRegisterCliSessions',
     onAgentMessage: 'onClaudeAgentMessage',
     onAgentDone: 'onClaudeAgentDone',
-    onAgentMetrics: 'claudeShellOnAgentMetrics',
+    onAgentMetrics: claudeShellIpc.onAgentMetrics,
     onPermissionRequest: 'onClaudeAgentPermission',
-    respondPermission: 'claudeShellRespondPermission',
+    respondPermission: claudeShellIpc.respondPermission,
     onOrchestrateEnsureSession: 'onClaudeOrchestrateEnsureSession',
     offAgentListeners: 'offClaudeAgentListeners',
     getSessionInstruction: 'getSessionInstruction',

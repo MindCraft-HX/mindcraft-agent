@@ -11,7 +11,12 @@
       </div>
       <template v-if="effectiveDiffLines.length">
         <div @dblclick.stop="$emit('expand')" style="cursor:pointer">
-          <DiffSplitView :diffLines="effectiveDiffLines" :filePath="msg.filePath" />
+          <DiffSplitView
+            :diffLines="effectiveDiffLines"
+            :filePath="msg.filePath"
+            :formatMoreLabel="formatMoreDiffLabel"
+            @expand="$emit('expand')"
+          />
         </div>
       </template>
       <template v-else-if="msg.newContent">
@@ -26,7 +31,12 @@
           <span v-if="fc._renderDiffLines.length" class="diff-expand-btn" @click.stop="openModal(i)">⤢</span>
         </div>
         <div v-if="fc._renderDiffLines.length" @dblclick.stop="openModal(i)" style="cursor:pointer">
-          <DiffSplitView :diffLines="fc._renderDiffLines" :filePath="fc.path" />
+          <DiffSplitView
+            :diffLines="fc._renderDiffLines"
+            :filePath="fc.path"
+            :formatMoreLabel="formatMoreDiffLabel"
+            @expand="openModal(i)"
+          />
         </div>
         <div v-else class="diff-empty-note">{{ t('agent.noDiffPreview') }}</div>
       </div>
@@ -34,6 +44,7 @@
   </div>
 
   <DiffModal
+    v-if="showModal"
     :visible="showModal"
     :title="modalTitle"
     :diffLines="modalDiffLines"
@@ -48,6 +59,7 @@ import { useI18n } from 'vue-i18n'
 import { highlight } from '../../../render.js'
 
 const { t } = useI18n()
+const formatMoreDiffLabel = n => t('agent.viewFullDiff', { n })
 import DiffSplitView from '../../DiffSplitView.vue'
 import DiffModal from '../../DiffModal.vue'
 import { buildDiffLinesEnhanced } from '../../../utils/helpers.js'
@@ -126,15 +138,15 @@ const summaryText = computed(() => {
 const effectiveDiffLines = computed(() => {
   if (isFileChange.value && fileChanges.value.length > 0) {
     const fc = fileChanges.value[0]
-    if (fc._diffHunks?.length) return fc._diffHunks.map(h => ({ type: 'hunk', del: h.del || [], add: h.add || [] }))
     if (fc.diffLines?.length) return fc.diffLines
+    if (fc._diffHunks?.length) return fc._diffHunks.map(h => ({ type: 'hunk', del: h.del || [], add: h.add || [] }))
     return []
   }
-  // apply_patch: _diffHunks 有数据直接用
+  // apply_patch: diffLines / _diffHunks 有数据直接用
   if (isApplyPatch.value && fileChanges.value.length > 0) {
     const fc = fileChanges.value[0]
-    if (fc._diffHunks?.length) return fc._diffHunks.map(h => ({ type: 'hunk', del: h.del || [], add: h.add || [] }))
     if (fc.diffLines?.length) return fc.diffLines
+    if (fc._diffHunks?.length) return fc._diffHunks.map(h => ({ type: 'hunk', del: h.del || [], add: h.add || [] }))
   }
   // apply_patch 回退：从 msg.text 中解析 input 文本（历史数据兜底，不涉及 streaming）
   if (isApplyPatch.value && props.msg.text) {

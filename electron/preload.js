@@ -173,9 +173,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // 页面搜索
 
-  // 任务栏与窗口唤醒
+  // 任务栏与窗口唤醒 & 桌面悬浮通知卡
   flashTaskbar: () => ipcRenderer.invoke(CORE_CHANNELS.FLASH_TASKBAR),
   focusMainWindow: () => ipcRenderer.invoke(CORE_CHANNELS.FOCUS_MAIN_WINDOW),
+  showDesktopToast: (payload) => ipcRenderer.invoke(CORE_CHANNELS.DESKTOP_TOAST_SHOW, payload),
+  onDesktopToastClicked: (callback) => {
+    const handler = (_event, payload) => callback(payload)
+    ipcRenderer.on(CORE_CHANNELS.DESKTOP_TOAST_CLICKED, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.DESKTOP_TOAST_CLICKED, handler)
+  },
 
   // 平台信息
   isMac: process.platform === 'darwin',

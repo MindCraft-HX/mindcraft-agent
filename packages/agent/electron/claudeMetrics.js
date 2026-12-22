@@ -667,7 +667,7 @@ async function feedTokenAccumulator(filePath, fromOffset, toOffset, acc, host = 
   return { ...scan, sawLine: host.sawLine }
 }
 
-async function feedTranscriptState(filePath, state, toOffset) {
+async function feedTranscriptState(filePath, state, toOffset, syncRun = null) {
   const scan = await scanRangesForward(filePath, state.offset, (buf, s, e, offset) => {
     if (!state.sawLine) {
       if (rangeIsBlank(buf, s, e)) return
@@ -676,14 +676,23 @@ async function feedTranscriptState(filePath, state, toOffset) {
     if (!isMetricRowRange(buf, s, e)) return
     const parsed = parseRange(buf, s, e)
     if (!parsed) return
+    if (parsed.type === 'assistant' && parsed.message?.usage) {
+      const ts = parseClaudeTimestampMs(parsed.timestamp)
+      if (typeof ts === 'number') {
+        state.lastAssistantUsageTs = ts
+        state.lastAssistantUsageEndOffset = offset + (e - s) + 1
+      }
+    }
     if (state.tokenAcc.pushParsed(parsed)) {
       // 新的一轮开始：速度统计清零，记下本轮起点在文件里的位置
       state.speedAcc.reset()
       state.turnStartOffset = offset
     }
     state.speedAcc.pushParsed(parsed)
+    if (syncRun) syncRun.acc.pushParsed(parsed)
   }, { ...scanChunkOption(), toOffset })
   state.offset = scan.offset
+  if (syncRun) syncRun.offset = scan.offset
   return scan
 }
 
@@ -737,12 +746,26 @@ async function runContextLookback(filePath, state) {
   }
 }
 
-/** 把新增字节喂进已有状态。读失败时同样丢掉状态，避免重试时把同一批行喂两次。 */
-async function appendTranscriptState(filePath, state, toOffset) {
+/**
+ * 把新增字节喂进已有状态。
+ * 注意：文件末尾存在写到一半的残行（如数 MB 的 api-request-blob 分块落盘，尚无换行符）时，
+ * scan.offset 会停在残行起点（< sig.size）。此时必须同步记录已观测的 sig.size/mtimeMs，
+ * 否则外层 SCAN_GUARD_ROUNDS 循环会误判“还有未读变更”而连续重读该残行 8 遍。
+ * 若已有活跃的运行累加器（_runAccumulators）且游标与 state.offset 对齐，则同趟顺带喂入，
+ * 避免 pollMetrics 每秒对同一段新增字节重复 open + read + JSON.parse 第二遍。
+ */
+async function appendTranscriptState(filePath, state, sig) {
+  const candidateRun = _runAccumulators.get(filePath)
+  const syncRun = candidateRun && candidateRun.offset === state.offset && !_runScans.has(filePath)
+    ? candidateRun
+    : null
   try {
-    await feedTranscriptState(filePath, state, toOffset)
+    await feedTranscriptState(filePath, state, sig.size, syncRun)
+    state.size = sig.size
+    state.mtimeMs = sig.mtimeMs
   } catch (_) {
     if (_transcriptStates.get(filePath) === state) _transcriptStates.delete(filePath)
+    if (syncRun && _runAccumulators.get(filePath) === syncRun) _runAccumulators.delete(filePath)
   }
 }
 
@@ -762,11 +785,13 @@ async function ensureTranscriptState(filePath) {
     const sig = statTranscript(filePath)
     if (!sig) {
       _transcriptStates.delete(filePath)
+      _runAccumulators.delete(filePath)
       return null
     }
     let state = _transcriptStates.get(filePath)
     if (state && transcriptStateIsStale(state, sig)) {
       _transcriptStates.delete(filePath)
+      _runAccumulators.delete(filePath)
       state = null
     }
     const pending = _transcriptScans.get(filePath)
@@ -784,6 +809,8 @@ async function ensureTranscriptState(filePath) {
         sawLine: false,
         turnStartOffset: 0,
         lookbackDone: false,
+        lastAssistantUsageTs: null,
+        lastAssistantUsageEndOffset: 0,
         facts,
         tokenAcc: createClaudeTokenAccumulator({ facts }),
         speedAcc: createClaudeTurnSpeedAccumulator(),
@@ -795,7 +822,7 @@ async function ensureTranscriptState(filePath) {
     // 文件末尾可能有写到一半的行（offset < size）：签名没变就不用再读
     const unchanged = sig.size === state.size && sig.mtimeMs === state.mtimeMs
     if (state.offset < sig.size && !unchanged) {
-      await trackDedup(_transcriptScans, filePath, appendTranscriptState(filePath, state, sig.size), 0)
+      await trackDedup(_transcriptScans, filePath, appendTranscriptState(filePath, state, sig), 0)
       continue
     }
     if (needsContextLookback(state)) {
@@ -823,15 +850,25 @@ async function getRunTokenMetrics(filePath, state, sinceMs) {
     if (!run || run.sinceMs !== sinceMs) {
       const facts = copyClaudeTurnFacts(state.facts)
       facts.lastContextOrder = -1 // 已知的上一条上下文样本早于本次运行里的所有行
-      const next = { sinceMs, offset: 0, acc: createClaudeTokenAccumulator({ tokenSinceMs: sinceMs, latestTurnOnly: false, facts }) }
+      const cutoff = sinceMs - RUN_REGION_MARGIN_MS
+      const hasKnownOldBoundary = typeof state.lastAssistantUsageTs === 'number'
+        && state.lastAssistantUsageTs < cutoff
+        && state.lastAssistantUsageEndOffset > 0
+      const next = {
+        sinceMs,
+        offset: hasKnownOldBoundary ? state.lastAssistantUsageEndOffset : 0,
+        acc: createClaudeTokenAccumulator({ tokenSinceMs: sinceMs, latestTurnOnly: false, facts }),
+      }
       _runAccumulators.set(filePath, next)
-      await trackDedup(_runScans, filePath, (async () => {
-        try {
-          next.offset = await findRunRegionStart(filePath, sinceMs)
-        } catch (_) {
-          _runAccumulators.delete(filePath)
-        }
-      })(), 0)
+      if (!hasKnownOldBoundary) {
+        await trackDedup(_runScans, filePath, (async () => {
+          try {
+            next.offset = await findRunRegionStart(filePath, sinceMs)
+          } catch (_) {
+            _runAccumulators.delete(filePath)
+          }
+        })(), 0)
+      }
       run = next
       continue
     }
@@ -1187,11 +1224,11 @@ async function pollMetrics(cliSessionId, cwd, model, thinking, options = {}) {
   const tokenMetrics = await getTokenMetrics(cliSessionId, options) || {}
   const speedMetrics = await getSpeedMetrics(cliSessionId) || {}
   const gitInfo = await getGitInfo(cwd)
-  const usageData = getCachedUsageData()
   const now = Date.now()
 
-  // 触发异步的 Usage API 刷新
-  fetchUsageApiData()
+  // 严守 account | apiKey 鉴权互斥（docs/codehub/architecture.md §4.3）：
+  // 不再在 API Key 渠道会话的 pollMetrics 中无条件暗查 ~/.claude/.credentials.json 官方 OAuth 额度；
+  // 账户/渠道配额统一走按需触发的 channelQuota 模块，与 TurnStore/StatusBarMetrics 解耦。
 
   // 缓存最新 + 记录首次出现时间用于 fallback 速度计算
   const prev = sessionPollInfo.get(cliSessionId) || {}
@@ -1241,10 +1278,10 @@ async function pollMetrics(cliSessionId, cwd, model, thinking, options = {}) {
     speedOutputPerSec: outputPerSec,
     gitBranch: gitInfo?.branch || '',
     gitChanges: gitInfo?.changes || 0,
-    usageApiSessionPct: usageData?.sessionUsage,
-    usageApiWeeklyPct: usageData?.weeklyUsage,
-    usageApiSessionReset: usageData?.sessionResetAt,
-    usageApiWeeklyReset: usageData?.weeklyResetAt,
+    usageApiSessionPct: null,
+    usageApiWeeklyPct: null,
+    usageApiSessionReset: null,
+    usageApiWeeklyReset: null,
     thinking,
   }
   stop({ hasResult: 1 })

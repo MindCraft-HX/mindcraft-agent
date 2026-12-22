@@ -1,0 +1,2184 @@
+'use strict'
+
+/**
+ * 渠道与账号额度/订阅层级统一查询核心（四家 Provider 共用主进程模块）。
+ *
+ * 架构与安全契约（docs/codehub/architecture.md §3.4）：
+ *   1. 与 TurnStore / StatusBarMetrics 严格解耦：仅做按需只读查询，不写 SQLite / panelState。
+ *   2. 严守 account | apiKey 鉴权互斥：account 模式只查对应官方登录态，apiKey 模式只查当前激活渠道。
+ *   3. 零密钥泄漏：缓存键对秘密做 SHA-256，所有返回值与错误消息经 scrubQuotaText 清洗，
+ *      绝不暴露任何 API Key 明文、前缀、后缀或长度。
+ *   4. 百分比统一口径：窗口型配额统一归一化为 `usedPercent`（0–100，「已用 xx%」）。
+ */
+
+const crypto = require('crypto')
+const { execFile } = require('child_process')
+const { trackDedup } = require('./localDerivedCache')
+const { resolveExecutableCommand } = require('./cliEnvironment')
+
+const DEFAULT_TIMEOUT_MS = 8000
+const DEFAULT_CACHE_TTL_MS = 60 * 1000
+const DEFAULT_FORCE_COOLDOWN_MS = 10 * 1000
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60 * 1000
+const MAX_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000
+const MAX_CACHE_ENTRIES = 24
+const ERROR_TEXT_LIMIT = 200
+const EPOCH_MS_THRESHOLD = 1_000_000_000_000
+
+/** 与 mindcraft-drf/llm/services/internal_key_quotas.py 保持同源映射 */
+const CLOUDCODE_PLAN_LABELS = Object.freeze({
+  'g1-pro-tier': 'Google AI Pro',
+  'g1-ultra-tier': 'Google AI Ultra',
+  'g1-plus-tier': 'Google AI Plus',
+  'standard-tier': 'Free / Standard',
+})
+
+const CLOUDCODE_TIER_BADGES = Object.freeze({
+  'g1-pro-tier': 'Pro',
+  'g1-ultra-tier': 'Ultra',
+  'g1-plus-tier': 'Plus',
+  'standard-tier': 'Standard',
+})
+
+const ZHIPU_LEVEL_BADGES = Object.freeze({
+  max: 'Max',
+  maxplan: 'Max',
+  pro: 'Pro',
+  proplan: 'Pro',
+  lite: 'Lite',
+  liteplan: 'Lite',
+  plus: 'Plus',
+  plusplan: 'Plus',
+  free: 'Free',
+})
+
+const POOL_PROVIDER_DEFAULT_PLAN_NAMES = Object.freeze({
+  antigravity: 'Antigravity',
+  codex: 'OpenAI Codex',
+  zhipu: 'GLM Coding Plan',
+  kimi: 'Kimi Coding Plan',
+  minimax: 'MiniMax Coding Plan',
+})
+
+const QUOTA_MODEL_EFFORT_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|max|ultra|thinking)$/i
+const GENERIC_SINGLE_BUCKET_LABEL_RE = /^(?:5h|5-hour|five_hour|5\s*小时(?:额度)?|weekly|week|7d|weekly_limit|每?周额度|7\s*天额度|general|tokens?|credits?)$/i
+
+function sha256Hex(value) {
+  return crypto.createHash('sha256').update(String(value || ''), 'utf8').digest('hex')
+}
+
+/**
+ * 清洗上游文本：抹除所有已知秘密、邮箱、长随机令牌串，绝不回显 Key 或其片段。
+ */
+function scrubQuotaText(text, secrets = []) {
+  let out = String(text ?? '')
+  for (const secret of Array.isArray(secrets) ? secrets : []) {
+    const trimmed = String(secret || '').trim()
+    if (trimmed) out = out.split(trimmed).join('***')
+  }
+  out = out.replace(/sk-[A-Za-z0-9_-]+/gi, '***')
+  out = out.replace(/MC-[A-Za-z0-9_-]+/g, '***')
+  out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]')
+  out = out.replace(/[A-Za-z0-9._~+/=-]{28,}/g, (token) => {
+    if (/^\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?$/.test(token)) return token
+    return '***'
+  })
+  return out.replace(/\s+/g, ' ').trim().slice(0, ERROR_TEXT_LIMIT)
+}
+
+function toFiniteNumber(value) {
+  if (value === null || value === undefined || value === '') return null
+  const n = typeof value === 'number' ? value : Number(String(value).trim())
+  return Number.isFinite(n) ? n : null
+}
+
+function clampPercent(value) {
+  const n = toFiniteNumber(value)
+  if (n === null) return null
+  const clamped = Math.max(0, Math.min(100, n))
+  return Math.round(clamped * 10) / 10
+}
+
+function extractResetTime(value) {
+  if (value === null || value === undefined || value === '') return null
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null
+    const ms = value >= EPOCH_MS_THRESHOLD ? value : value * 1000
+    const d = new Date(ms)
+    return Number.isNaN(d.getTime()) ? null : d.toISOString()
+  }
+  const str = String(value).trim()
+  if (!str) return null
+  if (/^-?\d+(\.\d+)?$/.test(str)) {
+    return extractResetTime(Number(str))
+  }
+  const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$/.test(str)
+    ? str.replace(' ', 'T')
+    : str
+  const d = new Date(normalized)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
+
+function parseHttpUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    return parsed
+  } catch (_) {
+    return null
+  }
+}
+
+function normalizeTierBadge(raw, map = {}) {
+  const text = String(raw || '').trim()
+  if (!text) return ''
+  const lower = text.toLowerCase()
+  if (map[lower]) return map[lower]
+  if (text.length <= 16) {
+    return text.charAt(0).toUpperCase() + text.slice(1)
+  }
+  return text.slice(0, 16)
+}
+
+function createBaseSnapshot({
+  ok = false,
+  kind = 'error',
+  adapter = 'unsupported',
+  channelName = '',
+  planName = '',
+  planTier = '',
+  subTierLabel = '',
+  accountStatus = '',
+  poolSummary = null,
+  warningNote = '',
+  windows = [],
+  resetCards = null,
+  wallet = null,
+  balances = [],
+  summaryText = '',
+  reason = '',
+  error = '',
+  queriedAt = Date.now(),
+  cached = false,
+} = {}) {
+  return {
+    ok: Boolean(ok),
+    kind,
+    adapter,
+    channelName: String(channelName || '').trim(),
+    planName: String(planName || '').trim(),
+    planTier: String(planTier || '').trim(),
+    subTierLabel: String(subTierLabel || '').trim(),
+    accountStatus: String(accountStatus || '').trim(),
+    poolSummary: poolSummary || null,
+    warningNote: String(warningNote || '').trim(),
+    windows: Array.isArray(windows) ? windows : [],
+    resetCards: resetCards || null,
+    wallet: wallet || null,
+    balances: Array.isArray(balances) ? balances : [],
+    summaryText: String(summaryText || '').trim(),
+    reason: String(reason || '').trim(),
+    error: String(error || '').trim(),
+    queriedAt,
+    cached: Boolean(cached),
+  }
+}
+
+function makeWindow({
+  id,
+  windowType = 'other',
+  cycleKind = '',
+  label = '',
+  usedPercent = null,
+  remainingPercent = null,
+  usedValue = null,
+  limitValue = null,
+  remainingValue = null,
+  valueUnit = '',
+  resetsAt = null,
+  inactive = false,
+  unavailable = false,
+  groupItem = false,
+  modelCount = 0,
+  models = [],
+} = {}) {
+  const used = unavailable ? null : clampPercent(usedPercent)
+  const remaining = unavailable
+    ? null
+    : (remainingPercent !== null && remainingPercent !== undefined
+      ? clampPercent(remainingPercent)
+      : (used !== null ? clampPercent(100 - used) : null))
+  return {
+    id: String(id || windowType || 'window'),
+    windowType,
+    cycleKind: String(cycleKind || '').trim(),
+    label: String(label || '').trim(),
+    usedPercent: used,
+    remainingPercent: remaining,
+    usedValue: toFiniteNumber(usedValue),
+    limitValue: toFiniteNumber(limitValue),
+    remainingValue: toFiniteNumber(remainingValue),
+    valueUnit: String(valueUnit || '').trim(),
+    resetsAt: unavailable ? null : extractResetTime(resetsAt),
+    inactive: Boolean(inactive),
+    unavailable: Boolean(unavailable),
+    groupItem: Boolean(groupItem),
+    modelCount: Number.isFinite(modelCount) && modelCount > 0 ? modelCount : 0,
+    models: Array.isArray(models) ? models.slice(0, 12) : [],
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 路由识别：根据 (provider, authMode, baseUrl, apiKeyPrefix) 判定适配器
+// ---------------------------------------------------------------------------
+
+function resolveQuotaRoute({ provider = '', authMode = 'apiKey', baseUrl = '', hasKey = false } = {}) {
+  const normalizedProvider = String(provider || '').trim().toLowerCase()
+  const mode = authMode === 'account' ? 'account' : 'apiKey'
+
+  if (mode === 'account') {
+    if (normalizedProvider === 'antigravity') {
+      return { adapter: 'antigravity-account' }
+    }
+    if (normalizedProvider === 'codebuddy') {
+      return { adapter: 'codebuddy-account' }
+    }
+    return { adapter: 'account-unsupported' }
+  }
+
+  if (!hasKey) {
+    return { adapter: 'not-configured' }
+  }
+
+  const parsed = parseHttpUrl(baseUrl)
+  if (!parsed) {
+    return { adapter: 'unsupported' }
+  }
+
+  const host = parsed.hostname.toLowerCase()
+  const pathname = parsed.pathname.replace(/\/+$/, '') || '/'
+  const origin = `${parsed.protocol}//${parsed.host}`
+
+  if (host === 'api.kimi.com' || (host.endsWith('.kimi.com') && pathname.toLowerCase().startsWith('/coding'))) {
+    return {
+      adapter: 'kimi-coding-plan',
+      origin,
+      quotaUrl: `${origin}/coding/v1/usages`,
+    }
+  }
+
+  if (host.includes('bigmodel.cn') || host === 'api.z.ai' || host.endsWith('.z.ai')) {
+    const quotaOrigin = host.includes('bigmodel.cn') ? 'https://open.bigmodel.cn' : 'https://api.z.ai'
+    return {
+      adapter: 'zhipu-coding-plan',
+      origin: quotaOrigin,
+      quotaUrl: `${quotaOrigin}/api/monitor/usage/quota/limit`,
+      resetCardsUrl: `${quotaOrigin}/api/biz/customer-package-reset/list?targetType=PERSONAL`,
+    }
+  }
+
+  if (host.includes('minimaxi.com') || host.includes('minimax.io')) {
+    const quotaOrigin = host.includes('minimaxi.com') ? 'https://api.minimaxi.com' : 'https://api.minimax.io'
+    return {
+      adapter: 'minimax-coding-plan',
+      origin: quotaOrigin,
+      quotaUrl: `${quotaOrigin}/v1/api/openplatform/coding_plan/remains`,
+    }
+  }
+
+  const lowerPath = pathname.toLowerCase()
+  if (lowerPath === '/codingplan_v1' || lowerPath.startsWith('/codingplan_v1/')) {
+    const proxyBase = `${origin}/antigravity`
+    const codingPlanBase = `${origin}/codingplan_v1`
+    return {
+      adapter: 'mindcraft-internal-antigravity',
+      origin,
+      proxyBase,
+      quotaUrl: `${codingPlanBase}/quotas`,
+      fallbackQuotaUrl: `${proxyBase}/quotas`,
+    }
+  }
+
+  if (lowerPath === '/antigravity' || lowerPath.startsWith('/antigravity/')) {
+    const proxyBase = `${origin}/antigravity`
+    return {
+      adapter: 'mindcraft-internal-antigravity',
+      origin,
+      proxyBase,
+      quotaUrl: `${proxyBase}/quotas`,
+    }
+  }
+
+  if (host === 'api.mindcraft.com.cn' || host.endsWith('.mindcraft.com.cn')) {
+    return {
+      adapter: 'mindcraft-balance',
+      origin,
+      quotaUrl: `${origin}/user/balance`,
+    }
+  }
+
+  if (host === 'api.deepseek.com' || host.endsWith('.deepseek.com')) {
+    return {
+      adapter: 'deepseek-balance',
+      origin: 'https://api.deepseek.com',
+      quotaUrl: 'https://api.deepseek.com/user/balance',
+    }
+  }
+
+  if (host === 'api.moonshot.cn' || host === 'api.moonshot.ai') {
+    return {
+      adapter: 'moonshot-balance',
+      origin,
+      quotaUrl: `${origin}/v1/users/me/balance`,
+    }
+  }
+
+  return { adapter: 'unsupported', origin }
+}
+
+// ---------------------------------------------------------------------------
+// 各供应商响应解析器（纯函数，便于单测直接覆盖所有边界）
+// ---------------------------------------------------------------------------
+
+function parseKimiCodingPayload(body, { channelName = '', queriedAt = Date.now() } = {}) {
+  if (!body || typeof body !== 'object') {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter: 'kimi-coding-plan', channelName,
+      planName: 'Kimi Coding Plan', reason: 'parse_error', queriedAt,
+    })
+  }
+
+  const windows = []
+  const limit5hRatio = toFiniteNumber(body?.usages?.limit_5h?.used_ratio)
+  const limitsArr = Array.isArray(body.limits) ? body.limits : []
+
+  if (limitsArr.length > 0) {
+    limitsArr.forEach((item, idx) => {
+      const detail = item && typeof item.detail === 'object' ? item.detail : null
+      if (!detail && limit5hRatio === null) return
+      const limit = toFiniteNumber(detail?.limit)
+      const remaining = toFiniteNumber(detail?.remaining)
+      const usedFromDetail = toFiniteNumber(detail?.used)
+      const computedUsed = usedFromDetail !== null
+        ? usedFromDetail
+        : (limit !== null && remaining !== null ? Math.max(0, limit - remaining) : null)
+      const pctFromRatio = idx === 0 && limit5hRatio !== null ? limit5hRatio * 100 : null
+      const pctFromDetail = limit !== null && limit > 0 && computedUsed !== null
+        ? (computedUsed / limit) * 100
+        : null
+      const usedPct = pctFromRatio !== null ? pctFromRatio : pctFromDetail
+      if (usedPct === null) return
+      windows.push(makeWindow({
+        id: idx === 0 ? 'five_hour' : `five_hour_${idx}`,
+        windowType: 'five_hour',
+        usedPercent: usedPct,
+        usedValue: computedUsed,
+        limitValue: limit,
+        remainingValue: remaining,
+        resetsAt: body?.usages?.limit_5h?.reset_time ?? detail?.resetTime,
+      }))
+    })
+  } else if (limit5hRatio !== null) {
+    windows.push(makeWindow({
+      id: 'five_hour',
+      windowType: 'five_hour',
+      usedPercent: limit5hRatio * 100,
+      resetsAt: body?.usages?.limit_5h?.reset_time,
+    }))
+  }
+
+  const limit7dRatio = toFiniteNumber(body?.usages?.limit_7d?.used_ratio)
+  const usageObj = body.usage && typeof body.usage === 'object' ? body.usage : null
+  if (usageObj || limit7dRatio !== null) {
+    const limit = toFiniteNumber(usageObj?.limit)
+    const remaining = toFiniteNumber(usageObj?.remaining)
+    const usedFromObj = toFiniteNumber(usageObj?.used)
+    const computedUsed = usedFromObj !== null
+      ? usedFromObj
+      : (limit !== null && remaining !== null ? Math.max(0, limit - remaining) : null)
+    const pctFromRatio = limit7dRatio !== null ? limit7dRatio * 100 : null
+    const pctFromObj = limit !== null && limit > 0 && computedUsed !== null
+      ? (computedUsed / limit) * 100
+      : null
+    const usedPct = pctFromRatio !== null ? pctFromRatio : pctFromObj
+    if (usedPct !== null) {
+      windows.push(makeWindow({
+        id: 'weekly_limit',
+        windowType: 'weekly_limit',
+        cycleKind: '7d',
+        usedPercent: usedPct,
+        usedValue: computedUsed,
+        limitValue: limit,
+        remainingValue: remaining,
+        resetsAt: body?.usages?.limit_7d?.reset_time ?? usageObj?.resetTime,
+      }))
+    }
+  }
+
+  if (windows.length === 0) {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter: 'kimi-coding-plan', channelName,
+      planName: 'Kimi Coding Plan', reason: 'auth_or_plan_mismatch', queriedAt,
+    })
+  }
+
+  const rawTier = body?.plan?.tier || body?.plan?.name || body?.subscription?.tier || body?.subscription?.name || body?.tier || body?.level || ''
+  const planTier = normalizeTierBadge(rawTier)
+  const wallet = parseBoosterWallet(body.booster_wallet)
+
+  return createBaseSnapshot({
+    ok: true,
+    kind: 'windowed_plan',
+    adapter: 'kimi-coding-plan',
+    channelName,
+    planName: 'Kimi Coding Plan',
+    planTier,
+    windows,
+    wallet,
+    queriedAt,
+  })
+}
+
+function parseBoosterWallet(bw) {
+  if (!bw || typeof bw !== 'object') return null
+  const status = String(bw.status || '').trim()
+  const enabled = typeof bw.enabled === 'boolean'
+    ? bw.enabled
+    : Boolean(status && status !== 'STATUS_DISABLED' && !/disabled|inactive|off/i.test(status))
+  const leftCents = toFiniteNumber(
+    bw.price_in_cents
+    ?? bw.priceInCents
+    ?? bw.combinedMoneyLeft?.priceInCents
+    ?? bw.combined_money_left?.price_in_cents,
+  )
+  const directBalance = toFiniteNumber(bw.raw_balance ?? bw.rawBalance ?? bw.balance)
+  const rawBalance = leftCents !== null
+    ? Math.round(leftCents) / 100
+    : (directBalance !== null ? directBalance : 0)
+  const rawCurrency = String(
+    bw.currency
+    || bw.combinedMoneyLeft?.currency
+    || bw.combined_money_left?.currency
+    || 'CNY',
+  ).toUpperCase()
+  const currency = rawCurrency.includes('USD') ? 'USD' : 'CNY'
+  const symbol = currency === 'USD' ? '$' : '¥'
+  const customText = typeof bw.balance_text === 'string' && bw.balance_text.trim()
+    ? bw.balance_text.trim()
+    : (typeof bw.balanceText === 'string' && bw.balanceText.trim() ? bw.balanceText.trim() : '')
+  return {
+    reported: true,
+    enabled,
+    status: enabled ? 'enabled' : 'disabled',
+    currency,
+    rawBalance,
+    balanceText: customText || `${symbol}${rawBalance.toFixed(2)}`,
+  }
+}
+
+function parseZhipuResetCards(cardsBody) {
+  if (!cardsBody || typeof cardsBody !== 'object') return null
+  if (cardsBody.success === false) return null
+  const code = toFiniteNumber(cardsBody.code)
+  if (code !== null && code !== 200) return null
+  const data = cardsBody.data
+  if (!data || typeof data !== 'object') return null
+
+  const hasFields = Array.isArray(data.fiveHourResets) || Array.isArray(data.weekResets)
+  if (!hasFields) return null
+
+  const summarizePool = (id, list) => {
+    const arr = Array.isArray(list) ? list : []
+    const available = arr.filter(card => card && (card.available === true || card.available === undefined))
+    const sortedExpiry = available
+      .map(card => toFiniteNumber(card.expireTime) ?? extractResetTime(card.expireTime))
+      .map(val => extractResetTime(val))
+      .filter(Boolean)
+      .sort()
+    return {
+      id,
+      availableCount: available.length,
+      totalCount: arr.length,
+      expiresAt: sortedExpiry[0] || null,
+    }
+  }
+
+  const lastFiveHourResetAt = extractResetTime(data.lastFiveHourResetTime)
+  const lastWeekResetAt = extractResetTime(data.lastWeekResetTime)
+  return {
+    reported: true,
+    items: [
+      summarizePool('five_hour', data.fiveHourResets),
+      summarizePool('weekly_limit', data.weekResets),
+    ],
+    lastFiveHourResetAt,
+    lastWeekResetAt,
+    lastResetAt: lastWeekResetAt || lastFiveHourResetAt || null,
+  }
+}
+
+function parseZhipuCodingPayload(body, cardsBody = null, { channelName = '', secrets = [], queriedAt = Date.now() } = {}) {
+  if (!body || typeof body !== 'object') {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter: 'zhipu-coding-plan', channelName,
+      planName: 'GLM Coding Plan', reason: 'parse_error', queriedAt,
+    })
+  }
+
+  const code = toFiniteNumber(body.code)
+  if (body.success === false || (code !== null && code !== 200)) {
+    const msg = scrubQuotaText(body.msg || body.message || '', secrets)
+    const isRateLimit = code === 429 || /频率|限流|frequent|rate\s*limit/i.test(msg)
+    return createBaseSnapshot({
+      ok: false,
+      kind: 'error',
+      adapter: 'zhipu-coding-plan',
+      channelName,
+      planName: 'GLM Coding Plan',
+      reason: isRateLimit ? 'rate_limited' : 'auth_or_plan_mismatch',
+      error: msg,
+      queriedAt,
+    })
+  }
+
+  const data = body.data
+  if (!data || typeof data !== 'object') {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter: 'zhipu-coding-plan', channelName,
+      planName: 'GLM Coding Plan', reason: 'auth_or_plan_mismatch', queriedAt,
+    })
+  }
+
+  const rawLimits = Array.isArray(data.limits) ? data.limits : []
+  let fiveHourEntry = null
+  let weeklyEntry = null
+  const unclassified = []
+  let mcpWindow = null
+
+  for (const item of rawLimits) {
+    if (!item || typeof item !== 'object') continue
+    const typeUpper = String(item.type || '').trim().toUpperCase()
+    const total = toFiniteNumber(item.usage)
+    const current = toFiniteNumber(item.currentValue)
+    const remaining = toFiniteNumber(item.remaining)
+    const pctRaw = toFiniteNumber(item.percentage)
+    const computedPct = pctRaw !== null
+      ? pctRaw
+      : (total !== null && total > 0 && current !== null ? (current / total) * 100 : null)
+
+    if (typeUpper === 'TIME_LIMIT' || typeUpper === 'MCP_LIMIT') {
+      if (computedPct !== null && !mcpWindow) {
+        mcpWindow = makeWindow({
+          id: 'mcp_monthly',
+          windowType: 'monthly',
+          label: 'MCP',
+          usedPercent: computedPct,
+          usedValue: current,
+          limitValue: total,
+          remainingValue: remaining,
+          valueUnit: 'calls',
+          resetsAt: item.nextResetTime,
+        })
+      }
+      continue
+    }
+
+    if (typeUpper !== 'TOKENS_LIMIT' && typeUpper !== 'CREDIT_LIMIT') continue
+    if (computedPct === null) continue
+
+    const unit = toFiniteNumber(item.unit)
+    const num = toFiniteNumber(item.number)
+    const resetMs = toFiniteNumber(item.nextResetTime)
+    const entry = {
+      usedPercent: computedPct,
+      usedValue: current,
+      limitValue: total,
+      remainingValue: remaining,
+      resetsAt: item.nextResetTime,
+      resetMs,
+      unit,
+      num,
+    }
+
+    if (unit === 3 && !fiveHourEntry) {
+      fiveHourEntry = entry
+    } else if (unit === 6 && !weeklyEntry) {
+      weeklyEntry = entry
+    } else if (unit === null && num === 5 && !fiveHourEntry) {
+      fiveHourEntry = entry
+    } else if (unit === null && num === 7 && !weeklyEntry) {
+      weeklyEntry = entry
+    } else {
+      unclassified.push(entry)
+    }
+  }
+
+  // 兜底启发式（对齐 cc-switch）：无 nextResetTime 的优先归 five_hour，其余按 resetMs 升序填空槽
+  unclassified.sort((a, b) => {
+    const av = a.resetMs === null ? -1e15 : a.resetMs
+    const bv = b.resetMs === null ? -1e15 : b.resetMs
+    return av - bv
+  })
+  for (const entry of unclassified) {
+    if (!fiveHourEntry) fiveHourEntry = entry
+    else if (!weeklyEntry) weeklyEntry = entry
+  }
+
+  const windows = []
+  if (fiveHourEntry) {
+    const resetsAt = extractResetTime(fiveHourEntry.resetsAt)
+    windows.push(makeWindow({
+      id: 'five_hour',
+      windowType: 'five_hour',
+      usedPercent: fiveHourEntry.usedPercent,
+      usedValue: fiveHourEntry.usedValue,
+      limitValue: fiveHourEntry.limitValue,
+      remainingValue: fiveHourEntry.remainingValue,
+      valueUnit: 'points',
+      resetsAt,
+      inactive: resetsAt === null && clampPercent(fiveHourEntry.usedPercent) === 0,
+    }))
+  }
+  if (weeklyEntry) {
+    windows.push(makeWindow({
+      id: 'weekly_limit',
+      windowType: 'weekly_limit',
+      usedPercent: weeklyEntry.usedPercent,
+      usedValue: weeklyEntry.usedValue,
+      limitValue: weeklyEntry.limitValue,
+      remainingValue: weeklyEntry.remainingValue,
+      valueUnit: 'points',
+      resetsAt: weeklyEntry.resetsAt,
+    }))
+  }
+  if (mcpWindow) {
+    windows.push(mcpWindow)
+  }
+
+  if (windows.length === 0) {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter: 'zhipu-coding-plan', channelName,
+      planName: 'GLM Coding Plan', reason: 'auth_or_plan_mismatch', queriedAt,
+    })
+  }
+
+  const planTier = normalizeTierBadge(data.level, ZHIPU_LEVEL_BADGES)
+  const resetCards = parseZhipuResetCards(cardsBody)
+
+  return createBaseSnapshot({
+    ok: true,
+    kind: 'windowed_plan',
+    adapter: 'zhipu-coding-plan',
+    channelName,
+    planName: 'GLM Coding Plan',
+    planTier,
+    windows,
+    resetCards,
+    queriedAt,
+  })
+}
+
+function parseMinimaxCodingPayload(body, { channelName = '', secrets = [], queriedAt = Date.now() } = {}) {
+  if (!body || typeof body !== 'object') {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter: 'minimax-coding-plan', channelName,
+      planName: 'MiniMax Coding Plan', reason: 'parse_error', queriedAt,
+    })
+  }
+
+  const statusCode = toFiniteNumber(body?.base_resp?.status_code)
+  if (statusCode !== null && statusCode !== 0) {
+    return createBaseSnapshot({
+      ok: false,
+      kind: 'error',
+      adapter: 'minimax-coding-plan',
+      channelName,
+      planName: 'MiniMax Coding Plan',
+      reason: 'auth_or_plan_mismatch',
+      error: scrubQuotaText(body?.base_resp?.status_msg || '', secrets),
+      queriedAt,
+    })
+  }
+
+  const remains = Array.isArray(body.model_remains) ? body.model_remains : []
+  const general = remains.find(item => String(item?.model_name || '').toLowerCase() === 'general') || remains[0]
+  if (!general || typeof general !== 'object') {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter: 'minimax-coding-plan', channelName,
+      planName: 'MiniMax Coding Plan', reason: 'auth_or_plan_mismatch', queriedAt,
+    })
+  }
+
+  const windows = []
+  const rem5h = toFiniteNumber(general.current_interval_remaining_percent)
+  if (rem5h !== null) {
+    windows.push(makeWindow({
+      id: 'five_hour',
+      windowType: 'five_hour',
+      usedPercent: 100 - rem5h,
+      remainingPercent: rem5h,
+      resetsAt: general.end_time,
+    }))
+  }
+  if (toFiniteNumber(general.current_weekly_status) === 1) {
+    const remWeek = toFiniteNumber(general.current_weekly_remaining_percent)
+    if (remWeek !== null) {
+      windows.push(makeWindow({
+        id: 'weekly_limit',
+        windowType: 'weekly_limit',
+        usedPercent: 100 - remWeek,
+        remainingPercent: remWeek,
+        resetsAt: general.weekly_end_time,
+      }))
+    }
+  }
+
+  if (!windows.length) {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter: 'minimax-coding-plan', channelName,
+      planName: 'MiniMax Coding Plan', reason: 'auth_or_plan_mismatch', queriedAt,
+    })
+  }
+
+  const planTier = normalizeTierBadge(body.plan_name || body.tier || body.level || '')
+  return createBaseSnapshot({
+    ok: true,
+    kind: 'windowed_plan',
+    adapter: 'minimax-coding-plan',
+    channelName,
+    planName: 'MiniMax Coding Plan',
+    planTier,
+    windows,
+    queriedAt,
+  })
+}
+
+function parseCashBalancePayload(body, {
+  adapter = 'deepseek-balance',
+  planName = 'API',
+  channelName = '',
+  queriedAt = Date.now(),
+} = {}) {
+  if (!body || typeof body !== 'object') {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter, channelName, planName, reason: 'parse_error', queriedAt,
+    })
+  }
+
+  // DeepSeek & MindCraft DRF `/user/balance` shape: { is_available, balance_infos: [...] }
+  if (Array.isArray(body.balance_infos) && body.balance_infos.length > 0) {
+    const isAvailable = body.is_available !== false
+    const subKind = adapter === 'mindcraft-balance' ? 'mindcraft' : 'deepseek'
+    const balances = body.balance_infos.map((info) => {
+      const currency = String(info?.currency || 'CNY').trim()
+      const rawTotal = info?.total_balance ?? info?.topped_up_balance ?? 0
+      const numVal = toFiniteNumber(rawTotal)
+      const unlimited = currency === 'points' && isAvailable && numVal !== null && numVal < 0
+      return {
+        currency,
+        totalBalance: String(rawTotal ?? '0'),
+        toppedUpBalance: info?.topped_up_balance != null ? String(info.topped_up_balance) : '',
+        grantedBalance: info?.granted_balance != null ? String(info.granted_balance) : '',
+        unlimited,
+        isAvailable,
+        subKind,
+      }
+    })
+    return createBaseSnapshot({
+      ok: true,
+      kind: 'cash_balance',
+      adapter,
+      channelName,
+      planName,
+      planTier: '',
+      balances,
+      queriedAt,
+    })
+  }
+
+  // Moonshot `/v1/users/me/balance` shape: { data: { available_balance, cash_balance, voucher_balance } }
+  const moonData = body.data && typeof body.data === 'object' ? body.data : null
+  if (moonData && toFiniteNumber(moonData.available_balance) !== null) {
+    const avail = Number(moonData.available_balance)
+    const cash = toFiniteNumber(moonData.cash_balance)
+    const voucher = toFiniteNumber(moonData.voucher_balance)
+    return createBaseSnapshot({
+      ok: true,
+      kind: 'cash_balance',
+      adapter,
+      channelName,
+      planName,
+      balances: [{
+        currency: 'CNY',
+        totalBalance: avail.toFixed(2),
+        toppedUpBalance: cash !== null ? cash.toFixed(2) : '',
+        grantedBalance: voucher !== null ? voucher.toFixed(2) : '',
+        unlimited: false,
+        isAvailable: avail > 0,
+        subKind: 'moonshot',
+      }],
+      queriedAt,
+    })
+  }
+
+  return createBaseSnapshot({
+    ok: false, kind: 'error', adapter, channelName, planName, reason: 'parse_error', queriedAt,
+  })
+}
+
+/**
+ * 解析 Antigravity 配额与订阅套餐层级。
+ * 同时兼容两种结构：
+ *   A) mindcraft-drf `internal_key_quotas.py` 快照（`items[0]` 或单账号对象：`plan_type`, `plan_label`,
+ *      `current_tier_type`, `current_tier_label`, `quotas[]`, `weekly_quotas[]`, `reset_cards[]`）
+ *   B) Google Cloud Code / `agy usage --json` 原生结构（`paidTier`/`paid_tier`, `currentTier`,
+ *      `groups[].buckets[]`, `models[id].quotaInfo`, `bankedResets`/`banked_resets`）
+ */
+function resolveAntigravityPlanInfo(obj = {}) {
+  const targetProvider = String(obj.provider || '').trim().toLowerCase()
+  const isNonAgyProvider = Boolean(targetProvider && targetProvider !== 'antigravity')
+  const paidRaw = obj.paidTier || obj.paid_tier || obj.plan || null
+  const currentRaw = obj.currentTier || obj.current_tier || null
+
+  let paidId = ''
+  let paidName = ''
+  if (paidRaw && typeof paidRaw === 'object') {
+    paidId = String(paidRaw.id || paidRaw.type || '').trim()
+    paidName = String(paidRaw.name || paidRaw.displayName || paidRaw.label || '').trim()
+  } else if (typeof paidRaw === 'string') {
+    paidId = paidRaw.trim()
+  }
+  if (!paidId && typeof obj.plan_type === 'string') paidId = obj.plan_type.trim()
+  if (!paidName && typeof obj.plan_label === 'string') paidName = obj.plan_label.trim()
+  if (!paidName && typeof obj.planLabel === 'string') paidName = obj.planLabel.trim()
+  if (!paidName && typeof obj.tierDisplayName === 'string') paidName = obj.tierDisplayName.trim()
+  if (!paidId && typeof obj.g1Tier === 'string') paidId = obj.g1Tier.trim()
+
+  const providerLabel = String(obj.provider_label || obj.providerLabel || '').trim()
+  const planName = isNonAgyProvider
+    ? (paidName || providerLabel || CLOUDCODE_PLAN_LABELS[paidId] || POOL_PROVIDER_DEFAULT_PLAN_NAMES[targetProvider] || targetProvider)
+    : (paidName || CLOUDCODE_PLAN_LABELS[paidId] || 'Antigravity')
+
+  const explicitTierRaw = String(obj.plan_tier || obj.planTier || obj.level || obj.tier || paidId || '').trim()
+  let planTier = ''
+  if (targetProvider === 'zhipu') {
+    planTier = normalizeTierBadge(explicitTierRaw, ZHIPU_LEVEL_BADGES)
+  } else if (isNonAgyProvider) {
+    planTier = CLOUDCODE_TIER_BADGES[explicitTierRaw]
+      || (explicitTierRaw && explicitTierRaw.toLowerCase() !== planName.toLowerCase() && explicitTierRaw.toLowerCase() !== targetProvider
+        ? normalizeTierBadge(explicitTierRaw, ZHIPU_LEVEL_BADGES)
+        : '')
+  } else {
+    planTier = CLOUDCODE_TIER_BADGES[paidId] || (paidId && !CLOUDCODE_PLAN_LABELS[paidId] ? normalizeTierBadge(paidId) : '')
+  }
+
+  let currentId = ''
+  let currentName = ''
+  if (currentRaw && typeof currentRaw === 'object') {
+    currentId = String(currentRaw.id || '').trim()
+    currentName = String(currentRaw.name || currentRaw.displayName || '').trim()
+  } else if (typeof currentRaw === 'string') {
+    currentId = currentRaw.trim()
+  }
+  if (!currentId && typeof obj.current_tier_type === 'string') currentId = obj.current_tier_type.trim()
+  if (!currentName && typeof obj.current_tier_label === 'string') currentName = obj.current_tier_label.trim()
+  const resolvedCurrent = currentName || CLOUDCODE_PLAN_LABELS[currentId] || currentId
+  const explicitSubTier = String(obj.sub_tier_label || obj.subTierLabel || '').trim()
+  const subTierLabel = explicitSubTier
+    || (resolvedCurrent && resolvedCurrent !== planName && currentId !== paidId
+      ? (isNonAgyProvider ? resolvedCurrent : `Code Assist: ${resolvedCurrent}`)
+      : '')
+
+  return { planName, planTier, subTierLabel }
+}
+
+function normalizeQuotaModelForms(rawModel = '') {
+  const exact = String(rawModel || '').trim().toLowerCase().replace(/^models\//, '')
+  if (!exact) return { exact: '', base: '' }
+  const base = exact.replace(QUOTA_MODEL_EFFORT_SUFFIX_RE, '') || exact
+  return { exact, base }
+}
+
+function inferQuotaPoolProvider(rawModel = '') {
+  const m = String(rawModel || '').trim().replace(/^models\//i, '')
+  if (!m) return ''
+  if (/^glm/i.test(m)) return 'zhipu'
+  if (/^k\d|^kimi|^moonshot/i.test(m)) return 'kimi'
+  if (/^gpt|^o[134]-|codex/i.test(m)) return 'codex'
+  if (/^gemini|^claude/i.test(m)) return 'antigravity'
+  if (/minimax|^abab/i.test(m)) return 'minimax'
+  return ''
+}
+
+function collectQuotaItemSupportedModels(item) {
+  if (!item || typeof item !== 'object') return []
+  const out = []
+  const direct = Array.isArray(item.supported_models)
+    ? item.supported_models
+    : (Array.isArray(item.supportedModels) ? item.supportedModels : [])
+  for (const m of direct) {
+    if (typeof m === 'string' && m.trim()) out.push(m.trim())
+  }
+  for (const list of [item.quotas, item.weekly_quotas]) {
+    if (!Array.isArray(list)) continue
+    for (const row of list) {
+      if (!Array.isArray(row?.models)) continue
+      for (const m of row.models) {
+        if (typeof m === 'string' && m.trim()) out.push(m.trim())
+      }
+    }
+  }
+  return out
+}
+
+function selectQuotaPoolItem(itemsList, rawModel = '') {
+  const list = Array.isArray(itemsList) ? itemsList.filter(Boolean) : []
+  if (!list.length) return {}
+  const activeItems = list.filter(item => !item.disabled && !item.error)
+  const pickPreferred = (candidates) => (
+    candidates.find(item => String(item?.status || '').toLowerCase() !== 'exhausted')
+    || candidates[0]
+    || null
+  )
+  const queryForms = normalizeQuotaModelForms(rawModel)
+  if (queryForms.exact && activeItems.length > 0) {
+    const exactMatches = activeItems.filter(item => (
+      collectQuotaItemSupportedModels(item).some(candidate => (
+        normalizeQuotaModelForms(candidate).exact === queryForms.exact
+      ))
+    ))
+    if (exactMatches.length > 0) return pickPreferred(exactMatches)
+
+    const baseMatches = activeItems.filter(item => (
+      collectQuotaItemSupportedModels(item).some((candidate) => {
+        const forms = normalizeQuotaModelForms(candidate)
+        return Boolean(forms.base && forms.base === queryForms.base)
+      })
+    ))
+    if (baseMatches.length > 0) return pickPreferred(baseMatches)
+
+    const inferredProvider = inferQuotaPoolProvider(rawModel)
+    if (inferredProvider) {
+      let providerMatches = activeItems.filter(item => (
+        String(item?.provider || '').trim().toLowerCase() === inferredProvider
+      ))
+      if (!providerMatches.length && inferredProvider === 'antigravity') {
+        providerMatches = activeItems.filter(item => !String(item?.provider || '').trim())
+      }
+      if (providerMatches.length > 0) return pickPreferred(providerMatches)
+    }
+  }
+  return activeItems[0] || list[0] || {}
+}
+
+function normalizeSingleBucketWindowLabel(rawLabel, target, planName) {
+  const trimmed = String(rawLabel || '').trim()
+  if (!trimmed) return ''
+  if (GENERIC_SINGLE_BUCKET_LABEL_RE.test(trimmed)) return ''
+  const lower = trimmed.toLowerCase()
+  const ignored = new Set([
+    String(target?.provider || '').trim().toLowerCase(),
+    String(target?.provider_label || target?.providerLabel || '').trim().toLowerCase(),
+    String(planName || '').trim().toLowerCase(),
+  ])
+  if (ignored.has(lower)) return ''
+  return trimmed
+}
+
+function normalizeExtraWindowType(rawType = '') {
+  const lower = String(rawType || '').trim().toLowerCase()
+  if (lower === 'monthly' || lower === 'month' || lower === 'mcp_monthly') return 'monthly'
+  if (lower === 'five_hour' || lower === '5h' || lower === '5-hour') return 'five_hour'
+  if (lower === 'weekly_limit' || lower === 'weekly' || lower === 'week' || lower === '7d') return 'weekly_limit'
+  return lower || 'other'
+}
+
+function classifyAntigravityFamily(rawText = '') {
+  const lower = String(rawText || '').toLowerCase()
+  if (lower.includes('claude') || lower.includes('gpt') || lower.includes('partner') || lower.includes('sonnet') || lower.includes('opus')) {
+    return { family: 'partner', subFamily: 'partner', label: 'Claude / GPT' }
+  }
+  if (lower.includes('gemini')) {
+    if (lower.includes('flash') || lower.includes('lite')) {
+      return { family: 'gemini', subFamily: 'gemini-flash', label: 'Gemini Flash' }
+    }
+    if (lower.includes('pro') || lower.includes('ultra') || lower.includes('thinking')) {
+      const verMatch = /gemini[-\s]*(\d+(?:\.\d+)?)/i.exec(rawText)
+      const ver = verMatch ? verMatch[1] : ''
+      return {
+        family: 'gemini',
+        subFamily: ver ? `gemini-${ver}-pro` : 'gemini-pro',
+        label: ver ? `Gemini ${ver} / Pro` : 'Gemini Pro',
+      }
+    }
+    return { family: 'gemini', subFamily: 'gemini', label: 'Gemini' }
+  }
+  return { family: 'other', subFamily: 'other', label: String(rawText || '').trim() || 'Models' }
+}
+
+/**
+ * 当上游只给了笼统标签（如多个 Gemini 分桶都标 `Gemini 模型`）但附带 `models[]` 时，
+ * 按分桶内真实模型组合提炼更精准的分组名（如 `Gemini 4 / Pro`、`Gemini Flash`、`Claude / GPT`）。
+ */
+function refineModelGroupLabel(rawLabel = '', models = [], splitSameFamily = false) {
+  const trimmed = String(rawLabel || '').trim()
+  const list = Array.isArray(models) ? models.map(m => String(m || '').trim()).filter(Boolean) : []
+  const isGenericGemini = !trimmed || /^gemini(?:\s*(?:模型|models?))?$/i.test(trimmed)
+  if (!list.length) return trimmed || 'Models'
+  if (!isGenericGemini && !splitSameFamily) return trimmed
+
+  const lowerList = list.map(m => m.toLowerCase())
+  const allPartner = lowerList.every(m => /claude|gpt|sonnet|opus|haiku/.test(m))
+  if (allPartner) {
+    const hasClaude = lowerList.some(m => /claude|sonnet|opus|haiku/.test(m))
+    const hasGpt = lowerList.some(m => /gpt/.test(m))
+    return hasClaude && hasGpt ? 'Claude / GPT' : (hasClaude ? 'Claude' : 'GPT')
+  }
+
+  const allGemini = lowerList.every(m => m.includes('gemini'))
+  if (allGemini) {
+    const allFlash = lowerList.every(m => /flash|lite/.test(m) && !/\bpro\b|ultra/.test(m))
+    const allPro = lowerList.every(m => /\bpro\b|ultra|thinking/.test(m) && !/flash|lite/.test(m))
+    const versions = [...new Set(
+      list.map(m => (/gemini[-\s]*(\d+(?:\.\d+)?)/i.exec(m) || [])[1]).filter(Boolean),
+    )]
+    const verLabel = versions.length === 1 ? versions[0] : ''
+    if (allFlash) return verLabel ? `Gemini ${verLabel} Flash` : 'Gemini Flash'
+    if (allPro) return verLabel ? `Gemini ${verLabel} / Pro` : 'Gemini Pro'
+    if (list.length === 1) return list[0]
+  }
+  return trimmed || (list.length === 1 ? list[0] : 'Models')
+}
+
+function parseCloudCodeQuotaPayload(rawPayload, {
+  adapter = 'antigravity-account',
+  channelName = '',
+  model = '',
+  queriedAt = Date.now(),
+} = {}) {
+  if (!rawPayload || typeof rawPayload !== 'object') {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter, channelName, planName: 'Antigravity', reason: 'parse_error', queriedAt,
+    })
+  }
+
+  // 若是 mindcraft-drf / codingplan_v1 `{ items: [...] }` 结构，支持按当前 model 智能命中对应供应商池
+  const itemsList = Array.isArray(rawPayload.items) ? rawPayload.items.filter(Boolean) : null
+  const target = itemsList
+    ? selectQuotaPoolItem(itemsList, model)
+    : rawPayload
+
+  const targetProvider = String(target.provider || '').trim().toLowerCase()
+  const isNonAgyProvider = Boolean(targetProvider && targetProvider !== 'antigravity')
+  const effectiveAdapter = targetProvider === 'zhipu' ? 'zhipu-coding-plan' : adapter
+
+  const { planName, planTier, subTierLabel } = resolveAntigravityPlanInfo(target)
+  const windows = []
+
+  // 路径 A：mindcraft-drf / codingplan_v1 的 quotas (5h) + weekly_quotas (weekly)
+  if (Array.isArray(target.quotas) || Array.isArray(target.weekly_quotas)) {
+    const fiveRows = Array.isArray(target.quotas) ? target.quotas : []
+    const weekRows = Array.isArray(target.weekly_quotas) ? target.weekly_quotas : []
+    const hasMultiBucketCycle = fiveRows.length > 1 || weekRows.length > 1
+    const useGroupedLayout = !isNonAgyProvider || hasMultiBucketCycle
+    const familyCounts5h = {}
+    for (const q of fiveRows) {
+      const fam = String(q?.family || '').trim()
+      if (fam) familyCounts5h[fam] = (familyCounts5h[fam] || 0) + 1
+    }
+
+    for (const q of fiveRows) {
+      if (!q || typeof q !== 'object') continue
+      const usedVal = toFiniteNumber(q.used_value ?? q.usedValue)
+      const limitVal = toFiniteNumber(q.limit_value ?? q.limitValue)
+      const remVal = toFiniteNumber(q.remaining_value ?? q.remainingValue)
+      const valUnit = String(q.value_unit ?? q.valueUnit ?? ((targetProvider === 'zhipu' && limitVal !== null) ? 'points' : '')).trim()
+      const remPct = toFiniteNumber(q.remaining_percent ?? q.remainingPercent)
+        ?? (toFiniteNumber(q.remaining_fraction ?? q.remainingFraction) !== null ? Number(q.remaining_fraction ?? q.remainingFraction) * 100 : null)
+      let usedPct = toFiniteNumber(q.used_percent ?? q.usedPercent) ?? (remPct !== null ? 100 - remPct : null)
+      if (usedPct === null && limitVal !== null && limitVal > 0 && usedVal !== null) {
+        usedPct = (usedVal / limitVal) * 100
+      }
+      if (usedPct === null && !q.unavailable) continue
+      const rawReset = q.reset_at ?? q.resetTime ?? q.resets_at ?? q.resetsAt
+      const inactive = Boolean(q.inactive)
+        || (targetProvider === 'zhipu' && !extractResetTime(rawReset) && clampPercent(usedPct) === 0 && !q.unavailable)
+
+      if (useGroupedLayout) {
+        const qModels = Array.isArray(q.models) ? q.models : []
+        const splitSame = Boolean(q.family && familyCounts5h[q.family] > 1)
+        const refinedLabel = refineModelGroupLabel(q.label || '', qModels, splitSame)
+        windows.push(makeWindow({
+          id: `5h:${q.family || refinedLabel}:${windows.length}`,
+          windowType: 'five_hour',
+          label: refinedLabel,
+          usedPercent: usedPct,
+          remainingPercent: remPct,
+          usedValue: usedVal,
+          limitValue: limitVal,
+          remainingValue: remVal,
+          valueUnit: valUnit,
+          resetsAt: rawReset,
+          inactive,
+          unavailable: Boolean(q.unavailable),
+          groupItem: true,
+          modelCount: toFiniteNumber(q.model_count) || qModels.length,
+          models: qModels,
+        }))
+      } else {
+        windows.push(makeWindow({
+          id: windows.length === 0 ? 'five_hour' : `five_hour_${windows.length}`,
+          windowType: 'five_hour',
+          label: normalizeSingleBucketWindowLabel(q.label, target, planName),
+          usedPercent: usedPct,
+          remainingPercent: remPct,
+          usedValue: usedVal,
+          limitValue: limitVal,
+          remainingValue: remVal,
+          valueUnit: valUnit,
+          resetsAt: rawReset,
+          inactive,
+          unavailable: Boolean(q.unavailable),
+          groupItem: false,
+          modelCount: 0,
+        }))
+      }
+    }
+
+    const seenWeekFamilies = new Set()
+    for (const q of weekRows) {
+      if (!q || typeof q !== 'object') continue
+      if (q.family) seenWeekFamilies.add(q.family)
+      const usedVal = toFiniteNumber(q.used_value ?? q.usedValue)
+      const limitVal = toFiniteNumber(q.limit_value ?? q.limitValue)
+      const remVal = toFiniteNumber(q.remaining_value ?? q.remainingValue)
+      const valUnit = String(q.value_unit ?? q.valueUnit ?? ((targetProvider === 'zhipu' && limitVal !== null) ? 'points' : '')).trim()
+      const remPct = toFiniteNumber(q.remaining_percent ?? q.remainingPercent)
+        ?? (toFiniteNumber(q.remaining_fraction ?? q.remainingFraction) !== null ? Number(q.remaining_fraction ?? q.remainingFraction) * 100 : null)
+      let usedPct = toFiniteNumber(q.used_percent ?? q.usedPercent) ?? (remPct !== null ? 100 - remPct : null)
+      if (usedPct === null && limitVal !== null && limitVal > 0 && usedVal !== null) {
+        usedPct = (usedVal / limitVal) * 100
+      }
+      if (usedPct === null && !q.unavailable) continue
+      const rawReset = q.reset_at ?? q.resetTime ?? q.resets_at ?? q.resetsAt
+      const cycleKind = String(
+        q.cycle_kind
+        || q.cycleKind
+        || ((String(q.window || '').toLowerCase() === '7d' || targetProvider === 'kimi') ? '7d' : ''),
+      ).trim()
+
+      if (useGroupedLayout) {
+        const matchedFive = q.family ? fiveRows.filter(item => item?.family === q.family) : []
+        const inheritedModels = Array.isArray(q.models) && q.models.length
+          ? q.models
+          : [...new Set(matchedFive.flatMap(item => (Array.isArray(item.models) ? item.models : [])))]
+        const modelCount = toFiniteNumber(q.model_count) || inheritedModels.length
+        windows.push(makeWindow({
+          id: `weekly:${q.family || q.label || windows.length}:${windows.length}`,
+          windowType: 'weekly_limit',
+          cycleKind,
+          label: q.label || refineModelGroupLabel('', inheritedModels),
+          usedPercent: usedPct,
+          remainingPercent: remPct,
+          usedValue: usedVal,
+          limitValue: limitVal,
+          remainingValue: remVal,
+          valueUnit: valUnit,
+          resetsAt: rawReset,
+          unavailable: Boolean(q.unavailable),
+          groupItem: true,
+          modelCount,
+          models: inheritedModels,
+        }))
+      } else {
+        windows.push(makeWindow({
+          id: 'weekly_limit',
+          windowType: 'weekly_limit',
+          cycleKind,
+          label: normalizeSingleBucketWindowLabel(q.label, target, planName),
+          usedPercent: usedPct,
+          remainingPercent: remPct,
+          usedValue: usedVal,
+          limitValue: limitVal,
+          remainingValue: remVal,
+          valueUnit: valUnit,
+          resetsAt: rawReset,
+          inactive: Boolean(q.inactive),
+          unavailable: Boolean(q.unavailable),
+          groupItem: false,
+          modelCount: 0,
+        }))
+      }
+    }
+
+    // 与 mindcraft-web QuotaPanel.vue 对齐：分组池 5h 有某组但上游未返该组周额度时，显式标 unavailable（不按 0% 处理）
+    if (useGroupedLayout) {
+      const addedMissingWeekFamilies = new Set()
+      for (const q of fiveRows) {
+        if (q?.family && weekRows.length > 0 && !seenWeekFamilies.has(q.family) && !addedMissingWeekFamilies.has(q.family)) {
+          addedMissingWeekFamilies.add(q.family)
+          windows.push(makeWindow({
+            id: `weekly:${q.family}`,
+            windowType: 'weekly_limit',
+            label: q.label || 'Gemini',
+            unavailable: true,
+            groupItem: true,
+          }))
+        }
+      }
+    }
+  }
+
+  // 附加窗口（如智谱 mcp_monthly 等 extra_windows）
+  const extraRows = Array.isArray(target.extra_windows)
+    ? target.extra_windows
+    : (Array.isArray(target.extraWindows) ? target.extraWindows : [])
+  for (const ew of extraRows) {
+    if (!ew || typeof ew !== 'object') continue
+    const rawId = String(ew.id || ew.window_type || ew.windowType || `extra_${windows.length}`).trim()
+    const winType = normalizeExtraWindowType(ew.window_type || ew.windowType || ew.window || rawId)
+    const usedVal = toFiniteNumber(ew.used_value ?? ew.usedValue)
+    const limitVal = toFiniteNumber(ew.limit_value ?? ew.limitValue)
+    const remVal = toFiniteNumber(ew.remaining_value ?? ew.remainingValue)
+    const defaultUnit = /mcp/i.test(`${rawId} ${ew.label || ''}`) && limitVal !== null ? 'calls' : ''
+    const valUnit = String(ew.value_unit ?? ew.valueUnit ?? defaultUnit).trim()
+    const remPct = toFiniteNumber(ew.remaining_percent ?? ew.remainingPercent)
+      ?? (toFiniteNumber(ew.remaining_fraction ?? ew.remainingFraction) !== null ? Number(ew.remaining_fraction ?? ew.remainingFraction) * 100 : null)
+    let usedPct = toFiniteNumber(ew.used_percent ?? ew.usedPercent) ?? (remPct !== null ? 100 - remPct : null)
+    if (usedPct === null && limitVal !== null && limitVal > 0 && usedVal !== null) {
+      usedPct = (usedVal / limitVal) * 100
+    }
+    if (usedPct === null && !ew.unavailable) continue
+    windows.push(makeWindow({
+      id: rawId,
+      windowType: winType,
+      cycleKind: String(ew.cycle_kind || ew.cycleKind || '').trim(),
+      label: String(ew.label || (/mcp/i.test(rawId) ? 'MCP' : '')).trim(),
+      usedPercent: usedPct,
+      remainingPercent: remPct,
+      usedValue: usedVal,
+      limitValue: limitVal,
+      remainingValue: remVal,
+      valueUnit: valUnit,
+      resetsAt: ew.reset_at ?? ew.resetTime ?? ew.resets_at ?? ew.resetsAt,
+      inactive: Boolean(ew.inactive),
+      unavailable: Boolean(ew.unavailable),
+      groupItem: false,
+      modelCount: 0,
+    }))
+  }
+
+  // 路径 B：Google Cloud Code / `agy usage --json` 的 `models` 字典（按模型子族 + 配额桶动态聚合成 N 组）
+  if (!windows.length && target.models && typeof target.models === 'object' && !Array.isArray(target.models)) {
+    const grouped = new Map()
+    for (const [modelId, modelObj] of Object.entries(target.models)) {
+      if (modelId.startsWith('tab_') || !modelObj || typeof modelObj !== 'object') continue
+      const info = modelObj.quotaInfo || modelObj.quota_info || {}
+      const remFrac = toFiniteNumber(info.remainingFraction ?? info.remaining_fraction)
+      if (remFrac === null) continue
+      const displayName = String(modelObj.displayName || modelId)
+      const { family, subFamily, label } = classifyAntigravityFamily(`${modelId} ${displayName}`)
+      const resetAt = info.resetTime || info.reset_time || null
+      const key = `${subFamily}|${Math.round(remFrac * 1e6)}|${resetAt || ''}`
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          family,
+          subFamily,
+          label,
+          remPct: Math.max(0, Math.min(100, remFrac * 100)),
+          resetAt,
+          models: [],
+          modelIds: [],
+        })
+      }
+      grouped.get(key).models.push(displayName)
+      grouped.get(key).modelIds.push(modelId)
+    }
+    for (const g of grouped.values()) {
+      const uniqueModels = [...new Set(g.models)]
+      const refinedLabel = refineModelGroupLabel(g.label, g.modelIds.length ? g.modelIds : uniqueModels, true)
+      windows.push(makeWindow({
+        id: `5h:${g.subFamily}:${windows.length}`,
+        windowType: 'five_hour',
+        label: refinedLabel,
+        usedPercent: 100 - g.remPct,
+        remainingPercent: g.remPct,
+        resetsAt: g.resetAt,
+        groupItem: true,
+        modelCount: uniqueModels.length,
+        models: uniqueModels,
+      }))
+    }
+  }
+
+  // 路径 C：Google Cloud Code / `agy usage --json` 的 `groups[].buckets[]` 或顶层 `buckets[]`
+  const hasFiveHourFromModels = windows.some(w => w.windowType === 'five_hour')
+  const groups = Array.isArray(target.groups)
+    ? target.groups
+    : (Array.isArray(target.buckets) ? [{ displayName: '', buckets: target.buckets }] : [])
+  for (const grp of groups) {
+    if (!grp || typeof grp !== 'object') continue
+    const groupTitle = String(grp.displayName || grp.display_name || grp.name || grp.label || '').trim()
+    const { family, label: familyLabel } = classifyAntigravityFamily(`${groupTitle} ${grp.description || ''}`)
+    const grpModels = Array.isArray(grp.models) ? grp.models.map(String) : []
+    const buckets = Array.isArray(grp.buckets) ? grp.buckets : (Array.isArray(grp.items) ? grp.items : [])
+    for (const b of buckets) {
+      if (!b || typeof b !== 'object') continue
+      const remFrac = toFiniteNumber(b.remainingFraction ?? b.remaining_fraction)
+      const remPct = toFiniteNumber(b.remainingPercent ?? b.remaining_percent)
+        ?? (remFrac !== null ? remFrac * 100 : null)
+      const directUsed = toFiniteNumber(b.usedPercent ?? b.used_percent ?? b.utilization)
+      const usedPct = directUsed !== null ? directUsed : (remPct !== null ? 100 - remPct : null)
+      if (usedPct === null) continue
+      const bucketId = String(b.bucketId || b.bucket_id || b.id || '').toLowerCase()
+      const winRaw = String(b.window || b.refreshWindowLabel || b.refresh_window_label || '').toLowerCase()
+      const isWeekly = winRaw.includes('week') || winRaw.includes('7d') || bucketId.includes('week')
+      const isFiveHour = winRaw.includes('5h') || winRaw.includes('5-hour') || winRaw.includes('hour') || bucketId.includes('5h')
+      const windowType = isWeekly ? 'weekly_limit' : (isFiveHour ? 'five_hour' : 'other')
+      if (hasFiveHourFromModels && windowType === 'five_hour') continue
+      const bucketLabel = String(b.displayName || b.display_name || groupTitle || familyLabel || '').trim()
+      const bucketModels = Array.isArray(b.models) ? b.models.map(String) : grpModels
+      windows.push(makeWindow({
+        id: `${windowType}:${family}:${bucketId || windows.length}`,
+        windowType,
+        label: bucketLabel,
+        usedPercent: usedPct,
+        remainingPercent: remPct,
+        resetsAt: b.resetTime || b.reset_time || b.resetsAt || b.resets_at,
+        groupItem: true,
+        modelCount: toFiniteNumber(b.modelCount ?? b.model_count) || bucketModels.length,
+        models: bucketModels,
+      }))
+    }
+  }
+
+  // 解析 Banked Resets / 智谱库存型 reset_cards
+  let resetCards = null
+  const resetCardsObj = target.reset_cards && !Array.isArray(target.reset_cards) && typeof target.reset_cards === 'object'
+    ? target.reset_cards
+    : null
+  if (resetCardsObj && (Array.isArray(resetCardsObj.fiveHourResets) || Array.isArray(resetCardsObj.weekResets) || resetCardsObj.data)) {
+    resetCards = parseZhipuResetCards(resetCardsObj.data ? resetCardsObj : { code: 200, success: true, data: resetCardsObj })
+  } else {
+    const rawCards = Array.isArray(target.reset_cards)
+      ? target.reset_cards
+      : (Array.isArray(resetCardsObj?.items)
+        ? resetCardsObj.items
+        : (Array.isArray(target.bankedResets)
+          ? target.bankedResets
+          : (Array.isArray(target.banked_resets) ? target.banked_resets : null)))
+    const reported = Boolean(
+      target.reset_cards_reported
+      || resetCardsObj?.reported
+      || rawCards !== null
+      || Object.prototype.hasOwnProperty.call(target, 'bankedResets')
+      || Object.prototype.hasOwnProperty.call(target, 'banked_resets'),
+    )
+    if (reported) {
+      const cardsCarryBankedFields = (rawCards || []).some(c => c && typeof c === 'object' && (
+        Object.prototype.hasOwnProperty.call(c, 'claimable')
+        || Array.isArray(c.bucket_ids)
+        || Array.isArray(c.bucketIds)
+      ))
+      const useInventoryShape = targetProvider === 'zhipu' || (isNonAgyProvider && !cardsCarryBankedFields)
+      if (useInventoryShape) {
+        const items = (rawCards || []).filter(c => c && typeof c === 'object').map((card, index) => {
+          const rawCardId = String(card.id || card.window || card.type || '').trim().toLowerCase()
+          const id = (rawCardId === '5h' || rawCardId === 'five_hour' || rawCardId.includes('five'))
+            ? 'five_hour'
+            : ((rawCardId === 'weekly' || rawCardId === 'week' || rawCardId === '7d' || rawCardId === 'weekly_limit')
+              ? 'weekly_limit'
+              : (rawCardId || `card_${index}`))
+          const count = toFiniteNumber(
+            card.available_count ?? card.availableCount ?? card.remaining_count ?? card.remainingCount ?? card.count,
+          )
+          const avail = count !== null ? Math.max(0, Math.floor(count)) : 0
+          const total = toFiniteNumber(card.total_count ?? card.totalCount) ?? avail
+          const label = String(card.display_label || card.displayLabel || card.label || '').trim()
+          return {
+            id,
+            ...(label ? { label } : {}),
+            availableCount: avail,
+            totalCount: Math.max(0, Math.floor(total)),
+            expiresAt: extractResetTime(card.expires_at || card.expiresAt || card.expireTime || card.expire_time),
+          }
+        })
+        const lastResetAt = extractResetTime(
+          resetCardsObj?.last_reset_at
+          || resetCardsObj?.lastResetAt
+          || target.last_reset_at
+          || target.lastResetAt
+          || target.reset_cards_last_reset_at
+          || target.last_week_reset_time
+          || target.last_five_hour_reset_time,
+        )
+        resetCards = {
+          reported: true,
+          items,
+          ...(lastResetAt ? { lastResetAt } : {}),
+        }
+      } else {
+        const items = (rawCards || []).filter(c => c && typeof c === 'object').map((card, index) => {
+          const count = toFiniteNumber(card.remaining_count ?? card.remainingCount ?? card.available_count ?? card.availableCount)
+          const buckets = Array.isArray(card.bucket_ids)
+            ? card.bucket_ids
+            : (Array.isArray(card.bucketIds) ? card.bucketIds : [])
+          return {
+            id: `banked_${index}`,
+            label: String(card.display_label || card.displayLabel || card.label || 'Banked Reset').trim(),
+            availableCount: count !== null ? Math.max(0, Math.floor(count)) : null,
+            expiresAt: extractResetTime(card.expires_at || card.expiresAt || card.expireTime || card.expire_time),
+            claimable: card.claimable !== false,
+            scopes: buckets.map(String),
+          }
+        })
+        resetCards = { reported: true, items }
+      }
+    }
+  }
+
+  const wallet = parseBoosterWallet(target.booster_wallet || target.boosterWallet || target.wallet)
+
+  const summaryText = String(target.description || target.summary || '').trim()
+  if (!windows.length && !summaryText) {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter: effectiveAdapter, channelName, planName, planTier, subTierLabel,
+      reason: 'parse_error', queriedAt,
+    })
+  }
+
+  const validStatuses = new Set(['active', 'warning', 'exhausted', 'disabled', 'error'])
+  let accountStatus = String(target.status || '').trim().toLowerCase()
+  if (!validStatuses.has(accountStatus)) {
+    if (target.disabled) {
+      accountStatus = 'disabled'
+    } else {
+      const liveWindows = windows.filter(w => !w.unavailable && w.usedPercent !== null)
+      if (liveWindows.some(w => w.usedPercent >= 100)) accountStatus = 'exhausted'
+      else if (liveWindows.some(w => w.usedPercent >= 80)) accountStatus = 'warning'
+      else if (liveWindows.length > 0) accountStatus = 'active'
+      else accountStatus = ''
+    }
+  }
+
+  let poolSummary = null
+  const distinctProviders = new Set(
+    (itemsList || []).map(item => String(item?.provider || '').trim().toLowerCase()).filter(Boolean),
+  )
+  const isHeterogeneousPool = distinctProviders.size > 1
+  const itemStatsObj = (target.statistics && typeof target.statistics === 'object')
+    ? target.statistics
+    : ((target.pool_summary && typeof target.pool_summary === 'object') ? target.pool_summary : null)
+  const statsObj = itemStatsObj || (!isHeterogeneousPool && rawPayload.statistics && typeof rawPayload.statistics === 'object' ? rawPayload.statistics : null)
+  const scopedItems = isHeterogeneousPool && itemsList
+    ? itemsList.filter(i => String(i?.provider || '').trim().toLowerCase() === targetProvider)
+    : itemsList
+
+  if (statsObj && toFiniteNumber(statsObj.total) > 0) {
+    const total = Math.max(0, Math.floor(Number(statsObj.total)))
+    const activeCount = Math.max(0, Math.floor(toFiniteNumber(statsObj.active_count ?? statsObj.activeCount) ?? 0))
+    const warningCount = Math.max(0, Math.floor(toFiniteNumber(statsObj.warning_count ?? statsObj.warningCount) ?? 0))
+    const exhaustedCount = Math.max(0, Math.floor(toFiniteNumber(statsObj.exhausted_count ?? statsObj.exhaustedCount) ?? 0))
+    const directReady = toFiniteNumber(statsObj.ready_count ?? statsObj.readyCount)
+    poolSummary = {
+      total,
+      readyCount: directReady !== null ? Math.min(total, Math.max(0, Math.floor(directReady))) : Math.min(total, activeCount + warningCount),
+      activeCount,
+      warningCount,
+      exhaustedCount,
+      stale: Boolean(target.stale ?? rawPayload.stale),
+      refreshing: Boolean(target.refreshing ?? rawPayload.refreshing),
+    }
+  } else if (scopedItems && scopedItems.length > 1) {
+    const total = scopedItems.length
+    const readyCount = scopedItems.filter(i => !i.disabled && !i.error && i.status !== 'exhausted').length
+    poolSummary = {
+      total,
+      readyCount,
+      activeCount: readyCount,
+      warningCount: 0,
+      exhaustedCount: scopedItems.filter(i => i.status === 'exhausted').length,
+      stale: Boolean(target.stale ?? rawPayload.stale),
+      refreshing: Boolean(target.refreshing ?? rawPayload.refreshing),
+    }
+  }
+
+  const warningNote = scrubQuotaText(target.summary_error || target.plan_error || rawPayload.proxy_error || '')
+
+  return createBaseSnapshot({
+    ok: true,
+    kind: 'windowed_plan',
+    adapter: effectiveAdapter,
+    channelName,
+    planName,
+    planTier,
+    subTierLabel,
+    accountStatus,
+    poolSummary,
+    warningNote,
+    windows,
+    resetCards,
+    wallet,
+    summaryText,
+    queriedAt,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// 主查询服务工厂：带 60s TTL 缓存、10s 强制刷新防抖、LRU 与 trackDedup 并发合并
+// ---------------------------------------------------------------------------
+
+function createChannelQuotaService({
+  fetchImpl = globalThis.fetch,
+  execFileImpl = execFile,
+  now = Date.now,
+  cacheTtlMs = DEFAULT_CACHE_TTL_MS,
+  forceCooldownMs = DEFAULT_FORCE_COOLDOWN_MS,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  maxEntries = MAX_CACHE_ENTRIES,
+} = {}) {
+  /** @type {Map<string, { provider: string, snapshot: object, fetchedAt: number, blockedUntil: number }>} */
+  const cache = new Map()
+  /** @type {Map<string, Promise<object>>} */
+  const inFlight = new Map()
+
+  function buildCacheKey({
+    provider = '',
+    authMode = 'apiKey',
+    channelId = '',
+    baseUrl = '',
+    secret = '',
+    account = '',
+    adapter = '',
+    model = '',
+  } = {}) {
+    const credentialDigest = sha256Hex(authMode === 'account' ? `acct:${account}` : `key:${secret}`)
+    const modelPart = adapter === 'mindcraft-internal-antigravity'
+      ? String(model || '').trim().toLowerCase()
+      : ''
+    return sha256Hex([
+      String(provider || '').trim().toLowerCase(),
+      authMode === 'account' ? 'account' : 'apiKey',
+      String(channelId || '').trim(),
+      String(baseUrl || '').trim().replace(/\/+$/, ''),
+      credentialDigest,
+      ...(modelPart ? [modelPart] : []),
+    ].join('|'))
+  }
+
+  function writeCache(cacheKey, provider, snapshot, blockedMs = 0) {
+    const ts = now()
+    if (cache.has(cacheKey)) cache.delete(cacheKey)
+    cache.set(cacheKey, {
+      provider: String(provider || '').trim().toLowerCase(),
+      snapshot,
+      fetchedAt: ts,
+      blockedUntil: blockedMs > 0 ? ts + blockedMs : 0,
+    })
+    while (cache.size > maxEntries) {
+      const oldestKey = cache.keys().next().value
+      if (oldestKey === undefined) break
+      cache.delete(oldestKey)
+    }
+  }
+
+  function invalidateProvider(provider) {
+    if (!provider) {
+      cache.clear()
+      return
+    }
+    const target = String(provider).trim().toLowerCase()
+    for (const [key, entry] of cache.entries()) {
+      if (entry.provider === target) cache.delete(key)
+    }
+  }
+
+  async function fetchJson(url, headers, optionsOrTimeout = timeoutMs) {
+    if (typeof fetchImpl !== 'function') {
+      const err = new Error('fetch unavailable')
+      err.code = 'NETWORK'
+      throw err
+    }
+    const opts = typeof optionsOrTimeout === 'number'
+      ? { reqTimeoutMs: optionsOrTimeout }
+      : (optionsOrTimeout || {})
+    const reqTimeoutMs = opts.reqTimeoutMs ?? timeoutMs
+    const method = opts.method || 'GET'
+    const response = await fetchImpl(url, {
+      method,
+      headers,
+      ...(opts.body !== undefined ? { body: typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body) } : {}),
+      signal: AbortSignal.timeout(reqTimeoutMs),
+    })
+    const text = await response.text()
+    let json = null
+    try { json = JSON.parse(text) } catch (_) { json = null }
+    return { status: response.status, ok: response.ok, headers: response.headers, text, json }
+  }
+
+  function parseRetryAfterMs(headers) {
+    try {
+      const raw = headers && typeof headers.get === 'function' ? headers.get('retry-after') : null
+      const sec = toFiniteNumber(raw)
+      if (sec !== null && sec > 0) {
+        return Math.min(MAX_RATE_LIMIT_COOLDOWN_MS, Math.round(sec * 1000))
+      }
+    } catch (_) {}
+    return DEFAULT_RATE_LIMIT_COOLDOWN_MS
+  }
+
+  async function runAntigravityCliUsage({ executablePath, channelName, env = process.env, platform = process.platform }) {
+    const resolved = resolveExecutableCommand(executablePath, ['usage', '--json'], platform)
+    return new Promise((resolve) => {
+      execFileImpl(resolved.command, resolved.args, {
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        windowsHide: true,
+        env,
+      }, (error, stdout, stderr) => {
+        const ts = now()
+        const rawOut = String(stdout || '').trim()
+        const rawErr = String(stderr || error?.message || '').trim()
+        if (error) {
+          const combined = `${rawOut}\n${rawErr}`
+          const notSignedIn = /sign in|not currently signed in|logged out/i.test(combined)
+          return resolve(createBaseSnapshot({
+            ok: false,
+            kind: 'error',
+            adapter: 'antigravity-account',
+            channelName,
+            planName: 'Antigravity',
+            reason: notSignedIn ? 'not_logged_in' : 'network_error',
+            error: scrubQuotaText(combined),
+            queriedAt: ts,
+          }))
+        }
+        let parsed = null
+        try { parsed = JSON.parse(rawOut) } catch (_) { parsed = null }
+        if (parsed && typeof parsed === 'object') {
+          return resolve(parseCloudCodeQuotaPayload(parsed, {
+            adapter: 'antigravity-account',
+            channelName,
+            queriedAt: ts,
+          }))
+        }
+        if (rawOut) {
+          return resolve(createBaseSnapshot({
+            ok: true,
+            kind: 'windowed_plan',
+            adapter: 'antigravity-account',
+            channelName,
+            planName: 'Antigravity',
+            summaryText: scrubQuotaText(rawOut),
+            queriedAt: ts,
+          }))
+        }
+        return resolve(createBaseSnapshot({
+          ok: false,
+          kind: 'error',
+          adapter: 'antigravity-account',
+          channelName,
+          planName: 'Antigravity',
+          reason: 'parse_error',
+          queriedAt: ts,
+        }))
+      })
+    })
+  }
+
+  async function executeUpstreamQuery(params, route) {
+    const {
+      channelName = '',
+      apiKey = '',
+      executablePath = '',
+      accountLoggedIn = false,
+      accountName = '',
+      env,
+      platform,
+    } = params
+    const secret = String(apiKey || '').trim()
+    const secrets = secret ? [secret] : []
+    const ts = now()
+
+    if (route.adapter === 'not-configured') {
+      return {
+        snapshot: createBaseSnapshot({
+          ok: false, kind: 'error', adapter: 'not-configured', channelName,
+          reason: 'not_configured', queriedAt: ts,
+        }),
+      }
+    }
+
+    if (route.adapter === 'antigravity-account') {
+      if (!accountLoggedIn) {
+        return {
+          snapshot: createBaseSnapshot({
+            ok: false, kind: 'error', adapter: 'antigravity-account',
+            channelName: accountName || channelName,
+            planName: 'Antigravity',
+            reason: 'not_logged_in',
+            queriedAt: ts,
+          }),
+        }
+      }
+      if (!executablePath) {
+        return {
+          snapshot: createBaseSnapshot({
+            ok: false, kind: 'error', adapter: 'antigravity-account',
+            channelName: accountName || channelName,
+            planName: 'Antigravity',
+            reason: 'not_configured',
+            queriedAt: ts,
+          }),
+        }
+      }
+      const snapshot = await runAntigravityCliUsage({
+        executablePath,
+        channelName: accountName || channelName,
+        env,
+        platform,
+      })
+      return { snapshot }
+    }
+
+    if (route.adapter === 'codebuddy-account') {
+      return {
+        snapshot: createBaseSnapshot({
+          ok: false,
+          kind: 'unsupported',
+          adapter: 'codebuddy-account',
+          channelName: accountName || channelName,
+          planName: 'WorkBuddy',
+          reason: 'workbuddy_account_unsupported',
+          queriedAt: ts,
+        }),
+      }
+    }
+
+    if (route.adapter === 'unsupported' || route.adapter === 'account-unsupported') {
+      return {
+        snapshot: createBaseSnapshot({
+          ok: false,
+          kind: 'unsupported',
+          adapter: route.adapter,
+          channelName,
+          reason: 'unsupported_channel',
+          queriedAt: ts,
+        }),
+      }
+    }
+
+    try {
+      if (route.adapter === 'kimi-coding-plan') {
+        const res = await fetchJson(route.quotaUrl, {
+          Authorization: `Bearer ${secret}`,
+          Accept: 'application/json',
+        })
+        if (res.status === 429) {
+          return {
+            blockedMs: parseRetryAfterMs(res.headers),
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName: 'Kimi Coding Plan', reason: 'rate_limited',
+              error: scrubQuotaText(res.text, secrets), queriedAt: ts,
+            }),
+          }
+        }
+        if (res.status === 401 || res.status === 403) {
+          return {
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName: 'Kimi Coding Plan', reason: 'auth_or_plan_mismatch',
+              error: scrubQuotaText(res.json?.error?.message || res.text, secrets), queriedAt: ts,
+            }),
+          }
+        }
+        if (!res.ok) {
+          return {
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName: 'Kimi Coding Plan', reason: 'network_error',
+              error: `HTTP ${res.status}: ${scrubQuotaText(res.text, secrets)}`, queriedAt: ts,
+            }),
+          }
+        }
+        return { snapshot: parseKimiCodingPayload(res.json, { channelName, queriedAt: ts }) }
+      }
+
+      if (route.adapter === 'zhipu-coding-plan') {
+        const [quotaRes, cardsRes] = await Promise.all([
+          fetchJson(route.quotaUrl, {
+            Authorization: secret,
+            Accept: 'application/json',
+            'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+          }),
+          fetchJson(route.resetCardsUrl, {
+            Authorization: `Bearer ${secret}`,
+            Accept: 'application/json',
+          }).catch(() => null),
+        ])
+        if (quotaRes.status === 429) {
+          return {
+            blockedMs: parseRetryAfterMs(quotaRes.headers),
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName: 'GLM Coding Plan', reason: 'rate_limited',
+              error: scrubQuotaText(quotaRes.text, secrets), queriedAt: ts,
+            }),
+          }
+        }
+        if (quotaRes.status === 401 || quotaRes.status === 403) {
+          return {
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName: 'GLM Coding Plan', reason: 'auth_or_plan_mismatch',
+              error: scrubQuotaText(quotaRes.json?.msg || quotaRes.text, secrets), queriedAt: ts,
+            }),
+          }
+        }
+        if (!quotaRes.ok) {
+          return {
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName: 'GLM Coding Plan', reason: 'network_error',
+              error: `HTTP ${quotaRes.status}: ${scrubQuotaText(quotaRes.text, secrets)}`, queriedAt: ts,
+            }),
+          }
+        }
+        const snapshot = parseZhipuCodingPayload(
+          quotaRes.json,
+          cardsRes && cardsRes.ok ? cardsRes.json : null,
+          { channelName, secrets, queriedAt: ts },
+        )
+        return {
+          blockedMs: snapshot.reason === 'rate_limited' ? DEFAULT_RATE_LIMIT_COOLDOWN_MS : 0,
+          snapshot,
+        }
+      }
+
+      if (route.adapter === 'minimax-coding-plan') {
+        const res = await fetchJson(route.quotaUrl, {
+          Authorization: `Bearer ${secret}`,
+          Accept: 'application/json',
+        })
+        if (res.status === 429) {
+          return {
+            blockedMs: parseRetryAfterMs(res.headers),
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName: 'MiniMax Coding Plan', reason: 'rate_limited',
+              error: scrubQuotaText(res.text, secrets), queriedAt: ts,
+            }),
+          }
+        }
+        if (res.status === 401 || res.status === 403) {
+          return {
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName: 'MiniMax Coding Plan', reason: 'auth_or_plan_mismatch',
+              error: scrubQuotaText(res.text, secrets), queriedAt: ts,
+            }),
+          }
+        }
+        if (!res.ok) {
+          return {
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName: 'MiniMax Coding Plan', reason: 'network_error',
+              error: `HTTP ${res.status}: ${scrubQuotaText(res.text, secrets)}`, queriedAt: ts,
+            }),
+          }
+        }
+        return { snapshot: parseMinimaxCodingPayload(res.json, { channelName, secrets, queriedAt: ts }) }
+      }
+
+      if (route.adapter === 'mindcraft-internal-antigravity') {
+        const proxyHeaders = {
+          Authorization: `Bearer ${secret}`,
+          'x-goog-api-key': secret,
+          Accept: 'application/json',
+        }
+        const proxyBase = route.proxyBase || route.quotaUrl.replace(/\/quotas$/, '')
+        const requestedModel = String(params.model || '').trim()
+        const withModelParam = (endpoint) => {
+          if (!requestedModel || !endpoint) return endpoint
+          const sep = endpoint.includes('?') ? '&' : '?'
+          return `${endpoint}${sep}model=${encodeURIComponent(requestedModel)}`
+        }
+
+        // 1) 优先依次尝试聚合配额端点（兼容 /codingplan_v1/quotas 与 /antigravity/quotas，非空 model 附带 ?model=）
+        const quotaCandidates = [...new Set([route.quotaUrl, route.fallbackQuotaUrl].filter(Boolean))]
+        for (const quotaEndpoint of quotaCandidates) {
+          const res = await fetchJson(withModelParam(quotaEndpoint), proxyHeaders).catch(() => null)
+          if (res && (res.status === 401 || res.status === 403)) {
+            return {
+              snapshot: createBaseSnapshot({
+                ok: false, kind: 'error', adapter: 'mindcraft-internal-antigravity', channelName,
+                planName: 'Antigravity Proxy', reason: 'auth_or_plan_mismatch',
+                error: scrubQuotaText(res.json?.error?.message || res.json?.error || res.text, secrets),
+                queriedAt: ts,
+              }),
+            }
+          }
+          if (res && res.ok && res.json && typeof res.json === 'object') {
+            return {
+              snapshot: parseCloudCodeQuotaPayload(res.json, {
+                adapter: 'mindcraft-internal-antigravity',
+                channelName,
+                model: requestedModel,
+                queriedAt: ts,
+              }),
+            }
+          }
+        }
+
+        // 2) 回退尝试官方 Cloud Code v1internal 透传路径（若反代侧开启了 v1internal:* 透传则自动生效）
+        const postHeaders = { ...proxyHeaders, 'Content-Type': 'application/json' }
+        const modelsRes = await fetchJson(`${proxyBase}/v1internal:fetchAvailableModels`, postHeaders, {
+          method: 'POST',
+          body: { project: 'aicode-consumers' },
+        }).catch(() => null)
+
+        if (modelsRes && (modelsRes.status === 401 || modelsRes.status === 403)) {
+          return {
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: 'mindcraft-internal-antigravity', channelName,
+              planName: 'Antigravity Proxy', reason: 'auth_or_plan_mismatch',
+              error: scrubQuotaText(modelsRes.json?.error?.message || modelsRes.json?.error || modelsRes.text, secrets),
+              queriedAt: ts,
+            }),
+          }
+        }
+        if (modelsRes && modelsRes.ok && modelsRes.json && typeof modelsRes.json === 'object') {
+          const [planRes, summaryRes] = await Promise.all([
+            fetchJson(`${proxyBase}/v1internal:loadCodeAssist`, postHeaders, {
+              method: 'POST',
+              body: {
+                metadata: { ideType: 'ANTIGRAVITY' },
+                mode: 'FULL_ELIGIBILITY_CHECK',
+                cloudaicompanionProject: 'aicode-consumers',
+              },
+            }).catch(() => null),
+            fetchJson(`${proxyBase}/v1internal:retrieveUserQuotaSummary`, postHeaders, {
+              method: 'POST',
+              body: { project: 'aicode-consumers' },
+            }).catch(() => null),
+          ])
+          const merged = {
+            ...(planRes?.ok && planRes.json && typeof planRes.json === 'object' ? planRes.json : {}),
+            ...(summaryRes?.ok && summaryRes.json && typeof summaryRes.json === 'object' ? summaryRes.json : {}),
+            ...modelsRes.json,
+          }
+          return {
+            snapshot: parseCloudCodeQuotaPayload(merged, {
+              adapter: 'mindcraft-internal-antigravity',
+              channelName,
+              model: requestedModel,
+              queriedAt: ts,
+            }),
+          }
+        }
+
+        return {
+          snapshot: createBaseSnapshot({
+            ok: false,
+            kind: 'unsupported',
+            adapter: 'mindcraft-internal-antigravity',
+            channelName,
+            planName: 'Antigravity Proxy',
+            reason: 'internal_proxy_admin_only',
+            queriedAt: ts,
+          }),
+        }
+      }
+
+      if (route.adapter === 'mindcraft-balance' || route.adapter === 'deepseek-balance' || route.adapter === 'moonshot-balance') {
+        const planNameMap = {
+          'mindcraft-balance': 'MindCraft API',
+          'deepseek-balance': 'DeepSeek API',
+          'moonshot-balance': 'Moonshot API',
+        }
+        const planName = planNameMap[route.adapter] || 'API'
+        const res = await fetchJson(route.quotaUrl, {
+          Authorization: `Bearer ${secret}`,
+          Accept: 'application/json',
+        })
+        if (res.status === 429) {
+          return {
+            blockedMs: parseRetryAfterMs(res.headers),
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName, reason: 'rate_limited',
+              error: scrubQuotaText(res.text, secrets), queriedAt: ts,
+            }),
+          }
+        }
+        if (res.status === 401 || res.status === 403) {
+          // 若在 MindCraft 根域名上配了一把 `sk-agp-` 内部反代 Key，/user/balance 会返 401
+          if (route.adapter === 'mindcraft-balance' && /^sk-agp-/i.test(secret)) {
+            return {
+              snapshot: createBaseSnapshot({
+                ok: false,
+                kind: 'unsupported',
+                adapter: 'mindcraft-internal-antigravity',
+                channelName,
+                planName: 'MindCraft Internal',
+                planTier: 'Antigravity',
+                reason: 'internal_proxy_admin_only',
+                queriedAt: ts,
+              }),
+            }
+          }
+          return {
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName, reason: 'auth_or_plan_mismatch',
+              error: scrubQuotaText(res.json?.detail || res.json?.error?.message || res.text, secrets),
+              queriedAt: ts,
+            }),
+          }
+        }
+        if (!res.ok) {
+          return {
+            snapshot: createBaseSnapshot({
+              ok: false, kind: 'error', adapter: route.adapter, channelName,
+              planName, reason: 'network_error',
+              error: `HTTP ${res.status}: ${scrubQuotaText(res.text, secrets)}`, queriedAt: ts,
+            }),
+          }
+        }
+        return {
+          snapshot: parseCashBalancePayload(res.json, {
+            adapter: route.adapter,
+            planName,
+            channelName,
+            queriedAt: ts,
+          }),
+        }
+      }
+    } catch (error) {
+      const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError'
+      return {
+        snapshot: createBaseSnapshot({
+          ok: false,
+          kind: 'error',
+          adapter: route.adapter,
+          channelName,
+          reason: 'network_error',
+          error: timedOut ? 'timeout' : scrubQuotaText(error?.message || error, secrets),
+          queriedAt: ts,
+        }),
+      }
+    }
+
+    return {
+      snapshot: createBaseSnapshot({
+        ok: false, kind: 'unsupported', adapter: 'unsupported', channelName,
+        reason: 'unsupported_channel', queriedAt: ts,
+      }),
+    }
+  }
+
+  async function queryQuota(params = {}) {
+    const {
+      provider = '',
+      authMode = 'apiKey',
+      channelId = '',
+      channelName = '',
+      baseUrl = '',
+      apiKey = '',
+      accountName = '',
+      force = false,
+    } = params
+    const secret = String(apiKey || '').trim()
+    const route = resolveQuotaRoute({
+      provider,
+      authMode,
+      baseUrl,
+      hasKey: Boolean(secret),
+    })
+
+    // 本地立即判定的静态状态不占缓存槽、不发网络
+    if (route.adapter === 'not-configured' || route.adapter === 'unsupported' || route.adapter === 'account-unsupported' || route.adapter === 'codebuddy-account') {
+      const { snapshot } = await executeUpstreamQuery(params, route)
+      return snapshot
+    }
+
+    const cacheKey = buildCacheKey({
+      provider,
+      authMode,
+      channelId,
+      baseUrl,
+      secret,
+      account: accountName,
+      adapter: route.adapter,
+      model: params.model,
+    })
+
+    const ts = now()
+    const existing = cache.get(cacheKey)
+    if (existing) {
+      if (existing.blockedUntil > ts) {
+        return {
+          ...existing.snapshot,
+          cached: true,
+          cooldownRemainingMs: existing.blockedUntil - ts,
+        }
+      }
+      const ageMs = ts - existing.fetchedAt
+      if (!force && existing.snapshot.ok && ageMs < cacheTtlMs) {
+        return { ...existing.snapshot, cached: true }
+      }
+      if (force && existing.snapshot.ok && ageMs < forceCooldownMs) {
+        return {
+          ...existing.snapshot,
+          cached: true,
+          cooldownRemainingMs: forceCooldownMs - ageMs,
+        }
+      }
+    }
+
+    if (inFlight.has(cacheKey)) {
+      return inFlight.get(cacheKey)
+    }
+
+    const task = (async () => {
+      const { snapshot, blockedMs = 0 } = await executeUpstreamQuery(params, route)
+      if (snapshot.ok || blockedMs > 0 || snapshot.reason === 'internal_proxy_admin_only') {
+        writeCache(cacheKey, provider, snapshot, blockedMs)
+      }
+      return snapshot
+    })()
+
+    return trackDedup(inFlight, cacheKey, task, timeoutMs + 2000)
+  }
+
+  return {
+    queryQuota,
+    invalidateProvider,
+    _cacheSize: () => cache.size,
+  }
+}
+
+const defaultService = createChannelQuotaService()
+
+module.exports = {
+  CLOUDCODE_PLAN_LABELS,
+  CLOUDCODE_TIER_BADGES,
+  ZHIPU_LEVEL_BADGES,
+  clampPercent,
+  createChannelQuotaService,
+  extractResetTime,
+  invalidateProviderQuotaCache: (provider) => defaultService.invalidateProvider(provider),
+  parseCashBalancePayload,
+  parseCloudCodeQuotaPayload,
+  parseKimiCodingPayload,
+  parseMinimaxCodingPayload,
+  parseZhipuCodingPayload,
+  parseZhipuResetCards,
+  queryChannelQuota: (params) => defaultService.queryQuota(params),
+  resolveQuotaRoute,
+  scrubQuotaText,
+}

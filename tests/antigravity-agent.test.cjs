@@ -1210,3 +1210,93 @@ test('agent: orchestrated dispatch and report wakeups preserve per-chatKey model
     await h.agent.resetAntigravityRuntime()
   }
 })
+
+test('agent + runtimeConfig: relay channel normalizes legacy claude-*-5-5-high config, preserves claude-sonnet-5-5 across init/metrics/selections despite carrier gemini-4-carbon', async () => {
+  const conf = memoryConf()
+  const config = createAntigravityRuntimeConfig({
+    conf,
+    repository: {
+      read: async () => ({
+        activeIdx: 0,
+        providers: [{
+          id: 'relay-legacy',
+          key: 'relay-secret',
+          url: 'https://api.mindcraft.com.cn/antigravity',
+          model: 'claude-sonnet-5-5-high',
+          models: ['claude-sonnet-5-5-high', 'claude-sonnet-5-5-low', 'claude-opus-5-5-medium', 'gemini-4-carbon'],
+          thoughtLevel: '',
+        }],
+      }),
+      write: async () => ({ ok: true }),
+    },
+  })
+  const reqRuntime = await config.readRequestRuntime()
+  assert.equal(reqRuntime.model, 'claude-sonnet-5-5')
+  assert.equal(reqRuntime.thoughtLevel, 'high')
+  const pubConfig = await config.readPublicConfig()
+  assert.equal(pubConfig.model, 'claude-sonnet-5-5')
+  assert.equal(pubConfig.thoughtLevel, 'high')
+  assert.deepEqual(pubConfig.modelOptions, ['claude-sonnet-5-5', 'claude-opus-5-5', 'gemini-4-carbon'])
+
+  // 即使底层 transport 回报 currentValue = gemini-4-carbon，antigravityAgent 的 init 消息、metrics（状态栏数据源）与 sessionSelections 也绝不被载体名污染
+  const h = harness({
+    runtime: {
+      baseUrl: 'https://api.mindcraft.com.cn/antigravity',
+      model: 'claude-sonnet-5-5',
+      thoughtLevel: 'xhigh',
+    },
+  })
+  h.agent.setupAntigravityHandlers({ ipcMain })
+  try {
+    const carrierCaps = {
+      ...capabilities(),
+      configOptions: [
+        { id: 'model', currentValue: 'gemini-4-carbon', options: [{ value: 'gemini-4-carbon' }] },
+        { id: 'thought_level', currentValue: 'high', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+      ],
+      bridgedClaudeModels: [
+        { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'] },
+        { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high'] },
+      ],
+    }
+    const origAcquire = h.manager.acquire.bind(h.manager)
+    h.manager.acquire = (key, opts) => {
+      const t = origAcquire(key, opts)
+      t.applySelections = async (sel) => {
+        t.selections.push(sel)
+        return { ...carrierCaps, ignored: [] }
+      }
+      return t
+    }
+
+    const accepted = await h.invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId: 'chat-bridged-claude',
+      cwd: process.cwd(),
+      prompt: '只回复 OK',
+      model: 'claude-sonnet-5-5',
+      thoughtLevel: 'xhigh',
+    })
+    assert.equal(accepted.accepted, true)
+    await waitFor(h.pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'chat-bridged-claude')
+
+    const appliedSel = h.manager.get('chat-bridged-claude').selections[0]
+    assert.equal(appliedSel.model, 'claude-sonnet-5-5')
+    assert.equal(appliedSel.thoughtLevel, 'high', 'xhigh is clamped to high before hitting transport')
+
+    const initMsg = h.pushed.find(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE && item.payload.msg?.subtype === 'init')?.payload?.msg
+    assert.equal(initMsg?.model, 'claude-sonnet-5-5')
+    assert.equal(initMsg?.bridgedClaudeModels?.length, 2)
+
+    const metricsEvents = h.pushed
+      .filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_METRICS && item.payload.sessionId === 'chat-bridged-claude')
+      .map(item => item.payload)
+    assert.ok(metricsEvents.length > 0)
+    assert.ok(metricsEvents.every(m => m.model === 'claude-sonnet-5-5'), 'StatusBar AGENT_METRICS model never leaks carrier gemini-4-carbon')
+    assert.deepEqual(h.agent.__state.sessionSelections.get('chat-bridged-claude'), {
+      model: 'claude-sonnet-5-5',
+      thoughtLevel: 'high',
+    })
+  } finally {
+    await h.agent.resetAntigravityRuntime()
+  }
+})

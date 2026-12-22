@@ -18,7 +18,16 @@ const {
 const { augmentEnvWithBundledRg } = require('./localSearch')
 const { DEFAULT_TURN_IDLE_TIMEOUT_MS } = require('./shared/turnIdleTimeout')
 const { createFileDerivedCache, trackDedup } = require('./shared/localDerivedCache')
-const { iterateLines } = require('./shared/jsonlScan')
+const {
+  iterateLines,
+  lineRanges,
+  parseRange,
+  rangeHas,
+  rangeHasAny,
+  rangeIsBlank,
+  scanRangesBackward,
+  scanRangesForward,
+} = require('./shared/jsonlScan')
 const { createRuntimeConf } = require('./shared/createRuntimeConf')
 const { deleteSessionRecordsByProvider, detachSessionProviderBinding, findSessionRecordByProvider, restorePanelStateFromSessionRegistry } = require('./sessionRegistry')
 const { findByProviderScan, ensureFromProviderScan, mergeRegistryFields, claimScannedProviderBinding, getOwnedProviderBinding, isOwnedProviderBinding, upsertRuntimeByProvider, setSessionTitle, deleteSession, restorePanelState, backfillUserTitlesFromPanelState } = require('./sessionRepository')
@@ -126,6 +135,7 @@ const {
 const { scanSkillsDirs } = require('./shared/skills/scanner')
 const { createCliExecutor } = require('./shared/cliExecutor')
 const { channelModelOptions, probeChannel, resolveProbeTarget } = require('./shared/channelProbe')
+const { queryChannelQuota } = require('./shared/channelQuota')
 
 // ---- CodeX Config IPC (extracted, R09) ----
 const { registerCodexLeafIpcs } = require('./codex/index');
@@ -745,6 +755,8 @@ function listCodexJsonlFilesCached(treeSignature = null) {
 function clearCodexJsonlCaches() {
   jsonlLineCache.clear()
   _metricsAggregateCache.clear()
+  _codexTranscriptStates.clear()
+  _codexTranscriptScans.clear()
   codexSessionSummaryCache.clear()
   _codexScanByCwdCache.clear()
   codexJsonlScanCache.root = ''
@@ -925,6 +937,179 @@ function readJsonlTailLines(filePath, maxLines = 80) {
   } catch (_) { return [] }
 }
 
+function isBlankCodexBuffer(buf, start = 0, end = buf.length) {
+  for (let i = start; i < end; i += 1) {
+    if (buf[i] > 0x20) return false
+  }
+  return true
+}
+
+function assembleCodexTailLineBuffer(part, carryParts) {
+  if (!carryParts.length) return Buffer.from(part)
+  if (part.length > 0) carryParts.push(Buffer.from(part))
+  const total = carryParts.reduce((sum, item) => sum + item.length, 0)
+  const out = Buffer.allocUnsafe(total)
+  let offset = 0
+  for (let idx = carryParts.length - 1; idx >= 0; idx -= 1) {
+    const seg = carryParts[idx]
+    seg.copy(out, offset)
+    offset += seg.length
+  }
+  carryParts.length = 0
+  return out
+}
+
+function peekCodexTailLineHead(part, carryParts, scratch) {
+  const maxLen = scratch.length
+  if (!carryParts.length || part.length >= maxLen) {
+    return part.subarray(0, Math.min(part.length, maxLen))
+  }
+  let written = 0
+  if (part.length > 0) {
+    part.copy(scratch, 0, 0, part.length)
+    written = part.length
+  }
+  for (let idx = carryParts.length - 1; idx >= 0 && written < maxLen; idx -= 1) {
+    const seg = carryParts[idx]
+    const take = Math.min(seg.length, maxLen - written)
+    if (take > 0) {
+      seg.copy(scratch, written, 0, take)
+      written += take
+    }
+  }
+  return scratch.subarray(0, written)
+}
+
+function createCodexBackwardTailLineCursor(filePath, chunkSize = 64 * 1024, { shouldSkipBuffer = null } = {}) {
+  const fd = fs.openSync(filePath, 'r')
+  const fileSize = fs.fstatSync(fd).size
+  let pos = fileSize
+  let closed = false
+  const carryParts = []
+  let carryBytes = 0
+  let pendingNewestFirst = []
+  const headScratch = Buffer.allocUnsafe(512)
+
+  function close() {
+    if (closed) return
+    closed = true
+    try { fs.closeSync(fd) } catch (_) {}
+  }
+
+  function finalizeSegment(part) {
+    const totalLen = part.length + carryBytes
+    if (totalLen <= 0) {
+      carryParts.length = 0
+      carryBytes = 0
+      return { skipped: false, buf: null }
+    }
+    if (shouldSkipBuffer && totalLen >= 2048) {
+      const headView = peekCodexTailLineHead(part, carryParts, headScratch)
+      if (shouldSkipBuffer(headView, totalLen)) {
+        carryParts.length = 0
+        carryBytes = 0
+        return { skipped: true, buf: null }
+      }
+    }
+    if (!carryParts.length) {
+      return {
+        skipped: false,
+        buf: isBlankCodexBuffer(part) ? null : Buffer.from(part),
+      }
+    }
+    const merged = assembleCodexTailLineBuffer(part, carryParts)
+    carryBytes = 0
+    return {
+      skipped: false,
+      buf: merged.length > 0 && !isBlankCodexBuffer(merged) ? merged : null,
+    }
+  }
+
+  /** 继续向文件头方向读取最多 batchCount 条有效非空白行（按旧 → 新顺序返回），不重读已扫过的尾部字节 */
+  function readOlderBatch(batchCount) {
+    const target = Math.max(1, batchCount)
+    const rawLimit = target * 4
+    let rawLinesSeen = 0
+    const outNewestFirst = []
+    while (pendingNewestFirst.length > 0 && outNewestFirst.length < target) {
+      outNewestFirst.push(pendingNewestFirst.shift())
+      rawLinesSeen += 1
+    }
+    while (pos > 0 && outNewestFirst.length < target && rawLinesSeen < rawLimit) {
+      const toRead = Math.min(chunkSize, pos)
+      pos -= toRead
+      const buf = Buffer.allocUnsafe(toRead)
+      const bytesRead = fs.readSync(fd, buf, 0, toRead, pos)
+      if (bytesRead <= 0) break
+
+      let end = bytesRead
+      for (let i = bytesRead - 1; i >= 0; i--) {
+        if (buf[i] !== 0x0a) continue
+        const part = buf.subarray(i + 1, end)
+        const { skipped, buf: lineBuf } = finalizeSegment(part)
+        end = i
+        if (skipped) {
+          rawLinesSeen += 1
+          continue
+        }
+        if (lineBuf) {
+          rawLinesSeen += 1
+          if (outNewestFirst.length < target) outNewestFirst.push(lineBuf)
+          else pendingNewestFirst.push(lineBuf)
+        }
+      }
+      if (end > 0) {
+        const prefix = Buffer.from(buf.subarray(0, end))
+        carryParts.push(prefix)
+        carryBytes += prefix.length
+      }
+    }
+
+    if (pos <= 0 && carryParts.length > 0) {
+      const { buf: lineBuf } = finalizeSegment(Buffer.alloc(0))
+      if (lineBuf) {
+        rawLinesSeen += 1
+        if (outNewestFirst.length < target) outNewestFirst.push(lineBuf)
+        else pendingNewestFirst.push(lineBuf)
+      }
+    }
+
+    // 探测是否还有更早的非空有效行，用于精确计算 hasMore
+    if (pendingNewestFirst.length === 0 && pos > 0) {
+      while (pos > 0 && pendingNewestFirst.length === 0) {
+        const toRead = Math.min(chunkSize, pos)
+        pos -= toRead
+        const buf = Buffer.allocUnsafe(toRead)
+        const bytesRead = fs.readSync(fd, buf, 0, toRead, pos)
+        if (bytesRead <= 0) break
+        let end = bytesRead
+        for (let i = bytesRead - 1; i >= 0; i--) {
+          if (buf[i] !== 0x0a) continue
+          const part = buf.subarray(i + 1, end)
+          const { buf: lineBuf } = finalizeSegment(part)
+          end = i
+          if (lineBuf) pendingNewestFirst.push(lineBuf)
+        }
+        if (end > 0) {
+          const prefix = Buffer.from(buf.subarray(0, end))
+          carryParts.push(prefix)
+          carryBytes += prefix.length
+        }
+      }
+      if (pos <= 0 && carryParts.length > 0) {
+        const { buf: lineBuf } = finalizeSegment(Buffer.alloc(0))
+        if (lineBuf) pendingNewestFirst.push(lineBuf)
+      }
+    }
+
+    const lines = outNewestFirst.reverse().map(line => line.toString('utf8').replace(/^\uFEFF/, ''))
+    const hasMore = pendingNewestFirst.length > 0 || pos > 0
+    return { lines, rawLinesSeen, hasMore, fileSize }
+  }
+
+  return { readOlderBatch, close, fileSize }
+}
+
 function readJsonlPageLinesFromTail(filePath, page = 0, pageSize = 60) {
   const safePage = Math.max(0, Number(page) || 0)
   const safePageSize = Math.max(1, Math.min(1000, Number(pageSize) || 60))
@@ -940,7 +1125,7 @@ function readJsonlPageLinesFromTail(filePath, page = 0, pageSize = 60) {
     fd = fs.openSync(filePath, 'r')
     fileSize = fs.fstatSync(fd).size
     let pos = fileSize
-    let carry = Buffer.alloc(0)
+    const carryParts = []
 
     while (pos > 0 && linesNewestFirst.length < maxLinesToRead) {
       const toRead = Math.min(chunkSize, pos)
@@ -953,22 +1138,30 @@ function readJsonlPageLinesFromTail(filePath, page = 0, pageSize = 60) {
       for (let i = bytesRead - 1; i >= 0; i--) {
         if (buf[i] !== 0x0a) continue
         const part = buf.subarray(i + 1, end)
-        const lineBuf = carry.length ? Buffer.concat([part, carry]) : part
-        if (lineBuf.length > 0 && lineBuf.toString('utf8').trim()) {
-          linesNewestFirst.push(lineBuf)
-          if (linesNewestFirst.length >= maxLinesToRead) break
+        if (!carryParts.length) {
+          if (part.length > 0 && !isBlankCodexBuffer(part)) {
+            linesNewestFirst.push(Buffer.from(part))
+            if (linesNewestFirst.length >= maxLinesToRead) break
+          }
+        } else {
+          const lineBuf = assembleCodexTailLineBuffer(part, carryParts)
+          if (lineBuf.length > 0 && !isBlankCodexBuffer(lineBuf)) {
+            linesNewestFirst.push(lineBuf)
+            if (linesNewestFirst.length >= maxLinesToRead) break
+          }
         }
-        carry = Buffer.alloc(0)
         end = i
       }
       if (end > 0 && linesNewestFirst.length < maxLinesToRead) {
-        const prefix = buf.subarray(0, end)
-        carry = carry.length ? Buffer.concat([prefix, carry]) : Buffer.from(prefix)
+        carryParts.push(Buffer.from(buf.subarray(0, end)))
       }
     }
 
-    if (carry.length > 0 && linesNewestFirst.length < maxLinesToRead && carry.toString('utf8').trim()) {
-      linesNewestFirst.push(carry)
+    if (carryParts.length > 0 && linesNewestFirst.length < maxLinesToRead) {
+      const lineBuf = assembleCodexTailLineBuffer(Buffer.alloc(0), carryParts)
+      if (lineBuf.length > 0 && !isBlankCodexBuffer(lineBuf)) {
+        linesNewestFirst.push(lineBuf)
+      }
     }
 
     const pageLinesNewestFirst = linesNewestFirst.slice(newestToSkip, newestToSkip + safePageSize)
@@ -1282,7 +1475,509 @@ function buildCodexMetricsFromTokenCountPayload(payload = {}, {
   }
 }
 
-/** 从 Codex 会话 JSONL 文件解析完整指标：tokens、cost、duration、context */
+// ==================== Codex 转录尾部 + 增量游标状态 ====================
+//
+// 状态登记（对齐 docs/token-metrics-contract.md §8.3 缓存六要素）：
+//   owner   codexAgent
+//   key     rollout 转录文件路径；签名 = size + mtimeMs
+//   真值    官方 ~/.codex/sessions rollout JSONL（只追加）。文件变小，或大小不变但 mtime 变化 → 丢弃重建
+//   内容    已处理字节偏移 offset + 最后一轮/上下文标量累加器；不保留任何转录行文本
+//   并发    trackDedup(_codexTranscriptScans, filePath, promise, 0) 单飞排队
+//   上限    最多 500 个文件，超限整体清空（下次访问从尾部重建）；回看上限 64 MB
+const CODEX_TRANSCRIPT_STATE_LIMIT = 500
+const CODEX_METRICS_LOOKBACK_BYTES = 64 * 1024 * 1024
+const CODEX_NO_USER_LOOKBACK_BYTES = 8 * 1024 * 1024
+const CODEX_SCAN_GUARD_ROUNDS = 8
+const CODEX_METRIC_TOP_TYPES = new Set(['event_msg', 'turn_context', 'session_meta'])
+const CODEX_METRIC_EVENT_TOKENS = ['"token_count"', '"user_message"', '"task_started"', '"task_complete"']
+const CODEX_METRIC_ANY_TOKENS = ['"token_count"', '"user_message"', '"task_started"', '"task_complete"', '"turn_context"', '"session_meta"']
+
+const _codexTranscriptStates = new Map() // filePath -> { size, mtimeMs, offset, sawLine, acc }
+const _codexTranscriptScans = new Map()  // filePath -> Promise
+
+function peekCodexTopLevelType(buf, s, e) {
+  if (e - s < 1024) return null
+  const limit = Math.min(e, s + 384)
+  let i = s
+  while (i < limit && buf[i] <= 0x20) i += 1
+  if (i >= limit || buf[i] !== 0x7b) return null
+  i += 1
+  while (i < limit) {
+    while (i < limit && (buf[i] <= 0x20 || buf[i] === 0x2c)) i += 1
+    if (i >= limit || buf[i] !== 0x22) return null
+    i += 1
+    const keyStart = i
+    let keyEscaped = false
+    while (i < limit) {
+      const b = buf[i]
+      if (b === 0x5c) { keyEscaped = true; i += 2; continue }
+      if (b === 0x22) break
+      i += 1
+    }
+    if (i >= limit) return null
+    const keyEnd = i
+    i += 1
+    while (i < limit && buf[i] <= 0x20) i += 1
+    if (i >= limit || buf[i] !== 0x3a) return null
+    i += 1
+    while (i < limit && buf[i] <= 0x20) i += 1
+    if (i >= limit) return null
+
+    const isTypeKey = !keyEscaped
+      && keyEnd - keyStart === 4
+      && buf[keyStart] === 0x74
+      && buf[keyStart + 1] === 0x79
+      && buf[keyStart + 2] === 0x70
+      && buf[keyStart + 3] === 0x65
+    const valFirst = buf[i]
+    if (isTypeKey) {
+      if (valFirst !== 0x22) return null
+      i += 1
+      const valStart = i
+      while (i < limit) {
+        const b = buf[i]
+        if (b === 0x5c) return null
+        if (b === 0x22) return buf.toString('utf8', valStart, i)
+        i += 1
+      }
+      return null
+    }
+    if (valFirst === 0x7b || valFirst === 0x5b) return null
+    if (valFirst === 0x22) {
+      i += 1
+      while (i < limit) {
+        const b = buf[i]
+        if (b === 0x5c) { i += 2; continue }
+        if (b === 0x22) { i += 1; break }
+        i += 1
+      }
+    } else {
+      while (i < limit) {
+        const b = buf[i]
+        if (b === 0x2c || b === 0x7d || b <= 0x20) break
+        i += 1
+      }
+    }
+  }
+  return null
+}
+
+function isCodexMetricRowRange(buf, s, e) {
+  const topType = peekCodexTopLevelType(buf, s, e)
+  if (topType !== null) {
+    if (!CODEX_METRIC_TOP_TYPES.has(topType)) return false
+    if (topType === 'event_msg') {
+      const headEnd = Math.min(e, s + 420)
+      if (rangeHas(buf, s, headEnd, '"payload":{"type":"')) {
+        return rangeHasAny(buf, s, headEnd, CODEX_METRIC_EVENT_TOKENS)
+      }
+      return rangeHasAny(buf, s, e, CODEX_METRIC_EVENT_TOKENS)
+    }
+    return true
+  }
+  return rangeHasAny(buf, s, e, CODEX_METRIC_ANY_TOKENS) || !rangeHas(buf, s, e, '"type":"')
+}
+
+function createCodexTranscriptMetricsAccumulator({ initialModel = '', initialCwd = '' } = {}) {
+  const st = {
+    fileModel: initialModel || '',
+    fileCwd: initialCwd || '',
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+    contextUsage: 0,
+    contextWindow: 0,
+    lastTurnDurationMs: 0,
+    cumulativeInputTokens: 0,
+    cumulativeOutputTokens: 0,
+    cumulativeCacheReadTokens: 0,
+    cumulativeCacheCreationTokens: 0,
+    turnStartInputTokens: 0,
+    turnStartOutputTokens: 0,
+    turnStartCacheReadTokens: 0,
+    turnStartCacheCreationTokens: 0,
+    lastUserTs: null,
+    prevCumulativeInput: 0,
+    prevCumulativeOutput: 0,
+    pendingInput: 0,
+    pendingOutput: 0,
+    pendingTokenTs: null,
+    hasPendingTurn: false,
+    turnSpeedOutputTokens: 0,
+    turnSpeedDurationMs: 0,
+  }
+
+  function settleTurnSpeed() {
+    if (!st.hasPendingTurn || !st.lastUserTs || !st.pendingTokenTs) return
+    const interval = st.pendingTokenTs - st.lastUserTs
+    if (interval > 0) {
+      st.turnSpeedOutputTokens = Math.max(0, st.pendingOutput - st.prevCumulativeOutput)
+      st.turnSpeedDurationMs = interval
+    }
+    st.prevCumulativeInput = st.pendingInput
+    st.prevCumulativeOutput = st.pendingOutput
+    st.lastUserTs = null
+    st.pendingTokenTs = null
+    st.hasPendingTurn = false
+  }
+
+  /** 用最后一轮起点之前最近一条 token_count 初始化累计基线（无需从第 0 字节正扫整份百兆文件） */
+  function seedPriorTokenCount(row) {
+    if (!row || row.type !== 'event_msg' || row.payload?.type !== 'token_count') return
+    const info = row.payload.info || {}
+    const total = info.total_token_usage || {}
+    st.cumulativeInputTokens = toNonNegativeNumber(total.input_tokens, 0)
+    st.cumulativeOutputTokens = toNonNegativeNumber(total.output_tokens, 0)
+    st.cumulativeCacheReadTokens = toNonNegativeNumber(total.cached_input_tokens, 0)
+    st.cumulativeCacheCreationTokens = toNonNegativeNumber(total.cache_creation_input_tokens, 0)
+    st.turnStartInputTokens = st.cumulativeInputTokens
+    st.turnStartOutputTokens = st.cumulativeOutputTokens
+    st.turnStartCacheReadTokens = st.cumulativeCacheReadTokens
+    st.turnStartCacheCreationTokens = st.cumulativeCacheCreationTokens
+    st.prevCumulativeInput = st.cumulativeInputTokens
+    st.prevCumulativeOutput = st.cumulativeOutputTokens
+    st.contextUsage = pickCodexContextUsage(info, row.payload) || st.contextUsage
+    st.contextWindow = pickCodexContextWindow(info, row.payload, st.contextWindow)
+  }
+
+  function pushParsed(row) {
+    if (!row) return
+    const parsedTs = Date.parse(row.timestamp || '')
+    const ts = Number.isNaN(parsedTs) ? null : parsedTs
+
+    if (row.type === 'event_msg' && row.payload?.type === 'task_started') {
+      st.contextWindow = pickCodexContextWindow({}, row.payload, st.contextWindow)
+      return
+    }
+    if (row.type === 'turn_context') {
+      if (row.payload?.model && !st.fileModel) st.fileModel = row.payload.model
+      if (row.payload?.cwd && !st.fileCwd) st.fileCwd = row.payload.cwd
+      return
+    }
+    if (row.type === 'session_meta') {
+      if (row.payload?.model && !st.fileModel) st.fileModel = row.payload.model
+      if (row.payload?.cwd && !st.fileCwd) st.fileCwd = row.payload.cwd
+      return
+    }
+    if (row.type === 'event_msg' && row.payload?.type === 'user_message') {
+      settleTurnSpeed()
+      st.lastUserTs = ts
+      st.turnStartInputTokens = st.cumulativeInputTokens
+      st.turnStartOutputTokens = st.cumulativeOutputTokens
+      st.turnStartCacheReadTokens = st.cumulativeCacheReadTokens
+      st.turnStartCacheCreationTokens = st.cumulativeCacheCreationTokens
+      return
+    }
+    if (row.type === 'event_msg' && row.payload?.type === 'token_count') {
+      const info = row.payload.info || {}
+      const total = info.total_token_usage || {}
+      const last = info.last_token_usage || {}
+      const nextCumulativeInput = toNonNegativeNumber(total.input_tokens, st.cumulativeInputTokens)
+      const nextCumulativeOutput = toNonNegativeNumber(total.output_tokens, st.cumulativeOutputTokens)
+      const nextCumulativeCacheRead = toNonNegativeNumber(total.cached_input_tokens, st.cumulativeCacheReadTokens)
+      const nextCumulativeCacheCreation = toNonNegativeNumber(total.cache_creation_input_tokens, st.cumulativeCacheCreationTokens)
+
+      const hasTotal = hasCodexUsageFields(total)
+      const rawTurnInput = hasTotal
+        ? Math.max(0, nextCumulativeInput - st.turnStartInputTokens)
+        : pickCodexTurnTokenValue(last.input_tokens, null, st.inputTokens)
+      st.outputTokens = hasTotal
+        ? Math.max(0, nextCumulativeOutput - st.turnStartOutputTokens)
+        : pickCodexTurnTokenValue(last.output_tokens, null, st.outputTokens)
+      st.cacheReadTokens = hasTotal
+        ? Math.max(0, nextCumulativeCacheRead - st.turnStartCacheReadTokens)
+        : pickCodexTurnTokenValue(last.cached_input_tokens, null, st.cacheReadTokens)
+      st.cacheCreationTokens = hasTotal
+        ? Math.max(0, nextCumulativeCacheCreation - st.turnStartCacheCreationTokens)
+        : pickCodexTurnTokenValue(last.cache_creation_input_tokens, null, st.cacheCreationTokens)
+      st.inputTokens = Math.max(0, rawTurnInput - st.cacheReadTokens) + st.cacheCreationTokens
+      st.cumulativeInputTokens = nextCumulativeInput
+      st.cumulativeOutputTokens = nextCumulativeOutput
+      st.cumulativeCacheReadTokens = nextCumulativeCacheRead
+      st.cumulativeCacheCreationTokens = nextCumulativeCacheCreation
+      if (st.lastUserTs && ts) st.lastTurnDurationMs = Math.max(0, ts - st.lastUserTs)
+      st.contextUsage = pickCodexContextUsage(info, row.payload) || st.contextUsage
+      st.contextWindow = pickCodexContextWindow(info, row.payload, st.contextWindow)
+
+      st.pendingInput = Number(total.input_tokens) || st.pendingInput || 0
+      st.pendingOutput = Number(total.output_tokens) || st.pendingOutput || 0
+      st.pendingTokenTs = ts || st.pendingTokenTs
+      st.hasPendingTurn = true
+    }
+  }
+
+  function snapshot({ overrideModel = '', fallbackCwd = '', configuredContextWindow = 0 } = {}) {
+    const resolvedModel = overrideModel || st.fileModel || ''
+    const resolvedCwd = fallbackCwd || st.fileCwd || ''
+    const resolvedWindow = st.contextWindow
+      || toPositiveNumber(configuredContextWindow, getCodexContextWindowForModel(resolvedModel))
+
+    let speedOutTokens = st.turnSpeedOutputTokens
+    let speedDurationMs = st.turnSpeedDurationMs
+    if (st.hasPendingTurn && st.lastUserTs && st.pendingTokenTs && st.pendingTokenTs > st.lastUserTs) {
+      speedOutTokens = Math.max(0, st.pendingOutput - st.prevCumulativeOutput)
+      speedDurationMs = st.pendingTokenTs - st.lastUserTs
+    }
+    const speedSec = speedDurationMs / 1000
+
+    return {
+      cwd: resolvedCwd,
+      result: {
+        model: resolvedModel,
+        costUsd: estimateCodexCostUsd(st.inputTokens, st.outputTokens, st.cacheReadTokens),
+        inputTokens: st.inputTokens,
+        outputTokens: st.outputTokens,
+        cacheReadTokens: st.cacheReadTokens,
+        cacheCreationTokens: st.cacheCreationTokens,
+        contextUsage: st.contextUsage,
+        contextWindow: resolvedWindow,
+        contextSource: st.contextUsage > 0 ? 'system-context' : '',
+        durationMs: st.lastTurnDurationMs,
+        speedOutputPerSec: speedSec > 0 ? Math.round(speedOutTokens / speedSec) : 0,
+      },
+    }
+  }
+
+  return { st, seedPriorTokenCount, pushParsed, snapshot }
+}
+
+function statCodexTranscript(filePath) {
+  try {
+    const st = fs.statSync(filePath)
+    return { size: st.size, mtimeMs: st.mtimeMs }
+  } catch (_) {
+    return null
+  }
+}
+
+function codexTranscriptStateIsStale(state, sig) {
+  return sig.size < state.offset || (sig.size === state.size && sig.mtimeMs !== state.mtimeMs)
+}
+
+/**
+ * 反向尾部扫描定位：
+ *   1) 最后一条 token_count 所属轮次的起点 user_message（turnStartOffset）；
+ *   2) 该 user_message 之前最近的一条 token_count（priorTokenCountRow，提供精确累计基线）。
+ * 最多回看 64 MB；命中即停（对 116 MB rollout 通常只需读尾部 256 KB ~ 1 MB）。
+ */
+async function findCodexLatestTurnRegion(filePath, fileSize) {
+  let sawLatestTokenCount = false
+  let latestTokenCountOffset = -1
+  let latestTokenHasTotal = false
+  let latestTaskStartedOffset = -1
+  let latestContextUsage = 0
+  let latestContextWindow = 0
+  let latestModel = ''
+  let latestCwd = ''
+  let sawCurrentTurnTaskStarted = false
+  let foundTurnStart = false
+  let turnStartOffset = 0
+  let priorTokenCountRow = null
+  let sawAnyLine = false
+
+  await scanRangesBackward(filePath, (buf, from, to, absFrom) => {
+    const ranges = [...lineRanges(buf, from, to)]
+    for (let i = ranges.length - 1; i >= 0; i -= 1) {
+      const [s, e] = ranges[i]
+      if (!sawAnyLine && !rangeIsBlank(buf, s, e)) sawAnyLine = true
+      if (!isCodexMetricRowRange(buf, s, e)) continue
+      const row = parseRange(buf, s, e)
+      if (!row) continue
+
+      if ((row.type === 'turn_context' || row.type === 'session_meta') && row.payload) {
+        if (!latestModel && row.payload.model) latestModel = row.payload.model
+        if (!latestCwd && row.payload.cwd) latestCwd = row.payload.cwd
+        continue
+      }
+      if (row.type !== 'event_msg') continue
+
+      const pType = row.payload?.type
+      const rowOffset = absFrom + (s - from)
+      if (pType === 'task_started') {
+        if (!latestContextWindow) latestContextWindow = pickCodexContextWindow({}, row.payload, 0)
+        if (sawLatestTokenCount && !foundTurnStart) {
+          if (!sawCurrentTurnTaskStarted) {
+            sawCurrentTurnTaskStarted = true
+            latestTaskStartedOffset = rowOffset
+          } else {
+            // 已越过当前轮 task_started 又遇到上一轮 task_started 且无 user_message（codex exec 模式）
+            return false
+          }
+        }
+      } else if (pType === 'task_complete') {
+        if (sawLatestTokenCount && !foundTurnStart && sawCurrentTurnTaskStarted) {
+          // 已越过当前轮 task_started 又遇到上一轮 task_complete 且无 user_message（codex exec 模式）
+          return false
+        }
+      } else if (pType === 'token_count') {
+        const info = row.payload?.info || {}
+        const totalUsage = info.total_token_usage || {}
+        const lastUsage = info.last_token_usage || {}
+        const hasTotal = hasCodexUsageFields(totalUsage)
+        const hasUsage = hasTotal || hasCodexUsageFields(lastUsage)
+        if (!latestContextUsage) latestContextUsage = pickCodexContextUsage(info, row.payload) || 0
+        if (!latestContextWindow) latestContextWindow = pickCodexContextWindow(info, row.payload, 0)
+
+        if (!foundTurnStart) {
+          if (!sawLatestTokenCount) {
+            if (hasUsage || latestTokenCountOffset < 0) {
+              latestTokenCountOffset = rowOffset
+              latestTokenHasTotal = hasTotal
+            }
+            if (hasUsage) sawLatestTokenCount = true
+          } else if (sawCurrentTurnTaskStarted) {
+            // 已越过当前轮 task_started 又遇到上一轮 token_count 且无 user_message（codex exec 模式）
+            return false
+          }
+        } else if (hasUsage) {
+          priorTokenCountRow = row
+          return false
+        }
+      } else if (pType === 'user_message' && sawLatestTokenCount && !foundTurnStart) {
+        foundTurnStart = true
+        turnStartOffset = rowOffset
+      }
+    }
+
+    if (!foundTurnStart && sawLatestTokenCount && latestTokenCountOffset >= 0) {
+      if ((latestTokenCountOffset - absFrom) >= CODEX_NO_USER_LOOKBACK_BYTES) {
+        return false
+      }
+    }
+    return true
+  }, { startOffset: Math.max(0, fileSize - CODEX_METRICS_LOOKBACK_BYTES) })
+
+  if (!foundTurnStart) {
+    if (latestTokenCountOffset >= 0) {
+      turnStartOffset = latestTokenHasTotal
+        ? latestTokenCountOffset
+        : (latestTaskStartedOffset >= 0 ? latestTaskStartedOffset : Math.max(0, fileSize - 256 * 1024))
+    } else {
+      turnStartOffset = Math.max(0, fileSize - 256 * 1024)
+    }
+  }
+  return {
+    turnStartOffset,
+    priorTokenCountRow,
+    sawAnyLine,
+    latestContextUsage,
+    latestContextWindow,
+    latestModel,
+    latestCwd,
+  }
+}
+
+function readCodexHeadModelAndCwd(filePath) {
+  let headModel = ''
+  let headCwd = ''
+  let sawHeadLine = false
+  const headLines = readJsonlHeadLines(filePath, 20)
+  for (const line of headLines) {
+    if (line.trim()) sawHeadLine = true
+    const row = safeJsonParse(line)
+    if (!row) continue
+    if ((row.type === 'session_meta' || row.type === 'turn_context') && row.payload) {
+      if (!headModel && row.payload.model) headModel = row.payload.model
+      if (!headCwd && row.payload.cwd) headCwd = row.payload.cwd
+    }
+    if (headModel && headCwd) break
+  }
+  return { headModel, headCwd, sawHeadLine }
+}
+
+async function feedCodexTranscriptState(filePath, state, toOffset) {
+  const scan = await scanRangesForward(filePath, state.offset, (buf, s, e) => {
+    if (!state.sawLine) {
+      if (rangeIsBlank(buf, s, e)) return
+      state.sawLine = true
+    }
+    if (!isCodexMetricRowRange(buf, s, e)) return
+    const row = parseRange(buf, s, e)
+    if (row) state.acc.pushParsed(row)
+  }, { toOffset })
+  state.offset = scan.offset
+  return scan
+}
+
+async function initCodexTranscriptState(filePath, state, sig) {
+  try {
+    const { headModel, headCwd, sawHeadLine } = readCodexHeadModelAndCwd(filePath)
+    if (headModel) state.acc.st.fileModel = headModel
+    if (headCwd) state.acc.st.fileCwd = headCwd
+    if (sawHeadLine) state.sawLine = true
+
+    const region = await findCodexLatestTurnRegion(filePath, sig.size)
+    if (region.sawAnyLine) state.sawLine = true
+    if (!state.acc.st.fileModel && region.latestModel) state.acc.st.fileModel = region.latestModel
+    if (!state.acc.st.fileCwd && region.latestCwd) state.acc.st.fileCwd = region.latestCwd
+    if (region.latestContextUsage > 0) state.acc.st.contextUsage = region.latestContextUsage
+    if (region.latestContextWindow > 0) state.acc.st.contextWindow = region.latestContextWindow
+    if (region.priorTokenCountRow) {
+      state.acc.seedPriorTokenCount(region.priorTokenCountRow)
+    }
+    state.offset = region.turnStartOffset
+    await feedCodexTranscriptState(filePath, state, sig.size)
+    state.size = sig.size
+    state.mtimeMs = sig.mtimeMs
+  } catch (_) {
+    if (_codexTranscriptStates.get(filePath) === state) _codexTranscriptStates.delete(filePath)
+  }
+}
+
+async function appendCodexTranscriptState(filePath, state, sig) {
+  try {
+    await feedCodexTranscriptState(filePath, state, sig.size)
+    state.size = sig.size
+    state.mtimeMs = sig.mtimeMs
+  } catch (_) {
+    if (_codexTranscriptStates.get(filePath) === state) _codexTranscriptStates.delete(filePath)
+  }
+}
+
+async function ensureCodexTranscriptState(filePath) {
+  for (let round = 0; round < CODEX_SCAN_GUARD_ROUNDS; round += 1) {
+    const sig = statCodexTranscript(filePath)
+    if (!sig) {
+      _codexTranscriptStates.delete(filePath)
+      return null
+    }
+    let state = _codexTranscriptStates.get(filePath)
+    if (state && codexTranscriptStateIsStale(state, sig)) {
+      _codexTranscriptStates.delete(filePath)
+      state = null
+    }
+    const pending = _codexTranscriptScans.get(filePath)
+    if (pending) {
+      try { await pending } catch (_) {}
+      continue
+    }
+    if (!state) {
+      if (_codexTranscriptStates.size >= CODEX_TRANSCRIPT_STATE_LIMIT) _codexTranscriptStates.clear()
+      state = {
+        size: sig.size,
+        mtimeMs: sig.mtimeMs,
+        offset: sig.size,
+        sawLine: false,
+        acc: createCodexTranscriptMetricsAccumulator(),
+      }
+      _codexTranscriptStates.set(filePath, state)
+      await trackDedup(_codexTranscriptScans, filePath, initCodexTranscriptState(filePath, state, sig), 0)
+      continue
+    }
+    const unchanged = sig.size === state.size && sig.mtimeMs === state.mtimeMs
+    if (state.offset < sig.size && !unchanged) {
+      await trackDedup(_codexTranscriptScans, filePath, appendCodexTranscriptState(filePath, state, sig), 0)
+      continue
+    }
+    state.size = sig.size
+    state.mtimeMs = sig.mtimeMs
+    return state
+  }
+  return _codexTranscriptStates.get(filePath) || null
+}
+
+/** 从 Codex 会话 JSONL 文件解析完整指标：tokens、cost、duration、context（尾部反向定位 + 字节偏移增量游标） */
 // P1-4：级联 async — getGitInfo 已异步化
 // NOTE: Transcript/session aggregate helper only. Valid for history restore, diagnostics,
 // and session context refresh. Its aggregate token totals must never be used as StatusBar
@@ -1295,169 +1990,30 @@ async function getCodexSessionMetricsByFile(filePath, model = '', fallbackCwd = 
     if (cachedAggregate !== null) {
       perfCount('codex-metrics.aggregate-cache-hit')
       const gitInfo = await getGitInfo(cachedAggregate.cwd || fallbackCwd || '', { forceRefresh: forceGitRefresh })
+      const effectiveModel = model || cachedAggregate.result.model || ''
+      const effectiveWindow = cachedAggregate.result.contextWindow
+        || toPositiveNumber(configuredContextWindow, getCodexContextWindowForModel(effectiveModel))
       return {
         ...cachedAggregate.result,
+        model: effectiveModel,
+        contextWindow: effectiveWindow,
         gitBranch: gitInfo?.branch || '',
         gitChanges: gitInfo?.changes || 0,
       }
     }
     perfCount('codex-metrics.aggregate-cache-miss')
 
-    let inputTokens = 0
-    let outputTokens = 0
-    let cacheReadTokens = 0
-    let cacheCreationTokens = 0
-    let contextUsage = 0
-    let contextWindow = 0
-    let cwd = fallbackCwd || ''
-    let firstTimestamp = null
-    let lastTimestamp = null
-    let lastTurnDurationMs = 0
-    let cumulativeInputTokens = 0
-    let cumulativeOutputTokens = 0
-    let cumulativeCacheReadTokens = 0
-    let cumulativeCacheCreationTokens = 0
-    let turnStartInputTokens = 0
-    let turnStartOutputTokens = 0
-    let turnStartCacheReadTokens = 0
-    let turnStartCacheCreationTokens = 0
+    const state = await ensureCodexTranscriptState(filePath)
+    if (!state || !state.sawLine) return null
 
-    // 速度计算（仿 claudeMetrics.getSpeedMetrics，按 turn 配对 user→token_count）
-    let lastUserTs = null
-    let prevCumulativeInput = 0
-    let prevCumulativeOutput = 0
-    let pendingInput = 0
-    let pendingOutput = 0
-    let pendingTokenTs = null
-    let hasPendingTurn = false
-    let totalSpeedInputTokens = 0
-    let totalSpeedOutputTokens = 0
-    let totalSpeedDurationMs = 0
-
-    const settleCodexTurn = () => {
-      if (!hasPendingTurn || !lastUserTs || !pendingTokenTs) return
-      const interval = pendingTokenTs - lastUserTs
-      if (interval > 0) {
-        totalSpeedInputTokens += Math.max(0, pendingInput - prevCumulativeInput)
-        totalSpeedOutputTokens += Math.max(0, pendingOutput - prevCumulativeOutput)
-        totalSpeedDurationMs += interval
-      }
-      prevCumulativeInput = pendingInput
-      prevCumulativeOutput = pendingOutput
-      lastUserTs = null
-      pendingTokenTs = null
-      hasPendingTurn = false
-    }
-
-    let lineCount = 0
-    // 流式逐行读取：不把整份 rollout 放进行数组（最大的 rollout 有 250 MB 以上）。
-    // 每处理完一块让出一次事件循环（见 shared/jsonlScan.iterateLines），冷启动大文件时不会长时间阻塞。
-    for await (const line of iterateLines(filePath)) {
-      lineCount += 1
-      const row = safeJsonParse(line)
-      if (!row) continue
-
-      const ts = Date.parse(row.timestamp || '')
-      if (!Number.isNaN(ts)) {
-        if (firstTimestamp === null) firstTimestamp = ts
-        lastTimestamp = ts
-      }
-
-      if (row.type === 'event_msg' && row.payload?.type === 'task_started') {
-        contextWindow = pickCodexContextWindow({}, row.payload, contextWindow)
-      }
-
-      if (row.type === 'turn_context' && row.payload?.model) {
-        model = model || row.payload.model
-      }
-
-      if (row.type === 'session_meta' && row.payload?.model) {
-        model = model || row.payload.model
-      }
-
-      if (row.type === 'session_meta' && row.payload?.cwd && !cwd) {
-        cwd = row.payload.cwd
-      }
-
-      if (row.type === 'turn_context' && row.payload?.cwd && !cwd) {
-        cwd = row.payload.cwd
-      }
-
-      // 速度：user_message → 结算上一轮，记录新起点
-      if (row.type === 'event_msg' && row.payload?.type === 'user_message') {
-        settleCodexTurn()
-        lastUserTs = ts || null
-        turnStartInputTokens = cumulativeInputTokens
-        turnStartOutputTokens = cumulativeOutputTokens
-        turnStartCacheReadTokens = cumulativeCacheReadTokens
-        turnStartCacheCreationTokens = cumulativeCacheCreationTokens
-      }
-
-      if (row.type === 'event_msg' && row.payload?.type === 'token_count') {
-        const info = row.payload.info || {}
-        const total = info.total_token_usage || {}
-        const last = info.last_token_usage || {}
-        const nextCumulativeInput = toNonNegativeNumber(total.input_tokens, cumulativeInputTokens)
-        const nextCumulativeOutput = toNonNegativeNumber(total.output_tokens, cumulativeOutputTokens)
-        const nextCumulativeCacheRead = toNonNegativeNumber(total.cached_input_tokens, cumulativeCacheReadTokens)
-        const nextCumulativeCacheCreation = toNonNegativeNumber(total.cache_creation_input_tokens, cumulativeCacheCreationTokens)
-
-        const hasTotal = hasCodexUsageFields(total)
-        const rawTurnInput = hasTotal
-          ? Math.max(0, nextCumulativeInput - turnStartInputTokens)
-          : pickCodexTurnTokenValue(last.input_tokens, null, inputTokens)
-        outputTokens = hasTotal
-          ? Math.max(0, nextCumulativeOutput - turnStartOutputTokens)
-          : pickCodexTurnTokenValue(last.output_tokens, null, outputTokens)
-        cacheReadTokens = hasTotal
-          ? Math.max(0, nextCumulativeCacheRead - turnStartCacheReadTokens)
-          : pickCodexTurnTokenValue(last.cached_input_tokens, null, cacheReadTokens)
-        cacheCreationTokens = hasTotal
-          ? Math.max(0, nextCumulativeCacheCreation - turnStartCacheCreationTokens)
-          : pickCodexTurnTokenValue(last.cache_creation_input_tokens, null, cacheCreationTokens)
-        inputTokens = Math.max(0, rawTurnInput - cacheReadTokens) + cacheCreationTokens
-        cumulativeInputTokens = nextCumulativeInput
-        cumulativeOutputTokens = nextCumulativeOutput
-        cumulativeCacheReadTokens = nextCumulativeCacheRead
-        cumulativeCacheCreationTokens = nextCumulativeCacheCreation
-        if (lastUserTs && ts) lastTurnDurationMs = Math.max(0, ts - lastUserTs)
-        contextUsage = pickCodexContextUsage(info, row.payload) || contextUsage
-        contextWindow = pickCodexContextWindow(info, row.payload, contextWindow)
-
-        // 速度：记录最新累计值（结算时用最后一次的差值）
-        pendingInput = Number(total.input_tokens) || pendingInput || 0
-        pendingOutput = Number(total.output_tokens) || pendingOutput || 0
-        pendingTokenTs = ts || pendingTokenTs
-        hasPendingTurn = true
-      }
-    }
-
-    // 结算最后一轮
-    settleCodexTurn()
-    // 空文件（或只有空行）没有可聚合的内容
-    if (!lineCount) return null
-
-    const speedSec = totalSpeedDurationMs / 1000
-
-    if (!contextWindow) contextWindow = toPositiveNumber(configuredContextWindow, getCodexContextWindowForModel(model))
-
-    const result = {
-      model: model || '',
-      costUsd: estimateCodexCostUsd(inputTokens, outputTokens, cacheReadTokens),
-      inputTokens,
-      outputTokens,
-      cacheReadTokens,
-      cacheCreationTokens,
-      contextUsage,
-      contextWindow,
-      contextSource: contextUsage > 0 ? 'system-context' : '',
-      durationMs: lastTurnDurationMs,
-      speedOutputPerSec: speedSec > 0 ? Math.round(totalSpeedOutputTokens / speedSec) : 0,
-    }
+    const { cwd, result } = state.acc.snapshot({
+      overrideModel: model,
+      fallbackCwd,
+      configuredContextWindow,
+    })
 
     // T177: 缓存聚合结果（不含 git，存拷贝防止外部 mutate 污染缓存）
     try {
-      const resultStat = fs.statSync(filePath)
       _metricsAggregateCache.set(filePath, { cwd, result: { ...result } })
     } catch (_) { /* stat 失败不阻塞返回 */ }
 
@@ -1724,6 +2280,147 @@ function buildFunctionCallPreviewState(toolName, args = {}) {
   }
 }
 
+/**
+ * 快速跳过历史恢复完全不消费的大体积行（如数十 MB 的 compacted / item_completed），
+ * 兼容含 "ordinal"、"session_id" 等前置标量字段的真实 Codex CLI JSONL 行头，避免巨型 Buffer 拼接与 JSON.parse。
+ */
+const CODEX_HISTORY_CONSUMED_TOP_TYPES = new Set([
+  'response_item',
+  'event_msg',
+  'turn_context',
+  'session_meta',
+  'agent_message',
+])
+const CODEX_HISTORY_SKIP_EVENT_PAYLOAD_TYPES = new Set([
+  'item_completed',
+  'item_started',
+  'item_updated',
+  'agent_reasoning',
+  'reasoning',
+  'agent_reasoning_delta',
+  'agent_message_delta',
+  'exec_command_output_delta',
+  'turn_diff',
+])
+
+function readJsonHeadStringToken(str, startIdx) {
+  const len = str.length
+  if (startIdx >= len || str.charCodeAt(startIdx) !== 0x22) return null
+  let i = startIdx + 1
+  let hasEscape = false
+  while (i < len) {
+    const ch = str.charCodeAt(i)
+    if (ch === 0x5c) {
+      hasEscape = true
+      i += 2
+      continue
+    }
+    if (ch === 0x22) {
+      const raw = str.slice(startIdx + 1, i)
+      if (!hasEscape) return { value: raw, next: i + 1 }
+      try {
+        return { value: JSON.parse(`"${raw}"`), next: i + 1 }
+      } catch (_) {
+        return null
+      }
+    }
+    i += 1
+  }
+  return null
+}
+
+function skipJsonHeadPrimitiveValue(str, startIdx) {
+  const len = str.length
+  if (startIdx >= len) return -1
+  const first = str.charCodeAt(startIdx)
+  if (first === 0x7b || first === 0x5b) return -1
+  if (first === 0x22) {
+    const tok = readJsonHeadStringToken(str, startIdx)
+    return tok ? tok.next : -1
+  }
+  let i = startIdx
+  while (i < len) {
+    const ch = str.charCodeAt(i)
+    if (ch === 0x2c || ch === 0x7d || ch <= 0x20) return i
+    i += 1
+  }
+  return -1
+}
+
+function shouldSkipCodexHistoryHeadString(head) {
+  const len = head.length
+  let i = 0
+  if (len > 0 && head.charCodeAt(0) === 0xfeff) i += 1
+  while (i < len && head.charCodeAt(i) <= 0x20) i += 1
+  if (i >= len || head.charCodeAt(i) !== 0x7b) return false
+  i += 1
+
+  let topType = null
+  while (i < len) {
+    while (i < len && (head.charCodeAt(i) <= 0x20 || head.charCodeAt(i) === 0x2c)) i += 1
+    if (i >= len || head.charCodeAt(i) === 0x7d) break
+    const keyTok = readJsonHeadStringToken(head, i)
+    if (!keyTok) return false
+    i = keyTok.next
+    while (i < len && head.charCodeAt(i) <= 0x20) i += 1
+    if (i >= len || head.charCodeAt(i) !== 0x3a) return false
+    i += 1
+    while (i < len && head.charCodeAt(i) <= 0x20) i += 1
+    if (i >= len) return false
+
+    if (keyTok.value === 'type') {
+      const valTok = readJsonHeadStringToken(head, i)
+      if (!valTok) return false
+      topType = valTok.value
+      if (!CODEX_HISTORY_CONSUMED_TOP_TYPES.has(topType)) return true
+      if (topType !== 'event_msg') return false
+      i = valTok.next
+      continue
+    }
+
+    if (keyTok.value === 'payload' && head.charCodeAt(i) === 0x7b) {
+      if (topType !== 'event_msg') return false
+      i += 1
+      while (i < len) {
+        while (i < len && (head.charCodeAt(i) <= 0x20 || head.charCodeAt(i) === 0x2c)) i += 1
+        if (i >= len || head.charCodeAt(i) === 0x7d) return false
+        const pKeyTok = readJsonHeadStringToken(head, i)
+        if (!pKeyTok) return false
+        i = pKeyTok.next
+        while (i < len && head.charCodeAt(i) <= 0x20) i += 1
+        if (i >= len || head.charCodeAt(i) !== 0x3a) return false
+        i += 1
+        while (i < len && head.charCodeAt(i) <= 0x20) i += 1
+        if (i >= len) return false
+        if (pKeyTok.value === 'type') {
+          const pValTok = readJsonHeadStringToken(head, i)
+          return pValTok ? CODEX_HISTORY_SKIP_EVENT_PAYLOAD_TYPES.has(pValTok.value) : false
+        }
+        const nextIdx = skipJsonHeadPrimitiveValue(head, i)
+        if (nextIdx < 0) return false
+        i = nextIdx
+      }
+      return false
+    }
+
+    const nextIdx = skipJsonHeadPrimitiveValue(head, i)
+    if (nextIdx < 0) return false
+    i = nextIdx
+  }
+  return false
+}
+
+function shouldSkipCodexHistoryBuffer(headBuf, totalByteLength) {
+  if (!headBuf || totalByteLength < 2048) return false
+  const head = headBuf.subarray(0, Math.min(512, headBuf.length)).toString('utf8')
+  return shouldSkipCodexHistoryHeadString(head)
+}
+
+function shouldSkipCodexHistoryLine(line) {
+  if (!line || line.length < 2048) return false
+  return shouldSkipCodexHistoryHeadString(line.slice(0, 512))
+}
+
 /** 分页读取 Codex session JSONL 文件，用于历史恢复 */
 function readSessionFileRange(filePath, page = 0, pageSize = 60) {
   try {
@@ -1739,10 +2436,10 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
     stopStat({ found: 1, fileSizeKB: Math.round(fileSize / 1024) })
 
     if (safePage === 0) {
-      const firstPageLineBudget = Math.max(1000, safePageSize)
-      const maxFirstPageScans = 5
-      const lines = []
-      let pageData = { lines: [], hasMore: false, totalPages: 1 }
+      const firstPageLineBudget = Math.max(240, safePageSize * 4)
+      const maxFirstPageScans = 12
+      const parsedRows = []
+      let hasMoreLines = false
       const messages = []
       const seenMessages = new Set()
       let historyToolCollector = null
@@ -1793,8 +2490,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
         activeTurnTokens = null
       }
 
-      function collectMessage(line) {
-        const row = safeJsonParse(line)
+      function collectParsedRow(row) {
         if (!row) return
         const parsedTs = Date.parse(row.timestamp || '')
         const ts = Number.isFinite(parsedTs) ? parsedTs : null
@@ -1910,21 +2606,39 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
       }
       const stopTail = perfStartIpc('codex.readRange.tailRead')
       let actualScans = 0
-      for (let scanPage = 0; scanPage < maxFirstPageScans; scanPage += 1) {
-        actualScans = scanPage + 1
-        pageData = readJsonlPageLinesFromTail(filePath, scanPage, firstPageLineBudget)
-        if (pageData.lines.length) lines.unshift(...pageData.lines)
-        messages.length = 0
-        seenMessages.clear()
-        resetHistoryToolCollector()
-        historyModel = ''
-        currentTurnId = ''
-        activeTurnTokens = null
-        for (const line of lines) collectMessage(line)
-        if (messages.length >= safePageSize || !pageData.hasMore) break
+      let totalLinesRead = 0
+      const cursor = createCodexBackwardTailLineCursor(filePath, 64 * 1024, {
+        shouldSkipBuffer: shouldSkipCodexHistoryBuffer,
+      })
+      try {
+        for (let scanPage = 0; scanPage < maxFirstPageScans; scanPage += 1) {
+          actualScans = scanPage + 1
+          const batch = cursor.readOlderBatch(firstPageLineBudget)
+          hasMoreLines = batch.hasMore
+          totalLinesRead += batch.rawLinesSeen || batch.lines.length
+          if (batch.lines.length) {
+            const batchParsed = []
+            for (const line of batch.lines) {
+              if (shouldSkipCodexHistoryLine(line)) continue
+              const parsed = safeJsonParse(line)
+              if (parsed) batchParsed.push(parsed)
+            }
+            if (batchParsed.length) parsedRows.unshift(...batchParsed)
+          }
+          messages.length = 0
+          seenMessages.clear()
+          resetHistoryToolCollector()
+          historyModel = ''
+          currentTurnId = ''
+          activeTurnTokens = null
+          for (const row of parsedRows) collectParsedRow(row)
+          if (messages.length >= safePageSize || !hasMoreLines) break
+        }
+      } finally {
+        cursor.close()
       }
       // tailRead 含 I/O + collectMessage（循环内交替），仅记录扫描次数和行数
-      stopTail({ scanPages: actualScans, linesRead: lines.length })
+      stopTail({ scanPages: actualScans, linesRead: totalLinesRead })
       // collect：循环后的消息收尾（flush + pending flush）
       const stopCollect = perfStartIpc('codex.readRange.collect')
       flushActiveTurnTokens()
@@ -1935,10 +2649,11 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
       const stopProcess = perfStartIpc('codex.readRange.process')
       const collapsedMessages = collapseCodexAssistantPhases(messages)
       const sliced = collapsedMessages.slice(-safePageSize)
+      const estimatedTotalPages = hasMoreLines ? actualScans + 1 : 1
       const result = {
         messages: sliced.map((message, index) => ({ id: index + 1, ...message })),
-        hasMore: pageData.hasMore || collapsedMessages.length > sliced.length,
-        totalPages: Math.max(1, pageData.totalPages || Math.ceil(collapsedMessages.length / safePageSize)),
+        hasMore: hasMoreLines || collapsedMessages.length > sliced.length,
+        totalPages: Math.max(1, estimatedTotalPages, Math.ceil(collapsedMessages.length / safePageSize)),
       }
       stopProcess({ resultMessages: result.messages.length, resultHasMore: result.hasMore ? 1 : 0 })
       return result
@@ -1991,7 +2706,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
       activeTurnTokens = null
     }
     function collectMessage(line) {
-      if (!line.trim()) return
+      if (!line.trim() || shouldSkipCodexHistoryLine(line)) return
       const row = safeJsonParse(line)
       if (!row) return
       const parsedTs = Date.parse(row.timestamp || '')
@@ -2797,6 +3512,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
             if (!cliId) return
             const filePath = resolveCodexSessionFilePath({ sessionId, cliSessionId: cliId })
             if (!fs.existsSync(filePath)) return
+            const hadPrevStat = Boolean(s.__transcriptStat)
             let transcriptAdvanced = false
             try {
               const stat = fs.statSync(filePath)
@@ -2804,6 +3520,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
               transcriptAdvanced = didCodexTranscriptAdvance(s.__transcriptStat, nextTranscriptStat)
               s.__transcriptStat = nextTranscriptStat
             } catch (_) {}
+            if (hadPrevStat && !transcriptAdvanced) return
             if (transcriptAdvanced) {
               resetTurnTimeout()
               const now = Date.now()
@@ -3580,7 +4297,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     getFallbackSender: () => {
       try {
         const { BrowserWindow } = require('electron')
-        const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
+        const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && !w.__mindcraftAuxiliaryWindow)
         return win ? win.webContents : undefined
       } catch (_) {
         return undefined
@@ -4296,7 +5013,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         } catch (_) { return null }
       }
       const payload = getProviders(db, 'codex', legacyReader)
-      if (payload.providers.length > 0) {
+      if (payload._migratedFromLegacy) {
         await persistDb()
       }
       return payload.providers.length > 0 ? payload : null
@@ -4357,6 +5074,21 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     const stored = await readProviders().catch(() => null)
     const target = resolveProbeTarget(payload, stored?.providers || [])
     return probeChannel({ protocol: 'openai', url: target.url, key: target.key })
+  })
+  ipcMain.handle(CODEX_CHANNELS.QUERY_QUOTA, async (_, payload = {}) => {
+    const rt = await readCodexRuntimeConfigForRequest()
+    const stored = await readProviders().catch(() => null)
+    const active = stored?.providers?.[stored.activeIdx] || null
+    return queryChannelQuota({
+      provider: 'codex',
+      authMode: 'apiKey',
+      channelId: active?.id || '',
+      channelName: active?.name || '',
+      baseUrl: rt.baseURL || active?.url || '',
+      apiKey: rt.apiKey || '',
+      model: String(payload?.model || rt?.model || '').trim(),
+      force: Boolean(payload?.force),
+    })
   })
   ipcMain.handle(CODEX_CHANNELS.GET_API_CONFIG, async () => {
     const rt = await readCodexRuntimeConfigForRequest()
@@ -4885,6 +5617,9 @@ module.exports = {
       clearCodexJsonlCaches()
     },
     clearCodexJsonlCaches,
+    shouldSkipCodexHistoryLine,
+    shouldSkipCodexHistoryBuffer,
+    getCodexSessionMetricsByFile,
     shouldRefreshCodexAggregate,
     shouldCacheJsonlLines,
     CODEX_METRICS_AGGREGATE_MIN_INTERVAL_MS,

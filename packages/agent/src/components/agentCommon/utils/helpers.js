@@ -1,10 +1,79 @@
 import { diffArrays } from 'diff'
 import { stripSystemContextTags as stripSystemContextTagsShared } from '../../../../shared/systemContextTags.mjs'
 
+export function normalizeDiffText(value) {
+  if (value === null || value === undefined) return ''
+  return String(value).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+}
+
+function splitNormalizedLines(normText) {
+  if (!normText) return []
+  return normText.replace(/\n$/, '').split('\n')
+}
+
+function linearLineDiff(oldLines, newLines) {
+  const blocks = []
+  let oi = 0
+  let ni = 0
+  const LOOKAHEAD = 24
+  while (oi < oldLines.length || ni < newLines.length) {
+    if (oi >= oldLines.length) {
+      blocks.push({ added: true, value: newLines.slice(ni) })
+      break
+    }
+    if (ni >= newLines.length) {
+      blocks.push({ removed: true, value: oldLines.slice(oi) })
+      break
+    }
+    if (oldLines[oi] === newLines[ni]) {
+      const start = oi
+      while (oi < oldLines.length && ni < newLines.length && oldLines[oi] === newLines[ni]) {
+        oi++
+        ni++
+      }
+      blocks.push({ value: oldLines.slice(start, oi) })
+      continue
+    }
+    let synced = false
+    for (let look = 1; look <= LOOKAHEAD; look++) {
+      if (ni + look < newLines.length && oldLines[oi] === newLines[ni + look]) {
+        blocks.push({ added: true, value: newLines.slice(ni, ni + look) })
+        ni += look
+        synced = true
+        break
+      }
+      if (oi + look < oldLines.length && newLines[ni] === oldLines[oi + look]) {
+        blocks.push({ removed: true, value: oldLines.slice(oi, oi + look) })
+        oi += look
+        synced = true
+        break
+      }
+      if (oi + look < oldLines.length && ni + look < newLines.length && oldLines[oi + look] === newLines[ni + look]) {
+        blocks.push({ removed: true, value: oldLines.slice(oi, oi + look) })
+        blocks.push({ added: true, value: newLines.slice(ni, ni + look) })
+        oi += look
+        ni += look
+        synced = true
+        break
+      }
+    }
+    if (!synced) {
+      blocks.push({ removed: true, value: [oldLines[oi++]] })
+      blocks.push({ added: true, value: [newLines[ni++]] })
+    }
+  }
+  return blocks
+}
+
 export function buildDiffLines(oldStr, newStr) {
-  if (!oldStr && !newStr) return []
-  const oldLines = (oldStr || '').split('\n')
-  const newLines = (newStr || '').split('\n')
+  const oldNorm = normalizeDiffText(oldStr)
+  const newNorm = normalizeDiffText(newStr)
+  if (!oldNorm && !newNorm) return []
+  const oldLines = splitNormalizedLines(oldNorm)
+  const newLines = splitNormalizedLines(newNorm)
+  if (oldLines.length === newLines.length && oldNorm.replace(/\n$/, '') === newNorm.replace(/\n$/, '')) {
+    return []
+  }
   const lines = []
   let oi = 0, ni = 0
   while (oi < oldLines.length || ni < newLines.length) {
@@ -48,54 +117,112 @@ export function buildDiffLines(oldStr, newStr) {
 
 /**
  * Shared line-level diff builder used by split diff renderers.
- * Keeps `diffArrays` for more stable hunk grouping than the legacy
- * `buildDiffLines()` implementation, but intentionally avoids intra-line
- * word highlighting because it creates noisy and misleading UI output.
+ * - Normalizes CRLF/CR -> LF first so Windows disk files vs model LF payloads
+ *   never produce spurious full-file red/green diffs.
+ * - Strips O(N) common prefix/suffix lines before running Myers `diffArrays`,
+ *   with `maxEditLength` + linear fallback so 1,500+ line files never stall UI.
+ * - Collapses unchanged regions to `contextRadius` lines around changed hunks.
  */
-export function buildDiffLinesEnhanced(oldStr, newStr) {
-  if (!oldStr && !newStr) return []
-  const oldLines = (oldStr || '').split('\n')
-  const newLines = (newStr || '').split('\n')
+export function buildDiffLinesEnhanced(oldStr, newStr, options = {}) {
+  const oldNorm = normalizeDiffText(oldStr)
+  const newNorm = normalizeDiffText(newStr)
+  if (!oldNorm && !newNorm) return []
 
-  const changes = diffArrays(oldLines, newLines)
+  const oldLines = splitNormalizedLines(oldNorm)
+  const newLines = splitNormalizedLines(newNorm)
+  if (!oldLines.length && !newLines.length) return []
 
-  // Collapse consecutive ctx lines and group del/add into hunks
-  const hunks = []
-  let ctxBuffer = []
-  let delBuffer = []
-  let addBuffer = []
-  function flushCtx() {
-    if (ctxBuffer.length) {
-      hunks.push({ type: 'ctx', text: ctxBuffer.join('\n') })
-      ctxBuffer = []
+  let prefixLen = 0
+  const minLen = Math.min(oldLines.length, newLines.length)
+  while (prefixLen < minLen && oldLines[prefixLen] === newLines[prefixLen]) {
+    prefixLen++
+  }
+  if (prefixLen === oldLines.length && prefixLen === newLines.length) {
+    return []
+  }
+
+  let suffixLen = 0
+  const maxSuffix = minLen - prefixLen
+  while (
+    suffixLen < maxSuffix
+    && oldLines[oldLines.length - 1 - suffixLen] === newLines[newLines.length - 1 - suffixLen]
+  ) {
+    suffixLen++
+  }
+
+  const oldMid = oldLines.slice(prefixLen, oldLines.length - suffixLen)
+  const newMid = newLines.slice(prefixLen, newLines.length - suffixLen)
+  const midTotal = oldMid.length + newMid.length
+  const midChanges = midTotal === 0
+    ? []
+    : midTotal <= 2000
+      ? diffArrays(oldMid, newMid)
+      : (diffArrays(oldMid, newMid, { maxEditLength: 350 }) || linearLineDiff(oldMid, newMid))
+
+  const contextRadius = Number.isFinite(options.contextRadius)
+    ? Math.max(0, options.contextRadius)
+    : (options.contextRadius === Infinity ? Infinity : 3)
+
+  // Assemble raw segments: { type: 'ctx', lines } | { type: 'hunk', del, add }
+  const segments = []
+  if (prefixLen > 0) {
+    const start = contextRadius === Infinity ? 0 : Math.max(0, prefixLen - contextRadius)
+    if (start < prefixLen) {
+      segments.push({ type: 'ctx', lines: oldLines.slice(start, prefixLen) })
     }
   }
 
+  let delBuffer = []
+  let addBuffer = []
   function flushHunk() {
     if (delBuffer.length || addBuffer.length) {
-      hunks.push({ type: 'hunk', del: delBuffer.slice(), add: addBuffer.slice() })
+      segments.push({ type: 'hunk', del: delBuffer.slice(), add: addBuffer.slice() })
       delBuffer = []
       addBuffer = []
     }
   }
 
-  // diffArrays change blocks carry ch.value as an array of lines,
-  // not a single string — spread each block into individual buffers.
-  for (const ch of changes) {
+  for (const ch of midChanges) {
     if (ch.added) {
-      flushCtx()
       addBuffer.push(...ch.value)
     } else if (ch.removed) {
-      flushCtx()
       delBuffer.push(...ch.value)
-    } else {
-      if (delBuffer.length || addBuffer.length) flushHunk()
-      ctxBuffer.push(...ch.value)
+    } else if (ch.value?.length) {
+      flushHunk()
+      if (contextRadius === Infinity || ch.value.length <= contextRadius * 2) {
+        segments.push({ type: 'ctx', lines: ch.value })
+      } else if (contextRadius > 0) {
+        segments.push({
+          type: 'ctx',
+          lines: [
+            ...ch.value.slice(0, contextRadius),
+            ...ch.value.slice(ch.value.length - contextRadius),
+          ],
+        })
+      }
     }
   }
   flushHunk()
-  if (ctxBuffer.length) {
-    hunks.push({ type: 'ctx', text: ctxBuffer.join('\n') })
+
+  if (suffixLen > 0) {
+    const suffixStart = oldLines.length - suffixLen
+    const suffixEnd = contextRadius === Infinity
+      ? oldLines.length
+      : Math.min(oldLines.length, suffixStart + contextRadius)
+    if (suffixStart < suffixEnd) {
+      segments.push({ type: 'ctx', lines: oldLines.slice(suffixStart, suffixEnd) })
+    }
+  }
+
+  const hunks = []
+  for (const seg of segments) {
+    if (seg.type === 'ctx') {
+      for (const line of seg.lines) {
+        hunks.push({ type: 'ctx', text: line })
+      }
+    } else {
+      hunks.push({ type: 'hunk', del: seg.del, add: seg.add })
+    }
   }
 
   return hunks
@@ -138,7 +265,11 @@ export function applyToolResult(messages, toolUseId, content, isErrorFlag, {
   if (isBashTool(t.toolName)) { t.bashOutput = resultContent; t.expanded = true }
   else if (isReadTool(t.toolName)) { t.readContent = resultContent; t.expanded = false }
   else if (isWriteTool(t.toolName) || isEditTool(t.toolName)) { t.expanded = true }
-  if (isTaskTool && resultContent) t.toolResultContent = resultContent
+  const isMcpOrOrchTool = toolNameLower.startsWith('mcp__')
+    || toolNameLower.startsWith('orchestrate_')
+    || toolNameLower === 'mcp_tool'
+    || toolNameLower === 'call_mcp_tool'
+  if ((isTaskTool || isMcpOrOrchTool) && resultContent) t.toolResultContent = resultContent
 }
 
 /**
@@ -157,7 +288,7 @@ export function applyToolResult(messages, toolUseId, content, isErrorFlag, {
  * @returns {object} 纯 JSON 对象
  */
 export function safeIpcPayload(obj, label = 'ipc') {
-  const DIAG = true // 设为 true 开启逐字段诊断日志
+  const DIAG = Boolean(globalThis.__MCPF_DEBUG__?.ipcPayload) // 仅显式开启 __MCPF_DEBUG__.ipcPayload 时逐字段诊断
   try {
     if (DIAG) {
       for (const [key, value] of Object.entries(obj)) {

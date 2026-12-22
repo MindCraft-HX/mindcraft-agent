@@ -145,7 +145,9 @@ export function useCodexShellStream(opts = {}) {
     onAgentMessage: stream.onAgentMessage,
     onAgentDone,
     onAgentPermission: () => false,
-    dispose() {},
+    flushTabStream: stream.flushTabStream,
+    flushAllStreams: stream.flushAllStreams,
+    dispose: () => { stream.dispose?.() },
   }
 }
 
@@ -242,15 +244,7 @@ function restoreCodexChat(rawChat, messages, shellMakeRestoredChat) {
   return applyRestoredCodexFields(chat, c, summary, { isSummaryBuild })
 }
 
-// ── 壳的 IPC 桥（公共壳经 window.electronAPI[profile.ipc[name]] 查找）──────────
-
-const BRIDGE_NAMES = [
-  'codexShellScanSessions',
-  'codexShellGetSession',
-  'codexShellAgentQuery',
-  'codexShellOnAgentMetrics',
-]
-let installedBridges = []
+// ── 壳的 IPC 函数适配器（直传 profile.ipc，零全局原型修改）──────────────────
 
 export function buildCodexShellProfile(baseProfile) {
   return {
@@ -478,49 +472,31 @@ async function handleAgentQuery(payload = {}) {
   return result
 }
 
-export function installCodexShellBridges() {
-  if (typeof window === 'undefined' || !window.electronAPI) return
-  const api = window.electronAPI
-  const bridges = {
-    codexShellScanSessions: handleScanSessions,
-    codexShellGetSession: handleGetSession,
-    codexShellAgentQuery: handleAgentQuery,
-    codexShellOnAgentMetrics: (callback) => {
-      codexRuntime.metricsCallback = typeof callback === 'function' ? callback : null
-      try {
-        return api.onCodexAgentMetrics?.((data) => {
-          // 推送载荷统一标注来源；壳/adapter 据此不在推送时挂页脚。
-          const payload = data && typeof data === 'object' ? { ...data, _codexMetricOrigin: 'push' } : data
-          codexRuntime.metricsCallback?.(payload)
-        })
-      } catch (_) {
-        return undefined
-      }
-    },
-  }
-  for (const name of BRIDGE_NAMES) {
-    const fn = bridges[name]
-    try {
-      if (Object.prototype.hasOwnProperty.call(api, name) && typeof api[name] === 'function') continue
-      // 公共壳没有可注入的 invoke/listen 钩子（profile.ipc 只放桥名，壳直接查 window.electronAPI），
-      // contextBridge 暴露的 electronAPI 又是 frozen/non-extensible：这是绕开限制的临时桥，
-      // Wave 3/D 阶段应在公共壳/profile 提供桥工厂或原生 Codex IPC 声明后移除。
-      const target = Object.isExtensible(api) ? api : Object.getPrototypeOf(api)
-      if (!target || !Object.isExtensible(target)) continue
-      if (Object.prototype.hasOwnProperty.call(target, name)) continue
-      if (target !== api && typeof api[name] === 'function') continue
-      Object.defineProperty(target, name, { value: fn, configurable: true, writable: true, enumerable: false })
-      installedBridges.push({ target, name, value: fn })
-    } catch (_) {}
+function handleOnAgentMetrics(callback) {
+  const api = typeof window !== 'undefined' ? window.electronAPI : null
+  codexRuntime.metricsCallback = typeof callback === 'function' ? callback : null
+  try {
+    const off = api?.onCodexAgentMetrics?.((data) => {
+      // 推送载荷统一标注来源；壳/adapter 据此不在推送时挂页脚。
+      const payload = data && typeof data === 'object' ? { ...data, _codexMetricOrigin: 'push' } : data
+      codexRuntime.metricsCallback?.(payload)
+    })
+    return () => {
+      if (codexRuntime.metricsCallback === callback) codexRuntime.metricsCallback = null
+      try { off?.() } catch (_) {}
+    }
+  } catch (_) {
+    return undefined
   }
 }
 
-export function uninstallCodexShellBridges() {
-  for (const { target, name, value } of installedBridges) {
-    try {
-      if (target[name] === value) delete target[name]
-    } catch (_) {}
-  }
-  installedBridges = []
+export const codexShellIpc = Object.freeze({
+  scanSessions: handleScanSessions,
+  getSession: handleGetSession,
+  agentQuery: handleAgentQuery,
+  onAgentMetrics: handleOnAgentMetrics,
+})
+
+export function disposeCodexShellAdapters() {
   codexRuntime.metricsCallback = null
 }

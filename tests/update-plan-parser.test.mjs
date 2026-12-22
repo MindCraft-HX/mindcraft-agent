@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { parseUpdatePlanPayload } from '../packages/agent/src/components/codeX/components/messages/tools/updatePlan.mjs'
+import { parseUpdatePlanPayload } from '../packages/agent/src/components/agentCommon/components/messages/tools/updatePlan.mjs'
 
 const validPayload = JSON.stringify({
   explanation: '按方案A直接实施，先改后台输入，再改前台分组排序，最后做构建验证',

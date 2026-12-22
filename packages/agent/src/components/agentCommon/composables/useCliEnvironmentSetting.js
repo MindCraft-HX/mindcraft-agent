@@ -59,7 +59,11 @@ export function resetEnvironmentCache(profile) {
 
 /** Shared behavior for CliEnvironmentSetting; IPC and copy stay declarative. */
 export function useCliEnvironmentSetting({ profile, confirm, t, message }) {
-  const invoke = (name, ...args) => window.electronAPI?.[profile.ipc[name]]?.(...args)
+  const invoke = (name, ...args) => {
+    const slot = profile.ipc && profile.ipc[name]
+    if (typeof slot === 'function') return slot(...args)
+    return typeof slot === 'string' && slot ? window.electronAPI?.[slot]?.(...args) : undefined
+  }
   const envStatus = ref(null)
   const envChecking = ref(false)
   const envInstalling = ref(false)

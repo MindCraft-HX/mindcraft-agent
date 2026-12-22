@@ -85,6 +85,7 @@ export const codeBuddyPanelProfile = createCliAgentPanelProfile({
     setProviders: 'codebuddySetProviders',
     activateProvider: 'codebuddyActivateProvider',
     probeChannel: 'codebuddyProbeChannel',
+    queryQuota: 'codebuddyQueryQuota',
     getAuthMode: 'codebuddyGetAuthMode',
     setAuthMode: 'codebuddySetAuthMode',
     getLoginStatus: 'codebuddyLoginGetStatus',

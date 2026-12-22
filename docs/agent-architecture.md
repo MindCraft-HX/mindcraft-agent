@@ -181,6 +181,15 @@ MindCraft 自有数据包括：
 
 新增缓存时应在本架构文档或相关稳定契约中记录边界与失效规则。
 
+### 已登记运行时短 TTL 缓存
+
+| 缓存 | Owner | Key | Value & 事实源 | 失效时机 | TTL / 上限 / 并发保护 | Mutation 策略 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `antigravityReadinessCache` | `createAntigravityAgent` (`packages/agent/electron/antigravityAgent.js`) | `${executablePath}\0${authMode}\0${providerId}\0${baseUrl}\0${sha256_16(apiKey)}`（绝不存明文 Key） | 仅缓存 `{ ready: true }` 就绪判定快照；事实源为 `checkAntigravityReadiness`（端点探活 / `agy login --status`），失败态绝不缓存 | `SET_API_CONFIG`、渠道增删改激活/切 `authMode`（`refreshRuntimeConfiguration`）、`SET_EXECUTABLE_PATH`、`INSTALL_CLI`、`LOGIN_START`/`LOGIN_CANCEL`/`LOGOUT`、`resetAntigravityRuntime` | `TTL = 30s`、`max = 16`（FIFO 淘汰）、`trackDedup(15s)` 并发单飞 | 命中路径纯只读，无磁盘/SQLite/registry 写入 |
+| `antigravityScanRawCache` | `createAntigravityAgent` (`packages/agent/electron/antigravityAgent.js`) | 归一化工作目录 `normalizeScanCacheKey(cwd)` | 仅缓存 ACP `session/list` 原始摘要数组（provider raw summary）；SQLite 用户标题、`bindings`、`lockedTitles` 在读出缓存后独立只读合并 | 新回合启动（`handleAgentQuery` / `transport.start` 拿到 `sessionId`）、回合收尾（`finalizeRun`）、删除会话（`deleteSessionArtifacts`）、渠道/登录态/CLI 变更、`resetAntigravityRuntime` | `TTL = 5s`、`max = 32`（FIFO 淘汰）、`trackDedup(30s)` 并发单飞 | 命中路径纯只读，不拉起 `agy acp` 子进程，不隐式写 SQLite / session registry / panel state |
+| `codeBlockHtmlCache` / `streamingPrefixCache` | `render.js` (`packages/agent/src/components/agentCommon/render.js`) | `codeBlockHtmlCache`: `${lang}\0${rawCode}`（仅已闭合代码块且 `<= 48KB`）；`streamingPrefixCache`: 流式消息已闭合前置块源文本前缀 | `codeBlockHtmlCache`: 已闭合代码块完整 HTML；`streamingPrefixCache`: `{ prefix, html }` 增量前缀快照，真值为传入 `renderContent` 的当前 Markdown 文本 | 未闭合代码块绝不写入 `codeBlockHtmlCache`/`hljsCache`；流式帧（`streaming: true`）不写全文 `renderCache`；流结束后定稿帧（`streaming: false`）写入 `renderCache` | `codeBlockHtmlCache`: `max = 600`（FIFO）；`streamingPrefixCache`: `max = 24` 条并发活跃流（LRU） | 纯渲染只读纯函数缓存，无 IPC / 状态写入 |
+| `_defaultChatPendingCache` / `_customChatPendingCache` / `_lastProjectSummaryCache` | `projectTabSummary.mjs` (`packages/agent/src/components/agentCommon/utils/projectTabSummary.mjs`) | `WeakMap<chat, ComputedRef<boolean>>`（自定义判定器以 `WeakMap<fn, WeakMap<chat, ComputedRef<boolean>>>` 二级索引）与 `WeakMap<project, Summary>` | 会话是否存在待审批工具（`status === 'pending'` / `isPendingTool`）的布尔 `ComputedRef`，以及项目顶栏轻量摘要上次快照；真值为响应式 `chat.messages` 与 `project` 标量字段 | Vue 响应式依赖在 `chat.messages` 增删或工具 `status` 切换 `pending` 时自动重算；标量字段不变时复用同一 `Summary` 引用；`chat`/`project` 对象销毁时随 `WeakMap` 自动 GC | `WeakMap` 随会话/项目生命周期自动回收，无常驻泄漏 | 命中路径纯只读，后台流式吐字保持 `false === false` 不触发顶栏 `projectTabSummaries -> unifiedTabs` 重算 |
+
 ## 6. 消息来源与持久化
 
 消息有两类来源：

@@ -51,12 +51,14 @@ export function useCodebuddyHistory({
           ...(project._lastViewedChatId ? { _lastViewedChatId: project._lastViewedChatId } : {}),
           chats: (project.chats || []).map(chat => {
             const persistable = buildPersistableCodebuddyChat(chat)
+            const hasTranscript = Boolean(persistable.filePath || persistable.cliSessionId)
+            const stripMessages = streamingIds.has(chat.sessionId) || hasTranscript
             return {
               id: persistable.id,
               name: persistable.name,
               sessionId: persistable.sessionId,
               runMode: persistable.runMode || null,
-              messages: streamingIds.has(chat.sessionId) ? [] : (persistable.messages || []),
+              messages: stripMessages ? [] : (persistable.messages || []),
               metrics: persistable.metrics || null,
               model: persistable.model || null,
               // 会话在输入框里选过型号：标记和型号一起落盘，重开后这个会话仍用它选的型号（共用壳恢复时读它；
@@ -77,9 +79,11 @@ export function useCodebuddyHistory({
               titleSource: persistable.titleSource || '',
               _userRenamed: Boolean(persistable._userRenamed),
               _resumeAllowed: persistable._resumeAllowed !== false,
-              ...(typeof persistable._messagesLoaded === 'boolean'
-                ? { _messagesLoaded: persistable._messagesLoaded }
-                : {}),
+              ...(hasTranscript
+                ? { _messagesLoaded: false }
+                : (typeof persistable._messagesLoaded === 'boolean'
+                  ? { _messagesLoaded: persistable._messagesLoaded }
+                  : {})),
               inputHistory: persistable.inputHistory || [],
             }
           }),

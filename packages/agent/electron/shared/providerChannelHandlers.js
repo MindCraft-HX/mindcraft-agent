@@ -1,6 +1,7 @@
 'use strict'
 
 const { isSecretSettingKey } = require('../db/providerStorage/ccSwitchCodec')
+const { invalidateProviderQuotaCache } = require('./channelQuota')
 
 function clone(value) {
   return value && typeof value === 'object'
@@ -133,6 +134,7 @@ function registerProviderChannelHandlers({
   getAuthMode = () => 'apiKey',
   setAuthMode = async () => {},
 }) {
+  const providerId = String(channels?.GET_PROVIDERS || '').split(':')[0]
   // 默认仍返回 public 行（密钥脱敏 + hasApiKey）；只有显式 { includeSecrets: true } 才返回完整行，
   // 供设置页“编辑渠道”草稿回显真实 Key / settingsConfig；保存仍走 SET_PROVIDERS 的合并语义。
   ipcMain.handle(channels.GET_PROVIDERS, async (_, options = {}) => {
@@ -149,6 +151,7 @@ function registerProviderChannelHandlers({
       : -1
     const result = await writePayload({ providers, activeIdx })
     if (result?.ok === false) return result
+    invalidateProviderQuotaCache(providerId)
     await onChanged({ reason: 'providers-updated' })
     return { ok: true, ...publicPayload(await readPayload()) }
   })
@@ -160,6 +163,7 @@ function registerProviderChannelHandlers({
     const result = await writePayload({ providers, activeIdx })
     if (result?.ok === false) return result
     await setAuthMode('apiKey')
+    invalidateProviderQuotaCache(providerId)
     await onChanged({ reason: 'provider-activated' })
     return { ok: true, ...publicPayload(await readPayload()) }
   })
@@ -167,6 +171,7 @@ function registerProviderChannelHandlers({
   ipcMain.handle(channels.SET_AUTH_MODE, async (_, payload = {}) => {
     const authMode = (typeof payload === 'string' ? payload : payload.authMode) === 'account' ? 'account' : 'apiKey'
     await setAuthMode(authMode)
+    invalidateProviderQuotaCache(providerId)
     await onChanged({ reason: 'auth-mode-changed' })
     return { ok: true, authMode }
   })

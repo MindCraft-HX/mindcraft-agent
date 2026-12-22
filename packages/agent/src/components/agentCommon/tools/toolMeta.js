@@ -13,6 +13,8 @@
  *   resolveToolMeta({ toolName: msg.toolName, rawType: msg.rawType })
  */
 
+import { parseOrchestratorToolIdentity } from '../components/messages/tools/orchestratorCard.mjs'
+
 // ── Normalize ────────────────────────────────────────────────
 
 /**
@@ -52,6 +54,7 @@ const DETAIL_KIND = {
   todo: 'todo',
   question: 'question',
   agent: 'agent',
+  orchestrator: 'orchestrator',
   webSearch: 'webSearch',
   generic: 'generic',
 }
@@ -202,6 +205,20 @@ export function resolveToolMeta(input) {
   const overrideLabel = activityLabel && !isLegacyGenericActivityLabel(activityLabel) ? activityLabel : ''
   const name = normalizeToolName(toolName)
   const type = normalizeToolName(rawType)
+
+  const orchIdentity = parseOrchestratorToolIdentity(input)
+  if (orchIdentity.isOrchestrator) {
+    return {
+      name: orchIdentity.toolName || type || name,
+      label: '会话编排',
+      labelKey: 'orchestratorCard.badge',
+      overrideLabel,
+      icon: 'orchestrate',
+      group: GROUP.agent,
+      className: `tool-group-${GROUP.agent}`,
+      detailKind: DETAIL_KIND.orchestrator,
+    }
+  }
 
   // Codex: try rawType first (e.g. rawType='file_change' when toolName might differ)
   // CC: rawType may be empty — fall back to toolName

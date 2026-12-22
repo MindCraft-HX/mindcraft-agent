@@ -175,7 +175,7 @@ const activityByKey = computed(() => {
       const m = msgs[i]
       if (m?.role === 'tool') { text = `🔧 ${m.toolName || m.rawType || 'tool'} · ${m.status || ''}`.trim(); break }
       if (m?.role === 'assistant' && typeof m.text === 'string' && m.text.trim()) {
-        text = m.text.replace(/\s+/g, ' ').trim().slice(0, 90)
+        text = m.text.slice(0, 240).replace(/\s+/g, ' ').trim().slice(0, 90)
         break
       }
     }

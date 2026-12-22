@@ -3,6 +3,7 @@
 /** WorkBuddy stream-json differences; process lifecycle lives in shared/. */
 
 const { setEnvironmentKey } = require('../shared/envCredentials');
+const { toAnthropicRuntimeBaseUrl } = require('../shared/channelProbe');
 const { normalizeCodebuddyContextWindowForCli } = require('./contextWindow');
 
 const {
@@ -76,6 +77,10 @@ const RESPONSES_MODEL_REQUIRED_MESSAGE = 'CodeBuddy CLI not started: the channel
 
 function isResponsesApi(api) {
   return String(api ?? '').trim() === RESPONSES_API;
+}
+
+function isAnthropicApi(api) {
+  return /^anthropic/i.test(String(api ?? '').trim());
 }
 
 /**
@@ -229,17 +234,24 @@ class CodebuddyCliClient extends StreamJsonCliClient {
         });
         // Both usage paths are explicit: account mode must not inherit an API
         // credential from the parent shell, and API mode always uses the active row.
+        const anthropicChannel = isAnthropicApi(client.api);
+        const effectiveBaseUrl = anthropicChannel
+          ? toAnthropicRuntimeBaseUrl(client.baseUrl)
+          : client.baseUrl;
         let childEnv = setEnvironmentKey({
           ...client.env,
           ...(threadOptions.extraEnv && typeof threadOptions.extraEnv === 'object'
             ? threadOptions.extraEnv
             : null),
         }, 'CODEBUDDY_API_KEY', client.apiKey);
-        childEnv = setEnvironmentKey(childEnv, 'CODEBUDDY_BASE_URL', client.baseUrl);
+        childEnv = setEnvironmentKey(childEnv, 'CODEBUDDY_BASE_URL', effectiveBaseUrl);
+        if (anthropicChannel) {
+          childEnv = setEnvironmentKey(childEnv, 'ANTHROPIC_BASE_URL', effectiveBaseUrl);
+        }
         // 按渠道存的 API 格式分流：Chat Completions 只靠上面两个环境变量；Responses 另带一条型号配置
         // （附录 I.1、I.5 第 1 条）。Chat 渠道把这个变量清掉，父进程环境里残留的型号配置不会改变它的格式。
         childEnv = setEnvironmentKey(childEnv, ACC_PRODUCT_CONFIG_ENV, isResponsesApi(client.api)
-          ? buildResponsesProductConfig({ baseUrl: client.baseUrl, model: String(threadOptions.model || '').trim() })
+          ? buildResponsesProductConfig({ baseUrl: effectiveBaseUrl, model: String(threadOptions.model || '').trim() })
           : '');
         return { args, stdinPayload, env: childEnv, secret: client.apiKey };
       },

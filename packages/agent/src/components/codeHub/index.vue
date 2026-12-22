@@ -755,8 +755,6 @@ watchEffect(() => {
   localStorage.setItem('codehub_active_tab', syncedTabId)
 })
 
-watch([unifiedTabs, activeTabId], () => workbenchAdapter?.publish(), { deep: false })
-
 // ── Tab 操作 ──
 function closeTab(tab) {
   const panel = getPanel(tab.agentType)
@@ -878,17 +876,30 @@ watch(activeAgent, agentKey => {
 
 function onJumpToSessionEvent(event) {
   const detail = event?.detail || {}
-  if (!detail.agentKey && !detail.projectId) return
+  const resolvedAgentKey = detail.agentKey || activeAgent.value || ''
+  if (!resolvedAgentKey && !detail.projectId) return
+  const normCwd = val => String(val || '').replace(/[\\/]+$/, '').toLowerCase()
+  const currentTab = unifiedTabs.value.find(item => item.id === activeTabId.value)
+  const desiredCwd = normCwd(detail.cwd || currentTab?.cwd || '')
   const targetTab = unifiedTabs.value.find(item => {
-    if (detail.agentKey && detail.projectId) {
-      return item.agentType === detail.agentKey && String(item.projectId) === String(detail.projectId)
+    if (resolvedAgentKey && detail.projectId) {
+      return item.agentType === resolvedAgentKey && String(item.projectId) === String(detail.projectId)
     }
     if (detail.projectId) return String(item.projectId) === String(detail.projectId)
-    return item.agentType === detail.agentKey
-  })
+    if (resolvedAgentKey && desiredCwd) {
+      return item.agentType === resolvedAgentKey && normCwd(item.cwd) === desiredCwd
+    }
+    return item.agentType === resolvedAgentKey
+  }) || (resolvedAgentKey ? unifiedTabs.value.find(item => item.agentType === resolvedAgentKey) : null)
   if (!targetTab) return
-  const preferredChat = (detail.chatId || detail.chatKey)
-    ? { id: detail.chatId || '', sessionId: detail.chatKey || '' }
+  const preferredChat = (detail.chatId || detail.chatKey || detail.chatKeyTail || detail.title)
+    ? {
+        id: detail.chatId || '',
+        chatId: detail.chatId || '',
+        sessionId: detail.chatKey || '',
+        chatKeyTail: detail.chatKeyTail || '',
+        title: detail.title || '',
+      }
     : null
   if (targetTab.id !== activeTabId.value) {
     activateTab(targetTab, preferredChat)

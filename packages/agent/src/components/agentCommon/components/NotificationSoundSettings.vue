@@ -129,17 +129,25 @@
           <div class="ns-row-label">{{ $t('settings.desktopBannerNotification') }}</div>
           <div class="ns-row-desc">{{ $t('settings.desktopBannerNotificationDesc') }}</div>
         </div>
-        <button
-          type="button"
-          class="ns-toggle"
-          :class="{ active: appPrefs.desktopNotificationEnabled }"
-          role="switch"
-          :aria-checked="appPrefs.desktopNotificationEnabled ? 'true' : 'false'"
-          data-testid="desktop-notification-toggle"
-          @click="appPrefs.updatePreferences({ desktopNotificationEnabled: !appPrefs.desktopNotificationEnabled })"
-        >
-          <span class="ns-toggle-knob"></span>
-        </button>
+        <div class="ns-sound-controls">
+          <button
+            type="button"
+            class="ns-preview-btn"
+            data-testid="desktop-notification-preview"
+            @click="previewDesktopToast"
+          >▶ {{ $t('settings.previewDesktopToast') }}</button>
+          <button
+            type="button"
+            class="ns-toggle"
+            :class="{ active: appPrefs.desktopNotificationEnabled }"
+            role="switch"
+            :aria-checked="appPrefs.desktopNotificationEnabled ? 'true' : 'false'"
+            data-testid="desktop-notification-toggle"
+            @click="appPrefs.updatePreferences({ desktopNotificationEnabled: !appPrefs.desktopNotificationEnabled })"
+          >
+            <span class="ns-toggle-knob"></span>
+          </button>
+        </div>
       </div>
 
       <div class="ns-row">
@@ -164,16 +172,63 @@
 </template>
 
 <script setup>
+import { useI18n } from 'vue-i18n'
 import { useAppPreferencesStore } from '../../../stores/useAppPreferencesStore.js'
+import { useClaudeThemeStore } from '../../../stores/claudeTheme.js'
 import { NOTIFICATION_SOUND_PRESETS } from '../utils/soundPresets.mjs'
 import { playSoundPreset } from '../utils/notificationAudio.js'
+import { sendAgentDesktopNotification } from '../utils/desktopNotification.mjs'
 
 defineProps({
   embedded: { type: Boolean, default: false },
 })
 
+const { t } = useI18n()
 const appPrefs = useAppPreferencesStore()
+const claudeTheme = useClaudeThemeStore()
 const presets = NOTIFICATION_SOUND_PRESETS
+let previewSeq = 0
+
+function previewDesktopToast() {
+  const samples = [
+    {
+      kind: 'done',
+      agentKey: 'claudeCode',
+      agentTitle: 'Claude Code',
+      cwd: 'D:/workspace/mindcraft-agent',
+      sessionTitle: t('settings.desktopPreviewSampleSession'),
+      statusLabel: t('settings.desktopNotifyStatusDone'),
+      summaryText: t('settings.desktopPreviewSampleSummary'),
+    },
+    {
+      kind: 'ask',
+      subKind: 'permission',
+      agentKey: 'antigravity',
+      agentTitle: 'Antigravity',
+      cwd: 'D:/workspace/gaotongfont-web',
+      sessionTitle: t('settings.desktopPreviewSampleAskSession'),
+      statusLabel: t('settings.desktopNotifyStatusPermission'),
+      summaryText: t('settings.desktopPreviewSampleAskSummary'),
+    },
+    {
+      kind: 'error',
+      agentKey: 'codex',
+      agentTitle: 'GPT Codex',
+      cwd: 'D:/workspace/mindcraft-agent',
+      sessionTitle: t('settings.desktopPreviewSampleErrorSession'),
+      statusLabel: t('settings.desktopNotifyStatusError'),
+      summaryText: t('settings.desktopPreviewSampleErrorSummary'),
+    },
+  ]
+  const sample = samples[previewSeq % samples.length]
+  previewSeq += 1
+  sendAgentDesktopNotification({
+    ...sample,
+    theme: claudeTheme.theme || 'dark',
+    isPreview: true,
+    forceWhenFocused: true,
+  })
+}
 
 function previewPreset(presetId) {
   if (!presetId || presetId === 'mute') return
@@ -216,7 +271,7 @@ function openSettings() {
   void appPrefs.hydrateFromMain()
 }
 
-defineExpose({ openSettings })
+defineExpose({ openSettings, previewDesktopToast })
 </script>
 
 <style lang="scss" scoped>

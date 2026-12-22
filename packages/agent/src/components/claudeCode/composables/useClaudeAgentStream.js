@@ -22,8 +22,17 @@ import { attachTurnTokensToLastRenderableMessage } from '../../agentCommon/utils
 import { claudeMetricsAdapter } from '../utils/claudeMetricsAdapter.mjs'
 import { sortChatsByRecencyInPlace } from '../../agentCommon/utils/chatRecency.mjs'
 
+/** 序列化工具入参时剔除主进程注入的临时 _oldContent 大文本，避免把整份旧文件（最高数百 KB）塞进 toolMsg.text */
+function serializeToolInput(input) {
+  if (!input || typeof input !== 'object' || !Object.prototype.hasOwnProperty.call(input, '_oldContent')) {
+    return JSON.stringify(input || {}, null, 2)
+  }
+  const { _oldContent, ...clean } = input
+  return JSON.stringify(clean, null, 2)
+}
+
 /** 追加消息到 messages */
-function pushMessage(tab, onNewMessage, msg) {
+function pushMessage(tab, onNewMessage, msg, trimMessagesOnStream = null) {
   const last = Array.isArray(tab?.messages) ? tab.messages[tab.messages.length - 1] : null
   if (last && msg && last.role === msg.role) {
     // 工具调用或交互确认卡片：不同 toolUseId / requestId / status 代表不同事件或权限状态跃迁，不能按同文案静默去重
@@ -39,6 +48,7 @@ function pushMessage(tab, onNewMessage, msg) {
   }
   tab.messages.push(msg)
   onNewMessage?.()
+  trimMessagesOnStream?.(tab)
 }
 
 function extractToolUseIdFromRequestId(requestId, chatKey) {
@@ -166,6 +176,7 @@ export function useClaudeAgentStream({
   tabs,
   projects,
   getActiveProjectId,
+  getActiveChatId = null,
   isPanelActive,
   scrollBottom,
   saveHistory,
@@ -179,15 +190,101 @@ export function useClaudeAgentStream({
   onCompactBoundary,
   onNewMessage,
   trimMessages,
+  trimMessagesOnStream = null,
+  bgFlushIntervalMs = 450,
   onBackgroundTaskDone,
   onPendingApproval,
   onRunModeChanged,
 }) {
+  // 后台非当前查看会话的流式文本/思考缓冲：不在每 16ms chunk 上触发 Vue 响应式变更、滚动与落盘调度
+  const bgBuffers = new Map()
+
+  function isBackgroundTab(tab) {
+    if (!tab || typeof getActiveChatId !== 'function') return false
+    if (isPanelActive && isPanelActive.value === false) return true
+    const activeId = getActiveChatId()
+    return Boolean(activeId && tab.id !== activeId)
+  }
+
+  function ensureBgEntry(tab) {
+    const key = tab.sessionId || tab.id
+    let entry = bgBuffers.get(key)
+    if (!entry) {
+      entry = {
+        key,
+        tab,
+        assistantMsgId: null,
+        assistantChunks: [],
+        thinkingMsg: null,
+        thinkingChunks: [],
+        timer: null,
+      }
+      bgBuffers.set(key, entry)
+    } else {
+      entry.tab = tab
+    }
+    return entry
+  }
+
+  function flushBgEntry(entry) {
+    if (!entry) return
+    if (entry.timer) {
+      clearTimeout(entry.timer)
+      entry.timer = null
+    }
+    const tab = entry.tab
+    if (tab && entry.assistantChunks.length && entry.assistantMsgId !== null) {
+      const delta = entry.assistantChunks.join('')
+      entry.assistantChunks.length = 0
+      const m = tab.messages.find(item => item.id === entry.assistantMsgId)
+      if (m) m.text += delta
+    } else {
+      entry.assistantChunks.length = 0
+    }
+    if (entry.thinkingChunks.length && entry.thinkingMsg) {
+      const joined = entry.thinkingChunks.join('\n\n')
+      entry.thinkingChunks.length = 0
+      entry.thinkingMsg.text = entry.thinkingMsg.text
+        ? `${entry.thinkingMsg.text}\n\n${joined}`
+        : joined
+    } else {
+      entry.thinkingChunks.length = 0
+    }
+    bgBuffers.delete(entry.key)
+  }
+
+  function scheduleBgFlush(entry) {
+    if (entry.timer) return
+    entry.timer = setTimeout(() => {
+      entry.timer = null
+      flushBgEntry(entry)
+    }, bgFlushIntervalMs)
+    if (typeof entry.timer?.unref === 'function') entry.timer.unref()
+  }
+
+  function flushTabStream(tabOrKey) {
+    if (!tabOrKey) return
+    const key = typeof tabOrKey === 'string' ? tabOrKey : (tabOrKey.sessionId || tabOrKey.id)
+    const entry = key ? bgBuffers.get(key) : null
+    if (entry) flushBgEntry(entry)
+  }
+
+  function flushAllStreams() {
+    for (const entry of [...bgBuffers.values()]) {
+      flushBgEntry(entry)
+    }
+  }
+
+  function dispose() {
+    flushAllStreams()
+  }
+
   function onAgentMessage({ sessionId: chatKey, msg }) {
     const stopMsg = perfStart('claude.onAgentMessage')
     try {
     const tab = tabs.value.find(t => t.sessionId === chatKey)
     if (!tab) return
+    const inBackground = isBackgroundTab(tab)
 
     // 诊断日志：记录所有 task 相关消息
     if (msg.type === 'system' && (msg.subtype || '').startsWith('task_')) {
@@ -219,14 +316,25 @@ export function useClaudeAgentStream({
       for (const block of content) {
         if (block.type === 'text' && block.text) {
           if (tab.currentAssistantId === null) {
+            flushTabStream(tab)
             tab.currentAssistantId = nextMsgId()
-            pushMessage(tab, onNewMessage, { id: tab.currentAssistantId, role: 'assistant', text: block.text })
+            pushMessage(tab, onNewMessage, { id: tab.currentAssistantId, role: 'assistant', text: block.text }, trimMessagesOnStream)
+          } else if (inBackground) {
+            const entry = ensureBgEntry(tab)
+            if (entry.assistantMsgId !== null && entry.assistantMsgId !== tab.currentAssistantId) {
+              flushBgEntry(entry)
+            }
+            const nextEntry = ensureBgEntry(tab)
+            nextEntry.assistantMsgId = tab.currentAssistantId
+            nextEntry.assistantChunks.push(block.text)
+            scheduleBgFlush(nextEntry)
           } else {
             const m = tab.messages.find(m => m.id === tab.currentAssistantId)
             if (m) m.text += block.text
           }
-          throttledScrollBottom(tab.id, scrollBottom)
+          if (!inBackground) throttledScrollBottom(tab.id, scrollBottom)
         } else if (block.type === 'tool_use') {
+          flushTabStream(tab)
           tab.currentAssistantId = null
           const input = block.input || {}
           const name = block.name
@@ -265,7 +373,7 @@ export function useClaudeAgentStream({
             const isBash = nameLower === 'bash' || nameLower === 'execute' || nameLower === 'run_command'
             const bashCmd = isBash ? (input.command || input.cmd || '') : ''
             existingInteractiveTool.toolName = name
-            existingInteractiveTool.text = JSON.stringify(input, null, 2)
+            existingInteractiveTool.text = serializeToolInput(input)
             if (filePath && !existingInteractiveTool.filePath) existingInteractiveTool.filePath = filePath
             if (bashCmd && !existingInteractiveTool.bashCmd) existingInteractiveTool.bashCmd = bashCmd
             if (isBash && !existingInteractiveTool.bashCwd) existingInteractiveTool.bashCwd = tab.cwd || ''
@@ -281,7 +389,7 @@ export function useClaudeAgentStream({
               }
             }
             existingInteractiveTool.expanded = true
-            throttledScrollBottom(tab.id, scrollBottom)
+            if (!inBackground) throttledScrollBottom(tab.id, scrollBottom)
             continue
           }
 
@@ -296,7 +404,7 @@ export function useClaudeAgentStream({
             filePath,
             bashCmd,
             bashCwd: isBash ? (tab.cwd || '') : '',
-            text: JSON.stringify(input, null, 2),
+            text: serializeToolInput(input),
             expanded: defaultExpanded,
             newContent: input.content || input.new_content || input.file_content || input.new_string || '',
             _diffInput: (isWriteTool(name) || isEditTool(name)) ? {
@@ -304,9 +412,10 @@ export function useClaudeAgentStream({
               newStr: isWriteTool(name) && input._oldContent ? (input.content || input.new_content || '') : (input.new_string || input.new_str || input.new_content || ''),
             } : null,
           })
-          pushMessage(tab, onNewMessage, toolMsg)
-          throttledScrollBottom(tab.id, scrollBottom)
+          pushMessage(tab, onNewMessage, toolMsg, trimMessagesOnStream)
+          if (!inBackground) throttledScrollBottom(tab.id, scrollBottom)
         } else if (block.type === 'thinking') {
+          if (tab.currentAssistantId !== null) flushTabStream(tab)
           tab.currentAssistantId = null
           const thinking = typeof block.thinking === 'string' ? block.thinking : (typeof block.text === 'string' ? block.text : '')
           // 从尾部倒序查找（不走全量拷贝）
@@ -320,7 +429,16 @@ export function useClaudeAgentStream({
             }
           }
           if (lastThinking) {
-            lastThinking.text = lastThinking.text ? (lastThinking.text + '\n\n' + thinking) : thinking
+            if (inBackground && thinking) {
+              const entry = ensureBgEntry(tab)
+              if (entry.thinkingMsg && entry.thinkingMsg !== lastThinking) flushBgEntry(entry)
+              const nextEntry = ensureBgEntry(tab)
+              nextEntry.thinkingMsg = lastThinking
+              nextEntry.thinkingChunks.push(thinking)
+              scheduleBgFlush(nextEntry)
+            } else {
+              lastThinking.text = lastThinking.text ? (lastThinking.text + '\n\n' + thinking) : thinking
+            }
             // 思考过程默认折叠，避免 CLS 和内容闪烁
           } else {
             pushMessage(tab, onNewMessage, createToolMessage({
@@ -331,13 +449,14 @@ export function useClaudeAgentStream({
               expanded: false,
               newContent: '',
               diffLines: [],
-            }), onNewMessage)
+            }), trimMessagesOnStream)
           }
-          throttledScrollBottom(tab.id, scrollBottom)
+          if (!inBackground) throttledScrollBottom(tab.id, scrollBottom)
         }
       }
     }
     else if (msg.type === 'user') {
+      flushTabStream(tab)
       const content = msg.message?.content
       if (!Array.isArray(content)) return
       for (const block of content) {
@@ -366,12 +485,14 @@ export function useClaudeAgentStream({
       }
     }
     else if (msg.type === 'tool_result') {
+      flushTabStream(tab)
       applyToolResult(tab.messages, msg.tool_use_id, msg.content, msg.is_error === true, {
         inferToolFailureFromText, isBashTool, isReadTool, isWriteTool, isEditTool,
       })
       syncPlanTaskStateFromToolResult(tab, msg.tool_use_id, msg.content, saveHistory, msg)
     }
     else if (msg.type === 'result') {
+      flushTabStream(tab)
       tab.currentAssistantId = null
       // 倒序查找，不走全量拷贝
       const msgs = tab.messages
@@ -692,8 +813,8 @@ export function useClaudeAgentStream({
       }
     }
 
-    // 流式过程中也保存（节流），避免用户中途关闭导致丢历史
-    throttledSaveHistory(saveHistory)
+    // 流式过程中也保存（节流），避免用户中途关闭导致丢历史；后台非当前会话不每帧触发保存调度
+    if (!inBackground) throttledSaveHistory(saveHistory)
     } finally {
       stopMsg()
     }
@@ -702,6 +823,7 @@ export function useClaudeAgentStream({
   function onAgentPermission({ sessionId: chatKey, msg }) {
     const tab = tabs.value.find(t => t.sessionId === chatKey)
     if (!tab || !msg) return null
+    flushTabStream(tab)
     // beta.43 同款 IDLE 唤醒：权限请求本身证明 run 仍在跑（扫描恢复的 tab 可能错过 turn 启动标记）。
     if (!tab.thinking) markClaudeTurnStarting(tab)
     markClaudeStreamActivity(tab, msg)
@@ -721,7 +843,7 @@ export function useClaudeAgentStream({
       return toolMsg || null
     }
     const input = msg.input || {}
-    const serializedInput = JSON.stringify(input, null, 2)
+    const serializedInput = serializeToolInput(input)
     const filePath = input.path || input.file_path || input.filename || ''
     const nameLower = String(toolName).toLowerCase()
     const isBash = nameLower === 'bash' || nameLower === 'execute' || nameLower === 'run_command'
@@ -823,6 +945,7 @@ export function useClaudeAgentStream({
   function onAgentDone({ sessionId: chatKey, cliSessionId, filePath, reason = 'completed', errorInfo = null }) {
     const tab = tabs.value.find(t => t.sessionId === chatKey)
     if (!tab) return
+    flushTabStream(tab)
     replaceActiveBackgroundTasks(tab, [])
     // The SDK can end a turn before emitting compact_boundary. Completion is
     // authoritative, so clear temporary compact UI state here as a fallback.
@@ -903,6 +1026,7 @@ export function useClaudeAgentStream({
   function onAgentAskQuestion({ sessionId: chatKey, requestId, toolUseId, questions, expired = false }) {
     const tab = tabs.value.find(t => t.sessionId === chatKey)
     if (!tab) return null
+    flushTabStream(tab)
     markClaudeStreamActivity(tab, { type: 'ask_question' })
     let toolMsg = findToolMessage(tab, toolUseId)
       || tab.messages.find(msg => msg?.role === 'tool' && msg.requestId === requestId)
@@ -965,5 +1089,8 @@ export function useClaudeAgentStream({
     onAgentAskQuestion,
     onAgentDone,
     onEarlyCliSession,
+    flushTabStream,
+    flushAllStreams,
+    dispose,
   }
 }

@@ -30,7 +30,7 @@ const GUARDED_EXTS = new Set(['.vue', '.js', '.mjs'])
 const PUBLIC_MANIFEST = {
   'Composer（面板壳、输入区、工具栏、`/` 与 `@` 辅助、附件）': [
     'CliAgentPanelShell.vue', 'cliAgentPanelProfile.mjs',
-    'PanelTopBar.vue', 'ModelPalette.vue', 'SessionOptionsPopover.vue', 'ComposerPlusMenu.vue',
+    'PanelTopBar.vue', 'ModelPalette.vue', 'SessionOptionsPopover.vue', 'ComposerQuotaPopover.vue', 'ComposerPlusMenu.vue',
     'ComposerSlashPopup.vue', 'ComposerMentionPopup.vue', 'useComposerAssist.js', 'composerAssist.mjs',
     'useModelPalette.js', 'useComposerCommands.js', 'slashCommandSources.mjs',
     'ProjectTabs.vue', 'useAgentTabs.js', 'tabProviderAdapter.mjs', 'projectTabSummary.mjs', 'tabHelpers.mjs',
@@ -52,7 +52,7 @@ const PUBLIC_MANIFEST = {
   '历史侧栏': [
     'HistorySidebar.vue', 'useAgentHistory.js', 'historyProviderAdapter.mjs', 'useChunkedHistoryMount.js',
     'useScheduledSessionRefresh.js', 'useSessionRefresh.js',
-    'historyHelpers.mjs', 'historyHydration.mjs', 'historyHydrationAuthority.mjs', 'chatRecency.mjs',
+    'historyHelpers.mjs', 'historyHydration.mjs', 'historyHydrationAuthority.mjs', 'chatRecency.mjs', 'runtimeMessageTrim.mjs',
   ],
   'Task Surface（任务条、技能、插件、会话指令、编排）': [
     'TopDock.vue', 'TaskPanel.vue', 'taskPanelState.mjs', 'OrchestratorPanel.vue', 'AgentPicker.vue',
@@ -69,8 +69,8 @@ const PUBLIC_MANIFEST = {
     'OrchestrationReportContent.vue',
     'SystemMessageCard.vue', 'ToolMessageCard.vue', 'CurrentPlanOverview.vue',
     'ToolBash.vue', 'ToolGeneric.vue', 'ToolRead.vue', 'ToolThinking.vue', 'ToolTodo.vue',
-    'ToolUpdatePlan.vue', 'ToolWebSearch.vue', 'ToolWrite.vue', 'ToolAskQuestion.vue',
-    'currentPlanOverviewState.mjs', 'todoList.mjs', 'updatePlan.mjs', 'askQuestion.js',
+    'ToolUpdatePlan.vue', 'ToolWebSearch.vue', 'ToolWrite.vue', 'ToolAskQuestion.vue', 'ToolOrchestrator.vue', 'ToolAgent.vue',
+    'currentPlanOverviewState.mjs', 'todoList.mjs', 'updatePlan.mjs', 'askQuestion.js', 'orchestratorCard.mjs',
     'ToolIcon.vue', 'ToolStatusBadge.vue', 'DiffModal.vue', 'DiffSplitView.vue', 'SelectionCopyBtn.vue',
     'useSelectionCopy.js', 'toolIcons.js', 'toolMeta.js', 'render.js',
     'localPathPlugin.js', 'localPathTokenizer.js',
@@ -92,10 +92,10 @@ const PUBLIC_MANIFEST = {
 const KNOWN_DEBT = {
   copy: [
     // ConfirmDialog / HistorySidebar / ProjectTabs 的旧私有副本已在 Wave 3 D1 删除（E.16）；
-    // ImageAttachmentBar / ImageLightbox / UserMessageBubble 的旧私有副本已在用户消息原位排版与画廊统一时删除。
+    // ImageAttachmentBar / ImageLightbox / UserMessageBubble 的旧私有副本已在用户消息原位排版与画廊统一时删除；
+    // MessageList / ToolAskQuestion 等零生产可达历史死副本已在第一档底座收敛时清理。
     'claudeCode/components/messages/AssistantMessageBubble.vue',
     'claudeCode/components/messages/MessageItem.vue',
-    'claudeCode/components/messages/MessageList.vue',
     'claudeCode/components/messages/SystemMessageCard.vue',
     'claudeCode/components/messages/ToolMessageCard.vue',
     'claudeCode/components/messages/tools/ToolBash.vue',
@@ -104,37 +104,10 @@ const KNOWN_DEBT = {
     'claudeCode/components/messages/tools/ToolThinking.vue',
     'claudeCode/components/messages/tools/ToolTodo.vue',
     'claudeCode/components/messages/tools/ToolWrite.vue',
-    // 2026-12-21：公共 ToolAskQuestion.vue 登记后，两家目录下的旧同名实现按守卫记入基线（只减不增）。
-    'claudeCode/components/messages/tools/ToolAskQuestion.vue',
-    'codeX/components/messages/tools/ToolAskQuestion.vue',
   ],
   forwarder: [
-    'claudeCode/composables/useImageAttachments.js',
-    'claudeCode/composables/useScrollBottom.js',
-    'codeX/components/HistorySidebar.vue',
-    'codeX/components/ProjectTabs.vue',
-    'codeX/components/messages/AssistantMessageBubble.vue',
-    'codeX/components/messages/CurrentPlanOverview.vue',
-    'codeX/components/messages/MessageItem.vue',
-    'codeX/components/messages/MessageList.vue',
-    'codeX/components/messages/SystemMessageCard.vue',
-    'codeX/components/messages/ToolMessageCard.vue',
-    'codeX/components/messages/UserMessageBubble.vue',
-    'codeX/components/messages/tools/ToolBash.vue',
-    'codeX/components/messages/tools/ToolGeneric.vue',
-    'codeX/components/messages/tools/ToolRead.vue',
-    'codeX/components/messages/tools/ToolThinking.vue',
-    'codeX/components/messages/tools/ToolTodo.vue',
-    'codeX/components/messages/tools/ToolUpdatePlan.vue',
-    'codeX/components/messages/tools/ToolWebSearch.vue',
-    'codeX/components/messages/tools/ToolWrite.vue',
-    'codeX/components/messages/tools/currentPlanOverviewState.mjs',
-    'codeX/components/messages/tools/todoList.mjs',
-    'codeX/components/messages/tools/updatePlan.mjs',
     'codeX/utils/functionCallToolPreview.mjs',
-    'codeX/utils/queuedInputFlush.mjs',
     'codeX/utils/sessionRouting.mjs',
-    'codeX/utils/toolNameMatchers.mjs',
     'codeX/utils/visibleUserMessages.mjs',
   ],
   adapter: [
@@ -142,8 +115,8 @@ const KNOWN_DEBT = {
     'antigravity/utils/historyHydration.mjs',
   ],
 }
-// 转发壳的上限：现有转发壳最长 10 行（包一层公共组件、注入本家的工具卡组件）。
-const FORWARDER_MAX_LINES = 10
+// 转发壳的上限：仅剩 3 个流/历史工具纯函数重导出壳，最长 8 行（visibleUserMessages.mjs）。
+const FORWARDER_MAX_LINES = 8
 
 // ── 文件遍历 ──
 function walk(dir, out = []) {

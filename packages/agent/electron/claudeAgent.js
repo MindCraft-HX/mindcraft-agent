@@ -36,7 +36,8 @@ const { getProviders, setProviders } = require('./db/providerStorage')
 const { normalizeClaudeTierData, CLAUDE_TIER_KEYS, isLegacyTierAlias } = require('./db/providerStorage/claudeShape')
 const { CLAUDE_CHANNELS, CORE_CHANNELS } = require('../shared/ipcChannels')
 const { resolveClaudeSessionModel } = require('../shared/providerModelGuard.cjs')
-const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe')
+const { probeChannel, resolveProbeTarget, toAnthropicRuntimeBaseUrl } = require('./shared/channelProbe')
+const { queryChannelQuota, invalidateProviderQuotaCache } = require('./shared/channelQuota')
 const { mergeProviderSecrets, publicPayload } = require('./shared/providerChannelHandlers')
 const { getClaudeSupportedModels, invalidateClaudeSupportedModelsCache } = require('./claude/supportedModels')
 const {
@@ -125,6 +126,25 @@ const {
 } = require('./claude/serverMcpHistoryProxy')
 const { deleteClaudeRunIfOwned, ownsClaudeRun, resolveClaudeRunRouting } = require('./claude/runOwnership')
 const { lineRanges, parseRange, rangeHasAny, scanRangesBackwardSync } = require('./shared/jsonlScan')
+
+const CLAUDE_TOOL_OLD_CONTENT_MAX_BYTES = 512 * 1024
+const CLAUDE_API_REQUEST_BLOB_HEAD_RE = /^\s*\{\s*"type"\s*:\s*"api-request-blob"/
+
+/**
+ * 异步读取 Write 工具覆盖前的旧文件内容（供前端 Diff 对比），
+ * 避免流式期间同步 fs.readFileSync 阻塞主进程事件循环，并对超大文件（>512KB）做体积保护。
+ */
+async function readClaudeToolOldContentAsync(absFp, maxBytes = CLAUDE_TOOL_OLD_CONTENT_MAX_BYTES) {
+  if (!absFp) return ''
+  try {
+    const st = await fs.promises.stat(absFp)
+    if (!st.isFile() || st.size <= 0 || st.size > maxBytes) return ''
+    const raw = await fs.promises.readFile(absFp, 'utf8')
+    return raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  } catch (_) {
+    return ''
+  }
+}
 
 /** 递归扫描目录，收集所有 .jsonl 文件的 session_id */
 function collectJsonlFiles(dirPath, files) {
@@ -960,7 +980,13 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     delete next.primaryApiKey
     delete next.baseURL
     delete next.apiBaseUrl
-    if (next.env && typeof next.env === 'object') delete next.env.ANTHROPIC_REASONING_MODEL
+    if (next.env && typeof next.env === 'object') {
+      next.env = { ...next.env }
+      delete next.env.ANTHROPIC_REASONING_MODEL
+      if (typeof next.env.ANTHROPIC_BASE_URL === 'string' && next.env.ANTHROPIC_BASE_URL.trim()) {
+        next.env.ANTHROPIC_BASE_URL = toAnthropicRuntimeBaseUrl(next.env.ANTHROPIC_BASE_URL)
+      }
+    }
     if (next.permissionPolicy !== undefined) {
       if (!preserveExistingInternal || getClaudePref('permissionPolicy') === undefined) {
         setClaudePref('permissionPolicy', next.permissionPolicy)
@@ -1112,26 +1138,38 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   })
   ipcMain.handle(CLAUDE_CHANNELS.READ_SESSION, async (_, { filePath }) => {
     try {
-      if (!filePath || !fs.existsSync(filePath)) {
+      if (!filePath) {
         console.warn('[claude-read-session-file] file not found:', filePath)
         return { error: 'file_not_found' }
       }
-      const fileSize = fs.statSync(filePath).size
+      let st
+      try {
+        st = await fs.promises.stat(filePath)
+      } catch (_) {
+        console.warn('[claude-read-session-file] file not found:', filePath)
+        return { error: 'file_not_found' }
+      }
+      const fileSize = st.size
       const FULL_THRESHOLD = 1024 * 1024 // 1MB 以下全读
 
       let rawText
       if (fileSize < FULL_THRESHOLD) {
-        rawText = fs.readFileSync(filePath, 'utf8')
+        rawText = await fs.promises.readFile(filePath, 'utf8')
       } else {
-        // 大文件读尾部：读取 2MB 数据，确保有足够的历史消息
+        // 大文件读尾部：异步读取 2MB 数据，避免阻塞主进程事件循环
         const tailSize = Math.min(fileSize, 2048 * 1024)
         const start = fileSize - tailSize
-        const fd = fs.openSync(filePath, 'r')
-        const buf = Buffer.alloc(tailSize)
-        fs.readSync(fd, buf, 0, tailSize, start)
-        fs.closeSync(fd)
+        const fh = await fs.promises.open(filePath, 'r')
+        const buf = Buffer.allocUnsafe(tailSize)
+        let bytesRead = 0
+        try {
+          const readRes = await fh.read(buf, 0, tailSize, start)
+          bytesRead = readRes.bytesRead
+        } finally {
+          try { await fh.close() } catch (_) {}
+        }
         // 跳到第一行完整的位置（可能截断了第一个 JSON 行）
-        const text = buf.toString('utf8')
+        const text = buf.subarray(0, bytesRead).toString('utf8')
         const firstNewline = text.indexOf('\n')
         rawText = firstNewline >= 0 ? text.slice(firstNewline + 1) : text
       }
@@ -1140,6 +1178,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       const messages = []
       const entriesForMessages = []
       for (const line of lines) {
+        if (line.length >= 1024 && CLAUDE_API_REQUEST_BLOB_HEAD_RE.test(line.slice(0, 120))) continue
         try {
           const entry = JSON.parse(line)
 
@@ -1503,7 +1542,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       s.env.ANTHROPIC_AUTH_TOKEN = val
     } else if (key === 'claudeBaseURL') {
       s.env = s.env || {}
-      s.env.ANTHROPIC_BASE_URL = val
+      s.env.ANTHROPIC_BASE_URL = toAnthropicRuntimeBaseUrl(val)
     } else if (key === 'claudeEffortLevel') {
       setClaudePref('effortLevel', val)
       s.effortLevel = val
@@ -2084,6 +2123,13 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       }
     }
 
+    const rawBaseURL = nextBaseURL
+    nextBaseURL = toAnthropicRuntimeBaseUrl(nextBaseURL)
+    const baseURLRewritten = Boolean(
+      rawBaseURL
+      && nextBaseURL
+      && nextBaseURL.replace(/\/+$/, '') !== rawBaseURL.replace(/\/+$/, ''),
+    )
     if (nextBaseURL && !nextBaseURL.endsWith('/')) nextBaseURL += '/'
 
     // 子进程/CLI 子任务需要的档位 env 与主模型 env（旧版语义：档位映射照常下发，
@@ -2100,6 +2146,8 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     return {
       apiKey: nextApiKey,
       baseURL: nextBaseURL,
+      rawBaseURL,
+      baseURLRewritten,
       model: nextModel,
       models: Array.isArray(defaults.models) ? defaults.models : [],
       selectedTier,
@@ -2116,7 +2164,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const selectedTier = CLAUDE_TIER_KEYS.includes(rawTier) ? rawTier : 'sonnet'
     const env = {}
     if (runtimeConfig?.apiKey) env.ANTHROPIC_AUTH_TOKEN = runtimeConfig.apiKey
-    if (runtimeConfig?.baseURL) env.ANTHROPIC_BASE_URL = runtimeConfig.baseURL
+    if (runtimeConfig?.baseURL) env.ANTHROPIC_BASE_URL = toAnthropicRuntimeBaseUrl(runtimeConfig.baseURL)
     if (runtimeConfig?.tierModels?.haiku) env.ANTHROPIC_DEFAULT_HAIKU_MODEL = runtimeConfig.tierModels.haiku
     if (runtimeConfig?.tierModels?.sonnet) env.ANTHROPIC_DEFAULT_SONNET_MODEL = runtimeConfig.tierModels.sonnet
     if (runtimeConfig?.tierModels?.opus) env.ANTHROPIC_DEFAULT_OPUS_MODEL = runtimeConfig.tierModels.opus
@@ -2252,7 +2300,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       }
       const payload = getProviders(db, 'claude', legacyReader)
       setClaudeProvidersStateShadow(payload)
-      if (payload.providers.length > 0) {
+      if (payload._migratedFromLegacy) {
         await persistDb()
       }
       return payload.providers.length > 0 ? payload : null
@@ -2330,6 +2378,21 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const target = resolveProbeTarget(payload, stored?.providers || [])
     return probeChannel({ protocol: 'anthropic', url: target.url, key: target.key })
   })
+  ipcMain.handle(CLAUDE_CHANNELS.QUERY_QUOTA, async (_, payload = {}) => {
+    if (!claudeProvidersStateShadow) await readClaudeProviders().catch(() => null)
+    const rt = resolveEffectiveRuntimeConfig()
+    const active = rt.activeProvider || null
+    return queryChannelQuota({
+      provider: 'claude',
+      authMode: 'apiKey',
+      channelId: active?.id || '',
+      channelName: active?.name || '',
+      baseUrl: active?.url || rt.rawBaseURL || rt.baseURL || '',
+      apiKey: rt.apiKey || '',
+      model: String(payload?.model || rt?.model || '').trim(),
+      force: Boolean(payload?.force),
+    })
+  })
   ipcMain.handle(CLAUDE_CHANNELS.GET_SUPPORTED_MODELS, async () => getClaudeSupportedModels())
   ipcMain.handle(CLAUDE_CHANNELS.SET_PROVIDERS, async (_, data) => {
     if (!claudeProvidersStateShadow) await readClaudeProviders().catch(() => null)
@@ -2348,6 +2411,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     }
     const ok = await writeClaudeProviders({ providers, activeIdx })
     if (!ok) return { ok: false, error: 'DB write failed' }
+    invalidateProviderQuotaCache('claude')
     if (providers.length === 0) resetAgentRuntime('providers-cleared')
     const next = await readClaudeProviders().catch(() => null)
     return { ok: true, ...publicPayload(next) }
@@ -2392,6 +2456,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     // Write providers to SQLite via repository (T195: legacy confSet projection removed)
     const wrote = await writeClaudeProviders({ providers, activeIdx })
     if (!wrote) return { ok: false, error: 'DB write failed', model }
+    invalidateProviderQuotaCache('claude')
 
     const runtimeConfig = resolveEffectiveRuntimeConfig()
     try {
@@ -2619,6 +2684,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     // Legacy fallback applies only when SQLite has no active provider.
     if (!active && !apiKey) apiKey = fromFile.apiKey
     if (!active && !baseURL) baseURL = fromFile.baseURL
+    baseURL = toAnthropicRuntimeBaseUrl(baseURL)
     if (baseURL && !baseURL.endsWith('/')) baseURL += '/'
 
     let defaultModel = defaults.model || (!active ? fromFile.model : null) || null
@@ -2641,7 +2707,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const rt = readChatRuntimeConfig()
     if (!rt.apiKey) throw new Error(lt('api.noKey', { provider: 'Claude' }))
 
-    const baseURL = (rt.baseURL || 'https://api.anthropic.com').replace(/\/+$/, '')
+    const baseURL = toAnthropicRuntimeBaseUrl(rt.baseURL || 'https://api.anthropic.com').replace(/\/+$/, '')
     const url = baseURL + '/v1/messages'
 
     const body = {
@@ -3230,7 +3296,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               // settings 层注入，否则 user settings 会把请求重新指回原始上游。
               ...(serverMcpHistoryProxyBaseUrl ? {
                 settings: { env: { ANTHROPIC_BASE_URL: serverMcpHistoryProxyBaseUrl } },
-              } : {}),
+              } : (runtime.baseURLRewritten ? {
+                settings: { env: { ANTHROPIC_BASE_URL: baseURL } },
+              } : {})),
               pathToClaudeCodeExecutable: systemClaudePath,
               // 取证：捕获 CLI 子进程 stderr（heap OOM / 未捕获异常会打到 stderr，
               // 默认随进程消失）。致命特征即时落盘，完整尾巴由 finally flush。
@@ -3494,7 +3562,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           // 避免流式期间每秒同步重读整个 session.jsonl 阻塞主进程事件循环。
           // 对齐 CodeX didCodexTranscriptAdvance（codexAgent.js）。null = 基线未建立，视为推进。
           let pollerTranscriptStat = null
+          let pollerInFlight = false
           const pollInterval = setInterval(async () => {
+            if (pollerInFlight) return
             const s = getOwnedSession()
             if (!s) {
               clearInterval(pollInterval)
@@ -3503,68 +3573,73 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             }
             const cliId = cliSessionIds.get(chatKey)
             if (!cliId) return
-            let transcriptAdvanced = true
+            pollerInFlight = true
             try {
-              const transcriptFile = claudeMetrics.resolveJsonlPath(cliId)
-              if (transcriptFile) {
-                const st = fs.statSync(transcriptFile)
-                const next = { size: st.size, mtimeMs: st.mtimeMs }
-                transcriptAdvanced = pollerTranscriptStat
-                  ? next.size !== pollerTranscriptStat.size || next.mtimeMs !== pollerTranscriptStat.mtimeMs
-                  : true
-                pollerTranscriptStat = next
+              let transcriptAdvanced = true
+              try {
+                const transcriptFile = claudeMetrics.resolveJsonlPath(cliId)
+                if (transcriptFile) {
+                  const st = await fs.promises.stat(transcriptFile)
+                  const next = { size: st.size, mtimeMs: st.mtimeMs }
+                  transcriptAdvanced = pollerTranscriptStat
+                    ? next.size !== pollerTranscriptStat.size || next.mtimeMs !== pollerTranscriptStat.mtimeMs
+                    : true
+                  pollerTranscriptStat = next
+                }
+              } catch (_) {
+                // stat 失败（文件暂不可读）按推进处理，下次再试
+                transcriptAdvanced = true
               }
-            } catch (_) {
-              // stat 失败（文件暂不可读）按推进处理，下次再试
-              transcriptAdvanced = true
-            }
-            if (!transcriptAdvanced) {
-              perfCount('claude-metrics.poll-transcript-idle')
-              return
-            }
-            const metrics = await claudeMetrics.pollMetrics(cliId, s.cwd, s.model, true, {
-              tokenSinceMs: pollStart,
-            })
-            if (!ownsClaudeRun(agentSessions, chatKey, runId)) return
-            if (metrics) {
-              const compactBoundarySampleAt = toNonNegativeMetricNumber(metrics.compactBoundarySampleAt)
-              if ((metrics.compactBoundaryContextUsage || 0) > 0 && compactBoundarySampleAt > latestHandledCompactSampleAt) {
-                emitClaudeMetricsViaStore(s.event?.sender, {
-                  source: 'context-snapshot',
-                  scope: 'session-context',
-                  providerSessionId: cliId,
-                  contextUsage: metrics.compactBoundaryContextUsage,
-                  contextWindow: metrics.compactBoundaryContextWindow || metrics.contextWindow,
-                  contextSource: 'compact-boundary',
-                  contextSampleAt: compactBoundarySampleAt,
-                }, sessionId, model || '')
-                latestHandledCompactSampleAt = compactBoundarySampleAt
+              if (!transcriptAdvanced) {
+                perfCount('claude-metrics.poll-transcript-idle')
+                return
               }
-              liveSampleCounts.jsonlPollCount += 1
-              if ((metrics.inputTokens || 0) > 0 || (metrics.outputTokens || 0) > 0 || (metrics.cacheReadTokens || 0) > 0 || (metrics.cacheCreationTokens || 0) > 0) liveSampleCounts.sawLiveTurnTokens = true
-              // Phase 3：TurnStore — jsonl transcript 已经按 tokenSinceMs 隔离到当前 turn。
-              // 若 SDK 中途没给 usage，也允许用真实 jsonl 样本驱动当前 turn 的状态栏增长。
-              emitClaudeMetricsViaStore(s.event?.sender, {
-                source: 'jsonl-poll',
-                scope: 'turn-live',
-                providerSessionId: cliId,
-                inputTokens: metrics.inputTokens,
-                outputTokens: metrics.outputTokens,
-                cacheReadTokens: metrics.cacheReadTokens,
-                cacheCreationTokens: metrics.cacheCreationTokens,
-                contextUsage: metrics.contextUsage,
-                contextWindow: metrics.contextWindow,
-                contextSource: metrics.contextSource,
-                contextSampleAt: metrics.contextSampleAt,
-                durationMs: metrics.durationMs,
-                costUsd: metrics.costUsd,
-                allowTurnTokens: true,
-                rawUsage: metrics.rawUsage || null,
-              }, sessionId, model || '', {
-                speedOutputPerSec: metrics.speedOutputPerSec,
-                gitBranch: metrics.gitBranch,
-                gitChanges: metrics.gitChanges,
+              const metrics = await claudeMetrics.pollMetrics(cliId, s.cwd, s.model, true, {
+                tokenSinceMs: pollStart,
               })
+              if (!ownsClaudeRun(agentSessions, chatKey, runId)) return
+              if (metrics) {
+                const compactBoundarySampleAt = toNonNegativeMetricNumber(metrics.compactBoundarySampleAt)
+                if ((metrics.compactBoundaryContextUsage || 0) > 0 && compactBoundarySampleAt > latestHandledCompactSampleAt) {
+                  emitClaudeMetricsViaStore(s.event?.sender, {
+                    source: 'context-snapshot',
+                    scope: 'session-context',
+                    providerSessionId: cliId,
+                    contextUsage: metrics.compactBoundaryContextUsage,
+                    contextWindow: metrics.compactBoundaryContextWindow || metrics.contextWindow,
+                    contextSource: 'compact-boundary',
+                    contextSampleAt: compactBoundarySampleAt,
+                  }, sessionId, model || '')
+                  latestHandledCompactSampleAt = compactBoundarySampleAt
+                }
+                liveSampleCounts.jsonlPollCount += 1
+                if ((metrics.inputTokens || 0) > 0 || (metrics.outputTokens || 0) > 0 || (metrics.cacheReadTokens || 0) > 0 || (metrics.cacheCreationTokens || 0) > 0) liveSampleCounts.sawLiveTurnTokens = true
+                // Phase 3：TurnStore — jsonl transcript 已经按 tokenSinceMs 隔离到当前 turn。
+                // 若 SDK 中途没给 usage，也允许用真实 jsonl 样本驱动当前 turn 的状态栏增长。
+                emitClaudeMetricsViaStore(s.event?.sender, {
+                  source: 'jsonl-poll',
+                  scope: 'turn-live',
+                  providerSessionId: cliId,
+                  inputTokens: metrics.inputTokens,
+                  outputTokens: metrics.outputTokens,
+                  cacheReadTokens: metrics.cacheReadTokens,
+                  cacheCreationTokens: metrics.cacheCreationTokens,
+                  contextUsage: metrics.contextUsage,
+                  contextWindow: metrics.contextWindow,
+                  contextSource: metrics.contextSource,
+                  contextSampleAt: metrics.contextSampleAt,
+                  durationMs: metrics.durationMs,
+                  costUsd: metrics.costUsd,
+                  allowTurnTokens: true,
+                  rawUsage: metrics.rawUsage || null,
+                }, sessionId, model || '', {
+                  speedOutputPerSec: metrics.speedOutputPerSec,
+                  gitBranch: metrics.gitBranch,
+                  gitChanges: metrics.gitChanges,
+                })
+              }
+            } finally {
+              pollerInFlight = false
             }
           }, CLAUDE_METRICS_POLL_INTERVAL_MS)
           pollerRecord = { interval: pollInterval, startTime: pollStart, runId }
@@ -3680,18 +3755,22 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
                   const n = (block.name || '').toLowerCase()
                   const isWrite = n === 'write_file' || n === 'create_file' || n === 'write'
                   const isEdit = n === 'str_replace_based_edit' || n === 'edit_file' || n === 'edit' || n === 'str_replace'
-                  if (isWrite || isEdit) {
-                    const fp = block.input?.file_path || block.input?.path || ''
+                  const needsOldContent = isWrite || (
+                    isEdit
+                    && !block.input?.old_string
+                    && !block.input?.old_str
+                    && !block.input?.old_content
+                  )
+                  if (needsOldContent && block.input && typeof block.input === 'object') {
+                    const fp = block.input.file_path || block.input.path || ''
                     if (fp) {
-                      try {
-                        const absFp = path.isAbsolute(fp) ? fp : path.resolve(resolvedCwd, fp)
-                        block.input._oldContent = fs.readFileSync(absFp, 'utf8')
-                      }
-                      catch (_) { block.input._oldContent = '' }
+                      const absFp = path.isAbsolute(fp) ? fp : path.resolve(resolvedCwd, fp)
+                      block.input._oldContent = await readClaudeToolOldContentAsync(absFp)
                     }
                   }
                 }
               }
+              if (!ownsClaudeRun(agentSessions, chatKey, runId)) break
             }
             // Phase 4：对 result 消息，先 finalize TurnStore 再发送，确保前端收到 TurnStore snapshot
             if (msg.type === 'result') {
@@ -3977,7 +4056,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     getFallbackSender: () => {
       try {
         const { BrowserWindow } = require('electron')
-        const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed())
+        const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && !w.__mindcraftAuxiliaryWindow)
         return win ? win.webContents : undefined
       } catch (_) {
         return undefined
@@ -4315,6 +4394,13 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     }
     const apiKey = String(env.ANTHROPIC_AUTH_TOKEN || sj?.primaryApiKey || sj?.apiKey || '').trim()
     let baseURL = String(env.ANTHROPIC_BASE_URL || sj?.baseURL || sj?.apiBaseUrl || '').trim()
+    const rawBaseURL = baseURL
+    baseURL = toAnthropicRuntimeBaseUrl(baseURL)
+    const baseURLRewritten = Boolean(
+      rawBaseURL
+      && baseURL
+      && baseURL.replace(/\/+$/, '') !== rawBaseURL.replace(/\/+$/, ''),
+    )
     // T198: sj.model 现为实际模型 ID（非 tier 名）；兼容旧格式（tier 名）通过反向匹配 env 分级模型
     let model = ''
     const sjModel = typeof sj?.model === 'string' ? sj.model.trim() : ''
@@ -4334,12 +4420,12 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     for (const k of ['ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL']) {
       if (env[k]) tierEnv[k] = env[k]
     }
-    return { apiKey, baseURL, model, tierEnv }
+    return { apiKey, baseURL, baseURLRewritten, model, tierEnv }
   }
 
   ipcMain.handle(CLAUDE_CHANNELS.LIST_SLASH_COMMANDS, async (_, { cwd, sessionId }) => {
     const chatKey = sessionId
-    const { apiKey, baseURL, model, tierEnv } = readSlashCommandsEnvFromUserSettingsFile()
+    const { apiKey, baseURL, baseURLRewritten, model, tierEnv } = readSlashCommandsEnvFromUserSettingsFile()
     const resolvedCwd = path.resolve(cwd || process.cwd())
     const cacheKey = `${resolvedCwd}::${model}`
     const now = Date.now()
@@ -4369,6 +4455,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           maxTurns: 1,
           permissionMode: 'default',
           settingSources: ['user'],
+          ...(baseURLRewritten ? {
+            settings: { env: { ANTHROPIC_BASE_URL: baseURL } },
+          } : {}),
           skipWebFetchPreflight: true,
           systemPrompt: buildSystemPrompt(resolvedCwd),
           pathToClaudeCodeExecutable: systemClaudePath,
@@ -4851,5 +4940,7 @@ module.exports = {
     },
     clearClaudeSessionScanCaches,
     writeClaudeSessionMeta,
+    readClaudeToolOldContentAsync,
+    CLAUDE_TOOL_OLD_CONTENT_MAX_BYTES,
   },
 }

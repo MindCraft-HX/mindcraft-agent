@@ -114,6 +114,15 @@ const icons = {
     { tag: 'path', attrs: { d: 'M7 5.5L4.5 10.5M9 5.5l2.5 5' } },
   ],
 
+  orchestrate: () => [
+    // Command center hub + 3 orchestrated session nodes
+    { tag: 'circle', attrs: { cx: '8', cy: '8', r: '2.1' } },
+    { tag: 'circle', attrs: { cx: '8', cy: '2.6', r: '1.2' } },
+    { tag: 'circle', attrs: { cx: '3.1', cy: '11.4', r: '1.2' } },
+    { tag: 'circle', attrs: { cx: '12.9', cy: '11.4', r: '1.2' } },
+    { tag: 'path', attrs: { d: 'M8 3.8v2.1M6.2 9.2l-2.1 1.4M9.8 9.2l2.1 1.4' } },
+  ],
+
   error: () => [
     // Warning triangle
     { tag: 'path', attrs: { d: 'M8 3l5 9H3z' } },

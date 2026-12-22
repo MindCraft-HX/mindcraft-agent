@@ -24,6 +24,21 @@ function cloneTab(tab) {
   return { ...tab }
 }
 
+const RUNTIME_TAB_COMPARE_FIELDS = [
+  'id', 'projectId', 'agentType', 'name', 'cwd', 'cwdLocked',
+  'runningCount', 'hasPendingTool', 'hasDoneNotification',
+  'createdAt', 'updatedAt', 'iconClass', 'iconStyle', 'source',
+]
+
+function isSameRuntimeTab(a, b) {
+  if (a === b) return true
+  if (!a || !b) return false
+  for (const key of RUNTIME_TAB_COMPARE_FIELDS) {
+    if (a[key] !== b[key]) return false
+  }
+  return true
+}
+
 /**
  * Patch a persisted tab with runtime fields from a provider panel.
  * Only updates fields that the runtime explicitly provides.
@@ -210,6 +225,7 @@ export function useSessionIndex({ agentKeys, getAgentMeta, tabOrder }) {
 
     // Track which tab IDs this agent type provides, so we can remove stale ones
     const seenIds = new Set()
+    let changed = false
 
     for (const proj of projects) {
       const tab = runtimeProjectToTab(proj, agentType, meta, persistedMap.value)
@@ -218,9 +234,14 @@ export function useSessionIndex({ agentKeys, getAgentMeta, tabOrder }) {
 
       const existing = next.get(tab.id)
       if (existing) {
-        next.set(tab.id, applyRuntimePatch(existing, tab))
+        const patched = applyRuntimePatch(existing, tab)
+        if (!isSameRuntimeTab(existing, patched)) {
+          next.set(tab.id, patched)
+          changed = true
+        }
       } else {
         next.set(tab.id, tab)
+        changed = true
       }
     }
 
@@ -228,10 +249,13 @@ export function useSessionIndex({ agentKeys, getAgentMeta, tabOrder }) {
     for (const [id] of next) {
       if (id.startsWith(`${agentType}:`) && !seenIds.has(id)) {
         next.delete(id)
+        changed = true
       }
     }
 
-    runtimeMap.value = next
+    if (changed) {
+      runtimeMap.value = next
+    }
   }
 
   // ── Explicit tab deletion ──

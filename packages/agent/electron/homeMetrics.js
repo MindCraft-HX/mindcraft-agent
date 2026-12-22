@@ -264,6 +264,8 @@ function createTailScannedDateMaps(provider, transcript) {
               addIndependentRowToDateMap(transcript, target.dateMap, buf, s, e)
             }, { ...scanChunkOption(), toOffset: sig.size })
             target.offset = scan.offset
+            target.size = sig.size
+            target.mtimeMs = sig.mtimeMs
           } catch (_) {
             if (states.get(filePath) === target) states.delete(filePath)
           }
@@ -286,14 +288,16 @@ function createForwardScannedDateMaps(provider, homeMetrics) {
   const states = new Map()
   const transcript = homeMetrics.transcript
 
-  async function scanDatesForward(filePath, state, toOffset) {
+  async function scanDatesForward(filePath, state, sig) {
     try {
       const scan = await scanRangesForward(filePath, state.offset, (buf, s, e) => {
         if (typeof transcript.isUsageCandidate === 'function' && !transcript.isUsageCandidate(buf, s, e)) return
         const parsed = parseRange(buf, s, e)
         if (parsed) state.acc.pushParsed(parsed)
-      }, { ...scanChunkOption(), toOffset })
+      }, { ...scanChunkOption(), toOffset: sig.size })
       state.offset = scan.offset
+      state.size = sig.size
+      state.mtimeMs = sig.mtimeMs
     } catch (_) {
       if (states.get(filePath) === state) states.delete(filePath)
     }
@@ -320,12 +324,12 @@ function createForwardScannedDateMaps(provider, homeMetrics) {
       if (!state) {
         const created = { size: sig.size, mtimeMs: sig.mtimeMs, offset: 0, acc: createAccumulator(homeMetrics) }
         rememberDateState(states, filePath, created)
-        await trackDedup(_dateScans, scanKey, scanDatesForward(filePath, created, sig.size), 0)
+        await trackDedup(_dateScans, scanKey, scanDatesForward(filePath, created, sig), 0)
         continue
       }
       const unchanged = sig.size === state.size && sig.mtimeMs === state.mtimeMs
       if (state.offset < sig.size && !unchanged) {
-        await trackDedup(_dateScans, scanKey, scanDatesForward(filePath, state, sig.size), 0)
+        await trackDedup(_dateScans, scanKey, scanDatesForward(filePath, state, sig), 0)
         continue
       }
       state.size = sig.size

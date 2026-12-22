@@ -1360,6 +1360,14 @@ test('live stream and transcript history render call_mcp_tool as MCP card, prese
       '../../../utils/bashOutputPreview.mjs': { buildBashOutputPreview, LARGE_BASH_OUTPUT_CHARS, LARGE_BASH_OUTPUT_LINES },
     },
   )
+  const orchestratorCardModule = await import(
+    '../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs'
+  )
+  const { component: ToolOrchestrator } = loadSfc(
+    'packages/agent/src/components/agentCommon/components/messages/tools/ToolOrchestrator.vue',
+    'agy-tool-orchestrator',
+    { './orchestratorCard.mjs': orchestratorCardModule },
+  )
   const { component: ToolMessageCard } = loadSfc(
     'packages/agent/src/components/agentCommon/components/messages/ToolMessageCard.vue',
     'agy-tool-card',
@@ -1370,6 +1378,7 @@ test('live stream and transcript history render call_mcp_tool as MCP card, prese
       '../../tools/toolMeta.js': { resolveToolMeta },
       '../../utils/helpers.js': { buildDiffLinesEnhanced: () => [] },
       '../../utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool },
+      './tools/orchestratorCard.mjs': orchestratorCardModule,
       './tools/todoList.mjs': { formatTaskToolInlineSummary },
       './tools/ToolWrite.vue': { render: () => null },
       './tools/ToolBash.vue': ToolBash,
@@ -1379,14 +1388,17 @@ test('live stream and transcript history render call_mcp_tool as MCP card, prese
       './tools/ToolUpdatePlan.vue': { render: () => null },
       './tools/ToolWebSearch.vue': { render: () => null },
       './tools/ToolAskQuestion.vue': { render: () => null },
+      './tools/ToolOrchestrator.vue': ToolOrchestrator,
+      './tools/ToolAgent.vue': { render: () => null },
       './tools/ToolGeneric.vue': ToolGeneric,
     },
   )
 
   const mcpHtml = await renderComponent(ToolMessageCard, { msg: liveMcp }, { locales })
-  assert.match(mcpHtml, /tool-group-plugin/)
-  assert.match(mcpHtml, /mindcraft-orchestrator\/orchestrate_send/)
-  assert.match(mcpHtml, /session: 调研-区分无效等待与假死/)
+  assert.match(mcpHtml, /tool-kind-orchestrator/)
+  assert.match(mcpHtml, /会话编排 · 新建并派发/)
+  assert.match(mcpHtml, /调研-区分无效等待与假死/)
+  assert.match(mcpHtml, /开始排查/)
   assert.doesNotMatch(mcpHtml, /bash-panel/)
   assert.doesNotMatch(mcpHtml, /class="bash-cmd"/)
 
@@ -1476,8 +1488,23 @@ test('live stream and transcript history render call_mcp_tool as MCP card, prese
   assert.match(stepsEn, /tool-name">Update Steps</)
 
   const mcpEn = await renderComponent(ToolMessageCard, { msg: liveMcp }, { locales, lang: 'en' })
-  assert.match(mcpHtml, /tool-name">插件</)
-  assert.match(mcpEn, /tool-name">Plugin</)
+  assert.match(mcpHtml, /会话编排 · 新建并派发/)
+  assert.match(mcpEn, /Orchestrate · New &amp; Dispatch|Orchestrate · New & Dispatch/)
+
+  const genericPluginMsg = {
+    role: 'tool',
+    toolName: 'mcp_tool',
+    rawType: 'mcp_tool_call',
+    serverName: 'custom-mcp',
+    mcpToolName: 'ping',
+    status: 'done',
+    expanded: false,
+    text: '{}',
+  }
+  const genericPluginZh = await renderComponent(ToolMessageCard, { msg: genericPluginMsg }, { locales, lang: 'zh' })
+  const genericPluginEn = await renderComponent(ToolMessageCard, { msg: genericPluginMsg }, { locales, lang: 'en' })
+  assert.match(genericPluginZh, /tool-name">插件</)
+  assert.match(genericPluginEn, /tool-name">Plugin</)
 
   // Legacy persisted panel-state messages carrying old hardcoded English activityLabel upgrade to localized labels,
   // while genuine custom overrides (e.g. WorkBuddy auth failure) remain honored.
@@ -1489,4 +1516,192 @@ test('live stream and transcript history render call_mcp_tool as MCP card, prese
   assert.match(legacyRanZh, /tool-name">执行命令</)
   assert.match(legacyThinkZh, /tool-name">思考过程</)
   assert.match(authOverrideZh, /tool-name">鉴权失败（API Key 无效）</)
+})
+
+test('relay bridged Claude 5.5: enables Claude Sonnet/Opus 5.5 without suffixes, links Low/Medium/High 3-tick slider in ModelPalette, suppresses relay warning, normalizes legacy suffixes, and blocks carrier gemini-4-carbon writeback', async () => {
+  const { buildStatusBarMetricsView, createDefaultAgentMetrics } = await import(
+    '../packages/agent/src/components/agentCommon/composables/useAgentMetricsController.js'
+  )
+
+  // 1) modelHints: relay 端点不再弹黄色不支持警告；Google 官方直连端点（空地址或 generativelanguage.googleapis.com）保留警告
+  assert.deepEqual(claudeModelsInChannelDraft({
+    url: 'https://api.mindcraft.com.cn/antigravity',
+    model: 'claude-sonnet-5-5',
+    otherModels: ['claude-opus-5-5', 'claude-sonnet-5-5-high', 'gemini-4-carbon'],
+  }), [])
+  assert.deepEqual(claudeModelsInChannelDraft({
+    url: 'https://generativelanguage.googleapis.com',
+    model: 'claude-sonnet-5-5',
+    otherModels: ['claude-opus-5-5'],
+  }), ['claude-sonnet-5-5', 'claude-opus-5-5'])
+  assert.deepEqual(claudeModelsInChannelDraft({
+    url: '',
+    model: 'claude-sonnet-5-5',
+  }), ['claude-sonnet-5-5'])
+
+  // 2) channelAdapter: 兼容旧配置 claude-sonnet-5-5-high 自动拆出基名 claude-sonnet-5-5 + 档位 high，归并去重多后缀变体
+  const legacyRead = readAntigravityChannelProvider({
+    name: 'MindCraft Relay',
+    url: 'https://api.mindcraft.com.cn/antigravity',
+    model: 'claude-sonnet-5-5-high',
+    models: ['claude-sonnet-5-5-high', 'claude-sonnet-5-5-low', 'claude-opus-5-5-medium', 'gemini-4-carbon'],
+    thoughtLevel: '',
+  })
+  assert.equal(legacyRead.model, 'claude-sonnet-5-5')
+  assert.equal(legacyRead.effort, 'high')
+  assert.deepEqual(legacyRead.otherModels, ['claude-opus-5-5', 'gemini-4-carbon'])
+
+  // 3) acpRuntime & panelProfile: relay 能力下 claude-sonnet-5-5 / claude-opus-5-5 为 disabled:false, unsupported:false，且三档 low/medium/high
+  const relayCapabilities = {
+    ...runtimeWithAllThoughtLevels(),
+    bridgedClaudeModels: [
+      { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'] },
+      { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high'] },
+    ],
+  }
+  const relayDefaults = {
+    authMode: 'apiKey',
+    source: 'provider',
+    baseUrl: 'https://api.mindcraft.com.cn/antigravity',
+    model: 'gemini-4-carbon',
+    modelOptions: ['gemini-4-carbon', 'gemini-4-neon', 'claude-sonnet-5-5', 'claude-opus-5-5'],
+  }
+  const tab = {
+    sessionId: 'antigravity-session-relay',
+    model: 'gemini-4-neon',
+    _modelExplicit: true,
+    effort: 'xhigh',
+    _effortExplicit: true,
+    _sessionCapabilities: relayCapabilities,
+    metrics: createDefaultAgentMetrics(),
+  }
+
+  const modelRuntime = antigravityPanelProfile.getModelRuntime({ tab, defaults: relayDefaults })
+  const sonnetOpt = modelRuntime.options.find(opt => opt.id === 'claude-sonnet-5-5')
+  const opusOpt = modelRuntime.options.find(opt => opt.id === 'claude-opus-5-5')
+  assert.equal(sonnetOpt.name, 'Claude Sonnet 5.5')
+  assert.equal(sonnetOpt.disabled, false)
+  assert.equal(sonnetOpt.unsupported, false)
+  assert.equal(opusOpt.name, 'Claude Opus 5.5')
+  assert.equal(opusOpt.disabled, false)
+  assert.equal(opusOpt.unsupported, false)
+
+  // ModelPalette 每个模型条目的 per-model efforts 联动：neon 四档，claude-sonnet-5-5 与 claude-opus-5-5 均为 low/medium/high 三档
+  for (const claudeId of ['claude-sonnet-5-5', 'claude-opus-5-5']) {
+    const previewTab = { ...tab, model: claudeId, _modelExplicit: true }
+    const effortRuntime = antigravityPanelProfile.getEffortRuntime({ tab: previewTab, defaults: relayDefaults })
+    assert.deepEqual(effortRuntime.options.map(opt => opt.id), ['low', 'medium', 'high'])
+  }
+
+  // 真实渲染 ModelPalette 组件验证三档滑块（低 · 中 · 高）及 xhigh -> high 夹紧
+  const { loadLocales, loadSfc, renderComponent } = await import('./helpers/sfc-ssr.mjs')
+  const locales = loadLocales()
+  const modelDisplayModule = await import('../packages/agent/src/components/agentCommon/utils/modelDisplay.mjs')
+  const { component: ModelPalette } = loadSfc(
+    'packages/agent/src/components/agentCommon/components/ModelPalette.vue',
+    'agy-relay-model-palette',
+    { '../utils/modelDisplay.mjs': modelDisplayModule },
+  )
+  const paletteModels = modelRuntime.options.map((opt) => {
+    const preview = { ...tab, model: opt.id, _modelExplicit: true }
+    const effs = antigravityPanelProfile.getEffortRuntime({ tab: preview, defaults: relayDefaults }).options.map(e => ({
+      id: e.id,
+      name: e.name,
+      labelKey: effortLabelKey(e.id, ''),
+    }))
+    return { ...opt, efforts: effs }
+  })
+  const paletteHtml = await renderComponent(ModelPalette, {
+    visible: true,
+    models: paletteModels,
+    currentModel: 'claude-sonnet-5-5',
+    efforts: paletteModels.find(m => m.id === 'claude-sonnet-5-5').efforts,
+    currentEffort: 'xhigh',
+  }, { locales, lang: 'zh' })
+  assert.match(paletteHtml, /Claude Sonnet 5\.5/)
+  assert.match(paletteHtml, /Claude Opus 5\.5/)
+  assert.doesNotMatch(paletteHtml, /当前会话不可切换/)
+  assert.match(paletteHtml, /data-effort-id="low"[\s\S]*data-effort-id="medium"[\s\S]*data-effort-id="high"/)
+  assert.doesNotMatch(paletteHtml, /data-effort-id="xhigh"/)
+  assert.match(paletteHtml, /data-testid="model-palette-effort-value"[^>]*>高</, 'xhigh automatically clamps to 高 (high) on 3-tick slider')
+
+  // 4) 防载体名回写污染：切换或运行 claude-sonnet-5-5 时，即便底层 ACP 回报 currentValue = 'gemini-4-carbon'，
+  //    tab.model 与 StatusBarMetrics 始终保持 claude-sonnet-5-5！
+  tab.model = 'claude-sonnet-5-5'
+  const rpcCalls = []
+  await antigravityPanelProfile.onModelChange({
+    tab,
+    model: 'claude-sonnet-5-5',
+    invoke: async (name, payload) => {
+      rpcCalls.push({ name, payload })
+      return {
+        ok: true,
+        configOptions: [
+          { id: 'model', currentValue: 'gemini-4-carbon', options: relayCapabilities.configOptions[0].options },
+          { id: 'thought_level', currentValue: 'high', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+        ],
+      }
+    },
+  })
+  assert.equal(rpcCalls[0].payload.value, 'claude-sonnet-5-5')
+  assert.equal(tab.model, 'claude-sonnet-5-5', 'setConfigOption response with carrier gemini-4-carbon must not pollute tab.model')
+  assert.equal(tab.effort, 'high', 'xhigh on tab clamped to high when switching to claude-sonnet-5-5')
+
+  // 模拟流式期间收到 raw config_options_update（currentValue = gemini-4-carbon）
+  applyAcpRuntimeCapabilities(tab, {
+    ...tab._sessionCapabilities,
+    configOptions: [
+      { id: 'model', currentValue: 'gemini-4-carbon', options: relayCapabilities.configOptions[0].options },
+      { id: 'thought_level', currentValue: 'medium', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+    ],
+  })
+  assert.equal(tab.model, 'claude-sonnet-5-5', 'unsolicited config_options update with carrier gemini-4-carbon must not overwrite tab.model')
+  const statusView = buildStatusBarMetricsView(tab, { model: tab.model || tab.metrics?.model || '' })
+  assert.equal(statusView.model, 'claude-sonnet-5-5')
+
+  // 用户主动切回原生 gemini-4-carbon 时，tab.model 正常更新为 gemini-4-carbon
+  tab.model = 'gemini-4-carbon'
+  await antigravityPanelProfile.onModelChange({
+    tab,
+    model: 'gemini-4-carbon',
+    invoke: async () => ({
+      ok: true,
+      configOptions: [
+        { id: 'model', currentValue: 'gemini-4-carbon', options: relayCapabilities.configOptions[0].options },
+        { id: 'thought_level', currentValue: 'medium', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+      ],
+    }),
+  })
+  assert.equal(tab.model, 'gemini-4-carbon')
+
+  // 5) codingplan_v1 统一网关在渲染端同样识别为 relay：不弹不支持黄条，且开放 Claude Sonnet/Opus 5.5 三档桥接
+  const { antigravityEndpointKind } = await import('../packages/agent/src/components/antigravity/utils/modelHints.mjs')
+  assert.equal(antigravityEndpointKind('https://api.mindcraft.com.cn/codingplan_v1'), 'relay')
+  assert.equal(antigravityEndpointKind('https://api.mindcraft.com.cn/codingplan_v1/'), 'relay')
+  assert.equal(antigravityEndpointKind('https://api.mindcraft.com.cn/codingplan_v1/v1'), 'relay')
+  assert.deepEqual(claudeModelsInChannelDraft({
+    url: 'https://api.mindcraft.com.cn/codingplan_v1',
+    model: 'claude-sonnet-5-5',
+    otherModels: ['claude-opus-5-5', 'gemini-4-carbon'],
+  }), [])
+  const codingPlanDefaults = {
+    authMode: 'apiKey',
+    source: 'provider',
+    baseUrl: 'https://api.mindcraft.com.cn/codingplan_v1',
+    model: 'claude-sonnet-5-5',
+    modelOptions: ['claude-sonnet-5-5', 'claude-opus-5-5', 'gemini-4-carbon'],
+  }
+  const codingPlanTab = {
+    sessionId: 'antigravity-session-codingplan',
+    model: 'claude-sonnet-5-5',
+    _modelExplicit: true,
+    _sessionCapabilities: runtimeWithAllThoughtLevels(),
+  }
+  const codingPlanRuntime = antigravityPanelProfile.getModelRuntime({ tab: codingPlanTab, defaults: codingPlanDefaults })
+  assert.equal(codingPlanRuntime.options.find(opt => opt.id === 'claude-sonnet-5-5')?.disabled, false)
+  assert.equal(codingPlanRuntime.options.find(opt => opt.id === 'claude-opus-5-5')?.unsupported, false)
+  assert.deepEqual(
+    antigravityPanelProfile.getEffortRuntime({ tab: codingPlanTab, defaults: codingPlanDefaults }).options.map(opt => opt.id),
+    ['low', 'medium', 'high'],
+  )
 })

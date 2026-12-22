@@ -8,7 +8,7 @@
         </div>
         <div class="diff-modal-body">
           <template v-if="diffLines && diffLines.length">
-            <DiffSplitView :diffLines="diffLines" :filePath="filePath" />
+            <DiffSplitView :diffLines="diffLines" :filePath="filePath" :maxLines="0" :scrollable="false" />
           </template>
           <template v-else>
             <pre class="modal-code-pre"><code v-html="codeHtml"></code></pre>

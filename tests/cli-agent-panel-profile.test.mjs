@@ -5,7 +5,9 @@ import { createRequire } from 'node:module'
 
 import {
   createCliAgentPanelProfile,
+  hasProfileIpc,
   resolveEffortOptions,
+  resolveProfileIpc,
   resolveRunMode,
   runModeQueryValue,
 } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
@@ -436,4 +438,37 @@ test('profile: existing provider profiles normalize without changing their effec
   assert.equal(codeBuddyPanelProfile.statusBar.showModel, false)
   assert.equal(codeBuddyPanelProfile.listPolicy.onDeleteActive, 'none')
   assert.equal(codeBuddyPanelProfile.avatarLetter, undefined)
+})
+
+test('profile.ipc accepts both bridge method names and direct adapter functions without mutating electronAPI', async () => {
+  const queryAdapter = async payload => ({ accepted: true, echoed: payload })
+  const profile = createCliAgentPanelProfile(baseProfile({
+    ipc: {
+      agentQuery: queryAdapter,
+      agentAbort: 'stubAgentAbort',
+      optionalUnset: undefined,
+    },
+  }))
+  assert.equal(profile.ipc.agentQuery, queryAdapter)
+  assert.equal(profile.ipc.agentAbort, 'stubAgentAbort')
+  assert.equal('optionalUnset' in profile.ipc, false)
+  assert.equal(hasProfileIpc(profile.ipc, 'agentQuery'), true)
+  assert.equal(hasProfileIpc(profile.ipc, 'agentAbort'), true)
+  assert.equal(hasProfileIpc(profile.ipc, 'missing'), false)
+
+  const protoKeysBefore = Reflect.ownKeys(Object.prototype)
+  const frozenApi = Object.freeze({
+    stubAgentAbort: id => ({ aborted: id }),
+  })
+  assert.deepEqual(await resolveProfileIpc(profile.ipc, 'agentQuery', frozenApi)({ prompt: 'hi' }), {
+    accepted: true,
+    echoed: { prompt: 'hi' },
+  })
+  assert.deepEqual(resolveProfileIpc(profile.ipc, 'agentAbort', frozenApi)('s1'), { aborted: 's1' })
+  assert.equal(resolveProfileIpc(profile.ipc, 'missing', frozenApi), undefined)
+  assert.deepEqual(Reflect.ownKeys(Object.prototype), protoKeysBefore)
+
+  assert.throws(() => createCliAgentPanelProfile(baseProfile({ ipc: [] })), /ipc must be an object/)
+  assert.throws(() => createCliAgentPanelProfile(baseProfile({ ipc: { agentQuery: 123 } })), /ipc\.agentQuery/)
+  assert.throws(() => createCliAgentPanelProfile(baseProfile({ ipc: { agentAbort: '   ' } })), /ipc\.agentAbort/)
 })

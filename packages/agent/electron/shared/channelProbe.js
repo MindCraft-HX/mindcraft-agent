@@ -21,6 +21,8 @@ const ANTHROPIC_DEFAULT_BASE_URL = 'https://api.anthropic.com'
 const ANTHROPIC_VERSION = '2023-06-01'
 const PROBE_TIMEOUT_MS = 10000
 const ERROR_TEXT_LIMIT = 200
+const MINDCRAFT_GATEWAY_HOST = 'api.mindcraft.com.cn'
+const MINDCRAFT_ROOT_PROXY_PATH = '/antigravity'
 
 const PROBE_PROTOCOLS = ['anthropic', 'openai', 'gemini']
 
@@ -50,8 +52,54 @@ function toProbeBaseUrl(value, { anthropic = false } = {}) {
     .replace(/\/responses$/i, '').replace(/\/+$/, '')
 }
 
+/**
+ * MindCraft 统一网关 `api.mindcraft.com.cn/codingplan_v1` 已在 Nginx 层预拼 `/v1/`：
+ * - OpenAI 协议直接走 `/codingplan_v1/{models,responses,chat/completions}`；
+ * - Gemini（客户端固定拼 `/v1beta/...`）与 Anthropic（SDK/CLI 固定拼 `/v1/messages`、`/v1/models`）
+ *   需在运行时与探测层无感重写到同域根路径入口 `${origin}/antigravity`，保留渠道保存的展示地址不变。
+ */
+function resolveMindcraftCodingPlanRootBase(rawUrl) {
+  const cleaned = String(rawUrl || '')
+    .trim()
+    .replace(/\s+/g, '')
+    .replace(/\/+$/, '')
+    .replace(/\/messages$/i, '')
+    .replace(/\/v1beta$/i, '')
+    .replace(/\/+$/, '')
+  if (!cleaned) return ''
+  let parsed
+  try {
+    parsed = new URL(cleaned)
+  } catch (_) {
+    return ''
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+  if (parsed.hostname.toLowerCase() !== MINDCRAFT_GATEWAY_HOST) return ''
+  const lowerPath = parsed.pathname.replace(/\/+$/, '').toLowerCase()
+  if (lowerPath === '/codingplan_v1' || lowerPath === '/codingplan_v1/v1') {
+    return `${parsed.origin}${MINDCRAFT_ROOT_PROXY_PATH}`
+  }
+  return ''
+}
+
+function toGeminiRuntimeBaseUrl(value) {
+  const normalized = String(value || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/v1beta$/i, '')
+    .replace(/\/+$/, '')
+  if (!normalized) return ''
+  return resolveMindcraftCodingPlanRootBase(normalized) || normalized
+}
+
+function toAnthropicRuntimeBaseUrl(value) {
+  const raw = String(value || '').trim()
+  if (!raw) return ''
+  return resolveMindcraftCodingPlanRootBase(raw) || raw
+}
+
 function geminiModelsUrl(baseUrl) {
-  return `${toProbeBaseUrl(baseUrl)}/v1beta/models`
+  return `${toGeminiRuntimeBaseUrl(toProbeBaseUrl(baseUrl))}/v1beta/models`
 }
 
 function openAiModelsUrl(baseUrl) {
@@ -59,7 +107,7 @@ function openAiModelsUrl(baseUrl) {
 }
 
 function anthropicModelsUrl(baseUrl) {
-  const base = toProbeBaseUrl(baseUrl, { anthropic: true }) || ANTHROPIC_DEFAULT_BASE_URL
+  const base = toProbeBaseUrl(toAnthropicRuntimeBaseUrl(baseUrl), { anthropic: true }) || ANTHROPIC_DEFAULT_BASE_URL
   return `${base}/v1/models`
 }
 
@@ -244,6 +292,8 @@ module.exports = {
   publicErrorText,
   resolveProbeProtocol,
   resolveProbeTarget,
+  toAnthropicRuntimeBaseUrl,
+  toGeminiRuntimeBaseUrl,
   toProbeBaseUrl,
   uniqueModelIds,
 }

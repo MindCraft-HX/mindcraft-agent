@@ -6,10 +6,6 @@ const path = require('node:path')
 const files = [
   path.resolve(
     __dirname,
-    '../packages/agent/src/components/claudeCode/components/messages/MessageList.vue',
-  ),
-  path.resolve(
-    __dirname,
     '../packages/agent/src/components/agentCommon/components/messages/MessageList.vue',
   ),
 ]

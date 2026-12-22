@@ -214,7 +214,7 @@ const effortOptions = computed(() => (selectors.value.effort.options.length
 function effortOptionsForDraft(draft) {
   const targetModel = String(draft?.model || antigravityPanelProfile.channelDefaults.model || '').trim()
   if (targetModel && runtimeCapabilities.value) {
-    const perModel = deriveAcpThoughtLevels(runtimeCapabilities.value, targetModel)
+    const perModel = deriveAcpThoughtLevels(runtimeCapabilities.value, targetModel, { url: draft?.url })
     if (perModel.length) return perModel.map(localizeEffortOption)
   }
   return effortOptions.value

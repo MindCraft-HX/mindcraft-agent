@@ -29,28 +29,28 @@ test('WorkBuddy consumes the shared shell and all three shared panel components 
   assert.doesNotMatch(wrapper + source, /from ['"][^'"]*codeX\//)
 })
 
-test('codeX compatibility SFCs compile and preserve the ToolAgent injection chain', () => {
+test('shared message and tool SFCs compile and wire shared ToolAgent directly without cross-provider imports', () => {
   const files = [
     'ProjectTabs.vue',
     'HistorySidebar.vue',
     ...['MessageList.vue', 'MessageItem.vue', 'CurrentPlanOverview.vue', 'UserMessageBubble.vue', 'AssistantMessageBubble.vue', 'ToolMessageCard.vue', 'SystemMessageCard.vue'].map(name => `messages/${name}`),
-    ...['ToolWrite.vue', 'ToolBash.vue', 'ToolRead.vue', 'ToolThinking.vue', 'ToolTodo.vue', 'ToolUpdatePlan.vue', 'ToolWebSearch.vue', 'ToolGeneric.vue'].map(name => `messages/tools/${name}`),
+    ...['ToolWrite.vue', 'ToolBash.vue', 'ToolRead.vue', 'ToolThinking.vue', 'ToolTodo.vue', 'ToolUpdatePlan.vue', 'ToolWebSearch.vue', 'ToolAgent.vue', 'ToolAskQuestion.vue', 'ToolOrchestrator.vue', 'ToolGeneric.vue'].map(name => `messages/tools/${name}`),
   ]
   for (const name of files) {
-    const filename = path.join(ROOT, 'packages/agent/src/components/codeX/components', name)
+    const filename = path.join(ROOT, 'packages/agent/src/components/agentCommon/components', name)
     const { descriptor, errors } = parse(fs.readFileSync(filename, 'utf8'), { filename })
     assert.deepEqual(errors, [], name)
-    assert.ok(compileScript(descriptor, { id: `compat-${name}` }), name)
+    assert.ok(compileScript(descriptor, { id: `shared-${name}` }), name)
   }
-  const toolCard = read('packages/agent/src/components/codeX/components/messages/ToolMessageCard.vue')
-  assert.match(toolCard, /:tool-agent-component="ToolAgent"/)
-  assert.match(toolCard, /claudeCode\/components\/messages\/tools\/ToolAgent\.vue/)
   const sharedList = read('packages/agent/src/components/agentCommon/components/messages/MessageList.vue')
   assert.match(sharedList, /messageItemComponent: \{ type: \[Object, Function\], default: MessageItem \}/)
   assert.match(sharedList, /emptyTitle: \{ type: String, default: 'Codex' \}/)
   const sharedToolCard = read('packages/agent/src/components/agentCommon/components/messages/ToolMessageCard.vue')
-  assert.match(sharedToolCard, /props\.toolAgentComponent \|\| ToolGeneric/)
+  assert.match(sharedToolCard, /import ToolAgent from '\.\/tools\/ToolAgent\.vue'/)
+  assert.match(sharedToolCard, /props\.toolAgentComponent \|\| ToolAgent/)
   assert.doesNotMatch(sharedToolCard, /from ['"][^'"]*claudeCode\//)
+  const claudeToolCard = read('packages/agent/src/components/claudeCode/components/messages/ToolMessageCard.vue')
+  assert.match(claudeToolCard, /import ToolAgent from '\.\.\/\.\.\/\.\.\/agentCommon\/components\/messages\/tools\/ToolAgent\.vue'/)
 })
 
 test('shared question cards render details and never reuse ordinary permission buttons', () => {
@@ -161,6 +161,7 @@ test('Claude ToolMessageCard and shared ToolStatusBadge localize titles and stat
   const { resolveToolMeta } = await import('../packages/agent/src/components/agentCommon/tools/toolMeta.js')
   const { isInlineCollapsibleTaskTool } = await import('../packages/agent/src/components/agentCommon/utils/taskPanelState.mjs')
   const { formatTaskToolInlineSummary } = await import('../packages/agent/src/components/agentCommon/components/messages/tools/todoList.mjs')
+  const orchestratorCardModule = await import('../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs')
   const claudeCardLoaded = loadSfc(
     'packages/agent/src/components/claudeCode/components/messages/ToolMessageCard.vue',
     'claude-tool-message-card',
@@ -170,6 +171,8 @@ test('Claude ToolMessageCard and shared ToolStatusBadge localize titles and stat
       '../../../agentCommon/components/ToolStatusBadge.vue': { props: ['status'], render: () => null },
       '../../../agentCommon/tools/toolMeta.js': { resolveToolMeta },
       '../../../agentCommon/components/messages/tools/ToolAskQuestion.vue': { render: () => null },
+      '../../../agentCommon/components/messages/tools/ToolOrchestrator.vue': { render: () => null },
+      '../../../agentCommon/components/messages/tools/orchestratorCard.mjs': orchestratorCardModule,
       '../../../agentCommon/components/messages/tools/todoList.mjs': { formatTaskToolInlineSummary },
       '../../../agentCommon/utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool },
       './tools/ToolWrite.vue': { render: () => null },
@@ -179,7 +182,7 @@ test('Claude ToolMessageCard and shared ToolStatusBadge localize titles and stat
       './tools/ToolPlan.vue': { render: () => null },
       './tools/ToolTodo.vue': { render: () => null },
       './tools/ToolPowerShell.vue': { render: () => null },
-      './tools/ToolAgent.vue': { render: () => null },
+      '../../../agentCommon/components/messages/tools/ToolAgent.vue': { render: () => null },
       './tools/ToolGeneric.vue': { render: () => null },
     },
   )

@@ -726,7 +726,7 @@ function shouldTreatAsLooseOrderedListParagraph(lines, startIdx, baseIndent, las
   return lastOrder === 1 && nextOrder === 1
 }
 
-function renderNestedList(lines, startIdx) {
+function renderNestedList(lines, startIdx, streaming = false) {
   const firstLine = lines[startIdx]
   const baseIndent = firstLine.match(/^(\s*)/)[1].length
   const ordered = isOrderedListLine(firstLine)
@@ -762,7 +762,7 @@ function renderNestedList(lines, startIdx) {
     if (indent < baseIndent) break
 
     if (indent > baseIndent && items.length > 0) {
-      const sub = renderNestedList(lines, i)
+      const sub = renderNestedList(lines, i, streaming)
       if (sub.nextIdx > i) {
         items[items.length - 1].subHtml = (items[items.length - 1].subHtml || '') + sub.html
         i = sub.nextIdx
@@ -821,7 +821,7 @@ function renderNestedList(lines, startIdx) {
       }
 
       if (isOrderedListLine(continuationLine) || isTaskListLine(continuationLine) || isBulletListLine(continuationLine)) {
-        const nested = renderNestedList(lines, i)
+        const nested = renderNestedList(lines, i, streaming)
         if (nested.nextIdx > i) {
           items[items.length - 1].subHtml = (items[items.length - 1].subHtml || '') + nested.html
           i = nested.nextIdx
@@ -847,7 +847,8 @@ function renderNestedList(lines, startIdx) {
             i += 1
           }
           const code = codeLines.join('\n')
-          items[items.length - 1].blocks.push(buildCodeBlockHtml(code, lang))
+          const unclosed = i >= lines.length
+          items[items.length - 1].blocks.push(buildCodeBlockHtml(code, lang, { streamingUnclosed: Boolean(streaming && unclosed) }))
           i += 1
           continue
         }
@@ -863,16 +864,69 @@ function renderNestedList(lines, startIdx) {
     }
   }
 
-  return { html: renderList(items, ordered), nextIdx: i }
+  const endsWithOrderOne = ordered && items.length > 0 && (items[items.length - 1].order || 1) === 1
+  return { html: renderList(items, ordered), nextIdx: i, endsWithOrderOne }
+}
+
+function highlightDiffCodeFast(code) {
+  const lines = String(code || '').split('\n')
+  const out = []
+  for (const line of lines) {
+    if (line === '') { out.push(''); continue }
+    if (/^@@\s/.test(line)) { out.push(`<span class="hljs-meta">${escapeHtml(line)}</span>`); continue }
+    if (/^(diff\s|index\s|---\s|\+\+\+\s)/.test(line)) { out.push(`<span class="hljs-comment">${escapeHtml(line)}</span>`); continue }
+    const prefix = line[0]
+    if (prefix === '+') out.push(`<span class="hljs-addition">${escapeHtml(line)}</span>`)
+    else if (prefix === '-') out.push(`<span class="hljs-deletion">${escapeHtml(line)}</span>`)
+    else out.push(escapeHtml(line))
+  }
+  return out.join('\n')
+}
+
+function findStreamingPrefixEntry(source) {
+  let best = null
+  let bestIdx = -1
+  for (let idx = 0; idx < streamingPrefixCache.length; idx += 1) {
+    const entry = streamingPrefixCache[idx]
+    if (source.length > entry.prefix.length && source.startsWith(entry.prefix)) {
+      if (!best || entry.prefix.length > best.prefix.length) {
+        best = entry
+        bestIdx = idx
+      }
+    }
+  }
+  if (best && bestIdx >= 0 && bestIdx !== streamingPrefixCache.length - 1) {
+    streamingPrefixCache.splice(bestIdx, 1)
+    streamingPrefixCache.push(best)
+  }
+  return best
+}
+
+function upsertStreamingPrefixEntry(prefix, html) {
+  if (!prefix || prefix.length > RENDER_CACHE_MAX_TEXT_BYTES) return
+  for (let idx = 0; idx < streamingPrefixCache.length; idx += 1) {
+    const entry = streamingPrefixCache[idx]
+    if (prefix.startsWith(entry.prefix) || entry.prefix.startsWith(prefix)) {
+      streamingPrefixCache.splice(idx, 1)
+      streamingPrefixCache.push({ prefix, html })
+      return
+    }
+  }
+  if (streamingPrefixCache.length >= STREAMING_PREFIX_CACHE_MAX) {
+    streamingPrefixCache.shift()
+  }
+  streamingPrefixCache.push({ prefix, html })
 }
 
 /**
  * 渲染 Markdown 文本为 HTML。
  * @param {string} text   - Markdown 原文
  * @param {string} [label] - 探针标签（可选），用于 T176 renderContent 性能分析
+ * @param {{ streaming?: boolean }} [options] - 流式态：复用已闭合前置块 HTML，对未闭合尾部代码块使用轻量高亮且不污染缓存
  */
-export function renderContent(text, label) {
+export function renderContent(text, label, options = {}) {
   if (!text) return ''
+  const streaming = Boolean(options?.streaming)
 
   // T179 Phase 3: 首次调用时挂载 window RC stats API（放函数体内防 production tree-shake）
   ensureRcProbeWindowApi()
@@ -883,8 +937,28 @@ export function renderContent(text, label) {
 
   const stopProbe = label ? rcProbeStart(label, text.length) : null
   const source = String(text).replace(/\r\n/g, '\n')
-  const lines = source.split('\n')
-  const out = []
+  const prefixHit = source.length >= 256 ? findStreamingPrefixEntry(source) : null
+  const basePrefix = prefixHit ? prefixHit.prefix : ''
+  const tailSource = basePrefix ? source.slice(basePrefix.length) : source
+  const lines = tailSource.split('\n')
+  const lineEndOffsets = new Array(lines.length)
+  let runningOffset = 0
+  for (let k = 0; k < lines.length; k += 1) {
+    runningOffset += lines[k].length + (k < lines.length - 1 ? 1 : 0)
+    lineEndOffsets[k] = runningOffset
+  }
+
+  const out = basePrefix ? [prefixHit.html] : []
+  let lockedByOrderOneList = false
+  let sealedTailEndOffset = 0
+  let sealedOutCount = out.length
+
+  const markSealedThrough = (endLineIdx, terminatorLineIdx) => {
+    if (lockedByOrderOneList) return
+    if (endLineIdx < 0 || terminatorLineIdx >= lines.length - 1) return
+    sealedTailEndOffset = lineEndOffsets[endLineIdx]
+    sealedOutCount = out.length
+  }
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
@@ -901,8 +975,10 @@ export function renderContent(text, label) {
         codeLines.push(lines[i])
         i += 1
       }
+      const unclosed = i >= lines.length
       const code = codeLines.join('\n')
-      out.push(buildCodeBlockHtml(code, lang))
+      out.push(buildCodeBlockHtml(code, lang, { streamingUnclosed: Boolean(streaming && unclosed) }))
+      if (!unclosed) markSealedThrough(i, i)
       continue
     }
 
@@ -921,17 +997,20 @@ export function renderContent(text, label) {
           j += 1
         }
         out.push(renderTable(headers, aligns, rows))
+        markSealedThrough(j - 1, j)
         i = j - 1
         continue
       }
     }
 
     if (isOrderedListLine(line) || isTaskListLine(line) || isBulletListLine(line)) {
-      const { html, nextIdx } = renderNestedList(lines, i)
+      const { html, nextIdx, endsWithOrderOne } = renderNestedList(lines, i, streaming)
       // 防御：空列表项（如 "- " / "1. " 无内容）会导致 renderNestedList 不前进，
       // nextIdx === i 时回退 i 会造成死循环 → 整个应用卡死。
       if (nextIdx > i) {
         out.push(html)
+        if (endsWithOrderOne) lockedByOrderOneList = true
+        else markSealedThrough(nextIdx - 1, nextIdx)
         i = nextIdx - 1
         continue
       }
@@ -940,6 +1019,7 @@ export function renderContent(text, label) {
 
     if (/^---+$/.test(trimmed) || /^\*\*\*+$/.test(trimmed)) {
       out.push('<hr class="md-hr">')
+      markSealedThrough(i, i)
       continue
     }
 
@@ -947,11 +1027,13 @@ export function renderContent(text, label) {
     if (heading) {
       const level = Math.min(heading[1].length, 6)
       out.push(`<h${level} class="md-h${level}">${renderInline(heading[2])}</h${level}>`)
+      markSealedThrough(i, i)
       continue
     }
 
     if (/^\*\*(.+?)\*\*$/.test(trimmed)) {
       out.push(`<div class="md-strong-line">${renderInline(trimmed.slice(2, -2))}</div>`)
+      markSealedThrough(i, i)
       continue
     }
 
@@ -963,6 +1045,7 @@ export function renderContent(text, label) {
         j += 1
       }
       out.push(`<blockquote class="md-blockquote">${quoteLines.map(renderInline).join('<br>')}</blockquote>`)
+      markSealedThrough(j - 1, j)
       i = j - 1
       continue
     }
@@ -987,38 +1070,79 @@ export function renderContent(text, label) {
       j += 1
     }
     out.push(`<p class="md-p">${paragraphLines.map(renderInline).join('<br>')}</p>`)
+    markSealedThrough(j - 1, j)
     i = j - 1
   }
 
-  const result = `<div class="agent-markdown">${out.join('')}</div>`
-  if (renderCache.size >= RENDER_CACHE_MAX) {
-    renderCache.delete(renderCache.keys().next().value)
+  if (sealedTailEndOffset > 0) {
+    const nextPrefix = basePrefix + tailSource.slice(0, sealedTailEndOffset)
+    if (nextPrefix.length >= 128 && nextPrefix.endsWith('\n')) {
+      upsertStreamingPrefixEntry(nextPrefix, out.slice(0, sealedOutCount).join(''))
+    }
   }
-  if (text.length <= RENDER_CACHE_MAX_TEXT_BYTES) {
-    renderCache.set(text, result)
+
+  const result = `<div class="agent-markdown">${out.join('')}</div>`
+  // 流式帧不写入全文 renderCache，避免一次流式输出塞入数百条中间前缀将已完成历史消息逐出缓存
+  if (!streaming) {
+    if (renderCache.size >= RENDER_CACHE_MAX) {
+      renderCache.delete(renderCache.keys().next().value)
+    }
+    if (text.length <= RENDER_CACHE_MAX_TEXT_BYTES) {
+      renderCache.set(text, result)
+    }
   }
   if (stopProbe) stopProbe()
   return result
 }
 
 export const CODE_BLOCK_COLLAPSE_LINES = 20
+const STREAMING_QUICK_HIGHLIGHT_MAX_CHARS = 8 * 1024
 
-function buildCodeBlockHtml(code, lang) {
-  const normalized = String(code || '').replace(/\r\n/g, '\n').replace(/\n$/, '')
+function buildCodeBlockHtml(code, lang, { streamingUnclosed = false } = {}) {
+  const rawCode = String(code || '')
+  const canCacheBlock = !streamingUnclosed && rawCode.length <= MAX_HIGHLIGHT_CHARS
+  const blockCacheKey = canCacheBlock ? `${lang || ''}\x00${rawCode}` : ''
+  if (blockCacheKey && codeBlockHtmlCache.has(blockCacheKey)) {
+    return codeBlockHtmlCache.get(blockCacheKey)
+  }
+
+  const normalized = rawCode.replace(/\r\n/g, '\n').replace(/\n$/, '')
   const lineCount = normalized ? normalized.split('\n').length : 0
   const isLong = lineCount > CODE_BLOCK_COLLAPSE_LINES
-  const highlighted = lang === 'diff'
-    ? highlightDiffCode(code)
-    : highlightCodePreservePathCandidates(code, lang)
+  let highlighted
+  if (streamingUnclosed) {
+    // 流式未闭合代码块：跳过昂贵的 hljs 全语法解析与路径扫描，且不写入 hljsCache
+    if (lang === 'diff') {
+      highlighted = highlightDiffCodeFast(normalized)
+    } else if (normalized.length <= STREAMING_QUICK_HIGHLIGHT_MAX_CHARS) {
+      highlighted = quickHighlight(normalized)
+    } else {
+      highlighted = escapeHtml(normalized)
+    }
+  } else {
+    highlighted = lang === 'diff'
+      ? highlightDiffCode(rawCode)
+      : highlightCodePreservePathCandidates(rawCode, lang)
+  }
   const langLabel = lang || 'text'
   const copyBtnHtml = '<button type="button" class="code-copy-btn" data-code-copy="1" title="复制代码" aria-label="复制代码"><svg class="code-copy-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg><span class="code-copy-label">复制</span></button>'
+  let html
   if (!isLong) {
-    return `<div class="code-block"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span>${copyBtnHtml}</div><pre><code class="hljs">${highlighted}</code></pre></div>`
+    html = `<div class="code-block"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span>${copyBtnHtml}</div><pre><code class="hljs">${highlighted}</code></pre></div>`
+  } else {
+    const expandText = `展开全部 ${lineCount} 行`
+    const collapseText = '收起代码'
+    const toggleBtnHtml = `<button type="button" class="code-collapse-btn" data-code-toggle="1" aria-expanded="false" data-expand-text="${escapeAttr(expandText)}" data-collapse-text="${escapeAttr(collapseText)}"><span class="code-collapse-label">${escapeHtml(expandText)}</span></button>`
+    html = `<div class="code-block is-long" data-code-lines="${lineCount}"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span>${copyBtnHtml}</div><pre><code class="hljs">${highlighted}</code></pre>${toggleBtnHtml}</div>`
   }
-  const expandText = `展开全部 ${lineCount} 行`
-  const collapseText = '收起代码'
-  const toggleBtnHtml = `<button type="button" class="code-collapse-btn" data-code-toggle="1" aria-expanded="false" data-expand-text="${escapeAttr(expandText)}" data-collapse-text="${escapeAttr(collapseText)}"><span class="code-collapse-label">${escapeHtml(expandText)}</span></button>`
-  return `<div class="code-block is-long" data-code-lines="${lineCount}"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span>${copyBtnHtml}</div><pre><code class="hljs">${highlighted}</code></pre>${toggleBtnHtml}</div>`
+
+  if (blockCacheKey) {
+    if (codeBlockHtmlCache.size >= CODE_BLOCK_CACHE_MAX) {
+      codeBlockHtmlCache.delete(codeBlockHtmlCache.keys().next().value)
+    }
+    codeBlockHtmlCache.set(blockCacheKey, html)
+  }
+  return html
 }
 
 const codeCopyTimers = new WeakMap()
@@ -1117,12 +1241,23 @@ export {
 const hljsCache = new Map()
 const HLJS_CACHE_LIMIT = 2000
 
+// 已闭合代码块整块 HTML 缓存（含路径链接保护 + 行数折叠头部），避免流式重渲反复分词与高亮
+const codeBlockHtmlCache = new Map()
+const CODE_BLOCK_CACHE_MAX = 600
+
+// 流式消息已闭合前置块的增量前缀缓存（按最近活跃流 LRU 保留，上限 24 条并发流）
+const streamingPrefixCache = []
+const STREAMING_PREFIX_CACHE_MAX = 24
+
 // T179 Phase 3: renderContent 文本→HTML 缓存（FIFO eviction via Map insertion order）
 const renderCache = new Map()
 const RENDER_CACHE_MAX = 800
 const RENDER_CACHE_MAX_TEXT_BYTES = 131072 // 128KB — 超大消息不缓存，避免常驻大量内存
 
+const MAX_HIGHLIGHT_CHARS = 48 * 1024
+
 function cachedHighlight(code, lang) {
+  if (code.length > MAX_HIGHLIGHT_CHARS) return escapeHtml(code)
   const cacheKey = lang ? `${lang}:${code}` : `auto:${code}`
   if (hljsCache.has(cacheKey)) return hljsCache.get(cacheKey)
   let result

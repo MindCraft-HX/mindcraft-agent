@@ -57,7 +57,7 @@ export function parseUnifiedDiff(raw) {
   if (!raw || typeof raw !== 'string' || raw.trim() === '') return [];
 
   const files = [];
-  const lines = raw.split('\n');
+  const lines = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
 
   let i = 0;
   let currentFile = null;

@@ -367,8 +367,10 @@ test('P3-9: 历史懒加载——加载失败不再当成空会话；内存已�
 
   // 整段采用磁盘只在内存里没有消息时
   // 修复前：运行中的会话也会先清空内存消息再整段替换——本轮刚产生的消息全丢
-  const replaceBranch = slice(load, 'if (!memory.length) {', '\n    }')
-  assert.match(replaceBranch, /chat\.messages = history.composeTail\(\{/)
+  const replaceBranch = slice(load, 'if (!memory.length) {', '\n      return\n    }')
+  assert.match(replaceBranch, /const tailMessages = history\.composeTail\(\{/)
+  assert.match(replaceBranch, /chunkedHistoryMount\.mountStaged\(chat, tailMessages/)
+  assert.match(replaceBranch, /chat\.messages = tailMessages/)
   assert.match(replaceBranch, /notice: cropped \? buildHistoryCroppedNotice\(\) : null/)
   assert.doesNotMatch(panel, /shouldResetMessagesForDiskReload/)
   assert.doesNotMatch(panel, /\._messagesLoaded = true\s+chat\.messages = /)
@@ -437,7 +439,10 @@ test('B3-5/6: 空结果保持可重试；删除后不提示，连续失败只提
   assert.equal((load.match(/chat\._historyLoadFailureNotified = false/g) || []).length, 2, '两条成功路径都复位连续失败提示')
 
   const restored = slice(panel, 'function makeRestoredChat(c, messages) {', FUNCTION_END)
-  assert.match(restored, /_messagesLoaded: typeof c\._messagesLoaded === 'boolean' \? c\._messagesLoaded : Boolean\(msgs\.length\)/)
+  assert.match(
+    restored,
+    /_messagesLoaded: \(\(c\.cliSessionId \|\| c\.filePath\) && !msgs\.length\)\s*\?\s*false\s*:\s*\(typeof c\._messagesLoaded === 'boolean' \? c\._messagesLoaded : Boolean\(msgs\.length\)\)/,
+  )
 })
 
 test('B3-4: 非排队拒收气泡带未接收标记，不参与后续磁盘历史对位', () => {
@@ -480,7 +485,7 @@ test('P3-9: 懒加载期间扣住目标会话的消息流（AGENT_DONE 也扣）
 
   // 切回会话：已有消息但历史还没接上的同样触发（修复前只有空会话才触发，接不上的永远不会再试）
   const switchChatFn = slice(panel, 'function switchChat(id) {', FUNCTION_END)
-  assert.match(switchChatFn, /if \(chat\?\.cliSessionId && !chat\._messagesLoaded\) \{/)
+  assert.match(switchChatFn, /if \(\(chat\?\.cliSessionId \|\| chat\?\.filePath\) && !chat\._messagesLoaded\) \{/)
   assert.doesNotMatch(switchChatFn, /_messagesLoaded && !\(chat\.messages \|\| \[\]\)\.length\)/)
   // 懒加载期间用户已经切走：不把容器 / 滚动 / 焦点抢回那个会话
   const lazy = slice(switchChatFn, 'void ensureSessionMessagesLoaded(chat).finally(() => {', '\n      })')

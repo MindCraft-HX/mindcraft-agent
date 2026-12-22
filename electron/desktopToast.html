@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+  <title>MindCraft Notification</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      background: transparent !important;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ── 4 套 MindCraft 主题配色同步 ── */
+    body[data-theme="dark"], body {
+      --toast-bg: linear-gradient(145deg, rgba(34, 36, 41, 0.98) 0%, rgba(23, 24, 28, 0.99) 100%);
+      --toast-bg-hover: linear-gradient(145deg, rgba(40, 42, 48, 0.99) 0%, rgba(27, 28, 33, 1) 100%);
+      --toast-border: rgba(255, 255, 255, 0.11);
+      --toast-border-hover: rgba(255, 255, 255, 0.20);
+      --toast-highlight: rgba(255, 255, 255, 0.07);
+      --toast-shadow: 0 10px 26px rgba(0, 0, 0, 0.46), 0 2px 7px rgba(0, 0, 0, 0.30);
+      --toast-text: #f1f3f6;
+      --toast-text-sub: #a0a7b4;
+      --toast-chip-bg: rgba(255, 255, 255, 0.065);
+      --toast-chip-border: rgba(255, 255, 255, 0.095);
+      --toast-chip-text: #cfd5df;
+      --toast-folder-bg: rgba(255, 255, 255, 0.045);
+      --toast-folder-text: #b7beca;
+      --toast-close-text: #7e8694;
+      --toast-close-hover-bg: rgba(255, 255, 255, 0.10);
+      --toast-close-hover-text: #f1f3f6;
+      --toast-track-bg: rgba(255, 255, 255, 0.06);
+
+      --status-done-bar: linear-gradient(180deg, #10b981 0%, #2f89ff 100%);
+      --status-done-pill-bg: rgba(16, 185, 129, 0.15);
+      --status-done-pill-border: rgba(16, 185, 129, 0.28);
+      --status-done-pill-text: #34d399;
+      --status-done-progress: linear-gradient(90deg, #10b981 0%, #2f89ff 100%);
+
+      --status-ask-bar: linear-gradient(180deg, #f59e0b 0%, #fbbf24 100%);
+      --status-ask-pill-bg: rgba(245, 158, 11, 0.16);
+      --status-ask-pill-border: rgba(251, 191, 36, 0.30);
+      --status-ask-pill-text: #fbbf24;
+      --status-ask-progress: linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%);
+
+      --status-error-bar: linear-gradient(180deg, #f43f5e 0%, #fb7185 100%);
+      --status-error-pill-bg: rgba(244, 63, 94, 0.16);
+      --status-error-pill-border: rgba(251, 113, 133, 0.28);
+      --status-error-pill-text: #fda4af;
+      --status-error-progress: linear-gradient(90deg, #f43f5e 0%, #fb7185 100%);
+    }
+
+    body[data-theme="blue"] {
+      --toast-bg: linear-gradient(145deg, rgba(19, 36, 64, 0.98) 0%, rgba(12, 24, 42, 0.99) 100%);
+      --toast-bg-hover: linear-gradient(145deg, rgba(24, 45, 78, 0.99) 0%, rgba(15, 29, 50, 1) 100%);
+      --toast-border: rgba(122, 179, 224, 0.22);
+      --toast-border-hover: rgba(122, 179, 224, 0.38);
+      --toast-highlight: rgba(160, 206, 240, 0.11);
+      --toast-shadow: 0 10px 26px rgba(3, 9, 18, 0.52), 0 2px 7px rgba(3, 9, 18, 0.34);
+      --toast-text: #e8f1fa;
+      --toast-text-sub: #94b2cf;
+      --toast-chip-bg: rgba(91, 155, 213, 0.14);
+      --toast-chip-border: rgba(122, 179, 224, 0.22);
+      --toast-chip-text: #cde1f5;
+      --toast-folder-bg: rgba(91, 155, 213, 0.09);
+      --toast-folder-text: #b3cee8;
+      --toast-close-text: #7498b8;
+      --toast-close-hover-bg: rgba(122, 179, 224, 0.16);
+      --toast-close-hover-text: #eef6ff;
+      --toast-track-bg: rgba(122, 179, 224, 0.10);
+    }
+
+    body[data-theme="brown"] {
+      --toast-bg: linear-gradient(145deg, rgba(246, 240, 231, 0.985) 0%, rgba(238, 230, 217, 0.995) 100%);
+      --toast-bg-hover: linear-gradient(145deg, rgba(250, 245, 238, 0.995) 0%, rgba(242, 234, 222, 1) 100%);
+      --toast-border: rgba(155, 107, 74, 0.26);
+      --toast-border-hover: rgba(155, 107, 74, 0.42);
+      --toast-highlight: rgba(255, 255, 255, 0.72);
+      --toast-shadow: 0 10px 24px rgba(52, 30, 12, 0.16), 0 2px 7px rgba(52, 30, 12, 0.09);
+      --toast-text: #2c1e12;
+      --toast-text-sub: #6c5543;
+      --toast-chip-bg: rgba(155, 107, 74, 0.10);
+      --toast-chip-border: rgba(155, 107, 74, 0.20);
+      --toast-chip-text: #463222;
+      --toast-folder-bg: rgba(155, 107, 74, 0.07);
+      --toast-folder-text: #5a4433;
+      --toast-close-text: #88705e;
+      --toast-close-hover-bg: rgba(155, 107, 74, 0.14);
+      --toast-close-hover-text: #2c1e12;
+      --toast-track-bg: rgba(155, 107, 74, 0.12);
+
+      --status-done-pill-bg: rgba(16, 150, 88, 0.12);
+      --status-done-pill-border: rgba(16, 150, 88, 0.26);
+      --status-done-pill-text: #16794b;
+
+      --status-ask-pill-bg: rgba(217, 119, 6, 0.13);
+      --status-ask-pill-border: rgba(217, 119, 6, 0.28);
+      --status-ask-pill-text: #a84e06;
+
+      --status-error-pill-bg: rgba(210, 45, 58, 0.11);
+      --status-error-pill-border: rgba(210, 45, 58, 0.26);
+      --status-error-pill-text: #b91c2c;
+    }
+
+    body[data-theme="light"] {
+      --toast-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.985) 0%, rgba(246, 246, 244, 0.995) 100%);
+      --toast-bg-hover: linear-gradient(145deg, rgba(255, 255, 255, 1) 0%, rgba(250, 249, 247, 1) 100%);
+      --toast-border: rgba(15, 23, 42, 0.12);
+      --toast-border-hover: rgba(15, 23, 42, 0.22);
+      --toast-highlight: rgba(255, 255, 255, 0.92);
+      --toast-shadow: 0 10px 24px rgba(15, 23, 42, 0.14), 0 2px 7px rgba(15, 23, 42, 0.07);
+      --toast-text: #131720;
+      --toast-text-sub: #5c6573;
+      --toast-chip-bg: rgba(15, 23, 42, 0.055);
+      --toast-chip-border: rgba(15, 23, 42, 0.095);
+      --toast-chip-text: #2c3340;
+      --toast-folder-bg: rgba(15, 23, 42, 0.04);
+      --toast-folder-text: #454e5c;
+      --toast-close-text: #7a8391;
+      --toast-close-hover-bg: rgba(15, 23, 42, 0.08);
+      --toast-close-hover-text: #131720;
+      --toast-track-bg: rgba(15, 23, 42, 0.07);
+
+      --status-done-pill-bg: rgba(15, 138, 58, 0.10);
+      --status-done-pill-border: rgba(15, 138, 58, 0.24);
+      --status-done-pill-text: #0d7a36;
+
+      --status-ask-pill-bg: rgba(217, 119, 6, 0.11);
+      --status-ask-pill-border: rgba(217, 119, 6, 0.26);
+      --status-ask-pill-text: #b45309;
+
+      --status-error-pill-bg: rgba(210, 38, 48, 0.10);
+      --status-error-pill-border: rgba(210, 38, 48, 0.24);
+      --status-error-pill-text: #c51e2a;
+    }
+
+    /* ── 容器：四周留出 12px 透明阴影呼吸区，绝不产生系统矩形黑框 ── */
+    .toast-stack {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 12px;
+      width: 388px;
+    }
+
+    .toast-card {
+      position: relative;
+      width: 364px;
+      border-radius: 13px;
+      background: var(--toast-bg);
+      border: 1px solid var(--toast-border);
+      box-shadow: inset 0 1px 0 var(--toast-highlight), var(--toast-shadow);
+      overflow: hidden;
+      cursor: pointer;
+      transform: translateX(0) scale(1);
+      opacity: 1;
+      transition:
+        transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 0.18s ease,
+        border-color 0.16s ease,
+        background 0.16s ease;
+      animation: toastSlideIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .toast-card:hover {
+      background: var(--toast-bg-hover);
+      border-color: var(--toast-border-hover);
+    }
+
+    .toast-card.is-exiting {
+      transform: translateX(30px) scale(0.97);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    @keyframes toastSlideIn {
+      from {
+        transform: translateX(32px) scale(0.97);
+        opacity: 0;
+      }
+      to {
+        transform: translateX(0) scale(1);
+        opacity: 1;
+      }
+    }
+
+    /* 左侧状态色条 */
+    .toast-accent-bar {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 3.5px;
+      background: var(--status-done-bar);
+    }
+
+    .toast-card[data-tone="ask"] .toast-accent-bar {
+      background: var(--status-ask-bar);
+      animation: askPulse 1.8s ease-in-out infinite;
+    }
+
+    .toast-card[data-tone="error"] .toast-accent-bar {
+      background: var(--status-error-bar);
+    }
+
+    @keyframes askPulse {
+      0%, 100% { opacity: 1; filter: brightness(1); }
+      50% { opacity: 0.72; filter: brightness(1.18); }
+    }
+
+    .toast-inner {
+      padding: 11px 12px 12px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    /* ── 顶栏：MindCraft 徽标 + 智能体胶囊 + 真实目录胶囊 + 关闭钮 ── */
+    .toast-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .toast-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .mc-brand-mark {
+      width: 16px;
+      height: 16px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .mc-brand-mark svg {
+      width: 15px;
+      height: 15px;
+      display: block;
+    }
+
+    .agent-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 21px;
+      padding: 0 7px 0 5.5px;
+      border-radius: 6px;
+      background: var(--toast-chip-bg);
+      border: 1px solid var(--toast-chip-border);
+      color: var(--toast-chip-text);
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .agent-pill-icon {
+      width: 13px;
+      height: 13px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .agent-pill-icon svg {
+      width: 13px;
+      height: 13px;
+      display: block;
+    }
+
+    .agent-monogram {
+      width: 13px;
+      height: 13px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      font-weight: 700;
+      color: #fff;
+      background: #4f6ef7;
+    }
+
+    .folder-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 21px;
+      padding: 0 7px;
+      border-radius: 6px;
+      background: var(--toast-folder-bg);
+      border: 1px solid var(--toast-chip-border);
+      color: var(--toast-folder-text);
+      font-size: 11px;
+      font-weight: 500;
+      min-width: 0;
+      max-width: 158px;
+    }
+
+    .folder-pill svg {
+      width: 11px;
+      height: 11px;
+      flex-shrink: 0;
+      opacity: 0.82;
+    }
+
+    .folder-pill-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .toast-close {
+      width: 22px;
+      height: 22px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--toast-close-text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .toast-close:hover {
+      background: var(--toast-close-hover-bg);
+      color: var(--toast-close-hover-text);
+    }
+
+    .toast-close svg {
+      width: 12px;
+      height: 12px;
+    }
+
+    /* ── 主标题行：会话标题 + 状态胶囊 ── */
+    .toast-main-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .toast-session-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 1.35;
+      color: var(--toast-text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 21px;
+      padding: 0 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+      background: var(--status-done-pill-bg);
+      border: 1px solid var(--status-done-pill-border);
+      color: var(--status-done-pill-text);
+    }
+
+    .toast-card[data-tone="ask"] .status-pill {
+      background: var(--status-ask-pill-bg);
+      border-color: var(--status-ask-pill-border);
+      color: var(--status-ask-pill-text);
+    }
+
+    .toast-card[data-tone="error"] .status-pill {
+      background: var(--status-error-pill-bg);
+      border-color: var(--status-error-pill-border);
+      color: var(--status-error-pill-text);
+    }
+
+    /* ── 副文案：单行高价值摘要 ── */
+    .toast-summary {
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--toast-text-sub);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* ── 底部丝滑倒计时细进度条 ── */
+    .toast-progress-track {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background: var(--toast-track-bg);
+      overflow: hidden;
+    }
+
+    .toast-progress-bar {
+      width: 100%;
+      height: 100%;
+      transform-origin: left center;
+      transform: scaleX(1);
+      background: var(--status-done-progress);
+      will-change: transform;
+    }
+
+    .toast-card[data-tone="ask"] .toast-progress-bar {
+      background: var(--status-ask-progress);
+    }
+
+    .toast-card[data-tone="error"] .toast-progress-bar {
+      background: var(--status-error-progress);
+    }
+  </style>
+</head>
+<body data-theme="dark">
+  <div id="toast-stack" class="toast-stack"></div>
+
+  <script>
+    (function () {
+      'use strict'
+
+      var SVG_NS = 'http://www.w3.org/2000/svg'
+      var MAX_VISIBLE = 3
+      var EXIT_ANIM_MS = 190
+      var VALID_THEMES = { dark: true, blue: true, brown: true, light: true }
+      var stackEl = document.getElementById('toast-stack')
+      var activeCards = []
+      var rafId = null
+      var lastTickTs = 0
+
+      function svgEl(tag, attrs) {
+        var el = document.createElementNS(SVG_NS, tag)
+        if (attrs) {
+          var keys = Object.keys(attrs)
+          for (var i = 0; i < keys.length; i++) {
+            el.setAttribute(keys[i], attrs[keys[i]])
+          }
+        }
+        return el
+      }
+
+      function createMindCraftLogoSvg() {
+        var svg = svgEl('svg', { viewBox: '1.5 3.5 25.3 21.5' })
+        var g = svgEl('g')
+        var shapes = [
+          ['polygon', { fill: '#00D1B7', points: '24,13.4 17.9,13.4 18.6,14.6 23.3,14.6' }],
+          ['polygon', { fill: '#44ECD6', points: '23.3,14.6 18.6,14.6 19.4,16 22.5,16' }],
+          ['polygon', { fill: '#00D1B7', points: '14.2,14.1 12.5,11.2 15.8,11.2 17.5,14.1' }],
+          ['path', { fill: '#005DE1', d: 'M11.5,22.6l0.7,1.3 M8.5,23.9l-5.5-9.5l1.5,0l4.7,8.2' }],
+          ['path', { fill: '#005DE1', d: 'M12.2,23.9l-3.7,0l0.7-1.3l2.2,0' }],
+          ['path', { fill: '#005DE1', d: 'M17.5,14.7l-5.3,9.2l-0.7-1.3l4.6-7.9' }],
+          ['path', { fill: '#2F89FF', d: 'M9.3,22.6l-4.7-8.2l1.6,0l3.9,6.8' }],
+          ['path', { fill: '#2F89FF', d: 'M11.5,22.6l-2.2,0l0.8-1.4l0.6,0' }],
+          ['path', { fill: '#2F89FF', d: 'M16,14.7l-4.6,7.9l-0.8-1.4l3.8-6.5' }],
+          ['path', { fill: '#2F89FF', d: 'M3.1,14.4L8.5,5l10.9,0l-0.7,1.3l-9.4,0l-4.7,8.2L3.1,14.4z' }],
+          ['path', { fill: '#005DE1', d: 'M4.6,14.4l4.7-8.2l9.4,0l-0.8,1.4l-7.8,0l-3.9,6.8' }],
+          ['polygon', { fill: '#005DE1', points: '10.1,14.6 11.7,17.3 13.5,14.1 11.9,11.5' }],
+          ['polygon', { fill: '#44ECD6', points: '16.4,23.9 17.9,23.9 23.4,14.4 18.7,6.3 17.9,7.6 21.8,14.4' }],
+          ['polygon', { fill: '#00D1B7', points: '17.9,23.9 19.4,23.9 24.9,14.4 19.4,5 18.7,6.3 23.4,14.4' }]
+        ]
+        for (var i = 0; i < shapes.length; i++) {
+          g.appendChild(svgEl(shapes[i][0], shapes[i][1]))
+        }
+        svg.appendChild(g)
+        return svg
+      }
+
+      var CLAUDE_PATH = 'M216.476903 672.507871l191.40542-107.330065 3.15458-9.401806-3.15458-5.235613h-9.463742l-32.074323-1.948903-109.378064-2.927484-94.649807-3.906065-92.019613-4.876387-23.139097-4.880516-21.557677-28.783484 2.105806-14.146064 19.451871-13.171613 27.870968 2.436129 61.522581 4.39329 92.548129 6.342194 66.782968 3.901935 99.381677 10.244129h15.772903l2.105807-6.342193-5.260387-3.901936-4.203355-3.901935-95.70271-64.887742L204.387097 355.885419 150.218323 316.366452l-28.919742-20.001033-14.724129-18.539354-6.309162-40.980646 26.289549-29.274838 35.757419 2.440258 8.939355 2.440258 36.285935 27.809032 77.295484 60.007226 100.963097 74.157419L400.516129 386.613677l5.92929-4.001032 0.908387-2.828387-6.837677-11.22271-54.684903-99.034838L287.467355 168.547097l-26.293678-41.955097-6.833548-24.881548c-2.650839-10.442323-4.207484-19.076129-4.207484-29.757936l29.976774-40.980645 16.821678-5.367742 40.48929 5.367742 16.829936 14.63329 25.236645 57.566968 40.493419 90.260645 63.099871 122.937807 18.403097 36.591484 9.992258 33.65987 3.678968 10.24413h6.309161v-5.850839l5.260387-69.276903 9.463742-84.892904 9.463742-109.278967 3.15871-30.732387 15.248516-37.07871 30.497032-20.005161 23.663484 11.222709 19.456 27.809032-2.630194 18.05213-11.569548 75.127741-22.610581 117.574194-14.72 79.037935h8.410839l9.992258-10.248258 39.964903-52.686451 66.778839-83.914323 29.448258-33.176774 34.704516-36.587355 22.086194-17.564903h42.06658l30.497033 45.861161-13.671226 47.31871-43.119484 54.643613-35.757419 46.348387-51.266065 68.690581-31.814193 55.225806 2.853161 4.558452 7.663484-0.656516 115.683096-24.881549 62.575484-11.218581 74.66942-12.684387 33.651613 15.611871 3.683096 16.099097-13.146838 32.685419-79.925678 19.513807-93.601032 19.026581-139.379613 32.813419-1.544258 1.242839 1.820903 2.700387 62.856258 5.689806 26.818065 1.461678h65.730064l122.520775 9.269677 32.074322 20.979613 18.931613 25.856-3.154581 20.001032-49.428645 24.881549-66.254451-15.611871-155.123613-37.074581-53.111742-13.171613h-7.357936v4.389161l44.168258 43.420904 81.507097 73.178838 101.483355 94.645678 5.260387 23.415742-13.146839 18.539354-13.671225-1.953032-89.393549-67.323871-34.704516-30.245161-77.824-65.862194h-5.260387v6.82942l17.87871 26.343226 95.178322 142.942967 4.731871 43.908129-6.833548 14.150194-24.716387 8.782452-26.818065-4.880517-56.262193-78.54658-57.319226-87.816258-46.274065-79.033807-5.58658 3.530323-27.540646 294.069677-12.618322 15.120516-29.448258 11.22271-24.712258-18.539355-13.146839-30.24929 13.146839-60.003097 15.772903-78.059355 12.622452-61.960258 11.565419-77.080774 7.064774-25.752774-0.623484-1.721807-5.644387 0.949678-58.112 79.702709-88.340645 119.523097-69.937548 74.644645-16.825807 6.82942-28.919742-15.124645 2.626065-26.830452 16.301419-23.907097 96.755613-122.941935 58.368-76.593549 37.619613-43.965935-0.367484-6.35871-2.076903-0.177548-257.077678 167.589161-45.749677 5.854968-19.984516-18.539355 2.634322-30.245161 9.463742-9.756904 77.295484-53.177806z'
+
+      var CODEX_PATH = 'M465.284149 0.004769c64.933881 0.939156 125.79995 25.969523 175.712926 75.886975 7.3543 7.3543 13.768325 9.074781 23.626669 7.666606 143.168188-20.184588 268.812545 70.254275 295.097732 212.483307a238.375593 238.375593 0 0 1-5.946125 111.09247c-2.659637 8.919188-0.939156 14.551888 4.850256 21.592762 118.44677 145.35433 47.566763 365.199773-133.466557 413.075484-10.327363 2.659637-14.864194 7.3543-18.462987 16.742506-67.281213 174.928243-293.220539 222.027107-424.971092 88.560551-6.571856-6.571856-12.201198-7.980031-21.122625-6.72857-145.202094 20.496894-271.000925-70.097563-296.976045-213.891482-6.728569-36.925975-4.224525-73.696357 6.415144-109.684294 2.659637-8.919188 0.939156-14.551888-4.693544-21.592763-118.915788-145.518878-46.784319-366.916895 134.875851-413.544502 9.074781-2.35069 13.299306-6.258431 16.585794-14.707481C255.929498 64.626344 350.905192-0.46425 465.28303 0.004769z m157.406651 630.09674c-82.145407 47.41005-161.631176 92.941788-240.491214 139.255969-17.837256 10.482956-33.014875 10.17065-50.852131-0.312305-61.805226-36.613669-124.07947-72.131469-186.352594-107.807101-4.53795-2.504044-8.292337-7.666606-15.489925-5.475988-8.44905 76.043688 15.335451 139.412682 77.764169 184.318688 62.899975 45.22279 132.059501 50.852132 200.592176 14.551888 70.097563-37.082688 137.847794-78.703325 206.537182-118.44565 3.912219-2.190619 8.292337-3.912219 8.292337-9.700512v-96.384989z m-43.811257-517.752809c-1.567126-5.475987-5.6327-7.040875-8.762475-9.231493C507.529399 60.714125 440.875037 53.986675 373.281518 87.313856c-68.220369 33.797319-104.520613 91.533613-106.554519 167.734014-2.033906 77.451863-0.313425 154.903726-0.783564 232.35447 0 8.292337 2.81635 12.673575 9.857225 16.429081 23.000938 12.673575 45.68845 26.130713 68.375963 39.116594 2.81635 1.567126 5.320394 5.006969 10.013937 2.033906 0-91.690326 0.313425-183.84967-0.156712-276.009014-0.156713-18.933125 7.040875-31.136562 23.469956-40.369175 47.566763-26.753086 94.663388-54.289735 141.916726-81.676388 19.871162-11.417635 39.737847-23.15765 59.457894-34.579763z m90.594457 362.849083v20.027875c0 86.995663-0.156713 174.148038 0.156712 261.143701 0.156713 17.686141-6.415144 29.728387-21.905068 38.178557-21.749475 11.891131-43.028813 24.565825-64.464863 36.925974-46.158588 26.753086-92.472769 53.511769-143.011476 82.771138 4.381238 1.567126 6.571856 1.877194 8.136744 3.134253 58.049719 42.403082 121.418713 52.103594 187.917482 25.503862s109.36975-77.141796 117.502017-148.335227c9.857225-86.995663 2.033906-174.931601 3.598793-262.396283 0.156713-4.693543-2.033906-7.3543-5.789412-9.544919-26.599731-15.335451-53.04275-30.670902-82.145407-47.41005z m-110.622332-118.290057c6.415144 3.912219 10.796381 6.415144 15.020907 8.919188 75.730263 43.811257 151.303813 87.778106 227.345262 131.120345 16.429081 9.388206 23.469956 21.749475 23.313243 40.52141-0.469019 72.444894-0.156713 144.888669-0.156712 217.333564 0 5.320394 0.469019 10.482956 0.783563 16.902577 3.912219-1.408175 6.258431-2.190619 8.605762-3.134253 68.05806-31.6067 108.432832-84.649451 114.847976-159.128251 6.728569-77.138438-24.095687-139.100376-90.28215-179.93745-66.653243-41.147142-135.499343-78.699967-203.252933-118.129987-5.946125-3.442081-10.327363-3.912219-16.585794-0.313425-25.660575 15.020906-51.634575 29.572794-79.642482 45.845163z m-359.563714-102.799012c-7.040875-0.939156-11.2654 2.35069-15.646638 4.53795-64.777169 32.545857-102.646778 85.118469-108.588425 157.094345-6.101718 74.635513 22.844225 135.970601 86.213219 176.02635 67.906944 42.8721 138.786951 81.207369 208.258782 121.575426 4.067812 2.35069 7.823319 4.381238 12.517982 1.567126 26.912037-15.646637 53.825194-31.293275 82.302119-47.722356-5.946125-3.598794-10.013938-6.258431-14.238463-8.762475-75.730263-43.811257-151.303813-87.778106-227.345262-130.96699-17.054812-9.700512-23.940094-22.375207-23.783381-41.777351 0.625731-76.826132 0.313425-153.807857 0.313425-231.573145z m202.000351 138.943663c6.571856-3.442081 10.953094-5.6327 15.177619-8.136744 74.947819-43.185525 150.05347-86.057626 224.531151-130.025595 17.837256-10.482956 33.014875-10.796381 50.852131-0.313425 62.739904 37.086046 125.956663 73.071745 189.013351 109.371988 3.755506 2.190619 6.884162 6.258431 13.299306 4.381238 8.292337-74.4788-14.238463-137.378776-75.110128-182.441495-63.213401-46.939912-133.154251-53.355056-202.942866-16.585794-70.087488 37.082688-137.83772 78.704445-206.684939 118.288938-3.912219 2.190619-8.136744 4.067812-8.136744 9.857225v95.601425z m221.402495 123.140313c0-21.43605-0.469019-39.273306 0.156713-56.95385 0.313425-8.136744-2.35069-12.830288-9.544919-16.742507q-46.939912-26.286306-93.255214-53.825194c-5.946125-3.598794-10.327363-3.598794-16.429081-0.156712q-46.235825 27.460532-93.255213 53.825194c-7.197588 4.067812-9.388206 8.762475-9.388206 16.902577 0.469019 34.892069 0.625731 69.94085 0 104.832919-0.156713 9.544919 3.285369 14.551888 11.417635 18.776413 14.864194 7.666606 28.947063 16.585794 43.497831 24.878131 18.462987 10.482956 36.925975 29.416081 55.233369 29.259369 19.088719-0.156713 38.021844-18.6197 56.798257-29.259369 17.993969-10.327363 41.620638-17.211525 51.791288-32.70145 10.482956-16.429081 1.877194-41.463925 2.973062-58.832163z'
+
+      var WORKBUDDY_BODY_PATH = 'M7.7803 2.0241C8.1955 0.7705 8.4967 0.2821 8.9932 0.0785C9.2944 -0.0436 9.9945 0.0541 10.7515 0.3228C12.6483 1.0147 16.2463 3.4568 19.999 6.6072L20.3898 6.9328L21.8307 6.6397C24.2239 6.1513 25.7299 5.9722 28.3674 5.8826C31.1189 5.785 34.0006 6.0617 37.0451 6.7211L38.0219 6.9328L39.1616 6.0048C43.2562 2.6591 46.7403 0.4611 48.5312 0.0948C49.1499 -0.0354 49.1824 -0.0354 49.4918 0.1192C49.9965 0.3635 50.3058 0.8519 50.664 1.9753C51.5025 4.5965 52.056 9.3098 51.9583 13.0055L51.9176 14.4382L52.5119 15.3337C53.0817 16.2047 53.9202 17.8002 54.2132 18.5654C54.3435 18.9155 54.376 18.9399 54.6935 18.9887C56.1262 19.2085 57.4531 20.7796 58.1125 23.0508C58.7067 25.094 58.723 28.0083 58.1613 30.1085C58.0636 30.4423 57.795 31.1261 57.5589 31.6145C56.7205 33.324 55.4343 34.3334 54.0748 34.3415C53.7981 34.3415 53.7655 34.366 53.4724 34.8869C52.0967 37.3779 50.0128 39.4537 47.2939 41.0818C44.2331 42.9053 39.9431 44.1426 34.7983 44.6717C32.0306 44.9648 25.8683 44.9892 23.239 44.7287C16.9464 44.0938 12.4448 42.6448 9.213 40.2108C7.2837 38.7618 5.4033 36.5964 4.5567 34.8544C4.3369 34.3904 4.2881 34.3415 3.9625 34.2601C2.2285 33.8287 0.7877 31.8262 0.1935 29.034C-0.0426 27.9188 -0.0671 25.5011 0.1446 24.337C0.6493 21.6181 1.9843 19.6725 3.7508 19.0701C4.2067 18.9155 4.2229 18.9073 4.4672 18.3456C4.866 17.4258 5.558 16.1233 6.0789 15.3255L6.5592 14.5766L6.5837 11.8659C6.6325 7.6491 7.0395 4.3197 7.7803 2.0241ZM9.435 22.556C9.2307 23.572 9.2307 24.7943 9.2307 27.2389C9.2307 29.6834 9.2307 30.9057 9.435 31.9218C10.2621 36.0363 13.4781 39.2523 17.5926 40.0794C18.6087 40.2836 19.8309 40.2836 22.2755 40.2836L36.338 40.2836C38.7825 40.2837 40.0048 40.2837 41.0209 40.0794C45.1354 39.2523 48.3514 36.0363 49.1785 31.9218C49.3828 30.9057 49.3828 29.6834 49.3828 27.2389C49.3828 24.7943 49.3828 23.572 49.1785 22.556C48.3514 18.4414 45.1354 15.2254 41.0209 14.3983C40.0048 14.1941 38.7825 14.1941 36.338 14.1941L22.2755 14.1941C19.8309 14.1941 18.6087 14.1941 17.5926 14.3983C13.4781 15.2254 10.2621 18.4414 9.435 22.556Z'
+
+      var agUidCounter = 0
+
+      function createAgentIconNode(agentKey, agentColor, agentTitle) {
+        var key = String(agentKey || '').toLowerCase()
+        if (key === 'claudecode' || key === 'claude') {
+          var s1 = svgEl('svg', { viewBox: '0 0 1024 1024' })
+          s1.appendChild(svgEl('path', { d: CLAUDE_PATH, fill: '#D97757' }))
+          return s1
+        }
+        if (key === 'codex') {
+          var s2 = svgEl('svg', { viewBox: '0 0 1089 1024' })
+          s2.appendChild(svgEl('path', { d: CODEX_PATH, fill: '#74AA9C' }))
+          return s2
+        }
+        if (key === 'antigravity') {
+          var uid = 'ag_' + (++agUidCounter)
+          var s3 = svgEl('svg', { viewBox: '0 0 136 136' })
+          var defs = svgEl('defs')
+          var lg = svgEl('linearGradient', { id: uid, x1: '18', y1: '18', x2: '96', y2: '96', gradientUnits: 'userSpaceOnUse' })
+          lg.appendChild(svgEl('stop', { offset: '0%', 'stop-color': '#00B95C' }))
+          lg.appendChild(svgEl('stop', { offset: '36%', 'stop-color': '#FBBC04' }))
+          lg.appendChild(svgEl('stop', { offset: '68%', 'stop-color': '#FC413D' }))
+          lg.appendChild(svgEl('stop', { offset: '100%', 'stop-color': '#3186FF' }))
+          defs.appendChild(lg)
+          s3.appendChild(defs)
+          s3.appendChild(svgEl('circle', { cx: '68', cy: '68', r: '64', fill: 'rgba(255,255,255,0.12)' }))
+          var g3 = svgEl('g', { transform: 'translate(12 10)' })
+          g3.appendChild(svgEl('path', {
+            d: 'M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z',
+            fill: 'url(#' + uid + ')'
+          }))
+          s3.appendChild(g3)
+          return s3
+        }
+        if (key === 'codebuddy' || key === 'workbuddy') {
+          var wbId = 'wb_' + (++agUidCounter)
+          var wbClip = 'wbc_' + agUidCounter
+          var s4 = svgEl('svg', { viewBox: '0 0 48 48' })
+          var defs4 = svgEl('defs')
+          var lg4 = svgEl('linearGradient', { id: wbId, x1: '0', y1: '0', x2: '0', y2: '1' })
+          lg4.appendChild(svgEl('stop', { offset: '0%', 'stop-color': '#0EC7A8' }))
+          lg4.appendChild(svgEl('stop', { offset: '100%', 'stop-color': '#00C885' }))
+          defs4.appendChild(lg4)
+          var cp4 = svgEl('clipPath', { id: wbClip })
+          cp4.appendChild(svgEl('rect', { width: '48', height: '48', rx: '10.4', ry: '10.4' }))
+          defs4.appendChild(cp4)
+          s4.appendChild(defs4)
+          s4.appendChild(svgEl('rect', { width: '48', height: '48', rx: '10.4', ry: '10.4', fill: 'url(#' + wbId + ')' }))
+          var g4 = svgEl('g', { 'clip-path': 'url(#' + wbClip + ')' })
+          g4.appendChild(svgEl('path', {
+            d: WORKBUDDY_BODY_PATH,
+            fill: '#FFFFFF',
+            'fill-rule': 'evenodd',
+            transform: 'matrix(0.866025 -0.5 0.5 0.866025 -5.36421 27.9364)'
+          }))
+          g4.appendChild(svgEl('rect', { x: '22.2', y: '37.6', width: '4.8', height: '10', rx: '2.4', fill: '#FFFFFF', transform: 'rotate(-30 22.2 37.6)' }))
+          g4.appendChild(svgEl('rect', { x: '35.2', y: '30.1', width: '4.8', height: '10', rx: '2.4', fill: '#FFFFFF', transform: 'rotate(-30 35.2 30.1)' }))
+          s4.appendChild(g4)
+          return s4
+        }
+
+        var badge = document.createElement('span')
+        badge.className = 'agent-monogram'
+        if (/^#[0-9a-fA-F]{3,8}$/.test(String(agentColor || ''))) {
+          badge.style.background = agentColor
+        }
+        var letter = String(agentTitle || agentKey || 'A').trim().charAt(0).toUpperCase() || 'A'
+        badge.textContent = letter
+        return badge
+      }
+
+      function createFolderIconSvg() {
+        var svg = svgEl('svg', { viewBox: '0 0 16 16', fill: 'none' })
+        svg.appendChild(svgEl('path', {
+          d: 'M1.75 3.75A1.25 1.25 0 0 1 3 2.5h3.18c.33 0 .65.13.88.37l.94.94c.23.23.55.36.88.36H13A1.25 1.25 0 0 1 14.25 5.42v6.83A1.25 1.25 0 0 1 13 13.5H3a1.25 1.25 0 0 1-1.25-1.25V3.75Z',
+          stroke: 'currentColor',
+          'stroke-width': '1.35',
+          'stroke-linejoin': 'round'
+        }))
+        return svg
+      }
+
+      function createCloseIconSvg() {
+        var svg = svgEl('svg', { viewBox: '0 0 12 12', fill: 'none' })
+        svg.appendChild(svgEl('path', {
+          d: 'M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5',
+          stroke: 'currentColor',
+          'stroke-width': '1.4',
+          'stroke-linecap': 'round'
+        }))
+        return svg
+      }
+
+      function reportCurrentBounds() {
+        if (!window.toastBridge) return
+        var liveCount = 0
+        for (var i = 0; i < activeCards.length; i++) {
+          if (!activeCards[i].exiting) liveCount++
+        }
+        var h = activeCards.length === 0 ? 0 : Math.ceil(stackEl.offsetHeight || 0)
+        window.toastBridge.reportHeight(h, activeCards.length === 0 ? 0 : Math.max(liveCount, activeCards.length))
+      }
+
+      function stopTickerIfIdle() {
+        var needTick = false
+        for (var i = 0; i < activeCards.length; i++) {
+          if (!activeCards[i].paused && !activeCards[i].exiting) {
+            needTick = true
+            break
+          }
+        }
+        if (!needTick && rafId !== null) {
+          cancelAnimationFrame(rafId)
+          rafId = null
+          lastTickTs = 0
+        }
+      }
+
+      function ensureTicker() {
+        if (rafId !== null) return
+        lastTickTs = performance.now()
+        rafId = requestAnimationFrame(tick)
+      }
+
+      function tick(now) {
+        rafId = null
+        var dt = Math.max(0, Math.min(200, now - (lastTickTs || now)))
+        lastTickTs = now
+
+        var expiredList = []
+        var anyRunning = false
+
+        for (var i = 0; i < activeCards.length; i++) {
+          var item = activeCards[i]
+          if (item.exiting) continue
+          if (item.paused) continue
+          item.remainingMs -= dt
+          var ratio = Math.max(0, Math.min(1, item.remainingMs / item.durationMs))
+          item.progressEl.style.transform = 'scaleX(' + ratio.toFixed(4) + ')'
+          if (item.remainingMs <= 0) {
+            expiredList.push(item)
+          } else {
+            anyRunning = true
+          }
+        }
+
+        for (var j = 0; j < expiredList.length; j++) {
+          removeCard(expiredList[j], 'dismiss')
+        }
+
+        if (anyRunning) {
+          rafId = requestAnimationFrame(tick)
+        } else {
+          lastTickTs = 0
+        }
+      }
+
+      function removeCard(item, bridgeAction) {
+        if (!item || item.exiting) return
+        item.exiting = true
+        item.el.classList.add('is-exiting')
+        if (window.toastBridge) {
+          if (bridgeAction === 'click') window.toastBridge.clickCard(item.id)
+          else if (bridgeAction === 'dismiss') window.toastBridge.dismissCard(item.id)
+        }
+        setTimeout(function () {
+          var idx = activeCards.indexOf(item)
+          if (idx !== -1) activeCards.splice(idx, 1)
+          if (item.el && item.el.parentNode) {
+            item.el.parentNode.removeChild(item.el)
+          }
+          reportCurrentBounds()
+          stopTickerIfIdle()
+        }, EXIT_ANIM_MS)
+      }
+
+      function pushCard(payload) {
+        if (!payload || !payload.id) return
+
+        // 若已存在同 id 卡片，幂等忽略
+        for (var k = 0; k < activeCards.length; k++) {
+          if (activeCards[k].id === payload.id) return
+        }
+
+        // 超过最多 3 张可见卡片时，平滑滑出最旧一张
+        var nonExiting = []
+        for (var m = 0; m < activeCards.length; m++) {
+          if (!activeCards[m].exiting) nonExiting.push(activeCards[m])
+        }
+        while (nonExiting.length >= MAX_VISIBLE) {
+          var oldest = nonExiting.shift()
+          removeCard(oldest, 'dismiss')
+        }
+
+        if (payload.theme && VALID_THEMES[payload.theme]) {
+          document.body.setAttribute('data-theme', payload.theme)
+        }
+
+        var tone = payload.tone === 'ask' || payload.tone === 'error' ? payload.tone : 'done'
+        var durationMs = Number(payload.durationMs)
+        if (!Number.isFinite(durationMs) || durationMs < 1500) {
+          durationMs = tone === 'ask' ? 10000 : (tone === 'error' ? 7000 : 5500)
+        }
+
+        var cardEl = document.createElement('div')
+        cardEl.className = 'toast-card'
+        cardEl.setAttribute('data-tone', tone)
+
+        var accentBar = document.createElement('div')
+        accentBar.className = 'toast-accent-bar'
+        cardEl.appendChild(accentBar)
+
+        var inner = document.createElement('div')
+        inner.className = 'toast-inner'
+
+        // 1. 顶栏
+        var header = document.createElement('div')
+        header.className = 'toast-header'
+
+        var meta = document.createElement('div')
+        meta.className = 'toast-meta'
+
+        var mcMark = document.createElement('span')
+        mcMark.className = 'mc-brand-mark'
+        mcMark.appendChild(createMindCraftLogoSvg())
+        meta.appendChild(mcMark)
+
+        var agentPill = document.createElement('span')
+        agentPill.className = 'agent-pill'
+        var agentIconWrap = document.createElement('span')
+        agentIconWrap.className = 'agent-pill-icon'
+        agentIconWrap.appendChild(createAgentIconNode(payload.agentKey, payload.agentColor, payload.agentTitle))
+        agentPill.appendChild(agentIconWrap)
+        var agentNameSpan = document.createElement('span')
+        agentNameSpan.textContent = String(payload.agentTitle || 'MindCraft')
+        agentPill.appendChild(agentNameSpan)
+        meta.appendChild(agentPill)
+
+        var projectName = String(payload.projectName || '').trim()
+        if (projectName) {
+          var folderPill = document.createElement('span')
+          folderPill.className = 'folder-pill'
+          folderPill.appendChild(createFolderIconSvg())
+          var folderText = document.createElement('span')
+          folderText.className = 'folder-pill-text'
+          folderText.textContent = projectName
+          folderPill.appendChild(folderText)
+          meta.appendChild(folderPill)
+        }
+
+        header.appendChild(meta)
+
+        var closeBtn = document.createElement('button')
+        closeBtn.type = 'button'
+        closeBtn.className = 'toast-close'
+        closeBtn.setAttribute('aria-label', 'Close')
+        closeBtn.appendChild(createCloseIconSvg())
+        header.appendChild(closeBtn)
+
+        inner.appendChild(header)
+
+        // 2. 主标题 + 状态胶囊
+        var mainRow = document.createElement('div')
+        mainRow.className = 'toast-main-row'
+
+        var titleEl = document.createElement('div')
+        titleEl.className = 'toast-session-title'
+        titleEl.textContent = String(payload.sessionTitle || projectName || payload.agentTitle || 'MindCraft')
+        mainRow.appendChild(titleEl)
+
+        var statusPill = document.createElement('span')
+        statusPill.className = 'status-pill'
+        statusPill.textContent = String(payload.statusLabel || (tone === 'ask' ? '⏳ 等待确认' : (tone === 'error' ? '⚠ 执行异常' : '✓ 任务已完成')))
+        mainRow.appendChild(statusPill)
+
+        inner.appendChild(mainRow)
+
+        // 3. 可选 1 行高价值摘要
+        var summary = String(payload.summaryText || '').trim()
+        if (summary) {
+          var summaryEl = document.createElement('div')
+          summaryEl.className = 'toast-summary'
+          summaryEl.textContent = summary
+          inner.appendChild(summaryEl)
+        }
+
+        cardEl.appendChild(inner)
+
+        // 4. 底部倒计时细进度条
+        var trackEl = document.createElement('div')
+        trackEl.className = 'toast-progress-track'
+        var progressEl = document.createElement('div')
+        progressEl.className = 'toast-progress-bar'
+        trackEl.appendChild(progressEl)
+        cardEl.appendChild(trackEl)
+
+        var item = {
+          id: String(payload.id),
+          el: cardEl,
+          progressEl: progressEl,
+          durationMs: durationMs,
+          remainingMs: durationMs,
+          paused: false,
+          exiting: false
+        }
+
+        closeBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation()
+          removeCard(item, 'dismiss')
+        })
+
+        cardEl.addEventListener('click', function () {
+          removeCard(item, 'click')
+        })
+
+        cardEl.addEventListener('mouseenter', function () {
+          item.paused = true
+          stopTickerIfIdle()
+        })
+
+        cardEl.addEventListener('mouseleave', function () {
+          if (item.exiting) return
+          item.paused = false
+          ensureTicker()
+        })
+
+        activeCards.push(item)
+        stackEl.appendChild(cardEl)
+        reportCurrentBounds()
+        ensureTicker()
+      }
+
+      if (window.toastBridge) {
+        window.toastBridge.onTheme(function (payload) {
+          var theme = payload && payload.theme
+          if (theme && VALID_THEMES[theme]) {
+            document.body.setAttribute('data-theme', theme)
+          }
+        })
+        window.toastBridge.onPush(function (payload) {
+          pushCard(payload)
+        })
+        window.toastBridge.ready()
+      }
+    })()
+  </script>
+</body>
+</html>

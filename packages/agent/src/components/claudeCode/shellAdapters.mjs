@@ -4,9 +4,6 @@ import { useClaudeTabs } from './composables/useClaudeTabs.js'
 import { useClaudeHistory } from './composables/useClaudeHistory.js'
 import { analyzeClaudeSessionIntegrity } from './utils/sessionIntegrity.mjs'
 import { stripSystemContextTags } from '../agentCommon/utils/helpers.js'
-import { playAskSound } from '../agentCommon/utils/playAskSound.js'
-import { sendAgentDesktopNotification } from '../agentCommon/utils/desktopNotification.mjs'
-import { getCwdBasename } from '../agentCommon/utils/projectTabSummary.mjs'
 import {
   claudeRuntime,
   findChatByCliSessionId,
@@ -38,7 +35,6 @@ import {
   sanitizeClaudePersistedMetrics,
 } from './utils/claudeRuntimeState.mjs'
 import { makeClaudeToolMessage } from './utils/claudeToolMessage.mjs'
-import { configureClaudeHistoryMessages } from './utils/claudeHistoryMessages.mjs'
 
 const SESSION_PREFIX = 'session-'
 
@@ -116,31 +112,13 @@ export function useClaudeShellTabs(opts = {}) {
 
 export function useClaudeShellStream(opts = {}) {
   const allTabs = computed(() => (opts.projects?.value || []).flatMap(p => p?.chats || []))
+  let sawFreshPendingApproval = false
   const stream = useClaudeAgentStream({
     ...opts,
     tabs: allTabs,
     createToolMessage: makeClaudeToolMessage(opts.nextMsgId || (() => Date.now())),
-    onPendingApproval: ({ sessionId } = {}) => {
-      const projectsList = opts.projects?.value || []
-      const ownerProject = projectsList.find(p => (p?.chats || []).some(c => c.sessionId === sessionId)) || null
-      const ownerTab = ownerProject?.chats?.find(c => c.sessionId === sessionId) || null
-      const activeProjId = opts.getActiveProjectId?.()
-      const activeTabObj = getActiveTab()
-      const isBackgroundSession = (opts.isPanelActive?.value === false)
-        || (ownerProject ? ownerProject.id !== activeProjId : false)
-        || (sessionId ? activeTabObj?.sessionId !== sessionId : false)
-      void playAskSound({ isBackgroundSession })
-      sendAgentDesktopNotification({
-        kind: 'ask',
-        agentTitle: 'Claude Code',
-        projectName: ownerProject?.name || getCwdBasename(ownerProject?.cwd || '') || '',
-        sessionTitle: ownerTab?.title || ownerTab?.name || '',
-        bodyText: opts.t ? opts.t('settings.desktopNotifyPendingApproval') : '等待权限确认',
-        agentKey: 'claudeCode',
-        projectId: ownerProject?.id || '',
-        chatId: ownerTab?.id || '',
-        chatKey: sessionId || '',
-      })
+    onPendingApproval: () => {
+      sawFreshPendingApproval = true
     },
     onRunModeChanged() {
       opts.saveHistory?.()
@@ -159,15 +137,19 @@ export function useClaudeShellStream(opts = {}) {
 
   const rawOnAgentPermission = stream.onAgentPermission
   const onAgentPermission = (payload) => {
+    sawFreshPendingApproval = false
     const tab = payload?.sessionId ? findChatBySessionId(payload.sessionId) : null
     const requestId = payload?.msg?.id || payload?.msg?.request_id || payload?.msg?.requestId || payload?.msg?._requestId || null
     const result = rawOnAgentPermission?.(payload)
     const msg = (result && typeof result === 'object' ? result : null)
       || (requestId ? tab?.messages?.find(item => item?.role === 'tool' && item.requestId === requestId) : null)
       || tab?.messages?.[tab.messages.length - 1]
-    if (msg && msg.role === 'tool' && payload?.sessionId && !msg.chatKey) {
-      // 公共壳 respondPermission 依赖 message.chatKey
-      msg.chatKey = payload.sessionId
+    if (msg && msg.role === 'tool') {
+      if (payload?.sessionId && !msg.chatKey) {
+        // 公共壳 respondPermission 依赖 message.chatKey
+        msg.chatKey = payload.sessionId
+      }
+      msg._duplicatePermissionDelivery = !sawFreshPendingApproval && !payload?.msg?.expired
     }
     return result
   }
@@ -184,7 +166,9 @@ export function useClaudeShellStream(opts = {}) {
     onAgentMessage: stream.onAgentMessage,
     onAgentDone,
     onAgentPermission,
-    dispose() {},
+    flushTabStream: stream.flushTabStream,
+    flushAllStreams: stream.flushAllStreams,
+    dispose: () => { stream.dispose?.() },
     onAgentAskQuestion: stream.onAgentAskQuestion,
     onEarlyCliSession: stream.onEarlyCliSession,
   }
@@ -275,18 +259,7 @@ function restoreClaudeChat(rawChat, messages, shellMakeRestoredChat) {
   return applyRestoredClaudeFields(chat, c, summary, { isSummaryBuild })
 }
 
-// ── 壳的 IPC 桥（公共壳经 window.electronAPI[profile.ipc[name]] 查找）──────────
-
-const BRIDGE_NAMES = [
-  'claudeShellScanSessions',
-  'claudeShellGetSession',
-  'claudeShellAgentQuery',
-  'claudeShellOnAgentMetrics',
-  'claudeShellRenameSession',
-  'claudeShellDeleteSession',
-  'claudeShellRespondPermission',
-]
-let installedBridges = []
+// ── 壳的 IPC 函数适配器（直传 profile.ipc，零全局原型修改）──────────────────
 
 function findSummaryForChat(chat, scanned) {
   if (!chat) return null
@@ -507,57 +480,32 @@ async function handleRespondPermission({ sessionId, requestId, optionId } = {}) 
   }
 }
 
-export function installClaudeShellBridges() {
-  if (typeof window === 'undefined' || !window.electronAPI) return
-  const api = window.electronAPI
-  if (typeof window !== 'undefined') {
-    configureClaudeHistoryMessages({
-      getCwd: () => getActiveProject()?.cwd || '',
+function handleOnAgentMetrics(callback) {
+  const api = typeof window !== 'undefined' ? window.electronAPI : null
+  claudeRuntime.metricsCallback = typeof callback === 'function' ? callback : null
+  try {
+    const off = api?.onClaudeAgentMetrics?.((data) => {
+      claudeRuntime.metricsCallback?.(data)
     })
-  }
-  const bridges = {
-    claudeShellScanSessions: handleScanSessions,
-    claudeShellGetSession: handleGetSession,
-    claudeShellAgentQuery: handleAgentQuery,
-    claudeShellOnAgentMetrics: (callback) => {
-      claudeRuntime.metricsCallback = typeof callback === 'function' ? callback : null
-      try {
-        return api.onClaudeAgentMetrics?.((data) => {
-          claudeRuntime.metricsCallback?.(data)
-        })
-      } catch (_) {
-        return undefined
-      }
-    },
-    claudeShellRenameSession: handleRenameSession,
-    claudeShellDeleteSession: handleDeleteSession,
-    claudeShellRespondPermission: handleRespondPermission,
-  }
-  for (const name of BRIDGE_NAMES) {
-    const fn = bridges[name]
-    try {
-      if (Object.prototype.hasOwnProperty.call(api, name) && typeof api[name] === 'function') continue
-      // 公共壳没有可注入的 invoke/listen 钩子（profile.ipc 只放桥名，壳直接查 window.electronAPI），
-      // contextBridge 暴露的 electronAPI 是 frozen/non-extensible：这是绕开限制的临时桥，
-      // Wave 3/D 阶段应在公共壳/profile 提供桥工厂后移除。
-      const target = Object.isExtensible(api) ? api : Object.getPrototypeOf(api)
-      if (!target || !Object.isExtensible(target)) continue
-      if (Object.prototype.hasOwnProperty.call(target, name)) continue
-      if (target !== api && typeof api[name] === 'function') continue
-      Object.defineProperty(target, name, { value: fn, configurable: true, writable: true, enumerable: false })
-      installedBridges.push({ target, name, value: fn })
-    } catch (_) {}
+    return () => {
+      if (claudeRuntime.metricsCallback === callback) claudeRuntime.metricsCallback = null
+      try { off?.() } catch (_) {}
+    }
+  } catch (_) {
+    return undefined
   }
 }
 
-export function uninstallClaudeShellBridges() {
-  for (const { target, name, value } of installedBridges) {
-    try {
-      if (target[name] === value) delete target[name]
-    } catch (_) {
-      // ignore
-    }
-  }
-  installedBridges = []
+export const claudeShellIpc = Object.freeze({
+  scanSessions: handleScanSessions,
+  getSession: handleGetSession,
+  agentQuery: handleAgentQuery,
+  onAgentMetrics: handleOnAgentMetrics,
+  renameSession: handleRenameSession,
+  deleteSession: handleDeleteSession,
+  respondPermission: handleRespondPermission,
+})
+
+export function disposeClaudeShellAdapters() {
   claudeRuntime.metricsCallback = null
 }

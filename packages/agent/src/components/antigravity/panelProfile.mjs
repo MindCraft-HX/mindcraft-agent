@@ -15,7 +15,14 @@ import {
   getAcpRuntimeSelectors,
   getChannelFilteredAcpSelectors,
   normalizeChannelModelIds,
+  withBridgedClaudeCapabilities,
 } from './utils/acpRuntime.mjs'
+import {
+  antigravityEndpointKind,
+  clampBridgedClaudeEffort,
+  isBridgedClaudeModelId,
+  parseBridgedClaudeModelId,
+} from './utils/modelHints.mjs'
 import { resolveAntigravitySendRejection } from './utils/sendRejectionModel.mjs'
 import { antigravityMetricsAdapter } from './utils/antigravityMetricsAdapter.mjs'
 import { antigravityChannelAdapter } from './utils/channelAdapter.mjs'
@@ -68,6 +75,22 @@ function runtimeSelectors(tab, capabilities = null) {
   return getAcpRuntimeSelectors(tab?._sessionCapabilities || capabilities || null)
 }
 
+function defaultsAllowsBridgedClaude(defaults) {
+  if (!defaults || typeof defaults !== 'object') return false
+  if (defaults.authMode === 'account' || defaults.source === 'account') return false
+  const baseUrl = String(defaults.baseUrl || defaults.url || '').trim()
+  if (!baseUrl) return false
+  const kind = antigravityEndpointKind(baseUrl)
+  if (kind === 'official') return false
+  if (kind === 'relay') return true
+  const models = [
+    defaults.model,
+    ...(Array.isArray(defaults.models) ? defaults.models : []),
+    ...(Array.isArray(defaults.modelOptions) ? defaults.modelOptions : []),
+  ]
+  return models.some(item => isBridgedClaudeModelId(typeof item === 'string' ? item : item?.id))
+}
+
 /** API Key 渠道声明的模型清单（默认模型在前）；账号模式 / 无声明时为 null，不筛选 ACP 运行时清单。 */
 function channelModelsFromDefaults(defaults) {
   if (!defaults || typeof defaults !== 'object') return []
@@ -78,15 +101,17 @@ function channelModelsFromDefaults(defaults) {
   return normalizeChannelModelIds(declared)
 }
 
-async function updateRuntimeSelection(request, tab) {
+async function updateRuntimeSelection(request, tab, options = {}) {
   try {
     const result = await request
-    if (Array.isArray(result?.configOptions) || result?.modes) {
+    if (Array.isArray(result?.configOptions) || result?.modes || Array.isArray(result?.bridgedClaudeModels)) {
       applyAcpRuntimeCapabilities(tab, {
         ...tab?._sessionCapabilities,
         ...(Array.isArray(result?.configOptions) ? { configOptions: result.configOptions } : {}),
         ...(result?.modes ? { modes: result.modes } : {}),
-      })
+        ...(Array.isArray(result?.bridgedClaudeModels) ? { bridgedClaudeModels: result.bridgedClaudeModels } : {}),
+        ...(result?.bridgedModelId ? { bridgedModelId: result.bridgedModelId } : {}),
+      }, options)
       if (result?.modes?.currentModeId) applyAcpCurrentMode(tab, result.modes.currentModeId)
     }
     if (result?.ok === false) console.warn('[antigravity] runtime selection rejected:', result.reason || 'unknown')
@@ -121,6 +146,7 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     setProviders: 'antigravitySetProviders',
     activateProvider: 'antigravityActivateProvider',
     probeChannel: 'antigravityProbeChannel',
+    queryQuota: 'antigravityQueryQuota',
     getAuthMode: 'antigravityGetAuthMode',
     setAuthMode: 'antigravitySetAuthMode',
     scanSessions: 'antigravityScanSessions',
@@ -189,19 +215,27 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   effort: { source: 'acp-runtime', configOption: 'thought_level', modelsOption: 'availableModels' },
   getEffortRuntime({ tab, capabilities, defaults } = {}) {
     const cap = tab?._sessionCapabilities || capabilities || null
+    const allowBridgedClaude = defaultsAllowsBridgedClaude(defaults)
     const selected = tab?._modelExplicit ? String(tab.model || '').trim() : ''
     const selectors = getChannelFilteredAcpSelectors(cap, channelModelsFromDefaults(defaults), {
       selectedModel: selected,
       explicit: Boolean(tab?._modelExplicit),
+      allowBridgedClaude,
     })
     return selectors.effort
   },
   getModelRuntime({ tab, capabilities, defaults } = {}) {
     const cap = tab?._sessionCapabilities || capabilities || null
-    const selected = tab?._modelExplicit ? String(tab.model || '').trim() : ''
+    const allowBridgedClaude = defaultsAllowsBridgedClaude(defaults)
+    const rawSelected = tab?._modelExplicit ? String(tab.model || '').trim() : ''
+    const parsedSelected = parseBridgedClaudeModelId(rawSelected)
+    const selected = (parsedSelected && (allowBridgedClaude || cap?.bridgedClaudeModels?.length))
+      ? parsedSelected.baseModel
+      : rawSelected
     const selectors = getChannelFilteredAcpSelectors(cap, channelModelsFromDefaults(defaults), {
       selectedModel: selected,
       explicit: Boolean(tab?._modelExplicit),
+      allowBridgedClaude,
     })
     const model = selectors.model
     // 用户显式选过且仍在可选清单里的型号优先（及时显示/发送所选，不等 setConfigOption 回包）；
@@ -235,47 +269,65 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   },
   applyRuntimeCapabilities(tab, capabilities, { preserveSelection = false, defaults = null } = {}) {
     if (!tab || !capabilities) return null
-    const explicitModel = preserveSelection && tab._modelExplicit ? String(tab.model || '').trim() : ''
-    const priorEffort = preserveSelection ? String(tab.effort || '').trim() : ''
+    const allowBridgedClaude = defaultsAllowsBridgedClaude(defaults)
+    const enrichedCapabilities = withBridgedClaudeCapabilities(capabilities, { allowBridgedClaude })
+    const hasBridgedClaude = enrichedCapabilities.bridgedClaudeModels.length > 0
+
+    const rawExplicitModel = preserveSelection && tab._modelExplicit ? String(tab.model || '').trim() : ''
+    const parsedExplicit = hasBridgedClaude ? parseBridgedClaudeModelId(rawExplicitModel) : null
+    const explicitModel = parsedExplicit ? parsedExplicit.baseModel : rawExplicitModel
+
+    const rawPriorEffort = preserveSelection ? String(tab.effort || '').trim() : ''
+    const priorEffort = rawPriorEffort || (parsedExplicit?.suffixEffort || '')
     const explicitEffort = preserveSelection && tab._effortExplicit ? priorEffort : ''
     const accountMode = defaults?.authMode === 'account' || defaults?.source === 'account'
     const hasDefaults = Boolean(defaults && (
       defaults.source || defaults.authMode || defaults.model || defaults.providerId
       || defaults.thoughtLevel || defaults.effort
     ))
-    const configuredEffort = String(defaults?.thoughtLevel || defaults?.effort || '').trim()
     // 只读探测会话通常从 CLI 内置 gemini-3.1-pro · low 启动。它不是本 tab 的真实会话，
     // 不得覆盖 API Key 渠道默认模型与默认思考强度（defaults 晚到时允许同源探测重放纠正）。
-    const channelDefaultModel = preserveSelection && !accountMode && !tab._modelExplicit
+    const rawChannelDefaultModel = preserveSelection && !accountMode && !tab._modelExplicit
       ? String(defaults?.model || tab.model || '').trim()
       : ''
+    const parsedChannelDefault = hasBridgedClaude ? parseBridgedClaudeModelId(rawChannelDefaultModel) : null
+    const channelDefaultModel = parsedChannelDefault ? parsedChannelDefault.baseModel : rawChannelDefaultModel
+    const configuredEffort = String(defaults?.thoughtLevel || defaults?.effort || parsedChannelDefault?.suffixEffort || '').trim()
+
     const rawRestoredRunMode = preserveSelection ? String(tab.runMode || '').trim() : ''
     const restoredRunMode = rawRestoredRunMode === 'accept-edits' ? 'auto' : rawRestoredRunMode
-    const selectors = applyAcpRuntimeCapabilities(tab, capabilities)
+    const selectors = applyAcpRuntimeCapabilities(tab, enrichedCapabilities)
     if (channelDefaultModel) tab.model = channelDefaultModel
     if (explicitModel && selectors?.model?.options?.some(option => option.id === explicitModel)) {
       tab.model = explicitModel
     }
     if (preserveSelection) {
       const targetModel = String(tab.model || '').trim()
+      const targetIsBridgedClaude = hasBridgedClaude && isBridgedClaudeModelId(targetModel)
       const offeredEfforts = targetModel
         ? deriveAcpThoughtLevels(tab._sessionCapabilities, targetModel)
         : (selectors?.effort?.options || [])
       const isEffortOffered = id => Boolean(id) && (!offeredEfforts.length || offeredEfforts.some(option => option.id === id))
-      const fallbackOfferedEffort = () => (
-        offeredEfforts.find(option => option.id === ANTIGRAVITY_DEFAULT_API_KEY_THOUGHT_LEVEL)?.id
-        || offeredEfforts[offeredEfforts.length - 1]?.id
-        || null
-      )
+      const fallbackOfferedEffort = (desired = '') => {
+        if (targetIsBridgedClaude && desired) {
+          const clamped = clampBridgedClaudeEffort(desired, ANTIGRAVITY_DEFAULT_API_KEY_THOUGHT_LEVEL)
+          if (isEffortOffered(clamped)) return clamped
+        }
+        return (
+          offeredEfforts.find(option => option.id === ANTIGRAVITY_DEFAULT_API_KEY_THOUGHT_LEVEL)?.id
+          || offeredEfforts[offeredEfforts.length - 1]?.id
+          || null
+        )
+      }
       if (tab._effortExplicit) {
         if (isEffortOffered(explicitEffort)) tab.effort = explicitEffort
-        else if (offeredEfforts.length) tab.effort = fallbackOfferedEffort()
+        else if (offeredEfforts.length) tab.effort = fallbackOfferedEffort(explicitEffort)
       } else {
         // 账号登录与 API Key 模式均不被只读探测会话自带的 low 污染：未显式指定且无已绑定会话档位时统一默认 high（模型支持时）。
         const sessionEffort = ((!accountMode && !hasDefaults) || tab.cliSessionId) ? priorEffort : ''
         const desiredEffort = configuredEffort || sessionEffort || ANTIGRAVITY_DEFAULT_API_KEY_THOUGHT_LEVEL
         if (isEffortOffered(desiredEffort)) tab.effort = desiredEffort
-        else if (offeredEfforts.length) tab.effort = fallbackOfferedEffort()
+        else if (offeredEfforts.length) tab.effort = fallbackOfferedEffort(desiredEffort)
       }
     }
     // 这里的数据可能来自只读的临时 ACP 探测会话（通常 default），不是本 tab 的真实会话。
@@ -296,31 +348,41 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
   },
   onModelChange({ tab, model, invoke }) {
     if (!tab) return
-    const value = String(model || '').trim()
-    if (!value) return
+    const rawValue = String(model || '').trim()
+    if (!rawValue) return
     const offered = runtimeSelectors(tab).model.options
+    const parsedBridged = parseBridgedClaudeModelId(rawValue)
+    const value = (parsedBridged && offered.some(option => option.id === parsedBridged.baseModel))
+      ? parsedBridged.baseModel
+      : rawValue
     if (offered.length && !offered.some(option => option.id === value)) {
       return { ok: false, reason: 'AGY_INVALID_SELECTION' }
     }
     // configOptions.model 使用基名；availableModels 的「基名-档位」只用于推导可用 effort。
     return updateRuntimeSelection(invoke('setConfigOption', {
       sessionId: tab.sessionId, configId: 'model', value,
-    }), tab)
+    }), tab, { expectedModel: value })
   },
   onEffortChange({ tab, effort, invoke }) {
     if (!tab) return
-    const value = String(effort || '').trim()
-    if (!value) return
+    const rawValue = String(effort || '').trim()
+    if (!rawValue) return
     const targetModel = String(tab.model || '').trim()
     const offered = targetModel
       ? deriveAcpThoughtLevels(tab._sessionCapabilities, targetModel)
       : runtimeSelectors(tab).effort.options
+    const targetIsBridgedClaude = Array.isArray(tab._sessionCapabilities?.bridgedClaudeModels)
+      && tab._sessionCapabilities.bridgedClaudeModels.some(entry => entry.id === targetModel)
+    const value = (targetIsBridgedClaude && !offered.some(option => option.id === rawValue))
+      ? clampBridgedClaudeEffort(rawValue, '')
+      : rawValue
     if (offered.length && !offered.some(option => option.id === value)) {
       return { ok: false, reason: 'AGY_INVALID_SELECTION' }
     }
+    if (value !== rawValue) tab.effort = value
     return updateRuntimeSelection(invoke('setConfigOption', {
       sessionId: tab.sessionId, configId: 'thought_level', value,
-    }), tab)
+    }), tab, { expectedModel: targetModel })
   },
   async loadDefaults({ invoke }) {
     return await invoke('getApiConfig') || {}

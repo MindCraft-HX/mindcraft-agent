@@ -286,15 +286,25 @@ function onGlobalKeydown(event) {
   }
 }
 
+function onJumpToSessionClose(event) {
+  if (!visible.value) return
+  const detail = event?.detail || {}
+  if (detail.chatKey || detail.projectId || detail.chatId) {
+    close()
+  }
+}
+
 onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onGlobalKeydown)
+    window.addEventListener('mindcraft-jump-to-session', onJumpToSessionClose)
   }
 })
 
 onUnmounted(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', onGlobalKeydown)
+    window.removeEventListener('mindcraft-jump-to-session', onJumpToSessionClose)
   }
 })
 

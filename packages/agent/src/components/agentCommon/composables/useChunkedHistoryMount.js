@@ -43,10 +43,22 @@ const MIN_BATCH = 2 // 最小每批条数（即使还有预算，重消息也不
 const IDLE_TIMEOUT = 50 // ms — idle callback 最大等待
 
 export function useChunkedHistoryMount({ getScrollEl, getActiveChatId } = {}) {
+  function ensureChunkSlot(chat) {
+    if (!chat._chunk) {
+      Object.defineProperty(chat, '_chunk', {
+        value: {},
+        enumerable: false,
+        writable: true,
+        configurable: true,
+      })
+    }
+    return chat._chunk
+  }
+
   /**
    * 首屏 + 分批挂载。返回 Promise，resolve 时全部 batch 完成。
    */
-  function mountStaged(chat, allMessages, { maxMessages = 60 } = {}) {
+  function mountStaged(chat, allMessages, { maxMessages = 60, initialBatch = INITIAL_BATCH } = {}) {
     if (!chat || !allMessages?.length) return Promise.resolve()
 
     // 先清理旧的 pending（新数据来了，旧的不需要了）
@@ -55,20 +67,21 @@ export function useChunkedHistoryMount({ getScrollEl, getActiveChatId } = {}) {
     const n = Math.min(maxMessages, allMessages.length)
 
     // 首屏同步挂载
-    const initial = Math.min(INITIAL_BATCH, n)
+    const firstCount = Math.max(1, Number(initialBatch) || INITIAL_BATCH)
+    const initial = Math.min(firstCount, n)
     chat.messages = allMessages.slice(-initial)
 
     // 剩余待补齐：窗口内初始 batch 前面的消息
     const pending = allMessages.slice(-n, -initial)
     if (pending.length === 0) return Promise.resolve()
 
-    // pending 存到 chat 上
-    if (!chat._chunk) chat._chunk = {}
-    chat._chunk.pending = pending
-    chat._chunk.active = true
+    // pending 存到 chat 上（非枚举属性，避免意外序列化）
+    const slot = ensureChunkSlot(chat)
+    slot.pending = pending
+    slot.active = true
 
     return new Promise((resolve) => {
-      chat._chunk._doneResolve = resolve
+      slot._doneResolve = resolve
       scheduleBatch(chat)
     })
   }

@@ -3,12 +3,26 @@
 // 主进程存储形状以 gateway.models 为准。公开件只调用这里的纯函数，不认 provider。
 import { genericRead, genericWrite, validateChannelDraft } from '../../agentCommon/utils/channelFormDraft.mjs'
 import { toModelIds } from '../../agentCommon/utils/channelFormModel.mjs'
+import { clampBridgedClaudeEffort, parseBridgedClaudeModelId } from './modelHints.mjs'
 
 export const ANTIGRAVITY_RUN_MODES = Object.freeze(['auto', 'default', 'plan'])
 
 function cloneJson(value) {
   if (value == null || typeof value !== 'object') return value
   return JSON.parse(JSON.stringify(value))
+}
+
+function normalizeModelId(id) {
+  const raw = String(typeof id === 'string' ? id : (id?.id ?? '')).trim()
+  const parsed = parseBridgedClaudeModelId(raw)
+  return parsed ? parsed.baseModel : raw
+}
+
+function normalizeChannelModels(models, defaultModel = '') {
+  return toModelIds(
+    (Array.isArray(models) ? models : []).map(normalizeModelId),
+    normalizeModelId(defaultModel),
+  )
 }
 
 export function normalizeAntigravityRunMode(value) {
@@ -28,24 +42,50 @@ function mirrorGatewayModels(provider) {
   }
 }
 
-/** 已存渠道（公开形状）→ 公共渠道表单草稿。 */
+/** 已存渠道（公开形状）→ 公共渠道表单草稿（兼容旧带后缀的 claude-*-5-5-high 配置自动拆为基名 + 档位）。 */
 export function readAntigravityChannelProvider(provider = {}) {
   const draft = genericRead(provider)
-  draft.effort = draft.effort || draft.thoughtLevel || ''
+  const parsedDefault = parseBridgedClaudeModelId(draft.model)
+  let effort = String(draft.effort || draft.thoughtLevel || '').trim()
+  if (parsedDefault) {
+    draft.model = parsedDefault.baseModel
+    if (!effort && parsedDefault.suffixEffort) {
+      effort = clampBridgedClaudeEffort(parsedDefault.suffixEffort, '')
+    } else if (effort) {
+      effort = clampBridgedClaudeEffort(effort, '')
+    }
+  }
+  const allIds = normalizeChannelModels(
+    Array.isArray(draft.otherModels) ? draft.otherModels : draft.models,
+    draft.model,
+  )
+  draft.model = allIds[0] || ''
+  draft.otherModels = allIds.slice(1)
+  draft.effort = effort
   draft.runMode = normalizeAntigravityRunMode(draft.runMode)
   draft.noProxy = draft.noProxy !== false
   return draft
 }
 
-/** 公共渠道表单草稿 → 主进程存储行（保留未知字段，effort ↔ thoughtLevel 双写）。 */
+/** 公共渠道表单草稿 → 主进程存储行（保留未知字段，effort ↔ thoughtLevel 双写，归一桥接 Claude 基名）。 */
 export function writeAntigravityChannelProvider(draft = {}, ctx = {}) {
   const row = genericWrite(draft, ctx)
-  const effort = draft?.effort !== undefined ? draft.effort : (draft?.thoughtLevel ?? '')
+  const parsedDefault = parseBridgedClaudeModelId(row.model)
+  let effort = draft?.effort !== undefined ? String(draft.effort ?? '').trim() : String(draft?.thoughtLevel ?? '').trim()
+  if (parsedDefault) {
+    row.model = parsedDefault.baseModel
+    if (!effort && parsedDefault.suffixEffort) {
+      effort = clampBridgedClaudeEffort(parsedDefault.suffixEffort, '')
+    } else if (effort) {
+      effort = clampBridgedClaudeEffort(effort, '')
+    }
+  }
   row.effort = effort
   row.thoughtLevel = effort
   row.runMode = normalizeAntigravityRunMode(draft?.runMode)
   row.noProxy = draft?.noProxy !== false
-  row.models = toModelIds(row.models, row.model)
+  row.models = normalizeChannelModels(row.models, row.model)
+  if (row.models.length && !row.model) row.model = row.models[0]
   mirrorGatewayModels(row)
   return row
 }
@@ -60,8 +100,20 @@ export function cleanAntigravityChannelProvider(provider = {}) {
   delete clone.clearApiKey
   delete clone.otherModels
   delete clone.extras
-  clone.models = toModelIds(clone.models, clone.model)
-  clone.thoughtLevel = clone.effort !== undefined ? clone.effort : (clone.thoughtLevel || '')
+  const parsedDefault = parseBridgedClaudeModelId(clone.model)
+  let thoughtLevel = clone.effort !== undefined ? String(clone.effort ?? '').trim() : String(clone.thoughtLevel || '').trim()
+  if (parsedDefault) {
+    clone.model = parsedDefault.baseModel
+    if (!thoughtLevel && parsedDefault.suffixEffort) {
+      thoughtLevel = clampBridgedClaudeEffort(parsedDefault.suffixEffort, '')
+    } else if (thoughtLevel) {
+      thoughtLevel = clampBridgedClaudeEffort(thoughtLevel, '')
+    }
+  }
+  clone.models = normalizeChannelModels(clone.models, clone.model)
+  if (clone.models.length && !clone.model) clone.model = clone.models[0]
+  clone.thoughtLevel = thoughtLevel
+  if (clone.effort !== undefined) clone.effort = thoughtLevel
   clone.runMode = normalizeAntigravityRunMode(clone.runMode)
   clone.noProxy = clone.noProxy !== false
   mirrorGatewayModels(clone)

@@ -1,6 +1,7 @@
 'use strict';
 
 const { CLAUDE_CHANNELS } = require('../../shared/ipcChannels');
+const { toAnthropicRuntimeBaseUrl } = require('../shared/channelProbe');
 
 /**
  * Claude API key validation IPC handler.
@@ -13,7 +14,7 @@ function registerApiIpc(ipcMain, { lt }) {
     try {
       const Anthropic = require('@anthropic-ai/sdk');
       const opts = { apiKey: key };
-      if (baseURL) opts.baseURL = baseURL;
+      if (baseURL) opts.baseURL = toAnthropicRuntimeBaseUrl(baseURL);
       const client = new Anthropic.default(opts);
       await client.messages.create({
         model: model || '',

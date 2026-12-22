@@ -28,13 +28,15 @@ export function useAntigravityHistory({
           ...(project._lastViewedChatId ? { _lastViewedChatId: project._lastViewedChatId } : {}),
           chats: (project.chats || []).map(chat => {
             const persisted = buildPersistableAntigravityChat(chat)
+            const hasTranscript = Boolean(persisted.filePath || persisted.cliSessionId)
+            const stripMessages = streamingIds.has(chat.sessionId) || hasTranscript
             return {
               id: persisted.id, name: persisted.name, sessionId: persisted.sessionId,
               runMode: (!persisted.runMode || persisted.runMode === 'accept-edits') ? 'auto' : persisted.runMode, model: persisted.model || null,
               effort: persisted.effort || null,
               _modelExplicit: Boolean(chat._modelExplicit),
               _effortExplicit: Boolean(chat._effortExplicit),
-              messages: streamingIds.has(chat.sessionId) ? [] : (persisted.messages || []),
+              messages: stripMessages ? [] : (persisted.messages || []),
               metrics: persisted.metrics || null,
               _thinkingStart: persisted._thinkingStart,
               _awaitingDone: persisted._awaitingDone,
@@ -43,7 +45,7 @@ export function useAntigravityHistory({
               titleSource: persisted.titleSource || '',
               _userRenamed: Boolean(persisted._userRenamed),
               _resumeAllowed: persisted._resumeAllowed !== false,
-              _messagesLoaded: Boolean(persisted._messagesLoaded),
+              _messagesLoaded: hasTranscript ? false : Boolean(persisted._messagesLoaded),
               inputHistory: persisted.inputHistory || [],
             }
           }),

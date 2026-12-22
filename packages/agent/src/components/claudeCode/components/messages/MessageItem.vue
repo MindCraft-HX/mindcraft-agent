@@ -39,6 +39,8 @@ defineProps({
   isEditTool: { type: Function, required: true },
   isBashTool: { type: Function, required: true },
   isReadTool: { type: Function, required: true },
+  // 公共 MessageList 透传助手头像类；Claude 私有气泡自带品牌图标，这里声明以吸收该 prop。
+  avatarClass: { type: String, default: '' },
 })
 
 const emit = defineEmits(['openImage', 'respondPermission'])

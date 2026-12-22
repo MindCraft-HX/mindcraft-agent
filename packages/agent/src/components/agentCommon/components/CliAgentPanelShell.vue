@@ -115,6 +115,7 @@
                 :project-cwd="activeProject?.cwd || ''"
                 :currentPlanOverview="currentPlanOverview"
                 :firstAwaitingAssistant="firstAwaitingAssistant"
+                :message-item-component="resolvedMessageItemComponent"
                 :empty-icon-class="profile.iconClass"
                 :empty-title="profile.title"
                 :thinking-avatar-class="profile.iconClass"
@@ -261,6 +262,34 @@
               />
             </div>
             <div class="toolbar-right">
+              <div v-if="hasQuotaSupport" class="toolbar-quota-wrap">
+                <button
+                  type="button"
+                  class="mode-select quota-btn"
+                  data-testid="composer-quota"
+                  :title="$t('agent.quotaTitle')"
+                  :aria-label="$t('agent.quotaTitle')"
+                  :aria-expanded="quotaPopoverVisible ? 'true' : 'false'"
+                  :disabled="!activeTab"
+                  @click.stop="toggleQuotaPopover"
+                  :class="{ open: quotaPopoverVisible }"
+                >
+                  <svg class="toolbar-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="5" width="18" height="14" rx="2.5"/>
+                    <path d="M3 9.5h18"/>
+                    <path d="M15.5 14h2.5"/>
+                  </svg>
+                  <span class="toolbar-pill-label">{{ $t('agent.quotaShort') }}</span>
+                </button>
+                <ComposerQuotaPopover
+                  :visible="quotaPopoverVisible"
+                  :loading="quotaLoading"
+                  :snapshot="quotaSnapshot"
+                  @update:visible="quotaPopoverVisible = $event"
+                  @refresh="refreshQuota({ force: true })"
+                  @open-settings="onQuotaOpenSettings"
+                />
+              </div>
               <button
                 type="button"
                 class="mode-select cli-model-btn"
@@ -458,23 +487,30 @@ import { ElMessage } from 'element-plus'
 import { inputDockAnchorId } from '../../../workbench/inputDockShell.mjs'
 import {
   applyCliAgentDefaultSelections,
+  hasProfileIpc,
   isConfigurationSendRejection,
   resolveComposerOptions,
   resolveEffortOptions,
+  resolveProfileIpc,
   resolveRunMode,
   runModeQueryValue,
 } from './cliAgentPanelProfile.mjs'
 import { presentRunModes } from '../utils/runModePresentation.mjs'
+import { computeRuntimeHighWaterTrim, isProtectedRuntimeMessage } from '../utils/runtimeMessageTrim.mjs'
 
 defineOptions({ name: 'CliAgentPanelShell' })
 const props = defineProps({
   profile: { type: Object, required: true },
   settingsComponent: { type: [Object, Function], required: true },
+  messageItemComponent: { type: [Object, Function], default: null },
 })
 const profile = props.profile
 const settingsComponent = props.settingsComponent
-const invoke = (name, ...args) => window.electronAPI?.[profile.ipc[name]]?.(...args)
-const listen = (name, callback) => window.electronAPI?.[profile.ipc[name]]?.(callback)
+const resolvedMessageItemComponent = computed(() => (
+  props.messageItemComponent || profile.messageItemComponent || undefined
+))
+const invoke = (name, ...args) => resolveProfileIpc(profile.ipc, name)?.(...args)
+const listen = (name, callback) => resolveProfileIpc(profile.ipc, name)?.(callback)
 const embedded = inject('codehubEmbedded', false)
 const openSharedSettings = inject('codehubOpenSharedSettings', null)
 const codehubActiveAgent = inject('codehubActiveAgent', null)
@@ -524,6 +560,7 @@ import TaskPanel from './TaskPanel.vue'
 import { prepareTaskStateForUserTurn } from '../utils/taskPanelState.mjs'
 import ModelPalette from './ModelPalette.vue'
 import SessionOptionsPopover from './SessionOptionsPopover.vue'
+import ComposerQuotaPopover from './ComposerQuotaPopover.vue'
 import ManagePlugins from './managers/ManagePlugins.vue'
 import ManageSkills from './managers/ManageSkills.vue'
 import SessionInstructionDialog from './managers/SessionInstructionDialog.vue'
@@ -567,13 +604,18 @@ import { resolveToolMeta, resolveToolLabel, resolveToolIconKey } from '../tools/
 import { safeIpcPayload } from '../utils/helpers.js'
 import { playDoneSound } from '../utils/playDoneSound.js'
 import { playAskSound } from '../utils/playAskSound.js'
-import { sendAgentDesktopNotification } from '../utils/desktopNotification.mjs'
+import {
+  extractLatestTurnSummary,
+  formatPermissionSummary,
+  sendAgentDesktopNotification,
+} from '../utils/desktopNotification.mjs'
 import { getActivationId } from '../utils/activationContext.js'
 import { log as debugLog } from '../utils/rendererDebug.mjs'
 import { createMetricsDedupTracker } from '../utils/metricsDedupHelper.js'
 import { buildProjectTabSummary, getCwdBasename } from '../utils/projectTabSummary.mjs'
 import { useTextareaAutosize } from '../composables/useTextareaAutosize.js'
 import { useChatScrollState } from '../composables/useChatScrollState.js'
+import { useChunkedHistoryMount } from '../composables/useChunkedHistoryMount.js'
 import { useScheduledSessionRefresh } from '../composables/useScheduledSessionRefresh.js'
 import { shouldPlayNotificationSound } from '../runtime/agentNotificationGate.mjs'
 import { canHydrateChatFromDisk } from '../utils/historyHydrationAuthority.mjs'
@@ -583,7 +625,7 @@ const themeStore = useClaudeThemeStore()
 const appPrefs = useAppPreferencesStore()
 const themeClass = computed(() => `cc-theme-${themeStore.theme}`)
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 // 默认模型/模式/effort（运行时 conf；AGENT_QUERY 主进程亦会兜底）
 const defaultModel = ref('')
@@ -734,6 +776,12 @@ const { show: showScrollBottomBtn, newMsgCount, onScroll: onScrollHook, scrollTo
 // 跨 chat 滚动状态保存/恢复
 const { saveScroll: saveChatScroll, restoreScroll: restoreChatScroll, clearScroll: clearChatScroll } =
   useChatScrollState({ getScrollEl: (chatKey) => msgRefs[chatKey], syncLayout })
+
+const CHUNKED_HISTORY_INITIAL_BATCH = 14
+const chunkedHistoryMount = useChunkedHistoryMount({
+  getScrollEl: (chatId) => msgRefs[chatId],
+  getActiveChatId: () => activeChatId.value,
+})
 
 // 共享 session 刷新调度（按 project cooldown + 延迟去重）
 const sidebarLoading = ref(false)
@@ -896,8 +944,10 @@ function makeRestoredChat(c, messages) {
     hasMoreHistory: false,
     currentPage: 0,
     pageSize: history.pageSize,
-    // 旧面板状态没有这个字段时维持原行为；新状态记住「尚未接上」，重启后继续补历史
-    _messagesLoaded: typeof c._messagesLoaded === 'boolean' ? c._messagesLoaded : Boolean(msgs.length),
+    // 旧面板状态没有这个字段时维持原行为；已绑定磁盘转录且未内联消息时一律置 false 交由懒加载
+    _messagesLoaded: ((c.cliSessionId || c.filePath) && !msgs.length)
+      ? false
+      : (typeof c._messagesLoaded === 'boolean' ? c._messagesLoaded : Boolean(msgs.length)),
     _restoredFromPanelState: Boolean(c._restoredFromPanelState),
   }
 }
@@ -1000,13 +1050,14 @@ function prependHistory(chat, older, cropped) {
  * （见 history.createHeldStream），结果回来后按原顺序回放。
  */
 async function ensureSessionMessagesLoaded(chat) {
-  if (!chat?.cliSessionId || chat._messagesLoaded) return
-  if (!profile.ipc.getSession || !window.electronAPI?.[profile.ipc.getSession]) return
+  if ((!chat?.cliSessionId && !chat?.filePath) || chat._messagesLoaded) return
+  if (!profile.ipc.getSession || (typeof profile.ipc.getSession !== 'function' && !window.electronAPI?.[profile.ipc.getSession])) return
   if (chat._loadingMessages) return
   chat._loadingMessages = true
   try {
     const result = await invoke('getSession', {
-      cliSessionId: chat.cliSessionId,
+      sessionId: chat.sessionId || '',
+      cliSessionId: chat.cliSessionId || '',
       filePath: chat.filePath || '',
     })
     if (!result?.exists || !Array.isArray(result.events) || !result.events.length) {
@@ -1025,11 +1076,20 @@ async function ensureSessionMessagesLoaded(chat) {
         shownCount: Math.min(diskMessages.length, MAX_MESSAGES),
         truncated: result.meta?.truncated,
       })
-      chat.messages = history.composeTail({
+      const tailMessages = history.composeTail({
         disk: diskMessages,
         notice: cropped ? buildHistoryCroppedNotice() : null,
         limit: MAX_MESSAGES,
       })
+      if (chat.id === activeChatId.value && tailMessages.length > CHUNKED_HISTORY_INITIAL_BATCH) {
+        void chunkedHistoryMount.mountStaged(chat, tailMessages, {
+          maxMessages: MAX_MESSAGES,
+          initialBatch: CHUNKED_HISTORY_INITIAL_BATCH,
+        })
+      } else {
+        chunkedHistoryMount.discardMount(chat)
+        chat.messages = tailMessages
+      }
       chat._messagesLoaded = true
       chat._historyLoadFailureNotified = false
       chat.hasMoreHistory = false
@@ -1155,13 +1215,18 @@ const {
   onAgentMessage,
   onAgentDone,
   onAgentPermission: rawOnAgentPermission = () => false,
+  flushTabStream = () => {},
+  flushAllStreams = () => {},
   dispose: disposeAgentStream,
 } = useAgentStream({
   tabs: computed(() => {
     const p = activeProject.value
     return p ? (p.chats || []) : []
   }),
-  projects, getActiveProjectId: () => activeProjectId.value, isPanelActive,
+  projects,
+  getActiveProjectId: () => activeProjectId.value,
+  getActiveChatId: () => activeChatId.value,
+  isPanelActive,
   onBackgroundTaskDone() {
     if (!embedded && codehubHasNotification) codehubHasNotification.value = true
   },
@@ -1173,6 +1238,7 @@ const {
   isWriteTool, isEditTool, isBashTool, isReadTool, inferToolFailureFromText, createToolMessage,
   onNewMessage: () => {},
   trimMessages,
+  trimMessagesOnStream: trimMessagesIfHighWater,
 })
 function resolveSessionOwnership(sessionKey = '') {
   if (!sessionKey) return { ownerProject: null, ownerTab: null, isBackgroundSession: !isPanelActive.value }
@@ -1199,20 +1265,41 @@ function jumpToLocalOwnedSession(ownerProject, ownerTab) {
 
 function onAgentPermission(payload = {}) {
   const applied = rawOnAgentPermission(payload)
+  const isDuplicate = Boolean(typeof applied === 'object' && applied?._duplicatePermissionDelivery)
   if (applied && !payload?.expired) {
+    if (payload?.msg?.expired || isDuplicate) return applied
     const targetSessionId = payload?.sessionId || ''
     const { ownerProject, ownerTab, isBackgroundSession } = resolveSessionOwnership(targetSessionId)
+    const msgObj = payload?.msg && typeof payload.msg === 'object' ? payload.msg : {}
+    const inputObj = (msgObj.input && typeof msgObj.input === 'object' ? msgObj.input : null)
+      || (payload?.input && typeof payload.input === 'object' ? payload.input : {})
+    const requestId = payload?.requestId || msgObj.id || msgObj.request_id || msgObj.requestId || msgObj._requestId || ''
+    const toolName = payload?.toolName || payload?.title || msgObj.tool_name || msgObj.tool
+      || (typeof applied === 'object' ? applied?.toolName : '') || ''
+    const summaryText = formatPermissionSummary({
+      toolName,
+      bashCmd: inputObj.command || inputObj.cmd || '',
+      filePath: inputObj.path || inputObj.file_path || inputObj.filename || '',
+      description: payload?.description || msgObj.description || '',
+      isZh: !String(locale?.value || 'zh').toLowerCase().startsWith('en'),
+    })
     void playAskSound({ isBackgroundSession })
     sendAgentDesktopNotification({
       kind: 'ask',
+      subKind: 'permission',
       agentTitle: profile.title,
-      projectName: ownerProject?.name || getCwdBasename(ownerProject?.cwd || '') || '',
+      cwd: ownerProject?.cwd || ownerTab?.cwd || '',
+      projectName: ownerProject?.name || '',
       sessionTitle: ownerTab?.title || ownerTab?.name || '',
+      statusLabel: t('settings.desktopNotifyStatusPermission'),
+      summaryText,
       bodyText: t('settings.desktopNotifyPendingApproval'),
       agentKey: profile.agentKey,
       projectId: ownerProject?.id || '',
       chatId: ownerTab?.id || '',
       chatKey: targetSessionId,
+      requestId,
+      isBackgroundSession,
       onJump: () => jumpToLocalOwnedSession(ownerProject, ownerTab),
     })
   }
@@ -1333,14 +1420,33 @@ function newProject() {
 // 根据首页/外部跳转指定的会话标识查找目标会话
 function findPreferredChat(chats, preferred) {
   if (!preferred || !chats?.length) return null
-  const { chatId, sessionId } = preferred
+  const { chatId, id, sessionId, chatKeyTail, title } = preferred
   if (sessionId) {
     const bySession = chats.find(c => c.cliSessionId === sessionId || c.sessionId === sessionId)
     if (bySession) return bySession
   }
-  if (chatId != null && chatId !== '') {
-    const byId = chats.find(c => String(c.id) === String(chatId))
+  if (chatKeyTail) {
+    const tailLower = String(chatKeyTail).trim().toLowerCase()
+    if (tailLower.length >= 6) {
+      const byTail = chats.find(c => {
+        const sid = String(c.sessionId || '').toLowerCase()
+        const cid = String(c.cliSessionId || '').toLowerCase()
+        return sid === tailLower || sid.endsWith(tailLower) || cid === tailLower || cid.endsWith(tailLower)
+      })
+      if (byTail) return byTail
+    }
+  }
+  const targetChatId = chatId != null && chatId !== '' ? chatId : id
+  if (targetChatId != null && targetChatId !== '') {
+    const byId = chats.find(c => String(c.id) === String(targetChatId))
     if (byId) return byId
+  }
+  if (title) {
+    const titleLower = String(title).trim().toLowerCase()
+    if (titleLower) {
+      const byTitle = chats.find(c => String(c.title || c.name || '').trim().toLowerCase() === titleLower)
+      if (byTitle) return byTitle
+    }
   }
   return null
 }
@@ -1377,7 +1483,10 @@ async function requestDeleteProject(project) {
   }
   const idx = projects.value.findIndex(p => p.id === project.id)
   if (idx < 0) return
-  for (const c of full.chats || []) invoke('agentAbort', c.sessionId)
+  for (const c of full.chats || []) {
+    chunkedHistoryMount.discardMount(c)
+    invoke('agentAbort', c.sessionId)
+  }
   projects.value.splice(idx, 1)
   if (activeProjectId.value === project.id) {
     activeProjectId.value = projects.value[Math.max(0, idx - 1)]?.id || null
@@ -1389,7 +1498,10 @@ async function requestDeleteProject(project) {
 
 function closeAllProjects() {
   for (const p of projects.value) {
-    for (const c of p.chats || []) invoke('agentAbort', c.sessionId)
+    for (const c of p.chats || []) {
+      chunkedHistoryMount.discardMount(c)
+      invoke('agentAbort', c.sessionId)
+    }
   }
   projects.value = []
   activeProjectId.value = null
@@ -1407,17 +1519,27 @@ function reorderProjects({ fromIndex, toIndex }) {
 
 function switchChat(id) {
   if (activeChatId.value) {
+    if (activeChatId.value !== id) {
+      const prevChat = findChatById(activeChatId.value)
+      if (prevChat) chunkedHistoryMount.pauseMount(prevChat)
+    }
     saveChatScroll(activeChatId.value)
   }
   activeChatId.value = id
   const proj = activeProject.value
   if (proj) proj._lastViewedChatId = id
   const chat = proj?.chats?.find(c => c.id === id) || null
-  if (chat) trimMessages(chat)
+  if (chat) {
+    flushTabStream(chat)
+    const hasLiveProtected = (chat.thinking || chat._awaitingDone)
+      && (chat.messages || []).some(m => isProtectedRuntimeMessage(m, chat.currentAssistantId))
+    if (hasLiveProtected) trimMessagesIfHighWater(chat)
+    else trimMessages(chat)
+  }
   resetScrollPrev()
   syncMetricsTimerForActiveTab()
   // 扫描恢复的会话：磁盘懒加载（GET_SESSION → 归一事件映射）
-  if (chat?.cliSessionId && !chat._messagesLoaded) {
+  if ((chat?.cliSessionId || chat?.filePath) && !chat._messagesLoaded) {
     if (!(chat.messages || []).length) {
       const chatId = id
       void ensureSessionMessagesLoaded(chat).finally(() => {
@@ -1434,6 +1556,9 @@ function switchChat(id) {
     }
     // 已有消息但历史还没接上（懒加载结果回来前会话已经在运行）：会话空闲的话现在补做
     void ensureSessionMessagesLoaded(chat)
+  }
+  if (chat && chunkedHistoryMount.hasPendingMount(chat)) {
+    void chunkedHistoryMount.resumeMount(chat)
   }
   requestAnimationFrame(() => {
     activeMsgContainer.value = msgRefs[id] || null
@@ -1469,6 +1594,7 @@ async function requestDeleteChat(chat) {
       }
     : { message: t('agent.confirmDeleteChat') })
   if (!ok) return
+  chunkedHistoryMount.discardMount(chat)
   invoke('agentAbort', chat.sessionId)
   // 删除磁盘 transcript + registry 记录，防止刷新时重新出现
   const deleteResult = await invoke('deleteSession', {
@@ -1506,7 +1632,7 @@ async function handleRenameChat(session, newName) {
   const chat = p.chats.find(c => c.id === session.id)
   if (!chat) return
   // 已绑定 CLI 会话：SQLite/registry 权威层改名（扫描恢复后仍保留）
-  if (chat.cliSessionId && profile.ipc.renameSession && window.electronAPI?.[profile.ipc.renameSession]) {
+  if (chat.cliSessionId && profile.ipc.renameSession && (typeof profile.ipc.renameSession === 'function' || window.electronAPI?.[profile.ipc.renameSession])) {
     try {
       const result = await invoke('renameSession', {
         sessionId: chat.cliSessionId,
@@ -1636,6 +1762,7 @@ async function handleProviderActivated() {
     smartScrollToBottom(tab.id)
   }
   if (typeof refreshSessionControls === 'function') refreshSessionControls()
+  if (typeof resetQuotaOnProviderChange === 'function') resetQuotaOnProviderChange()
   if (typeof refreshActiveSessionInstructionState === 'function') void refreshActiveSessionInstructionState()
   if (typeof refreshThinkingState === 'function') void refreshThinkingState()
   if (typeof refreshPanelCapabilities === 'function') void refreshPanelCapabilities()
@@ -1717,7 +1844,7 @@ async function loadProjectChatsFromScan(proj, cwd) {
 }
 
 async function refreshProjectSessionsInBackground(project) {
-  if (!project?.cwd || !profile.ipc.scanSessions || !window.electronAPI?.[profile.ipc.scanSessions]) return null
+  if (!project?.cwd || !profile.ipc.scanSessions || (typeof profile.ipc.scanSessions !== 'function' && !window.electronAPI?.[profile.ipc.scanSessions])) return null
   let newCount = 0
   try {
     const summaries = await fetchScanSummaries(project.cwd)
@@ -1830,12 +1957,18 @@ const orchEnabled = ref(true)
 const orchActivityCount = ref(0)
 let orchProbeTimer = null
 async function probeOrchActivity() {
-  if (document.hidden) return
+  if (document.hidden || !isPanelActive.value) return
   try {
     const res = await window.electronAPI?.orchestratorPanelSnapshot?.('')
     orchActivityCount.value = Array.isArray(res) ? res.length : 0
   } catch (_) { /* 探测失败保持现状 */ }
 }
+watch(isPanelActive, (active) => {
+  if (active) {
+    if (activeTab.value) flushTabStream(activeTab.value)
+    void probeOrchActivity()
+  }
+})
 onMounted(async () => {
   try {
     const r = await window.electronAPI?.getOrchestrationEnabled?.()
@@ -3030,6 +3163,67 @@ function selectRunMode(modeId) {
 const sessionOptionsVisible = ref(false)
 const sessionControlsView = ref([])
 
+// 额度与订阅浮层：按 profile.ipc.queryQuota 声明门控；纯按需触发（P0/P1 切会话零自动请求）。
+const hasQuotaSupport = computed(() => hasProfileIpc(profile.ipc, 'queryQuota'))
+const quotaPopoverVisible = ref(false)
+const quotaLoading = ref(false)
+const quotaSnapshot = ref(null)
+let quotaRequestSeq = 0
+
+function resetQuotaOnProviderChange() {
+  quotaRequestSeq += 1
+  quotaSnapshot.value = null
+  quotaLoading.value = false
+  if (quotaPopoverVisible.value) void refreshQuota({ force: true })
+}
+
+async function refreshQuota({ force = false } = {}) {
+  if (!hasQuotaSupport.value) return null
+  const seq = ++quotaRequestSeq
+  quotaLoading.value = true
+  try {
+    const res = await invoke('queryQuota', { force: Boolean(force) })
+    if (seq === quotaRequestSeq && res && typeof res === 'object') {
+      quotaSnapshot.value = res
+    }
+    return res
+  } catch (err) {
+    if (seq === quotaRequestSeq) {
+      quotaSnapshot.value = {
+        ok: false,
+        kind: 'error',
+        reason: 'network_error',
+        error: String(err?.message || err || '').slice(0, 160),
+        queriedAt: Date.now(),
+      }
+    }
+    return null
+  } finally {
+    if (seq === quotaRequestSeq) quotaLoading.value = false
+  }
+}
+
+async function openQuotaPopover() {
+  if (!hasQuotaSupport.value || !activeTab.value) return
+  sessionOptionsVisible.value = false
+  runModeMenuOpen.value = false
+  quotaPopoverVisible.value = true
+  await refreshQuota({ force: false })
+}
+
+function toggleQuotaPopover() {
+  if (quotaPopoverVisible.value) {
+    quotaPopoverVisible.value = false
+    return
+  }
+  void openQuotaPopover()
+}
+
+function onQuotaOpenSettings() {
+  quotaPopoverVisible.value = false
+  openSettings()
+}
+
 function refreshSessionControls() {
   const specs = profile.sessionControls?.controls || []
   if (!specs.length) {
@@ -3335,6 +3529,7 @@ const composerCommands = useComposerCommands({
   getActiveTab: () => activeTab.value,
   getActiveProject: () => activeProject.value,
   openModelPalette,
+  openQuotaPopover,
   invoke,
   message: ElMessage,
   t,
@@ -3394,16 +3589,24 @@ const {
     if (bare === 'model') {
       clearComposerAssist()
       void openModelPalette()
+    } else if (bare === 'quota') {
+      clearComposerAssist()
+      void openQuotaPopover()
     }
   },
 })
 function applySlash(item) {
   if (!item?.cmd) return
   const bare = String(item.cmd).replace(/^\/+/, '')
-  // 公共 model 命令：打开模型弹窗，不插入文本、不发送给 CLI；保留输入框里的草稿。
+  // 公共 model / quota 命令：打开对应弹窗/浮层，不插入文本、不发送给 CLI；保留输入框里的草稿。
   if (bare === 'model') {
     clearComposerAssist()
     void openModelPalette()
+    return
+  }
+  if (bare === 'quota') {
+    clearComposerAssist()
+    void openQuotaPopover()
     return
   }
   applySlashFromAssist(item)
@@ -3458,6 +3661,7 @@ watch(
 )
 watch(() => activeTab.value?.id, () => {
   sessionOptionsVisible.value = false
+  quotaPopoverVisible.value = false
   runModeMenuOpen.value = false
   void refreshThinkingState()
   if (typeof refreshActiveSessionInstructionState === 'function') {
@@ -3605,8 +3809,46 @@ const canSend = computed(() => {
   return Boolean((inputText.value || '').trim() || pendingImages.value.length)
 })
 
+function trimMessagesIfHighWater(tab) {
+  if (!tab || !Array.isArray(tab.messages)) return
+  const isBackground = !isPanelActive.value || tab.id !== activeChatId.value
+  const isPinnedToBottom = !showScrollBottomBtn.value
+  const outcome = computeRuntimeHighWaterTrim(tab.messages, {
+    maxMessages: MAX_MESSAGES,
+    isBackground,
+    isPinnedToBottom,
+    currentAssistantId: tab.currentAssistantId ?? null,
+    croppedNoticeField: history.croppedNoticeField,
+    createCroppedNotice: buildHistoryCroppedNotice,
+  })
+  if (!outcome.trimmed) return
+  if (chunkedHistoryMount.hasPendingMount(tab)) chunkedHistoryMount.discardMount(tab)
+
+  const scrollEl = outcome.needsScrollCompensation ? msgRefs[tab.id] : null
+  const oldScrollHeight = scrollEl ? scrollEl.scrollHeight : 0
+  const oldScrollTop = scrollEl ? scrollEl.scrollTop : 0
+
+  tab.messages.splice(0, tab.messages.length, ...outcome.nextMessages)
+  tab.currentPage = 0
+  tab.pageSize = tab.pageSize || history.pageSize
+
+  if (scrollEl) {
+    nextTick(() => {
+      if (!scrollEl || activeChatId.value !== tab.id) return
+      const newScrollHeight = scrollEl.scrollHeight
+      scrollEl.scrollTop = Math.max(0, oldScrollTop - (oldScrollHeight - newScrollHeight))
+    })
+  }
+}
+
+function handlePanelFlushOnUnload() {
+  flushAllStreams()
+  flushOnUnload()
+}
+
 function trimMessages(tab, skipScrollCompensation) {
   if (!tab || (tab.messages || []).length <= MAX_MESSAGES) return
+  if (chunkedHistoryMount.hasPendingMount(tab)) chunkedHistoryMount.discardMount(tab)
   // 「更早的对话没有显示」是持续状态，不是最旧的一条聊天：裁减时保留它（独立验收 B3-2）
   const trimmed = history.capMessages(tab.messages, MAX_MESSAGES)
   tab.messages.splice(0, tab.messages.length, ...trimmed)
@@ -3756,6 +3998,16 @@ function noteTurnAborted(payload) {
   return true
 }
 
+const _recentDoneSoundAt = new Map()
+function recordDoneSoundPlayed(chatKey) {
+  if (!chatKey) return
+  const now = Date.now()
+  _recentDoneSoundAt.set(chatKey, now)
+  while (_recentDoneSoundAt.size > 32) {
+    _recentDoneSoundAt.delete(_recentDoneSoundAt.keys().next().value)
+  }
+}
+
 function onOrderedAgentDone(payload) {
   if (heldStream.done(payload)) return
   onAgentDone(payload)
@@ -3763,6 +4015,37 @@ function onOrderedAgentDone(payload) {
   if (payload?.reason !== 'aborted') {
     const failedChat = payload?.sessionId ? findChatBySessionKey(payload.sessionId) : null
     if (failedChat) noteTurnAuthFailure(failedChat)
+  }
+  // 四家统一回合结束通知（覆盖 completed 与 failed/interrupted，主动停止 aborted 免打扰）
+  const doneReason = payload?.reason || 'completed'
+  if (doneReason !== 'aborted') {
+    const targetChatKey = payload?.sessionId || ''
+    const { ownerProject, ownerTab, isBackgroundSession } = resolveSessionOwnership(targetChatKey)
+    const isErrorEnd = doneReason === 'failed' || doneReason === 'interrupted'
+    if (!isErrorEnd) {
+      const lastSoundAt = targetChatKey ? (_recentDoneSoundAt.get(targetChatKey) || 0) : 0
+      if (Date.now() - lastSoundAt > 1500) {
+        recordDoneSoundPlayed(targetChatKey)
+        void playDoneSound({ isBackgroundSession })
+      }
+    }
+    sendAgentDesktopNotification({
+      kind: isErrorEnd ? 'error' : 'done',
+      agentTitle: profile.title,
+      cwd: ownerProject?.cwd || ownerTab?.cwd || '',
+      projectName: ownerProject?.name || '',
+      sessionTitle: ownerTab?.title || ownerTab?.name || '',
+      statusLabel: t(isErrorEnd ? 'settings.desktopNotifyStatusError' : 'settings.desktopNotifyStatusDone'),
+      summaryText: extractLatestTurnSummary(ownerTab?.messages || [], isErrorEnd ? 'error' : 'done'),
+      bodyText: t('settings.desktopNotifyTaskDone'),
+      agentKey: profile.agentKey,
+      projectId: ownerProject?.id || '',
+      chatId: ownerTab?.id || '',
+      chatKey: targetChatKey,
+      runId: payload?.runId || '',
+      isBackgroundSession,
+      onJump: () => jumpToLocalOwnedSession(ownerProject, ownerTab),
+    })
   }
   // 以“被停止”收尾的那一轮：留一条“已中断”标记（其它收尾原因不留）。
   if (payload?.reason === 'aborted') noteTurnAborted(payload)
@@ -3817,7 +4100,7 @@ onMounted(async () => {
   void runFirstUseCheck()
   void loadDeferredModelDefaults()
   window.addEventListener('beforeunload', persistActiveInputDraft)
-  window.addEventListener('beforeunload', flushOnUnload)
+  window.addEventListener('beforeunload', handlePanelFlushOnUnload)
   window.addEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
   listen('onAgentMessage', onAgentMessageOrdered)
   // 会话编排（P3）：程序化派发预激活物化（与 claude/codex 同链路）
@@ -3830,20 +4113,9 @@ onMounted(async () => {
     const { shouldPlay } = shouldPlayNotificationSound(event)
     if (!shouldPlay) return
     const targetChatKey = event?.chatKey || ''
-    const { ownerProject, ownerTab, isBackgroundSession } = resolveSessionOwnership(targetChatKey)
+    const { isBackgroundSession } = resolveSessionOwnership(targetChatKey)
+    recordDoneSoundPlayed(targetChatKey)
     void playDoneSound({ isBackgroundSession })
-    sendAgentDesktopNotification({
-      kind: 'done',
-      agentTitle: profile.title,
-      projectName: ownerProject?.name || getCwdBasename(ownerProject?.cwd || '') || '',
-      sessionTitle: ownerTab?.title || ownerTab?.name || '',
-      bodyText: t('settings.desktopNotifyTaskDone'),
-      agentKey: profile.agentKey,
-      projectId: ownerProject?.id || '',
-      chatId: ownerTab?.id || '',
-      chatKey: targetChatKey,
-      onJump: () => jumpToLocalOwnedSession(ownerProject, ownerTab),
-    })
   })
 
   const restored = await loadHistory()
@@ -3870,6 +4142,10 @@ onMounted(async () => {
   isReady.value = true
   initializing.value = false
   if (typeof refreshSessionControls === 'function') refreshSessionControls()
+  quotaRequestSeq += 1
+  quotaSnapshot.value = null
+  quotaLoading.value = false
+  if (quotaPopoverVisible.value) void refreshQuota({ force: true })
   if (typeof refreshThinkingState === 'function') void refreshThinkingState()
   if (typeof refreshActiveSessionInstructionState === 'function') void refreshActiveSessionInstructionState()
   if (restored) startInitialProjectScans()
@@ -3899,15 +4175,15 @@ onUnmounted(() => {
   cancelScheduledRefresh()
   stopMetricsTimer()
   window.removeEventListener('beforeunload', persistActiveInputDraft)
-  window.removeEventListener('beforeunload', flushOnUnload)
+  window.removeEventListener('beforeunload', handlePanelFlushOnUnload)
   window.removeEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
   void persistActiveInputDraft()
-  flushOnUnload()
+  handlePanelFlushOnUnload()
   disposeAgentStream()
   sessionDraft.dispose()
   dispose()
   _unregAgentEvent?.()
-  window.electronAPI?.[profile.ipc.offAgentListeners]?.()
+  resolveProfileIpc(profile.ipc, 'offAgentListeners')?.()
   if (scrollThrottleTimer) { clearTimeout(scrollThrottleTimer); scrollThrottleTimer = null }
   if (wheelThrottleTimer) { clearTimeout(wheelThrottleTimer); wheelThrottleTimer = null }
 })
@@ -4276,7 +4552,8 @@ onUnmounted(() => {
   line-height: inherit;
 }
 .cli-toolbar .run-mode-control,
-.cli-toolbar .toolbar-session-wrap {
+.cli-toolbar .toolbar-session-wrap,
+.cli-toolbar .toolbar-quota-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;

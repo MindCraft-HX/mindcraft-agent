@@ -21,11 +21,11 @@ for (const [name, relativePath, nextFunctionName] of [
     assert.ok(start >= 0 && end > start)
     const handler = source.slice(start, end)
     if (name === 'Claude') {
-      // Claude 经共用壳：profile.ipc.renameSession 走 claudeShellRenameSession 桥（补 cwd）。
+      // Claude 经共用壳：profile.ipc.renameSession 直传 claudeShellIpc.renameSession 函数适配器（补 cwd）。
       const wrapper = fs.readFileSync(new URL('../packages/agent/src/components/claudeCode/index.vue', import.meta.url), 'utf8')
       assert.match(wrapper, /<CliAgentPanelShell/)
       const profile = fs.readFileSync(new URL('../packages/agent/src/components/claudeCode/panelProfile.mjs', import.meta.url), 'utf8')
-      assert.match(profile, /renameSession:\s*'claudeShellRenameSession'/)
+      assert.match(profile, /renameSession:\s*claudeShellIpc\.renameSession/)
       assert.match(handler, /invoke\('renameSession'/)
     } else {
       // CodeX 经共用壳：已绑定会话走 profile.ipc.renameSession（codexRenameSession），草稿直接改名落盘。

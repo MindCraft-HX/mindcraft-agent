@@ -588,15 +588,15 @@ window.electronAPI?.openTabByName?.((progress) => {
     }
   }
 
-  /* session 运行中通知：未选中与选中均在元素自身底层 background 柔和琥珀呼吸（不遮挡上层图标与文字） */
+  /* session 运行中通知：柔和慢呼吸（选中态底色保持稳重微暖，主要由右上角状态点慢呼吸提示） */
   &.has-running {
     color: var(--cc-warning, #e6a23c);
-    animation: sidebar-running-blink 0.7s ease-in-out infinite;
+    animation: sidebar-running-blink 2.4s ease-in-out infinite;
     .sidebar-label { color: var(--cc-warning, #e6a23c); }
   }
 
   &.active.has-running {
-    animation: sidebar-active-running-blink 0.7s ease-in-out infinite;
+    animation: sidebar-active-running-blink 2.4s ease-in-out infinite;
   }
 
   /* 工具审批待处理：侧边栏图标红点（等待用户操作，无动画） */
@@ -627,7 +627,7 @@ window.electronAPI?.openTabByName?.((progress) => {
     background: var(--cc-danger, #f56c6c);
   }
   &.has-running::after {
-    animation: running-dot-blink 0.7s ease-in-out infinite;
+    animation: running-dot-blink 2.4s ease-in-out infinite;
   }
 
   .sidebar-icon-wrapper {
@@ -664,18 +664,26 @@ window.electronAPI?.openTabByName?.((progress) => {
   }
 }
 
-/* 侧边栏运行中快速闪烁动画（底层半透明琥珀呼吸，兼容 4 套主题，避免不透明 --cc-warning-bg 显脏） */
+/* 侧边栏运行中慢呼吸动画（底层低幅度半透明琥珀慢呼吸，兼容 4 套主题，避免高频跳变干扰视线） */
 @keyframes sidebar-running-blink {
   0%, 100% { background: transparent; }
-  50% { background: color-mix(in srgb, var(--cc-warning, #e6a23c) 22%, transparent); }
+  50% { background: color-mix(in srgb, var(--cc-warning, #e6a23c) 11%, transparent); }
 }
 @keyframes sidebar-active-running-blink {
-  0%, 100% { background: var(--cc-primary-bg, rgba(64, 158, 255, 0.15)); }
-  50% { background: color-mix(in srgb, var(--cc-warning, #e6a23c) 26%, var(--cc-primary-bg, rgba(64, 158, 255, 0.15))); }
+  0%, 100% { background: color-mix(in srgb, var(--cc-warning, #e6a23c) 4%, var(--cc-primary-bg, rgba(64, 158, 255, 0.15))); }
+  50% { background: color-mix(in srgb, var(--cc-warning, #e6a23c) 10%, var(--cc-primary-bg, rgba(64, 158, 255, 0.15))); }
 }
 @keyframes running-dot-blink {
-  0%, 100% { opacity: 0.3; transform: scale(0.7); }
-  50% { opacity: 1; transform: scale(1.2); }
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.88);
+    box-shadow: 0 0 2px color-mix(in srgb, var(--cc-warning, #e6a23c) 15%, transparent);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--cc-warning, #e6a23c) 55%, transparent);
+  }
 }
 
 /* 侧边栏通知脉冲动画 */

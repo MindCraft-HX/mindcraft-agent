@@ -22,8 +22,7 @@ import APISetting from './components/APISetting.vue'
 import { codexPanelProfile } from './panelProfile.mjs'
 import {
   buildCodexShellProfile,
-  installCodexShellBridges,
-  uninstallCodexShellBridges,
+  disposeCodexShellAdapters,
 } from './shellAdapters.mjs'
 import { bindCodexRuntime, codexRuntime, getActiveProject, getActiveTab } from './utils/codexPanelRuntime.mjs'
 import { useCodexConfigStore } from '../../stores/codexConfig.js'
@@ -65,8 +64,6 @@ try {
   })
 } catch (_) {}
 
-installCodexShellBridges()
-
 const activeCwd = computed(() => {
   const project = getActiveProject()
   if (!project) return ''
@@ -100,7 +97,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (offPluginsOpen) window.removeEventListener('codex-open-plugins', offPluginsOpen)
   offPluginsOpen = null
-  uninstallCodexShellBridges()
+  disposeCodexShellAdapters()
 })
 
 const projectTabData = computed(() => panelRef.value?.projectTabData || [])

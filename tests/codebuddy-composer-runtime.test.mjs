@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
-import { canFlushQueuedInputTarget, resolveQueuedInputFlushTarget } from '../packages/agent/src/components/codeX/utils/queuedInputFlush.mjs'
+import { canFlushQueuedInputTarget, resolveQueuedInputFlushTarget } from '../packages/agent/src/components/agentCommon/utils/queuedInputFlush.mjs'
 import {
   isCodebuddyTurnLocked,
   markCodebuddyAbortRequested,

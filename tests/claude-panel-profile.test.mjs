@@ -3,7 +3,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
 import { claudePanelProfile } from '../packages/agent/src/components/claudeCode/panelProfile.mjs'
-import { buildClaudeShellProfile, installClaudeShellBridges, uninstallClaudeShellBridges } from '../packages/agent/src/components/claudeCode/shellAdapters.mjs'
+import {
+  buildClaudeShellProfile,
+  claudeShellIpc,
+  disposeClaudeShellAdapters,
+} from '../packages/agent/src/components/claudeCode/shellAdapters.mjs'
 import { bindClaudeRuntime, claudeRuntime, loadClaudeSupportedModels } from '../packages/agent/src/components/claudeCode/utils/claudePanelRuntime.mjs'
 import {
   claudeChannelAdapter,
@@ -69,18 +73,18 @@ test('Claude panel profile declares the shared-shell contract fields', () => {
   assert.deepEqual(p.commands.hidden, ['clear'])
 })
 
-test('Claude shell profile wires composables and keeps the ipc bridges', () => {
+test('Claude shell profile wires composables and direct ipc function adapters', () => {
   const shell = buildClaudeShellProfile(claudePanelProfile)
   assert.equal(shell.composables.stream, claudePanelProfile.composables.stream)
   assert.equal(shell.composables.tabs, claudePanelProfile.composables.tabs)
   assert.equal(shell.composables.history, claudePanelProfile.composables.history)
-  assert.equal(claudePanelProfile.ipc.agentQuery, 'claudeShellAgentQuery')
-  assert.equal(claudePanelProfile.ipc.scanSessions, 'claudeShellScanSessions')
-  assert.equal(claudePanelProfile.ipc.getSession, 'claudeShellGetSession')
-  assert.equal(claudePanelProfile.ipc.renameSession, 'claudeShellRenameSession')
-  assert.equal(claudePanelProfile.ipc.deleteSession, 'claudeShellDeleteSession')
-  assert.equal(claudePanelProfile.ipc.onAgentMetrics, 'claudeShellOnAgentMetrics')
-  assert.equal(claudePanelProfile.ipc.respondPermission, 'claudeShellRespondPermission')
+  assert.equal(claudePanelProfile.ipc.agentQuery, claudeShellIpc.agentQuery)
+  assert.equal(claudePanelProfile.ipc.scanSessions, claudeShellIpc.scanSessions)
+  assert.equal(claudePanelProfile.ipc.getSession, claudeShellIpc.getSession)
+  assert.equal(claudePanelProfile.ipc.renameSession, claudeShellIpc.renameSession)
+  assert.equal(claudePanelProfile.ipc.deleteSession, claudeShellIpc.deleteSession)
+  assert.equal(claudePanelProfile.ipc.onAgentMetrics, claudeShellIpc.onAgentMetrics)
+  assert.equal(claudePanelProfile.ipc.respondPermission, claudeShellIpc.respondPermission)
   assert.equal(claudePanelProfile.ipc.onOrchestrateEnsureSession, 'onClaudeOrchestrateEnsureSession')
   assert.equal(claudePanelProfile.metrics.adapter.finalRank({ inputTokens: 1 }), null)
   assert.equal(claudePanelProfile.metrics.adapter.pickTurnTokens({ inputTokens: 1 }), null)
@@ -337,6 +341,8 @@ test('Claude wrapper and settings use the shared shell/settings and drop switch-
   assert.match(wrapper, /panelProfile\.mjs/)
   assert.match(wrapper, /shellAdapters\.mjs/)
   assert.match(wrapper, /:settings-component="APISetting"/)
+  assert.match(wrapper, /:message-item-component="ClaudeMessageItem"/)
+  assert.doesNotMatch(wrapper, /ClaudePanelMessageBridge|PublicMessageList\.props\.messageItemComponent\.default/)
   assert.doesNotMatch(wrapper, /ClaudeTaskBar/, 'sticky TaskPanel is provided by shared CliAgentPanelShell default slot')
   assert.match(wrapper, /#dialogs/)
   assert.doesNotMatch(wrapper, /switchToCodex|emit\('switchAgent'\)|codehubSwitchToAgent/)
@@ -365,15 +371,16 @@ test('Claude wrapper and settings use the shared shell/settings and drop switch-
   assert.match(apiSetting, /getFull:\s*\(\)\s*=>\s*window\.electronAPI\?\.claudeGetProviders\?\.\(\)/)
 })
 
-test('Claude shell bridges install non-enumerable bridges and convert query payloads', async () => {
+test('Claude shell ipc adapters convert query payloads without mutating electronAPI or Object.prototype', async () => {
   const calls = []
-  const api = {
+  const protoKeysBefore = Reflect.ownKeys(Object.prototype)
+  const api = Object.freeze({
     claudeAgentQuery: async payload => { calls.push(['query', payload]); return { accepted: true } },
     claudePermissionResponse: async payload => { calls.push(['perm', payload]); return { ok: true } },
     claudeRenameSession: async payload => { calls.push(['rename', payload]); return { success: true } },
     claudeDeleteSessionFile: async path => { calls.push(['delete', path]); return { success: true } },
     onClaudeAgentMetrics: () => () => {},
-  }
+  })
   const prevWindow = globalThis.window
   globalThis.window = { electronAPI: api }
   const tab = {
@@ -391,16 +398,13 @@ test('Claude shell bridges install non-enumerable bridges and convert query payl
     saveHistory: () => {},
   }
   try {
-    installClaudeShellBridges()
-    for (const name of [
-      'claudeShellScanSessions', 'claudeShellGetSession', 'claudeShellAgentQuery',
-      'claudeShellOnAgentMetrics', 'claudeShellRenameSession', 'claudeShellDeleteSession',
-      'claudeShellRespondPermission',
+    for (const slot of [
+      'scanSessions', 'getSession', 'agentQuery',
+      'onAgentMetrics', 'renameSession', 'deleteSession', 'respondPermission',
     ]) {
-      assert.equal(typeof api[name], 'function', `${name} bridge installed`)
-      assert.equal(Object.prototype.propertyIsEnumerable.call(api, name), false, `${name} is non-enumerable`)
+      assert.equal(typeof claudePanelProfile.ipc[slot], 'function', `ipc.${slot} is a function adapter`)
     }
-    const result = await api.claudeShellAgentQuery({
+    const result = await claudePanelProfile.ipc.agentQuery({
       sessionId: 's1',
       prompt: 'hello',
       images: [{ base64: 'abc', mediaType: 'image/png', name: 'a.png' }],
@@ -418,17 +422,19 @@ test('Claude shell bridges install non-enumerable bridges and convert query payl
     assert.equal(payload.runMode, 'edit_automatically')
     assert.equal(payload.images[0].dataUrl, 'data:image/png;base64,abc')
 
-    await api.claudeShellRenameSession({ sessionId: 'cli-1', title: '新名字' })
+    await claudePanelProfile.ipc.renameSession({ sessionId: 'cli-1', title: '新名字' })
     assert.deepEqual(calls.find(([kind]) => kind === 'rename')[1], { sessionId: 'cli-1', title: '新名字', cwd: 'D:/proj' })
 
-    await api.claudeShellRespondPermission({ sessionId: 's1', requestId: 'r1', optionId: 'allow' })
+    await claudePanelProfile.ipc.respondPermission({ sessionId: 's1', requestId: 'r1', optionId: 'allow' })
     assert.deepEqual(calls.find(([kind]) => kind === 'perm')[1], { sessionId: 's1', requestId: 'r1', allowed: true })
+
+    assert.equal('claudeShellAgentQuery' in api, false)
+    assert.deepEqual(Reflect.ownKeys(Object.prototype), protoKeysBefore)
   } finally {
-    uninstallClaudeShellBridges()
+    disposeClaudeShellAdapters()
     globalThis.window = prevWindow
     claudeRuntime.history = null
   }
-  assert.equal('claudeShellAgentQuery' in api, false, 'bridges removed on uninstall')
 })
 
 test('Claude model options only expose channel models (no SDK slots) and stay empty when unconfigured', async () => {

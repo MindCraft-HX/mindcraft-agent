@@ -1,0 +1,1186 @@
+<template>
+  <div v-if="visible" class="quota-popover-layer">
+    <div class="quota-popover-backdrop" @click="$emit('update:visible', false)"></div>
+    <div
+      class="quota-popover"
+      role="dialog"
+      :aria-label="$t('agent.quotaTitle')"
+      tabindex="-1"
+      data-testid="composer-quota-popover"
+      @keydown.esc.prevent="$emit('update:visible', false)"
+    >
+      <div class="qp-header">
+        <div class="qp-header-left">
+          <span class="qp-title">{{ $t('agent.quotaTitle') }}</span>
+          <span v-if="displayChannelName" class="qp-channel-tag" :title="displayChannelName">{{ displayChannelName }}</span>
+        </div>
+        <div class="qp-header-actions">
+          <span v-if="updatedLabel && !loading" class="qp-updated">{{ updatedLabel }}</span>
+          <button
+            type="button"
+            class="qp-icon-btn"
+            data-testid="composer-quota-refresh"
+            :disabled="loading"
+            :aria-label="$t('agent.quotaRefresh')"
+            :title="$t('agent.quotaRefresh')"
+            @click="$emit('refresh')"
+          >
+            <svg class="qp-refresh-icon" :class="{ spinning: loading }" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+              <polyline points="21 3 21 9 15 9"/>
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="qp-close"
+            :aria-label="$t('common.close')"
+            :title="$t('common.close')"
+            @click="$emit('update:visible', false)"
+          >×</button>
+        </div>
+      </div>
+
+      <div v-if="hasPlanBanner" class="qp-plan-banner" data-testid="composer-quota-plan">
+        <div class="qp-plan-main">
+          <span v-if="snapshot?.planName" class="qp-plan-name">{{ snapshot.planName }}</span>
+          <div class="qp-plan-badges">
+            <span
+              v-if="snapshot?.accountStatus"
+              class="qp-status-pill"
+              :class="`status--${snapshot.accountStatus}`"
+              data-testid="composer-quota-account-status"
+            >{{ formatAccountStatus(snapshot.accountStatus) }}</span>
+            <span
+              v-if="snapshot?.planTier"
+              class="qp-plan-badge"
+              :class="tierBadgeClass(snapshot.planTier)"
+              data-testid="composer-quota-tier"
+            >{{ snapshot.planTier }}</span>
+          </div>
+        </div>
+        <div v-if="snapshot?.subTierLabel || snapshot?.poolSummary" class="qp-plan-sub-row">
+          <span v-if="snapshot?.subTierLabel" class="qp-plan-sub">{{ snapshot.subTierLabel }}</span>
+          <div v-if="snapshot?.poolSummary" class="qp-pool-tags" data-testid="composer-quota-pool">
+            <span class="qp-pool-pill">
+              {{ $t('agent.quotaPoolSummary', { ready: snapshot.poolSummary.readyCount, total: snapshot.poolSummary.total }) }}
+            </span>
+            <span v-if="snapshot.poolSummary.stale" class="qp-stale-pill">{{ $t('agent.quotaStaleTag') }}</span>
+          </div>
+        </div>
+        <div v-if="snapshot?.warningNote" class="qp-plan-warning">
+          {{ snapshot.warningNote }}
+        </div>
+      </div>
+
+      <div v-if="loading && !snapshot" class="qp-loading" data-testid="composer-quota-loading">
+        <span class="qp-spinner" aria-hidden="true"></span>
+        <span>{{ $t('agent.quotaLoading') }}</span>
+      </div>
+
+      <template v-else-if="snapshot && snapshot.ok">
+        <div v-if="snapshot.kind === 'windowed_plan'" class="qp-body">
+          <!-- 个性化布局 A：按模型分组的动态 N 组配额池（MindCraft 内部 Key / Antigravity 订阅池） -->
+          <template v-if="isModelGroupedPlan">
+            <div
+              v-for="section in groupedModelSections"
+              :key="section.key"
+              class="qp-group-section"
+              :data-section-key="section.key"
+            >
+              <div class="qp-group-section-head">
+                <span class="qp-group-section-title">{{ section.title }}</span>
+              </div>
+              <div class="qp-group-list">
+                <div
+                  v-for="win in section.items"
+                  :key="win.id"
+                  class="qp-model-group"
+                  :class="{ unavailable: win.unavailable }"
+                  :data-window-id="win.id"
+                >
+                  <div class="qp-window-head">
+                    <div class="qp-model-title-wrap">
+                      <span class="qp-model-name">{{ win.label || formatWindowTitle(win) }}</span>
+                      <span
+                        v-if="win.modelCount > 0"
+                        class="qp-model-count"
+                        :title="win.models?.length ? win.models.join(' · ') : ''"
+                      >{{ $t('agent.quotaSharedModels', { count: win.modelCount }) }}</span>
+                    </div>
+                    <span
+                      class="qp-window-pct"
+                      :class="usageLevelClass(win)"
+                      data-testid="composer-quota-used-pct"
+                    >
+                      {{ win.unavailable ? '—' : $t('agent.quotaUsedPercent', { pct: formatPctNumber(win.usedPercent) }) }}
+                    </span>
+                  </div>
+                  <div v-if="!win.unavailable" class="qp-progress-track">
+                    <div
+                      class="qp-progress-fill"
+                      :class="usageLevelClass(win)"
+                      :style="{ width: `${clampBarWidth(win.usedPercent)}%` }"
+                    ></div>
+                  </div>
+                  <div class="qp-window-meta">
+                    <span class="qp-reset-text">{{ formatWindowReset(win) }}</span>
+                    <span v-if="!win.unavailable && win.remainingPercent != null" class="qp-points-text">
+                      {{ $t('agent.quotaRemainingHint', { pct: formatPctNumber(win.remainingPercent) }) }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- 个性化布局 B / C：周期窗口套餐（智谱带专属点数胶囊与未激活说明 / Kimi 5h+7d / MiniMax） -->
+          <template v-else>
+            <div
+              v-for="win in snapshot.windows"
+              :key="win.id"
+              class="qp-window"
+              :class="{ unavailable: win.unavailable }"
+              :data-window-id="win.id"
+            >
+              <div class="qp-window-head">
+                <span class="qp-window-label">{{ formatWindowTitle(win) }}</span>
+                <div class="qp-window-stats">
+                  <span
+                    v-if="!win.unavailable && hasExplicitPoints(win)"
+                    class="qp-points-pill"
+                    :class="pointsPillClass(win)"
+                    data-testid="composer-quota-points"
+                  >{{ formatExplicitPoints(win) }}</span>
+                  <span
+                    class="qp-window-pct"
+                    :class="usageLevelClass(win)"
+                    data-testid="composer-quota-used-pct"
+                  >
+                    {{ win.unavailable ? '—' : $t('agent.quotaUsedPercent', { pct: formatPctNumber(win.usedPercent) }) }}
+                  </span>
+                </div>
+              </div>
+              <div v-if="!win.unavailable" class="qp-progress-track">
+                <div
+                  class="qp-progress-fill"
+                  :class="usageLevelClass(win)"
+                  :style="{ width: `${clampBarWidth(win.usedPercent)}%` }"
+                ></div>
+              </div>
+              <div class="qp-window-meta">
+                <span class="qp-reset-text" :class="{ 'is-inactive': win.inactive && !win.resetsAt }">
+                  {{ formatWindowReset(win) }}
+                </span>
+                <span v-if="!win.unavailable && !hasExplicitPoints(win) && formatWindowRightHint(win)" class="qp-points-text">
+                  {{ formatWindowRightHint(win) }}
+                </span>
+              </div>
+            </div>
+          </template>
+
+          <div v-if="snapshot.summaryText" class="qp-summary-box">
+            {{ snapshot.summaryText }}
+          </div>
+
+          <!-- 个性化重置卡区块：区分 Banked Resets（带可用态与适用范围）与 智谱重置卡库存（5h卡 · 周卡 · 上次重置时间） -->
+          <div v-if="snapshot.resetCards?.reported" class="qp-extra-section" data-testid="composer-quota-reset-cards">
+            <div class="qp-extra-head">
+              <span class="qp-extra-title">
+                {{ isBankedResetCards ? $t('agent.quotaBankedResetsTitle') : $t('agent.quotaResetCardsInventory') }}
+              </span>
+              <span v-if="snapshot.resetCards.lastResetAt" class="qp-last-reset" data-testid="composer-quota-last-reset">
+                {{ $t('agent.quotaLastResetAt', { time: formatShortDate(snapshot.resetCards.lastResetAt) }) }}
+              </span>
+            </div>
+
+            <div v-if="isBankedResetCards && snapshot.resetCards.items?.length" class="qp-banked-list">
+              <div
+                v-for="card in snapshot.resetCards.items"
+                :key="card.id"
+                class="qp-banked-card"
+              >
+                <div class="qp-banked-top">
+                  <span class="qp-reset-label">{{ formatResetCardLabel(card) }}</span>
+                  <div class="qp-banked-right">
+                    <span
+                      class="qp-claim-pill"
+                      :class="isCardUsable(card) ? 'is-ready' : 'is-off'"
+                    >{{ isCardUsable(card) ? $t('agent.quotaCardClaimable') : $t('agent.quotaCardNotClaimable') }}</span>
+                    <strong class="qp-reset-count">{{ formatResetCardCount(card.availableCount) }}</strong>
+                  </div>
+                </div>
+                <div v-if="card.expiresAt || formatCardScopes(card)" class="qp-banked-meta">
+                  <span v-if="formatCardScopes(card)">{{ formatCardScopes(card) }}</span>
+                  <span v-if="card.expiresAt">{{ $t('agent.quotaExpiresAt', { time: formatShortDate(card.expiresAt) }) }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div v-else-if="snapshot.resetCards.items?.length" class="qp-inventory-grid">
+              <div
+                v-for="card in snapshot.resetCards.items"
+                :key="card.id"
+                class="qp-inventory-card"
+                :class="{ 'has-stock': Number(card.availableCount) > 0 }"
+              >
+                <div class="qp-inventory-top">
+                  <span class="qp-reset-label">{{ formatResetCardLabel(card) }}</span>
+                  <strong class="qp-reset-count">{{ formatResetCardCount(card.availableCount) }}</strong>
+                </div>
+                <div v-if="card.availableCount > 0 && card.expiresAt" class="qp-reset-exp">
+                  {{ $t('agent.quotaExpiresAt', { time: formatShortDate(card.expiresAt) }) }}
+                </div>
+              </div>
+            </div>
+
+            <div v-else class="qp-extra-empty">{{ $t('agent.quotaResetCardsEmpty') }}</div>
+          </div>
+
+          <!-- 个性化 Kimi 专属「加油包钱包」状态与余额区块 -->
+          <div v-if="snapshot.wallet" class="qp-wallet-card" data-testid="composer-quota-wallet">
+            <div class="qp-wallet-left">
+              <span class="qp-extra-title">{{ $t('agent.quotaBoosterWallet') }}</span>
+              <span
+                class="qp-wallet-status"
+                :class="snapshot.wallet.enabled ? 'is-enabled' : 'is-disabled'"
+                data-testid="composer-quota-wallet-status"
+              >{{ snapshot.wallet.enabled ? $t('agent.quotaWalletEnabled') : $t('agent.quotaWalletDisabled') }}</span>
+            </div>
+            <strong class="qp-wallet-balance">{{ snapshot.wallet.balanceText }}</strong>
+          </div>
+        </div>
+
+        <!-- 个性化布局 D：按量付费现金账单大数字卡片（DeepSeek / Moonshot / MindCraft 积分） -->
+        <div v-else-if="snapshot.kind === 'cash_balance'" class="qp-body">
+          <div
+            v-for="(item, idx) in snapshot.balances"
+            :key="`${item.currency}-${idx}`"
+            class="qp-bill-card"
+            data-testid="composer-quota-balance"
+          >
+            <div class="qp-bill-head">
+              <span class="qp-balance-label">{{ $t('agent.quotaAvailableBalance') }}</span>
+              <span
+                v-if="!item.unlimited && item.isAvailable !== undefined"
+                class="qp-bill-tag"
+                :class="item.isAvailable ? 'is-ok' : 'is-low'"
+              >{{ item.isAvailable ? $t('agent.quotaBillAvailableTag') : $t('agent.quotaBillDepletedTag') }}</span>
+            </div>
+            <strong class="qp-bill-hero">{{ formatBalanceMain(item) }}</strong>
+            <div v-if="!item.unlimited && (item.toppedUpBalance !== '' || item.grantedBalance !== '')" class="qp-bill-pills">
+              <span v-if="item.toppedUpBalance !== ''" class="qp-bill-pill">
+                {{ formatToppedUpLabel(item) }}
+              </span>
+              <span v-if="item.grantedBalance !== ''" class="qp-bill-pill">
+                {{ formatGrantedLabel(item) }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <div v-else-if="snapshot" class="qp-notice" :class="`qp-notice--${snapshot.kind}`" data-testid="composer-quota-notice">
+        <p class="qp-notice-text">{{ formatFailureMessage(snapshot) }}</p>
+        <p v-if="snapshot.error && snapshot.error !== 'timeout'" class="qp-notice-detail">{{ snapshot.error }}</p>
+        <button
+          v-if="showOpenSettingsAction"
+          type="button"
+          class="qp-settings-btn"
+          data-testid="composer-quota-open-settings"
+          @click="$emit('open-settings')"
+        >
+          {{ snapshot.reason === 'not_logged_in' ? $t('agent.composerOpenLogin') : $t('agent.composerOpenSettings') }}
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const props = defineProps({
+  visible: { type: Boolean, default: false },
+  loading: { type: Boolean, default: false },
+  snapshot: { type: Object, default: null },
+  fallbackChannelName: { type: String, default: '' },
+})
+
+defineEmits(['update:visible', 'refresh', 'open-settings'])
+
+const { t } = useI18n()
+
+const displayChannelName = computed(() => {
+  return String(props.snapshot?.channelName || props.fallbackChannelName || '').trim()
+})
+
+const hasPlanBanner = computed(() => {
+  return Boolean(
+    props.snapshot?.planName
+    || props.snapshot?.planTier
+    || props.snapshot?.subTierLabel
+    || props.snapshot?.accountStatus
+    || props.snapshot?.poolSummary,
+  )
+})
+
+const isModelGroupedPlan = computed(() => {
+  const wins = props.snapshot?.windows
+  if (!Array.isArray(wins) || !wins.length) return false
+  return wins.some(w => Boolean(w?.groupItem) || Number(w?.modelCount) > 0)
+})
+
+const groupedModelSections = computed(() => {
+  const wins = Array.isArray(props.snapshot?.windows) ? props.snapshot.windows : []
+  const five = wins.filter(w => w.windowType === 'five_hour')
+  const weekly = wins.filter(w => w.windowType === 'weekly_limit')
+  const other = wins.filter(w => w.windowType !== 'five_hour' && w.windowType !== 'weekly_limit')
+  const sections = []
+  if (five.length) sections.push({ key: '5h', title: t('agent.quotaGroupSection5h'), items: five })
+  if (weekly.length) sections.push({ key: 'weekly', title: t('agent.quotaGroupSectionWeekly'), items: weekly })
+  if (other.length) sections.push({ key: 'models', title: t('agent.quotaGroupSectionModels'), items: other })
+  return sections
+})
+
+const isBankedResetCards = computed(() => {
+  const items = props.snapshot?.resetCards?.items
+  if (!Array.isArray(items) || !items.length) return Boolean(isModelGroupedPlan.value)
+  return items.some(c => c && Object.prototype.hasOwnProperty.call(c, 'claimable'))
+})
+
+const showOpenSettingsAction = computed(() => {
+  const reason = props.snapshot?.reason || ''
+  return reason === 'not_configured' || reason === 'not_logged_in' || reason === 'auth_or_plan_mismatch'
+})
+
+const updatedLabel = computed(() => {
+  const ts = Number(props.snapshot?.queriedAt || 0)
+  if (!ts) return ''
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
+  if (diffSec < 15) return t('agent.quotaUpdatedJustNow')
+  if (diffSec < 60) return t('agent.quotaUpdatedAgo', { time: `${diffSec}s` })
+  const min = Math.floor(diffSec / 60)
+  if (min < 60) return t('agent.quotaUpdatedAgo', { time: `${min}m` })
+  return t('agent.quotaUpdatedAgo', { time: `${Math.floor(min / 60)}h` })
+})
+
+function tierBadgeClass(tier) {
+  const lower = String(tier || '').trim().toLowerCase()
+  if (lower === 'ultra') return 'tier--ultra'
+  if (lower === 'max') return 'tier--max'
+  if (lower === 'pro' || lower === 'plus') return 'tier--pro'
+  return 'tier--standard'
+}
+
+function formatAccountStatus(status) {
+  switch (String(status || '').toLowerCase()) {
+    case 'active': return t('agent.quotaAccountStatusActive')
+    case 'warning': return t('agent.quotaAccountStatusWarning')
+    case 'exhausted': return t('agent.quotaAccountStatusExhausted')
+    case 'disabled': return t('agent.quotaAccountStatusDisabled')
+    case 'error': return t('agent.quotaAccountStatusError')
+    default: return status
+  }
+}
+
+function formatPctNumber(val) {
+  const n = Number(val)
+  if (!Number.isFinite(n)) return '0'
+  const rounded = Math.round(n * 10) / 10
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+}
+
+function clampBarWidth(val) {
+  const n = Number(val)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return Math.min(100, Math.max(2, n))
+}
+
+function usageLevelClass(win) {
+  if (!win || win.unavailable) return 'is-muted'
+  const pct = Number(win.usedPercent || 0)
+  if (pct >= 95) return 'is-danger'
+  if (pct >= 80) return 'is-warning'
+  return 'is-normal'
+}
+
+function hasExplicitPoints(win) {
+  return (win?.valueUnit === 'points' || win?.valueUnit === 'calls')
+    && win.limitValue != null
+    && win.limitValue > 0
+    && win.usedValue != null
+}
+
+function formatExplicitPoints(win) {
+  return t('agent.quotaPointsDetail', {
+    used: formatNumberLocale(win.usedValue),
+    limit: formatNumberLocale(win.limitValue),
+  })
+}
+
+function pointsPillClass(win) {
+  if (!win) return ''
+  if (Number(win.usedValue) >= Number(win.limitValue) || Number(win.usedPercent) >= 95) return 'is-danger'
+  if (Number(win.usedPercent) >= 80) return 'is-warning'
+  return ''
+}
+
+function formatWindowTitle(win) {
+  const baseKey = win.windowType === 'five_hour'
+    ? 'agent.quotaWindow5h'
+    : (win.windowType === 'weekly_limit'
+      ? (win.cycleKind === '7d' ? 'agent.quotaWindow7d' : 'agent.quotaWindowWeekly')
+      : (win.windowType === 'monthly' ? 'agent.quotaWindowMonthly' : ''))
+  const baseLabel = baseKey ? t(baseKey) : ''
+  if (win.label && baseLabel && !win.label.includes(baseLabel)) {
+    return `${baseLabel} · ${win.label}`
+  }
+  return win.label || baseLabel || win.id
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0')
+}
+
+function formatShortDate(iso) {
+  const d = new Date(iso)
+  if (!iso || Number.isNaN(d.getTime())) return ''
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+function formatWindowReset(win) {
+  if (win.unavailable) return t('agent.quotaWindowUnavailable')
+  if (win.inactive && !win.resetsAt) return t('agent.quotaInactiveWindow')
+  if (!win.resetsAt) return ''
+  const target = new Date(win.resetsAt)
+  if (Number.isNaN(target.getTime())) return ''
+  const diffMs = target.getTime() - Date.now()
+  if (diffMs > 0 && diffMs <= 24 * 3600 * 1000) {
+    const totalMin = Math.max(1, Math.round(diffMs / 60000))
+    const h = Math.floor(totalMin / 60)
+    const m = totalMin % 60
+    const span = h > 0 ? (m > 0 ? `${h}h ${m}m` : `${h}h`) : `${m}m`
+    return `${t('agent.quotaResetsIn', { time: span })} (${pad2(target.getHours())}:${pad2(target.getMinutes())})`
+  }
+  return t('agent.quotaResetsAt', { time: formatShortDate(win.resetsAt) })
+}
+
+function formatNumberLocale(num) {
+  const n = Number(num)
+  if (!Number.isFinite(n)) return ''
+  return n.toLocaleString()
+}
+
+function formatWindowRightHint(win) {
+  if (win.remainingPercent != null) {
+    return t('agent.quotaRemainingHint', { pct: formatPctNumber(win.remainingPercent) })
+  }
+  return ''
+}
+
+function formatResetCardLabel(card) {
+  if (card.id === 'five_hour') return t('agent.quotaResetCard5h')
+  if (card.id === 'weekly_limit') return t('agent.quotaResetCardWeek')
+  return card.label || t('agent.quotaResetCardsTitle')
+}
+
+function formatResetCardCount(count) {
+  if (count === null || count === undefined) return '—'
+  return t('agent.quotaResetCardCount', { count })
+}
+
+function isCardUsable(card) {
+  if (!card) return false
+  if (card.claimable === false) return false
+  return card.availableCount == null || Number(card.availableCount) > 0
+}
+
+function formatCardScopes(card) {
+  const scopes = Array.isArray(card?.scopes) ? card.scopes : []
+  if (!scopes.length) return ''
+  const labels = scopes.map((raw) => {
+    const s = String(raw || '').toLowerCase()
+    if (s.includes('week')) return t('agent.quotaScopeWeekly')
+    if (s.includes('5h') || s.includes('hour')) return t('agent.quotaScope5h')
+    return raw
+  })
+  return [...new Set(labels)].join(' · ')
+}
+
+function formatCurrencyAmount(currency, rawAmount) {
+  const curr = String(currency || '').toUpperCase()
+  const num = Number(rawAmount)
+  const formatted = Number.isFinite(num)
+    ? (curr === 'POINTS' ? Math.round(num).toLocaleString() : num.toFixed(2))
+    : String(rawAmount || '0')
+  if (curr === 'POINTS') return t('agent.quotaPointsUnit', { amount: formatted })
+  if (curr === 'CNY') return `¥${formatted}`
+  if (curr === 'USD') return `$${formatted}`
+  return `${formatted} ${currency || ''}`.trim()
+}
+
+function formatBalanceMain(item) {
+  if (item?.unlimited) return t('agent.quotaUnlimitedPoints')
+  return formatCurrencyAmount(item?.currency, item?.totalBalance)
+}
+
+function formatToppedUpLabel(item) {
+  const amount = formatCurrencyAmount(item?.currency, item?.toppedUpBalance)
+  if (item?.subKind === 'moonshot') return t('agent.quotaBalanceCash', { amount })
+  return t('agent.quotaBalanceToppedUp', { amount })
+}
+
+function formatGrantedLabel(item) {
+  const amount = formatCurrencyAmount(item?.currency, item?.grantedBalance)
+  if (item?.subKind === 'moonshot') return t('agent.quotaBalanceVoucher', { amount })
+  return t('agent.quotaBalanceGranted', { amount })
+}
+
+function formatFailureMessage(snap) {
+  switch (snap?.reason) {
+    case 'not_configured': return t('agent.quotaNotConfigured')
+    case 'not_logged_in': return t('agent.quotaNotLoggedIn')
+    case 'internal_proxy_admin_only': return t('agent.quotaInternalProxyHint')
+    case 'workbuddy_account_unsupported': return t('agent.quotaWorkbuddyAccountHint')
+    case 'auth_or_plan_mismatch': return t('agent.quotaAuthOrPlanMismatch')
+    case 'rate_limited': return t('agent.quotaRateLimited')
+    case 'network_error': return t('agent.quotaNetworkError')
+    case 'parse_error': return t('agent.quotaParseError')
+    default: return t('agent.quotaUnsupportedChannel')
+  }
+}
+</script>
+
+<style scoped>
+.quota-popover-layer { position: static; }
+.quota-popover-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: transparent;
+}
+.quota-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 56;
+  width: 332px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 12px 12px;
+  background: var(--cc-bg-elevated);
+  color: var(--cc-text);
+  border: 1px solid var(--cc-border-strong);
+  border-radius: 9px;
+  box-shadow: 0 8px 24px var(--cc-shadow);
+  outline: none;
+}
+.qp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--cc-border-light);
+}
+.qp-header-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.qp-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cc-text);
+  white-space: nowrap;
+}
+.qp-channel-tag {
+  font-size: 10.5px;
+  color: var(--cc-text-secondary);
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border-light);
+  border-radius: 4px;
+  padding: 1px 5px;
+  max-width: 118px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qp-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.qp-updated {
+  font-size: 10.5px;
+  color: var(--cc-text-dim);
+  white-space: nowrap;
+}
+.qp-icon-btn,
+.qp-close {
+  border: none;
+  background: transparent;
+  color: var(--cc-text-muted);
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+.qp-close {
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 3px;
+}
+.qp-icon-btn:hover:not(:disabled),
+.qp-close:hover {
+  color: var(--cc-text);
+  background: var(--cc-bg-secondary);
+}
+.qp-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.qp-refresh-icon.spinning {
+  animation: qp-spin 0.85s linear infinite;
+}
+@keyframes qp-spin {
+  to { transform: rotate(360deg); }
+}
+
+.qp-plan-banner {
+  margin-top: 8px;
+  padding: 6px 8px;
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border-light);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.qp-plan-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.qp-plan-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cc-text);
+}
+.qp-plan-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.qp-plan-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--cc-primary);
+  color: var(--cc-btn-primary-text, #fff);
+  letter-spacing: 0.2px;
+}
+.qp-plan-badge.tier--ultra {
+  background: #7c3aed;
+  color: #fff;
+}
+.qp-plan-badge.tier--max {
+  background: #d97706;
+  color: #fff;
+}
+.qp-plan-badge.tier--standard {
+  background: var(--cc-bg-tertiary);
+  color: var(--cc-text-secondary);
+  border: 1px solid var(--cc-border-strong);
+}
+
+.qp-status-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--cc-border-light);
+  background: var(--cc-bg-elevated);
+  color: var(--cc-text-secondary);
+}
+.qp-status-pill.status--active {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.35);
+}
+.qp-status-pill.status--warning {
+  color: #d97706;
+  border-color: rgba(217, 119, 6, 0.35);
+}
+.qp-status-pill.status--exhausted,
+.qp-status-pill.status--error {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.35);
+}
+
+.qp-plan-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.qp-plan-sub {
+  font-size: 11px;
+  color: var(--cc-text-dim);
+}
+.qp-pool-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.qp-pool-pill,
+.qp-stale-pill {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--cc-bg-elevated);
+  border: 1px solid var(--cc-border-light);
+  color: var(--cc-text-secondary);
+}
+.qp-stale-pill {
+  color: #d97706;
+}
+.qp-plan-warning {
+  font-size: 10.5px;
+  color: #d97706;
+  line-height: 1.35;
+}
+
+.qp-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 4px 8px;
+  font-size: 12px;
+  color: var(--cc-text-secondary);
+}
+.qp-spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid var(--cc-border-strong);
+  border-top-color: var(--cc-primary);
+  animation: qp-spin 0.8s linear infinite;
+}
+
+.qp-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 9px;
+}
+
+/* 模型分组池（Antigravity / MindCraft Internal Pool） */
+.qp-group-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qp-group-section + .qp-group-section {
+  padding-top: 7px;
+  border-top: 1px dashed var(--cc-border-light);
+}
+.qp-group-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.qp-group-section-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--cc-text-dim);
+  letter-spacing: 0.2px;
+}
+.qp-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.qp-model-group {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.qp-model-group.unavailable {
+  opacity: 0.72;
+}
+.qp-model-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.qp-model-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cc-text);
+}
+.qp-model-count {
+  font-size: 10px;
+  color: var(--cc-text-dim);
+  background: var(--cc-bg-elevated);
+  border: 1px solid var(--cc-border-light);
+  border-radius: 4px;
+  padding: 0 4px;
+  cursor: help;
+}
+
+/* 常规与智谱点数窗口 */
+.qp-window {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.qp-window.unavailable {
+  opacity: 0.72;
+}
+.qp-window-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.qp-window-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--cc-text-secondary);
+}
+.qp-window-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.qp-points-pill {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border-light);
+  color: var(--cc-text-secondary);
+}
+.qp-points-pill.is-warning {
+  color: #d97706;
+  border-color: rgba(217, 119, 6, 0.35);
+}
+.qp-points-pill.is-danger {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.35);
+}
+.qp-window-pct {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cc-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.qp-window-pct.is-warning { color: #d97706; }
+.qp-window-pct.is-danger { color: #dc2626; }
+.qp-window-pct.is-muted { color: var(--cc-text-dim); font-weight: 400; }
+
+.qp-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border-light);
+  overflow: hidden;
+}
+.qp-model-group .qp-progress-track {
+  background: var(--cc-bg-elevated);
+}
+.qp-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--cc-primary);
+  transition: width 0.22s ease;
+}
+.qp-progress-fill.is-warning { background: #d97706; }
+.qp-progress-fill.is-danger { background: #dc2626; }
+
+.qp-window-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--cc-text-dim);
+}
+.qp-reset-text.is-inactive {
+  color: var(--cc-text-secondary);
+}
+.qp-points-text {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.qp-summary-box {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--cc-text-secondary);
+  background: var(--cc-bg-secondary);
+  border-radius: 6px;
+  padding: 7px 8px;
+}
+
+/* 智谱重置卡库存 & Antigravity Banked Resets */
+.qp-extra-section {
+  padding-top: 8px;
+  border-top: 1px solid var(--cc-border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qp-extra-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.qp-extra-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cc-text-secondary);
+}
+.qp-last-reset {
+  font-size: 10px;
+  color: var(--cc-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.qp-inventory-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.qp-inventory-card {
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.qp-inventory-card.has-stock {
+  border-color: var(--cc-border-strong);
+}
+.qp-inventory-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--cc-text-secondary);
+}
+
+.qp-banked-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.qp-banked-card {
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.qp-banked-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+.qp-banked-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.qp-claim-pill {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--cc-border-light);
+}
+.qp-claim-pill.is-ready {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.35);
+}
+.qp-claim-pill.is-off {
+  color: var(--cc-text-dim);
+}
+.qp-banked-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--cc-text-dim);
+}
+.qp-reset-count {
+  color: var(--cc-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.qp-reset-exp,
+.qp-extra-empty {
+  font-size: 10px;
+  color: var(--cc-text-dim);
+}
+
+/* Kimi 专属加油包钱包区块 */
+.qp-wallet-card {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border-light);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.qp-wallet-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.qp-wallet-status {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--cc-border-light);
+}
+.qp-wallet-status.is-enabled {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.35);
+  background: var(--cc-bg-elevated);
+}
+.qp-wallet-status.is-disabled {
+  color: var(--cc-text-dim);
+  background: var(--cc-bg-elevated);
+}
+.qp-wallet-balance {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cc-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* DeepSeek / Moonshot 按量付费现金账单大数字卡片 */
+.qp-bill-card {
+  padding: 10px 11px;
+  border-radius: 8px;
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.qp-bill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.qp-balance-label {
+  font-size: 11px;
+  color: var(--cc-text-dim);
+}
+.qp-bill-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--cc-border-light);
+  background: var(--cc-bg-elevated);
+}
+.qp-bill-tag.is-ok {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.35);
+}
+.qp-bill-tag.is-low {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.35);
+}
+.qp-bill-hero {
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 700;
+  color: var(--cc-text);
+  font-variant-numeric: tabular-nums;
+}
+.qp-bill-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+.qp-bill-pill {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--cc-bg-elevated);
+  border: 1px solid var(--cc-border-light);
+  color: var(--cc-text-secondary);
+}
+
+.qp-notice {
+  margin-top: 9px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qp-notice-text {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--cc-text-secondary);
+}
+.qp-notice-detail {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--cc-text-dim);
+  word-break: break-word;
+}
+.qp-settings-btn {
+  align-self: flex-start;
+  border: 1px solid var(--cc-border-strong);
+  background: var(--cc-bg-elevated);
+  color: var(--cc-primary);
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.qp-settings-btn:hover {
+  background: var(--cc-bg-tertiary);
+}
+</style>

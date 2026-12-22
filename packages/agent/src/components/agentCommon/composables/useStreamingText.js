@@ -25,39 +25,69 @@ const DEFAULT_MIN_INTERVAL = 50
  */
 export function useStreamingText(textGetter, { minInterval = DEFAULT_MIN_INTERVAL } = {}) {
   const displayText = ref(textGetter())
+  const isStreaming = ref(false)
   let timer = null
+  let settleTimer = null
 
-  function flush() {
+  function resolveEffectiveInterval(len) {
+    if (len > 16000) return Math.max(minInterval, 140)
+    if (len > 4000) return Math.max(minInterval, 90)
+    return minInterval
+  }
+
+  function clearTimers() {
     if (timer) {
       clearTimeout(timer)
       timer = null
     }
+    if (settleTimer) {
+      clearTimeout(settleTimer)
+      settleTimer = null
+    }
+  }
+
+  function scheduleSettle(delay) {
+    if (settleTimer) clearTimeout(settleTimer)
+    settleTimer = setTimeout(() => {
+      settleTimer = null
+      if (!timer) isStreaming.value = false
+    }, Math.max(delay, 80))
+  }
+
+  function flush() {
+    clearTimers()
+    isStreaming.value = false
     displayText.value = textGetter()
   }
 
   const unwatch = watch(
     textGetter,
     (newText, oldText) => {
-      // 非 streaming append（新消息加载/切换）→ 立即显示
-      if (oldText && !newText.startsWith(oldText)) {
+      // 非 streaming append（新消息加载/切换/清空）→ 立即显示并退出流式态
+      if (!newText || (oldText && !newText.startsWith(oldText))) {
         flush()
         return
       }
-      // streaming append → 节流
+      if (newText === oldText) return
+      isStreaming.value = true
+      const interval = resolveEffectiveInterval(newText.length)
+      // streaming append → 自适应节流（长消息自动降频，流停止后 settle 回完整高亮）
       if (!timer) {
         timer = setTimeout(() => {
-          displayText.value = textGetter()
           timer = null
-        }, minInterval)
+          const latest = textGetter()
+          displayText.value = latest
+          scheduleSettle(resolveEffectiveInterval((latest || '').length))
+        }, interval)
       }
     },
     { flush: 'sync' }
   )
 
   onBeforeUnmount(() => {
-    clearTimeout(timer)
+    clearTimers()
     unwatch?.()
   })
 
-  return { displayText, flush }
+  return { displayText, isStreaming, flush }
 }

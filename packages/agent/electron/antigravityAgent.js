@@ -6,6 +6,7 @@ const crypto = require('crypto')
 const { ipcMain, BrowserWindow, session, shell } = require('electron')
 const { t: lt } = require('./localeHelper')
 const { getFullEnv } = require('./shared/shellPathHelper')
+const { trackDedup } = require('./shared/localDerivedCache')
 const { registerCliEnvironmentIpc } = require('./shared/cliEnvironmentIpc')
 const { createConversationLog } = require('./shared/conversationLog')
 const { getMindCraftUserDataDir } = require('./userDataPath')
@@ -34,11 +35,21 @@ const { createAntigravityPanelStateStore } = require('./antigravity/panelState')
 const { ANTIGRAVITY_CHANNELS } = require('./antigravity/channels')
 const { defaultAntigravityRuntimeConfig } = require('./antigravity/runtimeConfig')
 const { normalizeAntigravityRunMode } = require('./db/providerStorage/antigravityShape')
-const { ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL } = require('./antigravity/sessionModels')
+const {
+  ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL,
+  BRIDGED_CLAUDE_CARRIER_MODEL,
+  antigravityEndpointKind,
+  clampBridgedClaudeEffort,
+  isBridgedClaudeModelId,
+  normalizeAntigravityEndpointModels,
+  parseBridgedClaudeModel,
+  shouldEnableClaudeRelayProxy,
+} = require('./antigravity/sessionModels')
 const { maskSecret } = require('./antigravity/secretMask')
 const { fetchAntigravityLatestVersion, installAntigravityCli, installFailureReason } = require('./antigravity/release')
 const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers')
 const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe')
+const { createChannelQuotaService } = require('./shared/channelQuota')
 const { createAntigravityLoginHost } = require('./antigravity/loginHost')
 const { createAntigravityAuthWindowOpener } = require('./antigravity/authWindow')
 const { omitEnvironmentKeys } = require('./shared/envCredentials')
@@ -73,7 +84,7 @@ function safeSend(sender, channel, payload) {
 function broadcastToAllWindows(channel, payload) {
   try {
     for (const window of BrowserWindow?.getAllWindows() || []) {
-      if (!window.isDestroyed?.()) safeSend(window.webContents, channel, payload)
+      if (!window.isDestroyed?.() && !window.__mindcraftAuxiliaryWindow) safeSend(window.webContents, channel, payload)
     }
   } catch (_) {}
 }
@@ -147,15 +158,77 @@ function createAntigravityAgent({
   const replayFingerprints = new Map()
   const logs = new Map()
 
+  const READINESS_CACHE_TTL_MS = 30000
+  const READINESS_CACHE_MAX = 16
+  const READINESS_DEDUP_TIMEOUT_MS = 15000
+  const SCAN_CACHE_TTL_MS = 5000
+  const SCAN_CACHE_MAX = 32
+  const SCAN_DEDUP_TIMEOUT_MS = 30000
+  const readinessCache = new Map()
+  const pendingReadiness = new Map()
+  const scanRawCache = new Map()
+  const pendingScans = new Map()
+
+  function normalizeScanCacheKey(cwd = '') {
+    const resolved = path.resolve(cwd || process.cwd())
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  }
+
+  function buildReadinessCacheKey(executablePath, runtime = {}) {
+    const rawKey = String(runtime?.apiKey || '').trim()
+    const keyDigest = rawKey
+      ? crypto.createHash('sha256').update(rawKey).digest('hex').slice(0, 16)
+      : ''
+    return [
+      String(executablePath || ''),
+      String(runtime?.authMode || ''),
+      String(runtime?.providerId || ''),
+      String(runtime?.baseUrl || ''),
+      keyDigest,
+    ].join('\u0000')
+  }
+
+  function invalidateScanCache(cwd = '') {
+    if (!cwd) {
+      scanRawCache.clear()
+      pendingScans.clear()
+      return
+    }
+    const key = normalizeScanCacheKey(cwd)
+    scanRawCache.delete(key)
+    pendingScans.delete(key)
+  }
+
+  function invalidateReadinessCache() {
+    readinessCache.clear()
+    pendingReadiness.clear()
+  }
+
+  function invalidateRuntimeCaches() {
+    invalidateReadinessCache()
+    invalidateScanCache()
+  }
+
   function rememberSessionSelection(chatKey, patch = {}) {
     const key = String(chatKey || '').trim()
     if (!key) return
     const previous = sessionSelections.get(key) || { model: '', thoughtLevel: '' }
-    const model = patch.model !== undefined ? String(patch.model || '').trim() : previous.model
-    const thoughtLevel = patch.thoughtLevel !== undefined ? String(patch.thoughtLevel || '').trim() : previous.thoughtLevel
+    const rawModel = patch.model !== undefined ? String(patch.model || '').trim() : previous.model
+    const parsedModel = parseBridgedClaudeModel(rawModel)
+    const model = parsedModel ? parsedModel.baseModel : rawModel
+    let thoughtLevel = patch.thoughtLevel !== undefined ? String(patch.thoughtLevel || '').trim() : ''
+    if (!thoughtLevel && patch.thoughtLevel === undefined) {
+      thoughtLevel = (parsedModel?.suffixEffort && !previous.thoughtLevel)
+        ? parsedModel.suffixEffort
+        : previous.thoughtLevel
+    }
+    const effectiveModel = model || previous.model || ''
+    if (thoughtLevel && isBridgedClaudeModelId(effectiveModel)) {
+      thoughtLevel = clampBridgedClaudeEffort(thoughtLevel, '')
+    }
     if (!model && !thoughtLevel) return
     sessionSelections.set(key, {
-      model: model || previous.model || '',
+      model: effectiveModel,
       thoughtLevel: thoughtLevel || previous.thoughtLevel || '',
     })
   }
@@ -430,6 +503,39 @@ function createAntigravityAgent({
     return authWindowOpener
   }
 
+  async function resolveCachedReadiness(executablePath, runtime) {
+    const cacheKey = buildReadinessCacheKey(executablePath, runtime)
+    const now = Date.now()
+    const cached = readinessCache.get(cacheKey)
+    if (cached) {
+      if (cached.expiresAt > now) return { ...cached.value }
+      readinessCache.delete(cacheKey)
+    }
+    const inflight = pendingReadiness.get(cacheKey)
+    if (inflight) {
+      const result = await inflight
+      return result ? { ...result } : result
+    }
+    const task = Promise.resolve().then(() => checkReadiness({
+      executablePath,
+      ...runtime,
+      env: runtime.authMode === 'account' ? accountEnvironment() : getFullEnvImpl(),
+    })).then((result) => {
+      if (result?.ready === true) {
+        if (readinessCache.size >= READINESS_CACHE_MAX && !readinessCache.has(cacheKey)) {
+          readinessCache.delete(readinessCache.keys().next().value)
+        }
+        readinessCache.set(cacheKey, {
+          value: { ...result },
+          expiresAt: Date.now() + READINESS_CACHE_TTL_MS,
+        })
+      }
+      return result
+    })
+    const result = await trackDedup(pendingReadiness, cacheKey, task, READINESS_DEDUP_TIMEOUT_MS)
+    return result ? { ...result } : result
+  }
+
   async function prepareRuntime() {
     const executablePath = await findExecutable()
     if (!executablePath) throw Object.assign(new Error('Antigravity CLI (agy) was not found'), { code: 'AGY_CLI_NOT_FOUND' })
@@ -438,7 +544,7 @@ function createAntigravityAgent({
       throw Object.assign(new Error(`Antigravity CLI is incompatible; missing: ${(capability.missing || []).join(', ')}`), { code: 'AGY_CLI_INCOMPATIBLE' })
     }
     const runtime = await runtimeConfig.readRequestRuntime()
-    const readiness = await checkReadiness({ executablePath, ...runtime, env: runtime.authMode === 'account' ? accountEnvironment() : getFullEnvImpl() })
+    const readiness = await resolveCachedReadiness(executablePath, runtime)
     if (!readiness.ready) {
       // 没有启用中的渠道：真实原因不是“Key 没填”，直接给出可以照着做的说明。
       const message = readiness.reason === 'no_active_channel'
@@ -464,6 +570,7 @@ function createAntigravityAgent({
     run.finalizing = false
     run.streamClosed = true
     run.transport = null
+    invalidateScanCache(run.cwd)
     if (run.doneSent) return
     run.doneSent = true
     const cliSessionId = bindings.get(run.chatKey) || run.cliSessionId || ''
@@ -486,9 +593,16 @@ function createAntigravityAgent({
       const mcpServers = await orchestratorMcpServersForRun(run)
       run.orchestrationMcpInjected = Array.isArray(mcpServers) && mcpServers.some(server => isOrchestratorMcpServerName(server?.name))
       run.orchestrationAllowWrite = orchestrationAllowsWrite(run._orchestration)
+      const effectiveRuntime = (
+        prepared.runtime?.authMode !== 'account'
+        && antigravityEndpointKind(prepared.runtime?.baseUrl) !== 'official'
+        && isBridgedClaudeModelId(run.requestedModel || run.model)
+      )
+        ? { ...prepared.runtime, enableClaudeRelay: true }
+        : prepared.runtime
       const transport = manager.acquire(run.chatKey, {
         executablePath: prepared.executablePath,
-        runtime: prepared.runtime,
+        runtime: effectiveRuntime,
         env: getFullEnvImpl(),
         mcpServers,
         onPermissionRequest: request => handlePermissionRequest(run.chatKey, request),
@@ -518,6 +632,7 @@ function createAntigravityAgent({
       if (runs.get(run.chatKey) !== run) return
       run.cliSessionId = started.sessionId
       bindings.set(run.chatKey, started.sessionId)
+      invalidateScanCache(run.cwd)
       await bindLockedSessionTitle(run)
       // 聊天回合用容忍模式：渠道或会话里记着的模型 / 思考档位 / 模式不在这次会话的可选清单里时
       //（例如 CLI 升级后清单变了），不再整轮拒绝，而是沿用会话当前值继续，并在下面给出可见提示。
@@ -535,7 +650,17 @@ function createAntigravityAgent({
         || capabilities.models?.currentModelId
         || ''
       const liveThought = capabilities.configOptions?.find(option => option.id === 'thought_level')?.currentValue || ''
-      run.model = liveModel || run.model
+      const requestedBridged = (
+        !modelRejected
+        && (shouldEnableClaudeRelayProxy(effectiveRuntime) || Array.isArray(capabilities.bridgedClaudeModels))
+      )
+        ? parseBridgedClaudeModel(run.requestedModel || run.model)
+        : null
+      if (requestedBridged && (!liveModel || liveModel === BRIDGED_CLAUDE_CARRIER_MODEL || liveModel === requestedBridged.baseModel)) {
+        run.model = requestedBridged.baseModel
+      } else {
+        run.model = liveModel || run.model
+      }
       rememberSessionSelection(run.chatKey, {
         model: (!modelRejected && run.requestedModel) ? run.requestedModel : (sessionSelections.get(run.chatKey)?.model || run.model || ''),
         thoughtLevel: (!thoughtRejected && run.thoughtLevel)
@@ -548,6 +673,7 @@ function createAntigravityAgent({
         models: capabilities.models || null,
         modes: capabilities.modes || null,
         configOptions: capabilities.configOptions || [],
+        ...(Array.isArray(capabilities.bridgedClaudeModels) ? { bridgedClaudeModels: capabilities.bridgedClaudeModels } : {}),
         agentCapabilities: capabilities.agentCapabilities || null,
         // CLI 报告的 `/` 命令清单；之后若有更新，仍经 capabilities 系统消息送达。
         availableCommands: capabilities.availableCommands || [],
@@ -673,6 +799,18 @@ function createAntigravityAgent({
       run.model = chosenModel || prepared.runtime.model || ''
       if (!run.requestedModel) run.requestedModel = run.model
       run.thoughtLevel = chosenThoughtLevel || prepared.runtime.thoughtLevel || ''
+      if (shouldEnableClaudeRelayProxy({ ...prepared.runtime, model: run.model })) {
+        const parsedBridged = parseBridgedClaudeModel(run.model)
+        if (parsedBridged) {
+          run.model = parsedBridged.baseModel
+          run.requestedModel = parsedBridged.baseModel
+          if (run.thoughtLevel) {
+            run.thoughtLevel = clampBridgedClaudeEffort(run.thoughtLevel, '')
+          } else if (parsedBridged.suffixEffort) {
+            run.thoughtLevel = clampBridgedClaudeEffort(parsedBridged.suffixEffort, '')
+          }
+        }
+      }
       run.runMode = normalizeAntigravityRunMode(run.runMode || prepared.runtime.runMode)
       // auto 是宿主权限策略：ACP 仍映射 accept-edits，但这轮所有 ACP 权限请求由宿主直接允许。
       run.permissionPolicy = payload.permissionPolicy
@@ -685,6 +823,7 @@ function createAntigravityAgent({
       await finalizeRun(run, 'aborted')
       return { accepted: true, runId: run.runId, aborted: true }
     }
+    invalidateScanCache(run.cwd)
     executeRun(run, prepared).catch(() => {}) // executeRun 自身统一收尾；这里只防意外逃逸成未处理拒绝。
     return { accepted: true, runId: run.runId }
   }
@@ -716,8 +855,38 @@ function createAntigravityAgent({
 
   // —— P3 编排 dep：复用同一份 ACP 就绪判定、transport 与 run 生命周期 ——
 
+  async function fetchRawAcpSessions(cwd) {
+    const resolvedCwd = path.resolve(cwd || process.cwd())
+    const scanKey = normalizeScanCacheKey(resolvedCwd)
+    const now = Date.now()
+    const cached = scanRawCache.get(scanKey)
+    if (cached) {
+      if (cached.expiresAt > now) return cached.sessions.map(item => ({ ...item }))
+      scanRawCache.delete(scanKey)
+    }
+    const inflight = pendingScans.get(scanKey)
+    if (inflight) {
+      const list = await inflight
+      return Array.isArray(list) ? list.map(item => ({ ...item })) : []
+    }
+    const task = withEphemeralTransport(resolvedCwd, '', transport => transport.listSessions(cwd))
+      .then((list) => {
+        const normalized = Array.isArray(list) ? list.map(item => ({ ...item })) : []
+        if (scanRawCache.size >= SCAN_CACHE_MAX && !scanRawCache.has(scanKey)) {
+          scanRawCache.delete(scanRawCache.keys().next().value)
+        }
+        scanRawCache.set(scanKey, {
+          sessions: normalized,
+          expiresAt: Date.now() + SCAN_CACHE_TTL_MS,
+        })
+        return normalized
+      })
+    const list = await trackDedup(pendingScans, scanKey, task, SCAN_DEDUP_TIMEOUT_MS)
+    return Array.isArray(list) ? list.map(item => ({ ...item })) : []
+  }
+
   async function scanProjectSessions(cwd) {
-    const sessions = await withEphemeralTransport(path.resolve(cwd || process.cwd()), '', transport => transport.listSessions(cwd))
+    const sessions = await fetchRawAcpSessions(cwd)
     const recordsByCliId = new Map()
     const recordsByChatKey = new Map()
     try {
@@ -772,7 +941,7 @@ function createAntigravityAgent({
   function getPreferredOrchestratorSender() {
     try {
       const { BrowserWindow } = require('electron')
-      const win = BrowserWindow.getAllWindows().find(item => !item.isDestroyed())
+      const win = BrowserWindow.getAllWindows().find(item => !item.isDestroyed() && !item.__mindcraftAuxiliaryWindow)
       return win ? win.webContents : undefined
     } catch (_) {
       return undefined
@@ -937,6 +1106,7 @@ function createAntigravityAgent({
     // 路径上方已严格限定为 brain/<id>/.system_generated/logs/transcript_full.jsonl，
     // 因此只补删这一已验证的官方会话目录，不触其它会话或全局摘要库。
     fs.rmSync(path.join(getAntigravityBrainRoot(), cliSessionId), { recursive: true, force: true })
+    invalidateScanCache()
     const { deleteSessionRecordsByProvider } = require('./sessionRegistry')
     deleteSessionRecordsByProvider({ agent: 'antigravity', filePath: String(filePath || ''), cliSessionId }, { userDataDir: userDataDir() })
     if (db) {
@@ -992,6 +1162,7 @@ function createAntigravityAgent({
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SET_EXECUTABLE_PATH, (_, executable) => {
       runtimeConfig.conf.set('antigravityExecutablePath', String(executable || '').trim())
       clearGlobalAntigravityPathCache()
+      invalidateRuntimeCaches()
       return { ok: true }
     })
     /**
@@ -1025,6 +1196,7 @@ function createAntigravityAgent({
         })
         outcome = 'success'
         clearGlobalAntigravityPathCache()
+        invalidateRuntimeCaches()
         return result
       } catch (error) {
         const reason = installFailureReason(error)
@@ -1059,6 +1231,7 @@ function createAntigravityAgent({
         : { ok: false, error: lt('antigravity.deleteFailed') }
     })
     async function refreshRuntimeConfiguration() {
+      invalidateRuntimeCaches()
       const runtime = await runtimeConfig.readRequestRuntime()
       const executablePath = await findExecutable()
       manager.unblockConfiguration({ executablePath, runtime })
@@ -1076,7 +1249,48 @@ function createAntigravityAgent({
         ? await runtimeConfig.readPayload().catch(() => null)
         : null
       const target = resolveProbeTarget(payload, stored?.providers || [])
-      return probeChannel({ kind: 'antigravity', url: target.url, key: target.key })
+      const result = await probeChannel({ kind: 'antigravity', url: target.url, key: target.key })
+      if (result?.ok && Array.isArray(result.models)) {
+        return { ...result, models: normalizeAntigravityEndpointModels(result.models, target.url) }
+      }
+      return result
+    })
+    const antigravityQuotaService = createChannelQuotaService({ execFileImpl })
+    targetIpcMain.handle(ANTIGRAVITY_CHANNELS.QUERY_QUOTA, async (_, payload = {}) => {
+      const runtime = await runtimeConfig.readRequestRuntime()
+      const model = String(payload?.model || runtime?.model || '').trim()
+      const authMode = runtime.authMode === 'account' ? 'account' : 'apiKey'
+      if (authMode === 'account') {
+        const executablePath = await findExecutable()
+        const env = accountEnvironment()
+        const status = executablePath
+          ? await probeLoginStatusImpl(executablePath, { env }).catch(() => ({ loggedIn: false, account: '' }))
+          : { loggedIn: false, account: '' }
+        return antigravityQuotaService.queryQuota({
+          provider: 'antigravity',
+          authMode: 'account',
+          executablePath: executablePath || '',
+          accountLoggedIn: Boolean(status?.loggedIn),
+          accountName: String(status?.account || ''),
+          model,
+          env,
+          force: Boolean(payload?.force),
+        })
+      }
+      const stored = typeof runtimeConfig.readPayload === 'function'
+        ? await runtimeConfig.readPayload().catch(() => null)
+        : null
+      const active = stored?.providers?.[stored.activeIdx] || null
+      return antigravityQuotaService.queryQuota({
+        provider: 'antigravity',
+        authMode: 'apiKey',
+        channelId: active?.id || runtime.providerId || '',
+        channelName: active?.name || '',
+        baseUrl: active?.url || runtime.configuredBaseUrl || runtime.baseUrl || '',
+        apiKey: runtime.apiKey || '',
+        model,
+        force: Boolean(payload?.force),
+      })
     })
     if (typeof runtimeConfig.readPayload === 'function' && typeof runtimeConfig.writeProviders === 'function') {
       registerProviderChannelHandlers({
@@ -1084,7 +1298,10 @@ function createAntigravityAgent({
         channels: ANTIGRAVITY_CHANNELS,
         readPayload: runtimeConfig.readPayload,
         writePayload: runtimeConfig.writeProviders,
-        onChanged: refreshRuntimeConfiguration,
+        onChanged: async (info) => {
+          antigravityQuotaService.invalidateProvider('antigravity')
+          await refreshRuntimeConfiguration(info)
+        },
         getAuthMode: () => runtimeConfig.ensureAuthMode?.() || runtimeConfig.readAuthMode?.() || 'apiKey',
         setAuthMode: mode => runtimeConfig.writeAuthMode(mode),
       })
@@ -1150,6 +1367,7 @@ function createAntigravityAgent({
       if (!loginHostInstance) return { ok: false, reason: 'not_running' }
       const result = loginHostInstance.cancel()
       loginHostInstance = null
+      invalidateReadinessCache()
       try { getAuthWindowOpener().closeAntigravityAuthWindow() } catch (_) {}
       return result
     })
@@ -1178,6 +1396,7 @@ function createAntigravityAgent({
       if (!status.loggedIn) return { ok: true, alreadyLoggedOut: true, loggedIn: false }
       const result = await logoutImpl(executablePath, { env: accountEnvironment(), execFileImpl })
       if (result.ok) {
+        antigravityQuotaService.invalidateProvider('antigravity')
         try { getAuthWindowOpener().closeAntigravityAuthWindow() } catch (_) {}
         await refreshRuntimeConfiguration().catch(() => {})
         return { ok: true, loggedIn: false }
@@ -1301,13 +1520,14 @@ function createAntigravityAgent({
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.SAVE_CODE_PANEL_STATE, (_, payload) => {
       syncSelectionsFromPanelState(payload)
-      getPanelStore().writePanelState(payload)
-      return true
+      const store = getPanelStore()
+      return typeof store.writePanelStateAsync === 'function'
+        ? store.writePanelStateAsync(payload)
+        : store.writePanelState(payload)
     })
     targetIpcMain.on(ANTIGRAVITY_CHANNELS.SAVE_CODE_PANEL_STATE_SYNC, (event, payload) => {
       syncSelectionsFromPanelState(payload)
-      getPanelStore().writePanelState(payload)
-      event.returnValue = true
+      event.returnValue = getPanelStore().writePanelState(payload)
     })
   }
 
@@ -1334,6 +1554,7 @@ function createAntigravityAgent({
     lockedTitles.clear()
     sessionSelections.clear()
     replayFingerprints.clear()
+    invalidateRuntimeCaches()
     panelStore = null
   }
 

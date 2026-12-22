@@ -125,7 +125,35 @@ function getChannelGroups() {
   });
 }
 
-const CLAUDE_CHANNELS = createChannelGroup({
+function parseProviderChannelPrefix(channels) {
+  const raw = String(channels.GET_PROVIDERS || '');
+  const sep = raw.includes(':') ? ':' : '-';
+  const providerId = raw.split(sep)[0];
+  if (!providerId) throw new TypeError('GET_PROVIDERS is required to derive provider channels');
+  return { providerId, sep };
+}
+
+function withDerivedChannelKeys(channels, keys) {
+  const { providerId, sep } = parseProviderChannelPrefix(channels);
+  return {
+    ...channels,
+    ...Object.fromEntries(keys.map(key => [key, `${providerId}${sep}${toKebab(key)}`])),
+  };
+}
+
+function createLegacyProviderChannelGroup(channels, { derivedKeys = [], invokeKeys = [] } = {}) {
+  const extended = withDerivedChannelKeys(channels, derivedKeys);
+  const { providerId } = parseProviderChannelPrefix(channels);
+  return createChannelGroup(extended, {
+    bridges: invokeKeys.map(key => ({
+      channel: key,
+      api: `${providerId}${toPascal(toKebab(key))}`,
+      kind: 'invoke',
+    })),
+  });
+}
+
+const CLAUDE_CHANNELS = createLegacyProviderChannelGroup({
   GET_KEY: 'claude-get-key',
   SET_KEY: 'claude-set-key',
   GET_ENABLED: 'claude-get-enabled',
@@ -259,9 +287,12 @@ const CLAUDE_CHANNELS = createChannelGroup({
   // 会话编排：主进程 → 渲染端，程序化发送前确保目标 chat 已在侧栏物化
   ORCHESTRATE_ENSURE_SESSION: 'claude-orchestrate-ensure-session',
   ORCHESTRATE_ACTIVE_PROJECT: 'claude-orchestrate-active-project',
+}, {
+  derivedKeys: ['QUERY_QUOTA'],
+  invokeKeys: ['QUERY_QUOTA'],
 });
 
-const CODEX_CHANNELS = createChannelGroup({
+const CODEX_CHANNELS = createLegacyProviderChannelGroup({
   GET_KEY: 'codex-get-key',
   SET_KEY: 'codex-set-key',
   GET_ENABLED: 'codex-get-enabled',
@@ -390,32 +421,14 @@ const CODEX_CHANNELS = createChannelGroup({
 
   // Directory
   SELECT_DIRECTORY: 'codex-select-directory',
+}, {
+  derivedKeys: ['QUERY_QUOTA'],
+  invokeKeys: ['QUERY_QUOTA'],
 });
 
 // CodeBuddy（腾讯 CodeBuddy CLI）通道。
 // 命名约定：`codebuddy:<verb>-<noun>`（P1 最小闭环 + P2 预留），
 // 语义对齐 CODEX_CHANNELS 同名条目，便于前端按 provider 前缀泛化。
-function withDerivedChannelKeys(channels, keys) {
-  const providerId = String(channels.GET_PROVIDERS || '').split(':')[0];
-  if (!providerId) throw new TypeError('GET_PROVIDERS is required to derive provider channels');
-  return {
-    ...channels,
-    ...Object.fromEntries(keys.map(key => [key, `${providerId}:${toKebab(key)}`])),
-  };
-}
-
-function createLegacyProviderChannelGroup(channels, { derivedKeys = [], invokeKeys = [] } = {}) {
-  const extended = withDerivedChannelKeys(channels, derivedKeys);
-  const providerId = String(channels.GET_PROVIDERS || '').split(':')[0];
-  return createChannelGroup(extended, {
-    bridges: invokeKeys.map(key => ({
-      channel: key,
-      api: `${providerId}${toPascal(toKebab(key))}`,
-      kind: 'invoke',
-    })),
-  });
-}
-
 const CODEBUDDY_CHANNELS = createLegacyProviderChannelGroup({
   // Environment & CLI
   CHECK_ENVIRONMENT: 'codebuddy:check-environment',
@@ -473,8 +486,8 @@ const CODEBUDDY_CHANNELS = createLegacyProviderChannelGroup({
   // 工作区
   SELECT_DIRECTORY: 'codebuddy:select-directory',
 }, {
-  derivedKeys: ['ACTIVATE_PROVIDER', 'GET_AUTH_MODE', 'SET_AUTH_MODE'],
-  invokeKeys: ['GET_PROVIDERS', 'SET_PROVIDERS', 'ACTIVATE_PROVIDER', 'GET_AUTH_MODE', 'SET_AUTH_MODE', 'PROBE_CHANNEL'],
+  derivedKeys: ['ACTIVATE_PROVIDER', 'GET_AUTH_MODE', 'SET_AUTH_MODE', 'QUERY_QUOTA'],
+  invokeKeys: ['GET_PROVIDERS', 'SET_PROVIDERS', 'ACTIVATE_PROVIDER', 'GET_AUTH_MODE', 'SET_AUTH_MODE', 'PROBE_CHANNEL', 'QUERY_QUOTA'],
 });
 
 const CORE_CHANNELS = Object.freeze({
@@ -736,6 +749,11 @@ const CORE_CHANNELS = Object.freeze({
   SAVE_THEME: 'save-theme',
   FLASH_TASKBAR: 'flash-taskbar',
   FOCUS_MAIN_WINDOW: 'focus-main-window',
+  DESKTOP_TOAST_SHOW: 'desktop-toast-show',
+  DESKTOP_TOAST_CLICKED: 'desktop-toast-clicked',
+  DESKTOP_TOAST_ACTION: 'desktop-toast-action',
+  DESKTOP_TOAST_PUSH: 'desktop-toast-push',
+  DESKTOP_TOAST_THEME: 'desktop-toast-theme',
   GET_TEMP_CACHE_STATS: 'get-temp-cache-stats',
   CLEAR_TEMP_CACHE: 'clear-temp-cache',
   OPEN_APP_DATA_DIR: 'open-app-data-dir',

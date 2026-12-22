@@ -9,6 +9,11 @@ const {
   stringValue,
   toOpenAiRuntimeBaseUrl,
 } = require('./ccSwitchCodec');
+const { toAnthropicRuntimeBaseUrl } = require('../../shared/channelProbe');
+
+function isAnthropicCodebuddyApi(value) {
+  return /^anthropic/i.test(String(value || '').trim());
+}
 
 const VALID_PERMISSION_MODES = ['auto', 'readonly'];
 const SHARED_MODEL_FIELDS = ['vendor', 'url', 'apiKey', 'api'];
@@ -86,7 +91,7 @@ function buildCodebuddySettingsConfig(provider = {}, { includeSecrets = true, ap
   const raw = cloneJson(objectValue(provider.settingsConfig));
   const connection = readCodebuddyConnection(provider);
   for (const field of MINDCRAFT_SETTING_FIELDS) delete raw[field];
-  const url = connection.api === 'openai-responses'
+  const url = (connection.api === 'openai-responses' || isAnthropicCodebuddyApi(connection.api))
     ? normalizeCodebuddyUrl(connection.url)
     : normalizeChatCompletionsUrl(connection.url);
   const key = includeSecrets ? connection.key : '';
@@ -179,6 +184,23 @@ function normalizeCodebuddyProviderStorageShape({ config = {}, metadata = {}, pr
  */
 function toCodebuddyRuntime(config = {}) {
   const connection = readCodebuddyConnection(config);
+  if (isAnthropicCodebuddyApi(connection.api)) {
+    const cleanAnthropicBase = normalizeCodebuddyUrl(connection.url)
+      .replace(/\/+$/, '')
+      .replace(/\/messages$/i, '')
+      .replace(/\/+$/, '')
+      .replace(/\/v1$/i, '')
+      .replace(/\/+$/, '');
+    return {
+      apiKey: connection.key,
+      baseUrl: toAnthropicRuntimeBaseUrl(cleanAnthropicBase),
+      model: connection.model,
+      permissionMode: connection.permissionMode,
+      effort: connection.effort,
+      api: connection.api,
+      authMode: 'apiKey',
+    };
+  }
   const baseUrl = toOpenAiRuntimeBaseUrl(connection.url);
   return {
     apiKey: connection.key,
@@ -197,6 +219,7 @@ function toCodebuddyRuntime(config = {}) {
 module.exports = {
   VALID_PERMISSION_MODES,
   buildCodebuddySettingsConfig,
+  isAnthropicCodebuddyApi,
   normalizeCodebuddyPermissionMode,
   normalizeCodebuddyProviderStorageShape,
   normalizeCodebuddyUrl,

@@ -15,6 +15,7 @@ const {
   Tray,
   WebContentsView,
   utilityProcess,
+  screen,
 } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const axios = require("axios");
@@ -26,6 +27,10 @@ const { init: initSettingsFacade, flush: flushSettings, getMisc: getSettingsMisc
 const { persistDb } = require("../packages/agent/electron/db");
 
 const packageJson = require(path.join(app.getAppPath(), 'package.json'));
+const APP_USER_MODEL_ID = (packageJson.build && packageJson.build.appId) || 'com.mindcraft.agent'
+if (typeof app.setAppUserModelId === 'function') {
+  app.setAppUserModelId(APP_USER_MODEL_ID)
+}
  
 let NODE_ENV = "production"
 if(!app.isPackaged) {
@@ -72,6 +77,7 @@ const { openMdInMain, setMainWindow, registerMdViewerHandlers } = require("./mdR
 
 // ---- Extracted Phase 7 modules ----
 const { loadThemeFromFile, saveThemeToFile, VALID_THEMES } = require('./themeStore');
+const { createDesktopToastManager, wakeAndFocusWindow } = require('./desktopToastWindow');
 const { createTray } = require('./tray');
 const { fetchImage } = require('./fetchImage');
 const { setupDragOptimization } = require('./dragPerformance');
@@ -140,6 +146,7 @@ let terminalBroker = null
 let terminalViewManager = null
 // Phase 2A 线A：浏览器预览模块（B2：main view 层）
 let previewViewManager = null
+let desktopToastManager = null
 let terminalOpenPreviewSeq = 0
 
 /**
@@ -232,6 +239,7 @@ app.on('before-quit', (event) => {
   // fire-and-forget（内部 taskkill /t），不阻塞下方持久化退出流程。
   try { resetAllProviderRuntimes?.('app-quit') } catch (_) {}
   try { documentWatchManager?.dispose() } catch (_) {}
+  try { desktopToastManager?.destroy() } catch (_) {}
   // 终端宿主优雅退出（设计 6.2）：先发 shutdown 等 ack（短超时强杀），
   // 不阻塞 persistDb 的退出挂起流程。
   try {
@@ -400,6 +408,7 @@ function createWindow() {
     mainRendererReady = false
     try { terminalViewManager?.destroyWindow(mainWindowTerminalId) } catch (_) {}
     try { previewViewManager?.destroyWindow(mainWindowTerminalId) } catch (_) {}
+    try { desktopToastManager?.closeWindow() } catch (_) {}
   })
 
   // 关闭窗口：开发模式退出（先经 CloseCoordinator dirty 守卫），生产模式隐藏到托盘
@@ -482,7 +491,7 @@ ipcMain.handle('set-setting', (_e, key, value) => setSetting(key, value))
 function createStore() {
   // 设置存储就绪（异步信号给渲染进程）
   BrowserWindow.getAllWindows().forEach(w => {
-    if (!w.isDestroyed()) w.webContents.send('settings-store-ready')
+    if (!w.isDestroyed() && !w.__mindcraftAuxiliaryWindow) w.webContents.send('settings-store-ready')
   })
 }
 
@@ -680,7 +689,7 @@ app.whenReady().then(async () => {
     // 通知渲染进程插件列表已就绪
     const plugins = getInstalledPlugins()
     BrowserWindow.getAllWindows().forEach(w => {
-      if (!w.isDestroyed()) w.webContents.send(CORE_CHANNELS.PLUGIN_REGISTRY_CHANGED, plugins)
+      if (!w.isDestroyed() && !w.__mindcraftAuxiliaryWindow) w.webContents.send(CORE_CHANNELS.PLUGIN_REGISTRY_CHANGED, plugins)
     })
   })
 
@@ -735,16 +744,25 @@ app.whenReady().then(async () => {
     return true
   })
 
+  // 自绘桌面右下角悬浮通知卡（懒创建，平时 0 额外 BrowserWindow，不干扰 E2E）
+  desktopToastManager = createDesktopToastManager({
+    BrowserWindow,
+    screen,
+    ipcMain,
+    getMainWindow: () => win,
+    getTheme: () => loadThemeFromFile(userDataPath) || 'dark',
+    isEnabled: () => {
+      const uiPrefs = getSettingsMisc('uiPreferences')
+      return !(uiPrefs && uiPrefs.desktopNotificationEnabled === false)
+    },
+  })
+  desktopToastManager.registerIpc()
+
   // 桌面通知横幅点击后唤醒并聚焦对应窗口
   ipcMain.handle(CORE_CHANNELS.FOCUS_MAIN_WINDOW, (event) => {
-    const targetWin = BrowserWindow.fromWebContents(event.sender) || win
-    if (targetWin && !targetWin.isDestroyed()) {
-      if (targetWin.isMinimized()) targetWin.restore()
-      targetWin.show()
-      targetWin.focus()
-      return true
-    }
-    return false
+    const senderWin = BrowserWindow.fromWebContents(event.sender)
+    const targetWin = (senderWin && !senderWin.__mindcraftAuxiliaryWindow ? senderWin : null) || win
+    return wakeAndFocusWindow(targetWin)
   })
 
 
@@ -754,7 +772,7 @@ app.whenReady().then(async () => {
   })
 
   app.on("activate", function () {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (BrowserWindow.getAllWindows().filter(w => !w.__mindcraftAuxiliaryWindow).length === 0) {
       createWindow();
     } else if (win && !win.isVisible()) {
       win.show();
@@ -796,5 +814,6 @@ const userDataPath = app.getPath('userData')
 ipcMain.on(CORE_CHANNELS.LOAD_THEME, (event) => { event.returnValue = loadThemeFromFile(userDataPath) })
 ipcMain.on(CORE_CHANNELS.SAVE_THEME, (_, name) => {
   saveThemeToFile(userDataPath, name)
+  try { desktopToastManager?.setTheme(name) } catch (_) {}
 })
 

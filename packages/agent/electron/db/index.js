@@ -181,8 +181,66 @@ async function createTestDb() {
 // ---------------------------------------------------------------------------
 
 let _dbPromise = null;
+let _resolvedDb = null;
 let _dbPath = null;
 let _userDataDir = null;
+let _persistTimer = null;
+let _persistBatchPromise = null;
+let _persistBatchResolvers = [];
+let _persistWriteChain = Promise.resolve();
+let _persistTmpSeq = 0;
+let _exitHooksRegistered = false;
+
+const PERSIST_DEBOUNCE_MS = 120;
+
+async function persistToFileAsync(db, dbPath) {
+  try {
+    const buffer = Buffer.from(db.export());
+    const tmpPath = `${dbPath}.${process.pid}.${++_persistTmpSeq}.tmp`;
+    await fs.promises.writeFile(tmpPath, buffer);
+    try {
+      await fs.promises.rename(tmpPath, dbPath);
+    } catch (renameErr) {
+      if (fs.existsSync(dbPath)) {
+        await fs.promises.unlink(dbPath);
+      }
+      await fs.promises.rename(tmpPath, dbPath);
+    }
+  } catch (e) {
+    console.error('[db] persistToFileAsync error:', e.message);
+  }
+}
+
+function flushPersistDbSync() {
+  const hadPending = _persistTimer !== null;
+  if (_persistTimer !== null) {
+    clearTimeout(_persistTimer);
+    _persistTimer = null;
+  }
+  const resolvers = _persistBatchResolvers;
+  _persistBatchResolvers = [];
+  _persistBatchPromise = null;
+  if (hadPending && _resolvedDb && _dbPath && fs.existsSync(path.dirname(_dbPath))) {
+    persistToFile(_resolvedDb, _dbPath);
+  }
+  for (const resolve of resolvers) resolve();
+}
+
+function ensureExitPersistHooks() {
+  if (_exitHooksRegistered) return;
+  _exitHooksRegistered = true;
+  process.once('beforeExit', () => {
+    flushPersistDbSync();
+  });
+  try {
+    const electron = require('electron');
+    if (electron?.app && typeof electron.app.on === 'function') {
+      electron.app.on('before-quit', () => {
+        flushPersistDbSync();
+      });
+    }
+  } catch (_) { /* non-Electron test environment */ }
+}
 
 /**
  * Get or create the shared MindCraft DB instance.
@@ -197,13 +255,20 @@ async function getDb({ userDataDir }) {
     return _dbPromise;
   }
 
+  if (_resolvedDb && _dbPath && _persistTimer !== null) {
+    flushPersistDbSync();
+  }
+
+  ensureExitPersistHooks();
   _userDataDir = userDataDir;
+  _resolvedDb = null;
   _dbPromise = (async () => {
     const result = await openMindCraftDb({ userDataDir });
     if (!result.ok) {
       throw new Error(`Failed to open MindCraft DB: ${result.message}`);
     }
     _dbPath = result.dbPath;
+    _resolvedDb = result.db;
     return result.db;
   })();
 
@@ -211,15 +276,59 @@ async function getDb({ userDataDir }) {
 }
 
 /**
- * Persist the cached DB to disk (for use before app quit).
+ * Persist the cached DB to disk with trailing coalescing debounce.
+ * Multiple calls within PERSIST_DEBOUNCE_MS share one export + async atomic write,
+ * and every caller's awaited Promise resolves only after that write completes.
+ *
+ * @param {{ immediate?: boolean, debounceMs?: number }} [opts]
  */
-async function persistDb() {
-  if (_dbPromise && _dbPath) {
-    try {
-      const db = await _dbPromise;
-      persistToFile(db, _dbPath);
-    } catch (_) { /* ignore */ }
+function persistDb(opts = {}) {
+  if (!_dbPromise) return Promise.resolve();
+  const immediate = opts?.immediate === true;
+  const delayMs = immediate
+    ? 0
+    : (Number.isFinite(opts?.debounceMs) ? Math.max(0, opts.debounceMs) : PERSIST_DEBOUNCE_MS);
+
+  const runFlush = () => {
+    _persistTimer = null;
+    const resolvers = _persistBatchResolvers;
+    _persistBatchResolvers = [];
+    _persistBatchPromise = null;
+    const activePromise = _dbPromise;
+    const targetPath = _dbPath;
+    const job = _persistWriteChain.then(async () => {
+      try {
+        const db = await activePromise;
+        const resolvedPath = targetPath || _dbPath;
+        if (db && resolvedPath) {
+          await persistToFileAsync(db, resolvedPath);
+        }
+      } catch (_) { /* ignore */ }
+    }).finally(() => {
+      for (const resolve of resolvers) resolve();
+    });
+    _persistWriteChain = job.catch(() => {});
+    return job;
+  };
+
+  if (immediate) {
+    if (_persistTimer !== null) {
+      clearTimeout(_persistTimer);
+      _persistTimer = null;
+    }
+    return runFlush();
   }
+
+  if (!_persistBatchPromise) {
+    _persistBatchPromise = new Promise((resolve) => {
+      _persistBatchResolvers.push(resolve);
+    });
+  }
+  if (_persistTimer !== null) {
+    clearTimeout(_persistTimer);
+  }
+  _persistTimer = setTimeout(runFlush, delayMs);
+  return _persistBatchPromise;
 }
 
 module.exports = {
@@ -228,6 +337,7 @@ module.exports = {
   createTestDb,
   getDb,
   persistDb,
+  flushPersistDbSync,
   backupDb,
   readBackupBuffer,
   // DAOs

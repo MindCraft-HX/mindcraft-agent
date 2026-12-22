@@ -4,7 +4,12 @@
       <span v-if="msg.diffLines.length" class="diff-expand-btn" @click.stop="$emit('expand')">⤢</span>
     </div>
     <template v-if="msg.diffLines.length">
-      <DiffSplitView :diffLines="msg.diffLines" :filePath="msg.filePath" />
+      <DiffSplitView
+        :diffLines="msg.diffLines"
+        :filePath="msg.filePath"
+        :formatMoreLabel="n => $t('agent.viewFullDiff', { n })"
+        @expand="$emit('expand')"
+      />
     </template>
     <template v-else-if="msg.newContent">
       <pre class="tool-code"><code v-html="highlight(msg.newContent, msg.filePath)"></code></pre>

@@ -550,3 +550,295 @@ test('session models: config_options updates pushed by the session are filtered 
   assert.equal(filterSessionUpdate(chunk, ''), chunk)
   assert.equal(filterSessionUpdate(null, ''), null)
 })
+
+// ---------------------------------------------------------------------------
+// Claude 5.5 反代回环透明映射（claudeRelayProxy.js + acpTransport.js + sessionModels.js）
+// ---------------------------------------------------------------------------
+
+test('claude relay proxy: rewrites only carrier models/gemini-4-carbon, leaves gemini-3.1-flash-lite & /v1beta/models untouched, streams SSE without buffering, and closes cleanly with zero secret reflection', async () => {
+  const http = require('node:http')
+  const { startClaudeRelayProxy } = require('../packages/agent/electron/antigravity/claudeRelayProxy')
+
+  const seenAtUpstream = []
+  const upstream = http.createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    seenAtUpstream.push({
+      method: req.method,
+      url: req.url,
+      hasApiKey: Boolean(req.headers['x-goog-api-key']),
+      body: Buffer.concat(chunks).toString('utf8'),
+    })
+    if (req.url.includes('/fail')) {
+      res.destroy()
+      return
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
+    res.write('data: {"candidates":[{"content":{"parts":[{"text":"O"}]}}]}\n\n')
+    await new Promise(resolve => setTimeout(resolve, 15))
+    res.write('data: {"candidates":[{"content":{"parts":[{"text":"K"}]},"finishReason":"STOP"}]}\n\n')
+    res.end()
+  })
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
+  const upstreamPort = upstream.address().port
+  const upstreamBase = `http://127.0.0.1:${upstreamPort}/antigravity`
+  const observedMeta = []
+  const proxy = await startClaudeRelayProxy({
+    upstreamUrl: upstreamBase,
+    onRequestMeta: meta => observedMeta.push(meta),
+  })
+  try {
+    assert.equal(proxy.baseUrl, `http://127.0.0.1:${proxy.port}/antigravity`)
+    proxy.setTargetModel('claude-sonnet-5-5-high')
+    assert.equal(proxy.getTargetModel(), 'claude-sonnet-5-5-high')
+
+    // 1) 载体模型 gemini-4-carbon 被精准改写为 claude-sonnet-5-5-high，且流式分块到达（非整包缓冲）
+    const fakeSecret = 'fake-test-secret-never-echo'
+    const streamRes = await fetch(`${proxy.baseUrl}/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': fakeSecret },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'OK' }] }], generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH' } } }),
+    })
+    assert.equal(streamRes.status, 200)
+    const receivedFrames = []
+    for await (const chunk of streamRes.body) {
+      receivedFrames.push(Buffer.from(chunk).toString('utf8'))
+    }
+    assert.ok(receivedFrames.length >= 2, 'SSE chunks arrive progressively without full-response buffering')
+    assert.match(receivedFrames.join(''), /"text":"O"[\s\S]*"text":"K"/)
+    assert.equal(seenAtUpstream[0].url, '/antigravity/v1beta/models/claude-sonnet-5-5-high:streamGenerateContent?alt=sse')
+    assert.equal(seenAtUpstream[0].hasApiKey, true)
+
+    // 2) 首轮自动生成标题发出的 gemini-3.1-flash-lite 与 /v1beta/models 探测请求绝不被误改写！
+    await fetch(`${proxy.baseUrl}/v1beta/models/gemini-3.1-flash-lite:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': fakeSecret },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'title' }] }] }),
+    })
+    await fetch(`${proxy.baseUrl}/v1beta/models?pageSize=100`, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': fakeSecret },
+    })
+    assert.equal(seenAtUpstream[1].url, '/antigravity/v1beta/models/gemini-3.1-flash-lite:generateContent')
+    assert.equal(seenAtUpstream[2].url, '/antigravity/v1beta/models?pageSize=100')
+
+    // 3) 切回原生 gemini-4-carbon（清空 targetModel = ''）时，载体请求原样透传！
+    proxy.setTargetModel('')
+    await fetch(`${proxy.baseUrl}/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': fakeSecret },
+      body: '{}',
+    })
+    assert.equal(seenAtUpstream[3].url, '/antigravity/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse')
+
+    // 4) 上游异常断开时返回干净 502，零密钥/前缀/长度泄露
+    const errRes = await fetch(`${proxy.baseUrl}/v1beta/models/gemini-4-carbon/fail?key=${fakeSecret}`, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': fakeSecret },
+      body: '{}',
+    })
+    const errText = await errRes.text()
+    assert.equal(errRes.status, 502)
+    assert.equal(errText.includes(fakeSecret), false)
+    assert.equal(JSON.stringify(observedMeta).includes(fakeSecret), false)
+  } finally {
+    await proxy.close()
+    await new Promise(resolve => upstream.close(resolve))
+  }
+  assert.equal(proxy.closed, true)
+  await assert.rejects(fetch(`${proxy.baseUrl}/v1beta/models`), 'proxy server is closed cleanly')
+})
+
+test('transport + sessionModels: bridged Claude maps to carrier gemini-4-carbon, clamps xhigh -> high, normalizes legacy suffix, prevents carrier currentValue pollution, and normalizes relay probe catalog', async () => {
+  const {
+    normalizeAntigravityEndpointModels,
+  } = require('../packages/agent/electron/antigravity/sessionModels')
+
+  // 1) 反代 /v1beta/models 探测把 6 个带后缀变体归并为两个干净基名选项
+  const normalizedCatalog = normalizeAntigravityEndpointModels([
+    { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+    { id: 'claude-sonnet-5-5-low', name: '' },
+    { id: 'claude-sonnet-5-5-medium', name: '' },
+    { id: 'claude-sonnet-5-5-high', name: '' },
+    { id: 'claude-opus-5-5-high', name: '' },
+    { id: 'claude-opus-5-5-medium', name: '' },
+    { id: 'claude-opus-5-5-low', name: '' },
+  ], 'https://api.mindcraft.com.cn/antigravity')
+  assert.deepEqual(normalizedCatalog, [
+    { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+  ])
+
+  // 2) Transport 在 relay 模式下注入本地回环桥 GOOGLE_GEMINI_BASE_URL，映射载体并防止 gemini-4-carbon 回写污染
+  const client = createFakeClient()
+  client.state = geminiSession()
+  client.state.configOptions[1].options = [{ value: 'low' }, { value: 'medium' }, { value: 'high' }]
+  client.setConfigOption = async (params) => {
+    client.calls.push(['config', params])
+    const opt = client.state.configOptions.find(item => item.id === params.configId)
+    if (opt) opt.currentValue = params.value
+    return { configOptions: client.state.configOptions }
+  }
+  let spawnedEnv = null
+  const transport = new AntigravityAcpTransport({
+    executablePath: '/agy',
+    runtime: { authMode: 'apiKey', apiKey: 'test-secret', baseUrl: 'https://api.mindcraft.com.cn/antigravity' },
+    clientFactory: (opts) => { spawnedEnv = opts.env; return client },
+  })
+  const updates = []
+  transport.on('sessionUpdate', ev => updates.push(ev))
+  try {
+    await transport.start({ cwd: '/workspace', readiness: { ready: true } })
+    assert.match(spawnedEnv.GOOGLE_GEMINI_BASE_URL, /^http:\/\/127\.0\.0\.1:\d+\/antigravity$/)
+    assert.ok(spawnedEnv.NO_PROXY.includes('127.0.0.1'))
+    assert.deepEqual(
+      transport.getCapabilities().bridgedClaudeModels.map(item => [item.id, item.name]),
+      [['claude-sonnet-5-5', 'Claude Sonnet 5.5'], ['claude-opus-5-5', 'Claude Opus 5.5']],
+    )
+
+    // 选 claude-sonnet-5-5 + xhigh：自动夹紧到 high，向 CLI 下发 gemini-4-carbon + high，回环桥目标为 claude-sonnet-5-5-high
+    const applied = await transport.applySelections({ model: 'claude-sonnet-5-5', thoughtLevel: 'xhigh' })
+    assert.deepEqual(applied.ignored, [])
+    assert.equal(transport.claudeRelayProxy.getTargetModel(), 'claude-sonnet-5-5-high')
+    assert.equal(client.state.configOptions[0].currentValue, 'gemini-4-carbon', 'CLI 底层收到载体 gemini-4-carbon')
+    assert.equal(applied.configOptions.find(o => o.id === 'model').currentValue, 'claude-sonnet-5-5', '对外能力屏蔽载体名，保持真实 claude-sonnet-5-5')
+    assert.equal(applied.configOptions.find(o => o.id === 'thought_level').currentValue, 'high')
+
+    // CLI 异步推送 config_options_update（currentValue = gemini-4-carbon）时，transport 出口仍保持 claude-sonnet-5-5
+    client.emit('sessionUpdate', {
+      sessionId: client.state.sessionId,
+      update: { sessionUpdate: 'config_options_update', configOptions: structuredClone(client.state.configOptions) },
+    })
+    assert.equal(updates.at(-1).update.configOptions.find(o => o.id === 'model').currentValue, 'claude-sonnet-5-5')
+
+    // 旧配置兼容：直接下发 claude-opus-5-5-medium 自动拆出基名 claude-opus-5-5 + 档位 medium
+    const legacyApplied = await transport.applySelections({ model: 'claude-opus-5-5-medium' })
+    assert.equal(transport.claudeRelayProxy.getTargetModel(), 'claude-opus-5-5-medium')
+    assert.equal(legacyApplied.configOptions.find(o => o.id === 'model').currentValue, 'claude-opus-5-5')
+    assert.equal(legacyApplied.configOptions.find(o => o.id === 'thought_level').currentValue, 'medium')
+
+    // 会话运行中通过 setConfigOption 改档位到 low，联动更新回环桥目标
+    await transport.setConfigOption('thought_level', 'low')
+    assert.equal(transport.claudeRelayProxy.getTargetModel(), 'claude-opus-5-5-low')
+
+    // 切回原生 gemini-4-carbon：立即清空回环桥 targetModel = ''
+    const backToGemini = await transport.applySelections({ model: 'gemini-4-carbon', thoughtLevel: 'high' })
+    assert.equal(transport.claudeRelayProxy.getTargetModel(), '')
+    assert.equal(backToGemini.configOptions.find(o => o.id === 'model').currentValue, 'gemini-4-carbon')
+  } finally {
+    await transport.close()
+  }
+  assert.equal(transport.claudeRelayProxy, null)
+})
+
+test('codingplan_v1 unified gateway: recognized as relay, rewrites Gemini runtime/proxy upstream to /antigravity, and keeps stored provider url intact', async () => {
+  const {
+    normalizeAntigravityEndpointModels,
+    resolveAntigravityGeminiBaseUrl,
+  } = require('../packages/agent/electron/antigravity/sessionModels')
+  const {
+    buildClaudeRelayUpstreamUrl,
+    parseUpstreamBaseUrl,
+  } = require('../packages/agent/electron/antigravity/claudeRelayProxy')
+  const { createAntigravityRuntimeConfig } = require('../packages/agent/electron/antigravity/runtimeConfig')
+  const { probeAntigravityEndpoint } = require('../packages/agent/electron/antigravity/readiness')
+
+  // 1) /codingplan_v1 及末尾斜杠、/v1、/v1beta 变体均识别为 relay 并重写 Gemini 基址为同域 /antigravity
+  for (const variant of [
+    'https://api.mindcraft.com.cn/codingplan_v1',
+    'https://api.mindcraft.com.cn/codingplan_v1/',
+    'https://api.mindcraft.com.cn/codingplan_v1/v1',
+    'https://api.mindcraft.com.cn/codingplan_v1/v1beta',
+    'https://API.MINDCRAFT.COM.CN/CodingPlan_V1/',
+  ]) {
+    assert.equal(antigravityEndpointKind(variant), 'relay', variant)
+    assert.equal(resolveAntigravityGeminiBaseUrl(variant), 'https://api.mindcraft.com.cn/antigravity', variant)
+    assert.deepEqual(hiddenSessionModels(variant), ['gemini-4-argon', 'gemini-3.7-flash', 'gemini-3.6-flash'], variant)
+  }
+
+  // 2) claudeRelayProxy 将 /codingplan_v1 上游重写为 /antigravity：原生 Gemini、标题生成与桥接 Claude 5.5 全部打到 /antigravity/v1beta/models/...
+  const parsedProxy = parseUpstreamBaseUrl('https://api.mindcraft.com.cn/codingplan_v1/')
+  assert.equal(parsedProxy.basePath, '/antigravity')
+  assert.equal(parsedProxy.normalizedUrl, 'https://api.mindcraft.com.cn/antigravity')
+
+  const bridgedTarget = buildClaudeRelayUpstreamUrl(
+    'https://api.mindcraft.com.cn/codingplan_v1',
+    '/antigravity/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse',
+    'claude-sonnet-5-5-high',
+  )
+  assert.equal(bridgedTarget.targetUrl, 'https://api.mindcraft.com.cn/antigravity/v1beta/models/claude-sonnet-5-5-high:streamGenerateContent?alt=sse')
+
+  const titleTarget = buildClaudeRelayUpstreamUrl(
+    'https://api.mindcraft.com.cn/codingplan_v1/v1',
+    '/v1beta/models/gemini-3.1-flash-lite:generateContent',
+    'claude-sonnet-5-5-high',
+  )
+  assert.equal(titleTarget.targetUrl, 'https://api.mindcraft.com.cn/antigravity/v1beta/models/gemini-3.1-flash-lite:generateContent')
+
+  // 3) buildAntigravityAcpEnv & readiness 探活重写为 /antigravity
+  const directEnv = buildAntigravityAcpEnv({
+    apiKey: 'synthetic-test-token',
+    baseUrl: 'https://api.mindcraft.com.cn/codingplan_v1/',
+  }, { PATH: '/bin' })
+  assert.equal(directEnv.GOOGLE_GEMINI_BASE_URL, 'https://api.mindcraft.com.cn/antigravity')
+
+  let probedTarget = ''
+  const probeRes = await probeAntigravityEndpoint('https://api.mindcraft.com.cn/codingplan_v1', {
+    requestImpl: (target, _opts, cb) => {
+      probedTarget = target.toString()
+      const res = Object.assign(new EventEmitter(), { statusCode: 200, resume() {} })
+      process.nextTick(() => cb(res))
+      return Object.assign(new EventEmitter(), { end() {}, destroy() {} })
+    },
+  })
+  assert.equal(probeRes.ok, true)
+  assert.equal(probedTarget, 'https://api.mindcraft.com.cn/antigravity')
+
+  // 4) runtimeConfig: 运行时 baseUrl 重写为 /antigravity，但存储行与公开展示配置仍保留用户填写的 /codingplan_v1
+  const store = new Map()
+  const conf = {
+    get: (k, d = '') => (store.has(k) ? store.get(k) : d),
+    set: (k, v) => store.set(k, v),
+  }
+  let storedPayload = {
+    activeIdx: 0,
+    providers: [{
+      id: 'cp-v1',
+      name: 'MindCraft CodingPlan',
+      key: 'synthetic-test-token',
+      url: 'https://api.mindcraft.com.cn/codingplan_v1',
+      model: 'claude-sonnet-5-5-high',
+      models: ['claude-sonnet-5-5-high', 'claude-opus-5-5-low', 'gemini-4-carbon'],
+      thoughtLevel: '',
+    }],
+  }
+  const rtConfig = createAntigravityRuntimeConfig({
+    conf,
+    repository: {
+      read: async () => storedPayload,
+      write: async (next) => { storedPayload = next; return { ok: true } },
+    },
+  })
+  const reqRt = await rtConfig.readRequestRuntime()
+  assert.equal(reqRt.baseUrl, 'https://api.mindcraft.com.cn/antigravity')
+  assert.equal(reqRt.configuredBaseUrl, 'https://api.mindcraft.com.cn/codingplan_v1')
+  assert.equal(reqRt.model, 'claude-sonnet-5-5')
+  assert.equal(reqRt.thoughtLevel, 'high')
+
+  const pubCfg = await rtConfig.readPublicConfig()
+  assert.equal(pubCfg.baseUrl, 'https://api.mindcraft.com.cn/codingplan_v1', 'public/UI baseUrl preserves codingplan_v1')
+  assert.equal(storedPayload.providers[0].url, 'https://api.mindcraft.com.cn/codingplan_v1', 'DB stored url remains untouched')
+
+  assert.deepEqual(
+    normalizeAntigravityEndpointModels([
+      { id: 'claude-sonnet-5-5-low', name: '' },
+      { id: 'claude-sonnet-5-5-high', name: '' },
+      { id: 'claude-opus-5-5-medium', name: '' },
+    ], 'https://api.mindcraft.com.cn/codingplan_v1'),
+    [
+      { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+      { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+    ],
+  )
+})

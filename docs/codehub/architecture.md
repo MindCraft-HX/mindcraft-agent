@@ -126,6 +126,24 @@ Provider 不得 import 另一个 Provider 作为“公共底座”。共性代�
 
 `fetchModels` 不新增独立通道：与“测试连接”共用各家的 `PROBE_CHANNEL` 返回的 `models`。`GET_PROVIDERS`（Claude/Codex 旧形状，含明文 key）在 C 块切设置页后保留兼容，待旧页面调用方清零后删除。旧 `VALIDATE_KEY` 同样保留兼容，新页面一律用 `probe`。
 
+**2026-12-22 新增的渠道额度与订阅查询 IPC（`packages/agent/electron/shared/channelQuota.js`）**：
+
+| 通道 | 家 | preload 桥 | 用途 |
+| --- | --- | --- | --- |
+| `CLAUDE_CHANNELS.QUERY_QUOTA` (`claude-query-quota`) | Claude | `claudeQueryQuota(payload)` | 按当前激活渠道查询套餐层级、窗口配额与余额；渲染端仅传 `{ force?: boolean }`，不传密钥 |
+| `CODEX_CHANNELS.QUERY_QUOTA` (`codex-query-quota`) | Codex | `codexQueryQuota(payload)` | 同上（读取 Codex 当前激活渠道或本地激活凭据） |
+| `ANTIGRAVITY_CHANNELS.QUERY_QUOTA` (`antigravity:query-quota`) | Antigravity | `antigravityQueryQuota(payload)` | `account` 模式按只读登录态门控调用 `agy usage --json`；`apiKey` 模式读取当前激活渠道查询 |
+| `CODEBUDDY_CHANNELS.QUERY_QUOTA` (`codebuddy:query-quota`) | WorkBuddy | `codebuddyQueryQuota(payload)` | `apiKey` 模式读取当前激活渠道查询；`account` 模式无公开剩余总额度命令时如实返回 `unsupported` |
+
+**额度查询缓存契约（六要素，与 `TurnStore` / `StatusBarMetrics` 严格解耦）**：
+
+- **Owner**：主进程 `packages/agent/electron/shared/channelQuota.js` 进程内有界 `Map`（不入 SQLite、不写 `panelState`、不进入 `MetricSample` / `TurnStore`）。
+- **Key**：`sha256(provider + '|' + authMode + '|' + activeChannelId + '|' + normalizedBaseUrl + '|' + sha256(secretOrAccount))`；密钥明文不进缓存键，旋转密钥或切换渠道自动派生新键。
+- **Source of truth**：当前生效鉴权模式下的上游实时配额/余额端点（`apiKey` 模式按 `baseUrl` 路由 Kimi Coding Plan `/coding/v1/usages`、智谱 GLM `/api/monitor/usage/quota/limit` + `/api/biz/customer-package-reset/list`、MiniMax Coding Plan、DeepSeek/Moonshot/MindCraft `/user/balance` 及 Antigravity 内部反代快照结构；`account` 模式仅走对应官方只读账号配额命令，严守 `account | apiKey` 互斥，不再在 `claudeMetrics.pollMetrics` 中无条件暗查 `~/.claude/.credentials.json`）。
+- **Timeout & Limit**：单次网络/CLI 请求超时 8s；成功结果 TTL 60s；`force: true` 手动刷新受 10s 最小防抖冷却保护（HTTP 429 遵守 `Retry-After`，上限 5 分钟）；LRU 容量上限 24 条；并发请求经 `trackDedup()` 按缓存键合并。
+- **Invalidation**：切换启用渠道（`ACTIVATE_PROVIDER`）、保存渠道列表（`SET_PROVIDERS`）、切换 `authMode` 或登出账号时调用 `invalidateProviderQuotaCache(provider)` 立即失效；渲染端收到 `providerActivated` 同步清空当前浮层旧快照。
+- **Mutation policy**：纯只读查询（绝不触发 `POST /use` 消耗重置卡或发起交互登录）；命中缓存不写磁盘、不触发会话扫描或额外 IPC；所有返回值与错误文本经秘密脱敏，绝不回显 API Key、前缀、后缀或长度。
+
 **公共渲染端如何取桥与临时桥债务**：公共壳 / 公共组件不写通道名，只用 profile 的 `ipc` 逻辑键（如 `getProviders`、`probeChannel`、`setAuthMode`、`getLoginStatus`、`startLogin` 等）经 `invoke(...)` 查 `window.electronAPI[profile.ipc[name]]`。当前 `CliAgentPanelShell.vue` 没有可注入的 invoke/listen 钩子，而 Electron contextBridge 暴露的 `electronAPI` 是 frozen / non-extensible；Claude 与 Codex 的 `shellAdapters.mjs` 因此把 provider 专属 `*Shell*` 桥（`scanSessions` / `getSession` / `agentQuery` / `onAgentMetrics`）临时以非枚举属性挂到 `electronAPI` 的原型（Electron 下即 `Object.prototype`），卸载时按值删除。**这是临时 workaround，下一阶段（D 阶段）必须在公共壳/profile 提供桥工厂或原生 IPC 声明后替换并移除**（migration-plan 附录 B）。
 
 ## 4. 鉴权：所有 Provider 的对称抽象
@@ -206,7 +224,7 @@ visibility: 仅由实现状态与产品开关派生
 
 模型和 reasoning 的运行时能力必须在首次发送前可加载；用户显式选择要进入真实请求，未显式选择的会话才跟随 Provider 新默认值。账号模式未登录时无法读取，此时显示“登录后可选”；这是实现边界，不是回退到静态列表。
 
-模型列表不写死在代码里：账号登录后主动读取一次，以运行时返回的真实来源为准。Antigravity 读取 ACP 会话返回；WorkBuddy 在账号模式读取 CLI 保存的官方目录，在 API Key 模式使用渠道声明。读取规则与实测证据见 [migration-plan.md](./migration-plan.md) 附录 A.2。Antigravity 的会话清单在交给界面前按渠道端点隐藏在 MindCraft 模型服务上不可用的型号（`67cb680`）；型号、档位、默认值的事实和理由见同一文件的附录 J。
+模型列表不写死在代码里：账号登录后主动读取一次，以运行时返回的真实来源为准。Antigravity 读取 ACP 会话返回；WorkBuddy 在账号模式读取 CLI 保存的官方目录，在 API Key 模式使用渠道声明。读取规则与实测证据见 [migration-plan.md](./migration-plan.md) 附录 A.2。Antigravity 的会话清单在交给界面前按渠道端点隐藏在 MindCraft 模型服务上不可用的型号（`67cb680`）；当 API Key 渠道指向 MindCraft 模型服务或声明了桥接 Claude 型号时，主进程通过本地 `127.0.0.1` 流式回环桥（`antigravity/claudeRelayProxy.js`）以三档载体模型 `gemini-4-carbon` 透明映射 `claude-sonnet-5-5`（`Claude Sonnet 5.5`）与 `claude-opus-5-5`（`Claude Opus 5.5`）及其 `low / medium / high` 后缀，界面与状态栏全程保持真实 Claude 基名而不被载体名回写污染；型号、档位、默认值的事实和理由见同一文件的附录 J。
 
 模型与档位的录入四家统一为「默认模型 + 其他模型」，选择入口统一为输入框右侧的模型按钮与 `/model` 打开的「模型与思考强度」弹窗（2026-12-19 与用户讨论后定，见 [migration-plan.md](./migration-plan.md) 附录 M）。Claude Code 的模型槽位改由 Agent SDK 的 `supportedModels()` 返回的数据驱动（2026-12-19 调研，`test-results/model-research/report.md` 第 1 节：主进程用短生命周期 `query()` 加 `pathToClaudeCodeExecutable` 指向系统 CLI 即可拿到，不联网、不要 Key；返回 `default / opus / fable / sonnet / haiku`，反映 `ANTHROPIC_DEFAULT_*_MODEL` 映射；新增 `fable` 槽位，去掉应用里的 `reasoning` 槽位与 `ANTHROPIC_REASONING_MODEL`，旧数据兼容迁移），Codex 的备用模型并入“其他模型”，内置的三条兜底不再显示。
 

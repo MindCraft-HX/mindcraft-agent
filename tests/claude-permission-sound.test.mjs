@@ -164,7 +164,8 @@ test('AGENT_PERMISSION arriving before assistant tool_use merges into one pendin
 
   const locales = loadLocales()
   const t = translateWith(locales, 'zh')
-  const stub = { props: ['msg', 'icon', 'size', 'status', 'visible'], render: () => null }
+  const orchestratorCardModule = await import('../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs')
+  const stub = { props: ['msg', 'icon', 'size', 'status', 'visible', 'card', 'part', 'expanded'], render: () => null }
   const { component: ToolMessageCard } = loadSfc(
     'packages/agent/src/components/claudeCode/components/messages/ToolMessageCard.vue',
     'claude-tool-message-card-perm',
@@ -173,6 +174,7 @@ test('AGENT_PERMISSION arriving before assistant tool_use merges into one pendin
       '../../../agentCommon/components/ToolIcon.vue': stub,
       '../../../agentCommon/components/ToolStatusBadge.vue': stub,
       '../../../agentCommon/tools/toolMeta.js': { resolveToolMeta },
+      '../../../agentCommon/components/messages/tools/orchestratorCard.mjs': orchestratorCardModule,
       '../../../agentCommon/components/messages/tools/todoList.mjs': { formatTaskToolInlineSummary: () => '' },
       '../../../agentCommon/utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool: () => false },
       './tools/ToolWrite.vue': stub,
@@ -182,8 +184,9 @@ test('AGENT_PERMISSION arriving before assistant tool_use merges into one pendin
       './tools/ToolPlan.vue': stub,
       './tools/ToolTodo.vue': stub,
       '../../../agentCommon/components/messages/tools/ToolAskQuestion.vue': stub,
+      '../../../agentCommon/components/messages/tools/ToolOrchestrator.vue': stub,
       './tools/ToolPowerShell.vue': stub,
-      './tools/ToolAgent.vue': stub,
+      '../../../agentCommon/components/messages/tools/ToolAgent.vue': stub,
       './tools/ToolGeneric.vue': stub,
     },
   )

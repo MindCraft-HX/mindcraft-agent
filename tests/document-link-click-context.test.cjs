@@ -20,7 +20,6 @@ assert.ok(
 )
 
 for (const relativePath of [
-  'packages/agent/src/components/claudeCode/components/messages/MessageList.vue',
   'packages/agent/src/components/agentCommon/components/messages/MessageList.vue',
 ]) {
   const source = read(relativePath)

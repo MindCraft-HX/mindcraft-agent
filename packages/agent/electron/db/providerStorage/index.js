@@ -95,7 +95,13 @@ function getProviders(db, agentType, legacyReader) {
     const migResult = migrateFromLegacy(db, agentType, legacyReader);
     if (migResult.ok && migResult.migrated > 0) {
       const backfilled = providerDao.listProviders(db, agentType);
-      return daoListToLegacyPayload(backfilled);
+      const payload = daoListToLegacyPayload(backfilled);
+      Object.defineProperty(payload, '_migratedFromLegacy', {
+        value: true,
+        enumerable: false,
+        configurable: true,
+      });
+      return payload;
     }
   }
 

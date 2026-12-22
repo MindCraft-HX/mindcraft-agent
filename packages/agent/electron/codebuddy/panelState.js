@@ -31,6 +31,7 @@ function createCodebuddyPanelStateStore({ userDataDir, fsImpl, consoleImpl } = {
   return {
     readPanelState: store.readState,
     writePanelState: store.writeState,
+    writePanelStateAsync: store.writeStateAsync,
     panelStateFile: store.stateFile,
   };
 }

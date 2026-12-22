@@ -77,16 +77,14 @@ test('Codex chat proxy preserves max and ultra for OpenRouter', () => {
 test('Codex effort selectors and runtime use the shared version gate', () => {
   const root = path.resolve(__dirname, '..')
   const read = relative => fs.readFileSync(path.join(root, relative), 'utf8')
-  for (const relative of [
-    'packages/agent/src/components/codeX/components/SelectModel.vue',
-    'packages/agent/src/components/codeX/components/SlashPopup.vue',
-    'packages/agent/src/components/codeX/components/ProviderForm.vue',
-    'packages/agent/src/components/codeX/components/CodexChannelFields.vue',
+  for (const [relative, pattern] of [
+    ['packages/agent/src/components/codeX/panelProfile.mjs', /supportsCodexMaxUltraReasoningEffort/],
+    ['packages/agent/src/components/codeX/panelProfile.mjs', /versionHintKey:\s*'agent\.maxUltraVersionHint'/],
+    ['packages/agent/src/components/codeX/components/CodexChannelFields.vue', /getCodexReasoningEfforts/],
+    ['packages/agent/src/components/codeX/components/CodexChannelFields.vue', /maxUltraVersionHint/],
+    ['packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', /versionHintKey/],
   ]) {
-    const source = read(relative)
-    assert.match(source, /getCodexReasoningEfforts/)
-    // 版本门槛提示走 i18n；各处引用同一个文案键。
-    assert.match(source, /maxUltraVersionHint/)
+    assert.match(read(relative), pattern, relative)
   }
   for (const locale of ['zh-CN', 'en']) {
     const hint = JSON.parse(read(`src/locales/${locale}.json`)).agent.maxUltraVersionHint

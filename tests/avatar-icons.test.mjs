@@ -124,9 +124,9 @@ test('shared message components receive the provider avatar class from panelProf
   assert.match(shell, /:thinking-avatar-class="profile\.iconClass"/)
   assert.match(shell, /:assistant-avatar-class="profile\.iconClass"/)
 
-  // Codex compat wrapper forwards attrs; Claude bridge absorbs the added attr (Claude keeps its own bubble icon).
-  assert.match(read('packages/agent/src/components/codeX/components/messages/MessageItem.vue'), /v-bind="\$attrs"/)
-  assert.match(read('packages/agent/src/components/claudeCode/index.vue'), /avatarClass:\s*\{\s*type:\s*String,\s*default:\s*''\s*\}/)
+  // Claude passes its custom MessageItem explicitly to CliAgentPanelShell and absorbs avatarClass prop (Claude keeps its own bubble icon).
+  assert.match(read('packages/agent/src/components/claudeCode/index.vue'), /:message-item-component="ClaudeMessageItem"/)
+  assert.match(read('packages/agent/src/components/claudeCode/components/messages/MessageItem.vue'), /avatarClass:\s*\{\s*type:\s*String,\s*default:\s*''\s*\}/)
   // Claude's own assistant bubble still uses the existing valid Claude glyph.
   assert.match(read('packages/agent/src/components/claudeCode/components/messages/AssistantMessageBubble.vue'), /icon-mindcraft-claude1/)
 })

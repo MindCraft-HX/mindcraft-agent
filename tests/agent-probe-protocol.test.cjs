@@ -110,3 +110,135 @@ test('probe errors never contain the key for any protocol', async () => {
     assert.ok(!JSON.stringify(result).includes(KEY), `${protocol} error leaked key`)
   }
 })
+
+test('MindCraft codingplan_v1 unified gateway routes gemini & anthropic probes to /antigravity while keeping openai on /codingplan_v1', async () => {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const {
+    geminiModelsUrl,
+    openAiModelsUrl,
+    toAnthropicRuntimeBaseUrl,
+    toGeminiRuntimeBaseUrl,
+  } = require('../packages/agent/electron/shared/channelProbe')
+  const { normalizeAntigravityEndpointModels } = require('../packages/agent/electron/antigravity/sessionModels')
+  const {
+    normalizeCodebuddyProviderStorageShape,
+    toCodebuddyRuntime,
+  } = require('../packages/agent/electron/db/providerStorage/codebuddyShape')
+  const { normalizeClaudeProviderStorageShape } = require('../packages/agent/electron/db/providerStorage/claudeShape')
+  const { CodebuddyCliClient } = require('../packages/agent/electron/codebuddy/cliTransport')
+
+  const gatewayUrl = 'https://api.mindcraft.com.cn/codingplan_v1'
+  assert.equal(geminiModelsUrl(gatewayUrl), 'https://api.mindcraft.com.cn/antigravity/v1beta/models')
+  assert.equal(geminiModelsUrl(`${gatewayUrl}/`), 'https://api.mindcraft.com.cn/antigravity/v1beta/models')
+  assert.equal(anthropicModelsUrl(gatewayUrl), 'https://api.mindcraft.com.cn/antigravity/v1/models')
+  assert.equal(anthropicModelsUrl(`${gatewayUrl}/v1/messages`), 'https://api.mindcraft.com.cn/antigravity/v1/models')
+  assert.equal(openAiModelsUrl(gatewayUrl), 'https://api.mindcraft.com.cn/codingplan_v1/models')
+  assert.equal(openAiModelsUrl(`${gatewayUrl}/responses`), 'https://api.mindcraft.com.cn/codingplan_v1/models')
+
+  // probeChannel end-to-end across all three protocols
+  const seenUrls = {}
+  for (const protocol of ['gemini', 'anthropic', 'openai']) {
+    const res = await probeChannel({
+      protocol,
+      url: gatewayUrl,
+      key: KEY,
+      fetchImpl: async (url) => {
+        seenUrls[protocol] = url
+        if (protocol === 'gemini') {
+          return response(200, {
+            models: [
+              { name: 'models/gemini-4-carbon', displayName: 'Gemini 4 Carbon' },
+              { name: 'models/claude-sonnet-5-5-high' },
+              { name: 'models/claude-opus-5-5-low' },
+            ],
+          })
+        }
+        return response(200, { data: [{ id: 'gpt-5.4' }] })
+      },
+    })
+    assert.equal(res.ok, true)
+    if (protocol === 'gemini') {
+      assert.deepEqual(normalizeAntigravityEndpointModels(res.models, gatewayUrl), [
+        { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+        { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+        { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+      ])
+    }
+  }
+  assert.deepEqual(seenUrls, {
+    gemini: 'https://api.mindcraft.com.cn/antigravity/v1beta/models',
+    anthropic: 'https://api.mindcraft.com.cn/antigravity/v1/models',
+    openai: 'https://api.mindcraft.com.cn/codingplan_v1/models',
+  })
+
+  // Runtime base URL helpers rewrite codingplan_v1 -> antigravity without touching other hosts
+  assert.equal(toAnthropicRuntimeBaseUrl(gatewayUrl), 'https://api.mindcraft.com.cn/antigravity')
+  assert.equal(toAnthropicRuntimeBaseUrl(`${gatewayUrl}/v1`), 'https://api.mindcraft.com.cn/antigravity')
+  assert.equal(toAnthropicRuntimeBaseUrl('https://api.anthropic.com'), 'https://api.anthropic.com')
+  assert.equal(toGeminiRuntimeBaseUrl(gatewayUrl), 'https://api.mindcraft.com.cn/antigravity')
+
+  // Claude stored provider shape keeps codingplan_v1 for UI display, while claudeAgent runtime rewrites ANTHROPIC_BASE_URL
+  const claudeStored = normalizeClaudeProviderStorageShape({
+    provider: { name: 'MindCraft', key: KEY, url: gatewayUrl, model: 'claude-sonnet-5-5-high' },
+  })
+  assert.equal(claudeStored.config.url, gatewayUrl)
+  const claudeAgentSrc = fs.readFileSync(path.join(__dirname, '../packages/agent/electron/claudeAgent.js'), 'utf8')
+  assert.match(claudeAgentSrc, /nextBaseURL = toAnthropicRuntimeBaseUrl\(nextBaseURL\)/)
+  assert.match(claudeAgentSrc, /env\.ANTHROPIC_BASE_URL = toAnthropicRuntimeBaseUrl\(runtimeConfig\.baseURL\)/)
+  assert.match(claudeAgentSrc, /runtime\.baseURLRewritten \? \{\s*settings: \{ env: \{ ANTHROPIC_BASE_URL: baseURL \} \}/)
+
+  // WorkBuddy: OpenAI formats keep codingplan_v1, Anthropic format rewrites runtime baseUrl to /antigravity while preserving stored url
+  const wbOpenAiStored = normalizeCodebuddyProviderStorageShape({
+    provider: { name: 'MC-WB-Chat', key: KEY, url: gatewayUrl, api: 'openai-completions', model: 'glm-5.4' },
+  })
+  assert.equal(wbOpenAiStored.config.url, gatewayUrl)
+  assert.equal(toCodebuddyRuntime(wbOpenAiStored.config).baseUrl, gatewayUrl)
+
+  const wbResponsesStored = normalizeCodebuddyProviderStorageShape({
+    provider: { name: 'MC-WB-Resp', key: KEY, url: gatewayUrl, api: 'openai-responses', model: 'gpt-5.4' },
+  })
+  assert.equal(wbResponsesStored.config.url, gatewayUrl)
+  assert.equal(toCodebuddyRuntime(wbResponsesStored.config).baseUrl, gatewayUrl)
+
+  const wbAnthropicStored = normalizeCodebuddyProviderStorageShape({
+    provider: { name: 'MC-WB-Anthropic', key: KEY, url: gatewayUrl, api: 'anthropic-messages', model: 'claude-sonnet-5-5-high' },
+  })
+  assert.equal(wbAnthropicStored.config.url, gatewayUrl, 'stored provider url stays codingplan_v1')
+  assert.equal(toCodebuddyRuntime(wbAnthropicStored.config).baseUrl, 'https://api.mindcraft.com.cn/antigravity')
+
+  // CodebuddyCliClient prepareInput rewrites Anthropic format env to /antigravity while keeping OpenAI unchanged
+  let capturedAnthropicEnv = null
+  const cbClient = new CodebuddyCliClient({
+    executablePath: process.execPath,
+    apiKey: KEY,
+    baseUrl: gatewayUrl,
+    api: 'anthropic-messages',
+    env: { PATH: '/bin' },
+    spawnImpl: (_cmd, _args, opts) => {
+      capturedAnthropicEnv = opts.env
+      const { EventEmitter } = require('node:events')
+      const { PassThrough } = require('node:stream')
+      const child = Object.assign(new EventEmitter(), {
+        pid: 99999,
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        kill() {},
+      })
+      process.nextTick(() => {
+        child.stdout.write(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' })}\n`)
+        child.stdout.end()
+        child.stderr.end()
+        child.emit('exit', 0, null)
+        child.emit('exit', 0, null); child.emit('close', 0, null)
+      })
+      return child
+    },
+  })
+  const thread = cbClient.startThread({ workingDirectory: process.cwd(), model: 'claude-sonnet-5-5-high' })
+  const { events } = await thread.runStreamed('hi')
+  for await (const _ of events) { /* consume */ }
+  assert.equal(capturedAnthropicEnv.CODEBUDDY_BASE_URL, 'https://api.mindcraft.com.cn/antigravity')
+  assert.equal(capturedAnthropicEnv.ANTHROPIC_BASE_URL, 'https://api.mindcraft.com.cn/antigravity')
+})

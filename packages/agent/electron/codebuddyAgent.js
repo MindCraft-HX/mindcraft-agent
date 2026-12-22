@@ -31,6 +31,7 @@ const { getProviders, setProviders } = require('./db/providerStorage');
 const { toCodebuddyRuntime } = require('./db/providerStorage/codebuddyShape');
 const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers');
 const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe');
+const { queryChannelQuota } = require('./shared/channelQuota');
 const { omitEnvironmentKeys } = require('./shared/envCredentials');
 const { resolveAuthModeDefault } = require('./shared/authMode');
 const {
@@ -169,7 +170,11 @@ function readLegacyCodebuddyProviders() {
 
 async function readCodebuddyProviders() {
   const db = await getDb({ userDataDir: getMindCraftUserDataDir() });
-  return getProviders(db, 'codebuddy', readLegacyCodebuddyProviders);
+  const payload = getProviders(db, 'codebuddy', readLegacyCodebuddyProviders);
+  if (payload._migratedFromLegacy) {
+    await persistDb();
+  }
+  return payload;
 }
 
 async function writeCodebuddyProviders(payload) {
@@ -548,8 +553,34 @@ function setupCodebuddyCliHandlers({
   // Key（明文只在主进程里取，不回传渲染端）。
   ipcMain.handle(CODEBUDDY_CHANNELS.PROBE_CHANNEL, async (_, payload = {}) => {
     const stored = await readCodebuddyProviders().catch(() => null)
-    const target = resolveProbeTarget(payload, stored?.providers || [])
+    const providers = stored?.providers || []
+    const target = resolveProbeTarget(payload, providers)
+    const storedRow = payload?.providerId
+      ? providers.find(item => item && item.id === payload.providerId)
+      : null
+    const rawFormat = String(payload?.protocol || payload?.api || storedRow?.api || '').trim()
+    if (/^anthropic/i.test(rawFormat)) {
+      return probeChannel({ protocol: 'anthropic', url: target.url, key: target.key })
+    }
     return probeChannel({ kind: 'codebuddy', url: target.url, key: target.key })
+  })
+  ipcMain.handle(CODEBUDDY_CHANNELS.QUERY_QUOTA, async (_, payload = {}) => {
+    const rt = await readCodebuddyRequestRuntime()
+    const stored = rt.authMode === 'apiKey' ? await readCodebuddyProviders().catch(() => null) : null
+    const active = stored?.providers?.[stored.activeIdx] || null
+    const accountState = rt.authMode === 'account' ? readCodebuddyLoginState() : null
+    return queryChannelQuota({
+      provider: 'codebuddy',
+      authMode: rt.authMode,
+      channelId: active?.id || rt.providerId || '',
+      channelName: active?.name || publicAccountInfo(accountState || {}).name || '',
+      baseUrl: active?.url || rt.baseUrl || '',
+      apiKey: rt.apiKey || '',
+      model: String(payload?.model || rt?.model || '').trim(),
+      accountLoggedIn: Boolean(accountState?.loggedIn),
+      accountName: publicAccountInfo(accountState || {}).name || '',
+      force: Boolean(payload?.force),
+    })
   })
 
   ipcMain.handle(CODEBUDDY_CHANNELS.GET_MODEL, async () => (await readCodebuddyRequestRuntime()).model || '');
@@ -1344,7 +1375,7 @@ function setupCodebuddyCliHandlers({
   function getPreferredOrchestratorSender() {
     try {
       const { BrowserWindow: BW } = require('electron');
-      const win = BW.getAllWindows().find(w => !w.isDestroyed());
+      const win = BW.getAllWindows().find(w => !w.isDestroyed() && !w.__mindcraftAuxiliaryWindow);
       return win ? win.webContents : undefined;
     } catch (_) {
       return undefined;

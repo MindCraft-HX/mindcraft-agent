@@ -4,7 +4,7 @@ import {
   resolvePlanOverviewDismissedState,
   shouldRenderPlanOverview,
   shouldRenderPlanOverviewForTurn,
-} from '../packages/agent/src/components/codeX/components/messages/tools/currentPlanOverviewState.mjs'
+} from '../packages/agent/src/components/agentCommon/components/messages/tools/currentPlanOverviewState.mjs'
 
 assert.equal(
   resolvePlanOverviewCollapsedState({

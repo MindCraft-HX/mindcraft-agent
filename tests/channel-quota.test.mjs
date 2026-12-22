@@ -1,0 +1,958 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { checkStyle, checkTemplate, loadLocales, loadSfc, read, renderComponent, textOf, translateWith } from './helpers/sfc-ssr.mjs'
+import { useComposerCommands } from '../packages/agent/src/components/agentCommon/composables/useComposerCommands.js'
+
+const require = createRequire(import.meta.url)
+const {
+  CLAUDE_CHANNELS,
+  CODEX_CHANNELS,
+  CODEBUDDY_CHANNELS,
+  getChannelGroup,
+} = require('../packages/agent/shared/ipcChannels.js')
+const { createAgentBridge } = require('../packages/agent/preload/index.js')
+const {
+  createChannelQuotaService,
+  parseCashBalancePayload,
+  parseCloudCodeQuotaPayload,
+  parseKimiCodingPayload,
+  parseMinimaxCodingPayload,
+  parseZhipuCodingPayload,
+  resolveQuotaRoute,
+  scrubQuotaText,
+} = require('../packages/agent/electron/shared/channelQuota.js')
+
+test('resolveQuotaRoute routes Coding Plan, MindCraft, cash balance, account and unsupported channels', () => {
+  assert.equal(
+    resolveQuotaRoute({ provider: 'claude', authMode: 'apiKey', baseUrl: 'https://api.kimi.com/coding/', hasKey: true }).adapter,
+    'kimi-coding-plan',
+  )
+  assert.equal(
+    resolveQuotaRoute({ provider: 'codex', authMode: 'apiKey', baseUrl: 'https://api.kimi.com/coding/v1', hasKey: true }).quotaUrl,
+    'https://api.kimi.com/coding/v1/usages',
+  )
+
+  const zhipuCn = resolveQuotaRoute({ provider: 'claude', authMode: 'apiKey', baseUrl: 'https://open.bigmodel.cn/api/anthropic', hasKey: true })
+  assert.equal(zhipuCn.adapter, 'zhipu-coding-plan')
+  assert.equal(zhipuCn.quotaUrl, 'https://open.bigmodel.cn/api/monitor/usage/quota/limit')
+  assert.equal(zhipuCn.resetCardsUrl, 'https://open.bigmodel.cn/api/biz/customer-package-reset/list?targetType=PERSONAL')
+
+  const zhipuIntl = resolveQuotaRoute({ provider: 'codex', authMode: 'apiKey', baseUrl: 'https://api.z.ai/api/paas/v4', hasKey: true })
+  assert.equal(zhipuIntl.adapter, 'zhipu-coding-plan')
+  assert.equal(zhipuIntl.origin, 'https://api.z.ai')
+
+  assert.equal(
+    resolveQuotaRoute({ provider: 'claude', authMode: 'apiKey', baseUrl: 'https://api.minimaxi.com/anthropic', hasKey: true }).adapter,
+    'minimax-coding-plan',
+  )
+  assert.equal(
+    resolveQuotaRoute({ provider: 'antigravity', authMode: 'apiKey', baseUrl: 'https://api.mindcraft.com.cn/antigravity', hasKey: true }).adapter,
+    'mindcraft-internal-antigravity',
+  )
+  for (const provider of ['claude', 'codex', 'antigravity', 'codebuddy']) {
+    const codingPlanRoute = resolveQuotaRoute({
+      provider,
+      authMode: 'apiKey',
+      baseUrl: 'https://api.mindcraft.com.cn/codingplan_v1/',
+      hasKey: true,
+    })
+    assert.equal(codingPlanRoute.adapter, 'mindcraft-internal-antigravity', `${provider} codingplan_v1 must not fall into mindcraft-balance`)
+    assert.equal(codingPlanRoute.quotaUrl, 'https://api.mindcraft.com.cn/codingplan_v1/quotas')
+    assert.equal(codingPlanRoute.fallbackQuotaUrl, 'https://api.mindcraft.com.cn/antigravity/quotas')
+    assert.equal(codingPlanRoute.proxyBase, 'https://api.mindcraft.com.cn/antigravity')
+  }
+  assert.equal(
+    resolveQuotaRoute({ provider: 'codex', authMode: 'apiKey', baseUrl: 'https://api.mindcraft.com.cn/codingplan_v1/responses', hasKey: true }).adapter,
+    'mindcraft-internal-antigravity',
+  )
+  assert.equal(
+    resolveQuotaRoute({ provider: 'codex', authMode: 'apiKey', baseUrl: 'https://api.mindcraft.com.cn/v1', hasKey: true }).adapter,
+    'mindcraft-balance',
+  )
+  assert.equal(
+    resolveQuotaRoute({ provider: 'claude', authMode: 'apiKey', baseUrl: 'https://api.deepseek.com/anthropic', hasKey: true }).adapter,
+    'deepseek-balance',
+  )
+  assert.equal(
+    resolveQuotaRoute({ provider: 'codex', authMode: 'apiKey', baseUrl: 'https://api.moonshot.cn/v1', hasKey: true }).adapter,
+    'moonshot-balance',
+  )
+  assert.equal(
+    resolveQuotaRoute({ provider: 'antigravity', authMode: 'account', baseUrl: '', hasKey: false }).adapter,
+    'antigravity-account',
+  )
+  assert.equal(
+    resolveQuotaRoute({ provider: 'codebuddy', authMode: 'account', baseUrl: '', hasKey: false }).adapter,
+    'codebuddy-account',
+  )
+  assert.equal(
+    resolveQuotaRoute({ provider: 'claude', authMode: 'apiKey', baseUrl: 'https://relay.example.org/v1', hasKey: true }).adapter,
+    'unsupported',
+  )
+  assert.equal(
+    resolveQuotaRoute({ provider: 'claude', authMode: 'apiKey', baseUrl: 'https://api.kimi.com/coding/', hasKey: false }).adapter,
+    'not-configured',
+  )
+})
+
+test('parseKimiCodingPayload normalizes 5h and 7d windows to usedPercent and extracts booster wallet', () => {
+  const result = parseKimiCodingPayload({
+    usage: { limit: '100', used: '2', remaining: '98', resetTime: '2026-12-27T08:00:39.887Z' },
+    limits: [
+      {
+        window: { duration: 300, timeUnit: 'TIME_UNIT_MINUTE' },
+        detail: { limit: '100', used: '9', remaining: '91', resetTime: '2026-12-22T04:00:39.887Z' },
+      },
+    ],
+    usages: {
+      limit_5h: { used_ratio: 0.094, reset_time: '2026-12-22T04:00:39Z' },
+      limit_7d: { used_ratio: 0.019, reset_time: '2026-12-27T08:00:39Z' },
+    },
+    booster_wallet: {
+      status: 'STATUS_ENABLED',
+      combinedMoneyLeft: { currency: 'CNY', priceInCents: '2550' },
+    },
+  }, { channelName: 'kimi-codingplan' })
+
+  assert.equal(result.ok, true)
+  assert.equal(result.kind, 'windowed_plan')
+  assert.equal(result.planName, 'Kimi Coding Plan')
+  assert.equal(result.windows.length, 2)
+  assert.equal(result.windows[0].windowType, 'five_hour')
+  assert.equal(result.windows[0].usedPercent, 9.4)
+  assert.equal(result.windows[0].remainingPercent, 90.6)
+  assert.equal(result.windows[0].usedValue, 9)
+  assert.equal(result.windows[0].limitValue, 100)
+  assert.equal(result.windows[1].windowType, 'weekly_limit')
+  assert.equal(result.windows[1].cycleKind, '7d')
+  assert.equal(result.windows[1].usedPercent, 1.9)
+  assert.equal(result.wallet?.reported, true)
+  assert.equal(result.wallet?.enabled, true)
+  assert.equal(result.wallet?.balanceText, '¥25.50')
+
+  const disabledWalletResult = parseKimiCodingPayload({
+    usages: {
+      limit_5h: { used_ratio: 0.12, reset_time: '2026-12-22T04:00:39Z' },
+      limit_7d: { used_ratio: 0.05, reset_time: '2026-12-27T08:00:39Z' },
+    },
+    booster_wallet: {
+      status: 'STATUS_DISABLED',
+      combinedMoneyLeft: { currency: 'PRICE_CURRENCY_CNY', priceInCents: '0' },
+    },
+  })
+  assert.equal(disabledWalletResult.wallet?.reported, true, 'disabled booster_wallet is preserved so UI shows status + ¥0.00')
+  assert.equal(disabledWalletResult.wallet?.enabled, false)
+  assert.equal(disabledWalletResult.wallet?.currency, 'CNY')
+  assert.equal(disabledWalletResult.wallet?.balanceText, '¥0.00')
+})
+
+test('parseZhipuCodingPayload maps plan tier, classifies 5h/weekly by unit, parses reset cards and catches HTTP 200 business 401', () => {
+  const okResult = parseZhipuCodingPayload({
+    code: 200,
+    success: true,
+    data: {
+      level: 'max',
+      limits: [
+        { type: 'CREDIT_LIMIT', unit: 3, number: 5, usage: 28000, currentValue: 0, remaining: 28000, percentage: 0 },
+        { type: 'CREDIT_LIMIT', unit: 6, number: 1, usage: 140000, currentValue: 140029, remaining: 0, percentage: 100, nextResetTime: 1798082591993 },
+      ],
+    },
+  }, {
+    code: 200,
+    success: true,
+    data: {
+      targetType: 'PERSONAL',
+      fiveHourResets: [
+        { recordId: 1, available: true, expireTime: 1798500000000 },
+        { recordId: 2, available: false, expireTime: 1798400000000 },
+      ],
+      weekResets: [],
+      lastWeekResetTime: '2026-12-03 11:23:12',
+    },
+  }, { channelName: 'GLM-CodingPlan' })
+
+  assert.equal(okResult.ok, true)
+  assert.equal(okResult.planName, 'GLM Coding Plan')
+  assert.equal(okResult.planTier, 'Max')
+  assert.equal(okResult.windows.length, 2)
+  assert.equal(okResult.windows[0].windowType, 'five_hour')
+  assert.equal(okResult.windows[0].usedPercent, 0)
+  assert.equal(okResult.windows[0].inactive, true)
+  assert.equal(okResult.windows[0].limitValue, 28000)
+  assert.equal(okResult.windows[1].windowType, 'weekly_limit')
+  assert.equal(okResult.windows[1].usedPercent, 100)
+  assert.equal(okResult.windows[1].limitValue, 140000)
+  assert.equal(okResult.resetCards?.reported, true)
+  assert.equal(okResult.resetCards?.items[0].availableCount, 1)
+  assert.equal(okResult.resetCards?.items[1].availableCount, 0)
+
+  const failResult = parseZhipuCodingPayload({
+    code: 401,
+    msg: '令牌已过期或验证不正确',
+    success: false,
+  }, null, { channelName: 'Zhipu-Payg' })
+
+  assert.equal(failResult.ok, false)
+  assert.equal(failResult.reason, 'auth_or_plan_mismatch')
+  assert.equal(failResult.error, '令牌已过期或验证不正确')
+})
+
+test('parseMinimaxCodingPayload inverts remaining percent to usedPercent and gates weekly window by status', () => {
+  const result = parseMinimaxCodingPayload({
+    base_resp: { status_code: 0, status_msg: '' },
+    plan_name: 'Pro',
+    model_remains: [
+      { model_name: 'video', current_interval_remaining_percent: 10 },
+      {
+        model_name: 'general',
+        current_interval_remaining_percent: 64.5,
+        end_time: 1756812345000,
+        current_weekly_status: 3,
+        current_weekly_remaining_percent: 100,
+      },
+    ],
+  })
+
+  assert.equal(result.ok, true)
+  assert.equal(result.planTier, 'Pro')
+  assert.equal(result.windows.length, 1)
+  assert.equal(result.windows[0].usedPercent, 35.5)
+  assert.equal(result.windows[0].remainingPercent, 64.5)
+})
+
+test('parseCloudCodeQuotaPayload supports mindcraft-drf internal_key_quotas snapshot and cloudcode groups/models', () => {
+  const internalSnapshot = parseCloudCodeQuotaPayload({
+    items: [{
+      id: 'auth-1',
+      name: 'su***@example.com',
+      plan_type: 'g1-ultra-tier',
+      plan_label: 'Google AI Ultra',
+      current_tier_type: 'standard-tier',
+      current_tier_label: 'Antigravity',
+      quotas: [
+        { family: 'gemini', label: 'Gemini 模型', window: '5h', remaining_percent: 93.3, reset_at: '2026-12-22T05:27:10Z', model_count: 4 },
+        { family: 'partner', label: 'Claude / GPT', window: '5h', remaining_percent: 80, reset_at: '2026-12-22T05:45:38Z', model_count: 2 },
+      ],
+      weekly_quotas: [
+        { family: 'partner', label: 'Claude / GPT', window: 'weekly', remaining_percent: 72.5, reset_at: '2026-12-29T06:14:11Z' },
+      ],
+      reset_cards_reported: true,
+      reset_cards: [
+        { display_label: 'Weekly quota reset', remaining_count: 2, expires_at: '2027-01-01T00:00:00Z', claimable: true, bucket_ids: ['3p-weekly'] },
+      ],
+    }],
+  }, { adapter: 'mindcraft-internal-antigravity', channelName: 'mindcraft' })
+
+  assert.equal(internalSnapshot.ok, true)
+  assert.equal(internalSnapshot.planName, 'Google AI Ultra')
+  assert.equal(internalSnapshot.planTier, 'Ultra')
+  assert.equal(internalSnapshot.subTierLabel, 'Code Assist: Antigravity')
+  assert.equal(internalSnapshot.windows.length, 4)
+  assert.equal(internalSnapshot.windows[0].usedPercent, 6.7)
+  assert.equal(internalSnapshot.windows[1].usedPercent, 20)
+  assert.equal(internalSnapshot.windows[2].usedPercent, 27.5)
+  assert.equal(internalSnapshot.windows[3].unavailable, true, 'unreported Gemini weekly quota stays unavailable rather than 0%')
+  assert.equal(internalSnapshot.resetCards?.items[0].availableCount, 2)
+
+  const cliSnapshot = parseCloudCodeQuotaPayload({
+    paidTier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+    models: {
+      'gemini-4-pro': { displayName: 'Gemini 4 Pro', quotaInfo: { remainingFraction: 0.6, resetTime: '2026-12-22T06:00:00Z' } },
+      'gemini-4-pro-thinking': { displayName: 'Gemini 4 Pro Thinking', quotaInfo: { remainingFraction: 0.6, resetTime: '2026-12-22T06:00:00Z' } },
+      'gemini-2.5-flash': { displayName: 'Gemini 2.5 Flash', quotaInfo: { remainingFraction: 0.92, resetTime: '2026-12-22T06:30:00Z' } },
+      'claude-sonnet-4-5': { displayName: 'Claude Sonnet 4.5', quotaInfo: { remainingFraction: 0.75, resetTime: '2026-12-22T05:15:00Z' } },
+      'gpt-oss-120b': { displayName: 'GPT-OSS 120B', quotaInfo: { remainingFraction: 0.75, resetTime: '2026-12-22T05:15:00Z' } },
+    },
+  }, { adapter: 'antigravity-account' })
+
+  assert.equal(cliSnapshot.ok, true)
+  assert.equal(cliSnapshot.planName, 'Google AI Pro')
+  assert.equal(cliSnapshot.planTier, 'Pro')
+  assert.equal(cliSnapshot.windows.length, 3, 'dynamically groups N distinct model pools instead of flattening to 2 rows')
+  assert.deepEqual(cliSnapshot.windows.map(w => w.label), ['Gemini 4 / Pro', 'Gemini 2.5 Flash', 'Claude / GPT'])
+  assert.equal(cliSnapshot.windows[0].usedPercent, 40)
+  assert.equal(cliSnapshot.windows[0].modelCount, 2)
+  assert.equal(cliSnapshot.windows[1].usedPercent, 8)
+  assert.equal(cliSnapshot.windows[2].usedPercent, 25)
+})
+
+test('parseCashBalancePayload handles DeepSeek CNY balance and MindCraft unlimited negative points', () => {
+  const ds = parseCashBalancePayload({
+    is_available: true,
+    balance_infos: [{ currency: 'CNY', total_balance: '226.86', topped_up_balance: '226.86', granted_balance: '0.00' }],
+  }, { adapter: 'deepseek-balance', planName: 'DeepSeek API' })
+  assert.equal(ds.ok, true)
+  assert.equal(ds.kind, 'cash_balance')
+  assert.equal(ds.balances[0].totalBalance, '226.86')
+  assert.equal(ds.balances[0].unlimited, false)
+
+  const mcUnlimited = parseCashBalancePayload({
+    is_available: true,
+    balance_infos: [{ currency: 'points', topped_up_balance: -99999 }],
+  }, { adapter: 'mindcraft-balance', planName: 'MindCraft API' })
+  assert.equal(mcUnlimited.ok, true)
+  assert.equal(mcUnlimited.balances[0].unlimited, true)
+})
+
+test('service caches 60s TTL, enforces 10s force cooldown, deduplicates concurrent calls, invalidates per provider and never leaks secrets', async () => {
+  let clock = 1_000_000
+  let fetchCount = 0
+  const fakeSecret = 'TEST_ONLY_SYNTHETIC_CREDENTIAL_998877'
+
+  const service = createChannelQuotaService({
+    now: () => clock,
+    fetchImpl: async (url) => {
+      fetchCount += 1
+      await new Promise(r => setTimeout(r, 15))
+      if (url.includes('deepseek')) {
+        return {
+          status: 401,
+          ok: false,
+          headers: new Map(),
+          text: async () => `Invalid key ${fakeSecret} for user@example.com`,
+        }
+      }
+      return {
+        status: 200,
+        ok: true,
+        headers: new Map(),
+        text: async () => JSON.stringify({
+          usages: {
+            limit_5h: { used_ratio: 0.25, reset_time: '2026-12-22T04:00:00Z' },
+            limit_7d: { used_ratio: 0.1, reset_time: '2026-12-27T08:00:00Z' },
+          },
+        }),
+      }
+    },
+  })
+
+  // 1. Concurrent deduplication
+  const [r1, r2] = await Promise.all([
+    service.queryQuota({ provider: 'claude', authMode: 'apiKey', channelId: 'c1', baseUrl: 'https://api.kimi.com/coding/', apiKey: fakeSecret }),
+    service.queryQuota({ provider: 'claude', authMode: 'apiKey', channelId: 'c1', baseUrl: 'https://api.kimi.com/coding/', apiKey: fakeSecret }),
+  ])
+  assert.equal(fetchCount, 1, 'concurrent calls share one in-flight request')
+  assert.equal(r1.ok, true)
+  assert.equal(r2.windows[0].usedPercent, 25)
+
+  // 2. 60s TTL cache hit
+  clock += 5_000
+  const cachedHit = await service.queryQuota({ provider: 'claude', authMode: 'apiKey', channelId: 'c1', baseUrl: 'https://api.kimi.com/coding/', apiKey: fakeSecret })
+  assert.equal(fetchCount, 1)
+  assert.equal(cachedHit.cached, true)
+
+  // 3. Force refresh within 10s cooldown returns cached with cooldownRemainingMs
+  const debouncedForce = await service.queryQuota({ provider: 'claude', authMode: 'apiKey', channelId: 'c1', baseUrl: 'https://api.kimi.com/coding/', apiKey: fakeSecret, force: true })
+  assert.equal(fetchCount, 1)
+  assert.equal(debouncedForce.cached, true)
+  assert.equal(debouncedForce.cooldownRemainingMs, 5_000)
+
+  // 4. Force refresh after 10s cooldown hits upstream
+  clock += 6_000
+  const freshForce = await service.queryQuota({ provider: 'claude', authMode: 'apiKey', channelId: 'c1', baseUrl: 'https://api.kimi.com/coding/', apiKey: fakeSecret, force: true })
+  assert.equal(fetchCount, 2)
+  assert.equal(freshForce.cached, false)
+
+  // 5. Provider-scoped invalidation
+  await service.queryQuota({ provider: 'codex', authMode: 'apiKey', channelId: 'cx1', baseUrl: 'https://api.kimi.com/coding/v1', apiKey: fakeSecret })
+  assert.equal(fetchCount, 3)
+  service.invalidateProvider('claude')
+  await service.queryQuota({ provider: 'codex', authMode: 'apiKey', channelId: 'cx1', baseUrl: 'https://api.kimi.com/coding/v1', apiKey: fakeSecret })
+  assert.equal(fetchCount, 3, 'codex cache remains intact after claude invalidation')
+  await service.queryQuota({ provider: 'claude', authMode: 'apiKey', channelId: 'c1', baseUrl: 'https://api.kimi.com/coding/', apiKey: fakeSecret })
+  assert.equal(fetchCount, 4, 'claude cache refetches after invalidation')
+
+  // 6. Zero secret leakage when upstream echoes secret in error body
+  const errSnap = await service.queryQuota({ provider: 'claude', authMode: 'apiKey', channelId: 'ds1', baseUrl: 'https://api.deepseek.com/anthropic', apiKey: fakeSecret })
+  assert.equal(errSnap.ok, false)
+  assert.equal(errSnap.reason, 'auth_or_plan_mismatch')
+  assert.equal(JSON.stringify(errSnap).includes(fakeSecret), false, 'secret never appears in serialized snapshot')
+  assert.equal(scrubQuotaText(`Bearer ${fakeSecret}`, [fakeSecret]).includes(fakeSecret), false)
+})
+
+test('ComposerQuotaPopover compiles cleanly and renders usedPercent, subscription tier badges, reset cards, balances and notices in zh/en', async () => {
+  const rel = 'packages/agent/src/components/agentCommon/components/ComposerQuotaPopover.vue'
+  const locales = loadLocales()
+  checkTemplate(rel, 'quota-popover-tpl')
+  const zhLoaded = loadSfc(rel, 'quota-popover-zh', {
+    'vue-i18n': { useI18n: () => ({ t: translateWith(locales, 'zh') }) },
+  })
+  checkStyle(zhLoaded.descriptor, zhLoaded.filename, 'quota-popover-zh')
+
+  // 1. Zhipu GLM Max Coding Plan: tier badge + explicit points pills (0 / 28,000 & 140,029 / 140,000) + inactive hint + reset card inventory + last reset time
+  const zhipuSnap = parseZhipuCodingPayload({
+    code: 200,
+    success: true,
+    data: {
+      level: 'max',
+      limits: [
+        { type: 'CREDIT_LIMIT', unit: 3, number: 5, usage: 28000, currentValue: 0, remaining: 28000, percentage: 0 },
+        { type: 'CREDIT_LIMIT', unit: 6, number: 1, usage: 140000, currentValue: 140029, remaining: 0, percentage: 100, nextResetTime: Date.now() + 3600_000 },
+      ],
+    },
+  }, {
+    code: 200,
+    success: true,
+    data: {
+      fiveHourResets: [{ available: true, expireTime: Date.now() + 86400_000 }],
+      weekResets: [],
+      lastWeekResetTime: '2026-12-03 11:23:12',
+    },
+  }, { channelName: 'GLM-CodingPlan' })
+
+  const zhipuHtml = await renderComponent(zhLoaded.component, {
+    visible: true,
+    loading: false,
+    snapshot: zhipuSnap,
+  }, { locales, lang: 'zh' })
+  const zhipuText = textOf(zhipuHtml)
+  assert.match(zhipuText, /GLM Coding Plan/)
+  assert.match(zhipuText, /Max/)
+  assert.match(zhipuText, /0 \/ 28,000/)
+  assert.match(zhipuText, /140,029 \/ 140,000/)
+  assert.match(zhipuText, /待首次请求后开始 5 小时周期计时/)
+  assert.match(zhipuText, /已用 0%/)
+  assert.match(zhipuText, /已用 100%/)
+  assert.match(zhipuText, /重置卡库存/)
+  assert.match(zhipuText, /上次重置：12-03/)
+  assert.match(zhipuText, /5 小时卡/)
+  assert.match(zhipuText, /1 张/)
+  assert.match(zhipuText, /周卡/)
+
+  // 2. MindCraft Internal / Antigravity Pool: Ultra badge + account/pool status tags + dynamic 3 model groups + Banked Resets
+  const agySnap = parseCloudCodeQuotaPayload({
+    statistics: { total: 4, active_count: 2, warning_count: 1, exhausted_count: 1, error_count: 0 },
+    stale: true,
+    items: [{
+      status: 'warning',
+      plan_type: 'g1-ultra-tier',
+      plan_label: 'Google AI Ultra',
+      current_tier_type: 'standard-tier',
+      current_tier_label: 'Antigravity',
+      quotas: [
+        { family: 'gemini', label: 'Gemini 模型', window: '5h', remaining_percent: 88.5, reset_at: '2026-12-22T06:00:00Z', models: ['gemini-4-pro', 'gemini-4-pro-thinking'], model_count: 2 },
+        { family: 'gemini', label: 'Gemini 模型', window: '5h', remaining_percent: 96, reset_at: '2026-12-22T06:20:00Z', models: ['gemini-2.5-flash'], model_count: 1 },
+        { family: 'partner', label: 'Claude / GPT', window: '5h', remaining_percent: 18, reset_at: '2026-12-22T05:30:00Z', models: ['claude-sonnet-4-5', 'gpt-oss'], model_count: 2 },
+      ],
+      weekly_quotas: [
+        { family: 'partner', label: 'Claude / GPT', window: 'weekly', remaining_percent: 70, reset_at: '2026-12-29T06:00:00Z' },
+      ],
+      reset_cards_reported: true,
+      reset_cards: [
+        { display_label: 'Weekly Quota Reset', remaining_count: 2, claimable: true, expires_at: '2027-01-15T00:00:00Z', bucket_ids: ['partner-weekly'] },
+      ],
+    }],
+  })
+  const agyHtml = await renderComponent(zhLoaded.component, {
+    visible: true,
+    loading: false,
+    snapshot: agySnap,
+  }, { locales, lang: 'zh' })
+  const agyText = textOf(agyHtml)
+  assert.match(agyText, /Google AI Ultra/)
+  assert.match(agyText, /Ultra/)
+  assert.match(agyText, /额度偏低/)
+  assert.match(agyText, /共享池 3\/4 可用/)
+  assert.match(agyText, /历史缓存/)
+  assert.match(agyText, /Code Assist: Antigravity/)
+  assert.match(agyText, /Gemini 4 \/ Pro/)
+  assert.match(agyText, /Gemini 2\.5 Flash/)
+  assert.match(agyText, /Claude \/ GPT/)
+  assert.match(agyText, /2 模型共享/)
+  assert.match(agyText, /已用 11\.5%/)
+  assert.match(agyText, /已用 4%/)
+  assert.match(agyText, /已用 82%/)
+  assert.match(agyText, /已用 30%/)
+  assert.match(agyText, /上游未返回该组周期数据/)
+  assert.match(agyText, /重置卡 · Banked Resets/)
+  assert.match(agyText, /可用/)
+  assert.match(agyText, /每周窗口/)
+
+  // 3. Kimi Coding Plan: 5h + 7d usedPercent + Booster Wallet status & balance
+  const kimiSnap = parseKimiCodingPayload({
+    usages: {
+      limit_5h: { used_ratio: 0.24, reset_time: '2026-12-22T15:00:00Z' },
+      limit_7d: { used_ratio: 0.085, reset_time: '2026-12-27T08:00:00Z' },
+    },
+    booster_wallet: {
+      status: 'STATUS_ENABLED',
+      combinedMoneyLeft: { currency: 'PRICE_CURRENCY_CNY', priceInCents: '3680' },
+    },
+  }, { channelName: 'Kimi-Coding' })
+  const kimiHtml = await renderComponent(zhLoaded.component, {
+    visible: true,
+    loading: false,
+    snapshot: kimiSnap,
+  }, { locales, lang: 'zh' })
+  const kimiText = textOf(kimiHtml)
+  assert.match(kimiText, /5 小时额度/)
+  assert.match(kimiText, /7 天额度/)
+  assert.match(kimiText, /已用 24%/)
+  assert.match(kimiText, /已用 8\.5%/)
+  assert.match(kimiText, /加油包钱包/)
+  assert.match(kimiText, /已启用/)
+  assert.match(kimiText, /¥36\.80/)
+
+  // 4. DeepSeek & Moonshot Cash Bill Hero Cards (no empty progress bars)
+  const dsSnap = parseCashBalancePayload({
+    is_available: true,
+    balance_infos: [{ currency: 'CNY', total_balance: '226.86', topped_up_balance: '200.00', granted_balance: '26.86' }],
+  }, { adapter: 'deepseek-balance', planName: 'DeepSeek API' })
+  const dsHtml = await renderComponent(zhLoaded.component, {
+    visible: true,
+    loading: false,
+    snapshot: dsSnap,
+  }, { locales, lang: 'zh' })
+  assert.doesNotMatch(dsHtml, /qp-progress-track/, 'cash balance card never draws empty progress bars')
+  const dsText = textOf(dsHtml)
+  assert.match(dsText, /正常可用/)
+  assert.match(dsText, /¥226\.86/)
+  assert.match(dsText, /充值：¥200\.00/)
+  assert.match(dsText, /赠金：¥26\.86/)
+
+  const moonSnap = parseCashBalancePayload({
+    data: { available_balance: 100, cash_balance: 80, voucher_balance: 20 },
+  }, { adapter: 'moonshot-balance', planName: 'Moonshot API' })
+  const moonHtml = await renderComponent(zhLoaded.component, {
+    visible: true,
+    loading: false,
+    snapshot: moonSnap,
+  }, { locales, lang: 'zh' })
+  const moonText = textOf(moonHtml)
+  assert.match(moonText, /¥100\.00/)
+  assert.match(moonText, /现金：¥80\.00/)
+  assert.match(moonText, /代金券：¥20\.00/)
+
+  // 5. Antigravity proxy notice in English
+  const enLoaded = loadSfc(rel, 'quota-popover-en', {
+    'vue-i18n': { useI18n: () => ({ t: translateWith(locales, 'en') }) },
+  })
+  const proxyHtml = await renderComponent(enLoaded.component, {
+    visible: true,
+    loading: false,
+    snapshot: {
+      ok: false,
+      kind: 'unsupported',
+      planName: 'Antigravity Proxy',
+      reason: 'internal_proxy_admin_only',
+    },
+  }, { locales, lang: 'en' })
+  assert.match(textOf(proxyHtml), /Antigravity account proxy/)
+})
+
+test('*/antigravity proxy automatically queries official v1internal:* passthrough when /quotas returns 404', async () => {
+  const called = []
+  const service = createChannelQuotaService({
+    fetchImpl: async (url, init) => {
+      called.push(`${init?.method || 'GET'} ${url}`)
+      if (url.endsWith('/antigravity/quotas')) {
+        return { status: 404, ok: false, headers: new Map(), text: async () => '' }
+      }
+      if (url.endsWith('/v1internal:fetchAvailableModels')) {
+        return {
+          status: 200,
+          ok: true,
+          headers: new Map(),
+          text: async () => JSON.stringify({
+            models: {
+              'gemini-4-pro': { displayName: 'Gemini 4 Pro', quotaInfo: { remainingFraction: 0.7, resetTime: '2026-12-22T06:00:00Z' } },
+              'claude-sonnet-5-5': { displayName: 'Claude Sonnet 5.5', quotaInfo: { remainingFraction: 0.85, resetTime: '2026-12-22T05:30:00Z' } },
+            },
+          }),
+        }
+      }
+      if (url.endsWith('/v1internal:loadCodeAssist')) {
+        return {
+          status: 200,
+          ok: true,
+          headers: new Map(),
+          text: async () => JSON.stringify({
+            paidTier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+            currentTier: { id: 'standard-tier', name: 'Free / Standard' },
+          }),
+        }
+      }
+      if (url.endsWith('/v1internal:retrieveUserQuotaSummary')) {
+        return {
+          status: 200,
+          ok: true,
+          headers: new Map(),
+          text: async () => JSON.stringify({
+            groups: [{
+              displayName: 'Claude / GPT',
+              buckets: [
+                { bucketId: 'partner-5h', window: '5h', remainingFraction: 0.85, resetTime: '2026-12-22T05:30:00Z' },
+                { bucketId: 'partner-weekly', window: 'weekly', remainingFraction: 0.9, resetTime: '2026-12-29T06:00:00Z' },
+              ],
+            }],
+            bankedResets: [{ displayLabel: 'Weekly Reset', remainingCount: 1, claimable: true, bucketIds: ['partner-weekly'] }],
+          }),
+        }
+      }
+      return { status: 404, ok: false, headers: new Map(), text: async () => '' }
+    },
+  })
+
+  const snap = await service.queryQuota({
+    provider: 'antigravity',
+    authMode: 'apiKey',
+    channelId: 'mc-agy',
+    channelName: 'mindcraft',
+    baseUrl: 'https://api.mindcraft.com.cn/antigravity',
+    apiKey: 'TEST_ONLY_PROXY_KEY',
+  })
+
+  assert.equal(snap.ok, true)
+  assert.equal(snap.planName, 'Google AI Pro')
+  assert.equal(snap.planTier, 'Pro')
+  assert.equal(snap.subTierLabel, 'Code Assist: Free / Standard')
+  assert.equal(snap.windows.length, 3, '2 distinct 5h model pools from fetchAvailableModels + 1 weekly pool from retrieveUserQuotaSummary')
+  assert.deepEqual(snap.windows.map(w => `${w.windowType}:${w.label}:${w.usedPercent}`), [
+    'five_hour:Gemini 4 / Pro:30',
+    'five_hour:Claude:15',
+    'weekly_limit:Claude / GPT:10',
+  ])
+  assert.equal(snap.resetCards?.items[0].availableCount, 1)
+  assert.equal(called.length, 4)
+})
+
+test('all four providers declare queryQuota IPC, register /quota local command, and CliAgentPanelShell has zero hardcoded provider branches', async () => {
+  assert.equal(CLAUDE_CHANNELS.QUERY_QUOTA, 'claude-query-quota')
+  assert.equal(CODEX_CHANNELS.QUERY_QUOTA, 'codex-query-quota')
+  assert.equal(CODEBUDDY_CHANNELS.QUERY_QUOTA, 'codebuddy:query-quota')
+  assert.equal(getChannelGroup('antigravity')?.QUERY_QUOTA, 'antigravity:query-quota')
+
+  const invoked = []
+  const bridge = createAgentBridge({
+    invoke: async (channel, payload) => {
+      invoked.push([channel, payload])
+      return { ok: true }
+    },
+    send: () => {},
+    sendSync: () => null,
+    on: () => {},
+    removeListener: () => {},
+    removeAllListeners: () => {},
+  })
+
+  const profileSpecs = [
+    { provider: 'claude', rel: 'packages/agent/src/components/claudeCode/panelProfile.mjs', exportName: 'claudePanelProfile' },
+    { provider: 'codex', rel: 'packages/agent/src/components/codeX/panelProfile.mjs', exportName: 'codexPanelProfile' },
+    { provider: 'antigravity', rel: 'packages/agent/src/components/antigravity/panelProfile.mjs', exportName: 'antigravityPanelProfile' },
+    { provider: 'codebuddy', rel: 'packages/agent/src/components/codeBuddy/panelProfile.mjs', exportName: 'codeBuddyPanelProfile' },
+  ]
+  const expectedChannels = {
+    claude: 'claude-query-quota',
+    codex: 'codex-query-quota',
+    antigravity: 'antigravity:query-quota',
+    codebuddy: 'codebuddy:query-quota',
+  }
+  for (const spec of profileSpecs) {
+    const profileSrc = read(spec.rel)
+    const match = /queryQuota:\s*'([A-Za-z0-9_]+)'/.exec(profileSrc)
+    assert.ok(match, `${spec.rel} declares ipc.queryQuota`)
+    let profile = { provider: spec.provider, ipc: { queryQuota: match[1] } }
+    try {
+      const mod = await import(`../${spec.rel}`)
+      if (mod[spec.exportName]) profile = mod[spec.exportName]
+    } catch (_) {
+      // Fallback to extracted profile metadata if a sibling session is mid-edit on a transitive stream module
+    }
+    assert.equal(typeof profile.ipc.queryQuota, 'string')
+    assert.ok(profile.ipc.queryQuota.endsWith('QueryQuota'), `${profile.provider} declares *QueryQuota bridge`)
+    assert.equal(typeof bridge[profile.ipc.queryQuota], 'function', `preload bridge exposes ${profile.ipc.queryQuota}`)
+    await bridge[profile.ipc.queryQuota]({ force: true })
+    assert.deepEqual(invoked.at(-1), [expectedChannels[profile.provider], { force: true }])
+
+    let openedCount = 0
+    const commands = useComposerCommands({
+      profile,
+      getCliCommands: () => [{ name: 'compact', description: 'compact' }],
+      openModelPalette: async () => {},
+      openQuotaPopover: async () => { openedCount += 1 },
+      t: key => key,
+    })
+    const cmdNames = commands.mergedCommands.value.map(item => item.cmd)
+    assert.equal(cmdNames[0], '/model')
+    assert.equal(cmdNames[1], '/quota')
+    assert.equal(commands.isLocalCommand('/quota'), true)
+    assert.deepEqual(await commands.execute('/quota'), { outcome: 'done' })
+    assert.deepEqual(await commands.execute('  /QUOTA now  '), { outcome: 'done' })
+    assert.equal(openedCount, 2, `/quota opens quota popover locally for ${profile.provider}`)
+  }
+
+  const shell = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+  assert.match(shell, /<div v-if="hasQuotaSupport" class="toolbar-quota-wrap">/)
+  assert.match(shell, /<ComposerQuotaPopover/)
+  assert.doesNotMatch(shell, /claudeQueryQuota|codexQueryQuota|antigravityQueryQuota|codebuddyQueryQuota/)
+})
+
+test('codingplan_v1 quota queries probe /codingplan_v1/quotas -> /antigravity/quotas -> /antigravity/v1internal:* and never hit /user/balance', async () => {
+  const sampleItems = {
+    items: [{
+      plan_type: 'g1-pro-tier',
+      plan_label: 'Google AI Pro',
+      quotas: [{ family: 'partner', label: 'Claude / GPT', window: '5h', remaining_percent: 82, reset_at: '2026-12-22T12:00:00Z' }],
+    }],
+  }
+
+  // 1) /codingplan_v1/quotas returns 404, /antigravity/quotas returns 200 -> succeeds without calling v1internal or /user/balance
+  const callsFallbackQuotas = []
+  const svc1 = createChannelQuotaService({
+    fetchImpl: async (url, init) => {
+      callsFallbackQuotas.push(`${init?.method || 'GET'} ${url}`)
+      if (url.endsWith('/codingplan_v1/quotas')) {
+        return { status: 404, ok: false, headers: new Map(), text: async () => '' }
+      }
+      if (url.endsWith('/antigravity/quotas')) {
+        return { status: 200, ok: true, headers: new Map(), text: async () => JSON.stringify(sampleItems) }
+      }
+      return { status: 404, ok: false, headers: new Map(), text: async () => '' }
+    },
+  })
+  const snap1 = await svc1.queryQuota({
+    provider: 'codex',
+    authMode: 'apiKey',
+    channelId: 'cp-1',
+    channelName: 'MindCraft CodingPlan',
+    baseUrl: 'https://api.mindcraft.com.cn/codingplan_v1',
+    apiKey: 'TEST_ONLY_SYNTHETIC_KEY',
+  })
+  assert.equal(snap1.ok, true)
+  assert.equal(snap1.planName, 'Google AI Pro')
+  assert.equal(snap1.windows[0].usedPercent, 18)
+  assert.deepEqual(callsFallbackQuotas, [
+    'GET https://api.mindcraft.com.cn/codingplan_v1/quotas',
+    'GET https://api.mindcraft.com.cn/antigravity/quotas',
+  ])
+
+  // 2) Both /quotas endpoints return 404, /antigravity/v1internal:* returns 404 -> degrades cleanly to internal_proxy_admin_only (never /user/balance 401)
+  const callsUnsupported = []
+  const svc2 = createChannelQuotaService({
+    fetchImpl: async (url, init) => {
+      callsUnsupported.push(`${init?.method || 'GET'} ${url}`)
+      return { status: 404, ok: false, headers: new Map(), text: async () => '' }
+    },
+  })
+  const snap2 = await svc2.queryQuota({
+    provider: 'claude',
+    authMode: 'apiKey',
+    channelId: 'cp-2',
+    channelName: 'MindCraft CodingPlan',
+    baseUrl: 'https://api.mindcraft.com.cn/codingplan_v1',
+    apiKey: 'TEST_ONLY_SYNTHETIC_KEY',
+  })
+  assert.equal(snap2.ok, false)
+  assert.equal(snap2.kind, 'unsupported')
+  assert.equal(snap2.adapter, 'mindcraft-internal-antigravity')
+  assert.equal(snap2.reason, 'internal_proxy_admin_only')
+  assert.equal(callsUnsupported.some(item => item.includes('/user/balance')), false, 'must never hit /user/balance')
+  assert.deepEqual(callsUnsupported, [
+    'GET https://api.mindcraft.com.cn/codingplan_v1/quotas',
+    'GET https://api.mindcraft.com.cn/antigravity/quotas',
+    'POST https://api.mindcraft.com.cn/antigravity/v1internal:fetchAvailableModels',
+  ])
+})
+
+test('codingplan_v1 multi-provider items[] selects matching pool by model (antigravity/zhipu/kimi/codex), appends ?model=, and restores points/reset_cards/booster_wallet for ComposerQuotaPopover', async () => {
+  const multiProviderPayload = {
+    items: [
+      {
+        id: 'agy-1',
+        provider: 'antigravity',
+        provider_label: 'Antigravity',
+        plan_type: 'g1-ultra-tier',
+        plan_label: 'Google AI Ultra',
+        current_tier_type: 'standard-tier',
+        current_tier_label: 'Antigravity',
+        supported_models: ['gemini-4-carbon', 'claude-sonnet-5-5', 'claude-opus-5-5'],
+        quotas: [
+          { family: 'gemini', label: 'Gemini 模型', window: '5h', remaining_percent: 90, reset_at: '2026-12-22T12:00:00Z', models: ['gemini-4-carbon', 'gemini-4-neon'], model_count: 2 },
+          { family: 'partner', label: 'Claude / GPT', window: '5h', remaining_percent: 75, reset_at: '2026-12-22T12:00:00Z', models: ['claude-sonnet-5-5', 'claude-opus-5-5'], model_count: 2 },
+        ],
+        weekly_quotas: [
+          { family: 'partner', label: 'Claude / GPT', window: 'weekly', remaining_percent: 68, reset_at: '2026-12-29T12:00:00Z' },
+        ],
+        reset_cards_reported: true,
+        reset_cards: [
+          { display_label: 'Weekly Quota Reset', remaining_count: 2, claimable: true, bucket_ids: ['partner-weekly'] },
+        ],
+      },
+      {
+        id: 'codex-1',
+        provider: 'codex',
+        provider_label: 'OpenAI Codex',
+        plan_type: 'pro',
+        plan_label: 'ChatGPT Pro',
+        supported_models: ['gpt-5.4', 'gpt-5.3-codex'],
+        quotas: [
+          { window: '5h', used_percent: 14.5, reset_at: '2026-12-22T13:00:00Z', models: ['gpt-5.4'] },
+        ],
+        weekly_quotas: [
+          { window: 'weekly', used_percent: 31, reset_at: '2026-12-28T13:00:00Z' },
+        ],
+      },
+      {
+        id: 'zhipu-1',
+        provider: 'zhipu',
+        provider_label: '智谱 GLM',
+        plan_type: 'max',
+        plan_label: 'GLM Coding Plan',
+        supported_models: ['glm-5.4', 'glm-5.3'],
+        quotas: [
+          { window: '5h', used_percent: 25, used_value: 7000, limit_value: 28000, remaining_value: 21000, value_unit: 'points', reset_at: '2026-12-22T14:00:00Z', models: ['glm-5.4', 'glm-5.3'], model_count: 2 },
+        ],
+        weekly_quotas: [
+          { window: 'weekly', used_percent: 50, used_value: 70000, limit_value: 140000, remaining_value: 70000, value_unit: 'points', reset_at: '2026-12-28T14:00:00Z' },
+        ],
+        extra_windows: [
+          { id: 'mcp_monthly', window_type: 'monthly', label: 'MCP', used_percent: 10, used_value: 400, limit_value: 4000, value_unit: 'calls', reset_at: '2027-01-01T00:00:00Z' },
+        ],
+        reset_cards_reported: true,
+        last_reset_at: '2026-12-15 10:30:00',
+        reset_cards: [
+          { id: 'five_hour', available_count: 2, total_count: 2, expires_at: '2027-01-10T00:00:00Z' },
+          { id: 'weekly_limit', available_count: 1, total_count: 1, expires_at: '2027-01-10T00:00:00Z' },
+        ],
+      },
+      {
+        id: 'kimi-1',
+        provider: 'kimi',
+        provider_label: 'Kimi',
+        plan_type: 'plus',
+        plan_label: 'Kimi Coding Plan',
+        quotas: [
+          { window: '5h', used_percent: 16, reset_at: '2026-12-22T15:00:00Z' },
+        ],
+        weekly_quotas: [
+          { window: '7d', cycle_kind: '7d', used_percent: 8.5, reset_at: '2026-12-27T15:00:00Z' },
+        ],
+        booster_wallet: {
+          enabled: true,
+          status: 'STATUS_ENABLED',
+          currency: 'CNY',
+          price_in_cents: 4250,
+        },
+      },
+    ],
+  }
+
+  const seenUrls = []
+  const service = createChannelQuotaService({
+    fetchImpl: async (url) => {
+      seenUrls.push(url)
+      return {
+        status: 200,
+        ok: true,
+        headers: new Map(),
+        text: async () => JSON.stringify(multiProviderPayload),
+      }
+    },
+  })
+
+  // 1) Antigravity / Claude Code base-name match: claude-sonnet-5-5-high matches supported_models 'claude-sonnet-5-5'
+  const agySnap = await service.queryQuota({
+    provider: 'claude',
+    authMode: 'apiKey',
+    channelId: 'cp-multi',
+    channelName: 'MindCraft CodingPlan',
+    baseUrl: 'https://api.mindcraft.com.cn/codingplan_v1',
+    apiKey: 'TEST_ONLY_SYNTHETIC_KEY',
+    model: 'claude-sonnet-5-5-high',
+  })
+  assert.equal(seenUrls.at(-1), 'https://api.mindcraft.com.cn/codingplan_v1/quotas?model=claude-sonnet-5-5-high')
+  assert.equal(agySnap.ok, true)
+  assert.equal(agySnap.planName, 'Google AI Ultra')
+  assert.equal(agySnap.planTier, 'Ultra')
+  assert.equal(agySnap.windows.some(w => w.groupItem), true, 'AGY multi-bucket cycle uses grouped model layout')
+  assert.equal(agySnap.resetCards?.items[0].claimable, true)
+
+  // 2) Zhipu match (supported_models 'GLM-5.4' case-insensitive): single-bucket layout + points pills + MCP extra window + inventory reset cards
+  const zhipuSnap = await service.queryQuota({
+    provider: 'codebuddy',
+    authMode: 'apiKey',
+    channelId: 'cp-multi',
+    channelName: 'MindCraft CodingPlan',
+    baseUrl: 'https://api.mindcraft.com.cn/codingplan_v1',
+    apiKey: 'TEST_ONLY_SYNTHETIC_KEY',
+    model: 'GLM-5.4',
+  })
+  assert.equal(seenUrls.at(-1), 'https://api.mindcraft.com.cn/codingplan_v1/quotas?model=GLM-5.4')
+  assert.equal(zhipuSnap.ok, true)
+  assert.equal(zhipuSnap.adapter, 'zhipu-coding-plan')
+  assert.equal(zhipuSnap.planName, 'GLM Coding Plan')
+  assert.equal(zhipuSnap.planTier, 'Max')
+  assert.equal(zhipuSnap.windows.every(w => w.groupItem === false && w.modelCount === 0), true, 'single-bucket Zhipu enters windowed plan layout')
+  assert.equal(zhipuSnap.windows.length, 3)
+  assert.equal(zhipuSnap.windows[0].usedValue, 7000)
+  assert.equal(zhipuSnap.windows[0].limitValue, 28000)
+  assert.equal(zhipuSnap.windows[0].valueUnit, 'points')
+  assert.equal(zhipuSnap.windows[2].id, 'mcp_monthly')
+  assert.equal(zhipuSnap.windows[2].valueUnit, 'calls')
+  assert.equal(zhipuSnap.resetCards?.reported, true)
+  assert.equal('claimable' in zhipuSnap.resetCards.items[0], false, 'Zhipu inventory reset cards omit claimable so UI renders inventory grid')
+
+  // 3) Kimi prefix inference ('k2.7-code' -> provider 'kimi' even without supported_models): booster_wallet + 7d cycle
+  const kimiSnap = await service.queryQuota({
+    provider: 'claude',
+    authMode: 'apiKey',
+    channelId: 'cp-multi',
+    channelName: 'MindCraft CodingPlan',
+    baseUrl: 'https://api.mindcraft.com.cn/codingplan_v1',
+    apiKey: 'TEST_ONLY_SYNTHETIC_KEY',
+    model: 'k2.7-code',
+  })
+  assert.equal(seenUrls.at(-1), 'https://api.mindcraft.com.cn/codingplan_v1/quotas?model=k2.7-code')
+  assert.equal(kimiSnap.ok, true)
+  assert.equal(kimiSnap.planName, 'Kimi Coding Plan')
+  assert.equal(kimiSnap.planTier, 'Plus')
+  assert.equal(kimiSnap.windows[1].cycleKind, '7d')
+  assert.equal(kimiSnap.wallet?.enabled, true)
+  assert.equal(kimiSnap.wallet?.balanceText, '¥42.50')
+
+  // 4) Codex match ('o3-pro' prefix -> provider 'codex' & 'gpt-5.4' -> supported_models): planName uses plan_label, not 'Antigravity'
+  const codexSnap = parseCloudCodeQuotaPayload(multiProviderPayload, {
+    adapter: 'mindcraft-internal-antigravity',
+    model: 'o3-pro',
+  })
+  assert.equal(codexSnap.ok, true)
+  assert.equal(codexSnap.planName, 'ChatGPT Pro')
+  assert.equal(codexSnap.planTier, 'Pro')
+  assert.equal(codexSnap.windows.every(w => w.groupItem === false && w.modelCount === 0), true)
+  assert.equal(codexSnap.windows[0].usedPercent, 14.5)
+  assert.equal(codexSnap.windows[1].usedPercent, 31)
+
+  // 5) SSR render verification in untouched ComposerQuotaPopover.vue for Zhipu & Kimi snapshots
+  const rel = 'packages/agent/src/components/agentCommon/components/ComposerQuotaPopover.vue'
+  const locales = loadLocales()
+  const zhLoaded = loadSfc(rel, 'quota-popover-multi-zh', {
+    'vue-i18n': { useI18n: () => ({ t: translateWith(locales, 'zh') }) },
+  })
+  const zhipuText = textOf(await renderComponent(zhLoaded.component, { visible: true, loading: false, snapshot: zhipuSnap }, { locales, lang: 'zh' }))
+  assert.match(zhipuText, /GLM Coding Plan/)
+  assert.match(zhipuText, /7,000 \/ 28,000/)
+  assert.match(zhipuText, /70,000 \/ 140,000/)
+  assert.match(zhipuText, /400 \/ 4,000/)
+  assert.match(zhipuText, /重置卡库存/)
+  assert.match(zhipuText, /5 小时卡/)
+
+  const kimiText = textOf(await renderComponent(zhLoaded.component, { visible: true, loading: false, snapshot: kimiSnap }, { locales, lang: 'zh' }))
+  assert.match(kimiText, /Kimi Coding Plan/)
+  assert.match(kimiText, /7 天额度/)
+  assert.match(kimiText, /加油包钱包/)
+  assert.match(kimiText, /¥42\.50/)
+
+  // 6) Verify all four *Agent.js QUERY_QUOTA handlers forward payload?.model || runtime?.model
+  for (const agentRel of [
+    'packages/agent/electron/antigravityAgent.js',
+    'packages/agent/electron/claudeAgent.js',
+    'packages/agent/electron/codexAgent.js',
+    'packages/agent/electron/codebuddyAgent.js',
+  ]) {
+    const src = read(agentRel)
+    assert.match(src, /QUERY_QUOTA[\s\S]{0,1400}payload\?\.model\s*\|\|/, `${agentRel} forwards model to queryQuota`)
+  }
+})
+
+

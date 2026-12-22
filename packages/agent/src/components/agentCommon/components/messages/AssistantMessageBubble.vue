@@ -2,7 +2,7 @@
   <div class="msg-assistant">
     <div :class="['assistant-avatar', avatarClassResolved]"></div>
     <div class="assistant-main">
-      <div class="assistant-content" v-html="renderContent(displayText, 'CodeX:AssistantBubble')"></div>
+      <div class="assistant-content" v-html="renderContent(displayText, 'CodeX:AssistantBubble', { streaming: isStreaming })"></div>
       <TokenMetaRow v-if="msg._turnTokens" v-bind="msg._turnTokens" />
     </div>
   </div>
@@ -25,8 +25,8 @@ const props = defineProps({
   type: { type: String, default: '' },
 })
 
-// T179 Phase 3.1: streaming 期间 v-html 更新节流 — 削减 DOM 解析次数
-const { displayText } = useStreamingText(() => props.msg.text)
+// T179 Phase 3.1: streaming 期间 v-html 更新节流 + 未闭合代码块轻量高亮/分段前缀缓存
+const { displayText, isStreaming } = useStreamingText(() => props.msg.text)
 
 const avatarClassResolved = computed(() => String(props.avatarClass || '').trim() || DEFAULT_AVATAR_CLASS)
 

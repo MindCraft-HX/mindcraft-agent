@@ -37,12 +37,13 @@ function normalizeIncomingFileChange(c = {}) {
   }
 }
 
-function pushMessage(tab, onNewMessage, msg) {
+function pushMessage(tab, onNewMessage, msg, trimMessagesOnStream = null) {
   tab.messages.push(msg)
   onNewMessage?.()
+  trimMessagesOnStream?.(tab)
 }
 
-function ensureAssistantMessage(tab, nextMsgId, onNewMessage) {
+function ensureAssistantMessage(tab, nextMsgId, onNewMessage, trimMessagesOnStream = null) {
   let msg = tab.currentAssistantId
     ? tab.messages.find(m => m.id === tab.currentAssistantId)
     : null
@@ -52,13 +53,13 @@ function ensureAssistantMessage(tab, nextMsgId, onNewMessage) {
   const id = nextMsgId()
   tab.currentAssistantId = id
   msg = { id, role: 'assistant', text: '', _textSource: '' }
-  pushMessage(tab, onNewMessage, msg)
+  pushMessage(tab, onNewMessage, msg, trimMessagesOnStream)
   return msg
 }
 
-function appendAssistantText(tab, nextMsgId, onNewMessage, text) {
+function appendAssistantText(tab, nextMsgId, onNewMessage, text, trimMessagesOnStream = null) {
   if (!text) return
-  const msg = ensureAssistantMessage(tab, nextMsgId, onNewMessage)
+  const msg = ensureAssistantMessage(tab, nextMsgId, onNewMessage, trimMessagesOnStream)
   msg.text = (msg.text || '') + text
   msg._textSource = 'assistant'
 }
@@ -229,7 +230,7 @@ function mergeFileChangePreview(existingChanges, nextChanges) {
   })
 }
 
-function upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, factory) {
+function upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, factory, trimMessagesOnStream = null) {
   const existing = toolUseId
     ? tab.messages.find(m => m.role === 'tool' && m.toolUseId === toolUseId)
     : null
@@ -241,7 +242,7 @@ function upsertToolMessage(tab, onNewMessage, createToolMessage, toolUseId, fact
   }
 
   const created = factory(null, true)
-  pushMessage(tab, onNewMessage, createToolMessage(created))
+  pushMessage(tab, onNewMessage, createToolMessage(created), trimMessagesOnStream)
   return tab.messages[tab.messages.length - 1]
 }
 
@@ -378,10 +379,12 @@ const ITEM_TOOL_HANDLERS = {
 }
 
 export function useCodexAgentStream({
-  tabs, projects, getActiveProjectId, isPanelActive, onBackgroundTaskDone,
+  tabs, projects, getActiveProjectId, getActiveChatId = null, isPanelActive, onBackgroundTaskDone,
   scrollBottom, saveHistory, nextMsgId,
   isWriteTool, isEditTool, isBashTool, isReadTool,
   inferToolFailureFromText, createToolMessage, onNewMessage, trimMessages,
+  trimMessagesOnStream = null,
+  bgFlushIntervalMs = 450,
   onCompactBoundary = () => {},
 }) {
   function handleToolItem(tab, item, isFinal, runId = '') {
@@ -430,7 +433,7 @@ export function useCodexAgentStream({
           status: normalizeToolStatus(item.status, isFinal),
           text: JSON.stringify({ name: item.name, input: String(item.input || '').slice(0, 2000) }, null, 2),
         }
-      })
+      }, trimMessagesOnStream)
       return
     }
 
@@ -461,7 +464,7 @@ export function useCodexAgentStream({
         ...(isNew ? {} : previewState),
         status: nextStatus,
         text: JSON.stringify(args, null, 2),
-      }))
+      }), trimMessagesOnStream)
       if (isTaskToolName(name)) {
         applyTaskToolEvent(tab, {
           toolName: name,
@@ -518,7 +521,7 @@ export function useCodexAgentStream({
           : { rawType: item.type || existing?.rawType || toolName, activityLabel: getActivityLabel(toolName) }),
         status,
       }
-    })
+    }, trimMessagesOnStream)
     if (isTaskToolName(toolName)) {
       applyTaskToolEvent(tab, {
         toolName,
@@ -574,6 +577,105 @@ export function useCodexAgentStream({
     }, 3000)
   }
 
+  // 后台非当前查看会话的流式合并缓冲：在后台仅内存累积 delta，低频批次刷新或在切入/终态边界立即刷新
+  const bgBuffers = new Map()
+
+  function isBackgroundTab(tab) {
+    if (!tab || typeof getActiveChatId !== 'function') return false
+    if (isPanelActive && isPanelActive.value === false) return true
+    const activeId = getActiveChatId()
+    return Boolean(activeId && tab.id !== activeId)
+  }
+
+  function ensureBgEntry(tab) {
+    const key = tab.sessionId || tab.id
+    let entry = bgBuffers.get(key)
+    if (!entry) {
+      entry = {
+        key,
+        tab,
+        assistantMsgId: null,
+        assistantChunks: [],
+        agentMessageText: null,
+        pendingItemUpdates: new Map(),
+        timer: null,
+      }
+      bgBuffers.set(key, entry)
+    } else {
+      entry.tab = tab
+    }
+    return entry
+  }
+
+  function flushBgEntry(entry) {
+    if (!entry) return
+    if (entry.timer) {
+      clearTimeout(entry.timer)
+      entry.timer = null
+    }
+    const tab = entry.tab
+    if (tab) {
+      if (entry.assistantChunks.length && entry.assistantMsgId !== null) {
+        const delta = entry.assistantChunks.join('')
+        entry.assistantChunks.length = 0
+        const aMsg = tab.messages.find(m => m.id === entry.assistantMsgId)
+        if (aMsg) {
+          aMsg.text = (aMsg.text || '') + delta
+          aMsg._textSource = 'assistant'
+        }
+      } else {
+        entry.assistantChunks.length = 0
+      }
+      if (entry.agentMessageText !== null) {
+        const cleaned = entry.agentMessageText
+        entry.agentMessageText = null
+        const aMsg = ensureAssistantMessage(tab, nextMsgId, onNewMessage, trimMessagesOnStream)
+        if (aMsg._textSource !== 'assistant') {
+          aMsg.text = cleaned
+          aMsg._textSource = 'agent_message'
+        }
+      }
+      if (entry.pendingItemUpdates.size > 0) {
+        const updates = [...entry.pendingItemUpdates.values()]
+        entry.pendingItemUpdates.clear()
+        for (const upd of updates) {
+          handleToolItem(tab, upd.item, false, upd.runId)
+        }
+      }
+    } else {
+      entry.assistantChunks.length = 0
+      entry.agentMessageText = null
+      entry.pendingItemUpdates.clear()
+    }
+    bgBuffers.delete(entry.key)
+  }
+
+  function scheduleBgFlush(entry) {
+    if (entry.timer) return
+    entry.timer = setTimeout(() => {
+      entry.timer = null
+      flushBgEntry(entry)
+    }, bgFlushIntervalMs)
+    if (typeof entry.timer?.unref === 'function') entry.timer.unref()
+  }
+
+  function flushTabStream(tabOrKey) {
+    if (!tabOrKey) return
+    const key = typeof tabOrKey === 'string' ? tabOrKey : (tabOrKey.sessionId || tabOrKey.id)
+    const entry = key ? bgBuffers.get(key) : null
+    if (entry) flushBgEntry(entry)
+  }
+
+  function flushAllStreams() {
+    for (const entry of [...bgBuffers.values()]) {
+      flushBgEntry(entry)
+    }
+  }
+
+  function dispose() {
+    flushAllStreams()
+  }
+
   function onAgentMessage({ sessionId: sid, msg }) {
     const stopMsg = perfStart('codex.onAgentMessage')
     try {
@@ -589,6 +691,7 @@ export function useCodexAgentStream({
     })
     const tab = match?.tab
     if (!tab) return
+    const inBackground = isBackgroundTab(tab)
 
     const isWorking = msg.type === 'assistant' || msg.type === 'item.started' || msg.type === 'item.updated'
     if (isWorking) {
@@ -603,6 +706,7 @@ export function useCodexAgentStream({
     // 下发，带 _orchestrated 标记；codex CLI 事件流里不存在 type:'user'）。
     // 仅渲染"来自指挥的指令"文本气泡，与 claude 侧 useClaudeAgentStream 对齐。
     if (msg.type === 'user' && msg._orchestrated) {
+      flushTabStream(tab)
       // 编排 turn 启动标记：物化/恢复的 chat 处于 IDLE 且无 _awaitingDone 时，
       // markCodexStreamActivity 的守卫会忽略后续流活动（手动路径由 sendMessage
       // 先做启动标记，编排路径此前无人做）——导致侧栏 thinking 不亮、输入锁
@@ -625,18 +729,19 @@ export function useCodexAgentStream({
           text,
           orchestrationReport: msg._orchestrated?.report === true,
           orchestratedBy: msg._orchestrated?.by ? String(msg._orchestrated.by).slice(-8) : '',
-        })
-        throttledScroll(tab.id)
+        }, trimMessagesOnStream)
+        if (!inBackground) throttledScroll(tab.id)
         throttledSave()
       }
       return
     }
 
     if (msg.type === 'turn.completed' || msg.type === 'task_complete') {
+      flushTabStream(tab)
       sweepRunningToolMessages(tab, 'done')
       attachPerTurnTokens(tab, msg._perTurnTokens, { replace: false })
       markCodexTerminalSeen(tab)
-      throttledScroll(tab.id)
+      if (!inBackground) throttledScroll(tab.id)
       saveHistory({ immediate: true })
       return
     }
@@ -645,10 +750,25 @@ export function useCodexAgentStream({
       const content = msg.message?.content
       if (!Array.isArray(content)) return
       for (const block of content) {
-        if (block.type === 'text' && block.text) appendAssistantText(tab, nextMsgId, onNewMessage, block.text)
+        if (block.type === 'text' && block.text) {
+          if (inBackground && tab.currentAssistantId !== null) {
+            const entry = ensureBgEntry(tab)
+            if (entry.assistantMsgId !== null && entry.assistantMsgId !== tab.currentAssistantId) {
+              flushBgEntry(entry)
+            }
+            const nextEntry = ensureBgEntry(tab)
+            nextEntry.assistantMsgId = tab.currentAssistantId
+            nextEntry.assistantChunks.push(block.text)
+            scheduleBgFlush(nextEntry)
+          } else {
+            appendAssistantText(tab, nextMsgId, onNewMessage, block.text, trimMessagesOnStream)
+          }
+        }
       }
-      throttledScroll(tab.id)
-      throttledSave()
+      if (!inBackground) {
+        throttledScroll(tab.id)
+        throttledSave()
+      }
       return
     }
 
@@ -672,10 +792,20 @@ export function useCodexAgentStream({
         // not final assistant content. Empty after stripping → skip entirely.
         const cleaned = raw.replace(/<thinking>[\s\S]*?<\/thinking>/g, '').trim()
         if (!cleaned) {
-          if (isFinal) tab.currentAssistantId = null
+          if (isFinal) {
+            flushTabStream(tab)
+            tab.currentAssistantId = null
+          }
           return
         }
-        const aMsg = ensureAssistantMessage(tab, nextMsgId, onNewMessage)
+        if (inBackground && msg.type === 'item.updated' && tab.currentAssistantId !== null) {
+          const entry = ensureBgEntry(tab)
+          entry.agentMessageText = cleaned
+          scheduleBgFlush(entry)
+          return
+        }
+        flushTabStream(tab)
+        const aMsg = ensureAssistantMessage(tab, nextMsgId, onNewMessage, trimMessagesOnStream)
         // agent_message may be the only visible text for a turn, but it is
         // secondary when the primary assistant stream has already produced text.
         if (aMsg._textSource !== 'assistant') {
@@ -683,11 +813,30 @@ export function useCodexAgentStream({
           aMsg._textSource = 'agent_message'
         }
         if (isFinal) tab.currentAssistantId = null
-        throttledScroll(tab.id)
-        throttledSave()
+        if (!inBackground) {
+          throttledScroll(tab.id)
+          throttledSave()
+        }
         return
       }
 
+      if (
+        inBackground
+        && msg.type === 'item.updated'
+        && (item.type === 'reasoning' || item.type === 'command_execution')
+      ) {
+        const rawId = item.call_id || item.id || item.type
+        const key = `${msg._runId || ''}:${rawId}`
+        const existingCard = tab.messages.some(m => m.role === 'tool' && m.toolUseId === key)
+        if (existingCard) {
+          const entry = ensureBgEntry(tab)
+          entry.pendingItemUpdates.set(key, { item, runId: msg._runId || '' })
+          scheduleBgFlush(entry)
+          return
+        }
+      }
+
+      flushTabStream(tab)
       tab.currentAssistantId = null
       handleToolItem(tab, item, isFinal, msg._runId || '')
       if (item.type === 'file_change') {
@@ -703,12 +852,15 @@ export function useCodexAgentStream({
         })
       }
 
-      throttledScroll(tab.id)
-      throttledSave()
+      if (!inBackground) {
+        throttledScroll(tab.id)
+        throttledSave()
+      }
       return
     }
 
     if (msg.type === 'turn.failed') {
+      flushTabStream(tab)
       markCodexTerminalErrorSeen(tab, msg.error || msg.message)
       sweepRunningToolMessages(tab, 'done')
       const errorText = msg.error?.message || msg.message || 'Turn 执行失败'
@@ -719,6 +871,7 @@ export function useCodexAgentStream({
     }
 
     if (msg.type === 'system') {
+      flushTabStream(tab)
       if (msg.subtype === 'debug') {
         // 调试消息，仅 console 输出，不渲染到对话
         return
@@ -864,6 +1017,7 @@ export function useCodexAgentStream({
     }
     debugLog('agentDone', 'onAgentDone', { sid, tabFound: !!tab, ownerProj: ownerProject?.id || 'none', activeProj: getActiveProjectId?.() || 'none', panelActive: isPanelActive?.value ?? 'N/A', reason })
     if (!tab) return
+    flushTabStream(tab)
     if (detachResume) {
       window.electronAPI.codexUnregisterCliSession?.(sid)
     } else if (cliSessionId) {
@@ -920,5 +1074,5 @@ export function useCodexAgentStream({
     saveHistory()
   }
 
-  return { onAgentMessage, onAgentDone }
+  return { onAgentMessage, onAgentDone, flushTabStream, flushAllStreams, dispose }
 }

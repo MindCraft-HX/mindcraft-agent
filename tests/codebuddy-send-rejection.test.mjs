@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 
 import { resolveCodebuddySendRejection } from '../packages/agent/src/components/codeBuddy/utils/sendRejectionModel.mjs'
-import { shouldQueueRejectedCodexInput } from '../packages/agent/src/components/codeX/utils/queuedInputFlush.mjs'
+import { shouldQueueRejectedInput } from '../packages/agent/src/components/agentCommon/utils/queuedInputFlush.mjs'
 
 /**
  * 上线前审查 D6：真实错误被吞。
@@ -55,13 +55,13 @@ test('D6: a reason code with no error text is shown instead of being masked as b
 })
 
 test('D6: the busy reasons are exactly the ones queued rather than warned', () => {
-  // 排队判定（共享的 shouldQueueRejectedCodexInput）先于提示：被排队的 reason 不该走到提示分支
+  // 排队判定（共享的 shouldQueueRejectedInput）先于提示：被排队的 reason 不该走到提示分支
   for (const reason of ['session_already_running', 'session_close_timeout']) {
-    assert.equal(shouldQueueRejectedCodexInput({ reason }), true)
+    assert.equal(shouldQueueRejectedInput({ reason }), true)
     assert.equal(resolveCodebuddySendRejection({ accepted: false, reason }).busy, true)
   }
   for (const reason of ['cli_not_found', 'cli_incompatible', 'cli_probe_failed']) {
-    assert.equal(shouldQueueRejectedCodexInput({ reason }), false)
+    assert.equal(shouldQueueRejectedInput({ reason }), false)
     assert.equal(resolveCodebuddySendRejection({ accepted: false, reason, error: `detail ${reason}` }).busy, false)
   }
 })

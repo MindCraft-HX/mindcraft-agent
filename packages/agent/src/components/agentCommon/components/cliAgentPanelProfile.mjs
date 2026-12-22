@@ -506,14 +506,50 @@ export function resolveComposerOptions({ runtime = [], configured = [], fallback
   return fallbackOptions
 }
 
+function normalizeIpc(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('ipc must be an object')
+  }
+  const ipc = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (value == null) continue
+    if (typeof value !== 'string' && typeof value !== 'function') {
+      throw new Error(`ipc.${key} must be a bridge method name or adapter function`)
+    }
+    if (typeof value === 'string' && !value.trim()) {
+      throw new Error(`ipc.${key} must be a non-empty bridge method name`)
+    }
+    ipc[key] = value
+  }
+  return ipc
+}
+
+export function hasProfileIpc(ipc, name) {
+  if (!ipc || typeof ipc !== 'object') return false
+  const slot = ipc[name]
+  return typeof slot === 'function' || (typeof slot === 'string' && slot.trim().length > 0)
+}
+
+export function resolveProfileIpc(ipc, name, api = (typeof window !== 'undefined' ? window.electronAPI : undefined)) {
+  if (!ipc || typeof ipc !== 'object') return undefined
+  const slot = ipc[name]
+  if (typeof slot === 'function') return slot
+  if (typeof slot === 'string' && slot.trim()) {
+    const target = api?.[slot]
+    return typeof target === 'function' ? (...args) => api[slot](...args) : undefined
+  }
+  return undefined
+}
+
 /**
  * Declare a CLI panel without giving the shared shell any provider defaults.
- * IPC values are preload bridge method names, not raw Electron channel names.
+ * IPC values are preload bridge method names or adapter functions, not raw Electron channel names.
  */
 export function createCliAgentPanelProfile(profile = {}) {
   for (const field of ['provider', 'agentKey', 'sessionPrefix', 'runtimeField', 'ipc']) {
     if (!profile[field]) throw new Error(`Panel profile requires ${field}`)
   }
+  const ipc = normalizeIpc(profile.ipc)
   const capabilities = normalizeCapabilities(profile.capabilities)
   const runModes = normalizeRunModes(profile.runModes)
   const rawDefaultRunMode = profile.defaultRunMode
@@ -590,9 +626,17 @@ export function createCliAgentPanelProfile(profile = {}) {
   if (profile.refreshSlashCommands != null && typeof profile.refreshSlashCommands !== 'function') {
     throw new Error('refreshSlashCommands must be a function')
   }
+  if (
+    profile.messageItemComponent != null
+    && typeof profile.messageItemComponent !== 'object'
+    && typeof profile.messageItemComponent !== 'function'
+  ) {
+    throw new Error('messageItemComponent must be a component')
+  }
   const placeholderName = profile.placeholderName ?? profile.title ?? ''
   return {
     ...profile,
+    ipc,
     runModes,
     defaultRunMode,
     effort,

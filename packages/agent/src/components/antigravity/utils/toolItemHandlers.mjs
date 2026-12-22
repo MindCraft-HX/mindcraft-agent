@@ -1,4 +1,5 @@
 import { normalizeToolStatus } from '../../agentCommon/composables/createAgentStreamComposable.mjs'
+import { buildDiffLinesEnhanced, normalizeDiffText } from '../../agentCommon/utils/helpers.js'
 
 export function normalizeAntigravityDisplayPath(rawPath) {
   return String(rawPath || '').replace(/^\/([A-Za-z]:[\\/])/, '$1')
@@ -18,9 +19,28 @@ function parseToolObject(raw) {
 }
 
 function splitContentLines(value) {
-  const text = String(value ?? '')
+  const text = normalizeDiffText(value)
   if (!text) return []
-  return text.replace(/\r?\n$/, '').split(/\r?\n/)
+  return text.replace(/\n$/, '').split('\n')
+}
+
+const MAX_SERIALIZED_UNIFIED_DIFF_LINES = 400
+
+function diffLinesToUnifiedDiff(path, diffLines, maxLines = MAX_SERIALIZED_UNIFIED_DIFF_LINES) {
+  if (!Array.isArray(diffLines) || !diffLines.length) return ''
+  const bodyLines = []
+  for (const entry of diffLines) {
+    if (entry.type === 'ctx') {
+      bodyLines.push(` ${entry.text ?? ''}`)
+    } else if (entry.type === 'hunk') {
+      for (const line of (entry.del || [])) bodyLines.push(`-${line}`)
+      for (const line of (entry.add || [])) bodyLines.push(`+${line}`)
+    }
+    if (bodyLines.length >= maxLines) break
+  }
+  if (!bodyLines.length) return ''
+  const body = bodyLines.slice(0, maxLines).join('\n')
+  return path ? `--- a/${path}\n+++ b/${path}\n@@\n${body}` : body
 }
 
 export function antigravityActivityLabel() {
@@ -115,21 +135,29 @@ export function antigravityFileChanges(item = {}) {
   if (Array.isArray(item.changes) && item.changes.length) {
     return item.changes.map(change => {
       const path = normalizeAntigravityDisplayPath(change.path)
-      const newText = String(change.newText ?? '')
+      const newText = normalizeDiffText(change.newText ?? '')
       const hasOld = typeof change.oldText === 'string'
-      const oldLines = hasOld ? splitContentLines(change.oldText) : []
+      if (hasOld) {
+        const diffLines = buildDiffLinesEnhanced(change.oldText, newText, { contextRadius: 3 })
+        const hunks = diffLines
+          .filter(entry => entry.type === 'hunk')
+          .map(entry => ({ del: entry.del || [], add: entry.add || [] }))
+        return {
+          path,
+          operation: 'update',
+          unified_diff: diffLinesToUnifiedDiff(path, diffLines),
+          ...(hunks.length ? { _diffHunks: hunks } : {}),
+          diffLines,
+        }
+      }
       const newLines = splitContentLines(newText)
-      const body = hasOld
-        ? [...oldLines.map(line => `-${line}`), ...newLines.map(line => `+${line}`)].join('\n')
-        : newText.split('\n').map(line => `+${line}`).join('\n')
+      const diffLines = newLines.length ? [{ type: 'hunk', del: [], add: newLines }] : []
       return {
         path,
-        operation: 'update',
-        unified_diff: path ? `--- a/${path}\n+++ b/${path}\n@@\n${body}` : body,
-        ...(hasOld
-          ? { _oldStr: change.oldText, _newStr: newText }
-          : (newLines.length ? { _diffHunks: [{ del: [], add: newLines }] } : {})),
-        diffLines: [],
+        operation: 'create',
+        unified_diff: diffLinesToUnifiedDiff(path, diffLines),
+        ...(newLines.length ? { _diffHunks: [{ del: [], add: newLines }] } : {}),
+        diffLines,
       }
     })
   }
@@ -138,23 +166,25 @@ export function antigravityFileChanges(item = {}) {
   const path = antigravityToolPath(item)
 
   if (Array.isArray(input.Edits) && input.Edits.length) {
-    const hunks = input.Edits
-      .filter(edit => edit && (edit.Target !== undefined || edit.Replacement !== undefined))
-      .map(edit => ({
-        del: splitContentLines(edit.Target),
-        add: splitContentLines(edit.Replacement),
-      }))
-      .filter(hunk => hunk.del.length || hunk.add.length)
+    const diffLines = []
+    const hunks = []
+    for (const edit of input.Edits) {
+      if (!edit || (edit.Target === undefined && edit.Replacement === undefined)) continue
+      const editDiff = buildDiffLinesEnhanced(edit.Target ?? '', edit.Replacement ?? '', { contextRadius: 3 })
+      for (const entry of editDiff) {
+        diffLines.push(entry)
+        if (entry.type === 'hunk' && (entry.del?.length || entry.add?.length)) {
+          hunks.push({ del: entry.del || [], add: entry.add || [] })
+        }
+      }
+    }
     if (hunks.length) {
-      const body = hunks
-        .map(hunk => ['@@', ...hunk.del.map(line => `-${line}`), ...hunk.add.map(line => `+${line}`)].join('\n'))
-        .join('\n')
       return [{
         path,
         operation: 'update',
-        unified_diff: path ? `--- a/${path}\n+++ b/${path}\n${body}` : body,
+        unified_diff: diffLinesToUnifiedDiff(path, diffLines),
         _diffHunks: hunks,
-        diffLines: [],
+        diffLines,
       }]
     }
   }
@@ -166,32 +196,31 @@ export function antigravityFileChanges(item = {}) {
   ) {
     const oldStr = String(input.Target ?? input.old_string ?? input.old_str ?? '')
     const newStr = String(input.Replacement ?? input.new_string ?? input.new_str ?? '')
-    const del = splitContentLines(oldStr)
-    const add = splitContentLines(newStr)
-    if (del.length || add.length) {
-      const body = [...del.map(line => `-${line}`), ...add.map(line => `+${line}`)].join('\n')
+    const diffLines = buildDiffLinesEnhanced(oldStr, newStr, { contextRadius: 3 })
+    const hunks = diffLines
+      .filter(entry => entry.type === 'hunk')
+      .map(entry => ({ del: entry.del || [], add: entry.add || [] }))
+    if (hunks.length) {
       return [{
         path,
         operation: 'update',
-        unified_diff: path ? `--- a/${path}\n+++ b/${path}\n@@\n${body}` : body,
-        _oldStr: oldStr,
-        _newStr: newStr,
-        _diffHunks: [{ del, add }],
-        diffLines: [],
+        unified_diff: diffLinesToUnifiedDiff(path, diffLines),
+        _diffHunks: hunks,
+        diffLines,
       }]
     }
   }
 
   if (typeof (input.Content ?? input.content) === 'string') {
-    const content = String(input.Content ?? input.content)
+    const content = normalizeDiffText(input.Content ?? input.content)
     const add = splitContentLines(content)
-    const additions = content.split('\n').map(line => `+${line}`).join('\n')
+    const diffLines = add.length ? [{ type: 'hunk', del: [], add }] : []
     return [{
       path,
       operation: 'create',
-      unified_diff: path ? `--- a/${path}\n+++ b/${path}\n@@\n${additions}` : additions,
+      unified_diff: diffLinesToUnifiedDiff(path, diffLines),
       ...(add.length ? { _diffHunks: [{ del: [], add }] } : {}),
-      diffLines: [],
+      diffLines,
     }]
   }
 
@@ -217,7 +246,7 @@ export const ANTIGRAVITY_ITEM_TOOL_HANDLERS = {
   read: {
     toolName: item => item.name || 'read_file',
     baseProps: item => ({
-      filePath: antigravityToolPath(item), expanded: true,
+      filePath: antigravityToolPath(item), expanded: false,
       readContent: item.aggregated_output || '', newContent: '', diffLines: [],
     }),
     mergeProps: (item, existing) => ({
@@ -277,7 +306,7 @@ export const ANTIGRAVITY_ITEM_TOOL_HANDLERS = {
         _fileChanges: changes,
         toolResultContent: output,
         newContent: item.aggregated_output || existing?.newContent || '',
-        text: antigravityToolInputText(item, { changes }, existing?.text || ''),
+        text: antigravityToolInputText(item, {}, existing?.text || ''),
       }
     },
     status: (item, isFinal) => normalizeToolStatus(item.status, isFinal),

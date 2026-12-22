@@ -56,6 +56,7 @@ export function useAgentHistory({
 }) {
   let lastProjectCwd = ''
   let historySaveTimer = null
+  let lastSavedPanelStateJson = null
 
   const cooldownGuard = createSaveCooldownGuard(500)
 
@@ -89,9 +90,18 @@ export function useAgentHistory({
     stopBuild()
     try {
       const stopClone = perfStart('saveHistory.clone')
-      const clean = JSON.parse(JSON.stringify(payload))
+      const json = JSON.stringify(payload)
+      if (!force && json === lastSavedPanelStateJson) {
+        stopClone()
+        perfCount('saveHistory.unchangedSkip')
+        return Promise.resolve()
+      }
+      const clean = JSON.parse(json)
       stopClone()
-      return Promise.resolve(adapter.saveAsync(clean, { force })).catch(() => {})
+      lastSavedPanelStateJson = json
+      return Promise.resolve(adapter.saveAsync(clean, { force })).catch(() => {
+        if (lastSavedPanelStateJson === json) lastSavedPanelStateJson = null
+      })
     } catch (_) {
       return Promise.resolve()
     }

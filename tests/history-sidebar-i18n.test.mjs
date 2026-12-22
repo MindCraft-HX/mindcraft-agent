@@ -5,10 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const componentPath = [
-  'packages/agent/src/components/agentCommon/components/HistorySidebar.vue',
-  'packages/agent/src/components/codeX/components/HistorySidebar.vue',
-].map(relative => path.join(ROOT, relative)).find(candidate => fs.existsSync(candidate))
+const componentPath = path.join(ROOT, 'packages/agent/src/components/agentCommon/components/HistorySidebar.vue')
 
 function locale(name) {
   return JSON.parse(fs.readFileSync(path.join(ROOT, 'src/locales', name), 'utf8'))

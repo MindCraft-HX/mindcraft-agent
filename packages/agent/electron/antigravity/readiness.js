@@ -3,6 +3,7 @@
 const http = require('http')
 const https = require('https')
 const { probeAntigravityLoginStatus } = require('./cliCapabilities')
+const { toGeminiRuntimeBaseUrl } = require('../shared/channelProbe')
 
 const OFFICIAL_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com'
 
@@ -11,7 +12,7 @@ function normalizeAntigravityBaseUrl(value) {
 }
 
 function probeAntigravityEndpoint(baseUrl, { timeoutMs = 3000, requestImpl = null } = {}) {
-  const normalized = normalizeAntigravityBaseUrl(baseUrl)
+  const normalized = toGeminiRuntimeBaseUrl(normalizeAntigravityBaseUrl(baseUrl))
   let target
   try { target = new URL(normalized) } catch (_) {
     return Promise.resolve({ reachable: false, ok: false, error: 'invalid_endpoint_url' })

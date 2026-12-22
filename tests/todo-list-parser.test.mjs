@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { parseTodoListPayload } from '../packages/agent/src/components/codeX/components/messages/tools/todoList.mjs'
+import { parseTodoListPayload } from '../packages/agent/src/components/agentCommon/components/messages/tools/todoList.mjs'
 
 const parsed = parseTodoListPayload(JSON.stringify({
   todos: [

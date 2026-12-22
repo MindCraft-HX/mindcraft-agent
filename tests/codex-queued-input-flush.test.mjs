@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import {
   resolveQueuedInputFlushTarget,
   canFlushQueuedInputTarget,
-  shouldQueueRejectedCodexInput,
-} from '../packages/agent/src/components/codeX/utils/queuedInputFlush.mjs'
+  shouldQueueRejectedInput,
+} from '../packages/agent/src/components/agentCommon/utils/queuedInputFlush.mjs'
 
 test('resolveQueuedInputFlushTarget finds queued tab and owner project', () => {
   const tab = { id: 'chat-1', sessionId: 'sess-1', _queuedInput: 'next prompt' }
@@ -53,9 +53,9 @@ test('canFlushQueuedInputTarget ignores active composer attachments and only val
   assert.equal(canFlushQueuedInputTarget(target), true)
 })
 
-test('shouldQueueRejectedCodexInput queues transient busy rejections', () => {
-  assert.equal(shouldQueueRejectedCodexInput({ accepted: false, reason: 'session_already_running' }), true)
-  assert.equal(shouldQueueRejectedCodexInput({ accepted: false, reason: 'session_close_timeout' }), true)
-  assert.equal(shouldQueueRejectedCodexInput({ accepted: false, reason: 'missing_api_key' }), false)
-  assert.equal(shouldQueueRejectedCodexInput(null), false)
+test('shouldQueueRejectedInput queues transient busy rejections', () => {
+  assert.equal(shouldQueueRejectedInput({ accepted: false, reason: 'session_already_running' }), true)
+  assert.equal(shouldQueueRejectedInput({ accepted: false, reason: 'session_close_timeout' }), true)
+  assert.equal(shouldQueueRejectedInput({ accepted: false, reason: 'missing_api_key' }), false)
+  assert.equal(shouldQueueRejectedInput(null), false)
 })
