@@ -1956,14 +1956,16 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
 
 ### E.25 打包记录：`1.4.9-beta.4`（2026-12-22）
 
-- 依据：[`docs/codehub/packaging.md`](./packaging.md)。源码基线为 `develop` 分支 `a1b4f52e8d3c3c30022920db9904e9ffccced997`（额度订阅查看、编排专属卡片、自绘桌面悬浮通知卡、AGY 直用 Claude 模型与 `codingplan_v1` 统一地址适配、真 Diff 修复与多会话百兆转录深度性能优化、公共底座第一档死代码清理）；版本号提交 `a36db216`（`chore(release): bump version to 1.4.9-beta.4`，仅三处版本文件变更）。
-- 同源门禁证据复用（零重测，日志位于本机 `test-results/verify-1.4.9-beta.4/`）：`npm test` 2637 pass / 0 fail / 1 skipped（`npm-test.log`），`npm run test:contract` 1837 pass / 0 fail（`test-contract.log`），`npm run build` PASS（`build.log`），`npm run test:e2e` 36 pass / 0 fail（`test-e2e.log`）。
-- 构建产物（`npm run electron:build-beta-win`，日志 `pack.log`）：
-  - 安装包：`dist_electron/MindCraft-Agent Setup 1.4.9-beta.4.exe`（**168,646,591 字节**，sha256 `fc062ef1cdf5bd5b619047c2467d86ab135b2321747d3443de7155f05c61e30c`）；`.blockmap` 176,246 字节。
-  - 更新清单：`dist_electron/beta.yml`（version=`1.4.9-beta.4`，size=`168646591`，sha512 `eCymKyaVUse1TqitQQcrpTIwEJzi/yfLbFH/9s87sTb+uigFDETgYLnn+RUyMxGl4H0CCeQH0sYVpRhp3nZ9Zw==` 与实算一致，releaseDate `2026-12-22T10:26:03.977Z`）。
+- 依据：[`docs/codehub/packaging.md`](./packaging.md)。源码基线为 `develop` 分支 `a1b4f52e8d3c3c30022920db9904e9ffccced997`（额度订阅查看、编排专属卡片、自绘桌面悬浮通知卡、AGY 直用 Claude 模型与 `codingplan_v1` 统一地址适配、真 Diff 修复与多会话百兆转录深度性能优化、公共底座第一档死代码清理）；版本号提交 `a36db216`（`chore(release): bump version to 1.4.9-beta.4`，仅三处版本文件变更）；交付前原位 CSS 微调提交 `2fefac39`（`fix(agent): align composer quota button pill layout and styling`，仅 `CliAgentPanelShell.vue` 中 `.cli-toolbar .quota-btn` 布局、紧凑次级胶囊态及窄容器规则）。
+- 门禁证据（基线同源证据复用零全量重测 + `2fefac39` 局部改动关联补测，日志位于本机 `test-results/verify-1.4.9-beta.4/`）：
+  - 基线同源证据：`npm test` 2637 pass / 0 fail / 1 skipped（`npm-test.log`），`npm run test:contract` 1837 pass / 0 fail（`test-contract.log`），`npm run test:e2e` 36 pass / 0 fail（`test-e2e.log`）。
+  - 局部 CSS 微调关联补测（按 `packaging.md` §1 第 4 条）：`node --test tests/channel-quota.test.mjs tests/renderer-convergence-contract.test.mjs` 21 pass / 0 fail（`targeted-quota-tests.log`），`npm run test:undef` PASS（`test-undef.log`），`npm run build` PASS（`build.log`）。
+- 构建产物（`npm run electron:build-beta-win`，日志 `pack.log`，已恢复三处版本文件末尾换行）：
+  - 安装包：`dist_electron/MindCraft-Agent Setup 1.4.9-beta.4.exe`（**168,651,079 字节**，sha256 `30503ddbdcd4b5b61936175df70002fb283a7bbec33619c62319ed456168f509`）；`.blockmap` 176,634 字节。
+  - 更新清单：`dist_electron/beta.yml`（version=`1.4.9-beta.4`，size=`168651079`，sha512 `zJAG4lboACxF7LCWg8UzY3ezqmEriLd33Mk+oSQFELq7A37T5ALAiMr/Bz6XKMig+dxb3VLSzqc2+V57xRQaWg==` 与实算一致，releaseDate `2026-12-22T11:32:35.132Z`）。
   - 归档：旧 `1.4.9-beta.3` 安装包、blockmap 与 `1.4.9-beta.3-beta.yml` 已归档至 `dist_electron/archive/`。未安装、未触碰真实用户数据、未上传 COS、未 push 远端。
 - 产物核验与增量验收：
-  - `verify-asar.cjs`（`verify-asar.log`）：`app.asar`（127,215,679 字节）与工作区 `dist/`、`electron/`、`packages/agent/` 共 **686 / 686** 个文件逐字节一致（0 多 0 少），asar 内 `package.json` version=`1.4.9-beta.4`；Setup.exe 与 win-unpacked exe 的 ProductName=`MindCraft-Agent`、FileVersion=`1.4.9-beta.4`。
+  - `verify-asar.cjs`（`verify-asar.log`）：`app.asar`（127,216,924 字节，14,181 entries）与工作区 `dist/`、`electron/`、`packages/agent/` 共 **686 / 686** 个文件逐字节一致（0 多 0 少），asar 内 `package.json` version=`1.4.9-beta.4`；Setup.exe 与 win-unpacked exe 的 ProductName=`MindCraft-Agent`、FileVersion=`1.4.9-beta.4`。
   - 隔离冒烟（`packaged-smoke.log`）：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData`/`HOME` 启动，主进程 `readyAppVersion` 与渲染端 `getAppVersion()` 均为 `1.4.9-beta.4`，临时目录已清理。
   - 打包内模块核验（`verify-packaged-modules.log`，`ELECTRON_RUN_AS_NODE=1`）：15 / 15 通过（自绘桌面悬浮通知窗 HTML/preload/window 模块、`channelQuota`、AGY `claudeRelayProxy` 载体路径改写、`codingplan_v1` 地址归一化、新增编排卡片与额度弹层公共件均在 `app.asar` 内且可加载，已清理的 Codex 旧转发壳与私有旧文件在 `app.asar` 中不存在）。
-  - 按需增量截图（`ui-targeted/`，仅限本次增量页面）：**6 张**帧刷新验证截图（`01`/`02` 真 Diff 分栏卡片 + `ToolOrchestrator` 会话列表雷达与新建派发卡片、`03` `额度与订阅状态` 弹层、`04` 设置中心桌面右下角悬浮通知卡与预览按钮、`05` AGY `codingplan_v1` 渠道直配 `claude-sonnet-5-5-high`、`06` 关于与更新 `v1.4.9-beta.4`），6 / 6 独立帧哈希（未跑全量 69 张）。视觉观察备注：`CliAgentPanelShell.vue` 中 `.cli-toolbar .quota-btn` 未并入 `.cli-model-btn, .run-mode-btn, .session-options-btn` 的 `display: inline-flex; background-image: none` 规则，导致按钮内图标与 `.toolbar-pill-label` 折行并受高度裁切（打包会话按规范未改动产品源码，留待后续 UI 小修）。
+  - 按需增量截图（`ui-targeted/`，仅限本次增量页面）：重拍 **6 张**帧刷新验证截图（`01`/`02` 真 Diff 分栏卡片 + `ToolOrchestrator` 会话列表雷达与新建派发卡片、`03` `额度与订阅状态` 弹层、`04` 设置中心桌面右下角悬浮通知卡与预览按钮、`05` AGY `codingplan_v1` 渠道直配 `claude-sonnet-5-5-high`、`06` 关于与更新 `v1.4.9-beta.4`），6 / 6 独立帧哈希（未跑全量 69 张）。目视确认 `01`/`03` 底部 `[额度]` 紧凑次级胶囊图标与文字单行垂直居中、无折行裁切与多余原生下拉箭头，`03` 展开高亮态与弹层正常。
