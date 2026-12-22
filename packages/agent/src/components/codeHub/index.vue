@@ -110,7 +110,7 @@
         </div>
       </div>
     </div>
-    <SharedSettings ref="sharedSettingsRef" />
+    <SharedSettings v-if="!hostOpenSharedSettings" ref="sharedSettingsRef" />
   </div>
 </template>
 
@@ -137,9 +137,14 @@ import { normalizeRequestedAgent, pickInitialCodeHubTab } from './agentRoutePref
 import { readCodeHubPanelActiveProjectId, resolveCodeHubSyncedTabId } from './activeTabSync.mjs'
 import { orderCodeHubTabs, reconcileCodeHubTabOrder } from './tabOrder.mjs'
 import { useSessionIndex } from './useSessionIndex.mjs'
+import { hasCodeHubRunning, createOrchestrationWakeTracker } from './runningState.mjs'
 import { shouldAutoShowAgentPicker } from './agentPickerPrompt.mjs'
 import { useAgentRegistry } from '../../registry/useAgentRegistry.js'
-import { getActiveProjectApi } from '../agentCommon/runtime/providerCapabilities.mjs'
+import {
+  getActiveProjectApi,
+  getOrchestrateEnsureSessionApi,
+  getActiveRunsApi,
+} from '../agentCommon/runtime/providerCapabilities.mjs'
 import { useKeyboardShortcuts } from '../../composables/useKeyboardShortcuts.js'
 import { perfStart } from '../agentCommon/utils/rendererPerfProbe.mjs'
 import { startActivation, getActivationId } from '../agentCommon/utils/activationContext.js'
@@ -162,6 +167,7 @@ const { agents, agentKeys, getAgentMeta, isRegistered, createMountedMap } = useA
 
 const panelRefs = reactive({})
 const sharedSettingsRef = ref(null)
+const hostOpenSharedSettings = inject('hostOpenSharedSettings', null)
 const showAgentPicker = ref(false)
 const agentPickerOpenReason = ref(null)
 const activeTabId = ref(null)
@@ -511,12 +517,53 @@ watch(activeOrchestratorProjectKey, () => {
   noteActiveOrchestratorProject(tab)
 })
 let _panelWatchCleanups = []
+let _orchestrationWakeCleanups = []
 let pendingSwitch = null
 let pendingCreateAgent = null
 
 function isPanelReady(panel) {
   const ready = panel?.ready
   return Boolean(ready?.value ?? ready)
+}
+
+const orchestrationWake = createOrchestrationWakeTracker({
+  canMountAgent: (agentKey) => Boolean(agents.value.find(item => item.key === agentKey)?.component),
+  isPanelListening: (agentKey) => isPanelReady(panelRefs[agentKey]),
+  mountAgent: (agentKey) => {
+    if (!mountedMap[agentKey]) mountedMap[agentKey] = true
+  },
+})
+
+function setupBackgroundOrchestrationWake() {
+  _orchestrationWakeCleanups.forEach(fn => fn())
+  _orchestrationWakeCleanups = []
+  const api = window.electronAPI
+  if (!api) return
+  for (const key of agentKeys.value) {
+    const ensureApi = getOrchestrateEnsureSessionApi(key)
+    const subscribeEnsure = ensureApi ? api[ensureApi] : null
+    if (typeof subscribeEnsure === 'function') {
+      const off = subscribeEnsure((payload) => {
+        orchestrationWake.onEnsureSession(key, payload)
+      })
+      if (typeof off === 'function') _orchestrationWakeCleanups.push(off)
+    }
+  }
+}
+
+function probeUnmountedActiveRuns() {
+  const api = window.electronAPI
+  if (!api) return
+  for (const key of agentKeys.value) {
+    if (mountedMap[key]) continue
+    const activeRunsApi = getActiveRunsApi(key)
+    const fetchActiveRuns = activeRunsApi ? api[activeRunsApi] : null
+    if (typeof fetchActiveRuns === 'function') {
+      Promise.resolve(fetchActiveRuns())
+        .then((runs) => { orchestrationWake.onActiveRunsDetected(key, runs) })
+        .catch(() => {})
+    }
+  }
 }
 
 function setupPanelRuntimeWatchers() {
@@ -530,6 +577,9 @@ function setupPanelRuntimeWatchers() {
       (data) => {
         if (data != null) {
           sessionIndex.patchRuntimeProjects(key, data)
+          if (isPanelReady(panelRefs[key])) {
+            orchestrationWake.markAgentRuntimeSynced(key)
+          }
         }
       },
       { flush: 'post' }
@@ -540,6 +590,10 @@ function setupPanelRuntimeWatchers() {
       () => isPanelReady(panelRefs[key]),
       (ready) => {
         if (!ready) return
+        if (panelRefs[key]?.projectTabData != null) {
+          sessionIndex.patchRuntimeProjects(key, panelRefs[key].projectTabData)
+        }
+        orchestrationWake.markAgentRuntimeSynced(key)
         if (pendingCreateAgent === key) {
           pendingCreateAgent = null
           nextTick(() => createProjectForAgent(key))
@@ -566,14 +620,19 @@ onMounted(async () => {
 
   // Set up watchers for provider panel projectTabData → runtime patches
   setupPanelRuntimeWatchers()
+  setupBackgroundOrchestrationWake()
 
   // Restore tabs immediately after the lightweight index is ready.
   indexRestored.value = true
   debugCodeHubTabs('index:restored', {}, { force: true })
   if (unifiedTabs.value.length > 0) {
-    nextTick(() => restoreActiveTab())
+    nextTick(() => {
+      restoreActiveTab()
+      probeUnmountedActiveRuns()
+    })
   } else {
     maybeAutoOpenAgentPicker()
+    probeUnmountedActiveRuns()
   }
 
   // ── 快捷键：Tab 切换 ──
@@ -611,6 +670,9 @@ onUnmounted(() => {
   _shortcutUnregisters.length = 0
   _panelWatchCleanups.forEach(fn => fn())
   _panelWatchCleanups.length = 0
+  _orchestrationWakeCleanups.forEach(fn => fn())
+  _orchestrationWakeCleanups.length = 0
+  orchestrationWake.reset()
 })
 
 // ── 监听 route query 变化（keep-alive 下 onMounted 不会重新触发） ──
@@ -773,7 +835,7 @@ function ctxCloseAll() {
 }
 
 function openSharedSettings(tabKey) {
-  // tabKey 可选：透传给设置框，直接落到某一页（例如从某家输入框的“去配置”进来）；不传时与原来完全一样。
+  if (typeof hostOpenSharedSettings === 'function') return hostOpenSharedSettings(tabKey)
   sharedSettingsRef.value?.open(tabKey)
 }
 
@@ -796,6 +858,7 @@ provide('codehubSwitchToAgent', (agentKey) => {
   }
 })
 provide('codehubOpenSharedSettings', openSharedSettings)
+provide('codehubDrainPendingOrchestrateEnsures', orchestrationWake.drainPendingEnsures)
 
 // ── 输入 dock shell（T4，设计 6.1/7.2）──
 // CodeHub 是 AgentInputDockShell 的唯一 owner：provider 面板挂载时经
@@ -809,8 +872,40 @@ inputDock.subscribe(snapshot => {
   workbenchAdapter?.publish()
 })
 watch(activeAgent, agentKey => {
+  if (typeof window !== 'undefined') window.__mindcraftActiveAgentKey = agentKey || ''
   if (agentKey) inputDock.activateAnchor(inputDockAnchorId(agentKey))
 }, { immediate: true })
+
+function onJumpToSessionEvent(event) {
+  const detail = event?.detail || {}
+  if (!detail.agentKey && !detail.projectId) return
+  const targetTab = unifiedTabs.value.find(item => {
+    if (detail.agentKey && detail.projectId) {
+      return item.agentType === detail.agentKey && String(item.projectId) === String(detail.projectId)
+    }
+    if (detail.projectId) return String(item.projectId) === String(detail.projectId)
+    return item.agentType === detail.agentKey
+  })
+  if (!targetTab) return
+  const preferredChat = (detail.chatId || detail.chatKey)
+    ? { id: detail.chatId || '', sessionId: detail.chatKey || '' }
+    : null
+  if (targetTab.id !== activeTabId.value) {
+    activateTab(targetTab, preferredChat)
+  } else if (preferredChat) {
+    doSwitchProject(targetTab, preferredChat)
+  }
+}
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('mindcraft-jump-to-session', onJumpToSessionEvent)
+  }
+})
+onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('mindcraft-jump-to-session', onJumpToSessionEvent)
+  }
+})
 provide('codehubInputDock', {
   mode: inputDockMode,
   registerAnchor(anchorId, agentType) {
@@ -831,7 +926,7 @@ const codehubHasNotification = inject('codehubHasNotification', null)
 const codehubHasRunning = inject('codehubHasRunning', null)
 const codehubHasPending = inject('codehubHasPending', null)
 watch(
-  () => unifiedTabs.value.some(t => t.runningCount > 0),
+  () => hasCodeHubRunning(unifiedTabs.value, orchestrationWake.wakingAgents.value),
   (has) => {
     if (codehubHasRunning) codehubHasRunning.value = has
   },

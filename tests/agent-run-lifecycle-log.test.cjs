@@ -1,11 +1,12 @@
 'use strict';
 
 /**
- * Agent 运行生命周期取证日志（agentRunLifecycleLog）单测。
+ * Agent 崩溃与异常黑匣子日志（agentRunLifecycleLog）单测。
  *
- * 背景：2026-10-15 GT-HMI 会话"无声断流"——CLI 子进程消失，应用既无提示
- * 也无日志，事后无法判断。本模块是底线取证设施：始终开启（不随诊断开关）、
- * 单行 JSON、512KB×2 轮转、绝不抛错。
+ * 验证清理 A 方案契约：
+ *   1. 常规对话生命周期（run-start / stream-input / completed|aborted run-end / handlers-ready 等）0 磁盘写入；
+ *   2. 仅进程崩溃、子进程异常退出、致命错误、非预期中断（interrupted/failed/control-broken/stderr-hot）落盘；
+ *   3. 512KB × 2 轮转上限，永不抛错。
  */
 
 const test = require('node:test')
@@ -16,6 +17,7 @@ const path = require('path')
 
 const {
   getRunLifecycleLogPath,
+  shouldPersistLifecycleEvent,
   logRunLifecycleEvent,
   recordClaudeStderrChunk,
   _setRunLifecycleLogPathForTest,
@@ -37,7 +39,23 @@ function readLogLines(logPath) {
   return fs.readFileSync(logPath, 'utf8').split('\n').filter(Boolean)
 }
 
-test('writes JSON lines with event, timestamp and fields; creates parent dir', () => {
+test('routine normal conversation events perform zero disk writes', () => {
+  const dir = makeTempDir()
+  const logPath = path.join(dir, 'logs', 'agent-run-lifecycle.log')
+  _setRunLifecycleLogPathForTest(logPath)
+
+  assert.equal(logRunLifecycleEvent('claude:handlers-ready', { pid: process.pid }), false)
+  assert.equal(logRunLifecycleEvent('claude:run-start', { chatKey: 'chat-1', runId: 1 }), false)
+  assert.equal(logRunLifecycleEvent('claude:stream-input', { chatKey: 'chat-1', runId: 1 }), false)
+  assert.equal(logRunLifecycleEvent('claude:run-end', { chatKey: 'chat-1', runId: 1, reason: 'completed', exitCode: 0 }), false)
+  assert.equal(logRunLifecycleEvent('claude:run-end', { chatKey: 'chat-1', runId: 2, reason: 'aborted', abortRequested: true, exitCode: 1 }), false)
+  assert.equal(logRunLifecycleEvent('power:on-ac', {}), false)
+  assert.equal(logRunLifecycleEvent('main:navigate-local-markdown', { doc: 'README.md' }), false)
+
+  assert.equal(fs.existsSync(logPath), false, 'normal conversation events must not touch disk')
+})
+
+test('persists crash, child-process-gone, and abnormal run-end events as JSON lines', () => {
   const dir = makeTempDir()
   const logPath = path.join(dir, 'logs', 'agent-run-lifecycle.log')
   _setRunLifecycleLogPathForTest(logPath)
@@ -47,10 +65,12 @@ test('writes JSON lines with event, timestamp and fields; creates parent dir', (
     danglingToolUse: true, durationMs: 1234,
   })
   assert.equal(ok, true)
-  assert.equal(fs.existsSync(logPath), true, 'parent dir + file created')
+  assert.equal(logRunLifecycleEvent('main:uncaught-exception', { name: 'Error', message: 'boom' }), true)
+  assert.equal(logRunLifecycleEvent('main:child-process-gone', { type: 'GPU', reason: 'crashed', exitCode: 255 }), true)
+  assert.equal(fs.existsSync(logPath), true, 'parent dir + file created on abnormal event')
 
   const lines = readLogLines(logPath)
-  assert.equal(lines.length, 1)
+  assert.equal(lines.length, 3)
   const entry = JSON.parse(lines[0])
   assert.equal(entry.event, 'claude:run-end')
   assert.equal(entry.runId, 42)
@@ -60,14 +80,10 @@ test('writes JSON lines with event, timestamp and fields; creates parent dir', (
   assert.ok(!Number.isNaN(Date.parse(entry.t)), 't is ISO timestamp')
 })
 
-test('always-on: writes even when diagnostics toggle is disabled (default off, no facade init)', () => {
-  // 诊断开关默认关闭且未初始化 facade —— 生命周期日志必须照常写入
-  const dir = makeTempDir()
-  const logPath = path.join(dir, 'agent-run-lifecycle.log')
-  _setRunLifecycleLogPathForTest(logPath)
-
-  logRunLifecycleEvent('claude:handlers-ready', { pid: process.pid })
-  assert.equal(readLogLines(logPath).length, 1)
+test('shouldPersistLifecycleEvent distinguishes fatal stderr-tail from benign stderr-tail', () => {
+  assert.equal(shouldPersistLifecycleEvent('claude:stderr-tail', { abnormal: false, tail: 'DeprecationWarning: punycode' }), false)
+  assert.equal(shouldPersistLifecycleEvent('claude:stderr-tail', { abnormal: true, tail: 'process died' }), true)
+  assert.equal(shouldPersistLifecycleEvent('claude:stderr-tail', { abnormal: false, tail: 'FATAL ERROR: JavaScript heap out of memory' }), true)
 })
 
 test('never throws on non-serializable fields; returns false', () => {
@@ -93,10 +109,9 @@ test('rotates after exceeding 512KB (main file capped, .1 keeps history)', () =>
   const logPath = path.join(dir, 'agent-run-lifecycle.log')
   _setRunLifecycleLogPathForTest(logPath)
 
-  // 每条 ~1KB，写 700 条（> 512KB）触发轮转
   const chunk = 'x'.repeat(900)
   for (let i = 0; i < 700; i++) {
-    logRunLifecycleEvent('claude:noise', { i, chunk })
+    logRunLifecycleEvent('claude:run-error', { i, chunk })
   }
   const stat = fs.statSync(logPath)
   assert.ok(stat.size <= 512 * 1024 + 2048, `main file capped (size=${stat.size})`)
@@ -104,7 +119,7 @@ test('rotates after exceeding 512KB (main file capped, .1 keeps history)', () =>
   const rotated = readLogLines(`${logPath}.1`)
   assert.ok(rotated.length > 0)
   const first = JSON.parse(rotated[0])
-  assert.equal(first.event, 'claude:noise')
+  assert.equal(first.event, 'claude:run-error')
 })
 
 test('getRunLifecycleLogPath falls back to userData dir after clearing override', () => {
@@ -112,8 +127,6 @@ test('getRunLifecycleLogPath falls back to userData dir after clearing override'
   const p = getRunLifecycleLogPath()
   assert.ok(p.endsWith(path.join('logs', 'agent-run-lifecycle.log')), `unexpected path: ${p}`)
 })
-
-// ── recordClaudeStderrChunk（beta.9：CLI stderr 尾巴捕获）──
 
 test('recordClaudeStderrChunk accumulates tail and counts chunks; benign text not logged immediately', () => {
   const dir = makeTempDir()
@@ -146,7 +159,6 @@ test('recordClaudeStderrChunk writes claude:stderr-hot immediately on fatal patt
   assert.equal(entry.chatKey, 'chat-9')
   assert.equal(entry.runId, 7)
   assert.ok(entry.excerpt.includes('heap'), `excerpt keeps the fatal text: ${entry.excerpt}`)
-  // 尾巴同样累积（run-end flush 用）
   assert.ok(state.stderrTail.includes('FATAL ERROR'))
 })
 

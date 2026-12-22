@@ -25,6 +25,16 @@ export function getActiveProjectApi(agentKey) {
   return declaration && typeof declaration.api === 'string' ? declaration.api : null
 }
 
+export function getOrchestrateEnsureSessionApi(agentKey) {
+  const declaration = getAgent(agentKey)?.orchestration?.ensureSession
+  return declaration && typeof declaration.api === 'string' ? declaration.api : null
+}
+
+export function getActiveRunsApi(agentKey) {
+  const declaration = getAgent(agentKey)?.orchestration?.activeRuns
+  return declaration && typeof declaration.api === 'string' ? declaration.api : null
+}
+
 /**
  * Build the provider-specific delete call without knowing any provider id.
  * Returns null when the declaration is absent or a required transcript path is

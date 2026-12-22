@@ -84,8 +84,8 @@ const codeHtml = computed(() => {
 }
 .diff-modal-body .modal-code-pre {
   margin: 0; padding: 10px 16px;
-  font-size: 12px; line-height: 1.6;
-  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: var(--mc-code-font-size, 12px); line-height: 1.6;
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
   white-space: pre; overflow-x: auto;
   color: var(--cc-diff-modal-body-text, #cfcfcf);
 }

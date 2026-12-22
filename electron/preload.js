@@ -164,8 +164,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   downloadUpdate: () => ipcRenderer.invoke('download-update'),
   installUpdate: () => ipcRenderer.send('install-update'),
   getAppVersion: () => ipcRenderer.invoke(CORE_CHANNELS.GET_APP_VERSION),
-  getDiagnosticsEnabled: () => ipcRenderer.invoke(CORE_CHANNELS.GET_DIAGNOSTICS_ENABLED),
-  setDiagnosticsEnabled: (enabled) => ipcRenderer.invoke(CORE_CHANNELS.SET_DIAGNOSTICS_ENABLED, { enabled }),
   // 会话编排总开关（beta.31）：默认开启；关闭后 MCP 不注入 + 指挥控制台隐藏
   getOrchestrationEnabled: () => ipcRenderer.invoke(CORE_CHANNELS.GET_ORCHESTRATION_ENABLED),
   setOrchestrationEnabled: (enabled) => ipcRenderer.invoke(CORE_CHANNELS.SET_ORCHESTRATION_ENABLED, { enabled }),
@@ -175,9 +173,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // 页面搜索
 
-  // 任务栏
+  // 任务栏与窗口唤醒
   flashTaskbar: () => ipcRenderer.invoke(CORE_CHANNELS.FLASH_TASKBAR),
-  appendTaskLog: (line) => ipcRenderer.invoke(CORE_CHANNELS.APPEND_TASK_LOG, line),
+  focusMainWindow: () => ipcRenderer.invoke(CORE_CHANNELS.FOCUS_MAIN_WINDOW),
 
   // 平台信息
   isMac: process.platform === 'darwin',

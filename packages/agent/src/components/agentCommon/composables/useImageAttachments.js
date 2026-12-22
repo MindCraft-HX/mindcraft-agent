@@ -1,9 +1,11 @@
 import { ref } from 'vue'
 
-export function useImageAttachments({ getActiveTab }) {
+export function useImageAttachments({ getActiveTab } = {}) {
   const pendingImages = ref([])
   const imageLightboxSrc = ref(null)
-  let imageLightboxEscHandler = null
+  const imageLightboxList = ref([])
+  const imageLightboxIndex = ref(0)
+  let imageLightboxKeyHandler = null
   const dragging = ref(false)
   const fileInputRef = ref(null)
 
@@ -83,24 +85,92 @@ export function useImageAttachments({ getActiveTab }) {
 
   function removeAt(idx) { pendingImages.value.splice(idx, 1) }
 
-  function openImageLightbox(src) {
-    if (!src || typeof src !== 'string') return
-    imageLightboxSrc.value = src
-    if (imageLightboxEscHandler) window.removeEventListener('keydown', imageLightboxEscHandler)
-    imageLightboxEscHandler = (e) => { if (e.key === 'Escape') closeImageLightbox() }
-    window.addEventListener('keydown', imageLightboxEscHandler)
+  function setImageLightboxIndex(nextIndex) {
+    const list = imageLightboxList.value
+    if (!list.length) return
+    const len = list.length
+    const normalized = ((nextIndex % len) + len) % len
+    imageLightboxIndex.value = normalized
+    imageLightboxSrc.value = list[normalized] || null
+  }
+
+  function stepImageLightbox(delta) {
+    const list = imageLightboxList.value
+    if (list.length <= 1) return
+    setImageLightboxIndex(imageLightboxIndex.value + delta)
+  }
+
+  function openImageLightbox(payload, listArg = null, indexArg = null) {
+    let list = []
+    let idx = 0
+    if (typeof payload === 'string' && payload) {
+      const candidateList = Array.isArray(listArg) ? listArg.filter(s => typeof s === 'string' && s) : []
+      list = candidateList.length ? candidateList : [payload]
+      idx = Number.isInteger(indexArg) && indexArg >= 0 && indexArg < list.length
+        ? indexArg
+        : Math.max(0, list.indexOf(payload))
+    } else if (payload && typeof payload === 'object') {
+      const rawSrc = typeof payload.src === 'string' ? payload.src : ''
+      const candidateList = Array.isArray(payload.images)
+        ? payload.images.filter(s => typeof s === 'string' && s)
+        : []
+      list = candidateList.length ? candidateList : (rawSrc ? [rawSrc] : [])
+      if (!list.length) return
+      idx = Number.isInteger(payload.index) ? payload.index : list.indexOf(rawSrc)
+      if (idx < 0 || idx >= list.length) idx = 0
+    } else {
+      return
+    }
+
+    imageLightboxList.value = list
+    imageLightboxIndex.value = idx
+    imageLightboxSrc.value = list[idx] || null
+
+    if (typeof window !== 'undefined') {
+      if (imageLightboxKeyHandler) window.removeEventListener('keydown', imageLightboxKeyHandler)
+      imageLightboxKeyHandler = (e) => {
+        if (e.key === 'Escape') {
+          closeImageLightbox()
+        } else if (e.key === 'ArrowLeft' && imageLightboxList.value.length > 1) {
+          e.preventDefault?.()
+          stepImageLightbox(-1)
+        } else if (e.key === 'ArrowRight' && imageLightboxList.value.length > 1) {
+          e.preventDefault?.()
+          stepImageLightbox(1)
+        }
+      }
+      window.addEventListener('keydown', imageLightboxKeyHandler)
+    }
   }
 
   function closeImageLightbox() {
-    if (imageLightboxEscHandler) { window.removeEventListener('keydown', imageLightboxEscHandler); imageLightboxEscHandler = null }
+    if (typeof window !== 'undefined' && imageLightboxKeyHandler) {
+      window.removeEventListener('keydown', imageLightboxKeyHandler)
+    }
+    imageLightboxKeyHandler = null
     imageLightboxSrc.value = null
+    imageLightboxList.value = []
+    imageLightboxIndex.value = 0
   }
 
   return {
-    pendingImages, imageLightboxSrc, dragging, fileInputRef,
+    pendingImages,
+    imageLightboxSrc,
+    imageLightboxList,
+    imageLightboxIndex,
+    dragging,
+    fileInputRef,
     addImageClick: () => fileInputRef.value?.click(),
-    onFileSelect, onDrop, onPaste, addImages, getFilesText,
-    removeAt, openImageLightbox, closeImageLightbox,
+    onFileSelect,
+    onDrop,
+    onPaste,
+    addImages,
+    getFilesText,
+    removeAt,
+    openImageLightbox,
+    stepImageLightbox,
+    setImageLightboxIndex,
+    closeImageLightbox,
     dispose: closeImageLightbox,
   }
 }

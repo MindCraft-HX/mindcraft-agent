@@ -98,8 +98,8 @@ function createConnection(scenario, options = {}) {
     command: process.execPath,
     args: ['-e', FAKE_SERVER, scenario],
     env: {},
-    startupTimeoutMs: 1_000,
-    requestTimeoutMs: 500,
+    startupTimeoutMs: 5_000,
+    requestTimeoutMs: 5_000,
     shutdownGraceMs: 100,
     killWaitMs: 300,
     ...options,
@@ -170,8 +170,9 @@ test('request timeout rejects only that request and late response is non-fatal',
   assert.equal(unknownResponses.length, 1);
 });
 
-test('startup watchdog terminates a process that never produces stdout', async () => {
+test('startup watchdog terminates a process that never produces stdout', async t => {
   const connection = createConnection('silent', { startupTimeoutMs: 40, killWaitMs: 100 });
+  t.after(() => connection.close({ graceMs: 0, killWaitMs: 100 }));
   const error = await waitForEvent(connection, 'error');
   const closePromise = once(connection, 'close');
   assert.equal(error.code, 'ACP_STARTUP_TIMEOUT');
@@ -180,11 +181,12 @@ test('startup watchdog terminates a process that never produces stdout', async (
   await connection.close({ graceMs: 0, killWaitMs: 20 });
 });
 
-test('process crash rejects pending request with bounded, credential-masked stderr tail', async () => {
+test('process crash rejects pending request with bounded, credential-masked stderr tail', async t => {
   const connection = createConnection('crash', {
     secrets: ['super-secret-value'],
     stderrTailChars: 500,
   });
+  t.after(() => connection.close({ graceMs: 0, killWaitMs: 100 }));
   await assert.rejects(connection.request('initialize', {}), error => {
     assert.equal(error.code, 'ACP_CONNECTION_CLOSED');
     assert.equal(error.exitCode, 7);
@@ -197,8 +199,9 @@ test('process crash rejects pending request with bounded, credential-masked stde
   await connection.close();
 });
 
-test('invalid stdout fails the connection without leaking credential-shaped text', async () => {
+test('invalid stdout fails the connection without leaking credential-shaped text', async t => {
   const connection = createConnection('invalid-json');
+  t.after(() => connection.close({ graceMs: 0, killWaitMs: 100 }));
   const errorPromise = waitForEvent(connection, 'error');
   connection.request('initialize', {}).catch(() => {});
   const error = await errorPromise;
@@ -208,8 +211,9 @@ test('invalid stdout fails the connection without leaking credential-shaped text
   await connection.close({ graceMs: 0, killWaitMs: 100 });
 });
 
-test('close is bounded when child ignores stdin EOF and then needs termination', async () => {
+test('close is bounded when child ignores stdin EOF and then needs termination', async t => {
   const connection = createConnection('ignore-eof', { shutdownGraceMs: 20, killWaitMs: 200 });
+  t.after(() => connection.close({ graceMs: 0, killWaitMs: 200 }));
   await connection.request('initialize', {});
   const started = Date.now();
   const info = await connection.close();

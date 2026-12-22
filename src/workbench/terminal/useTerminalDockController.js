@@ -11,7 +11,7 @@
  *   epoch 立即作废，重试走完整 re-ensure。
  */
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { useClaudeThemeStore, useShortcutStore } from '@mindcraft/agent'
+import { useClaudeThemeStore, useShortcutStore, useAppPreferencesStore } from '@mindcraft/agent'
 import { getWorkbench } from '../workbenchInstance.mjs'
 import {
   TERMINAL_DOCK_MODE,
@@ -357,14 +357,25 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     document.addEventListener('visibilitychange', onDocumentVisibility)
   }
 
-  // ---- T5：主题推送（控制面，不绑 epoch——main per-window 缓存并 ----
+  // ---- T5：主题与代码字体字号推送（控制面，不绑 epoch——main per-window 缓存并 ----
   // 在 view ready 时重放，因此设置时机无需等 ensure）
   const claudeTheme = useClaudeThemeStore()
+  const appPrefs = useAppPreferencesStore()
   function pushTheme() {
     if (disposed || typeof api?.terminalSetTheme !== 'function') return
-    api.terminalSetTheme({ theme: xtermThemeFor(claudeTheme.theme) })
+    api.terminalSetTheme({
+      theme: {
+        ...xtermThemeFor(claudeTheme.theme),
+        fontSize: appPrefs.resolvedCodeFontSize,
+        fontFamily: appPrefs.resolvedCodeFontFamily,
+      },
+    })
   }
-  watch(() => claudeTheme.theme, pushTheme, { immediate: true })
+  watch(
+    [() => claudeTheme.theme, () => appPrefs.resolvedCodeFontSize, () => appPrefs.resolvedCodeFontFamily],
+    pushTheme,
+    { immediate: true },
+  )
 
   // ---- T5：快捷键（设计 7.1，接入全局 shortcut store 唯一监听）----
   // enabled 门控：surface 隐藏/非工作区路由时不截获（设计 336/339：

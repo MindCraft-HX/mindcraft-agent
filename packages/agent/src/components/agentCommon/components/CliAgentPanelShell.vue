@@ -182,8 +182,6 @@
         <!-- 输入 dock 锚点（T4）：host 可信 chrome 经 Teleport 落入此元素 -->
         <div class="cc-dock-anchor" :id="dockAnchorId"></div>
 
-        <ImageAttachmentBar v-if="profile.capabilities.images" v-show="dockMode !== 'terminal'" :images="pendingImages" @preview="openImageLightbox" @remove="(idx) => removeAt(idx)" />
-
         <div class="cc-input-area" v-show="dockMode !== 'terminal'">
           <div class="cc-composer-inner">
           <!-- `/` 命令提示：本地命令 + CLI 报告的命令 -->
@@ -204,27 +202,35 @@
             @toggleFlatMode="toggleMentionFlatMode"
           />
           <div class="input-box">
-            <textarea
-              ref="inputEl"
-              v-model="inputText"
-              class="cc-textarea"
-              :placeholder="!activeProject?.cwdLocked ? $t('agent.selectFolderFirst') : (!activeTab ? $t('agent.selectOrNewChat') : (runtime.isTurnLocked(activeTab) ? $t('agent.queueMsg') : $t('agent.sendPlaceholderWithEnter', { name: profile.placeholderName || profile.title })))"
-              :disabled="!activeProject?.cwdLocked || !activeTab || isActiveTabHistoryDeferred"
-              @keydown="onKeydown"
-              @input="onComposerInput"
-              @compositionstart="onCompositionStart"
-              @compositionend="onComposerCompositionEnd"
-              @blur="persistActiveInputDraft"
-              @paste="onPaste($event)"
-              rows="1"
-            ></textarea>
-            <div class="input-actions">
-              <button v-if="activeTab?.thinking" type="button" class="abort-btn" @click="abortSession" :title="$t('agent.abortShort')">
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M5 3.5h6A1.5 1.5 0 0112.5 5v6a1.5 1.5 0 01-1.5 1.5H5A1.5 1.5 0 013.5 11V5A1.5 1.5 0 015 3.5z"/></svg>
-              </button>
-              <button class="send-btn" :disabled="!canSend" :title="runtime.isTurnLocked(activeTab) ? $t('agent.queueSend') : $t('chat.sendShort')" @click="sendMessage">
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M15.964.686a.5.5 0 00-.65-.65L.767 5.855H.766l-.452.18a.5.5 0 00-.082.887l.41.26.001.002 4.995 3.178 3.178 4.995.002.002.26.41a.5.5 0 00.886-.083l6-15Zm-1.833 1.89L6.637 10.07l-.215-.338a.5.5 0 00-.154-.154l-.338-.215 7.494-7.494 1.178-.471-.47 1.178z"/></svg>
-              </button>
+            <ImageAttachmentBar
+              v-if="profile.capabilities.images"
+              :images="pendingImages"
+              @preview="openImageLightbox"
+              @remove="(idx) => removeAt(idx)"
+            />
+            <div class="input-editor-row">
+              <textarea
+                ref="inputEl"
+                v-model="inputText"
+                class="cc-textarea"
+                :placeholder="!activeProject?.cwdLocked ? $t('agent.selectFolderFirst') : (!activeTab ? $t('agent.selectOrNewChat') : (runtime.isTurnLocked(activeTab) ? $t('agent.queueMsg') : $t(appPrefs.sendShortcut === 'ctrlEnter' ? 'agent.sendPlaceholderWithCtrlEnter' : 'agent.sendPlaceholderWithEnter', { name: profile.placeholderName || profile.title })))"
+                :disabled="!activeProject?.cwdLocked || !activeTab || isActiveTabHistoryDeferred"
+                @keydown="onKeydown"
+                @input="onComposerInput"
+                @compositionstart="onCompositionStart"
+                @compositionend="onComposerCompositionEnd"
+                @blur="persistActiveInputDraft"
+                @paste="onPaste($event)"
+                rows="1"
+              ></textarea>
+              <div class="input-actions">
+                <button v-if="activeTab?.thinking" type="button" class="abort-btn" @click="abortSession" :title="$t('agent.abortShort')">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M5 3.5h6A1.5 1.5 0 0112.5 5v6a1.5 1.5 0 01-1.5 1.5H5A1.5 1.5 0 013.5 11V5A1.5 1.5 0 015 3.5z"/></svg>
+                </button>
+                <button class="send-btn" :disabled="!canSend" :title="runtime.isTurnLocked(activeTab) ? $t('agent.queueSend') : $t('chat.sendShort')" @click="sendMessage">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M15.964.686a.5.5 0 00-.65-.65L.767 5.855H.766l-.452.18a.5.5 0 00-.082.887l.41.26.001.002 4.995 3.178 3.178 4.995.002.002.26.41a.5.5 0 00.886-.083l6-15Zm-1.833 1.89L6.637 10.07l-.215-.338a.5.5 0 00-.154-.154l-.338-.215 7.494-7.494 1.178-.471-.47 1.178z"/></svg>
+                </button>
+              </div>
             </div>
           </div>
           <!-- 工具栏与 Claude Code / Codex 输入区同一语言：左侧操作按钮，右侧紧凑下拉。
@@ -365,7 +371,14 @@
         </div>
 
         <div v-if="dragging" class="drop-mask">{{ $t('agent.dragFile') }}</div>
-        <ImageLightbox :src="imageLightboxSrc" @close="closeImageLightbox" />
+        <ImageLightbox
+          :src="imageLightboxSrc"
+          :images="imageLightboxList"
+          :index="imageLightboxIndex"
+          @close="closeImageLightbox"
+          @prev="stepImageLightbox(-1)"
+          @next="stepImageLightbox(1)"
+        />
         <StatusBarMetrics
           :metrics="statusBarMetrics"
           :liveDurationMs="metricsLiveDurationMs"
@@ -546,11 +559,15 @@ import { useImageAttachments } from '../composables/useImageAttachments.js'
 import { mergeAgentMetrics } from '../utils/agentMetricsMerge.mjs'
 import { attachTurnTokensToLastRenderableMessage, hasMeaningfulTurnTokens } from '../utils/turnTokensAttachment.mjs'
 import { useClaudeThemeStore } from '../../../stores/claudeTheme.js'
+import { useAppPreferencesStore } from '../../../stores/useAppPreferencesStore.js'
+import { shouldTriggerSendOnKeydown } from '../../../settings/appPreferences.mjs'
 import { countVisibleUserMessages, isVisibleUserMessage } from '../utils/visibleUserMessages.mjs'
 import { findTurnAuthFailure } from '../utils/turnFailureModel.mjs'
 import { resolveToolMeta, resolveToolLabel, resolveToolIconKey } from '../tools/toolMeta.js'
 import { safeIpcPayload } from '../utils/helpers.js'
 import { playDoneSound } from '../utils/playDoneSound.js'
+import { playAskSound } from '../utils/playAskSound.js'
+import { sendAgentDesktopNotification } from '../utils/desktopNotification.mjs'
 import { getActivationId } from '../utils/activationContext.js'
 import { log as debugLog } from '../utils/rendererDebug.mjs'
 import { createMetricsDedupTracker } from '../utils/metricsDedupHelper.js'
@@ -563,6 +580,7 @@ import { canHydrateChatFromDisk } from '../utils/historyHydrationAuthority.mjs'
 import { ensureCliAgentProjectForOrchestration } from '../utils/orchestrationMaterialization.mjs'
 
 const themeStore = useClaudeThemeStore()
+const appPrefs = useAppPreferencesStore()
 const themeClass = computed(() => `cc-theme-${themeStore.theme}`)
 const router = useRouter()
 const { t } = useI18n()
@@ -740,8 +758,8 @@ const activeTab = computed(() => {
 })
 
 const {
-  pendingImages, imageLightboxSrc, dragging, fileInputRef,
-  removeAt, openImageLightbox, closeImageLightbox,
+  pendingImages, imageLightboxSrc, imageLightboxList, imageLightboxIndex, dragging, fileInputRef,
+  removeAt, openImageLightbox, stepImageLightbox, closeImageLightbox,
   onDrop, dispose, addImageClick, onFileSelect, onPaste,
 } = useImageAttachments({ getActiveTab: () => activeTab.value })
 
@@ -1113,25 +1131,30 @@ const sidebarOpen = computed({
 // Stream handler
 const codehubHasNotification = inject('codehubHasNotification', null)
 const codehubHasRunning = inject('codehubHasRunning', null)
-watch(
-  () => projectTabSummaries.value.some(tp => tp.hasDoneNotification),
-  (has) => {
-    if (codehubHasNotification) codehubHasNotification.value = has
-  },
-  { immediate: true }
-)
-watch(
-  () => projectTabSummaries.value.some(tp => tp.runningCount > 0),
-  (has) => {
-    if (codehubHasRunning) codehubHasRunning.value = has
-  },
-  { immediate: true }
-)
+const drainPendingOrchestrateEnsures = inject('codehubDrainPendingOrchestrateEnsures', null)
+// embedded（CodeHub 统一宿主）下由 codeHub/index.vue 唯一汇总全部项目与全部 Provider 的
+// runningCount / hasDoneNotification，单家面板实例不得直接覆写全局布尔 ref；仅非嵌入独立挂载时回退写。
+if (!embedded) {
+  watch(
+    () => projectTabSummaries.value.some(tp => tp.hasDoneNotification),
+    (has) => {
+      if (codehubHasNotification) codehubHasNotification.value = has
+    },
+    { immediate: true }
+  )
+  watch(
+    () => projectTabSummaries.value.some(tp => tp.runningCount > 0),
+    (has) => {
+      if (codehubHasRunning) codehubHasRunning.value = has
+    },
+    { immediate: true }
+  )
+}
 
 const {
   onAgentMessage,
   onAgentDone,
-  onAgentPermission = () => false,
+  onAgentPermission: rawOnAgentPermission = () => false,
   dispose: disposeAgentStream,
 } = useAgentStream({
   tabs: computed(() => {
@@ -1140,7 +1163,7 @@ const {
   }),
   projects, getActiveProjectId: () => activeProjectId.value, isPanelActive,
   onBackgroundTaskDone() {
-    if (codehubHasNotification) codehubHasNotification.value = true
+    if (!embedded && codehubHasNotification) codehubHasNotification.value = true
   },
   scrollBottom: smartScrollToBottom, saveHistory, nextMsgId,
   // 错误气泡的兜底文案跟随界面语言（D11）
@@ -1151,6 +1174,51 @@ const {
   onNewMessage: () => {},
   trimMessages,
 })
+function resolveSessionOwnership(sessionKey = '') {
+  if (!sessionKey) return { ownerProject: null, ownerTab: null, isBackgroundSession: !isPanelActive.value }
+  const match = findChatBySessionId({
+    sessionId: sessionKey,
+    projects: projects.value,
+    tabs: activeProject.value?.chats || [],
+  })
+  const ownerProject = match?.ownerProject || null
+  const ownerTab = match?.tab || null
+  const isBackgroundSession = !isPanelActive.value
+    || (ownerProject ? ownerProject.id !== activeProjectId.value : false)
+    || (ownerTab ? activeChatId.value !== ownerTab.id : activeTab.value?.sessionId !== sessionKey)
+  return { ownerProject, ownerTab, isBackgroundSession }
+}
+
+function jumpToLocalOwnedSession(ownerProject, ownerTab) {
+  if (ownerProject && activeProjectId.value !== ownerProject.id) {
+    switchProject(ownerProject.id, ownerTab || null)
+  } else if (ownerTab) {
+    switchChat(ownerTab.id)
+  }
+}
+
+function onAgentPermission(payload = {}) {
+  const applied = rawOnAgentPermission(payload)
+  if (applied && !payload?.expired) {
+    const targetSessionId = payload?.sessionId || ''
+    const { ownerProject, ownerTab, isBackgroundSession } = resolveSessionOwnership(targetSessionId)
+    void playAskSound({ isBackgroundSession })
+    sendAgentDesktopNotification({
+      kind: 'ask',
+      agentTitle: profile.title,
+      projectName: ownerProject?.name || getCwdBasename(ownerProject?.cwd || '') || '',
+      sessionTitle: ownerTab?.title || ownerTab?.name || '',
+      bodyText: t('settings.desktopNotifyPendingApproval'),
+      agentKey: profile.agentKey,
+      projectId: ownerProject?.id || '',
+      chatId: ownerTab?.id || '',
+      chatKey: targetSessionId,
+      onJump: () => jumpToLocalOwnedSession(ownerProject, ownerTab),
+    })
+  }
+  return applied
+}
+
 const firstAwaitingAssistant = ref(false)
 watch(() => [activeTab.value?.thinking, activeTab.value?.messages?.length], () => {
   const tab = activeTab.value
@@ -3415,7 +3483,7 @@ function onKeydown(e) {
   const tab = activeTab.value
   if (tab && !Array.isArray(tab.inputHistory)) tab.inputHistory = []
   if (tab && handleHistoryKeydown(e, inputEl.value, tab.inputHistory, (val) => { inputText.value = val })) return
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage() }
+  if (shouldTriggerSendOnKeydown(e, appPrefs.sendShortcut)) { e.preventDefault(); sendMessage() }
 }
 
 // ── metrics（仅推送：AGENT_METRICS；无查询 IPC） ──
@@ -3758,8 +3826,24 @@ onMounted(async () => {
   listen('onAgentMetrics', onMetricsUpdate)
   listen('onPermissionRequest', onAgentPermission)
   _unregAgentEvent = window.electronAPI.onAgentEvent((event) => {
+    if (event?.agent && event.agent !== profile.agentKey) return
     const { shouldPlay } = shouldPlayNotificationSound(event)
-    if (shouldPlay) playDoneSound()
+    if (!shouldPlay) return
+    const targetChatKey = event?.chatKey || ''
+    const { ownerProject, ownerTab, isBackgroundSession } = resolveSessionOwnership(targetChatKey)
+    void playDoneSound({ isBackgroundSession })
+    sendAgentDesktopNotification({
+      kind: 'done',
+      agentTitle: profile.title,
+      projectName: ownerProject?.name || getCwdBasename(ownerProject?.cwd || '') || '',
+      sessionTitle: ownerTab?.title || ownerTab?.name || '',
+      bodyText: t('settings.desktopNotifyTaskDone'),
+      agentKey: profile.agentKey,
+      projectId: ownerProject?.id || '',
+      chatId: ownerTab?.id || '',
+      chatKey: targetChatKey,
+      onJump: () => jumpToLocalOwnedSession(ownerProject, ownerTab),
+    })
   })
 
   const restored = await loadHistory()
@@ -3772,9 +3856,17 @@ onMounted(async () => {
     const latestChatId = getLatestChatId(p?.chats || [])
     if (latestChatId) switchChat(latestChatId)
     else activeChatId.value = null
-    // 运行态对账先于后台扫描，避免慢 rollout I/O 阻塞 active-runs 和首屏。
-    await reconcileActiveRuns()
   }
+  const pendingEnsures = typeof drainPendingOrchestrateEnsures === 'function'
+    ? drainPendingOrchestrateEnsures(profile.agentKey)
+    : []
+  if (Array.isArray(pendingEnsures) && pendingEnsures.length > 0) {
+    for (const payload of pendingEnsures) {
+      await onOrchestrateEnsureSession(payload)
+    }
+  }
+  // 运行态对账先于后台扫描，避免慢 rollout I/O 阻塞 active-runs 和首屏。
+  await reconcileActiveRuns()
   isReady.value = true
   initializing.value = false
   if (typeof refreshSessionControls === 'function') refreshSessionControls()
@@ -3977,9 +4069,12 @@ onUnmounted(() => {
   position: relative;
 }
 .input-box {
-  display: flex; align-items: flex-end; gap: 5px; background: var(--cc-bg-secondary);
+  display: flex; flex-direction: column; gap: 4px; background: var(--cc-bg-secondary);
   border: 1px solid var(--cc-border); border-radius: 10px; padding: 6px 6px 6px 11px;
-  min-height: 26px; margin-bottom: 4px; max-height: 200px; transition: border-color 0.15s;
+  min-height: 26px; margin-bottom: 4px; max-height: 280px; transition: border-color 0.15s;
+}
+.input-editor-row {
+  display: flex; align-items: flex-end; gap: 5px; width: 100%; min-width: 0;
 }
 .input-box:focus-within {
   border-color: var(--cc-primary);
@@ -3988,7 +4083,7 @@ onUnmounted(() => {
 .cc-textarea:focus { box-shadow: none !important; }
 .cc-textarea {
   flex: 1; background: none; border: none; outline: none; color: var(--cc-text);
-  font-size: 13px; line-height: 1.5; resize: none; min-height: 22px; max-height: 160px;
+  font-size: var(--mc-chat-font-size, 13px); line-height: 1.5; resize: none; min-height: 22px; max-height: 160px;
   overflow-y: auto;
   font-family: inherit; padding: 0;
 }

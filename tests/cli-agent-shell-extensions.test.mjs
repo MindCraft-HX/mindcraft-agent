@@ -56,7 +56,7 @@ test('shell mounts PanelTopBar after ProjectTabs and opens folders through the s
 test('shell input placeholder, / button, plus menu and composer loading follow the contract', () => {
   const source = read(SHELL)
   const template = source.slice(0, source.indexOf('<script setup>'))
-  assert.match(template, /:placeholder="[^"]*!activeProject\?\.cwdLocked \? \$t\('agent\.selectFolderFirst'\) : \(!activeTab \? \$t\('agent\.selectOrNewChat'\) : \(runtime\.isTurnLocked\(activeTab\) \? \$t\('agent\.queueMsg'\) : \$t\('agent\.sendPlaceholderWithEnter', \{ name: profile\.placeholderName \|\| profile\.title \}\)\)\)"/)
+  assert.match(template, /:placeholder="[^"]*!activeProject\?\.cwdLocked \? \$t\('agent\.selectFolderFirst'\) : \(!activeTab \? \$t\('agent\.selectOrNewChat'\) : \(runtime\.isTurnLocked\(activeTab\) \? \$t\('agent\.queueMsg'\) : \$t\(appPrefs\.sendShortcut === 'ctrlEnter' \? 'agent\.sendPlaceholderWithCtrlEnter' : 'agent\.sendPlaceholderWithEnter', \{ name: profile\.placeholderName \|\| profile\.title \}\)\)\)"/)
   assert.match(template, /:disabled="!activeProject\?\.cwdLocked \|\| !activeTab \|\| isActiveTabHistoryDeferred"/)
   assert.match(template, /data-testid="composer-slash"[^>]*:title="\$t\('agent\.command'\)"/)
   assert.match(template, /:loading="slashLoading"/)

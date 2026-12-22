@@ -1,6 +1,5 @@
 const { ipcMain } = require('electron')
 const { getProviders, getProvider } = require('./providers')
-const { getDiagnosticsEnabled, setDiagnosticsEnabled } = require('./diagnosticsFileUtils')
 const { registerLocalSearchIpc } = require('./localSearch')
 const { setupHomeMetricsHandlers } = require('./homeMetrics')
 const { registerSessionInstructionIpc } = require('./sessionInstructionIpc')
@@ -12,7 +11,7 @@ const { registerCodehubSessionIndexIpc } = require('./codehubSessionIndex')
 const { registerGitWorkspaceIpc } = require('./gitWorkspace')
 const { getDb } = require('./db')
 const { getLocale: facadeGetLocale, setLocale: facadeSetLocale } = require('./settingsFacade')
-const { registerNotifyDiagnosticIpc } = require('./agentRunLifecycleLog')
+const { registerSystemStorageIpc } = require('./shared/tempCacheCleaner')
 
 /**
  * 生产入口挂载（指南 H6）：遍历注册项注册各自的 handler。
@@ -51,8 +50,7 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
   registerSessionInstructionIpc(targetIpcMain)
   registerCodehubSessionIndexIpc(targetIpcMain)
   registerGitWorkspaceIpc(targetIpcMain, { isWorkspaceAuthorized })
-  // 任务结束提示取证（beta.51）：渲染端单向上报 → logs/agent-run-lifecycle.log
-  registerNotifyDiagnosticIpc(targetIpcMain)
+  registerSystemStorageIpc(targetIpcMain)
 
   // System-level import/export IPC：deps 由各注册项声明，平台只负责遍历与共享 DB 注入。
   {
@@ -90,9 +88,6 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
       setLocale(loc)
     }
   })
-
-  targetIpcMain.handle(CORE_CHANNELS.GET_DIAGNOSTICS_ENABLED, () => ({ enabled: getDiagnosticsEnabled() }))
-  targetIpcMain.handle(CORE_CHANNELS.SET_DIAGNOSTICS_ENABLED, (_e, { enabled }) => setDiagnosticsEnabled(enabled))
 
   // 会话编排总开关（beta.31）：默认开启；关闭后 MCP 不注入 + 控制台隐藏 +
   // 面板分派/停止拒绝（读侧每次现查 facade，开关即时生效无需重启会话）

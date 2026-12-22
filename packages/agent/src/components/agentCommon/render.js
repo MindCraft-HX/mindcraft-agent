@@ -847,13 +847,7 @@ function renderNestedList(lines, startIdx) {
             i += 1
           }
           const code = codeLines.join('\n')
-          const highlighted = lang === 'diff'
-            ? highlightDiffCode(code)
-            : highlightCodePreservePathCandidates(code, lang)
-          const langLabel = lang || 'text'
-          items[items.length - 1].blocks.push(
-            `<div class="code-block"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span></div><pre><code class="hljs">${highlighted}</code></pre></div>`
-          )
+          items[items.length - 1].blocks.push(buildCodeBlockHtml(code, lang))
           i += 1
           continue
         }
@@ -908,13 +902,7 @@ export function renderContent(text, label) {
         i += 1
       }
       const code = codeLines.join('\n')
-      const highlighted = lang === 'diff'
-        ? highlightDiffCode(code)
-        : highlightCodePreservePathCandidates(code, lang)
-      const langLabel = lang || 'text'
-      out.push(
-        `<div class="code-block"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span></div><pre><code class="hljs">${highlighted}</code></pre></div>`
-      )
+      out.push(buildCodeBlockHtml(code, lang))
       continue
     }
 
@@ -1011,6 +999,101 @@ export function renderContent(text, label) {
   }
   if (stopProbe) stopProbe()
   return result
+}
+
+export const CODE_BLOCK_COLLAPSE_LINES = 20
+
+function buildCodeBlockHtml(code, lang) {
+  const normalized = String(code || '').replace(/\r\n/g, '\n').replace(/\n$/, '')
+  const lineCount = normalized ? normalized.split('\n').length : 0
+  const isLong = lineCount > CODE_BLOCK_COLLAPSE_LINES
+  const highlighted = lang === 'diff'
+    ? highlightDiffCode(code)
+    : highlightCodePreservePathCandidates(code, lang)
+  const langLabel = lang || 'text'
+  const copyBtnHtml = '<button type="button" class="code-copy-btn" data-code-copy="1" title="复制代码" aria-label="复制代码"><svg class="code-copy-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg><span class="code-copy-label">复制</span></button>'
+  if (!isLong) {
+    return `<div class="code-block"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span>${copyBtnHtml}</div><pre><code class="hljs">${highlighted}</code></pre></div>`
+  }
+  const expandText = `展开全部 ${lineCount} 行`
+  const collapseText = '收起代码'
+  const toggleBtnHtml = `<button type="button" class="code-collapse-btn" data-code-toggle="1" aria-expanded="false" data-expand-text="${escapeAttr(expandText)}" data-collapse-text="${escapeAttr(collapseText)}"><span class="code-collapse-label">${escapeHtml(expandText)}</span></button>`
+  return `<div class="code-block is-long" data-code-lines="${lineCount}"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span>${copyBtnHtml}</div><pre><code class="hljs">${highlighted}</code></pre>${toggleBtnHtml}</div>`
+}
+
+const codeCopyTimers = new WeakMap()
+
+async function defaultWriteClipboardText(text) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return true
+  }
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body?.appendChild?.(ta)
+    ta.select?.()
+    const ok = Boolean(document.execCommand?.('copy'))
+    ta.remove?.()
+    return ok
+  }
+  return false
+}
+
+export async function handleCodeBlockActionClick(event, { writeClipboard = defaultWriteClipboardText } = {}) {
+  const toggleBtn = event?.target?.closest?.('[data-code-toggle]')
+  if (toggleBtn) {
+    event.preventDefault?.()
+    const block = toggleBtn.closest?.('.code-block')
+    if (!block) return null
+    const expanded = Boolean(block.classList?.toggle?.('is-expanded'))
+    toggleBtn.setAttribute?.('aria-expanded', expanded ? 'true' : 'false')
+    const nextLabel = expanded
+      ? (toggleBtn.getAttribute?.('data-collapse-text') || '收起代码')
+      : (toggleBtn.getAttribute?.('data-expand-text') || '展开代码')
+    const labelEl = toggleBtn.querySelector?.('.code-collapse-label')
+    if (labelEl) labelEl.textContent = nextLabel
+    else toggleBtn.textContent = nextLabel
+    return { action: 'toggle', expanded }
+  }
+
+  const copyBtn = event?.target?.closest?.('[data-code-copy]')
+  if (copyBtn) {
+    event.preventDefault?.()
+    const block = copyBtn.closest?.('.code-block')
+    const codeEl = block?.querySelector?.('pre code')
+    const rawCode = codeEl?.textContent ?? ''
+    try {
+      await writeClipboard(rawCode)
+      copyBtn.classList?.add?.('is-copied')
+      const labelEl = copyBtn.querySelector?.('.code-copy-label')
+      if (labelEl) labelEl.textContent = '已复制'
+      const prevTimer = codeCopyTimers.get(copyBtn)
+      if (prevTimer) clearTimeout(prevTimer)
+      const timer = setTimeout(() => {
+        copyBtn.classList?.remove?.('is-copied')
+        if (labelEl) labelEl.textContent = '复制'
+        codeCopyTimers.delete(copyBtn)
+      }, 1600)
+      if (typeof timer?.unref === 'function') timer.unref()
+      codeCopyTimers.set(copyBtn, timer)
+      return { action: 'copy', text: rawCode, ok: true }
+    } catch (_) {
+      return { action: 'copy', text: rawCode, ok: false }
+    }
+  }
+
+  return null
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__mindcraftCodeBlockActionsBound) {
+  window.__mindcraftCodeBlockActionsBound = true
+  document.addEventListener('click', (event) => {
+    void handleCodeBlockActionClick(event)
+  })
 }
 
 export { escapeHtml }

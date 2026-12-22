@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict'
-import { renderContent, getHttpMessageLinkHref, isTrustedPrimaryPathOpen } from '../packages/agent/src/components/agentCommon/render.js'
+import {
+  CODE_BLOCK_COLLAPSE_LINES,
+  getHttpMessageLinkHref,
+  handleCodeBlockActionClick,
+  isTrustedPrimaryPathOpen,
+  renderContent,
+} from '../packages/agent/src/components/agentCommon/render.js'
 
 // B4/P8：消息链接 hover 菜单的 URL 提取——stub anchor（node 无 DOM）
 function stubAnchor({ href = '', pathCandidate = false } = {}) {
@@ -351,5 +357,73 @@ assert.ok(
   !fencedWindowsUnderscorePathHtml.includes('hljs-emphasis'),
   'E8: fenced code windows path should not be split into highlight emphasis fragments'
 )
+
+// --- 代码块头部一键复制与 >20 行折叠开关测试 ---
+
+const shortCodeHtml = renderContent('```js\nconst a = 1\nconst b = 2\n```')
+assert.ok(shortCodeHtml.includes('<div class="code-block">'), 'F1: short code block keeps standard .code-block class')
+assert.ok(shortCodeHtml.includes('class="code-copy-btn" data-code-copy="1"'), 'F1: code header includes one-click copy button')
+assert.ok(!shortCodeHtml.includes('code-collapse-btn'), 'F1: <=20 lines code block does not render collapse toggle')
+
+const twentyFiveLineCode = Array.from({ length: CODE_BLOCK_COLLAPSE_LINES + 5 }, (_, i) => `const line${i + 1} = ${i + 1}`).join('\n')
+const longCodeHtml = renderContent(`\`\`\`ts\n${twentyFiveLineCode}\n\`\`\``)
+assert.ok(longCodeHtml.includes('<div class="code-block is-long" data-code-lines="25">'), 'F2: >20 lines code block marks is-long and line count')
+assert.ok(longCodeHtml.includes('class="code-collapse-btn" data-code-toggle="1" aria-expanded="false"'), 'F2: >20 lines code block renders collapse toggle button')
+assert.ok(longCodeHtml.includes('展开全部 25 行'), 'F2: collapse toggle advertises total line count')
+
+{
+  // Stub delegated click on copy button & collapse toggle (Node without DOM)
+  let copiedText = null
+  const copyLabelEl = { textContent: '复制' }
+  const classes = new Set()
+  const blockStub = {
+    classList: {
+      toggle(cls) {
+        if (classes.has(cls)) { classes.delete(cls); return false }
+        classes.add(cls)
+        return true
+      },
+      contains: cls => classes.has(cls),
+    },
+    querySelector: sel => (sel === 'pre code' ? { textContent: 'const x = 42;\nreturn x;' } : null),
+  }
+  const copyBtnStub = {
+    classList: { add: cls => classes.add(`btn:${cls}`), remove: cls => classes.delete(`btn:${cls}`) },
+    querySelector: sel => (sel === '.code-copy-label' ? copyLabelEl : null),
+    closest: sel => (sel === '[data-code-copy]' ? copyBtnStub : (sel === '.code-block' ? blockStub : null)),
+  }
+  const copyResult = await handleCodeBlockActionClick(
+    { target: copyBtnStub, preventDefault() {} },
+    { writeClipboard: async text => { copiedText = text; return true } },
+  )
+  assert.deepEqual(copyResult, { action: 'copy', text: 'const x = 42;\nreturn x;', ok: true })
+  assert.equal(copiedText, 'const x = 42;\nreturn x;')
+  assert.equal(copyLabelEl.textContent, '已复制')
+  assert.equal(classes.has('btn:is-copied'), true)
+
+  const toggleAttrs = new Map([
+    ['aria-expanded', 'false'],
+    ['data-expand-text', '展开全部 25 行'],
+    ['data-collapse-text', '收起代码'],
+  ])
+  const toggleLabelEl = { textContent: '展开全部 25 行' }
+  const toggleBtnStub = {
+    getAttribute: key => toggleAttrs.get(key) ?? null,
+    setAttribute: (key, val) => toggleAttrs.set(key, val),
+    querySelector: sel => (sel === '.code-collapse-label' ? toggleLabelEl : null),
+    closest: sel => (sel === '[data-code-toggle]' ? toggleBtnStub : (sel === '.code-block' ? blockStub : null)),
+  }
+  const expandRes = await handleCodeBlockActionClick({ target: toggleBtnStub, preventDefault() {} })
+  assert.deepEqual(expandRes, { action: 'toggle', expanded: true })
+  assert.equal(classes.has('is-expanded'), true)
+  assert.equal(toggleAttrs.get('aria-expanded'), 'true')
+  assert.equal(toggleLabelEl.textContent, '收起代码')
+
+  const collapseRes = await handleCodeBlockActionClick({ target: toggleBtnStub, preventDefault() {} })
+  assert.deepEqual(collapseRes, { action: 'toggle', expanded: false })
+  assert.equal(classes.has('is-expanded'), false)
+  assert.equal(toggleAttrs.get('aria-expanded'), 'false')
+  assert.equal(toggleLabelEl.textContent, '展开全部 25 行')
+}
 
 console.log('agent markdown render test passed')

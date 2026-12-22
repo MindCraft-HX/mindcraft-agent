@@ -45,6 +45,8 @@ import ManagePlugins from '../agentCommon/components/managers/ManagePlugins.vue'
 import ManageSkills from '../agentCommon/components/managers/ManageSkills.vue'
 import { resolveToolMeta } from '../agentCommon/tools/toolMeta.js'
 import { playAskSound } from '../agentCommon/utils/playAskSound.js'
+import { sendAgentDesktopNotification } from '../agentCommon/utils/desktopNotification.mjs'
+import { getCwdBasename } from '../agentCommon/utils/projectTabSummary.mjs'
 import { createMetricsDedupTracker } from '../agentCommon/utils/metricsDedupHelper.js'
 import APISetting from './components/APISetting.vue'
 import AskQuestionDialog from './components/messages/AskQuestionDialog.vue'
@@ -277,17 +279,38 @@ function bindClaudeExtraEvents() {
   offEarlyCliSession = api.onClaudeAgentEarlyCliSession?.((data) => {
     claudeRuntime.stream?.onEarlyCliSession?.(data)
   })
+  function notifyClaudeInteractivePrompt(sessionId = '') {
+    const projectsList = claudeRuntime.history?.projects?.value || []
+    const ownerProject = projectsList.find(p => (p?.chats || []).some(c => c.sessionId === sessionId)) || null
+    const ownerTab = ownerProject?.chats?.find(c => c.sessionId === sessionId) || null
+    const activeProj = getActiveProject()
+    const activeTabObj = getActiveTab()
+    const isBackgroundSession = (ownerProject ? ownerProject.id !== activeProj?.id : false)
+      || (sessionId ? activeTabObj?.sessionId !== sessionId : false)
+    void playAskSound({ isBackgroundSession })
+    sendAgentDesktopNotification({
+      kind: 'ask',
+      agentTitle: 'Claude Code',
+      projectName: ownerProject?.name || getCwdBasename(ownerProject?.cwd || '') || '',
+      sessionTitle: ownerTab?.title || ownerTab?.name || '',
+      bodyText: t('settings.desktopNotifyPendingApproval'),
+      agentKey: 'claudeCode',
+      projectId: ownerProject?.id || '',
+      chatId: ownerTab?.id || '',
+      chatKey: sessionId || '',
+    })
+  }
   offAskQuestion = api.onClaudeAgentAskQuestion?.((data) => {
     const toolMsg = claudeRuntime.stream?.onAgentAskQuestion?.(data)
     if (data?.expired) {
       syncActiveAskDialog()
       return
     }
-    playAskSound()
+    notifyClaudeInteractivePrompt(toolMsg?.sessionId || data?.sessionId || '')
     if (toolMsg && toolMsg.sessionId === getActiveTab()?.sessionId) showAskDialog(toolMsg)
   })
   offPlanReview = api.onClaudeAgentPlanReview?.((data) => {
-    playAskSound()
+    notifyClaudeInteractivePrompt(data?.sessionId || '')
     const tab = (claudeRuntime.history?.projects?.value || [])
       .flatMap(p => p.chats || [])
       .find(c => c.sessionId === data.sessionId)

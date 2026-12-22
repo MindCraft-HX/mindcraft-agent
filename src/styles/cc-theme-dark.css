@@ -151,6 +151,9 @@
   --cc-user-code-bg: rgba(0, 0, 0, 0.35);
   --cc-user-code-border: rgba(0, 0, 0, 0.22);
   --cc-user-code-text: #fff2e6;
+  --cc-user-code-panel-bg: #161616;
+  --cc-user-code-panel-header-bg: #202020;
+  --cc-user-code-panel-border: rgba(255, 255, 255, 0.14);
   --cc-user-heading: #fff7ed;
   --cc-user-link: #fff3b0;
   --cc-user-hljs-keyword: #ffd6ff;

@@ -1,14 +1,30 @@
-import { playToneSequence } from './notificationAudio.js'
+import { playSoundPreset } from './notificationAudio.js'
+import {
+  getLiveAppPreferences,
+  shouldPlaySoundByTriggerPolicy,
+} from '../../../settings/appPreferences.mjs'
 
 /**
- * 任务结束提示音。
- * @param {{ diagnostic?: object }} [options] diagnostic：取证事实（面板处理结束事件时
- * 的闸门结论 / 页面可见性等），传入时 playToneSequence 会连同播放事实记进取证日志。
- * 播放行为与是否传入 diagnostic 无关。
+ * 任务完成提示音（受总开关、音量滑块、音色选择及前台/后台播放策略控制）。
+ * @param {{ isBackgroundSession?: boolean, force?: boolean }} [options]
  */
 export async function playDoneSound(options = {}) {
-  await playToneSequence([
-    { frequency: 660, toFrequency: 820, duration: 0.16, volume: 0.42, type: 'sine' },
-    { frequency: 820, toFrequency: 980, offset: 0.11, duration: 0.20, volume: 0.36, type: 'sine' },
-  ], options)
+  const prefs = getLiveAppPreferences()
+  if (!options.force) {
+    const docHidden = typeof document !== 'undefined' ? Boolean(document.hidden) : false
+    const winFocused = typeof document !== 'undefined' && typeof document.hasFocus === 'function'
+      ? Boolean(document.hasFocus())
+      : true
+    const allowed = shouldPlaySoundByTriggerPolicy({
+      soundEnabled: prefs.soundEnabled,
+      soundVolume: prefs.soundVolume,
+      preset: prefs.doneSoundPreset,
+      triggerMode: prefs.soundTriggerMode,
+      isBackgroundSession: Boolean(options.isBackgroundSession),
+      documentHidden: docHidden,
+      windowFocused: winFocused,
+    })
+    if (!allowed) return false
+  }
+  return playSoundPreset(prefs.doneSoundPreset, { volumePercent: prefs.soundVolume })
 }

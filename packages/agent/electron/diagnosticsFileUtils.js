@@ -1,10 +1,8 @@
 const fs = require('fs')
 const path = require('path')
 const { getMindCraftUserDataDir } = require('./userDataPath')
-const { getDiagnosticsEnabled: facadeGet, setDiagnosticsEnabled: facadeSet } = require('./settingsFacade');
 
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024
-const DEFAULT_DIAGNOSTICS_ENABLED = false
 const APP_SETTINGS_FILE = 'app-settings.json'
 
 function getMindCraftSettingsPath(options = {}) {
@@ -33,22 +31,6 @@ function writeMindCraftSettings(settings, options = {}) {
     try { fs.unlinkSync(tmp) } catch (_) {}
   }
   return settingsPath
-}
-
-function getDiagnosticsEnabled(options = {}) {
-  // T198: routed through settingsFacade
-  return facadeGet();
-}
-
-function setDiagnosticsEnabled(enabled, options = {}) {
-  // T198: routed through settingsFacade
-  facadeSet(Boolean(enabled));
-  return { ok: true, enabled: Boolean(enabled) };
-}
-
-function shouldWriteDiagnostics(options = {}) {
-  if (options.respectDiagnosticsToggle !== true) return true
-  return getDiagnosticsEnabled(options)
 }
 
 function ensureDirSync(dirPath) {
@@ -91,7 +73,6 @@ function rotateLogFileIfTooLarge(filePath, maxBytes = DEFAULT_MAX_BYTES) {
 }
 
 function appendLogLineWithRotation(filePath, line, options = {}) {
-  if (!shouldWriteDiagnostics(options)) return
   const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : DEFAULT_MAX_BYTES
   ensureDirSync(path.dirname(filePath))
   rotateLogFileIfTooLarge(filePath, maxBytes)
@@ -102,15 +83,6 @@ function appendLogLineWithRotation(filePath, line, options = {}) {
 }
 
 function writeFileWithMaxBytes(filePath, content, options = {}) {
-  if (!shouldWriteDiagnostics(options)) {
-    return {
-      filePath,
-      truncated: false,
-      originalBytes: 0,
-      writtenBytes: 0,
-      skipped: true,
-    }
-  }
   const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : DEFAULT_MAX_BYTES
   ensureDirSync(path.dirname(filePath))
   const prepared = trimTextToMaxBytes(content, maxBytes, { marker: '\n[file-truncated]\n' })
@@ -127,12 +99,9 @@ module.exports = {
   DEFAULT_MAX_BYTES,
   appendLogLineWithRotation,
   ensureDirSync,
-  getDiagnosticsEnabled,
   getMindCraftSettingsPath,
   readMindCraftSettings,
   rotateLogFileIfTooLarge,
-  setDiagnosticsEnabled,
-  shouldWriteDiagnostics,
   trimTextToMaxBytes,
   writeFileWithMaxBytes,
   writeMindCraftSettings,

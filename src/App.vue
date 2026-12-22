@@ -13,12 +13,14 @@ import { useI18n } from 'vue-i18n'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import en from 'element-plus/es/locale/lang/en'
 import { useWindowPerformanceState } from '@/composables/useWindowPerformanceState'
+import { useAppPreferencesStore } from '@mindcraft/agent'
 
 const router = useRouter();
 const { locale } = useI18n()
 const elLocale = computed(() => locale.value === 'zh' ? zhCn : en)
 
 useWindowPerformanceState()
+useAppPreferencesStore()
 </script>
 
 <style lang="scss">

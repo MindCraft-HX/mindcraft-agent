@@ -180,7 +180,7 @@ async function main() {
       if (!shell) return { ok: false, chain }
       const chats = shell.projects[0]?.chats || []
       chats.forEach((chat, index) => { chat.thinking = index < ${count} })
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      await new Promise(resolve => setTimeout(resolve, 50))
       const summaries = Array.isArray(shell.state.projectTabSummaries)
         ? shell.state.projectTabSummaries : shell.state.projectTabSummaries?.value
       return {
@@ -214,7 +214,7 @@ async function main() {
       if (Array.isArray(projects) && state.projectTabSummaries && projects[0]) {
         const fixtures = ${JSON.stringify(chats)}
         projects[0].chats.splice(0, projects[0].chats.length, ...fixtures)
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        await new Promise(resolve => setTimeout(resolve, 50))
         return { ok: true, count: projects[0].chats.length }
       }
       component = component.parent
@@ -276,8 +276,8 @@ async function main() {
   const selected = await shot('07-project-selected-running', { x: 0, y: 60, width: 330, height: 180 })
   assert.equal(selected.projectNav.active, true)
   assert.equal(selected.projectNav.hasRunning, true)
-  assert.equal(selected.projectNav.animation, 'none')
-  assert.match(selected.projectNav.beforeAnimation, /^sidebar-running-blink/)
+  assert.match(selected.projectNav.animation, /^sidebar-active-running-blink/)
+  assert.equal(selected.projectNav.beforeAnimation, 'none')
   assert.match(selected.projectNav.dotAnimation, /^running-dot-blink/)
   assert.notEqual(selected.projectNav.background, 'rgba(0, 0, 0, 0)')
   assert.notEqual(selected.projectNav.background, 'transparent')

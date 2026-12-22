@@ -21,9 +21,8 @@ const axios = require("axios");
 const fs = require("fs");
 const path = require("path");
 const { exec } = require('child_process');
-const { DEFAULT_MAX_BYTES, appendLogLineWithRotation } = require("../packages/agent/electron/diagnosticsFileUtils");
 const { CORE_CHANNELS } = require("../packages/agent/shared/ipcChannels");
-const { init: initSettingsFacade, flush: flushSettings } = require("../packages/agent/electron/settingsFacade");
+const { init: initSettingsFacade, flush: flushSettings, getMisc: getSettingsMisc } = require("../packages/agent/electron/settingsFacade");
 const { persistDb } = require("../packages/agent/electron/db");
 
 const packageJson = require(path.join(app.getAppPath(), 'package.json'));
@@ -727,19 +726,25 @@ app.whenReady().then(async () => {
     return selected
   })
 
-  // 任务栏图标闪烁提醒
+  // 任务栏图标闪烁提醒（遵守通知设置中的 flashTaskbarEnabled 开关）
   ipcMain.handle(CORE_CHANNELS.FLASH_TASKBAR, (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    if (win) win.flashFrame(true)
+    const uiPrefs = getSettingsMisc('uiPreferences')
+    if (uiPrefs && uiPrefs.flashTaskbarEnabled === false) return false
+    const targetWin = BrowserWindow.fromWebContents(event.sender)
+    if (targetWin) targetWin.flashFrame(true)
+    return true
   })
 
-  // MindCraft-owned diagnostics live under app userData, not provider directories.
-  ipcMain.handle(CORE_CHANNELS.APPEND_TASK_LOG, (_event, line) => {
-    const logDir = path.join(app.getPath('userData'), 'diagnostics')
-    fs.mkdirSync(logDir, { recursive: true })
-    const logPath = path.join(logDir, 'task-diag.log')
-    const ts = new Date().toISOString()
-    appendLogLineWithRotation(logPath, `${ts} ${line}\n`, { maxBytes: DEFAULT_MAX_BYTES })
+  // 桌面通知横幅点击后唤醒并聚焦对应窗口
+  ipcMain.handle(CORE_CHANNELS.FOCUS_MAIN_WINDOW, (event) => {
+    const targetWin = BrowserWindow.fromWebContents(event.sender) || win
+    if (targetWin && !targetWin.isDestroyed()) {
+      if (targetWin.isMinimized()) targetWin.restore()
+      targetWin.show()
+      targetWin.focus()
+      return true
+    }
+    return false
   })
 
 

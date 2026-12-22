@@ -172,7 +172,8 @@ const PLATFORM_FILES = Object.freeze([
     // 2026-12-20：WorkBuddy 账号登出新增 CODEBUDDY_CHANNELS.LOGOUT（+1 处）。
     // 2026-12-21：WorkBuddy 上下文窗口新增 GET_CONTEXT_WINDOW / SET_CONTEXT_WINDOW（+2 处）。
     // 2026-12-21：Codex CLI 能力后台探测新增合法通道字面量 GET_CLI_CAPABILITIES（+1 处，49cbc49）。
-    baseline: { count: 286, digest: '86b75aa1f6' },
+    // 2026-12-22：诊断日志清理下线 claude-freeze-diag-get-enabled / claude-freeze-diag-set-enabled（−2 处）。
+    baseline: { count: 284, digest: 'f32ddbccab' },
     note: '内建三组通道的既有字面量与常量名（claude-verb-noun / codex-verb-noun 历史命名，T1-c N5：不改名、保留兼容别名）。Antigravity 标准声明新增 3 处派生符号（P3 契约升级）；新 provider 走 defineChannelGroup + 一行登记，不受影响',
     stage: 'N5：保留；统一验收后再评估',
   },
@@ -184,7 +185,8 @@ const PLATFORM_FILES = Object.freeze([
     // 2026-12-20：WorkBuddy 账号登出新增手写桥 codebuddyLogout（+2 处）。
     // 2026-12-21：WorkBuddy 上下文窗口新增 codebuddyGetContextWindow / codebuddySetContextWindow（各含方法名与通道符号，+4 处）。
     // 2026-12-21：Codex CLI 能力后台探测新增手写桥 codexGetCliCapabilities（方法名 + CODEX_CHANNELS 符号，+2 处，49cbc49）。
-    baseline: { count: 482, digest: '66450a4842' },
+    // 2026-12-22：诊断日志清理下线 claudeFreezeDiagGetEnabled / claudeFreezeDiagSetEnabled（−4 处）。
+    baseline: { count: 478, digest: '4f0a9796a9' },
     note: '内建三家的手写兼容桥（逐方法）与 ipcChannels 加载失败时的 fallback 字面量。声明式桥已可用，既有三家尚未迁移',
     stage: '待排期（建议 P0.5g：既有三家手写桥迁移到声明式）',
   },
@@ -230,9 +232,7 @@ const PLATFORM_FILES = Object.freeze([
   },
   {
     file: 'packages/agent/src/components/codeHub/SharedSettings.vue',
-    baseline: { count: 1, digest: '2dfc075229' },
-    note: '设置页 tab 图标字号对 codex 的特判（a.key === \'codex\' ? \'18px\' : \'16px\'）；注册表定义里已有 iconStyle.fontSize，属冗余特判',
-    stage: 'P0.5d（随设置页收敛删除特判）',
+    baseline: null,
   },
   {
     file: 'packages/agent/src/components/codeHub/index.vue',

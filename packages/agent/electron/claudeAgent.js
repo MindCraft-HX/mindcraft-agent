@@ -3,8 +3,7 @@ const { Conf } = require('electron-conf')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
-const { DEFAULT_MAX_BYTES, appendLogLineWithRotation, getMindCraftSettingsPath, readMindCraftSettings, writeMindCraftSettings } = require('./diagnosticsFileUtils')
-const { logMetricSample, logTurnSampleSummary } = require('./tokenMetrics/diagnostics')
+const { getMindCraftSettingsPath, readMindCraftSettings, writeMindCraftSettings } = require('./diagnosticsFileUtils')
 const { beginTurn, submitSample, getCurrentSnapshot, clearCurrentTurn, removeStore, clearAllStores } = require('./tokenMetrics/turnStore')
 const { readPluginsState } = require('./pluginState')
 const claudeMetrics = require('./claudeMetrics')
@@ -30,9 +29,8 @@ const { findLegacyUserData } = require('./findLegacyUserData')
 const { t: lt } = require('./localeHelper')
 const { getMindCraftUserDataDir } = require('./userDataPath')
 const { logRunLifecycleEvent, recordClaudeStderrChunk } = require('./agentRunLifecycleLog')
-const { observeClaudeProcesses } = require('./claudeProcObserver')
 const { getDb, persistDb } = require('./db/index')
-const { getClaudePref, setClaudePref, getDiagnosticsClaudeFreeze, setDiagnosticsClaudeFreeze } = require('./settingsFacade')
+const { getClaudePref, setClaudePref } = require('./settingsFacade')
 const { previewLocalCliConfig, annotateConflicts, commitImport } = require('./db/import/index')
 const { getProviders, setProviders } = require('./db/providerStorage')
 const { normalizeClaudeTierData, CLAUDE_TIER_KEYS, isLegacyTierAlias } = require('./db/providerStorage/claudeShape')
@@ -51,7 +49,6 @@ const {
 } = require('./skillsSecurity')
 const orchestrator = require('./shared/orchestrator')
 
-const CLAUDE_FREEZE_DIAG_MAX_BYTES = DEFAULT_MAX_BYTES
 const CLAUDE_METRICS_POLL_INTERVAL_MS = 1000
 let sessionRegistryOptionsForTest = null
 let _claudeProviderStorage = null
@@ -128,33 +125,6 @@ const {
 } = require('./claude/serverMcpHistoryProxy')
 const { deleteClaudeRunIfOwned, ownsClaudeRun, resolveClaudeRunRouting } = require('./claude/runOwnership')
 const { lineRanges, parseRange, rangeHasAny, scanRangesBackwardSync } = require('./shared/jsonlScan')
-
-function getClaudeFreezeDiagEnabled() {
-  return getDiagnosticsClaudeFreeze()
-}
-
-function setClaudeFreezeDiagEnabled(enabled) {
-  setDiagnosticsClaudeFreeze(enabled)
-  return { ok: true, enabled: Boolean(enabled) }
-}
-
-function getClaudeFreezeDiagLogPath() {
-  return path.join(app.getPath('userData'), 'diagnostics', 'claude-freeze-diag.log')
-}
-
-function appendClaudeFreezeDiag(stage, payload = {}) {
-  if (!getClaudeFreezeDiagEnabled()) return
-  try {
-    const logPath = getClaudeFreezeDiagLogPath()
-    const line = JSON.stringify({
-      ts: new Date().toISOString(),
-      pid: process.pid,
-      stage,
-      ...payload,
-    }) + '\n'
-    appendLogLineWithRotation(logPath, line, { maxBytes: CLAUDE_FREEZE_DIAG_MAX_BYTES })
-  } catch (_) {}
-}
 
 /** 递归扫描目录，收集所有 .jsonl 文件的 session_id */
 function collectJsonlFiles(dirPath, files) {
@@ -400,21 +370,6 @@ function emitClaudeMetricsViaStore(sender, sample, sessionId, model, extra = {})
     costUsd: sample.costUsd,
   })
   if (!snapshot) return
-
-  logMetricSample({
-    provider: 'claude',
-    source: sample.source,
-    chatKey: sessionId,
-    providerSessionId: sample.providerSessionId || '',
-    phase: snapshot.phase,
-    inputTokens: snapshot.inputTokens,
-    outputTokens: snapshot.outputTokens,
-    cacheReadTokens: snapshot.cacheReadTokens,
-    cacheCreationTokens: snapshot.cacheCreationTokens,
-    contextUsage: snapshot.contextUsage,
-    durationMs: snapshot.durationMs,
-    rawUsage: sample.rawUsage || null,
-  })
 
   safeSend(sender, CLAUDE_CHANNELS.AGENT_METRICS, {
     sessionId,
@@ -1233,39 +1188,14 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   ipcMain.handle(CLAUDE_CHANNELS.READ_SESSION_FILE_RANGE, async (_, { filePath, page = 0, pageSize = 50 }) => {
     const stop = perfStartIpc(CLAUDE_CHANNELS.READ_SESSION_FILE_RANGE, { page, pageSize })
     try {
-      const diagStart = Date.now()
-      appendClaudeFreezeDiag('session-range.enter', {
-        file: filePath ? path.basename(filePath) : null,
-        page,
-        pageSize,
-      })
       if (!filePath || !fs.existsSync(filePath)) {
-        appendClaudeFreezeDiag('session-range.file-missing', {
-          file: filePath ? path.basename(filePath) : null,
-          page,
-          pageSize,
-        })
         stop()
         return { messages: [], hasMore: false, totalPages: 0, error: 'file_not_found' }
       }
       const pageData = readJsonlPageLinesFromTail(filePath, page, pageSize)
-      appendClaudeFreezeDiag('session-range.opened', {
-        file: path.basename(filePath),
-        fileSize: pageData.fileSize,
-        page,
-        pageSize,
-      })
 
       const messages = []
       const entriesForMessages = []
-      const collectStart = Date.now()
-      appendClaudeFreezeDiag('session-range.collect-page.start', {
-        file: path.basename(filePath),
-        page,
-        pageSize,
-        bytesScanned: pageData.bytesScanned,
-        linesScanned: pageData.linesScanned,
-      })
       const collectMessages = (line) => {
         const cleanLine = String(line || '').replace(/^\uFEFF/, '')
         if (!cleanLine.trim()) return
@@ -1319,36 +1249,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
       annotateClaudeHistoryMessagesWithTurnTokens(messages, entriesForMessages)
 
       const hasMore = pageData.hasMore
-      const collectMs = Date.now() - collectStart
-      const totalMs = Date.now() - diagStart
-      appendClaudeFreezeDiag('session-range.collect-page.done', {
-        file: path.basename(filePath),
-        page,
-        pageSize,
-        returnedMessages: messages.length,
-        collectMs,
-      })
-      appendClaudeFreezeDiag('session-range.return', {
-        file: path.basename(filePath),
-        fileSize: pageData.fileSize,
-        page,
-        pageSize,
-        linesScanned: pageData.linesScanned,
-        bytesScanned: pageData.bytesScanned,
-        returnedMessages: messages.length,
-        hasMore,
-        collectMs,
-        totalMs,
-      })
       stop({ fileSize: pageData.fileSize, returned: messages.length, hasMore: hasMore ? 1 : 0, totalPages: pageData.totalPages })
       return { messages, hasMore, totalPages: pageData.totalPages }
     } catch (e) {
-      appendClaudeFreezeDiag('session-range.fail', {
-        error: e?.message || String(e),
-        file: filePath ? path.basename(filePath) : null,
-        page,
-        pageSize,
-      })
       console.warn('[claude-read-session-file-range] failed:', e?.message || e)
       stop()
       return { messages: [], hasMore: false, totalPages: 0 }
@@ -2911,9 +2814,6 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
   // ---- Leaf IPC modules (aggregated via claude/index.js, R09 Phase A) ----
   registerClaudeLeafIpcs(ipcMain, {
     lt,
-    getClaudeFreezeDiagEnabled,
-    getClaudeFreezeDiagLogPath,
-    setClaudeFreezeDiagEnabled,
     getDb: () => getDb({ userDataDir: getMindCraftUserDataDir() }),
     persistDb,
     userDataDir: getMindCraftUserDataDir(),
@@ -3971,13 +3871,6 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             clearInterval(poller.interval)
             metricsPollers.delete(chatKey)
           }
-          logTurnSampleSummary({
-            provider: 'claude',
-            chatKey,
-            providerSessionId: cliSessionIds.get(chatKey) || '',
-            turnId: runId,
-            ...liveSampleCounts,
-          })
           // Phase 3：清理 TurnStore current turn
           const s = getOwnedSession()
           let fallbackDonePayload = null
@@ -4039,10 +3932,16 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             safeSend(event.sender, CORE_CHANNELS.AGENT_EVENT, runDoneEvent)
           }
           resolve(exitCode)
-          // 取证：本 run 的 stderr 尾巴（正常时基本为空；CLI 死亡时是死因原文）
+          // 异常黑匣子：仅当本 run 异常结束或 stderr 含致命特征时才落盘
+          const isAbnormalRun = endReason === 'interrupted' ||
+            endReason === 'failed' ||
+            Boolean(sessionRun.controlStreamBroken) ||
+            endDanglingToolUse ||
+            (typeof exitCode === 'number' && exitCode !== 0 && !sessionRun.abortRequested)
           if (sessionRun.stderrTail) {
             logRunLifecycleEvent('claude:stderr-tail', {
               chatKey, runId,
+              abnormal: isAbnormalRun,
               chars: sessionRun.stderrTail.length,
               chunks: sessionRun.stderrChunks || 0,
               tail: sessionRun.stderrTail.slice(-1500),
@@ -4062,8 +3961,6 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             danglingToolUse: endDanglingToolUse,
             durationMs: Date.now() - runStartedAt,
           })
-          // 取证：内存水位快照（异步、尽力而为，永不抛错）
-          void observeClaudeProcesses()
         }
       })()
     })

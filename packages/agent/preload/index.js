@@ -102,8 +102,6 @@ function createAgentBridge(ipcRenderer) {
   claudeReadSettingsJson: () => ipcRenderer.invoke(CLAUDE_CHANNELS.READ_SETTINGS_JSON),
   claudePatchSettingsJson: (patch) => ipcRenderer.invoke(CLAUDE_CHANNELS.PATCH_SETTINGS_JSON, patch),
   claudeRepairSettingsJson: (content) => ipcRenderer.invoke(CLAUDE_CHANNELS.REPAIR_SETTINGS_JSON, content),
-  claudeFreezeDiagGetEnabled: () => ipcRenderer.invoke(CLAUDE_CHANNELS.FREEZE_DIAG_GET_ENABLED),
-  claudeFreezeDiagSetEnabled: (enabled) => ipcRenderer.invoke(CLAUDE_CHANNELS.FREEZE_DIAG_SET_ENABLED, { enabled }),
   claudeGetSkipWebFetchPreflight: () => ipcRenderer.invoke(CLAUDE_CHANNELS.GET_SKIP_WEBFETCH_PREFLIGHT),
   claudeSetSkipWebFetchPreflight: (v) => ipcRenderer.invoke(CLAUDE_CHANNELS.SET_SKIP_WEBFETCH_PREFLIGHT, v),
   claudeGetAutoCompactWindow: () => ipcRenderer.invoke(CLAUDE_CHANNELS.GET_AUTO_COMPACT_WINDOW),
@@ -436,14 +434,16 @@ function createAgentBridge(ipcRenderer) {
   // Locale
   loadLocale: () => ipcRenderer.invoke(CORE_CHANNELS.LOAD_LOCALE),
   saveLocale: (locale) => ipcRenderer.send(CORE_CHANNELS.SAVE_LOCALE, locale),
+  // 应用临时缓存与数据目录
+  getTempCacheStats: () => ipcRenderer.invoke(CORE_CHANNELS.GET_TEMP_CACHE_STATS),
+  clearTempCache: () => ipcRenderer.invoke(CORE_CHANNELS.CLEAR_TEMP_CACHE),
+  openAppDataDir: () => ipcRenderer.invoke(CORE_CHANNELS.OPEN_APP_DATA_DIR),
   // Agent 领域事件（PR 2：Main 双发，Renderer 暂不消费）
   onAgentEvent: (callback) => {
     const handler = (_, data) => callback(data)
     ipcRenderer.on(CORE_CHANNELS.AGENT_EVENT, handler)
     return () => ipcRenderer.removeListener(CORE_CHANNELS.AGENT_EVENT, handler)
   },
-  // 任务结束提示取证（beta.51）：单向 send，不等回包，不抛错
-  logNotifyDiagnostic: (payload) => ipcRenderer.send(CORE_CHANNELS.NOTIFY_DIAGNOSTIC_LOG, payload),
   }
   const declared = createDeclaredBridges(ipcRenderer)
   for (const name of Object.keys(declared)) {

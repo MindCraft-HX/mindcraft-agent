@@ -27,6 +27,8 @@ export const AGENT_DEFINITIONS = [
       canJump: true,
       defaultRunMode: 'edit_automatically',
       activeProject: { api: 'claudeOrchestratorNoteActiveProject' },
+      ensureSession: { api: 'onClaudeOrchestrateEnsureSession' },
+      activeRuns: { api: 'claudeGetActiveRuns' },
       deleteSession: { api: 'claudeDeleteSessionFile', argument: 'filePath', requiresFilePath: true },
     },
 
@@ -81,6 +83,8 @@ export const AGENT_DEFINITIONS = [
       canJump: false,
       defaultRunMode: null,
       activeProject: { api: 'codexOrchestratorNoteActiveProject' },
+      ensureSession: { api: 'onCodexOrchestrateEnsureSession' },
+      activeRuns: { api: 'codexGetActiveRuns' },
       deleteSession: { api: 'codexDeleteSessionFile', argument: 'filePath', requiresFilePath: true },
     },
 
@@ -135,6 +139,8 @@ export const AGENT_DEFINITIONS = [
       canJump: true,
       defaultRunMode: 'auto',
       activeProject: false,
+      ensureSession: { api: 'onAntigravityOrchestrateEnsureSession' },
+      activeRuns: { api: 'antigravityAgentActiveRuns' },
       deleteSession: { api: 'antigravityDeleteSession', argument: 'filePath', requiresFilePath: true },
     },
 
@@ -196,6 +202,8 @@ export const AGENT_DEFINITIONS = [
       defaultRunMode: null,
       // H18：保持既有行为，WorkBuddy 不错误登记到 Claude/Codex 项目路由。
       activeProject: false,
+      ensureSession: { api: 'onCodebuddyOrchestrateEnsureSession' },
+      activeRuns: { api: 'codebuddyGetActiveRuns' },
       deleteSession: { api: 'codebuddyDeleteSession', argument: 'session', requiresFilePath: false },
     },
 

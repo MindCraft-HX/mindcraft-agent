@@ -52,11 +52,17 @@ const emit = defineEmits(['openImage', 'respondPermission'])
 function hasUserContent(msg) {
   if (!msg) return false
   if (msg.text && msg.text.trim()) return true
+  if (Array.isArray(msg.images) && msg.images.length > 0) return true
+  if (Array.isArray(msg.files) && msg.files.length > 0) return true
   if (msg.content && Array.isArray(msg.content)) {
     return msg.content.some(item =>
-      ((item.type === 'text' || item.type === 'input_text' || item.type === 'output_text') && item.text && item.text.trim()) ||
-      (item.type === 'image' && item.source) ||
-      (item.type === 'file' && item.source)
+      item && (
+        ((item.type === 'text' || item.type === 'input_text' || item.type === 'output_text') && item.text && item.text.trim()) ||
+        (item.type === 'image' && item.source) ||
+        (item.type === 'input_image' && item.image_url) ||
+        (item.type === 'file' && item.source) ||
+        (item.type === 'input_file' && (item.file_url || item.filename || item.source))
+      )
     )
   }
   return false

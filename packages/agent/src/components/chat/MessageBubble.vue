@@ -173,7 +173,7 @@ function renderMd(text) {
   max-width: 85%;
   border-radius: 12px;
   line-height: 1.55;
-  font-size: 13px;
+  font-size: var(--mc-chat-font-size, 13px);
   word-break: break-word;
 }
 
@@ -347,8 +347,8 @@ function renderMd(text) {
     background: rgba(0,0,0,0.15);
     padding: 1px 5px;
     border-radius: 4px;
-    font-size: 12px;
-    font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+    font-size: var(--mc-code-font-size, 12px);
+    font-family: var(--mc-code-font-family, 'Cascadia Code', 'Fira Code', Consolas, monospace);
   }
   :deep(pre) {
     background: rgba(0,0,0,0.2);

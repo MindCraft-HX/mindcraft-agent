@@ -8,4 +8,7 @@
   --mc-loading-shimmer-duration: 1.8s;
   --mc-loading-spinner-duration: 1.35s;
   --mc-loading-pulse-duration: 2.2s;
+  --mc-chat-font-size: 13px;
+  --mc-code-font-size: 12px;
+  --mc-code-font-family: 'Cascadia Code', 'Fira Code', 'JetBrains Mono', Consolas, monospace;
 }

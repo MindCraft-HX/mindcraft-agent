@@ -1,10 +1,8 @@
-import { logSoundPlayed } from './notifyDiagnostic.js'
+import { getSoundPresetById, resolveVolumeScale } from './soundPresets.mjs'
 
 let audioContext = null
 let nextStartAt = 0
 let unlockInstalled = false
-// resume() 超过这个时长仍未返回 → 先记一条 resumeStuck 取证（只记录：不重建、不打断）
-const RESUME_STUCK_MS = 1500
 
 function getAudioContext() {
   if (typeof window === 'undefined') return null
@@ -19,7 +17,7 @@ function getAudioContext() {
 function clampVolume(volume) {
   const normalized = Number(volume)
   if (!Number.isFinite(normalized)) return 0.14
-  return Math.min(Math.max(normalized, 0.0001), 1)
+  return Math.min(Math.max(normalized, 0.0001), 0.95)
 }
 
 export function installNotificationAudioUnlock() {
@@ -42,66 +40,37 @@ export function installNotificationAudioUnlock() {
   window.addEventListener('touchstart', unlock, { passive: true })
 }
 
-function setGainEnvelope(gainNode, at, volume, duration) {
+function setGainEnvelope(gainNode, at, volume, duration, attack = 0.01) {
   const safeVolume = clampVolume(volume)
+  const safeAttack = Math.min(Math.max(Number(attack) || 0.01, 0.002), duration * 0.6)
   gainNode.gain.cancelScheduledValues(at)
   gainNode.gain.setValueAtTime(0.0001, at)
-  gainNode.gain.exponentialRampToValueAtTime(safeVolume, at + 0.01)
+  gainNode.gain.exponentialRampToValueAtTime(safeVolume, at + safeAttack)
   gainNode.gain.exponentialRampToValueAtTime(0.0001, at + duration)
 }
 
-function safeErrorText(error) {
-  try {
-    return `${error?.name || 'Error'}: ${error?.message || error}`
-  } catch (_) {
-    return 'Error'
-  }
-}
-
-function reportSoundPlayed(facts, ctx) {
-  try {
-    facts.ctxAfter = ctx ? ctx.state : 'none'
-    logSoundPlayed(facts)
-  } catch (_) {
-    // Notification sounds are best-effort only.
-  }
-}
-
 /**
+ * 播放一组振荡器音符序列。
  * @param {Array} tones
- * @param {{ diagnostic?: object, resumeStuckMs?: number }} [options]
- *   diagnostic：仅任务结束提示音传入（playDoneSound）；传入时把播放事实记进取证日志。
- *   不传（如 playAskSound）时行为与之前完全一致、不记日志。
+ * @param {{ volumeScale?: number, interrupt?: boolean }} [options]
  */
-export async function playToneSequence(tones = [], { diagnostic, resumeStuckMs = RESUME_STUCK_MS } = {}) {
-  // 取证事实：只记录，不参与任何播放决策
-  const facts = diagnostic
-    ? { ...diagnostic, gate: 'ok', tones: tones.length, ctxBefore: 'none', resumed: false }
-    : null
-  let ctx = null
-  let stuckTimer = null
+export async function playToneSequence(tones = [], { volumeScale = 1, interrupt = false } = {}) {
   try {
+    if (!tones?.length || volumeScale <= 0) return false
     installNotificationAudioUnlock()
-    ctx = getAudioContext()
-    if (!ctx || !tones.length) return
-    if (facts) facts.ctxBefore = ctx.state
+    const ctx = getAudioContext()
+    if (!ctx) return false
     if (ctx.state === 'suspended') {
-      if (facts) {
-        facts.resumed = true
-        stuckTimer = setTimeout(() => logSoundPlayed({ ...facts, resumeStuck: true }), resumeStuckMs)
-      }
-      const resumeStartedAt = Date.now()
       await ctx.resume()
-      if (facts) facts.resumeMs = Date.now() - resumeStartedAt
     }
 
     const now = ctx.currentTime
-    const startAt = Math.max(now, nextStartAt)
+    const startAt = interrupt ? now + 0.005 : Math.max(now, nextStartAt)
     let sequenceEnd = startAt
 
     for (const tone of tones) {
       const offset = Number(tone.offset || 0)
-      const duration = Math.max(Number(tone.duration || 0.12), 0.02)
+      const duration = Math.max(Number(tone.duration || 0.12), 0.018)
       const at = startAt + offset
       const osc = ctx.createOscillator()
       const gain = ctx.createGain()
@@ -114,18 +83,28 @@ export async function playToneSequence(tones = [], { diagnostic, resumeStuckMs =
 
       osc.connect(gain)
       gain.connect(ctx.destination)
-      setGainEnvelope(gain, at, Number(tone.volume || 0.14), duration)
+      const scaledVolume = Number(tone.volume || 0.14) * volumeScale
+      setGainEnvelope(gain, at, scaledVolume, duration, tone.attack)
       osc.start(at)
       osc.stop(at + duration + 0.02)
       sequenceEnd = Math.max(sequenceEnd, at + duration)
     }
 
     nextStartAt = sequenceEnd + 0.04
-  } catch (error) {
-    if (facts) facts.err = safeErrorText(error)
+    return true
+  } catch (_) {
     // Notification sounds are best-effort only.
-  } finally {
-    if (stuckTimer) clearTimeout(stuckTimer)
-    if (facts) reportSoundPlayed(facts, ctx)
+    return false
   }
+}
+
+/**
+ * 按音色预设 ID 播放（供真实提醒与设置页“▶ 试听”按钮共用）。
+ */
+export async function playSoundPreset(presetId, { volumePercent = 70, interrupt = false } = {}) {
+  const preset = getSoundPresetById(presetId)
+  if (!preset || preset.id === 'mute' || !preset.tones.length) return false
+  const scale = resolveVolumeScale(volumePercent)
+  if (scale <= 0) return false
+  return playToneSequence(preset.tones, { volumeScale: scale, interrupt })
 }

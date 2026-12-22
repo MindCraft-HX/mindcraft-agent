@@ -5,6 +5,8 @@ import { useClaudeHistory } from './composables/useClaudeHistory.js'
 import { analyzeClaudeSessionIntegrity } from './utils/sessionIntegrity.mjs'
 import { stripSystemContextTags } from '../agentCommon/utils/helpers.js'
 import { playAskSound } from '../agentCommon/utils/playAskSound.js'
+import { sendAgentDesktopNotification } from '../agentCommon/utils/desktopNotification.mjs'
+import { getCwdBasename } from '../agentCommon/utils/projectTabSummary.mjs'
 import {
   claudeRuntime,
   findChatByCliSessionId,
@@ -118,7 +120,28 @@ export function useClaudeShellStream(opts = {}) {
     ...opts,
     tabs: allTabs,
     createToolMessage: makeClaudeToolMessage(opts.nextMsgId || (() => Date.now())),
-    onPendingApproval: playAskSound,
+    onPendingApproval: ({ sessionId } = {}) => {
+      const projectsList = opts.projects?.value || []
+      const ownerProject = projectsList.find(p => (p?.chats || []).some(c => c.sessionId === sessionId)) || null
+      const ownerTab = ownerProject?.chats?.find(c => c.sessionId === sessionId) || null
+      const activeProjId = opts.getActiveProjectId?.()
+      const activeTabObj = getActiveTab()
+      const isBackgroundSession = (opts.isPanelActive?.value === false)
+        || (ownerProject ? ownerProject.id !== activeProjId : false)
+        || (sessionId ? activeTabObj?.sessionId !== sessionId : false)
+      void playAskSound({ isBackgroundSession })
+      sendAgentDesktopNotification({
+        kind: 'ask',
+        agentTitle: 'Claude Code',
+        projectName: ownerProject?.name || getCwdBasename(ownerProject?.cwd || '') || '',
+        sessionTitle: ownerTab?.title || ownerTab?.name || '',
+        bodyText: opts.t ? opts.t('settings.desktopNotifyPendingApproval') : '等待权限确认',
+        agentKey: 'claudeCode',
+        projectId: ownerProject?.id || '',
+        chatId: ownerTab?.id || '',
+        chatKey: sessionId || '',
+      })
+    },
     onRunModeChanged() {
       opts.saveHistory?.()
     },

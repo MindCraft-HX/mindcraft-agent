@@ -47,6 +47,7 @@ const PUBLIC_MANIFEST = {
     'channelFormModel.mjs', 'channelFormDraft.mjs', 'channelListModel.mjs', 'apiBaseCatalog.mjs',
     'CliEnvironmentSetting.vue', 'useCliEnvironmentSetting.js',
     'ConfirmDialog.vue', 'ImportConfig.vue', 'ExportConfirmDialog.vue', 'SystemSettings.vue', 'ShortcutSettings.vue',
+    'GeneralAppearanceSettings.vue', 'NotificationSoundSettings.vue', 'WorkspaceSettings.vue',
   ],
   '历史侧栏': [
     'HistorySidebar.vue', 'useAgentHistory.js', 'historyProviderAdapter.mjs', 'useChunkedHistoryMount.js',
@@ -79,8 +80,8 @@ const PUBLIC_MANIFEST = {
     'createAgentStreamComposable.mjs', 'sessionRuntimeState.mjs', 'sessionRouting.mjs', 'turnFailureModel.mjs',
     'agentClient.mjs', 'agentNotificationGate.mjs', 'agentProtocol.mjs', 'agentProtocolConstants.mjs', 'providerCapabilities.mjs',
     'activationContext.js', 'helpers.js', 'sandboxHelpers.js',
-    'notificationAudio.js', 'playAskSound.js', 'playDoneSound.js', 'taskDoneNotification.mjs',
-    'notifyDiagnostic.js', 'rendererDebug.mjs', 'rendererPerfProbe.mjs', 'renderContentProbe.mjs',
+    'notificationAudio.js', 'playAskSound.js', 'playDoneSound.js', 'soundPresets.mjs', 'desktopNotification.mjs', 'taskDoneNotification.mjs',
+    'rendererDebug.mjs', 'rendererPerfProbe.mjs', 'renderContentProbe.mjs',
   ],
 }
 
@@ -90,15 +91,13 @@ const PUBLIC_MANIFEST = {
 // adapter   Provider 自己的适配器，只是与公共件同名（不是副本）。
 const KNOWN_DEBT = {
   copy: [
-    // ConfirmDialog / HistorySidebar / ProjectTabs 的旧私有副本已在 Wave 3 D1 删除（E.16）。
-    'claudeCode/components/ImageAttachmentBar.vue',
-    'claudeCode/components/ImageLightbox.vue',
+    // ConfirmDialog / HistorySidebar / ProjectTabs 的旧私有副本已在 Wave 3 D1 删除（E.16）；
+    // ImageAttachmentBar / ImageLightbox / UserMessageBubble 的旧私有副本已在用户消息原位排版与画廊统一时删除。
     'claudeCode/components/messages/AssistantMessageBubble.vue',
     'claudeCode/components/messages/MessageItem.vue',
     'claudeCode/components/messages/MessageList.vue',
     'claudeCode/components/messages/SystemMessageCard.vue',
     'claudeCode/components/messages/ToolMessageCard.vue',
-    'claudeCode/components/messages/UserMessageBubble.vue',
     'claudeCode/components/messages/tools/ToolBash.vue',
     'claudeCode/components/messages/tools/ToolGeneric.vue',
     'claudeCode/components/messages/tools/ToolRead.vue',

@@ -26,10 +26,43 @@ const COLLAPSE_THRESHOLD = 900
 
 const expanded = computed(() => props.msg.expanded === true)
 const collapsible = computed(() => props.text.length > COLLAPSE_THRESHOLD)
+
+function buildSafeReportPreview(fullText, previewLength) {
+  const normalized = String(fullText || '').replace(/\r\n/g, '\n')
+  let sliced = normalized.slice(0, previewLength).trimEnd()
+  const lines = sliced.split('\n')
+  let inFence = false
+  let openFenceLineIdx = -1
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim()
+    if (!inFence) {
+      if (/^```([\w-]+)?\s*$/.test(trimmed)) {
+        inFence = true
+        openFenceLineIdx = i
+      }
+    } else if (trimmed.startsWith('```')) {
+      inFence = false
+      openFenceLineIdx = -1
+    }
+  }
+  if (!inFence) {
+    const lastTrimmed = (lines[lines.length - 1] || '').trim()
+    if (/^`{1,2}$/.test(lastTrimmed)) {
+      sliced = lines.slice(0, -1).join('\n').trimEnd()
+    }
+    return `${sliced}…`
+  }
+  if (openFenceLineIdx === lines.length - 1) {
+    const beforeFence = lines.slice(0, openFenceLineIdx).join('\n').trimEnd()
+    return `${beforeFence}…`
+  }
+  return `${sliced}\n\`\`\`\n…`
+}
+
 // 只在显示层生成预览；props.text / msg.text 始终保留完整汇报，展开时不重新读取或补数据。
 const visibleText = computed(() => {
   if (!collapsible.value || expanded.value) return props.text
-  return `${props.text.slice(0, PREVIEW_LENGTH).trimEnd()}…`
+  return buildSafeReportPreview(props.text, PREVIEW_LENGTH)
 })
 </script>
 

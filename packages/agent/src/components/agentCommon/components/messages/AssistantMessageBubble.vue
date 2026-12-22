@@ -43,7 +43,7 @@ const avatarClassResolved = computed(() => String(props.avatarClass || '').trim(
 }
 .assistant-content {
   flex: 1; min-width: 0; line-height: 1.65; color: var(--cc-assistant-text);
-  word-break: break-word; font-size: 13px; white-space: pre-wrap;
+  word-break: break-word; font-size: var(--mc-chat-font-size, 13px); white-space: pre-wrap;
 }
 .assistant-main { flex: 1; min-width: 0; }
 .assistant-content:deep(.agent-markdown),
@@ -61,8 +61,8 @@ const avatarClassResolved = computed(() => String(props.avatarClass || '').trim(
 .assistant-content :deep(.code-block code) { color: var(--cc-assistant-text); }
 .assistant-content :deep(.inline-code) {
   background: var(--cc-assistant-inline-code-bg); border-radius: 3px; padding: 1px 5px;
-  font-size: 12px; color: var(--cc-assistant-inline-code-text);
-  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: var(--mc-code-font-size, 12px); color: var(--cc-assistant-inline-code-text);
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
 }
 .assistant-content :deep(.md-h1),
 .assistant-content :deep(.md-h2),

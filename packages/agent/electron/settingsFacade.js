@@ -6,8 +6,8 @@
  * Backed by a single JSON file: {userData}/app-settings.json
  * Replaces the 5-backend-7-location fragmentation with namespaced sections:
  *
- *   diagnostics    — enabled, tokenMetricsDebug
- *   app            — locale, theme
+ *   diagnostics    — legacy namespace stub (kept for app-settings.json schema compatibility)
+ *   app            — locale, theme, orchestrationEnabled
  *   codexDefaults  — sandboxMode, defaultNetworkAccess, defaultWebSearch
  *   claudePrefs    — permissionPolicy, language, model, executablePath, tierModels
  *   misc           — generic KV (isUpdateAvailable, openDocTabs, recentDocs, etc.)
@@ -214,7 +214,7 @@ function init(userDataPath) {
 
   // Ensure all known sections exist with defaults
   const defaults = {
-    diagnostics: { enabled: false, tokenMetricsDebug: false },
+    diagnostics: {},
     app: {},
     codexDefaults: {},
     claudePrefs: {},
@@ -296,23 +296,7 @@ function _migrateNamespace(name, reader) {
 }
 
 // ---------------------------------------------------------------------------
-// Public: Diagnostics
-// ---------------------------------------------------------------------------
-
-function getDiagnosticsEnabled() {
-  const s = _getSection('diagnostics');
-  return typeof s.enabled === 'boolean' ? s.enabled : false;
-}
-
-function setDiagnosticsEnabled(enabled) {
-  const s = _ensureSection('diagnostics');
-  s.enabled = Boolean(enabled);
-  s.tokenMetricsDebug = Boolean(enabled); // keep the coupled behavior
-  _scheduleFlush();
-}
-
-// ---------------------------------------------------------------------------
-// Public: App (locale, theme)
+// Public: App (locale, theme, orchestration)
 // ---------------------------------------------------------------------------
 
 /**
@@ -410,24 +394,6 @@ function setMisc(key, value) {
 }
 
 // ---------------------------------------------------------------------------
-// Public: Diagnostics sub-keys (claudeFreeze, etc.)
-// ---------------------------------------------------------------------------
-
-function getDiagnosticsClaudeFreeze() {
-  const s = _getSection('diagnostics');
-  return Boolean(s.claudeFreeze?.enabled);
-}
-
-function setDiagnosticsClaudeFreeze(enabled) {
-  const s = _ensureSection('diagnostics');
-  if (!s.claudeFreeze || typeof s.claudeFreeze !== 'object') {
-    s.claudeFreeze = {};
-  }
-  s.claudeFreeze.enabled = Boolean(enabled);
-  _scheduleFlush();
-}
-
-// ---------------------------------------------------------------------------
 // Public: Snapshot (for e2e smoke / full-settings clients)
 // ---------------------------------------------------------------------------
 
@@ -468,8 +434,6 @@ function flush() {
 
 module.exports = {
   init,
-  getDiagnosticsEnabled,
-  setDiagnosticsEnabled,
   getLocale,
   setLocale,
   getOrchestrationEnabled,
@@ -482,8 +446,6 @@ module.exports = {
   setClaudePref,
   getMisc,
   setMisc,
-  getDiagnosticsClaudeFreeze,
-  setDiagnosticsClaudeFreeze,
   getAll,
   flush,
   // test helpers (aliases for backward compat)

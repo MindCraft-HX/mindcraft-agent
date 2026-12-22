@@ -201,8 +201,6 @@ const CLAUDE_CHANNELS = createChannelGroup({
   CHECK_ENVIRONMENT: 'claude-check-environment',
   CHECK_LATEST_VERSION: 'claude-check-latest-version',
   DELETE_SESSION_FILE: 'claude-delete-session-file',
-  FREEZE_DIAG_GET_ENABLED: 'claude-freeze-diag-get-enabled',
-  FREEZE_DIAG_SET_ENABLED: 'claude-freeze-diag-set-enabled',
   IMPORT_LEGACY_CONFIG: 'claude-import-legacy-config',
   INSTALL_CLAUDE_CODE: 'claude-install-claude-code',
   LIST_FILES: 'claude-list-files',
@@ -723,10 +721,8 @@ const CORE_CHANNELS = Object.freeze({
   E2E_GET_PROVIDER_COUNT: '__e2e_get_provider_count',
   E2E_PING: '__e2e_ping',
 
-  // App diagnostics / lifecycle
+  // App lifecycle & system settings
   GET_APP_VERSION: 'get-app-version',
-  GET_DIAGNOSTICS_ENABLED: 'get-diagnostics-enabled',
-  SET_DIAGNOSTICS_ENABLED: 'set-diagnostics-enabled',
   // 会话编排总开关（beta.31：默认开启，关闭后不注入编排 MCP、隐藏指挥控制台）
   GET_ORCHESTRATION_ENABLED: 'get-orchestration-enabled',
   SET_ORCHESTRATION_ENABLED: 'set-orchestration-enabled',
@@ -739,10 +735,10 @@ const CORE_CHANNELS = Object.freeze({
   LOAD_THEME: 'load-theme',
   SAVE_THEME: 'save-theme',
   FLASH_TASKBAR: 'flash-taskbar',
-  APPEND_TASK_LOG: 'append-task-log',
-  // 任务结束提示取证（beta.51）：渲染端 → 主进程单向上报，追加到
-  // logs/agent-run-lifecycle.log（白名单字段 + 限长 + 限频，只记录不参与判定）
-  NOTIFY_DIAGNOSTIC_LOG: 'notify-diagnostic-log',
+  FOCUS_MAIN_WINDOW: 'focus-main-window',
+  GET_TEMP_CACHE_STATS: 'get-temp-cache-stats',
+  CLEAR_TEMP_CACHE: 'clear-temp-cache',
+  OPEN_APP_DATA_DIR: 'open-app-data-dir',
   MD_CONTENT: 'md-content',
   MD_VIEWER_READY: 'md-viewer-ready',
   // 主窗口渲染端就绪握手（Main.vue onMounted 注册完 OPEN_MD_VIEWER 监听后发出）：

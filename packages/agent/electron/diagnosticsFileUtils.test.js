@@ -6,13 +6,9 @@ const path = require('path')
 
 const {
   appendLogLineWithRotation,
-  getDiagnosticsEnabled,
-  getMindCraftSettingsPath,
-  setDiagnosticsEnabled,
   trimTextToMaxBytes,
   writeFileWithMaxBytes,
 } = require('./diagnosticsFileUtils')
-const { init: facadeInit, _reset: facadeReset, _flush: facadeFlush } = require('./settingsFacade')
 
 const tempDirsToCleanup = []
 function makeTempDir() {
@@ -20,8 +16,7 @@ function makeTempDir() {
   tempDirsToCleanup.push(dir)
   return dir
 }
-// node:test 每个测试文件独立进程：exit 钩子里同步清空临时目录
-// （此前无任何清理，%TEMP% 曾堆积上百个 mindcraft-diag-* 测试目录）
+
 process.on('exit', () => {
   for (const dir of tempDirsToCleanup) {
     try { fs.rmSync(dir, { recursive: true, force: true }) } catch (_) {}
@@ -54,47 +49,4 @@ test('writeFileWithMaxBytes caps artifact size', () => {
   assert.equal(result.truncated, true)
   assert.equal(fs.existsSync(filePath), true)
   assert.equal(fs.statSync(filePath).size <= 64, true)
-})
-
-test('diagnostics toggle defaults to disabled and persists in app settings', () => {
-  const dir = makeTempDir()
-  const fp = path.join(dir, 'app-settings.json')
-  try {
-    // T198: facade must be initialized for test isolation
-    facadeInit(dir)
-
-    assert.equal(getDiagnosticsEnabled(), false)
-
-    const result = setDiagnosticsEnabled(true)
-    assert.equal(result.enabled, true)
-    facadeFlush();
-    assert.equal(getDiagnosticsEnabled(), true)
-
-    const saved = JSON.parse(fs.readFileSync(fp, 'utf8'))
-    assert.equal(saved?.diagnostics?.enabled, true)
-    assert.equal(saved?.diagnostics?.tokenMetricsDebug, true)
-  } finally {
-    facadeReset()
-    try { fs.rmSync(dir, { recursive: true, force: true }) } catch (_) {}
-  }
-})
-
-test('diagnostics toggle only affects explicit opt-in writes', () => {
-  const dir = makeTempDir()
-  try {
-    // T198: facade must be initialized for test isolation
-    facadeInit(dir)
-
-    const defaultPath = path.join(dir, 'default.log')
-    const gatedPath = path.join(dir, 'gated.log')
-
-    appendLogLineWithRotation(defaultPath, 'default-on\n')
-    appendLogLineWithRotation(gatedPath, 'gated-off\n', { respectDiagnosticsToggle: true })
-
-    assert.equal(fs.existsSync(defaultPath), true)
-    assert.equal(fs.existsSync(gatedPath), false)
-  } finally {
-    facadeReset()
-    try { fs.rmSync(dir, { recursive: true, force: true }) } catch (_) {}
-  }
 })

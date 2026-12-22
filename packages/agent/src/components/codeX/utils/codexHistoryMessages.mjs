@@ -115,7 +115,9 @@ export function filterCodexSystemMessages(messages) {
             return true
           }
           if (b.type === 'image' && b.source) return true
+          if (b.type === 'input_image' && b.image_url) return true
           if (b.type === 'file' && b.source) return true
+          if (b.type === 'input_file' && (b.file_url || b.filename || b.source)) return true
           return false
         })
         if (!hasRealText) return false

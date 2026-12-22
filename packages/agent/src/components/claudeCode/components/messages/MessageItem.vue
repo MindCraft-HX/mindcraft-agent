@@ -26,7 +26,7 @@
 </template>
 
 <script setup>
-import UserMessageBubble from './UserMessageBubble.vue'
+import UserMessageBubble from '../../../agentCommon/components/messages/UserMessageBubble.vue'
 import AssistantMessageBubble from './AssistantMessageBubble.vue'
 import ToolMessageCard from './ToolMessageCard.vue'
 import SystemMessageCard from './SystemMessageCard.vue'
@@ -48,12 +48,18 @@ function hasUserContent(msg) {
   if (!msg) return false
   // 有 text 字段且有值
   if (msg.text && msg.text.trim()) return true
+  if (Array.isArray(msg.images) && msg.images.length > 0) return true
+  if (Array.isArray(msg.files) && msg.files.length > 0) return true
   // 有 content 数组且包含有效的 text/image/file
   if (msg.content && Array.isArray(msg.content)) {
     return msg.content.some(item =>
-      (item.type === 'text' && item.text && item.text.trim()) ||
-      (item.type === 'image' && item.source) ||
-      (item.type === 'file' && item.source)
+      item && (
+        ((item.type === 'text' || item.type === 'input_text' || item.type === 'output_text') && item.text && item.text.trim()) ||
+        (item.type === 'image' && item.source) ||
+        (item.type === 'input_image' && item.image_url) ||
+        (item.type === 'file' && item.source) ||
+        (item.type === 'input_file' && (item.file_url || item.filename || item.source))
+      )
     )
   }
   return false

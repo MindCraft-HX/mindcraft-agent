@@ -264,8 +264,14 @@ provide("codehubHasNotification", codehubHasNotification);
 provide("codehubHasRunning", codehubHasRunning);
 provide("codehubHasPending", codehubHasPending);
 
+function openHostSharedSettings(tabKey = '') {
+  sharedSettingsRef.value?.open(tabKey)
+}
+provide("hostOpenSharedSettings", openHostSharedSettings);
+
 function openSettings() {
-  sharedSettingsRef.value?.open()
+  const activeAgentKey = typeof window !== 'undefined' ? (window.__mindcraftActiveAgentKey || '') : ''
+  sharedSettingsRef.value?.open(activeAgentKey)
 }
 
 // 窗口控制（无边框模式）
@@ -354,8 +360,12 @@ const onOpenPreviewFromLink = (event) => {
   if (!intent) return
   void navigationCoordinator.dispatch(intent, { origin: 'external-route' })
 }
+const onJumpToSession = () => {
+  openAgentHub()
+}
 onMounted(async () => {
   window.addEventListener('mindcraft-open-preview', onOpenPreviewFromLink)
+  window.addEventListener('mindcraft-jump-to-session', onJumpToSession)
   disposeOpenMdViewer = window.electronAPI?.onOpenMdViewer?.((payload) => {
     const intent = documentPayloadToIntent(payload)
     if (intent) {
@@ -400,6 +410,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   window.removeEventListener('mindcraft-open-preview', onOpenPreviewFromLink)
+  window.removeEventListener('mindcraft-jump-to-session', onJumpToSession)
   if (typeof disposeOpenMdViewer === 'function') disposeOpenMdViewer()
   if (typeof disposeOpenPreview === 'function') disposeOpenPreview()
   pluginStore.cleanup()
@@ -577,24 +588,15 @@ window.electronAPI?.openTabByName?.((progress) => {
     }
   }
 
-  /* session 运行中通知：侧边栏图标快速闪烁 */
+  /* session 运行中通知：未选中与选中均在元素自身底层 background 柔和琥珀呼吸（不遮挡上层图标与文字） */
   &.has-running {
     color: var(--cc-warning, #e6a23c);
     animation: sidebar-running-blink 0.7s ease-in-out infinite;
     .sidebar-label { color: var(--cc-warning, #e6a23c); }
   }
 
-  /* 选中背景始终由 active 持有；运行提醒通过同一动画的透明叠加层呈现。 */
   &.active.has-running {
-    animation: none;
-  }
-  &.active.has-running::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    animation: sidebar-running-blink 0.7s ease-in-out infinite;
+    animation: sidebar-active-running-blink 0.7s ease-in-out infinite;
   }
 
   /* 工具审批待处理：侧边栏图标红点（等待用户操作，无动画） */
@@ -662,10 +664,14 @@ window.electronAPI?.openTabByName?.((progress) => {
   }
 }
 
-/* 侧边栏运行中快速闪烁动画 */
+/* 侧边栏运行中快速闪烁动画（底层半透明琥珀呼吸，兼容 4 套主题，避免不透明 --cc-warning-bg 显脏） */
 @keyframes sidebar-running-blink {
   0%, 100% { background: transparent; }
-  50% { background: var(--cc-warning-bg, rgba(230, 162, 60, 0.22)); }
+  50% { background: color-mix(in srgb, var(--cc-warning, #e6a23c) 22%, transparent); }
+}
+@keyframes sidebar-active-running-blink {
+  0%, 100% { background: var(--cc-primary-bg, rgba(64, 158, 255, 0.15)); }
+  50% { background: color-mix(in srgb, var(--cc-warning, #e6a23c) 26%, var(--cc-primary-bg, rgba(64, 158, 255, 0.15))); }
 }
 @keyframes running-dot-blink {
   0%, 100% { opacity: 0.3; transform: scale(0.7); }

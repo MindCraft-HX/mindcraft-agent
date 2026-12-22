@@ -129,8 +129,11 @@ import ImageAttachmentBar from '../agentCommon/components/ImageAttachmentBar.vue
 import { useImageAttachments } from '../agentCommon/composables/useImageAttachments.js'
 import { useInputHistory } from '../agentCommon/composables/useInputHistory.js'
 import { buildCodexModelSlots, CODEX_MODEL_SLOT_FALLBACKS } from '../codeX/utils/modelSlots.mjs'
+import { useAppPreferencesStore } from '../../stores/useAppPreferencesStore.js'
+import { shouldTriggerSendOnKeydown } from '../../settings/appPreferences.mjs'
 
 const { t } = useI18n()
+const appPrefs = useAppPreferencesStore()
 
 const props = defineProps({
   provider: { type: String, default: 'claude' },
@@ -341,7 +344,11 @@ onUnmounted(() => {
   dispose?.()
 })
 
-const placeholder = computed(() => t('chat.placeholder'))
+const placeholder = computed(() =>
+  appPrefs.sendShortcut === 'ctrlEnter'
+    ? t('chat.placeholderCtrlEnter')
+    : t('chat.placeholder'),
+)
 
 const canSend = computed(() => {
   return (inputText.value.trim() || pendingImages.value.length > 0) && !props.isStreaming
@@ -357,7 +364,7 @@ function autoResize() {
 function onKeydown(e) {
   if (e?.isComposing) return
   if (handleHistoryKeydown(e, textareaRef.value, inputHistory.value, (val) => { inputText.value = val })) return
-  if (e.key === 'Enter' && !e.shiftKey) {
+  if (shouldTriggerSendOnKeydown(e, appPrefs.sendShortcut)) {
     e.preventDefault()
     if (canSend.value) doSend()
   }
@@ -413,7 +420,7 @@ defineExpose({ focus: () => textareaRef.value?.focus() })
   border: 1px solid var(--cc-border, #2a2a2a);
   border-radius: 8px;
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: var(--mc-chat-font-size, 13px);
   line-height: 1.5;
   font-family: inherit;
   background: var(--cc-bg-elevated, #252525);

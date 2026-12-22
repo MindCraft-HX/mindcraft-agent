@@ -1,9 +1,18 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { i18n } from '@/i18n'
 
 export const useLocaleStore = defineStore('locale', () => {
   const locale = ref(i18n.global.locale.value)
+
+  watch(
+    () => i18n.global.locale.value,
+    (val) => {
+      if ((val === 'zh' || val === 'en') && locale.value !== val) {
+        locale.value = val
+      }
+    },
+  )
 
   const locales = [
     { key: 'zh', label: '简体中文' },

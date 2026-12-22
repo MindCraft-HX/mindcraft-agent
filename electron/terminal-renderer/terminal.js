@@ -53,10 +53,22 @@ let currentTheme = {
   foreground: '#d4d4d4',
   cursor: '#d4d4d4',
 }
+let currentFontSize = 13
+let currentFontFamily = 'Consolas, "Cascadia Mono", monospace'
 
-function applyTheme(theme) {
-  if (!theme || typeof theme !== 'object') return
+function applyTheme(payload) {
+  if (!payload || typeof payload !== 'object') return
+  const { fontSize, fontFamily, ...theme } = payload
   currentTheme = theme
+  let fontChanged = false
+  if (typeof fontSize === 'number' && fontSize >= 10 && fontSize <= 20 && fontSize !== currentFontSize) {
+    currentFontSize = fontSize
+    fontChanged = true
+  }
+  if (typeof fontFamily === 'string' && fontFamily && fontFamily !== currentFontFamily) {
+    currentFontFamily = fontFamily
+    fontChanged = true
+  }
   // T5b：body 背景跟随主题底色——xterm 单元格取整填不满的缝隙/未激活
   // 区域露的是 body，硬编码深色在浅主题下是一圈黑框（验收反馈）
   if (typeof theme.background === 'string') {
@@ -64,9 +76,24 @@ function applyTheme(theme) {
   }
   for (const instance of instances.values()) {
     instance.term.options.theme = theme
+    if (fontChanged) {
+      instance.term.options.fontSize = currentFontSize
+      instance.term.options.fontFamily = currentFontFamily
+    }
   }
   for (const instance of pendingByRequest.values()) {
     instance.term.options.theme = theme
+    if (fontChanged) {
+      instance.term.options.fontSize = currentFontSize
+      instance.term.options.fontFamily = currentFontFamily
+    }
+  }
+  if (fontChanged && activeId) {
+    const activeInstance = instances.get(activeId)
+    if (activeInstance) {
+      const dims = proposeSize(activeInstance)
+      bridge.resize({ terminalId: activeId, cols: dims.cols, rows: dims.rows })
+    }
   }
 }
 
@@ -75,8 +102,8 @@ function createInstance(requestId) {
   el.className = 'terminal-pane'
   root.appendChild(el)
   const term = new Terminal({
-    fontFamily: 'Consolas, "Cascadia Mono", monospace',
-    fontSize: 13,
+    fontFamily: currentFontFamily,
+    fontSize: currentFontSize,
     cursorBlink: true,
     theme: currentTheme,
     allowProposedApi: false,

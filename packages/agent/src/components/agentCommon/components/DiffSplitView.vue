@@ -41,8 +41,8 @@ defineProps({
 .diff-split-container { display: flex; width: 100%; }
 .diff-split-side {
   flex: 1; min-width: 0; overflow-x: auto;
-  font-family: 'Cascadia Code', Consolas, monospace;
-  font-size: 12px; line-height: 1.6;
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
+  font-size: var(--mc-code-font-size, 12px); line-height: 1.6;
   background: var(--cc-bg-deepest);
 }
 .diff-split-side::-webkit-scrollbar { height: 4px; }

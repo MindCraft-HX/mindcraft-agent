@@ -3,7 +3,7 @@ import { nextTick } from 'vue'
 import { log as debugLog } from '../../agentCommon/utils/rendererDebug.mjs'
 import { perfStart } from '../../agentCommon/utils/rendererPerfProbe.mjs'
 import { shouldNotifyOnTaskDone } from '../../agentCommon/utils/taskDoneNotification.mjs'
-import { logTaskDone } from '../../agentCommon/utils/notifyDiagnostic.js'
+import { getLiveAppPreferences } from '../../../settings/appPreferences.mjs'
 import { applyToolResult } from '../../agentCommon/utils/helpers.js'
 import { attachTurnTokensToLastRenderableMessage } from '../../agentCommon/utils/turnTokensAttachment.mjs'
 import { codexMetricsAdapter } from '../utils/codexMetricsAdapter.mjs'
@@ -863,11 +863,7 @@ export function useCodexAgentStream({
       tab = tabs.value.find(t => t.sessionId === sid)
     }
     debugLog('agentDone', 'onAgentDone', { sid, tabFound: !!tab, ownerProj: ownerProject?.id || 'none', activeProj: getActiveProjectId?.() || 'none', panelActive: isPanelActive?.value ?? 'N/A', reason })
-    if (!tab) {
-      // beta.51 取证：结束事件找不到对应会话 → 完成提醒必然不置，记一条（只记录）
-      logTaskDone({ agent: 'codex', chatKey: sid, reason, hasTab: false, hasOwner: false, notified: false })
-      return
-    }
+    if (!tab) return
     if (detachResume) {
       window.electronAPI.codexUnregisterCliSession?.(sid)
     } else if (cliSessionId) {
@@ -901,10 +897,9 @@ export function useCodexAgentStream({
         if (changed) saveHistory({ immediate: true, force: true })
       }).catch(() => {})
     }
-    let notified = false
     if (ownerProject && reason === 'completed') {
       // 视觉提醒（任务栏闪烁 + Tab 高亮）：仅后台/非活跃项目时
-      notified = shouldNotifyOnTaskDone({
+      const notified = shouldNotifyOnTaskDone({
         ownerProjectId: ownerProject.id,
         activeProjectId: getActiveProjectId?.(),
         isPanelActive: isPanelActive?.value,
@@ -912,20 +907,11 @@ export function useCodexAgentStream({
       if (notified) {
         ownerProject.hasDoneNotification = true
         onBackgroundTaskDone?.()
-        window.electronAPI?.flashTaskbar?.()
+        if (getLiveAppPreferences().flashTaskbarEnabled !== false) {
+          window.electronAPI?.flashTaskbar?.()
+        }
       }
     }
-    // beta.51 取证：完成提醒的判定事实（只记录，不参与上面的判定）
-    logTaskDone({
-      agent: 'codex',
-      chatKey: sid,
-      reason,
-      hasTab: true,
-      hasOwner: Boolean(ownerProject),
-      ownerActive: Boolean(ownerProject) && ownerProject.id === getActiveProjectId?.(),
-      panelActive: isPanelActive?.value,
-      notified,
-    })
     trimMessages?.(tab)
     if (ownerProject?.chats) {
       sortChatsByRecencyInPlace(ownerProject.chats)

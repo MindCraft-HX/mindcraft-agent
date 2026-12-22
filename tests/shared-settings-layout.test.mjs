@@ -15,7 +15,7 @@ function styleRule(selector) {
   return match[1]
 }
 
-test('shared settings compiles with a scrollable tab track and a sibling close button', () => {
+test('shared settings compiles with a left vertical tree nav ("Agents" group first) and right content pane', () => {
   const { descriptor, errors } = parse(source, { filename })
   assert.deepEqual(errors, [])
   const script = compileScript(descriptor, { id: 'shared-settings-layout' })
@@ -34,22 +34,32 @@ test('shared settings compiles with a scrollable tab track and a sibling close b
   })
   assert.deepEqual(style.errors, [])
 
-  assert.match(descriptor.template.content,
-    /<div class="shared-settings-tabs">\s*<div class="shared-settings-tabs-scroll">[\s\S]*v-for="t in tabs"[\s\S]*<\/div>\s*<button class="shared-settings-close"/,
-    'close stays outside the horizontally scrolling tab track')
+  // Left sidebar puts the expandable Agents group before platform sections
+  const agentsGroupIdx = descriptor.template.content.indexOf('data-testid="settings-nav-group-agents"')
+  const platformLoopIdx = descriptor.template.content.indexOf('v-for="item in platformTabs"')
+  assert.ok(agentsGroupIdx >= 0 && platformLoopIdx > agentsGroupIdx, 'Agents group must appear first in left navigation')
+  assert.match(
+    descriptor.template.content,
+    /<header class="shared-settings-content-header">[\s\S]*<button[^>]*class="shared-settings-close"/,
+    'close button stays pinned in the right content header outside the scrollable body',
+  )
 })
 
-test('shared settings remains responsive without shrinking tabs, close, or body', () => {
+test('shared settings maintains responsive two-column flex sizing without shrinking sidebar, close, or body', () => {
   assert.match(styleRule('.shared-settings-overlay'), /box-sizing:\s*border-box;\s*padding:\s*16px/)
   const card = styleRule('.shared-settings-card')
-  assert.match(card, /width:\s*1080px;\s*max-width:\s*100%/)
+  assert.match(card, /width:\s*1100px;\s*max-width:\s*100%/)
   assert.match(card, /max-height:\s*calc\(100vh - 32px\)/)
+  assert.match(card, /flex-direction:\s*row/)
   assert.match(card, /min-width:\s*0;\s*min-height:\s*0/)
 
-  const track = styleRule('.shared-settings-tabs-scroll')
-  assert.match(track, /flex:\s*1;\s*min-width:\s*0/)
-  assert.match(track, /overflow-x:\s*auto;\s*overflow-y:\s*hidden/)
-  assert.match(styleRule('.shared-settings-tab'), /flex:\s*0 0 auto/)
+  const sidebar = styleRule('.shared-settings-sidebar')
+  assert.match(sidebar, /width:\s*224px;\s*flex:\s*0 0 224px/)
+
+  const navScroll = styleRule('.shared-settings-nav-scroll')
+  assert.match(navScroll, /flex:\s*1;\s*min-height:\s*0/)
+  assert.match(navScroll, /overflow-y:\s*auto;\s*overflow-x:\s*hidden/)
+
   assert.match(styleRule('.shared-settings-close'), /flex:\s*0 0 28px/)
 
   const body = styleRule('.shared-settings-body')

@@ -1,4 +1,5 @@
 import { nextTick } from 'vue'
+import { getLiveAppPreferences } from '../../../settings/appPreferences.mjs'
 import { shouldNotifyOnTaskDone } from '../utils/taskDoneNotification.mjs'
 import { sortChatsByRecencyInPlace } from '../utils/chatRecency.mjs'
 import { findChatBySessionId } from '../utils/sessionRouting.mjs'
@@ -97,7 +98,11 @@ export function createAgentStreamComposable({
   streamLogLabel = 'agent-stream',
   messageLogLabel = 'agent',
   saveDelay = 3000,
-  flashTaskbar = () => window.electronAPI?.flashTaskbar?.(),
+  flashTaskbar = () => {
+    if (getLiveAppPreferences().flashTaskbarEnabled !== false) {
+      window.electronAPI?.flashTaskbar?.()
+    }
+  },
 }) {
   function applyResolvedToolError(tab, toolUseId, item, toolName) {
     if (typeof resolveToolError !== 'function' || !toolUseId) return

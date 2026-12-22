@@ -67,9 +67,10 @@ test('shared settings opens on the requested provider tab; without an argument t
   const end = source.indexOf('\n}', start)
   assert.ok(start >= 0 && end > start, 'open must remain inspectable')
   const fnSource = source.slice(start, end + 2)
-  const TABS = ['claudeCode', 'codex', 'antigravity', 'codeBuddy', 'shortcuts', 'system', 'import']
+  const AGENT_KEYS = new Set(['claudeCode', 'codex', 'antigravity', 'codeBuddy'])
+  const TABS = ['claudeCode', 'codex', 'antigravity', 'codeBuddy', 'general', 'notifications', 'workspace', 'shortcuts', 'import', 'system']
   const build = new Function(
-    'tabs', 'active', 'visible', 'nextTick', 'loadCurrentTab',
+    'tabs', 'active', 'agentsExpanded', 'visible', 'nextTick', 'loadCurrentTab',
     `${fnSource}\nreturn open;`,
   )
   for (const [initial, requested, expected] of [
@@ -77,20 +78,28 @@ test('shared settings opens on the requested provider tab; without an argument t
     ['claudeCode', 'codeBuddy', 'codeBuddy'],
     ['codex', 'codex', 'codex'],
     ['codeBuddy', 'claudeCode', 'claudeCode'],
+    ['claudeCode', 'notifications', 'notifications'],
     ['codex', undefined, 'codex'],
     ['codex', '', 'codex'],
     ['codex', 'no-such-tab', 'codex'],
   ]) {
     const active = { value: initial }
+    const agentsExpanded = { value: false }
     const visible = { value: false }
     const loaded = []
     const open = build(
-      { value: TABS.map(key => ({ key })) }, active, visible,
+      { value: TABS.map(key => ({ key, group: AGENT_KEYS.has(key) ? 'agents' : 'platform' })) },
+      active,
+      agentsExpanded,
+      visible,
       fn => fn(),
       () => loaded.push(active.value),
     )
     open(requested)
     assert.equal(active.value, expected, `from ${initial} with ${JSON.stringify(requested)}`)
+    if (requested && AGENT_KEYS.has(requested)) {
+      assert.equal(agentsExpanded.value, true, 'requesting an agent tab expands the Agents group')
+    }
     assert.equal(visible.value, true)
     assert.deepEqual(loaded, [expected], 'the requested tab is loaded once the overlay is visible')
   }

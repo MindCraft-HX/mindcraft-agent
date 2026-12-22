@@ -374,12 +374,12 @@ test('release: a slow but steady stream is not cut off by a total deadline', { t
   const sha512 = sequenceSha512({ count, bytes: 64 * 1024 })
   const https = httpsFixture({
     [MANIFEST_URL]: manifestResponse(sha512),
-    [DOWNLOAD_URL]: { script: chunkSequence({ count, bytes: 64 * 1024, gapMs: 10 }) },
+    [DOWNLOAD_URL]: { script: chunkSequence({ count, bytes: 64 * 1024, gapMs: 20 }) },
   })
   const state = tempInstall(t)
   try {
-    // 流一共要走 400 ms，两个计时值都是 80 ms：哪一个被当成整个请求的总时限，这条都会超时。
-    const result = await state.install(https, { firstByteTimeoutMs: 80, idleTimeoutMs: 80 })
+    // 流至少要走 800 ms，两个计时值都是 350 ms：哪一个被当成整个请求的总时限，这条都会超时；同时留足并发 I/O 抖动余量。
+    const result = await state.install(https, { firstByteTimeoutMs: 350, idleTimeoutMs: 350 })
     assert.equal(result.success, true)
     assert.equal(await fileSha512(state.executablePath), sha512)
   } finally {

@@ -113,14 +113,15 @@ test('long orchestration reports have an explicit expand control and retain full
   assert.equal(shortHtml.includes('orchestration-report-toggle'), false, 'short reports need no expand control')
   assert.doesNotMatch(loaded.source, /line-clamp|webkit-line-clamp/, 'preview is explicit text, not hidden CSS truncation')
 
-  for (const bubble of [
-    'packages/agent/src/components/agentCommon/components/messages/UserMessageBubble.vue',
-    'packages/agent/src/components/claudeCode/components/messages/UserMessageBubble.vue',
-  ]) {
-    const source = read(bubble)
-    assert.match(source, /<OrchestrationReportContent v-if="msg\.orchestrationReport"/)
-    assert.match(source, /<div v-else class="msg-text"/, 'ordinary long user messages keep their full rendering path')
-  }
+  const bubbleSource = read('packages/agent/src/components/agentCommon/components/messages/UserMessageBubble.vue')
+  assert.match(bubbleSource, /<OrchestrationReportContent v-if="msg\.orchestrationReport"/)
+  assert.match(bubbleSource, /<div v-else class="msg-text"/, 'ordinary long user messages keep their full rendering path')
+  const claudeItemSource = read('packages/agent/src/components/claudeCode/components/messages/MessageItem.vue')
+  assert.match(
+    claudeItemSource,
+    /import UserMessageBubble from '\.\.\/\.\.\/\.\.\/agentCommon\/components\/messages\/UserMessageBubble\.vue'/,
+    'Claude MessageItem reuses shared UserMessageBubble',
+  )
 
   const message = { id: 'report-persist', role: 'user', text: longReport, orchestrationReport: true }
   for (const build of [buildPersistableClaudeChat, buildPersistableCodebuddyChat]) {
@@ -188,4 +189,196 @@ test('Claude ToolMessageCard and shared ToolStatusBadge localize titles and stat
   const claudeThinkEn = await renderComponent(claudeCardLoaded.component, { msg: claudeThinkMsg }, { locales, lang: 'en' })
   assert.match(claudeThinkZh, /tool-name">思考过程</)
   assert.match(claudeThinkEn, /tool-name">Thinking Process</)
+})
+
+test('UserMessageBubble renders code blocks strictly in-place, closes truncated report fences safely, and formats 1-4+ image galleries', async () => {
+  const locales = loadLocales()
+  const { renderContent } = await import('../packages/agent/src/components/agentCommon/render.js')
+  const reportLoaded = loadSfc(
+    'packages/agent/src/components/agentCommon/components/messages/OrchestrationReportContent.vue',
+    'shared-orchestration-report-real-md',
+    { '../../render.js': { renderContent } },
+  )
+  const i18nStub = {
+    useI18n: () => ({
+      t: key => key.split('.').reduce((acc, part) => acc?.[part], locales.zh) ?? key,
+    }),
+  }
+  const bubbleLoaded = loadSfc(
+    'packages/agent/src/components/agentCommon/components/messages/UserMessageBubble.vue',
+    'shared-user-message-bubble',
+    {
+      'vue-i18n': i18nStub,
+      '../../render.js': { renderContent },
+      './OrchestrationReportContent.vue': reportLoaded.component,
+      '../../markdown.css': {},
+    },
+  )
+  checkStyle(bubbleLoaded.descriptor, bubbleLoaded.filename, 'shared-user-message-bubble')
+
+  // 1. 代码块严格保持原文段落先后位置，不再被抽离到气泡顶部
+  const mixedText = [
+    '第一段说明：修改侧边栏结构',
+    '```html',
+    '<div class="sidebar-item">Nav</div>',
+    '```',
+    '第二段说明：补充运行闪烁样式',
+    '```scss',
+    '.has-running { opacity: 0.8; }',
+    '```',
+    '第三段收尾确认',
+  ].join('\n\n')
+  const mixedHtml = await renderComponent(bubbleLoaded.component, {
+    msg: { id: 'u-mixed', role: 'user', text: mixedText },
+  }, { locales })
+
+  assert.doesNotMatch(mixedHtml, /code-card/, 'code blocks are never detached into top extra cards')
+  const idxP1 = mixedHtml.indexOf('第一段说明：修改侧边栏结构')
+  const idxCode1 = mixedHtml.indexOf('sidebar-item')
+  const idxP2 = mixedHtml.indexOf('第二段说明：补充运行闪烁样式')
+  const idxCode2 = mixedHtml.indexOf('has-running')
+  const idxP3 = mixedHtml.indexOf('第三段收尾确认')
+  assert.ok(idxP1 >= 0 && idxP1 < idxCode1, 'first prose precedes first code block')
+  assert.ok(idxCode1 < idxP2, 'first code block precedes second prose')
+  assert.ok(idxP2 < idxCode2, 'second prose precedes second code block')
+  assert.ok(idxCode2 < idxP3, 'second code block precedes closing prose')
+
+  // 2. 编排长汇报折叠时包住代码块，且 720 字截断落在代码块内部时自动安全闭合围栏
+  const reportWithMidFenceCut = [
+    `【编排汇报】${'前置说明段落内容 '.repeat(35)}`,
+    '```html',
+    Array.from({ length: 30 }, (_, i) => `<div class="report-line-${i}">Item ${i}</div>`).join('\n'),
+    '```',
+    '尾部汇报结论-SHOULD_HIDE_WHEN_COLLAPSED',
+  ].join('\n\n')
+  assert.ok(reportWithMidFenceCut.length > 900)
+  const collapsedReportHtml = await renderComponent(bubbleLoaded.component, {
+    msg: {
+      id: 'u-report',
+      role: 'user',
+      orchestratedBy: 'n-report',
+      orchestrationReport: true,
+      text: reportWithMidFenceCut,
+    },
+  }, { locales })
+  assert.equal(collapsedReportHtml.includes('SHOULD_HIDE_WHEN_COLLAPSED'), false)
+  assert.equal(collapsedReportHtml.includes('report-line-29'), false, 'late code lines stay inside collapsed report instead of escaping to top')
+  assert.match(collapsedReportHtml, /orchestration-report-toggle/)
+  assert.match(collapsedReportHtml, /<p class="md-p">…<\/p>/, 'mid-fence preview closes code block cleanly before ellipsis')
+
+  // 3. 图片画廊：单图 / 双图 / 三宫格 / 四图 2×2 + Codex input_image 纯图片消息
+  const makeImgBlock = idx => ({
+    type: 'image',
+    source: { type: 'base64', media_type: 'image/png', data: `IMGDATA_${idx}` },
+  })
+  const singleGalleryHtml = await renderComponent(bubbleLoaded.component, {
+    msg: { id: 'u-img-1', role: 'user', content: [{ type: 'text', text: '单图说明' }, makeImgBlock(1)] },
+  }, { locales })
+  assert.match(singleGalleryHtml, /user-image-gallery is-single/)
+
+  const tripleGalleryHtml = await renderComponent(bubbleLoaded.component, {
+    msg: { id: 'u-img-3', role: 'user', content: [makeImgBlock(1), makeImgBlock(2), makeImgBlock(3)] },
+  }, { locales })
+  assert.match(tripleGalleryHtml, /user-image-gallery is-triple/)
+  assert.match(tripleGalleryHtml, /data-media-only="1"/)
+
+  const quadGalleryHtml = await renderComponent(bubbleLoaded.component, {
+    msg: { id: 'u-img-4', role: 'user', content: [makeImgBlock(1), makeImgBlock(2), makeImgBlock(3), makeImgBlock(4)] },
+  }, { locales })
+  assert.match(quadGalleryHtml, /user-image-gallery is-quad/)
+
+  // 4. Codex input_image 纯图片历史消息不被 MessageItem 或 codexHistoryMessages 漏判过滤
+  const { filterCodexSystemMessages } = await import('../packages/agent/src/components/codeX/utils/codexHistoryMessages.mjs')
+  const codexImgOnly = filterCodexSystemMessages([
+    {
+      id: 'cx-img-only',
+      role: 'user',
+      text: '',
+      content: [{ type: 'input_image', image_url: 'data:image/png;base64,CODEX_ONLY' }],
+    },
+  ])
+  assert.equal(codexImgOnly.length, 1, 'Codex image-only history message is preserved')
+  const itemLoaded = loadSfc(
+    'packages/agent/src/components/agentCommon/components/messages/MessageItem.vue',
+    'shared-message-item-img-only',
+    {
+      './UserMessageBubble.vue': bubbleLoaded.component,
+      './AssistantMessageBubble.vue': { render: () => null },
+      './ToolMessageCard.vue': { render: () => null },
+      './SystemMessageCard.vue': { render: () => null },
+    },
+  )
+  const codexImgItemHtml = await renderComponent(itemLoaded.component, {
+    msg: codexImgOnly[0],
+    toolIcon: () => '',
+    toolLabel: () => '',
+    isWriteTool: () => false,
+    isEditTool: () => false,
+    isBashTool: () => false,
+    isReadTool: () => false,
+  }, { locales })
+  assert.match(codexImgItemHtml, /CODEX_ONLY/)
+})
+
+test('Composer embeds ImageAttachmentBar inside .input-box and ImageLightbox supports multi-image navigation', async () => {
+  const locales = loadLocales()
+  const shellSource = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+  assert.match(
+    shellSource,
+    /<div class="input-box">\s*<ImageAttachmentBar[\s\S]*?<div class="input-editor-row">/,
+    'ImageAttachmentBar is embedded at the top layer inside .input-box',
+  )
+
+  const barLoaded = loadSfc(
+    'packages/agent/src/components/agentCommon/components/ImageAttachmentBar.vue',
+    'shared-image-attachment-bar',
+  )
+  checkStyle(barLoaded.descriptor, barLoaded.filename, 'shared-image-attachment-bar')
+  const barHtml = await renderComponent(barLoaded.component, {
+    images: [
+      { isImage: true, dataUrl: 'data:image/png;base64,THUMB_1', name: 'shot1.png' },
+      { isImage: false, name: 'spec.md', size: 2048 },
+    ],
+  }, { locales })
+  assert.match(barHtml, /THUMB_1/)
+  assert.match(barHtml, /spec\.md/)
+  assert.match(barHtml, /2\.0 KB/)
+
+  const lightboxLoaded = loadSfc(
+    'packages/agent/src/components/agentCommon/components/ImageLightbox.vue',
+    'shared-image-lightbox',
+  )
+  checkStyle(lightboxLoaded.descriptor, lightboxLoaded.filename, 'shared-image-lightbox')
+
+  const { useImageAttachments } = await import('../packages/agent/src/components/agentCommon/composables/useImageAttachments.js')
+  const attachments = useImageAttachments()
+  attachments.openImageLightbox('data:image/png;base64,SINGLE')
+  assert.equal(attachments.imageLightboxSrc.value, 'data:image/png;base64,SINGLE')
+  assert.deepEqual(attachments.imageLightboxList.value, ['data:image/png;base64,SINGLE'])
+  assert.equal(attachments.imageLightboxIndex.value, 0)
+
+  const gallery = ['data:image/png;base64,A', 'data:image/png;base64,B', 'data:image/png;base64,C']
+  attachments.openImageLightbox({ src: gallery[1], images: gallery, index: 1 })
+  assert.equal(attachments.imageLightboxSrc.value, gallery[1])
+  assert.equal(attachments.imageLightboxIndex.value, 1)
+
+  const multiLightboxHtml = await renderComponent(lightboxLoaded.component, {
+    src: attachments.imageLightboxSrc.value,
+    images: attachments.imageLightboxList.value,
+    index: attachments.imageLightboxIndex.value,
+  }, { locales })
+  assert.match(multiLightboxHtml, /cc-img-lightbox-nav is-prev/)
+  assert.match(multiLightboxHtml, /cc-img-lightbox-nav is-next/)
+  assert.match(multiLightboxHtml, /2 \/ 3/)
+
+  attachments.stepImageLightbox(1)
+  assert.equal(attachments.imageLightboxIndex.value, 2)
+  assert.equal(attachments.imageLightboxSrc.value, gallery[2])
+  attachments.stepImageLightbox(1)
+  assert.equal(attachments.imageLightboxIndex.value, 0, 'wraps around forward')
+  attachments.stepImageLightbox(-1)
+  assert.equal(attachments.imageLightboxIndex.value, 2, 'wraps around backward')
+  attachments.closeImageLightbox()
+  assert.equal(attachments.imageLightboxSrc.value, null)
+  assert.deepEqual(attachments.imageLightboxList.value, [])
 })

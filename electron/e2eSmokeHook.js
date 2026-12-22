@@ -62,7 +62,7 @@ function installE2EHook(win, deps = {}) {
 
       // ── Phase 2: Settings boundary ──
       let settingsLoaded = false, settingsKeys = [];
-      let appVersion = null, diagnosticsEnabled = null;
+      let appVersion = null;
       try {
         const allSettings = await win.webContents.executeJavaScript(`
           (async () => {
@@ -77,13 +77,6 @@ function installE2EHook(win, deps = {}) {
             try { return await window.electronAPI?.getAppVersion?.(); }
             catch (e) { return null; }
           })()`);
-
-        const diag = await win.webContents.executeJavaScript(`
-          (async () => {
-            try { return await window.electronAPI?.getDiagnosticsEnabled?.(); }
-            catch (e) { return null; }
-          })()`);
-        diagnosticsEnabled = diag?.enabled ?? null;
       } catch (e) { console.error('[e2e] Phase 2 error:', e.message); }
 
       // ── Phase 3: Session restore ──
@@ -564,7 +557,6 @@ function installE2EHook(win, deps = {}) {
         settingsKeys,
         settingsLoaded,
         appVersion,
-        diagnosticsEnabled,
         // Phase 2b
         sanitizerOk,
         sanitizerDetail,

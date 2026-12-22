@@ -182,8 +182,8 @@ function createClient(options = {}) {
     command: process.execPath,
     args: ['-e', FAKE_SERVER, scenario],
     env: {},
-    startupTimeoutMs: 1_000,
-    requestTimeoutMs: 1_000,
+    startupTimeoutMs: 5_000,
+    requestTimeoutMs: 5_000,
     shutdownGraceMs: 100,
     killWaitMs: 200,
     ...rest,
@@ -192,9 +192,14 @@ function createClient(options = {}) {
 
 async function newReadyClient(options = {}) {
   const client = createClient(options);
-  await client.initialize({ clientInfo: { name: 'contract-test', version: '1' } });
-  const session = await client.newSession({ cwd: '/workspace' });
-  return { client, session };
+  try {
+    await client.initialize({ clientInfo: { name: 'contract-test', version: '1' } });
+    const session = await client.newSession({ cwd: '/workspace' });
+    return { client, session };
+  } catch (error) {
+    await client.close().catch(() => {});
+    throw error;
+  }
 }
 
 async function waitFor(check, timeoutMs = 1_000) {

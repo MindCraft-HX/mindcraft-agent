@@ -2,7 +2,7 @@ import { log as debugLog } from '../../agentCommon/utils/rendererDebug.mjs'
 import { perfStart } from '../../agentCommon/utils/rendererPerfProbe.mjs'
 import { applyToolResult } from '../../agentCommon/utils/helpers.js'
 import { shouldNotifyOnTaskDone } from '../../agentCommon/utils/taskDoneNotification.mjs'
-import { logTaskDone } from '../../agentCommon/utils/notifyDiagnostic.js'
+import { getLiveAppPreferences } from '../../../settings/appPreferences.mjs'
 import { nextTick } from 'vue'
 import {
   applyPlanToolUse,
@@ -788,7 +788,7 @@ export function useClaudeAgentStream({
     }
 
     if (!alreadySamePending) {
-      onPendingApproval?.()
+      onPendingApproval?.({ sessionId: tab.sessionId })
     }
     throttledScrollBottom(tab.id, scrollBottom)
     return toolMsg
@@ -822,11 +822,7 @@ export function useClaudeAgentStream({
 
   function onAgentDone({ sessionId: chatKey, cliSessionId, filePath, reason = 'completed', errorInfo = null }) {
     const tab = tabs.value.find(t => t.sessionId === chatKey)
-    if (!tab) {
-      // beta.51 取证：结束事件找不到对应会话 → 完成提醒必然不置，记一条（只记录）
-      logTaskDone({ agent: 'claudeCode', chatKey, reason, hasTab: false, hasOwner: false, notified: false })
-      return
-    }
+    if (!tab) return
     replaceActiveBackgroundTasks(tab, [])
     // The SDK can end a turn before emitting compact_boundary. Completion is
     // authoritative, so clear temporary compact UI state here as a fallback.
@@ -874,10 +870,9 @@ export function useClaudeAgentStream({
 
     if (projects && getActiveProjectId) {
       const ownerProject = projects.value.find(p => (p.chats || []).some(c => c.sessionId === chatKey))
-      let notified = false
       if (ownerProject && reason === 'completed') {
         // 视觉提醒（任务栏闪烁 + Tab 高亮）：仅后台/非活跃项目时
-        notified = shouldNotifyOnTaskDone({
+        const notified = shouldNotifyOnTaskDone({
           ownerProjectId: ownerProject.id,
           activeProjectId: getActiveProjectId(),
           isPanelActive: isPanelActive?.value,
@@ -885,20 +880,11 @@ export function useClaudeAgentStream({
         if (notified) {
           ownerProject.hasDoneNotification = true
           onBackgroundTaskDone?.()
-          window.electronAPI?.flashTaskbar?.()
+          if (getLiveAppPreferences().flashTaskbarEnabled !== false) {
+            window.electronAPI?.flashTaskbar?.()
+          }
         }
       }
-      // beta.51 取证：完成提醒的判定事实（只记录，不参与上面的判定）
-      logTaskDone({
-        agent: 'claudeCode',
-        chatKey,
-        reason,
-        hasTab: true,
-        hasOwner: Boolean(ownerProject),
-        ownerActive: Boolean(ownerProject) && ownerProject.id === getActiveProjectId(),
-        panelActive: isPanelActive?.value,
-        notified,
-      })
     }
     tab._taskToolUseIds = new Set()
     // 对话结束，截断旧消息

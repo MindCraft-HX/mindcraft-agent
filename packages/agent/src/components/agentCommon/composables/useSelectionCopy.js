@@ -1,4 +1,5 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { getLiveAppPreferences } from '../../../settings/appPreferences.mjs'
 
 /**
  * 写剪贴板：优先标准 Clipboard API；当文档无焦点（如焦点滞留在已隐藏的
@@ -71,6 +72,11 @@ export function useSelectionCopy(containerRef) {
   }
 
   function updateBtn() {
+    if (getLiveAppPreferences().selectionCopyEnabled === false) {
+      showBtn.value = false
+      copied.value = false
+      return
+    }
     if (!isSelectionInContainer()) {
       showBtn.value = false
       copied.value = false

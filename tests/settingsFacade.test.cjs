@@ -50,7 +50,7 @@ test('init creates app-settings.json with all default sections', () => {
     assert.ok(data.claudePrefs, 'claudePrefs section missing');
     assert.ok(data.misc, 'misc section missing');
 
-    assert.equal(data.diagnostics.enabled, false);
+    assert.deepEqual(data.diagnostics, {});
   } finally {
     rmDir(dir);
   }
@@ -63,7 +63,7 @@ test('init is idempotent (second call is no-op)', () => {
     facade.init(dir);
     // Second init should not throw
     facade.init(dir);
-    assert.equal(facade.getDiagnosticsEnabled(), false);
+    assert.equal(facade.getLocale(), null);
   } finally {
     rmDir(dir);
   }
@@ -74,57 +74,6 @@ test('init throws without userDataPath', () => {
   assert.throws(() => facade.init(), /userDataPath is required/);
   assert.throws(() => facade.init(null), /userDataPath is required/);
   assert.throws(() => facade.init(''), /userDataPath is required/);
-});
-
-// ---------------------------------------------------------------------------
-// Diagnostics
-// ---------------------------------------------------------------------------
-
-test('diagnostics: get/set round-trip', () => {
-  const dir = tmpDir();
-  try {
-    const facade = loadFacade();
-    facade.init(dir);
-
-    // Default is false
-    assert.equal(facade.getDiagnosticsEnabled(), false);
-
-    // Set true
-    facade.setDiagnosticsEnabled(true);
-    assert.equal(facade.getDiagnosticsEnabled(), true);
-
-    // Verify persistence
-    facade._flush();
-    const data = JSON.parse(fs.readFileSync(path.join(dir, 'app-settings.json'), 'utf8'));
-    assert.equal(data.diagnostics.enabled, true);
-    assert.equal(data.diagnostics.tokenMetricsDebug, true);
-
-    // Set false
-    facade.setDiagnosticsEnabled(false);
-    assert.equal(facade.getDiagnosticsEnabled(), false);
-  } finally {
-    rmDir(dir);
-  }
-});
-
-test('diagnostics: tokenMetricsDebug is coupled to enabled', () => {
-  const dir = tmpDir();
-  try {
-    const facade = loadFacade();
-    facade.init(dir);
-
-    facade.setDiagnosticsEnabled(true);
-    facade._flush();
-    const data = JSON.parse(fs.readFileSync(path.join(dir, 'app-settings.json'), 'utf8'));
-    assert.equal(data.diagnostics.tokenMetricsDebug, true);
-
-    facade.setDiagnosticsEnabled(false);
-    facade._flush();
-    const data2 = JSON.parse(fs.readFileSync(path.join(dir, 'app-settings.json'), 'utf8'));
-    assert.equal(data2.diagnostics.tokenMetricsDebug, false);
-  } finally {
-    rmDir(dir);
-  }
 });
 
 // ---------------------------------------------------------------------------
@@ -293,7 +242,6 @@ test('namespace isolation: writing one section does not affect others', () => {
     facade.init(dir);
 
     // Write to each namespace
-    facade.setDiagnosticsEnabled(true);
     facade.setLocale('zh');
     facade.setTheme('dark');
     facade.setCodexDefault('sandboxMode', 'read-only');
@@ -301,7 +249,6 @@ test('namespace isolation: writing one section does not affect others', () => {
     facade.setMisc('key1', 'value1');
 
     // Verify each namespace is correct
-    assert.equal(facade.getDiagnosticsEnabled(), true);
     assert.equal(facade.getLocale(), 'zh');
     assert.equal(facade.getTheme(), 'dark');
     assert.equal(facade.getCodexDefault('sandboxMode'), 'read-only');
@@ -309,8 +256,8 @@ test('namespace isolation: writing one section does not affect others', () => {
     assert.equal(facade.getMisc('key1'), 'value1');
 
     // Change one and verify others unchanged
-    facade.setDiagnosticsEnabled(false);
-    assert.equal(facade.getDiagnosticsEnabled(), false);
+    facade.setMisc('key1', 'value2');
+    assert.equal(facade.getMisc('key1'), 'value2');
     assert.equal(facade.getLocale(), 'zh');  // unchanged
     assert.equal(facade.getTheme(), 'dark'); // unchanged
   } finally {
@@ -367,8 +314,8 @@ test('recovers from corrupted app-settings.json', () => {
     const facade = loadFacade();
     // Should not throw — should rebuild with defaults
     facade.init(dir);
-    assert.equal(facade.getDiagnosticsEnabled(), false);
     assert.equal(facade.getLocale(), null);
+    assert.deepEqual(facade.getAll().diagnostics, {});
   } finally {
     rmDir(dir);
   }
@@ -390,8 +337,8 @@ test('partial migration: pre-existing diagnostics section preserved', () => {
     const facade = loadFacade();
     facade.init(dir);
 
-    // Pre-existing diagnostics value should be preserved
-    assert.equal(facade.getDiagnosticsEnabled(), true);
+    // Pre-existing diagnostics section object should be preserved
+    assert.deepEqual(facade.getAll().diagnostics, { enabled: true, tokenMetricsDebug: true });
 
     // Other sections should be created with defaults
     assert.equal(facade.getLocale(), null);
@@ -416,7 +363,7 @@ test('init with no existing file creates one', () => {
 
     assert.ok(fs.existsSync(fp));
     const data = JSON.parse(fs.readFileSync(fp, 'utf8'));
-    assert.equal(typeof data.diagnostics.enabled, 'boolean');
+    assert.deepEqual(data.diagnostics, {});
   } finally {
     rmDir(dir);
   }

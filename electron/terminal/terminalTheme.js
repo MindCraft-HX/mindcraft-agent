@@ -26,6 +26,15 @@ const ALLOWED_KEYS = new Set([
 // #rgb / #rgba / #rrggbb / #rrggbbaa，或 rgb()/rgba() 函数式（数字+逗号+%）
 const COLOR_PATTERN = /^(#[0-9a-fA-F]{3,8}|rgba?\(\s*[0-9.,%\s]+\))$/
 
+const ALLOWED_TERMINAL_FONTS = new Set([
+  "'Cascadia Code', 'Fira Code', 'JetBrains Mono', Consolas, monospace",
+  "'Cascadia Code', Consolas, monospace",
+  "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
+  "'Fira Code', 'Cascadia Code', Consolas, monospace",
+  "Consolas, 'Courier New', monospace",
+  'Consolas, "Cascadia Mono", monospace',
+])
+
 function isValidColor(value) {
   return typeof value === 'string'
     && value.length > 0
@@ -34,7 +43,7 @@ function isValidColor(value) {
 }
 
 /**
- * 归一化主题载荷。
+ * 归一化主题载荷（含可选的受控 fontSize / fontFamily）。
  * @returns {{ ok: true, theme: Object } | { ok: false, reason: string }}
  *   至少要求 background+foreground 合法（否则 view 无可读回落）；
  *   其余键逐条校验，非法键/值静默丢弃（不整包拒绝——单键坏不应
@@ -47,6 +56,18 @@ function sanitizeTerminalTheme(input) {
   const theme = {}
   let count = 0
   for (const [key, value] of Object.entries(input)) {
+    if (key === 'fontSize') {
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 10 && value <= 20) {
+        theme.fontSize = Math.round(value)
+      }
+      continue
+    }
+    if (key === 'fontFamily') {
+      if (typeof value === 'string' && ALLOWED_TERMINAL_FONTS.has(value)) {
+        theme.fontFamily = value
+      }
+      continue
+    }
     if (!ALLOWED_KEYS.has(key)) continue
     if (!isValidColor(value)) continue
     if (count >= MAX_THEME_KEYS) break

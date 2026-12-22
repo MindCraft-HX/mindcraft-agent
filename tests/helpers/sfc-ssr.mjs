@@ -53,6 +53,12 @@ function rewriteImports(code, modules = {}) {
       return `const ${name} = ${target};`
     },
   )
+  out = out.replace(
+    /import\s*["']([^"']+)["'];?/g,
+    (_, specifier) => (Object.prototype.hasOwnProperty.call(modules, specifier)
+      ? `void __modules[${JSON.stringify(specifier)}];`
+      : `require(${JSON.stringify(specifier)});`),
+  )
   return out
 }
 
@@ -109,8 +115,10 @@ export async function renderComponent(component, props = {}, { lang = 'zh', loca
   const t = translateWith(dict, lang)
   const app = createSSRApp({ render: () => h(component, props, slots) })
   app.config.globalProperties.$t = t
-  const html = await renderToString(app)
-  return html.replace(/<!--.*?-->/gs, '')
+  const ctx = {}
+  const html = await renderToString(app, ctx)
+  const teleported = ctx.teleports ? Object.values(ctx.teleports).join('') : ''
+  return (html + teleported).replace(/<!--.*?-->/gs, '')
 }
 
 export function textOf(html) {
