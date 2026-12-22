@@ -12,9 +12,11 @@
         <div class="ss-item ss-item-update">
           <button
             v-if="updateState !== 'downloaded'"
+            type="button"
             class="ss-update-btn"
             :class="updateBtnClass"
             :disabled="updateState === 'checking' || updateState === 'downloading'"
+            data-testid="settings-check-update-btn"
             @click="handleCheckUpdate"
           >
             <span v-if="updateState === 'checking'" class="ss-spinner"></span>
@@ -23,6 +25,7 @@
 
           <button
             v-if="updateState === 'available' && !forceUpdate"
+            type="button"
             class="ss-action-btn ss-action-btn--primary"
             @click="handleDownloadUpdate"
           >
@@ -33,19 +36,33 @@
             {{ $t('settings.forceUpdateRequired') }}
           </span>
 
-          <span v-if="updateState === 'available'" class="ss-status ss-status--warn">
+          <span v-if="updateState === 'available'" class="ss-status ss-status--warn" data-testid="settings-update-status">
             {{ $t('settings.appUpdateAvailable', { version: newVersion }) }}
           </span>
-          <span v-else-if="updateState === 'not-available'" class="ss-status ss-status--ok">
-            {{ isDevMode ? $t('settings.devMode') : $t('settings.appUpToDate') }}
+          <span
+            v-else-if="updateState === 'not-available'"
+            class="ss-status"
+            :class="[isDevMode ? 'ss-status--dim' : 'ss-status--ok', { 'ss-status--fresh': manualCheckFeedback === 'up-to-date' || manualCheckFeedback === 'dev-mode' }]"
+            data-testid="settings-update-status"
+          >
+            {{ upToDateLabel }}
           </span>
-          <span v-else-if="updateState === 'error'" class="ss-status ss-status--err">
-            {{ $t('settings.appUpdateFailed') }}
+          <span
+            v-else-if="updateState === 'error'"
+            class="ss-status ss-status--err"
+            :title="errorMessage || $t('settings.appUpdateFailed')"
+            data-testid="settings-update-status"
+          >
+            {{ $t('settings.appUpdateFailed') }}<template v-if="errorMessage">：{{ errorMessage }}</template>
           </span>
-          <span v-else-if="updateState === 'downloaded'" class="ss-status ss-status--ok">
+          <span v-else-if="updateState === 'downloaded'" class="ss-status ss-status--ok" data-testid="settings-update-status">
             {{ $t('settings.appUpdateDownloaded') }}
           </span>
         </div>
+
+        <p v-if="updateState === 'not-available' && isDevMode" class="ss-safety-note" data-testid="settings-dev-update-hint">
+          {{ $t('settings.devModeUpdateHint') }}
+        </p>
 
         <div v-if="updateState === 'available' && releaseNotes" class="ss-item ss-release-notes">
           <pre class="ss-release-notes-text">{{ releaseNotes }}</pre>
@@ -132,6 +149,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useAppUpdater, formatUpdateCheckTime } from '../composables/useAppUpdater.js'
 
 defineProps({
   embedded: { type: Boolean, default: false },
@@ -141,23 +159,30 @@ const { t } = useI18n()
 
 const currentYear = computed(() => new Date().getFullYear())
 
-const appVersion = ref('')
-const updateState = ref('idle')
-const newVersion = ref('')
-const downloadProgress = ref(0)
-const isDevMode = ref(false)
-const releaseNotes = ref('')
-const forceUpdate = ref(false)
-const initialized = ref(false)
-const pendingManualCheckId = ref(0)
+const {
+  appVersion,
+  updateState,
+  newVersion,
+  downloadProgress,
+  isDevMode,
+  releaseNotes,
+  forceUpdate,
+  errorMessage,
+  checkedAt,
+  manualCheckFeedback,
+  start: startUpdater,
+  stop: stopUpdater,
+  refreshMeta: refreshUpdaterMeta,
+  checkForUpdate: handleCheckUpdate,
+  downloadUpdate: handleDownloadUpdate,
+  installUpdate: handleInstallUpdate,
+} = useAppUpdater()
 
 // 临时缓存统计与清理状态
 const cacheBytes = ref(0)
 const cacheLoading = ref(false)
 const cacheBusy = ref(false)
 const cacheCleanedFeedback = ref('')
-
-let cleanupListener = null
 
 function formatByteSize(bytes = 0) {
   const n = Number(bytes)
@@ -169,6 +194,13 @@ function formatByteSize(bytes = 0) {
 }
 
 const formattedCacheBytes = computed(() => formatByteSize(cacheBytes.value))
+
+const upToDateLabel = computed(() => {
+  if (isDevMode.value) return t('settings.devMode')
+  const checkedTime = formatUpdateCheckTime(checkedAt.value)
+  if (checkedTime) return t('settings.appUpToDateCheckedAt', { time: checkedTime })
+  return t('settings.appUpToDate')
+})
 
 const updateBtnText = computed(() => {
   switch (updateState.value) {
@@ -184,28 +216,6 @@ const updateBtnClass = computed(() => ({
   checking: updateState.value === 'checking',
   downloading: updateState.value === 'downloading',
 }))
-
-async function handleCheckUpdate() {
-  updateState.value = 'checking'
-  try {
-    const result = await window.electronAPI?.checkForUpdates?.()
-    pendingManualCheckId.value = Number(result?.checkId || 0)
-  } catch (_) {
-    pendingManualCheckId.value = 0
-    updateState.value = 'error'
-  }
-}
-
-async function handleDownloadUpdate() {
-  const result = await window.electronAPI?.downloadUpdate?.()
-  if (!result?.success) {
-    updateState.value = 'error'
-  }
-}
-
-function handleInstallUpdate() {
-  window.electronAPI?.installUpdate?.()
-}
 
 async function refreshTempCacheStats() {
   cacheLoading.value = true
@@ -248,57 +258,17 @@ async function handleOpenAppDataDir() {
 async function openSettings() {
   cacheCleanedFeedback.value = ''
   void refreshTempCacheStats()
-
-  if (initialized.value) return
-  initialized.value = true
-
-  try {
-    const v = await window.electronAPI?.getAppVersion()
-    if (v) appVersion.value = v
-  } catch (_) {
-    appVersion.value = 'N/A'
-  }
-
-  try {
-    const status = await window.electronAPI?.getAppUpdateStatus()
-    if (status?.state) applyUpdateStatus(status, { fromSnapshot: true })
-  } catch (_) {}
-
-  cleanupListener = window.electronAPI?.onAppUpdateStatus?.((data) => {
-    if (!data) return
-    applyUpdateStatus(data)
-  })
-}
-
-function applyUpdateStatus(data, options = {}) {
-  const nextState = data.error ? 'error' : (data.state || 'idle')
-  const fromSnapshot = Boolean(options.fromSnapshot)
-  const checkId = Number(data.checkId || 0)
-
-  if (nextState === 'checking' && checkId > 0) {
-    pendingManualCheckId.value = checkId
-  }
-  if (!fromSnapshot && pendingManualCheckId.value > 0 && checkId > 0 && checkId < pendingManualCheckId.value) {
-    return
-  }
-
-  updateState.value = nextState
-  if (checkId > 0 && checkId === pendingManualCheckId.value && nextState !== 'checking') {
-    pendingManualCheckId.value = 0
-  }
-  if (data.version !== undefined) newVersion.value = data.version || ''
-  if (data.progress != null) downloadProgress.value = data.progress
-  if (data.dev != null) isDevMode.value = Boolean(data.dev)
-  if (data.releaseNotes !== undefined) releaseNotes.value = data.releaseNotes || ''
-  if (data.force != null) forceUpdate.value = Boolean(data.force)
+  startUpdater()
+  void refreshUpdaterMeta()
 }
 
 onMounted(() => {
+  startUpdater()
   void openSettings()
 })
 
 onUnmounted(() => {
-  if (typeof cleanupListener === 'function') cleanupListener()
+  stopUpdater()
 })
 
 defineExpose({ openSettings })
@@ -440,11 +410,23 @@ defineExpose({ openSettings })
 .ss-status--ok {
   color: var(--cc-success, #4caf50);
 }
+.ss-status--dim {
+  color: var(--cc-text-dim);
+}
 .ss-status--warn {
   color: var(--cc-warning);
 }
 .ss-status--err {
   color: var(--cc-error);
+  white-space: normal;
+  word-break: break-word;
+}
+.ss-status--fresh {
+  animation: ss-status-flash 0.45s ease-out;
+}
+@keyframes ss-status-flash {
+  0% { opacity: 0.35; transform: translateY(-1px); }
+  100% { opacity: 1; transform: translateY(0); }
 }
 
 .ss-progress {

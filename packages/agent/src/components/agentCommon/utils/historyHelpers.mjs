@@ -32,3 +32,18 @@ export function filterSubagentChats(chats) {
   if (!Array.isArray(chats)) return []
   return chats.filter(c => !c?.filePath || !c.filePath.includes('subagents'))
 }
+
+/**
+ * Cold-start sanitization for inline tool messages restored from panel-state.json:
+ * any prior-process pending permission/ask tool prompt is no longer alive after restart
+ * and must not falsely light up `hasPendingTool`.
+ *
+ * @param {object} message
+ */
+export function clearStalePendingToolMessage(message) {
+  if (message?.role === 'tool' && message.status === 'pending') {
+    message.status = 'error'
+    message.requestId = ''
+    if (Array.isArray(message.permissionOptions)) message.permissionOptions = []
+  }
+}

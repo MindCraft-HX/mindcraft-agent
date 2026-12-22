@@ -65,13 +65,13 @@ function extractWrappedText(content, tag) {
 }
 
 function cleanUserText(content) {
-  const request = extractWrappedText(content, 'USER_REQUEST')
-  return (request || stripSystemContextTags(String(content || ''))).trim()
+  const raw = String(content || '')
+  const request = extractWrappedText(raw, 'USER_REQUEST')
+  return (request || stripSystemContextTags(raw)).trim()
 }
 
 function cleanSystemText(content) {
-  const inner = extractWrappedText(content, 'SYSTEM_MESSAGE')
-  return (inner || String(content || '')).trim()
+  return stripSystemContextTags(String(content || ''))
 }
 
 function cleanGenericOutput(content) {

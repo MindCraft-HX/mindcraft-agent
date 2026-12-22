@@ -623,11 +623,11 @@ window.electronAPI?.openTabByName?.((progress) => {
     .sidebar-label { color: var(--cc-danger, #f56c6c); }
   }
 
-  /* 任务完成通知：侧边栏图标脉冲 */
+  /* 任务完成通知：侧边栏图标绿色柔和脉冲（与 task-done 绿色口径一致，明确区别于运行中琥珀态） */
   &.has-notification {
-    color: var(--cc-warning, #e6a23c);
+    color: var(--cc-success, #16a34a);
     animation: sidebar-notify-pulse 1.6s ease-in-out infinite;
-    .sidebar-label { color: var(--cc-warning, #e6a23c); }
+    .sidebar-label { color: var(--cc-success, #16a34a); }
   }
 
   /* 共享的右上角小圆点（has-running 闪烁，has-pending/has-notification 静止） */
@@ -643,6 +643,9 @@ window.electronAPI?.openTabByName?.((progress) => {
   }
   &.has-pending::after {
     background: var(--cc-danger, #f56c6c);
+  }
+  &.has-notification::after {
+    background: var(--cc-success, #16a34a);
   }
   &.has-running::after {
     animation: running-dot-blink 2.4s ease-in-out infinite;
@@ -744,10 +747,10 @@ window.electronAPI?.openTabByName?.((progress) => {
   }
 }
 
-/* 侧边栏通知脉冲动画 */
+/* 侧边栏任务完成通知脉冲动画（绿色，与运行中琥珀呼吸区分） */
 @keyframes sidebar-notify-pulse {
   0%, 100% { background: transparent; }
-  50% { background: var(--cc-warning-bg, rgba(230, 162, 60, 0.12)); }
+  50% { background: color-mix(in srgb, var(--cc-success, #16a34a) 12%, transparent); }
 }
 
 /* 底部 */

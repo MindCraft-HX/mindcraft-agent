@@ -1,5 +1,5 @@
 const { autoUpdater } = require('electron-updater')
-const { app, ipcMain } = require('electron')
+const { app, BrowserWindow, ipcMain } = require('electron')
 
 const { getSetting, setSetting } = require('./settingsStore')
 const { CORE_CHANNELS } = require('../../packages/agent/shared/ipcChannels')
@@ -16,11 +16,24 @@ let currentStatus = {
   dev: false,
 }
 
+function sendToWindows(win, channel, payload) {
+  const targets = typeof BrowserWindow?.getAllWindows === 'function'
+    ? BrowserWindow.getAllWindows().filter(w => w && !w.isDestroyed() && !w.__mindcraftAuxiliaryWindow)
+    : []
+  if (targets.length > 0) {
+    for (const target of targets) {
+      try { target.webContents.send(channel, payload) } catch (_) {}
+    }
+    return
+  }
+  if (win && !win.isDestroyed()) {
+    try { win.webContents.send(channel, payload) } catch (_) {}
+  }
+}
+
 function sendStatus(win, status) {
   currentStatus = { ...currentStatus, ...status }
-  if (win && !win.isDestroyed()) {
-    win.webContents.send(CORE_CHANNELS.APP_UPDATE_STATUS, currentStatus)
-  }
+  sendToWindows(win, CORE_CHANNELS.APP_UPDATE_STATUS, currentStatus)
 }
 
 function getDefaultUpdateUrl(env, platform) {
@@ -87,7 +100,39 @@ function setupAutoUpdater(env, platform, win, { beforeInstall } = {}) {
       })
     }, 15000)
 
-    autoUpdater.checkForUpdates()
+    try {
+      const checkPromise = autoUpdater.checkForUpdates()
+      if (checkPromise && typeof checkPromise.then === 'function') {
+        checkPromise.then((result) => {
+          // electron-updater resolves null without emitting events when !isUpdaterActive()
+          if (result === null && updateCheckInFlight && activeCheckId === checkId) {
+            finishCheck(checkId, {
+              state: 'not-available',
+              dev: true,
+              version: '',
+              progress: 0,
+              releaseNotes: '',
+              force: false,
+              error: '',
+            })
+          }
+        }).catch((error) => {
+          if (updateCheckInFlight && activeCheckId === checkId) {
+            finishCheck(checkId, {
+              state: 'error',
+              error: error?.message || String(error),
+              progress: 0,
+            })
+          }
+        })
+      }
+    } catch (error) {
+      finishCheck(checkId, {
+        state: 'error',
+        error: error?.message || String(error),
+        progress: 0,
+      })
+    }
   }
 
   function startManualCheck() {
@@ -119,7 +164,7 @@ function setupAutoUpdater(env, platform, win, { beforeInstall } = {}) {
     console.log('版本号：', info.version)
     console.log('更新内容：', info.releaseNotes)
     setSetting('isUpdateAvailable', true)
-    win.webContents.send(CORE_CHANNELS.CLIENT_UPDATE_INFO_DATA, true)
+    sendToWindows(win, CORE_CHANNELS.CLIENT_UPDATE_INFO_DATA, true)
     finishCheck(activeCheckId, {
       state: 'available',
       version: info.version || '',
@@ -137,7 +182,7 @@ function setupAutoUpdater(env, platform, win, { beforeInstall } = {}) {
   autoUpdater.on('update-not-available', () => {
     console.log('没有可用更新')
     setSetting('isUpdateAvailable', false)
-    win.webContents.send(CORE_CHANNELS.CLIENT_UPDATE_INFO_DATA, false)
+    sendToWindows(win, CORE_CHANNELS.CLIENT_UPDATE_INFO_DATA, false)
     finishCheck(activeCheckId, {
       state: 'not-available',
       version: '',
@@ -184,14 +229,14 @@ function setupAutoUpdater(env, platform, win, { beforeInstall } = {}) {
   })
   ipcMain.on(CORE_CHANNELS.GET_UPDATE_INFO_DATA, () => {
     const isUpdateAvailable = getSetting('isUpdateAvailable')
-    win.webContents.send(CORE_CHANNELS.CLIENT_UPDATE_INFO_DATA, isUpdateAvailable)
+    sendToWindows(win, CORE_CHANNELS.CLIENT_UPDATE_INFO_DATA, isUpdateAvailable)
   })
   ipcMain.handle(CORE_CHANNELS.GET_APP_UPDATE_STATUS, () => currentStatus)
 
   ipcMain.handle('download-update', async () => {
     try {
       setSetting('isUpdateAvailable', false)
-      win.webContents.send(CORE_CHANNELS.CLIENT_UPDATE_INFO_DATA, false)
+      sendToWindows(win, CORE_CHANNELS.CLIENT_UPDATE_INFO_DATA, false)
       sendStatus(win, {
         state: 'downloading',
         progress: 0,

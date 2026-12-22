@@ -46,7 +46,7 @@ const PUBLIC_MANIFEST = {
     'ChannelFieldSelect.vue', 'ChannelFieldModelSlots.vue', 'ChannelFieldCode.vue',
     'channelFormModel.mjs', 'channelFormDraft.mjs', 'channelListModel.mjs', 'apiBaseCatalog.mjs',
     'CliEnvironmentSetting.vue', 'useCliEnvironmentSetting.js',
-    'ConfirmDialog.vue', 'ImportConfig.vue', 'ExportConfirmDialog.vue', 'SystemSettings.vue', 'ShortcutSettings.vue',
+    'ConfirmDialog.vue', 'ImportConfig.vue', 'ExportConfirmDialog.vue', 'SystemSettings.vue', 'useAppUpdater.js', 'ShortcutSettings.vue',
     'GeneralAppearanceSettings.vue', 'NotificationSoundSettings.vue', 'WorkspaceSettings.vue',
   ],
   '历史侧栏': [

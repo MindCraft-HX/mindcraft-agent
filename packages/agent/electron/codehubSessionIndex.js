@@ -174,7 +174,8 @@ function extractTabsFromPanelState(panelState, agentType, registryIndex, warning
         cwdLocked,
         runningCount: 0,
         hasPendingTool: false,
-        hasDoneNotification: Boolean(project.hasDoneNotification),
+        // 瞬态提醒不跨冷启动恢复（避免上次残留/未刷盘的绿点复燃）
+        hasDoneNotification: false,
         createdAt: project.createdAt || 0,
         updatedAt: updatedAt || project.createdAt || 0,
         source: 'panel-state',

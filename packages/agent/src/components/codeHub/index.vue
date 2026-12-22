@@ -346,6 +346,7 @@ function activateTab(tab, preferredChat = null) {
   }
 
   activeTabId.value = tab.id
+  sessionIndex.clearTabDoneNotification(tab.id)
   localStorage.setItem('codehub_active_tab', tab.id)
   // 编排路由登记必须跟随实际激活动作同步发生；仅 watch 派生 key 时，
   // Codex 目标窗口在恢复/切换时序下可能一直没有登记，程序化事件便落回旧兜底窗口。
@@ -955,7 +956,7 @@ watch(
   { immediate: true }
 )
 watch(
-  () => unifiedTabs.value.some(t => t.hasDoneNotification),
+  () => unifiedTabs.value.some(t => t.hasDoneNotification && t.id !== activeTabId.value),
   (has) => {
     if (codehubHasNotification) codehubHasNotification.value = has
   },

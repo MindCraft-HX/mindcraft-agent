@@ -177,8 +177,16 @@ export function useSessionIndex({ agentKeys, getAgentMeta, tabOrder }) {
 
       const map = new Map()
       if (Array.isArray(result.tabs)) {
-        for (const tab of result.tabs) {
-          if (tab?.id) {
+        for (const rawTab of result.tabs) {
+          if (rawTab?.id) {
+            // 冷启动持久化索引只承载项目元数据；瞬态运行/审批/完成提醒一律归零，
+            // 仅由后续挂载的 provider 运行态与主进程 active runs 对账写入。
+            const tab = {
+              ...rawTab,
+              runningCount: 0,
+              hasPendingTool: false,
+              hasDoneNotification: false,
+            }
             // Enrich with icon metadata
             const meta = getAgentMeta(tab.agentType)
             if (meta) {
@@ -258,6 +266,23 @@ export function useSessionIndex({ agentKeys, getAgentMeta, tabOrder }) {
     }
   }
 
+  // ── Clear a tab's transient done notification immediately on click ──
+  function clearTabDoneNotification(tabId) {
+    if (!tabId) return
+    const persisted = persistedMap.value.get(tabId)
+    if (persisted?.hasDoneNotification) {
+      const nextPersisted = new Map(persistedMap.value)
+      nextPersisted.set(tabId, { ...persisted, hasDoneNotification: false })
+      persistedMap.value = nextPersisted
+    }
+    const runtime = runtimeMap.value.get(tabId)
+    if (runtime?.hasDoneNotification) {
+      const nextRuntime = new Map(runtimeMap.value)
+      nextRuntime.set(tabId, { ...runtime, hasDoneNotification: false })
+      runtimeMap.value = nextRuntime
+    }
+  }
+
   // ── Explicit tab deletion ──
   /**
    * Delete a tab. This is the ONLY way to remove a tab from the index.
@@ -306,6 +331,7 @@ export function useSessionIndex({ agentKeys, getAgentMeta, tabOrder }) {
     // Actions
     reloadIndex,
     patchRuntimeProjects,
+    clearTabDoneNotification,
     deleteProjectTab,
     clearDeletion,
     reconcileOrder,

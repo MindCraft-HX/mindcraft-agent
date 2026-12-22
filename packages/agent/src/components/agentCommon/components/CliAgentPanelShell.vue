@@ -932,8 +932,8 @@ function makeRestoredChat(c, messages) {
     effort: c.effort || providerDefaults.value.thoughtLevel || providerDefaults.value.effort || profile.effort.default || null,
     _modelExplicit: Boolean(c._modelExplicit),
     _effortExplicit: Boolean(c._effortExplicit),
-    _thinkingStart: c._thinkingStart || null,
-    // 冷启动恢复不延续 turn lock（异常退出防死锁，与 codex 同规则）
+    // 冷启动恢复不延续运行态计时或 turn lock（异常退出防幽灵运行态/死锁，仅主进程 getActiveRuns 对账点亮）
+    _thinkingStart: null,
     _awaitingDone: false,
     cliSessionId: c.cliSessionId || '', filePath: c.filePath || '',
     createdAt: c.createdAt ?? null, updatedAt: c.updatedAt ?? null, fileSize: c.fileSize ?? null,
@@ -1482,7 +1482,9 @@ function findPreferredChat(chats, preferred) {
 function switchProject(id, preferredChat = null) {
   activeProjectId.value = id
   const p = activeProject.value
+  const clearedDone = Boolean(p?.hasDoneNotification)
   if (p) p.hasDoneNotification = false
+  if (clearedDone) saveHistory()
   const preferred = findPreferredChat(p?.chats, preferredChat)
   if (preferred) {
     switchChat(preferred.id)
@@ -4186,6 +4188,7 @@ onMounted(async () => {
   } else {
     activeProjectId.value = projects.value[projects.value.length - 1]?.id || null
     const p = activeProject.value
+    if (p) p.hasDoneNotification = false
     if (p?.chats?.length) p.chats = sortChatsByRecency(p.chats)
     const latestChatId = getLatestChatId(p?.chats || [])
     if (latestChatId) switchChat(latestChatId)

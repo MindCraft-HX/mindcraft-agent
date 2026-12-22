@@ -4,7 +4,7 @@ import {
   dedupeRestoredChats,
   getChatSortTime,
 } from '../../agentCommon/composables/historyProviderAdapter.mjs'
-import { filterSubagentChats } from '../../agentCommon/utils/historyHelpers.mjs'
+import { clearStalePendingToolMessage, filterSubagentChats } from '../../agentCommon/utils/historyHelpers.mjs'
 import { buildPersistableCodebuddyChat } from '../utils/codebuddyRuntimeState.mjs'
 import { isMeaningfulLocalDraft } from '../../agentCommon/utils/localDraft.mjs'
 import { isVisibleUserMessage } from '../../agentCommon/utils/visibleUserMessages.mjs'
@@ -47,7 +47,7 @@ export function useCodebuddyHistory({
           name: project.name,
           cwd: project.cwd,
           cwdLocked: Boolean(project.cwdLocked),
-          hasDoneNotification: Boolean(project.hasDoneNotification),
+          hasDoneNotification: false,
           ...(project._lastViewedChatId ? { _lastViewedChatId: project._lastViewedChatId } : {}),
           chats: (project.chats || []).map(chat => {
             const persistable = buildPersistableCodebuddyChat(chat)
@@ -94,7 +94,10 @@ export function useCodebuddyHistory({
     normalizeMessages(messages, getCurrentMsgId, setCurrentMsgId) {
       const arr = Array.isArray(messages) ? messages : []
       const filtered = typeof filterMessage === 'function' ? filterMessage(arr) : arr
-      filtered.forEach(message => { if (message?.id > getCurrentMsgId()) setCurrentMsgId(message.id) })
+      filtered.forEach(message => {
+        if (message?.id > getCurrentMsgId()) setCurrentMsgId(message.id)
+        clearStalePendingToolMessage(message)
+      })
       filtered.forEach(message => {
         if (message?.role === 'system' && message?.compactTitle && !message?._isCompact) {
           message._isCompact = true
@@ -138,7 +141,7 @@ export function useCodebuddyHistory({
           name: project.name,
           cwd: project.cwd || '',
           cwdLocked: Boolean(project.cwdLocked),
-          hasDoneNotification: Boolean(project.hasDoneNotification),
+          hasDoneNotification: false,
           ...(project._lastViewedChatId ? { _lastViewedChatId: project._lastViewedChatId } : {}),
           chats,
         }

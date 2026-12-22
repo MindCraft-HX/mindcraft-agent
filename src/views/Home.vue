@@ -222,43 +222,68 @@
       </div>
     </div>
 
-    <div class="home-footer">
+    <div class="home-footer" data-testid="home-footer">
       <div class="footer-left"></div>
       <div class="footer-right">
-        <span class="footer-version">v{{ appVersion }}</span>
+        <span class="footer-version" data-testid="home-app-version">v{{ appVersion || '…' }}</span>
 
-        <!-- idle / not-available(非dev)：默认检查按钮 -->
+        <!-- 检查状态反馈提示（与设置页共享同一套状态机） -->
+        <span
+          v-if="updateState === 'not-available' && isDevMode"
+          class="footer-dev-mode"
+          :title="$t('settings.devModeUpdateHint')"
+          data-testid="home-update-status"
+        >{{ $t('settings.devMode') }}</span>
+        <span
+          v-else-if="updateState === 'not-available' && manualCheckFeedback === 'up-to-date'"
+          class="footer-status-ok"
+          data-testid="home-update-status"
+        >{{ homeUpToDateLabel }}</span>
+        <span
+          v-else-if="updateState === 'available'"
+          class="footer-new-version"
+          :title="releaseNotes"
+          data-testid="home-update-status"
+        >{{ $t('settings.appUpdateAvailable', { version: newVersion }) }}</span>
+        <span
+          v-else-if="updateState === 'error'"
+          class="footer-status-err"
+          :title="errorMessage || $t('settings.appUpdateFailed')"
+          data-testid="home-update-status"
+        >{{ $t('settings.appUpdateFailed') }}</span>
+
+        <!-- idle / not-available（含开发/测试构建）：始终保留检查应用更新入口 -->
         <button
-          v-if="updateState === 'idle' || (updateState === 'not-available' && !isDevMode)"
+          v-if="updateState === 'idle' || updateState === 'not-available'"
+          type="button"
           class="footer-update-btn"
+          data-testid="home-check-update-btn"
           @click="checkForUpdate"
         >
           {{ $t('settings.checkAppUpdate') }}
         </button>
 
-        <!-- not-available + dev：开发模式（无更新服务器，静默） -->
-        <span
-          v-else-if="updateState === 'not-available' && isDevMode"
-          class="footer-dev-mode"
-          :title="$t('settings.appUpToDate')"
-        >开发模式</span>
-
         <!-- checking：带 spinner 的禁用按钮 -->
         <button
           v-else-if="updateState === 'checking'"
+          type="button"
           class="footer-update-btn"
+          data-testid="home-check-update-btn"
           disabled
         >
           <span class="footer-spinner"></span>{{ $t('settings.checking') }}
         </button>
 
-        <!-- available：显示版本号 + 下载按钮 -->
-        <template v-else-if="updateState === 'available'">
-          <span class="footer-new-version" :title="releaseNotes">{{ $t('settings.appUpdateAvailable', { version: newVersion }) }}</span>
-          <button class="footer-update-btn footer-download-btn" @click="handleDownloadUpdate">
-            {{ $t('settings.downloadUpdate') }}
-          </button>
-        </template>
+        <!-- available：下载按钮 -->
+        <button
+          v-else-if="updateState === 'available'"
+          type="button"
+          class="footer-update-btn footer-download-btn"
+          data-testid="home-check-update-btn"
+          @click="handleDownloadUpdate"
+        >
+          {{ $t('settings.downloadUpdate') }}
+        </button>
 
         <!-- downloading：紧凑进度条 -->
         <div v-else-if="updateState === 'downloading'" class="footer-progress">
@@ -277,7 +302,9 @@
         <!-- downloaded：重启安装按钮 -->
         <button
           v-else-if="updateState === 'downloaded'"
+          type="button"
           class="footer-update-btn footer-install-btn"
+          data-testid="home-check-update-btn"
           @click="handleInstallUpdate"
         >
           {{ $t('settings.restartToInstall') }}
@@ -286,8 +313,10 @@
         <!-- error：可重试 -->
         <button
           v-else-if="updateState === 'error'"
+          type="button"
           class="footer-update-btn footer-error-btn"
-          :title="$t('settings.appUpdateFailed')"
+          :title="errorMessage || $t('settings.appUpdateFailed')"
+          data-testid="home-check-update-btn"
           @click="checkForUpdate"
         >
           {{ $t('common.retry') }}
@@ -299,7 +328,8 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
-import { useClaudeThemeStore } from '@mindcraft/agent'
+import { useI18n } from 'vue-i18n'
+import { useClaudeThemeStore, useAppUpdater, formatUpdateCheckTime } from '@mindcraft/agent'
 import { useHomeData, formatNumber, formatTime } from '@/components/Home/useHomeData.js'
 import { createIntentDispatcher } from '@/workbench/navigationIntent.mjs'
 import { getNavigationCoordinator } from '@/workbench/navigationCoordinatorInstance.mjs'
@@ -353,88 +383,40 @@ onMounted(async () => {
   })
 })
 
-// 版本号 + 更新检测（完整状态机，对齐 SystemSettings.vue）
-const appVersion = ref('')
-const updateState = ref('idle')         // idle | checking | available | downloading | downloaded | not-available | error
-const newVersion = ref('')
-const downloadProgress = ref(0)
-const releaseNotes = ref('')
-const isDevMode = ref(false)
-const pendingManualCheckId = ref(0)
-let _cleanupUpdateStatus = null
+const { t } = useI18n()
+
+// 版本号 + 更新检测（与 SystemSettings.vue 共用 useAppUpdater 状态机）
+const {
+  appVersion,
+  updateState,
+  newVersion,
+  downloadProgress,
+  releaseNotes,
+  isDevMode,
+  errorMessage,
+  checkedAt,
+  manualCheckFeedback,
+  start: startUpdater,
+  stop: stopUpdater,
+  checkForUpdate,
+  downloadUpdate: handleDownloadUpdate,
+  installUpdate: handleInstallUpdate,
+} = useAppUpdater()
+
+const homeUpToDateLabel = computed(() => {
+  const checkedTime = formatUpdateCheckTime(checkedAt.value)
+  if (checkedTime) return t('settings.appUpToDateCheckedAt', { time: checkedTime })
+  return t('settings.appUpToDate')
+})
 
 onMounted(() => {
-  // 监听器必须在任何异步 IPC 之前注册，
-  // 否则 getAppVersion/getAppUpdateStatus 等待主进程时用户可能点击按钮，
-  // 导致主进程发出的 app-update-status 事件丢失，按钮永远卡在"检查中…"
-  _cleanupUpdateStatus = window.electronAPI?.onAppUpdateStatus?.((data) => {
-    if (!data) return
-    applyUpdateStatus(data)
-  })
-
-  requestAnimationFrame(() => {
-    setTimeout(async () => {
-      try {
-        const v = await window.electronAPI?.getAppVersion()
-        if (v) appVersion.value = v
-      } catch (_) {}
-
-      try {
-        const status = await window.electronAPI?.getAppUpdateStatus()
-        applyUpdateStatus(status, { fromSnapshot: true })
-      } catch (_) {}
-    }, 0)
-  })
+  // 监听器必须在任何异步 IPC 之前同步注册
+  startUpdater()
 })
 
 onUnmounted(() => {
-  if (typeof _cleanupUpdateStatus === 'function') _cleanupUpdateStatus()
+  stopUpdater()
 })
-
-function checkForUpdate() {
-  if (!window.electronAPI?.checkForUpdates) return
-  updateState.value = 'checking'
-  window.electronAPI.checkForUpdates().then((result) => {
-    pendingManualCheckId.value = Number(result?.checkId || 0)
-  }).catch(() => {
-    pendingManualCheckId.value = 0
-    updateState.value = 'error'
-  })
-}
-
-function applyUpdateStatus(data, options = {}) {
-  const nextState = data.error ? 'error' : (data.state || 'idle')
-  const fromSnapshot = Boolean(options.fromSnapshot)
-  const checkId = Number(data.checkId || 0)
-
-  if (nextState === 'checking' && checkId > 0) {
-    pendingManualCheckId.value = checkId
-  }
-  // 忽略旧的检查结果（比当前手动检查 ID 小的非快照事件）
-  if (!fromSnapshot && pendingManualCheckId.value > 0 && checkId > 0 && checkId < pendingManualCheckId.value) {
-    return
-  }
-
-  updateState.value = nextState
-  if (checkId > 0 && checkId === pendingManualCheckId.value && nextState !== 'checking') {
-    pendingManualCheckId.value = 0
-  }
-  if (data.version !== undefined) newVersion.value = data.version || ''
-  if (data.progress != null) downloadProgress.value = data.progress
-  if (data.releaseNotes !== undefined) releaseNotes.value = data.releaseNotes || ''
-  if (data.dev != null) isDevMode.value = Boolean(data.dev)
-}
-
-async function handleDownloadUpdate() {
-  const result = await window.electronAPI?.downloadUpdate?.()
-  if (!result?.success) {
-    updateState.value = 'error'
-  }
-}
-
-function handleInstallUpdate() {
-  window.electronAPI?.installUpdate?.()
-}
 
 function openChat(chat) {
   // typed intent 携带 sessionId，由 ChatView 从路由 query 消费并切换内部会话
@@ -462,9 +444,12 @@ function dirPath(filePath) {
 
 <style lang="scss" scoped>
 .home-page {
+  flex: 1;
+  min-height: 0;
   height: 100%;
+  box-sizing: border-box;
   overflow-y: auto;
-  padding: 28px 32px;
+  padding: 22px 32px 16px;
   background: var(--cc-bg-secondary, #1e1e1e);
   display: flex;
   flex-direction: column;
@@ -472,7 +457,8 @@ function dirPath(filePath) {
 
 /* ===== Hero ===== */
 .home-hero {
-  margin-bottom: 20px;
+  margin-bottom: 16px;
+  flex-shrink: 0;
 }
 
 .hero-title {
@@ -486,10 +472,10 @@ function dirPath(filePath) {
 .home-cards {
   display: flex;
   gap: 14px;
-  margin-bottom: 20px;
-  min-height: 280px;
-  height: calc(100vh - 360px);
-  max-height: 360px;
+  margin-bottom: 16px;
+  min-height: 240px;
+  height: clamp(240px, calc(100vh - 430px), 340px);
+  flex-shrink: 0;
 }
 
 .home-card {
@@ -764,6 +750,7 @@ function dirPath(filePath) {
   border: 1px solid var(--cc-border, #2a2a2a);
   background: var(--cc-bg, #1a1a1a);
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .stats-header {
@@ -888,7 +875,7 @@ function dirPath(filePath) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 20px;
+  padding: 12px 4px 0;
   border-top: 1px solid var(--cc-border, rgba(255,255,255,0.06));
   margin-top: auto;
   flex-shrink: 0;
@@ -929,9 +916,21 @@ function dirPath(filePath) {
 .home-footer .footer-dev-mode {
   font-size: 10px;
   color: var(--cc-text-dim, #666);
-  opacity: 0.5;
+  opacity: 0.72;
   cursor: default;
   user-select: none;
+}
+
+.home-footer .footer-status-ok {
+  font-size: 11px;
+  color: var(--cc-success, #4caf50);
+  white-space: nowrap;
+}
+
+.home-footer .footer-status-err {
+  font-size: 11px;
+  color: var(--cc-error, #f56c6c);
+  white-space: nowrap;
 }
 
 /* 检查中 spinner */

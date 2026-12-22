@@ -4,7 +4,7 @@ import {
   dedupeRestoredChats,
   getChatSortTime,
 } from '../../agentCommon/composables/historyProviderAdapter.mjs'
-import { filterSubagentChats } from '../../agentCommon/utils/historyHelpers.mjs'
+import { clearStalePendingToolMessage, filterSubagentChats } from '../../agentCommon/utils/historyHelpers.mjs'
 import { isMeaningfulLocalDraft } from '../../agentCommon/utils/localDraft.mjs'
 import { buildPersistableAntigravityChat } from '../utils/runtimeState.mjs'
 
@@ -24,7 +24,7 @@ export function useAntigravityHistory({
         projects: currentProjects.map(project => ({
           id: project.id, name: project.name, cwd: project.cwd,
           cwdLocked: Boolean(project.cwdLocked),
-          hasDoneNotification: Boolean(project.hasDoneNotification),
+          hasDoneNotification: false,
           ...(project._lastViewedChatId ? { _lastViewedChatId: project._lastViewedChatId } : {}),
           chats: (project.chats || []).map(chat => {
             const persisted = buildPersistableAntigravityChat(chat)
@@ -57,11 +57,7 @@ export function useAntigravityHistory({
       const filtered = typeof filterMessage === 'function' ? filterMessage(messages || []) : (messages || [])
       for (const message of filtered) {
         if (message?.id > getCurrentMsgId()) setCurrentMsgId(message.id)
-        if (message?.role === 'tool' && message.status === 'pending') {
-          message.status = 'error'
-          message.requestId = ''
-          message.permissionOptions = []
-        }
+        clearStalePendingToolMessage(message)
         if (message?.role === 'tool' && String(message?.toolName || '').toLowerCase() === 'thinking') {
           message.expanded = false
         }
@@ -94,7 +90,7 @@ export function useAntigravityHistory({
         return {
           id: project.id, name: project.name, cwd: project.cwd,
           cwdLocked: Boolean(project.cwdLocked),
-          hasDoneNotification: Boolean(project.hasDoneNotification),
+          hasDoneNotification: false,
           ...(project._lastViewedChatId ? { _lastViewedChatId: project._lastViewedChatId } : {}),
           chats,
         }

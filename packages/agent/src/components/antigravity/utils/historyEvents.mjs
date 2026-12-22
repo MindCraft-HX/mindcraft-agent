@@ -1,4 +1,5 @@
 import { buildFunctionCallToolState } from '../../agentCommon/utils/functionCallToolPreview.mjs'
+import { stripSystemContextTags } from '../../agentCommon/utils/helpers.js'
 import { isInlineCollapsibleTaskTool } from '../../agentCommon/utils/taskPanelState.mjs'
 import {
   attachTurnTokensToLastRenderableMessage,
@@ -136,7 +137,7 @@ export function antigravityEventsToMessages(events, { nextMsgId, toolMatchers = 
       continue
     }
     if (event?.type === 'system' && event?.subtype === 'notice') {
-      const text = eventText(event)
+      const text = stripSystemContextTags(eventText(event))
       if (text) messages.push({ id: nextMsgId(), role: 'system', text: `⚠️ ${text}` })
       continue
     }

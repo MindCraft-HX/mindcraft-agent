@@ -11,7 +11,10 @@ const {
   readAntigravityHistorySync,
   transcriptRowsToEvents,
   filterAcpSessionsByCwd,
+  cleanUserText,
+  cleanSystemText,
 } = require('../packages/agent/electron/antigravity/historyReader')
+const { stripSystemContextTags } = require('../packages/agent/shared/systemContextTags.cjs')
 
 const fixture = path.join(__dirname, 'fixtures', 'antigravity', 'transcript-full.jsonl')
 
@@ -29,8 +32,99 @@ test('history: official transcript maps all four row types, strips wrappers and 
   assert.ok(tool.item.aggregated_output.startsWith('Showing lines'))
   assert.ok(!tool.item.aggregated_output.includes('Created At:'))
   assert.ok(events.some(event => event.type === 'assistant' && event.message.content[0].text === 'first line: antigravity tool demo'))
-  assert.ok(events.some(event => event.type === 'system' && event.subtype === 'notice'))
+  assert.equal(
+    events.some(event => event.type === 'system' && event.subtype === 'notice'),
+    false,
+    'internal AGY <SYSTEM_MESSAGE> rows must be stripped instead of leaking as system warning cards',
+  )
   assert.ok(events.every(event => event._historyReplay === true && event._historySource === 'transcript_full'))
+})
+
+test('history: stripSystemContextTags and historyReader suppress real AGY <SYSTEM_MESSAGE> blocks without harming user text', () => {
+  const taskCompletionRaw = [
+    'The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.',
+    '',
+    '<SYSTEM_MESSAGE>',
+    '[Message] timestamp=2026-12-22T14:49:19Z sender=f406ac95-8556-429c-a8f8-5123899a2c23/task-1012 priority=MESSAGE_PRIORITY_HIGH content=Task id "f406ac95-8556-429c-a8f8-5123899a2c23/task-1012" finished with result:',
+    'Duration: 1m6s',
+    'Command exited with code 0.',
+    'Log: file:///C:/Users/hanso/.gemini/antigravity-cli/brain/f406ac95-8556-429c-a8f8-5123899a2c23/.system_generated/tasks/task-1012.log',
+    '</SYSTEM_MESSAGE>',
+  ].join('\n')
+
+  const serverRestartRaw = [
+    'The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.',
+    '',
+    '<SYSTEM_MESSAGE>',
+    '[Message] timestamp=2026-12-22T14:52:44Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to server restart. If you want a subagent to continue working, it needs to be revived by sending it a new message.',
+    '</SYSTEM_MESSAGE>',
+  ].join('\n')
+
+  const multiConsecutiveBlocks = [
+    'The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.',
+    '',
+    '<SYSTEM_MESSAGE>',
+    '[Message] sender=system content=[Notice] Server restart.',
+    '</SYSTEM_MESSAGE>',
+    '',
+    '<SYSTEM_MESSAGE>',
+    '[Message] sender=conv/task-298 content=Command exited with code 0.',
+    '</SYSTEM_MESSAGE>',
+  ].join('\n')
+
+  // 1. Direct stripSystemContextTags checks
+  assert.equal(stripSystemContextTags(taskCompletionRaw), '')
+  assert.equal(stripSystemContextTags(serverRestartRaw), '')
+  assert.equal(stripSystemContextTags(`${serverRestartRaw}\n\n${taskCompletionRaw}`), '')
+  assert.equal(stripSystemContextTags(multiConsecutiveBlocks), '')
+  assert.equal(stripSystemContextTags(`请继续检查发布结果\n\n${taskCompletionRaw}`), '请继续检查发布结果')
+  assert.equal(stripSystemContextTags(`${serverRestartRaw}\n\n请继续检查发布结果`), '请继续检查发布结果')
+  assert.equal(
+    stripSystemContextTags('请帮我修复 <SYSTEM_MESSAGE> 警告块在重启后露出的问题'),
+    '请帮我修复 <SYSTEM_MESSAGE> 警告块在重启后露出的问题',
+  )
+  // Selective tag mode must not touch SYSTEM_MESSAGE when not selected
+  assert.equal(
+    stripSystemContextTags(taskCompletionRaw, { tags: ['model_switch'] }),
+    taskCompletionRaw,
+  )
+
+  // 2. cleanSystemText / cleanUserText checks
+  assert.equal(cleanSystemText(taskCompletionRaw), '')
+  assert.equal(cleanSystemText(serverRestartRaw), '')
+  assert.equal(cleanSystemText('Plain runtime notice without XML wrapper'), 'Plain runtime notice without XML wrapper')
+
+  assert.equal(
+    cleanUserText(`<USER_REQUEST>\n帮我查一下 <SYSTEM_MESSAGE> 的日志\n</USER_REQUEST>\n\n${taskCompletionRaw}`),
+    '帮我查一下 <SYSTEM_MESSAGE> 的日志',
+  )
+  assert.equal(cleanUserText(taskCompletionRaw), '')
+  assert.equal(cleanUserText(`<USER_REQUEST>   </USER_REQUEST>\n${serverRestartRaw}`), '')
+  assert.equal(cleanUserText(`${serverRestartRaw}\n真实用户输入`), '真实用户输入')
+
+  // 3. Full transcriptRowsToEvents replay checks
+  const events = transcriptRowsToEvents([
+    { step_index: 1, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content: serverRestartRaw },
+    { step_index: 2, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content: taskCompletionRaw },
+    { step_index: 3, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content: `${serverRestartRaw}\n\n${taskCompletionRaw}` },
+    { step_index: 4, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: taskCompletionRaw },
+    {
+      step_index: 5,
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      status: 'DONE',
+      content: `${serverRestartRaw}\n<USER_REQUEST>\n重启后帮我排查 <SYSTEM_MESSAGE> 泄漏\n</USER_REQUEST>\n${taskCompletionRaw}`,
+    },
+    { step_index: 6, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: '已定位并修复。' },
+  ])
+
+  assert.equal(events.length, 2)
+  assert.equal(events[0].type, 'user')
+  assert.equal(events[0].message.content[0].text, '重启后帮我排查 <SYSTEM_MESSAGE> 泄漏')
+  assert.equal(events[1].type, 'assistant')
+  assert.equal(events[1].message.content[0].text, '已定位并修复。')
+  assert.equal(events.some(e => e.type === 'system'), false)
+  assert.equal(JSON.stringify(events).includes('not actually sent by the user'), false)
 })
 
 test('history: media is restored only from the session user_uploaded directory', () => {

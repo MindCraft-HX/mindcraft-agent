@@ -343,7 +343,7 @@ test('CodeHub loader is profile-scoped and does not use Codex legacy candidates'
   }
 })
 
-test('extractTabsFromPanelState reads hasDoneNotification from project', () => {
+test('extractTabsFromPanelState resets transient hasDoneNotification to false on cold start', () => {
   const panelState = {
     projects: [
       { id: 'p1', name: 'done-repo', cwd: '/tmp/done', hasDoneNotification: true },
@@ -355,7 +355,7 @@ test('extractTabsFromPanelState reads hasDoneNotification from project', () => {
   const tabs = extractTabsFromPanelState(panelState, 'codex', new Map(), [])
 
   assert.equal(tabs.length, 3)
-  assert.equal(tabs.find(t => t.id === 'codex:p1').hasDoneNotification, true)
+  assert.equal(tabs.find(t => t.id === 'codex:p1').hasDoneNotification, false)
   assert.equal(tabs.find(t => t.id === 'codex:p2').hasDoneNotification, false)
   assert.equal(tabs.find(t => t.id === 'codex:p3').hasDoneNotification, false) // missing = false
 })
@@ -400,7 +400,7 @@ test('codebuddy panel-state 提取 tabs：结构与 claude/codex 同构', () => 
   assert.equal(tab.cwd, 'D:/proj-cb')
   assert.equal(tab.cwdLocked, true)
   assert.equal(tab.updatedAt, 1700000030000, 'registry 补充取 max（chat 最新 1700000020000 < registry 1700000030000）')
-  assert.equal(tab.hasDoneNotification, true)
+  assert.equal(tab.hasDoneNotification, false, '冷启动索引不延续旧 hasDoneNotification')
   assert.equal(tab.source, 'panel-state')
 })
 

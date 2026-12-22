@@ -164,7 +164,7 @@ describe('useCodebuddyHistory（真实 import）', () => {
     assert.equal(idle.messages.length, 2)
     assert.equal(idle._awaitingDone, false)
     assert.deepEqual(running.messages, [], '运行中的会话流式消息不落盘（与 codex 一致）')
-    assert.equal(running._awaitingDone, true)
+    assert.equal(running._awaitingDone, false, '瞬态飞行锁不跨重启落盘')
     assert.equal(JSON.stringify(payload).includes('_codebuddyRuntimeState'), false)
   })
 

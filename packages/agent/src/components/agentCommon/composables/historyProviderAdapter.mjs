@@ -19,7 +19,11 @@
  *   }
  */
 
-import { createSaveCooldownGuard, filterSubagentChats } from '../utils/historyHelpers.mjs'
+import {
+  clearStalePendingToolMessage,
+  createSaveCooldownGuard,
+  filterSubagentChats,
+} from '../utils/historyHelpers.mjs'
 
 /**
  * Create a history adapter from provider serialization strategies and IPC hooks.
@@ -166,7 +170,8 @@ export function createClaudeHistoryAdapter({
         projects: projects.map(p => ({
           id: p.id, name: p.name, cwd: p.cwd,
           cwdLocked: Boolean(p.cwdLocked),
-          hasDoneNotification: Boolean(p.hasDoneNotification),
+          // 瞬态完成提醒不跨重启落盘（避免旧状态复活绿点与侧边栏误提示）
+          hasDoneNotification: false,
           // beta.38：上次查看会话跨重启持久化（保存侧此前被白名单剥掉，
           // 恢复侧 applyProjects 一直读不到，装包/重启必回到第一个）
           ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}),
@@ -210,6 +215,7 @@ export function createClaudeHistoryAdapter({
 
       restored.forEach(m => {
         if (m?.id > getMsgId()) setMsgId(m.id)
+        clearStalePendingToolMessage(m)
         if (m?.role === 'tool' && String(m.toolName || '').toLowerCase() === 'thinking') m.expanded = false
         if (m?.role === 'tool' && (String(m.toolName || '').toLowerCase() === 'read' || String(m.toolName || '').toLowerCase() === 'readfile')) m.expanded = false
         if (m?.role === 'system' && (m.compactTitle || m.compactSummary) && !m._isCompact) {
@@ -249,7 +255,7 @@ export function createClaudeHistoryAdapter({
 
         return {
           id: p.id, name: p.name, cwd: p.cwd || '',
-          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: Boolean(p.hasDoneNotification),
+          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: false,
           // beta.38：上次查看会话跨重启持久化（装新包/重启后切换项目不再回到
           // 第一个；此前运行时字段恢复时被剥，用户每次装包测试必失败）
           ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}),
@@ -302,7 +308,7 @@ export function createCodexHistoryAdapter({
         lastCwd,
         projects: projects.map(p => ({
           id: p.id, name: p.name, cwd: p.cwd,
-          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: Boolean(p.hasDoneNotification),
+          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: false,
           ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}), // beta.38 跨重启持久化
           additionalDirectories: p.additionalDirectories || [],
           chats: (p.chats || []).map(c => {
@@ -334,7 +340,10 @@ export function createCodexHistoryAdapter({
     normalizeMessages(messages, getMsgId, setMsgId) {
       const arr = Array.isArray(messages) ? messages : []
       const filtered = typeof filterMessage === 'function' ? filterMessage(arr) : arr
-      filtered.forEach(m => { if (m?.id > getMsgId()) setMsgId(m.id) })
+      filtered.forEach(m => {
+        if (m?.id > getMsgId()) setMsgId(m.id)
+        clearStalePendingToolMessage(m)
+      })
       filtered.forEach(m => {
         if (m?.role === 'system' && m?.compactTitle && !m?._isCompact) {
           m._isCompact = true
@@ -368,7 +377,7 @@ export function createCodexHistoryAdapter({
 
         return {
           id: p.id, name: p.name, cwd: p.cwd || '',
-          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: Boolean(p.hasDoneNotification),
+          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: false,
           ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}), // beta.38 跨重启持久化
           additionalDirectories: p.additionalDirectories || [],
           chats,
@@ -441,7 +450,7 @@ export function createCodebuddyHistoryAdapter({
         lastCwd,
         projects: projects.map(p => ({
           id: p.id, name: p.name, cwd: p.cwd,
-          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: Boolean(p.hasDoneNotification),
+          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: false,
           ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}),
           chats: (p.chats || []).map(c => {
             const persistable = buildPersistableChat(c)
@@ -471,7 +480,10 @@ export function createCodebuddyHistoryAdapter({
     normalizeMessages(messages, getMsgId, setMsgId) {
       const arr = Array.isArray(messages) ? messages : []
       const filtered = typeof filterMessage === 'function' ? filterMessage(arr) : arr
-      filtered.forEach(m => { if (m?.id > getMsgId()) setMsgId(m.id) })
+      filtered.forEach(m => {
+        if (m?.id > getMsgId()) setMsgId(m.id)
+        clearStalePendingToolMessage(m)
+      })
       filtered.forEach(m => {
         if (m?.role === 'system' && m?.compactTitle && !m?._isCompact) {
           m._isCompact = true
@@ -505,7 +517,7 @@ export function createCodebuddyHistoryAdapter({
 
         return {
           id: p.id, name: p.name, cwd: p.cwd || '',
-          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: Boolean(p.hasDoneNotification),
+          cwdLocked: Boolean(p.cwdLocked), hasDoneNotification: false,
           ...(p._lastViewedChatId ? { _lastViewedChatId: p._lastViewedChatId } : {}),
           chats,
         }

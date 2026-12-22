@@ -573,8 +573,9 @@ export function createSessionLifecycle({ runtimeField }) {
     delete c._restoredFromPanelState
     delete c._chunk
     delete c._messagesLoaded
-    c._thinkingStart = c.filePath ? null : (c._thinkingStart || null)
-    c._awaitingDone = c.filePath ? false : Boolean(c._awaitingDone)
+    // 冷启动运行态铁律：瞬态运行/计时/飞行锁永不跨进程落盘（无论是否已绑定 filePath）
+    c._thinkingStart = null
+    c._awaitingDone = false
     c._resumeClaimed = Boolean(c._resumeClaimed)
     c.thinking = false
     c.currentAssistantId = null
