@@ -3,7 +3,7 @@
   "productName": "MindCraft-Agent",
   "copyright": "Copyright © 2025 GENITOP",
   "releaseInfo": {
-    "releaseNotesFile": "release/release-1.4.8.md"
+    "releaseNotesFile": "release/release-1.5.0.md"
   },
   "extraMetadata": {
     "mode": "production",
