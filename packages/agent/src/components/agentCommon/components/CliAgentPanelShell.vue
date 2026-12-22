@@ -4492,10 +4492,11 @@ onUnmounted(() => {
 /* 占位态（未配置 / 登录后可选 / 加载中… / 加载失败 / 请选择）：文字弱化但保持可读 */
 .cli-toolbar .mode-select.placeholder { color: var(--cc-text-dim); }
 .cli-toolbar .mode-select.placeholder:disabled { opacity: 0.75; }
-/* 模型按钮 / 运行模式按钮 / 会话选项按钮（非原生 select） */
+/* 模型按钮 / 运行模式按钮 / 会话选项按钮 / 额度按钮（非原生 select） */
 .cli-toolbar .cli-model-btn,
 .cli-toolbar .run-mode-btn,
-.cli-toolbar .session-options-btn {
+.cli-toolbar .session-options-btn,
+.cli-toolbar .quota-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -4520,6 +4521,24 @@ onUnmounted(() => {
   border-color: var(--cc-border-strong);
   background-color: var(--cc-bg-tertiary);
   color: var(--cc-text-secondary);
+}
+/* 额度按钮是紧凑次级胶囊：与会话选项同级，按内容收紧宽度 */
+.cli-toolbar .quota-btn {
+  min-width: 0;
+  max-width: 120px;
+  border-color: var(--cc-border);
+  background-color: transparent;
+  color: var(--cc-text-muted);
+}
+.cli-toolbar .quota-btn:hover:not(:disabled) {
+  border-color: var(--cc-border-strong);
+  background-color: var(--cc-bg-tertiary);
+  color: var(--cc-text-secondary);
+}
+.cli-toolbar .quota-btn.open:not(:disabled) {
+  border-color: var(--cc-primary);
+  color: var(--cc-text);
+  background-color: color-mix(in srgb, var(--cc-primary) 12%, var(--cc-bg-secondary));
 }
 .cli-toolbar .toolbar-pill-icon { width: 14px; height: 14px; flex-shrink: 0; opacity: 0.8; }
 .cli-toolbar .toolbar-pill-caret { flex-shrink: 0; margin-left: auto; opacity: 0.65; transition: transform 0.12s; }
@@ -4647,7 +4666,8 @@ onUnmounted(() => {
   }
   .cli-toolbar .toolbar-right .cli-model-btn,
   .cli-toolbar .toolbar-right .run-mode-btn,
-  .cli-toolbar .toolbar-right .session-options-btn {
+  .cli-toolbar .toolbar-right .session-options-btn,
+  .cli-toolbar .toolbar-right .quota-btn {
     min-width: 0;
     max-width: 100%;
     padding: 0 6px;
