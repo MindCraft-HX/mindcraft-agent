@@ -23,7 +23,12 @@ const {
 } = require('./antigravity/environment')
 const { getAntigravityCapabilities, probeAntigravityLoginStatus, logoutAntigravity } = require('./antigravity/cliCapabilities')
 const { checkAntigravityReadiness, clearAntigravityEndpointCache } = require('./antigravity/readiness')
-const { AntigravityTransportManager, publicTransportError, buildAntigravityAcpEnv } = require('./antigravity/acpTransport')
+const {
+  AntigravityTransportManager,
+  antigravityConfigFingerprint,
+  publicTransportError,
+  buildAntigravityAcpEnv,
+} = require('./antigravity/acpTransport')
 const { createCliExecutor } = require('./shared/cliExecutor')
 const { createAcpSessionTransformer, permissionRequestToEvent } = require('./antigravity/acpSessionTransform')
 const {
@@ -56,6 +61,7 @@ const { createAntigravityLoginHost } = require('./antigravity/loginHost')
 const { createAntigravityAuthWindowOpener } = require('./antigravity/authWindow')
 const { omitEnvironmentKeys } = require('./shared/envCredentials')
 const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer')
+const { warmMcpNodeRunner } = require('./orchestratorBridge/nodeRunner')
 const {
   buildAntigravityOrchestratorMcpServers,
   orchestrationAllowsWrite,
@@ -68,6 +74,10 @@ const RUN_FINALIZE_LIMIT_MS = 2500
 // 与 Claude 交互式权限请求同等待时长：此前 30 秒无人应答会自动拒绝，
 // 用户稍慢阅读权限卡就被误判成“自动失败”。超时仍安全拒绝，不扩大默认权限。
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000
+const DEFAULT_STREAM_BATCH_INTERVAL_MS = 45
+const LOG_AUTO_TRUNCATE_THRESHOLD_BYTES = 8 * 1024 * 1024
+const LOG_AUTO_TRUNCATE_MAX_BYTES = 2 * 1024 * 1024
+const LOG_AUTO_TRUNCATE_MAX_EVENTS = 400
 
 function readOrchestrationEnabled() {
   try { return require('./settingsFacade').getOrchestrationEnabled() } catch (_) { return true }
@@ -186,7 +196,10 @@ function permissionOption(request, allow) {
 
 function createAntigravityAgent({
   runtimeConfig = defaultAntigravityRuntimeConfig,
-  manager = new AntigravityTransportManager(),
+  manager: providedManager = null,
+  idleTtlMs,
+  maxIdleTransports,
+  streamBatchIntervalMs = DEFAULT_STREAM_BATCH_INTERVAL_MS,
   getFullEnvImpl = getFullEnv,
   findExecutable = findGlobalAntigravityPathAsync,
   getCapabilities = getAntigravityCapabilities,
@@ -217,11 +230,23 @@ function createAntigravityAgent({
   const pendingPermissions = new Map()
   const replayFingerprints = new Map()
   const logs = new Map()
+  const sessionActivityMs = new Map()
+  const manager = providedManager || new AntigravityTransportManager({ idleTtlMs, maxIdleTransports })
+  if (manager && typeof manager === 'object' && 'externalIsBusy' in manager && !manager.externalIsBusy) {
+    manager.externalIsBusy = (chatKey) => {
+      const r = runs.get(chatKey)
+      if (r && !r.streamClosed) return true
+      for (const pending of pendingPermissions.values()) {
+        if (pending.run?.chatKey === chatKey) return true
+      }
+      return false
+    }
+  }
 
   const READINESS_CACHE_TTL_MS = 30000
   const READINESS_CACHE_MAX = 16
   const READINESS_DEDUP_TIMEOUT_MS = 15000
-  const SCAN_CACHE_TTL_MS = 5000
+  const SCAN_CACHE_TTL_MS = 20000
   const SCAN_CACHE_MAX = 32
   const SCAN_DEDUP_TIMEOUT_MS = 30000
   const readinessCache = new Map()
@@ -378,7 +403,8 @@ function createAntigravityAgent({
 
   async function ensureOrchestratorBridge() {
     if (!orchestratorBridgePromise) {
-      orchestratorBridgePromise = Promise.resolve().then(() => {
+      orchestratorBridgePromise = Promise.resolve().then(async () => {
+        await warmMcpNodeRunner().catch(() => '')
         const orchestrator = require('./shared/orchestrator')
         return orchestratorBridgeFactory({
           dispatch: orchestrator.dispatchOrchestratorTool,
@@ -426,9 +452,31 @@ function createAntigravityAgent({
   }
 
   function appendLog(chatKey, event) {
-    if (event?._historyReplay) return
-    const task = conversationLog(chatKey).append({ ...event, loggedAt: new Date().toISOString() })
+    if (!event || event._historyReplay) return
+    // Skip high-frequency streaming intermediates to prevent JSONL write amplification:
+    // - item.updated (reasoning / tool partial deltas; item.started / item.completed retain state)
+    // - un-aggregated assistant token chunks (a single aggregated assistant entry is logged per segment)
+    // - repeated capabilities snapshots
+    if (event.type === 'item.updated') return
+    if (event.type === 'assistant' && !event._aggregated) return
+    if (event.type === 'system' && event.subtype === 'capabilities') return
+    const { _aggregated, ...cleanEvent } = event
+    const task = conversationLog(chatKey).append({ ...cleanEvent, loggedAt: new Date().toISOString() })
     task?.catch?.(() => {})
+  }
+
+  function maybeTruncateConversationLogAsync(chatKey) {
+    const log = logs.get(chatKey)
+    if (!log?.filePath || typeof log.truncate !== 'function') return
+    void fs.promises.stat(log.filePath).then((st) => {
+      if (st && st.size > LOG_AUTO_TRUNCATE_THRESHOLD_BYTES) {
+        return log.truncate({
+          maxEvents: LOG_AUTO_TRUNCATE_MAX_EVENTS,
+          maxBytes: LOG_AUTO_TRUNCATE_MAX_BYTES,
+        })
+      }
+      return null
+    }).catch(() => {})
   }
 
   function listActiveRuns() {
@@ -464,9 +512,119 @@ function createAntigravityAgent({
     return Boolean(cliId && lockedTitles.has(`antigravity-session-${cliId}`))
   }
 
-  function emitMessage(run, msg) {
+  function extractAssistantMessageText(msg) {
+    return (Array.isArray(msg?.message?.content) ? msg.message.content : [])
+      .filter(block => block?.type === 'text')
+      .map(block => String(block.text || ''))
+      .join('')
+  }
+
+  function flushPendingMessages(run) {
+    if (!run) return
+    if (run.pendingBatchTimer) {
+      clearTimeout(run.pendingBatchTimer)
+      run.pendingBatchTimer = null
+    }
+    if (!run.pendingBatchQueue?.length) return
+    const batch = run.pendingBatchQueue.splice(0)
+    run.pendingItemIndexById?.clear()
     if (runs.get(run.chatKey) !== run || run.streamClosed) return
-    if (msg?.type === 'system' && msg?.subtype === 'session_info' && isRunTitleLocked(run)) return
+    for (const entry of batch) {
+      safeSend(run.event?.sender, ANTIGRAVITY_CHANNELS.AGENT_MESSAGE, {
+        sessionId: run.chatKey,
+        msg: entry.payload,
+      })
+    }
+  }
+
+  function flushLoggedAssistant(run) {
+    if (!run || !run.logAssistantText) return
+    const text = run.logAssistantText
+    const messageId = run.logAssistantMessageId || ''
+    run.logAssistantText = ''
+    run.logAssistantMessageId = ''
+    appendLog(run.chatKey, {
+      type: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'text', text }] },
+      ...(messageId ? { _messageId: messageId } : {}),
+      _runId: run.runId,
+      _aggregated: true,
+    })
+  }
+
+  function schedulePendingFlush(run) {
+    if (streamBatchIntervalMs <= 0) {
+      flushPendingMessages(run)
+      return
+    }
+    if (run.pendingBatchTimer) return
+    run.pendingBatchTimer = setTimeout(() => {
+      flushPendingMessages(run)
+    }, streamBatchIntervalMs)
+  }
+
+  function emitMessage(run, msg) {
+    if (!msg || msg._historyReplay) return
+    if (runs.get(run.chatKey) !== run || run.streamClosed) return
+    if (msg.type === 'system' && msg.subtype === 'session_info' && isRunTitleLocked(run)) return
+
+    if (msg.type === 'assistant') {
+      const deltaText = extractAssistantMessageText(msg)
+      if (deltaText) {
+        run.logAssistantText = (run.logAssistantText || '') + deltaText
+        if (msg._messageId && !run.logAssistantMessageId) run.logAssistantMessageId = msg._messageId
+      }
+      const queue = run.pendingBatchQueue
+      const last = queue.length > 0 ? queue[queue.length - 1] : null
+      if (last && last.kind === 'assistant') {
+        last.text += deltaText
+        last.payload = {
+          ...last.payload,
+          ...(msg._messageId ? { _messageId: msg._messageId } : {}),
+          message: {
+            ...(last.payload.message || {}),
+            role: 'assistant',
+            content: [{ type: 'text', text: last.text }],
+          },
+        }
+      } else {
+        queue.push({
+          kind: 'assistant',
+          text: deltaText,
+          payload: {
+            ...msg,
+            _runId: run.runId,
+            message: {
+              ...(msg.message || {}),
+              role: 'assistant',
+              content: [{ type: 'text', text: deltaText }],
+            },
+          },
+        })
+      }
+      schedulePendingFlush(run)
+      return
+    }
+
+    if (msg.type === 'item.updated') {
+      const itemId = String(msg.item?.call_id || msg.item?.id || '')
+      const payload = { ...msg, _runId: run.runId }
+      if (itemId && run.pendingItemIndexById.has(itemId)) {
+        const idx = run.pendingItemIndexById.get(itemId)
+        run.pendingBatchQueue[idx].payload = payload
+      } else {
+        const idx = run.pendingBatchQueue.length
+        run.pendingBatchQueue.push({ kind: 'item.updated', itemId, payload })
+        if (itemId) run.pendingItemIndexById.set(itemId, idx)
+      }
+      schedulePendingFlush(run)
+      return
+    }
+
+    // Boundary events (item.started, item.completed, turn.completed, system, user, etc.)
+    // must synchronously flush queued streaming frames first to guarantee strict ordering.
+    flushPendingMessages(run)
+    flushLoggedAssistant(run)
     const payload = { ...msg, _runId: run.runId }
     safeSend(run.event?.sender, ANTIGRAVITY_CHANNELS.AGENT_MESSAGE, { sessionId: run.chatKey, msg: payload })
     appendLog(run.chatKey, payload)
@@ -522,6 +680,10 @@ function createAntigravityAgent({
 
   function emitMetrics(run, sample, meta = {}) {
     if (meta.replay || runs.get(run.chatKey) !== run || run.streamClosed) return
+    if (meta.scope === 'turn-final') {
+      flushPendingMessages(run)
+      flushLoggedAssistant(run)
+    }
     const effectiveModel = sample?.model || run.model || ''
     const fallbackContextSize = (
       sample?.contextSize === undefined
@@ -561,6 +723,7 @@ function createAntigravityAgent({
       try { request.cancel() } catch (_) {}
       return undefined
     }
+    flushPendingMessages(run)
     const policy = run.permissionPolicy
     // host-auto 也不改变 worker 防递归：隐藏写编排工具仍 fail-closed，不能借 allow policy 执行。
     const orchestratorPermission = identifyOrchestratorMcpPermission(request)
@@ -685,6 +848,8 @@ function createAntigravityAgent({
   async function finalizeRun(run, reason) {
     if (run.finalizing || run.finalized) return
     run.finalizing = true
+    flushPendingMessages(run)
+    flushLoggedAssistant(run)
     if (run.onSessionUpdate) run.transport?.removeListener('sessionUpdate', run.onSessionUpdate)
     if (run.onResumeFallback) run.transport?.removeListener('resumeFallback', run.onResumeFallback)
     cancelRunPermissions(run)
@@ -693,14 +858,18 @@ function createAntigravityAgent({
     }
     // 旧 finalizer 在 await 后必须重新核对 ownership；替换后的 run 不由它收尾或推送。
     if (runs.get(run.chatKey) !== run) return
+    flushPendingMessages(run)
+    flushLoggedAssistant(run)
     run.finalized = true
     run.finalizing = false
     run.streamClosed = true
     run.transport = null
-    invalidateScanCache(run.cwd)
+    const cliSessionId = bindings.get(run.chatKey) || run.cliSessionId || ''
+    if (cliSessionId) sessionActivityMs.set(cliSessionId, Date.now())
+    manager.setBusy?.(run.chatKey, false)
+    maybeTruncateConversationLogAsync(run.chatKey)
     if (run.doneSent) return
     run.doneSent = true
-    const cliSessionId = bindings.get(run.chatKey) || run.cliSessionId || ''
     const candidate = cliSessionId ? getAntigravityTranscriptPath(cliSessionId) : ''
     const donePayload = {
       sessionId: run.chatKey,
@@ -747,7 +916,14 @@ function createAntigravityAgent({
 
       await bindLockedSessionTitle(run)
       if (runs.get(run.chatKey) !== run) return
-      if (run.cliSessionId) run.transformer.beginReplay()
+      const previousCliSessionId = run.cliSessionId
+      const previousBoundId = bindings.get(run.chatKey) || ''
+      const willReuseLoaded = Boolean(
+        run.cliSessionId
+        && typeof transport.canReuseLoadedSession === 'function'
+        && transport.canReuseLoadedSession({ cwd: run.cwd, cliSessionId: run.cliSessionId, mcpServers }),
+      )
+      if (run.cliSessionId && !willReuseLoaded) run.transformer.beginReplay()
       const started = await transport.start({
         cwd: run.cwd,
         cliSessionId: run.cliSessionId,
@@ -759,7 +935,10 @@ function createAntigravityAgent({
       if (runs.get(run.chatKey) !== run) return
       run.cliSessionId = started.sessionId
       bindings.set(run.chatKey, started.sessionId)
-      invalidateScanCache(run.cwd)
+      sessionActivityMs.set(started.sessionId, Date.now())
+      if (!previousCliSessionId || previousCliSessionId !== started.sessionId || previousBoundId !== started.sessionId || started.fellBack) {
+        invalidateScanCache(run.cwd)
+      }
       await bindLockedSessionTitle(run)
       // 聊天回合用容忍模式：渠道或会话里记着的模型 / 思考档位 / 模式不在这次会话的可选清单里时
       //（例如 CLI 升级后清单变了），不再整轮拒绝，而是沿用会话当前值继续，并在下面给出可见提示。
@@ -907,6 +1086,11 @@ function createAntigravityAgent({
       startedAt: Date.now(),
       streamClosed: false,
       doneSent: false,
+      pendingBatchQueue: [],
+      pendingItemIndexById: new Map(),
+      pendingBatchTimer: null,
+      logAssistantText: '',
+      logAssistantMessageId: '',
       transformer: null,
       transport: null,
     }
@@ -918,6 +1102,7 @@ function createAntigravityAgent({
     replayFingerprints.set(chatKey, run.transformer.replaySeen)
     if (run.sessionName) lockedTitles.set(chatKey, run.sessionName)
     runs.set(chatKey, run)
+    manager.setBusy?.(chatKey, true)
 
     let prepared
     try {
@@ -964,13 +1149,13 @@ function createAntigravityAgent({
         || (payload.autoApprove === true || run.runMode === 'auto' ? 'allow' : 'callback')
     } catch (error) {
       if (runs.get(chatKey) === run) runs.delete(chatKey)
+      manager.setBusy?.(chatKey, false)
       return { accepted: false, reason: error.code || 'preflight_failed', error: maskSecret(error.message, '') }
     }
     if (run.abortRequested) {
       await finalizeRun(run, 'aborted')
       return { accepted: true, runId: run.runId, aborted: true }
     }
-    invalidateScanCache(run.cwd)
     executeRun(run, prepared).catch(() => {}) // executeRun 自身统一收尾；这里只防意外逃逸成未处理拒绝。
     return { accepted: true, runId: run.runId }
   }
@@ -1000,6 +1185,29 @@ function createAntigravityAgent({
     }
   }
 
+  function findReusableIdleTransport(prepared) {
+    if (!(manager?.transports instanceof Map)) return null
+    const wantedBaseFp = prepared
+      ? antigravityConfigFingerprint({ executablePath: prepared.executablePath, runtime: prepared.runtime })
+      : ''
+    for (const [chatKey, transport] of manager.transports.entries()) {
+      if (!transport || transport.closed || transport.oauthTriggered) continue
+      if (String(chatKey).startsWith('__ephemeral_')) continue
+      if (typeof transport.listSessions !== 'function') continue
+      const activeRun = runs.get(chatKey)
+      if (activeRun && !activeRun.streamClosed) continue
+      if (typeof manager.isBusy === 'function' && manager.isBusy(chatKey, transport)) continue
+      if (transport.activePrompts > 0 || (transport.pendingPermissionRequests?.size || 0) > 0) continue
+      const connected = typeof transport.isConnected === 'function'
+        ? transport.isConnected()
+        : Boolean(transport.sessionId)
+      if (!connected) continue
+      if (wantedBaseFp && transport.baseFingerprint && transport.baseFingerprint !== wantedBaseFp) continue
+      return { chatKey, transport }
+    }
+    return null
+  }
+
   // —— P3 编排 dep：复用同一份 ACP 就绪判定、transport 与 run 生命周期 ——
 
   async function fetchRawAcpSessions(cwd) {
@@ -1016,18 +1224,40 @@ function createAntigravityAgent({
       const list = await inflight
       return Array.isArray(list) ? list.map(item => ({ ...item })) : []
     }
-    const task = withEphemeralTransport(resolvedCwd, '', transport => transport.listSessions(cwd))
-      .then((list) => {
-        const normalized = Array.isArray(list) ? list.map(item => ({ ...item })) : []
-        if (scanRawCache.size >= SCAN_CACHE_MAX && !scanRawCache.has(scanKey)) {
-          scanRawCache.delete(scanRawCache.keys().next().value)
+    const task = (async () => {
+      const prepared = await prepareRuntime()
+      const reusable = findReusableIdleTransport(prepared)
+      if (reusable) {
+        try {
+          manager.touch?.(reusable.chatKey)
+          return await reusable.transport.listSessions(cwd)
+        } catch (_) {
+          // Fall back to ephemeral transport if the idle connection closed mid-call
         }
-        scanRawCache.set(scanKey, {
-          sessions: normalized,
-          expiresAt: Date.now() + SCAN_CACHE_TTL_MS,
-        })
-        return normalized
+      }
+      const key = `__ephemeral_${Date.now()}_${++ephemeralSequence}`
+      const transport = manager.acquire(key, {
+        executablePath: prepared.executablePath,
+        runtime: prepared.runtime,
+        env: getFullEnvImpl(),
       })
+      try {
+        await transport.connect(prepared.readiness)
+        return await transport.listSessions(cwd)
+      } finally {
+        await settleWithin(manager.close(key), finalizeLimitMs)
+      }
+    })().then((list) => {
+      const normalized = Array.isArray(list) ? list.map(item => ({ ...item })) : []
+      if (scanRawCache.size >= SCAN_CACHE_MAX && !scanRawCache.has(scanKey)) {
+        scanRawCache.delete(scanRawCache.keys().next().value)
+      }
+      scanRawCache.set(scanKey, {
+        sessions: normalized,
+        expiresAt: Date.now() + SCAN_CACHE_TTL_MS,
+      })
+      return normalized
+    })
     const list = await trackDedup(pendingScans, scanKey, task, SCAN_DEDUP_TIMEOUT_MS)
     return Array.isArray(list) ? list.map(item => ({ ...item })) : []
   }
@@ -1059,8 +1289,22 @@ function createAntigravityAgent({
       const filePath = getAntigravityTranscriptPath(cliSessionId)
       let fileSize = 0
       try { fileSize = filePath ? fs.statSync(filePath).size : 0 } catch (_) {}
+      const activeRun = (boundChatKey ? runs.get(boundChatKey) : null)
+        || [...runs.values()].find(r => !r.streamClosed && r.cliSessionId === cliSessionId)
+        || null
+      const memActivity = Math.max(
+        Number(activeRun?.startedAt) || 0,
+        Number(cliSessionId ? sessionActivityMs.get(cliSessionId) : 0) || 0,
+      )
+      const rawUpdatedMs = typeof session.updatedAt === 'number'
+        ? session.updatedAt
+        : (session.updatedAt ? Date.parse(String(session.updatedAt)) || 0 : 0)
+      const nextUpdatedAt = memActivity > rawUpdatedMs
+        ? (typeof session.updatedAt === 'number' ? memActivity : new Date(memActivity).toISOString())
+        : session.updatedAt
       return {
         ...session,
+        ...(nextUpdatedAt !== undefined ? { updatedAt: nextUpdatedAt } : {}),
         title: userTitle || session.title || record?.title || '',
         ...(userTitle ? { titleSource: 'user', _userRenamed: true } : {}),
         cwd: cwd || session.cwd || record?.cwd || '',
@@ -1355,6 +1599,7 @@ function createAntigravityAgent({
       replayFingerprints.delete(key)
       logs.delete(key)
     }
+    sessionActivityMs.delete(cliSessionId)
     const executablePath = await findExecutable()
     if (!executablePath) return false
     const runtime = await runtimeConfig.readRequestRuntime()
@@ -1820,6 +2065,12 @@ function createAntigravityAgent({
     try { authWindowOpener?.closeAntigravityAuthWindow?.() } catch (_) {}
     const active = [...runs.values()]
     for (const run of active) {
+      if (run.pendingBatchTimer) {
+        clearTimeout(run.pendingBatchTimer)
+        run.pendingBatchTimer = null
+      }
+      run.pendingBatchQueue?.splice(0)
+      run.pendingItemIndexById?.clear()
       run.abortRequested = true
       run.abortController.abort()
       cancelRunPermissions(run)
@@ -1837,6 +2088,7 @@ function createAntigravityAgent({
     lockedTitles.clear()
     sessionSelections.clear()
     replayFingerprints.clear()
+    sessionActivityMs.clear()
     invalidateRuntimeCaches()
     panelStore = null
   }

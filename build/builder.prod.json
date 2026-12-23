@@ -36,12 +36,18 @@
     "packages/agent/**/*",
     "!**/*.pdb",
     "!node_modules/node-pty/prebuilds/darwin-*/**",
-    "!node_modules/node-pty/prebuilds/win32-arm64/**"
+    "!node_modules/node-pty/prebuilds/win32-arm64/**",
+    "!node_modules/sherpa-onnx-darwin-*/**",
+    "!node_modules/sherpa-onnx-linux-*/**",
+    "!node_modules/sherpa-onnx-win-arm64/**"
   ],
   "asarUnpack": [
     "node_modules/node-pty/build/**/*",
     "node_modules/node-pty/prebuilds/**/*",
-    "packages/agent/electron/orchestratorBridge/**/*"
+    "node_modules/sherpa-onnx-node/**/*",
+    "node_modules/sherpa-onnx-*/**/*",
+    "packages/agent/electron/orchestratorBridge/**/*",
+    "packages/agent/electron/voice/**/*"
   ],
   "directories": {
     "output": "dist_electron"

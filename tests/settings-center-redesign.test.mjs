@@ -41,12 +41,12 @@ const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8')
 
 // ── 1. 左右分栏树形导航 + 智能体第 1 位 + i18n 双语对齐 ─────────────────────────
 
-test('SharedSettings left navigation places expandable Agents group #1 followed by exact 6 platform pages, with no external editor item', () => {
+test('SharedSettings left navigation places expandable Agents group #1 followed by exact 7 platform pages, with no external editor item', () => {
   const sharedSource = read('packages/agent/src/components/codeHub/SharedSettings.vue')
   assert.doesNotMatch(sharedSource, /a\.key\s*===\s*['"]codex['"]/, 'legacy codex icon size special-case must be removed')
 
-  // Platform tabs order: general -> notifications -> workspace -> shortcuts -> import -> system
-  const expectedPlatformKeys = ['general', 'notifications', 'workspace', 'shortcuts', 'import', 'system']
+  // Platform tabs order: general -> notifications -> workspace -> voice -> shortcuts -> import -> system
+  const expectedPlatformKeys = ['general', 'notifications', 'workspace', 'voice', 'shortcuts', 'import', 'system']
   let cursor = 0
   for (const key of expectedPlatformKeys) {
     const idx = sharedSource.indexOf(`key: '${key}'`, cursor)
@@ -59,6 +59,7 @@ test('SharedSettings left navigation places expandable Agents group #1 followed 
     'packages/agent/src/components/codeHub/SharedSettings.vue',
     'packages/agent/src/components/agentCommon/components/GeneralAppearanceSettings.vue',
     'packages/agent/src/components/agentCommon/components/WorkspaceSettings.vue',
+    'packages/agent/src/components/agentCommon/components/VoiceInputSettings.vue',
     'packages/agent/src/components/agentCommon/components/SystemSettings.vue',
   ]) {
     assert.doesNotMatch(read(rel), /externalEditor|preferredEditor|vscode|cursor\s+-g/i, `${rel} must not contain external editor options`)
@@ -73,6 +74,7 @@ test('all new settings SFCs compile cleanly without template, script, or SCSS er
     'packages/agent/src/components/agentCommon/components/GeneralAppearanceSettings.vue',
     'packages/agent/src/components/agentCommon/components/NotificationSoundSettings.vue',
     'packages/agent/src/components/agentCommon/components/WorkspaceSettings.vue',
+    'packages/agent/src/components/agentCommon/components/VoiceInputSettings.vue',
     'packages/agent/src/components/agentCommon/components/SystemSettings.vue',
   ]) {
     const source = read(rel)

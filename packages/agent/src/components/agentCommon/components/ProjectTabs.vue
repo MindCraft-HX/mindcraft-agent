@@ -27,6 +27,7 @@
           <span v-if="p.hasPendingTool" class="pending-dot" :title="$t('codehub.waitingUser')"></span>
           <span v-else-if="p.runningCount === 1" class="running-dot" :title="$t('codehub.running')"></span>
           <span v-else-if="p.runningCount >= 2" class="running-badge" :title="$t('codehub.sessionsRunning', { n: p.runningCount })">{{ p.runningCount }}</span>
+          <span v-else-if="p.hasDoneNotification && p.id !== activeProjectId" class="done-dot"></span>
           {{ p.cwdLocked ? (p.cwd.split(/[\\/]/).pop() || $t('codehub.folder')) : $t('codehub.noFolder') }}
         </span>
         <button class="project-tab-close" type="button" @click.stop="$emit('deleteProject', p)">×</button>
@@ -234,6 +235,15 @@ function onDrop(e, toIndex) {
   flex-shrink: 0;
   animation: pending-pulse 1.4s ease-in-out infinite;
 }
+.done-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cc-success, #16a34a);
+  margin-right: 6px;
+  flex-shrink: 0;
+}
 @keyframes pending-pulse {
   0%, 100% { opacity: 0.5; transform: scale(0.85); }
   50% { opacity: 1; transform: scale(1.15); }
@@ -270,9 +280,12 @@ function onDrop(e, toIndex) {
 }
 
 .project-tab.task-done {
-  color: var(--cc-warning);
-  border-bottom: 2px solid var(--cc-warning);
-  animation: tab-done-pulse 1.6s ease-in-out infinite;
+  color: var(--cc-success, #16a34a);
+  border-bottom: 2px solid var(--cc-success, #16a34a);
+  background: color-mix(in srgb, var(--cc-success, #16a34a) 12%, var(--cc-bg-secondary));
+}
+.project-tab.task-done:hover {
+  background: color-mix(in srgb, var(--cc-success, #16a34a) 18%, var(--cc-border));
 }
 .project-tab.task-done .project-tab-title {
   font-weight: 600;
@@ -281,11 +294,6 @@ function onDrop(e, toIndex) {
   color: var(--cc-attention-text, var(--cc-attention, #38bdf8));
   border-bottom-color: var(--cc-attention, #38bdf8);
   background: var(--cc-attention-bg, rgba(56, 189, 248, 0.1));
-  animation: none;
-}
-@keyframes tab-done-pulse {
-  0%, 100% { background: var(--cc-bg-secondary); }
-  50% { background: var(--cc-warning-bg); }
 }
 .add-project-btn {
   width: 28px; height: 28px; border-radius: 4px;

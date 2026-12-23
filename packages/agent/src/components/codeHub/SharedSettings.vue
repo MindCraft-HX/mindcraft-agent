@@ -88,6 +88,12 @@
               <rect x="8.8" y="2.5" width="5.2" height="5" rx="1.2" />
               <rect x="2" y="8.8" width="12" height="4.7" rx="1.2" />
             </svg>
+            <svg v-else-if="item.iconId === 'voice'" class="shared-settings-nav-svg" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="5.5" y="1.8" width="5" height="7.4" rx="2.5" />
+              <path d="M3.3 7.2a4.7 4.7 0 0 0 9.4 0" />
+              <line x1="8" y1="11.9" x2="8" y2="14.2" />
+              <line x1="5.6" y1="14.2" x2="10.4" y2="14.2" />
+            </svg>
             <svg v-else-if="item.iconId === 'shortcuts'" class="shared-settings-nav-svg" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
               <rect x="1.8" y="3.5" width="12.4" height="9" rx="1.8" />
               <line x1="4.5" y1="6.5" x2="5.5" y2="6.5" />
@@ -147,6 +153,7 @@ import { getRegisteredProviders } from '../../registry/agentRegistry.js'
 import GeneralAppearanceSettings from '../agentCommon/components/GeneralAppearanceSettings.vue'
 import NotificationSoundSettings from '../agentCommon/components/NotificationSoundSettings.vue'
 import WorkspaceSettings from '../agentCommon/components/WorkspaceSettings.vue'
+import VoiceInputSettings from '../agentCommon/components/VoiceInputSettings.vue'
 import ShortcutSettings from '../agentCommon/components/ShortcutSettings.vue'
 import ImportConfig from '../agentCommon/components/ImportConfig.vue'
 import SystemSettings from '../agentCommon/components/SystemSettings.vue'
@@ -205,6 +212,13 @@ const platformTabs = computed(() => [
     settingsComponent: WorkspaceSettings,
   },
   {
+    key: 'voice',
+    group: 'platform',
+    iconId: 'voice',
+    label: t('settings.navVoiceInput'),
+    settingsComponent: VoiceInputSettings,
+  },
+  {
     key: 'shortcuts',
     group: 'platform',
     iconId: 'shortcuts',
@@ -254,7 +268,11 @@ function open(tabKey = '') {
 }
 
 function close() {
+  const wasVisible = visible.value
   visible.value = false
+  if (wasVisible && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('mindcraft-settings-closed'))
+  }
 }
 
 function activateTab(key) {

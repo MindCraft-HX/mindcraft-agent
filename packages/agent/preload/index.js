@@ -378,6 +378,7 @@ function createAgentBridge(ipcRenderer) {
   },
   // 简易对话：四家渠道统一四协议直连流式引擎
   chatListChannels: () => ipcRenderer.invoke(CORE_CHANNELS.CHAT_LIST_CHANNELS),
+  chatQueryQuota: (payload) => ipcRenderer.invoke(CORE_CHANNELS.CHAT_QUERY_QUOTA, payload),
   chatDirectStream: (payload) => ipcRenderer.invoke(CORE_CHANNELS.CHAT_DIRECT_STREAM, payload),
   chatDirectAbort: (payload) => ipcRenderer.invoke(CORE_CHANNELS.CHAT_DIRECT_ABORT, payload),
   onChatStreamChunk: (callback) => {
@@ -465,6 +466,31 @@ function createAgentBridge(ipcRenderer) {
   getTempCacheStats: () => ipcRenderer.invoke(CORE_CHANNELS.GET_TEMP_CACHE_STATS),
   clearTempCache: () => ipcRenderer.invoke(CORE_CHANNELS.CLEAR_TEMP_CACHE),
   openAppDataDir: () => ipcRenderer.invoke(CORE_CHANNELS.OPEN_APP_DATA_DIR),
+  // 本地离线流式语音输入（SenseVoice-Small int8 + Silero VAD）
+  voiceGetStatus: () => ipcRenderer.invoke(CORE_CHANNELS.VOICE_GET_STATUS),
+  voiceInstallModel: (payload) => ipcRenderer.invoke(CORE_CHANNELS.VOICE_INSTALL_MODEL, payload),
+  voiceCancelInstall: () => ipcRenderer.invoke(CORE_CHANNELS.VOICE_CANCEL_INSTALL),
+  voiceRemoveModel: () => ipcRenderer.invoke(CORE_CHANNELS.VOICE_REMOVE_MODEL),
+  voiceWarmup: () => ipcRenderer.invoke(CORE_CHANNELS.VOICE_WARMUP),
+  voiceStartSession: (payload) => ipcRenderer.invoke(CORE_CHANNELS.VOICE_START_SESSION, payload),
+  voicePushAudio: (sessionIdOrPayload, samples) => {
+    const payload = typeof sessionIdOrPayload === 'string'
+      ? { sessionId: sessionIdOrPayload, samples }
+      : sessionIdOrPayload
+    ipcRenderer.send(CORE_CHANNELS.VOICE_PUSH_AUDIO, payload)
+  },
+  voiceFlushSession: (payload) => ipcRenderer.invoke(CORE_CHANNELS.VOICE_FLUSH_SESSION, payload),
+  voiceStopSession: (payload) => ipcRenderer.invoke(CORE_CHANNELS.VOICE_STOP_SESSION, payload),
+  onVoiceEvent: (callback) => {
+    const handler = (_, data) => callback(data)
+    ipcRenderer.on(CORE_CHANNELS.VOICE_EVENT, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.VOICE_EVENT, handler)
+  },
+  onVoiceInstallProgress: (callback) => {
+    const handler = (_, data) => callback(data)
+    ipcRenderer.on(CORE_CHANNELS.VOICE_INSTALL_PROGRESS, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.VOICE_INSTALL_PROGRESS, handler)
+  },
   // Agent 领域事件（PR 2：Main 双发，Renderer 暂不消费）
   onAgentEvent: (callback) => {
     const handler = (_, data) => callback(data)

@@ -60,12 +60,17 @@
     "packages/agent/**/*",
     "!**/*.pdb",
     "!node_modules/node-pty/prebuilds/win32-*/**",
-    "!node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**"
+    "!node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**",
+    "!node_modules/sherpa-onnx-win-*/**",
+    "!node_modules/sherpa-onnx-linux-*/**"
   ],
   "asarUnpack": [
     "node_modules/node-pty/build/**/*",
     "node_modules/node-pty/prebuilds/**/*",
-    "packages/agent/electron/orchestratorBridge/**/*"
+    "node_modules/sherpa-onnx-node/**/*",
+    "node_modules/sherpa-onnx-*/**/*",
+    "packages/agent/electron/orchestratorBridge/**/*",
+    "packages/agent/electron/voice/**/*"
   ],
   "directories": {
     "output": "dist_electron"

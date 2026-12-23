@@ -179,8 +179,8 @@ function matchesStrictErrorEnvelope(rawText, role = '') {
 
   // 2. AGY 执行器 / CLI 重试信封：⚠ agent executor error: ... / API error (attempt N): ...
   if (/^[⚠⚠️❌\s]*(?:agent executor error|API error\s*\(attempt\s*\d+\))\s*:\s*/i.test(trimmed)) {
-    // 必须包含真实错误载荷特征（状态码、JSON、网络异常关键字等），且不含空行分段的长篇解释
-    const hasErrorSignal = /\b(?:Error\s+\d{3}|Status:\s*\d{3}|doRequest:|wsarecv|ECONN|ETIMEDOUT|timeout|EOF|failed|denied|unauthorized|forbidden)\b|\{"error"/i.test(trimmed)
+    // 必须包含真实错误载荷特征（状态码、RPC 状态、JSON、回环桥或网络异常关键字等），且不含空行分段的长篇解释
+    const hasErrorSignal = /\b(?:Error\s+\d+|Status:\s*(?:\d{3}|UNAVAILABLE|DEADLINE_EXCEEDED|RESOURCE_EXHAUSTED|INTERNAL|PERMISSION_DENIED|UNAUTHENTICATED)|doRequest:|wsarecv|ECONN|ETIMEDOUT|UND_ERR_|EPIPE|EAI_AGAIN|timeout|EOF|failed|unavailable|denied|unauthorized|forbidden)\b|MindCraft Antigravity relay proxy|\{"error"/i.test(trimmed)
     const hasProseParagraphs = /\n\s*\n(?![\s"{}[\]])/.test(trimmed)
     return hasErrorSignal && !hasProseParagraphs
   }
@@ -211,7 +211,8 @@ function matchesStrictErrorEnvelope(rawText, role = '') {
   // 5. System 角色带 ⚠/❌ 前缀的结构化 JSON / HTTP 状态错误（排除普通单行轻提示如「⚠ 更早的对话没有显示」）
   if (role === 'system' && /^[⚠⚠️❌]/.test(trimmed)) {
     if (/\{\s*"error"\s*:/.test(trimmed) || /<html\b[\s\S]*<title>/i.test(trimmed)) return true
-    if (/\b(?:HTTP|Error|Status)[:\s]+(?:40[01348]|429|50[0234]|52[0-6])\b/i.test(trimmed)) return true
+    if (/\b(?:HTTP|Error|Status)[:\s]+(?:40[01348]|429|50[0234]|52[0-6]|UNAVAILABLE|DEADLINE_EXCEEDED)\b/i.test(trimmed)) return true
+    if (/MindCraft Antigravity relay proxy/i.test(trimmed)) return true
   }
 
   return false
@@ -383,6 +384,46 @@ function deepUnwrapJson(value, depth = 0) {
 }
 
 /**
+ * 解析 AGY CLI (google.golang.org/genai Go SDK) 已将 JSON 解包成纯文本信封的形态：
+ * 例如 `Error 502, Message: MindCraft Antigravity relay proxy upstream unavailable (ECONNRESET, retried 2x), Status: UNAVAILABLE, Details: []`
+ * 或历史回环桥未带 code/status 时的 `Error 0, Message: MindCraft Antigravity relay proxy request failed, Status: , Details: []`。
+ */
+function parseGoSdkErrorEnvelope(rawText) {
+  const stripped = String(rawText || '')
+    .trim()
+    .replace(/^[⚠⚠️❌\s]+/, '')
+    .replace(/^(?:agent executor error:\s*(?:generating and executing:\s*)?|API error\s*\(attempt\s*\d+\):\s*)/i, '')
+    .trim()
+  const match = /^Error\s+(\d+)\s*,\s*Message:\s*([\s\S]+?)\s*,\s*Status:\s*([^,\r\n]*?)(?:\s*,\s*Details:\s*(\[[\s\S]*\]))?\s*$/i.exec(stripped)
+  if (!match) return null
+
+  const rawCode = Number(match[1])
+  const message = match[2].trim()
+  const rpcStatus = match[3].trim()
+  if (!message) return null
+
+  let statusCode = rawCode >= 400 && rawCode <= 599 ? rawCode : null
+  if (!statusCode) {
+    if (rpcStatus === 'DEADLINE_EXCEEDED' || /\bidle timeout\b/i.test(message)) {
+      statusCode = 504
+    } else if (rpcStatus === 'UNAVAILABLE' || /mindcraft antigravity relay proxy/i.test(message)) {
+      statusCode = 502
+    }
+  }
+
+  const reasonMatch = /\(([A-Z][A-Z0-9_]{2,39})\s*,\s*retried\s+\d+x\)/.exec(message)
+  const transportCode = reasonMatch ? reasonMatch[1] : ''
+
+  return {
+    rawCode,
+    statusCode,
+    rpcStatus,
+    transportCode,
+    message,
+  }
+}
+
+/**
  * 解析 HTML 网关错误页（如 Nginx / OpenResty / Cloudflare 502 / 503 / 504）。
  */
 function parseHtmlGatewayError(rawText) {
@@ -478,13 +519,6 @@ function collectErrorFactsFromObject(node, facts, visited = new Set()) {
     }
   }
 
-  if (typeof node.type === 'string' && node.type.trim()) {
-    const t = node.type.trim()
-    if (t.toLowerCase() !== 'error' && !t.startsWith('type.googl') && !facts.codes.includes(t)) {
-      facts.codes.push(t)
-    }
-  }
-
   // 模型 / Provider / 重置时间
   if (typeof node.model === 'string' && node.model.trim() && !facts.model) {
     facts.model = node.model.trim()
@@ -508,8 +542,19 @@ function collectErrorFactsFromObject(node, facts, visited = new Set()) {
     if (typeof val === 'string' && val.trim()) {
       const cleaned = val.trim()
       if (!facts.messages.includes(cleaned)) facts.messages.push(cleaned)
+      const relayReasonMatch = /\(([A-Z][A-Z0-9_]{2,39})\s*,\s*retried\s+\d+x\)/.exec(cleaned)
+      if (relayReasonMatch && !facts.codes.includes(relayReasonMatch[1])) {
+        facts.codes.push(relayReasonMatch[1])
+      }
     } else if (val && typeof val === 'object') {
       collectErrorFactsFromObject(val, facts, visited)
+    }
+  }
+
+  if (typeof node.type === 'string' && node.type.trim()) {
+    const t = node.type.trim()
+    if (t.toLowerCase() !== 'error' && !t.startsWith('type.googl') && !facts.codes.includes(t)) {
+      facts.codes.push(t)
     }
   }
   if (typeof node.error === 'string' && node.error.trim()) {
@@ -596,7 +641,14 @@ function synthesizeSummaryAndHint(messages, { category, resetTime, model } = {})
     } else if (category === 'auth') {
       hint = '请检查当前渠道的 API Key、登录状态或令牌权限是否有效。'
     } else if (category === 'gateway') {
-      hint = '上游网关或模型服务暂时不可用，请稍后重试或检查反代服务状态。'
+      const joinedReasons = reasonParts.join(' ')
+      if (/mindcraft antigravity relay proxy[\s\S]*idle timeout/i.test(joinedReasons)) {
+        hint = '上游反代网关长时间无流式响应触发空闲超时，请稍后重试以继续当前会话，或检查反代服务状态。'
+      } else if (/mindcraft antigravity relay proxy/i.test(joinedReasons)) {
+        hint = '本地回环桥连接上游反代网关瞬时中断（自动重试未恢复），请稍后重试以继续当前会话，或检查网络与反代服务状态。'
+      } else {
+        hint = '上游网关或模型服务暂时不可用，请稍后重试或检查反代服务状态。'
+      }
     } else if (category === 'model_not_found') {
       hint = '当前渠道不支持所选模型，请在模型选择器或渠道设置中切换可用型号。'
     } else if (category === 'network') {
@@ -642,8 +694,10 @@ function resolveErrorCategory({ statusCode, codes = [], text = '', isHtmlGateway
   if (
     isHtmlGateway
     || [500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 529].includes(statusCode)
+    || /\b(?:unavailable|deadline_exceeded)\b/.test(joinedCodes)
     || /\b(?:bad_gateway|service_unavailable|gateway_timeout|overloaded_error|upstream_error|internal_server_error)\b/.test(combined)
     || /\b(?:502 bad gateway|503 service|504 gateway)\b/.test(combined)
+    || /mindcraft antigravity relay proxy/.test(combined)
   ) {
     return 'gateway'
   }
@@ -740,6 +794,23 @@ export function parseApiError(input, options = {}) {
     collectErrorFactsFromObject(seg, facts)
   }
 
+  // 3b. 当无顶层 JSON 段时，识别 AGY CLI Go SDK 解包后的 `Error <N>, Message: ..., Status: <RPC_STATUS>, Details: []` 信封，剥离 Error 0 / Status: / Details: [] 噪音
+  const goEnvelope = unwrappedSegments.length === 0 ? parseGoSdkErrorEnvelope(trimmed) : null
+  if (goEnvelope) {
+    if (!facts.statusCode && goEnvelope.statusCode) {
+      facts.statusCode = goEnvelope.statusCode
+    }
+    if (goEnvelope.rpcStatus && !facts.codes.includes(goEnvelope.rpcStatus)) {
+      facts.codes.push(goEnvelope.rpcStatus)
+    }
+    if (goEnvelope.transportCode && !facts.codes.includes(goEnvelope.transportCode)) {
+      facts.codes.push(goEnvelope.transportCode)
+    }
+    if (goEnvelope.message && !facts.messages.includes(goEnvelope.message)) {
+      facts.messages.push(goEnvelope.message)
+    }
+  }
+
   if (facts.statusCode && !facts.statusText) {
     facts.statusText = HTTP_STATUS_TEXT_MAP[facts.statusCode] || ''
   }
@@ -799,7 +870,7 @@ export function parseApiError(input, options = {}) {
   let formattedRaw = ''
   if (unwrappedSegments.length > 0) {
     const envelopePrefix = jsonSegments.length > 0
-      ? trimmed.slice(0, jsonSegments[0].start).replace(/^[⚠⚠️❌\s]+/, '').replace(/[,\s]*Message:\s*$/i, '').trim()
+      ? trimmed.slice(0, jsonSegments[0].start).replace(/^[⚠⚠️❌\s]+/, '').replace(/[,\s]*Message:\s*$/i, '').replace(/\bError\s+0\b\s*$/i, '').replace(/:\s*$/, '').trim()
       : ''
     const payloadToFormat = unwrappedSegments.length === 1 ? unwrappedSegments[0] : unwrappedSegments
     if (envelopePrefix || facts.statusCode) {
@@ -812,6 +883,17 @@ export function parseApiError(input, options = {}) {
     } else {
       formattedRaw = JSON.stringify(payloadToFormat, null, 2)
     }
+  } else if (goEnvelope) {
+    const structuredGoRaw = {
+      ...(facts.statusCode ? { status: facts.statusText ? `${facts.statusCode} ${facts.statusText}` : facts.statusCode } : {}),
+      error: {
+        ...(facts.statusCode ? { code: facts.statusCode } : {}),
+        ...(goEnvelope.rpcStatus ? { status: goEnvelope.rpcStatus } : {}),
+        ...(goEnvelope.transportCode ? { reason: goEnvelope.transportCode } : {}),
+        message: goEnvelope.message,
+      },
+    }
+    formattedRaw = JSON.stringify(structuredGoRaw, null, 2)
   } else {
     formattedRaw = trimmed.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n')
   }

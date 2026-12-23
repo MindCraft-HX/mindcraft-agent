@@ -37,6 +37,7 @@ const PUBLIC_MANIFEST = {
     'useTextareaAutosize.js', 'useInputHistory.js', 'useSessionDraft.js', 'useStreamingText.js',
     'useScrollBottom.js', 'useChatScrollState.js', 'ScrollToBottom.vue', 'ScrollToPrevMsg.vue',
     'useImageAttachments.js', 'ImageAttachmentBar.vue', 'ImageLightbox.vue',
+    'VoiceMicButton.vue', 'useVoiceDictation.js',
     'queuedInputFlush.mjs', 'localDraft.mjs', 'codexEmptyDraft.mjs', 'runModePresentation.mjs',
   ],
   'Provider Settings（渠道列表、渠道表单、环境区、设置页骨架）': [
@@ -47,7 +48,7 @@ const PUBLIC_MANIFEST = {
     'channelFormModel.mjs', 'channelFormDraft.mjs', 'channelListModel.mjs', 'apiBaseCatalog.mjs',
     'CliEnvironmentSetting.vue', 'useCliEnvironmentSetting.js',
     'ConfirmDialog.vue', 'ImportConfig.vue', 'ExportConfirmDialog.vue', 'SystemSettings.vue', 'useAppUpdater.js', 'ShortcutSettings.vue',
-    'GeneralAppearanceSettings.vue', 'NotificationSoundSettings.vue', 'WorkspaceSettings.vue',
+    'GeneralAppearanceSettings.vue', 'NotificationSoundSettings.vue', 'WorkspaceSettings.vue', 'VoiceInputSettings.vue',
   ],
   '历史侧栏': [
     'HistorySidebar.vue', 'useAgentHistory.js', 'historyProviderAdapter.mjs', 'useChunkedHistoryMount.js',

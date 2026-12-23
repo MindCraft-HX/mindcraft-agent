@@ -112,10 +112,11 @@ test('unresolved patch wrapper does not fabricate an Edited or exec JSON card', 
   assert.deepEqual(actions, [])
 })
 
-test('codex 0.162+ exec_command apply_patch + item_completed(FileChange) fuses into one canonical file_change', () => {
-  const actions = []
-  const collector = createHistoryToolCallCollector({ onAction: action => actions.push(action) })
-  collector.ingest({
+test('codex 0.162+ exec_command apply_patch + item_completed(FileChange) fuses into one canonical file_change (FileChange before or right after output)', () => {
+  // Order A: function_call -> item_completed(FileChange) -> function_call_output
+  const actionsBefore = []
+  const collectorBefore = createHistoryToolCallCollector({ onAction: action => actionsBefore.push(action) })
+  collectorBefore.ingest({
     type: 'function_call',
     call_id: 'exec_command_43',
     name: 'exec_command',
@@ -123,7 +124,7 @@ test('codex 0.162+ exec_command apply_patch + item_completed(FileChange) fuses i
       cmd: "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/a.js\n@@\n-old\n+new\n*** Add File: src/b.js\n+hello\n*** End Patch\nPATCH",
     }),
   })
-  collector.ingest({
+  collectorBefore.ingest({
     type: 'item_completed',
     item: {
       type: 'FileChange',
@@ -135,24 +136,61 @@ test('codex 0.162+ exec_command apply_patch + item_completed(FileChange) fuses i
       },
     },
   })
-  collector.ingest({
+  collectorBefore.ingest({
     type: 'function_call_output',
     call_id: 'exec_command_43',
     output: 'Exit code: 0\nSuccess. Updated the following files:\nM src/a.js\nA src/b.js\n',
   })
-  collector.flushCompleted()
+  collectorBefore.flushCompleted()
 
-  assert.equal(actions.length, 1)
-  assert.equal(actions[0].kind, 'file_change')
-  assert.equal(actions[0].item.id, 'exec_command_43')
-  assert.equal(actions[0].item.changes.length, 2)
-  assert.match(actions[0].item.changes[0].unified_diff, /\+new/)
-  assert.equal(actions[0].item.changes[0].unified_diff.includes('\r'), false)
-  assert.equal(actions[0].item.changes[1].operation, 'add')
-  assert.match(actions[0].item.changes[1].unified_diff, /\+hello/)
+  assert.equal(actionsBefore.length, 1)
+  assert.equal(actionsBefore[0].kind, 'file_change')
+  assert.equal(actionsBefore[0].item.id, 'exec_command_43')
+  assert.equal(actionsBefore[0].item.changes.length, 2)
+  assert.match(actionsBefore[0].item.changes[0].unified_diff, /\+new/)
+  assert.equal(actionsBefore[0].item.changes[0].unified_diff.includes('\r'), false)
+  assert.equal(actionsBefore[0].item.changes[1].operation, 'add')
+  assert.match(actionsBefore[0].item.changes[1].unified_diff, /\+hello/)
+
+  // Order B: function_call -> function_call_output (exit 0) -> adjacent item_completed(FileChange)
+  const actionsAfter = []
+  const collectorAfter = createHistoryToolCallCollector({ onAction: action => actionsAfter.push(action) })
+  collectorAfter.ingest({
+    type: 'function_call',
+    call_id: 'exec_command_44',
+    name: 'exec_command',
+    arguments: JSON.stringify({
+      cmd: "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/c.js\n@@\n-before\n+after\n*** End Patch\nPATCH",
+    }),
+  })
+  collectorAfter.ingest({
+    type: 'function_call_output',
+    call_id: 'exec_command_44',
+    output: 'Wall time: 0.01 seconds\nProcess exited with code 0\nOutput:\nSuccess. Updated the following files:\nM src/c.js\n',
+  })
+  assert.equal(actionsAfter.length, 0)
+  collectorAfter.ingest({
+    type: 'item_completed',
+    item: {
+      type: 'FileChange',
+      id: 'exec_command_44',
+      status: 'completed',
+      changes: {
+        'D:\\repo\\src\\c.js': { type: 'update', unified_diff: '@@ -1 +1 @@\n-before\n+after\n', move_path: null },
+      },
+    },
+  })
+  collectorAfter.ingest({ type: 'reasoning', summary: [] })
+  collectorAfter.flushCompleted()
+
+  assert.equal(actionsAfter.length, 1)
+  assert.equal(actionsAfter[0].kind, 'file_change')
+  assert.equal(actionsAfter[0].item.id, 'exec_command_44')
+  assert.equal(actionsAfter[0].item.changes.length, 1)
+  assert.match(actionsAfter[0].item.changes[0].unified_diff, /\+after/)
 })
 
-test('failed exec_command apply_patch without FileChange remains visible on final flush', () => {
+test('failed exec_command apply_patch without FileChange flushes immediately in place without duplicating', () => {
   const actions = []
   const collector = createHistoryToolCallCollector({ onAction: action => actions.push(action) })
   collector.ingest({
@@ -166,12 +204,99 @@ test('failed exec_command apply_patch without FileChange remains visible on fina
   collector.ingest({
     type: 'function_call_output',
     call_id: 'exec_command_fail',
-    output: 'Exit code: 1\nInvalid patch',
+    output: 'Chunk ID: 1519ff\nWall time: 1.84 seconds\nProcess exited with code 1\nOutput:\nInvalid patch: hunk failed',
   })
-  assert.equal(actions.length, 0)
-  collector.flushCompleted()
-
   assert.equal(actions.length, 1)
   assert.equal(actions[0].kind, 'tool')
   assert.equal(actions[0].call.call_id, 'exec_command_fail')
+
+  collector.flushCompleted()
+  assert.equal(actions.length, 1)
+})
+
+test('old-turn failed apply_patch and PowerShell-wrapped apply_patch stay in old turn and never sink below later assistant replies', () => {
+  const timeline = []
+  const collector = createHistoryToolCallCollector({
+    onAction: action => timeline.push(
+      action.kind === 'file_change'
+        ? `file_change:${action.item.id}`
+        : `tool:${action.call.call_id}`,
+    ),
+  })
+
+  function pushMessage(role, text) {
+    collector.flushCompleted()
+    timeline.push(`${role}:${text}`)
+  }
+
+  // Old Turn 1: user asks for an edit
+  pushMessage('user', '修复配置解析问题')
+
+  // 1) Failed exec_command(apply_patch) — non-zero exit code, no FileChange
+  collector.ingest({
+    type: 'function_call',
+    call_id: 'exec_old_fail',
+    name: 'exec_command',
+    arguments: JSON.stringify({
+      cmd: "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/config.js\n@@\n-bad\n+good\n*** End Patch\nPATCH",
+    }),
+  })
+  collector.ingest({
+    type: 'function_call_output',
+    call_id: 'exec_old_fail',
+    output: 'Chunk ID: 1519ff\nWall time: 0.42 seconds\nProcess exited with code 1\nOutput:\nInvalid patch: context mismatch',
+  })
+
+  collector.ingest({ type: 'reasoning', summary: [] })
+
+  // 2) PowerShell-wrapped apply_patch — exit code 0 (or empty output), Codex records CommandExecution instead of FileChange
+  collector.ingest({
+    type: 'function_call',
+    call_id: 'exec_old_pwsh',
+    name: 'exec_command',
+    arguments: JSON.stringify({
+      cmd: "$patch = @'\n*** Begin Patch\n*** Update File: src/config.js\n@@\n-old\n+new\n*** End Patch\n'@; apply_patch $patch",
+    }),
+  })
+  collector.ingest({
+    type: 'function_call_output',
+    call_id: 'exec_old_pwsh',
+    output: 'Chunk ID: b473a5\nWall time: 0.31 seconds\nProcess exited with code 0\nOutput:\nSuccess. Updated the following files:\nM src/config.js',
+  })
+
+  // 3) Empty-output completed patch wrapper via exec_command followed by another tool call
+  collector.ingest({
+    type: 'function_call',
+    call_id: 'exec_old_empty_out',
+    name: 'exec_command',
+    arguments: JSON.stringify({
+      cmd: "$p = '*** Begin Patch\n*** Update File: src/ silent.js\n*** End Patch'; apply_patch $p > $null",
+    }),
+  })
+  collector.ingest({
+    type: 'function_call_output',
+    call_id: 'exec_old_empty_out',
+    output: '',
+  })
+
+  // Old Turn 1 assistant final answer
+  pushMessage('assistant', '第一轮配置解析已修复。')
+
+  // Subsequent Turn 2: normal conversation + final assistant reply
+  pushMessage('user', '继续完成上线前检查')
+  pushMessage('assistant', '已完成并上线，可以验收。')
+
+  // Final EOF flush at end of history scan
+  collector.flushCompleted()
+
+  assert.deepEqual(timeline, [
+    'user:修复配置解析问题',
+    'tool:exec_old_fail',
+    'tool:exec_old_pwsh',
+    'tool:exec_old_empty_out',
+    'assistant:第一轮配置解析已修复。',
+    'user:继续完成上线前检查',
+    'assistant:已完成并上线，可以验收。',
+  ])
+  assert.equal(timeline[timeline.length - 1], 'assistant:已完成并上线，可以验收。')
 })

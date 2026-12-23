@@ -391,7 +391,7 @@ export async function loadClaudeModelDefaults(invoke = null, api = (typeof windo
     permissionPolicy: ['ask', 'allow_all', 'read_only'].includes(permissionPolicy) ? permissionPolicy : 'ask',
     thinking: thinkingEnabled !== false,
     runMode: 'edit_automatically',
-    providerId: apiConfig?.providerId || apiConfig?.source || '',
+    providerId: activeProvider?.id || apiConfig?.providerId || apiConfig?.source || '',
     baseUrl: apiConfig?.baseUrl || '',
   }
   claudeRuntime.lastDefaults = defaults

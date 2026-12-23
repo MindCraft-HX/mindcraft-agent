@@ -848,6 +848,10 @@ Wave 1（公共底座）、Wave 2（四家切公共壳 / 公共设置件）、Wa
 
 - `PUBLIC_MANIFEST`「Provider Settings」新增 `useAppUpdater.js`（`composables/`），统一首页（`src/views/Home.vue`）与设置页（`SystemSettings.vue`）的手动检查更新状态机、最小 loading 展示时长、最新检查时间与 watchdog 兜底，`KNOWN_DEBT` 不增加。
 
+2026-12-23 本地离线流式语音输入公共组件同步：
+
+- `PUBLIC_MANIFEST`「Composer」新增 `VoiceMicButton.vue`（`components/`）与 `useVoiceDictation.js`（`composables/`），统一项目「对话输入」（`CliAgentPanelShell.vue`）、「单独问」（`SideAskComposer.vue`）及轻量对话输入框的离线流式听写、光标感知拼接、两段式静音收麦、`Alt+V` 轻敲连续/长按对讲与按需模型下载浮层；「Provider Settings」新增 `VoiceInputSettings.vue`（`components/`）接入 `SharedSettings.vue`「语音输入」专栏，`KNOWN_DEBT` 不增加。
+
 ### G.3 规则
 
 1. **新的界面能力先落到 `agentCommon`。** 先在公共件里实现并补独立测试，再由各家的 adapter、panel profile 或命名 slot 接入。四家目录里不新增公共件的副本，也不从另一家目录引用组件来获得“公共风格”（architecture §3.3、ui-contract §2）。新增公共件时同步改两处：G.1 的归属表和守卫测试里的清单。

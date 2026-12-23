@@ -109,6 +109,9 @@ export const useAppPreferencesStore = defineStore('appPreferences', () => {
   const soundTriggerMode = computed(() => prefs.value.soundTriggerMode)
   const desktopNotificationEnabled = computed(() => prefs.value.desktopNotificationEnabled)
   const flashTaskbarEnabled = computed(() => prefs.value.flashTaskbarEnabled)
+  const voiceSilenceTimeoutMs = computed(() => prefs.value.voiceSilenceTimeoutMs)
+  const voiceDeviceId = computed(() => prefs.value.voiceDeviceId)
+  const voiceIdleHibernate = computed(() => prefs.value.voiceIdleHibernate)
 
   return {
     prefs,
@@ -127,6 +130,9 @@ export const useAppPreferencesStore = defineStore('appPreferences', () => {
     soundTriggerMode,
     desktopNotificationEnabled,
     flashTaskbarEnabled,
+    voiceSilenceTimeoutMs,
+    voiceDeviceId,
+    voiceIdleHibernate,
     hydrateFromMain,
     updatePreferences,
     resetAppearanceDefaults,

@@ -1,6 +1,7 @@
 'use strict'
 
 const path = require('path')
+const { resolveMcpNodeRunner } = require('../orchestratorBridge/nodeRunner')
 
 function resolveOrchestratorServerScript() {
   const script = path.join(__dirname, '..', 'orchestratorBridge', 'mcpStdioServer.js')
@@ -96,7 +97,8 @@ function buildAntigravityOrchestratorMcpServers({
   orchestration = null,
   orchestrationModelControlEnabled,
   serverScript = resolveOrchestratorServerScript(),
-  executablePath = process.execPath,
+  executablePath,
+  nodeRunnerOptions,
 } = {}) {
   if (!bridge?.port || !bridge?.token) throw new Error('orchestrator bridge is unavailable')
   if (!cwd || !chatKey) throw new Error('orchestrator commander identity is incomplete')
@@ -106,8 +108,9 @@ function buildAntigravityOrchestratorMcpServers({
   const modelControlEnabled = typeof orchestrationModelControlEnabled === 'boolean'
     ? orchestrationModelControlEnabled
     : readOrchestrationModelControlEnabled()
+  const runner = resolveMcpNodeRunner({ executablePath, ...(nodeRunnerOptions || {}) })
   const env = {
-    ELECTRON_RUN_AS_NODE: '1',
+    ...(runner.useElectronRunAsNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
     ORCH_BRIDGE_PORT: String(bridge.port),
     ORCH_BRIDGE_TOKEN: String(bridge.token),
     ORCH_CTX: JSON.stringify({
@@ -120,7 +123,7 @@ function buildAntigravityOrchestratorMcpServers({
   }
   return [{
     name: serverName,
-    command: executablePath,
+    command: runner.command,
     args: [serverScript],
     // ACP McpServerStdio.env 是 EnvVariable[]，不是 Codex 使用的对象 map。
     env: Object.entries(env).map(([name, value]) => ({ name, value })),

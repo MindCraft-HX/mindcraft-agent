@@ -31,6 +31,7 @@
               <span v-if="tab.runningCount === 1" class="running-dot" :title="$t('codehub.running')"></span>
               <span v-else-if="tab.runningCount >= 2" class="running-badge" :title="$t('codehub.sessionsRunning', { n: tab.runningCount })">{{ tab.runningCount }}</span>
               <span v-else-if="tab.hasPendingTool" class="pending-dot" :title="$t('codehub.waitingUser')"></span>
+              <span v-else-if="tab.hasDoneNotification && tab.id !== activeTabId" class="done-dot"></span>
               {{ tab.name }}
             </span>
             <button class="codehub-tab-close" type="button" @click.stop="closeTab(tab)" :title="$t('codehub.close')">×</button>
@@ -1098,9 +1099,12 @@ watch(
   background: var(--cc-attention-bg, rgba(56, 189, 248, 0.1));
 }
 .codehub-tab.task-done {
-  color: var(--cc-warning);
-  border-bottom: 2px solid var(--cc-warning);
-  animation: tab-done-pulse 1.6s ease-in-out infinite;
+  color: var(--cc-success, #16a34a);
+  border-bottom: 2px solid var(--cc-success, #16a34a);
+  background: color-mix(in srgb, var(--cc-success, #16a34a) 12%, var(--cc-bg-secondary));
+}
+.codehub-tab.task-done:hover {
+  background: color-mix(in srgb, var(--cc-success, #16a34a) 18%, var(--cc-border));
 }
 .codehub-tab.task-done .codehub-tab-name {
   font-weight: 600;
@@ -1109,11 +1113,6 @@ watch(
   color: var(--cc-attention-text, var(--cc-attention, #38bdf8));
   border-bottom-color: var(--cc-attention, #38bdf8);
   background: var(--cc-attention-bg, rgba(56, 189, 248, 0.1));
-  animation: none;
-}
-@keyframes tab-done-pulse {
-  0%, 100% { background: var(--cc-bg-secondary); }
-  50% { background: var(--cc-warning-bg); }
 }
 .codehub-tab-agent-icon {
   font-size: 16px; line-height: 1; flex-shrink: 0;
@@ -1160,6 +1159,11 @@ watch(
   display: inline-block; width: 6px; height: 6px; border-radius: 50%;
   background: var(--cc-attention, #38bdf8); margin-right: 6px; flex-shrink: 0;
   animation: pending-pulse 1.4s ease-in-out infinite;
+}
+/* 后台任务已完成静态绿点指示（0 GPU 重绘开销） */
+.codehub-tab-name .done-dot {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--cc-success, #16a34a); margin-right: 6px; flex-shrink: 0;
 }
 @keyframes pending-pulse {
   0%, 100% { opacity: 0.5; transform: scale(0.85); }

@@ -363,13 +363,13 @@ function recordToDaoParams(record) {
  * @param {boolean} [opts.registryFallback=true]
  * @returns {Array<object>}
  */
-function listSessions(db, { agent, registryFallback = true } = {}) {
+function listSessions(db, { agent, registryFallback = true, ...registryOpts } = {}) {
   const dao = sessionsDao();
   let rows = dao.listSessions(db, { agent });
 
   if (rows.length === 0 && registryFallback) {
     const reg = sessionRegistry();
-    const records = reg.listSessionRecords?.() || [];
+    const records = reg.listSessionRecords?.(registryOpts) || [];
     if (agent) {
       return records.filter(r => (r.agent || '') === agent);
     }
@@ -393,7 +393,7 @@ function listSessions(db, { agent, registryFallback = true } = {}) {
  * @param {boolean} [opts.registryFallback=true]
  * @returns {object|null}
  */
-function getSession(db, chatKey, { registryFallback = true } = {}) {
+function getSession(db, chatKey, { registryFallback = true, ...registryOpts } = {}) {
   const dao = sessionsDao();
   const row = dao.getSession(db, chatKey);
   if (row) {
@@ -404,8 +404,10 @@ function getSession(db, chatKey, { registryFallback = true } = {}) {
 
   if (registryFallback) {
     const reg = sessionRegistry();
-    // Try reading the JSON file directly (sessionRegistry records use chatKey as filename)
-    const record = reg.listSessionRecords?.()?.find(r => r.chatKey === chatKey);
+    // O(1) in-memory index lookup by chatKey (avoids scanning legacy JSON files)
+    const record = typeof reg.getSessionRecord === 'function'
+      ? reg.getSessionRecord(chatKey, registryOpts)
+      : reg.listSessionRecords?.(registryOpts)?.find(r => r.chatKey === chatKey);
     return record || null;
   }
 

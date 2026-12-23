@@ -699,6 +699,7 @@ const CORE_CHANNELS = Object.freeze({
   CHAT_DELETE_SESSION: 'chat-delete-session',
   CHAT_GENERATE_TITLE: 'chat-generate-title',
   CHAT_LIST_CHANNELS: 'chat-list-channels',
+  CHAT_QUERY_QUOTA: 'chat-query-quota',
   CHAT_DIRECT_STREAM: 'chat-direct-stream',
   CHAT_DIRECT_ABORT: 'chat-direct-abort',
   CHAT_STREAM_CHUNK: 'chat-stream-chunk',
@@ -775,6 +776,19 @@ const CORE_CHANNELS = Object.freeze({
   MAIN_RENDERER_READY: 'main-renderer-ready',
   EDITOR_OPEN_SEARCH: 'editor-open-search',
   EDITOR_SEARCH_ENABLED: 'editor-search-enabled',
+
+  // Local offline streaming voice input (SenseVoice-Small int8 + Silero VAD)
+  VOICE_GET_STATUS: 'voice-get-status',
+  VOICE_INSTALL_MODEL: 'voice-install-model',
+  VOICE_CANCEL_INSTALL: 'voice-cancel-install',
+  VOICE_REMOVE_MODEL: 'voice-remove-model',
+  VOICE_WARMUP: 'voice-warmup',
+  VOICE_START_SESSION: 'voice-start-session',
+  VOICE_PUSH_AUDIO: 'voice-push-audio',
+  VOICE_FLUSH_SESSION: 'voice-flush-session',
+  VOICE_STOP_SESSION: 'voice-stop-session',
+  VOICE_EVENT: 'voice-event',
+  VOICE_INSTALL_PROGRESS: 'voice-install-progress',
 });
 
 const ANTIGRAVITY_CHANNELS = defineChannelGroup('antigravity', require('./channels/antigravity'));

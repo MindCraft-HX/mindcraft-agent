@@ -16,6 +16,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { resolveMcpNodeRunner } = require('../orchestratorBridge/nodeRunner')
 
 const DEFAULT_SERVER_NAME = 'mindcraft-orchestrator'
 const TEMP_DIR_PREFIX = 'mindcraft-cb-orchestrator-'
@@ -39,14 +40,16 @@ function buildCodebuddyOrchestratorMcpConfig({
   chatKey,
   orchestration = null,
   serverScript = resolveOrchestratorServerScript(),
-  executablePath = process.execPath,
+  executablePath,
+  nodeRunnerOptions,
 } = {}) {
   if (!bridge?.port || !bridge?.token) throw new Error('orchestrator bridge is unavailable')
   if (!cwd || !chatKey) throw new Error('orchestrator commander identity is incomplete')
   const { ORCHESTRATOR_MCP_SERVER_NAME } = require('../shared/orchestrator')
   const serverName = ORCHESTRATOR_MCP_SERVER_NAME || DEFAULT_SERVER_NAME
+  const runner = resolveMcpNodeRunner({ executablePath, ...(nodeRunnerOptions || {}) })
   const env = {
-    ELECTRON_RUN_AS_NODE: '1',
+    ...(runner.useElectronRunAsNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
     ORCH_BRIDGE_PORT: String(bridge.port),
     ORCH_BRIDGE_TOKEN: String(bridge.token),
     ORCH_CTX: JSON.stringify({
@@ -60,7 +63,7 @@ function buildCodebuddyOrchestratorMcpConfig({
     mcpServers: {
       [serverName]: {
         type: 'stdio',
-        command: executablePath,
+        command: runner.command,
         args: [serverScript],
         env,
         // 默认 deferred 的 MCP 工具在不带 -y 的 readonly 轮次里会被 DeferExecuteTool

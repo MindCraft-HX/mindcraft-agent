@@ -42,6 +42,7 @@ export const CODE_FONT_STACK_BY_ID = Object.freeze(
 )
 
 export const SEND_SHORTCUT_MODES = Object.freeze(['enter', 'ctrlEnter'])
+export const VOICE_SILENCE_TIMEOUT_OPTIONS = Object.freeze([3500, 5000, 8000, 0])
 export const SOUND_PRESET_IDS = Object.freeze([
   'bubble',
   'marimba',
@@ -66,12 +67,25 @@ export const DEFAULT_APP_PREFERENCES = Object.freeze({
   soundTriggerMode: 'always',
   desktopNotificationEnabled: true,
   flashTaskbarEnabled: true,
+  voiceSilenceTimeoutMs: 5000,
+  voiceDeviceId: '',
+  voiceIdleHibernate: true,
 })
 
 function clampInt(val, min, max, fallback) {
   const n = Number(val)
   if (!Number.isFinite(n)) return fallback
   return Math.min(Math.max(Math.round(n), min), max)
+}
+
+function normalizeVoiceSilenceTimeoutMs(val) {
+  if (val === '' || val === null || val === undefined || typeof val === 'boolean') {
+    return DEFAULT_APP_PREFERENCES.voiceSilenceTimeoutMs
+  }
+  const n = Number(val)
+  return VOICE_SILENCE_TIMEOUT_OPTIONS.includes(n)
+    ? n
+    : DEFAULT_APP_PREFERENCES.voiceSilenceTimeoutMs
 }
 
 export function normalizeAppPreferences(input = {}) {
@@ -124,6 +138,16 @@ export function normalizeAppPreferences(input = {}) {
     ? raw.flashTaskbarEnabled
     : DEFAULT_APP_PREFERENCES.flashTaskbarEnabled
 
+  const voiceSilenceTimeoutMs = normalizeVoiceSilenceTimeoutMs(raw.voiceSilenceTimeoutMs)
+
+  const voiceDeviceId = typeof raw.voiceDeviceId === 'string'
+    ? raw.voiceDeviceId.trim()
+    : DEFAULT_APP_PREFERENCES.voiceDeviceId
+
+  const voiceIdleHibernate = typeof raw.voiceIdleHibernate === 'boolean'
+    ? raw.voiceIdleHibernate
+    : DEFAULT_APP_PREFERENCES.voiceIdleHibernate
+
   return {
     chatFontSize,
     codeFontSizeMode,
@@ -137,6 +161,9 @@ export function normalizeAppPreferences(input = {}) {
     soundTriggerMode,
     desktopNotificationEnabled,
     flashTaskbarEnabled,
+    voiceSilenceTimeoutMs,
+    voiceDeviceId,
+    voiceIdleHibernate,
   }
 }
 

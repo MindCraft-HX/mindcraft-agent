@@ -5,7 +5,7 @@ const { EventEmitter } = require('events')
 const { AcpClient, PERMISSION_POLICIES, JSON_RPC_ERROR_CODES } = require('../shared/acp')
 const { getFullEnv } = require('../shared/shellPathHelper')
 const { maskSecret } = require('../shared/secretMask')
-const { filterAcpSessionsByCwd } = require('./historyReader')
+const { filterAcpSessionsByCwd, normalizeAgyCwd } = require('./historyReader')
 const { setEnvironmentKey } = require('../shared/envCredentials')
 const {
   ANTIGRAVITY_DEFAULT_THOUGHT_LEVEL,
@@ -28,6 +28,8 @@ function toAcpModeId(runMode) {
 }
 
 const OAUTH_STDERR_PATTERN = /Authentication required|Please visit the URL/i
+const DEFAULT_IDLE_TRANSPORT_TTL_MS = 4 * 60 * 1000
+const DEFAULT_MAX_IDLE_TRANSPORTS = 3
 
 function antigravityConfigFingerprint({ executablePath = '', runtime = {}, mcpServers = [] } = {}) {
   // 只用于内存中的配置身份；hash 不进入日志，也不携带 key/token 的可逆信息。
@@ -110,6 +112,9 @@ class AntigravityAcpTransport extends EventEmitter {
     this.pendingPermissionRequests = new Set()
     this.client = null
     this.sessionId = ''
+    this.cwd = ''
+    this.activeStartFingerprint = ''
+    this.activePrompts = 0
     this.initialized = null
     this.oauthTriggered = false
     this.idleTimedOut = false
@@ -128,6 +133,38 @@ class AntigravityAcpTransport extends EventEmitter {
 
   supportsBridgedClaude() {
     return Boolean(this.claudeRelayProxy) || shouldEnableClaudeRelayProxy(this.runtime)
+  }
+
+  isConnected() {
+    return Boolean(
+      !this.closed
+      && !this.oauthTriggered
+      && this.client
+      && this.initialized
+      && !this.client.connection?.closed
+      && !this.client.connection?.closing,
+    )
+  }
+
+  isBusy() {
+    return Boolean(
+      this.activePrompts > 0
+      || this.connectPromise !== null
+      || (this.pendingPermissionRequests && this.pendingPermissionRequests.size > 0),
+    )
+  }
+
+  canReuseLoadedSession({ cwd, cliSessionId = '', mcpServers = this.mcpServers } = {}) {
+    if (!this.isConnected()) return false
+    if (!cliSessionId || !this.sessionId || this.sessionId !== cliSessionId) return false
+    if (!this.cwd || !cwd || normalizeAgyCwd(this.cwd) !== normalizeAgyCwd(cwd)) return false
+    const requestedFp = antigravityConfigFingerprint({
+      executablePath: this.executablePath,
+      runtime: this.runtime,
+      mcpServers,
+    })
+    if (requestedFp !== (this.activeStartFingerprint || this.fingerprint)) return false
+    return true
   }
 
   async #closeRelayProxy() {
@@ -260,6 +297,19 @@ class AntigravityAcpTransport extends EventEmitter {
   }
 
   async start({ cwd, cliSessionId = '', resumeFallback = 'error', signal, readiness, mcpServers = this.mcpServers } = {}) {
+    if (this.canReuseLoadedSession({ cwd, cliSessionId, mcpServers })) {
+      this.abortRequested = false
+      this.idleTimedOut = false
+      const cachedState = this.client?.getSessionState?.(this.sessionId) || {}
+      return {
+        initialized: this.initialized,
+        ...cachedState,
+        sessionId: this.sessionId,
+        resumed: true,
+        fellBack: false,
+        reusedLoadedSession: true,
+      }
+    }
     const initialized = await this.connect(readiness)
     const orchestrationMcpEnabled = Array.isArray(mcpServers) && mcpServers.some(server => isOrchestratorMcpServerName(server?.name))
     const canAppendSystemPrompt = initialized?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append === true
@@ -287,10 +337,16 @@ class AntigravityAcpTransport extends EventEmitter {
     this.orchestrationMcpEnabled = orchestrationMcpEnabled
     if (this.oauthTriggered) throw agyError('Antigravity OAuth output detected; process tree terminated', 'AGY_OAUTH_REQUIRED')
     this.sessionId = result.sessionId
+    this.cwd = cwd || ''
+    this.activeStartFingerprint = antigravityConfigFingerprint({
+      executablePath: this.executablePath,
+      runtime: this.runtime,
+      mcpServers,
+    })
     this.abortRequested = false
     this.idleTimedOut = false
     this.availableCommands = null
-    return { initialized, ...result, resumed, fellBack }
+    return { initialized, ...result, resumed, fellBack, reusedLoadedSession: false }
   }
 
   /**
@@ -499,6 +555,7 @@ class AntigravityAcpTransport extends EventEmitter {
 
   async prompt(contentBlocks, { signal, idleTimeoutMs = this.turnIdleTimeoutMs } = {}) {
     if (!this.sessionId) throw agyError('ACP session has not been created', 'AGY_SESSION_REQUIRED')
+    this.activePrompts += 1
     const controller = new AbortController()
     let idleTimer = null
     this.idleTimedOut = false
@@ -530,6 +587,7 @@ class AntigravityAcpTransport extends EventEmitter {
         timeoutMs: 0, // 有界性由 session 活动看门狗负责，长生成不被固定 request timeout 误杀。
       })
     } finally {
+      this.activePrompts = Math.max(0, this.activePrompts - 1)
       if (idleTimer) clearTimeout(idleTimer)
       this.removeListener('sessionUpdate', resetIdle)
       this.removeListener('permissionRequest', resetIdle)
@@ -539,6 +597,7 @@ class AntigravityAcpTransport extends EventEmitter {
         clearTimeout(this.abortFallbackTimer)
         this.abortFallbackTimer = null
       }
+      this.emit('promptSettled')
     }
   }
 
@@ -582,12 +641,104 @@ class AntigravityAcpTransport extends EventEmitter {
 }
 
 class AntigravityTransportManager {
-  constructor() {
+  constructor({
+    idleTtlMs = DEFAULT_IDLE_TRANSPORT_TTL_MS,
+    maxIdleTransports = DEFAULT_MAX_IDLE_TRANSPORTS,
+    reapIntervalMs,
+    now = () => Date.now(),
+    isBusy = null,
+  } = {}) {
     this.transports = new Map()
     this.blockedConfigurations = new Set()
+    this.meta = new Map() // chatKey -> { busy: boolean, lastActiveAt: number }
+    this.idleTtlMs = Number.isFinite(idleTtlMs) && idleTtlMs >= 0 ? idleTtlMs : DEFAULT_IDLE_TRANSPORT_TTL_MS
+    this.maxIdleTransports = Number.isFinite(maxIdleTransports) && maxIdleTransports >= 0
+      ? maxIdleTransports
+      : DEFAULT_MAX_IDLE_TRANSPORTS
+    this.now = now
+    this.externalIsBusy = typeof isBusy === 'function' ? isBusy : null
+    this.reapIntervalMs = Number.isFinite(reapIntervalMs) && reapIntervalMs > 0
+      ? reapIntervalMs
+      : (this.idleTtlMs > 0 ? Math.min(30000, Math.max(10, Math.floor(this.idleTtlMs / 4))) : 0)
+    this.reaperTimer = null
+  }
+
+  #ensureReaper() {
+    if (this.reaperTimer || this.reapIntervalMs <= 0 || this.transports.size === 0) return
+    this.reaperTimer = setInterval(() => {
+      void this.reapIdle()
+    }, this.reapIntervalMs)
+    this.reaperTimer.unref?.()
+  }
+
+  #stopReaper() {
+    if (!this.reaperTimer) return
+    clearInterval(this.reaperTimer)
+    this.reaperTimer = null
   }
 
   get(chatKey) { return this.transports.get(chatKey) || null }
+
+  touch(chatKey) {
+    const existing = this.meta.get(chatKey)
+    if (existing) existing.lastActiveAt = this.now()
+    else if (this.transports.has(chatKey)) this.meta.set(chatKey, { busy: false, lastActiveAt: this.now() })
+  }
+
+  setBusy(chatKey, busy) {
+    const nextBusy = Boolean(busy)
+    const existing = this.meta.get(chatKey)
+    if (existing) {
+      existing.busy = nextBusy
+      existing.lastActiveAt = this.now()
+    } else if (this.transports.has(chatKey) || nextBusy) {
+      this.meta.set(chatKey, { busy: nextBusy, lastActiveAt: this.now() })
+    }
+    if (!nextBusy) {
+      this.#ensureReaper()
+      void this.reapIdle()
+    }
+  }
+
+  markBusy(chatKey) { this.setBusy(chatKey, true) }
+
+  markIdle(chatKey) { this.setBusy(chatKey, false) }
+
+  isBusy(chatKey, transport = this.transports.get(chatKey)) {
+    if (!transport || transport.closed) return false
+    if (String(chatKey).startsWith('__ephemeral_')) return true
+    if (this.meta.get(chatKey)?.busy === true) return true
+    if (typeof transport.isBusy === 'function' && transport.isBusy()) return true
+    if (transport.activePrompts > 0 || (transport.pendingPermissionRequests?.size || 0) > 0) return true
+    if (this.externalIsBusy && this.externalIsBusy(chatKey, transport)) return true
+    return false
+  }
+
+  async reapIdle(nowTs = this.now()) {
+    const expiredKeys = []
+    const remainingIdle = []
+    for (const [chatKey, transport] of this.transports.entries()) {
+      if (this.isBusy(chatKey, transport)) continue
+      const lastActiveAt = this.meta.get(chatKey)?.lastActiveAt ?? 0
+      if (this.idleTtlMs > 0 && (nowTs - lastActiveAt) >= this.idleTtlMs) {
+        expiredKeys.push(chatKey)
+      } else {
+        remainingIdle.push({ chatKey, lastActiveAt })
+      }
+    }
+    if (remainingIdle.length > this.maxIdleTransports) {
+      remainingIdle.sort((a, b) => a.lastActiveAt - b.lastActiveAt)
+      const excessCount = remainingIdle.length - this.maxIdleTransports
+      for (let i = 0; i < excessCount; i += 1) {
+        expiredKeys.push(remainingIdle[i].chatKey)
+      }
+    }
+    if (expiredKeys.length > 0) {
+      await Promise.allSettled(expiredKeys.map(key => this.close(key)))
+    }
+    if (this.transports.size === 0) this.#stopReaper()
+    return expiredKeys
+  }
 
   acquire(chatKey, options) {
     // 阻断指纹只认 CLI 配置本身，显式剥掉 mcpServers，避免换 MCP 上下文绕过 OAuth 阻断。
@@ -597,17 +748,36 @@ class AntigravityTransportManager {
       throw agyError('This Antigravity configuration is blocked after OAuth output; update configuration before retrying', 'AGY_OAUTH_REQUIRED')
     }
     const existing = this.transports.get(chatKey)
-    if (existing?.fingerprint === fingerprint && !existing.closed) return existing
+    if (existing?.fingerprint === fingerprint && !existing.closed) {
+      this.touch(chatKey)
+      return existing
+    }
     if (existing) {
       this.transports.delete(chatKey)
+      this.meta.delete(chatKey)
       existing.close().catch(() => {})
     }
     const transport = new AntigravityAcpTransport(options)
     transport.on('oauthRequired', () => this.blockedConfigurations.add(baseFingerprint))
-    transport.once('transportClose', () => {
-      if (this.transports.get(chatKey) === transport) this.transports.delete(chatKey)
+    transport.on('sessionUpdate', () => this.touch(chatKey))
+    transport.on('permissionRequest', () => this.touch(chatKey))
+    transport.on('permissionSettled', () => this.touch(chatKey))
+    transport.on('promptSettled', () => {
+      this.touch(chatKey)
+      void this.reapIdle()
     })
+    transport.once('transportClose', () => {
+      if (this.transports.get(chatKey) === transport) {
+        this.transports.delete(chatKey)
+        this.meta.delete(chatKey)
+        if (this.transports.size === 0) this.#stopReaper()
+      }
+    })
+    const prevBusy = this.meta.get(chatKey)?.busy === true
     this.transports.set(chatKey, transport)
+    this.meta.set(chatKey, { busy: prevBusy, lastActiveAt: this.now() })
+    this.#ensureReaper()
+    void this.reapIdle()
     return transport
   }
 
@@ -617,14 +787,21 @@ class AntigravityTransportManager {
 
   async close(chatKey) {
     const transport = this.transports.get(chatKey)
-    if (!transport) return
+    this.meta.delete(chatKey)
+    if (!transport) {
+      if (this.transports.size === 0) this.#stopReaper()
+      return
+    }
     this.transports.delete(chatKey)
+    if (this.transports.size === 0) this.#stopReaper()
     await transport.close()
   }
 
   async closeAll() {
+    this.#stopReaper()
     const transports = [...this.transports.values()]
     this.transports.clear()
+    this.meta.clear()
     await Promise.allSettled(transports.map(transport => transport.close()))
   }
 }
@@ -632,6 +809,8 @@ class AntigravityTransportManager {
 module.exports = {
   OAUTH_STDERR_PATTERN,
   DEFAULT_TURN_IDLE_TIMEOUT_MS,
+  DEFAULT_IDLE_TRANSPORT_TTL_MS,
+  DEFAULT_MAX_IDLE_TRANSPORTS,
   AntigravityAcpTransport,
   AntigravityTransportManager,
   antigravityConfigFingerprint,

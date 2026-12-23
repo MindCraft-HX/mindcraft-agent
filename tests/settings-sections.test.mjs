@@ -588,3 +588,40 @@ test('src/i18n.js accepts locale JSON HMR updates so dev HMR never keeps stale m
   assert.match(source, /\.\/locales\/en\.json/)
   assert.match(source, /setLocaleMessage\(locale, messages\)/)
 })
+
+test('VoiceInputSettings compiles cleanly and uses shared --cc-* theme tokens across all 4 themes', () => {
+  const rel = `${COMPONENTS}VoiceInputSettings.vue`
+  const source = read(rel)
+  const { descriptor, errors } = parse(source, { filename: rel })
+  assert.deepEqual(errors, [], 'VoiceInputSettings parse errors')
+  const script = compileScript(descriptor, { id: 'b1-voice-settings' })
+  const tpl = compileTemplate({
+    source: descriptor.template.content,
+    filename: rel,
+    id: 'b1-voice-settings',
+    compilerOptions: { bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(tpl.errors, [], 'VoiceInputSettings template compile errors')
+  for (const style of descriptor.styles) {
+    const compiled = compileStyle({
+      source: style.content,
+      filename: rel,
+      id: 'b1-voice-settings',
+      scoped: Boolean(style.scoped),
+      preprocessLang: style.lang || 'css',
+      preprocessOptions: {
+        loadPaths: [new URL('../packages/agent/src/components/agentCommon/components', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')],
+      },
+    })
+    assert.deepEqual(compiled.errors, [], 'VoiceInputSettings style compile errors')
+  }
+
+  const variables = new Set([...source.matchAll(/var\((--cc-[a-z0-9-]+)\)/g)].map(m => m[1]))
+  assert.ok(variables.size >= 8, 'VoiceInputSettings references shared --cc-* tokens')
+  for (const theme of ['light', 'dark', 'blue', 'brown']) {
+    const css = read(`src/styles/cc-theme-${theme}.css`)
+    for (const variable of variables) {
+      assert.match(css, new RegExp(`${variable}\\s*:`), `${theme} 主题缺少 ${variable}`)
+    }
+  }
+})

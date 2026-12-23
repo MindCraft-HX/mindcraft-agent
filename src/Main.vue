@@ -605,6 +605,7 @@ window.electronAPI?.openTabByName?.((progress) => {
   -webkit-app-region: no-drag;
   gap: 2px;
   position: relative;
+  isolation: isolate;
 
   &:hover {
     background: var(--cc-bg-hover, rgba(255, 255, 255, 0.08));
@@ -620,15 +621,14 @@ window.electronAPI?.openTabByName?.((progress) => {
     }
   }
 
-  /* session 运行中通知：柔和慢呼吸（选中态底色保持稳重微暖，主要由右上角状态点慢呼吸提示） */
+  /* session 运行中通知：纯 GPU 合成层伪元素 opacity 慢呼吸（0 Layout / 0 Paint / 0 位图上传） */
   &.has-running {
     color: var(--cc-warning, #e6a23c);
-    animation: sidebar-running-blink 2.4s ease-in-out infinite;
     .sidebar-label { color: var(--cc-warning, #e6a23c); }
   }
 
   &.active.has-running {
-    animation: sidebar-active-running-blink 2.4s ease-in-out infinite;
+    background: color-mix(in srgb, var(--cc-warning, #e6a23c) 4%, var(--cc-primary-bg, rgba(64, 158, 255, 0.15)));
   }
 
   /* 工具审批待处理：侧边栏图标红点（等待用户操作，无动画） */
@@ -640,8 +640,31 @@ window.electronAPI?.openTabByName?.((progress) => {
   /* 任务完成通知：侧边栏图标绿色柔和脉冲（与 task-done 绿色口径一致，明确区别于运行中琥珀态） */
   &.has-notification {
     color: var(--cc-success, #16a34a);
-    animation: sidebar-notify-pulse 1.6s ease-in-out infinite;
     .sidebar-label { color: var(--cc-success, #16a34a); }
+  }
+
+  /* 底色高亮覆层：固定半透明背景，仅动画 opacity 走 GPU 合成器 */
+  &.has-running::before,
+  &.has-notification::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    will-change: opacity;
+  }
+  &.has-running::before {
+    background: color-mix(in srgb, var(--cc-warning, #e6a23c) 11%, transparent);
+    animation: sidebar-running-blink 2.4s ease-in-out infinite;
+  }
+  &.active.has-running::before {
+    background: color-mix(in srgb, var(--cc-warning, #e6a23c) 8%, transparent);
+    animation: sidebar-active-running-blink 2.4s ease-in-out infinite;
+  }
+  &.has-notification::before {
+    background: color-mix(in srgb, var(--cc-success, #16a34a) 12%, transparent);
+    animation: sidebar-notify-pulse 1.6s ease-in-out infinite;
   }
 
   /* 共享的右上角小圆点（has-running 闪烁，has-pending/has-notification 静止） */
@@ -662,15 +685,18 @@ window.electronAPI?.openTabByName?.((progress) => {
     background: var(--cc-success, #16a34a);
   }
   &.has-running::after {
+    box-shadow: 0 0 5px color-mix(in srgb, var(--cc-warning, #e6a23c) 45%, transparent);
+    will-change: opacity, transform;
     animation: running-dot-blink 2.4s ease-in-out infinite;
   }
   /* ≥2 个会话运行：隐藏亮点，改由真实 <span class="sidebar-running-badge"> 显示数字 */
   &.has-running.has-running-multi::after {
     content: none;
+    box-shadow: none;
     animation: none;
   }
 
-  /* 运行会话数字徽标：琥珀底 + 深色等宽数字；仅光晕呼吸，不缩放避免数字抖动 */
+  /* 运行会话数字徽标：琥珀底 + 深色等宽数字；静态精致阴影 + 纯 opacity 呼吸，不缩放避免数字抖动 */
   .sidebar-running-badge {
     position: absolute;
     top: 3px;
@@ -693,6 +719,8 @@ window.electronAPI?.openTabByName?.((progress) => {
     letter-spacing: 0;
     white-space: nowrap;
     pointer-events: auto;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--cc-bg-deepest, #0d1117) 70%, transparent), 0 0 5px color-mix(in srgb, var(--cc-warning, #e6a23c) 45%, transparent);
+    will-change: opacity;
     animation: running-badge-glow 2.4s ease-in-out infinite;
   }
 
@@ -730,41 +758,39 @@ window.electronAPI?.openTabByName?.((progress) => {
   }
 }
 
-/* 侧边栏运行中慢呼吸动画（底层低幅度半透明琥珀慢呼吸，兼容 4 套主题，避免高频跳变干扰视线） */
+/* 侧边栏运行中慢呼吸动画（全部收敛为纯 GPU 合成属性 opacity / transform，零 Skia 光栅化与位图上传） */
 @keyframes sidebar-running-blink {
-  0%, 100% { background: transparent; }
-  50% { background: color-mix(in srgb, var(--cc-warning, #e6a23c) 11%, transparent); }
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
 }
 @keyframes sidebar-active-running-blink {
-  0%, 100% { background: color-mix(in srgb, var(--cc-warning, #e6a23c) 4%, var(--cc-primary-bg, rgba(64, 158, 255, 0.15))); }
-  50% { background: color-mix(in srgb, var(--cc-warning, #e6a23c) 10%, var(--cc-primary-bg, rgba(64, 158, 255, 0.15))); }
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
 }
 @keyframes running-dot-blink {
   0%, 100% {
     opacity: 0.45;
     transform: scale(0.88);
-    box-shadow: 0 0 2px color-mix(in srgb, var(--cc-warning, #e6a23c) 15%, transparent);
   }
   50% {
     opacity: 1;
     transform: scale(1.06);
-    box-shadow: 0 0 6px color-mix(in srgb, var(--cc-warning, #e6a23c) 55%, transparent);
   }
 }
 
 @keyframes running-badge-glow {
   0%, 100% {
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--cc-bg-deepest, #0d1117) 70%, transparent), 0 0 2px color-mix(in srgb, var(--cc-warning, #e6a23c) 20%, transparent);
+    opacity: 0.84;
   }
   50% {
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--cc-bg-deepest, #0d1117) 70%, transparent), 0 0 7px color-mix(in srgb, var(--cc-warning, #e6a23c) 60%, transparent);
+    opacity: 1;
   }
 }
 
-/* 侧边栏任务完成通知脉冲动画（绿色，与运行中琥珀呼吸区分） */
+/* 侧边栏任务完成通知脉冲动画（伪元素固定绿色底，仅动画 opacity） */
 @keyframes sidebar-notify-pulse {
-  0%, 100% { background: transparent; }
-  50% { background: color-mix(in srgb, var(--cc-success, #16a34a) 12%, transparent); }
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
 }
 
 /* 底部 */

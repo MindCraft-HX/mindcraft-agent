@@ -156,23 +156,15 @@ function onSideAskSelection() {
 .thinking-wrap { min-height: 22px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .thinking-label { font-size: 13px; line-height: 1.65; color: var(--cc-text-muted); }
 
-/* Shimmer for first-awaiting thinking label */
+/* Pure GPU-composited opacity pulse for first-awaiting thinking label */
 .thinking-label.first-awaiting {
-  background: linear-gradient(
-    100deg,
-    var(--cc-text-muted) 28%,
-    color-mix(in srgb, var(--cc-text-muted) 65%, var(--cc-primary) 35%) 42%,
-    var(--cc-text-muted) 56%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: text-shimmer 2.6s ease-in-out infinite;
+  color: color-mix(in srgb, var(--cc-text-muted) 72%, var(--cc-primary) 28%);
+  will-change: opacity;
+  animation: text-shimmer 2.2s ease-in-out infinite;
 }
 @keyframes text-shimmer {
-  0%   { background-position: 120% 0; }
-  100% { background-position: -20% 0; }
+  0%, 100% { opacity: 0.55; }
+  50%      { opacity: 1; }
 }
 
 /* 滚动顶部加载更多：绝对定位，不推动已有内容 */
@@ -208,8 +200,7 @@ function onSideAskSelection() {
     animation: none !important;
   }
   .thinking-label.first-awaiting {
-    -webkit-text-fill-color: var(--cc-text-muted);
-    background: none;
+    opacity: 1;
   }
   .msg-row { animation: none !important; }
   .cc-empty { animation: none !important; }

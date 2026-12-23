@@ -187,8 +187,10 @@ function scanCliSessionIds(cwd) {
   return result
 }
 
+const MAX_CLAUDE_FILE_SUMMARY_CACHE = 512
 const claudeProjectJsonlListCache = new Map()
 const claudeSessionTitleCache = new Map()
+const claudeFileSummaryCache = new Map() // filePath → { stamp, raw }
 const _claudeScanCache = new Map() // cwd → { signature, result }
 const _pendingClaudeScans = new Map() // cwd → Promise<result[]>
 let claudeProvidersStateShadow = null
@@ -196,6 +198,7 @@ let claudeProvidersStateShadow = null
 function clearClaudeSessionScanCaches() {
   claudeProjectJsonlListCache.clear()
   claudeSessionTitleCache.clear()
+  claudeFileSummaryCache.clear()
   _claudeScanCache.clear()
   claudeMetrics.clearClaudeMetricsCaches()
 }
@@ -232,9 +235,16 @@ function getCachedClaudeSessionTitle(filePath, fileSize, updatedAt) {
   const updatedMs = updatedAt ? new Date(updatedAt).getTime() : 0
   const key = `${filePath}:${fileSize || 0}:${Number.isFinite(updatedMs) ? Math.trunc(updatedMs) : 0}`
   const cached = claudeSessionTitleCache.get(filePath)
-  if (cached?.key === key) return cached.titleResult
+  if (cached?.key === key) {
+    claudeSessionTitleCache.delete(filePath)
+    claudeSessionTitleCache.set(filePath, cached)
+    return cached.titleResult
+  }
 
   const titleResult = extractClaudeSessionTitle(filePath)
+  if (claudeSessionTitleCache.size >= MAX_CLAUDE_FILE_SUMMARY_CACHE && !claudeSessionTitleCache.has(filePath)) {
+    claudeSessionTitleCache.delete(claudeSessionTitleCache.keys().next().value)
+  }
   claudeSessionTitleCache.set(filePath, { key, titleResult })
   return titleResult
 }
@@ -664,14 +674,16 @@ async function scanCliSessionsForProject(cwd) {
       const cliSessionId = path.basename(fullPath, '.jsonl')
       let createdAt = null
       let updatedAt = null
+      let mtimeMs = 0
       let fileSize = null
       try {
         const stats = fs.statSync(fullPath)
         createdAt = stats.birthtime || stats.mtime
         updatedAt = stats.mtime
+        mtimeMs = Math.trunc(stats.mtimeMs)
         fileSize = stats.size
       } catch (_) {}
-      jsonlFiles.push({ cliSessionId, filePath: fullPath, createdAt, updatedAt, fileSize })
+      jsonlFiles.push({ cliSessionId, filePath: fullPath, createdAt, updatedAt, mtimeMs, fileSize })
     }
 
     // 按最新对话时间倒序排序
@@ -683,35 +695,55 @@ async function scanCliSessionsForProject(cwd) {
       return timeB - timeA
     })
 
-    // T178: cache raw summaries (before registry attachment)，避免 registry 变更后缓存过期
+    // T178: cache raw summaries (before registry attachment)，避免 registry 变更后缓存过期。
+    // 同时对单个 .jsonl 文件按 (filePath, mtimeMs, size) 做 LRU 缓存（上限 512 条）：
+    // 复合目录签名因单个活跃会话流式追加失效时，其余静态大文件 O(1) 命中，零重复解析/落库。
     rawStop({ files: jsonlFiles.length })
     const attachStop = perfStartIpc('claude-scan-attach')
     const rawSummaries = []
     for (const file of jsonlFiles) {
-      const titleResult = getCachedClaudeSessionTitle(file.filePath, file.fileSize, file.updatedAt)
-      const title = titleResult?.title || ''
-      const isCustomTitle = titleResult?.isCustomTitle || false
-      const meta = await readClaudeSessionMetaByFilePath(file.filePath)
-      const raw = {
-        // `id` is kept for renderer compatibility; new code should read cliSessionId.
-        id: file.cliSessionId,
-        cliSessionId: file.cliSessionId,
-        providerSessionId: file.cliSessionId,
-        createdAt: file.createdAt,
-        updatedAt: file.updatedAt,
-        filePath: file.filePath,
-        fileSize: file.fileSize,
-        title,
-        providerTitle: title,
-        providerTitleSource: isCustomTitle ? 'custom-title' : 'provider',
-        isCustomTitle,
-        model: meta.model || null,
-        effort: meta.effort || null,
-        modelTier: meta.modelTier || null,
+      const stamp = `${file.filePath}:${file.mtimeMs ?? 0}:${file.fileSize ?? 0}`
+      const cachedFileSummary = claudeFileSummaryCache.get(file.filePath)
+      let raw
+      let record = null
+      if (cachedFileSummary?.stamp === stamp) {
+        claudeFileSummaryCache.delete(file.filePath)
+        claudeFileSummaryCache.set(file.filePath, cachedFileSummary)
+        raw = cachedFileSummary.raw
+        record = db ? findByProviderScan(db, 'claude', { cliSessionId: raw.cliSessionId, filePath: raw.filePath }) : null
+        if (!record && db) {
+          record = ensureFromProviderScan(db, 'claude', raw, { cwd })
+        }
+      } else {
+        const titleResult = getCachedClaudeSessionTitle(file.filePath, file.fileSize, file.updatedAt)
+        const title = titleResult?.title || ''
+        const isCustomTitle = titleResult?.isCustomTitle || false
+        const meta = await readClaudeSessionMetaByFilePath(file.filePath, { db })
+        raw = {
+          // `id` is kept for renderer compatibility; new code should read cliSessionId.
+          id: file.cliSessionId,
+          cliSessionId: file.cliSessionId,
+          providerSessionId: file.cliSessionId,
+          createdAt: file.createdAt,
+          updatedAt: file.updatedAt,
+          filePath: file.filePath,
+          fileSize: file.fileSize,
+          title,
+          providerTitle: title,
+          providerTitleSource: isCustomTitle ? 'custom-title' : 'provider',
+          isCustomTitle,
+          model: meta.model || null,
+          effort: meta.effort || null,
+          modelTier: meta.modelTier || null,
+        }
+        if (claudeFileSummaryCache.size >= MAX_CLAUDE_FILE_SUMMARY_CACHE && !claudeFileSummaryCache.has(file.filePath)) {
+          claudeFileSummaryCache.delete(claudeFileSummaryCache.keys().next().value)
+        }
+        claudeFileSummaryCache.set(file.filePath, { stamp, raw })
+        // T201: ensure session record in SQLite, merge registry fields into summary
+        record = db ? ensureFromProviderScan(db, 'claude', raw, { cwd }) : null
       }
       rawSummaries.push(raw)
-      // T201: ensure session record in SQLite, merge registry fields into summary
-      const record = db ? ensureFromProviderScan(db, 'claude', raw, { cwd }) : null
       const summary = mergeActiveClaudeScanSummary(raw, record)
       if (summary) result.push(summary)
     }
@@ -754,49 +786,69 @@ function getClaudeSessionMetaPath(cwd, cliSessionId) {
   return path.join(getClaudeProjectsRootDir(cwd), `${sessionId}.meta.json`)
 }
 
-async function readClaudeSessionMetaByFilePath(filePath) {
+function readLegacyClaudeMetaFile(metaPath) {
   try {
-    // T201: try SQLite first for runtime metadata
-    try {
-      const db = await getDb({ userDataDir: (sessionRegistryOptionsForTest?.userDataDir || getMindCraftUserDataDir()) })
-      const record = findByProviderScan(db, 'claude', { filePath })
-      if (record?.runtime) {
-        const registryMeta = compactClaudeSessionMeta(record.runtime)
-        if (registryMeta.model || registryMeta.effort || registryMeta.modelTier) return registryMeta
-      }
-    } catch (_) { /* fall through to legacy reads */ }
-
-    const registryRecord = findSessionRecordByProvider({ agent: 'claude', filePath }, sessionRegistryOptionsForTest || {})
-    const registryMeta = compactClaudeSessionMeta(registryRecord?.runtime || {})
-    if (registryMeta.model || registryMeta.effort || registryMeta.modelTier) return registryMeta
-
-    if (!filePath || !String(filePath).toLowerCase().endsWith('.jsonl')) return {}
-    const metaPath = String(filePath).replace(/\.jsonl$/i, '.meta.json')
-    if (!fs.existsSync(metaPath)) return {}
+    if (!metaPath || !fs.existsSync(metaPath)) return {}
     return compactClaudeSessionMeta(JSON.parse(fs.readFileSync(metaPath, 'utf8')))
   } catch (_) {
     return {}
   }
 }
 
+async function readClaudeSessionMetaByFilePath(filePath, { db: providedDb = null } = {}) {
+  try {
+    if (!filePath) return {}
+    // T201: try SQLite first. When the session row already exists in SQLite,
+    // it is managed by T201 — return immediately (even `{}`) without penetrating
+    // into legacy session-registry or `.meta.json`.
+    try {
+      const db = providedDb || await getDb({ userDataDir: (sessionRegistryOptionsForTest?.userDataDir || getMindCraftUserDataDir()) })
+      const record = db ? findByProviderScan(db, 'claude', { filePath }) : null
+      if (record) {
+        return compactClaudeSessionMeta(record.runtime || {})
+      }
+    } catch (_) { /* fall through to legacy reads when DB unavailable */ }
+
+    const registryRecord = findSessionRecordByProvider({ agent: 'claude', filePath }, sessionRegistryOptionsForTest || {})
+    const registryMeta = compactClaudeSessionMeta(registryRecord?.runtime || {})
+    if (registryMeta.model || registryMeta.effort || registryMeta.modelTier) return registryMeta
+
+    if (!String(filePath).toLowerCase().endsWith('.jsonl')) return {}
+    const metaPath = String(filePath).replace(/\.jsonl$/i, '.meta.json')
+    return readLegacyClaudeMetaFile(metaPath)
+  } catch (_) {
+    return {}
+  }
+}
+
 async function readClaudeSessionMeta(cwd, cliSessionId) {
-  // T201: try SQLite first for runtime metadata
+  const sessionId = String(cliSessionId || '').trim()
+  if (!sessionId) return {}
+  const metaPath = getClaudeSessionMetaPath(cwd, sessionId)
+  const jsonlPath = metaPath ? metaPath.replace(/\.meta\.json$/i, '.jsonl') : ''
+
+  // T201: try SQLite first. If the session row already exists in SQLite,
+  // return immediately without cascading into legacy registry or `.meta.json`.
   try {
     const db = await getDb({ userDataDir: (sessionRegistryOptionsForTest?.userDataDir || getMindCraftUserDataDir()) })
-    const record = findByProviderScan(db, 'claude', { cliSessionId })
-    if (record?.runtime) {
-      const registryMeta = compactClaudeSessionMeta(record.runtime)
-      if (registryMeta.model || registryMeta.effort || registryMeta.modelTier) return registryMeta
+    const record = db ? findByProviderScan(db, 'claude', {
+      cliSessionId: sessionId,
+      ...(jsonlPath ? { filePath: jsonlPath } : {}),
+    }) : null
+    if (record) {
+      return compactClaudeSessionMeta(record.runtime || {})
     }
-  } catch (_) { /* fall through to legacy reads */ }
+  } catch (_) { /* fall through to legacy reads when DB unavailable */ }
 
-  const registryRecord = findSessionRecordByProvider({ agent: 'claude', cliSessionId }, sessionRegistryOptionsForTest || {})
+  const registryRecord = findSessionRecordByProvider({
+    agent: 'claude',
+    cliSessionId: sessionId,
+    ...(jsonlPath ? { filePath: jsonlPath } : {}),
+  }, sessionRegistryOptionsForTest || {})
   const registryMeta = compactClaudeSessionMeta(registryRecord?.runtime || {})
   if (registryMeta.model || registryMeta.effort || registryMeta.modelTier) return registryMeta
 
-  const metaPath = getClaudeSessionMetaPath(cwd, cliSessionId)
-  if (!metaPath) return {}
-  return readClaudeSessionMetaByFilePath(metaPath.replace(/\.meta\.json$/i, '.jsonl'))
+  return readLegacyClaudeMetaFile(metaPath)
 }
 
 async function buildSessionInstructionPrompt(instruction = {}) {
@@ -805,6 +857,11 @@ async function buildSessionInstructionPrompt(instruction = {}) {
 
 async function writeClaudeSessionMeta(cwd, cliSessionId, data = {}, { chatKey, filePath } = {}) {
   const meta = normalizeClaudeSessionMeta(data)
+  if (filePath) claudeFileSummaryCache.delete(filePath)
+  const inferredPath = (!filePath && cwd && cliSessionId)
+    ? path.join(getClaudeProjectsRootDir(cwd), `${String(cliSessionId).trim()}.jsonl`)
+    : ''
+  if (inferredPath) claudeFileSummaryCache.delete(inferredPath)
   let db = null
   try { db = await getDb({ userDataDir: (sessionRegistryOptionsForTest?.userDataDir || getMindCraftUserDataDir()) }) } catch (_) {}
   const result = upsertRuntimeByProvider(db, {
@@ -821,6 +878,8 @@ async function writeClaudeSessionMeta(cwd, cliSessionId, data = {}, { chatKey, f
 async function deleteClaudeSessionArtifacts(filePath) {
   try {
     if (!filePath || !fs.existsSync(filePath)) return false
+    claudeFileSummaryCache.delete(filePath)
+    claudeSessionTitleCache.delete(filePath)
     let db = null
     try { db = await getDb({ userDataDir: (sessionRegistryOptionsForTest?.userDataDir || getMindCraftUserDataDir()) }) } catch (_) {}
     const record = (db && findByProviderScan(db, 'claude', { filePath }))
@@ -873,22 +932,29 @@ function readClaudeCodePanelState() {
   }
 }
 
-function writeClaudeCodePanelState(payload) {
-  const fp = getClaudeCodePanelStatePath()
-  const dir = path.dirname(fp)
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
-  const tmp = `${fp}.${process.pid}.tmp`
+function serializeClaudeCodePanelState(payload) {
   // 兼容新旧字段：优先使用 projects（新），回退到 tabs（旧）
   const projects = Array.isArray(payload?.projects) ? payload.projects : null
   const tabs = Array.isArray(payload?.tabs) ? payload.tabs : null
-  const body = JSON.stringify({
+  return JSON.stringify({
     lastCwd: payload?.lastCwd != null ? String(payload.lastCwd) : '',
     // beta.38：持久化活跃项目/会话选中（此前写盘剥掉，重启后活跃选中丢失，
     // 回落到“最新会话”；codex 侧 writePanelState 本就原样写全 payload）
     activeProjectId: typeof payload?.activeProjectId === 'string' ? payload.activeProjectId : null,
     activeChatId: typeof payload?.activeChatId === 'string' ? payload.activeChatId : null,
     projects: projects || tabs || [],
-  }, null, 2)
+  })
+}
+
+let _claudePanelWriteChain = Promise.resolve()
+let _claudePanelWriteSeq = 0
+
+function writeClaudeCodePanelState(payload) {
+  const fp = getClaudeCodePanelStatePath()
+  const dir = path.dirname(fp)
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+  const tmp = `${fp}.${process.pid}.tmp`
+  const body = serializeClaudeCodePanelState(payload)
   fs.writeFileSync(tmp, body, 'utf8')
   try {
     fs.renameSync(tmp, fp)
@@ -897,6 +963,36 @@ function writeClaudeCodePanelState(payload) {
     try { fs.unlinkSync(tmp) } catch (_) {}
   }
   // T201: syncPanelStateSessions removed — session identity now lives in SQLite
+}
+
+function writeClaudeCodePanelStateAsync(payload) {
+  let body = ''
+  try {
+    body = serializeClaudeCodePanelState(payload)
+  } catch (e) {
+    console.warn('[claude-code-ui] serialize failed:', e?.message || e)
+    return Promise.resolve(false)
+  }
+  const fp = getClaudeCodePanelStatePath()
+  const job = _claudePanelWriteChain.then(async () => {
+    try {
+      await fs.promises.mkdir(path.dirname(fp), { recursive: true })
+      const tmp = `${fp}.${process.pid}.${++_claudePanelWriteSeq}.tmp`
+      await fs.promises.writeFile(tmp, body, 'utf8')
+      try {
+        await fs.promises.rename(tmp, fp)
+      } catch (_) {
+        await fs.promises.copyFile(tmp, fp)
+        try { await fs.promises.unlink(tmp) } catch (_) {}
+      }
+      return true
+    } catch (e) {
+      console.warn('[claude-code-ui] async write failed:', e?.message || e)
+      return false
+    }
+  })
+  _claudePanelWriteChain = job.catch(() => {})
+  return job
 }
 
 const CLAUDE_PLUGINS_DIR = path.join(os.homedir(), '.claude', 'plugins')
@@ -1343,13 +1439,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     return deleteClaudeSessionWithCleanup(filePath)
   })
   ipcMain.handle(CLAUDE_CHANNELS.SAVE_CODE_PANEL_STATE, (_, payload) => {
-    try {
-      writeClaudeCodePanelState(payload)
-      return true
-    } catch (e) {
-      console.warn('[claude-code-ui] write failed:', e?.message || e)
-      return false
-    }
+    return writeClaudeCodePanelStateAsync(payload)
   })
   ipcMain.on(CLAUDE_CHANNELS.SAVE_CODE_PANEL_STATE_SYNC, (event, payload) => {
     try {
@@ -4309,27 +4399,32 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     if (pending && (pending.model || pending.effort || pending.modelTier)) {
       return compactClaudeSessionMeta(pending)
     }
+    const filePath = String(meta?.filePath || '').trim()
+    const cliSessionId = String(meta?.cliSessionId || (key ? cliSessionIds.get(key) : '') || '').trim()
     try {
       const db = await getDb({ userDataDir: (sessionRegistryOptionsForTest?.userDataDir || getMindCraftUserDataDir()) })
-      if (db && key) {
-        const rec = getSession(db, key, { registryFallback: false })
-        if (rec?.runtime) {
-          const compacted = compactClaudeSessionMeta(rec.runtime)
-          if (compacted.model || compacted.effort || compacted.modelTier) return compacted
+      if (db) {
+        const rec = (key ? getSession(db, key, { registryFallback: false }) : null)
+          || ((cliSessionId || filePath) ? findByProviderScan(db, 'claude', { cliSessionId, filePath }) : null)
+        if (rec) {
+          const compacted = compactClaudeSessionMeta(rec.runtime || {})
+          return (compacted.model || compacted.effort || compacted.modelTier) ? compacted : null
         }
       }
     } catch (_) {}
-    const filePath = String(meta?.filePath || '').trim()
-    if (filePath) {
-      const byFile = await readClaudeSessionMetaByFilePath(filePath)
-      if (byFile?.model || byFile?.effort || byFile?.modelTier) return byFile
-    }
-    const cliSessionId = String(meta?.cliSessionId || (key ? cliSessionIds.get(key) : '') || '').trim()
-    if (cliSessionId) {
-      const byCli = await readClaudeSessionMeta(meta?.cwd || '', cliSessionId)
-      if (byCli?.model || byCli?.effort || byCli?.modelTier) return byCli
-    }
-    return null
+    if (!filePath && !cliSessionId) return null
+    const registryRecord = findSessionRecordByProvider({
+      agent: 'claude',
+      ...(cliSessionId ? { cliSessionId } : {}),
+      ...(filePath ? { filePath } : {}),
+    }, sessionRegistryOptionsForTest || {})
+    const registryMeta = compactClaudeSessionMeta(registryRecord?.runtime || {})
+    if (registryMeta.model || registryMeta.effort || registryMeta.modelTier) return registryMeta
+    const metaPath = (filePath && filePath.toLowerCase().endsWith('.jsonl'))
+      ? filePath.replace(/\.jsonl$/i, '.meta.json')
+      : getClaudeSessionMetaPath(meta?.cwd || '', cliSessionId)
+    const legacyMeta = readLegacyClaudeMetaFile(metaPath)
+    return (legacyMeta.model || legacyMeta.effort || legacyMeta.modelTier) ? legacyMeta : null
   }
 
   orchestrator.setSdkLoader(loadClaudeAgentSdk)
@@ -5095,6 +5190,7 @@ module.exports = {
     },
     clearClaudeSessionScanCaches,
     writeClaudeSessionMeta,
+    writeClaudeCodePanelStateAsync,
     readClaudeToolOldContentAsync,
     CLAUDE_TOOL_OLD_CONTENT_MAX_BYTES,
   },

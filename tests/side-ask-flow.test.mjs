@@ -214,6 +214,60 @@ test('resolveSideAskChannel prefers matching API-key channel/model and falls bac
     provider: 'codex',
     model: 'gpt-5.4-mini',
   })
+
+  // Priority 1/2/3 verification:
+  // (1) Originating Antigravity session with bridged claude-sonnet-5-5(-high) matches active antigravity channel + clean claude-sonnet-5-5
+  const multiChannels = [
+    { id: 'ch-claude', agentType: 'claude', isActive: true, defaultModel: 'claude-sonnet-4-6', models: ['claude-sonnet-4-6'] },
+    { id: 'ch-agy-1', agentType: 'antigravity', isActive: false, defaultModel: 'gemini-4-neon', models: ['gemini-4-neon', 'claude-sonnet-5-5'] },
+    { id: 'ch-agy-2', agentType: 'antigravity', isActive: true, defaultModel: 'gemini-4-carbon', models: ['gemini-4-carbon', 'claude-sonnet-5-5', 'claude-opus-5-5'] },
+  ]
+  assert.deepEqual(
+    resolveSideAskChannel(multiChannels, {
+      preferredProvider: 'antigravity',
+      preferredModel: 'claude-sonnet-5-5-high',
+    }),
+    {
+      providerId: 'ch-agy-2',
+      provider: 'antigravity',
+      model: 'claude-sonnet-5-5',
+    },
+  )
+
+  // (2) When originating provider has only non-active channels, matches that provider's available channel
+  assert.deepEqual(
+    resolveSideAskChannel(
+      [
+        { id: 'ch-claude', agentType: 'claude', isActive: true, defaultModel: 'claude-sonnet-4-6', models: ['claude-sonnet-4-6'] },
+        { id: 'ch-wb', agentType: 'codebuddy', isActive: false, defaultModel: 'kimi-k2', models: ['kimi-k2'] },
+      ],
+      { preferredProvider: 'codeBuddy' },
+    ),
+    {
+      providerId: 'ch-wb',
+      provider: 'codebuddy',
+      model: 'kimi-k2',
+    },
+  )
+
+  // (3) Global fallback never leaks an old incompatible provider's currentModel onto another provider's channel
+  assert.deepEqual(
+    resolveSideAskChannel(
+      [{ id: 'ch-codex', agentType: 'codex', isActive: true, defaultModel: 'gpt-5.4', models: ['gpt-5.4'] }],
+      {
+        preferredProvider: 'antigravity',
+        preferredModel: 'claude-sonnet-5-5',
+        currentProviderId: 'deleted-claude-id',
+        currentProvider: 'claude',
+        currentModel: 'claude-sonnet-4-6',
+      },
+    ),
+    {
+      providerId: 'ch-codex',
+      provider: 'codex',
+      model: 'gpt-5.4',
+    },
+  )
 })
 
 // ── 5. /btw local command interception (never passthrough to CLI) ──

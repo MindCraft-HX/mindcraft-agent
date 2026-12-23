@@ -248,8 +248,13 @@ export function useChatStream(chatSession) {
       }
 
       // Sync final model/providerId if resolved via fallback
-      if (result?.providerId && !sess.providerId) sess.providerId = result.providerId
-      if (result?.provider && !sess.provider) sess.provider = result.provider
+      const hadProviderId = Boolean(sess.providerId)
+      if (result?.providerId && !hadProviderId) {
+        sess.providerId = result.providerId
+        if (result?.provider) sess.provider = result.provider
+      } else if (result?.provider && !sess.provider) {
+        sess.provider = result.provider
+      }
 
       // Ensure streamed text matches authoritative result if any final chunk was coalesced
       if (result?.text) {

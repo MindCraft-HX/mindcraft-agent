@@ -93,6 +93,7 @@ export function createAgentStreamComposable({
   isWriteTool, isEditTool, isBashTool, isReadTool,
   inferToolFailureFromText, createToolMessage, onNewMessage, trimMessages, trimMessagesOnStream = null,
   bgFlushIntervalMs = 450,
+  fgFlushIntervalMs = 32,
   runtime,
   itemHandlers,
   getActivityLabel,
@@ -257,9 +258,18 @@ export function createAgentStreamComposable({
     }, saveDelay)
   }
 
-  // 后台非当前激活会话或隐藏面板的流式非响应式合并缓冲（默认 450ms），
-  // 避免后台会话高频流式增量反复触发 Vue 响应式更新、滚底与落盘。
+  // 后台非当前激活会话或隐藏面板的流式非响应式合并缓冲（默认 450ms）：
+  // 所有 item.updated（按 item.id || item.call_id 键控保序保留最新快照）与 assistant delta 均在内存合并，
+  // 杜绝后台高频工具流击穿缓冲并反复触发 Vue 响应式更新、滚底与落盘。
   const bgBuffers = new Map()
+  // 前台活跃会话的 32ms（约 1~2 帧）leading + trailing 微批节流缓冲：
+  // 首帧 0ms 同步落地，32ms 冷却窗内后续高频 delta / 同 item.id 的 item.updated 合并为窗口尾一次写入（<= 30fps）。
+  const fgBuffers = new Map()
+
+  function getTabBufferKey(tabOrKey) {
+    if (!tabOrKey) return ''
+    return typeof tabOrKey === 'string' ? tabOrKey : String(tabOrKey.sessionId || tabOrKey.id || '')
+  }
 
   function isBackgroundTab(tab) {
     if (!tab) return false
@@ -270,15 +280,15 @@ export function createAgentStreamComposable({
   }
 
   function ensureBgEntry(tab) {
-    const key = tab.sessionId || tab.id
+    const key = getTabBufferKey(tab)
     let entry = bgBuffers.get(key)
     if (!entry) {
       entry = {
         key,
         tab,
-        assistantMsgId: null,
-        assistantChunks: [],
-        pendingItemUpdates: new Map(),
+        ops: [],
+        itemOpByKey: new Map(),
+        virtualAssistantOpen: false,
         timer: null,
       }
       bgBuffers.set(key, entry)
@@ -294,31 +304,32 @@ export function createAgentStreamComposable({
       clearTimeout(entry.timer)
       entry.timer = null
     }
-    const tab = entry.tab
-    if (tab) {
-      if (entry.assistantChunks.length && entry.assistantMsgId !== null) {
-        const delta = entry.assistantChunks.join('')
-        entry.assistantChunks.length = 0
-        const aMsg = tab.messages.find(m => m.id === entry.assistantMsgId)
-        if (aMsg) {
-          aMsg.text = (aMsg.text || '') + delta
-          aMsg._textSource = 'assistant'
-        }
-      } else {
-        entry.assistantChunks.length = 0
-      }
-      if (entry.pendingItemUpdates.size > 0) {
-        const updates = [...entry.pendingItemUpdates.values()]
-        entry.pendingItemUpdates.clear()
-        for (const upd of updates) {
-          handleToolItem(tab, upd.item, false, upd.runId)
-        }
-      }
-    } else {
-      entry.assistantChunks.length = 0
-      entry.pendingItemUpdates.clear()
-    }
     bgBuffers.delete(entry.key)
+    const tab = entry.tab
+    const ops = entry.ops.splice(0, entry.ops.length)
+    entry.itemOpByKey.clear()
+    entry.virtualAssistantOpen = false
+    if (!tab || ops.length === 0) return
+    for (const op of ops) {
+      if (op.kind === 'assistant') {
+        const delta = op.chunks.join('')
+        if (!delta) continue
+        if (op.targetMsgId) {
+          const aMsg = tab.messages.find(m => m.id === op.targetMsgId)
+          if (aMsg) {
+            aMsg.text = (aMsg.text || '') + delta
+            aMsg._textSource = 'assistant'
+            tab.currentAssistantId = aMsg.id
+            continue
+          }
+        }
+        tab.currentAssistantId = null
+        appendAssistantText(tab, nextMsgId, onNewMessage, delta, trimMessagesOnStream)
+      } else if (op.kind === 'item') {
+        tab.currentAssistantId = null
+        handleToolItem(tab, op.item, false, op.runId)
+      }
+    }
   }
 
   function scheduleBgFlush(entry) {
@@ -330,16 +341,111 @@ export function createAgentStreamComposable({
     if (typeof entry.timer?.unref === 'function') entry.timer.unref()
   }
 
+  function ensureFgEntry(tab) {
+    const key = getTabBufferKey(tab)
+    let entry = fgBuffers.get(key)
+    if (!entry) {
+      entry = {
+        key,
+        tab,
+        assistantCooling: false,
+        assistantMsgId: null,
+        assistantChunks: [],
+        itemCoolingKeys: new Set(),
+        pendingItemUpdates: new Map(),
+        timer: null,
+      }
+      fgBuffers.set(key, entry)
+    } else {
+      entry.tab = tab
+    }
+    return entry
+  }
+
+  function flushFgAssistant(entry) {
+    if (!entry || !entry.assistantChunks.length) return false
+    const delta = entry.assistantChunks.join('')
+    entry.assistantChunks.length = 0
+    if (!delta || !entry.tab) return false
+    const targetId = entry.assistantMsgId
+    const aMsg = targetId ? entry.tab.messages.find(m => m.id === targetId) : null
+    if (aMsg) {
+      aMsg.text = (aMsg.text || '') + delta
+      aMsg._textSource = 'assistant'
+      entry.tab.currentAssistantId = aMsg.id
+    } else {
+      appendAssistantText(entry.tab, nextMsgId, onNewMessage, delta, trimMessagesOnStream)
+      entry.assistantMsgId = entry.tab.currentAssistantId
+    }
+    return true
+  }
+
+  function flushFgItems(entry) {
+    if (!entry || entry.pendingItemUpdates.size === 0) return null
+    const flushedKeys = new Set(entry.pendingItemUpdates.keys())
+    const updates = [...entry.pendingItemUpdates.values()]
+    entry.pendingItemUpdates.clear()
+    if (entry.tab) {
+      for (const upd of updates) {
+        entry.tab.currentAssistantId = null
+        handleToolItem(entry.tab, upd.item, false, upd.runId)
+      }
+    }
+    return flushedKeys
+  }
+
+  function scheduleFgFlush(entry) {
+    if (entry.timer) return
+    entry.timer = setTimeout(() => {
+      entry.timer = null
+      const flushedAssistant = flushFgAssistant(entry)
+      const flushedItemKeys = flushFgItems(entry)
+      const didWrite = Boolean(flushedAssistant || (flushedItemKeys && flushedItemKeys.size > 0))
+      if (didWrite && entry.tab) {
+        if (!isBackgroundTab(entry.tab)) throttledScroll(entry.tab.id)
+        throttledSave()
+        entry.assistantCooling = flushedAssistant
+        entry.itemCoolingKeys = flushedItemKeys || new Set()
+        scheduleFgFlush(entry)
+        return
+      }
+      entry.assistantCooling = false
+      entry.assistantMsgId = null
+      entry.itemCoolingKeys.clear()
+      fgBuffers.delete(entry.key)
+    }, fgFlushIntervalMs)
+    if (typeof entry.timer?.unref === 'function') entry.timer.unref()
+  }
+
+  function flushFgEntry(entry) {
+    if (!entry) return
+    if (entry.timer) {
+      clearTimeout(entry.timer)
+      entry.timer = null
+    }
+    fgBuffers.delete(entry.key)
+    flushFgAssistant(entry)
+    flushFgItems(entry)
+    entry.assistantCooling = false
+    entry.assistantMsgId = null
+    entry.itemCoolingKeys.clear()
+  }
+
   function flushTabStream(tabOrKey) {
-    if (!tabOrKey) return
-    const key = typeof tabOrKey === 'string' ? tabOrKey : (tabOrKey.sessionId || tabOrKey.id)
-    const entry = key ? bgBuffers.get(key) : null
-    if (entry) flushBgEntry(entry)
+    const key = getTabBufferKey(tabOrKey)
+    if (!key) return
+    const bgEntry = bgBuffers.get(key)
+    if (bgEntry) flushBgEntry(bgEntry)
+    const fgEntry = fgBuffers.get(key)
+    if (fgEntry) flushFgEntry(fgEntry)
   }
 
   function flushAllStreams() {
     for (const entry of [...bgBuffers.values()]) {
       flushBgEntry(entry)
+    }
+    for (const entry of [...fgBuffers.values()]) {
+      flushFgEntry(entry)
     }
   }
 
@@ -352,6 +458,13 @@ export function createAgentStreamComposable({
     const tab = match?.tab
     if (!tab) return
     const inBackground = isBackgroundTab(tab)
+    const tabKey = getTabBufferKey(tab)
+
+    if (inBackground && tabKey && fgBuffers.has(tabKey)) {
+      flushFgEntry(fgBuffers.get(tabKey))
+    } else if (!inBackground && tabKey && bgBuffers.has(tabKey)) {
+      flushBgEntry(bgBuffers.get(tabKey))
+    }
 
     const isWorking = msg.type === 'assistant' || msg.type === 'item.started' || msg.type === 'item.updated'
     if (isWorking) {
@@ -359,8 +472,9 @@ export function createAgentStreamComposable({
       runtime.markStreamActivity(tab, msg)
     }
 
-    if (msg.type === 'user' && msg._orchestrated) {
+    if (msg.type === 'user') {
       flushTabStream(tab)
+      if (!msg._orchestrated) return
       if (!tab.thinking && !tab._awaitingDone) {
         tab._awaitingDone = true
         runtime.markStreamActivity(tab, msg)
@@ -397,26 +511,57 @@ export function createAgentStreamComposable({
     if (msg.type === 'assistant') {
       const content = msg.message?.content
       if (!Array.isArray(content)) return
+      let combined = ''
       for (const block of content) {
-        if (block.type === 'text' && block.text) {
-          if (inBackground && tab.currentAssistantId !== null) {
-            const entry = ensureBgEntry(tab)
-            if (entry.assistantMsgId !== null && entry.assistantMsgId !== tab.currentAssistantId) {
-              flushBgEntry(entry)
-            }
-            const nextEntry = ensureBgEntry(tab)
-            nextEntry.assistantMsgId = tab.currentAssistantId
-            nextEntry.assistantChunks.push(block.text)
-            scheduleBgFlush(nextEntry)
-          } else {
-            appendAssistantText(tab, nextMsgId, onNewMessage, block.text, trimMessagesOnStream)
-          }
-        }
+        if (block?.type === 'text' && block.text) combined += block.text
       }
-      if (!inBackground) {
+      if (!combined) return
+
+      if (inBackground) {
+        const hasBgEntry = Boolean(tabKey && bgBuffers.has(tabKey))
+        if (!hasBgEntry && !tab.currentAssistantId) {
+          appendAssistantText(tab, nextMsgId, onNewMessage, combined, trimMessagesOnStream)
+        } else {
+          const entry = ensureBgEntry(tab)
+          const lastOp = entry.ops[entry.ops.length - 1]
+          if (entry.virtualAssistantOpen && lastOp && lastOp.kind === 'assistant') {
+            lastOp.chunks.push(combined)
+          } else {
+            const targetMsgId = entry.ops.length === 0 && tab.currentAssistantId ? tab.currentAssistantId : null
+            entry.ops.push({ kind: 'assistant', targetMsgId, chunks: [combined] })
+            entry.virtualAssistantOpen = true
+          }
+          scheduleBgFlush(entry)
+        }
+        return
+      }
+
+      if (fgFlushIntervalMs > 0 && tabKey) {
+        const entry = ensureFgEntry(tab)
+        if (entry.pendingItemUpdates.size > 0) {
+          flushFgItems(entry)
+          entry.itemCoolingKeys.clear()
+        }
+        if (entry.assistantCooling && tab.currentAssistantId && entry.assistantMsgId === tab.currentAssistantId) {
+          entry.assistantChunks.push(combined)
+          scheduleFgFlush(entry)
+          return
+        }
+        if (entry.assistantChunks.length > 0) {
+          flushFgAssistant(entry)
+        }
+        appendAssistantText(tab, nextMsgId, onNewMessage, combined, trimMessagesOnStream)
+        entry.assistantCooling = true
+        entry.assistantMsgId = tab.currentAssistantId
+        scheduleFgFlush(entry)
         throttledScroll(tab.id)
         throttledSave()
+        return
       }
+
+      appendAssistantText(tab, nextMsgId, onNewMessage, combined, trimMessagesOnStream)
+      throttledScroll(tab.id)
+      throttledSave()
       return
     }
 
@@ -424,23 +569,54 @@ export function createAgentStreamComposable({
       const item = msg.item
       if (!item) return
       const isFinal = msg.type === 'item.completed'
-      if (
-        inBackground
-        && msg.type === 'item.updated'
-        && (item.type === 'reasoning' || item.type === 'command_execution')
-      ) {
-        const key = scopedToolUseId(item.call_id || item.id, msg._runId || '')
-        const existingCard = key && tab.messages.some(m => m.role === 'tool' && m.toolUseId === key)
-        if (existingCard) {
+      const runId = msg._runId || ''
+      const rawId = item.id || item.call_id
+      const key = scopedToolUseId(item.call_id || item.id, runId)
+
+      if (msg.type === 'item.updated' && rawId && key) {
+        if (inBackground) {
           const entry = ensureBgEntry(tab)
-          entry.pendingItemUpdates.set(key, { item, runId: msg._runId || '' })
+          entry.virtualAssistantOpen = false
+          const existingOp = entry.itemOpByKey.get(key)
+          if (existingOp) {
+            existingOp.item = item
+            existingOp.runId = runId
+          } else {
+            const op = { kind: 'item', key, item, runId }
+            entry.ops.push(op)
+            entry.itemOpByKey.set(key, op)
+          }
           scheduleBgFlush(entry)
           return
         }
+
+        if (fgFlushIntervalMs > 0 && tabKey) {
+          const entry = ensureFgEntry(tab)
+          if (entry.assistantChunks.length > 0) {
+            flushFgAssistant(entry)
+            entry.assistantCooling = false
+          }
+          tab.currentAssistantId = null
+          if (entry.itemCoolingKeys.has(key)) {
+            entry.pendingItemUpdates.set(key, { item, runId })
+            scheduleFgFlush(entry)
+            return
+          }
+          const hadExistingCard = tab.messages.some(m => m.role === 'tool' && m.toolUseId === key)
+          handleToolItem(tab, item, false, runId)
+          if (hadExistingCard) {
+            entry.itemCoolingKeys.add(key)
+            scheduleFgFlush(entry)
+          }
+          throttledScroll(tab.id)
+          throttledSave()
+          return
+        }
       }
+
       flushTabStream(tab)
       tab.currentAssistantId = null
-      handleToolItem(tab, item, isFinal, msg._runId || '')
+      handleToolItem(tab, item, isFinal, runId)
       if (!inBackground) {
         throttledScroll(tab.id)
         throttledSave()

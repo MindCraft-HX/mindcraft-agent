@@ -138,9 +138,11 @@ const props = defineProps({
   activeChatKey: { type: String, default: '' },
   // 当前项目的本 provider chats（仅用于活动摘要，不参与面板数据源）
   chats: { type: Array, default: () => [] },
+  panelActive: { type: Boolean, default: true },
+  expanded: { type: Boolean, default: true },
 })
 
-const emit = defineEmits(['jump', 'running-count'])
+const emit = defineEmits(['jump', 'running-count', 'count'])
 
 const POLL_INTERVAL_MS = 3000
 const rows = shallowRef([])
@@ -182,6 +184,7 @@ function formatModelTooltip(row, tSimple) {
 const visibleRows = computed(() => rows.value.filter(r => r.chatKey !== props.activeChatKey))
 const runningCount = computed(() => visibleRows.value.filter(r => r.running).length)
 
+watch(rows, (list) => emit('count', Array.isArray(list) ? list.length : 0))
 watch(runningCount, (n) => emit('running-count', n))
 
 // 本地活动摘要：chatKey -> { text, thinkingStart }。
@@ -426,23 +429,71 @@ async function deleteRow(row) {
   }
 }
 
-// 面板经 TopDock 内容区挂载（折叠/tab 切换时卸载）：挂载即刷新 + 轮询
-onMounted(() => {
-  void refresh()
-  pollTimer = setInterval(() => {
-    if (document.hidden) return
-    void refresh()
-  }, POLL_INTERVAL_MS)
-  elapsedTimer = setInterval(() => {
-    if (document.hidden) return
+function isPollingEligible() {
+  if (!props.panelActive || !props.expanded) return false
+  if (typeof document !== 'undefined' && document.hidden) return false
+  return true
+}
+
+function stopTimers() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+  if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
+}
+
+function syncPollingLifecycle({ immediateRefresh = true } = {}) {
+  if (!isPollingEligible()) {
+    stopTimers()
+    return
+  }
+  if (immediateRefresh) {
     nowTick.value = Date.now()
     sampleActivityByKey()
-  }, 1000)
+    void refresh()
+  }
+  if (!pollTimer) {
+    pollTimer = setInterval(() => {
+      if (document.hidden) return
+      void refresh()
+    }, POLL_INTERVAL_MS)
+  }
+  if (!elapsedTimer) {
+    elapsedTimer = setInterval(() => {
+      if (document.hidden) return
+      nowTick.value = Date.now()
+      sampleActivityByKey()
+    }, 1000)
+  }
+}
+
+function onVisibilityChange() {
+  syncPollingLifecycle({ immediateRefresh: true })
+}
+
+watch(
+  () => [props.panelActive, props.expanded],
+  ([active, expanded], [prevActive, prevExpanded] = []) => {
+    const becameVisible = Boolean(active && expanded) && !(prevActive && prevExpanded)
+    syncPollingLifecycle({ immediateRefresh: becameVisible })
+  },
+)
+
+watch(() => props.cwd, () => {
+  if (isPollingEligible()) void refresh()
+})
+
+// 面板经 TopDock 内容区挂载：仅在 panelActive && expanded && !document.hidden 时刷新 + 轮询，隐藏/折叠时立即停表
+onMounted(() => {
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
+  syncPollingLifecycle({ immediateRefresh: true })
 })
 
 onBeforeUnmount(() => {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
-  if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
+  stopTimers()
   if (confirmDeleteTimer) { clearTimeout(confirmDeleteTimer); confirmDeleteTimer = null }
   for (const t of errorTimers.values()) clearTimeout(t)
   errorTimers.clear()

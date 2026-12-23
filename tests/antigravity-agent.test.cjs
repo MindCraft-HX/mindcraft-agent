@@ -554,7 +554,7 @@ test('agent: abort cancels a pending permission before waiting for prompt comple
   await h.agent.resetAntigravityRuntime()
 })
 
-test('agent: repeated session/load across runs does not append the same replay twice', async () => {
+test('agent: session/load history replay frames are intercepted before AGENT_MESSAGE IPC across repeated runs', async () => {
   const h = harness()
   for (let turn = 0; turn < 2; turn += 1) {
     const accepted = await h.agent.handleAgentQuery({ sender: h.sender }, {
@@ -570,7 +570,10 @@ test('agent: repeated session/load across runs does not append the same replay t
   }
   const oldHistory = h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE
     && item.payload.msg?.type === 'user' && item.payload.msg.message?.content?.[0]?.text === 'old-history')
-  assert.equal(oldHistory.length, 1)
+  assert.equal(oldHistory.length, 0, '_historyReplay frames must be blocked at main-process emitMessage')
+  const liveReplies = h.pushed.filter(item => item.channel === ANTIGRAVITY_CHANNELS.AGENT_MESSAGE
+    && item.payload.msg?.type === 'assistant')
+  assert.equal(liveReplies.length, 2, 'live assistant responses across both runs still emit normally')
   await h.agent.resetAntigravityRuntime()
 })
 

@@ -5,6 +5,7 @@
  *
  * Keeps all API keys strictly inside the main process:
  *   - CHAT_LIST_CHANNELS: returns public/sanitized channels across all 4 providers
+ *   - CHAT_QUERY_QUOTA: resolves channel credentials in main process and queries quota/balance
  *   - CHAT_DIRECT_STREAM: resolves credentials in main process, streams SSE via
  *     `directChatTransport.js`, forwards chunks/thinking/tool deltas to the caller's
  *     webContents, and returns normalized `{ text, thinking, toolCalls, stopReason,
@@ -15,6 +16,7 @@
 const { CORE_CHANNELS } = require('../../shared/ipcChannels')
 const { streamDirectChat, redactSecrets } = require('./directChatTransport')
 const { listPublicChatChannels, resolveChatChannelRuntime } = require('./chatChannelsService')
+const { createChannelQuotaService, queryChannelQuota, scrubQuotaText } = require('../shared/channelQuota')
 
 const activeAbortControllers = new Map()
 
@@ -27,15 +29,42 @@ function sendToSender(sender, channel, payload) {
 }
 
 /**
+ * Resolve SQLite DB instance compatibly across production `getDb({ userDataDir })`
+ * and zero-arg unit-test stubs `() => mockDb`.
+ *
+ * @param {Function} getDb
+ * @param {string} [explicitUserDataDir]
+ * @returns {Promise<import('sql.js').Database>}
+ */
+async function resolveChatDb(getDb, explicitUserDataDir) {
+  if (typeof getDb !== 'function') {
+    throw new Error('getDb dependency is required')
+  }
+  const hasExplicitDir = typeof explicitUserDataDir === 'string' && explicitUserDataDir.trim().length > 0
+  if (getDb.length >= 1 || hasExplicitDir) {
+    const resolvedDir = hasExplicitDir
+      ? explicitUserDataDir.trim()
+      : require('../userDataPath').getMindCraftUserDataDir()
+    return getDb({ userDataDir: resolvedDir })
+  }
+  return getDb()
+}
+
+/**
  * @param {Electron.IpcMain} ipcMain
  * @param {object} deps
- * @param {Function} deps.getDb - async () => sql.js Database
+ * @param {Function} deps.getDb - async ({ userDataDir }) => sql.js Database (or zero-arg stub)
+ * @param {string} [deps.userDataDir] - MindCraft userData directory
  * @param {Function} [deps.fetchImpl] - optional fetch override for testing
  */
-function registerChatDirectIpc(ipcMain, { getDb, fetchImpl } = {}) {
+function registerChatDirectIpc(ipcMain, { getDb, userDataDir, fetchImpl } = {}) {
+  const quotaQuery = typeof fetchImpl === 'function'
+    ? createChannelQuotaService({ fetchImpl }).queryQuota
+    : queryChannelQuota
+
   ipcMain.handle(CORE_CHANNELS.CHAT_LIST_CHANNELS, async () => {
     try {
-      const db = await getDb()
+      const db = await resolveChatDb(getDb, userDataDir)
       return listPublicChatChannels(db)
     } catch (err) {
       return {
@@ -46,9 +75,56 @@ function registerChatDirectIpc(ipcMain, { getDb, fetchImpl } = {}) {
     }
   })
 
+  ipcMain.handle(CORE_CHANNELS.CHAT_QUERY_QUOTA, async (_event, payload = {}) => {
+    let secretForScrub = ''
+    try {
+      const db = await resolveChatDb(getDb, userDataDir)
+      const runtime = resolveChatChannelRuntime(db, {
+        providerId: payload?.providerId,
+        provider: payload?.provider,
+        model: payload?.model,
+      })
+      if (!runtime || !runtime.apiKey) {
+        return await quotaQuery({
+          provider: String(payload?.provider || 'claude'),
+          authMode: 'apiKey',
+          baseUrl: '',
+          apiKey: '',
+        })
+      }
+      secretForScrub = runtime.apiKey
+      const forceRefresh = Boolean(payload?.forceRefresh ?? payload?.force)
+      return await quotaQuery({
+        provider: runtime.agentType,
+        channelId: runtime.id,
+        channelName: runtime.name,
+        authMode: 'apiKey',
+        baseUrl: runtime.baseUrl,
+        apiKey: runtime.apiKey,
+        model: runtime.model,
+        force: forceRefresh,
+        forceRefresh,
+      })
+    } catch (err) {
+      const secrets = secretForScrub ? [secretForScrub] : []
+      return {
+        ok: false,
+        kind: 'error',
+        adapter: 'error',
+        channelName: '',
+        windows: [],
+        balances: [],
+        reason: 'network_error',
+        error: scrubQuotaText(redactSecrets(err?.message || String(err), secrets), secrets),
+        queriedAt: Date.now(),
+        cached: false,
+      }
+    }
+  })
+
   ipcMain.handle(CORE_CHANNELS.CHAT_DIRECT_STREAM, async (event, payload = {}) => {
     const chatId = String(payload.chatId || 'default')
-    const db = await getDb()
+    const db = await resolveChatDb(getDb, userDataDir)
     const runtime = resolveChatChannelRuntime(db, {
       providerId: payload.providerId,
       provider: payload.provider,

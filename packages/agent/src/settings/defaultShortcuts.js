@@ -13,6 +13,7 @@ export const SHORTCUT_GROUPS = {
   codehub: 'CodeHub Tab',
   history: '历史会话',
   terminal: '终端',
+  voice: '语音输入',
 }
 
 export const DEFAULT_SHORTCUTS = {
@@ -67,5 +68,12 @@ export const DEFAULT_SHORTCUTS = {
     group: 'terminal',
     label: '新建终端',
     keys: 'Ctrl+Shift+`',
+  },
+
+  // ─── 语音输入 ───
+  'voice.dictation': {
+    group: 'voice',
+    label: '语音听写（轻敲连续 / 长按对讲）',
+    keys: 'Alt+V',
   },
 }

@@ -48,6 +48,7 @@ const BROWSER_GLOBALS = [
   'DOMParser', 'XMLSerializer', 'DOMRect', 'DOMRectReadOnly', 'DOMPoint', 'DOMMatrix',
   'DOMTokenList', 'CSS', 'CSSStyleDeclaration', 'Range', 'Selection', 'Image', 'Option',
   'ImageBitmap', 'createImageBitmap', 'closeImageBitmap', 'OffscreenCanvas', 'Audio',
+  'AudioContext', 'AudioWorkletNode',
   'FileReader', 'FileReaderSync', 'WebSocket', 'Worker', 'SharedWorker', 'EventSource',
   'XMLHttpRequest', 'FontFace', 'MediaSource', 'MediaStream', 'Notification', 'speechSynthesis',
 ]

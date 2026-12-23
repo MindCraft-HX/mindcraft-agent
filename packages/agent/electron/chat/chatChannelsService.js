@@ -19,11 +19,12 @@ const { listProviders, getProvider } = require('../db/dao/providers')
 const { readAntigravityConnection } = require('../db/providerStorage/antigravityShape')
 const { readCodebuddyConnection } = require('../db/providerStorage/codebuddyShape')
 const { parseSimpleTomlContent, selectCodexTomlProvider } = require('../codex/configManager')
-const { channelModelOptions, uniqueModelIds } = require('../shared/channelProbe')
+const { channelModelOptions } = require('../shared/channelProbe')
 const { DIRECT_PROTOCOLS, normalizeProtocol } = require('./directChatTransport')
 
 const SUPPORTED_AGENT_TYPES = Object.freeze(['claude', 'codex', 'codebuddy', 'antigravity'])
 const BRIDGED_CLAUDE_SUFFIX_RE = /^(claude-(?:sonnet|opus)-5-5)(?:-(?:minimal|low|medium|high|xhigh|max|ultra))?$/i
+const RELAY_BRIDGED_CLAUDE_IDS = Object.freeze(['claude-sonnet-5-5', 'claude-opus-5-5'])
 
 const DEFAULT_FALLBACK_MODELS = Object.freeze({
   claude: ['claude-sonnet-4-20250514', 'claude-opus-4-20250514', 'claude-haiku-4-5-20251001'],
@@ -31,6 +32,37 @@ const DEFAULT_FALLBACK_MODELS = Object.freeze({
   codebuddy: [],
   antigravity: ['gemini-2.5-pro', 'gemini-2.5-flash'],
 })
+
+const RELAY_FALLBACK_ANTIGRAVITY_MODELS = Object.freeze([
+  'gemini-4-carbon',
+  'gemini-4-neon',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  ...RELAY_BRIDGED_CLAUDE_IDS,
+])
+
+function isMindcraftAntigravityRelayUrl(rawUrl = '') {
+  const cleaned = String(rawUrl || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/v1beta$/i, '')
+    .replace(/\/v1$/i, '')
+  if (!cleaned) return false
+  try {
+    const parsed = new URL(cleaned)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    if (parsed.hostname.toLowerCase() !== 'api.mindcraft.com.cn') return false
+    const pathname = parsed.pathname.replace(/\/+$/, '').toLowerCase()
+    return (
+      pathname === '/antigravity'
+      || pathname.startsWith('/antigravity/')
+      || pathname === '/codingplan_v1'
+      || pathname.startsWith('/codingplan_v1/')
+    )
+  } catch (_) {
+    return false
+  }
+}
 
 function normalizeAntigravityModelIds(rawList) {
   const seen = new Set()
@@ -86,13 +118,15 @@ function extractClaudeRuntime(row) {
     || '',
   ).trim()
 
-  const declared = uniqueModelIds([
-    defaultModel,
-    ...(Array.isArray(meta.models) ? meta.models : []),
-    ...(Array.isArray(cfg.models) ? cfg.models : []),
-    ...tierModels,
-    ...envModels,
-  ])
+  const declared = channelModelOptions({
+    model: defaultModel,
+    models: [
+      ...(Array.isArray(meta.models) ? meta.models : []),
+      ...(Array.isArray(cfg.models) ? cfg.models : []),
+      ...tierModels,
+      ...envModels,
+    ],
+  })
   const models = declared.length > 0 ? declared : [...DEFAULT_FALLBACK_MODELS.claude]
 
   return {
@@ -156,12 +190,14 @@ function extractCodexRuntime(row) {
     || '',
   ).trim()
 
-  const declared = uniqueModelIds([
-    defaultModel,
-    ...(Array.isArray(cfg.models) ? cfg.models : []),
-    ...(Array.isArray(cfg.alternativeModels) ? cfg.alternativeModels : []),
-    ...(Array.isArray(meta.models) ? meta.models : []),
-  ])
+  const declared = channelModelOptions({
+    model: defaultModel,
+    models: [
+      ...(Array.isArray(cfg.models) ? cfg.models : []),
+      ...(Array.isArray(cfg.alternativeModels) ? cfg.alternativeModels : []),
+      ...(Array.isArray(meta.models) ? meta.models : []),
+    ],
+  })
   const models = declared.length > 0 ? declared : [...DEFAULT_FALLBACK_MODELS.codex]
 
   return {
@@ -209,9 +245,18 @@ function extractAntigravityRuntime(row) {
   const cfg = row?.config && typeof row.config === 'object' ? row.config : {}
   const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {}
   const conn = readAntigravityConnection(cfg, meta)
+  const baseUrl = String(conn.url || '').trim()
+  const isRelay = isMindcraftAntigravityRelayUrl(baseUrl)
   const rawModels = channelModelOptions({ model: conn.model, models: conn.models })
   const normalizedModels = normalizeAntigravityModelIds(rawModels)
-  const models = normalizedModels.length > 0 ? normalizedModels : [...DEFAULT_FALLBACK_MODELS.antigravity]
+  const models = normalizedModels.length > 0
+    ? [...normalizedModels]
+    : (isRelay ? [...RELAY_FALLBACK_ANTIGRAVITY_MODELS] : [...DEFAULT_FALLBACK_MODELS.antigravity])
+  if (isRelay) {
+    for (const bridgedId of RELAY_BRIDGED_CLAUDE_IDS) {
+      if (!models.includes(bridgedId)) models.push(bridgedId)
+    }
+  }
   const cleanDefault = normalizeAntigravityModelIds([conn.model])[0] || models[0] || ''
 
   return {
@@ -219,7 +264,7 @@ function extractAntigravityRuntime(row) {
     agentType: 'antigravity',
     name: String(row.name || 'Antigravity'),
     protocol: DIRECT_PROTOCOLS.GEMINI,
-    baseUrl: String(conn.url || '').trim(),
+    baseUrl,
     apiKey: String(conn.key || '').trim(),
     defaultModel: cleanDefault,
     models,

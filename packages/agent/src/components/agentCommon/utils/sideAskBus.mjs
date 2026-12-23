@@ -467,17 +467,42 @@ export function dispatchInsertToProject({ text = '', sourceMeta = null } = {}) {
 
 // ── Channel inheritance & fallback resolver ──
 
+const BRIDGED_MODEL_SUFFIX_RE = /^(claude-(?:sonnet|opus)-5-5)(?:-(?:minimal|low|medium|high|xhigh|max|ultra))?$/i
+
 export function normalizeProviderKey(agentOrProvider) {
   const raw = String(agentOrProvider || '').trim()
   return AGENT_TO_PROVIDER_MAP[raw] || raw.toLowerCase()
 }
 
+function normalizeModelForChannel(ch, rawModel) {
+  const m = String(rawModel || '').trim()
+  if (!m) return ''
+  if (normalizeProviderKey(ch?.agentType) === 'antigravity') {
+    const match = BRIDGED_MODEL_SUFFIX_RE.exec(m)
+    if (match) return match[1].toLowerCase()
+  }
+  return m
+}
+
+function defaultModelOfChannel(ch) {
+  return String(ch?.defaultModel || ch?.models?.[0] || '').trim()
+}
+
+function channelSupportsModel(ch, normalizedModel) {
+  if (!normalizedModel) return false
+  const models = Array.isArray(ch?.models) ? ch.models : []
+  if (models.length === 0) return true
+  return models.includes(normalizedModel)
+}
+
 /**
  * Resolve channel & model for a side-ask thread:
- * 1. Prefer exact providerId matching the project panel's active API-key channel.
- * 2. Next prefer an active API-key channel for the same provider type (claude/codex/codebuddy/antigravity).
- * 3. Otherwise fallback to the lightweight chat's current channel (if valid in channels),
- *    or the first active/available channel in `channels`.
+ * 1. Prefer exact providerId matching the project panel's active API-key channel,
+ *    or the active API-key channel of the originating project's `provider`
+ *    (`antigravity` / `claude` / `codex` / `codebuddy`) + originating session `model`.
+ * 2. Next prefer any API-key channel of the same `provider` family.
+ * 3. Otherwise fallback to the lightweight chat's current channel (if valid in `channels`),
+ *    or any active/available configured API-key channel globally.
  * Pure function — operates only on masked channel descriptors (never API keys).
  */
 export function resolveSideAskChannel(channels = [], {
@@ -497,55 +522,63 @@ export function resolveSideAskChannel(channels = [], {
     }
   }
 
-  const pickModelForChannel = (ch, desiredModel) => {
-    const m = String(desiredModel || '').trim()
-    if (m) return m
-    return String(ch?.defaultModel || ch?.models?.[0] || '').trim()
-  }
-
-  // 1. Exact providerId match from originating project panel
+  // 1a. Exact providerId match from originating project panel
   if (preferredProviderId) {
     const exact = list.find(c => c.id === preferredProviderId)
     if (exact) {
+      const cleanModel = normalizeModelForChannel(exact, preferredModel)
       return {
         providerId: exact.id,
         provider: exact.agentType || normalizeProviderKey(preferredProvider) || 'claude',
-        model: pickModelForChannel(exact, preferredModel),
+        model: cleanModel || defaultModelOfChannel(exact),
       }
     }
   }
 
-  // 2. Active/first API-key channel of the same provider family
+  // 1b & 2. Active channel of originating provider first, then any channel of originating provider
   const normPref = normalizeProviderKey(preferredProvider)
   if (normPref) {
-    const byType = list.find(c => normalizeProviderKey(c.agentType) === normPref && c.isActive)
-      || list.find(c => normalizeProviderKey(c.agentType) === normPref)
-    if (byType) {
+    const activeByType = list.find(c => normalizeProviderKey(c.agentType) === normPref && c.isActive)
+    const anyByType = activeByType || list.find(c => normalizeProviderKey(c.agentType) === normPref)
+    if (anyByType) {
+      const cleanPrefModel = normalizeModelForChannel(anyByType, preferredModel)
+      // If preferredProviderId was omitted (same-provider active/default inheritance) or the channel lists this model, keep it
+      const usePrefModel = Boolean(
+        cleanPrefModel && (!preferredProviderId || channelSupportsModel(anyByType, cleanPrefModel)),
+      )
       return {
-        providerId: byType.id,
-        provider: byType.agentType || normPref,
-        model: pickModelForChannel(byType, preferredModel),
+        providerId: anyByType.id,
+        provider: anyByType.agentType || normPref,
+        model: usePrefModel ? cleanPrefModel : defaultModelOfChannel(anyByType),
       }
     }
   }
 
-  // 3. Fallback: lightweight chat's currently selected channel
+  // 3a. Fallback: lightweight chat's currently selected channel (if still valid)
   if (currentProviderId) {
     const curr = list.find(c => c.id === currentProviderId)
     if (curr) {
+      const cleanCurrModel = normalizeModelForChannel(curr, currentModel)
       return {
         providerId: curr.id,
         provider: curr.agentType || normalizeProviderKey(currentProvider) || 'claude',
-        model: pickModelForChannel(curr, currentModel),
+        model: cleanCurrModel || defaultModelOfChannel(curr),
       }
     }
   }
 
-  // 4. Fallback: any active channel or first available channel
+  // 3b. Fallback: any active API-key channel globally, or first available API-key channel
   const fallback = list.find(c => c.isActive) || list[0]
+  const cleanCurrOnFallback = normalizeModelForChannel(fallback, currentModel)
+  const sameFallbackProvider = Boolean(
+    currentProvider && normalizeProviderKey(currentProvider) === normalizeProviderKey(fallback.agentType),
+  )
+  const reuseCurrModel = Boolean(
+    cleanCurrOnFallback && sameFallbackProvider && channelSupportsModel(fallback, cleanCurrOnFallback),
+  )
   return {
     providerId: fallback.id || '',
     provider: fallback.agentType || 'claude',
-    model: pickModelForChannel(fallback, currentModel),
+    model: reuseCurrModel ? cleanCurrOnFallback : defaultModelOfChannel(fallback),
   }
 }

@@ -229,13 +229,17 @@ function shellSendHarness({ defaults }) {
   const project = { id: 'proj-1', cwd: 'D:/work', cwdLocked: true, chats: [tab] }
   const noop = () => {}
   let id = 0
+  const pendingImages = { value: [] }
   const deps = {
     isComposing: { value: false },
     activeTab: { value: tab },
     activeChatId: { value: tab.id },
     inputEl: { value: null },
     inputText: { value: '只回复 OK' },
-    pendingImages: { value: [] },
+    pendingImages,
+    getPendingImagesForScope: () => pendingImages.value,
+    clearPendingImagesForScope: () => { pendingImages.value = [] },
+    voiceDictation: { isListening: { value: false }, flushBeforeSend: noop },
     providerDefaults: { value: { ...defaults } },
     sessionDraft: { clearTimer: noop, clearDraftForChat: noop },
     projects: { value: [project] },

@@ -57,6 +57,7 @@ const { perfStartIpc, perfCount } = require('./shared/mainPerfProbe')
 const { createOrchestratorSenderRouter } = require('./shared/orchestratorSenderRouter')
 const orchestrator = require('./shared/orchestrator')
 const { startOrchestratorHttpBridge } = require('./orchestratorBridge/httpServer')
+const { resolveMcpNodeRunner, warmMcpNodeRunner } = require('./orchestratorBridge/nodeRunner')
 
 const { getAgentProtocol } = require('./agentProtocolBridge')
 const { CODEX_CHANNELS, CORE_CHANNELS } = require('../shared/ipcChannels')
@@ -2578,6 +2579,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
         const parsedTs = Date.parse(row.timestamp || '')
         const ts = Number.isFinite(parsedTs) ? parsedTs : null
         if (row.type === 'event_msg' && row.payload?.type === 'task_started') {
+          historyToolCollector.flushCompleted()
           if (row.payload?.turn_id) currentTurnId = row.payload.turn_id
           flushActiveTurnTokens()
           activeTurnTokens = {
@@ -2596,6 +2598,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
         if (row.type === 'session_meta' && row.payload?.model) historyModel = historyModel || row.payload.model
 
         if (row.type === 'event_msg' && row.payload?.type === 'user_message') {
+          historyToolCollector.flushCompleted()
           flushActiveTurnTokens()
           activeTurnTokens = {
             startedAt: ts,
@@ -2633,6 +2636,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
         }
 
         if (row.type === 'event_msg' && row.payload?.type === 'task_complete') {
+          historyToolCollector.flushCompleted()
           const turn = ensureActiveTurnTokens(ts)
           if (ts && ts >= 946684800000) turn.completedAt = ts
           turn.durationMs = toNonNegativeNumber(row.payload?.duration_ms, turn.durationMs)
@@ -2646,6 +2650,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
         if (row.type === 'response_item' && row.payload?.type === 'message') {
           const role = row.payload.role
           if (role === 'user' || role === 'assistant' || role === 'system') {
+            historyToolCollector.flushCompleted()
             const text = buildMessageTextFromContent(row.payload.content)
             if (text || hasRenderableMessageContent(row.payload.content)) {
               // MindCraft 会话名标签已随消息落盘 transcript（标题元数据），
@@ -2696,14 +2701,19 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
         // agent_message → 作为 assistant 消息收集（含 final_answer 最终回复）
         const agentMessage = extractCodexAssistantHistoryMessageFromJsonlRow(row)
         if (agentMessage) {
+          historyToolCollector.flushCompleted()
           if (!agentMessage._codexTurnId && currentTurnId) agentMessage._codexTurnId = currentTurnId
           pushHistoryMessage(messages, seenMessages, agentMessage)
           return
         }
 
         // 以下类型只是元数据，跳过不警告
+        if (p.type === 'reasoning' || p.type === 'agent_reasoning') {
+          historyToolCollector.flushCompleted()
+          return
+        }
         if (p.type === 'task_complete' || p.type === 'task_started' || p.type === 'turn_context' ||
-            p.type === 'token_count' || p.type === 'user_message' || p.type === 'reasoning' || p.type === 'agent_reasoning') {
+            p.type === 'token_count' || p.type === 'user_message') {
           return
         }
 
@@ -2819,6 +2829,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
       const parsedTs = Date.parse(row.timestamp || '')
       const ts = Number.isFinite(parsedTs) ? parsedTs : null
       if (row.type === 'event_msg' && row.payload?.type === 'task_started') {
+        historyToolCollector.flushCompleted()
         if (row.payload?.turn_id) currentTurnId = row.payload.turn_id
         flushActiveTurnTokens()
         activeTurnTokens = {
@@ -2837,6 +2848,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
       if (row.type === 'session_meta' && row.payload?.model) historyModel = historyModel || row.payload.model
 
       if (row.type === 'event_msg' && row.payload?.type === 'user_message') {
+        historyToolCollector.flushCompleted()
         flushActiveTurnTokens()
         activeTurnTokens = {
           startedAt: ts,
@@ -2874,6 +2886,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
       }
 
       if (row.type === 'event_msg' && row.payload?.type === 'task_complete') {
+        historyToolCollector.flushCompleted()
         const turn = ensureActiveTurnTokens(ts)
         if (ts && ts >= 946684800000) turn.completedAt = ts
         turn.durationMs = toNonNegativeNumber(row.payload?.duration_ms, turn.durationMs)
@@ -2885,6 +2898,7 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
       if (row.type === 'response_item' && row.payload?.type === 'message') {
         const role = row.payload.role
         if (role === 'user' || role === 'assistant' || role === 'system') {
+          historyToolCollector.flushCompleted()
           const text = buildMessageTextFromContent(row.payload.content)
           if (text || hasRenderableMessageContent(row.payload.content)) {
             pushHistoryMessage(messages, seenMessages, {
@@ -2920,14 +2934,19 @@ function readSessionFileRange(filePath, page = 0, pageSize = 60) {
       // agent_message → 作为 assistant 消息收集（含 final_answer 最终回复）
       const agentMessage = extractCodexAssistantHistoryMessageFromJsonlRow(row)
       if (agentMessage) {
+        historyToolCollector.flushCompleted()
         if (!agentMessage._codexTurnId && currentTurnId) agentMessage._codexTurnId = currentTurnId
         pushHistoryMessage(messages, seenMessages, agentMessage)
         return
       }
 
       // 以下类型只是元数据，跳过不警告
+      if (p.type === 'reasoning' || p.type === 'agent_reasoning') {
+        historyToolCollector.flushCompleted()
+        return
+      }
       if (p.type === 'task_complete' || p.type === 'task_started' || p.type === 'turn_context' ||
-          p.type === 'token_count' || p.type === 'user_message' || p.type === 'reasoning' || p.type === 'agent_reasoning') {
+          p.type === 'token_count' || p.type === 'user_message') {
         return
       }
 
@@ -3574,8 +3593,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
               // 指挥官决策 turn，beta.33）豁免——指挥官需要完整编排权处理汇报
               const allowWrite = !(_orchestration && _orchestration.by && _orchestration.report !== true)
               const serverScript = resolveOrchestratorServerScript()
+              const runner = resolveMcpNodeRunner()
               orchestrationExtraEnv = {
-                ELECTRON_RUN_AS_NODE: '1',
+                ...(runner.useElectronRunAsNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
                 ORCH_BRIDGE_PORT: String(bridge.port),
                 ORCH_BRIDGE_TOKEN: bridge.token,
                 ORCH_CTX: JSON.stringify({
@@ -3587,7 +3607,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
               }
               codexConfig.mcp_servers = {
                 [orchestrator.ORCHESTRATOR_MCP_SERVER_NAME.replace(/-/g, '_')]: {
-                  command: process.execPath,
+                  command: runner.command,
                   args: [serverScript],
                   env: orchestrationExtraEnv,
                   default_tools_approval_mode: 'approve',
@@ -4447,6 +4467,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
   let orchestratorBridge = null
   async function ensureOrchestratorBridge() {
     if (orchestratorBridge) return orchestratorBridge
+    await warmMcpNodeRunner().catch(() => '')
     orchestratorBridge = await startOrchestratorHttpBridge({
       describeTools: (allowWrite) => orchestrator.describeOrchestratorTools(allowWrite),
       describeInstructions: (ctx) => orchestrator.buildOrchestratorInstructions(ctx),
@@ -5214,6 +5235,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     // 墓碑会由 restoreNormalizedPanelState 保留并过滤；空文件/用户关空不会混为一谈。
     return restoreNormalizedPanelState({ ...DEFAULT_PANEL_STATE }, db)
   }
+  let _codexPanelWriteChain = Promise.resolve()
+  let _codexPanelWriteSeq = 0
+
   function writePanelState(payload) {
     const panelStateFile = getActivePanelStateFile()
     try {
@@ -5227,15 +5251,48 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       const dir = path.dirname(panelStateFile)
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
       const tmp = `${panelStateFile}.${process.pid}.tmp`
-      fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8')
+      fs.writeFileSync(tmp, JSON.stringify(next), 'utf8')
       fs.renameSync(tmp, panelStateFile)
       // T201: syncPanelStateSessions removed — session identity now lives in SQLite
     } catch (e) {
       console.warn('[codex] writePanelState failed:', e?.message || e, 'file=', panelStateFile)
     }
   }
+
+  function writePanelStateAsync(payload) {
+    const panelStateFile = getActivePanelStateFile()
+    const job = _codexPanelWriteChain.then(async () => {
+      try {
+        let previous = null
+        try {
+          const raw = await fs.promises.readFile(panelStateFile, 'utf8')
+          previous = JSON.parse(raw)
+        } catch (_) { previous = null }
+        const next = recordCodexPanelStateRemovals(previous, payload)
+        const body = JSON.stringify(next)
+        await fs.promises.mkdir(path.dirname(panelStateFile), { recursive: true })
+        const tmp = `${panelStateFile}.${process.pid}.${++_codexPanelWriteSeq}.tmp`
+        await fs.promises.writeFile(tmp, body, 'utf8')
+        try {
+          await fs.promises.rename(tmp, panelStateFile)
+        } catch (_) {
+          await fs.promises.copyFile(tmp, panelStateFile)
+          try { await fs.promises.unlink(tmp) } catch (_) {}
+        }
+        return true
+      } catch (e) {
+        console.warn('[codex] writePanelStateAsync failed:', e?.message || e, 'file=', panelStateFile)
+        return false
+      }
+    })
+    _codexPanelWriteChain = job.catch(() => {})
+    return job
+  }
+
   ipcMain.handle(CODEX_CHANNELS.LOAD_CODE_PANEL_STATE, () => readPanelState())
-  ipcMain.handle(CODEX_CHANNELS.SAVE_CODE_PANEL_STATE, (_, payload) => { writePanelState(payload); return true })
+  ipcMain.handle(CODEX_CHANNELS.SAVE_CODE_PANEL_STATE, async (_, payload) => {
+    return writePanelStateAsync(payload)
+  })
   ipcMain.on(CODEX_CHANNELS.SAVE_CODE_PANEL_STATE_SYNC, (event, payload) => {
     writePanelState(payload)
     event.returnValue = true

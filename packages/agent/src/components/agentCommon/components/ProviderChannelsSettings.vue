@@ -413,6 +413,9 @@ async function persist(providers, { activateIndex = -1 } = {}) {
     if (result?.ok === false) throw new Error(result.error || result.reason || 'save failed')
     await loadProviders()
     emit('changed')
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('mindcraft-channels-changed'))
+    }
     return true
   } catch (err) {
     error.value = String(err?.message || err)

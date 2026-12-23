@@ -10,6 +10,7 @@ const {
   nativeImage,
   ipcMain,
   shell,
+  session,
   webContents,
   systemPreferences,
   Tray,
@@ -514,6 +515,73 @@ registerMdViewerHandlers()
 app.whenReady().then(async () => {
   createWindow();
   setMainWindow(win);
+
+  // 麦克风与媒体权限安全门禁：
+  // - 预览外部网页视图（previewWebContents）请求 media / audioCapture 一律明确拒绝；
+  // - 应用自身窗口（主窗口与独立 Agent 窗口）请求录音放行；macOS 首次录音按需请求系统麦克风授权。
+  if (session && session.defaultSession) {
+    let macMicrophoneAccessPromise = null;
+    const isOwnAppWebContents = (wc) => {
+      if (!wc || previewWebContents.has(wc)) return false;
+      if (windowRoles.getRoleForSender(wc)) return true;
+      if (win && !win.isDestroyed() && wc === win.webContents) return true;
+      return false;
+    };
+    const isMediaOrAudioPermission = (permission) =>
+      permission === 'media' || permission === 'audioCapture';
+
+    session.defaultSession.setPermissionCheckHandler((wc, permission, _requestingOrigin, details) => {
+      if (isMediaOrAudioPermission(permission)) {
+        if (!isOwnAppWebContents(wc)) return false;
+        if (permission === 'media' && details && details.mediaType && details.mediaType !== 'audio') {
+          return false;
+        }
+        return true;
+      }
+      return !previewWebContents.has(wc);
+    });
+
+    session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+      if (isMediaOrAudioPermission(permission)) {
+        if (!isOwnAppWebContents(wc)) {
+          callback(false);
+          return;
+        }
+        if (
+          permission === 'media' &&
+          Array.isArray(details?.mediaTypes) &&
+          details.mediaTypes.length > 0 &&
+          !details.mediaTypes.includes('audio')
+        ) {
+          callback(false);
+          return;
+        }
+        if (process.platform === 'darwin' && typeof systemPreferences?.askForMediaAccess === 'function') {
+          const status = typeof systemPreferences.getMediaAccessStatus === 'function'
+            ? systemPreferences.getMediaAccessStatus('microphone')
+            : 'not-determined';
+          if (status === 'granted') {
+            callback(true);
+            return;
+          }
+          if (!macMicrophoneAccessPromise) {
+            macMicrophoneAccessPromise = Promise.resolve(
+              systemPreferences.askForMediaAccess('microphone')
+            ).finally(() => {
+              macMicrophoneAccessPromise = null;
+            });
+          }
+          macMicrophoneAccessPromise
+            .then((granted) => callback(Boolean(granted)))
+            .catch(() => callback(false));
+          return;
+        }
+        callback(true);
+        return;
+      }
+      callback(!previewWebContents.has(wc));
+    });
+  }
 
   // T198: Initialize settings facade before any settings readers
   initSettingsFacade(app.getPath('userData'));

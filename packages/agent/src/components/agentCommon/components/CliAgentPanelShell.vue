@@ -97,6 +97,9 @@
             :cwd="activeProject?.cwd || ''"
             :active-chat-key="activeTab?.sessionId || ''"
             :chats="activeProject?.chats || []"
+            :panel-active="isPanelActive"
+            :expanded="topDockExpanded"
+            @count="n => orchActivityCount = n"
             @running-count="n => orchRunningCount = n"
             @jump="onOrchestratorPanelJump"
           />
@@ -226,6 +229,10 @@
                 rows="1"
               ></textarea>
               <div class="input-actions">
+                <VoiceMicButton
+                  :dictation="voiceDictation"
+                  :disabled="!activeProject?.cwdLocked || !activeTab || isActiveTabHistoryDeferred"
+                />
                 <button v-if="activeTab?.thinking" type="button" class="abort-btn" @click="abortSession" :title="$t('agent.abortShort')">
                   <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M5 3.5h6A1.5 1.5 0 0112.5 5v6a1.5 1.5 0 01-1.5 1.5H5A1.5 1.5 0 013.5 11V5A1.5 1.5 0 015 3.5z"/></svg>
                 </button>
@@ -402,7 +409,9 @@
         <SideAskComposer
           ref="sideAskComposerRef"
           v-show="dockMode === 'side_ask'"
+          :scope-key="activeTab?.id || ''"
           :has-active-tab="Boolean(activeTab)"
+          :active="Boolean(isPanelActive && dockMode === 'side_ask')"
           :main-thinking="Boolean(activeTab?.thinking)"
           :quote-text="sideAskQuote"
           :linked-thread-id="activeLinkedSideAsk?.threadId || ''"
@@ -426,6 +435,7 @@
         <StatusBarMetrics
           :metrics="statusBarMetrics"
           :thinking-start="activeTab?.thinking ? (activeTab._thinkingStart || 0) : 0"
+          :panel-active="isPanelActive"
           :compacting="false"
           :finalizing="Boolean(activeTab?._awaitingDone && !activeTab?.thinking)"
           :compact-disabled="!profile.capabilities.compact"
@@ -578,6 +588,8 @@ import ComposerSlashPopup from './ComposerSlashPopup.vue'
 import ComposerMentionPopup from './ComposerMentionPopup.vue'
 import ComposerPlusMenu from './ComposerPlusMenu.vue'
 import SideAskComposer from './SideAskComposer.vue'
+import VoiceMicButton from './VoiceMicButton.vue'
+import { useVoiceDictation } from '../composables/useVoiceDictation.js'
 import {
   INSERT_TO_PROJECT_EVENT,
   clearLinkedSideAskThread,
@@ -800,6 +812,44 @@ const sessionDraft = useSessionDraft({
 const persistActiveInputDraft = sessionDraft.persistActiveDraftNow
 const persistActiveInputDraftAsync = sessionDraft.persistActiveDraftAsync
 
+function applyVoiceComposerText(nextText, caretPos) {
+  const str = typeof nextText === 'string' ? nextText : ''
+  lastInputSyncedValue = str
+  syncTextareaDomValue(str)
+  if (inputText.value !== str) inputText.value = str
+  const el = inputEl.value
+  if (el && Number.isInteger(caretPos) && typeof el.setSelectionRange === 'function') {
+    try { el.setSelectionRange(caretPos, caretPos) } catch (_) {}
+  }
+  textareaAutosize.scheduleResize()
+}
+
+const voiceDictation = useVoiceDictation({
+  getTextarea: () => inputEl.value,
+  getText: () => (inputEl.value ? inputEl.value.value : (inputText.value || '')),
+  setText: applyVoiceComposerText,
+  getScopeKey: () => activeTab.value?.id || '',
+  onCommitScopeDraft: (originChatId, committedText) => {
+    const targetChat = findChatById(originChatId)
+    if (targetChat) {
+      void sessionDraft.persistDraftForChat(targetChat, committedText)
+    }
+  },
+  isDisabled: () => Boolean(
+    !activeProject.value?.cwdLocked
+    || !activeTab.value
+    || (typeof isActiveTabHistoryDeferred !== 'undefined' && isActiveTabHistoryDeferred.value),
+  ),
+  isActive: () => Boolean(isPanelActive.value && dockMode.value === 'chat'),
+  priority: 20,
+})
+
+watch([isPanelActive, dockMode], ([panelActive, mode]) => {
+  if ((!panelActive || mode !== 'chat') && voiceDictation.isListening.value) {
+    voiceDictation.flushAndStopOnScopeChange()
+  }
+})
+
 let newChatLock = false
 let _unregAgentEvent = null
 const _metricsTracker = createMetricsDedupTracker()
@@ -853,7 +903,17 @@ const {
   pendingImages, imageLightboxSrc, imageLightboxList, imageLightboxIndex, dragging, fileInputRef,
   removeAt, openImageLightbox, stepImageLightbox, closeImageLightbox,
   onDrop, dispose, addImageClick, onFileSelect, onPaste,
+  getImagesForScope: getPendingImagesForScope,
+  clearScope: clearPendingImagesForScope,
+  releaseScope: releasePendingImagesForScope,
+  clearAllScopes: clearAllPendingImageScopes,
 } = useImageAttachments({ getActiveTab: () => activeTab.value })
+
+function releaseTabAttachmentMemory(chatId) {
+  if (!chatId) return
+  releasePendingImagesForScope(chatId)
+  sideAskComposerRef.value?.releaseScope?.(chatId)
+}
 
 let currentBoundMsgEl = null
 let currentBoundMsgChatId = null
@@ -1559,6 +1619,9 @@ function findPreferredChat(chats, preferred) {
 }
 
 function switchProject(id, preferredChat = null) {
+  if (activeProjectId.value && activeProjectId.value !== id && voiceDictation.isListening.value) {
+    voiceDictation.flushAndStopOnScopeChange()
+  }
   activeProjectId.value = id
   const p = activeProject.value
   const clearedDone = Boolean(p?.hasDoneNotification)
@@ -1594,6 +1657,7 @@ async function requestDeleteProject(project) {
   if (idx < 0) return
   for (const c of full.chats || []) {
     chunkedHistoryMount.discardMount(c)
+    releaseTabAttachmentMemory(c.id)
     invoke('agentAbort', c.sessionId)
   }
   projects.value.splice(idx, 1)
@@ -1612,6 +1676,8 @@ function closeAllProjects() {
       invoke('agentAbort', c.sessionId)
     }
   }
+  clearAllPendingImageScopes()
+  sideAskComposerRef.value?.clearAllScopes?.()
   projects.value = []
   activeProjectId.value = null
   activeChatId.value = null
@@ -1627,6 +1693,9 @@ function reorderProjects({ fromIndex, toIndex }) {
 }
 
 function switchChat(id) {
+  if (activeChatId.value && activeChatId.value !== id && voiceDictation.isListening.value) {
+    voiceDictation.flushAndStopOnScopeChange()
+  }
   if (activeChatId.value) {
     if (activeChatId.value !== id) {
       const prevChat = findChatById(activeChatId.value)
@@ -1679,6 +1748,9 @@ function switchChat(id) {
 function newChat() {
   if (newChatLock) return
   if (!activeProject.value?.cwdLocked) return
+  if (voiceDictation.isListening.value) {
+    voiceDictation.flushAndStopOnScopeChange()
+  }
   newChatLock = true
   try {
     const chat = createNewChat()
@@ -1724,6 +1796,7 @@ async function requestDeleteChat(chat) {
   if (idx < 0) return
   p.chats.splice(idx, 1)
   clearChatScroll(chat.id)
+  releaseTabAttachmentMemory(chat.id)
   if (activeChatId.value === chat.id) {
     const nextId = p.chats[idx]?.id || p.chats[idx - 1]?.id || null
     if (nextId) switchChat(nextId)
@@ -2060,22 +2133,86 @@ if (!embedded) {
 
 // ── 顶部信息坞（会话监控面板） ──
 const orchDockCollapsed = ref(true)
+const dockActiveKey = ref('')
 const orchRunningCount = ref(0)
 const orchPanelRef = ref(null)
 const orchEnabled = ref(true)
 const orchActivityCount = ref(0)
-let orchProbeTimer = null
+const orchTabActive = computed(() => Boolean(
+  dockActiveKey.value === 'sessions' && orchEnabled.value && orchActivityCount.value > 0
+))
+const topDockExpanded = computed(() => Boolean(!orchDockCollapsed.value && orchTabActive.value))
+
+const ORCH_PROBE_THROTTLE_MS = 1500
+let orchProbeThrottleTimer = null
+let lastOrchProbeAt = 0
+let orchProbeSeq = 0
+
+function clearOrchProbeThrottle() {
+  if (orchProbeThrottleTimer) {
+    clearTimeout(orchProbeThrottleTimer)
+    orchProbeThrottleTimer = null
+  }
+}
+
 async function probeOrchActivity() {
-  if (document.hidden || !isPanelActive.value) return
+  clearOrchProbeThrottle()
+  if ((typeof document !== 'undefined' && document.hidden) || !isPanelActive.value || !orchEnabled.value) return
+  const cwd = String(activeProject.value?.cwd || '').trim()
+  if (!cwd) {
+    orchProbeSeq += 1
+    orchActivityCount.value = 0
+    orchRunningCount.value = 0
+    return
+  }
+  // TopDock 会话监控面板已展开时直接由 <OrchestratorPanel> 的 @count / @running-count 回传，零重复 IPC
+  if (topDockExpanded.value) return
+  const seq = ++orchProbeSeq
+  lastOrchProbeAt = Date.now()
   try {
-    const res = await window.electronAPI?.orchestratorPanelSnapshot?.('')
-    orchActivityCount.value = Array.isArray(res) ? res.length : 0
+    const res = await window.electronAPI?.orchestratorPanelSnapshot?.(cwd)
+    if (seq !== orchProbeSeq || String(activeProject.value?.cwd || '').trim() !== cwd) return
+    const list = Array.isArray(res) ? res : []
+    orchActivityCount.value = list.length
+    const selfKey = activeTab.value?.sessionId || ''
+    orchRunningCount.value = list.filter(r => r?.running && r.chatKey !== selfKey).length
   } catch (_) { /* 探测失败保持现状 */ }
 }
+
+function scheduleOrchActivityProbe() {
+  if ((typeof document !== 'undefined' && document.hidden) || !isPanelActive.value || !orchEnabled.value) return
+  const cwd = String(activeProject.value?.cwd || '').trim()
+  if (!cwd) {
+    clearOrchProbeThrottle()
+    orchActivityCount.value = 0
+    orchRunningCount.value = 0
+    return
+  }
+  if (topDockExpanded.value) return
+  if (orchProbeThrottleTimer) return
+  const elapsed = Date.now() - lastOrchProbeAt
+  const delay = elapsed >= ORCH_PROBE_THROTTLE_MS ? 120 : (ORCH_PROBE_THROTTLE_MS - elapsed)
+  orchProbeThrottleTimer = setTimeout(() => {
+    orchProbeThrottleTimer = null
+    void probeOrchActivity()
+  }, delay)
+}
+
 watch(isPanelActive, (active) => {
   if (active) {
     if (activeTab.value) flushTabStream(activeTab.value)
     void probeOrchActivity()
+  } else {
+    clearOrchProbeThrottle()
+  }
+})
+watch(() => activeProject.value?.cwd || '', () => {
+  if (isPanelActive.value) {
+    void probeOrchActivity()
+  } else {
+    clearOrchProbeThrottle()
+    orchActivityCount.value = 0
+    orchRunningCount.value = 0
   }
 })
 onMounted(async () => {
@@ -2084,20 +2221,24 @@ onMounted(async () => {
     if (r && typeof r.enabled === 'boolean') orchEnabled.value = r.enabled
   } catch (_) { /* 读取失败按默认开启 */ }
   void probeOrchActivity()
-  orchProbeTimer = setInterval(() => { void probeOrchActivity() }, 5000)
 })
-onBeforeUnmount(() => { if (orchProbeTimer) clearInterval(orchProbeTimer) })
+onBeforeUnmount(() => { clearOrchProbeThrottle() })
 
 // 会话被（任意窗口的）会话控制台删除：从内存 projects 清理该 chat
 let offOrchSessionDeleted = null
 onMounted(() => {
   offOrchSessionDeleted = window.electronAPI?.onOrchestratorSessionDeleted?.((data) => {
     const key = data?.chatKey || ''
-    if (!key || (data?.provider && data.provider !== profile.provider)) return
+    if (!key) return
+    scheduleOrchActivityProbe()
+    if (data?.provider && data.provider !== profile.provider) return
     let touched = false
     for (const p of projects.value) {
       const before = p.chats?.length || 0
       if (!before) continue
+      for (const c of p.chats || []) {
+        if (c.sessionId === key) releaseTabAttachmentMemory(c.id)
+      }
       p.chats = (p.chats || []).filter(c => c.sessionId !== key)
       if (p.chats.length !== before) touched = true
     }
@@ -2141,7 +2282,6 @@ onMounted(() => {
 onBeforeUnmount(() => { offOrchSessionRenamed?.(); offOrchSessionRenamed = null })
 
 watch(activeProjectId, () => { orchDockCollapsed.value = true })
-const dockActiveKey = ref('')
 const taskSurfaceView = computed(() => {
   const taskSurface = profile.taskSurface
   if (!taskSurface || typeof taskSurface.getView !== 'function') return null
@@ -2155,9 +2295,6 @@ const taskSurfaceView = computed(() => {
 })
 const taskDockKey = computed(() => profile.taskSurface?.tabKey || 'task')
 const taskTabActive = computed(() => Boolean(taskSurfaceView.value?.visible && dockActiveKey.value === taskDockKey.value))
-const orchTabActive = computed(() => Boolean(
-  dockActiveKey.value === 'sessions' && orchEnabled.value && orchActivityCount.value > 0
-))
 const orchDockTabs = computed(() => {
   if (!orchEnabled.value || orchActivityCount.value === 0) return []
   return [{
@@ -2695,13 +2832,16 @@ async function loadDeferredHistory(tab) {
 // ── 发送 ──
 async function sendMessage(textOverride = null, targetTab = null) {
   if (isComposing.value) return { status: 'rejected', reason: 'composing' }
-  const tab = targetTab || activeTab.value
   const isQueuedFlush = Boolean(targetTab)
+  if (!isQueuedFlush && typeof textOverride !== 'string' && voiceDictation.isListening.value) {
+    await voiceDictation.flushBeforeSend()
+  }
+  const tab = targetTab || activeTab.value
   const rawText = typeof textOverride === 'string'
     ? textOverride
     : (inputEl.value?.value || inputText.value || '')
   let text = rawText.trim()
-  const composerAttachments = isQueuedFlush ? [] : pendingImages.value
+  const composerAttachments = isQueuedFlush ? [] : [...getPendingImagesForScope(tab?.id)]
   if ((!text && !composerAttachments.length) || !tab) return { status: 'rejected', reason: 'empty' }
   if (!isQueuedFlush) sessionDraft.clearTimer()
   const ownerProject = isQueuedFlush
@@ -2836,11 +2976,14 @@ async function sendMessage(textOverride = null, targetTab = null) {
     mediaType: mediaType || 'image/png',
   })).filter(img => img.base64)
   if (!isQueuedFlush) {
-    pendingImages.value = []
-    inputText.value = ''
+    clearPendingImagesForScope(tab.id)
+    if (activeTab.value?.id === tab.id) {
+      inputText.value = ''
+      if (inputEl.value) inputEl.value.value = ''
+    }
     void sessionDraft.clearDraftForChat(tab)
     nextTick(() => {
-      if (inputEl.value) {
+      if (inputEl.value && activeTab.value?.id === tab.id) {
         textareaAutosize.resizeNow()
       }
     })
@@ -3777,10 +3920,10 @@ function dispatchCurrentSideAsk({ question = '', quote = '', images = [], forceN
     tab,
   })
   const defaults = providerDefaults.value || {}
-  const isApiKeyMode = defaults.authMode === 'apiKey' || (defaults.authMode !== 'account' && Boolean(defaults.providerId))
-  const preferredProviderId = isApiKeyMode ? String(defaults.providerId || '').trim() : ''
-  const preferredProvider = isApiKeyMode ? String(profile.provider || profile.agentKey || '').trim() : ''
-  const preferredModel = isApiKeyMode ? String(tab.model || defaultModel.value || defaults.model || '').trim() : ''
+  const isAccountMode = defaults.authMode === 'account' || defaults.source === 'account'
+  const preferredProviderId = !isAccountMode ? String(defaults.providerId || '').trim() : ''
+  const preferredProvider = String(profile.provider || profile.agentKey || '').trim()
+  const preferredModel = !isAccountMode ? String(tab.model || defaultModel.value || defaults.model || '').trim() : ''
 
   dispatchSideAskRequest({
     chatKey: tab.sessionId || tab.id || '',
@@ -4078,7 +4221,7 @@ watch(inputText, () => {
 const canSend = computed(() => {
   if (!activeProject.value?.cwdLocked || !activeTab.value) return false
   if (typeof isActiveTabHistoryDeferred !== 'undefined' && isActiveTabHistoryDeferred.value) return false
-  return Boolean((inputText.value || '').trim() || pendingImages.value.length)
+  return Boolean((inputText.value || '').trim() || pendingImages.value.length || voiceDictation.isListening.value)
 })
 
 function trimMessagesIfHighWater(tab) {
@@ -4199,6 +4342,7 @@ async function onOrchestrateEnsureSession(data) {
     // 本轮结束时由 AGENT_DONE 补做——上线前审查 P3-9）
     void ensureSessionMessagesLoaded(existing)
     void reconcileActiveRuns()
+    scheduleOrchActivityProbe()
     return
   }
   const titleLocked = data.titleSource === 'user' || Boolean(data.title && !data.cliSessionId && !data.filePath)
@@ -4231,6 +4375,7 @@ async function onOrchestrateEnsureSession(data) {
   saveHistory({ immediate: true, force: true })
   debugLog('sessionRefresh', 'orchestrate ensure-session materialized', { chatKey, project: project.id })
   void reconcileActiveRuns()
+  scheduleOrchActivityProbe()
 }
 
 // 运行态对账（对齐 claude/codex reconcile*ActiveRuns）：主进程存活 run → 点亮
@@ -4312,6 +4457,7 @@ function recordDoneSoundPlayed(chatKey) {
 function onOrderedAgentDone(payload) {
   if (heldStream.done(payload)) return
   onAgentDone(payload)
+  scheduleOrchActivityProbe()
   // 用户主动停止的那一轮不看；其余情况检查本轮的报错是不是鉴权失败。
   if (payload?.reason !== 'aborted') {
     const failedChat = payload?.sessionId ? findChatBySessionKey(payload.sessionId) : null

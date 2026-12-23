@@ -119,6 +119,7 @@ const props = defineProps({
   metrics: { type: Object, required: true },
   liveDurationMs: { type: Number, default: 0 },
   thinkingStart: { type: Number, default: 0 },
+  panelActive: { type: Boolean, default: true },
   compacting: { type: Boolean, default: false },
   compactDisabled: { type: Boolean, default: false },
   modelDisplay: { type: String, default: 'short' },
@@ -137,9 +138,9 @@ const { display: inputDisplay, update: updateInput } = useAnimatedNumber()
 const { display: outputDisplay, update: updateOutput } = useAnimatedNumber()
 const { display: cacheDisplay, update: updateCache } = useAnimatedNumber()
 
-watch(() => props.metrics.inputTokens, (nv) => { updateInput(nv, { snap: !props.metrics.thinking }) }, { immediate: true })
-watch(() => props.metrics.outputTokens, (nv) => { updateOutput(nv, { snap: !props.metrics.thinking }) }, { immediate: true })
-watch(() => props.metrics.cacheReadTokens || 0, (nv) => { updateCache(nv, { snap: !props.metrics.thinking }) }, { immediate: true })
+watch(() => props.metrics.inputTokens, (nv) => { updateInput(nv, { snap: !props.metrics.thinking || !props.panelActive }) }, { immediate: true })
+watch(() => props.metrics.outputTokens, (nv) => { updateOutput(nv, { snap: !props.metrics.thinking || !props.panelActive }) }, { immediate: true })
+watch(() => props.metrics.cacheReadTokens || 0, (nv) => { updateCache(nv, { snap: !props.metrics.thinking || !props.panelActive }) }, { immediate: true })
 
 const m = computed(() => props.metrics)
 
@@ -172,11 +173,15 @@ const contextTooltipText = computed(() => {
 const localLiveDurationMs = ref(0)
 let localDurationTimer = null
 
-function stopLocalDurationTimer() {
+function clearLocalDurationInterval() {
   if (localDurationTimer) {
     clearInterval(localDurationTimer)
     localDurationTimer = null
   }
+}
+
+function stopLocalDurationTimer() {
+  clearLocalDurationInterval()
   localLiveDurationMs.value = 0
 }
 
@@ -185,16 +190,20 @@ function syncLocalDurationTimer() {
     stopLocalDurationTimer()
     return
   }
+  if (!props.panelActive) {
+    clearLocalDurationInterval()
+    return
+  }
   const startAt = props.thinkingStart
   localLiveDurationMs.value = Math.max(0, Date.now() - startAt)
-  if (localDurationTimer) clearInterval(localDurationTimer)
+  clearLocalDurationInterval()
   localDurationTimer = setInterval(() => {
     localLiveDurationMs.value = Math.max(0, Date.now() - startAt)
   }, 1000)
 }
 
 watch(
-  [() => m.value.thinking, () => props.thinkingStart, () => props.liveDurationMs],
+  [() => m.value.thinking, () => props.thinkingStart, () => props.liveDurationMs, () => props.panelActive],
   () => { syncLocalDurationTimer() },
   { immediate: true },
 )

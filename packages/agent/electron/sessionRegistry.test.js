@@ -5,6 +5,7 @@ const os = require('node:os')
 const path = require('node:path')
 const {
   buildSessionRecordFromChat,
+  clearSessionRegistryMemoryCache,
   deleteSessionRecordsByProvider,
   detachSessionProviderBinding,
   deleteSessionRecord,
@@ -500,6 +501,7 @@ test('upsertSessionRecord cleans duplicate provider records even when index miss
   delete index.providers['codex:session:thread-1']
   delete index.providers['codex:path:c:/users/demo/.codex/sessions/thread-1.jsonl']
   fs.writeFileSync(indexPath, JSON.stringify(index, null, 2), 'utf8')
+  clearSessionRegistryMemoryCache({ userDataDir })
 
   const ok = upsertSessionRecord({
     chatKey: 'chat-key-fresh',
@@ -783,6 +785,7 @@ test('detached provider scan repairs legacy cleared provider identity', () => {
     },
   }
   fs.writeFileSync(recordPath, JSON.stringify(record, null, 2), 'utf8')
+  clearSessionRegistryMemoryCache({ userDataDir })
 
   const summary = attachRegistrySessionToScanSummary('codex', {
     id: 'thread-1',

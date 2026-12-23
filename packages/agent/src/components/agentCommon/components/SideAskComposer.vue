@@ -82,6 +82,10 @@
                 <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
               </svg>
             </button>
+            <VoiceMicButton
+              :dictation="voiceDictation"
+              :disabled="!hasActiveTab"
+            />
             <button
               type="button"
               class="side-ask-send-btn"
@@ -112,15 +116,19 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import ImageAttachmentBar from './ImageAttachmentBar.vue'
-import { useImageAttachments } from '../composables/useImageAttachments.js'
+import VoiceMicButton from './VoiceMicButton.vue'
+import { createScopedDraftStore, useImageAttachments } from '../composables/useImageAttachments.js'
 import { useTextareaAutosize } from '../composables/useTextareaAutosize.js'
+import { useVoiceDictation } from '../composables/useVoiceDictation.js'
 import { useAppPreferencesStore } from '../../../stores/useAppPreferencesStore.js'
 import { shouldTriggerSendOnKeydown } from '../../../settings/appPreferences.mjs'
 
 defineOptions({ name: 'SideAskComposer' })
 
 const props = defineProps({
+  scopeKey: { type: String, default: '' },
   hasActiveTab: { type: Boolean, default: false },
+  active: { type: Boolean, default: true },
   mainThinking: { type: Boolean, default: false },
   quoteText: { type: String, default: '' },
   linkedThreadId: { type: String, default: '' },
@@ -132,7 +140,12 @@ const emit = defineEmits(['send', 'clear-quote', 'new-topic', 'preview-image'])
 const appPrefs = useAppPreferencesStore()
 const textareaRef = ref(null)
 const fileInputRef = ref(null)
-const inputText = ref('')
+const textDraftStore = createScopedDraftStore({
+  getScopeKey: () => props.scopeKey,
+  createDefault: () => '',
+  isEmpty: val => !val,
+})
+const inputText = textDraftStore.current
 const isComposing = ref(false)
 
 const autosize = useTextareaAutosize({ maxHeight: 140, minHeight: 22 })
@@ -142,12 +155,53 @@ const {
   addImages,
   removeAt,
   onPaste,
+  getImagesForScope,
+  clearScope: clearImageScope,
+  releaseScope: releaseImageScope,
+  clearAllScopes: clearAllImageScopes,
   dispose,
-} = useImageAttachments({ getActiveTab: () => null })
+} = useImageAttachments({ getScopeKey: () => props.scopeKey })
+
+const voiceDictation = useVoiceDictation({
+  getTextarea: () => textareaRef.value,
+  getText: () => String(inputText.value || ''),
+  setText: (nextVal, caretPos) => {
+    const str = typeof nextVal === 'string' ? nextVal : ''
+    inputText.value = str
+    const el = textareaRef.value
+    if (el) {
+      if (el.value !== str) el.value = str
+      if (Number.isInteger(caretPos) && typeof el.setSelectionRange === 'function') {
+        try { el.setSelectionRange(caretPos, caretPos) } catch (_) {}
+      }
+    }
+    autosize.scheduleResize()
+  },
+  getScopeKey: () => props.scopeKey,
+  onCommitScopeDraft: (originScopeKey, committedText) => {
+    if (originScopeKey !== undefined && originScopeKey !== null) {
+      textDraftStore.setForScope(originScopeKey, committedText)
+    }
+  },
+  isDisabled: () => !props.hasActiveTab,
+  isActive: () => Boolean(props.active),
+  priority: 25,
+})
+
+watch(() => props.active, (isActive) => {
+  if (!isActive && voiceDictation.isListening.value) {
+    voiceDictation.flushAndStopOnScopeChange(props.scopeKey)
+  }
+})
 
 const canSend = computed(() => {
   if (!props.hasActiveTab) return false
-  return Boolean(inputText.value.trim() || props.quoteText.trim() || pendingImages.value.length > 0)
+  return Boolean(
+    inputText.value.trim()
+    || props.quoteText.trim()
+    || pendingImages.value.length > 0
+    || voiceDictation.isListening.value,
+  )
 })
 
 function onInput() {
@@ -164,7 +218,7 @@ function onKeydown(e) {
   if (isComposing.value || e.isComposing || e.keyCode === 229) return
   if (shouldTriggerSendOnKeydown(e, appPrefs.sendShortcut)) {
     e.preventDefault()
-    doSend()
+    void doSend()
   }
 }
 
@@ -173,9 +227,10 @@ function openFilePicker() {
 }
 
 async function onFileSelected(e) {
+  const targetScope = props.scopeKey
   const files = Array.from(e.target?.files || []).filter(f => f.type?.startsWith('image/'))
   if (e.target) e.target.value = ''
-  if (files.length > 0) await addImages(files)
+  if (files.length > 0) await addImages(files, targetScope)
 }
 
 function onDragOver(e) {
@@ -192,15 +247,20 @@ function onDragLeave(e) {
 
 async function onDrop(e) {
   dragging.value = false
+  const targetScope = props.scopeKey
   const files = Array.from(e.dataTransfer?.files || []).filter(f => f.type?.startsWith('image/'))
-  if (files.length > 0) await addImages(files)
+  if (files.length > 0) await addImages(files, targetScope)
 }
 
-function doSend() {
+async function doSend() {
   if (!canSend.value) return
-  const question = inputText.value.trim()
+  if (voiceDictation.isListening.value) {
+    await voiceDictation.flushBeforeSend()
+  }
+  const sendingScope = props.scopeKey
+  const question = String(textDraftStore.getForScope(sendingScope) || '').trim()
   const quote = props.quoteText.trim()
-  const images = pendingImages.value
+  const images = getImagesForScope(sendingScope)
     .filter(img => img && img.isImage)
     .map(img => ({
       mediaType: img.mediaType || 'image/png',
@@ -209,12 +269,24 @@ function doSend() {
       name: img.name || '',
     }))
     .filter(img => img.data)
+  if (!question && !quote && images.length === 0) return
 
-  inputText.value = ''
-  pendingImages.value = []
+  textDraftStore.clearScope(sendingScope)
+  clearImageScope(sendingScope)
   nextTick(() => autosize.resizeNow())
 
   emit('send', { question, quote, images })
+}
+
+function releaseScope(key) {
+  if (!key) return
+  releaseImageScope(key)
+  textDraftStore.releaseScope(key)
+}
+
+function clearAllScopes() {
+  clearAllImageScopes()
+  textDraftStore.clearAllScopes()
 }
 
 function focus() {
@@ -228,6 +300,10 @@ function focus() {
   })
 }
 
+watch(() => props.scopeKey, () => {
+  nextTick(() => autosize.resizeNow())
+})
+
 watch(textareaRef, (el) => {
   if (el) autosize.bindTextarea(el)
 }, { immediate: true })
@@ -237,11 +313,12 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  autosize.dispose()
+  autosize.dispose?.()
+  textDraftStore.clearAllScopes()
   dispose()
 })
 
-defineExpose({ focus })
+defineExpose({ focus, releaseScope, clearAllScopes })
 </script>
 
 <style scoped>

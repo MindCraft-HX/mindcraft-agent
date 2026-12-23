@@ -193,12 +193,14 @@ function acpToolUpdateToItem(update = {}, previous = {}) {
     : (previous.locations || [])
   const content = (Array.isArray(update.content) && update.content.length)
     ? update.content
-    : (previous.content || [])
-  const rawOutput = update.rawOutput !== undefined ? update.rawOutput : previous.rawOutput
+    : []
+  const rawOutput = update.rawOutput
   const title = (!isGenericExecTitle(update.title) ? update.title : '') || previous.title || update.title || ''
   const output = toolOutputText({ rawOutput, content }) || previous.aggregated_output || ''
   const serializedArgs = stringifyArguments(hasInputKeys ? mergedInput : (previous.arguments ?? {}))
 
+  // Strip bulky raw `content` arrays and `rawOutput` duplicates once `aggregated_output`
+  // and `changes` have been extracted, avoiding ~3.4x per-item IPC & JSONL payload bloat.
   const common = {
     call_id: callId,
     id: callId,
@@ -207,9 +209,7 @@ function acpToolUpdateToItem(update = {}, previous = {}) {
     kind,
     title: String(title || ''),
     locations,
-    rawInput,
-    rawOutput,
-    content,
+    ...(rawInput !== undefined ? { rawInput } : {}),
   }
 
   const mcp = resolveMcpToolCall(name, mergedInput, previous)

@@ -388,6 +388,111 @@ function setClaudePref(key, value) {
 }
 
 // ---------------------------------------------------------------------------
+// Public: Voice input preferences (persisted in misc.uiPreferences / app)
+// ---------------------------------------------------------------------------
+
+const VOICE_SILENCE_TIMEOUT_OPTIONS = Object.freeze([3500, 5000, 8000, 0]);
+const DEFAULT_VOICE_SETTINGS = Object.freeze({
+  voiceSilenceTimeoutMs: 5000,
+  voiceDeviceId: '',
+  voiceIdleHibernate: true,
+});
+
+function _normalizeVoiceSilenceTimeoutMs(val) {
+  if (val === '' || val === null || val === undefined || typeof val === 'boolean') {
+    return DEFAULT_VOICE_SETTINGS.voiceSilenceTimeoutMs;
+  }
+  const n = Number(val);
+  return VOICE_SILENCE_TIMEOUT_OPTIONS.includes(n)
+    ? n
+    : DEFAULT_VOICE_SETTINGS.voiceSilenceTimeoutMs;
+}
+
+function _readUiPrefsObj() {
+  const misc = _getSection('misc');
+  const ui = misc.uiPreferences;
+  return ui && typeof ui === 'object' && !Array.isArray(ui) ? ui : {};
+}
+
+function _writeUiPrefsPatch(patch) {
+  const misc = _ensureSection('misc');
+  const prev = misc.uiPreferences && typeof misc.uiPreferences === 'object' && !Array.isArray(misc.uiPreferences)
+    ? misc.uiPreferences
+    : {};
+  misc.uiPreferences = { ...prev, ...patch };
+  _scheduleFlush();
+}
+
+function getVoiceSilenceTimeoutMs() {
+  const ui = _readUiPrefsObj();
+  if (ui.voiceSilenceTimeoutMs !== undefined) {
+    return _normalizeVoiceSilenceTimeoutMs(ui.voiceSilenceTimeoutMs);
+  }
+  const appSec = _getSection('app');
+  return _normalizeVoiceSilenceTimeoutMs(appSec.voiceSilenceTimeoutMs);
+}
+
+function setVoiceSilenceTimeoutMs(ms) {
+  const normalized = _normalizeVoiceSilenceTimeoutMs(ms);
+  _writeUiPrefsPatch({ voiceSilenceTimeoutMs: normalized });
+  return normalized;
+}
+
+function getVoiceDeviceId() {
+  const ui = _readUiPrefsObj();
+  if (typeof ui.voiceDeviceId === 'string') return ui.voiceDeviceId.trim();
+  const appSec = _getSection('app');
+  return typeof appSec.voiceDeviceId === 'string' ? appSec.voiceDeviceId.trim() : DEFAULT_VOICE_SETTINGS.voiceDeviceId;
+}
+
+function setVoiceDeviceId(deviceId) {
+  const normalized = typeof deviceId === 'string' ? deviceId.trim() : '';
+  _writeUiPrefsPatch({ voiceDeviceId: normalized });
+  return normalized;
+}
+
+function getVoiceIdleHibernate() {
+  const ui = _readUiPrefsObj();
+  if (typeof ui.voiceIdleHibernate === 'boolean') return ui.voiceIdleHibernate;
+  const appSec = _getSection('app');
+  return typeof appSec.voiceIdleHibernate === 'boolean'
+    ? appSec.voiceIdleHibernate
+    : DEFAULT_VOICE_SETTINGS.voiceIdleHibernate;
+}
+
+function setVoiceIdleHibernate(enabled) {
+  const normalized = Boolean(enabled);
+  _writeUiPrefsPatch({ voiceIdleHibernate: normalized });
+  return normalized;
+}
+
+function getVoiceSettings() {
+  return {
+    voiceSilenceTimeoutMs: getVoiceSilenceTimeoutMs(),
+    voiceDeviceId: getVoiceDeviceId(),
+    voiceIdleHibernate: getVoiceIdleHibernate(),
+  };
+}
+
+function setVoiceSettings(patch = {}) {
+  if (!patch || typeof patch !== 'object') return getVoiceSettings();
+  const updates = {};
+  if ('voiceSilenceTimeoutMs' in patch) {
+    updates.voiceSilenceTimeoutMs = _normalizeVoiceSilenceTimeoutMs(patch.voiceSilenceTimeoutMs);
+  }
+  if ('voiceDeviceId' in patch) {
+    updates.voiceDeviceId = typeof patch.voiceDeviceId === 'string' ? patch.voiceDeviceId.trim() : '';
+  }
+  if ('voiceIdleHibernate' in patch) {
+    updates.voiceIdleHibernate = Boolean(patch.voiceIdleHibernate);
+  }
+  if (Object.keys(updates).length > 0) {
+    _writeUiPrefsPatch(updates);
+  }
+  return getVoiceSettings();
+}
+
+// ---------------------------------------------------------------------------
 // Public: Misc KV (generic settings)
 // ---------------------------------------------------------------------------
 
@@ -462,6 +567,16 @@ module.exports = {
   setCodexDefault,
   getClaudePref,
   setClaudePref,
+  VOICE_SILENCE_TIMEOUT_OPTIONS,
+  DEFAULT_VOICE_SETTINGS,
+  getVoiceSilenceTimeoutMs,
+  setVoiceSilenceTimeoutMs,
+  getVoiceDeviceId,
+  setVoiceDeviceId,
+  getVoiceIdleHibernate,
+  setVoiceIdleHibernate,
+  getVoiceSettings,
+  setVoiceSettings,
   getMisc,
   setMisc,
   getAll,

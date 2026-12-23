@@ -188,6 +188,7 @@
       <!-- Input area -->
       <InputArea
         ref="inputRef"
+        :session-id="currentSessionId || ''"
         :provider-id="currentSession.providerId"
         :provider="currentSession.provider"
         :model="currentSession.model"
@@ -432,6 +433,26 @@ const sourcePopoverOpen = ref(false)
 const sourcePillRef = ref(null)
 const sourcePopoverRef = ref(null)
 const handledSideAskIds = new Set()
+let initialBootPromise = null
+let activeSideAskPromise = null
+let activeSideAskThreadId = ''
+
+async function fetchLatestChannels({ force = false } = {}) {
+  if (force && typeof inputRef.value?.reloadChannels === 'function') {
+    const list = await inputRef.value.reloadChannels({ ensureDefault: false })
+    if (Array.isArray(list)) return list
+  }
+  if (!force && typeof inputRef.value?.ensureChannelsLoaded === 'function') {
+    const list = await inputRef.value.ensureChannelsLoaded({ ensureDefault: false })
+    if (Array.isArray(list)) return list
+  }
+  try {
+    const res = await window.electronAPI?.chatListChannels?.()
+    return Array.isArray(res?.channels) ? res.channels : []
+  } catch (_) {
+    return []
+  }
+}
 
 const sourceOriginLabel = computed(() => {
   const meta = currentSession.sourceMeta
@@ -499,69 +520,87 @@ async function handleIncomingSideAsk(req) {
     if (first) handledSideAskIds.delete(first)
   }
 
-  if (isStreaming.value) stopStreaming()
-
-  let channels = []
-  try {
-    const res = await window.electronAPI?.chatListChannels?.()
-    channels = Array.isArray(res?.channels) ? res.channels : []
-  } catch (_) {}
-
-  const chosen = resolveSideAskChannel(channels, {
-    preferredProviderId: req.preferredProviderId,
-    preferredProvider: req.preferredProvider,
-    preferredModel: req.preferredModel,
-    currentProviderId: currentSession.providerId,
-    currentProvider: currentSession.provider,
-    currentModel: currentSession.model,
-  })
-
   const targetId = String(req.threadId || '').trim()
-  let reused = false
-  if (!req.isNewThread && targetId) {
-    if (currentSessionId.value === targetId) {
-      reused = true
-    } else {
-      await switchSession(targetId)
-      reused = currentSessionId.value === targetId
+  const runTask = (async () => {
+    if (initialBootPromise) {
+      try { await initialBootPromise } catch (_) {}
     }
-  }
 
-  if (reused) {
-    // Refresh latest project context snapshot & source metadata on continuation
-    const patch = {
-      sourceMeta: req.sourceMeta || currentSession.sourceMeta,
-      contextSnapshot: req.contextSnapshot || currentSession.contextSnapshot,
+    if (isStreaming.value) stopStreaming()
+
+    const channels = await fetchLatestChannels({ force: true })
+
+    let reused = false
+    if (!req.isNewThread && targetId) {
+      if (currentSessionId.value === targetId) {
+        reused = true
+      } else {
+        await switchSession(targetId)
+        reused = currentSessionId.value === targetId
+      }
     }
-    if (!currentSession.providerId && chosen.providerId) {
-      patch.providerId = chosen.providerId
-      patch.provider = chosen.provider
-      if (!currentSession.model && chosen.model) patch.model = chosen.model
-    }
-    await updateSessionMeta(patch)
-  } else {
-    const titleSeed = (req.question || req.quote || req.sourceMeta?.sessionTitle || '').slice(0, 28)
-    await createSession({
-      id: targetId || undefined,
-      title: titleSeed,
-      provider: chosen.provider,
-      providerId: chosen.providerId,
-      model: chosen.model,
-      sourceMeta: req.sourceMeta || null,
-      contextSnapshot: req.contextSnapshot || '',
+
+    const chosen = resolveSideAskChannel(channels, {
+      preferredProviderId: req.preferredProviderId,
+      preferredProvider: req.preferredProvider,
+      preferredModel: req.preferredModel,
+      currentProviderId: reused ? currentSession.providerId : '',
+      currentProvider: reused ? currentSession.provider : '',
+      currentModel: reused ? currentSession.model : '',
     })
-  }
 
-  const quote = String(req.quote || '').trim()
-  const question = String(req.question || '').trim()
-  let finalText = question
-  if (quote) {
-    const quotedBlock = quote.split(/\r?\n/).map(line => `> ${line}`).join('\n')
-    finalText = question ? `${quotedBlock}\n\n${question}` : quotedBlock
-  }
-  const images = Array.isArray(req.images) ? req.images : []
-  if (finalText || images.length > 0) {
-    await sendMessage(finalText, images, [])
+    if (reused) {
+      // Refresh latest project context snapshot & source metadata on continuation
+      const patch = {
+        sourceMeta: req.sourceMeta || currentSession.sourceMeta,
+        contextSnapshot: req.contextSnapshot || currentSession.contextSnapshot,
+      }
+      const currentChannelValid = Boolean(
+        currentSession.providerId && channels.some(c => c.id === currentSession.providerId),
+      )
+      if (!currentChannelValid && chosen.providerId) {
+        patch.providerId = chosen.providerId
+        patch.provider = chosen.provider
+        patch.model = chosen.model || currentSession.model
+      } else if (!currentSession.model && chosen.model) {
+        patch.model = chosen.model
+      }
+      await updateSessionMeta(patch)
+    } else {
+      const titleSeed = (req.question || req.quote || req.sourceMeta?.sessionTitle || '').slice(0, 28)
+      await createSession({
+        id: targetId || undefined,
+        title: titleSeed,
+        provider: chosen.provider,
+        providerId: chosen.providerId,
+        model: chosen.model,
+        sourceMeta: req.sourceMeta || null,
+        contextSnapshot: req.contextSnapshot || '',
+      })
+    }
+
+    const quote = String(req.quote || '').trim()
+    const question = String(req.question || '').trim()
+    let finalText = question
+    if (quote) {
+      const quotedBlock = quote.split(/\r?\n/).map(line => `> ${line}`).join('\n')
+      finalText = question ? `${quotedBlock}\n\n${question}` : quotedBlock
+    }
+    const images = Array.isArray(req.images) ? req.images : []
+    if (finalText || images.length > 0) {
+      await sendMessage(finalText, images, [])
+    }
+  })()
+
+  activeSideAskThreadId = targetId
+  activeSideAskPromise = runTask
+  try {
+    await runTask
+  } finally {
+    if (activeSideAskPromise === runTask) {
+      activeSideAskPromise = null
+      activeSideAskThreadId = ''
+    }
   }
 }
 
@@ -583,10 +622,19 @@ function routeTargetSessionId() {
 onMounted(async () => {
   window.addEventListener('keydown', onLightboxKeydown)
   window.addEventListener(SIDE_ASK_EVENT, onSideAskWindowEvent)
-  await loadList()
+  initialBootPromise = loadList()
+  await initialBootPromise
   const pendingSideAsk = consumeNextPendingSideAsk()
   if (pendingSideAsk) {
     await handleIncomingSideAsk(pendingSideAsk)
+    return
+  }
+  // If workbenchAdapter.activateSession or SIDE_ASK_EVENT already started handling a session during loadList(), do not clobber it
+  if (activeSideAskPromise) {
+    await activeSideAskPromise
+    return
+  }
+  if (hasCurrentSession.value) {
     return
   }
   const queryId = routeTargetSessionId()
@@ -603,9 +651,24 @@ onMounted(async () => {
   if (sessionList.value.length > 0) {
     await switchSession(sessionList.value[0].id)
   } else {
-    await createSession({ provider: 'claude' })
+    const channels = await fetchLatestChannels({ force: false })
+    const initial = resolveSideAskChannel(channels, {})
+    await createSession({
+      provider: initial.provider || 'claude',
+      providerId: initial.providerId || '',
+      model: initial.model || '',
+    })
   }
 })
+
+watch(
+  () => [normalizedSurfaceState.value.visible, normalizedSurfaceState.value.active],
+  ([visible, active], [prevVisible, prevActive] = []) => {
+    if ((visible && !prevVisible) || (active && !prevActive)) {
+      void inputRef.value?.reloadChannels?.({ ensureDefault: true })
+    }
+  },
+)
 
 watch(routeTargetSessionId, async (id) => {
   if (id && id !== currentSessionId.value) {
@@ -641,6 +704,8 @@ async function onRequestDeleteSession(id) {
     cancelText: t('common.cancel'),
   })
   if (!confirmed) return
+
+  inputRef.value?.releaseSessionAttachments?.(id)
 
   if (sessionList.value.length <= 1) {
     await deleteSession(id)
@@ -699,25 +764,37 @@ async function onExportSessionById(id) {
 }
 
 // ── Per-session settings updates (never touch global CodeHub active provider!) ──
+let metaSaveQueued = false
+function scheduleMetaSave() {
+  if (metaSaveQueued) return
+  metaSaveQueued = true
+  queueMicrotask(() => {
+    metaSaveQueued = false
+    if (hasCurrentSession.value) {
+      void saveSession()
+    }
+  })
+}
+
 function onProviderIdUpdate(v) {
   currentSession.providerId = v
-  void saveSession()
+  scheduleMetaSave()
 }
 function onProviderUpdate(v) {
   currentSession.provider = v
-  void saveSession()
+  scheduleMetaSave()
 }
 function onModelUpdate(v) {
   currentSession.model = v
-  void saveSession()
+  scheduleMetaSave()
 }
 function onThinkingLevelUpdate(v) {
   currentSession.thinkingLevel = v
-  void saveSession()
+  scheduleMetaSave()
 }
 function onWebSearchUpdate(v) {
   currentSession.webSearchEnabled = v
-  void saveSession()
+  scheduleMetaSave()
 }
 
 // ── Context operations ──
@@ -785,6 +862,13 @@ function createWorkbenchAdapter() {
       if (pending) {
         await handleIncomingSideAsk(pending)
         return
+      }
+      if (activeSideAskPromise && (!id || activeSideAskThreadId === id)) {
+        await activeSideAskPromise
+        return
+      }
+      if (initialBootPromise) {
+        try { await initialBootPromise } catch (_) {}
       }
       await switchSession(id)
     },

@@ -27,6 +27,13 @@ function positiveInteger(value, fallback) {
 function createConversationLog({ filePath, maxEventBytes = 1024 * 1024 } = {}) {
   if (!filePath) throw new Error('Conversation log filePath is required');
   let queue = Promise.resolve();
+  let dirEnsured = false;
+
+  async function ensureDirectory() {
+    if (dirEnsured) return;
+    await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+    dirEnsured = true;
+  }
 
   function enqueue(operation) {
     const result = queue.then(operation, operation);
@@ -44,8 +51,18 @@ function createConversationLog({ filePath, maxEventBytes = 1024 * 1024 } = {}) {
         if (Buffer.byteLength(json) > maxEventBytes) throw new RangeError('Conversation event exceeds maxEventBytes');
         return `${json}\n`;
       }).join('');
-      await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-      await fs.promises.appendFile(filePath, payload, 'utf8');
+      await ensureDirectory();
+      try {
+        await fs.promises.appendFile(filePath, payload, 'utf8');
+      } catch (error) {
+        if (error?.code === 'ENOENT') {
+          dirEnsured = false;
+          await ensureDirectory();
+          await fs.promises.appendFile(filePath, payload, 'utf8');
+        } else {
+          throw error;
+        }
+      }
       return { written: list.length, bytes: Buffer.byteLength(payload) };
     });
   }
@@ -81,24 +98,27 @@ function createConversationLog({ filePath, maxEventBytes = 1024 * 1024 } = {}) {
     });
   }
 
-  function truncate({ maxBytes = DEFAULT_TAIL_BYTES } = {}) {
+  function truncate({ maxEvents, maxBytes = DEFAULT_TAIL_BYTES } = {}) {
     return enqueue(async () => {
       const byteLimit = positiveInteger(maxBytes, DEFAULT_TAIL_BYTES);
+      const hasEventLimit = maxEvents !== undefined;
+      const eventLimit = hasEventLimit ? positiveInteger(maxEvents, DEFAULT_TAIL_EVENTS) : Infinity;
       let size;
       try { size = (await fs.promises.stat(filePath)).size; } catch (error) {
         if (error?.code === 'ENOENT') return { truncated: false, bytes: 0 };
         throw error;
       }
-      if (size <= byteLimit) return { truncated: false, bytes: size };
+      if (size <= byteLimit && !hasEventLimit) return { truncated: false, bytes: size };
 
       const newestFirst = [];
       let retainedBytes = 0;
-      await scanRangesBackward(filePath, (buffer, from, to) => {
+      const scan = await scanRangesBackward(filePath, (buffer, from, to) => {
         const ranges = [...lineRanges(buffer, from, to)];
         for (let i = ranges.length - 1; i >= 0; i -= 1) {
           const [start, end] = ranges[i];
           const lineBytes = end - start + 1;
           if (retainedBytes + lineBytes > byteLimit) return false;
+          if (newestFirst.length >= eventLimit) return false;
           newestFirst.push(Buffer.from(buffer.subarray(start, end)));
           retainedBytes += lineBytes;
         }
@@ -108,9 +128,13 @@ function createConversationLog({ filePath, maxEventBytes = 1024 * 1024 } = {}) {
         // to find the suffix boundary without reading the whole log.
         maxBytes: Math.min(size, byteLimit + Math.min(maxEventBytes, MAX_LINE_BYTES) + 1),
       });
+      if (size <= byteLimit && scan.reachedStart && newestFirst.length <= eventLimit) {
+        return { truncated: false, bytes: size };
+      }
       const content = Buffer.concat(newestFirst.reverse().map(line => Buffer.concat([line, Buffer.from('\n')])));
       const temporary = `${filePath}.${process.pid}.${Date.now()}.tmp`;
       try {
+        await ensureDirectory();
         await fs.promises.writeFile(temporary, content);
         await fs.promises.rename(temporary, filePath);
       } catch (error) {

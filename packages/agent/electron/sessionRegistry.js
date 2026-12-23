@@ -25,6 +25,16 @@ const MAX_INSTRUCTION_DESCRIPTION_CHARS = 1000
 const MAX_INSTRUCTION_CONTENT_CHARS = 100000
 const MAX_INSTRUCTION_ATTACHMENTS = 20
 const MAX_INSTRUCTION_ATTACHMENT_CHARS = 4096
+const MAX_REGISTRY_CACHE_ROOTS = 16
+
+// Per-registryRoot lazy in-memory index to eliminate repeated synchronous
+// directory scans (readdirSync + 486× readFileSync) on T201 post-migration misses.
+const _registryMemCache = new Map()
+
+function normalizeRegistryRootKey(options = {}) {
+  const resolved = path.resolve(getSessionRegistryRoot(options))
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
 
 // T173: per-chatKey draft 读缓存，写操作时更新/失效。
 // cache key = registryRoot + "::" + chatKey，隔离不同 userDataDir。
@@ -148,6 +158,31 @@ function makeProviderKeys(agent, { cliSessionId, filePath } = {}) {
   if (sid) keys.push(`${normalizedAgent}:session:${sid}`)
   if (normalizedPath) keys.push(`${normalizedAgent}:path:${normalizedPath}`)
   return keys
+}
+
+function makeWildcardProviderKeys({ cliSessionId, filePath } = {}) {
+  const keys = []
+  const sid = normalizeString(cliSessionId)
+  const normalizedPath = normalizeProviderPath(filePath)
+  if (sid) keys.push(`*:session:${sid}`)
+  if (normalizedPath) keys.push(`*:path:${normalizedPath}`)
+  return keys
+}
+
+function getAllProviderIndexKeys(agent, binding = {}) {
+  if (!binding || typeof binding !== 'object') return []
+  return [
+    ...makeProviderKeys(agent, binding),
+    ...makeWildcardProviderKeys(binding),
+  ]
+}
+
+function getLookupProviderKeys(agent, { cliSessionId, filePath } = {}) {
+  const normalizedAgent = normalizeAgent(agent)
+  if (normalizedAgent === 'unknown') {
+    return makeWildcardProviderKeys({ cliSessionId, filePath })
+  }
+  return makeProviderKeys(normalizedAgent, { cliSessionId, filePath })
 }
 
 function getProviderKeysFromRecord(record = {}) {
@@ -359,7 +394,7 @@ function normalizeSessionDraftInput(data = {}) {
   }
 }
 
-function readIndex(options = {}) {
+function readIndexFromDisk(options = {}) {
   const index = readJson(getIndexPath(options), { schemaVersion: INDEX_SCHEMA_VERSION, sessions: {}, providers: {} })
   if (!index || typeof index !== 'object') return { schemaVersion: INDEX_SCHEMA_VERSION, sessions: {}, providers: {} }
   if (!index.sessions || typeof index.sessions !== 'object') index.sessions = {}
@@ -368,12 +403,123 @@ function readIndex(options = {}) {
   return index
 }
 
+function _unindexRecord(entry, chatKey) {
+  const key = normalizeString(chatKey)
+  if (!entry || !key) return
+  const prev = entry.byChatKey.get(key)
+  if (!prev) return
+  entry.byChatKey.delete(key)
+  for (const pKey of getAllProviderIndexKeys(prev.agent, prev.provider)) {
+    const set = entry.byProviderKey.get(pKey)
+    if (set) {
+      set.delete(key)
+      if (set.size === 0) entry.byProviderKey.delete(pKey)
+    }
+  }
+  for (const dKey of getAllProviderIndexKeys(prev.agent, prev.metadata?.detachedProviderBinding)) {
+    const set = entry.byDetachedProviderKey.get(dKey)
+    if (set) {
+      set.delete(key)
+      if (set.size === 0) entry.byDetachedProviderKey.delete(dKey)
+    }
+  }
+}
+
+function _indexRecord(entry, record) {
+  const key = normalizeString(record?.chatKey)
+  if (!entry || !key) return
+  _unindexRecord(entry, key)
+  entry.byChatKey.set(key, record)
+  for (const pKey of getAllProviderIndexKeys(record.agent, record.provider)) {
+    let set = entry.byProviderKey.get(pKey)
+    if (!set) {
+      set = new Set()
+      entry.byProviderKey.set(pKey, set)
+    }
+    set.add(key)
+  }
+  for (const dKey of getAllProviderIndexKeys(record.agent, record.metadata?.detachedProviderBinding)) {
+    let set = entry.byDetachedProviderKey.get(dKey)
+    if (!set) {
+      set = new Set()
+      entry.byDetachedProviderKey.set(dKey, set)
+    }
+    set.add(key)
+  }
+}
+
+function loadRegistryMemoryEntry(options = {}) {
+  const entry = {
+    root: getSessionRegistryRoot(options),
+    index: readIndexFromDisk(options),
+    byChatKey: new Map(),
+    byProviderKey: new Map(),
+    byDetachedProviderKey: new Map(),
+  }
+  const dir = getSessionsDir(options)
+  let dirEntries = []
+  try {
+    dirEntries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch (_) {
+    return entry
+  }
+  for (const item of dirEntries) {
+    if (!item.isFile() || !item.name.endsWith('.json')) continue
+    const record = readJson(path.join(dir, item.name), null)
+    if (record?.chatKey) _indexRecord(entry, record)
+  }
+  return entry
+}
+
+function getRegistryMemoryEntry(options = {}) {
+  const rootKey = normalizeRegistryRootKey(options)
+  const cached = _registryMemCache.get(rootKey)
+  if (cached) {
+    _registryMemCache.delete(rootKey)
+    _registryMemCache.set(rootKey, cached)
+    return cached
+  }
+  const entry = loadRegistryMemoryEntry(options)
+  if (_registryMemCache.size >= MAX_REGISTRY_CACHE_ROOTS) {
+    const oldestKey = _registryMemCache.keys().next().value
+    if (oldestKey !== undefined) _registryMemCache.delete(oldestKey)
+  }
+  _registryMemCache.set(rootKey, entry)
+  return entry
+}
+
+function clearSessionRegistryMemoryCache(options) {
+  if (options && typeof options === 'object' && (options.userDataDir || options.app)) {
+    const rootKey = normalizeRegistryRootKey(options)
+    _registryMemCache.delete(rootKey)
+    const rootPrefix = getSessionRegistryRoot(options) + '::'
+    for (const key of [..._draftCache.keys()]) {
+      if (key.startsWith(rootPrefix)) _draftCache.delete(key)
+    }
+    for (const key of [..._instructionCache.keys()]) {
+      if (key.startsWith(rootPrefix)) _instructionCache.delete(key)
+    }
+    return
+  }
+  _registryMemCache.clear()
+  _draftCache.clear()
+  _instructionCache.clear()
+}
+
+function readIndex(options = {}) {
+  return getRegistryMemoryEntry(options).index
+}
+
 function writeIndex(index, options = {}) {
-  writeJsonAtomic(getIndexPath(options), {
+  const normalized = {
     schemaVersion: INDEX_SCHEMA_VERSION,
     sessions: index?.sessions && typeof index.sessions === 'object' ? index.sessions : {},
     providers: index?.providers && typeof index.providers === 'object' ? index.providers : {},
-  })
+  }
+  writeJsonAtomic(getIndexPath(options), normalized)
+  const rootKey = normalizeRegistryRootKey(options)
+  const cached = _registryMemCache.get(rootKey)
+  if (cached) cached.index = normalized
 }
 
 function removeIndexReferences(index, chatKey) {
@@ -384,22 +530,32 @@ function removeIndexReferences(index, chatKey) {
   }
 }
 
+function getSessionRecord(chatKey, options = {}) {
+  const key = normalizeString(chatKey)
+  if (!key) return null
+  return getRegistryMemoryEntry(options).byChatKey.get(key) || null
+}
+
 function findIndexedRecordForProvider(record = {}, index = {}, options = {}) {
+  const entry = getRegistryMemoryEntry(options)
   for (const key of getProviderKeysFromRecord(record)) {
     const chatKey = index.providers?.[key]
     if (!chatKey || chatKey === record.chatKey) continue
-    const existing = readJson(getSessionRecordPath(chatKey, options), null)
+    const existing = entry.byChatKey.get(chatKey)
     if (existing?.chatKey) return existing
   }
   return null
 }
 
 function findProviderOwnerRecords(record = {}, index = {}, options = {}) {
-  const providerKeys = new Set(getProviderKeysFromRecord(record))
-  if (!providerKeys.size) return []
+  const lookupKeys = getLookupProviderKeys(record.agent, {
+    cliSessionId: record.provider?.cliSessionId,
+    filePath: record.provider?.filePath,
+  })
+  if (!lookupKeys.length) return []
 
+  const entry = getRegistryMemoryEntry(options)
   const normalizedAgent = normalizeAgent(record.agent)
-  const provider = record.provider || {}
   const byChatKey = new Map()
   const addCandidate = (candidate) => {
     if (!candidate?.chatKey) return
@@ -407,20 +563,20 @@ function findProviderOwnerRecords(record = {}, index = {}, options = {}) {
     byChatKey.set(candidate.chatKey, candidate)
   }
 
-  for (const key of providerKeys) {
+  for (const key of getProviderKeysFromRecord(record)) {
     const chatKey = index.providers?.[key]
-    if (chatKey) addCandidate(readJson(getSessionRecordPath(chatKey, options), null))
+    if (chatKey) addCandidate(entry.byChatKey.get(chatKey))
   }
 
-  for (const candidate of listSessionRecords(options)) {
-    if (normalizedAgent !== 'unknown' && normalizeAgent(candidate.agent) !== normalizedAgent) continue
-    const candidateKeys = new Set(getProviderKeysFromRecord(candidate))
-    const sameProvider = Array.from(providerKeys).some(key => candidateKeys.has(key))
-    const detachedProvider = isDetachedProviderBinding({
-      cliSessionId: provider.cliSessionId,
-      filePath: provider.filePath,
-    }, candidate.metadata?.detachedProviderBinding)
-    if (sameProvider || detachedProvider) addCandidate(candidate)
+  for (const key of lookupKeys) {
+    const activeOwners = entry.byProviderKey.get(key)
+    if (activeOwners) {
+      for (const chatKey of activeOwners) addCandidate(entry.byChatKey.get(chatKey))
+    }
+    const detachedOwners = entry.byDetachedProviderKey.get(key)
+    if (detachedOwners) {
+      for (const chatKey of detachedOwners) addCandidate(entry.byChatKey.get(chatKey))
+    }
   }
 
   return Array.from(byChatKey.values())
@@ -484,7 +640,8 @@ function mergeRuntime(source, existingRuntime, effectiveRuntime) {
 
 function upsertSessionRecord(record, options = {}) {
   if (!record?.chatKey) return false
-  const index = readIndex(options)
+  const entry = getRegistryMemoryEntry(options)
+  const index = entry.index
   const ownerRecords = findProviderOwnerRecords(record, index, options)
   const canonicalRecord = chooseProviderOwnerRecord(record, index, options) || findIndexedRecordForProvider(record, index, options)
   const effectiveRecord = canonicalRecord
@@ -508,7 +665,7 @@ function upsertSessionRecord(record, options = {}) {
     : record
   const filePath = getSessionRecordPath(effectiveRecord.chatKey, options)
   if (!filePath) return false
-  const existing = readJson(filePath, {})
+  const existing = entry.byChatKey.get(normalizeString(effectiveRecord.chatKey)) || {}
   const incomingProvider = mergeProviderBinding(existing?.provider || {}, effectiveRecord.provider || {}, options.providerBindingSource)
   const titleState = chooseTitle(existing, effectiveRecord)
   const incomingInst = effectiveRecord.instruction || {}
@@ -575,6 +732,7 @@ function upsertSessionRecord(record, options = {}) {
   removeIndexReferences(index, next.chatKey)
   for (const orphanChatKey of orphanChatKeys) {
     removeIndexReferences(index, orphanChatKey)
+    _unindexRecord(entry, orphanChatKey)
     // 合并到 canonical 记录后，删除旧的孤立会话文件，
     // 避免 listSessionRecords() 扫描出重复记录。
     try {
@@ -582,6 +740,7 @@ function upsertSessionRecord(record, options = {}) {
       if (orphanPath && fs.existsSync(orphanPath)) fs.unlinkSync(orphanPath)
     } catch (_) {}
   }
+  _indexRecord(entry, next)
   index.sessions[next.chatKey] = {
     agent: next.agent,
     projectId: next.projectId,
@@ -628,12 +787,14 @@ function findSessionRecordByDetachedProvider({ agent, filePath, cliSessionId } =
   const normalizedCliSessionId = normalizeString(cliSessionId)
   if (!normalizedFilePath && !normalizedCliSessionId) return null
 
-  for (const record of listSessionRecords(options)) {
-    if (normalizedAgent !== 'unknown' && record.agent !== normalizedAgent) continue
-    if (isDetachedProviderBinding({
-      cliSessionId: normalizedCliSessionId,
-      filePath: normalizedFilePath,
-    }, record.metadata?.detachedProviderBinding)) {
+  const entry = getRegistryMemoryEntry(options)
+  for (const key of getLookupProviderKeys(normalizedAgent, { cliSessionId: normalizedCliSessionId, filePath: normalizedFilePath })) {
+    const owners = entry.byDetachedProviderKey.get(key)
+    if (!owners || owners.size === 0) continue
+    for (const chatKey of owners) {
+      const record = entry.byChatKey.get(chatKey)
+      if (!record?.chatKey) continue
+      if (normalizedAgent !== 'unknown' && record.agent !== normalizedAgent) continue
       return record
     }
   }
@@ -641,20 +802,8 @@ function findSessionRecordByDetachedProvider({ agent, filePath, cliSessionId } =
 }
 
 function listSessionRecords(options = {}) {
-  const dir = getSessionsDir(options)
-  let entries = []
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true })
-  } catch (_) {
-    return []
-  }
-  const records = []
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.json')) continue
-    const record = readJson(path.join(dir, entry.name), null)
-    if (record?.chatKey) records.push(record)
-  }
-  return records
+  const entry = getRegistryMemoryEntry(options)
+  return Array.from(entry.byChatKey.values())
 }
 
 function findSessionRecordByProvider({ agent, filePath, cliSessionId } = {}, options = {}) {
@@ -663,22 +812,27 @@ function findSessionRecordByProvider({ agent, filePath, cliSessionId } = {}, opt
   const normalizedCliSessionId = normalizeString(cliSessionId)
   if (!normalizedFilePath && !normalizedCliSessionId) return null
 
-  const index = readIndex(options)
+  const entry = getRegistryMemoryEntry(options)
+  const index = entry.index
   for (const key of makeProviderKeys(normalizedAgent, { cliSessionId: normalizedCliSessionId, filePath: normalizedFilePath })) {
     const chatKey = index.providers?.[key]
     if (chatKey) {
-      const record = readJson(getSessionRecordPath(chatKey, options), null)
+      const record = entry.byChatKey.get(chatKey)
       if (record?.chatKey) return record
     }
   }
 
-  for (const record of listSessionRecords(options)) {
-    if (normalizedAgent !== 'unknown' && record.agent !== normalizedAgent) continue
-    const provider = record.provider || {}
-    const sameFile = normalizedFilePath && normalizeString(provider.filePath) === normalizedFilePath
-    const sameCliSession = normalizedCliSessionId && normalizeString(provider.cliSessionId) === normalizedCliSessionId
-    if (sameFile || sameCliSession) return record
+  for (const key of getLookupProviderKeys(normalizedAgent, { cliSessionId: normalizedCliSessionId, filePath: normalizedFilePath })) {
+    const owners = entry.byProviderKey.get(key)
+    if (!owners || owners.size === 0) continue
+    for (const chatKey of owners) {
+      const record = entry.byChatKey.get(chatKey)
+      if (!record?.chatKey) continue
+      if (normalizedAgent !== 'unknown' && record.agent !== normalizedAgent) continue
+      return record
+    }
   }
+
   return findSessionRecordByDetachedProvider({
     agent: normalizedAgent,
     filePath: normalizedFilePath,
@@ -714,9 +868,15 @@ function upsertRuntimeByProvider({ agent, filePath, cliSessionId, chatKey, cwd, 
 }
 
 function deleteSessionRecord(chatKey, options = {}) {
-  const filePath = getSessionRecordPath(chatKey, options)
+  const resolvedChatKey = normalizeString(chatKey)
+  const filePath = getSessionRecordPath(resolvedChatKey, options)
   if (!filePath) return false
+  const entry = getRegistryMemoryEntry(options)
   let deleted = false
+  if (entry.byChatKey.has(resolvedChatKey)) {
+    _unindexRecord(entry, resolvedChatKey)
+    deleted = true
+  }
   try {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath)
@@ -724,13 +884,24 @@ function deleteSessionRecord(chatKey, options = {}) {
     }
   } catch (_) {}
 
-  const index = readIndex(options)
-  const before = JSON.stringify(index)
-  removeIndexReferences(index, chatKey)
-  if (JSON.stringify(index) !== before) deleted = true
-  if (deleted) writeIndex(index, options)
-  _draftCache.delete(_draftCacheKey(chatKey, options))
-  _instructionCache.delete(_instructionCacheKey(chatKey, options))
+  const index = entry.index
+  const hadSessionRef = Boolean(index.sessions?.[resolvedChatKey])
+  let hadProviderRef = false
+  for (const mappedChatKey of Object.values(index.providers || {})) {
+    if (mappedChatKey === resolvedChatKey) {
+      hadProviderRef = true
+      break
+    }
+  }
+  if (hadSessionRef || hadProviderRef) {
+    removeIndexReferences(index, resolvedChatKey)
+    deleted = true
+  }
+  if (deleted && (hadSessionRef || hadProviderRef || fs.existsSync(getIndexPath(options)))) {
+    writeIndex(index, options)
+  }
+  _draftCache.delete(_draftCacheKey(resolvedChatKey, options))
+  _instructionCache.delete(_instructionCacheKey(resolvedChatKey, options))
   return deleted
 }
 
@@ -751,8 +922,7 @@ function getSessionInstruction(chatKey, options = {}) {
   }
   const stop = perfStartIpc('sessionRegistry.getInstruction')
   const tRecord = Date.now()
-  const recordPath = getSessionRecordPath(chatKey, options)
-  const session = readJson(recordPath, null)
+  const session = getSessionRecord(chatKey, options)
   const recordReadMs = Date.now() - tRecord
   const instructionId = normalizeString(session?.instruction?.instructionId)
   const tInstr = Date.now()
@@ -793,7 +963,7 @@ function getSessionDraft(chatKey, options = {}) {
     return { text: cached.text, updatedAt: cached.updatedAt }
   }
   const stop = perfStartIpc('sessionRegistry.getDraft')
-  const session = readJson(getSessionRecordPath(resolvedChatKey, options), null)
+  const session = getSessionRecord(resolvedChatKey, options)
   const draft = session?.draft && typeof session.draft === 'object' ? session.draft : {}
   const result = {
     text: typeof draft.text === 'string' ? draft.text : '',
@@ -809,7 +979,8 @@ function setSessionDraft(chatKey, data = {}, options = {}) {
   if (!resolvedChatKey) return { ok: false, error: 'missing chatKey' }
   const draft = normalizeSessionDraftInput(data)
   const now = Date.now()
-  const existing = readJson(getSessionRecordPath(resolvedChatKey, options), {})
+  const entry = getRegistryMemoryEntry(options)
+  const existing = entry.byChatKey.get(resolvedChatKey) || {}
   const record = {
     ...(existing || {}),
     schemaVersion: SCHEMA_VERSION,
@@ -823,6 +994,7 @@ function setSessionDraft(chatKey, data = {}, options = {}) {
     updatedAt: Math.max(now, normalizeTimestamp(existing?.updatedAt) + 1),
   }
   writeJsonAtomic(getSessionRecordPath(resolvedChatKey, options), record)
+  _indexRecord(entry, record)
   _draftCache.set(_draftCacheKey(chatKey, options), { text: draft.text, updatedAt: draft.updatedAt })
   return { ok: true, draft: getSessionDraft(resolvedChatKey, options) }
 }
@@ -830,7 +1002,8 @@ function setSessionDraft(chatKey, data = {}, options = {}) {
 function clearSessionDraft(chatKey, options = {}) {
   const resolvedChatKey = normalizeString(chatKey)
   if (!resolvedChatKey) return { ok: false, error: 'missing chatKey' }
-  const existing = readJson(getSessionRecordPath(resolvedChatKey, options), null)
+  const entry = getRegistryMemoryEntry(options)
+  const existing = entry.byChatKey.get(resolvedChatKey) || null
   if (!existing?.chatKey) {
     _draftCache.set(_draftCacheKey(chatKey, options), { text: '', updatedAt: 0 })
     return { ok: true, draft: { text: '', updatedAt: 0 } }
@@ -842,6 +1015,7 @@ function clearSessionDraft(chatKey, options = {}) {
     updatedAt: Math.max(now, normalizeTimestamp(existing.updatedAt) + 1),
   }
   writeJsonAtomic(getSessionRecordPath(resolvedChatKey, options), record)
+  _indexRecord(entry, record)
   _draftCache.set(_draftCacheKey(chatKey, options), { text: '', updatedAt: now })
   return { ok: true, draft: getSessionDraft(resolvedChatKey, options) }
 }
@@ -853,7 +1027,7 @@ function setSessionInstruction(chatKey, data = {}, options = {}) {
   if (!normalizedInput.ok) return normalizedInput
   const instructionInput = normalizedInput.value
   const now = Date.now()
-  const existing = readJson(getSessionRecordPath(resolvedChatKey, options), {})
+  const existing = getSessionRecord(resolvedChatKey, options) || {}
   const sessionRecord = {
     ...(existing || {}),
     schemaVersion: SCHEMA_VERSION,
@@ -884,7 +1058,7 @@ function setSessionTitle(chatKey, title, options = {}) {
   if (!resolvedChatKey) return { ok: false, error: 'missing chatKey' }
   if (!nextTitle) return { ok: false, error: 'missing title' }
   const context = normalizeSessionTitleContext(options)
-  const existing = readJson(getSessionRecordPath(resolvedChatKey, options), {})
+  const existing = getSessionRecord(resolvedChatKey, options) || {}
   const now = Date.now()
   const record = {
     ...(existing || {}),
@@ -911,7 +1085,7 @@ function setSessionTitle(chatKey, title, options = {}) {
   }
   upsertSessionRecord(record, options)
   _instructionCache.delete(_instructionCacheKey(resolvedChatKey, options))
-  return { ok: true, record: readJson(getSessionRecordPath(resolvedChatKey, options), null) }
+  return { ok: true, record: getSessionRecord(resolvedChatKey, options) }
 }
 
 function buildProviderScanRecord(agent, scanSummary = {}, project = {}, options = {}) {
@@ -998,20 +1172,7 @@ function buildProviderScanRecord(agent, scanSummary = {}, project = {}, options 
 }
 
 function isProviderScanDetached({ agent, cliSessionId, filePath } = {}, options = {}) {
-  const normalizedAgent = normalizeAgent(agent)
-  const normalizedCliSessionId = normalizeString(cliSessionId)
-  const normalizedFilePath = normalizeString(filePath)
-  if (!normalizedCliSessionId && !normalizedFilePath) return false
-  for (const record of listSessionRecords(options)) {
-    if (normalizedAgent !== 'unknown' && record.agent !== normalizedAgent) continue
-    if (isDetachedProviderBinding({
-      cliSessionId: normalizedCliSessionId,
-      filePath: normalizedFilePath,
-    }, record.metadata?.detachedProviderBinding)) {
-      return true
-    }
-  }
-  return false
+  return Boolean(findSessionRecordByDetachedProvider({ agent, cliSessionId, filePath }, options))
 }
 
 function upsertSessionFromProviderScan(agent, scanSummary = {}, project = {}, options = {}) {
@@ -1020,9 +1181,13 @@ function upsertSessionFromProviderScan(agent, scanSummary = {}, project = {}, op
   if (!record) { stop(); return null }
   try {
     if (!upsertSessionRecord(record, options)) { stop(); return null }
-    const result = readJson(getSessionRecordPath(record.chatKey, options), null)
+    const resolved = findSessionRecordByProvider({
+      agent,
+      cliSessionId: record.provider?.cliSessionId,
+      filePath: record.provider?.filePath,
+    }, options) || getSessionRecord(record.chatKey, options)
     stop()
-    return result
+    return resolved
   } catch (_) {
     stop()
     return null
@@ -1250,15 +1415,22 @@ function deleteSessionRecordsByProvider({ agent, filePath, cliSessionId, chatKey
     const normalizedCliSessionId = normalizeString(cliSessionId)
     if (!normalizedFilePath && !normalizedCliSessionId) return 0
 
-    let count = 0
-    for (const record of listSessionRecords(options)) {
-      if (normalizedAgent !== 'unknown' && record.agent !== normalizedAgent) continue
-      const provider = record.provider || {}
-      const sameFile = normalizedFilePath && normalizeString(provider.filePath) === normalizedFilePath
-      const sameCliSession = normalizedCliSessionId && normalizeString(provider.cliSessionId) === normalizedCliSessionId
-      if (sameFile || sameCliSession) {
-        if (deleteSessionRecord(record.chatKey, options)) count += 1
+    const entry = getRegistryMemoryEntry(options)
+    const matchingChatKeys = new Set()
+    for (const key of getLookupProviderKeys(normalizedAgent, { cliSessionId: normalizedCliSessionId, filePath: normalizedFilePath })) {
+      const owners = entry.byProviderKey.get(key)
+      if (!owners) continue
+      for (const ownerChatKey of owners) {
+        const record = entry.byChatKey.get(ownerChatKey)
+        if (!record?.chatKey) continue
+        if (normalizedAgent !== 'unknown' && record.agent !== normalizedAgent) continue
+        matchingChatKeys.add(record.chatKey)
       }
+    }
+
+    let count = 0
+    for (const targetKey of matchingChatKeys) {
+      if (deleteSessionRecord(targetKey, options)) count += 1
     }
     return count
   } catch (e) {
@@ -1340,12 +1512,15 @@ function scoreRepairCandidate(record = {}) {
 
 module.exports = {
   buildSessionRecordFromChat,
+  clearSessionRegistryMemoryCache,
   deleteSessionRecord,
   deleteSessionRecordsByProvider,
   detachSessionProviderBinding,
+  findSessionRecordByDetachedProvider,
   findSessionRecordByProvider,
   getSessionDraft,
   getSessionInstruction,
+  getSessionRecord,
   getSessionRecordPath,
   getSessionRegistryRoot,
   listSessionRecords,
