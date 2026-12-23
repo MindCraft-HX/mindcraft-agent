@@ -2020,3 +2020,17 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - `verify-asar.cjs`（`verify-asar.log`）：`app.asar`（130,909,688 字节，14,239 entries）与工作区 `dist/`、`electron/`、`packages/agent/` 共 **744 / 744** 个文件逐字节一致（0 多 0 少），asar 内 `package.json` `version="1.5.2"`、`mode="production"`、`platform="WIN"`；Setup.exe 与 win-unpacked exe 的 ProductName=`MindCraft-Agent`、FileVersion=`1.5.2`。
   - 隔离冒烟（`packaged-smoke.log`）：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData`/`HOME` 启动，主进程 `readyAppVersion` 与渲染端 `uiVersion` 均为 `1.5.2`（`ok=true`），临时目录已清理。
   - 按需增量截图（`ui-targeted/`，按需覆盖本次增量页面）：**4 张**帧刷新验证截图（`01-input-dock-three-tabs.png` 输入框顶部「对话输入 / 单独问 / 终端」三图标页签、`02-side-ask-active-composer.png` 点击「单独问」激活专属输入面板并附带上下文提示、`03-lightweight-chat-module.png` 侧栏打开轻量「对话」工作区分屏新界面、`04-channel-edit-enabled-models-star-list.png` 渠道编辑「已启用模型」有序星标列表），4 / 4 独立帧哈希已目视核验通过（未跑全量 69 张）。
+
+### E.29 打包记录：`1.5.3`（Windows 正式版，2026-12-23）
+
+- 依据：[`docs/codehub/packaging.md`](./packaging.md) 与 [`docs/build-and-deploy.md`](../build-and-deploy.md) §3/§4。源码基线为 `develop` 分支 `389bda4d6c1026184955045e8b72665a78663c8b`（`release/release-1.5.3.md` 已落盘）；版本号与发布配置提交 `83c3eba2`（`chore(release): bump version to 1.5.3`，仅 `package.json`、`package-lock.json`、`src/utils/config.json`、`build/builder.prod.json`、`build/builder.prod.ios.json` 五处版本与 `releaseNotesFile` 变更）。
+- 同源门禁证据复用（零重测，日志位于本机 `test-results/verify-1.5.3/`）：`npm test` 2648 pass / 0 fail / 1 skipped（`npm-test.log`），`npm run test:contract` 1874 pass / 0 fail（`test-contract.log`），`npm run build` PASS（`build.log`），`npm run test:e2e` 36 pass / 0 fail（`test-e2e.log`）。
+- 构建产物（`npm run electron:build-prod`，配置 `build/builder.prod.json`，日志 `pack.log`，已恢复版本与构建配置文件原始格式）：
+  - 安装包：`dist_electron/MindCraft-Agent Setup 1.5.3.exe`（**175,427,372 字节**，sha256 `02fc0cb945e92f95407f47511d9a4f4307c2523cae5b489c4405ddb3a9563f1a`）；`.blockmap` 182,401 字节。
+  - 更新清单：`dist_electron/latest.yml`（version=`1.5.3`，size=`175427372`，sha512 `UpGl780GrjwHQcHSapPqnE1o/DlbqZZXujBXnpoKim3v7OzBqS1ywMMVdBQmqc32C/BQ3YrJeEwIxgE4YQMHhw==` 与实算一致，已内嵌完整 `release/release-1.5.3.md` 的 `releaseNotes`，releaseDate `2026-12-23T09:42:23.588Z`）。
+  - 归档：旧 `1.5.2` 安装包、blockmap 与 `1.5.2-latest.yml` 已归档至 `dist_electron/archive/`。未安装、未触碰真实用户数据、未上传 COS、未 push 远端。
+- 产物核验与增量验收：
+  - `verify-asar.cjs`（`verify-asar.log`）：`app.asar`（131,264,268 字节，14,279 entries）与工作区 `dist/`、`electron/`、`packages/agent/` 共 **758 / 758** 个文件逐字节一致（0 多 0 少），asar 内 `package.json` `version="1.5.3"`、`mode="production"`、`platform="WIN"`；Setup.exe 与 win-unpacked exe 的 ProductName=`MindCraft-Agent`、FileVersion=`1.5.3`。
+  - 语音原生模块解包专项核验：`dist_electron/win-unpacked/resources/app.asar.unpacked/` 下 `node_modules/sherpa-onnx-node`、`node_modules/sherpa-onnx-win-x64`（含 `sherpa-onnx.node`、`sherpa-onnx-c-api.dll`、`onnxruntime.dll` 等）及 `packages/agent/electron/voice/asrWorker.js` 完整存在，且经 `ELECTRON_RUN_AS_NODE=1` 运行 `dist_electron/win-unpacked/MindCraft-Agent.exe` 动态加载 `sherpa-onnx-node` 成功（`version: 2.0.4`，零报错）。
+  - 隔离冒烟（`packaged-smoke.log`）：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData`/`HOME` 启动，主进程 `readyAppVersion` 与渲染端 `uiVersion` 均为 `1.5.3`（`ok=true`），临时目录已清理。
+  - 截图：按派发指令跳过 UI 截图脚本。
