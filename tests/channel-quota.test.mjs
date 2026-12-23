@@ -99,8 +99,54 @@ test('resolveQuotaRoute routes Coding Plan, MindCraft, cash balance, account and
   )
 })
 
-test('parseKimiCodingPayload normalizes 5h and 7d windows to usedPercent and extracts booster wallet', () => {
-  const result = parseKimiCodingPayload({
+test('parseKimiCodingPayload prioritizes 5h + limit_month_total (ignoring frozen legacy usage), supports legacy limit_7d, and extracts booster wallet', () => {
+  // 1. Official new Kimi Coding Plan shape: frozen top-level usage (100/100) + limits[0] + usages.limit_5h + usages.limit_month_total + limit_month_code
+  const newShape = parseKimiCodingPayload({
+    usage: { limit: '100', remaining: '100', resetTime: '2026-12-27T08:00:39.887490Z' },
+    limits: [
+      {
+        window: { duration: 300, timeUnit: 'TIME_UNIT_MINUTE' },
+        detail: { limit: '100', used: '18', remaining: '82', resetTime: '2026-12-23T15:00:39.887490Z' },
+      },
+    ],
+    usages: {
+      limit_5h: { used_ratio: 0.1834, reset_time: '2026-12-23T15:00:39Z' },
+      limit_month_total: { used_ratio: 0.0147, reset_time: '2027-01-19T08:00:39Z' },
+      limit_month_code: { used_ratio: 0.0147, reset_time: '2027-01-19T08:00:39Z' },
+    },
+    booster_wallet: {
+      status: 'STATUS_ENABLED',
+      combinedMoneyLeft: { currency: 'CNY', priceInCents: '2550' },
+    },
+  }, { channelName: 'kimi-codingplan' })
+
+  assert.equal(newShape.ok, true)
+  assert.equal(newShape.kind, 'windowed_plan')
+  assert.equal(newShape.planName, 'Kimi Coding Plan')
+  assert.equal(newShape.windows.length, 2)
+  assert.equal(newShape.windows[0].id, 'five_hour')
+  assert.equal(newShape.windows[0].windowType, 'five_hour')
+  assert.equal(newShape.windows[0].usedPercent, 18.3)
+  assert.equal(newShape.windows[0].remainingPercent, 81.7)
+  assert.equal(newShape.windows[0].usedValue, 18)
+  assert.equal(newShape.windows[0].limitValue, 100)
+  assert.equal(newShape.windows[1].id, 'total_limit')
+  assert.equal(newShape.windows[1].windowType, 'total_limit')
+  assert.equal(newShape.windows[1].cycleKind, '')
+  assert.equal(newShape.windows[1].usedPercent, 1.5)
+  assert.equal(newShape.windows[1].remainingPercent, 98.5)
+  assert.equal(newShape.windows[1].resetsAt, '2027-01-19T08:00:39.000Z')
+  assert.equal(
+    newShape.windows.some(w => w.windowType === 'weekly_limit' || w.cycleKind === '7d'),
+    false,
+    'must ignore deprecated frozen top-level usage when limit_month_total is present',
+  )
+  assert.equal(newShape.wallet?.reported, true)
+  assert.equal(newShape.wallet?.enabled, true)
+  assert.equal(newShape.wallet?.balanceText, '¥25.50')
+
+  // 2. Legacy compatibility: explicit limit_7d without limit_month_* still yields weekly_limit (7d)
+  const legacy7d = parseKimiCodingPayload({
     usage: { limit: '100', used: '2', remaining: '98', resetTime: '2026-12-27T08:00:39.887Z' },
     limits: [
       {
@@ -112,32 +158,30 @@ test('parseKimiCodingPayload normalizes 5h and 7d windows to usedPercent and ext
       limit_5h: { used_ratio: 0.094, reset_time: '2026-12-22T04:00:39Z' },
       limit_7d: { used_ratio: 0.019, reset_time: '2026-12-27T08:00:39Z' },
     },
-    booster_wallet: {
-      status: 'STATUS_ENABLED',
-      combinedMoneyLeft: { currency: 'CNY', priceInCents: '2550' },
-    },
-  }, { channelName: 'kimi-codingplan' })
+  }, { channelName: 'kimi-legacy' })
+  assert.equal(legacy7d.ok, true)
+  assert.equal(legacy7d.windows.length, 2)
+  assert.equal(legacy7d.windows[0].windowType, 'five_hour')
+  assert.equal(legacy7d.windows[0].usedPercent, 9.4)
+  assert.equal(legacy7d.windows[1].windowType, 'weekly_limit')
+  assert.equal(legacy7d.windows[1].cycleKind, '7d')
+  assert.equal(legacy7d.windows[1].usedPercent, 1.9)
 
-  assert.equal(result.ok, true)
-  assert.equal(result.kind, 'windowed_plan')
-  assert.equal(result.planName, 'Kimi Coding Plan')
-  assert.equal(result.windows.length, 2)
-  assert.equal(result.windows[0].windowType, 'five_hour')
-  assert.equal(result.windows[0].usedPercent, 9.4)
-  assert.equal(result.windows[0].remainingPercent, 90.6)
-  assert.equal(result.windows[0].usedValue, 9)
-  assert.equal(result.windows[0].limitValue, 100)
-  assert.equal(result.windows[1].windowType, 'weekly_limit')
-  assert.equal(result.windows[1].cycleKind, '7d')
-  assert.equal(result.windows[1].usedPercent, 1.9)
-  assert.equal(result.wallet?.reported, true)
-  assert.equal(result.wallet?.enabled, true)
-  assert.equal(result.wallet?.balanceText, '¥25.50')
+  // 3. Fallback when neither limit_month_* nor limit_7d is present: top-level usage maps to total_limit, not 7d
+  const usageOnlyFallback = parseKimiCodingPayload({
+    usage: { limit: '100', used: '12', remaining: '88', resetTime: '2027-01-19T08:00:39Z' },
+  })
+  assert.equal(usageOnlyFallback.ok, true)
+  assert.equal(usageOnlyFallback.windows.length, 1)
+  assert.equal(usageOnlyFallback.windows[0].id, 'total_limit')
+  assert.equal(usageOnlyFallback.windows[0].windowType, 'total_limit')
+  assert.equal(usageOnlyFallback.windows[0].cycleKind, '')
+  assert.equal(usageOnlyFallback.windows[0].usedPercent, 12)
 
   const disabledWalletResult = parseKimiCodingPayload({
     usages: {
       limit_5h: { used_ratio: 0.12, reset_time: '2026-12-22T04:00:39Z' },
-      limit_7d: { used_ratio: 0.05, reset_time: '2026-12-27T08:00:39Z' },
+      limit_month_total: { used_ratio: 0.05, reset_time: '2027-01-19T08:00:39Z' },
     },
     booster_wallet: {
       status: 'STATUS_DISABLED',
@@ -484,11 +528,19 @@ test('ComposerQuotaPopover compiles cleanly and renders usedPercent, subscriptio
   assert.match(agyText, /可用/)
   assert.match(agyText, /每周窗口/)
 
-  // 3. Kimi Coding Plan: 5h + 7d usedPercent + Booster Wallet status & balance
+  // 3. Kimi Coding Plan: 5h + total_limit usedPercent (ignoring frozen legacy usage) + Booster Wallet status & balance
   const kimiSnap = parseKimiCodingPayload({
+    usage: { limit: '100', remaining: '100', resetTime: '2026-12-27T08:00:39.887490Z' },
+    limits: [
+      {
+        window: { duration: 300, timeUnit: 'TIME_UNIT_MINUTE' },
+        detail: { limit: '100', used: '18', remaining: '82', resetTime: '2026-12-23T15:00:39.887490Z' },
+      },
+    ],
     usages: {
-      limit_5h: { used_ratio: 0.24, reset_time: '2026-12-22T15:00:00Z' },
-      limit_7d: { used_ratio: 0.085, reset_time: '2026-12-27T08:00:00Z' },
+      limit_5h: { used_ratio: 0.1834, reset_time: '2026-12-23T15:00:39Z' },
+      limit_month_total: { used_ratio: 0.0147, reset_time: '2027-01-19T08:00:39Z' },
+      limit_month_code: { used_ratio: 0.0147, reset_time: '2027-01-19T08:00:39Z' },
     },
     booster_wallet: {
       status: 'STATUS_ENABLED',
@@ -502,9 +554,11 @@ test('ComposerQuotaPopover compiles cleanly and renders usedPercent, subscriptio
   }, { locales, lang: 'zh' })
   const kimiText = textOf(kimiHtml)
   assert.match(kimiText, /5 小时额度/)
-  assert.match(kimiText, /7 天额度/)
-  assert.match(kimiText, /已用 24%/)
-  assert.match(kimiText, /已用 8\.5%/)
+  assert.match(kimiText, /总额度/)
+  assert.doesNotMatch(kimiText, /7 天额度/)
+  assert.doesNotMatch(kimiText, /已用 0%/)
+  assert.match(kimiText, /已用 18\.3%/)
+  assert.match(kimiText, /已用 1\.5%/)
   assert.match(kimiText, /加油包钱包/)
   assert.match(kimiText, /已启用/)
   assert.match(kimiText, /¥36\.80/)
@@ -539,10 +593,16 @@ test('ComposerQuotaPopover compiles cleanly and renders usedPercent, subscriptio
   assert.match(moonText, /现金：¥80\.00/)
   assert.match(moonText, /代金券：¥20\.00/)
 
-  // 5. Antigravity proxy notice in English
+  // 5. Antigravity proxy notice & Kimi Total Quota label in English
   const enLoaded = loadSfc(rel, 'quota-popover-en', {
     'vue-i18n': { useI18n: () => ({ t: translateWith(locales, 'en') }) },
   })
+  const kimiEnHtml = await renderComponent(enLoaded.component, {
+    visible: true,
+    loading: false,
+    snapshot: kimiSnap,
+  }, { locales, lang: 'en' })
+  assert.match(textOf(kimiEnHtml), /Total Quota/)
   const proxyHtml = await renderComponent(enLoaded.component, {
     visible: true,
     loading: false,
@@ -962,6 +1022,49 @@ test('codingplan_v1 multi-provider items[] selects matching pool by model (antig
   assert.match(kimiText, /7 天额度/)
   assert.match(kimiText, /加油包钱包/)
   assert.match(kimiText, /¥42\.50/)
+
+  // 5b) Internal key pool provider:'kimi' with window:'total' & total_quotas renders 总额度
+  const kimiPoolTotalByWindow = parseCloudCodeQuotaPayload({
+    items: [{
+      id: 'kimi-total-1',
+      provider: 'kimi',
+      plan_label: 'Kimi Coding Plan',
+      quotas: [
+        { window: '5h', used_percent: 18.3, reset_at: '2026-12-23T15:00:39Z', models: ['kimi-k2.5'] },
+        { window: 'total', used_percent: 1.5, reset_at: '2027-01-19T08:00:39Z' },
+      ],
+    }],
+  }, { adapter: 'mindcraft-internal-antigravity', model: 'kimi-k2.5' })
+  assert.equal(kimiPoolTotalByWindow.ok, true)
+  assert.equal(kimiPoolTotalByWindow.windows.length, 2)
+  assert.equal(kimiPoolTotalByWindow.windows[0].windowType, 'five_hour')
+  assert.equal(kimiPoolTotalByWindow.windows[1].windowType, 'total_limit')
+  assert.equal(kimiPoolTotalByWindow.windows[1].usedPercent, 1.5)
+  const kimiPoolWindowText = textOf(await renderComponent(zhLoaded.component, { visible: true, loading: false, snapshot: kimiPoolTotalByWindow }, { locales, lang: 'zh' }))
+  assert.match(kimiPoolWindowText, /5 小时额度/)
+  assert.match(kimiPoolWindowText, /总额度/)
+  assert.doesNotMatch(kimiPoolWindowText, /7 天额度/)
+
+  const kimiPoolTotalQuotas = parseCloudCodeQuotaPayload({
+    items: [{
+      id: 'kimi-total-2',
+      provider: 'kimi',
+      plan_label: 'Kimi Coding Plan',
+      quotas: [
+        { window: '5h', used_percent: 18.3, reset_at: '2026-12-23T15:00:39Z' },
+      ],
+      total_quotas: [
+        { used_percent: 1.5, reset_at: '2027-01-19T08:00:39Z', models: ['kimi-k2.5'] },
+      ],
+    }],
+  }, { adapter: 'mindcraft-internal-antigravity', model: 'kimi-k2.5' })
+  assert.equal(kimiPoolTotalQuotas.ok, true)
+  assert.equal(kimiPoolTotalQuotas.windows.length, 2)
+  assert.equal(kimiPoolTotalQuotas.windows[1].id, 'total_limit')
+  assert.equal(kimiPoolTotalQuotas.windows[1].windowType, 'total_limit')
+  const kimiPoolTotalText = textOf(await renderComponent(zhLoaded.component, { visible: true, loading: false, snapshot: kimiPoolTotalQuotas }, { locales, lang: 'zh' }))
+  assert.match(kimiPoolTotalText, /总额度/)
+  assert.match(kimiPoolTotalText, /已用 1\.5%/)
 
   // 6) Verify all four *Agent.js QUERY_QUOTA handlers forward payload?.model || runtime?.model
   for (const agentRel of [

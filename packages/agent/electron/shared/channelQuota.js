@@ -62,7 +62,7 @@ const POOL_PROVIDER_DEFAULT_PLAN_NAMES = Object.freeze({
 })
 
 const QUOTA_MODEL_EFFORT_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|max|ultra|thinking)$/i
-const GENERIC_SINGLE_BUCKET_LABEL_RE = /^(?:5h|5-hour|five_hour|5\s*小时(?:额度)?|weekly|week|7d|weekly_limit|每?周额度|7\s*天额度|general|tokens?|credits?)$/i
+const GENERIC_SINGLE_BUCKET_LABEL_RE = /^(?:5h|5-hour|five_hour|5\s*小时(?:额度)?|weekly|week|7d|weekly_limit|每?周额度|7\s*天额度|total|total_limit|month_total|monthly_total|overall|总额度|general|tokens?|credits?)$/i
 
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value || ''), 'utf8').digest('hex')
@@ -658,30 +658,57 @@ function parseKimiCodingPayload(body, { channelName = '', queriedAt = Date.now()
     }))
   }
 
+  const monthTotalObj = body?.usages?.limit_month_total
+    ?? body?.usages?.limit_total
+    ?? body?.usages?.limit_month_code
+    ?? null
+  const totalRatio = toFiniteNumber(monthTotalObj?.used_ratio)
   const limit7dRatio = toFiniteNumber(body?.usages?.limit_7d?.used_ratio)
   const usageObj = body.usage && typeof body.usage === 'object' ? body.usage : null
-  if (usageObj || limit7dRatio !== null) {
+
+  if (totalRatio !== null) {
+    windows.push(makeWindow({
+      id: 'total_limit',
+      windowType: 'total_limit',
+      usedPercent: totalRatio * 100,
+      resetsAt: monthTotalObj?.reset_time ?? monthTotalObj?.resetTime,
+    }))
+  } else if (!monthTotalObj && limit7dRatio !== null) {
     const limit = toFiniteNumber(usageObj?.limit)
     const remaining = toFiniteNumber(usageObj?.remaining)
     const usedFromObj = toFiniteNumber(usageObj?.used)
     const computedUsed = usedFromObj !== null
       ? usedFromObj
       : (limit !== null && remaining !== null ? Math.max(0, limit - remaining) : null)
-    const pctFromRatio = limit7dRatio !== null ? limit7dRatio * 100 : null
+    windows.push(makeWindow({
+      id: 'weekly_limit',
+      windowType: 'weekly_limit',
+      cycleKind: '7d',
+      usedPercent: limit7dRatio * 100,
+      usedValue: computedUsed,
+      limitValue: limit,
+      remainingValue: remaining,
+      resetsAt: body?.usages?.limit_7d?.reset_time ?? usageObj?.resetTime,
+    }))
+  } else if (!monthTotalObj && usageObj) {
+    const limit = toFiniteNumber(usageObj.limit)
+    const remaining = toFiniteNumber(usageObj.remaining)
+    const usedFromObj = toFiniteNumber(usageObj.used)
+    const computedUsed = usedFromObj !== null
+      ? usedFromObj
+      : (limit !== null && remaining !== null ? Math.max(0, limit - remaining) : null)
     const pctFromObj = limit !== null && limit > 0 && computedUsed !== null
       ? (computedUsed / limit) * 100
       : null
-    const usedPct = pctFromRatio !== null ? pctFromRatio : pctFromObj
-    if (usedPct !== null) {
+    if (pctFromObj !== null) {
       windows.push(makeWindow({
-        id: 'weekly_limit',
-        windowType: 'weekly_limit',
-        cycleKind: '7d',
-        usedPercent: usedPct,
+        id: 'total_limit',
+        windowType: 'total_limit',
+        usedPercent: pctFromObj,
         usedValue: computedUsed,
         limitValue: limit,
         remainingValue: remaining,
-        resetsAt: body?.usages?.limit_7d?.reset_time ?? usageObj?.resetTime,
+        resetsAt: usageObj.resetTime ?? usageObj.reset_time,
       }))
     }
   }
@@ -1200,6 +1227,8 @@ function collectQuotaItemSupportedModels(item) {
     item.quotas,
     item.weekly_quotas,
     item.weeklyQuotas,
+    item.total_quotas,
+    item.totalQuotas,
   ]) {
     if (!Array.isArray(list)) continue
     for (const row of list) {
@@ -1269,6 +1298,9 @@ function normalizeSingleBucketWindowLabel(rawLabel, target, planName) {
 function normalizeExtraWindowType(rawType = '') {
   const lower = String(rawType || '').trim().toLowerCase()
   if (UNCONFIRMED_WINDOW_TOKENS.has(lower)) return 'current_unconfirmed'
+  if (lower === 'total' || lower === 'total_limit' || lower === 'month_total' || lower === 'monthly_total' || lower === 'overall') {
+    return 'total_limit'
+  }
   if (lower === 'monthly' || lower === 'month' || lower === 'mcp_monthly' || lower === '30d') return 'monthly'
   if (lower === 'five_hour' || lower === '5h' || lower === '5-hour' || lower === 'five-hour') return 'five_hour'
   if (lower === 'weekly_limit' || lower === 'weekly' || lower === 'week' || lower === '7d') return 'weekly_limit'
@@ -1407,11 +1439,25 @@ function classifyQuotaRowWindow(row = {}, {
     return { windowType: 'current_unconfirmed', cycleKind: explicitCycleKind, bucketId }
   }
 
+  const bucketLower = bucketId.toLowerCase()
+  const isTotal = rawWindow === 'total'
+    || rawWindow === 'total_limit'
+    || rawWindow === 'month_total'
+    || rawWindow === 'monthly_total'
+    || rawWindow === 'overall'
+    || sourceHint === 'total_limit'
+    || bucketLower === 'total'
+    || bucketLower === 'total_limit'
+    || bucketLower === 'month_total'
+    || /(?:^|[-_:\s.])(?:month_total|total)(?:$|[-_:\s.])/i.test(bucketLower)
+  if (isTotal) {
+    return { windowType: 'total_limit', cycleKind: explicitCycleKind, bucketId }
+  }
+
   if (rawWindow === 'monthly' || rawWindow === 'month' || rawWindow === 'mcp_monthly' || rawWindow === '30d') {
     return { windowType: 'monthly', cycleKind: explicitCycleKind, bucketId }
   }
 
-  const bucketLower = bucketId.toLowerCase()
   const is7d = rawWindow === '7d'
     || rawWindow.includes('7d')
     || /(?:^|[-_:\s.])7d(?:$|[-_:\s.])/i.test(bucketLower)
@@ -1589,6 +1635,8 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     [target.quotas, 'five_hour'],
     [target.weekly_quotas, 'weekly_limit'],
     [target.weeklyQuotas, 'weekly_limit'],
+    [target.total_quotas, 'total_limit'],
+    [target.totalQuotas, 'total_limit'],
   ]
   const hasPathAArrays = pathASources.some(([arr]) => Array.isArray(arr))
   if (hasPathAArrays) {

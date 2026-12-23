@@ -772,6 +772,7 @@
 		"quotaWindow7d": "7-Day Quota",
 		"quotaWindowWeekly": "Weekly Quota",
 		"quotaWindowMonthly": "Monthly Quota",
+		"quotaWindowTotal": "Total Quota",
 		"quotaGroupSectionUnconfirmed": "Current Quota (Cycle Unconfirmed)",
 		"quotaGroupSection5h": "5-Hour Window · Model Pools",
 		"quotaGroupSectionWeekly": "Weekly Window · Model Pools",

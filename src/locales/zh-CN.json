@@ -772,6 +772,7 @@
 		"quotaWindow7d": "7 天额度",
 		"quotaWindowWeekly": "本周额度",
 		"quotaWindowMonthly": "本月额度",
+		"quotaWindowTotal": "总额度",
 		"quotaGroupSectionUnconfirmed": "当前额度（周期未确认）",
 		"quotaGroupSection5h": "5 小时窗口 · 模型分组",
 		"quotaGroupSectionWeekly": "每周窗口 · 模型分组",

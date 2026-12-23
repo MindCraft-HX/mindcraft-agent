@@ -676,11 +676,13 @@ function pointsPillClass(win) {
 function formatWindowTitle(win) {
   const baseKey = win.windowType === 'five_hour'
     ? 'agent.quotaWindow5h'
-    : (win.windowType === 'weekly_limit'
-      ? (win.cycleKind === '7d' ? 'agent.quotaWindow7d' : 'agent.quotaWindowWeekly')
-      : (win.windowType === 'monthly'
-        ? 'agent.quotaWindowMonthly'
-        : (win.windowType === 'current_unconfirmed' ? 'agent.quotaGroupSectionUnconfirmed' : '')))
+    : (win.windowType === 'total_limit'
+      ? 'agent.quotaWindowTotal'
+      : (win.windowType === 'weekly_limit'
+        ? (win.cycleKind === '7d' ? 'agent.quotaWindow7d' : 'agent.quotaWindowWeekly')
+        : (win.windowType === 'monthly'
+          ? 'agent.quotaWindowMonthly'
+          : (win.windowType === 'current_unconfirmed' ? 'agent.quotaGroupSectionUnconfirmed' : ''))))
   const baseLabel = baseKey ? t(baseKey) : ''
   if (win.label && baseLabel && !win.label.includes(baseLabel)) {
     return `${baseLabel} · ${win.label}`
