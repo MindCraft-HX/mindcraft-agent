@@ -22,6 +22,7 @@ const DEFAULT_FORCE_COOLDOWN_MS = 10 * 1000
 const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60 * 1000
 const MAX_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000
 const MAX_CACHE_ENTRIES = 24
+const MAX_QUOTA_WINDOW_MODELS = 128
 const ERROR_TEXT_LIMIT = 200
 const EPOCH_MS_THRESHOLD = 1_000_000_000_000
 
@@ -186,6 +187,264 @@ function createBaseSnapshot({
   }
 }
 
+const QUOTA_MODEL_TOKEN_LABELS = Object.freeze({
+  gpt: 'GPT',
+  oss: 'OSS',
+  glm: 'GLM',
+  ai: 'AI',
+  api: 'API',
+  mcp: 'MCP',
+  tts: 'TTS',
+  deepseek: 'DeepSeek',
+  minimax: 'MiniMax',
+  chatgpt: 'ChatGPT',
+  openai: 'OpenAI',
+  claude: 'Claude',
+  gemini: 'Gemini',
+  kimi: 'Kimi',
+  qwen: 'Qwen',
+  codex: 'Codex',
+  opus: 'Opus',
+  sonnet: 'Sonnet',
+  haiku: 'Haiku',
+  ultra: 'Ultra',
+  pro: 'Pro',
+  flash: 'Flash',
+  lite: 'Lite',
+  mini: 'Mini',
+  nano: 'Nano',
+  carbon: 'Carbon',
+  neon: 'Neon',
+  hydrogen: 'Hydrogen',
+  sonar: 'Sonar',
+  image: 'Image',
+  thinking: 'Thinking',
+  preview: 'Preview',
+  exp: 'Exp',
+  max: 'Max',
+  plus: 'Plus',
+  turbo: 'Turbo',
+  vision: 'Vision',
+  audio: 'Audio',
+  realtime: 'Realtime',
+  embedding: 'Embedding',
+})
+
+const QUOTA_MODEL_VERSION_PREFIX_TOKENS = new Set([
+  'gemini', 'claude', 'gpt', 'opus', 'sonnet', 'haiku', 'glm', 'qwen', 'deepseek', 'kimi', 'minimax',
+  'pro', 'flash', 'ultra', 'v',
+])
+
+const QUOTA_MODEL_DERIVATIVE_WEIGHTS = Object.freeze([
+  ['thinking', 1],
+  ['preview', 2],
+  ['exp', 2],
+  ['experimental', 2],
+  ['beta', 2],
+  ['alpha', 2],
+  ['sonar', 3],
+  ['lite', 4],
+  ['mini', 4],
+  ['nano', 4],
+  ['image', 5],
+  ['vision', 5],
+  ['audio', 5],
+  ['tts', 5],
+  ['video', 5],
+  ['realtime', 5],
+  ['embedding', 6],
+  ['embed', 6],
+])
+
+/**
+ * 轻量美化配额分桶内的模型名称：
+ * - 若条目已是含空格/大小写的可读显示名（如 `Gemini 3 Flash`），保持原样仅做空白规整；
+ * - 若条目是纯小写连字符原始 ID（如 `gemini-4-hydrogen-sonar`、`claude-opus-5-5`、`gpt-5.4-codex`），
+ *   转换为统一规范的可读名称，便于双列网格紧凑展示。
+ */
+function formatQuotaModelName(rawModel) {
+  const cleaned = String(rawModel || '').trim().replace(/^models\//i, '').replace(/\s+/g, ' ')
+  if (!cleaned) return ''
+  const isRawLowerSlug = !/\s/.test(cleaned) && /[-_]/.test(cleaned) && cleaned === cleaned.toLowerCase()
+  if (!isRawLowerSlug) return cleaned
+
+  const rawTokens = cleaned.split(/[-_]+/).filter(Boolean)
+  if (!rawTokens.length) return cleaned
+
+  const merged = []
+  for (let i = 0; i < rawTokens.length; i += 1) {
+    const cur = rawTokens[i]
+    const next = rawTokens[i + 1]
+    const prev = merged.length ? merged[merged.length - 1] : ''
+    if (
+      /^\d{1,2}$/.test(cur)
+      && typeof next === 'string'
+      && /^\d{1,2}$/.test(next)
+      && QUOTA_MODEL_VERSION_PREFIX_TOKENS.has(prev)
+    ) {
+      merged.push(`${cur}.${next}`)
+      i += 1
+    } else {
+      merged.push(cur)
+    }
+  }
+
+  const formattedTokens = merged.map((tok) => {
+    if (Object.prototype.hasOwnProperty.call(QUOTA_MODEL_TOKEN_LABELS, tok)) {
+      return QUOTA_MODEL_TOKEN_LABELS[tok]
+    }
+    if (/^\d+(?:\.\d+)?o$/.test(tok)) return tok
+    if (/^\d+(?:\.\d+)?[bkm]$/.test(tok)) return tok.toUpperCase()
+    if (/^[kmrv]\d+(?:\.\d+)?$/.test(tok)) return tok.toUpperCase()
+    if (/^o\d+$/.test(tok)) return tok
+    if (/^\d+(?:\.\d+)*$/.test(tok)) return tok
+    return tok.charAt(0).toUpperCase() + tok.slice(1)
+  })
+
+  let out = ''
+  for (let i = 0; i < formattedTokens.length; i += 1) {
+    const cur = formattedTokens[i]
+    const prev = i > 0 ? formattedTokens[i - 1] : ''
+    if (!out) {
+      out = cur
+    } else if (
+      (prev === 'GPT' && (cur === 'OSS' || /^\d/.test(cur)))
+      || (prev === 'GLM' && /^\d/.test(cur))
+    ) {
+      out += `-${cur}`
+    } else {
+      out += ` ${cur}`
+    }
+  }
+  return out
+}
+
+function parseQuotaModelSortKey(rawModel) {
+  const clean = String(rawModel || '').trim().replace(/^models\//i, '').replace(/\s+/g, ' ')
+  const lower = clean.toLowerCase()
+
+  let familyRank = 99
+  if (/\bgemini\b/.test(lower)) familyRank = 1
+  else if (/\b(?:claude|opus|sonnet|haiku)\b/.test(lower)) familyRank = 2
+  else if (/\b(?:gpt|chatgpt|codex|o[134](?:[\s_-]|$))/.test(lower)) familyRank = 3
+  else if (/\bglm\b/.test(lower)) familyRank = 4
+  else if (/\b(?:kimi|moonshot)\b|\bk\d/.test(lower)) familyRank = 5
+  else if (/\bdeepseek\b/.test(lower)) familyRank = 6
+  else if (/\b(?:minimax|abab)\b/.test(lower)) familyRank = 7
+
+  const verProbe = lower
+    .replace(/\b20\d{4,6}\b/g, ' ')
+    .replace(/\b\d+(?:\.\d+)?[bkm]\b/g, ' ')
+  let versionMajor = -1
+  let versionMinor = -1
+  let versionSub = 0
+  const dottedMatch = /(?:^|[\s_-])(?:k|v|m|r|o)?(\d{1,2})\.(\d{1,2})(?=$|[\s_-]|[a-z])/i.exec(verProbe)
+  if (dottedMatch) {
+    versionMajor = Number(dottedMatch[1])
+    versionMinor = Number(dottedMatch[2])
+  } else {
+    const dashedMatch = /(?:^|[\s_-])(\d{1,2})-(\d{1,2})(?=$|[\s_-])/.exec(verProbe)
+    if (dashedMatch) {
+      versionMajor = Number(dashedMatch[1])
+      versionMinor = Number(dashedMatch[2])
+    } else {
+      const singleMatch = /(?:^|[\s_-])(?:k|v|m|r|o)?(\d{1,2})(o)?(?=$|[\s_-])/i.exec(verProbe)
+      if (singleMatch) {
+        versionMajor = Number(singleMatch[1])
+        versionMinor = 0
+        versionSub = singleMatch[2] ? 1 : 0
+      }
+    }
+  }
+
+  const tokens = new Set(lower.split(/[^a-z0-9.]+/).filter(Boolean))
+  let maxDerivativeWeight = 0
+  let derivativeCount = 0
+  for (const [marker, weight] of QUOTA_MODEL_DERIVATIVE_WEIGHTS) {
+    if (tokens.has(marker)) {
+      derivativeCount += 1
+      if (weight > maxDerivativeWeight) maxDerivativeWeight = weight
+    }
+  }
+  const isDerivative = derivativeCount > 0 ? 1 : 0
+  const derivativePenalty = maxDerivativeWeight * 10 + derivativeCount
+
+  let tierRank = 7
+  if (tokens.has('ultra')) tierRank = 1
+  else if (tokens.has('opus')) tierRank = 2
+  else if (tokens.has('max')) tierRank = 3
+  else if (tokens.has('pro')) tierRank = 4
+  else if (tokens.has('carbon')) tierRank = 5
+  else if (tokens.has('neon')) tierRank = 6
+  else if (tokens.has('hydrogen')) tierRank = 7
+  else if (tokens.has('sonnet')) tierRank = 8
+  else if (tokens.has('codex')) tierRank = 9
+  else if (tokens.has('plus')) tierRank = 10
+  else if (tokens.has('flash')) tierRank = 11
+  else if (tokens.has('haiku')) tierRank = 12
+  else if (tokens.has('oss')) tierRank = 20
+
+  return {
+    familyRank,
+    versionMajor,
+    versionMinor,
+    versionSub,
+    isDerivative,
+    tierRank,
+    derivativePenalty,
+    lower,
+  }
+}
+
+/**
+ * 确定性模型排序与去重：
+ * 1. 按家族分组（Gemini / Claude / GPT / GLM / Kimi / DeepSeek / MiniMax / 其他）；
+ * 2. 同家族内按代际与版本号从新到旧倒序（如 4 > 3.8 > 3.7 > 3.5 > 3.1 > 3 > 2.5）；
+ * 3. 同代内主力/旗舰编码模型优先，衍生专用变体（Thinking/Preview/Sonar/Lite/Image）靠后；
+ * 4. 默认附带轻量名称美化，并按标准化名称去重。
+ */
+function sortQuotaModels(models, { format = true } = {}) {
+  if (!Array.isArray(models) || !models.length) return []
+  const seen = new Map()
+  for (const raw of models) {
+    const trimmed = String(raw || '').trim()
+    if (!trimmed) continue
+    const display = format ? formatQuotaModelName(trimmed) : trimmed
+    if (!display) continue
+    const dedupKey = formatQuotaModelName(trimmed).toLowerCase()
+    const existing = seen.get(dedupKey)
+    if (!existing) {
+      seen.set(dedupKey, {
+        display,
+        isRawSlug: !/\s/.test(trimmed) && trimmed === trimmed.toLowerCase(),
+        sortKey: parseQuotaModelSortKey(trimmed),
+      })
+    } else if (existing.isRawSlug && !(!/\s/.test(trimmed) && trimmed === trimmed.toLowerCase())) {
+      existing.display = display
+      existing.isRawSlug = false
+    }
+  }
+
+  return [...seen.values()]
+    .sort((a, b) => {
+      const ka = a.sortKey
+      const kb = b.sortKey
+      if (ka.familyRank !== kb.familyRank) return ka.familyRank - kb.familyRank
+      if (ka.versionMajor !== kb.versionMajor) return kb.versionMajor - ka.versionMajor
+      if (ka.versionMinor !== kb.versionMinor) return kb.versionMinor - ka.versionMinor
+      if (ka.versionSub !== kb.versionSub) return kb.versionSub - ka.versionSub
+      if (ka.isDerivative !== kb.isDerivative) return ka.isDerivative - kb.isDerivative
+      if (ka.tierRank !== kb.tierRank) return ka.tierRank - kb.tierRank
+      if (ka.derivativePenalty !== kb.derivativePenalty) return ka.derivativePenalty - kb.derivativePenalty
+      const la = a.display.toLowerCase()
+      const lb = b.display.toLowerCase()
+      if (la < lb) return -1
+      if (la > lb) return 1
+      return 0
+    })
+    .map(item => item.display)
+}
+
 function makeWindow({
   id,
   windowType = 'other',
@@ -210,6 +469,12 @@ function makeWindow({
     : (remainingPercent !== null && remainingPercent !== undefined
       ? clampPercent(remainingPercent)
       : (used !== null ? clampPercent(100 - used) : null))
+  const normalizedModels = Array.isArray(models)
+    ? sortQuotaModels(models).slice(0, MAX_QUOTA_WINDOW_MODELS)
+    : []
+  const resolvedModelCount = Number.isFinite(modelCount) && modelCount > 0
+    ? modelCount
+    : normalizedModels.length
   return {
     id: String(id || windowType || 'window'),
     windowType,
@@ -225,8 +490,8 @@ function makeWindow({
     inactive: Boolean(inactive),
     unavailable: Boolean(unavailable),
     groupItem: Boolean(groupItem),
-    modelCount: Number.isFinite(modelCount) && modelCount > 0 ? modelCount : 0,
-    models: Array.isArray(models) ? models.slice(0, 12) : [],
+    modelCount: resolvedModelCount,
+    models: normalizedModels,
   }
 }
 
@@ -2167,10 +2432,12 @@ const defaultService = createChannelQuotaService()
 module.exports = {
   CLOUDCODE_PLAN_LABELS,
   CLOUDCODE_TIER_BADGES,
+  MAX_QUOTA_WINDOW_MODELS,
   ZHIPU_LEVEL_BADGES,
   clampPercent,
   createChannelQuotaService,
   extractResetTime,
+  formatQuotaModelName,
   invalidateProviderQuotaCache: (provider) => defaultService.invalidateProvider(provider),
   parseCashBalancePayload,
   parseCloudCodeQuotaPayload,
@@ -2181,4 +2448,5 @@ module.exports = {
   queryChannelQuota: (params) => defaultService.queryQuota(params),
   resolveQuotaRoute,
   scrubQuotaText,
+  sortQuotaModels,
 }

@@ -362,7 +362,8 @@ test('Codex channel adapter reads/writes Codex provider rows and validates draft
   })
   assert.equal(draft.name, 'MindCraft')
   assert.equal(draft.model, 'gpt-5.4')
-  assert.deepEqual(draft.otherModels, ['gpt-5.5'])
+  assert.deepEqual(draft.models, ['gpt-5.4', 'gpt-5.5'])
+  assert.equal(draft.otherModels, undefined)
   assert.equal(draft.api, 'chat')
   assert.equal(draft.reasoningEffort, 'high')
   assert.equal(draft.contextWindow, 300000)
@@ -377,7 +378,7 @@ test('Codex channel adapter reads/writes Codex provider rows and validates draft
     ...draft,
     key: 'sk-new',
     model: 'gpt-5.4',
-    otherModels: ['gpt-5.5', 'gpt-5.6'],
+    models: ['gpt-5.4', 'gpt-5.5', 'gpt-5.6'],
     api: 'responses',
     reasoningEffort: 'max',
     contextWindow: 400000,
@@ -569,4 +570,59 @@ test('Codex settings exposes api.getFull and adapter drafts real credentials for
 
   const adapterSource = read('packages/agent/src/components/codeX/utils/channelAdapter.mjs')
   assert.doesNotMatch(adapterSource, /SAVED_SECRET_SENTINEL|已保存（不回显）|maskSecretsForDisplay|maskTomlSecretsForDisplay/)
+})
+
+test('Codex preserves user model order when default model is not index 0 across adapter, storage shape, modelSlots and composer runtime', async () => {
+  const { createRequire } = await import('node:module')
+  const require = createRequire(import.meta.url)
+  const codexProviderDef = require('../packages/agent/electron/providers/codex.js')
+  const { buildCodexModelSlots } = await import('../packages/agent/src/components/codeX/utils/modelSlots.mjs')
+
+  const written = writeCodexChannelProvider({
+    name: 'Ordered Codex',
+    url: 'https://api.example.invalid/v1',
+    key: 'sk-codex',
+    model: 'gpt-6-astra',
+    models: ['deepseek-flash', 'gpt-6-astra', 'o4-mini'],
+    api: 'responses',
+    reasoningEffort: 'high',
+    authJsonText: '{"OPENAI_API_KEY":"sk-codex"}',
+    tomlText: 'model = "gpt-6-astra"\n',
+  })
+  assert.equal(written.model, 'gpt-6-astra')
+  assert.deepEqual(written.models, ['deepseek-flash', 'gpt-6-astra', 'o4-mini'])
+  assert.deepEqual(written.alternativeModels, ['deepseek-flash', 'o4-mini'])
+
+  // Storage shape round-trip: DAO <-> legacy retains exact models order
+  const dao = codexProviderDef.storage.shape.legacyToDao(written)
+  assert.deepEqual(dao.config.models, ['deepseek-flash', 'gpt-6-astra', 'o4-mini'])
+  assert.deepEqual(dao.config.alternativeModels, ['deepseek-flash', 'o4-mini'])
+  const legacy = codexProviderDef.storage.shape.daoToLegacy({ config: dao.config }, { id: 'p-codex', name: dao.name })
+  assert.equal(legacy.model, 'gpt-6-astra')
+  assert.deepEqual(legacy.models, ['deepseek-flash', 'gpt-6-astra', 'o4-mini'])
+
+  const reopened = readCodexChannelProvider(legacy)
+  assert.equal(reopened.model, 'gpt-6-astra')
+  assert.deepEqual(reopened.models, ['deepseek-flash', 'gpt-6-astra', 'o4-mini'])
+
+  // buildCodexModelSlots keeps user order and marks starred default
+  const slots = buildCodexModelSlots({ storedProviders: { providers: [legacy], activeIdx: 0 } })
+  assert.deepEqual(slots.items, [
+    { id: 'deepseek-flash', slot: 'other' },
+    { id: 'gpt-6-astra', slot: 'default' },
+    { id: 'o4-mini', slot: 'other' },
+  ])
+
+  // Codex 不应劫持 getModelRuntime，由共享壳按 modelOptions/models 保序并在未配置时返回空
+  assert.equal(codexPanelProfile.getModelRuntime, undefined)
+  const { resolveComposerOptions } = await import('../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs')
+  const ordered = resolveComposerOptions({
+    configured: ['deepseek-flash', 'gpt-6-astra', 'o4-mini', 'gpt-6-astra', ''],
+    unavailable: false,
+  })
+  assert.deepEqual(ordered.map(opt => opt.id), ['deepseek-flash', 'gpt-6-astra', 'o4-mini'])
+  assert.deepEqual(resolveComposerOptions({
+    configured: ['deepseek-flash', 'gpt-6-astra', 'gpt-6-astra'],
+    unavailable: true,
+  }), [])
 })

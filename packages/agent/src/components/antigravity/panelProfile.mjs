@@ -91,14 +91,17 @@ function defaultsAllowsBridgedClaude(defaults) {
   return models.some(item => isBridgedClaudeModelId(typeof item === 'string' ? item : item?.id))
 }
 
-/** API Key 渠道声明的模型清单（默认模型在前）；账号模式 / 无声明时为 null，不筛选 ACP 运行时清单。 */
+/** API Key 渠道声明的有序模型清单；账号模式 / 无声明时返回空数组，不筛选 ACP 运行时清单。 */
 function channelModelsFromDefaults(defaults) {
   if (!defaults || typeof defaults !== 'object') return []
   if (defaults.authMode === 'account' || defaults.source === 'account') return []
-  const declared = Array.isArray(defaults.modelOptions) && defaults.modelOptions.length
-    ? defaults.modelOptions
-    : [defaults.model, ...(Array.isArray(defaults.models) ? defaults.models : [])]
-  return normalizeChannelModelIds(declared)
+  if (Array.isArray(defaults.modelOptions) && defaults.modelOptions.length) {
+    return normalizeChannelModelIds(defaults.modelOptions)
+  }
+  const declared = normalizeChannelModelIds(Array.isArray(defaults.models) ? defaults.models : [])
+  const defaultId = normalizeChannelModelIds([defaults.model])[0] || ''
+  if (defaultId && !declared.includes(defaultId)) declared.unshift(defaultId)
+  return declared
 }
 
 async function updateRuntimeSelection(request, tab, options = {}) {
@@ -219,6 +222,7 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
     const selected = tab?._modelExplicit ? String(tab.model || '').trim() : ''
     const selectors = getChannelFilteredAcpSelectors(cap, channelModelsFromDefaults(defaults), {
       selectedModel: selected,
+      defaultModel: String(defaults?.model || '').trim(),
       explicit: Boolean(tab?._modelExplicit),
       allowBridgedClaude,
     })
@@ -234,6 +238,7 @@ export const antigravityPanelProfile = createCliAgentPanelProfile({
       : rawSelected
     const selectors = getChannelFilteredAcpSelectors(cap, channelModelsFromDefaults(defaults), {
       selectedModel: selected,
+      defaultModel: String(defaults?.model || '').trim(),
       explicit: Boolean(tab?._modelExplicit),
       allowBridgedClaude,
     })

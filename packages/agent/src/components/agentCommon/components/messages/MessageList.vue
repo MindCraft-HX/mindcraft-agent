@@ -43,8 +43,15 @@
       </div>
     </div>
 
-    <!-- 划词复制按钮 -->
-    <SelectionCopyBtn :show="showBtn" :style="btnStyle" :copied="copied" @copy="copySelection" />
+    <!-- 划词复制 / 单独问浮条 -->
+    <SelectionCopyBtn
+      :show="showBtn"
+      :style="btnStyle"
+      :copied="copied"
+      :allow-side-ask="true"
+      @copy="copySelection"
+      @side-ask="onSideAskSelection"
+    />
   </div>
 </template>
 
@@ -76,10 +83,16 @@ defineProps({
   assistantAvatarClass: { type: String, default: '' },
 })
 
-const emit = defineEmits(['openImage', 'jumpToMessage', 'dismissPlanOverview', 'respondPermission'])
+const emit = defineEmits(['openImage', 'jumpToMessage', 'dismissPlanOverview', 'respondPermission', 'sideAsk'])
 
 const listRef = ref(null)
-const { showBtn, btnStyle, copied, copySelection } = useSelectionCopy(listRef)
+const { showBtn, btnStyle, copied, copySelection, dismiss, getSelectedText } = useSelectionCopy(listRef)
+
+function onSideAskSelection() {
+  const selected = getSelectedText()
+  dismiss()
+  if (selected) emit('sideAsk', selected)
+}
 </script>
 
 <style scoped>

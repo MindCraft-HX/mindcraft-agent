@@ -13,7 +13,9 @@ const {
 } = require('../packages/agent/shared/ipcChannels.js')
 const { createAgentBridge } = require('../packages/agent/preload/index.js')
 const {
+  MAX_QUOTA_WINDOW_MODELS,
   createChannelQuotaService,
+  formatQuotaModelName,
   parseCashBalancePayload,
   parseCloudCodeQuotaPayload,
   parseKimiCodingPayload,
@@ -21,6 +23,7 @@ const {
   parseZhipuCodingPayload,
   resolveQuotaRoute,
   scrubQuotaText,
+  sortQuotaModels,
 } = require('../packages/agent/electron/shared/channelQuota.js')
 
 test('resolveQuotaRoute routes Coding Plan, MindCraft, cash balance, account and unsupported channels', () => {
@@ -953,6 +956,220 @@ test('codingplan_v1 multi-provider items[] selects matching pool by model (antig
     const src = read(agentRel)
     assert.match(src, /QUERY_QUOTA[\s\S]{0,1400}payload\?\.model\s*\|\|/, `${agentRel} forwards model to queryQuota`)
   }
+})
+
+test('channelQuota removes 12-model truncation and caps safely at MAX_QUOTA_WINDOW_MODELS (128)', () => {
+  assert.equal(MAX_QUOTA_WINDOW_MODELS, 128)
+  const sixteenModels = [
+    'Gemini 2.5 Flash',
+    'Gemini 2.5 Pro',
+    'Gemini 3 Flash',
+    'Gemini 3.1 Flash Image',
+    'Gemini 3.1 Flash Lite',
+    'Gemini 3.1 Pro',
+    'Gemini 3.5 Flash',
+    'Gemini 3.5 Flash Lite',
+    'Gemini 3.7 Pro',
+    'Gemini 3.8 Pro',
+    'gemini-4-flash',
+    'gemini-4-flash-lite',
+    'gemini-4-hydrogen',
+    'gemini-4-hydrogen-sonar',
+    'gemini-4-neon',
+    'gemini-4-carbon',
+  ]
+  const snap = parseCloudCodeQuotaPayload({
+    items: [{
+      plan_type: 'g1-ultra-tier',
+      plan_label: 'Google AI Ultra',
+      quotas: [{
+        family: 'gemini',
+        label: 'Gemini 模型',
+        window: '5h',
+        remaining_percent: 98.8,
+        reset_at: '2026-12-23T08:00:00Z',
+        model_count: sixteenModels.length,
+        models: sixteenModels,
+      }],
+    }],
+  }, { adapter: 'mindcraft-internal-antigravity', channelName: 'mindcraft' })
+
+  assert.equal(snap.ok, true)
+  assert.equal(snap.windows.length, 1)
+  assert.equal(snap.windows[0].modelCount, 16)
+  assert.equal(snap.windows[0].models.length, 16, 'models list with >12 items must not be truncated at 12')
+  assert.equal(snap.windows[0].models[0], 'Gemini 4 Carbon', 'newest flagship Gemini 4 model sorts first')
+  assert.equal(snap.windows[0].models.at(-1), 'Gemini 2.5 Flash', 'oldest lower-tier Gemini model sorts last')
+
+  const oversized = Array.from({ length: 150 }, (_, i) => `gemini-4-variant-${String(i + 1).padStart(3, '0')}`)
+  const cappedSnap = parseCloudCodeQuotaPayload({
+    items: [{
+      plan_type: 'g1-ultra-tier',
+      quotas: [{
+        family: 'gemini',
+        label: 'Gemini 模型',
+        window: '5h',
+        remaining_percent: 90,
+        model_count: oversized.length,
+        models: oversized,
+      }],
+    }],
+  }, { adapter: 'mindcraft-internal-antigravity' })
+  assert.equal(cappedSnap.windows[0].models.length, MAX_QUOTA_WINDOW_MODELS)
+})
+
+test('sortQuotaModels and formatQuotaModelName prioritize newest generations, flagship models before derivatives, and clean raw IDs', () => {
+  // 1. Clean formatting for raw lowercase hyphenated IDs while preserving already readable display names
+  assert.equal(formatQuotaModelName('gemini-4-hydrogen-sonar'), 'Gemini 4 Hydrogen Sonar')
+  assert.equal(formatQuotaModelName('claude-opus-5-5'), 'Claude Opus 5.5')
+  assert.equal(formatQuotaModelName('claude-3-7-sonnet'), 'Claude 3.7 Sonnet')
+  assert.equal(formatQuotaModelName('gpt-5.4-codex'), 'GPT-5.4 Codex')
+  assert.equal(formatQuotaModelName('gpt-4o-mini'), 'GPT-4o Mini')
+  assert.equal(formatQuotaModelName('gpt-oss-120b'), 'GPT-OSS 120B')
+  assert.equal(formatQuotaModelName('Gemini 3.1 Flash Lite'), 'Gemini 3.1 Flash Lite')
+  assert.equal(formatQuotaModelName('models/gemini-4-carbon'), 'Gemini 4 Carbon')
+
+  // 2. Gemini: newest version first (4 > 3.8 > 3.7 > 3.5 > 3.1 > 3 > 2.5), flagship before derivatives within same gen
+  const sortedGemini = sortQuotaModels([
+    'Gemini 2.5 Flash',
+    'Gemini 3 Flash',
+    'Gemini 3.1 Flash Image',
+    'Gemini 3.1 Flash Lite',
+    'Gemini 3.1 Flash',
+    'Gemini 3.5 Flash Lite',
+    'Gemini 3.7 Pro',
+    'Gemini 3.8 Pro',
+    'gemini-4-hydrogen-sonar',
+    'gemini-4-pro-thinking',
+    'gemini-4-flash-preview',
+    'gemini-4-flash',
+    'gemini-4-hydrogen',
+    'gemini-4-neon',
+    'gemini-4-carbon',
+    'gemini-4-pro',
+    'Gemini 4 Pro', // duplicate in display casing -> deduped
+  ])
+  assert.deepEqual(sortedGemini, [
+    'Gemini 4 Pro',
+    'Gemini 4 Carbon',
+    'Gemini 4 Neon',
+    'Gemini 4 Hydrogen',
+    'Gemini 4 Flash',
+    'Gemini 4 Pro Thinking',
+    'Gemini 4 Hydrogen Sonar',
+    'Gemini 4 Flash Preview',
+    'Gemini 3.8 Pro',
+    'Gemini 3.7 Pro',
+    'Gemini 3.5 Flash Lite',
+    'Gemini 3.1 Flash',
+    'Gemini 3.1 Flash Lite',
+    'Gemini 3.1 Flash Image',
+    'Gemini 3 Flash',
+    'Gemini 2.5 Flash',
+  ])
+
+  // 3. Claude & GPT mixed pool: grouped by family, newest generation first, flagship before thinking/mini/oss
+  const sortedPartner = sortQuotaModels([
+    'gpt-oss-120b',
+    'gpt-4o-mini',
+    'gpt-4o',
+    'gpt-5',
+    'gpt-5.4',
+    'gpt-6',
+    'gpt-6.3',
+    'claude-3-7-sonnet',
+    'claude-sonnet-4',
+    'claude-sonnet-4-5',
+    'claude-opus-4-6',
+    'claude-opus-5-5-thinking',
+    'claude-sonnet-5-5',
+    'claude-opus-5-5',
+  ])
+  assert.deepEqual(sortedPartner, [
+    'Claude Opus 5.5',
+    'Claude Sonnet 5.5',
+    'Claude Opus 5.5 Thinking',
+    'Claude Opus 4.6',
+    'Claude Sonnet 4.5',
+    'Claude Sonnet 4',
+    'Claude 3.7 Sonnet',
+    'GPT-6.3',
+    'GPT-6',
+    'GPT-5.4',
+    'GPT-5',
+    'GPT-4o',
+    'GPT-4o Mini',
+    'GPT-OSS 120B',
+  ])
+})
+
+test('ComposerQuotaPopover removes native truncated title on model badge and provides 2-column hover + click pin panel', async () => {
+  const rel = 'packages/agent/src/components/agentCommon/components/ComposerQuotaPopover.vue'
+  const src = read(rel)
+  const locales = loadLocales()
+
+  checkTemplate(rel, 'quota-popover-models-tpl')
+  const zhLoaded = loadSfc(rel, 'quota-popover-models-zh', {
+    'vue-i18n': { useI18n: () => ({ t: translateWith(locales, 'zh') }) },
+  })
+  checkStyle(zhLoaded.descriptor, zhLoaded.filename, 'quota-popover-models-zh')
+
+  // 1. Native truncated join(' · ') tooltip is completely removed from .qp-model-count
+  assert.doesNotMatch(src, /win\.models\?\.length\s*\?\s*win\.models\.join/, 'native concatenated title must be removed')
+  assert.doesNotMatch(src, /class="qp-model-count[\s\S]{0,200}:title=/, '.qp-model-count must not carry a native title attribute')
+
+  // 2. Hover + Click dual-trigger structure & Esc / blank-click dismiss wiring
+  assert.match(src, /data-testid="composer-quota-model-count"/)
+  assert.match(src, /@mouseenter="onModelsHoverEnter\(win,\s*\$event\)"/)
+  assert.match(src, /@mouseleave="onModelsHoverLeave\(win\)"/)
+  assert.match(src, /@click\.stop="onModelsTogglePin\(win,\s*\$event\)"/)
+  assert.match(src, /data-testid="composer-quota-shared-models-panel"/)
+  assert.match(src, /@mouseenter="onModelsPanelEnter\(win\)"/)
+  assert.match(src, /@mouseleave="onModelsPanelLeave\(win\)"/)
+  assert.match(src, /const HOVER_CLOSE_DELAY_MS = 120/)
+  assert.match(src, /@click="onPopoverBodyClick"/)
+  assert.match(src, /@keydown\.esc\.prevent="onPopoverEsc"/)
+
+  // 3. Two-column vertical grid, scroll cap, and popover-contained width styling
+  assert.match(src, /\.qp-shared-models-grid\s*\{[\s\S]*?grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+  assert.match(src, /\.qp-shared-models-grid\s*\{[\s\S]*?max-height:\s*180px[\s\S]*?overflow-y:\s*auto/)
+  assert.match(src, /\.qp-shared-models-panel\s*\{[\s\S]*?left:\s*0;[\s\S]*?right:\s*0;/)
+
+  // 4. SSR render: badge with models renders interactive button without title; badge without models array stays static span
+  const snap = parseCloudCodeQuotaPayload({
+    items: [{
+      plan_type: 'g1-ultra-tier',
+      plan_label: 'Google AI Ultra',
+      quotas: [
+        {
+          family: 'gemini',
+          label: 'Gemini 模型',
+          window: '5h',
+          remaining_percent: 98.8,
+          models: ['Gemini 3 Flash', 'gemini-4-hydrogen-sonar', 'gemini-4-carbon'],
+          model_count: 3,
+        },
+        {
+          family: 'partner',
+          label: 'Claude / GPT',
+          window: '5h',
+          remaining_percent: 100,
+          model_count: 6,
+        },
+      ],
+    }],
+  })
+  const html = await renderComponent(zhLoaded.component, {
+    visible: true,
+    loading: false,
+    snapshot: snap,
+  }, { locales, lang: 'zh' })
+
+  assert.match(html, /<button[^>]*class="qp-model-count is-interactive"[^>]*data-testid="composer-quota-model-count"/)
+  assert.doesNotMatch(html, /data-testid="composer-quota-model-count"[^>]*title=/)
+  assert.match(html, /<span[^>]*class="qp-model-count"[^>]*>6 模型共享<\/span>/)
+  assert.match(textOf(html), /3 模型共享/)
+  assert.match(textOf(html), /6 模型共享/)
 })
 
 

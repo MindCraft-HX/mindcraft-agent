@@ -195,8 +195,9 @@ test('a blank key or address on an edited channel falls back to the stored row',
   assert.deepEqual(resolveProbeTarget({}, undefined), { key: '', url: '' })
 })
 
-test('the composer model list is the channel declaration with the default model first', () => {
-  assert.deepEqual(channelModelOptions({ model: 'b', models: ['a', { id: 'b' }, 'c', '', null] }), ['b', 'a', 'c'])
+test('the composer model list preserves the channel declaration order and prepends missing legacy default', () => {
+  assert.deepEqual(channelModelOptions({ model: 'b', models: ['a', { id: 'b' }, 'c', '', null] }), ['a', 'b', 'c'])
+  assert.deepEqual(channelModelOptions({ model: 'legacy-default', models: ['a', 'b'] }), ['legacy-default', 'a', 'b'])
   assert.deepEqual(channelModelOptions({ model: '', models: [{ id: 'x' }] }), ['x'])
   assert.deepEqual(channelModelOptions({}), [])
   assert.deepEqual(normalizeGeminiModels({ models: [{ name: 'models/m', displayName: 'm' }, { name: 'models/n' }] }), [

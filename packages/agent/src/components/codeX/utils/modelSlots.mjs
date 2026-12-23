@@ -40,17 +40,21 @@ export function buildCodexModelSlots({
   const primaryDefault = String(primaryProvider?.model || runtimeModel || currentModel || '').trim()
   const seen = new Set()
   const ids = []
-  pushModel(ids, seen, primaryDefault)
   const declared = [
     ...(Array.isArray(primaryProvider?.models) ? primaryProvider.models : []),
     ...(Array.isArray(primaryProvider?.alternativeModels) ? primaryProvider.alternativeModels : []),
   ]
   for (const value of declared) pushModel(ids, seen, typeof value === 'string' ? value : value?.id)
+  if (primaryDefault && !seen.has(primaryDefault)) {
+    seen.add(primaryDefault)
+    ids.unshift(primaryDefault)
+  }
   if (!ids.length) pushModel(ids, seen, primaryDefault || currentModel)
 
+  const resolvedDefault = primaryDefault && ids.includes(primaryDefault) ? primaryDefault : (ids[0] || '')
   return {
     currentModel,
-    items: ids.map((id, index) => ({ id, slot: index === 0 ? 'default' : 'other' })),
+    items: ids.map(id => ({ id, slot: id === resolvedDefault ? 'default' : 'other' })),
     activeProvider: primaryProvider,
   }
 }

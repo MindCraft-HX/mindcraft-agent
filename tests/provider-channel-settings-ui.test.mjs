@@ -116,7 +116,8 @@ test('legacy callers keep their Antigravity / WorkBuddy draft and save semantics
   }, 'antigravity')
   assert.equal(agyDraft.effort, 'high')
   assert.equal(agyDraft.model, 'm1')
-  assert.deepEqual(agyDraft.otherModels, ['m2'])
+  assert.deepEqual(agyDraft.models, ['m1', 'm2'])
+  assert.equal(agyDraft.otherModels, undefined)
   assert.equal(agyDraft.runMode, 'plan')
   assert.equal(agyDraft.noProxy, false)
   const agyRow = legacyWrite({ ...agyDraft, effort: '', runMode: 'bogus', noProxy: undefined }, { provider: { id: 'agy-1' } }, 'antigravity')
@@ -164,15 +165,15 @@ test('the channel dialog mirrors Codex / Claude Code: presets, several models, a
   // 地址字段在公共字段组件里包 ApiBaseInput（apiBaseType 代旧 kind 传入）
   assert.match(fs.readFileSync(URL_FIELD, 'utf8'), /<ApiBaseInput[\s\S]*?:agent-type="apiBaseType"/)
   assert.match(fs.readFileSync(SECRET_FIELD, 'utf8'), /:type="showKey \? 'text' : 'password'"/)
-  // 多模型：默认模型 + 其他模型；保存时 model 是默认模型，models 是全部模型
+  // 多模型：统一有序已启用模型列表（星标默认 + 拖拽排序）；保存时 model 是默认模型，models 保持用户排序
   const modelSlots = fs.readFileSync(MODEL_SLOTS, 'utf8')
-  assert.match(modelSlots, /\$t\('agent\.defaultModel'\)/)
-  assert.match(modelSlots, /\$t\('agent\.otherModels'\)/)
+  assert.match(modelSlots, /\$t\('agent\.enabledModels'\)/)
+  assert.match(modelSlots, /data-testid="channel-model-set-default"/)
+  assert.match(modelSlots, /draggable="true"/)
   assert.match(modelSlots, /data-testid="channel-fetch-models"/)
   assert.match(modelSlots, /data-testid="channel-test-connection"/)
   assert.match(modelSlots, /:disabled="probing"/)
-  assert.match(form, /buildChannelModels\(\{ model: draft\.model, extras: draft\.otherModels \|\| \[\] \}\)/)
-  assert.match(form, /const \{ model, models \} = buildChannelModels\(/)
+  assert.match(form, /buildChannelModels\(\{ model: draft\.model, models: draft\.models \|\| \[\] \}\)/)
   assert.match(form, /emit\('save', row\)/)
   // 获取模型列表 / 测试连接：一次真实请求，Key 留空时由主进程取这一行已保存的 Key
   assert.match(form, /data-testid="channel-form-error"/)
@@ -370,7 +371,7 @@ test('every model saved by the dialog reaches the stored channel and the compose
   assert.equal(storedAgy.model, 'gemini-example-pro')
   assert.equal(storedAgy.url, 'https://api.example.invalid/antigravity')
 
-  // WorkBuddy：条目上的其它字段保留，新模型只有 id；未改动的行再次清理结果不变
+  // WorkBuddy：条目上的其它字段保留，且模型顺序严格保持用户排序（不把默认模型强行挪到第 1 位）
   const codebuddy = loadCleanProvider(fs.readFileSync(FILES[0], 'utf8'), 'codebuddy')
   const wb = codebuddy({
     id: 'wb-1', name: 'Example', key: '', url: 'https://api.example.invalid/v1',
@@ -378,11 +379,11 @@ test('every model saved by the dialog reaches the stored channel and the compose
     permissionMode: 'readonly', effort: '',
     settingsConfig: { url: 'https://api.example.invalid/v1/chat/completions', apiKey: '', models: [{ id: 'model-b', vendor: 'example' }, { id: 'model-a' }] },
   })
-  assert.deepEqual(wb.models, ['model-a', 'model-b'])
-  assert.deepEqual(wb.settingsConfig.models, [{ id: 'model-a' }, { id: 'model-b', vendor: 'example' }])
+  assert.deepEqual(wb.models, ['model-b', 'model-a'])
+  assert.deepEqual(wb.settingsConfig.models, [{ id: 'model-b', vendor: 'example' }, { id: 'model-a' }])
   assert.deepEqual(codebuddy(wb), wb)
   const storedWb = normalizeCodebuddyProviderStorageShape({ provider: wb }).config
-  assert.deepEqual(storedWb.models.map(item => item.id), ['model-a', 'model-b'])
+  assert.deepEqual(storedWb.models.map(item => item.id), ['model-b', 'model-a'])
   assert.equal(storedWb.model, 'model-a')
 })
 
@@ -457,7 +458,7 @@ test('every message key used by the shared channel manager, form and field compo
  */
 function loadPickerModel(fieldSource, { sessionModels = [], modelOptions = [], fetched = [], pickerVisible = false, selectedIds = [], endpointModelsReadOnly = false } = {}) {
   const start = fieldSource.indexOf('const sessionModelItems = computed(')
-  const end = fieldSource.indexOf('function addExtra(', start)
+  const end = fieldSource.indexOf('function clearAddFeedback(', start)
   assert.ok(start >= 0 && end > start, 'picker model slice not found in the model slots component')
   const computed = getter => ({ get value() { return getter() } })
   const props = { sessionModels, fetchedModels: fetched, showPicker: pickerVisible, endpointModelsReadOnly }
@@ -528,7 +529,7 @@ test('the channel form lists what the CLI session offers first; a caller may mak
   assert.equal(bothWritable.isReadOnlyPickerGroup('endpoint'), false)
 
   // 模板：按来源分组，每组先一句来源说明；组内的复选框只在不是只读组时渲染
-  assert.match(field, /<template v-if="showPickerVisible">\s*<div v-for="group in pickerGroups"[^\n]*>[\s\S]*?data-testid="channel-model-picker"[\s\S]*?<input\s+v-if="!isReadOnlyPickerGroup\(group\.source\)"\s+type="checkbox"\s+:checked="selectedIds\.includes\(item\.id\)"\s+@change="\$emit\('toggle-model', item\.id\)"/)
+  assert.match(field, /<template v-if="showPickerVisible">\s*<div v-for="group in pickerGroups"[^\n]*>[\s\S]*?data-testid="channel-model-picker"[\s\S]*?<input\s+v-if="!isReadOnlyPickerGroup\(group\.source\)"\s+type="checkbox"\s+:checked="orderedModels\.includes\(item\.id\)"\s+@change="\$emit\('toggle-model', item\.id\)"/)
 })
 
 test('only Antigravity passes the list its CLI session offers to the channel form, read-only for the endpoint list; WorkBuddy is unchanged', () => {

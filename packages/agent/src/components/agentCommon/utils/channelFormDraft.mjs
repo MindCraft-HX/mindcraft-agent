@@ -8,20 +8,27 @@ function cloneJson(value) {
   return JSON.parse(JSON.stringify(value))
 }
 
-/** 已保存的 model / models → 表单草稿里的默认模型 + 其他模型。 */
+/** 已保存的 model / models → 表单草稿里的默认模型 + 完整有序列表（以及兼容 extras）。 */
 export function splitModelDraft(provider = {}) {
   return splitChannelModels({ model: provider?.model, models: provider?.models })
 }
 
-/** 表单草稿 → 保存载荷的 model / models（默认模型排第一，去重）。 */
+/** 表单草稿 → 保存载荷的 model / models（保持用户排序，去重）。 */
 export function joinModelDraft(draft = {}) {
   const defaultModel = draft?.model !== undefined ? draft.model : (draft?.defaultModel ?? '')
-  const extras = Array.isArray(draft?.otherModels) ? draft.otherModels : (Array.isArray(draft?.extras) ? draft.extras : [])
-  return buildChannelModels({ model: defaultModel, extras })
+  const hasLegacyExtras = Array.isArray(draft?.otherModels) || Array.isArray(draft?.extras)
+  if (Array.isArray(draft?.models) && !hasLegacyExtras) {
+    return buildChannelModels({ model: defaultModel, models: draft.models })
+  }
+  if (hasLegacyExtras) {
+    const extras = Array.isArray(draft?.otherModels) ? draft.otherModels : draft.extras
+    return buildChannelModels({ model: defaultModel, extras })
+  }
+  return buildChannelModels({ model: defaultModel, models: [] })
 }
 
 /**
- * 通用读：复制 provider、去掉 clearApiKey、把 model/models 拆成 model + otherModels；
+ * 通用读：复制 provider、去掉 clearApiKey、把 model/models 规范成默认模型 `model` + 有序列表 `models`；
  * 其它字段（JSON/TOML 文本、settingsConfig 等未知字段）原样保留。
  * key 是否置空由调用方（列表）传入的 provider 决定。
  */
@@ -29,9 +36,11 @@ export function genericRead(provider) {
   const source = provider && typeof provider === 'object' && !Array.isArray(provider) ? provider : {}
   const clone = cloneJson(source) || {}
   delete clone.clearApiKey
+  delete clone.otherModels
+  delete clone.extras
   const split = splitModelDraft(clone)
   clone.model = split.model
-  clone.otherModels = split.extras
+  clone.models = split.models
   if (clone.name == null) clone.name = ''
   if (clone.note == null) clone.note = ''
   if (clone.url == null) clone.url = ''

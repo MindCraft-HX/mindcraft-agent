@@ -343,9 +343,9 @@ function onTierMappingUpdate(draft, value = {}) {
   if (['haiku', 'sonnet', 'opus', 'fable'].includes(value.selectedTier)) {
     draft.selectedTier = value.selectedTier
   }
-  // 旧版语义：主档位槽位即主模型；保持公共表单草稿的 model 同步并清掉新概念的 otherModels 展示值。
+  // 旧版语义：主档位槽位即主模型；保持公共表单草稿的 model / models 同步。
   draft.model = draft.tierModels[draft.selectedTier] || ''
-  draft.otherModels = []
+  draft.models = draft.model ? [draft.model] : []
 }
 
 // ── Claude 配置修复 / 本地覆盖 ──────────────────────────────────────────

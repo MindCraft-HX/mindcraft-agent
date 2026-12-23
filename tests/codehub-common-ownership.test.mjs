@@ -29,7 +29,7 @@ const GUARDED_EXTS = new Set(['.vue', '.js', '.mjs'])
 // 与 migration-plan 附录 G.2 的归属表是同一份；新增公共件时两边一起改。
 const PUBLIC_MANIFEST = {
   'Composer（面板壳、输入区、工具栏、`/` 与 `@` 辅助、附件）': [
-    'CliAgentPanelShell.vue', 'cliAgentPanelProfile.mjs',
+    'CliAgentPanelShell.vue', 'cliAgentPanelProfile.mjs', 'SideAskComposer.vue', 'sideAskBus.mjs',
     'PanelTopBar.vue', 'ModelPalette.vue', 'SessionOptionsPopover.vue', 'ComposerQuotaPopover.vue', 'ComposerPlusMenu.vue',
     'ComposerSlashPopup.vue', 'ComposerMentionPopup.vue', 'useComposerAssist.js', 'composerAssist.mjs',
     'useModelPalette.js', 'useComposerCommands.js', 'slashCommandSources.mjs',

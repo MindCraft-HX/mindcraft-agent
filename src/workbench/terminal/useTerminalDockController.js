@@ -231,6 +231,11 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     // watch(mode) 统一提交可见性（terminalMode=false → main 隐藏 view，不销毁）
   }
 
+  function enterSideAskMode() {
+    adapter.setInputDockMode?.(TERMINAL_DOCK_MODE.SIDE_ASK)
+    // watch(mode) 统一提交可见性（mode='side_ask' 时 terminalMode=false，隐藏原生终端视图）
+  }
+
   function selectTerminal(terminalId) {
     if (!terminalId) return
     api.terminalSelect({ terminalId: String(terminalId) })
@@ -448,6 +453,7 @@ export function useTerminalDockController({ adapter, surfaceState, viewportRef, 
     workspaceKey,
     enterTerminalMode,
     exitTerminalMode,
+    enterSideAskMode,
     selectTerminal,
     killActiveTerminal,
     newTerminal,

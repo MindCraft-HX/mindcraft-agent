@@ -240,7 +240,8 @@ test('WorkBuddy channel adapter reads, writes, validates and cleans provider row
   }
   const draft = readCodebuddyChannelProvider(stored)
   assert.equal(draft.model, 'GLM-5.4')
-  assert.deepEqual(draft.otherModels, ['GLM-5.3'])
+  assert.deepEqual(draft.models, ['GLM-5.4', 'GLM-5.3'])
+  assert.equal(draft.otherModels, undefined)
   assert.equal(draft.effort, 'high')
   assert.equal(draft.permissionMode, 'auto')
   assert.equal(draft.api, 'openai-responses')
@@ -252,7 +253,7 @@ test('WorkBuddy channel adapter reads, writes, validates and cleans provider row
   const written = writeCodebuddyChannelProvider({
     ...draft,
     model: 'GLM-5.3',
-    otherModels: ['GLM-5.4', 'GLM-5.5'],
+    models: ['GLM-5.3', 'GLM-5.4', 'GLM-5.5'],
     permissionMode: 'bogus',
     effort: 'low',
     api: 'openai-completions',
@@ -322,7 +323,8 @@ test('WorkBuddy channel adapter reads, writes, validates and cleans provider row
   // 新渠道（channelDefaults 为空模型）：草稿从渠道默认值开始，权限档默认 auto。
   const newDraft = readCodebuddyChannelProvider({ model: '', models: [], permissionMode: 'readonly' })
   assert.equal(newDraft.model, '')
-  assert.deepEqual(newDraft.otherModels, [])
+  assert.deepEqual(newDraft.models, [])
+  assert.equal(newDraft.otherModels, undefined)
   assert.equal(newDraft.permissionMode, 'readonly')
 })
 
@@ -526,4 +528,42 @@ test('WorkBuddy account status card exposes official credits/plans link and open
   })(action)
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(rejectedErrors, ['T:agent.cbCreditsOpenFailed'])
+})
+
+test('WorkBuddy preserves user model order when default model is not index 0 across adapter and composer runtime', async () => {
+  const written = writeCodebuddyChannelProvider({
+    name: 'Ordered WB',
+    url: 'https://api.example.invalid/v1',
+    key: 'sk-wb',
+    model: 'GLM-5.4',
+    models: ['GLM-5.3', 'GLM-5.4', 'GLM-5.5'],
+    effort: 'high',
+    permissionMode: 'auto',
+    api: 'openai-responses',
+    settingsConfig: {
+      vendor: 'WorkBuddy',
+      models: [{ id: 'GLM-5.3', custom: 1 }, { id: 'GLM-5.4', custom: 2 }],
+    },
+  }, { provider: null })
+  assert.equal(written.model, 'GLM-5.4')
+  assert.deepEqual(written.models, ['GLM-5.3', 'GLM-5.4', 'GLM-5.5'])
+  assert.deepEqual(written.settingsConfig.models.map(item => item.id), ['GLM-5.3', 'GLM-5.4', 'GLM-5.5'])
+
+  const reopened = readCodebuddyChannelProvider(written)
+  assert.equal(reopened.model, 'GLM-5.4')
+  assert.deepEqual(reopened.models, ['GLM-5.3', 'GLM-5.4', 'GLM-5.5'])
+
+  // WorkBuddy 不应劫持 getModelRuntime（否则会屏蔽未显式选模型会话的 metrics 型号跟随），
+  // 由共享壳 availableModelOptions 优先按 modelOptions/models 保序并在未配置时返回空。
+  assert.equal(codeBuddyPanelProfile.getModelRuntime, undefined)
+  const { resolveComposerOptions } = await import('../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs')
+  const ordered = resolveComposerOptions({
+    configured: ['GLM-5.3', 'GLM-5.4', 'GLM-5.5', 'GLM-5.4', ''],
+    unavailable: false,
+  })
+  assert.deepEqual(ordered.map(opt => opt.id), ['GLM-5.3', 'GLM-5.4', 'GLM-5.5'])
+  assert.deepEqual(resolveComposerOptions({
+    configured: ['GLM-5.3', 'GLM-5.4', 'GLM-5.4'],
+    unavailable: true,
+  }), [])
 })

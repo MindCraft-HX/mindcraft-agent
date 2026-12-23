@@ -1,141 +1,222 @@
 <template>
   <div
-    class="input-area"
-    :class="{ dragging: dragging }"
-    @dragover.prevent="dragging = true"
-    @dragleave.prevent="dragging = false"
-    @drop.prevent="onDropFiles"
+    class="chat-input-area"
+    :class="{ 'is-dragging': dragging || textDragging }"
+    @dragover.prevent="onDragOver"
+    @dragleave.prevent="onDragLeave"
+    @drop.prevent="onDrop"
   >
-    <!-- 图片附件栏（复用项目模式：粘贴/拖拽即显示，支持多图） -->
-    <ImageAttachmentBar
-      :images="pendingImages"
-      @preview="$emit('preview-image', $event)"
-      @remove="removeAt"
-    />
+    <div class="input-card">
+      <!-- Image attachment bar (shared component) -->
+      <ImageAttachmentBar
+        v-if="pendingImages.length"
+        :images="pendingImages"
+        @remove="removeAt"
+        @preview="(p) => $emit('preview-image', p)"
+      />
 
-    <!-- 输入框 -->
-    <div class="input-row">
+      <!-- Lightweight text file attachment pills -->
+      <div v-if="pendingFiles.length" class="file-attachment-bar">
+        <div v-for="(file, idx) in pendingFiles" :key="file.name + '-' + idx" class="file-chip" :title="file.name">
+          <span class="file-chip-icon" aria-hidden="true">📄</span>
+          <span class="file-chip-name">{{ file.name }}</span>
+          <span class="file-chip-size">{{ formatFileSize(file.size) }}</span>
+          <button
+            type="button"
+            class="file-chip-remove"
+            :aria-label="$t('common.delete')"
+            @click="removeFileAt(idx)"
+          >×</button>
+        </div>
+      </div>
+
+      <!-- Textarea with IME protection & rAF-coalesced autosize -->
       <textarea
         ref="textareaRef"
         v-model="inputText"
-        class="input-textarea"
-        :placeholder="placeholder"
-        :rows="1"
-        @input="autoResize"
+        class="chat-textarea"
+        rows="1"
+        :placeholder="placeholderText"
+        @input="onTextareaInput"
+        @compositionstart="isComposing = true"
+        @compositionend="onCompositionEnd"
         @keydown="onKeydown"
-        @paste="onPasteFiltered"
+        @paste="onPaste"
       ></textarea>
-    </div>
 
-    <!-- 底部控制栏 -->
-    <div class="control-row">
-      <!-- 左侧：接口 / 模型 -->
-      <div class="control-left">
-        <select v-model="localProvider" class="ctrl-select" :title="$t('agent.apiType')">
-          <option value="claude">{{ $t('agent.anthropicApi') }}</option>
-          <option value="codex">{{ $t('agent.openaiApi') }}</option>
-        </select>
+      <!-- Hidden file picker (images + lightweight text files) -->
+      <input
+        ref="fileInputRef"
+        type="file"
+        multiple
+        class="hidden-file-input"
+        :accept="fileAcceptAttr"
+        @change="onFileInputChange"
+      />
 
-        <!-- 模型选择（自定义下拉） -->
-        <div class="model-picker" ref="modelPickerRef">
-          <button class="model-trigger" :class="{ open: modelDropdownOpen }" @click="modelDropdownOpen = !modelDropdownOpen" :title="$t('agent.selectModel')">
-            <span class="model-trigger-label">{{ selectedModelLabel || $t('agent.selectModel') }}</span>
-            <svg class="model-trigger-chevron" :class="{ flipped: modelDropdownOpen }" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <polyline points="2 3.5 5 6.5 8 3.5"/>
+      <!-- Compact bottom controls -->
+      <div class="input-toolbar">
+        <div class="toolbar-left">
+          <!-- Paperclip: pick images or lightweight text files -->
+          <button
+            type="button"
+            class="tool-icon-btn"
+            :title="$t('chat.attachFiles')"
+            @click="triggerFilePicker"
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13.5 7.5 7.7 13.3a3.2 3.2 0 0 1-4.5-4.5L9.5 2.5a2.1 2.1 0 0 1 3 3L6.2 11.8a1 1 0 0 1-1.4-1.4l5.4-5.4" />
             </svg>
           </button>
-          <div v-if="modelDropdownOpen" class="model-popover" :style="popoverStyle" @click.stop>
-            <div class="model-popover-scroll">
-              <div
-                v-for="m in modelOptions"
-                :key="m.value"
-                class="model-option"
-                :class="{ selected: m.value === localModel }"
-                @click="selectModel(m)"
-              >
-                <span class="model-option-tier">{{ m.tier ? tierLabel(m.tier) : m.label.split(' · ')[0] }}</span>
-                <span class="model-option-id">{{ m.value }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
 
-      <!-- 右侧：思考档位 + 搜索 + 发送 -->
-      <div class="control-right">
-        <!-- 思考档位：4 点指示器（关/低/中/高，匹配项目面板 effort 样式） -->
-        <div class="think-dots" :title="$t('chat.thinking')">
-          <span class="think-dots-label">{{ $t('chat.thinkShort') }}</span>
-          <div class="think-dots-group">
+          <!-- Unified Channel + Model Picker (all 4 providers, session-scoped) -->
+          <div ref="modelPickerRef" class="model-picker">
             <button
-              v-for="(lv, idx) in thinkingLevels" :key="lv.value"
-              class="think-dot"
-              :class="{ filled: localThinkingLevel !== 'off' && idx < levelIndex(localThinkingLevel), active: localThinkingLevel === lv.value }"
-              :title="lv.label"
-              @click="onThinkingDotClick(lv)"
-            ></button>
+              type="button"
+              class="model-picker-btn"
+              :class="{ open: modelDropdownOpen, empty: !channels.length }"
+              :title="currentChannelTooltip"
+              @click="toggleModelDropdown"
+            >
+              <span v-if="activeChannel" class="provider-dot" :class="`is-${activeChannel.agentType}`"></span>
+              <span class="model-picker-text">{{ activeButtonLabel }}</span>
+              <svg class="picker-chevron" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+
+            <Teleport to="body">
+              <div
+                v-if="modelDropdownOpen"
+                ref="popoverRef"
+                class="chat-model-popover"
+                :style="popoverStyle"
+                @pointerdown.stop
+              >
+                <div v-if="totalModelCount > 6" class="popover-search-wrap">
+                  <input
+                    ref="modelSearchRef"
+                    v-model="modelSearch"
+                    type="text"
+                    class="popover-search-input"
+                    :placeholder="$t('chat.searchModels')"
+                    @keydown.escape="modelDropdownOpen = false"
+                  />
+                </div>
+
+                <div class="popover-list">
+                  <div v-if="!filteredChannels.length" class="popover-empty">
+                    <p>{{ channels.length ? $t('chat.noMatchingModel') : $t('chat.noChannelsConfigured') }}</p>
+                  </div>
+                  <div v-for="ch in filteredChannels" :key="ch.id" class="channel-group">
+                    <div class="channel-group-header">
+                      <span class="provider-dot" :class="`is-${ch.agentType}`"></span>
+                      <span class="channel-group-name">{{ ch.name }}</span>
+                      <span class="channel-group-tag">{{ agentFamilyLabel(ch.agentType) }}</span>
+                    </div>
+                    <button
+                      v-for="m in ch.filteredModels"
+                      :key="ch.id + '::' + m"
+                      type="button"
+                      class="model-option-btn"
+                      :class="{ selected: isSelectedModel(ch, m) }"
+                      @click="selectChannelModel(ch, m)"
+                    >
+                      <span class="model-option-name">{{ m }}</span>
+                      <span v-if="isSelectedModel(ch, m)" class="model-option-check">✓</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="popover-footer">
+                  <button type="button" class="popover-settings-btn" @click="onOpenChannelSettings">
+                    ⚙ {{ $t('chat.configureChannels') }}
+                  </button>
+                </div>
+              </div>
+            </Teleport>
           </div>
+
+          <!-- Thinking depth cycle button -->
+          <button
+            type="button"
+            class="pill-toggle-btn"
+            :class="{ active: thinkingLevel && thinkingLevel !== 'off' }"
+            :title="$t('chat.thinking')"
+            @click="cycleThinkingLevel"
+          >
+            <span>{{ $t('chat.thinkShort') }}</span>
+            <span v-if="thinkingLevel && thinkingLevel !== 'off'" class="pill-badge">{{ thinkingLabel }}</span>
+          </button>
+
+          <!-- Web search toggle -->
+          <button
+            type="button"
+            class="pill-toggle-btn"
+            :class="{ active: webSearchEnabled }"
+            :title="$t('chat.webSearch')"
+            @click="$emit('update:webSearchEnabled', !webSearchEnabled)"
+          >
+            <span>{{ $t('chat.search') }}</span>
+          </button>
         </div>
 
-        <!-- 联网搜索 -->
-        <button
-          class="ctrl-toggle"
-          :class="{ active: localWebSearch }"
-          @click="localWebSearch = !localWebSearch"
-          :title="$t('chat.webSearch')"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
-            <circle cx="8" cy="8" r="6"/>
-            <ellipse cx="8" cy="8" rx="3" ry="6"/>
-            <line x1="2" y1="8" x2="14" y2="8"/>
-          </svg>
-          <span>{{ $t('chat.search') }}</span>
-        </button>
-
-        <!-- 发送 / 停止 -->
-        <button
-          v-if="!isStreaming"
-          class="ctrl-send-btn"
-          :disabled="!canSend"
-          @click="doSend"
-          :title="$t('chat.send')"
-        >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-            <path d="M1.5 2l13 6-13 6 3-6-3-6z"/>
-          </svg>
-        </button>
-        <button
-          v-else
-          class="ctrl-stop-btn"
-          @click="$emit('stop')"
-          :title="$t('chat.stop')"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-            <rect x="3" y="3" width="10" height="10" rx="1"/>
-          </svg>
-        </button>
+        <div class="toolbar-right">
+          <button
+            v-if="!isStreaming"
+            type="button"
+            class="ctrl-send-btn"
+            :disabled="!canSend"
+            :title="sendBtnTitle"
+            @click="doSend"
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M1.5 2l13 6-13 6 3-6-3-6z" />
+            </svg>
+          </button>
+          <button
+            v-else
+            type="button"
+            class="ctrl-stop-btn"
+            :title="$t('chat.stop')"
+            @click="$emit('stop')"
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
+              <rect x="3" y="3" width="10" height="10" rx="1.5" />
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- 拖拽提示遮罩 -->
-    <div v-if="dragging" class="drop-overlay">{{ $t('chat.dropImage') }}</div>
+    <!-- Drag-drop overlay -->
+    <div v-if="dragging || textDragging" class="drop-overlay">
+      {{ $t('chat.dropFilesOrImages') }}
+    </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { ElMessage } from 'element-plus'
 import ImageAttachmentBar from '../agentCommon/components/ImageAttachmentBar.vue'
 import { useImageAttachments } from '../agentCommon/composables/useImageAttachments.js'
 import { useInputHistory } from '../agentCommon/composables/useInputHistory.js'
-import { buildCodexModelSlots, CODEX_MODEL_SLOT_FALLBACKS } from '../codeX/utils/modelSlots.mjs'
+import { useTextareaAutosize } from '../agentCommon/composables/useTextareaAutosize.js'
 import { useAppPreferencesStore } from '../../stores/useAppPreferencesStore.js'
 import { shouldTriggerSendOnKeydown } from '../../settings/appPreferences.mjs'
+import { ALLOWED_TEXT_EXTENSIONS, validateTextAttachmentFile } from './chatPresets.mjs'
+
+const MAX_PENDING_FILES = 6
+const THINKING_CYCLE = ['off', 'low', 'medium', 'high']
 
 const { t } = useI18n()
 const appPrefs = useAppPreferencesStore()
+const hostOpenSharedSettings = inject('hostOpenSharedSettings', null)
 
 const props = defineProps({
+  providerId: { type: String, default: '' },
   provider: { type: String, default: 'claude' },
   model: { type: String, default: '' },
   thinkingLevel: { type: String, default: 'off' },
@@ -144,573 +225,725 @@ const props = defineProps({
 })
 
 const emit = defineEmits([
-  'update:provider', 'update:model', 'update:thinkingLevel', 'update:webSearchEnabled',
-  'send', 'stop', 'preview-image',
+  'update:providerId',
+  'update:provider',
+  'update:model',
+  'update:thinkingLevel',
+  'update:webSearchEnabled',
+  'send',
+  'stop',
+  'preview-image',
 ])
 
 const textareaRef = ref(null)
-const inputText = ref('')
-const inputHistory = ref([])  // local history for ChatView (not persisted)
-const { handleHistoryKeydown, pushToHistory } = useInputHistory()
+const fileInputRef = ref(null)
 const modelPickerRef = ref(null)
+const popoverRef = ref(null)
+const modelSearchRef = ref(null)
 
-// ── 模型自定义下拉 ──
+const inputText = ref('')
+const isComposing = ref(false)
+const pendingFiles = ref([])
+const textDragging = ref(false)
+const inputHistory = ref([])
+
+const { handleHistoryKeydown, pushToHistory } = useInputHistory()
+const autosize = useTextareaAutosize({ maxHeight: 160, minHeight: 22 })
+const {
+  pendingImages, dragging, addImages, removeAt, onPaste, dispose,
+} = useImageAttachments({ getActiveTab: () => null })
+
+const fileAcceptAttr = computed(() => ['image/*', ...ALLOWED_TEXT_EXTENSIONS].join(','))
+
+// ── Channels & models (loaded across all 4 providers via masked IPC) ──
+const channels = ref([])
 const modelDropdownOpen = ref(false)
-const selectedModelLabel = computed(() => {
-  const cur = modelOptions.value.find(m => m.value === localModel.value)
-  return cur?.label || localModel.value || ''
-})
-function selectModel(m) {
-  localModel.value = m.value
-  modelDropdownOpen.value = false
+const modelSearch = ref('')
+
+async function loadChannels({ ensureDefault = false } = {}) {
+  try {
+    const res = await window.electronAPI?.chatListChannels?.()
+    const list = Array.isArray(res?.channels) ? res.channels : []
+    channels.value = list
+
+    if (ensureDefault && list.length > 0) {
+      const currentMatched = findMatchingChannel(list, props.providerId, props.provider)
+      if (!currentMatched) {
+        const preferred = list.find(c => c.isActive) || list[0]
+        emit('update:providerId', preferred.id)
+        emit('update:provider', preferred.agentType)
+        if (!props.model && preferred.defaultModel) {
+          emit('update:model', preferred.defaultModel)
+        }
+      } else {
+        if (!props.providerId) emit('update:providerId', currentMatched.id)
+        if (!props.model && currentMatched.defaultModel) {
+          emit('update:model', currentMatched.defaultModel)
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('[InputArea] loadChannels failed:', e)
+  }
 }
+
+function findMatchingChannel(list, providerId, provider) {
+  if (providerId) {
+    const byId = list.find(c => c.id === providerId)
+    if (byId) return byId
+  }
+  if (provider) {
+    return list.find(c => c.agentType === provider && c.isActive)
+      || list.find(c => c.agentType === provider)
+      || null
+  }
+  return null
+}
+
+const activeChannel = computed(() => {
+  const list = channels.value
+  if (!list.length) return null
+  return findMatchingChannel(list, props.providerId, props.provider)
+    || list.find(c => c.isActive)
+    || list[0]
+})
+
+const activeButtonLabel = computed(() => {
+  if (!channels.value.length) return t('chat.configureChannels')
+  const ch = activeChannel.value
+  const modelName = props.model || ch?.defaultModel || ''
+  if (ch && modelName) return `${ch.name} · ${modelName}`
+  return modelName || ch?.name || t('chat.selectModel')
+})
+
+const currentChannelTooltip = computed(() => {
+  if (!activeChannel.value) return t('chat.noChannelsConfigured')
+  return `${activeChannel.value.name} (${agentFamilyLabel(activeChannel.value.agentType)}) — ${props.model || activeChannel.value.defaultModel}`
+})
+
+const totalModelCount = computed(() =>
+  channels.value.reduce((acc, ch) => acc + (Array.isArray(ch.models) ? ch.models.length : 0), 0),
+)
+
+const filteredChannels = computed(() => {
+  const q = modelSearch.value.trim().toLowerCase()
+  const out = []
+  for (const ch of channels.value) {
+    const models = Array.isArray(ch.models) ? ch.models : []
+    const chMatches = q && (ch.name.toLowerCase().includes(q) || ch.agentType.toLowerCase().includes(q))
+    const filteredModels = (!q || chMatches)
+      ? models
+      : models.filter(m => m.toLowerCase().includes(q))
+    if (filteredModels.length > 0) {
+      out.push({ ...ch, filteredModels })
+    }
+  }
+  return out
+})
+
+function agentFamilyLabel(agentType) {
+  if (agentType === 'claude') return 'Claude'
+  if (agentType === 'codex') return 'Codex'
+  if (agentType === 'codebuddy') return 'WorkBuddy'
+  if (agentType === 'antigravity') return 'Antigravity'
+  return agentType
+}
+
+function isSelectedModel(ch, modelId) {
+  const sameChannel = activeChannel.value && activeChannel.value.id === ch.id
+  const currentModel = props.model || activeChannel.value?.defaultModel || ''
+  return Boolean(sameChannel && currentModel === modelId)
+}
+
+function selectChannelModel(ch, modelId) {
+  emit('update:providerId', ch.id)
+  emit('update:provider', ch.agentType)
+  emit('update:model', modelId)
+  modelDropdownOpen.value = false
+  modelSearch.value = ''
+}
+
+function toggleModelDropdown() {
+  if (!modelDropdownOpen.value) {
+    void loadChannels({ ensureDefault: false })
+  }
+  modelDropdownOpen.value = !modelDropdownOpen.value
+  if (modelDropdownOpen.value) {
+    nextTick(() => modelSearchRef.value?.focus())
+  }
+}
+
 const popoverStyle = computed(() => {
   const el = modelPickerRef.value
   if (!el) return { top: '0px', left: '0px' }
   const rect = el.getBoundingClientRect()
-  const minH = 250 // 预估 popover 最小高度
-  const spaceBelow = window.innerHeight - rect.bottom
-  const spaceAbove = rect.top
-  const style = { left: rect.left + 'px', minWidth: Math.max(rect.width, 220) + 'px' }
-  // 下方空间不足时向上弹出
-  if (spaceBelow < minH && spaceAbove > spaceBelow) {
-    style.bottom = (window.innerHeight - rect.top + 4) + 'px'
-  } else {
-    style.top = (rect.bottom + 4) + 'px'
+  const maxWidth = 340
+  const left = Math.min(rect.left, Math.max(12, window.innerWidth - maxWidth - 12))
+  return {
+    left: `${left}px`,
+    bottom: `${window.innerHeight - rect.top + 6}px`,
+    width: `${maxWidth}px`,
   }
-  return style
 })
+
 function closeModelDropdown(e) {
-  if (modelDropdownOpen.value && modelPickerRef.value && !modelPickerRef.value.contains(e.target)) {
-    modelDropdownOpen.value = false
-  }
+  if (!modelDropdownOpen.value) return
+  if (modelPickerRef.value?.contains(e.target)) return
+  if (popoverRef.value?.contains(e.target)) return
+  modelDropdownOpen.value = false
 }
-// 点击外部关闭
+
 watch(modelDropdownOpen, (open) => {
   if (open) document.addEventListener('pointerdown', closeModelDropdown, true)
   else document.removeEventListener('pointerdown', closeModelDropdown, true)
 })
 
-// 图片附件（复用 agentCommon：粘贴/拖拽，多图，上限 10）
-const {
-  pendingImages, dragging, addImages, removeAt, onPaste, dispose,
-} = useImageAttachments({ getActiveTab: () => null })
-
-const thinkingLevels = computed(() => [
-  { value: 'low', label: t('chat.low') },
-  { value: 'medium', label: t('chat.medium') },
-  { value: 'high', label: t('chat.high') },
-])
-
-function levelIndex(level) {
-  if (!level || level === 'off') return 0
-  const idx = thinkingLevels.value.findIndex(l => l.value === level)
-  return idx >= 0 ? idx + 1 : 0
+function onOpenChannelSettings() {
+  modelDropdownOpen.value = false
+  const tabKey = activeChannel.value?.agentType || props.provider || 'claude'
+  if (typeof hostOpenSharedSettings === 'function') {
+    hostOpenSharedSettings(tabKey)
+  } else {
+    window.dispatchEvent(new CustomEvent('mindcraft-open-settings', { detail: { tab: tabKey } }))
+  }
 }
 
-function onThinkingDotClick(lv) {
-  // 点击已激活档位 → 关闭；否则切到该档位
-  localThinkingLevel.value = localThinkingLevel.value === lv.value ? 'off' : lv.value
-}
-
-// 本地状态（双向绑定到父组件）
-const localProvider = ref(props.provider)
-const localModel = ref(props.model)
-const localThinkingLevel = ref(props.thinkingLevel)
-const localWebSearch = ref(props.webSearchEnabled)
-
-watch(localProvider, v => { emit('update:provider', v); refreshModelOptions(true) })
-watch(localModel, v => emit('update:model', v))
-watch(localThinkingLevel, v => emit('update:thinkingLevel', v))
-watch(localWebSearch, v => emit('update:webSearchEnabled', v))
-
-// 父组件同步回来（切换会话时）
-watch(() => props.provider, v => { if (v !== localProvider.value) { localProvider.value = v } })
-watch(() => props.model, v => {
-  if (v && v !== localModel.value) localModel.value = v
-  // props 空值时不覆盖——等 refreshModelOptions 选出默认
-  if (!v && modelOptions.value.length && !localModel.value) localModel.value = modelOptions.value[0].value
+// ── Thinking & Send Preferences ──
+const thinkingLabel = computed(() => {
+  if (props.thinkingLevel === 'low') return t('chat.low')
+  if (props.thinkingLevel === 'medium') return t('chat.medium')
+  if (props.thinkingLevel === 'high') return t('chat.high')
+  return ''
 })
-watch(() => props.thinkingLevel, v => { localThinkingLevel.value = v })
-watch(() => props.webSearchEnabled, v => { localWebSearch.value = v })
 
-// ── 模型选项：从已配置的 Provider 读取 ──
-const claudeProvidersState = ref(null)
-const codexProvidersState = ref(null)
-const modelOptions = ref([])
+function cycleThinkingLevel() {
+  const idx = THINKING_CYCLE.indexOf(props.thinkingLevel || 'off')
+  const next = THINKING_CYCLE[(idx + 1) % THINKING_CYCLE.length]
+  emit('update:thinkingLevel', next)
+}
 
-const CLAUDE_TIER_LABELS = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', reasoning: 'Reasoning' }
-function tierLabel(tier) { return CLAUDE_TIER_LABELS[tier] || tier }
-const CLAUDE_FALLBACK_MODELS = [
-  { label: 'Sonnet · claude-sonnet-4-20250514', value: 'claude-sonnet-4-20250514' },
-  { label: 'Opus · claude-opus-4-20250514', value: 'claude-opus-4-20250514' },
-  { label: 'Haiku · claude-3-5-haiku-20241022', value: 'claude-3-5-haiku-20241022' },
-]
-const CODEX_FALLBACK_MODELS = CODEX_MODEL_SLOT_FALLBACKS.map(model => ({ label: model, value: model }))
+const placeholderText = computed(() => {
+  return appPrefs.sendKey === 'ctrl+enter'
+    ? t('chat.placeholderCtrlEnter')
+    : t('chat.placeholder')
+})
 
-function buildClaudeOptions() {
-  const state = claudeProvidersState.value
-  const providers = Array.isArray(state?.providers) ? state.providers : []
-  const activeIdx = Number.isInteger(state?.activeIdx) ? state.activeIdx : -1
-  const active = activeIdx >= 0 && activeIdx < providers.length ? providers[activeIdx] : providers[0]
-  const tierModels = active?.tierModels || {}
-  const opts = []
-  const seen = new Set()
-  for (const tier of ['haiku', 'sonnet', 'opus', 'reasoning']) {
-    const m = String(tierModels[tier] || '').trim()
-    if (m && !seen.has(m)) {
-      seen.add(m)
-      opts.push({ label: `${CLAUDE_TIER_LABELS[tier]} · ${m}`, value: m, tier })
+const sendBtnTitle = computed(() => {
+  return appPrefs.sendKey === 'ctrl+enter' ? t('chat.sendCtrlEnter') : t('chat.send')
+})
+
+const canSend = computed(() => Boolean(
+  inputText.value.trim() || pendingImages.value.length > 0 || pendingFiles.value.length > 0,
+))
+
+// ── Textarea autosize & IME handling ──
+function onTextareaInput() {
+  autosize.scheduleResize()
+}
+
+function onCompositionEnd() {
+  isComposing.value = false
+  autosize.scheduleResize()
+}
+
+function onKeydown(e) {
+  if (isComposing.value || e.isComposing || e.keyCode === 229) return
+
+  if (shouldTriggerSendOnKeydown(e, appPrefs.sendKey)) {
+    e.preventDefault()
+    if (!props.isStreaming && canSend.value) doSend()
+    return
+  }
+
+  handleHistoryKeydown(e, {
+    history: inputHistory.value,
+    currentText: inputText.value,
+    textarea: textareaRef.value,
+    setText: (val) => {
+      inputText.value = val
+      nextTick(() => autosize.resizeNow())
+    },
+  })
+}
+
+// ── File / image picking & drag-drop ──
+function triggerFilePicker() {
+  fileInputRef.value?.click()
+}
+
+function formatFileSize(bytes) {
+  const n = Number(bytes) || 0
+  if (n < 1024) return `${n}B`
+  return `${(n / 1024).toFixed(1)}KB`
+}
+
+async function handleMixedFiles(fileList) {
+  const files = Array.from(fileList || [])
+  if (!files.length) return
+  const images = []
+  const others = []
+  for (const f of files) {
+    if (f.type && f.type.startsWith('image/')) images.push(f)
+    else others.push(f)
+  }
+
+  if (images.length > 0) {
+    await addImages(images)
+  }
+
+  for (const f of others) {
+    if (pendingFiles.value.length >= MAX_PENDING_FILES) {
+      ElMessage.warning(t('chat.fileCountLimit', { max: MAX_PENDING_FILES }))
+      break
+    }
+    const check = validateTextAttachmentFile(f)
+    if (!check.ok) {
+      if (check.errorCode === 'file_too_large') {
+        ElMessage.warning(t('chat.fileTooLarge', { name: check.name }))
+      } else {
+        ElMessage.warning(t('chat.fileTypeUnsupported', { name: check.name }))
+      }
+      continue
+    }
+    try {
+      const content = await f.text()
+      pendingFiles.value.push({ name: f.name, size: f.size, content })
+    } catch {
+      ElMessage.warning(t('error.fileRead'))
     }
   }
-  return opts.length ? opts : CLAUDE_FALLBACK_MODELS
 }
 
-function buildCodexOptions() {
-  // The running CodeX API key/base URL belongs to the active provider, so
-  // its primary model and configured inline alternatives are the only safe
-  // choices here. Keep this in sync with the CodeX agent model picker.
-  const state = codexProvidersState.value
-  if (!Array.isArray(state?.providers) || state.providers.length === 0) {
-    return CODEX_FALLBACK_MODELS
+async function onFileInputChange(e) {
+  const files = e.target?.files
+  if (files?.length) {
+    await handleMixedFiles(files)
   }
-  const { items, activeProvider } = buildCodexModelSlots({
-    storedProviders: state,
-    fallbackModels: [],
-  })
-  const providerName = String(activeProvider?.name || '').trim()
-  return items.length
-    ? items.map(item => ({
-      label: providerName ? `${item.id}（${providerName}）` : item.id,
-      value: item.id,
-    }))
-    : CODEX_FALLBACK_MODELS
+  if (e.target) e.target.value = ''
 }
 
-function refreshModelOptions(resetModel = false) {
-  modelOptions.value = localProvider.value === 'claude' ? buildClaudeOptions() : buildCodexOptions()
-  const values = modelOptions.value.map(o => o.value)
-  if (resetModel || !localModel.value || !values.includes(localModel.value)) {
-    // 优先选用当前 provider 的默认模型，失败则用列表第一项，再失败用 props.model
-    localModel.value = defaultModel() || values[0] || props.model || ''
+function removeFileAt(idx) {
+  pendingFiles.value.splice(idx, 1)
+}
+
+function onDragOver(e) {
+  if (e.dataTransfer?.types?.includes('Files')) {
+    textDragging.value = true
   }
 }
 
-function defaultModel() {
-  if (localProvider.value === 'claude') {
-    const state = claudeProvidersState.value
-    const providers = Array.isArray(state?.providers) ? state.providers : []
-    const activeIdx = Number.isInteger(state?.activeIdx) ? state.activeIdx : -1
-    const active = activeIdx >= 0 && activeIdx < providers.length ? providers[activeIdx] : providers[0]
-    const tier = active?.selectedTier || state?.selectedTier || 'sonnet'
-    return String(active?.tierModels?.[tier] || '').trim()
-  }
-  const state = codexProvidersState.value
-  const providers = Array.isArray(state?.providers) ? state.providers : []
-  const activeIdx = Number.isInteger(state?.activeIdx) ? state.activeIdx : -1
-  const active = activeIdx >= 0 && activeIdx < providers.length ? providers[activeIdx] : providers[0]
-  return String(active?.model || modelOptions.value[0]?.value || '').trim()
-}
-
-async function refreshProviderState(agentType, resetModel = false) {
-  const apiObj = window.electronAPI || {}
-  if (!agentType || agentType === 'claude') {
-    claudeProvidersState.value = await apiObj.claudeGetProviders?.().catch(() => null) || null
-  }
-  if (!agentType || agentType === 'codex') {
-    codexProvidersState.value = await apiObj.codexGetProviders?.().catch(() => null) || null
-  }
-  // A provider switch changes the active provider's valid model set. Reset
-  // only when Simple Chat is using that provider type.
-  if (!agentType || agentType === localProvider.value) {
-    refreshModelOptions(resetModel)
+function onDragLeave(e) {
+  if (!e.currentTarget.contains(e.relatedTarget)) {
+    textDragging.value = false
   }
 }
 
-function onProviderActivated(event) {
-  const agentType = event?.detail?.agentType
-  if (agentType === 'claude' || agentType === 'codex') {
-    void refreshProviderState(agentType, true)
+async function onDrop(e) {
+  textDragging.value = false
+  const files = e.dataTransfer?.files
+  if (files?.length) {
+    await handleMixedFiles(files)
   }
 }
 
-onMounted(async () => {
-  await refreshProviderState(null, !props.model)
+function doSend() {
+  if (props.isStreaming || !canSend.value) return
+  const text = inputText.value.trim()
+  const images = [...pendingImages.value]
+  const files = [...pendingFiles.value]
+
+  if (text) pushToHistory(inputHistory.value, text)
+
+  inputText.value = ''
+  pendingImages.value = []
+  pendingFiles.value = []
+  nextTick(() => autosize.resizeNow())
+
+  emit('send', text, images, files)
+}
+
+function onProviderActivated() {
+  void loadChannels({ ensureDefault: false })
+}
+
+onMounted(() => {
+  if (textareaRef.value) autosize.bindTextarea(textareaRef.value)
+  void loadChannels({ ensureDefault: true })
   window.addEventListener('mindcraft-provider-activated', onProviderActivated)
 })
 
 onUnmounted(() => {
+  document.removeEventListener('pointerdown', closeModelDropdown, true)
   window.removeEventListener('mindcraft-provider-activated', onProviderActivated)
-  dispose?.()
+  dispose()
 })
 
-const placeholder = computed(() =>
-  appPrefs.sendShortcut === 'ctrlEnter'
-    ? t('chat.placeholderCtrlEnter')
-    : t('chat.placeholder'),
-)
-
-const canSend = computed(() => {
-  return (inputText.value.trim() || pendingImages.value.length > 0) && !props.isStreaming
+defineExpose({
+  focus: () => textareaRef.value?.focus(),
+  reloadChannels: () => loadChannels({ ensureDefault: false }),
 })
-
-function autoResize() {
-  const el = textareaRef.value
-  if (!el) return
-  el.style.height = 'auto'
-  el.style.height = Math.min(el.scrollHeight, 150) + 'px'
-}
-
-function onKeydown(e) {
-  if (e?.isComposing) return
-  if (handleHistoryKeydown(e, textareaRef.value, inputHistory.value, (val) => { inputText.value = val })) return
-  if (shouldTriggerSendOnKeydown(e, appPrefs.sendShortcut)) {
-    e.preventDefault()
-    if (canSend.value) doSend()
-  }
-}
-
-/** 粘贴：仅接收图片（文本走默认行为） */
-function onPasteFiltered(e) {
-  onPaste(e)
-}
-
-/** 拖拽：过滤出图片文件 */
-function onDropFiles(e) {
-  dragging.value = false
-  const files = Array.from(e.dataTransfer?.files || []).filter(f => f.type.startsWith('image/'))
-  if (files.length) addImages(files)
-}
-
-function doSend() {
-  if (!canSend.value) return
-  const text = inputText.value.trim()
-  const images = pendingImages.value
-    .filter(img => img.isImage && img.dataUrl)
-    .map(img => ({ dataUrl: img.dataUrl, mediaType: img.mediaType || 'image/png' }))
-  if (!text && !images.length) return
-  pushToHistory(text, inputHistory.value)
-  emit('send', text, images)
-  inputText.value = ''
-  pendingImages.value = []
-  nextTick(() => {
-    const el = textareaRef.value
-    if (el) { el.style.height = 'auto' }
-  })
-}
-
-defineExpose({ focus: () => textareaRef.value?.focus() })
 </script>
 
-<style lang="scss" scoped>
-.input-area {
+<style scoped>
+.chat-input-area {
   position: relative;
-  border-top: 1px solid var(--cc-border, #2a2a2a);
-  background: var(--cc-bg, #1a1a1a);
-  padding: 8px 14px 10px;
+  padding: 10px 24px 16px;
+  flex-shrink: 0;
 }
 
-.input-row {
-  margin: 6px 0;
+.input-card {
+  max-width: 820px;
+  margin: 0 auto;
+  background: var(--cc-bg-surface);
+  border: 1px solid var(--cc-border);
+  border-radius: 14px;
+  padding: 10px 12px 8px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.input-card:focus-within {
+  border-color: var(--cc-accent);
+  box-shadow: 0 0 0 2px var(--cc-accent-bg);
 }
 
-.input-textarea {
+.file-attachment-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--cc-bg-hover);
+  border: 1px solid var(--cc-border-light);
+  font-size: 12px;
+  color: var(--cc-text-primary);
+}
+.file-chip-icon { font-size: 12px; flex-shrink: 0; }
+.file-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-chip-size {
+  font-size: 11px;
+  color: var(--cc-text-dim);
+  flex-shrink: 0;
+}
+.file-chip-remove {
+  border: none;
+  background: transparent;
+  color: var(--cc-text-dim);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.file-chip-remove:hover { color: #f56c6c; }
+
+.chat-textarea {
   width: 100%;
-  resize: none;
-  border: 1px solid var(--cc-border, #2a2a2a);
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: var(--mc-chat-font-size, 13px);
-  line-height: 1.5;
-  font-family: inherit;
-  background: var(--cc-bg-elevated, #252525);
-  color: var(--cc-text, #e0e0e0);
+  min-height: 22px;
+  max-height: 160px;
+  border: none;
   outline: none;
-  transition: border-color 0.15s;
+  resize: none;
+  background: transparent;
+  color: var(--cc-text-primary);
+  font-size: var(--mc-chat-font-size, 14px);
+  line-height: 1.55;
+  font-family: inherit;
+  padding: 2px 2px 6px;
   box-sizing: border-box;
-
-  &:focus {
-    border-color: var(--cc-primary, #c6613f);
-  }
-
-  &::placeholder {
-    color: var(--cc-text-dim, #666);
-  }
+  overflow-y: auto;
+}
+.chat-textarea::placeholder {
+  color: var(--cc-text-dim);
 }
 
-.control-row {
+.hidden-file-input {
+  display: none;
+}
+
+.input-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
 }
-
-.control-left {
+.toolbar-left {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
   min-width: 0;
 }
-
-.control-right {
+.toolbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-shrink: 0;
 }
 
-.ctrl-select {
+.tool-icon-btn {
+  width: 28px;
   height: 28px;
-  padding: 0 6px;
-  border-radius: 5px;
-  border: 1px solid var(--cc-border, #2a2a2a);
-  background: var(--cc-bg-elevated, #252525);
-  color: var(--cc-text, #e0e0e0);
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cc-text-secondary);
   cursor: pointer;
-  outline: none;
-  max-width: 240px;
-
-  &:hover { border-color: var(--cc-border-strong, #444); }
-  &:focus { border-color: var(--cc-primary, #c6613f); }
+  transition: background 0.14s, color 0.14s;
+}
+.tool-icon-btn:hover {
+  background: var(--cc-bg-hover);
+  color: var(--cc-text-primary);
 }
 
-.ctrl-model-select {
-  text-overflow: ellipsis;
-}
-
-/* ── 模型自定义下拉 ── */
 .model-picker {
   position: relative;
 }
-
-.model-trigger {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.model-picker-btn {
   height: 28px;
-  padding: 0 8px;
-  border-radius: 5px;
-  border: 1px solid var(--cc-border, #2a2a2a);
-  background: var(--cc-bg-elevated, #252525);
-  color: var(--cc-text, #e0e0e0);
-  font-size: 11px;
+  max-width: 280px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid var(--cc-border-light);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cc-text-secondary);
+  font-size: 12px;
   cursor: pointer;
-  outline: none;
-  white-space: nowrap;
-  transition: border-color 0.15s;
-
-  &:hover, &.open {
-    border-color: var(--cc-primary, #c6613f);
-  }
+  transition: all 0.14s;
 }
-
-.model-trigger-label {
-  max-width: 180px;
+.model-picker-btn:hover,
+.model-picker-btn.open {
+  background: var(--cc-bg-hover);
+  border-color: var(--cc-border);
+  color: var(--cc-text-primary);
+}
+.model-picker-btn.empty {
+  color: var(--cc-accent);
+  border-color: var(--cc-accent);
+}
+.model-picker-text {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.model-trigger-chevron {
-  flex-shrink: 0;
-  transition: transform 0.15s;
-  opacity: 0.5;
-  &.flipped { transform: rotate(180deg); }
-}
-
-.model-popover {
-  position: fixed;
-  z-index: 10000;
-  background: var(--cc-bg-elevated, #252525);
-  border: 1px solid var(--cc-border-strong, #3a3a3a);
-  border-radius: 8px;
-  box-shadow: 0 6px 24px rgba(0,0,0,0.4);
-  overflow: hidden;
-}
-
-.model-popover-scroll {
-  max-height: 240px;
-  overflow-y: auto;
-  padding: 4px;
-}
-
-.model-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 7px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background 0.1s;
-
-  &:hover {
-    background: var(--cc-bg-hover, rgba(255,255,255,0.06));
-  }
-  &.selected {
-    background: var(--cc-primary-bg, rgba(198, 97, 63, 0.12));
-    .model-option-tier { color: var(--cc-primary, #c6613f); font-weight: 600; }
-  }
-}
-
-.model-option-tier {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--cc-text-muted, #bbb);
-}
-
-.model-option-id {
-  font-size: 11px;
-  color: var(--cc-text-dim, #888);
-  font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
-}
-
-/* 思考档位圆点（匹配项目 effort 4 点样式） */
-.think-dots {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-}
-
-.think-dots-label {
-  font-size: 11px;
-  color: var(--cc-text-dim, #888);
-  user-select: none;
-}
-
-.think-dots-group {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  padding: 5px 8px;
-  background: var(--cc-bg-elevated, #252525);
-  border: 1px solid var(--cc-border, #2a2a2a);
-  border-radius: 16px;
-}
-
-.think-dot {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 2px solid var(--cc-text-dim, #555);
-  cursor: pointer;
-  padding: 0;
-  background: transparent;
-  transition: all 0.15s;
-
-  &:hover {
-    transform: scale(1.18);
-    border-color: var(--cc-primary, #c6613f);
-  }
-
-  /* 低：浅橙 */
-  &:nth-child(1).filled {
-    background: #e8a87c;
-    border-color: #e8a87c;
-  }
-  /* 中：棕色 */
-  &:nth-child(2).filled {
-    background: #d47a5a;
-    border-color: #d47a5a;
-  }
-  /* 高：深棕 */
-  &:nth-child(3).filled {
-    background: var(--cc-primary, #c6613f);
-    border-color: var(--cc-primary, #c6613f);
-  }
-
-  &.active {
-    box-shadow: 0 0 0 2px var(--cc-bg, #1a1a1a), 0 0 0 4px var(--cc-primary, #c6613f);
-  }
-}
-
-.ctrl-toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--cc-border, #2a2a2a);
-  background: var(--cc-bg-elevated, #252525);
-  color: var(--cc-text-dim, #888);
-  font-size: 11px;
-  cursor: pointer;
-  transition: all 0.15s;
   white-space: nowrap;
-
-  &:hover {
-    border-color: var(--cc-primary, #c6613f);
-    color: var(--cc-text-muted, #bbb);
-  }
-
-  &.active {
-    border-color: var(--cc-primary, #c6613f);
-    background: var(--cc-primary, #c6613f);
-    color: #fff;
-    font-weight: 600;
-  }
 }
+.picker-chevron { flex-shrink: 0; opacity: 0.65; }
 
-.ctrl-send-btn {
-  width: 32px;
-  height: 32px;
+.provider-dot {
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  border: none;
-  background: var(--cc-primary, #c6613f);
-  color: #fff;
-  cursor: pointer;
-  display: flex;
+  flex-shrink: 0;
+  background: var(--cc-accent);
+}
+.provider-dot.is-claude { background: #d97757; }
+.provider-dot.is-codex { background: #10a37f; }
+.provider-dot.is-codebuddy { background: #3b82f6; }
+.provider-dot.is-antigravity { background: #8b5cf6; }
+
+.pill-toggle-btn {
+  height: 28px;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  transition: opacity 0.15s;
-
-  &:disabled {
-    opacity: 0.35;
-    cursor: not-allowed;
-  }
-
-  &:not(:disabled):hover {
-    opacity: 0.85;
-  }
-}
-
-.ctrl-stop-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  border: 2px solid var(--cc-primary, #c6613f);
+  gap: 5px;
+  padding: 0 9px;
+  border: 1px solid var(--cc-border-light);
+  border-radius: 7px;
   background: transparent;
-  color: var(--cc-primary, #c6613f);
+  color: var(--cc-text-secondary);
+  font-size: 12px;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s;
-  animation: stop-pulse 1.6s ease-in-out infinite;
-
-  &:hover {
-    background: var(--cc-primary-bg, rgba(198, 97, 63, 0.15));
-  }
+  transition: all 0.14s;
+}
+.pill-toggle-btn:hover {
+  background: var(--cc-bg-hover);
+  color: var(--cc-text-primary);
+}
+.pill-toggle-btn.active {
+  border-color: var(--cc-accent);
+  background: var(--cc-accent-bg);
+  color: var(--cc-accent);
+}
+.pill-badge {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
 }
 
-@keyframes stop-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(198, 97, 63, 0.35); }
-  50% { box-shadow: 0 0 0 5px rgba(198, 97, 63, 0); }
+.ctrl-send-btn,
+.ctrl-stop-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 0.15s, background 0.15s;
+}
+.ctrl-send-btn {
+  background: var(--cc-accent);
+  color: #fff;
+}
+.ctrl-send-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.ctrl-stop-btn {
+  background: #e05252;
+  color: #fff;
 }
 
 .drop-overlay {
   position: absolute;
-  inset: 0;
+  inset: 6px 20px 12px;
+  border: 2px dashed var(--cc-accent);
+  border-radius: 14px;
+  background: rgba(20, 22, 28, 0.78);
+  color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.5);
-  color: #fff;
-  font-size: 13px;
-  border: 2px dashed var(--cc-primary, #c6613f);
-  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
   pointer-events: none;
-  z-index: 5;
+  z-index: 20;
+}
+</style>
+
+<style>
+.chat-model-popover {
+  position: fixed;
+  z-index: 9999;
+  background: var(--cc-dialog-bg, #1e1f24);
+  border: 1px solid var(--cc-dialog-border, #333640);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38);
+  display: flex;
+  flex-direction: column;
+  max-height: 380px;
+  overflow: hidden;
+}
+.chat-model-popover .popover-search-wrap {
+  padding: 8px 8px 6px;
+  border-bottom: 1px solid var(--cc-border-light, rgba(255, 255, 255, 0.08));
+}
+.chat-model-popover .popover-search-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--cc-border, #333);
+  border-radius: 6px;
+  background: var(--cc-bg-surface, #16171b);
+  color: var(--cc-text-primary, #eee);
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+}
+.chat-model-popover .popover-search-input:focus {
+  border-color: var(--cc-accent, #c6613f);
+}
+.chat-model-popover .popover-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+}
+.chat-model-popover .popover-empty {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--cc-text-dim, #888);
+}
+.chat-model-popover .channel-group {
+  margin-bottom: 6px;
+}
+.chat-model-popover .channel-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 3px;
+  font-size: 11px;
+  color: var(--cc-text-dim, #888);
+}
+.chat-model-popover .channel-group-name {
+  font-weight: 600;
+  color: var(--cc-text-secondary, #bbb);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-model-popover .channel-group-tag {
+  margin-left: auto;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--cc-bg-hover, rgba(255, 255, 255, 0.06));
+}
+.chat-model-popover .model-option-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cc-text-primary, #e5e5e5);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+.chat-model-popover .model-option-btn:hover {
+  background: var(--cc-bg-hover, rgba(255, 255, 255, 0.08));
+}
+.chat-model-popover .model-option-btn.selected {
+  background: var(--cc-accent-bg, rgba(198, 97, 63, 0.16));
+  color: var(--cc-accent, #c6613f);
+  font-weight: 500;
+}
+.chat-model-popover .model-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-model-popover .model-option-check {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.chat-model-popover .popover-footer {
+  padding: 6px 8px;
+  border-top: 1px solid var(--cc-border-light, rgba(255, 255, 255, 0.08));
+}
+.chat-model-popover .popover-settings-btn {
+  width: 100%;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cc-text-secondary, #aaa);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  padding: 0 8px;
+}
+.chat-model-popover .popover-settings-btn:hover {
+  background: var(--cc-bg-hover, rgba(255, 255, 255, 0.08));
+  color: var(--cc-text-primary, #eee);
 }
 </style>

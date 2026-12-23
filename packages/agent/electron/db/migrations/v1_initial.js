@@ -493,6 +493,110 @@ function migrateV6(db) {
 }
 
 /**
+ * v7 migration: add per-session channel, role/system prompt, and pin metadata
+ * columns to `chat_threads` for the upgraded lightweight Chat module.
+ *
+ * Columns added idempotently (checked via PRAGMA table_info):
+ *   - provider_id   TEXT    NOT NULL DEFAULT ''
+ *   - system_prompt TEXT    NOT NULL DEFAULT ''
+ *   - preset_id     TEXT    NOT NULL DEFAULT ''
+ *   - pinned        INTEGER NOT NULL DEFAULT 0
+ *
+ * @param {import('sql.js').Database} db
+ * @returns {{ ok: boolean, version: number, message: string }}
+ */
+function migrateV7(db) {
+  if (!db || typeof db.run !== 'function' || typeof db.exec !== 'function') {
+    return { ok: false, version: 0, message: 'Invalid db instance' };
+  }
+
+  const currentVersion = getDbVersion(db);
+
+  try {
+    if (currentVersion >= 7) {
+      return { ok: true, version: currentVersion, message: `Already at v${currentVersion}, no v7 migration needed` };
+    }
+    if (currentVersion < 6) {
+      return { ok: false, version: currentVersion, message: 'Must run migrateV6 before migrateV7' };
+    }
+
+    const colsResult = db.exec('PRAGMA table_info(chat_threads)');
+    const existingCols = new Set(
+      (colsResult && colsResult.length > 0 && Array.isArray(colsResult[0].values))
+        ? colsResult[0].values.map((r) => String(r[1]))
+        : [],
+    );
+
+    const additions = [
+      ['provider_id', "ALTER TABLE chat_threads ADD COLUMN provider_id TEXT NOT NULL DEFAULT ''"],
+      ['system_prompt', "ALTER TABLE chat_threads ADD COLUMN system_prompt TEXT NOT NULL DEFAULT ''"],
+      ['preset_id', "ALTER TABLE chat_threads ADD COLUMN preset_id TEXT NOT NULL DEFAULT ''"],
+      ['pinned', 'ALTER TABLE chat_threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0'],
+    ];
+
+    for (const [col, ddl] of additions) {
+      if (!existingCols.has(col)) {
+        db.run(ddl);
+      }
+    }
+
+    db.run('PRAGMA user_version = 7');
+
+    return { ok: true, version: 7, message: 'Migrated to v7 (chat_threads provider_id/system_prompt/preset_id/pinned)' };
+  } catch (e) {
+    return { ok: false, version: currentVersion, message: `Migration v7 failed: ${e.message}` };
+  }
+}
+
+/**
+ * Migrate from v7 to v8: add side-ask project source metadata and bounded context snapshot
+ * columns to chat_threads (`source_meta_json`, `context_snapshot`).
+ *
+ * @param {import('sql.js').Database} db
+ * @returns {{ ok: boolean, version: number, message: string }}
+ */
+function migrateV8(db) {
+  if (!db || typeof db.run !== 'function') {
+    return { ok: false, version: 0, message: 'Invalid db instance' };
+  }
+
+  const currentVersion = getDbVersion(db);
+
+  try {
+    if (currentVersion >= 8) {
+      return { ok: true, version: currentVersion, message: `Already at v${currentVersion}, no v8 migration needed` };
+    }
+    if (currentVersion < 7) {
+      return { ok: false, version: currentVersion, message: 'Must run migrateV7 before migrateV8' };
+    }
+
+    const colsResult = db.exec('PRAGMA table_info(chat_threads)');
+    const existingCols = new Set(
+      (colsResult && colsResult.length > 0 && Array.isArray(colsResult[0].values))
+        ? colsResult[0].values.map((r) => String(r[1]))
+        : [],
+    );
+
+    const additions = [
+      ['source_meta_json', "ALTER TABLE chat_threads ADD COLUMN source_meta_json TEXT NOT NULL DEFAULT ''"],
+      ['context_snapshot', "ALTER TABLE chat_threads ADD COLUMN context_snapshot TEXT NOT NULL DEFAULT ''"],
+    ];
+
+    for (const [col, ddl] of additions) {
+      if (!existingCols.has(col)) {
+        db.run(ddl);
+      }
+    }
+
+    db.run('PRAGMA user_version = 8');
+
+    return { ok: true, version: 8, message: 'Migrated to v8 (chat_threads source_meta_json/context_snapshot)' };
+  } catch (e) {
+    return { ok: false, version: currentVersion, message: `Migration v8 failed: ${e.message}` };
+  }
+}
+
+/**
  * Run all migrations in order to bring the DB to the latest version.
  *
  * @param {import('sql.js').Database} db
@@ -516,7 +620,13 @@ function runMigrations(db, opts = {}) {
   const v5 = migrateV5(db, opts);
   if (!v5.ok) return v5;
 
-  return migrateV6(db);
+  const v6 = migrateV6(db);
+  if (!v6.ok) return v6;
+
+  const v7 = migrateV7(db);
+  if (!v7.ok) return v7;
+
+  return migrateV8(db);
 }
 
 /**
@@ -545,4 +655,4 @@ function parseJsonObject(str) {
   }
 }
 
-module.exports = { migrateV1, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, runMigrations, getDbVersion };
+module.exports = { migrateV1, migrateV2, migrateV3, migrateV4, migrateV5, migrateV6, migrateV7, migrateV8, runMigrations, getDbVersion };

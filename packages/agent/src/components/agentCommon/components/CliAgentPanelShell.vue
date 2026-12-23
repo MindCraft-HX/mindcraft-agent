@@ -104,36 +104,37 @@
 
         <div class="cc-messages-wrap">
         <div class="cc-messages-area">
-          <template v-for="t in activeTab ? [activeTab] : []" :key="t.id">
-            <div
-              class="cc-messages cc-messages-body"
-              :ref="el => setMsgRef(t.id, el)"
-              @scroll.passive="onMessagesScroll"
-            >
-              <MessageList
-                :tab="t"
-                :project-cwd="activeProject?.cwd || ''"
-                :currentPlanOverview="currentPlanOverview"
-                :firstAwaitingAssistant="firstAwaitingAssistant"
-                :message-item-component="resolvedMessageItemComponent"
-                :empty-icon-class="profile.iconClass"
-                :empty-title="profile.title"
-                :thinking-avatar-class="profile.iconClass"
-                :assistant-avatar-class="profile.iconClass"
-                :setHistoryTopSentinelRef="() => {}"
-                :toolIcon="toolIcon"
-                :toolLabel="toolLabel"
-                :isWriteTool="isWriteTool"
-                :isEditTool="isEditTool"
-                :isBashTool="isBashTool"
-                :isReadTool="isReadTool"
-                @openImage="openImageLightbox"
-                @jumpToMessage="jumpToMessage"
-                @dismissPlanOverview="dismissPlanOverview"
-                @respondPermission="respondPermission"
-              />
-            </div>
-          </template>
+          <div
+            v-if="activeTab"
+            :key="activeTab.id"
+            class="cc-messages cc-messages-body"
+            :ref="setActiveMsgRef"
+            @scroll.passive="onMessagesScroll"
+          >
+            <MessageList
+              :tab="activeTab"
+              :project-cwd="activeProject?.cwd || ''"
+              :currentPlanOverview="currentPlanOverview"
+              :firstAwaitingAssistant="firstAwaitingAssistant"
+              :message-item-component="resolvedMessageItemComponent"
+              :empty-icon-class="profile.iconClass"
+              :empty-title="profile.title"
+              :thinking-avatar-class="profile.iconClass"
+              :assistant-avatar-class="profile.iconClass"
+              :setHistoryTopSentinelRef="NOOP"
+              :toolIcon="toolIcon"
+              :toolLabel="toolLabel"
+              :isWriteTool="isWriteTool"
+              :isEditTool="isEditTool"
+              :isBashTool="isBashTool"
+              :isReadTool="isReadTool"
+              @openImage="openImageLightbox"
+              @jumpToMessage="jumpToMessage"
+              @dismissPlanOverview="dismissPlanOverview"
+              @respondPermission="respondPermission"
+              @sideAsk="onSideAskFromSelection"
+            />
+          </div>
           <ScrollToPrevMsg :show="showScrollPrevBtn" @scroll-prev="handleScrollPrev" />
           <ScrollToBottom :show="showScrollBottomBtn" :newMsgCount="newMsgCount" @scroll="handleScrollBottom" />
 
@@ -183,7 +184,8 @@
         <!-- 输入 dock 锚点（T4）：host 可信 chrome 经 Teleport 落入此元素 -->
         <div class="cc-dock-anchor" :id="dockAnchorId"></div>
 
-        <div class="cc-input-area" v-show="dockMode !== 'terminal'">
+        <div class="cc-dock-input-wrap" v-show="dockMode !== 'terminal'">
+        <div class="cc-input-area" v-show="dockMode === 'chat'">
           <div class="cc-composer-inner">
           <!-- `/` 命令提示：本地命令 + CLI 报告的命令 -->
           <ComposerSlashPopup
@@ -212,7 +214,6 @@
             <div class="input-editor-row">
               <textarea
                 ref="inputEl"
-                v-model="inputText"
                 class="cc-textarea"
                 :placeholder="!activeProject?.cwdLocked ? $t('agent.selectFolderFirst') : (!activeTab ? $t('agent.selectOrNewChat') : (runtime.isTurnLocked(activeTab) ? $t('agent.queueMsg') : $t(appPrefs.sendShortcut === 'ctrlEnter' ? 'agent.sendPlaceholderWithCtrlEnter' : 'agent.sendPlaceholderWithEnter', { name: profile.placeholderName || profile.title })))"
                 :disabled="!activeProject?.cwdLocked || !activeTab || isActiveTabHistoryDeferred"
@@ -220,7 +221,7 @@
                 @input="onComposerInput"
                 @compositionstart="onCompositionStart"
                 @compositionend="onComposerCompositionEnd"
-                @blur="persistActiveInputDraft"
+                @blur="persistActiveInputDraftAsync"
                 @paste="onPaste($event)"
                 rows="1"
               ></textarea>
@@ -398,6 +399,20 @@
           <input ref="fileInputRef" type="file" multiple style="display:none" @change="onFileSelect" />
           </div>
         </div>
+        <SideAskComposer
+          ref="sideAskComposerRef"
+          v-show="dockMode === 'side_ask'"
+          :has-active-tab="Boolean(activeTab)"
+          :main-thinking="Boolean(activeTab?.thinking)"
+          :quote-text="sideAskQuote"
+          :linked-thread-id="activeLinkedSideAsk?.threadId || ''"
+          :linked-thread-title="activeLinkedSideAsk?.title || ''"
+          @send="onSendSideAsk"
+          @clear-quote="sideAskQuote = ''"
+          @new-topic="onNewSideAskTopic"
+          @preview-image="openImageLightbox"
+        />
+        </div>
 
         <div v-if="dragging" class="drop-mask">{{ $t('agent.dragFile') }}</div>
         <ImageLightbox
@@ -410,7 +425,7 @@
         />
         <StatusBarMetrics
           :metrics="statusBarMetrics"
-          :liveDurationMs="metricsLiveDurationMs"
+          :thinking-start="activeTab?.thinking ? (activeTab._thinkingStart || 0) : 0"
           :compacting="false"
           :finalizing="Boolean(activeTab?._awaitingDone && !activeTab?.thinking)"
           :compact-disabled="!profile.capabilities.compact"
@@ -530,7 +545,14 @@ onMounted(() => codehubInputDock?.registerAnchor?.(dockAnchorId, profile.agentKe
 onBeforeUnmount(() => codehubInputDock?.unregisterAnchor?.(dockAnchorId))
 watch(dockMode, mode => {
   if (mode === 'chat') nextTick(() => focusChatInput())
+  else if (mode === 'side_ask') nextTick(() => {
+    if (isPanelActive.value) sideAskComposerRef.value?.focus?.()
+  })
 })
+
+const sideAskComposerRef = ref(null)
+const sideAskQuote = ref('')
+const sideAskLinkTick = ref(0)
 
 function focusChatInput() {
   if (!isPanelActive.value) return
@@ -555,6 +577,16 @@ import ScrollToPrevMsg from '../components/ScrollToPrevMsg.vue'
 import ComposerSlashPopup from './ComposerSlashPopup.vue'
 import ComposerMentionPopup from './ComposerMentionPopup.vue'
 import ComposerPlusMenu from './ComposerPlusMenu.vue'
+import SideAskComposer from './SideAskComposer.vue'
+import {
+  INSERT_TO_PROJECT_EVENT,
+  clearLinkedSideAskThread,
+  consumePendingProjectInsert,
+  dispatchSideAskRequest,
+  extractProjectContextSnapshot,
+  getLinkedSideAskThread,
+  matchesProjectInsertTarget,
+} from '../utils/sideAskBus.mjs'
 import PanelTopBar from './PanelTopBar.vue'
 import TaskPanel from './TaskPanel.vue'
 import { prepareTaskStateForUserTurn } from '../utils/taskPanelState.mjs'
@@ -733,10 +765,21 @@ const showGitDrawer = ref(false)
 const gitWorkspaceState = useGitWorkspaceChanges((err) => {
   console.error('[GitWorkspace]', err)
 })
+const NOOP = () => {}
 const inputText = ref('')
 const inputEl = ref(null)
+let lastInputSyncedValue = ''
 const textareaAutosize = useTextareaAutosize()
-watch(inputEl, (el) => { if (el) textareaAutosize.bindTextarea(el) }, { immediate: true })
+function syncTextareaDomValue(val) {
+  const el = inputEl.value
+  const str = typeof val === 'string' ? val : ''
+  if (el && el.value !== str) el.value = str
+}
+watch(inputEl, (el) => {
+  if (!el) return
+  syncTextareaDomValue(inputText.value)
+  textareaAutosize.bindTextarea(el)
+}, { immediate: true })
 const { handleHistoryKeydown, pushToHistory, resetHistory } = useInputHistory()
 const isComposing = ref(false)
 
@@ -755,6 +798,7 @@ const sessionDraft = useSessionDraft({
   labelPrefix: `${profile.logTag}.`,
 })
 const persistActiveInputDraft = sessionDraft.persistActiveDraftNow
+const persistActiveInputDraftAsync = sessionDraft.persistActiveDraftAsync
 
 let newChatLock = false
 let _unregAgentEvent = null
@@ -811,19 +855,32 @@ const {
   onDrop, dispose, addImageClick, onFileSelect, onPaste,
 } = useImageAttachments({ getActiveTab: () => activeTab.value })
 
-function setMsgRef(id, el) {
-  if (!el) { if (id != null) delete msgRefs[id]; return }
-  msgRefs[id] = el
-  if (id === activeChatId.value) {
-    activeMsgContainer.value = el
+let currentBoundMsgEl = null
+let currentBoundMsgChatId = null
+function setActiveMsgRef(el) {
+  if (!el) {
+    if (currentBoundMsgChatId != null && msgRefs[currentBoundMsgChatId] === currentBoundMsgEl) {
+      delete msgRefs[currentBoundMsgChatId]
+    }
+    if (activeMsgContainer.value === currentBoundMsgEl) {
+      activeMsgContainer.value = null
+    }
+    currentBoundMsgEl = null
+    currentBoundMsgChatId = null
+    return
   }
+  const id = activeChatId.value
+  currentBoundMsgEl = el
+  currentBoundMsgChatId = id
+  if (id != null) msgRefs[id] = el
+  if (activeMsgContainer.value !== el) activeMsgContainer.value = el
 }
 
-function smartScrollBottom(chatId) {
+function smartScrollBottom(chatId, smooth = false) {
   const id = chatId || activeChatId.value
   requestAnimationFrame(() => {
     if (id === activeChatId.value) {
-      scrollToBottomActive(false)
+      scrollToBottomActive(smooth)
       return
     }
     const el = msgRefs[id]
@@ -832,19 +889,41 @@ function smartScrollBottom(chatId) {
   })
 }
 
-// 智能滚动：活跃 tab 用 scrollOrBump（尊重用户上翻位置），后台 tab 强滚
-function smartScrollToBottom(chatId, smooth = true) {
+const STREAM_SCROLL_THROTTLE_MS = 100
+let streamScrollTimer = null
+let streamScrollRaf = null
+let streamScrollLastAt = 0
+let streamScrollPendingSmooth = false
+
+function flushActiveStreamScroll() {
+  streamScrollRaf = null
+  const smooth = streamScrollPendingSmooth
+  streamScrollPendingSmooth = false
+  streamScrollLastAt = Date.now()
+  scrollOrBump(smooth)
+}
+
+// 智能滚动：活跃 tab 用 100ms 节流 + instant 滚底（尊重用户上翻位置），避免流式每 chunk 重启平滑滚动动画；
+// 后台 tab 未挂载 DOM，切入时由 restoreChatScroll 定位，跳过后台无效回流。
+function smartScrollToBottom(chatId, smooth = false) {
   const id = chatId || activeChatId.value
-  if (id === activeChatId.value) {
-    requestAnimationFrame(() => {
-      if (id !== activeChatId.value) return
-      scrollOrBump(smooth)
-    })
-  } else {
-    const el = msgRefs[id]
-    if (!el) return
-    nextTick(() => { if (el) el.scrollTop = el.scrollHeight })
+  if (id !== activeChatId.value) return
+  if (smooth) streamScrollPendingSmooth = true
+  if (streamScrollTimer || streamScrollRaf) return
+  const elapsed = Date.now() - streamScrollLastAt
+  const delay = Math.max(0, STREAM_SCROLL_THROTTLE_MS - elapsed)
+  if (delay === 0) {
+    streamScrollRaf = requestAnimationFrame(flushActiveStreamScroll)
+    return
   }
+  streamScrollTimer = setTimeout(() => {
+    streamScrollTimer = null
+    if (id !== activeChatId.value) {
+      streamScrollPendingSmooth = false
+      return
+    }
+    streamScrollRaf = requestAnimationFrame(flushActiveStreamScroll)
+  }, delay)
 }
 
 function jumpToMessage(messageId) {
@@ -1376,7 +1455,7 @@ function updateScrollPrevBtn() {
 
 function resetScrollPrev() { scrollPrevCurrentId = null; showScrollPrevBtn.value = false }
 
-function handleScrollBottom() { smartScrollBottom(); resetScrollPrev() }
+function handleScrollBottom() { smartScrollBottom(null, true); resetScrollPrev() }
 function handleScrollPrev() {
   const el = activeMsgContainer.value
   if (!el) return
@@ -2376,9 +2455,9 @@ const availableModelOptions = computed(() => {
   return resolveComposerOptions({
     runtime: modelRuntime.value.options,
     configured: [
-      providerDefaults.value.model || '',
-      ...(Array.isArray(providerDefaults.value.models) ? providerDefaults.value.models : []),
       ...(Array.isArray(providerDefaults.value.modelOptions) ? providerDefaults.value.modelOptions : []),
+      ...(Array.isArray(providerDefaults.value.models) ? providerDefaults.value.models : []),
+      providerDefaults.value.model || '',
       activeTab.value?.model || '',
       ...(channelConfigured.value && profile.defaultModelOption ? [profile.defaultModelOption] : []),
     ],
@@ -3561,6 +3640,7 @@ const composerCommands = useComposerCommands({
   getActiveProject: () => activeProject.value,
   openModelPalette,
   openQuotaPopover,
+  openSideAsk: openSideAskFromCommand,
   invoke,
   message: ElMessage,
   t,
@@ -3584,12 +3664,15 @@ const inputUsableForSlash = computed(() => Boolean(
   activeTab.value && !composerAuthState.value && !isActiveTabHistoryDeferred.value
 ))
 function setComposerText(text, caret) {
-  inputText.value = text
+  const str = typeof text === 'string' ? text : ''
+  lastInputSyncedValue = str
+  inputText.value = str
+  syncTextareaDomValue(str)
   nextTick(() => {
     const el = inputEl.value
     if (!el) return
     el.focus()
-    const position = Number.isInteger(caret) ? caret : text.length
+    const position = Number.isInteger(caret) ? caret : str.length
     el.setSelectionRange(position, position)
     textareaAutosize.resizeNow()
   })
@@ -3643,8 +3726,13 @@ function applySlash(item) {
   applySlashFromAssist(item)
 }
 function onComposerInput(event) {
+  if (isComposing.value || event?.isComposing) return
+  const nextVal = typeof event?.target?.value === 'string'
+    ? event.target.value
+    : (inputEl.value?.value ?? '')
+  lastInputSyncedValue = nextVal
+  if (inputText.value !== nextVal) inputText.value = nextVal
   textareaAutosize.scheduleResize()
-  if (isComposing.value) return
   onComposerAssistInput(event)
 }
 function triggerMention() {
@@ -3655,9 +3743,146 @@ function triggerSlash() {
   if (!composerAssistEnabled.value || !inputUsableForSlash.value) return
   openSlashMenu()
 }
+// ── 单独问（UI 化 /btw）与「填入项目」闭环 ──
+const activeLinkedSideAsk = computed(() => {
+  void sideAskLinkTick.value
+  const key = activeTab.value?.sessionId || activeTab.value?.id || ''
+  return key ? getLinkedSideAskThread(key) : null
+})
+
+function onSideAskFromSelection(selectedText) {
+  const clean = String(selectedText || '').trim()
+  if (!clean) return
+  sideAskQuote.value = clean
+  codehubInputDock?.setMode?.('side_ask')
+  nextTick(() => sideAskComposerRef.value?.focus?.())
+}
+
+function onNewSideAskTopic() {
+  const key = activeTab.value?.sessionId || activeTab.value?.id || ''
+  if (key) {
+    clearLinkedSideAskThread(key)
+    sideAskLinkTick.value += 1
+  }
+  nextTick(() => sideAskComposerRef.value?.focus?.())
+}
+
+function dispatchCurrentSideAsk({ question = '', quote = '', images = [], forceNewThread = false } = {}) {
+  const tab = activeTab.value
+  const project = activeProject.value
+  if (!tab) return
+  const { sourceMeta, snapshotText } = extractProjectContextSnapshot({
+    agentKey: profile.agentKey,
+    project,
+    tab,
+  })
+  const defaults = providerDefaults.value || {}
+  const isApiKeyMode = defaults.authMode === 'apiKey' || (defaults.authMode !== 'account' && Boolean(defaults.providerId))
+  const preferredProviderId = isApiKeyMode ? String(defaults.providerId || '').trim() : ''
+  const preferredProvider = isApiKeyMode ? String(profile.provider || profile.agentKey || '').trim() : ''
+  const preferredModel = isApiKeyMode ? String(tab.model || defaultModel.value || defaults.model || '').trim() : ''
+
+  dispatchSideAskRequest({
+    chatKey: tab.sessionId || tab.id || '',
+    forceNewThread,
+    question,
+    quote,
+    images,
+    sourceMeta,
+    contextSnapshot: snapshotText,
+    preferredProviderId,
+    preferredProvider,
+    preferredModel,
+  })
+  sideAskQuote.value = ''
+  sideAskLinkTick.value += 1
+}
+
+function onSendSideAsk({ question, quote, images } = {}) {
+  dispatchCurrentSideAsk({ question, quote, images })
+}
+
+function openSideAskFromCommand({ text = '' } = {}) {
+  const trimmed = String(text || '').trim()
+  if (!trimmed) {
+    codehubInputDock?.setMode?.('side_ask')
+    nextTick(() => sideAskComposerRef.value?.focus?.())
+    return
+  }
+  dispatchCurrentSideAsk({ question: trimmed })
+}
+
+function applyProjectInsertPayload(payload) {
+  const cleanText = String(payload?.text || '').trim()
+  if (!cleanText) return false
+  const target = {
+    agentKey: profile.agentKey,
+    projectId: activeProject.value?.id || '',
+    cwd: activeProject.value?.cwd || '',
+    chatId: activeTab.value?.id || '',
+    chatKey: activeTab.value?.sessionId || '',
+  }
+  if (!matchesProjectInsertTarget(payload?.sourceMeta, target)) return false
+  if (!activeTab.value) return false
+
+  codehubInputDock?.setMode?.('chat')
+  const existing = String(inputEl.value?.value ?? inputText.value ?? '').trim()
+  const merged = existing ? `${existing}\n\n${cleanText}` : cleanText
+  setComposerText(merged)
+  void persistActiveInputDraftAsync()
+  return true
+}
+
+function drainPendingProjectInsert() {
+  if (!isPanelActive.value || !activeTab.value) return
+  const target = {
+    agentKey: profile.agentKey,
+    projectId: activeProject.value?.id || '',
+    cwd: activeProject.value?.cwd || '',
+    chatId: activeTab.value?.id || '',
+    chatKey: activeTab.value?.sessionId || '',
+  }
+  const pending = consumePendingProjectInsert(target)
+  if (pending) applyProjectInsertPayload(pending)
+}
+
+function onInsertToProjectEvent(event) {
+  const detail = event?.detail
+  if (!detail) return
+  const target = {
+    agentKey: profile.agentKey,
+    projectId: activeProject.value?.id || '',
+    cwd: activeProject.value?.cwd || '',
+    chatId: activeTab.value?.id || '',
+    chatKey: activeTab.value?.sessionId || '',
+  }
+  if (!matchesProjectInsertTarget(detail.sourceMeta, target)) return
+  // 若目标面板当前激活且匹配则立即消费；否则留待面板激活/切会话后 drain
+  if (isPanelActive.value && activeTab.value) {
+    const consumed = consumePendingProjectInsert(target) || detail
+    applyProjectInsertPayload(consumed)
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener(INSERT_TO_PROJECT_EVENT, onInsertToProjectEvent)
+  }
+  nextTick(drainPendingProjectInsert)
+})
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener(INSERT_TO_PROJECT_EVENT, onInsertToProjectEvent)
+  }
+})
+watch([isPanelActive, activeChatId], ([active]) => {
+  if (active) nextTick(drainPendingProjectInsert)
+})
+
 // 切换会话 / 项目、清空输入框时关闭两个弹层。
 watch([activeChatId, () => activeProject.value?.cwd], () => {
   clearComposerAssist()
+  sideAskQuote.value = ''
   if (typeof refreshPanelCapabilities === 'function') void refreshPanelCapabilities()
 })
 watch(inputText, value => { if (!value) clearComposerAssist() })
@@ -3708,6 +3933,11 @@ function onCompositionEnd() {
 }
 function onComposerCompositionEnd(event) {
   onCompositionEnd()
+  const nextVal = typeof event?.target?.value === 'string'
+    ? event.target.value
+    : (inputEl.value?.value ?? '')
+  lastInputSyncedValue = nextVal
+  if (inputText.value !== nextVal) inputText.value = nextVal
   onComposerAssistInput(event)
   textareaAutosize.scheduleResize()
 }
@@ -3736,6 +3966,7 @@ const {
 } = useAgentMetricsController({
   mergeMetrics: mergeAgentMetrics,
   areMetricsEquivalent: profile.metrics.adapter.areEquivalent,
+  manageTimer: false,
 })
 
 // 页脚（阶段 3，K.3.2）：终值来源由这一家的 adapter 声明（profile.metrics.adapter），共用壳自己不知道是哪一家。
@@ -3833,7 +4064,13 @@ watch(
 )
 
 watch(inputText, () => {
-  nextTick(() => textareaAutosize.scheduleResize())
+  const str = typeof inputText.value === 'string' ? inputText.value : ''
+  const fromUserInput = Boolean(inputEl.value && inputEl.value.value === str && str === lastInputSyncedValue)
+  if (!fromUserInput) {
+    lastInputSyncedValue = str
+    syncTextareaDomValue(str)
+    nextTick(() => textareaAutosize.scheduleResize())
+  }
   if (!activeTab.value) return
   sessionDraft.scheduleActiveDraftPersist()
 })
@@ -4242,7 +4479,7 @@ onUnmounted(() => {
   window.removeEventListener('beforeunload', persistActiveInputDraft)
   window.removeEventListener('beforeunload', handlePanelFlushOnUnload)
   window.removeEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
-  void persistActiveInputDraft()
+  void persistActiveInputDraftAsync()
   handlePanelFlushOnUnload()
   disposeAgentStream()
   sessionDraft.dispose()
@@ -4251,6 +4488,8 @@ onUnmounted(() => {
   resolveProfileIpc(profile.ipc, 'offAgentListeners')?.()
   if (scrollThrottleTimer) { clearTimeout(scrollThrottleTimer); scrollThrottleTimer = null }
   if (wheelThrottleTimer) { clearTimeout(wheelThrottleTimer); wheelThrottleTimer = null }
+  if (streamScrollTimer) { clearTimeout(streamScrollTimer); streamScrollTimer = null }
+  if (streamScrollRaf) { cancelAnimationFrame(streamScrollRaf); streamScrollRaf = null }
 })
 </script>
 
@@ -4358,6 +4597,7 @@ onUnmounted(() => {
   min-height: 0;
   position: relative;
   overflow: hidden;
+  contain: layout style;
 }
 
 .cc-messages-wrap {
@@ -4368,6 +4608,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   background: var(--cc-bg);
+  contain: layout style;
 }
 .cc-messages { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 0 8px; transition: padding-top 0.2s ease; }
 /* 宽窗口下消息与输入区同一居中列，避免内容无限拉宽（不改变滚动容器与 DOM 结构）。 */

@@ -24,22 +24,22 @@ export function readCodexChannelProvider(provider = {}) {
   const source = provider && typeof provider === 'object' ? provider : {}
   const draft = cloneJson(source) || {}
   delete draft.clearApiKey
+  delete draft.otherModels
+  delete draft.extras
   const tomlDraft = extractProviderDraftFromToml(source.tomlText || '')
-  const split = splitModelDraft(source)
   const altModels = Array.isArray(source.alternativeModels) ? source.alternativeModels : []
   const declaredModels = Array.isArray(source.models) && source.models.length
     ? source.models
     : altModels
-  const modelSplit = declaredModels.length
-    ? splitModelDraft({ model: source.model || tomlDraft.model || '', models: declaredModels })
-    : split
+  const rawModel = String(source.model || tomlDraft.model || '').trim()
+  const modelSplit = splitModelDraft({ model: rawModel, models: declaredModels })
 
   draft.name = String(source.name || tomlDraft.name || '')
   draft.note = String(source.note || '')
   draft.key = String(source.key || tomlDraft.apiKey || '')
   draft.url = String(source.url || tomlDraft.url || '')
-  draft.model = String(source.model || tomlDraft.model || modelSplit.model || '')
-  draft.otherModels = Array.isArray(modelSplit.extras) ? modelSplit.extras : []
+  draft.model = modelSplit.model
+  draft.models = Array.isArray(modelSplit.models) ? modelSplit.models : []
   draft.effort = ''
   draft.reasoningEffort = normalizeCodexReasoningEffort(source.reasoningEffort || tomlDraft.reasoningEffort) || ''
   draft.contextWindow = normalizeCodexContextWindow(source.contextWindow || tomlDraft.contextWindow)
@@ -74,10 +74,11 @@ export function writeCodexChannelProvider(draft = {}, ctx = {}) {
   row.name = String(draft.name ?? '').trim()
   row.url = String(draft.url ?? '').trim()
   row.key = String(draft.key ?? '')
-  row.model = String(draft.model ?? '').trim()
   const models = Array.isArray(row.models) ? row.models.map(item => String(item || '').trim()).filter(Boolean) : []
+  const rawDefault = String(draft.model ?? '').trim()
+  row.model = rawDefault && models.includes(rawDefault) ? rawDefault : (models[0] || rawDefault)
   row.models = models
-  row.alternativeModels = models.slice(1)
+  row.alternativeModels = models.filter(id => id !== row.model)
   const apiFormat = draft.api ?? draft.apiFormat
   row.apiFormat = apiFormat === 'chat' ? 'chat' : 'responses'
   row.reasoningEffort = normalizeCodexReasoningEffort(draft.reasoningEffort ?? draft.effort)

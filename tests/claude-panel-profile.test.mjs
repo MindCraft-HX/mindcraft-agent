@@ -184,8 +184,9 @@ test('Claude channel adapter maps four tiers (haiku/sonnet/opus/fable) and remov
   assert.equal(draft.language, 'en-US')
   assert.equal(draft.effortLevel, 'high')
   assert.equal(draft.permissionPolicy, 'allow_all')
-  // 旧版 Claude 表单不再把档位模型铺成“其他模型”。
-  assert.deepEqual(draft.otherModels, [])
+  // 旧版 Claude 表单不再把档位模型铺成“其他模型”，draft.models 仅保留主档位模型。
+  assert.equal(draft.otherModels, undefined)
+  assert.deepEqual(draft.models, ['opus-model'])
 
   const row = writeClaudeChannelProvider({
     ...draft,
@@ -262,7 +263,8 @@ test('Claude channel adapter migrates legacy tierModels into declared model cand
   })
   assert.equal(legacyDraft.model, 'opus-legacy')
   assert.equal(legacyDraft.selectedTier, 'opus')
-  assert.deepEqual(legacyDraft.otherModels, [])
+  assert.equal(legacyDraft.otherModels, undefined)
+  assert.deepEqual(legacyDraft.models, ['opus-legacy'])
 
   const saved = writeClaudeChannelProvider({
     ...legacyDraft,
@@ -298,7 +300,8 @@ test('Claude channel adapter migrates legacy tierModels into declared model cand
   const reread = readClaudeChannelProvider(tiersOnly)
   assert.equal(reread.model, 's-model')
   assert.equal(reread.selectedTier, 'sonnet')
-  assert.deepEqual(reread.otherModels, [])
+  assert.equal(reread.otherModels, undefined)
+  assert.deepEqual(reread.models, ['s-model'])
 
   const tierMappingSource = read('packages/agent/src/components/claudeCode/components/ChannelTierMapping.vue')
   assert.match(tierMappingSource, /tier-input-\$\{tier\}/)

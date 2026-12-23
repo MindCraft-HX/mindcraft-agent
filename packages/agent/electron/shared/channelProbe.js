@@ -133,9 +133,15 @@ function uniqueModelIds(values) {
   return result
 }
 
-/** 渠道声明的模型，默认模型排在第一位；供输入框的模型下拉使用。 */
+/**
+ * 渠道声明的模型清单（严格保持用户在渠道里排好的顺序）；供输入框的模型下拉使用。
+ * 仅当旧数据的默认模型 `model` 不在 `models` 中时才补到头部兼容。
+ */
 function channelModelOptions({ model = '', models = [] } = {}) {
-  return uniqueModelIds([model, ...(Array.isArray(models) ? models : [])])
+  const ids = uniqueModelIds(Array.isArray(models) ? models : [])
+  const defaultId = String(typeof model === 'string' ? model : (model && model.id) || '').trim()
+  if (defaultId && !ids.includes(defaultId)) ids.unshift(defaultId)
+  return ids
 }
 
 /** Gemini `models.list` 响应 → `[{ id, name }]`；只保留能 generateContent 的条目。 */

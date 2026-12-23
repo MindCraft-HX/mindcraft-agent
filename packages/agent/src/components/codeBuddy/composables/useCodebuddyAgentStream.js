@@ -75,10 +75,10 @@ const ITEM_TOOL_HANDLERS = {
 
 /** WorkBuddy stream adapter over the shared agent stream kernel. */
 export function useCodebuddyAgentStream({
-  tabs, projects, getActiveProjectId, isPanelActive, onBackgroundTaskDone,
+  tabs, projects, getActiveProjectId, getActiveChatId = null, isPanelActive, onBackgroundTaskDone,
   scrollBottom, saveHistory, nextMsgId,
   isWriteTool, isEditTool, isBashTool, isReadTool,
-  inferToolFailureFromText, createToolMessage, onNewMessage, trimMessages,
+  inferToolFailureFromText, createToolMessage, onNewMessage, trimMessages, trimMessagesOnStream = null,
   // system/error 没带可读文本时的本地化兜底文案。
   errorText = null,
   // 出错卡片是鉴权失败时用的标题（本地化文案，由面板提供）。
@@ -133,10 +133,10 @@ export function useCodebuddyAgentStream({
   }
 
   return createAgentStreamComposable({
-    tabs, projects, getActiveProjectId, isPanelActive, onBackgroundTaskDone,
+    tabs, projects, getActiveProjectId, getActiveChatId, isPanelActive, onBackgroundTaskDone,
     scrollBottom, saveHistory, nextMsgId,
     isWriteTool, isEditTool, isBashTool, isReadTool,
-    inferToolFailureFromText, createToolMessage, onNewMessage, trimMessages,
+    inferToolFailureFromText, createToolMessage, onNewMessage, trimMessages, trimMessagesOnStream,
     runtime: {
       markDone: markCodebuddyDone,
       markAbortRequested: markCodebuddyAbortRequested,

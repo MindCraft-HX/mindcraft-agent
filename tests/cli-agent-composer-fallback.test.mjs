@@ -12,6 +12,7 @@ import {
 import { antigravityPanelProfile } from '../packages/agent/src/components/antigravity/panelProfile.mjs'
 import { presentRunModes } from '../packages/agent/src/components/agentCommon/utils/runModePresentation.mjs'
 import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBuddy/panelProfile.mjs'
+import { codexPanelProfile } from '../packages/agent/src/components/codeX/panelProfile.mjs'
 import { resolveAntigravitySendRejection } from '../packages/agent/src/components/antigravity/utils/sendRejectionModel.mjs'
 
 const require = createRequire(import.meta.url)
@@ -327,7 +328,7 @@ test('shared composer compiles with declared fallbacks and shows settings help a
   assert.deepEqual(template.errors, [])
 
   // 模型与档位没有写死的静态兜底（migration-plan A.1）；拿不到选项时控件保留并说明原因（ui-contract 3.2）。
-  assert.match(source, /configured:\s*\[\s*providerDefaults\.value\.model/)
+  assert.match(source, /configured:\s*\[[\s\S]{0,240}providerDefaults\.value\.model/)
   assert.match(source, /configured:\s*\[providerDefaults\.value\.thoughtLevel \|\| providerDefaults\.value\.effort \|\| ''\]/)
   assert.match(source, /fallback:\s*profile\.runModes/)
   assert.doesNotMatch(source, /fallback:\s*profile\.fallback(Model|Effort)Options/, 'the rejected static single-item fallback must not return')
@@ -368,4 +369,79 @@ test('composer fallback and configuration guidance is localized', () => {
       assert.ok(dict.agent[key], `${locale}: agent.${key}`)
     }
   }
+})
+
+test('when starred default model is at index 2, new sessions select it while ModelPalette keeps exact user-sorted order', () => {
+  // 1) Antigravity
+  const agyCapabilities = {
+    models: {
+      currentModelId: 'gemini-3.1-pro-low',
+      availableModels: [
+        { modelId: 'gemini-4-carbon-low' }, { modelId: 'gemini-4-carbon-high' },
+        { modelId: 'gemini-4-neon-low' }, { modelId: 'gemini-4-neon-high' }, { modelId: 'gemini-4-neon-xhigh' },
+        { modelId: 'gemini-4-hydrogen-low' }, { modelId: 'gemini-4-hydrogen-high' },
+      ],
+    },
+    configOptions: [
+      {
+        id: 'model',
+        currentValue: 'gemini-3.1-pro',
+        options: [
+          { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+          { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+          { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+        ],
+      },
+      { id: 'thought_level', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }, { value: 'xhigh' }] },
+    ],
+  }
+  const agy = resolveShellComposer(antigravityPanelProfile, {
+    defaults: {
+      authMode: 'apiKey',
+      source: 'provider',
+      hasApiKey: true,
+      model: 'gemini-4-hydrogen',
+      modelOptions: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen'],
+    },
+    tab: { model: '', _modelExplicit: false, _sessionCapabilities: agyCapabilities },
+  })
+  assert.deepEqual(
+    agy.availableModelOptions.value.map(opt => opt.id),
+    ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen'],
+  )
+  assert.equal(agy.runtimeModelValue.value, 'gemini-4-hydrogen')
+
+  // 2) WorkBuddy (API Key channel)
+  const wb = resolveShellComposer(codeBuddyPanelProfile, {
+    defaults: {
+      authMode: 'apiKey',
+      source: 'provider',
+      hasApiKey: true,
+      model: 'GLM-5.5',
+      modelOptions: ['GLM-5.3', 'GLM-5.4', 'GLM-5.5'],
+    },
+    tab: { model: '' },
+  })
+  assert.deepEqual(
+    wb.availableModelOptions.value.map(opt => opt.id),
+    ['GLM-5.3', 'GLM-5.4', 'GLM-5.5'],
+  )
+  assert.equal(wb.runtimeModelValue.value, 'GLM-5.5')
+
+  // 3) Codex
+  const codex = resolveShellComposer(codexPanelProfile, {
+    defaults: {
+      authMode: 'apiKey',
+      source: 'provider',
+      hasApiKey: true,
+      model: 'o4-mini',
+      modelOptions: ['deepseek-flash', 'gpt-6-astra', 'o4-mini'],
+    },
+    tab: { model: '' },
+  })
+  assert.deepEqual(
+    codex.availableModelOptions.value.map(opt => opt.id),
+    ['deepseek-flash', 'gpt-6-astra', 'o4-mini'],
+  )
+  assert.equal(codex.runtimeModelValue.value, 'o4-mini')
 })

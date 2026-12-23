@@ -325,7 +325,7 @@ test('ChannelFieldModelSlots marks selected models the CLI session does not offe
   ]
   const html = await render(runtime, component, {
     defaultModel: 'gemini-4-carbon',
-    otherModels: ['gemini-4-neon', 'claude-sonnet-5-5', 'claude-opus-5-5'],
+    models: ['gemini-4-carbon', 'gemini-4-neon', 'claude-sonnet-5-5', 'claude-opus-5-5'],
     suggestions: ['gemini-4-carbon', 'gemini-4-neon'],
     sessionModels,
     fetchedModels: [],
@@ -335,21 +335,21 @@ test('ChannelFieldModelSlots marks selected models the CLI session does not offe
   })
   assert.match(html, /data-testid="channel-unsupported-models"[^>]*>[\s\S]*claude-sonnet-5-5[\s\S]*claude-opus-5-5/)
   assert.match(html, /data-testid="channel-unsupported-tag"[^>]*>当前会话不支持<\/span>/)
-  assert.match(html, /class="model-chip is-unsupported"[^>]*data-testid="channel-extra-model"/)
+  assert.match(html, /class="model-chip is-unsupported"[^>]*draggable="true"[^>]*data-testid="channel-enabled-model"/)
   // 会话提供的已选型号不标不支持。
   assert.equal((html.match(/data-testid="channel-unsupported-tag"/g) || []).length, 2)
   // 没有 sessionModels 时（WorkBuddy 等）不显示标记或告警。
   const withoutSession = await render(runtime, component, {
-    defaultModel: 'custom-model', otherModels: ['other-custom'], suggestions: [], sessionModels: [], fetchedModels: [],
+    defaultModel: 'custom-model', models: ['custom-model', 'other-custom'], suggestions: [], sessionModels: [], fetchedModels: [],
   })
   assert.doesNotMatch(withoutSession, /channel-unsupported-models|channel-unsupported-tag/)
 })
 
-test('ChannelFieldModelSlots renders fetch/test actions, probe result, picker groups and model chips', async () => {
+test('ChannelFieldModelSlots renders unified ordered enabled models with default star, drag support and picker groups', async () => {
   const runtime = createRuntime()
   const filename = path.join(FIELD_DIR, 'ChannelFieldModelSlots.vue')
   const component = loadComponent(runtime, filename)
-  for (const event of ['update:defaultModel', 'update:otherModels', 'fetch-models', 'test-connection', 'toggle-model', 'remove-extra']) {
+  for (const event of ['update:defaultModel', 'update:models', 'fetch-models', 'test-connection', 'toggle-model', 'set-default', 'remove-model', 'reorder-models']) {
     assert.ok(component.emits.includes(event), event)
   }
   const sessionModels = [
@@ -360,9 +360,10 @@ test('ChannelFieldModelSlots renders fetch/test actions, probe result, picker gr
     { id: 'gemini-3.1-pro-preview', name: 'gemini-3.1-pro-preview' },
     { id: 'gemini-4-carbon-low', name: 'gemini-4-carbon-low' },
   ]
+  // 默认模型在第 2 位：列表顺序保持原样，且第 2 项亮起 ★ 默认
   const html = await render(runtime, component, {
-    defaultModel: 'gemini-4-carbon',
-    otherModels: ['gemini-4-neon', 'extra-model'],
+    defaultModel: 'gemini-4-neon',
+    models: ['gemini-4-carbon', 'gemini-4-neon', 'extra-model'],
     suggestions: ['gemini-4-carbon', 'gemini-4-neon', 'extra-model'],
     sessionModels,
     fetchedModels,
@@ -383,24 +384,25 @@ test('ChannelFieldModelSlots renders fetch/test actions, probe result, picker gr
   assert.match(html, /CLI 会话认的型号（推荐从这里选）/)
   assert.match(html, /端点返回的型号：仅供核对/)
   assert.match(html, /<input type="checkbox"[^>]*checked/)
-  // 默认模型输入（含 datalist 候选）与其他模型 chips
-  assert.match(html, /data-testid="channel-default-model"/)
-  assert.match(html, /value="gemini-4-carbon"/)
+  // 统一有序已启用模型列表：draggable、星标默认、保持顺序、底部添加带 datalist
+  assert.match(html, /data-testid="channel-enabled-models"/)
+  assert.match(html, /已启用模型/)
+  const chipIds = [...html.matchAll(/data-model-id="([^"]+)"/g)].map(match => match[1])
+  assert.deepEqual(chipIds, ['gemini-4-carbon', 'gemini-4-neon', 'extra-model'])
+  assert.match(html, /data-model-id="gemini-4-neon"[^>]*data-default="true"/)
+  assert.match(html, /data-testid="channel-default-badge"[^>]*>默认<\/span>/)
+  assert.equal((html.match(/data-testid="channel-default-badge"/g) || []).length, 1)
+  assert.match(html, /draggable="true"/)
   assert.match(html, /<datalist id="channel-model-options"/)
-  assert.match(html, /data-testid="channel-extra-model"/)
-  assert.match(html, /extra-model/)
   assert.match(html, /data-testid="channel-add-model"/)
   assert.match(html, /data-testid="channel-add-model-btn"[^>]*>添加<\/button>/)
-  assert.match(html, /data-testid="channel-other-models"/)
   assert.match(html, /模型设置/)
   assert.match(html, /分档映射（高级）仅在渠道支持时显示/)
   assert.match(html, /advanced-slot/)
-  assert.match(html, /默认模型/)
-  assert.match(html, /其他模型/)
 
   // 验证中：按钮禁用并显示“检查中…”
   const probing = await render(runtime, component, {
-    defaultModel: '', otherModels: [], suggestions: [], sessionModels: [], fetchedModels: [],
+    defaultModel: '', models: [], suggestions: [], sessionModels: [], fetchedModels: [],
     probing: true, probe: null, showPicker: false,
   })
   assert.match(probing, /<button[^>]*disabled[^>]*data-testid="channel-fetch-models"[^>]*>检查中…<\/button>/)
@@ -408,83 +410,108 @@ test('ChannelFieldModelSlots renders fetch/test actions, probe result, picker gr
 
   // #actions 槽覆盖右上按钮
   const customActions = await render(runtime, component, {
-    defaultModel: '', otherModels: [], suggestions: [], sessionModels: [], fetchedModels: [],
+    defaultModel: '', models: [], suggestions: [], sessionModels: [], fetchedModels: [],
   }, { actions: () => h('button', { class: 'custom-actions' }, 'CUSTOM ACTIONS') })
   assert.match(customActions, /custom-actions/)
   assert.doesNotMatch(customActions, /channel-fetch-models/)
 
   // 空白表单：没有 probe / picker / chips 时不渲染多余空块
   const blank = await render(runtime, component, {
-    defaultModel: '', otherModels: [], suggestions: [], sessionModels: [], fetchedModels: [], showPicker: false,
+    defaultModel: '', models: [], suggestions: [], sessionModels: [], fetchedModels: [], showPicker: false,
   })
   assert.doesNotMatch(blank, /channel-probe-result/)
   assert.doesNotMatch(blank, /channel-model-picker/)
-  assert.match(blank, /尚未添加其他模型/)
+  assert.match(blank, /尚未添加模型/)
 })
 
-test('ChannelFieldModelSlots add action keeps Enter support and reports empty / duplicate input without clearing it', () => {
-  const runtime = createRuntime()
+test('ChannelFieldModelSlots add, star-default and drag-reorder actions keep order and default semantics', () => {
   const filename = path.join(FIELD_DIR, 'ChannelFieldModelSlots.vue')
-  const component = loadComponent(runtime, filename)
   const source = fs.readFileSync(filename, 'utf8')
-  assert.match(source, /@keydown\.enter\.prevent="addExtra"/)
-  assert.match(source, /@click="addExtra"/)
+  assert.match(source, /@keydown\.enter\.prevent="addModel"/)
+  assert.match(source, /@click="addModel"/)
   assert.match(source, /agent\.modelAddEmpty/)
   assert.match(source, /agent\.modelAlreadyAdded/)
+  assert.match(source, /agent\.modelAddUnsupported/)
+  assert.match(source, /data-testid="channel-duplicate-set-default"/)
+  assert.match(source, /draggable="true"/)
 
   const makeRef = value => ({ value })
-  const state = {
-    newModel: makeRef('   '),
-    addFeedback: makeRef(''),
-    selectedIds: { value: ['model-a', 'model-b'] },
-    props: { otherModels: ['model-b'] },
-    emitted: [],
+  const runHandlers = ({ ordered = ['model-a', 'model-b'], effective = 'model-a', sessionIds = [], inputValue = '' } = {}) => {
+    const newModel = makeRef(inputValue)
+    const addFeedback = makeRef('')
+    const duplicateModelId = makeRef('')
+    const dragIndex = makeRef(-1)
+    const dropTarget = makeRef({ index: -1, position: '' })
+    const orderedModels = { value: [...ordered] }
+    const effectiveDefault = { value: effective }
+    const sessionModelIdSet = { value: new Set(sessionIds) }
+    const props = { defaultModel: effective }
+    const emitted = []
+    const emit = (event, value) => emitted.push([event, value])
+    const start = source.indexOf('function clearAddFeedback(')
+    const end = source.indexOf('\nconst sessionModelIdSet', start)
+    assert.ok(start >= 0 && end > start, 'model slots handlers slice not found')
+    const fns = new Function(
+      'newModel', 'addFeedback', 'duplicateModelId', 'dragIndex', 'dropTarget',
+      'orderedModels', 'effectiveDefault', 'sessionModelIdSet', 'props', 'emit',
+      'addChannelModel', 'reorderChannelModels',
+      `${source.slice(start, end)}\nreturn { addModel, selectDefault, promoteDuplicateToDefault, onDragStart, onDragOver, onDrop }`,
+    )(
+      newModel, addFeedback, duplicateModelId, dragIndex, dropTarget,
+      orderedModels, effectiveDefault, sessionModelIdSet, props, emit,
+      channelFormModel.addChannelModel, channelFormModel.reorderChannelModels,
+    )
+    return { ...fns, newModel, addFeedback, duplicateModelId, dragIndex, dropTarget, emitted }
   }
-  const emit = (event, value) => state.emitted.push([event, value])
-  // addExtra 用到 newModel / addFeedback / selectedIds / props / emit。
-  const start = source.indexOf('function addExtra(')
-  const end = source.indexOf('\nconst addFeedback', start)
-  assert.ok(start >= 0 && end > start, 'addExtra slice not found')
-  const addExtra = new Function('newModel', 'addFeedback', 'selectedIds', 'props', 'emit',
-    `${source.slice(start, end)}\nreturn addExtra`)(
-    state.newModel, state.addFeedback, state.selectedIds, state.props, emit)
 
   // 空输入：提示但不添加，输入内容不清空
-  addExtra()
-  assert.equal(state.addFeedback.value, 'empty')
-  assert.deepEqual(state.emitted, [])
-  assert.equal(state.newModel.value, '   ')
+  const emptyRun = runHandlers({ inputValue: '   ' })
+  emptyRun.addModel()
+  assert.equal(emptyRun.addFeedback.value, 'empty')
+  assert.deepEqual(emptyRun.emitted, [])
+  assert.equal(emptyRun.newModel.value, '   ')
 
-  // 重复（包括默认模型）：提示但不添加，输入内容不清空
-  state.newModel.value = 'model-a'
-  addExtra()
-  assert.equal(state.addFeedback.value, 'duplicate')
-  assert.deepEqual(state.emitted, [])
-  assert.equal(state.newModel.value, 'model-a')
+  // 重复（非默认项）：提示已存在并记录 duplicateModelId，可直接一键设为默认
+  const dupRun = runHandlers({ ordered: ['model-a', 'model-b'], effective: 'model-a', inputValue: 'model-b' })
+  dupRun.addModel()
+  assert.equal(dupRun.addFeedback.value, 'duplicate')
+  assert.equal(dupRun.duplicateModelId.value, 'model-b')
+  assert.deepEqual(dupRun.emitted, [])
+  dupRun.promoteDuplicateToDefault()
+  assert.deepEqual(dupRun.emitted, [['set-default', 'model-b'], ['update:defaultModel', 'model-b']])
 
-  // 正常添加：去空格、清空输入、清掉提示
-  state.newModel.value = '  model-c  '
-  addExtra()
-  assert.equal(state.addFeedback.value, '')
-  assert.equal(state.newModel.value, '')
-  assert.deepEqual(state.emitted, [['update:otherModels', ['model-b', 'model-c']]])
+  // 正常添加（空列表添加第 1 个自动成为默认）
+  const firstAdd = runHandlers({ ordered: [], effective: '', inputValue: '  model-first  ' })
+  firstAdd.addModel()
+  assert.equal(firstAdd.addFeedback.value, '')
+  assert.equal(firstAdd.newModel.value, '')
+  assert.deepEqual(firstAdd.emitted, [['update:models', ['model-first']], ['update:defaultModel', 'model-first']])
 
-  // 当前 CLI 会话不提供的型号：仍添加并保存，但给出明确“不支持”提示（不静默）。
-  const unsupportedState = {
-    newModel: makeRef('claude-sonnet-5-5'),
-    addFeedback: makeRef(''),
-    selectedIds: { value: ['gemini-4-carbon'] },
-    props: { otherModels: [], sessionModels: [{ id: 'gemini-4-carbon' }, { id: 'gemini-4-neon' }] },
-    emitted: [],
-  }
-  const addUnsupported = new Function('newModel', 'addFeedback', 'selectedIds', 'props', 'emit',
-    `${source.slice(start, end)}\nreturn addExtra`)(
-    unsupportedState.newModel, unsupportedState.addFeedback, unsupportedState.selectedIds, unsupportedState.props,
-    (event, value) => unsupportedState.emitted.push([event, value]))
-  addUnsupported()
-  assert.equal(unsupportedState.addFeedback.value, 'unsupported')
-  assert.deepEqual(unsupportedState.emitted, [['update:otherModels', ['claude-sonnet-5-5']]])
-  assert.match(source, /agent\.modelAddUnsupported/)
+  // 当前 CLI 会话不提供的型号：仍添加并保存，但给出明确“不支持”提示
+  const unsupportedRun = runHandlers({
+    ordered: ['gemini-4-carbon'],
+    effective: 'gemini-4-carbon',
+    sessionIds: ['gemini-4-carbon', 'gemini-4-neon'],
+    inputValue: 'claude-sonnet-5-5',
+  })
+  unsupportedRun.addModel()
+  assert.equal(unsupportedRun.addFeedback.value, 'unsupported')
+  assert.deepEqual(unsupportedRun.emitted, [['update:models', ['gemini-4-carbon', 'claude-sonnet-5-5']]])
+
+  // 点击非首项星标设为默认：仅发 set-default / update:defaultModel，绝不改动列表顺序
+  const starRun = runHandlers({ ordered: ['m1', 'm2', 'm3'], effective: 'm1' })
+  starRun.selectDefault('m2')
+  assert.deepEqual(starRun.emitted, [['set-default', 'm2'], ['update:defaultModel', 'm2']])
+
+  // 拖拽调序：把下标 2 拖到下标 0 之前，输出新顺序且不改默认模型
+  const dragRun = runHandlers({ ordered: ['m1', 'm2', 'm3'], effective: 'm2' })
+  dragRun.onDragStart(2, { dataTransfer: { effectAllowed: '', setData() {} } })
+  dragRun.onDragOver(0, { currentTarget: { getBoundingClientRect: () => ({ left: 0, width: 100 }) }, clientX: 10, dataTransfer: { dropEffect: '' } })
+  dragRun.onDrop(0)
+  assert.deepEqual(dragRun.emitted, [
+    ['update:models', ['m3', 'm1', 'm2']],
+    ['reorder-models', ['m3', 'm1', 'm2']],
+  ])
 })
 
 // ── ProviderChannelForm ───────────────────────────────────────────────────────────
@@ -508,7 +535,7 @@ test('ProviderChannelForm renders the unified field order, copy overrides, avata
   assert.match(html, /class="pf-title"[^>]*>编辑渠道<\/span>/)
   assert.match(html, /class="pf-close"/)
   // 字段顺序：名称/备注 → API Key → 地址 → 模型（最后是 footer）
-  const order = ['data-testid="channel-name"', 'data-testid="channel-api-key"', 'api-base-input', 'data-testid="channel-fetch-models"', 'data-testid="channel-default-model"', 'data-testid="channel-extra-model"', 'class="pf-footer"']
+  const order = ['data-testid="channel-name"', 'data-testid="channel-api-key"', 'api-base-input', 'data-testid="channel-fetch-models"', 'data-testid="channel-enabled-models"', 'data-testid="channel-add-model"', 'class="pf-footer"']
   let at = -1
   for (const needle of order) {
     const next = html.indexOf(needle)
@@ -526,10 +553,9 @@ test('ProviderChannelForm renders the unified field order, copy overrides, avata
   assert.match(html, /用于身份认证，支持官方 Key、第三方代理 Key 或自建 Key。/)
   assert.match(html, /申请 API Key →/)
   assert.match(html, /API 请求地址/)
-  assert.match(html, /默认模型/)
-  assert.match(html, /其他模型/)
-  assert.match(html, /value="model-a"/)
-  assert.match(html, /model-b/)
+  assert.match(html, /已启用模型/)
+  assert.match(html, /data-model-id="model-a"[^>]*data-default="true"/)
+  assert.match(html, /data-model-id="model-b"/)
   assert.match(html, /取消/)
   assert.match(html, /保存/)
   assert.doesNotMatch(html, /data-testid="channel-form-error"/)
@@ -616,8 +642,8 @@ test('ProviderChannelForm #model-slots replaces the generic model block; callers
   const provider = { name: 'Alpha', model: 'model-a', models: ['model-a', 'model-b'], key: 'stored-secret-value' }
 
   const defaultHtml = await render(runtime, component, { visible: true, provider, isNew: false, hadApiKey: true, api: {} })
-  assert.match(defaultHtml, /data-testid="channel-default-model"/)
-  assert.match(defaultHtml, /data-testid="channel-other-models"/)
+  assert.match(defaultHtml, /data-testid="channel-enabled-models"/)
+  assert.match(defaultHtml, /data-testid="channel-enabled-model"/)
   assert.match(defaultHtml, /data-testid="channel-fetch-models"/)
   assert.match(defaultHtml, /data-testid="channel-test-connection"/)
 
@@ -635,8 +661,8 @@ test('ProviderChannelForm #model-slots replaces the generic model block; callers
   assert.match(html, /data-has-fetch="function"/)
   assert.match(html, /SLOTS:Alpha:stored-secret-value/)
   // 通用模型区块整体被替换；其他字段仍在。
-  assert.doesNotMatch(html, /data-testid="channel-default-model"/)
-  assert.doesNotMatch(html, /data-testid="channel-other-models"/)
+  assert.doesNotMatch(html, /data-testid="channel-enabled-models"/)
+  assert.doesNotMatch(html, /data-testid="channel-enabled-model"/)
   assert.doesNotMatch(html, /data-testid="channel-fetch-models"/)
   assert.doesNotMatch(html, /data-testid="channel-test-connection"/)
   assert.match(html, /data-testid="channel-name"/)
@@ -659,8 +685,8 @@ test('ProviderChannelForm source wires validation, save payload and probe throug
   assert.match(source, /ElMessage\.error\(text\)/)
   assert.match(source, /validateChannelDraft\(draft, ctx\)/)
   assert.match(source, /props\.adapter\.validate\(draft, ctx\)/)
-  // 保存：buildChannelModels 写回 model/models 后交给 adapter.write / genericWrite
-  assert.match(source, /const \{ model, models \} = buildChannelModels\(\{ model: draft\.model, extras: draft\.otherModels \|\| \[\] \}\)/)
+  // 保存：buildChannelModels 按用户顺序写回 model/models 后交给 adapter.write / genericWrite
+  assert.match(source, /buildChannelModels\(\{ model: draft\.model, models: draft\.models \|\| \[\] \}\)/)
   assert.match(source, /props\.adapter\.write/)
   assert.match(source, /genericWrite/)
   assert.match(source, /emit\('save', row\)/)

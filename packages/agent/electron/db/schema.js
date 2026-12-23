@@ -142,8 +142,8 @@ const INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_session_runtime_model ON session_runtime(model)',
 ];
 
-// v6 is a data cleanup (Codex subagent record purge), not a schema change.
-const SCHEMA_VERSION = 6;
+// v8 adds side-ask project source metadata & context snapshot columns to chat_threads.
+const SCHEMA_VERSION = 8;
 
 module.exports = {
   TABLES,

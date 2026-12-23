@@ -12,7 +12,7 @@
 
 export const INPUT_DOCK_SLOT = Object.freeze({ CHAT: 'chat' })
 
-export const INPUT_DOCK_MODE = Object.freeze({ CHAT: 'chat', TERMINAL: 'terminal' })
+export const INPUT_DOCK_MODE = Object.freeze({ CHAT: 'chat', SIDE_ASK: 'side_ask', TERMINAL: 'terminal' })
 
 /**
  * dock anchor 的 DOM id 约定（T4）：anchorId 同时就是 provider 输入区

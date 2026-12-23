@@ -150,6 +150,7 @@ module.exports = registerProvider({
           apiFormat: row.config?.apiFormat || 'responses',
           authJson: row.config?.authJson || { OPENAI_API_KEY: row.config?.key || '' },
           tomlText: row.config?.tomlText || '',
+          models: Array.isArray(row.config?.models) ? row.config.models : [],
           alternativeModels: Array.isArray(row.config?.alternativeModels) ? row.config.alternativeModels : [],
         }
       },
@@ -166,6 +167,7 @@ module.exports = registerProvider({
             apiFormat: legacyProvider.apiFormat || 'responses',
             authJson: legacyProvider.authJson || {},
             tomlText: legacyProvider.tomlText || '',
+            models: Array.isArray(legacyProvider.models) ? legacyProvider.models : [],
             alternativeModels: Array.isArray(legacyProvider.alternativeModels) ? legacyProvider.alternativeModels : [],
           },
           metadata: {},
@@ -306,6 +308,7 @@ module.exports = registerProvider({
       contextWindow: provider.contextWindow || 0,
       apiFormat: provider.apiFormat || '',
       authJson: provider.authJson || {},
+      models: Array.isArray(provider.models) ? provider.models : [],
       alternativeModels: Array.isArray(provider.alternativeModels) ? provider.alternativeModels : [],
       tomlText: provider.tomlText || '',
     }),

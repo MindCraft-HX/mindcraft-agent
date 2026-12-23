@@ -65,9 +65,9 @@
             </template>
           </ChannelFieldUrl>
 
-          <!-- 模型区：默认模型 + 其他模型 chips；获取模型列表 / 测试连接。
+          <!-- 模型区：统一的有序已启用模型列表（标星默认 + 拖拽排序）；获取模型列表 / 测试连接。
                调用方传入 #model-slots 时整块接管（例如旧的 haiku/sonnet/opus/fable 分档槽位 UI），
-               否则渲染通用模型区；不传插槽时 DOM 与之前完全一致。 -->
+               否则渲染通用模型区。 -->
           <slot
             name="model-slots"
             :draft="draft"
@@ -84,11 +84,14 @@
             :fetch-models="fetchModels"
             :test-connection="testConnection"
             :toggle-model="toggleModel"
-            :remove-extra="removeExtra"
+            :set-default-model="setDefaultModel"
+            :remove-model="removeModel"
+            :reorder-models="reorderModels"
+            :remove-extra="removeModel"
           >
             <ChannelFieldModelSlots
               :default-model="draft.model"
-              :other-models="draft.otherModels || []"
+              :models="draft.models || []"
               :suggestions="suggestions"
               :session-models="sessionModels"
               :fetched-models="fetched"
@@ -97,12 +100,14 @@
               :probe="probe"
               :show-picker="pickerVisible"
               :default-placeholder="defaultModelPlaceholder"
-              @update:default-model="draft.model = $event"
-              @update:other-models="draft.otherModels = $event"
+              @update:default-model="setDefaultModel"
+              @update:models="updateModels"
               @fetch-models="fetchModels"
               @test-connection="testConnection"
               @toggle-model="toggleModel"
-              @remove-extra="removeExtra"
+              @set-default="setDefaultModel"
+              @remove-model="removeModel"
+              @reorder-models="reorderModels"
             >
               <template v-if="hasModelAdvanced" #advanced>
                 <slot name="model-advanced" :draft="draft" :t="t" />
@@ -150,6 +155,9 @@ import {
   normalizeApiFormat,
   presetFormatForApi,
   presetFormatToApi,
+  removeChannelModel,
+  setDefaultChannelModel,
+  toggleChannelModel,
 } from '../utils/channelFormModel.mjs'
 import { genericRead, genericWrite, splitModelDraft, validateChannelDraft } from '../utils/channelFormDraft.mjs'
 import { resolveAvatarLetter } from '../utils/channelListModel.mjs'
@@ -220,7 +228,7 @@ const endpointHintKey = computed(() => {
   return presetApiFormat.value === 'responses' ? 'agent.cbEndpointHintResponses' : 'agent.cbEndpointHint'
 })
 
-const selectedIds = computed(() => buildChannelModels({ model: draft.model, extras: draft.otherModels || [] }).models)
+const selectedIds = computed(() => buildChannelModels({ model: draft.model, models: draft.models || [] }).models)
 const suggestions = computed(() => buildModelSuggestions({
   selectedIds: selectedIds.value,
   sessionModels: props.sessionModels,
@@ -248,15 +256,18 @@ function initFromProps() {
   const reader = typeof props.adapter?.read === 'function' ? props.adapter.read : genericRead
   const raw = reader(source)
   const next = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
-  if (!Array.isArray(next.otherModels)) {
-    if (next.otherModels == null) {
-      const split = splitModelDraft(next)
-      if (next.model == null || next.model === '') next.model = split.model
-      next.otherModels = split.extras
-    } else {
-      next.otherModels = []
-    }
+  const hasExplicitModels = Array.isArray(next.models)
+  const hasLegacyExtras = Array.isArray(next.otherModels)
+  if (hasExplicitModels && !hasLegacyExtras) {
+    const normalized = buildChannelModels({ model: next.model, models: next.models })
+    next.model = normalized.model
+    next.models = normalized.models
+  } else {
+    const split = splitModelDraft({ model: next.model, models: hasExplicitModels ? next.models : next.otherModels })
+    next.model = split.model
+    next.models = split.models
   }
+  delete next.otherModels
   if (next.name == null) next.name = ''
   if (next.note == null) next.note = ''
   if (next.url == null) next.url = ''
@@ -296,19 +307,31 @@ function applyApiBasePreset(preset) {
 }
 
 function toggleModel(id) {
-  const current = Array.isArray(draft.otherModels) ? [...draft.otherModels] : []
-  if (selectedIds.value.includes(id)) {
-    let extras = current.filter(item => item !== id)
-    if (draft.model === id) draft.model = extras[0] || ''
-    if (draft.model) extras = extras.filter(item => item !== draft.model)
-    draft.otherModels = extras
-  } else {
-    draft.otherModels = [...current, id]
-  }
+  const next = toggleChannelModel(draft.models || [], draft.model, id)
+  draft.model = next.model
+  draft.models = next.models
 }
 
-function removeExtra(id) {
-  draft.otherModels = (Array.isArray(draft.otherModels) ? draft.otherModels : []).filter(item => item !== id)
+function setDefaultModel(id) {
+  const next = setDefaultChannelModel(draft.models || [], id)
+  draft.model = next.model
+  draft.models = next.models
+}
+
+function removeModel(id) {
+  const next = removeChannelModel(draft.models || [], draft.model, id)
+  draft.model = next.model
+  draft.models = next.models
+}
+
+function updateModels(nextModels) {
+  const normalized = buildChannelModels({ model: draft.model, models: Array.isArray(nextModels) ? nextModels : [] })
+  draft.model = normalized.model
+  draft.models = normalized.models
+}
+
+function reorderModels(nextModels) {
+  updateModels(nextModels)
 }
 
 /**
@@ -388,8 +411,10 @@ function onSave() {
     ElMessage.error(text)
     return
   }
-  const { model, models } = buildChannelModels({ model: draft.model, extras: draft.otherModels || [] })
-  const prepared = { ...JSON.parse(JSON.stringify(draft)), model, models }
+  const preparedDraft = JSON.parse(JSON.stringify(draft))
+  const prepared = slots['model-slots']
+    ? preparedDraft
+    : { ...preparedDraft, ...buildChannelModels({ model: draft.model, models: draft.models || [] }) }
   const write = typeof props.adapter?.write === 'function'
     ? props.adapter.write
     : genericWrite

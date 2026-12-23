@@ -692,12 +692,19 @@ const CORE_CHANNELS = Object.freeze({
   LOG: 'log',
   NOTIFICATION_AUDIO_UNLOCK: 'notification-audio-unlock',
 
-  // Chat persistence (cross-agent session index)
+  // Chat persistence & unified direct streaming (cross-agent)
   CHAT_LIST_SESSIONS: 'chat-list-sessions',
   CHAT_GET_SESSION: 'chat-get-session',
   CHAT_SAVE_SESSION: 'chat-save-session',
   CHAT_DELETE_SESSION: 'chat-delete-session',
   CHAT_GENERATE_TITLE: 'chat-generate-title',
+  CHAT_LIST_CHANNELS: 'chat-list-channels',
+  CHAT_DIRECT_STREAM: 'chat-direct-stream',
+  CHAT_DIRECT_ABORT: 'chat-direct-abort',
+  CHAT_STREAM_CHUNK: 'chat-stream-chunk',
+  CHAT_STREAM_THINKING: 'chat-stream-thinking',
+  CHAT_STREAM_TOOL_START: 'chat-stream-tool-start',
+  CHAT_STREAM_TOOL_DELTA: 'chat-stream-tool-delta',
 
   // Auto-start on boot
   GET_LOGIN_ITEM: 'get-login-item-settings',

@@ -12,6 +12,7 @@ const { registerGitWorkspaceIpc } = require('./gitWorkspace')
 const { getDb } = require('./db')
 const { getLocale: facadeGetLocale, setLocale: facadeSetLocale } = require('./settingsFacade')
 const { registerSystemStorageIpc } = require('./shared/tempCacheCleaner')
+const { registerChatDirectIpc } = require('./chat/chatDirectIpc')
 
 /**
  * 生产入口挂载（指南 H6）：遍历注册项注册各自的 handler。
@@ -51,6 +52,7 @@ function registerAgentIPCs(targetIpcMain = ipcMain, { onWorkspaceOpened, isWorks
   registerCodehubSessionIndexIpc(targetIpcMain)
   registerGitWorkspaceIpc(targetIpcMain, { isWorkspaceAuthorized })
   registerSystemStorageIpc(targetIpcMain)
+  registerChatDirectIpc(targetIpcMain, { getDb })
 
   // System-level import/export IPC：deps 由各注册项声明，平台只负责遍历与共享 DB 注入。
   {

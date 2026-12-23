@@ -1,180 +1,266 @@
 <template>
-  <div
-    class="msg-list"
-    ref="listRef"
-    :data-path-context-cwd="pathContextCwd"
-    :data-path-context-workspace-root="pathContextCwd"
-    data-path-context-source="agent-message"
-    @scroll="onScroll"
-  >
-    <!-- 欢迎界面 -->
-    <div v-if="!messages.length" class="welcome-area">
-      <div class="welcome-icon">
-        <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.3">
-          <path d="M8 10h24a6 6 0 0 1 6 6v16a6 6 0 0 1-6 6H18l-10 8V16a6 6 0 0 1 6-6z"/>
-        </svg>
+  <div class="chat-msg-list-shell">
+    <div ref="listRef" class="chat-msg-list" @scroll="handleScroll">
+      <div class="chat-msg-list-inner">
+        <!-- Empty welcome state (clean & uncluttered) -->
+        <div v-if="!messages.length && !isStreaming" class="chat-welcome">
+          <div class="welcome-icon">💬</div>
+          <h2>{{ $t('chat.welcomeTitle') }}</h2>
+          <p>{{ $t('chat.welcomeText') }}</p>
+          <p v-if="webSearchEnabled" class="welcome-tip">{{ $t('chat.welcomeSearch') }}</p>
+
+          <!-- Optional lightweight role preset pills -->
+          <div class="welcome-presets" role="group" :aria-label="$t('chat.rolePresets')">
+            <button
+              v-for="preset in presets"
+              :key="preset.id"
+              type="button"
+              class="welcome-preset-pill"
+              :class="{ active: activePresetId === preset.id }"
+              :title="$t(preset.descKey)"
+              @click="$emit('select-preset', preset.id)"
+            >
+              {{ $t(preset.labelKey) }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Messages -->
+        <MessageBubble
+          v-for="(msg, idx) in messages"
+          :key="idx"
+          :msg="msg"
+          :index="idx"
+          :is-streaming="isStreaming"
+          :has-project-source="hasProjectSource"
+          @preview-image="(p) => $emit('preview-image', p)"
+          @regenerate="(i) => $emit('regenerate', i)"
+          @edit-resend="(p) => $emit('edit-resend', p)"
+          @insert-to-project="(t) => $emit('insert-to-project', t)"
+        />
+
+        <!-- Active tool call indicator -->
+        <div v-if="activeToolCall" class="active-tool-bar">
+          <span class="tool-spinner"></span>
+          <span>{{ $t('chat.searchingQuery', { q: activeToolCall.input || '...' }) }}</span>
+        </div>
+
+        <!-- Structured API error card -->
+        <div v-if="error" class="chat-error-wrap">
+          <ApiErrorCard :msg="error" :explicit-error="true" />
+        </div>
       </div>
-      <p class="welcome-title">{{ $t('chat.welcomeTitle') }}</p>
-      <p class="welcome-hint">{{ $t('chat.welcomeText') }}</p>
-      <p class="welcome-hint">{{ $t('chat.welcomeSearch') }}</p>
     </div>
 
-    <!-- 消息列表 -->
-    <div class="msg-items" v-else>
-      <MessageBubble
-        v-for="(msg, i) in messages"
-        :key="msg.id ?? `${msg.sessionId || 'msg'}-${i}`"
-        :msg="msg"
-        @preview-image="$emit('preview-image', $event)"
-      />
-    </div>
-
-    <!-- 流式错误 -->
-    <div v-if="error" class="msg-error">
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-        <circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/>
-        <path d="M8 5v3M8 10.5v0.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-      </svg>
-      <span>{{ error }}</span>
-    </div>
-
-    <!-- 回到底部按钮 -->
-    <button v-if="showScrollBtn" class="scroll-btn" @click="scrollToBottom">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-        <polyline points="4 6 8 10 12 6"/>
-      </svg>
-    </button>
+    <!-- Shared floating reading helpers -->
+    <ScrollToPrevMsg :show="showScrollPrev" @scroll-prev="scrollToPrevMessage" />
+    <ScrollToBottom :show="showScrollBottom" @scroll="scrollToBottom(true)" />
+    <SelectionCopyBtn
+      :show="selectionCopy.showBtn.value"
+      :style="selectionCopy.btnStyle.value"
+      :copied="selectionCopy.copied.value"
+      @copy="selectionCopy.copySelection"
+    />
   </div>
 </template>
 
 <script setup>
-import { computed, ref, watch, nextTick } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import MessageBubble from './MessageBubble.vue'
+import { CHAT_ROLE_PRESETS } from './chatPresets.mjs'
+import ApiErrorCard from '../agentCommon/components/messages/ApiErrorCard.vue'
+import ScrollToBottom from '../agentCommon/components/ScrollToBottom.vue'
+import ScrollToPrevMsg from '../agentCommon/components/ScrollToPrevMsg.vue'
+import SelectionCopyBtn from '../agentCommon/components/SelectionCopyBtn.vue'
+import { useSelectionCopy } from '../agentCommon/composables/useSelectionCopy.js'
+
+const NEAR_BOTTOM_PX = 96
 
 const props = defineProps({
   messages: { type: Array, default: () => [] },
-  error: { type: String, default: '' },
-  projectCwd: { type: String, default: '' },
+  isStreaming: { type: Boolean, default: false },
+  activeToolCall: { type: Object, default: null },
+  error: { type: String, default: null },
+  webSearchEnabled: { type: Boolean, default: false },
+  activePresetId: { type: String, default: 'default' },
+  hasProjectSource: { type: Boolean, default: false },
 })
 
-defineEmits(['preview-image'])
+defineEmits(['preview-image', 'regenerate', 'edit-resend', 'select-preset', 'insert-to-project'])
 
+const presets = CHAT_ROLE_PRESETS
 const listRef = ref(null)
-const showScrollBtn = ref(false)
-let scrollRaf = null
+const isPinnedToBottom = ref(true)
+const showScrollBottom = ref(false)
+const showScrollPrev = ref(false)
 
-const pathContextCwd = computed(() => props.projectCwd || '')
+const selectionCopy = useSelectionCopy(listRef)
 
-function scrollToBottom() {
-  if (scrollRaf != null) return
-  scrollRaf = requestAnimationFrame(() => {
-    scrollRaf = null
-    nextTick(() => {
-      const el = listRef.value
-      if (el) el.scrollTop = el.scrollHeight
-    })
+function isNearBottom(el) {
+  if (!el) return true
+  return (el.scrollHeight - el.scrollTop - el.clientHeight) <= NEAR_BOTTOM_PX
+}
+
+function updateScrollButtons() {
+  const el = listRef.value
+  if (!el) return
+  const nearBottom = isNearBottom(el)
+  isPinnedToBottom.value = nearBottom
+  showScrollBottom.value = !nearBottom && el.scrollHeight > el.clientHeight + 80
+  showScrollPrev.value = el.scrollTop > 120 && props.messages.length > 1
+}
+
+function handleScroll() {
+  updateScrollButtons()
+}
+
+function scrollToBottom(force = false) {
+  nextTick(() => {
+    const el = listRef.value
+    if (!el) return
+    if (force || isPinnedToBottom.value) {
+      el.scrollTop = el.scrollHeight
+      updateScrollButtons()
+    }
   })
 }
 
-function onScroll() {
+function scrollToPrevMessage() {
   const el = listRef.value
   if (!el) return
-  showScrollBtn.value = (el.scrollHeight - el.scrollTop - el.clientHeight) > 120
+  const nodes = Array.from(el.querySelectorAll('.chat-msg.role-user'))
+  const currentTop = el.scrollTop
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const top = nodes[i].offsetTop - 16
+    if (top < currentTop - 24) {
+      el.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+      return
+    }
+  }
+  el.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-// 消息变化时自动滚动到底部
-watch(() => props.messages.length, () => scrollToBottom(), { flush: 'post' })
-// streaming 文本变化时滚动
+// New message added → scroll if user sent it or was already near bottom
+watch(
+  () => props.messages.length,
+  (nextLen, prevLen) => {
+    const last = props.messages[nextLen - 1]
+    const shouldForce = nextLen > prevLen && last?.role === 'user'
+    scrollToBottom(shouldForce)
+  },
+)
+
+// Streaming text growth → only follow if user is near bottom
 watch(
   () => {
     const last = props.messages[props.messages.length - 1]
-    if (last?.isStreaming) {
-      if (Array.isArray(last.content)) {
-        return last.content.find(c => c.type === 'text')?.text?.length || 0
-      }
-      return typeof last.content === 'string' ? last.content.length : 0
-    }
-    return 0
+    if (!last) return 0
+    const textLen = Array.isArray(last.content)
+      ? last.content.reduce((acc, b) => acc + (b?.text?.length || 0), 0)
+      : String(last.content || '').length
+    return textLen + (last.thinkingChars || 0)
   },
-  () => scrollToBottom(),
-  { flush: 'post' }
+  () => {
+    if (props.isStreaming) scrollToBottom(false)
+  },
 )
+
+watch(() => props.error, (val) => {
+  if (val) scrollToBottom(false)
+})
+
+defineExpose({ scrollToBottom })
 </script>
 
-<style lang="scss" scoped>
-.msg-list {
+<style scoped>
+.chat-msg-list-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.chat-msg-list {
   flex: 1;
   overflow-y: auto;
-  overflow-x: hidden;
-  padding: 16px;
-  position: relative;
+  padding: 20px 24px 28px;
+}
+.chat-msg-list-inner {
+  max-width: 820px;
+  margin: 0 auto;
 }
 
-.welcome-area {
+.chat-welcome {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 100%;
-  gap: 10px;
-  color: var(--cc-text-dim, #888);
-  user-select: none;
+  min-height: 60vh;
+  text-align: center;
+  color: var(--cc-text-secondary);
 }
-
-.welcome-icon {
-  margin-bottom: 8px;
-}
-
-.welcome-title {
-  font-size: 18px;
+.welcome-icon { font-size: 40px; margin-bottom: 12px; }
+.chat-welcome h2 {
+  font-size: 20px;
   font-weight: 600;
-  color: var(--cc-text-muted, #bbb);
-  margin: 0;
+  color: var(--cc-text-primary);
+  margin: 0 0 8px;
 }
+.chat-welcome p { font-size: 14px; margin: 4px 0; color: var(--cc-text-dim); }
+.welcome-tip { color: var(--cc-accent) !important; font-size: 13px !important; }
 
-.welcome-hint {
-  font-size: 12px;
-  color: var(--cc-text-dim, #888);
-  margin: 0;
-}
-
-.msg-items {
+.welcome-presets {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 20px;
+  max-width: 560px;
+}
+.welcome-preset-pill {
+  padding: 5px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--cc-border);
+  background: var(--cc-bg-surface);
+  color: var(--cc-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.welcome-preset-pill:hover {
+  border-color: var(--cc-accent);
+  color: var(--cc-text-primary);
+}
+.welcome-preset-pill.active {
+  border-color: var(--cc-accent);
+  background: var(--cc-accent-bg);
+  color: var(--cc-accent);
+  font-weight: 500;
 }
 
-.msg-error {
+.active-tool-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 12px;
-  padding: 8px 12px;
+  padding: 8px 14px;
+  margin-bottom: 12px;
+  background: var(--cc-bg-surface);
+  border: 1px solid var(--cc-border);
   border-radius: 8px;
-  background: rgba(220, 50, 50, 0.1);
-  border: 1px solid rgba(220, 50, 50, 0.3);
-  color: #f87171;
-  font-size: 12px;
+  font-size: 13px;
+  color: var(--cc-text-secondary);
 }
-
-.scroll-btn {
-  position: sticky;
-  bottom: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 32px;
-  height: 32px;
+.tool-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--cc-border);
+  border-top-color: var(--cc-accent);
   border-radius: 50%;
-  border: 1px solid var(--cc-border, #3a3a3a);
-  background: var(--cc-bg-elevated, #2a2a2a);
-  color: var(--cc-text-muted, #bbb);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s;
-  &:hover {
-    background: var(--cc-bg-hover, #333);
-  }
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.chat-error-wrap {
+  margin: 12px 0;
 }
 </style>

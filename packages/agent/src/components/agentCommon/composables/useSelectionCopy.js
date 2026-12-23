@@ -120,6 +120,13 @@ export function useSelectionCopy(containerRef) {
     }, 800)
   }
 
+  /** 获取当前选中文本 */
+  function getSelectedText() {
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed) return ''
+    return sel.toString().trim()
+  }
+
   /** 外部调用：手动关闭按钮 */
   function dismiss() {
     showBtn.value = false
@@ -133,6 +140,7 @@ export function useSelectionCopy(containerRef) {
 
   // mousedown 外部点击隐藏（命名函数以便解绑）
   function onDocMouseDown(e) {
+    if (e?.target?.closest?.('.selection-copy-btn')) return
     if (showBtn.value && containerRef.value && !containerRef.value.contains(e.target)) {
       dismiss()
     }
@@ -153,5 +161,5 @@ export function useSelectionCopy(containerRef) {
     cancelAnimationFrame(rafId)
   })
 
-  return { showBtn, btnStyle, copied, copySelection, dismiss }
+  return { showBtn, btnStyle, copied, copySelection, dismiss, getSelectedText }
 }

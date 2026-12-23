@@ -357,7 +357,7 @@ function createAgentBridge(ipcRenderer) {
     ipcRenderer.on(CORE_CHANNELS.SKILLS_INSTALL_PROGRESS, handler)
     return () => ipcRenderer.removeListener(CORE_CHANNELS.SKILLS_INSTALL_PROGRESS, handler)
   },
-  // 简易对话：CodeX
+  // 简易对话：CodeX（旧兼容）
   codexChat: (payload) => ipcRenderer.invoke(CODEX_CHANNELS.CHAT, payload),
   codexChatContinue: (payload) => ipcRenderer.invoke(CODEX_CHANNELS.CHAT_CONTINUE, payload),
   codexChatAbort: (payload) => ipcRenderer.invoke(CODEX_CHANNELS.CHAT_ABORT, payload),
@@ -375,6 +375,30 @@ function createAgentBridge(ipcRenderer) {
     const handler = (_, data) => callback(data)
     ipcRenderer.on(CODEX_CHANNELS.STREAM_TOOL_DELTA, handler)
     return () => ipcRenderer.removeListener(CODEX_CHANNELS.STREAM_TOOL_DELTA, handler)
+  },
+  // 简易对话：四家渠道统一四协议直连流式引擎
+  chatListChannels: () => ipcRenderer.invoke(CORE_CHANNELS.CHAT_LIST_CHANNELS),
+  chatDirectStream: (payload) => ipcRenderer.invoke(CORE_CHANNELS.CHAT_DIRECT_STREAM, payload),
+  chatDirectAbort: (payload) => ipcRenderer.invoke(CORE_CHANNELS.CHAT_DIRECT_ABORT, payload),
+  onChatStreamChunk: (callback) => {
+    const handler = (_, data) => callback(data)
+    ipcRenderer.on(CORE_CHANNELS.CHAT_STREAM_CHUNK, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.CHAT_STREAM_CHUNK, handler)
+  },
+  onChatStreamThinking: (callback) => {
+    const handler = (_, data) => callback(data)
+    ipcRenderer.on(CORE_CHANNELS.CHAT_STREAM_THINKING, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.CHAT_STREAM_THINKING, handler)
+  },
+  onChatStreamToolStart: (callback) => {
+    const handler = (_, data) => callback(data)
+    ipcRenderer.on(CORE_CHANNELS.CHAT_STREAM_TOOL_START, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.CHAT_STREAM_TOOL_START, handler)
+  },
+  onChatStreamToolDelta: (callback) => {
+    const handler = (_, data) => callback(data)
+    ipcRenderer.on(CORE_CHANNELS.CHAT_STREAM_TOOL_DELTA, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.CHAT_STREAM_TOOL_DELTA, handler)
   },
   // CodeHub SessionIndex (T184)
   loadCodehubSessionIndex: () => ipcRenderer.invoke(CORE_CHANNELS.LOAD_CODEHUB_SESSION_INDEX),

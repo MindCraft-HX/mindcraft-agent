@@ -27,10 +27,10 @@ export function useScrollBottom(containerRef, { threshold = 200, atBottomRef } =
     if (atBottomRef) atBottomRef.value = atBottom
   }
 
-  function scrollToBottom(smooth = true) {
+  function scrollToBottom(smooth = false) {
     const el = containerRef.value
     if (!el) return
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'instant' })
     // 滚动后立即刷新缓存，避免后续 onScroll 用到旧值
     refreshLayoutCache(el)
     newMsgCount.value = 0
@@ -42,7 +42,7 @@ export function useScrollBottom(containerRef, { threshold = 200, atBottomRef } =
     if (show.value) newMsgCount.value++
   }
 
-  function scrollOrBump(smooth = true) {
+  function scrollOrBump(smooth = false) {
     const el = containerRef.value
     if (!el) return
     if (!show.value) scrollToBottom(smooth)

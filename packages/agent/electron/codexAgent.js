@@ -5646,9 +5646,15 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     const controller = new AbortController()
     if (chatId) activeChatAborts.set(chatId, controller)
 
-    // 60s 整体超时（防止第三方 provider 挂起不返回）
-    const timeoutSignal = AbortSignal.timeout(60_000)
-    const combinedSignal = AbortSignal.any([controller.signal, timeoutSignal])
+    // 120s 空闲超时（每个 SSE chunk 续期）
+    const IDLE_TIMEOUT_MS = 120_000
+    let idleTimedOut = false
+    let idleTimer = null
+    const clearIdleTimer = () => { if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null } }
+    const resetIdleTimer = () => {
+      clearIdleTimer()
+      idleTimer = setTimeout(() => { idleTimedOut = true; controller.abort() }, IDLE_TIMEOUT_MS)
+    }
 
     let fullText = ''
     let thinkingChars = 0
@@ -5658,6 +5664,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     let chunkCount = 0
 
     try {
+      resetIdleTimer()
       const resp = await fetch(url, {
         method: 'POST',
         headers: {
@@ -5665,8 +5672,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           'Authorization': `Bearer ${rt.apiKey}`,
         },
         body: JSON.stringify(body),
-        signal: combinedSignal,
+        signal: controller.signal,
       })
+      resetIdleTimer()
 
       if (!resp.ok) {
         const errText = await resp.text().catch(() => '')
@@ -5681,6 +5689,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
+          resetIdleTimer()
           lineBuffer += decoder.decode(value, { stream: true })
 
           const lines = lineBuffer.split('\n')
@@ -5763,6 +5772,9 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
         reader.releaseLock()
       }
     } catch (e) {
+      if (idleTimedOut) {
+        return { fullText, finish_reason: 'timeout', stop_reason: 'timeout', toolCalls: [], usage }
+      }
       if (controller.signal.aborted) {
         return { fullText, finish_reason: 'aborted', stop_reason: 'aborted', toolCalls: [], usage: null }
       }
@@ -5772,6 +5784,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
       }
       throw e
     } finally {
+      clearIdleTimer()
       if (chatId) activeChatAborts.delete(chatId)
     }
 

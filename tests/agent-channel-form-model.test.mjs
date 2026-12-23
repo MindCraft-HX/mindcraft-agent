@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import {
+  addChannelModel,
   apiFormatLabelKey,
   buildChannelModels,
   buildModelSuggestions,
@@ -12,7 +13,11 @@ import {
   presetFormatForApi,
   presetFormatToApi,
   probeErrorReason,
+  removeChannelModel,
+  reorderChannelModels,
+  setDefaultChannelModel,
   splitChannelModels,
+  toggleChannelModel,
   toModelIds,
   toModelItems,
 } from '../packages/agent/src/components/agentCommon/utils/channelFormModel.mjs'
@@ -36,17 +41,82 @@ const messages = {
 }
 const t = (key, params = {}) => String(messages[key] || key).replace(/\{(\w+)\}/g, (_, name) => params[name])
 
-test('a channel keeps several models: the default one first, ids only, no duplicates', () => {
+test('a channel keeps models in user-sorted order without moving defaultModel to index 0', () => {
+  // 旧数据：defaultModel 不在 models 中时补入头部兼容
   assert.deepEqual(toModelIds(['b', { id: 'a' }, 'b', '', null, { id: ' ' }], 'c'), ['c', 'b', 'a'])
-  assert.deepEqual(buildChannelModels({ model: 'GLM-default', extras: ['GLM-other', 'GLM-default'] }), {
+  // 已在 models 中：严格保持原排序，不强行抽到下标 0
+  assert.deepEqual(toModelIds(['a', { id: 'b' }, 'c', 'a'], 'b'), ['a', 'b', 'c'])
+  assert.deepEqual(buildChannelModels({ model: 'GLM-default', models: ['GLM-other', 'GLM-default', 'GLM-third'] }), {
+    model: 'GLM-default',
+    models: ['GLM-other', 'GLM-default', 'GLM-third'],
+  })
+  // 兼容旧调用方 extras 传参
+  assert.deepEqual(buildChannelModels({ model: 'GLM-default', extras: ['GLM-other'] }), {
     model: 'GLM-default',
     models: ['GLM-default', 'GLM-other'],
   })
-  // 没填默认模型时，第一个其他模型顶上，列表不为空
-  assert.deepEqual(buildChannelModels({ model: ' ', extras: ['x', 'y'] }), { model: 'x', models: ['x', 'y'] })
+  // 没填默认模型时，列表第 1 项顶上
+  assert.deepEqual(buildChannelModels({ model: ' ', models: ['x', 'y'] }), { model: 'x', models: ['x', 'y'] })
   assert.deepEqual(buildChannelModels({}), { model: '', models: [] })
-  assert.deepEqual(splitChannelModels({ model: 'b', models: [{ id: 'a' }, 'b', 'c'] }), { model: 'b', extras: ['a', 'c'] })
-  assert.deepEqual(splitChannelModels({ model: '', models: ['only'] }), { model: 'only', extras: [] })
+  assert.deepEqual(splitChannelModels({ model: 'b', models: [{ id: 'a' }, 'b', 'c'] }), {
+    model: 'b',
+    models: ['a', 'b', 'c'],
+    extras: ['a', 'c'],
+  })
+  assert.deepEqual(splitChannelModels({ model: '', models: ['only'] }), {
+    model: 'only',
+    models: ['only'],
+    extras: [],
+  })
+})
+
+test('channel model list operations: star default keeps order, drag reorder keeps default, toggle/add/remove behave predictably', () => {
+  // 1) 点击非首项模型的星标设为默认：列表顺序纹丝不动
+  const starred = setDefaultChannelModel(['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen'], 'gemini-4-neon')
+  assert.deepEqual(starred, {
+    model: 'gemini-4-neon',
+    models: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen'],
+  })
+
+  // 2) 拖拽调整顺序：列表按新顺序排列，原默认模型 ID 不丢
+  const reordered = reorderChannelModels(starred.models, 2, 0)
+  assert.deepEqual(reordered, ['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-neon'])
+  assert.deepEqual(buildChannelModels({ model: starred.model, models: reordered }), {
+    model: 'gemini-4-neon',
+    models: ['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-neon'],
+  })
+
+  // 3) 勾选：空列表勾选第 1 个自动成为默认；再勾选追加到末尾不改默认
+  const firstTick = toggleChannelModel([], '', 'm1')
+  assert.deepEqual(firstTick, { model: 'm1', models: ['m1'] })
+  const secondTick = toggleChannelModel(firstTick.models, firstTick.model, 'm2')
+  assert.deepEqual(secondTick, { model: 'm1', models: ['m1', 'm2'] })
+  const thirdTick = toggleChannelModel(secondTick.models, secondTick.model, 'm3')
+  assert.deepEqual(thirdTick, { model: 'm1', models: ['m1', 'm2', 'm3'] })
+  // 取消勾选默认项：剩余第 1 项自动接任默认
+  const untickDefault = toggleChannelModel(['m1', 'm2', 'm3'], 'm2', 'm2')
+  assert.deepEqual(untickDefault, { model: 'm1', models: ['m1', 'm3'] })
+  // 取消勾选非默认项：默认不变
+  const untickOther = toggleChannelModel(['m1', 'm2', 'm3'], 'm2', 'm1')
+  assert.deepEqual(untickOther, { model: 'm2', models: ['m2', 'm3'] })
+
+  // 4) 手动添加与删除
+  const addedFirst = addChannelModel([], '', '  custom-1  ')
+  assert.deepEqual(addedFirst, { ok: true, id: 'custom-1', model: 'custom-1', models: ['custom-1'] })
+  const addedSecond = addChannelModel(addedFirst.models, addedFirst.model, 'custom-2')
+  assert.deepEqual(addedSecond, { ok: true, id: 'custom-2', model: 'custom-1', models: ['custom-1', 'custom-2'] })
+  const dup = addChannelModel(addedSecond.models, addedSecond.model, 'custom-2')
+  assert.equal(dup.ok, false)
+  assert.equal(dup.reason, 'duplicate')
+  assert.equal(dup.id, 'custom-2')
+  const empty = addChannelModel(addedSecond.models, addedSecond.model, '   ')
+  assert.equal(empty.ok, false)
+  assert.equal(empty.reason, 'empty')
+
+  const afterRemoveDefault = removeChannelModel(['m1', 'm2', 'm3'], 'm2', 'm2')
+  assert.deepEqual(afterRemoveDefault, { model: 'm1', models: ['m1', 'm3'] })
+  const afterRemoveNonDefault = removeChannelModel(['m1', 'm2', 'm3'], 'm2', 'm3')
+  assert.deepEqual(afterRemoveNonDefault, { model: 'm2', models: ['m1', 'm2'] })
 })
 
 test('WorkBuddy model entries keep their other fields when the model is still selected', () => {

@@ -162,9 +162,15 @@ const runningCount = computed(() => visibleRows.value.filter(r => r.running).len
 
 watch(runningCount, (n) => emit('running-count', n))
 
-// 本地活动摘要：chatKey -> { text, thinkingStart }（轻量，一次遍历）
-const activityByKey = computed(() => {
+// 本地活动摘要：chatKey -> { text, thinkingStart }。
+// 改为按定时 tick / 快照刷新采样而非 computed 深度追踪每条 chat.messages[].text，
+// 避免后台流式输出每 chunk 反向触发编排面板全量重算与重渲。
+const activityByKey = shallowRef(new Map())
+
+function sampleActivityByKey() {
+  const prev = activityByKey.value
   const map = new Map()
+  let changed = false
   for (const chat of props.chats || []) {
     const key = typeof chat?.sessionId === 'string' ? chat.sessionId : ''
     if (!key) continue
@@ -179,10 +185,18 @@ const activityByKey = computed(() => {
         break
       }
     }
-    map.set(key, { text, thinkingStart: chat.thinking ? (chat._thinkingStart || 0) : 0 })
+    const thinkingStart = chat.thinking ? (chat._thinkingStart || 0) : 0
+    map.set(key, { text, thinkingStart })
+    const old = prev.get(key)
+    if (!old || old.text !== text || old.thinkingStart !== thinkingStart) changed = true
   }
-  return map
-})
+  if (changed || map.size !== prev.size) {
+    activityByKey.value = map
+  }
+}
+
+sampleActivityByKey()
+watch([rows, () => props.chats?.length || 0], () => sampleActivityByKey())
 
 // 活动摘要：本地已打开的 chat 有实时"当前动作"（tool/assistant 流式内存）；
 // 跨项目/跨 provider 行本地无 chat，回落登记行自带的最近派发任务摘要
@@ -397,7 +411,11 @@ onMounted(() => {
     if (document.hidden) return
     void refresh()
   }, POLL_INTERVAL_MS)
-  elapsedTimer = setInterval(() => { nowTick.value = Date.now() }, 1000)
+  elapsedTimer = setInterval(() => {
+    if (document.hidden) return
+    nowTick.value = Date.now()
+    sampleActivityByKey()
+  }, 1000)
 })
 
 onBeforeUnmount(() => {

@@ -16,6 +16,30 @@ const fs = require('fs');
 const { CORE_CHANNELS } = require('../../shared/ipcChannels');
 const { listChatThreads, getChatThread, upsertChatThread, deleteChatThread } = require('../db/dao/chatThreads');
 const { readMessages, writeMessages, deleteThreadDir, validateThreadId } = require('../chat/chatMessageFiles');
+const { streamDirectChat } = require('../chat/directChatTransport');
+const { resolveChatChannelRuntime } = require('../chat/chatChannelsService');
+
+function extractTextFromMessageContent(content) {
+  if (typeof content === 'string') return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .filter(b => b && b.type === 'text' && typeof b.text === 'string')
+      .map(b => b.text.trim())
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+  }
+  return '';
+}
+
+function sanitizeGeneratedTitle(raw, fallback) {
+  const cleaned = String(raw || '')
+    .split(/\r?\n/)[0]
+    .replace(/^[\s"'`“”‘’#*\-•]+|[\s"'`“”‘’。！!？?.,:;]+$/g, '')
+    .trim();
+  if (!cleaned) return fallback;
+  return cleaned.length > 28 ? cleaned.slice(0, 28) : cleaned;
+}
 
 /**
  * Fallback: read single session from old `{userData}/chat-sessions/<id>.json`.
@@ -71,7 +95,11 @@ function registerChatPersistenceIpc(ipcMain, {
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
       provider: t.provider,
+      providerId: t.providerId || '',
       model: t.model,
+      presetId: t.presetId || '',
+      pinned: !!t.pinned,
+      sourceMeta: t.sourceMeta || null,
     }));
 
     // Merge in any old-index sessions not yet migrated (so they aren't invisible)
@@ -86,14 +114,21 @@ function registerChatPersistenceIpc(ipcMain, {
             createdAt: old.createdAt || Date.now(),
             updatedAt: old.updatedAt || Date.now(),
             provider: old.provider || 'claude',
+            providerId: old.providerId || '',
             model: old.model || '',
+            presetId: old.presetId || '',
+            pinned: !!old.pinned,
           });
         }
       }
     }
 
-    // Sort merged list by updatedAt descending (most recent first)
-    sessions.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    // Sort merged list: pinned first, then updatedAt descending
+    sessions.sort((a, b) => {
+      const pinDiff = Number(!!b.pinned) - Number(!!a.pinned);
+      if (pinDiff !== 0) return pinDiff;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
 
     return { sessions };
   });
@@ -122,10 +157,16 @@ function registerChatPersistenceIpc(ipcMain, {
             createdAt: thread.createdAt,
             updatedAt: thread.updatedAt,
             provider: thread.provider,
+            providerId: thread.providerId || '',
             model: thread.model,
             thinkingLevel: thread.thinkingLevel,
             webSearchEnabled: thread.webSearchEnabled,
             contextSummary: thread.contextSummary,
+            systemPrompt: thread.systemPrompt || '',
+            presetId: thread.presetId || '',
+            pinned: !!thread.pinned,
+            sourceMeta: thread.sourceMeta || null,
+            contextSnapshot: thread.contextSnapshot || '',
             messages: old.messages,
           };
         }
@@ -137,10 +178,16 @@ function registerChatPersistenceIpc(ipcMain, {
         createdAt: thread.createdAt,
         updatedAt: thread.updatedAt,
         provider: thread.provider,
+        providerId: thread.providerId || '',
         model: thread.model,
         thinkingLevel: thread.thinkingLevel,
         webSearchEnabled: thread.webSearchEnabled,
         contextSummary: thread.contextSummary,
+        systemPrompt: thread.systemPrompt || '',
+        presetId: thread.presetId || '',
+        pinned: !!thread.pinned,
+        sourceMeta: thread.sourceMeta || null,
+        contextSnapshot: thread.contextSnapshot || '',
         messages,
       };
     }
@@ -154,10 +201,14 @@ function registerChatPersistenceIpc(ipcMain, {
         createdAt: old.createdAt || Date.now(),
         updatedAt: old.updatedAt || Date.now(),
         provider: old.provider || 'claude',
+        providerId: old.providerId || '',
         model: old.model || '',
         thinkingLevel: old.thinkingLevel || 'off',
         webSearchEnabled: !!old.webSearchEnabled,
         contextSummary: old.contextSummary || '',
+        systemPrompt: old.systemPrompt || '',
+        presetId: old.presetId || '',
+        pinned: !!old.pinned,
         messages: Array.isArray(old.messages) ? old.messages : [],
       };
     }
@@ -182,10 +233,16 @@ function registerChatPersistenceIpc(ipcMain, {
       createdAt: data.createdAt || Date.now(),
       updatedAt: data.updatedAt || Date.now(),
       provider: data.provider || 'claude',
+      providerId: data.providerId || '',
       model: data.model || '',
       thinkingLevel: data.thinkingLevel || 'off',
       webSearchEnabled: !!data.webSearchEnabled,
       contextSummary: data.contextSummary || '',
+      systemPrompt: data.systemPrompt || '',
+      presetId: data.presetId || '',
+      pinned: !!data.pinned,
+      sourceMeta: data.sourceMeta && typeof data.sourceMeta === 'object' ? data.sourceMeta : null,
+      contextSnapshot: data.contextSnapshot || '',
     });
     if (!metaResult.ok) {
       console.error('[chatPersistence] upsertChatThread failed:', metaResult.error);
@@ -256,16 +313,43 @@ function registerChatPersistenceIpc(ipcMain, {
 
   // ── GENERATE TITLE ─────────────────────────────────────────────────────
 
-  ipcMain.handle(CORE_CHANNELS.CHAT_GENERATE_TITLE, async (_, { messages, provider, model }) => {
-    // Fallback: first user message first 30 chars
-    const firstUser = messages?.find(m => m.role === 'user');
-    const fallback = firstUser?.content
-      ? (typeof firstUser.content === 'string'
-          ? firstUser.content
-          : firstUser.content[0]?.text || lt('claude.sessionTitle')
-        ).slice(0, 30)
-      : lt('claude.sessionTitle');
-    return fallback;
+  ipcMain.handle(CORE_CHANNELS.CHAT_GENERATE_TITLE, async (_, payload = {}) => {
+    const { messages, providerId, provider, model } = payload || {};
+    const firstUser = Array.isArray(messages) ? messages.find(m => m?.role === 'user') : null;
+    const firstAssistant = Array.isArray(messages) ? messages.find(m => m?.role === 'assistant') : null;
+    const userText = extractTextFromMessageContent(firstUser?.content);
+    const assistantText = extractTextFromMessageContent(firstAssistant?.content);
+    const fallback = (userText || (typeof lt === 'function' ? lt('claude.sessionTitle') : 'New Chat')).slice(0, 30);
+
+    if (!userText) return fallback;
+
+    try {
+      const db = await getDb();
+      const runtime = resolveChatChannelRuntime(db, { providerId, provider, model });
+      if (!runtime || !runtime.apiKey) return fallback;
+
+      const excerpt = [
+        `User: ${userText.slice(0, 400)}`,
+        assistantText ? `Assistant: ${assistantText.slice(0, 400)}` : '',
+      ].filter(Boolean).join('\n');
+
+      const res = await streamDirectChat({
+        protocol: runtime.protocol,
+        baseUrl: runtime.baseUrl,
+        apiKey: runtime.apiKey,
+        model: model || runtime.model,
+        effort: 'off',
+        systemPrompt: 'Generate a concise, descriptive chat title (at most 14 Chinese characters or 6 English words) in the same language as the user message. Output ONLY the title text without quotes, markdown, or trailing punctuation.',
+        messages: [{ role: 'user', content: excerpt }],
+        maxTokens: 64,
+        idleTimeoutMs: 12_000,
+      });
+
+      return sanitizeGeneratedTitle(res?.text, fallback);
+    } catch (_) {
+      // Silent fallback to first-message truncation so title generation never blocks UX
+      return fallback;
+    }
   });
 }
 

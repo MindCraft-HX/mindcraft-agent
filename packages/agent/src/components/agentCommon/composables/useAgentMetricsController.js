@@ -131,9 +131,12 @@ export function useAgentMetricsController({
   areMetricsEquivalent = null,
   ensureThinkingStart = null,
   now = () => Date.now(),
+  manageTimer = true,
 } = {}) {
   const metricsData = ref(createDefaultAgentMetrics())
-  const timer = useAgentMetricsTimer({ now })
+  const timer = manageTimer
+    ? useAgentMetricsTimer({ now })
+    : { liveDurationMs: ref(0), start() {}, stop() {} }
 
   function buildNewTurnMetrics(tab = null) {
     return buildAgentTurnMetrics(tab?.metrics || {})

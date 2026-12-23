@@ -79,7 +79,7 @@ test('pill model name ellipsizes while the effort suffix stays fixed and visible
   // Toolbar buttons all share the same 24px height and inline-flex center alignment.
   const btn = cssBlock('.cli-toolbar .toolbar-btn')
   assert.match(btn, /height:\s*24px;/)
-  const pills = cssBlock('.cli-toolbar .cli-model-btn,\n.cli-toolbar .run-mode-btn,\n.cli-toolbar .session-options-btn')
+  const pills = cssBlock('.cli-toolbar .cli-model-btn,\n.cli-toolbar .run-mode-btn,\n.cli-toolbar .session-options-btn,\n.cli-toolbar .quota-btn')
   assert.match(pills, /display:\s*inline-flex;/)
   assert.match(pills, /align-items:\s*center;/)
   assert.match(pills, /padding:\s*0 8px;/)

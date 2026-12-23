@@ -10,15 +10,45 @@
       <button
         type="button"
         class="terminal-dock-mode"
-        :class="{ active: !dock.terminalMode.value }"
+        data-dock-mode="chat"
+        :class="{ active: dock.mode.value === 'chat' }"
         @click="dock.exitTerminalMode()"
-      >{{ $t('terminal.modeChat') }}</button>
+      >
+        <svg class="terminal-dock-mode-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.5 3.5h11a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.2L3 14v-2.3h-.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z" />
+          <path d="M5.2 6.8h5.6M5.2 9.2h3.4" />
+        </svg>
+        <span>{{ $t('terminal.modeChat') }}</span>
+      </button>
       <button
         type="button"
         class="terminal-dock-mode"
+        data-dock-mode="side_ask"
+        :class="{ active: dock.mode.value === 'side_ask' }"
+        @click="dock.enterSideAskMode()"
+      >
+        <svg class="terminal-dock-mode-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="4" cy="4" r="1.5" />
+          <circle cx="4" cy="12" r="1.5" />
+          <circle cx="12" cy="5.5" r="1.5" />
+          <path d="M4 5.5v5" />
+          <path d="M4 10c0-2.5 2-4.5 6.5-4.5" />
+        </svg>
+        <span>{{ $t('terminal.modeSideAsk') }}</span>
+      </button>
+      <button
+        type="button"
+        class="terminal-dock-mode"
+        data-dock-mode="terminal"
         :class="{ active: dock.terminalMode.value }"
         @click="onEnterTerminal"
-      ><span class="terminal-dock-mode-glyph">&gt;_</span> {{ $t('terminal.modeTerminal') }}</button>
+      >
+        <svg class="terminal-dock-mode-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="1.8" y="2.5" width="12.4" height="11" rx="2" />
+          <path d="M4.8 6.2L7 8.1l-2.2 1.9M8.5 10h2.7" />
+        </svg>
+        <span>{{ $t('terminal.modeTerminal') }}</span>
+      </button>
 
       <template v-if="dock.terminalMode.value">
         <span class="terminal-dock-divider"></span>
@@ -171,28 +201,36 @@ function onResizeStart(event) {
   background: var(--cc-bg-hover, rgba(128, 128, 128, 0.08));
 }
 .terminal-dock-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: none;
   background: transparent;
   color: var(--cc-text-secondary, #888);
   font-size: 12px;
-  padding: 3px 8px;
+  line-height: 1.4;
+  padding: 4px 8px;
   border-radius: 5px;
   cursor: pointer;
   white-space: nowrap;
 }
+.terminal-dock-mode-icon {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
 .terminal-dock-mode:hover {
   color: var(--cc-text-primary, #ccc);
   background: var(--cc-bg-hover, rgba(128, 128, 128, 0.12));
+}
+.terminal-dock-mode:hover .terminal-dock-mode-icon,
+.terminal-dock-mode.active .terminal-dock-mode-icon {
+  opacity: 1;
 }
 .terminal-dock-mode.active {
   color: var(--cc-text-primary, #ddd);
   font-weight: 500;
   box-shadow: inset 0 -2px var(--cc-primary, #2563eb);
   border-radius: 5px 5px 0 0;
-}
-.terminal-dock-mode-glyph {
-  font-family: Consolas, 'Cascadia Mono', monospace;
-  margin-right: 2px;
 }
 /* T5d：两层导航视觉分层——mode 切换（对话/终端）用主色下划线，
  * 终端实例 tab 用底色药丸；中间细分隔线，避免双下划线误读 */

@@ -1,322 +1,351 @@
 <template>
-  <div class="session-list" :class="{ collapsed: collapsed }">
-    <!-- 头部 -->
-    <div class="sl-header">
-      <span v-if="!collapsed" class="sl-title">{{ $t('chat.sessionList') }}</span>
-      <button class="sl-new-btn" @click="$emit('new-session')" :title="$t('chat.newChat')">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <line x1="8" y1="3" x2="8" y2="13"/>
-          <line x1="3" y1="8" x2="13" y2="8"/>
+  <div class="chat-sidebar" :class="{ collapsed }">
+    <!-- Header -->
+    <div class="sidebar-header">
+      <button v-if="!collapsed" type="button" class="new-chat-btn" @click="$emit('create')">
+        <span class="plus">+</span> {{ $t('chat.newChat') }}
+      </button>
+      <button
+        type="button"
+        class="collapse-btn"
+        :title="collapsed ? $t('chat.expand') : $t('chat.collapse')"
+        @click="$emit('toggle-collapse')"
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
+          <path v-if="collapsed" d="M6 3l5 5-5 5V3z" />
+          <path v-else d="M10 3L5 8l5 5V3z" />
         </svg>
       </button>
     </div>
 
-    <!-- 会话列表 -->
-    <div class="sl-items">
-      <div
-        v-for="s in sessions"
-        :key="s.id"
-        class="sl-item"
-        :class="{ active: s.id === currentId }"
-        @click="$emit('switch', s.id)"
-      >
-        <div class="sl-item-icon">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-            <path d="M2.5 3h8a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H6l-3.5 2.5V4.5A1.5 1.5 0 0 1 4 3z"/>
-          </svg>
-        </div>
-        <div class="sl-item-body" v-if="!collapsed">
-          <input
-            v-if="editingId === s.id"
-            ref="editInputRef"
-            v-model="editingTitle"
-            class="sl-rename-input"
-            @click.stop
-            @keydown.enter.prevent="commitRename"
-            @keydown.esc.prevent="cancelRename"
-            @blur="commitRename"
-          />
-          <template v-else>
-            <span class="sl-item-title" @dblclick.stop="startRename(s)">{{ s.title || $t('chat.newChat') }}</span>
-            <span class="sl-item-meta">{{ providerLabel(s.provider) }} · {{ timeLabel(s.updatedAt) }}</span>
-          </template>
-        </div>
-        <div v-if="!collapsed && editingId !== s.id" class="sl-item-actions">
-          <button class="sl-action-btn" @click.stop="startRename(s)" :title="$t('chat.rename')">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M11.5 2.5l2 2L6 12l-2.7.7.7-2.7z"/>
-            </svg>
-          </button>
-          <button class="sl-action-btn sl-action-danger" @click.stop="$emit('delete', s.id)" :title="$t('common.delete')">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <line x1="4" y1="4" x2="12" y2="12"/>
-              <line x1="12" y1="4" x2="4" y2="12"/>
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      <div v-if="!sessions.length && !collapsed" class="sl-empty">
-        暂无对话
-      </div>
+    <!-- Compact Search -->
+    <div v-if="!collapsed" class="sidebar-search">
+      <input
+        v-model="searchQuery"
+        type="text"
+        class="sidebar-search-input"
+        :placeholder="$t('chat.searchSessions')"
+        @keydown.escape="searchQuery = ''"
+      />
+      <button
+        v-if="searchQuery"
+        type="button"
+        class="sidebar-search-clear"
+        :title="$t('chat.clearShort')"
+        @click="searchQuery = ''"
+      >×</button>
     </div>
 
-    <!-- 折叠按钮 -->
-    <button class="sl-toggle" @click="$emit('toggle')" :title="collapsed ? '展开' : '收起'">
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-        <polyline v-if="collapsed" points="4 2 8 6 4 10"/>
-        <polyline v-else points="8 2 4 6 8 10"/>
-      </svg>
-    </button>
+    <!-- Grouped Session List -->
+    <div v-if="!collapsed" class="session-items">
+      <div v-if="!filteredSessions.length" class="empty-tip">
+        {{ searchQuery ? $t('chat.noMatch') : $t('chat.noSessions') }}
+      </div>
+
+      <template v-for="group in sessionGroups" :key="group.key">
+        <div v-if="group.items.length" class="session-group">
+          <div class="session-group-label">{{ $t(group.labelKey) }}</div>
+          <div
+            v-for="s in group.items"
+            :key="s.id"
+            class="session-item"
+            :class="{ active: s.id === currentId, pinned: !!s.pinned }"
+            @click="$emit('select', s.id)"
+          >
+            <input
+              v-if="editingId === s.id"
+              ref="renameInputRef"
+              v-model="editTitle"
+              class="rename-input"
+              @blur="commitRename(s.id)"
+              @keyup.enter="commitRename(s.id)"
+              @keyup.escape="editingId = null"
+              @click.stop
+            />
+            <template v-else>
+              <span v-if="s.pinned" class="pin-indicator" :title="$t('chat.pinned')">📌</span>
+              <span class="session-title" @dblclick.stop="startRename(s)">
+                {{ s.title || $t('chat.newChat') }}
+              </span>
+              <span class="session-actions">
+                <button
+                  type="button"
+                  class="action-btn"
+                  :class="{ active: s.pinned }"
+                  :title="s.pinned ? $t('chat.unpin') : $t('chat.pin')"
+                  @click.stop="$emit('pin', s.id)"
+                >📌</button>
+                <button
+                  type="button"
+                  class="action-btn"
+                  :title="$t('chat.rename')"
+                  @click.stop="startRename(s)"
+                >✎</button>
+                <button
+                  type="button"
+                  class="action-btn"
+                  :title="$t('chat.exportMarkdown')"
+                  @click.stop="$emit('export-session', s.id)"
+                >↓</button>
+                <button
+                  type="button"
+                  class="action-btn del"
+                  :title="$t('common.delete')"
+                  @click.stop="$emit('delete', s.id)"
+                >×</button>
+              </span>
+            </template>
+          </div>
+        </div>
+      </template>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { ref, nextTick } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { groupSessionsByDate } from './chatPresets.mjs'
 
-defineProps({
+const props = defineProps({
   sessions: { type: Array, default: () => [] },
   currentId: { type: String, default: null },
   collapsed: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['new-session', 'switch', 'delete', 'toggle', 'rename'])
+const emit = defineEmits(['create', 'select', 'delete', 'rename', 'pin', 'export-session', 'toggle-collapse'])
 
-// 重命名
+const searchQuery = ref('')
 const editingId = ref(null)
-const editingTitle = ref('')
-const editInputRef = ref(null)
+const editTitle = ref('')
+const renameInputRef = ref(null)
+
+const filteredSessions = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return props.sessions
+  return props.sessions.filter(s => String(s?.title || '').toLowerCase().includes(q))
+})
+
+const sessionGroups = computed(() => {
+  const g = groupSessionsByDate(filteredSessions.value)
+  return [
+    { key: 'pinned', labelKey: 'chat.groupPinned', items: g.pinned },
+    { key: 'today', labelKey: 'dateGroup.today', items: g.today },
+    { key: 'last7Days', labelKey: 'dateGroup.pastWeek', items: g.last7Days },
+    { key: 'earlier', labelKey: 'dateGroup.older', items: g.earlier },
+  ]
+})
 
 function startRename(s) {
   editingId.value = s.id
-  editingTitle.value = s.title || ''
+  editTitle.value = s.title || ''
   nextTick(() => {
-    const el = Array.isArray(editInputRef.value) ? editInputRef.value[0] : editInputRef.value
-    el?.focus?.()
-    el?.select?.()
+    const el = Array.isArray(renameInputRef.value) ? renameInputRef.value[0] : renameInputRef.value
+    el?.focus()
+    el?.select()
   })
 }
 
-function commitRename() {
-  if (!editingId.value) return
-  const id = editingId.value
-  const title = editingTitle.value.trim()
+function commitRename(id) {
+  if (editingId.value !== id) return
   editingId.value = null
-  if (title) emit('rename', id, title)
-}
-
-function cancelRename() {
-  editingId.value = null
-  editingTitle.value = ''
-}
-
-function providerLabel(p) {
-  return p === 'codex' ? 'CodeX' : 'Claude'
-}
-
-function timeLabel(ts) {
-  if (!ts) return ''
-  const d = new Date(ts)
-  const now = new Date()
-  const diff = now - d
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3600_000) return `${Math.floor(diff / 60_000)}分钟前`
-  if (diff < 86400_000) return `${Math.floor(diff / 3600_000)}小时前`
-  const month = d.getMonth() + 1
-  const day = d.getDate()
-  return `${month}/${day}`
+  const t = editTitle.value.trim()
+  if (t) emit('rename', id, t)
 }
 </script>
 
-<style lang="scss" scoped>
-.session-list {
+<style scoped>
+.chat-sidebar {
+  width: 244px;
+  min-width: 244px;
+  height: 100%;
   display: flex;
   flex-direction: column;
-  width: 220px;
-  min-width: 220px;
-  border-right: 1px solid var(--cc-border, #2a2a2a);
-  background: var(--cc-bg-deepest, #0d1117);
+  background: var(--cc-bg-panel);
+  border-right: 1px solid var(--cc-border);
   transition: width 0.2s, min-width 0.2s;
-
-  &.collapsed {
-    width: 48px;
-    min-width: 48px;
-  }
+  overflow: hidden;
+  user-select: none;
+}
+.chat-sidebar.collapsed {
+  width: 40px;
+  min-width: 40px;
 }
 
-.sl-header {
+.sidebar-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 12px;
-  border-bottom: 1px solid var(--cc-border, #2a2a2a);
-
-  .collapsed & {
-    justify-content: center;
-    padding: 12px 8px;
-  }
+  gap: 6px;
+  padding: 10px 8px 8px;
+  flex-shrink: 0;
 }
-
-.sl-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--cc-text, #e0e0e0);
-}
-
-.sl-new-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  border: none;
-  background: transparent;
-  color: var(--cc-text-muted, #bbb);
-  cursor: pointer;
+.new-chat-btn {
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.15s;
-
-  &:hover {
-    background: var(--cc-bg-hover, rgba(255,255,255,0.08));
-    color: var(--cc-text, #e0e0e0);
-  }
+  gap: 5px;
+  height: 32px;
+  border: 1px solid var(--cc-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cc-text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
 }
-
-.sl-items {
-  flex: 1;
-  overflow-y: auto;
-  padding: 6px;
+.new-chat-btn:hover {
+  background: var(--cc-bg-hover);
+  border-color: var(--cc-accent);
 }
+.new-chat-btn .plus { font-size: 16px; font-weight: 500; }
 
-.sl-item {
+.collapse-btn {
+  width: 26px;
+  height: 26px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  justify-content: center;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cc-text-secondary);
   cursor: pointer;
-  transition: background 0.12s;
-  position: relative;
-
-  &:hover {
-    background: var(--cc-bg-hover, rgba(255,255,255,0.06));
-  }
-
-  &.active {
-    background: var(--cc-primary-bg, rgba(64,158,255,0.12));
-
-    .sl-item-title {
-      color: var(--cc-primary, #409eff);
-    }
-  }
-
-  .collapsed & {
-    justify-content: center;
-    padding: 10px;
-  }
-}
-
-.sl-item-icon {
   flex-shrink: 0;
-  color: var(--cc-text-muted, #8b949e);
-  display: flex;
+}
+.collapse-btn:hover {
+  background: var(--cc-bg-hover);
+  color: var(--cc-text-primary);
 }
 
-.sl-item-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.sidebar-search {
+  position: relative;
+  padding: 0 8px 8px;
+  flex-shrink: 0;
 }
-
-.sl-item-title {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--cc-text, #e0e0e0);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sl-item-meta {
-  font-size: 10px;
-  color: var(--cc-text-dim, #888);
-}
-
-.sl-rename-input {
+.sidebar-search-input {
   width: 100%;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 4px;
-  border: 1px solid var(--cc-primary, #c6613f);
-  background: var(--cc-bg, #1a1a1a);
-  color: var(--cc-text, #e0e0e0);
+  height: 28px;
+  padding: 0 24px 0 9px;
+  border: 1px solid var(--cc-border-light);
+  border-radius: 6px;
+  background: var(--cc-bg-surface);
+  color: var(--cc-text-primary);
   font-size: 12px;
   outline: none;
   box-sizing: border-box;
 }
-
-.sl-item-actions {
+.sidebar-search-input:focus {
+  border-color: var(--cc-accent);
+}
+.sidebar-search-input::placeholder {
+  color: var(--cc-text-dim);
+}
+.sidebar-search-clear {
   position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
+  right: 12px;
+  top: 4px;
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--cc-text-dim);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+.sidebar-search-clear:hover { color: var(--cc-text-primary); }
+
+.session-items {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px 6px 10px;
+}
+.empty-tip {
+  text-align: center;
+  color: var(--cc-text-dim);
+  font-size: 12px;
+  padding: 24px 8px;
+}
+
+.session-group {
+  margin-bottom: 10px;
+}
+.session-group-label {
+  padding: 4px 10px 3px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--cc-text-dim);
+  letter-spacing: 0.2px;
+}
+
+.session-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--cc-text-secondary);
+  font-size: 13px;
+  transition: background 0.12s;
+  position: relative;
+}
+.session-item:hover {
+  background: var(--cc-bg-hover);
+  color: var(--cc-text-primary);
+}
+.session-item.active {
+  background: var(--cc-accent-bg);
+  color: var(--cc-accent);
+  font-weight: 500;
+}
+
+.pin-indicator {
+  font-size: 11px;
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+.session-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-actions {
   display: none;
   align-items: center;
-  gap: 2px;
-  background: inherit;
-
-  .sl-item:hover & {
-    display: flex;
-  }
+  gap: 1px;
+  flex-shrink: 0;
 }
+.session-item:hover .session-actions { display: flex; }
 
-.sl-action-btn {
-  width: 22px;
-  height: 22px;
+.action-btn {
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
   border-radius: 4px;
-  border: none;
   background: transparent;
-  color: var(--cc-text-dim, #888);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  &:hover {
-    background: var(--cc-bg-hover, rgba(255,255,255,0.1));
-    color: var(--cc-text, #e0e0e0);
-  }
-
-  &.sl-action-danger:hover {
-    background: rgba(220, 50, 50, 0.15);
-    color: #f87171;
-  }
-}
-
-.sl-empty {
-  text-align: center;
-  padding: 20px 12px;
+  color: var(--cc-text-dim);
   font-size: 12px;
-  color: var(--cc-text-dim, #888);
-}
-
-.sl-toggle {
-  width: 100%;
-  height: 32px;
-  border: none;
-  border-top: 1px solid var(--cc-border, #2a2a2a);
-  background: transparent;
-  color: var(--cc-text-dim, #888);
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: color 0.15s;
+}
+.action-btn:hover { background: var(--cc-bg-active); color: var(--cc-text-primary); }
+.action-btn.active { color: var(--cc-accent); }
+.action-btn.del:hover { color: #f56c6c; }
 
-  &:hover {
-    color: var(--cc-text, #e0e0e0);
-  }
+.rename-input {
+  flex: 1;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--cc-accent);
+  border-radius: 4px;
+  background: var(--cc-bg-input);
+  color: var(--cc-text-primary);
+  font-size: 13px;
+  outline: none;
 }
 </style>

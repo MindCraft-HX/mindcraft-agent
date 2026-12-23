@@ -397,12 +397,11 @@ defineExpose({ createWorkbenchAdapter })
 // hasDoneNotification/运行数/激活项目）变化必须实时发布到组合 strip——
 // 此前只有 adapter.activate() 内 publish，后台变化永不发布，strip 快照
 // 停在订阅时的初始值（审批等待的琥珀提示在 workbench strip 上失效，
-// 模块内 Ctrl+Tab 切项目后 strip 高亮也不跟随）。adapter 内部
-// shallowEqual 去重，无变化时是廉价的 no-op
+// 模块内 Ctrl+Tab 切项目后 strip 高亮也不跟随）。useSessionIndex.orderedTabs
+// 在任一摘要字段变更时已返回新数组引用，无需 deep 遍历；adapter 内部 shallowEqual 去重
 watch(
   [() => unifiedTabs.value, activeTabId],
   () => workbenchAdapter?.publish(),
-  { deep: true },
 )
 // T4：picker 开合进入 adapter 快照（host 终端 dock 的 occlusion 因子）
 watch(showAgentPicker, () => workbenchAdapter?.publish())
@@ -920,6 +919,7 @@ onUnmounted(() => {
 })
 provide('codehubInputDock', {
   mode: inputDockMode,
+  setMode: mode => inputDock.setMode(mode),
   registerAnchor(anchorId, agentType) {
     const result = inputDock.registerAnchor({ anchorId, agentType })
     // 面板可能晚于 activeAgent watch 挂载：注册时若自己就是当前 agent，补激活

@@ -91,7 +91,8 @@ export function readClaudeChannelProvider(provider = {}) {
   }
   const mainModel = trim(tierModels[selectedTier]) || ''
   draft.model = mainModel
-  draft.otherModels = []
+  draft.models = mainModel ? [mainModel] : []
+  delete draft.otherModels
   draft.key = String(source.key || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || config.key || '')
   draft.url = String(source.url || '')
   draft.website = String(source.website || '')

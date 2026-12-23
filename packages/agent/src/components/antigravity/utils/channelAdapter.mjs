@@ -56,11 +56,13 @@ export function readAntigravityChannelProvider(provider = {}) {
     }
   }
   const allIds = normalizeChannelModels(
-    Array.isArray(draft.otherModels) ? draft.otherModels : draft.models,
+    Array.isArray(draft.models) ? draft.models : draft.otherModels,
     draft.model,
   )
-  draft.model = allIds[0] || ''
-  draft.otherModels = allIds.slice(1)
+  const normalizedDefault = normalizeModelId(draft.model)
+  draft.model = normalizedDefault && allIds.includes(normalizedDefault) ? normalizedDefault : (allIds[0] || '')
+  draft.models = allIds
+  delete draft.otherModels
   draft.effort = effort
   draft.runMode = normalizeAntigravityRunMode(draft.runMode)
   draft.noProxy = draft.noProxy !== false
@@ -85,7 +87,8 @@ export function writeAntigravityChannelProvider(draft = {}, ctx = {}) {
   row.runMode = normalizeAntigravityRunMode(draft?.runMode)
   row.noProxy = draft?.noProxy !== false
   row.models = normalizeChannelModels(row.models, row.model)
-  if (row.models.length && !row.model) row.model = row.models[0]
+  const normalizedDefault = normalizeModelId(row.model)
+  row.model = normalizedDefault && row.models.includes(normalizedDefault) ? normalizedDefault : (row.models[0] || '')
   mirrorGatewayModels(row)
   return row
 }
@@ -111,7 +114,8 @@ export function cleanAntigravityChannelProvider(provider = {}) {
     }
   }
   clone.models = normalizeChannelModels(clone.models, clone.model)
-  if (clone.models.length && !clone.model) clone.model = clone.models[0]
+  const normalizedDefault = normalizeModelId(clone.model)
+  clone.model = normalizedDefault && clone.models.includes(normalizedDefault) ? normalizedDefault : (clone.models[0] || '')
   clone.thoughtLevel = thoughtLevel
   if (clone.effort !== undefined) clone.effort = thoughtLevel
   clone.runMode = normalizeAntigravityRunMode(clone.runMode)

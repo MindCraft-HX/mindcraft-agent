@@ -162,7 +162,7 @@ test('useComposerCommands: common /model is always first and opens the palette w
   assert.equal(mergedCommands.value[0].desc, 'slashCmd.model', 'descKey resolved through t')
   assert.equal(mergedCommands.value[0].immediate, true)
   assert.equal(mergedCommands.value[0].source, 'common')
-  assert.deepEqual(mergedCommands.value.map(item => item.cmd), ['/model', '/status'], 'hidden applies to CLI only, even if listed')
+  assert.deepEqual(mergedCommands.value.map(item => item.cmd), ['/model', '/btw', '/status'], 'hidden applies to CLI only, even if listed')
 
   for (const input of ['/model', '  /model gpt-5 ', '/MODEL']) {
     assert.deepEqual(await execute(input), { outcome: 'done' }, input)
@@ -185,12 +185,14 @@ test('useComposerCommands: local commands may declare descKey; resolved through 
     cli: [{ cmd: '/memory', desc: 'CLI memory' }, { cmd: '/goal', desc: 'Goal' }],
     t: (key, params) => params ? `${key}:${JSON.stringify(params)}` : `T:${key}`,
   })
-  assert.deepEqual(mergedCommands.value.map(item => item.cmd), ['/model', '/memory', '/plugins', '/goal'])
+  assert.deepEqual(mergedCommands.value.map(item => item.cmd), ['/model', '/btw', '/memory', '/plugins', '/goal'])
   assert.equal(mergedCommands.value[0].desc, 'T:slashCmd.model')
-  assert.equal(mergedCommands.value[1].desc, 'T:slashCmd.memory')
-  assert.equal(mergedCommands.value[1].source, 'local')
-  assert.equal(mergedCommands.value[2].desc, 'T:slashCmd.plugins')
-  assert.equal(mergedCommands.value[2].input, '[name]')
+  assert.equal(mergedCommands.value[1].desc, 'T:slashCmd.btw')
+  assert.equal(mergedCommands.value[1].source, 'common')
+  assert.equal(mergedCommands.value[2].desc, 'T:slashCmd.memory')
+  assert.equal(mergedCommands.value[2].source, 'local')
+  assert.equal(mergedCommands.value[3].desc, 'T:slashCmd.plugins')
+  assert.equal(mergedCommands.value[3].input, '[name]')
 })
 
 test('useComposerCommands: mergedCommands reacts to a ref-backed CLI list', () => {
@@ -200,9 +202,9 @@ test('useComposerCommands: mergedCommands reacts to a ref-backed CLI list', () =
     getCliCommands: computed(() => cli.value),
     t: key => key,
   })
-  assert.deepEqual(commands.mergedCommands.value.map(item => item.cmd), ['/model', '/new', '/status'])
+  assert.deepEqual(commands.mergedCommands.value.map(item => item.cmd), ['/model', '/btw', '/new', '/status'])
   cli.value = [{ cmd: '/goal', desc: 'Goal' }]
-  assert.deepEqual(commands.mergedCommands.value.map(item => item.cmd), ['/model', '/new', '/goal'])
+  assert.deepEqual(commands.mergedCommands.value.map(item => item.cmd), ['/model', '/btw', '/new', '/goal'])
 })
 
 test('useComposerCommands: hidden and unsupported commands are intercepted locally; plain CLI commands pass through', async () => {
@@ -246,9 +248,9 @@ test('useComposerCommands: hidden and unsupported commands are intercepted local
   assert.equal(isLocalCommand('/clear'), true)
   assert.equal(isLocalCommand('/goal'), false)
   assert.equal(isLocalCommand(''), false)
-  // 没有声明 commands 的 profile：仍只有公共 /model 与默认隐藏集合。
+  // 没有声明 commands 的 profile：仍只有公共 /model、/btw 与默认隐藏集合。
   const bare = setupCommands({ profile: {}, cli: ['/goal', '/clear'] })
-  assert.deepEqual(bare.mergedCommands.value.map(item => item.cmd), ['/model', '/goal'])
+  assert.deepEqual(bare.mergedCommands.value.map(item => item.cmd), ['/model', '/btw', '/goal'])
   assert.equal(bare.isLocalCommand('/model'), true)
   assert.equal(bare.isLocalCommand('/exit'), true)
   assert.equal(bare.isLocalCommand('/goal'), false)
@@ -356,7 +358,7 @@ test('useComposerAssist: merged list drives the slash menu; immediate commands c
     state.text = '/'
     state.caret = 1
     assist.onInput({ target: { selectionStart: 1 } })
-    assert.deepEqual(assist.slashSuggestions.value.map(item => item.cmd), ['/model', '/memory', '/goal'])
+    assert.deepEqual(assist.slashSuggestions.value.map(item => item.cmd), ['/model', '/btw', '/memory', '/goal'])
 
     // 选中 /model：回调打开弹窗，不写入输入框。
     assist.applySlash(assist.slashSuggestions.value[0])
@@ -366,7 +368,7 @@ test('useComposerAssist: merged list drives the slash menu; immediate commands c
     assert.deepEqual(assist.slashSuggestions.value, [])
 
     // 其他本地命令照常插入 `/cmd `。
-    assist.applySlash(commands.mergedCommands.value[1])
+    assist.applySlash(commands.mergedCommands.value[2])
     assert.equal(state.text, '/memory ')
     assert.equal(state.caret, '/memory '.length)
 

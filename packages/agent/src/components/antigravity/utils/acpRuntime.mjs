@@ -347,16 +347,17 @@ const CHANNEL_UNSUPPORTED_MODEL_BADGE_KEY = 'agent.modelSessionSwitchUnavailable
 const CHANNEL_UNSUPPORTED_MODEL_TITLE_KEY = 'agent.antigravityModelSessionUnavailable'
 
 /**
- * 渠道声明的型号清单（默认模型在前）作为输入框可选模型的范围：
+ * 渠道声明的型号清单（按用户排序）作为输入框可选模型的范围：
  *   - 声明了且当前 ACP 会话提供（含反代桥接的 claude-sonnet-5-5 / claude-opus-5-5）的型号：按声明顺序列出，可正常切换；
  *   - 声明了但会话不提供的型号：保留真实模型 ID 并显示“当前会话不可切换”徽标，选项禁用；
  *   - 未声明的 ACP 型号（例如没勾选的 gemini-3.1-pro）：不进入列表；
- *   - 没声明清单（账号模式 / 未配置渠道 / 旧数据）时不筛选，完全沿用 ACP 运行时清单。
+ *   - 没声明清单（账号模式 / 未配置渠道 / 旧数据）时不筛选，完全沿用 ACP 运行时清单；
+ *   - 未显式选择会话模型时优先采用渠道标星的 `defaultModel`（即使它排在列表第 2、第 3 位），同时下拉顺序保持用户排序。
  */
 export function getChannelFilteredAcpSelectors(
   capabilities,
   channelModels = [],
-  { selectedModel = '', explicit = false, allowBridgedClaude = false, url = '' } = {},
+  { selectedModel = '', defaultModel = '', explicit = false, allowBridgedClaude = false, url = '' } = {},
 ) {
   const cap = withBridgedClaudeCapabilities(capabilities, { allowBridgedClaude, url })
   const parsedSelected = parseBridgedClaudeModelId(selectedModel)
@@ -400,9 +401,15 @@ export function getChannelFilteredAcpSelectors(
 
   const supported = options.filter(option => !option.unsupported)
   const explicitOption = explicit ? options.find(option => option.id === cleanSelected) : null
-  // 未显式选择时按渠道声明的顺序取默认模型（声明清单默认模型排第一），而不是沿用 CLI 新会话自带的
-  // gemini-3.1-pro 当前值——否则渠道默认模型与勾选范围形同虚设。
+  const parsedDefault = parseBridgedClaudeModelId(defaultModel)
+  const cleanDefault = (parsedDefault && findBridgedClaudeEntry(cap, parsedDefault.baseModel))
+    ? parsedDefault.baseModel
+    : String(defaultModel || '').trim()
+  const defaultOption = cleanDefault ? supported.find(option => option.id === cleanDefault) : null
+  // 未显式选择时优先选用渠道标星的默认模型（即使它不在列表下标 0），其次回落到第一个受支持的已声明模型，
+  // 不沿用 CLI 新会话自带的 gemini-3.1-pro 当前值；下拉选项顺序始终保持用户排好的 declared 顺序。
   const currentValue = explicitOption?.id
+    || defaultOption?.id
     || supported[0]?.id
     || options[0]?.id
     || ''

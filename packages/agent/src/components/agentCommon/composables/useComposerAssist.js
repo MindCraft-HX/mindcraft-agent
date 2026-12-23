@@ -95,13 +95,15 @@ export function useComposerAssist({
     }
   }
   function syncSlashSuggestions() {
-    slashSuggestions.value = filterSlashSuggestions(resolveCommands(), getText())
+    const next = filterSlashSuggestions(resolveCommands(), getText())
+    if (next.length === 0 && slashSuggestions.value.length === 0) return
+    slashSuggestions.value = next
     slashIdx.value = 0
   }
   function applySlash(item) {
     if (!item?.cmd) return
-    slashSuggestions.value = []
-    slashIdx.value = 0
+    if (slashSuggestions.value.length) slashSuggestions.value = []
+    if (slashIdx.value !== 0) slashIdx.value = 0
     if (item.immediate === true && typeof onImmediateCommand === 'function') {
       onImmediateCommand(item)
       return
@@ -173,8 +175,8 @@ export function useComposerAssist({
       mentionRefreshTimer = null
     }
     mentionReqSeq += 1
-    mentionSuggestions.value = []
-    mentionIdx.value = 0
+    if (mentionSuggestions.value.length) mentionSuggestions.value = []
+    if (mentionIdx.value !== 0) mentionIdx.value = 0
   }
   function toggleMentionFlatMode() {
     mentionFlatMode.value = !mentionFlatMode.value
@@ -200,7 +202,7 @@ export function useComposerAssist({
     const needsSpace = charBefore !== '' && charBefore !== ' ' && charBefore !== '\n'
     const next = insertAtCaret(text, caret, caret, needsSpace ? ' @' : '@')
     setText(next.text, next.caret)
-    slashSuggestions.value = []
+    if (slashSuggestions.value.length) slashSuggestions.value = []
     void refreshMention('')
   }
 
@@ -262,8 +264,8 @@ export function useComposerAssist({
     return false
   }
   function clear() {
-    slashSuggestions.value = []
-    slashIdx.value = 0
+    if (slashSuggestions.value.length) slashSuggestions.value = []
+    if (slashIdx.value !== 0) slashIdx.value = 0
     clearMention()
   }
 

@@ -2746,12 +2746,20 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
     const toolUseBlocks = []
     let stopReason = null
     let usage = null
+    const rawAnthropicUsage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+    let hasUsage = false
     let chunkCount = 0
+    let idleTimedOut = false
+    const IDLE_TIMEOUT_MS = 120_000
+    let idleTimer = null
+    const clearIdleTimer = () => { if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null } }
+    const resetIdleTimer = () => {
+      clearIdleTimer()
+      idleTimer = setTimeout(() => { idleTimedOut = true; controller.abort() }, IDLE_TIMEOUT_MS)
+    }
 
     try {
-      // 总体请求超时 60 秒（防止第三方 provider 无限挂起）
-      const timeoutSignal = AbortSignal.timeout(60_000)
-      const combinedSignal = AbortSignal.any([controller.signal, timeoutSignal])
+      resetIdleTimer()
 
       const resp = await fetch(url, {
         method: 'POST',
@@ -2761,8 +2769,9 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
           'anthropic-version': '2023-06-01',
         },
         body: JSON.stringify(body),
-        signal: combinedSignal,
+        signal: controller.signal,
       })
+      resetIdleTimer()
 
       if (!resp.ok) {
         const errText = await resp.text().catch(() => '')
@@ -2777,6 +2786,7 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
+          resetIdleTimer()
 
           lineBuffer += decoder.decode(value, { stream: true })
           const lines = lineBuffer.split('\n')
@@ -2799,6 +2809,17 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
             }
 
             switch (json.type) {
+              case 'message_start': {
+                const u = json.message?.usage
+                if (u && typeof u === 'object') {
+                  hasUsage = true
+                  if (u.input_tokens != null) rawAnthropicUsage.input_tokens = Number(u.input_tokens) || 0
+                  if (u.output_tokens != null) rawAnthropicUsage.output_tokens = Number(u.output_tokens) || 0
+                  if (u.cache_read_input_tokens != null) rawAnthropicUsage.cache_read_input_tokens = Number(u.cache_read_input_tokens) || 0
+                  if (u.cache_creation_input_tokens != null) rawAnthropicUsage.cache_creation_input_tokens = Number(u.cache_creation_input_tokens) || 0
+                }
+                break
+              }
               case 'content_block_start': {
                 if (json.content_block?.type === 'tool_use') {
                   const block = { id: json.content_block.id, name: json.content_block.name, input: '' }
@@ -2833,7 +2854,22 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
               }
               case 'message_delta': {
                 stopReason = json.delta?.stop_reason || null
-                usage = json.usage || null
+                const u = json.usage
+                if (u && typeof u === 'object') {
+                  hasUsage = true
+                  if (u.input_tokens > 0) rawAnthropicUsage.input_tokens = Number(u.input_tokens) || 0
+                  if (u.output_tokens != null) rawAnthropicUsage.output_tokens = Number(u.output_tokens) || 0
+                  if (u.cache_read_input_tokens > 0) rawAnthropicUsage.cache_read_input_tokens = Number(u.cache_read_input_tokens) || 0
+                  if (u.cache_creation_input_tokens > 0) rawAnthropicUsage.cache_creation_input_tokens = Number(u.cache_creation_input_tokens) || 0
+                }
+                if (hasUsage) {
+                  usage = {
+                    inputTokens: rawAnthropicUsage.input_tokens + rawAnthropicUsage.cache_creation_input_tokens,
+                    outputTokens: rawAnthropicUsage.output_tokens,
+                    cacheReadTokens: rawAnthropicUsage.cache_read_input_tokens,
+                    cacheCreationTokens: rawAnthropicUsage.cache_creation_input_tokens,
+                  }
+                }
                 break
               }
               case 'message_stop': {
@@ -2849,15 +2885,19 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         try { reader.releaseLock() } catch (_) {}
       }
     } catch (e) {
+      if (idleTimedOut) {
+        return { fullText, toolUseBlocks: [], stop_reason: 'timeout', usage }
+      }
       if (controller.signal.aborted) {
         return { fullText, toolUseBlocks: [], stop_reason: 'aborted', usage: null }
       }
-      // 处理超时错误（AbortSignal.timeout）
+      // 处理超时错误
       if (e?.name === 'TimeoutError' || e?.message?.includes('timeout') || e?.message?.includes('The operation was aborted')) {
         return { fullText, toolUseBlocks: [], stop_reason: 'timeout', usage: null }
       }
       throw e
     } finally {
+      clearIdleTimer()
       if (chatId) activeChatAborts.delete(chatId)
     }
 

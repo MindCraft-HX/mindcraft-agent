@@ -228,7 +228,8 @@ test('Antigravity channel adapter keeps other models through save/read and mirro
   assert.equal('otherModels' in written, false)
   const read = readAntigravityChannelProvider(written)
   assert.equal(read.model, 'gemini-4-carbon')
-  assert.deepEqual(read.otherModels, ['gemini-4-neon', 'gemini-3.8-flash', 'claude-sonnet-5-5', 'claude-opus-5-5'])
+  assert.deepEqual(read.models, ['gemini-4-carbon', 'gemini-4-neon', 'gemini-3.8-flash', 'claude-sonnet-5-5', 'claude-opus-5-5'])
+  assert.equal(read.otherModels, undefined)
   const cleaned = cleanAntigravityChannelProvider(written)
   assert.deepEqual(cleaned.models, written.models)
   assert.deepEqual(cleaned.settingsConfig.gateway.models, written.models)
@@ -543,14 +544,15 @@ test('Antigravity channel adapter keeps effort ↔ thoughtLevel, runMode, noProx
   const draft = readAntigravityChannelProvider(source)
   assert.equal(draft.effort, 'high')
   assert.equal(draft.model, 'gemini-example-pro')
-  assert.deepEqual(draft.otherModels, ['gemini-example-flash'])
+  assert.deepEqual(draft.models, ['gemini-example-pro', 'gemini-example-flash'])
+  assert.equal(draft.otherModels, undefined)
   assert.equal(draft.runMode, 'plan')
   assert.equal(draft.noProxy, false)
 
   const row = writeAntigravityChannelProvider({
     ...draft,
     effort: '',
-    otherModels: ['gemini-example-flash', 'gemini-example-new'],
+    models: ['gemini-example-pro', 'gemini-example-flash', 'gemini-example-new'],
     runMode: 'bogus',
     noProxy: undefined,
   }, { provider: source })
@@ -1553,7 +1555,8 @@ test('relay bridged Claude 5.5: enables Claude Sonnet/Opus 5.5 without suffixes,
   })
   assert.equal(legacyRead.model, 'claude-sonnet-5-5')
   assert.equal(legacyRead.effort, 'high')
-  assert.deepEqual(legacyRead.otherModels, ['claude-opus-5-5', 'gemini-4-carbon'])
+  assert.deepEqual(legacyRead.models, ['claude-sonnet-5-5', 'claude-opus-5-5', 'gemini-4-carbon'])
+  assert.equal(legacyRead.otherModels, undefined)
 
   // 3) acpRuntime & panelProfile: relay 能力下 claude-sonnet-5-5 / claude-opus-5-5 为 disabled:false, unsupported:false，且三档 low/medium/high
   const relayCapabilities = {
@@ -1708,4 +1711,53 @@ test('relay bridged Claude 5.5: enables Claude Sonnet/Opus 5.5 without suffixes,
     antigravityPanelProfile.getEffortRuntime({ tab: codingPlanTab, defaults: codingPlanDefaults }).options.map(opt => opt.id),
     ['low', 'medium', 'high'],
   )
+})
+
+test('Antigravity preserves user model order when default model is not index 0 across adapter, storage, and new-session runtime', () => {
+  // 1) 渠道保存/重读与存储形状往返：默认模型在第 2 位（gemini-4-neon），列表顺序纹丝不动
+  const written = writeAntigravityChannelProvider({
+    name: 'Ordered AGY',
+    url: 'https://api.mindcraft.com.cn/antigravity',
+    key: 'sk-test',
+    model: 'gemini-4-neon',
+    models: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+    effort: 'high',
+    runMode: 'auto',
+    noProxy: true,
+    settingsConfig: { gateway: { wireProtocol: 'genai' } },
+  }, { provider: null })
+  assert.equal(written.model, 'gemini-4-neon')
+  assert.deepEqual(written.models, ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'])
+  assert.deepEqual(written.settingsConfig.gateway.models, written.models)
+
+  const reopened = readAntigravityChannelProvider(written)
+  assert.equal(reopened.model, 'gemini-4-neon')
+  assert.deepEqual(reopened.models, ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'])
+
+  const { normalizeAntigravityProviderStorageShape } = require('../packages/agent/electron/db/providerStorage/antigravityShape')
+  const shaped = normalizeAntigravityProviderStorageShape({ provider: { ...written, id: 'p-ordered', hasApiKey: true } })
+  assert.equal(shaped.config.model, 'gemini-4-neon')
+  assert.deepEqual(shaped.config.models, ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'])
+
+  // 2) 新会话（未显式选择模型）时：默认选中第 2 位标星模型 gemini-4-neon，且 ModelPalette 列表顺序保持用户排序
+  const capabilities = runtimeWithAllThoughtLevels()
+  const defaults = {
+    authMode: 'apiKey',
+    source: 'provider',
+    hasApiKey: true,
+    baseUrl: 'https://api.mindcraft.com.cn/antigravity',
+    model: 'gemini-4-neon',
+    modelOptions: ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+  }
+  const freshTab = { sessionId: 'antigravity-session-fresh', model: '', _modelExplicit: false, _sessionCapabilities: capabilities }
+  const modelRuntime = antigravityPanelProfile.getModelRuntime({ tab: freshTab, defaults })
+  assert.deepEqual(
+    modelRuntime.options.map(opt => opt.id),
+    ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+  )
+  assert.equal(modelRuntime.currentValue, 'gemini-4-neon', 'new session must default to starred defaultModel, not models[0]')
+
+  // 思考强度也跟随标星默认模型 gemini-4-neon（包含 xhigh，而 gemini-4-carbon 没有 xhigh）
+  const effortRuntime = antigravityPanelProfile.getEffortRuntime({ tab: freshTab, defaults })
+  assert.deepEqual(effortRuntime.options.map(opt => opt.id), ['low', 'medium', 'high', 'xhigh'])
 })

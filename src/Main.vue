@@ -366,6 +366,7 @@ let disposeOpenMdViewer = null
 let disposeOpenPreview = null
 let legacyOpenSeq = 0
 let previewLinkSeq = 0
+let focusChatSeq = 0
 // P8/B4：agent 消息链接 hover 菜单"在浏览器中打开" → open-preview intent。
 // render.js 派发 window 事件（packages/agent 不 import src/workbench，走事件
 // 桥）；此处归一到 typed intent 并经导航协调器 dispatch（origin=external-route，
@@ -378,11 +379,23 @@ const onOpenPreviewFromLink = (event) => {
   if (!intent) return
   void navigationCoordinator.dispatch(intent, { origin: 'external-route' })
 }
+const onFocusChatEvent = (event) => {
+  const detail = event?.detail || {}
+  const sessionId = typeof detail.sessionId === 'string' && detail.sessionId ? detail.sessionId : ''
+  void navigationCoordinator.dispatch({
+    requestId: `focus-chat-${Date.now()}-${++focusChatSeq}`,
+    type: 'focus-chat',
+    target: detail.target || 'beside',
+    chatTarget: sessionId ? { sessionId } : undefined,
+    source: typeof detail.source === 'string' && detail.source ? detail.source : 'side-ask',
+  }, { origin: 'external-route' })
+}
 const onJumpToSession = () => {
   openAgentHub()
 }
 onMounted(async () => {
   window.addEventListener('mindcraft-open-preview', onOpenPreviewFromLink)
+  window.addEventListener('mindcraft-focus-chat', onFocusChatEvent)
   window.addEventListener('mindcraft-jump-to-session', onJumpToSession)
   disposeOpenMdViewer = window.electronAPI?.onOpenMdViewer?.((payload) => {
     const intent = documentPayloadToIntent(payload)
@@ -428,6 +441,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   window.removeEventListener('mindcraft-open-preview', onOpenPreviewFromLink)
+  window.removeEventListener('mindcraft-focus-chat', onFocusChatEvent)
   window.removeEventListener('mindcraft-jump-to-session', onJumpToSession)
   if (typeof disposeOpenMdViewer === 'function') disposeOpenMdViewer()
   if (typeof disposeOpenPreview === 'function') disposeOpenPreview()

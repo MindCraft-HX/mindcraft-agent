@@ -2,7 +2,7 @@ import { ref, reactive, computed } from 'vue'
 
 /**
  * 简易对话 - 会话持久化
- * 会话数据存储在 {userData}/chat-sessions/ 目录下
+ * 元数据保存在 SQLite chat_threads，消息体保存在 {userData}/simple-chat/threads/<id>/messages.jsonl
  */
 
 const SESSION_DEFAULTS = {
@@ -11,11 +11,22 @@ const SESSION_DEFAULTS = {
   createdAt: null,
   updatedAt: null,
   provider: 'claude',
+  providerId: '',
   model: '',
   thinkingLevel: 'off', // off | low | medium | high
   webSearchEnabled: false,
   messages: [],
   contextSummary: '', // 上下文压缩后的摘要
+  systemPrompt: '',
+  presetId: 'default',
+  pinned: false,
+  sourceMeta: null,
+  contextSnapshot: '',
+}
+
+export function isPlaceholderTitle(title) {
+  const t = String(title || '').trim()
+  return !t || t === '新对话' || t === 'New Chat'
 }
 
 /** 旧版字段迁移：thinkingEnabled + thinkingBudget → thinkingLevel */
@@ -29,6 +40,12 @@ function migrateSessionData(data) {
       d.thinkingLevel = 'off'
     }
   }
+  if (!d.presetId) d.presetId = 'default'
+  if (d.systemPrompt == null) d.systemPrompt = ''
+  if (d.providerId == null) d.providerId = ''
+  if (d.contextSnapshot == null) d.contextSnapshot = ''
+  if (!d.sourceMeta || typeof d.sourceMeta !== 'object') d.sourceMeta = null
+  d.pinned = !!d.pinned
   delete d.thinkingEnabled
   delete d.thinkingBudget
   return d
@@ -52,17 +69,29 @@ export function useChatSession() {
     }
   }
 
-  /** 创建新会话 */
-  async function createSession(provider = 'claude') {
-    const id = crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2, 10)
+  /** 创建新会话（可继承当前渠道/模型以便无缝开新对话） */
+  async function createSession(opts = {}) {
+    const options = typeof opts === 'string' ? { provider: opts } : (opts || {})
+    const id = (typeof options.id === 'string' && options.id.trim())
+      ? options.id.trim()
+      : (crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2, 10))
     const now = Date.now()
     currentSessionId.value = id
     Object.assign(currentSession, { ...SESSION_DEFAULTS }, {
       id,
-      title: '新对话',
+      title: options.title || '',
       createdAt: now,
       updatedAt: now,
-      provider,
+      provider: options.provider || 'claude',
+      providerId: options.providerId || '',
+      model: options.model || '',
+      thinkingLevel: options.thinkingLevel || 'off',
+      webSearchEnabled: !!options.webSearchEnabled,
+      presetId: options.presetId || 'default',
+      systemPrompt: options.systemPrompt || '',
+      pinned: false,
+      sourceMeta: options.sourceMeta && typeof options.sourceMeta === 'object' ? options.sourceMeta : null,
+      contextSnapshot: String(options.contextSnapshot || ''),
       messages: [],
     })
     await saveSession()
@@ -75,7 +104,6 @@ export function useChatSession() {
     if (id === currentSessionId.value) return
     loading.value = true
     try {
-      // 先保存当前会话
       if (currentSessionId.value && currentSession.messages.length > 0) {
         await saveSession()
       }
@@ -141,12 +169,47 @@ export function useChatSession() {
     }
   }
 
+  /** 置顶 / 取消置顶会话 */
+  async function togglePinSession(id) {
+    if (!id) return
+    try {
+      if (id === currentSessionId.value) {
+        currentSession.pinned = !currentSession.pinned
+        await saveSession()
+      } else {
+        const data = await api().chatGetSession?.(id)
+        if (data) {
+          data.pinned = !data.pinned
+          await api().chatSaveSession?.(id, data)
+        }
+      }
+      await loadList()
+    } catch (e) {
+      console.warn('[useChatSession] togglePinSession failed:', e)
+    }
+  }
+
+  /** 更新当前会话元数据并保存 */
+  async function updateSessionMeta(patch = {}) {
+    if (!currentSession.id) return false
+    Object.assign(currentSession, patch)
+    const ok = await saveSession()
+    if (ok) await loadList()
+    return ok
+  }
+
+  /** 截断指定下标及之后的消息（用于重新生成 / 编辑重发） */
+  function truncateMessagesFrom(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= currentSession.messages.length) return
+    currentSession.messages.splice(index)
+    currentSession.updatedAt = Date.now()
+  }
+
   /** 添加消息到当前会话（仅内存，不立即持久化） */
   function addMessage(msg) {
     currentSession.messages.push(msg)
     currentSession.updatedAt = Date.now()
-    // 如果标题还是默认的，用第一条用户消息更新（截取前 30 字）
-    if ((currentSession.title === '新对话' || !currentSession.title) && msg.role === 'user') {
+    if (isPlaceholderTitle(currentSession.title) && msg.role === 'user') {
       const text = extractText(msg)
       if (text) {
         currentSession.title = text.slice(0, 30)
@@ -189,7 +252,7 @@ export function useChatSession() {
     return ''
   }
 
-  /** 清空消息（保留会话和上下文摘要） */
+  /** 清空消息（保留会话和配置） */
   function clearMessages() {
     currentSession.messages = []
     currentSession.updatedAt = Date.now()
@@ -215,6 +278,9 @@ export function useChatSession() {
     saveSession,
     deleteSession,
     renameSession,
+    togglePinSession,
+    updateSessionMeta,
+    truncateMessagesFrom,
     addMessage,
     updateLastAssistant,
     getLastAssistant,

@@ -424,7 +424,8 @@ test('公共形状经表单 read/write/main merge 往返 DB：编辑其它字段
   // 表单：打开编辑（公开形状 → 草稿），改名字/推理强度，提交时 Key 留空
   const draft = readCodexChannelProvider(pub.providers[0])
   assert.equal(draft.key, '')
-  assert.deepEqual(draft.otherModels, ['gpt-a2', 'gpt-a3'])
+  assert.deepEqual(draft.models, ['gpt-a', 'gpt-a2', 'gpt-a3'])
+  assert.equal(draft.otherModels, undefined)
   draft.name = 'Channel A renamed'
   draft.reasoningEffort = 'high'
   // 模拟 CodexChannelFields 表单联动：按可见字段重建 managed TOML（Key 留空 → 丢掉 token 行）

@@ -80,9 +80,9 @@ test('buildCodexModelSlots no longer fills empty slots from the built-in fallbac
   ])
 })
 
-test('simple chat reads the same CodeX fallback list instead of maintaining another model set', async () => {
+test('simple chat reads configured provider channels instead of maintaining a hardcoded model set', async () => {
   const fs = await import('node:fs/promises')
   const source = await fs.readFile(new URL('../packages/agent/src/components/chat/InputArea.vue', import.meta.url), 'utf8')
-  assert.match(source, /CODEX_MODEL_SLOT_FALLBACKS\.map/)
+  assert.match(source, /chatListChannels/)
   assert.equal(source.includes("value: 'gpt-4o'"), false)
 })

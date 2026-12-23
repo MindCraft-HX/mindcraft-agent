@@ -7,7 +7,8 @@
       :aria-label="$t('agent.quotaTitle')"
       tabindex="-1"
       data-testid="composer-quota-popover"
-      @keydown.esc.prevent="$emit('update:visible', false)"
+      @click="onPopoverBodyClick"
+      @keydown.esc.prevent="onPopoverEsc"
     >
       <div class="qp-header">
         <div class="qp-header-left">
@@ -95,16 +96,49 @@
                   v-for="win in section.items"
                   :key="win.id"
                   class="qp-model-group"
-                  :class="{ unavailable: win.unavailable }"
+                  :class="{
+                    unavailable: win.unavailable,
+                    'has-open-models': isSharedModelsOpen(win),
+                  }"
                   :data-window-id="win.id"
+                  @mouseleave="onModelsHoverLeave(win)"
                 >
                   <div class="qp-window-head">
                     <div class="qp-model-title-wrap">
                       <span class="qp-model-name">{{ win.label || formatWindowTitle(win) }}</span>
+                      <button
+                        v-if="win.modelCount > 0 && hasSharedModelsList(win)"
+                        type="button"
+                        class="qp-model-count is-interactive"
+                        :class="{
+                          'is-open': isSharedModelsOpen(win),
+                          'is-pinned': isSharedModelsPinned(win),
+                        }"
+                        :aria-expanded="isSharedModelsOpen(win) ? 'true' : 'false'"
+                        data-testid="composer-quota-model-count"
+                        @mouseenter="onModelsHoverEnter(win, $event)"
+                        @click.stop="onModelsTogglePin(win, $event)"
+                      >
+                        <span>{{ $t('agent.quotaSharedModels', { count: win.modelCount }) }}</span>
+                        <svg
+                          class="qp-model-chevron"
+                          :class="{ 'is-open': isSharedModelsOpen(win) }"
+                          width="10"
+                          height="10"
+                          viewBox="0 0 12 12"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.6"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          aria-hidden="true"
+                        >
+                          <polyline points="3 4.5 6 7.5 9 4.5" />
+                        </svg>
+                      </button>
                       <span
-                        v-if="win.modelCount > 0"
+                        v-else-if="win.modelCount > 0"
                         class="qp-model-count"
-                        :title="win.models?.length ? win.models.join(' · ') : ''"
                       >{{ $t('agent.quotaSharedModels', { count: win.modelCount }) }}</span>
                     </div>
                     <span
@@ -127,6 +161,49 @@
                     <span v-if="!win.unavailable && win.remainingPercent != null" class="qp-points-text">
                       {{ $t('agent.quotaRemainingHint', { pct: formatPctNumber(win.remainingPercent) }) }}
                     </span>
+                  </div>
+                  <div
+                    v-if="isSharedModelsOpen(win) && hasSharedModelsList(win)"
+                    class="qp-shared-models-panel"
+                    :class="[
+                      `placement--${getSharedModelsPlacement(win)}`,
+                      { 'is-pinned': isSharedModelsPinned(win) },
+                    ]"
+                    role="region"
+                    :aria-label="win.label || formatWindowTitle(win)"
+                    data-testid="composer-quota-shared-models-panel"
+                    @mouseenter="onModelsPanelEnter(win)"
+                    @mouseleave="onModelsPanelLeave(win)"
+                    @click.stop
+                  >
+                    <div class="qp-shared-models-head">
+                      <span class="qp-shared-models-title">
+                        {{ win.label || formatWindowTitle(win) }} · {{ getSharedModels(win).length }}
+                      </span>
+                      <div class="qp-shared-models-actions">
+                        <span
+                          class="qp-shared-models-status"
+                          :class="{ 'is-pinned': isSharedModelsPinned(win) }"
+                        >{{ isSharedModelsPinned(win)
+                          ? tWithFallback('agent.quotaSharedModelsPinned', '已固定', 'Pinned')
+                          : tWithFallback('agent.quotaSharedModelsClickPin', '点击固定', 'Click to pin') }}</span>
+                        <button
+                          v-if="isSharedModelsPinned(win)"
+                          type="button"
+                          class="qp-shared-models-close"
+                          :aria-label="$t('common.close')"
+                          @click.stop="closeSharedModelsPanel"
+                        >×</button>
+                      </div>
+                    </div>
+                    <div class="qp-shared-models-grid">
+                      <span
+                        v-for="modelName in getSharedModels(win)"
+                        :key="modelName"
+                        class="qp-shared-model-item"
+                        :title="modelName"
+                      >{{ modelName }}</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -297,8 +374,10 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+
+const HOVER_CLOSE_DELAY_MS = 120
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -307,9 +386,148 @@ const props = defineProps({
   fallbackChannelName: { type: String, default: '' },
 })
 
-defineEmits(['update:visible', 'refresh', 'open-settings'])
+const emit = defineEmits(['update:visible', 'refresh', 'open-settings'])
 
-const { t } = useI18n()
+const i18n = useI18n()
+const { t } = i18n
+
+const hoveredModelsWindowId = ref('')
+const pinnedModelsWindowId = ref('')
+const panelPlacementMap = ref({})
+let hoverCloseTimer = null
+
+const activeModelsWindowId = computed(() => pinnedModelsWindowId.value || hoveredModelsWindowId.value)
+
+const isZhLocale = computed(() => {
+  const rawLocale = String(i18n?.locale?.value || i18n?.locale || '').toLowerCase()
+  if (rawLocale) return rawLocale.startsWith('zh')
+  return /[\u4e00-\u9fff]/.test(String(t('agent.quotaTitle') || ''))
+})
+
+function tWithFallback(key, zhFallback, enFallback) {
+  if (typeof i18n?.te === 'function' && i18n.te(key)) {
+    return t(key)
+  }
+  return isZhLocale.value ? zhFallback : enFallback
+}
+
+function clearHoverCloseTimer() {
+  if (hoverCloseTimer !== null) {
+    clearTimeout(hoverCloseTimer)
+    hoverCloseTimer = null
+  }
+}
+
+function closeSharedModelsPanel() {
+  clearHoverCloseTimer()
+  hoveredModelsWindowId.value = ''
+  pinnedModelsWindowId.value = ''
+}
+
+function getSharedModels(win) {
+  if (!Array.isArray(win?.models)) return []
+  return win.models.map(item => String(item || '').trim()).filter(Boolean)
+}
+
+function hasSharedModelsList(win) {
+  return getSharedModels(win).length > 0
+}
+
+function isSharedModelsPinned(win) {
+  return Boolean(win?.id && pinnedModelsWindowId.value === win.id)
+}
+
+function isSharedModelsOpen(win) {
+  return Boolean(win?.id && activeModelsWindowId.value === win.id)
+}
+
+function getSharedModelsPlacement(win) {
+  return panelPlacementMap.value[win?.id] || 'bottom'
+}
+
+function updatePanelPlacement(win, event) {
+  if (!win?.id || typeof window === 'undefined') return
+  const targetEl = event?.currentTarget
+  const cardEl = targetEl && typeof targetEl.closest === 'function'
+    ? targetEl.closest('.qp-model-group')
+    : null
+  if (!cardEl || typeof cardEl.getBoundingClientRect !== 'function') return
+  const rect = cardEl.getBoundingClientRect()
+  const spaceBelow = window.innerHeight - rect.bottom
+  const placement = spaceBelow < 205 && rect.top > 205 ? 'top' : 'bottom'
+  if (panelPlacementMap.value[win.id] !== placement) {
+    panelPlacementMap.value = { ...panelPlacementMap.value, [win.id]: placement }
+  }
+}
+
+function onModelsHoverEnter(win, event) {
+  if (!hasSharedModelsList(win)) return
+  clearHoverCloseTimer()
+  if (!pinnedModelsWindowId.value) {
+    updatePanelPlacement(win, event)
+    hoveredModelsWindowId.value = win.id
+  }
+}
+
+function onModelsHoverLeave(win) {
+  clearHoverCloseTimer()
+  hoverCloseTimer = setTimeout(() => {
+    hoverCloseTimer = null
+    if (hoveredModelsWindowId.value === win?.id) {
+      hoveredModelsWindowId.value = ''
+    }
+  }, HOVER_CLOSE_DELAY_MS)
+}
+
+function onModelsPanelEnter(win) {
+  clearHoverCloseTimer()
+  if (!pinnedModelsWindowId.value && win?.id) {
+    hoveredModelsWindowId.value = win.id
+  }
+}
+
+function onModelsPanelLeave(win) {
+  onModelsHoverLeave(win)
+}
+
+function onModelsTogglePin(win, event) {
+  if (!hasSharedModelsList(win)) return
+  clearHoverCloseTimer()
+  if (pinnedModelsWindowId.value === win.id) {
+    pinnedModelsWindowId.value = ''
+    hoveredModelsWindowId.value = ''
+    return
+  }
+  updatePanelPlacement(win, event)
+  pinnedModelsWindowId.value = win.id
+  hoveredModelsWindowId.value = ''
+}
+
+function onPopoverBodyClick() {
+  if (pinnedModelsWindowId.value || hoveredModelsWindowId.value) {
+    closeSharedModelsPanel()
+  }
+}
+
+function onPopoverEsc() {
+  if (pinnedModelsWindowId.value || hoveredModelsWindowId.value) {
+    closeSharedModelsPanel()
+    return
+  }
+  emit('update:visible', false)
+}
+
+watch(() => props.visible, (visible) => {
+  if (!visible) closeSharedModelsPanel()
+})
+
+watch(() => props.snapshot, () => {
+  closeSharedModelsPanel()
+})
+
+onBeforeUnmount(() => {
+  clearHoverCloseTimer()
+})
 
 const displayChannelName = computed(() => {
   return String(props.snapshot?.channelName || props.fallbackChannelName || '').trim()
@@ -809,6 +1027,8 @@ function formatFailureMessage(snap) {
   gap: 7px;
 }
 .qp-model-group {
+  position: relative;
+  z-index: 1;
   padding: 6px 8px;
   border-radius: 6px;
   background: var(--cc-bg-secondary);
@@ -816,6 +1036,9 @@ function formatFailureMessage(snap) {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.qp-model-group.has-open-models {
+  z-index: 65;
 }
 .qp-model-group.unavailable {
   opacity: 0.72;
@@ -833,13 +1056,168 @@ function formatFailureMessage(snap) {
   color: var(--cc-text);
 }
 .qp-model-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   font-size: 10px;
+  line-height: 1.45;
   color: var(--cc-text-dim);
   background: var(--cc-bg-elevated);
   border: 1px solid var(--cc-border-light);
   border-radius: 4px;
-  padding: 0 4px;
-  cursor: help;
+  padding: 0 5px;
+  font-family: inherit;
+}
+.qp-model-count.is-interactive {
+  cursor: pointer;
+  color: var(--cc-text-secondary);
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.qp-model-count.is-interactive:hover,
+.qp-model-count.is-interactive.is-open {
+  border-color: var(--cc-primary);
+  color: var(--cc-primary);
+  background: var(--cc-primary-bg, var(--cc-bg-hover));
+}
+.qp-model-count.is-interactive.is-pinned {
+  border-color: var(--cc-primary);
+  color: var(--cc-primary);
+  background: var(--cc-primary-bg, var(--cc-bg-hover));
+  box-shadow: 0 0 0 1px var(--cc-primary);
+}
+.qp-model-chevron {
+  flex-shrink: 0;
+  opacity: 0.75;
+  transition: transform 0.16s ease;
+}
+.qp-model-chevron.is-open {
+  transform: rotate(180deg);
+  opacity: 1;
+}
+.qp-shared-models-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 66;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 8px 8px;
+  border-radius: 7px;
+  background: var(--cc-bg-elevated);
+  border: 1px solid var(--cc-border-strong);
+  box-shadow: 0 8px 22px var(--cc-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qp-shared-models-panel::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 8px;
+}
+.qp-shared-models-panel.placement--bottom {
+  top: calc(100% + 4px);
+}
+.qp-shared-models-panel.placement--bottom::before {
+  top: -8px;
+}
+.qp-shared-models-panel.placement--top {
+  bottom: calc(100% + 4px);
+}
+.qp-shared-models-panel.placement--top::before {
+  bottom: -8px;
+}
+.qp-shared-models-panel.is-pinned {
+  border-color: var(--cc-primary);
+}
+.qp-shared-models-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--cc-border-light);
+}
+.qp-shared-models-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--cc-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qp-shared-models-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.qp-shared-models-status {
+  font-size: 9.5px;
+  color: var(--cc-text-dim);
+  white-space: nowrap;
+}
+.qp-shared-models-status.is-pinned {
+  color: var(--cc-primary);
+  font-weight: 600;
+}
+.qp-shared-models-close {
+  border: none;
+  background: transparent;
+  color: var(--cc-text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+  border-radius: 3px;
+}
+.qp-shared-models-close:hover {
+  color: var(--cc-text);
+  background: var(--cc-bg-secondary);
+}
+.qp-shared-models-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding-right: 1px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cc-scrollbar-thumb) transparent;
+}
+.qp-shared-models-grid::-webkit-scrollbar {
+  width: 5px;
+}
+.qp-shared-models-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+.qp-shared-models-grid::-webkit-scrollbar-thumb {
+  background: var(--cc-scrollbar-thumb);
+  border-radius: 999px;
+}
+.qp-shared-models-grid::-webkit-scrollbar-thumb:hover {
+  background: var(--cc-scrollbar-thumb-hover, var(--cc-border-strong));
+}
+.qp-shared-model-item {
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border-light);
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--cc-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+.qp-shared-model-item:hover {
+  border-color: var(--cc-border-strong);
+  color: var(--cc-text);
+  background: var(--cc-bg-tertiary);
 }
 
 /* 常规与智谱点数窗口 */

@@ -33,7 +33,8 @@ test('new Codex providers start empty instead of inheriting config.toml', () => 
   assert.equal(emptyDraft.key, '')
   assert.equal(emptyDraft.url, '')
   assert.equal(emptyDraft.model, '')
-  assert.deepEqual(emptyDraft.otherModels, [])
+  assert.deepEqual(emptyDraft.models, [])
+  assert.equal(emptyDraft.otherModels, undefined)
   // 旧配置里的 env_key / token 不会在新建空草稿时被带入
   assert.doesNotMatch(emptyDraft.tomlText, /experimental_bearer_token/)
 })

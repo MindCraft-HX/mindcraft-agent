@@ -122,10 +122,8 @@ function normalizeBridgedClaudeConfig({ model = '', thoughtLevel = '', models = 
   const nextThought = parsed
     ? (rawThought ? clampBridgedClaudeEffort(rawThought, '') : (parsed.suffixEffort ? clampBridgedClaudeEffort(parsed.suffixEffort, '') : ''))
     : rawThought
-  const nextModels = normalizeBridgedClaudeModelList([
-    ...(nextModel ? [nextModel] : []),
-    ...(Array.isArray(models) ? models : []),
-  ])
+  const nextModels = normalizeBridgedClaudeModelList(Array.isArray(models) ? models : [])
+  if (nextModel && !nextModels.includes(nextModel)) nextModels.unshift(nextModel)
   return {
     model: nextModel,
     thoughtLevel: nextThought,

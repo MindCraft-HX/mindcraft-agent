@@ -126,6 +126,11 @@ export function useSessionDraft({
     return persistDraftForChat(chat, readInputText(), { sync: true })
   }
 
+  function persistActiveDraftAsync() {
+    const chat = typeof getActiveChat === 'function' ? getActiveChat() : null
+    return persistDraftForChat(chat, readInputText(), { sync: false })
+  }
+
   function scheduleActiveDraftPersist() {
     if (applyingRemote) return
     clearTimer()
@@ -158,6 +163,7 @@ export function useSessionDraft({
     clearTimer,
     dispose,
     loadDraftForChat,
+    persistActiveDraftAsync,
     persistActiveDraftNow,
     persistDraftForChat,
     scheduleActiveDraftPersist,

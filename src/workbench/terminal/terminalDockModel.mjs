@@ -27,7 +27,7 @@ export const TERMINAL_DOCK_EXPANDED_PREF = Object.freeze({
   MAX: 900,
 })
 
-export const TERMINAL_DOCK_MODE = Object.freeze({ CHAT: 'chat', TERMINAL: 'terminal' })
+export const TERMINAL_DOCK_MODE = Object.freeze({ CHAT: 'chat', SIDE_ASK: 'side_ask', TERMINAL: 'terminal' })
 
 /**
  * 四主题 --cc-* token → xterm ITheme 映射（T5，设计 7.2）。

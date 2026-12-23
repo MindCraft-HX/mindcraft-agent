@@ -30,7 +30,7 @@ const { getDb, persistDb } = require('./db');
 const { getProviders, setProviders } = require('./db/providerStorage');
 const { toCodebuddyRuntime } = require('./db/providerStorage/codebuddyShape');
 const { registerProviderChannelHandlers } = require('./shared/providerChannelHandlers');
-const { probeChannel, resolveProbeTarget } = require('./shared/channelProbe');
+const { channelModelOptions, probeChannel, resolveProbeTarget } = require('./shared/channelProbe');
 const { queryChannelQuota } = require('./shared/channelQuota');
 const { omitEnvironmentKeys } = require('./shared/envCredentials');
 const { resolveAuthModeDefault } = require('./shared/authMode');
@@ -477,14 +477,18 @@ function setupCodebuddyCliHandlers({
       ? (String(rt.model || '').trim() || accountState.defaultModel || '')
       : '';
     // The composer offers the models the active channel declares, not a static list.
-    const modelOptions = [];
-    const candidates = rt.authMode === 'account'
-      ? [accountModel, ...accountModelOptions]
-      : [rt.model, ...(Array.isArray(active?.models) ? active.models : [])];
-    for (const model of candidates) {
-      const id = String(typeof model === 'string' ? model : model?.id || '').trim();
-      if (id && !modelOptions.includes(id)) modelOptions.push(id);
-    }
+    // API Key 渠道严格保持用户在渠道里排好的模型顺序（默认模型不必排在下标 0）；
+    // 账号模式仍把当前账号默认模型放在目录头部。
+    const modelOptions = rt.authMode === 'account'
+      ? (() => {
+        const list = [];
+        for (const model of [accountModel, ...accountModelOptions]) {
+          const id = String(typeof model === 'string' ? model : model?.id || '').trim();
+          if (id && !list.includes(id)) list.push(id);
+        }
+        return list;
+      })()
+      : channelModelOptions({ model: rt.model, models: active?.models });
     // 账号模式的模型显示名/积分元数据（仅来自 CLI 本地账号目录，按 modelOptions 顺序输出）
     const accountModelDetails = accountState?.loggedIn
       ? (() => {
@@ -1501,11 +1505,7 @@ function setupCodebuddyCliHandlers({
 
     const stored = rt.source === 'provider' ? await readCodebuddyProviders().catch(() => null) : null;
     const active = stored?.providers?.[stored.activeIdx] || null;
-    const modelOptions = [];
-    for (const item of [rt.model, ...(Array.isArray(active?.models) ? active.models : [])]) {
-      const id = String(typeof item === 'string' ? item : item?.id || '').trim();
-      if (id && !modelOptions.includes(id)) modelOptions.push(id);
-    }
+    const modelOptions = channelModelOptions({ model: rt.model, models: active?.models });
     const responsesChannel = isResponsesApi(rt.api);
     const efforts = responsesChannel ? [...RESPONSES_SUPPORTED_EFFORTS] : [];
     return {

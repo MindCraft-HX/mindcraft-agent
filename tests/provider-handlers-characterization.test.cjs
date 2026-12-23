@@ -281,6 +281,7 @@ test('Codex：SET_PROVIDERS 写入渠道；显式 activeIdx 即启用（旧 IPC 
     apiFormat: 'responses',
     authJson: {},
     tomlText: '',
+    models: [],
     alternativeModels: [],
   })
 })

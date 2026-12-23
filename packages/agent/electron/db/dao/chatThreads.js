@@ -14,6 +14,16 @@
 // Helpers
 // ---------------------------------------------------------------------------
 
+function parseSourceMetaJson(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function parseThreadRow(row) {
   if (!row) return null;
   return {
@@ -26,15 +36,23 @@ function parseThreadRow(row) {
     thinkingLevel: row[6],
     webSearchEnabled: row[7] === 1,
     contextSummary: row[8],
+    providerId: row[9] || '',
+    systemPrompt: row[10] || '',
+    presetId: row[11] || '',
+    pinned: row[12] === 1,
+    sourceMeta: parseSourceMetaJson(row[13]),
+    contextSnapshot: row[14] || '',
   };
 }
+
+const SELECT_COLUMNS = 'id, title, created_at, updated_at, provider, model, thinking_level, web_search_enabled, context_summary, provider_id, system_prompt, preset_id, pinned, source_meta_json, context_snapshot';
 
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
 /**
- * List all chat threads, newest first.
+ * List all chat threads, pinned first then newest first.
  *
  * @param {import('sql.js').Database} db
  * @returns {Array<object>}
@@ -42,7 +60,7 @@ function parseThreadRow(row) {
 function listChatThreads(db) {
   try {
     const result = db.exec(
-      'SELECT id, title, created_at, updated_at, provider, model, thinking_level, web_search_enabled, context_summary FROM chat_threads ORDER BY updated_at DESC',
+      `SELECT ${SELECT_COLUMNS} FROM chat_threads ORDER BY pinned DESC, updated_at DESC`,
     );
     if (!result || result.length === 0) return [];
     return result[0].values.map(parseThreadRow);
@@ -62,7 +80,7 @@ function listChatThreads(db) {
 function getChatThread(db, id) {
   try {
     const result = db.exec(
-      'SELECT id, title, created_at, updated_at, provider, model, thinking_level, web_search_enabled, context_summary FROM chat_threads WHERE id = ?',
+      `SELECT ${SELECT_COLUMNS} FROM chat_threads WHERE id = ?`,
       [id],
     );
     if (!result || result.length === 0 || result[0].values.length === 0) return null;
@@ -78,15 +96,6 @@ function getChatThread(db, id) {
  *
  * @param {import('sql.js').Database} db
  * @param {object} thread
- * @param {string} thread.id
- * @param {string} [thread.title='']
- * @param {number} thread.createdAt
- * @param {number} thread.updatedAt
- * @param {string} [thread.provider='claude']
- * @param {string} [thread.model='']
- * @param {string} [thread.thinkingLevel='off']
- * @param {boolean} [thread.webSearchEnabled=false]
- * @param {string} [thread.contextSummary='']
  * @returns {{ ok: boolean }}
  */
 function upsertChatThread(db, thread) {
@@ -101,11 +110,19 @@ function upsertChatThread(db, thread) {
   const thinkingLevel = String(thread.thinkingLevel || 'off');
   const webSearchEnabled = thread.webSearchEnabled ? 1 : 0;
   const contextSummary = String(thread.contextSummary || '');
+  const providerId = String(thread.providerId || '');
+  const systemPrompt = String(thread.systemPrompt || '');
+  const presetId = String(thread.presetId || '');
+  const pinned = thread.pinned ? 1 : 0;
+  const sourceMetaJson = thread.sourceMeta && typeof thread.sourceMeta === 'object'
+    ? JSON.stringify(thread.sourceMeta)
+    : '';
+  const contextSnapshot = String(thread.contextSnapshot || '');
 
   try {
     db.run(
-      `INSERT INTO chat_threads (id, title, created_at, updated_at, provider, model, thinking_level, web_search_enabled, context_summary)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO chat_threads (id, title, created_at, updated_at, provider, model, thinking_level, web_search_enabled, context_summary, provider_id, system_prompt, preset_id, pinned, source_meta_json, context_snapshot)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          title = excluded.title,
          updated_at = excluded.updated_at,
@@ -113,8 +130,14 @@ function upsertChatThread(db, thread) {
          model = excluded.model,
          thinking_level = excluded.thinking_level,
          web_search_enabled = excluded.web_search_enabled,
-         context_summary = excluded.context_summary`,
-      [id, title, createdAt, updatedAt, provider, model, thinkingLevel, webSearchEnabled, contextSummary],
+         context_summary = excluded.context_summary,
+         provider_id = excluded.provider_id,
+         system_prompt = excluded.system_prompt,
+         preset_id = excluded.preset_id,
+         pinned = excluded.pinned,
+         source_meta_json = excluded.source_meta_json,
+         context_snapshot = excluded.context_snapshot`,
+      [id, title, createdAt, updatedAt, provider, model, thinkingLevel, webSearchEnabled, contextSummary, providerId, systemPrompt, presetId, pinned, sourceMetaJson, contextSnapshot],
     );
     return { ok: true };
   } catch (e) {

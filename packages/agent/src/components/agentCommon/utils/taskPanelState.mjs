@@ -1094,9 +1094,16 @@ function computeMessagesTailSignature(messages) {
   if (!len) return { len: 0, tailSig: 'empty' }
   const last = messages[len - 1] || {}
   const id = last.id ?? ''
-  const textLen = typeof last.text === 'string' ? last.text.length : 0
-  const resLen = typeof last.toolResultContent === 'string' ? last.toolResultContent.length : 0
-  return { len, tailSig: `${id}:${last.role || ''}:${textLen}:${resLen}` }
+  const role = last.role || ''
+  // 仅当尾部消息是任务类工具卡时，才跟踪其文本/结果/条目变化；
+  // 普通助手流式输出与非任务工具更新不会改变任务状态，不读取 last.text.length 避免每 chunk 触发 O(N) 重扫与响应式重渲。
+  if (role === 'tool' && normalizeTaskToolName(last.toolName)) {
+    const textLen = typeof last.text === 'string' ? last.text.length : 0
+    const resLen = typeof last.toolResultContent === 'string' ? last.toolResultContent.length : 0
+    const todoLen = Array.isArray(last.todoItems) ? last.todoItems.length : 0
+    return { len, tailSig: `${id}:${role}:${last.toolName || ''}:${textLen}:${resLen}:${todoLen}` }
+  }
+  return { len, tailSig: `${id}:${role}` }
 }
 
 /**

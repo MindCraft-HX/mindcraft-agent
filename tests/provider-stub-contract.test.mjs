@@ -511,7 +511,7 @@ test('local commands dispatch by declaration: /model, done, inject, inject_async
     t: (key) => key,
     getCtx: () => ({ tab: { sessionId: 's1' } }),
   })
-  assert.deepEqual(commands.mergedCommands.value.map((item) => item.cmd), ['/model', '/stub', '/stub-cli'])
+  assert.deepEqual(commands.mergedCommands.value.map((item) => item.cmd), ['/model', '/btw', '/stub', '/stub-cli'])
   assert.deepEqual(await commands.execute('/model stub-model-b'), { outcome: 'done' })
   assert.equal(opened.length, 1)
   assert.equal(dispatched.length, 0, '/model never reaches profile.commands.dispatch')
@@ -531,13 +531,13 @@ test('local commands dispatch by declaration: /model, done, inject, inject_async
   })
   assert.deepEqual(await commands.execute('/stub-cli arg'), { outcome: 'passthrough' })
 
-  // bare profile：只有公共 /model，隐藏集合仍生效
+  // bare profile：只有公共 /model 与 /btw，隐藏集合仍生效
   const bare = useComposerCommands({
     profile: bareProfile,
     getCliCommands: ['/goal', '/exit'],
     t: (key) => key,
   })
-  assert.deepEqual(bare.mergedCommands.value.map((item) => item.cmd), ['/model', '/goal'])
+  assert.deepEqual(bare.mergedCommands.value.map((item) => item.cmd), ['/model', '/btw', '/goal'])
 })
 
 test('session instruction state is driven only by profile.ipc bridges', async () => {
@@ -687,7 +687,8 @@ test('channel manager and form render from declared adapter, listPolicy and defa
     model: 'stub-model-a', models: ['stub-model-a', 'stub-model-b'], customFlag: 'keep-me',
   })
   assert.equal(row.model, 'stub-model-a')
-  assert.deepEqual(row.otherModels, ['stub-model-b'])
+  assert.deepEqual(row.models, ['stub-model-a', 'stub-model-b'])
+  assert.equal(row.otherModels, undefined)
   assert.equal(row.customFlag, 'keep-me')
   const written = stubProfile.channelAdapter.write(
     { ...row, name: 'Stub Channel 2', key: '' },

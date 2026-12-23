@@ -110,7 +110,7 @@
 </template>
 
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAnimatedNumber } from '../composables/useAnimatedNumber.js'
 import { shortModelName } from '../utils/modelDisplay.mjs'
@@ -118,6 +118,7 @@ import { shortModelName } from '../utils/modelDisplay.mjs'
 const props = defineProps({
   metrics: { type: Object, required: true },
   liveDurationMs: { type: Number, default: 0 },
+  thinkingStart: { type: Number, default: 0 },
   compacting: { type: Boolean, default: false },
   compactDisabled: { type: Boolean, default: false },
   modelDisplay: { type: String, default: 'short' },
@@ -167,10 +168,49 @@ const contextTooltipText = computed(() => {
   })
 })
 
+// 运行时长秒级跳动下沉到状态栏局部组件内，避免每秒反向重渲整个父壳（4800+ 行模板）。
+const localLiveDurationMs = ref(0)
+let localDurationTimer = null
+
+function stopLocalDurationTimer() {
+  if (localDurationTimer) {
+    clearInterval(localDurationTimer)
+    localDurationTimer = null
+  }
+  localLiveDurationMs.value = 0
+}
+
+function syncLocalDurationTimer() {
+  if (!m.value.thinking || props.liveDurationMs > 0 || !(props.thinkingStart > 0)) {
+    stopLocalDurationTimer()
+    return
+  }
+  const startAt = props.thinkingStart
+  localLiveDurationMs.value = Math.max(0, Date.now() - startAt)
+  if (localDurationTimer) clearInterval(localDurationTimer)
+  localDurationTimer = setInterval(() => {
+    localLiveDurationMs.value = Math.max(0, Date.now() - startAt)
+  }, 1000)
+}
+
+watch(
+  [() => m.value.thinking, () => props.thinkingStart, () => props.liveDurationMs],
+  () => { syncLocalDurationTimer() },
+  { immediate: true },
+)
+
+onUnmounted(() => {
+  stopLocalDurationTimer()
+})
+
+const effectiveLiveDurationMs = computed(() => (
+  props.liveDurationMs > 0 ? props.liveDurationMs : localLiveDurationMs.value
+))
+
 const displayDurationMs = computed(() => {
-  if (m.value.thinking && props.liveDurationMs > 0) return props.liveDurationMs
+  if (m.value.thinking && effectiveLiveDurationMs.value > 0) return effectiveLiveDurationMs.value
   if (m.value.durationMs > 0) return m.value.durationMs
-  return props.liveDurationMs || 0
+  return effectiveLiveDurationMs.value || 0
 })
 
 const hasSpeed = computed(() => m.value.speedOutputPerSec > 0)
