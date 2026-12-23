@@ -1788,6 +1788,8 @@
 		"stopRejectedBadge": "中止未接受",
 		"clearedQueueTag": "清空排队 {n}",
 		"candidatesLabel": "匹配候选会话：",
+		"availableModels": "可编排模型",
+		"defaultModelTag": "默认",
 		"rawData": "原始数据",
 		"rawInput": "入参",
 		"rawOutput": "返回"

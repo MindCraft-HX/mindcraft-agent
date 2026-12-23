@@ -41,6 +41,33 @@
         <span class="orch-jump-arrow" aria-hidden="true">↗</span>
       </button>
 
+      <span
+        v-if="resolvedCard.modelInfo"
+        class="orch-model-pill"
+        :class="{ 'is-ignored': resolvedCard.modelInfo.ignored }"
+        :title="formatModelTooltip(resolvedCard.modelInfo, k => $t(k))"
+      >
+        <svg
+          class="orch-model-icon"
+          width="12"
+          height="12"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="4" y="4" width="8" height="8" rx="1.5" />
+          <path d="M6.5 6.5h3v3h-3z" />
+          <path d="M6 1.75V4M10 1.75V4M6 12v2.25M10 12v2.25M1.75 6H4M1.75 10H4M12 6h2.25M12 10h2.25" />
+        </svg>
+        <span v-if="resolvedCard.modelInfo.shortModel" class="orch-model-name">{{ resolvedCard.modelInfo.shortModel }}</span>
+        <span v-if="resolvedCard.modelInfo.shortModel && resolvedCard.modelInfo.effort" class="orch-model-sep">·</span>
+        <span v-if="resolvedCard.modelInfo.effort" class="orch-model-effort">{{ formatEffortText(resolvedCard.modelInfo, k => $t(k)) }}</span>
+      </span>
+
       <span v-if="resolvedCard.isAutoCreated" class="orch-tag is-accent">{{ $t('orchestratorCard.tagAutoNew') }}</span>
       <span v-else-if="resolvedCard.isCreated" class="orch-tag is-accent">{{ $t('orchestratorCard.tagNew') }}</span>
       <span v-if="resolvedCard.isQueued && resolvedCard.queuePosition" class="orch-tag is-warn">
@@ -94,7 +121,15 @@
         <span v-if="resolvedCard.singleSession.queuedDispatches > 0" class="orch-tag is-warn">
           {{ $t('orchestratorCard.queuedCount', { n: resolvedCard.singleSession.queuedDispatches }) }}
         </span>
-        <code v-if="resolvedCard.singleSession.model" class="orch-meta-chip">{{ resolvedCard.singleSession.model }}</code>
+        <span
+          v-if="resolvedCard.singleSession.model || resolvedCard.singleSession.effort"
+          class="orch-meta-chip orch-model-chip"
+          :title="formatModelTooltip(resolvedCard.singleSession, k => $t(k))"
+        >
+          <span v-if="resolvedCard.singleSession.shortModel" class="orch-model-name">{{ resolvedCard.singleSession.shortModel }}</span>
+          <span v-if="resolvedCard.singleSession.shortModel && resolvedCard.singleSession.effort" class="orch-model-sep">·</span>
+          <span v-if="resolvedCard.singleSession.effort" class="orch-model-effort">{{ formatEffortText(resolvedCard.singleSession, k => $t(k)) }}</span>
+        </span>
         <span v-if="resolvedCard.singleSession.sizeText" class="orch-meta-text">{{ resolvedCard.singleSession.sizeText }}</span>
       </template>
       <template v-else>
@@ -291,7 +326,15 @@
 
           <span class="orch-radar-spacer" />
 
-          <code v-if="row.model" class="orch-meta-chip">{{ row.model }}</code>
+          <span
+            v-if="row.model || row.effort"
+            class="orch-meta-chip orch-model-chip"
+            :title="formatModelTooltip(row, k => $t(k))"
+          >
+            <span v-if="row.shortModel" class="orch-model-name">{{ row.shortModel }}</span>
+            <span v-if="row.shortModel && row.effort" class="orch-model-sep">·</span>
+            <span v-if="row.effort" class="orch-model-effort">{{ formatEffortText(row, k => $t(k)) }}</span>
+          </span>
           <span v-if="row.sizeText" class="orch-radar-metric">{{ row.sizeText }}</span>
           <span v-if="row.relativeTime" class="orch-radar-time">
             {{ formatRelativeTimeDisplay(row.relativeTime, (k, p) => $t(k, p)) }}
@@ -301,6 +344,25 @@
       </div>
       <div v-else class="orch-empty-row">
         {{ resolvedCard.isRunning ? $t('orchestratorCard.probing') : $t('orchestratorCard.emptySessions') }}
+      </div>
+
+      <div
+        v-if="resolvedCard.kind === 'list' && resolvedCard.modelControl?.models?.length"
+        class="orch-mc-footer"
+      >
+        <span class="orch-mc-label">{{ $t('orchestratorCard.availableModels') }}</span>
+        <div class="orch-mc-chips">
+          <span
+            v-for="m in resolvedCard.modelControl.models"
+            :key="m.id"
+            class="orch-mc-chip"
+            :class="{ 'is-default': m.isDefault }"
+            :title="formatCatalogModelTitle(m, k => $t(k))"
+          >
+            <span class="orch-mc-chip-name">{{ m.shortName }}</span>
+            <span v-if="m.isDefault" class="orch-mc-default-tag">{{ $t('orchestratorCard.defaultModelTag') }}</span>
+          </span>
+        </div>
       </div>
     </template>
 
@@ -398,6 +460,33 @@ function formatRelativeTimeDisplay(rel, tParams) {
   if (rel.kind === 'hoursAgo') return tParams('orchestratorCard.timeHoursAgo', { n: rel.count })
   if (rel.kind === 'daysAgo') return tParams('orchestratorCard.timeDaysAgo', { n: rel.count })
   return rel.text || ''
+}
+
+function formatEffortText(info, tSimple) {
+  if (!info?.effort) return ''
+  if (info.effortLabelKey) return tSimple(info.effortLabelKey)
+  return info.effort
+}
+
+function formatModelTooltip(info, tSimple) {
+  if (!info) return ''
+  const parts = []
+  if (info.model) parts.push(info.model)
+  if (info.effort) parts.push(formatEffortText(info, tSimple))
+  const main = parts.join(' · ')
+  if (info.note) return main ? `${main} — ${info.note}` : info.note
+  return main
+}
+
+function formatCatalogModelTitle(item, tSimple) {
+  if (!item) return ''
+  const parts = [item.id]
+  if (item.isDefault) parts.push(`(${tSimple('orchestratorCard.defaultModelTag')})`)
+  if (Array.isArray(item.effortKeys) && item.effortKeys.length) {
+    const levels = item.effortKeys.map(e => (e.labelKey ? tSimple(e.labelKey) : e.id)).join('/')
+    parts.push(`[${levels}]`)
+  }
+  return parts.join(' ')
 }
 
 function providerPillStyle(meta) {
@@ -677,6 +766,106 @@ function handleJump(target) {
   border: 1px solid var(--cc-border);
   border-radius: 4px;
   padding: 1px 6px;
+}
+.orch-model-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 220px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--cc-tool-color-agent, var(--cc-primary));
+  background: color-mix(in srgb, var(--cc-tool-color-agent, var(--cc-primary)) 12%, var(--cc-bg-elevated));
+  border: 1px solid color-mix(in srgb, var(--cc-tool-color-agent, var(--cc-primary)) 36%, var(--cc-border));
+  white-space: nowrap;
+}
+.orch-model-pill.is-ignored {
+  color: var(--cc-text-dim);
+  background: var(--cc-bg-elevated);
+  border-style: dashed;
+  border-color: var(--cc-border);
+  text-decoration: line-through;
+  opacity: 0.78;
+}
+.orch-model-icon {
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+.orch-model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 190px;
+  white-space: nowrap;
+}
+.orch-model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
+}
+.orch-model-sep {
+  flex-shrink: 0;
+  opacity: 0.6;
+}
+.orch-model-effort {
+  flex-shrink: 0;
+  font-family: inherit;
+  font-weight: 600;
+}
+
+/* Orchestratable model catalog footer (orchestrate_list_sessions) */
+.orch-mc-footer {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--cc-border);
+}
+.orch-mc-label {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 19px;
+  color: var(--cc-text-dim);
+}
+.orch-mc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.orch-mc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
+  color: var(--cc-text-secondary);
+  background: var(--cc-bg-secondary);
+  border: 1px solid var(--cc-border);
+}
+.orch-mc-chip.is-default {
+  color: var(--cc-tool-color-agent, var(--cc-primary));
+  background: color-mix(in srgb, var(--cc-tool-color-agent, var(--cc-primary)) 10%, var(--cc-bg-secondary));
+  border-color: color-mix(in srgb, var(--cc-tool-color-agent, var(--cc-primary)) 36%, var(--cc-border));
+}
+.orch-mc-default-tag {
+  font-family: inherit;
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--cc-tool-color-agent, var(--cc-primary)) 16%, transparent);
 }
 .orch-meta-text {
   flex-shrink: 0;

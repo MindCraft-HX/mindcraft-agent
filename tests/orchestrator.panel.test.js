@@ -83,7 +83,7 @@ test('panel snapshot（beta.30）: 数据源=登记表，跨项目行带 cwd/pro
   for (const row of rows) {
     for (const key of Object.keys(row)) {
       assert.ok(
-        ['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName', 'lastPrompt', 'filePath'].includes(key),
+        ['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName', 'lastPrompt', 'filePath', 'model', 'effort'].includes(key),
         `snapshot row 含非白名单字段: ${key}`
       )
     }
@@ -851,4 +851,69 @@ test('bridge: 非 JSON body 与非法方法返回错误而不崩溃', async () =
   } finally {
     await bridge.stop()
   }
+})
+
+test('panel snapshot: 透传模型与思考强度（运行态优先，否则持久偏好，缺省空串）及面板渲染', async () => {
+  orchestrator.registerOrchestratorProvider('claude', {
+    listProjectSessions: async () => CLAUDE_SESSIONS,
+    runProgrammaticQuery: async () => {},
+    getRuntimeState: (k) => (k === 'claude::live-1'
+      ? { running: true, resultReceived: false, runId: 'r-live', model: 'claude-opus-4-6', effort: 'max' }
+      : null),
+    getSessionPreference: async (k) => {
+      if (k === 'claude::live-1') return { model: 'claude-sonnet-4-6', effort: 'low' }
+      if (k === 'claude::pref-2') return { model: 'claude-haiku-4-5', effort: 'medium' }
+      return null
+    },
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+  orchestrator.registerOrchestratorProvider('codex', {
+    listProjectSessions: async () => CODEX_SESSIONS,
+    runProgrammaticQuery: async () => {},
+    getRuntimeState: () => null,
+    getSessionPreference: async () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::live-1', title: '运行中子会话',
+    cwd: 'D:/proj', by: 'console', byCwd: 'D:/proj', updatedAt: 300,
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'claude', chatKey: 'claude::pref-2', title: '偏好回退子会话',
+    cwd: 'D:/proj', by: 'console', byCwd: 'D:/proj', updatedAt: 200,
+  })
+  orchestrator._internal.recordOrchestratedTarget({
+    provider: 'codex', chatKey: 'codex::empty-3', title: '无模型子会话',
+    cwd: 'D:/proj', by: 'console', byCwd: 'D:/proj', updatedAt: 100,
+  })
+
+  const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/proj')
+  assert.equal(rows.length, 3)
+
+  const liveRow = rows.find(r => r.chatKey === 'claude::live-1')
+  assert.equal(liveRow.model, 'claude-opus-4-6', '运行态 model 优先于持久化偏好')
+  assert.equal(liveRow.effort, 'max', '运行态 effort 优先于持久化偏好')
+
+  const prefRow = rows.find(r => r.chatKey === 'claude::pref-2')
+  assert.equal(prefRow.model, 'claude-haiku-4-5', '空闲时回退持久化偏好 model')
+  assert.equal(prefRow.effort, 'medium', '空闲时回退持久化偏好 effort')
+
+  const emptyRow = rows.find(r => r.chatKey === 'codex::empty-3')
+  assert.equal(emptyRow.model, '', '缺省 model 返回空串')
+  assert.equal(emptyRow.effort, '', '缺省 effort 返回空串')
+
+  // Verify OrchestratorPanel SFC compiles cleanly and renders model pill cleanly
+  const { checkStyle, checkTemplate } = await import('./helpers/sfc-ssr.mjs')
+  const rel = 'packages/agent/src/components/agentCommon/OrchestratorPanel.vue'
+  const checked = checkTemplate(rel, 'orchestrator-panel-model-tpl')
+  checkStyle(checked.descriptor, checked.descriptor.filename, 'orchestrator-panel-model-style')
+  const panelSrc = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
+  assert.match(panelSrc, /orch-card__model/)
+  assert.match(panelSrc, /shortModelName\(row\.model\)/)
+  assert.match(panelSrc, /effortLabelKey/)
 })

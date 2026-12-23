@@ -1788,6 +1788,8 @@
 		"stopRejectedBadge": "Stop rejected",
 		"clearedQueueTag": "Cleared {n} queued",
 		"candidatesLabel": "Matching candidates:",
+		"availableModels": "Available models",
+		"defaultModelTag": "Default",
 		"rawData": "Raw Data",
 		"rawInput": "Input",
 		"rawOutput": "Output"

@@ -629,6 +629,7 @@ test('shared and Claude ToolMessageCard wire ToolOrchestrator with default colla
   const { checkStyle, checkTemplate, loadLocales, loadSfc, read, renderComponent } = await import('./helpers/sfc-ssr.mjs')
   const { resolveToolMeta } = await import('../packages/agent/src/components/agentCommon/tools/toolMeta.js')
   const { applyToolResult, buildDiffLinesEnhanced } = await import('../packages/agent/src/components/agentCommon/utils/helpers.js')
+  const fileChangeDiffModule = await import('../packages/agent/src/components/agentCommon/utils/fileChangeDiff.mjs')
   const { isInlineCollapsibleTaskTool } = await import('../packages/agent/src/components/agentCommon/utils/taskPanelState.mjs')
   const { formatTaskToolInlineSummary } = await import('../packages/agent/src/components/agentCommon/components/messages/tools/todoList.mjs')
   const orchestratorCardModule = await import('../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs')
@@ -667,6 +668,7 @@ test('shared and Claude ToolMessageCard wire ToolOrchestrator with default colla
       '../ToolStatusBadge.vue': { props: ['status'], render() { return null } },
       '../../tools/toolMeta.js': { resolveToolMeta },
       '../../utils/helpers.js': { buildDiffLinesEnhanced },
+      '../../utils/fileChangeDiff.mjs': fileChangeDiffModule,
       '../../utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool },
       './tools/orchestratorCard.mjs': orchestratorCardModule,
       './tools/todoList.mjs': { formatTaskToolInlineSummary },
@@ -781,4 +783,175 @@ test('shared and Claude ToolMessageCard wire ToolOrchestrator with default colla
   assert.match(errHtml, /tool-error/)
   assert.match(errHtml, /orch-error-banner/)
   assert.match(errHtml, /未找到会话/)
+})
+
+test('orchestrate_send modelInfo parsing, status/list model+effort chips, and list modelControl footer render across zh and en', async () => {
+  const { loadLocales, loadSfc, renderComponent } = await import('./helpers/sfc-ssr.mjs')
+  const orchestratorCardModule = await import(
+    '../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs'
+  )
+  const loaded = loadSfc(
+    'packages/agent/src/components/agentCommon/components/messages/tools/ToolOrchestrator.vue',
+    'tool-orchestrator-model-ssr',
+    { './orchestratorCard.mjs': orchestratorCardModule },
+  )
+  const locales = loadLocales()
+
+  // 1) send with result.applied (overrides raw args alias + carries clamping note)
+  const appliedSendMsg = {
+    role: 'tool',
+    toolName: 'mcp__mindcraft-orchestrator__orchestrate_send',
+    status: 'done',
+    text: JSON.stringify({
+      session: 'Worker-Fast',
+      prompt: '快速体检',
+      provider: 'claude',
+      model: 'haiku',
+      effort: 'max',
+    }),
+    toolResultContent: JSON.stringify({
+      sent: true,
+      provider: 'claude',
+      applied: {
+        model: 'claude-haiku-4-5',
+        effort: 'medium',
+        note: '档位 max 已自动夹紧至 medium',
+      },
+      target: { title: 'Worker-Fast', chatKeyTail: 'aa11bb22' },
+    }),
+  }
+  const appliedCard = normalizeOrchestratorCard(appliedSendMsg)
+  assert.deepEqual(appliedCard.modelInfo, {
+    model: 'claude-haiku-4-5',
+    shortModel: 'haiku-4-5',
+    effort: 'medium',
+    effortLabelKey: 'slashCmd.effortMedium',
+    note: '档位 max 已自动夹紧至 medium',
+    ignored: false,
+    source: 'applied',
+  })
+
+  const appliedHeaderZh = await renderComponent(loaded.component, { msg: appliedSendMsg, part: 'header' }, { locales, lang: 'zh' })
+  assert.match(appliedHeaderZh, /orch-model-pill/)
+  assert.match(appliedHeaderZh, /orch-model-icon/)
+  assert.match(appliedHeaderZh, /haiku-4-5/)
+  assert.match(appliedHeaderZh, />中</)
+  assert.match(appliedHeaderZh, /title="claude-haiku-4-5 · 中 — 档位 max 已自动夹紧至 medium"/)
+
+  const appliedHeaderEn = await renderComponent(loaded.component, { msg: appliedSendMsg, part: 'header' }, { locales, lang: 'en' })
+  assert.match(appliedHeaderEn, />Medium</)
+
+  // 2) running send without result yet falls back to args.model / args.effort
+  const runningSendCard = normalizeOrchestratorCard({
+    role: 'tool',
+    toolName: 'mcp__mindcraft-orchestrator__orchestrate_send',
+    status: 'running',
+    text: JSON.stringify({
+      session: 'Worker-Agy',
+      prompt: '检查性能',
+      provider: 'antigravity',
+      model: 'gemini-3.8-flash',
+      effort: 'high',
+    }),
+  })
+  assert.equal(runningSendCard.modelInfo.source, 'args')
+  assert.equal(runningSendCard.modelInfo.ignored, false)
+  assert.equal(runningSendCard.modelInfo.shortModel, 'gemini-3.8-flash')
+  assert.equal(runningSendCard.modelInfo.effort, 'high')
+
+  // 3) settings-disabled ignored case (result returned without applied + disabled note)
+  const ignoredSendMsg = {
+    role: 'tool',
+    toolName: 'mcp__mindcraft-orchestrator__orchestrate_send',
+    status: 'done',
+    text: JSON.stringify({
+      session: 'Worker-Muted',
+      prompt: '继续',
+      provider: 'claude',
+      model: 'opus',
+      effort: 'max',
+    }),
+    toolResultContent: JSON.stringify({
+      sent: true,
+      provider: 'claude',
+      note: '设置中已关闭“允许编排指定模型与思考强度”，已忽略 model/effort 参数并沿用目标会话原配置',
+      target: { title: 'Worker-Muted', chatKeyTail: 'cc33dd44' },
+    }),
+  }
+  const ignoredCard = normalizeOrchestratorCard(ignoredSendMsg)
+  assert.equal(ignoredCard.modelInfo.ignored, true)
+  assert.equal(ignoredCard.modelInfo.model, 'opus')
+  assert.match(ignoredCard.modelInfo.note, /已关闭/)
+  const ignoredHeaderZh = await renderComponent(loaded.component, { msg: ignoredSendMsg, part: 'header' }, { locales, lang: 'zh' })
+  assert.match(ignoredHeaderZh, /orch-model-pill is-ignored/)
+
+  // 4) status single session & list_sessions with model+effort and modelControl catalog chips
+  const statusMsg = {
+    role: 'tool',
+    toolName: 'mcp__mindcraft-orchestrator__orchestrate_status',
+    status: 'done',
+    text: JSON.stringify({ session: 'Worker-Fast', provider: 'antigravity' }),
+    toolResultContent: JSON.stringify({
+      provider: 'antigravity',
+      sessions: [
+        {
+          title: 'Worker-Fast',
+          chatKeyTail: 'aa11bb22',
+          running: true,
+          state: { model: 'gemini-3.8-flash', effort: 'medium' },
+        },
+      ],
+    }),
+  }
+  const statusCard = normalizeOrchestratorCard(statusMsg)
+  assert.equal(statusCard.singleSession.shortModel, 'gemini-3.8-flash')
+  assert.equal(statusCard.singleSession.effort, 'medium')
+  const statusHeaderZh = await renderComponent(loaded.component, { msg: statusMsg, part: 'header' }, { locales, lang: 'zh' })
+  assert.match(statusHeaderZh, /gemini-3\.8-flash/)
+  assert.match(statusHeaderZh, />中</)
+
+  const listMsg = {
+    role: 'tool',
+    toolName: 'mcp__mindcraft-orchestrator__orchestrate_list_sessions',
+    status: 'done',
+    text: JSON.stringify({ provider: 'claude' }),
+    toolResultContent: JSON.stringify({
+      provider: 'claude',
+      count: 1,
+      sessions: [
+        {
+          title: 'ClaudeWorker',
+          chatKeyTail: 'ee55ff66',
+          running: false,
+          model: 'claude-sonnet-4-6',
+          effort: 'high',
+        },
+      ],
+      modelControl: {
+        defaultModel: 'claude-sonnet-4-6',
+        models: [
+          { id: 'claude-haiku-4-5', efforts: ['low', 'medium'] },
+          { id: 'claude-sonnet-4-6', efforts: ['low', 'medium', 'high'] },
+        ],
+      },
+    }),
+  }
+  const listCard = normalizeOrchestratorCard(listMsg)
+  assert.equal(listCard.sessions[0].shortModel, 'sonnet-4-6')
+  assert.equal(listCard.sessions[0].effort, 'high')
+  assert.equal(listCard.modelControl.models.length, 2)
+  assert.equal(listCard.modelControl.models[1].isDefault, true)
+
+  const listDetailZh = await renderComponent(loaded.component, { msg: listMsg, part: 'detail' }, { locales, lang: 'zh' })
+  assert.match(listDetailZh, /sonnet-4-6/)
+  assert.match(listDetailZh, />高</)
+  assert.match(listDetailZh, /orch-mc-footer/)
+  assert.match(listDetailZh, /可编排模型/)
+  assert.match(listDetailZh, /haiku-4-5/)
+  assert.match(listDetailZh, /orch-mc-chip is-default/)
+  assert.match(listDetailZh, /默认/)
+
+  const listDetailEn = await renderComponent(loaded.component, { msg: listMsg, part: 'detail' }, { locales, lang: 'en' })
+  assert.match(listDetailEn, /Available models/)
+  assert.match(listDetailEn, /Default/)
 })

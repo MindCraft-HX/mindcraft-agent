@@ -12,6 +12,7 @@
 
 import { AGENT_DEFINITIONS } from '../../../../../registry/agentRegistry.js'
 import { JUMP_TO_SESSION_EVENT } from '../../../utils/desktopNotification.mjs'
+import { effortLabelKey, shortModelName } from '../../../utils/modelDisplay.mjs'
 
 export const ORCHESTRATOR_SERVER_NAMES = Object.freeze([
   'mindcraft-orchestrator',
@@ -523,6 +524,7 @@ function normalizeRadarSessionRow(row = {}, fallbackProviderMeta = null, fallbac
   const title = String(row.title || '').trim() || '(未命名)'
   const running = Boolean(row.running)
   const model = String(row.state?.model || row.model || '').trim()
+  const effort = String(row.state?.effort || row.effort || '').trim().toLowerCase()
   const fileSizeBytes = Number(row.fileSizeBytes ?? row.fileSize ?? 0) || 0
   const queuedDispatches = Number(row.queuedDispatches || 0) || 0
   const project = String(row.project || row.projectName || '').trim()
@@ -535,6 +537,9 @@ function normalizeRadarSessionRow(row = {}, fallbackProviderMeta = null, fallbac
     running,
     resumeAllowed: row.resumeAllowed !== false,
     model,
+    shortModel: shortModelName(model),
+    effort,
+    effortLabelKey: effortLabelKey(effort),
     queuedDispatches,
     project,
     cwd,
@@ -545,6 +550,93 @@ function normalizeRadarSessionRow(row = {}, fallbackProviderMeta = null, fallbac
     providerMeta: rowProviderMeta,
     provider: rowProviderMeta?.provider || '',
     agentKey: rowProviderMeta?.agentKey || '',
+  }
+}
+
+function resolveSendModelInfo(args, result, data) {
+  const argModel = String(args?.model ?? '').trim()
+  const argEffort = String(args?.effort ?? '').trim().toLowerCase()
+  const applied = data?.applied && typeof data.applied === 'object' ? data.applied : null
+
+  if (applied) {
+    const appliedModel = String(applied.model ?? '').trim()
+    const appliedEffort = applied.effort === null ? '' : String(applied.effort ?? '').trim().toLowerCase()
+    const appliedNote = String(applied.note ?? '').trim()
+    if (appliedModel || appliedEffort) {
+      return {
+        model: appliedModel,
+        shortModel: shortModelName(appliedModel),
+        effort: appliedEffort,
+        effortLabelKey: effortLabelKey(appliedEffort),
+        note: appliedNote,
+        ignored: false,
+        source: 'applied',
+      }
+    }
+    if (applied.effort === null && argEffort) {
+      return {
+        model: '',
+        shortModel: '',
+        effort: argEffort,
+        effortLabelKey: effortLabelKey(argEffort),
+        note: appliedNote,
+        ignored: true,
+        source: 'applied',
+      }
+    }
+    return null
+  }
+
+  if (!argModel && !argEffort) return null
+
+  const resultNote = String(data?.modelControlNote || data?.note || '').trim()
+  const isDisabledNote = Boolean(
+    result?.hasResult
+    && resultNote
+    && /(已关闭|已忽略|model\/effort|disabled|ignored)/i.test(resultNote),
+  )
+
+  return {
+    model: argModel,
+    shortModel: shortModelName(argModel),
+    effort: argEffort,
+    effortLabelKey: effortLabelKey(argEffort),
+    note: isDisabledNote ? resultNote : '',
+    ignored: isDisabledNote,
+    source: 'args',
+  }
+}
+
+function normalizeModelControlForCard(data) {
+  const raw = data?.modelControl && typeof data.modelControl === 'object' ? data.modelControl : null
+  const rawModels = Array.isArray(raw?.models) ? raw.models : []
+  if (!rawModels.length) return null
+
+  const defaultModel = String(raw.defaultModel || '').trim()
+  const defaultLower = defaultModel.toLowerCase()
+  const models = rawModels
+    .map((item) => {
+      const isObj = item && typeof item === 'object'
+      const id = String(isObj ? (item.id ?? item.model ?? item.value ?? '') : (item ?? '')).trim()
+      if (!id) return null
+      const efforts = Array.isArray(isObj ? item.efforts : null)
+        ? item.efforts.map(e => String(e || '').trim().toLowerCase()).filter(Boolean)
+        : []
+      return {
+        id,
+        shortName: shortModelName(id),
+        isDefault: Boolean(defaultLower && id.toLowerCase() === defaultLower),
+        efforts,
+        effortKeys: efforts.map(e => ({ id: e, labelKey: effortLabelKey(e) })),
+      }
+    })
+    .filter(Boolean)
+
+  if (!models.length) return null
+  return {
+    defaultModel,
+    dynamic: raw.dynamic === true,
+    models,
   }
 }
 
@@ -690,6 +782,7 @@ export function normalizeOrchestratorCard(msg, {
     const runModeInfo = args?.run_mode !== undefined
       ? normalizeOrchestratorRunModeSemantic(args.run_mode)
       : null
+    const modelInfo = resolveSendModelInfo(args, result, data)
 
     let badgeKey = 'orchestratorCard.sendInjectBadge'
     if (isCreated) badgeKey = 'orchestratorCard.sendCreateBadge'
@@ -735,6 +828,7 @@ export function normalizeOrchestratorCard(msg, {
       autoNotify,
       imageCount,
       runModeInfo,
+      modelInfo,
       promptPreview,
       singleLinePrompt,
       footerKind,
@@ -768,6 +862,7 @@ export function normalizeOrchestratorCard(msg, {
     const badgeKey = identity.kind === 'status'
       ? 'orchestratorCard.statusBadge'
       : (isRecentScope ? 'orchestratorCard.listRecentBadge' : 'orchestratorCard.listBadge')
+    const modelControl = normalizeModelControlForCard(data)
 
     return {
       ...base,
@@ -779,6 +874,7 @@ export function normalizeOrchestratorCard(msg, {
       sessions,
       totalCount,
       runningCount,
+      modelControl,
     }
   }
 

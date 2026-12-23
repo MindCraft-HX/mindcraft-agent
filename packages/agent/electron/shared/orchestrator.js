@@ -2323,10 +2323,16 @@ async function getOrchestratorPanelSnapshot(cwd) {
     let rt
     try { rt = resolveDeps(entry.provider) } catch (_) { continue }
     let running = false
+    let state = null
     try {
-      const state = rt.getRuntimeState(entry.chatKey)
+      state = rt.getRuntimeState(entry.chatKey)
       running = Boolean(state?.running && !state.resultReceived)
     } catch (_) { /* runtime 查询异常按空闲展示，行不丢 */ }
+    const pref = await readSessionPreference(rt, entry.chatKey, entry)
+    const model = String(state?.model || pref?.model || '').trim()
+    const effort = String(
+      state?.effort || state?.reasoningEffort || state?.thoughtLevel || pref?.effort || '',
+    ).trim().toLowerCase()
     rows.push({
       provider: entry.provider,
       title: entry.title,
@@ -2341,6 +2347,8 @@ async function getOrchestratorPanelSnapshot(cwd) {
       lastPrompt: entry.lastPrompt || '',
       // beta.39：会话控制台行操作（删除会话）需要底层 transcript 路径
       filePath: entry.filePath || '',
+      model,
+      effort,
     })
   }
   // 运行中置顶，其余按最近更新倒序（"最近激活"排序语义）

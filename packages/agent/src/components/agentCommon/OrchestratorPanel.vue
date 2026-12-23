@@ -32,6 +32,15 @@
           @blur="confirmRename(row)"
         />
         <span v-else class="orch-card__title" :title="row.title">{{ row.title }}</span>
+        <span
+          v-if="row.model || row.effort"
+          class="orch-card__model"
+          :title="formatModelTooltip(row, k => $t(k))"
+        >
+          <span v-if="row.model" class="orch-card__model-name">{{ shortModelName(row.model) }}</span>
+          <span v-if="row.model && row.effort" class="orch-card__model-sep">·</span>
+          <span v-if="row.effort" class="orch-card__model-effort">{{ formatEffortLabel(row.effort, k => $t(k)) }}</span>
+        </span>
         <span class="orch-card__status" :class="row.running ? 'is-running' : 'is-idle'">
           <span class="orch-card__dot"></span>{{ row.running ? $t('agent.orchPanelRunning') : $t('agent.orchPanelIdle') }}
           <span v-if="row.running && elapsedText(row)" class="orch-card__elapsed">{{ elapsedText(row) }}</span>
@@ -121,6 +130,7 @@ import {
   getProviderRunMode,
   getProviderShortName,
 } from './runtime/providerCapabilities.mjs'
+import { effortLabelKey, shortModelName } from './utils/modelDisplay.mjs'
 
 const props = defineProps({
   cwd: { type: String, default: '' },
@@ -156,6 +166,18 @@ let elapsedTimer = null
 const nowTick = ref(Date.now())
 
 function rowKey(row) { return row.provider + ':' + row.chatKey }
+
+function formatEffortLabel(effort, tSimple) {
+  const key = effortLabelKey(effort)
+  return key ? tSimple(key) : String(effort || '').trim()
+}
+
+function formatModelTooltip(row, tSimple) {
+  const parts = []
+  if (row?.model) parts.push(row.model)
+  if (row?.effort) parts.push(formatEffortLabel(row.effort, tSimple))
+  return parts.join(' · ')
+}
 
 const visibleRows = computed(() => rows.value.filter(r => r.chatKey !== props.activeChatKey))
 const runningCount = computed(() => visibleRows.value.filter(r => r.running).length)
@@ -493,6 +515,36 @@ defineExpose({ refresh })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.orch-card__model {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 170px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--cc-border);
+  background: var(--cc-bg-secondary);
+  color: var(--cc-text-secondary);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.orch-card__model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
+}
+.orch-card__model-sep {
+  flex-shrink: 0;
+  opacity: 0.55;
+}
+.orch-card__model-effort {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--cc-tool-color-agent, var(--cc-primary, var(--cc-text-secondary)));
 }
 .orch-card__status {
   flex: none;

@@ -425,6 +425,11 @@ defineExpose({ focus })
   font-size: var(--mc-ui-font-size, 13.5px);
   line-height: 1.5;
   padding: 2px 0;
+  scrollbar-width: none;
+}
+
+.side-ask-textarea::-webkit-scrollbar {
+  display: none;
 }
 
 .side-ask-textarea::placeholder {
