@@ -449,6 +449,8 @@ function makeWindow({
   id,
   windowType = 'other',
   cycleKind = '',
+  family = '',
+  bucketId = '',
   label = '',
   usedPercent = null,
   remainingPercent = null,
@@ -469,16 +471,18 @@ function makeWindow({
     : (remainingPercent !== null && remainingPercent !== undefined
       ? clampPercent(remainingPercent)
       : (used !== null ? clampPercent(100 - used) : null))
-  const normalizedModels = Array.isArray(models)
+  const normalizedModels = !unavailable && Array.isArray(models)
     ? sortQuotaModels(models).slice(0, MAX_QUOTA_WINDOW_MODELS)
     : []
-  const resolvedModelCount = Number.isFinite(modelCount) && modelCount > 0
-    ? modelCount
-    : normalizedModels.length
+  const resolvedModelCount = unavailable
+    ? 0
+    : (Number.isFinite(modelCount) && modelCount > 0 ? modelCount : normalizedModels.length)
   return {
     id: String(id || windowType || 'window'),
     windowType,
     cycleKind: String(cycleKind || '').trim(),
+    family: String(family || '').trim(),
+    bucketId: String(bucketId || '').trim(),
     label: String(label || '').trim(),
     usedPercent: used,
     remainingPercent: remaining,
@@ -1186,7 +1190,17 @@ function collectQuotaItemSupportedModels(item) {
   for (const m of direct) {
     if (typeof m === 'string' && m.trim()) out.push(m.trim())
   }
-  for (const list of [item.quotas, item.weekly_quotas]) {
+  for (const list of [
+    item.current_quotas,
+    item.currentQuotas,
+    item.unconfirmed_quotas,
+    item.unconfirmedQuotas,
+    item.window_quotas,
+    item.windowQuotas,
+    item.quotas,
+    item.weekly_quotas,
+    item.weeklyQuotas,
+  ]) {
     if (!Array.isArray(list)) continue
     for (const row of list) {
       if (!Array.isArray(row?.models)) continue
@@ -1254,18 +1268,53 @@ function normalizeSingleBucketWindowLabel(rawLabel, target, planName) {
 
 function normalizeExtraWindowType(rawType = '') {
   const lower = String(rawType || '').trim().toLowerCase()
-  if (lower === 'monthly' || lower === 'month' || lower === 'mcp_monthly') return 'monthly'
-  if (lower === 'five_hour' || lower === '5h' || lower === '5-hour') return 'five_hour'
+  if (UNCONFIRMED_WINDOW_TOKENS.has(lower)) return 'current_unconfirmed'
+  if (lower === 'monthly' || lower === 'month' || lower === 'mcp_monthly' || lower === '30d') return 'monthly'
+  if (lower === 'five_hour' || lower === '5h' || lower === '5-hour' || lower === 'five-hour') return 'five_hour'
   if (lower === 'weekly_limit' || lower === 'weekly' || lower === 'week' || lower === '7d') return 'weekly_limit'
   return lower || 'other'
 }
 
+const EXPLICIT_CYCLE_BUCKET_ID_RE = /(?:^|[-_:\s.])(?:5h|5-hour|five[_-]?hour|hour(?:ly)?|week(?:ly)?|7d)(?:$|[-_:\s.])/i
+const UNCONFIRMED_WINDOW_TOKENS = new Set([
+  'unknown',
+  'unconfirmed',
+  'current_unconfirmed',
+  'current',
+  'undetermined',
+  'unspecified',
+])
+
+function extractExplicitBucketId(row = {}) {
+  if (!row || typeof row !== 'object') return ''
+  const direct = String(row.bucket_id ?? row.bucketId ?? '').trim()
+  if (direct) return direct
+  const rawId = String(row.id ?? '').trim()
+  if (rawId && EXPLICIT_CYCLE_BUCKET_ID_RE.test(rawId)) return rawId
+  return ''
+}
+
+function hasExplicitCycleBucketId(rawBucketId = '', row = null) {
+  if (row && (row.cycle_confirmed === true || row.cycleConfirmed === true)) return true
+  const trimmed = String(rawBucketId || '').trim()
+  if (!trimmed || UNCONFIRMED_WINDOW_TOKENS.has(trimmed.toLowerCase())) return false
+  return EXPLICIT_CYCLE_BUCKET_ID_RE.test(trimmed)
+}
+
 function classifyAntigravityFamily(rawText = '') {
   const lower = String(rawText || '').toLowerCase()
-  if (lower.includes('claude') || lower.includes('gpt') || lower.includes('partner') || lower.includes('sonnet') || lower.includes('opus')) {
+  if (
+    lower.includes('claude')
+    || lower.includes('gpt')
+    || lower.includes('partner')
+    || lower.includes('sonnet')
+    || lower.includes('opus')
+    || lower.includes('haiku')
+    || /(?:^|[-_:\s])3p(?:$|[-_:\s])/.test(lower)
+  ) {
     return { family: 'partner', subFamily: 'partner', label: 'Claude / GPT' }
   }
-  if (lower.includes('gemini')) {
+  if (lower.includes('gemini') || /(?:^|[-_:\s])1p(?:$|[-_:\s])/.test(lower)) {
     if (lower.includes('flash') || lower.includes('lite')) {
       return { family: 'gemini', subFamily: 'gemini-flash', label: 'Gemini Flash' }
     }
@@ -1283,15 +1332,142 @@ function classifyAntigravityFamily(rawText = '') {
   return { family: 'other', subFamily: 'other', label: String(rawText || '').trim() || 'Models' }
 }
 
+function defaultLabelForAntigravityFamily(family = '') {
+  if (family === 'gemini') return 'Gemini'
+  if (family === 'partner') return 'Claude / GPT'
+  return 'Models'
+}
+
+function resolveAntigravityRowFamily(row = {}, fallbackText = '') {
+  if (!row || typeof row !== 'object') {
+    return classifyAntigravityFamily(fallbackText).family
+  }
+  const rawFamily = String(row.family ?? row.model_family ?? row.modelFamily ?? '').trim().toLowerCase()
+  if (rawFamily === 'gemini' || rawFamily.startsWith('gemini') || rawFamily === '1p') return 'gemini'
+  if (rawFamily === 'partner' || rawFamily === '3p' || rawFamily === 'claude' || rawFamily === 'gpt' || rawFamily === 'claude_gpt') {
+    return 'partner'
+  }
+
+  const bucketLower = extractExplicitBucketId(row).toLowerCase()
+  if (bucketLower.startsWith('3p') || /partner|claude|gpt/.test(bucketLower)) return 'partner'
+  if (bucketLower.startsWith('1p') || /gemini/.test(bucketLower)) return 'gemini'
+
+  const models = Array.isArray(row.models)
+    ? row.models.map(m => String(m || '').trim().toLowerCase()).filter(Boolean)
+    : []
+  if (models.length > 0) {
+    if (models.every(m => m.includes('gemini'))) return 'gemini'
+    if (models.every(m => /claude|gpt|sonnet|opus|haiku/.test(m))) return 'partner'
+  }
+
+  const probeText = [
+    row.label,
+    row.displayName,
+    row.display_name,
+    row.name,
+    fallbackText,
+  ].filter(Boolean).join(' ')
+  return classifyAntigravityFamily(probeText).family
+}
+
+function classifyQuotaRowWindow(row = {}, {
+  sourceHint = '',
+  isAntigravity = false,
+  family = '',
+  targetProvider = '',
+} = {}) {
+  const bucketId = extractExplicitBucketId(row)
+  const rawWindow = String(
+    row.window
+    ?? row.window_type
+    ?? row.windowType
+    ?? row.cycle
+    ?? row.cycle_type
+    ?? row.cycleType
+    ?? row.refreshWindowLabel
+    ?? row.refresh_window_label
+    ?? '',
+  ).trim().toLowerCase()
+  const explicitCycleKind = String(row.cycle_kind ?? row.cycleKind ?? '').trim()
+
+  if (
+    UNCONFIRMED_WINDOW_TOKENS.has(rawWindow)
+    || row.cycle_confirmed === false
+    || row.cycleConfirmed === false
+    || row.unconfirmed === true
+  ) {
+    return { windowType: 'current_unconfirmed', cycleKind: explicitCycleKind, bucketId }
+  }
+
+  const resolvedFamily = family || (isAntigravity ? resolveAntigravityRowFamily(row) : '')
+  const hasCycleBucket = hasExplicitCycleBucketId(bucketId, row)
+
+  // Antigravity 下无明确周期 bucket_id 的 Gemini 额度（即使后端传了 window === '5h' 或未传）统一归入「当前额度（周期未确认）」
+  if (isAntigravity && resolvedFamily === 'gemini' && !hasCycleBucket && !row.unavailable) {
+    return { windowType: 'current_unconfirmed', cycleKind: explicitCycleKind, bucketId }
+  }
+
+  if (rawWindow === 'monthly' || rawWindow === 'month' || rawWindow === 'mcp_monthly' || rawWindow === '30d') {
+    return { windowType: 'monthly', cycleKind: explicitCycleKind, bucketId }
+  }
+
+  const bucketLower = bucketId.toLowerCase()
+  const is7d = rawWindow === '7d'
+    || rawWindow.includes('7d')
+    || /(?:^|[-_:\s.])7d(?:$|[-_:\s.])/i.test(bucketLower)
+  const isWeekly = is7d
+    || rawWindow === 'weekly'
+    || rawWindow === 'week'
+    || rawWindow === 'weekly_limit'
+    || rawWindow.includes('week')
+    || /(?:^|[-_:\s.])week(?:ly)?(?:$|[-_:\s.])/i.test(bucketLower)
+  if (isWeekly) {
+    const cycleKind = explicitCycleKind || ((is7d || targetProvider === 'kimi') ? '7d' : '')
+    return { windowType: 'weekly_limit', cycleKind, bucketId }
+  }
+
+  const isFiveHour = rawWindow === '5h'
+    || rawWindow === '5-hour'
+    || rawWindow === 'five_hour'
+    || rawWindow === 'five-hour'
+    || rawWindow.includes('5h')
+    || rawWindow.includes('5-hour')
+    || rawWindow.includes('five_hour')
+    || rawWindow.includes('five-hour')
+    || rawWindow.includes('hour')
+    || /(?:^|[-_:\s.])(?:5h|5-hour|five[_-]?hour|hour(?:ly)?)(?:$|[-_:\s.])/i.test(bucketLower)
+  if (isFiveHour) {
+    return { windowType: 'five_hour', cycleKind: explicitCycleKind, bucketId }
+  }
+
+  if (sourceHint === 'weekly_limit') {
+    const cycleKind = explicitCycleKind || (targetProvider === 'kimi' ? '7d' : '')
+    return { windowType: 'weekly_limit', cycleKind, bucketId }
+  }
+  if (sourceHint === 'five_hour') {
+    return { windowType: 'five_hour', cycleKind: explicitCycleKind, bucketId }
+  }
+  if (sourceHint === 'current_unconfirmed') {
+    return { windowType: 'current_unconfirmed', cycleKind: explicitCycleKind, bucketId }
+  }
+
+  return {
+    windowType: normalizeExtraWindowType(rawWindow || sourceHint || 'other'),
+    cycleKind: explicitCycleKind,
+    bucketId,
+  }
+}
+
 /**
  * 当上游只给了笼统标签（如多个 Gemini 分桶都标 `Gemini 模型`）但附带 `models[]` 时，
  * 按分桶内真实模型组合提炼更精准的分组名（如 `Gemini 4 / Pro`、`Gemini Flash`、`Claude / GPT`）。
  */
-function refineModelGroupLabel(rawLabel = '', models = [], splitSameFamily = false) {
+function refineModelGroupLabel(rawLabel = '', models = [], splitSameFamily = false, family = '') {
   const trimmed = String(rawLabel || '').trim()
   const list = Array.isArray(models) ? models.map(m => String(m || '').trim()).filter(Boolean) : []
+  const fallbackLabel = defaultLabelForAntigravityFamily(family)
   const isGenericGemini = !trimmed || /^gemini(?:\s*(?:模型|models?))?$/i.test(trimmed)
-  if (!list.length) return trimmed || 'Models'
+  if (!list.length) return trimmed || fallbackLabel
   if (!isGenericGemini && !splitSameFamily) return trimmed
 
   const lowerList = list.map(m => m.toLowerCase())
@@ -1313,8 +1489,67 @@ function refineModelGroupLabel(rawLabel = '', models = [], splitSameFamily = fal
     if (allFlash) return verLabel ? `Gemini ${verLabel} Flash` : 'Gemini Flash'
     if (allPro) return verLabel ? `Gemini ${verLabel} / Pro` : 'Gemini Pro'
     if (list.length === 1) return list[0]
+    return trimmed || 'Gemini'
   }
-  return trimmed || (list.length === 1 ? list[0] : 'Models')
+  return trimmed || (list.length === 1 ? list[0] : fallbackLabel)
+}
+
+function normalizeAntigravityGroupedWindows(rawWindows = []) {
+  if (!Array.isArray(rawWindows) || !rawWindows.length) return []
+
+  const getFamily = (win) => win.family || resolveAntigravityRowFamily(win)
+  const getFamilyRank = (win) => {
+    const fam = getFamily(win)
+    if (fam === 'gemini') return 1
+    if (fam === 'partner') return 2
+    return 3
+  }
+
+  const unconfirmed = rawWindows
+    .filter(w => w.windowType === 'current_unconfirmed')
+    .map((w, idx) => ({ w, idx }))
+    .sort((a, b) => (getFamilyRank(a.w) - getFamilyRank(b.w)) || (a.idx - b.idx))
+    .map(entry => entry.w)
+
+  const buildExplicitCycleList = (windowType, idPrefix) => {
+    const cycleItems = rawWindows.filter(w => w.windowType === windowType)
+    const pickFamilyItems = (family, defaultLabel) => {
+      const matched = cycleItems.filter(w => getFamily(w) === family)
+      const live = matched.filter(w => !w.unavailable)
+      if (live.length > 0) return live
+      if (matched.length > 0) return [matched[0]]
+      return [makeWindow({
+        id: `${idPrefix}:${family}:unavailable`,
+        windowType,
+        family,
+        label: defaultLabel,
+        unavailable: true,
+        groupItem: true,
+      })]
+    }
+    const otherItems = cycleItems.filter((w) => {
+      const fam = getFamily(w)
+      return fam !== 'gemini' && fam !== 'partner'
+    })
+    return [
+      ...pickFamilyItems('gemini', 'Gemini'),
+      ...pickFamilyItems('partner', 'Claude / GPT'),
+      ...otherItems,
+    ]
+  }
+
+  const others = rawWindows.filter(w => (
+    w.windowType !== 'current_unconfirmed'
+    && w.windowType !== 'five_hour'
+    && w.windowType !== 'weekly_limit'
+  ))
+
+  return [
+    ...unconfirmed,
+    ...buildExplicitCycleList('five_hour', '5h'),
+    ...buildExplicitCycleList('weekly_limit', 'weekly'),
+    ...others,
+  ]
 }
 
 function parseCloudCodeQuotaPayload(rawPayload, {
@@ -1337,47 +1572,135 @@ function parseCloudCodeQuotaPayload(rawPayload, {
 
   const targetProvider = String(target.provider || '').trim().toLowerCase()
   const isNonAgyProvider = Boolean(targetProvider && targetProvider !== 'antigravity')
+  const isAntigravity = !isNonAgyProvider
   const effectiveAdapter = targetProvider === 'zhipu' ? 'zhipu-coding-plan' : adapter
 
   const { planName, planTier, subTierLabel } = resolveAntigravityPlanInfo(target)
-  const windows = []
+  const rawWindows = []
 
-  // 路径 A：mindcraft-drf / codingplan_v1 的 quotas (5h) + weekly_quotas (weekly)
-  if (Array.isArray(target.quotas) || Array.isArray(target.weekly_quotas)) {
-    const fiveRows = Array.isArray(target.quotas) ? target.quotas : []
-    const weekRows = Array.isArray(target.weekly_quotas) ? target.weekly_quotas : []
-    const hasMultiBucketCycle = fiveRows.length > 1 || weekRows.length > 1
-    const useGroupedLayout = !isNonAgyProvider || hasMultiBucketCycle
-    const familyCounts5h = {}
-    for (const q of fiveRows) {
-      const fam = String(q?.family || '').trim()
-      if (fam) familyCounts5h[fam] = (familyCounts5h[fam] || 0) + 1
+  // 路径 A：mindcraft-drf / codingplan_v1 的 current_quotas / window_quotas / quotas / weekly_quotas
+  const pathASources = [
+    [target.current_quotas, 'current_unconfirmed'],
+    [target.currentQuotas, 'current_unconfirmed'],
+    [target.unconfirmed_quotas, 'current_unconfirmed'],
+    [target.unconfirmedQuotas, 'current_unconfirmed'],
+    [target.window_quotas, ''],
+    [target.windowQuotas, ''],
+    [target.quotas, 'five_hour'],
+    [target.weekly_quotas, 'weekly_limit'],
+    [target.weeklyQuotas, 'weekly_limit'],
+  ]
+  const hasPathAArrays = pathASources.some(([arr]) => Array.isArray(arr))
+  if (hasPathAArrays) {
+    const parsedRows = []
+    const seenRowSigs = new Set()
+
+    for (const [arr, sourceHint] of pathASources) {
+      if (!Array.isArray(arr)) continue
+      for (const q of arr) {
+        if (!q || typeof q !== 'object') continue
+        const usedVal = toFiniteNumber(q.used_value ?? q.usedValue)
+        const limitVal = toFiniteNumber(q.limit_value ?? q.limitValue)
+        const remVal = toFiniteNumber(q.remaining_value ?? q.remainingValue)
+        const valUnit = String(q.value_unit ?? q.valueUnit ?? ((targetProvider === 'zhipu' && limitVal !== null) ? 'points' : '')).trim()
+        const remPct = toFiniteNumber(q.remaining_percent ?? q.remainingPercent)
+          ?? (toFiniteNumber(q.remaining_fraction ?? q.remainingFraction) !== null ? Number(q.remaining_fraction ?? q.remainingFraction) * 100 : null)
+        let usedPct = toFiniteNumber(q.used_percent ?? q.usedPercent) ?? (remPct !== null ? 100 - remPct : null)
+        if (usedPct === null && limitVal !== null && limitVal > 0 && usedVal !== null) {
+          usedPct = (usedVal / limitVal) * 100
+        }
+        if (usedPct === null && !q.unavailable) continue
+
+        const family = isAntigravity
+          ? resolveAntigravityRowFamily(q)
+          : String(q.family || '').trim().toLowerCase()
+        const { windowType, cycleKind, bucketId } = classifyQuotaRowWindow(q, {
+          sourceHint,
+          isAntigravity,
+          family,
+          targetProvider,
+        })
+        const rawReset = q.reset_at ?? q.resetTime ?? q.resets_at ?? q.resetsAt
+        const qModels = Array.isArray(q.models) ? q.models : []
+        const sigModels = qModels.map(m => String(m || '').trim().toLowerCase()).filter(Boolean).sort().join(',')
+        const dedupSig = [
+          windowType,
+          family,
+          bucketId,
+          String(q.label || '').trim(),
+          usedPct !== null ? Math.round(usedPct * 1000) : 'na',
+          extractResetTime(rawReset) || '',
+          sigModels,
+          Boolean(q.unavailable),
+        ].join('|')
+        if (seenRowSigs.has(dedupSig)) continue
+        seenRowSigs.add(dedupSig)
+
+        const inactive = Boolean(q.inactive)
+          || (targetProvider === 'zhipu' && !extractResetTime(rawReset) && clampPercent(usedPct) === 0 && !q.unavailable)
+
+        parsedRows.push({
+          q,
+          family,
+          windowType,
+          cycleKind,
+          bucketId,
+          usedVal,
+          limitVal,
+          remVal,
+          valUnit,
+          remPct,
+          usedPct,
+          rawReset,
+          inactive,
+          unavailable: Boolean(q.unavailable),
+          qModels,
+        })
+      }
     }
 
-    for (const q of fiveRows) {
-      if (!q || typeof q !== 'object') continue
-      const usedVal = toFiniteNumber(q.used_value ?? q.usedValue)
-      const limitVal = toFiniteNumber(q.limit_value ?? q.limitValue)
-      const remVal = toFiniteNumber(q.remaining_value ?? q.remainingValue)
-      const valUnit = String(q.value_unit ?? q.valueUnit ?? ((targetProvider === 'zhipu' && limitVal !== null) ? 'points' : '')).trim()
-      const remPct = toFiniteNumber(q.remaining_percent ?? q.remainingPercent)
-        ?? (toFiniteNumber(q.remaining_fraction ?? q.remainingFraction) !== null ? Number(q.remaining_fraction ?? q.remainingFraction) * 100 : null)
-      let usedPct = toFiniteNumber(q.used_percent ?? q.usedPercent) ?? (remPct !== null ? 100 - remPct : null)
-      if (usedPct === null && limitVal !== null && limitVal > 0 && usedVal !== null) {
-        usedPct = (usedVal / limitVal) * 100
+    const windowTypeCounts = {}
+    const familyCountsByWindow = {}
+    const modelsByFamily = new Map()
+    for (const entry of parsedRows) {
+      windowTypeCounts[entry.windowType] = (windowTypeCounts[entry.windowType] || 0) + 1
+      if (entry.family) {
+        const wfKey = `${entry.windowType}:${entry.family}`
+        familyCountsByWindow[wfKey] = (familyCountsByWindow[wfKey] || 0) + 1
+        if (!entry.unavailable && entry.qModels.length > 0) {
+          const prev = modelsByFamily.get(entry.family) || []
+          modelsByFamily.set(entry.family, [...new Set([...prev, ...entry.qModels])])
+        }
       }
-      if (usedPct === null && !q.unavailable) continue
-      const rawReset = q.reset_at ?? q.resetTime ?? q.resets_at ?? q.resetsAt
-      const inactive = Boolean(q.inactive)
-        || (targetProvider === 'zhipu' && !extractResetTime(rawReset) && clampPercent(usedPct) === 0 && !q.unavailable)
+    }
+    const hasMultiBucketCycle = Object.values(windowTypeCounts).some(count => count > 1)
+    const useGroupedLayout = isAntigravity || hasMultiBucketCycle
+
+    let singleFiveIdx = 0
+    let singleWeekIdx = 0
+    for (const entry of parsedRows) {
+      const {
+        q, family, windowType, cycleKind, bucketId,
+        usedVal, limitVal, remVal, valUnit, remPct, usedPct, rawReset, inactive, unavailable, qModels,
+      } = entry
 
       if (useGroupedLayout) {
-        const qModels = Array.isArray(q.models) ? q.models : []
-        const splitSame = Boolean(q.family && familyCounts5h[q.family] > 1)
-        const refinedLabel = refineModelGroupLabel(q.label || '', qModels, splitSame)
-        windows.push(makeWindow({
-          id: `5h:${q.family || refinedLabel}:${windows.length}`,
-          windowType: 'five_hour',
+        const inheritedModels = !unavailable && qModels.length === 0 && family && modelsByFamily.has(family)
+          ? modelsByFamily.get(family)
+          : qModels
+        const splitSame = Boolean(family && familyCountsByWindow[`${windowType}:${family}`] > 1)
+        const refinedLabel = refineModelGroupLabel(q.label || '', inheritedModels, splitSame, family)
+        const idPrefix = windowType === 'five_hour'
+          ? '5h'
+          : (windowType === 'weekly_limit'
+            ? 'weekly'
+            : (windowType === 'current_unconfirmed' ? 'unconfirmed' : windowType))
+        rawWindows.push(makeWindow({
+          id: `${idPrefix}:${family || refinedLabel}:${bucketId || rawWindows.length}`,
+          windowType,
+          cycleKind,
+          family,
+          bucketId,
           label: refinedLabel,
           usedPercent: usedPct,
           remainingPercent: remPct,
@@ -1387,15 +1710,26 @@ function parseCloudCodeQuotaPayload(rawPayload, {
           valueUnit: valUnit,
           resetsAt: rawReset,
           inactive,
-          unavailable: Boolean(q.unavailable),
+          unavailable,
           groupItem: true,
-          modelCount: toFiniteNumber(q.model_count) || qModels.length,
-          models: qModels,
+          modelCount: toFiniteNumber(q.model_count ?? q.modelCount) || inheritedModels.length,
+          models: inheritedModels,
         }))
       } else {
-        windows.push(makeWindow({
-          id: windows.length === 0 ? 'five_hour' : `five_hour_${windows.length}`,
-          windowType: 'five_hour',
+        let singleId = windowType
+        if (windowType === 'five_hour') {
+          singleId = singleFiveIdx === 0 ? 'five_hour' : `five_hour_${singleFiveIdx}`
+          singleFiveIdx += 1
+        } else if (windowType === 'weekly_limit') {
+          singleId = singleWeekIdx === 0 ? 'weekly_limit' : `weekly_limit_${singleWeekIdx}`
+          singleWeekIdx += 1
+        }
+        rawWindows.push(makeWindow({
+          id: singleId,
+          windowType,
+          cycleKind,
+          family,
+          bucketId,
           label: normalizeSingleBucketWindowLabel(q.label, target, planName),
           usedPercent: usedPct,
           remainingPercent: remPct,
@@ -1405,93 +1739,10 @@ function parseCloudCodeQuotaPayload(rawPayload, {
           valueUnit: valUnit,
           resetsAt: rawReset,
           inactive,
-          unavailable: Boolean(q.unavailable),
+          unavailable,
           groupItem: false,
           modelCount: 0,
         }))
-      }
-    }
-
-    const seenWeekFamilies = new Set()
-    for (const q of weekRows) {
-      if (!q || typeof q !== 'object') continue
-      if (q.family) seenWeekFamilies.add(q.family)
-      const usedVal = toFiniteNumber(q.used_value ?? q.usedValue)
-      const limitVal = toFiniteNumber(q.limit_value ?? q.limitValue)
-      const remVal = toFiniteNumber(q.remaining_value ?? q.remainingValue)
-      const valUnit = String(q.value_unit ?? q.valueUnit ?? ((targetProvider === 'zhipu' && limitVal !== null) ? 'points' : '')).trim()
-      const remPct = toFiniteNumber(q.remaining_percent ?? q.remainingPercent)
-        ?? (toFiniteNumber(q.remaining_fraction ?? q.remainingFraction) !== null ? Number(q.remaining_fraction ?? q.remainingFraction) * 100 : null)
-      let usedPct = toFiniteNumber(q.used_percent ?? q.usedPercent) ?? (remPct !== null ? 100 - remPct : null)
-      if (usedPct === null && limitVal !== null && limitVal > 0 && usedVal !== null) {
-        usedPct = (usedVal / limitVal) * 100
-      }
-      if (usedPct === null && !q.unavailable) continue
-      const rawReset = q.reset_at ?? q.resetTime ?? q.resets_at ?? q.resetsAt
-      const cycleKind = String(
-        q.cycle_kind
-        || q.cycleKind
-        || ((String(q.window || '').toLowerCase() === '7d' || targetProvider === 'kimi') ? '7d' : ''),
-      ).trim()
-
-      if (useGroupedLayout) {
-        const matchedFive = q.family ? fiveRows.filter(item => item?.family === q.family) : []
-        const inheritedModels = Array.isArray(q.models) && q.models.length
-          ? q.models
-          : [...new Set(matchedFive.flatMap(item => (Array.isArray(item.models) ? item.models : [])))]
-        const modelCount = toFiniteNumber(q.model_count) || inheritedModels.length
-        windows.push(makeWindow({
-          id: `weekly:${q.family || q.label || windows.length}:${windows.length}`,
-          windowType: 'weekly_limit',
-          cycleKind,
-          label: q.label || refineModelGroupLabel('', inheritedModels),
-          usedPercent: usedPct,
-          remainingPercent: remPct,
-          usedValue: usedVal,
-          limitValue: limitVal,
-          remainingValue: remVal,
-          valueUnit: valUnit,
-          resetsAt: rawReset,
-          unavailable: Boolean(q.unavailable),
-          groupItem: true,
-          modelCount,
-          models: inheritedModels,
-        }))
-      } else {
-        windows.push(makeWindow({
-          id: 'weekly_limit',
-          windowType: 'weekly_limit',
-          cycleKind,
-          label: normalizeSingleBucketWindowLabel(q.label, target, planName),
-          usedPercent: usedPct,
-          remainingPercent: remPct,
-          usedValue: usedVal,
-          limitValue: limitVal,
-          remainingValue: remVal,
-          valueUnit: valUnit,
-          resetsAt: rawReset,
-          inactive: Boolean(q.inactive),
-          unavailable: Boolean(q.unavailable),
-          groupItem: false,
-          modelCount: 0,
-        }))
-      }
-    }
-
-    // 与 mindcraft-web QuotaPanel.vue 对齐：分组池 5h 有某组但上游未返该组周额度时，显式标 unavailable（不按 0% 处理）
-    if (useGroupedLayout) {
-      const addedMissingWeekFamilies = new Set()
-      for (const q of fiveRows) {
-        if (q?.family && weekRows.length > 0 && !seenWeekFamilies.has(q.family) && !addedMissingWeekFamilies.has(q.family)) {
-          addedMissingWeekFamilies.add(q.family)
-          windows.push(makeWindow({
-            id: `weekly:${q.family}`,
-            windowType: 'weekly_limit',
-            label: q.label || 'Gemini',
-            unavailable: true,
-            groupItem: true,
-          }))
-        }
       }
     }
   }
@@ -1502,7 +1753,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     : (Array.isArray(target.extraWindows) ? target.extraWindows : [])
   for (const ew of extraRows) {
     if (!ew || typeof ew !== 'object') continue
-    const rawId = String(ew.id || ew.window_type || ew.windowType || `extra_${windows.length}`).trim()
+    const rawId = String(ew.id || ew.window_type || ew.windowType || `extra_${rawWindows.length}`).trim()
     const winType = normalizeExtraWindowType(ew.window_type || ew.windowType || ew.window || rawId)
     const usedVal = toFiniteNumber(ew.used_value ?? ew.usedValue)
     const limitVal = toFiniteNumber(ew.limit_value ?? ew.limitValue)
@@ -1516,7 +1767,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
       usedPct = (usedVal / limitVal) * 100
     }
     if (usedPct === null && !ew.unavailable) continue
-    windows.push(makeWindow({
+    rawWindows.push(makeWindow({
       id: rawId,
       windowType: winType,
       cycleKind: String(ew.cycle_kind || ew.cycleKind || '').trim(),
@@ -1530,43 +1781,149 @@ function parseCloudCodeQuotaPayload(rawPayload, {
       resetsAt: ew.reset_at ?? ew.resetTime ?? ew.resets_at ?? ew.resetsAt,
       inactive: Boolean(ew.inactive),
       unavailable: Boolean(ew.unavailable),
-      groupItem: false,
+      groupItem: isAntigravity,
       modelCount: 0,
     }))
   }
 
-  // 路径 B：Google Cloud Code / `agy usage --json` 的 `models` 字典（按模型子族 + 配额桶动态聚合成 N 组）
-  if (!windows.length && target.models && typeof target.models === 'object' && !Array.isArray(target.models)) {
-    const grouped = new Map()
-    for (const [modelId, modelObj] of Object.entries(target.models)) {
-      if (modelId.startsWith('tab_') || !modelObj || typeof modelObj !== 'object') continue
-      const info = modelObj.quotaInfo || modelObj.quota_info || {}
-      const remFrac = toFiniteNumber(info.remainingFraction ?? info.remaining_fraction)
-      if (remFrac === null) continue
-      const displayName = String(modelObj.displayName || modelId)
-      const { family, subFamily, label } = classifyAntigravityFamily(`${modelId} ${displayName}`)
-      const resetAt = info.resetTime || info.reset_time || null
-      const key = `${subFamily}|${Math.round(remFrac * 1e6)}|${resetAt || ''}`
-      if (!grouped.has(key)) {
-        grouped.set(key, {
+  // 路径 B & C：Google Cloud Code / `agy usage --json` 的 `models` 字典（fetchAvailableModels）与 `groups[].buckets[]`（retrieveUserQuotaSummary）
+  if (!hasPathAArrays) {
+    const modelPools = []
+    const modelsFromDictByFamily = new Map()
+    if (target.models && typeof target.models === 'object' && !Array.isArray(target.models)) {
+      const grouped = new Map()
+      for (const [modelId, modelObj] of Object.entries(target.models)) {
+        if (modelId.startsWith('tab_') || !modelObj || typeof modelObj !== 'object') continue
+        const info = modelObj.quotaInfo || modelObj.quota_info || {}
+        const remFrac = toFiniteNumber(info.remainingFraction ?? info.remaining_fraction)
+        if (remFrac === null) continue
+        const displayName = String(modelObj.displayName || modelId)
+        const { family, label } = classifyAntigravityFamily(`${modelId} ${displayName}`)
+        const { windowType, cycleKind, bucketId } = classifyQuotaRowWindow(info, {
+          sourceHint: 'five_hour',
+          isAntigravity,
           family,
-          subFamily,
-          label,
-          remPct: Math.max(0, Math.min(100, remFrac * 100)),
-          resetAt,
-          models: [],
-          modelIds: [],
+          targetProvider,
         })
+        const resetAt = info.resetTime || info.reset_time || null
+        const key = `${windowType}|${family}|${bucketId}|${Math.round(remFrac * 1e6)}|${resetAt || ''}`
+        if (!grouped.has(key)) {
+          grouped.set(key, {
+            family,
+            windowType,
+            cycleKind,
+            bucketId,
+            label,
+            remPct: Math.max(0, Math.min(100, remFrac * 100)),
+            resetAt,
+            models: [],
+            modelIds: [],
+          })
+        }
+        grouped.get(key).models.push(displayName)
+        grouped.get(key).modelIds.push(modelId)
+
+        if (family) {
+          const prev = modelsFromDictByFamily.get(family) || []
+          if (!prev.includes(displayName)) prev.push(displayName)
+          modelsFromDictByFamily.set(family, prev)
+        }
       }
-      grouped.get(key).models.push(displayName)
-      grouped.get(key).modelIds.push(modelId)
+      for (const g of grouped.values()) {
+        modelPools.push(g)
+      }
     }
-    for (const g of grouped.values()) {
+
+    const groupWindows = []
+    const explicitCycleFamiliesFromGroups = new Set()
+    const explicitWindowFamiliesFromGroups = new Set()
+    const groups = Array.isArray(target.groups)
+      ? target.groups
+      : (Array.isArray(target.buckets) ? [{ displayName: '', buckets: target.buckets }] : [])
+    for (const grp of groups) {
+      if (!grp || typeof grp !== 'object') continue
+      const groupTitle = String(grp.displayName || grp.display_name || grp.name || grp.label || '').trim()
+      const grpModels = Array.isArray(grp.models) ? grp.models.map(String) : []
+      const buckets = Array.isArray(grp.buckets) ? grp.buckets : (Array.isArray(grp.items) ? grp.items : [])
+      for (const b of buckets) {
+        if (!b || typeof b !== 'object') continue
+        const remFrac = toFiniteNumber(b.remainingFraction ?? b.remaining_fraction)
+        const remPct = toFiniteNumber(b.remainingPercent ?? b.remaining_percent)
+          ?? (remFrac !== null ? remFrac * 100 : null)
+        const directUsed = toFiniteNumber(b.usedPercent ?? b.used_percent ?? b.utilization)
+        const usedPct = directUsed !== null ? directUsed : (remPct !== null ? 100 - remPct : null)
+        if (usedPct === null && !b.unavailable) continue
+
+        const bucketModelsRaw = Array.isArray(b.models) && b.models.length ? b.models.map(String) : grpModels
+        const family = resolveAntigravityRowFamily(
+          {
+            ...b,
+            family: b.family || grp.family,
+            label: b.displayName || b.display_name || groupTitle,
+            models: bucketModelsRaw,
+          },
+          `${groupTitle} ${grp.description || ''}`,
+        )
+        const { windowType, cycleKind, bucketId } = classifyQuotaRowWindow(b, {
+          sourceHint: '',
+          isAntigravity,
+          family,
+          targetProvider,
+        })
+        if (family && (windowType === 'five_hour' || windowType === 'weekly_limit')) {
+          explicitCycleFamiliesFromGroups.add(family)
+          explicitWindowFamiliesFromGroups.add(`${windowType}:${family}`)
+        }
+        const inheritedModels = bucketModelsRaw.length
+          ? bucketModelsRaw
+          : (family && modelsFromDictByFamily.has(family) ? modelsFromDictByFamily.get(family) : [])
+        const rawBucketLabel = String(
+          b.displayName || b.display_name || groupTitle || defaultLabelForAntigravityFamily(family),
+        ).trim()
+        const bucketLabel = refineModelGroupLabel(rawBucketLabel, inheritedModels, false, family)
+        groupWindows.push(makeWindow({
+          id: `${windowType}:${family}:${bucketId || groupWindows.length}`,
+          windowType,
+          cycleKind,
+          family,
+          bucketId,
+          label: bucketLabel,
+          usedPercent: usedPct,
+          remainingPercent: remPct,
+          resetsAt: b.resetTime || b.reset_time || b.resetsAt || b.resets_at,
+          unavailable: Boolean(b.unavailable),
+          groupItem: true,
+          modelCount: toFiniteNumber(b.modelCount ?? b.model_count) || inheritedModels.length,
+          models: inheritedModels,
+        }))
+      }
+    }
+
+    for (const g of modelPools) {
+      // 若 retrieveUserQuotaSummary 已为该家族返回明确周期桶（如 3p-5h 或未来 gemini-5h/gemini-weekly），不再由 fetchAvailableModels 重复生成
+      if (g.windowType === 'current_unconfirmed' && g.family && explicitCycleFamiliesFromGroups.has(g.family)) {
+        continue
+      }
+      if (g.family && explicitWindowFamiliesFromGroups.has(`${g.windowType}:${g.family}`)) {
+        continue
+      }
       const uniqueModels = [...new Set(g.models)]
-      const refinedLabel = refineModelGroupLabel(g.label, g.modelIds.length ? g.modelIds : uniqueModels, true)
-      windows.push(makeWindow({
-        id: `5h:${g.subFamily}:${windows.length}`,
-        windowType: 'five_hour',
+      const basePoolLabel = g.family === 'gemini' || g.family === 'partner' ? '' : g.label
+      const refinedLabel = refineModelGroupLabel(
+        basePoolLabel,
+        g.modelIds.length ? g.modelIds : uniqueModels,
+        true,
+        g.family,
+      )
+      const idPrefix = g.windowType === 'current_unconfirmed'
+        ? 'unconfirmed'
+        : (g.windowType === 'five_hour' ? '5h' : g.windowType)
+      rawWindows.push(makeWindow({
+        id: `${idPrefix}:${g.family || refinedLabel}:${rawWindows.length}`,
+        windowType: g.windowType,
+        cycleKind: g.cycleKind,
+        family: g.family,
+        bucketId: g.bucketId,
         label: refinedLabel,
         usedPercent: 100 - g.remPct,
         remainingPercent: g.remPct,
@@ -1576,48 +1933,13 @@ function parseCloudCodeQuotaPayload(rawPayload, {
         models: uniqueModels,
       }))
     }
+
+    rawWindows.push(...groupWindows)
   }
 
-  // 路径 C：Google Cloud Code / `agy usage --json` 的 `groups[].buckets[]` 或顶层 `buckets[]`
-  const hasFiveHourFromModels = windows.some(w => w.windowType === 'five_hour')
-  const groups = Array.isArray(target.groups)
-    ? target.groups
-    : (Array.isArray(target.buckets) ? [{ displayName: '', buckets: target.buckets }] : [])
-  for (const grp of groups) {
-    if (!grp || typeof grp !== 'object') continue
-    const groupTitle = String(grp.displayName || grp.display_name || grp.name || grp.label || '').trim()
-    const { family, label: familyLabel } = classifyAntigravityFamily(`${groupTitle} ${grp.description || ''}`)
-    const grpModels = Array.isArray(grp.models) ? grp.models.map(String) : []
-    const buckets = Array.isArray(grp.buckets) ? grp.buckets : (Array.isArray(grp.items) ? grp.items : [])
-    for (const b of buckets) {
-      if (!b || typeof b !== 'object') continue
-      const remFrac = toFiniteNumber(b.remainingFraction ?? b.remaining_fraction)
-      const remPct = toFiniteNumber(b.remainingPercent ?? b.remaining_percent)
-        ?? (remFrac !== null ? remFrac * 100 : null)
-      const directUsed = toFiniteNumber(b.usedPercent ?? b.used_percent ?? b.utilization)
-      const usedPct = directUsed !== null ? directUsed : (remPct !== null ? 100 - remPct : null)
-      if (usedPct === null) continue
-      const bucketId = String(b.bucketId || b.bucket_id || b.id || '').toLowerCase()
-      const winRaw = String(b.window || b.refreshWindowLabel || b.refresh_window_label || '').toLowerCase()
-      const isWeekly = winRaw.includes('week') || winRaw.includes('7d') || bucketId.includes('week')
-      const isFiveHour = winRaw.includes('5h') || winRaw.includes('5-hour') || winRaw.includes('hour') || bucketId.includes('5h')
-      const windowType = isWeekly ? 'weekly_limit' : (isFiveHour ? 'five_hour' : 'other')
-      if (hasFiveHourFromModels && windowType === 'five_hour') continue
-      const bucketLabel = String(b.displayName || b.display_name || groupTitle || familyLabel || '').trim()
-      const bucketModels = Array.isArray(b.models) ? b.models.map(String) : grpModels
-      windows.push(makeWindow({
-        id: `${windowType}:${family}:${bucketId || windows.length}`,
-        windowType,
-        label: bucketLabel,
-        usedPercent: usedPct,
-        remainingPercent: remPct,
-        resetsAt: b.resetTime || b.reset_time || b.resetsAt || b.resets_at,
-        groupItem: true,
-        modelCount: toFiniteNumber(b.modelCount ?? b.model_count) || bucketModels.length,
-        models: bucketModels,
-      }))
-    }
-  }
+  const windows = isAntigravity && rawWindows.length > 0
+    ? normalizeAntigravityGroupedWindows(rawWindows)
+    : rawWindows
 
   // 解析 Banked Resets / 智谱库存型 reset_cards
   let resetCards = null

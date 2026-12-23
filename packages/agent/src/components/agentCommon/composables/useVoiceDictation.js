@@ -3,7 +3,7 @@ import { getActivePinia } from 'pinia'
 import { useAppPreferencesStore } from '../../../stores/useAppPreferencesStore.js'
 import { useShortcutStore } from '../../../stores/useShortcutStore.js'
 import { DEFAULT_SHORTCUTS } from '../../../settings/defaultShortcuts.js'
-import { getLiveAppPreferences } from '../../../settings/appPreferences.mjs'
+import { DEFAULT_APP_PREFERENCES, getLiveAppPreferences } from '../../../settings/appPreferences.mjs'
 
 export const PTT_HOLD_THRESHOLD_MS = 300
 export const SILENCE_STAGE1_MIN_MS = 6000
@@ -847,6 +847,7 @@ export function useVoiceDictation(options = {}) {
     },
     getScopeKey = null,
     onCommitScopeDraft = null,
+    onAutoSend = null,
     isDisabled = () => false,
     isActive = () => true,
     priority = 10,
@@ -854,7 +855,10 @@ export function useVoiceDictation(options = {}) {
     electronAPI: customElectronApi = null,
     mediaDevices: customMediaDevices = null,
     createAudioContext = null,
+    getAutoSend: customGetAutoSend = null,
     getSilenceTimeoutMs: customGetSilenceTimeoutMs = null,
+    getVadThreshold: customGetVadThreshold = null,
+    getVadPauseMs: customGetVadPauseMs = null,
     getDeviceId: customGetDeviceId = null,
     getShortcutKeys = undefined,
     autoMount = true,
@@ -891,13 +895,48 @@ export function useVoiceDictation(options = {}) {
     return DEFAULT_SHORTCUTS['voice.dictation']?.keys || 'Alt+V'
   })
 
+  function resolveAutoSendEnabled() {
+    if (typeof customGetAutoSend === 'function') {
+      return Boolean(customGetAutoSend())
+    }
+    if (appPrefsStore) {
+      return Boolean(appPrefsStore.voiceAutoSend ?? DEFAULT_APP_PREFERENCES.voiceAutoSend)
+    }
+    return Boolean(getLiveAppPreferences().voiceAutoSend ?? DEFAULT_APP_PREFERENCES.voiceAutoSend)
+  }
+
   function resolveSilenceTimeoutMs() {
     if (typeof customGetSilenceTimeoutMs === 'function') {
       return Number(customGetSilenceTimeoutMs())
     }
-    if (appPrefsStore) return Number(appPrefsStore.voiceSilenceTimeoutMs ?? 5000)
-    return Number(getLiveAppPreferences().voiceSilenceTimeoutMs ?? 5000)
+    if (appPrefsStore) {
+      return Number(appPrefsStore.voiceSilenceTimeoutMs ?? DEFAULT_APP_PREFERENCES.voiceSilenceTimeoutMs)
+    }
+    return Number(getLiveAppPreferences().voiceSilenceTimeoutMs ?? DEFAULT_APP_PREFERENCES.voiceSilenceTimeoutMs)
   }
+
+  function resolveVadThreshold() {
+    if (typeof customGetVadThreshold === 'function') {
+      return Number(customGetVadThreshold())
+    }
+    if (appPrefsStore) {
+      return Number(appPrefsStore.voiceVadThreshold ?? DEFAULT_APP_PREFERENCES.voiceVadThreshold)
+    }
+    return Number(getLiveAppPreferences().voiceVadThreshold ?? DEFAULT_APP_PREFERENCES.voiceVadThreshold)
+  }
+
+  function resolveVadPauseMs() {
+    if (typeof customGetVadPauseMs === 'function') {
+      return Number(customGetVadPauseMs())
+    }
+    if (appPrefsStore) {
+      return Number(appPrefsStore.voiceVadPauseMs ?? DEFAULT_APP_PREFERENCES.voiceVadPauseMs)
+    }
+    return Number(getLiveAppPreferences().voiceVadPauseMs ?? DEFAULT_APP_PREFERENCES.voiceVadPauseMs)
+  }
+
+  const autoSendEnabled = computed(() => resolveAutoSendEnabled())
+  const silenceTimeoutMs = computed(() => resolveSilenceTimeoutMs())
 
   function resolvePreferredDeviceId() {
     if (typeof customGetDeviceId === 'function') {
@@ -1074,6 +1113,9 @@ export function useVoiceDictation(options = {}) {
     if (payload.type === 'partial') {
       if (!canSessionMutateActiveInput(session) || session.stopping) return
       const text = typeof payload.text === 'string' ? payload.text : ''
+      if (text.trim().length > 0) {
+        session.recognizedSpeech = true
+      }
       if (text) {
         session.hasSpoken = true
         session.silenceStartedAt = null
@@ -1086,6 +1128,9 @@ export function useVoiceDictation(options = {}) {
     if (payload.type === 'final') {
       if (!canSessionMutateActiveInput(session)) return
       const text = typeof payload.text === 'string' ? payload.text : ''
+      if (text.trim().length > 0) {
+        session.recognizedSpeech = true
+      }
       if (text) {
         session.hasSpoken = true
         session.unflushedFinals.push(text)
@@ -1116,6 +1161,9 @@ export function useVoiceDictation(options = {}) {
     const res = flushRes && typeof flushRes === 'object' ? flushRes : {}
     const flushedTail = typeof res.flushedText === 'string' ? res.flushedText.trim() : ''
     const combinedFinal = typeof res.finalText === 'string' ? res.finalText.trim() : ''
+    if (flushedTail.length > 0 || combinedFinal.length > 0) {
+      session.recognizedSpeech = true
+    }
     const splicerState = splicer.getState()
 
     if (splicerState.hasActivePartial) {
@@ -1322,6 +1370,7 @@ export function useVoiceDictation(options = {}) {
         startedAt: startTs,
         silenceStartedAt: startTs,
         hasSpoken: false,
+        recognizedSpeech: false,
         shortcutHeld: Boolean(shortcutHeld),
         stopping: false,
         abortedBeforeReady: false,
@@ -1350,7 +1399,11 @@ export function useVoiceDictation(options = {}) {
       splicer.beginSession()
 
       try {
-        const ipcRes = await api?.voiceStartSession?.({ sessionId })
+        const vadConfig = {
+          threshold: resolveVadThreshold(),
+          minSilenceDurationMs: resolveVadPauseMs(),
+        }
+        const ipcRes = await api?.voiceStartSession?.({ sessionId, vadConfig })
         if (ipcRes && ipcRes.ok === false) {
           if (ipcRes.code === 'MODEL_NOT_INSTALLED') {
             sharedStatus.value = normalizeVoiceStatusPayload({
@@ -1425,6 +1478,7 @@ export function useVoiceDictation(options = {}) {
 
     session.stopPromise = (async () => {
       const api = getElectronApi(customElectronApi)
+      let canMutate = false
       try {
         if (!skipFlush) {
           await flushWorkletBuffer(session)
@@ -1437,20 +1491,37 @@ export function useVoiceDictation(options = {}) {
             flush: !skipFlush,
             reason,
           })
-          if (!skipFlush) {
+          if (!skipFlush && canSessionMutateActiveInput(session)) {
             await Promise.resolve()
             reconcileFlushResponse(session, res)
           }
-        } else if (!skipFlush) {
+        } else if (!skipFlush && canSessionMutateActiveInput(session)) {
           splicer.commitPendingPartial()
         }
       } catch (_) {
-        splicer.commitPendingPartial()
+        if (canSessionMutateActiveInput(session)) {
+          splicer.commitPendingPartial()
+        }
       } finally {
+        canMutate = canSessionMutateActiveInput(session)
         stopAudioHardwareSync(session)
         cleanupSessionState(session)
       }
-      return getText()
+
+      const finalText = String(getText?.() ?? '')
+      const hadRecognizedSpeech = Boolean(session.recognizedSpeech)
+      if (
+        typeof onAutoSend === 'function'
+        && reason === 'silence-timeout'
+        && resolveAutoSendEnabled() === true
+        && hadRecognizedSpeech === true
+        && canMutate
+        && finalText.trim().length > 0
+      ) {
+        onAutoSend(finalText)
+      }
+
+      return finalText
     })()
 
     return session.stopPromise
@@ -1732,6 +1803,8 @@ export function useVoiceDictation(options = {}) {
     rms,
     silenceCountdownRatio,
     dictationMode,
+    autoSendEnabled,
+    silenceTimeoutMs,
     downloadPopoverOpen,
     permissionDenied,
     lastError,

@@ -3,7 +3,7 @@ const path = require('path')
 const { CORE_CHANNELS } = require('../shared/ipcChannels')
 const { getProviders, subscribeProviders } = require('./providers')
 const { trackDedup } = require('./shared/localDerivedCache')
-const { lineRanges, parseRange, scanRangesForward, scanRangesBackward } = require('./shared/jsonlScan')
+const { lineRanges, parseRange, rangeHas, scanRangesForward, scanRangesBackward } = require('./shared/jsonlScan')
 const { createJsonlHeadSummary } = require('./shared/jsonlHeadSummary')
 
 // 首页指标平台：注册项 homeMetrics 声明扫描根、转录解析、成本与展示差异；
@@ -82,12 +82,140 @@ function addToDate(dateMap, ts, inp, out, cr, cc) {
 const SCAN_GUARD_ROUNDS = 8
 const EMPTY_CHUNK_LIMIT = 16
 const DATE_STATE_LIMIT = 2000
+const TREND_CACHE_TTL = 5000
 
 let _scanChunkBytesForTest = null
 const scanChunkOption = () => (_scanChunkBytesForTest ? { chunkBytes: _scanChunkBytesForTest } : {})
 const _dateScans = new Map()
 const _trendCache = new Map()
 const _dateMapAdapters = new Map()
+const _simpleChatStates = new Map()
+let _lastTodayCombinedSig = ''
+
+function toNonNegInt(value) {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0
+}
+
+function parseTimestampMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
+  if (typeof value === 'string' && value.trim()) {
+    const trimmed = value.trim()
+    if (/^\d+$/.test(trimmed)) {
+      const num = Number(trimmed)
+      if (Number.isFinite(num) && num > 0) return num
+    }
+    const parsed = Date.parse(trimmed)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return null
+}
+
+function getSimpleChatRoot() {
+  return path.join(
+    require('./userDataPath').getMindCraftUserDataDir({ app: require('electron')?.app }),
+    'simple-chat',
+  )
+}
+
+function isSimpleChatUsageCandidate(buf, s, e) {
+  return rangeHas(buf, s, e, '"assistant"')
+    && (rangeHas(buf, s, e, '"_turnTokens"') || rangeHas(buf, s, e, '"usage"'))
+}
+
+// 轻量「对话」与项目「单独问」消息（{userData}/simple-chat/threads/<id>/messages.jsonl）：
+// directChatTransport + useChatStream 落盘的 _turnTokens 已归一为 MindCraft UI 语义
+// （inputTokens = regularInput + cacheCreationTokens），原值读取，严禁二次叠加 cacheCreationTokens。
+function readSimpleChatUsageRow(parsed, fallbackTs = null) {
+  if (!parsed || typeof parsed !== 'object') return null
+  if (parsed.role !== 'assistant' && parsed.message?.role !== 'assistant') return null
+  const u = (parsed._turnTokens && typeof parsed._turnTokens === 'object')
+    ? parsed._turnTokens
+    : ((parsed.usage && typeof parsed.usage === 'object')
+      ? parsed.usage
+      : ((parsed.message?.usage && typeof parsed.message.usage === 'object') ? parsed.message.usage : null))
+  if (!u) return null
+
+  const hasNormalizedFields = (
+    u.inputTokens !== undefined
+    || u.outputTokens !== undefined
+    || u.cacheReadTokens !== undefined
+    || u.cacheCreationTokens !== undefined
+  )
+  let input = 0
+  let output = 0
+  let cacheRead = 0
+  let cacheCreation = 0
+  if (hasNormalizedFields) {
+    input = toNonNegInt(u.inputTokens)
+    output = toNonNegInt(u.outputTokens)
+    cacheRead = toNonNegInt(u.cacheReadTokens)
+    cacheCreation = toNonNegInt(u.cacheCreationTokens)
+  } else if (hasUsageFields(u)) {
+    cacheRead = toNonNegInt(u.cache_read_input_tokens ?? u.cached_input_tokens)
+    cacheCreation = toNonNegInt(u.cache_creation_input_tokens)
+    input = toNonNegInt(u.input_tokens)
+    output = toNonNegInt(u.output_tokens)
+  } else {
+    return null
+  }
+  if (input === 0 && output === 0 && cacheRead === 0 && cacheCreation === 0) return null
+
+  const ts = parseTimestampMs(u.completedAt)
+    ?? parseTimestampMs(parsed.completedAt)
+    ?? parseTimestampMs(parsed.timestamp)
+    ?? parseTimestampMs(parsed.createdAt)
+    ?? parseTimestampMs(parsed.updatedAt)
+    ?? parseTimestampMs(fallbackTs)
+  if (!ts) return null
+
+  return { ts, input, output, cacheRead, cacheCreation }
+}
+
+// simple-chat JSONL 采用原子整文件覆盖写（writeMessages），派生缓存按 (size, mtimeMs) 精确命中：
+// 签名未变零磁盘读取；签名变化（新回复/重新生成/编辑重发/压缩）重建单文件按日小计，避免覆盖写行偏移错位。
+async function getSimpleChatDateMap(filePath) {
+  const scanKey = `simple-chat:${filePath}`
+  for (let round = 0; round < SCAN_GUARD_ROUNDS; round += 1) {
+    const sig = statFile(filePath)
+    if (!sig) {
+      _simpleChatStates.delete(filePath)
+      return null
+    }
+    const pending = _dateScans.get(scanKey)
+    if (pending) {
+      await awaitScan(pending)
+      continue
+    }
+    const state = _simpleChatStates.get(filePath)
+    if (state && state.size === sig.size && state.mtimeMs === sig.mtimeMs) {
+      return state.dateMap
+    }
+    const dateMap = new Map()
+    const created = { size: sig.size, mtimeMs: sig.mtimeMs, dateMap }
+    let failed = false
+    await trackDedup(_dateScans, scanKey, (async () => {
+      try {
+        await scanRangesForward(filePath, 0, (buf, s, e) => {
+          if (!isSimpleChatUsageCandidate(buf, s, e)) return
+          const parsed = parseRange(buf, s, e)
+          const row = parsed ? readSimpleChatUsageRow(parsed, sig.mtimeMs) : null
+          if (row) addToDate(dateMap, row.ts, row.input, row.output, row.cacheRead, row.cacheCreation)
+        }, { ...scanChunkOption(), toOffset: sig.size })
+      } catch (_) {
+        failed = true
+      }
+    })(), 0)
+    if (failed) {
+      _simpleChatStates.delete(filePath)
+      return null
+    }
+    rememberDateState(_simpleChatStates, filePath, created)
+    return created.dateMap
+  }
+  const state = _simpleChatStates.get(filePath)
+  return state ? state.dateMap : null
+}
 
 function dateStateIsStale(state, sig) {
   return sig.size < state.offset || (sig.size === state.size && sig.mtimeMs !== state.mtimeMs)
@@ -363,7 +491,11 @@ function getProviderDateMap(provider, filePath, cutoffTs) {
 
 function resetDateScanStateForTest() {
   for (const adapter of _dateMapAdapters.values()) adapter.states.clear()
+  _simpleChatStates.clear()
   _dateScans.clear()
+  _trendCache.clear()
+  _lastTodayCombinedSig = ''
+  invalidateRecentProjectCache()
 }
 
 function emptyUsageStats() {
@@ -416,6 +548,29 @@ async function getTodayStats() {
     combined.costUsd += stats.costUsd
   }
 
+  const simpleRoot = getSimpleChatRoot()
+  if (fs.existsSync(simpleRoot)) {
+    const files = []
+    walkDir(simpleRoot, 2, filePath => files.push(filePath))
+    for (const filePath of files) {
+      const stat = statFile(filePath)
+      if (!stat || formatDateLocal(stat.mtimeMs) !== today) continue
+      const dateMap = await getSimpleChatDateMap(filePath)
+      const todayStats = dateMap ? dateMap.get(today) : null
+      if (!hasDateStats(todayStats)) continue
+      combined.inputTokens += todayStats.input
+      combined.outputTokens += todayStats.output
+      combined.cacheReadTokens += todayStats.cacheRead
+      combined.cacheCreationTokens += todayStats.cacheCreation
+    }
+  }
+
+  const nextTodaySig = `${today}:${combined.inputTokens}:${combined.outputTokens}:${combined.cacheReadTokens}:${combined.cacheCreationTokens}`
+  if (_lastTodayCombinedSig && _lastTodayCombinedSig !== nextTodaySig) {
+    _trendCache.clear()
+  }
+  _lastTodayCombinedSig = nextTodaySig
+
   result.combined = combined
   return result
 }
@@ -427,7 +582,7 @@ function includeTrendCacheCreation(provider) {
 async function getTokenTrend(days) {
   const cached = _trendCache.get(days)
   const now = Date.now()
-  if (cached && now - cached.time < 30000) return cached.data
+  if (cached && now - cached.time < TREND_CACHE_TTL) return cached.data
 
   const providers = metricsProviders()
   const cutoffTs = startOfLocalDayTs(Math.max(days - 1, 0))
@@ -457,6 +612,25 @@ async function getTokenTrend(days) {
     }
   }
 
+  const simpleRoot = getSimpleChatRoot()
+  if (fs.existsSync(simpleRoot)) {
+    const files = []
+    walkDir(simpleRoot, 2, filePath => files.push(filePath))
+    for (const filePath of files) {
+      const stat = statFile(filePath)
+      if (!stat || stat.mtimeMs < cutoffTs) continue
+      const dateMap = await getSimpleChatDateMap(filePath)
+      if (!dateMap) continue
+      for (const [date, vals] of dateMap) {
+        const cur = dateAgg.get(date) || {}
+        cur._simpleChatInput = (cur._simpleChatInput || 0) + (vals.input || 0)
+        cur._simpleChatOutput = (cur._simpleChatOutput || 0) + (vals.output || 0)
+        cur._simpleChatCacheRead = (cur._simpleChatCacheRead || 0) + (vals.cacheRead || 0)
+        dateAgg.set(date, cur)
+      }
+    }
+  }
+
   const result = []
   const currentDate = new Date()
   for (let i = days - 1; i >= 0; i--) {
@@ -468,9 +642,9 @@ async function getTokenTrend(days) {
       date: `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
       dateFull: dateStr,
     }
-    let totalInput = 0
-    let totalOutput = 0
-    let totalCache = 0
+    let totalInput = agg._simpleChatInput || 0
+    let totalOutput = agg._simpleChatOutput || 0
+    let totalCache = agg._simpleChatCacheRead || 0
     for (const provider of providers) {
       const input = agg[`${provider.id}Input`] || 0
       const output = agg[`${provider.id}Output`] || 0
@@ -494,10 +668,44 @@ async function getTokenTrend(days) {
 }
 
 // 最近项目沿用同一注册项：仅声明要参与展示的 provider，状态文件候选与项目名推导
-// 由各自钩子给出；排序、去重、五条上限和 30 秒缓存保持原语义。
+// 由各自钩子给出；过滤从未发起对话的空占位新建 Tab，缩短缓存 TTL 到 2 秒保障切回首页即时性。
 let _recentProjectCache = null
 let _recentProjectCacheTime = 0
-const RECENT_PROJECT_TTL = 30000
+const RECENT_PROJECT_TTL = 2000
+
+function invalidateRecentProjectCache() {
+  _recentProjectCache = null
+  _recentProjectCacheTime = 0
+}
+
+function isPlaceholderChatTitle(name) {
+  const trimmed = String(name || '').trim()
+  return !trimmed || trimmed === '新对话' || trimmed === 'New Chat'
+}
+
+function isPlaceholderProjectName(name) {
+  const trimmed = String(name || '').trim()
+  return !trimmed || trimmed === '新项目' || trimmed === 'New Project'
+}
+
+function isChattedSession(chat) {
+  if (!chat || typeof chat !== 'object') return false
+  if (String(chat.cliSessionId || '').trim()) return true
+  if (String(chat.filePath || '').trim()) return true
+  if (Array.isArray(chat.messages) && chat.messages.length > 0) return true
+  if (Array.isArray(chat.inputHistory) && chat.inputHistory.some(item => String(item || '').trim())) return true
+  if ((chat._userRenamed || chat.titleSource === 'user') && !isPlaceholderChatTitle(chat.name)) return true
+  return false
+}
+
+function deriveProjectDisplayName(recent, proj) {
+  const hookName = typeof recent.projectName === 'function' ? String(recent.projectName(proj) || '').trim() : ''
+  const cwdFallback = proj?.cwd ? String(proj.cwd).replace(/\\/g, '/').split('/').filter(Boolean).pop() || '' : ''
+  const derivedName = hookName || cwdFallback
+  const rawName = String(proj?.name || '').trim()
+  if (isPlaceholderProjectName(rawName) && derivedName) return derivedName
+  return derivedName || rawName || '未命名项目'
+}
 
 function getRecentProject() {
   const now = Date.now()
@@ -512,21 +720,24 @@ function getRecentProject() {
       if (!statePath) continue
       const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))
       for (const proj of state?.projects || []) {
-        const derivedName = recent.projectName(proj)
+        const projectName = deriveProjectDisplayName(recent, proj)
         for (const chat of proj?.chats || []) {
+          if (!isChattedSession(chat)) continue
           const ts = chat.updatedAt || chat.createdAt
-          if (!ts) continue
+          const sortTs = parseTimestampMs(ts)
+          if (!ts || !sortTs) continue
           candidates.push({
             agentType: recent.agentType,
             agentName: recent.agentName,
             agentColor: recent.agentColor,
-            projectName: derivedName || proj.name || '未命名项目',
+            projectName,
             chatName: chat.name || '新对话',
             cwd: proj.cwd || '',
-            projectId: proj.id,
-            chatId: chat.id ?? '',
-            sessionId: chat.cliSessionId || chat.sessionId || '',
+            projectId: proj.id != null ? String(proj.id) : '',
+            chatId: chat.id != null ? String(chat.id) : '',
+            sessionId: String(chat.cliSessionId || chat.sessionId || ''),
             updatedAt: ts,
+            _sortTs: sortTs,
           })
         }
       }
@@ -540,14 +751,15 @@ function getRecentProject() {
     return result
   }
 
-  candidates.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+  candidates.sort((a, b) => b._sortTs - a._sortTs)
   const seen = new Set()
   const top = []
   for (const candidate of candidates) {
     const key = `${candidate.agentType}|${candidate.projectName}|${candidate.chatName}`
     if (seen.has(key)) continue
     seen.add(key)
-    top.push(candidate)
+    const { _sortTs, ...publicEntry } = candidate
+    top.push(publicEntry)
     if (top.length >= 5) break
   }
 
@@ -598,6 +810,9 @@ function setupHomeMetricsHandlers(ipcMain) {
 // 旧测试入口名由注册项声明并动态挂载，平台文件不保留 provider 命名符号。
 const testApi = {
   resetDateScanStateForTest,
+  invalidateRecentProjectCache,
+  readSimpleChatUsageRow,
+  getSimpleChatDateMap,
   setScanChunkBytesForTest(value) {
     _scanChunkBytesForTest = value
   },
@@ -620,6 +835,7 @@ function syncLegacyTestExports() {
 syncLegacyTestExports()
 subscribeProviders(() => {
   _trendCache.clear()
+  invalidateRecentProjectCache()
   syncLegacyTestExports()
 })
 
@@ -628,5 +844,6 @@ module.exports = {
   getTodayStats,
   getTokenTrend,
   getRecentProject,
+  invalidateRecentProjectCache,
   __test__: testApi,
 }

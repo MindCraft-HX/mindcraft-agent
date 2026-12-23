@@ -29,7 +29,7 @@
             <div class="project-list">
               <div
                 v-for="proj in recentProject.projects.slice(0, 4)"
-                :key="proj.sessionId || proj.projectName + proj.chatName"
+                :key="`${proj.agentType}:${proj.projectId}:${proj.chatId || proj.sessionId || proj.chatName}`"
                 class="project-entry"
                 @click.stop="openProjectEntry(proj)"
               >
@@ -92,6 +92,7 @@
                 v-for="doc in recentDocs.slice(0, 3)"
                 :key="doc.filePath"
                 class="doc-entry"
+                @click.stop="openRecentDoc(doc)"
               >
                 <span class="doc-ext-badge">{{ doc.ext || 'file' }}</span>
                 <div class="doc-info">
@@ -327,12 +328,13 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
+import { ref, computed, onMounted, onUnmounted, onActivated, defineAsyncComponent } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useClaudeThemeStore, useAppUpdater, formatUpdateCheckTime } from '@mindcraft/agent'
 import { useHomeData, formatNumber, formatTime } from '@/components/Home/useHomeData.js'
 import { createIntentDispatcher } from '@/workbench/navigationIntent.mjs'
 import { getNavigationCoordinator } from '@/workbench/navigationCoordinatorInstance.mjs'
+import { isWorkbenchUiEnabled } from '@/workbench/workbenchFeatureFlag.mjs'
 
 const TokenChart = defineAsyncComponent(() => import('@/components/Home/TokenChart.vue'))
 
@@ -368,19 +370,44 @@ const {
 // 最近对话会话
 const recentChats = ref([])
 const recentChatsLoading = ref(true)
-onMounted(async () => {
+let hasLoadedRecentChats = false
+let lastRecentChatsRefreshAt = 0
+
+async function loadRecentChats({ silent = false } = {}) {
+  const now = Date.now()
+  if (silent && now - lastRecentChatsRefreshAt < 800) return
+  lastRecentChatsRefreshAt = now
+  if (!silent || !hasLoadedRecentChats) recentChatsLoading.value = true
+  try {
+    const api = window.electronAPI || {}
+    const result = await api.chatListSessions?.()
+    const sessions = Array.isArray(result?.sessions) ? result.sessions : []
+    recentChats.value = [...sessions]
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+  } catch (_) {}
+  hasLoadedRecentChats = true
+  recentChatsLoading.value = false
+}
+
+function handleHomeChatsFocusOrVisible() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  void loadRecentChats({ silent: true })
+}
+
+onMounted(() => {
   requestAnimationFrame(() => {
-    setTimeout(async () => {
-      try {
-        const api = window.electronAPI || {}
-        const result = await api.chatListSessions?.()
-        const sessions = Array.isArray(result?.sessions) ? result.sessions : []
-        recentChats.value = sessions
-          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-      } catch (_) {}
-      recentChatsLoading.value = false
+    setTimeout(() => {
+      void loadRecentChats({ silent: false })
     }, 0)
   })
+  window.addEventListener('focus', handleHomeChatsFocusOrVisible)
+  document.addEventListener('visibilitychange', handleHomeChatsFocusOrVisible)
+})
+
+onActivated(() => {
+  if (hasLoadedRecentChats) {
+    void loadRecentChats({ silent: true })
+  }
 })
 
 const { t } = useI18n()
@@ -415,12 +442,46 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('focus', handleHomeChatsFocusOrVisible)
+  document.removeEventListener('visibilitychange', handleHomeChatsFocusOrVisible)
   stopUpdater()
 })
+
+function openRecentDoc(doc) {
+  if (!doc?.filePath) {
+    openDocBrowser()
+    return
+  }
+  if (typeof window.electronAPI?.openMdWin === 'function') {
+    void window.electronAPI.openMdWin({
+      name: doc.name || '',
+      filePath: doc.filePath,
+      source: 'home',
+    })
+    return
+  }
+  dispatchNavIntent({
+    type: 'open-document',
+    resourceId: doc.filePath,
+    target: 'beside',
+  })
+}
 
 function openChat(chat) {
   // typed intent 携带 sessionId，由 ChatView 从路由 query 消费并切换内部会话
   dispatchNavIntent({ type: 'focus-chat', chatTarget: { sessionId: chat.id } })
+}
+
+function resolveAgentTargetProjectId(proj) {
+  const rawId = proj?.projectId != null ? String(proj.projectId) : ''
+  if (!rawId) return ''
+  const agent = proj?.agentType ? String(proj.agentType) : ''
+  // Workbench 组合 tab 的 projectId 规范形态为 `${agentType}:${projectId}`，
+  // 防止不同智能体同名 `proj-1` 在 activateProject 中撞到排序靠前的另一家。
+  if (isWorkbenchUiEnabled() && agent && !rawId.startsWith(`${agent}:`)) {
+    return `${agent}:${rawId}`
+  }
+  return rawId
 }
 
 function openProjectEntry(proj) {
@@ -428,9 +489,9 @@ function openProjectEntry(proj) {
     type: 'focus-agent',
     agentTarget: {
       agent: proj.agentType,
-      projectId: proj.projectId,
-      chatId: proj.chatId || '',
-      sessionId: proj.sessionId || '',
+      projectId: resolveAgentTargetProjectId(proj),
+      chatId: proj.chatId != null ? String(proj.chatId) : '',
+      sessionId: proj.sessionId ? String(proj.sessionId) : '',
     },
   })
 }

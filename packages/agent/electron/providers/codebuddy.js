@@ -113,6 +113,14 @@ module.exports = registerProvider({
     },
     trend: { includeCacheCreation: true },
     estimateCost: () => 0,
+    recentProject: {
+      stateFiles: () => [require('../codebuddy/panelState')
+        .getCodebuddyPanelStatePath(require('../userDataPath').getMindCraftUserDataDir({ app: require('electron')?.app }))],
+      agentType: 'codeBuddy',
+      agentName: 'WorkBuddy',
+      agentColor: '#2E90FA',
+      projectName: (proj) => proj.cwd ? proj.cwd.replace(/\\/g, '/').split('/').filter(Boolean).pop() || '' : '',
+    },
     legacyTestExports: {
       parseLines: 'parseCodebuddyLines',
       getDateMap: 'getCodebuddyDateMap',

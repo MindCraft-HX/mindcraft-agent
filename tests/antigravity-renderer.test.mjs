@@ -1761,3 +1761,135 @@ test('Antigravity preserves user model order when default model is not index 0 a
   const effortRuntime = antigravityPanelProfile.getEffortRuntime({ tab: freshTab, defaults })
   assert.deepEqual(effortRuntime.options.map(opt => opt.id), ['low', 'medium', 'high', 'xhigh'])
 })
+
+test('Antigravity and WorkBuddy preserve session fileSize across scan, GET_SESSION, AGENT_DONE, and panel-state persistence', async () => {
+  const { ref } = await import('vue')
+  const { useAntigravityHistory } = await import('../packages/agent/src/components/antigravity/composables/useAntigravityHistory.js')
+  const { useCodebuddyHistory } = await import('../packages/agent/src/components/codeBuddy/composables/useCodebuddyHistory.js')
+
+  const prevWindow = globalThis.window
+  let savedAgyState = null
+  let savedWbState = null
+  globalThis.window = {
+    electronAPI: {
+      antigravitySaveCodePanelState: async (payload) => { savedAgyState = JSON.parse(JSON.stringify(payload)); return { ok: true } },
+      antigravitySaveCodePanelStateSync: (payload) => { savedAgyState = JSON.parse(JSON.stringify(payload)); return { ok: true } },
+      antigravityLoadCodePanelState: async () => savedAgyState,
+      codebuddySaveCodePanelState: async (payload) => { savedWbState = JSON.parse(JSON.stringify(payload)); return { ok: true } },
+      codebuddySaveCodePanelStateSync: (payload) => { savedWbState = JSON.parse(JSON.stringify(payload)); return { ok: true } },
+      codebuddyLoadCodePanelState: async () => savedWbState,
+    },
+  }
+
+  try {
+    // 1) Antigravity 面板状态保存与冷启动恢复保留 fileSize（如 3.6 MB = 3774874 bytes）
+    const agySize = 3774874
+    const agyProjects = ref([{
+      id: 'proj-1',
+      name: 'mindcraft-agent',
+      cwd: 'D:/workspace/mindcraft-agent',
+      cwdLocked: true,
+      chats: [{
+        id: 'chat-agy-1',
+        name: '排查容量丢失',
+        sessionId: 'antigravity-session-1',
+        cliSessionId: '11111111-1111-4111-8111-111111111111',
+        filePath: 'C:/Users/test/.gemini/antigravity-cli/brain/11111111/transcript_full.jsonl',
+        fileSize: agySize,
+        updatedAt: 1798000000000,
+        messages: [],
+      }],
+    }])
+    let agyProjCounter = 1
+    let agyChatCounter = 1
+    let agyMsgId = 0
+    const agyHistory = useAntigravityHistory({
+      projects: agyProjects,
+      setProjects: (next) => { agyProjects.value = next },
+      getProjectCounter: () => agyProjCounter,
+      setProjectCounter: (v) => { agyProjCounter = v },
+      getChatCounter: () => agyChatCounter,
+      setChatCounter: (v) => { agyChatCounter = v },
+      getMsgId: () => agyMsgId,
+      setMsgId: (v) => { agyMsgId = v },
+      makeRestoredChat: (c, messages) => ({ ...c, messages, fileSize: c.fileSize ?? null }),
+      filterMessage: (msgs) => msgs,
+    })
+    await agyHistory.saveHistory({ immediate: true, force: true })
+    assert.equal(savedAgyState?.projects?.[0]?.chats?.[0]?.fileSize, agySize, 'Antigravity buildPanelState 必须落盘 fileSize')
+
+    agyProjects.value = []
+    const agyLoaded = await agyHistory.loadHistory()
+    assert.equal(agyLoaded, true)
+    assert.equal(agyProjects.value[0]?.chats?.[0]?.fileSize, agySize, 'Antigravity 冷启动恢复必须还原 fileSize')
+
+    // 2) WorkBuddy 面板状态保存与冷启动恢复同样保留 fileSize
+    const wbSize = 524288
+    const wbProjects = ref([{
+      id: 'proj-1',
+      name: 'mindcraft-agent',
+      cwd: 'D:/workspace/mindcraft-agent',
+      cwdLocked: true,
+      chats: [{
+        id: 'chat-wb-1',
+        name: 'WorkBuddy 会话容量',
+        sessionId: 'codebuddy-session-1',
+        cliSessionId: 'wb-cli-1',
+        filePath: 'C:/Users/test/.codebuddy/projects/p/wb-cli-1.jsonl',
+        fileSize: wbSize,
+        updatedAt: 1798000000000,
+        messages: [],
+      }],
+    }])
+    let wbProjCounter = 1
+    let wbChatCounter = 1
+    let wbMsgId = 0
+    const wbHistory = useCodebuddyHistory({
+      projects: wbProjects,
+      setProjects: (next) => { wbProjects.value = next },
+      getProjectCounter: () => wbProjCounter,
+      setProjectCounter: (v) => { wbProjCounter = v },
+      getChatCounter: () => wbChatCounter,
+      setChatCounter: (v) => { wbChatCounter = v },
+      getMsgId: () => wbMsgId,
+      setMsgId: (v) => { wbMsgId = v },
+      makeRestoredChat: (c, messages) => ({ ...c, messages, fileSize: c.fileSize ?? null }),
+      filterMessage: (msgs) => msgs,
+    })
+    await wbHistory.saveHistory({ immediate: true, force: true })
+    assert.equal(savedWbState?.projects?.[0]?.chats?.[0]?.fileSize, wbSize, 'WorkBuddy buildPanelState 必须落盘 fileSize')
+
+    wbProjects.value = []
+    const wbLoaded = await wbHistory.loadHistory()
+    assert.equal(wbLoaded, true)
+    assert.equal(wbProjects.value[0]?.chats?.[0]?.fileSize, wbSize, 'WorkBuddy 冷启动恢复必须还原 fileSize')
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window
+    else globalThis.window = prevWindow
+  }
+
+  // 3) CliAgentPanelShell 全链路兼容 summary.size ?? summary.fileSize、GET_SESSION 与 AGENT_DONE 容量回填
+  const shell = fs.readFileSync('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', 'utf8')
+  assert.match(shell, /Number\(summary\.size \?\? summary\.fileSize\) \|\| 0/)
+  assert.match(shell, /cached\.fileSize = nextSize > 0 \? nextSize : \(cached\.fileSize \|\| null\)/)
+  assert.match(shell, /Number\(result\.fileSize \?\? result\.size \?\? result\.meta\?\.fileSize \?\? result\.meta\?\.bytesScanned\) \|\| 0/)
+  assert.match(shell, /Number\(payload\?\.fileSize \?\? payload\?\.size\) \|\| 0/)
+
+  // 4) Home.vue 与 HistorySidebar.vue 模板/脚本完整编译无误
+  for (const filename of [
+    'src/views/Home.vue',
+    'packages/agent/src/components/agentCommon/components/HistorySidebar.vue',
+  ]) {
+    const source = fs.readFileSync(filename, 'utf8')
+    const { descriptor, errors } = parse(source, { filename })
+    assert.deepEqual(errors, [], filename)
+    const script = compileScript(descriptor, { id: `check-${path.basename(filename)}` })
+    const template = compileTemplate({
+      source: descriptor.template.content,
+      filename,
+      id: `check-${path.basename(filename)}`,
+      compilerOptions: { bindingMetadata: script.bindings },
+    })
+    assert.deepEqual(template.errors, [], filename)
+  }
+})

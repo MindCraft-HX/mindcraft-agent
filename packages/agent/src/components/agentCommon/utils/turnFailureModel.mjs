@@ -13,17 +13,29 @@ export function isAuthFailureText(text) {
   return STATUS.test(value) ? STATUS_HINT.test(value) : EXPLICIT.test(value)
 }
 
-/** 消息是不是报错性质：出错的工具卡片、系统消息，或以 ⚠ 开头的助手文字（CLI 会把执行错误当文字吐出来）。 */
+/** 消息是不是协议层/执行器报错性质：协议出错卡片（toolName/rawType === 'error'）、以 ⚠ 开头的系统消息或助手文字（CLI 会把执行错误当文字吐出来）。工作区工具调用（shell/bash/read/mcp_tool 等）的非零退出不算渠道报错。 */
 export function isErrorShapedMessage(message) {
   if (!message || typeof message !== 'object') return false
-  if (message.role === 'tool') return message.status === 'error'
+  if (message.role === 'tool') {
+    if (message.status !== 'error') return false
+    const toolType = String(message.toolName || message.rawType || '').trim().toLowerCase()
+    return toolType === 'error'
+  }
   const text = String(message.text || '').trimStart()
   if (message.role === 'system') return /^⚠/.test(text)
   return message.role === 'assistant' && /^⚠/.test(text)
 }
 
+/** 是否是外壳追加的「API Key 无效或没有权限」系统提示消息（兼容落盘恢复后无 _authFailure 内存字段的旧条目）。 */
+export function isAuthFailureSystemHint(message, authHintText = '') {
+  if (!message || typeof message !== 'object' || message.role !== 'system') return false
+  if (message._authFailure === true) return true
+  return Boolean(authHintText && message._action === 'settings' && message.text === authHintText)
+}
+
 /**
  * 一轮对话（最后一条用户消息之后）里有没有鉴权失败。
+ * 若本轮末尾已产出正常的非报错助手回复（证明上游重试已恢复、渠道鉴权有效），则不再往前翻中途瞬时错误；
  * 返回触发的那条消息，方便调用方决定是否已经说明过；没有则返回 null。
  */
 export function findTurnAuthFailure(messages) {
@@ -32,7 +44,16 @@ export function findTurnAuthFailure(messages) {
   while (start >= 0 && list[start].role !== 'user') start -= 1
   for (let index = list.length - 1; index > start; index -= 1) {
     const message = list[index]
+    if (!message || typeof message !== 'object') continue
     if (message.role === 'system' && message._authFailure) return null
+    if (
+      message.role === 'assistant'
+      && String(message.text || '').trim()
+      && !isErrorShapedMessage(message)
+      && !isAuthFailureText(message.text)
+    ) {
+      return null
+    }
     if (!isErrorShapedMessage(message)) continue
     const text = [message.text, message.toolError].filter(Boolean).join('\n')
     if (isAuthFailureText(text)) return message

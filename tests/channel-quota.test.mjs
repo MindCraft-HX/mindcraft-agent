@@ -251,11 +251,17 @@ test('parseCloudCodeQuotaPayload supports mindcraft-drf internal_key_quotas snap
   assert.equal(internalSnapshot.planName, 'Google AI Ultra')
   assert.equal(internalSnapshot.planTier, 'Ultra')
   assert.equal(internalSnapshot.subTierLabel, 'Code Assist: Antigravity')
-  assert.equal(internalSnapshot.windows.length, 4)
-  assert.equal(internalSnapshot.windows[0].usedPercent, 6.7)
-  assert.equal(internalSnapshot.windows[1].usedPercent, 20)
-  assert.equal(internalSnapshot.windows[2].usedPercent, 27.5)
-  assert.equal(internalSnapshot.windows[3].unavailable, true, 'unreported Gemini weekly quota stays unavailable rather than 0%')
+  assert.equal(internalSnapshot.windows.length, 5)
+  assert.deepEqual(
+    internalSnapshot.windows.map(w => `${w.windowType}:${w.family}:${w.unavailable ? 'na' : w.usedPercent}`),
+    [
+      'current_unconfirmed:gemini:6.7',
+      'five_hour:gemini:na',
+      'five_hour:partner:20',
+      'weekly_limit:gemini:na',
+      'weekly_limit:partner:27.5',
+    ],
+  )
   assert.equal(internalSnapshot.resetCards?.items[0].availableCount, 2)
 
   const cliSnapshot = parseCloudCodeQuotaPayload({
@@ -272,12 +278,17 @@ test('parseCloudCodeQuotaPayload supports mindcraft-drf internal_key_quotas snap
   assert.equal(cliSnapshot.ok, true)
   assert.equal(cliSnapshot.planName, 'Google AI Pro')
   assert.equal(cliSnapshot.planTier, 'Pro')
-  assert.equal(cliSnapshot.windows.length, 3, 'dynamically groups N distinct model pools instead of flattening to 2 rows')
-  assert.deepEqual(cliSnapshot.windows.map(w => w.label), ['Gemini 4 / Pro', 'Gemini 2.5 Flash', 'Claude / GPT'])
-  assert.equal(cliSnapshot.windows[0].usedPercent, 40)
-  assert.equal(cliSnapshot.windows[0].modelCount, 2)
-  assert.equal(cliSnapshot.windows[1].usedPercent, 8)
-  assert.equal(cliSnapshot.windows[2].usedPercent, 25)
+  const cliUnconfirmed = cliSnapshot.windows.filter(w => w.windowType === 'current_unconfirmed')
+  assert.equal(cliUnconfirmed.length, 2, 'Gemini quotaInfo without cycle fields dynamically groups into current_unconfirmed')
+  assert.deepEqual(cliUnconfirmed.map(w => w.label), ['Gemini 4 / Pro', 'Gemini 2.5 Flash'])
+  assert.equal(cliUnconfirmed[0].usedPercent, 40)
+  assert.equal(cliUnconfirmed[0].modelCount, 2)
+  assert.equal(cliUnconfirmed[1].usedPercent, 8)
+  const cliFive = cliSnapshot.windows.filter(w => w.windowType === 'five_hour')
+  assert.equal(cliFive[0].label, 'Gemini')
+  assert.equal(cliFive[0].unavailable, true)
+  assert.equal(cliFive[1].label, 'Claude / GPT')
+  assert.equal(cliFive[1].usedPercent, 25)
 })
 
 test('parseCashBalancePayload handles DeepSeek CNY balance and MindCraft unlimited negative points', () => {
@@ -463,11 +474,12 @@ test('ComposerQuotaPopover compiles cleanly and renders usedPercent, subscriptio
   assert.match(agyText, /Gemini 2\.5 Flash/)
   assert.match(agyText, /Claude \/ GPT/)
   assert.match(agyText, /2 模型共享/)
+  assert.match(agyText, /当前额度（周期未确认）/)
   assert.match(agyText, /已用 11\.5%/)
   assert.match(agyText, /已用 4%/)
   assert.match(agyText, /已用 82%/)
   assert.match(agyText, /已用 30%/)
-  assert.match(agyText, /上游未返回该组周期数据/)
+  assert.match(agyText, /上游未单独返回/)
   assert.match(agyText, /重置卡 · Banked Resets/)
   assert.match(agyText, /可用/)
   assert.match(agyText, /每周窗口/)
@@ -610,10 +622,12 @@ test('*/antigravity proxy automatically queries official v1internal:* passthroug
   assert.equal(snap.planName, 'Google AI Pro')
   assert.equal(snap.planTier, 'Pro')
   assert.equal(snap.subTierLabel, 'Code Assist: Free / Standard')
-  assert.equal(snap.windows.length, 3, '2 distinct 5h model pools from fetchAvailableModels + 1 weekly pool from retrieveUserQuotaSummary')
-  assert.deepEqual(snap.windows.map(w => `${w.windowType}:${w.label}:${w.usedPercent}`), [
-    'five_hour:Gemini 4 / Pro:30',
-    'five_hour:Claude:15',
+  assert.equal(snap.windows.length, 5, '1 unconfirmed Gemini pool + fixed 5h (Gemini unavailable + Claude/GPT) + fixed weekly (Gemini unavailable + Claude/GPT)')
+  assert.deepEqual(snap.windows.map(w => `${w.windowType}:${w.label}:${w.unavailable ? 'na' : w.usedPercent}`), [
+    'current_unconfirmed:Gemini 4 / Pro:30',
+    'five_hour:Gemini:na',
+    'five_hour:Claude / GPT:15',
+    'weekly_limit:Gemini:na',
     'weekly_limit:Claude / GPT:10',
   ])
   assert.equal(snap.resetCards?.items[0].availableCount, 1)
@@ -724,7 +738,10 @@ test('codingplan_v1 quota queries probe /codingplan_v1/quotas -> /antigravity/qu
   })
   assert.equal(snap1.ok, true)
   assert.equal(snap1.planName, 'Google AI Pro')
-  assert.equal(snap1.windows[0].usedPercent, 18)
+  assert.equal(snap1.windows[0].label, 'Gemini')
+  assert.equal(snap1.windows[0].unavailable, true)
+  assert.equal(snap1.windows[1].label, 'Claude / GPT')
+  assert.equal(snap1.windows[1].usedPercent, 18)
   assert.deepEqual(callsFallbackQuotas, [
     'GET https://api.mindcraft.com.cn/codingplan_v1/quotas',
     'GET https://api.mindcraft.com.cn/antigravity/quotas',
@@ -995,7 +1012,7 @@ test('channelQuota removes 12-model truncation and caps safely at MAX_QUOTA_WIND
   }, { adapter: 'mindcraft-internal-antigravity', channelName: 'mindcraft' })
 
   assert.equal(snap.ok, true)
-  assert.equal(snap.windows.length, 1)
+  assert.equal(snap.windows[0].windowType, 'current_unconfirmed')
   assert.equal(snap.windows[0].modelCount, 16)
   assert.equal(snap.windows[0].models.length, 16, 'models list with >12 items must not be truncated at 12')
   assert.equal(snap.windows[0].models[0], 'Gemini 4 Carbon', 'newest flagship Gemini 4 model sorts first')
@@ -1171,5 +1188,287 @@ test('ComposerQuotaPopover removes native truncated title on model badge and pro
   assert.match(textOf(html), /3 模型共享/)
   assert.match(textOf(html), /6 模型共享/)
 })
+
+test('Antigravity quota contract: unconfirmed Gemini current quota, window:unknown, native quotaInfo, forward-compatible explicit Gemini bucket_id, fixed family order, local timezone resets, and 100% locale symmetry', async () => {
+  const pad2 = n => String(n).padStart(2, '0')
+  const formatExpectedLocalShortDate = (iso) => {
+    const d = new Date(iso)
+    return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  }
+
+  // 1) Current gateway shape: Gemini has window: '5h' without bucket_id + reset_at 5 days later; Claude / GPT has 3p-5h & 3p-weekly
+  const fiveDaysLaterIso = new Date(Date.now() + 5 * 24 * 3600 * 1000 + 2 * 3600 * 1000).toISOString()
+  const twoHoursLaterSameOrNextDay = new Date(Date.now() + 2 * 3600 * 1000).toISOString()
+  const sevenDaysLaterIso = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString()
+
+  const currentGatewaySnap = parseCloudCodeQuotaPayload({
+    items: [{
+      provider: 'antigravity',
+      plan_type: 'g1-ultra-tier',
+      plan_label: 'Google AI Ultra',
+      quotas: [
+        {
+          family: 'gemini',
+          label: 'Gemini 模型',
+          window: '5h',
+          remaining_fraction: 0.988,
+          reset_at: fiveDaysLaterIso,
+          models: ['gemini-4-carbon', 'gemini-4-neon', 'Gemini 3 Flash'],
+          model_count: 3,
+        },
+        {
+          family: 'partner',
+          bucket_id: '3p-5h',
+          label: 'Claude / GPT',
+          window: '5h',
+          remaining_fraction: 0.84,
+          reset_at: twoHoursLaterSameOrNextDay,
+          models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b'],
+          model_count: 3,
+        },
+      ],
+      weekly_quotas: [
+        {
+          family: 'partner',
+          bucket_id: '3p-weekly',
+          label: 'Claude / GPT',
+          window: 'weekly',
+          remaining_fraction: 0.72,
+          reset_at: sevenDaysLaterIso,
+        },
+      ],
+    }],
+  }, { adapter: 'mindcraft-internal-antigravity', channelName: 'MindCraft AGY' })
+
+  assert.equal(currentGatewaySnap.ok, true)
+  assert.equal(currentGatewaySnap.windows.length, 5)
+
+  const [unconfirmedGem, fiveGem, fivePartner, weekGem, weekPartner] = currentGatewaySnap.windows
+  assert.equal(unconfirmedGem.windowType, 'current_unconfirmed')
+  assert.equal(unconfirmedGem.family, 'gemini')
+  assert.equal(unconfirmedGem.usedPercent, 1.2)
+  assert.equal(unconfirmedGem.remainingPercent, 98.8)
+  assert.equal(unconfirmedGem.unavailable, false)
+  assert.equal(unconfirmedGem.resetsAt, fiveDaysLaterIso)
+  assert.deepEqual(unconfirmedGem.models, ['Gemini 4 Carbon', 'Gemini 4 Neon', 'Gemini 3 Flash'])
+  assert.equal(unconfirmedGem.modelCount, 3)
+
+  assert.equal(fiveGem.windowType, 'five_hour')
+  assert.equal(fiveGem.family, 'gemini')
+  assert.equal(fiveGem.label, 'Gemini')
+  assert.equal(fiveGem.unavailable, true)
+  assert.equal(fiveGem.usedPercent, null, 'must never fake 0% or duplicate current_unconfirmed into 5h')
+  assert.equal(fiveGem.resetsAt, null)
+
+  assert.equal(fivePartner.windowType, 'five_hour')
+  assert.equal(fivePartner.family, 'partner')
+  assert.equal(fivePartner.bucketId, '3p-5h')
+  assert.equal(fivePartner.label, 'Claude / GPT')
+  assert.equal(fivePartner.usedPercent, 16)
+  assert.equal(fivePartner.unavailable, false)
+
+  assert.equal(weekGem.windowType, 'weekly_limit')
+  assert.equal(weekGem.family, 'gemini')
+  assert.equal(weekGem.label, 'Gemini')
+  assert.equal(weekGem.unavailable, true)
+  assert.equal(weekGem.usedPercent, null, 'must never fake 0% or duplicate current_unconfirmed into weekly')
+
+  assert.equal(weekPartner.windowType, 'weekly_limit')
+  assert.equal(weekPartner.family, 'partner')
+  assert.equal(weekPartner.bucketId, '3p-weekly')
+  assert.equal(weekPartner.label, 'Claude / GPT')
+  assert.equal(weekPartner.usedPercent, 28)
+  assert.equal(weekPartner.unavailable, false)
+
+  // 2) Future gateway shape: window: 'unknown' & unified quotas[] / window_quotas[] mixing unknown + 5h + weekly
+  const unknownWindowSnap = parseCloudCodeQuotaPayload({
+    items: [{
+      provider: 'antigravity',
+      plan_type: 'g1-ultra-tier',
+      window_quotas: [
+        { family: 'partner', bucket_id: '3p-weekly', label: 'Claude / GPT', window: 'weekly', remaining_fraction: 0.65, reset_at: sevenDaysLaterIso },
+        { family: 'partner', bucket_id: '3p-5h', label: 'Claude / GPT', window: '5h', remaining_fraction: 0.8, reset_at: twoHoursLaterSameOrNextDay },
+        { family: 'gemini', window: 'unknown', remaining_fraction: 0.988, reset_at: fiveDaysLaterIso, models: ['gemini-4-carbon'] },
+      ],
+    }],
+  }, { adapter: 'mindcraft-internal-antigravity' })
+
+  assert.deepEqual(
+    unknownWindowSnap.windows.map(w => `${w.windowType}:${w.family}:${w.unavailable ? 'na' : w.usedPercent}`),
+    [
+      'current_unconfirmed:gemini:1.2',
+      'five_hour:gemini:na',
+      'five_hour:partner:20',
+      'weekly_limit:gemini:na',
+      'weekly_limit:partner:35',
+    ],
+  )
+
+  // 3) Native Google fetchAvailableModels quotaInfo only (remainingFraction + resetTime, no cycle field)
+  const nativeQuotaInfoOnlySnap = parseCloudCodeQuotaPayload({
+    paidTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' },
+    models: {
+      'gemini-4-carbon': {
+        displayName: 'Gemini 4 Carbon',
+        quotaInfo: { remainingFraction: 0.988, resetTime: fiveDaysLaterIso },
+      },
+      'gemini-3-flash': {
+        displayName: 'Gemini 3 Flash',
+        quotaInfo: { remainingFraction: 0.988, resetTime: fiveDaysLaterIso },
+      },
+    },
+  }, { adapter: 'antigravity-account' })
+
+  assert.equal(nativeQuotaInfoOnlySnap.ok, true)
+  const nativeUnconfirmed = nativeQuotaInfoOnlySnap.windows.filter(w => w.windowType === 'current_unconfirmed')
+  assert.equal(nativeUnconfirmed.length, 1)
+  assert.equal(nativeUnconfirmed[0].usedPercent, 1.2)
+  assert.equal(nativeUnconfirmed[0].resetsAt, fiveDaysLaterIso)
+  const nativeFive = nativeQuotaInfoOnlySnap.windows.filter(w => w.windowType === 'five_hour')
+  const nativeWeekly = nativeQuotaInfoOnlySnap.windows.filter(w => w.windowType === 'weekly_limit')
+  assert.equal(nativeFive[0].label, 'Gemini')
+  assert.equal(nativeFive[0].unavailable, true)
+  assert.equal(nativeWeekly[0].label, 'Gemini')
+  assert.equal(nativeWeekly[0].unavailable, true)
+
+  // 4) Forward compatibility: future Gemini with explicit cycle bucket_id ('gemini-5h' & 'gemini-weekly')
+  const futureExplicitGeminiSnap = parseCloudCodeQuotaPayload({
+    items: [{
+      provider: 'antigravity',
+      plan_type: 'g1-ultra-tier',
+      quotas: [
+        { family: 'partner', bucket_id: '3p-5h', label: 'Claude / GPT', window: '5h', remaining_fraction: 0.75, reset_at: twoHoursLaterSameOrNextDay },
+        { family: 'gemini', bucket_id: 'gemini-5h', label: 'Gemini', window: '5h', remaining_fraction: 0.91, reset_at: twoHoursLaterSameOrNextDay, models: ['gemini-4-carbon', 'gemini-3-flash'] },
+      ],
+      weekly_quotas: [
+        { family: 'partner', bucket_id: '3p-weekly', label: 'Claude / GPT', window: 'weekly', remaining_fraction: 0.6, reset_at: sevenDaysLaterIso },
+        { family: 'gemini', bucket_id: 'gemini-weekly', label: 'Gemini', window: 'weekly', remaining_fraction: 0.85, reset_at: sevenDaysLaterIso },
+      ],
+    }],
+  }, { adapter: 'mindcraft-internal-antigravity' })
+
+  assert.equal(
+    futureExplicitGeminiSnap.windows.some(w => w.windowType === 'current_unconfirmed'),
+    false,
+    'no unconfirmed item when Gemini reports explicit 5h & weekly bucket_ids',
+  )
+  assert.deepEqual(
+    futureExplicitGeminiSnap.windows.map(w => `${w.windowType}:${w.family}:${w.usedPercent}`),
+    [
+      'five_hour:gemini:9',
+      'five_hour:partner:25',
+      'weekly_limit:gemini:15',
+      'weekly_limit:partner:40',
+    ],
+    'Gemini always sorts #1 and Claude / GPT #2 in both 5h and weekly sections even when upstream sends partner first',
+  )
+
+  // 5) ComposerQuotaPopover SSR verification (zh & en): 3-section order, Gemini #1 / Claude-GPT #2, unavailable placeholder, local timezone date
+  const rel = 'packages/agent/src/components/agentCommon/components/ComposerQuotaPopover.vue'
+  const locales = loadLocales()
+  const zhLoaded = loadSfc(rel, 'quota-popover-agy-contract-zh', {
+    'vue-i18n': { useI18n: () => ({ t: translateWith(locales, 'zh') }) },
+  })
+  const enLoaded = loadSfc(rel, 'quota-popover-agy-contract-en', {
+    'vue-i18n': { useI18n: () => ({ t: translateWith(locales, 'en') }) },
+  })
+
+  const zhHtml = await renderComponent(zhLoaded.component, {
+    visible: true,
+    loading: false,
+    snapshot: currentGatewaySnap,
+  }, { locales, lang: 'zh' })
+  const zhText = textOf(zhHtml)
+
+  // Section order: current_unconfirmed -> 5h -> weekly
+  const idxUnconfirmed = zhHtml.indexOf('data-section-key="current_unconfirmed"')
+  const idx5h = zhHtml.indexOf('data-section-key="5h"')
+  const idxWeekly = zhHtml.indexOf('data-section-key="weekly"')
+  assert.ok(idxUnconfirmed > -1 && idx5h > idxUnconfirmed && idxWeekly > idx5h, 'renders 3 sections in strict order: current_unconfirmed -> 5h -> weekly')
+
+  // Within 5h and weekly sections, Gemini appears before Claude / GPT
+  const section5hHtml = zhHtml.slice(idx5h, idxWeekly)
+  const sectionWeeklyHtml = zhHtml.slice(idxWeekly)
+  assert.ok(section5hHtml.indexOf('Gemini') < section5hHtml.indexOf('Claude / GPT'), '5h section renders Gemini #1 and Claude / GPT #2')
+  assert.ok(sectionWeeklyHtml.indexOf('Gemini') < sectionWeeklyHtml.indexOf('Claude / GPT'), 'weekly section renders Gemini #1 and Claude / GPT #2')
+
+  // Unavailable placeholders show "上游未单独返回" & "—", never "已用 0%", and draw no progress bar
+  assert.match(zhText, /当前额度（周期未确认）/)
+  assert.match(zhText, /已用 1\.2%/)
+  assert.match(zhText, /3 模型共享/)
+  assert.match(zhText, /上游未单独返回/)
+  assert.doesNotMatch(zhText, /已用 0%/)
+
+  // 5-day-later reset time formats strictly in local timezone with MM-DD HH:mm
+  const expectedLocalFiveDays = formatExpectedLocalShortDate(fiveDaysLaterIso)
+  assert.ok(
+    zhText.includes(`重置：${expectedLocalFiveDays}`),
+    `expected local timezone reset "重置：${expectedLocalFiveDays}" in "${zhText}"`,
+  )
+
+  // Cross-midnight within 24h reset time also includes MM-DD HH:mm so tomorrow's clock is never mistaken for today
+  const nowDate = new Date()
+  const tomorrowMorningLocal = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate() + 1,
+    0,
+    15,
+    0,
+    0,
+  )
+  if (tomorrowMorningLocal.getTime() - nowDate.getTime() <= 24 * 3600 * 1000) {
+    const crossMidnightSnap = parseCloudCodeQuotaPayload({
+      items: [{
+        provider: 'antigravity',
+        quotas: [{
+          family: 'gemini',
+          window: 'unknown',
+          remaining_fraction: 0.5,
+          reset_at: tomorrowMorningLocal.toISOString(),
+        }],
+      }],
+    })
+    const crossHtml = await renderComponent(zhLoaded.component, {
+      visible: true,
+      loading: false,
+      snapshot: crossMidnightSnap,
+    }, { locales, lang: 'zh' })
+    assert.ok(
+      textOf(crossHtml).includes(formatExpectedLocalShortDate(tomorrowMorningLocal.toISOString())),
+      'cross-midnight <24h reset time includes local MM-DD HH:mm',
+    )
+  }
+
+  // English SSR check
+  const enHtml = await renderComponent(enLoaded.component, {
+    visible: true,
+    loading: false,
+    snapshot: currentGatewaySnap,
+  }, { locales, lang: 'en' })
+  const enText = textOf(enHtml)
+  assert.match(enText, /Current Quota \(Cycle Unconfirmed\)/)
+  assert.match(enText, /Not separately reported upstream/)
+  assert.ok(enText.includes(`Resets: ${expectedLocalFiveDays}`))
+
+  // 6) Full recursive key parity between zh-CN.json and en.json
+  const zhJson = JSON.parse(read('src/locales/zh-CN.json'))
+  const enJson = JSON.parse(read('src/locales/en.json'))
+  const collectRecursiveKeys = (obj, prefix = '') => {
+    const keys = []
+    for (const key of Object.keys(obj).sort()) {
+      const path = prefix ? `${prefix}.${key}` : key
+      const val = obj[key]
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        keys.push(...collectRecursiveKeys(val, path))
+      } else {
+        keys.push(path)
+      }
+    }
+    return keys
+  }
+  assert.deepEqual(collectRecursiveKeys(zhJson), collectRecursiveKeys(enJson), 'zh-CN.json and en.json must maintain 100% recursive key parity')
+})
+
 
 

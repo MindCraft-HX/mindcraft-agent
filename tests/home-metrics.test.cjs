@@ -4,6 +4,8 @@ const {
   __test__,
   getTodayStats,
   getTokenTrend,
+  getRecentProject,
+  invalidateRecentProjectCache,
 } = require('../packages/agent/electron/homeMetrics.js')
 
 function line(value) {
@@ -420,6 +422,353 @@ async function runCodebuddyHomeStatsScanPathTest() {
   }
 }
 
+async function runRecentProjectFourProvidersAndEmptyFilterTest() {
+  const fs = require('fs')
+  const os = require('os')
+  const path = require('path')
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-home-recent-'))
+  const home = path.join(tmpRoot, 'home')
+  const userData = path.join(tmpRoot, 'userData')
+  fs.mkdirSync(home, { recursive: true })
+  fs.mkdirSync(userData, { recursive: true })
+
+  const realHomedir = os.homedir
+  const electronId = require.resolve('electron')
+  const prevElectronCache = require.cache[electronId]
+  os.homedir = () => home
+  require.cache[electronId] = {
+    id: electronId,
+    filename: electronId,
+    loaded: true,
+    exports: { app: { getPath: (name) => (name === 'userData' ? userData : tmpRoot) } },
+  }
+
+  try {
+    invalidateRecentProjectCache()
+    const baseTs = Date.parse('2026-12-23T08:00:00.000Z')
+
+    // 1. Claude Code
+    fs.writeFileSync(path.join(userData, 'claude-panel-state.json'), JSON.stringify({
+      projects: [{
+        id: 'proj-1',
+        name: '新项目',
+        cwd: 'D:\\workspace\\claude-service',
+        chats: [
+          {
+            id: 'chat-cc-1',
+            name: '重构鉴权中间件',
+            cliSessionId: 'cc-uuid-1',
+            updatedAt: baseTs + 1000,
+            messages: [],
+          },
+          // 空占位新建会话（时间戳最新，但既无 cliSessionId / filePath，也无消息）：必须被过滤
+          {
+            id: 'chat-cc-empty',
+            name: '新对话',
+            sessionId: 'session-chat-cc-empty-999',
+            createdAt: baseTs + 999000,
+            messages: [],
+          },
+        ],
+      }],
+    }))
+
+    // 2. GPT Codex
+    const { getCodexPanelStatePaths } = require('../packages/agent/electron/codexPanelStatePaths')
+    const codexStatePath = getCodexPanelStatePaths({ userDataDir: userData }).primary
+    fs.mkdirSync(path.dirname(codexStatePath), { recursive: true })
+    fs.writeFileSync(codexStatePath, JSON.stringify({
+      projects: [{
+        id: 'proj-1',
+        name: '新项目',
+        cwd: 'D:\\workspace\\codex-engine',
+        chats: [{
+          id: 'chat-cdx-1',
+          name: '优化流式差分',
+          cliSessionId: 'cdx-uuid-1',
+          updatedAt: baseTs + 2000,
+          messages: [],
+        }],
+      }],
+    }))
+
+    // 3. WorkBuddy
+    const wbStatePath = path.join(userData, 'codebuddy', 'panel-state.json')
+    fs.mkdirSync(path.dirname(wbStatePath), { recursive: true })
+    fs.writeFileSync(wbStatePath, JSON.stringify({
+      projects: [{
+        id: 'proj-1',
+        name: '新项目',
+        cwd: 'D:\\workspace\\workbuddy-app',
+        chats: [
+          {
+            id: 'chat-wb-1',
+            name: '接入额度查询',
+            cliSessionId: 'wb-uuid-1',
+            updatedAt: baseTs + 3000,
+            messages: [],
+          },
+          {
+            id: 'chat-wb-empty',
+            name: 'New Chat',
+            sessionId: 'codebuddy-session-empty',
+            createdAt: baseTs + 888000,
+            messages: [],
+          },
+        ],
+      }],
+    }))
+
+    // 4. Antigravity
+    const agyStatePath = path.join(userData, 'antigravity', 'panel-state.json')
+    fs.mkdirSync(path.dirname(agyStatePath), { recursive: true })
+    fs.writeFileSync(agyStatePath, JSON.stringify({
+      projects: [{
+        id: 'proj-1',
+        name: '新项目',
+        cwd: 'D:\\workspace\\antigravity-core\\',
+        chats: [
+          {
+            id: 'chat-agy-1',
+            name: '修复左侧栏会话容量显示',
+            cliSessionId: 'agy-uuid-1',
+            updatedAt: baseTs + 4000,
+            messages: [],
+          },
+          {
+            id: 'chat-agy-empty',
+            name: '新对话',
+            sessionId: 'antigravity-session-chat-1',
+            createdAt: baseTs + 777000,
+            messages: [],
+            inputHistory: [],
+          },
+        ],
+      }],
+    }))
+
+    const recent = getRecentProject()
+    assert.equal(recent.hasRecent, true)
+    assert.equal(recent.projects.length, 4, '4 家真实会话均应聚合且 3 个空壳新对话全部被过滤')
+    assert.deepStrictEqual(
+      recent.projects.map(item => ({
+        agentType: item.agentType,
+        agentName: item.agentName,
+        projectName: item.projectName,
+        chatName: item.chatName,
+        projectId: item.projectId,
+        chatId: item.chatId,
+        sessionId: item.sessionId,
+      })),
+      [
+        {
+          agentType: 'antigravity',
+          agentName: 'Antigravity',
+          projectName: 'antigravity-core',
+          chatName: '修复左侧栏会话容量显示',
+          projectId: 'proj-1',
+          chatId: 'chat-agy-1',
+          sessionId: 'agy-uuid-1',
+        },
+        {
+          agentType: 'codeBuddy',
+          agentName: 'WorkBuddy',
+          projectName: 'workbuddy-app',
+          chatName: '接入额度查询',
+          projectId: 'proj-1',
+          chatId: 'chat-wb-1',
+          sessionId: 'wb-uuid-1',
+        },
+        {
+          agentType: 'codex',
+          agentName: 'GPT Codex',
+          projectName: 'codex-engine',
+          chatName: '优化流式差分',
+          projectId: 'proj-1',
+          chatId: 'chat-cdx-1',
+          sessionId: 'cdx-uuid-1',
+        },
+        {
+          agentType: 'claudeCode',
+          agentName: 'Claude Code',
+          projectName: 'claude-service',
+          chatName: '重构鉴权中间件',
+          projectId: 'proj-1',
+          chatId: 'chat-cc-1',
+          sessionId: 'cc-uuid-1',
+        },
+      ],
+    )
+    // 四家配色必须彼此区分
+    const colors = new Set(recent.projects.map(item => item.agentColor))
+    assert.equal(colors.size, 4, '四家智能体徽标配色应清晰区分')
+  } finally {
+    os.homedir = realHomedir
+    if (prevElectronCache) require.cache[electronId] = prevElectronCache
+    else delete require.cache[electronId]
+    invalidateRecentProjectCache()
+    fs.rmSync(tmpRoot, { recursive: true, force: true })
+  }
+}
+
+async function runSimpleChatAndSideAskHomeStatsTest() {
+  const fs = require('fs')
+  const os = require('os')
+  const path = require('path')
+  const jsonlScan = require('../packages/agent/electron/shared/jsonlScan')
+  const { writeMessages } = require('../packages/agent/electron/chat/chatMessageFiles')
+
+  const dayStart = new Date()
+  dayStart.setHours(0, 0, 0, 0)
+  if (dayStart.getTime() + 24 * 3600000 - Date.now() < 3 * 60000) {
+    console.log('home metrics: simple-chat stats test skipped (too close to midnight)')
+    return
+  }
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mindcraft-home-simple-chat-'))
+  const realHomedir = os.homedir
+  os.homedir = () => home
+  const userData = path.join(home, '.mindcraft-agent', 'userData')
+
+  try {
+    const todayTs = dayStart.getTime() + 2 * 3600000
+    const yesterdayTs = dayStart.getTime() - 12 * 3600000
+
+    // 线程 1：跨昨天与今天的多轮轻量对话（_turnTokens.inputTokens 已含 cacheCreationTokens，严禁二次叠加）
+    writeMessages(userData, 'thread-direct-1', [
+      { role: 'user', content: [{ type: 'text', text: '昨天的提问' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '昨天的回答' }],
+        _turnTokens: {
+          inputTokens: 500,
+          outputTokens: 120,
+          cacheReadTokens: 200,
+          cacheCreationTokens: 80,
+          durationMs: 1200,
+          completedAt: yesterdayTs,
+        },
+      },
+      { role: 'user', content: [{ type: 'text', text: '今天的追问' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '今天的回答' }],
+        _turnTokens: {
+          inputTokens: 1500,
+          outputTokens: 300,
+          cacheReadTokens: 900,
+          cacheCreationTokens: 250,
+          durationMs: 1800,
+          completedAt: todayTs,
+        },
+      },
+    ])
+
+    // 线程 2：项目「单独问」(Side Ask) 会话，同样落在 simple-chat/threads/<id>/messages.jsonl
+    writeMessages(userData, 'thread-sideask-1', [
+      { role: 'user', content: [{ type: 'text', text: '单独问一下这段正则' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '解释如下' }],
+        _turnTokens: {
+          inputTokens: 400,
+          outputTokens: 90,
+          cacheReadTokens: 100,
+          cacheCreationTokens: 0,
+          durationMs: 900,
+          completedAt: todayTs + 60000,
+        },
+      },
+    ])
+
+    __test__.resetDateScanStateForTest()
+    const today = await getTodayStats()
+    // 4 家 CLI provider 独立字段保持全 0 不受污染
+    assert.equal(today.claude.inputTokens, 0)
+    assert.equal(today.codex.inputTokens, 0)
+    assert.equal(today.antigravity.inputTokens, 0)
+    assert.equal(today.codebuddy.inputTokens, 0)
+    // combined 精确计入今天的两条直连回复（1500 + 400 = 1900，不重复加 250 cacheCreation；昨天的 500 不串入今天）
+    assert.deepStrictEqual(today.combined, {
+      inputTokens: 1900,
+      outputTokens: 390,
+      cacheReadTokens: 1000,
+      cacheCreationTokens: 250,
+      costUsd: 0,
+    })
+
+    const trend = await getTokenTrend(7)
+    assert.equal(trend.length, 7)
+    const yesterdayRow = trend[trend.length - 2]
+    const todayRow = trend[trend.length - 1]
+    assert.deepStrictEqual(
+      { totalInput: yesterdayRow.totalInput, totalOutput: yesterdayRow.totalOutput, totalCache: yesterdayRow.totalCache },
+      { totalInput: 500, totalOutput: 120, totalCache: 200 },
+    )
+    assert.deepStrictEqual(
+      { totalInput: todayRow.totalInput, totalOutput: todayRow.totalOutput, totalCache: todayRow.totalCache },
+      { totalInput: 1900, totalOutput: 390, totalCache: 1000 },
+    )
+    // 趋势行不注入未登记的私有字段，确保既有 deepEqual 契约稳定
+    assert.equal('_simpleChatInput' in todayRow, false)
+
+    // 缓存命中校验：(size, mtimeMs) 未变化时零磁盘字节读取
+    jsonlScan.takeReadBytesForTest()
+    const cachedToday = await getTodayStats()
+    assert.deepStrictEqual(cachedToday.combined, today.combined)
+    assert.equal(jsonlScan.takeReadBytesForTest(), 0, '未变更的 simple-chat JSONL 命中缓存时不得重读磁盘')
+
+    // 模拟「重新生成」(writeMessages 整文件原子覆盖写)：旧的 90 output 被替换为 210 output，不重复累加旧轮次
+    const sideAskFile = path.join(userData, 'simple-chat', 'threads', 'thread-sideask-1', 'messages.jsonl')
+    writeMessages(userData, 'thread-sideask-1', [
+      { role: 'user', content: [{ type: 'text', text: '单独问一下这段正则' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '重新生成后的更详细解释……' }],
+        _turnTokens: {
+          inputTokens: 420,
+          outputTokens: 210,
+          cacheReadTokens: 110,
+          cacheCreationTokens: 0,
+          durationMs: 1100,
+          completedAt: todayTs + 120000,
+        },
+      },
+    ])
+    const futureSec = (Date.now() + 2000) / 1000
+    fs.utimesSync(sideAskFile, futureSec, futureSec)
+
+    const updatedToday = await getTodayStats()
+    assert.deepStrictEqual(updatedToday.combined, {
+      inputTokens: 1920,
+      outputTokens: 510,
+      cacheReadTokens: 1010,
+      cacheCreationTokens: 250,
+      costUsd: 0,
+    })
+    // getTodayStats 发现当日 combined 变化后自动失效 _trendCache，紧随的 getTokenTrend 立即拿到最新趋势
+    const updatedTrend = await getTokenTrend(7)
+    assert.equal(updatedTrend[updatedTrend.length - 1].totalOutput, 510)
+  } finally {
+    os.homedir = realHomedir
+    __test__.resetDateScanStateForTest()
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+}
+
+function runAntigravityUsageCandidateRangeBoundedTest() {
+  const { getProvider } = require('../packages/agent/electron/providers')
+  const agy = getProvider('antigravity')
+  const isCandidate = agy.homeMetrics.transcript.isUsageCandidate
+  const line1 = JSON.stringify({ type: 'USER_INPUT', content: 'hello' })
+  const line2 = JSON.stringify({ type: 'PLANNER_RESPONSE', usage: { input_tokens: 10, output_tokens: 5 } })
+  const buf = Buffer.from(`${line1}\n${line2}\n`, 'utf8')
+  const line1End = Buffer.byteLength(line1, 'utf8')
+  assert.equal(isCandidate(buf, 0, line1End), false, 'isUsageCandidate 不得越过行尾 e 误匹配后续行的 token 关键字')
+  assert.equal(isCandidate(buf, line1End + 1, buf.length - 1), true)
+}
+
 async function run() {
   runParseClaudeLinesNativeModelTest()
   runParseClaudeLinesThirdPartyModelTest()
@@ -433,6 +782,9 @@ async function run() {
   runParseCodebuddyLinesDateMapSplitsByDayTest()
   runParseCodebuddyLinesAcceptsIsoTimestampTest()
   await runCodebuddyHomeStatsScanPathTest()
+  await runRecentProjectFourProvidersAndEmptyFilterTest()
+  await runSimpleChatAndSideAskHomeStatsTest()
+  runAntigravityUsageCandidateRangeBoundedTest()
   console.log('home metrics tests passed')
 }
 

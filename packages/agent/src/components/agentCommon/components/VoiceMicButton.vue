@@ -199,6 +199,8 @@ const props = defineProps({
   priority: { type: Number, default: 10 },
 })
 
+const emit = defineEmits(['auto-send'])
+
 const { t } = useI18n()
 const rootRef = ref(null)
 
@@ -219,6 +221,7 @@ const controller = props.dictation || useVoiceDictation({
   },
   getScopeKey: () => props.scopeKey,
   onCommitScopeDraft: props.onCommitScopeDraft,
+  onAutoSend: (text) => emit('auto-send', text),
   isDisabled: () => props.disabled,
   isActive: () => props.active,
   priority: props.priority,
@@ -281,9 +284,24 @@ const barScales = computed(() => {
   return [s1, s2, s3]
 })
 
+const isAutoSendActive = computed(() => {
+  const autoSend = controller.autoSendEnabled !== undefined
+    ? Boolean(unref(controller.autoSendEnabled))
+    : true
+  const silenceMs = controller.silenceTimeoutMs !== undefined
+    ? Number(unref(controller.silenceTimeoutMs))
+    : 3500
+  const mode = controller.dictationMode !== undefined
+    ? String(unref(controller.dictationMode))
+    : 'continuous'
+  return autoSend && silenceMs > 0 && mode !== 'ptt'
+})
+
 const buttonTooltip = computed(() => {
   if (isListening.value) {
-    return t('settings.voiceTooltipListening')
+    return isAutoSendActive.value
+      ? t('settings.voiceTooltipListeningAutoSend')
+      : t('settings.voiceTooltipListening')
   }
   if (isInstalling.value) {
     return t('settings.voiceTooltipDownloading', { percent: Math.round(downloadPercent.value) })

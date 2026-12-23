@@ -4,6 +4,7 @@
     <SessionList
       :sessions="sessionList"
       :current-id="currentSessionId"
+      :streaming-ids="streamingSessionIds"
       :collapsed="sidebarCollapsed"
       @create="onNewSession"
       @select="onSwitchSession"
@@ -171,6 +172,7 @@
 
       <!-- Message list -->
       <MessageList
+        :session-id="currentSessionId || ''"
         :messages="currentSession.messages"
         :is-streaming="isStreaming"
         :active-tool-call="activeToolCall"
@@ -267,22 +269,26 @@ const {
   currentSessionId,
   currentSession,
   hasCurrentSession,
+  getSessionRecord,
   loadList,
   createSession,
   switchSession,
-  saveSession,
+  saveSessionById,
   deleteSession,
   renameSession,
   togglePinSession,
-  updateSessionMeta,
-  clearMessages,
-  setSummary,
+  updateSessionMetaById,
+  clearSessionMessages,
+  setSessionSummary,
 } = chatSession
 
 const {
   isStreaming,
   streamError,
   activeToolCall,
+  streamingSessionIds,
+  isSessionStreaming,
+  setSessionError,
   sendMessage,
   regenerateAt,
   editAndResend,
@@ -357,6 +363,7 @@ const promptPopoverOpen = ref(false)
 const promptBtnRef = ref(null)
 const promptPopoverRef = ref(null)
 const promptDraft = ref('')
+let promptEditingSessionId = ''
 
 const hasCustomRoleOrPrompt = computed(() =>
   Boolean((currentSession.presetId && currentSession.presetId !== 'default') || (currentSession.systemPrompt || '').trim()),
@@ -388,16 +395,18 @@ const promptPopoverStyle = computed(() => {
 
 function togglePromptPopover() {
   if (!promptPopoverOpen.value) {
+    promptEditingSessionId = currentSessionId.value || ''
     promptDraft.value = currentSession.systemPrompt || ''
+    promptPopoverOpen.value = true
   } else {
-    commitCustomPrompt()
+    closePromptPopover()
   }
-  promptPopoverOpen.value = !promptPopoverOpen.value
 }
 
 function closePromptPopover() {
   commitCustomPrompt()
   promptPopoverOpen.value = false
+  promptEditingSessionId = ''
 }
 
 function onPromptOutsideClick(e) {
@@ -413,19 +422,27 @@ watch(promptPopoverOpen, (open) => {
 })
 
 async function onSelectPreset(presetId) {
-  await updateSessionMeta({ presetId })
+  const sid = currentSessionId.value
+  if (!sid) return
+  await updateSessionMetaById(sid, { presetId })
 }
 
 async function commitCustomPrompt() {
+  const sid = promptEditingSessionId || currentSessionId.value
+  if (!sid) return
+  const rec = getSessionRecord(sid)
+  if (!rec) return
   const next = promptDraft.value.trim()
-  if (next !== (currentSession.systemPrompt || '')) {
-    await updateSessionMeta({ systemPrompt: next })
+  if (next !== (rec.systemPrompt || '')) {
+    await updateSessionMetaById(sid, { systemPrompt: next })
   }
 }
 
 async function resetRoleAndPrompt() {
+  const sid = promptEditingSessionId || currentSessionId.value
   promptDraft.value = ''
-  await updateSessionMeta({ presetId: 'default', systemPrompt: '' })
+  if (!sid) return
+  await updateSessionMetaById(sid, { presetId: 'default', systemPrompt: '' })
 }
 
 // ── Project Source Pill & Side-Ask Linkage ──
@@ -436,6 +453,7 @@ const handledSideAskIds = new Set()
 let initialBootPromise = null
 let activeSideAskPromise = null
 let activeSideAskThreadId = ''
+let bootTargetClaimed = false
 
 async function fetchLatestChannels({ force = false } = {}) {
   if (force && typeof inputRef.value?.reloadChannels === 'function') {
@@ -520,55 +538,68 @@ async function handleIncomingSideAsk(req) {
     if (first) handledSideAskIds.delete(first)
   }
 
+  bootTargetClaimed = true
+
   const targetId = String(req.threadId || '').trim()
+  const prevTask = activeSideAskPromise
   const runTask = (async () => {
+    if (prevTask) {
+      try { await prevTask } catch (_) {}
+    }
     if (initialBootPromise) {
       try { await initialBootPromise } catch (_) {}
     }
 
-    if (isStreaming.value) stopStreaming()
-
     const channels = await fetchLatestChannels({ force: true })
 
     let reused = false
+    let resolvedThreadId = ''
     if (!req.isNewThread && targetId) {
-      if (currentSessionId.value === targetId) {
+      if (currentSessionId.value === targetId && getSessionRecord(targetId)) {
         reused = true
+        resolvedThreadId = targetId
       } else {
         await switchSession(targetId)
-        reused = currentSessionId.value === targetId
+        reused = currentSessionId.value === targetId && Boolean(getSessionRecord(targetId))
+        if (reused) resolvedThreadId = targetId
       }
     }
 
+    // Only stop streaming on this specific linked thread when appending a follow-up to the same streaming thread
+    if (reused && resolvedThreadId && isSessionStreaming(resolvedThreadId)) {
+      await stopStreaming(resolvedThreadId)
+    }
+
+    const reusedSess = reused ? getSessionRecord(resolvedThreadId) : null
     const chosen = resolveSideAskChannel(channels, {
       preferredProviderId: req.preferredProviderId,
       preferredProvider: req.preferredProvider,
       preferredModel: req.preferredModel,
-      currentProviderId: reused ? currentSession.providerId : '',
-      currentProvider: reused ? currentSession.provider : '',
-      currentModel: reused ? currentSession.model : '',
+      currentProviderId: reusedSess ? reusedSess.providerId : '',
+      currentProvider: reusedSess ? reusedSess.provider : '',
+      currentModel: reusedSess ? reusedSess.model : '',
     })
 
-    if (reused) {
+    if (reused && reusedSess) {
       // Refresh latest project context snapshot & source metadata on continuation
       const patch = {
-        sourceMeta: req.sourceMeta || currentSession.sourceMeta,
-        contextSnapshot: req.contextSnapshot || currentSession.contextSnapshot,
+        sourceMeta: req.sourceMeta || reusedSess.sourceMeta,
+        contextSnapshot: req.contextSnapshot || reusedSess.contextSnapshot,
       }
       const currentChannelValid = Boolean(
-        currentSession.providerId && channels.some(c => c.id === currentSession.providerId),
+        reusedSess.providerId && channels.some(c => c.id === reusedSess.providerId),
       )
       if (!currentChannelValid && chosen.providerId) {
         patch.providerId = chosen.providerId
         patch.provider = chosen.provider
-        patch.model = chosen.model || currentSession.model
-      } else if (!currentSession.model && chosen.model) {
+        patch.model = chosen.model || reusedSess.model
+      } else if (!reusedSess.model && chosen.model) {
         patch.model = chosen.model
       }
-      await updateSessionMeta(patch)
+      await updateSessionMetaById(resolvedThreadId, patch)
     } else {
       const titleSeed = (req.question || req.quote || req.sourceMeta?.sessionTitle || '').slice(0, 28)
-      await createSession({
+      resolvedThreadId = await createSession({
         id: targetId || undefined,
         title: titleSeed,
         provider: chosen.provider,
@@ -587,8 +618,13 @@ async function handleIncomingSideAsk(req) {
       finalText = question ? `${quotedBlock}\n\n${question}` : quotedBlock
     }
     const images = Array.isArray(req.images) ? req.images : []
-    if (finalText || images.length > 0) {
-      await sendMessage(finalText, images, [])
+    if ((finalText || images.length > 0) && resolvedThreadId) {
+      await new Promise((resolve) => {
+        void sendMessage(finalText, images, [], {
+          sessionId: resolvedThreadId,
+          onUserMessageReady: resolve,
+        })
+      })
     }
   })()
 
@@ -607,6 +643,7 @@ async function handleIncomingSideAsk(req) {
 function onSideAskWindowEvent(event) {
   const detail = event?.detail
   if (!detail?.requestId) return
+  bootTargetClaimed = true
   const consumed = consumePendingSideAsk(detail.threadId) || detail
   void handleIncomingSideAsk(consumed)
 }
@@ -615,6 +652,7 @@ function onSideAskWindowEvent(event) {
 const route = useRoute()
 
 function routeTargetSessionId() {
+  if (route?.path !== '/main/chat') return ''
   const id = route.query?.sessionId
   return typeof id === 'string' && id ? id : ''
 }
@@ -629,29 +667,37 @@ onMounted(async () => {
     await handleIncomingSideAsk(pendingSideAsk)
     return
   }
-  // If workbenchAdapter.activateSession or SIDE_ASK_EVENT already started handling a session during loadList(), do not clobber it
+  // If workbenchAdapter.activateSession, SIDE_ASK_EVENT, or manual action already claimed target during loadList(), do not clobber it
   if (activeSideAskPromise) {
     await activeSideAskPromise
     return
   }
-  if (hasCurrentSession.value) {
+  if (bootTargetClaimed || hasCurrentSession.value) {
     return
   }
   const queryId = routeTargetSessionId()
   if (queryId) {
+    bootTargetClaimed = true
     await switchSession(queryId)
     return
   }
   const targetId = localStorage.getItem('mindcraft_agent_chat_target_session')
   if (targetId) {
     localStorage.removeItem('mindcraft_agent_chat_target_session')
+    bootTargetClaimed = true
     await switchSession(targetId)
+    return
+  }
+  if (bootTargetClaimed || activeSideAskPromise || hasCurrentSession.value) {
     return
   }
   if (sessionList.value.length > 0) {
     await switchSession(sessionList.value[0].id)
   } else {
     const channels = await fetchLatestChannels({ force: false })
+    if (bootTargetClaimed || activeSideAskPromise || hasCurrentSession.value) {
+      return
+    }
     const initial = resolveSideAskChannel(channels, {})
     await createSession({
       provider: initial.provider || 'claude',
@@ -676,13 +722,17 @@ watch(routeTargetSessionId, async (id) => {
   }
 })
 
-watch(() => currentSessionId.value, (id) => {
+watch(() => currentSessionId.value, (id, prevId) => {
+  if (id !== prevId) {
+    if (promptPopoverOpen.value) closePromptPopover()
+    if (sourcePopoverOpen.value) sourcePopoverOpen.value = false
+  }
   if (id) localStorage.setItem('mindcraft_agent_last_chat_session', id)
 })
 
 // ── Session actions ──
 async function onNewSession() {
-  try { await saveSession() } catch (_) {}
+  bootTargetClaimed = true
   await createSession({
     provider: currentSession.provider || 'claude',
     providerId: currentSession.providerId || '',
@@ -691,7 +741,7 @@ async function onNewSession() {
 }
 
 async function onSwitchSession(id) {
-  if (isStreaming.value) stopStreaming()
+  bootTargetClaimed = true
   await switchSession(id)
 }
 
@@ -705,14 +755,22 @@ async function onRequestDeleteSession(id) {
   })
   if (!confirmed) return
 
+  if (isSessionStreaming(id)) {
+    await stopStreaming(id)
+  }
   inputRef.value?.releaseSessionAttachments?.(id)
+
+  const deletedRec = getSessionRecord(id) || target
+  const fallbackProvider = deletedRec?.provider || currentSession.provider || 'claude'
+  const fallbackProviderId = deletedRec?.providerId || currentSession.providerId || ''
+  const fallbackModel = deletedRec?.model || currentSession.model || ''
 
   if (sessionList.value.length <= 1) {
     await deleteSession(id)
     await createSession({
-      provider: currentSession.provider || 'claude',
-      providerId: currentSession.providerId || '',
-      model: currentSession.model || '',
+      provider: fallbackProvider,
+      providerId: fallbackProviderId,
+      model: fallbackModel,
     })
   } else {
     await deleteSession(id)
@@ -751,9 +809,7 @@ function onExportCurrentSession() {
 }
 
 async function onExportSessionById(id) {
-  const data = id === currentSessionId.value
-    ? currentSession
-    : await window.electronAPI?.chatGetSession?.(id)
+  const data = getSessionRecord(id) || await window.electronAPI?.chatGetSession?.(id)
   if (!data || !Array.isArray(data.messages) || data.messages.length === 0) {
     ElMessage.info(t('chat.exportEmpty'))
     return
@@ -763,88 +819,101 @@ async function onExportSessionById(id) {
   ElMessage.success(t('chat.exportSuccess'))
 }
 
-// ── Per-session settings updates (never touch global CodeHub active provider!) ──
-let metaSaveQueued = false
-function scheduleMetaSave() {
-  if (metaSaveQueued) return
-  metaSaveQueued = true
+// ── Per-session settings updates (bound to target sessionId; never cross-write on switch!) ──
+const pendingMetaSaveIds = new Set()
+function scheduleMetaSave(sid) {
+  if (!sid || pendingMetaSaveIds.has(sid)) return
+  pendingMetaSaveIds.add(sid)
   queueMicrotask(() => {
-    metaSaveQueued = false
-    if (hasCurrentSession.value) {
-      void saveSession()
-    }
+    pendingMetaSaveIds.delete(sid)
+    void saveSessionById(sid)
   })
 }
 
+function applySessionFieldUpdate(field, value) {
+  const sid = currentSessionId.value
+  if (!sid) return
+  const rec = getSessionRecord(sid)
+  if (!rec || rec[field] === value) return
+  rec[field] = value
+  scheduleMetaSave(sid)
+}
+
 function onProviderIdUpdate(v) {
-  currentSession.providerId = v
-  scheduleMetaSave()
+  applySessionFieldUpdate('providerId', v)
 }
 function onProviderUpdate(v) {
-  currentSession.provider = v
-  scheduleMetaSave()
+  applySessionFieldUpdate('provider', v)
 }
 function onModelUpdate(v) {
-  currentSession.model = v
-  scheduleMetaSave()
+  applySessionFieldUpdate('model', v)
 }
 function onThinkingLevelUpdate(v) {
-  currentSession.thinkingLevel = v
-  scheduleMetaSave()
+  applySessionFieldUpdate('thinkingLevel', v)
 }
 function onWebSearchUpdate(v) {
-  currentSession.webSearchEnabled = v
-  scheduleMetaSave()
+  applySessionFieldUpdate('webSearchEnabled', v)
 }
 
 // ── Context operations ──
 async function clearContext() {
-  const previousMessages = currentSession.messages
-  const previousSummary = currentSession.contextSummary
-  const previousUpdatedAt = currentSession.updatedAt
-  clearMessages()
-  setSummary('')
-  const saved = await saveSession()
+  const sid = currentSessionId.value
+  const rec = sid ? getSessionRecord(sid) : null
+  if (!sid || !rec || isSessionStreaming(sid)) return
+  const previousMessages = [...rec.messages]
+  const previousSummary = rec.contextSummary
+  const previousUpdatedAt = rec.updatedAt
+  clearSessionMessages(sid)
+  setSessionSummary(sid, '')
+  const saved = await saveSessionById(sid)
   if (!saved) {
-    currentSession.messages = previousMessages
-    currentSession.contextSummary = previousSummary
-    currentSession.updatedAt = previousUpdatedAt
-    streamError.value = t('chat.clearFailed')
+    rec.messages = previousMessages
+    rec.contextSummary = previousSummary
+    rec.updatedAt = previousUpdatedAt
+    setSessionError(sid, t('chat.clearFailed'))
     return
   }
   await loadList()
 }
 
 async function onCompress() {
-  const previousUpdatedAt = currentSession.updatedAt
-  await compressContext()
-  if (!streamError.value && currentSession.updatedAt !== previousUpdatedAt) {
+  const sid = currentSessionId.value
+  const rec = sid ? getSessionRecord(sid) : null
+  if (!sid || !rec || isSessionStreaming(sid)) return
+  const previousUpdatedAt = rec.updatedAt
+  await compressContext({ sessionId: sid })
+  if (rec.updatedAt !== previousUpdatedAt) {
     await loadList()
   }
 }
 
 // ── Send / Stop / Regenerate / Edit & Resend ──
-async function onSend(text, images, files) {
-  if (!hasCurrentSession.value) {
-    await createSession({
+async function onSend(text, images, files, explicitSessionId = '') {
+  let sid = String(explicitSessionId || currentSessionId.value || '').trim()
+  if (!sid || !hasCurrentSession.value) {
+    bootTargetClaimed = true
+    sid = await createSession({
       provider: currentSession.provider || 'claude',
       providerId: currentSession.providerId || '',
       model: currentSession.model || '',
     })
   }
-  await sendMessage(text, images, files)
+  await sendMessage(text, images, files, { sessionId: sid })
 }
 
 function onStop() {
-  stopStreaming()
+  const sid = currentSessionId.value
+  if (sid) void stopStreaming(sid)
 }
 
 async function onRegenerate(index) {
-  await regenerateAt(index)
+  const sid = currentSessionId.value
+  if (sid) await regenerateAt(index, { sessionId: sid })
 }
 
 async function onEditAndResend({ index, text }) {
-  await editAndResend(index, text)
+  const sid = currentSessionId.value
+  if (sid) await editAndResend(index, text, { sessionId: sid })
 }
 
 // ── Workbench adapter ──
@@ -854,23 +923,28 @@ function createWorkbenchAdapter() {
     getSession: () => ({
       id: currentSessionId.value,
       title: currentSession.title,
-      streaming: isStreaming.value,
+      streaming: isStreaming.value || streamingSessionIds.value.length > 0,
     }),
     getSurfaceState: () => normalizedSurfaceState.value,
     activateSession: async (id) => {
-      const pending = consumePendingSideAsk(id)
+      const targetId = typeof id === 'string' ? id.trim() : ''
+      if (targetId) {
+        bootTargetClaimed = true
+      }
+      const pending = consumePendingSideAsk(targetId)
       if (pending) {
         await handleIncomingSideAsk(pending)
         return
       }
-      if (activeSideAskPromise && (!id || activeSideAskThreadId === id)) {
+      if (activeSideAskPromise && (!targetId || activeSideAskThreadId === targetId)) {
         await activeSideAskPromise
         return
       }
+      if (!targetId) return
       if (initialBootPromise) {
         try { await initialBootPromise } catch (_) {}
       }
-      await switchSession(id)
+      await switchSession(targetId)
     },
     focus: () => rootRef.value?.focus?.(),
   })
@@ -879,7 +953,7 @@ function createWorkbenchAdapter() {
 
 defineExpose({ createWorkbenchAdapter })
 
-watch([currentSessionId, isStreaming, normalizedSurfaceState], () => workbenchAdapter?.publish())
+watch([currentSessionId, isStreaming, streamingSessionIds, normalizedSurfaceState], () => workbenchAdapter?.publish())
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onLightboxKeydown)

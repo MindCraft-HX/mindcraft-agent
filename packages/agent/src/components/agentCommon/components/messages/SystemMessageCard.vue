@@ -34,6 +34,15 @@
     <button type="button" class="msg-system-action" @click="runAction(msg._action)">
       {{ $t(ACTION_LABELS[msg._action] || 'agent.composerOpenSettings') }}
     </button>
+    <button
+      v-if="(msg._authFailure || msg._dismissible) && dismissMessage"
+      type="button"
+      class="msg-system-dismiss"
+      data-testid="system-message-dismiss"
+      :title="$t('common.close')"
+      :aria-label="$t('common.close')"
+      @click="dismissMessage(msg)"
+    >×</button>
   </div>
   <ApiErrorCard v-else-if="parsedApiError" :error="parsedApiError" />
   <div v-else class="msg-system">{{ msg.text }}</div>
@@ -54,6 +63,7 @@ const parsedApiError = computed(() => parseApiError(props.msg))
 // 入口种类 → 按钮文案键。目前只有“去配置”一种。
 const ACTION_LABELS = { settings: 'agent.composerOpenSettings' }
 const runAction = inject('agentMessageAction', null)
+const dismissMessage = inject('agentMessageDismiss', null)
 </script>
 
 <style scoped>
@@ -87,6 +97,12 @@ const runAction = inject('agentMessageAction', null)
   background: transparent; color: var(--cc-primary); font-size: 11px; cursor: pointer;
 }
 .msg-system-action:hover { background: var(--cc-menu-hover); }
+.msg-system-dismiss {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; padding: 0; border: none; border-radius: 4px;
+  background: transparent; color: var(--cc-text-dim); font-size: 13px; line-height: 1; cursor: pointer;
+}
+.msg-system-dismiss:hover { background: var(--cc-menu-hover); color: var(--cc-text); }
 .compact-card { margin: 4px 0; }
 .compact-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; cursor: pointer; user-select: none; }
 .compact-title { color: var(--cc-text-muted); font-size: 12px; font-style: italic; }

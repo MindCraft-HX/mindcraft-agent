@@ -417,11 +417,14 @@ function hasActiveCodebuddyRuns() {
   return listActiveCodebuddyRuns().length > 0;
 }
 
-function buildCodebuddyAgentDonePayload({ sessionId, cliSessionId = '', filePath = '', reason = 'completed' } = {}) {
+function buildCodebuddyAgentDonePayload({ sessionId, cliSessionId = '', filePath = '', fileSize = 0, reason = 'completed' } = {}) {
   // filePath 仅在已定位到 transcript 时携带（未定位时保持原载荷形态）
-  return filePath
+  const payload = filePath
     ? { sessionId, cliSessionId, filePath, reason }
     : { sessionId, cliSessionId, reason };
+  const normalizedSize = Number(fileSize) || 0;
+  if (normalizedSize > 0) payload.fileSize = normalizedSize;
+  return payload;
 }
 
 /** 续聊轮次以异常收场（CLI 崩溃 / 无 result 退出）时附在错误后的说明 */
@@ -661,7 +664,9 @@ function setupCodebuddyCliHandlers({
     const resolved = locateCodebuddyTranscript({ homeDir, cliSessionId, filePath });
     if (!resolved) return { exists: false, events: [], meta: {}, filePath: '' };
     const { events, meta } = readCodebuddyHistorySync(resolved);
-    return { exists: true, events, meta, filePath: resolved };
+    let fileSize = 0;
+    try { fileSize = fs.statSync(resolved).size || 0; } catch (_) {}
+    return { exists: true, events, meta, filePath: resolved, ...(fileSize > 0 ? { fileSize } : {}) };
   });
 
   // 标题提取：transcript 无标题字段，取首条 user 消息截断（A.3 第 9 条）。
@@ -1418,6 +1423,10 @@ function setupCodebuddyCliHandlers({
             const finalFilePath = finalCliId
               ? locateCodebuddyTranscript({ cliSessionId: finalCliId, cwd: resolvedCwd })
               : '';
+            let finalFileSize = 0;
+            if (finalFilePath) {
+              try { finalFileSize = fs.statSync(finalFilePath).size || 0; } catch (_) {}
+            }
             if (model || effort) {
               await persistCodebuddySessionRuntime(sessionId, {
                 cliSessionId: finalCliId,
@@ -1430,6 +1439,7 @@ function setupCodebuddyCliHandlers({
               sessionId,
               cliSessionId: finalCliId,
               filePath: finalFilePath,
+              fileSize: finalFileSize,
               reason: doneReason,
             }));
           }

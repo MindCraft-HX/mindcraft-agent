@@ -76,6 +76,7 @@ export function useCodebuddyHistory({
               filePath: persistable.filePath,
               createdAt: persistable.createdAt ?? null,
               updatedAt: persistable.updatedAt ?? null,
+              fileSize: persistable.fileSize ?? null,
               titleSource: persistable.titleSource || '',
               _userRenamed: Boolean(persistable._userRenamed),
               _resumeAllowed: persistable._resumeAllowed !== false,

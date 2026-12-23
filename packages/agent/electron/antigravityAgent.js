@@ -443,12 +443,39 @@ function createAntigravityAgent({
     return panelStore
   }
 
+  function conversationLogPath(chatKey) {
+    const key = crypto.createHash('sha256').update(String(chatKey)).digest('hex').slice(0, 32)
+    return path.join(userDataDir(), 'antigravity', 'conversations', `${key}.jsonl`)
+  }
+
   function conversationLog(chatKey) {
     if (!logs.has(chatKey)) {
-      const key = crypto.createHash('sha256').update(String(chatKey)).digest('hex').slice(0, 32)
-      logs.set(chatKey, conversationLogFactory({ filePath: path.join(userDataDir(), 'antigravity', 'conversations', `${key}.jsonl`) }))
+      logs.set(chatKey, conversationLogFactory({ filePath: conversationLogPath(chatKey) }))
     }
     return logs.get(chatKey)
+  }
+
+  function statFileSizeSafe(targetPath) {
+    if (!targetPath) return 0
+    try {
+      const size = fs.statSync(targetPath).size
+      return Number.isFinite(size) && size > 0 ? size : 0
+    } catch (_) {
+      return 0
+    }
+  }
+
+  function resolveSessionFileSize({ cliSessionId = '', chatKey = '', transcriptPath = '' } = {}) {
+    const officialPath = transcriptPath || (cliSessionId ? getAntigravityTranscriptPath(cliSessionId) : '')
+    const officialSize = statFileSizeSafe(officialPath)
+    if (officialSize > 0) return officialSize
+    if (chatKey) {
+      const existingLog = logs.get(chatKey)
+      const logPath = existingLog?.filePath || conversationLogPath(chatKey)
+      const logSize = statFileSizeSafe(logPath)
+      if (logSize > 0) return logSize
+    }
+    return 0
   }
 
   function appendLog(chatKey, event) {
@@ -871,10 +898,12 @@ function createAntigravityAgent({
     if (run.doneSent) return
     run.doneSent = true
     const candidate = cliSessionId ? getAntigravityTranscriptPath(cliSessionId) : ''
+    const fileSize = resolveSessionFileSize({ cliSessionId, chatKey: run.chatKey, transcriptPath: candidate })
     const donePayload = {
       sessionId: run.chatKey,
       cliSessionId,
       filePath: candidate && fs.existsSync(candidate) ? candidate : '',
+      fileSize,
       reason,
       runId: run.runId,
     }
@@ -1287,8 +1316,7 @@ function createAntigravityAgent({
         ? String(record.title)
         : (lockedTitles.get(chatKey) || (cliSessionId ? lockedTitles.get(`antigravity-session-${cliSessionId}`) : '') || '')
       const filePath = getAntigravityTranscriptPath(cliSessionId)
-      let fileSize = 0
-      try { fileSize = filePath ? fs.statSync(filePath).size : 0 } catch (_) {}
+      const fileSize = resolveSessionFileSize({ cliSessionId, chatKey, transcriptPath: filePath })
       const activeRun = (boundChatKey ? runs.get(boundChatKey) : null)
         || [...runs.values()].find(r => !r.streamClosed && r.cliSessionId === cliSessionId)
         || null
@@ -1312,6 +1340,7 @@ function createAntigravityAgent({
         chatKey,
         filePath,
         fileSize,
+        size: fileSize,
         resumeAllowed: record?.provider?.resumeAllowed !== false,
       }
     })
@@ -1978,15 +2007,18 @@ function createAntigravityAgent({
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.GET_SESSION, async (_, payload = {}) => {
       const cliSessionId = String(payload.cliSessionId || '').trim()
+      const chatKey = String(payload.sessionId || payload.chatKey || '')
       const transcript = cliSessionId ? getAntigravityTranscriptPath(cliSessionId) : String(payload.filePath || '')
       if (transcript && fs.existsSync(transcript)) {
         const result = await readHistory(transcript, { maxLines: payload.maxLines, maxBytes: payload.maxBytes })
-        return { exists: true, source: 'official_transcript', ...result }
+        const fileSize = statFileSizeSafe(transcript) || Number(result?.meta?.bytesScanned) || 0
+        return { exists: true, source: 'official_transcript', fileSize, ...result }
       }
-      const chatKey = String(payload.sessionId || payload.chatKey || '')
-      if (!chatKey) return { exists: false, source: 'none', events: [], meta: {}, filePath: '' }
-      const tail = await conversationLog(chatKey).readTail({ maxEvents: payload.maxEvents, maxBytes: payload.maxBytes })
+      if (!chatKey) return { exists: false, source: 'none', events: [], meta: {}, filePath: '', fileSize: 0 }
+      const log = conversationLog(chatKey)
+      const tail = await log.readTail({ maxEvents: payload.maxEvents, maxBytes: payload.maxBytes })
       const metricsSnapshot = extractConversationLogMetricsSnapshot(tail.events)
+      const fileSize = statFileSizeSafe(log.filePath)
       return {
         exists: tail.events.length > 0,
         source: 'conversation_log',
@@ -1995,7 +2027,8 @@ function createAntigravityAgent({
           truncated: tail.truncated,
           ...(metricsSnapshot ? { metricsSnapshot } : {}),
         },
-        filePath: conversationLog(chatKey).filePath,
+        filePath: log.filePath,
+        fileSize,
       }
     })
     targetIpcMain.handle(ANTIGRAVITY_CHANNELS.LOAD_CODE_PANEL_STATE, async () => {

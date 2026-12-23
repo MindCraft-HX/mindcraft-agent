@@ -643,7 +643,7 @@ import { useClaudeThemeStore } from '../../../stores/claudeTheme.js'
 import { useAppPreferencesStore } from '../../../stores/useAppPreferencesStore.js'
 import { shouldTriggerSendOnKeydown } from '../../../settings/appPreferences.mjs'
 import { countVisibleUserMessages, isVisibleUserMessage } from '../utils/visibleUserMessages.mjs'
-import { findTurnAuthFailure } from '../utils/turnFailureModel.mjs'
+import { findTurnAuthFailure, isAuthFailureSystemHint, isAuthFailureText, isErrorShapedMessage } from '../utils/turnFailureModel.mjs'
 import { resolveToolMeta, resolveToolLabel, resolveToolIconKey } from '../tools/toolMeta.js'
 import { safeIpcPayload } from '../utils/helpers.js'
 import { playDoneSound } from '../utils/playDoneSound.js'
@@ -834,6 +834,9 @@ const voiceDictation = useVoiceDictation({
     if (targetChat) {
       void sessionDraft.persistDraftForChat(targetChat, committedText)
     }
+  },
+  onAutoSend: () => {
+    void sendMessage()
   },
   isDisabled: () => Boolean(
     !activeProject.value?.cwdLocked
@@ -1058,7 +1061,19 @@ function createNewChat() {
 }
 
 function makeRestoredChat(c, messages) {
-  const restoredMessages = Array.isArray(messages) ? messages : []
+  const authHintText = typeof t === 'function' ? t('agent.authFailureHint') : ''
+  const restoredMessages = (Array.isArray(messages) ? messages : []).filter(m => !(
+    m && m.role === 'system'
+    && (
+      m._authFailure === true
+      || (
+        m._action === 'settings'
+        && (authHintText
+          ? m.text === authHintText
+          : (m.text === 'API Key 无效或没有权限，请检查当前渠道。' || m.text === 'The API Key is invalid or has no permission. Check the current channel.'))
+      )
+    )
+  ))
   const n = Math.min(MAX_MESSAGES, restoredMessages.length)
   const msgs = restoredMessages.slice(-n)
   return {
@@ -1116,6 +1131,7 @@ function buildChatFromSessionSummary(summary) {
     ? chatKey
     : `${profile.sessionPrefix}${chatKey}`
   const isUserTitle = summary.titleSource === 'user' || summary._userRenamed === true
+  const nextSize = Number(summary.size ?? summary.fileSize) || 0
   return makeRestoredChat({
     id: chatId,
     name: summary.title || `${t('chat.sessionPrefix')}${String(chatKey).slice(-8)}`,
@@ -1125,7 +1141,7 @@ function buildChatFromSessionSummary(summary) {
     cwd: summary.cwd || '',
     createdAt: null,
     updatedAt: summary.updatedAt || null,
-    fileSize: summary.size || null,
+    fileSize: nextSize > 0 ? nextSize : null,
     metrics: null,
     titleSource: isUserTitle ? 'user' : 'provider',
     _userRenamed: isUserTitle,
@@ -1228,6 +1244,10 @@ async function ensureSessionMessagesLoaded(chat) {
     if (!result?.exists || !Array.isArray(result.events) || !result.events.length) {
       // 文件暂未定位到 / 还没有事件都不能当成「已加载的空会话」，下次切回或收尾时重试
       return
+    }
+    const hydratedSize = Number(result.fileSize ?? result.size ?? result.meta?.fileSize ?? result.meta?.bytesScanned) || 0
+    if (hydratedSize > 0 && hydratedSize > (Number(chat.fileSize) || 0)) {
+      chat.fileSize = hydratedSize
     }
     const diskMessages = history.eventsToMessages(result.events, {
       nextMsgId,
@@ -1901,9 +1921,33 @@ function openSettings() {
     apiSettingRef.value?.openSettings?.()
   }
 }
+function dismissTabSystemMessage(targetMsg) {
+  if (!targetMsg || typeof targetMsg !== 'object') return false
+  const targetId = targetMsg.id
+  const candidateChats = []
+  if (activeTab.value) candidateChats.push(activeTab.value)
+  for (const project of projects.value) {
+    for (const chat of project?.chats || []) {
+      if (chat && chat !== activeTab.value) candidateChats.push(chat)
+    }
+  }
+  for (const chat of candidateChats) {
+    if (!Array.isArray(chat.messages)) continue
+    const idx = chat.messages.findIndex(m => m === targetMsg || (targetId != null && m?.id === targetId))
+    if (idx >= 0) {
+      chat.messages.splice(idx, 1)
+      saveHistory()
+      return true
+    }
+  }
+  return false
+}
 // 对话里的系统消息可以带一个入口（msg._action）；处理函数由共用壳提供，消息卡片按需注入。
 provide('agentMessageAction', action => {
   if (action === 'settings') openSettings()
+})
+provide('agentMessageDismiss', msg => {
+  dismissTabSystemMessage(msg)
 })
 
 /** 当前会话实际在用的渠道与型号：渠道、地址取自当前配置；会话自己固定了型号时，型号以会话为准。 */
@@ -1913,6 +1957,25 @@ function providerRuntimeKey(defaults, tab) {
   return [value.providerId, value.baseUrl, model].map(item => String(item ?? '').trim()).join('\u0001')
 }
 
+/** 幂等清除会话内残留的「API Key 无效或没有权限」系统提示（兼容 _authFailure 与旧落盘条目）。 */
+function clearTabAuthFailureHints(tab, { save = false } = {}) {
+  if (!Array.isArray(tab?.messages) || !tab.messages.length) return false
+  const authHintText = typeof t === 'function' ? t('agent.authFailureHint') : ''
+  let removed = false
+  for (let i = tab.messages.length - 1; i >= 0; i -= 1) {
+    const m = tab.messages[i]
+    if (
+      m?.role === 'system'
+      && (m._authFailure === true || (m._action === 'settings' && authHintText && m.text === authHintText))
+    ) {
+      tab.messages.splice(i, 1)
+      removed = true
+    }
+  }
+  if (removed && save) saveHistory()
+  return removed
+}
+
 async function handleProviderActivated() {
   // 设置页的每次保存都会走到这里（添加、复制、删除、启用、编辑）。只有当前会话实际使用的
   // 渠道或型号变了才提示；无关渠道的增删、只改名字备注、重读后配置没变，都不提示。
@@ -1920,7 +1983,21 @@ async function handleProviderActivated() {
   const before = providerRuntimeKey(providerDefaults.value, tab)
   await loadModelDefaults()
   // 设置页可能刚登录成功：登录态重新读一次（不在账号模式时这一步只把状态清空）
-  void loadAccountLoginState({ force: true })
+  const clearAllAuthHints = ({ save = false } = {}) => {
+    let anyRemoved = false
+    if (tab && clearTabAuthFailureHints(tab)) anyRemoved = true
+    for (const project of projects.value) {
+      for (const chat of project?.chats || []) {
+        if (clearTabAuthFailureHints(chat)) anyRemoved = true
+      }
+    }
+    if (anyRemoved && save) saveHistory()
+  }
+  void loadAccountLoginState({ force: true })?.then?.(() => {
+    if (providerDefaults.value.authMode === 'account' && typeof accountLoginState !== 'undefined' && accountLoginState.value === 'loggedIn') {
+      clearAllAuthHints({ save: true })
+    }
+  })
   showSendConfigurationHint.value = false
   const nextModel = String(defaultModel.value || '').trim()
   // 默认选择只传播到空闲且未由用户显式固定的字段；ACP 运行时通知仍会如实更新会话镜像。
@@ -1935,6 +2012,9 @@ async function handleProviderActivated() {
         clearModelWhenEmpty: true,
       })
     }
+  }
+  if (providerDefaults.value.authMode !== 'account' && channelConfigured.value) {
+    clearAllAuthHints()
   }
   // 没有带 Key 的可用渠道时不提“已切换 API 配置…继续使用新模型”：状态区已常驻“尚未配置可用的
   // API Key 渠道”，两行会互相矛盾。
@@ -2065,7 +2145,8 @@ async function refreshProjectSessionsInBackground(project) {
         cached.filePath = summary.filePath || cached.filePath || ''
         cached.cliSessionId = sid || cached.cliSessionId
         if (!cached.cwd && summary.cwd) cached.cwd = summary.cwd
-        cached.fileSize = summary.size || null
+        const nextSize = Number(summary.size ?? summary.fileSize) || 0
+        cached.fileSize = nextSize > 0 ? nextSize : (cached.fileSize || null)
         cached.sessionId = cached.sessionId || `${profile.sessionPrefix}${sid}`
         // 注意：磁盘内容比内存新（比如在终端 CLI 里接着聊过）时这里不重读——已有消息的
         // 会话始终以内存为准，重开应用前看不到外部新增的轮次
@@ -2925,6 +3006,17 @@ async function sendMessage(textOverride = null, targetTab = null) {
     sessionModel: Boolean(profile.capabilities.sessionModel),
     locked: false,
   })
+  if (typeof clearTabAuthFailureHints === 'function') {
+    clearTabAuthFailureHints(tab)
+  } else if (Array.isArray(tab.messages)) {
+    const authHintText = typeof t === 'function' ? t('agent.authFailureHint') : ''
+    for (let i = tab.messages.length - 1; i >= 0; i -= 1) {
+      const m = tab.messages[i]
+      if (m?.role === 'system' && (m._authFailure === true || (m._action === 'settings' && authHintText && m.text === authHintText))) {
+        tab.messages.splice(i, 1)
+      }
+    }
+  }
 
   const imageAttachments = composerAttachments
     .filter(img => img?.isImage)
@@ -4405,21 +4497,91 @@ const heldStream = history.createHeldStream({
   applyDone: onOrderedAgentDone,
 })
 
+function hasPotentialAuthFailureHint(tab) {
+  const list = tab?.messages
+  if (!Array.isArray(list) || !list.length) return false
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const m = list[i]
+    if (m?.role === 'system' && (m._authFailure === true || m._action === 'settings')) return true
+  }
+  return false
+}
+
+function extractNormalStreamAssistantText(msg, tab) {
+  if (!msg || typeof msg !== 'object') return ''
+  let raw = ''
+  if (msg.type === 'assistant') {
+    const blocks = Array.isArray(msg.message?.content)
+      ? msg.message.content
+      : (Array.isArray(msg.content) ? msg.content : null)
+    raw = blocks
+      ? blocks.filter(b => b && b.type === 'text' && typeof b.text === 'string').map(b => b.text).join('')
+      : (typeof msg.text === 'string' ? msg.text : '')
+  } else if ((msg.type === 'item.updated' || msg.type === 'item.completed') && msg.item?.type === 'agent_message') {
+    raw = String(msg.item.message || msg.item.text || '').replace(/<thinking>[\s\S]*?<\/thinking>/g, '')
+  } else {
+    return ''
+  }
+  const list = Array.isArray(tab?.messages) ? tab.messages : []
+  let lastAssistant = null
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i]?.role === 'user') break
+    if (list[i]?.role === 'assistant') { lastAssistant = list[i]; break }
+  }
+  const fullText = String(lastAssistant?.text || raw || '').trim()
+  if (!fullText) return ''
+  if (isErrorShapedMessage({ role: 'assistant', text: fullText }) || isAuthFailureText(fullText)) return ''
+  return fullText
+}
+
+function healTabAuthFailureOnStreamMessage(payload) {
+  const tab = payload?.sessionId ? findChatBySessionKey(payload.sessionId) : null
+  if (!hasPotentialAuthFailureHint(tab)) return false
+  const msg = payload?.msg
+  if (!msg || typeof msg !== 'object') return false
+  if (extractNormalStreamAssistantText(msg, tab)) {
+    return clearTabAuthFailureHints(tab, { save: true })
+  }
+  const isCleanTurnComplete = (
+    msg.type === 'turn.completed'
+    || msg.type === 'task_complete'
+    || (msg.type === 'result' && !msg.is_error && (!msg.subtype || msg.subtype === 'success'))
+  )
+  if (isCleanTurnComplete) {
+    const authHintText = t('agent.authFailureHint')
+    const withoutHints = tab.messages.filter(m => !isAuthFailureSystemHint(m, authHintText))
+    if (!findTurnAuthFailure(withoutHints)) {
+      return clearTabAuthFailureHints(tab, { save: true })
+    }
+  }
+  return false
+}
+
 function onAgentMessageOrdered(payload) {
   if (heldStream.message(payload)) return
   onAgentMessage(payload)
+  healTabAuthFailureOnStreamMessage(payload)
 }
 
 /**
  * 本轮的报错是鉴权失败（401 / 403）时，在对话里补一句人话和「去配置」入口；原始报错原样保留。
- * 一轮只补一次：补过的那一轮里已有带标记的系统消息。
+ * 一轮只补一次：补过的那一轮里已有带标记的系统消息；推入前先去重历史残留条目避免跨轮堆叠。
  */
 function noteTurnAuthFailure(tab) {
   if (!findTurnAuthFailure(tab?.messages)) return false
+  const authHintText = t('agent.authFailureHint')
+  if (Array.isArray(tab?.messages)) {
+    for (let i = tab.messages.length - 1; i >= 0; i -= 1) {
+      const item = tab.messages[i]
+      if (item?.role === 'system' && (item._authFailure === true || (item._action === 'settings' && item.text === authHintText))) {
+        tab.messages.splice(i, 1)
+      }
+    }
+  }
   pushTabMessage(tab, {
     id: nextMsgId(),
     role: 'system',
-    text: t('agent.authFailureHint'),
+    text: authHintText,
     _action: 'settings',
     _authFailure: true,
   })
@@ -4457,11 +4619,22 @@ function recordDoneSoundPlayed(chatKey) {
 function onOrderedAgentDone(payload) {
   if (heldStream.done(payload)) return
   onAgentDone(payload)
+  const doneSize = Number(payload?.fileSize ?? payload?.size) || 0
+  if (doneSize > 0 && payload?.sessionId) {
+    const doneTab = findChatBySessionKey(payload.sessionId)
+    if (doneTab) doneTab.fileSize = doneSize
+  }
   scheduleOrchActivityProbe()
-  // 用户主动停止的那一轮不看；其余情况检查本轮的报错是不是鉴权失败。
+  // 用户主动停止的那一轮不看；其余情况检查本轮的报错是不是鉴权失败（本轮无鉴权失败时自动清除历史残留提示）。
   if (payload?.reason !== 'aborted') {
     const failedChat = payload?.sessionId ? findChatBySessionKey(payload.sessionId) : null
-    if (failedChat) noteTurnAuthFailure(failedChat)
+    if (failedChat && !noteTurnAuthFailure(failedChat) && hasPotentialAuthFailureHint(failedChat)) {
+      const authHintText = t('agent.authFailureHint')
+      const withoutHints = failedChat.messages.filter(m => !isAuthFailureSystemHint(m, authHintText))
+      if (!findTurnAuthFailure(withoutHints)) {
+        clearTabAuthFailureHints(failedChat, { save: true })
+      }
+    }
   }
   // 四家统一回合结束通知（覆盖 completed 与 failed/interrupted，主动停止 aborted 免打扰）
   const doneReason = payload?.reason || 'completed'

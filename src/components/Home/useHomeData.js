@@ -1,5 +1,8 @@
 import { i18n } from '@/i18n'
-import { ref, watch, onMounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted, onActivated } from 'vue'
+
+const STATS_REFRESH_THROTTLE_MS = 2000
+const LIST_REFRESH_THROTTLE_MS = 800
 
 function normalizeRecentDocs(docs) {
   if (!Array.isArray(docs)) return []
@@ -31,17 +34,26 @@ export function useHomeData() {
     cacheReadTokens: 0,
   })
 
+  let hasLoadedProject = false
+  let hasLoadedDocs = false
+  let hasLoadedStats = false
+  let hasLoadedTrend = false
+  let lastListRefreshAt = 0
+  let lastStatsRefreshAt = 0
+  let statsRefreshInFlight = null
+
   function toSafeNumber(value) {
     const n = Number(value)
     return Number.isFinite(n) && n > 0 ? n : 0
   }
 
-  async function loadRecentDocs() {
-    docsLoading.value = true
+  async function loadRecentDocs({ silent = false } = {}) {
+    if (!silent || !hasLoadedDocs) docsLoading.value = true
     try {
       const docs = await window.electronAPI?.getSetting?.('recentDocs')
       if (Array.isArray(docs) && docs.length) {
         recentDocs.value = normalizeRecentDocs(docs)
+        hasLoadedDocs = true
         docsLoading.value = false
         return
       }
@@ -57,13 +69,15 @@ export function useHomeData() {
     } catch (_) {
       recentDocs.value = []
     }
+    hasLoadedDocs = true
     docsLoading.value = false
   }
 
-  async function loadRecentProject() {
-    projectLoading.value = true
+  async function loadRecentProject({ silent = false } = {}) {
+    if (!silent || !hasLoadedProject) projectLoading.value = true
     const api = window.electronAPI
     if (!api) {
+      hasLoadedProject = true
       projectLoading.value = false
       return
     }
@@ -71,18 +85,23 @@ export function useHomeData() {
       const project = await api.loadRecentProject().catch(() => ({ hasRecent: false }))
       if (project) recentProject.value = project
     } catch (_) {}
+    hasLoadedProject = true
     projectLoading.value = false
   }
 
-  async function refresh() {
-    loadRecentProject()
-    loadRecentDocs()
+  async function refresh({ silent = false } = {}) {
+    lastListRefreshAt = Date.now()
+    await Promise.all([
+      loadRecentProject({ silent }),
+      loadRecentDocs({ silent }),
+    ])
   }
 
-  async function loadTodaySummary() {
-    statsLoading.value = true
+  async function loadTodaySummary({ silent = false } = {}) {
+    if (!silent || !hasLoadedStats) statsLoading.value = true
     const api = window.electronAPI
     if (!api) {
+      hasLoadedStats = true
       statsLoading.value = false
       return
     }
@@ -96,20 +115,24 @@ export function useHomeData() {
         cacheReadTokens: toSafeNumber(combined.cacheReadTokens),
       }
     } catch (_) {
-      summaryStats.value = {
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheReadTokens: 0,
+      if (!hasLoadedStats) {
+        summaryStats.value = {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+        }
       }
     }
 
+    hasLoadedStats = true
     statsLoading.value = false
   }
 
-  async function loadTrend() {
-    trendLoading.value = true
+  async function loadTrend({ silent = false } = {}) {
+    if (!silent || !hasLoadedTrend) trendLoading.value = true
     const api = window.electronAPI
     if (!api) {
+      hasLoadedTrend = true
       trendLoading.value = false
       return
     }
@@ -119,21 +142,74 @@ export function useHomeData() {
       if (Array.isArray(data)) trendData.value = data
     } catch (_) {}
 
+    hasLoadedTrend = true
     trendLoading.value = false
   }
 
+  async function refreshStats({ silent = false, force = false } = {}) {
+    const now = Date.now()
+    if (!force && now - lastStatsRefreshAt < STATS_REFRESH_THROTTLE_MS) {
+      return statsRefreshInFlight
+    }
+    if (statsRefreshInFlight) return statsRefreshInFlight
+    lastStatsRefreshAt = now
+    statsRefreshInFlight = (async () => {
+      try {
+        await loadTodaySummary({ silent })
+        await loadTrend({ silent })
+      } finally {
+        statsRefreshInFlight = null
+      }
+    })()
+    return statsRefreshInFlight
+  }
+
+  async function refreshAll({ silent = false, forceStats = false } = {}) {
+    const now = Date.now()
+    const shouldRefreshLists = !silent || (now - lastListRefreshAt >= LIST_REFRESH_THROTTLE_MS)
+    await Promise.all([
+      shouldRefreshLists ? refresh({ silent }) : Promise.resolve(),
+      refreshStats({ silent, force: forceStats }),
+    ])
+  }
+
+  function handleWindowFocusOrVisible() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    void refreshAll({ silent: true })
+  }
+
   watch(trendDays, () => {
-    loadTrend()
+    void loadTrend({ silent: false })
   })
 
   onMounted(() => {
-    refresh()
+    void refresh({ silent: false })
     requestAnimationFrame(() => {
       setTimeout(() => {
-        loadTodaySummary()
-        loadTrend()
+        void refreshStats({ silent: false, force: true })
       }, 0)
     })
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleWindowFocusOrVisible)
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleWindowFocusOrVisible)
+    }
+  })
+
+  onActivated(() => {
+    if (hasLoadedProject || hasLoadedDocs) {
+      void refreshAll({ silent: true })
+    }
+  })
+
+  onUnmounted(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', handleWindowFocusOrVisible)
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleWindowFocusOrVisible)
+    }
   })
 
   return {
@@ -148,6 +224,8 @@ export function useHomeData() {
     statsLoading,
     trendLoading,
     refresh,
+    refreshStats,
+    refreshAll,
   }
 }
 

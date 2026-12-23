@@ -55,6 +55,7 @@
               :scope-key="sessionId"
               :on-commit-scope-draft="onCommitVoiceScopeDraft"
               :priority="20"
+              @auto-send="onVoiceAutoSend"
             />
             <button
               v-if="!isStreaming"
@@ -890,6 +891,9 @@ const onCommitVoiceScopeDraft = (originScopeKey, committedText) => {
     textDraftStore.setForScope(originScopeKey, committedText)
   }
 }
+function onVoiceAutoSend() {
+  if (!props.isStreaming && canSend.value) void doSend()
+}
 
 const canSend = computed(() => Boolean(
   inputText.value.trim()
@@ -1041,7 +1045,7 @@ async function doSend() {
   filesDraftStore.clearScope(sendingSessionId)
   nextTick(() => autosize.resizeNow())
 
-  emit('send', text, images, files)
+  emit('send', text, images, files, sendingSessionId)
 }
 
 function releaseSessionAttachments(sessionId) {
@@ -1064,8 +1068,13 @@ function onChannelsInvalidated() {
 }
 
 watch(() => props.sessionId, (nextId, prevId) => {
-  if (nextId !== prevId && isVoiceListening.value) {
-    voiceMicRef.value?.flushAndStopOnScopeChange?.(prevId)
+  if (nextId !== prevId) {
+    channelDropdownOpen.value = false
+    modelPaletteVisible.value = false
+    quotaPopoverVisible.value = false
+    if (isVoiceListening.value) {
+      voiceMicRef.value?.flushAndStopOnScopeChange?.(prevId)
+    }
   }
   syncSessionChannelIfNeeded()
   nextTick(() => autosize.resizeNow())

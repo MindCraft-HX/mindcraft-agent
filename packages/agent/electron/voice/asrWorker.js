@@ -14,9 +14,60 @@ const MAX_UTTERANCE_SAMPLES = SAMPLE_RATE * 18; // 18s max single utterance
 const FALLBACK_SILENCE_SAMPLES = Math.round(SAMPLE_RATE * 0.55); // ~550ms pause fallback
 const TAIL_KEEP_SILENCE_SAMPLES = Math.round(SAMPLE_RATE * 0.18); // keep at most 180ms tail silence on final
 
+const DEFAULT_VAD_THRESHOLD = 0.45;
+const MIN_VAD_THRESHOLD = 0.2;
+const MAX_VAD_THRESHOLD = 0.85;
+const DEFAULT_VAD_PAUSE_MS = 550;
+const MIN_VAD_PAUSE_MS = 250;
+const MAX_VAD_PAUSE_MS = 2000;
+
 // Dual energy guard alongside Silero VAD to protect initial plosives/consonants
 const ENERGY_ONSET_RMS = 0.015;
 const ENERGY_ACTIVE_RMS = 0.011;
+
+function clampVadNumber(val, min, max, fallback) {
+  if (val === '' || val === null || val === undefined || typeof val === 'boolean') {
+    return fallback;
+  }
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(Math.max(n, min), max);
+}
+
+function normalizeVadConfig(vadConfig = {}) {
+  const raw = vadConfig && typeof vadConfig === 'object' ? vadConfig : {};
+  const threshold = Number(
+    clampVadNumber(raw.threshold, MIN_VAD_THRESHOLD, MAX_VAD_THRESHOLD, DEFAULT_VAD_THRESHOLD).toFixed(2)
+  );
+  const minSilenceDurationMs = Math.round(
+    clampVadNumber(raw.minSilenceDurationMs, MIN_VAD_PAUSE_MS, MAX_VAD_PAUSE_MS, DEFAULT_VAD_PAUSE_MS)
+  );
+  const minSilenceDuration = Number((minSilenceDurationMs / 1000).toFixed(3));
+  return {
+    threshold,
+    minSilenceDurationMs,
+    minSilenceDuration,
+  };
+}
+
+function deriveVadRuntimeParams(vadConfig = {}) {
+  const normalized = normalizeVadConfig(vadConfig);
+  const activeVadThreshold = normalized.threshold;
+  const activeVadPauseMs = normalized.minSilenceDurationMs;
+  const scale = activeVadThreshold / DEFAULT_VAD_THRESHOLD;
+  const activeEnergyOnsetRms = Number((ENERGY_ONSET_RMS * scale).toFixed(5));
+  const activeEnergyActiveRms = Number((ENERGY_ACTIVE_RMS * scale).toFixed(5));
+  const activeFallbackSilenceSamples = Math.round(SAMPLE_RATE * (activeVadPauseMs / 1000));
+  return {
+    activeVadThreshold,
+    activeVadPauseMs,
+    minSilenceDuration: normalized.minSilenceDuration,
+    scale,
+    activeEnergyOnsetRms,
+    activeEnergyActiveRms,
+    activeFallbackSilenceSamples,
+  };
+}
 
 function resolveUnpackedPath(targetPath) {
   return String(targetPath || '').replace(/app\.asar(?!\.unpacked)([\\/])/, 'app.asar.unpacked$1');
@@ -181,7 +232,7 @@ function computeFrameStats(samples) {
   return { rms, peak, db };
 }
 
-function createRecognizerAndVad(modelsDir, sherpaOnnx) {
+function createRecognizerAndVad(modelsDir, sherpaOnnx, initialVadConfig = {}) {
   const modelPath = path.join(modelsDir, 'model.int8.onnx');
   const tokensPath = path.join(modelsDir, 'tokens.txt');
   const vadPath = path.join(modelsDir, 'silero_vad.onnx');
@@ -209,13 +260,14 @@ function createRecognizerAndVad(modelsDir, sherpaOnnx) {
   });
   const t1 = performance.now();
 
-  const createVad = () =>
-    new sherpaOnnx.Vad(
+  const createVad = (vadConfig = {}) => {
+    const cfg = normalizeVadConfig(vadConfig);
+    return new sherpaOnnx.Vad(
       {
         sileroVad: {
           model: vadPath,
-          threshold: 0.45,
-          minSilenceDuration: 0.55,
+          threshold: cfg.threshold,
+          minSilenceDuration: cfg.minSilenceDuration,
           minSpeechDuration: 0.18,
           windowSize: 512,
           maxSpeechDuration: 18,
@@ -227,8 +279,9 @@ function createRecognizerAndVad(modelsDir, sherpaOnnx) {
       },
       60
     );
+  };
 
-  const vad = createVad();
+  const vad = createVad(initialVadConfig);
   const t2 = performance.now();
 
   // Warmup ONNX Runtime memory arena & kernels once so first user sentence has zero cold-start jitter
@@ -257,22 +310,38 @@ function createRecognizerAndVad(modelsDir, sherpaOnnx) {
   };
 }
 
-function startWorkerLoop() {
-  const modelsDir = resolveUnpackedPath(workerData?.modelsDir || path.join(__dirname, 'models'));
+function startWorkerLoop(runtimeOpts = {}) {
+  const port = runtimeOpts.port || parentPort;
+  const initialWorkerData = runtimeOpts.workerData !== undefined ? runtimeOpts.workerData : workerData;
+  const modelsDir = resolveUnpackedPath(
+    runtimeOpts.modelsDir || initialWorkerData?.modelsDir || path.join(__dirname, 'models')
+  );
+
+  let vadParams = deriveVadRuntimeParams(initialWorkerData?.vadConfig);
+  let activeVadThreshold = vadParams.activeVadThreshold;
+  let activeVadPauseMs = vadParams.activeVadPauseMs;
+  let activeEnergyOnsetRms = vadParams.activeEnergyOnsetRms;
+  let activeEnergyActiveRms = vadParams.activeEnergyActiveRms;
+  let activeFallbackSilenceSamples = vadParams.activeFallbackSilenceSamples;
 
   let sherpaOnnx;
   let engine;
   try {
-    sherpaOnnx = loadSherpaOnnx();
-    engine = createRecognizerAndVad(modelsDir, sherpaOnnx);
+    sherpaOnnx = runtimeOpts.sherpaOnnx || loadSherpaOnnx();
+    engine = runtimeOpts.engine || createRecognizerAndVad(modelsDir, sherpaOnnx, {
+      threshold: activeVadThreshold,
+      minSilenceDurationMs: activeVadPauseMs,
+    });
   } catch (err) {
-    parentPort.postMessage({
+    port.postMessage({
       type: 'error',
       fatal: true,
       message: `ASR worker initialization failed: ${err?.message || String(err)}`,
     });
-    process.exit(1);
-    return;
+    if (runtimeOpts.exitOnFatal !== false) {
+      process.exit(1);
+    }
+    return null;
   }
 
   const { recognizer } = engine;
@@ -307,7 +376,7 @@ function startWorkerLoop() {
   let inferChain = Promise.resolve();
 
   function post(msg) {
-    parentPort.postMessage(msg);
+    port.postMessage(msg);
   }
 
   async function decodeFloat32(samples) {
@@ -348,7 +417,7 @@ function startWorkerLoop() {
     }
   }
 
-  function resetFullSession(sessionId) {
+  function resetFullSession(sessionId, nextVadConfig = undefined) {
     if (sessionId) currentSessionId = sessionId;
     resetUtteranceState();
     continuousSilenceSamples = 0;
@@ -357,12 +426,40 @@ function startWorkerLoop() {
     pendingFinalTexts = [];
     pendingFinalAudioSec = 0;
     pendingFinalInferMs = 0;
+
+    let vadRecreated = false;
+    if (nextVadConfig && typeof nextVadConfig === 'object') {
+      const nextParams = deriveVadRuntimeParams(nextVadConfig);
+      const changed =
+        nextParams.activeVadThreshold !== activeVadThreshold ||
+        nextParams.activeVadPauseMs !== activeVadPauseMs;
+      if (changed) {
+        vadParams = nextParams;
+        activeVadThreshold = nextParams.activeVadThreshold;
+        activeVadPauseMs = nextParams.activeVadPauseMs;
+        activeEnergyOnsetRms = nextParams.activeEnergyOnsetRms;
+        activeEnergyActiveRms = nextParams.activeEnergyActiveRms;
+        activeFallbackSilenceSamples = nextParams.activeFallbackSilenceSamples;
+        vad = engine.createVad({
+          threshold: activeVadThreshold,
+          minSilenceDurationMs: activeVadPauseMs,
+        });
+        vadRecreated = true;
+        return vadRecreated;
+      }
+    }
+
     try {
       vad.clear();
       vad.reset();
     } catch (_) {
-      vad = engine.createVad();
+      vad = engine.createVad({
+        threshold: activeVadThreshold,
+        minSilenceDurationMs: activeVadPauseMs,
+      });
+      vadRecreated = true;
     }
+    return vadRecreated;
   }
 
   function drainVadSegments() {
@@ -493,11 +590,13 @@ function startWorkerLoop() {
   function finalizeCurrentUtterance(sessionId, reason, vadSegments = []) {
     const finishedUtteranceId = utteranceId;
     const hadPartial = Boolean(lastPartialText);
+    const scale = activeVadThreshold / DEFAULT_VAD_THRESHOLD;
+    const scaledPeakRms = Number((0.014 * scale).toFixed(5));
     const hasValidVoice =
       vadConfirmedSpeech ||
       vadSegments.length > 0 ||
-      (activeEnergySamples >= Math.round(SAMPLE_RATE * 0.12) && peakRms >= 0.014) ||
-      (reason === 'flush' && activeEnergySamples >= Math.round(SAMPLE_RATE * 0.06) && peakRms >= 0.011);
+      (activeEnergySamples >= Math.round(SAMPLE_RATE * 0.12) && peakRms >= scaledPeakRms) ||
+      (reason === 'flush' && activeEnergySamples >= Math.round(SAMPLE_RATE * 0.06) && peakRms >= activeEnergyActiveRms);
 
     let fullSamples = concatFloat32(utteranceChunks, utteranceSamplesLen);
     if (fullSamples.length === 0 && vadSegments.length > 0) {
@@ -551,14 +650,14 @@ function startWorkerLoop() {
     const vadSpeaking = vad.isDetected();
     const vadHasFinishedSeg = !vad.isEmpty();
 
-    if (vadSpeaking || rms >= ENERGY_ACTIVE_RMS) {
+    if (vadSpeaking || rms >= activeEnergyActiveRms) {
       continuousSilenceSamples = 0;
     } else {
       continuousSilenceSamples += frame.length;
     }
 
     if (!inSpeech) {
-      if (vadSpeaking || vadHasFinishedSeg || rms >= ENERGY_ONSET_RMS) {
+      if (vadSpeaking || vadHasFinishedSeg || rms >= activeEnergyOnsetRms) {
         const preRoll = preRollRing.drain();
         const copy = new Float32Array(frame);
         inSpeech = true;
@@ -566,8 +665,8 @@ function startWorkerLoop() {
         utteranceChunks = preRoll.length > 0 ? [preRoll, copy] : [copy];
         utteranceSamplesLen = preRoll.length + copy.length;
         speechSamplesLen = copy.length;
-        activeEnergySamples = rms >= ENERGY_ACTIVE_RMS ? copy.length : 0;
-        trailingSilenceSamples = vadSpeaking || rms >= ENERGY_ACTIVE_RMS ? 0 : copy.length;
+        activeEnergySamples = rms >= activeEnergyActiveRms ? copy.length : 0;
+        trailingSilenceSamples = vadSpeaking || rms >= activeEnergyActiveRms ? 0 : copy.length;
         peakRms = rms;
         vadConfirmedSpeech = vadSpeaking || vadHasFinishedSeg;
         lastPartialText = '';
@@ -585,9 +684,9 @@ function startWorkerLoop() {
         vadConfirmedSpeech = true;
       }
 
-      if (vadSpeaking || rms >= ENERGY_ACTIVE_RMS) {
+      if (vadSpeaking || rms >= activeEnergyActiveRms) {
         trailingSilenceSamples = 0;
-        if (rms >= ENERGY_ACTIVE_RMS) {
+        if (rms >= activeEnergyActiveRms) {
           activeEnergySamples += copy.length;
         }
       } else {
@@ -599,7 +698,7 @@ function startWorkerLoop() {
 
     if (!inSpeech) return;
 
-    // 1. Silero VAD segment completion (~0.55s silence or 18s maxSpeechDuration)
+    // 1. Silero VAD segment completion (configured minSilenceDuration or 18s maxSpeechDuration)
     if (!vad.isEmpty()) {
       const segs = drainVadSegments();
       finalizeCurrentUtterance(sessionId, 'vad_pause', segs);
@@ -615,8 +714,8 @@ function startWorkerLoop() {
       return;
     }
 
-    // 3. Fallback pause detector when energy triggered onset or VAD already went quiet for >= 550ms
-    if (!vadSpeaking && trailingSilenceSamples >= FALLBACK_SILENCE_SAMPLES) {
+    // 3. Fallback pause detector when energy triggered onset or VAD already went quiet for >= activeVadPauseMs
+    if (!vadSpeaking && trailingSilenceSamples >= activeFallbackSilenceSamples) {
       vad.flush();
       const segs = drainVadSegments();
       finalizeCurrentUtterance(sessionId, 'silence_timeout', segs);
@@ -627,7 +726,7 @@ function startWorkerLoop() {
     const now = performance.now();
     const enoughAudioForPartial =
       speechSamplesLen >= Math.round(SAMPLE_RATE * 0.25) &&
-      (vadConfirmedSpeech || (activeEnergySamples >= Math.round(SAMPLE_RATE * 0.15) && peakRms >= 0.015));
+      (vadConfirmedSpeech || (activeEnergySamples >= Math.round(SAMPLE_RATE * 0.15) && peakRms >= activeEnergyOnsetRms));
 
     if (enoughAudioForPartial && !inferInFlight && now - lastPartialAt >= PARTIAL_INTERVAL_MS) {
       const snapshot = concatFloat32(utteranceChunks, utteranceSamplesLen);
@@ -635,13 +734,25 @@ function startWorkerLoop() {
     }
   }
 
-  parentPort.on('message', (msg) => {
+  port.on('message', (msg) => {
     if (!msg || typeof msg !== 'object') return;
     const sessionId = msg.sessionId || currentSessionId;
 
     if (msg.type === 'reset') {
-      resetFullSession(sessionId);
-      post({ type: 'reset_ack', sessionId, reqId: msg.reqId });
+      const vadRecreated = resetFullSession(sessionId, msg.vadConfig);
+      post({
+        type: 'reset_ack',
+        sessionId,
+        reqId: msg.reqId,
+        vadRecreated,
+        vadConfig: {
+          threshold: activeVadThreshold,
+          minSilenceDurationMs: activeVadPauseMs,
+          energyOnsetRms: activeEnergyOnsetRms,
+          energyActiveRms: activeEnergyActiveRms,
+          fallbackSilenceSamples: activeFallbackSilenceSamples,
+        },
+      });
       return;
     }
 
@@ -677,7 +788,10 @@ function startWorkerLoop() {
         segs = drainVadSegments();
         vad.reset();
       } catch (_) {
-        vad = engine.createVad();
+        vad = engine.createVad({
+          threshold: activeVadThreshold,
+          minSilenceDurationMs: activeVadPauseMs,
+        });
       }
 
       let tailPromise = inferChain.then(() => null);
@@ -690,7 +804,8 @@ function startWorkerLoop() {
       } else if (preRollRing.filled >= Math.round(SAMPLE_RATE * 0.08)) {
         const preRollSamples = preRollRing.drain();
         const stats = computeFrameStats(preRollSamples);
-        if (stats.rms >= ENERGY_ACTIVE_RMS && stats.peak >= 0.02) {
+        const scaledPreRollPeak = Number((0.02 * (activeVadThreshold / DEFAULT_VAD_THRESHOLD)).toFixed(5));
+        if (stats.rms >= activeEnergyActiveRms && stats.peak >= scaledPreRollPeak) {
           utteranceId += 1;
           tailPromise = scheduleFinalDecode(sessionId, utteranceId, preRollSamples, 'flush', false);
         }
@@ -753,6 +868,16 @@ function startWorkerLoop() {
     type: 'ready',
     metrics: engine.metrics,
   });
+
+  return {
+    getActiveVadState: () => ({
+      activeVadThreshold,
+      activeVadPauseMs,
+      activeEnergyOnsetRms,
+      activeEnergyActiveRms,
+      activeFallbackSilenceSamples,
+    }),
+  };
 }
 
 if (parentPort) {
@@ -763,10 +888,19 @@ module.exports = {
   SAMPLE_RATE,
   PRE_ROLL_SAMPLES,
   PARTIAL_INTERVAL_MS,
+  FALLBACK_SILENCE_SAMPLES,
+  DEFAULT_VAD_THRESHOLD,
+  DEFAULT_VAD_PAUSE_MS,
+  ENERGY_ONSET_RMS,
+  ENERGY_ACTIVE_RMS,
   resolveUnpackedPath,
   cleanSenseVoiceText,
   joinRecognizedTexts,
   toFloat32Samples,
   computeFrameStats,
+  normalizeVadConfig,
+  deriveVadRuntimeParams,
+  createRecognizerAndVad,
+  startWorkerLoop,
   PreRollRingBuffer,
 };

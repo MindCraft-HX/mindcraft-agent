@@ -42,6 +42,7 @@ export function useAntigravityHistory({
               _awaitingDone: persisted._awaitingDone,
               cliSessionId: persisted.cliSessionId, filePath: persisted.filePath,
               createdAt: persisted.createdAt ?? null, updatedAt: persisted.updatedAt ?? null,
+              fileSize: persisted.fileSize ?? null,
               titleSource: persisted.titleSource || '',
               _userRenamed: Boolean(persisted._userRenamed),
               _resumeAllowed: persisted._resumeAllowed !== false,

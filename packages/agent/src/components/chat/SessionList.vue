@@ -49,7 +49,7 @@
             v-for="s in group.items"
             :key="s.id"
             class="session-item"
-            :class="{ active: s.id === currentId, pinned: !!s.pinned }"
+            :class="{ active: s.id === currentId, pinned: !!s.pinned, streaming: isStreamingSession(s.id) }"
             @click="$emit('select', s.id)"
           >
             <input
@@ -63,6 +63,12 @@
               @click.stop
             />
             <template v-else>
+              <span
+                v-if="isStreamingSession(s.id)"
+                class="session-streaming-dot"
+                :title="$t('chat.waiting')"
+                aria-hidden="true"
+              ></span>
               <span v-if="s.pinned" class="pin-indicator" :title="$t('chat.pinned')">📌</span>
               <span class="session-title" @dblclick.stop="startRename(s)">
                 {{ s.title || $t('chat.newChat') }}
@@ -109,6 +115,7 @@ import { groupSessionsByDate } from './chatPresets.mjs'
 const props = defineProps({
   sessions: { type: Array, default: () => [] },
   currentId: { type: String, default: null },
+  streamingIds: { type: Array, default: () => [] },
   collapsed: { type: Boolean, default: false },
 })
 
@@ -118,6 +125,11 @@ const searchQuery = ref('')
 const editingId = ref(null)
 const editTitle = ref('')
 const renameInputRef = ref(null)
+
+const streamingIdSet = computed(() => new Set(props.streamingIds || []))
+function isStreamingSession(id) {
+  return Boolean(id && streamingIdSet.value.has(id))
+}
 
 const filteredSessions = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
@@ -298,6 +310,20 @@ function commitRename(id) {
   background: var(--cc-accent-bg);
   color: var(--cc-accent);
   font-weight: 500;
+}
+
+.session-streaming-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cc-accent, #c6613f);
+  flex-shrink: 0;
+  will-change: opacity;
+  animation: session-dot-breathe 1.4s ease-in-out infinite;
+}
+@keyframes session-dot-breathe {
+  0%, 100% { opacity: 0.32; }
+  50% { opacity: 1; }
 }
 
 .pin-indicator {

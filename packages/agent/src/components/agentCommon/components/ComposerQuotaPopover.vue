@@ -549,12 +549,41 @@ const isModelGroupedPlan = computed(() => {
   return wins.some(w => Boolean(w?.groupItem) || Number(w?.modelCount) > 0)
 })
 
+function resolveGroupedWindowFamilyRank(win) {
+  const rawFamily = String(win?.family || '').trim().toLowerCase()
+  if (rawFamily === 'gemini' || rawFamily.startsWith('gemini') || rawFamily === '1p') return 1
+  if (rawFamily === 'partner' || rawFamily === '3p' || rawFamily === 'claude' || rawFamily === 'gpt') return 2
+  const probe = `${win?.label || ''} ${win?.id || ''} ${Array.isArray(win?.models) ? win.models.join(' ') : ''}`.toLowerCase()
+  if (probe.includes('gemini')) return 1
+  if (/claude|gpt|partner|sonnet|opus|haiku|\b3p\b/.test(probe)) return 2
+  return 3
+}
+
+function sortGroupedCycleItems(list) {
+  return list
+    .map((win, idx) => ({ win, idx }))
+    .sort((a, b) => (resolveGroupedWindowFamilyRank(a.win) - resolveGroupedWindowFamilyRank(b.win)) || (a.idx - b.idx))
+    .map(entry => entry.win)
+}
+
 const groupedModelSections = computed(() => {
   const wins = Array.isArray(props.snapshot?.windows) ? props.snapshot.windows : []
-  const five = wins.filter(w => w.windowType === 'five_hour')
-  const weekly = wins.filter(w => w.windowType === 'weekly_limit')
-  const other = wins.filter(w => w.windowType !== 'five_hour' && w.windowType !== 'weekly_limit')
+  const unconfirmed = sortGroupedCycleItems(wins.filter(w => w.windowType === 'current_unconfirmed'))
+  const five = sortGroupedCycleItems(wins.filter(w => w.windowType === 'five_hour'))
+  const weekly = sortGroupedCycleItems(wins.filter(w => w.windowType === 'weekly_limit'))
+  const other = wins.filter(w => (
+    w.windowType !== 'current_unconfirmed'
+    && w.windowType !== 'five_hour'
+    && w.windowType !== 'weekly_limit'
+  ))
   const sections = []
+  if (unconfirmed.length) {
+    sections.push({
+      key: 'current_unconfirmed',
+      title: t('agent.quotaGroupSectionUnconfirmed'),
+      items: unconfirmed,
+    })
+  }
   if (five.length) sections.push({ key: '5h', title: t('agent.quotaGroupSection5h'), items: five })
   if (weekly.length) sections.push({ key: 'weekly', title: t('agent.quotaGroupSectionWeekly'), items: weekly })
   if (other.length) sections.push({ key: 'models', title: t('agent.quotaGroupSectionModels'), items: other })
@@ -649,7 +678,9 @@ function formatWindowTitle(win) {
     ? 'agent.quotaWindow5h'
     : (win.windowType === 'weekly_limit'
       ? (win.cycleKind === '7d' ? 'agent.quotaWindow7d' : 'agent.quotaWindowWeekly')
-      : (win.windowType === 'monthly' ? 'agent.quotaWindowMonthly' : ''))
+      : (win.windowType === 'monthly'
+        ? 'agent.quotaWindowMonthly'
+        : (win.windowType === 'current_unconfirmed' ? 'agent.quotaGroupSectionUnconfirmed' : '')))
   const baseLabel = baseKey ? t(baseKey) : ''
   if (win.label && baseLabel && !win.label.includes(baseLabel)) {
     return `${baseLabel} · ${win.label}`
@@ -661,10 +692,16 @@ function pad2(n) {
   return String(n).padStart(2, '0')
 }
 
-function formatShortDate(iso) {
-  const d = new Date(iso)
-  if (!iso || Number.isNaN(d.getTime())) return ''
+function formatShortDate(isoOrDate) {
+  const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate)
+  if (!isoOrDate || Number.isNaN(d.getTime())) return ''
   return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+function isSameLocalCalendarDay(a, b) {
+  return a.getFullYear() === b.getFullYear()
+    && a.getMonth() === b.getMonth()
+    && a.getDate() === b.getDate()
 }
 
 function formatWindowReset(win) {
@@ -673,15 +710,19 @@ function formatWindowReset(win) {
   if (!win.resetsAt) return ''
   const target = new Date(win.resetsAt)
   if (Number.isNaN(target.getTime())) return ''
-  const diffMs = target.getTime() - Date.now()
+  const nowDate = new Date()
+  const diffMs = target.getTime() - nowDate.getTime()
   if (diffMs > 0 && diffMs <= 24 * 3600 * 1000) {
     const totalMin = Math.max(1, Math.round(diffMs / 60000))
     const h = Math.floor(totalMin / 60)
     const m = totalMin % 60
     const span = h > 0 ? (m > 0 ? `${h}h ${m}m` : `${h}h`) : `${m}m`
-    return `${t('agent.quotaResetsIn', { time: span })} (${pad2(target.getHours())}:${pad2(target.getMinutes())})`
+    const clockText = isSameLocalCalendarDay(target, nowDate)
+      ? `${pad2(target.getHours())}:${pad2(target.getMinutes())}`
+      : formatShortDate(target)
+    return `${t('agent.quotaResetsIn', { time: span })} (${clockText})`
   }
-  return t('agent.quotaResetsAt', { time: formatShortDate(win.resetsAt) })
+  return t('agent.quotaResetsAt', { time: formatShortDate(target) })
 }
 
 function formatNumberLocale(num) {

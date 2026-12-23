@@ -94,6 +94,14 @@ export const useAppPreferencesStore = defineStore('appPreferences', () => {
     })
   }
 
+  async function resetVoiceVadDefaults() {
+    return updatePreferences({
+      voiceSilenceTimeoutMs: DEFAULT_APP_PREFERENCES.voiceSilenceTimeoutMs,
+      voiceVadThreshold: DEFAULT_APP_PREFERENCES.voiceVadThreshold,
+      voiceVadPauseMs: DEFAULT_APP_PREFERENCES.voiceVadPauseMs,
+    })
+  }
+
   const chatFontSize = computed(() => prefs.value.chatFontSize)
   const codeFontSizeMode = computed(() => prefs.value.codeFontSizeMode)
   const codeFontFamily = computed(() => prefs.value.codeFontFamily)
@@ -109,9 +117,17 @@ export const useAppPreferencesStore = defineStore('appPreferences', () => {
   const soundTriggerMode = computed(() => prefs.value.soundTriggerMode)
   const desktopNotificationEnabled = computed(() => prefs.value.desktopNotificationEnabled)
   const flashTaskbarEnabled = computed(() => prefs.value.flashTaskbarEnabled)
+  const voiceAutoSend = computed(() => prefs.value.voiceAutoSend)
   const voiceSilenceTimeoutMs = computed(() => prefs.value.voiceSilenceTimeoutMs)
+  const voiceVadThreshold = computed(() => prefs.value.voiceVadThreshold)
+  const voiceVadPauseMs = computed(() => prefs.value.voiceVadPauseMs)
   const voiceDeviceId = computed(() => prefs.value.voiceDeviceId)
   const voiceIdleHibernate = computed(() => prefs.value.voiceIdleHibernate)
+  const isVoiceVadCustomized = computed(() => (
+    prefs.value.voiceSilenceTimeoutMs !== DEFAULT_APP_PREFERENCES.voiceSilenceTimeoutMs
+    || prefs.value.voiceVadThreshold !== DEFAULT_APP_PREFERENCES.voiceVadThreshold
+    || prefs.value.voiceVadPauseMs !== DEFAULT_APP_PREFERENCES.voiceVadPauseMs
+  ))
 
   return {
     prefs,
@@ -130,11 +146,16 @@ export const useAppPreferencesStore = defineStore('appPreferences', () => {
     soundTriggerMode,
     desktopNotificationEnabled,
     flashTaskbarEnabled,
+    voiceAutoSend,
     voiceSilenceTimeoutMs,
+    voiceVadThreshold,
+    voiceVadPauseMs,
     voiceDeviceId,
     voiceIdleHibernate,
+    isVoiceVadCustomized,
     hydrateFromMain,
     updatePreferences,
     resetAppearanceDefaults,
+    resetVoiceVadDefaults,
   }
 })

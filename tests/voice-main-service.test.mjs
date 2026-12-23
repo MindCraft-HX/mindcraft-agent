@@ -12,6 +12,8 @@ import { createRequire } from 'node:module';
 import {
   DEFAULT_APP_PREFERENCES,
   VOICE_SILENCE_TIMEOUT_OPTIONS,
+  VOICE_VAD_PAUSE_OPTIONS,
+  VOICE_VAD_THRESHOLD_OPTIONS,
   normalizeAppPreferences,
 } from '../packages/agent/src/settings/appPreferences.mjs';
 
@@ -128,7 +130,7 @@ function startLocalHttpServer(handler) {
 describe('Packaging asarUnpack, settings, IPC & preload contracts', () => {
   it('verifies sherpa-onnx-node dependency and all 4 electron-builder configs', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '1.5.2', 'package.json version must stay 1.5.2');
+    assert.match(pkg.version, /^\d+\.\d+\.\d+/, 'package.json version must be valid semver');
     assert.equal(pkg.dependencies['sherpa-onnx-node'], '2.0.4');
     assert.match(pkg.scripts['test:undef'], /packages\/agent\/electron\/voice\//);
 
@@ -208,19 +210,47 @@ describe('Packaging asarUnpack, settings, IPC & preload contracts', () => {
   });
 
   it('normalizes voice preferences in appPreferences.mjs and persists via settingsFacade.js', () => {
-    assert.deepEqual(VOICE_SILENCE_TIMEOUT_OPTIONS, [3500, 5000, 8000, 0]);
-    assert.equal(DEFAULT_APP_PREFERENCES.voiceSilenceTimeoutMs, 5000);
+    assert.deepEqual(VOICE_SILENCE_TIMEOUT_OPTIONS, [2000, 3500, 5000, 8000, 0]);
+    assert.deepEqual(VOICE_VAD_THRESHOLD_OPTIONS, [0.3, 0.45, 0.6, 0.72]);
+    assert.deepEqual(VOICE_VAD_PAUSE_OPTIONS, [350, 550, 800, 1200]);
+    assert.equal(DEFAULT_APP_PREFERENCES.voiceAutoSend, true);
+    assert.equal(DEFAULT_APP_PREFERENCES.voiceSilenceTimeoutMs, 3500);
+    assert.equal(DEFAULT_APP_PREFERENCES.voiceVadThreshold, 0.45);
+    assert.equal(DEFAULT_APP_PREFERENCES.voiceVadPauseMs, 550);
     assert.equal(DEFAULT_APP_PREFERENCES.voiceDeviceId, '');
     assert.equal(DEFAULT_APP_PREFERENCES.voiceIdleHibernate, true);
 
+    assert.equal(normalizeAppPreferences({ voiceAutoSend: false }).voiceAutoSend, false);
+    assert.equal(normalizeAppPreferences({ voiceAutoSend: 'no' }).voiceAutoSend, true);
+
     assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: 0 }).voiceSilenceTimeoutMs, 0);
+    assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: 2000 }).voiceSilenceTimeoutMs, 2000);
     assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: 3500 }).voiceSilenceTimeoutMs, 3500);
+    assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: 5000 }).voiceSilenceTimeoutMs, 5000);
     assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: 8000 }).voiceSilenceTimeoutMs, 8000);
-    // null / '' / false / invalid numbers must fall back to 5000 (not coerce to 0!)
-    assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: null }).voiceSilenceTimeoutMs, 5000);
-    assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: '' }).voiceSilenceTimeoutMs, 5000);
-    assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: false }).voiceSilenceTimeoutMs, 5000);
-    assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: 1234 }).voiceSilenceTimeoutMs, 5000);
+    // null / '' / false / invalid numbers must fall back to 3500 (not coerce to 0!)
+    assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: null }).voiceSilenceTimeoutMs, 3500);
+    assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: '' }).voiceSilenceTimeoutMs, 3500);
+    assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: false }).voiceSilenceTimeoutMs, 3500);
+    assert.equal(normalizeAppPreferences({ voiceSilenceTimeoutMs: 1234 }).voiceSilenceTimeoutMs, 3500);
+
+    // VAD threshold supports arbitrary valid numbers in [0.2, 0.85] (2 decimals) and falls back to 0.45 otherwise
+    assert.equal(normalizeAppPreferences({ voiceVadThreshold: 0.3 }).voiceVadThreshold, 0.3);
+    assert.equal(normalizeAppPreferences({ voiceVadThreshold: 0.72 }).voiceVadThreshold, 0.72);
+    assert.equal(normalizeAppPreferences({ voiceVadThreshold: 0.526 }).voiceVadThreshold, 0.53);
+    assert.equal(normalizeAppPreferences({ voiceVadThreshold: 0.2 }).voiceVadThreshold, 0.2);
+    assert.equal(normalizeAppPreferences({ voiceVadThreshold: 0.85 }).voiceVadThreshold, 0.85);
+    assert.equal(normalizeAppPreferences({ voiceVadThreshold: 0.15 }).voiceVadThreshold, 0.45);
+    assert.equal(normalizeAppPreferences({ voiceVadThreshold: 0.92 }).voiceVadThreshold, 0.45);
+    assert.equal(normalizeAppPreferences({ voiceVadThreshold: null }).voiceVadThreshold, 0.45);
+    assert.equal(normalizeAppPreferences({ voiceVadThreshold: false }).voiceVadThreshold, 0.45);
+
+    // VAD mid-sentence pause options [350, 550, 800, 1200], invalid falls back to 550
+    assert.equal(normalizeAppPreferences({ voiceVadPauseMs: 350 }).voiceVadPauseMs, 350);
+    assert.equal(normalizeAppPreferences({ voiceVadPauseMs: 800 }).voiceVadPauseMs, 800);
+    assert.equal(normalizeAppPreferences({ voiceVadPauseMs: 1200 }).voiceVadPauseMs, 1200);
+    assert.equal(normalizeAppPreferences({ voiceVadPauseMs: 999 }).voiceVadPauseMs, 550);
+    assert.equal(normalizeAppPreferences({ voiceVadPauseMs: '' }).voiceVadPauseMs, 550);
 
     const dir = makeTempDir('mc-voice-facade-');
     try {

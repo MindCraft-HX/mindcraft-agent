@@ -24,7 +24,12 @@ import { codeBuddyPanelProfile } from '../packages/agent/src/components/codeBudd
 import { normalizeAcpCapabilities } from '../packages/agent/src/components/antigravity/utils/acpRuntime.mjs'
 import { buildPersistableCodebuddyChat } from '../packages/agent/src/components/codeBuddy/utils/codebuddyRuntimeState.mjs'
 import { buildPersistableAntigravityChat } from '../packages/agent/src/components/antigravity/utils/runtimeState.mjs'
-import { findTurnAuthFailure, isAuthFailureText } from '../packages/agent/src/components/agentCommon/utils/turnFailureModel.mjs'
+import {
+  findTurnAuthFailure,
+  isAuthFailureSystemHint,
+  isAuthFailureText,
+  isErrorShapedMessage,
+} from '../packages/agent/src/components/agentCommon/utils/turnFailureModel.mjs'
 import { useCodebuddyAgentStream } from '../packages/agent/src/components/codeBuddy/composables/useCodebuddyAgentStream.js'
 
 const require = createRequire(import.meta.url)
@@ -1560,12 +1565,46 @@ test('shared shell: a 401 / 403 in a turn adds one plain explanation with a conf
   const system = { id: 't3', messages: [{ id: 'u1', role: 'user', text: 'x' }, { id: 's1', role: 'system', text: '⚠️ request failed: 403 Forbidden' }] }
   assert.equal(shellNoteAuthFailure().note(system), true)
 
-  // 只认报错性质的消息：正常回复里提到 401、别的错误、别的工具出错、之前那一轮的鉴权失败，都不触发。
+  // 只认报错性质的消息：正常回复里提到 401、别的错误、任何工作区工具（shell/bash/mcp_tool 等）非零退出、
+  // 本轮中途瞬时 401 但后续已正常吐出助手回复、之前那一轮的鉴权失败，都不触发。
   for (const messages of [
     [{ id: 'u1', role: 'user', text: '401 是什么意思？' }, { id: 'a1', role: 'assistant', text: 'HTTP 401 Unauthorized 表示没有提供有效的身份凭证。' }],
     [{ id: 'u1', role: 'user', text: 'x' }, { id: 'a1', role: 'assistant', text: '⚠ agent executor error: Error 500, Status: 500 Internal Server Error' }],
     [{ id: 'u1', role: 'user', text: 'x' }, { id: 'a1', role: 'assistant', text: AGY_RAW_401 }, { id: 'u2', role: 'user', text: '再试' }, { id: 'a2', role: 'assistant', text: 'OK' }],
     [{ id: 'u1', role: 'user', text: 'x' }, { id: 'c1', role: 'tool', toolName: 'shell', status: 'error', text: 'command not found' }],
+    // 真机复现回归（Codex 18:23 部署轮）：工作区 shell 工具 exit_code=1，命令含 response.status==401 与 unauthorized=[]
+    [
+      { id: 'u1', role: 'user', text: '部署并验收' },
+      {
+        id: 'c1',
+        role: 'tool',
+        toolName: 'shell',
+        rawType: 'command_execution',
+        status: 'error',
+        text: JSON.stringify({
+          command: "unauthorized=[]; if response.status==401:unauthorized.append(path); browser.close()",
+          status: 'failed',
+          exit_code: 1,
+        }),
+        toolError: '401 Unauthorized AssertionError',
+      },
+      { id: 'a1', role: 'assistant', text: '已部署到生产环境。线上资源和页面验证均已通过。' },
+    ],
+    // 即使工作区工具出错后还没有后续助手文字，shell / bash / mcp_tool / read 也绝不能算渠道鉴权报错
+    [{ id: 'u1', role: 'user', text: 'x' }, { id: 'c1', role: 'tool', toolName: 'shell', status: 'error', text: '401 Unauthorized', toolError: '403 Forbidden invalid_api_key' }],
+    [{ id: 'u1', role: 'user', text: 'x' }, { id: 'c1', role: 'tool', toolName: 'bash', status: 'error', text: 'HTTP 401 Unauthorized' }],
+    [{ id: 'u1', role: 'user', text: 'x' }, { id: 'c1', role: 'tool', toolName: 'mcp_tool', status: 'error', toolError: '401 Unauthorized' }],
+    // 本轮中途曾出现协议 error / ⚠ 系统瞬时 401 重试告警，但随后恢复并正常吐出非报错助手回复
+    [
+      { id: 'u1', role: 'user', text: 'x' },
+      { id: 'e1', role: 'tool', toolName: 'error', status: 'error', text: 'Reconnecting... 1/5 (401 Unauthorized)' },
+      { id: 'a1', role: 'assistant', text: '已部署到生产环境。' },
+    ],
+    [
+      { id: 'u1', role: 'user', text: 'x' },
+      { id: 's1', role: 'system', text: '⚠️ transient upstream 403 Forbidden, retrying...' },
+      { id: 'a1', role: 'assistant', text: '重试成功，任务已完成。' },
+    ],
     [{ id: 'u1', role: 'user', text: 'x' }, { id: 'c1', role: 'tool', toolName: 'error', status: 'done', text: '401 Unauthorized' }],
     [],
   ]) {
@@ -1575,12 +1614,41 @@ test('shared shell: a 401 / 403 in a turn adds one plain explanation with a conf
     assert.deepEqual(shell.pushed, [])
   }
 
+  // WorkBuddy 真实鉴权报错即使 error 卡片排在 assistant('401 Unauthorized') 前面，同样能识别
+  assert.equal(isErrorShapedMessage({ role: 'tool', toolName: 'shell', status: 'error', text: '401 Unauthorized' }), false)
+  assert.equal(isErrorShapedMessage({ role: 'tool', toolName: 'error', status: 'error', text: '401 Unauthorized' }), true)
+  assert.equal(isErrorShapedMessage({ role: 'tool', rawType: 'error', status: 'error', text: '401 Unauthorized' }), true)
+  const wbReverse = {
+    id: 't-wb-rev',
+    messages: [
+      { id: 'u1', role: 'user', text: '只回复 OK' },
+      { id: 'c1', role: 'tool', toolName: 'error', status: 'error', text: '401 Unauthorized' },
+      { id: 'a1', role: 'assistant', text: '401 Unauthorized' },
+    ],
+  }
+  assert.equal(shellNoteAuthFailure().note(wbReverse), true)
+
+  // 连续两轮都真实 401 时：推入新一轮提示前先去重旧条目，不跨轮堆叠两条横幅
+  const stacked = {
+    id: 't-stack',
+    messages: [
+      { id: 'u1', role: 'user', text: '第一次' },
+      { id: 'a1', role: 'assistant', text: AGY_RAW_401 },
+      { id: 'm-old', role: 'system', text: 'agent.authFailureHint', _action: 'settings', _authFailure: true },
+      { id: 'u2', role: 'user', text: '第二次' },
+      { id: 'a2', role: 'assistant', text: AGY_RAW_401 },
+    ],
+  }
+  assert.equal(shellNoteAuthFailure().note(stacked), true)
+  assert.equal(stacked.messages.filter(m => m._authFailure).length, 1, 'deduplicates prior turn auth hint')
+  assert.equal(stacked.messages.at(-1)?._authFailure, true)
+
   // 入口在回合结束时检查；用户主动停止的那一轮不看。
   const shell = read(SHELL)
   const start = shell.indexOf('function onOrderedAgentDone(payload) {')
   const end = shell.indexOf('\nfunction ', start + 1)
   const done = shell.slice(start, end)
-  assert.match(done, /^function onOrderedAgentDone\(payload\) \{\r?\n {2}if \(heldStream\.done\(payload\)\) return\r?\n {2}onAgentDone\(payload\)/)
+  assert.match(done, /^function onOrderedAgentDone\(payload\) \{\r?\n {2}if \(heldStream\.done\(payload\)\) return[\s\S]{0,260}?onAgentDone\(payload\)/)
   assert.match(done, /if \(payload\?\.reason !== 'aborted'\) \{[\s\S]{0,160}noteTurnAuthFailure\(failedChat\)/)
 })
 
@@ -1677,16 +1745,24 @@ test('WorkBuddy: an error card whose text is an auth failure is titled as such i
   assert.equal(errorCard('401 Unauthorized', labelled).status, 'error')
 })
 
-test('the explanation carries a configure entry: the card asks the mounting shell; without one it is the plain system line', () => {
+test('the explanation carries a configure entry and a manual dismiss button across all 4 providers', () => {
   const card = read(`${AGENT_COMMON}/components/messages/SystemMessageCard.vue`)
-  assert.match(card, /v-else-if="msg\._action && runAction" class="msg-system msg-system--action"/)
-  assert.match(card, /@click="runAction\(msg\._action\)"/)
-  assert.match(card, /\{\{ \$t\(ACTION_LABELS\[msg\._action\] \|\| 'agent\.composerOpenSettings'\) \}\}/)
-  assert.match(card, /inject\('agentMessageAction', null\)/)
+  const claudeCard = read('packages/agent/src/components/claudeCode/components/messages/SystemMessageCard.vue')
+  for (const [label, sfc] of [['agentCommon', card], ['claudeCode', claudeCard]]) {
+    assert.match(sfc, /v-else-if="msg\._action && runAction" class="msg-system msg-system--action"/, label)
+    assert.match(sfc, /@click="runAction\(msg\._action\)"/, label)
+    assert.match(sfc, /\{\{ \$t\(ACTION_LABELS\[msg\._action\] \|\| 'agent\.composerOpenSettings'\) \}\}/, label)
+    assert.match(sfc, /inject\('agentMessageAction', null\)/, label)
+    assert.match(sfc, /inject\('agentMessageDismiss', null\)/, label)
+    assert.match(sfc, /v-if="\(msg\._authFailure \|\| msg\._dismissible\) && dismissMessage"/, label)
+    assert.match(sfc, /@click="dismissMessage\(msg\)"/, label)
+    assert.match(sfc, /\$t\('common\.close'\)/, label)
+  }
   assert.match(card, /v-else class="msg-system">\{\{ msg\.text \}\}<\/div>/, 'a system line without an action is unchanged')
 
   const shell = read(SHELL)
   assert.match(shell, /provide\('agentMessageAction', action => \{\r?\n {2}if \(action === 'settings'\) openSettings\(\)\r?\n\}\)/)
+  assert.match(shell, /provide\('agentMessageDismiss', msg => \{\r?\n {2}dismissTabSystemMessage\(msg\)\r?\n\}\)/)
   assert.match(shell, /authFailureLabel: \(\) => t\('agent\.authFailureCardLabel'\)/)
   assert.match(read(`${AGENT_COMMON}/composables/createAgentStreamComposable.mjs`), /activityLabel: handler\.activityLabel\?\.\(item\) \|\| getActivityLabel\(toolName\)/)
   for (const locale of ['zh-CN', 'en']) {
@@ -1694,7 +1770,137 @@ test('the explanation carries a configure entry: the card asks the mounting shel
     for (const key of ['authFailureHint', 'authFailureCardLabel', 'probeAuthFailed', 'composerOpenSettings']) {
       assert.ok(dict.agent[key], `${locale}: agent.${key}`)
     }
+    assert.ok(dict.common?.close, `${locale}: common.close`)
   }
+})
+
+test('shared shell: auth failure hints self-heal across restore, channel save/switch, new send, normal stream output, clean turn done, and manual dismiss', async () => {
+  const source = read(SHELL)
+  const sliceFn = decl => {
+    const start = source.indexOf(decl)
+    const end = source.indexOf('\n}', start) + 2
+    assert.ok(start >= 0 && end > start, `${decl} must remain inspectable`)
+    return source.slice(start, end)
+  }
+
+  // ⑤ makeRestoredChat：冷启动从 panel-state.json 恢复历史消息时自动洗净新旧形态残留提示，正常系统消息保留
+  const makeRestored = new Function(
+    'MAX_MESSAGES', 'runtime', 'resolveRunMode', 'profile', 'providerDefaults', 'history', 't',
+    `${sliceFn('function makeRestoredChat(c, messages) {')}\nreturn makeRestoredChat;`,
+  )(
+    60,
+    codeBuddyPanelProfile.runtime,
+    (prof, mode) => ({ id: mode || prof.defaultRunMode }),
+    codeBuddyPanelProfile,
+    { value: {} },
+    codeBuddyPanelProfile.history,
+    key => (key === 'agent.authFailureHint' ? 'API Key 无效或没有权限，请检查当前渠道。' : key),
+  )
+  const restored = makeRestored({ id: 'chat-1', name: '会话', sessionId: 's1' }, [
+    { id: 'u1', role: 'user', text: '部署' },
+    { id: 'a1', role: 'assistant', text: '已部署到生产环境。' },
+    { id: 'm-flagged', role: 'system', text: 'API Key 无效或没有权限，请检查当前渠道。', _action: 'settings', _authFailure: true },
+    { id: 'm-legacy', role: 'system', text: 'API Key 无效或没有权限，请检查当前渠道。', _action: 'settings' },
+    { id: 'm-aborted', role: 'system', text: '已中断' },
+  ])
+  assert.deepEqual(restored.messages.map(m => m.id), ['u1', 'a1', 'm-aborted'])
+
+  // ④ handleProviderActivated：保存/切换到有效 API Key 渠道（含同渠道原位改好 Key）时自动清除残留
+  const staleChat = {
+    id: 'c1',
+    messages: [
+      { id: 'u1', role: 'user', text: 'hi' },
+      { id: 'm-auth', role: 'system', text: 'agent.authFailureHint', _action: 'settings', _authFailure: true },
+    ],
+  }
+  const activeWithStale = {
+    id: 'tab-1',
+    messages: [
+      { id: 'u2', role: 'user', text: 'test' },
+      { id: 'm-legacy', role: 'system', text: 'agent.authFailureHint', _action: 'settings' },
+    ],
+  }
+  const sameChannelFixedKey = { authMode: 'apiKey', hasApiKey: true, providerId: 'ch-a', baseUrl: 'https://a.invalid', model: 'model-a' }
+  const activated = shellProviderActivated({
+    profile: codeBuddyPanelProfile,
+    before: sameChannelFixedKey,
+    defaults: sameChannelFixedKey,
+    chats: [staleChat],
+    tab: activeWithStale,
+  })
+  await activated.handle()
+  assert.deepEqual(staleChat.messages.map(m => m.id), ['u1'], 'background chat auth hint cleared on valid channel save')
+  assert.deepEqual(activeWithStale.messages.map(m => m.id), ['u2'], 'active tab legacy auth hint cleared even when runtime key unchanged')
+
+  // ② 流式正常非报错助手输出与 turn.completed 自愈清除（报错流式文字 ⚠ 401 不误清）
+  const chatsBySession = new Map()
+  let savedCount = 0
+  const streamHelpers = new Function(
+    'findChatBySessionKey', 'findTurnAuthFailure', 'isAuthFailureSystemHint',
+    'isAuthFailureText', 'isErrorShapedMessage', 'saveHistory', 't',
+    `${sliceFn('function clearTabAuthFailureHints(')}\n`
+      + `${sliceFn('function hasPotentialAuthFailureHint(')}\n`
+      + `${sliceFn('function extractNormalStreamAssistantText(')}\n`
+      + `${sliceFn('function healTabAuthFailureOnStreamMessage(')}\n`
+      + 'return { clearTabAuthFailureHints, healTabAuthFailureOnStreamMessage };',
+  )(
+    sid => chatsBySession.get(sid) || null,
+    findTurnAuthFailure,
+    isAuthFailureSystemHint,
+    isAuthFailureText,
+    isErrorShapedMessage,
+    () => { savedCount += 1 },
+    key => key,
+  )
+
+  const streamTab = {
+    id: 'c-stream',
+    messages: [
+      { id: 'u1', role: 'user', text: '前序失败轮' },
+      { id: 'm-auth', role: 'system', text: 'agent.authFailureHint', _action: 'settings', _authFailure: true },
+      { id: 'u2', role: 'user', text: '新轮次' },
+      { id: 'a2', role: 'assistant', text: AGY_RAW_401 },
+    ],
+  }
+  chatsBySession.set('s-stream', streamTab)
+  assert.equal(
+    streamHelpers.healTabAuthFailureOnStreamMessage({
+      sessionId: 's-stream',
+      msg: { type: 'assistant', message: { content: [{ type: 'text', text: AGY_RAW_401 }] } },
+    }),
+    false,
+    'error-shaped 401 assistant text must not prematurely clear the hint',
+  )
+  assert.equal(streamTab.messages.some(m => m._authFailure), true)
+
+  // 正常流式助手文字到达 → 立即自愈清除并落盘
+  streamTab.messages[3] = { id: 'a2', role: 'assistant', text: '已部署到生产环境。' }
+  assert.equal(
+    streamHelpers.healTabAuthFailureOnStreamMessage({
+      sessionId: 's-stream',
+      msg: { type: 'item.completed', item: { type: 'agent_message', text: '已部署到生产环境。' } },
+    }),
+    true,
+  )
+  assert.equal(streamTab.messages.some(m => m._authFailure), false)
+  assert.equal(savedCount, 1)
+
+  // ① sendMessage 含发送前自愈清除，③ onOrderedAgentDone 含无鉴权报错收尾自愈清除，手动关闭 dismissTabSystemMessage 可精确移除
+  const sendFnSource = source.slice(source.indexOf('async function sendMessage('), source.indexOf('\nfunction sendFromStatusBar('))
+  assert.match(sendFnSource, /clearTabAuthFailureHints\(tab\)/)
+  const doneFnSource = source.slice(source.indexOf('function onOrderedAgentDone(payload) {'), source.indexOf('\n// 输入法组字期间'))
+  assert.match(doneFnSource, /if \(!findTurnAuthFailure\(withoutHints\)\) \{\r?\n {8}clearTabAuthFailureHints\(failedChat, \{ save: true \}\)/)
+
+  let dismissSaves = 0
+  const dismissMsg = { id: 'm-dismiss', role: 'system', text: 'agent.authFailureHint', _action: 'settings', _authFailure: true }
+  const dismissTab = { id: 't-dismiss', messages: [{ id: 'u1', role: 'user', text: 'hi' }, dismissMsg] }
+  const dismissFn = new Function(
+    'activeTab', 'projects', 'saveHistory',
+    `${sliceFn('function dismissTabSystemMessage(')}\nreturn dismissTabSystemMessage;`,
+  )(ref(dismissTab), ref([{ chats: [dismissTab] }]), () => { dismissSaves += 1 })
+  assert.equal(dismissFn({ id: 'm-dismiss' }), true)
+  assert.deepEqual(dismissTab.messages.map(m => m.id), ['u1'])
+  assert.equal(dismissSaves, 1)
 })
 
 // ── 发送被拦截的消息不伪装成已发送；拦截原因按真实原因说（2026-12-18 真机回归第 6 节第 6 条）──

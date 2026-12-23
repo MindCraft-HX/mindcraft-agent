@@ -69,6 +69,7 @@ function createMockVoiceEnvironment({
   const progressListeners = new Set()
   const calls = {
     startSession: [],
+    startSessionPayloads: [],
     pushAudio: [],
     flushSession: [],
     stopSession: [],
@@ -128,6 +129,7 @@ function createMockVoiceEnvironment({
     voiceStartSession: async (payload) => {
       const sid = typeof payload === 'string' ? payload : payload?.sessionId
       calls.startSession.push(sid)
+      calls.startSessionPayloads.push(payload)
       if (!isModelInstalled) {
         return { ok: false, code: 'MODEL_NOT_INSTALLED', error: 'Not installed' }
       }
@@ -966,30 +968,57 @@ test('VoiceMicButton and VoiceInputSettings SSR render all visual states & 4 car
     appSettings.use(i18n)
     const settingsHtml = await renderToString(appSettings)
     assert.match(settingsHtml, /SenseVoice-Small \(int8\) \+ Silero VAD/)
+    assert.match(settingsHtml, /data-testid="voice-auto-send-toggle"/)
+    assert.match(settingsHtml, /data-testid="voice-silence-2000"/)
     assert.match(settingsHtml, /data-testid="voice-silence-3500"/)
     assert.match(settingsHtml, /data-testid="voice-silence-5000"/)
     assert.match(settingsHtml, /data-testid="voice-silence-8000"/)
     assert.match(settingsHtml, /data-testid="voice-silence-0"/)
+    assert.match(settingsHtml, /data-testid="voice-vad-pause-350"/)
+    assert.match(settingsHtml, /data-testid="voice-vad-pause-550"/)
+    assert.match(settingsHtml, /data-testid="voice-vad-pause-800"/)
+    assert.match(settingsHtml, /data-testid="voice-vad-pause-1200"/)
+    assert.match(settingsHtml, /data-testid="voice-vad-threshold-0\.3"/)
+    assert.match(settingsHtml, /data-testid="voice-vad-threshold-0\.45"/)
+    assert.match(settingsHtml, /data-testid="voice-vad-threshold-0\.6"/)
+    assert.match(settingsHtml, /data-testid="voice-vad-threshold-0\.72"/)
+    assert.doesNotMatch(settingsHtml, /data-testid="voice-vad-reset-btn"/, 'reset button hidden when at default 3500/550/0.45')
     assert.match(settingsHtml, /data-testid="voice-shortcut-recorder"/)
     assert.match(settingsHtml, /data-testid="voice-device-select"/)
     assert.match(settingsHtml, /data-testid="voice-idle-hibernate-toggle"/)
     assert.doesNotMatch(settingsHtml, /settings\.voice|shortcuts\./, `${lang}: no raw i18n keys in VoiceInputSettings`)
+
+    // Customizing a VAD parameter reveals the reset button, and resetVoiceVadDefaults restores 3500/550/0.45
+    const prefsStore = appPrefsStoreMod.useAppPreferencesStore()
+    await prefsStore.updatePreferences({ voiceVadThreshold: 0.72, voiceVadPauseMs: 1200, voiceSilenceTimeoutMs: 2000 })
+    const customizedHtml = await renderToString(createSSRApp({
+      render: () => h(VoiceInputSettings, { embedded: true }),
+    }).use(pinia).use(i18n))
+    assert.match(customizedHtml, /data-testid="voice-vad-reset-btn"/)
+    await prefsStore.resetVoiceVadDefaults()
+    assert.equal(prefsStore.voiceSilenceTimeoutMs, 3500)
+    assert.equal(prefsStore.voiceVadPauseMs, 550)
+    assert.equal(prefsStore.voiceVadThreshold, 0.45)
   }
 
-  // Verify CliAgentPanelShell and SideAskComposer preserve uncontrolled zero-jank & flushBeforeSend wiring
+  // Verify CliAgentPanelShell and SideAskComposer preserve uncontrolled zero-jank, flushBeforeSend & onAutoSend wiring
   const shellSource = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
   assert.match(shellSource, /<VoiceMicButton[\s\S]{0,200}:dictation="voiceDictation"/)
+  assert.match(shellSource, /const voiceDictation = useVoiceDictation\(\{[\s\S]{0,700}onAutoSend:\s*\(\)\s*=>\s*\{\s*void sendMessage\(\)\s*\}/)
   assert.match(shellSource, /await voiceDictation\.flushBeforeSend\(\)/)
   assert.match(shellSource, /voiceDictation\.flushAndStopOnScopeChange\(\)/)
   assert.match(shellSource, /lastInputSyncedValue = str/, 'preserves uncontrolled textarea zero-jank mechanism')
 
   const sideAskSource = read('packages/agent/src/components/agentCommon/components/SideAskComposer.vue')
   assert.match(sideAskSource, /<VoiceMicButton[\s\S]{0,200}:dictation="voiceDictation"/)
+  assert.match(sideAskSource, /const voiceDictation = useVoiceDictation\(\{[\s\S]{0,800}onAutoSend:\s*\(\)\s*=>\s*\{\s*if \(canSend\.value\) void doSend\(\)\s*\}/)
   assert.match(sideAskSource, /await voiceDictation\.flushBeforeSend\(\)/)
 
   // Verify lightweight Chat InputArea mounts VoiceMicButton inside chat-input-actions (left of send/stop),
-  // flushes speech tail before send, and stops mic on sessionId switch & unmount
+  // wires @auto-send="onVoiceAutoSend", flushes speech tail before send, and stops mic on sessionId switch & unmount
   const chatInputSource = read('packages/agent/src/components/chat/InputArea.vue')
+  assert.match(chatInputSource, /<VoiceMicButton[\s\S]{0,400}@auto-send="onVoiceAutoSend"/)
+  assert.match(chatInputSource, /function onVoiceAutoSend\(\)\s*\{\s*if \(!props\.isStreaming && canSend\.value\) void doSend\(\)\s*\}/)
   assert.match(
     chatInputSource,
     /data-testid="chat-input-actions"[\s\S]{0,200}<VoiceMicButton[\s\S]{0,600}data-testid="chat-send-btn"/,
@@ -1217,6 +1246,11 @@ test('InputArea mounts VoiceMicButton left of send button, flushes speech before
   Object.defineProperty(globalThis, 'requestAnimationFrame', { configurable: true, writable: true, value: cb => setTimeout(cb, 0) })
   Object.defineProperty(globalThis, 'cancelAnimationFrame', { configurable: true, writable: true, value: id => clearTimeout(id) })
 
+  const savedRaf = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame')
+  const savedCaf = Object.getOwnPropertyDescriptor(globalThis, 'cancelAnimationFrame')
+  Object.defineProperty(globalThis, 'requestAnimationFrame', { configurable: true, writable: true, value: cb => setTimeout(cb, 0) })
+  Object.defineProperty(globalThis, 'cancelAnimationFrame', { configurable: true, writable: true, value: id => clearTimeout(id) })
+
   try {
     const state = reactive({ sessionId: 'topic-1', isStreaming: false })
     const sentPayloads = []
@@ -1291,9 +1325,420 @@ test('InputArea mounts VoiceMicButton left of send button, flushes speech before
     await flush(15)
     assert.equal(textarea.value, '话题一未发完的语音')
 
+    // 4) VAD silence-timeout auto-send on InputArea: automatically sends with sendingSessionId,
+    //    whereas manual click stop keeps text in draft without auto-sending!
+    state.sessionId = 'topic-auto'
+    await flush(15)
+    fire(micBtn, 'click')
+    await flush(15)
+    const sidAuto = env.calls.startSession.at(-1)
+    env.emitVoiceEvent({ type: 'vad', sessionId: sidAuto, rms: 0.1, db: -20, speaking: true })
+    env.emitVoiceEvent({ type: 'partial', sessionId: sidAuto, utteranceId: 1, text: '豆包式自动发送' })
+    env.emitVoiceEvent({ type: 'vad', sessionId: sidAuto, rms: 0.001, db: -60, speaking: false })
+    await flush()
+
+    // Manual click stop first: must NOT auto-send, keeps text in textarea for editing
+    const sentBeforeManual = sentPayloads.length
+    fire(micBtn, 'click')
+    await flush(25)
+    assert.equal(sentPayloads.length, sentBeforeManual, 'manual click stop must never auto-send')
+    assert.equal(textarea.value, '轻量对话语音发送闭环。')
+
+    // Now start again, speak, and wait past default 3500ms silence timeout -> auto-sends!
+    // Wait or drive silence timeout via real timer with short preference (2000ms) or store patch
+    const prefsStore = appPrefsStoreMod.useAppPreferencesStore()
+    await prefsStore.updatePreferences({ voiceAutoSend: true, voiceSilenceTimeoutMs: 2000 })
+    // Re-open mic and let 2000ms silence-timeout fire naturally (or via exposed VoiceMicButton ref)
+    fire(micBtn, 'click')
+    await flush(15)
+    const sidAuto2 = env.calls.startSession.at(-1)
+    env.emitVoiceEvent({ type: 'final', sessionId: sidAuto2, utteranceId: 1, text: '说完停顿自动发。' })
+    await flush(2150)
+    assert.equal(sentPayloads.length, sentBeforeManual + 1, 'InputArea auto-sends on VAD silence-timeout')
+    assert.match(sentPayloads.at(-1).text, /说完停顿自动发/)
+    assert.equal(textarea.value, '', 'draft cleared after InputArea auto-send')
+
     app.unmount()
   } finally {
     _resetVoiceDictationGlobalsForTest()
+    _resetLiveAppPreferencesForTest(DEFAULT_APP_PREFERENCES)
+    for (const [k, desc] of Object.entries(savedGlobals)) {
+      if (desc) Object.defineProperty(globalThis, k, desc)
+      else delete globalThis[k]
+    }
+  }
+})
+
+// ── 6. VAD 静音自动发送四重防误发护栏、vadConfig 动态透传与 SideAskComposer 端到端闭环 ──
+
+test('auto-send 4-guardrail safety: triggers ONLY on silence-timeout with recognized speech & voiceAutoSend=true, never on empty timeout, noise-only VAD, manual/shortcut stop, or disabled toggle, and forwards vadConfig', async (t) => {
+  _resetVoiceDictationGlobalsForTest()
+  _resetLiveAppPreferencesForTest(DEFAULT_APP_PREFERENCES)
+
+  let fakeNow = 1000
+  let autoSendEnabled = true
+  let vadThreshold = 0.72
+  let vadPauseMs = 1200
+  let silenceMs = 3500
+  let currentScope = 'scope-1'
+  let text = ''
+  const autoSentTexts = []
+
+  const env = createMockVoiceEnvironment({
+    installed: true,
+    flushText: '',
+  })
+  const el = createMockTextarea('', 0)
+
+  const dictation = useVoiceDictation({
+    getTextarea: () => el,
+    getText: () => text,
+    setText: (val, caret) => {
+      text = val
+      el.value = val
+      el.setSelectionRange(caret, caret)
+    },
+    getScopeKey: () => currentScope,
+    onAutoSend: (finalText) => {
+      autoSentTexts.push(finalText)
+    },
+    getAutoSend: () => autoSendEnabled,
+    getSilenceTimeoutMs: () => silenceMs,
+    getVadThreshold: () => vadThreshold,
+    getVadPauseMs: () => vadPauseMs,
+    now: () => fakeNow,
+    electronAPI: env.electronAPI,
+    mediaDevices: env.mediaDevices,
+    createAudioContext: env.createAudioContext,
+  })
+  t.after(() => {
+    dictation.dispose()
+    _resetVoiceDictationGlobalsForTest()
+    _resetLiveAppPreferencesForTest(DEFAULT_APP_PREFERENCES)
+  })
+
+  // Case 1: Forwards dynamic vadConfig to voiceStartSession AND auto-sends on silence-timeout with recognized speech
+  const s1 = await dictation.startListening({ mode: 'continuous' })
+  assert.equal(s1.ok, true)
+  assert.deepEqual(env.calls.startSessionPayloads.at(-1), {
+    sessionId: s1.sessionId,
+    vadConfig: {
+      threshold: 0.72,
+      minSilenceDurationMs: 1200,
+    },
+  })
+
+  fakeNow = 1500
+  env.emitVoiceEvent({ type: 'vad', sessionId: s1.sessionId, rms: 0.12, db: -18, speaking: true })
+  env.emitVoiceEvent({ type: 'partial', sessionId: s1.sessionId, utteranceId: 1, text: '帮我重构这段逻辑' })
+  env.emitVoiceEvent({ type: 'final', sessionId: s1.sessionId, utteranceId: 1, text: '帮我重构这段逻辑。' })
+  fakeNow = 2000
+  env.emitVoiceEvent({ type: 'vad', sessionId: s1.sessionId, rms: 0.001, db: -60, speaking: false })
+
+  // 3500ms silence -> triggers silence-timeout -> auto-sends!
+  fakeNow = 5500
+  dictation.tickSilenceTimer(fakeNow)
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(dictation.isListening.value, false)
+  assert.deepEqual(autoSentTexts, ['帮我重构这段逻辑。'])
+
+  // Case 2: Existing hand-typed draft + mic opened with ZERO speech (and even ambient noise shaking VAD speaking=true!) -> NEVER auto-sends old draft!
+  autoSentTexts.length = 0
+  text = '手打的未写完重要草稿'
+  el.value = text
+  el.setSelectionRange(text.length, text.length)
+  fakeNow = 10000
+  const s2 = await dictation.startListening({ mode: 'continuous' })
+  // Ambient noise shakes VAD speaking=true -> false, but recognizer produces NO text
+  fakeNow = 10500
+  env.emitVoiceEvent({ type: 'vad', sessionId: s2.sessionId, rms: 0.04, db: -28, speaking: true })
+  fakeNow = 10800
+  env.emitVoiceEvent({ type: 'vad', sessionId: s2.sessionId, rms: 0.001, db: -60, speaking: false })
+  fakeNow = 10800 + 3500
+  dictation.tickSilenceTimer(fakeNow)
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(dictation.isListening.value, false)
+  assert.deepEqual(autoSentTexts, [], 'noise-only or empty silence-timeout MUST NEVER auto-send existing hand-typed draft!')
+  assert.equal(text, '手打的未写完重要草稿')
+
+  // Case 3: Manual click stop / shortcut-toggle / PTT release / worker-error -> keeps text for editing, NEVER auto-sends!
+  for (const manualReason of ['manual', 'shortcut-toggle', 'ptt-release', 'preempted']) {
+    text = ''
+    el.value = ''
+    fakeNow += 10000
+    const s = await dictation.startListening({ mode: 'continuous' })
+    env.emitVoiceEvent({ type: 'final', sessionId: s.sessionId, utteranceId: 1, text: `语音内容-${manualReason}` })
+    await dictation.flushAndStop(manualReason)
+    assert.deepEqual(autoSentTexts, [], `reason="${manualReason}" must keep text without auto-sending`)
+    assert.equal(text, `语音内容-${manualReason}`)
+  }
+
+  // Case 4: voiceAutoSend = false -> silence-timeout stops mic and keeps text in composer without auto-sending!
+  autoSendEnabled = false
+  text = ''
+  el.value = ''
+  fakeNow = 90000
+  vadThreshold = 0.3
+  vadPauseMs = 350
+  const s4 = await dictation.startListening({ mode: 'continuous' })
+  assert.deepEqual(env.calls.startSessionPayloads.at(-1).vadConfig, {
+    threshold: 0.3,
+    minSilenceDurationMs: 350,
+  })
+  env.emitVoiceEvent({ type: 'final', sessionId: s4.sessionId, utteranceId: 1, text: '关闭自动发送时只留文字。' })
+  fakeNow = 94000
+  dictation.tickSilenceTimer(fakeNow)
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(dictation.isListening.value, false)
+  assert.deepEqual(autoSentTexts, [], 'voiceAutoSend=false must not auto-send on silence-timeout')
+  assert.equal(text, '关闭自动发送时只留文字。')
+})
+
+test('SideAskComposer auto-sends dictated question on VAD silence-timeout and keeps draft on manual stop', async () => {
+  _resetVoiceDictationGlobalsForTest()
+  _resetLiveAppPreferencesForTest(DEFAULT_APP_PREFERENCES)
+
+  const { createRenderer, h, nextTick } = require('vue')
+  const { loadLocales, loadSfc, translateWith } = await import('./helpers/sfc-ssr.mjs')
+  const voiceDictMod = await import('../packages/agent/src/components/agentCommon/composables/useVoiceDictation.js')
+  const attachmentsMod = await import('../packages/agent/src/components/agentCommon/composables/useImageAttachments.js')
+  const autosizeMod = await import('../packages/agent/src/components/agentCommon/composables/useTextareaAutosize.js')
+  const appPrefsStoreMod = await import('../packages/agent/src/stores/useAppPreferencesStore.js')
+  const appPrefsMod = await import('../packages/agent/src/settings/appPreferences.mjs')
+
+  const locales = loadLocales()
+  const t = translateWith(locales, 'zh')
+  const pinia = createPinia()
+  setActivePinia(pinia)
+
+  let fakeNow = 1000
+  let capturedDictation = null
+  const env = createMockVoiceEnvironment({ installed: true })
+
+  const imageBarMod = loadSfc('packages/agent/src/components/agentCommon/components/ImageAttachmentBar.vue', 'side-ask-auto-img')
+  const { component: VoiceMicButton } = loadSfc(
+    'packages/agent/src/components/agentCommon/components/VoiceMicButton.vue',
+    'side-ask-auto-mic',
+    {
+      'vue-i18n': { useI18n: () => ({ t }) },
+      '../composables/useVoiceDictation.js': voiceDictMod,
+    },
+  )
+  const { component: SideAskComposer } = loadSfc(
+    'packages/agent/src/components/agentCommon/components/SideAskComposer.vue',
+    'side-ask-auto-composer',
+    {
+      './ImageAttachmentBar.vue': imageBarMod.component,
+      './VoiceMicButton.vue': VoiceMicButton,
+      '../composables/useImageAttachments.js': attachmentsMod,
+      '../composables/useTextareaAutosize.js': autosizeMod,
+      '../composables/useVoiceDictation.js': {
+        ...voiceDictMod,
+        useVoiceDictation: (opts) => {
+          const inst = voiceDictMod.useVoiceDictation({
+            ...opts,
+            now: () => fakeNow,
+            electronAPI: env.electronAPI,
+            mediaDevices: env.mediaDevices,
+            createAudioContext: env.createAudioContext,
+          })
+          capturedDictation = inst
+          return inst
+        },
+      },
+      '../../../stores/useAppPreferencesStore.js': appPrefsStoreMod,
+      '../../../settings/appPreferences.mjs': appPrefsMod,
+    },
+  )
+
+  function makeEl(tag) {
+    return {
+      nodeType: 1,
+      tag,
+      props: {},
+      propListeners: {},
+      domListeners: {},
+      style: {},
+      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      scrollHeight: 22,
+      children: [],
+      parentNode: null,
+      focus() {},
+      setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e },
+      contains(target) {
+        let cur = target
+        while (cur) {
+          if (cur === this) return true
+          cur = cur.parentNode
+        }
+        return false
+      },
+      addEventListener(type, fn) {
+        if (!this.domListeners[type]) this.domListeners[type] = new Set()
+        this.domListeners[type].add(fn)
+      },
+      removeEventListener(type, fn) {
+        this.domListeners[type]?.delete(fn)
+      },
+    }
+  }
+
+  const teleportBody = makeEl('body')
+  const renderer = createRenderer({
+    createElement: makeEl,
+    createText: text => ({ nodeType: 3, text: String(text ?? ''), parentNode: null }),
+    createComment: text => ({ nodeType: 8, text: String(text ?? ''), parentNode: null }),
+    setText(n, text) { n.text = String(text ?? '') },
+    setElementText(el, text) { el.children = text ? [{ nodeType: 3, text: String(text), parentNode: el }] : [] },
+    insert(child, parent, anchor = null) {
+      if (!child || !parent) return
+      if (child.parentNode) {
+        const old = child.parentNode.children.indexOf(child)
+        if (old >= 0) child.parentNode.children.splice(old, 1)
+      }
+      child.parentNode = parent
+      const idx = anchor ? parent.children.indexOf(anchor) : -1
+      if (idx >= 0) parent.children.splice(idx, 0, child)
+      else parent.children.push(child)
+    },
+    remove(child) {
+      if (!child?.parentNode) return
+      const idx = child.parentNode.children.indexOf(child)
+      if (idx >= 0) child.parentNode.children.splice(idx, 1)
+      child.parentNode = null
+    },
+    parentNode: n => n?.parentNode || null,
+    nextSibling(n) {
+      const p = n?.parentNode
+      if (!p) return null
+      const i = p.children.indexOf(n)
+      return i >= 0 && i + 1 < p.children.length ? p.children[i + 1] : null
+    },
+    querySelector: sel => (sel === 'body' ? teleportBody : null),
+    setScopeId(el, id) { el.props[id] = '' },
+    cloneNode(el) {
+      const copy = makeEl(el.tag || 'div')
+      copy.props = { ...el.props }
+      return copy
+    },
+    insertStaticContent(_content, parent) {
+      const el = makeEl('static')
+      el.parentNode = parent
+      parent?.children.push(el)
+      return [el, el]
+    },
+    patchProp(el, key, _prev, next) {
+      if (key.startsWith('on') && key.length > 2) {
+        const ev = key.slice(2).toLowerCase()
+        el.propListeners[ev] = next ? new Set(Array.isArray(next) ? next : [next]) : new Set()
+        el.props[key] = next
+      } else if (key === 'value') {
+        el.value = next == null ? '' : String(next)
+        el.selectionStart = el.value.length
+        el.selectionEnd = el.value.length
+        el.props.value = next
+      } else if (key === 'class') {
+        el.props.class = Array.isArray(next)
+          ? next.filter(Boolean).join(' ')
+          : (typeof next === 'object' && next
+              ? Object.entries(next).filter(([, v]) => v).map(([k]) => k).join(' ')
+              : String(next || ''))
+      } else if (key === 'style' && next && typeof next === 'object') {
+        Object.assign(el.style, next)
+      } else {
+        el.props[key] = next
+      }
+    },
+  })
+
+  const savedGlobals = {
+    window: Object.getOwnPropertyDescriptor(globalThis, 'window'),
+    document: Object.getOwnPropertyDescriptor(globalThis, 'document'),
+    requestAnimationFrame: Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame'),
+    cancelAnimationFrame: Object.getOwnPropertyDescriptor(globalThis, 'cancelAnimationFrame'),
+  }
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: {
+      innerWidth: 1280,
+      innerHeight: 800,
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() { return true },
+      electronAPI: env.electronAPI,
+    },
+  })
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    writable: true,
+    value: {
+      body: teleportBody,
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector: sel => (sel === 'body' ? teleportBody : null),
+    },
+  })
+  Object.defineProperty(globalThis, 'requestAnimationFrame', { configurable: true, writable: true, value: cb => setTimeout(cb, 0) })
+  Object.defineProperty(globalThis, 'cancelAnimationFrame', { configurable: true, writable: true, value: id => clearTimeout(id) })
+
+  try {
+    const sentSideQuestions = []
+    const root = makeEl('div')
+    const app = renderer.createApp({
+      render: () => h(SideAskComposer, {
+        scopeKey: 'tab-1',
+        hasActiveTab: true,
+        active: true,
+        onSend: (payload) => sentSideQuestions.push(payload),
+      }),
+    })
+    app.use(pinia)
+    app.config.globalProperties.$t = t
+    app.mount(root)
+    await nextTick()
+
+    assert.ok(capturedDictation, 'SideAskComposer initialized useVoiceDictation')
+    const started = await capturedDictation.startListening({ mode: 'continuous' })
+    assert.equal(started.ok, true)
+
+    fakeNow = 1500
+    env.emitVoiceEvent({
+      type: 'final',
+      sessionId: started.sessionId,
+      utteranceId: 1,
+      text: '侧边追问语音自动发送测试？',
+    })
+    await nextTick()
+
+    // Advance past default 3500ms silence timeout -> SideAskComposer automatically sends and clears draft!
+    fakeNow = 1500 + 3600
+    capturedDictation.tickSilenceTimer(fakeNow)
+    await new Promise((r) => setTimeout(r, 25))
+    await nextTick()
+
+    assert.equal(sentSideQuestions.length, 1)
+    assert.equal(sentSideQuestions[0].question, '侧边追问语音自动发送测试？')
+
+    // Manual stop on SideAskComposer keeps draft in textarea and does NOT auto-send
+    fakeNow = 10000
+    const startedManual = await capturedDictation.startListening({ mode: 'continuous' })
+    env.emitVoiceEvent({
+      type: 'final',
+      sessionId: startedManual.sessionId,
+      utteranceId: 1,
+      text: '手动停麦保留修改',
+    })
+    await capturedDictation.flushAndStop('manual')
+    await nextTick()
+    assert.equal(sentSideQuestions.length, 1, 'manual stop on SideAskComposer does not auto-send')
+
+    app.unmount()
+  } finally {
+    _resetVoiceDictationGlobalsForTest()
+    _resetLiveAppPreferencesForTest(DEFAULT_APP_PREFERENCES)
     for (const [k, desc] of Object.entries(savedGlobals)) {
       if (desc) Object.defineProperty(globalThis, k, desc)
       else delete globalThis[k]

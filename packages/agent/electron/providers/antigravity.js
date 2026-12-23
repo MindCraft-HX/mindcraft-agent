@@ -89,11 +89,22 @@ module.exports = registerProvider({
       root: () => require('../antigravity/historyReader').getAntigravityBrainRoot(),
       depth: 3,
       scanMode: 'tail',
-      isUsageCandidate: (buf, s, e) => buf.includes('"PLANNER_RESPONSE"', s) && buf.includes('"input_tokens"', s),
+      isUsageCandidate: (buf, s, e) => {
+        const { rangeHas } = require('../shared/jsonlScan')
+        return rangeHas(buf, s, e, '"PLANNER_RESPONSE"') && rangeHas(buf, s, e, '"input_tokens"')
+      },
       readUsageRow: row => require('../antigravity/usageNormalizer').readAntigravityTranscriptUsage(row),
     },
     trend: { includeCacheCreation: true },
     estimateCost: () => 0,
+    recentProject: {
+      stateFiles: () => [require('../antigravity/panelState')
+        .getAntigravityPanelStatePath(require('../userDataPath').getMindCraftUserDataDir({ app: require('electron')?.app }))],
+      agentType: 'antigravity',
+      agentName: 'Antigravity',
+      agentColor: '#5B7CFA',
+      projectName: (proj) => proj.cwd ? proj.cwd.replace(/\\/g, '/').split('/').filter(Boolean).pop() || '' : '',
+    },
   },
   // 配置导入导出（H10/H11）：P2 声明的 Gemini 原生端点 + ACP 运行时选择。
   importExport: {

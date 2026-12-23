@@ -1370,3 +1370,114 @@ test('agent: non-usage_update metrics fill contextSize for known models and conv
     await h.agent.resetAntigravityRuntime()
   }
 })
+
+test('agent: SCAN_SESSIONS, GET_SESSION, and AGENT_DONE expose accurate fileSize (with conversation_log fallback)', async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-filesize-home-'))
+  const tmpUser = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-filesize-user-'))
+  const realHomedir = os.homedir
+  os.homedir = () => tmpHome
+
+  const cliIdOfficial = '11111111-1111-4111-8111-111111111111'
+  const cliIdFallback = '22222222-2222-4222-8222-222222222222'
+  const officialTranscript = path.join(
+    tmpHome,
+    '.gemini',
+    'antigravity-cli',
+    'brain',
+    cliIdOfficial,
+    '.system_generated',
+    'logs',
+    'transcript_full.jsonl',
+  )
+  fs.mkdirSync(path.dirname(officialTranscript), { recursive: true })
+  const officialContent = [
+    JSON.stringify({ type: 'USER_INPUT', content: '检查会话大小', created_at: '2026-12-23T10:00:00.000Z' }),
+    JSON.stringify({ type: 'PLANNER_RESPONSE', content: '会话大小已回传', created_at: '2026-12-23T10:00:02.000Z' }),
+  ].join('\n') + '\n'
+  fs.writeFileSync(officialTranscript, officialContent, 'utf8')
+  const expectedOfficialSize = fs.statSync(officialTranscript).size
+  assert.ok(expectedOfficialSize > 0)
+
+  const manager = new FakeManager()
+  manager.listedSessions = [
+    { sessionId: cliIdOfficial, title: '官方转录会话', cwd: process.cwd(), updatedAt: '2026-12-23T10:00:02.000Z' },
+    { sessionId: cliIdFallback, title: '兜底日志会话', cwd: process.cwd(), updatedAt: '2026-12-23T10:01:00.000Z' },
+  ]
+  const agent = createAntigravityAgent({
+    manager,
+    runtimeConfig: {
+      conf: memoryConf(),
+      readRequestRuntime: async () => ({ authMode: 'apiKey', apiKey: 'secret', baseUrl: 'https://proxy.invalid' }),
+    },
+    findExecutable: async () => '/agy',
+    getCapabilities: async () => ({ compatible: true, missing: [], version: '1.5.31', capabilities: {} }),
+    checkReadiness: async () => ({ ready: true }),
+    getFullEnvImpl: () => ({}),
+    userDataDir: () => tmpUser,
+    finalizeLimitMs: 30,
+  })
+  agent.setupAntigravityHandlers({ ipcMain })
+  const pushed = []
+  const sender = { isDestroyed: () => false, send: (channel, payload) => pushed.push({ channel, payload }) }
+  const invoke = (channel, ...args) => handlers.get(channel)({ sender }, ...args)
+
+  try {
+    // 为第二个尚无官方 transcript_full.jsonl 的会话写入真实 conversationLog 文件，验证兜底容量读取
+    const fallbackChatKey = `antigravity-session-${cliIdFallback}`
+    const crypto = require('node:crypto')
+    const hashKey = crypto.createHash('sha256').update(fallbackChatKey).digest('hex').slice(0, 32)
+    const fallbackLogFile = path.join(tmpUser, 'antigravity', 'conversations', `${hashKey}.jsonl`)
+    fs.mkdirSync(path.dirname(fallbackLogFile), { recursive: true })
+    fs.writeFileSync(
+      fallbackLogFile,
+      `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'fallback' }] } })}\n`,
+      'utf8',
+    )
+    const expectedFallbackSize = fs.statSync(fallbackLogFile).size
+    assert.ok(expectedFallbackSize > 0)
+
+    // 1) SCAN_SESSIONS 同时返回 fileSize 与 size（兼容 CliAgentPanelShell）
+    const scanned = await invoke(ANTIGRAVITY_CHANNELS.SCAN_SESSIONS, { cwd: process.cwd() })
+    const hitOfficial = scanned.sessions.find(s => s.cliSessionId === cliIdOfficial)
+    const hitFallback = scanned.sessions.find(s => s.cliSessionId === cliIdFallback)
+    assert.ok(hitOfficial)
+    assert.equal(hitOfficial.fileSize, expectedOfficialSize)
+    assert.equal(hitOfficial.size, expectedOfficialSize)
+    assert.ok(hitFallback)
+    assert.equal(hitFallback.fileSize, expectedFallbackSize)
+    assert.equal(hitFallback.size, expectedFallbackSize)
+
+    // 2) GET_SESSION 在官方转录与 conversation_log 两条路径均返回真实 fileSize
+    const gotOfficial = await invoke(ANTIGRAVITY_CHANNELS.GET_SESSION, {
+      sessionId: `antigravity-session-${cliIdOfficial}`,
+      cliSessionId: cliIdOfficial,
+    })
+    assert.equal(gotOfficial.exists, true)
+    assert.equal(gotOfficial.source, 'official_transcript')
+    assert.equal(gotOfficial.fileSize, expectedOfficialSize)
+
+    const gotFallback = await invoke(ANTIGRAVITY_CHANNELS.GET_SESSION, {
+      sessionId: fallbackChatKey,
+      cliSessionId: cliIdFallback,
+    })
+    assert.equal(gotFallback.exists, true)
+    assert.equal(gotFallback.source, 'conversation_log')
+    assert.equal(gotFallback.fileSize, expectedFallbackSize)
+
+    // 3) AGENT_DONE 回合收尾立即携带最新 fileSize
+    const accepted = await invoke(ANTIGRAVITY_CHANNELS.AGENT_QUERY, {
+      sessionId: 'antigravity-session-done-size',
+      cwd: process.cwd(),
+      prompt: 'hi',
+    })
+    assert.equal(accepted.accepted, true)
+    const done = await waitFor(pushed, ANTIGRAVITY_CHANNELS.AGENT_DONE, 'antigravity-session-done-size')
+    assert.ok(done)
+    assert.equal(done.payload.fileSize, expectedOfficialSize)
+  } finally {
+    os.homedir = realHomedir
+    await agent.resetAntigravityRuntime()
+    fs.rmSync(tmpHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    fs.rmSync(tmpUser, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  }
+})

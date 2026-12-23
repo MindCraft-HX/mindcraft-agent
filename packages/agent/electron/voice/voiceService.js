@@ -147,10 +147,14 @@ function createVoiceService(options = {}) {
   function _drainSessionQueueToWorker(session) {
     if (!session || !_worker || !_workerReady) return;
     if (!session.workerInitializedForSession) {
-      _worker.postMessage({
+      const resetMsg = {
         type: 'reset',
         sessionId: session.sessionId,
-      });
+      };
+      if (session.vadConfig && typeof session.vadConfig === 'object') {
+        resetMsg.vadConfig = session.vadConfig;
+      }
+      _worker.postMessage(resetMsg);
       session.workerInitializedForSession = true;
     }
     if (session.pendingAudioQueue.length > 0) {
@@ -479,8 +483,14 @@ function createVoiceService(options = {}) {
     }
   }
 
-  function startSession(sessionId, sessionOpts = {}) {
-    const cleanId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  function startSession(sessionIdOrPayload, sessionOpts = {}) {
+    const isObjPayload = Boolean(sessionIdOrPayload && typeof sessionIdOrPayload === 'object');
+    const rawId = isObjPayload ? sessionIdOrPayload.sessionId : sessionIdOrPayload;
+    const cleanId = typeof rawId === 'string' ? rawId.trim() : '';
+    const mergedOpts = isObjPayload
+      ? { ...sessionIdOrPayload, ...(sessionOpts || {}) }
+      : (sessionOpts || {});
+
     if (!cleanId) {
       return Promise.resolve({
         ok: false,
@@ -496,7 +506,10 @@ function createVoiceService(options = {}) {
       });
     }
 
-    const sender = sessionOpts.sender || null;
+    const sender = mergedOpts.sender || null;
+    const vadConfig = mergedOpts.vadConfig && typeof mergedOpts.vadConfig === 'object'
+      ? { ...mergedOpts.vadConfig }
+      : null;
 
     const op = _lifecycleChain.then(async () => {
       _clearIdleTimer();
@@ -509,6 +522,7 @@ function createVoiceService(options = {}) {
         _activeSession.pendingAudioQueue.length = 0;
         _activeSession.pendingAudioSamples = 0;
         _activeSession.sender = sender;
+        _activeSession.vadConfig = vadConfig;
         _activeSession.workerInitializedForSession = false;
       }
 
@@ -517,6 +531,7 @@ function createVoiceService(options = {}) {
         : {
             sessionId: cleanId,
             sender,
+            vadConfig,
             pendingAudioQueue: [],
             pendingAudioSamples: 0,
             workerInitializedForSession: false,

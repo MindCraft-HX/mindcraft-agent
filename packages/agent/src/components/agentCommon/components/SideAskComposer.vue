@@ -183,6 +183,9 @@ const voiceDictation = useVoiceDictation({
       textDraftStore.setForScope(originScopeKey, committedText)
     }
   },
+  onAutoSend: () => {
+    if (canSend.value) void doSend()
+  },
   isDisabled: () => !props.hasActiveTab,
   isActive: () => Boolean(props.active),
   priority: 25,

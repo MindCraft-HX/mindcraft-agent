@@ -28,7 +28,7 @@
         <!-- Messages -->
         <MessageBubble
           v-for="(msg, idx) in messages"
-          :key="idx"
+          :key="`${sessionId}:${idx}`"
           :msg="msg"
           :index="idx"
           :is-streaming="isStreaming"
@@ -77,6 +77,7 @@ import { useSelectionCopy } from '../agentCommon/composables/useSelectionCopy.js
 const NEAR_BOTTOM_PX = 96
 
 const props = defineProps({
+  sessionId: { type: String, default: '' },
   messages: { type: Array, default: () => [] },
   isStreaming: { type: Boolean, default: false },
   activeToolCall: { type: Object, default: null },
@@ -139,6 +140,15 @@ function scrollToPrevMessage() {
   }
   el.scrollTo({ top: 0, behavior: 'smooth' })
 }
+
+// Switching session → reset pin-to-bottom and snap cleanly to latest messages
+watch(
+  () => props.sessionId,
+  () => {
+    isPinnedToBottom.value = true
+    scrollToBottom(true)
+  },
+)
 
 // New message added → scroll if user sent it or was already near bottom
 watch(

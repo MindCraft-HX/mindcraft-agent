@@ -1,5 +1,5 @@
 <template>
-  <div class="chat-msg" :class="[`role-${msg.role}`, { 'is-streaming': msg.isStreaming }]">
+  <div v-if="!isSilentToolUseTurn" class="chat-msg" :class="[`role-${msg.role}`, { 'is-streaming': msg.isStreaming }]">
     <!-- Tool call status pill (web_search) -->
     <div v-if="msg.role === 'tool'" class="tool-pill-row">
       <div class="tool-pill" :class="{ 'has-error': Boolean(msg.error), 'has-warning': Boolean(msg.warning) && !msg.error }">
@@ -177,6 +177,15 @@ const rawText = computed(() => {
   }
   return ''
 })
+
+const isSilentToolUseTurn = computed(() =>
+  props.msg?.role === 'assistant'
+  && !props.msg?.isStreaming
+  && !rawText.value.trim()
+  && !(props.msg?.thinkingChars > 0)
+  && Array.isArray(props.msg?.content)
+  && props.msg.content.some(b => b && b.type === 'tool_use'),
+)
 
 /** Adapt Simple Chat message content blocks into UserMessageBubble's canonical shape */
 const normalizedUserMsg = computed(() => {

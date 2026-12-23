@@ -96,9 +96,36 @@
       </div>
     </section>
 
-    <!-- 2. 听写交互与静音收麦卡片 -->
+    <!-- 2. 听写交互与 VAD 参数卡片 -->
     <section class="vi-section">
-      <div class="vi-section-title">{{ $t('settings.voiceInteractionSection') }}</div>
+      <div class="vi-section-header">
+        <div class="vi-section-title">{{ $t('settings.voiceInteractionSection') }}</div>
+        <button
+          v-if="isVadCustomized"
+          type="button"
+          class="vi-reset-link"
+          data-testid="voice-vad-reset-btn"
+          @click="handleResetVadDefaults"
+        >{{ $t('settings.voiceVadResetDefaults') }}</button>
+      </div>
+
+      <div class="vi-row">
+        <div class="vi-row-info">
+          <div class="vi-row-label">{{ $t('settings.voiceAutoSend') }}</div>
+          <div class="vi-row-desc">{{ $t('settings.voiceAutoSendDesc') }}</div>
+        </div>
+        <button
+          type="button"
+          class="vi-toggle"
+          :class="{ active: appPrefs.voiceAutoSend }"
+          role="switch"
+          :aria-checked="appPrefs.voiceAutoSend ? 'true' : 'false'"
+          data-testid="voice-auto-send-toggle"
+          @click="appPrefs.updatePreferences({ voiceAutoSend: !appPrefs.voiceAutoSend })"
+        >
+          <span class="vi-toggle-knob"></span>
+        </button>
+      </div>
 
       <div class="vi-row vi-row--stacked">
         <div class="vi-row-info">
@@ -114,6 +141,42 @@
             :class="{ active: appPrefs.voiceSilenceTimeoutMs === opt.value }"
             :data-testid="`voice-silence-${opt.value}`"
             @click="appPrefs.updatePreferences({ voiceSilenceTimeoutMs: opt.value })"
+          >{{ $t(opt.labelKey) }}</button>
+        </div>
+      </div>
+
+      <div class="vi-row vi-row--stacked">
+        <div class="vi-row-info">
+          <div class="vi-row-label">{{ $t('settings.voiceVadPause') }}</div>
+          <div class="vi-row-desc">{{ $t('settings.voiceVadPauseDesc') }}</div>
+        </div>
+        <div class="vi-segmented" role="radiogroup" :aria-label="$t('settings.voiceVadPause')">
+          <button
+            v-for="opt in vadPauseOptions"
+            :key="opt.value"
+            type="button"
+            class="vi-seg-btn"
+            :class="{ active: appPrefs.voiceVadPauseMs === opt.value }"
+            :data-testid="`voice-vad-pause-${opt.value}`"
+            @click="appPrefs.updatePreferences({ voiceVadPauseMs: opt.value })"
+          >{{ $t(opt.labelKey) }}</button>
+        </div>
+      </div>
+
+      <div class="vi-row vi-row--stacked">
+        <div class="vi-row-info">
+          <div class="vi-row-label">{{ $t('settings.voiceVadThreshold') }}</div>
+          <div class="vi-row-desc">{{ $t('settings.voiceVadThresholdDesc') }}</div>
+        </div>
+        <div class="vi-segmented" role="radiogroup" :aria-label="$t('settings.voiceVadThreshold')">
+          <button
+            v-for="opt in vadThresholdOptions"
+            :key="opt.value"
+            type="button"
+            class="vi-seg-btn"
+            :class="{ active: appPrefs.voiceVadThreshold === opt.value }"
+            :data-testid="`voice-vad-threshold-${opt.value}`"
+            @click="appPrefs.updatePreferences({ voiceVadThreshold: opt.value })"
           >{{ $t(opt.labelKey) }}</button>
         </div>
       </div>
@@ -276,11 +339,44 @@ const isRecordingShortcut = ref(false)
 const hasShortcutConflict = ref(false)
 
 const silenceOptions = [
+  { value: 2000, labelKey: 'settings.voiceSilence2000' },
   { value: 3500, labelKey: 'settings.voiceSilence3500' },
   { value: 5000, labelKey: 'settings.voiceSilence5000' },
   { value: 8000, labelKey: 'settings.voiceSilence8000' },
   { value: 0, labelKey: 'settings.voiceSilence0' },
 ]
+
+const vadPauseOptions = [
+  { value: 350, labelKey: 'settings.voiceVadPause350' },
+  { value: 550, labelKey: 'settings.voiceVadPause550' },
+  { value: 800, labelKey: 'settings.voiceVadPause800' },
+  { value: 1200, labelKey: 'settings.voiceVadPause1200' },
+]
+
+const vadThresholdOptions = [
+  { value: 0.3, labelKey: 'settings.voiceVadThreshold030' },
+  { value: 0.45, labelKey: 'settings.voiceVadThreshold045' },
+  { value: 0.6, labelKey: 'settings.voiceVadThreshold060' },
+  { value: 0.72, labelKey: 'settings.voiceVadThreshold072' },
+]
+
+const isVadCustomized = computed(() => (
+  appPrefs.voiceSilenceTimeoutMs !== 3500
+  || appPrefs.voiceVadPauseMs !== 550
+  || appPrefs.voiceVadThreshold !== 0.45
+))
+
+function handleResetVadDefaults() {
+  if (typeof appPrefs.resetVoiceVadDefaults === 'function') {
+    void appPrefs.resetVoiceVadDefaults()
+    return
+  }
+  void appPrefs.updatePreferences({
+    voiceSilenceTimeoutMs: 3500,
+    voiceVadPauseMs: 550,
+    voiceVadThreshold: 0.45,
+  })
+}
 
 const engineStatusText = computed(() => {
   if (isInstalling.value) return t('settings.voiceStatusDownloading')
@@ -519,12 +615,42 @@ defineExpose({ openSettings })
   }
 }
 
+.vi-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  .vi-section-title {
+    margin-bottom: 0;
+  }
+}
+
 .vi-section-title {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--cc-text-dim);
   margin-bottom: 12px;
+}
+
+.vi-reset-link {
+  height: 23px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--cc-border);
+  background: transparent;
+  color: var(--cc-text-secondary);
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.12s, border-color 0.12s, background 0.12s;
+  &:hover {
+    color: var(--cc-primary);
+    border-color: var(--cc-primary);
+    background: var(--cc-bg-hover);
+  }
 }
 
 .vi-engine-card {

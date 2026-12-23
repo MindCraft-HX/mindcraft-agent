@@ -42,7 +42,9 @@ export const CODE_FONT_STACK_BY_ID = Object.freeze(
 )
 
 export const SEND_SHORTCUT_MODES = Object.freeze(['enter', 'ctrlEnter'])
-export const VOICE_SILENCE_TIMEOUT_OPTIONS = Object.freeze([3500, 5000, 8000, 0])
+export const VOICE_SILENCE_TIMEOUT_OPTIONS = Object.freeze([2000, 3500, 5000, 8000, 0])
+export const VOICE_VAD_THRESHOLD_OPTIONS = Object.freeze([0.3, 0.45, 0.6, 0.72])
+export const VOICE_VAD_PAUSE_OPTIONS = Object.freeze([350, 550, 800, 1200])
 export const SOUND_PRESET_IDS = Object.freeze([
   'bubble',
   'marimba',
@@ -67,7 +69,10 @@ export const DEFAULT_APP_PREFERENCES = Object.freeze({
   soundTriggerMode: 'always',
   desktopNotificationEnabled: true,
   flashTaskbarEnabled: true,
-  voiceSilenceTimeoutMs: 5000,
+  voiceAutoSend: true,
+  voiceSilenceTimeoutMs: 3500,
+  voiceVadThreshold: 0.45,
+  voiceVadPauseMs: 550,
   voiceDeviceId: '',
   voiceIdleHibernate: true,
 })
@@ -86,6 +91,27 @@ function normalizeVoiceSilenceTimeoutMs(val) {
   return VOICE_SILENCE_TIMEOUT_OPTIONS.includes(n)
     ? n
     : DEFAULT_APP_PREFERENCES.voiceSilenceTimeoutMs
+}
+
+function normalizeVoiceVadThreshold(val) {
+  if (val === '' || val === null || val === undefined || typeof val === 'boolean') {
+    return DEFAULT_APP_PREFERENCES.voiceVadThreshold
+  }
+  const n = Number(val)
+  if (!Number.isFinite(n) || n < 0.2 || n > 0.85) {
+    return DEFAULT_APP_PREFERENCES.voiceVadThreshold
+  }
+  return Number(n.toFixed(2))
+}
+
+function normalizeVoiceVadPauseMs(val) {
+  if (val === '' || val === null || val === undefined || typeof val === 'boolean') {
+    return DEFAULT_APP_PREFERENCES.voiceVadPauseMs
+  }
+  const n = Number(val)
+  return VOICE_VAD_PAUSE_OPTIONS.includes(n)
+    ? n
+    : DEFAULT_APP_PREFERENCES.voiceVadPauseMs
 }
 
 export function normalizeAppPreferences(input = {}) {
@@ -138,7 +164,15 @@ export function normalizeAppPreferences(input = {}) {
     ? raw.flashTaskbarEnabled
     : DEFAULT_APP_PREFERENCES.flashTaskbarEnabled
 
+  const voiceAutoSend = typeof raw.voiceAutoSend === 'boolean'
+    ? raw.voiceAutoSend
+    : DEFAULT_APP_PREFERENCES.voiceAutoSend
+
   const voiceSilenceTimeoutMs = normalizeVoiceSilenceTimeoutMs(raw.voiceSilenceTimeoutMs)
+
+  const voiceVadThreshold = normalizeVoiceVadThreshold(raw.voiceVadThreshold)
+
+  const voiceVadPauseMs = normalizeVoiceVadPauseMs(raw.voiceVadPauseMs)
 
   const voiceDeviceId = typeof raw.voiceDeviceId === 'string'
     ? raw.voiceDeviceId.trim()
@@ -161,7 +195,10 @@ export function normalizeAppPreferences(input = {}) {
     soundTriggerMode,
     desktopNotificationEnabled,
     flashTaskbarEnabled,
+    voiceAutoSend,
     voiceSilenceTimeoutMs,
+    voiceVadThreshold,
+    voiceVadPauseMs,
     voiceDeviceId,
     voiceIdleHibernate,
   }

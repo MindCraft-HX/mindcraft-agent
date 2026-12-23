@@ -35,12 +35,27 @@
       </div>
     </template>
   </div>
+  <div v-else-if="msg._action && runAction" class="msg-system msg-system--action">
+    <span class="msg-system-text">{{ msg.text }}</span>
+    <button type="button" class="msg-system-action" @click="runAction(msg._action)">
+      {{ $t(ACTION_LABELS[msg._action] || 'agent.composerOpenSettings') }}
+    </button>
+    <button
+      v-if="(msg._authFailure || msg._dismissible) && dismissMessage"
+      type="button"
+      class="msg-system-dismiss"
+      data-testid="system-message-dismiss"
+      :title="$t('common.close')"
+      :aria-label="$t('common.close')"
+      @click="dismissMessage(msg)"
+    >×</button>
+  </div>
   <ApiErrorCard v-else-if="parsedApiError" :error="parsedApiError" />
   <div v-else class="msg-system" :class="{ 'msg-system--listing': msg.systemListBlock }">{{ msg.text }}</div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
 import { renderContent } from '../../../agentCommon/render.js'
 import { parseApiError } from '../../../agentCommon/utils/apiErrorParser.mjs'
 import ApiErrorCard from '../../../agentCommon/components/messages/ApiErrorCard.vue'
@@ -50,6 +65,10 @@ const props = defineProps({
 })
 
 const parsedApiError = computed(() => parseApiError(props.msg))
+
+const ACTION_LABELS = { settings: 'agent.composerOpenSettings' }
+const runAction = inject('agentMessageAction', null)
+const dismissMessage = inject('agentMessageDismiss', null)
 </script>
 
 <style scoped>
@@ -119,6 +138,46 @@ const parsedApiError = computed(() => parseApiError(props.msg))
   min-width: 0;
   word-break: break-word;
   white-space: normal;
+}
+.msg-system--action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--cc-text-secondary);
+}
+.msg-system-action {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border: 1px solid var(--cc-border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cc-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.msg-system-action:hover {
+  background: var(--cc-menu-hover, rgba(128, 128, 128, 0.14));
+}
+.msg-system-dismiss {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cc-text-dim);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.msg-system-dismiss:hover {
+  background: var(--cc-menu-hover, rgba(128, 128, 128, 0.14));
+  color: var(--cc-text);
 }
 .compact-card { margin: 4px 0; }
 .compact-head {

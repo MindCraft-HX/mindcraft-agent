@@ -133,8 +133,10 @@ function registerVoiceIpc(targetIpcMain, options = {}) {
 
   ipcMain.handle(CORE_CHANNELS.VOICE_START_SESSION, (event, payload) => {
     const sessionId = typeof payload === 'string' ? payload : payload?.sessionId;
+    const vadConfig = payload && typeof payload === 'object' ? payload.vadConfig : undefined;
     return voiceService.startSession(sessionId, {
       sender: event?.sender || null,
+      vadConfig,
     });
   });
 
